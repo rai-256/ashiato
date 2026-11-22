@@ -5,6 +5,7 @@
 #   tools/tsukau/env-hook.sh down <repo> <state> <target>   up が作ったものを片付ける。残りがあれば rc=1
 #   tools/tsukau/env-hook.sh --self-test
 #   tools/tsukau/env-hook.sh --print-net-rules              PC の Sandbox から外へ通す範囲（1 行 1 つ「始点-終点」）
+#   tools/tsukau/env-hook.sh real-check-pc                  本物の Sandbox で PC の相手を立てて塞ぎを確かめ、片付ける（Sandbox を使っていないときに）
 #
 # <target> は web（画面）・pc・android（携帯）。web と pc はこの台本が立てる（pc の中を触る口は同じ置き場の pc.sh）。
 # android は同じ置き場の phone.sh に渡す（まだ無ければ UNAVAILABLE=）。
@@ -21,7 +22,7 @@ set -uo pipefail
 HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 READY_WAIT_S="${TSUKAU_TEST_READY_WAIT:-600}"     # 画面と API が応えるまでの上限（秒）。台本の ready_timeout_s（900）より短く
 
-usage() { sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 free_port() { # $1 から上へ、待ち受けの無い番号
   local p=$1
@@ -828,11 +829,84 @@ PY'
   echo "env-hook.sh --self-test: 通った"
 }
 
+# ---------------------------------------------------------------- 本物の Sandbox での確かめ（Task 8。録画と本人が Sandbox を使っていないときに走らせる）
+
+# 組む → up pc → 塞ぎの確かめ（塞いだ後の別の口・外・loopback・収集アプリ）→ down → 残りなし。見た結果を出す。落ちれば rc≠0
+real_check_pc() {
+  local work state evid zips ports up_pid i ready net out rc=0 ts4 ts6 port ps winaddr targets=() t name wsb left
+  work="$(mktemp -d "${TMPDIR:-/tmp}/ch21-tsukau-realpc.XXXXXX")"
+  trap 'close_listeners 2>/dev/null; rm -rf "${work:?}"' RETURN
+  state="$work/state"; evid="$work/evidence"; zips="$work/pc"; mkdir -p "$state" "$evid"
+  STATE="$state"; REPO="$(cd "$HOOK_DIR/../.." && pwd)"
+  export TSUKAU_STATE="$state" TSUKAU_EVIDENCE="$evid"
+  ng() { echo "NG: $*" >&2; return 1; }
+  wsb="$(wsb_bin)"; [ -n "$wsb" ] || { ng "wsb が無い"; return 1; }
+
+  echo "== 組む（数分かかる）"
+  "$HOOK_DIR/build-pc.sh" "$zips" || { ng "配る zip を組めない"; return 1; }
+
+  echo "== up pc"
+  ASHIATO_TSUKAU_PC_ZIPS="$zips" "$HOOK_DIR/env-hook.sh" up "$REPO" "$state" pc >"$work/up.out" 2>&1 &
+  up_pid=$!
+  # timing-ok: 起動の上限 20 分
+  for i in $(seq 1 1200); do [ -f "$state/ready" ] && break; kill -0 "$up_pid" 2>/dev/null || break; sleep 1; done
+  ready="$state/ready"
+  if [ ! -f "$ready" ]; then ng "ready が置かれない（$work/up.out）"; tail -n 5 "$work/up.out" >&2; "$HOOK_DIR/env-hook.sh" down "$REPO" "$state" pc >/dev/null 2>&1; return 1; fi
+  cat "$ready"
+  if grep -q '^UNAVAILABLE=' "$ready"; then
+    "$HOOK_DIR/env-hook.sh" down "$REPO" "$state" pc >/dev/null 2>&1
+    ng "UNAVAILABLE（design D6 の反転条件の可能性。review/ に書いて A として人間へ）"; return 1
+  fi
+  net="$(sed -n 's/^INFO_NET=//p' "$ready")"
+  [ "$net" = 塞いだ ] || { "$HOOK_DIR/env-hook.sh" down "$REPO" "$state" pc >/dev/null 2>&1; ng "INFO_NET が「塞いだ」でない: $net"; return 1; }
+
+  # 塞いだ後の別の新しい口（私設網・IPv6・手元の網）に、Sandbox の中から届かない
+  local ts="${TSUKAU_TEST_TAILSCALE:-tailscale}"
+  ts4="$("$ts" ip -4 2>/dev/null | head -n 1)"; ts6="$("$ts" ip -6 2>/dev/null | head -n 1)"
+  port="$(free_port 47300)"
+  if [ -n "$ts4" ] && listen_wsl "$ts4" "$port"; then targets+=("tail4=$ts4:$port"); else ng "確かめ用の私設網の口を立てられない"; rc=1; fi
+  if [ -n "$ts6" ]; then port="$(free_port $((port + 1)))"; if listen_wsl "$ts6" "$port"; then targets+=("tail6=[$ts6]:$port"); fi; fi
+  port="$(free_port $((port + 1)))"; ps="${TSUKAU_TEST_POWERSHELL:-powershell.exe}"
+  "$ps" -NoProfile -ExecutionPolicy Bypass -File "$(winpath "$(cat "$state/share-dir")/pc/listen.ps1")" "$port" "$PC_LISTEN_S" >"$state/listen-win2.out" 2>&1 &
+  echo $! >>"$state/listeners.pids"
+  # timing-ok: 20 秒の上限
+  for i in $(seq 1 100); do grep -q '^ADDR=' "$state/listen-win2.out" 2>/dev/null && break; sleep 0.2; done
+  winaddr="$(tr -d '\r' <"$state/listen-win2.out" | sed -n 's/^ADDR=//p' | head -n 1)"
+  if [ -n "$winaddr" ]; then targets+=("lan=$winaddr:$port"); else ng "確かめ用の手元の網の口を立てられない"; rc=1; fi
+  out="$(pcrun System probe.ps1 post "${targets[@]}")" || true
+  echo "$out"
+  for t in "${targets[@]}"; do
+    name="${t%%=*}"
+    case "$(probe_val "$name" "$out")" in timeout | unreachable | blocked) echo "塞いだ: $name" ;; *) ng "塞いだ後も $name に届いた"; rc=1 ;; esac
+  done
+  [ "$(probe_val ext "$out")" = reach ] || { ng "api.github.com に HTTPS で届かない（probe）"; rc=1; }
+  close_listeners
+
+  # Sandbox の中から: api.github.com が引けて HTTPS で届く・サーバが loopback で応える・収集アプリのプロセス
+  out="$("$HOOK_DIR/pc.sh" exec "(Resolve-DnsName api.github.com -Type A | Select-Object -First 1).IPAddress; (Invoke-WebRequest -UseBasicParsing -Uri https://api.github.com/ -TimeoutSec 15 -ErrorAction SilentlyContinue).StatusCode")" || true
+  echo "$out"; grep -q '^200$' <<<"$out" || { ng "api.github.com が引けて HTTPS で届かない"; rc=1; }
+  out="$("$HOOK_DIR/pc.sh" exec "(Invoke-WebRequest -UseBasicParsing -Uri http://127.0.0.1:$PC_SERVER_PORT/healthz -TimeoutSec 10).StatusCode")" || true
+  echo "$out"; grep -q '^200$' <<<"$out" || { ng "サーバが loopback で応えない"; rc=1; }
+  out="$("$HOOK_DIR/pc.sh" exec "(Get-Process | Where-Object { \$_.Name -like 'ashiato-collector*' } | Measure-Object).Count")" || true
+  echo "収集アプリのプロセス数: $out"; [ "${out:-0}" -ge 1 ] 2>/dev/null || { ng "PC の収集アプリのプロセスが無い"; rc=1; }
+
+  # 片付け
+  "$HOOK_DIR/env-hook.sh" down "$REPO" "$state" pc >"$work/down.out" 2>&1; local drc=$?
+  cat "$work/down.out"
+  [ "$drc" = 0 ] || { ng "down が rc=$drc"; rc=1; }
+  left="$(wsb_running "$wsb")"
+  [ -z "$left" ] || { ng "終わった後に動いている Sandbox がある: $left"; rc=1; }
+  wait "$up_pid" 2>/dev/null || true
+  [ "$rc" = 0 ] || return 1
+  echo "== Scenario: 本物の Sandbox で、私設網と手元の網を塞いだまま配る形が入り、片付けで残らない"
+}
+
 # ---------------------------------------------------------------- 入口
 
 case "${1:-}" in
   --self-test) self_test; exit $? ;;
   --print-net-rules) net_rules; exit 0 ;;
+  real-check-pc) real_check_pc; exit $? ;;
   up|down) ;;
   *) usage ;;
 esac
