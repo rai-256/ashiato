@@ -4,9 +4,10 @@
 #   tools/tsukau/env-hook.sh up   <repo> <state> <target>   相手を立て、用意ができたら <state>/ready を置いて前景で待つ
 #   tools/tsukau/env-hook.sh down <repo> <state> <target>   up が作ったものを片付ける。残りがあれば rc=1
 #   tools/tsukau/env-hook.sh --self-test
+#   tools/tsukau/env-hook.sh --print-net-rules              PC の Sandbox から外へ通す範囲（1 行 1 つ「始点-終点」）
 #
-# <target> は web（画面）・pc・android（携帯）。web はこの台本が立てる。pc・android は同じ置き場の pc.sh・phone.sh に渡す
-# （まだ無ければ UNAVAILABLE=）。
+# <target> は web（画面）・pc・android（携帯）。web と pc はこの台本が立てる（pc の中を触る口は同じ置き場の pc.sh）。
+# android は同じ置き場の phone.sh に渡す（まだ無ければ UNAVAILABLE=）。
 #
 # 画面の相手（design D7。tools/record-env.sh の up と同じ形で、source はしない）:
 #   <state>/tree に <repo> の HEAD を detached で取り出し、その木に専用の .env（compose project ashiato-tsukau-<時刻>・
@@ -20,7 +21,7 @@ set -uo pipefail
 HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 READY_WAIT_S="${TSUKAU_TEST_READY_WAIT:-600}"     # 画面と API が応えるまでの上限（秒）。台本の ready_timeout_s（900）より短く
 
-usage() { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 free_port() { # $1 から上へ、待ち受けの無い番号
   local p=$1
@@ -199,6 +200,256 @@ down_web() {
   echo "残りなし（compose project ${project:-なし}）"
 }
 
+# ---------------------------------------------------------------- PC の相手（design D3・D4・D6・D26（仮）。Windows Sandbox）
+
+# 定数（design D6・D26（仮））。Sandbox の外へ通す範囲は net_rules が数から組む（字面で書かない）
+PC_MEMORY_MB=4096
+PC_LISTEN_S=300            # 一時の口が生きる秒（確かめの後に閉じるが、閉じ損ねても自分で終わる）
+PC_SERVER_PORT=18700       # 配る形のサーバが Sandbox の loopback で待ち受ける番号
+
+# 通す外の範囲を 1 行 1 つ「始点-終点」で出す。外向きの既定を塞ぎ、ここに出す範囲だけを通す（Windows のファイアウォールは
+# 塞ぐ規則が通す規則に勝つので、塞ぐ範囲は書かず、通す範囲を書く）。IPv4 は全体から私設網（CGNAT）・3 つの私用・リンクローカル・
+# loopback・0 番・マルチキャスト以降を引いた残り、IPv6 は外へ出るグローバルの範囲（2000::/3）だけ。字面で書かず、数から組む。
+net_rules() {
+  local excl=("0 0 0 0 8" "10 0 0 0 8" "100 64 0 0 10" "127 0 0 0 8" "169 254 0 0 16" "172 16 0 0 12" "192 168 0 0 16" "224 0 0 0 3")
+  local cur=0 max=$(((1 << 32) - 1)) e a b c d p start end
+  ip4() { printf '%d.%d.%d.%d' $(($1 >> 24 & 255)) $(($1 >> 16 & 255)) $(($1 >> 8 & 255)) $(($1 & 255)); }
+  for e in "${excl[@]}"; do
+    read -r a b c d p <<<"$e"
+    start=$(((a << 24) | (b << 16) | (c << 8) | d)); end=$((start + (1 << (32 - p)) - 1))
+    if [ "$start" -gt "$cur" ]; then echo "$(ip4 "$cur")-$(ip4 $((start - 1)))"; fi
+    cur=$((end + 1))
+  done
+  if [ "$cur" -le "$max" ]; then echo "$(ip4 "$cur")-$(ip4 "$max")"; fi
+  echo "2000::-3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"
+}
+
+wsb_bin() {
+  if [ -n "${TSUKAU_TEST_WSB:-}" ]; then echo "$TSUKAU_TEST_WSB"; return 0; fi
+  command -v wsb 2>/dev/null || command -v wsb.exe 2>/dev/null || true
+}
+winpath() { if [ -n "${TSUKAU_TEST_WINPATH:-}" ]; then printf '%s' "$1"; else wslpath -w "$1"; fi; }
+# 動いている Sandbox の id（1 行 1 つ）。wsb list の出力から、id らしい 1 語だけの行を拾う
+wsb_running() { timeout 20 "$1" list 2>/dev/null | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -E '^[[:alnum:]-]{3,}$' || true; }
+
+close_listeners() { # 一時の口を閉じる（WSL 側の待ち受けと Windows 側の powershell）
+  local pid
+  for pid in $(cat "$STATE/listeners.pids" 2>/dev/null); do kill "$pid" 2>/dev/null || true; done
+  : >"$STATE/listeners.pids" 2>/dev/null || true
+}
+
+# 一時の口を WSL 側に立てる: $1=宛先 $2=port。bind できなければ rc≠0
+listen_wsl() {
+  local ok="$STATE/listen-$2.ok"
+  rm -f "$ok"
+  python3 -I -c '
+import socket, sys, time
+addr, port, secs, ok = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
+s = socket.socket(socket.AF_INET6 if ":" in addr else socket.AF_INET)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind((addr, port)); s.listen(8); s.settimeout(1)
+open(ok, "w").close()
+end = time.time() + secs
+while time.time() < end:
+    try:
+        c, _ = s.accept(); c.close()
+    except socket.timeout:
+        pass
+' "$1" "$2" "$PC_LISTEN_S" "$ok" >/dev/null 2>&1 &
+  local pid=$! i
+  echo "$pid" >>"$STATE/listeners.pids"
+  for i in $(seq 1 50); do [ -f "$ok" ] && return 0; kill -0 "$pid" 2>/dev/null || return 1; sleep 0.1; done  # timing-ok: 5 秒の上限
+  return 1
+}
+
+# pc の口で台本を走らせ、出力を返す。rc は台本の rc
+pcrun() { "$HOOK_DIR/pc.sh" run "$@"; }
+probe_val() { sed -n "s/^$1=//p" <<<"$2" | tail -1 | tr -d '\r ' ; }
+
+up_pc() {
+  local wsb running sha zips share zipdir cfg out id i pw port ts4 ts6 winaddr ps net="塞いだ" ranges
+  local servers collectors
+  export TSUKAU_STATE="$STATE"
+  trap close_listeners EXIT
+  wsb="$(wsb_bin)"; [ -n "$wsb" ] || unavailable "wsb（Windows Sandbox の命令）が無い"
+  running="$(wsb_running "$wsb" | head -n 1)"
+  [ -z "$running" ] || unavailable "別の Sandbox が動いている（待たない。録画・本人・手で呼んだ席と取り合わない）"
+
+  sha="$(git -C "$REPO" rev-parse HEAD)" || unavailable "--repo の HEAD を読めない"
+  zips="${ASHIATO_TSUKAU_PC_ZIPS:-$REPO/dist/tsukau-pc/$sha}"
+  servers=("$zips"/ashiato-server-*-windows-x86_64.zip); collectors=("$zips"/ashiato-collector-windows-*.zip)
+  { [ -f "${servers[0]}" ] && [ -f "${collectors[0]}" ]; } ||
+    unavailable "配る zip（サーバと PC の収集アプリ）が $zips に無い。tools/tsukau/build-pc.sh で組む"
+
+  # 共有のフォルダ 2 つ（Sandbox から見える本物の置き場に置く）: zip は読むだけ・やり取りは書ける
+  share="${TSUKAU_TEST_SHARE_ROOT:-/mnt/c/dev/ashiato2-tsukau-run}/$(date +%Y%m%d%H%M%S)-$$"; zipdir="$share-zips"
+  mkdir -p "$share/in" "$share/out" "$share/pc" "$zipdir" || unavailable "共有のフォルダを作れない: $share"
+  echo "$share" >"$STATE/share-dir"; echo "$zipdir" >"$STATE/zips-dir"
+  cp "${servers[0]}" "${collectors[0]}" "$zipdir/" && cp "$HOOK_DIR"/pc/*.ps1 "$share/pc/" || unavailable "zip と台本を共有のフォルダへ写せない"
+
+  # 網は切らず（.wsb に網の要素を書かない）、起こしてから塞ぐ
+  cfg="<Configuration>
+  <MemoryInMB>$PC_MEMORY_MB</MemoryInMB>
+  <MappedFolders>
+    <MappedFolder><HostFolder>$(winpath "$zipdir")</HostFolder><SandboxFolder>C:\\tsukau\\zips</SandboxFolder><ReadOnly>true</ReadOnly></MappedFolder>
+    <MappedFolder><HostFolder>$(winpath "$share")</HostFolder><SandboxFolder>C:\\tsukau\\share</SandboxFolder><ReadOnly>false</ReadOnly></MappedFolder>
+  </MappedFolders>
+</Configuration>"
+  out="$("$wsb" start --config "$cfg" 2>&1)" || unavailable "Sandbox を起こせない: $(tail -n 1 <<<"$out")"
+  id="$(sed -n 's/.*[Ii][Dd]:[[:space:]]*\([[:alnum:]-]\{3,\}\).*/\1/p' <<<"$out" | tail -n 1)"
+  [ -n "$id" ] || id="$(wsb_running "$wsb" | head -n 1)"
+  [ -n "$id" ] || unavailable "起こした Sandbox の id を読めない"
+  echo "$id" >"$STATE/sandbox-id"
+
+  # 一時の口: この PC の私設網の宛先（IPv4・あれば IPv6）と、Windows 側の手元の網のアドレス（design D26（仮））
+  local ts="${TSUKAU_TEST_TAILSCALE:-tailscale}" targets=()
+  ts4="$("$ts" ip -4 2>/dev/null | head -n 1)"; ts6="$("$ts" ip -6 2>/dev/null | head -n 1)"
+  [ -n "$ts4" ] || unavailable "私設網の口を立てられない（この PC の私設網の宛先が求められない）"
+  port="$(free_port 47200)"
+  listen_wsl "$ts4" "$port" || unavailable "私設網の口を立てられない（$ts4 で待ち受けられない）"
+  targets+=("tail4=$ts4:$port")
+  if [ -n "$ts6" ]; then
+    port="$(free_port $((port + 1)))"
+    listen_wsl "$ts6" "$port" || unavailable "私設網の口を立てられない（IPv6 で待ち受けられない）"
+    targets+=("tail6=[$ts6]:$port")
+  fi
+  port="$(free_port $((port + 1)))"; ps="${TSUKAU_TEST_POWERSHELL:-powershell.exe}"
+  "$ps" -NoProfile -ExecutionPolicy Bypass -File "$(winpath "$share/pc/listen.ps1")" "$port" "$PC_LISTEN_S" >"$STATE/listen-win.out" 2>&1 &
+  echo $! >>"$STATE/listeners.pids"
+  for i in $(seq 1 100); do
+    grep -q '^ADDR=' "$STATE/listen-win.out" 2>/dev/null && break
+    kill -0 "$!" 2>/dev/null || break
+    sleep 0.2  # timing-ok: 20 秒の上限
+  done
+  winaddr="$(tr -d '\r' <"$STATE/listen-win.out" 2>/dev/null | sed -n 's/^ADDR=//p' | head -n 1)"
+  [ -n "$winaddr" ] || unavailable "手元の網の口を立てられない（Windows 側で待ち受けられない）"
+  targets+=("lan=$winaddr:$port")
+
+  # 塞ぐ前の確かめ: Sandbox の中から全部の口につながる（届かなければ、確かめられない）
+  local t name
+  out="$(pcrun System probe.ps1 pre "${targets[@]}")" || true
+  for t in "${targets[@]}"; do
+    name="${t%%=*}"
+    [ "$(probe_val "$name" "$out")" = connected ] || unavailable "塞ぐ前に一時の口（$name）に届かない。確かめられないので何も入れない"
+  done
+
+  # 塞ぐ（外向きの既定を塞ぎ、外の範囲と既定のゲートウェイの 53 番だけ通す）。塞いだ後の同じ口は時間切れになるはず
+  mapfile -t ranges < <(net_rules)
+  pcrun System block.ps1 allow-external "${ranges[@]}" >/dev/null || unavailable "Sandbox の中のファイアウォールを塞げない"
+  reached_any() { # 塞いだ後の出力 $1 で、どれかの口が塞がれていない（時間切れ・届かない・拒否でない）か
+    local o="$1" s
+    for t in "${targets[@]}"; do
+      s="$(probe_val "${t%%=*}" "$o")"
+      case "$s" in timeout | unreachable | blocked) ;; *) return 0 ;; esac
+    done
+    return 1
+  }
+  out="$(pcrun System probe.ps1 post "${targets[@]}")" || true
+  if reached_any "$out"; then
+    # 塞げていない: 網を切る側に倒す。外を通す規則も外して、全部塞いで確かめ直す
+    pcrun System block.ps1 all >/dev/null || unavailable "外向きを全部塞ぐ台本が落ちた"
+    out="$(pcrun System probe.ps1 full "${targets[@]}")" || true
+    if reached_any "$out"; then unavailable "外向きを全部塞いでも私設網か手元の網の口に届く。何も入れない"; fi
+    net="全部塞いだ"
+  elif [ "$(probe_val ext "$out")" != reach ]; then
+    net="外に届かない"
+  fi
+  close_listeners
+
+  # 入れる: その場の乱数の合言葉で、サーバを（--repo の .env は読まない。合言葉は共有のフォルダを通して渡し、台本が読んで消す）
+  pw="$(openssl rand -hex 24)"
+  ( umask 077; printf '%s\n' "$pw" >"$share/in/pw.txt" )
+  pcrun System install-server.ps1 >"$STATE/install.out" 2>&1 || { tail -n 3 "$STATE/install.out" >&2; unavailable "サーバを入れられない（$STATE/install.out）"; }
+  rm -f "$share/in/pw.txt"
+
+  # 窓を本人のデスクトップに開く → 利用者のセッションで PC の収集アプリを起こす
+  "$wsb" connect --id "$id" >"$STATE/connect.log" 2>&1 &
+  echo $! >"$STATE/connect.pid"
+  sleep "${TSUKAU_TEST_CONNECT_WAIT:-5}"  # timing-ok: 窓が開くまでの待ち
+  pcrun ExistingLogin start-collector.ps1 >"$STATE/collector.out" 2>&1 || { tail -n 3 "$STATE/collector.out" >&2; unavailable "PC の収集アプリを起こせない（$STATE/collector.out）"; }
+
+  local pcsh="$HOOK_DIR/pc.sh" note_net
+  case "$net" in
+    塞いだ) note_net="この Sandbox は外にはつながり、私設網と手元の網は塞いである（塞ぐ前は届き、塞いだ後は時間切れになることを確かめてから入れた）。" ;;
+    全部塞いだ) note_net="塞いだ後も私設網か手元の網に届いたので、外向きを全部塞いだ（外の HTTPS にも届かない）。私設網と手元の網は塞いである。" ;;
+    *) note_net="私設網と手元の網は塞いである。外に届かなかった（api.github.com に HTTPS で届かない）。外のサイトは開けない前提で使う。" ;;
+  esac
+  ( umask 077
+    cat >"$STATE/guide.md" <<EOF2
+# PC の相手（使ってみる席）
+
+配る形のサーバと PC の収集アプリを、まっさらな Windows Sandbox に入れて立てた。窓は本人のデスクトップに開いてある。
+本人のサーバ・本人の記録には触っていない。立てたコミット: \`$sha\`
+
+## 網の様子
+
+$note_net
+
+## Sandbox の中を触る
+
+Sandbox の中のコマンドは、利用者のセッションで走り、出力がこちらの標準出力に返る。
+
+    TSUKAU_STATE=$STATE $pcsh exec 'Get-Process ashiato*'
+    TSUKAU_STATE=$STATE $pcsh shot "\$TSUKAU_EVIDENCE"      # Sandbox の画面の写しを \$TSUKAU_EVIDENCE/screen.png へ
+
+## 画面を操作する（押す・打つ）
+
+専用の口は無い。\`tools/tsukau/pc.sh exec\` から PowerShell の UI Automation と SendKeys で行う。
+
+    # 窓を探す
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    \$cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, '<窓の名前>')
+    \$w = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Children, \$cond)
+    # ボタンを押す
+    \$b = \$w.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, '<ボタンの名前>')))
+    \$b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    # 文字を打つ（前景の窓へ）
+    Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('abc{ENTER}')
+
+## 中の様子
+
+- サーバ: Sandbox の中の http://127.0.0.1:$PC_SERVER_PORT/（loopback。画面の合言葉はこの回だけの乱数: \`$pw\`）
+- サービス: \`ashiato-db\`・\`ashiato-server\`・\`ashiato-updater\`（\`Get-Service ashiato*\`）
+- ログ: サービス \`C:\\ProgramData\\ashiato\\logs\`・更新係 \`C:\\ProgramData\\ashiato-updater\`・PC の収集アプリ \`%APPDATA%\\ashiato\\collector.log\`
+  （片付けでこれらを \`\$TSUKAU_EVIDENCE/pc-logs/\` へ写す。Sandbox は閉じると中身ごと消える）
+- 設定: \`C:\\ProgramData\\ashiato\\settings\\server.json\`（この回の乱数の秘密だけ。本人のものではない）
+
+## 触らない
+
+- ファイアウォールの規則（塞いだ規則を外さない・足さない）
+- 本人のサーバ・本人の PC の配布版 \`C:\\ProgramData\\ashiato\`（この PC の側。Sandbox の中の同じ名前の置き場はこの回のもの）
+- 確認バッチの DB・main の checkout の \`.env\`（読まない・書かない）
+- 本人が起こした Sandbox（この回で起こした 1 つだけを触る）
+EOF2
+  )
+  put_ready "GUIDE=$STATE/guide.md" "INFO_COMMIT=$sha" "INFO_NET=$net"
+}
+
+down_pc() {
+  local wsb id share zipdir ev left="" pid
+  export TSUKAU_STATE="$STATE"
+  wsb="$(wsb_bin)"
+  close_listeners
+  id="$(cat "$STATE/sandbox-id" 2>/dev/null)" || id=""
+  share="$(cat "$STATE/share-dir" 2>/dev/null)" || share=""
+  zipdir="$(cat "$STATE/zips-dir" 2>/dev/null)" || zipdir=""
+  ev="${TSUKAU_EVIDENCE:-$STATE/evidence}/pc-logs"
+  if [ -n "$id" ] && [ -n "$wsb" ]; then
+    # 止める前に、Sandbox の中のログを共有のフォルダへ写させ、証拠の置き場へ写す（design D3）
+    pcrun System collect-logs.ps1 >/dev/null 2>&1 || true
+    mkdir -p "$ev"
+    if [ -d "$share/logs" ]; then cp -a "$share/logs/." "$ev/" || left="$left ログを写せない"
+    else echo "Sandbox の中のログを写せなかった（共有のフォルダに logs が無い）" >"$ev/NOT-COPIED.txt"; fi
+    pid="$(cat "$STATE/connect.pid" 2>/dev/null)" && [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
+    "$wsb" stop --id "$id" >/dev/null 2>&1 || true
+    wsb_running "$wsb" | grep -qxF "$id" && left="$left sandbox:$id"
+  fi
+  if [ -z "$left" ] && [ -n "$share" ]; then rm -rf "$share" "$zipdir" 2>/dev/null; fi
+  [ -z "$share" ] || [ ! -e "$share" ] || left="$left share"
+  if [ -n "$left" ]; then echo "残り:$left"; return 1; fi
+  echo "残りなし（Sandbox ${id:-なし}）"
+}
+
 # ---------------------------------------------------------------- 自己試験（Linux で走る。docker・cargo・npm・起動の台本は偽）
 
 self_test() {
@@ -372,6 +623,196 @@ PY'
   chk "組む経路の npm ci は --repo の web/node_modules の中身を消さない" '[ -f "$repo/web/node_modules/marker" ]'
   stop_up up3
 
+  # ================================================================ PC の相手（偽の wsb・tailscale・powershell.exe。本物の Sandbox は使わない）
+  local pb="$t/pc"
+  mkdir -p "$pb/zips-ok" "$pb/zips-none" "$pb/share"
+  : >"$pb/zips-ok/ashiato-server-0.0.0-windows-x86_64.zip"; : >"$pb/zips-ok/ashiato-collector-windows-0.0.0-x86_64.zip"
+  cat >"$pb/wsb" <<'EOF2'
+#!/usr/bin/env bash
+# 偽の wsb: 受けた呼び出しを $FAKE_DIR/wsb.log へ 1 行ずつ記録する。確かめる台本には FAKE_PROBE_<段> が決めた答えを返す
+d="${FAKE_DIR:?}"; log="$d/wsb.log"; mkdir -p "$d"
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  list) cat "$d/running" 2>/dev/null; exit 0 ;;
+  start) echo start >>"$log"; printf '%s\n' "$2" >"$d/start.xml"; echo sb-1 >>"$d/running"
+    echo "Windows Sandbox environment started successfully. Id: sb-1"; exit 0 ;;
+  connect) echo "connect $*" >>"$log"; exit 0 ;;
+  stop) echo "stop $*" >>"$log"; [ -n "${FAKE_STOP_LEAVES:-}" ] || sed -i "/^$2\$/d" "$d/running"; exit 0 ;;
+  exec)
+    id=""; role=""; c=""
+    while [ $# -gt 0 ]; do case "$1" in --id) id="$2"; shift 2 ;; -r) role="$2"; shift 2 ;; -c) c="$2"; shift 2 ;; *) shift ;; esac; done
+    rest="${c#*wrap.ps1 }"; set -- $rest; seq="$1"; script="$2"; shift 2
+    sname="${script##*\\}"
+    share="${FAKE_SHARE:-$(sed -n 's/.*<HostFolder>\(.*\)<\/HostFolder><SandboxFolder>C:\\tsukau\\share<.*/\1/p' "$d/start.xml")}"
+    echo "exec id=$id role=$role script=$sname args=$*" >>"$log"
+    out="$share/out/$seq.txt"; mkdir -p "$share/out"
+    case "$sname" in
+      probe.ps1) v="FAKE_PROBE_$1"; printf '%s\n' ${!v} >"$out" ;;
+      install-server.ps1) cp "$share/in/pw.txt" "$d/pw-seen"; rm -f "$share/in/pw.txt"; echo server=ok >"$out" ;;
+      start-collector.ps1) echo "ready_exists=$([ -e "${FAKE_STATE:-/nonexistent}/ready" ] && echo 1 || echo 0)" >>"$log"; echo ok >"$out" ;;
+      collect-logs.ps1) mkdir -p "$share/logs"; echo events >"$share/logs/system-events.txt"; echo ok >"$out" ;;
+      cmd-*.ps1) echo hello >"$out" ;;
+      *) echo ok >"$out" ;;
+    esac
+    [ "${FAKE_EXEC_FAIL:-}" = "$sname" ] && exit 1
+    exit 0 ;;
+esac
+exit 0
+EOF2
+  cat >"$pb/tailscale" <<'EOF2'
+#!/usr/bin/env bash
+[ -z "${FAKE_TS_NONE:-}" ] || exit 1
+[ "$1 $2" = "ip -4" ] && echo 127.0.0.1
+exit 0
+EOF2
+  cat >"$pb/powershell.exe" <<'EOF2'
+#!/usr/bin/env bash
+[ -z "${FAKE_PS_FAIL:-}" ] || exit 1
+echo ADDR=127.0.0.1
+exec sleep 300
+EOF2
+  chmod +x "$pb/wsb" "$pb/tailscale" "$pb/powershell.exe"
+  pc_env() { # $1=名前（<state>=$pb/$1・偽の置き場=$pb/$1.f）以降=環境変数（RUNNING=<id> は動いている Sandbox の初期値）
+    local n="$1" a envs=(); shift
+    mkdir -p "$pb/$n" "$pb/$n.f"; : >"$pb/$n.f/running"
+    for a in "$@"; do case "$a" in RUNNING=*) echo "${a#RUNNING=}" >>"$pb/$n.f/running" ;; *) envs+=("$a") ;; esac; done
+    env -i PATH="$seat_path" HOME="$t/home" TMPDIR="$t" FAKE_DIR="$pb/$n.f" FAKE_STATE="$pb/$n" FAKE_SHARE_DEFAULT=1 \
+      TSUKAU_TEST_WSB="$pb/wsb" TSUKAU_TEST_TAILSCALE="$pb/tailscale" TSUKAU_TEST_POWERSHELL="$pb/powershell.exe" \
+      TSUKAU_TEST_SHARE_ROOT="$pb/share" TSUKAU_TEST_WINPATH=identity TSUKAU_TEST_CONNECT_WAIT=0.2 \
+      ASHIATO_TSUKAU_PC_ZIPS="$pb/zips-ok" TSUKAU_EVIDENCE="$pb/$n.ev" \
+      FAKE_PROBE_pre="tail4=connected lan=connected ext=reach" FAKE_PROBE_post="tail4=timeout lan=timeout ext=reach" \
+      FAKE_PROBE_full="tail4=timeout lan=timeout ext=no" "${envs[@]}"
+  }
+  pc_up() { local n="$1"; shift; pc_env "$n" "$@" timeout 120 bash "$hook" up "$repo" "$pb/$n" pc >"$pb/$n.out" 2>&1; }
+  pclog() { echo "$pb/$1.f/wsb.log"; }
+  ordered() { # $1=記録のファイル。以降の正規表現がこの順に（それぞれ最初の行で）並ぶ
+    local log="$1" prev=0 n p; shift
+    for p in "$@"; do n="$(grep -n -- "$p" "$log" | head -n 1 | cut -d: -f1)"; { [ -n "$n" ] && [ "$n" -gt "$prev" ]; } || return 1; prev="$n"; done
+  }
+  local pcgood="exec id=sb-1 role=System script="
+
+  # Scenario: 別の Sandbox が動いていれば、立てずに断る
+  pc_up pc1 RUNNING=sb-other
+  chk "ready に UNAVAILABLE= があり、wsb start は呼ばれない" \
+    'grep -q "^UNAVAILABLE=" "$pb/pc1/ready" && ! grep -qx start "$(pclog pc1)" 2>/dev/null'
+
+  # Scenario: 配る zip が無ければ、立てずに断る
+  pc_up pc2 ASHIATO_TSUKAU_PC_ZIPS="$pb/zips-none"
+  chk "ready に UNAVAILABLE= があり、理由に tools/tsukau/build-pc.sh があり、wsb start は呼ばれない" \
+    'grep "^UNAVAILABLE=" "$pb/pc2/ready" | grep -q "tools/tsukau/build-pc.sh" && ! grep -qx start "$(pclog pc2)" 2>/dev/null'
+
+  # --- 全部が通る 1 回目。後の Scenario がこの回を見る
+  pc_up pc3 || ng "PC の相手が rc≠0 で終わった: $(cat "$pb/pc3.out")"
+  local log3 guide3 ready3; log3="$(pclog pc3)"; ready3="$pb/pc3/ready"; guide3="$(sed -n 's/^GUIDE=//p' "$ready3")"
+
+  # Scenario: Sandbox は網をつないで起こす
+  chk "wsb start は 1 回だけ呼ばれ、渡した設定に <Networking>Disable</Networking> も網の要素も無く、メモリは 4096 MB で zip は読むだけ" \
+    '[ "$(grep -cx start "$log3")" = 1 ] && ! grep -qi "networking" "$pb/pc3.f/start.xml" && grep -q "<MemoryInMB>4096<" "$pb/pc3.f/start.xml" \
+      && grep -q "tsukau.zips</SandboxFolder><ReadOnly>true<" "$pb/pc3.f/start.xml" && grep -q "tsukau.share</SandboxFolder><ReadOnly>false<" "$pb/pc3.f/start.xml"'
+
+  # Scenario: 何かを入れる前に、塞いで確かめる
+  chk "塞ぐ前の確かめ・塞ぐ台本・塞いだ後の確かめが、この順に、サーバのインストールより先に呼ばれる" \
+    'ordered "$log3" "script=probe.ps1 args=pre" "script=block.ps1 args=allow-external" "script=probe.ps1 args=post" "script=install-server.ps1"'
+
+  # Scenario: 通す外の宛先は、私設網と手元の網の範囲を含まない
+  v4() { printf '%d.%d.%d.%d' "$@"; }
+  bash "$hook" --print-net-rules >"$t/rules.txt"
+  chk "見本のうち外の宛先だけがどれかの範囲に入り、私設網・3 つの私用・リンクローカル・IPv6 の私設網と私用とリンクローカル・マルチキャストは入らない" \
+    'python3 -I - "$t/rules.txt" "$(v4 100 100 1 2)" "$(v4 10 1 2 3)" "$(v4 172 20 1 1)" "$(v4 192 168 1 1)" "$(v4 169 254 1 1)" "$(v4 224 0 0 251)" "$(v4 8 8 8 8)" <<PY
+import ipaddress, sys
+rng = []
+for line in open(sys.argv[1]):
+    lo, hi = line.strip().split("-")
+    rng.append((ipaddress.ip_address(lo), ipaddress.ip_address(hi)))
+def inside(a):
+    a = ipaddress.ip_address(a)
+    return any(l.version == a.version and l <= a <= h for l, h in rng)
+v4s = sys.argv[2:8]
+outside4 = sys.argv[8]
+v6 = ["fd7a:115c:a1e0::1", "fd00::1", "fe80::1", "ff02::1"]
+ok = inside(outside4) and inside("2606:4700::1111")
+ok = ok and not any(inside(a) for a in v4s + v6)
+sys.exit(0 if ok else 1)
+PY'
+
+  # Scenario: 一時の口を立てられなければ、何も入れずに断る
+  pc_up pc6 FAKE_TS_NONE=1
+  chk "ready に UNAVAILABLE= があり、理由に一時の口の名前があり、サーバのインストールも connect も呼ばれない" \
+    'grep "^UNAVAILABLE=" "$pb/pc6/ready" | grep -q "私設網の口" && ! grep -q "install-server.ps1\|^connect" "$(pclog pc6)"'
+
+  # Scenario: 塞ぐ前に一時の口に届かなければ、確かめられないとして何も入れずに断る
+  pc_up pc7 FAKE_PROBE_pre="tail4=timeout lan=timeout ext=reach"
+  chk "ready に UNAVAILABLE= があり、サーバのインストールも connect も呼ばれず、塞ぐ台本も呼ばれない" \
+    'grep -q "^UNAVAILABLE=" "$pb/pc7/ready" && ! grep -q "install-server.ps1\|^connect\|block.ps1" "$(pclog pc7)"'
+
+  # Scenario: 私設網か手元の網に届いたら、外向きを全部塞いで確かめ直す
+  pc_up pc8 FAKE_PROBE_post="tail4=connected lan=timeout ext=reach"
+  chk "全部塞ぐ台本がインストールより先に呼ばれ、ready に UNAVAILABLE= は無く INFO_NET=全部塞いだ があり、案内に「外向きを全部塞いだ」がある" \
+    'ordered "$(pclog pc8)" "script=block.ps1 args=allow-external" "script=block.ps1 args=all$" "script=probe.ps1 args=full" "script=install-server.ps1" \
+      && ! grep -q "^UNAVAILABLE=" "$pb/pc8/ready" && grep -qx "INFO_NET=全部塞いだ" "$pb/pc8/ready" \
+      && grep -q "外向きを全部塞いだ" "$(sed -n "s/^GUIDE=//p" "$pb/pc8/ready")"'
+
+  # Scenario: 全部塞いでも届くなら、何も入れずに断る
+  pc_up pc9 FAKE_PROBE_post="tail4=connected lan=timeout ext=reach" FAKE_PROBE_full="tail4=refused lan=timeout ext=no"
+  chk "ready に UNAVAILABLE= があり、サーバのインストールも connect も呼ばれない" \
+    'grep -q "^UNAVAILABLE=" "$pb/pc9/ready" && ! grep -q "install-server.ps1\|^connect" "$(pclog pc9)"'
+
+  # Scenario: 外にだけ届かなければ、続けて案内に書く
+  pc_up pc10 FAKE_PROBE_post="tail4=timeout lan=timeout ext=no"
+  chk "サーバのインストールが呼ばれ、ready に UNAVAILABLE= は無く、INFO_NET=外に届かない と案内の「外に届かなかった」がある" \
+    'grep -q "install-server.ps1" "$(pclog pc10)" && ! grep -q "^UNAVAILABLE=" "$pb/pc10/ready" && grep -qx "INFO_NET=外に届かない" "$pb/pc10/ready" \
+      && grep -q "外に届かなかった" "$(sed -n "s/^GUIDE=//p" "$pb/pc10/ready")"'
+
+  # Scenario: 立てるときは、塞いで確かめ、サーバを入れ、窓を開き、利用者のセッションで PC の収集アプリを起こしてから案内を置く
+  chk "start・確かめ・塞ぐ・確かめ・インストール・connect --id sb-1・ExistingLogin の収集アプリの順で、その時点では ready が無く、その後に ready がある" \
+    'ordered "$log3" "^start$" "script=probe.ps1 args=pre" "script=block.ps1 args=allow-external" "script=probe.ps1 args=post" \
+        "role=System script=install-server.ps1" "^connect --id sb-1" "role=ExistingLogin script=start-collector.ps1" \
+      && grep -qx "ready_exists=0" "$log3" && [ -f "$ready3" ] && grep -q "^INFO_NET=塞いだ$" "$ready3" && grep -q "^INFO_COMMIT=$head$" "$ready3"'
+
+  # Scenario: PC の相手は、本人の合言葉でなく、その場の合言葉で入れる
+  printf 'WEB_PASSWORD=honnin-no-aikotoba\n' >"$repo/.env"
+  pc_up pc12
+  chk "インストールの台本が受けた合言葉は 48 字の乱数で本人のでなく、偽の wsb の記録・案内・出力のどこにも本人の合言葉は無く、渡し口の pw.txt は残らない" \
+    '[ "$(wc -c <"$pb/pc12.f/pw-seen")" = 49 ] && ! grep -q honnin "$pb/pc12.f/pw-seen" && ! grep -rq honnin "$pb/pc12.f" "$pb/pc12" "$pb/pc12.out" \
+      && [ -z "$(find "$pb/share" -name pw.txt)" ]'
+  rm -f "$repo/.env"
+
+  # Scenario: Sandbox の中のコマンドは、利用者のセッションで走り、出力が返る
+  mkdir -p "$pb/ex" "$pb/ex.f" "$pb/ex.share"; echo sb-1 >"$pb/ex/sandbox-id"; echo "$pb/ex.share" >"$pb/ex/share-dir"
+  local exout
+  exout="$(env -i PATH="$seat_path" FAKE_DIR="$pb/ex.f" FAKE_SHARE="$pb/ex.share" TSUKAU_TEST_WSB="$pb/wsb" TSUKAU_STATE="$pb/ex" \
+    bash "$HOOK_DIR/pc.sh" exec 'Write-Output hello' 2>&1)"
+  chk "偽の wsb は exec --id sb-1 -r ExistingLogin で呼ばれ、pc.sh の標準出力は hello である" \
+    'grep -q "exec id=sb-1 role=ExistingLogin script=" "$pb/ex.f/wsb.log" && [ "$exout" = hello ]'
+
+  # Scenario: PC の案内は、口と網と触らないものを書く
+  chk "案内に pc.sh exec・pc.sh shot・UI Automation と SendKeys・「私設網と手元の網は塞いで」・C:\\ProgramData\\ashiato・.env・「触らない」がある" \
+    'grep -q "tools/tsukau/pc.sh exec" "$guide3" && grep -q "tools/tsukau/pc.sh shot" "$guide3" && grep -q "UI Automation" "$guide3" && grep -q SendKeys "$guide3" \
+      && grep -q "私設網と手元の網は塞いで" "$guide3" && grep -qF "C:\\ProgramData\\ashiato" "$guide3" && grep -qF ".env" "$guide3" && grep -q "触らない" "$guide3"'
+
+  # --- 片付け: <state> に sb-1 が残り、動いているのは sb-1 と sb-other
+  down_state() { # $1=名前 以降=環境変数
+    local n="$1"; shift
+    mkdir -p "$pb/$n" "$pb/$n.share"; echo sb-1 >"$pb/$n/sandbox-id"; echo "$pb/$n.share" >"$pb/$n/share-dir"
+    pc_env "$n" RUNNING=sb-1 RUNNING=sb-other FAKE_SHARE="$pb/$n.share" "$@" bash "$hook" down "$repo" "$pb/$n" pc >"$pb/$n.out" 2>&1
+    echo $? >"$pb/$n.rc"
+  }
+  down_state dn1
+
+  # Scenario: 片付けは、中のログを写してから自分の Sandbox だけを止める
+  chk "ログを共有のフォルダへ写す exec --id sb-1 が stop --id sb-1 より先に呼ばれ、\$TSUKAU_EVIDENCE/pc-logs/ に写したファイルがある" \
+    'ordered "$(pclog dn1)" "role=System script=collect-logs.ps1" "^stop --id sb-1" && [ -s "$pb/dn1.ev/pc-logs/system-events.txt" ]'
+
+  # Scenario: 片付けは、自分の Sandbox だけを止める
+  chk "stop は sb-1 にだけ 1 回呼ばれ、sb-other への呼び出しは 1 つも無く、rc=0" \
+    '[ "$(grep -c "^stop" "$(pclog dn1)")" = 1 ] && ! grep -q "sb-other" "$(pclog dn1)" && [ "$(cat "$pb/dn1.rc")" = 0 ]'
+
+  # Scenario: 止めた後も自分の Sandbox が動いていれば、片付けは非 0 で終わる
+  down_state dn2 FAKE_STOP_LEAVES=1
+  chk "stop の後も sb-1 が動いていると返す偽の wsb では、rc≠0 で終わる" \
+    '[ "$(cat "$pb/dn2.rc")" != 0 ]'
+
+
   [ "$fail" = 0 ] || { echo "env-hook.sh --self-test: 落ちた" >&2; return 1; }
   echo "env-hook.sh --self-test: 通った"
 }
@@ -380,6 +821,7 @@ PY'
 
 case "${1:-}" in
   --self-test) self_test; exit $? ;;
+  --print-net-rules) net_rules; exit 0 ;;
   up|down) ;;
   *) usage ;;
 esac
@@ -388,9 +830,9 @@ cmd="$1"; REPO="${2:-}"; STATE="${3:-}"; target="${4:-}"
 REPO="$(cd "$REPO" && pwd)"; STATE="$(cd "$STATE" && pwd)"
 
 case "$target" in
-  web) "${cmd}_web" ;;
-  pc|android)
-    sub="$HOOK_DIR/$([ "$target" = pc ] && echo pc.sh || echo phone.sh)"
+  web | pc) "${cmd}_${target}" ;;
+  android)
+    sub="$HOOK_DIR/phone.sh"
     if [ -x "$sub" ]; then exec "$sub" "$cmd" "$REPO" "$STATE" "$target"; fi
     if [ "$cmd" = up ]; then unavailable "$target の相手を立てる台本がまだ無い"; fi
     exit 0 ;;
