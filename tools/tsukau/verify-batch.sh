@@ -13,13 +13,15 @@ PURPOSE_MAX=120
 
 # $1=tag。確認バッチ <tag> に入れる merge を古い順に「<merge> TAB <head の枝名>」で出す
 batch_merges() {
-  local tag="$1" line sha subj
-  git log --merges --first-parent --reverse --format='%H%x09%s' origin/main..HEAD 2>/dev/null |
-    while IFS=$'\t' read -r sha subj; do
-      if [[ "$subj" =~ ^verify:\ \#[0-9]+\ (.+)\ を確認バッチ\ (.+)\ に入れる$ ]] && [[ "${BASH_REMATCH[2]}" == "$tag" ]]; then
-        printf '%s\t%s\n' "$sha" "${BASH_REMATCH[1]}"
-      fi
-    done
+  local tag="$1" log sha subj
+  # git の失敗（origin/main が無い・木でない）は握りつぶさず、呼び出し元へ rc≠0 で返す
+  log="$(git log --merges --first-parent --reverse --format='%H%x09%s' origin/main..HEAD)" || return 1
+  while IFS=$'\t' read -r sha subj; do
+    [[ -z "$sha" ]] && continue
+    if [[ "$subj" =~ ^verify:\ \#[0-9]+\ (.+)\ を確認バッチ\ (.+)\ に入れる$ ]] && [[ "${BASH_REMATCH[2]}" == "$tag" ]]; then
+      printf '%s\t%s\n' "$sha" "${BASH_REMATCH[1]}"
+    fi
+  done <<<"$log"
 }
 
 # $1=ファイル名 → 数えない（試験の置き場）なら 0
@@ -100,20 +102,25 @@ PY
 }
 
 scopes() {
-  local tag="$1" sha branch head id t text
+  local tag="$1" sha branch head id t text merges names targets
   local -A seen=()
   local rows=""
+  git rev-parse --verify -q origin/main >/dev/null ||
+    { echo "verify-batch.sh: origin/main が無い、または git の木ではない（範囲を決められない）" >&2; return 1; }
+  merges="$(batch_merges "$tag")" || return 1
   while IFS=$'\t' read -r sha branch; do
     [[ -z "$sha" ]] && continue
     [[ "$branch" =~ (^|/)(st|ch)([0-9]+)- ]] || continue
     id="$(printf '%s%s' "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" | tr '[:lower:]' '[:upper:]')"
     head="$(git rev-parse "$sha^2")"
     text="$(scope_text "$id")"
+    names="$(git diff --name-only "$sha^1" "$sha")"
+    targets="$(targets_of <<<"$names")"
     while IFS= read -r t; do
       [[ -z "$t" ]] && continue
       rows+="$t"$'\t'"$id"$'\t'"$head"$'\t'"$text"$'\n'
-    done < <(git diff --name-only "$sha^1" "$sha" | targets_of)
-  done < <(batch_merges "$tag")
+    done <<<"$targets"
+  done <<<"$merges"
   local want
   for want in web pc android; do
     while IFS=$'\t' read -r t id head text; do
@@ -244,6 +251,15 @@ self_test() {
   git -C "$d" add -A; git -C "$d" commit -q -m x; git -C "$d" checkout -q batch
   git -C "$d" merge -q --no-ff -m "verify: #9 feat/st12-x を確認バッチ t0 に入れる" feat/st12-x
   check "別の tag は入れない" "" "$(cd "$d" && "$self" --scopes t1)"
+
+  # origin/main が無い木・git の木でない所では、空を出さず rc≠0 で止まる
+  d="$t/i"; mkdir -p "$d"; git init -q -b main "$d"
+  local rc=0
+  (cd "$d" && "$self" --scopes t1 >/dev/null 2>&1) || rc=$?
+  check "origin/main が無ければ rc≠0" "1" "$rc"
+  rc=0
+  (cd "$t" && GIT_DIR="$t/no-such-git-dir" "$self" --scopes t1 >/dev/null 2>&1) || rc=$?
+  check "git の木でなければ rc≠0" "1" "$rc"
 
   trap - EXIT
   rm -rf "$t"
