@@ -162,7 +162,7 @@
 
 ## Task 7: PC の相手
 
-- [ ] 7.1 `tools/tsukau/env-hook.sh` に PC の相手（design D3・D4・D6・spec の PC の Requirement）と `tools/tsukau/pc.sh`（`exec` / `shot`）を書く。`up` の順:
+- [x] 7.1 `tools/tsukau/env-hook.sh` に PC の相手（design D3・D4・D6・spec の PC の Requirement）と `tools/tsukau/pc.sh`（`exec` / `shot`）を書く。`up` の順:
   `wsb list` で動いている Sandbox があれば `UNAVAILABLE=` → 配る zip（`ASHIATO_TSUKAU_PC_ZIPS` か `dist/tsukau-pc/<HEAD>/`）が無ければ `UNAVAILABLE=`（理由に `tools/tsukau/build-pc.sh`）→
   `.wsb`（`<Networking>` を書かない（網をつなぐ）・共有のフォルダ 2 つ（zip は読むだけ・やり取りは書ける）・メモリ 4096 MB）で `wsb start` → id を `<state>/sandbox-id` へ →
   一時の口を立てる（WSL 側でこの PC の私設網の宛先（`tailscale ip -4`・あれば `-6`）に、Windows 側でこの PC の手元の網のアドレスに（`powershell.exe` の TcpListener）、空いている port で待ち受ける。立てられなければ `UNAVAILABLE=`（理由に口の名前）。design D26（仮））→
