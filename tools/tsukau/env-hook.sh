@@ -335,7 +335,8 @@ up_pc() {
 
   # 塞ぐ（外向きの既定を塞ぎ、外の範囲と既定のゲートウェイの 53 番だけ通す）。塞いだ後の同じ口は時間切れになるはず
   mapfile -t ranges < <(net_rules)
-  pcrun System block.ps1 allow-external "${ranges[@]}" >/dev/null || unavailable "Sandbox の中のファイアウォールを塞げない"
+  out="$(pcrun System block.ps1 allow-external "${ranges[@]}")" || unavailable "Sandbox の中のファイアウォールを塞げない"
+  [ "$(probe_val mode "$out")" = allow-external ] || unavailable "ファイアウォールを塞いだ印（mode=allow-external）が無い"
   reached_any() { # 塞いだ後の出力 $1 で、どれかの口が塞がれていない（時間切れ・届かない・拒否でない）か
     local o="$1" s
     for t in "${targets[@]}"; do
@@ -347,7 +348,8 @@ up_pc() {
   out="$(pcrun System probe.ps1 post "${targets[@]}")" || true
   if reached_any "$out"; then
     # 塞げていない: 網を切る側に倒す。外を通す規則も外して、全部塞いで確かめ直す
-    pcrun System block.ps1 all >/dev/null || unavailable "外向きを全部塞ぐ台本が落ちた"
+    out="$(pcrun System block.ps1 all)" || unavailable "外向きを全部塞ぐ台本が落ちた"
+    [ "$(probe_val mode "$out")" = all ] || unavailable "全部塞いだ印（mode=all）が無い"
     out="$(pcrun System probe.ps1 full "${targets[@]}")" || true
     if reached_any "$out"; then unavailable "外向きを全部塞いでも私設網か手元の網の口に届く。何も入れない"; fi
     net="全部塞いだ"
@@ -359,14 +361,14 @@ up_pc() {
   # 入れる: その場の乱数の合言葉で、サーバを（--repo の .env は読まない。合言葉は共有のフォルダを通して渡し、台本が読んで消す）
   pw="$(openssl rand -hex 24)"
   ( umask 077; printf '%s\n' "$pw" >"$share/in/pw.txt" )
-  pcrun System install-server.ps1 >"$STATE/install.out" 2>&1 || { tail -n 3 "$STATE/install.out" >&2; unavailable "サーバを入れられない（$STATE/install.out）"; }
+  pcrun System install-server.ps1 >"$STATE/install.out" 2>&1 && grep -q '^server=ok' "$STATE/install.out" || { rm -f "$share/in/pw.txt"; tail -n 3 "$STATE/install.out" >&2; unavailable "サーバを入れられない（$STATE/install.out）"; }
   rm -f "$share/in/pw.txt"
 
   # 窓を本人のデスクトップに開く → 利用者のセッションで PC の収集アプリを起こす
   "$wsb" connect --id "$id" >"$STATE/connect.log" 2>&1 &
   echo $! >"$STATE/connect.pid"
   sleep "${TSUKAU_TEST_CONNECT_WAIT:-5}"  # timing-ok: 窓が開くまでの待ち
-  pcrun ExistingLogin start-collector.ps1 >"$STATE/collector.out" 2>&1 || { tail -n 3 "$STATE/collector.out" >&2; unavailable "PC の収集アプリを起こせない（$STATE/collector.out）"; }
+  pcrun ExistingLogin start-collector.ps1 >"$STATE/collector.out" 2>&1 && grep -q '^collector=running' "$STATE/collector.out" || { tail -n 3 "$STATE/collector.out" >&2; unavailable "PC の収集アプリを起こせない（$STATE/collector.out）"; }
 
   local pcsh="$HOOK_DIR/pc.sh" note_net
   case "$net" in
@@ -434,7 +436,9 @@ down_pc() {
   share="$(cat "$STATE/share-dir" 2>/dev/null)" || share=""
   zipdir="$(cat "$STATE/zips-dir" 2>/dev/null)" || zipdir=""
   ev="${TSUKAU_EVIDENCE:-$STATE/evidence}/pc-logs"
-  if [ -n "$id" ] && [ -n "$wsb" ]; then
+  if [ -n "$id" ] && [ -z "$wsb" ]; then
+    left="$left wsb無し（sandbox:$id を止められない）"
+  elif [ -n "$id" ]; then
     # 止める前に、Sandbox の中のログを共有のフォルダへ写させ、証拠の置き場へ写す（design D3）
     pcrun System collect-logs.ps1 >/dev/null 2>&1 || true
     mkdir -p "$ev"
@@ -442,7 +446,8 @@ down_pc() {
     else echo "Sandbox の中のログを写せなかった（共有のフォルダに logs が無い）" >"$ev/NOT-COPIED.txt"; fi
     pid="$(cat "$STATE/connect.pid" 2>/dev/null)" && [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
     "$wsb" stop --id "$id" >/dev/null 2>&1 || true
-    wsb_running "$wsb" | grep -qxF "$id" && left="$left sandbox:$id"
+    if ! timeout 20 "$wsb" list >"$STATE/wsb-list.out" 2>/dev/null; then left="$left wsb-list（動いているか確かめられない）"
+    elif tr -d '\r' <"$STATE/wsb-list.out" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -qxF "$id"; then left="$left sandbox:$id"; fi
   fi
   if [ -z "$left" ] && [ -n "$share" ]; then rm -rf "$share" "$zipdir" 2>/dev/null; fi
   [ -z "$share" ] || [ ! -e "$share" ] || left="$left share"
@@ -633,7 +638,7 @@ PY'
 d="${FAKE_DIR:?}"; log="$d/wsb.log"; mkdir -p "$d"
 cmd="${1:-}"; shift || true
 case "$cmd" in
-  list) cat "$d/running" 2>/dev/null; exit 0 ;;
+  list) [ -z "${FAKE_LIST_FAILS:-}" ] || exit 1; cat "$d/running" 2>/dev/null; exit 0 ;;
   start) echo start >>"$log"; printf '%s\n' "$2" >"$d/start.xml"; echo sb-1 >>"$d/running"
     echo "Windows Sandbox environment started successfully. Id: sb-1"; exit 0 ;;
   connect) echo "connect $*" >>"$log"; exit 0 ;;
@@ -649,7 +654,8 @@ case "$cmd" in
     case "$sname" in
       probe.ps1) v="FAKE_PROBE_$1"; printf '%s\n' ${!v} >"$out" ;;
       install-server.ps1) cp "$share/in/pw.txt" "$d/pw-seen"; rm -f "$share/in/pw.txt"; echo server=ok >"$out" ;;
-      start-collector.ps1) echo "ready_exists=$([ -e "${FAKE_STATE:-/nonexistent}/ready" ] && echo 1 || echo 0)" >>"$log"; echo ok >"$out" ;;
+      start-collector.ps1) echo "ready_exists=$([ -e "${FAKE_STATE:-/nonexistent}/ready" ] && echo 1 || echo 0)" >>"$log"; echo collector=running >"$out" ;;
+      block.ps1) echo "mode=$1" >"$out" ;;
       collect-logs.ps1) mkdir -p "$share/logs"; echo events >"$share/logs/system-events.txt"; echo ok >"$out" ;;
       cmd-*.ps1) echo hello >"$out" ;;
       *) echo ok >"$out" ;;
@@ -811,6 +817,11 @@ PY'
   down_state dn2 FAKE_STOP_LEAVES=1
   chk "stop の後も sb-1 が動いていると返す偽の wsb では、rc≠0 で終わる" \
     '[ "$(cat "$pb/dn2.rc")" != 0 ]'
+
+  # 上の Scenario の続き: 動いているか確かめられない（wsb list の失敗）ことも、残りとして返す
+  down_state dn3 FAKE_LIST_FAILS=1
+  chk "wsb list が失敗する偽の wsb では、動いていないと読まず rc≠0 で終わる" \
+    '[ "$(cat "$pb/dn3.rc")" != 0 ] && grep -q "wsb-list" "$pb/dn3.out"'
 
 
   [ "$fail" = 0 ] || { echo "env-hook.sh --self-test: 落ちた" >&2; return 1; }
