@@ -52,7 +52,7 @@
 
 ## Task 3: 範囲と相手を決める
 
-- [ ] 3.1 `tools/tsukau/verify-batch.sh` を作り、範囲と相手を決める部分（design D2・spec の範囲の Requirement）と `--self-test`・`--scopes`（求めた範囲を相手ごとに出すだけ。席は呼ばない）を置く。
+- [x] 3.1 `tools/tsukau/verify-batch.sh` を作り、範囲と相手を決める部分（design D2・spec の範囲の Requirement）と `--self-test`・`--scopes`（求めた範囲を相手ごとに出すだけ。席は呼ばない）を置く。
   入力は cwd の確認バッチの作業ツリーと `<tag>`。`git log --merges --first-parent origin/main..HEAD` の件名「verify: #<PR> <head> を確認バッチ <tag> に入れる」、`git diff --name-only <merge>^1 <merge>`、
   `docs/stories/ST<NN>.md`・`docs/changes/CH<NN>.md` の front matter の `title` と「## 価値」の節の、`>` でも `（` でも始まらない最初の段落の 1 行目（120 字で切る）。
   `--scopes` は相手を `web`・`pc`・`android` の順に出し、行ごとに ID と PR のいちばん新しいコミット（merge の 2 つ目の親）を持つ（D10 の突き合わせに使う）
