@@ -131,7 +131,15 @@ PY
 
 public_title() { # 標準入力の題 → 標準出力
   local env_file="$PWD/.env" tmp
-  [[ "${1:-}" == "--env" ]] && { env_file="${2:?--env にファイルを渡す}"; }
+  # 明示した --env が読めない・未知の引数は、秘密を含む題をそのまま出さないよう rc≠0 で止める（D12）
+  if [[ $# -gt 0 ]]; then
+    if [[ "$1" == "--env" && $# -eq 2 && -f "$2" && -r "$2" ]]; then
+      env_file="$2"
+    else
+      echo "public-title: 引数が不正か --env のファイルを読めない: $*" >&2
+      return 2
+    fi
+  fi
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/tsukau-title.XXXXXX")"
   trap 'rm -rf "$tmp"' RETURN
   cat > "$tmp/titles"
@@ -144,7 +152,7 @@ public_title() { # 標準入力の題 → 標準出力
 }
 
 self_test() {
-  local t fail=0 out n
+  local t fail=0 out n rc_a
   t="$(mktemp -d "${TMPDIR:-/tmp}/ch21-tsukau.XXXXXX")"
   trap 'rm -rf "$t"' RETURN
   ok() { echo "OK $*"; }
@@ -177,6 +185,11 @@ self_test() {
   # --env で別のファイルを指しても読む（処置が別の cwd で呼ぶ）
   out="$(cd "$t/cwd" && printf '%s\n' 'honnin-no-aikotoba で入れない' | "$root/tools/tsukau/public-title.sh" --env "$t/envcwd/.env")"
   [[ "$out" == "$HIDDEN" ]] && ok --env の値の題を伏せた || ng "--env が効かない: $out"
+  # 明示した --env が無い・未知の引数なら、題を 1 行も出さず rc≠0
+  out="$(cd "$t/cwd" && printf '%s\n' 'honnin-no-aikotoba で入れない' | "$root/tools/tsukau/public-title.sh" --env "$t/no-such.env" 2>/dev/null)" && rc_a=0 || rc_a=$?
+  [[ $rc_a -ne 0 && -z "$out" ]] && ok --env が読めなければ止めた || ng "--env が読めないのに止まらない（rc=$rc_a）: $out"
+  out="$(cd "$t/cwd" && printf '%s\n' '並びがおかしい' | "$root/tools/tsukau/public-title.sh" --unknown 2>/dev/null)" && rc_a=0 || rc_a=$?
+  [[ $rc_a -ne 0 && -z "$out" ]] && ok 未知の引数で止めた || ng "未知の引数で止まらない（rc=$rc_a）: $out"
   # 私設網の名前（取れれば）
   printf '#!/usr/bin/env bash\necho '"'"'{"MagicDNSSuffix":"tail-zz1.example"}'"'"'\n' > "$t/tailscale"; chmod +x "$t/tailscale"
   out="$(cd "$t/cwd" && printf '%s\n' 'tail-zz1.example が引けない' '並びがおかしい' \
