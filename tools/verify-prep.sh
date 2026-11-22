@@ -149,5 +149,15 @@ Android: $android_note。接続先は \`~/.gradle/gradle.properties\` の \`ashi
 成果物: \`$out/\`（ashiato-server / web / $( [ -n "$apk" ] && echo app-debug.apk || echo "APK なし" ) / run.sh）。ソースは verify ブランチの head。
 EOF
 
+# ---- 使ってみる席（CH21）
+# 席の呼び出しが落ちても・終わらなくても準備は続ける（上限は verify-batch.sh --print-limits の total_s と同じ）。manifest.md には足すだけ
+if seat_para="$(timeout -k 60 "${TSUKAU_TEST_PREP_LIMIT_S:-9360}" tools/tsukau/verify-batch.sh "$tag")" && [ -n "$seat_para" ]; then
+  :
+else
+  seat_para="使ってみる席: 呼べなかった（\`tools/tsukau/verify-batch.sh\` が非 0 で終わったか、上限で打ち切った）"
+fi
+printf '\n%s\n' "$seat_para" >> "$out/manifest.md"
+# ---- 使ってみる席の終わり
+
 echo "== 出来た: $out/"
 ls -1 "$out"

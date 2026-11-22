@@ -1329,6 +1329,47 @@ test_seat() {
   check "目録の pc は skipped" "skipped" "$(tj "$d" t5 'd["targets"][1]["state"]')"
 }
 
+# 確認バッチの準備（tools/verify-prep.sh）の、席を呼ぶ部分（CH21 Task 5）。注釈で挟んだ部分だけを切り出して走らせる
+test_prep() {
+  local prep part d rc lim n_before
+  prep="$(dirname "$SELF")/../verify-prep.sh"
+  part="$T/prep-part.sh"
+  sed -n '/^# ---- 使ってみる席（CH21）/,/^# ---- 使ってみる席の終わり/p' "$prep" >"$part"
+  run_part() { # $1=置き場 $2=偽の台本の本文 $3=上限の秒数（空なら既定）
+    local d="$1"
+    mkdir -p "$d/tools/tsukau" "$d/dist/verify-t"
+    printf '#!/usr/bin/env bash\n%s\n' "$2" >"$d/tools/tsukau/verify-batch.sh"
+    chmod +x "$d/tools/tsukau/verify-batch.sh"
+    printf '既存の段落\n' >"$d/dist/verify-t/manifest.md"
+    PREP_RC=0
+    ( cd "$d"; set -euo pipefail; tag=t; out=dist/verify-t
+      if [[ -n "$3" ]]; then export TSUKAU_TEST_PREP_LIMIT_S="$3"; fi
+      source "$part" ) >/dev/null 2>&1 || PREP_RC=$?
+  }
+  d="$T/prep1"
+  # Scenario: 席の呼び出しが落ちても、準備の rc は 0 のまま
+  run_part "$d" 'exit 1' ""
+  check "rc=0" "0" "$PREP_RC"
+  check "呼べなかった段落が足される" "1" "$(grep -c '^使ってみる席: 呼べなかった' "$d/dist/verify-t/manifest.md" || true)"
+  check "既存の段落は先頭に残る" "既存の段落" "$(head -1 "$d/dist/verify-t/manifest.md")"
+  d="$T/prep2"
+  # Scenario: 席の呼び出しが終わらなくても、上限で打ち切って準備を続ける
+  run_part "$d" 'exec sleep 1000' 2
+  check "rc=0（上限で打ち切った）" "0" "$PREP_RC"
+  check "打ち切ったので呼べなかった段落" "1" "$(grep -c '^使ってみる席: 呼べなかった' "$d/dist/verify-t/manifest.md" || true)"
+  d="$T/prep3"
+  run_part "$d" 'echo "画面: 試した（件数 1）"' ""
+  check "席の段落が空行を挟んで足される" $'既存の段落\n\n画面: 試した（件数 1）' "$(cat "$d/dist/verify-t/manifest.md")"
+  # Scenario: 準備の席の部分の上限は、席の呼び出しの全体の上限と同じ
+  lim="$(grep -o 'TSUKAU_TEST_PREP_LIMIT_S:-[0-9]*' "$part" | head -1 | sed 's/.*:-//')"
+  check "既定の上限 = total_s" "$("$SELF" --print-limits | sed -n 's/^total_s=//p')" "$lim"
+  # Scenario: 席の段落は、既存の段落の後に足すだけ
+  n_before="$(grep -n 'cat > "\$out/manifest.md"' "$prep" | head -1 | cut -d: -f1)"
+  check "挟んだ部分は manifest.md を書く行より後" "1" "$([[ -n "$n_before" && "$(grep -n '^# ---- 使ってみる席（CH21）' "$prep" | head -1 | cut -d: -f1)" -gt "$n_before" ]] && echo 1 || echo 0)"
+  check "挟んだ部分の manifest.md への書き込みは >> だけ" "0" "$(grep -E '(^|[^>])>[[:space:]]*"?\$out/manifest\.md' "$part" | wc -l)"
+  check "run.sh・ashiato-server・app-debug.apk・web/ を書かない" "0" "$(grep -cE 'run\.sh|ashiato-server|app-debug\.apk|\$out/web' "$part" || true)"
+}
+
 self_test() {
   local t
   t="$(mktemp -d "${TMPDIR:-/tmp}/ch21-tsukau.XXXXXX")"
@@ -1336,6 +1377,7 @@ self_test() {
   T="$t"
   test_scopes "$t"
   test_seat
+  test_prep
   trap - EXIT
   rm -rf "$t"
   if ((T_FAIL)); then echo "verify-batch --self-test: 失敗"; exit 1; fi
