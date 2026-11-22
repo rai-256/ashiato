@@ -38,7 +38,7 @@
 
 ## Task 2: 公開に出す題の台本
 
-- [ ] 2.1 `tools/tsukau/public-title.sh`（標準入力の題 1 行ずつ → 同じ数の行。`--self-test`）を作る（design D12・spec の公開の題の Requirement）: 利用者名（`id -un`）・ホスト名・私設網の名前（`tailscale status --json` の `MagicDNSSuffix`。取れなければ飛ばす）・
+- [x] 2.1 `tools/tsukau/public-title.sh`（標準入力の題 1 行ずつ → 同じ数の行。`--self-test`）を作る（design D12・spec の公開の題の Requirement）: 利用者名（`id -un`）・ホスト名・私設網の名前（`tailscale status --json` の `MagicDNSSuffix`。取れなければ飛ばす）・
   cwd の木の `.env` の 8 字以上の値・ホームや絶対パスの形・メールの形・IPv4 の形に当たる題と、台本を持つ使い捨ての作業ツリーに題を 1 行ずつ置き、`GIT_INDEX_FILE` の一時の index で stage して
   `tools/check-private.sh --staged`・`tools/check-secrets.sh --staged` に当てて落ちた行の題を「（題は手元の結果に）」に（検査を走らせられなければ全部を伏せる）。伏せなかった題は改行を空白・80 字・`@`→「＠」・`#<数字>`→「＃<数字>」。
   `--self-test` に置く印:
