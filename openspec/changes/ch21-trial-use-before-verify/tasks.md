@@ -69,7 +69,7 @@
 
 ## Task 4: 席を呼び、段落と目録を書く
 
-- [ ] 4.1 `tools/tsukau/verify-batch.sh <tag>` の本体を書く（design D8〜D11・D14・D21・spec の呼び方・目録・写すもの・新しく入ったものだけの Requirement）: 相手（`web`・`pc`・`android` の順）ごとに、範囲のものを D10 の試した記録（`<out_root>/verify-index/tried.jsonl`）と相手・ID・PR のいちばん新しいコミットの組で突き合わせ、席が終えた記録のあるものを外し、残りがあれば使い捨ての作業ツリー（D9）を作って harness2 を繋ぎ、
+- [x] 4.1 `tools/tsukau/verify-batch.sh <tag>` の本体を書く（design D8〜D11・D14・D21・spec の呼び方・目録・写すもの・新しく入ったものだけの Requirement）: 相手（`web`・`pc`・`android` の順）ごとに、範囲のものを D10 の試した記録（`<out_root>/verify-index/tried.jsonl`）と相手・ID・PR のいちばん新しいコミットの組で突き合わせ、席が終えた記録のあるものを外し、残りがあれば使い捨ての作業ツリー（D9）を作って harness2 を繋ぎ、
   `timeout -k 360 1860 python3 <作業ツリー>/scripts/tsukau.py run --repo <作業ツリー> --scope <範囲> --target <相手> --minutes 10 --tokens 200000 --label verify-<tag>` で呼ぶ。
   PC の範囲があれば、呼ぶ前に `timeout 2400 tools/tsukau/build-pc.sh "$PWD/dist/verify-<tag>/tsukau-pc"` で組み、絶対パスを `ASHIATO_TSUKAU_PC_ZIPS` で渡す。画面と携帯の相手には `$PWD/dist/verify-<tag>/ashiato-server` と `$PWD/dist/verify-<tag>/web` を `ASHIATO_TSUKAU_SERVER_BIN`・`ASHIATO_TSUKAU_WEB_DIST` で渡す。
   `tsukau.py` は、`PATH` から `$ANDROID_HOME` と `$ANDROID_SDK_ROOT` の下の置き場を外した環境で呼ぶ（ほかの置き場の並びは変えない。値が無いか空の変数は数えない。design D32）。席に渡す `PATH` を出す `--print-seat-path` を足す（4.3 が使う）。外した `PATH` で `command -v adb` か `command -v emulator` が見つかれば、どの相手も呼ばず、段落は「席を呼べなかった」・目録は `not_run`・理由は `tsukau.log` にだけ（design D33（仮））。
@@ -113,7 +113,7 @@
   `# Scenario: 前の回が落ちていたら、試していないものとして呼び直す`。
   「書く」Scenario は、それぞれ段落に `/home/`・`RESULT.md`・`.local/state`・`logs/env-down.log` が無いことを並べて見る
   検証: `tools/tsukau/verify-batch.sh --self-test` rc=0 / `bash -c 'test "$(grep -c "^ *# Scenario: " tools/tsukau/verify-batch.sh)" -ge 41'` rc=0
-- [ ] 4.2 確かめ直しの口を書く（design D27・spec の確かめ直しの Requirement）: `TSUKAU_RECHECK` のファイルがあれば、相手ごとに項目の候補の題（`run` の下の `result.json` の `candidates` から `id`（`C<n>`）で引く）を「直した違和感が直ったか: <題>」で範囲にし、
+- [x] 4.2 確かめ直しの口を書く（design D27・spec の確かめ直しの Requirement）: `TSUKAU_RECHECK` のファイルがあれば、相手ごとに項目の候補の題（`run` の下の `result.json` の `candidates` から `id`（`C<n>`）で引く）を「直した違和感が直ったか: <題>」で範囲にし、
   `--minutes 5 --tokens 100000` で呼ぶ。確かめ直しの範囲のほかは呼ばず、試した記録を読まず足さない（design D21）。目録の `recheck` に項目を書き、段落に「直した候補を確かめ直した」を足す。項目の無い相手は呼ばず「回さなかった（直した候補が無い）」・`state: skipped`。
   `--self-test` に足す印:
   `# Scenario: 確かめ直しは、直した候補の題だけを範囲に、5 分と 10 万で呼ぶ`・
@@ -121,7 +121,7 @@
   `# Scenario: 確かめ直しで項目の無い相手は、回さなかったと書く`
   検証: `tools/tsukau/verify-batch.sh --self-test` rc=0 / `bash -c 'test "$(grep -c "^ *# Scenario: " tools/tsukau/verify-batch.sh)" -ge 44'` rc=0
 
-- [ ] 4.3 `tools/tsukau/verify-batch.sh real-check-seat-path` を作る（design D32・review/spec.md R34）: `--print-seat-path` の `PATH` で本物の `claude -p` を起こし（`--permission-mode` は `HARNESS_PERMISSION_MODE` か `auto`。5 分・1 回だけ）、席の Bash で `command -v adb; command -v emulator; command -v git` を走らせてその出力をそのまま最後に返すよう頼み、
+- [x] 4.3 `tools/tsukau/verify-batch.sh real-check-seat-path` を作る（design D32・review/spec.md R34）: `--print-seat-path` の `PATH` で本物の `claude -p` を起こし（`--permission-mode` は `HARNESS_PERMISSION_MODE` か `auto`。5 分・1 回だけ）、席の Bash で `command -v adb; command -v emulator; command -v git` を走らせてその出力をそのまま最後に返すよう頼み、
   返った出力に `adb` と `emulator` の置き場が無く、`git` の置き場があることを見る。見る前に `echo "== Scenario: 本物の席の Bash で、adb と emulator が名前で見つからない"` を出す。`adb` か `emulator` が見つかれば、design D32 の反転条件に当たったと `review/` に書いて止める（A として人間に返す）。
   結果を `premises.md` の「この PC で `adb` と `emulator` が名前で見つかるのは…」の行の結果の欄に、`real-check-seat-path` の名前と日付を添えて書き足す（上流の 2026-11-22 の実測で確かさは 5。`verify-batch.sh` の組む `PATH` で確かめ直す）
   検証: `bash -c 'out="$(tools/tsukau/verify-batch.sh real-check-seat-path)" && printf "%s\n" "$out" | grep -q "== Scenario: 本物の席の Bash で、adb と emulator が名前で見つからない"'` rc=0 / `bash -c 'grep -E "^\| この PC で \`adb\` と \`emulator\`" openspec/changes/ch21-trial-use-before-verify/premises.md | grep -q "real-check-seat-path"'` rc=0
