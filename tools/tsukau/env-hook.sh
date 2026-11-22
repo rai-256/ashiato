@@ -94,10 +94,11 @@ EOF2
     mkdir -p "$archive_dir/inbox" "$archive_dir/downloads" "$archive_dir/copies" || exit 1
   fi
 
-  # 画面の preview は <tree>/web の vite を使う。置き場を渡されたときも依存は要る
-  if [ ! -d "$tree/web/node_modules" ]; then
+  # 画面の preview は <tree>/web の vite を使う。置き場を渡されたときも依存は要る。
+  # --repo の node_modules を symlink するのは置き場を渡されたときだけ（組むときは npm ci が中身を消すので、--repo を壊す）
+  if [ -n "$web_in" ] && [ ! -d "$tree/web/node_modules" ]; then
     if [ -d "$REPO/web/node_modules" ]; then ln -s "$REPO/web/node_modules" "$tree/web/node_modules"
-    elif [ -n "$web_in" ]; then (cd "$tree/web" && npm ci --no-audit --no-fund) || unavailable "画面の依存を入れられない"
+    else (cd "$tree/web" && npm ci --no-audit --no-fund) || unavailable "画面の依存を入れられない"
     fi
   fi
   t0=$SECONDS
@@ -227,7 +228,10 @@ EOF2
   cat >"$t/bin/npm" <<'EOF2'
 #!/usr/bin/env bash
 printf '%s\t%s\n' "$PWD" "npm $*" >>"${TSUKAU_TEST_BUILD_LOG:?}"
-case "$*" in *"run build"*) mkdir -p dist && echo ok >dist/index.html ;; esac
+case "$*" in
+  *"run build"*) mkdir -p dist && echo ok >dist/index.html ;;
+  ci*) rm -rf node_modules/* ;;   # 本物の npm ci と同じく、node_modules（symlink なら先）の中身を消す
+esac
 exit 0
 EOF2
   cat >"$t/fake-stack.sh" <<'EOF2'
@@ -253,6 +257,7 @@ EOF2
   git -C "$t" init -q "$repo"
   printf '.env\nweb/node_modules/\n' >"$repo/.gitignore"
   printf 'APP_DB_PASSWORD=\n' >"$repo/.env.example"
+  echo marker >"$repo/web/node_modules/marker"
   printf '#!/bin/sh\nexit 1\n' >"$repo/tools/stack.sh"; chmod +x "$repo/tools/stack.sh"
   echo '{}' >"$repo/web/package.json"
   git -C "$repo" add -A
@@ -364,6 +369,7 @@ PY'
   chk "偽の cargo と偽の npm は <state>/tree の中で呼ばれ、--repo では呼ばれず、かかった秒数が出る" \
     '[ -n "$tree3" ] && grep -qF "$tree3/web	npm run build" "$t/build.log" && grep -qF "$tree3	cargo build" "$t/build.log" \
       && ! cut -f1 "$t/build.log" | grep -q "^$repo_real" && grep -q "^== 組み立て: [0-9]* 秒" "$t/up3.out"'
+  chk "組む経路の npm ci は --repo の web/node_modules の中身を消さない" '[ -f "$repo/web/node_modules/marker" ]'
   stop_up up3
 
   [ "$fail" = 0 ] || { echo "env-hook.sh --self-test: 落ちた" >&2; return 1; }
