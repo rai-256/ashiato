@@ -227,7 +227,7 @@ net_rules() {
 
 wsb_bin() {
   if [ -n "${TSUKAU_TEST_WSB:-}" ]; then echo "$TSUKAU_TEST_WSB"; return 0; fi
-  command -v wsb 2>/dev/null || command -v wsb.exe 2>/dev/null || true
+  command -v wsb 2>/dev/null || command -v wsb.exe 2>/dev/null || ls /mnt/c/Users/*/AppData/Local/Microsoft/WindowsApps/wsb.exe 2>/dev/null | head -n 1 || true
 }
 winpath() { if [ -n "${TSUKAU_TEST_WINPATH:-}" ]; then printf '%s' "$1"; else wslpath -w "$1"; fi; }
 # 動いている Sandbox の id（1 行 1 つ）。wsb list の出力から、id らしい 1 語だけの行を拾う

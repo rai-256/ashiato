@@ -20,7 +20,7 @@ ID="$(cat "$STATE/sandbox-id")"; SHARE="$(cat "$STATE/share-dir")"
 
 wsb_bin() {
   if [ -n "${TSUKAU_TEST_WSB:-}" ]; then echo "$TSUKAU_TEST_WSB"; return 0; fi
-  command -v wsb 2>/dev/null || command -v wsb.exe 2>/dev/null || true
+  command -v wsb 2>/dev/null || command -v wsb.exe 2>/dev/null || ls /mnt/c/Users/*/AppData/Local/Microsoft/WindowsApps/wsb.exe 2>/dev/null | head -n 1 || true
 }
 
 # 通し番号（同じ番号を取り合わない: mkdir は 1 つの口だけが成功する）
