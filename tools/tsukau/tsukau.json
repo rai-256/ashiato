@@ -1,0 +1,6 @@
+{
+  "env_hook": "tools/tsukau/env-hook.sh",
+  "targets": ["web", "pc", "android"],
+  "out_root": "~/.local/state/ashiato2/tsukau",
+  "ready_timeout_s": 900
+}
