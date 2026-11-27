@@ -724,9 +724,25 @@
     ],
     "done": [
       "毎日の増分と毎週の完全バックアップが自動で取れる",
-      "拠点内に 30 日分が残っており、それより古いものは消えている"
+      "拠点内に 30 日前の日の状態に戻せる組が残り、それより前の組は鎖ごと消えている（最新の 1 組と、時計が狂った回は消さない）"
     ],
-    "judged": "2026-09-09"
+    "judged": "2026-09-09",
+    "paths": [
+      "crates/server/src/backup/**",
+      "crates/server/src/lib.rs",
+      "crates/server/src/main.rs",
+      "crates/server/src/purge_compaction.rs",
+      "crates/server/src/st30_tests.rs",
+      "crates/server/Cargo.toml",
+      "crates/installer/**",
+      "tools/release/**",
+      "tools/backup-roundtrip.sh",
+      "tools/pg_backup-docker.sh",
+      "tools/backup-restore-files.sh",
+      ".github/workflows/**",
+      "docs/backup-restore.md",
+      "docs/openapi.json"
+    ]
   },
   {
     "id": "ST31",
