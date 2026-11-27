@@ -33,14 +33,14 @@ change: `openspec/changes/st30-daily-weekly-backup/`（FR-66・FR-67・FR-70（�
 
 ## 前提の実測（spec の段）
 
-`postgres:17.6` の使い捨ての DB で、完全 → 増分 → 増分の上の増分 → `pg_combinebackup` → 起動まで走らせ、行の数が合った。間の増分を抜くと組み直しが断る（premises P2・P8 を確かさ 4 に）。`initdb` の既定の接続の規則に `replication` の行があることも確かめた（P13）。
+`postgres:17.6` の使い捨ての DB で、完全 → 増分 → 増分の上の増分 → `pg_combinebackup` → 起動まで走らせ、行の数が合った。間の増分を抜くと組み直しが断る（premises P2・P8 を確かさ 4 に）。`initdb` の既定の接続の規則に `replication` の行があることも確かめた（P13）。写しから戻した DB が前の組の終わりの位置を書き越えると、次の増分が受け付けられて組み直しも通ってしまうと分かった（P14）ので、戻す手順が置く「戻した」の印で次の回を完全にする（D11）。
 
 ## capability
 
 - `data-durability`: ADDED 11 本
 - `distribution`: ADDED 1 本・MODIFIED 4 本（同梱の PostgreSQL の一覧・走らせ直しで足すもの・「3 つの役割」への 4 つ目の注記・`repair` が作り直す秘密）。**前倒しあり**: INDEX の `distribution` に ST30 は無かった。増分の設定と役割は管理者の権限が要り、インストーラが作るので、ST30 を足して INDEX に訂正の節を書いた
 - **高リスクの印**: `crates/installer/**`・`tools/release/**` が `tools/lanes.json` の `risky` に当たる。`stories.json` に予定のパスを足して作り直し、ST30.md は `risk: high` になった
-- Story の完了の判定を、鎖ごと消す・最新の 1 組を残す規則に合わせて直した（`stories.json` → `make_story.py`）
+- Story の完了の判定「それより古いものは消えている」は、鎖ごと消す・最新の 1 組を残す規則と合わない。Q1・Q7 の答えで record の段が直す（proposal に答えごとの直し方を書いた）
 
 ## tasks
 

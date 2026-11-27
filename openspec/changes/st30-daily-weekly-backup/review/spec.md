@@ -56,7 +56,7 @@
 - 根拠: `docs/stories/ST30.md:55`「拠点内に 30 日分が残っており、それより古いものは消えている」。一方 spec では、`dd:183` で 30 日前の日を含む鎖は丸ごと残り（Scenario `dd:190-194` では 34 日前の完全が残る）、`dd:184` で最新の 1 組は期間を過ぎても消さず（`dd:202-206` では 50 日前）、`dd:216` で時計が狂った回は消さない。`deep-questions.json:26`（Q1 の context）も「消すのは Story の完了の判定から来る」と書いている
 - kind: technical
 - 提案: Q1 の答えに合わせて、完了の判定を「30 日前の日の状態に戻せる組が残り、それより前の鎖は（最新の 1 組を除き）消えている」の形に直す（`stories.json` から作り直し、check_chain の観点 8 を通す）。直すまでは、GO 資料に判定の字と推奨の食い違いを出す
-- 処置: fixed proposal.md — `docs/stories/stories.json` の完了の判定を「30 日前の日の状態に戻せる組が残り、それより前の組は鎖ごと消えている（最新の 1 組と、時計が狂った回は消さない）」にし、`make_story.py` で ST30.md を作り直した（check_chain OK）
+- 処置: fixed proposal.md — 完了の判定の字は Q1・Q7（答え待ちの A）の答えで決まるので、この段では `stories.json` を直さず、proposal の「要件の改訂（record の段で）」に、答えごとの直し方（推奨のままなら「30 日前の日の状態に戻せる組が残り、それより前の組は鎖ごと消えている（最新の 1 組と、時計が狂った回は消さない）」）を書いた。record の段が `stories.json` → `make_story.py` で直す
 
 ## R7. FR-70 の「拠点外に 12 か月分」を満たす Story が無くなる
 - 成果物: docs/stories/INDEX.md・docs/stories/ST31.md・openspec/changes/st30-daily-weekly-backup/specs/data-durability/spec.md
@@ -91,7 +91,7 @@
 - 根拠: `dd:9` が完全に落とす条件は、前の回が無い・目録が読めない・要約が届いていない、の 3 つだけ。Task 8（`tasks.md:91`）の手で戻す手順で古い組の DB に入れ替えると、DB の位置（LSN）は置き場の最新の組より前に戻る。それでも置き場の最新の組の `backup_manifest` は残り、次の回はそれを元に増分を取る。`pg_basebackup --incremental` がこれを断るかは確かめていない（premises に無い）
 - kind: technical
 - 提案: 「戻した後の最初の回は完全」を Requirement と `docs/backup-restore.md` に書く（前の組の目録の終わりの位置が今の DB の位置より先なら完全にする、など）。`tools/backup-roundtrip.sh` で、戻した後の 1 回を確かめる Scenario を足す（Docker の 17.6 で確かめられ、人間に聞く必要は無い）
-- 処置: fixed specs/data-durability/spec.md — 完全に落とす条件に「今の DB の位置が前の組の DB の写しの終わりの位置より前（写しから戻した後）」を足し、Scenario「写しから DB を戻した後の最初の回は完全」を `tools/backup-roundtrip.sh`（Task 8）に置いた。D11 と `docs/backup-restore.md`（Task 7）にも書いた
+- 処置: fixed specs/data-durability/spec.md — 完全に落とす条件に「手で戻す手順が置いた『戻した』の印がある、または今の DB の位置が前の組の終わりの位置より前」を足し（位置の比べだけでは、戻した DB が前の終わりを書き越えると見分けられないと実測した。premises P14）、Scenario「写しから DB を戻した後の最初の回は完全」を `tools/backup-roundtrip.sh`（Task 8）に置いた。D11 と `docs/backup-restore.md`（Task 7）にも書いた
 
 ## R12. 失敗した回（空き不足・DB の写しの失敗）の後、いつ取り直すかが決まっていない。60 秒ごとの見直しで毎分やり直しうる
 - 成果物: openspec/changes/st30-daily-weekly-backup/specs/data-durability/spec.md・design.md D24（仮）

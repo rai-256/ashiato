@@ -73,7 +73,8 @@ spec の「取る時刻を逃したら、起動の後に 1 回取る」の Requi
 ### D11. 増分の目録・鎖の元が無いとき・開発版（defaults.md C11）
 
 - 目録は組ごとに、種類（`full` / `incremental`）・通し番号・依る組の名前・取った時刻（UTC）・DB の写しの `backup_manifest` の指紋・原本と書庫の写しの増えたファイル（相対の場所・大きさ・SHA-256）と消えたファイルの一覧を持つ
-- 前の目録が無い・読めない・`pg_basebackup --incremental` が要約の欠けで断った（P10）・前の回の確かめが通らなかった・今の DB の位置（`pg_current_wal_lsn()` を `ashiato_backup` で読む）が前の組の `backup_manifest` の終わりの位置より前（写しから戻した後）のときは、その回を完全にする（失敗にしない。review/spec.md R11）
+- 前の目録が無い・読めない・`pg_basebackup --incremental` が要約の欠けで断った（P10）・前の回の確かめが通らなかった・置き場に「戻した」の印（`backups\sets\restored`。手で戻す手順の台本が置く）がある・今の DB の位置（`pg_current_wal_lsn()`）が前の組の `backup_manifest` の終わりの位置より前のときは、その回を完全にし、取れたら印を消す（失敗にしない。review/spec.md R11）。
+  **位置の比べだけでは足りない**: 戻した DB が前の組の終わりの位置を書き越えると、`pg_basebackup --incremental=<前の組>` は受け付け、`pg_combinebackup` も通る（premises P14。分かれた歴史が黙って混ざる）。主な合図は印で、位置の比べは印を置き忘れたときの一部を拾うだけ
 - 組み直した後に、書庫の確認待ちのうち写しが無いものを数えて `GET /backup-status` に出す（取り違えて消さない）
 - 開発版は置き場を `sets-dev`、時刻を 2:30 にする（D32（仮））
 
@@ -126,8 +127,8 @@ spec の「取る時刻を逃したら、起動の後に 1 回取る」の Requi
 ### D21（仮）. 名前と置き場の形
 
 - 組のフォルダ: `backups\sets\<UTC の YYYYMMDDTHHMMSSZ>-<full|incr>\`（書く間は末尾に `.part`）。中に `db\`（`pg_basebackup` の出力）・`media\`・`archive-copy\`・`manifest.json`
-- サーバのモジュール: `crates/server/src/backup/`（`plan.rs` 純粋な関数・`run.rs` 写しを取る段・`status.rs` 口）。試験は `crates/server/src/st30_tests.rs`、純粋な関数は `plan.rs` の `#[cfg(test)]`。試験の名前の接頭辞は `st30_`
-- サーバの設定の鍵: `backup_dir`（既定は状態の置き場の `backups\sets` / `sets-dev`）・`backup_role_password`（`server.json`）・`PG_BASEBACKUP`・`PG_COMBINEBACKUP`・`PG_VERIFYBACKUP`（実行ファイル。既定は同梱の場所。開発は `PATH`）
+- サーバのモジュール: `crates/server/src/backup/`（`plan.rs` 純粋な関数・`files.rs` 原本と書庫の写しの段・`run.rs` 組を書く段・`status.rs` 口・`mod.rs` 予定の仕事）。試験は `crates/server/src/st30_tests.rs`、純粋な関数は `plan.rs` の `#[cfg(test)]`。試験の名前の接頭辞は `st30_`
+- サーバの設定の鍵: `ASHIATO_BACKUP_DIR`（既定は状態の置き場の `backups\sets` / `sets-dev`）・`ASHIATO_BACKUP_ROLE_PASSWORD`（`server.json`）・`PG_BASEBACKUP`・`PG_COMBINEBACKUP`・`PG_VERIFYBACKUP`（実行ファイル。既定は同梱の場所。開発は `PATH`）
 - 開発と試験で切る: `ASHIATO_BACKUP=off`（使い捨ての DB。縦串・CI・確認バッチ。`MIGRATE_BACKUP=off` と同じ形）
 - 反転条件: ST31 の上流が拠点外へ送る形で別の名前を求めたら、名前だけを替える（中身の形は変えない）
 
@@ -151,11 +152,13 @@ spec の「取る時刻を逃したら、起動の後に 1 回取る」の Requi
 
 `REPLICATION` を持つ役割を作れるのは管理者だけで、管理者の合言葉は保存しない（P10）。インストーラは初めてのインストールでは DB を作るときに、更新と走らせ直しでは `repair` と同じ一時の `hba_file`（`sspi map=repair`）で DB を起こして管理者として、次をする（足りなければ足す）:
 1. `postgresql.conf` の末尾に印 `# ashiato backup settings` の塊（`summarize_wal = on`）を足す（今の `CONF_MARKER` の塊には触らない）
-2. 合言葉が `server.json` の `backup_role_password` に無ければ作って書く（秘密を書き終えてから DB を触る順。review/spec.md R2）
+2. 合言葉が `server.json` の `ASHIATO_BACKUP_ROLE_PASSWORD` に無ければ作って書く（秘密を書き終えてから DB を触る順。review/spec.md R2）
 3. `ashiato_backup` が無ければ `CREATE ROLE ashiato_backup LOGIN REPLICATION PASSWORD …`、あって合言葉を 2. で作ったなら `ALTER ROLE … PASSWORD …`。表の権限は与えない
 4. 一時の `hba_file` を消し、DB をいつもの接続の規則で起こし直す（`repair` と同じ片付け。review/spec.md R19）
 `repair` は作り直す秘密に `ashiato_backup` の合言葉を足す（distribution の MODIFIED）。
 `pg_hba.conf` の `replication` の行は `initdb` の既定にあるので足さない（実測）。
+更新の手順（ST58 の D1）では、この段を新しい版の `migrate` の後・新しい版のサーバを起こす前に置く（サーバのサービスは止まっている）。この段が落ちたら、移行の失敗と同じく前の版へ戻す（`server.json` に足した鍵は前の版のサーバも読める —— 設定は文字列の平らな表で、知らない鍵を断らない。`crates/server/src/service.rs:218-235`）。
+設定の鍵は今の設定と同じ環境変数の形（`ASHIATO_BACKUP_ROLE_PASSWORD`・`ASHIATO_BACKUP_DIR`）にする
 実行時の役割 `ashiato_app` に `REPLICATION` を与えない（物理の写しは全部の表を読めるので、表の権限を絞った実行時の役割と分ける）。
 - 反転条件: 一時の `hba_file` で起こす道が更新の手順の中で使えない（Windows の CI で落ちる）と分かったら、更新の手順の終わりに `repair` の口を呼ぶ形に替える
 
@@ -179,7 +182,7 @@ DB の表に持つと、DB を戻したときに記録も戻り（後の組を�
 ### D29（仮）. 本物の PostgreSQL 17 で組み直す試験は、使い捨ての DB のコンテナで回す
 
 手元と Linux の CI に `pg_basebackup` は無く、共有の試験の DB（`docker compose` の `db`）で `summarize_wal` を入れると他の試験の DB に効く。新しい台本 `tools/backup-roundtrip.sh` が、使い捨ての `postgres:17` のコンテナを空いた番号で起こし（`summarize_wal = on`・`ashiato_backup`）、
-サーバの実行ファイルの `PG_BASEBACKUP` などに、コンテナの中の道具を同じ場所に組の置き場を据えて呼ぶ包み（`tools/pg_dump-docker.sh` と同じ形の `tools/pg_backup-docker.sh`）を渡し、`ashiato-server backup run --now` で組を取って組み直し、行の数と原本の指紋を比べる。
+サーバの実行ファイルの `PG_BASEBACKUP` などに、コンテナの中の道具を同じ場所に組の置き場を据えて呼ぶ包み（`tools/pg_dump-docker.sh` と同じ形の `tools/pg_backup-docker.sh`）を渡し、試験の組み立ての `ashiato-server backup run` で組を取って組み直し、行の数と原本の指紋を比べる。
 Windows の本物（同梱の道具・ProgramData の権限・サービスのアカウント）は、新しい台本 `tools/release/backup-install.sh` を CI の job `install-windows` で回す（ST58 の `update-apply-install.sh` と同じ形。`--self-test` は偽の道具で確かめの論理だけを試す）。
 - 反転条件: Linux の CI で docker の中の docker が使えないと分かったら、組み直しの試験を `install-windows` の job だけに置く
 
@@ -209,6 +212,7 @@ Windows の本物（同梱の道具・ProgramData の権限・サービスのア
 - [拠点内の組は DB と同じドライブにある] → ドライブの故障は守らない。拠点外（ST31）までは誤操作・壊れた移行・DB の壊れだけを守る（Q8。GO 資料で見せる）
 - [増分の物理の写しは同じ大きな版（17）でしか組み直せない] → 大きな版を上げた後も 30 日（拠点外は 12 か月）は 17 の道具が要る。`docs/handoff/ST31.md` に書いてある（review/deep.md R14）。FR-114 の大きな版の上げ方の未決（`docs/requirements.md` の [NEEDS CLARIFICATION]）に結ぶ
 - [10 日以上止まると、次は完全] → 失敗にしないので記録は失わない。完全が 1 回で終わらなければ続きから進む（D31（仮））
+- [印を置かずに DB を戻すと、次の増分が分かれた歴史に積まれうる] → 戻す道は `docs/backup-restore.md` の手順（台本が印を置く）だけにし、戻した後の最初の回は完全になることを手順に書く。配る戻す命令（ST32）は印を必ず置く形にするよう申し送る（`docs/handoff/ST32.md`。Task 7）
 - [書き直し（3:30）の翌日の増分は表の全部を持つ] → 本文を消した翌日だけ増分が大きい。余白（D4）の見込みに入れる
 - [目録の無い組・壊れた組は数えない] → 壊れた組に依る増分は組み直せない。`pg_verifybackup` で取った直後に確かめ、通らなければ失敗 `verify_failed` とし、次の回は完全にする（spec の完全に落とす条件）
 - [最初の完全には原本の置き場 1 つ分と DB の写しと余白の空きが要る] → 本人の C: の空きは測っていない（P12）。足りなければ黙って取らない（状態の口にだけ出る）。数は第 1 回の Q8 の context に出した（review/spec.md R21）

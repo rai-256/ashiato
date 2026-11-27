@@ -20,8 +20,8 @@
   Q6 戻した後に消した本文が戻ることは受け入れ、ST32・ST31 へ申し送る / Q7 時計が前回より前・2 日を超えて先なら消さない / Q8 C: の ProgramData に置く / Q9 設定と合言葉は写さない。
   聞かない既定: D1〜D11（`defaults.md` C1〜C11）。仮: D21〜D33（反転条件は design）。（第 1 回は推奨で先に書き、本人の答えが推奨と違えば上流が写してから下流へ渡す）
 - **名前は統一する**（D21（仮））: 組 `backups\sets\<UTC の YYYYMMDDTHHMMSSZ>-<full|incr>\`（書く間は `.part`）・中身 `db\`・`media\`・`archive-copy\`・`manifest.json`・状態 `backups\sets\status.json`、開発版 `backups\sets-dev`、
-  サーバのモジュール `crates/server/src/backup/`（`plan.rs`・`run.rs`・`status.rs`）、口 `GET /backup-status`・試験の組み立てだけの口 `ashiato-server backup run [--full]`、設定の鍵 `backup_dir`・`backup_role_password`、実行ファイル `PG_BASEBACKUP`・`PG_COMBINEBACKUP`・`PG_VERIFYBACKUP`、切る `ASHIATO_BACKUP=off`、
-  役割 `ashiato_backup`、設定の塊の印 `# ashiato backup settings`、台本 `tools/backup-roundtrip.sh`・`tools/pg_backup-docker.sh`・`tools/release/backup-install.sh`、試験の差し込み `ASHIATO_SERVER_TEST_BACKUP_PAUSE`（組を書く途中で止まって待つ）
+  サーバのモジュール `crates/server/src/backup/`（`plan.rs`・`files.rs`・`run.rs`・`status.rs`・`mod.rs`）、口 `GET /backup-status`・試験の組み立てだけの口 `ashiato-server backup run [--full]`、設定の鍵 `ASHIATO_BACKUP_DIR`・`ASHIATO_BACKUP_ROLE_PASSWORD`、実行ファイル `PG_BASEBACKUP`・`PG_COMBINEBACKUP`・`PG_VERIFYBACKUP`、切る `ASHIATO_BACKUP=off`、
+  役割 `ashiato_backup`、設定の塊の印 `# ashiato backup settings`、台本 `tools/backup-roundtrip.sh`・`tools/pg_backup-docker.sh`・`tools/release/backup-install.sh`、試験の差し込み `ASHIATO_SERVER_TEST_BACKUP_PAUSE`（組を書く途中で止まって待つ）・`ASHIATO_SETUP_TEST_STOP_AT=after-backup-role`（役割を作った直後に止まる）、戻した印 `backups\sets\restored`
 - **試験の差し込みは試験の組み立て（`cfg(ashiato_test_build)`）でだけ読む**。配る組み立てに持たせない（`tools/release/check-artifacts.sh` の差し込みの名前の一覧に足す）
 - **予定は壁時計を直に読まない**。時刻は差し込まれた時計（`purge_compaction::Clock` と同じ形）から読み、待ちは 60 秒ごとの見直し（D24（仮））
 - **合言葉は引数に載せない**（`PGPASSWORD` で渡す）。`ashiato_backup` の合言葉・DB の誤りの本文・記録の値・原本のファイルの名前を、ログ・状態の口・目録の外に出さない（目録は相対の場所を持つ。目録は置き場の権限の中にある）
@@ -49,7 +49,7 @@
 ## Task 3: 組を書く段（DB の写し・目録・片付け・写すものの範囲）
 
 - [ ] 3.1 `crates/server/src/backup/run.rs` に 1 回の組を書く段を置く（D1・D2・D3・D6・D11・D13・D20・D21（仮））: `<組>.part` を作り、DB を `PG_BASEBACKUP`（完全は `-D <組>\db -c fast -X stream --manifest-checksums=SHA256`、増分は `--incremental=<前の組>\db\backup_manifest` を足す）で `ashiato_backup` として写し（合言葉は `PGPASSWORD`）、`PG_VERIFYBACKUP` で確かめ、
-  Task 2 の段を呼び、`manifest.json`（種類・通し番号・依る組・時刻・DB の写しの目録の指紋・増えた / 消えたの一覧）を最後に書いて `.part` を外し、`backups\sets\status.json` を書き直す。完全に落とす条件（前の目録が無い・読めない・要約が届いていないで断られた・前の回の確かめが通らなかった・今の DB の位置が前の組の終わりの位置より前）は D11 のとおり。始めに `.part` と目録の無い組を消す。書き出しの置き場・`backups\pre-migrate*`・取り込み待ちの置き場・`settings\` を写す対象に入れない。
+  Task 2 の段を呼び、`manifest.json`（種類・通し番号・依る組・時刻・DB の写しの目録の指紋・増えた / 消えたの一覧）を最後に書いて `.part` を外し、`backups\sets\status.json` を書き直す。完全に落とす条件（前の目録が無い・読めない・要約が届いていないで断られた・前の回の確かめが通らなかった・戻した印がある・今の DB の位置が前の組の終わりの位置より前）は D11 のとおり。取れたら戻した印を消す。始めに `.part` と目録の無い組を消す。書き出しの置き場・`backups\pre-migrate*`・取り込み待ちの置き場・`settings\` を写す対象に入れない。
   試験の組み立てでだけ、口 `ashiato-server backup run [--full]`（予定を待たずに 1 回取る）を `main.rs` に足す（D8。配る組み立てには持たせない。`tools/release/check-artifacts.sh` の差し込みの名前の一覧に `backup run` の口の文字列を足す）。
   試験（`st30_tests.rs`・**名前は `st30_run_`**・テスト用 DB・偽の `pg_basebackup` / `pg_verifybackup`（引数と `PGPASSWORD` の有無を記録し、`backup_manifest` を書く台本。「要約が届いていない」・確かめが通らない形も持つ））:
   `// Scenario: 前の回の目録が読めなければ、平日でも完全を取る`・`// Scenario: DB の変更の要約が前の回まで届いていなければ、完全を取る`・`// Scenario: DB の写しの確かめが通らなかった回の次は、完全を取る`・`// Scenario: 組の目録は、依る組と増えた・消えたファイルを持つ`・`// Scenario: 途中で止まった組は取れた回に数えない`（`ASHIATO_SERVER_TEST_BACKUP_PAUSE` で止めて落とし、`status.json` と置き場を読む）・`// Scenario: 次の回が目録の無い組を片付ける`・
@@ -67,7 +67,7 @@
 ## Task 5: 予定の仕事をサーバに繋ぐ（取り直し・錠・更新の途中・系統）
 
 - [ ] 5.1 `crates/server/src/backup/mod.rs` の `spawn` を `lib.rs` の夜の書き直しの隣で起こす（D8・D9・D15・D24（仮）・D32（仮）・D33（仮））: 60 秒ごとに差し込んだ時計で `plan.rs` を引き、取るときは書き直しと共有する錠を握る。`purge_compaction::run_once` も同じ錠を握る（握れなければ `POLL` ごとに見直す）。更新の途中の印（ST58 の `<状態の置き場>\update\state.json`）があれば始めない。
-  置き場は系統で分ける（正式版 `backups\sets`・開発版 `backups\sets-dev`。`server.json` の `backup_dir` か、無ければ状態の置き場から）。`ASHIATO_BACKUP=off` なら起こさない。`tools/stack.sh`・`tools/dev.sh` と確認バッチの環境で `ASHIATO_BACKUP=off` を渡す（`MIGRATE_BACKUP=off` を渡している所と同じ）。
+  置き場は系統で分ける（正式版 `backups\sets`・開発版 `backups\sets-dev`。`server.json` の `ASHIATO_BACKUP_DIR` か、無ければ状態の置き場から）。`ASHIATO_BACKUP=off` なら起こさない。`tools/stack.sh`・`tools/dev.sh` と確認バッチの環境で `ASHIATO_BACKUP=off` を渡す（`MIGRATE_BACKUP=off` を渡している所と同じ）。
   試験（`st30_tests.rs`・名前は `st30_sched_`。`tokio` の `test-util` で時を進め、偽の道具で組を取る）: `// Scenario: 平日の 2:00 に増分の組が取れる`・`// Scenario: 日曜の 2:00 には完全だけが取れる`・`// Scenario: 2:00 に止まっていた PC は、起動の 10 分後に取る`・`// Scenario: 眠りから覚めて取る時刻を過ぎていれば、次の見直しで取る`・`// Scenario: 3 日逃しても、取り直しは 1 回`・`// Scenario: 日曜の完全を逃したら、次の回は完全`・`// Scenario: 前の回が走っている間は次を始めない`・
   `// Scenario: 更新の途中の印がある間は取らない`・`// Scenario: 夜の書き直しの間はバックアップが待つ`・`// Scenario: バックアップの間は夜の書き直しが待つ`・`// Scenario: 失敗した回の後、1 時間は次を始めない`・`// Scenario: 1 日に 3 回失敗したら、次の日まで取らない`・`// Scenario: 時計が前回の成功より前でも取る`・`// Scenario: 開発版は 2:30 に取る`・`// Scenario: 正式版の組は backups\sets に、開発版の組は backups\sets-dev に置かれる`。
   既にある夜の書き直しの試験（`purge_compaction_tests.rs`）が錠を足した後も通る
@@ -81,9 +81,9 @@
 
 ## Task 7: 手で戻す手順と申し送り
 
-- [ ] 7.1 `docs/backup-restore.md` に、ST32 より前に手で戻す手順を書く（D10・D17・D20）: サーバと DB のサービスを止める → `pg_combinebackup` で DB を組み直して（依る組が欠ければ道具が断る）DB の置き場と入れ替える → 原本と書庫の写しを目録の順に組み直す（依る組が置き場に無ければ進まない・消えたファイルを戻さない）→ サービスを開始し、繋げなければ `server.json` を退けてインストーラの `repair` で設定を揃え直す → 携帯と PC の合言葉を確かめる。戻した後の最初の回は完全になること。
+- [ ] 7.1 `docs/backup-restore.md` に、ST32 より前に手で戻す手順を書く（D10・D17・D20）: サーバと DB のサービスを止める → `pg_combinebackup` で DB を組み直して（依る組が欠ければ道具が断る）DB の置き場と入れ替える → 原本と書庫の写しを目録の順に組み直す（依る組が置き場に無ければ進まない・消えたファイルを戻さない）→ サービスを開始し、繋げなければ `server.json` を退けてインストーラの `repair` で設定を揃え直す → 携帯と PC の合言葉を確かめる。台本は組み直しの最後に戻した印 `backups\sets\restored` を置き、戻した後の最初の回は完全になることを書く。
   戻すと、組を取った後に本文ごと消した記録の本文が戻り、その消去の行と後の書き出しの台帳は戻らないこと（ST23 C9・ST33 R23）を注意として書く。原本と書庫の写しを組み直す手順は、`tools/backup-restore-files.sh`（目録を読んで組み直す台本。Task 8 の試験が使う）として置き、文書はそれを指す。
-  `docs/handoff/ST32.md` と `docs/handoff/ST31.md` に、Q6 の番号つきで「戻した後に消した本文が戻ること・後の書き出しが台帳から外れることを、戻す手順（ST32）と拠点外の写し（ST31）でどう扱うか」と、「配る戻す命令（欠けた組で断る・消えたファイルを戻さないを製品で持つか）は ST32 の上流で決める」の申し送りを足す（無ければ作る。今の節は消さない）
+  `docs/handoff/ST32.md` と `docs/handoff/ST31.md` に、Q6 の番号つきで「戻した後に消した本文が戻ること・後の書き出しが台帳から外れることを、戻す手順（ST32）と拠点外の写し（ST31）でどう扱うか」と、「配る戻す命令（欠けた組で断る・消えたファイルを戻さないを製品で持つか）は ST32 の上流で決める。その命令は戻した印を必ず置く（置かずに戻すと、次の増分が分かれた歴史に積まれる。premises P14）」の申し送りを足す（無ければ作る。今の節は消さない）
   検証: `tools/check-handoff-reaches-brief.sh` rc=0 / `bash -c 'grep -q "Q6" docs/handoff/ST32.md && grep -q "Q6" docs/handoff/ST31.md && grep -q "repair" docs/backup-restore.md && test -x tools/backup-restore-files.sh'` rc=0
 
 ## Task 8: 本物の PostgreSQL 17 で取って組み直す
@@ -91,14 +91,14 @@
 - [ ] 8.1 `tools/pg_backup-docker.sh`（`tools/pg_dump-docker.sh` と同じ形。コンテナの中の `pg_basebackup` / `pg_combinebackup` / `pg_verifybackup` を、組の置き場を同じ場所に据えて呼ぶ。合言葉は `PGPASSWORD` を値なしで渡す）と `tools/backup-roundtrip.sh`（D29（仮））を置く。
   台本は**試験の組み立て（`RUSTFLAGS=--cfg ashiato_test_build`）のサーバ**を組み、使い捨ての `postgres:17` を空いた番号で起こし（`summarize_wal = on`・`ashiato_backup`・終わったら消す）、`ashiato-server migrate`（`MIGRATE_BACKUP=off`）で表を作り、サーバを起こして記録と原本を送り、`ashiato-server backup run --full` → 記録と原本を足す → `backup run` → もう一度足す → `backup run`、そして `pg_combinebackup` と `tools/backup-restore-files.sh`（Task 7）で組み直して比べる。
   `--list` で Scenario の名前を出し、`--only <名前>` で 1 つだけ走らせる。CI の job `rust` に足す（`--list` の一覧と spec の突き合わせも、ST58 の `update-apply-install.sh` と同じ形で）。
-  `echo "== Scenario: 増分を順に組み直すと、取った時点の DB になる"`（表ごとの行の指紋）・`echo "== Scenario: 写しから DB を戻した後の最初の回は完全"`・`echo "== Scenario: バックアップの間も記録と原本を受け取る"`（`ASHIATO_SERVER_TEST_BACKUP_PAUSE` で止めた間に送る）・`echo "== Scenario: 組み直した DB が指す原本は、同じ組の原本の写しに揃っている"`・
+  `echo "== Scenario: 増分を順に組み直すと、取った時点の DB になる"`（表ごとの行の指紋）・`echo "== Scenario: 写しから DB を戻した後の最初の回は完全"`（戻した DB に、前の組の終わりの位置を越えるまで書いてから次の回を取る）・`echo "== Scenario: バックアップの間も記録と原本を受け取る"`（`ASHIATO_SERVER_TEST_BACKUP_PAUSE` で止めた間に送る）・`echo "== Scenario: 組み直した DB が指す原本は、同じ組の原本の写しに揃っている"`・
   `echo "== Scenario: 組み直した原本と書庫の写しは、取った時点の中身と合う"`・`echo "== Scenario: 消えたファイルとして載った写しは戻らない"`・`echo "== Scenario: 依る組が欠けていると組み直さない"`・`echo "== Scenario: 組み直した後、写しの無い確認待ちの数が状態に出る"`
   検証: `scripts/quiet-run roundtrip -- tools/backup-roundtrip.sh` rc=0 / `bash -c 'test "$(tools/backup-roundtrip.sh --list | grep -c .)" -ge 8'` rc=0
   絞った検証: `scripts/quiet-run roundtrip -- tools/backup-roundtrip.sh --only 増分を順に組み直すと、取った時点の DB になる` rc=0
 
 ## Task 9: インストーラが増分の設定と写しの役割を整える（純粋な関数）
 
-- [ ] 9.1 `crates/installer` に、DB の設定の塊（印 `# ashiato backup settings`・`summarize_wal = on`）を「無ければ足した中身」を返す関数、`server.json` に `backup_role_password` を「無ければ作って足す」関数（合言葉は OS の暗号の乱数・32 文字以上）、`ashiato_backup` を作る・合言葉を替える SQL（`REPLICATION`・`LOGIN`・表の権限なし）、組の置き場（自分の系統の `backups\sets` / `sets-dev`）の ACL の命令を組む関数を置く（D19・D25（仮））。
+- [ ] 9.1 `crates/installer` に、DB の設定の塊（印 `# ashiato backup settings`・`summarize_wal = on`）を「無ければ足した中身」を返す関数、`server.json` に `ASHIATO_BACKUP_ROLE_PASSWORD` を「無ければ作って足す」関数（合言葉は OS の暗号の乱数・32 文字以上）、`ashiato_backup` を作る・合言葉を替える SQL（`REPLICATION`・`LOGIN`・表の権限なし）、組の置き場（自分の系統の `backups\sets` / `sets-dev`）の ACL の命令を組む関数を置く（D19・D25（仮））。
   並びは「合言葉を設定に書く → 一時の `hba_file` で DB を起こす → 役割を作る / 合言葉を替える → 一時のファイルを消していつもの形で起こし直す」。初めてのインストールは DB を作る段で、更新と走らせ直しは `repair` と同じ一時の `hba_file` で。`repair` の作り直す秘密に `ashiato_backup` を足す（distribution の MODIFIED）。
   `tools/release/pgsql.lock` の `executables` に `pg_basebackup`・`pg_combinebackup`・`pg_verifybackup` を足し（D30（仮））、`tools/release/check-artifacts.sh` の `Scenario: Windows の配布物にインストーラと PostgreSQL が入り、管理画面は入らない` の確かめに 3 つを足す。
   試験（`#[cfg(test)]`、名前は `st30_setup_`）: `// Scenario: 写しを取る役割の合言葉は、インストールごとに違う`・印のある・無い・`CONF_MARKER` だけある `postgresql.conf`・2 回当てても塊が 1 つ・役割の SQL に `SUPERUSER` / `CREATEROLE` / `GRANT` が現れない・`ashiato_app` の SQL に `REPLICATION` が現れない・合言葉がある `server.json` を上書きしない・役割があり合言葉が無い形で `ALTER ROLE` を組む・並び（設定を書く命令が役割を作る命令より前）・合言葉が命令の引数に現れない・開発版が正式版の置き場を選ばない（10 本以上）
