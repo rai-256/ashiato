@@ -70,7 +70,13 @@
 
 - Q8: 推奨（要件どおり C: の ProgramData に置く。design D19）を覆し、拠点内のバックアップの置き場を別のドライブ・外付けから選べるようにする。
   design D19 の「答えが別のドライブを選べるようにするなら」の枝のとおり、置き場の設定（`server.json` の鍵）と、選んだ置き場の権限を整える Task を足す（spec の段）
+  整合の確認 `docs/audit/2026-11-28-st30-fr109-consistency.md` から、`spec --answers Q8` が写すもの（行き先 leave の指摘）:
+  - C2: 正典 distribution の状態の置き場の Requirement（バックアップを `C:\ProgramData\ashiato` に固定している）を MODIFIED にする
+  - C3: 消す口の Scenario と `docs/install.md` の消す手順が、選んだ置き場の組も示す（tasks の paths に `docs/install.md`）
+  - C6: 同じ権限を付けられない置き場（FAT32 / exFAT など）を断る Scenario。D14 のハードリンクは選んだ置き場の中で作る
+  - C7: spec data-durability の導出元と D19 を直す。あわせて D22（余白をどのドライブで測るか）・D32（正式版と開発版が同じ外付けを選んだとき）・外付けを外したままの回の振る舞い
+  - C5 は ST32 へ申し送った（`docs/handoff/ST32.md`）
 
 ## 要件へ戻すもの
 
-- FR-109（Q8）: 拠点内のバックアップは、既定の PC 全体の置き場のほか、本人が選んだ別のドライブ・外付けに置ける。選んだ置き場も同じ権限（サービスだけが書け、それと本人だけが読める）に揃える。→ `docs/requirements.md` に ★ 2026-11-28 訂正で書いた
+- FR-109（Q8）: 拠点内のバックアップは、既定の PC 全体の置き場のほか、本人が選んだ別のドライブ・外付けに置ける。選んだ置き場も同じ権限（サービスだけが書け、それと本人だけが読める）に揃え、揃えられない置き場は選ばせない。→ `docs/requirements.md` に ★ 2026-11-28 訂正（本文の SHALL と 2 行の ★）で書いた。ST30 の satisfies に FR-109 を足した
