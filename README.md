@@ -50,4 +50,7 @@ cp .env.example .env          # 実値はここに。コミットしない
 >
 > 対象ライブラリ: `play-services-location`、`play-services-base`、`play-services-basement`、`play-services-tasks`
 
+衛星向けの API の契約（[`docs/satellite-api/`](docs/satellite-api/README.md)）は、本体と分けて **Apache-2.0** です（[`docs/satellite-api/LICENSE`](docs/satellite-api/LICENSE)）。
+契約から生成したクライアントには、本体の AGPL は及びません。
+
 貢献は [`CONTRIBUTING.md`](CONTRIBUTING.md) の CLA の下で受け付けます。
