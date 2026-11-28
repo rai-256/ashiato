@@ -144,6 +144,57 @@ fn st42_contract_version_comes_from_the_version_list() {
     assert!(error.to_string().contains('2'), "{error}");
 }
 
+// 契約は版ごとに、その版の口だけを持つ（版 2 を足しても版 1 の契約に版 2 の口が載らない。review/code.md R14）
+#[test]
+fn st42_contract_holds_only_the_operations_of_its_major_version() {
+    // 版 1 の口を /v2/ に写した版 2 の口を足した、全部の版の口を持つ文書
+    let mut all = SatelliteApiDoc::openapi();
+    let v1: Vec<_> = all
+        .paths
+        .paths
+        .iter()
+        .map(|(path, item)| {
+            (
+                path.replacen("/satellite/v1/", "/satellite/v2/", 1),
+                item.clone(),
+            )
+        })
+        .collect();
+    assert!(!v1.is_empty());
+    all.paths.paths.extend(v1);
+
+    for major in [1, 2] {
+        let prefix = format!("/satellite/v{major}/");
+        let only = satellite_api::only_major(all.clone(), major);
+        let document = serde_json::to_value(&only).unwrap();
+        let listed = paths(&document);
+        assert!(!listed.is_empty(), "{prefix} の口が無い");
+        assert!(
+            listed.iter().all(|path| path.starts_with(&prefix)),
+            "版 {major} の契約に他の版の口: {listed:?}"
+        );
+    }
+    // 版の一覧の版の契約も同じ（版 1 の口だけ）
+    let document = satellite_contract();
+    assert!(paths(&document)
+        .iter()
+        .all(|path| path.starts_with("/satellite/v1/")));
+}
+
+#[test]
+fn st42_contract_version_list_refuses_the_same_major_twice() {
+    let error = ApiVersions::parse(
+        r#"{"versions": [{"major": 1, "version": "1.0", "sunset": null, "notice": null},
+                         {"major": 1, "version": "1.1", "sunset": "2027-07-10", "notice": null}]}"#,
+    )
+    .err()
+    .unwrap();
+    assert!(
+        error.to_string().contains("大きい版 1 が 2 回ある"),
+        "{error}"
+    );
+}
+
 #[tokio::test]
 async fn st42_contract_server_can_be_built_with_another_version_list() {
     let pool = sqlx::postgres::PgPoolOptions::new()
@@ -845,7 +896,13 @@ fn st42_version_contract_describes_refusals_and_sunset() {
 // Scenario: サーバの経路は、2 つの契約の口と生存確認と版の受け口を合わせたものにちょうど一致する
 #[test]
 fn st42_routes_match_both_contracts_health_and_version_catchers() {
-    let mut expected: BTreeSet<String> = [ApiDoc::openapi(), SatelliteApiDoc::openapi()]
+    // 衛星向けの側は、版の一覧の版ごとの契約の和（一覧に無い版の口がサーバにあれば、lib.rs だけにある道として落ちる。R14）
+    let versions = ApiVersions::embedded();
+    let mut documents = vec![ApiDoc::openapi()];
+    for version in &versions.versions {
+        documents.push(satellite_api::contract(&versions, version.major).unwrap());
+    }
+    let mut expected: BTreeSet<String> = documents
         .iter()
         .flat_map(operations_of)
         .map(|(_, path)| path)
@@ -884,11 +941,15 @@ async fn st42_routes_serve_every_operation_of_listed_versions() {
         let contract = satellite_api::contract(&versions, version.major).unwrap();
         let document = serde_json::to_value(&contract).unwrap();
         let prefix = format!("/satellite/v{}/", version.major);
-        let operations: Vec<_> = operations_of(&contract)
-            .into_iter()
-            .filter(|(_, path)| path.starts_with(&prefix))
-            .collect();
+        let operations = operations_of(&contract);
         assert!(!operations.is_empty(), "{prefix} の口が契約に無い");
+        // 版の契約は、その版の口だけを持つ（R14）
+        for (method, path) in &operations {
+            assert!(
+                path.starts_with(&prefix),
+                "{prefix} の契約に {method} {path}"
+            );
+        }
 
         for (method, path) in operations {
             let status = router(app.clone())

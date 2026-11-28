@@ -48,3 +48,21 @@
   - `scripts/quiet-run st42-selftest -- ./tools/check-satellite-contract.sh --self-test` → rc=0、`check-satellite-contract self-test OK`、FAIL 0 行
   - 本番: `./tools/check-satellite-contract.sh --base 8bbf1cd70 --notice-from HEAD` → rc=0、`衛星向けの契約の検査 OK`
 - **R13**（fixed D10）: design D10 の「main が取ったどの状態の口・版とも比べる」を「今の `HEAD^` から first-parent で辿れる main の状態」に直し、代償（force-push が履歴から落とした状態とは比べられず、そこで足した口を消しても緑。痕跡は警告の 1 行）を書いた。ci.yml の注釈と `::warning` の文も同じ向きに直した
+
+## settle（final review の R14〜R18）
+
+- **R14**（fixed 1.1）: `satellite_api::contract()` が `only_major(SatelliteApiDoc::openapi(), major)` を通し、`paths` を `/satellite/v<major>/` で始まるものだけに絞る（版 1 の写しは変わらない。`check-satellite-contract.sh` 本番で drift なし）。
+  `st42_tests.rs`: 新しい試験 `st42_contract_holds_only_the_operations_of_its_major_version`（版 1 の口を `/v2/` に写して足した全部の版の文書を、版 1・版 2 で絞るとそれぞれその版の口だけ・空でない。埋め込みの一覧の契約も v1 の口だけ）。`st42_routes_serve_every_operation_of_listed_versions` は `starts_with(&prefix)` の絞り込みをやめ、契約の全部の口が prefix で始まることを assert。`st42_routes_match_both_contracts_…` は `SatelliteApiDoc::openapi()` の全体でなく、版の一覧の版ごとの `contract()` の和と内部の契約で経路を見る。
+  台本: `check_versions` が版ごとの写しに他の版の口があれば ng（「版 N の契約 … に、その版でない口がある」）。自己試験に「版の契約に他の版の口が載ると落ちる」を足し、`add_v2` の材料が bin の出す形（その版の口だけ）であることと、それを固定する Rust の試験の名をコメントに書いた
+- **R15**（fixed D10）: tasks.md の Global Constraints の「`code` の意味を変えない」に、版の一覧 `docs/satellite-api/versions.json` だけの変更は `code` に数える（ST61 の番号付けも進む）例外を書いた。design D10 に「`code` の意味は版の一覧だけの変更も含むに変わり、版の一覧だけの PR でも ST61 の番号付けの判定は真」を書いた
+- **R16**（fixed 1.1）: `ApiVersions::parse` が同じ大きい版の 2 回目で `版の一覧に大きい版 N が 2 回ある` の誤りを返す（試験 `st42_contract_version_list_refuses_the_same_major_twice`）。台本の `listed_versions` も重なりで失敗し、NG の文に「同じ大きい版が 2 回ある」を足した。自己試験「版の一覧に同じ大きい版が 2 回あると落ちる」
+- **R17**（fixed 5.1）: bin の `render_page(major, document)` が `generated_note(&format!("page {major}"))` を組む。`docs/satellite-api/v1/README.md:3` を `-- page 1）` に作り直した（台本の drift 検査が bin の出力と一致を確認）。`st42_page_shows_parameters_and_request_body` に注記の行（`page 1`）を足した。自己試験の v2 のページも `page 2` に置き換える
+- **R18**（fixed 8.1）: ci.yml の `changes` の job が出力 `base`（`steps.f` が `BASE` をそのまま `$GITHUB_OUTPUT` へ。早い exit より前）を出し、`rust` の衛星の検査は `SATELLITE_BASE: ${{ needs.changes.outputs.base }}` を受け取る。式 `github.event.pull_request.base.sha || github.event.before` は ci.yml に 1 回だけ（`grep -n` で :38 のみ）
+
+走らせたもの:
+- `scripts/quiet-run selftest -- ./tools/check-satellite-contract.sh --self-test` → rc=0、`check-satellite-contract self-test OK`、FAIL 0 行（新しい 2 つの場合が出る）
+- `scripts/quiet-run st42 -- cargo test -p ashiato-server st42` → rc=0、`31 passed`（lib）・bin の `2 passed`。新しい 2 本と直した経路の 2 本が ok
+- `scripts/quiet-run contract -- ./tools/check-satellite-contract.sh` → `衛星向けの契約の検査 OK`
+- `cargo clippy -p ashiato-server --all-targets -- -D warnings` → rc=0、`cargo fmt` 済み
+- `python3 -c 'import yaml; yaml.safe_load(open(".github/workflows/ci.yml"))'` → 読める
+- `python3 scripts/review_triage.py . st42-satellite-api-contract --no-verdict` → `triage: OK`

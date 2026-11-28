@@ -42,9 +42,18 @@ pub struct ApiVersions {
 }
 
 impl ApiVersions {
-    /// 版の一覧の JSON を読む。
+    /// 版の一覧の JSON を読む。同じ大きい版が 2 回ある一覧は断る（道と契約は先の項目だけを使うので、後の項目の外す日が効かない。
+    /// review/code.md R16）。
     pub fn parse(json: &str) -> serde_json::Result<Self> {
-        serde_json::from_str(json)
+        let list: Self = serde_json::from_str(json)?;
+        let mut seen = std::collections::BTreeSet::new();
+        if let Some(twice) = list.versions.iter().find(|v| !seen.insert(v.major)) {
+            return Err(serde::de::Error::custom(format!(
+                "版の一覧に大きい版 {} が 2 回ある",
+                twice.major
+            )));
+        }
+        Ok(list)
     }
 
     /// 組み立てに埋め込んだ一覧。読めない一覧は試験（`st42_contract_`）が落とすので、ここでは落ちない。
@@ -270,7 +279,21 @@ pub fn contract(versions: &ApiVersions, major: u32) -> anyhow::Result<utoipa::op
         .iter()
         .find(|version| version.major == major)
         .with_context(|| format!("版の一覧に大きい版 {major} が無い"))?;
-    let mut document = SatelliteApiDoc::openapi();
+    let mut document = only_major(SatelliteApiDoc::openapi(), major);
     document.info.version.clone_from(&version.version);
     Ok(document)
+}
+
+/// 全部の版の口を持つ文書 `document` を、大きい版 `major` の口（`/satellite/v<major>/…`）だけに絞る。
+/// 版 2 の口を足しても、版 1 の契約に版 2 の口は載らない（review/code.md R14）。
+pub(crate) fn only_major(
+    mut document: utoipa::openapi::OpenApi,
+    major: u32,
+) -> utoipa::openapi::OpenApi {
+    let prefix = format!("/satellite/v{major}/");
+    document
+        .paths
+        .paths
+        .retain(|path, _| path.starts_with(&prefix));
+    document
 }

@@ -19,7 +19,7 @@
 - **名前は統一する**: 衛星向けの道 `/satellite/v1/me`・版の受け口 `/satellite`・`/satellite/`・`/satellite/{*rest}`、型 `SatelliteApiDoc`（`crates/server/src/satellite_api.rs`）、bin `satellite_api`（`crates/server/src/bin/satellite_api.rs`。`contract <N>`・`page <N>`・`index`）、
   断りの種別 `unauthorized`・`not_satellite`・`unsupported_version`・`not_found`・`method_not_allowed`・`internal`、置き場 `docs/satellite-api/`（`versions.json`・`LICENSE`・`README.md`・`v1/openapi.json`・`v1/README.md`）、
   台本 `tools/check-satellite-contract.sh`（`--self-test`・`--base <commit>`・`--generated <フォルダ>`・`SATELLITE_CONTRACT_TODAY`）、`tools/release/changes.sh satellite`、試験の名前の接頭辞 `st42_`（Rust。`crates/server/src/st42_tests.rs`）
-- **`tools/release/changes.sh code` の意味を変えない**（ST61 が番号を付ける判定に使う。D10）。
+- **`tools/release/changes.sh code` の意味を変えない**（ST61 が番号を付ける判定に使う。D10）。ただ 1 つの例外として、サーバに埋め込む版の一覧 `docs/satellite-api/versions.json` だけの変更も `code` に数える（ST61 の番号付けも進む。D10・review/code.md R6・R15）。同じ置き場の契約の写しとページだけの変更は数えない
 - **衛星向けの契約の版は製品の版から引かない**（D7）。`tools/check-openapi.sh` と `src/bin/openapi.rs` と `docs/openapi.json` は変えない（ST61 が触っている）。内部の口の契約に衛星向けの口を載せない
 - **衛星向けの契約・ページ・LICENSE に `SPDX-License-Identifier:` の行を書かない**（D2。`tools/check-spdx.sh` の例外の表を変えない）
 - **衛星の資格情報の値・衛星の識別子の文字列・届いた道の文字列を、読み出しの記録・ログに出さない**（試験の値も偽の値だけ）

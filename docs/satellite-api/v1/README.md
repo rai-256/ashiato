@@ -1,6 +1,6 @@
 # ashiato 衛星向け API 版 1.0
 
-<!-- 機械が作るページ。手で書き換えない（cargo run -p ashiato-server --bin satellite_api -- page <大きい版>） -->
+<!-- 機械が作るページ。手で書き換えない（cargo run -p ashiato-server --bin satellite_api -- page 1） -->
 
 契約（OpenAPI）: [`openapi.json`](openapi.json) ／ 版の一覧と版の規則: [入口](../README.md) ／ 許諾: Apache-2.0（[LICENSE](../LICENSE)）
 

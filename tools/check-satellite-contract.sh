@@ -59,9 +59,12 @@ trap 'rm -rf "$work"' EXIT
 bad=0
 ng() { echo "  NG $*"; bad=1; }
 
-# 版の一覧（$1）の「大きい版 版」を 1 行ずつ。形が違うか 1 つも無ければ失敗する（何も見ずに通さない）
+# 版の一覧（$1）の「大きい版 版」を 1 行ずつ。形が違うか、1 つも無いか、同じ大きい版が 2 回あれば失敗する
+# （何も見ずに通さない。重なると、サーバは先の項目だけを使い、後の項目の外す日が効かない。review/code.md R16）
 listed_versions() {
-  jq -er '.versions | if length == 0 then error("版が無い") else .[] end
+  jq -er '.versions | if length == 0 then error("版が無い")
+    elif (map(.major) | length) != (map(.major) | unique | length) then error("同じ大きい版が 2 回ある")
+    else .[] end
     | if (.major | type) == "number" and (.version | type) == "string" then "\(.major) \(.version)" else error("項目の形が違う") end' "$1"
 }
 
@@ -201,6 +204,9 @@ check_versions() {
     fi
     got="$(jq -r '.info.version' "$copy")" || got=読めない
     [ "$got" = "$version" ] || ng "版の一覧と契約の版が違う: $copy の info.version は $got、$LIST は $version"
+    # 版の契約はその版の口だけを持つ。他の版の口が載ると、版ごとの比べが別の版の口を足す・消すと数える（review/code.md R14）
+    got="$(jq -r --arg p "/satellite/v$major/" '[.paths | keys[] | select(startswith($p) | not)] | join(" ")' "$copy")" || got=読めない
+    [ -z "$got" ] || ng "版 $major の契約 $copy に、その版でない口がある: $got"
   done <<<"$versions"
   # 版は <大きい版>.<小さい版> で、大きい版は項目の major と同じ（review/code.md R1）
   while read -r major version; do
@@ -582,7 +588,7 @@ check_removal() {
 # 今いる git の木を検査する。0: 通る / 1: 落ちる
 check_tree() {
   if ! versions="$(listed_versions "$LIST")"; then
-    echo "  NG 版の一覧 $LIST を読めない・版が無い"
+    echo "  NG 版の一覧 $LIST を読めない・版が無い・同じ大きい版が 2 回ある"
     return 1
   fi
   gen="$generated"
@@ -811,6 +817,12 @@ expect_msg "NG docs/satellite-api/v2/openapi.json が無い"
 new_tree
 echo '{"versions": []}' >"$T/$LIST"; commit_all list-empty
 echo "== 版の一覧に版が 1 つも無いと落ちる"; expect_msg "版の一覧"
+new_tree
+jq -c '.versions += [.versions[0] | .sunset = "2027-07-10"]' "$T/$LIST" >"$work/list.json"; cp "$work/list.json" "$T/$LIST"; commit_all list-dup
+echo "== 版の一覧に同じ大きい版が 2 回あると落ちる"; expect_msg "同じ大きい版が 2 回ある"
+new_tree
+change_contract '.paths["/satellite/v2/me"] = .paths["/satellite/v1/me"]'
+echo "== 版の契約に他の版の口が載ると落ちる"; expect_msg "版 1 の契約 docs/satellite-api/v1/openapi.json に、その版でない口がある: /satellite/v2/me"
 
 new_tree
 edit_both v1/README.md 's/`method_not_allowed` //'
@@ -1024,11 +1036,13 @@ change_list() {
   jq -c "$1" "$T/$LIST" >"$work/list.json"
   cp "$work/list.json" "$T/$LIST"
 }
-# 版 2 の契約・ページ・版の一覧の項目を足す（版 1 は残す）。正典の代わりに Requirement を 1 つ置く
+# 版 2 の契約・ページ・版の一覧の項目を足す（版 1 は残す）。正典の代わりに Requirement を 1 つ置く。
+# bin は版ごとの契約にその版の口だけを載せる（satellite_api::only_major。st42_contract_holds_only_the_operations_of_its_major_version が固定）
+# ので、版 2 の契約は版 2 の口だけを持つ。両方の版の口が載る契約は check_versions が断る（review/code.md R14）
 add_v2() {
   mkdir -p "$T/$DIR/v2" "$G/v2" "$T/openspec/specs/fake"
   jq '.info.version = "2.0" | .paths |= with_entries(.key |= sub("/v1/"; "/v2/"))' "$G/v1/openapi.json" >"$G/v2/openapi.json"
-  sed 's/版 1\.0/版 2.0/; s/satellite\/v1/satellite\/v2/' "$G/v1/README.md" >"$G/v2/README.md"
+  sed 's/版 1\.0/版 2.0/; s/satellite\/v1/satellite\/v2/; s/-- page 1）/-- page 2）/' "$G/v1/README.md" >"$G/v2/README.md"
   echo '| 2.0 | [版 2](v2/README.md) |' | tee -a "$G/README.md" >>"$T/$DIR/README.md"
   cp "$G/v2/openapi.json" "$G/v2/README.md" "$T/$DIR/v2/"
   change_list '.versions += [{"major": 2, "version": "2.0", "sunset": null, "notice": null}]'

@@ -28,6 +28,8 @@ jobs:
       stamp: ${{ steps.f.outputs.stamp }}
       deps: ${{ steps.f.outputs.deps }}
       satellite: ${{ steps.f.outputs.satellite }}
+      # 比べる相手の commit（PR の base か push の前）。式の正本はここ 1 か所で、`rust` の衛星の検査も受け取る（review/code.md R18）
+      base: ${{ steps.f.outputs.base }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: { fetch-depth: 0, persist-credentials: false }
@@ -37,6 +39,7 @@ jobs:
           HEAD: ${{ github.sha }}
         run: |
           set -euo pipefail
+          echo "base=${BASE:-}" >> "$GITHUB_OUTPUT"
           all() { for k in code android windows stamp deps satellite; do echo "$k=true" >> "$GITHUB_OUTPUT"; done; }
           if [ -z "${BASE:-}" ] || ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
             echo "base が引けないので全部走らせる（BASE='${BASE:-}'）"; all; exit 0
@@ -180,7 +183,7 @@ jobs:
           done
           exit "$rc"
         env:
-          SATELLITE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          SATELLITE_BASE: ${{ needs.changes.outputs.base }}
       - run: ./tools/release/update-apply-install.sh --self-test
       - run: ./tools/release/soak-install.sh --self-test
       - run: ./tools/check-boundaries.sh

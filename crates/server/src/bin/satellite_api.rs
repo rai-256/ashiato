@@ -37,10 +37,14 @@ fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let versions = ApiVersions::embedded();
-    let document = |major: &str| contract(&versions, major.parse().context(USAGE)?);
+    let major = |major: &str| -> anyhow::Result<u32> { major.parse().context(USAGE) };
     match args.as_slice() {
-        ["contract", major] => println!("{}", document(major)?.to_pretty_json()?),
-        ["page", major] => print!("{}", render_page(&serde_json::to_value(document(major)?)?)),
+        ["contract", m] => println!("{}", contract(&versions, major(m)?)?.to_pretty_json()?),
+        ["page", m] => {
+            let major = major(m)?;
+            let document = serde_json::to_value(contract(&versions, major)?)?;
+            print!("{}", render_page(major, &document));
+        }
         ["index"] => print!("{}", render_index(&versions)),
         _ => anyhow::bail!(USAGE),
     }
@@ -97,13 +101,13 @@ fn render_index(versions: &ApiVersions) -> String {
     lines.join("\n") + "\n"
 }
 
-/// 版ごとのページ（`docs/satellite-api/v<大きい版>/README.md`）。口・型・資格情報は契約 `document` から読む。
-fn render_page(document: &Value) -> String {
+/// 版ごとのページ（`docs/satellite-api/v<大きい版>/README.md`）。口・型・資格情報は大きい版 `major` の契約 `document` から読む。
+fn render_page(major: u32, document: &Value) -> String {
     let info = &document["info"];
     let mut lines = vec![
         format!("# ashiato 衛星向け API 版 {}", text(&info["version"])),
         String::new(),
-        generated_note("page <大きい版>"),
+        generated_note(&format!("page {major}")),
         String::new(),
         format!(
             "契約（OpenAPI）: [`openapi.json`](openapi.json) ／ 版の一覧と版の規則: [入口](../README.md) ／ 許諾: {}（[LICENSE](../LICENSE)）",
@@ -377,8 +381,9 @@ mod tests {
                 "any": {}
             }}}}
         });
-        let page = render_page(&document);
+        let page = render_page(1, &document);
         for line in [
+            "<!-- 機械が作るページ。手で書き換えない（cargo run -p ashiato-server --bin satellite_api -- page 1） -->",
             "### `POST /satellite/v1/try/{id}`",
             "| `id` | path | string | はい |  |",
             "本文（必須）: `application/json` の [`Try`](#try)",

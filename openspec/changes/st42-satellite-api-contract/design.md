@@ -137,7 +137,8 @@
 - CI は `rust` の job の、印を取り寄せた後（`check-contract-version.sh` の後）に `--self-test` と本番の 2 行を置く
 - `tools/release/changes.sh` に新しい判定 `satellite`（`^docs/satellite-api/`・`^README\.md$`・`^CONTRIBUTING\.md$`・この台本と `changes.sh` 自身に触れたら真）を足し、`changes` の job の出力に `satellite` を足し、`rust` の job の `if` を `code || satellite` にする。
   `code` の意味（製品に触れたか。ST61 が番号を付ける判定に使う）は変えない（review/spec.md R17・R18）。
-  ただし版の一覧 `docs/satellite-api/versions.json` はサーバに埋め込まれ（D8）、受ける版と `Sunset` を決めるので、`code` と `windows` の判定に製品として数える（review/code.md R6。tasks 8.1 の「`code` は変えない」からの逸れ）
+  ただし版の一覧 `docs/satellite-api/versions.json` はサーバに埋め込まれ（D8）、受ける版と `Sunset` を決めるので、`code` と `windows` の判定に製品として数える（review/code.md R6。tasks 8.1 の「`code` は変えない」からの逸れ）。
+  したがって `code` の意味は「製品に触れたか。版の一覧だけの変更も含む」に変わり、版の一覧だけの PR でも ST61 が番号を付ける判定は真になる（製品の版が進む）。契約の写しとページだけの変更は今までどおり数えない。tasks.md の Global Constraints の文もこの例外を書く（review/code.md R15）
 - CI の比べる相手が commit でない（main への force-push の後の 0000… など）ときは、ci.yml の手順が 1 つ前の commit（`HEAD^`）と、`HEAD^` から first-parent で辿った main の履歴のうち `docs/satellite-api/` に触れた commit の全部で台本を走らせ、どれかが落ちれば落とす。そう比べたことを run の警告（`::warning`）にも出す。台本の「読めなければ落とす」は変えない（review/code.md R8・R10）。
   比べる材料（契約の写しと版の一覧）は `docs/satellite-api/` にしか無く、写しは作り直した契約と同じでなければ落ちる（(1)）ので、今の `HEAD^` から first-parent で辿れる main の状態の口・版とは全部比べる（その履歴の途中で足して消した口・途中の 1.1 からの引き下げも落ちる）。first-parent にするのは、merge される前の枝の commit（配る前の写し）と比べて誤って落とさないため。main に merge でなく直に積んだ commit は、その commit が main の状態なのでそのまま比べる。
   代償: force-push が履歴から落とした状態（口を足した commit を巻き戻した force-push など）は辿れないので比べられず、そこで足した口を消しても緑になる。痕跡は run の警告の 1 行だけ（review/code.md R13）。
