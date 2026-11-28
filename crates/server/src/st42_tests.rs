@@ -181,11 +181,85 @@ fn st42_contract_holds_only_the_operations_of_its_major_version() {
         .all(|path| path.starts_with("/satellite/v1/")));
 }
 
+// 型も、その版の口から辿れるものだけを持つ（版 2 だけが使う型は版 1 の契約とページに載らない。review/code.md R19）
+#[test]
+fn st42_contract_holds_only_the_schemas_reachable_from_its_operations() {
+    // 版 1 の口を /v2/ に写し、版 2 の 200 の本文を版 2 だけの型 `MeV2`（中で `MeV2Part` を指す）にした文書
+    let mut all = serde_json::to_value(SatelliteApiDoc::openapi()).unwrap();
+    let v1_paths = all["paths"].as_object().unwrap().clone();
+    let v1_schemas: BTreeSet<String> = all["components"]["schemas"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect();
+    for (path, item) in &v1_paths {
+        let mut item = item.clone();
+        item["get"]["responses"]["200"]["content"]["application/json"]["schema"] =
+            json!({"$ref": "#/components/schemas/MeV2"});
+        all["paths"][path.replacen("/satellite/v1/", "/satellite/v2/", 1)] = item;
+    }
+    all["components"]["schemas"]["MeV2"] = json!({
+        "type": "object",
+        "properties": {"part": {"$ref": "#/components/schemas/MeV2Part"}}
+    });
+    all["components"]["schemas"]["MeV2Part"] = json!({"type": "string"});
+    all["components"]["schemas"]["Unused"] = json!({"type": "string"});
+    let all: utoipa::openapi::OpenApi = serde_json::from_value(all).unwrap();
+
+    let schemas_of = |major| -> BTreeSet<String> {
+        let document = serde_json::to_value(satellite_api::only_major(all.clone(), major)).unwrap();
+        document["components"]["schemas"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect()
+    };
+    // 版 1 は今の型のまま（版 2 の型も使われない型も載らない）
+    assert_eq!(schemas_of(1), v1_schemas);
+    // 版 2 は版 2 の型と、それが指す型を持つ。版 1 の 200 の本文だけが使う型（`SatelliteMe` など）は持たない
+    let v2 = schemas_of(2);
+    assert!(v2.contains("MeV2") && v2.contains("MeV2Part"), "{v2:?}");
+    assert!(
+        !v2.contains("Unused") && !v2.contains("SatelliteMe"),
+        "{v2:?}"
+    );
+    assert!(
+        v2.contains("SatelliteRefusal"),
+        "断りの型は版 2 の口からも辿れる: {v2:?}"
+    );
+    // 版の一覧の版の契約は、今の型を全部持つ（版 1 の口から全部辿れる）
+    let document = satellite_contract();
+    let listed: BTreeSet<String> = document["components"]["schemas"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect();
+    assert_eq!(listed, v1_schemas);
+}
+
 #[test]
 fn st42_contract_version_list_refuses_the_same_major_twice() {
     let error = ApiVersions::parse(
         r#"{"versions": [{"major": 1, "version": "1.0", "sunset": null, "notice": null},
                          {"major": 1, "version": "1.1", "sunset": "2027-07-10", "notice": null}]}"#,
+    )
+    .err()
+    .unwrap();
+    assert!(
+        error.to_string().contains("大きい版 1 が 2 回ある"),
+        "{error}"
+    );
+}
+
+// 重なりの検査は読む道に寄っている。`parse` を通らない `serde_json::from_str` でも断る（review/code.md R20）
+#[test]
+fn st42_contract_version_list_refuses_the_same_major_twice_on_any_deserialize() {
+    let error = serde_json::from_str::<ApiVersions>(
+        r#"{"versions": [{"major": 1, "version": "1.0", "sunset": null, "notice": null},
+                         {"major": 1, "version": "1.1", "sunset": null, "notice": null}]}"#,
     )
     .err()
     .unwrap();
@@ -217,7 +291,7 @@ async fn st42_contract_server_can_be_built_with_another_version_list() {
     let app = app.with_satellite_versions(other.clone());
     assert_eq!(app.satellite_versions(), &other);
     assert_eq!(
-        other.versions[0].sunset,
+        other.versions()[0].sunset,
         chrono::NaiveDate::from_ymd_opt(2027, 7, 10)
     );
 }
@@ -899,7 +973,7 @@ fn st42_routes_match_both_contracts_health_and_version_catchers() {
     // 衛星向けの側は、版の一覧の版ごとの契約の和（一覧に無い版の口がサーバにあれば、lib.rs だけにある道として落ちる。R14）
     let versions = ApiVersions::embedded();
     let mut documents = vec![ApiDoc::openapi()];
-    for version in &versions.versions {
+    for version in versions.versions() {
         documents.push(satellite_api::contract(&versions, version.major).unwrap());
     }
     let mut expected: BTreeSet<String> = documents
@@ -935,9 +1009,9 @@ async fn st42_routes_serve_every_operation_of_listed_versions() {
     let (satellite, identifier) = seed_satellite(&pool).await;
     let (_, value) = seed_credential(&pool, satellite, &identifier, now()).await;
     let versions = ApiVersions::embedded();
-    assert!(!versions.versions.is_empty());
+    assert!(!versions.versions().is_empty());
 
-    for version in &versions.versions {
+    for version in versions.versions() {
         let contract = satellite_api::contract(&versions, version.major).unwrap();
         let document = serde_json::to_value(&contract).unwrap();
         let prefix = format!("/satellite/v{}/", version.major);

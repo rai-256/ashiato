@@ -35,25 +35,43 @@ pub struct ApiVersion {
     pub notice: Option<String>,
 }
 
-/// 受ける版の一覧。
+/// 受ける版の一覧。同じ大きい版が 2 回ある一覧は作れない（道と契約は先の項目だけを使うので、後の項目の外す日が効かない。
+/// review/code.md R16）。検査は読む道（`Deserialize`）に寄せ、欄は外に出さないので、検査を通らない一覧は組み立てられない（R20）。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "VersionList")]
 pub struct ApiVersions {
-    pub versions: Vec<ApiVersion>,
+    versions: Vec<ApiVersion>,
+}
+
+/// 検査の前の、読んだままの版の一覧。
+#[derive(Deserialize)]
+struct VersionList {
+    versions: Vec<ApiVersion>,
+}
+
+impl TryFrom<VersionList> for ApiVersions {
+    type Error = String;
+
+    fn try_from(list: VersionList) -> Result<Self, Self::Error> {
+        let mut seen = std::collections::BTreeSet::new();
+        if let Some(twice) = list.versions.iter().find(|v| !seen.insert(v.major)) {
+            return Err(format!("版の一覧に大きい版 {} が 2 回ある", twice.major));
+        }
+        Ok(Self {
+            versions: list.versions,
+        })
+    }
 }
 
 impl ApiVersions {
-    /// 版の一覧の JSON を読む。同じ大きい版が 2 回ある一覧は断る（道と契約は先の項目だけを使うので、後の項目の外す日が効かない。
-    /// review/code.md R16）。
+    /// 版の一覧の JSON を読む。同じ大きい版が 2 回ある一覧は断る。
     pub fn parse(json: &str) -> serde_json::Result<Self> {
-        let list: Self = serde_json::from_str(json)?;
-        let mut seen = std::collections::BTreeSet::new();
-        if let Some(twice) = list.versions.iter().find(|v| !seen.insert(v.major)) {
-            return Err(serde::de::Error::custom(format!(
-                "版の一覧に大きい版 {} が 2 回ある",
-                twice.major
-            )));
-        }
-        Ok(list)
+        serde_json::from_str(json)
+    }
+
+    /// 一覧の版（書いた順）。
+    pub fn versions(&self) -> &[ApiVersion] {
+        &self.versions
     }
 
     /// 組み立てに埋め込んだ一覧。読めない一覧は試験（`st42_contract_`）が落とすので、ここでは落ちない。
@@ -275,7 +293,7 @@ pub struct SatelliteApiDoc;
 /// 大きい版 `major` の契約を作る。版の一覧に無い版は作らない。
 pub fn contract(versions: &ApiVersions, major: u32) -> anyhow::Result<utoipa::openapi::OpenApi> {
     let version = versions
-        .versions
+        .versions()
         .iter()
         .find(|version| version.major == major)
         .with_context(|| format!("版の一覧に大きい版 {major} が無い"))?;
@@ -285,7 +303,8 @@ pub fn contract(versions: &ApiVersions, major: u32) -> anyhow::Result<utoipa::op
 }
 
 /// 全部の版の口を持つ文書 `document` を、大きい版 `major` の口（`/satellite/v<major>/…`）だけに絞る。
-/// 版 2 の口を足しても、版 1 の契約に版 2 の口は載らない（review/code.md R14）。
+/// 版 2 の口を足しても、版 1 の契約に版 2 の口は載らない（review/code.md R14）。型（`components.schemas`）も、残した口から
+/// `$ref` で辿れるものだけを残す。版 2 だけが使う型は版 1 の契約とページに載らない（R19）。
 pub(crate) fn only_major(
     mut document: utoipa::openapi::OpenApi,
     major: u32,
@@ -295,5 +314,57 @@ pub(crate) fn only_major(
         .paths
         .paths
         .retain(|path, _| path.starts_with(&prefix));
+    if let Some(components) = document.components.as_mut() {
+        let reachable = reachable_schemas(&document.paths, &components.schemas);
+        components
+            .schemas
+            .retain(|name, _| reachable.contains(name));
+    }
     document
+}
+
+/// 口 `paths` から `$ref`（`#/components/schemas/<名前>`）で辿れる型の名前。型の中の `$ref` も辿る。
+/// 契約の型は文字列の鍵の map と値だけなので、JSON に直すのは失敗しない。
+#[allow(clippy::expect_used)]
+fn reachable_schemas<S: Serialize>(
+    paths: &utoipa::openapi::Paths,
+    schemas: &std::collections::BTreeMap<String, S>,
+) -> std::collections::BTreeSet<String> {
+    const PREFIX: &str = "#/components/schemas/";
+    fn refs(value: &serde_json::Value, found: &mut Vec<String>) {
+        match value {
+            serde_json::Value::Object(map) => {
+                for (key, value) in map {
+                    match (key.as_str(), value.as_str()) {
+                        ("$ref", Some(target)) => {
+                            if let Some(name) = target.strip_prefix(PREFIX) {
+                                found.push(name.to_owned());
+                            }
+                        }
+                        _ => refs(value, found),
+                    }
+                }
+            }
+            serde_json::Value::Array(items) => items.iter().for_each(|item| refs(item, found)),
+            _ => {}
+        }
+    }
+    let mut pending = Vec::new();
+    refs(
+        &serde_json::to_value(paths).expect("契約の口を JSON に直せない"),
+        &mut pending,
+    );
+    let mut reachable = std::collections::BTreeSet::new();
+    while let Some(name) = pending.pop() {
+        if !reachable.insert(name.clone()) {
+            continue;
+        }
+        if let Some(schema) = schemas.get(&name) {
+            refs(
+                &serde_json::to_value(schema).expect("契約の型を JSON に直せない"),
+                &mut pending,
+            );
+        }
+    }
+    reachable
 }

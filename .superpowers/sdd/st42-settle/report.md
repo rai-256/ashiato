@@ -66,3 +66,19 @@
 - `cargo clippy -p ashiato-server --all-targets -- -D warnings` → rc=0、`cargo fmt` 済み
 - `python3 -c 'import yaml; yaml.safe_load(open(".github/workflows/ci.yml"))'` → 読める
 - `python3 scripts/review_triage.py . st42-satellite-api-contract --no-verdict` → `triage: OK`
+
+## settle（final review 2 回目の R19〜R21）
+
+- **R19**（fixed 1.1）: `only_major` が `paths` を絞った後、残した口から `$ref`（`#/components/schemas/<名前>`）で辿れる型だけを `components.schemas` に残す（`reachable_schemas`。型の中の `$ref` も辿る）。版のページ（bin の `render_page`）は `contract()` の文書から型を読むので、同じく版の型だけになる。今の木は版 1 の口から 5 つの型が全部辿れるので、写しとページは変わらない（台本の本番で drift なし）。
+  試験 `st42_contract_holds_only_the_schemas_reachable_from_its_operations`: 版 1 の口を `/v2/` に写し、版 2 の 200 を版 2 だけの型 `MeV2`（中で `MeV2Part` を指す）にし、使われない `Unused` を足した文書で、版 1 は今の型のまま・版 2 は `MeV2`/`MeV2Part`/`SatelliteRefusal` を持ち `SatelliteMe`/`Unused` を持たない。埋め込みの一覧の契約も今の型を全部持つ。
+  ガードを壊す確認: `retain` を `|| true` にすると、この試験が `st42_tests.rs:220` で落ちる（`1 failed`）。戻して ok
+- **R20**（fixed 1.1）: `ApiVersions` の欄 `versions` を非公開にし、`#[serde(try_from = "VersionList")]` で重なりの検査を `Deserialize` に寄せた（`parse` は `serde_json::from_str` だけ）。外からは読みの口 `versions()` で見る。欄が非公開なので、検査を通らない一覧は crate の外で組み立てられない。bin と試験の `.versions` は `versions()` に直した。
+  試験 `st42_contract_version_list_refuses_the_same_major_twice_on_any_deserialize`（`parse` を通らない `serde_json::from_str::<ApiVersions>` でも `大きい版 1 が 2 回ある` で断る）。既存の `…refuses_the_same_major_twice` も ok
+- **R21**（fixed 7.1）: `tools/check-satellite-contract.sh` の `check_removed` の注記を、契約が版ごとにその版の口だけを持つ（R14）今の形に書き直した（台本が捕まえるのは一覧に残した版の口が空になった場合だけ、一覧から外した版の経路が残っていないことは Rust の `st42_routes_match_both_contracts_health_and_version_catchers` が見る）。
+  `.superpowers/sdd/st42-task-7/progress.md` の Ruling 3 の理由も同じ向きに書き直した（このファイルは `.superpowers/sdd/.gitignore` で追跡されないので commit には載らない。PR 本文の台本は作業場所のこのファイルを読む）
+
+走らせたもの:
+- `scripts/quiet-run st42all -- cargo test -p ashiato-server st42_` → rc=0、lib `33 passed`・bin `2 passed`（新しい 2 本を含む）
+- `scripts/quiet-run chk -- tools/check-satellite-contract.sh` → `衛星向けの契約の検査 OK`（写しとページの drift なし）
+- `scripts/quiet-run self -- tools/check-satellite-contract.sh --self-test` → `check-satellite-contract self-test OK`
+- `cargo clippy -p ashiato-server --all-targets -- -D warnings` → rc=0、`cargo fmt` 済み

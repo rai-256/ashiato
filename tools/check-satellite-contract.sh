@@ -528,7 +528,9 @@ check_removed() {
     ng "比べる相手を読めない: $commit の版の一覧 $LIST を読めない"
     return
   fi
-  # サーバの経路 = 作り直した契約に載る口の道（読めない契約の道は無いものに数える。外す変更の側に倒れる）
+  # サーバの経路 = 作り直した契約に載る口の道（読めない契約の道は無いものに数える。外す変更の側に倒れる）。
+  # 契約は版ごとにその版の口だけを持つ（R14）ので、ここで捕まえるのは一覧に残した版の口が空になった場合だけ。
+  # 一覧から外した版の経路がサーバに残っていないことは、Rust の経路の試験 st42_routes_match_both_contracts_… が見る
   routes="$(while read -r major _; do
     jq -r '.paths | keys[]' "$gen/v$major/openapi.json" || true
   done <<<"$versions")"

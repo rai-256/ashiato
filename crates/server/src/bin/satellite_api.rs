@@ -75,7 +75,7 @@ fn render_index(versions: &ApiVersions) -> String {
         "| 版 | 外す日 | ページ | 契約 |".to_owned(),
         "|---|---|---|---|".to_owned(),
     ];
-    for v in &versions.versions {
+    for v in versions.versions() {
         let major = v.major;
         let sunset = v
             .sunset
