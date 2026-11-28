@@ -155,21 +155,28 @@ jobs:
       # 衛星向けの API の契約（ST42 / design D10）。前の版を外す規則は版の印（v*）を読むので、印を取り寄せたこの job に置く
       - run: ./tools/check-satellite-contract.sh --self-test
       # 比べる相手が commit でない（main への force-push の後の 0000… や、消えた commit）ときは、`changes` の job が全部を走らせるのと
-      # 同じ場面で、1 つ前の commit と、main の first-parent の履歴（merge の後の main の状態）のうち docs/satellite-api/ に触れた
-      # commit の全部と比べる。比べる材料（写しと版の一覧）はそこにしか無いので、どの状態の口・版も漏れない（checkout は fetch-depth 0）。
-      # 検査を落とさず、比べずにも通さない（review/code.md R8・R10）
+      # 同じ場面で、1 つ前の commit と、今の HEAD^ から辿れる main の first-parent の履歴のうち docs/satellite-api/ に触れた
+      # commit の全部と比べる（checkout は fetch-depth 0）。force-push が履歴から落とした状態とは比べられない（design D10 の代償）。
+      # 外す版の notice は、相手でなくその版を持つ最も新しい状態から読む（notice を入れる前の古い状態で落とさない）。
+      # 一覧を作る git が落ちたら落とす。検査を落とさず、比べずにも通さない（review/code.md R8・R10・R11・R12）
       - run: |
           base="${SATELLITE_BASE:-}"
           if [ -n "$base" ] && git cat-file -e "${base}^{commit}" 2>/dev/null; then
             ./tools/check-satellite-contract.sh --base "$base"
             exit 0
           fi
-          bases="$( { git rev-parse HEAD^; git log --first-parent --format=%H HEAD^ -- docs/satellite-api/; } | awk '!seen[$0]++')"
-          echo "::warning title=衛星向けの契約の比べる相手::比べる相手（'${SATELLITE_BASE:-}'）が commit でないので、1 つ前の commit と、main の履歴で docs/satellite-api/ に触れた commit の全部（$(echo "$bases" | wc -l) 個）と比べる"
+          set -o pipefail
+          prev="$(git rev-parse --verify HEAD^)"
+          touched="$(git log --first-parent --format=%H HEAD^ -- docs/satellite-api/)"
+          bases="$(printf '%s\n' "$prev" $touched | awk '!seen[$0]++')"
+          [ -n "$bases" ] || { echo "比べる相手の一覧が空"; exit 1; }
+          echo "::warning title=衛星向けの契約の比べる相手::比べる相手（'${SATELLITE_BASE:-}'）が commit でないので、1 つ前の commit と、今の main の履歴で docs/satellite-api/ に触れた commit の全部（$(echo "$bases" | wc -l) 個）と比べる。force-push が履歴から落とした状態とは比べられない"
+          notice=()
+          for b in $bases; do notice+=(--notice-from "$b"); done
           rc=0
           for b in $bases; do
             echo "== 比べる相手: $b"
-            ./tools/check-satellite-contract.sh --base "$b" || rc=1
+            ./tools/check-satellite-contract.sh --base "$b" "${notice[@]}" || rc=1
           done
           exit "$rc"
         env:

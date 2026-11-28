@@ -9,18 +9,21 @@
 #   5. 比べる相手の版の一覧にある大きい版が、版の一覧・契約の写し・作り直した契約の口から消えるなら、次の版を最初に配った日から 6 か月たち、
 #      その版の notice が正典の Requirement の名前である。外す日（sunset）は 6 か月の終わり以後（design D12）。
 #      配った印（v*）を取り寄せていない木では印が無いものとして扱う
-# 使い方: check-satellite-contract.sh [--base <commit>] [--generated <フォルダ>] | --self-test
+# 使い方: check-satellite-contract.sh [--base <commit>] [--notice-from <commit>]... [--generated <フォルダ>] | --self-test
 #   --base       比べる相手の commit。渡さなければ HEAD と origin/main の分かれ目
+#   --notice-from 外す版の notice を、比べる相手でなく、渡した commit のうち最初にその版の項目を持つものの版の一覧から読む（何度でも渡せる。
+#                新しい順に渡す）。CI が比べる相手を履歴の全部にするとき、notice を入れる前の古い状態で落とさないため（review/code.md R12）
 #   --generated  bin を走らせず、このフォルダ（docs/satellite-api/ と同じ並び）の契約とページを作り直したものとして使う
 # 環境変数: SATELLITE_CONTRACT_TODAY（YYYY-MM-DD）で今日を差し替える。無ければ UTC の今日
 set -euo pipefail
 
-usage() { echo "使い方: $0 [--base <commit>] [--generated <フォルダ>] | --self-test" >&2; exit 2; }
+usage() { echo "使い方: $0 [--base <commit>] [--notice-from <commit>]... [--generated <フォルダ>] | --self-test" >&2; exit 2; }
 
 self_test=0
 generated=
 base=
 base_given=0
+notice_from=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --self-test) self_test=1; shift ;;
@@ -28,6 +31,10 @@ while [ $# -gt 0 ]; do
       [ $# -ge 2 ] || usage
       # 空でも「渡された」と数える（比べる相手を引けなかった呼び出し元を、別の相手との比べで通さない）
       base="$2" base_given=1
+      shift 2 ;;
+    --notice-from)
+      [ $# -ge 2 ] && [ -n "$2" ] || usage
+      notice_from+=("$2")
       shift 2 ;;
     --generated)
       [ $# -ge 2 ] || usage
@@ -458,9 +465,32 @@ removable_date() {
   return 1
 }
 
-# 外す版 $1 の、本人に知らせる画面（比べる相手の版の一覧 $2 の notice）が正典の Requirement の名前と一字一句同じ
+# 外す版 $1 の notice を読む版の一覧のファイルを list に入れる。既定は比べる相手の版の一覧 $2。
+# --notice-from があれば、渡した順に最初にその版の項目を持つ commit の版の一覧（どれも持たなければ落とす）
+notice_list() {
+  local major="$1" from has
+  list="$2"
+  [ "${#notice_from[@]}" -gt 0 ] || return 0
+  list="$work/notice-versions.json"
+  for from in "${notice_from[@]}"; do
+    if ! git cat-file -e "$from:$LIST" 2>/dev/null; then
+      continue
+    fi
+    if ! { git cat-file blob "$from:$LIST" >"$list" &&
+      has="$(jq --argjson major "$major" 'any(.versions[]; .major == $major)' "$list")"; }; then
+      ng "版 $major は外せない: notice を読む $from の版の一覧 $LIST を読めない"
+      return 1
+    fi
+    [ "$has" = true ] && return 0
+  done
+  ng "版 $major は外せない: notice を読む commit（--notice-from）のどれにも版 $major の項目が無い"
+  return 1
+}
+
+# 外す版 $1 の、本人に知らせる画面（版の一覧の notice。読む一覧は notice_list）が正典の Requirement の名前と一字一句同じ
 check_notice() {
-  local major="$1" list="$2" names="$work/requirements.txt" notice
+  local major="$1" list names="$work/requirements.txt" notice
+  notice_list "$major" "$2" || return 0
   : >"$names"
   if [ -d openspec/specs ] &&
     ! find openspec/specs -name spec.md -exec sed -n 's/^### Requirement: //p' {} + >"$names"; then
@@ -675,7 +705,9 @@ MD
 commit_all() { git -C "$T" add -A && git -C "$T" commit -q -m "$1"; }
 # 比べる相手は $BASE（木の最初の commit。場合ごとに差し替える）
 # 今日は $TODAY（空なら本当の今日。呼び出し元の環境の差し替えは持ち込まない）
-run_tree() { (cd "$T" && SATELLITE_CONTRACT_TODAY="$TODAY" bash tools/check-satellite-contract.sh --generated "$G" --base "$BASE" 2>&1); }
+# 足す引数は配列 EXTRA（--notice-from など。場合ごとに空へ戻す）
+EXTRA=()
+run_tree() { (cd "$T" && SATELLITE_CONTRACT_TODAY="$TODAY" bash tools/check-satellite-contract.sh --generated "$G" --base "$BASE" ${EXTRA[@]+"${EXTRA[@]}"} 2>&1); }
 # 通る場合（印の echo は呼ぶ側に literal で置く。check_scenarios.py が literal を拾う）
 expect_ok() {
   local out rc=0
@@ -1067,6 +1099,26 @@ remove_v1
 TODAY=2027-07-10
 echo "== Scenario: 6 か月たっても、本人に知らせる画面の名前が無ければ前の版は外せない"
 expect_msg "版 1 の項目に notice が無い（本人に知らせる画面が無い）"
+
+echo "== 外す前の状態に notice があれば、notice を入れる前の古い状態と比べても前の版を外せる（CI の比べる相手が履歴の全部のとき）"
+two_versions 2027-01-10 null
+OLD="$BASE"
+change_list ".versions[0].notice = \"$NOTICE\""; commit_all notice
+NOTICED="$(git -C "$T" rev-parse HEAD)"
+tag_at v0.5.0 2027-01-10
+remove_v1
+TODAY=2027-07-10
+BASE="$OLD"
+expect_msg "版 1 の項目に notice が無い（本人に知らせる画面が無い）"
+EXTRA=(--notice-from "$NOTICED" --notice-from "$OLD")
+expect_ok
+echo "== notice を読む commit は、渡した順に最初に版の項目を持つもの（新しい順に渡す）"
+EXTRA=(--notice-from "$(git -C "$T" rev-parse HEAD)" --notice-from "$OLD" --notice-from "$NOTICED")
+expect_msg "版 1 の項目に notice が無い（本人に知らせる画面が無い）"
+echo "== notice を読む commit のどれにも版の項目が無ければ落ちる"
+EXTRA=(--notice-from "$(git -C "$T" rev-parse HEAD)")
+expect_msg "notice を読む commit（--notice-from）のどれにも版 1 の項目が無い"
+EXTRA=()
 
 two_versions 2027-01-10 '"知らせの画面（仮）"'
 tag_at v0.5.0 2027-01-10

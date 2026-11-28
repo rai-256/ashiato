@@ -168,13 +168,16 @@
 - 成果物: .github/workflows/ci.yml
 - 根拠: .github/workflows/ci.yml:173（re-review 3 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed D10
 
 ## R12. 大きい版を正しく外した後は、代わりの経路がいつも赤になる。check_removed は notice を比べる相手の一覧から読む（tools/check-satellite-contract.sh:465-475, :533）ので、履歴にある notice を入れる前の状態（今の versions.json は notice: null）が「notice が無い」で落ちる。今の木では起きない。
 - 成果物: .github/workflows/ci.yml
 - 根拠: .github/workflows/ci.yml:173（re-review 3 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed D10
 
 ## R13. 「main が取ったどの状態の口・版とも比べる」は言い過ぎ。一覧は新しい HEAD^ の first-parent の履歴なので、force-push が履歴から落とした状態（口を足した commit の巻き戻しなど）は相手に入らず緑になる。この限界が代償として書かれていない。
 - 成果物: openspec/changes/st42-satellite-api-contract/design.md
 - 根拠: openspec/changes/st42-satellite-api-contract/design.md:77（re-review 3 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed D10

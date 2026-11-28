@@ -139,7 +139,9 @@
   `code` の意味（製品に触れたか。ST61 が番号を付ける判定に使う）は変えない（review/spec.md R17・R18）。
   ただし版の一覧 `docs/satellite-api/versions.json` はサーバに埋め込まれ（D8）、受ける版と `Sunset` を決めるので、`code` と `windows` の判定に製品として数える（review/code.md R6。tasks 8.1 の「`code` は変えない」からの逸れ）
 - CI の比べる相手が commit でない（main への force-push の後の 0000… など）ときは、ci.yml の手順が 1 つ前の commit（`HEAD^`）と、`HEAD^` から first-parent で辿った main の履歴のうち `docs/satellite-api/` に触れた commit の全部で台本を走らせ、どれかが落ちれば落とす。そう比べたことを run の警告（`::warning`）にも出す。台本の「読めなければ落とす」は変えない（review/code.md R8・R10）。
-  比べる材料（契約の写しと版の一覧）は `docs/satellite-api/` にしか無く、写しは作り直した契約と同じでなければ落ちる（(1)）ので、main が取ったどの状態の口・版とも比べる（途中で足して消した口・途中の 1.1 からの引き下げも落ちる）。first-parent にするのは、merge される前の枝の commit（配る前の写し）と比べて誤って落とさないため。main に merge でなく直に積んだ commit は、その commit が main の状態なのでそのまま比べる
+  比べる材料（契約の写しと版の一覧）は `docs/satellite-api/` にしか無く、写しは作り直した契約と同じでなければ落ちる（(1)）ので、今の `HEAD^` から first-parent で辿れる main の状態の口・版とは全部比べる（その履歴の途中で足して消した口・途中の 1.1 からの引き下げも落ちる）。first-parent にするのは、merge される前の枝の commit（配る前の写し）と比べて誤って落とさないため。main に merge でなく直に積んだ commit は、その commit が main の状態なのでそのまま比べる。
+  代償: force-push が履歴から落とした状態（口を足した commit を巻き戻した force-push など）は辿れないので比べられず、そこで足した口を消しても緑になる。痕跡は run の警告の 1 行だけ（review/code.md R13）。
+  外す版の notice は、比べる相手でなく、渡した相手のうちその版の項目を持つ最も新しい状態の版の一覧から読む（台本の `--notice-from`。正しく外した後に、notice を入れる前の古い状態と比べて誤って落とさない。review/code.md R12）。一覧を作る git が落ちたら落とす（review/code.md R11）
 
 反転条件: `rust` の job が重くなりすぎたら、印の取り寄せと一緒に別の job へ移す（印を取り寄せない job に置くと、印が 0 個に見えて外す規則が黙って通る）。
 
