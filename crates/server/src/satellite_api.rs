@@ -5,8 +5,9 @@
 
 use anyhow::Context as _;
 use axum::{
-    extract::State,
-    http::{HeaderMap, StatusCode},
+    extract::{Request, State},
+    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, Uri},
+    middleware::Next,
     response::{IntoResponse as _, Response},
     Json,
 };
@@ -51,6 +52,33 @@ impl ApiVersions {
     pub fn embedded() -> Self {
         Self::parse(VERSIONS_JSON).expect("docs/satellite-api/versions.json が版の一覧の形でない")
     }
+
+    /// 道の区切り `v<大きい版>` に当たる、一覧の版。字面が一字一句同じものだけ。
+    fn of_segment(&self, segment: &str) -> Option<&ApiVersion> {
+        self.versions
+            .iter()
+            .find(|version| segment == format!("v{}", version.major))
+    }
+
+    /// 確かめる口と版の受け口が返す、受ける版の一覧。
+    fn served(&self) -> Vec<ServedVersion> {
+        self.versions
+            .iter()
+            .map(|v| ServedVersion {
+                version: v.version.clone(),
+                sunset: v.sunset,
+            })
+            .collect()
+    }
+
+    /// `path` が外す日を持つ版の道（`/satellite/v<大きい版>/…`）なら、`Sunset` の見出しの値
+    /// （その日の 00:00 UTC の IMF-fixdate。D12）。
+    fn sunset_header_for(&self, path: &str) -> Option<HeaderValue> {
+        let (segment, _) = path.strip_prefix("/satellite/")?.split_once('/')?;
+        let date = self.of_segment(segment)?.sunset?;
+        let value = date.format("%a, %d %b %Y 00:00:00 GMT").to_string();
+        HeaderValue::from_str(&value).ok()
+    }
 }
 
 /// 衛星向けの道（`/satellite` そのものか `/satellite/` で始まる経路）か。
@@ -77,6 +105,54 @@ pub struct SatelliteRefusal {
     /// `not_found`（404。契約に無い道）・`method_not_allowed`（405。契約に無いメソッド）・
     /// `internal`（500。サーバの中の失敗。読み出しの記録に書けないときなど）。知らない値は状態の番号で扱う。
     pub error: String,
+}
+
+/// 受けていない版を呼ばれたときの断りの本文（404）。
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct SatelliteUnsupportedVersion {
+    /// 断りの種別。`unsupported_version`。
+    pub error: String,
+    /// サーバが受ける衛星向けの API の版。
+    pub api_versions: Vec<ServedVersion>,
+}
+
+/// 版の受け口（`/satellite`・`/satellite/`・`/satellite/{*rest}`。D11）。字面の道に当たらない衛星向けの求めが届く。
+/// 受ける版の中の道は `not_found`、そうでなければ受ける版の一覧つきの `unsupported_version`。
+///
+/// 資格情報の判定は読み出しの記録の middleware が先に済ませている。契約の口ではない。
+pub(crate) async fn unmatched(State(app): State<App>, uri: Uri) -> Response {
+    let versions = app.satellite_versions();
+    let served = uri
+        .path()
+        .strip_prefix("/satellite/")
+        .and_then(|rest| rest.split('/').next())
+        .and_then(|segment| versions.of_segment(segment));
+    if served.is_some() {
+        return refusal(StatusCode::NOT_FOUND, "not_found");
+    }
+    let body = SatelliteUnsupportedVersion {
+        error: "unsupported_version".to_owned(),
+        api_versions: versions.served(),
+    };
+    (StatusCode::NOT_FOUND, Json(body)).into_response()
+}
+
+/// 契約にある道へ、契約に無いメソッドで届いた求め（D11）。
+pub(crate) async fn method_not_allowed() -> Response {
+    refusal(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed")
+}
+
+/// 外す日を持つ版の道の応答に、見出し `Sunset` を付ける（D11・D12）。
+/// 資格情報の断りにも付くように、読み出しの記録の middleware の外側に重ねる。
+pub(crate) async fn sunset_header(State(app): State<App>, req: Request, next: Next) -> Response {
+    let sunset = app.satellite_versions().sunset_header_for(req.uri().path());
+    let mut response = next.run(req).await;
+    if let Some(value) = sunset {
+        response
+            .headers_mut()
+            .insert(HeaderName::from_static("sunset"), value);
+    }
+    response
 }
 
 /// 確かめる口の応答。衛星自身と受ける版のほかは返さない。
@@ -113,6 +189,9 @@ pub struct ServedVersion {
         (status = 200, description = "求めた衛星自身と、受ける版の一覧", body = SatelliteMe),
         (status = 401, description = "資格情報が無いか認められない（`unauthorized`）", body = SatelliteRefusal),
         (status = 403, description = "衛星の資格情報でない（`not_satellite`）", body = SatelliteRefusal),
+        (status = 404, description = "この版を受けていない（`unsupported_version`。版を外した後など）",
+            body = SatelliteUnsupportedVersion),
+        (status = 405, description = "契約に無いメソッド（`method_not_allowed`）", body = SatelliteRefusal),
     ))]
 pub(crate) async fn me_get(State(app): State<App>, headers: HeaderMap) -> Response {
     // 断りは読み出しの記録の middleware が先に返す。ここは同じ判定を読んで、衛星の番号を得る
@@ -131,15 +210,7 @@ pub(crate) async fn me_get(State(app): State<App>, headers: HeaderMap) -> Respon
     match row {
         Ok(Some((id, name))) => Json(SatelliteMe {
             satellite: SatelliteIdentity { id, name },
-            api_versions: app
-                .satellite_versions()
-                .versions
-                .iter()
-                .map(|v| ServedVersion {
-                    version: v.version.clone(),
-                    sunset: v.sunset,
-                })
-                .collect(),
+            api_versions: app.satellite_versions().served(),
         })
         .into_response(),
         // 判定の後に外された衛星は、資格情報が認められないのと同じに扱う
@@ -176,12 +247,22 @@ impl Modify for CredentialScheme {
 #[derive(Debug, utoipa::OpenApi)]
 #[openapi(
     paths(me_get),
-    components(schemas(SatelliteRefusal, SatelliteMe, SatelliteIdentity, ServedVersion)),
+    components(schemas(
+        SatelliteRefusal,
+        SatelliteUnsupportedVersion,
+        SatelliteMe,
+        SatelliteIdentity,
+        ServedVersion
+    )),
     modifiers(&CredentialScheme),
     security(("satellite_credential" = [])),
     info(
         title = "ashiato 衛星向け API",
-        description = "衛星が使う口の契約。本体の収集アプリと画面のための内部の口は載せない。",
+        description = "衛星が使う口の契約。本体の収集アプリと画面のための内部の口は載せない。\n\n\
+断りの本文は `{\"error\": <種別>}`。資格情報の判定は版と道の判定より先で、資格情報が無いか認められない求めはどの道でも 401 `unauthorized`、衛星でない資格情報は 403 `not_satellite`。\
+受けていない版の道（`/satellite` そのものを含む）は 404 `unsupported_version` で、受ける版の一覧 `api_versions` が付く。\
+受ける版の中の契約に無い道は 404 `not_found`、契約にある道への契約に無いメソッドは 405 `method_not_allowed`。\n\n\
+外す日を置いた版の道の応答には、断りを含めて見出し `Sunset`（外す日の 00:00 UTC。例 `Sat, 10 Jul 2027 00:00:00 GMT`。RFC 8594）が付く。外す日を置いていない版の応答には付かない。",
         license(name = "Apache-2.0", identifier = "Apache-2.0")
     )
 )]

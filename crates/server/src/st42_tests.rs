@@ -251,10 +251,11 @@ type LogRow = (
     Option<uuid::Uuid>,
 );
 
-/// 応答の状態・`Content-Type`・本文。
+/// 応答の状態・`Content-Type`・`Sunset` の見出し・本文。
 struct Answer {
     status: StatusCode,
     content_type: String,
+    sunset: Option<String>,
     body: String,
 }
 
@@ -272,7 +273,17 @@ impl Answer {
 }
 
 async fn get(app: &App, uri: &str, bearer: Option<&str>, cookie: Option<&str>) -> Answer {
-    let mut request = Request::builder().method(Method::GET).uri(uri);
+    send(app, Method::GET, uri, bearer, cookie).await
+}
+
+async fn send(
+    app: &App,
+    method: Method,
+    uri: &str,
+    bearer: Option<&str>,
+    cookie: Option<&str>,
+) -> Answer {
+    let mut request = Request::builder().method(method).uri(uri);
     if let Some(value) = bearer {
         request = request.header(header::AUTHORIZATION, format!("Bearer {value}"));
     }
@@ -292,9 +303,14 @@ async fn get(app: &App, uri: &str, bearer: Option<&str>, cookie: Option<&str>) -
         .get(header::CONTENT_TYPE)
         .map(|v| v.to_str().unwrap().to_owned())
         .unwrap_or_default();
+    let sunset = response
+        .headers()
+        .get("sunset")
+        .map(|v| v.to_str().unwrap().to_owned());
     Answer {
         status,
         content_type,
+        sunset,
         body: body_string(response).await,
     }
 }
@@ -544,5 +560,252 @@ fn st42_me_satellite_paths_exclude_the_admin_routes() {
         "",
     ] {
         assert!(!satellite_api::is_satellite_path(route), "{route}");
+    }
+}
+
+/// 今の版の一覧（版 `1.0`・外す日なし）が応答に載る形。
+fn current_versions() -> Value {
+    json!([{"version": "1.0", "sunset": null}])
+}
+
+const SUNSET: &str = "Sat, 10 Jul 2027 00:00:00 GMT";
+
+/// 版 1 に外す日 `2027-07-10` を持たせた版の一覧で組んだサーバ（試しの材料）。
+fn with_sunset(app: &App) -> App {
+    let versions = ApiVersions::parse(
+        r#"{"versions": [{"major": 1, "version": "1.0", "sunset": "2027-07-10", "notice": null}]}"#,
+    )
+    .unwrap();
+    app.clone().with_satellite_versions(versions)
+}
+
+// Scenario: 版の一覧に無い版の道は、版の一覧つきの 404 になる
+#[tokio::test]
+async fn st42_version_unlisted_version_is_404_with_the_version_list() {
+    let booklog = Booklog::new().await;
+    let value = booklog.credential.1.as_str();
+
+    let answer = get(&booklog.app, "/satellite/v9/me", Some(value), None).await;
+
+    assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.body);
+    assert_eq!(answer.content_type, "application/json");
+    assert_eq!(
+        answer.json(),
+        json!({"error": "unsupported_version", "api_versions": current_versions()})
+    );
+    // 版の名前は一字一句。数として同じでも一覧に無い道は受けない
+    for uri in ["/satellite/v01/me", "/satellite/1/me", "/satellite//v1/me"] {
+        let answer = get(&booklog.app, uri, Some(value), None).await;
+        assert_eq!(answer.status, StatusCode::NOT_FOUND, "{uri}");
+        assert_eq!(answer.json()["error"], "unsupported_version", "{uri}");
+    }
+}
+
+// Scenario: 版の後ろに道の無い求めも、版の一覧つきの 404 になる
+#[tokio::test]
+async fn st42_version_requests_without_a_path_are_404_with_the_version_list() {
+    let booklog = Booklog::new().await;
+
+    for uri in ["/satellite/v9", "/satellite", "/satellite/"] {
+        let answer = get(&booklog.app, uri, Some(&booklog.credential.1), None).await;
+
+        assert_eq!(
+            answer.status,
+            StatusCode::NOT_FOUND,
+            "{uri}: {}",
+            answer.body
+        );
+        assert_eq!(
+            answer.json(),
+            json!({"error": "unsupported_version", "api_versions": current_versions()}),
+            "{uri}"
+        );
+    }
+}
+
+// Scenario: 受ける版の中の、契約に無い道は not_found になる
+#[tokio::test]
+async fn st42_version_unknown_path_in_a_served_version_is_not_found() {
+    let booklog = Booklog::new().await;
+
+    for uri in [
+        "/satellite/v1/nothing-here",
+        "/satellite/v1",
+        "/satellite/v1/",
+        "/satellite/v1/me/",
+    ] {
+        get(&booklog.app, uri, Some(&booklog.credential.1), None)
+            .await
+            .assert_refusal(StatusCode::NOT_FOUND, "not_found");
+    }
+}
+
+// Scenario: 契約にある道へ違うメソッドで送ると、種別つきの 405 になる
+#[tokio::test]
+async fn st42_version_wrong_method_is_405_with_kind() {
+    let booklog = Booklog::new().await;
+
+    send(
+        &booklog.app,
+        Method::POST,
+        "/satellite/v1/me",
+        Some(&booklog.credential.1),
+        None,
+    )
+    .await
+    .assert_refusal(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed");
+
+    assert_eq!(
+        booklog.me_rows().await,
+        vec![(
+            "satellite".into(),
+            "/satellite/v1/me".into(),
+            "POST".into(),
+            "forbidden".into(),
+            405,
+            Some(booklog.satellite),
+            Some(booklog.credential.0),
+        )]
+    );
+}
+
+// Scenario: 資格情報の無い求めは、版の一覧に無い版の道でも 401 になる
+#[tokio::test]
+async fn st42_version_credential_is_checked_before_the_version() {
+    let booklog = Booklog::new().await;
+
+    for uri in ["/satellite/v9/me", "/satellite", "/satellite/v1/nothing"] {
+        get(&booklog.app, uri, None, None)
+            .await
+            .assert_refusal(StatusCode::UNAUTHORIZED, "unauthorized");
+        get(&booklog.app, uri, Some(TOKEN), None)
+            .await
+            .assert_refusal(StatusCode::FORBIDDEN, "not_satellite");
+    }
+}
+
+// Scenario: 外す日を持つ版の応答には Sunset の見出しが付く
+#[tokio::test]
+async fn st42_version_with_sunset_adds_the_header() {
+    let booklog = Booklog::new().await;
+    let app = with_sunset(&booklog.app);
+
+    // `/api` を付けた基点で呼んでも、剥がした後の道で同じに扱う
+    for uri in ["/satellite/v1/me", "/api/satellite/v1/me"] {
+        let answer = get(&app, uri, Some(&booklog.credential.1), None).await;
+
+        assert_eq!(answer.status, StatusCode::OK, "{uri}: {}", answer.body);
+        assert_eq!(answer.sunset.as_deref(), Some(SUNSET), "{uri}");
+        assert_eq!(answer.json()["api_versions"][0]["sunset"], "2027-07-10");
+    }
+}
+
+// Scenario: 外す日を持つ版の道では、資格情報の断りにも Sunset の見出しが付く
+#[tokio::test]
+async fn st42_version_with_sunset_adds_the_header_to_refusals() {
+    let booklog = Booklog::new().await;
+    let app = with_sunset(&booklog.app);
+    let value = Some(booklog.credential.1.as_str());
+
+    let unauthorized = me(&app, None).await;
+    assert_eq!(unauthorized.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(unauthorized.sunset.as_deref(), Some(SUNSET));
+
+    for (method, uri, bearer, status) in [
+        (Method::GET, "/satellite/v1/me", Some(TOKEN), 403),
+        (Method::GET, "/satellite/v1/nothing", value, 404),
+        (Method::POST, "/satellite/v1/me", value, 405),
+    ] {
+        let answer = send(&app, method, uri, bearer, None).await;
+        assert_eq!(answer.status.as_u16(), status, "{uri}");
+        assert_eq!(answer.sunset.as_deref(), Some(SUNSET), "{status} {uri}");
+    }
+    let unwritable = app.clone().with_access_sink(FailingSink);
+    let internal = me(&unwritable, value).await;
+    assert_eq!(internal.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(internal.sunset.as_deref(), Some(SUNSET));
+}
+
+// Scenario: 外す日を持たない版の応答には Sunset の見出しが付かない
+#[tokio::test]
+async fn st42_version_without_sunset_has_no_header() {
+    let booklog = Booklog::new().await;
+
+    let answer = me(&booklog.app, Some(&booklog.credential.1)).await;
+
+    assert_eq!(answer.status, StatusCode::OK);
+    assert_eq!(answer.sunset, None);
+    // 版 1 の外す日は、版 1 の道のほかには付かない
+    let app = with_sunset(&booklog.app);
+    for uri in [
+        "/satellite",
+        "/satellite/v9/me",
+        "/satellite/v10/me",
+        "/satellites",
+        "/healthz",
+    ] {
+        let answer = get(&app, uri, Some(&booklog.credential.1), None).await;
+        assert_eq!(answer.sunset, None, "{uri}");
+    }
+}
+
+// Scenario: 無い版の道への求めは、届いた道の文字列を残さずに 1 行残る
+#[tokio::test]
+async fn st42_version_unlisted_request_leaves_one_row_without_the_path() {
+    let booklog = Booklog::new().await;
+    assert_eq!(booklog.log_texts().await.len(), 0);
+
+    get(
+        &booklog.app,
+        "/satellite/v9/abc-secret-path",
+        Some(&booklog.credential.1),
+        None,
+    )
+    .await;
+
+    let rows: Vec<(String, String, i16)> =
+        sqlx::query_as("SELECT route, outcome, status FROM core.access_log")
+            .fetch_all(&booklog.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        rows,
+        vec![("/satellite/{*rest}".into(), "forbidden".into(), 404)]
+    );
+    let text = &booklog.log_texts().await[0];
+    for leaked in ["v9", "abc-secret-path"] {
+        assert!(!text.contains(leaked), "{leaked}: {text}");
+    }
+}
+
+/// 断りの種別と `Sunset` は版 1 の衛星が受け取るので、版 1 の契約に書く。受け口は契約の口にしない（D11）。
+#[test]
+fn st42_version_contract_describes_refusals_and_sunset() {
+    let document = satellite_contract();
+
+    assert_eq!(paths(&document), vec!["/satellite/v1/me"]);
+    let responses = &document["paths"]["/satellite/v1/me"]["get"]["responses"];
+    for (status, schema) in [
+        ("404", "SatelliteUnsupportedVersion"),
+        ("405", "SatelliteRefusal"),
+    ] {
+        assert_eq!(
+            responses[status]["content"]["application/json"]["schema"],
+            json!({"$ref": format!("#/components/schemas/{schema}")}),
+            "{status}"
+        );
+    }
+    assert_eq!(
+        document["components"]["schemas"]["SatelliteUnsupportedVersion"]["required"],
+        json!(["error", "api_versions"])
+    );
+    let description = document["info"]["description"].as_str().unwrap();
+    for word in [
+        "`unsupported_version`",
+        "`not_found`",
+        "`method_not_allowed`",
+        "`Sunset`",
+    ] {
+        assert!(description.contains(word), "{word}: {description}");
     }
 }

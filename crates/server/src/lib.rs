@@ -10,7 +10,7 @@ use axum::response::IntoResponse as _;
 use axum::{
     extract::{Path, Query, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
-    routing::{delete, get, post, put},
+    routing::{any, delete, get, post, put},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -4538,11 +4538,23 @@ fn api_router(app: App) -> Router {
         .route("/collector-setup", post(web_session::collector_setup_post))
         .route("/update-status", get(update_status::get))
         // 衛星向けの口（ST42）。契約は `satellite_api::SatelliteApiDoc` が持ち、内部の口の契約に載せない
-        .route("/satellite/v1/me", get(satellite_api::me_get))
+        .route(
+            "/satellite/v1/me",
+            get(satellite_api::me_get).fallback(satellite_api::method_not_allowed),
+        )
+        // 版の受け口（ST42 D11）。字面の道に当たらない衛星向けの求めを断る。契約の口ではない
+        .route("/satellite", any(satellite_api::unmatched))
+        .route("/satellite/", any(satellite_api::unmatched))
+        .route("/satellite/{*rest}", any(satellite_api::unmatched))
         // route_layer: `MatchedPath` が要る。書けなければハンドラを呼ばない（D8。衛星向けの道は ST42 D13）
         .route_layer(axum::middleware::from_fn_with_state(
             app.clone(),
             access_log::middleware,
+        ))
+        // 上の断りと 500 にも `Sunset` を付けるので、読み出しの記録より外側（ST42 D11）
+        .layer(axum::middleware::from_fn_with_state(
+            app.clone(),
+            satellite_api::sunset_header,
         ))
         .layer(axum::middleware::from_fn_with_state(
             app.clone(),
