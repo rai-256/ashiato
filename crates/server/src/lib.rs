@@ -229,6 +229,8 @@ pub mod satellite_admin;
 /// 衛星の登録・外す・権限・最初の 2 つ（ST29 / design D7 / D11）。
 #[cfg(test)]
 mod satellite_admin_tests;
+/// 衛星向けの API の契約と版の一覧（ST42 / design D1 / D8）。
+pub mod satellite_api;
 /// 衛星の資格情報の判定（ST29 / design D8 / D18 / D19）。
 #[cfg(test)]
 mod satellite_authn_tests;
@@ -253,6 +255,9 @@ mod source_acquisition_tests;
 pub mod sources;
 #[cfg(test)]
 mod sources_tests;
+/// 衛星向けの API の契約（ST42）。
+#[cfg(test)]
+mod st42_tests;
 #[cfg(test)]
 mod st52_web_tests;
 #[cfg(test)]
@@ -584,6 +589,8 @@ pub struct App {
     media: media::MediaConfig,
     /// S-01 が受け付ける契約の版（ST50 / design D4）。本番は定数のまま。設定や環境変数では変えられない。
     contract_version: u32,
+    /// 受ける衛星向けの API の版の一覧（ST42 / design D8）。本番は埋め込んだ一覧のまま。
+    satellite_versions: satellite_api::ApiVersions,
 }
 
 impl App {
@@ -629,6 +636,24 @@ impl App {
             exports: export::ExportJobs::default(),
             media: media::MediaConfig::none(),
             contract_version: contract_version::CONTRACT_VERSION,
+            satellite_versions: satellite_api::ApiVersions::embedded(),
+        }
+    }
+
+    /// 受ける衛星向けの API の版の一覧。
+    pub fn satellite_versions(&self) -> &satellite_api::ApiVersions {
+        &self.satellite_versions
+    }
+
+    /// 版の一覧を差し替えた複製。**試験だけ**（外す日を持つ版の S-01 を作る。ST42 design D8）。
+    #[cfg(test)]
+    pub(crate) fn with_satellite_versions(
+        self,
+        satellite_versions: satellite_api::ApiVersions,
+    ) -> Self {
+        Self {
+            satellite_versions,
+            ..self
         }
     }
 
