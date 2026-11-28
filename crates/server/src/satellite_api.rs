@@ -303,8 +303,9 @@ pub fn contract(versions: &ApiVersions, major: u32) -> anyhow::Result<utoipa::op
 }
 
 /// 全部の版の口を持つ文書 `document` を、大きい版 `major` の口（`/satellite/v<major>/…`）だけに絞る。
-/// 版 2 の口を足しても、版 1 の契約に版 2 の口は載らない（review/code.md R14）。型（`components.schemas`）も、残した口から
-/// `$ref` で辿れるものだけを残す。版 2 だけが使う型は版 1 の契約とページに載らない（R19）。
+/// 版 2 の口を足しても、版 1 の契約に版 2 の口は載らない（review/code.md R14）。部品（`components` の型と応答）も、残した口から
+/// `$ref` で辿れるものだけを残す。版 2 だけが使う型は版 1 の契約とページに載らない（R19）。応答などの部品を経由して指す型も辿る
+/// ので、口の応答を共有の部品にしても、その部品だけが指す型が落ちて先の無い `$ref` が残ることはない（R22）。
 pub(crate) fn only_major(
     mut document: utoipa::openapi::OpenApi,
     major: u32,
@@ -315,22 +316,25 @@ pub(crate) fn only_major(
         .paths
         .retain(|path, _| path.starts_with(&prefix));
     if let Some(components) = document.components.as_mut() {
-        let reachable = reachable_schemas(&document.paths, &components.schemas);
+        let reachable = reachable_components(&document.paths, components);
         components
             .schemas
-            .retain(|name, _| reachable.contains(name));
+            .retain(|name, _| reachable.contains(&format!("schemas/{name}")));
+        components
+            .responses
+            .retain(|name, _| reachable.contains(&format!("responses/{name}")));
     }
     document
 }
 
-/// 口 `paths` から `$ref`（`#/components/schemas/<名前>`）で辿れる型の名前。型の中の `$ref` も辿る。
-/// 契約の型は文字列の鍵の map と値だけなので、JSON に直すのは失敗しない。
+/// 口 `paths` から `$ref`（`#/components/<種類>/<名前>`）で辿れる部品の `<種類>/<名前>`。部品の中の `$ref` も、種類を問わず辿る。
+/// 契約の部品は文字列の鍵の map と値だけなので、JSON に直すのは失敗しない。
 #[allow(clippy::expect_used)]
-fn reachable_schemas<S: Serialize>(
+fn reachable_components(
     paths: &utoipa::openapi::Paths,
-    schemas: &std::collections::BTreeMap<String, S>,
+    components: &utoipa::openapi::Components,
 ) -> std::collections::BTreeSet<String> {
-    const PREFIX: &str = "#/components/schemas/";
+    const PREFIX: &str = "#/components/";
     fn refs(value: &serde_json::Value, found: &mut Vec<String>) {
         match value {
             serde_json::Value::Object(map) => {
@@ -349,6 +353,7 @@ fn reachable_schemas<S: Serialize>(
             _ => {}
         }
     }
+    let all = serde_json::to_value(components).expect("契約の部品を JSON に直せない");
     let mut pending = Vec::new();
     refs(
         &serde_json::to_value(paths).expect("契約の口を JSON に直せない"),
@@ -359,11 +364,10 @@ fn reachable_schemas<S: Serialize>(
         if !reachable.insert(name.clone()) {
             continue;
         }
-        if let Some(schema) = schemas.get(&name) {
-            refs(
-                &serde_json::to_value(schema).expect("契約の型を JSON に直せない"),
-                &mut pending,
-            );
+        if let Some((kind, key)) = name.split_once('/') {
+            if let Some(part) = all.get(kind).and_then(|parts| parts.get(key)) {
+                refs(part, &mut pending);
+            }
         }
     }
     reachable

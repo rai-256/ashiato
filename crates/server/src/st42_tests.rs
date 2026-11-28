@@ -240,6 +240,80 @@ fn st42_contract_holds_only_the_schemas_reachable_from_its_operations() {
     assert_eq!(listed, v1_schemas);
 }
 
+// 応答を共有の部品（`#/components/responses/…`）にしても、その部品と、部品だけが指す型を辿って残す。
+// 先の無い `$ref` は残らず、他の版の部品も載らない（review/code.md R22）
+#[test]
+fn st42_contract_follows_refs_through_shared_response_components() {
+    // 版 1 の口を /v2/ に写し、版 2 の 200 を共有の応答 `MeV2Ok`（中で版 2 だけの型 `MeV2Body` を指す）にした文書
+    let mut all = serde_json::to_value(SatelliteApiDoc::openapi()).unwrap();
+    let v1_paths = all["paths"].as_object().unwrap().clone();
+    for (path, item) in &v1_paths {
+        let mut item = item.clone();
+        item["get"]["responses"]["200"] = json!({"$ref": "#/components/responses/MeV2Ok"});
+        all["paths"][path.replacen("/satellite/v1/", "/satellite/v2/", 1)] = item;
+    }
+    all["components"]["responses"] = json!({
+        "MeV2Ok": {
+            "description": "版 2 の応答",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/MeV2Body"}}}
+        },
+        "UnusedOk": {"description": "どの口も指さない"}
+    });
+    all["components"]["schemas"]["MeV2Body"] = json!({"type": "string"});
+    let all: utoipa::openapi::OpenApi = serde_json::from_value(all).unwrap();
+
+    // 文書の中の `$ref` が全部 `components` の中に先を持つか
+    fn dangling(document: &serde_json::Value) -> Vec<String> {
+        fn walk(value: &serde_json::Value, found: &mut Vec<String>) {
+            match value {
+                serde_json::Value::Object(map) => {
+                    for (key, value) in map {
+                        match (key.as_str(), value.as_str()) {
+                            ("$ref", Some(target)) => found.push(target.to_owned()),
+                            _ => walk(value, found),
+                        }
+                    }
+                }
+                serde_json::Value::Array(items) => items.iter().for_each(|item| walk(item, found)),
+                _ => {}
+            }
+        }
+        let mut refs = Vec::new();
+        walk(document, &mut refs);
+        refs.into_iter()
+            .filter(|target| {
+                let pointer = target.trim_start_matches('#');
+                document.pointer(pointer).is_none()
+            })
+            .collect()
+    }
+    let names = |document: &serde_json::Value, kind: &str| -> BTreeSet<String> {
+        document["components"][kind]
+            .as_object()
+            .map(|parts| parts.keys().cloned().collect())
+            .unwrap_or_default()
+    };
+
+    let v2 = serde_json::to_value(satellite_api::only_major(all.clone(), 2)).unwrap();
+    assert_eq!(dangling(&v2), Vec::<String>::new(), "版 2 に先の無い $ref");
+    assert_eq!(
+        names(&v2, "responses"),
+        BTreeSet::from(["MeV2Ok".to_owned()])
+    );
+    assert!(names(&v2, "schemas").contains("MeV2Body"), "{v2:?}");
+
+    let v1 = serde_json::to_value(satellite_api::only_major(all.clone(), 1)).unwrap();
+    assert_eq!(dangling(&v1), Vec::<String>::new(), "版 1 に先の無い $ref");
+    assert!(
+        names(&v1, "responses").is_empty(),
+        "版 1 に版 2 の応答: {v1:?}"
+    );
+    assert!(
+        !names(&v1, "schemas").contains("MeV2Body"),
+        "版 1 に版 2 の型"
+    );
+}
+
 #[test]
 fn st42_contract_version_list_refuses_the_same_major_twice() {
     let error = ApiVersions::parse(

@@ -82,3 +82,14 @@
 - `scripts/quiet-run chk -- tools/check-satellite-contract.sh` → `衛星向けの契約の検査 OK`（写しとページの drift なし）
 - `scripts/quiet-run self -- tools/check-satellite-contract.sh --self-test` → `check-satellite-contract self-test OK`
 - `cargo clippy -p ashiato-server --all-targets -- -D warnings` → rc=0、`cargo fmt` 済み
+
+## settle（re-review 6 の後）: R22
+
+- 変えたもの: `crates/server/src/satellite_api.rs` の `reachable_schemas` を `reachable_components` に置き換えた。
+  起点は口の `$ref`（`#/components/<種類>/<名前>`）で、部品の種類を問わず中の `$ref` を辿る（応答を経由して指す型も残る）。
+  `only_major` は辿れた `schemas` と `responses`（utoipa 5.5 の `Components` で `$ref` で指せる種類のすべて。`securitySchemes` は `$ref` で指されないので絞らない）を残す。
+- 足した試験: `crates/server/src/st42_tests.rs` の `st42_contract_follows_refs_through_shared_response_components`
+  （版 2 の 200 を共有の応答 `MeV2Ok` → 型 `MeV2Body` にした文書で、版 2 に先の無い `$ref` が無く応答と型が残る・版 1 に版 2 の応答と型が載らない）。
+- 壊して落ちるか: 辿りを `schemas/` だけに戻すと `left: ["#/components/schemas/MeV2Body"] right: []`（版 2 に先の無い `$ref`）で FAILED。戻して PASS。
+- 走らせたもの: `cargo clippy -p ashiato-server --all-targets -- -D warnings` OK、`cargo test -p ashiato-server st42_` 34 passed + 2 passed、
+  `tools/check-satellite-contract.sh` 「衛星向けの契約の検査 OK」（今の契約の出力は変わらない）。

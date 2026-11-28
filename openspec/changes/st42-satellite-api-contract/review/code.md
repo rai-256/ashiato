@@ -288,3 +288,4 @@
 - 成果物: crates/server/src/satellite_api.rs
 - 根拠: crates/server/src/satellite_api.rs:329（re-review 6 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed 7.1
