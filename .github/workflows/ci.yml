@@ -58,7 +58,7 @@ jobs:
           else
             echo "deps=false" >> "$GITHUB_OUTPUT"
           fi
-          if printf '%s\n' "$files" | tools/release/changes.sh satellite; then
+          if tools/release/changes.sh satellite <<<"$files"; then
             echo "satellite=true" >> "$GITHUB_OUTPUT"
           else
             echo "satellite=false" >> "$GITHUB_OUTPUT"
