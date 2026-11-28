@@ -245,3 +245,25 @@
 - 提案: `changes` の job が出力 `base` を出し、`rust` の job は `needs.changes.outputs.base` を受け取る
 - 処置: fixed 8.1
 - 判定: ADDRESSED（re-review 5 @9d1842b818c9a78ff34ffb58f3e72de7864341f7）
+
+## final review（4d661a3..26250e7）
+
+見た: superpowers の code-reviewer（2 回目。ブランチ全体の review package・重点は R14〜R18 の直し 4f5c641..26250e7・Task 1〜8 の findings の Minor と ⚠️・ledger の Ruling）。reviewer の手元で `cargo test -p ashiato-server` 全体（lib 2028 passed・失敗 0）・`cargo test -p ashiato-server st42`・`check-satellite-contract.sh --self-test` / `--base 4d661a3` / `--base HEAD` がどれも rc=0。R14〜R18 の直しが新しく壊したものは無い。Critical・Important は無く、残るのは今の木（版 1 だけ）では起きない Minor の 3 件。Task 8 の ⚠️（Actions の上で `changes` の出力 `base` が `rust` に渡るか）は PR の最初の CI で確かめる。shellcheck は手元に無く未実施（Task 7 の F3）
+
+## R19. 版で絞るのが `paths` だけで、`components.schemas` は全部の版の契約に載る
+- 成果物: crates/server/src/satellite_api.rs / crates/server/src/bin/satellite_api.rs
+- 根拠: crates/server/src/satellite_api.rs:289 付近の `only_major` は `paths` を `/satellite/v<N>/` に絞るが `components` は写したまま。crates/server/src/bin/satellite_api.rs:135 付近の版のページも `components.schemas` を全部並べる。版 2 の型（例: `MeV2`）を `SatelliteApiDoc` に足すと、版 1 の `openapi.json` とページにその型が出て、版 1 の公開物が変わるのに版は 1.0 のまま。互換の検査（COMPARE_JQ）は口から `$ref` を辿るので誤らない。今の木は版 1 だけなので起きない
+- kind: technical
+- 提案: 残した口から辿れる schema だけを残す（か、共有の部品が全部の版の契約に載ることを design に書く）。版 2 を足す Story で扱ってもよい
+
+## R20. 大きい版の重なりを断るのが `ApiVersions::parse` を通る道だけ
+- 成果物: crates/server/src/satellite_api.rs
+- 根拠: crates/server/src/satellite_api.rs:39-56 の `ApiVersions` は `pub versions` と `Deserialize` を外に出すので、`serde_json::from_str::<ApiVersions>` や直の組み立て（試験の `App::with_satellite_versions` に渡す一覧など）は R16 の重なりの検査を通らない
+- kind: technical
+- 提案: `#[serde(try_from = ...)]` で検査を型に寄せるか、欄を非公開にして `parse` だけを入口にする
+
+## R21. Task 7 の Ruling 3 と台本の注記の理由が R14 の後は古い
+- 成果物: tools/check-satellite-contract.sh / .superpowers/sdd/st42-task-7/progress.md
+- 根拠: .superpowers/sdd/st42-task-7/progress.md:3 の Ruling「契約の元は 1 つの `SatelliteApiDoc` なので、どれかに `/satellite/v<N>/` が残れば経路は残っている」と tools/check-satellite-contract.sh:531-534 の注記は、契約が全部の口を持っていた前提。R14 の後は版ごとの契約に他の版の口が載らないので、`check_removed` の「サーバの経路に無い」は一覧に載った版の口が空になった場合だけを捕まえ、一覧から外した版の経路が残っていないことを保証するのは Rust の `st42_routes_match_both_contracts_…` になった。判定は正しく動く。Ruling の行は PR 本文に写るので、古い理由がそのまま読み手に出る
+- kind: technical
+- 提案: 注記と Ruling の理由を今の形（外した版の経路の残りは Rust の経路の試験が見る）に書き直す
