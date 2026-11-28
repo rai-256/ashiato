@@ -29,7 +29,7 @@
 
 ## Task 1: 2 つ目の契約と書き出す bin、版の一覧（D1・D2・D7・D8）
 
-- [ ] 1.1 `docs/satellite-api/versions.json` を置く（`{"versions": [{"major": 1, "version": "1.0", "sunset": null, "notice": null}]}`）。`crates/server/src/satellite_api.rs` を足し、版の一覧を `include_str!` で読む型と、試験から別の一覧を渡せる口を持たせる。
+- [x] 1.1 `docs/satellite-api/versions.json` を置く（`{"versions": [{"major": 1, "version": "1.0", "sunset": null, "notice": null}]}`）。`crates/server/src/satellite_api.rs` を足し、版の一覧を `include_str!` で読む型と、試験から別の一覧を渡せる口を持たせる。
   `SatelliteApiDoc`（`#[derive(OpenApi)]`）に `info(license(name = "Apache-2.0", identifier = "Apache-2.0"))`・securitySchemes（HTTP bearer。説明に `Authorization: Bearer ashsat_<識別子>_<乱数>`）・断りの型（`error` は文字列。既知の値を説明に並べる）を持たせる。
   口は Task 2 が足す（ここでは型と文書の枠）。`info.version` は版の一覧から入れる関数で作る（`ASHIATO_BUILD_VERSION` を読まない）。
   `crates/server/src/bin/satellite_api.rs` を足す（`contract <N>` は契約の JSON、`page <N>` と `index` は Task 5 が中身を作る）。premises P5 を確かさ 4 に上げる（premises.md の P5 の行の結果・出所・確かさを書き直す）
