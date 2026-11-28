@@ -53,7 +53,7 @@
 
 ## Task 3: 版の受け口・405・Sunset の見出し（D11・D12 のサーバの側）
 
-- [ ] 3.1 受け口 `.route("/satellite", any(...))`・`.route("/satellite/", any(...))`・`.route("/satellite/{*rest}", any(...))` を足す。`{*rest}` の最初の区切りが `v<版の一覧にある大きい版>` なら 404 `{"error": "not_found"}`、そうでなければ（区切りが無いものを含む）404 `{"error": "unsupported_version", "api_versions": [...]}`。
+- [x] 3.1 受け口 `.route("/satellite", any(...))`・`.route("/satellite/", any(...))`・`.route("/satellite/{*rest}", any(...))` を足す。`{*rest}` の最初の区切りが `v<版の一覧にある大きい版>` なら 404 `{"error": "not_found"}`、そうでなければ（区切りが無いものを含む）404 `{"error": "unsupported_version", "api_versions": [...]}`。
   `/satellite/v1/me` のメソッド違いは、その経路の fallback で 405 `{"error": "method_not_allowed"}`。資格情報の判定は middleware が先に行う（Task 2）。行の口の名前は経路の形（`MatchedPath`）で、結果 `forbidden`・状態 404 / 405（D13）。
   版の一覧の項目が `sunset` を持つとき、その大きい版の道（`/satellite/v<N>/…`）への応答に、middleware の外側の層で見出し `Sunset`（その日の 00:00 UTC の IMF-fixdate）を付ける（401・403 にも付く）。持たなければ付けない。
   試験は Task 1 の「別の一覧を渡せる口」で `sunset: 2027-07-10` の一覧を渡して組む。断りの種別と `Sunset` の説明を `SatelliteApiDoc` に載せ（受け口は契約の口にしない）、`docs/satellite-api/v1/openapi.json` を書き出し直す
