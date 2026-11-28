@@ -325,6 +325,9 @@ async fn me(app: &App, bearer: Option<&str>) -> Answer {
 }
 
 // Scenario: 確かめる口は、衛星の識別子・名前と受ける版の一覧を返す
+// Scenario: 今の木では、どの版も外す日を持たず、外す変更も無い
+// （THEN の「版の一覧は版 1.0 の 1 項目だけで、外す日は null」は、埋め込んだ今の一覧をここで固定する。
+//   終了コード 0 は tools/check-satellite-contract.sh の本番。review/code.md R4）
 #[tokio::test]
 async fn st42_me_returns_identity_and_served_versions() {
     let booklog = Booklog::new().await;
@@ -530,6 +533,28 @@ async fn st42_me_unwritable_access_log_returns_500_without_satellite_info() {
         for leaked in [IDENTIFIER, NAME, "api_versions", "1.0"] {
             assert!(!answer.body.contains(leaked), "{leaked}: {}", answer.body);
         }
+    }
+}
+
+/// 確かめる口が中で失敗して 500 を返しても、行は結果 `ok`（認可の結果）・状態 500 で残る（D13。review/code.md R2・R5）。
+#[test]
+fn st42_me_handler_failure_is_recorded_as_passed_with_its_status() {
+    use crate::access_log::satellite_outcome;
+    // 通した求めは、ハンドラが何を返しても結果 ok（認可の結果）。返した状態は状態の列が持つ
+    for status in [
+        StatusCode::OK,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::SERVICE_UNAVAILABLE,
+    ] {
+        assert_eq!(satellite_outcome(status), "ok", "{status}");
+    }
+    assert_eq!(satellite_outcome(StatusCode::UNAUTHORIZED), "unauthorized");
+    for status in [
+        StatusCode::FORBIDDEN,
+        StatusCode::NOT_FOUND,
+        StatusCode::METHOD_NOT_ALLOWED,
+    ] {
+        assert_eq!(satellite_outcome(status), "forbidden", "{status}");
     }
 }
 

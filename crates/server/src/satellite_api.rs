@@ -186,6 +186,7 @@ pub struct ServedVersion {
         (status = 404, description = "この版を受けていない（`unsupported_version`。版を外した後など）",
             body = SatelliteUnsupportedVersion),
         (status = 405, description = "契約に無いメソッド（`method_not_allowed`）", body = SatelliteRefusal),
+        (status = 500, description = "サーバの中の失敗（`internal`。読み出しの記録に書けないときなど）", body = SatelliteRefusal),
     ))]
 pub(crate) async fn me_get(State(app): State<App>, headers: HeaderMap) -> Response {
     // 断りは読み出しの記録の middleware が先に返す。ここは同じ判定を読んで、衛星の番号を得る

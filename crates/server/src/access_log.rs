@@ -189,18 +189,26 @@ async fn satellite_request(
         }
     };
     let status = response.status();
-    let outcome = match status {
-        StatusCode::UNAUTHORIZED => "unauthorized",
-        StatusCode::FORBIDDEN | StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => {
-            "forbidden"
-        }
-        _ => "ok",
-    };
+    let outcome = satellite_outcome(status);
     let entry = AccessEntry::for_caller(caller, via, route, method, outcome, status.as_u16());
     if app.access.write(entry).await.is_err() {
         return refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal");
     }
     response
+}
+
+/// 衛星向けの道の行の結果（ST42 D13）。結果の列は**認可の結果**で、ハンドラの成否ではない（内部の口と同じ。
+/// 内部の口の行はハンドラの前に `ok` で書く）。401 は `unauthorized`、断りの 403・404・405 は `forbidden`、
+/// それ以外（ハンドラまで通した求め。ハンドラが 500 を返したものを含む）は `ok` で、何を返したかは状態の列が持つ。
+/// 5xx を結果の語で分けるなら CHECK に語を足す移行が要る（D13 の反転条件。review/code.md R2・R5）。
+pub(crate) fn satellite_outcome(status: StatusCode) -> &'static str {
+    match status {
+        StatusCode::UNAUTHORIZED => "unauthorized",
+        StatusCode::FORBIDDEN | StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => {
+            "forbidden"
+        }
+        _ => "ok",
+    }
 }
 
 /// 1 求め 1 行を**ハンドラの前**に書く。書けなければハンドラを呼ばずに 500（D8）。

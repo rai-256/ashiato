@@ -112,11 +112,13 @@
 | 型 | 同じ場所の欄・引数の `type` か `format` が違う | 壊す |
 | 送る側 | new の求めの本文・引数に、old に無い必須の欄がある・old で任意の欄が必須になった | 壊す |
 | 送る側 | 求めの欄の `enum` の値が減った | 壊す |
+| 応答の型 | 応答の欄の `enum` の値が増えた・`enum` が外れた（review/code.md R9） | 壊す |
 | 資格情報 | `components.securitySchemes` の方式が消えた・変わった・口の `security` が変わった | 壊す |
 | 許諾 | `info.license` が違う | 壊す |
 | 口・欄 | new に口・応答の状態の番号・応答の欄・任意の送る欄が増えた | 足す（小さい版の上げ忘れを見る） |
 
-- 応答の欄の `enum` は、版 1 では使わない（D5 の種別は文字列）。使うようになったら「応答の `enum` が増えた」を壊す側に足す
+- 応答の欄の `enum` は、版 1 では使わない（D5 の種別は文字列）。使い始めた時に足し忘れないよう、規則は先に置く（review/code.md R9）
+- 版は `<一覧の項目の major>.<小さい版>` の形で、同じ大きい版の中で比べる相手より下げない（版の一覧の検査と比べる検査が見る。review/code.md R1）
 - 台本は bash と jq で書く（`tools/check-contract-version.sh` と同じ道具）。`--self-test` が規則ごとに、わざと壊した材料で落ちることと、足す変更で通ることを見る
 - 規則に無い壊し方（参照の付け替えで意味が変わる、説明だけで意味を変える など）は見逃しうる（Q2 の代償）
 
@@ -134,7 +136,9 @@
 - `tools/check-openapi.sh` に書き足さない（ST61 が触っている。共有の台本の取り合いを避ける）
 - CI は `rust` の job の、印を取り寄せた後（`check-contract-version.sh` の後）に `--self-test` と本番の 2 行を置く
 - `tools/release/changes.sh` に新しい判定 `satellite`（`^docs/satellite-api/`・`^README\.md$`・`^CONTRIBUTING\.md$`・この台本と `changes.sh` 自身に触れたら真）を足し、`changes` の job の出力に `satellite` を足し、`rust` の job の `if` を `code || satellite` にする。
-  `code` の意味（製品に触れたか。ST61 が番号を付ける判定に使う）は変えない（review/spec.md R17・R18）
+  `code` の意味（製品に触れたか。ST61 が番号を付ける判定に使う）は変えない（review/spec.md R17・R18）。
+  ただし版の一覧 `docs/satellite-api/versions.json` はサーバに埋め込まれ（D8）、受ける版と `Sunset` を決めるので、`code` と `windows` の判定に製品として数える（review/code.md R6。tasks 8.1 の「`code` は変えない」からの逸れ）
+- CI の比べる相手が commit でない（main への force-push の後の 0000… など）ときは、ci.yml の手順が 1 つ前の commit（`HEAD^`）を渡す。台本の「読めなければ落とす」は変えない（review/code.md R8）
 
 反転条件: `rust` の job が重くなりすぎたら、印の取り寄せと一緒に別の job へ移す（印を取り寄せない job に置くと、印が 0 個に見えて外す規則が黙って通る）。
 
@@ -165,11 +169,13 @@
 - middleware は衛星向けの道（`/satellite` そのものか `/satellite/` で始まる経路。`/satellites…` は今どおり）で、衛星の資格情報を `Verdict::Pass` にする（ほかの経路は今どおり `Forbidden`）。API の合言葉・画面のログインは `Forbidden`、資格情報無しは `Unauthorized`
 - 衛星向けの道だけ、行は**ハンドラの後に**、返す状態で書く（今の middleware はハンドラの前に固定の状態で書く。衛星向けの口は記録を返さず DB を変えないので、後で書いても「行の無い読み出し」は生まれない。review/spec.md R9）:
   確かめる口の 200 → 結果 `ok`・状態 200、受け口の 404・405 → 結果 `forbidden`・状態 404 / 405、断りの 401 → `unauthorized`、403 → `forbidden`（結果の語は今の CHECK の中から選び、移行を足さない。ST59 の D9（仮）と同じ形）
+- 結果の列は認可の結果で、ハンドラまで通した求めはハンドラが 500 を返しても `ok`（内部の口の行と同じ。500 は状態の列で見分ける。review/code.md R2・R5）
 - 行を書けなければ、作った応答を捨てて 500 `{"error": "internal"}` を返す
 - ほかの道の middleware の動き（ハンドラの前に書き、書けなければハンドラを呼ばずに 500）は変えない
 - 行の形は satellite-platform に ADDED で置く。正典 data-sensitivity「誰がいつ読んだかを…」は、「（403）のとおりに書く」の 1 文だけを 404・405 も含むように直す（MODIFIED。ST59 も同じ Requirement を書き直すが、直す文は別で、archive の 3-way で合わせる。review/spec.md R10）
 
 反転条件: 版の受け口の 404 を `forbidden` と読むのが読み手を誤らせると分かったら、CHECK に `not_found` を足す移行を作る（`migrations/ORDER` の末尾）。
+5xx を `ok` と読むのが読み手を誤らせると分かったら、同じく CHECK に `error` を足す移行を作り、`access_log::satellite_outcome` で 5xx をそこへ写す。
 
 ### D14. 載せないもの（聞かない既定 4・5）
 

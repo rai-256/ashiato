@@ -77,8 +77,8 @@ generate() {
 }
 
 # 版番号を渡して作り直した契約が、版の一覧の版のままで、渡さないもの（$gen）と同じことを見る。
-# 版は組み立て時に埋め込まれるので、版番号を渡して組み直す。build.rs は出所の版と数字の違う版番号で組み立てを止めるので、
-# 組み立てには <出所の数字>-beta.2 を渡し、作り直しの実行には 0.4.0-beta.2 を渡す
+# 版番号は組み立ての時にしか読まれない（build.rs が埋め込む）ので、版番号を渡して組み直す。build.rs は出所の版と数字の違う
+# 版番号で組み立てを止めるので、渡すのは出所の数字に -beta.2 を付けたもの（review/code.md R3）
 check_build_version() {
   local source given bin major version file got
   echo "== Scenario: 衛星向けの契約の版は、版の一覧の版で、渡した版番号に依らない"
@@ -94,7 +94,7 @@ check_build_version() {
   fi
   while read -r major version; do
     file="$work/versioned-v$major.json"
-    if ! ASHIATO_BUILD_VERSION=0.4.0-beta.2 "$bin" contract "$major" >"$file"; then
+    if ! "$bin" contract "$major" >"$file"; then
       ng "版番号を渡すと版 $major の契約を作れない"
       continue
     fi
@@ -150,11 +150,11 @@ check_pages() {
   while read -r major version; do
     page="$DIR/v$major/README.md"
     contract="$DIR/v$major/openapi.json"
-    page_has "$index" "$version"
+    page_has "$index" "| $version |"
     page_has "$index" "(v$major/README.md)"
     [ -f "$page" ] || continue
     page_has "$page" 'Authorization: Bearer ashsat_'
-    page_has "$page" "$version"
+    page_has "$page" "版 $version"
     page_has "$page" 'Apache-2.0'
     for refusal in $REFUSALS; do page_has "$page" "\`$refusal\`"; done
     if [ -f "$contract" ]; then
@@ -194,6 +194,11 @@ check_versions() {
     fi
     got="$(jq -r '.info.version' "$copy")" || got=読めない
     [ "$got" = "$version" ] || ng "版の一覧と契約の版が違う: $copy の info.version は $got、$LIST は $version"
+  done <<<"$versions"
+  # 版は <大きい版>.<小さい版> で、大きい版は項目の major と同じ（review/code.md R1）
+  while read -r major version; do
+    [[ "$version" =~ ^([0-9]+)\.[0-9]+$ ]] && [ "${BASH_REMATCH[1]}" = "$major" ] ||
+      ng "版の一覧の版 $version が、大きい版 $major の版（$major.<小さい版>）でない"
   done <<<"$versions"
 }
 
@@ -263,6 +268,10 @@ def compare_schema($old; $new; $dir; $where):
           (if $was.format != $now.format then breaking("形式を変える"; "\(named($was.at))（\($was.format | shown) → \($now.format | shown)）") else empty end),
           (if $dir == "request" and $now.enum != null and ($was.enum == null or ($was.enum - $now.enum | length) > 0)
            then breaking("送る側の選べる値を減らす"; "\(named($was.at))（\(if $was.enum == null then "どれでも" else $was.enum | shown end) → \($now.enum | shown)）")
+           else empty end),
+          # 選べる値を持つ応答の欄は、値が増えるか選べる値が外れると、値を全部扱う衛星が壊れる（D9。review/code.md R9）
+          (if $dir == "response" and $was.enum != null and ($now.enum == null or ($now.enum - $was.enum | length) > 0)
+           then breaking("応答の選べる値を増やす"; "\(named($was.at))（\($was.enum | shown) → \(if $now.enum == null then "どれでも" else $now.enum | shown end)）")
            else empty end)
         end ),
     ( if $dir == "response" then
@@ -358,12 +367,15 @@ def differences:
 # "<大きい版>.<小さい版>" を数の並びに
 def numbered: .info.version | split(".") | map(tonumber) | if length == 2 then . else error("版の形が違う") end;
 
-[differences]
+# 同じ大きい版の中で版を下げない（review/code.md R1）
+(if (new | numbered) < (old | numbered)
+ then "小さい版を下げる: info.version が比べる相手の \(old.info.version) から \(new.info.version) に下がる" else empty end),
+([differences]
 | (map(select(.breaking) | "壊す変更（\(.rule)）: \(.where)") | unique[]),
   ( map(select(.breaking | not) | "\(.rule) \(.where)") | unique
     | if length > 0 and (new | numbered) <= (old | numbered)
       then "小さい版の上げ忘れ: 足す変更があるのに info.version が比べる相手の \(old.info.version) から上がっていない（今 \(new.info.version)）: \(join("、"))"
-      else empty end )
+      else empty end ))
 '
 
 # 比べる相手の commit を commit に入れる。読めなければ commit は空
@@ -518,7 +530,10 @@ check_sunsets() {
   done <<<"$sunsets"
 }
 
-# (5) 前の版を外す・外す日を置く規則
+# (5) 前の版を外す・外す日を置く規則。
+# 印の Scenario「今の木では…」のうち、終了コード 0 はこの台本の本番が、版の一覧が版 1.0 の 1 項目で外す日が null であることは
+# 埋め込んだ一覧を固定する試験（crates/server/src/st42_tests.rs の st42_me_returns_identity_and_served_versions）が見る。
+# ここの一覧の表示は判定ではない（自己試験の木でも同じ見出しで出る。review/code.md R4）
 check_removal() {
   local today="${SATELLITE_CONTRACT_TODAY:-}"
   echo "== Scenario: 今の木では、どの版も外す日を持たず、外す変更も無い"
@@ -741,6 +756,24 @@ sed -i 's/"version": "1.0"/"version": "1.1"/' "$T/$LIST"; commit_all list-edit
 echo "== Scenario: 版の一覧と契約の版が食い違うと検査が落ちる"
 expect_msg "版の一覧と契約の版が違う"
 new_tree
+# 一覧・契約・ページを揃えて版 2.0 にする（ページの「許諾: Apache-2.0」に 2.0 が含まれても、版の検査は通さない）
+sed -i 's/"version": "1\.0"/"version": "2.0"/' "$T/$LIST"
+sed -i 's/版 1\.0/版 2.0/' "$T/$DIR/v1/README.md" "$G/v1/README.md"
+sed -i 's/| 1\.0 |/| 2.0 |/' "$T/$DIR/README.md" "$G/README.md"
+change_contract '.info.version = "2.0"'
+echo "== 版の一覧の版が項目の大きい版と食い違うと落ちる"; expect_msg "版の一覧の版 2.0 が、大きい版 1 の版（1.<小さい版>）でない"
+new_tree
+bump_minor
+BASE="$(git -C "$T" rev-parse HEAD)"
+sed -i 's/"version": "1\.1"/"version": "1.0"/' "$T/$LIST"
+sed -i 's/版 1\.1/版 1.0/' "$T/$DIR/v1/README.md" "$G/v1/README.md"
+sed -i 's/| 1\.1 |/| 1.0 |/' "$T/$DIR/README.md" "$G/README.md"
+change_contract '.info.version = "1.0"'
+echo "== 同じ大きい版の中で版を下げると落ちる"; expect_msg "小さい版を下げる: info.version が比べる相手の 1.1 から 1.0 に下がる"
+new_tree
+edit_both v1/README.md 's/衛星向け API 版 1\.0/衛星向け API 1.0/'
+echo "== 版のページが「版 <版>」を示さないと落ちる"; expect_msg "に 版 1.0 が無い"
+new_tree
 echo '{"versions": [{"major": 1, "version": "1.0", "sunset": null, "notice": null}, {"major": 2, "version": "2.0", "sunset": null, "notice": null}]}' >"$T/$LIST"; commit_all list-add
 expect_msg "NG docs/satellite-api/v2/openapi.json が無い"
 new_tree
@@ -912,6 +945,15 @@ echo "== 道に置いた必須の引数も見る"; expect_msg "壊す変更（�
 new_tree
 change_contract "$S.Probe.properties.note.enum = [\"x\"]"
 echo "== 自由な欄に選べる値を付けると落ちる"; expect_msg "壊す変更（送る側の選べる値を減らす）: POST /satellite/v1/probe 本文 note"
+new_tree
+change_contract "$S.Refusal.properties.error.enum = [\"a\", \"b\"]"
+BASE="$(git -C "$T" rev-parse HEAD)"
+change_contract "$S.Refusal.properties.error.enum = [\"a\", \"b\", \"c\"]"
+echo "== 応答の欄の選べる値を増やすと落ちる"; expect_msg "壊す変更（応答の選べる値を増やす）: GET /satellite/v1/me 403 error（a,b → a,b,c）"
+change_contract "del($S.Refusal.properties.error.enum)"
+echo "== 応答の欄の選べる値を外すと落ちる"; expect_msg "壊す変更（応答の選べる値を増やす）: GET /satellite/v1/me 403 error（a,b → どれでも）"
+change_contract "$S.Refusal.properties.error.enum = [\"a\"]"
+echo "== 応答の欄の選べる値を減らすのは壊す変更に数えない"; expect_ok
 new_tree
 change_contract "$ME.responses[\"204\"] = {\"description\": \"足した\"} | $PROBE.requestBody.content = {\"text/plain\": {\"schema\": {\"type\": \"string\"}}}"
 echo "== 送る本文の形式を差し替えると落ちる"; expect_msg "壊す変更（形式を変える）: POST /satellite/v1/probe 本文 application/json"
@@ -1121,5 +1163,9 @@ expect_changes satellite 1 docs/satellite-api.md collector-android/README.md doc
 
 echo "== Scenario: 衛星向けの契約の置き場だけの変更は、製品に触れた変更に数えない"
 expect_changes code 1 "$DIR/v1/openapi.json"
+echo "== サーバに埋め込む版の一覧の変更は、製品に触れた変更に数える"
+expect_changes code 0 "$LIST"
+expect_changes code 0 "$DIR/v1/openapi.json" "$LIST"
+expect_changes code 1 "$DIR/v1/README.md" docs/x.md
 
 [ "$fail" -eq 0 ] && echo "check-satellite-contract self-test OK" || { echo "check-satellite-contract self-test NG"; exit 1; }

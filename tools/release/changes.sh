@@ -4,7 +4,10 @@ set -euo pipefail
 usage() { echo "使い方: $0 code|deps|satellite" >&2; exit 2; }
 
 code() {
-  if grep -vE '^(docs/|openspec/)|\.md$' | grep -q .; then
+  local files
+  files="$(cat)"
+  # 衛星向けの API の版の一覧はサーバに埋め込まれ（include_str!）、受ける版・確かめる口・Sunset を決めるので製品に数える（ST42 review/code.md R6）
+  if grep -qE '^docs/satellite-api/versions\.json$' <<<"$files" || grep -vE '^(docs/|openspec/)|\.md$' <<<"$files" | grep -q .; then
     exit 0
   fi
   exit 1

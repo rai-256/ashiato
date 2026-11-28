@@ -62,7 +62,7 @@ jobs:
           fi
           has '^(collector-android/|tools/android|tools/check-gradle-locks\.sh$)|^\.github/' && echo "android=true" >> "$GITHUB_OUTPUT" || echo "android=false" >> "$GITHUB_OUTPUT"
           # 移行と画面もサーバの zip に入る（build.rs が migrations を埋め込み、画面を同梱する）ので、Windows の通しを走らせる（review R46）
-          has '^(crates/|Cargo\.)|^\.github/|^tools/release/|^tools/db-roles\.|^migrations/|^web/' && echo "windows=true" >> "$GITHUB_OUTPUT" || echo "windows=false" >> "$GITHUB_OUTPUT"
+          has '^(crates/|Cargo\.)|^\.github/|^tools/release/|^tools/db-roles\.|^migrations/|^web/|^docs/satellite-api/versions\.json$' && echo "windows=true" >> "$GITHUB_OUTPUT" || echo "windows=false" >> "$GITHUB_OUTPUT"
           # 組み立ての印の作り方（ST49 / design D5・D6）。触ったときだけ本物の組み立てで印を見る（review/code.md R23）
           has '^(crates/build-stamp/|crates/server/build\.rs|crates/collector-windows/build\.rs|collector-android/app/build\.gradle\.kts|web/build-stamp\.ts|web/vite\.config\.ts|tools/release/|tools/check-build-stamp\.sh|Cargo\.)|^\.github/' && echo "stamp=true" >> "$GITHUB_OUTPUT" || echo "stamp=false" >> "$GITHUB_OUTPUT"
           echo "--- 判定 ---"; cat "$GITHUB_OUTPUT"
@@ -154,7 +154,15 @@ jobs:
       - run: ./tools/check-contract-version.sh
       # 衛星向けの API の契約（ST42 / design D10）。前の版を外す規則は版の印（v*）を読むので、印を取り寄せたこの job に置く
       - run: ./tools/check-satellite-contract.sh --self-test
-      - run: ./tools/check-satellite-contract.sh --base "$SATELLITE_BASE"
+      # 比べる相手が commit でない（main への force-push の後の 0000… や、消えた commit）ときは、`changes` の job が全部を走らせるのと
+      # 同じ場面で、1 つ前の commit と比べる（検査を落とさず、比べずにも通さない。review/code.md R8）
+      - run: |
+          base="${SATELLITE_BASE:-}"
+          if [ -z "$base" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            base="$(git rev-parse HEAD^)"
+            echo "比べる相手（'${SATELLITE_BASE:-}'）が commit でないので、1 つ前の commit $base と比べる"
+          fi
+          ./tools/check-satellite-contract.sh --base "$base"
         env:
           SATELLITE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
       - run: ./tools/release/update-apply-install.sh --self-test

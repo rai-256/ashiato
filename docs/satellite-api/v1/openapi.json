@@ -65,6 +65,16 @@
                 }
               }
             }
+          },
+          "500": {
+            "description": "サーバの中の失敗（`internal`。読み出しの記録に書けないときなど）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
           }
         }
       }

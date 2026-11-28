@@ -31,6 +31,7 @@
 | 403 | 衛星の資格情報でない（`not_satellite`） | `application/json` の [`SatelliteRefusal`](#satelliterefusal) |
 | 404 | この版を受けていない（`unsupported_version`。版を外した後など） | `application/json` の [`SatelliteUnsupportedVersion`](#satelliteunsupportedversion) |
 | 405 | 契約に無いメソッド（`method_not_allowed`） | `application/json` の [`SatelliteRefusal`](#satelliterefusal) |
+| 500 | サーバの中の失敗（`internal`。読み出しの記録に書けないときなど） | `application/json` の [`SatelliteRefusal`](#satelliterefusal) |
 
 ## 型
 
