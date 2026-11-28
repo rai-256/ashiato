@@ -6,9 +6,13 @@
 #   3. 版の一覧の大きい版ごとに契約の写しがあり、info.version が一覧の版と同じ。bin を走らせるときは、版番号を渡して組み直しても契約が変わらない
 #   4. 比べる相手の commit の写しと作り直した契約を大きい版ごとに比べ、壊す変更（design D9 の表）が無く、足す変更があれば小さい版が上がっている。
 #      比べる相手にその版の写しが無ければ、その版は比べない
+#   5. 比べる相手の版の一覧にある大きい版が、版の一覧・契約の写し・作り直した契約の口から消えるなら、次の版を最初に配った日から 6 か月たち、
+#      その版の notice が正典の Requirement の名前である。外す日（sunset）は 6 か月の終わり以後（design D12）。
+#      配った印（v*）を取り寄せていない木では印が無いものとして扱う
 # 使い方: check-satellite-contract.sh [--base <commit>] [--generated <フォルダ>] | --self-test
 #   --base       比べる相手の commit。渡さなければ HEAD と origin/main の分かれ目
 #   --generated  bin を走らせず、このフォルダ（docs/satellite-api/ と同じ並び）の契約とページを作り直したものとして使う
+# 環境変数: SATELLITE_CONTRACT_TODAY（YYYY-MM-DD）で今日を差し替える。無ければ UTC の今日
 set -euo pipefail
 
 usage() { echo "使い方: $0 [--base <commit>] [--generated <フォルダ>] | --self-test" >&2; exit 2; }
@@ -48,10 +52,10 @@ trap 'rm -rf "$work"' EXIT
 bad=0
 ng() { echo "  NG $*"; bad=1; }
 
-# 版の一覧の「大きい版 版」を 1 行ずつ。形が違うか 1 つも無ければ失敗する（何も見ずに通さない）
+# 版の一覧（$1）の「大きい版 版」を 1 行ずつ。形が違うか 1 つも無ければ失敗する（何も見ずに通さない）
 listed_versions() {
   jq -er '.versions | if length == 0 then error("版が無い") else .[] end
-    | if (.major | type) == "number" and (.version | type) == "string" then "\(.major) \(.version)" else error("項目の形が違う") end' "$LIST"
+    | if (.major | type) == "number" and (.version | type) == "string" then "\(.major) \(.version)" else error("項目の形が違う") end' "$1"
 }
 
 # bin を組み立てて、実行ファイルの道を出す。$1 は組み立てに渡す版番号（無ければ、環境にあっても渡さない）
@@ -362,17 +366,22 @@ def numbered: .info.version | split(".") | map(tonumber) | if length == 2 then .
       else empty end )
 '
 
-# (4) 比べる相手の写しと、作り直した契約の差。コミットされた写しは比べないので、写しの書き換えでは抜けられない
-check_compatibility() {
-  local commit major copy listed old found line
+# 比べる相手の commit を commit に入れる。読めなければ commit は空
+resolve_base() {
+  commit=
   if [ "$base_given" -eq 0 ] && ! base="$(git merge-base HEAD origin/main)"; then
     ng "比べる相手を読めない（HEAD と origin/main の分かれ目が無い。--base で渡す）"
     return
   fi
   if ! commit="$(git rev-parse --verify --quiet --end-of-options "$base^{commit}")"; then
     ng "比べる相手を読めない: 「$base」の commit が無い"
-    return
   fi
+}
+
+# (4) 比べる相手の写しと、作り直した契約の差。コミットされた写しは比べないので、写しの書き換えでは抜けられない
+check_compatibility() {
+  local major copy listed old found line
+  [ -n "$commit" ] || return 0
   while read -r major _; do
     copy="$DIR/v$major/openapi.json"
     old="$work/base-v$major.json"
@@ -390,9 +399,144 @@ check_compatibility() {
   done <<<"$versions"
 }
 
+# 大きい版 $1 の契約の写しを含む版の印（v*）のうち、配った日が最も早いものを first_tag と first_date に入れる（無ければ空）。
+# 配った日は、注釈つきの印を作った日と commit の日の遅い方（軽い印は commit の日）の UTC の日付。git を引けなければ失敗する
+first_distribution() {
+  local copy="$DIR/v$1/openapi.json" tags tag listed committed tagged at day
+  first_tag='' first_date=''
+  tags="$(git tag --list 'v[0-9]*')" || return 1
+  for tag in $tags; do
+    listed="$(git ls-tree --name-only "refs/tags/$tag^{commit}" -- "$copy")" || return 1
+    [ -n "$listed" ] || continue
+    committed="$(git show -s --no-show-signature --format=%ct "refs/tags/$tag^{commit}")" || return 1
+    tagged="$(git for-each-ref --format='%(taggerdate:unix)' "refs/tags/$tag")" || return 1
+    at="$committed"
+    if [ -n "$tagged" ] && [ "$tagged" -gt "$at" ]; then at="$tagged"; fi
+    day="$(date -u -d "@$at" +%F)" || return 1
+    if [ -z "$first_date" ] || [[ "$day" < "$first_date" ]]; then first_tag="$tag" first_date="$day"; fi
+  done
+}
+
+# $1（YYYY-MM-DD）の暦の月で 6 か月後の同じ日。同じ日が無い月は、その月の最終日
+six_months_after() {
+  local year month day last
+  IFS=- read -r year month day <<<"$1"
+  month=$((10#$month + 6))
+  if [ "$month" -gt 12 ]; then month=$((month - 12)) year=$((10#$year + 1)); fi
+  last="$(date -u -d "$(printf '%04d-%02d-01' "$((10#$year))" "$month") +1 month -1 day" +%d)" || return 1
+  if [ "$((10#$day))" -gt "$((10#$last))" ]; then day="$last"; fi
+  printf '%04d-%02d-%02d\n' "$((10#$year))" "$month" "$((10#$day))"
+}
+
+# $1 が実在する日付（YYYY-MM-DD）
+is_date() { [[ "$1" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && [ "$(date -u -d "$1" +%F 2>/dev/null)" = "$1" ]; }
+
+# 版 $1 の次の版を最初に配った日と、その 6 か月の終わり（removable）を求める。求められなければ理由を $2 を頭に付けて落とす
+removable_date() {
+  local next=$(($1 + 1))
+  if ! first_distribution "$next"; then
+    ng "$2: 配った印（v*）を引けない"
+  elif [ -z "$first_date" ]; then
+    ng "$2: 版 $next の契約の写し（$DIR/v$next/openapi.json）を含む配った印（v*）が無い"
+  elif ! removable="$(six_months_after "$first_date")"; then
+    ng "$2: $first_date の 6 か月後を求められない"
+  else
+    return 0
+  fi
+  return 1
+}
+
+# 外す版 $1 の、本人に知らせる画面（比べる相手の版の一覧 $2 の notice）が正典の Requirement の名前と一字一句同じ
+check_notice() {
+  local major="$1" list="$2" names="$work/requirements.txt" notice
+  : >"$names"
+  if [ -d openspec/specs ] &&
+    ! find openspec/specs -name spec.md -exec sed -n 's/^### Requirement: //p' {} + >"$names"; then
+    ng "版 $major は外せない: 正典（openspec/specs/）を読めない"
+    return
+  fi
+  if ! notice="$(jq -r --argjson major "$major" '.versions[] | select(.major == $major) | .notice // ""' "$list")"; then
+    ng "版 $major は外せない: 版 $major の項目の notice を読めない"
+  elif [ -z "$notice" ]; then
+    ng "版 $major は外せない: 版 $major の項目に notice が無い（本人に知らせる画面が無い）"
+  elif ! jq -en --arg notice "$notice" --rawfile names "$names" '$names | split("\n") | any(. == $notice)' >/dev/null; then
+    ng "版 $major は外せない: notice の「$notice」という Requirement が正典（openspec/specs/）に無い"
+  fi
+}
+
+# 比べる相手の版の一覧にある大きい版が、版の一覧・契約の写し・作り直した契約の口のどれかから消えていれば、外せる条件を見る
+check_removed() {
+  local listed old="$work/base-versions.json" old_versions routes major gone removed=0
+  [ -n "$commit" ] || return 0
+  if ! listed="$(git ls-tree --name-only "$commit" -- "$LIST")"; then
+    ng "比べる相手を読めない: $commit の木を引けない"
+    return
+  fi
+  if [ -z "$listed" ]; then
+    echo "比べる相手に版の一覧（$LIST）が無いので、外す版は無い"
+    return
+  fi
+  if ! { git cat-file blob "$commit:$LIST" >"$old" && old_versions="$(listed_versions "$old")"; }; then
+    ng "比べる相手を読めない: $commit の版の一覧 $LIST を読めない"
+    return
+  fi
+  # サーバの経路 = 作り直した契約に載る口の道（読めない契約の道は無いものに数える。外す変更の側に倒れる）
+  routes="$(while read -r major _; do
+    jq -r '.paths | keys[]' "$gen/v$major/openapi.json" || true
+  done <<<"$versions")"
+  while read -r major _; do
+    gone=()
+    grep -q "^$major " <<<"$versions" || gone+=("版の一覧に無い")
+    [ -f "$DIR/v$major/openapi.json" ] || gone+=("契約の写し $DIR/v$major/openapi.json が無い")
+    grep -q "^/satellite/v$major/" <<<"$routes" || gone+=("サーバの経路に /satellite/v$major/ の口が無い")
+    [ "${#gone[@]}" -gt 0 ] || continue
+    removed=1
+    for listed in "${gone[@]}"; do echo "版 $major を外す変更: $listed"; done
+    if removable_date "$major" "版 $major は外せない" && [[ "$today" < "$removable" ]]; then
+      ng "版 $major は外せない: 版 $((major + 1)) を最初に配った日は $first_date（印 $first_tag）で、外せるのは $removable から（今日 $today）"
+    fi
+    check_notice "$major" "$old"
+  done <<<"$old_versions"
+  [ "$removed" -eq 1 ] || echo "外す版は無い"
+}
+
+# 版の一覧に置いた外す日は、次の版を最初に配った日の 6 か月の終わり以後
+check_sunsets() {
+  local major value sunset sunsets
+  if ! sunsets="$(jq -r '.versions[] | select(.sunset != null) | "\(.major) \(.sunset | @json)"' "$LIST")"; then
+    ng "版の一覧 $LIST の外す日を読めない"
+    return
+  fi
+  while read -r major value; do
+    [ -n "$major" ] || continue
+    sunset="${value#\"}" sunset="${sunset%\"}"
+    if ! is_date "$sunset"; then
+      ng "版 $major の外す日が日付（YYYY-MM-DD）でない: $value"
+    elif removable_date "$major" "版 $major の外す日 $sunset は置けない" && [[ "$sunset" < "$removable" ]]; then
+      ng "版 $major の外す日 $sunset は置けない: 版 $((major + 1)) を最初に配った日は $first_date（印 $first_tag）で、置けるのは $removable 以後"
+    fi
+  done <<<"$sunsets"
+}
+
+# (5) 前の版を外す・外す日を置く規則
+check_removal() {
+  local today="${SATELLITE_CONTRACT_TODAY:-}"
+  echo "== Scenario: 今の木では、どの版も外す日を持たず、外す変更も無い"
+  if ! jq -r '"版の一覧: " + ([.versions[] | "版 \(.version)（外す日 \(.sunset // "null")）"] | join("、"))' "$LIST"; then
+    ng "版の一覧 $LIST を読めない"
+  fi
+  [ -n "$today" ] || today="$(date -u +%F)"
+  if ! is_date "$today"; then
+    ng "SATELLITE_CONTRACT_TODAY が日付（YYYY-MM-DD）でない: $today"
+    return
+  fi
+  check_sunsets
+  check_removed
+}
+
 # 今いる git の木を検査する。0: 通る / 1: 落ちる
 check_tree() {
-  if ! versions="$(listed_versions)"; then
+  if ! versions="$(listed_versions "$LIST")"; then
     echo "  NG 版の一覧 $LIST を読めない・版が無い"
     return 1
   fi
@@ -409,7 +553,9 @@ check_tree() {
   check_pages
   check_license
   check_versions
+  resolve_base
   check_compatibility
+  check_removal
   [ "$bad" -eq 0 ] && echo "衛星向けの契約の検査 OK" || echo "衛星向けの契約の検査 NG"
   return "$bad"
 }
@@ -506,12 +652,15 @@ MD
   git -C "$T" config user.email t@example.com
   git -C "$T" config user.name t
   git -C "$T" config commit.gpgsign false
+  git -C "$T" config tag.gpgsign false
   commit_all base
   BASE="$(git -C "$T" rev-parse HEAD)"
+  TODAY=
 }
 commit_all() { git -C "$T" add -A && git -C "$T" commit -q -m "$1"; }
 # 比べる相手は $BASE（木の最初の commit。場合ごとに差し替える）
-run_tree() { (cd "$T" && bash tools/check-satellite-contract.sh --generated "$G" --base "$BASE" 2>&1); }
+# 今日は $TODAY（空なら本当の今日。呼び出し元の環境の差し替えは持ち込まない）
+run_tree() { (cd "$T" && SATELLITE_CONTRACT_TODAY="$TODAY" bash tools/check-satellite-contract.sh --generated "$G" --base "$BASE" 2>&1); }
 # 通る場合（印の echo は呼ぶ側に literal で置く。check_scenarios.py が literal を拾う）
 expect_ok() {
   local out rc=0
@@ -793,5 +942,159 @@ echo "== oneOf の中の欄を消すと落ちる"; expect_msg "壊す変更（�
 new_tree
 change_contract "$S.Me.properties.satellite = {\"\$ref\": \"#/components/schemas/Missing\"}"
 echo "== 参照の先が無いと落ちる"; expect_msg "NG 版 1 の契約を比べる相手と比べられない"
+
+# ---- 前の版を外す・外す日を置く（D12）。版 2 も印も偽物で、使い捨ての木にだけ作る ----
+NOTICE='偽の知らせの画面'
+# 版の一覧を jq の式 $1 で書き換える
+change_list() {
+  jq -c "$1" "$T/$LIST" >"$work/list.json"
+  cp "$work/list.json" "$T/$LIST"
+}
+# 版 2 の契約・ページ・版の一覧の項目を足す（版 1 は残す）。正典の代わりに Requirement を 1 つ置く
+add_v2() {
+  mkdir -p "$T/$DIR/v2" "$G/v2" "$T/openspec/specs/fake"
+  jq '.info.version = "2.0" | .paths |= with_entries(.key |= sub("/v1/"; "/v2/"))' "$G/v1/openapi.json" >"$G/v2/openapi.json"
+  sed 's/版 1\.0/版 2.0/; s/satellite\/v1/satellite\/v2/' "$G/v1/README.md" >"$G/v2/README.md"
+  echo '| 2.0 | [版 2](v2/README.md) |' | tee -a "$G/README.md" >>"$T/$DIR/README.md"
+  cp "$G/v2/openapi.json" "$G/v2/README.md" "$T/$DIR/v2/"
+  change_list '.versions += [{"major": 2, "version": "2.0", "sunset": null, "notice": null}]'
+  printf '# 試し\n\n### Requirement: %s\n' "$NOTICE" >"$T/openspec/specs/fake/spec.md"
+  commit_all add-v2
+}
+# 比べる相手に版 1 と版 2 がある木。版 2 を足した commit の日は $1。版 1 の項目の notice は $2（JSON の値）
+two_versions() {
+  new_tree
+  change_list ".versions[0].notice = ${2:-\"$NOTICE\"}"
+  GIT_COMMITTER_DATE="${1}T12:00:00Z" add_v2
+  BASE="$(git -C "$T" rev-parse HEAD)"
+}
+# 注釈つきの印 $1 を、$2（日付か、時刻まで）に作ったものとして付ける
+tag_at() {
+  local at="$2"
+  [[ "$at" == *T* ]] || at="${at}T12:00:00Z"
+  GIT_COMMITTER_DATE="$at" git -C "$T" tag -a -m "$1" "$1"
+}
+# 版 1 の口・契約・ページ・版の一覧の項目を消す
+remove_v1() {
+  rm -r "$T/$DIR/v1" "$G/v1"
+  sed -i '/(v1\/README\.md)/d' "$T/$DIR/README.md" "$G/README.md"
+  change_list 'del(.versions[] | select(.major == 1))'
+  commit_all remove-v1
+}
+# 版 1 を外せるのが $1 の日から（前の日は落ちて日を示し、その日は通る）
+expect_removable_from() {
+  TODAY="$(date -u -d "$1 -1 day" +%F)"
+  expect_msg "外せるのは $1 から（今日 $TODAY）"
+  TODAY="$1"
+  expect_ok
+}
+
+new_tree
+add_v2
+echo "== Scenario: 新しい大きい版を足し、前の版を残せば検査は通る"
+expect_ok
+expect_out "版の一覧: 版 1.0（外す日 null）、版 2.0（外す日 null）"
+
+two_versions 2027-01-10
+remove_v1
+TODAY=2028-01-01
+echo "== Scenario: 次の版の印がまだ無ければ、前の版は外せない"
+expect_msg "版 2 の契約の写し（docs/satellite-api/v2/openapi.json）を含む配った印（v*）が無い"
+
+two_versions 2027-01-10
+tag_at v0.5.0 2027-01-10
+remove_v1
+echo "== Scenario: 次の版を最初に配った日から 6 か月たつ前は、前の版は外せない"
+expect_removable_from 2027-07-10
+
+two_versions 2027-01-01
+tag_at v0.5.0 2027-01-10
+remove_v1
+echo "== Scenario: 印を commit より後に作ったときは、印を作った日から数える"
+expect_removable_from 2027-07-10
+
+two_versions 2027-08-31
+tag_at v0.5.0 2027-08-31
+remove_v1
+echo "== Scenario: 同じ日が無い月は、月の最終日まで外せない"
+expect_removable_from 2028-02-29
+
+two_versions 2027-01-10 null
+tag_at v0.5.0 2027-01-10
+remove_v1
+TODAY=2027-07-10
+echo "== Scenario: 6 か月たっても、本人に知らせる画面の名前が無ければ前の版は外せない"
+expect_msg "版 1 の項目に notice が無い（本人に知らせる画面が無い）"
+
+two_versions 2027-01-10 '"知らせの画面（仮）"'
+tag_at v0.5.0 2027-01-10
+remove_v1
+TODAY=2027-07-10
+echo "== Scenario: 知らせの画面の名前が正典に無ければ前の版は外せない"
+expect_msg "notice の「知らせの画面（仮）」という Requirement が正典（openspec/specs/）に無い"
+
+two_versions 2027-01-10 null
+jq 'del(.paths[])' "$G/v1/openapi.json" >"$work/changed.json"
+cp "$work/changed.json" "$G/v1/openapi.json"
+echo "== Scenario: サーバの経路から前の版の口を消しても外す変更に数える"
+expect_msg "壊す変更（口を消す）: GET /satellite/v1/me"
+expect_msg "版 1 を外す変更: サーバの経路に /satellite/v1/ の口が無い"
+expect_msg "版 1 は外せない: 版 2 の契約の写し"
+expect_msg "版 1 は外せない: 版 1 の項目に notice が無い"
+
+echo "== Scenario: 6 か月の終わりより前の外す日は置けない"
+two_versions 2027-01-10
+tag_at v0.5.0 2027-01-10
+change_list '.versions[0].sunset = "2027-07-01"'; commit_all sunset-early
+expect_msg "版 1 の外す日 2027-07-01 は置けない: 版 2 を最初に配った日は 2027-01-10（印 v0.5.0）で、置けるのは 2027-07-10 以後"
+two_versions 2027-01-10
+tag_at v0.5.0 2027-01-10
+change_list '.versions[0].sunset = "2027-07-10"'; commit_all sunset-ok
+expect_ok
+
+two_versions 2027-01-10
+change_list '.versions[0].sunset = "2099-01-01"'; commit_all sunset-no-tag
+echo "== 次の版の印が無ければ外す日は置けない"
+expect_msg "版 1 の外す日 2099-01-01 は置けない: 版 2 の契約の写し"
+change_list '.versions[0].sunset = "いつか"'; commit_all sunset-bad
+echo "== 外す日が日付でないと落ちる"; expect_msg "版 1 の外す日が日付（YYYY-MM-DD）でない"
+
+two_versions 2027-01-10
+git -C "$T" tag v0.5.0
+remove_v1
+echo "== 軽い印は commit の日から数える"; expect_removable_from 2027-07-10
+
+two_versions 2027-01-10
+tag_at v0.5.0 2027-01-02
+remove_v1
+echo "== 印を作った日より commit の日が遅ければ、commit の日から数える"; expect_removable_from 2027-07-10
+
+two_versions 2027-01-01
+# 版 2 の写しを含まない印と、版の印でない名前は、早くても数えない
+GIT_COMMITTER_DATE=2026-01-01T12:00:00Z git -C "$T" tag -a -m old v0.4.0 HEAD~1
+tag_at verified 2027-01-02
+tag_at v0.6.0 2027-03-01
+tag_at v0.5.0 2027-01-10
+remove_v1
+echo "== 版 2 の写しを含む版の印のうち、配った日が最も早いものから数える"; expect_removable_from 2027-07-10
+
+two_versions 2027-01-01
+tag_at v0.5.0 2027-01-10T20:00:00-05:00
+remove_v1
+echo "== 配った日は UTC の日付"; expect_removable_from 2027-07-11
+
+two_versions 2027-01-10
+rm "$T/$DIR/v1/openapi.json"; commit_all remove-copy
+echo "== 契約の写しだけを消しても外す変更に数える"
+expect_msg "版 1 を外す変更: 契約の写し docs/satellite-api/v1/openapi.json が無い"
+
+two_versions 2027-01-10
+change_list 'del(.versions[] | select(.major == 1))'; commit_all remove-item
+echo "== 版の一覧の項目だけを消しても外す変更に数える"
+expect_msg "版 1 を外す変更: 版の一覧に無い"
+
+new_tree
+TODAY=2027-02-30
+echo "== 今日の差し替えが日付でないと落ちる"; expect_msg "SATELLITE_CONTRACT_TODAY が日付（YYYY-MM-DD）でない"
 
 [ "$fail" -eq 0 ] && echo "check-satellite-contract self-test OK" || { echo "check-satellite-contract self-test NG"; exit 1; }
