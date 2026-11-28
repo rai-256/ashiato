@@ -3,7 +3,7 @@
 #   1. bin（satellite_api）で作り直した契約とページが、コミットされた docs/satellite-api/ と同じ。
 #      ページは口・資格情報の渡し方・断りの種別・版・許諾を示し、相対リンクの先が木にある
 #   2. docs/satellite-api/LICENSE が Apache-2.0 の全文で、README.md と CONTRIBUTING.md のライセンスの節が 2 つのライセンスを分けて書く
-#   3. 版の一覧の大きい版ごとに契約の写しがあり、info.version が一覧の版と同じ
+#   3. 版の一覧の大きい版ごとに契約の写しがあり、info.version が一覧の版と同じ。bin を走らせるときは、版番号を渡して組み直しても契約が変わらない
 # 使い方: check-satellite-contract.sh [--generated <フォルダ>] | --self-test
 #   --generated  bin を走らせず、このフォルダ（docs/satellite-api/ と同じ並び）の契約とページを作り直したものとして使う
 set -euo pipefail
@@ -44,10 +44,10 @@ listed_versions() {
     | if (.major | type) == "number" and (.version | type) == "string" then "\(.major) \(.version)" else error("項目の形が違う") end' "$LIST"
 }
 
-# bin を組み立てて、実行ファイルの道を出す。組み立てには版番号を足さない
-# （build.rs は、出所の版と数字の違う版番号を渡すと組み立てを止める）
+# bin を組み立てて、実行ファイルの道を出す。$1 は組み立てに渡す版番号（無ければ、環境にあっても渡さない）
 build_bin() {
-  cargo build -q -p ashiato-server --bin satellite_api --message-format=json-render-diagnostics |
+  env -u ASHIATO_BUILD_VERSION ${1:+"ASHIATO_BUILD_VERSION=$1"} \
+    cargo build -q -p ashiato-server --bin satellite_api --message-format=json-render-diagnostics |
     jq -er 'select(.reason == "compiler-artifact" and .target.name == "satellite_api") | .executable // empty'
 }
 
@@ -62,14 +62,26 @@ generate() {
   "$bin" index >"$out/README.md"
 }
 
-# 版番号を渡して作り直した契約が、版の一覧の版のままで、渡さないもの（$gen）と同じことを見る
+# 版番号を渡して作り直した契約が、版の一覧の版のままで、渡さないもの（$gen）と同じことを見る。
+# 版は組み立て時に埋め込まれるので、版番号を渡して組み直す。build.rs は出所の版と数字の違う版番号で組み立てを止めるので、
+# 組み立てには <出所の数字>-beta.2 を渡し、作り直しの実行には 0.4.0-beta.2 を渡す
 check_build_version() {
-  local bin="$1" major version file got
+  local source given bin major version file got
   echo "== Scenario: 衛星向けの契約の版は、版の一覧の版で、渡した版番号に依らない"
+  if ! source="$(cargo metadata --no-deps --format-version 1 |
+    jq -er '.packages[] | select(.name == "ashiato-server") | .version')"; then
+    ng "出所の版を読めない"
+    return
+  fi
+  given="${source%%-*}-beta.2"
+  if ! bin="$(build_bin "$given")"; then
+    ng "版番号 $given を渡すと bin（satellite_api）を組み立てられない"
+    return
+  fi
   while read -r major version; do
     file="$work/versioned-v$major.json"
     if ! ASHIATO_BUILD_VERSION=0.4.0-beta.2 "$bin" contract "$major" >"$file"; then
-      ng "版番号 0.4.0-beta.2 を渡すと版 $major の契約を作れない"
+      ng "版番号を渡すと版 $major の契約を作れない"
       continue
     fi
     got="$(jq -r '.info.version' "$file")"
@@ -185,7 +197,7 @@ check_tree() {
       echo "  NG bin（satellite_api）で契約かページを作れない"
       return 1
     fi
-    check_build_version "$bin"
+    check_build_version
   fi
   check_pages
   check_license
