@@ -154,6 +154,7 @@
   配った日は、注釈つきの印を作った日（tagger の日）と印の commit の日の遅い方（軽い印は commit の日）。日は UTC の日付
   (b) 版の一覧の N の項目の `notice` が、`openspec/specs/**/spec.md` の `### Requirement:` の名前と一字一句同じ。両方を満たさなければ落とす（review/spec.md R1・R2）
 - 外す日を置く変更: N の項目の `sunset` が (a) の 6 か月の終わりより前なら落とす。N+1 の印が無ければ `sunset` は置けない
+- 実装の読み: (b) の `notice` は比べる相手の版の一覧の N の項目から読む（外す変更は項目ごと消せるので。知らせの画面の名前は、外すより前の変更で入れる）。配った印は、ほかの版の台本（`check-contract-version.sh`）と同じ `v[0-9]*`。サーバの経路は、作り直した契約のどれかに `/satellite/v<N>/` の道が 1 つでもあれば残っていると数える
 - サーバの `Sunset` の見出しは RFC 8594 の形（IMF-fixdate。`sunset` の日の 00:00 UTC）。`Deprecation` の見出しと `Link: rel="successor-version"` は付けない（版の一覧の `sunset` と確かめる口で足りる）
 - いま `notice` を持つ項目は無く、印も無いので、外す変更はいつも落ちる（Q8: 知らせの画面ができるまで版は外せない）。この条件を変えるのは、知らせの画面を作る作業（今はどの Story も持っていない）
 
