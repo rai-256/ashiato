@@ -112,11 +112,13 @@
 | 型 | 同じ場所の欄・引数の `type` か `format` が違う | 壊す |
 | 送る側 | new の求めの本文・引数に、old に無い必須の欄がある・old で任意の欄が必須になった | 壊す |
 | 送る側 | 求めの欄の `enum` の値が減った | 壊す |
+| 応答の型 | 応答の欄の `enum` の値が増えた・`enum` が外れた（review/code.md R9） | 壊す |
 | 資格情報 | `components.securitySchemes` の方式が消えた・変わった・口の `security` が変わった | 壊す |
 | 許諾 | `info.license` が違う | 壊す |
 | 口・欄 | new に口・応答の状態の番号・応答の欄・任意の送る欄が増えた | 足す（小さい版の上げ忘れを見る） |
 
-- 応答の欄の `enum` は、版 1 では使わない（D5 の種別は文字列）。使うようになったら「応答の `enum` が増えた」を壊す側に足す
+- 応答の欄の `enum` は、版 1 では使わない（D5 の種別は文字列）。使い始めた時に足し忘れないよう、規則は先に置く（review/code.md R9）
+- 版は `<一覧の項目の major>.<小さい版>` の形で、同じ大きい版の中で比べる相手より下げない（版の一覧の検査と比べる検査が見る。review/code.md R1）
 - 台本は bash と jq で書く（`tools/check-contract-version.sh` と同じ道具）。`--self-test` が規則ごとに、わざと壊した材料で落ちることと、足す変更で通ることを見る
 - 規則に無い壊し方（参照の付け替えで意味が変わる、説明だけで意味を変える など）は見逃しうる（Q2 の代償）
 
@@ -134,7 +136,13 @@
 - `tools/check-openapi.sh` に書き足さない（ST61 が触っている。共有の台本の取り合いを避ける）
 - CI は `rust` の job の、印を取り寄せた後（`check-contract-version.sh` の後）に `--self-test` と本番の 2 行を置く
 - `tools/release/changes.sh` に新しい判定 `satellite`（`^docs/satellite-api/`・`^README\.md$`・`^CONTRIBUTING\.md$`・この台本と `changes.sh` 自身に触れたら真）を足し、`changes` の job の出力に `satellite` を足し、`rust` の job の `if` を `code || satellite` にする。
-  `code` の意味（製品に触れたか。ST61 が番号を付ける判定に使う）は変えない（review/spec.md R17・R18）
+  `code` の意味（製品に触れたか。ST61 が番号を付ける判定に使う）は変えない（review/spec.md R17・R18）。
+  ただし版の一覧 `docs/satellite-api/versions.json` はサーバに埋め込まれ（D8）、受ける版と `Sunset` を決めるので、`code` と `windows` の判定に製品として数える（review/code.md R6。tasks 8.1 の「`code` は変えない」からの逸れ）。
+  したがって `code` の意味は「製品に触れたか。版の一覧だけの変更も含む」に変わり、版の一覧だけの PR でも ST61 が番号を付ける判定は真になる（製品の版が進む）。契約の写しとページだけの変更は今までどおり数えない。tasks.md の Global Constraints の文もこの例外を書く（review/code.md R15）
+- CI の比べる相手が commit でない（main への force-push の後の 0000… など）ときは、ci.yml の手順が 1 つ前の commit（`HEAD^`）と、`HEAD^` から first-parent で辿った main の履歴のうち `docs/satellite-api/` に触れた commit の全部で台本を走らせ、どれかが落ちれば落とす。そう比べたことを run の警告（`::warning`）にも出す。台本の「読めなければ落とす」は変えない（review/code.md R8・R10）。
+  比べる材料（契約の写しと版の一覧）は `docs/satellite-api/` にしか無く、写しは作り直した契約と同じでなければ落ちる（(1)）ので、今の `HEAD^` から first-parent で辿れる main の状態の口・版とは全部比べる（その履歴の途中で足して消した口・途中の 1.1 からの引き下げも落ちる）。first-parent にするのは、merge される前の枝の commit（配る前の写し）と比べて誤って落とさないため。main に merge でなく直に積んだ commit は、その commit が main の状態なのでそのまま比べる。
+  代償: force-push が履歴から落とした状態（口を足した commit を巻き戻した force-push など）は辿れないので比べられず、そこで足した口を消しても緑になる。痕跡は run の警告の 1 行だけ（review/code.md R13）。
+  外す版の notice は、比べる相手でなく、渡した相手のうちその版の項目を持つ最も新しい状態の版の一覧から読む（台本の `--notice-from`。正しく外した後に、notice を入れる前の古い状態と比べて誤って落とさない。review/code.md R12）。一覧を作る git が落ちたら落とす（review/code.md R11）
 
 反転条件: `rust` の job が重くなりすぎたら、印の取り寄せと一緒に別の job へ移す（印を取り寄せない job に置くと、印が 0 個に見えて外す規則が黙って通る）。
 
@@ -154,6 +162,7 @@
   配った日は、注釈つきの印を作った日（tagger の日）と印の commit の日の遅い方（軽い印は commit の日）。日は UTC の日付
   (b) 版の一覧の N の項目の `notice` が、`openspec/specs/**/spec.md` の `### Requirement:` の名前と一字一句同じ。両方を満たさなければ落とす（review/spec.md R1・R2）
 - 外す日を置く変更: N の項目の `sunset` が (a) の 6 か月の終わりより前なら落とす。N+1 の印が無ければ `sunset` は置けない
+- 実装の読み: (b) の `notice` は比べる相手の版の一覧の N の項目から読む（外す変更は項目ごと消せるので。知らせの画面の名前は、外すより前の変更で入れる）。配った印は、ほかの版の台本（`check-contract-version.sh`）と同じ `v[0-9]*`。サーバの経路は、作り直した契約のどれかに `/satellite/v<N>/` の道が 1 つでもあれば残っていると数える
 - サーバの `Sunset` の見出しは RFC 8594 の形（IMF-fixdate。`sunset` の日の 00:00 UTC）。`Deprecation` の見出しと `Link: rel="successor-version"` は付けない（版の一覧の `sunset` と確かめる口で足りる）
 - いま `notice` を持つ項目は無く、印も無いので、外す変更はいつも落ちる（Q8: 知らせの画面ができるまで版は外せない）。この条件を変えるのは、知らせの画面を作る作業（今はどの Story も持っていない）
 
@@ -164,11 +173,22 @@
 - middleware は衛星向けの道（`/satellite` そのものか `/satellite/` で始まる経路。`/satellites…` は今どおり）で、衛星の資格情報を `Verdict::Pass` にする（ほかの経路は今どおり `Forbidden`）。API の合言葉・画面のログインは `Forbidden`、資格情報無しは `Unauthorized`
 - 衛星向けの道だけ、行は**ハンドラの後に**、返す状態で書く（今の middleware はハンドラの前に固定の状態で書く。衛星向けの口は記録を返さず DB を変えないので、後で書いても「行の無い読み出し」は生まれない。review/spec.md R9）:
   確かめる口の 200 → 結果 `ok`・状態 200、受け口の 404・405 → 結果 `forbidden`・状態 404 / 405、断りの 401 → `unauthorized`、403 → `forbidden`（結果の語は今の CHECK の中から選び、移行を足さない。ST59 の D9（仮）と同じ形）
+- 結果の列は認可の結果で、ハンドラまで通した求めはハンドラが 500 を返しても `ok`（内部の口の行と同じ。500 は状態の列で見分ける。review/code.md R2・R5）
 - 行を書けなければ、作った応答を捨てて 500 `{"error": "internal"}` を返す
 - ほかの道の middleware の動き（ハンドラの前に書き、書けなければハンドラを呼ばずに 500）は変えない
 - 行の形は satellite-platform に ADDED で置く。正典 data-sensitivity「誰がいつ読んだかを…」は、「（403）のとおりに書く」の 1 文だけを 404・405 も含むように直す（MODIFIED。ST59 も同じ Requirement を書き直すが、直す文は別で、archive の 3-way で合わせる。review/spec.md R10）
 
 反転条件: 版の受け口の 404 を `forbidden` と読むのが読み手を誤らせると分かったら、CHECK に `not_found` を足す移行を作る（`migrations/ORDER` の末尾）。
+5xx を `ok` と読むのが読み手を誤らせると分かったら、同じく CHECK に `error` を足す移行を作り、`access_log::satellite_outcome` で 5xx をそこへ写す。
+
+### D15（仮）. 版の一覧は、Windows の配布物の組み立ての鍵に入れる（review/code.md R6）
+
+- `tools/release/windows-build-key.sh` に `KEEP_PATHS`（完全一致）を置き、除くパス（`docs/*` など 6 つ。CH17 の Requirement）に当たっても `docs/satellite-api/versions.json` は鍵に入れる。同じ置き場の契約の写しとページは除いたまま
+- 版の一覧はサーバに埋め込まれる（D8）ので、一覧だけを変えた PR で前の組み立てを使い回すと、古い一覧の配布物でインストールの試験が緑になる。`changes.sh code` と `windows` の判定（D10）と同じ向きに揃える
+- 分布の Requirement「PR の CI は、組み立ての入力が同じ Windows の配布物を使い回し…」の除くものの文を、この 1 つを除かない形に改める（`specs/distribution/spec.md` の MODIFIED。CH26 が同じ Requirement を書き直しているので、archive で 3-way に合わせる）
+- 失わない側: 鍵が変わる場面が増えるだけで、使い回しが減る（組み直しが走る）。使い回して古い一覧を試すことは無くなる。費用は一覧だけの PR で Windows の組み立てが 1 回走ること
+
+反転条件: 版の一覧を `docs/` の外へ移したら、`KEEP_PATHS` の行を外す。組み立てが読む `docs/` の下のファイルが増えたら、同じ一覧に足す（除くパスを広げ直さない）。
 
 ### D14. 載せないもの（聞かない既定 4・5）
 
