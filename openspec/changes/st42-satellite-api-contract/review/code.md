@@ -124,6 +124,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D15 仮
 - 判定: NOT ADDRESSED（re-review 1 @b60dd694c31ef973c5baf9bafbe120e3b703f38c）: changes.sh と ci.yml の windows 判定は直ったが、tools/release/windows-build-key.sh:17-24 の除外 'docs/*' が versions.json に当たり鍵が変わらない。PR の run は ci.yml package-windows の id: reuse で前の組み立てを引いて package.sh を飛ばすので、install-windows が古い一覧を埋め込んだ zip を試して緑になりうる。:15 のコメントと :490-495 の自己試験・Requirement も合わせる必要がある
+- 判定: ADDRESSED（re-review 2 @167ee101f62b4b5ef06fad9aadce234c2432397f）
 
 ## R7. The contract for `GET /satellite/v1/me` does not list a 500 response, although the server returns 500 `{"error":"internal"}` on this route. Both the middleware (access-log write failure) and the handler (DB failure) produce it, and the page's refusal table lists `internal` 500. Fix: add `(status = 500, description = ..., body = SatelliteRefusal)` to the `utoipa::path` responses and regenerate the docs.
 - 成果物: crates/server/src/satellite_api.rs:196
@@ -140,6 +141,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D10
 - 判定: ADDRESSED（re-review 1 @b60dd694c31ef973c5baf9bafbe120e3b703f38c）
+- 判定: ADDRESSED（re-review 2 @167ee101f62b4b5ef06fad9aadce234c2432397f）
 
 ## R9. The compatibility check never looks at `enum` on response fields, so adding or removing a response enum value passes silently. design D9 says to add this rule "when response enums start being used", but nothing detects that moment. Fix: report any `enum` difference on response places as breaking now, or fail when a response `enum` appears, so the rule cannot be forgotten.
 - 成果物: tools/check-satellite-contract.sh:260
@@ -156,3 +158,4 @@
 - 根拠: .github/workflows/ci.yml:162（re-review 1 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed D10
+- 判定: NOT ADDRESSED（re-review 2 @167ee101f62b4b5ef06fad9aadce234c2432397f）: ::warning（.github/workflows/ci.yml:180）で痕跡は残るが、検出の欠けは残る。v* の印が無いと bases は HEAD^ だけ（ci.yml:174-179。この checkout の git tag -l 'v*' は 0 件）で、比べる範囲は直し前と同じ。印があっても、印より後に足して HEAD^ より前に消した口や、1.1→1.0 の引き下げ（印が 1.0）は緑になる。D10 は代償として書いたが、処置は fixed のまま。
