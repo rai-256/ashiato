@@ -51,6 +51,7 @@
 - 提案: `check_versions` で `version` が `"\(major)."` で始まり、比べる相手より下がっていないことを見る（自己試験を 2 つ足す）。ページの版の検査は、見出しの行（`版 <version>`）か表のセル（`| <version> |`）で当てる
 - 処置: fixed D9
 - 判定: ADDRESSED（re-review 1 @b60dd694c31ef973c5baf9bafbe120e3b703f38c）
+- 判定: ADDRESSED（re-review 4 @447494a2fdf2c05b1c48870444404a18977e7901）
 
 ## R2. 確かめる口が 500 を返しても、読み出しの記録の行は結果 `ok` になる
 - 成果物: crates/server/src/access_log.rs:197（`satellite_request` の `_ => "ok"`）/ specs/satellite-platform/spec.md の Requirement「衛星向けの口への求めを、読み出しの記録に 1 求め 1 行残す」
@@ -71,6 +72,7 @@
 - 提案: Scenario の WHEN を「出所の数字と同じで、出所の版と違う版番号（例 `<出所>-beta.2`）を渡して組み立て直す」に書き換える（`spec --answers` か下流から spec へ戻す経路）。実行時の `ASHIATO_BUILD_VERSION=0.4.0-beta.2` は意味が無いので、台本から外すか注記する
 - 処置: fixed 5.1
 - 判定: ADDRESSED（re-review 1 @b60dd694c31ef973c5baf9bafbe120e3b703f38c）
+- 判定: ADDRESSED（re-review 4 @447494a2fdf2c05b1c48870444404a18977e7901）
 
 ## R4. 本番の Scenario「今の木では、どの版も外す日を持たず…」は、版の一覧を表示するだけで判定していない
 - 成果物: tools/check-satellite-contract.sh:525（`check_removal` の `jq -r '"版の一覧: " …'`）
@@ -81,6 +83,7 @@
 - 提案: 印を `st42_me_returns_identity_and_served_versions` にも置く。台本の本番で「今の木」の主張を持たせるなら、`versions.json` が 1 項目・`sunset == null` であることを判定する（版 2 を足すときに書き換える行だと注記する）
 - 処置: fixed 7.1
 - 判定: ADDRESSED（re-review 1 @b60dd694c31ef973c5baf9bafbe120e3b703f38c）
+- 判定: ADDRESSED（re-review 4 @447494a2fdf2c05b1c48870444404a18977e7901）
 
 ## code-verify の結論
 - 結論: 不一致（4 件。R1〜R4）。検証コマンドは 12/12 が rc=0 で本数も下限以上だが、検査の外側（R1・R2）と、Scenario と試験の階層のずれ（R3・R4）がある。記録が失われる型は無い
@@ -143,6 +146,7 @@
 - 判定: ADDRESSED（re-review 1 @b60dd694c31ef973c5baf9bafbe120e3b703f38c）
 - 判定: ADDRESSED（re-review 2 @167ee101f62b4b5ef06fad9aadce234c2432397f）
 - 判定: ADDRESSED（re-review 3 @287a1705eca60381f2609bd0e39d4fac6ef9e665）
+- 判定: ADDRESSED（re-review 4 @447494a2fdf2c05b1c48870444404a18977e7901）
 
 ## R9. The compatibility check never looks at `enum` on response fields, so adding or removing a response enum value passes silently. design D9 says to add this rule "when response enums start being used", but nothing detects that moment. Fix: report any `enum` difference on response places as breaking now, or fail when a response `enum` appears, so the rule cannot be forgotten.
 - 成果物: tools/check-satellite-contract.sh:260
@@ -151,6 +155,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D9
 - 判定: ADDRESSED（re-review 1 @b60dd694c31ef973c5baf9bafbe120e3b703f38c）
+- 判定: ADDRESSED（re-review 4 @447494a2fdf2c05b1c48870444404a18977e7901）
 
 ## settle_review（re-review 1 @b60dd69）: 処置の直しが新しく壊したもの
 
@@ -161,6 +166,7 @@
 - 処置: fixed D10
 - 判定: NOT ADDRESSED（re-review 2 @167ee101f62b4b5ef06fad9aadce234c2432397f）: ::warning（.github/workflows/ci.yml:180）で痕跡は残るが、検出の欠けは残る。v* の印が無いと bases は HEAD^ だけ（ci.yml:174-179。この checkout の git tag -l 'v*' は 0 件）で、比べる範囲は直し前と同じ。印があっても、印より後に足して HEAD^ より前に消した口や、1.1→1.0 の引き下げ（印が 1.0）は緑になる。D10 は代償として書いたが、処置は fixed のまま。
 - 判定: ADDRESSED（re-review 3 @287a1705eca60381f2609bd0e39d4fac6ef9e665）
+- 判定: ADDRESSED（re-review 4 @447494a2fdf2c05b1c48870444404a18977e7901）
 
 ## settle_review（re-review 3 @287a170）: 処置の直しが新しく壊したもの
 
@@ -169,15 +175,18 @@
 - 根拠: .github/workflows/ci.yml:173（re-review 3 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed D10
+- 判定: ADDRESSED（re-review 4 @447494a2fdf2c05b1c48870444404a18977e7901）
 
 ## R12. 大きい版を正しく外した後は、代わりの経路がいつも赤になる。check_removed は notice を比べる相手の一覧から読む（tools/check-satellite-contract.sh:465-475, :533）ので、履歴にある notice を入れる前の状態（今の versions.json は notice: null）が「notice が無い」で落ちる。今の木では起きない。
 - 成果物: .github/workflows/ci.yml
 - 根拠: .github/workflows/ci.yml:173（re-review 3 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed D10
+- 判定: ADDRESSED（re-review 4 @447494a2fdf2c05b1c48870444404a18977e7901）
 
 ## R13. 「main が取ったどの状態の口・版とも比べる」は言い過ぎ。一覧は新しい HEAD^ の first-parent の履歴なので、force-push が履歴から落とした状態（口を足した commit の巻き戻しなど）は相手に入らず緑になる。この限界が代償として書かれていない。
 - 成果物: openspec/changes/st42-satellite-api-contract/design.md
 - 根拠: openspec/changes/st42-satellite-api-contract/design.md:77（re-review 3 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed D10
+- 判定: ADDRESSED（re-review 4 @447494a2fdf2c05b1c48870444404a18977e7901）
