@@ -4,10 +4,19 @@
 //! 版は製品の版と別に数え、`docs/satellite-api/versions.json` から入れる。
 
 use anyhow::Context as _;
+use axum::{
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse as _, Response},
+    Json,
+};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::{Modify, OpenApi as _};
+
+use crate::web_session::Caller;
+use crate::{decided, internal_at, App, Authn};
 
 /// 版の一覧の正本（組み立ての時に埋め込む。D8）。
 const VERSIONS_JSON: &str = include_str!("../../../docs/satellite-api/versions.json");
@@ -44,7 +53,23 @@ impl ApiVersions {
     }
 }
 
-/// 衛星向けの口の断りの本文（D5）。
+/// 衛星向けの道（`/satellite` そのものか `/satellite/` で始まる経路）か。
+/// 衛星の管理の口（`/satellites…`）は内部の口なので含まない（D5・D13）。
+pub(crate) fn is_satellite_path(route: &str) -> bool {
+    route
+        .strip_prefix("/satellite")
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// 衛星向けの道の断りの応答（`application/json` の `{"error": <種別>}`。D5）。
+pub(crate) fn refusal(status: StatusCode, error: &str) -> Response {
+    let body = SatelliteRefusal {
+        error: error.to_owned(),
+    };
+    (status, Json(body)).into_response()
+}
+
+/// 衛星向けの口の断りの本文。
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct SatelliteRefusal {
     /// 断りの種別。版 1 の値は `unauthorized`（401。資格情報が無いか認められない）・
@@ -52,6 +77,78 @@ pub struct SatelliteRefusal {
     /// `not_found`（404。契約に無い道）・`method_not_allowed`（405。契約に無いメソッド）・
     /// `internal`（500。サーバの中の失敗。読み出しの記録に書けないときなど）。知らない値は状態の番号で扱う。
     pub error: String,
+}
+
+/// 確かめる口の応答。衛星自身と受ける版のほかは返さない。
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct SatelliteMe {
+    /// 求めた衛星自身。
+    pub satellite: SatelliteIdentity,
+    /// サーバが受ける衛星向けの API の版。
+    pub api_versions: Vec<ServedVersion>,
+}
+
+/// 衛星の識別子と名前。
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct SatelliteIdentity {
+    /// 登録した識別子。
+    pub id: String,
+    /// 登録した名前。
+    pub name: String,
+}
+
+/// サーバが受ける版の 1 つ。
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ServedVersion {
+    /// `<大きい版>.<小さい版>`。
+    pub version: String,
+    /// 外す日（`YYYY-MM-DD`）。置いていなければ `null`。
+    #[schema(required = true)]
+    pub sunset: Option<NaiveDate>,
+}
+
+/// 確かめる口。衛星が、資格情報を設定できたかと、サーバが受ける版を確かめる。
+#[utoipa::path(get, path = "/satellite/v1/me",
+    responses(
+        (status = 200, description = "求めた衛星自身と、受ける版の一覧", body = SatelliteMe),
+        (status = 401, description = "資格情報が無いか認められない（`unauthorized`）", body = SatelliteRefusal),
+        (status = 403, description = "衛星の資格情報でない（`not_satellite`）", body = SatelliteRefusal),
+    ))]
+pub(crate) async fn me_get(State(app): State<App>, headers: HeaderMap) -> Response {
+    // 断りは読み出しの記録の middleware が先に返す。ここは同じ判定を読んで、衛星の番号を得る
+    let satellite = match decided(&app, &headers).await {
+        Authn::Decided(Some(Caller::Satellite { satellite, .. })) => satellite,
+        Authn::Decided(Some(_)) => return refusal(StatusCode::FORBIDDEN, "not_satellite"),
+        Authn::Decided(None) => return refusal(StatusCode::UNAUTHORIZED, "unauthorized"),
+        Authn::LookupFailed => return refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal"),
+    };
+    let row: Result<Option<(String, String)>, sqlx::Error> = sqlx::query_as(
+        "SELECT identifier, name FROM core.satellite WHERE id = $1 AND removed_at IS NULL",
+    )
+    .bind(satellite)
+    .fetch_optional(&app.pool)
+    .await;
+    match row {
+        Ok(Some((id, name))) => Json(SatelliteMe {
+            satellite: SatelliteIdentity { id, name },
+            api_versions: app
+                .satellite_versions()
+                .versions
+                .iter()
+                .map(|v| ServedVersion {
+                    version: v.version.clone(),
+                    sunset: v.sunset,
+                })
+                .collect(),
+        })
+        .into_response(),
+        // 判定の後に外された衛星は、資格情報が認められないのと同じに扱う
+        Ok(None) => refusal(StatusCode::UNAUTHORIZED, "unauthorized"),
+        Err(e) => {
+            internal_at("satellite_api.me", e);
+            refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal")
+        }
+    }
 }
 
 /// 衛星の資格情報の渡し方（securitySchemes）の名前。
@@ -78,7 +175,8 @@ impl Modify for CredentialScheme {
 /// `info.version` はここでは決めない。[`contract`] が版の一覧から入れる。
 #[derive(Debug, utoipa::OpenApi)]
 #[openapi(
-    components(schemas(SatelliteRefusal)),
+    paths(me_get),
+    components(schemas(SatelliteRefusal, SatelliteMe, SatelliteIdentity, ServedVersion)),
     modifiers(&CredentialScheme),
     security(("satellite_credential" = [])),
     info(

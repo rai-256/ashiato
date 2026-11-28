@@ -2,9 +2,14 @@
 //! ST42 衛星向けの API の契約（版を付けて公開する）。
 #![allow(clippy::unwrap_used)]
 
+use crate::access_log::{AccessEntry, AccessFuture, AccessSink};
 use crate::satellite_api::{self, ApiVersions};
-use crate::ApiDoc;
+use crate::satellite_authn_tests::{body_string, login, random_password, seed_credential};
+use crate::{router, testdb, web_session, ApiDoc, App};
+use axum::body::Body;
+use axum::http::{header, Method, Request, StatusCode};
 use serde_json::{json, Value};
+use tower::ServiceExt as _;
 use utoipa::OpenApi as _;
 
 /// 衛星向けの契約を、コミットする版の一覧から作り直したもの。
@@ -48,6 +53,7 @@ fn st42_contract_is_separate_from_internal_contract() {
         );
     }
     assert!(satellite["paths"].get("/events").is_none());
+    assert!(satellite["paths"]["/satellite/v1/me"]["get"].is_object());
 }
 
 // Scenario: 衛星向けの契約は Apache-2.0 を宣言し、内部の口の契約は今の式のまま
@@ -88,8 +94,16 @@ fn st42_contract_requires_satellite_credential_everywhere() {
             if let Some(security) = operation.get("security") {
                 assert_eq!(security, &required, "{method} {path}");
             }
+            for status in ["401", "403"] {
+                assert_eq!(
+                    operation["responses"][status]["content"]["application/json"]["schema"],
+                    json!({"$ref": "#/components/schemas/SatelliteRefusal"}),
+                    "{method} {path} {status}"
+                );
+            }
         }
     }
+    assert!(!paths(&document).is_empty());
 
     let refusal = &document["components"]["schemas"]["SatelliteRefusal"];
     assert_eq!(refusal["required"], json!(["error"]));
@@ -150,4 +164,385 @@ async fn st42_contract_server_can_be_built_with_another_version_list() {
         other.versions[0].sunset,
         chrono::NaiveDate::from_ymd_opt(2027, 7, 10)
     );
+}
+
+const TOKEN: &str = "test-token-0123456789abcdef";
+const IDENTIFIER: &str = "dev.example.booklog";
+const NAME: &str = "読書ログ";
+
+fn now() -> chrono::DateTime<chrono::Utc> {
+    chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap()
+}
+
+/// この試験だけの database に、衛星「読書ログ」と資格情報 2 本を置いたもの。
+/// 識別子と名前を固定の値にするので、ほかの試験と database を分ける。
+struct Booklog {
+    pool: sqlx::PgPool,
+    app: App,
+    password: String,
+    satellite: uuid::Uuid,
+    /// 求めに付ける 1 本（番号, 値）。
+    credential: (uuid::Uuid, String),
+    /// 付けないもう 1 本（番号, 値）。
+    other: (uuid::Uuid, String),
+    _db: testdb::TestDb,
+}
+
+impl Booklog {
+    async fn new() -> Self {
+        let db = testdb::isolated().await;
+        let pool = db.pool().await;
+        let password = random_password();
+        let app = App::for_test(pool.clone(), TOKEN)
+            .with_web_login(&password, 0)
+            .at(now());
+        let satellite = uuid::Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO core.satellite (id, identifier, name, registered_at)
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind(satellite)
+        .bind(IDENTIFIER)
+        .bind(NAME)
+        .bind(now())
+        .execute(&pool)
+        .await
+        .unwrap();
+        let credential = seed_credential(&pool, satellite, IDENTIFIER, now()).await;
+        let other = seed_credential(&pool, satellite, IDENTIFIER, now()).await;
+        Self {
+            pool,
+            app,
+            password,
+            satellite,
+            credential,
+            other,
+            _db: db,
+        }
+    }
+
+    /// 読み出しの記録の全行（全列を文字列にしたもの）。
+    async fn log_texts(&self) -> Vec<String> {
+        sqlx::query_scalar("SELECT a::text FROM core.access_log a")
+            .fetch_all(&self.pool)
+            .await
+            .unwrap()
+    }
+
+    /// 衛星向けの道の行（資格情報の種類・口の名前・method・結果・状態・衛星と 1 本の番号）。
+    async fn me_rows(&self) -> Vec<LogRow> {
+        sqlx::query_as(
+            "SELECT credential, route, method, outcome, status, satellite_id, satellite_credential_id
+               FROM core.access_log WHERE route = '/satellite/v1/me' ORDER BY at",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .unwrap()
+    }
+}
+
+type LogRow = (
+    String,
+    String,
+    String,
+    String,
+    i16,
+    Option<uuid::Uuid>,
+    Option<uuid::Uuid>,
+);
+
+/// 応答の状態・`Content-Type`・本文。
+struct Answer {
+    status: StatusCode,
+    content_type: String,
+    body: String,
+}
+
+impl Answer {
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.body).unwrap()
+    }
+
+    /// 衛星向けの道の断り（JSON の `{"error": <種別>}` だけ）。
+    fn assert_refusal(&self, status: StatusCode, kind: &str) {
+        assert_eq!(self.status, status, "{}", self.body);
+        assert_eq!(self.content_type, "application/json");
+        assert_eq!(self.json(), json!({ "error": kind }));
+    }
+}
+
+async fn get(app: &App, uri: &str, bearer: Option<&str>, cookie: Option<&str>) -> Answer {
+    let mut request = Request::builder().method(Method::GET).uri(uri);
+    if let Some(value) = bearer {
+        request = request.header(header::AUTHORIZATION, format!("Bearer {value}"));
+    }
+    if let Some(value) = cookie {
+        request = request.header(
+            header::COOKIE,
+            format!("{}={value}", web_session::COOKIE_NAME),
+        );
+    }
+    let response = router(app.clone())
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let content_type = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .map(|v| v.to_str().unwrap().to_owned())
+        .unwrap_or_default();
+    Answer {
+        status,
+        content_type,
+        body: body_string(response).await,
+    }
+}
+
+async fn me(app: &App, bearer: Option<&str>) -> Answer {
+    get(app, "/satellite/v1/me", bearer, None).await
+}
+
+// Scenario: 確かめる口は、衛星の識別子・名前と受ける版の一覧を返す
+#[tokio::test]
+async fn st42_me_returns_identity_and_served_versions() {
+    let booklog = Booklog::new().await;
+
+    let answer = me(&booklog.app, Some(&booklog.credential.1)).await;
+
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert_eq!(answer.content_type, "application/json");
+    assert_eq!(
+        answer.json(),
+        json!({
+            "satellite": {"id": "dev.example.booklog", "name": "読書ログ"},
+            "api_versions": [{"version": "1.0", "sunset": null}],
+        })
+    );
+}
+
+/// 版の一覧はサーバが持つものをそのまま返す。外す日は `YYYY-MM-DD`（D6）。知らせの画面の名前は返さない。
+#[tokio::test]
+async fn st42_me_lists_the_versions_the_server_holds() {
+    let booklog = Booklog::new().await;
+    let versions = ApiVersions::parse(
+        r#"{"versions": [
+            {"major": 1, "version": "1.3", "sunset": "2027-07-10", "notice": "偽の知らせ"},
+            {"major": 2, "version": "2.0", "sunset": null, "notice": null}
+        ]}"#,
+    )
+    .unwrap();
+    let app = booklog.app.clone().with_satellite_versions(versions);
+
+    let answer = me(&app, Some(&booklog.credential.1)).await;
+
+    assert_eq!(
+        answer.json()["api_versions"],
+        json!([
+            {"version": "1.3", "sunset": "2027-07-10"},
+            {"version": "2.0", "sunset": null},
+        ])
+    );
+}
+
+// Scenario: 取り消した資格情報か外した衛星の資格情報で確かめる口を呼ぶと 401 になる
+#[tokio::test]
+async fn st42_me_revoked_credential_or_removed_satellite_is_unauthorized() {
+    let booklog = Booklog::new().await;
+    sqlx::query("UPDATE core.satellite_credential SET revoked_at = $2 WHERE id = $1")
+        .bind(booklog.credential.0)
+        .bind(now())
+        .execute(&booklog.pool)
+        .await
+        .unwrap();
+
+    let revoked = me(&booklog.app, Some(&booklog.credential.1)).await;
+    // もう 1 本は取り消さずに、衛星を外す
+    sqlx::query("UPDATE core.satellite SET removed_at = $2 WHERE id = $1")
+        .bind(booklog.satellite)
+        .bind(now())
+        .execute(&booklog.pool)
+        .await
+        .unwrap();
+    let removed = me(&booklog.app, Some(&booklog.other.1)).await;
+
+    for answer in [revoked, removed] {
+        answer.assert_refusal(StatusCode::UNAUTHORIZED, "unauthorized");
+        assert!(!answer.body.contains(IDENTIFIER) && !answer.body.contains(NAME));
+    }
+}
+
+// Scenario: 資格情報の無い求めは、衛星向けの口で種別つきの 401 になる
+#[tokio::test]
+async fn st42_me_without_credential_is_unauthorized_with_kind() {
+    let booklog = Booklog::new().await;
+
+    me(&booklog.app, None)
+        .await
+        .assert_refusal(StatusCode::UNAUTHORIZED, "unauthorized");
+
+    assert_eq!(
+        booklog.me_rows().await,
+        vec![(
+            "none".into(),
+            "/satellite/v1/me".into(),
+            "GET".into(),
+            "unauthorized".into(),
+            401,
+            None,
+            None,
+        )]
+    );
+}
+
+// Scenario: API の合言葉と画面のログインでは、衛星向けの口は通らない
+#[tokio::test]
+async fn st42_me_api_token_and_web_session_are_not_satellites() {
+    let booklog = Booklog::new().await;
+    let cookie = login(&booklog.app, &booklog.password).await;
+
+    let token = me(&booklog.app, Some(TOKEN)).await;
+    let web = get(&booklog.app, "/satellite/v1/me", None, Some(&cookie)).await;
+
+    for answer in [token, web] {
+        answer.assert_refusal(StatusCode::FORBIDDEN, "not_satellite");
+        assert!(!answer.body.contains(IDENTIFIER) && !answer.body.contains(NAME));
+    }
+}
+
+// Scenario: 衛星の管理の口は衛星向けの道に数えない
+#[tokio::test]
+async fn st42_me_satellite_admin_routes_are_not_satellite_paths() {
+    let booklog = Booklog::new().await;
+    let cookie = login(&booklog.app, &booklog.password).await;
+
+    let web = get(&booklog.app, "/satellites", None, Some(&cookie)).await;
+    let satellite = get(
+        &booklog.app,
+        "/satellites",
+        Some(&booklog.credential.1),
+        None,
+    )
+    .await;
+
+    assert_eq!(web.status, StatusCode::OK);
+    assert!(web
+        .json()
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|s| s["identifier"] == IDENTIFIER));
+    assert_eq!(satellite.status, StatusCode::FORBIDDEN);
+    assert_eq!(satellite.body, "forbidden");
+}
+
+// Scenario: 確かめる口を呼ぶと、衛星と 1 本の番号つきで ok の行が残る
+#[tokio::test]
+async fn st42_me_call_leaves_one_ok_row_with_numbers() {
+    let booklog = Booklog::new().await;
+    assert_eq!(booklog.log_texts().await.len(), 0);
+
+    me(&booklog.app, Some(&booklog.credential.1)).await;
+
+    assert_eq!(
+        booklog.me_rows().await,
+        vec![(
+            "satellite".into(),
+            "/satellite/v1/me".into(),
+            "GET".into(),
+            "ok".into(),
+            200,
+            Some(booklog.satellite),
+            Some(booklog.credential.0),
+        )]
+    );
+    let texts = booklog.log_texts().await;
+    assert_eq!(texts.len(), 1);
+    for secret in [IDENTIFIER, &booklog.credential.1, &booklog.other.1] {
+        assert!(
+            !texts[0].contains(secret),
+            "行に識別子か資格情報の値が残っている"
+        );
+    }
+}
+
+// Scenario: 衛星でない資格情報で衛星向けの口を呼ぶと、forbidden・403 の行が残る
+#[tokio::test]
+async fn st42_me_non_satellite_call_leaves_a_forbidden_row() {
+    let booklog = Booklog::new().await;
+
+    me(&booklog.app, Some(TOKEN)).await;
+
+    assert_eq!(
+        booklog.me_rows().await,
+        vec![(
+            "api_token".into(),
+            "/satellite/v1/me".into(),
+            "GET".into(),
+            "forbidden".into(),
+            403,
+            None,
+            None,
+        )]
+    );
+}
+
+/// 読み出しの記録に行を書けない書く口（`access_log_tests` と同じ作り）。
+struct FailingSink;
+
+impl AccessSink for FailingSink {
+    fn record(&self, _: AccessEntry) -> AccessFuture {
+        Box::pin(async { Err(sqlx::Error::PoolClosed) })
+    }
+}
+
+// Scenario: 読み出しの記録に書けないときは、確かめる口は 500 で衛星の情報を返さない
+#[tokio::test]
+async fn st42_me_unwritable_access_log_returns_500_without_satellite_info() {
+    let booklog = Booklog::new().await;
+    let app = booklog.app.clone().with_access_sink(FailingSink);
+
+    // 通る求めも断る求めも、行が欠けた応答は返さない
+    for bearer in [Some(booklog.credential.1.as_str()), Some(TOKEN), None] {
+        let answer = me(&app, bearer).await;
+        answer.assert_refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal");
+        for leaked in [IDENTIFIER, NAME, "api_versions", "1.0"] {
+            assert!(!answer.body.contains(leaked), "{leaked}: {}", answer.body);
+        }
+    }
+}
+
+/// 資格情報の照会そのものが失敗したときも、衛星向けの道の断りは種別つきの JSON（D5）。
+#[tokio::test]
+async fn st42_me_failed_credential_lookup_is_internal_json() {
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(std::time::Duration::from_millis(200))
+        .connect_lazy("postgres://nobody@127.0.0.1:1/none")
+        .unwrap();
+    let app = App::for_test(pool, TOKEN);
+
+    me(&app, Some("ashsat_dev.example.booklog_fake"))
+        .await
+        .assert_refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal");
+}
+
+#[test]
+fn st42_me_satellite_paths_exclude_the_admin_routes() {
+    for route in [
+        "/satellite",
+        "/satellite/",
+        "/satellite/v1/me",
+        "/satellite/{*rest}",
+    ] {
+        assert!(satellite_api::is_satellite_path(route), "{route}");
+    }
+    for route in [
+        "/satellites",
+        "/satellites/{id}",
+        "/satellitex",
+        "/events",
+        "",
+    ] {
+        assert!(!satellite_api::is_satellite_path(route), "{route}");
+    }
 }

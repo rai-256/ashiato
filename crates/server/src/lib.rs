@@ -4537,7 +4537,9 @@ fn api_router(app: App) -> Router {
         )
         .route("/collector-setup", post(web_session::collector_setup_post))
         .route("/update-status", get(update_status::get))
-        // route_layer: `MatchedPath` が要る。書けなければハンドラを呼ばない（D8）
+        // 衛星向けの口（ST42）。契約は `satellite_api::SatelliteApiDoc` が持ち、内部の口の契約に載せない
+        .route("/satellite/v1/me", get(satellite_api::me_get))
+        // route_layer: `MatchedPath` が要る。書けなければハンドラを呼ばない（D8。衛星向けの道は ST42 D13）
         .route_layer(axum::middleware::from_fn_with_state(
             app.clone(),
             access_log::middleware,
