@@ -54,6 +54,7 @@
 - 判定: ADDRESSED（re-review 4 @447494a2fdf2c05b1c48870444404a18977e7901）
 - 判定: ADDRESSED（re-review 5 @9d1842b818c9a78ff34ffb58f3e72de7864341f7）
 - 判定: ADDRESSED（re-review 6 @2ec7b1afeb1da703f7b47c2cfd8bbaa9574d2245）
+- 判定: ADDRESSED（re-review 7 @6dd1369b7e5429184934dc57a6be76a3e1c1a646）
 
 ## R2. 確かめる口が 500 を返しても、読み出しの記録の行は結果 `ok` になる
 - 成果物: crates/server/src/access_log.rs:197（`satellite_request` の `_ => "ok"`）/ specs/satellite-platform/spec.md の Requirement「衛星向けの口への求めを、読み出しの記録に 1 求め 1 行残す」
@@ -144,6 +145,7 @@
 - 判定: ADDRESSED（re-review 1 @b60dd694c31ef973c5baf9bafbe120e3b703f38c）
 - 判定: ADDRESSED（re-review 5 @9d1842b818c9a78ff34ffb58f3e72de7864341f7）
 - 判定: ADDRESSED（re-review 6 @2ec7b1afeb1da703f7b47c2cfd8bbaa9574d2245）
+- 判定: ADDRESSED（re-review 7 @6dd1369b7e5429184934dc57a6be76a3e1c1a646）
 
 ## R8. The satellite contract step fails outright when the base commit cannot be resolved, but the `changes` job handles the same case by running everything. `SATELLITE_BASE` comes from `github.event.before`, which is the all-zero sha after a force-push to main and can also point to a commit that no longer exists. Fix: fall back to the merge-base, or skip the compatibility comparison with a message when the base is not a commit, as `changes` does.
 - 成果物: .github/workflows/ci.yml:158
@@ -219,6 +221,7 @@
 - 処置: fixed 1.1
 - 判定: ADDRESSED（re-review 5 @9d1842b818c9a78ff34ffb58f3e72de7864341f7）
 - 判定: ADDRESSED（re-review 6 @2ec7b1afeb1da703f7b47c2cfd8bbaa9574d2245）
+- 判定: ADDRESSED（re-review 7 @6dd1369b7e5429184934dc57a6be76a3e1c1a646）
 
 ## R15. `changes.sh code` の意味が変わったのに、tasks.md の Global Constraints と design D10 が「意味を変えない」のまま
 - 成果物: openspec/changes/st42-satellite-api-contract/tasks.md / openspec/changes/st42-satellite-api-contract/design.md
@@ -236,6 +239,7 @@
 - 処置: fixed 1.1
 - 判定: ADDRESSED（re-review 5 @9d1842b818c9a78ff34ffb58f3e72de7864341f7）
 - 判定: ADDRESSED（re-review 6 @2ec7b1afeb1da703f7b47c2cfd8bbaa9574d2245）
+- 判定: ADDRESSED（re-review 7 @6dd1369b7e5429184934dc57a6be76a3e1c1a646）
 
 ## R17. 版のページの作り直しのコマンドが文字どおり `page <大きい版>` で出る
 - 成果物: crates/server/src/bin/satellite_api.rs / docs/satellite-api/v1/README.md
@@ -265,6 +269,7 @@
 - 提案: 残した口から辿れる schema だけを残す（か、共有の部品が全部の版の契約に載ることを design に書く）。版 2 を足す Story で扱ってもよい
 - 処置: fixed 1.1
 - 判定: ADDRESSED（re-review 6 @2ec7b1afeb1da703f7b47c2cfd8bbaa9574d2245）
+- 判定: ADDRESSED（re-review 7 @6dd1369b7e5429184934dc57a6be76a3e1c1a646）
 
 ## R20. 大きい版の重なりを断るのが `ApiVersions::parse` を通る道だけ
 - 成果物: crates/server/src/satellite_api.rs
@@ -273,6 +278,7 @@
 - 提案: `#[serde(try_from = ...)]` で検査を型に寄せるか、欄を非公開にして `parse` だけを入口にする
 - 処置: fixed 1.1
 - 判定: ADDRESSED（re-review 6 @2ec7b1afeb1da703f7b47c2cfd8bbaa9574d2245）
+- 判定: ADDRESSED（re-review 7 @6dd1369b7e5429184934dc57a6be76a3e1c1a646）
 
 ## R21. Task 7 の Ruling 3 と台本の注記の理由が R14 の後は古い
 - 成果物: tools/check-satellite-contract.sh / .superpowers/sdd/st42-task-7/progress.md
@@ -289,3 +295,4 @@
 - 根拠: crates/server/src/satellite_api.rs:329（re-review 6 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed 7.1
+- 判定: ADDRESSED（re-review 7 @6dd1369b7e5429184934dc57a6be76a3e1c1a646）
