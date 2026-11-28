@@ -50,6 +50,7 @@
 - kind: technical
 - 提案: `check_versions` で `version` が `"\(major)."` で始まり、比べる相手より下がっていないことを見る（自己試験を 2 つ足す）。ページの版の検査は、見出しの行（`版 <version>`）か表のセル（`| <version> |`）で当てる
 - 処置: fixed D9
+- 判定: ADDRESSED（re-review 1 @b60dd694c31ef973c5baf9bafbe120e3b703f38c）
 
 ## R2. 確かめる口が 500 を返しても、読み出しの記録の行は結果 `ok` になる
 - 成果物: crates/server/src/access_log.rs:197（`satellite_request` の `_ => "ok"`）/ specs/satellite-platform/spec.md の Requirement「衛星向けの口への求めを、読み出しの記録に 1 求め 1 行残す」
@@ -59,6 +60,7 @@
 - kind: technical
 - 提案: spec に「ハンドラが 5xx を返したときも結果は `ok` で、状態の列で見分ける」を 1 文足し、今の動きを試験で固定する。結果の語を分けたいなら、D13 の反転条件と同じく CHECK に語を足す移行を別の change で出す
 - 処置: fixed D13
+- 判定: ADDRESSED（re-review 1 @b60dd694c31ef973c5baf9bafbe120e3b703f38c）
 
 ## R3. Scenario「衛星向けの契約の版は、…渡した版番号に依らない」の入力 `0.4.0-beta.2` では、組み立てが止まる
 - 成果物: specs/satellite-platform/spec.md（Scenario の WHEN）/ tools/check-satellite-contract.sh（`check_build_version`）
@@ -68,6 +70,7 @@
 - kind: technical
 - 提案: Scenario の WHEN を「出所の数字と同じで、出所の版と違う版番号（例 `<出所>-beta.2`）を渡して組み立て直す」に書き換える（`spec --answers` か下流から spec へ戻す経路）。実行時の `ASHIATO_BUILD_VERSION=0.4.0-beta.2` は意味が無いので、台本から外すか注記する
 - 処置: fixed 5.1
+- 判定: ADDRESSED（re-review 1 @b60dd694c31ef973c5baf9bafbe120e3b703f38c）
 
 ## R4. 本番の Scenario「今の木では、どの版も外す日を持たず…」は、版の一覧を表示するだけで判定していない
 - 成果物: tools/check-satellite-contract.sh:525（`check_removal` の `jq -r '"版の一覧: " …'`）
@@ -77,6 +80,7 @@
 - kind: technical
 - 提案: 印を `st42_me_returns_identity_and_served_versions` にも置く。台本の本番で「今の木」の主張を持たせるなら、`versions.json` が 1 項目・`sunset == null` であることを判定する（版 2 を足すときに書き換える行だと注記する）
 - 処置: fixed 7.1
+- 判定: ADDRESSED（re-review 1 @b60dd694c31ef973c5baf9bafbe120e3b703f38c）
 
 ## code-verify の結論
 - 結論: 不一致（4 件。R1〜R4）。検証コマンドは 12/12 が rc=0 で本数も下限以上だが、検査の外側（R1・R2）と、Scenario と試験の階層のずれ（R3・R4）がある。記録が失われる型は無い
@@ -111,6 +115,7 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: rejected: 結果 ok・状態 500 の行になることは再現の通り（`access_log::satellite_outcome(500)` は `ok`。新しい試験 `st42_me_handler_failure_is_recorded_as_passed_with_its_status` がこれを固定）だが、誤りではない。結果の列は認可の結果で、ハンドラの成否ではない —— 内部の口の行は middleware がハンドラの前に `ok`・200 で書き（access_log.rs の `Verdict::Pass => ("ok", 200)`）、ハンドラの 500 は結果に出ない。衛星の行はそれより強く、状態の列に実際の 500 が残るので、「何を読めたか」は状態の列で見分けられる。直し方として挙がった「5xx を CHECK が許す非 ok の語に写す」は、許す語が `unauthorized` / `forbidden` と login 系しか無く（migrations/202610241200_satellite_credentials.sql:83）、どれに写しても認可で断ったと偽る。語を足すには移行が要り、D13 が「結果の語は今の CHECK の中から選び、移行を足さない」と決めている。そこで R2 の処置として spec に「ハンドラが 500 を返しても `ok`・500 は状態の列で見分ける」を書き、D13 の反転条件に「5xx を ok と読むのが誤らせると分かったら CHECK に `error` を足す移行を作る」を足した
+- 判定: ADDRESSED（re-review 1 @b60dd694c31ef973c5baf9bafbe120e3b703f38c）
 
 ## R6. A PR that changes only `docs/satellite-api/versions.json` does not count as a product change. The file is embedded into the server binary with `include_str!`, and it decides which versions are served, the `api_versions` list and the `Sunset` header. But `code()` excludes everything under `docs/`, and the `windows` check in ci.yml also skips `docs/satellite-api/`. Fix: treat `docs/satellite-api/versions.json` as `code` (and in the windows `has` check), or move the file out of `docs/`.
 - 成果物: tools/release/changes.sh:7
@@ -118,6 +123,7 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D10
+- 判定: NOT ADDRESSED（re-review 1 @b60dd694c31ef973c5baf9bafbe120e3b703f38c）: changes.sh と ci.yml の windows 判定は直ったが、tools/release/windows-build-key.sh:17-24 の除外 'docs/*' が versions.json に当たり鍵が変わらない。PR の run は ci.yml package-windows の id: reuse で前の組み立てを引いて package.sh を飛ばすので、install-windows が古い一覧を埋め込んだ zip を試して緑になりうる。:15 のコメントと :490-495 の自己試験・Requirement も合わせる必要がある
 
 ## R7. The contract for `GET /satellite/v1/me` does not list a 500 response, although the server returns 500 `{"error":"internal"}` on this route. Both the middleware (access-log write failure) and the handler (DB failure) produce it, and the page's refusal table lists `internal` 500. Fix: add `(status = 500, description = ..., body = SatelliteRefusal)` to the `utoipa::path` responses and regenerate the docs.
 - 成果物: crates/server/src/satellite_api.rs:196
@@ -125,6 +131,7 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 2.1
+- 判定: ADDRESSED（re-review 1 @b60dd694c31ef973c5baf9bafbe120e3b703f38c）
 
 ## R8. The satellite contract step fails outright when the base commit cannot be resolved, but the `changes` job handles the same case by running everything. `SATELLITE_BASE` comes from `github.event.before`, which is the all-zero sha after a force-push to main and can also point to a commit that no longer exists. Fix: fall back to the merge-base, or skip the compatibility comparison with a message when the base is not a commit, as `changes` does.
 - 成果物: .github/workflows/ci.yml:158
@@ -132,6 +139,7 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D10
+- 判定: ADDRESSED（re-review 1 @b60dd694c31ef973c5baf9bafbe120e3b703f38c）
 
 ## R9. The compatibility check never looks at `enum` on response fields, so adding or removing a response enum value passes silently. design D9 says to add this rule "when response enums start being used", but nothing detects that moment. Fix: report any `enum` difference on response places as breaking now, or fail when a response `enum` appears, so the rule cannot be forgotten.
 - 成果物: tools/check-satellite-contract.sh:260
@@ -139,3 +147,11 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D9
+- 判定: ADDRESSED（re-review 1 @b60dd694c31ef973c5baf9bafbe120e3b703f38c）
+
+## settle_review（re-review 1 @b60dd69）: 処置の直しが新しく壊したもの
+
+## R10. main への force-push で before が引けないとき、比べるのは直前の 1 commit（HEAD^）だけになる。それより前の commit に入った壊す変更・版の引き下げ・版を外す変更は比べられずに緑になる（以前は赤で止まった）。出力の 1 行以外に印は残らない。D10 に書いた選択ではある
+- 成果物: .github/workflows/ci.yml
+- 根拠: .github/workflows/ci.yml:162（re-review 1 の New Breakage。Minor）
+- kind: technical
