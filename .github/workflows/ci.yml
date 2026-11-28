@@ -27,6 +27,7 @@ jobs:
       windows: ${{ steps.f.outputs.windows }}
       stamp: ${{ steps.f.outputs.stamp }}
       deps: ${{ steps.f.outputs.deps }}
+      satellite: ${{ steps.f.outputs.satellite }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: { fetch-depth: 0, persist-credentials: false }
@@ -36,7 +37,7 @@ jobs:
           HEAD: ${{ github.sha }}
         run: |
           set -euo pipefail
-          all() { for k in code android windows stamp deps; do echo "$k=true" >> "$GITHUB_OUTPUT"; done; }
+          all() { for k in code android windows stamp deps satellite; do echo "$k=true" >> "$GITHUB_OUTPUT"; done; }
           if [ -z "${BASE:-}" ] || ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
             echo "base が引けないので全部走らせる（BASE='${BASE:-}'）"; all; exit 0
           fi
@@ -53,6 +54,11 @@ jobs:
             echo "deps=true" >> "$GITHUB_OUTPUT"
           else
             echo "deps=false" >> "$GITHUB_OUTPUT"
+          fi
+          if printf '%s\n' "$files" | tools/release/changes.sh satellite; then
+            echo "satellite=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "satellite=false" >> "$GITHUB_OUTPUT"
           fi
           has '^(collector-android/|tools/android|tools/check-gradle-locks\.sh$)|^\.github/' && echo "android=true" >> "$GITHUB_OUTPUT" || echo "android=false" >> "$GITHUB_OUTPUT"
           # 移行と画面もサーバの zip に入る（build.rs が migrations を埋め込み、画面を同梱する）ので、Windows の通しを走らせる（review R46）
@@ -93,7 +99,7 @@ jobs:
 
   rust:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.satellite == 'true'
     runs-on: ubuntu-24.04
     # 稼働記録の振る舞いは日境界（AT TIME ZONE）・一意索引・書き換え禁止のトリガと、
     # **どれも DB の側にある**（ST02 design D14）。模擬した DB で確かめると
@@ -146,6 +152,11 @@ jobs:
       # 収集アプリ 2 本の欄のずれは、それぞれの job の St50EnvelopeShapeTest・st50_envelope_shape が落とす
       - run: ./tools/check-contract-version.sh --self-test
       - run: ./tools/check-contract-version.sh
+      # 衛星向けの API の契約（ST42 / design D10）。前の版を外す規則は版の印（v*）を読むので、印を取り寄せたこの job に置く
+      - run: ./tools/check-satellite-contract.sh --self-test
+      - run: ./tools/check-satellite-contract.sh --base "$SATELLITE_BASE"
+        env:
+          SATELLITE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
       - run: ./tools/release/update-apply-install.sh --self-test
       - run: ./tools/release/soak-install.sh --self-test
       - run: ./tools/check-boundaries.sh

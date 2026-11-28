@@ -1097,4 +1097,29 @@ new_tree
 TODAY=2027-02-30
 echo "== 今日の差し替えが日付でないと落ちる"; expect_msg "SATELLITE_CONTRACT_TODAY が日付（YYYY-MM-DD）でない"
 
+# ---- CI の出し分け（D10）。この台本を走らせる job の判定は tools/release/changes.sh ----
+# 変わったファイルの一覧（残りの引数）を判定 $1 に渡し、終了コードが $2（0: 当たる / 1: 当たらない）であること
+expect_changes() {
+  local kind="$1" want="$2" rc=0
+  shift 2
+  printf '%s\n' "$@" | "$ROOT/tools/release/changes.sh" "$kind" || rc=$?
+  [ "$rc" -eq "$want" ] || { echo "  FAIL: changes.sh $kind が rc=$rc（期待 $want）: $*"; fail=1; }
+}
+
+echo "== Scenario: 衛星向けの契約の置き場か README・CONTRIBUTING だけを変えた PR でもサーバの検査の job が走る"
+for path in "$DIR/v1/openapi.json" "$LIST" "$DIR/v1/README.md" CONTRIBUTING.md; do
+  expect_changes satellite 0 "$path"
+done
+expect_changes satellite 1 docs/x.md
+echo "== README と、この検査の台本・出し分けの台本だけの変更でも走る"
+for path in README.md tools/check-satellite-contract.sh tools/release/changes.sh; do
+  expect_changes satellite 0 "$path"
+done
+expect_changes satellite 0 docs/x.md "$LIST"
+echo "== 名前が似ているだけのファイルでは走らない"
+expect_changes satellite 1 docs/satellite-api.md collector-android/README.md docs/CONTRIBUTING.md x/tools/release/changes.sh
+
+echo "== Scenario: 衛星向けの契約の置き場だけの変更は、製品に触れた変更に数えない"
+expect_changes code 1 "$DIR/v1/openapi.json"
+
 [ "$fail" -eq 0 ] && echo "check-satellite-contract self-test OK" || { echo "check-satellite-contract self-test NG"; exit 1; }
