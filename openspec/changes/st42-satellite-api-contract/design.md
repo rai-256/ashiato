@@ -138,8 +138,8 @@
 - `tools/release/changes.sh` に新しい判定 `satellite`（`^docs/satellite-api/`・`^README\.md$`・`^CONTRIBUTING\.md$`・この台本と `changes.sh` 自身に触れたら真）を足し、`changes` の job の出力に `satellite` を足し、`rust` の job の `if` を `code || satellite` にする。
   `code` の意味（製品に触れたか。ST61 が番号を付ける判定に使う）は変えない（review/spec.md R17・R18）。
   ただし版の一覧 `docs/satellite-api/versions.json` はサーバに埋め込まれ（D8）、受ける版と `Sunset` を決めるので、`code` と `windows` の判定に製品として数える（review/code.md R6。tasks 8.1 の「`code` は変えない」からの逸れ）
-- CI の比べる相手が commit でない（main への force-push の後の 0000… など）ときは、ci.yml の手順が 1 つ前の commit（`HEAD^`）と、それより前で最後に配った印（`v*`。無ければ `HEAD^` だけ）の両方で台本を走らせ、どちらかが落ちれば落とす。そう比べたことを run の警告（`::warning`）にも出す。台本の「読めなければ落とす」は変えない（review/code.md R8・R10）。
-  印より後・`HEAD^` より前の commit ごとの比べは無い（印の間の版の上げ下げを 1 つずつは見ない）。force-push で前の main の run の相手が消えた場面だけの代償
+- CI の比べる相手が commit でない（main への force-push の後の 0000… など）ときは、ci.yml の手順が 1 つ前の commit（`HEAD^`）と、`HEAD^` から first-parent で辿った main の履歴のうち `docs/satellite-api/` に触れた commit の全部で台本を走らせ、どれかが落ちれば落とす。そう比べたことを run の警告（`::warning`）にも出す。台本の「読めなければ落とす」は変えない（review/code.md R8・R10）。
+  比べる材料（契約の写しと版の一覧）は `docs/satellite-api/` にしか無く、写しは作り直した契約と同じでなければ落ちる（(1)）ので、main が取ったどの状態の口・版とも比べる（途中で足して消した口・途中の 1.1 からの引き下げも落ちる）。first-parent にするのは、merge される前の枝の commit（配る前の写し）と比べて誤って落とさないため。main に merge でなく直に積んだ commit は、その commit が main の状態なのでそのまま比べる
 
 反転条件: `rust` の job が重くなりすぎたら、印の取り寄せと一緒に別の job へ移す（印を取り寄せない job に置くと、印が 0 個に見えて外す規則が黙って通る）。
 

@@ -155,21 +155,17 @@ jobs:
       # 衛星向けの API の契約（ST42 / design D10）。前の版を外す規則は版の印（v*）を読むので、印を取り寄せたこの job に置く
       - run: ./tools/check-satellite-contract.sh --self-test
       # 比べる相手が commit でない（main への force-push の後の 0000… や、消えた commit）ときは、`changes` の job が全部を走らせるのと
-      # 同じ場面で、1 つ前の commit と、それより前で最後に配った印（v*。上で取り寄せた）の両方と比べる
-      # （検査を落とさず、比べずにも通さない。1 つ前だけだと、それより前の commit の壊す変更が見えない。review/code.md R8・R10）
+      # 同じ場面で、1 つ前の commit と、main の first-parent の履歴（merge の後の main の状態）のうち docs/satellite-api/ に触れた
+      # commit の全部と比べる。比べる材料（写しと版の一覧）はそこにしか無いので、どの状態の口・版も漏れない（checkout は fetch-depth 0）。
+      # 検査を落とさず、比べずにも通さない（review/code.md R8・R10）
       - run: |
           base="${SATELLITE_BASE:-}"
           if [ -n "$base" ] && git cat-file -e "${base}^{commit}" 2>/dev/null; then
             ./tools/check-satellite-contract.sh --base "$base"
             exit 0
           fi
-          bases="$(git rev-parse HEAD^)"
-          if tag="$(git describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null)"; then
-            bases="$bases $(git rev-parse "${tag}^{commit}")"
-          else
-            tag="（無い）"
-          fi
-          echo "::warning title=衛星向けの契約の比べる相手::比べる相手（'${SATELLITE_BASE:-}'）が commit でないので、1 つ前の commit と最後に配った印 ${tag} と比べる（その間の commit ごとには比べない）"
+          bases="$( { git rev-parse HEAD^; git log --first-parent --format=%H HEAD^ -- docs/satellite-api/; } | awk '!seen[$0]++')"
+          echo "::warning title=衛星向けの契約の比べる相手::比べる相手（'${SATELLITE_BASE:-}'）が commit でないので、1 つ前の commit と、main の履歴で docs/satellite-api/ に触れた commit の全部（$(echo "$bases" | wc -l) 個）と比べる"
           rc=0
           for b in $bases; do
             echo "== 比べる相手: $b"
