@@ -77,7 +77,7 @@
 
 ## Task 5: ページ・LICENSE・README と CONTRIBUTING、検査の台本の土台（D2・D3・D10 の 1〜3）
 
-- [ ] 5.1 bin の `page <N>` と `index` を作り、D3 の 2 枚（`docs/satellite-api/README.md`・`docs/satellite-api/v1/README.md`）を書き出してコミットする。断りの種別の表に「知らない値は状態の番号で扱う」を書く。
+- [x] 5.1 bin の `page <N>` と `index` を作り、D3 の 2 枚（`docs/satellite-api/README.md`・`docs/satellite-api/v1/README.md`）を書き出してコミットする。断りの種別の表に「知らない値は状態の番号で扱う」を書く。
   `docs/satellite-api/LICENSE` に `tools/licenses/texts/Apache-2.0.txt` を写す。`README.md` と `CONTRIBUTING.md` の「ライセンス」の節に、本体（AGPL-3.0-only・追加の許可）と衛星向けの契約（`docs/satellite-api/`・Apache-2.0）を分けて書く（D2）。
   `tools/check-satellite-contract.sh` を足し、(1) 契約とページを bin で作り直して（`--generated` があればそのフォルダを使う）コミットされたものと比べ、ページの相対リンクの先が木にあるかを見る (2) LICENSE と README・CONTRIBUTING の節 (3) 版の一覧と契約の写しの一致（大きい版ごとの写しの有無・`info.version`）を見る。
   `--self-test` は `$TMPDIR` の下の使い捨ての git の木に材料を置いて当てる（手本は `tools/check-contract-version.sh --self-test`）。
