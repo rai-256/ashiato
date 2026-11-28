@@ -3,12 +3,17 @@
 #![allow(clippy::unwrap_used)]
 
 use crate::access_log::{AccessEntry, AccessFuture, AccessSink};
+use crate::satellite_api::SatelliteApiDoc;
 use crate::satellite_api::{self, ApiVersions};
-use crate::satellite_authn_tests::{body_string, login, random_password, seed_credential};
+use crate::satellite_authn_tests::{
+    body_string, login, random_password, seed_credential, seed_satellite,
+};
+use crate::satellite_routes_tests::{fill, operations_of, request, routes_in_lib};
 use crate::{router, testdb, web_session, ApiDoc, App};
 use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use tower::ServiceExt as _;
 use utoipa::OpenApi as _;
 
@@ -809,5 +814,73 @@ fn st42_version_contract_describes_refusals_and_sunset() {
         "`Sunset`",
     ] {
         assert!(description.contains(word), "{word}: {description}");
+    }
+}
+
+// Scenario: サーバの経路は、2 つの契約の口と生存確認と版の受け口を合わせたものにちょうど一致する
+#[test]
+fn st42_routes_match_both_contracts_health_and_version_catchers() {
+    let mut expected: BTreeSet<String> = [ApiDoc::openapi(), SatelliteApiDoc::openapi()]
+        .iter()
+        .flat_map(operations_of)
+        .map(|(_, path)| path)
+        .collect();
+    // 契約に載せない生存確認と、版の受け口（D11）
+    for path in [
+        "/healthz",
+        "/satellite",
+        "/satellite/",
+        "/satellite/{*rest}",
+    ] {
+        expected.insert(path.to_owned());
+    }
+    let mut in_lib = routes_in_lib();
+    in_lib.remove("/selftest/panic"); // 既定の構成に無い（環境変数で開けたときだけ生える）
+
+    let only_lib: Vec<_> = in_lib.difference(&expected).collect();
+    let only_expected: Vec<_> = expected.difference(&in_lib).collect();
+    assert!(
+        only_lib.is_empty() && only_expected.is_empty(),
+        "lib.rs だけにある path: {only_lib:?} / 契約と受け口だけにある path: {only_expected:?}"
+    );
+}
+
+// Scenario: 版の一覧にある版の口は、サーバの経路にある
+#[tokio::test]
+async fn st42_routes_serve_every_operation_of_listed_versions() {
+    let pool = testdb::pool().await;
+    let app = App::for_test(pool.clone(), TOKEN).at(now());
+    let (satellite, identifier) = seed_satellite(&pool).await;
+    let (_, value) = seed_credential(&pool, satellite, &identifier, now()).await;
+    let versions = ApiVersions::embedded();
+    assert!(!versions.versions.is_empty());
+
+    for version in &versions.versions {
+        let contract = satellite_api::contract(&versions, version.major).unwrap();
+        let document = serde_json::to_value(&contract).unwrap();
+        let prefix = format!("/satellite/v{}/", version.major);
+        let operations: Vec<_> = operations_of(&contract)
+            .into_iter()
+            .filter(|(_, path)| path.starts_with(&prefix))
+            .collect();
+        assert!(!operations.is_empty(), "{prefix} の口が契約に無い");
+
+        for (method, path) in operations {
+            let status = router(app.clone())
+                .oneshot(request(&method, &fill(&path), Some(&value)))
+                .await
+                .unwrap()
+                .status();
+
+            assert!(
+                status != StatusCode::NOT_FOUND && status != StatusCode::METHOD_NOT_ALLOWED,
+                "{method} {path}: {status}"
+            );
+            let listed = &document["paths"][&path][method.as_str().to_lowercase()]["responses"];
+            assert!(
+                listed.get(status.as_str()).is_some(),
+                "{method} {path}: 契約に無い状態 {status}"
+            );
+        }
     }
 }
