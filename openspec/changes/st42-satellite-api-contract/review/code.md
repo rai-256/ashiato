@@ -190,3 +190,38 @@
 - kind: technical
 - 処置: fixed D10
 - 判定: ADDRESSED（re-review 4 @447494a2fdf2c05b1c48870444404a18977e7901）
+
+## final review（4d661a3..4f5c641）
+
+見た: superpowers の code-reviewer（ブランチ全体の review package・Task 1〜8 の ⚠️ と Minor・ledger の Ruling）。手元で `cargo test -p ashiato-server` 全体・`check-satellite-contract.sh --base <merge-base>` / `--base HEAD` / `--self-test`・`check-openapi.sh`・`check-spdx.sh`・fmt・clippy・`check_scenarios.py`・`windows-build-key.sh --self-test` がどれも rc=0。Task 1・2・6 の ⚠️ は解消を確かめた。Task 4 の ⚠️（`SatelliteApiDoc::openapi()` と `contract(&versions, N)` の口の集合）は R14
+
+## R14. `contract(&versions, N)` が口を版で絞らないので、版 2 を足すと版の規則の検査が spec どおりに通らない
+- 成果物: crates/server/src/satellite_api.rs / crates/server/src/st42_tests.rs / tools/check-satellite-contract.sh
+- 根拠: crates/server/src/satellite_api.rs:267-276 の `contract()` は `SatelliteApiDoc::openapi()` の全体を写して `info.version` を差し替えるだけで、`paths` を `/satellite/v<N>/` に絞らない。版 2 の口を `SatelliteApiDoc` に足すと、`contract 1` にも `contract 2` にも v1 と v2 の両方の口が載る。reviewer が本物の契約に `COMPARE_JQ` を当てて再現: 版 2 を足すと版 1 の側で「小さい版の上げ忘れ: … 口を足す GET /satellite/v2/me」、版 1 を正しく外しても版 2 の側で「壊す変更（口を消す）: GET /satellite/v1/me」。
+  spec の Requirement「壊す変更は新しい大きい版として出し、前の版の口・契約…を残して並べて動かす」と Scenario「新しい大きい版を足し、前の版を残せば検査は通る」が、本物の bin の出力では満たされない。自己試験の `add_v2`（tools/check-satellite-contract.sh:1030 付近）は v1 の材料の道を `/v2/` に書き換えた「その版の口だけの契約」を手で作るので、bin が出さない形で試していて捕まえない。crates/server/src/st42_tests.rs:859 付近の `starts_with(&prefix)` の絞り込みも同じ形を隠している（Task 4 の F1）。今の木は版 1 だけなので、今壊れているものは無い
+- kind: technical
+- 提案: `contract()` で `paths` を `/satellite/v{major}/` で始まるものだけに絞る（版 1 の写しは変わらない）。`st42_tests.rs` は絞り込みをやめて「契約の全部の口が prefix で始まる」を assert する。経路の試験（`st42_routes_match_both_contracts_…`）は版ごとの契約の和を見る形にする。自己試験の v2 の材料は、全部の口を持つ文書から版で絞る本物の形を通す
+
+## R15. `changes.sh code` の意味が変わったのに、tasks.md の Global Constraints と design D10 が「意味を変えない」のまま
+- 成果物: openspec/changes/st42-satellite-api-contract/tasks.md / openspec/changes/st42-satellite-api-contract/design.md
+- 根拠: openspec/changes/st42-satellite-api-contract/tasks.md:22 は「`tools/release/changes.sh code` の意味を変えない（ST61 が番号を付ける判定に使う。D10）」。R6 の処置（D15 仮）で tools/release/changes.sh:7-14 が `docs/satellite-api/versions.json` を code に数えるようになった。直しの中身は妥当だが、文書とコードが食い違ったまま残る。ST61 は code を版の番号付けに使うので、「版の一覧だけの PR でも製品の版が進む」ことが下流に伝わらない
+- kind: technical
+- 提案: D10（か D15）に「`docs/satellite-api/versions.json` だけの変更も code に数える（ST61 の番号付けも進む）」を書き、tasks.md の制約の文を合わせる
+
+## R16. 版の一覧で同じ大きい版が 2 回あっても、どこも断らない
+- 成果物: crates/server/src/satellite_api.rs / tools/check-satellite-contract.sh
+- 根拠: crates/server/src/satellite_api.rs:46 の `ApiVersions::parse` は形しか見ず、`of_path` と `contract` は先頭の項目を使う。tools/check-satellite-contract.sh:56-59 の `listed_versions` は同じ版を 2 回回す。`versions.json` に `major: 1` が 2 項目あると、`api_versions` に 2 行出て、片方の `sunset` が効かない（Task 1 の F2 が残っている）
+- kind: technical
+- 提案: `ApiVersions::parse` で大きい版の重なりを断り（試験 1 本）、台本の `listed_versions` でも重なりを ng にする
+
+## R17. 版のページの作り直しのコマンドが文字どおり `page <大きい版>` で出る
+- 成果物: crates/server/src/bin/satellite_api.rs / docs/satellite-api/v1/README.md
+- 根拠: crates/server/src/bin/satellite_api.rs:106 が `generated_note("page <大きい版>")` で、書き出した docs/satellite-api/v1/README.md:3 にもそのまま出る。読み手はそのままでは走らせられない（Task 5 の F3 が残っている）
+- kind: technical
+- 提案: 契約の大きい版から `format!("page {major}")` を組み、写しを作り直す
+
+## R18. CI の比べる相手の式が `changes` の job と `rust` の step に書き写されている
+- 成果物: .github/workflows/ci.yml
+- 根拠: .github/workflows/ci.yml:36 と :183 に `github.event.pull_request.base.sha || github.event.before` が 2 回ある。片方だけ直すと、出し分けと衛星の検査が別の相手を見る（Task 8 の F1 が残っている）
+- kind: technical
+- 提案: `changes` の job が出力 `base` を出し、`rust` の job は `needs.changes.outputs.base` を受け取る
