@@ -742,6 +742,7 @@
       "tools/backup-restore-files.sh",
       ".github/workflows/**",
       "docs/backup-restore.md",
+      "docs/install.md",
       "docs/openapi.json"
     ]
   },

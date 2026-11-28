@@ -181,3 +181,325 @@
 観点 7: 該当なし（spec_overlap.py candidates が 0 件）
 - 処置: fixed premises.md — 前書きの P8 を確かさ 4 に直し、実測で間の増分を抜くと組み直せないことを確かめたと書いた
 
+
+---
+
+# spec --answers Q8 の確かめ（2026-11-28）
+
+対象は `git diff HEAD -- openspec/changes/st30-daily-weekly-backup docs/stories/stories.json`（未 commit。design・proposal・premises・tasks・2 つの spec・base/distribution.md・stories.json）。
+観点 6 が主で、ほかの観点はこの差分にだけ当てた。
+
+## 機械の検査（写し）
+
+- `openspec validate st30-daily-weekly-backup --strict` → `Change 'st30-daily-weekly-backup' is valid`
+- `python3 scripts/check_chain.py .` → `chain: OK (0 件 / 未回収 0 件 / warn 1 件)`（warn は `SHALL が 2 つ以上ある FR 1 件: FR-109`。★ 2026-11-28 で SHALL に「ただし」を足した文の形による）
+- `python3 scripts/check_scenarios.py . st30-daily-weekly-backup` → `scenarios: FAIL (担保なし 93 件 / 名無しの確認待ち 0 件)`。93 件はどれもこの change が足した Scenario で、上流の段ではまだ印が無いのが当たり前（tasks.md:17 の 93 本と一致する）
+- `python3 scripts/review_triage.py . st30-daily-weekly-backup` → `triage: OK`（指摘 37 件 / 仮決め 3 件 / 要件へ戻すもの 1 件）
+- `python3 scripts/spec_overlap.py candidates . st30-daily-weekly-backup` → `[]`
+- `python3 scripts/provisional.py check …` → D35・D36 は `provisional-review.md に別の席の確かめが無い` で rc=1。これはグラフの provisional_review が後で書くもので、今は指摘にしない
+- MODIFIED の 8 本を、正典 `openspec/specs/distribution/spec.md` と `base/distribution.md` の同じ名前の Requirement と突き合わせた（Python で節を切り出して diff を取った）。base と正典の違いは「インストールの最後に、携帯から届く経路と置き場の空きを知らせる」の末尾の空行だけ。
+  change の側の違いは、★ ST30 の行、「ただし…」の文、「消すと、選んだバックアップの置き場の場所も示し、その組は残る」と「repair の後に…」の 2 本の Scenario、それに前の版から続く 3 つの道具の文だけ。既存の Scenario 49 本のうち、文が変わったのは `Windows の配布物にインストーラと PostgreSQL が入り、管理画面は入らない` の 1 本だけだった
+
+## R23. `repair` で選んだ置き場の設定は残らないのに、spec は「`repair` で変えない」と言う。手で戻す手順の後は、黙って既定の置き場に戻る
+- 成果物: openspec/changes/st30-daily-weekly-backup/specs/distribution/spec.md
+- 根拠: `specs/distribution/spec.md:83`「走らせ直し・更新・`repair` で、選んだ置き場の設定を変えない」。一方、`repair` が走るのは「WHILE DB の置き場に DB があり、設定のファイルが無い」とき（`:231`）で、選んだ置き場の鍵 `ASHIATO_BACKUP_CHOSEN_DIR`・`ASHIATO_BACKUP_CHOSEN_ID` は `settings\server.json` にしか無い（design D34（仮）`design.md:218`）。`repair` が始まる時点で鍵は既に失われている。
+  Task 7.1（`tasks.md:84`）の戻す手順は「繋げなければ `server.json` を退けてインストーラの `repair`」なので、戻した後のサーバは選んでいない状態になる。状態の口の `chosen_unavailable` は「選んでいなければ空」（`data-durability/spec.md:407`）なので、何も出ない。
+  Scenario は `走らせ直しても、選んだ置き場の設定は変わらない`（`:132`）だけで、更新と `repair` の場合が無い
+- kind: technical
+- 提案: 本文を「走らせ直しと更新は変えない。`repair` で設定を作り直した後は、選んだ置き場が外れたことと `backup-dir` で選び直す手順を出力に示す」の形に直す（作り直しで鍵を守る別の経路を設けるなら、その D<n> を足す）。それを見る Scenario を足し、Task 7.1 の手順と検証に、戻した後に `backup-dir` で選び直すことを入れる。更新の場合の Scenario も 1 本足す
+- 処置: fixed D34 仮 — 本文を「走らせ直しと更新は変えない。`repair` は選んだ置き場を持たない設定を作り、`backup-dir` で選び直す案内を示す」に直し、Scenario「更新しても、選んだ置き場の設定は変わらない」「repair で設定を作り直すと、置き場の選び直しを示す」を足した。Task 7.1 の手順と検証、Task 12 に入れた
+
+## R24. 前に使ったフォルダ（印と組が既にある）を選び直したときの振る舞いが決まっていない。保持を当てる側を選ぶと、前の組を消すことになる
+- 成果物: openspec/changes/st30-daily-weekly-backup/design.md（D34（仮）・D36（仮））・specs/data-durability/spec.md・specs/distribution/spec.md
+- 根拠: D34（仮）の流れ（`design.md:218`）は `sets` を「作る」→ ACL を付ける →「印 `place.json` を置く」の順で、`ashiato-backups\sets` と `place.json` が既にあるフォルダの扱いを述べていない。
+  D36（仮）は「前に選んでいた置き場の組は消さない」と言うが、E → F → E と戻ると E はまた「今選んでいる置き場」になる。その下の古い組は 30 日の保持の対象になる（`data-durability/spec.md:454`）。
+  さらに `IF 作った組の置き場に権限を付けて読み返し…THEN … 作ったフォルダと印を消し`（`distribution/spec.md:80`）は、既にあった `sets` への ACL の付け替えに失敗したとき、何を消すのかが読めない。
+  R23 の `repair` の後の選び直しも、この場合に当たる
+- kind: technical
+- 提案: 印と組が既にあるフォルダを選んだときの振る舞いを D<n>（仮）で決め、Scenario にする。失わない側は「印の `id` を引き継ぎ（無ければ新しく作り）、既にある組には触らない。付け替えに失敗したら、前からあったものは消さない」。
+  前の組を保持の対象に戻す側を選ぶなら、組が消えるので台帳に載せる（または問いにする）
+- 処置: fixed D36 仮 — 印を選ぶたびに新しく置き、各組の目録に置き場の印を書いて、今の印を持つ組だけを鎖と保持の対象にする（失わない側: 選び直す前の組には触らない）。読み返しが食い違ったら、この回に作ったものだけを消す。Scenario「同じフォルダを選び直す前の組は、保持で消えない」「前に使ったフォルダを選び直すと、印は新しくなり、前の組は残る」「前からある置き場で権限の読み返しが食い違っても、前の組は消さない」を足した
+
+## R25. Task 10 の検証にある `check_scenarios.py … rc=0` は、後ろの Task 11・12 が担保する 20 本に依る
+- 成果物: openspec/changes/st30-daily-weekly-backup/tasks.md
+- 根拠: `tasks.md:114` の Task 10 の検証は `python3 scripts/check_scenarios.py . st30-daily-weekly-backup` rc=0 を求める。今回の差分で、その後ろに Task 11（`tasks.md:117`）と Task 12（`:124`）を足した。この 2 つは Q8 の 20 本の Scenario の印を置く Task なので、Task 10 を順に進めると Task 11・12 より前に rc=0 にはならない
+- kind: technical
+- 提案: Task 11・12 を Task 10 の前に移すか、Task 10 の `check_scenarios.py` の検証を最後の Task（12）にだけ置く
+- 処置: fixed 10.1 — Task 10 の検証から `check_scenarios.py` を外し、Q8 の印を置く Task 12 の最後にだけ置いた
+
+## R26. 状態の口に足した欄（どちらの置き場か・読める置き場の分の数・選んでいないときは空）を、どの Scenario も見ていない。`place` の語は design にしか無い
+- 成果物: openspec/changes/st30-daily-weekly-backup/specs/data-durability/spec.md
+- 根拠: `data-durability/spec.md:407` の本文は、次の欄を足した: 「最後に取れた組（…既定の置き場か選んだ置き場か）」「残っている組（…その回に読める置き場の分）」「最後に選んだ置き場に届かなかった回（時刻。選んでいなければ空）」。
+  ところが、この Requirement の Scenario は今回 1 本も増えていない（diff の `@@ -404` の節）。値の語 `default` / `chosen` は design D28（仮）（`design.md` の D28）にだけあり、spec は同じ Requirement の失敗の種類（`:408`）や消さなかった理由のようには語を挙げていない。
+  Task 11 の「`GET /backup-status` の `place` と `chosen_unavailable` を 1 本ずつ」（`tasks.md:121`）は、名前の付いた Scenario を持たない
+- kind: technical
+- 提案: 本文に `place` の語（`default` / `chosen`）を `:408` と同じ形で挙げる。「選んだ置き場に取れた後は `chosen`」「選んでいなければ届かなかった回の欄は空」「選んだ置き場が読めない回の組の数は既定の置き場の分だけ」の Scenario を 1 本ずつ足し、Task 11 が名指す
+- 処置: fixed D28 仮 — 本文に置き場の語 `default` / `chosen` を挙げ、Scenario「選んだ置き場に取れた後は、状態の置き場が chosen になる」「置き場を選んでいなければ、届かなかった回の欄は空」「選んだ置き場が読めない回の組の数は、既定の置き場の分だけ」を足し、Task 11 が名指す
+
+## R27. 「届かない回は既定の置き場に取る」の Scenario が 3 つの主張を束ねている。「書けない」場合と「届かず、C: の空きも足りない」場合の Scenario が無い
+- 成果物: openspec/changes/st30-daily-weekly-backup/specs/data-durability/spec.md
+- 根拠: `data-durability/spec.md:467` の THEN は「組は既定の置き場に完全として取れ」「状態の口とログに届かなかった時刻が出て」「失敗の種類は残らない」の 3 つを束ねていて、どれか 1 つが通るだけで緑になりうる。
+  `:452` の IF は「書けない」を挙げているが、フォルダが無い場合（`:467`）と印が合わない・無い場合（`:473`）の Scenario しか無い。何をもって「書けない」とするか（試しに書いて消すのか、権限を読むのか）も書かれていない。
+  `:412` の「失敗に数えない（その回の組は既定の置き場に取れる）」は、C: の空きが足りない回には偽になる（D35（仮）の費用、`design.md` の D35「足りなければ空きの守り（D4）が取らずに `no_space` を残す」）。その回に `chosen_unavailable` と `no_space` の両方が残ることを見る Scenario が無い
+- kind: technical
+- 提案: `:467` を「既定の置き場に完全として取れる」「届かなかった時刻が状態とログに出る」「失敗の種類が残らない」に分ける。
+  「書けない」は測り方（例: 印は合うが書き込みが断られる）を本文に書いて Scenario を 1 本足す。「届かず、C: の空きも足りない回は `no_space` が残り、届かなかった時刻も出る」を 1 本足し、`:412` の括弧を「既定の置き場に取りにいく」に直す
+- 処置: fixed D35 仮 — Scenario を 3 本に分け、「書けない」を試しのファイルを書いて消すことが断られる、と本文と D35 に書き、「印は合うが書けない…」「…既定の置き場の空きも足りなければ、どちらも残る」を足した。本文の括弧を「既定の置き場に取りにいき、そこで取れなければ、その失敗だけを残す」に直した
+
+## R28. 「選んだ置き場が読めない回は、既定の置き場の最後の鎖を消さない」は、その回に既定の置き場へ組が取れたかを決めていない。THEN が今日の組だけで真になる
+- 成果物: openspec/changes/st30-daily-weekly-backup/specs/data-durability/spec.md
+- 根拠: `data-durability/spec.md:497` の GIVEN は「既定の置き場の組はどれも 40 日より前で、選んだ置き場のフォルダが無い」、WHEN は「回が終わる」。
+  D35（仮）と `:452` によれば、この回は既定の置き場に今日の組（完全）を取る。そうなると既定の置き場の「最も新しい完全とそれに続く増分」は今日の組なので、THEN は 40 日より前の鎖が消えても真になる。題の「最後の鎖を消さない」を、この Scenario では確かめられない
+- kind: technical
+- 提案: GIVEN に「既定の置き場の空きも足りず、その回は取れない」を足して THEN を「40 日より前の鎖の組が全部残っている」にするか、取れた場合の期待（40 日より前の鎖を消すのか）を決めて Scenario を 2 本に分ける
+- 処置: fixed specs/data-durability/spec.md — GIVEN に「既定の置き場の空きが足りずにその回は取れない」を足し、THEN を「40 日より前の最も新しい完全とそれに続く増分の組は全部残っている」にした
+
+## R29. 戻った回の増分（同じ置き場の 1 つ前の組に依り、鎖は置き場をまたがない）に Scenario が無い。間に別の置き場へ取った後の `--incremental` を、本物の PostgreSQL で確かめていない
+- 成果物: openspec/changes/st30-daily-weekly-backup/specs/data-durability/spec.md・premises.md・tasks.md
+- 根拠: `data-durability/spec.md:453`「増分の組を、同じ置き場の 1 つ前の取れた組に対して取り、その置き場に取れた組が無ければ完全を取る」。Scenario は後ろの枝（`置き場を替えた後の最初の回は完全を取る`）だけで、前の枝（選んだ置き場に戻った回の増分が、間に既定の置き場へ取った組でなく、選んだ置き場の 1 つ前の組に依る）が無い。
+  D35（仮）は「選んだ置き場に戻った回も、その置き場の 1 つ前の組に対する増分」と言う。しかし、間に別の置き場へ `pg_basebackup` の完全を取った後で、古い `backup_manifest` に対して `--incremental` を取り、`pg_combinebackup` で組み直せることは、premises の P2・P8（直線の鎖だけを実測した）にも Task 8（`tasks.md:91-95`。置き場は 1 つ）にも無い。Task 11 は偽の `pg_basebackup` で試す（`tasks.md:121`）
+- kind: premise
+- 提案: Scenario「選んだ置き場に戻った回は、その置き場の 1 つ前の組に対する増分を取る」を足す。P2 と同じ使い捨ての `postgres:17` で「完全 A → 別の場所に完全 B → A に対する増分 → `pg_combinebackup` A + 増分」を試して premises に載せ、Task 8 の台本にもこの形を 1 本足す
+- 処置: rejected: 前提は成り立つ —— `postgres:17.6` の使い捨ての DB（`summarize_wal = on`）で、1,000 行 → 完全 A → 500 行 → 別の場所に完全 B → 250 行 → `pg_basebackup --incremental=/b/A/backup_manifest` → `pg_combinebackup /b/A /b/I -o /b/R` → `pg_verifybackup /b/R`（verify-ok）→ 組み直した DB を起こして `select count(*) from t` = 1750 を実測した（2026-11-28。premises.md P16・確かさ 4）。抜けていた Scenario「選んだ置き場に戻った回は、その置き場の 1 つ前の組に対する増分を取る」は足し、Task 8（本物）と Task 11（偽の道具）が名指す
+
+## R30. 選ばせない置き場の Scenario に、ネットワークのドライブとプログラムの置き場の中が無い。権限を付けられないファイルシステムは、差し込みでしか試さない
+- 成果物: openspec/changes/st30-daily-weekly-backup/specs/distribution/spec.md・tasks.md
+- 根拠: `distribution/spec.md:79` の IF は「ネットワークの場所（`\\` で始まる・ネットワークのドライブ）・状態の置き場かプログラムの置き場の中」を断る。ところが Scenario `ネットワークの場所と、状態の置き場の中は選ばせない`（`:105-107`）が試すのは `\\nas\keep`・`keep`・`C:\ProgramData\ashiato\keep` だけで、ドライブの文字を割り当てたネットワークのドライブと `C:\Program Files\ashiato\…` が無い。
+  Task 12 の単体の試験（`tasks.md:128`）も、ネットワークのドライブの判定を挙げていない。`権限を付けられない置き場は選ばせない`（`:100`）は試験の組み立ての差し込みで食い違わせるだけで、P15（確かさ 1。FAT32 / exFAT が ACL を持たない）は確かめる道が無いまま残る
+- kind: technical
+- 提案: Scenario にネットワークのドライブ（`DriveType` が `Network` と見せる差し込みでよい）とプログラムの置き場の中の場合を足し、Task 12 の試験の一覧にも足す。Task 12 で VHD を使うなら、exFAT で作った VHD に `backup-dir` を当てて断ることを 1 本見て、P15 を上げる
+- 処置: fixed 12.1 — Scenario にプログラムの置き場の中とネットワークのドライブ（差し込みで種類を見せる）を足し、Task 12 の試験の一覧にも足した。Task 12 で exFAT の VHD に当てて断ることを 1 回見て P15 を上げる手順を足した（見られなければ P15 は 1 のまま。決定は読み返しに依るので P15 に依らない）
+
+## R31. 「状態の置き場と同じ権限」が、何と比べるのかが読めない。状態の置き場の根は 2 つのサービスが書け、組の置き場はサーバだけが書ける
+- 成果物: openspec/changes/st30-daily-weekly-backup/specs/distribution/spec.md・specs/data-durability/spec.md・design.md（D37（仮））
+- 根拠: 正典の「状態の置き場は、2 つのサービスのアカウントだけが書け…」（change の MODIFIED、`distribution/spec.md` の該当節）は、根に「2 つのサービスのアカウントに読み書き」を付け、DB の置き場以外は「サーバのサービスのアカウントだけが書ける」とする。
+  新しい本文 `:77`・`:80` は「状態の置き場と同じ権限を付け」「状態の置き場と同じ権限になっていない…なら断る」と言う。一方 Scenario `選んだ置き場の権限は状態の置き場と同じになる`（`:95`）の THEN は「書きを持つのはサーバのサービスのアカウントだけ」で、根の権限とは違う。
+  D37（仮）の「項目が同じでなければ作ったものを消して断る」（`design.md:240`）を根と比べて作ると、正しく付けた置き場でも断ることになる。
+  また data-durability の新しい Scenario `選んだ置き場も、サーバのサービスだけが書け、本人が読める`（`data-durability/spec.md:529-531`）は「選んだ置き場とその下の組の権限」が「親から受け継がず」と言う。組のフォルダが `sets` から受け継ぐ作りでは偽になり、既定の置き場の同じ Scenario（`:524-527`。組の置き場だけを読む）とも揃っていない
+- kind: technical
+- 提案: 本文と D37 の比べる相手を「既定の置き場（`backups\sets`）と同じ権限」と書く。data-durability の新しい Scenario は、既定の置き場の Scenario と同じく「組の置き場」の権限だけを読む形にするか、組のフォルダは受け継いでよいと書き分ける
+- 処置: fixed D37 仮 — 比べる相手を既定の置き場（`backups\sets`）と書き、本文・D34・D37・Task 12 を揃えた。data-durability の Scenario は選んだ置き場（`ashiato-backups\sets`）の権限だけを読み、既定の置き場の権限と同じ項目であることを見る形にした
+
+## R32. 台帳の D36 の行に、置き場をまたいで「最新の鎖」を読み替えたこと（選んだ置き場に新しい鎖があれば、既定の置き場の最後の鎖も消す）が無い
+- 成果物: openspec/changes/st30-daily-weekly-backup/provisional.jsonl
+- 根拠: D36（仮）の本文（`design.md` の D36）と `data-durability/spec.md:454` は、D5（仮でない。defaults.md C5）と正典になる保持の Requirement（`:229`「最新の完全とそれに続く増分の組を、期間を過ぎても消さない」）を 2 つの置き場にまたいで読み、残すのは 2 つの置き場の中で最も新しい鎖だけにしている。
+  Scenario `選んだ置き場に新しい鎖があれば、既定の置き場の最後の鎖も期間を過ぎて消える` が、その結果として既定の置き場（C:）の組が 0 になることを決める。台帳の D36（`provisional.jsonl:2`）の `chosen` は「前の置き場の組は消さない…既定の置き場には保持を当て続ける」だけで、この読み替えを持たず、`rests_on` は `["D19", "D12"]` で D5 が無い。確認バッチで人間が見るのは台帳の文なので、この点が見えない。
+  選んでいないときの振る舞いは変わらない（置き場が 1 つなので、D5 のまま）
+- kind: technical
+- 提案: D36 の行の `chosen` に「最新の鎖は読める 2 つの置き場をまたいで 1 つだけ残す（選んだ置き場に新しい鎖があれば C: の組は 0 になりうる）」を、`cost` に「外付けを失うと C: に組が残っていない日がある」を足し、`rests_on` に D5 を足す
+- 処置: fixed provisional.jsonl — D36 の `chosen` に 2 つの置き場をまたいで最新の鎖を 1 つだけ残すこと（C: の組が 0 になりうる）、`cost` に外付けを失うと C: に組が無い日があること、`rests_on` に D5 を足した。design D36 にも同じことを書いた
+
+## R33. backup-dir の口について本文だけが言うこと（管理者の確認は 1 回・組を写さず動かさず消さない）を、Scenario が見ていない
+- 成果物: openspec/changes/st30-daily-weekly-backup/specs/distribution/spec.md
+- 根拠: `distribution/spec.md:77`「管理者の確認（UAC）を 1 回出し」、`:82`「置き場を選ぶ口で、組を写さず・動かさず・消さない」。9 本の Scenario のうち、前の組が残ることを見るのは選び直しの場合（`選び直すと前の置き場の場所を示し、前の組は残る`）だけ。
+  既定の置き場から初めて選ぶ場合に、既定の置き場の組が残ること、新しい置き場に組が写されないこと、起こし直しの命令がちょうど 1 つであること（正典の `上がっていない状態から開くと、管理者に上がる起こし直しは 1 回だけ` と同じ形）を見る Scenario が無い。Task 12 の試験の一覧（`tasks.md:128`）にも無い
+- kind: technical
+- 提案: 「既定の置き場から選ぶと、既定の置き場の組は残り、選んだ置き場は空で始まる」「backup-dir の起こし直しの命令は 1 つ」の 2 本を足し、Task 12 が名指す
+- 処置: fixed specs/distribution/spec.md — Scenario「既定の置き場から選ぶと、既定の置き場の組は残り、選んだ置き場は空で始まる」「backup-dir の管理者に上がる起こし直しは 1 回だけ」を足し、Task 12 が名指す
+
+## R34. 置き場の Requirement の名前「…状態の置き場の決まった場所に置き…」が、本文（選んだ置き場は状態の置き場の外）と食い違ったまま正典に入る
+- 成果物: openspec/changes/st30-daily-weekly-backup/specs/data-durability/spec.md
+- 根拠: `data-durability/spec.md:445` の名前は「拠点内の組は状態の置き場の決まった場所に置き、系統で分ける」。本文 `:448` は、選んでいれば「選んだフォルダの `ashiato-backups\sets`」に置く。go.json がこの名前を 7 か所で引くので、名前を変えなかった（呼び出し元の説明）。archive の後、正典の見出しが中身と逆のことを言う
+- kind: technical
+- 提案: 名前を「拠点内の組は既定の置き場か本人が選んだ置き場に置き、系統で分ける」の形に直し、go.json の refs を同じ commit で直す（合意の digest が変わるなら、その扱いを呼び出し元が決める）。直さないなら、理由を proposal に 1 行書く
+- 処置: rejected: 名前を変えると、本人の答え（Q8）を refs に持たない go.json の点も直すことになる（`openspec/changes/st30-daily-weekly-backup/go.json:71`・`:894`・`:1289`・`:1755`・`:2556` がこの名前を引き、Q8 を refs に持つのは `:819`・`:2488` だけ）。答えに依らない変更として合意を引き継げなくなる。本文は既定の置き場と選んだ置き場を書き分けた（`specs/data-durability/spec.md` の同じ Requirement）ので、振る舞いの読み違いは起きない。理由を `proposal.md` の Impact に書いた
+
+## R35. tasks.md の Scenario の数え方が 1 本ずれている（MODIFIED の文を変えていない既存の Scenario は 48 本）
+- 成果物: openspec/changes/st30-daily-weekly-backup/tasks.md
+- 根拠: `tasks.md:18`「ほかの既存の Scenario（47 本。Q8 の答えで MODIFIED に足した 4 本の 27 本を含む）」。MODIFIED の 8 本の Scenario は 51 本で、そのうち正典と同じ名前のものが 49 本、文が変わったのは 1 本（上の機械の検査）なので、文を変えていないのは 48 本（前からの 4 本の 21 本 + 足した 4 本の 27 本）。差分の前の「20 本」も 21 本の数え違いだった
+- kind: technical
+- 提案: 47 を 48 に直す（20 本の側の数え違いがそのまま残っていた）
+- 処置: fixed tasks.md — 48 本に直した
+
+## R36. proposal の Impact で、risky の文が手順書の箇条の行末にくっついている
+- 成果物: openspec/changes/st30-daily-weekly-backup/proposal.md
+- 根拠: `proposal.md:57` の「**手順書**: `docs/install.md`（…）・`docs/backup-restore.md`。`docs/stories/stories.json` の ST30 の予定のパスに `docs/install.md` を足した**`crates/installer/**` と `tools/release/**` は `tools/lanes.json` の `risky` に当たる**…」。差分の前は、この risky の文はインストーラの箇条にあった。分けたときに句点と改行が抜け、太字の境目も崩れている
+- kind: technical
+- 提案: risky の文をインストーラの箇条の末尾に戻す（または独立した箇条にする）
+- 処置: fixed proposal.md — risky の文をインストーラの箇条の末尾に戻した
+
+## R37. Task 7.1 の検証が、今回足した文（2 つの置き場を見ること・印の場所）を見ていない
+- 成果物: openspec/changes/st30-daily-weekly-backup/tasks.md
+- 根拠: `tasks.md:84` の 7.1 に「組は既定の置き場か選んだ置き場にあり、1 つの鎖は 1 つの置き場の中で閉じる…両方の置き場を見る」と、戻した印 `backups\restored` を足した。しかし `:87` の検証は `Q6`・`repair` の grep と台本の有無だけで、`ashiato-backups` も `backups\restored` も見ないので、書かなくてもチェックが付く
+- kind: technical
+- 提案: 検証の `bash -c` に `grep -q "ashiato-backups" docs/backup-restore.md` と、印の場所の grep を足す
+- 処置: fixed 7.1 — 検証に `ashiato-backups`・`backup-dir`・`backups\restored` の grep を足した
+
+## R38. 新しい文の「口」が、インストーラのサブコマンドと HTTP のエンドポイントの両方を指している（観点 8。重大度: 低）
+- 成果物: openspec/changes/st30-daily-weekly-backup/specs/distribution/spec.md・specs/data-durability/spec.md・design.md
+- 根拠: `distribution/spec.md:75` の Requirement の名前「本人はインストーラの口で…」・`:77`「インストーラの口 `ashiato-setup.exe backup-dir <フォルダ>`」・`data-durability/spec.md:448`「インストーラの口で」は、コマンドラインのサブコマンドを指している。同じ change の `data-durability/spec.md:405`・`:407` の「口 `GET /backup-status`」と D28（仮）は、HTTP のエンドポイントを指す。
+  `python3 scripts/wording.py` も、新しく書いた `:401`・`:490`・`design.md:218`・`:223` などに「の口 → API / エンドポイント」を出す。正典が既に「`repair` の口」と書いているのは引き継ぎとして指摘しないが、新しい Requirement の名前と本文は読み分けられない
+- kind: technical
+- 提案: 新しく書いた文では「インストーラのサブコマンド `backup-dir`」「エンドポイント `GET /backup-status`」と書き分ける（Requirement の名前を変えるなら R34 と同じく go.json の refs も直す）
+- 処置: fixed specs/distribution/spec.md — 新しく書いた文で、インストーラの側を「サブコマンド `backup-dir`」、HTTP の側を「エンドポイント `GET /backup-status`」に書き分けた（新しい Requirement の名前も「インストーラのサブコマンドで」に。go.json はこの名前を引いていない）。正典から引き継いだ「`repair` の口」は変えていない
+
+## R39. 1 つの置き場を前提にした「その日の組」「前回の取れた回」「通し番号で 1 つ前の組」を、2 つの置き場でどう数えるかが書かれていない
+- 成果物: openspec/changes/st30-daily-weekly-backup/specs/data-durability/spec.md・design.md
+- 根拠: 次の 3 つの数え方は、置き場が 1 つの前提で書かれている（どれも Q4・Q1・Q7 の答えの部分）。
+  - 取り直し: `data-durability/spec.md:120`・`:121` は「その日の組が無い」なら取る。D24（仮）・D33（仮）（`design.md:152`・`:213`）も同じ判定を使う
+  - 保持の日付: `:230` は「通し番号で 1 つ前の組の時刻」を使う
+  - 時計の守り: `:274`・`:275` は「前回の取れた回」と「通し番号で 1 つ前の組」を使う
+
+  Q8 で足した本文（`:452`〜`:455`）と D35（仮）・D36（仮）は、増分の依る組だけを「同じ置き場の 1 つ前」と決め、この 3 つが置き場ごとか 2 つの置き場を通してかを言わない。
+  置き場ごとに数えると、届かずに既定の置き場へ取った日の後で外付けが戻ったとき、60 秒ごとの見直しが「選んだ置き場にその日の組が無い」に当たり、同じ日にもう 1 回取る。2 つの置き場を通して数えると、選んだ置き場が読めない回は、通し番号で 1 つ前の組が読めないことがある。
+  どちらの読みでも Scenario が無い
+- kind: technical
+- 提案: 3 つの数え方を「2 つの置き場を通して数える（その日の組はどちらかの置き場にあれば有る。通し番号は 2 つの置き場を通した番号で、読めない置き場の組は前回に数えない）」の形で D<n>（仮）に決め、本文に 1 文を足す。
+  「届かずに既定の置き場へ取った日に外付けが戻っても、その日はもう取らない」の Scenario を足し、Task 11 が名指す
+- 処置: fixed D38 仮 — 「その日の組」と「前回の取れた回」は 2 つの置き場を通して（`status.json` の最後の成功で）数え、通し番号・保持の日付・順の食い違いは鎖ごとに数える、を D38（仮）と本文に書いた。Scenario「既定の置き場に取った日に外付けが戻っても、その日はもう取らない」を足し、Task 11 が名指す
+
+## 観点ごとの該当なし・確かめた範囲（spec --answers Q8）
+
+- 観点 1:
+  - Q8 の答えが効く先は、deep.md の「当初案を覆したもの」（`deep.md:69-80`）と「要件へ戻すもの」（`:82`）。1 件ずつ当てた。
+  - D19 は本人の選択に書き直され、古い「推奨。答え待ち」と「答えが…なら」の枝は消えている。
+  - FR-109 は `docs/requirements.md:1024` の SHALL に「ただし…」があり、★ 2026-11-28 訂正が 2 つある。
+  - 監査の C2（MODIFIED に状態の置き場・インストール・状態の置き場を固定する、の 3 本）、C3（消す口の Scenario・stories.json の paths の `docs/install.md`・Task 12 の手順書）、C6（`権限を付けられない置き場は選ばせない`・持ち運びの代償の本文・D37 のハードリンク）、C7（data-durability の導出元 `:457`・D22・D32・届かない回）は、どれも差分にあった。
+  - 数値の決定（30 日・2:30・10 %・20 GB）は Q8 では足していない。
+  - 指摘は R23・R24・R27〜R33・R39
+- 観点 3:
+  - specs に関数名・crate 名・列名は入っていない（`place.json`・`ashiato-backups\sets`・`chosen_unavailable` は、観測できるファイルの場所とログの語）。
+  - design に置いた観測できる振る舞いは、`place` の語（R26）のほかは spec にもある（D34 の出力の文・D35 の状態の欄・D37 の断る条件）。
+  - proposal の Capabilities（data-durability ADDED 11・distribution ADDED 2 / MODIFIED 8）は、specs の数（Python で数えた）と一致する
+- 観点 4: R25・R35・R37 のほか、Task 11・12 は `-- --list` で 1 本以上（12・8）を確かめるコマンドと終了条件を持ち、Windows の本物は「終わりの条件（CI 待ち）」として書かれている。今回足した 20 本の Scenario の名前は、Task 11・12 の印と一字一句一致した（Python で突き合わせた）
+- 観点 5:
+  - check_chain の観点 8 は通っている。
+  - ST30.md の完了の判定「拠点内に 30 日分が残っており、それより古いものは消えている」は、2 つの置き場への保持（D36）と矛盾しない（前の R6 の record の扱いのまま）。
+  - satisfies に FR-109 があり（★ 2026-11-28 で足した）、specs が FR-109 の外を満たそうとしているものは無い
+- 観点 6: `review/answers.md` に書いた
+
+観点 7: 該当なし（spec_overlap.py candidates が 0 件）
+
+- 範囲の外で見えたもの（指摘にしない）: design の D12〜D18・D20 の見出しは、まだ「推奨。答え待ち」のまま（`design.md:81`・`:86`・`:92` など）。本人の答えは推奨と同じなので、今回の差分の外で record か次の段が見出しを揃える
+
+---
+
+# R23〜R39 の処置の確かめ（2026-11-28）
+
+## 機械の検査（写し）
+
+- `openspec validate st30-daily-weekly-backup --strict` → valid
+- `check_chain.py .` → `chain: OK (0 件 / 未回収 0 件 / warn 1 件)`
+- `check_scenarios.py . st30-daily-weekly-backup` → `scenarios: FAIL (担保なし 109 件)`。数は tasks.md:17 の 109 本と一致する（data-durability ADDED 81・distribution ADDED 26・MODIFIED で足した 2）。上流の段なので当たり前
+- `review_triage.py . st30-daily-weekly-backup` → `triage: OK`（指摘 54 件 / 仮決め 9 件 / 要件へ戻すもの 1 件）
+- この change で足した Scenario 36 本の名前は、どれも tasks.md の Task 8・11・12 のどこかに一字一句ある（Python で突き合わせた）
+
+R23〜R33・R35〜R39 は、処置の行どおりに specs・design・tasks・provisional.jsonl が直っていた。R29 の rejected は、抜けていた Scenario を足し、Task 8 を本物で回し、P16 を確かさ 4 で載せたうえでのもの。前提が成り立つという理由に異論は無い（処置の名前は rejected だが、中身は直っている）。
+R34 の rejected も、proposal.md:58 に理由が書かれていて、異論は無い。
+直しで新しく出た食い違いを、下に書く。
+
+## R40. 「その日の組」の数え方が、spec は「どちらかの置き場にあれば」、D38（仮）は「`status.json` の最後の成功で見る」で、選んだ置き場が読めない日に違う答えになる
+- 成果物: openspec/changes/st30-daily-weekly-backup/specs/data-durability/spec.md・design.md（D38（仮））
+- 根拠:
+  - `data-durability/spec.md:473`「…2 つの置き場を通して数える（その日の組がどちらかの置き場にあれば、その日はもう取らない）」。
+  - D38（仮）（`design.md:244` の節）は「（状態の置き場の `status.json` の最後の成功で見る）」とし、「読めない置き場の組は前回に数えない」とも言う。
+  - 月曜 2:00 に選んだ置き場に取れ、10:00 に外付けを外してサーバが起き直した場合を考える。spec の字面では「どちらかの置き場に」その日の組が見えないので、もう 1 回取る。D38 では `status.json` に月曜の成功があるので、取らない。
+  - 時計の守りの「前回の取れた回」も、spec は数える元を書いていない。
+  - D38 は、置き場を選んでいないときに D9・D15・D18（仮でない）の数え方のまま変わらないかも書いていない（D36 は「選んでいなければ置き場は 1 つで、D5 のまま」と書いた）。
+  - Scenario は、外付けが戻った場合（`:553`）だけで、外した場合が無い
+- kind: technical
+- 提案: 数える元を spec と D38 のどちらかに揃え、もう片方に同じ文を書く（`status.json` に揃えるなら、spec を「最後に取れた回（状態に残した時刻）がその日なら」とする）。D38 に「選んでいなければ D9・D15・D18 のまま」を 1 行足す。「選んだ置き場に取れた日に外付けを外して起き直しても、その日はもう取らない」の Scenario を足す
+- 処置: fixed D38 仮 — spec と D38 を「選んでいるとき、その日の組は選んだ置き場で数える」に揃え、選んでいないときは D9・D15・D18 のままと D38 と本文に書いた。Scenario「選んだ置き場にその日の組があれば、その日はもう取らない」（外付けを外して起き直す場合）を足した
+
+## R41. D38（仮）は、外付けが戻った日に取らない側を選んでいる。こちらは C: を失ったときにその日の状態を失う側で、取る側の費用は小さい
+- 成果物: openspec/changes/st30-daily-weekly-backup/design.md（D38（仮））・specs/data-durability/spec.md・provisional.jsonl
+- 根拠:
+  - D38（仮）と Scenario `既定の置き場に取った日に外付けが戻っても、その日はもう取らない`（`data-durability/spec.md:553`）では、月曜の組は既定の置き場（C:）にしか無い。選んだ置き場の鎖は日曜から火曜へ飛ぶ。
+  - Q8 の答えの理由は「C: の故障で DB と拠点内の写しを一緒に失わない」（FR-109 ★ 2026-11-28）。月曜の組が C: に在る 30 日のうちに C: を失うと、月曜の日の状態は戻せない。
+  - 取る側（戻った日のうちに 1 回、選んだ置き場の 1 つ前の組に対する増分を取る）の費用は、増分 1 つ分の時間と空きで、P16 で組み直せることも確かめた。
+  - D38 自身の反転条件（`design.md:249`）がこの代償を書いているのに、D38 は台帳（provisional.jsonl）に無い。確認バッチで人間が見ない。
+  - この向きは、R39 の提案（「…外付けが戻っても、その日はもう取らない」の Scenario を足す）で私が書いたもので、提案の誤りだった
+- kind: technical
+- 提案: 失わない側に替える。D38 を「その日の組が選んだ置き場に無く、その日のうちに選んだ置き場に届くようになったら、1 回だけ選んだ置き場に取る（既定の置き場の組はそのまま）」にし、Scenario `:553` をそれに合わせて書き直す。D33（仮）の 1 日 3 回とどう数え合うかも書く。
+  取らない側のままにするなら、D38 を台帳に `cost`（C: を失うとその日の状態が戻らない）つきで載せる
+- 処置: fixed D38 仮 — 失わない側（戻った日のうちに選んだ置き場へ 1 回だけ取る）に替え、Scenario を「既定の置き場に取った日に外付けが戻ると、その日のうちに選んだ置き場へ 1 回だけ取る」に直した。provisional.jsonl に D38 を費用つきで載せた
+
+## R42. R31 の直しが 2 本の Scenario に届いていない。もう 1 本の Scenario の名前が「状態の置き場」を別の意味で使っている
+- 成果物: openspec/changes/st30-daily-weekly-backup/specs/distribution/spec.md・specs/data-durability/spec.md
+- 根拠:
+  - 本文と D37 は比べる相手を「既定の置き場（`backups\sets`）」に直した（`distribution/spec.md:77`・`:80`）。しかし Scenario の名前 `選んだ置き場の権限は状態の置き場と同じになる`（`:96`）と、`権限を付けられない置き場は選ばせない` の WHEN「権限を読み返すと状態の置き場と違う置き場」（`:103`）は、まだ「状態の置き場」と言う。
+  - `data-durability/spec.md:422` の名前 `選んだ置き場に取れた後は、状態の置き場が chosen になる` の「状態の置き場」は、状態の口の「置き場」の欄を指している。しかしこの change では「状態の置き場」は `C:\ProgramData\ashiato` の決まった呼び名で、読み違える
+- kind: technical
+- 提案: `:96` を「選んだ置き場の権限は既定の置き場と同じになる」、`:103` を「既定の置き場と違う」に、`:422` を「選んだ置き場に取れた後は、状態の口の置き場の欄が chosen になる」に直す（tasks の印も同じ字に直す）
+- 処置: fixed specs/distribution/spec.md — Scenario 名を「選んだ置き場の権限は既定の置き場と同じになる」、WHEN を「既定の置き場（`backups\sets`）と違う置き場」に、data-durability の Scenario 名を「選んだ置き場に取れた後は、最後に取れた組の置き場が chosen になる」に直し、Task 11・12 の印も直した
+
+## R43. 今の印を持たない組（同じフォルダを選び直す前の組）を、状態の口の「残っている組」と余白の見込みに数えるかが書かれていない
+- 成果物: openspec/changes/st30-daily-weekly-backup/specs/data-durability/spec.md
+- 根拠:
+  - R24 の直しで、同じ `ashiato-backups\sets` の中に、今の印を持つ組と持たない組が並ぶようになった（`data-durability/spec.md:475`・D36（仮））。
+  - 状態の口の「残っている組（数・大きさの合計。その回に読める置き場の分）」（`:407`）と Scenario `状態の組の数と大きさの合計は、置き場の組と合う`（`:440`）は、今の印を持たない組を数えるかを言わない。
+  - 今の印を持たない組は保持で消えないので、数えなければ、本人は置き場が減らない理由を状態から読めない。
+  - 余白の確かめ（ドライブの空きで見る）は実物の空きを見るので影響しない
+- kind: technical
+- 提案: 本文に「残っている組は今の印を持つ組だけを数える」か「今の印を持たない組も数える」のどちらかを書き、Scenario を 1 本足す（数えないなら、今の印を持たない組の数を別の欄に出すかも決める）
+- 処置: fixed D36 仮 — 状態の「残っている組」は今の印を持つ組だけを数える、を本文と D38 に書き、Scenario「今の印を持たない組は、状態の組の数に数えない」を足して Task 11 が名指す
+
+## 観点ごとの該当なし・確かめた範囲（処置の確かめ）
+
+- 観点 1・6:
+  - 直しで足した D38（仮）、D34（仮）の `repair` の扱い、D35（仮）の「書けない」、D36（仮）の置き場の印、D37（仮）の比べる相手は、どれも design の（仮）の節の中身として書かれている。spec の対応する文と Scenario もある（R40・R42 の食い違いを除く）。
+  - Q1〜Q7・Q9 の推奨で書いた Requirement の本文は、この直しでも変わっていない。ただし、D36 は D5 を、D38 は D9・D15・D18 を、2 つの置き場にまたがって読む
+- 観点 4:
+  - Task 10 の検証から `check_scenarios.py` が外れ、Task 12 の最後にある（R25）。
+  - Task 8 の `--list` の数（9 以上）、Task 11（22 以上）、Task 12（12 以上）は、それぞれの名指しの数と合う。
+  - Task 7.1 の検証は `ashiato-backups`・`backup-dir` を見る
+- 観点 7: 該当なし（spec_overlap.py candidates が 0 件。前の回から変わっていない）
+- 観点 8: R42 のほかは、新しく書いた文でサブコマンドとエンドポイントが書き分けられている
+
+---
+
+# R40〜R43 の処置の確かめ（2026-11-28）
+
+## 機械の検査（写し）
+
+- `openspec validate st30-daily-weekly-backup --strict` → valid
+- `check_scenarios.py . st30-daily-weekly-backup` → `scenarios: FAIL (担保なし 111 件)`。数は tasks.md の計 111 本と一致する（data-durability ADDED 83・distribution ADDED 26・MODIFIED で足した 2）。上流の段なので当たり前
+- `review_triage.py . st30-daily-weekly-backup` → `triage: OK`
+- この change で足した Scenario 38 本の名前は、どれも tasks.md にある。古い字（「どちらかの置き場」「外付けが戻っても」「状態の置き場が chosen」「権限は状態の置き場と同じ」「状態の置き場と違う置き場」）は、specs・design・tasks・proposal のどこにも残っていない
+
+R40〜R43 は、処置の行どおりに直っていた。
+- D38（仮）は、選んでいないときは D9・D15・D18・D24・D33 のまま、と書いた。外付けが戻った日に 1 回取る側に替えた。台帳に費用つきで載っている（`provisional.jsonl` の D38）。
+- Scenario 名の直し（R42）と、今の印を持たない組を数えないこと（R43）は、spec と Task 11・12 にある
+
+## R44. 「その日の組を選んだ置き場で数える」は、選んだ置き場が読めない回に何を見て数えるかを書いていない
+- 成果物: openspec/changes/st30-daily-weekly-backup/specs/data-durability/spec.md・design.md（D38（仮））
+- 根拠:
+  - `data-durability/spec.md:479`「置き場を選んでいるとき、取り直しの『その日の組』を選んだ置き場で数える」。
+  - Scenario `選んだ置き場にその日の組があれば、その日はもう取らない`（`:567`）は、月曜 2:00 に選んだ置き場に取れた後で外付けを外し、サーバを起こし直す。起き直したサーバは選んだ置き場を読めないので、そこにある月曜の組を数えられない。字面のままでは「選んだ置き場にその日の組が無い」になり、D35 で既定の置き場に取ってしまう。
+  - R40 の前の D38 は「`status.json` の最後の成功で見る」と書いていたが、直しで「その日の組」の項からこの元が外れた（`design.md` の D38、`:247` の項）。今は時計の守りの項にだけ残っている
+- kind: technical
+- 提案: 本文と D38 に「選んだ置き場が読めない回は、状態に残した最後の取れた回（時刻と置き場 `chosen`）で、選んだ置き場のその日の組を数える」を 1 文足す。Task 11 の試験がこの元を使うことを名指す
+- 処置: fixed D38 仮 — 選んだ置き場が読めない回は、状態に残した最後の取れた回（時刻と置き場）で数える、を本文と D38 に書いた
+
+## R45. 外付けが戻った日の 1 回が失敗したときの扱い（D33（仮）の 1 時間空け・1 日 3 回とどう数え合うか）が書かれていない
+- 成果物: openspec/changes/st30-daily-weekly-backup/design.md（D38（仮））・specs/data-durability/spec.md
+- 根拠:
+  - D38（仮）と `data-durability/spec.md:479` は「その日のうちに選んだ置き場へ 1 回だけ取る」と言うが、その 1 回が失敗したら（空きが足りない・書けない）どうするかを書いていない。
+  - D33（仮）（`design.md:211`）は、失敗の後は 1 時間空けて 1 日 3 回まで、と決める。2:00 の既定の置き場への回を 1 回目に数えるのか、戻った日の回は別に数えるのかが、どちらにも無い。
+  - R41 の提案は「D33（仮）の 1 日 3 回とどう数え合うかも書く」としていたが、処置の行（R41）にも D38 にも、この点が入っていない。
+  - Scenario `既定の置き場に取った日に外付けが戻ると、その日のうちに選んだ置き場へ 1 回だけ取る`（`:561`）は、取れる場合だけを見る
+- kind: technical
+- 提案: D38 に「戻った日の回が失敗したら、D33 と同じく 1 時間空けて、選んだ置き場への回だけで 1 日 3 回まで（既定の置き場への回は数えない）」のような数え方を書く。失敗した後に 1 時間空けることを見る Scenario を 1 本足す
+- 処置: fixed D38 仮 — 戻った日の 1 回が失敗したら、D33（仮）と同じく 1 時間空けて 1 日 3 回まで試し、既定の置き場の回の試しと別に数える、を本文と D38 に書き、Scenario「外付けが戻った日の 1 回が失敗したら、1 時間空けて 3 回まで試す」を足して Task 11 が名指す
+
+## 観点ごとの該当なし・確かめた範囲（R40〜R43 の処置の確かめ）
+
+- 観点 1・6: 直しで変わったのは D36（仮）と D38（仮）の中身、それに対応する本文と Scenario だけ。Q1〜Q7・Q9 の推奨で書いた Requirement の本文は変わっていない
+- 観点 4: Task 11 の名指しは、足した 3 本と名前を直した 2 本の字と一致する
+- 観点 7: 該当なし（spec_overlap.py candidates が 0 件）
+- 観点 8: 該当なし（R42 の 3 か所は直った）
+
+---
+
+# R44・R45 の処置の確かめ（2026-11-28）
+
+- 機械の検査:
+  - `openspec validate st30-daily-weekly-backup --strict` → valid
+  - `check_scenarios.py` → 担保なし 112 件。tasks.md の計 112 本と一致し、上流の段なので当たり前
+  - `review_triage.py` → `triage: OK`
+- R44: D38（仮）と `data-durability/spec.md` の本文が、処置どおりに直っていた。選んだ置き場が読めない回は「状態に残した最後の取れた回（時刻と置き場）で数える」と書かれ、D38 は `status.json` を名指す
+- R45: 次の 3 つが処置どおりに入っていた
+  - 本文の IF「その日のうちに選んだ置き場へ取る回が失敗する THEN … 1 時間空けて … この回だけで 1 日 3 回まで（既定の置き場の回の試しの数とは別に数える）」
+  - D38 の同じ文
+  - Scenario「外付けが戻った日の 1 回が失敗したら、1 時間空けて 3 回まで試す」。Task 11 が名指す（`st30_place_` の本数は 25 以上）
+- 新しい R は足さない。直しが作った食い違いも、失う側がある抜けも見つからなかった（確かめた範囲: D38 の全文、置き場の Requirement の本文、取り直しの Requirement の D33 の Scenario との字の関係、Task 11 の名指し）

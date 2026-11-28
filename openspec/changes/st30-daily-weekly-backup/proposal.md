@@ -20,7 +20,9 @@ FR-66・FR-67 は毎日の増分と毎週の完全を、FR-70 は拠点内に 30
 - **空きが足りなければ取らない**（C4）: 取った後に DB と原本の置き場が伸びる余白（ドライブの 10 % か 20 GB の大きい方）が残らない回は取らずに失敗として残す。古いものを先に消して空けない
 - **写すもの・写さないもの**（C3・Q9 の推奨）: DB・原本の置き場・書庫の写しの置き場を写す。書き出しの置き場・移行の前の退避・取り込み待ちの置き場・設定のファイル（`settings\server.json`・`settings\owner.json`）は写さない
 - **状態とログに残す**（Q5 の推奨）: 最後に取れた時刻・最後の失敗の種類・残っている組の数を、画面のログインが要る口 `GET /backup-status` とログに出す。画面の帯と通知は作らない（後の Story）
-- **置き場**（Q8 の推奨・FR-109）: `C:\ProgramData\ashiato\backups\sets`（開発版は `sets-dev`）。サーバのサービスだけが書け、それと本人だけが読める（正典の状態の置き場の権限と同じ）
+- **置き場**（Q8 の本人の選択・FR-109 ★ 2026-11-28）: 既定は `C:\ProgramData\ashiato\backups\sets`（開発版は `sets-dev`）。本人はインストーラの口 `ashiato-setup.exe backup-dir <フォルダ>` で別のドライブ・外付けを選べ、組はそのフォルダの `ashiato-backups\sets` に置く（`backup-dir default` で戻す）。
+  どちらの置き場も、サーバのサービスだけが書け、それと本人だけが読める（正典の状態の置き場の権限と同じ）。権限を付けて読み返せない置き場・ネットワークの場所は選ばせない。
+  外付けを外していて選んだ置き場に届かない回は、既定の置き場に取って状態のエンドポイントに残す（D35（仮））。選び直した後の前の置き場の組は消さない（D36（仮））。状態（`status.json`）と戻した印は C: の状態の置き場に置く
 - **インストールと更新で増分の設定を整える**（Q2 の推奨・P10）: インストーラが、DB の設定に変更の要約（`summarize_wal = on`）を足し、写しを取るだけの役割 `ashiato_backup`（`REPLICATION`。表の権限を持たない）を作って、その合言葉を `settings\server.json` に置く。
   既に入れてある環境へは、更新の手順（ST58）と走らせ直しで、足りなければ足す。同梱の PostgreSQL の実行ファイルに `pg_basebackup`・`pg_combinebackup`・`pg_verifybackup` を足す
 - **戻せることは試験で確かめる**（C10）: 本人が使う戻す命令は作らない（ST32）。取った写しから DB と原本を組み直し、中身が合うことを本物の PostgreSQL 17 で確かめる。ST32 より前に手で戻す手順は `docs/backup-restore.md` に置く
@@ -28,7 +30,8 @@ FR-66・FR-67 は毎日の増分と毎週の完全を、FR-70 は拠点内に 30
 
 **要件の改訂（record の段で本人の答えを受けてから。この draft では `docs/requirements.md` に触らない）**:
 - **Story の完了の判定**（review/spec.md R6）: 今の字「それより古いものは消えている」は、鎖ごと消す・最新の 1 組を残す（C5）・時計が狂った回は消さない（Q7 の推奨）と合わない。Q1・Q7 は答え待ちなので、record の段で本人の答えに合わせて `stories.json` の `done` を直し、`make_story.py` で作り直す（推奨のままなら「拠点内に 30 日前の日の状態に戻せる組が残り、それより前の組は鎖ごと消えている（最新の 1 組と、時計が狂った回は消さない）」。「消さない」なら判定の後半を外す）。GO 資料で判定の字と推奨の食い違いを見せる
-- 答えが推奨のままなら、要件の本文は変えない（FR-66・FR-67・FR-70 の字どおり）。Q2 で「毎日も全体を写す」なら FR-66 の「増分」を原本の置き場だけに直す。Q5 で帯・通知を選べば要件を 1 つ足す。Q8 で別のドライブを選べば FR-109 を直す
+- 答えが推奨のままなら、要件の本文は変えない（FR-66・FR-67・FR-70 の字どおり）。Q2 で「毎日も全体を写す」なら FR-66 の「増分」を原本の置き場だけに直す。Q5 で帯・通知を選べば要件を 1 つ足す。
+- **Q8 は推奨と違う答え（別のドライブ・外付けを選べる）だった**。record の段で FR-109 を改訂した（★ 2026-11-28。選んだ置き場も同じ権限・ほかの状態の置き場は変えない・外付けを外したときの振る舞いはこの spec が決める）。整合の確認 `docs/audit/2026-11-28-st30-fr109-consistency.md` の C2・C3・C6・C7 をこの spec に写した
 
 **BREAKING ではない**: 送信の封筒・送信契約の版・取り込みの口・DB の表は変えない（移行を足さない。D27（仮））。
 
@@ -40,8 +43,9 @@ FR-66・FR-67 は毎日の増分と毎週の完全を、FR-70 は拠点内に 30
 
 ### Modified Capabilities
 
-- `data-durability`: 毎日の増分と毎週の完全・取り直し・保持と消し方・時計の守り・空きの守り・写すものの範囲・戻せること・状態の口を **ADDED** で足す（11 本）。既にある Requirement は変えない
-- `distribution`: インストールと更新で、増分に要る DB の設定と写しを取る役割を整える Requirement を **ADDED** で 1 本足す。既にある 4 本を **MODIFIED** にして ★ ST30 を足す（同梱の PostgreSQL の一覧に 3 つの道具・走らせ直しで足すもの・「DB の 3 つの役割」に 4 つ目の役割の注記・`repair` が作り直す秘密に `ashiato_backup`。review/spec.md R1・R2）
+- `data-durability`: 毎日の増分と毎週の完全・取り直し・保持と消し方・時計の守り・空きの守り・写すものの範囲・戻せること・状態の口・置き場（既定の置き場と本人が選んだ置き場。Q8）を **ADDED** で足す（11 本）。既にある Requirement は変えない
+- `distribution`: インストールと更新で、増分に要る DB の設定と写しを取る役割を整える Requirement と、本人がインストーラのサブコマンドでバックアップの置き場を選べる Requirement（Q8）を **ADDED** で 2 本足す。既にある 8 本を **MODIFIED** にして ★ ST30 を足す（同梱の PostgreSQL の一覧に 3 つの道具・走らせ直しで足すもの・「DB の 3 つの役割」に 4 つ目の役割の注記・`repair` が作り直す秘密に `ashiato_backup`。review/spec.md R1・R2。
+  Q8 の答えで、状態をすべて状態の置き場に置く 2 本（インストールの Requirement と状態の置き場の権限の Requirement）・消す口（選んだ置き場の場所も示す）・状態の置き場を固定する Requirement（選べるのはバックアップの組だけ）の 4 本を足した。整合の確認の C2・C3）
 
 **capability の前倒し**: `docs/stories/INDEX.md` の `distribution` の行に ST30 は無い。増分の物理バックアップは DB の設定と役割をインストーラが作ることに依り（premises P10。管理者の合言葉は保存しないので、サーバは自分で作れない）、
 インストーラの振る舞いの正本は `distribution` にある。ST30 を `distribution` に足し、INDEX.md に訂正の節を書いた。名前は変えない。
@@ -49,7 +53,9 @@ FR-66・FR-67 は毎日の増分と毎週の完全を、FR-70 は拠点内に 30
 ## Impact
 
 - **サーバ**（`crates/server`）: バックアップの仕事（新しいモジュール `backup/`。予定・保持・時計の守り・空きの守りの純粋な関数と、写しを取る段）、`GET /backup-status`（`docs/openapi.json` を作り直す）、夜の書き直し（`purge_compaction.rs`）との互いの待ち
-- **インストーラ**（`crates/installer`）: DB の設定の新しい塊（印 `# ashiato backup settings`。今の `CONF_MARKER` の塊とは別）・役割 `ashiato_backup`・`server.json` の新しい鍵・置き場 `backups\sets` の権限。**`crates/installer/**` と `tools/release/**` は `tools/lanes.json` の `risky` に当たる**。`docs/stories/stories.json` の ST30 に予定のパスを足して作り直し、ST30.md は `risk: high`・`risk_paths: [crates/installer/**, tools/release/**]` になった（review/spec.md R8）
+- **インストーラ**（`crates/installer`）: DB の設定の新しい塊（印 `# ashiato backup settings`。今の `CONF_MARKER` の塊とは別）・役割 `ashiato_backup`・`server.json` の新しい鍵・置き場 `backups\sets` の権限・置き場を選ぶサブコマンド `backup-dir`（Q8）と `repair`・`uninstall` の出力。**`crates/installer/**` と `tools/release/**` は `tools/lanes.json` の `risky` に当たる**。`docs/stories/stories.json` の ST30 に予定のパスを足して作り直し、ST30.md は `risk: high`・`risk_paths: [crates/installer/**, tools/release/**]` になった（review/spec.md R8）
+- **手順書**: `docs/install.md`（選んだ置き場の使い方と消し方。Q8・整合の確認 C3）・`docs/backup-restore.md`。`docs/stories/stories.json` の ST30 の予定のパスに `docs/install.md` を足した
+- **Requirement の名前**: data-durability の「拠点内の組は状態の置き場の決まった場所に置き、系統で分ける」は、Q8 で選んだ置き場も持つようになったが名前を変えていない。GO 資料（`go.json`）の答えと関係ない点がこの名前を引いており、名前を変えると本人の答えに依らない変更になって合意を引き継げないため（review/spec.md R34）。archive の前に名前を直すかは、次に合意を聞き直すときに一緒に直す
 - **配布物**: `tools/release/pgsql.lock` の `executables` に 3 つ足す・Windows の CI の job `install-windows` に新しい台本 `tools/release/backup-install.sh`
 - **依存**: サーバに空きを測る部品（D26（仮）: `sysinfo` の `disk` だけ。PC の収集アプリで既に使っている crate）。`tools/check-licenses.sh`・`tools/check-vulns.sh` に通す
 - **走っている change との重なり**:
