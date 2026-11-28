@@ -53,8 +53,9 @@ impl ApiVersions {
         Self::parse(VERSIONS_JSON).expect("docs/satellite-api/versions.json が版の一覧の形でない")
     }
 
-    /// 道の区切り `v<大きい版>` に当たる、一覧の版。字面が一字一句同じものだけ。
-    fn of_segment(&self, segment: &str) -> Option<&ApiVersion> {
+    /// `path` が指す、一覧の版。`/satellite/` の次の区切りが `v<大きい版>` と一字一句同じものだけ。
+    fn of_path(&self, path: &str) -> Option<&ApiVersion> {
+        let segment = path.strip_prefix("/satellite/")?.split('/').next()?;
         self.versions
             .iter()
             .find(|version| segment == format!("v{}", version.major))
@@ -71,11 +72,9 @@ impl ApiVersions {
             .collect()
     }
 
-    /// `path` が外す日を持つ版の道（`/satellite/v<大きい版>/…`）なら、`Sunset` の見出しの値
-    /// （その日の 00:00 UTC の IMF-fixdate。D12）。
+    /// `path` が外す日を持つ版の道なら、`Sunset` の見出しの値（その日の 00:00 UTC の IMF-fixdate。D12）。
     fn sunset_header_for(&self, path: &str) -> Option<HeaderValue> {
-        let (segment, _) = path.strip_prefix("/satellite/")?.split_once('/')?;
-        let date = self.of_segment(segment)?.sunset?;
+        let date = self.of_path(path)?.sunset?;
         let value = date.format("%a, %d %b %Y 00:00:00 GMT").to_string();
         HeaderValue::from_str(&value).ok()
     }
@@ -122,12 +121,7 @@ pub struct SatelliteUnsupportedVersion {
 /// 資格情報の判定は読み出しの記録の middleware が先に済ませている。契約の口ではない。
 pub(crate) async fn unmatched(State(app): State<App>, uri: Uri) -> Response {
     let versions = app.satellite_versions();
-    let served = uri
-        .path()
-        .strip_prefix("/satellite/")
-        .and_then(|rest| rest.split('/').next())
-        .and_then(|segment| versions.of_segment(segment));
-    if served.is_some() {
+    if versions.of_path(uri.path()).is_some() {
         return refusal(StatusCode::NOT_FOUND, "not_found");
     }
     let body = SatelliteUnsupportedVersion {

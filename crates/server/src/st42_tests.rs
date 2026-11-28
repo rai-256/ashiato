@@ -714,6 +714,8 @@ async fn st42_version_with_sunset_adds_the_header_to_refusals() {
     for (method, uri, bearer, status) in [
         (Method::GET, "/satellite/v1/me", Some(TOKEN), 403),
         (Method::GET, "/satellite/v1/nothing", value, 404),
+        // 版の後ろに道の無い求めも、受ける版の道（`not_found`）
+        (Method::GET, "/satellite/v1", value, 404),
         (Method::POST, "/satellite/v1/me", value, 405),
     ] {
         let answer = send(&app, method, uri, bearer, None).await;
