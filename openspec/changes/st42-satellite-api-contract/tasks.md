@@ -41,7 +41,7 @@
 
 ## Task 2: 確かめる口と、衛星向けの道の断り・読み出しの記録（D5・D6・D13）
 
-- [ ] 2.1 `GET /satellite/v1/me` を `lib.rs` の router に字面の `.route(` で足す（`.nest(` を使わない）。応答は D6 の形（`{"satellite": {"id", "name"}, "api_versions": [{"version", "sunset"}]}`）で、ほかの欄を持たない。
+- [x] 2.1 `GET /satellite/v1/me` を `lib.rs` の router に字面の `.route(` で足す（`.nest(` を使わない）。応答は D6 の形（`{"satellite": {"id", "name"}, "api_versions": [{"version", "sunset"}]}`）で、ほかの欄を持たない。
   `access_log::middleware` を直す: 衛星向けの道（`/satellite` そのものか `/satellite/` で始まる経路。`/satellites…` は含まない）では、衛星の資格情報を通し、API の合言葉・画面のログインは 403 `{"error": "not_satellite"}`、資格情報無し・認められないものは 401 `{"error": "unauthorized"}`（どちらも `application/json`）。
   この道だけ、行はハンドラの後に返す状態で書き、書けなければ応答を捨てて 500 `{"error": "internal"}`（D13）。ほかの経路の衛星の 403（本文 `forbidden`）・内部の口の 401 / 403 の本文・ハンドラの前に書く動きは変えない。
   `SatelliteApiDoc` にこの口を載せる（401・403 の応答と断りの型を付ける）。`docs/satellite-api/v1/openapi.json` を bin で書き出してコミットする
