@@ -122,7 +122,7 @@
 - 根拠: A PR sets `.versions[0].sunset` (or adds a version) and changes nothing else → `changes.sh code` returns 1 → the release numbering (ST61) and the Windows server-zip run treat it as non-product, yet the shipped server now sends a `Sunset` header and a different `api_versions` list.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
-- 処置: fixed D10
+- 処置: fixed D15 仮
 - 判定: NOT ADDRESSED（re-review 1 @b60dd694c31ef973c5baf9bafbe120e3b703f38c）: changes.sh と ci.yml の windows 判定は直ったが、tools/release/windows-build-key.sh:17-24 の除外 'docs/*' が versions.json に当たり鍵が変わらない。PR の run は ci.yml package-windows の id: reuse で前の組み立てを引いて package.sh を飛ばすので、install-windows が古い一覧を埋め込んだ zip を試して緑になりうる。:15 のコメントと :490-495 の自己試験・Requirement も合わせる必要がある
 
 ## R7. The contract for `GET /satellite/v1/me` does not list a 500 response, although the server returns 500 `{"error":"internal"}` on this route. Both the middleware (access-log write failure) and the handler (DB failure) produce it, and the page's refusal table lists `internal` 500. Fix: add `(status = 500, description = ..., body = SatelliteRefusal)` to the `utoipa::path` responses and regenerate the docs.
@@ -155,3 +155,4 @@
 - 成果物: .github/workflows/ci.yml
 - 根拠: .github/workflows/ci.yml:162（re-review 1 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed D10

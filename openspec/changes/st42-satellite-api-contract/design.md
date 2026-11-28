@@ -138,7 +138,8 @@
 - `tools/release/changes.sh` に新しい判定 `satellite`（`^docs/satellite-api/`・`^README\.md$`・`^CONTRIBUTING\.md$`・この台本と `changes.sh` 自身に触れたら真）を足し、`changes` の job の出力に `satellite` を足し、`rust` の job の `if` を `code || satellite` にする。
   `code` の意味（製品に触れたか。ST61 が番号を付ける判定に使う）は変えない（review/spec.md R17・R18）。
   ただし版の一覧 `docs/satellite-api/versions.json` はサーバに埋め込まれ（D8）、受ける版と `Sunset` を決めるので、`code` と `windows` の判定に製品として数える（review/code.md R6。tasks 8.1 の「`code` は変えない」からの逸れ）
-- CI の比べる相手が commit でない（main への force-push の後の 0000… など）ときは、ci.yml の手順が 1 つ前の commit（`HEAD^`）を渡す。台本の「読めなければ落とす」は変えない（review/code.md R8）
+- CI の比べる相手が commit でない（main への force-push の後の 0000… など）ときは、ci.yml の手順が 1 つ前の commit（`HEAD^`）と、それより前で最後に配った印（`v*`。無ければ `HEAD^` だけ）の両方で台本を走らせ、どちらかが落ちれば落とす。そう比べたことを run の警告（`::warning`）にも出す。台本の「読めなければ落とす」は変えない（review/code.md R8・R10）。
+  印より後・`HEAD^` より前の commit ごとの比べは無い（印の間の版の上げ下げを 1 つずつは見ない）。force-push で前の main の run の相手が消えた場面だけの代償
 
 反転条件: `rust` の job が重くなりすぎたら、印の取り寄せと一緒に別の job へ移す（印を取り寄せない job に置くと、印が 0 個に見えて外す規則が黙って通る）。
 
@@ -176,6 +177,15 @@
 
 反転条件: 版の受け口の 404 を `forbidden` と読むのが読み手を誤らせると分かったら、CHECK に `not_found` を足す移行を作る（`migrations/ORDER` の末尾）。
 5xx を `ok` と読むのが読み手を誤らせると分かったら、同じく CHECK に `error` を足す移行を作り、`access_log::satellite_outcome` で 5xx をそこへ写す。
+
+### D15（仮）. 版の一覧は、Windows の配布物の組み立ての鍵に入れる（review/code.md R6）
+
+- `tools/release/windows-build-key.sh` に `KEEP_PATHS`（完全一致）を置き、除くパス（`docs/*` など 6 つ。CH17 の Requirement）に当たっても `docs/satellite-api/versions.json` は鍵に入れる。同じ置き場の契約の写しとページは除いたまま
+- 版の一覧はサーバに埋め込まれる（D8）ので、一覧だけを変えた PR で前の組み立てを使い回すと、古い一覧の配布物でインストールの試験が緑になる。`changes.sh code` と `windows` の判定（D10）と同じ向きに揃える
+- 分布の Requirement「PR の CI は、組み立ての入力が同じ Windows の配布物を使い回し…」の除くものの文を、この 1 つを除かない形に改める（`specs/distribution/spec.md` の MODIFIED。CH26 が同じ Requirement を書き直しているので、archive で 3-way に合わせる）
+- 失わない側: 鍵が変わる場面が増えるだけで、使い回しが減る（組み直しが走る）。使い回して古い一覧を試すことは無くなる。費用は一覧だけの PR で Windows の組み立てが 1 回走ること
+
+反転条件: 版の一覧を `docs/` の外へ移したら、`KEEP_PATHS` の行を外す。組み立てが読む `docs/` の下のファイルが増えたら、同じ一覧に足す（除くパスを広げ直さない）。
 
 ### D14. 載せないもの（聞かない既定 4・5）
 
