@@ -118,10 +118,10 @@
 
 ## Task 9: 全体の確かめ
 
-- [ ] 9.1 サーバの試験の全体が通る
+- [x] 9.1 サーバの試験の全体が通る
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server'` rc=0
   絞った検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st42_ && test "$(cargo test -p ashiato-server st42_ -- --list 2>/dev/null | grep -c ": test$")" -ge 22'` rc=0
-- [ ] 9.2 内部の口の契約と、許諾・境界の検査が変わらず通る
+- [x] 9.2 内部の口の契約と、許諾・境界の検査が変わらず通る
   検証: `scripts/quiet-run openapi -- tools/check-openapi.sh` rc=0 / `tools/check-spdx.sh --self-test` rc=0 / `tools/check-spdx.sh` rc=0 / `scripts/quiet-run clippy -- cargo clippy -p ashiato-server --all-targets -- -D warnings` rc=0
-- [ ] 9.3 spec の Scenario の印がすべて試験にある
+- [x] 9.3 spec の Scenario の印がすべて試験にある
   検証: `python3 scripts/check_scenarios.py . st42-satellite-api-contract` rc=0
