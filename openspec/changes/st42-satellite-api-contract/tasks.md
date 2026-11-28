@@ -64,7 +64,7 @@
 
 ## Task 4: 経路の試験と許可の一覧の試験を、2 つの契約の和で見る（D11）
 
-- [ ] 4.1 `satellite_routes_tests::every_route_refuses_satellite` を直す: 403 で断ることを見る口は内部の契約の口だけにし、経路の集合の一致は新しい試験に移す。`.merge(` `.nest(` `.nest_service(` の禁止は残す。
+- [x] 4.1 `satellite_routes_tests::every_route_refuses_satellite` を直す: 403 で断ることを見る口は内部の契約の口だけにし、経路の集合の一致は新しい試験に移す。`.merge(` `.nest(` `.nest_service(` の禁止は残す。
   `// Scenario: 衛星の資格情報では、資格情報の要らない口のほかに 2xx を返す口が無い` の印は名前を変えない。
   `collector_scope_tests` の「API の説明に載る口」を回す試験に衛星向けの契約の口を加え、API の合言葉で 403 になることを見る（許可の一覧に足さない）。
   新しい試験（`crates/server/src/st42_tests.rs`。名前は `st42_routes_` で始める）: `サーバの経路は、2 つの契約の口と生存確認と版の受け口を合わせたものにちょうど一致する`（`lib.rs` の `.route(` の path の集合が「内部の契約の path ∪ 衛星向けの契約の path ∪ `/healthz` ∪ 受け口の 3 本」と一致。`/selftest/panic` は今の試験と同じく除く）・
@@ -72,7 +72,7 @@
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server satellite_routes && test "$(cargo test -p ashiato-server satellite_routes -- --list 2>/dev/null | grep -c ": test$")" -ge 2'` rc=0 /
   `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server collector_scope && test "$(cargo test -p ashiato-server collector_scope -- --list 2>/dev/null | grep -c ": test$")" -ge 1'` rc=0 /
   `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st42_routes_ && test "$(cargo test -p ashiato-server st42_routes_ -- --list 2>/dev/null | grep -c ": test$")" -ge 2'` rc=0
-- [ ] 4.2 ST29・ST44 の衛星と資格情報・許可の一覧・読み出しの記録の試験が変わらず通る（どの絞り込みも 1 本以上あることを `-- --list` で見る）
+- [x] 4.2 ST29・ST44 の衛星と資格情報・許可の一覧・読み出しの記録の試験が変わらず通る（どの絞り込みも 1 本以上あることを `-- --list` で見る）
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; for p in satellite_ access_log collector_scope; do scripts/quiet-run ct -- cargo test -p ashiato-server "$p" || exit 1; test "$(cargo test -p ashiato-server "$p" -- --list 2>/dev/null | grep -c ": test$")" -ge 1 || exit 1; done'` rc=0
 
 ## Task 5: ページ・LICENSE・README と CONTRIBUTING、検査の台本の土台（D2・D3・D10 の 1〜3）
