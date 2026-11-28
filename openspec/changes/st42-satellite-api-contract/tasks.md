@@ -110,7 +110,7 @@
 
 ## Task 8: CI の配線と、置き場だけの PR でも検査が走ること（D10）
 
-- [ ] 8.1 `tools/release/changes.sh` に新しい判定 `satellite`（`^docs/satellite-api/`・`^README\.md$`・`^CONTRIBUTING\.md$`・`^tools/check-satellite-contract\.sh$`・`^tools/release/changes\.sh$` に触れたら真）を足す。`code` と `deps` は変えない。
+- [x] 8.1 `tools/release/changes.sh` に新しい判定 `satellite`（`^docs/satellite-api/`・`^README\.md$`・`^CONTRIBUTING\.md$`・`^tools/check-satellite-contract\.sh$`・`^tools/release/changes\.sh$` に触れたら真）を足す。`code` と `deps` は変えない。
   `.github/workflows/ci.yml` の `changes` の job に出力 `satellite` を足し、`rust` の job の `if` を `needs.changes.outputs.code == 'true' || needs.changes.outputs.satellite == 'true'` にする（比べる相手が引けず「全部走らせる」ときは `satellite` も真）。
   `rust` の job の `./tools/check-contract-version.sh` の後に `./tools/check-satellite-contract.sh --self-test` と `./tools/check-satellite-contract.sh --base "$SATELLITE_BASE"`（`changes` の job と同じ比べる相手）を足す（印を取り寄せた後。D10 の反転条件）。ほかの行は変えない
   `--self-test`: `衛星向けの契約の置き場か README・CONTRIBUTING だけを変えた PR でもサーバの検査の job が走る`・`衛星向けの契約の置き場だけの変更は、製品に触れた変更に数えない`
