@@ -96,3 +96,37 @@
 見ていない範囲: 本物の待ち受け（tailscale serve・TLS）越しの求め、`crates/server/src/bin/satellite_api.rs` と `tools/check-satellite-contract.sh` の文書の生成（入力はコードが作る契約と木の中のファイルだけで、外から届く値は無いことまでを確かめ、出力の整形は辿っていない）
 
 指摘なし
+
+## /code-review（4d661a3..e6769e3）
+
+見た: Claude Code の組み込みの `/code-review`（5 件）。写しは scripts/code_review_record.py
+
+## R5. The access log records failed satellite requests as successful. The outcome mapping in `satellite_request` sends every status other than 401/403/404/405 to the "ok" branch, and that includes the 500 `internal` that `me_get` returns when its DB lookup fails. Fix: map 5xx (and any other non-2xx) to a non-ok outcome that the CHECK constraint allows, or match only 2xx to "ok" and handle anything else explicitly.
+- 成果物: crates/server/src/access_log.rs:193
+- 根拠: The `SELECT identifier, name FROM core.satellite` query in `me_get` fails (connection drop) → the handler returns 500 {"error":"internal"} → the access_log row says outcome='ok', status=500. Anyone auditing "who read what" by outcome counts it as a successful read.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R6. A PR that changes only `docs/satellite-api/versions.json` does not count as a product change. The file is embedded into the server binary with `include_str!`, and it decides which versions are served, the `api_versions` list and the `Sunset` header. But `code()` excludes everything under `docs/`, and the `windows` check in ci.yml also skips `docs/satellite-api/`. Fix: treat `docs/satellite-api/versions.json` as `code` (and in the windows `has` check), or move the file out of `docs/`.
+- 成果物: tools/release/changes.sh:7
+- 根拠: A PR sets `.versions[0].sunset` (or adds a version) and changes nothing else → `changes.sh code` returns 1 → the release numbering (ST61) and the Windows server-zip run treat it as non-product, yet the shipped server now sends a `Sunset` header and a different `api_versions` list.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R7. The contract for `GET /satellite/v1/me` does not list a 500 response, although the server returns 500 `{"error":"internal"}` on this route. Both the middleware (access-log write failure) and the handler (DB failure) produce it, and the page's refusal table lists `internal` 500. Fix: add `(status = 500, description = ..., body = SatelliteRefusal)` to the `utoipa::path` responses and regenerate the docs.
+- 成果物: crates/server/src/satellite_api.rs:196
+- 根拠: A satellite author generates a client from openapi.json → a 500 with a JSON body is an undeclared status, so strict generated clients raise a generic or unknown-response error instead of decoding the `SatelliteRefusal` body.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R8. The satellite contract step fails outright when the base commit cannot be resolved, but the `changes` job handles the same case by running everything. `SATELLITE_BASE` comes from `github.event.before`, which is the all-zero sha after a force-push to main and can also point to a commit that no longer exists. Fix: fall back to the merge-base, or skip the compatibility comparison with a message when the base is not a commit, as `changes` does.
+- 成果物: .github/workflows/ci.yml:158
+- 根拠: A force-push to main gives `before` = 0000000… (or an unreachable sha) → `changes` prints 'base が引けないので全部走らせる' → `rust` runs → `check-satellite-contract.sh --base 0000…` hits ng '比べる相手を読めない' → CI goes red with no real contract problem.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R9. The compatibility check never looks at `enum` on response fields, so adding or removing a response enum value passes silently. design D9 says to add this rule "when response enums start being used", but nothing detects that moment. Fix: report any `enum` difference on response places as breaking now, or fail when a response `enum` appears, so the rule cannot be forgotten.
+- 成果物: tools/check-satellite-contract.sh:260
+- 根拠: A later Story changes a response field to `enum: ["a","b"]` and then adds "c" in the same major version → no breaking change and no minor-bump error is reported → a satellite with an exhaustive match breaks.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
