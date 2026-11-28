@@ -78,3 +78,21 @@
 - 結論: 不一致（4 件。R1〜R4）。検証コマンドは 12/12 が rc=0 で本数も下限以上だが、検査の外側（R1・R2）と、Scenario と試験の階層のずれ（R3・R4）がある。記録が失われる型は無い
 - 確かめた範囲: tasks の全検証コマンドとサーバの全試験・clippy を実行。手 1 は Sunset・6 か月・LICENSE を python と別の写しで計算し直した。手 2・4 は本物の契約を壊した材料と、使い捨ての worktree で壊したコード・台本を当てた（材料 7・コード 4・台本 6 の 17 通り。どれも落ちた）。Rust 試験の差分と自己試験の本体を Scenario ごとに読み、手 6 は版の番号と 500 の記録を実測した。手 7 は pending が空
 - 見ていない範囲: GitHub Actions の実際の動き（`SATELLITE_BASE` の値・`satellite` の判定での job の起動）・本物の配った印（`v*` は 0 個）での外す規則・`gh api /markdown` での整形（premises P3）・クライアントの切断や資格情報の照会の失敗（`LookupFailed`）で行が残らない経路
+
+## security review（4d661a3..8b81877）
+
+見た経路:
+- 衛星の資格情報 → `refresh_cookie`（判定を 1 回）→ `access_log::middleware` → `is_satellite_path` → `satellite_request` → `me_get`（自分の `core.satellite` の行の `identifier`・`name` と版の一覧だけ）→ 行を書いてから応答（4）
+- 衛星の資格情報 → 内部の口（`ApiDoc` の全口・`/satellites…` の管理の口・`/api` 付き）→ `Verdict::Forbidden` の 403。ハンドラを呼ばない（4）
+- 資格情報なし・API の合言葉・画面のログイン → `/satellite`・`/satellite/`・`/satellite/{*rest}`・`/satellite/v1/me` の全メソッド → 401 `unauthorized` / 403 `not_satellite`。版・道の判定より先（4）
+- 道の字面のずらし（`/satellite/../stays`・`..%2F`・`%2e%2e`・`;x`・`//satellite`・`%2F`・大文字）→ 受け口で 404 か、衛星の道に当たらず既存の fallback。内部の口のハンドラへ抜ける形は無い（4）
+- 受け口の 404 の本文と読み出しの記録 → 届いた道の文字列を返さず、行の `route` は `MatchedPath`（`/satellite/{*rest}`）（2: access_log.rs `satellite_request`・satellite_api.rs `unmatched`。既存の試験 `st42_version_unlisted_request_leaves_one_row_without_the_path` が rc=0）
+- ログ → `warn_unauthorized` は `credential_present` の真偽だけ、`internal_at("satellite_api.me", …)` は SQLSTATE だけ。資格情報の値・衛星の名前は出ない（2: access_log.rs `warn_unauthorized`・lib.rs `internal_at`）
+- `Sunset` の見出し → 値は埋め込んだ `versions.json` の日付からだけ作り、求めの値を写さない（2: satellite_api.rs `sunset_header_for`）
+- CI → `SATELLITE_BASE` は `env:` で渡し、`run:` の中に式を直に埋めない。新しい送信先・待ち受け・依存（Cargo.toml / lock / package.json）は無い（2: `.github/workflows/ci.yml` の差分・`git diff --stat`）
+安全の決め手: 衛星の資格情報で 2xx を得られるのは `/satellite/v1/me` だけで、返すのは自分の識別子・名前と版の一覧だけ（記録の中身を返す口は衛星の道に無く、内部の口はすべて 403）—— 確かさ 4。
+  仮の試験（`st42_tests.rs` の末尾に一時的に足して走らせ、元に戻した）で 衛星・資格情報なし・API の合言葉 × 19 の URI ＋ 5 メソッドを `router()` に通した: 衛星の 200 は `/satellite/v1/me`（`/api` 付き・`?x=1` 付きを含む）の `{"satellite":{"id":"dev.example.booklog","name":"読書ログ"},"api_versions":[…]}` だけ、`/stays` `/export` `/attributes` `/satellites` は 403 `forbidden`、資格情報なしの衛星の道はすべて 401 `{"error":"unauthorized"}`。
+  あわせて `cargo test -p ashiato-server --lib -- every_route_refuses_satellite st44_routes_api_token_outside_403 st42_` が 30 passed（`every_route_refuses_satellite`・`st44_routes_api_token_outside_403`・`st42_routes_match_both_contracts_health_and_version_catchers` を含む）
+見ていない範囲: 本物の待ち受け（tailscale serve・TLS）越しの求め、`crates/server/src/bin/satellite_api.rs` と `tools/check-satellite-contract.sh` の文書の生成（入力はコードが作る契約と木の中のファイルだけで、外から届く値は無いことまでを確かめ、出力の整形は辿っていない）
+
+指摘なし
