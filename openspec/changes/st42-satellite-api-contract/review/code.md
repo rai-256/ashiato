@@ -142,6 +142,7 @@
 - 処置: fixed D10
 - 判定: ADDRESSED（re-review 1 @b60dd694c31ef973c5baf9bafbe120e3b703f38c）
 - 判定: ADDRESSED（re-review 2 @167ee101f62b4b5ef06fad9aadce234c2432397f）
+- 判定: ADDRESSED（re-review 3 @287a1705eca60381f2609bd0e39d4fac6ef9e665）
 
 ## R9. The compatibility check never looks at `enum` on response fields, so adding or removing a response enum value passes silently. design D9 says to add this rule "when response enums start being used", but nothing detects that moment. Fix: report any `enum` difference on response places as breaking now, or fail when a response `enum` appears, so the rule cannot be forgotten.
 - 成果物: tools/check-satellite-contract.sh:260
@@ -159,3 +160,21 @@
 - kind: technical
 - 処置: fixed D10
 - 判定: NOT ADDRESSED（re-review 2 @167ee101f62b4b5ef06fad9aadce234c2432397f）: ::warning（.github/workflows/ci.yml:180）で痕跡は残るが、検出の欠けは残る。v* の印が無いと bases は HEAD^ だけ（ci.yml:174-179。この checkout の git tag -l 'v*' は 0 件）で、比べる範囲は直し前と同じ。印があっても、印より後に足して HEAD^ より前に消した口や、1.1→1.0 の引き下げ（印が 1.0）は緑になる。D10 は代償として書いたが、処置は fixed のまま。
+- 判定: ADDRESSED（re-review 3 @287a1705eca60381f2609bd0e39d4fac6ef9e665）
+
+## settle_review（re-review 3 @287a170）: 処置の直しが新しく壊したもの
+
+## R11. 相手の一覧を作る git の失敗が握りつぶされる。手順は bash -e で pipefail が無く、`{ git rev-parse HEAD^; git log …; } | awk` の終了コードは awk のもの。git log が失敗すると HEAD^ だけと比べて緑、両方失敗すると一覧が空でループが回らず exit 0（直し前は rev-parse の失敗で落ちた）。set -o pipefail と && か別々の代入にする。
+- 成果物: .github/workflows/ci.yml
+- 根拠: .github/workflows/ci.yml:173（re-review 3 の New Breakage。Minor）
+- kind: technical
+
+## R12. 大きい版を正しく外した後は、代わりの経路がいつも赤になる。check_removed は notice を比べる相手の一覧から読む（tools/check-satellite-contract.sh:465-475, :533）ので、履歴にある notice を入れる前の状態（今の versions.json は notice: null）が「notice が無い」で落ちる。今の木では起きない。
+- 成果物: .github/workflows/ci.yml
+- 根拠: .github/workflows/ci.yml:173（re-review 3 の New Breakage。Minor）
+- kind: technical
+
+## R13. 「main が取ったどの状態の口・版とも比べる」は言い過ぎ。一覧は新しい HEAD^ の first-parent の履歴なので、force-push が履歴から落とした状態（口を足した commit の巻き戻しなど）は相手に入らず緑になる。この限界が代償として書かれていない。
+- 成果物: openspec/changes/st42-satellite-api-contract/design.md
+- 根拠: openspec/changes/st42-satellite-api-contract/design.md:77（re-review 3 の New Breakage。Minor）
+- kind: technical
