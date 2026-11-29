@@ -627,7 +627,7 @@ mod run {
         }
 
         /// 設定のファイル（`server.json`）の中身。
-        fn settings(&self) -> BTreeMap<String, String> {
+        pub(super) fn settings(&self) -> BTreeMap<String, String> {
             let url = |role: &str, pw: &str| {
                 let scheme = "postgres";
                 format!("{scheme}://{role}:{pw}@127.0.0.1:5999/ashiato")
@@ -657,7 +657,15 @@ mod run {
         }
 
         fn config_from(&self, settings: &BTreeMap<String, String>) -> BackupConfig {
-            let mut config = BackupConfig::from_values(Channel::Official, settings).unwrap();
+            self.config_for(Channel::Official, settings)
+        }
+
+        pub(super) fn config_for(
+            &self,
+            channel: Channel,
+            settings: &BTreeMap<String, String>,
+        ) -> BackupConfig {
+            let mut config = BackupConfig::from_values(channel, settings).unwrap();
             let space = self.space.clone();
             config.space = Arc::new(move |_| Some(*space.lock().unwrap()));
             config
@@ -1865,5 +1873,616 @@ mod keep {
         let space = (config.space)(&site.path("state")).unwrap();
 
         assert!(space.total > 0 && space.free <= space.total);
+    }
+}
+
+/// 予定の仕事（Task 5）。本物の見直しの繰り返し（`backup::watch`）を起こし、`tokio` の時計を 60 秒ずつ進めて、
+/// 差し込んだ壁時計を 1 分ずつ動かす。道具は偽物、DB はテスト用。
+#[cfg(unix)]
+mod sched {
+    use std::collections::BTreeMap;
+    use std::fs;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    use ashiato_build_stamp::Channel;
+    use chrono::{DateTime, TimeDelta, Utc};
+    use tokio::sync::watch;
+
+    use super::put;
+    use super::run::Site;
+    use crate::backup::plan::{SetKind, GIB};
+    use crate::backup::run::{
+        read_status, run_once, scan_sets, BackupConfig, CompletedSet, DriveSpace, FailureReason,
+    };
+    use crate::purge_compaction::{self, MaintenanceLock, POLL};
+    use crate::purge_compaction_tests::{erase_body, filenodes, settle};
+
+    /// 日本時間の時刻。2026-11-29 は日曜、11-30 は月曜。
+    fn jst(text: &str) -> DateTime<Utc> {
+        format!("{text}+09:00").parse().unwrap()
+    }
+
+    /// 本当の時間で少し待つ（`tokio` の時計は止めたまま）。
+    async fn real_sleep() {
+        tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(5)))
+            .await
+            .unwrap();
+    }
+
+    async fn real_wait(what: &str, done: impl Fn() -> bool) {
+        let started = Instant::now();
+        while !done() {
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "{what} が来ない"
+            );
+            real_sleep().await;
+        }
+    }
+
+    /// `tokio` の時計を止め、`advance` だけで進むようにする。返した値を持つ間は、DB や道具を待っていても
+    /// 時計が勝手に飛ばない（走っている別スレッドの仕事がある間、`tokio` は時計を自動で進めない）。
+    fn freeze() -> mpsc::Sender<()> {
+        tokio::time::pause();
+        let (hold, released) = mpsc::channel::<()>();
+        drop(tokio::task::spawn_blocking(move || released.recv()));
+        hold
+    }
+
+    /// 長さ `wait` の待ちが 1 回明けるだけ時計を進める（`tokio` の待ちは次のミリ秒に切り上がる）。
+    async fn pass(wait: Duration) {
+        tokio::time::advance(wait + Duration::from_millis(1)).await;
+    }
+
+    /// 起きているサーバの予定の仕事。落とすと止まる。
+    struct Server<'a> {
+        site: &'a Site,
+        reviews: watch::Receiver<u64>,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    impl Drop for Server<'_> {
+        fn drop(&mut self) {
+            self.task.abort();
+        }
+    }
+
+    impl<'a> Server<'a> {
+        /// 壁時計を `at` にして起こす（最初の見直しは待たない）。
+        fn spawn_at(site: &'a Site, at: &str, config: BackupConfig, lock: MaintenanceLock) -> Self {
+            *site.now.lock().unwrap() = jst(at);
+            let (count, reviews) = watch::channel(0_u64);
+            let task = tokio::spawn(crate::backup::watch(
+                site.pool.clone(),
+                config,
+                lock,
+                site.clock(),
+                move || count.send_modify(|n| *n += 1),
+            ));
+            Self {
+                site,
+                reviews,
+                task,
+            }
+        }
+
+        /// 起こして、最初の見直しが終わるまで待つ。
+        async fn boot(site: &'a Site, at: &str) -> Server<'a> {
+            Self::boot_with(site, at, site.config(), MaintenanceLock::default()).await
+        }
+
+        async fn boot_with(
+            site: &'a Site,
+            at: &str,
+            config: BackupConfig,
+            lock: MaintenanceLock,
+        ) -> Server<'a> {
+            let mut server = Self::spawn_at(site, at, config, lock);
+            server.reviewed().await;
+            server
+        }
+
+        async fn reviewed(&mut self) {
+            let reviews = &self.reviews;
+            real_wait("見直し", || reviews.has_changed().unwrap()).await;
+            self.reviews.mark_unchanged();
+        }
+
+        /// 壁時計を `at` にして、`tokio` の時計を見直し 1 回分進める。
+        async fn tick(&mut self, at: DateTime<Utc>) {
+            *self.site.now.lock().unwrap() = at;
+            pass(POLL).await;
+            self.reviewed().await;
+        }
+
+        /// 壁時計を 1 分ずつ `until` まで進める。
+        async fn run_until(&mut self, until: &str) {
+            let until = jst(until);
+            loop {
+                let now = *self.site.now.lock().unwrap();
+                if now >= until {
+                    break;
+                }
+                self.tick(now + TimeDelta::minutes(1)).await;
+            }
+        }
+    }
+
+    /// 予定の前に取れていた組を置く（予定を通さず 1 回取る）。
+    async fn earlier_set(site: &Site, at: &str, kind: SetKind) -> CompletedSet {
+        *site.now.lock().unwrap() = jst(at);
+        run_once(&site.pool, &site.config(), kind, &site.clock())
+            .await
+            .unwrap()
+    }
+
+    fn sets(site: &Site) -> Vec<CompletedSet> {
+        match scan_sets(&site.sets_dir()) {
+            Ok(scan) => scan.sets,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => panic!("組の置き場を読めない: {e}"),
+        }
+    }
+
+    fn taken_at(sets: &[CompletedSet]) -> Vec<DateTime<Utc>> {
+        sets.iter().map(|s| s.manifest.taken_at).collect()
+    }
+
+    /// 組の置き場の直下に何も無い（取り始めてもいない）か、`expected` 個だけ。
+    fn folder_count(site: &Site) -> usize {
+        fs::read_dir(site.sets_dir()).map_or(0, Iterator::count)
+    }
+
+    // Scenario: 平日の 2:00 に増分の組が取れる
+    #[tokio::test]
+    async fn st30_sched_weekday_two_oclock_takes_an_incremental() {
+        let site = Site::new().await;
+        let sunday = earlier_set(&site, "2026-11-29T02:00:00", SetKind::Full).await;
+        let _hold = freeze();
+        let mut server = Server::boot(&site, "2026-11-30T01:58:00").await;
+
+        server.run_until("2026-11-30T01:59:00").await;
+        assert_eq!(sets(&site).len(), 1, "取る時刻の前に取った");
+        server.run_until("2026-11-30T02:05:00").await;
+
+        let taken = sets(&site);
+        assert_eq!(taken.len(), 2);
+        assert_eq!(taken[1].manifest.kind, SetKind::Incremental);
+        assert_eq!(
+            taken[1].manifest.depends_on.as_deref(),
+            Some(sunday.name.as_str())
+        );
+        assert_eq!(taken[1].manifest.taken_at, jst("2026-11-30T02:00:00"));
+    }
+
+    // Scenario: 日曜の 2:00 には完全だけが取れる
+    #[tokio::test]
+    async fn st30_sched_sunday_takes_only_a_full() {
+        let site = Site::new().await;
+        earlier_set(&site, "2026-11-28T02:00:00", SetKind::Full).await;
+        let _hold = freeze();
+        let mut server = Server::boot(&site, "2026-11-29T01:59:00").await;
+
+        server.run_until("2026-11-29T06:00:00").await;
+
+        let taken = sets(&site);
+        assert_eq!(taken.len(), 2);
+        assert_eq!(taken[1].manifest.kind, SetKind::Full);
+        assert_eq!(taken[1].manifest.taken_at, jst("2026-11-29T02:00:00"));
+        assert_eq!(folder_count(&site), 2, "増分も取り始めている");
+    }
+
+    // Scenario: 2:00 に止まっていた PC は、起動の 10 分後に取る
+    #[tokio::test]
+    async fn st30_sched_boot_after_the_hour_waits_ten_minutes() {
+        let site = Site::new().await;
+        earlier_set(&site, "2026-11-29T02:00:00", SetKind::Full).await;
+        let _hold = freeze();
+        let mut server = Server::boot(&site, "2026-11-30T08:00:00").await;
+
+        server.run_until("2026-11-30T08:09:00").await;
+        assert_eq!(folder_count(&site), 1, "8:10 より前に始めた");
+        server.run_until("2026-11-30T08:11:00").await;
+
+        let taken = sets(&site);
+        assert_eq!(taken.len(), 2);
+        let at = taken[1].manifest.taken_at;
+        assert!(jst("2026-11-30T08:10:00") <= at && at <= jst("2026-11-30T08:11:00"));
+    }
+
+    // Scenario: 眠りから覚めて取る時刻を過ぎていれば、次の見直しで取る
+    #[tokio::test]
+    async fn st30_sched_wake_after_the_hour_takes_at_the_next_review() {
+        let site = Site::new().await;
+        earlier_set(&site, "2026-11-29T02:00:00", SetKind::Full).await;
+        let _hold = freeze();
+        let mut server = Server::boot(&site, "2026-11-30T01:00:00").await;
+        assert_eq!(folder_count(&site), 1);
+
+        server.tick(jst("2026-11-30T09:00:00")).await;
+
+        assert_eq!(taken_at(&sets(&site))[1..], [jst("2026-11-30T09:00:00")]);
+    }
+
+    // Scenario: 3 日逃しても、取り直しは 1 回
+    #[tokio::test]
+    async fn st30_sched_three_missed_days_are_retaken_once() {
+        let site = Site::new().await;
+        earlier_set(&site, "2026-11-29T02:00:00", SetKind::Full).await;
+        let _hold = freeze();
+        let mut server = Server::boot(&site, "2026-12-03T08:00:00").await;
+
+        server.run_until("2026-12-03T09:00:00").await;
+
+        assert_eq!(sets(&site).len(), 2);
+        assert_eq!(folder_count(&site), 2);
+    }
+
+    // Scenario: 日曜の完全を逃したら、次の回は完全
+    #[tokio::test]
+    async fn st30_sched_missed_sunday_full_is_taken_next() {
+        let site = Site::new().await;
+        earlier_set(&site, "2026-11-22T02:00:00", SetKind::Full).await;
+        let saturday = earlier_set(&site, "2026-11-28T02:00:00", SetKind::Incremental).await;
+        assert_eq!(saturday.manifest.kind, SetKind::Incremental);
+        let _hold = freeze();
+        // 日曜の 2:00 の前から月曜の 2:00 の前まで止まっていた
+        let mut server = Server::boot(&site, "2026-11-30T01:50:00").await;
+        assert_eq!(sets(&site).len(), 2);
+
+        server.run_until("2026-11-30T02:00:00").await;
+
+        let taken = sets(&site);
+        assert_eq!(taken.len(), 3);
+        assert_eq!(taken[2].manifest.kind, SetKind::Full);
+    }
+
+    /// 原本の段の手前で止まる組み立てと、その印の場所。
+    fn paused_config(site: &Site) -> (BackupConfig, std::path::PathBuf) {
+        let mark = site.path("pause");
+        let mut settings: BTreeMap<String, String> = site.settings();
+        settings.insert(
+            "ASHIATO_SERVER_TEST_BACKUP_PAUSE".to_owned(),
+            mark.display().to_string(),
+        );
+        (site.config_for(Channel::Official, &settings), mark)
+    }
+
+    /// 組を書く途中で止まるところまで進める。
+    async fn start_a_paused_round(
+        site: &Site,
+        lock: MaintenanceLock,
+    ) -> (Server<'_>, std::path::PathBuf) {
+        let (config, mark) = paused_config(site);
+        let server = Server::boot_with(site, "2026-11-30T01:59:00", config, lock).await;
+        *site.now.lock().unwrap() = jst("2026-11-30T02:00:00");
+        pass(POLL).await;
+        real_wait("組を書く途中の停止", || mark.exists()).await;
+        (server, mark)
+    }
+
+    /// 止めた回を先へ進めて、その見直しが終わるまで待つ。
+    async fn finish_the_paused_round(server: &mut Server<'_>, mark: &std::path::Path) {
+        fs::remove_file(mark).unwrap();
+        // 止めている側は 50 ミリ秒ごとに印を見る
+        pass(Duration::from_millis(50)).await;
+        server.reviewed().await;
+    }
+
+    // Scenario: 前の回が走っている間は次を始めない
+    #[tokio::test]
+    async fn st30_sched_running_round_blocks_the_next() {
+        let site = Site::new().await;
+        let _hold = freeze();
+        let (mut server, mark) = start_a_paused_round(&site, MaintenanceLock::default()).await;
+
+        // 次の日の取る時刻に達し、見直しの間が何度過ぎても始めない
+        *site.now.lock().unwrap() = jst("2026-12-01T02:00:00");
+        for _ in 0..5 {
+            pass(POLL).await;
+            real_sleep().await;
+        }
+        assert_eq!(site.calls("pg_basebackup").len(), 1);
+        assert_eq!(folder_count(&site), 1);
+
+        finish_the_paused_round(&mut server, &mark).await;
+        assert_eq!(sets(&site).len(), 1);
+        // 前の組が終わった後の見直しで 2 つ目が始まる
+        pass(POLL).await;
+        real_wait("2 つ目の回", || mark.exists()).await;
+        finish_the_paused_round(&mut server, &mark).await;
+        assert_eq!(sets(&site).len(), 2);
+    }
+
+    // Scenario: 更新の途中の印がある間は取らない
+    #[tokio::test]
+    async fn st30_sched_update_mark_holds_the_round() {
+        let site = Site::new().await;
+        let mark = site.path("state/update/state.json");
+        put(
+            &site.path("state"),
+            "update/state.json",
+            br#"{"stage":"moved"}"#,
+        );
+        let _hold = freeze();
+        let mut server = Server::boot(&site, "2026-11-30T01:59:00").await;
+
+        server.run_until("2026-11-30T02:30:00").await;
+        assert_eq!(folder_count(&site), 0);
+        assert_eq!(site.status().last_failure, None, "待ちは失敗ではない");
+
+        fs::remove_file(mark).unwrap();
+        server.run_until("2026-11-30T02:31:00").await;
+        assert_eq!(taken_at(&sets(&site)), [jst("2026-11-30T02:31:00")]);
+    }
+
+    // Scenario: 夜の書き直しの間はバックアップが待つ
+    #[tokio::test]
+    async fn st30_sched_backup_waits_for_the_rewrite() {
+        let site = Site::new().await;
+        let db = crate::testdb::isolated_with_app().await;
+        settle(&db.app, &db.owner).await;
+        erase_body(&db.owner).await;
+        let lock = MaintenanceLock::default();
+        let _hold = freeze();
+        let mut server =
+            Server::boot_with(&site, "2026-11-30T08:00:00", site.config(), lock.clone()).await;
+        server.run_until("2026-11-30T08:09:00").await;
+
+        // 表を握って、書き直しを VACUUM FULL の手前で止める（5 秒の錠の待ちの内に放す）
+        let mut holder = db.owner.begin().await.unwrap();
+        sqlx::query("LOCK TABLE core.event IN ACCESS SHARE MODE")
+            .execute(&mut *holder)
+            .await
+            .unwrap();
+        let rewrite = tokio::spawn({
+            let (app, lock) = (db.app.clone(), lock.clone());
+            async move {
+                purge_compaction::run_once(&app, &lock, &|| false, POLL)
+                    .await
+                    .unwrap()
+            }
+        });
+        real_wait("書き直しの始まり", || lock.try_lock().is_err()).await;
+
+        server.run_until("2026-11-30T08:10:00").await;
+        assert!(!rewrite.is_finished(), "書き直しが走っていない");
+        assert_eq!(folder_count(&site), 0, "書き直しの間に取り始めた");
+
+        holder.rollback().await.unwrap();
+        let results = rewrite.await.unwrap();
+        assert!(
+            results.iter().all(|r| r.outcome == "rewritten"),
+            "{results:?}"
+        );
+        server.run_until("2026-11-30T08:11:00").await;
+        assert_eq!(sets(&site).len(), 1);
+    }
+
+    // Scenario: バックアップの間は夜の書き直しが待つ
+    #[tokio::test]
+    async fn st30_sched_rewrite_waits_for_the_backup() {
+        let site = Site::new().await;
+        let db = crate::testdb::isolated_with_app().await;
+        settle(&db.app, &db.owner).await;
+        erase_body(&db.owner).await;
+        let lock = MaintenanceLock::default();
+        let before = filenodes(&db.owner).await;
+        let hold = freeze();
+        let (mut server, mark) = start_a_paused_round(&site, lock.clone()).await;
+        // この先は書き直しの見直しを本当の時間で回す
+        drop(hold);
+        tokio::time::resume();
+        *site.now.lock().unwrap() = jst("2026-11-30T03:30:00");
+
+        let rewrite = tokio::spawn({
+            let (app, lock) = (db.app.clone(), lock.clone());
+            async move {
+                purge_compaction::run_once(&app, &lock, &|| false, Duration::from_millis(20))
+                    .await
+                    .unwrap()
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(!rewrite.is_finished(), "組を取っている間に書き直した");
+        assert_eq!(filenodes(&db.owner).await, before);
+
+        fs::remove_file(mark).unwrap();
+        server.reviewed().await;
+        let results = rewrite.await.unwrap();
+        assert!(
+            results.iter().all(|r| r.outcome == "rewritten"),
+            "{results:?}"
+        );
+        assert_eq!(sets(&site).len(), 1);
+    }
+
+    fn no_space(site: &Site) {
+        *site.space.lock().unwrap() = DriveSpace {
+            total: 100 * GIB,
+            free: 0,
+        };
+    }
+
+    fn ample_space(site: &Site) {
+        *site.space.lock().unwrap() = DriveSpace {
+            total: 1000 * GIB,
+            free: 900 * GIB,
+        };
+    }
+
+    // Scenario: 失敗した回の後、1 時間は次を始めない
+    #[tokio::test]
+    async fn st30_sched_failed_round_waits_an_hour() {
+        let site = Site::new().await;
+        no_space(&site);
+        let _hold = freeze();
+        let mut server = Server::boot(&site, "2026-11-30T01:59:00").await;
+        server.run_until("2026-11-30T02:00:00").await;
+        let failure = site.status().last_failure.unwrap();
+        assert_eq!(failure.reason, FailureReason::NoSpace);
+        assert_eq!(failure.at, jst("2026-11-30T02:00:00"));
+        ample_space(&site);
+
+        server.run_until("2026-11-30T02:59:00").await;
+        assert_eq!(folder_count(&site), 0);
+        assert_eq!(site.status().last_failure.unwrap(), failure);
+
+        server.run_until("2026-11-30T03:00:00").await;
+        assert_eq!(taken_at(&sets(&site)), [jst("2026-11-30T03:00:00")]);
+    }
+
+    // Scenario: 1 日に 3 回失敗したら、次の日まで取らない
+    #[tokio::test]
+    async fn st30_sched_three_failures_stop_until_the_next_day() {
+        let site = Site::new().await;
+        site.tool_file("mode", "copy-fail");
+        let _hold = freeze();
+        let mut server = Server::boot(&site, "2026-11-30T01:59:00").await;
+        server.run_until("2026-11-30T04:00:00").await;
+        assert_eq!(site.calls("pg_basebackup").len(), 3);
+        site.tool_file("mode", "ok");
+
+        server.run_until("2026-12-01T01:59:00").await;
+        assert_eq!(site.calls("pg_basebackup").len(), 3);
+        assert_eq!(sets(&site).len(), 0);
+
+        server.run_until("2026-12-01T02:00:00").await;
+        assert_eq!(taken_at(&sets(&site)), [jst("2026-12-01T02:00:00")]);
+    }
+
+    // 起き直しても、その日の失敗の回数と間は数え直さない（D33）
+    #[tokio::test]
+    async fn st30_sched_restart_keeps_the_failures_of_the_day() {
+        let site = Site::new().await;
+        site.tool_file("mode", "copy-fail");
+        let _hold = freeze();
+        let mut server = Server::boot(&site, "2026-11-30T01:59:00").await;
+        server.run_until("2026-11-30T03:00:00").await;
+        assert_eq!(site.calls("pg_basebackup").len(), 2);
+        drop(server);
+
+        // 起き直し（起動の待ちを過ぎても、前の失敗から 1 時間は始めない）
+        let mut server = Server::boot(&site, "2026-11-30T03:30:00").await;
+        server.run_until("2026-11-30T03:59:00").await;
+        assert_eq!(site.calls("pg_basebackup").len(), 2);
+        server.run_until("2026-11-30T04:00:00").await;
+        assert_eq!(site.calls("pg_basebackup").len(), 3);
+        drop(server);
+
+        let mut server = Server::boot(&site, "2026-11-30T09:00:00").await;
+        server.run_until("2026-11-30T09:30:00").await;
+        assert_eq!(site.calls("pg_basebackup").len(), 3, "4 回目を始めた");
+        assert_eq!(site.status().recent_failures.len(), 3);
+    }
+
+    // 状態の記録を書けなくても、失敗の回数は数える（毎分やり直さない）
+    #[tokio::test]
+    async fn st30_sched_unwritable_status_still_spaces_the_attempts() {
+        let site = Site::new().await;
+        site.tool_file("mode", "copy-fail");
+        // 状態の記録の場所にフォルダを置いて、書けなくする
+        fs::create_dir_all(site.path("state/backups/status.json/blocked")).unwrap();
+        let _hold = freeze();
+        let mut server = Server::boot(&site, "2026-11-30T01:59:00").await;
+
+        server.run_until("2026-11-30T02:59:00").await;
+
+        assert_eq!(site.calls("pg_basebackup").len(), 1);
+    }
+
+    // Scenario: 時計が前回の成功より前でも取る
+    #[tokio::test]
+    async fn st30_sched_clock_behind_the_last_success_still_takes() {
+        let site = Site::new().await;
+        earlier_set(&site, "2026-12-01T02:00:00", SetKind::Full).await;
+        let _hold = freeze();
+        let mut server = Server::boot(&site, "2026-11-30T01:59:00").await;
+
+        server.run_until("2026-11-30T02:00:00").await;
+
+        let taken = sets(&site);
+        assert_eq!(taken.len(), 2);
+        assert_eq!(taken[1].manifest.taken_at, jst("2026-11-30T02:00:00"));
+    }
+
+    // Scenario: 開発版は 2:30 に取る
+    #[tokio::test]
+    async fn st30_sched_dev_channel_takes_at_half_past_two() {
+        let site = Site::new().await;
+        let config = site.config_for(Channel::Dev, &site.settings());
+        let sets_dir = config.sets_dir.clone();
+        let _hold = freeze();
+        let mut server = Server::boot_with(
+            &site,
+            "2026-11-30T01:59:00",
+            config,
+            MaintenanceLock::default(),
+        )
+        .await;
+
+        server.run_until("2026-11-30T02:29:00").await;
+        assert!(!sets_dir.exists(), "2:30 の前に取り始めた");
+        server.run_until("2026-11-30T02:30:00").await;
+
+        assert_eq!(
+            taken_at(&scan_sets(&sets_dir).unwrap().sets),
+            [jst("2026-11-30T02:30:00")]
+        );
+    }
+
+    // Scenario: 正式版の組は backups\sets に、開発版の組は backups\sets-dev に置かれる
+    #[tokio::test]
+    async fn st30_sched_each_channel_has_its_own_place() {
+        let site = Site::new().await;
+        let _hold = freeze();
+        for channel in [Channel::Official, Channel::Dev] {
+            let config = site.config_for(channel, &site.settings());
+            let mut server = Server::boot_with(
+                &site,
+                "2026-11-30T01:59:00",
+                config,
+                MaintenanceLock::default(),
+            )
+            .await;
+            server.run_until("2026-11-30T02:30:00").await;
+        }
+
+        for (place, status, channel) in [
+            ("state/backups/sets", "status.json", Channel::Official),
+            ("state/backups/sets-dev", "status-dev.json", Channel::Dev),
+        ] {
+            let taken = scan_sets(&site.path(place)).unwrap().sets;
+            assert_eq!(taken.len(), 1, "{place}");
+            assert!(site.path("state/backups").join(status).is_file());
+            let config = site.config_for(channel, &site.settings());
+            assert_eq!(
+                read_status(&config).last_success.unwrap().name,
+                taken[0].name.as_str()
+            );
+        }
+    }
+
+    // `ASHIATO_BACKUP=off` は予定の仕事を起こさない（開発と確認の使い捨ての DB）
+    #[tokio::test]
+    async fn st30_sched_off_switch_starts_nothing() {
+        let site = Site::new().await;
+        let start = |switch: Option<&str>| {
+            let mut settings = site.settings();
+            if let Some(value) = switch {
+                settings.insert("ASHIATO_BACKUP".to_owned(), value.to_owned());
+            }
+            crate::backup::start(
+                site.pool.clone(),
+                Channel::Official,
+                &settings,
+                MaintenanceLock::default(),
+                site.clock(),
+            )
+        };
+        assert!(start(Some("off")).is_none());
+        let started = start(None).expect("指定が無ければ起こす");
+        started.abort();
     }
 }

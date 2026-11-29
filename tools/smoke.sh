@@ -47,6 +47,7 @@ echo "== 2. 移行を当ててからサーバを起動（サーバは移行を�
 # 生成物を直接起動するので、trap の kill が確実にサーバへ届く利点もある。
 cargo build -q -p ashiato-server --bin ashiato-server
 MIGRATE_BACKUP=off ./target/debug/ashiato-server migrate   # 縦串の DB は毎回作り直す使い捨て（退避しない）
+export ASHIATO_BACKUP=off   # 同じ理由で、サーバの毎日のバックアップ（ST30）も起こさない
 env -u POSTGRES_PASSWORD -u OWNER_DB_PASSWORD -u DATABASE_OWNER_URL ./target/debug/ashiato-server & SRV=$!
 # timing-ok: 60 回 × 1 秒で、混雑時に長くなる側へだけ外れる起動待ち
 for _ in $(seq 1 60); do curl -sf "http://$BIND/healthz" >/dev/null && break; sleep 1; done

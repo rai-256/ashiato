@@ -1,6 +1,157 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
-//! 拠点内の毎日と毎週のバックアップ（ST30）。
+//! 拠点内の毎日と毎週のバックアップ（ST30）と、その予定の仕事。
+//!
+//! 60 秒ごとに差し込んだ時計で [`plan::decide`] を引き、取る回だけ [`run::run_once`] を走らせる
+//! （長く眠らないので、眠りから覚めた後も次の見直しで拾う。D24（仮））。見直しは順に 1 つずつなので、
+//! 前の回が走っている間は次を始めない。取る回は夜の書き直しと共有する錠を握る（D8）。
 
 pub mod files;
 pub mod plan;
 pub mod run;
+
+use std::collections::BTreeMap;
+use std::io;
+use std::path::PathBuf;
+
+use ashiato_build_stamp::Channel;
+use chrono::{DateTime, Utc};
+use sqlx::PgPool;
+
+use crate::purge_compaction::{Clock, MaintenanceLock, POLL};
+use plan::{decide, japan_date, Decision, ScheduleInput, SetInfo, Wait};
+use run::{read_status, run_once, scan_sets, BackupConfig, CompletedSet};
+
+/// 設定（`values`）を読んで予定の仕事を起こす。`ASHIATO_BACKUP=off`（使い捨ての DB を使う開発と確認）と、
+/// 設定を読めないときは起こさない。バックアップの設定の誤りで記録の受け取りは止めない。
+pub fn start(
+    pool: PgPool,
+    channel: Channel,
+    values: &BTreeMap<String, String>,
+    lock: MaintenanceLock,
+    clock: Clock,
+) -> Option<tokio::task::JoinHandle<()>> {
+    if values.get("ASHIATO_BACKUP").is_some_and(|v| v == "off") {
+        tracing::info!(kind = "backup_disabled", "バックアップを起こさない");
+        return None;
+    }
+    match BackupConfig::from_values(channel, values) {
+        Ok(config) => Some(spawn(pool, config, lock, clock)),
+        Err(_) => {
+            // 誤りの本文は接続先を含み得るので出さない
+            tracing::error!(
+                kind = "backup_config",
+                "バックアップの設定を読めないので起こさない"
+            );
+            None
+        }
+    }
+}
+
+/// 予定の仕事を起こす。起こした時刻を「起きた時刻」とする。
+pub fn spawn(
+    pool: PgPool,
+    config: BackupConfig,
+    lock: MaintenanceLock,
+    clock: Clock,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(watch(pool, config, lock, clock, || {}))
+}
+
+/// 見直しの繰り返し。`reviewed` は見直し 1 回（取った回は取り終え）の後に呼ぶ。
+pub(crate) async fn watch(
+    pool: PgPool,
+    config: BackupConfig,
+    lock: MaintenanceLock,
+    clock: Clock,
+    mut reviewed: impl FnMut() + Send,
+) {
+    let booted_at = clock();
+    // 起き直しても失敗の回数と間を数え直さない。記録を書けない回があるので、起きた後は手元でも数える
+    let mut failures = read_status(&config).recent_failures;
+    let schedule = Schedule {
+        pool,
+        config,
+        lock,
+        clock,
+        booted_at,
+    };
+    loop {
+        schedule.review(&mut failures).await;
+        reviewed();
+        tokio::time::sleep(POLL).await;
+    }
+}
+
+/// 見直し 1 回に要るもの。
+struct Schedule {
+    pool: PgPool,
+    config: BackupConfig,
+    lock: MaintenanceLock,
+    clock: Clock,
+    booted_at: DateTime<Utc>,
+}
+
+impl Schedule {
+    /// 今取るかを決め、取るなら 1 回取る。
+    async fn review(&self, failures: &mut Vec<DateTime<Utc>>) {
+        let sets = completed_sets(self.config.sets_dir.clone()).await;
+        let now = (self.clock)();
+        let decision = decide(&ScheduleInput {
+            now,
+            channel: self.config.channel,
+            sets: &sets,
+            booted_at: self.booted_at,
+            // 見直しは順に 1 つずつなので、見直しの時に走っている回は無い
+            running: false,
+            updating: self.updating(),
+            rewriting: self.lock.try_lock().is_err(),
+            failures,
+        });
+        let kind = match decision {
+            Decision::Take(kind) => kind,
+            Decision::Wait(Wait::Running | Wait::NotYetDue | Wait::DoneToday) => return,
+            Decision::Wait(wait) => {
+                // log-ok: wait は中身を持たない自分の列挙（待つ理由の名前だけ）
+                tracing::debug!(kind = "backup_waiting", reason = ?wait, "今は取らない");
+                return;
+            }
+        };
+        // 判定の後に書き直しが握ったら、次の見直しに回す
+        let Ok(_held) = self.lock.try_lock() else {
+            return;
+        };
+        if run_once(&self.pool, &self.config, kind, &self.clock)
+            .await
+            .is_err()
+        {
+            let at = (self.clock)();
+            failures.retain(|f| japan_date(*f) == japan_date(at));
+            failures.push(at);
+        }
+    }
+
+    /// 更新の途中の印（ST58。`<状態の置き場>\update\state.json`）がある。
+    /// 印の有無を確かめられないときは取る（取らない日が続くほうが失う）。
+    fn updating(&self) -> bool {
+        self.config.update_mark.try_exists().unwrap_or_else(|_| {
+            tracing::warn!(
+                kind = "backup_update_mark_unreadable",
+                "更新の途中の印を確かめられない"
+            );
+            false
+        })
+    }
+}
+
+/// 組の置き場の取れた組。読めなければ空（取る回になれば、その回が失敗として残る）。
+async fn completed_sets(sets_dir: PathBuf) -> Vec<SetInfo> {
+    let scanned = tokio::task::spawn_blocking(move || scan_sets(&sets_dir)).await;
+    match scanned {
+        Ok(Ok(scan)) => scan.sets.iter().map(CompletedSet::info).collect(),
+        Ok(Err(e)) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+        _ => {
+            tracing::warn!(kind = "backup_sets_unreadable", "組の置き場を読めない");
+            Vec::new()
+        }
+    }
+}

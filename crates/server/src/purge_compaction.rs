@@ -4,7 +4,7 @@
 //! - 毎日 03:30（Asia/Tokyo）に 1 回。時刻は `spawn` に差し込む（壁時計を直に読まない）
 //! - 対象は、その表の最後の成功が書き直した後に commit した消去の操作がある表だけ。`core.event_version` は
 //!   前の版を消した操作（`versions > 0`）だけを数える（`pending_ops_sql`）
-//! - 書き出しの job が走っている間は始めず、`POLL` ごとに見直す
+//! - 書き出しの job が走っている間と、バックアップ（ST30）が共有の錠を握っている間は始めず、`POLL` ごとに見直す
 //! - `pg_class.relfilenode` を前後で比べ、替わらなければ失敗（権限が無いと `VACUUM FULL` は警告だけで成功を返す）
 //! - 消去の操作より古いスナップショットが残っていれば、ファイルが替わっても書き直せていないとする（`old_snapshot_remains`）
 //! - 残すのは表の名前・時刻・結果・SQLSTATE と、窓の区切りのスナップショット（xid の集合）だけ（記録の値は含めない）
@@ -36,6 +36,9 @@ pub struct TableResult {
 /// 時刻の差し込み口。本番は `Utc::now`。
 pub type Clock = Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>;
 
+/// 夜の書き直しとバックアップが、走る間だけ握る錠（ST30 / design D8）。サーバの中に 1 つ。
+pub type MaintenanceLock = Arc<tokio::sync::Mutex<()>>;
+
 /// `after` より後の、次の 03:30（Asia/Tokyo。夏時間が無いので +09:00 の固定）。
 pub fn next_run_after(after: DateTime<Utc>) -> DateTime<Utc> {
     let tokyo = FixedOffset::east_opt(9 * 3600).expect("+09:00");
@@ -57,6 +60,7 @@ pub fn next_run_after(after: DateTime<Utc>) -> DateTime<Utc> {
 /// 毎日 03:30 に `run_once` を呼ぶ仕事を起こす。握らなくても動き続ける。
 pub fn spawn(
     pool: PgPool,
+    lock: MaintenanceLock,
     is_exporting: impl Fn() -> bool + Send + Sync + 'static,
     clock: Clock,
 ) -> tokio::task::JoinHandle<()> {
@@ -66,7 +70,7 @@ pub fn spawn(
                 .to_std()
                 .unwrap_or(Duration::ZERO);
             tokio::time::sleep(wait).await;
-            match run_once(&pool, &is_exporting, POLL).await {
+            match run_once(&pool, &lock, &is_exporting, POLL).await {
                 Ok(results) => {
                     // ログは表の名前（定数）と結果の種別（自分で名付けた語）だけ
                     for r in &results {
@@ -94,9 +98,11 @@ pub fn spawn(
 }
 
 /// 夜の書き直し 1 回。まだ書き直していない消去の操作がある表だけを書き直し、結果を表ごとに 1 行残す。
-/// 書き出しが走っている間（`is_exporting`）は始めず、`poll` ごとに見直す。対象が無ければ何も残さない。
+/// 書き出しが走っている間（`is_exporting`）とバックアップが錠（`lock`）を握っている間は始めず、
+/// `poll` ごとに見直す。書き直す間は錠を握る。対象が無ければ何も残さない。
 pub async fn run_once(
     pool: &PgPool,
+    lock: &MaintenanceLock,
     is_exporting: &(impl Fn() -> bool + ?Sized),
     poll: Duration,
 ) -> Result<Vec<TableResult>, sqlx::Error> {
@@ -109,10 +115,16 @@ pub async fn run_once(
     if targets.is_empty() {
         return Ok(Vec::new());
     }
-    // 書き出しの長い読み出しの後ろで ACCESS EXCLUSIVE を待つと、後続の読み書きがすべて止まる
-    while is_exporting() {
+    // 書き出しの長い読み出しの後ろで ACCESS EXCLUSIVE を待つと、後続の読み書きがすべて止まる。
+    // 書き出しを待つ間は錠を握らない（バックアップを書き出しの後ろに並べない）
+    let _held = loop {
+        if !is_exporting() {
+            if let Ok(held) = lock.try_lock() {
+                break held;
+            }
+        }
         tokio::time::sleep(poll).await;
-    }
+    };
     let mut results = Vec::new();
     for table in targets {
         // 始まりと終わりは DB の時計で実際の時刻を残す（書き出しの待ちの後）

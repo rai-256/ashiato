@@ -4792,13 +4792,26 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
     .with_reading(reading)
     .with_warmup(warmup)
     .with_media(media);
-    // 夜の書き直し（毎日 03:30。ST23 / design D11）。書き出しが走っている間は始めない
+    // 夜の書き直し（毎日 03:30。ST23 / design D11）。書き出しが走っている間は始めない。
+    // バックアップ（ST30）とは同じ錠を握り、重ならない（ST30 / design D8）
+    let maintenance = purge_compaction::MaintenanceLock::default();
     // 書き出しの台帳だけを握る（App の全体を仕事の寿命まで持たない。/code-review R28）
     let exports = state.exports.clone();
     let purge_exports = exports.clone();
     drop(purge_compaction::spawn(
         state.pool.clone(),
+        maintenance.clone(),
         move || purge_exports.running_view().is_some(),
+        std::sync::Arc::new(chrono::Utc::now),
+    ));
+    // 毎日と毎週のバックアップ（正式版は 2:00。ST30 / design D15・D24（仮））。`ASHIATO_BACKUP=off` なら起こさない
+    drop(backup::start(
+        state.pool.clone(),
+        server_channel,
+        &std::env::vars_os()
+            .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+            .collect(),
+        maintenance,
         std::sync::Arc::new(chrono::Utc::now),
     ));
     let mut app = router(state);

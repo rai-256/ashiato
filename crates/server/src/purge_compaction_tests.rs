@@ -34,7 +34,7 @@ async fn filenode(pool: &PgPool, table: &str) -> i64 {
         .unwrap()
 }
 
-async fn filenodes(pool: &PgPool) -> Vec<i64> {
+pub(crate) async fn filenodes(pool: &PgPool) -> Vec<i64> {
     let mut v = Vec::new();
     for t in TABLES {
         v.push(filenode(pool, t).await);
@@ -43,7 +43,7 @@ async fn filenodes(pool: &PgPool) -> Vec<i64> {
 }
 
 /// 前の版を 1 件持つ滞在を 1 件、本文ごと消す（`core.event` と `core.event_version` の両方の本文を消す）。
-async fn erase_body(owner: &PgPool) {
+pub(crate) async fn erase_body(owner: &PgPool) {
     let user = testdb::user();
     let (stay, _) = scene_basic(owner, user).await;
     add_version(owner, stay, user).await;
@@ -71,12 +71,14 @@ async fn add_version(owner: &PgPool, stay: uuid::Uuid, user: uuid::Uuid) {
 }
 
 /// 前の晩までの消去を書き直しておく（以降の晩の対象が、この試験の消去だけになる）。
-async fn settle(app: &PgPool, owner: &PgPool) {
+pub(crate) async fn settle(app: &PgPool, owner: &PgPool) {
     sqlx::query("GRANT MAINTAIN ON core.event, core.event_version TO ashiato_app")
         .execute(owner)
         .await
         .unwrap();
-    purge_compaction::run_once(app, &idle, POLL).await.unwrap();
+    purge_compaction::run_once(app, &Default::default(), &idle, POLL)
+        .await
+        .unwrap();
 }
 
 /// 結果の行のいまの最大の `id`（これより後が、これから走らせる 1 回の分）。
@@ -113,7 +115,9 @@ async fn purge_compaction_rewrites_tables_after_erasure() {
     erase_body(&owner).await;
     let before = filenodes(&owner).await;
     let marker = last_id(&owner).await;
-    let results = purge_compaction::run_once(&app, &idle, POLL).await.unwrap();
+    let results = purge_compaction::run_once(&app, &Default::default(), &idle, POLL)
+        .await
+        .unwrap();
 
     let after = filenodes(&owner).await;
     for (i, table) in TABLES.iter().enumerate() {
@@ -137,7 +141,9 @@ async fn purge_compaction_skips_night_without_erasure() {
 
     let before = filenodes(&owner).await;
     let marker = last_id(&owner).await;
-    let results = purge_compaction::run_once(&app, &idle, POLL).await.unwrap();
+    let results = purge_compaction::run_once(&app, &Default::default(), &idle, POLL)
+        .await
+        .unwrap();
 
     assert!(results.is_empty(), "対象の表が無い");
     assert_eq!(
@@ -163,7 +169,9 @@ async fn purge_compaction_skips_version_table_when_no_version_was_erased() {
 
     let before = filenodes(&owner).await;
     let marker = last_id(&owner).await;
-    let results = purge_compaction::run_once(&app, &idle, POLL).await.unwrap();
+    let results = purge_compaction::run_once(&app, &Default::default(), &idle, POLL)
+        .await
+        .unwrap();
 
     let outcomes: Vec<_> = results.iter().map(|r| (r.table, r.outcome)).collect();
     assert_eq!(
@@ -251,7 +259,9 @@ async fn purge_compaction_erasure_committed_after_rewrite_is_rewritten_next_nigh
         started.elapsed()
     );
 
-    let first = purge_compaction::run_once(&app, &idle, POLL).await.unwrap();
+    let first = purge_compaction::run_once(&app, &Default::default(), &idle, POLL)
+        .await
+        .unwrap();
     assert_eq!(
         result_of(&first, "core.event_version").outcome,
         "rewritten",
@@ -262,7 +272,9 @@ async fn purge_compaction_erasure_committed_after_rewrite_is_rewritten_next_nigh
     drop(held);
     purge.await.unwrap();
     let before = filenode(&owner, "core.event_version").await;
-    let second = purge_compaction::run_once(&app, &idle, POLL).await.unwrap();
+    let second = purge_compaction::run_once(&app, &Default::default(), &idle, POLL)
+        .await
+        .unwrap();
     assert_eq!(
         result_of(&second, "core.event_version").outcome,
         "rewritten",
@@ -289,7 +301,7 @@ async fn purge_compaction_failure_is_recorded_and_retried_next_night() {
         .unwrap();
     let before = filenodes(&owner).await;
     let marker = last_id(&owner).await;
-    let first = purge_compaction::run_once(&app, &idle, POLL).await;
+    let first = purge_compaction::run_once(&app, &Default::default(), &idle, POLL).await;
     sqlx::query("GRANT MAINTAIN ON core.event, core.event_version TO ashiato_app")
         .execute(&owner)
         .await
@@ -331,7 +343,9 @@ async fn purge_compaction_failure_is_recorded_and_retried_next_night() {
         ]
     );
 
-    let second = purge_compaction::run_once(&app, &idle, POLL).await.unwrap();
+    let second = purge_compaction::run_once(&app, &Default::default(), &idle, POLL)
+        .await
+        .unwrap();
     let after = filenodes(&owner).await;
     for (i, table) in TABLES.iter().enumerate() {
         assert_eq!(result_of(&second, table).outcome, "rewritten", "{table}");
@@ -359,7 +373,9 @@ async fn purge_compaction_old_snapshot_is_not_rewritten_and_retried() {
     erase_body(&owner).await;
     let before = filenodes(&owner).await;
     let marker = last_id(&owner).await;
-    let first = purge_compaction::run_once(&app, &idle, POLL).await.unwrap();
+    let first = purge_compaction::run_once(&app, &Default::default(), &idle, POLL)
+        .await
+        .unwrap();
     for table in TABLES {
         assert_eq!(result_of(&first, table).outcome, "not_rewritten", "{table}");
         assert_eq!(
@@ -376,7 +392,9 @@ async fn purge_compaction_old_snapshot_is_not_rewritten_and_retried() {
 
     sqlx::query("ROLLBACK").execute(&mut *held).await.unwrap();
     drop(held);
-    let second = purge_compaction::run_once(&app, &idle, POLL).await.unwrap();
+    let second = purge_compaction::run_once(&app, &Default::default(), &idle, POLL)
+        .await
+        .unwrap();
     let after = filenodes(&owner).await;
     for (i, table) in TABLES.iter().enumerate() {
         assert_eq!(result_of(&second, table).outcome, "rewritten", "{table}");
@@ -430,7 +448,7 @@ async fn purge_compaction_waits_while_exporting() {
         let (app, server) = (app.clone(), server.clone());
         async move {
             // 本番の spawn と同じ判断（App::is_exporting）を渡す
-            purge_compaction::run_once(&app, &|| server.is_exporting(), POLL)
+            purge_compaction::run_once(&app, &Default::default(), &|| server.is_exporting(), POLL)
                 .await
                 .unwrap()
         }
@@ -520,7 +538,9 @@ async fn compaction_volume_run_once() {
         before.push(size(t).await);
     }
     let marker = last_id(&owner).await;
-    let results = purge_compaction::run_once(&app, &idle, POLL).await.unwrap();
+    let results = purge_compaction::run_once(&app, &Default::default(), &idle, POLL)
+        .await
+        .unwrap();
 
     let mut total = 0.0;
     for (i, t) in TABLES.iter().enumerate() {

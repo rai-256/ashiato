@@ -92,6 +92,8 @@ pub struct BackupConfig {
     pub sets_dir: PathBuf,
     /// 状態の置き場の `backups`（状態の記録と戻した印）。
     pub state_dir: PathBuf,
+    /// 状態の置き場の更新の途中の印（ST58）。ある間は予定の仕事が取らない。
+    pub update_mark: PathBuf,
     /// DB の接続先。
     pub host: String,
     pub port: u16,
@@ -149,11 +151,11 @@ impl BackupConfig {
                     .map(|base| base.join("ashiato"))
             })
         };
-        let state_dir = absolute(
+        let state_root = absolute(
             "ASHIATO_STATE_DIR",
             state_root.context("状態の置き場が決まらない")?,
-        )?
-        .join("backups");
+        )?;
+        let state_dir = state_root.join("backups");
         let sets_dir = match get("ASHIATO_BACKUP_DIR") {
             Some(dir) => absolute("ASHIATO_BACKUP_DIR", dir.into())?,
             None => state_dir.join(match channel {
@@ -186,6 +188,7 @@ impl BackupConfig {
             channel,
             sets_dir,
             state_dir,
+            update_mark: state_root.join("update").join("state.json"),
             host: target.host,
             port: target.port,
             password: get("ASHIATO_BACKUP_ROLE_PASSWORD"),
@@ -242,7 +245,7 @@ pub struct CompletedSet {
 
 impl CompletedSet {
     /// 判定（`plan`）に渡す形。
-    fn info(&self) -> SetInfo {
+    pub(super) fn info(&self) -> SetInfo {
         SetInfo {
             name: self.name.clone(),
             kind: self.manifest.kind,
@@ -351,6 +354,8 @@ pub struct RetentionSkipped {
 pub struct StatusRecord {
     pub last_success: Option<LastSuccess>,
     pub last_failure: Option<LastFailure>,
+    /// その日（日本時間）の失敗の時刻。起き直しても回数と間を数え直さない（D33）。
+    pub recent_failures: Vec<DateTime<Utc>>,
     pub retention_skipped: Option<RetentionSkipped>,
     /// 次に取れる回まで完全にする（DB の写しの確かめが通らなかった）。
     pub full_required: bool,
@@ -399,10 +404,15 @@ pub async fn run_once(
             }
         }
         Err(reason) => {
+            let at = clock();
             status.last_failure = Some(LastFailure {
-                at: clock(),
+                at,
                 reason: *reason,
             });
+            status
+                .recent_failures
+                .retain(|f| japan_date(*f) == japan_date(at));
+            status.recent_failures.push(at);
             status.full_required |= *reason == FailureReason::VerifyFailed;
             tracing::warn!(kind = "backup", reason = reason.as_str(), "組を取れない");
         }
