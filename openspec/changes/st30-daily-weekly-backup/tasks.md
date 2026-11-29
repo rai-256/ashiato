@@ -89,7 +89,7 @@
   （訂正 2026-11-29: 検証の入口を「tools/check-handoff-reaches-brief.sh」から上の入口に。受け入れ条件は変えない。理由: 台本は Story の ID と見出しの語の 2 引数が要り、引数なしでは set -u の unbound variable で必ず落ちる。ST32 と ST31 の申し送りの節を change 名で照らす入口に置き換える 実証: evidence.jsonl 2026-11-29T13:37:32+00:00 FAIL。承認: machine: evidence.jsonl 2026-11-29T13:37:51+00:00 PASS。記録: plan-corrections.md）
 ## Task 8: 本物の PostgreSQL 17 で取って組み直す
 
-- [ ] 8.1 `tools/pg_backup-docker.sh`（`tools/pg_dump-docker.sh` と同じ形。コンテナの中の `pg_basebackup` / `pg_combinebackup` / `pg_verifybackup` を、組の置き場を同じ場所に据えて呼ぶ。合言葉は `PGPASSWORD` を値なしで渡す）と `tools/backup-roundtrip.sh`（D29（仮））を置く。
+- [x] 8.1 `tools/pg_backup-docker.sh`（`tools/pg_dump-docker.sh` と同じ形。コンテナの中の `pg_basebackup` / `pg_combinebackup` / `pg_verifybackup` を、組の置き場を同じ場所に据えて呼ぶ。合言葉は `PGPASSWORD` を値なしで渡す）と `tools/backup-roundtrip.sh`（D29（仮））を置く。
   台本は**試験の組み立て（`RUSTFLAGS=--cfg ashiato_test_build`）のサーバ**を組み、使い捨ての `postgres:17` を空いた番号で起こし（`summarize_wal = on`・`ashiato_backup`・終わったら消す）、`ashiato-server migrate`（`MIGRATE_BACKUP=off`）で表を作り、サーバを起こして記録と原本を送り、`ashiato-server backup run --full` → 記録と原本を足す → `backup run` → もう一度足す → `backup run`、そして `pg_combinebackup` と `tools/backup-restore-files.sh`（Task 7）で組み直して比べる。
   `--list` で Scenario の名前を出し、`--only <名前>` で 1 つだけ走らせる。CI の job `rust` に足す（`--list` の一覧と spec の突き合わせも、ST58 の `update-apply-install.sh` と同じ形で）。
   `echo "== Scenario: 増分を順に組み直すと、取った時点の DB になる"`（表ごとの行の指紋）・`echo "== Scenario: 写しから DB を戻した後の最初の回は完全"`（戻した DB に、前の組の終わりの位置を越えるまで書いてから次の回を取る）・`echo "== Scenario: バックアップの間も記録と原本を受け取る"`（`ASHIATO_SERVER_TEST_BACKUP_PAUSE` で止めた間に送る）・`echo "== Scenario: 組み直した DB が指す原本は、同じ組の原本の写しに揃っている"`・
