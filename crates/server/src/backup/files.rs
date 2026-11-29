@@ -221,6 +221,65 @@ fn copy_tree(
     })
 }
 
+/// 完全の回が新しく書く原本の大きさの見込み（D4）: 2 つの置き場のファイルのうち、前の完全の組にも
+/// 引き継ぐ書きかけの組 `partial` にも、同じ相対の場所と大きさで無いものの和。中身は読まない。
+pub fn unshared_bytes(
+    media_dir: Option<&Path>,
+    archive_copy_dir: Option<&Path>,
+    previous_full: Option<&FilesManifest>,
+    partial: Option<&Path>,
+) -> io::Result<u64> {
+    let trees = [
+        (
+            MEDIA_SUBDIR,
+            media_dir,
+            previous_full.map(|m| &m.media.files),
+        ),
+        (
+            ARCHIVE_COPY_SUBDIR,
+            archive_copy_dir,
+            previous_full.map(|m| &m.archive_copy.files),
+        ),
+    ];
+    let mut total = 0_u64;
+    for (subdir, source, shared) in trees {
+        let Some(root) = source else {
+            continue;
+        };
+        let shared = shared.map(|files| by_path(files)).unwrap_or_default();
+        for (path, from) in walk(root, &mut 0)?.unwrap_or_default() {
+            let Some(size) = size_if_present(&from)? else {
+                continue;
+            };
+            let copied = match partial {
+                Some(set) => size_if_present(&set.join(subdir).join(&path))? == Some(size),
+                None => false,
+            };
+            if !copied && shared.get(path.as_str()).map(|f| f.size) != Some(size) {
+                total = total.saturating_add(size);
+            }
+        }
+    }
+    Ok(total)
+}
+
+/// フォルダの下の普通のファイルの大きさの和。
+pub fn tree_bytes(root: &Path) -> io::Result<u64> {
+    let mut total = 0_u64;
+    for path in walk(root, &mut 0)?.unwrap_or_default().into_values() {
+        total = total.saturating_add(size_if_present(&path)?.unwrap_or(0));
+    }
+    Ok(total)
+}
+
+fn size_if_present(path: &Path) -> io::Result<Option<u64>> {
+    match fs::symlink_metadata(path) {
+        Ok(m) => Ok(Some(m.len())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 /// 置き場の下の普通のファイルを、相対の場所の順に返す。置き場そのものが無ければ `None`。
 /// 直下の `.incoming` は見ない。リンクは辿らずに数える（置き場の外のものを組に入れない）。
 fn walk(root: &Path, skipped_links: &mut u64) -> io::Result<Option<BTreeMap<String, PathBuf>>> {

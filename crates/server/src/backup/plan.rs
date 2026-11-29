@@ -291,7 +291,8 @@ pub fn sets_to_delete(sets: &[SetInfo], today: NaiveDate) -> Vec<SetName> {
 }
 
 /// 古い組を消さなかった理由（D18）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RetentionSkip {
     /// 時計が前回の取れた回より前。
     ClockBehind,

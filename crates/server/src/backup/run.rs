@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
-//! 1 回の組を書く段（ST30 / design D1・D2・D3・D6・D11・D13・D20・D21（仮）・D41（仮））。
+//! 1 回の組を書く段（ST30 / design D1・D2・D3・D6・D11・D13・D20・D21（仮）・D41（仮））と、
+//! その前の空きの確かめ・後の保持（D4・D5・D7・D12・D18・D22（仮）・D26（仮））。
 //!
 //! `<組>.part` に DB の写し → 確かめ → 原本と書庫の写し → 目録の順に書き、最後に `.part` を外す。
 //! 目録の無い組と `.part` の組は取れた回に数えず、次の回の始めに片付ける。
+//! 余白の残らない回は取らない。取れた回と空きが足りずに取れなかった回の後に、古い組を鎖ごと消す。
 //! 写す対象は DB・原本の置き場・書庫の写しの置き場だけ（書き出し・退避・取り込み待ち・設定は渡さない）。
 //!
 //! 道具の出力は読まない（DB の誤りの本文をどこにも残さない）。誤りは [`FailureReason`] の語だけになる。
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 
 use anyhow::Context as _;
 use ashiato_build_stamp::Channel;
@@ -19,11 +22,16 @@ use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use sqlx::PgPool;
+use sysinfo::{DiskRefreshKind, Disks};
 
 use super::files::{
-    copy_files, FilesManifest, FilesStage, PreviousFull, ARCHIVE_COPY_SUBDIR, MEDIA_SUBDIR,
+    copy_files, tree_bytes, unshared_bytes, FilesManifest, FilesStage, PreviousFull,
+    ARCHIVE_COPY_SUBDIR, MEDIA_SUBDIR,
 };
-use super::plan::{SetKind, SetName};
+use super::plan::{
+    estimate_bytes, has_room, japan_date, retention_skip, sets_to_delete, RetentionSkip, SetInfo,
+    SetKind, SetName,
+};
 use crate::purge_compaction::Clock;
 
 /// 写しを取る役割（D25（仮））。
@@ -34,6 +42,47 @@ const DB_MANIFEST: &str = "backup_manifest";
 /// 組の目録。これがある組だけが取れた回。
 const SET_MANIFEST: &str = "manifest.json";
 const PART_SUFFIX: &str = ".part";
+
+/// 置き場の載るドライブの大きさと空き（バイト）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DriveSpace {
+    pub total: u64,
+    pub free: u64,
+}
+
+/// 置き場の載るドライブを測る。測れなければ `None`。
+pub type SpaceProbe = Arc<dyn Fn(&Path) -> Option<DriveSpace> + Send + Sync>;
+
+/// 場所を含むドライブのうち、マウントの場所がいちばん深いもの。
+pub fn drive_containing(
+    path: &Path,
+    drives: impl IntoIterator<Item = (PathBuf, DriveSpace)>,
+) -> Option<DriveSpace> {
+    drives
+        .into_iter()
+        .filter(|(mount, _)| path.starts_with(mount))
+        .max_by_key(|(mount, _)| mount.components().count())
+        .map(|(_, space)| space)
+}
+
+/// 実際のドライブを測る（D26（仮））。
+fn measure_drive(path: &Path) -> Option<DriveSpace> {
+    // unix はリンクの先のドライブで数える。Windows の canonicalize は `\\?\` の形になり、
+    // マウントの場所（`C:\`）と比べられないのでそのまま比べる
+    #[cfg(unix)]
+    let path = &fs::canonicalize(path).ok()?;
+    let disks = Disks::new_with_refreshed_list_specifics(DiskRefreshKind::nothing().with_storage());
+    drive_containing(
+        path,
+        disks.list().iter().map(|disk| {
+            let space = DriveSpace {
+                total: disk.total_space(),
+                free: disk.available_space(),
+            };
+            (disk.mount_point().to_path_buf(), space)
+        }),
+    )
+}
 
 /// 組を書くのに要る設定。
 #[derive(Clone)]
@@ -52,6 +101,8 @@ pub struct BackupConfig {
     pub pg_verifybackup: PathBuf,
     pub media_dir: Option<PathBuf>,
     pub archive_copy_dir: Option<PathBuf>,
+    /// 置き場のドライブの測り方（試験はドライブの大きさと空きを差し込む）。
+    pub space: SpaceProbe,
     /// 試験の差し込み: このファイルを置いて、消されるまで原本の段の手前で待つ。
     #[cfg(ashiato_test_build)]
     pause: Option<PathBuf>,
@@ -142,6 +193,7 @@ impl BackupConfig {
             pg_verifybackup: tool("PG_VERIFYBACKUP", "pg_verifybackup"),
             media_dir,
             archive_copy_dir: Some(copies).filter(|dir| !dir.as_os_str().is_empty()),
+            space: Arc::new(measure_drive),
             #[cfg(ashiato_test_build)]
             pause: get("ASHIATO_SERVER_TEST_BACKUP_PAUSE").map(PathBuf::from),
         })
@@ -186,6 +238,20 @@ pub struct SetManifest {
 pub struct CompletedSet {
     pub name: SetName,
     pub manifest: SetManifest,
+}
+
+impl CompletedSet {
+    /// 判定（`plan`）に渡す形。
+    fn info(&self) -> SetInfo {
+        SetInfo {
+            name: self.name.clone(),
+            kind: self.manifest.kind,
+            seq: self.manifest.seq,
+            taken_at: self.manifest.taken_at,
+            // 組の名前でない依り先は組を指さないので、依り先なしと同じに扱う
+            depends_on: self.manifest.depends_on.as_deref().and_then(SetName::parse),
+        }
+    }
 }
 
 /// 組の置き場の中身。組の名前でないものは含めない。
@@ -236,6 +302,8 @@ pub fn scan_sets(sets_dir: &Path) -> io::Result<Scan> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FailureReason {
+    /// 余白が残らない（空きを測れないときも）。
+    NoSpace,
     DbCopyFailed,
     VerifyFailed,
     MediaCopyFailed,
@@ -245,6 +313,7 @@ pub enum FailureReason {
 impl FailureReason {
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::NoSpace => "no_space",
             Self::DbCopyFailed => "db_copy_failed",
             Self::VerifyFailed => "verify_failed",
             Self::MediaCopyFailed => "media_copy_failed",
@@ -269,12 +338,20 @@ pub struct LastFailure {
     pub reason: FailureReason,
 }
 
+/// 最後に古い組を消さなかった回（D18）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RetentionSkipped {
+    pub at: DateTime<Utc>,
+    pub reason: RetentionSkip,
+}
+
 /// 状態の記録 `status.json`。1 回ごとに書き直す。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StatusRecord {
     pub last_success: Option<LastSuccess>,
     pub last_failure: Option<LastFailure>,
+    pub retention_skipped: Option<RetentionSkipped>,
     /// 次に取れる回まで完全にする（DB の写しの確かめが通らなかった）。
     pub full_required: bool,
 }
@@ -293,7 +370,8 @@ pub fn read_status(config: &BackupConfig) -> StatusRecord {
 }
 
 /// 予定を待たずに 1 回の組を書き、状態の記録を書き直す。`requested` が増分でも、
-/// 前の回に積めないとき（D11）は完全にする。同時に 2 つ走らせないのは呼ぶ側の役目（D8）。
+/// 前の回に積めないとき（D11）は完全にする。取れた回と空きが足りなかった回は、続けて保持を走らせる（D12）。
+/// 同時に 2 つ走らせないのは呼ぶ側の役目（D8）。
 pub async fn run_once(
     pool: &PgPool,
     config: &BackupConfig,
@@ -303,7 +381,10 @@ pub async fn run_once(
     let mut status = read_status(config);
     // 回の始めに印があるときだけ消す（回の途中に置かれた印は次の回に効かせる）
     let restored = config.restored_mark().try_exists().unwrap_or(true);
-    let result = take(pool, config, requested, restored, &status, clock()).await;
+    let started = clock();
+    // 時計の守りは、この回より前の最後の成功と比べる（D18）
+    let previous_success = status.last_success.as_ref().map(|s| s.at);
+    let result = take(pool, config, requested, restored, &status, started).await;
     match &result {
         Ok(set) => {
             status.last_success = Some(LastSuccess {
@@ -323,12 +404,93 @@ pub async fn run_once(
                 reason: *reason,
             });
             status.full_required |= *reason == FailureReason::VerifyFailed;
+            tracing::warn!(kind = "backup", reason = reason.as_str(), "組を取れない");
         }
     }
+    let doomed = match &result {
+        Ok(_) | Err(FailureReason::NoSpace) => {
+            let taken = result.as_ref().ok().map(|set| &set.name);
+            retention(config, &mut status, started, previous_success, taken)
+        }
+        Err(_) => Vec::new(),
+    };
+    // 消す途中で落ちても回の結果が残るように、記録を先に書く
     if write_status(config, &status).is_err() {
         tracing::error!(kind = "backup_status_unwritable", "状態の記録を書けない");
     }
+    if !doomed.is_empty() {
+        let sets_dir = config.sets_dir.clone();
+        if blocking(move || delete_sets(&sets_dir, &doomed))
+            .await
+            .is_none_or(|deleted| deleted.is_err())
+        {
+            tracing::warn!(kind = "backup_retention_failed", "古い組を消し切れない");
+        }
+    }
     result
+}
+
+/// この回の保持（D12）で消す組を、新しい順に返す。時計が狂ったと見える回は理由を記録して何も返さない。
+/// `taken` はこの回に取れた組、`previous_success` はこの回より前の最後の成功の時刻。
+fn retention(
+    config: &BackupConfig,
+    status: &mut StatusRecord,
+    started: DateTime<Utc>,
+    previous_success: Option<DateTime<Utc>>,
+    taken: Option<&SetName>,
+) -> Vec<SetName> {
+    // 見るのは組の置き場の直下の組の名前だけ（移行の前の退避は入らない。D7）
+    let Ok(scan) = scan_sets(&config.sets_dir) else {
+        tracing::warn!(kind = "backup_retention_failed", "組の置き場を読めない");
+        return Vec::new();
+    };
+    let sets: Vec<SetInfo> = scan.sets.iter().map(CompletedSet::info).collect();
+    // 記録が無くなっていれば、置き場の 1 つ前の組と比べる
+    let previous_success = previous_success.or_else(|| {
+        sets.iter()
+            .rfind(|set| Some(&set.name) != taken)
+            .map(|set| set.taken_at)
+    });
+    if let Some(reason) = retention_skip(started, previous_success, &sets) {
+        status.retention_skipped = Some(RetentionSkipped {
+            at: started,
+            reason,
+        });
+        tracing::warn!(
+            kind = "backup",
+            reason = reason.as_str(),
+            "古い組を消さない"
+        );
+        return Vec::new();
+    }
+    let doomed = sets_to_delete(&sets, japan_date(started));
+    // 残す組が目録の読めない組に依るなら、その鎖がどこまで遡るか分からないので消さない
+    let leaving: HashSet<&SetName> = doomed.iter().collect();
+    let unknown_chain = sets
+        .iter()
+        .filter(|set| !leaving.contains(&set.name))
+        .filter_map(|set| set.depends_on.as_ref())
+        .any(|parent| scan.unreadable.contains(parent));
+    if unknown_chain {
+        tracing::warn!(
+            kind = "backup_retention_held",
+            "残す組が目録の読めない組に依るので、古い組を消さない"
+        );
+        return Vec::new();
+    }
+    doomed
+}
+
+/// 組を順に消す。先に目録を外して取れた組から除く。消せない組があればそこで止める
+/// （順は新しい組からなので、残った組はそれが依る組を失わない）。
+fn delete_sets(sets_dir: &Path, names: &[SetName]) -> io::Result<()> {
+    for name in names {
+        let dir = sets_dir.join(name.as_str());
+        fs::remove_file(dir.join(SET_MANIFEST))?;
+        sync_dir(&dir)?;
+        remove_tree(&dir)?;
+    }
+    sync_dir(sets_dir)
 }
 
 async fn take(
@@ -365,11 +527,20 @@ async fn take(
         Some(_) => SetKind::Incremental,
         None => SetKind::Full,
     };
+    // 要らない残りは空きを確かめる前に片付ける。引き継ぐ残りは、この回が取れなくても残る
+    let adopted = {
+        let leftovers = scan.leftovers.clone();
+        blocking(move || clean_leftovers(&leftovers))
+            .await
+            .and_then(Result::ok)
+            .ok_or(DbCopyFailed)?
+    };
+    ensure_room(pool, config, kind, &scan.sets, adopted.as_deref()).await?;
     let (mut name, mut taken_at) = free_name(&config.sets_dir, &scan.leftovers, started, kind);
     let mut part = part_dir(&config.sets_dir, &name);
     {
-        let (leftovers, part) = (scan.leftovers.clone(), part.clone());
-        blocking(move || prepare_part(&leftovers, &part))
+        let part = part.clone();
+        blocking(move || prepare_part(adopted.as_deref(), &part))
             .await
             .and_then(Result::ok)
             .ok_or(DbCopyFailed)?;
@@ -380,13 +551,20 @@ async fn take(
     let mut depends_on = parent.map(|p| p.name.as_str().to_owned());
     // 増分を断られた理由は道具の言語で変わるので読まない。同じ回で完全を 1 回試す（D41（仮））
     if !copied && parent.is_some() {
+        remove_tree(&part.join(DB_SUBDIR)).map_err(|_| DbCopyFailed)?;
+        // 完全は増分の見込みより大きいので、空きを確かめ直す
+        if let Err(reason) = ensure_room(pool, config, SetKind::Full, &scan.sets, Some(&part)).await
+        {
+            // 引き継いだ原本があれば残り、空の書きかけだけが消える
+            let _ = fs::remove_dir(&part);
+            return Err(reason);
+        }
         kind = SetKind::Full;
         depends_on = None;
         (name, taken_at) = free_name(&config.sets_dir, &[], started, kind);
         let full_part = part_dir(&config.sets_dir, &name);
         fs::rename(&part, &full_part).map_err(|_| DbCopyFailed)?;
         part = full_part;
-        remove_tree(&part.join(DB_SUBDIR)).map_err(|_| DbCopyFailed)?;
         copied = copy_database(config, &part, None).await;
     }
     if !copied {
@@ -455,6 +633,73 @@ async fn take(
     };
     finish(&config.sets_dir, &part, &name, &manifest).map_err(|_| ManifestUnwritable)?;
     Ok(CompletedSet { name, manifest })
+}
+
+/// 写す見込みの大きさ（D4）を足しても置き場のドライブに余白（D22（仮））が残るかを確かめる。
+/// 空きを測れないときも取らない。
+async fn ensure_room(
+    pool: &PgPool,
+    config: &BackupConfig,
+    kind: SetKind,
+    sets: &[CompletedSet],
+    partial: Option<&Path>,
+) -> Result<(), FailureReason> {
+    let database: i64 = sqlx::query_scalar("SELECT pg_database_size(current_database())")
+        .fetch_one(pool)
+        .await
+        .map_err(|_| FailureReason::DbCopyFailed)?;
+    let latest = |kind| sets.iter().rfind(|s| s.manifest.kind == kind);
+    let previous_full = latest(SetKind::Full).map(|s| s.manifest.files.clone());
+    let previous_incremental =
+        latest(SetKind::Incremental).map(|s| config.sets_dir.join(s.name.as_str()));
+    let (media_dir, archive_copy_dir, partial, sets_dir, space) = (
+        config.media_dir.clone(),
+        config.archive_copy_dir.clone(),
+        partial.map(Path::to_path_buf),
+        config.sets_dir.clone(),
+        config.space.clone(),
+    );
+    let measured = blocking(move || {
+        let (unshared, previous_bytes) = match kind {
+            SetKind::Full => (
+                unshared_bytes(
+                    media_dir.as_deref(),
+                    archive_copy_dir.as_deref(),
+                    previous_full.as_ref(),
+                    partial.as_deref(),
+                )?,
+                None,
+            ),
+            // 前の増分の大きさを読めなければ、無いとき（DB の大きさ）と同じに数える
+            SetKind::Incremental => (
+                0,
+                previous_incremental.and_then(|dir| tree_bytes(&dir).ok()),
+            ),
+        };
+        io::Result::Ok((unshared, previous_bytes, space(&sets_dir)))
+    })
+    .await;
+    let Some(Ok((unshared, previous_bytes, drive))) = measured else {
+        return Err(FailureReason::MediaCopyFailed);
+    };
+    let Some(drive) = drive else {
+        tracing::warn!(
+            kind = "backup_space_unmeasured",
+            "置き場のドライブの空きを測れない"
+        );
+        return Err(FailureReason::NoSpace);
+    };
+    let estimate = estimate_bytes(
+        kind,
+        u64::try_from(database).unwrap_or(0),
+        unshared,
+        previous_bytes,
+    );
+    if has_room(drive.total, drive.free, estimate) {
+        Ok(())
+    } else {
+        Err(FailureReason::NoSpace)
+    }
 }
 
 /// 通し番号が最後の読める組が、本当に 1 つ前の取れた回か。後の組の目録が読めなくなっていれば違う。
@@ -572,9 +817,9 @@ fn db_manifest_path(set_dir: &Path) -> PathBuf {
     set_dir.join(DB_SUBDIR).join(DB_MANIFEST)
 }
 
-/// 目録の無い組を片付けて、この回の `.part` を用意する。写し終えた原本があるいちばん新しい残りは、
-/// その原本を引き継ぐ（原本の段が大きさと SHA-256 を確かめて、写し直さない。D31（仮））。
-fn prepare_part(leftovers: &[PathBuf], part: &Path) -> io::Result<()> {
+/// 目録の無い組を片付ける。写し終えた原本があるいちばん新しい残りは、この回が引き継ぐので、
+/// 原本と書庫の写しだけにして返す。
+fn clean_leftovers(leftovers: &[PathBuf]) -> io::Result<Option<PathBuf>> {
     let holds_files = |dir: &&PathBuf| {
         [MEDIA_SUBDIR, ARCHIVE_COPY_SUBDIR]
             .iter()
@@ -587,10 +832,9 @@ fn prepare_part(leftovers: &[PathBuf], part: &Path) -> io::Result<()> {
         }
     }
     let Some(adopted) = adopted else {
-        return create_private_dir(part);
+        return Ok(None);
     };
-    fs::rename(adopted, part)?;
-    for entry in fs::read_dir(part)? {
+    for entry in fs::read_dir(adopted)? {
         let entry = entry?;
         let name = entry.file_name();
         if name == MEDIA_SUBDIR || name == ARCHIVE_COPY_SUBDIR {
@@ -602,7 +846,16 @@ fn prepare_part(leftovers: &[PathBuf], part: &Path) -> io::Result<()> {
             fs::remove_file(entry.path())?;
         }
     }
-    Ok(())
+    Ok(Some(adopted.clone()))
+}
+
+/// この回の `.part` を用意する。`adopted` があれば、その原本を引き継ぐ
+/// （原本の段が大きさと SHA-256 を確かめて、写し直さない。D31（仮））。
+fn prepare_part(adopted: Option<&Path>, part: &Path) -> io::Result<()> {
+    match adopted {
+        Some(adopted) => fs::rename(adopted, part),
+        None => create_private_dir(part),
+    }
 }
 
 /// DB を `part\db` に写す（D13）。`parent` は前の組の DB の写しの目録。

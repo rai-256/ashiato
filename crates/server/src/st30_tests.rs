@@ -558,9 +558,10 @@ mod run {
     use tempfile::TempDir;
 
     use super::{paths, put, sha, tree};
-    use crate::backup::plan::SetKind;
+    use crate::backup::plan::{SetKind, GIB};
     use crate::backup::run::{
-        read_status, run_once, scan_sets, BackupConfig, CompletedSet, FailureReason, StatusRecord,
+        read_status, run_once, scan_sets, BackupConfig, CompletedSet, DriveSpace, FailureReason,
+        StatusRecord,
     };
     use crate::purge_compaction::Clock;
 
@@ -575,20 +576,26 @@ mod run {
     ];
 
     /// 状態の置き場（設定・書き出し・退避・取り込み待ち・原本）と偽の道具を持つ一時の場所。
-    struct Site {
+    pub(super) struct Site {
         root: TempDir,
-        pool: sqlx::PgPool,
-        now: Arc<Mutex<DateTime<Utc>>>,
+        pub(super) pool: sqlx::PgPool,
+        pub(super) now: Arc<Mutex<DateTime<Utc>>>,
+        /// 差し込むドライブの大きさと空き（既定は余白を気にしない大きさ）。
+        pub(super) space: Arc<Mutex<DriveSpace>>,
     }
 
     impl Site {
-        async fn new() -> Self {
+        pub(super) async fn new() -> Self {
             let site = Self {
                 root: TempDir::new().unwrap(),
                 pool: crate::testdb::pool().await,
                 now: Arc::new(Mutex::new(
                     "2026-11-29T17:00:00Z".parse::<DateTime<Utc>>().unwrap(),
                 )),
+                space: Arc::new(Mutex::new(DriveSpace {
+                    total: 1000 * GIB,
+                    free: 900 * GIB,
+                })),
             };
             for dir in ["tools", "state/media", "state/archive-copies"] {
                 fs::create_dir_all(site.path(dir)).unwrap();
@@ -602,15 +609,15 @@ mod run {
             site
         }
 
-        fn path(&self, rel: &str) -> PathBuf {
+        pub(super) fn path(&self, rel: &str) -> PathBuf {
             self.root.path().join(rel)
         }
 
-        fn tool_file(&self, name: &str, body: &str) {
+        pub(super) fn tool_file(&self, name: &str, body: &str) {
             fs::write(self.path("tools").join(name), body).unwrap();
         }
 
-        fn calls(&self, tool: &str) -> Vec<String> {
+        pub(super) fn calls(&self, tool: &str) -> Vec<String> {
             fs::read_to_string(self.path("tools/calls"))
                 .unwrap_or_default()
                 .lines()
@@ -645,35 +652,42 @@ mod run {
             )
         }
 
-        fn config(&self) -> BackupConfig {
-            BackupConfig::from_values(Channel::Official, &self.settings()).unwrap()
+        pub(super) fn config(&self) -> BackupConfig {
+            self.config_from(&self.settings())
         }
 
-        fn clock(&self) -> Clock {
+        fn config_from(&self, settings: &BTreeMap<String, String>) -> BackupConfig {
+            let mut config = BackupConfig::from_values(Channel::Official, settings).unwrap();
+            let space = self.space.clone();
+            config.space = Arc::new(move |_| Some(*space.lock().unwrap()));
+            config
+        }
+
+        pub(super) fn clock(&self) -> Clock {
             let now = self.now.clone();
             Arc::new(move || *now.lock().unwrap())
         }
 
         /// 1 日進めて 1 回取る。
-        async fn take(&self, kind: SetKind) -> Result<CompletedSet, FailureReason> {
+        pub(super) async fn take(&self, kind: SetKind) -> Result<CompletedSet, FailureReason> {
             *self.now.lock().unwrap() += TimeDelta::days(1);
             run_once(&self.pool, &self.config(), kind, &self.clock()).await
         }
 
-        async fn taken(&self, kind: SetKind) -> CompletedSet {
+        pub(super) async fn taken(&self, kind: SetKind) -> CompletedSet {
             self.take(kind).await.unwrap()
         }
 
-        fn status(&self) -> StatusRecord {
+        pub(super) fn status(&self) -> StatusRecord {
             read_status(&self.config())
         }
 
-        fn sets_dir(&self) -> PathBuf {
+        pub(super) fn sets_dir(&self) -> PathBuf {
             self.path("state/backups/sets")
         }
 
         /// 置き場の直下の名前（並べ済み）。
-        fn folders(&self) -> Vec<String> {
+        pub(super) fn folders(&self) -> Vec<String> {
             let mut names: Vec<String> = fs::read_dir(self.sets_dir())
                 .unwrap()
                 .map(|e| e.unwrap().file_name().into_string().unwrap())
@@ -699,7 +713,7 @@ mod run {
                 "ASHIATO_SERVER_TEST_BACKUP_PAUSE".to_owned(),
                 pause.display().to_string(),
             );
-            let config = BackupConfig::from_values(Channel::Official, &settings).unwrap();
+            let config = self.config_from(&settings);
             let (pool, clock) = (self.pool.clone(), self.clock());
             let round = tokio::spawn(async move {
                 run_once(&pool, &config, SetKind::Incremental, &clock).await
@@ -1182,5 +1196,674 @@ mod run {
         let mut relative = base;
         relative.insert("ASHIATO_BACKUP_DIR".to_owned(), "sets".to_owned());
         assert!(BackupConfig::from_values(Channel::Official, &relative).is_err());
+    }
+}
+
+/// 保持・時計の守り・空きの守り（Task 4）。目録のある組を日付をずらして置き場に並べ、時計とドライブを差し込む。
+#[cfg(unix)]
+mod keep {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use chrono::{DateTime, Datelike as _, Days, NaiveDate, TimeDelta, Utc, Weekday};
+
+    use super::run::Site;
+    use super::{put, sha, tree};
+    use crate::backup::files::{FileEntry, FilesManifest};
+    use crate::backup::plan::{RetentionSkip, SetKind, SetName, GIB};
+    use crate::backup::run::{
+        drive_containing, run_once, scan_sets, CompletedSet, DriveSpace, FailureReason, SetManifest,
+    };
+
+    /// 日本時間の `date` の 2:00。
+    fn at_two(date: NaiveDate) -> DateTime<Utc> {
+        format!("{date}T02:00:00+09:00").parse().unwrap()
+    }
+
+    fn day(text: &str) -> NaiveDate {
+        text.parse().unwrap()
+    }
+
+    fn before(date: NaiveDate, days: u64) -> NaiveDate {
+        date.checked_sub_days(Days::new(days)).unwrap()
+    }
+
+    fn after(date: NaiveDate, days: u64) -> NaiveDate {
+        date.checked_add_days(Days::new(days)).unwrap()
+    }
+
+    fn kind_on(date: NaiveDate) -> SetKind {
+        if date.weekday() == Weekday::Sun {
+            SetKind::Full
+        } else {
+            SetKind::Incremental
+        }
+    }
+
+    /// 置き場に目録のある組を 1 つ置く（DB の写しは目録だけ）。
+    fn lay(
+        site: &Site,
+        seq: u64,
+        at: DateTime<Utc>,
+        kind: SetKind,
+        parent: Option<&str>,
+        files: FilesManifest,
+    ) -> String {
+        let name = SetName::new(at, kind).as_str().to_owned();
+        let db = br#"{"WAL-Ranges":[{"End-LSN":"0/0"}]}"#;
+        let manifest = SetManifest {
+            kind,
+            seq,
+            depends_on: parent.map(str::to_owned),
+            taken_at: at,
+            db_manifest_sha256: sha(db),
+            files,
+        };
+        let dir = site.sets_dir().join(&name);
+        put(&dir, "db/backup_manifest", db);
+        put(
+            &dir,
+            "manifest.json",
+            &serde_json::to_vec(&manifest).unwrap(),
+        );
+        name
+    }
+
+    /// `from` から `until` まで毎日 2:00 の組を置く。最初と日曜は完全。返すのは古い順の名前。
+    fn daily(site: &Site, from: NaiveDate, until: NaiveDate) -> Vec<(NaiveDate, String)> {
+        let mut laid: Vec<(NaiveDate, String)> = Vec::new();
+        let mut date = from;
+        while date <= until {
+            let kind = if laid.is_empty() {
+                SetKind::Full
+            } else {
+                kind_on(date)
+            };
+            let parent = match kind {
+                SetKind::Full => None,
+                SetKind::Incremental => laid.last().map(|(_, name)| name.as_str()),
+            };
+            let seq = laid.len() as u64 + 1;
+            let name = lay(
+                site,
+                seq,
+                at_two(date),
+                kind,
+                parent,
+                FilesManifest::default(),
+            );
+            laid.push((date, name));
+            date = after(date, 1);
+        }
+        laid
+    }
+
+    /// `dates` に当たる組の名前。
+    fn names(laid: &[(NaiveDate, String)], dates: impl Fn(NaiveDate) -> bool) -> Vec<String> {
+        laid.iter()
+            .filter(|(date, _)| dates(*date))
+            .map(|(_, name)| name.clone())
+            .collect()
+    }
+
+    async fn round_at(
+        site: &Site,
+        at: DateTime<Utc>,
+        kind: SetKind,
+    ) -> Result<CompletedSet, FailureReason> {
+        *site.now.lock().unwrap() = at;
+        run_once(&site.pool, &site.config(), kind, &site.clock()).await
+    }
+
+    /// `date` の 2:00 に、曜日どおりの種類の回を走らせる。
+    async fn round_on(site: &Site, date: NaiveDate) -> Result<CompletedSet, FailureReason> {
+        round_at(site, at_two(date), kind_on(date)).await
+    }
+
+    fn assert_present(site: &Site, expected: &[String]) {
+        let folders = site.folders();
+        for name in expected {
+            assert!(folders.contains(name), "{name} が消えている: {folders:?}");
+        }
+    }
+
+    fn assert_absent(site: &Site, expected: &[String]) {
+        assert!(!expected.is_empty(), "確かめる組が無い");
+        let folders = site.folders();
+        for name in expected {
+            assert!(!folders.contains(name), "{name} が残っている: {folders:?}");
+        }
+    }
+
+    fn skipped(site: &Site) -> Option<RetentionSkip> {
+        site.status().retention_skipped.map(|s| s.reason)
+    }
+
+    /// 空きが全く無いドライブにする。
+    fn fill_drive(site: &Site) {
+        *site.space.lock().unwrap() = DriveSpace {
+            total: 100 * GIB,
+            free: 0,
+        };
+    }
+
+    // Scenario: 30 日前の日を含む鎖は丸ごと残る
+    #[tokio::test]
+    async fn st30_keep_chain_holding_the_thirtieth_day_stays_whole() {
+        let site = Site::new().await;
+        let today = day("2026-12-05"); // 土曜。34 日前は日曜
+        let first_full = before(today, 34);
+        let laid = daily(&site, before(today, 48), before(today, 1));
+
+        round_on(&site, today).await.unwrap();
+
+        assert_present(&site, &names(&laid, |d| d >= first_full));
+        assert_absent(&site, &names(&laid, |d| d < first_full));
+        assert_eq!(skipped(&site), None);
+    }
+
+    // Scenario: 30 日より古い鎖は消える
+    #[tokio::test]
+    async fn st30_keep_chain_older_than_thirty_days_is_removed() {
+        let site = Site::new().await;
+        let today = day("2026-12-04"); // 金曜。40 日前と 33 日前は日曜
+        let laid = daily(&site, before(today, 40), before(today, 1));
+
+        round_on(&site, today).await.unwrap();
+
+        assert_absent(&site, &names(&laid, |d| d < before(today, 33)));
+        assert_present(&site, &names(&laid, |d| d >= before(today, 33)));
+    }
+
+    // Scenario: 長く止まっていても、最新の 1 組は消えない
+    #[tokio::test]
+    async fn st30_keep_latest_chain_survives_a_long_stop() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let laid = daily(&site, before(today, 50), before(today, 45));
+        fill_drive(&site);
+
+        assert_eq!(
+            round_on(&site, today).await.unwrap_err(),
+            FailureReason::NoSpace
+        );
+
+        assert_present(&site, &names(&laid, |_| true));
+    }
+
+    // Scenario: 空きが足りずに取れなかった回も、30 日より古い鎖を消す
+    #[tokio::test]
+    async fn st30_keep_round_without_space_still_removes_old_chains() {
+        let site = Site::new().await;
+        let today = day("2026-12-04"); // 金曜。40・33・26・19・12・5 日前が日曜
+        let laid = daily(&site, before(today, 40), before(today, 1));
+        fill_drive(&site);
+
+        assert_eq!(
+            round_on(&site, today).await.unwrap_err(),
+            FailureReason::NoSpace
+        );
+
+        assert_absent(&site, &names(&laid, |d| d < before(today, 33)));
+        assert_eq!(site.folders(), names(&laid, |d| d >= before(today, 33)));
+    }
+
+    // Scenario: 空きが足りなくても、30 日以内の組は消さない
+    #[tokio::test]
+    async fn st30_keep_round_without_space_keeps_sets_within_thirty_days() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let laid = daily(&site, before(today, 26), before(today, 1));
+        fill_drive(&site);
+
+        assert_eq!(
+            round_on(&site, today).await.unwrap_err(),
+            FailureReason::NoSpace
+        );
+
+        assert_eq!(site.folders(), names(&laid, |_| true));
+    }
+
+    // Scenario: 移行の前の退避は保持で消えない
+    #[tokio::test]
+    async fn st30_keep_dumps_taken_before_migrations_stay() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let laid = daily(&site, before(today, 40), before(today, 1));
+        let backups = site.sets_dir().parent().unwrap().to_owned();
+        let old = SetName::new(at_two(before(today, 60)), SetKind::Full);
+        let dumps = [
+            format!("pre-migrate/{}.dump", old.as_str()),
+            format!("pre-migrate/{}/manifest.json", old.as_str()),
+        ];
+        for dump in &dumps {
+            put(&backups, dump, b"dump");
+        }
+
+        round_on(&site, today).await.unwrap();
+
+        assert_absent(&site, &names(&laid, |d| d < before(today, 33)));
+        for dump in &dumps {
+            assert!(backups.join(dump).is_file(), "{dump} が消えている");
+        }
+    }
+
+    // Scenario: 時計が 40 日進んでも古い組は消えない
+    #[tokio::test]
+    async fn st30_keep_clock_forty_days_ahead_removes_nothing() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let laid = daily(&site, before(today, 40), before(today, 1));
+
+        round_on(&site, after(today, 40)).await.unwrap();
+
+        assert_present(&site, &names(&laid, |_| true));
+    }
+
+    // Scenario: 消さなかった回は、状態に理由が出る
+    #[tokio::test]
+    async fn st30_keep_skipped_round_records_its_reason() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        daily(&site, before(today, 40), before(today, 1));
+        let jumped = after(today, 40);
+
+        round_on(&site, jumped).await.unwrap();
+
+        let skip = site.status().retention_skipped.unwrap();
+        assert_eq!(skip.reason, RetentionSkip::ClockAhead);
+        assert_eq!(skip.at, at_two(jumped));
+        let json: serde_json::Value =
+            serde_json::from_slice(&fs::read(site.config().status_file()).unwrap()).unwrap();
+        assert_eq!(json["retention_skipped"]["reason"], "clock_ahead");
+        // 次の回が消せても、最後に消さなかった回は残る
+        round_on(&site, after(jumped, 1)).await.unwrap();
+        assert_eq!(site.status().retention_skipped, Some(skip));
+    }
+
+    // Scenario: 前回から 2 日ちょうど先なら消し、2 日と 1 分先なら消さない
+    #[tokio::test]
+    async fn st30_keep_two_days_ahead_is_the_boundary() {
+        let last = day("2026-12-02");
+        let two_days = at_two(last) + TimeDelta::days(2);
+        for (at, removes) in [(two_days, true), (two_days + TimeDelta::minutes(1), false)] {
+            let site = Site::new().await;
+            let laid = daily(&site, before(last, 40), last);
+            let old = names(&laid, |d| d < before(last, 33));
+
+            round_at(&site, at, SetKind::Incremental).await.unwrap();
+
+            if removes {
+                assert_absent(&site, &old);
+                assert_eq!(skipped(&site), None);
+            } else {
+                assert_present(&site, &old);
+                assert_eq!(skipped(&site), Some(RetentionSkip::ClockAhead));
+            }
+        }
+    }
+
+    // Scenario: 時計が戻った後に取った組は、時計が直っても消えない
+    #[tokio::test]
+    async fn st30_keep_set_taken_under_a_rewound_clock_stays_after_recovery() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let laid = daily(&site, before(today, 40), before(today, 1));
+
+        let rewound = round_at(&site, at_two(before(today, 35)), SetKind::Incremental)
+            .await
+            .unwrap();
+
+        assert_eq!(skipped(&site), Some(RetentionSkip::ClockBehind));
+        assert_present(&site, &names(&laid, |_| true));
+        // 直った日（前回から 35 日先）と、その次の日（消す回）
+        round_on(&site, today).await.unwrap();
+        round_on(&site, after(today, 1)).await.unwrap();
+        assert_absent(&site, &names(&laid, |d| d < before(today, 33)));
+        assert_present(&site, &[rewound.name.as_str().to_owned()]);
+    }
+
+    // Scenario: 時計が直ってから 31 日経てば、時計が戻っていた間の組も消える
+    #[tokio::test]
+    async fn st30_keep_rewound_set_is_removed_thirty_one_days_after_recovery() {
+        let site = Site::new().await;
+        let recovered = day("2026-12-06"); // 日曜。直った回は完全で、前の鎖はそこで閉じる
+        let laid = daily(&site, before(recovered, 14), before(recovered, 1));
+        let rewound = round_at(&site, at_two(before(recovered, 35)), SetKind::Incremental)
+            .await
+            .unwrap();
+        assert_eq!(
+            rewound.manifest.depends_on.as_deref(),
+            Some(laid.last().unwrap().1.as_str())
+        );
+        let rewound = vec![rewound.name.as_str().to_owned()];
+
+        for offset in 0..30 {
+            round_on(&site, after(recovered, offset)).await.unwrap();
+        }
+        // 30 日目までは、前の正しい組の日付が下限の日なので残る
+        assert_present(&site, &rewound);
+
+        round_on(&site, after(recovered, 30)).await.unwrap();
+
+        assert_absent(&site, &rewound);
+        assert_absent(&site, &names(&laid, |d| d >= before(recovered, 7)));
+    }
+
+    // Scenario: 時計が正しければ古い組は消える
+    #[tokio::test]
+    async fn st30_keep_correct_clock_removes_old_chains() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let laid = daily(&site, before(today, 47), before(today, 1));
+
+        round_on(&site, today).await.unwrap();
+
+        assert_absent(&site, &names(&laid, |d| d < before(today, 33)));
+        assert_eq!(skipped(&site), None);
+    }
+
+    // 状態の記録が無くなっても、置き場の 1 つ前の組と時刻を比べて守る
+    #[tokio::test]
+    async fn st30_keep_lost_status_record_still_guards_the_clock() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let laid = daily(&site, before(today, 40), before(today, 1));
+
+        round_on(&site, after(today, 40)).await.unwrap();
+
+        assert_present(&site, &names(&laid, |_| true));
+        assert_eq!(skipped(&site), Some(RetentionSkip::ClockAhead));
+    }
+
+    // 空き以外で失敗した回は保持を走らせない
+    #[tokio::test]
+    async fn st30_keep_round_failed_for_another_reason_removes_nothing() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let laid = daily(&site, before(today, 40), before(today, 1));
+        site.tool_file("mode", "copy-fail");
+
+        assert_eq!(
+            round_on(&site, today).await.unwrap_err(),
+            FailureReason::DbCopyFailed
+        );
+
+        assert_present(&site, &names(&laid, |_| true));
+    }
+
+    // 消せない組があれば、それが依る古い組は消さずに止まる
+    #[tokio::test]
+    async fn st30_keep_stops_at_a_set_that_cannot_be_removed() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let laid = daily(&site, before(today, 40), before(today, 1));
+        let old = names(&laid, |d| d < before(today, 33));
+        // 新しい方から消すので、2 番目に新しい組を消せなくする
+        let stuck = site.sets_dir().join(&old[old.len() - 2]);
+        fs::set_permissions(&stuck, fs::Permissions::from_mode(0o500)).unwrap();
+
+        let result = round_on(&site, today).await;
+
+        fs::set_permissions(&stuck, fs::Permissions::from_mode(0o700)).unwrap();
+        result.unwrap();
+        assert_absent(&site, &old[old.len() - 1..]);
+        assert_present(&site, &old[..old.len() - 1]);
+        let readable = scan_sets(&site.sets_dir()).unwrap();
+        assert!(readable
+            .sets
+            .iter()
+            .any(|s| s.name.as_str() == old[old.len() - 2]));
+    }
+
+    // 残す組が目録の読めない組に依るときは、鎖が分からないので消さない
+    #[tokio::test]
+    async fn st30_keep_unreadable_set_in_a_kept_chain_removes_nothing() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let laid = daily(&site, before(today, 40), before(today, 1));
+        let broken = &names(&laid, |d| d == before(today, 31))[0];
+        fs::write(site.sets_dir().join(broken).join("manifest.json"), b"{").unwrap();
+
+        round_on(&site, today).await.unwrap();
+
+        assert_present(&site, &names(&laid, |_| true));
+    }
+
+    /// 前の増分の大きさが分かる置き場を作り、次の増分の見込み（その 2 倍）を返す。
+    fn lay_previous_incremental(site: &Site, today: NaiveDate) -> u64 {
+        let laid = daily(site, before(today, 2), before(today, 1));
+        let dir = site.sets_dir().join(&laid[1].1);
+        put(&dir, "db/base.tar", &vec![0; 100_000]);
+        let bytes: u64 = tree(&dir)
+            .iter()
+            .map(|rel| fs::metadata(dir.join(rel)).unwrap().len())
+            .sum();
+        bytes * 2
+    }
+
+    /// 大きさ `total` のドライブで、見込みを足した後の空きが `left` になるようにして 1 回走らせる。
+    async fn round_leaving(total: u64, left: u64) -> (Site, Result<CompletedSet, FailureReason>) {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let estimate = lay_previous_incremental(&site, today);
+        *site.space.lock().unwrap() = DriveSpace {
+            total,
+            free: estimate + left,
+        };
+        let result = round_on(&site, today).await;
+        (site, result)
+    }
+
+    fn assert_refused(site: &Site, result: Result<CompletedSet, FailureReason>) {
+        assert_eq!(result.unwrap_err(), FailureReason::NoSpace);
+        assert_eq!(site.folders().len(), 2, "組か書きかけができている");
+        assert!(site.calls("pg_basebackup").is_empty());
+        assert_eq!(
+            site.status().last_failure.unwrap().reason,
+            FailureReason::NoSpace
+        );
+        let json: serde_json::Value =
+            serde_json::from_slice(&fs::read(site.config().status_file()).unwrap()).unwrap();
+        assert_eq!(json["last_failure"]["reason"], "no_space");
+        assert!(!site.status().full_required);
+    }
+
+    // Scenario: 余白が残らない回は取らずに失敗として残す
+    #[tokio::test]
+    async fn st30_keep_round_without_margin_is_recorded_as_no_space() {
+        // 見込みは入るが、余白（20 GB）が残らない
+        let (site, result) = round_leaving(100 * GIB, 20 * GIB - 1).await;
+
+        assert_refused(&site, result);
+    }
+
+    // Scenario: 小さいドライブでは 20 GB の余白が効く
+    #[tokio::test]
+    async fn st30_keep_small_drive_needs_twenty_gigabytes() {
+        let (site, result) = round_leaving(100 * GIB, 19 * GIB).await;
+
+        assert_refused(&site, result);
+    }
+
+    // Scenario: 大きいドライブでは 10 % の余白が効く
+    #[tokio::test]
+    async fn st30_keep_large_drive_needs_ten_percent() {
+        let (site, result) = round_leaving(500 * GIB, 40 * GIB).await;
+
+        assert_refused(&site, result);
+    }
+
+    // Scenario: 余白が残る回は取る
+    #[tokio::test]
+    async fn st30_keep_round_with_margin_is_taken() {
+        let (site, result) = round_leaving(100 * GIB, 21 * GIB).await;
+
+        let set = result.unwrap();
+        assert_eq!(set.manifest.kind, SetKind::Incremental);
+        assert!(site.sets_dir().join(set.name.as_str()).is_dir());
+    }
+
+    // 増分を断られて完全に替える回は、完全の見込みで空きを確かめ直す
+    #[tokio::test]
+    async fn st30_keep_fallback_to_full_checks_the_room_again() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let estimate = lay_previous_incremental(&site, today);
+        // 増分の見込みは入るが、DB の大きさは入らない
+        *site.space.lock().unwrap() = DriveSpace {
+            total: 100 * GIB,
+            free: 20 * GIB + estimate,
+        };
+        site.tool_file("mode", "no-summaries");
+
+        let result = round_on(&site, today).await;
+
+        assert_eq!(result.unwrap_err(), FailureReason::NoSpace);
+        assert_eq!(site.folders().len(), 2, "書きかけが残っている");
+        assert_eq!(site.calls("pg_basebackup").len(), 1);
+    }
+
+    // 完全の見込みは、DB の大きさと、前の完全と共有できない原本の和
+    #[tokio::test]
+    async fn st30_keep_full_estimate_counts_only_unshared_originals() {
+        const ORIGINAL: u64 = 64 * 1024 * 1024;
+        let site = Site::new().await;
+        let media = site.config().media_dir.unwrap();
+        fs::File::create(media.join("big.bin"))
+            .unwrap()
+            .set_len(ORIGINAL)
+            .unwrap();
+        let database: i64 = sqlx::query_scalar("SELECT pg_database_size(current_database())")
+            .fetch_one(&site.pool)
+            .await
+            .unwrap();
+        // DB は入るが、原本の全部は入らない空き
+        *site.space.lock().unwrap() = DriveSpace {
+            total: 100 * GIB,
+            free: 20 * GIB + u64::try_from(database).unwrap() + ORIGINAL / 2,
+        };
+        let today = day("2026-12-06");
+
+        assert_eq!(
+            round_on(&site, today).await.unwrap_err(),
+            FailureReason::NoSpace
+        );
+
+        // 前の完全の組に同じ原本があれば、見込みに数えない
+        let mut files = FilesManifest::default();
+        files.media.files.push(FileEntry {
+            path: "big.bin".into(),
+            size: ORIGINAL,
+            sha256: String::new(),
+        });
+        lay(
+            &site,
+            1,
+            at_two(before(today, 7)),
+            SetKind::Full,
+            None,
+            files,
+        );
+        round_on(&site, today).await.unwrap();
+    }
+
+    // 途中で止まった回の写し終えた原本は、続きの回の見込みに数えず、残りは空きを確かめる前に片付ける
+    #[tokio::test]
+    async fn st30_keep_interrupted_round_does_not_count_copied_originals() {
+        const ORIGINAL: u64 = 64 * 1024 * 1024;
+        let site = Site::new().await;
+        let media = site.config().media_dir.unwrap();
+        let left = site.sets_dir().join("20260101T000000Z-full.part");
+        for path in [media.join("big.bin"), left.join("media/big.bin")] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::File::create(path).unwrap().set_len(ORIGINAL).unwrap();
+        }
+        let useless = site.sets_dir().join("20260102T000000Z-full.part");
+        put(&useless, "db/half", b"half");
+        let database: i64 = sqlx::query_scalar("SELECT pg_database_size(current_database())")
+            .fetch_one(&site.pool)
+            .await
+            .unwrap();
+        *site.space.lock().unwrap() = DriveSpace {
+            total: 100 * GIB,
+            free: 20 * GIB + u64::try_from(database).unwrap() + ORIGINAL / 2,
+        };
+
+        let set = round_on(&site, day("2026-12-06")).await.unwrap();
+
+        assert_eq!(site.folders(), [set.name.as_str()]);
+    }
+
+    // 空きが足りない回も、引き継ぐ残りは原本だけを残す（書きかけの DB が空きを塞いだままにしない）
+    #[tokio::test]
+    async fn st30_keep_refused_round_keeps_only_the_originals_of_a_leftover() {
+        let site = Site::new().await;
+        let left = site.sets_dir().join("20260101T000000Z-full.part");
+        put(&left, "media/a.jpg", b"a");
+        put(&left, "db/half", b"half");
+        fill_drive(&site);
+
+        assert_eq!(
+            round_on(&site, day("2026-12-06")).await.unwrap_err(),
+            FailureReason::NoSpace
+        );
+
+        assert_eq!(tree(&left), ["media/a.jpg"]);
+    }
+
+    // ドライブを測れない回は取らない
+    #[tokio::test]
+    async fn st30_keep_unmeasurable_drive_is_not_written() {
+        let site = Site::new().await;
+        let mut config = site.config();
+        config.space = Arc::new(|_| None);
+
+        let result = run_once(&site.pool, &config, SetKind::Full, &site.clock()).await;
+
+        assert_eq!(result.unwrap_err(), FailureReason::NoSpace);
+        assert!(site.folders().is_empty());
+    }
+
+    #[test]
+    fn st30_keep_drive_is_the_deepest_mount_holding_the_place() {
+        let space = |total| DriveSpace { total, free: 1 };
+        let drives = [
+            (Path::new("/").into(), space(1)),
+            (Path::new("/mnt/backup").into(), space(2)),
+            (Path::new("/mnt/back").into(), space(3)),
+        ];
+        let pick = |path: &str| drive_containing(Path::new(path), drives.clone());
+        assert_eq!(pick("/mnt/backup/sets"), Some(space(2)));
+        assert_eq!(pick("/var/lib/sets"), Some(space(1)));
+        assert_eq!(
+            drive_containing(Path::new("/var/lib"), drives[1..].to_vec()),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn st30_keep_real_drive_of_the_place_is_measured() {
+        let site = Site::new().await;
+        let config = crate::backup::run::BackupConfig::from_values(
+            ashiato_build_stamp::Channel::Official,
+            &std::collections::BTreeMap::from([
+                ("DATABASE_URL".to_owned(), {
+                    let scheme = "postgres";
+                    format!("{scheme}://a@127.0.0.1:5432/ashiato")
+                }),
+                (
+                    "ASHIATO_STATE_DIR".to_owned(),
+                    site.path("state").display().to_string(),
+                ),
+            ]),
+        )
+        .unwrap();
+
+        let space = (config.space)(&site.path("state")).unwrap();
+
+        assert!(space.total > 0 && space.free <= space.total);
     }
 }

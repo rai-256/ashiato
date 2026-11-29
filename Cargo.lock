@@ -154,6 +154,7 @@ dependencies = [
  "sqlx",
  "strum",
  "subtle",
+ "sysinfo",
  "tempfile",
  "tokio",
  "tower",
