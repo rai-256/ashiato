@@ -687,9 +687,10 @@ jobs:
           tr -d '\r' < "$RUNNER_TEMP/update-apply-install.log" | sed -n 's/^== Scenario: //p' | sort -u > "$RUNNER_TEMP/update-apply-scenarios.actual"
           comm -23 "$RUNNER_TEMP/update-apply-scenarios.expected" "$RUNNER_TEMP/update-apply-scenarios.actual" | tee "$RUNNER_TEMP/update-apply-scenarios.missing"
           test ! -s "$RUNNER_TEMP/update-apply-scenarios.missing"
-      # ST30: 要約の設定・写しの役割・サービスのサーバが取る組を、配る zip と試験の zip で見る。出た印は --list と一致させる
+      # ST30: 要約の設定・写しの役割・サービスのサーバが取る組・置き場の選び直し（VHD のドライブ）を、
+      # 配る zip と試験の zip で見る。出た印は --list と一致させる
       - name: 毎日のバックアップに要る整えと組の確かめ
-        timeout-minutes: 25
+        timeout-minutes: 45
         shell: bash
         run: |
           tools/release/backup-install.sh package/package-windows-release/ashiato-server-*.zip \

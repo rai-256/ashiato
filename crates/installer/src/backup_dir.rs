@@ -1,0 +1,788 @@
+//! 拠点内のバックアップの置き場を選ぶ口 `backup-dir`（ST30 D19・D34（仮）・D37（仮））。
+//! ここは場所の確かめ・命令・設定の鍵・出力の文を決めるだけで、ファイルを書く・命令を起こすのは `main.rs`。
+//! 置き場の中の組は、写さない・動かさない・消さない（D36（仮））。
+
+use crate::commands::{self, SetupCommand};
+use crate::layout::Layout;
+use rand::{rngs::OsRng, RngCore as _};
+use serde_json::{json, Value};
+
+/// `settings\server.json` の鍵（サーバが読む名前。D21（仮））。値は本人が選んだフォルダ。
+pub const CHOSEN_DIR_KEY: &str = "ASHIATO_BACKUP_CHOSEN_DIR";
+/// 同じく、選ぶたびに新しく作る置き場の印。
+pub const CHOSEN_ID_KEY: &str = "ASHIATO_BACKUP_CHOSEN_ID";
+/// 組の置き場の直下の印のファイル。
+pub const PLACE_MARK: &str = "place.json";
+/// 既定の置き場に戻す引数。
+pub const DEFAULT_TARGET: &str = "default";
+/// 権限を付けて読み返せない置き場を断る文（D37（仮））。
+pub const ACL_REFUSED: &str = "この置き場には権限を付けられない";
+const SAME_DRIVE_NOTICE: &str = "同じドライブです。ドライブの故障は守りません";
+/// `repair` は設定のファイルが無いときに走るので、前に選んでいた置き場を知らない。
+pub const REPAIR_NOTICE: &str =
+    "バックアップの置き場を選んでいた場合は、`backup-dir` で選び直してください";
+
+/// Windows の場所の区切りごとの名前。名前の終わりの `.` と空白は Windows が落とすので落とす。
+/// `.`・`..` のような、点と空白だけの名前は `None`。
+fn components(path: &str) -> Option<Vec<&str>> {
+    path.split(['\\', '/'])
+        .filter(|part| !part.is_empty())
+        .map(|part| Some(part.trim_end_matches(['.', ' '])).filter(|part| !part.is_empty()))
+        .collect()
+}
+
+/// 選ぼうとしたフォルダの形を確かめ（D37（仮））、区切りをそろえた場所を返す。
+/// ドライブの文字で始まる絶対の場所だけを受け、状態の置き場とプログラムの置き場の中は断る。
+pub fn check_folder(folder: &str, layout: &Layout) -> Result<String, String> {
+    let forward = folder.replace('/', "\\");
+    if forward.starts_with(r"\\") {
+        return Err(format!("ネットワークの場所は選べません: {folder}"));
+    }
+    let not_absolute =
+        || format!("ドライブの文字で始まる絶対の場所（例: E:\\keep）を指定してください: {folder}");
+    let bytes = forward.as_bytes();
+    if bytes.len() < 3 || !bytes[0].is_ascii_alphabetic() || &bytes[1..3] != br":\" {
+        return Err(not_absolute());
+    }
+    let parts = components(&forward).ok_or_else(not_absolute)?;
+    for (own, what) in [
+        (layout.state_dir, "状態の置き場"),
+        (layout.program_dir, "プログラムの置き場"),
+    ] {
+        let own = components(own).unwrap_or_default();
+        let inside = parts.len() >= own.len()
+            && own
+                .iter()
+                .zip(&parts)
+                .all(|(a, b)| a.to_lowercase() == b.to_lowercase());
+        if inside {
+            return Err(format!("{what}の中は選べません: {folder}"));
+        }
+    }
+    Ok(if parts.len() == 1 {
+        format!(r"{}\", parts[0])
+    } else {
+        parts.join("\\")
+    })
+}
+
+/// リンクを解いた場所（`std::fs::canonicalize`）の `\\?\` を外す。ネットワークは `\\` の形に戻す。
+pub fn plain_path(resolved: &str) -> String {
+    if let Some(share) = resolved.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{share}");
+    }
+    resolved
+        .strip_prefix(r"\\?\")
+        .unwrap_or(resolved)
+        .to_owned()
+}
+
+/// PowerShell の単一引用符の中身にする（PowerShell は曲がった単一引用符も引用符と読む）。
+fn quoted(value: &str) -> String {
+    let mut text = String::from('\'');
+    for c in value.chars() {
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            text.push(c);
+        }
+        text.push(c);
+    }
+    text.push('\'');
+    text
+}
+
+/// 確かめた後の場所のドライブの種類を聞く命令。
+pub fn drive_type_command(folder: &str) -> SetupCommand {
+    let root = format!(r"{}\", folder.get(..2).unwrap_or(folder));
+    SetupCommand::powershell(format!(
+        "[System.IO.DriveInfo]::new({}).DriveType",
+        quoted(&root)
+    ))
+}
+
+/// ドライブの種類（`drive_type_command` の出力）を確かめる。ネットワークのドライブは断る。
+pub fn check_drive_type(output: &str) -> Result<(), String> {
+    match output.trim() {
+        "Network" => Err("ネットワークのドライブは選べません".into()),
+        // 割り当てたネットワークのドライブは、管理者に上がった側からは見えないことがある
+        "NoRootDirectory" => {
+            Err("ドライブが見つかりません（ネットワークのドライブは選べません）".into())
+        }
+        "" => Err("ドライブの種類を読めません".into()),
+        _ => Ok(()),
+    }
+}
+
+pub fn same_drive(left: &str, right: &str) -> bool {
+    match (left.get(..2), right.get(..2)) {
+        (Some(left), Some(right)) => left.eq_ignore_ascii_case(right),
+        _ => false,
+    }
+}
+
+fn join(folder: &str, name: &str) -> String {
+    format!(r"{}\{name}", folder.trim_end_matches('\\'))
+}
+
+/// 系統の組の置き場の名前（`sets`・開発版は `sets-dev`）。
+fn sets_name(layout: &Layout) -> &str {
+    layout
+        .backup_sets_dir
+        .rsplit_once('\\')
+        .map_or(layout.backup_sets_dir, |(_, name)| name)
+}
+
+/// 選んだフォルダの下の組の置き場。
+pub fn chosen_sets_dir(layout: &Layout, folder: &str) -> String {
+    join(&join(folder, "ashiato-backups"), sets_name(layout))
+}
+
+/// 組の置き場までに要るフォルダを、浅い順に（ドライブの根は除く）。無いものだけを作る。
+pub fn directories_to_make(layout: &Layout, folder: &str) -> Vec<String> {
+    let sets = chosen_sets_dir(layout, folder);
+    let mut parts = sets.split('\\');
+    let mut path = parts.next().unwrap_or_default().to_owned();
+    parts
+        .map(|part| {
+            path = format!(r"{path}\{part}");
+            path.clone()
+        })
+        .collect()
+}
+
+/// 置き場の持ち主を管理者にする（置き場だけ。中の組へは降りない）。前の持ち主に権限を書き換えさせない。
+pub fn takeown_command(path: &str) -> SetupCommand {
+    SetupCommand::new("takeown", ["/F", path, "/A"])
+}
+
+/// 組の置き場の権限（既定の置き場と同じ）: 親から受け継がず、サーバのサービスが書き、本人が読む。
+pub fn sets_acl_command(layout: &Layout, path: &str, owner_sid: &str) -> SetupCommand {
+    replace_command(path, &sets_entries(layout, owner_sid))
+}
+
+/// 印を書く（片付ける）間だけ、上がった利用者の書きを足す（継がない）。外すのは `sets_acl_command`。
+pub fn sets_write_acl_command(
+    layout: &Layout,
+    path: &str,
+    owner_sid: &str,
+    invoking_sid: &str,
+) -> SetupCommand {
+    let mut entries = sets_entries(layout, owner_sid).to_vec();
+    // MODIFY | FILE_DELETE_CHILD（前の印を消して書き直す）
+    entries.push((invoking_sid.to_owned(), 0x0013_01FF, 0));
+    replace_command(path, &entries)
+}
+
+/// 主体・権限・子への継ぎ方。
+type Entry = (String, u32, u32);
+
+fn sets_entries(layout: &Layout, owner_sid: &str) -> [Entry; 2] {
+    // OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE
+    const CHILDREN: u32 = 1 | 2;
+    [
+        // MODIFY（状態の置き場の `M`）
+        (
+            commands::service_sid(layout.server_service),
+            0x0013_01BF,
+            CHILDREN,
+        ),
+        // READ_EXECUTE（状態の置き場の `RX`）
+        (owner_sid.to_owned(), 0x0012_00A9, CHILDREN),
+    ]
+}
+
+fn replace_command(path: &str, entries: &[Entry]) -> SetupCommand {
+    let list = |item: fn(&Entry) -> String| entries.iter().map(item).collect::<Vec<_>>().join(",");
+    commands::privileged_acl_script(&format!(
+        "[AshiatoRestorePrivilege]::Replace({}, [string[]]@({}), [uint32[]]@({}), [uint32[]]@({}))",
+        quoted(path),
+        list(|(sid, _, _)| quoted(sid)),
+        list(|(_, mask, _)| mask.to_string()),
+        list(|(_, _, inherit)| inherit.to_string()),
+    ))
+}
+
+/// 置き場の権限を SDDL（DACL だけ）で読む命令。
+pub fn describe_acl_command(path: &str) -> SetupCommand {
+    commands::privileged_acl_script(&format!(
+        "[AshiatoRestorePrivilege]::Describe({})",
+        quoted(path)
+    ))
+}
+
+/// 設定から読んだ本人の SID を、式と ACL に使える形か確かめる（設定はサーバのサービスが書ける）。
+pub fn is_sid(value: &str) -> bool {
+    value.strip_prefix("S-1-").is_some_and(|rest| {
+        rest.split('-')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
+/// SDDL の DACL を「受け継ぎを切っているか」と、受け継ぎの印（`ID`）を除いた項目の並びにする。
+fn dacl_entries(sddl: &str) -> Option<(bool, Vec<String>)> {
+    let rest = sddl.trim().strip_prefix("D:")?;
+    let (flags, entries) = rest.split_at(rest.find('(')?);
+    let mut entries = entries
+        .strip_prefix('(')?
+        .strip_suffix(')')?
+        .split(")(")
+        .map(|entry| {
+            let mut fields = entry.split(';').map(str::to_owned).collect::<Vec<_>>();
+            if let Some(inheritance) = fields.get_mut(1) {
+                // 印は 2 文字ずつ
+                *inheritance = inheritance
+                    .as_bytes()
+                    .chunks(2)
+                    .filter(|flag| *flag != b"ID")
+                    .flat_map(|flag| flag.iter().map(|b| char::from(*b)))
+                    .collect();
+            }
+            fields.join(";")
+        })
+        .collect::<Vec<_>>();
+    entries.sort();
+    Some((flags.contains('P'), entries))
+}
+
+/// 読み返した組の置き場の権限が、親から受け継がず、既定の置き場と同じ項目を持つか（D37（仮））。
+/// 権限を持たないファイルシステム（項目が無い）は同じと読まない。
+pub fn same_acl(default_sddl: &str, chosen_sddl: &str) -> bool {
+    match (dacl_entries(default_sddl), dacl_entries(chosen_sddl)) {
+        (Some((_, default)), Some((protected, chosen))) => protected && default == chosen,
+        _ => false,
+    }
+}
+
+/// 断るときの片付けの 1 手。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Cleanup {
+    Run(SetupCommand),
+    RemoveFile(String),
+    /// 空のフォルダだけを消す（中に何かあれば残る）。
+    RemoveEmptyDirectory(String),
+}
+
+/// この回に作ったもの（`created`。浅い順）だけを片付ける手順。前からあったフォルダ・組・印は消さない。
+/// 権限を絞った後の組の置き場を消せるよう、この回に作ったときだけ `allow` で上がった利用者の書きを足す。
+pub fn cleanup_steps(created: &[String], sets: &str, allow: &SetupCommand) -> Vec<Cleanup> {
+    let mut steps = Vec::new();
+    if created.iter().any(|path| path == sets) {
+        steps.push(Cleanup::Run(allow.clone()));
+        steps.push(Cleanup::RemoveFile(join(sets, PLACE_MARK)));
+    }
+    steps.extend(
+        created
+            .iter()
+            .rev()
+            .map(|path| Cleanup::RemoveEmptyDirectory(path.clone())),
+    );
+    steps
+}
+
+/// 読み返しが食い違えば、片付けの手順を返す。
+pub fn judge_readback(
+    default_sddl: &str,
+    chosen_sddl: &str,
+    created: &[String],
+    sets: &str,
+    allow: &SetupCommand,
+) -> Result<(), Vec<Cleanup>> {
+    if same_acl(default_sddl, chosen_sddl) {
+        Ok(())
+    } else {
+        Err(cleanup_steps(created, sets, allow))
+    }
+}
+
+/// 置き場の印（OS の暗号の乱数 32 文字）。
+pub fn new_mark_id() -> String {
+    let mut bytes = [0_u8; 16];
+    OsRng.fill_bytes(&mut bytes);
+    format!("{:032x}", u128::from_be_bytes(bytes))
+}
+
+/// `place.json` の中身（BOM の無い UTF-8）。
+pub fn mark_json(id: &str) -> Vec<u8> {
+    json!({ "id": id }).to_string().into_bytes()
+}
+
+/// 選んだ置き場の 2 つの鍵を書く（`None` は外す）。ほかの鍵は変えない。
+pub fn with_chosen(settings: &Value, chosen: Option<(&str, &str)>) -> Value {
+    let mut updated = settings.clone();
+    if let Some(object) = updated.as_object_mut() {
+        match chosen {
+            Some((folder, id)) => {
+                object.insert(CHOSEN_DIR_KEY.into(), folder.into());
+                object.insert(CHOSEN_ID_KEY.into(), id.into());
+            }
+            None => {
+                object.remove(CHOSEN_DIR_KEY);
+                object.remove(CHOSEN_ID_KEY);
+            }
+        }
+    }
+    updated
+}
+
+/// 設定にある、選んでいるフォルダ。
+pub fn previous_folder(settings: &Value) -> Option<&str> {
+    settings[CHOSEN_DIR_KEY]
+        .as_str()
+        .filter(|folder| !folder.is_empty())
+}
+
+/// 選び終えた後の出力。`previous`・`selected` は選んだフォルダ（`None` は既定の置き場）。
+pub fn result_message(
+    layout: &Layout,
+    previous: Option<&str>,
+    selected: Option<&str>,
+    same_drive: bool,
+) -> String {
+    let default = layout.backup_sets_dir;
+    let new_place = selected.map_or_else(
+        || format!("{default}（既定の置き場）"),
+        |folder| chosen_sets_dir(layout, folder),
+    );
+    let mut lines = vec![format!("バックアップの置き場: {new_place}")];
+    match previous {
+        Some(folder) => lines.push(format!(
+            "前に選んでいた置き場: {}。前の置き場の組は消さず、サーバはもう触りません（片付けは docs/install.md）",
+            chosen_sets_dir(layout, folder)
+        )),
+        None if selected.is_some() => lines.push(format!(
+            "前の置き場: {default}（既定の置き場）。組は写さず、消しません。選んだ置き場に届かない回は、ここに取ります"
+        )),
+        None => {}
+    }
+    if same_drive {
+        lines.push(SAME_DRIVE_NOTICE.into());
+    }
+    lines.join("\n")
+}
+
+/// 消す口の出力に足す、選んだ置き場の場所。選んでいなければ `None`。
+pub fn uninstall_notice(layout: &Layout, settings: &Value) -> Option<String> {
+    previous_folder(settings).map(|folder| {
+        format!(
+            "選んだバックアップの置き場は {} に残しました。消す手順: docs/install.md",
+            chosen_sets_dir(layout, folder)
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::Layout;
+    use crate::{commands, secrets};
+    use serde_json::json;
+
+    const OWNER: &str = "S-1-5-21-1-2-3-1001";
+    const ADMIN: &str = "S-1-5-21-1-2-3-500";
+    const SETS: &str = r"E:\keep\ashiato-backups\sets";
+
+    fn release() -> Layout {
+        Layout::release()
+    }
+
+    fn refused(folder: &str) -> String {
+        match check_folder(folder, &release()) {
+            Ok(accepted) => format!("通った: {accepted}"),
+            Err(reason) => {
+                assert!(!reason.is_empty());
+                String::new()
+            }
+        }
+    }
+
+    #[test]
+    fn st30_backupdir_refuses_network_paths_and_relative_paths() {
+        for folder in [
+            r"\\nas\keep",
+            "//nas/keep",
+            r"\\?\C:\keep",
+            r"\\?\UNC\nas\keep",
+            "keep",
+            r"\keep",
+            "E:",
+            "E:keep",
+            "",
+            r"E:\keep\..\other",
+            r"E:\keep\.\other",
+            r"E:\...\other",
+        ] {
+            assert_eq!(refused(folder), "", "{folder}");
+        }
+    }
+
+    #[test]
+    fn st30_backupdir_refuses_inside_state_and_program_directories() {
+        for folder in [
+            r"C:\ProgramData\ashiato\keep",
+            r"C:\ProgramData\ashiato",
+            r"c:\programdata\ASHIATO\keep",
+            "C:/ProgramData/ashiato/keep",
+            r"C:\ProgramData\\ashiato\keep",
+            r"C:\ProgramData\ashiato.\keep",
+            r"C:\ProgramData\ashiato \keep",
+            r"C:\Program Files\ashiato\keep",
+            r"C:\Program Files\ashiato",
+        ] {
+            assert_eq!(refused(folder), "", "{folder}");
+        }
+        // 名前が頭から同じだけの隣のフォルダは中ではない
+        for folder in [
+            r"C:\ProgramData\ashiato-keep",
+            r"C:\ProgramData",
+            r"C:\Program Files\ashiato-dev\keep",
+        ] {
+            assert!(check_folder(folder, &release()).is_ok(), "{folder}");
+        }
+    }
+
+    #[test]
+    fn st30_backupdir_accepts_a_folder_on_another_drive() {
+        let layout = release();
+        assert_eq!(check_folder(r"E:\keep", &layout).as_deref(), Ok(r"E:\keep"));
+        assert_eq!(check_folder("e:/keep/", &layout).as_deref(), Ok(r"e:\keep"));
+        assert_eq!(check_folder(r"E:\", &layout).as_deref(), Ok(r"E:\"));
+        assert_eq!(check_folder(r"C:\keep", &layout).as_deref(), Ok(r"C:\keep"));
+        assert_eq!(
+            check_folder(r"E:\足跡 の 控え", &layout).as_deref(),
+            Ok(r"E:\足跡 の 控え")
+        );
+        assert_eq!(chosen_sets_dir(&layout, r"E:\keep"), SETS);
+        assert_eq!(chosen_sets_dir(&layout, r"E:\"), r"E:\ashiato-backups\sets");
+        assert_eq!(
+            chosen_sets_dir(&Layout::development(), r"E:\keep"),
+            r"E:\keep\ashiato-backups\sets-dev"
+        );
+        assert_eq!(
+            directories_to_make(&layout, r"E:\a\keep"),
+            [
+                r"E:\a",
+                r"E:\a\keep",
+                r"E:\a\keep\ashiato-backups",
+                r"E:\a\keep\ashiato-backups\sets",
+            ]
+        );
+    }
+
+    #[test]
+    fn st30_backupdir_resolved_paths_drop_the_verbatim_prefix() {
+        assert_eq!(plain_path(r"\\?\E:\keep"), r"E:\keep");
+        assert_eq!(plain_path(r"\\?\UNC\nas\keep"), r"\\nas\keep");
+        assert_eq!(plain_path(r"E:\keep"), r"E:\keep");
+        // 解いた先がネットワークや状態の置き場なら、同じ確かめで断る
+        assert_eq!(refused(&plain_path(r"\\?\UNC\nas\keep")), "");
+        assert_eq!(refused(&plain_path(r"\\?\C:\ProgramData\ashiato\x")), "");
+    }
+
+    #[test]
+    fn st30_backupdir_refuses_network_drives() {
+        assert!(check_drive_type("Fixed\r\n").is_ok());
+        assert!(check_drive_type("Removable\r\n").is_ok());
+        assert!(check_drive_type("Network\r\n").is_err_and(|e| e.contains("ネットワーク")));
+        // 上がった側からは割り当てたネットワークのドライブが見えない
+        assert!(check_drive_type("NoRootDirectory\r\n").is_err());
+        assert!(check_drive_type("").is_err());
+        let command = drive_type_command(r"Z:\keep");
+        assert_eq!(command.program, "powershell.exe");
+        assert!(command
+            .line()
+            .contains(r"[System.IO.DriveInfo]::new('Z:\').DriveType"));
+    }
+
+    // Scenario: backup-dir の管理者に上がる起こし直しは 1 回だけ
+    #[test]
+    fn st30_backupdir_elevates_exactly_once() {
+        assert_eq!(commands::elevation_count(false), 1);
+        assert_eq!(commands::elevation_count(true), 0);
+        let script = commands::backup_dir_elevation_command(r"C:\setup.exe", r"E:\keep");
+        assert_eq!(script.matches("Start-Process").count(), 1);
+        assert_eq!(script.matches("-Verb RunAs").count(), 1);
+        assert!(script.contains(r#"@('"backup-dir"','"E:\keep"','"--elevated"')"#));
+        // 上がった後の引数はそのまま受け付ける
+        for args in [
+            ["backup-dir", r"E:\keep", "--elevated"],
+            ["backup-dir", "default", "--elevated"],
+        ] {
+            assert_eq!(commands::parse_args(&args).as_deref(), Ok("backup-dir"));
+        }
+        assert!(commands::parse_args(&["backup-dir"]).is_err());
+        assert!(commands::parse_args(&["backup-dir", "--elevated"]).is_err());
+        assert!(commands::parse_args(&["backup-dir", r"E:\a", r"E:\b"]).is_err());
+    }
+
+    #[test]
+    fn st30_backupdir_each_selection_makes_a_new_mark() {
+        let first = new_mark_id();
+        let second = new_mark_id();
+        assert_ne!(first, second);
+        for id in [&first, &second] {
+            assert_eq!(id.len(), 32);
+            assert!(id.chars().all(|c| c.is_ascii_hexdigit()));
+        }
+        let mark: serde_json::Value =
+            serde_json::from_slice(&mark_json(&first)).unwrap_or_default();
+        assert_eq!(mark, json!({"id": first}));
+    }
+
+    #[test]
+    fn st30_backupdir_settings_keys_are_added_and_removed_alone() {
+        let before =
+            json!({"API_TOKEN": "t", "DATABASE_URL": "u", "ASHIATO_BACKUP_ROLE_PASSWORD": "p"});
+        let chosen = with_chosen(&before, Some((r"E:\keep", "abc")));
+        assert_eq!(chosen[CHOSEN_DIR_KEY], r"E:\keep");
+        assert_eq!(chosen[CHOSEN_ID_KEY], "abc");
+        assert_eq!(CHOSEN_DIR_KEY, "ASHIATO_BACKUP_CHOSEN_DIR");
+        assert_eq!(CHOSEN_ID_KEY, "ASHIATO_BACKUP_CHOSEN_ID");
+        assert_eq!(previous_folder(&chosen), Some(r"E:\keep"));
+        assert_eq!(previous_folder(&before), None);
+        let again = with_chosen(&chosen, Some((r"F:\keep", "def")));
+        assert_eq!(again[CHOSEN_DIR_KEY], r"F:\keep");
+        assert_eq!(again[CHOSEN_ID_KEY], "def");
+        assert_eq!(with_chosen(&again, None), before);
+        assert_eq!(with_chosen(&before, None), before);
+    }
+
+    #[test]
+    fn st30_backupdir_rerun_keeps_the_chosen_keys() {
+        let settings = with_chosen(
+            &json!({"WEB_PASSWORD_VERIFIER": "old"}),
+            Some((r"E:\keep", "abc")),
+        );
+        // 走らせ直しと更新が設定を書き換える 2 つの口
+        let with_password = crate::backup_setup::with_role_password(&settings).unwrap_or_default();
+        let replaced = secrets::replace_web_password_verifier(&with_password, "new");
+        for updated in [&with_password, &replaced] {
+            assert_eq!(updated[CHOSEN_DIR_KEY], r"E:\keep");
+            assert_eq!(updated[CHOSEN_ID_KEY], "abc");
+        }
+        // repair が作り直す設定は 2 つの鍵を持たない
+        let repaired =
+            secrets::new_install_secrets().settings_json(&release(), r"C:\Users\a", "d", OWNER);
+        assert!(repaired.get(CHOSEN_DIR_KEY).is_none());
+        assert!(repaired.get(CHOSEN_ID_KEY).is_none());
+        assert!(
+            REPAIR_NOTICE.contains("backup-dir") && REPAIR_NOTICE.contains("選び直してください")
+        );
+    }
+
+    #[test]
+    fn st30_backupdir_acl_command_has_the_same_entries_as_the_state_directory() {
+        let layout = release();
+        let server = commands::service_sid(layout.server_service);
+        let state = commands::acl_commands(&layout, OWNER)
+            .into_iter()
+            .find(|c| {
+                c.args.first().map(String::as_str) == Some(layout.state_dir)
+                    && c.args.iter().any(|a| a == "/inheritance:r")
+            })
+            .map(|c| c.line())
+            .unwrap_or_default();
+        assert!(state.contains(&format!("*{server}:(OI)(CI)M")));
+        assert!(state.contains(&format!("*{OWNER}:(OI)(CI)RX")));
+        assert_eq!(state.matches("(OI)(CI)").count(), 2);
+        // 同じ 2 つの主体を、同じ権限（M = 0x1301bf・RX = 0x1200a9）で子へ継がせ、親からは受け継がない
+        let apply = sets_acl_command(&layout, SETS, OWNER).line();
+        assert!(apply.contains(&format!(
+            "::Replace('{SETS}', [string[]]@('{server}','{OWNER}'), [uint32[]]@(1245631,1179817), [uint32[]]@(3,3))"
+        )));
+        assert!(apply.contains("PROTECTED_DACL_SECURITY_INFORMATION"));
+        // 印を書く間だけ、上がった利用者の書き（子を消すを含み、継がない）を足す
+        let write = sets_write_acl_command(&layout, SETS, OWNER, ADMIN).line();
+        assert!(write.contains(&format!(
+            "[string[]]@('{server}','{OWNER}','{ADMIN}'), [uint32[]]@(1245631,1179817,1245695), [uint32[]]@(3,3,0))"
+        )));
+        // 場所の引用符は式を抜けない
+        let quoted = sets_acl_command(&layout, "E:\\it's\u{2019}s", OWNER).line();
+        assert!(quoted.contains("::Replace('E:\\it''s\u{2019}\u{2019}s',"));
+        assert!(describe_acl_command(SETS)
+            .line()
+            .contains(&format!("::Describe('{SETS}')")));
+    }
+
+    #[test]
+    fn st30_backupdir_owner_sid_from_settings_must_look_like_a_sid() {
+        assert!(is_sid(OWNER));
+        assert!(is_sid("S-1-5-32-544"));
+        for bad in [
+            "",
+            "S-1-",
+            "owner",
+            "S-1-5'; calc; '",
+            "S-1-5-21 x",
+            "S-1--5",
+        ] {
+            assert!(!is_sid(bad), "{bad}");
+        }
+    }
+
+    fn default_sddl() -> String {
+        format!("D:AI(A;OICIID;0x1301bf;;;S-1-5-80-1)(A;OICIID;0x1200a9;;;{OWNER})")
+    }
+
+    fn same_sddl() -> String {
+        format!("D:PAI(A;OICI;0x1200a9;;;{OWNER})(A;OICI;0x1301bf;;;S-1-5-80-1)")
+    }
+
+    #[test]
+    fn st30_backupdir_readback_compares_the_entries_with_the_default_place() {
+        assert!(same_acl(&default_sddl(), &format!("{}\r\n", same_sddl())));
+        for different in [
+            // 親から受け継ぐ形のまま
+            default_sddl(),
+            // 項目が多い・少ない・権限が違う
+            format!("{}(A;OICI;FA;;;WD)", same_sddl()),
+            "D:PAI(A;OICI;0x1301bf;;;S-1-5-80-1)".to_owned(),
+            same_sddl().replace("0x1200a9", "0x1301bf"),
+            same_sddl().replace("(A;OICI;0x1200a9", "(D;OICI;0x1200a9"),
+            same_sddl().replace("(A;OICI;0x1200a9", "(A;;0x1200a9"),
+            // 権限を持たないファイルシステム
+            "D:NO_ACCESS_CONTROL".to_owned(),
+            "D:P".to_owned(),
+            String::new(),
+        ] {
+            assert!(!same_acl(&default_sddl(), &different), "{different}");
+        }
+        assert!(!same_acl("", ""));
+        assert!(!same_acl("D:P", "D:P"));
+    }
+
+    #[test]
+    fn st30_backupdir_mismatched_readback_builds_the_cleanup_of_this_run_only() {
+        let layout = release();
+        let created = [r"E:\keep\ashiato-backups".to_owned(), SETS.to_owned()];
+        let allow = sets_write_acl_command(&layout, SETS, OWNER, ADMIN);
+        assert_eq!(
+            judge_readback(&default_sddl(), &same_sddl(), &created, SETS, &allow),
+            Ok(())
+        );
+        let cleanup = judge_readback(
+            &default_sddl(),
+            "D:NO_ACCESS_CONTROL",
+            &created,
+            SETS,
+            &allow,
+        )
+        .expect_err("食い違えば片付ける");
+        assert_eq!(
+            cleanup,
+            vec![
+                Cleanup::Run(allow.clone()),
+                Cleanup::RemoveFile(format!(r"{SETS}\place.json")),
+                Cleanup::RemoveEmptyDirectory(SETS.to_owned()),
+                Cleanup::RemoveEmptyDirectory(r"E:\keep\ashiato-backups".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn st30_backupdir_cleanup_never_removes_what_existed_before() {
+        let layout = release();
+        let allow = sets_write_acl_command(&layout, SETS, OWNER, ADMIN);
+        // 前からある置き場: 何も消さず、権限も足さない（前の組と印が残る）
+        assert_eq!(cleanup_steps(&[], SETS, &allow), vec![]);
+        // 親だけをこの回に作った（組の置き場は後から作れなかった）
+        assert_eq!(
+            cleanup_steps(&[r"E:\keep\ashiato-backups".to_owned()], SETS, &allow),
+            vec![Cleanup::RemoveEmptyDirectory(
+                r"E:\keep\ashiato-backups".to_owned()
+            )]
+        );
+    }
+
+    #[test]
+    fn st30_backupdir_builds_no_command_that_copies_moves_or_deletes_sets() {
+        let layout = release();
+        let allow = sets_write_acl_command(&layout, SETS, OWNER, ADMIN);
+        let all = [
+            takeown_command(SETS),
+            sets_acl_command(&layout, SETS, OWNER),
+            allow,
+            describe_acl_command(SETS),
+            drive_type_command(r"E:\keep"),
+        ];
+        // 持ち主を取るのは置き場だけで、中の組へは降りない
+        assert_eq!(all[0].line(), format!("takeown /F {SETS} /A"));
+        for command in all {
+            let line = command.line().to_lowercase();
+            for forbidden in [
+                "robocopy",
+                "xcopy",
+                "copy-item",
+                "move-item",
+                "remove-item",
+                "rename-item",
+                "rmdir",
+                "del /",
+                "directory]::delete",
+                "file]::delete",
+                "::move(",
+            ] {
+                assert!(!line.contains(forbidden), "{forbidden}");
+            }
+        }
+    }
+
+    #[test]
+    fn st30_backupdir_same_drive_is_judged_by_the_drive_letter() {
+        assert!(same_drive(r"C:\ProgramData\ashiato", r"c:\keep"));
+        assert!(!same_drive(r"C:\ProgramData\ashiato", r"E:\keep"));
+        let message = result_message(&release(), None, Some(r"C:\keep"), true);
+        assert!(message.contains("同じドライブです。ドライブの故障は守りません"));
+        let message = result_message(&release(), None, Some(r"E:\keep"), false);
+        assert!(!message.contains("同じドライブ"));
+    }
+
+    #[test]
+    fn st30_backupdir_message_names_the_new_and_previous_places() {
+        let layout = release();
+        let first = result_message(&layout, None, Some(r"E:\keep"), false);
+        assert!(first.contains(SETS));
+        assert!(first.contains(layout.backup_sets_dir));
+        assert!(first.contains("消しません"));
+        let moved = result_message(&layout, Some(r"E:\keep"), Some(r"F:\keep"), false);
+        assert!(moved.contains(SETS));
+        assert!(moved.contains(r"F:\keep\ashiato-backups\sets"));
+        assert!(moved.contains("前の置き場の組は消さず、サーバはもう触りません"));
+        let back = result_message(&layout, Some(r"E:\keep"), None, false);
+        assert!(back.contains(layout.backup_sets_dir));
+        assert!(back.contains(SETS));
+        assert!(back.contains("前の置き場の組は消さず、サーバはもう触りません"));
+    }
+
+    #[test]
+    fn st30_backupdir_uninstall_names_the_chosen_place() {
+        let layout = release();
+        let settings = with_chosen(&json!({}), Some((r"E:\keep", "abc")));
+        let notice = uninstall_notice(&layout, &settings).unwrap_or_default();
+        assert!(notice.contains(SETS) && notice.contains("残しました"));
+        assert!(!notice.contains("abc"));
+        assert_eq!(uninstall_notice(&layout, &json!({})), None);
+    }
+
+    #[test]
+    fn st30_backupdir_output_never_carries_passwords_or_the_mark() {
+        let layout = release();
+        let id = new_mark_id();
+        let password = secrets::new_role_password();
+        let settings = with_chosen(
+            &json!({"ASHIATO_BACKUP_ROLE_PASSWORD": password}),
+            Some((r"E:\keep", &id)),
+        );
+        let allow = sets_write_acl_command(&layout, SETS, OWNER, ADMIN);
+        let output = [
+            result_message(&layout, previous_folder(&settings), Some(r"E:\keep"), false),
+            uninstall_notice(&layout, &settings).unwrap_or_default(),
+            REPAIR_NOTICE.to_owned(),
+            takeown_command(SETS).line(),
+            sets_acl_command(&layout, SETS, OWNER).line(),
+            allow.line(),
+            describe_acl_command(SETS).line(),
+        ]
+        .join("\n");
+        assert!(!output.contains(&id));
+        assert!(!output.contains(&password));
+    }
+}

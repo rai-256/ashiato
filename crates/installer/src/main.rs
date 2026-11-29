@@ -2,7 +2,7 @@
 
 use ashiato_setup::commands::{self, SetupCommand};
 use ashiato_setup::update_plan::{self, VersionAction};
-use ashiato_setup::{backup_setup, console, db, layout, secrets, state};
+use ashiato_setup::{backup_dir, backup_setup, console, db, layout, secrets, state};
 use std::fs;
 use std::io::{BufRead as _, IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -3143,6 +3143,12 @@ fn uninstall(layout: &layout::Layout, trace: bool) -> Result<(), String> {
         ),
         false,
     );
+    if let Some(notice) = settings
+        .as_ref()
+        .and_then(|value| backup_dir::uninstall_notice(layout, value))
+    {
+        terminal_line(&notice, false);
+    }
     Ok(())
 }
 
@@ -3203,6 +3209,249 @@ fn uninstall_key_exists() -> bool {
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|status| status.success())
+}
+
+/// 値を読む命令を起こし、出力を返す。失敗の理由に命令の行（長い式）は載せない。
+fn read_output(command: &SetupCommand) -> Result<String, String> {
+    let output = Command::new(&command.program)
+        .args(&command.args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("{} を起こせない: {error}", command.program))?;
+    if !output.status.success() {
+        return Err(output_tail(&output));
+    }
+    Ok(console::decode_child_output(&output.stdout))
+}
+
+/// あるところまでのリンクを解いた場所（無い先の名前はそのまま繋ぐ）。
+fn resolved_folder(folder: &str) -> Result<String, String> {
+    let mut existing = Path::new(folder);
+    let mut missing = Vec::new();
+    while !present(existing) {
+        let (Some(name), Some(parent)) = (existing.file_name(), existing.parent()) else {
+            return Err(format!("ドライブが見つかりません: {folder}"));
+        };
+        missing.push(name.to_string_lossy().into_owned());
+        existing = parent;
+    }
+    let resolved = fs::canonicalize(existing)
+        .map_err(|error| format!("{} を読めない: {error}", existing.display()))?;
+    let mut resolved = backup_dir::plain_path(&resolved.display().to_string());
+    for name in missing.iter().rev() {
+        resolved = format!(r"{}\{name}", resolved.trim_end_matches('\\'));
+    }
+    Ok(resolved)
+}
+
+/// 何も作る前の確かめ（D37（仮））。選ぶ場所と、リンクを解いた場所を返す。
+fn check_backup_folder(layout: &layout::Layout, target: &str) -> Result<(String, String), String> {
+    let folder = backup_dir::check_folder(target, layout)?;
+    let drive_type = match test_hook!("DRIVE_TYPE") {
+        Some(value) => value,
+        None => read_output(&backup_dir::drive_type_command(&folder))?,
+    };
+    backup_dir::check_drive_type(&drive_type)?;
+    // リンクの先が状態の置き場やネットワークなら、同じ理由で断る
+    let resolved = backup_dir::check_folder(&resolved_folder(&folder)?, layout)?;
+    Ok((folder, resolved))
+}
+
+/// 本人が選んだ組の置き場。権限を付けて読み返し終えたもの。
+struct ChosenSets {
+    path: String,
+    /// この回に作ったフォルダ（浅い順）。
+    created: Vec<String>,
+    /// いつもの権限（既定の置き場と同じ）。
+    acl: SetupCommand,
+    /// 印を書く・片付ける間だけ、上がった利用者の書きを足す。
+    allow: SetupCommand,
+}
+
+/// 断るときの片付け。できない手があっても断る理由のほうを返すので止めず、残ったフォルダは知らせる。
+fn clean_up_backup_place(steps: &[backup_dir::Cleanup]) {
+    for step in steps {
+        match step {
+            // 足せなくても、消せるかは下の手で分かる
+            backup_dir::Cleanup::Run(command) => drop(run(command, false)),
+            // 印を書く前に断った回は、印が無い
+            backup_dir::Cleanup::RemoveFile(path) => drop(fs::remove_file(path)),
+            backup_dir::Cleanup::RemoveEmptyDirectory(path) => {
+                if let Err(error) = fs::remove_dir(path) {
+                    terminal_line(&format!("この回に作った {path} を消せない: {error}"), true);
+                }
+            }
+        }
+    }
+}
+
+/// 組の置き場を無ければ作り、既定の置き場と同じ権限を付けて読み返す。食い違えば、
+/// この回に作ったものだけを消して断る（D37（仮））。
+fn prepare_backup_place(
+    layout: &layout::Layout,
+    folder: &str,
+    owner: &str,
+    invoking: &str,
+    trace: bool,
+) -> Result<ChosenSets, String> {
+    let path = backup_dir::chosen_sets_dir(layout, folder);
+    let acl = backup_dir::sets_acl_command(layout, &path, owner);
+    let allow = backup_dir::sets_write_acl_command(layout, &path, owner, invoking);
+    let mut created = Vec::new();
+    let made = backup_dir::directories_to_make(layout, folder)
+        .into_iter()
+        .try_for_each(|directory| {
+            if !present(Path::new(&directory)) {
+                fs::create_dir(&directory)
+                    .map_err(|error| format!("{directory} を作れない: {error}"))?;
+                created.push(directory);
+            }
+            Ok::<_, String>(())
+        })
+        .and_then(|()| {
+            // 先に置かれたリンクの行き先に権限を付けない
+            let parent = Path::new(&path).parent().ok_or("組の置き場の親が無い")?;
+            ensure_real_directory(parent)?;
+            ensure_real_directory(Path::new(&path))
+        });
+    if let Err(error) = made {
+        clean_up_backup_place(&backup_dir::cleanup_steps(&created, &path, &allow));
+        return Err(error);
+    }
+    let read_back = (|| {
+        read_output(&backup_dir::takeown_command(&path))?;
+        read_output(&acl)?;
+        let default = read_output(&backup_dir::describe_acl_command(layout.backup_sets_dir))?;
+        let chosen = match test_hook!("BACKUP_ACL") {
+            Some(value) => value,
+            None => read_output(&backup_dir::describe_acl_command(&path))?,
+        };
+        Ok::<_, String>((default, chosen))
+    })();
+    let refusal = match read_back {
+        Ok((default, chosen)) => {
+            backup_dir::judge_readback(&default, &chosen, &created, &path, &allow)
+                .map_err(|cleanup| ("読み返した権限が既定の置き場と違う".to_owned(), cleanup))
+        }
+        Err(error) => Err((error, backup_dir::cleanup_steps(&created, &path, &allow))),
+    };
+    if let Err((reason, cleanup)) = refusal {
+        clean_up_backup_place(&cleanup);
+        return Err(format!("{}: {path}（{reason}）", backup_dir::ACL_REFUSED));
+    }
+    if trace {
+        terminal_line("result=ok backup-dir acl", false);
+    }
+    Ok(ChosenSets {
+        path,
+        created,
+        acl,
+        allow,
+    })
+}
+
+/// 置き場の印を新しく書く。書きの権限は書く間だけ足し、書けなくても外す。
+fn write_place_mark(place: &ChosenSets, id: &str, trace: bool) -> Result<(), String> {
+    run(&place.allow, false)?;
+    let mark = Path::new(&place.path).join(backup_dir::PLACE_MARK);
+    let written = match fs::remove_file(&mark) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&mark)
+            .and_then(|mut file| {
+                file.write_all(&backup_dir::mark_json(id))?;
+                file.sync_all()
+            }),
+    }
+    .map_err(|error| format!("置き場の印を書けない: {error}"));
+    let restored = run(&place.acl, false);
+    written.and(restored)?;
+    if trace {
+        terminal_line("result=ok backup-dir place mark", false);
+    }
+    Ok(())
+}
+
+/// 拠点内のバックアップの置き場を選ぶ・既定に戻す（ST30 D34（仮）〜D37（仮））。
+/// 設定を書くのは、置き場の権限と印がそろってから。組は写さず・動かさず・消さない。
+fn select_backup_dir(
+    layout: &layout::Layout,
+    target: &str,
+    invoking: &str,
+    trace: bool,
+) -> Result<(), String> {
+    let settings_path = commands::settings_path(layout);
+    if !present(&settings_path) {
+        return Err("サーバがインストールされていないので、置き場を選べません".into());
+    }
+    let folder = if target == backup_dir::DEFAULT_TARGET {
+        None
+    } else {
+        Some(check_backup_folder(layout, target)?)
+    };
+    let temporary = TemporaryWrite::grant(layout, invoking, trace)?;
+    let settings = read_settings(&settings_path)?;
+    let place = match &folder {
+        Some((folder, _)) => {
+            let owner = match settings["ASHIATO_OWNER_SID"].as_str() {
+                Some(owner) if backup_dir::is_sid(owner) => owner.to_owned(),
+                _ => owner_from_state_acl(layout)?,
+            };
+            // 比べる相手（既定の置き場）が無ければ作る
+            ensure_backup_sets(layout, invoking, trace)?;
+            Some(prepare_backup_place(
+                layout, folder, &owner, invoking, trace,
+            )?)
+        }
+        None => None,
+    };
+    let replaced = run(
+        &commands::stop_service_and_wait_command(layout.server_service),
+        trace,
+    )
+    .and_then(|()| {
+        let id = backup_dir::new_mark_id();
+        if let Some(place) = &place {
+            write_place_mark(place, &id, trace)?;
+        }
+        let chosen = folder
+            .as_ref()
+            .map(|(folder, _)| (folder.as_str(), id.as_str()));
+        write_settings(&settings_path, &backup_dir::with_chosen(&settings, chosen))
+    });
+    if let Err(error) = replaced {
+        if let Some(place) = &place {
+            clean_up_backup_place(&backup_dir::cleanup_steps(
+                &place.created,
+                &place.path,
+                &place.allow,
+            ));
+        }
+        if let Err(restart) = ensure_running(layout.server_service, trace) {
+            terminal_line(&format!("サーバを起こし直せない: {restart}"), true);
+        }
+        return Err(error);
+    }
+    temporary.finish(trace)?;
+    ensure_running(layout.server_service, trace)?;
+    if !wait_for_port(layout.server_port, Duration::from_secs(180)) {
+        return Err("置き場を選んだ後にサーバが起きない".into());
+    }
+    let same_drive = folder
+        .as_ref()
+        .is_some_and(|(_, resolved)| backup_dir::same_drive(layout.state_dir, resolved));
+    terminal_line(
+        &backup_dir::result_message(
+            layout,
+            backup_dir::previous_folder(&settings),
+            folder.as_ref().map(|(folder, _)| folder.as_str()),
+            same_drive,
+        ),
+        false,
+    );
+    Ok(())
 }
 
 fn password(layout: &layout::Layout, trace: bool) -> Result<(), String> {
@@ -3338,6 +3587,7 @@ fn repair(
         false,
     )?;
     terminal_line(state::repair_completion_message(), false);
+    terminal_line(backup_dir::REPAIR_NOTICE, false);
     Ok(())
 }
 
@@ -3408,6 +3658,10 @@ fn run_command(command: &str, refs: &[&str]) -> Result<(), String> {
                 refs.get(1).is_some_and(|arg| *arg == "on"),
             ),
             "rollback" => commands::elevation_script(&executable, &["rollback", "--elevated"]),
+            "backup-dir" => commands::backup_dir_elevation_command(
+                &executable,
+                refs.get(1).copied().unwrap_or_default(),
+            ),
             _ => commands::uninstall_elevation_command(&executable),
         };
         return relaunch_elevated(&script);
@@ -3433,6 +3687,12 @@ fn run_command(command: &str, refs: &[&str]) -> Result<(), String> {
         ),
         "password" => password(&selected, trace),
         "uninstall" => uninstall(&selected, trace),
+        "backup-dir" => select_backup_dir(
+            &selected,
+            refs.get(1).copied().unwrap_or_default(),
+            &invoking,
+            trace,
+        ),
         "update-check" => update_check(
             &selected,
             refs.get(1).is_some_and(|arg| *arg == "on"),

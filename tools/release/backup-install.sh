@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Windows の本物で、インストール・更新が毎日のバックアップに要る設定と役割を整え、サービスのサーバが
-# 組を取れることを見る（ST30 / design D25・D29・D30（仮）。CI の job install-windows）。
+# 組を取れることと、`backup-dir` で置き場を選べることを見る（ST30 / design D19・D25・D29・D30・D34〜D37（仮）。
+# CI の job install-windows）。別のドライブは VHD で作る（`subst` は権限が元のドライブのものになる）。
 #
 #   tools/release/backup-install.sh <配る zip> <試験の旧 zip> <試験の新 zip>
 #   tools/release/backup-install.sh --self-test   偽の道具で確かめの論理だけを試す（Linux）
 #   tools/release/backup-install.sh --list        Scenario の名前
 #
 # 試験の組み立て（差し込みを読む zip）は、役割を作った直後に止める回・「前の版」の回・予定を待たずに
-# 組を取らせる回に使う。ほかは配る zip。終わりに PC を何も入っていない形へ戻す。
+# 組を取らせる回・置き場を選ぶ回（権限の読み返しとドライブの種類の差し込み）に使う。ほかは配る zip。終わりに PC を何も入っていない形へ戻す。
 set -Eeuo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -29,6 +30,22 @@ scenario_names=(
   'ST30 より前のインストールを更新しても、記録は変わらない'
   '更新と走らせ直しの後に、合言葉なしの入口と一時の番号が残らない'
   '組の置き場はサーバのサービスだけが書け、本人が読める'
+  '別のドライブのフォルダを選ぶと、組の置き場と印ができ、サーバが起き直す'
+  '選んだ置き場の権限は既定の置き場と同じになる'
+  '権限を付けられない置き場は選ばせない'
+  'ネットワークの場所と、状態の置き場の中は選ばせない'
+  '選び直すと前の置き場の場所を示し、前の組は残る'
+  '既定の置き場に戻せる'
+  '状態の置き場と同じドライブのフォルダを選ぶと、故障を守らないことを示す'
+  '置き場を選んだ後に、書きの権限が残らない'
+  '走らせ直しても、選んだ置き場の設定は変わらない'
+  '既定の置き場から選ぶと、既定の置き場の組は残り、選んだ置き場は空で始まる'
+  '前に使ったフォルダを選び直すと、印は新しくなり、前の組は残る'
+  '前からある置き場で権限の読み返しが食い違っても、前の組は消さない'
+  '更新しても、選んだ置き場の設定は変わらない'
+  'repair で設定を作り直すと、置き場の選び直しを示す'
+  '消すと、選んだバックアップの置き場の場所も示し、その組は残る'
+  '選んだ置き場も、サーバのサービスだけが書け、本人が読める'
 )
 list_scenarios() { printf '%s\n' "${scenario_names[@]}"; }
 
@@ -44,6 +61,14 @@ CONF_MARKER='# ashiato backup settings'
 SERVICE_ENVIRONMENT_KEY='HKLM\SYSTEM\CurrentControlSet\Services\ashiato-server'
 SCREEN_PASSWORD='backup-install-screen-password-0123'
 RECORD_SOURCE='backup-install'
+CHOSEN_DIR_KEY='ASHIATO_BACKUP_CHOSEN_DIR'
+CHOSEN_ID_KEY='ASHIATO_BACKUP_CHOSEN_ID'
+SAME_DRIVE_FOLDER='C:/keep'
+# 置き場を選ぶ回に使う VHD のドライブの文字（make_vhd が置く）と、外す VHD のファイル
+DRIVE_E=''
+DRIVE_F=''
+DRIVE_X=''
+VHDS=()
 WORK=''
 SETUP=''
 # これまでに見た写しの役割の合言葉（出力とログに無いことを見る・観測で伏せる）
@@ -146,6 +171,54 @@ assert_sets_acl() {
   (( server_write )) || die_seen 'サーバのサービスが組の置き場に書けない' "$lines"
   (( me_read )) || die_seen '本人が組の置き場を読めない' "$lines"
 }
+
+# 選んだ置き場（$2）は上から受け継がず、項目が既定の置き場（$1）と同じ。どちらも acl_lines の形
+assert_chosen_acl() {
+  local default_lines="$1" chosen_lines="$2"
+  [[ -n "$default_lines" && -n "$chosen_lines" ]] || die '置き場の権限を読めない'
+  ! grep -Fq '(I)' <<<"$chosen_lines" || die_seen '選んだ置き場が上のフォルダの権限を受け継いでいる' "$chosen_lines"
+  [[ "$(LC_ALL=C sort <<<"$chosen_lines")" == "$(sed 's/(I)//' <<<"$default_lines" | LC_ALL=C sort)" ]] ||
+    die_seen '選んだ置き場の権限が既定の置き場と違う' "$chosen_lines"
+}
+
+# $1（acl_lines の形）で書きを持つのは、2 つのサービスのアカウントだけ。$2 はどの置き場か
+assert_only_services_write() {
+  local lines="$1" what="$2" principal perms
+  [[ -n "$lines" ]] || die "$what の権限を読めない"
+  while IFS=$'\t' read -r principal perms; do
+    case "${principal,,}" in
+      'nt service\ashiato-server' | 'nt service\ashiato-db') continue ;;
+    esac
+    ! grep -Eq '[(,](F|M|W|D|WD|AD|DE|DC|WDAC|WO|WA|WEA|GA|GW)[,)]' <<<"$perms" ||
+      die_seen "$what に 2 つのサービスのほかの書きがある: $principal" "$lines"
+  done <<<"$lines"
+}
+
+assert_contains() { # 文 探す字面 何の
+  grep -Fq -- "$2" <<<"$1" || die_seen "$3 に「$2」が無い" "$1"
+}
+
+# 断った回: rc（$1）が 0 でなく、出力（$2）に理由（$3）がある
+assert_refused() {
+  [[ "$1" != 0 ]] || die_seen "選べてはいけない置き場が選べた（理由の期待: $3）" "$2"
+  assert_contains "$2" "$3" '断った回の出力'
+}
+
+# 設定に選んだ置き場の 2 つの鍵が無い。設定を読めなければ落ちる
+assert_no_chosen_keys() {
+  local key value
+  for key in "$CHOSEN_DIR_KEY" "$CHOSEN_ID_KEY"; do
+    value="$(json_get "$SETTINGS" "$key")" || die "$1の設定を読めない"
+    [[ -z "$value" ]] || die "$1の設定に $key がある"
+  done
+}
+
+# VHD を作ってドライブの文字を付ける diskpart の台本。$1 = Windows の場所、$2 = ntfs|exfat、$3 = MB、$4 = 文字
+vhd_create_script() {
+  printf 'create vdisk file="%s" maximum=%s type=expandable\r\nselect vdisk file="%s"\r\nattach vdisk\r\ncreate partition primary\r\nformat fs=%s quick label=ashiato\r\nassign letter=%s\r\n' \
+    "$1" "$3" "$1" "$2" "$4"
+}
+vhd_detach_script() { printf 'select vdisk file="%s"\r\ndetach vdisk\r\n' "$1"; }
 
 # postgresql.conf から、変更の要約の塊（印の行と次の設定の行）を除く
 strip_backup_block() {
@@ -513,23 +586,38 @@ check_update() {
 # ---------------------------------------------------------------------------
 # サービスのサーバが組を取る（check_update が残した新しい版のインストール）
 # ---------------------------------------------------------------------------
-taken_set() { find "$SETS" -mindepth 2 -maxdepth 2 -name manifest.json ! -path '*.part/*' 2>/dev/null | head -n 1; }
+# 書いている途中の組が消えても止まらない
+set_manifests() { { find "$1" -mindepth 2 -maxdepth 2 -name manifest.json ! -path '*.part/*' 2>/dev/null || true; } | LC_ALL=C sort; }
+taken_set() { set_manifests "$SETS" | head -n 1; }
 
-check_service_takes_a_set() {
-  local deadline manifest set_dir restored me
-  # 差し込みは組がまだ無いときに取る。予定の仕事が先に取っていれば、その組を見る
+# 差し込みで、サービスのサーバに予定を待たずに組を取らせる（今の置き場に今の印の組が無いときだけ取る）。
+# $1 = 組の置き場。増える前にあった目録は $2（改行区切り）。取れた目録を TAKEN に置く
+TAKEN=''
+wait_for_a_set() {
+  local sets="$1" before="$2" deadline
+  deadline=$((SECONDS + 600))
+  until TAKEN="$(LC_ALL=C comm -13 <(printf '%s\n' "$before") <(set_manifests "$sets") | head -n 1)" && [[ -n "$TAKEN" ]]; do
+    [[ "$SECONDS" -lt "$deadline" ]] ||
+      die_seen 'サービスのサーバが 10 分で組を取らない' "$(cat "$STATE/backups/status.json" 2>/dev/null || true)"
+    sleep 5
+  done
+}
+take_a_set() { # 組の置き場 増える前の目録
   reg.exe add "$SERVICE_ENVIRONMENT_KEY" /v Environment /t REG_MULTI_SZ /d ASHIATO_SERVER_TEST_BACKUP_NOW=1 /f >/dev/null ||
     die 'サーバのサービスの環境に差し込みを置けない'
   stop_service ashiato-server
   start_service ashiato-server
   wait_healthz
-  deadline=$((SECONDS + 600))
-  until manifest="$(taken_set)" && [[ -n "$manifest" ]]; do
-    [[ "$SECONDS" -lt "$deadline" ]] ||
-      die_seen 'サービスのサーバが 10 分で組を取らない' "$(cat "$STATE/backups/status.json" 2>/dev/null || true)"
-    sleep 5
-  done
+  wait_for_a_set "$1" "$2"
   reg.exe delete "$SERVICE_ENVIRONMENT_KEY" /v Environment /f >/dev/null || die 'サーバのサービスの差し込みを外せない'
+}
+
+check_service_takes_a_set() {
+  local manifest set_dir restored me
+  # 差し込みは組がまだ無いときに取る。予定の仕事が先に取っていれば、その組を見る
+  manifest="$(taken_set)"
+  take_a_set "$SETS" ''
+  manifest="${manifest:-$TAKEN}"
   set_dir="${manifest%/manifest.json}"
 
   echo '== Scenario: 組の置き場はサーバのサービスだけが書け、本人が読める'
@@ -550,6 +638,262 @@ check_service_takes_a_set() {
 
 acl_of() { acl_lines "$(cd "$1" && icacls.exe . 2>/dev/null)" .; }
 
+# ---------------------------------------------------------------------------
+# 置き場を選ぶ（backup-dir）
+# ---------------------------------------------------------------------------
+disk_part() { # 台本の中身を作る関数と引数
+  local script="$WORK/diskpart.txt"
+  "$@" >"$script"
+  diskpart.exe /s "$(win "$script")" >"$WORK/diskpart.out" 2>&1
+}
+# $1 = 名前、$2 = ntfs|exfat、$3 = MB。付けたドライブの文字を VHD_LETTER に置く
+VHD_LETTER=''
+make_vhd() {
+  local file letter
+  file="$(win "$WORK/$1.vhdx")"
+  VHD_LETTER=''
+  for letter in R S T U V W X Y; do
+    [[ ! -e "$letter:/" ]] || continue
+    VHDS+=("$file")
+    disk_part vhd_create_script "$file" "$2" "$3" "$letter" || return 1
+    [[ -d "$letter:/" ]] || return 1
+    VHD_LETTER="$letter"
+    return 0
+  done
+  return 1
+}
+# 状態の置き場と別の NTFS のドライブを 2 つ。バックアップは空き 20 GB を残すので、大きさは 100 GB
+# （伸びる VHD なので、runner の C: は使った分だけ）
+make_drives() {
+  make_vhd ashiato-e ntfs 102400 || { ng_report 'NTFS の VHD のドライブを作れない' '' 2 "$WORK/diskpart.out"; exit 1; } # ng-observations: 直前の ng_report が理由と出力を出す
+  DRIVE_E="$VHD_LETTER"
+  make_vhd ashiato-f ntfs 102400 || { ng_report '2 つ目の VHD のドライブを作れない' '' 2 "$WORK/diskpart.out"; exit 1; } # ng-observations: 直前の ng_report が理由と出力を出す
+  DRIVE_F="$VHD_LETTER"
+  # exFAT は作れなければ、確かめていないことを記録して先へ進む（premises P15）
+  if make_vhd ashiato-x exfat 512; then DRIVE_X="$VHD_LETTER"; else DRIVE_X=''; fi
+}
+
+# 中のサービスだけが書ける置き場を、管理者の持ち物に戻して消す
+remove_restricted() {
+  [[ -e "$1" ]] || return 0
+  takeown.exe /F "$(win "$1")" /A /R /D Y >/dev/null 2>&1 || true
+  icacls.exe "$(win "$1")" /grant '*S-1-5-32-544:(OI)(CI)F' /T /C /L >/dev/null 2>&1 || true
+  rm -rf "$1"
+}
+windows_cleanup() {
+  local file
+  for file in "${VHDS[@]}"; do disk_part vhd_detach_script "$file" || true; done
+  remove_restricted "$SAME_DRIVE_FOLDER" || true
+  rm -rf "$WORK"
+}
+
+# $1 = 出力のファイル、$2 = backup-dir の引数、残り = インストーラの環境に置く差し込み。rc はインストーラのもの
+run_backup_dir() {
+  local output="$1" target="$2" rc=0
+  shift 2
+  timeout -k 10 600 env "$@" "$SETUP" backup-dir "$target" >"$output" 2>&1 </dev/null || rc=$?
+  return "$rc"
+}
+must_choose() { # 出力のファイル 引数
+  local rc=0
+  run_backup_dir "$1" "$2" ASHIATO_SETUP_TEST_TRACE=1 || rc=$?
+  (( rc == 0 )) || { ng_report "backup-dir $2 が失敗（rc=$rc）" '' 2 "$1"; exit 1; } # ng-observations: 直前の ng_report が理由と出力を出す
+  wait_healthz
+}
+# 断る回。$1 = 理由の字面、$2 = 引数、残り = 差し込み。設定は走らせる前と同じ
+refuse_choose() {
+  local reason="$1" target="$2" output="$WORK/refused.out" before rc=0
+  shift 2
+  before="$(settings_digest)"
+  # 相対の場所が作られていれば見えるように、作業の置き場で走らせる
+  (cd "$WORK" && run_backup_dir "$output" "$target" "$@") || rc=$?
+  assert_refused "$rc" "$(tr -d '\r' <"$output")" "$reason"
+  assert_equal "$(settings_digest)" "$before" "断った後（$target）の server.json"
+}
+
+settings_digest() { sha256sum <"$SETTINGS"; }
+chosen_keys() { printf '%s|%s' "$(json_get "$SETTINGS" "$CHOSEN_DIR_KEY")" "$(json_get "$SETTINGS" "$CHOSEN_ID_KEY")"; }
+mark_of() { json_get "$1/place.json" id; }
+sets_of() { printf '%s:/keep/ashiato-backups/sets' "$1"; }
+# 置き場の中の名前と中身（印のファイルは除く）の指紋
+sets_fingerprint() {
+  [[ -d "$1" ]] || die "組の置き場が無い: $1"
+  (cd "$1" && find . -mindepth 1 ! -path ./place.json | LC_ALL=C sort &&
+    find . -type f ! -path ./place.json -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum) | sha256sum
+}
+server_pid() { sc.exe queryex ashiato-server | tr -d '\r' | awk -F ':' 'toupper($1) ~ /PID/ { gsub(/ /, "", $2); print $2; exit }'; }
+
+# 既定の置き場の組を 2 つにする（2 つ目は取れた組の写し。権限は継いだ形に戻す）
+duplicate_default_set() {
+  local manifest source
+  manifest="$(taken_set)"
+  [[ -n "$manifest" ]] || die '既定の置き場に写す組が無い'
+  source="${manifest%/manifest.json}"
+  takeown.exe /F "$(win "$SETS")" /A /R /D Y >/dev/null
+  icacls.exe "$(win "$SETS")" /grant '*S-1-5-32-544:(OI)(CI)F' /T /C /L >/dev/null
+  cp -r "$source" "$SETS/20200101T000000Z-full"
+  icacls.exe "$(win "$SETS")" /reset /T /C /L >/dev/null
+  assert_equal "$(set_manifests "$SETS" | wc -l | tr -d ' ')" 2 '既定の置き場の組の数'
+}
+
+# $1 = 試験の新 zip（check_service_takes_a_set が使ったインストールの上で走らせる）
+check_backup_dir() {
+  local out="$WORK/backup-dir.out" e f x before pid output old_mark new_mark directory me set_dir keys default_sets
+  unpack "$1" new
+  e="$(sets_of "$DRIVE_E")"
+  f="$(sets_of "$DRIVE_F")"
+  default_sets="$(win "$SETS")"
+  duplicate_default_set
+  before="$(sets_fingerprint "$SETS")"
+  pid="$(server_pid)"
+  must_choose "$out" "$DRIVE_E:\\keep"
+
+  echo '== Scenario: 既定の置き場から選ぶと、既定の置き場の組は残り、選んだ置き場は空で始まる'
+  assert_equal "$(sets_fingerprint "$SETS")" "$before" '選んだ後の既定の置き場の組'
+  assert_equal "$(ls -A "$e")" place.json '選んだ置き場の中身'
+
+  echo '== Scenario: 別のドライブのフォルダを選ぶと、組の置き場と印ができ、サーバが起き直す'
+  [[ -f "$e/place.json" ]] || die '選んだ置き場に印が無い'
+  assert_equal "$(json_get "$SETTINGS" "$CHOSEN_DIR_KEY")" "$DRIVE_E:\\keep" '設定の選んだ置き場'
+  new_mark="$(mark_of "$e")"
+  [[ "$new_mark" =~ ^[0-9a-f]{32}$ ]] || die "置き場の印の形が違う（${#new_mark} 文字）"
+  assert_equal "$(json_get "$SETTINGS" "$CHOSEN_ID_KEY")" "$new_mark" '設定の印'
+  assert_equal "$(service_state_code ashiato-server)" 4 'サーバのサービスの状態'
+  [[ -n "$pid" && "$(server_pid)" != "$pid" ]] || die "サーバのサービスが起き直していない（前の番号: $pid）"
+  assert_equal "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$URL/healthz")" 200 'healthz'
+  assert_no_password "$(cat "$out")" 'backup-dir の出力' "$new_mark"
+
+  echo '== Scenario: 選んだ置き場の権限は既定の置き場と同じになる'
+  me="$(whoami.exe | tr -d '\r')"
+  assert_chosen_acl "$(acl_of "$SETS")" "$(acl_of "$e")"
+  assert_sets_acl "$(acl_of "$STATE")" "$(acl_of "$e")" 'NT SERVICE\ashiato-server' "$me"
+
+  echo '== Scenario: 置き場を選んだ後に、書きの権限が残らない'
+  for directory in "$STATE" "$STATE/settings" "$STATE/backups" "$STATE/backups/pre-migrate" "$SETS" "$e"; do
+    assert_only_services_write "$(acl_of "$directory")" "$directory"
+  done
+
+  take_a_set "$e" ''
+  set_dir="${TAKEN%/manifest.json}"
+
+  echo '== Scenario: 選んだ置き場も、サーバのサービスだけが書け、本人が読める'
+  assert_chosen_acl "$(acl_of "$SETS")" "$(acl_of "$e")"
+  assert_sets_acl "$(acl_of "$STATE")" "$(acl_of "$set_dir")" 'NT SERVICE\ashiato-server' "$me"
+  [[ -r "$set_dir/manifest.json" && -n "$(cat "$set_dir/manifest.json")" ]] || die '本人が選んだ置き場の組を読めない'
+
+  old_mark="$(mark_of "$e")"
+  before="$(sets_fingerprint "$e")"
+  must_choose "$out" "$DRIVE_F:\\keep"
+
+  echo '== Scenario: 選び直すと前の置き場の場所を示し、前の組は残る'
+  output="$(tr -d '\r' <"$out")"
+  assert_contains "$output" "$(win "$f")" '選び直した出力'
+  assert_contains "$output" "$(win "$e")" '選び直した出力'
+  assert_contains "$output" '前の置き場の組は消さず' '選び直した出力'
+  assert_equal "$(sets_fingerprint "$e")" "$before" '前の置き場の組'
+
+  must_choose "$out" "$DRIVE_E:\\keep"
+
+  echo '== Scenario: 前に使ったフォルダを選び直すと、印は新しくなり、前の組は残る'
+  new_mark="$(mark_of "$e")"
+  [[ -n "$new_mark" && "$new_mark" != "$old_mark" ]] || die '選び直しても置き場の印が新しくならない'
+  assert_equal "$(json_get "$SETTINGS" "$CHOSEN_ID_KEY")" "$new_mark" '選び直した後の設定の印'
+  assert_equal "$(sets_fingerprint "$e")" "$before" '選び直した置き場の前の組'
+
+  keys="$(chosen_keys)"
+  must_setup '置き場を選んだ後の走らせ直し' "$out" install ASHIATO_SETUP_TEST_TRACE=1
+  wait_healthz
+
+  echo '== Scenario: 走らせ直しても、選んだ置き場の設定は変わらない'
+  assert_equal "$(chosen_keys)" "$keys" '走らせ直しの後の選んだ置き場と印'
+
+  echo '== Scenario: 前からある置き場で権限の読み返しが食い違っても、前の組は消さない'
+  refuse_choose 'この置き場には権限を付けられない' "$DRIVE_E:\\keep" 'ASHIATO_SETUP_TEST_BACKUP_ACL=D:(A;;FA;;;WD)'
+  assert_equal "$(sets_fingerprint "$e")" "$before" '断った後の前の組'
+  assert_equal "$(mark_of "$e")" "$new_mark" '断った後の置き場の印'
+  wait_healthz
+
+  echo '== Scenario: 権限を付けられない置き場は選ばせない'
+  mkdir -p "$DRIVE_E:/mismatch"
+  refuse_choose 'この置き場には権限を付けられない' "$DRIVE_E:\\mismatch" 'ASHIATO_SETUP_TEST_BACKUP_ACL=D:(A;;FA;;;WD)'
+  [[ ! -e "$DRIVE_E:/mismatch/ashiato-backups" ]] || die '断った置き場に ashiato-backups が残った'
+  [[ -d "$DRIVE_E:/mismatch" ]] || die '前からあったフォルダが消えた'
+
+  echo '== Scenario: ネットワークの場所と、状態の置き場の中は選ばせない'
+  refuse_choose 'ネットワークの場所は選べません' '\\nas\keep'
+  refuse_choose 'ドライブの文字で始まる絶対の場所' 'keep'
+  refuse_choose '状態の置き場の中は選べません' 'C:\ProgramData\ashiato\keep'
+  refuse_choose 'プログラムの置き場の中は選べません' 'C:\Program Files\ashiato\keep'
+  refuse_choose 'ネットワークのドライブは選べません' 'Z:\keep' ASHIATO_SETUP_TEST_DRIVE_TYPE=Network
+  for directory in "$WORK/keep" "$STATE/keep" "$PROGRAM/keep" 'Z:/keep'; do
+    [[ ! -e "$directory" ]] || die "断った置き場が作られた: $directory"
+  done
+
+  if [[ -n "$DRIVE_X" ]]; then
+    x="$DRIVE_X:/keep"
+    refuse_choose 'この置き場には権限を付けられない' "$DRIVE_X:\\keep"
+    [[ ! -e "$x/ashiato-backups" ]] || die '断った exFAT の置き場に ashiato-backups が残った'
+    echo "記録: exFAT の VHD の置き場は断られた: $(grep -F 'この置き場には権限を付けられない' "$WORK/refused.out" | tr -d '\r' | head -n 1)"
+  else
+    echo '記録: exFAT の VHD を作れず、確かめていない'
+  fi
+  wait_healthz
+
+  must_choose "$out" "$SAME_DRIVE_FOLDER"
+
+  echo '== Scenario: 状態の置き場と同じドライブのフォルダを選ぶと、故障を守らないことを示す'
+  assert_equal "$(json_get "$SETTINGS" "$CHOSEN_DIR_KEY")" "$(win "$SAME_DRIVE_FOLDER")" '同じドライブを選んだ設定'
+  assert_contains "$(tr -d '\r' <"$out")" '同じドライブです。ドライブの故障は守りません' '同じドライブを選んだ出力'
+
+  must_choose "$out" "$DRIVE_E:\\keep"
+  must_choose "$out" default
+
+  echo '== Scenario: 既定の置き場に戻せる'
+  assert_no_chosen_keys '既定に戻した後'
+  output="$(tr -d '\r' <"$out")"
+  assert_contains "$output" "$default_sets" '既定に戻した出力'
+  assert_contains "$output" "$(win "$e")" '既定に戻した出力'
+}
+
+# 置き場を選んだまま、更新・repair・消す。$1 = 試験の旧 zip、$2 = 試験の新 zip
+check_backup_dir_lifecycle() {
+  local out="$WORK/lifecycle.out" e keys before manifests set_dir
+  e="$(sets_of "$DRIVE_E")"
+  clean_machine
+  unpack "$1" old
+  must_setup '前の版の初めてのインストール' "$out" install
+  wait_healthz
+  must_choose "$out" "$DRIVE_E:\\keep"
+  keys="$(chosen_keys)"
+  unpack "$2" new
+  must_setup '置き場を選んだ後の更新' "$out" install ASHIATO_SETUP_TEST_TRACE=1
+  wait_healthz
+
+  echo '== Scenario: 更新しても、選んだ置き場の設定は変わらない'
+  "$PROGRAM/ashiato-server.exe" --version | grep -Fq '0.5.0' || die '更新の後のサーバが新しい版でない'
+  [[ "$keys" == "$DRIVE_E:\\keep|"?* ]] || die '更新の前に置き場を選べていない'
+  assert_equal "$(chosen_keys)" "$keys" '更新の後の選んだ置き場と印'
+
+  with_settings_write mv "$SETTINGS" "$WORK/server.json.chosen"
+  must_setup '置き場を選んだ後の repair' "$out" repair
+  wait_healthz
+
+  echo '== Scenario: repair で設定を作り直すと、置き場の選び直しを示す'
+  assert_no_chosen_keys 'repair の後'
+  assert_contains "$(tr -d '\r' <"$out")" '`backup-dir` で選び直してください' 'repair の出力'
+
+  must_choose "$out" "$DRIVE_E:\\keep"
+  manifests="$(set_manifests "$e")"
+  take_a_set "$e" "$manifests"
+  set_dir="${TAKEN%/manifest.json}"
+  before="$(sets_fingerprint "$set_dir")"
+  must_setup '置き場を選んだ後の消す口' "$out" uninstall
+
+  echo '== Scenario: 消すと、選んだバックアップの置き場の場所も示し、その組は残る'
+  assert_contains "$(tr -d '\r' <"$out")" "$(win "$e")" '消す口の出力'
+  assert_equal "$(sets_fingerprint "$set_dir")" "$before" '消した後の選んだ置き場の組'
+}
+
 run_windows_check() {
   local archive
   [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* ]] || die '実地の確かめは Windows（Git Bash）でだけ走る'
@@ -558,8 +902,9 @@ run_windows_check() {
   for archive in "$@"; do [[ -f "$archive" ]] || die "配布 zip が無い: $archive"; done
   [[ "$1" != *package-windows-test* && "$2" == *package-windows-test* && "$3" == *package-windows-test* ]] ||
     die '引数の順が違う（配る zip・試験の旧 zip・試験の新 zip）'
+  [[ ! -e "$SAME_DRIVE_FOLDER" ]] || die "$SAME_DRIVE_FOLDER が既にある（確かめの終わりに消すので、走らせない）"
   WORK="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-backup-install.XXXXXX")"
-  trap 'rm -rf "$WORK"' EXIT
+  trap windows_cleanup EXIT
   WORK="$(cygpath -m "$WORK")"
   ng_inputs
   powershell.exe -NoProfile -NonInteractive -Command 'Set-Culture ja-JP' || die '地域の設定を ja-JP にできない'
@@ -568,6 +913,9 @@ run_windows_check() {
   check_stop_after_role "$3"
   check_update "$2" "$3"
   check_service_takes_a_set
+  make_drives
+  check_backup_dir "$3"
+  check_backup_dir_lifecycle "$2" "$3"
   clean_machine
   echo 'OK: バックアップの実地の確かめ'
 }
@@ -635,6 +983,61 @@ self_test() {
   expect_fail assert_sets_acl "$root_acl" "${good/(RX)/(M)}" "$server" "$me"
   expect_fail assert_sets_acl "$root_acl" "${good/(M)/(RX)}" "$server" "$me"
   expect_fail assert_sets_acl "$root_acl" "$server"$'\t''(I)(OI)(CI)(M)' "$server" "$me"
+
+  local default_acl chosen_acl
+  default_acl="$good"
+  chosen_acl="$(acl_lines $'. runner\\admin:(OI)(CI)(RX)\n  NT SERVICE\\ashiato-server:(OI)(CI)(M)' .)"
+  assert_chosen_acl "$default_acl" "$chosen_acl"
+  expect_fail assert_chosen_acl "$default_acl" "$default_acl"
+  expect_fail assert_chosen_acl "$default_acl" ''
+  expect_fail assert_chosen_acl "$default_acl" "$chosen_acl"$'\n''Everyone'$'\t''(OI)(CI)(RX)'
+  expect_fail assert_chosen_acl "$default_acl" "${chosen_acl/(RX)/(M)}"
+
+  assert_only_services_write "$root_acl"$'\n''NT SERVICE\ashiato-db'$'\t''(OI)(CI)(M)' '置き場'
+  assert_only_services_write "$chosen_acl" '置き場'
+  expect_fail assert_only_services_write '' '置き場'
+  local perm
+  for perm in '(OI)(CI)(M)' '(F)' '(W)' '(RX,WD)' '(OI)(CI)(IO)(M)'; do
+    expect_fail assert_only_services_write "$chosen_acl"$'\n''runner\other'$'\t'"$perm" '置き場'
+  done
+
+  assert_contains 'a E:\keep b' 'E:\keep' '出力'
+  expect_fail assert_contains 'a' 'E:\keep' '出力'
+  assert_refused 1 'この置き場には権限を付けられない: x' 'この置き場には権限を付けられない'
+  expect_fail assert_refused 0 'この置き場には権限を付けられない' 'この置き場には権限を付けられない'
+  expect_fail assert_refused 1 '別の理由' 'この置き場には権限を付けられない'
+
+  SETTINGS="$WORK/chosen.json"
+  printf '{"API_TOKEN":"t"}\n' >"$SETTINGS"
+  assert_no_chosen_keys '自己試験'
+  assert_equal "$(chosen_keys)" '|' '選んでいない設定'
+  printf '{"%s":"R:\\\\keep","%s":"abc"}\n' "$CHOSEN_DIR_KEY" "$CHOSEN_ID_KEY" >"$SETTINGS"
+  assert_equal "$(chosen_keys)" 'R:\keep|abc' '選んだ設定'
+  expect_fail assert_no_chosen_keys '自己試験'
+  printf '{' >"$SETTINGS"
+  expect_fail assert_no_chosen_keys '自己試験'
+
+  assert_equal "$(vhd_create_script 'C:\t\a.vhdx' ntfs 1024 R | tr -d '\r')" \
+    $'create vdisk file="C:\\t\\a.vhdx" maximum=1024 type=expandable\nselect vdisk file="C:\\t\\a.vhdx"\nattach vdisk\ncreate partition primary\nformat fs=ntfs quick label=ashiato\nassign letter=R' 'VHD を作る台本'
+  assert_equal "$(vhd_detach_script 'C:\t\a.vhdx' | tr -d '\r')" $'select vdisk file="C:\\t\\a.vhdx"\ndetach vdisk' 'VHD を外す台本'
+
+  # 組の指紋は、印のファイルを除いた名前と中身で決まる
+  local fingerprint
+  mkdir -p "$WORK/sets/one-full/db"
+  echo a >"$WORK/sets/one-full/db/file"
+  echo m1 >"$WORK/sets/place.json"
+  fingerprint="$(sets_fingerprint "$WORK/sets")"
+  echo m2 >"$WORK/sets/place.json"
+  assert_equal "$(sets_fingerprint "$WORK/sets")" "$fingerprint" '印を替えた後の指紋'
+  echo b >"$WORK/sets/one-full/db/file"
+  [[ "$(sets_fingerprint "$WORK/sets")" != "$fingerprint" ]] || die '中身を替えても指紋が同じ'
+  expect_fail sets_fingerprint "$WORK/no-sets"
+  assert_equal "$(set_manifests "$WORK/sets" | wc -l | tr -d ' ')" 0 '目録の無い組の数'
+  echo '{}' >"$WORK/sets/one-full/manifest.json"
+  mkdir -p "$WORK/sets/two-incr.part"
+  echo '{}' >"$WORK/sets/two-incr.part/manifest.json"
+  wait_for_a_set "$WORK/sets" ''
+  assert_equal "$TAKEN" "$WORK/sets/one-full/manifest.json" '増えた目録'
 
   local json
   json="$(record_json 11111111-2222-3333-4444-555555555555)"
