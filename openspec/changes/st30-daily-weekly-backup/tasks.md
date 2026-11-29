@@ -66,7 +66,7 @@
 
 ## Task 5: 予定の仕事をサーバに繋ぐ（取り直し・錠・更新の途中・系統）
 
-- [ ] 5.1 `crates/server/src/backup/mod.rs` の `spawn` を `lib.rs` の夜の書き直しの隣で起こす（D8・D9・D15・D24（仮）・D32（仮）・D33（仮））: 60 秒ごとに差し込んだ時計で `plan.rs` を引き、取るときは書き直しと共有する錠を握る。`purge_compaction::run_once` も同じ錠を握る（握れなければ `POLL` ごとに見直す）。更新の途中の印（ST58 の `<状態の置き場>\update\state.json`）があれば始めない。
+- [x] 5.1 `crates/server/src/backup/mod.rs` の `spawn` を `lib.rs` の夜の書き直しの隣で起こす（D8・D9・D15・D24（仮）・D32（仮）・D33（仮））: 60 秒ごとに差し込んだ時計で `plan.rs` を引き、取るときは書き直しと共有する錠を握る。`purge_compaction::run_once` も同じ錠を握る（握れなければ `POLL` ごとに見直す）。更新の途中の印（ST58 の `<状態の置き場>\update\state.json`）があれば始めない。
   置き場は系統で分ける（正式版 `backups\sets`・開発版 `backups\sets-dev`。`server.json` の `ASHIATO_BACKUP_DIR` か、無ければ状態の置き場から）。`ASHIATO_BACKUP=off` なら起こさない。`tools/stack.sh`・`tools/dev.sh` と確認バッチの環境で `ASHIATO_BACKUP=off` を渡す（`MIGRATE_BACKUP=off` を渡している所と同じ）。
   試験（`st30_tests.rs`・名前は `st30_sched_`。`tokio` の `test-util` で時を進め、偽の道具で組を取る）: `// Scenario: 平日の 2:00 に増分の組が取れる`・`// Scenario: 日曜の 2:00 には完全だけが取れる`・`// Scenario: 2:00 に止まっていた PC は、起動の 10 分後に取る`・`// Scenario: 眠りから覚めて取る時刻を過ぎていれば、次の見直しで取る`・`// Scenario: 3 日逃しても、取り直しは 1 回`・`// Scenario: 日曜の完全を逃したら、次の回は完全`・`// Scenario: 前の回が走っている間は次を始めない`・
   `// Scenario: 更新の途中の印がある間は取らない`・`// Scenario: 夜の書き直しの間はバックアップが待つ`・`// Scenario: バックアップの間は夜の書き直しが待つ`・`// Scenario: 失敗した回の後、1 時間は次を始めない`・`// Scenario: 1 日に 3 回失敗したら、次の日まで取らない`・`// Scenario: 時計が前回の成功より前でも取る`・`// Scenario: 開発版は 2:30 に取る`・`// Scenario: 正式版の組は backups\sets に、開発版の組は backups\sets-dev に置かれる`。
