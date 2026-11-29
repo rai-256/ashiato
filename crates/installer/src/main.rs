@@ -3318,11 +3318,9 @@ fn prepare_backup_place(
         clean_up_backup_place(&backup_dir::cleanup_steps(&created, &path, &allow));
         return Err(error);
     }
-    let existing = !created.contains(&path);
+    let creator = created.contains(&path).then_some(invoking);
     let read_back = (|| {
-        read_output(&backup_dir::sets_acl_command(
-            layout, &path, owner, existing,
-        ))?;
+        read_output(&backup_dir::sets_acl_command(layout, &path, owner, creator))?;
         let default = read_output(&backup_dir::describe_acl_command(layout.backup_sets_dir))?;
         let chosen = match test_hook!("BACKUP_ACL") {
             Some(value) => value,
@@ -3344,8 +3342,8 @@ fn prepare_backup_place(
     if trace {
         terminal_line("result=ok backup-dir acl", false);
     }
-    // 持ち主は上で管理者にしたので、以後の書き換えは持ち主を問わない
-    let acl = backup_dir::sets_acl_command(layout, &path, owner, false);
+    // 持ち主は上で管理者にしたので、以後の書き換えは管理者の持ち物だけを受ける
+    let acl = backup_dir::sets_acl_command(layout, &path, owner, None);
     Ok(ChosenSets {
         path,
         created,
@@ -3354,22 +3352,35 @@ fn prepare_backup_place(
     })
 }
 
-/// 置き場の印を新しく書く。書きの権限は書く間だけ足し、書けなくても外す。
+/// 置き場の印を新しく書く。書きの権限は書く間だけ足し、書けなくても外す。この回に作った置き場は、権限を
+/// 絞った後も空のはず（絞る前に置かれた物があれば、中の権限が残りうるので使わない）。
 fn write_place_mark(place: &ChosenSets, id: &str, trace: bool) -> Result<(), String> {
     run(&place.allow, false)?;
     let mark = Path::new(&place.path).join(backup_dir::PLACE_MARK);
-    let written = match fs::remove_file(&mark) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-        _ => fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&mark)
-            .and_then(|mut file| {
-                file.write_all(&backup_dir::mark_json(id))?;
-                file.sync_all()
-            }),
-    }
-    .map_err(|error| format!("置き場の印を書けない: {error}"));
+    let empty_if_created = if place.created.contains(&place.path) {
+        fs::read_dir(&place.path)
+            .map_err(|error| format!("組の置き場を読めない: {error}"))
+            .and_then(|mut entries| match entries.next() {
+                None => Ok(()),
+                Some(_) => Err("作った組の置き場に知らないファイルがあるので止めます".to_owned()),
+            })
+    } else {
+        Ok(())
+    };
+    let written = empty_if_created.and_then(|()| {
+        match fs::remove_file(&mark) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+            _ => fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&mark)
+                .and_then(|mut file| {
+                    file.write_all(&backup_dir::mark_json(id))?;
+                    file.sync_all()
+                }),
+        }
+        .map_err(|error| format!("置き場の印を書けない: {error}"))
+    });
     let restored = run(&place.acl, false);
     written.and(restored)?;
     if trace {

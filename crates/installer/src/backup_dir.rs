@@ -150,15 +150,16 @@ pub fn directories_to_make(layout: &Layout, folder: &str) -> Vec<String> {
 }
 
 /// 組の置き場の権限（既定の置き場と同じ）: 持ち主は管理者、親から受け継がず、サーバのサービスが書き、本人が読む。
-/// `existing`（この回に作っていない置き場）なら、持ち主が管理者か SYSTEM のときだけ書き換える —— ほかの利用者が
-/// 先に作ったフォルダは、中に自分の権限を持つ物を置けるので受け入れない。リンクと、リンク越しの先も書き換えない。
+/// 持ち主が管理者か SYSTEM の置き場だけを書き換える —— ほかの利用者が作ったフォルダは、中に自分の権限を持つ物を
+/// 置けるので受け入れない。この回に作った直後の置き場だけは、作った管理者（`creator`）の持ち物も受ける。
+/// リンクと、リンク越しの先も書き換えない。
 pub fn sets_acl_command(
     layout: &Layout,
     path: &str,
     owner_sid: &str,
-    existing: bool,
+    creator: Option<&str>,
 ) -> SetupCommand {
-    replace_command(path, &sets_entries(layout, owner_sid), existing)
+    replace_command(path, &sets_entries(layout, owner_sid), creator)
 }
 
 /// 印を書く（片付ける）間だけ、上がった利用者の書きを足す（継がない）。外すのは `sets_acl_command`。
@@ -171,7 +172,7 @@ pub fn sets_write_acl_command(
     let mut entries = sets_entries(layout, owner_sid).to_vec();
     // MODIFY | FILE_DELETE_CHILD（前の印を消して書き直す）
     entries.push((invoking_sid.to_owned(), 0x0013_01FF, 0));
-    replace_command(path, &entries, false)
+    replace_command(path, &entries, None)
 }
 
 /// 主体・権限・子への継ぎ方。
@@ -192,10 +193,17 @@ fn sets_entries(layout: &Layout, owner_sid: &str) -> [Entry; 2] {
     ]
 }
 
-fn replace_command(path: &str, entries: &[Entry], require_trusted_owner: bool) -> SetupCommand {
+fn replace_command(path: &str, entries: &[Entry], creator: Option<&str>) -> SetupCommand {
+    // 管理者（Administrators）と SYSTEM
+    let trusted_owners = ["S-1-5-32-544", "S-1-5-18"]
+        .into_iter()
+        .chain(creator)
+        .map(quoted)
+        .collect::<Vec<_>>()
+        .join(",");
     let list = |item: fn(&Entry) -> String| entries.iter().map(item).collect::<Vec<_>>().join(",");
     commands::privileged_acl_script(&format!(
-        "[AshiatoRestorePrivilege]::Replace({}, [string[]]@({}), [uint32[]]@({}), [uint32[]]@({}), ${require_trusted_owner})",
+        "[AshiatoRestorePrivilege]::Replace({}, [string[]]@({}), [uint32[]]@({}), [uint32[]]@({}), [string[]]@({trusted_owners}))",
         quoted(path),
         list(|(sid, _, _)| quoted(sid)),
         list(|(_, mask, _)| mask.to_string()),
@@ -586,18 +594,18 @@ mod tests {
         assert!(state.contains(&format!("*{OWNER}:(OI)(CI)RX")));
         assert_eq!(state.matches("(OI)(CI)").count(), 2);
         // 同じ 2 つの主体を、同じ権限（M = 0x1301bf・RX = 0x1200a9）で子へ継がせ、親からは受け継がない
-        let apply = sets_acl_command(&layout, SETS, OWNER, false).line();
+        let apply = sets_acl_command(&layout, SETS, OWNER, None).line();
         assert!(apply.contains(&format!(
-            "::Replace('{SETS}', [string[]]@('{server}','{OWNER}'), [uint32[]]@(1245631,1179817), [uint32[]]@(3,3), $false)"
+            "::Replace('{SETS}', [string[]]@('{server}','{OWNER}'), [uint32[]]@(1245631,1179817), [uint32[]]@(3,3), [string[]]@('S-1-5-32-544','S-1-5-18'))"
         )));
         assert!(apply.contains("PROTECTED_DACL_SECURITY_INFORMATION"));
         // 印を書く間だけ、上がった利用者の書き（子を消すを含み、継がない）を足す
         let write = sets_write_acl_command(&layout, SETS, OWNER, ADMIN).line();
         assert!(write.contains(&format!(
-            "[string[]]@('{server}','{OWNER}','{ADMIN}'), [uint32[]]@(1245631,1179817,1245695), [uint32[]]@(3,3,0), $false)"
+            "[string[]]@('{server}','{OWNER}','{ADMIN}'), [uint32[]]@(1245631,1179817,1245695), [uint32[]]@(3,3,0), [string[]]@('S-1-5-32-544','S-1-5-18'))"
         )));
         // 場所の引用符は式を抜けない
-        let quoted = sets_acl_command(&layout, "E:\\it's\u{2019}s", OWNER, false).line();
+        let quoted = sets_acl_command(&layout, "E:\\it's\u{2019}s", OWNER, None).line();
         assert!(quoted.contains("::Replace('E:\\it''s\u{2019}\u{2019}s',"));
         assert!(describe_acl_command(SETS)
             .line()
@@ -608,15 +616,19 @@ mod tests {
     #[test]
     fn st30_backupdir_acl_change_refuses_links_and_sets_made_by_others() {
         let layout = release();
-        let existing = sets_acl_command(&layout, SETS, OWNER, true).line();
-        assert!(existing.contains("[uint32[]]@(3,3), $true)"));
+        // どの書き換えも持ち主を見る。この回に作った置き場だけは、作った管理者本人の持ち物も受ける
+        let existing = sets_acl_command(&layout, SETS, OWNER, None).line();
+        let created = sets_acl_command(&layout, SETS, OWNER, Some(ADMIN)).line();
+        assert!(created.contains(&format!(
+            "[string[]]@('S-1-5-32-544','S-1-5-18','{ADMIN}'))"
+        )));
         // リンクそのものを開き、リンクでなく、開いた先が渡した場所であることを見てから書き換える
         for required in [
             "FILE_FLAG_OPEN_REPARSE_POINT",
             "FILE_ATTRIBUTE_REPARSE_POINT",
             "GetFinalPathNameByHandle",
-            // 前からある置き場は、持ち主が管理者か SYSTEM のものだけ
-            "requireTrustedOwner",
+            // 持ち主が信じる一覧に無い置き場は断る
+            "Array.IndexOf(trustedOwners, sid) < 0",
             "S-1-5-32-544",
             "S-1-5-18",
             // 持ち主は同じハンドルで管理者にする
@@ -721,7 +733,7 @@ mod tests {
         let layout = release();
         let allow = sets_write_acl_command(&layout, SETS, OWNER, ADMIN);
         let all = [
-            sets_acl_command(&layout, SETS, OWNER, true),
+            sets_acl_command(&layout, SETS, OWNER, None),
             allow,
             describe_acl_command(SETS),
             drive_type_command(r"E:\keep"),
@@ -797,7 +809,7 @@ mod tests {
             result_message(&layout, previous_folder(&settings), Some(r"E:\keep"), false),
             uninstall_notice(&layout, &settings).unwrap_or_default(),
             REPAIR_NOTICE.to_owned(),
-            sets_acl_command(&layout, SETS, OWNER, false).line(),
+            sets_acl_command(&layout, SETS, OWNER, None).line(),
             allow.line(),
             describe_acl_command(SETS).line(),
         ]

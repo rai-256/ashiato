@@ -651,8 +651,8 @@ fn privileged_ace_command(
 /// backup/restore 特権で置き場の DACL を扱う型（`AshiatoRestorePrivilege`）を読み込んで、`call` の 1 文を走らせる。
 /// `Apply` は 1 つの主体の項目を足す・外す。`Describe` は DACL を SDDL で返す。
 /// `Replace` は持ち主を管理者にし、受け継ぎを切って渡した項目だけにする。ほかの利用者が書ける場所に使うので、
-/// リンクそのものを開き、リンクでなく開いた先が渡した場所であることを（`requireTrustedOwner` なら持ち主が
-/// 管理者か SYSTEM であることも）見てから、同じハンドルで書き換える。
+/// リンクそのものを開き、リンクでなく開いた先が渡した場所で、持ち主が `trustedOwners` のどれかであることを
+/// 見てから、同じハンドルで書き換える。
 pub(crate) fn privileged_acl_script(call: &str) -> SetupCommand {
     SetupCommand::powershell(format!(
         r#"$ErrorActionPreference = 'Stop'
@@ -708,32 +708,31 @@ public static class AshiatoRestorePrivilege {{
     if (handle == new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error());
     return handle;
   }}
-  private static void CheckDirectory(IntPtr handle, string path, bool requireTrustedOwner) {{
+  private static void CheckDirectory(IntPtr handle, string path, string[] trustedOwners) {{
     uint[] information = new uint[13];
     if (!GetFileInformationByHandle(handle, information)) throw new Win32Exception(Marshal.GetLastWin32Error());
     if ((information[0] & FILE_ATTRIBUTE_REPARSE_POINT) != 0) throw new InvalidOperationException("the directory is a link");
     var opened = new System.Text.StringBuilder(32768);
     if (GetFinalPathNameByHandle(handle, opened, 32768, 0) == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
     if (!String.Equals(opened.ToString(), @"\\?\" + path, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("the directory was reached through a link: " + opened);
-    if (!requireTrustedOwner) return;
     IntPtr owner, dacl, descriptor = IntPtr.Zero, text = IntPtr.Zero;
     try {{
       Check(GetSecurityInfoOwner(handle, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, out owner, IntPtr.Zero, out dacl, IntPtr.Zero, out descriptor));
       if (!ConvertSidToStringSid(owner, out text)) throw new Win32Exception(Marshal.GetLastWin32Error());
       string sid = Marshal.PtrToStringUni(text);
-      if (sid != "S-1-5-32-544" && sid != "S-1-5-18") throw new InvalidOperationException("the existing directory is owned by " + sid);
+      if (Array.IndexOf(trustedOwners, sid) < 0) throw new InvalidOperationException("the directory is owned by " + sid);
     }} finally {{
       if (text != IntPtr.Zero) LocalFree(text); if (descriptor != IntPtr.Zero) LocalFree(descriptor);
     }}
   }}
-  public static void Replace(string path, string[] sidTexts, uint[] masks, uint[] inherits, bool requireTrustedOwner) {{
+  public static void Replace(string path, string[] sidTexts, uint[] masks, uint[] inherits, string[] trustedOwners) {{
     IntPtr handle = Open(path, READ_CONTROL | WRITE_DAC | WRITE_OWNER, FILE_FLAG_OPEN_REPARSE_POINT);
     IntPtr administrators = IntPtr.Zero;
     int size = Marshal.SizeOf(typeof(ExplicitAccess));
     IntPtr[] sids = new IntPtr[sidTexts.Length];
     IntPtr entries = IntPtr.Zero, newAcl = IntPtr.Zero;
     try {{
-      CheckDirectory(handle, path, requireTrustedOwner);
+      CheckDirectory(handle, path, trustedOwners);
       if (!ConvertStringSidToSid("S-1-5-32-544", out administrators)) throw new Win32Exception(Marshal.GetLastWin32Error());
       entries = Marshal.AllocHGlobal(size * sidTexts.Length);
       for (int i = 0; i < sidTexts.Length; i++) {{
