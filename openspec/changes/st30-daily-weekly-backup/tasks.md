@@ -48,7 +48,7 @@
 
 ## Task 3: 組を書く段（DB の写し・目録・片付け・写すものの範囲）
 
-- [ ] 3.1 `crates/server/src/backup/run.rs` に 1 回の組を書く段を置く（D1・D2・D3・D6・D11・D13・D20・D21（仮））: `<組>.part` を作り、DB を `PG_BASEBACKUP`（完全は `-D <組>\db -c fast -X stream --manifest-checksums=SHA256`、増分は `--incremental=<前の組>\db\backup_manifest` を足す）で `ashiato_backup` として写し（合言葉は `PGPASSWORD`）、`PG_VERIFYBACKUP` で確かめ、
+- [x] 3.1 `crates/server/src/backup/run.rs` に 1 回の組を書く段を置く（D1・D2・D3・D6・D11・D13・D20・D21（仮））: `<組>.part` を作り、DB を `PG_BASEBACKUP`（完全は `-D <組>\db -c fast -X stream --manifest-checksums=SHA256`、増分は `--incremental=<前の組>\db\backup_manifest` を足す）で `ashiato_backup` として写し（合言葉は `PGPASSWORD`）、`PG_VERIFYBACKUP` で確かめ、
   Task 2 の段を呼び、`manifest.json`（種類・通し番号・依る組・時刻・DB の写しの目録の指紋・増えた / 消えたの一覧）を最後に書いて `.part` を外し、`backups\status.json` を書き直す。完全に落とす条件（前の目録が無い・読めない・要約が届いていないで断られた・前の回の確かめが通らなかった・戻した印がある・今の DB の位置が前の組の終わりの位置より前）は D11 のとおり。取れたら戻した印を消す。始めに `.part` と目録の無い組を消す。書き出しの置き場・`backups\pre-migrate*`・取り込み待ちの置き場・`settings\` を写す対象に入れない。
   試験の組み立てでだけ、口 `ashiato-server backup run [--full]`（予定を待たずに 1 回取る）を `main.rs` に足す（D8。配る組み立てには持たせない。`tools/release/check-artifacts.sh` の差し込みの名前の一覧に `backup run` の口の文字列を足す）。
   試験（`st30_tests.rs`・**名前は `st30_run_`**・テスト用 DB・偽の `pg_basebackup` / `pg_verifybackup`（引数と `PGPASSWORD` の有無を記録し、`backup_manifest` を書く台本。「要約が届いていない」・確かめが通らない形も持つ））:
