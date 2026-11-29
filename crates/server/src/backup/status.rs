@@ -13,8 +13,8 @@ use serde::Serialize;
 use sqlx::PgPool;
 
 use super::files::tree_bytes;
-use super::plan::SetKind;
-use super::run::{scan_sets, BackupConfig, LastFailure, RetentionSkipped, StatusRecord};
+use super::plan::{SetKind, DEFAULT_MARK};
+use super::run::{scan_place, BackupConfig, LastFailure, PlaceAt, RetentionSkipped, StatusRecord};
 use crate::update_status::{read_bounded, ReadFileError};
 
 /// これより大きい状態の記録は読まない。
@@ -94,14 +94,24 @@ fn read_places(config: &BackupConfig) -> BackupStatus {
         last_success: record.last_success.map(|last| BackupSuccess {
             at: last.at,
             kind: last.kind,
-            // 置き場を選ぶ口はまだ無いので、取れた組はどれも既定の置き場にある
-            place: BackupPlace::Default,
+            place: if last.place == DEFAULT_MARK {
+                BackupPlace::Default
+            } else {
+                BackupPlace::Chosen
+            },
         }),
         last_failure: record.last_failure,
-        sets: count_sets(config.sets_dir.clone()),
+        sets: count_sets(
+            [Some(config.default_place()), config.readable_chosen()]
+                .into_iter()
+                .flatten(),
+        ),
         retention_skipped: record.retention_skipped,
         missing_archive_copies: None,
-        chosen_unavailable: None,
+        chosen_unavailable: record
+            .chosen_unavailable
+            .filter(|_| config.chosen.is_some())
+            .map(|at| BackupChosenUnavailable { at }),
     }
 }
 
@@ -121,20 +131,28 @@ fn read_record(config: &BackupConfig) -> StatusRecord {
     })
 }
 
-/// 目録のある組の数と、そのファイルの大きさの和。数えている間に消えた組と読めない組は含めない。
-fn count_sets(sets_dir: PathBuf) -> BackupSets {
-    let scan = match scan_sets(&sets_dir) {
+/// 置き場の、今の印を持つ目録のある組の数と、そのファイルの大きさの和。
+/// 数えている間に消えた組と読めない組は含めない。
+fn count_sets(places: impl Iterator<Item = PlaceAt>) -> BackupSets {
+    let mut sets = BackupSets::default();
+    for at in places {
+        count_place(&at, &mut sets);
+    }
+    sets
+}
+
+fn count_place(at: &PlaceAt, sets: &mut BackupSets) {
+    let scan = match scan_place(at) {
         Ok(scan) => scan,
         Err(e) => {
             if e.kind() != io::ErrorKind::NotFound {
                 tracing::warn!(kind = "backup_sets_unreadable", "組の置き場を読めない");
             }
-            return BackupSets::default();
+            return;
         }
     };
-    let mut sets = BackupSets::default();
     for set in scan.sets {
-        match tree_bytes(&sets_dir.join(set.name.as_str())) {
+        match tree_bytes(&at.dir.join(set.name.as_str())) {
             Ok(bytes) => {
                 sets.count += 1;
                 sets.bytes = sets.bytes.saturating_add(bytes);
@@ -142,7 +160,6 @@ fn count_sets(sets_dir: PathBuf) -> BackupSets {
             Err(_) => tracing::warn!(kind = "backup_sets_unreadable", "組の大きさを読めない"),
         }
     }
-    sets
 }
 
 /// 書庫の確認待ちのうち、目録の指す写しのファイルが 1 つも無いものの数。確かめられなければ `None`。

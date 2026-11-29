@@ -582,6 +582,8 @@ mod run {
         pub(super) now: Arc<Mutex<DateTime<Utc>>>,
         /// 差し込むドライブの大きさと空き（既定は余白を気にしない大きさ）。
         pub(super) space: Arc<Mutex<DriveSpace>>,
+        /// 選んだ置き場（選んだフォルダと印）。`None` は選んでいない。
+        pub(super) chosen: Mutex<Option<(PathBuf, String)>>,
     }
 
     impl Site {
@@ -596,6 +598,7 @@ mod run {
                     total: 1000 * GIB,
                     free: 900 * GIB,
                 })),
+                chosen: Mutex::new(None),
             };
             for dir in ["tools", "state/media", "state/archive-copies"] {
                 fs::create_dir_all(site.path(dir)).unwrap();
@@ -634,7 +637,7 @@ mod run {
             };
             let tool = |name: &str| self.path("tools").join(name).display().to_string();
             let state = |rel: &str| self.path("state").join(rel).display().to_string();
-            BTreeMap::from(
+            let mut settings = BTreeMap::from(
                 [
                     ("ASHIATO_STATE_DIR", state("")),
                     ("DATABASE_URL", url("ashiato_app", SECRETS[1])),
@@ -649,7 +652,15 @@ mod run {
                     ("PG_VERIFYBACKUP", tool("pg_verifybackup")),
                 ]
                 .map(|(k, v)| (k.to_owned(), v)),
-            )
+            );
+            if let Some((folder, id)) = self.chosen.lock().unwrap().as_ref() {
+                settings.insert(
+                    "ASHIATO_BACKUP_CHOSEN_DIR".to_owned(),
+                    folder.display().to_string(),
+                );
+                settings.insert("ASHIATO_BACKUP_CHOSEN_ID".to_owned(), id.clone());
+            }
+            settings
         }
 
         pub(super) fn config(&self) -> BackupConfig {
@@ -1267,6 +1278,7 @@ mod keep {
             depends_on: parent.map(str::to_owned),
             taken_at: at,
             db_manifest_sha256: sha(db),
+            place: "default".to_owned(),
             files,
         };
         let dir = site.sets_dir().join(&name);
@@ -1899,7 +1911,7 @@ mod sched {
     use crate::purge_compaction_tests::{erase_body, filenodes, settle};
 
     /// 日本時間の時刻。2026-11-29 は日曜、11-30 は月曜。
-    fn jst(text: &str) -> DateTime<Utc> {
+    pub(super) fn jst(text: &str) -> DateTime<Utc> {
         format!("{text}+09:00").parse().unwrap()
     }
 
@@ -1923,7 +1935,7 @@ mod sched {
 
     /// `tokio` の時計を止め、`advance` だけで進むようにする。返した値を持つ間は、DB や道具を待っていても
     /// 時計が勝手に飛ばない（走っている別スレッドの仕事がある間、`tokio` は時計を自動で進めない）。
-    fn freeze() -> mpsc::Sender<()> {
+    pub(super) fn freeze() -> mpsc::Sender<()> {
         tokio::time::pause();
         let (hold, released) = mpsc::channel::<()>();
         drop(tokio::task::spawn_blocking(move || released.recv()));
@@ -1936,7 +1948,7 @@ mod sched {
     }
 
     /// 起きているサーバの予定の仕事。落とすと止まる。
-    struct Server<'a> {
+    pub(super) struct Server<'a> {
         site: &'a Site,
         reviews: watch::Receiver<u64>,
         task: tokio::task::JoinHandle<()>,
@@ -1968,7 +1980,7 @@ mod sched {
         }
 
         /// 起こして、最初の見直しが終わるまで待つ。
-        async fn boot(site: &'a Site, at: &str) -> Server<'a> {
+        pub(super) async fn boot(site: &'a Site, at: &str) -> Server<'a> {
             Self::boot_with(site, at, site.config(), MaintenanceLock::default()).await
         }
 
@@ -1990,14 +2002,14 @@ mod sched {
         }
 
         /// 壁時計を `at` にして、`tokio` の時計を見直し 1 回分進める。
-        async fn tick(&mut self, at: DateTime<Utc>) {
+        pub(super) async fn tick(&mut self, at: DateTime<Utc>) {
             *self.site.now.lock().unwrap() = at;
             pass(POLL).await;
             self.reviewed().await;
         }
 
         /// 壁時計を 1 分ずつ `until` まで進める。
-        async fn run_until(&mut self, until: &str) {
+        pub(super) async fn run_until(&mut self, until: &str) {
             let until = jst(until);
             loop {
                 let now = *self.site.now.lock().unwrap();
@@ -2531,7 +2543,7 @@ mod status {
 
     const TOKEN: &str = "token-for-test-0123456789";
 
-    fn app_of(site: &Site, pool: sqlx::PgPool) -> crate::App {
+    pub(super) fn app_of(site: &Site, pool: sqlx::PgPool) -> crate::App {
         crate::App::for_test(pool, TOKEN).with_backup(Some(site.config()))
     }
 
@@ -2547,7 +2559,7 @@ mod status {
     }
 
     /// ログインした画面の口で状態を読む。
-    async fn read(app: &crate::App) -> Value {
+    pub(super) async fn read(app: &crate::App) -> Value {
         let cookie = crate::testdb::web_cookie(app, app.web_password_for_test()).await;
         let request = get_status()
             .header(header::COOKIE, cookie)
@@ -2575,7 +2587,7 @@ mod status {
     }
 
     /// この試験が出した、バックアップの回のログの行。受け手はプロセス全体なので試験の名前で選ぶ。
-    fn backup_lines() -> Vec<String> {
+    pub(super) fn backup_lines() -> Vec<String> {
         let me = format!(" {} ", std::thread::current().name().unwrap());
         let captured = crate::archive_flow_tests::captured_log().0.lock().unwrap();
         String::from_utf8_lossy(&captured)
@@ -2835,5 +2847,849 @@ mod status {
             .await
             .unwrap();
         assert_eq!(left, 4, "確認待ちが消えた");
+    }
+}
+
+/// 既定の置き場と選んだ置き場（Task 11）。2 つの置き場は `$TMPDIR` の下の 2 つのフォルダ。道具は偽物。
+#[cfg(unix)]
+mod place {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex};
+
+    use ashiato_build_stamp::Channel;
+    use chrono::{DateTime, Days, NaiveDate, TimeDelta, Utc};
+    use serde_json::{json, Value};
+
+    use super::run::Site;
+    use super::sched::{freeze, jst, Server};
+    use super::status::{app_of, backup_lines, read};
+    use super::{put, sha};
+    use crate::backup::plan::{SetKind, SetName, GIB};
+    use crate::backup::run::{run_once, scan_sets, CompletedSet, DriveSpace, FailureReason};
+
+    const FIRST: &str = "0123456789abcdef0123456789abcdef";
+    const SECOND: &str = "fedcba9876543210fedcba9876543210";
+    const THIRD: &str = "00112233445566778899aabbccddeeff";
+
+    fn folder(site: &Site, name: &str) -> PathBuf {
+        site.path("external").join(name)
+    }
+
+    fn sets_under(site: &Site, name: &str) -> PathBuf {
+        folder(site, name).join("ashiato-backups/sets")
+    }
+
+    /// インストーラがする形: 組の置き場と印を置き、設定に選んだフォルダと印を書く。返すのは組の置き場。
+    fn choose(site: &Site, name: &str, id: &str) -> PathBuf {
+        let sets = sets_under(site, name);
+        put(
+            &sets,
+            "place.json",
+            json!({ "id": id }).to_string().as_bytes(),
+        );
+        *site.chosen.lock().unwrap() = Some((folder(site, name), id.to_owned()));
+        sets
+    }
+
+    /// 外付けを外す。
+    fn unplug(site: &Site, name: &str) {
+        fs::rename(folder(site, name), site.path("unplugged")).unwrap();
+    }
+
+    /// 外した外付けを挿し直す。
+    fn plug(site: &Site, name: &str) {
+        fs::rename(site.path("unplugged"), folder(site, name)).unwrap();
+    }
+
+    fn taken_in(dir: &Path) -> Vec<CompletedSet> {
+        match scan_sets(dir) {
+            Ok(scan) => scan.sets,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => panic!("組の置き場を読めない: {e}"),
+        }
+    }
+
+    fn names_in(dir: &Path) -> Vec<String> {
+        taken_in(dir)
+            .iter()
+            .map(|s| s.name.as_str().to_owned())
+            .collect()
+    }
+
+    /// フォルダの下の全部（空のフォルダも）。ファイルは中身つき。
+    fn snapshot(root: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+        let mut out = Vec::new();
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(dir) = pending.pop() {
+            let Ok(entries) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    out.push((path.clone(), None));
+                    pending.push(path);
+                } else {
+                    out.push((path.clone(), Some(fs::read(&path).unwrap())));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    async fn round_at(
+        site: &Site,
+        at: DateTime<Utc>,
+        kind: SetKind,
+    ) -> Result<CompletedSet, FailureReason> {
+        *site.now.lock().unwrap() = at;
+        run_once(&site.pool, &site.config(), kind, &site.clock()).await
+    }
+
+    /// 日本時間の `date` の 2:00。
+    fn at_two(date: NaiveDate) -> DateTime<Utc> {
+        format!("{date}T02:00:00+09:00").parse().unwrap()
+    }
+
+    fn day(text: &str) -> NaiveDate {
+        text.parse().unwrap()
+    }
+
+    fn before(date: NaiveDate, days: u64) -> NaiveDate {
+        date.checked_sub_days(Days::new(days)).unwrap()
+    }
+
+    /// `from` から `until` まで毎日 2:00 の組を、印 `mark` を持つ形で置き場に置く。最初と日曜は完全。
+    fn lay_daily(
+        dir: &Path,
+        mark: &str,
+        first_seq: u64,
+        from: NaiveDate,
+        until: NaiveDate,
+    ) -> Vec<(NaiveDate, String)> {
+        use chrono::{Datelike as _, Weekday};
+        let db = br#"{"WAL-Ranges":[{"End-LSN":"0/0"}]}"#;
+        let mut laid: Vec<(NaiveDate, String)> = Vec::new();
+        let mut date = from;
+        while date <= until {
+            let full = laid.is_empty() || date.weekday() == Weekday::Sun;
+            let kind = if full {
+                SetKind::Full
+            } else {
+                SetKind::Incremental
+            };
+            let name = SetName::new(at_two(date), kind).as_str().to_owned();
+            let manifest = json!({
+                "kind": kind,
+                "seq": first_seq + laid.len() as u64,
+                "depends_on": if full { None } else { laid.last().map(|(_, n)| n.clone()) },
+                "taken_at": at_two(date),
+                "db_manifest_sha256": sha(db),
+                "place": mark,
+                "media": { "files": [], "added": [], "removed": [] },
+                "archive_copy": { "files": [], "added": [], "removed": [] },
+                "skipped_links": 0,
+            });
+            let set = dir.join(&name);
+            put(&set, "db/backup_manifest", db);
+            put(&set, "manifest.json", manifest.to_string().as_bytes());
+            laid.push((date, name));
+            date = date.succ_opt().unwrap();
+        }
+        laid
+    }
+
+    fn names(laid: &[(NaiveDate, String)], dates: impl Fn(NaiveDate) -> bool) -> Vec<String> {
+        laid.iter()
+            .filter(|(date, _)| dates(*date))
+            .map(|(_, name)| name.clone())
+            .collect()
+    }
+
+    fn assert_present(dir: &Path, expected: &[String]) {
+        assert!(!expected.is_empty(), "確かめる組が無い");
+        for name in expected {
+            assert!(
+                dir.join(name).join("manifest.json").is_file(),
+                "{name} が消えている"
+            );
+        }
+    }
+
+    fn assert_absent(dir: &Path, expected: &[String]) {
+        assert!(!expected.is_empty(), "確かめる組が無い");
+        for name in expected {
+            assert!(!dir.join(name).exists(), "{name} が残っている");
+        }
+    }
+
+    async fn status_of(site: &Site) -> Value {
+        read(&app_of(site, site.pool.clone())).await
+    }
+
+    fn time_in(value: &Value) -> DateTime<Utc> {
+        value["at"].as_str().unwrap().parse().unwrap()
+    }
+
+    fn assert_in_the_two_oclock_minute(value: &Value, date: &str) {
+        let at = time_in(value);
+        assert!(
+            (jst(&format!("{date}T02:00:00"))..=jst(&format!("{date}T02:01:00"))).contains(&at),
+            "{at}"
+        );
+    }
+
+    fn fill_drive(site: &Site) {
+        *site.space.lock().unwrap() = DriveSpace {
+            total: 100 * GIB,
+            free: 0,
+        };
+    }
+
+    /// 予定の仕事で 1:59 に起こして 2:00 の回を終えて返す。
+    async fn through_two_oclock<'a>(site: &'a Site, date: &str) -> Server<'a> {
+        let mut server = Server::boot(site, &format!("{date}T01:59:00")).await;
+        server.run_until(&format!("{date}T02:00:00")).await;
+        server
+    }
+
+    // Scenario: 選んだ置き場があれば、組はそこに置かれる
+    #[tokio::test]
+    async fn st30_place_chosen_place_receives_the_set() {
+        let site = Site::new().await;
+        let chosen = choose(&site, "keep", FIRST);
+        let _hold = freeze();
+
+        let _server = through_two_oclock(&site, "2026-11-30").await;
+
+        let taken = taken_in(&chosen);
+        assert_eq!(taken.len(), 1);
+        assert!(chosen.join(taken[0].name.as_str()).join("db").is_dir());
+        assert!(taken_in(&site.sets_dir()).is_empty());
+    }
+
+    // Scenario: 選んだ置き場に届かない回は、既定の置き場に完全を取る
+    #[tokio::test]
+    async fn st30_place_unreachable_takes_a_full_into_the_default_place() {
+        let site = Site::new().await;
+        choose(&site, "keep", FIRST);
+        unplug(&site, "keep");
+        let _hold = freeze();
+
+        let _server = through_two_oclock(&site, "2026-11-30").await;
+
+        let taken = taken_in(&site.sets_dir());
+        assert_eq!(taken.len(), 1);
+        assert_eq!(taken[0].manifest.kind, SetKind::Full);
+        assert!(!folder(&site, "keep").exists(), "選んだフォルダを作った");
+    }
+
+    // Scenario: 選んだ置き場に届かなかった時刻が、状態とログに出る
+    #[tokio::test]
+    async fn st30_place_unreachable_round_is_in_the_status_and_the_log() {
+        let site = Site::new().await;
+        let _ = crate::archive_flow_tests::captured_log();
+        choose(&site, "keep", FIRST);
+        unplug(&site, "keep");
+
+        round_at(&site, jst("2026-11-30T02:00:00"), SetKind::Full)
+            .await
+            .unwrap();
+
+        let status = status_of(&site).await;
+        assert_in_the_two_oclock_minute(&status["chosen_unavailable"], "2026-11-30");
+        let line = backup_lines().pop().expect("バックアップのログの行が無い");
+        assert!(line.contains("reason=\"chosen_unavailable\""), "{line}");
+    }
+
+    // Scenario: 選んだ置き場に届かず既定の置き場に取れた回は、失敗に数えない
+    #[tokio::test]
+    async fn st30_place_unreachable_round_is_not_a_failure() {
+        let site = Site::new().await;
+        choose(&site, "keep", FIRST);
+        site.tool_file("mode", "copy-fail");
+        assert!(round_at(&site, jst("2026-11-29T02:00:00"), SetKind::Full)
+            .await
+            .is_err());
+        site.tool_file("mode", "ok");
+        let previous = status_of(&site).await["last_failure"].clone();
+        assert_eq!(previous["reason"], "db_copy_failed");
+        unplug(&site, "keep");
+
+        round_at(&site, jst("2026-11-30T02:00:00"), SetKind::Full)
+            .await
+            .unwrap();
+
+        let status = status_of(&site).await;
+        assert_eq!(status["last_failure"], previous);
+        assert_eq!(status["last_success"]["place"], "default");
+    }
+
+    /// 書きを断らせる。落とすと戻す（一時の場所を消せるように）。
+    struct ReadOnly(PathBuf);
+
+    impl ReadOnly {
+        fn new(dir: PathBuf) -> Self {
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
+            assert!(
+                fs::write(dir.join("denied"), b"").is_err(),
+                "権限で書きを断れない利用者（root）で走っている"
+            );
+            Self(dir)
+        }
+    }
+
+    impl Drop for ReadOnly {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o700));
+        }
+    }
+
+    // Scenario: 印は合うが書けない選んだ置き場には届かないとみなす
+    #[tokio::test]
+    async fn st30_place_unwritable_chosen_place_is_unreachable() {
+        let site = Site::new().await;
+        let chosen = choose(&site, "keep", FIRST);
+        let before = snapshot(&chosen);
+        let _denied = ReadOnly::new(chosen.clone());
+
+        round_at(&site, jst("2026-11-30T02:00:00"), SetKind::Full)
+            .await
+            .unwrap();
+
+        assert_eq!(taken_in(&site.sets_dir()).len(), 1);
+        assert_eq!(snapshot(&chosen), before);
+        assert_in_the_two_oclock_minute(
+            &status_of(&site).await["chosen_unavailable"],
+            "2026-11-30",
+        );
+    }
+
+    // Scenario: 選んだ置き場に届かず、既定の置き場の空きも足りなければ、どちらも残る
+    #[tokio::test]
+    async fn st30_place_unreachable_without_room_records_both() {
+        let site = Site::new().await;
+        choose(&site, "keep", FIRST);
+        unplug(&site, "keep");
+        fill_drive(&site);
+
+        let result = round_at(&site, jst("2026-11-30T02:00:00"), SetKind::Full).await;
+
+        assert_eq!(result.unwrap_err(), FailureReason::NoSpace);
+        assert!(taken_in(&site.sets_dir()).is_empty());
+        let status = status_of(&site).await;
+        assert_eq!(status["last_failure"]["reason"], "no_space");
+        assert_in_the_two_oclock_minute(&status["chosen_unavailable"], "2026-11-30");
+    }
+
+    // Scenario: 既定の置き場に取った日に外付けが戻ると、その日のうちに選んだ置き場へ 1 回だけ取る
+    #[tokio::test]
+    async fn st30_place_returned_drive_gets_one_set_that_day() {
+        let site = Site::new().await;
+        let chosen = choose(&site, "keep", FIRST);
+        unplug(&site, "keep");
+        let _hold = freeze();
+        let mut server = through_two_oclock(&site, "2026-11-30").await;
+        assert_eq!(taken_in(&site.sets_dir()).len(), 1);
+        server.run_until("2026-11-30T09:59:00").await;
+        plug(&site, "keep");
+
+        server.run_until("2026-11-30T23:59:00").await;
+
+        assert_eq!(taken_in(&chosen).len(), 1);
+        assert_eq!(taken_in(&site.sets_dir()).len(), 1);
+    }
+
+    // Scenario: 選んだ置き場にその日の組があれば、その日はもう取らない
+    #[tokio::test]
+    async fn st30_place_set_in_the_chosen_place_ends_the_day() {
+        let site = Site::new().await;
+        let chosen = choose(&site, "keep", FIRST);
+        let _hold = freeze();
+        drop(through_two_oclock(&site, "2026-11-30").await);
+        assert_eq!(taken_in(&chosen).len(), 1);
+        unplug(&site, "keep");
+
+        let mut server = Server::boot(&site, "2026-11-30T10:00:00").await;
+        server.run_until("2026-11-30T23:59:00").await;
+
+        assert!(taken_in(&site.sets_dir()).is_empty());
+        assert_eq!(site.calls("pg_basebackup").len(), 1);
+    }
+
+    // Scenario: 外付けが戻った日の 1 回が失敗したら、1 時間空けて 3 回まで試す
+    #[tokio::test]
+    async fn st30_place_returned_drive_is_tried_three_times() {
+        let site = Site::new().await;
+        let chosen = choose(&site, "keep", FIRST);
+        unplug(&site, "keep");
+        let _hold = freeze();
+        let mut server = through_two_oclock(&site, "2026-11-30").await;
+        assert_eq!(taken_in(&site.sets_dir()).len(), 1);
+        server.run_until("2026-11-30T09:59:00").await;
+        site.tool_file("mode", "copy-fail");
+        plug(&site, "keep");
+        let into_chosen = format!("-D {}/", chosen.display());
+        let count = || {
+            site.calls("pg_basebackup")
+                .iter()
+                .filter(|call| call.contains(&into_chosen))
+                .count()
+        };
+
+        let mut attempts: Vec<DateTime<Utc>> = Vec::new();
+        let mut now = jst("2026-11-30T09:59:00");
+        while now < jst("2026-11-30T23:59:00") {
+            now += TimeDelta::minutes(1);
+            server.tick(now).await;
+            if count() > attempts.len() {
+                attempts.push(now);
+            }
+        }
+
+        assert_eq!(count(), 3, "{attempts:?}");
+        assert_eq!(attempts.len(), 3);
+        assert!(attempts
+            .windows(2)
+            .all(|pair| pair[1] - pair[0] >= TimeDelta::hours(1)));
+        assert!(taken_in(&chosen).is_empty());
+        assert_eq!(taken_in(&site.sets_dir()).len(), 1);
+    }
+
+    /// `from` の 2:00 から `days` 日、毎日 1 回ずつ（日曜は完全で）取る。
+    async fn rounds_for(site: &Site, from: NaiveDate, days: u64) {
+        use chrono::{Datelike as _, Weekday};
+        let mut date = from;
+        for _ in 0..days {
+            let kind = if date.weekday() == Weekday::Sun {
+                SetKind::Full
+            } else {
+                SetKind::Incremental
+            };
+            round_at(site, at_two(date), kind).await.unwrap();
+            date = date.succ_opt().unwrap();
+        }
+    }
+
+    // Scenario: 同じフォルダを選び直す前の組は、保持で消えない
+    #[tokio::test]
+    async fn st30_place_sets_of_an_older_mark_survive_reselection() {
+        let site = Site::new().await;
+        let chosen = choose(&site, "keep", FIRST);
+        rounds_for(&site, day("2026-11-30"), 2).await;
+        let old = names_in(&chosen);
+        assert_eq!(old.len(), 2);
+        choose(&site, "other", SECOND);
+        rounds_for(&site, day("2026-12-02"), 1).await;
+        choose(&site, "keep", THIRD);
+
+        let first_after = round_at(&site, at_two(day("2026-12-03")), SetKind::Incremental)
+            .await
+            .unwrap();
+        rounds_for(&site, day("2026-12-04"), 39).await;
+
+        assert_eq!(first_after.manifest.kind, SetKind::Full);
+        assert_present(&chosen, &old);
+        // 今の印の鎖には保持が当たっている
+        assert!(!chosen.join(first_after.name.as_str()).exists());
+    }
+
+    // Scenario: 選び直した後も、前に選んでいた置き場の組は残る
+    #[tokio::test]
+    async fn st30_place_previous_chosen_place_is_left_alone() {
+        let site = Site::new().await;
+        let previous = choose(&site, "keep", FIRST);
+        rounds_for(&site, day("2026-11-30"), 3).await;
+        let old = names_in(&previous);
+        assert_eq!(old.len(), 3);
+        choose(&site, "other", SECOND);
+        let before = snapshot(&folder(&site, "keep"));
+
+        rounds_for(&site, day("2026-12-03"), 40).await;
+
+        assert_present(&previous, &old);
+        assert_eq!(snapshot(&folder(&site, "keep")), before);
+    }
+
+    // Scenario: 選んだ置き場に戻った回は、その置き場の 1 つ前の組に対する増分を取る
+    #[tokio::test]
+    async fn st30_place_returning_round_builds_on_the_chosen_chain() {
+        let site = Site::new().await;
+        let chosen = choose(&site, "keep", FIRST);
+        let monday = round_at(&site, jst("2026-11-30T02:00:00"), SetKind::Full)
+            .await
+            .unwrap();
+        unplug(&site, "keep");
+        let tuesday = round_at(&site, jst("2026-12-01T02:00:00"), SetKind::Incremental)
+            .await
+            .unwrap();
+        assert_eq!(tuesday.manifest.kind, SetKind::Full);
+        plug(&site, "keep");
+
+        let wednesday = round_at(&site, jst("2026-12-02T02:00:00"), SetKind::Incremental)
+            .await
+            .unwrap();
+
+        assert_eq!(wednesday.manifest.kind, SetKind::Incremental);
+        assert_eq!(
+            wednesday.manifest.depends_on.as_deref(),
+            Some(monday.name.as_str())
+        );
+        assert_eq!(
+            names_in(&chosen),
+            [monday.name.as_str(), wednesday.name.as_str()]
+        );
+        let parent = chosen
+            .join(monday.name.as_str())
+            .join("db")
+            .join("backup_manifest");
+        let last = site.calls("pg_basebackup").pop().unwrap();
+        assert!(
+            last.contains(&format!("--incremental={}", parent.display())),
+            "{last}"
+        );
+    }
+
+    // Scenario: 選んだ置き場に取れた後は、最後に取れた組の置き場が chosen になる
+    #[tokio::test]
+    async fn st30_place_status_names_the_chosen_place() {
+        let site = Site::new().await;
+        choose(&site, "keep", FIRST);
+        round_at(&site, jst("2026-11-30T02:00:00"), SetKind::Full)
+            .await
+            .unwrap();
+
+        let status = status_of(&site).await;
+
+        assert_eq!(status["last_success"]["place"], "chosen");
+        assert_eq!(status["chosen_unavailable"], Value::Null);
+        assert_eq!(status["sets"]["count"], 1);
+    }
+
+    // Scenario: 今の印を持たない組は、状態の組の数に数えない
+    #[tokio::test]
+    async fn st30_place_status_counts_only_the_current_mark() {
+        let site = Site::new().await;
+        let chosen = choose(&site, "keep", SECOND);
+        let today = day("2026-12-04");
+        lay_daily(&chosen, FIRST, 1, before(today, 3), before(today, 2));
+        lay_daily(&chosen, SECOND, 3, before(today, 1), before(today, 1));
+        assert_eq!(names_in(&chosen).len(), 3);
+
+        assert_eq!(status_of(&site).await["sets"]["count"], 1);
+    }
+
+    // Scenario: 置き場を選んでいなければ、届かなかった回の欄は空
+    #[tokio::test]
+    async fn st30_place_status_without_a_choice_has_no_unreachable_round() {
+        let site = Site::new().await;
+        // 前に選んでいたときの記録が残っていても、選んでいなければ空
+        choose(&site, "keep", FIRST);
+        unplug(&site, "keep");
+        round_at(&site, jst("2026-11-29T02:00:00"), SetKind::Full)
+            .await
+            .unwrap();
+        *site.chosen.lock().unwrap() = None;
+
+        round_at(&site, jst("2026-11-30T02:00:00"), SetKind::Incremental)
+            .await
+            .unwrap();
+
+        let status = status_of(&site).await;
+        assert_eq!(status["last_success"]["place"], "default");
+        assert_eq!(status["chosen_unavailable"], Value::Null);
+    }
+
+    // Scenario: 選んだ置き場が読めない回の組の数は、既定の置き場の分だけ
+    #[tokio::test]
+    async fn st30_place_status_counts_the_default_place_when_unreadable() {
+        let site = Site::new().await;
+        let chosen = choose(&site, "keep", FIRST);
+        let today = day("2026-12-04");
+        lay_daily(
+            &site.sets_dir(),
+            "default",
+            1,
+            before(today, 2),
+            before(today, 1),
+        );
+        lay_daily(&chosen, FIRST, 3, before(today, 3), before(today, 1));
+        assert_eq!(status_of(&site).await["sets"]["count"], 5);
+
+        unplug(&site, "keep");
+
+        assert_eq!(status_of(&site).await["sets"]["count"], 2);
+    }
+
+    // Scenario: 選んだ置き場の印が合わなければ、そこに書かない
+    #[tokio::test]
+    async fn st30_place_wrong_mark_is_never_written() {
+        for mark in [None, Some(SECOND)] {
+            let site = Site::new().await;
+            let chosen = choose(&site, "keep", FIRST);
+            fs::remove_file(chosen.join("place.json")).unwrap();
+            if let Some(other) = mark {
+                put(
+                    &chosen,
+                    "place.json",
+                    json!({ "id": other }).to_string().as_bytes(),
+                );
+            }
+            let before = snapshot(&folder(&site, "keep"));
+
+            round_at(&site, jst("2026-11-30T02:00:00"), SetKind::Full)
+                .await
+                .unwrap();
+
+            assert_eq!(snapshot(&folder(&site, "keep")), before, "{mark:?}");
+            assert_eq!(taken_in(&site.sets_dir()).len(), 1, "{mark:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn st30_place_folder_without_a_mark_gets_nothing_created() {
+        let site = Site::new().await;
+        fs::create_dir_all(folder(&site, "keep")).unwrap();
+        *site.chosen.lock().unwrap() = Some((folder(&site, "keep"), FIRST.to_owned()));
+        let _hold = freeze();
+
+        let _server = through_two_oclock(&site, "2026-11-30").await;
+
+        assert!(snapshot(&folder(&site, "keep")).is_empty());
+        assert_eq!(taken_in(&site.sets_dir()).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn st30_place_status_record_stays_in_the_state_place() {
+        let site = Site::new().await;
+        choose(&site, "keep", FIRST);
+
+        round_at(&site, jst("2026-11-30T02:00:00"), SetKind::Full)
+            .await
+            .unwrap();
+
+        assert!(site.path("state/backups/status.json").is_file());
+        let outside = snapshot(&folder(&site, "keep"));
+        assert!(!outside.is_empty());
+        assert!(
+            outside.iter().all(|(path, _)| !path
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("status")),
+            "状態の記録が組の置き場にある"
+        );
+    }
+
+    // Scenario: 置き場を替えた後の最初の回は完全を取る
+    #[tokio::test]
+    async fn st30_place_first_round_after_a_change_is_full() {
+        let site = Site::new().await;
+        // 月曜〜水曜は既定の置き場
+        round_at(&site, jst("2026-11-30T02:00:00"), SetKind::Full)
+            .await
+            .unwrap();
+        rounds_for(&site, day("2026-12-01"), 2).await;
+        let chosen = choose(&site, "keep", FIRST);
+        let _hold = freeze();
+
+        let _server = through_two_oclock(&site, "2026-12-03").await;
+
+        let taken = taken_in(&chosen);
+        assert_eq!(taken.len(), 1);
+        assert_eq!(taken[0].manifest.kind, SetKind::Full);
+        assert_eq!(taken[0].manifest.depends_on, None);
+    }
+
+    // Scenario: 保持は 2 つの置き場のそれぞれに当たる
+    #[tokio::test]
+    async fn st30_place_retention_applies_to_each_place() {
+        let site = Site::new().await;
+        let chosen = choose(&site, "keep", FIRST);
+        let today = day("2026-12-04"); // 金曜。33 日前は日曜
+        let old = lay_daily(
+            &site.sets_dir(),
+            "default",
+            1,
+            before(today, 40),
+            before(today, 10),
+        );
+        let new = lay_daily(&chosen, FIRST, 100, before(today, 9), before(today, 1));
+
+        round_at(&site, at_two(today), SetKind::Incremental)
+            .await
+            .unwrap();
+
+        assert_absent(&site.sets_dir(), &names(&old, |d| d < before(today, 33)));
+        assert_present(&site.sets_dir(), &names(&old, |d| d >= before(today, 33)));
+        assert_present(&chosen, &names(&new, |_| true));
+    }
+
+    // Scenario: 選んだ置き場に新しい鎖があれば、既定の置き場の最後の鎖も期間を過ぎて消える
+    #[tokio::test]
+    async fn st30_place_newer_chosen_chain_releases_the_last_default_chain() {
+        let site = Site::new().await;
+        let chosen = choose(&site, "keep", FIRST);
+        let today = day("2026-12-04");
+        let old = lay_daily(
+            &site.sets_dir(),
+            "default",
+            1,
+            before(today, 55),
+            before(today, 41),
+        );
+        let new = lay_daily(&chosen, FIRST, 100, before(today, 39), before(today, 1));
+
+        round_at(&site, at_two(today), SetKind::Incremental)
+            .await
+            .unwrap();
+
+        assert_absent(&site.sets_dir(), &names(&old, |_| true));
+        // 最新の鎖（直近の日曜から）は残っている
+        assert_present(&chosen, &names(&new, |d| d >= before(today, 5)));
+    }
+
+    // Scenario: 選んだ置き場が読めない回は、既定の置き場の最後の鎖を消さない
+    #[tokio::test]
+    async fn st30_place_unreadable_chosen_place_keeps_the_last_default_chain() {
+        let site = Site::new().await;
+        choose(&site, "keep", FIRST);
+        unplug(&site, "keep");
+        let today = day("2026-12-04");
+        // 55・48・41 日前より後ろの日曜で鎖が分かれる。どれも 40 日より前
+        let old = lay_daily(
+            &site.sets_dir(),
+            "default",
+            1,
+            before(today, 55),
+            before(today, 41),
+        );
+        // 昨日まで選んだ置き場に取れていた（時計の守りで見送らないように）
+        let yesterday = at_two(before(today, 1));
+        let record = json!({
+            "last_success": {
+                "name": SetName::new(yesterday, SetKind::Incremental).as_str(),
+                "seq": 100,
+                "kind": SetKind::Incremental,
+                "at": yesterday,
+                "place": FIRST,
+            }
+        });
+        put(
+            &site.path("state/backups"),
+            "status.json",
+            record.to_string().as_bytes(),
+        );
+        fill_drive(&site);
+
+        let result = round_at(&site, at_two(today), SetKind::Incremental).await;
+
+        assert_eq!(result.unwrap_err(), FailureReason::NoSpace);
+        let last_sunday = before(today, 47); // 10/18（日）
+        assert_present(&site.sets_dir(), &names(&old, |d| d >= last_sunday));
+        assert_absent(&site.sets_dir(), &names(&old, |d| d < last_sunday));
+    }
+
+    // Scenario: 正式版と開発版が同じフォルダを選んでも、組は分かれる
+    #[tokio::test]
+    async fn st30_place_channels_sharing_a_folder_stay_apart() {
+        let site = Site::new().await;
+        let official = sets_under(&site, "keep");
+        let dev = folder(&site, "keep").join("ashiato-backups/sets-dev");
+        for (channel, dir, id, at) in [
+            (Channel::Official, &official, FIRST, "2026-11-30T02:00:00"),
+            (Channel::Dev, &dev, SECOND, "2026-11-30T02:30:00"),
+        ] {
+            put(
+                dir,
+                "place.json",
+                json!({ "id": id }).to_string().as_bytes(),
+            );
+            *site.chosen.lock().unwrap() = Some((folder(&site, "keep"), id.to_owned()));
+            *site.now.lock().unwrap() = jst(at);
+            let config = site.config_for(channel, &site.settings());
+            run_once(&site.pool, &config, SetKind::Full, &site.clock())
+                .await
+                .unwrap();
+        }
+
+        assert_eq!(names_in(&official), ["20261129T170000Z-full"]);
+        assert_eq!(names_in(&dev), ["20261129T173000Z-full"]);
+        assert!(taken_in(&site.sets_dir()).is_empty());
+        assert!(taken_in(&site.path("state/backups/sets-dev")).is_empty());
+    }
+
+    // 空きは組を書く置き場のドライブで確かめる（D22（仮））
+    #[tokio::test]
+    async fn st30_place_room_is_measured_where_the_set_is_written() {
+        let site = Site::new().await;
+        let chosen = choose(&site, "keep", FIRST);
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let mut config = site.config();
+        let log = asked.clone();
+        config.space = Arc::new(move |path: &Path| {
+            log.lock().unwrap().push(path.to_path_buf());
+            Some(DriveSpace {
+                total: 1000 * GIB,
+                free: 900 * GIB,
+            })
+        });
+        *site.now.lock().unwrap() = jst("2026-11-30T02:00:00");
+
+        run_once(&site.pool, &config, SetKind::Full, &site.clock())
+            .await
+            .unwrap();
+
+        assert_eq!(*asked.lock().unwrap(), [chosen]);
+    }
+
+    // 戻した後の最初の回が既定の置き場に取れても、選んだ置き場の戻す前の鎖には積まない（D11）
+    #[tokio::test]
+    async fn st30_place_restored_database_never_builds_on_an_older_chain() {
+        let site = Site::new().await;
+        choose(&site, "keep", FIRST);
+        round_at(&site, jst("2026-11-30T02:00:00"), SetKind::Full)
+            .await
+            .unwrap();
+        unplug(&site, "keep");
+        put(&site.path("state/backups"), "restored", b"");
+        round_at(&site, jst("2026-12-01T02:00:00"), SetKind::Incremental)
+            .await
+            .unwrap();
+        plug(&site, "keep");
+
+        let back = round_at(&site, jst("2026-12-02T02:00:00"), SetKind::Incremental)
+            .await
+            .unwrap();
+
+        assert_eq!(back.manifest.kind, SetKind::Full);
+        assert_eq!(
+            round_at(&site, jst("2026-12-03T02:00:00"), SetKind::Incremental)
+                .await
+                .unwrap()
+                .manifest
+                .kind,
+            SetKind::Incremental
+        );
+    }
+
+    // 置き場を替えた直後でも、原本の置き場が見えなくなっていれば「空」として取らない（D40（仮））
+    #[tokio::test]
+    async fn st30_place_missing_originals_are_noticed_after_a_change() {
+        let site = Site::new().await;
+        put(&site.path("state/media"), "a.jpg", b"a");
+        round_at(&site, jst("2026-11-30T02:00:00"), SetKind::Full)
+            .await
+            .unwrap();
+        choose(&site, "keep", FIRST);
+        fs::remove_dir_all(site.path("state/media")).unwrap();
+
+        let result = round_at(&site, jst("2026-12-01T02:00:00"), SetKind::Incremental).await;
+
+        assert_eq!(result.unwrap_err(), FailureReason::MediaCopyFailed);
     }
 }

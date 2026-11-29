@@ -31,6 +31,103 @@ const MIN_MARGIN_BYTES: u64 = 20 * GIB;
 const MARGIN_DRIVE_DIVISOR: u64 = 10;
 /// 組の名前の時刻の形（UTC）。
 const STAMP_FORMAT: &str = "%Y%m%dT%H%M%SZ";
+/// 既定の置き場の組の目録に書く、置き場の印（D36（仮））。
+pub const DEFAULT_MARK: &str = "default";
+
+/// 組を書く置き場（D19）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// 既定の置き場。
+    Default,
+    /// 本人が選んだ置き場。
+    Chosen,
+}
+
+/// 選んだ置き場を調べた結果。
+#[derive(Debug, Clone, Copy)]
+pub struct ChosenProbe<'a> {
+    /// 組の置き場のフォルダがある。
+    pub folder_exists: bool,
+    /// 置き場の印 `place.json` の `id`（無い・読めないなら `None`）。
+    pub mark: Option<&'a str>,
+    /// 設定の `ASHIATO_BACKUP_CHOSEN_ID`。
+    pub expected: Option<&'a str>,
+    /// 置き場の下にファイルを書いて消せる。
+    pub writable: bool,
+}
+
+impl ChosenProbe<'_> {
+    /// フォルダがあり、印が設定と合う（ここの組を数えてよい）。
+    pub fn readable(&self) -> bool {
+        self.folder_exists && self.expected.is_some() && self.mark == self.expected
+    }
+}
+
+/// その回に組を書く置き場。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Destination {
+    pub place: Place,
+    /// 置き場を選んでいるのに届かず、既定の置き場にした。
+    pub chosen_unavailable: bool,
+}
+
+/// 組を書く置き場を決める（D35（仮））。`chosen` は選んでいなければ `None`。
+/// 読めて書ける選んだ置き場だけを使い、ほかは既定の置き場にする。
+pub fn destination(chosen: Option<&ChosenProbe<'_>>) -> Destination {
+    let usable = chosen.map(|probe| probe.readable() && probe.writable);
+    Destination {
+        place: if usable == Some(true) {
+            Place::Chosen
+        } else {
+            Place::Default
+        },
+        chosen_unavailable: usable == Some(false),
+    }
+}
+
+/// 組を書く置き場の組のほかに、「その日の組」に数える取れた回の時刻（D38）。
+///
+/// 選んだ置き場に取る回と、置き場を選んでいないときは何も足さない（書く置き場の組だけで数える）。
+/// 選んだ置き場に届かない回は、読める選んだ置き場の最後の組と、状態の記録の最後の成功を足す。
+pub fn taken_elsewhere(
+    destination: Destination,
+    readable_chosen: &[SetInfo],
+    last_success: Option<DateTime<Utc>>,
+) -> Vec<DateTime<Utc>> {
+    if !destination.chosen_unavailable {
+        return Vec::new();
+    }
+    last_set(readable_chosen)
+        .map(|set| set.taken_at)
+        .into_iter()
+        .chain(last_success)
+        .collect()
+}
+
+/// 時計の守りの「前回の取れた回」（D18・D38）。状態の記録の最後の成功。記録が無くなっていれば、
+/// 読める置き場ごとの（この回に取れた `taken` より前の）最後の組のうち、いちばん遅い時刻。
+pub fn previous_success(
+    recorded: Option<DateTime<Utc>>,
+    places: &[&[SetInfo]],
+    taken: Option<&SetName>,
+) -> Option<DateTime<Utc>> {
+    recorded.or_else(|| {
+        places
+            .iter()
+            .filter_map(|sets| {
+                sets.iter()
+                    .filter(|set| Some(&set.name) != taken)
+                    .max_by_key(|set| set.seq)
+            })
+            .map(|set| set.taken_at)
+            .max()
+    })
+}
+
+/// 通し番号が最後の組。
+fn last_set(sets: &[SetInfo]) -> Option<&SetInfo> {
+    sets.iter().max_by_key(|set| set.seq)
+}
 
 /// 組の種類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -117,8 +214,10 @@ pub struct ScheduleInput<'a> {
     pub now: DateTime<Utc>,
     /// サーバの系統（取る時刻が違う）。
     pub channel: Channel,
-    /// 取れた組の一覧（順は問わない）。
+    /// 組を書く置き場の、取れた組の一覧（順は問わない）。
     pub sets: &'a [SetInfo],
+    /// ほかに「その日の組」に数える取れた回の時刻（[`taken_elsewhere`]）。
+    pub other_taken: &'a [DateTime<Utc>],
     /// サーバが起きた時刻。
     pub booted_at: DateTime<Utc>,
     /// 前の回が走っている。
@@ -198,8 +297,9 @@ pub fn decide(input: &ScheduleInput<'_>) -> Decision {
         return Decision::Wait(Wait::NotYetDue);
     }
     // 最後の組だけを見る。今より先の時刻の組（時計が戻った）は今日の組に数えず、取るのを止めない
-    let latest = input.sets.iter().max_by_key(|s| s.seq);
-    if latest.is_some_and(|s| due <= s.taken_at && s.taken_at <= now) {
+    let latest = last_set(input.sets).map(|s| s.taken_at);
+    let mut counted = latest.iter().chain(input.other_taken);
+    if counted.any(|at| due <= *at && *at <= now) {
         return Decision::Wait(Wait::DoneToday);
     }
     if input.updating {
@@ -257,12 +357,28 @@ fn chain_root<'a>(set: &'a SetInfo, by_name: &HashMap<&SetName, &'a SetInfo>) ->
     &current.name
 }
 
-/// 保持で消す組（D5・D12）。`today` は日本時間の今日。
+/// 置き場が 1 つのときの保持で消す組（D5・D12）。`today` は日本時間の今日。
 ///
 /// 組の日付は、その組と通し番号で 1 つ前の組の時刻の遅い方。30 日前の日以降の組を含む鎖と、
 /// 最新の完全の鎖・最後の組の鎖は丸ごと残し、ほかの鎖を丸ごと返す。
 /// 返す順は新しい組から（途中で止まっても、残った組は組み直せる）。
 pub fn sets_to_delete(sets: &[SetInfo], today: NaiveDate) -> Vec<SetName> {
+    expired(sets, today, true)
+}
+
+/// 保持で消す組を、置き場ごとに返す（D36（仮））。`places` は読める置き場の、今の印を持つ組。
+/// 30 日の規則はそれぞれに当て、期間を過ぎても残す最新の鎖は、いちばん新しい組のある置き場のものだけ。
+pub fn places_to_delete(places: &[&[SetInfo]], today: NaiveDate) -> Vec<Vec<SetName>> {
+    let newest_in = |sets: &[SetInfo]| sets.iter().map(|set| set.taken_at).max();
+    let newest = places.iter().filter_map(|sets| newest_in(sets)).max();
+    places
+        .iter()
+        .map(|sets| expired(sets, today, newest_in(sets) == newest))
+        .collect()
+}
+
+/// `keep_latest` は、最新の完全の鎖と最後の組の鎖を期間を過ぎても残す。
+fn expired(sets: &[SetInfo], today: NaiveDate, keep_latest: bool) -> Vec<SetName> {
     let cutoff = today - KEEP_DAYS;
     let mut ordered: Vec<&SetInfo> = sets.iter().collect();
     ordered.sort_by_key(|s| s.seq);
@@ -277,9 +393,11 @@ pub fn sets_to_delete(sets: &[SetInfo], today: NaiveDate) -> Vec<SetName> {
         }
         previous = Some(set);
     }
-    let latest_full = ordered.iter().rfind(|s| s.kind == SetKind::Full);
-    for set in latest_full.into_iter().chain(ordered.last()) {
-        kept.insert(chain_root(set, &by_name));
+    if keep_latest {
+        let latest_full = ordered.iter().rfind(|s| s.kind == SetKind::Full);
+        for set in latest_full.into_iter().chain(ordered.last()) {
+            kept.insert(chain_root(set, &by_name));
+        }
     }
 
     ordered
@@ -314,7 +432,7 @@ impl RetentionSkip {
 }
 
 /// この回の保持を見送るか。`round_at` はこの回の時刻（取り始め）、`previous_success` は
-/// **この回より前の**最後に取れた回の時刻。`sets` はこの回に取れた組も含む一覧。
+/// **この回より前の**最後に取れた回の時刻。`sets` はこの回に組を書く置き場の、取れた組も含む一覧。
 pub fn retention_skip(
     round_at: DateTime<Utc>,
     previous_success: Option<DateTime<Utc>>,
@@ -328,14 +446,17 @@ pub fn retention_skip(
             return Some(RetentionSkip::ClockAhead);
         }
     }
+    order_mismatched(sets).then_some(RetentionSkip::OrderMismatch)
+}
+
+/// 同じ置き場の最後の組と 1 つ前の組で、時刻の順が通し番号の順と食い違う（D18）。
+pub fn order_mismatched(sets: &[SetInfo]) -> bool {
     let mut ordered: Vec<&SetInfo> = sets.iter().collect();
     ordered.sort_by_key(|s| s.seq);
-    match ordered.as_slice() {
-        [.., before, latest] if latest.taken_at < before.taken_at => {
-            Some(RetentionSkip::OrderMismatch)
-        }
-        _ => None,
-    }
+    matches!(
+        ordered.as_slice(),
+        [.., before, latest] if latest.taken_at < before.taken_at
+    )
 }
 
 /// 写す見込みの大きさ（D4）。完全は DB と共有できない原本の和。増分は前の増分の 2 倍、無ければ DB の大きさ。
@@ -422,6 +543,7 @@ mod tests {
             now: jst(now),
             channel: Channel::Official,
             sets,
+            other_taken: &[],
             booted_at: jst("2026-11-01T12:00:00"),
             running: false,
             updating: false,
@@ -962,5 +1084,115 @@ mod tests {
     fn st30_plan_incremental_estimate_doubles_the_previous_one() {
         assert_eq!(estimate_bytes(SetKind::Incremental, 10, 3, Some(4)), 8);
         assert_eq!(estimate_bytes(SetKind::Incremental, 10, 3, None), 10);
+    }
+
+    // ---- 置き場（Task 11） ----
+
+    fn probe(
+        folder_exists: bool,
+        mark: Option<&'static str>,
+        expected: Option<&'static str>,
+        writable: bool,
+    ) -> ChosenProbe<'static> {
+        ChosenProbe {
+            folder_exists,
+            mark,
+            expected,
+            writable,
+        }
+    }
+
+    #[test]
+    fn st30_plan_no_chosen_place_writes_the_default_one() {
+        assert_eq!(
+            destination(None),
+            Destination {
+                place: Place::Default,
+                chosen_unavailable: false
+            }
+        );
+    }
+
+    #[test]
+    fn st30_plan_chosen_place_is_used_only_when_marked_and_writable() {
+        let usable = probe(true, Some("a"), Some("a"), true);
+        assert_eq!(
+            destination(Some(&usable)),
+            Destination {
+                place: Place::Chosen,
+                chosen_unavailable: false
+            }
+        );
+        for unusable in [
+            probe(false, Some("a"), Some("a"), true),
+            probe(true, None, Some("a"), true),
+            probe(true, Some("b"), Some("a"), true),
+            // 設定に印が無ければ、印の無いフォルダとも合ったことにしない
+            probe(true, None, None, true),
+            probe(true, Some("a"), Some("a"), false),
+        ] {
+            assert_eq!(
+                destination(Some(&unusable)),
+                Destination {
+                    place: Place::Default,
+                    chosen_unavailable: true
+                },
+                "{unusable:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn st30_plan_other_places_count_for_the_day_only_when_unreachable() {
+        let chosen = [set(1, "2026-11-30T02:00:00", SetKind::Full, None)];
+        let last = Some(jst("2026-11-30T03:00:00"));
+        let to = |place, chosen_unavailable| Destination {
+            place,
+            chosen_unavailable,
+        };
+        assert!(taken_elsewhere(to(Place::Default, false), &chosen, last).is_empty());
+        assert!(taken_elsewhere(to(Place::Chosen, false), &chosen, last).is_empty());
+        assert_eq!(
+            taken_elsewhere(to(Place::Default, true), &chosen, last),
+            [jst("2026-11-30T02:00:00"), jst("2026-11-30T03:00:00")]
+        );
+        let other = [jst("2026-11-30T03:00:00")];
+        let done = ScheduleInput {
+            other_taken: &other,
+            ..input("2026-11-30T09:00:00", &[])
+        };
+        assert_eq!(decide(&done), Decision::Wait(Wait::DoneToday));
+    }
+
+    #[test]
+    fn st30_plan_lost_record_takes_the_latest_previous_set_of_both_places() {
+        let default = [set(1, "2026-11-28T02:00:00", SetKind::Full, None)];
+        let chosen = [
+            set(2, "2026-11-29T02:00:00", SetKind::Full, None),
+            set(3, "2026-11-30T02:00:00", SetKind::Full, None),
+        ];
+        let places: [&[SetInfo]; 2] = [&default, &chosen];
+        assert_eq!(
+            previous_success(None, &places, Some(&chosen[1].name)),
+            Some(jst("2026-11-29T02:00:00"))
+        );
+        let recorded = Some(jst("2026-11-27T02:00:00"));
+        assert_eq!(previous_success(recorded, &places, None), recorded);
+    }
+
+    #[test]
+    fn st30_plan_only_the_newest_place_keeps_its_old_chain() {
+        let old = daily("2026-11-15", "2026-11-18");
+        let newer = daily("2026-11-22", "2026-11-25");
+        let today = day("2027-01-30");
+
+        let doomed = places_to_delete(&[&old, &newer], today);
+
+        assert_eq!(doomed[0].len(), 3);
+        assert!(doomed[1].is_empty());
+        // 読める置き場が 1 つなら、その最新の鎖が残る
+        assert!(places_to_delete(&[&old], today)[0].is_empty());
+        // 組の無い置き場は数えない
+        assert!(places_to_delete(&[&old, &[]], today)[0].is_empty());
     }
 }
