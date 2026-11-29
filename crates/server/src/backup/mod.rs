@@ -8,6 +8,7 @@
 pub mod files;
 pub mod plan;
 pub mod run;
+pub mod status;
 
 use std::collections::BTreeMap;
 use std::io;

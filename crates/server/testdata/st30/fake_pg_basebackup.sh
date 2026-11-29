@@ -4,6 +4,7 @@
 #   mode     ok（既定）/ copy-fail / no-summaries（増分だけ断る）
 #   end_lsn  backup_manifest に書く終わりの位置（既定 0/0）
 #   during   DB を写している間に置かれるファイルの場所
+#   stderr   copy-fail のときに標準エラーと標準出力へ出す本文
 dir=$(dirname "$0")
 echo "pg_basebackup $*" >> "$dir/calls"
 if [ -n "${PGPASSWORD+set}" ]; then printf '%s' "$PGPASSWORD" > "$dir/pgpassword"; fi
@@ -19,6 +20,7 @@ while [ $# -gt 0 ]; do
 done
 if [ "$mode" = copy-fail ]; then
   echo "pg_basebackup: error: connection to server failed" >&2
+  if [ -f "$dir/stderr" ]; then cat "$dir/stderr" >&2; cat "$dir/stderr"; fi
   exit 1
 fi
 if [ -n "$incremental" ]; then

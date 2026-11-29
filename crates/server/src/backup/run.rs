@@ -302,7 +302,7 @@ pub fn scan_sets(sets_dir: &Path) -> io::Result<Scan> {
 }
 
 /// 回が失敗した理由。状態の口とログに出す語はこれだけ。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FailureReason {
     /// 余白が残らない（空きを測れないときも）。
@@ -335,14 +335,14 @@ pub struct LastSuccess {
 }
 
 /// 最後の失敗。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct LastFailure {
     pub at: DateTime<Utc>,
     pub reason: FailureReason,
 }
 
 /// 最後に古い組を消さなかった回（D18）。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct RetentionSkipped {
     pub at: DateTime<Utc>,
     pub reason: RetentionSkip,
@@ -399,6 +399,7 @@ pub async fn run_once(
                 at: set.manifest.taken_at,
             });
             status.full_required = false;
+            tracing::info!(kind = "backup", reason = "taken", "組を取った");
             if restored && fs::remove_file(config.restored_mark()).is_err() {
                 tracing::warn!(kind = "backup_restored_mark_kept", "戻した印を消せない");
             }

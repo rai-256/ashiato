@@ -33,7 +33,7 @@ const MARGIN_DRIVE_DIVISOR: u64 = 10;
 const STAMP_FORMAT: &str = "%Y%m%dT%H%M%SZ";
 
 /// 組の種類。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum SetKind {
     /// それだけで組み直せる。
@@ -291,7 +291,7 @@ pub fn sets_to_delete(sets: &[SetInfo], today: NaiveDate) -> Vec<SetName> {
 }
 
 /// 古い組を消さなかった理由（D18）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RetentionSkip {
     /// 時計が前回の取れた回より前。

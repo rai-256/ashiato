@@ -586,6 +586,8 @@ pub struct App {
     exports: export::ExportJobs,
     /// 原本の置き場 D-02 の設定（ST09 / design D10）。
     media: media::MediaConfig,
+    /// 状態の口が読むバックアップの置き場の設定（ST30 / design D28（仮））。設定を読めなければ `None`。
+    backup: Option<backup::run::BackupConfig>,
     /// S-01 が受け付ける契約の版（ST50 / design D4）。本番は定数のまま。設定や環境変数では変えられない。
     contract_version: u32,
 }
@@ -632,6 +634,7 @@ impl App {
             export: export::ExportConfig::from_env(),
             exports: export::ExportJobs::default(),
             media: media::MediaConfig::none(),
+            backup: None,
             contract_version: contract_version::CONTRACT_VERSION,
         }
     }
@@ -654,6 +657,11 @@ impl App {
     /// 原本の置き場を差し替えた複製（起動の環境変数と試験）。
     pub fn with_media(self, media: media::MediaConfig) -> Self {
         Self { media, ..self }
+    }
+
+    /// 状態の口が読むバックアップの設定を差し替えた複製（起動の環境変数と試験）。
+    pub fn with_backup(self, backup: Option<backup::run::BackupConfig>) -> Self {
+        Self { backup, ..self }
     }
 
     /// 途切れを判定しない間を差し替えた複製。**起動の環境変数 `OUTAGE_WARMUP_SEC` だけが使う**。
@@ -4516,6 +4524,7 @@ fn api_router(app: App) -> Router {
         )
         .route("/collector-setup", post(web_session::collector_setup_post))
         .route("/update-status", get(update_status::get))
+        .route("/backup-status", get(backup::status::get))
         // route_layer: `MatchedPath` が要る。書けなければハンドラを呼ばない（D8）
         .route_layer(axum::middleware::from_fn_with_state(
             app.clone(),
@@ -4805,15 +4814,19 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         std::sync::Arc::new(chrono::Utc::now),
     ));
     // 毎日と毎週のバックアップ（正式版は 2:00。ST30 / design D15・D24（仮））。`ASHIATO_BACKUP=off` なら起こさない
+    let settings = std::env::vars_os()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .collect();
     drop(backup::start(
         state.pool.clone(),
         server_channel,
-        &std::env::vars_os()
-            .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
-            .collect(),
+        &settings,
         maintenance,
         std::sync::Arc::new(chrono::Utc::now),
     ));
+    // 状態の口は切っていても読める。設定を読めないことは `backup::start` がログに残す
+    let state =
+        state.with_backup(backup::run::BackupConfig::from_values(server_channel, &settings).ok());
     let mut app = router(state);
 
     // 未捕捉の異常がログに出ることを確かめるための経路。
@@ -4917,7 +4930,8 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         places_post,
         places_get,
         place_candidates_get,
-        update_status::get
+        update_status::get,
+        backup::status::get
     ),
     components(schemas(
         IngestResult,
@@ -5048,6 +5062,16 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         places::PlaceOut,
         places::PlaceStays,
         update_status::UpdateStatus,
+        backup::status::BackupStatus,
+        backup::status::BackupSuccess,
+        backup::status::BackupPlace,
+        backup::status::BackupSets,
+        backup::status::BackupChosenUnavailable,
+        backup::plan::SetKind,
+        backup::plan::RetentionSkip,
+        backup::run::FailureReason,
+        backup::run::LastFailure,
+        backup::run::RetentionSkipped,
         places::NameRecordOut,
         places::PreviousNameOut,
         places::CoordOut,

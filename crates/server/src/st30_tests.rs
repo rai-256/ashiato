@@ -2486,3 +2486,330 @@ mod sched {
         started.abort();
     }
 }
+
+/// 状態の口 `GET /backup-status` とログ（Task 6）。画面のログインで本物の router を叩く。道具は偽物。
+#[cfg(unix)]
+mod status {
+    use std::fs;
+    use std::path::Path;
+
+    use axum::body::Body;
+    use axum::http::{header, Request, StatusCode};
+    use chrono::{DateTime, TimeDelta, Utc};
+    use http_body_util::BodyExt as _;
+    use serde_json::{json, Value};
+    use tower::ServiceExt as _;
+
+    use super::run::Site;
+    use super::{put, tree};
+    use crate::backup::plan::{SetKind, GIB};
+    use crate::backup::run::{run_once, DriveSpace, FailureReason};
+
+    const TOKEN: &str = "token-for-test-0123456789";
+
+    fn app_of(site: &Site, pool: sqlx::PgPool) -> crate::App {
+        crate::App::for_test(pool, TOKEN).with_backup(Some(site.config()))
+    }
+
+    async fn send(app: &crate::App, request: Request<Body>) -> (StatusCode, String) {
+        let response = crate::router(app.clone()).oneshot(request).await.unwrap();
+        let status = response.status();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        (status, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    fn get_status() -> axum::http::request::Builder {
+        Request::builder().uri("/backup-status")
+    }
+
+    /// ログインした画面の口で状態を読む。
+    async fn read(app: &crate::App) -> Value {
+        let cookie = crate::testdb::web_cookie(app, app.web_password_for_test()).await;
+        let request = get_status()
+            .header(header::COOKIE, cookie)
+            .body(Body::empty())
+            .unwrap();
+        let (status, body) = send(app, request).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        serde_json::from_str(&body).unwrap()
+    }
+
+    /// 壁時計を日本時間の `at` にして 1 回取る。
+    async fn round_at(site: &Site, at: &str, kind: SetKind) -> Result<(), FailureReason> {
+        *site.now.lock().unwrap() = jst(at);
+        run_once(&site.pool, &site.config(), kind, &site.clock())
+            .await
+            .map(drop)
+    }
+
+    fn jst(text: &str) -> DateTime<Utc> {
+        format!("{text}+09:00").parse().unwrap()
+    }
+
+    fn at_of(value: &Value) -> DateTime<Utc> {
+        value["at"].as_str().unwrap().parse().unwrap()
+    }
+
+    /// この試験が出した、バックアップの回のログの行。受け手はプロセス全体なので試験の名前で選ぶ。
+    fn backup_lines() -> Vec<String> {
+        let me = format!(" {} ", std::thread::current().name().unwrap());
+        let captured = crate::archive_flow_tests::captured_log().0.lock().unwrap();
+        String::from_utf8_lossy(&captured)
+            .lines()
+            .filter(|line| line.contains(&me) && line.contains("kind=\"backup\""))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    // Scenario: 取れた後に状態を読むと最後の時刻と種類が出る
+    #[tokio::test]
+    async fn st30_status_after_a_set_shows_its_time_and_kind() {
+        let site = Site::new().await;
+        round_at(&site, "2026-11-29T02:00:00", SetKind::Full)
+            .await
+            .unwrap();
+        round_at(&site, "2026-11-30T02:00:00", SetKind::Incremental)
+            .await
+            .unwrap();
+
+        let status = read(&app_of(&site, site.pool.clone())).await;
+
+        let last = &status["last_success"];
+        let at = at_of(last);
+        assert!(
+            (jst("2026-11-30T02:00:00")..=jst("2026-11-30T02:01:00")).contains(&at),
+            "{at}"
+        );
+        assert_eq!(last["kind"], "incremental");
+        assert_eq!(last["place"], "default");
+        assert_eq!(status["last_failure"], Value::Null);
+        assert_eq!(status["retention_skipped"], Value::Null);
+        assert_eq!(status["chosen_unavailable"], Value::Null);
+    }
+
+    /// 組のフォルダの中の全部のファイルの大きさの和。
+    fn bytes_of(dir: &Path) -> u64 {
+        tree(dir)
+            .iter()
+            .map(|rel| fs::metadata(dir.join(rel)).unwrap().len())
+            .sum()
+    }
+
+    // Scenario: 状態の組の数と大きさの合計は、置き場の組と合う
+    #[tokio::test]
+    async fn st30_status_counts_and_sizes_the_sets_with_a_manifest() {
+        let site = Site::new().await;
+        put(&site.path("state/media"), "2026/11/a.jpg", b"aaa");
+        site.taken(SetKind::Full).await;
+        put(&site.path("state/media"), "2026/11/b.jpg", b"bbbbbbb");
+        site.taken(SetKind::Incremental).await;
+        site.taken(SetKind::Full).await;
+        // 目録の無い組（書きかけの形と、目録を外された形）
+        put(
+            &site.sets_dir(),
+            "20261101T000000Z-full.part/db/base",
+            b"part",
+        );
+        put(
+            &site.sets_dir(),
+            "20261102T000000Z-full/db/base",
+            b"no manifest",
+        );
+        let counted: Vec<String> = site
+            .folders()
+            .into_iter()
+            .filter(|name| site.sets_dir().join(name).join("manifest.json").is_file())
+            .collect();
+        assert_eq!((counted.len(), site.folders().len()), (3, 5));
+        let bytes: u64 = counted
+            .iter()
+            .map(|name| bytes_of(&site.sets_dir().join(name)))
+            .sum();
+
+        let status = read(&app_of(&site, site.pool.clone())).await;
+
+        assert_eq!(status["sets"], json!({ "count": 3, "bytes": bytes }));
+    }
+
+    // Scenario: ログインしていなければ状態を読めない
+    #[tokio::test]
+    async fn st30_status_requires_the_web_login() {
+        let site = Site::new().await;
+        site.taken(SetKind::Full).await;
+        let app = app_of(&site, site.pool.clone());
+
+        let (status, body) = send(&app, get_status().body(Body::empty()).unwrap()).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert!(!body.contains("last_success"), "{body}");
+
+        let collector = get_status()
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .body(Body::empty())
+            .unwrap();
+        let (status, body) = send(&app, collector).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(!body.contains("last_success"), "{body}");
+    }
+
+    // Scenario: 失敗の状態とログは決まった語だけを持つ
+    #[tokio::test]
+    async fn st30_status_failure_carries_only_the_fixed_word() {
+        let site = Site::new().await;
+        let _ = crate::archive_flow_tests::captured_log();
+        const LEAKS: [&str; 4] = [
+            "violates unique constraint \"st30_status_leak\"",
+            "祇園の旅館を検索",
+            "35.011600,135.768100",
+            "IMG_20261129_secret.jpg",
+        ];
+        site.tool_file(
+            "stderr",
+            &format!(
+                "ERROR:  duplicate key value {}\nDETAIL:  Key (raw)=({} {}) in {}\n",
+                LEAKS[0], LEAKS[1], LEAKS[2], LEAKS[3]
+            ),
+        );
+        site.tool_file("mode", "copy-fail");
+        assert_eq!(
+            site.take(SetKind::Full).await.unwrap_err(),
+            FailureReason::DbCopyFailed
+        );
+
+        let app = app_of(&site, site.pool.clone());
+        let cookie = crate::testdb::web_cookie(&app, app.web_password_for_test()).await;
+        let request = get_status()
+            .header(header::COOKIE, cookie)
+            .body(Body::empty())
+            .unwrap();
+        let (code, body) = send(&app, request).await;
+        let line = backup_lines().pop().expect("バックアップのログの行が無い");
+
+        assert_eq!(code, StatusCode::OK);
+        let status: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(status["last_failure"]["reason"], "db_copy_failed");
+        assert!(line.contains("reason=\"db_copy_failed\""), "{line}");
+        let log =
+            String::from_utf8_lossy(&crate::archive_flow_tests::captured_log().0.lock().unwrap())
+                .into_owned();
+        for leak in LEAKS {
+            assert!(!body.contains(leak), "{leak} が状態に出た");
+            assert!(!log.contains(leak), "{leak} がログに出た");
+        }
+    }
+
+    // Scenario: 取れた回・失敗した回・消さなかった回は、ログに 1 行ずつ残る
+    #[tokio::test]
+    async fn st30_status_each_outcome_leaves_one_log_line() {
+        let site = Site::new().await;
+        let _ = crate::archive_flow_tests::captured_log();
+        round_at(&site, "2026-11-30T02:00:00", SetKind::Full)
+            .await
+            .unwrap();
+        // 3 日先へ進んだ回で空きが無い: 失敗と、消さなかったことが 1 つずつ起きる
+        *site.space.lock().unwrap() = DriveSpace {
+            total: 100 * GIB,
+            free: 0,
+        };
+        *site.now.lock().unwrap() = jst("2026-11-30T02:00:00") + TimeDelta::days(3);
+        assert_eq!(
+            run_once(
+                &site.pool,
+                &site.config(),
+                SetKind::Incremental,
+                &site.clock()
+            )
+            .await
+            .unwrap_err(),
+            FailureReason::NoSpace
+        );
+
+        let lines = backup_lines();
+
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        for (line, word) in lines.iter().zip(["taken", "no_space", "clock_ahead"]) {
+            assert!(line.contains(&format!("reason=\"{word}\"")), "{line}");
+        }
+        let status = read(&app_of(&site, site.pool.clone())).await;
+        assert_eq!(status["last_failure"]["reason"], "no_space");
+        assert_eq!(status["retention_skipped"]["reason"], "clock_ahead");
+        assert_eq!(
+            at_of(&status["retention_skipped"]),
+            jst("2026-12-03T02:00:00")
+        );
+    }
+
+    #[tokio::test]
+    async fn st30_status_unreadable_record_leaves_its_fields_empty() {
+        let site = Site::new().await;
+        site.taken(SetKind::Full).await;
+        let record = site.config().status_file();
+        let written = fs::read_to_string(&record).unwrap();
+        let app = app_of(&site, site.pool.clone());
+        assert_ne!(read(&app).await["last_success"], Value::Null);
+        // 中身は正しいまま 1 MB を超えさせる
+        let oversized = format!("{written}{}", " ".repeat(1024 * 1024));
+
+        for body in ["{broken".to_owned(), oversized] {
+            fs::write(&record, body).unwrap();
+
+            let status = read(&app).await;
+
+            for field in ["last_success", "last_failure", "retention_skipped"] {
+                assert_eq!(status[field], Value::Null, "{field}");
+            }
+            assert_eq!(status["sets"]["count"], 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn st30_status_counts_pending_shapes_without_a_copy() {
+        let site = Site::new().await;
+        let db = crate::testdb::isolated_with_app().await;
+        let user = uuid::Uuid::new_v4();
+        let copy = |name: &str| site.path("state/archive-copies").join(name);
+        // (確認待ち, 目録の写しの中身のハッシュ, 確認待ちが中身のハッシュを持つか, 写しのファイルがあるか)
+        for (inner, hash, by_hash, present) in [
+            ("kept-by-hash", Some("h1"), true, true),
+            ("kept-by-archive", Some("h2"), false, true),
+            ("removed", Some("h3"), true, false),
+            ("not-listed", None, true, false),
+        ] {
+            sqlx::query(
+                "INSERT INTO core.archive_pending_shape
+                   (user_id, sha256, inner_path, shape_hash, shape, file_sha256)
+                 VALUES ($1, 'archive', $2, 'shape', '{}', $3)",
+            )
+            .bind(user)
+            .bind(inner)
+            .bind(hash.filter(|_| by_hash))
+            .execute(&db.owner)
+            .await
+            .unwrap();
+            let Some(hash) = hash else { continue };
+            sqlx::query(
+                "INSERT INTO core.archive_file
+                   (sha256, user_id, inner_path, stored_path, archive_sha256)
+                 VALUES ($1, $2, $3, $4, 'archive')",
+            )
+            .bind(hash)
+            .bind(user)
+            .bind(inner)
+            .bind(copy(hash).to_str().unwrap())
+            .execute(&db.owner)
+            .await
+            .unwrap();
+            if present {
+                fs::write(copy(hash), b"copy").unwrap();
+            }
+        }
+
+        let status = read(&app_of(&site, db.app.clone())).await;
+
+        assert_eq!(status["missing_archive_copies"], 2);
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM core.archive_pending_shape")
+            .fetch_one(&db.owner)
+            .await
+            .unwrap();
+        assert_eq!(left, 4, "確認待ちが消えた");
+    }
+}
