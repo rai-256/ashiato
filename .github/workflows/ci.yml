@@ -29,6 +29,9 @@ jobs:
       deps: ${{ steps.f.outputs.deps }}
       pgsql: ${{ steps.f.outputs.pgsql }}
       pgsql_from: ${{ steps.f.outputs.pgsql_from }}
+      satellite: ${{ steps.f.outputs.satellite }}
+      # 比べる相手の commit（PR の base か push の前）。式の正本はここ 1 か所で、`rust` の衛星の検査も受け取る（review/code.md R18）
+      base: ${{ steps.f.outputs.base }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: { fetch-depth: 0, persist-credentials: false }
@@ -41,7 +44,8 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          all() { for k in code android windows stamp deps; do echo "$k=true" >> "$GITHUB_OUTPUT"; done; }
+          echo "base=${BASE:-}" >> "$GITHUB_OUTPUT"
+          all() { for k in code android windows stamp deps satellite; do echo "$k=true" >> "$GITHUB_OUTPUT"; done; }
           # CH26 D7: lock を変える PR か（PR の run でだけ。分岐点から head までの差分で決める）。
           # どの出口でも pgsql を必ず書く（書かないと空 = 変えていないと読まれる）。台本が落ちたら true・分岐点は空（package-windows が落とす）
           pgsql_out() { echo "pgsql=$1" >> "$GITHUB_OUTPUT"; echo "pgsql_from=$2" >> "$GITHUB_OUTPUT"; }
@@ -73,9 +77,14 @@ jobs:
           else
             echo "deps=false" >> "$GITHUB_OUTPUT"
           fi
+          if tools/release/changes.sh satellite <<<"$files"; then
+            echo "satellite=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "satellite=false" >> "$GITHUB_OUTPUT"
+          fi
           has '^(collector-android/|tools/android|tools/check-gradle-locks\.sh$)|^\.github/' && echo "android=true" >> "$GITHUB_OUTPUT" || echo "android=false" >> "$GITHUB_OUTPUT"
           # 移行と画面もサーバの zip に入る（build.rs が migrations を埋め込み、画面を同梱する）ので、Windows の通しを走らせる（review R46）
-          has '^(crates/|Cargo\.)|^\.github/|^tools/release/|^tools/db-roles\.|^migrations/|^web/' && echo "windows=true" >> "$GITHUB_OUTPUT" || echo "windows=false" >> "$GITHUB_OUTPUT"
+          has '^(crates/|Cargo\.)|^\.github/|^tools/release/|^tools/db-roles\.|^migrations/|^web/|^docs/satellite-api/versions\.json$' && echo "windows=true" >> "$GITHUB_OUTPUT" || echo "windows=false" >> "$GITHUB_OUTPUT"
           # 組み立ての印の作り方（ST49 / design D5・D6）。触ったときだけ本物の組み立てで印を見る（review/code.md R23）
           has '^(crates/build-stamp/|crates/server/build\.rs|crates/collector-windows/build\.rs|collector-android/app/build\.gradle\.kts|web/build-stamp\.ts|web/vite\.config\.ts|tools/release/|tools/check-build-stamp\.sh|Cargo\.)|^\.github/' && echo "stamp=true" >> "$GITHUB_OUTPUT" || echo "stamp=false" >> "$GITHUB_OUTPUT"
           echo "--- 判定 ---"; cat "$GITHUB_OUTPUT"
@@ -112,7 +121,7 @@ jobs:
 
   rust:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.satellite == 'true'
     runs-on: ubuntu-24.04
     # 稼働記録の振る舞いは日境界（AT TIME ZONE）・一意索引・書き換え禁止のトリガと、
     # **どれも DB の側にある**（ST02 design D14）。模擬した DB で確かめると
@@ -165,6 +174,35 @@ jobs:
       # 収集アプリ 2 本の欄のずれは、それぞれの job の St50EnvelopeShapeTest・st50_envelope_shape が落とす
       - run: ./tools/check-contract-version.sh --self-test
       - run: ./tools/check-contract-version.sh
+      # 衛星向けの API の契約（ST42 / design D10）。前の版を外す規則は版の印（v*）を読むので、印を取り寄せたこの job に置く
+      - run: ./tools/check-satellite-contract.sh --self-test
+      # 比べる相手が commit でない（main への force-push の後の 0000… や、消えた commit）ときは、`changes` の job が全部を走らせるのと
+      # 同じ場面で、1 つ前の commit と、今の HEAD^ から辿れる main の first-parent の履歴のうち docs/satellite-api/ に触れた
+      # commit の全部と比べる（checkout は fetch-depth 0）。force-push が履歴から落とした状態とは比べられない（design D10 の代償）。
+      # 外す版の notice は、相手でなくその版を持つ最も新しい状態から読む（notice を入れる前の古い状態で落とさない）。
+      # 一覧を作る git が落ちたら落とす。検査を落とさず、比べずにも通さない（review/code.md R8・R10・R11・R12）
+      - run: |
+          base="${SATELLITE_BASE:-}"
+          if [ -n "$base" ] && git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            ./tools/check-satellite-contract.sh --base "$base"
+            exit 0
+          fi
+          set -o pipefail
+          prev="$(git rev-parse --verify HEAD^)"
+          touched="$(git log --first-parent --format=%H HEAD^ -- docs/satellite-api/)"
+          bases="$(printf '%s\n' "$prev" $touched | awk '!seen[$0]++')"
+          [ -n "$bases" ] || { echo "比べる相手の一覧が空"; exit 1; }
+          echo "::warning title=衛星向けの契約の比べる相手::比べる相手（'${SATELLITE_BASE:-}'）が commit でないので、1 つ前の commit と、今の main の履歴で docs/satellite-api/ に触れた commit の全部（$(echo "$bases" | wc -l) 個）と比べる。force-push が履歴から落とした状態とは比べられない"
+          notice=()
+          for b in $bases; do notice+=(--notice-from "$b"); done
+          rc=0
+          for b in $bases; do
+            echo "== 比べる相手: $b"
+            ./tools/check-satellite-contract.sh --base "$b" "${notice[@]}" || rc=1
+          done
+          exit "$rc"
+        env:
+          SATELLITE_BASE: ${{ needs.changes.outputs.base }}
       - run: ./tools/release/update-apply-install.sh --self-test
       - run: ./tools/release/soak-install.sh --self-test
       - run: ./tools/check-boundaries.sh
