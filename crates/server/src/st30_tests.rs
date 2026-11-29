@@ -3168,6 +3168,25 @@ mod place {
         );
     }
 
+    // 書けるかの試しは、置き場に置かれたリンクの先を書き換えない
+    #[tokio::test]
+    async fn st30_place_write_test_never_follows_a_link() {
+        let site = Site::new().await;
+        let chosen = choose(&site, "keep", FIRST);
+        let victim = site.path("victim");
+        fs::write(&victim, b"untouched").unwrap();
+        std::os::unix::fs::symlink(&victim, chosen.join("write-test.tmp")).unwrap();
+
+        round_at(&site, jst("2026-11-30T02:00:00"), SetKind::Full)
+            .await
+            .unwrap();
+
+        assert_eq!(fs::read(&victim).unwrap(), b"untouched");
+        // リンクは片付けて、そのまま選んだ置き場に取る
+        assert_eq!(taken_in(&chosen).len(), 1);
+        assert!(chosen.join("write-test.tmp").symlink_metadata().is_err());
+    }
+
     // Scenario: 選んだ置き場に届かず、既定の置き場の空きも足りなければ、どちらも残る
     #[tokio::test]
     async fn st30_place_unreachable_without_room_records_both() {

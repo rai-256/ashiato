@@ -335,7 +335,18 @@ fn read_mark(dir: &Path) -> Option<String> {
 /// 置き場の下に試しのファイルを書いて消せるか。
 fn can_write(dir: &Path) -> bool {
     let file = dir.join(WRITE_TEST);
-    let written = write_private(&file, b"ashiato").is_ok();
+    // 前の回の残りは先に消す（リンクならリンクだけが消える）
+    let _ = fs::remove_file(&file);
+    // 新しく作るときだけ書く。置かれたリンクの先は開かない
+    let Ok(mut probe) = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&file)
+    else {
+        return false;
+    };
+    let written = probe.write_all(b"ashiato").is_ok() && probe.sync_all().is_ok();
+    drop(probe);
     // 書き切れなかった残りも消す
     let removed = fs::remove_file(&file).is_ok();
     written && removed
