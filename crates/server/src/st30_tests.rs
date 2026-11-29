@@ -543,3 +543,644 @@ fn st30_media_set_is_private() {
     assert_eq!(mode("media/2026"), 0o700);
     assert_eq!(mode("media"), 0o700);
 }
+
+/// 組を書く段（Task 3）。テスト用 DB（今の WAL の位置を読む）と、偽の `pg_basebackup` / `pg_verifybackup` を使う。
+#[cfg(unix)]
+mod run {
+    use std::collections::BTreeMap;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use ashiato_build_stamp::Channel;
+    use chrono::{DateTime, TimeDelta, Utc};
+    use tempfile::TempDir;
+
+    use super::{paths, put, sha, tree};
+    use crate::backup::plan::SetKind;
+    use crate::backup::run::{
+        read_status, run_once, scan_sets, BackupConfig, CompletedSet, FailureReason, StatusRecord,
+    };
+    use crate::purge_compaction::Clock;
+
+    const ROLE_PASSWORD: &str = "backup-role-pw-4f1c9a7e2d8b";
+    /// 設定のファイルにある秘密の値（どれも試験の作り物）。
+    const SECRETS: [&str; 5] = [
+        ROLE_PASSWORD,
+        "app-db-pw-0b6e55d1c3a9",
+        "api-token-7d2f90ab61c4e8",
+        "web-verifier-93ac17fe04",
+        "owner-db-pw-5e8d2b41f7a6",
+    ];
+
+    /// 状態の置き場（設定・書き出し・退避・取り込み待ち・原本）と偽の道具を持つ一時の場所。
+    struct Site {
+        root: TempDir,
+        pool: sqlx::PgPool,
+        now: Arc<Mutex<DateTime<Utc>>>,
+    }
+
+    impl Site {
+        async fn new() -> Self {
+            let site = Self {
+                root: TempDir::new().unwrap(),
+                pool: crate::testdb::pool().await,
+                now: Arc::new(Mutex::new(
+                    "2026-11-29T17:00:00Z".parse::<DateTime<Utc>>().unwrap(),
+                )),
+            };
+            for dir in ["tools", "state/media", "state/archive-copies"] {
+                fs::create_dir_all(site.path(dir)).unwrap();
+            }
+            for tool in ["pg_basebackup", "pg_verifybackup"] {
+                // 台本を試験のたびに書くと、並走する試験の fork と重なって「Text file busy」になる
+                let script = Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join(format!("testdata/st30/fake_{tool}.sh"));
+                std::os::unix::fs::symlink(script, site.path("tools").join(tool)).unwrap();
+            }
+            site
+        }
+
+        fn path(&self, rel: &str) -> PathBuf {
+            self.root.path().join(rel)
+        }
+
+        fn tool_file(&self, name: &str, body: &str) {
+            fs::write(self.path("tools").join(name), body).unwrap();
+        }
+
+        fn calls(&self, tool: &str) -> Vec<String> {
+            fs::read_to_string(self.path("tools/calls"))
+                .unwrap_or_default()
+                .lines()
+                .filter(|l| l.starts_with(&format!("{tool} ")))
+                .map(str::to_owned)
+                .collect()
+        }
+
+        /// 設定のファイル（`server.json`）の中身。
+        fn settings(&self) -> BTreeMap<String, String> {
+            let url = |role: &str, pw: &str| {
+                let scheme = "postgres";
+                format!("{scheme}://{role}:{pw}@127.0.0.1:5999/ashiato")
+            };
+            let tool = |name: &str| self.path("tools").join(name).display().to_string();
+            let state = |rel: &str| self.path("state").join(rel).display().to_string();
+            BTreeMap::from(
+                [
+                    ("ASHIATO_STATE_DIR", state("")),
+                    ("DATABASE_URL", url("ashiato_app", SECRETS[1])),
+                    ("API_TOKEN", SECRETS[2].to_owned()),
+                    ("WEB_PASSWORD_VERIFIER", SECRETS[3].to_owned()),
+                    ("ASHIATO_BACKUP_ROLE_PASSWORD", ROLE_PASSWORD.to_owned()),
+                    ("ASHIATO_MEDIA_DIR", state("media")),
+                    ("ASHIATO_ARCHIVE_COPY_DIR", state("archive-copies")),
+                    ("ASHIATO_EXPORT_DIR", state("export")),
+                    ("ASHIATO_INBOX_DIR", state("inbox")),
+                    ("PG_BASEBACKUP", tool("pg_basebackup")),
+                    ("PG_VERIFYBACKUP", tool("pg_verifybackup")),
+                ]
+                .map(|(k, v)| (k.to_owned(), v)),
+            )
+        }
+
+        fn config(&self) -> BackupConfig {
+            BackupConfig::from_values(Channel::Official, &self.settings()).unwrap()
+        }
+
+        fn clock(&self) -> Clock {
+            let now = self.now.clone();
+            Arc::new(move || *now.lock().unwrap())
+        }
+
+        /// 1 日進めて 1 回取る。
+        async fn take(&self, kind: SetKind) -> Result<CompletedSet, FailureReason> {
+            *self.now.lock().unwrap() += TimeDelta::days(1);
+            run_once(&self.pool, &self.config(), kind, &self.clock()).await
+        }
+
+        async fn taken(&self, kind: SetKind) -> CompletedSet {
+            self.take(kind).await.unwrap()
+        }
+
+        fn status(&self) -> StatusRecord {
+            read_status(&self.config())
+        }
+
+        fn sets_dir(&self) -> PathBuf {
+            self.path("state/backups/sets")
+        }
+
+        /// 置き場の直下の名前（並べ済み）。
+        fn folders(&self) -> Vec<String> {
+            let mut names: Vec<String> = fs::read_dir(self.sets_dir())
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        }
+
+        fn set_dir(&self, set: &CompletedSet) -> PathBuf {
+            self.sets_dir().join(set.name.as_str())
+        }
+
+        fn marker(&self) -> PathBuf {
+            self.path("state/backups/restored")
+        }
+
+        /// 原本の段の手前で止めたまま、その回を打ち切る（サーバが落ちた形）。
+        async fn take_and_crash(&self) {
+            *self.now.lock().unwrap() += TimeDelta::days(1);
+            let pause = self.path("pause");
+            let mut settings = self.settings();
+            settings.insert(
+                "ASHIATO_SERVER_TEST_BACKUP_PAUSE".to_owned(),
+                pause.display().to_string(),
+            );
+            let config = BackupConfig::from_values(Channel::Official, &settings).unwrap();
+            let (pool, clock) = (self.pool.clone(), self.clock());
+            let round = tokio::spawn(async move {
+                run_once(&pool, &config, SetKind::Incremental, &clock).await
+            });
+            tokio::time::timeout(Duration::from_secs(30), async {
+                while !pause.exists() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("組を書く途中で止まらない");
+            round.abort();
+            assert!(round.await.unwrap_err().is_cancelled());
+            fs::remove_file(pause).unwrap();
+        }
+    }
+
+    /// 組のフォルダの中の全部のファイルの中身。
+    fn contents(dir: &Path) -> Vec<(String, Vec<u8>)> {
+        tree(dir)
+            .into_iter()
+            .map(|rel| {
+                let body = fs::read(dir.join(&rel)).unwrap();
+                (rel, body)
+            })
+            .collect()
+    }
+
+    // Scenario: 前の回の目録が読めなければ、平日でも完全を取る
+    #[tokio::test]
+    async fn st30_run_unreadable_previous_manifest_takes_full() {
+        let site = Site::new().await;
+        site.taken(SetKind::Full).await;
+        let previous = site.taken(SetKind::Incremental).await;
+        assert_eq!(previous.manifest.kind, SetKind::Incremental);
+        fs::write(site.set_dir(&previous).join("manifest.json"), b"{broken").unwrap();
+
+        let next = site.taken(SetKind::Incremental).await;
+
+        assert_eq!(next.manifest.kind, SetKind::Full);
+        assert_eq!(next.manifest.depends_on, None);
+        assert!(next.manifest.seq > previous.manifest.seq);
+        // 読めない目録の組は「目録の無い組」ではないので消さない
+        assert!(site.set_dir(&previous).is_dir());
+        // 完全を取り直した後は増分に戻る
+        let after = site.taken(SetKind::Incremental).await;
+        assert_eq!(after.manifest.kind, SetKind::Incremental);
+    }
+
+    #[tokio::test]
+    async fn st30_run_unreadable_previous_database_manifest_takes_full() {
+        let site = Site::new().await;
+        let full = site.taken(SetKind::Full).await;
+        fs::write(site.set_dir(&full).join("db/backup_manifest"), b"{}").unwrap();
+
+        assert_eq!(
+            site.taken(SetKind::Incremental).await.manifest.kind,
+            SetKind::Full
+        );
+    }
+
+    #[tokio::test]
+    async fn st30_run_missing_ancestor_of_the_previous_set_takes_full() {
+        let site = Site::new().await;
+        let full = site.taken(SetKind::Full).await;
+        site.taken(SetKind::Incremental).await;
+        site.taken(SetKind::Incremental).await;
+        fs::remove_dir_all(site.set_dir(&full)).unwrap();
+
+        assert_eq!(
+            site.taken(SetKind::Incremental).await.manifest.kind,
+            SetKind::Full
+        );
+    }
+
+    // Scenario: DB の変更の要約が前の回まで届いていなければ、完全を取る
+    #[tokio::test]
+    async fn st30_run_missing_summaries_take_full_in_the_same_round() {
+        let site = Site::new().await;
+        let first = site.taken(SetKind::Full).await;
+        site.tool_file("mode", "no-summaries");
+
+        let next = site.taken(SetKind::Incremental).await;
+
+        assert_eq!(next.manifest.kind, SetKind::Full);
+        assert!(next.name.as_str().ends_with("-full"));
+        assert_eq!(next.manifest.depends_on, None);
+        assert_eq!(site.status().last_failure, None);
+        assert_eq!(
+            site.folders(),
+            [first.name.as_str(), next.name.as_str()],
+            "断られた増分の書きかけが残っている"
+        );
+        let calls = site.calls("pg_basebackup");
+        assert_eq!(calls.len(), 3);
+        assert!(calls[1].contains("--incremental=") && !calls[2].contains("--incremental="));
+    }
+
+    #[tokio::test]
+    async fn st30_run_failed_copy_is_recorded_and_the_set_is_not_counted() {
+        let site = Site::new().await;
+        let first = site.taken(SetKind::Full).await;
+        site.tool_file("mode", "copy-fail");
+
+        let failed = site.take(SetKind::Incremental).await;
+
+        assert_eq!(failed.unwrap_err(), FailureReason::DbCopyFailed);
+        let status = site.status();
+        let failure = status.last_failure.unwrap();
+        assert_eq!(failure.reason, FailureReason::DbCopyFailed);
+        assert_eq!(failure.at, *site.now.lock().unwrap());
+        assert_eq!(status.last_success.unwrap().name, first.name.as_str());
+        let scan = scan_sets(&site.sets_dir()).unwrap();
+        assert_eq!(scan.sets.len(), 1);
+    }
+
+    // Scenario: DB の写しの確かめが通らなかった回の次は、完全を取る
+    #[tokio::test]
+    async fn st30_run_after_a_failed_verification_takes_full() {
+        let site = Site::new().await;
+        site.taken(SetKind::Full).await;
+        site.tool_file("mode", "verify-fail");
+        assert_eq!(
+            site.take(SetKind::Incremental).await.unwrap_err(),
+            FailureReason::VerifyFailed
+        );
+        assert_eq!(
+            site.status().last_failure.unwrap().reason,
+            FailureReason::VerifyFailed
+        );
+        // 次の回が別の理由で落ちても、その次はまだ完全
+        site.tool_file("mode", "copy-fail");
+        assert!(site.take(SetKind::Incremental).await.is_err());
+        site.tool_file("mode", "ok");
+
+        let next = site.taken(SetKind::Incremental).await;
+
+        assert_eq!(next.manifest.kind, SetKind::Full);
+        assert_eq!(
+            site.taken(SetKind::Incremental).await.manifest.kind,
+            SetKind::Incremental
+        );
+    }
+
+    // Scenario: 組の目録は、依る組と増えた・消えたファイルを持つ
+    #[tokio::test]
+    async fn st30_run_manifest_names_the_parent_and_the_changes() {
+        let site = Site::new().await;
+        put(&site.path("state/media"), "2026/a.jpg", b"a");
+        put(&site.path("state/archive-copies"), "gone.zip", b"z");
+        let full = site.taken(SetKind::Full).await;
+        put(&site.path("state/media"), "2026/b.jpg", b"bb");
+        fs::remove_file(site.path("state/archive-copies/gone.zip")).unwrap();
+
+        let incr = site.taken(SetKind::Incremental).await;
+
+        let dir = site.set_dir(&incr);
+        let json: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+        assert_eq!(json["kind"], "incremental");
+        assert_eq!(json["depends_on"], full.name.as_str());
+        assert_eq!(json["seq"], full.manifest.seq + 1);
+        assert_eq!(
+            json["taken_at"]
+                .as_str()
+                .unwrap()
+                .parse::<DateTime<Utc>>()
+                .unwrap(),
+            *site.now.lock().unwrap()
+        );
+        assert_eq!(
+            json["db_manifest_sha256"],
+            sha(&fs::read(dir.join("db/backup_manifest")).unwrap())
+        );
+        assert_eq!(json["media"]["added"][0]["path"], "2026/b.jpg");
+        assert_eq!(json["media"]["added"][0]["size"], 2);
+        assert_eq!(json["media"]["added"][0]["sha256"], sha(b"bb"));
+        assert_eq!(json["archive_copy"]["removed"][0], "gone.zip");
+        assert_eq!(paths(&incr.manifest.files.media.added), ["2026/b.jpg"]);
+        let parent = site.set_dir(&full).join("db").join("backup_manifest");
+        let calls = site.calls("pg_basebackup");
+        assert!(calls[1].contains(&format!("--incremental={}", parent.display())));
+        assert!(!dir.with_extension("part").exists());
+        let status = site.status().last_success.unwrap();
+        assert_eq!(
+            (status.name.as_str(), status.seq, status.kind),
+            (incr.name.as_str(), incr.manifest.seq, SetKind::Incremental)
+        );
+    }
+
+    #[tokio::test]
+    async fn st30_run_database_copy_uses_the_fixed_arguments() {
+        let site = Site::new().await;
+        site.taken(SetKind::Full).await;
+
+        let part = site.sets_dir().join("20261130T170000Z-full.part");
+        let db = part.join("db").display().to_string();
+        assert_eq!(
+            site.calls("pg_basebackup"),
+            [format!(
+                "pg_basebackup --no-password -h 127.0.0.1 -p 5999 -U ashiato_backup -D {db} \
+                 -c fast -X stream --manifest-checksums=SHA256"
+            )]
+        );
+        assert_eq!(
+            site.calls("pg_verifybackup"),
+            [format!("pg_verifybackup {db}")]
+        );
+    }
+
+    #[tokio::test]
+    async fn st30_run_password_goes_by_the_environment_not_by_arguments() {
+        let site = Site::new().await;
+        site.taken(SetKind::Full).await;
+        site.taken(SetKind::Incremental).await;
+
+        assert_eq!(
+            fs::read_to_string(site.path("tools/pgpassword")).unwrap(),
+            ROLE_PASSWORD
+        );
+        let calls = fs::read_to_string(site.path("tools/calls")).unwrap();
+        for secret in SECRETS {
+            assert!(!calls.contains(secret), "合言葉が引数に載っている");
+        }
+        assert!(
+            !site.path("tools/pgpassword_leak").exists(),
+            "合言葉の要らない道具にも渡している"
+        );
+        assert!(!format!("{:?}", site.config()).contains(ROLE_PASSWORD));
+    }
+
+    #[tokio::test]
+    async fn st30_run_files_are_copied_after_the_database() {
+        let site = Site::new().await;
+        let during = site.path("state/media/during-db.bin");
+        site.tool_file("during", &during.display().to_string());
+
+        let set = site.taken(SetKind::Full).await;
+
+        assert_eq!(paths(&set.manifest.files.media.added), ["during-db.bin"]);
+        assert!(site.set_dir(&set).join("media/during-db.bin").is_file());
+    }
+
+    // Scenario: 途中で止まった組は取れた回に数えない
+    #[tokio::test]
+    async fn st30_run_interrupted_set_is_not_counted() {
+        let site = Site::new().await;
+        let first = site.taken(SetKind::Full).await;
+        let before = site.status();
+
+        site.take_and_crash().await;
+
+        assert!(
+            site.folders().iter().any(|n| n.ends_with(".part")),
+            "目録の無い組が残っていない"
+        );
+        assert_eq!(site.status(), before);
+        assert_eq!(before.last_success.unwrap().name, first.name.as_str());
+        let scan = scan_sets(&site.sets_dir()).unwrap();
+        let names: Vec<&str> = scan.sets.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, [first.name.as_str()]);
+    }
+
+    // Scenario: 次の回が目録の無い組を片付ける
+    #[tokio::test]
+    async fn st30_run_next_round_removes_sets_without_a_manifest() {
+        let site = Site::new().await;
+        let first = site.taken(SetKind::Full).await;
+        site.take_and_crash().await;
+        // `.part` を外した後に目録が無いもの・目録を書いた後に名前を替える前のものも数えない
+        put(&site.sets_dir(), "20260101T000000Z-full/db/x", b"x");
+        put(
+            &site.sets_dir(),
+            "20260102T000000Z-incr.part/manifest.json",
+            b"{}",
+        );
+        // 組の名前でないものには触らない
+        put(&site.sets_dir(), "memo/keep.txt", b"k");
+
+        let next = site.taken(SetKind::Incremental).await;
+
+        assert_eq!(
+            site.folders(),
+            [first.name.as_str(), next.name.as_str(), "memo"]
+        );
+    }
+
+    #[tokio::test]
+    async fn st30_run_files_left_by_an_interrupted_round_are_taken_over() {
+        let site = Site::new().await;
+        put(&site.path("state/media"), "a.jpg", b"a");
+        let left = site.sets_dir().join("20260101T000000Z-full.part");
+        put(&left, "media/a.jpg", b"a");
+        put(&left, "media/stale.jpg", b"s");
+        put(&left, "db/old", b"old");
+        let long_ago = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        fs::File::options()
+            .write(true)
+            .open(left.join("media/a.jpg"))
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+
+        let set = site.taken(SetKind::Full).await;
+
+        let dir = site.set_dir(&set);
+        assert_eq!(
+            tree(&dir),
+            ["db/backup_manifest", "manifest.json", "media/a.jpg"]
+        );
+        assert_eq!(
+            fs::metadata(dir.join("media/a.jpg"))
+                .unwrap()
+                .modified()
+                .unwrap(),
+            long_ago,
+            "写し終えた原本を写し直した"
+        );
+        assert!(!left.exists());
+    }
+
+    // Scenario: 組に書き出しと退避と取り込み待ちと設定のファイルが無い
+    #[tokio::test]
+    async fn st30_run_set_has_no_exports_dumps_inbox_or_settings() {
+        let site = Site::new().await;
+        let state = site.path("state");
+        let excluded = [
+            "export/ashiato-export.zip",
+            "backups/pre-migrate/pre-migrate-1.dump",
+            "inbox/takeout.zip",
+            "settings/server.json",
+            "settings/owner.json",
+        ];
+        for rel in excluded {
+            put(&state, rel, rel.as_bytes());
+        }
+        put(&state, "media/a.jpg", b"a");
+
+        let set = site.taken(SetKind::Full).await;
+
+        let files = tree(&site.set_dir(&set));
+        assert!(files.iter().any(|f| f == "media/a.jpg"));
+        for rel in excluded {
+            let name = rel.rsplit('/').next().unwrap();
+            assert!(
+                !files.iter().any(|f| f.ends_with(name)),
+                "組に {name} がある"
+            );
+        }
+    }
+
+    // Scenario: 組に設定のファイルの合言葉の値が無い
+    #[tokio::test]
+    async fn st30_run_set_has_no_password_from_the_settings() {
+        let site = Site::new().await;
+        let state = site.path("state");
+        put(
+            &state,
+            "settings/server.json",
+            serde_json::to_string(&site.settings()).unwrap().as_bytes(),
+        );
+        put(&state, "settings/owner.json", SECRETS[4].as_bytes());
+        put(&state, "media/a.jpg", b"a");
+
+        let set = site.taken(SetKind::Full).await;
+
+        let files = contents(&site.set_dir(&set));
+        assert!(files.len() >= 3);
+        for (rel, body) in files {
+            for secret in SECRETS {
+                assert!(
+                    !body.windows(secret.len()).any(|w| w == secret.as_bytes()),
+                    "{rel} に合言葉の値がある"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn st30_run_restored_mark_takes_full_and_is_removed_after_success() {
+        let site = Site::new().await;
+        site.taken(SetKind::Full).await;
+        fs::write(site.marker(), b"").unwrap();
+        site.tool_file("mode", "copy-fail");
+        assert!(site.take(SetKind::Incremental).await.is_err());
+        assert!(site.marker().exists(), "取れていないのに印を消した");
+        site.tool_file("mode", "ok");
+
+        let next = site.taken(SetKind::Incremental).await;
+
+        assert_eq!(next.manifest.kind, SetKind::Full);
+        assert!(!site.marker().exists());
+    }
+
+    #[tokio::test]
+    async fn st30_run_database_position_behind_the_previous_set_takes_full() {
+        let site = Site::new().await;
+        site.tool_file("end_lsn", "FFFFFFFF/0");
+        site.taken(SetKind::Full).await;
+
+        assert_eq!(
+            site.taken(SetKind::Incremental).await.manifest.kind,
+            SetKind::Full
+        );
+    }
+
+    #[tokio::test]
+    async fn st30_run_two_sets_in_the_same_second_get_different_names() {
+        let site = Site::new().await;
+        let (config, clock) = (site.config(), site.clock());
+        let first = run_once(&site.pool, &config, SetKind::Full, &clock)
+            .await
+            .unwrap();
+
+        let second = run_once(&site.pool, &config, SetKind::Full, &clock)
+            .await
+            .unwrap();
+
+        assert_ne!(first.name, second.name);
+        assert_eq!(scan_sets(&site.sets_dir()).unwrap().sets.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn st30_run_unwritable_place_of_originals_is_recorded() {
+        let site = Site::new().await;
+        put(&site.path("state/media"), "a.jpg", b"a");
+        site.taken(SetKind::Full).await;
+        fs::remove_dir_all(site.path("state/media")).unwrap();
+
+        assert_eq!(
+            site.take(SetKind::Incremental).await.unwrap_err(),
+            FailureReason::MediaCopyFailed
+        );
+    }
+
+    #[test]
+    fn st30_run_settings_pick_the_places_of_each_channel() {
+        let base = BTreeMap::from([
+            ("DATABASE_URL".to_owned(), {
+                let scheme = "postgres";
+                format!("{scheme}://a@127.0.0.1:5432/ashiato")
+            }),
+            ("ASHIATO_STATE_DIR".to_owned(), "/srv/ashiato".to_owned()),
+        ]);
+        let official = BackupConfig::from_values(Channel::Official, &base).unwrap();
+        let dev = BackupConfig::from_values(Channel::Dev, &base).unwrap();
+        assert_eq!(official.sets_dir, Path::new("/srv/ashiato/backups/sets"));
+        assert_eq!(dev.sets_dir, Path::new("/srv/ashiato/backups/sets-dev"));
+        assert_eq!(
+            official.status_file(),
+            Path::new("/srv/ashiato/backups/status.json")
+        );
+        assert_eq!(
+            dev.status_file(),
+            Path::new("/srv/ashiato/backups/status-dev.json")
+        );
+        assert_eq!(
+            dev.restored_mark(),
+            Path::new("/srv/ashiato/backups/restored-dev")
+        );
+        assert_eq!(official.pg_basebackup, Path::new("pg_basebackup"));
+
+        let mut service = base.clone();
+        service.remove("ASHIATO_STATE_DIR");
+        service.insert("ASHIATO_SERVICE_MODE".to_owned(), "1".to_owned());
+        service.insert(
+            "ASHIATO_SETTINGS_PATH".to_owned(),
+            "/data/ashiato/settings/server.json".to_owned(),
+        );
+        let installed = BackupConfig::from_values(Channel::Official, &service).unwrap();
+        assert_eq!(installed.sets_dir, Path::new("/data/ashiato/backups/sets"));
+        // 配った形の道具は同梱の場所から（サーバの実行ファイルの隣の pgsql）
+        assert!(installed.pg_basebackup.is_absolute());
+        assert!(installed
+            .pg_basebackup
+            .parent()
+            .unwrap()
+            .ends_with("pgsql/bin"));
+
+        let mut relative = base;
+        relative.insert("ASHIATO_BACKUP_DIR".to_owned(), "sets".to_owned());
+        assert!(BackupConfig::from_values(Channel::Official, &relative).is_err());
+    }
+}

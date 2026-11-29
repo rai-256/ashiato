@@ -223,6 +223,7 @@ check_windows_contents() {
   grep -Fq 'ASHIATO_SETUP_TEST_' <<<"$setup_text" && die 'Windows のインストーラに試験差し込みがある'
   grep -Fq 'ASHIATO_SERVICE_TEST_' <<<"$server_text" && die 'Windows のサーバに試験差し込みがある'
   grep -Fq 'ASHIATO_SERVER_TEST_' <<<"$server_text" && die 'Windows のサーバに試験差し込みがある'
+  grep -Fq 'backup run [--full]' <<<"$server_text" && die 'Windows のサーバに試験の組み立てだけの口 backup run がある'
   grep -Fq 'ASHIATO_UPDATER_TEST_' <<<"$updater_text" && die 'Windows の更新係に試験差し込みがある'
   grep -Fq 'settings/test-hooks.json' <<<"$updater_text" && die 'Windows の更新係に試験用設定ファイルの差し込みがある'
   grep -Fq 'https://api.github.com/repos/rai-256/ashiato/releases?per_page=20' <<<"$updater_text" || die 'Windows の更新係に GitHub releases の宛先が無い'
@@ -309,6 +310,7 @@ check_artifacts() {
   grep -Fq 'ASHIATO_SETUP_TEST_' <<<"$windows_text" && die '配るインストーラに試験差し込みがある'
   grep -Fq 'ASHIATO_SERVICE_TEST_' <<<"$windows_text" && die '配るサーバに試験差し込みがある'
   grep -Fq 'ASHIATO_SERVER_TEST_' <<<"$windows_text" && die '配るサーバに試験差し込みがある'
+  grep -Fq 'backup run [--full]' <<<"$windows_text" && die '配るサーバに試験の組み立てだけの口 backup run がある'
   local linux_archive="$dir/ashiato-server-${expected_version}-linux-x86_64.tar.gz"
   if [[ -f "$linux_archive" ]]; then
     local linux_entries
@@ -545,6 +547,14 @@ self_test() {
   grep -Fq 'ASHIATO_SETUP_TEST_BAD' "$bad_windows/ashiato-setup.exe" || die 'self-test の偽インストーラに試験差し込みが無い'
   (cd "$bad_windows" && zip -q -r "$out/bad-windows.zip" .)
   if output=$(check_windows_contents "$out/bad-windows.zip" 2>&1); then die '試験差し込みのある Windows zip を通した'; fi
+  rm -f "$out/bad-windows.zip"
+  # 試験の組み立てだけの口（予定を待たずに組を取る）も、単独で落ちる
+  rm -rf "$bad_windows"; mkdir -p "$bad_windows"
+  (cd "$bad_windows" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip")
+  printf 'backup run [--full]\n' >> "$bad_windows/ashiato-server.exe"
+  (cd "$bad_windows" && zip -q -r "$out/bad-windows.zip" .)
+  if output=$(check_windows_contents "$out/bad-windows.zip" 2>&1); then die 'backup run の口のある Windows zip を通した'; fi
+  grep -Fq 'backup run' <<<"$output" || { echo "$output"; die 'backup run の口以外の理由で落ちた'; }
   rm -f "$out/bad-windows.zip"
   # 更新係の試験差し込み・試験用設定ファイル・宛先の欠落も配る形では落ちる
   rm -rf "$bad_windows"; mkdir -p "$bad_windows"

@@ -11,6 +11,7 @@ use chrono::{
     DateTime, Datelike, Days, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta,
     TimeZone, Utc, Weekday,
 };
+use serde::{Deserialize, Serialize};
 
 /// 起動が取る時刻を過ぎていたときに、起きてから待つ長さ（収集アプリの溜めた分が届くのを待つ。D24（仮））。
 const BOOT_WAIT: TimeDelta = TimeDelta::minutes(10);
@@ -32,7 +33,8 @@ const MARGIN_DRIVE_DIVISOR: u64 = 10;
 const STAMP_FORMAT: &str = "%Y%m%dT%H%M%SZ";
 
 /// 組の種類。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum SetKind {
     /// それだけで組み直せる。
     Full,

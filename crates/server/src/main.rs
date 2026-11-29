@@ -42,6 +42,9 @@ fn main() -> anyhow::Result<()> {
             }
             Some("migrate") => ashiato_server::run_migrate().await,
             Some("update-history") => ashiato_server::run_update_history(args).await,
+            // 予定を待たずに 1 回取る口は試験の組み立てだけ（ST30 / design D8）
+            #[cfg(ashiato_test_build)]
+            Some("backup") => ashiato_server::backup::run::run_command(args).await,
             Some(other) => anyhow::bail!("知らない引数: {other}（使えるのは migrate だけ）"),
         }
     })
