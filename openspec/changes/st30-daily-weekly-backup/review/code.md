@@ -111,3 +111,55 @@ HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始め
 指摘なし
 
 範囲外: 組を戻すと、組を取った後に本文ごと消した記録が戻る（D17。本人の答えは Q6「受け入れて ST32・ST31 へ申し送る」。`docs/handoff/ST31.md`・`ST32.md` に書かれている）
+
+## /code-review（4de6689..8837f13）
+
+見た: Claude Code の組み込みの `/code-review`（8 件）。写しは scripts/code_review_record.py
+
+## R7. When the drive is full for more than 2 days, backups stop for good. Old sets are then never cleaned up, so space is never freed. After a NoSpace failure, `run_to` runs the retention step with `previous_success` set to the last success in the status record. Once that success is more than `CLOCK_AHEAD_LIMIT` (2 days) old, `retention_skip` returns `ClockAhead` every day. Fix: do not apply the clock-ahead guard on NoSpace rounds, or measure it from the last round attempted instead of the last success.
+- 成果物: crates/server/src/backup/run.rs:719
+- 根拠: Last success is Nov 1. NoSpace on Nov 2, 3 and 4, with no set yet past 30 days. From Nov 4 on, every NoSpace round records `retention_skipped: clock_ahead` and returns without deleting anything. Sets that later pass 30 days are never removed, the drive stays full, and no backup succeeds again until someone steps in.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R8. Running `backup-dir` again with the folder already chosen orphans every existing set in it. `select_backup_dir` always makes a new mark id, overwrites `place.json` and saves the new id. The server only counts sets whose `manifest.place` equals the current mark (`scan_place`), so the old sets are no longer counted, chained or deleted by retention. Fix: if the chosen folder already holds a `place.json` whose id matches the settings, keep that id instead of making a new one.
+- 成果物: crates/installer/src/main.rs:3430
+- 根拠: The user picked E:\keep weeks ago (30 sets exist) and runs `backup-dir E:\keep` again to make sure. The next round sees no sets, takes a new full, and the 30 old sets stay on E: forever because retention ignores sets with the old mark. The external drive fills up.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R9. If selecting a folder fails after the mark is written, a folder that was already selected stops working. `write_place_mark` deletes and rewrites `place.json` with the new id before `write_settings` runs. If `write_settings` then fails, `cleanup_steps` only removes the mark when the folder was created in this run, so the old place keeps the new id while the settings keep the old id. Fix: write the mark to a temporary name and rename it only after the settings are saved, or restore the previous `place.json` on failure.
+- 成果物: crates/installer/src/main.rs:3357
+- 根拠: E:\keep is already selected with id A. `backup-dir E:\keep` (or another failing re-run) writes id B to `place.json`, then `write_settings` fails. The settings still say A, `probe_chosen` sees mark B ≠ A, and every round falls back to the default place with `chosen_unavailable`.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R10. One file with a non-UTF-8 name in the media or archive-copy folder makes every daily backup fail. `walk` returns an `InvalidData` error for the whole tree, and both `ensure_room`/`unshared_bytes` and `copy_files` turn that into `MediaCopyFailed`. The DB copy is thrown away too, and this repeats every day. Fix: skip such entries and count them (like `skipped_links`), or encode the name losslessly, instead of failing the whole round.
+- 成果物: crates/server/src/backup/files.rs:305
+- 根拠: A file named with invalid UTF-8 bytes (Linux) or with an unpaired surrogate (Windows) is placed in the media dir. From then on every round fails with `media_copy_failed` after 3 attempts a day, and no new set is ever taken.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R11. The user can choose a folder that is inside (or is) the media or archive-copy source folder. Each set would then copy the earlier sets into itself. `check_folder` only refuses the state dir and the program dir; it never compares against the configured `ASHIATO_MEDIA_DIR` or archive-copy dir. Fix: also refuse folders that overlap the media and archive-copy dirs from the settings, in either direction.
+- 成果物: crates/installer/src/backup_dir.rs:36
+- 根拠: The settings have ASHIATO_MEDIA_DIR=D:\photos and the user runs `backup-dir D:\photos`. The sets go to D:\photos\ashiato-backups\sets, the next walk of the media dir includes them, and each full copies all earlier sets. Size grows about geometrically until NoSpace.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R12. For the rest of a day that hit the daily limit, the scheduler writes and deletes a test file on the chosen drive every 60 seconds. The probe is skipped only for Running/NotYetDue/DoneToday, so DailyLimit, RetryLater, Updating, Rewriting and BootDelay all run `config.destination(true)` each minute. Fix: also skip the probe for waits that a writable check cannot change (DailyLimit on the chosen place, Updating, Rewriting), or rate-limit it.
+- 成果物: crates/server/src/backup/mod.rs:156
+- 根拠: The chosen external HDD fails 3 times at 02:00, 03:00 and 04:00. From 04:01 to midnight, `can_write` creates, fsyncs and deletes `write-test.tmp` about 1200 times. The drive never spins down, and the probe file keeps churning.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R13. `sets.bytes` in `/backup-status` overstates disk use. A full set hard-links unchanged files to the previous full set, but `count_place` adds `tree_bytes` for each set, so shared files are counted once per set. Fix: dedupe by file identity (dev/inode or file index), or label the field as the logical total.
+- 成果物: crates/server/src/backup/status.rs:144
+- 根拠: 4 weekly fulls share 50 GB of unchanged media through hard links. The status reports about 200 GB while the drive holds about 50 GB, so the user may delete sets or buy a drive for no reason.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R14. The unknown-argument error still says only `migrate` is accepted. This change adds the `backup` subcommand in test builds, and `update-history` already existed. Fix: list the subcommands that are actually accepted, built by cfg.
+- 成果物: crates/server/src/main.rs:48
+- 根拠: A tester types `ashiato-server backup` in the wrong form, or gets a typo in another subcommand. The message says `使えるのは migrate だけ`, which is wrong.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
