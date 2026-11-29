@@ -818,6 +818,26 @@ pub fn remove_database_write_acl_commands(
     commands
 }
 
+/// バックアップの組の置き場を作るときの命令。置き場は状態の置き場の権限を継ぐ（D19）ので、
+/// 中には何も足さない。作る間だけ親（`backups`）に作る権限を足し、持ち主を管理者にして、外す。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupSetsAcl {
+    pub grant: SetupCommand,
+    pub own: SetupCommand,
+    pub revoke: SetupCommand,
+}
+
+pub fn backup_sets_acl_commands(layout: &Layout, sid: &str) -> BackupSetsAcl {
+    let parent = format!(r"{}\backups", layout.state_dir);
+    BackupSetsAcl {
+        // READ_EXECUTE | FILE_ADD_SUBDIRECTORY・GRANT_ACCESS・継がない
+        grant: privileged_ace_command(parent.clone(), sid, 0x0012_00AD, 1, 0),
+        own: SetupCommand::new("takeown", ["/F", layout.backup_sets_dir, "/A"]),
+        // REVOKE_ACCESS は、その主体の明示の ACE だけを外す（継いだ本人の読みは残る）
+        revoke: privileged_ace_command(parent, sid, 0, 4, 0),
+    }
+}
+
 /// 本人のダウンロードにサーバの読み、取り込み待ちに読み書き、親にそのフォルダだけの作り直しと読み（D9）。
 /// 取り込み待ちのフォルダ自体はインストーラが先に作る。
 pub fn inbox_acl_commands(layout: &Layout, profile: &str, downloads: &str) -> Vec<SetupCommand> {

@@ -2,7 +2,7 @@
 
 use ashiato_setup::commands::{self, SetupCommand};
 use ashiato_setup::update_plan::{self, VersionAction};
-use ashiato_setup::{console, db, layout, secrets, state};
+use ashiato_setup::{backup_setup, console, db, layout, secrets, state};
 use std::fs;
 use std::io::{BufRead as _, IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -622,6 +622,7 @@ impl Drop for DatabaseWrite<'_> {
 /// 信じる一時の接続規則のまま動き続け、`postmaster.pid` で DB のサービスも起きない（review R52）。
 struct TemporaryPostmaster<'a> {
     layout: &'a layout::Layout,
+    port: u16,
     active: bool,
 }
 
@@ -638,6 +639,304 @@ impl Drop for TemporaryPostmaster<'_> {
             let _ = run(&commands::repair_stop_command(self.layout), false);
         }
     }
+}
+
+/// 一時の DB の接続規則（`hba_file`・`ident_file`）とログ。途中で落ちても残さない（Drop）。
+struct TemporaryRules {
+    hba: PathBuf,
+    ident: PathBuf,
+    log: PathBuf,
+    active: bool,
+}
+
+impl TemporaryRules {
+    fn paths(layout: &layout::Layout) -> Self {
+        let settings = PathBuf::from(layout.state_dir).join("settings");
+        Self {
+            hba: settings.join("repair.pg_hba.conf"),
+            ident: settings.join("repair.pg_ident.conf"),
+            log: settings.join("repair-db.log"),
+            active: false,
+        }
+    }
+
+    fn write(layout: &layout::Layout, ident_bytes: &[u8]) -> Result<Self, String> {
+        let mut rules = Self::paths(layout);
+        let _ = fs::remove_file(&rules.hba);
+        let _ = fs::remove_file(&rules.ident);
+        // 前の回の残り（リンクを含む）を消してから pg_ctl に作らせる。消せなければ止まる
+        match fs::remove_file(&rules.log) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!("一時の DB のログを消せない: {error}"));
+            }
+            _ => {}
+        }
+        rules.active = true;
+        fs::write(&rules.hba, commands::repair_hba_contents())
+            .map_err(|error| format!("一時の接続規則を書けない: {error}"))?;
+        fs::write(&rules.ident, ident_bytes)
+            .map_err(|error| format!("一時の利用者規則を書けない: {error}"))?;
+        Ok(rules)
+    }
+
+    /// この規則と手元の一時の番号で DB を起こす（D28）。
+    fn start<'a>(
+        &self,
+        layout: &'a layout::Layout,
+        trace: bool,
+    ) -> Result<TemporaryPostmaster<'a>, String> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")
+            .map_err(|error| format!("一時の番号を確保できない: {error}"))?;
+        let port = listener
+            .local_addr()
+            .map_err(|error| format!("一時の番号を読めない: {error}"))?
+            .port();
+        drop(listener);
+        run_detached(
+            &commands::repair_start_command(layout, &self.hba, &self.ident, &self.log, port),
+            trace,
+        )?;
+        Ok(TemporaryPostmaster {
+            layout,
+            port,
+            active: true,
+        })
+    }
+
+    fn finish(mut self) -> Result<(), String> {
+        fs::remove_file(&self.hba).map_err(|error| format!("一時の接続規則を消せない: {error}"))?;
+        fs::remove_file(&self.ident)
+            .map_err(|error| format!("一時の利用者規則を消せない: {error}"))?;
+        let _ = fs::remove_file(&self.log);
+        self.active = false;
+        Ok(())
+    }
+}
+
+impl Drop for TemporaryRules {
+    fn drop(&mut self) {
+        if self.active {
+            for path in [&self.hba, &self.ident, &self.log] {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+}
+
+/// 一時の DB の途中でインストーラごと止まった跡があれば、残った DB を止めて一時の規則を消す。
+/// 残したままだと、更新の戻しが DB のサービスを起こせない。
+fn discard_stale_temporary_database(layout: &layout::Layout, trace: bool) -> Result<(), String> {
+    let mut rules = TemporaryRules::paths(layout);
+    if !present(&rules.hba) {
+        return Ok(());
+    }
+    run_all(&commands::repair_cleanup_commands(layout), trace)?;
+    rules.active = true;
+    Ok(())
+}
+
+/// 対話の利用者を、一時の `ident_file` に書くバイト列にする。表せない名前はここで止まる（D9）。
+fn temporary_ident_bytes() -> Result<Vec<u8>, String> {
+    let account = whoami(&[])?.trim().to_owned();
+    if account.is_empty() {
+        return Err("実行した利用者を読めない".into());
+    }
+    console::repair_ident_bytes(&account)
+}
+
+/// 写しの役割の合言葉が設定に無ければ作って書き、設定にある値を返す（DB を触る前。D25（仮））。
+fn save_backup_password(settings_path: &Path) -> Result<String, String> {
+    let mut settings = read_settings(settings_path)?;
+    if let Some(updated) = backup_setup::with_role_password(&settings) {
+        write_settings(settings_path, &updated)?;
+        settings = updated;
+    }
+    backup_setup::role_password(&settings)
+        .map(ToOwned::to_owned)
+        .ok_or_else(|| "写しを取る役割の合言葉を設定に書けない".to_owned())
+}
+
+/// `postgresql.conf` に変更の要約の塊が無ければ足す。DB の置き場を書ける間に呼ぶ。
+fn append_backup_settings(layout: &layout::Layout, trace: bool) -> Result<(), String> {
+    let conf = PathBuf::from(layout.db_dir).join("postgresql.conf");
+    let current =
+        fs::read_to_string(&conf).map_err(|error| format!("DB の設定を読めない: {error}"))?;
+    if let Some(updated) = backup_setup::with_backup_settings(&current) {
+        fs::write(&conf, updated).map_err(|error| format!("DB の設定を書けない: {error}"))?;
+        if trace {
+            terminal_line("result=ok append postgresql.conf backup settings", false);
+        }
+    }
+    Ok(())
+}
+
+/// 試験の組み立てだけ: 写しの役割を作った直後に止まる（`ASHIATO_SETUP_TEST_STOP_AT=after-backup-role`）。
+/// 「役割はあるのに合言葉が設定に無い」形を残すために、合言葉を設定から外してから止まる。
+fn test_stop_after_backup_role(settings_path: &Path) -> Result<(), String> {
+    if test_hook!("STOP_AT").as_deref() != Some("after-backup-role") {
+        return Ok(());
+    }
+    let mut settings = read_settings(settings_path)?;
+    if let Some(object) = settings.as_object_mut() {
+        object.remove(backup_setup::PASSWORD_KEY);
+    }
+    write_settings(settings_path, &settings)?;
+    Err("写しを取る役割を作った直後に停止しました".into())
+}
+
+/// バックアップの組の置き場を、無ければ状態の置き場の権限を継ぐ形で作る（D19）。
+fn ensure_backup_sets(layout: &layout::Layout, invoking: &str, trace: bool) -> Result<(), String> {
+    let acl = commands::backup_sets_acl_commands(layout, invoking);
+    run(&acl.grant, trace)?;
+    let directory = Path::new(layout.backup_sets_dir);
+    let made = match fs::create_dir(directory) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(format!("バックアップの置き場を作れない: {error}")),
+    }
+    .and_then(|created| {
+        ensure_real_directory(directory)?;
+        if created {
+            run(&acl.own, trace)?;
+        }
+        Ok(())
+    });
+    // 作れなくても、足した権限は外す
+    let revoked = run(&acl.revoke, trace);
+    made.and(revoked)
+}
+
+/// いまある DB に、変更の要約の設定と写しを取る役割を整える（走らせ直しと更新。D25（仮））。
+/// 落ちても一時の入口は残さず、DB（と、動いていたサーバ）をいつもの形で起こし直す。
+fn configure_backup_database(
+    layout: &layout::Layout,
+    invoking: &str,
+    owner: &str,
+    trace: bool,
+) -> Result<(), String> {
+    // 何かを止める・書く前に、利用者の名前を表せるかを見る
+    let ident_bytes = temporary_ident_bytes()?;
+    let server_was_running = service_running(layout.server_service);
+    let result = run_backup_database_steps(layout, invoking, owner, &ident_bytes, trace);
+    if result.is_err() {
+        if let Err(error) = ensure_running(layout.db_service, trace) {
+            terminal_line(&format!("DB を起こし直せない: {error}"), true);
+        }
+        if server_was_running {
+            if let Err(error) = ensure_running(layout.server_service, trace) {
+                terminal_line(&format!("サーバを起こし直せない: {error}"), true);
+            }
+        }
+    }
+    result.map_err(|error| format!("写しを取る役割を整えられない: {error}"))
+}
+
+fn run_backup_database_steps(
+    layout: &layout::Layout,
+    invoking: &str,
+    owner: &str,
+    ident_bytes: &[u8],
+    trace: bool,
+) -> Result<(), String> {
+    use backup_setup::Step;
+    let settings_path = commands::settings_path(layout);
+    let mut password = String::new();
+    // 途中で落ちたときは宣言の逆の順に片付く（一時の DB を止める → 一時の規則を消す → 一時の書きを外す）
+    let mut database_write = None;
+    let mut rules: Option<TemporaryRules> = None;
+    let mut postmaster: Option<TemporaryPostmaster> = None;
+    for step in backup_setup::steps() {
+        match step {
+            Step::SavePassword => password = save_backup_password(&settings_path)?,
+            Step::StopServices => {
+                run(
+                    &commands::stop_service_and_wait_command(layout.server_service),
+                    trace,
+                )?;
+                run(
+                    &commands::stop_service_and_wait_command(layout.db_service),
+                    trace,
+                )?;
+                run_all(&commands::repair_cleanup_commands(layout), trace)?;
+            }
+            Step::GrantDatabaseWrite => {
+                database_write = Some(DatabaseWrite::grant(layout, invoking, owner, trace)?);
+            }
+            Step::AppendDatabaseSettings => append_backup_settings(layout, trace)?,
+            Step::WriteTemporaryRules => {
+                rules = Some(TemporaryRules::write(layout, ident_bytes)?);
+            }
+            Step::StartTemporaryDatabase => {
+                let rules = rules.as_ref().ok_or("一時の接続規則が無い")?;
+                postmaster = Some(rules.start(layout, trace)?);
+            }
+            Step::ApplyRole => {
+                let port = postmaster.as_ref().ok_or("一時の DB が起きていない")?.port;
+                apply_backup_role(layout, &password, port, trace)?;
+                test_stop_after_backup_role(&settings_path)?;
+            }
+            Step::StopTemporaryDatabase => {
+                if let Some(postmaster) = postmaster.take() {
+                    postmaster.finish(trace)?;
+                }
+            }
+            Step::RemoveTemporaryRules => {
+                if let Some(rules) = rules.take() {
+                    rules.finish()?;
+                }
+            }
+            Step::RevokeDatabaseWrite => {
+                if let Some(database_write) = database_write.take() {
+                    database_write.finish(trace)?;
+                }
+            }
+            Step::StartDatabase => {
+                ensure_running(layout.db_service, trace)?;
+                if !wait_for_database(layout, layout.db_port, Duration::from_secs(120)) {
+                    return Err("PostgreSQL が起動しない".into());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 一時の DB に管理者として入り（`sspi`。合言葉は使わない）、写しの役割の SQL を流す。
+fn apply_backup_role(
+    layout: &layout::Layout,
+    password: &str,
+    port: u16,
+    trace: bool,
+) -> Result<(), String> {
+    let command = backup_setup::role_command(layout, port);
+    let mut child = Command::new(&command.program)
+        .args(&command.args)
+        .env(backup_setup::PASSWORD_ENV, password)
+        .env_remove("PGPASSFILE")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("同梱 psql を起こせない: {error}"))?;
+    child
+        .stdin
+        .take()
+        .ok_or_else(|| "psql の入力を開けない".to_owned())?
+        .write_all(backup_setup::role_sql().as_bytes())
+        .map_err(|error| format!("DB 役割 SQL を渡せない: {error}"))?;
+    let output = child
+        .wait_with_output()
+        .map_err(|error| format!("psql が終わらない: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "写しを取る役割を作れない: {}",
+            output_tail(&output)
+        ));
+    }
+    if trace {
+        terminal_line(&format!("result=ok {} <stdin>", command.line()), false);
+    }
+    Ok(())
 }
 
 /// `initdb` の一時の合言葉のファイル。管理者と SYSTEM だけの置き場（`admin_only_staging_dir`）に作り、
@@ -969,6 +1268,7 @@ fn copy_atomically(from: &Path, to: &Path) -> std::io::Result<()> {
 fn run_psql(
     layout: &layout::Layout,
     generated: &secrets::InstallSecrets,
+    backup_password: &str,
     port: u16,
     trace: bool,
 ) -> Result<(), String> {
@@ -977,6 +1277,8 @@ fn run_psql(
     let admin_after = secrets::new_admin_password();
     for (database, script) in [
         ("postgres", commands::create_database_sql().as_bytes()),
+        // 写しを取る役割。管理者の合言葉を置き直す前に流す（ST30 D25（仮））
+        ("postgres", backup_setup::role_sql().as_bytes()),
         (
             "ashiato",
             include_bytes!("../../../tools/db-roles.sql").as_slice(),
@@ -989,6 +1291,7 @@ fn run_psql(
             .env("ADMIN_PW", &admin_after)
             .env("OWNER_PW", &generated.owner_password)
             .env("APP_PW", &generated.app_password)
+            .env(backup_setup::PASSWORD_ENV, backup_password)
             .env_remove("PGPASSFILE")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -1455,7 +1758,7 @@ fn test_pause_at(layout: &layout::Layout, stage: &str) {
 fn update_install_attempt(
     layout: &layout::Layout,
     installed: &str,
-    _identity: &Identity,
+    identity: &Identity,
     trace: bool,
 ) -> Result<(), String> {
     let run_id = update_plan::update_run_id(SystemTime::now(), std::process::id());
@@ -1595,6 +1898,12 @@ fn update_install_attempt(
         "starting",
         &backup,
     )?;
+    // 移行の後・新しい版のサーバを起こす前に、変更の要約の設定と写しの役割を整える（ST30 D25（仮））。
+    // 落ちたら移行の失敗と同じく前の版へ戻る
+    ensure_backup_sets(layout, &identity.invoking, trace)?;
+    let owner_sid =
+        state::owner_sid_for_rerun(settings["ASHIATO_OWNER_SID"].as_str(), &identity.owner);
+    configure_backup_database(layout, &identity.invoking, owner_sid, trace)?;
     run_all(
         &update_plan::start_disabled_service_commands(layout.server_service),
         trace,
@@ -1741,6 +2050,7 @@ fn rollback(layout: &layout::Layout, trace: bool) -> Result<(), String> {
         &commands::stop_service_and_wait_command(layout.db_service),
         trace,
     )?;
+    discard_stale_temporary_database(layout, trace)?;
     let run_id = state["run_id"].as_str().unwrap_or_default();
     let to_version = state["to_version"].as_str().unwrap_or_default();
     let move_finished = state["program_moved"].as_bool() == Some(true);
@@ -2568,6 +2878,7 @@ fn install(
                 terminal_line("result=ok append postgresql.conf", false);
             }
         }
+        append_backup_settings(layout, trace)?;
         database_write.finish(trace)?;
     }
 
@@ -2615,6 +2926,13 @@ fn install(
         }
     }
 
+    // バックアップの組の置き場。DB をいまあるまま使う回は、ここで変更の要約の設定と写しの役割を
+    // 整える（初めて作る回は (4) の設定と (7) の役割。ST30 D25（仮））
+    ensure_backup_sets(layout, &identity.invoking, trace)?;
+    if !init_database {
+        configure_backup_database(layout, &identity.invoking, &owner, trace)?;
+    }
+
     // (6) DB の開始。待ち受けが開いても回復の途中は接続を断るので、pg_isready が受け付けるまで待つ
     ensure_running(layout.db_service, trace)?;
     if !wait_for_database(layout, layout.db_port, Duration::from_secs(120)) {
@@ -2626,11 +2944,13 @@ fn install(
 
     // (7) 役割
     if init_database {
-        run_psql(layout, &generated, layout.db_port, trace)?;
+        let backup_password = save_backup_password(&settings_path)?;
+        run_psql(layout, &generated, &backup_password, layout.db_port, trace)?;
         fs::write(&roles_marker, b"ok")
             .map_err(|error| format!("役割の完了記録を書けない: {error}"))?;
         db::remove_pwfile(&initdb_marker)
             .map_err(|error| format!("initdb を始めた印を消せない: {error}"))?;
+        test_stop_after_backup_role(&settings_path)?;
     }
 
     // (8) 移行（失敗したらサーバを開始しない）
@@ -2934,13 +3254,9 @@ fn repair(
             "repair は要りません。インストールを走らせ直すか password を使ってください。".into(),
         );
     }
-    let account = whoami(&[])?.trim().to_owned();
-    if account.is_empty() {
-        return Err("実行した利用者を読めない".into());
-    }
     // PostgreSQL は SSPI の利用者名を ANSI のコード頁のバイト列で受け取る（D9）。表せない名前なら、
     // サービスを止める・一時の書きを足す前に止まる（review/code.md R2）
-    let ident_bytes = console::repair_ident_bytes(&account)?;
+    let ident_bytes = temporary_ident_bytes()?;
     run(
         &commands::stop_service_and_wait_command(layout.server_service),
         trace,
@@ -2955,24 +3271,16 @@ fn repair(
     // 今回の管理者に、設定と DB の置き場の一時の書きを足す（前の回の残りは `/reset` で消える。D21・D28）
     let temporary = TemporaryWrite::grant(layout, &invoking, trace)?;
     let database_write = DatabaseWrite::grant(layout, &invoking, &owner, trace)?;
-    let hba = state_root.join("settings").join("repair.pg_hba.conf");
-    let ident = state_root.join("settings").join("repair.pg_ident.conf");
-    let _ = fs::remove_file(&hba);
-    let _ = fs::remove_file(&ident);
-    let repair_log = state_root.join("settings").join("repair-db.log");
-    // 前の回の残り（リンクを含む）を消してから pg_ctl に作らせる。消せなければ止まる
-    match fs::remove_file(&repair_log) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            return Err(format!("repair の一時のログを消せない: {error}"));
-        }
-        _ => {}
-    }
     let generated = secrets::new_install_secrets();
     let repair_settings = state_root.join("settings").join("server.json.repair");
+    // 作り直す秘密には、写しを取る役割の合言葉も入る（ST30 D25（仮））
+    let new_settings = generated.settings_json(layout, profile, downloads, &owner);
+    let new_settings = backup_setup::with_role_password(&new_settings).unwrap_or(new_settings);
+    let backup_password =
+        backup_setup::role_password(&new_settings).ok_or("写しを取る役割の合言葉を作れない")?;
     fs::write(
         &repair_settings,
-        serde_json::to_vec_pretty(&generated.settings_json(layout, profile, downloads, &owner))
-            .map_err(|error| error.to_string())?,
+        serde_json::to_vec_pretty(&new_settings).map_err(|error| error.to_string())?,
     )
     .map_err(|error| format!("repair の設定を書けない: {error}"))?;
     let repair_owner_settings = stage_owner_settings(
@@ -2980,35 +3288,22 @@ fn repair(
         &generated.owner_settings_json(layout),
         trace,
     )?;
-    fs::write(&hba, commands::repair_hba_contents())
-        .map_err(|error| format!("一時の接続規則を書けない: {error}"))?;
-    fs::write(&ident, ident_bytes)
-        .map_err(|error| format!("一時の利用者規則を書けない: {error}"))?;
-    let listener = std::net::TcpListener::bind("127.0.0.1:0")
-        .map_err(|error| format!("一時の番号を確保できない: {error}"))?;
-    let temporary_port = listener
-        .local_addr()
-        .map_err(|error| format!("一時の番号を読めない: {error}"))?
-        .port();
-    drop(listener);
-    run_detached(
-        &commands::repair_start_command(layout, &hba, &ident, &repair_log, temporary_port),
+    let rules = TemporaryRules::write(layout, &ident_bytes)?;
+    // ここから先で落ちても、一時の DB（上がった利用者を信じる接続規則で動く）を残さない（review R52）
+    let temporary_postmaster = rules.start(layout, trace)?;
+    run_psql(
+        layout,
+        &generated,
+        backup_password,
+        temporary_postmaster.port,
         trace,
     )?;
-    // ここから先で落ちても、一時の DB（上がった利用者を信じる接続規則で動く）を残さない（review R52）
-    let temporary_postmaster = TemporaryPostmaster {
-        layout,
-        active: true,
-    };
-    run_psql(layout, &generated, temporary_port, trace)?;
     if test_hook!("STOP_AT").as_deref() == Some("repair-roles") {
         return Err("repair の役割の段で停止しました".into());
     }
     temporary_postmaster.finish(trace)?;
     database_write.finish(trace)?;
-    fs::remove_file(&hba).map_err(|error| format!("一時の接続規則を消せない: {error}"))?;
-    fs::remove_file(&ident).map_err(|error| format!("一時の利用者規則を消せない: {error}"))?;
-    let _ = fs::remove_file(&repair_log);
+    rules.finish()?;
     // 役割を作り直したので、走らせ直しでは役割を再実行せず、通常の (5)〜(13) を通す（D27）。完了記録を先に書き、
     // 設定を最後に置く —— 設定を置いた後・記録の前に落ちると、走らせ直しが記録の入った DB を「役割の前の DB」と
     // 読む（review R40）。移行の完了記録は書かない（あればそのまま、無ければ走らせ直しが移行を当てる）。

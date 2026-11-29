@@ -196,6 +196,11 @@ check_windows_contents() {
   grep -Fxq 'ashiato-updater.exe' <<<"$entries" || die "Windows の zip に更新係が無い"
   grep -Fxq 'db-roles.sql' <<<"$entries" || die "Windows の zip に db-roles.sql が無い"
   grep -Eq '^pgsql/bin/postgres\.exe$' <<<"$entries" || die "Windows の zip に PostgreSQL が無い"
+  # 毎日と毎週のバックアップを取る・組み直す道具（ST30）。pg_verifybackup は同じ場所の pg_waldump が要る
+  local tool
+  for tool in pg_basebackup pg_combinebackup pg_verifybackup pg_waldump; do
+    grep -Fxq "pgsql/bin/$tool.exe" <<<"$entries" || die "Windows の zip に pgsql/bin/$tool.exe が無い"
+  done
   # 同梱の PostgreSQL（EDB の MSVC の組み立て）が要る VC の実行時の DLL。まっさらな Windows には無い（D33（仮）・review R28）
   local crt
   for crt in vcruntime140.dll msvcp140.dll; do
@@ -404,6 +409,8 @@ self_test() {
     printf 'https://api.github.com/repos/rai-256/ashiato/releases?per_page=20\n' >> "$stage/ashiato-updater.exe"
     cp "$stamp_file" "$stage/pgsql/bin/postgres.exe"
     : >"$stage/pgsql/bin/vcruntime140.dll"; : >"$stage/pgsql/bin/msvcp140.dll"
+    : >"$stage/pgsql/bin/pg_basebackup.exe"; : >"$stage/pgsql/bin/pg_combinebackup.exe"
+    : >"$stage/pgsql/bin/pg_verifybackup.exe"; : >"$stage/pgsql/bin/pg_waldump.exe"
     cp "$root/tools/db-roles.sql" "$stage/db-roles.sql"
     cp "$work/LICENSE" "$work/SOURCE.txt" "$stage/"
     { fake_notices; printf '\n%s\n' '== PostgreSQL' 'PostgreSQL Database Management System' '== Microsoft Visual C++ Runtime'; } >"$stage/THIRD-PARTY-NOTICES.txt"
@@ -617,6 +624,15 @@ self_test() {
   if output=$(check_windows_contents "$out/nocrt-windows.zip" 2>&1); then return 1; fi
   grep -Fq 'pgsql/bin/vcruntime140.dll が無い' <<<"$output" || return 1
   rm -f "$out/nocrt-windows.zip"
+  # バックアップの道具が 1 つでも無い zip は落ちる（ST30）
+  local missing_tool
+  for missing_tool in pg_basebackup pg_combinebackup pg_verifybackup pg_waldump; do
+    rm -rf "$nocrt"; mkdir -p "$nocrt"
+    (cd "$nocrt" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip" && rm -f "pgsql/bin/$missing_tool.exe" && zip -q -r "$out/nocrt-windows.zip" .)
+    if output=$(check_windows_contents "$out/nocrt-windows.zip" 2>&1); then die "$missing_tool の無い Windows zip を通した"; fi
+    grep -Fq "pgsql/bin/$missing_tool.exe が無い" <<<"$output" || { echo "$output"; die "$missing_tool 以外の理由で落ちた"; }
+    rm -f "$out/nocrt-windows.zip"
+  done
   echo "== Scenario: インストーラとサーバの版番号はそろう"
   local windows_name="ashiato-server-$v-windows-x86_64.zip" windows_saved="$work/windows-saved.zip"
   cp "$out/$windows_name" "$windows_saved"

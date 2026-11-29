@@ -144,6 +144,11 @@ pub fn new_admin_password() -> String {
     secret()
 }
 
+/// 写しを取る役割（`ashiato_backup`）の合言葉。ほかの秘密と同じく OS の暗号の乱数で作る。
+pub fn new_role_password() -> String {
+    secret()
+}
+
 fn secret() -> String {
     let mut bytes = [0_u8; 32];
     OsRng.fill_bytes(&mut bytes);
