@@ -90,3 +90,24 @@ HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始め
 - 結論: 申告と実測が一致しない（6 件。R1〜R6）。tasks.md の検証コマンドは全部 rc=0 で、本数も下限を超える。本体の HEAD での `cargo test -p ashiato-server` も、絞らずに走らせて rc=0。ずれは、本人の Q7 の答えと D18 の読み方の間（R1）、検証が守る範囲（R2・R3・R4）、CI 待ちの `[x]`（R5）、申し送り先の無い決定（R6）から出た
 - 確かめた範囲: 12 Task の検証コマンドを全部同じ字面で走らせた（cargo の `st30_*`・`purge_compaction`、Windows 向け clippy、check-artifacts・licenses・vulns・openapi・log-private・scheduled-clock・ng-observations・`backup-install.sh --self-test`、本物の `postgres:17` での `backup-roundtrip.sh` 9 本、`check_scenarios.py`）。複製で本人の決定の定数 10 個と `POLL` を 1 つずつ変えた。壁時計を読むコードを足して検査が落ちるか試し、時計がずれたままの 2 回目の回を、本番の種類（完全）と試験の道具の種類の両方で観測した。手 7 は 7.1 の訂正を本体で壊して戻した。Scenario の印は 6 本を抜き出して読んだ
 - 見ていない範囲: 本物の `pg_basebackup` が `db/` に書く中身（合言葉が無いことは偽の道具でしか見ていない）。`check-log-private.sh` を壊して走らせること。Windows の本物（CI の `install-windows`。ACL・サービスのアカウント・exFAT・同梱の `pg_*.exe`・VHD のドライブ）。112 本の印のうち抜き出した 6 本の外は、試験が主張を観測しているかを 1 本ずつは読んでいない。外付けを抜き差しする実機。長時間の運用（37 日分が溜まった置き場の大きさ）
+
+## security review（4de6689..851ef01）
+
+見た経路:
+- `GET /backup-status` → `api_router` の `route_layer(access_log::middleware)`（crates/server/src/lib.rs:4527）→ 資格情報なしは 401・収集アプリの token は 403（`COLLECTOR_ALLOWED` に無い。collector_scope.rs:6）・`credential_exempt` にも無い → `status::get` が返すのは時刻・数・大きさ・閉じた語だけ（4）
+- 状態の口の `missing_archive_copies` → DB の `stored_path` を `try_exists` するだけで、場所は応答にもログにも出ない（status.rs:171〜218）（3）
+- 写しの役割の合言葉: installer の `secrets::new_role_password`（OS の乱数）→ `server.json` → `BackupConfig.password`（`Debug` は出さない。run.rs:150）→ `pg_basebackup` に `PGPASSWORD` の環境で渡し、引数に載せず、出力は捨てる（run.rs:1166〜1191）。`psql` には `\getenv` で渡す（backup_setup.rs:13・48）（2）
+- ログの行: `backup*` の kind はどれも閉じた語・件数だけで、場所・誤りの本文を持たない（run.rs:625〜760・908・985、mod.rs）。`st30_status_failure_carries_only_the_fixed_word` が誤りの本文の漏れを落とす（2）
+- `ashiato-setup backup-dir <フォルダ>` → `check_folder`（`\\`・ドライブの文字でない場所・状態とプログラムの置き場の中を断る）→ PowerShell へは `quoted`（曲がった引用符も重ねる）だけで入る → `Replace` はリンクを開かず、最終の場所と持ち主（管理者か SYSTEM か作った本人）を同じハンドルで確かめてから DACL を受け継ぎなしの 2 項目に替える（backup_dir.rs:36〜230、commands.rs:702〜760）（2）
+- 選んだ置き場への書き: サーバは `ashiato-backups`・`sets` を作らず、`place.json` の印（読めるのはサーバと本人だけ）が合うときだけ書く（design D34・run.rs `readable_chosen`）。ほかの利用者が別のフォルダを差し替えても印を作れない（2）
+- 手で戻す台本: 目録の場所に `""`・`.`・`..`・区切り・ドライブの文字があれば止まり、`depends_on` も名前 1 つだけを受ける（tools/backup-restore-files.sh の `read_manifest`・`chain_of`）（2）
+- 試験の組み立てだけの口（`backup` のサブコマンド・`ASHIATO_SERVER_TEST_BACKUP_*`）→ `cfg(ashiato_test_build)`（`ASHIATO_RELEASE=1` では立たない。build.rs:37〜40）→ 配る zip に字面が無いことを `check-artifacts.sh` が見る（2）
+- 既定の置き場 `C:\ProgramData\ashiato\backups\sets` は状態の置き場の ACL（サーバの書き・本人の読み）を受け継ぎ、本人は `db` もすでに読める（commands.rs:472〜490）ので、組を足しても読める者は増えない（2）
+- 依存: `sysinfo 0.37.2`（`default-features = false, features = ["disk"]`）。crates.io の正しい名前で、使うのはドライブの空きだけ（Cargo.lock:2730）（2）
+
+安全の決め手: `/backup-status` は `api_router` の中にあり、すべての経路に掛かる `access_log::middleware` の判定（ログインまたは収集アプリの一覧）を通る —— 確かさ 4。`scripts/quiet-run st30sec -- cargo test -p ashiato-server --lib st30_status_requires_the_web_login` が rc=0（1 passed）。資格情報なしで 401、収集アプリの token で 403、どちらの本文にも `last_success` が無い
+見ていない範囲: 本物の Windows での ACL の読み返し・`pg_hba.conf` の replication の行（同梱の PostgreSQL の既定と CI の `install-windows`。まだ走っていない。R5）・本物の `pg_basebackup` が組の `db/` に書く中身（設定と合言葉を写さないこと。D20）
+
+指摘なし
+
+範囲外: 組を戻すと、組を取った後に本文ごと消した記録が戻る（D17。本人の答えは Q6「受け入れて ST32・ST31 へ申し送る」。`docs/handoff/ST31.md`・`ST32.md` に書かれている）
