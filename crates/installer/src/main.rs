@@ -3244,7 +3244,8 @@ fn resolved_folder(folder: &str) -> Result<String, String> {
     Ok(resolved)
 }
 
-/// 何も作る前の確かめ（D37（仮））。選ぶ場所と、リンクを解いた場所を返す。
+/// 何も作る前の確かめ（D37（仮））。選ぶ場所と、リンクを解いた場所を返す。置き場を作る・権限を付けるのは
+/// 解いた場所で、後からリンクに差し替わればそこで止まる。
 fn check_backup_folder(layout: &layout::Layout, target: &str) -> Result<(String, String), String> {
     let folder = backup_dir::check_folder(target, layout)?;
     let drive_type = match test_hook!("DRIVE_TYPE") {
@@ -3295,7 +3296,6 @@ fn prepare_backup_place(
     trace: bool,
 ) -> Result<ChosenSets, String> {
     let path = backup_dir::chosen_sets_dir(layout, folder);
-    let acl = backup_dir::sets_acl_command(layout, &path, owner);
     let allow = backup_dir::sets_write_acl_command(layout, &path, owner, invoking);
     let mut created = Vec::new();
     let made = backup_dir::directories_to_make(layout, folder)
@@ -3318,9 +3318,11 @@ fn prepare_backup_place(
         clean_up_backup_place(&backup_dir::cleanup_steps(&created, &path, &allow));
         return Err(error);
     }
+    let existing = !created.contains(&path);
     let read_back = (|| {
-        read_output(&backup_dir::takeown_command(&path))?;
-        read_output(&acl)?;
+        read_output(&backup_dir::sets_acl_command(
+            layout, &path, owner, existing,
+        ))?;
         let default = read_output(&backup_dir::describe_acl_command(layout.backup_sets_dir))?;
         let chosen = match test_hook!("BACKUP_ACL") {
             Some(value) => value,
@@ -3342,6 +3344,8 @@ fn prepare_backup_place(
     if trace {
         terminal_line("result=ok backup-dir acl", false);
     }
+    // 持ち主は上で管理者にしたので、以後の書き換えは持ち主を問わない
+    let acl = backup_dir::sets_acl_command(layout, &path, owner, false);
     Ok(ChosenSets {
         path,
         created,
@@ -3394,7 +3398,7 @@ fn select_backup_dir(
     let temporary = TemporaryWrite::grant(layout, invoking, trace)?;
     let settings = read_settings(&settings_path)?;
     let place = match &folder {
-        Some((folder, _)) => {
+        Some((_, resolved)) => {
             let owner = match settings["ASHIATO_OWNER_SID"].as_str() {
                 Some(owner) if backup_dir::is_sid(owner) => owner.to_owned(),
                 _ => owner_from_state_acl(layout)?,
@@ -3402,7 +3406,7 @@ fn select_backup_dir(
             // 比べる相手（既定の置き場）が無ければ作る
             ensure_backup_sets(layout, invoking, trace)?;
             Some(prepare_backup_place(
-                layout, folder, &owner, invoking, trace,
+                layout, resolved, &owner, invoking, trace,
             )?)
         }
         None => None,
