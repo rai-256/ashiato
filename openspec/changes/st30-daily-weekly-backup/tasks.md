@@ -75,7 +75,7 @@
 
 ## Task 6: 状態の口 `GET /backup-status` とログ
 
-- [ ] 6.1 `crates/server/src/backup/status.rs` と `lib.rs` の画面の口の並びに `GET /backup-status` を足す（D16・D28（仮））: `status.json` と組の目録から、spec の欄（最後の成功・最後の失敗・組の数と大きさ・消さなかった回・写しの無い書庫の確認待ちの数（DB の確認待ちの行のうち、書庫の写しの置き場にファイルが無いもの））を返す。失敗と消さなかった理由は spec の閉じた語だけ。ログの 1 行も同じ語（`kind = "backup"`）。`docs/openapi.json` を作り直す。
+- [x] 6.1 `crates/server/src/backup/status.rs` と `lib.rs` の画面の口の並びに `GET /backup-status` を足す（D16・D28（仮））: `status.json` と組の目録から、spec の欄（最後の成功・最後の失敗・組の数と大きさ・消さなかった回・写しの無い書庫の確認待ちの数（DB の確認待ちの行のうち、書庫の写しの置き場にファイルが無いもの））を返す。失敗と消さなかった理由は spec の閉じた語だけ。ログの 1 行も同じ語（`kind = "backup"`）。`docs/openapi.json` を作り直す。
   試験（`st30_tests.rs`・名前は `st30_status_`）: `// Scenario: 取れた後に状態を読むと最後の時刻と種類が出る`・`// Scenario: 状態の組の数と大きさの合計は、置き場の組と合う`・`// Scenario: ログインしていなければ状態を読めない`・`// Scenario: 失敗の状態とログは決まった語だけを持つ`（偽の道具に DB の誤りの本文と記録の値に似た文字を標準エラーへ出させる）・`// Scenario: 取れた回・失敗した回・消さなかった回は、ログに 1 行ずつ残る`。`status.json` が壊れている・1 MB を超えるときに欄が `null` になることを 1 本
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st30_status_ && test "$(cargo test -p ashiato-server st30_status_ -- --list 2>/dev/null | grep -c ": test$")" -ge 6'` rc=0 / `./tools/check-openapi.sh` rc=0 / `tools/check-log-private.sh` rc=0
 
