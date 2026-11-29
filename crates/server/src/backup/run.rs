@@ -914,6 +914,13 @@ async fn take(
             "置き場の中のリンクは写さない"
         );
     }
+    if files.skipped_names > 0 {
+        tracing::warn!(
+            kind = "backup_skipped_names",
+            count = files.skipped_names,
+            "名前が UTF-8 でないファイルは写さない"
+        );
+    }
 
     let manifest = SetManifest {
         kind,
@@ -1306,7 +1313,7 @@ pub async fn run_command(args: impl Iterator<Item = String>) -> anyhow::Result<(
         .max_connections(1)
         .connect(&url)
         .await?;
-    let clock: Clock = std::sync::Arc::new(Utc::now);
+    let clock: Clock = std::sync::Arc::new(Utc::now); // wall-clock-ok: 試験の組み立てだけの口が壁時計を差し込む
     match run_once(&pool, &config, requested, &clock).await {
         Ok(set) => {
             io::stdout().write_all(format!("{}\n", set.name.as_str()).as_bytes())?;

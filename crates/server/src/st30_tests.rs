@@ -412,6 +412,26 @@ fn st30_media_does_not_follow_links() {
     assert_eq!(full.manifest.skipped_links, 2);
 }
 
+// code.md R10: 名前が UTF-8 でないファイルが 1 つあっても回の全部を失敗にせず、そのファイルだけを写さずに数える
+#[cfg(unix)]
+#[test]
+fn st30_media_name_that_is_not_utf8_is_skipped_and_counted() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let p = Places::new();
+    put(&p.media(), "a.jpg", b"kept");
+    let odd = std::ffi::OsStr::from_bytes(b"bad-\xff.jpg");
+    fs::write(p.media().join(odd), b"odd").unwrap();
+    fs::create_dir_all(p.media().join(std::ffi::OsStr::from_bytes(b"dir-\xfe"))).unwrap();
+
+    let full = p.full("1-full", None);
+
+    assert_eq!(paths(&full.manifest.media.files), ["a.jpg"]);
+    assert_eq!(full.manifest.skipped_names, 2);
+    assert_eq!(fs::read(full.dir.join("media/a.jpg")).unwrap(), b"kept");
+    let bytes = crate::backup::files::unshared_bytes(Some(&p.media()), None, None, None).unwrap();
+    assert_eq!(bytes, 4);
+}
+
 // Scenario: 途中で止まった回の続きは、写し終えた原本を写し直さない
 #[test]
 fn st30_media_resume_keeps_finished_files() {
@@ -2003,8 +2023,14 @@ mod sched {
 
         /// 壁時計を `at` にして、`tokio` の時計を見直し 1 回分進める。
         pub(super) async fn tick(&mut self, at: DateTime<Utc>) {
+            self.tick_after(at, POLL).await;
+        }
+
+        /// 壁時計を `at` にして、`tokio` の時計を `wait` だけ進め、次の見直しを待つ（`wait` が見直しの間より
+        /// 短ければ見直しは来ず、待ちが落ちる）。
+        async fn tick_after(&mut self, at: DateTime<Utc>, wait: Duration) {
             *self.site.now.lock().unwrap() = at;
-            pass(POLL).await;
+            pass(wait).await;
             self.reviewed().await;
         }
 
@@ -2112,7 +2138,10 @@ mod sched {
         let mut server = Server::boot(&site, "2026-11-30T01:00:00").await;
         assert_eq!(folder_count(&site), 1);
 
-        server.tick(jst("2026-11-30T09:00:00")).await;
+        // 「次の見直し（1 分以内）」: `tokio` の時計を 1 分だけ進めて見直しが来る（code.md R4）
+        server
+            .tick_after(jst("2026-11-30T09:00:00"), Duration::from_secs(60))
+            .await;
 
         assert_eq!(taken_at(&sets(&site))[1..], [jst("2026-11-30T09:00:00")]);
     }
@@ -3276,6 +3305,34 @@ mod place {
             .all(|pair| pair[1] - pair[0] >= TimeDelta::hours(1)));
         assert!(taken_in(&chosen).is_empty());
         assert_eq!(taken_in(&site.sets_dir()).len(), 1);
+    }
+
+    // code.md R12: その日の上限まで失敗した後は、選んだ置き場に試しのファイルを毎分は書かない（1 時間に 1 回まで）
+    #[tokio::test]
+    async fn st30_place_daily_limit_does_not_write_test_every_minute() {
+        let site = Site::new().await;
+        let chosen = choose(&site, "keep", FIRST);
+        site.tool_file("mode", "copy-fail");
+        let _hold = freeze();
+        let mut server = through_two_oclock(&site, "2026-11-30").await;
+        server.run_until("2026-11-30T04:00:00").await;
+        assert_eq!(site.calls("pg_basebackup").len(), 3);
+        // 試しのファイルを書く前に、前の残りを消す。置いた残りが消えたら試した
+        let leftover = chosen.join("write-test.tmp");
+        let mut tests = 0;
+        let mut now = jst("2026-11-30T04:00:00");
+        while now < jst("2026-11-30T23:59:00") {
+            fs::write(&leftover, b"left").unwrap();
+            now += TimeDelta::minutes(1);
+            server.tick(now).await;
+            if !leftover.exists() {
+                tests += 1;
+            }
+        }
+
+        assert!(tests <= 20, "試しのファイルを {tests} 回書いた");
+        assert_eq!(site.calls("pg_basebackup").len(), 3);
+        assert!(taken_in(&site.sets_dir()).is_empty());
     }
 
     /// `from` の 2:00 から `days` 日、毎日 1 回ずつ（日曜は完全で）取る。

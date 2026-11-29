@@ -81,12 +81,16 @@ pub(crate) async fn watch(
         clock,
         booted_at,
     };
+    let mut write_tested = None;
     loop {
-        schedule.review(&mut failures).await;
+        schedule.review(&mut failures, &mut write_tested).await;
         reviewed();
         tokio::time::sleep(POLL).await;
     }
 }
+
+/// 取らない判定の間に、選んだ置き場へ試しのファイルを書く間（code.md R12。D43（仮））。
+const WRITE_TEST_INTERVAL: chrono::TimeDelta = chrono::TimeDelta::hours(1);
 
 /// 見直し 1 回に要るもの。
 struct Schedule {
@@ -142,20 +146,35 @@ async fn survey(config: BackupConfig) -> Option<Survey> {
 
 impl Schedule {
     /// 今取るかを決め、取るなら 1 回取る。
-    async fn review(&self, failures: &mut Failures) {
+    async fn review(&self, failures: &mut Failures, write_tested: &mut Option<DateTime<Utc>>) {
         let Some(survey) = survey(self.config.clone()).await else {
             tracing::warn!(kind = "backup_sets_unreadable", "組の置き場を読めない");
             return;
         };
         let mut destination = survey.assumed;
         let mut decision = self.decide(&survey, destination, failures);
-        // 選んだ置き場に試しのファイルを書くのは、書けるかで結論が変わりうるときだけ
-        if destination.place == Place::Chosen
-            && !matches!(
-                decision,
-                Decision::Wait(Wait::Running | Wait::NotYetDue | Wait::DoneToday)
-            )
-        {
+        // 選んだ置き場に試しのファイルを書くのは、書けるかで結論が変わりうるときだけ。試した結果は
+        // 「選んだ置き場に取る」（いまの判定）か「届かないので既定の置き場に取る」のどちらかなので、
+        // いまの判定が待つなら、既定の置き場に取る判定になるときだけ、それも 1 時間に 1 回だけ試す
+        // （その日の上限・失敗の後の間・更新や書き直しの途中に、選んだドライブへ毎分書かない。code.md R12）
+        let now = (self.clock)();
+        let write_test = destination.place == Place::Chosen
+            && (matches!(decision, Decision::Take(_))
+                || (write_tested
+                    .is_none_or(|at: DateTime<Utc>| now < at || now - at >= WRITE_TEST_INTERVAL)
+                    && matches!(
+                        self.decide(
+                            &survey,
+                            Destination {
+                                place: Place::Default,
+                                chosen_unavailable: true,
+                            },
+                            failures,
+                        ),
+                        Decision::Take(_)
+                    )));
+        if write_test {
+            *write_tested = Some(now);
             let config = self.config.clone();
             let Ok(probed) = tokio::task::spawn_blocking(move || config.destination(true)).await
             else {

@@ -3277,6 +3277,23 @@ fn clean_up_backup_place(steps: &[backup_dir::Cleanup]) {
             backup_dir::Cleanup::Run(command) => drop(run(command, false)),
             // 印を書く前に断った回は、印が無い
             backup_dir::Cleanup::RemoveFile(path) => drop(fs::remove_file(path)),
+            // 前からあった印を前の中身に戻す。戻せなければ知らせる（設定の印と食い違ったまま）
+            backup_dir::Cleanup::RestoreFile(path, bytes) => {
+                let restored = match fs::remove_file(path) {
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+                    _ => fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(path)
+                        .and_then(|mut file| {
+                            file.write_all(bytes)?;
+                            file.sync_all()
+                        }),
+                };
+                if let Err(error) = restored {
+                    terminal_line(&format!("{path} を前の印に戻せない: {error}"), true);
+                }
+            }
             backup_dir::Cleanup::RemoveEmptyDirectory(path) => {
                 if let Err(error) = fs::remove_dir(path) {
                     terminal_line(&format!("この回に作った {path} を消せない: {error}"), true);
@@ -3352,11 +3369,35 @@ fn prepare_backup_place(
     })
 }
 
+/// 書き換える前の置き場の印。
+enum MarkBefore {
+    /// 印に触れる前に断った。
+    Untouched,
+    /// 印は無かった。
+    Absent,
+    /// 前の印の中身。
+    Was(Vec<u8>),
+}
+
 /// 置き場の印を新しく書く。書きの権限は書く間だけ足し、書けなくても外す。この回に作った置き場は、権限を
 /// 絞った後も空のはず（絞る前に置かれた物があれば、中の権限が残りうるので使わない）。
-fn write_place_mark(place: &ChosenSets, id: &str, trace: bool) -> Result<(), String> {
+/// 書き換える前の印を `before` に残す。後で断るとき戻すため（code.md R9）。
+fn write_place_mark(
+    place: &ChosenSets,
+    id: &str,
+    before: &mut MarkBefore,
+    trace: bool,
+) -> Result<(), String> {
     run(&place.allow, false)?;
     let mark = Path::new(&place.path).join(backup_dir::PLACE_MARK);
+    match fs::read(&mark) {
+        Ok(bytes) => *before = MarkBefore::Was(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => *before = MarkBefore::Absent,
+        Err(error) => {
+            run(&place.acl, false)?;
+            return Err(format!("置き場の印を読めない: {error}"));
+        }
+    }
     let empty_if_created = if place.created.contains(&place.path) {
         fs::read_dir(&place.path)
             .map_err(|error| format!("組の置き場を読めない: {error}"))
@@ -3408,6 +3449,11 @@ fn select_backup_dir(
     };
     let temporary = TemporaryWrite::grant(layout, invoking, trace)?;
     let settings = read_settings(&settings_path)?;
+    if let Some((folder, resolved)) = &folder {
+        // 組に写す元の置き場と重なる場所は、何も作る前に断る（code.md R11）
+        backup_dir::check_sources(folder, &settings)?;
+        backup_dir::check_sources(resolved, &settings)?;
+    }
     let place = match &folder {
         Some((_, resolved)) => {
             let owner = match settings["ASHIATO_OWNER_SID"].as_str() {
@@ -3422,6 +3468,7 @@ fn select_backup_dir(
         }
         None => None,
     };
+    let mut mark_before = MarkBefore::Untouched;
     let replaced = run(
         &commands::stop_service_and_wait_command(layout.server_service),
         trace,
@@ -3429,7 +3476,7 @@ fn select_backup_dir(
     .and_then(|()| {
         let id = backup_dir::new_mark_id();
         if let Some(place) = &place {
-            write_place_mark(place, &id, trace)?;
+            write_place_mark(place, &id, &mut mark_before, trace)?;
         }
         let chosen = folder
             .as_ref()
@@ -3438,11 +3485,22 @@ fn select_backup_dir(
     });
     if let Err(error) = replaced {
         if let Some(place) = &place {
-            clean_up_backup_place(&backup_dir::cleanup_steps(
-                &place.created,
-                &place.path,
-                &place.allow,
-            ));
+            let failed = |before| {
+                backup_dir::failed_mark_steps(
+                    &place.created,
+                    &place.path,
+                    &place.allow,
+                    &place.acl,
+                    before,
+                )
+            };
+            clean_up_backup_place(&match &mark_before {
+                MarkBefore::Untouched => {
+                    backup_dir::cleanup_steps(&place.created, &place.path, &place.allow)
+                }
+                MarkBefore::Absent => failed(None),
+                MarkBefore::Was(bytes) => failed(Some(bytes)),
+            });
         }
         if let Err(restart) = ensure_running(layout.server_service, trace) {
             terminal_line(&format!("サーバを起こし直せない: {restart}"), true);

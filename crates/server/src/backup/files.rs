@@ -55,6 +55,9 @@ pub struct FilesManifest {
     pub archive_copy: TreeManifest,
     /// 置き場の中にあって辿らなかったリンクの数。
     pub skipped_links: u64,
+    /// 名前が UTF-8 でないので写さなかったファイルとフォルダの数（D48（仮）。code.md R10）。
+    #[serde(default)]
+    pub skipped_names: u64,
 }
 
 /// 中身を共有する元にする、1 つ前の完全の組。
@@ -88,25 +91,26 @@ pub struct FilesStage<'a> {
 ///
 /// 前の回にファイルのあった置き場が見えないときは失敗にする（外したドライブを「全部消えた」と数えない）。
 pub fn copy_files(stage: &FilesStage<'_>) -> io::Result<FilesManifest> {
-    let mut skipped_links = 0;
+    let mut skipped = Skipped::default();
     let media = copy_tree(
         stage,
         MEDIA_SUBDIR,
         stage.media_dir,
         |m| &m.media,
-        &mut skipped_links,
+        &mut skipped,
     )?;
     let archive_copy = copy_tree(
         stage,
         ARCHIVE_COPY_SUBDIR,
         stage.archive_copy_dir,
         |m| &m.archive_copy,
-        &mut skipped_links,
+        &mut skipped,
     )?;
     Ok(FilesManifest {
         media,
         archive_copy,
-        skipped_links,
+        skipped_links: skipped.links,
+        skipped_names: skipped.names,
     })
 }
 
@@ -119,7 +123,7 @@ fn copy_tree(
     subdir: &str,
     source: Option<&Path>,
     tree_of: fn(&FilesManifest) -> &TreeManifest,
-    skipped_links: &mut u64,
+    skipped: &mut Skipped,
 ) -> io::Result<TreeManifest> {
     let previous = stage
         .previous
@@ -134,7 +138,7 @@ fn copy_tree(
         .map(|(dir, files)| (dir.as_path(), by_path(files)));
 
     let found = match source {
-        Some(root) => walk(root, skipped_links)?,
+        Some(root) => walk(root, skipped)?,
         None => None,
     };
     if found.is_none() && !previous.is_empty() {
@@ -247,7 +251,7 @@ pub fn unshared_bytes(
             continue;
         };
         let shared = shared.map(|files| by_path(files)).unwrap_or_default();
-        for (path, from) in walk(root, &mut 0)?.unwrap_or_default() {
+        for (path, from) in walk(root, &mut Skipped::default())?.unwrap_or_default() {
             let Some(size) = size_if_present(&from)? else {
                 continue;
             };
@@ -266,7 +270,10 @@ pub fn unshared_bytes(
 /// フォルダの下の普通のファイルの大きさの和。
 pub fn tree_bytes(root: &Path) -> io::Result<u64> {
     let mut total = 0_u64;
-    for path in walk(root, &mut 0)?.unwrap_or_default().into_values() {
+    for path in walk(root, &mut Skipped::default())?
+        .unwrap_or_default()
+        .into_values()
+    {
         total = total.saturating_add(size_if_present(&path)?.unwrap_or(0));
     }
     Ok(total)
@@ -280,9 +287,18 @@ fn size_if_present(path: &Path) -> io::Result<Option<u64>> {
     }
 }
 
+/// 歩いて写さなかったものの数。
+#[derive(Debug, Default)]
+struct Skipped {
+    links: u64,
+    names: u64,
+}
+
 /// 置き場の下の普通のファイルを、相対の場所の順に返す。置き場そのものが無ければ `None`。
 /// 直下の `.incoming` は見ない。リンクは辿らずに数える（置き場の外のものを組に入れない）。
-fn walk(root: &Path, skipped_links: &mut u64) -> io::Result<Option<BTreeMap<String, PathBuf>>> {
+/// 名前が UTF-8 でないファイルとフォルダは、目録に書けないので写さずに数える（1 つのために回の全部を
+/// 失敗にしない。D48（仮）。code.md R10）。
+fn walk(root: &Path, skipped: &mut Skipped) -> io::Result<Option<BTreeMap<String, PathBuf>>> {
     let mut found = BTreeMap::new();
     let mut pending = vec![(root.to_path_buf(), String::new())];
     while let Some((dir, prefix)) = pending.pop() {
@@ -299,12 +315,10 @@ fn walk(root: &Path, skipped_links: &mut u64) -> io::Result<Option<BTreeMap<Stri
         for entry in entries {
             let entry = entry?;
             let name = entry.file_name();
-            let name = name.to_str().ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "UTF-8 でない名前のファイルがある",
-                )
-            })?;
+            let Some(name) = name.to_str() else {
+                skipped.names += 1;
+                continue;
+            };
             if prefix.is_empty() && name == INCOMING {
                 continue;
             }
@@ -315,7 +329,7 @@ fn walk(root: &Path, skipped_links: &mut u64) -> io::Result<Option<BTreeMap<Stri
             };
             let relative = format!("{prefix}{name}");
             if file_type.is_symlink() {
-                *skipped_links += 1;
+                skipped.links += 1;
             } else if file_type.is_dir() {
                 pending.push((entry.path(), format!("{relative}/")));
             } else if file_type.is_file() {

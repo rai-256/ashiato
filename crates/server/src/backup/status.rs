@@ -59,6 +59,8 @@ pub enum BackupPlace {
 #[derive(Debug, Default, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct BackupSets {
     pub count: u64,
+    /// 組ごとのファイルの大きさの和（spec「状態の組の数と大きさの合計」）。完全の組どうしが共有する
+    /// 原本（ハードリンク）は組ごとに数えるので、ドライブで占める大きさより大きくなりうる（code.md R13）。
     pub bytes: u64,
 }
 

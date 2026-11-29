@@ -27,6 +27,22 @@ if [ -n "$all" ]; then
   exit 1
 fi
 
+# バックアップの予定（ST30 / tasks.md Global Constraints「予定は壁時計を直に読まない」。code.md R3）。
+# 時刻の型（chrono の DateTime）は差し込んだ時計の値を持つので使ってよい。断るのは壁時計を読む入口:
+# `::now`（`Utc::now` の別名も含む）・std の壁時計・`time` の crate の今・SQL の壁時計の関数。
+# 試験の組み立てだけの口のように壁時計を差し込む側の行は、同じ行の `// wall-clock-ok: <理由>` で外す。
+BACKUP_DIR=${BACKUP_SCHEDULE_DIR:-crates/server/src/backup}
+[ -d "$BACKUP_DIR" ] || { echo "  NG $BACKUP_DIR が無い"; exit 1; }
+wall='::now\b|SystemTime|UNIX_EPOCH|now_utc|now_local'
+backup_hits=$( { grep -nE "$wall" "$BACKUP_DIR"/*.rs || true; grep -niE "$sql" "$BACKUP_DIR"/*.rs || true; } \
+  | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' | grep -v 'wall-clock-ok:' | sort -u || true)
+if [ -n "$backup_hits" ]; then
+  echo "$backup_hits" | sed 's/^/  NG /'
+  echo "バックアップの予定が壁時計を読んでいる（差し込んだ時計を使う）: $BACKUP_DIR"
+  exit 1
+fi
+echo "バックアップの予定は壁時計を直に読まない OK"
+
 # 判定を通った後にだけ Scenario の行を出す（落ちるときに担保したと読めないように）
 # Scenario: 壁時計が戻っても取りに行く回数は変わらない
 echo "壁時計が戻っても取りに行く回数は変わらない: 枠は壁時計を読まない（読む入口が 0 件）"

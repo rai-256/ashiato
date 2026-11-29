@@ -267,6 +267,8 @@ pub fn same_acl(default_sddl: &str, chosen_sddl: &str) -> bool {
 pub enum Cleanup {
     Run(SetupCommand),
     RemoveFile(String),
+    /// 消してから、前の中身で書き直す（前からあった置き場の印を戻す。code.md R9）。
+    RestoreFile(String, Vec<u8>),
     /// 空のフォルダだけを消す（中に何かあれば残る）。
     RemoveEmptyDirectory(String),
 }
@@ -286,6 +288,63 @@ pub fn cleanup_steps(created: &[String], sets: &str, allow: &SetupCommand) -> Ve
             .map(|path| Cleanup::RemoveEmptyDirectory(path.clone())),
     );
     steps
+}
+
+/// 印を書き換え始めた後に断るときの片付け。`before` は書き換える前の印の中身（無かったなら `None`）。
+/// この回に作った置き場は [`cleanup_steps`] のまま。前からあった置き場は、印を前の中身に戻す（前に選んで
+/// いた置き場なら、設定の印と合ったままにする）か、前に無かったなら書いた印だけを消す。どちらも書きの権限は
+/// その間だけ足し、`acl` で元に戻す（code.md R9）。
+pub fn failed_mark_steps(
+    created: &[String],
+    sets: &str,
+    allow: &SetupCommand,
+    acl: &SetupCommand,
+    before: Option<&[u8]>,
+) -> Vec<Cleanup> {
+    if created.iter().any(|path| path == sets) {
+        return cleanup_steps(created, sets, allow);
+    }
+    let mark = join(sets, PLACE_MARK);
+    let undo = match before {
+        Some(bytes) => Cleanup::RestoreFile(mark, bytes.to_vec()),
+        None => Cleanup::RemoveFile(mark),
+    };
+    let mut steps = vec![Cleanup::Run(allow.clone()), undo, Cleanup::Run(acl.clone())];
+    steps.extend(cleanup_steps(created, sets, allow));
+    steps
+}
+
+/// 設定に書かれた、組に写す元の置き場（サーバが読む鍵。既定は状態の置き場の中なので [`check_folder`] が断る）。
+pub const SOURCE_KEYS: [(&str, &str); 2] = [
+    ("ASHIATO_MEDIA_DIR", "原本の置き場"),
+    ("ASHIATO_ARCHIVE_COPY_DIR", "書庫の写しの置き場"),
+];
+
+/// 選ぶフォルダの組の置き場（`<フォルダ>\ashiato-backups`）が、組に写す元の置き場の中になるか、元の置き場が
+/// その中にあれば断る（前の組を次の組に写し続ける・保持が元の置き場を消す。code.md R11）。
+pub fn check_sources(folder: &str, settings: &Value) -> Result<(), String> {
+    let backups = join(folder, "ashiato-backups");
+    let backups = components(&backups).unwrap_or_default();
+    let within = |outer: &[&str], inner: &[&str]| {
+        inner.len() >= outer.len()
+            && outer
+                .iter()
+                .zip(inner)
+                .all(|(a, b)| a.to_lowercase() == b.to_lowercase())
+    };
+    for (key, what) in SOURCE_KEYS {
+        let Some(source) = settings[key].as_str().filter(|value| !value.is_empty()) else {
+            continue;
+        };
+        let source = components(source).unwrap_or_default();
+        if source.is_empty() {
+            continue;
+        }
+        if within(&source, &backups) || within(&backups, &source) {
+            return Err(format!("{what}と重なる場所は選べません: {folder}"));
+        }
+    }
+    Ok(())
 }
 
 /// 読み返しが食い違えば、片付けの手順を返す。
@@ -726,6 +785,62 @@ mod tests {
                 r"E:\keep\ashiato-backups".to_owned()
             )]
         );
+    }
+
+    // code.md R9: 印を書き換えた後に設定を書けなければ、前からあった置き場の印を前の中身に戻す
+    #[test]
+    fn st30_backupdir_failed_selection_restores_the_previous_mark() {
+        let layout = release();
+        let allow = sets_write_acl_command(&layout, SETS, OWNER, ADMIN);
+        let acl = sets_acl_command(&layout, SETS, OWNER, None);
+        let before = mark_json("0123456789abcdef0123456789abcdef");
+        let mark = format!(r"{SETS}\place.json");
+        assert_eq!(
+            failed_mark_steps(&[], SETS, &allow, &acl, Some(&before)),
+            vec![
+                Cleanup::Run(allow.clone()),
+                Cleanup::RestoreFile(mark.clone(), before.clone()),
+                Cleanup::Run(acl.clone()),
+            ]
+        );
+        // 前に印が無かった置き場: 書いた印だけを消す（組とフォルダは消さない）
+        assert_eq!(
+            failed_mark_steps(&[], SETS, &allow, &acl, None),
+            vec![
+                Cleanup::Run(allow.clone()),
+                Cleanup::RemoveFile(mark),
+                Cleanup::Run(acl.clone()),
+            ]
+        );
+        // この回に作った置き場は、これまでどおり作ったものだけを片付ける
+        let created = [r"E:\keep\ashiato-backups".to_owned(), SETS.to_owned()];
+        assert_eq!(
+            failed_mark_steps(&created, SETS, &allow, &acl, None),
+            cleanup_steps(&created, SETS, &allow)
+        );
+    }
+
+    // code.md R11: 組の置き場が、組に写す元（原本・書庫の写し）の置き場と重なるフォルダは選ばせない
+    #[test]
+    fn st30_backupdir_refuses_folders_overlapping_the_sources() {
+        let settings = json!({
+            "ASHIATO_MEDIA_DIR": r"D:\photos",
+            "ASHIATO_ARCHIVE_COPY_DIR": "F:/copies/ashiato-backups/x",
+        });
+        for folder in [
+            r"D:\photos",
+            r"D:\photos\keep",
+            r"d:\PHOTOS\keep",
+            r"F:\copies",
+        ] {
+            assert!(check_sources(folder, &settings).is_err(), "{folder}");
+        }
+        // 元の置き場の隣・親（組の置き場 `<フォルダ>\ashiato-backups` は元の置き場の外）は選べる
+        for folder in [r"D:\", r"D:\photos-keep", r"E:\keep", r"F:\"] {
+            assert!(check_sources(folder, &settings).is_ok(), "{folder}");
+        }
+        // 設定に鍵が無ければ（既定の状態の置き場の中。check_folder が断る）何も断らない
+        assert!(check_sources(r"D:\photos", &json!({})).is_ok());
     }
 
     #[test]
