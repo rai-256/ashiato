@@ -49,6 +49,7 @@ HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始め
   この Scenario を受ける試験 `st30_keep_clock_forty_days_ahead_removes_nothing`（st30_tests.rs:1475）が見るのは 1 回目だけ。`st30_keep_skipped_round_records_its_reason`（:1487）は 2 回目を走らせる（:1502）が、確かめるのは `retention_skipped` の欄だけで、どの組が残ったかを見ていない
 - kind: irreversible
 - 提案: 「時計がおかしい間」をどこまでとみなすかを決め直す。例: 時計が大きく先へ進んだ回の後は、本人が確かめるまで、または通し番号と時刻の順が N 回続けて揃うまで消さない。少なくとも、2 回目の回で何が残るかを見る Scenario を足す。規則の字面と得・代償の文のどちらに合わせるかは本人の答えの読み方なので、人間に返す
+- 処置: escalated
 
 ## R2. 7.1 の訂正後の検証 `tools/check-st30-handoff.sh` は、tasks.md が足すよう求める申し送りの片方（ST32 の D10「配る戻す命令は戻した印を必ず置く」）を消しても落ちない
 - 成果物: tools/check-st30-handoff.sh / docs/handoff/ST32.md / tasks.md 7.1 / plan-corrections.md
@@ -56,6 +57,7 @@ HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始め
   台本は ST32・ST31 それぞれで、見出しに change 名を含む節が 1 つ以上あり、それが brief に載ることしか見ない（`check-handoff-reaches-brief.sh` の `sections` が空でなければよい）。tasks.md:86 が名指しする 2 つ目の申し送り（premises P14。印を置かずに戻すと次の増分が分かれた歴史に積まれる）が消えても、この台本は気づかない。7.1 の 2 つ目のコマンド（grep の束）は、壊した状態では走らせていない。ただ、ST32.md について見ているのは字面の `Q6` だけで、D10 の節は見ていない。機械の承認（`plan_fix.py --approved machine`）は、新しいコマンドが PASS することしか見ていない
 - kind: premise
 - 提案: 7.1 の検証に、ST32.md の D10 の節（例: 見出しの `D10` と `backups\restored` の文字）を名指しで照らす条件を足す。または台本に、照らす節の見出しの語を Story ごとに渡す。訂正の承認を人間に返す
+- 処置: escalated
 
 ## R3. Task 5 の検証 `tools/check-scheduled-clock.sh` は ST13 の `scheduled.rs` だけを見ていて、バックアップの予定が壁時計を読んでも rc=0 になる
 - 成果物: tools/check-scheduled-clock.sh / tasks.md 5.1・Global Constraints「予定は壁時計を直に読まない」/ crates/server/src/backup/mod.rs
@@ -63,6 +65,7 @@ HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始め
   今のコードが守っていることは確かめた。`grep Utc::now crates/server/src/backup/*.rs` が当たるのは、試験の組み立てだけの `run.rs:1309` の 1 か所だけ。ただし Task 5 の検証として挙がったこのコマンドは、その制約を何も見ていない
 - kind: technical
 - 提案: tasks.md 5.1 の検証からこの台本を外し、制約を担保するのは差し込んだ時計の試験（`st30_sched_`）だと書く。または `backup/mod.rs`・`plan.rs` のうち予定を決める関数に限った検査を別の台本で足す（`plan.rs` は chrono の型を使うので、今の台本の型のままでは当てられない）
+- 処置: fixed 5.1
 
 ## R4. spec の「次の見直し（1 分以内）」は、どの試験にも固定されていない。見直しの間隔を 120 秒にしても全部通る
 - 成果物: crates/server/src/purge_compaction.rs:21（`POLL`）/ crates/server/src/backup/mod.rs:87 / specs/data-durability/spec.md:121 / st30_tests.rs:2108
@@ -70,6 +73,7 @@ HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始め
   `st30_sched_wake_after_the_hour_takes_at_the_next_review` は `server.tick` で 1 回の `POLL` を進めているので、`POLL` が何秒でも通る。spec の Scenario（data-durability:141-142「9:00 になってから 1 分経つ」）を観測していない。60 秒は仮の D24 で、本人の答えではない
 - kind: technical
 - 提案: 差し込んだ時計で 9:00 から 60 秒だけ進め、その時点で取れていることを見る（`tick` を使わず、時間を 60 秒進める）試験に直す。または `POLL <= 60 秒` を試験で固定する
+- 処置: fixed 5.1
 
 ## R5. Task 10・12 は `[x]` だが、終わりの条件（PR の CI の job `install-windows` が通る）がまだ一度も満たされていない。Windows の印 28 本は走ったことがない
 - 成果物: tasks.md 10.1・12.1 / tools/release/backup-install.sh / .github/workflows/ci.yml:696-700
@@ -78,6 +82,7 @@ HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始め
   tasks.md:116 によれば、premises P3・P6・P13 の Windows 側と D30（仮）の DLL は、この job でしか確かめられない。P15（exFAT を断る）も同じ job で見る（tasks.md:130）。ACL・サービスのアカウント・`pg_combinebackup.exe` での組み直しもここに含まれる
 - kind: technical
 - 提案: PR を draft のまま開いて `install-windows` を走らせる。記録の `== Scenario:` の行と `--list` が一致するまで、10.1・12.1 は申告を「CI 待ち」として扱い、merge gate で見る
+- 処置: rejected: 終わりの条件（CI 待ち）は `[x]` でなく merge gate が見る。tasks.md 10.1・12.1 は検証の 3 つ（`--self-test`・`check-ng-observations.sh`・`check_scenarios.py` ほか）と「**終わりの条件（CI 待ち）**」を分けて書き、`[x]` は前者の Task gate でグラフが付ける。後者は PR を開いた後の `merge_gate.sh`（「head を main に追従 → その head の CI」。`.harness2/docs/flow-gates.md` の表）と `auto_merge.py`（「いまの head の CI が全部緑」）が見る。この branch は `crates/` を変えるので `ci.yml` の changes の判定（:59 `has '^(crates/|Cargo\.)…'` → `windows=true`）で job `install-windows`（:639〜642）が PR で走り、記録の `== Scenario:` と `--list` の突き合わせ（:696〜700）が落ちれば CI が赤で merge されない。PR がまだ無い（push・PR はこの後のグラフの publish）ので未実行なのは正常。成果物を変えずに直す余地が無い
 
 ## R6. Q5 の答え「サーバの状態に残すだけ（画面と通知は後の Story）」の「後の Story」が無い。バックアップが失敗し続けても本人が気づく道が、どの Story にも無い
 - 成果物: deep.md Q5 / design.md D16 / docs/stories/ / docs/handoff/
@@ -85,6 +90,7 @@ HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始め
   状態は `GET /backup-status` とログにしか出ないので、本人が口を叩かない限り、失敗が続いて最新の写しが古くなっても気づけない。拠点内が唯一の写しの間（ST31 の前）、この隙間がそのまま失う道になる
 - kind: defer
 - 提案: 画面の帯か通知で `last_failure`・`chosen_unavailable`・`retention_skipped` を見せる Story を `/requirements` から足すか、既にある画面の Story（例: 稼働状況）へ申し送る。`docs/handoff/ST<NN>.md` に Q5 の番号つきで置く
+- 処置: deferred ST32
 
 ## code-verify の結論
 - 結論: 申告と実測が一致しない（6 件。R1〜R6）。tasks.md の検証コマンドは全部 rc=0 で、本数も下限を超える。本体の HEAD での `cargo test -p ashiato-server` も、絞らずに走らせて rc=0。ずれは、本人の Q7 の答えと D18 の読み方の間（R1）、検証が守る範囲（R2・R3・R4）、CI 待ちの `[x]`（R5）、申し送り先の無い決定（R6）から出た
@@ -121,45 +127,53 @@ HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始め
 - 根拠: Last success is Nov 1. NoSpace on Nov 2, 3 and 4, with no set yet past 30 days. From Nov 4 on, every NoSpace round records `retention_skipped: clock_ahead` and returns without deleting anything. Sets that later pass 30 days are never removed, the drive stays full, and no backup succeeds again until someone steps in.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: escalated
 
 ## R8. Running `backup-dir` again with the folder already chosen orphans every existing set in it. `select_backup_dir` always makes a new mark id, overwrites `place.json` and saves the new id. The server only counts sets whose `manifest.place` equals the current mark (`scan_place`), so the old sets are no longer counted, chained or deleted by retention. Fix: if the chosen folder already holds a `place.json` whose id matches the settings, keep that id instead of making a new one.
 - 成果物: crates/installer/src/main.rs:3430
 - 根拠: The user picked E:\keep weeks ago (30 sets exist) and runs `backup-dir E:\keep` again to make sure. The next round sees no sets, takes a new full, and the 30 old sets stay on E: forever because retention ignores sets with the old mark. The external drive fills up.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: rejected: 選び直すたびに新しい印にして、前の印の組を数えず・消さないのは本文どおりの仕様（Q8 の答えを受けた design D34（仮）「前に使ったフォルダを選び直しても新しい印。D36（仮）」・D36（仮）「前に使ったフォルダを選び直しても `backup-dir` は新しい印を置くので、選び直す前の組には触らない（review/spec.md R24）」・distribution spec:77「新しい印（`place.json`。選ぶたびに新しく作る）」と Scenario「前に使ったフォルダを選び直すと、印は新しくなり、前の組は残る」（:139）・data-durability spec:484 と Scenario「同じフォルダを選び直す前の組は、保持で消えない」（:580）、第 2 回 Q10 で本人が選んだ D38 の「残っている組は今の印を持つ組だけ」）。試験 `st30_backupdir_each_selection_makes_a_new_mark` と `st30_place_sets_of_an_older_mark_survive_reselection` が固定している。前の組が残って空きを食う費用は D36（仮）の代償と反転条件（「片付けずに困ると分かったら、`backup-dir` に前の置き場の組を消す口を足す」）に書いてあり、出力も前の組を消さないことを示す。印を引き継ぐと、選び直した時点で前の組がその置き場の鎖と保持の対象に戻り、仕様が守る「選び直す前の組には触らない」が崩れる
 
 ## R9. If selecting a folder fails after the mark is written, a folder that was already selected stops working. `write_place_mark` deletes and rewrites `place.json` with the new id before `write_settings` runs. If `write_settings` then fails, `cleanup_steps` only removes the mark when the folder was created in this run, so the old place keeps the new id while the settings keep the old id. Fix: write the mark to a temporary name and rename it only after the settings are saved, or restore the previous `place.json` on failure.
 - 成果物: crates/installer/src/main.rs:3357
 - 根拠: E:\keep is already selected with id A. `backup-dir E:\keep` (or another failing re-run) writes id B to `place.json`, then `write_settings` fails. The settings still say A, `probe_chosen` sees mark B ≠ A, and every round falls back to the default place with `chosen_unavailable`.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D47
 
 ## R10. One file with a non-UTF-8 name in the media or archive-copy folder makes every daily backup fail. `walk` returns an `InvalidData` error for the whole tree, and both `ensure_room`/`unshared_bytes` and `copy_files` turn that into `MediaCopyFailed`. The DB copy is thrown away too, and this repeats every day. Fix: skip such entries and count them (like `skipped_links`), or encode the name losslessly, instead of failing the whole round.
 - 成果物: crates/server/src/backup/files.rs:305
 - 根拠: A file named with invalid UTF-8 bytes (Linux) or with an unpaired surrogate (Windows) is placed in the media dir. From then on every round fails with `media_copy_failed` after 3 attempts a day, and no new set is ever taken.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D48 仮
 
 ## R11. The user can choose a folder that is inside (or is) the media or archive-copy source folder. Each set would then copy the earlier sets into itself. `check_folder` only refuses the state dir and the program dir; it never compares against the configured `ASHIATO_MEDIA_DIR` or archive-copy dir. Fix: also refuse folders that overlap the media and archive-copy dirs from the settings, in either direction.
 - 成果物: crates/installer/src/backup_dir.rs:36
 - 根拠: The settings have ASHIATO_MEDIA_DIR=D:\photos and the user runs `backup-dir D:\photos`. The sets go to D:\photos\ashiato-backups\sets, the next walk of the media dir includes them, and each full copies all earlier sets. Size grows about geometrically until NoSpace.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D47
 
 ## R12. For the rest of a day that hit the daily limit, the scheduler writes and deletes a test file on the chosen drive every 60 seconds. The probe is skipped only for Running/NotYetDue/DoneToday, so DailyLimit, RetryLater, Updating, Rewriting and BootDelay all run `config.destination(true)` each minute. Fix: also skip the probe for waits that a writable check cannot change (DailyLimit on the chosen place, Updating, Rewriting), or rate-limit it.
 - 成果物: crates/server/src/backup/mod.rs:156
 - 根拠: The chosen external HDD fails 3 times at 02:00, 03:00 and 04:00. From 04:01 to midnight, `can_write` creates, fsyncs and deletes `write-test.tmp` about 1200 times. The drive never spins down, and the probe file keeps churning.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D43
 
 ## R13. `sets.bytes` in `/backup-status` overstates disk use. A full set hard-links unchanged files to the previous full set, but `count_place` adds `tree_bytes` for each set, so shared files are counted once per set. Fix: dedupe by file identity (dev/inode or file index), or label the field as the logical total.
 - 成果物: crates/server/src/backup/status.rs:144
 - 根拠: 4 weekly fulls share 50 GB of unchanged media through hard links. The status reports about 200 GB while the drive holds about 50 GB, so the user may delete sets or buy a drive for no reason.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 6.1
 
 ## R14. The unknown-argument error still says only `migrate` is accepted. This change adds the `backup` subcommand in test builds, and `update-history` already existed. Fix: list the subcommands that are actually accepted, built by cfg.
 - 成果物: crates/server/src/main.rs:48
 - 根拠: A tester types `ashiato-server backup` in the wrong form, or gets a typo in another subcommand. The message says `使えるのは migrate だけ`, which is wrong.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 3.1
