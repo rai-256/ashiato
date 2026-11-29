@@ -185,6 +185,16 @@ jobs:
       - run: ./tools/test-android-emulator.sh --self-test
       - run: ./tools/docker-tidy.sh --verify-env-check
       - run: ./tools/check-test-db-killed.sh
+      # 本物の PostgreSQL 17（使い捨てのコンテナ）でバックアップを取り、手で戻す手順で組み直す（ST30 / design D29）。
+      # --list の Scenario の全部が、走った記録に印を持つことも見る
+      - shell: bash
+        run: |
+          tools/backup-roundtrip.sh | tee "$RUNNER_TEMP/backup-roundtrip.log"
+          tools/backup-roundtrip.sh --list | sort -u > "$RUNNER_TEMP/backup-roundtrip-scenarios.expected"
+          sed -n 's/^== Scenario: //p' "$RUNNER_TEMP/backup-roundtrip.log" | sort -u > "$RUNNER_TEMP/backup-roundtrip-scenarios.actual"
+          comm -23 "$RUNNER_TEMP/backup-roundtrip-scenarios.expected" "$RUNNER_TEMP/backup-roundtrip-scenarios.actual" |
+            tee "$RUNNER_TEMP/backup-roundtrip-scenarios.missing"
+          test ! -s "$RUNNER_TEMP/backup-roundtrip-scenarios.missing"
   # C-02（Windows 収集）の**実機側**。ubuntu の runner には Windows が無いので、
   # `cargo test` は cfg(windows) の中身を 1 行もコンパイルしない ——
   # **書いたまま腐る**ので、windows 向けにクロスで型検査だけ通す（ST07 / design D20）。

@@ -29,7 +29,7 @@ testdb.rs の docstring に散っている」と出たので、ここに寄せ�
 
 | job | 走るとき | 中身 |
 |---|---|---|
-| `rust` | `code` | DB を立てて役割を整える（`ci-db-env.sh` → `docker compose up` → `db-roles.sh`）→ fmt / clippy / test → 検査（test-db-growth の self-test・lint・本体 / migrations / contract-version の self-test と本体（ST50） / boundaries / openapi / offsite ×2 / exposure / private の self-test / no-time-server ×2 / ports の self-test / check-verify-env-reset の self-test と本体 / satellite-boundary ×2 / CH05 の 4 本: check-test-db-killed の self-test・docker-tidy の self-test と `--verify-env-check`・check-test-db-killed の本体 / CH11 の 3 本: `tools/check-vulns-wiring.sh` の self-test と本体・`tools/check-pg-minor.sh --self-test`） |
+| `rust` | `code` | DB を立てて役割を整える（`ci-db-env.sh` → `docker compose up` → `db-roles.sh`）→ fmt / clippy / test → 検査（test-db-growth の self-test・lint・本体 / migrations / contract-version の self-test と本体（ST50） / boundaries / openapi / offsite ×2 / exposure / private の self-test / no-time-server ×2 / ports の self-test / check-verify-env-reset の self-test と本体 / satellite-boundary ×2 / CH05 の 4 本: check-test-db-killed の self-test・docker-tidy の self-test と `--verify-env-check`・check-test-db-killed の本体 / CH11 の 3 本: `tools/check-vulns-wiring.sh` の self-test と本体・`tools/check-pg-minor.sh --self-test`） / ST30: `tools/backup-roundtrip.sh`（本物の PostgreSQL 17 でバックアップを組み直す。`--list` の全部が記録に印を持つことも見る） |
 | `collector-windows` | `code` | windows 向けクロスの clippy |
 | `collector-windows-runtime` | `windows` | windows-latest で `--lib` と実行時テスト（走った本数も確かめる） |
 | `web` | `code` | `tools/check-licenses.sh` / tsc / lint / vitest / build |
@@ -166,6 +166,12 @@ deep.md の「本人の答え」にある数値・列挙・する/しないは�
   `tasks.md` に e2e の task を置く（`web/e2e/*.spec.ts` に `// Scenario: <名前>` の印）
 - 並列にしない（`workers: 1`）。1 つの DB を共有するので、並列にすると偽データが互いを踏む
 
+## 4.6 バックアップの組み直し（`tools/backup-roundtrip.sh`。ST30 / design D29）
+
+- 手元と Linux の CI に `pg_basebackup` は無いので、使い捨ての `postgres:17` のコンテナを Scenario ごとに空いた番号で起こす（共有の DB には触らない）。道具は `tools/pg_backup-docker.sh` がコンテナの中のものを呼ぶ
+- サーバの試験の組み立てを自分で組み、`backup run` で組を取って、`docs/backup-restore.md` の手順（`backup-restore-files.sh` と `pg_combinebackup`）で組み直して比べる
+- 走らせ方: `scripts/quiet-run roundtrip -- tools/backup-roundtrip.sh`。`--list` で Scenario の名前、`--only <名前>` で 1 つだけ。要るもの: docker・cargo・curl・jq・python3・zip
+
 ## 5. 実行時テスト（OS を触る部分）
 
 **Windows**（`crates/collector-windows/tests/runtime_windows.rs`、ST07 design D25）
@@ -228,6 +234,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 ./tools/check-satellite-boundary.sh --self-test && ./tools/check-satellite-boundary.sh   # 本体が衛星のコードを読み込む部品を持たない（FR-77）
 ./tools/check-contract-version.sh --self-test && ./tools/check-contract-version.sh   # 送信契約の版の上げ忘れ（ST50）。写しは docs/contract/envelope.json、作り直しは --write。手元にタグが無ければ印との比較は「0 個」で通る
 ./tools/check-db-secret.sh                                        # DB を使う（上で立てたもの）
+./tools/backup-roundtrip.sh                                       # 本物の PostgreSQL 17 の使い捨てのコンテナでバックアップを組み直す（ST30。§4.6）
 (cd web && npm ci && ../tools/check-licenses.sh rust node && npx tsc -b && npm run lint && npm run test && npm run build)
 (cd web && npx playwright install chromium && npm run test:e2e)                  # 画面の e2e（本物のブラウザ）
 (cd collector-android && ./gradlew detekt :app:assembleDebug :app:testDebugUnitTest)   # ★ 2026-10-11: detekt（formatting = ktlint を含む）を足した
