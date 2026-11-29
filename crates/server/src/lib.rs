@@ -256,6 +256,8 @@ pub mod sources;
 #[cfg(test)]
 mod sources_tests;
 #[cfg(test)]
+mod st30_tests;
+#[cfg(test)]
 mod st52_web_tests;
 #[cfg(test)]
 mod st54_tests;
