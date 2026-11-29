@@ -1,0 +1,71 @@
+{
+  "status": "accepted",
+  "digest": "01ac302baa1bfbc73691403deb3ce3ec24f463a00929bed50daf6a753f799db6",
+  "head": "b8ac088ccf5928f89cddd81e256e35c4e9643164",
+  "answers": "deep-answers-1.txt",
+  "picked": "合意する",
+  "notes": [],
+  "at": "2026-11-28T13:35:41Z",
+  "risk": {
+    "automatic": "high",
+    "decision": "kept"
+  },
+  "minor_accepted": [
+    {
+      "id": "IMP-01",
+      "severity": "medium",
+      "title": "取れない状態が続いても、本人は気づかない"
+    },
+    {
+      "id": "IMP-03",
+      "severity": "medium",
+      "title": "DB を入れ直した後、増分が断られ続けるかもしれない"
+    },
+    {
+      "id": "IMP-04",
+      "severity": "medium",
+      "title": "印を置かずに戻すと、分かれた歴史が黙って混ざる"
+    },
+    {
+      "id": "IMP-02",
+      "severity": "low",
+      "title": "走っている ch26・st61 と、同梱の道具と CI の更新の試験がぶつかる"
+    }
+  ],
+  "carried": [
+    {
+      "from": "4a5539cfb9fa519cb5375cc4bf2a6280174ccad906fbb81f1d7438d701ab5d57",
+      "because": [
+        "D21",
+        "D22",
+        "D27",
+        "D28",
+        "D32",
+        "D34",
+        "D35",
+        "D36",
+        "D37",
+        "D38",
+        "Q8"
+      ],
+      "at": "2026-11-28T14:42:43Z"
+    },
+    {
+      "from": "205fb868ddec35dd3981fed8298ffc768c8d197c5af171c5852f22bb9532d9ac",
+      "because": [
+        "D21",
+        "D22",
+        "D27",
+        "D28",
+        "D32",
+        "D34",
+        "D35",
+        "D36",
+        "D37",
+        "Q10",
+        "Q8"
+      ],
+      "at": "2026-11-29T03:05:04Z"
+    }
+  ]
+}

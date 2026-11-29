@@ -109,7 +109,11 @@ OpenSpec の capability は `openspec/specs/<名前>/spec.md` に残り続ける
 | `ai-access` | AI からの問い合わせ | ST27 |
 | `data-durability` | バックアップ・整合・可搬性 | **ST09**, ST10, ST24, **ST29**, ST30, ST31, ST32, ST33, ST40, ST46, ST41, ST49, ST50, ST51, ST55, ST58 |
 | `satellite-platform` | 衛星の登録・資格情報・書き込み・モノの台帳と保管場所・API の版・拡張性の試験 | ST29, ST38, ST39, ST40, ST42, ST43, ST44, ST45, ST46 |
-| `distribution` | 配布と更新（リリースと 3 つのチャンネル（★ 2026-11-21 から番号を指す札）・版番号の進め方・インストール・更新の確認と適用と戻し・DB の版の守り・更新の履歴・許諾の同梱） | ST48, ST51, ST52, ST53, ST54, ST55, ST56, ST57, ST58, ST60, ST61, ST62, ST63, ST64 |
+| `distribution` | 配布と更新（リリースと 3 つのチャンネル（★ 2026-11-21 から番号を指す札）・版番号の進め方・インストール・更新の確認と適用と戻し・DB の版の守り・更新の履歴・許諾の同梱） | ST30, ST48, ST51, ST52, ST53, ST54, ST55, ST56, ST57, ST58, ST60, ST61, ST62, ST63, ST64 |
+
+> **訂正（2026-11-27、ST30 の spec）**: `distribution` に ST30 を足した。毎日の増分（FR-66）は DB の変更の要約の設定と、写しを取る役割 `ashiato_backup` に依り、
+> どちらも管理者の権限が要るのでインストーラが作る（管理者の合言葉は保存しないので、サーバは自分で作れない。`openspec/changes/st30-daily-weekly-backup/premises.md` P10）。
+> インストーラの振る舞いの正本は `distribution` なので、ST30 はそこへ ADDED を 1 本足し、既にある 4 本（同梱の PostgreSQL の一覧・走らせ直し・3 つの役割・`repair`）を MODIFIED にして ★ ST30 を足す（`openspec/changes/st30-daily-weekly-backup/proposal.md`）。
 
 > **訂正（2026-10-21、ST29 の spec）**: `data-durability` に ST29 を足した。ST29 は衛星の登録簿と資格情報の表を足し、書き出しは分類の無い表があると始まらない（正典）。
 > 登録簿を書き出しに入れるので、ST33 の Scenario「台帳と導出の表は書き出しに入らない」のファイルの一覧（「それ以外のファイルは無い」）を MODIFIED する

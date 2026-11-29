@@ -37,7 +37,7 @@ sc.exe delete ashiato-updater
 画面と収集アプリからサーバへ接続できません。更新が終わると新しい版でサービスを起こします。
 
 移行に失敗した場合は、インストーラがその回の開始前に作った
-`C:\ProgramData\ashiato\update\backups\pre-migrate\<run_id>\` から DB と設定を戻し、
+`C:\ProgramData\ashiato\backups\pre-migrate\<run_id>\` から DB と設定を戻し、
 前の版でサービスを起こします。結果は `C:\ProgramData\ashiato\update\outcomes.jsonl` に
 `rolled_back` として残ります。戻したことはインストーラの窓と画面の帯に表示され、次の更新が
 通るまで帯に残ります。
