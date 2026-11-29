@@ -108,6 +108,9 @@ pub struct BackupConfig {
     /// 試験の差し込み: このファイルを置いて、消されるまで原本の段の手前で待つ。
     #[cfg(ashiato_test_build)]
     pause: Option<PathBuf>,
+    /// 試験の差し込み: 組がまだ無ければ、予定の仕事が取る時刻と起動の後の待ちを待たずに取る。
+    #[cfg(ashiato_test_build)]
+    pub(super) due_now: bool,
 }
 
 impl std::fmt::Debug for BackupConfig {
@@ -199,6 +202,8 @@ impl BackupConfig {
             space: Arc::new(measure_drive),
             #[cfg(ashiato_test_build)]
             pause: get("ASHIATO_SERVER_TEST_BACKUP_PAUSE").map(PathBuf::from),
+            #[cfg(ashiato_test_build)]
+            due_now: get("ASHIATO_SERVER_TEST_BACKUP_NOW").is_some(),
         })
     }
 

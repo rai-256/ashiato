@@ -147,6 +147,8 @@ jobs:
       - run: ./tools/check-contract-version.sh --self-test
       - run: ./tools/check-contract-version.sh
       - run: ./tools/release/update-apply-install.sh --self-test
+      # ST30: Windows のバックアップの実地の確かめ（backup-install.sh）の論理。実地は install-windows
+      - run: ./tools/release/backup-install.sh --self-test
       - run: ./tools/release/soak-install.sh --self-test
       - run: ./tools/check-boundaries.sh
       - run: ./tools/check-openapi.sh
@@ -635,7 +637,7 @@ jobs:
           key: windows-package-${{ steps.wbk.outputs.key }}
 
   install-windows:
-    timeout-minutes: 100
+    timeout-minutes: 125
     needs: [changes, package-windows]
     if: needs.changes.outputs.windows == 'true'
     runs-on: windows-latest
@@ -685,6 +687,17 @@ jobs:
           tr -d '\r' < "$RUNNER_TEMP/update-apply-install.log" | sed -n 's/^== Scenario: //p' | sort -u > "$RUNNER_TEMP/update-apply-scenarios.actual"
           comm -23 "$RUNNER_TEMP/update-apply-scenarios.expected" "$RUNNER_TEMP/update-apply-scenarios.actual" | tee "$RUNNER_TEMP/update-apply-scenarios.missing"
           test ! -s "$RUNNER_TEMP/update-apply-scenarios.missing"
+      # ST30: 要約の設定・写しの役割・サービスのサーバが取る組を、配る zip と試験の zip で見る。出た印は --list と一致させる
+      - name: 毎日のバックアップに要る整えと組の確かめ
+        timeout-minutes: 25
+        shell: bash
+        run: |
+          tools/release/backup-install.sh package/package-windows-release/ashiato-server-*.zip \
+            package/package-windows-test-old/ashiato-server-*.zip package/package-windows-test-new/ashiato-server-*.zip |
+            tee "$RUNNER_TEMP/backup-install.log"
+          tools/release/backup-install.sh --list | sort -u > "$RUNNER_TEMP/backup-scenarios.expected"
+          tr -d '\r' < "$RUNNER_TEMP/backup-install.log" | sed -n 's/^== Scenario: //p' | sort -u > "$RUNNER_TEMP/backup-scenarios.actual"
+          diff "$RUNNER_TEMP/backup-scenarios.expected" "$RUNNER_TEMP/backup-scenarios.actual"
       - name: 配る形を外につながる状態で置く
         timeout-minutes: 15
         shell: bash

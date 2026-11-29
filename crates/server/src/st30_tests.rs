@@ -2105,6 +2105,30 @@ mod sched {
         assert_eq!(taken_at(&sets(&site))[1..], [jst("2026-11-30T09:00:00")]);
     }
 
+    // ST30 Task 10: Windows の実地の確かめ（backup-install.sh）が、予定を待たずにサービスに 1 回取らせる差し込み
+    #[tokio::test]
+    async fn st30_sched_test_hook_takes_one_set_without_waiting_for_the_hour() {
+        let site = Site::new().await;
+        let mut settings: BTreeMap<String, String> = site.settings();
+        settings.insert("ASHIATO_SERVER_TEST_BACKUP_NOW".to_owned(), "1".to_owned());
+        let config = site.config_for(Channel::Official, &settings);
+        let _hold = freeze();
+
+        // 取る時刻の前でも、組が無ければ最初の見直しで取る
+        let mut server = Server::boot_with(
+            &site,
+            "2026-11-30T00:30:00",
+            config,
+            MaintenanceLock::default(),
+        )
+        .await;
+        assert_eq!(taken_at(&sets(&site)), [jst("2026-11-30T00:30:00")]);
+
+        // 組ができた後は、いつもの予定どおり（時刻の前には取らない）
+        server.run_until("2026-11-30T00:35:00").await;
+        assert_eq!(folder_count(&site), 1);
+    }
+
     // Scenario: 3 日逃しても、取り直しは 1 回
     #[tokio::test]
     async fn st30_sched_three_missed_days_are_retaken_once() {

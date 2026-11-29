@@ -108,6 +108,16 @@ impl Schedule {
             rewriting: self.lock.try_lock().is_err(),
             failures,
         });
+        // 試験の差し込み（Windows の実地の確かめ）: 組がまだ無ければ、時刻と起動の後の待ちを飛ばして取る
+        #[cfg(ashiato_test_build)]
+        let decision = match decision {
+            Decision::Wait(Wait::NotYetDue | Wait::BootDelay)
+                if self.config.due_now && sets.is_empty() =>
+            {
+                Decision::Take(plan::SetKind::Full)
+            }
+            other => other,
+        };
         let kind = match decision {
             Decision::Take(kind) => kind,
             Decision::Wait(Wait::Running | Wait::NotYetDue | Wait::DoneToday) => return,
