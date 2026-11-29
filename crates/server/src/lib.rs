@@ -50,6 +50,8 @@ mod attributes_tests;
 /// 取り込みの「人が書いた記録」の規則の拒み方（CH01 / Task 4）。
 #[cfg(test)]
 mod authored_rule_tests;
+/// 拠点内の毎日と毎週のバックアップ（ST30）。
+pub mod backup;
 #[cfg(test)]
 mod clock_tests;
 pub mod collector_scope;

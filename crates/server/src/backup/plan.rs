@@ -1,0 +1,963 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
+//! バックアップの判定（ST30）: 予定・保持・時計の守り・空きの守り。
+//!
+//! **どれも壁時計も置き場も読まない。** 時刻・組の一覧・空きは呼ぶ側が渡す。
+//! 日付と時刻は日本時間（夏時間が無いので +09:00 の固定）で数える。
+
+use std::collections::{HashMap, HashSet};
+
+use ashiato_build_stamp::Channel;
+use chrono::{
+    DateTime, Datelike, Days, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta,
+    TimeZone, Utc, Weekday,
+};
+
+/// 起動が取る時刻を過ぎていたときに、起きてから待つ長さ（収集アプリの溜めた分が届くのを待つ。D24（仮））。
+const BOOT_WAIT: TimeDelta = TimeDelta::minutes(10);
+/// 失敗した回の後、次の試みまで空ける長さ（D33（仮））。
+const RETRY_WAIT: TimeDelta = TimeDelta::hours(1);
+/// 1 日に試す回数の上限（D33（仮））。
+const DAILY_ATTEMPTS: usize = 3;
+/// 戻せる日の下限は、今日のこの日数だけ前の日（D12）。
+const KEEP_DAYS: Days = Days::new(30);
+/// 時計が前回の取れた回からこれを超えて先なら、古い組を消さない（D23（仮））。
+const CLOCK_AHEAD_LIMIT: TimeDelta = TimeDelta::days(2);
+/// 1 GB（Windows の表示と同じ 1024 の 3 乗）。
+pub const GIB: u64 = 1024 * 1024 * 1024;
+/// 余白の下限（D22（仮））。
+const MIN_MARGIN_BYTES: u64 = 20 * GIB;
+/// 余白はドライブの大きさのこの分の 1 と、下限の大きい方（D22（仮））。
+const MARGIN_DRIVE_DIVISOR: u64 = 10;
+/// 組の名前の時刻の形（UTC）。
+const STAMP_FORMAT: &str = "%Y%m%dT%H%M%SZ";
+
+/// 組の種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetKind {
+    /// それだけで組み直せる。
+    Full,
+    /// 依る組の上に組み直す。
+    Incremental,
+}
+
+impl SetKind {
+    const fn name_suffix(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Incremental => "incr",
+        }
+    }
+}
+
+/// 組のフォルダの名前 `<UTC の YYYYMMDDTHHMMSSZ>-<full|incr>`（D21（仮））。
+///
+/// この型の値は組の置き場の直下の 1 段の名前だけで、区切り文字・`..`・書きかけの `.part` は持てない。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SetName(String);
+
+impl SetName {
+    /// 取り始めた時刻と種類から名前を作る。
+    pub fn new(taken_at: DateTime<Utc>, kind: SetKind) -> Self {
+        Self(format!(
+            "{}-{}",
+            taken_at.format(STAMP_FORMAT),
+            kind.name_suffix()
+        ))
+    }
+
+    /// 組の名前の形でなければ `None`。
+    pub fn parse(name: &str) -> Option<Self> {
+        let (stamp, suffix) = name.split_once('-')?;
+        if ![SetKind::Full, SetKind::Incremental]
+            .iter()
+            .any(|kind| kind.name_suffix() == suffix)
+        {
+            return None;
+        }
+        // chrono は桁の足りない形や符号も読むので、字の並びを先に見る
+        let shaped = stamp.len() == 16
+            && stamp.bytes().enumerate().all(|(i, b)| match i {
+                8 => b == b'T',
+                15 => b == b'Z',
+                _ => b.is_ascii_digit(),
+            });
+        if !shaped || NaiveDateTime::parse_from_str(stamp, STAMP_FORMAT).is_err() {
+            return None;
+        }
+        Some(Self(name.to_owned()))
+    }
+
+    /// フォルダの名前。
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// 取れた組 1 つ（目録のある組だけを渡す）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetInfo {
+    /// フォルダの名前。
+    pub name: SetName,
+    /// 種類。
+    pub kind: SetKind,
+    /// 通し番号（取れた順に増える）。
+    pub seq: u64,
+    /// 組の時刻（取り始めた時刻）。
+    pub taken_at: DateTime<Utc>,
+    /// 依る組（完全は `None`）。
+    pub depends_on: Option<SetName>,
+}
+
+/// 「今取るか」を決める材料。
+#[derive(Debug, Clone, Copy)]
+pub struct ScheduleInput<'a> {
+    /// 差し込んだ時計の今。
+    pub now: DateTime<Utc>,
+    /// サーバの系統（取る時刻が違う）。
+    pub channel: Channel,
+    /// 取れた組の一覧（順は問わない）。
+    pub sets: &'a [SetInfo],
+    /// サーバが起きた時刻。
+    pub booted_at: DateTime<Utc>,
+    /// 前の回が走っている。
+    pub running: bool,
+    /// 更新の途中の印がある。
+    pub updating: bool,
+    /// 夜の書き直しが錠を握っている。
+    pub rewriting: bool,
+    /// 失敗した回の時刻（今日より前のものが混ざっていてよい）。
+    pub failures: &'a [DateTime<Utc>],
+}
+
+/// 今は取らない理由。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wait {
+    /// 前の回が走っている。
+    Running,
+    /// 今日の取る時刻の前。
+    NotYetDue,
+    /// 今日の組がある。
+    DoneToday,
+    /// 更新の途中。
+    Updating,
+    /// 夜の書き直しの途中。
+    Rewriting,
+    /// 起きてからの待ちの間。
+    BootDelay,
+    /// 今日は上限の回数まで失敗した。
+    DailyLimit,
+    /// 失敗の後の間を空けている。
+    RetryLater,
+}
+
+/// 1 回の見直しの結論。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decision {
+    /// この種類の組を今取る。
+    Take(SetKind),
+    /// 次の見直しまで待つ。
+    Wait(Wait),
+}
+
+fn japan() -> FixedOffset {
+    FixedOffset::east_opt(9 * 3600).expect("+09:00")
+}
+
+/// その時刻の日本時間の日付。
+pub fn japan_date(at: DateTime<Utc>) -> NaiveDate {
+    at.with_timezone(&japan()).date_naive()
+}
+
+/// `date`（日本時間）の取る時刻。正式版は 2:00、開発版は 2:30（D15・D32（仮））。
+fn due_at(date: NaiveDate, channel: Channel) -> DateTime<Utc> {
+    let minute = match channel {
+        Channel::Official => 0,
+        Channel::Dev => 30,
+    };
+    let time = NaiveTime::from_hms_opt(2, minute, 0).expect("02:00 か 02:30");
+    japan()
+        .from_local_datetime(&date.and_time(time))
+        .single()
+        .expect("固定の差")
+        .with_timezone(&Utc)
+}
+
+/// 見直し 1 回の判定。何日逃していても、取るのは今日の 1 回だけ。
+///
+/// 眠りから覚めて取る時刻を飛び越えた回は、覚めた後の最初の見直しがそのまま拾う。
+pub fn decide(input: &ScheduleInput<'_>) -> Decision {
+    let now = input.now;
+    if input.running {
+        return Decision::Wait(Wait::Running);
+    }
+    let today = japan_date(now);
+    let due = due_at(today, input.channel);
+    if now < due {
+        return Decision::Wait(Wait::NotYetDue);
+    }
+    // 最後の組だけを見る。今より先の時刻の組（時計が戻った）は今日の組に数えず、取るのを止めない
+    let latest = input.sets.iter().max_by_key(|s| s.seq);
+    if latest.is_some_and(|s| due <= s.taken_at && s.taken_at <= now) {
+        return Decision::Wait(Wait::DoneToday);
+    }
+    if input.updating {
+        return Decision::Wait(Wait::Updating);
+    }
+    if input.rewriting {
+        return Decision::Wait(Wait::Rewriting);
+    }
+    // 起きた時点で取る時刻を過ぎていた回だけ待つ。起きた時刻が今より先（時計が戻った）なら待たない
+    let booted = input.booted_at;
+    if due <= booted && booted <= now && now - booted < BOOT_WAIT {
+        return Decision::Wait(Wait::BootDelay);
+    }
+    let failed_today = || input.failures.iter().filter(|f| japan_date(**f) == today);
+    if failed_today().count() >= DAILY_ATTEMPTS {
+        return Decision::Wait(Wait::DailyLimit);
+    }
+    // 時計が戻る前の（今より先の）失敗は、回数には数えるが間の起点にしない
+    let last_failure = failed_today().filter(|f| **f <= now).max();
+    if last_failure.is_some_and(|f| now - *f < RETRY_WAIT) {
+        return Decision::Wait(Wait::RetryLater);
+    }
+    Decision::Take(kind_for(input.sets, today, input.channel))
+}
+
+/// 今日取る組の種類。日曜、取れた完全が無い、最後の完全の後に日曜の取る時刻を過ぎた、のどれかで完全。
+fn kind_for(sets: &[SetInfo], today: NaiveDate, channel: Channel) -> SetKind {
+    let since_sunday = Days::new(u64::from(today.weekday().num_days_from_sunday()));
+    let sunday_due = due_at(today - since_sunday, channel);
+    let last_full = sets
+        .iter()
+        .filter(|s| s.kind == SetKind::Full)
+        .max_by_key(|s| s.seq);
+    match last_full {
+        Some(full) if today.weekday() != Weekday::Sun && full.taken_at >= sunday_due => {
+            SetKind::Incremental
+        }
+        _ => SetKind::Full,
+    }
+}
+
+/// 鎖の根（完全）の名前。依る組が一覧に無ければ、その無い組の名前を根にする。
+fn chain_root<'a>(set: &'a SetInfo, by_name: &HashMap<&SetName, &'a SetInfo>) -> &'a SetName {
+    let mut current = set;
+    // 目録が壊れて依り方が輪になっていても終わるように、組の数で打ち切る
+    for _ in 0..by_name.len() {
+        let Some(parent) = &current.depends_on else {
+            break;
+        };
+        match by_name.get(parent) {
+            Some(found) => current = found,
+            None => return parent,
+        }
+    }
+    &current.name
+}
+
+/// 保持で消す組（D5・D12）。`today` は日本時間の今日。
+///
+/// 組の日付は、その組と通し番号で 1 つ前の組の時刻の遅い方。30 日前の日以降の組を含む鎖と、
+/// 最新の完全の鎖・最後の組の鎖は丸ごと残し、ほかの鎖を丸ごと返す。
+/// 返す順は新しい組から（途中で止まっても、残った組は組み直せる）。
+pub fn sets_to_delete(sets: &[SetInfo], today: NaiveDate) -> Vec<SetName> {
+    let cutoff = today - KEEP_DAYS;
+    let mut ordered: Vec<&SetInfo> = sets.iter().collect();
+    ordered.sort_by_key(|s| s.seq);
+    let by_name: HashMap<&SetName, &SetInfo> = ordered.iter().map(|s| (&s.name, *s)).collect();
+
+    let mut kept: HashSet<&SetName> = HashSet::new();
+    let mut previous: Option<&SetInfo> = None;
+    for set in &ordered {
+        let dated = previous.map_or(set.taken_at, |p| p.taken_at.max(set.taken_at));
+        if japan_date(dated) >= cutoff {
+            kept.insert(chain_root(set, &by_name));
+        }
+        previous = Some(set);
+    }
+    let latest_full = ordered.iter().rfind(|s| s.kind == SetKind::Full);
+    for set in latest_full.into_iter().chain(ordered.last()) {
+        kept.insert(chain_root(set, &by_name));
+    }
+
+    ordered
+        .iter()
+        .rev()
+        .filter(|s| !kept.contains(chain_root(s, &by_name)))
+        .map(|s| s.name.clone())
+        .collect()
+}
+
+/// 古い組を消さなかった理由（D18）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetentionSkip {
+    /// 時計が前回の取れた回より前。
+    ClockBehind,
+    /// 時計が前回の取れた回から 2 日を超えて先。
+    ClockAhead,
+    /// 最後の組と 1 つ前の組で、時刻の順が通し番号の順と食い違う。
+    OrderMismatch,
+}
+
+impl RetentionSkip {
+    /// 状態の口とログに出す語。
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ClockBehind => "clock_behind",
+            Self::ClockAhead => "clock_ahead",
+            Self::OrderMismatch => "order_mismatch",
+        }
+    }
+}
+
+/// この回の保持を見送るか。`round_at` はこの回の時刻（取り始め）、`previous_success` は
+/// **この回より前の**最後に取れた回の時刻。`sets` はこの回に取れた組も含む一覧。
+pub fn retention_skip(
+    round_at: DateTime<Utc>,
+    previous_success: Option<DateTime<Utc>>,
+    sets: &[SetInfo],
+) -> Option<RetentionSkip> {
+    if let Some(previous) = previous_success {
+        if round_at < previous {
+            return Some(RetentionSkip::ClockBehind);
+        }
+        if round_at - previous > CLOCK_AHEAD_LIMIT {
+            return Some(RetentionSkip::ClockAhead);
+        }
+    }
+    let mut ordered: Vec<&SetInfo> = sets.iter().collect();
+    ordered.sort_by_key(|s| s.seq);
+    match ordered.as_slice() {
+        [.., before, latest] if latest.taken_at < before.taken_at => {
+            Some(RetentionSkip::OrderMismatch)
+        }
+        _ => None,
+    }
+}
+
+/// 写す見込みの大きさ（D4）。完全は DB と共有できない原本の和。増分は前の増分の 2 倍、無ければ DB の大きさ。
+pub fn estimate_bytes(
+    kind: SetKind,
+    db_bytes: u64,
+    unshared_media_bytes: u64,
+    previous_incremental_bytes: Option<u64>,
+) -> u64 {
+    match kind {
+        SetKind::Full => db_bytes.saturating_add(unshared_media_bytes),
+        SetKind::Incremental => {
+            previous_incremental_bytes.map_or(db_bytes, |previous| previous.saturating_mul(2))
+        }
+    }
+}
+
+/// 見込みの分を写した後も、置き場のドライブに余白（大きさの 10 % と 20 GB の大きい方）が残るか。
+pub fn has_room(drive_bytes: u64, free_bytes: u64, estimate: u64) -> bool {
+    let margin = (drive_bytes / MARGIN_DRIVE_DIVISOR).max(MIN_MARGIN_BYTES);
+    free_bytes
+        .checked_sub(estimate)
+        .is_some_and(|left| left >= margin)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use chrono::{Datelike, Days, TimeDelta, Weekday};
+
+    // ---- 組み立ての道具 ----
+
+    /// 日本時間の `YYYY-MM-DDTHH:MM:SS`。
+    fn jst(s: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(&format!("{s}+09:00"))
+            .unwrap()
+            .with_timezone(&Utc)
+    }
+
+    fn day(s: &str) -> NaiveDate {
+        s.parse().unwrap()
+    }
+
+    fn set(seq: u64, taken: &str, kind: SetKind, depends_on: Option<&SetInfo>) -> SetInfo {
+        let taken_at = jst(taken);
+        SetInfo {
+            name: SetName::new(taken_at, kind),
+            kind,
+            seq,
+            taken_at,
+            depends_on: depends_on.map(|s| s.name.clone()),
+        }
+    }
+
+    /// `from`（日曜なら完全から始まる）から `until` の前の日まで、毎日 2:00 の組。最初の組は完全。
+    fn daily(from: &str, until: &str) -> Vec<SetInfo> {
+        let mut sets: Vec<SetInfo> = Vec::new();
+        let mut d = day(from);
+        while d < day(until) {
+            let kind = if sets.is_empty() || d.weekday() == Weekday::Sun {
+                SetKind::Full
+            } else {
+                SetKind::Incremental
+            };
+            let depends = match kind {
+                SetKind::Full => None,
+                SetKind::Incremental => sets.last(),
+            };
+            let next = set(
+                sets.len() as u64 + 1,
+                &format!("{d}T02:00:00"),
+                kind,
+                depends,
+            );
+            sets.push(next);
+            d = d.checked_add_days(Days::new(1)).unwrap();
+        }
+        sets
+    }
+
+    fn input<'a>(now: &str, sets: &'a [SetInfo]) -> ScheduleInput<'a> {
+        ScheduleInput {
+            now: jst(now),
+            channel: Channel::Official,
+            sets,
+            booted_at: jst("2026-11-01T12:00:00"),
+            running: false,
+            updating: false,
+            rewriting: false,
+            failures: &[],
+        }
+    }
+
+    const TAKE_FULL: Decision = Decision::Take(SetKind::Full);
+    const TAKE_INCR: Decision = Decision::Take(SetKind::Incremental);
+
+    /// `date` の 2:00 の前は待ち、2:00 には `expected` を取る。
+    fn assert_due_at_two(date: &str, expected: Decision) {
+        let sets = daily("2026-11-22", date);
+        assert_eq!(
+            decide(&input(&format!("{date}T01:59:59"), &sets)),
+            Decision::Wait(Wait::NotYetDue)
+        );
+        assert_eq!(decide(&input(&format!("{date}T02:00:00"), &sets)), expected);
+    }
+
+    // ---- 予定 ----
+
+    #[test]
+    fn st30_plan_monday_takes_incremental_at_two() {
+        assert_due_at_two("2026-11-30", TAKE_INCR);
+    }
+
+    #[test]
+    fn st30_plan_tuesday_takes_incremental_at_two() {
+        assert_due_at_two("2026-12-01", TAKE_INCR);
+    }
+
+    #[test]
+    fn st30_plan_wednesday_takes_incremental_at_two() {
+        assert_due_at_two("2026-12-02", TAKE_INCR);
+    }
+
+    #[test]
+    fn st30_plan_thursday_takes_incremental_at_two() {
+        assert_due_at_two("2026-12-03", TAKE_INCR);
+    }
+
+    #[test]
+    fn st30_plan_friday_takes_incremental_at_two() {
+        assert_due_at_two("2026-12-04", TAKE_INCR);
+    }
+
+    #[test]
+    fn st30_plan_saturday_takes_incremental_at_two() {
+        assert_due_at_two("2026-12-05", TAKE_INCR);
+    }
+
+    #[test]
+    fn st30_plan_sunday_takes_full_at_two() {
+        assert_due_at_two("2026-12-06", TAKE_FULL);
+    }
+
+    #[test]
+    fn st30_plan_dev_channel_takes_at_half_past_two() {
+        // 開発版の履歴: 日曜 2:30 の完全だけ
+        let sets = [set(1, "2026-11-29T02:30:00", SetKind::Full, None)];
+        let dev = |now| ScheduleInput {
+            channel: Channel::Dev,
+            ..input(now, &sets)
+        };
+        assert_eq!(
+            decide(&dev("2026-11-30T02:00:00")),
+            Decision::Wait(Wait::NotYetDue)
+        );
+        assert_eq!(
+            decide(&dev("2026-11-30T02:29:59")),
+            Decision::Wait(Wait::NotYetDue)
+        );
+        assert_eq!(decide(&dev("2026-11-30T02:30:00")), TAKE_INCR);
+    }
+
+    #[test]
+    fn st30_plan_second_set_of_the_day_is_not_taken() {
+        let sets = daily("2026-11-22", "2026-12-01");
+        assert_eq!(
+            decide(&input("2026-11-30T09:00:00", &sets)),
+            Decision::Wait(Wait::DoneToday)
+        );
+    }
+
+    #[test]
+    fn st30_plan_set_before_the_scheduled_time_does_not_count_for_the_day() {
+        let mut sets = daily("2026-11-22", "2026-11-30");
+        let early = set(9, "2026-11-30T00:30:00", SetKind::Incremental, sets.last());
+        sets.push(early);
+        assert_eq!(decide(&input("2026-11-30T02:00:00", &sets)), TAKE_INCR);
+    }
+
+    #[test]
+    fn st30_plan_nine_minutes_after_boot_waits() {
+        let sets = daily("2026-11-22", "2026-11-30");
+        let booted = ScheduleInput {
+            booted_at: jst("2026-11-30T08:00:00"),
+            ..input("2026-11-30T08:09:00", &sets)
+        };
+        assert_eq!(decide(&booted), Decision::Wait(Wait::BootDelay));
+    }
+
+    #[test]
+    fn st30_plan_ten_minutes_after_boot_takes() {
+        let sets = daily("2026-11-22", "2026-11-30");
+        let booted = ScheduleInput {
+            booted_at: jst("2026-11-30T08:00:00"),
+            ..input("2026-11-30T08:10:00", &sets)
+        };
+        assert_eq!(decide(&booted), TAKE_INCR);
+    }
+
+    #[test]
+    fn st30_plan_boot_before_the_scheduled_time_takes_without_delay() {
+        let sets = daily("2026-11-22", "2026-11-30");
+        let booted = ScheduleInput {
+            booted_at: jst("2026-11-30T01:55:00"),
+            ..input("2026-11-30T02:00:00", &sets)
+        };
+        assert_eq!(decide(&booted), TAKE_INCR);
+    }
+
+    #[test]
+    fn st30_plan_clock_jumping_over_the_time_takes_at_the_next_check() {
+        // 起きたまま 1:00 から 9:00 へ飛んだ
+        let sets = daily("2026-11-22", "2026-11-30");
+        let woke = ScheduleInput {
+            booted_at: jst("2026-11-29T12:00:00"),
+            ..input("2026-11-30T09:00:00", &sets)
+        };
+        assert_eq!(decide(&woke), TAKE_INCR);
+    }
+
+    #[test]
+    fn st30_plan_clock_moved_back_past_boot_does_not_hold_the_boot_delay() {
+        // 起きた後に時計が戻り、起きた時刻が今より先になっても、待ち続けない
+        let sets = daily("2026-11-22", "2026-11-30");
+        let back = ScheduleInput {
+            booted_at: jst("2026-12-20T08:00:00"),
+            ..input("2026-11-30T09:00:00", &sets)
+        };
+        assert_eq!(decide(&back), TAKE_INCR);
+    }
+
+    #[test]
+    fn st30_plan_clock_behind_the_last_success_still_takes() {
+        // 前回の成功（12/1 2:00）より 1 日戻った
+        let sets = daily("2026-11-22", "2026-12-02");
+        assert_eq!(decide(&input("2026-11-30T02:00:00", &sets)), TAKE_INCR);
+    }
+
+    #[test]
+    fn st30_plan_three_missed_days_are_taken_once() {
+        let mut sets = daily("2026-11-22", "2026-11-30");
+        assert_eq!(decide(&input("2026-12-03T09:00:00", &sets)), TAKE_INCR);
+        let caught_up = set(9, "2026-12-03T09:00:00", SetKind::Incremental, sets.last());
+        sets.push(caught_up);
+        assert_eq!(
+            decide(&input("2026-12-03T09:01:00", &sets)),
+            Decision::Wait(Wait::DoneToday)
+        );
+    }
+
+    #[test]
+    fn st30_plan_twelve_missed_days_are_taken_once_as_full() {
+        let mut sets = daily("2026-11-22", "2026-11-30");
+        assert_eq!(decide(&input("2026-12-12T09:00:00", &sets)), TAKE_FULL);
+        let caught_up = set(9, "2026-12-12T09:00:00", SetKind::Full, None);
+        sets.push(caught_up);
+        assert_eq!(
+            decide(&input("2026-12-12T09:01:00", &sets)),
+            Decision::Wait(Wait::DoneToday)
+        );
+    }
+
+    #[test]
+    fn st30_plan_missed_sunday_makes_the_next_set_full() {
+        // 日曜（11/29）の組が無いまま月曜
+        let sets = daily("2026-11-22", "2026-11-29");
+        assert_eq!(decide(&input("2026-11-30T02:00:00", &sets)), TAKE_FULL);
+    }
+
+    #[test]
+    fn st30_plan_no_previous_set_makes_full() {
+        assert_eq!(decide(&input("2026-11-30T02:00:00", &[])), TAKE_FULL);
+    }
+
+    #[test]
+    fn st30_plan_no_listed_full_makes_full() {
+        let mut sets = daily("2026-11-29", "2026-11-30");
+        sets.push(set(
+            2,
+            "2026-11-30T02:00:00",
+            SetKind::Incremental,
+            sets.last(),
+        ));
+        sets.remove(0);
+        assert_eq!(decide(&input("2026-12-01T02:00:00", &sets)), TAKE_FULL);
+    }
+
+    #[test]
+    fn st30_plan_running_round_blocks_the_next() {
+        let busy = ScheduleInput {
+            running: true,
+            ..input("2026-11-30T02:00:00", &[])
+        };
+        assert_eq!(decide(&busy), Decision::Wait(Wait::Running));
+    }
+
+    #[test]
+    fn st30_plan_update_in_progress_blocks() {
+        let updating = ScheduleInput {
+            updating: true,
+            ..input("2026-11-30T02:00:00", &[])
+        };
+        assert_eq!(decide(&updating), Decision::Wait(Wait::Updating));
+    }
+
+    #[test]
+    fn st30_plan_rewrite_lock_blocks() {
+        let rewriting = ScheduleInput {
+            rewriting: true,
+            ..input("2026-11-30T03:30:00", &[])
+        };
+        assert_eq!(decide(&rewriting), Decision::Wait(Wait::Rewriting));
+    }
+
+    #[test]
+    fn st30_plan_fifty_nine_minutes_after_failure_waits() {
+        let failures = [jst("2026-11-30T02:00:00")];
+        let after = ScheduleInput {
+            failures: &failures,
+            ..input("2026-11-30T02:59:00", &[])
+        };
+        assert_eq!(decide(&after), Decision::Wait(Wait::RetryLater));
+    }
+
+    #[test]
+    fn st30_plan_sixty_minutes_after_failure_takes() {
+        let failures = [jst("2026-11-30T02:00:00")];
+        let after = ScheduleInput {
+            failures: &failures,
+            ..input("2026-11-30T03:00:00", &[])
+        };
+        assert_eq!(decide(&after), TAKE_FULL);
+    }
+
+    #[test]
+    fn st30_plan_fourth_attempt_of_the_day_is_refused() {
+        let failures = [
+            jst("2026-11-30T02:00:00"),
+            jst("2026-11-30T03:00:00"),
+            jst("2026-11-30T04:00:00"),
+        ];
+        let after = ScheduleInput {
+            failures: &failures,
+            ..input("2026-11-30T23:59:00", &[])
+        };
+        assert_eq!(decide(&after), Decision::Wait(Wait::DailyLimit));
+    }
+
+    #[test]
+    fn st30_plan_next_day_after_three_failures_takes_at_two() {
+        let failures = [
+            jst("2026-11-30T02:00:00"),
+            jst("2026-11-30T03:00:00"),
+            jst("2026-11-30T04:00:00"),
+        ];
+        let at = |now| ScheduleInput {
+            failures: &failures,
+            ..input(now, &[])
+        };
+        assert_eq!(
+            decide(&at("2026-12-01T01:59:00")),
+            Decision::Wait(Wait::NotYetDue)
+        );
+        assert_eq!(decide(&at("2026-12-01T02:00:00")), TAKE_FULL);
+    }
+
+    #[test]
+    fn st30_plan_failure_ahead_of_a_rewound_clock_does_not_remove_the_spacing() {
+        // 時計が戻る前の失敗が残っていても、戻った後の失敗から 1 時間空ける
+        let failures = [jst("2026-11-30T09:00:00"), jst("2026-11-30T03:00:00")];
+        let after = ScheduleInput {
+            failures: &failures,
+            ..input("2026-11-30T03:01:00", &[])
+        };
+        assert_eq!(decide(&after), Decision::Wait(Wait::RetryLater));
+    }
+
+    // ---- 組の名前 ----
+
+    #[test]
+    fn st30_plan_set_name_is_utc_stamp_and_kind() {
+        let name = SetName::new(jst("2026-11-30T02:00:05"), SetKind::Incremental);
+        assert_eq!(name.as_str(), "20261129T170005Z-incr");
+        assert_eq!(SetName::parse(name.as_str()), Some(name));
+        assert!(SetName::parse("20261129T170005Z-full").is_some());
+    }
+
+    #[test]
+    fn st30_plan_names_outside_the_sets_folder_are_rejected() {
+        for bad in [
+            "",
+            "..",
+            "pre-migrate",
+            "../20261129T170005Z-full",
+            "..\\pre-migrate",
+            "20261129T170005Z-full/..",
+            "20261129T170005Z-full\\db",
+            "C:\\20261129T170005Z-full",
+            "20261129T170005Z-full.part",
+            "20261129T170005Z-other",
+            "20261329T170005Z-full",
+            "20261129T170005-full",
+            "2026112AT170005Z-full",
+            "20261129T17000５Z-full",
+        ] {
+            assert_eq!(SetName::parse(bad), None, "{bad:?}");
+        }
+    }
+
+    // ---- 保持 ----
+
+    /// 消す組の通し番号（小さい順）。
+    fn deleted(sets: &[SetInfo], today: &str) -> Vec<u64> {
+        let names = sets_to_delete(sets, day(today));
+        let mut seqs: Vec<u64> = sets
+            .iter()
+            .filter(|s| names.contains(&s.name))
+            .map(|s| s.seq)
+            .collect();
+        seqs.sort_unstable();
+        assert_eq!(seqs.len(), names.len());
+        seqs
+    }
+
+    // 11/15（日）から毎日。通し番号 1–7 が 11/15 の鎖、8–14 が 11/22 の鎖、15–21 が 11/29 の鎖。
+
+    #[test]
+    fn st30_plan_keeps_the_chain_with_the_cutoff_day_in_its_middle() {
+        // 下限は 11/25（水）
+        let sets = daily("2026-11-15", "2026-12-26");
+        assert_eq!(deleted(&sets, "2026-12-25"), (1..=7).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn st30_plan_cutoff_on_a_full_day_drops_every_earlier_chain() {
+        // 下限は 11/29（日）
+        let sets = daily("2026-11-15", "2026-12-30");
+        assert_eq!(deleted(&sets, "2026-12-29"), (1..=14).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn st30_plan_keeps_the_chain_whose_last_day_is_the_cutoff() {
+        // 下限は 11/28（土）
+        let sets = daily("2026-11-15", "2026-12-29");
+        assert_eq!(deleted(&sets, "2026-12-28"), (1..=7).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn st30_plan_deletes_newest_first_so_leftovers_stay_restorable() {
+        let sets = daily("2026-11-15", "2026-12-30");
+        let names = sets_to_delete(&sets, day("2026-12-29"));
+        let expected: Vec<SetName> = sets[..14].iter().rev().map(|s| s.name.clone()).collect();
+        assert_eq!(names, expected);
+    }
+
+    #[test]
+    fn st30_plan_cutoff_counts_japan_dates() {
+        // 日本時間 11/30 2:00（UTC では 11/29）の 1 組だけの鎖は、下限 11/30 で残る
+        let old = set(1, "2026-11-30T02:00:00", SetKind::Full, None);
+        let new = set(2, "2026-12-30T02:00:00", SetKind::Full, None);
+        assert_eq!(
+            deleted(&[old.clone(), new.clone()], "2026-12-30"),
+            Vec::<u64>::new()
+        );
+        assert_eq!(deleted(&[old, new], "2026-12-31"), vec![1]);
+    }
+
+    #[test]
+    fn st30_plan_keeps_the_only_chain_even_fifty_days_old() {
+        let sets = daily("2026-11-15", "2026-11-18");
+        assert_eq!(deleted(&sets, "2027-01-06"), Vec::<u64>::new());
+    }
+
+    #[test]
+    fn st30_plan_keeps_only_the_latest_chain_when_all_are_old() {
+        let sets = daily("2026-11-15", "2026-11-25");
+        assert_eq!(deleted(&sets, "2027-01-13"), (1..=7).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn st30_plan_removes_old_incrementals_whose_full_is_gone() {
+        let mut sets = daily("2026-11-15", "2026-11-25");
+        sets.remove(0);
+        assert_eq!(deleted(&sets, "2027-01-13"), (2..=7).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn st30_plan_set_taken_under_a_rewound_clock_is_dated_by_its_predecessor() {
+        let first = set(1, "2026-12-20T02:00:00", SetKind::Full, None);
+        // 時計が 35 日戻っている間に取った完全
+        let rewound = set(2, "2026-11-16T02:00:00", SetKind::Full, None);
+        let latest = set(3, "2026-12-22T02:00:00", SetKind::Full, None);
+        assert_eq!(
+            deleted(&[first, rewound, latest], "2026-12-22"),
+            Vec::<u64>::new()
+        );
+    }
+
+    #[test]
+    fn st30_plan_rewound_set_ages_out_with_its_predecessors_date() {
+        let first = set(1, "2026-12-20T02:00:00", SetKind::Full, None);
+        let rewound = set(2, "2026-11-16T02:00:00", SetKind::Full, None);
+        let latest = set(3, "2027-01-20T02:00:00", SetKind::Full, None);
+        // 前の組の日付 12/20 は下限 12/21 より前
+        assert_eq!(deleted(&[first, rewound, latest], "2027-01-20"), vec![1, 2]);
+    }
+
+    // ---- 時計の守り ----
+
+    fn two_sets(previous: &str, latest: &str) -> Vec<SetInfo> {
+        let a = set(1, previous, SetKind::Full, None);
+        let b = set(2, latest, SetKind::Incremental, Some(&a));
+        vec![a, b]
+    }
+
+    #[test]
+    fn st30_plan_clock_before_the_previous_success_skips_retention() {
+        assert_eq!(
+            retention_skip(
+                jst("2026-11-30T01:59:59"),
+                Some(jst("2026-11-30T02:00:00")),
+                &[]
+            ),
+            Some(RetentionSkip::ClockBehind)
+        );
+    }
+
+    #[test]
+    fn st30_plan_exactly_two_days_ahead_runs_retention() {
+        let previous = jst("2026-11-28T02:00:00");
+        assert_eq!(
+            retention_skip(previous + TimeDelta::days(2), Some(previous), &[]),
+            None
+        );
+    }
+
+    #[test]
+    fn st30_plan_two_days_and_a_minute_ahead_skips_retention() {
+        let previous = jst("2026-11-28T02:00:00");
+        let round = previous + TimeDelta::days(2) + TimeDelta::minutes(1);
+        assert_eq!(
+            retention_skip(round, Some(previous), &[]),
+            Some(RetentionSkip::ClockAhead)
+        );
+    }
+
+    #[test]
+    fn st30_plan_latest_set_older_than_its_predecessor_skips_retention() {
+        let sets = two_sets("2026-11-29T02:00:00", "2026-11-25T02:00:00");
+        assert_eq!(
+            retention_skip(jst("2026-11-25T02:00:00"), None, &sets),
+            Some(RetentionSkip::OrderMismatch)
+        );
+    }
+
+    #[test]
+    fn st30_plan_only_the_last_two_sets_are_compared_for_order() {
+        let mut sets = two_sets("2026-11-29T02:00:00", "2026-10-25T02:00:00");
+        sets.push(set(3, "2026-11-30T02:00:00", SetKind::Full, None));
+        assert_eq!(
+            retention_skip(
+                jst("2026-12-01T02:00:00"),
+                Some(jst("2026-11-30T02:00:00")),
+                &sets
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn st30_plan_no_previous_success_runs_retention() {
+        assert_eq!(retention_skip(jst("2026-11-30T02:00:00"), None, &[]), None);
+    }
+
+    #[test]
+    fn st30_plan_skip_reasons_use_the_closed_words() {
+        assert_eq!(RetentionSkip::ClockBehind.as_str(), "clock_behind");
+        assert_eq!(RetentionSkip::ClockAhead.as_str(), "clock_ahead");
+        assert_eq!(RetentionSkip::OrderMismatch.as_str(), "order_mismatch");
+    }
+
+    // ---- 空き ----
+
+    #[test]
+    fn st30_plan_small_drive_refuses_below_twenty_gigabytes() {
+        // 100 GB: 10 % は 10 GB なので 20 GB が効く
+        assert!(!has_room(100 * GIB, 24 * GIB, 5 * GIB));
+    }
+
+    #[test]
+    fn st30_plan_small_drive_takes_above_twenty_gigabytes() {
+        assert!(has_room(100 * GIB, 26 * GIB, 5 * GIB));
+    }
+
+    #[test]
+    fn st30_plan_large_drive_refuses_below_ten_percent() {
+        // 500 GB: 10 % の 50 GB が効く
+        assert!(!has_room(500 * GIB, 45 * GIB, 5 * GIB));
+    }
+
+    #[test]
+    fn st30_plan_large_drive_takes_above_ten_percent() {
+        assert!(has_room(500 * GIB, 56 * GIB, 5 * GIB));
+    }
+
+    #[test]
+    fn st30_plan_leaving_exactly_the_margin_is_enough() {
+        assert!(has_room(500 * GIB, 55 * GIB, 5 * GIB));
+        assert!(!has_room(500 * GIB, 55 * GIB - 1, 5 * GIB));
+    }
+
+    #[test]
+    fn st30_plan_estimate_larger_than_free_space_is_refused() {
+        assert!(!has_room(100 * GIB, GIB, u64::MAX));
+    }
+
+    #[test]
+    fn st30_plan_full_estimate_is_database_plus_unshared_media() {
+        assert_eq!(estimate_bytes(SetKind::Full, 10, 3, Some(100)), 13);
+    }
+
+    #[test]
+    fn st30_plan_incremental_estimate_doubles_the_previous_one() {
+        assert_eq!(estimate_bytes(SetKind::Incremental, 10, 3, Some(4)), 8);
+        assert_eq!(estimate_bytes(SetKind::Incremental, 10, 3, None), 10);
+    }
+}
