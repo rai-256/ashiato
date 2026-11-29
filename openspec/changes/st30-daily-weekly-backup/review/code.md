@@ -1,1 +1,92 @@
 <!-- 処置の判定: re-review -->
+
+# code-verify — st30-daily-weekly-backup（2026-11-30）
+
+HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始めと終わりで `git status --porcelain` が空。
+壊す試し（手 2・手 4・手 6）は `$TMPDIR/st30mut`（作業ツリーの rsync の複製、別の target）で行い、本体のコードには触れていない。手 7 だけは本体で壊し、元に戻した。
+
+## 申告と実測
+
+申告: 12/12 Task が `[x]`（1.1〜12.1）。下の表は tasks.md の検証コマンドを全部、同じ字面で走らせた結果（`.env` を読み、DB は `docker compose` の db、port 55530）。
+
+| Task | 検証コマンド（要点） | 申告 | 実測 |
+|---|---|---|---|
+| 1.1 | `cargo test -p ashiato-server --lib st30_plan_`・`--list` ≥ 30 | rc=0 | rc=0・61 本 一致 |
+| 2.1 | `st30_media_`・≥ 8 | rc=0 | rc=0・19 本 一致 |
+| 3.1 | `st30_run_`・≥ 10 / `check-artifacts.sh --self-test` | rc=0 | rc=0・20 本 / rc=0 一致 |
+| 4.1 | `st30_keep_`・≥ 16 / `check-licenses.sh` / `check-vulns.sh` | rc=0 | rc=0・27 本 / rc=0（55 件・不許可 0）/ rc=0 一致 |
+| 5.1 | `st30_sched_`・≥ 15 / `purge_compaction`・≥ 1 / `check-scheduled-clock.sh` | rc=0 | rc=0・19 本 / rc=0・9 本 / rc=0 一致（ただし R3） |
+| 6.1 | `st30_status_`・≥ 6 / `check-openapi.sh` / `check-log-private.sh` | rc=0 | rc=0・7 本 / rc=0 / rc=0 一致 |
+| 7.1 | `tools/check-st30-handoff.sh` / grep の束 | rc=0 | rc=0 / rc=0 一致（ただし R2） |
+| 8.1 | `tools/backup-roundtrip.sh` / `--list` ≥ 9 | rc=0 | rc=0「OK: backup-roundtrip（9 本）」/ 9 行 一致 |
+| 9.1 | `st30_setup_`・≥ 10 / Windows 向け clippy / `check-artifacts.sh --self-test` | rc=0 | rc=0・13 本 / rc=0 / rc=0 一致 |
+| 10.1 | `backup-install.sh --self-test` / `check-ng-observations.sh` | rc=0 | rc=0 / rc=0 一致。**終わりの条件の CI `install-windows` は未実行**（R5） |
+| 11.1 | `st30_place_`・≥ 25 / `check-openapi.sh` / `check-log-private.sh` | rc=0 | rc=0・28 本 / rc=0 / rc=0 一致 |
+| 12.1 | `ashiato-setup st30_backupdir_`・≥ 12 / clippy / `--self-test` / grep / `check_scenarios.py` | rc=0 | rc=0・20 本 / rc=0 / rc=0 / rc=0 / `scenarios: OK` rc=0 一致。**CI は未実行**（R5） |
+
+`cargo test --test <名前>` の形は tasks.md に無い。
+
+## 手ごとの結果
+
+- **手 1: 該当なし**（確かめた範囲: SHA-256 を直に書いた期待値は試験に無い（`st30_tests.rs:2872-2874` の 32 桁は印の id で、計算した値ではない）。目録の `sha256`（Rust の `sha2`）は、`tools/backup-restore-files.sh:69-89` が Python の `hashlib.sha256` で取り出したファイルごとに計算し直して比べている。本物の `postgres:17` で走らせた `tools/backup-roundtrip.sh` は rc=0 で通ったので、2 つの実装の値は一致した。状態の語（`clock_ahead`・`no_space` など）は spec の閉じた一覧（data-durability:409 ほか）と同じ字面で、実装の出力を写した値ではない）
+- **手 2（ガードを壊す）**: `check-artifacts.sh --self-test` は、試験の組み立てだけの口 `backup run [--full]` を足した zip と、4 つの道具のどれかが欠けた zip で落ちることを自分で確かめている（読んで、実行して rc=0）。`check-scheduled-clock.sh` は ST30 のコードを見ていない（R3）。`check-log-private.sh` は追跡している `crates/*/src` を全部見る（台本の頭の説明を読んだ。壊して走らせてはいない）ので、`backup/` も対象に入る
+- **手 3（Scenario と試験）**: `check_scenarios.py` は `scenarios: OK`（warn は他の Story の印だけ）。抜き出して読んだ印は、`時計が 40 日進んでも古い組は消えない`・`組の原本の写しは元の原本と中身を共有しない`・`夜の書き直しの間はバックアップが待つ`・`バックアップの間は夜の書き直しが待つ`・`組に設定のファイルの合言葉の値が無い`・`眠りから覚めて取る時刻を過ぎていれば、次の見直しで取る` の 6 本。主張と試験の階層がずれていたのは 2 件（R1・R4）。ほかに `組に設定のファイルの合言葉の値が無い` が見るのは偽の `pg_basebackup` が書いた `db/` で、本物の DB の写しの中身は観測していない（走らせていないので R にしない）
+- **手 4（本人の決定が試験で固定されているか）**: 複製で定数を 1 つずつ変え、`cargo test -p ashiato-server st30_` を走らせた。結果は全部落ちた:
+  `KEEP_DAYS` 30→31（Q1）5 本落ちた / `CLOCK_AHEAD_LIMIT` 2 日→3 日（Q7）4 本 / `BOOT_WAIT` 10 分→11 分（Q4）1 本 / `RETRY_WAIT` 1 時間→2 時間 4 本 / `DAILY_ATTEMPTS` 3→4 4 本 / `MIN_MARGIN_BYTES` 20 GB→21 GB 3 本 / `MARGIN_DRIVE_DIVISOR` 10→11 1 本 / 開発版の分 30→31 3 本 / 取る時刻 2 時→3 時 42 本 / 日曜の判定を月曜に 10 本。
+  本人の答えの数値で「値を変えても全部通る」ものは無い。壊したのは数値だけで、する / しないの決定（Q3 のハードリンクの共有・Q8 の置き場・Q9 の設定を写さない・Q10）は壊していない。仮の D24 の 60 秒は手 3 の R4
+- **手 5（`[x]` と実体）**: 名指しされた試験とコマンドは全部実在し、rc=0 で、本数も下限を超える（上の表）。食い違いは R5 の 1 件（CI 待ちの終わりの条件が満たされないまま `[x]`）
+- **手 6（隙間）**: R1（時計が先へ進んだままの 2 回目の回で、古い組がまとめて消える）・R6（Q5 の「画面と通知は後の Story」を持つ Story が無い）
+- **手 7（機械が承認した訂正）**: `plan_fix.py pending` は 1 件（7.1、`2026-11-29T13:37:51+00:00`）。結果は `落ちなかった`（`correction-review.md` と R2）
+
+## R1. 時計が 40 日先へ進んだままだと、2 回目の回で過去の組が全部消える。守りは Q7 の context の規則（「前回の成功から 2 日を超えて先」）の字面どおりだが、本人が選んだ案の得と代償（「まとめて消えない」「時計がおかしい間は古いものが消えず」）と食い違う
+- 成果物: crates/server/src/backup/plan.rs / crates/server/src/backup/run.rs / crates/server/src/st30_tests.rs / design.md D18
+- 根拠: 作業ツリーの複製の `st30_tests.rs` と `plan.rs` に観測用の試験を足して走らせた（本体には足していない）。既存の道具で 40 日分の毎日の組（`daily(before(today,40), before(today,1))`、today=2026-12-04）を置き、時計を 40 日先（2027-01-13）にして 1 回、その次の日に 1 回、`round_at` で取った。
+  - 本番の判定がこの日に何を取るか: `plan::decide` に同じ形の履歴と 2027-01-13 2:00 を渡すと `Take(Full)` だった（最後の完全が前の日曜より前なので、plan.rs:329-341 の `kind_for` が完全にする）
+  - 1 回目を完全、2 回目を増分にした観測の出力は `PROBE2 laid=40 first=Full after_first_round=41 second=Incremental real_sets_kept_after_second_round=0 folders_now=2`（rc=0）。1 回目は消さない（`clock_ahead`）。2 回目は前回の成功（時計がずれた 1 回目の時刻）から 1 日しか経っていないので守りが外れ、**時計が進む前の組 40 本を全部消した**。残ったのは時計がずれてから取った 2 組だけ
+  - 試験の道具の `round_on`（種類を試験の `kind_on` で決め、1 回目が増分になる）で走らせたときは、40 本のうち最後の鎖の 5 本が残った（`PROBE laid=40 after_first_round=41 real_sets_kept_after_second_round=5`）。本番の種類（完全）では上のとおり 0 本になる
+  原因は `plan.rs:436-449` の `retention_skip` で、比べる相手が「前回の取れた回」だけになっている。時計がずれたまま 1 回取れると、その回が新しい基準になる。この規則は Q7 の `context`（「『ずっと先』の幅は、前回の成功から 2 日を超えて先、のように決める」）と design D18（design.md:114「比べるのはこの 2 つだけなので、時計が直って次の組が取れれば元どおり消す」）の字面どおりで、時計がずれたまま次の日が来る場合はどちらにも書かれていない。
+  一方、本人が Q7 で選んだ案（deep-questions.json Q7 の options[0]）は、得を「時計の狂いでバックアップがまとめて消えない」、代償を「時計がおかしい間は古いものが消えず、置き場が少し増える」と書く。points[0] が避けたいとした「時計が 30 日以上進むと…最新の 1 組の外は全部消える」は、1 日遅れて起きる。
+  この Scenario を受ける試験 `st30_keep_clock_forty_days_ahead_removes_nothing`（st30_tests.rs:1475）が見るのは 1 回目だけ。`st30_keep_skipped_round_records_its_reason`（:1487）は 2 回目を走らせる（:1502）が、確かめるのは `retention_skipped` の欄だけで、どの組が残ったかを見ていない
+- kind: irreversible
+- 提案: 「時計がおかしい間」をどこまでとみなすかを決め直す。例: 時計が大きく先へ進んだ回の後は、本人が確かめるまで、または通し番号と時刻の順が N 回続けて揃うまで消さない。少なくとも、2 回目の回で何が残るかを見る Scenario を足す。規則の字面と得・代償の文のどちらに合わせるかは本人の答えの読み方なので、人間に返す
+
+## R2. 7.1 の訂正後の検証 `tools/check-st30-handoff.sh` は、tasks.md が足すよう求める申し送りの片方（ST32 の D10「配る戻す命令は戻した印を必ず置く」）を消しても落ちない
+- 成果物: tools/check-st30-handoff.sh / docs/handoff/ST32.md / tasks.md 7.1 / plan-corrections.md
+- 根拠: docs/handoff/ST32.md:22-27 の節「## st30-daily-weekly-backup D10 — 配る戻す命令の形と、戻した印」を作業ツリーで消した（`grep -c D10` = 0）。その状態で `tools/check-st30-handoff.sh` は rc=0 だった。元に戻した後、`git status --porcelain` と `git diff` が壊す前と同じであることを cmp で確かめた。
+  台本は ST32・ST31 それぞれで、見出しに change 名を含む節が 1 つ以上あり、それが brief に載ることしか見ない（`check-handoff-reaches-brief.sh` の `sections` が空でなければよい）。tasks.md:86 が名指しする 2 つ目の申し送り（premises P14。印を置かずに戻すと次の増分が分かれた歴史に積まれる）が消えても、この台本は気づかない。7.1 の 2 つ目のコマンド（grep の束）は、壊した状態では走らせていない。ただ、ST32.md について見ているのは字面の `Q6` だけで、D10 の節は見ていない。機械の承認（`plan_fix.py --approved machine`）は、新しいコマンドが PASS することしか見ていない
+- kind: premise
+- 提案: 7.1 の検証に、ST32.md の D10 の節（例: 見出しの `D10` と `backups\restored` の文字）を名指しで照らす条件を足す。または台本に、照らす節の見出しの語を Story ごとに渡す。訂正の承認を人間に返す
+
+## R3. Task 5 の検証 `tools/check-scheduled-clock.sh` は ST13 の `scheduled.rs` だけを見ていて、バックアップの予定が壁時計を読んでも rc=0 になる
+- 成果物: tools/check-scheduled-clock.sh / tasks.md 5.1・Global Constraints「予定は壁時計を直に読まない」/ crates/server/src/backup/mod.rs
+- 根拠: 台本の対象は `FILE=${SCHEDULED_FILE:-crates/server/src/scheduled.rs}`（:14）の 1 ファイル。複製の `crates/server/src/backup/mod.rs` の末尾に `pub fn wall() -> chrono::DateTime<chrono::Utc> { chrono::Utc::now() }` を足して走らせると、「定期取得の枠は壁時計を読まない OK」で rc=0 だった（確かめた後、元に戻した）。
+  今のコードが守っていることは確かめた。`grep Utc::now crates/server/src/backup/*.rs` が当たるのは、試験の組み立てだけの `run.rs:1309` の 1 か所だけ。ただし Task 5 の検証として挙がったこのコマンドは、その制約を何も見ていない
+- kind: technical
+- 提案: tasks.md 5.1 の検証からこの台本を外し、制約を担保するのは差し込んだ時計の試験（`st30_sched_`）だと書く。または `backup/mod.rs`・`plan.rs` のうち予定を決める関数に限った検査を別の台本で足す（`plan.rs` は chrono の型を使うので、今の台本の型のままでは当てられない）
+
+## R4. spec の「次の見直し（1 分以内）」は、どの試験にも固定されていない。見直しの間隔を 120 秒にしても全部通る
+- 成果物: crates/server/src/purge_compaction.rs:21（`POLL`）/ crates/server/src/backup/mod.rs:87 / specs/data-durability/spec.md:121 / st30_tests.rs:2108
+- 根拠: 複製で `pub const POLL: Duration = Duration::from_secs(120)` にして `cargo test -p ashiato-server`（絞らずに全部）を走らせた。lib は `2179 passed; 0 failed`（観測用の 1 本を含む）。ほかに `tests/server_startup.rs` の `st48_migrate::st51_bin_migrate_attempt_survives_restore` が 1 本落ちた。この試験は `docker compose port db 5432` を作業場所の compose で照らすので、複製の場所の違いで落ちたと読める。本体の HEAD で `cargo test -p ashiato-server` を絞らずに走らせると rc=0（lib 2178 passed、`server_startup` 53 passed）だった。ただし、複製で POLL を 120 秒にしたときに落ちた原因が場所の違いだと切り分けたわけではない。
+  `st30_sched_wake_after_the_hour_takes_at_the_next_review` は `server.tick` で 1 回の `POLL` を進めているので、`POLL` が何秒でも通る。spec の Scenario（data-durability:141-142「9:00 になってから 1 分経つ」）を観測していない。60 秒は仮の D24 で、本人の答えではない
+- kind: technical
+- 提案: 差し込んだ時計で 9:00 から 60 秒だけ進め、その時点で取れていることを見る（`tick` を使わず、時間を 60 秒進める）試験に直す。または `POLL <= 60 秒` を試験で固定する
+
+## R5. Task 10・12 は `[x]` だが、終わりの条件（PR の CI の job `install-windows` が通る）がまだ一度も満たされていない。Windows の印 28 本は走ったことがない
+- 成果物: tasks.md 10.1・12.1 / tools/release/backup-install.sh / .github/workflows/ci.yml:696-700
+- 根拠: `gh pr list --head feat/st30-daily-weekly-backup --state all` は `[]` を返す。`origin/feat/st30-daily-weekly-backup` も無い（`git log` が unknown revision）。`gh run list --branch …` も空。
+  `tools/release/backup-install.sh --list | sort -u | wc -l` = 28（Task 10 の 12 本と Task 12 の 16 本）。evidence.jsonl の 10.1・12.1 にあるのは `--self-test`・`--list`・cargo・clippy・grep の PASS だけで、`install-windows` の記録は無い。
+  tasks.md:116 によれば、premises P3・P6・P13 の Windows 側と D30（仮）の DLL は、この job でしか確かめられない。P15（exFAT を断る）も同じ job で見る（tasks.md:130）。ACL・サービスのアカウント・`pg_combinebackup.exe` での組み直しもここに含まれる
+- kind: technical
+- 提案: PR を draft のまま開いて `install-windows` を走らせる。記録の `== Scenario:` の行と `--list` が一致するまで、10.1・12.1 は申告を「CI 待ち」として扱い、merge gate で見る
+
+## R6. Q5 の答え「サーバの状態に残すだけ（画面と通知は後の Story）」の「後の Story」が無い。バックアップが失敗し続けても本人が気づく道が、どの Story にも無い
+- 成果物: deep.md Q5 / design.md D16 / docs/stories/ / docs/handoff/
+- 根拠: `docs/stories/ST*.md`（ST30 を除く）と `docs/requirements.md` で、「バックアップ」と「失敗・知らせ・通知」が同じ行に出る箇所を `grep -nE` で探すと 0 件だった。`grep -rln "backup-status\|バックアップの状態" docs/stories docs/handoff docs/requirements.md` も 0 件。「バックアップ」を含む Story 8 本（ST09・ST28・ST35・ST52・ST54・ST55・ST62・ST64）の該当行を見た。ST09 は容量の根拠、ST28 は拠点外の写し、ST35 は容量が増えること、ST55 は置き場の権限、ST52・ST54・ST62・ST64 は署名鍵の写しの話で、失敗を画面や通知で示すものは無い。`docs/handoff/` にも、`GET /backup-status` を画面で見せる・知らせる申し送りは無い。
+  状態は `GET /backup-status` とログにしか出ないので、本人が口を叩かない限り、失敗が続いて最新の写しが古くなっても気づけない。拠点内が唯一の写しの間（ST31 の前）、この隙間がそのまま失う道になる
+- kind: defer
+- 提案: 画面の帯か通知で `last_failure`・`chosen_unavailable`・`retention_skipped` を見せる Story を `/requirements` から足すか、既にある画面の Story（例: 稼働状況）へ申し送る。`docs/handoff/ST<NN>.md` に Q5 の番号つきで置く
+
+## code-verify の結論
+- 結論: 申告と実測が一致しない（6 件。R1〜R6）。tasks.md の検証コマンドは全部 rc=0 で、本数も下限を超える。本体の HEAD での `cargo test -p ashiato-server` も、絞らずに走らせて rc=0。ずれは、本人の Q7 の答えと D18 の読み方の間（R1）、検証が守る範囲（R2・R3・R4）、CI 待ちの `[x]`（R5）、申し送り先の無い決定（R6）から出た
+- 確かめた範囲: 12 Task の検証コマンドを全部同じ字面で走らせた（cargo の `st30_*`・`purge_compaction`、Windows 向け clippy、check-artifacts・licenses・vulns・openapi・log-private・scheduled-clock・ng-observations・`backup-install.sh --self-test`、本物の `postgres:17` での `backup-roundtrip.sh` 9 本、`check_scenarios.py`）。複製で本人の決定の定数 10 個と `POLL` を 1 つずつ変えた。壁時計を読むコードを足して検査が落ちるか試し、時計がずれたままの 2 回目の回を、本番の種類（完全）と試験の道具の種類の両方で観測した。手 7 は 7.1 の訂正を本体で壊して戻した。Scenario の印は 6 本を抜き出して読んだ
+- 見ていない範囲: 本物の `pg_basebackup` が `db/` に書く中身（合言葉が無いことは偽の道具でしか見ていない）。`check-log-private.sh` を壊して走らせること。Windows の本物（CI の `install-windows`。ACL・サービスのアカウント・exFAT・同梱の `pg_*.exe`・VHD のドライブ）。112 本の印のうち抜き出した 6 本の外は、試験が主張を観測しているかを 1 本ずつは読んでいない。外付けを抜き差しする実機。長時間の運用（37 日分が溜まった置き場の大きさ）
