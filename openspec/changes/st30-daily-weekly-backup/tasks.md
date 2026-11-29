@@ -107,7 +107,7 @@
 
 ## Task 10: Windows の本物で、インストール・更新・バックアップを通す
 
-- [ ] 10.1 `tools/release/backup-install.sh` を置き、CI の job `install-windows` に足す（`update-apply-install.sh` と同じく `--list` の一覧を spec と突き合わせる。判定は `die` / `die_seen`。`--self-test` を job `rust` で走らせる）。配る zip でインストールし、
+- [x] 10.1 `tools/release/backup-install.sh` を置き、CI の job `install-windows` に足す（`update-apply-install.sh` と同じく `--list` の一覧を spec と突き合わせる。判定は `die` / `die_seen`。`--self-test` を job `rust` で走らせる）。配る zip でインストールし、
   `echo "== Scenario: 初めてのインストールで、変更の要約が有効になる"`・`echo "== Scenario: 写しを取る役割は複製だけを持ち、表の権限を持たない"`・`echo "== Scenario: 写しを取る役割の合言葉は設定にあり、それで複製の接続が通る"`・`echo "== Scenario: 実行時の役割は複製の権限を持たない"`・`echo "== Scenario: 走らせ直しても、写しの役割の合言葉と設定の塊は増えも変わりもしない"`・`echo "== Scenario: 写しの役割の合言葉は出力とログに出ない"`・
   `echo "== Scenario: 役割はあるのに合言葉が無いと、新しい合言葉で揃え直す"`（試験の組み立ての差し込み `ASHIATO_SETUP_TEST_STOP_AT=after-backup-role`）・`echo "== Scenario: repair の後に、写しを取る役割の合言葉が設定にあり、それで繋げる"` を見る。
   ST30 より前の版の zip（`update-apply-install.sh` が使う前の版の zip）から更新して `echo "== Scenario: ST30 より前のインストールを更新すると、設定と役割が足される"`・`echo "== Scenario: ST30 より前のインストールを更新しても、記録は変わらない"`・`echo "== Scenario: 更新と走らせ直しの後に、合言葉なしの入口と一時の番号が残らない"` を見る。
