@@ -99,7 +99,7 @@
 
 ## Task 9: インストーラが増分の設定と写しの役割を整える（純粋な関数）
 
-- [ ] 9.1 `crates/installer` に、DB の設定の塊（印 `# ashiato backup settings`・`summarize_wal = on`）を「無ければ足した中身」を返す関数、`server.json` に `ASHIATO_BACKUP_ROLE_PASSWORD` を「無ければ作って足す」関数（合言葉は OS の暗号の乱数・32 文字以上）、`ashiato_backup` を作る・合言葉を替える SQL（`REPLICATION`・`LOGIN`・表の権限なし）、組の置き場（自分の系統の `backups\sets` / `sets-dev`）の ACL の命令を組む関数を置く（D19・D25（仮））。
+- [x] 9.1 `crates/installer` に、DB の設定の塊（印 `# ashiato backup settings`・`summarize_wal = on`）を「無ければ足した中身」を返す関数、`server.json` に `ASHIATO_BACKUP_ROLE_PASSWORD` を「無ければ作って足す」関数（合言葉は OS の暗号の乱数・32 文字以上）、`ashiato_backup` を作る・合言葉を替える SQL（`REPLICATION`・`LOGIN`・表の権限なし）、組の置き場（自分の系統の `backups\sets` / `sets-dev`）の ACL の命令を組む関数を置く（D19・D25（仮））。
   並びは「合言葉を設定に書く → 一時の `hba_file` で DB を起こす → 役割を作る / 合言葉を替える → 一時のファイルを消していつもの形で起こし直す」。初めてのインストールは DB を作る段で、更新と走らせ直しは `repair` と同じ一時の `hba_file` で。`repair` の作り直す秘密に `ashiato_backup` を足す（distribution の MODIFIED）。
   `tools/release/pgsql.lock` の `executables` に `pg_basebackup`・`pg_combinebackup`・`pg_verifybackup` を足し（D30（仮））、`tools/release/check-artifacts.sh` の `Scenario: Windows の配布物にインストーラと PostgreSQL が入り、管理画面は入らない` の確かめに 3 つを足す。
   試験（`#[cfg(test)]`、名前は `st30_setup_`）: `// Scenario: 写しを取る役割の合言葉は、インストールごとに違う`・印のある・無い・`CONF_MARKER` だけある `postgresql.conf`・2 回当てても塊が 1 つ・役割の SQL に `SUPERUSER` / `CREATEROLE` / `GRANT` が現れない・`ashiato_app` の SQL に `REPLICATION` が現れない・合言葉がある `server.json` を上書きしない・役割があり合言葉が無い形で `ALTER ROLE` を組む・並び（設定を書く命令が役割を作る命令より前）・合言葉が命令の引数に現れない・開発版が正式版の置き場を選ばない（10 本以上）
