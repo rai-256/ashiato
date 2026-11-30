@@ -21,6 +21,7 @@ jobs:
   # **比較できないときは全部走らせる**（黙って飛ばさない）。
   changes:
     runs-on: ubuntu-24.04
+    permissions: { contents: read, actions: read }
     outputs:
       code: ${{ steps.f.outputs.code }}
       android: ${{ steps.f.outputs.android }}
@@ -29,19 +30,35 @@ jobs:
       deps: ${{ steps.f.outputs.deps }}
       pgsql: ${{ steps.f.outputs.pgsql }}
       pgsql_from: ${{ steps.f.outputs.pgsql_from }}
+      satellite: ${{ steps.f.outputs.satellite }}
+      # 比べる相手の commit（PR の base か push の前）。式の正本はここ 1 か所で、`rust` の衛星の検査も受け取る（review/code.md R18）
+      base: ${{ steps.f.outputs.base }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: { fetch-depth: 0, persist-credentials: false }
+      # main への push は、直前の push でなく「前に成功した main の push の run」の commit を基準にする（design D8）。
+      # 取り消された merge のコードを、文書だけの merge の run が試してから番号が付く。見つからなければ all（全部走らせる）。
+      - id: prev
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          PREV_SUCCESS_SHA="$(gh api "repos/${REPO}/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty' || true)"
+          export PREV_SUCCESS_SHA
+          echo "base=$(tools/release/changes.sh base)" >> "$GITHUB_OUTPUT"
       - id: f
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha || steps.prev.outputs.base }}
           HEAD: ${{ github.sha }}
           EVENT: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          all() { for k in code android windows stamp deps; do echo "$k=true" >> "$GITHUB_OUTPUT"; done; }
+          echo "base=${BASE:-}" >> "$GITHUB_OUTPUT"
+          all() { for k in code android windows stamp deps satellite; do echo "$k=true" >> "$GITHUB_OUTPUT"; done; }
           # CH26 D7: lock を変える PR か（PR の run でだけ。分岐点から head までの差分で決める）。
           # どの出口でも pgsql を必ず書く（書かないと空 = 変えていないと読まれる）。台本が落ちたら true・分岐点は空（package-windows が落とす）
           pgsql_out() { echo "pgsql=$1" >> "$GITHUB_OUTPUT"; echo "pgsql_from=$2" >> "$GITHUB_OUTPUT"; }
@@ -61,21 +78,27 @@ jobs:
           fi
           files="$(git diff --name-only "$BASE" "$HEAD")"
           echo "--- 変わったもの ---"; printf '%s\n' "$files"
-          has() { printf '%s\n' "$files" | grep -qE "$1"; }
+          # 一覧はパイプでなく <<< で渡す（大きな一覧で grep -q が先に終わると printf が SIGPIPE で落ち、pipefail が偽と読む。code.md R28）
+          has() { grep -qE "$1" <<<"$files"; }
           # 判定の正本は tools/release/changes.sh に置く。
-          if printf '%s\n' "$files" | tools/release/changes.sh code; then
+          if tools/release/changes.sh code <<<"$files"; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
             echo "code=false" >> "$GITHUB_OUTPUT"
           fi
-          if printf '%s\n' "$files" | tools/release/changes.sh deps; then
+          if tools/release/changes.sh deps <<<"$files"; then
             echo "deps=true" >> "$GITHUB_OUTPUT"
           else
             echo "deps=false" >> "$GITHUB_OUTPUT"
           fi
+          if tools/release/changes.sh satellite <<<"$files"; then
+            echo "satellite=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "satellite=false" >> "$GITHUB_OUTPUT"
+          fi
           has '^(collector-android/|tools/android|tools/check-gradle-locks\.sh$)|^\.github/' && echo "android=true" >> "$GITHUB_OUTPUT" || echo "android=false" >> "$GITHUB_OUTPUT"
           # 移行と画面もサーバの zip に入る（build.rs が migrations を埋め込み、画面を同梱する）ので、Windows の通しを走らせる（review R46）
-          has '^(crates/|Cargo\.)|^\.github/|^tools/release/|^tools/db-roles\.|^migrations/|^web/' && echo "windows=true" >> "$GITHUB_OUTPUT" || echo "windows=false" >> "$GITHUB_OUTPUT"
+          has '^(crates/|Cargo\.)|^\.github/|^tools/release/|^tools/db-roles\.|^migrations/|^web/|^docs/satellite-api/versions\.json$' && echo "windows=true" >> "$GITHUB_OUTPUT" || echo "windows=false" >> "$GITHUB_OUTPUT"
           # 組み立ての印の作り方（ST49 / design D5・D6）。触ったときだけ本物の組み立てで印を見る（review/code.md R23）
           has '^(crates/build-stamp/|crates/server/build\.rs|crates/collector-windows/build\.rs|collector-android/app/build\.gradle\.kts|web/build-stamp\.ts|web/vite\.config\.ts|tools/release/|tools/check-build-stamp\.sh|Cargo\.)|^\.github/' && echo "stamp=true" >> "$GITHUB_OUTPUT" || echo "stamp=false" >> "$GITHUB_OUTPUT"
           echo "--- 判定 ---"; cat "$GITHUB_OUTPUT"
@@ -112,7 +135,7 @@ jobs:
 
   rust:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.satellite == 'true'
     runs-on: ubuntu-24.04
     # 稼働記録の振る舞いは日境界（AT TIME ZONE）・一意索引・書き換え禁止のトリガと、
     # **どれも DB の側にある**（ST02 design D14）。模擬した DB で確かめると
@@ -165,6 +188,35 @@ jobs:
       # 収集アプリ 2 本の欄のずれは、それぞれの job の St50EnvelopeShapeTest・st50_envelope_shape が落とす
       - run: ./tools/check-contract-version.sh --self-test
       - run: ./tools/check-contract-version.sh
+      # 衛星向けの API の契約（ST42 / design D10）。前の版を外す規則は版の印（v*）を読むので、印を取り寄せたこの job に置く
+      - run: ./tools/check-satellite-contract.sh --self-test
+      # 比べる相手が commit でない（main への force-push の後の 0000… や、消えた commit）ときは、`changes` の job が全部を走らせるのと
+      # 同じ場面で、1 つ前の commit と、今の HEAD^ から辿れる main の first-parent の履歴のうち docs/satellite-api/ に触れた
+      # commit の全部と比べる（checkout は fetch-depth 0）。force-push が履歴から落とした状態とは比べられない（design D10 の代償）。
+      # 外す版の notice は、相手でなくその版を持つ最も新しい状態から読む（notice を入れる前の古い状態で落とさない）。
+      # 一覧を作る git が落ちたら落とす。検査を落とさず、比べずにも通さない（review/code.md R8・R10・R11・R12）
+      - run: |
+          base="${SATELLITE_BASE:-}"
+          if [ -n "$base" ] && git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            ./tools/check-satellite-contract.sh --base "$base"
+            exit 0
+          fi
+          set -o pipefail
+          prev="$(git rev-parse --verify HEAD^)"
+          touched="$(git log --first-parent --format=%H HEAD^ -- docs/satellite-api/)"
+          bases="$(printf '%s\n' "$prev" $touched | awk '!seen[$0]++')"
+          [ -n "$bases" ] || { echo "比べる相手の一覧が空"; exit 1; }
+          echo "::warning title=衛星向けの契約の比べる相手::比べる相手（'${SATELLITE_BASE:-}'）が commit でないので、1 つ前の commit と、今の main の履歴で docs/satellite-api/ に触れた commit の全部（$(echo "$bases" | wc -l) 個）と比べる。force-push が履歴から落とした状態とは比べられない"
+          notice=()
+          for b in $bases; do notice+=(--notice-from "$b"); done
+          rc=0
+          for b in $bases; do
+            echo "== 比べる相手: $b"
+            ./tools/check-satellite-contract.sh --base "$b" "${notice[@]}" || rc=1
+          done
+          exit "$rc"
+        env:
+          SATELLITE_BASE: ${{ needs.changes.outputs.base }}
       - run: ./tools/release/update-apply-install.sh --self-test
       - run: ./tools/release/soak-install.sh --self-test
       - run: ./tools/check-boundaries.sh
@@ -559,12 +611,14 @@ jobs:
           src=""
           if [ "$RUN_SHA" = "$(git rev-parse HEAD)" ]; then
             src=HEAD
-          elif (export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
-                  GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          elif (auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+                export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="$auth"
                 git fetch --quiet --depth=1 origin "$RUN_SHA"); then
             src=FETCH_HEAD
           fi
           if [ -n "$src" ] && blob="$(git rev-parse "$src:.github/workflows/ci.yml")"; then
+            # 鍵の形の検査（CI の chain job の --check-workflow）は export と値を 1 行で読む
+            # shellcheck disable=SC2155
             export WINDOWS_BUILD_KEY_TOOLS="$(rustc -V)|$(node -v)|ImageOS=$ImageOS|ImageVersion=$ImageVersion|ci.yml=$blob|prev-pgsql=$PREV_PGSQL"
             key="$(tools/release/windows-build-key.sh HEAD)" || key=""
           fi
@@ -610,7 +664,7 @@ jobs:
         run: tools/release/package.sh windows "$RUNNER_TEMP/package-windows"
         shell: bash
         env: { PGSQL_CACHE_DIR: "${{ runner.temp }}/pgsql-cache" }
-      # 更新の試験の zip は、同じ commit から版番号だけを替えて組む（ST58 design D24。0.4.0 と 0.5.0 など）。
+      # 更新の試験の zip は、同じ commit から版番号だけを替えて組む（ST58 design D24。0.0.2 と 0.0.3 など）。
       # 版番号の出所の一致（version.sh・build-stamp）は配る組み立てを守るので緩めず、この runner の木の
       # Cargo.toml の出所の版だけを組むたびに替え、終わったら戻す
       #
@@ -619,7 +673,7 @@ jobs:
       - if: steps.reuse.outputs.cache-hit != 'true'
         run: |
           set_source() { sed -i "/^\[workspace\.package\]/,/^\[/ s/^version = \".*\"/version = \"$1\"/" Cargo.toml; }
-          for spec in 0.4.0:old 0.5.0:new 0.4.0-dev.20261115:dev-old 0.5.0-dev.20261116:dev-new 0.4.1:compat-old 0.6.0:compat-new; do
+          for spec in 0.0.2:old 0.0.3:new 0.0.2-dev.20261115:dev-old 0.0.3-dev.20261116:dev-new 0.0.4:compat-old 0.0.5:compat-new; do
             v="${spec%%:*}"; name="${spec#*:}"
             set_source "${v%%-*}"
             [ "$(tools/release/version.sh source)" = "${v%%-*}" ] || { echo "出所の版を ${v%%-*} に替えられない"; exit 1; }
