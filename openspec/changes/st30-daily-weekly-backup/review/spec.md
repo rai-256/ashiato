@@ -537,7 +537,7 @@ R40〜R43 は、処置の行どおりに直っていた。
 - kind: irreversible
 - loss: discarded
 - 提案: 進んだ幅が 30 日を超える回では、まだ残っている件の数え始めを、その幅だけ後ろへずらす（毎週 3 日止める使い方は幅が 30 日を超えないので、75 日の Scenario は変わらない。PC を 30 日を超えて止めた後は、止める前の件をその分だけ長く残すだけ）。そうしないなら、`keeps`・`cost` をこの筋に合わせて書き直し、別の席の判定に渡す
-- 処置: fixed D52 仮 — 失わない側に替えた。残している間に飛んだ間は 2 日とだけ数える。Scenario を 1 本足し、台帳の D49 を取り下げて D52 で載せ直した（design の D49 は D52 に改番）
+- 処置: escalated — deep.md 第 4 回 Q14 で本人に返した（別の席が D52 を否とした。`provisional-review.md`）。それまでの処置: 飛んだ間を 2 日と数える側に替えた。残している間に飛んだ間は 2 日とだけ数える。Scenario を 1 本足し、台帳の D49 を取り下げて D52 で載せ直した（design の D49 は D52 に改番）
 
 ## R49. Scenario「3 日止めた PC を起こした次の日も、止める前の組は残る」は、止める前の回の曜日によっては、残す規則が無くても通る
 - 成果物: openspec/changes/st30-daily-weekly-backup/specs/data-durability/spec.md・tasks.md 13.1

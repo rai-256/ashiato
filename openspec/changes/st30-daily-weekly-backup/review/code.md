@@ -397,7 +397,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 根拠: A user named with characters outside code page 1252 on an English Windows runs the new installer. The migration succeeds, then `repair_ident_bytes` returns an error and the update rolls back. Every later update fails the same way, so the machine can no longer be updated.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
-- 処置: fixed D56 仮
+- 処置: escalated — deep.md 第 4 回 Q15 で本人に返した（別の席が D56 を否とした。`provisional-review.md`）。それまでの処置: D56 の形に直した
 - 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 - 判定: ADDRESSED（re-review 4 @ff0ae0304b2f51963d9c352f9dad4a860f66a44a）
 
