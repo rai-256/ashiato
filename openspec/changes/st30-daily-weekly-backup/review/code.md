@@ -177,3 +177,97 @@ HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始め
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 3.1
+
+# code-verify 2 回目 — st30-daily-weekly-backup（2026-11-30。Task 13・14 と R3〜R14 の直しの後）
+
+HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` は始めと終わりで同じ（sha256 `a478ac39…`。未追跡の `correction-review.md` 1 つ。前の回のもので、グラフの `provisional_review` が commit する記録なので指摘にしない）。
+壊す試しと観測用の試験は全部 `$TMPDIR/mut`（rsync の複製・別の target・`ASHIATO_DB_PORT=55530`）で行い、本体のコードには触れていない。R1〜R14 と処置は書き換えていない。
+
+## 申告と実測（2 回目）
+
+申告: 14/14 Task が `[x]`。検証コマンドは tasks.md の `検証:` の行から字面のまま抜き出して全部走らせた（同じ字面は 1 回）。
+
+| Task | 検証コマンド（要点） | 申告 | 実測 |
+|---|---|---|---|
+| 1.1 | `st30_plan_`・≥ 30 | rc=0 | rc=0・61 本 一致 |
+| 2.1 | `st30_media_`・≥ 8 | rc=0 | rc=0・20 本 一致 |
+| 3.1 | `st30_run_`・≥ 10 / `check-artifacts.sh --self-test` | rc=0 | rc=0・20 本 / rc=0（743 秒）一致 |
+| 4.1 | `st30_keep_`・≥ 16 / licenses / vulns | rc=0 | rc=0 / rc=0 / rc=0 一致 |
+| 5.1 | `st30_sched_`・≥ 15 / `purge_compaction`・≥ 1 / `check-scheduled-clock.sh` | rc=0 | rc=0・19 本 / rc=0 / rc=0 一致（ただし R18・R20） |
+| 6.1 | `st30_status_`・≥ 6 / openapi / log-private | rc=0 | rc=0 / rc=0 / rc=0 一致 |
+| 7.1 | `check-st30-handoff.sh` / grep の束 | rc=0 | rc=0 / rc=0 一致 |
+| 8.1 | `backup-roundtrip.sh` / `--list` ≥ 9 | rc=0 | rc=0（232 秒）/ rc=0 一致 |
+| 9.1 | `st30_setup_`・≥ 10 / Windows 向け clippy / self-test | rc=0 | rc=0 / rc=0 / rc=0 一致 |
+| 10.1 | `backup-install.sh --self-test` / ng-observations | rc=0 | rc=0 / rc=0 一致。CI `install-windows` は未実行（R5 のまま。PR も remote の枝も無い） |
+| 11.1 | `st30_place_`・≥ 25 / openapi / log-private | rc=0 | rc=0 / rc=0 / rc=0 一致 |
+| 12.1 | `st30_backupdir_`・≥ 12 / clippy / self-test / grep / scenarios | rc=0 | 全部 rc=0 一致（ただし R19） |
+| 13.1 | `st30_ahead_`・≥ 21 / `st30_`・≥ 199 / openapi / log-private / scenarios | rc=0 | 全部 rc=0・`st30_ahead_` 30 本・`st30_` 213 本。**ただし `st30_` は走らせ直すと 8 回中 3 回落ちた（R18）** |
+| 14.1 | `check-st30-handoff.sh` / `--self-test` の `OK: 6/6` | rc=0 | rc=0 / rc=0 一致 |
+
+`cargo test --test <名前>` の形は無い。
+
+## 手ごとの結果（2 回目）
+
+- **手 1: 該当なし**（確かめた範囲: 足された `st30_ahead_`・`st30_backupdir_`・`st30_cli_`・`st30_media_` の試験の期待値に、計算した値（hash など）の直書きは無い。1 回目の手 1 は変わらない）
+- **手 2**: `check-st30-handoff.sh` は複製で ST32 の D10・Q5、ST31 の R14 の節を消すと、それぞれ節の名前を示して rc=1（R2 の直しは効いている）。節の見出しを残して D10 の本文を空にすると rc=0（Q13 で本人が選んだのは見出しの名指しなので指摘にしない）。`check-scheduled-clock.sh` は `backup/mod.rs` に `chrono::Utc::now()` を足した写しで rc=1（R3 の直しは効いている）、対象を空にすると rc=0（R20）
+- **手 3**: `check_scenarios.py` は `scenarios: OK`。Task 13 の Scenario の印 18 本を全部読み、主張（組の残り・理由の語・時刻）を観測していると見た。ずれは無い。Q3 の Scenario の試験は製品の組み立てを通らない（R17）
+- **手 4**: 複製で 25 通りを 1 つずつ壊し `cargo test -p ashiato-server --lib st30_` を走らせた（落ちた本数には R18 の揺れる試験が混ざりうる。どれも名指しの試験が 1 本以上落ちている）。
+  Q11: 30 日→29 日 4 本・→31 日 5 本・飛んだ間のずらし 2 本・戻りの数え直し 3 本・残す日の基準 14 本・残す鎖を使わない 13 本・見送った回で除く 1 本が落ちた。
+  Q12: `last_attempt` を取れた回だけにする 4 本・失敗の回を数えない 1 本・失敗の回の `clock_ahead` 1 本・空きの足りない回の保持 4 本。
+  記録を失ったとき: 数え直しを消す 1 本・`recount_pending` 1 本・読めない置き場の通し番号 1 本。
+  R4（`POLL` 61 秒）1 本・R12（1 時間の間 / 判定）各 1 本・R10 1 本・Q8 の印 2 本・Q10 3 本。
+  落ちなかったのは 5 つ: Q3 の共有（R17）・読み切れない回の見送り（R16）・重ねて数えない守り・`note_unread_places`（どちらも残し過ぎる側で、消える側の観測は無い）・保持を走らせない失敗の回に `clock_behind` も残す（spec は `clock_ahead` だけを求める。失うものは無い）
+- **手 5**: 名指しされた試験とコマンドは全部実在し rc=0、本数も下限以上。CI 待ちは R5 のまま
+- **手 6**: R15（記録を失った後に 2 つが重なると、進む前の組が残すはずの 30 日の中で消える）
+- **手 7: 該当なし**（確かめた範囲: `plan_fix.py pending` は `[]`、`plan_fix.py check` は OK。7.1 は本人の承認に替わっている）
+- 処置 `deferred ST32` の R6 は、`docs/handoff/ST32.md` の Q5 の節として実在し、消すと 7.1 が落ちる
+
+## R15. 状態の記録を失い、読めなかった選んだ置き場が戻った回がちょうど時計の 2 回目の飛びだと、残している記録を数え直さず、次の回で進む前の組が全部消える
+- 成果物: crates/server/src/backup/run.rs / crates/server/src/st30_tests.rs
+- 根拠: 複製に観測用の試験を足して走らせた。既定の置き場に 2026-11-01〜12-04 の組 → 時計が 40 日先へ進んだ回（既定。完全）→ 選んだ置き場に毎日 10 回 → `status.json` を失い、外付けを外した回（既定。完全）→ 外付けが戻り、同じ回に時計がもう一度 40 日進んで選んだ置き場に完全 → 次の日の回。
+  出力は記録を失わない対照が `PROBE lose=false laid=33 kept=33`、失った側が `PROBE lose=true laid=33 kept=0`（最初の飛びからの回は、その回を含めて 14 回。1 日 1 回なら約 2 週間）。消えたのは既定の置き場の、時計が進む前の組の全部。
+  2 回目の飛びの後の記録は、対照では最初の件の `counting_from` が 2027-02-19T17:00Z へずれ、失った側では 2027-01-21T17:00Z のまま。原因は run.rs の `count_clock`: `recount_pending` の数え直しが選んだ置き場の組からこの回の件を作ると `recounted` が真になり、`count_round` を丸ごと飛ばすので、ほかの置き場の件に「2 日とだけ数えて 1 日目を後ろへずらす」が当たらない（spec data-durability:277 の SHALL。1 日目より前に戻ったときの :278 も同じ道で飛ぶ）。
+  起きるのは、記録の喪失・外付けの外れ・時計の 2 回の飛びが重なったときだけ
+- kind: technical
+- 提案: 重ねて足さないのは「この回の件」だけにし、残している件のずらし・戻りの数え直しは必ず当てる（例: `count_round` を先に、数え直した件を除いた `clock_jumps` に当ててから、数え直しを足す）。上の筋の試験を足す
+
+## R16. 記録を失い置き場も読み切れない回の見送り（D53 の 1 つ目）を、どの試験も固定していない。外すと進む前の組が全部消えるのに `st30_` は全部通る
+- 成果物: crates/server/src/st30_tests.rs / crates/server/src/backup/run.rs / design.md D53
+- 根拠: 複製の run.rs:724 の `if status.last_attempt.is_none() && unreadable_place {` を `if false && unreadable_place {` にして `cargo test -p ashiato-server --lib st30_ -- --skip st30_sched_backup_waits` は `214 passed; 0 failed`（skip したのは R18 の揺れる試験）。
+  観測用の試験（既定の置き場に 34 組と 40 日先の組、記録なし、既定の置き場の権限を 0 にして選んだ置き場に 1 回、戻して 2 回取る）は、今のコードで `UNREAD laid=34 kept=34`、見送りを外すと `UNREAD laid=34 kept=0`
+- kind: technical
+- 提案: 上の観測の形を `st30_ahead_` の試験にする（unix の権限 0 で置き場を読めなくする）
+
+## R17. 本人の Q3（変わらない原本は前の週と共有する）を、製品の組み立てで固定する試験が無い。ハードリンクを必ず失敗させても `st30_` は全部通る
+- 成果物: crates/server/src/backup/run.rs / crates/server/src/st30_tests.rs / tools/backup-roundtrip.sh
+- 根拠: 複製の run.rs:988 の `link: |from, to| fs::hard_link(from, to)` を、必ず `Err` を返す形にして `cargo test -p ashiato-server --lib st30_` は rc=0・`215 passed; 0 failed`（観測用の 2 本を含む）。
+  Scenario「毎週の完全は、変わらない原本を前の完全と共有する」の試験は `files.rs` の段へ試験の側の `hard_link`（st30_tests.rs:87）を渡すので、`run.rs` の `take` がリンクと `previous_full` を渡すことを見ていない。
+  `tools/backup-roundtrip.sh`・`tools/release/backup-install.sh` を 共有 / ハードリンク / nlink / inode / `-ef` などで grep しても、共有を見る行は無い。外れると失敗にならず毎週全部を写し、置き場が原本 × 5〜6 週分に膨らむ
+- kind: technical
+- 提案: `run_once` で完全を 2 回取り、2 つの組の `media/` の同じファイルの `ino` が等しい（1 週目の元の置き場のファイルとは違う）ことを見る試験を足す
+
+## R18. `st30_sched_backup_waits_for_the_rewrite` が揺れる。本体の HEAD のまま `st30_` を 8 回走らせて 3 回落ちた（13.1 の検証と CI が落ちる）
+- 成果物: crates/server/src/st30_tests.rs
+- 根拠: 本体の試験の実行ファイルで `st30_` を 8 回（毎回 213 本・約 41 秒）走らせ、3 回 `212 passed; 1 failed`。毎回 st30_tests.rs:2688 の `[TableResult { table: "core.event", outcome: "failed", sqlstate: None }, …]`。
+  `st30_sched_` だけを 8 回走らせると全部通る（19 本）。複製で `rewrite` の誤りを出させて 8 回走らせると 1 回落ち、中身は `ACQ PoolTimedOut`（purge_compaction.rs:253 の `pool.acquire()`）。試験は tokio の時計を止めて 60 秒ずつ進めるので、書き直しが接続を待つ間に時計が進むと接続の待ちの上限が先に来る、と読める（時計を進めた瞬間との一致は見ていない）。
+  落ちるのは止めた時計の試験の中で、製品の書き直しの誤りだという観測は無い
+- kind: technical
+- 提案: 書き直しが `pool.acquire()` を通り終えた（例: `pg_stat_activity` で `VACUUM FULL` が待っている）ことを見てから時計を進める。直したら `st30_` を 10 回走らせて全部通ることを示す
+
+## R19. R9・R11 の直し（断るときに前の印を戻す・写す元と重なる置き場を断る）は、`main.rs` の呼び出しを無効にしても試験も Windows 向け clippy も通る
+- 成果物: crates/installer/src/main.rs / crates/installer/src/backup_dir.rs / tools/release/backup-install.sh
+- 根拠: 複製の main.rs:3454-3455 を `let _ = backup_dir::check_sources(…);`（断らない）、:3502 を `failed(Some(&bytes[..0]))`（空の印に戻す）にして、`cargo test -p ashiato-setup` は 167 passed・25 passed・0 failed、`cargo clippy -p ashiato-setup --all-targets --target x86_64-pc-windows-gnu -- -D warnings` も通った。
+  足された試験 2 本は純粋な関数（`check_sources`・`failed_mark_steps`）だけを見る。`tools/release/backup-install.sh` に重なりを断る Scenario は無く（`原本`・`重な` の grep は 0 件）、spec にも「重なる置き場」の文は無い
+- kind: technical
+- 提案: `backup-install.sh` に「写す元の置き場と重なるフォルダを選ぶと断り、何も作らない」を足す（spec の distribution に Scenario も要る）。印を戻す方は、失敗を差し込めないなら、どの `MarkBefore` がどの手順になるかを純粋な関数に寄せて試験する
+
+## R20. `check-scheduled-clock.sh` は、バックアップの `*.rs` が 1 つも無くても「OK」で rc=0 になる
+- 成果物: tools/check-scheduled-clock.sh
+- 根拠: 空のフォルダを渡す `BACKUP_SCHEDULE_DIR=$TMPDIR/empty tools/check-scheduled-clock.sh` が、`grep: …/empty/*.rs: No such file or directory` の後に「バックアップの予定は壁時計を直に読まない OK」で rc=0。フォルダの有無だけを見て、対象の本数を見ていない。`"$BACKUP_DIR"/*.rs` は直下だけなので、`backup/` の下に段を作って移しても同じ（下の段は走らせていない）。grep の失敗が `|| true` で消える
+- kind: technical
+- 提案: 対象が 1 本以上あることを確かめ、`find … -name '*.rs'` で下の段も見る。grep の rc=2 は落とす
+
+## code-verify の結論
+- 結論: 申告と実測が一致しない（6 件。R15〜R20。検証コマンドは全部 rc=0 だが、13.1 の `st30_` は走らせ直すと 8 回中 3 回落ちる）。R1・R2・R7 の直しは効いている
+- 確かめた範囲: 14 Task の検証コマンドを全部字面のまま（本物の `postgres:17` の往復・Windows 向け clippy・依存の検査を含む）。複製で 25 通りの変異（Q3・Q8・Q10〜Q12・D50・D53・R4・R10・R12）とインストーラの変異 2 回、時計と記録の観測用の試験 3 本、申し送り・壁時計の検査を壊す試し、`st30_` を本体のまま 8 回。Task 13 の Scenario の印 18 本は全部読んだ
+- 見ていない範囲: Windows の本物（CI の `install-windows` は未実行。ACL・サービス・exFAT・`backup-dir`・同梱の `pg_*.exe`）。本物の `pg_basebackup` の `db/` の中身。外付けの抜き差しの実機。Task 13 の外の Scenario の印は、1 回目に抜き出した 6 本の他は 1 本ずつは読んでいない。`check-log-private.sh`・`backup-install.sh` を壊す試し
