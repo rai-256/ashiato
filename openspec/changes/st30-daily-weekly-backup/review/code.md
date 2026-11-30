@@ -535,3 +535,22 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 
 前の席の Minor のうち、ここに挙げないもの（Task 4 F3〜F5・Task 5 F1・F4・Task 6 F1・Task 8 F1・F2・Task 9 F2・F4・Task 10 F1〜F4・Task 11 F3〜F5・Task 12 F2・F3・Task 13 F3・F4・Task 14 F1）は、この merge では残してよいと判断した。Task 4 F2・Task 7 F2 の可否は final reviewer の返答に無い。⚠️ のうち `place.json` の形の一致・サーバが選んだフォルダを作らないこと・`pg_waldump` の同梱・osv の 2 行の `Ruling:` は確かめた。残りは Windows の CI 待ち
 - 判定: ADDRESSED（re-review 4 @ff0ae0304b2f51963d9c352f9dad4a860f66a44a）
+
+## final review（4de6689..26f2f3c）
+
+見た: superpowers の code-reviewer（whole-branch。2 回目）。捨てる worktree に HEAD と今の origin/main を merge した木（衝突は `crates/server/src/lib.rs` と `docs/testing.md` の 2 つ。手で解いた）で、`st30_` の試験 241 本（観測用 1 本を含む）・`ashiato-setup` の試験・Windows 向け clippy・`tools/backup-roundtrip.sh`（本物の PostgreSQL 17）などが通った。R1〜R41 に、直っていないものは見つからなかった。申し送り `docs/handoff/ST30.md` に開始時以降の追加は無い。
+`st30_tests.rs` は 2abca0a..ff0ae03 の差分と関係する試験だけ、`backup-install.sh` は更新・`backup-dir`・lifecycle の段だけを読んだ。本物の Windows では走らせていない（`install-windows` はまだ一度も走っていない）。`check-licenses`・`check-vulns` の本体、`check-artifacts --self-test`、shellcheck は走らせていない
+
+前の席の Minor: Task 4 F2 は残してよい（記録から時計を判定する道と記録を失う道は Task 13 の `st30_ahead_*` が見ている）。Task 7 F2 は解消している（`backup-roundtrip.sh` がサーバの書いた本物の目録で組み直す）。Task 10 F2 は 1 回目の final で残してよいとしたが、main が変わったので R42 に挙げる。ほかの可否は 1 回目のまま
+
+## R42. 更新の後の版を `0.5.0` と直書きしているので、今の main を取り込むと CI の `install-windows` が落ちる（Important。Task 10 F2 に新しい根拠）
+- 成果物: tools/release/backup-install.sh
+- 根拠: backup-install.sh:575・:906 が `ashiato-server.exe --version | grep -Fq '0.5.0' || die`。origin/main の .github/workflows/ci.yml:676 は、ST61 で更新の試験の zip を `0.0.2:old 0.0.3:new …` で組むように変わった（この枝では `0.4.0:old 0.5.0:new`）。衝突は出ない。Scenario「ST30 より前のインストールを更新すると、設定と役割が足される」「更新しても、選んだ置き場の設定は変わらない」の印を出した直後、それぞれの確かめに入る前に die する。merge した木の読みで確かめた（Windows では走らせていない）。`--self-test` は rc=0 のままで、この食い違いを捕まえない
+- kind: technical
+- 提案: 版を直書きしない。渡された新しい zip を展開した `ashiato-server.exe --version` を読み、入った版がそれと同じで、旧 zip の版とは違うことを見る。自己試験に「版が違えば落ちる」を足す
+
+## R43. 戻した後に状態の記録を失うか壊すと `extend_floor` も消え、戻す前の鎖に増分を積みうる（Minor。R35 と同じ壊れ方の別の道）
+- 成果物: crates/server/src/backup/run.rs（`read_status`・`run_to`・`write_set`）・crates/server/src/st30_tests.rs・openspec/changes/st30-daily-weekly-backup/design.md（D46（仮））
+- 根拠: run.rs:749 で書く `extend_floor` は `status.json` にしか無く、run.rs:1060 が積む組をそれで選ぶ。merge した木の観測用の試験: 選んだ置き場に完全 → 外す → 戻した印 → 既定の置き場の回（印が消える）→ `status.json` を消す → 選んだ置き場を戻して増分を取ると `PROBE lost=true kind=Incremental dep=Some("20261129T170000Z-full")`（依る組は戻す前の完全）。壊した場合も、間に既定の置き場の完全が 1 回入って `full_required` が落ちた後に同じ結果。premises P14 のとおり PostgreSQL も `pg_combinebackup` も気づかない。「戻した」「その間ずっと選んだ置き場が外れていた」「記録を失った」の 3 つが重なる必要があり、次の日曜の完全で切れる（最長 6 日分）
+- kind: technical
+- 提案: 記録が無い・壊れている回で、読める置き場に組があるか置き場を選んでいるなら、その回を完全にし、`extend_floor` をその組の番号にする（番号は読める組の最大より大きくする）。代償は記録を失ったときに置き場ごとに完全が 1 回増えること。上の 2 つの形を試験にする。openspec/changes/st30-daily-weekly-backup/specs/data-durability/spec.md:10 の「完全で取る」条件には、記録を失った回が無い（Scenario にこれと逆を決めるものは見つからない）ので、直すなら spec の文と合わせる必要があるかを settle が決める
