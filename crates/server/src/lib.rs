@@ -10,7 +10,7 @@ use axum::response::IntoResponse as _;
 use axum::{
     extract::{Path, Query, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
-    routing::{delete, get, post, put},
+    routing::{any, delete, get, post, put},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -231,6 +231,8 @@ pub mod satellite_admin;
 /// 衛星の登録・外す・権限・最初の 2 つ（ST29 / design D7 / D11）。
 #[cfg(test)]
 mod satellite_admin_tests;
+/// 衛星向けの API の契約と版の一覧（ST42 / design D1 / D8）。
+pub mod satellite_api;
 /// 衛星の資格情報の判定（ST29 / design D8 / D18 / D19）。
 #[cfg(test)]
 mod satellite_authn_tests;
@@ -257,6 +259,9 @@ pub mod sources;
 mod sources_tests;
 #[cfg(test)]
 mod st30_tests;
+/// 衛星向けの API の契約（ST42）。
+#[cfg(test)]
+mod st42_tests;
 #[cfg(test)]
 mod st52_web_tests;
 #[cfg(test)]
@@ -269,6 +274,8 @@ mod st56_tests;
 mod st57_tests;
 #[cfg(test)]
 mod st58_tests;
+#[cfg(test)]
+mod st59_tests;
 /// 位置から滞在を切り出す判定（ST16 / FR-76）。DB に触らない。
 pub mod stay;
 /// 滞在の作り直しと 1 日の並び（ST16 / FR-31 / FR-50）。
@@ -560,10 +567,8 @@ pub struct App {
     /// 00:00〜09:00 JST の 9 時間以外はテストが通ってしまう（review/code.md R4）。
     #[cfg(test)]
     now: Option<chrono::DateTime<chrono::Utc>>,
-    /// 共有の合言葉。**loopback に閉じているだけでは足りない** ——
-    /// 同じ PC の別プロセス（＝第三者製プラグイン。PERM-8 は既定を最も厳しい側に置いている）が
-    /// 素通しで読み書きできてしまう。
-    token: String,
+    /// 照らす値・印の材料・共有の値を一組で差し替える置き場（D1）。
+    secrets: std::sync::Arc<std::sync::RwLock<web_session::SharedSecrets>>,
     /// 画面のログインの設定と失敗の数（ST28 / design D3 / D17 / D18）。
     login: web_session::WebLogin,
     /// 読み出しの記録を書く口（ST28 / design D8）。
@@ -590,6 +595,8 @@ pub struct App {
     backup: Option<backup::run::BackupConfig>,
     /// S-01 が受け付ける契約の版（ST50 / design D4）。本番は定数のまま。設定や環境変数では変えられない。
     contract_version: u32,
+    /// 受ける衛星向けの API の版の一覧（ST42 / design D8）。本番は埋め込んだ一覧のまま。
+    satellite_versions: satellite_api::ApiVersions,
 }
 
 impl App {
@@ -617,12 +624,20 @@ impl App {
         login: web_session::WebLogin,
         channel: Channel,
     ) -> Self {
+        let secrets = std::sync::Arc::new(std::sync::RwLock::new(
+            login
+                .secrets
+                .read()
+                .expect("secret store poisoned")
+                .with_api_token(token),
+        ));
+        let login = login.with_shared_secrets(secrets.clone());
         Self {
             channel,
             login,
             access: access_log::AccessLog::new(access_log::PgAccessSink(pool.clone())),
             pool,
-            token,
+            secrets,
             stays: StayRebuilder::real(),
             #[cfg(test)]
             now: None,
@@ -636,6 +651,24 @@ impl App {
             media: media::MediaConfig::none(),
             backup: None,
             contract_version: contract_version::CONTRACT_VERSION,
+            satellite_versions: satellite_api::ApiVersions::embedded(),
+        }
+    }
+
+    /// 受ける衛星向けの API の版の一覧。
+    pub fn satellite_versions(&self) -> &satellite_api::ApiVersions {
+        &self.satellite_versions
+    }
+
+    /// 版の一覧を差し替えた複製。**試験だけ**（外す日を持つ版の S-01 を作る。ST42 design D8）。
+    #[cfg(test)]
+    pub(crate) fn with_satellite_versions(
+        self,
+        satellite_versions: satellite_api::ApiVersions,
+    ) -> Self {
+        Self {
+            satellite_versions,
+            ..self
         }
     }
 
@@ -702,21 +735,65 @@ impl App {
 
     /// 画面の合言葉と期限を差し替えた複製（試験が「合言葉を変えて起動し直す」ため）。
     #[cfg(test)]
+    #[allow(clippy::inconsistent_struct_constructor)]
     pub(crate) fn with_web_login(self, web_password: &str, session_max_age_days: u32) -> Self {
-        let mut login = web_session::WebLogin::new(
+        let current = self.secrets_snapshot();
+        let secrets = std::sync::Arc::new(std::sync::RwLock::new(
+            web_session::SharedSecrets::from_password(
+                current.api_token().to_owned(),
+                self.login.session_key_for_test(),
+                web_password,
+            ),
+        ));
+        let mut login = web_session::WebLogin::with_secrets(
+            secrets.clone(),
             self.login.session_key_for_test(),
-            web_password,
             session_max_age_days,
         );
         login.failure_delay = self.login.failure_delay;
-        Self { login, ..self }
+        Self {
+            login,
+            secrets,
+            ..self
+        }
+    }
+
+    /// 保存した照らす値から、起動し直した形のログイン状態を作る。
+    #[cfg(test)]
+    #[allow(clippy::inconsistent_struct_constructor)]
+    pub(crate) fn with_web_login_verifier(self, verifier: &str, session_max_age_days: u32) -> Self {
+        let current = self.secrets_snapshot();
+        let secrets = std::sync::Arc::new(std::sync::RwLock::new(
+            web_session::SharedSecrets::from_verifier(
+                current.api_token().to_owned(),
+                self.login.session_key_for_test(),
+                verifier,
+            ),
+        ));
+        let mut login = web_session::WebLogin::with_secrets(
+            secrets.clone(),
+            self.login.session_key_for_test(),
+            session_max_age_days,
+        );
+        login.failure_delay = self.login.failure_delay;
+        Self {
+            login,
+            secrets,
+            ..self
+        }
     }
 
     /// ログインの印の鍵だけを差し替えた複製（試験が「鍵を変えて起動し直す」ため）。合言葉・期限・失敗の待ちは保つ。
     #[cfg(test)]
+    #[allow(clippy::inconsistent_struct_constructor)]
     pub(crate) fn with_session_key(self, session_key: &str) -> Self {
         let login = self.login.with_session_key_for_test(session_key);
-        Self { login, ..self }
+        let secrets = login.secrets.clone();
+        Self {
+            login,
+            secrets,
+            ..self
+        }
     }
 
     #[cfg(test)]
@@ -724,8 +801,33 @@ impl App {
         self.login.password_for_test()
     }
 
-    pub(crate) fn collector_token(&self) -> &str {
-        &self.token
+    #[cfg(test)]
+    pub(crate) fn arm_login_cookie_insert_hold_for_test(
+        &self,
+    ) -> tokio::sync::futures::Notified<'_> {
+        self.login.arm_cookie_insert_hold_for_test()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn release_login_cookie_insert_hold_for_test(&self) {
+        self.login.release_cookie_insert_hold_for_test();
+    }
+
+    pub(crate) fn secrets_snapshot(&self) -> web_session::SharedSecrets {
+        self.secrets.read().expect("secret store poisoned").clone()
+    }
+
+    pub(crate) fn replace_secrets(&self, secrets: web_session::SharedSecrets) {
+        *self.secrets.write().expect("secret store poisoned") = secrets;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn replace_secrets_for_test(&self, token: &str, web_password: &str) {
+        self.replace_secrets(web_session::SharedSecrets::from_password(
+            token.to_owned(),
+            self.login.session_key_for_test(),
+            web_password,
+        ));
     }
 
     /// いまの時刻。試験は `at()` で差し込める。
@@ -847,6 +949,7 @@ pub fn token_matches(given: &str, expected: &str) -> bool {
 async fn authorize_quiet(
     app: &App,
     headers: &HeaderMap,
+    secrets: &web_session::SharedSecrets,
 ) -> Result<Option<web_session::Caller>, sqlx::Error> {
     let given = headers
         .get("authorization")
@@ -873,10 +976,10 @@ async fn authorize_quiet(
             }),
         );
     }
-    if token_matches(given, &app.token) {
+    if token_matches(given, secrets.api_token()) {
         return Ok(Some(web_session::Caller::ApiToken));
     }
-    if web_session::session_valid(app, headers).await? {
+    if web_session::session_valid_with_secrets(app, headers, secrets).await? {
         return Ok(Some(web_session::Caller::WebSession));
     }
     Ok(None)
@@ -902,7 +1005,16 @@ tokio::task_local! {
 
 /// 判定を下す。DB の失敗は操作名つきでログに出し、`LookupFailed` にする。
 pub(crate) async fn decide(app: &App, headers: &HeaderMap) -> Authn {
-    match authorize_quiet(app, headers).await {
+    let secrets = app.secrets_snapshot();
+    decide_with_secrets(app, headers, &secrets).await
+}
+
+pub(crate) async fn decide_with_secrets(
+    app: &App,
+    headers: &HeaderMap,
+    secrets: &web_session::SharedSecrets,
+) -> Authn {
+    match authorize_quiet(app, headers, secrets).await {
         Ok(c) => Authn::Decided(c),
         Err(e) => {
             internal_at("session.lookup", e);
@@ -4523,12 +4635,28 @@ fn api_router(app: App) -> Router {
                 .get(web_session::session_get),
         )
         .route("/collector-setup", post(web_session::collector_setup_post))
+        .route("/collector-token", post(web_session::collector_token_post))
+        .route("/web-password", post(web_session::web_password_post))
         .route("/update-status", get(update_status::get))
         .route("/backup-status", get(backup::status::get))
-        // route_layer: `MatchedPath` が要る。書けなければハンドラを呼ばない（D8）
+        // 衛星向けの口（ST42）。契約は `satellite_api::SatelliteApiDoc` が持ち、内部の口の契約に載せない
+        .route(
+            "/satellite/v1/me",
+            get(satellite_api::me_get).fallback(satellite_api::method_not_allowed),
+        )
+        // 版の受け口（ST42 D11）。字面の道に当たらない衛星向けの求めを断る。契約の口ではない
+        .route("/satellite", any(satellite_api::unmatched))
+        .route("/satellite/", any(satellite_api::unmatched))
+        .route("/satellite/{*rest}", any(satellite_api::unmatched))
+        // route_layer: `MatchedPath` が要る。書けなければハンドラを呼ばない（D8。衛星向けの道は ST42 D13）
         .route_layer(axum::middleware::from_fn_with_state(
             app.clone(),
             access_log::middleware,
+        ))
+        // 上の断りと 500 にも `Sunset` を付けるので、読み出しの記録より外側（ST42 D11）
+        .layer(axum::middleware::from_fn_with_state(
+            app.clone(),
+            satellite_api::sunset_header,
         ))
         .layer(axum::middleware::from_fn_with_state(
             app.clone(),
@@ -4922,6 +5050,8 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         web_session::session_delete,
         web_session::session_get,
         web_session::collector_setup_post,
+        web_session::collector_token_post,
+        web_session::web_password_post,
         satellite_admin::satellites_get,
         satellite_admin::satellites_post,
         satellite_admin::satellites_delete,
@@ -5042,6 +5172,8 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         web_session::SessionState,
         web_session::CollectorSetupResponse,
         web_session::CollectorSetupError,
+        web_session::WebPasswordChangeRequest,
+        web_session::WebPasswordChangeError,
         satellite_admin::SatelliteOut,
         satellite_admin::CredentialOut,
         satellite_admin::IssueRequest,

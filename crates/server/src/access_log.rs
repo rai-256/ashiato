@@ -14,6 +14,7 @@ use axum::{
 
 use uuid::Uuid;
 
+use crate::satellite_api::{is_satellite_path, refusal};
 use crate::web_session::Caller;
 use crate::{
     collector_scope::collector_allows, credential_present, decided, internal_at, App, Authn,
@@ -144,7 +145,7 @@ fn is_ingest(route: &str) -> bool {
     matches!(route, "/ingest" | "/heartbeat" | "/drops")
 }
 
-/// middleware の判定。行の `outcome` と応答の両方をこれから決める。
+/// middleware の内部の口の判定。行の `outcome` と応答の両方をこれから決める。
 #[derive(Clone, Copy)]
 enum Verdict {
     /// ハンドラへ渡す
@@ -155,24 +156,89 @@ enum Verdict {
     Unauthorized,
 }
 
+/// 資格情報が認められなかった求めのログ。値は出さない。
+fn warn_unauthorized(app: &App, headers: &HeaderMap) {
+    tracing::warn!(
+        kind = "unauthorized",
+        credential_present = credential_present(headers, app.channel),
+        "資格情報が一致しない"
+    );
+}
+
+/// 衛星向けの道（ST42 D5・D13）。通すのは衛星の資格情報だけで、断りは種別つきの JSON。
+///
+/// 行は**ハンドラの後に**、返す状態で書く。書けなければ作った応答を捨てて 500。
+/// 衛星向けの口は記録を返さず DB を変えないので、後で書いても行の無い読み出しは生まれない。
+async fn satellite_request(
+    app: App,
+    caller: Option<Caller>,
+    route: String,
+    req: Request,
+    next: Next,
+) -> Response {
+    let via = via_of(req.headers());
+    let method = req.method().as_str().to_owned();
+    let response = match caller {
+        Some(Caller::Satellite { .. }) => next.run(req).await,
+        Some(Caller::ApiToken | Caller::WebSession) => {
+            refusal(StatusCode::FORBIDDEN, "not_satellite")
+        }
+        None => {
+            warn_unauthorized(&app, req.headers());
+            refusal(StatusCode::UNAUTHORIZED, "unauthorized")
+        }
+    };
+    let status = response.status();
+    let outcome = satellite_outcome(status);
+    let entry = AccessEntry::for_caller(caller, via, route, method, outcome, status.as_u16());
+    if app.access.write(entry).await.is_err() {
+        return refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal");
+    }
+    response
+}
+
+/// 衛星向けの道の行の結果（ST42 D13）。結果の列は**認可の結果**で、ハンドラの成否ではない（内部の口と同じ。
+/// 内部の口の行はハンドラの前に `ok` で書く）。401 は `unauthorized`、断りの 403・404・405 は `forbidden`、
+/// それ以外（ハンドラまで通した求め。ハンドラが 500 を返したものを含む）は `ok` で、何を返したかは状態の列が持つ。
+/// 5xx を結果の語で分けるなら CHECK に語を足す移行が要る（D13 の反転条件。review/code.md R2・R5）。
+pub(crate) fn satellite_outcome(status: StatusCode) -> &'static str {
+    match status {
+        StatusCode::UNAUTHORIZED => "unauthorized",
+        StatusCode::FORBIDDEN | StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => {
+            "forbidden"
+        }
+        _ => "ok",
+    }
+}
+
 /// 1 求め 1 行を**ハンドラの前**に書く。書けなければハンドラを呼ばずに 500（D8）。
 /// `/healthz` と `/session`（ハンドラが判定の場で自分で書く）はここを通らない。
+/// 衛星向けの道は [`satellite_request`] が扱う。
 pub async fn middleware(State(app): State<App>, req: Request, next: Next) -> Response {
     let route = req
         .extensions()
         .get::<MatchedPath>()
         .map(|m| m.as_str().to_owned())
         .unwrap_or_default();
-    if matches!(route.as_str(), "/healthz" | "/session" | "/collector-setup") {
+    if matches!(
+        route.as_str(),
+        "/healthz" | "/session" | "/collector-setup" | "/web-password" | "/collector-token"
+    ) {
         return next.run(req).await;
     }
     // 判定は外側の層が 1 回だけ下したもの（final review R3）。ハンドラも同じ判定を読む
     let caller = match decided(&app, req.headers()).await {
         Authn::Decided(c) => c,
+        Authn::LookupFailed if is_satellite_path(&route) => {
+            return refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal")
+        }
         Authn::LookupFailed => {
             return (StatusCode::INTERNAL_SERVER_ERROR, "internal error").into_response()
         }
     };
+    if is_satellite_path(&route) {
+        return satellite_request(app, caller, route, req, next).await;
+    }
     let method = req.method().as_str().to_owned();
     // 1 つ目の判定の結果を持ち回り、2 つ目で読み直さない（ST44 final review R4）
     let verdict = match caller {
@@ -180,7 +246,7 @@ pub async fn middleware(State(app): State<App>, req: Request, next: Next) -> Res
         Some(Caller::ApiToken | Caller::WebSession) if is_ingest(&route) => {
             return next.run(req).await;
         }
-        // 衛星の資格情報はまだどの口も通らない（D8）。ハンドラを呼ばない（取り込みの本文も読まない）
+        // 衛星の資格情報は内部の口を通らない（D8）。ハンドラを呼ばない（取り込みの本文も読まない）
         Some(Caller::Satellite { .. }) => Verdict::Forbidden,
         Some(Caller::ApiToken | Caller::WebSession) => Verdict::Pass,
         None => Verdict::Unauthorized,
@@ -205,11 +271,7 @@ pub async fn middleware(State(app): State<App>, req: Request, next: Next) -> Res
         Verdict::Pass => {}
         Verdict::Forbidden => return (StatusCode::FORBIDDEN, "forbidden").into_response(),
         Verdict::Unauthorized => {
-            tracing::warn!(
-                kind = "unauthorized",
-                credential_present = credential_present(req.headers(), app.channel),
-                "資格情報が一致しない"
-            );
+            warn_unauthorized(&app, req.headers());
             return (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
         }
     }

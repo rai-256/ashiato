@@ -1,0 +1,28 @@
+[
+  {
+    "answers": "deep-answers-4.txt",
+    "ids": [
+      "Q1",
+      "Q2",
+      "Q3"
+    ],
+    "spec_digest": "d758abaf8a04079a7991a048cb1c5866d644322bc55abe05adea04a35fd93f9a",
+    "other": "",
+    "other_decisions": [],
+    "reask": "",
+    "visual": [],
+    "at": "2026-11-22T07:27:01Z"
+  },
+  {
+    "answers": "deep-answers-5.txt",
+    "ids": [
+      "Q-impl-2"
+    ],
+    "spec_digest": "8e996164be414f3feed63899ba4757384b9eb37ad7e1dac665fbc9c7ec6fb83e",
+    "other": "",
+    "other_decisions": [],
+    "reask": "",
+    "visual": [],
+    "at": "2026-11-25T13:21:01Z"
+  }
+]
