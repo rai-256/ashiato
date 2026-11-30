@@ -15,6 +15,9 @@ use crate::backup::files::{
 };
 use crate::backup::plan::SetKind;
 
+/// 来ない停止の知らせ。サービスの知らせはプロセスに 1 つで、ほかの試験が立てる。
+static NEVER_STOPS: crate::service::StopSignal = crate::service::StopSignal::new();
+
 /// 原本の置き場・書庫の写しの置き場・組の置き場を持つ一時の場所。
 struct Places {
     root: TempDir,
@@ -69,7 +72,7 @@ impl Places {
                 files: &t.manifest,
             }),
             link,
-            stop: crate::service::stop_signal(),
+            stop: &NEVER_STOPS,
         })?;
         Ok(Taken { dir, manifest })
     }
@@ -723,6 +726,7 @@ mod run {
             let mut config = BackupConfig::from_values(channel, settings).unwrap();
             let space = self.space.clone();
             config.space = Arc::new(move |_| Some(*space.lock().unwrap()));
+            config.stop = &super::NEVER_STOPS;
             config
         }
 
