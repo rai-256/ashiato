@@ -104,12 +104,12 @@ OpenSpec の capability は `openspec/specs/<名前>/spec.md` に残り続ける
 | `subjective-log` | 主観・感情の記録 | ST17, ST18, ST24, ST44, ST49 |
 | `personal-entities` | 個人属性・人物・場所 | ST19, ST20, ST21, ST24, ST37, ST39, ST49 |
 | `record-deletion` | 削除 | ST22, ST23, ST49 |
-| `data-sensitivity` | アクセス制御・衛星の承認・記録ごとの「出さない」の印・読み出しの記録（名前は 2026-09 の「感度」のまま。変えられない） | ST24, ST28, ST29, ST37, ST38, ST42, ST44, ST45, ST55, ST56, ST59 |
+| `data-sensitivity` | アクセス制御・衛星の承認・記録ごとの「出さない」の印・読み出しの記録（名前は 2026-09 の「感度」のまま。変えられない） | ST24, ST28, ST29, ST31, ST37, ST38, ST42, ST44, ST45, ST55, ST56, ST59 |
 | `browsing-views` | 閲覧と検索 | **ST16**, **ST17**, **ST22**, ST23, ST25, ST26, ST36, ST37, ST24 |
 | `ai-access` | AI からの問い合わせ | ST27 |
 | `data-durability` | バックアップ・整合・可搬性 | **ST09**, ST10, ST24, **ST29**, ST30, ST31, ST32, ST33, ST40, ST46, ST41, ST49, ST50, ST51, ST55, ST58 |
 | `satellite-platform` | 衛星の登録・資格情報・書き込み・モノの台帳と保管場所・API の版・拡張性の試験 | ST29, ST38, ST39, ST40, ST42, ST43, ST44, ST45, ST46 |
-| `distribution` | 配布と更新（リリースと 3 つのチャンネル（★ 2026-11-21 から番号を指す札）・版番号の進め方・インストール・更新の確認と適用と戻し・DB の版の守り・更新の履歴・許諾の同梱） | ST30, ST48, ST51, ST52, ST53, ST54, ST55, ST56, ST57, ST58, ST60, ST61, ST62, ST63, ST64 |
+| `distribution` | 配布と更新（リリースと 3 つのチャンネル（★ 2026-11-21 から番号を指す札）・版番号の進め方・インストール・更新の確認と適用と戻し・DB の版の守り・更新の履歴・許諾の同梱） | ST30, ST31, ST48, ST51, ST52, ST53, ST54, ST55, ST56, ST57, ST58, ST60, ST61, ST62, ST63, ST64 |
 
 > **訂正（2026-12-03、ST62 の spec）**: ST62 は `distribution`・`record-envelope` に加えて、表に無い `dependency-vulnerability-scan`（CH11 が作った capability）にも積む。FR-135 ★ 2026-11-21 補足が脆弱性の関門を札を動かす操作へ移すことを求め、その振る舞いの正本がこの capability にある（今の「正式版とベータ版の印は、全体の検査が通らなければ組まない」は印 `v*` の公開 `release.yml` を外すと成り立たない）ので、REMOVED を 1 本・ADDED を 1 本置く（`openspec/changes/st62-promote-labels/proposal.md`）。後続の振る舞いの前倒しではない。表は Story の capability の割当なので行は足さない。
 >
@@ -575,3 +575,9 @@ OpenSpec の capability は `openspec/specs/<名前>/spec.md` に残り続ける
 > - ST31 の満たす要件に FR-70 を足した（拠点外の 12 か月分を持つ Story が無かった。`docs/handoff/ST31.md` の st30 review/spec.md R7）
 > - FR-109 も足した（暗号化した拠点内の組の形を ST31 が決める。`docs/audit/2026-11-30-st31-fr69-consistency.md` の C1）。ST30 の行の FR-109 の抜けも直した（C10）
 > - 完了の判定を直した。暗号化の切り替えは拠点内のバックアップに効き（Q1）、保管先は自宅の外の本人の機器にした（Q2）
+
+> **訂正（2026-11-30、ST31 の proposal）**
+>
+> - `data-sensitivity` に ST31 を足した。「本システムは記録の写しを拠点外に置かない」を書き換え、暗号化したバックアップの送り手だけを許す（前倒しではない）
+> - `distribution` に ST31 を足した。保管先と鍵の設定・restic の同梱・拠点内の暗号化の切り替えはインストーラと配布物の振る舞いで、正本は `distribution` にある（前倒しではない。`docs/audit/2026-11-30-st31-fr69-consistency.md` の C11）
+> - 予定のパスを足した。`crates/installer/**`・`tools/release/**` に触るので高リスクになる
