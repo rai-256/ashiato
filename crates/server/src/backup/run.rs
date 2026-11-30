@@ -33,8 +33,9 @@ use super::files::{
     ARCHIVE_COPY_SUBDIR, MEDIA_SUBDIR,
 };
 use super::plan::{
-    destination, estimate_bytes, has_room, japan_date, order_mismatched, places_to_delete,
-    previous_success, retention_skip, ChosenProbe, Destination, Place, RetentionSkip, SetInfo,
+    clock_skip, count_round, destination, estimate_bytes, has_room, japan_date, kept_chains,
+    note_unread_places, order_mismatched, places_to_delete, previous_attempt, recount_jumps,
+    retention_skip, ChosenProbe, ClockJump, Destination, Place, PlaceSets, RetentionSkip, SetInfo,
     SetKind, SetName, DEFAULT_MARK,
 };
 use crate::purge_compaction::Clock;
@@ -380,7 +381,7 @@ pub struct CompletedSet {
 
 impl CompletedSet {
     /// 判定（`plan`）に渡す形。
-    pub(super) fn info(&self) -> SetInfo {
+    pub(crate) fn info(&self) -> SetInfo {
         SetInfo {
             name: self.name.clone(),
             kind: self.manifest.kind,
@@ -523,6 +524,10 @@ pub struct StatusRecord {
     /// この通し番号より前の組には増分を積まない（戻した後の最初の組の番号。D11）。
     pub extend_floor: u64,
     pub retention_skipped: Option<RetentionSkipped>,
+    /// 最後に取りにいった回（取れた回も失敗した回も）の始まりの時刻。時計の守りの前回（D18）。
+    pub last_attempt: Option<DateTime<Utc>>,
+    /// 時計が先へ進んだ回のうち、30 日を数え終えていないもの（D50（仮））。
+    pub clock_jumps: Vec<ClockJump>,
     /// 次に取れる回まで完全にする（DB の写しの確かめが通らなかった）。
     pub full_required: bool,
 }
@@ -576,7 +581,7 @@ pub async fn run_once(
 
 /// 決めた置き場に 1 回の組を書き、状態の記録を書き直す。`requested` が増分でも、
 /// 同じ置き場の前の回に積めないとき（D11・D35（仮））は完全にする。
-/// 取れた回と空きが足りなかった回は、続けて保持を走らせる（D12）。
+/// どの回も時計の記録を書き（D50（仮））、取れた回と空きが足りなかった回は、続けて保持を走らせる（D12）。
 /// 同時に 2 つ走らせないのは呼ぶ側の役目（D8）。
 pub async fn run_to(
     pool: &PgPool,
@@ -589,8 +594,6 @@ pub async fn run_to(
     // 回の始めに印があるときだけ消す（回の途中に置かれた印は次の回に効かせる）
     let restored = config.restored_mark().try_exists().unwrap_or(true);
     let started = clock();
-    // 時計の守りは、この回より前の最後の成功と比べる（D18）
-    let previous_success = status.last_success.as_ref().map(|s| s.at);
     if destination.chosen_unavailable {
         status.chosen_unavailable = Some(started);
     }
@@ -640,20 +643,16 @@ pub async fn run_to(
             tracing::warn!(kind = "backup", reason = reason.as_str(), "組を取れない");
         }
     }
-    let doomed = match &result {
-        Ok(_) | Err(FailureReason::NoSpace) => {
-            let taken = result.as_ref().ok().map(|set| &set.name);
-            retention(
-                config,
-                &mut status,
-                target.place,
-                started,
-                previous_success,
-                taken,
-            )
-        }
-        Err(_) => Vec::new(),
-    };
+    let taken = result.as_ref().ok().map(CompletedSet::info);
+    let retain = matches!(result, Ok(_) | Err(FailureReason::NoSpace));
+    let doomed = retention(
+        config,
+        &mut status,
+        target.place,
+        started,
+        taken.as_ref(),
+        retain,
+    );
     // 消す途中で落ちても回の結果が残るように、記録を先に書く
     if write_status(config, &status).is_err() {
         tracing::error!(kind = "backup_status_unwritable", "状態の記録を書けない");
@@ -677,20 +676,21 @@ pub async fn run_to(
     result
 }
 
-/// この回の保持（D12・D36（仮））で消す組を、置き場ごとに新しい順に返す。時計が狂ったと見える回は
-/// 理由を記録して何も返さない。`written` はこの回に組を書く置き場、`taken` はこの回に取れた組、
-/// `previous` はこの回より前の最後の成功の時刻。
+/// この回の時計を記録に数え（D50（仮））、保持（D12・D36（仮））で消す組を置き場ごとに新しい順に返す。
+/// 時計が狂ったと見える回は理由を記録して何も返さない。`written` はこの回に組を書く置き場、
+/// `taken` はこの回に取れた組。`retain` が偽の回（空き以外の失敗）は保持を走らせない。
 fn retention(
     config: &BackupConfig,
     status: &mut StatusRecord,
     written: Place,
     started: DateTime<Utc>,
-    previous: Option<DateTime<Utc>>,
-    taken: Option<&SetName>,
+    taken: Option<&SetInfo>,
+    retain: bool,
 ) -> Vec<(PathBuf, Vec<SetName>)> {
     // 見るのは既定の置き場と今の選んだ置き場の、直下の組の名前だけ
     // （移行の前の退避も、前に選んでいた置き場も入らない。D7・D36（仮））
     let mut places = Vec::new();
+    let mut unreadable_place = false;
     for at in [Some(config.default_place()), config.readable_chosen()]
         .into_iter()
         .flatten()
@@ -701,9 +701,7 @@ fn retention(
             Err(e) if e.kind() == io::ErrorKind::NotFound && at.place != written => {}
             Err(_) => {
                 tracing::warn!(kind = "backup_retention_failed", "組の置き場を読めない");
-                if at.place == written {
-                    return Vec::new();
-                }
+                unreadable_place = true;
             }
         }
     }
@@ -712,16 +710,37 @@ fn retention(
         .map(|(_, scan)| scan.sets.iter().map(CompletedSet::info).collect())
         .collect();
     let slices: Vec<&[SetInfo]> = sets.iter().map(Vec::as_slice).collect();
-    let Some(written_at) = places.iter().position(|(at, _)| at.place == written) else {
+    let marked: Vec<PlaceSets<'_>> = places
+        .iter()
+        .zip(&slices)
+        .map(|((at, _), sets)| PlaceSets {
+            mark: &at.mark,
+            sets,
+        })
+        .collect();
+    // 記録を失っていて置き場も読み切れない回は、数え直せないので何も消さず、次の回で数え直す
+    if status.last_attempt.is_none() && unreadable_place {
         return Vec::new();
+    }
+    let previous = previous_attempt(status.last_attempt, &slices, taken.map(|set| &set.name));
+    count_clock(config, status, &marked, previous, started, taken);
+    let written_at = places.iter().position(|(at, _)| at.place == written);
+    // 時計が先へ進んだ回は、保持を走らせない回でも理由を残す
+    let skip = match written_at {
+        Some(i) if retain => retention_skip(started, previous, slices[i]),
+        _ => clock_skip(started, previous).filter(|skip| *skip == RetentionSkip::ClockAhead),
     };
-    let previous = previous_success(previous, &slices, taken);
-    if let Some(reason) = retention_skip(started, previous, slices[written_at]) {
+    if let Some(reason) = skip {
         skip_retention(status, started, reason);
         return Vec::new();
     }
+    if !retain || written_at.is_none() {
+        return Vec::new();
+    }
+    let today = japan_date(started);
+    let kept = kept_chains(&status.clock_jumps, &marked, today);
     let mut doomed = Vec::new();
-    let expired = places_to_delete(&slices, japan_date(started));
+    let expired = places_to_delete(&slices, today, &kept);
     for (((at, scan), sets), names) in places.iter().zip(&slices).zip(expired) {
         // 届かなかった選んだ置き場には、消すことも含めて何も書かない
         let reachable = at.place == Place::Default || written == Place::Chosen;
@@ -750,6 +769,54 @@ fn retention(
         doomed.push((at.dir.clone(), names));
     }
     doomed
+}
+
+/// この回を時計の記録に数える。`previous` はこの回より前に取りにいった回の時刻、`places` は
+/// この回に読めた置き場（取れた組 `taken` も含む）。記録を失っていれば、組の時刻から数え直す。
+fn count_clock(
+    config: &BackupConfig,
+    status: &mut StatusRecord,
+    places: &[PlaceSets<'_>],
+    previous: Option<DateTime<Utc>>,
+    started: DateTime<Utc>,
+    taken: Option<&SetInfo>,
+) {
+    let lost = status.last_attempt.is_none();
+    if lost {
+        status.clock_jumps = recount_jumps(places);
+    }
+    // この回より前の、置き場ごとの最後の通し番号。読めない置き場は最後の成功の記録を使う
+    let mut last_seq: BTreeMap<String, u64> = [Some(config.default_place()), config.chosen_place()]
+        .into_iter()
+        .flatten()
+        .filter_map(|at| {
+            let seq = status.place_success.get(&at.mark)?.seq;
+            Some((at.mark, seq))
+        })
+        .collect();
+    for place in places {
+        let before = place
+            .sets
+            .iter()
+            .filter(|set| taken.is_none_or(|taken| taken.name != set.name))
+            .map(|set| set.seq)
+            .max()
+            .unwrap_or(0);
+        last_seq.insert(place.mark.to_owned(), before);
+    }
+    // 数え直しがこの回の組でこの回を数えていれば、重ねて数えない
+    let recounted = lost
+        && taken.is_some_and(|taken| {
+            status
+                .clock_jumps
+                .iter()
+                .any(|jump| jump.at == taken.taken_at)
+        });
+    if !recounted {
+        count_round(&mut status.clock_jumps, previous, started, &last_seq);
+    }
+    note_unread_places(&mut status.clock_jumps, places);
+    status.last_attempt = Some(started);
 }
 
 fn skip_retention(status: &mut StatusRecord, at: DateTime<Utc>, reason: RetentionSkip) {

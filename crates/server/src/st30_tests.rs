@@ -1251,10 +1251,14 @@ mod keep {
     use super::run::Site;
     use super::{put, sha, tree};
     use crate::backup::files::{FileEntry, FilesManifest};
-    use crate::backup::plan::{RetentionSkip, SetKind, SetName, GIB};
-    use crate::backup::run::{
-        drive_containing, run_once, scan_sets, CompletedSet, DriveSpace, FailureReason, SetManifest,
+    use crate::backup::plan::{
+        decide, Decision, RetentionSkip, ScheduleInput, SetInfo, SetKind, SetName, GIB,
     };
+    use crate::backup::run::{
+        drive_containing, run_once, scan_sets, sets_in, CompletedSet, DriveSpace, FailureReason,
+        SetManifest,
+    };
+    use ashiato_build_stamp::Channel;
 
     /// 日本時間の `date` の 2:00。
     fn at_two(date: NaiveDate) -> DateTime<Utc> {
@@ -1558,10 +1562,10 @@ mod keep {
 
         assert_eq!(skipped(&site), Some(RetentionSkip::ClockBehind));
         assert_present(&site, &names(&laid, |_| true));
-        // 直った日（前回から 35 日先）と、その次の日（消す回）
+        // 直った日は前回から 35 日先なので、時計が先へ進んだ回でもある。次の日も前の組は消さない
         round_on(&site, today).await.unwrap();
         round_on(&site, after(today, 1)).await.unwrap();
-        assert_absent(&site, &names(&laid, |d| d < before(today, 33)));
+        assert_present(&site, &names(&laid, |_| true));
         assert_present(&site, &[rewound.name.as_str().to_owned()]);
     }
 
@@ -1905,6 +1909,370 @@ mod keep {
         let space = (config.space)(&site.path("state")).unwrap();
 
         assert!(space.total > 0 && space.free <= space.total);
+    }
+
+    // ---- 時計が先へ進んだ回の後に残す組（Task 13。Q11・Q12・D50・D52） ----
+
+    /// 毎日取れていて 30 日の保持が当たっている置き場。`today` の回まで取り、残っている組の名前を返す。
+    async fn established(site: &Site, today: NaiveDate) -> Vec<String> {
+        // 30 日前の日を含む鎖が日曜の完全から始まるように並べる
+        let thirtieth = before(today, 30);
+        let sunday = before(
+            thirtieth,
+            u64::from(thirtieth.weekday().num_days_from_sunday()),
+        );
+        daily(site, sunday, before(today, 1));
+        round_on(site, today).await.unwrap();
+        let sets = site.folders();
+        assert!(sets.len() > 30, "{sets:?}");
+        assert_eq!(skipped(site), None);
+        sets
+    }
+
+    /// `from` から `until` まで毎日 1 回ずつ取る。
+    async fn daily_rounds(site: &Site, from: NaiveDate, until: NaiveDate) {
+        let mut date = from;
+        while date <= until {
+            round_on(site, date).await.unwrap();
+            date = after(date, 1);
+        }
+    }
+
+    /// DB の写しが失敗する回。
+    async fn failed_round_on(site: &Site, date: NaiveDate) {
+        site.tool_file("mode", "copy-fail");
+        assert_eq!(
+            round_on(site, date).await.unwrap_err(),
+            FailureReason::DbCopyFailed
+        );
+        site.tool_file("mode", "ok");
+    }
+
+    fn skipped_at(site: &Site) -> Option<(DateTime<Utc>, RetentionSkip)> {
+        site.status().retention_skipped.map(|s| (s.at, s.reason))
+    }
+
+    // Scenario: 時計が 40 日進んだまま次の日の組が取れても、進む前の組は残る
+    #[tokio::test]
+    async fn st30_ahead_next_day_under_the_jumped_clock_keeps_the_earlier_sets() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let earlier = established(&site, today).await;
+        let jumped = after(today, 40);
+
+        daily_rounds(&site, jumped, after(jumped, 1)).await;
+
+        assert_present(&site, &earlier);
+    }
+
+    // Scenario: 時計が先へ進んだ回から 29 日後の組が取れても、進む前の組は残る
+    #[tokio::test]
+    async fn st30_ahead_twenty_nine_days_after_the_jump_keeps_the_earlier_sets() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let earlier = established(&site, today).await;
+        let jumped = after(today, 40);
+
+        daily_rounds(&site, jumped, after(jumped, 29)).await;
+
+        assert_present(&site, &earlier);
+    }
+
+    // Scenario: 時計が先へ進んだ回から 30 日後の組が取れると、進む前の鎖は消える
+    #[tokio::test]
+    async fn st30_ahead_thirty_days_after_the_jump_removes_the_earlier_chains() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let earlier = established(&site, today).await;
+        let jumped = after(today, 40);
+        round_at(&site, at_two(jumped), SetKind::Full)
+            .await
+            .unwrap();
+
+        daily_rounds(&site, after(jumped, 1), after(jumped, 30)).await;
+
+        assert_absent(&site, &earlier);
+    }
+
+    // Scenario: 時計が先へ進んだ回が失敗しても、次の日の回は進む前の組を消さない
+    #[tokio::test]
+    async fn st30_ahead_failed_jump_round_still_guards_the_next_day() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let earlier = established(&site, today).await;
+        let jumped = after(today, 40);
+        failed_round_on(&site, jumped).await;
+
+        round_on(&site, after(jumped, 1)).await.unwrap();
+
+        assert_present(&site, &earlier);
+    }
+
+    // Scenario: 時計が先へ進んだ回が失敗しても、消さなかった理由は clock_ahead で残る
+    #[tokio::test]
+    async fn st30_ahead_failed_jump_round_records_clock_ahead() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        established(&site, today).await;
+        let jumped = after(today, 40);
+
+        failed_round_on(&site, jumped).await;
+
+        assert_eq!(
+            skipped_at(&site),
+            Some((at_two(jumped), RetentionSkip::ClockAhead))
+        );
+    }
+
+    // Scenario: 進む前の組を残している間の回は、消さなかった回に数えない
+    #[tokio::test]
+    async fn st30_ahead_rounds_that_only_keep_the_earlier_sets_are_not_skips() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let earlier = established(&site, today).await;
+        let jumped = after(today, 40);
+
+        daily_rounds(&site, jumped, after(jumped, 1)).await;
+
+        assert_present(&site, &earlier);
+        assert_eq!(
+            skipped_at(&site),
+            Some((at_two(jumped), RetentionSkip::ClockAhead))
+        );
+    }
+
+    // Scenario: 時計が直った後も、進む前の組は直った回から 29 日後まで残る
+    #[tokio::test]
+    async fn st30_ahead_recovered_clock_keeps_the_earlier_sets_for_twenty_nine_days() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let earlier = established(&site, today).await;
+        round_on(&site, after(today, 40)).await.unwrap();
+        let recovered = after(today, 1);
+
+        daily_rounds(&site, recovered, after(recovered, 29)).await;
+
+        assert_present(&site, &earlier);
+    }
+
+    // Scenario: 時計が直った回から 30 日後の組が取れると、進む前の鎖は消える
+    #[tokio::test]
+    async fn st30_ahead_recovered_clock_removes_the_earlier_chains_after_thirty_days() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let earlier = established(&site, today).await;
+        round_at(&site, at_two(after(today, 40)), SetKind::Full)
+            .await
+            .unwrap();
+        let recovered = after(today, 1);
+
+        daily_rounds(&site, recovered, after(recovered, 30)).await;
+
+        assert_absent(&site, &earlier);
+    }
+
+    // Scenario: 3 日止めた PC を起こした次の日も、止める前の組は残る
+    #[tokio::test]
+    async fn st30_ahead_three_days_off_keeps_the_earlier_sets_the_next_day() {
+        let site = Site::new().await;
+        let friday = day("2026-12-04");
+        let earlier = established(&site, friday).await;
+        let monday = after(friday, 3);
+        round_at(&site, at_two(monday), SetKind::Full)
+            .await
+            .unwrap();
+
+        round_on(&site, after(monday, 1)).await.unwrap();
+
+        assert_present(&site, &earlier);
+    }
+
+    // Scenario: 毎週 3 日止める使い方でも、90 日より前の組は残らない
+    #[tokio::test]
+    async fn st30_ahead_weekly_three_days_off_leaves_nothing_older_than_ninety_days() {
+        let site = Site::new().await;
+        let first_monday = day("2026-12-07");
+        for week in 0..20 {
+            let monday = after(first_monday, week * 7);
+            // 日曜は止まっていたので、月曜は完全
+            round_at(&site, at_two(monday), SetKind::Full)
+                .await
+                .unwrap();
+            daily_rounds(&site, after(monday, 1), after(monday, 4)).await;
+        }
+
+        let last_friday = after(first_monday, 19 * 7 + 4);
+        let limit = at_two(before(last_friday, 90));
+        let sets = scan_sets(&site.sets_dir()).unwrap().sets;
+        assert!(sets.len() >= 25, "{}", sets.len());
+        for set in sets {
+            assert!(set.manifest.taken_at >= limit, "{:?}", set.name);
+        }
+    }
+
+    // Scenario: 時計が戻った回が失敗した次の日に、戻ったまま取れた回の理由は order_mismatch になる
+    #[tokio::test]
+    async fn st30_ahead_failed_rewound_round_leaves_the_next_to_the_order_check() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        established(&site, before(today, 1)).await;
+        failed_round_on(&site, before(today, 5)).await;
+
+        round_on(&site, before(today, 4)).await.unwrap();
+
+        assert_eq!(
+            skipped_at(&site),
+            Some((at_two(before(today, 4)), RetentionSkip::OrderMismatch))
+        );
+    }
+
+    // Scenario: PC を止めた後の 30 日のうちに時計が 1 回だけ進んで直っても、止める前の組は残る
+    #[tokio::test]
+    async fn st30_ahead_one_jump_after_a_stop_keeps_the_sets_from_before_the_stop() {
+        let site = Site::new().await;
+        let saturday = day("2026-12-05");
+        let earlier = established(&site, saturday).await;
+        let woken = after(saturday, 5);
+        round_at(&site, at_two(woken), SetKind::Full).await.unwrap();
+        round_on(&site, after(woken, 1)).await.unwrap();
+        round_on(&site, after(woken, 2 + 40)).await.unwrap();
+
+        daily_rounds(&site, after(woken, 3), after(woken, 4)).await;
+
+        assert_present(&site, &earlier);
+    }
+
+    // Scenario: 時計が先へ進んだまま、もう一度 40 日進んでも、最初に進む前の組は残る
+    #[tokio::test]
+    async fn st30_ahead_second_jump_keeps_the_sets_from_before_the_first() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let earlier = established(&site, today).await;
+        let first = after(today, 40);
+        daily_rounds(&site, first, after(first, 10)).await;
+        let second = after(first, 10 + 40);
+        round_on(&site, second).await.unwrap();
+
+        round_on(&site, after(second, 1)).await.unwrap();
+
+        assert_present(&site, &earlier);
+    }
+
+    // Scenario: 状態の記録を失っても、時計が先へ進んだ回より前の組は残る
+    #[tokio::test]
+    async fn st30_ahead_lost_status_record_is_recounted_from_the_sets() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let earlier = established(&site, today).await;
+        let jumped = after(today, 40);
+        round_on(&site, jumped).await.unwrap();
+        fs::remove_file(site.config().status_file()).unwrap();
+
+        daily_rounds(&site, after(jumped, 1), after(jumped, 2)).await;
+
+        assert_present(&site, &earlier);
+        // 数え直した結果は記録に書く
+        let recounted = site.status().clock_jumps;
+        assert_eq!(recounted.len(), 1, "{recounted:?}");
+        assert_eq!(recounted[0].at, at_two(jumped));
+        assert_eq!(recounted[0].previous, at_two(today));
+    }
+
+    // Scenario: 空きが足りない日が 3 日続いても、30 日より古い鎖は消える
+    #[tokio::test]
+    async fn st30_ahead_three_days_without_space_still_remove_old_chains() {
+        let site = Site::new().await;
+        let friday = day("2026-12-04");
+        // 最も古い鎖は 11/1（日）から 11/7（土）まで。4 日後の下限 11/8 で期間を過ぎる
+        let laid = daily(&site, day("2026-11-01"), before(friday, 1));
+        round_on(&site, friday).await.unwrap();
+        let oldest = names(&laid, |d| d <= day("2026-11-07"));
+        fill_drive(&site);
+        for offset in 1..=3 {
+            assert_eq!(
+                round_on(&site, after(friday, offset)).await.unwrap_err(),
+                FailureReason::NoSpace
+            );
+        }
+        assert_present(&site, &oldest);
+
+        assert_eq!(
+            round_on(&site, after(friday, 4)).await.unwrap_err(),
+            FailureReason::NoSpace
+        );
+
+        assert_absent(&site, &oldest);
+    }
+
+    // Scenario: 時計が先へ進んだ回は、空きが足りなくても古い組を消さない
+    #[tokio::test]
+    async fn st30_ahead_jump_round_without_space_removes_nothing() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let earlier = established(&site, today).await;
+        fill_drive(&site);
+
+        assert_eq!(
+            round_on(&site, after(today, 40)).await.unwrap_err(),
+            FailureReason::NoSpace
+        );
+
+        assert_present(&site, &earlier);
+        assert_eq!(skipped(&site), Some(RetentionSkip::ClockAhead));
+    }
+
+    // 進んだ回の失敗が記録に残ったまま時計が直っても、戻りと見るのは直った最初の回だけ
+    #[tokio::test]
+    async fn st30_ahead_recovery_after_a_failed_jump_is_behind_only_once() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        established(&site, today).await;
+        failed_round_on(&site, after(today, 40)).await;
+        let recovered = after(today, 1);
+
+        daily_rounds(&site, recovered, after(recovered, 2)).await;
+
+        assert_eq!(
+            skipped_at(&site),
+            Some((at_two(recovered), RetentionSkip::ClockBehind))
+        );
+        assert_eq!(
+            site.status().last_attempt,
+            Some(at_two(after(recovered, 2)))
+        );
+    }
+
+    // 本番の判定が決めた種類で取っても、進む前の組は残る（review/code.md R1）
+    #[tokio::test]
+    async fn st30_ahead_kinds_chosen_by_the_schedule_keep_the_earlier_sets() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let earlier = established(&site, today).await;
+
+        for date in [after(today, 40), after(today, 41)] {
+            let now = at_two(date);
+            let sets: Vec<SetInfo> = sets_in(&site.config().default_place())
+                .iter()
+                .map(CompletedSet::info)
+                .collect();
+            let decision = decide(&ScheduleInput {
+                now,
+                channel: Channel::Official,
+                sets: &sets,
+                other_taken: &[],
+                booted_at: now - TimeDelta::days(1),
+                running: false,
+                updating: false,
+                rewriting: false,
+                failures: &[],
+            });
+            let Decision::Take(kind) = decision else {
+                panic!("取らない判定になった: {decision:?}");
+            };
+            round_at(&site, now, kind).await.unwrap();
+        }
+
+        assert_present(&site, &earlier);
     }
 }
 
@@ -3647,6 +4015,7 @@ mod place {
         // 昨日まで選んだ置き場に取れていた（時計の守りで見送らないように）
         let yesterday = at_two(before(today, 1));
         let record = json!({
+            "last_attempt": yesterday,
             "last_success": {
                 "name": SetName::new(yesterday, SetKind::Incremental).as_str(),
                 "seq": 100,
@@ -3767,5 +4136,71 @@ mod place {
         let result = round_at(&site, jst("2026-12-01T02:00:00"), SetKind::Incremental).await;
 
         assert_eq!(result.unwrap_err(), FailureReason::MediaCopyFailed);
+    }
+
+    /// `date` の 2:00 の回。日曜は完全、ほかは増分。
+    async fn round_on(site: &Site, date: NaiveDate) -> Result<CompletedSet, FailureReason> {
+        use chrono::{Datelike as _, Weekday};
+        let kind = if date.weekday() == Weekday::Sun {
+            SetKind::Full
+        } else {
+            SetKind::Incremental
+        };
+        round_at(site, at_two(date), kind).await
+    }
+
+    // Scenario: 選んだ置き場が読めない間に時計が先へ進んでも、選んだ置き場の進む前の組は残る
+    #[tokio::test]
+    async fn st30_ahead_unreadable_chosen_place_keeps_its_earlier_sets() {
+        let site = Site::new().await;
+        let sets = choose(&site, "E", FIRST);
+        let today = day("2026-12-04");
+        // 30 日前の日（11/4）を含む鎖は 11/1（日）から
+        lay_daily(&sets, FIRST, 1, day("2026-11-01"), before(today, 1));
+        round_on(&site, today).await.unwrap();
+        let earlier = names_in(&sets);
+        unplug(&site, "E");
+        let jumped = today.checked_add_days(Days::new(40)).unwrap();
+        round_at(&site, at_two(jumped), SetKind::Full)
+            .await
+            .unwrap();
+        plug(&site, "E");
+
+        let next = round_on(&site, jumped.succ_opt().unwrap()).await.unwrap();
+
+        assert_eq!(next.manifest.place, FIRST);
+        assert_present(&sets, &earlier);
+    }
+
+    // Scenario: 届かない回が既定の置き場で 3 日続けて失敗した後も、選んだ置き場に取れた回は 30 日より古い鎖を消す
+    #[tokio::test]
+    async fn st30_ahead_failures_while_unreachable_do_not_stop_the_chosen_retention() {
+        let site = Site::new().await;
+        let sets = choose(&site, "E", FIRST);
+        let friday = day("2026-12-04");
+        // 最も古い鎖は 11/1（日）から 11/7（土）まで。4 日後の下限 11/8 で期間を過ぎる
+        let laid = lay_daily(&sets, FIRST, 1, day("2026-11-01"), before(friday, 1));
+        round_on(&site, friday).await.unwrap();
+        let oldest = names(&laid, |d| d <= day("2026-11-07"));
+        unplug(&site, "E");
+        fill_drive(&site);
+        for offset in 1..=3 {
+            let date = friday.checked_add_days(Days::new(offset)).unwrap();
+            assert_eq!(
+                round_on(&site, date).await.unwrap_err(),
+                FailureReason::NoSpace
+            );
+        }
+        plug(&site, "E");
+        *site.space.lock().unwrap() = DriveSpace {
+            total: 1000 * GIB,
+            free: 900 * GIB,
+        };
+        assert_present(&sets, &oldest);
+
+        let back = friday.checked_add_days(Days::new(4)).unwrap();
+        round_on(&site, back).await.unwrap();
+
+        assert_absent(&sets, &oldest);
     }
 }

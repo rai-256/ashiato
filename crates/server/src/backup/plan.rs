@@ -4,7 +4,7 @@
 //! **どれも壁時計も置き場も読まない。** 時刻・組の一覧・空きは呼ぶ側が渡す。
 //! 日付と時刻は日本時間（夏時間が無いので +09:00 の固定）で数える。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ashiato_build_stamp::Channel;
 use chrono::{
@@ -21,7 +21,8 @@ const RETRY_WAIT: TimeDelta = TimeDelta::hours(1);
 const DAILY_ATTEMPTS: usize = 3;
 /// 戻せる日の下限は、今日のこの日数だけ前の日（D12）。
 const KEEP_DAYS: Days = Days::new(30);
-/// 時計が前回の取れた回からこれを超えて先なら、古い組を消さない（D23（仮））。
+/// 時計が前回に取りにいった回からこれを超えて先なら、古い組を消さない（D23（仮））。
+/// 残している間にもう一度進んだ回の間も、この長さとだけ数える（D52（仮））。
 const CLOCK_AHEAD_LIMIT: TimeDelta = TimeDelta::days(2);
 /// 1 GB（Windows の表示と同じ 1024 の 3 乗）。
 pub const GIB: u64 = 1024 * 1024 * 1024;
@@ -104,9 +105,9 @@ pub fn taken_elsewhere(
         .collect()
 }
 
-/// 時計の守りの「前回の取れた回」（D18・D38）。状態の記録の最後の成功。記録が無くなっていれば、
-/// 読める置き場ごとの（この回に取れた `taken` より前の）最後の組のうち、いちばん遅い時刻。
-pub fn previous_success(
+/// 時計の守りの「前回に取りにいった回」の始まりの時刻（D18・D38）。状態の記録のもの（失敗した回も含む）。
+/// 記録が無くなっていれば、読める置き場ごとの（この回に取れた `taken` より前の）最後の組のうち、いちばん遅い時刻。
+pub fn previous_attempt(
     recorded: Option<DateTime<Utc>>,
     places: &[&[SetInfo]],
     taken: Option<&SetName>,
@@ -357,34 +358,56 @@ fn chain_root<'a>(set: &'a SetInfo, by_name: &HashMap<&SetName, &'a SetInfo>) ->
     &current.name
 }
 
+/// 置き場 1 つの中の、保持の期間を過ぎても残す組。
+pub type KeptSets = HashSet<SetName>;
+
 /// 置き場が 1 つのときの保持で消す組（D5・D12）。`today` は日本時間の今日。
 ///
 /// 組の日付は、その組と通し番号で 1 つ前の組の時刻の遅い方。30 日前の日以降の組を含む鎖と、
-/// 最新の完全の鎖・最後の組の鎖は丸ごと残し、ほかの鎖を丸ごと返す。
-/// 返す順は新しい組から（途中で止まっても、残った組は組み直せる）。
-pub fn sets_to_delete(sets: &[SetInfo], today: NaiveDate) -> Vec<SetName> {
-    expired(sets, today, true)
+/// 最新の完全の鎖・最後の組の鎖は丸ごと残し、ほかの鎖を丸ごと返す。`kept` の組を含む鎖
+/// （[`kept_chains`]）は返さない。返す順は新しい組から（途中で止まっても、残った組は組み直せる）。
+pub fn sets_to_delete(sets: &[SetInfo], today: NaiveDate, kept: &KeptSets) -> Vec<SetName> {
+    expired(sets, today, true, kept)
 }
 
 /// 保持で消す組を、置き場ごとに返す（D36（仮））。`places` は読める置き場の、今の印を持つ組。
 /// 30 日の規則はそれぞれに当て、期間を過ぎても残す最新の鎖は、いちばん新しい組のある置き場のものだけ。
-pub fn places_to_delete(places: &[&[SetInfo]], today: NaiveDate) -> Vec<Vec<SetName>> {
+/// `kept` は置き場ごとの、時計が先へ進んだ回のために残す組（`places` と同じ順。足りない分は空）。
+pub fn places_to_delete(
+    places: &[&[SetInfo]],
+    today: NaiveDate,
+    kept: &[KeptSets],
+) -> Vec<Vec<SetName>> {
     let newest_in = |sets: &[SetInfo]| sets.iter().map(|set| set.taken_at).max();
     let newest = places.iter().filter_map(|sets| newest_in(sets)).max();
+    let none = KeptSets::new();
     places
         .iter()
-        .map(|sets| expired(sets, today, newest_in(sets) == newest))
+        .enumerate()
+        .map(|(i, sets)| {
+            let kept = kept.get(i).unwrap_or(&none);
+            expired(sets, today, newest_in(sets) == newest, kept)
+        })
         .collect()
 }
 
 /// `keep_latest` は、最新の完全の鎖と最後の組の鎖を期間を過ぎても残す。
-fn expired(sets: &[SetInfo], today: NaiveDate, keep_latest: bool) -> Vec<SetName> {
+fn expired(
+    sets: &[SetInfo],
+    today: NaiveDate,
+    keep_latest: bool,
+    also_kept: &KeptSets,
+) -> Vec<SetName> {
     let cutoff = today - KEEP_DAYS;
     let mut ordered: Vec<&SetInfo> = sets.iter().collect();
     ordered.sort_by_key(|s| s.seq);
     let by_name: HashMap<&SetName, &SetInfo> = ordered.iter().map(|s| (&s.name, *s)).collect();
 
-    let mut kept: HashSet<&SetName> = HashSet::new();
+    let mut kept: HashSet<&SetName> = ordered
+        .iter()
+        .filter(|s| also_kept.contains(&s.name))
+        .map(|s| chain_root(s, &by_name))
+        .collect();
     let mut previous: Option<&SetInfo> = None;
     for set in &ordered {
         let dated = previous.map_or(set.taken_at, |p| p.taken_at.max(set.taken_at));
@@ -408,13 +431,148 @@ fn expired(sets: &[SetInfo], today: NaiveDate, keep_latest: bool) -> Vec<SetName
         .collect()
 }
 
+/// 時計が先へ進んだ回 1 件の記録（D50（仮）・D52（仮））。この回より前の組を 30 日のあいだ残す。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClockJump {
+    /// その回の始まりの時刻。
+    pub at: DateTime<Utc>,
+    /// その 1 つ前に取りにいった回の始まりの時刻。残す鎖は、この日の 30 日の保持で決める。
+    pub previous: DateTime<Utc>,
+    /// 30 日を数え始める時刻（この日本時間の日が 1 日目）。
+    pub counting_from: DateTime<Utc>,
+    /// 置き場の印ごとの、その回より前の最後の通し番号。印が無い置き場は、次に読めた回に
+    /// [`note_unread_places`] が埋める。
+    pub last_seq: BTreeMap<String, u64>,
+}
+
+impl ClockJump {
+    /// `today` が 30 日の中（1 日目から 30 日目まで）か、それより前。
+    fn counting(&self, today: NaiveDate) -> bool {
+        today < japan_date(self.counting_from) + KEEP_DAYS
+    }
+}
+
+/// 置き場 1 つの、印と取れた組。
+#[derive(Debug, Clone, Copy)]
+pub struct PlaceSets<'a> {
+    pub mark: &'a str,
+    pub sets: &'a [SetInfo],
+}
+
+/// 取りにいった回 1 つを、時計が先へ進んだ回の記録に数える（D52（仮））。`previous` は 1 つ前に
+/// 取りにいった回、`last_seq` はこの回より前の、置き場の印ごとの最後の通し番号。
+///
+/// 先へ進んだ回は、残している件の飛んだ間を 2 日とだけ数えて 1 件足す。時計が 1 日目より前に戻った件は
+/// この回を 1 日目にする。30 日を数え終えた件は、時計が戻ったとも進んだとも見ない回だけで除く。
+pub fn count_round(
+    jumps: &mut Vec<ClockJump>,
+    previous: Option<DateTime<Utc>>,
+    round_at: DateTime<Utc>,
+    last_seq: &BTreeMap<String, u64>,
+) {
+    let skip = clock_skip(round_at, previous);
+    let jumped_from = previous.filter(|_| skip == Some(RetentionSkip::ClockAhead));
+    if let Some(previous) = jumped_from {
+        let excess = round_at - previous - CLOCK_AHEAD_LIMIT;
+        for jump in jumps.iter_mut() {
+            jump.counting_from += excess;
+        }
+        jumps.push(ClockJump {
+            at: round_at,
+            previous,
+            counting_from: round_at,
+            last_seq: last_seq.clone(),
+        });
+    }
+    let today = japan_date(round_at);
+    for jump in jumps.iter_mut() {
+        if today < japan_date(jump.counting_from) {
+            jump.counting_from = round_at;
+        }
+    }
+    if skip.is_none() {
+        jumps.retain(|jump| jump.counting(today));
+    }
+}
+
+/// 状態の記録を失ったときの数え直し（D50（仮））。置き場ごとに、組の時刻を通し番号の順に
+/// 回の時刻とみなして、最初から数える。ほかの置き場の通し番号は分からないので記録に入れない。
+pub fn recount_jumps(places: &[PlaceSets<'_>]) -> Vec<ClockJump> {
+    let mut all = Vec::new();
+    for place in places {
+        let mut ordered: Vec<&SetInfo> = place.sets.iter().collect();
+        ordered.sort_by_key(|s| s.seq);
+        let mut jumps = Vec::new();
+        for pair in ordered.windows(2) {
+            let last_seq = BTreeMap::from([(place.mark.to_owned(), pair[0].seq)]);
+            count_round(
+                &mut jumps,
+                Some(pair[0].taken_at),
+                pair[1].taken_at,
+                &last_seq,
+            );
+        }
+        all.extend(jumps);
+    }
+    all
+}
+
+/// 進んだ回に読めなかった（通し番号の分からない）置き場は、次に読めた回の組を全部、前の組とみなす
+/// （D50（仮））。`places` はこの回に読めた置き場。
+pub fn note_unread_places(jumps: &mut [ClockJump], places: &[PlaceSets<'_>]) {
+    for jump in jumps {
+        for place in places {
+            let last = last_set(place.sets).map_or(0, |set| set.seq);
+            jump.last_seq.entry(place.mark.to_owned()).or_insert(last);
+        }
+    }
+}
+
+/// 時計が先へ進んだ回のために残す組を、置き場ごとに返す（`places` と同じ順。D52（仮））。
+///
+/// 30 日を数えている件ごとに、その回より前の組へ、1 つ前に取りにいった回の日の保持を当てたときに
+/// 残る組。どれか 1 件でも残すと決めれば残す。
+pub fn kept_chains(
+    jumps: &[ClockJump],
+    places: &[PlaceSets<'_>],
+    today: NaiveDate,
+) -> Vec<KeptSets> {
+    let mut kept = vec![KeptSets::new(); places.len()];
+    for jump in jumps.iter().filter(|jump| jump.counting(today)) {
+        let earlier: Vec<Vec<SetInfo>> = places
+            .iter()
+            .map(|place| {
+                // 印の無い置き場は、全部を前の組とみなす
+                let last = jump.last_seq.get(place.mark).copied().unwrap_or(u64::MAX);
+                place
+                    .sets
+                    .iter()
+                    .filter(|set| set.seq <= last)
+                    .cloned()
+                    .collect()
+            })
+            .collect();
+        let slices: Vec<&[SetInfo]> = earlier.iter().map(Vec::as_slice).collect();
+        let doomed = places_to_delete(&slices, japan_date(jump.previous), &[]);
+        for ((kept, sets), doomed) in kept.iter_mut().zip(&earlier).zip(doomed) {
+            let doomed: HashSet<SetName> = doomed.into_iter().collect();
+            kept.extend(
+                sets.iter()
+                    .map(|set| set.name.clone())
+                    .filter(|name| !doomed.contains(name)),
+            );
+        }
+    }
+    kept
+}
+
 /// 古い組を消さなかった理由（D18）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RetentionSkip {
-    /// 時計が前回の取れた回より前。
+    /// 時計が前回に取りにいった回より前。
     ClockBehind,
-    /// 時計が前回の取れた回から 2 日を超えて先。
+    /// 時計が前回に取りにいった回から 2 日を超えて先。
     ClockAhead,
     /// 最後の組と 1 つ前の組で、時刻の順が通し番号の順と食い違う。
     OrderMismatch,
@@ -431,22 +589,30 @@ impl RetentionSkip {
     }
 }
 
-/// この回の保持を見送るか。`round_at` はこの回の時刻（取り始め）、`previous_success` は
-/// **この回より前の**最後に取れた回の時刻。`sets` はこの回に組を書く置き場の、取れた組も含む一覧。
+/// この回の時計を、前回に取りにいった回の時刻と比べる（D18・D23（仮））。
+pub fn clock_skip(
+    round_at: DateTime<Utc>,
+    previous_attempt: Option<DateTime<Utc>>,
+) -> Option<RetentionSkip> {
+    let previous = previous_attempt?;
+    if round_at < previous {
+        Some(RetentionSkip::ClockBehind)
+    } else if round_at - previous > CLOCK_AHEAD_LIMIT {
+        Some(RetentionSkip::ClockAhead)
+    } else {
+        None
+    }
+}
+
+/// この回の保持を見送るか。`round_at` はこの回の時刻（取り始め）、`previous_attempt` は
+/// **この回より前の**最後に取りにいった回の時刻。`sets` はこの回に組を書く置き場の、取れた組も含む一覧。
 pub fn retention_skip(
     round_at: DateTime<Utc>,
-    previous_success: Option<DateTime<Utc>>,
+    previous_attempt: Option<DateTime<Utc>>,
     sets: &[SetInfo],
 ) -> Option<RetentionSkip> {
-    if let Some(previous) = previous_success {
-        if round_at < previous {
-            return Some(RetentionSkip::ClockBehind);
-        }
-        if round_at - previous > CLOCK_AHEAD_LIMIT {
-            return Some(RetentionSkip::ClockAhead);
-        }
-    }
-    order_mismatched(sets).then_some(RetentionSkip::OrderMismatch)
+    clock_skip(round_at, previous_attempt)
+        .or_else(|| order_mismatched(sets).then_some(RetentionSkip::OrderMismatch))
 }
 
 /// 同じ置き場の最後の組と 1 つ前の組で、時刻の順が通し番号の順と食い違う（D18）。
@@ -872,7 +1038,7 @@ mod tests {
 
     /// 消す組の通し番号（小さい順）。
     fn deleted(sets: &[SetInfo], today: &str) -> Vec<u64> {
-        let names = sets_to_delete(sets, day(today));
+        let names = sets_to_delete(sets, day(today), &HashSet::new());
         let mut seqs: Vec<u64> = sets
             .iter()
             .filter(|s| names.contains(&s.name))
@@ -909,7 +1075,7 @@ mod tests {
     #[test]
     fn st30_plan_deletes_newest_first_so_leftovers_stay_restorable() {
         let sets = daily("2026-11-15", "2026-12-30");
-        let names = sets_to_delete(&sets, day("2026-12-29"));
+        let names = sets_to_delete(&sets, day("2026-12-29"), &HashSet::new());
         let expected: Vec<SetName> = sets[..14].iter().rev().map(|s| s.name.clone()).collect();
         assert_eq!(names, expected);
     }
@@ -975,7 +1141,7 @@ mod tests {
     }
 
     #[test]
-    fn st30_plan_clock_before_the_previous_success_skips_retention() {
+    fn st30_plan_clock_before_the_previous_attempt_skips_retention() {
         assert_eq!(
             retention_skip(
                 jst("2026-11-30T01:59:59"),
@@ -1029,7 +1195,7 @@ mod tests {
     }
 
     #[test]
-    fn st30_plan_no_previous_success_runs_retention() {
+    fn st30_plan_no_previous_attempt_runs_retention() {
         assert_eq!(retention_skip(jst("2026-11-30T02:00:00"), None, &[]), None);
     }
 
@@ -1165,7 +1331,7 @@ mod tests {
     }
 
     #[test]
-    fn st30_plan_lost_record_takes_the_latest_previous_set_of_both_places() {
+    fn st30_plan_lost_record_takes_the_latest_set_as_the_previous_attempt() {
         let default = [set(1, "2026-11-28T02:00:00", SetKind::Full, None)];
         let chosen = [
             set(2, "2026-11-29T02:00:00", SetKind::Full, None),
@@ -1173,11 +1339,11 @@ mod tests {
         ];
         let places: [&[SetInfo]; 2] = [&default, &chosen];
         assert_eq!(
-            previous_success(None, &places, Some(&chosen[1].name)),
+            previous_attempt(None, &places, Some(&chosen[1].name)),
             Some(jst("2026-11-29T02:00:00"))
         );
         let recorded = Some(jst("2026-11-27T02:00:00"));
-        assert_eq!(previous_success(recorded, &places, None), recorded);
+        assert_eq!(previous_attempt(recorded, &places, None), recorded);
     }
 
     #[test]
@@ -1186,13 +1352,186 @@ mod tests {
         let newer = daily("2026-11-22", "2026-11-25");
         let today = day("2027-01-30");
 
-        let doomed = places_to_delete(&[&old, &newer], today);
+        let doomed = places_to_delete(&[&old, &newer], today, &[]);
 
         assert_eq!(doomed[0].len(), 3);
         assert!(doomed[1].is_empty());
         // 読める置き場が 1 つなら、その最新の鎖が残る
-        assert!(places_to_delete(&[&old], today)[0].is_empty());
+        assert!(places_to_delete(&[&old], today, &[])[0].is_empty());
         // 組の無い置き場は数えない
-        assert!(places_to_delete(&[&old, &[]], today)[0].is_empty());
+        assert!(places_to_delete(&[&old, &[]], today, &[])[0].is_empty());
+    }
+
+    // ---- 時計が先へ進んだ回の後に残す組（Task 13） ----
+
+    fn jump(previous: &str, at: &str, last_seq: u64) -> ClockJump {
+        ClockJump {
+            at: jst(at),
+            previous: jst(previous),
+            counting_from: jst(at),
+            last_seq: BTreeMap::from([(DEFAULT_MARK.to_owned(), last_seq)]),
+        }
+    }
+
+    fn counted(jumps: &mut Vec<ClockJump>, previous: &str, round: &str) {
+        count_round(jumps, Some(jst(previous)), jst(round), &BTreeMap::new());
+    }
+
+    fn counting_days(jumps: &[ClockJump]) -> Vec<NaiveDate> {
+        jumps.iter().map(|j| japan_date(j.counting_from)).collect()
+    }
+
+    #[test]
+    fn st30_ahead_plan_only_a_round_more_than_two_days_ahead_is_recorded() {
+        let mut jumps = Vec::new();
+        counted(&mut jumps, "2026-12-01T02:00:00", "2026-12-03T02:00:00");
+        counted(&mut jumps, "2026-12-03T02:00:00", "2026-12-02T02:00:00");
+        assert!(jumps.is_empty(), "{jumps:?}");
+        let last_seq = BTreeMap::from([(DEFAULT_MARK.to_owned(), 7)]);
+        count_round(
+            &mut jumps,
+            Some(jst("2026-12-03T02:00:00")),
+            jst("2026-12-05T02:01:00"),
+            &last_seq,
+        );
+        assert_eq!(
+            jumps,
+            [jump("2026-12-03T02:00:00", "2026-12-05T02:01:00", 7)]
+        );
+    }
+
+    #[test]
+    fn st30_ahead_plan_thirtieth_day_is_the_last_one_counted() {
+        let mut jumps = vec![jump("2026-11-30T02:00:00", "2026-12-04T02:00:00", 1)];
+        counted(&mut jumps, "2027-01-01T02:00:00", "2027-01-02T02:00:00");
+        assert_eq!(jumps.len(), 1);
+        counted(&mut jumps, "2027-01-02T02:00:00", "2027-01-03T02:00:00");
+        assert!(jumps.is_empty(), "{jumps:?}");
+    }
+
+    #[test]
+    fn st30_ahead_plan_another_jump_counts_as_two_days() {
+        let mut jumps = vec![jump("2026-12-01T02:00:00", "2026-12-10T02:00:00", 1)];
+        counted(&mut jumps, "2026-12-11T02:00:00", "2027-01-20T02:00:00");
+        // 40 日の間を 2 日と数え、残りの 38 日だけ 1 日目を後ろへずらす
+        assert_eq!(
+            counting_days(&jumps),
+            [day("2027-01-17"), day("2027-01-20")]
+        );
+    }
+
+    #[test]
+    fn st30_ahead_plan_rewind_before_the_first_day_restarts_the_count() {
+        let mut jumps = vec![jump("2026-12-01T02:00:00", "2027-01-10T02:00:00", 1)];
+        counted(&mut jumps, "2027-01-10T02:00:00", "2026-12-05T02:00:00");
+        assert_eq!(counting_days(&jumps), [day("2026-12-05")]);
+        // 1 日目より後への戻りは数え直さない
+        counted(&mut jumps, "2026-12-09T02:00:00", "2026-12-07T02:00:00");
+        assert_eq!(counting_days(&jumps), [day("2026-12-05")]);
+        counted(&mut jumps, "2026-12-07T02:00:00", "2026-12-02T02:00:00");
+        assert_eq!(counting_days(&jumps), [day("2026-12-02")]);
+    }
+
+    #[test]
+    fn st30_ahead_plan_counted_out_jumps_stay_during_a_skipped_round() {
+        let mut jumps = vec![jump("2026-10-01T02:00:00", "2026-10-05T02:00:00", 1)];
+        counted(&mut jumps, "2026-12-10T02:00:00", "2026-12-09T02:00:00");
+        assert_eq!(jumps.len(), 1, "戻った回では除かない");
+        counted(&mut jumps, "2026-12-09T02:00:00", "2026-12-10T02:00:00");
+        assert!(jumps.is_empty(), "{jumps:?}");
+    }
+
+    #[test]
+    fn st30_ahead_plan_either_of_two_jumps_keeps_its_chains() {
+        // 11/1 の鎖（1–7）・11/8 の鎖（8–14）・12/20 の鎖（15–16）・1/20 の鎖（17）
+        let mut sets = daily("2026-11-01", "2026-11-15");
+        let third = set(15, "2026-12-20T02:00:00", SetKind::Full, None);
+        let incr = set(
+            16,
+            "2026-12-21T02:00:00",
+            SetKind::Incremental,
+            Some(&third),
+        );
+        let latest = set(17, "2027-01-20T02:00:00", SetKind::Full, None);
+        sets.extend([third, incr, latest]);
+        // 1 件目は 11/1 の鎖から残し、2 件目の 1 つ前の回の日には 11/1 と 11/8 の鎖は期間を過ぎている
+        let first = jump("2026-11-14T02:00:00", "2026-12-20T02:00:00", 14);
+        let second = jump("2026-12-21T02:00:00", "2027-01-20T02:00:00", 16);
+        let today = day("2027-01-18");
+        let doomed = |jumps: &[ClockJump]| {
+            let places = [PlaceSets {
+                mark: DEFAULT_MARK,
+                sets: &sets,
+            }];
+            let kept = kept_chains(jumps, &places, today);
+            let names = places_to_delete(&[&sets], day("2027-02-20"), &kept).remove(0);
+            let mut seqs: Vec<u64> = sets
+                .iter()
+                .filter(|s| names.contains(&s.name))
+                .map(|s| s.seq)
+                .collect();
+            seqs.sort_unstable();
+            seqs
+        };
+        assert_eq!(doomed(&[]), (1..=16).collect::<Vec<_>>());
+        assert_eq!(doomed(std::slice::from_ref(&first)), [15, 16]);
+        assert_eq!(
+            doomed(std::slice::from_ref(&second)),
+            (1..=14).collect::<Vec<_>>()
+        );
+        assert!(doomed(&[first, second]).is_empty());
+    }
+
+    #[test]
+    fn st30_ahead_plan_a_kept_set_keeps_its_whole_chain() {
+        let sets = daily("2026-11-01", "2026-11-22");
+        let kept = HashSet::from([sets[2].name.clone()]);
+        let doomed = sets_to_delete(&sets, day("2027-01-20"), &kept);
+        let expected: Vec<SetName> = sets[7..14].iter().rev().map(|s| s.name.clone()).collect();
+        assert_eq!(doomed, expected);
+    }
+
+    #[test]
+    fn st30_ahead_plan_unread_place_is_noted_when_it_is_read_again() {
+        let sets = daily("2026-11-01", "2026-11-04");
+        let mut jumps = vec![jump("2026-11-03T02:00:00", "2026-12-20T02:00:00", 9)];
+        let places = [
+            PlaceSets {
+                mark: DEFAULT_MARK,
+                sets: &sets,
+            },
+            PlaceSets {
+                mark: "chosen",
+                sets: &sets,
+            },
+        ];
+        note_unread_places(&mut jumps, &places);
+        assert_eq!(
+            jumps[0].last_seq,
+            BTreeMap::from([(DEFAULT_MARK.to_owned(), 9), ("chosen".to_owned(), 3)])
+        );
+    }
+
+    #[test]
+    fn st30_ahead_plan_recount_reads_the_set_times_of_each_place() {
+        let first = set(1, "2026-11-01T02:00:00", SetKind::Full, None);
+        let jumped = set(2, "2026-12-11T02:00:00", SetKind::Full, None);
+        // 時計が直った組: 進んだ回の 1 日目を数え直す
+        let recovered = set(3, "2026-11-02T02:00:00", SetKind::Full, None);
+        let sets = [recovered, first, jumped];
+        let other = daily("2026-11-01", "2026-11-04");
+        let jumps = recount_jumps(&[
+            PlaceSets {
+                mark: DEFAULT_MARK,
+                sets: &sets,
+            },
+            PlaceSets {
+                mark: "chosen",
+                sets: &other,
+            },
+        ]);
+        let mut expected = jump("2026-11-01T02:00:00", "2026-12-11T02:00:00", 1);
+        expected.counting_from = jst("2026-11-02T02:00:00");
+        assert_eq!(jumps, [expected]);
     }
 }
