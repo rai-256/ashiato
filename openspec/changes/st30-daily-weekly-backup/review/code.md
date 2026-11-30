@@ -444,3 +444,58 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - kind: technical
 - 処置: fixed D44
 - 判定: ADDRESSED（re-review 2 @691d3b488dcbb3e8c28f5d8902a8d80f281860ec）
+
+## final review（4de6689..2abca0a）
+
+見た: superpowers の code-reviewer（whole-branch）。重い 2 件（R34・R35）は捨てる worktree の観測用の試験で実測、R36 以降はコードを読んで確かめた。`st30_tests.rs` と `backup-install.sh` は全行でなく抜き取り。Windows では走らせていない。R1〜R33 に、直っていないものは見つからなかった。申し送り `docs/handoff/ST30.md` に開始時以降の追加は無い
+
+## R34. 選んだ置き場の印を回の始めにしか見ないので、回の途中で置き場が替わると、印の無いフォルダに DB 全体と原本の写しを書く（Important）
+- 成果物: crates/server/src/backup/run.rs（`probe_chosen`・`run_to`・`take`）
+- 根拠: 印を読むのは `probe_chosen`（run.rs:329・350）だけで、`take`（run.rs:934）は `scan_place(target)` から書き終わりまで読み直さない。観測用の試験で、印を見た後に空きを測る差し込みで選んだ置き場を印の無い空の `ashiato-backups/sets` に替えると `PROBE ok=true mark=false names=["20261129T170000Z-full"]`（回は成功し、印の無い方に組がある）。spec.md:579・Scenario「選んだ置き場の印が合わなければ、そこに書かない」に反する。守った権限は `sets` だけで親はドライブの権限を継ぐので、C: でない NTFS ではほかの利用者が `ashiato-backups` を替えられる（R21 と同じ人・同じ失われ方の別の道。Windows の名前替えの動きは確かめていない）。回の途中の外付けの差し替えでも起きる。試験は crates/server/src/st30_tests.rs に足す
+- kind: technical
+- loss: exported
+- 提案: `place.json` を開いて印を確かめ、その handle を回の終わりまで持つ（NTFS では開いた子孫が親の名前替えを止める見込み。要確認）。どの OS でも、`.part` を作った後・DB を写す前・原本を写す前・終える前に印を読み直し、合わなければ回を失敗にして `.part` を消す。上の形を試験にする。R37 と一緒に直す
+
+## R35. 「戻した」印を、`extend_floor` を状態の記録に書き終える前に消すので、記録を書けない・その間に落ちると、戻す前の鎖に増分を積みうる（Important）
+- 成果物: crates/server/src/backup/run.rs（`run_to`）
+- 根拠: run.rs:687 の `fs::remove_file(config.restored_mark())` が、保持と `write_status`（失敗はログだけ）より前にある。観測用の試験: 選んだ置き場に完全を取る → 外す → 戻した印を置く → 既定の置き場の回で状態の記録を書けなくする → 戻して増分を取ると `PROBE kind=Incremental depends=Some("20261129T170000Z-full") mark=false`（依る組は戻す前の鎖）。premises P14 のとおり PostgreSQL も `pg_combinebackup` も気づかず通すので、壊れた組に気づけない。spec.md:10 の「『戻した』の印がある THEN 完全で取り、取れたら印を消す」の意図に反する。既存の `st30_place_restored_database_never_builds_on_an_older_chain`（crates/server/src/st30_tests.rs）は記録を書ける場合だけを見る
+- kind: technical
+- 提案: `write_status` が成功した後にだけ印を消し、失敗したら残す（代償は完全が 1 回増えるだけ）。上の形を試験にする
+
+## R36. 目録が一時的に「無い」と読めた取れた組を、同じ回で書きかけとして消す（Minor）
+- 成果物: crates/server/src/backup/run.rs（`scan_sets`・`clean_leftovers`）
+- 根拠: run.rs:454 は目録の NotFound をそのまま `leftovers` に入れ、`clean_leftovers`（run.rs:1328）は見直さずに `remove_tree` する。外付けが `read_dir` の後に外れて、消す前に戻ると、その置き場の取れた組が全部消える。コードを読んだだけで走らせていない。起きる条件は稀だが、失うのは置き場の組の全部。試験は crates/server/src/st30_tests.rs
+- kind: technical
+- 提案: `.part` の付かないフォルダを消す直前に、置き場の印が読めて、目録がまだ無いことを確かめ直す。確かめられなければ消さない
+
+## R37. `backup-dir` は設定にリンクを解く前の場所を書く。権限と印を付けた場所と違い、Windows では別のドライブの空きを測る（Minor。Task 12 F1 の持ち越し）
+- 成果物: crates/installer/src/main.rs・crates/installer/src/backup_dir.rs
+- 根拠: main.rs:3508 は `selected.folder()` を設定に書き、権限と印は `selected.resolved()`（main.rs:3326）。`measure_drive`（crates/server/src/backup/run.rs:94）は Windows では canonicalize しないので、ジャンクション `D:\link` → `E:\x` を選ぶと D: の空きで余白（D22）を判定する。理由の無い `no_space` か、E: を埋めることになる。D47「作る・権限を付けるのはリンクを解いた場所」とも食い違う
+- kind: technical
+- 提案: 設定と出力に `resolved()` を書くか、渡した場所と違えば断る
+
+## R38. Scenario の印がある試験 2 本が、その主張を確かめていない（Minor。Task 4 F1・Task 11 F2 の持ち越し）
+- 成果物: crates/server/src/st30_tests.rs
+- 根拠: `st30_keep_latest_chain_survives_a_long_stop` は状態の記録が無いので時計の守り（`clock_ahead`）で保持が走らず、D5 を壊しても通る。`st30_place_retention_applies_to_each_place` は選んだ置き場に 9 日前からの組しか置かず、`assert_present(&chosen)` は保持が当たらなくても通る。規則そのものは crates/server/src/backup/plan.rs の試験が見ている
+- kind: technical
+- 提案: 前者は `last_attempt` が昨日の記録を置いて保持を走らせ、spec の GIVEN どおり鎖を 1 つにする。後者は選んだ置き場にも期限の切れた鎖を置き、消えることを見る
+
+## R39. 手で戻す手順の 5 が、台本が途中で止まった後に戻した印を手で作るよう読め、「手順 1 と同じ組」が鎖の全部に読める（Minor。Task 7 F1・F3 の持ち越し）
+- 成果物: docs/backup-restore.md
+- 根拠: docs/backup-restore.md:111「`True` でなければ作ります」は、組み直しが目録と合わずに止まった場合にも印を作って先へ進める。:88「手順 1 と同じ組を渡します」は、台本に渡すのが戻す組の 1 つだけであることを書かない
+- kind: technical
+- 提案: 台本が成功を出していなければ手順 5 をやり直す、と書く。渡すのは戻す組のフォルダ 1 つ、と書く
+
+## R40. 「合言葉を引数に出さない」試験の、合言葉を見る assert は落ちようがない（Minor。Task 9 F1 の持ち越し）
+- 成果物: crates/installer/src/backup_setup.rs
+- 根拠: `st30_setup_password_is_passed_by_environment_not_arguments` が組む `role_command(layout, port)`（backup_setup.rs:53）は合言葉を受け取らないので、`!command.line().contains(password)` は常に真。合言葉を実際に渡す呼び出し（crates/installer/src/main.rs）を見ていない
+- kind: technical
+- 提案: 合言葉を渡して実行する命令まで組む純粋な関数にして、その引数と環境を見る
+
+## R41. `missing_archive_copies` は写しが 1 つ見つかっても残りのパスを見続け、後のパスが読めないだけで数の全体が空になる（Minor。Task 6 F3 の持ち越し）
+- 成果物: crates/server/src/backup/status.rs
+- 根拠: status.rs:249-254 の `found |= PathBuf::from(path).try_exists()?`。1 件の後ろのパスで I/O の誤りが出ると、写しが在ると分かっていても `?` で全体が `None` になる
+- kind: technical
+- 提案: 見つかったらそこで次の件へ進む
+
+前の席の Minor のうち、ここに挙げないもの（Task 4 F3〜F5・Task 5 F1・F4・Task 6 F1・Task 8 F1・F2・Task 9 F2・F4・Task 10 F1〜F4・Task 11 F3〜F5・Task 12 F2・F3・Task 13 F3・F4・Task 14 F1）は、この merge では残してよいと判断した。Task 4 F2・Task 7 F2 の可否は final reviewer の返答に無い。⚠️ のうち `place.json` の形の一致・サーバが選んだフォルダを作らないこと・`pg_waldump` の同梱・osv の 2 行の `Ruling:` は確かめた。残りは Windows の CI 待ち
