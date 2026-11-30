@@ -141,6 +141,6 @@
 
 ## Task 14: 申し送りの確かめを、節を名指しで照らす形に替える（Q13 の答え）
 
-- [ ] 14.1 `tools/check-st30-handoff.sh` を、ST32 の `Q5`・`Q6`・`D10` と ST31 の `R14`・`R7`・`Q6` の節（見出しが `## st30-daily-weekly-backup <語> ` で始まる節。ST31 の R7 の見出しだけは `## st30-daily-weekly-backup review/spec.md R7 `）を 1 つずつ名指しで照らす形に書き換える。名指しの節が無ければ落ち、節の見出しと本文が brief に逐語で載ることは今までどおり `tools/check-handoff-reaches-brief.sh` で見る。引数なしの入口の名前は変えない（7.1 の検証コマンドの字面はそのまま。訂正の承認は `plan-corrections.md` の 2026-11-30 の節 = 本人の Q13 の答え）。
+- [x] 14.1 `tools/check-st30-handoff.sh` を、ST32 の `Q5`・`Q6`・`D10` と ST31 の `R14`・`R7`・`Q6` の節（見出しが `## st30-daily-weekly-backup <語> ` で始まる節。ST31 の R7 の見出しだけは `## st30-daily-weekly-backup review/spec.md R7 `）を 1 つずつ名指しで照らす形に書き換える。名指しの節が無ければ落ち、節の見出しと本文が brief に逐語で載ることは今までどおり `tools/check-handoff-reaches-brief.sh` で見る。引数なしの入口の名前は変えない（7.1 の検証コマンドの字面はそのまま。訂正の承認は `plan-corrections.md` の 2026-11-30 の節 = 本人の Q13 の答え）。
   `--self-test` を足す: `docs/handoff/ST32.md`・`ST31.md` を `$TMPDIR` の写しにし、6 つの節を 1 つずつ消した 6 通りのそれぞれで、その節の名前を示して落ちることを確かめる（作業ツリーの `docs/handoff/` は書き換えない）。1 通りでも落ちなければ rc≠0。終わりに `OK: 6/6` を出す。節の無い写しを照らせるように、申し送りの場所は環境か引数で差し替えられる形にしてよい
   検証: `tools/check-st30-handoff.sh` rc=0 / `bash -c 'set -o pipefail; tools/check-st30-handoff.sh --self-test | tail -n 1 | grep -x "OK: 6/6"'` rc=0
