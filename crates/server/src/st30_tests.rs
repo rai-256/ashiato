@@ -607,7 +607,7 @@ mod run {
     use crate::backup::plan::{SetKind, GIB};
     use crate::backup::run::{
         read_status, run_once, scan_sets, BackupConfig, CompletedSet, DriveSpace, FailureReason,
-        StatusRecord,
+        LastSuccess, StatusRecord,
     };
     use crate::purge_compaction::Clock;
     use crate::service::StopSignal;
@@ -747,6 +747,28 @@ mod run {
 
         pub(super) fn status(&self) -> StatusRecord {
             read_status(&self.config())
+        }
+
+        /// 置いた組の最後のものを、その置き場の最後に取れた組として状態の記録に残す
+        /// （記録に無い置き場には増分を積まない。code.md R43）。
+        pub(super) fn remember(&self, sets_dir: &Path) {
+            let mut record = self.status();
+            let set = scan_sets(sets_dir).unwrap().sets.pop().unwrap();
+            record.place_success.insert(
+                set.manifest.place.clone(),
+                LastSuccess {
+                    name: set.name.as_str().to_owned(),
+                    seq: set.manifest.seq,
+                    kind: set.manifest.kind,
+                    at: set.manifest.taken_at,
+                    place: set.manifest.place,
+                },
+            );
+            put(
+                &self.path("state/backups"),
+                "status.json",
+                &serde_json::to_vec(&record).unwrap(),
+            );
         }
 
         pub(super) fn sets_dir(&self) -> PathBuf {
@@ -1518,6 +1540,7 @@ mod keep {
             laid.push((date, name));
             date = after(date, 1);
         }
+        site.remember(&site.sets_dir());
         laid
     }
 
@@ -1806,6 +1829,7 @@ mod keep {
         let site = Site::new().await;
         let today = day("2026-12-04");
         let laid = daily(&site, before(today, 40), before(today, 1));
+        fs::remove_file(site.config().status_file()).unwrap();
 
         round_on(&site, after(today, 40)).await.unwrap();
 
@@ -4477,6 +4501,7 @@ mod place {
             "status.json",
             record.to_string().as_bytes(),
         );
+        site.remember(&chosen);
 
         round_at(&site, at_two(today), SetKind::Incremental)
             .await
@@ -4502,6 +4527,7 @@ mod place {
             before(today, 41),
         );
         let new = lay_daily(&chosen, FIRST, 100, before(today, 39), before(today, 1));
+        site.remember(&chosen);
 
         round_at(&site, at_two(today), SetKind::Incremental)
             .await
@@ -4665,6 +4691,93 @@ mod place {
         assert_eq!(back.manifest.kind, SetKind::Full);
         assert_eq!(back.manifest.place, FIRST);
         assert!(!mark.exists());
+    }
+
+    /// 選んだ置き場に完全 → 外す → 戻した印 → 既定の置き場の回（印が消える）まで。
+    async fn restored_while_unplugged() -> Site {
+        let site = Site::new().await;
+        choose(&site, "keep", FIRST);
+        round_at(&site, jst("2026-11-30T02:00:00"), SetKind::Full)
+            .await
+            .unwrap();
+        unplug(&site, "keep");
+        put(&site.path("state/backups"), "restored", b"");
+        round_at(&site, jst("2026-12-01T02:00:00"), SetKind::Incremental)
+            .await
+            .unwrap();
+        assert!(!site.path("state/backups/restored").exists());
+        site
+    }
+
+    async fn kind_at(site: &Site, time: &str) -> SetKind {
+        let set = round_at(site, jst(time), SetKind::Incremental).await;
+        set.unwrap().manifest.kind
+    }
+
+    // code.md R43: 戻した後に記録を失っても、選んだ置き場の戻す前の鎖には積まない
+    #[tokio::test]
+    async fn st30_place_lost_record_never_builds_on_an_older_chain() {
+        let site = restored_while_unplugged().await;
+        fs::remove_file(site.config().status_file()).unwrap();
+        plug(&site, "keep");
+
+        assert_eq!(kind_at(&site, "2026-12-02T02:00:00").await, SetKind::Full);
+        assert_eq!(
+            kind_at(&site, "2026-12-03T02:00:00").await,
+            SetKind::Incremental
+        );
+    }
+
+    // code.md R43: 記録が無い・壊れた・中身の空の後に、既定の置き場の回をはさんでも同じ
+    #[tokio::test]
+    async fn st30_place_lost_record_is_not_settled_by_the_other_place() {
+        for broken in [None, Some("{"), Some("{}")] {
+            let site = restored_while_unplugged().await;
+            let record = site.config().status_file();
+            match broken {
+                None => fs::remove_file(record).unwrap(),
+                Some(body) => fs::write(record, body).unwrap(),
+            }
+            assert_eq!(kind_at(&site, "2026-12-02T02:00:00").await, SetKind::Full);
+            assert_eq!(
+                kind_at(&site, "2026-12-03T02:00:00").await,
+                SetKind::Incremental
+            );
+            plug(&site, "keep");
+
+            let back = round_at(&site, jst("2026-12-04T02:00:00"), SetKind::Incremental)
+                .await
+                .unwrap();
+
+            assert_eq!(back.manifest.kind, SetKind::Full, "{broken:?}");
+            assert_eq!(back.manifest.place, FIRST);
+            assert_eq!(
+                kind_at(&site, "2026-12-05T02:00:00").await,
+                SetKind::Incremental
+            );
+        }
+    }
+
+    // code.md R43: 記録を失った後に戻しても、番号の大きい戻す前の鎖には積まない
+    #[tokio::test]
+    async fn st30_place_lost_record_before_a_restore_is_safe_too() {
+        let site = Site::new().await;
+        choose(&site, "keep", FIRST);
+        for day in ["2026-11-28", "2026-11-29", "2026-11-30"] {
+            round_at(&site, jst(&format!("{day}T02:00:00")), SetKind::Full)
+                .await
+                .unwrap();
+        }
+        unplug(&site, "keep");
+        fs::remove_file(site.config().status_file()).unwrap();
+        put(&site.path("state/backups"), "restored", b"");
+        let restored = round_at(&site, jst("2026-12-01T02:00:00"), SetKind::Incremental)
+            .await
+            .unwrap();
+        assert_eq!(restored.manifest.seq, 1);
+        plug(&site, "keep");
+
+        assert_eq!(kind_at(&site, "2026-12-02T02:00:00").await, SetKind::Full);
     }
 
     /// 選んだ置き場を、印の無い空の `ashiato-backups/sets` に替える（別の外付け・ほかの利用者）。

@@ -1058,7 +1058,10 @@ async fn write_set(
                 && !restored
                 && !status.full_required
                 && previous.manifest.seq >= status.extend_floor
-                && latest_is_readable(previous, &scan, status.last_success_in(&target.mark)) =>
+                // 記録に無い置き場は `extend_floor` を失ったかもしれないので、組があっても積まない（code.md R43）
+                && status
+                    .last_success_in(&target.mark)
+                    .is_some_and(|last| latest_is_readable(previous, last)) =>
         {
             extendable(pool, sets_dir, previous, &scan.sets)
                 .await
@@ -1293,15 +1296,8 @@ async fn ensure_room(
 }
 
 /// 通し番号が最後の読める組が、本当に 1 つ前の取れた回か。後の組の目録が読めなくなっていれば違う。
-fn latest_is_readable(latest: &CompletedSet, scan: &Scan, recorded: Option<&LastSuccess>) -> bool {
-    match recorded {
-        Some(last) => last.name == latest.name.as_str() || last.seq < latest.manifest.seq,
-        // 記録が無ければ名前（時刻）で比べる
-        None => scan
-            .unreadable
-            .iter()
-            .all(|name| name.as_str() < latest.name.as_str()),
-    }
+fn latest_is_readable(latest: &CompletedSet, recorded: &LastSuccess) -> bool {
+    recorded.name == latest.name.as_str() || recorded.seq < latest.manifest.seq
 }
 
 /// `previous` の上に増分を積めるか（D11）: 依る組と DB の写しの目録が全部そろって読め、

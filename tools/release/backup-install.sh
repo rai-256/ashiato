@@ -113,6 +113,13 @@ assert_password_form() {
   [[ "${#1}" -ge 32 && "$1" != *[[:space:]]* ]] || die "写しを取る役割の合言葉が設定に無いか短い（${#1} 文字）"
 }
 
+# $1 = 入った版、$2 = 新しい zip の版、$3 = 旧 zip の版（どれも `--version` の答え）。zip の版の番号は書かない（CI が決める）
+assert_updated_version() {
+  [[ -n "$1" && -n "$2" && -n "$3" ]] || die_seen '版を読めない（入った版|新しい zip|旧 zip）' "$1|$2|$3"
+  [[ "$2" != "$3" ]] || die_seen '旧 zip と新しい zip の版が同じ' "$2"
+  [[ "$1" == "$2" ]] || die_seen '更新の後のサーバが新しい版でない（入った版|新しい zip）' "$1|$2"
+}
+
 marker_count() { tr -d '\r' <<<"$1" | grep -Fxc -- "$CONF_MARKER" || true; }
 
 # 文の中に合言葉（$3 以降）が 1 つも無い。値は出さず、何番目かだけを示す
@@ -372,6 +379,13 @@ unpack() { # zip 名前。展開先のインストーラを SETUP に置く
   [[ -f "$SETUP" ]] || die "zip にインストーラが無い: $1"
 }
 
+server_version() { "$1" --version 2>/dev/null | tr -d '\r' || true; } # サーバの実行ファイル。読めなければ空
+
+assert_updated() { # check_update などで unpack した old から new へ入れ替わった
+  assert_updated_version "$(server_version "$PROGRAM/ashiato-server.exe")" \
+    "$(server_version "$WORK/zip-new/ashiato-server.exe")" "$(server_version "$WORK/zip-old/ashiato-server.exe")"
+}
+
 # $1 = 出力のファイル、$2 = インストーラの口、残り = インストーラの環境に置く差し込み（名前=値）。rc はインストーラのもの
 run_setup() {
   local output="$1" action="$2" rc=0
@@ -572,7 +586,7 @@ check_update() {
   wait_healthz
 
   echo '== Scenario: ST30 より前のインストールを更新すると、設定と役割が足される'
-  "$PROGRAM/ashiato-server.exe" --version | grep -Fq '0.5.0' || die '更新の後のサーバが新しい版でない'
+  assert_updated
   assert_equal "$(app_sql 'SHOW summarize_wal')" on '更新の後の summarize_wal'
   assert_equal "$(marker_count "$(db_conf)")" 1 '更新の後の postgresql.conf の印の数'
   assert_backup_role "$(backup_role_row)"
@@ -903,7 +917,7 @@ check_backup_dir_lifecycle() {
   wait_healthz
 
   echo '== Scenario: 更新しても、選んだ置き場の設定は変わらない'
-  "$PROGRAM/ashiato-server.exe" --version | grep -Fq '0.5.0' || die '更新の後のサーバが新しい版でない'
+  assert_updated
   [[ "$keys" == "$DRIVE_E:\\keep|"?* ]] || die '更新の前に置き場を選べていない'
   assert_equal "$(chosen_keys)" "$keys" '更新の後の選んだ置き場と印'
 
@@ -1087,6 +1101,36 @@ self_test() {
   expect_fail assert_no_setting_password '自己試験'
   SETTINGS="$WORK/missing.json"
   expect_fail assert_no_setting_password '自己試験'
+
+  assert_updated_version '0.0.3 (abc)' '0.0.3 (abc)' '0.0.2 (abc)'
+  expect_fail assert_updated_version '0.0.2 (abc)' '0.0.3 (abc)' '0.0.2 (abc)'
+  expect_fail assert_updated_version '0.0.31' '0.0.3' '0.0.2'
+  expect_fail assert_updated_version '0.0.3' '0.0.3' '0.0.3'
+  expect_fail assert_updated_version '' '' '0.0.2'
+  expect_fail assert_updated_version '' '0.0.3' '0.0.2'
+  expect_fail assert_updated_version '0.0.3' '0.0.3' ''
+  # 実行ファイルから読む版は、番号に依らず入った版と zip の版を比べる
+  PROGRAM="$WORK/installed"
+  local place
+  fake_version() { # 展開先 版
+    mkdir -p "$1"
+    printf '#!/usr/bin/env bash\n[[ "$1" == --version ]] && printf "%%s\\r\\n" "%s"\n' "$2" >"$1/ashiato-server.exe"
+    chmod +x "$1/ashiato-server.exe"
+  }
+  fake_version "$WORK/zip-old" 0.0.2
+  fake_version "$WORK/zip-new" 0.0.3
+  fake_version "$PROGRAM" 0.0.3
+  assert_updated
+  fake_version "$PROGRAM" 0.0.2
+  expect_fail assert_updated
+  fake_version "$PROGRAM" 0.0.3
+  for place in "$WORK/zip-old" "$WORK/zip-new" "$PROGRAM"; do
+    mv "$place/ashiato-server.exe" "$place/away"
+    expect_fail assert_updated
+    mv "$place/away" "$place/ashiato-server.exe"
+  done
+  # 実地の確かめに版の番号を書かない
+  ! sed '/^self_test() {/,$d' "${BASH_SOURCE[0]}" | grep -nE "'[0-9]+\.[0-9]+\.[0-9]+'" >&2 || die '実地の確かめに版の番号がある'
 
   # 合言葉は psql の引数に載せず、環境で渡す
   PROGRAM="$WORK/program"

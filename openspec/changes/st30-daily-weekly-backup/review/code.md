@@ -548,9 +548,11 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 根拠: backup-install.sh:575・:906 が `ashiato-server.exe --version | grep -Fq '0.5.0' || die`。origin/main の .github/workflows/ci.yml:676 は、ST61 で更新の試験の zip を `0.0.2:old 0.0.3:new …` で組むように変わった（この枝では `0.4.0:old 0.5.0:new`）。衝突は出ない。Scenario「ST30 より前のインストールを更新すると、設定と役割が足される」「更新しても、選んだ置き場の設定は変わらない」の印を出した直後、それぞれの確かめに入る前に die する。merge した木の読みで確かめた（Windows では走らせていない）。`--self-test` は rc=0 のままで、この食い違いを捕まえない
 - kind: technical
 - 提案: 版を直書きしない。渡された新しい zip を展開した `ashiato-server.exe --version` を読み、入った版がそれと同じで、旧 zip の版とは違うことを見る。自己試験に「版が違えば落ちる」を足す
+- 処置: fixed 10.1
 
 ## R43. 戻した後に状態の記録を失うか壊すと `extend_floor` も消え、戻す前の鎖に増分を積みうる（Minor。R35 と同じ壊れ方の別の道）
 - 成果物: crates/server/src/backup/run.rs（`read_status`・`run_to`・`write_set`）・crates/server/src/st30_tests.rs・openspec/changes/st30-daily-weekly-backup/design.md（D46（仮））
 - 根拠: run.rs:749 で書く `extend_floor` は `status.json` にしか無く、run.rs:1060 が積む組をそれで選ぶ。merge した木の観測用の試験: 選んだ置き場に完全 → 外す → 戻した印 → 既定の置き場の回（印が消える）→ `status.json` を消す → 選んだ置き場を戻して増分を取ると `PROBE lost=true kind=Incremental dep=Some("20261129T170000Z-full")`（依る組は戻す前の完全）。壊した場合も、間に既定の置き場の完全が 1 回入って `full_required` が落ちた後に同じ結果。premises P14 のとおり PostgreSQL も `pg_combinebackup` も気づかない。「戻した」「その間ずっと選んだ置き場が外れていた」「記録を失った」の 3 つが重なる必要があり、次の日曜の完全で切れる（最長 6 日分）
 - kind: technical
 - 提案: 記録が無い・壊れている回で、読める置き場に組があるか置き場を選んでいるなら、その回を完全にし、`extend_floor` をその組の番号にする（番号は読める組の最大より大きくする）。代償は記録を失ったときに置き場ごとに完全が 1 回増えること。上の 2 つの形を試験にする。openspec/changes/st30-daily-weekly-backup/specs/data-durability/spec.md:10 の「完全で取る」条件には、記録を失った回が無い（Scenario にこれと逆を決めるものは見つからない）ので、直すなら spec の文と合わせる必要があるかを settle が決める
+- 処置: fixed D46
