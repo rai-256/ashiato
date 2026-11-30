@@ -307,3 +307,67 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 提案: 既定の置き場の残りは、選んだ置き場に書く回でも片付ける（選んだ置き場が読める・書ける回なら、その逆も）。引き継ぎは書く置き場だけでよい。上の形を試験にする
 
 範囲外: 前に選んでいた置き場の組（D36（仮））と目録の読めない組は、消した記録を含んだまま残り続ける（どちらも決めた形。前者は `docs/install.md` に書かれている）
+
+## /code-review（4de6689..4985d57）
+
+見た: Claude Code の組み込みの `/code-review`（10 件）。写しは scripts/code_review_record.py
+
+## R23. Stopping the Windows service during a backup does not finish until the backup step does. `succeeds` runs pg_basebackup/pg_verifybackup, and `copy_files` hashes and copies all originals, inside `spawn_blocking`. `run_windows_service` drops its tokio runtime before it returns, and that drop waits for running blocking tasks with no limit. Fix: keep the child handle and kill it on the stop signal, make the copy loop check a cancel flag, or end the runtime with `shutdown_timeout`/`shutdown_background`.
+- 成果物: crates/server/src/backup/run.rs:1285
+- 根拠: A multi-GB backup starts at 2:00, or 10 minutes after a late boot. The user then runs an update, an install re-run, `password` or `backup-dir`. `stop_service_and_wait_command` gives up after 180 s because the service stays in STOP_PENDING, so the command fails. On OS shutdown the process is killed partway, and an orphaned pg_basebackup can keep holding the `.part` files.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R24. The server reads and parses every set's full manifest every 60 seconds, all day. `survey` calls `sets_in` for each place on each review, before it knows whether a backup is due. Each manifest lists every original with its path and SHA-256. Fix: return early when it is not yet due or already done today using `status.json`, or keep a small header file per set and cache the scan by directory mtime.
+- 成果物: crates/server/src/backup/mod.rs:136
+- 根拠: With 50,000 originals a manifest is about 7 MB. With 35 retained sets, and more while the clock guard holds old ones, the server reads and deserializes over 250 MB every minute, even when the answer is DoneToday. That causes constant CPU and memory use, and an external chosen drive never spins down.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R25. Updates and install re-runs now fail for users whose Windows account name cannot be written in the ANSI code page. `configure_backup_database` always calls `temporary_ident_bytes`, which previously only `repair` needed. In an update this runs after the program swap and the migration, so a working machine goes through a full rollback. Fix: check it before anything is stopped or swapped, and skip the temporary-DB steps when the role, password and setting already exist, or treat the failure as 'no backup' with a warning.
+- 成果物: crates/installer/src/main.rs:818
+- 根拠: A user named with characters outside code page 1252 on an English Windows runs the new installer. The migration succeeds, then `repair_ident_bytes` returns an error and the update rolls back. Every later update fails the same way, so the machine can no longer be updated.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R26. A hung backup tool stops all later backups and the nightly rewrite with no error recorded. `succeeds` waits on `command.status()` with no time limit, and `Schedule.review` holds the shared maintenance lock for the whole run. `purge_compaction::run_once` then loops on `try_lock` indefinitely. Fix: add an upper time limit that kills the child and records `db_copy_failed`, so the lock is released.
+- 成果物: crates/server/src/backup/run.rs:1280
+- 根拠: pg_basebackup or pg_verifybackup stalls on a half-dead external USB drive or a stuck replication connection. The review loop never returns and status.json shows no failure. The VACUUM FULL that physically removes erased records does not run again until the server is restarted.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R27. A refused `backup-dir` leaves a folder that the next attempt trusts, even with another user's files in it. `write_place_mark` checks for emptiness only when this run created `sets`. After a refusal, `cleanup_steps` cannot remove a non-empty folder, and `Replace` has already made Administrators its owner. The server then adopts any `<set name>.part` inside it (`clean_leftovers`/`prepare_part`). Fix: accept an existing `sets` only if it is empty or holds a regular `place.json`, and do not adopt leftovers (or follow a linked `media`/`archive-copy`) that the server did not create. Already recorded as R21.
+- 成果物: crates/installer/src/main.rs:3401
+- 根拠: Another local user drops `20260101T000000Z-full.part` with their own ACL into the new folder before its ACL is tightened. The first `backup-dir` refuses and the second succeeds. The next full backup is written into that user's `.part`, so they can read the DB copy and originals. If `media` inside it is a link, `prune` can delete files outside the place.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R28. A half-written set in the place not currently being written to is never removed. `take` cleans leftovers only from `scan_place(target)`, and `retention` deletes only sets that have a manifest. Fix: also clean leftovers in the other readable place (the default place whenever writing to the chosen one), and adopt only from the target. Already recorded as R22.
+- 成果物: crates/server/src/backup/run.rs:904
+- 根拠: A run to the default place fails after the DB copy and leaves a `.part` with the whole DB. The user then selects an external folder with `backup-dir`. All later runs go to the chosen place, so the full DB copy stays on C: indefinitely. It takes up space and keeps records that were later erased, past the 30-day retention.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R29. If the installer stops between creating the default sets folder and running `takeown`, the folder stays owned by the installing user permanently. `ensure_backup_sets` runs `acl.own` only when this call created the folder, so a re-run sees AlreadyExists and skips it. Fix: run the ownership step every time (it is idempotent), or check the owner when the folder already exists.
+- 成果物: crates/installer/src/main.rs:799
+- 根拠: The installer is killed, or `takeown` fails, right after `create_dir`. The re-run reports success, but the user still owns `backups\sets`. An owner can rewrite the DACL, so the user's programs can give themselves write access and alter or delete backups. The intended state is that only the service can write.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R30. `backup-dir` can leave the server stopped after it has already saved the new folder. `temporary.finish(trace)?` runs after the server is stopped and the settings are written, and an error there returns before `ensure_running`. The restart-on-error branch covers only the earlier steps. Fix: always try `ensure_running` first, then report the `finish` error.
+- 成果物: crates/installer/src/main.rs:3510
+- 根拠: Removing the temporary write ACE fails because an icacls or PowerShell command returns an error. The command exits with an error, the new folder is in effect, and `ashiato-server` stays stopped, so no records are received until someone starts it by hand.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R31. Each `GET /backup-status` request walks every file of every retained set and parses every manifest. `count_place` calls `scan_place` and then `tree_bytes` for each set, with no caching and no limit on concurrent requests. Fix: record each set's size in its manifest or in status.json when it is taken, and sum those values.
+- 成果物: crates/server/src/backup/status.rs:157
+- 根拠: With 35 sets and tens of thousands of originals in the full sets, one request stats hundreds of thousands of files on a slow external disk and takes tens of seconds. A page that polls or reloads stacks these walks on the blocking thread pool.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R32. The new wall-clock check prints OK even when it inspected no backup source files. It only tests that the directory exists, and both greps end in `|| true`, so an unmatched `*.rs` glob counts as 'no hits'. Fix: fail when no `.rs` file is found under `$BACKUP_DIR` (and search recursively), and fail on grep exit code 2.
+- 成果物: tools/check-scheduled-clock.sh:37
+- 根拠: The backup modules move into a subdirectory while `crates/server/src/backup` still exists. The check scans nothing and passes, so a direct `Utc::now()` in the schedule is no longer caught by CI.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
