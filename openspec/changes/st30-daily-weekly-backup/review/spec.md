@@ -35,21 +35,21 @@
 - 根拠: `dd:217`（食い違う組があれば消さない）、design D18（`design.md:112`「食い違う組があるときも同じ」）。時計が戻っていた間に取った組は、時刻が前の組より古いまま残る。消すのは保持だけで、保持はこの組があるかぎり走らないので、この組も消えず、規則が解けない。Scenario `dd:228-232` が見るのは「その組が残る」ことだけなので、この状態でも通る。`deep-questions.json:267`（Q7 の図）には「時計が戻れば、次の回から元どおり消す」とある
 - kind: technical
 - 提案: 食い違いを見る範囲を決める（例: 最新の組とその 1 つ前だけを比べる。食い違った組の時刻は、通し番号で隣の組の時刻とみなして数える）。「時計が直ってから N 回目には古い鎖がまた消える」の Scenario を足し、Q7 の図と合わせる
-- 処置: fixed 13.1 — 食い違いを見るのは最新の組と通し番号で 1 つ前の組だけにし、組の日付を「自分と 1 つ前の組の時刻の遅い方」で数える規則を保持の Requirement に足した。Scenario「時計が直ってから 31 日経てば、時計が戻っていた間の組も消える」を足し、D18・D12 も直した
+- 処置: fixed specs/data-durability/spec.md — 食い違いを見るのは最新の組と通し番号で 1 つ前の組だけにし、組の日付を「自分と 1 つ前の組の時刻の遅い方」で数える規則を保持の Requirement に足した。Scenario「時計が直ってから 31 日経てば、時計が戻っていた間の組も消える」を足し、D18・D12 も直した
 
 ## R4. 保持は「組が取れたとき」にしか走らず、空き不足の回は取らないので、空きが一度足りなくなると戻らない
 - 成果物: openspec/changes/st30-daily-weekly-backup/specs/data-durability/spec.md
 - 根拠: `dd:183`（`WHEN 組が取れる` に保持）と `dd:243`（余白が残らなければ取らない）。空きが足りない回は保持も走らないので、規則で消してよい 30 日より古い鎖も残る。次の回も空きは同じなので、取れないままになる。気づく道は状態の口だけ（Q5 の推奨）
 - kind: technical
 - 提案: 取れなかった回にも、規則の範囲（30 日より前の鎖を消し、最新の 1 組は残す）の保持を走らせるかを決めて Requirement に書く。C4 の「先に消して空けない」が禁じているのは規則より古い組を消すことで、規則どおり消すことは禁じていない。Scenario を 1 本足す（「空きが足りない回の後、30 日より古い鎖は消え、最新の 1 組は残る」など）
-- 処置: fixed 13.1 — 保持を「回が終わる（取れた回も、空きが足りずに取れなかった回も）」に替え、Scenario「空きが足りずに取れなかった回も、30 日より古い鎖を消す」「空きが足りなくても、30 日以内の組は消さない」を足した（「既にある組が消えない」は後者へ分けた。R15）
+- 処置: fixed specs/data-durability/spec.md — 保持を「回が終わる（取れた回も、空きが足りずに取れなかった回も）」に替え、Scenario「空きが足りずに取れなかった回も、30 日より古い鎖を消す」「空きが足りなくても、30 日以内の組は消さない」を足した（「既にある組が消えない」は後者へ分けた。R15）
 
 ## R5. 状態の口の形と失敗の種類が design だけにあり、spec の語の一覧は「など」で開いている。design の中でも食い違う
 - 成果物: openspec/changes/st30-daily-weekly-backup/design.md（D13・D18・D28（仮）・D31（仮））・specs/data-durability/spec.md
 - 根拠: `dd:314`「決まった語（空きが足りない・…・目録が書けない **など**）」は一覧を閉じていないので、Scenario `dd:330-334`「決まった語だけを持つ」を確かめられない。応答の欄と `reason` の 7 つは D28（`design.md:172-173`）にだけある。観測できる応答の形なのに、`openspec archive` は design を正典に写さない。`pg_verifybackup` が通らないとき、D13（`design.md:87`）は失敗「DB の写しが失敗した」、D28 は `verify_failed` と書いていて食い違う。spec の一覧には確かめの失敗が無い。D31（`design.md:190`）は書き換わった・壊れた原本の数を「状態に数を出す」と言うが、その欄は D28 にも `dd:313` にも無い。Risks（`design.md:205`）の「確かめが通らなければ失敗とし、次の回は完全にする」は、spec の完全に落とす 3 つの条件（`dd:9`）に入っていない。`clock_skew`・`updating` を失敗の `reason` に入れているが、spec では時計が狂っても取り（`dd:102`）、更新の途中は待ってから取る（`dd:99`）。そのため失敗の行に何が載るかが決まらない。Scenario `dd:226` は状態に日本語の文「時計が先へ進んだので消さなかった」が出ると言うが、D28 の `retention_skipped.reason` は符号である
 - kind: technical
 - 提案: 応答の欄と `reason` の閉じた一覧を data-durability の Requirement に写し、「など」を消す。確かめの失敗をどの語にし、次の回を完全にするかを spec の条件に足す。D31 の数は欄を足すか、D31 から消す。時計と更新の途中は「失敗」でなく、それぞれの欄に出すのかを決め、`dd:226` の THEN を符号で書く
-- 処置: fixed 13.1 — 状態の口の欄と、失敗の語 5 つ（`no_space`・`db_copy_failed`・`verify_failed`・`media_copy_failed`・`manifest_unwritable`）と消さなかった理由 3 つ（`clock_behind`・`clock_ahead`・`order_mismatch`）を閉じた一覧で spec に写し、「など」を消した。確かめの失敗は `verify_failed` にそろえ、次の回を完全にする条件を spec に足した。時計と更新の途中は失敗に入れない（D28（仮））。D31（仮）の数は状態に出さないと直した。`clock_ahead` の THEN は符号で書いた
+- 処置: fixed specs/data-durability/spec.md — 状態の口の欄と、失敗の語 5 つ（`no_space`・`db_copy_failed`・`verify_failed`・`media_copy_failed`・`manifest_unwritable`）と消さなかった理由 3 つ（`clock_behind`・`clock_ahead`・`order_mismatch`）を閉じた一覧で spec に写し、「など」を消した。確かめの失敗は `verify_failed` にそろえ、次の回を完全にする条件を spec に足した。時計と更新の途中は失敗に入れない（D28（仮））。D31（仮）の数は状態に出さないと直した。`clock_ahead` の THEN は符号で書いた
 
 ## R6. Story の「完了の判定」は「それより古いものは消えている」と言うが、Q1・C5・Q7 の推奨では 30 日より古い組が残る
 - 成果物: docs/stories/ST30.md
@@ -77,7 +77,7 @@
 - 根拠: `dd:280-283`（THE SYSTEM SHALL … 組み直しを断り、欠けた組を示す）。design D10（`design.md:70`）は、原本を組み直す関数を試験と手で打つ手順から使い、サーバに戻す口を足さないと言う。Task 7（`tasks.md:85`）は、組み直しを `tools/backup-roundtrip.sh` の台本の関数にする。Windows で本人が `docs/backup-restore.md` を手で打って戻すときは、断ることも消えたファイルを戻さないことも、守るものが無い。Scenario `dd:299-303` は台本の関数を試すだけになる
 - kind: technical
 - 提案: Requirement を「組が、組み直すのに要るもの（依る組の名・増えた/消えたの一覧・DB の目録）を全部持つ」の形にし、Scenario は組の中身を見る形に直す。断る振る舞いを製品に持たせるなら、配る道具にする（例: `ashiato-server backup restore-check`）。C10「戻す命令は作らない」と ST32 の範囲に触れるので、その判断を design に書く
-- 処置: fixed 13.1 — Requirement を「組は、それとそれが依る組だけで組み直せるものを持つ」にし、目録の中身を見る Scenario「組の目録は、依る組と増えた・消えたファイルを持つ」を足した。断ること・消えたファイルを戻さないことは手で戻す手順（`docs/backup-restore.md` と、それが指す台本 `tools/backup-restore-files.sh`）の振る舞いとして書き、DB の断りは `pg_combinebackup` 自身が持つ（P8 の実測）。配る戻す命令は ST32 の上流で決めると D10 と Task 7 の申し送りに書いた
+- 処置: fixed specs/data-durability/spec.md — Requirement を「組は、それとそれが依る組だけで組み直せるものを持つ」にし、目録の中身を見る Scenario「組の目録は、依る組と増えた・消えたファイルを持つ」を足した。断ること・消えたファイルを戻さないことは手で戻す手順（`docs/backup-restore.md` と、それが指す台本 `tools/backup-restore-files.sh`）の振る舞いとして書き、DB の断りは `pg_combinebackup` 自身が持つ（P8 の実測）。配る戻す命令は ST32 の上流で決めると D10 と Task 7 の申し送りに書いた
 
 ## R10. 配るサーバの `backup run --now` は別のプロセスで動くので、プロセスの中の錠（D8）では予定の回とも夜の書き直しとも重なりを防げない
 - 成果物: openspec/changes/st30-daily-weekly-backup/design.md（D8・D21（仮））・tasks.md Task 2・specs/data-durability/spec.md
@@ -91,7 +91,7 @@
 - 根拠: `dd:9` が完全に落とす条件は、前の回が無い・目録が読めない・要約が届いていない、の 3 つだけ。Task 8（`tasks.md:91`）の手で戻す手順で古い組の DB に入れ替えると、DB の位置（LSN）は置き場の最新の組より前に戻る。それでも置き場の最新の組の `backup_manifest` は残り、次の回はそれを元に増分を取る。`pg_basebackup --incremental` がこれを断るかは確かめていない（premises に無い）
 - kind: technical
 - 提案: 「戻した後の最初の回は完全」を Requirement と `docs/backup-restore.md` に書く（前の組の目録の終わりの位置が今の DB の位置より先なら完全にする、など）。`tools/backup-roundtrip.sh` で、戻した後の 1 回を確かめる Scenario を足す（Docker の 17.6 で確かめられ、人間に聞く必要は無い）
-- 処置: fixed 13.1 — 完全に落とす条件に「手で戻す手順が置いた『戻した』の印がある、または今の DB の位置が前の組の終わりの位置より前」を足し（位置の比べだけでは、戻した DB が前の終わりを書き越えると見分けられないと実測した。premises P14）、Scenario「写しから DB を戻した後の最初の回は完全」を `tools/backup-roundtrip.sh`（Task 8）に置いた。D11 と `docs/backup-restore.md`（Task 7）にも書いた
+- 処置: fixed specs/data-durability/spec.md — 完全に落とす条件に「手で戻す手順が置いた『戻した』の印がある、または今の DB の位置が前の組の終わりの位置より前」を足し（位置の比べだけでは、戻した DB が前の終わりを書き越えると見分けられないと実測した。premises P14）、Scenario「写しから DB を戻した後の最初の回は完全」を `tools/backup-roundtrip.sh`（Task 8）に置いた。D11 と `docs/backup-restore.md`（Task 7）にも書いた
 
 ## R12. 失敗した回（空き不足・DB の写しの失敗）の後、いつ取り直すかが決まっていない。60 秒ごとの見直しで毎分やり直しうる
 - 成果物: openspec/changes/st30-daily-weekly-backup/specs/data-durability/spec.md・design.md D24（仮）
@@ -105,14 +105,14 @@
 - 根拠: Q7 の推奨の数「2 日」は Requirement `dd:216` にあるが、Scenario は 40 日進む（`dd:222`）・35 日戻る（`dd:228`）・昨日（`dd:234`）だけで、境の 2 日を挟んでいない。そのため実装が「10 日」に変えても spec は落ちない。余白の数（`dd:242`）も、Scenario `dd:247-257` は「余白の和より小さい／大きい」と言うだけで数を持たない（D22（仮）。境を見るのは Task 1 の純粋な関数の試験だけ）
 - kind: technical
 - 提案: 「前回から 2 日ちょうど先なら消す・2 日と 1 分先なら消さない」の境の Scenario を足す。余白も「ドライブ 100 GB で、見込みを足した後の空きが 19 GB なら取らない（20 GB が効く）・ドライブ 500 GB で 40 GB なら取らない（10 % が効く）」のように数で書く
-- 処置: fixed 13.1 — 境の Scenario「前回から 2 日ちょうど先なら消し、2 日と 1 分先なら消さない」「小さいドライブでは 20 GB の余白が効く」「大きいドライブでは 10 % の余白が効く」を足し、「余白が残る回は取る」も数で書いた
+- 処置: fixed specs/data-durability/spec.md — 境の Scenario「前回から 2 日ちょうど先なら消し、2 日と 1 分先なら消さない」「小さいドライブでは 20 GB の余白が効く」「大きいドライブでは 10 % の余白が効く」を足し、「余白が残る回は取る」も数で書いた
 
 ## R14. Requirement の本文だけが言い、Scenario が言っていないこと
 - 成果物: openspec/changes/st30-daily-weekly-backup/specs/data-durability/spec.md・specs/distribution/spec.md
 - 根拠: 次のものに Scenario が無い。`dist:6` の「合言葉を OS の暗号の乱数で作る」（正典の Scenario「インストールごとに秘密が違う」`:1668` が比べるのは DB の 3 つの合言葉だけ）と「どの役割も継がず」（`dist:17` に無い）。`dist:9`・`dd:340` の置き場の権限（Task 10 `tasks.md:110` は ACL を見ると言うが、spec に無い）。開発版の `sets-dev` をインストーラが作ることも `dist:9` に無い（`crates/installer/src/layout.rs:37` は開発版の状態の置き場を `C:\ProgramData\ashiato-dev` にしている）。`dd:95` の「眠りから覚めた時点」（60 秒ごとの見直しで覚めたことをどう見分けるかは design にも無い）。`dd:10` の「共有できなければ写す」（Task 3 `tasks.md:54` に試験はある）。`dd:262` の取り込み待ちの置き場（Scenario `dd:271` が見るのは、書き出し・退避・`server.json`・`owner.json` だけ）。`dd:313` の大きさの合計と時計の守りの欄、`dd:315` の成功のログ 1 行、`dd:218` の「理由とともにログに残す」。design D25 `design.md:156` の「`ashiato_app` に `REPLICATION` を与えない」は観測できる役割の属性なのに、spec に無い
 - kind: technical
 - 提案: 上のそれぞれに Scenario を 1 本ずつ足すか、Requirement から外して design に下ろす。特に ACL は、正典の Requirement「状態の置き場は…」と同じ形の Scenario にする（R1 の直しと合わせる）
-- 処置: fixed 13.1 — 乱数（Scenario「写しを取る役割の合言葉は、インストールごとに違う」）・継がない（「写しを取る役割は複製だけを持ち…」）・`ashiato_app` に `REPLICATION` を与えない（ADDED と Scenario）・組の置き場の ACL（「組の置き場はサーバのサービスだけが書け、本人が読める」）・自分の系統の置き場（ADDED の本文）・眠り（Requirement を「動いたまま時計が飛び越えた」にして Scenario を足した）・共有できなければ写す・取り込み待ち（Scenario の名前と中身に足した）・大きさの合計・ログの 1 行（Scenario 2 本）を足した
+- 処置: fixed specs/data-durability/spec.md — 乱数（Scenario「写しを取る役割の合言葉は、インストールごとに違う」）・継がない（「写しを取る役割は複製だけを持ち…」）・`ashiato_app` に `REPLICATION` を与えない（ADDED と Scenario）・組の置き場の ACL（「組の置き場はサーバのサービスだけが書け、本人が読める」）・自分の系統の置き場（ADDED の本文）・眠り（Requirement を「動いたまま時計が飛び越えた」にして Scenario を足した）・共有できなければ写す・取り込み待ち（Scenario の名前と中身に足した）・大きさの合計・ログの 1 行（Scenario 2 本）を足した
 
 ## R15. 1 つの Scenario が 2 つ以上の主張を束ねているもの
 - 成果物: openspec/changes/st30-daily-weekly-backup/specs/distribution/spec.md・specs/data-durability/spec.md
@@ -126,7 +126,7 @@
 - 根拠: `dd:30` と `dd:291` は DB を「記録の表の行の数」だけで比べる。Requirement `dd:280` は「取った時点の中身」と言うので、行の数が同じで中身が違う組み直しが通る（しかも `dd:26` と `dd:287` は同じことを 2 本で見ている）。`dd:110`「8:10 に取り始め」と `dd:353`「2:30 に取り始め」には、60 秒ごとの見直し（D24（仮））の幅（8:10〜8:11）が書かれていない。`dd:323`「最後に取れた組の時刻は月曜の 2:00」は、取り始めの時刻か書き終えた時刻かが決まっていない。`dd:120`「日曜の 2:00 にサーバが止まっていた」は、日曜のうちに起きて取り直した場合（そのとき月曜は増分になる）を除いていない
 - kind: technical
 - 提案: DB は表ごとの行の指紋（並べた行の SHA-256 など）で比べる。時刻には幅を書く。「最後に取れた時刻」は書き終えた時刻か取り始めの時刻かを決める。`dd:120` の GIVEN は「日曜 2:00 から月曜 2:00 の前まで止まっていた」にする
-- 処置: fixed 13.1 — DB は表ごとの行の指紋（主キーの順に並べた行の SHA-256）で比べ、`dd:287` は原本と書庫の写しだけを見る Scenario にした。時刻に 1 分の幅を書き、組の時刻は取り始めた時刻と Requirement に書いた。`dd:120` の GIVEN を「日曜の 2:00 の前から月曜の 2:00 の前まで止まっていた」にした
+- 処置: fixed specs/data-durability/spec.md — DB は表ごとの行の指紋（主キーの順に並べた行の SHA-256）で比べ、`dd:287` は原本と書庫の写しだけを見る Scenario にした。時刻に 1 分の幅を書き、組の時刻は取り始めた時刻と Requirement に書いた。`dd:120` の GIVEN を「日曜の 2:00 の前から月曜の 2:00 の前まで止まっていた」にした
 
 ## R17. Task 10 の終わりの条件は `--self-test` と印の有無だけで、Windows の本物で通ったかを見ない
 - 成果物: openspec/changes/st30-daily-weekly-backup/tasks.md
@@ -252,7 +252,7 @@
   D35（仮）と `:452` によれば、この回は既定の置き場に今日の組（完全）を取る。そうなると既定の置き場の「最も新しい完全とそれに続く増分」は今日の組なので、THEN は 40 日より前の鎖が消えても真になる。題の「最後の鎖を消さない」を、この Scenario では確かめられない
 - kind: technical
 - 提案: GIVEN に「既定の置き場の空きも足りず、その回は取れない」を足して THEN を「40 日より前の鎖の組が全部残っている」にするか、取れた場合の期待（40 日より前の鎖を消すのか）を決めて Scenario を 2 本に分ける
-- 処置: fixed 13.1 — GIVEN に「既定の置き場の空きが足りずにその回は取れない」を足し、THEN を「40 日より前の最も新しい完全とそれに続く増分の組は全部残っている」にした
+- 処置: fixed specs/data-durability/spec.md — GIVEN に「既定の置き場の空きが足りずにその回は取れない」を足し、THEN を「40 日より前の最も新しい完全とそれに続く増分の組は全部残っている」にした
 
 ## R29. 戻った回の増分（同じ置き場の 1 つ前の組に依り、鎖は置き場をまたがない）に Scenario が無い。間に別の置き場へ取った後の `--incremental` を、本物の PostgreSQL で確かめていない
 - 成果物: openspec/changes/st30-daily-weekly-backup/specs/data-durability/spec.md・premises.md・tasks.md
@@ -504,24 +504,6 @@ R40〜R43 は、処置の行どおりに直っていた。
   - Scenario「外付けが戻った日の 1 回が失敗したら、1 時間空けて 3 回まで試す」。Task 11 が名指す（`st30_place_` の本数は 25 以上）
 - 新しい R は足さない。直しが作った食い違いも、失う側がある抜けも見つからなかった（確かめた範囲: D38 の全文、置き場の Requirement の本文、取り直しの Requirement の D33 の Scenario との字の関係、Task 11 の名指し）
 
----
-
-# spec --answers Q8,Q11,Q12,Q13 の確かめ（2026-11-30）
-
-対象は `git show 30b3a8547`（基準 HEAD~1）。観点 6 は前回の確かめの版（`review/reflected.json` の `da08b967…`）からの差分（`git diff 9a26c5f95 HEAD`）も見た。ほかの観点は今回の差分にだけ当てた。
-以下 `spec` は `specs/data-durability/spec.md`。「日 +n」は、時計が狂っていないときの日曜を日 0 とした日数。
-
-## 機械の検査（写し）
-
-- `openspec validate st30-daily-weekly-backup --strict` → `Change 'st30-daily-weekly-backup' is valid`（rc=0）
-- `python3 scripts/check_chain.py .` → `chain: OK (0 件 / 未回収 0 件 / warn 1 件)`（warn は FR-109 の SHALL 2 つ。前からある）
-- `python3 scripts/check_scenarios.py . st30-daily-weekly-backup` → `scenarios: FAIL (担保なし 14 件 / 名無しの確認待ち 0 件)`（rc=1）。14 件は今回足した Scenario で、Task 13 が名指しする 14 本と 1 字も違わない（`diff` の差 0）。実装前なので当たり前
-- `python3 scripts/review_triage.py . st30-daily-weekly-backup` → `triage: FAIL (10 件)`（rc=1）。10 件はどれも `review/code.md` の R3〜R5・R8〜R14 に re-review の判定が無いこと（settle_review が書く）。この spec の指摘ではない
-- `python3 scripts/spec_overlap.py candidates . st30-daily-weekly-backup` → `[]`（rc=0）
-- `python3 scripts/provisional.py check …` → D48・D49 に別の席の確かめが無い（rc=1）。グラフの provisional_review が後で書くもので、指摘にしない
-- `python3 scripts/plan_fix.py check …` → 機械が承認した訂正 0 件で OK（rc=0）。2026-11-30 の 7.1 の節は人間の承認として読まれている
-- tasks.md: `9a26c5f95..HEAD` の Task 1〜12 の差は、12 個の `[ ]` → `[x]` と、7.1 の検証の入口・訂正の注記（2026-11-29。今回より前）だけ。今回の commit は Task 1〜12 の行を変えていない。Scenario の数 98 + 26 + 2 = 126 は実数と合う。`st30_` の試験は今 184 本で、17 本足せば 201 本（下限 195 を満たす）
-
 ## R46. 状態の記録を失った次の回は守られるが、その次の回で進む前の組がまとめて消えうる
 - 成果物: openspec/changes/st30-daily-weekly-backup/design.md（D50（仮））・specs/data-durability/spec.md・tasks.md 13.1
 - 根拠:
@@ -543,7 +525,7 @@ R40〜R43 は、処置の行どおりに直っていた。
   - `spec:275` は「その回の日から 29 日後の日まで消さない」と言う。日 +8 は日 +33 より前なので、本文では残す。D50 のとおりに実装すると本文に反する
 - kind: technical
 - 提案: 件を除くのを、時計が狂ったと見える回（`clock_ahead`・`clock_behind`）とその数え直しの間はしない、または件は除かず回ごとに「今日が 29 日後の日まで」だけで判定し、除くのは数え直しの対象にならなくなってからにする。Task 13 に「止めた後の 30 日のうちに時計が 1 回だけ進んで直っても、止める前の組が残る」を足す
-- 処置: fixed D50 — 除くのは数え方を当てた後だけ・狂ったと見た回では除かない。飛んだ間は 2 日と数え、戻れば数え直す（D51）。Scenario を 1 本足した
+- 処置: fixed D50 — 除くのは数え方を当てた後だけ・狂ったと見た回では除かない。飛んだ間は 2 日と数え、戻れば数え直す（D52）。Scenario を 1 本足した
 
 ## R48. D49（仮）の台帳の `keeps` は「実際の経過で 30 日のあいだ残る」と言うが、30 日のうちに時計がもう一度 30 日を超えて進むと、数日で全部消える
 - 成果物: openspec/changes/st30-daily-weekly-backup/provisional.jsonl（D49）・design.md（D49（仮））
@@ -555,7 +537,7 @@ R40〜R43 は、処置の行どおりに直っていた。
 - kind: irreversible
 - loss: discarded
 - 提案: 進んだ幅が 30 日を超える回では、まだ残っている件の数え始めを、その幅だけ後ろへずらす（毎週 3 日止める使い方は幅が 30 日を超えないので、75 日の Scenario は変わらない。PC を 30 日を超えて止めた後は、止める前の件をその分だけ長く残すだけ）。そうしないなら、`keeps`・`cost` をこの筋に合わせて書き直し、別の席の判定に渡す
-- 処置: fixed D51 仮 — 失わない側に替えた。残している間に飛んだ間は 2 日とだけ数える。Scenario を 1 本足し、台帳の D49 を取り下げて D51 で載せ直した（design の D49 は D51 に改番）
+- 処置: fixed D52 仮 — 失わない側に替えた。残している間に飛んだ間は 2 日とだけ数える。Scenario を 1 本足し、台帳の D49 を取り下げて D52 で載せ直した（design の D49 は D52 に改番）
 
 ## R49. Scenario「3 日止めた PC を起こした次の日も、止める前の組は残る」は、止める前の回の曜日によっては、残す規則が無くても通る
 - 成果物: openspec/changes/st30-daily-weekly-backup/specs/data-durability/spec.md・tasks.md 13.1
@@ -578,7 +560,7 @@ R40〜R43 は、処置の行どおりに直っていた。
   - `spec:277` は「時計が戻った**最初の回**の日から数え直す」。D49（`design.md:375`）は「戻った先がさらに前へ戻れば、また数え直す」。時計が 2 段で直る（+40 日 → +35 日 → 正しい日）と、本文では +35 日の回から、D49 では正しい日の回から数える
 - kind: technical
 - 提案: `spec:276` の括弧を外すか「（最新の鎖も含む）」と書く。`spec:277` に「さらに前へ戻れば、その回から数え直す」を足す
-- 処置: fixed D51 — 残す鎖に期間を過ぎた最新の鎖も含むと書き、さらに前へ戻ればまた数え直すと本文に書いた
+- 処置: fixed D52 — 残す鎖に期間を過ぎた最新の鎖も含むと書き、さらに前へ戻ればまた数え直すと本文に書いた
 
 ## R52. 状態の記録を書けない回が 2 日を超えて続くと、時計が正しくても毎回 `clock_ahead` になり、古い組を消さない（重大度: 低）
 - 成果物: openspec/changes/st30-daily-weekly-backup/design.md（D50（仮））・tasks.md 13.1
@@ -632,3 +614,68 @@ R40〜R43 は、処置の行どおりに直っていた。
 - 観点 6: `review/answers.md` に書いた（Q8・Q10・Q11・Q12・Q13 は写った。決定の行は書いていない。理由は R50）
 - 観点 7: 該当なし（spec_overlap.py candidates が 0 件）
 - 観点 8: R57 のほかは該当なし
+
+---
+
+# R46〜R57 の処置の確かめ（2026-11-30。`git show 71199cf5a`）
+
+## 機械の検査（写し）
+
+- `openspec validate st30-daily-weekly-backup --strict` → valid（rc=0）
+- `python3 scripts/check_chain.py .` → `chain: OK (0 件 / 未回収 0 件 / warn 1 件)`（warn は FR-109。前からある）
+- `python3 scripts/check_scenarios.py . st30-daily-weekly-backup` → `scenarios: FAIL (担保なし 17 件 …)`。17 件は Task 13 が名指しする 17 本と差 0（実装前なので当たり前）。data-durability の Scenario は 101 本で、tasks の 101 + 26 + 2 = 129 と合う。試験の下限 20 / 198 も、17 + 3 と 184 + 20 = 204 に対して合う
+- `python3 scripts/review_triage.py . st30-daily-weekly-backup` → `triage: FAIL (10 件)`。どれも code.md の re-review 待ち
+- `python3 scripts/spec_overlap.py candidates . st30-daily-weekly-backup` → `[]`
+- `python3 scripts/provisional.py check …` → D48・D52 が別の席の判定待ち（グラフが書く）
+- `python3 scripts/plan_fix.py check …` → OK
+
+## R58. 直しが「通し番号と時刻の順が食い違えば消さない」の SHALL を spec から消した
+- 成果物: openspec/changes/st30-daily-weekly-backup/specs/data-durability/spec.md
+- 根拠:
+  - `git show 71199cf5a` の時計の守りの Requirement で、`-IF 最新の組と通し番号で 1 つ前の組とで、時刻の順が通し番号の順と食い違う THEN THE SYSTEM SHALL 時計が狂ったとみなしてその回では古い組を消さない。` が消え、足し直されていない。いま spec にこの規則の字は無く、状態の理由の語 `order_mismatch`（`spec:505`）だけが残っている。
+  - design の D18（`design.md:114`。本人の選択）・D46（仮）と、コード（`plan.rs` の `order_mismatched`）には残っている。どの答え（Q11・Q12）も、処置（R46〜R57）も、この規則を外すと言っていない。
+  - この規則を見る Scenario は前から 1 本も無いので、`openspec validate` も `check_scenarios.py` も落ちない。このまま archive すると正典から落ち、後の実装が規則を外せば、時計が狂った回に古い組を消しうる（戻せば失うものは無い）
+- kind: technical
+- loss: discarded
+- 提案: 消えた 1 行を元の字で戻す。あわせて Scenario を 1 本足す（例: 状態の記録が無くなり、最新の組が通し番号で 1 つ前の組より前の時刻を持つ置き場で、空きが足りずに取れなかった回 → 組は 1 つも消えず、理由は `order_mismatch`）
+- 処置: fixed 13.1 — 写すときに消した SHALL を元の字で戻し、理由が order_mismatch になる Scenario を 1 本足した（Task 13 が名指す）
+
+## R59. 処置の書き直しが、前からある 9 件（R3・R4・R5・R9・R11・R13・R14・R16・R28）の処置の行まで書き換えた
+- 成果物: openspec/changes/st30-daily-weekly-backup/review/spec.md
+- 根拠: `git diff HEAD~1 HEAD -- review/spec.md` で、この 9 件の `- 処置: fixed specs/data-durability/spec.md — …` が `- 処置: fixed 13.1 — …` に替わった（節ごとに処置の行を突き合わせた。ほかの R1〜R45 は不変）。9 件は第 1 回・Q8 の段で spec を直して閉じたもので、今回足した Task 13.1 は関わっていない。後から処置を辿ると、まだ実装していない Task が閉じたことになる
+- kind: technical
+- 提案: 9 行を HEAD~1 の字に戻す。R49・R55 の `fixed 13.1` は、その Task が実際に名指すのでそのままでよい
+- 処置: fixed review/spec.md — R1〜R45 を元の字に戻した
+
+## R60. 「数え始めた日」と「その回までの間」が 2 通りに読め、時計が戻ったときに残す期間が変わる
+- 成果物: openspec/changes/st30-daily-weekly-backup/specs/data-durability/spec.md・design.md（D52（仮）・D50（仮））
+- 根拠: spec の「WHILE … その回までの間を、残している 30 日の 2 日分と数える」「IF 時計が、残している 30 日を数え始めた日より前に戻った … 数え直す」。
+  - 「数え始めた日」は、最初に時計が先へ進んだ回の日か、2 日と数えるために後ろへずらした起点（D50 の「30 日を数え始める時刻」）かが書かれていない。R47 の筋（日 +4 に起こす → 日 +46 の時刻の回 → 日 +7 に直る）では、前の読みだと日 +7 は日 +4 より後なので数え直さず、止める前の組は日 +72 まで残る。後の読みだと起点は日 +43 で、日 +7 から数え直し、日 +36 まで残る。日ごとの表では、消えるのがそれぞれ日 +73 と日 +37 だった
+  - 「その回までの間」は、前回に取りにいった回からの間か、前の時計が先へ進んだ回からの間かが読めない（後の読みなら、毎週止める使い方の 1 週が 2 日になる）
+  - どちらの読みでも今の Scenario は全部通る。組を失う側には倒れない（長く残る側）が、実装する人が選ぶことになり、D52 の「約 35 日」も読みで変わる
+- kind: technical
+- 提案: spec を「前回に取りにいった回からその回までの間を 2 日と数える（数え始めた日を、残りの分だけ後ろへずらす）」「ずらした後の数え始めた日より前に戻ったら」と書く。D50 の `clock_jumps` の「30 日を数え始める時刻」がずらした後の値であることも 1 句足す
+- 処置: fixed D52 — 「30 日の 1 日目（ずらした後の日）」と「前回に取りにいった回からその回までの間」に決めた
+
+## R61. 3 日以上空けてだけ PC を起こす使い方では、1 組も消えない。D52 の「3 日に 1 回だけ起こす使い方で約 45 日」と、台帳の `keeps`「残す組が際限なく増えて空きが尽き、取れなくなることも無い」が成り立たない（重大度: 低）
+- 成果物: openspec/changes/st30-daily-weekly-backup/design.md（D52（仮））・provisional.jsonl（D52）
+- 根拠: 起こすたびに 2 日を超えて先なので、どの取れた回も `clock_ahead` で保持を見送る（`spec:274`。D18。Q7 の規則で前からの形）。取れた日はもう取らないので、消す回が来ない。日ごとの表で 400 日（3 日ごと）続けると 134 組が全部残った。空きが尽きて `no_space` になった日は、1 時間後の試し直し（D33（仮））が前回から 1 時間なので保持が走り、そこで空く。ただし起きている時間が短ければ試し直しは来ず、その間は取れない（本人が選んだ Q7 の規則から来るもので、今回の直しが増やした失い方ではないので loss は付けない。直すのは文だけ）。D23（仮）の反転条件はこの場合を挙げている
+- kind: technical
+- 提案: D52 の例と `keeps` を「毎回 2 日を超えて空ける使い方では、空きが足りなくなって試し直す回まで消えない」に直し、別の席の判定に渡す
+- 処置: fixed D52 — 文を直し、台帳を D52 で載せ直した（design の改番）
+
+## 観点ごとの該当なし・確かめた範囲（R46〜R57 の処置）
+
+- 処置どおりに直ったもの: R46（書き戻し・この回の組を含む・WHEN が 2 回）・R47（狂った回では除かない）・R48（D52）・R49（金曜に止めて月曜に起こす）・R50（D50 に 1 行）・R51（最新の鎖を含む・また数え直す）・R52（反転条件）・R53・R54（`done` を直し、check_chain が通る）・R55（Scenario と Task 13 の名指し）・R56・R57。R51 の数え直しの残りは R60
+- 日単位の模型（spec と D50・D52 を写したもの。コードは走らせていない）での確かめ。どれも GIVEN・WHEN で THEN が成り立ち、規則が無いと落ちる:
+  - 「PC を止めた後の 30 日のうちに…」: 新しい規則で 0 組、直す前の規則（除く・日付のまま数える）で 7 組消える。「2 日と数える」と「狂った回では除かない」は、どちらか一方だけでもこの Scenario を通る（両方を失うと落ちる）
+  - 「…もう一度 40 日進んでも…」: 進む前の最後の回の曜日 7 通りで、新しい規則は次の日に 0 組（消えるのは最初に進んでから実際に 29 日後）、直す前は 31〜37 組が全部消える
+  - 「3 日止めた PC…」: 残す規則が無いと 7 組消える
+  - 「毎週 3 日止める使い方でも、90 日…」: 20 週目の金曜で最古 67 日前（40 週続けた途中の最大は 70 日前）。後の回が残し直す形では 137 日前で落ちる
+  - 「状態の記録を失っても…」: 結果を書き戻さないと、2 回目で 35 組が全部消える
+  - 「届かない回が…3 日続けて失敗した後も…」: 前回を取れた回だけ・置き場ごとで数えると 4 日目が `clock_ahead` になり落ちる
+  - 既存の 29 日後 / 30 日後の 4 本・「時計が直ってから 31 日…」は、時計が先へ進んだ回が 1 回なので 2 日の規則に触れず、前と同じ日に残り、消える
+- D49 の字が残るのは台帳の D49 の行とその取り下げの行だけ（design・spec・tasks・ST31 は D52）
+- 観点 3・5・8: 該当なし（`wording.py` が今回足した行で挙げるもの 0 件）
+- 観点 7: 該当なし（spec_overlap.py candidates が 0 件）
+- 観点 6: `review/answers.md` に書いた（決定の行は書いていない。理由は R58）
