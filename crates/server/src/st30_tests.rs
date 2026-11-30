@@ -69,6 +69,7 @@ impl Places {
                 files: &t.manifest,
             }),
             link,
+            stop: crate::service::stop_signal(),
         })?;
         Ok(Taken { dir, manifest })
     }
@@ -379,6 +380,28 @@ fn st30_media_set_never_shares_with_the_source() {
     assert_eq!(checked, 5);
 }
 
+// code.md R23: サーバが止まる知らせが来たら、写す段は途中でやめる
+#[test]
+fn st30_media_stops_when_the_server_stops() {
+    let p = Places::new();
+    put(&p.media(), "a.jpg", b"a");
+    let stop = crate::service::StopSignal::new();
+    let (media, dir) = (p.media(), p.set("1-full.part"));
+    let stage = FilesStage {
+        kind: SetKind::Full,
+        set_dir: &dir,
+        media_dir: Some(&media),
+        archive_copy_dir: None,
+        previous: None,
+        previous_full: None,
+        link: hard_link,
+        stop: &stop,
+    };
+    assert!(copy_files(&stage).is_ok());
+    stop.request();
+    assert!(copy_files(&stage).is_err());
+}
+
 // Scenario: 書いている途中の原本は写さない
 #[test]
 fn st30_media_skips_incoming() {
@@ -577,13 +600,14 @@ mod run {
     use chrono::{DateTime, TimeDelta, Utc};
     use tempfile::TempDir;
 
-    use super::{paths, put, sha, tree};
+    use super::{file_id, paths, put, sha, tree};
     use crate::backup::plan::{SetKind, GIB};
     use crate::backup::run::{
         read_status, run_once, scan_sets, BackupConfig, CompletedSet, DriveSpace, FailureReason,
         StatusRecord,
     };
     use crate::purge_compaction::Clock;
+    use crate::service::StopSignal;
 
     const ROLE_PASSWORD: &str = "backup-role-pw-4f1c9a7e2d8b";
     /// 設定のファイルにある秘密の値（どれも試験の作り物）。
@@ -737,6 +761,15 @@ mod run {
 
         fn set_dir(&self, set: &CompletedSet) -> PathBuf {
             self.sets_dir().join(set.name.as_str())
+        }
+
+        /// サーバがこの `.part` を書き始めた記録（D54（仮））。
+        pub(super) fn record_writing(&self, part: &Path) {
+            put(
+                &self.path("state/backups"),
+                "writing.json",
+                &serde_json::to_vec(part).unwrap(),
+            );
         }
 
         fn marker(&self) -> PathBuf {
@@ -1048,6 +1081,7 @@ mod run {
         put(&left, "media/a.jpg", b"a");
         put(&left, "media/stale.jpg", b"s");
         put(&left, "db/old", b"old");
+        site.record_writing(&left);
         let long_ago = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
         fs::File::options()
             .write(true)
@@ -1072,6 +1106,145 @@ mod run {
             "写し終えた原本を写し直した"
         );
         assert!(!left.exists());
+    }
+
+    // deep.md Q3・code.md R17: 製品の組み立て（`run_once`）で、変わらない原本を前の完全と共有する
+    #[tokio::test]
+    async fn st30_run_weekly_full_shares_unchanged_originals_with_the_previous_full() {
+        let site = Site::new().await;
+        put(&site.path("state/media"), "a.jpg", b"a");
+        put(&site.path("state/archive-copies"), "c.zip", b"c");
+        let first = site.taken(SetKind::Full).await;
+        site.taken(SetKind::Incremental).await;
+        let second = site.taken(SetKind::Full).await;
+
+        for (rel, source) in [
+            ("media/a.jpg", "state/media/a.jpg"),
+            ("archive-copy/c.zip", "state/archive-copies/c.zip"),
+        ] {
+            let of = |set: &CompletedSet| file_id(&site.set_dir(set).join(rel));
+            assert_eq!(of(&first), of(&second), "{rel} を写し直した");
+            assert_ne!(of(&first), file_id(&site.path(source)), "{rel}");
+        }
+    }
+
+    // code.md R21: サーバが書き始めた記録の無い残りは、ほかの利用者が置いた物かもしれないので引き継がない
+    #[tokio::test]
+    async fn st30_run_leftover_the_server_did_not_write_is_not_taken_over() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let site = Site::new().await;
+        put(&site.path("state/media"), "a.jpg", b"a");
+        let left = site.sets_dir().join("20260101T000000Z-full.part");
+        put(&left, "media/a.jpg", b"a");
+        for dir in [&left, &left.join("media")] {
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o777)).unwrap();
+        }
+        // 別の残りの記録があっても同じ
+        site.record_writing(&site.sets_dir().join("20260102T000000Z-full.part"));
+
+        let set = site.taken(SetKind::Full).await;
+
+        let mode = |path: PathBuf| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(site.set_dir(&set)), 0o700);
+        assert_eq!(mode(site.set_dir(&set).join("media")), 0o700);
+        assert_eq!(site.folders(), [set.name.as_str()]);
+    }
+
+    // code.md R21: 残りの中のリンクは辿らない（先のファイルを消さず、先に写さない）
+    #[tokio::test]
+    async fn st30_run_leftover_links_are_never_followed() {
+        for recorded in [false, true] {
+            let site = Site::new().await;
+            put(&site.path("state/media"), "a.jpg", b"a");
+            put(&site.path("outside"), "victim.txt", b"v");
+            let left = site.sets_dir().join("20260101T000000Z-full.part");
+            put(&left, "archive-copy/keep.zip", b"k");
+            std::os::unix::fs::symlink(site.path("outside"), left.join("media")).unwrap();
+            std::os::unix::fs::symlink(site.path("outside"), left.join("archive-copy/link"))
+                .unwrap();
+            if recorded {
+                site.record_writing(&left);
+            }
+
+            let set = site.taken(SetKind::Full).await;
+
+            assert_eq!(tree(&site.path("outside")), ["victim.txt"]);
+            assert_eq!(
+                tree(&site.set_dir(&set)),
+                ["db/backup_manifest", "manifest.json", "media/a.jpg"]
+            );
+        }
+    }
+
+    // code.md R21: 途中で落ちた回の残りは、サーバ自身の記録で引き継ぐ
+    #[tokio::test]
+    async fn st30_run_round_records_the_part_it_writes() {
+        let site = Site::new().await;
+        site.take_and_crash().await;
+
+        let written: PathBuf =
+            serde_json::from_slice(&fs::read(site.path("state/backups/writing.json")).unwrap())
+                .unwrap();
+
+        assert!(written.is_dir(), "{written:?}");
+        assert!(written.to_string_lossy().ends_with(".part"));
+    }
+
+    /// 道具が終わらない組み立て。
+    fn hanging(site: &Site) -> BackupConfig {
+        site.tool_file("mode", "hang");
+        site.config()
+    }
+
+    // code.md R26: 終わらない道具は上限で打ち切り、失敗として残す（錠を握り続けない。完全も試さない）
+    #[tokio::test]
+    async fn st30_run_hung_tool_is_cut_and_recorded() {
+        let site = Site::new().await;
+        site.taken(SetKind::Full).await;
+        let mut config = hanging(&site);
+        config.tool_limit = Duration::from_millis(300);
+        *site.now.lock().unwrap() += TimeDelta::days(1);
+
+        let clock = site.clock();
+        let round = run_once(&site.pool, &config, SetKind::Incremental, &clock);
+        let result = tokio::time::timeout(Duration::from_secs(30), round)
+            .await
+            .expect("道具を待ち続けた");
+
+        assert_eq!(result.unwrap_err(), FailureReason::DbCopyFailed);
+        assert_eq!(
+            site.status().last_failure.unwrap().reason,
+            FailureReason::DbCopyFailed
+        );
+        assert_eq!(site.calls("pg_basebackup").len(), 2);
+    }
+
+    // code.md R23: サーバが止まる知らせで道具を打ち切り、その回は途中で落ちた回と同じ（失敗に数えない）
+    #[tokio::test]
+    async fn st30_run_stopping_the_server_cuts_the_running_tool() {
+        let site = Site::new().await;
+        let mut config = hanging(&site);
+        let stop: &'static StopSignal = Box::leak(Box::default());
+        config.stop = stop;
+        let (pool, clock) = (site.pool.clone(), site.clock());
+        let round =
+            tokio::spawn(async move { run_once(&pool, &config, SetKind::Full, &clock).await });
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while site.calls("pg_basebackup").is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("道具が始まらない");
+
+        stop.request();
+
+        let result = tokio::time::timeout(Duration::from_secs(30), round)
+            .await
+            .expect("道具を待ち続けた")
+            .unwrap();
+        assert!(result.is_err());
+        assert_eq!(site.status(), StatusRecord::default());
     }
 
     // Scenario: 組に書き出しと退避と取り込み待ちと設定のファイルが無い
@@ -1825,6 +1998,7 @@ mod keep {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::File::create(path).unwrap().set_len(ORIGINAL).unwrap();
         }
+        site.record_writing(&left);
         let useless = site.sets_dir().join("20260102T000000Z-full.part");
         put(&useless, "db/half", b"half");
         let database: i64 = sqlx::query_scalar("SELECT pg_database_size(current_database())")
@@ -1848,6 +2022,7 @@ mod keep {
         let left = site.sets_dir().join("20260101T000000Z-full.part");
         put(&left, "media/a.jpg", b"a");
         put(&left, "db/half", b"half");
+        site.record_writing(&left);
         fill_drive(&site);
 
         assert_eq!(
@@ -2571,6 +2746,30 @@ mod sched {
         assert_eq!(taken[2].manifest.kind, SetKind::Full);
     }
 
+    // code.md R24: 今日の組があると分かった後は、その日のうちは置き場の組の目録を読み直さない
+    #[tokio::test]
+    async fn st30_sched_finished_day_does_not_read_the_sets_again() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let site = Site::new().await;
+        let _hold = freeze();
+        let mut server = Server::boot(&site, "2026-11-30T01:59:00").await;
+        server.run_until("2026-11-30T02:01:00").await;
+        assert_eq!(sets(&site).len(), 1);
+        // 読めば空に見え、取りにいく
+        let lock = |mode| {
+            fs::set_permissions(site.sets_dir(), fs::Permissions::from_mode(mode)).unwrap();
+        };
+        lock(0o000);
+        server.run_until("2026-11-30T03:00:00").await;
+        lock(0o700);
+
+        assert_eq!(site.calls("pg_basebackup").len(), 1);
+        assert_eq!(site.status().last_failure, None);
+        // 次の日は読み直して取る
+        server.run_until("2026-12-01T02:01:00").await;
+        assert_eq!(sets(&site).len(), 2);
+    }
+
     /// 原本の段の手前で止まる組み立てと、その印の場所。
     fn paused_config(site: &Site) -> (BackupConfig, std::path::PathBuf) {
         let mark = site.path("pause");
@@ -2678,6 +2877,28 @@ mod sched {
             }
         });
         real_wait("書き直しの始まり", || lock.try_lock().is_err()).await;
+        // 接続を取り終えて表を待つところまで待つ。接続を待つ間に止めた時計を進めると、接続の待ちの
+        // 上限が先に来て書き直しが失敗する（code.md R18）
+        let started = Instant::now();
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks
+                  WHERE relation = 'core.event'::regclass AND NOT granted
+                    AND database = (SELECT oid FROM pg_database
+                                     WHERE datname = current_database()))",
+            )
+            .fetch_one(&mut *holder)
+            .await
+            .unwrap();
+            if waiting {
+                break;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "書き直しが表を待たない"
+            );
+            real_sleep().await;
+        }
 
         server.run_until("2026-11-30T08:10:00").await;
         assert!(!rewrite.is_finished(), "書き直しが走っていない");
@@ -3062,6 +3283,30 @@ mod status {
         let status = read(&app_of(&site, site.pool.clone())).await;
 
         assert_eq!(status["sets"], json!({ "count": 3, "bytes": bytes }));
+    }
+
+    // code.md R31: 数え終えた組は、目録が変わらない限り歩き直さない。増えた組・消えた組は次の要求に出る
+    #[tokio::test]
+    async fn st30_status_counted_sets_are_not_walked_again() {
+        let site = Site::new().await;
+        round_at(&site, "2026-11-29T02:00:00", SetKind::Full)
+            .await
+            .unwrap();
+        let app = app_of(&site, site.pool.clone());
+        let first = read(&app).await["sets"].clone();
+        let dir = fs::read_dir(site.sets_dir()).unwrap().next().unwrap();
+        let dir = dir.unwrap().path();
+        assert_eq!(first["bytes"], bytes_of(&dir));
+        // 歩き直せば大きさが増える
+        put(&dir, "db/extra", b"extra");
+        assert_eq!(read(&app).await["sets"], first);
+
+        round_at(&site, "2026-11-30T02:00:00", SetKind::Incremental)
+            .await
+            .unwrap();
+        assert_eq!(read(&app).await["sets"]["count"], 2);
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(read(&app).await["sets"]["count"], 1);
     }
 
     // Scenario: ログインしていなければ状態を読めない
@@ -4225,5 +4470,123 @@ mod place {
         round_on(&site, back).await.unwrap();
 
         assert_absent(&sets, &oldest);
+    }
+
+    // code.md R22: 選んだ置き場に書く回は、既定の置き場の書きかけも片付ける
+    #[tokio::test]
+    async fn st30_place_leftover_in_the_default_place_is_removed_by_chosen_rounds() {
+        let site = Site::new().await;
+        let left = site.sets_dir().join("20261129T000000Z-full.part");
+        put(&left, "db/base", b"db");
+        put(&left, "media/a.jpg", b"a");
+        site.record_writing(&left);
+        let no_manifest = site.sets_dir().join("20261128T000000Z-full");
+        put(&no_manifest, "db/base", b"db");
+        put(&site.sets_dir(), "memo/keep.txt", b"k");
+        let chosen = choose(&site, "keep", FIRST);
+
+        round_on(&site, day("2026-11-30")).await.unwrap();
+
+        assert_eq!(taken_in(&chosen).len(), 1);
+        assert_eq!(site.folders(), ["memo"]);
+    }
+
+    // code.md R15: 記録を失い、読めなかった選んだ置き場が戻った回がちょうど 2 回目の飛びでも、残している件を数え直す
+    #[tokio::test]
+    async fn st30_ahead_second_jump_on_the_returning_round_keeps_the_earlier_sets() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let plus = |date: NaiveDate, days| date.checked_add_days(Days::new(days)).unwrap();
+        lay_daily(
+            &site.sets_dir(),
+            "default",
+            1,
+            day("2026-11-01"),
+            before(today, 1),
+        );
+        round_on(&site, today).await.unwrap();
+        let earlier = names_in(&site.sets_dir());
+        assert!(earlier.len() > 30, "{earlier:?}");
+        // 1 回目の飛び（既定の置き場）→ 選んだ置き場に 10 回
+        let jumped = plus(today, 40);
+        round_on(&site, jumped).await.unwrap();
+        choose(&site, "E", FIRST);
+        rounds_for(&site, plus(jumped, 1), 10).await;
+        // 記録を失い、外付けを外した回
+        unplug(&site, "E");
+        fs::remove_file(site.config().status_file()).unwrap();
+        round_at(&site, at_two(plus(jumped, 11)), SetKind::Full)
+            .await
+            .unwrap();
+        // 外付けが戻った回が 2 回目の飛び
+        plug(&site, "E");
+        let second = plus(jumped, 11 + 40);
+        round_at(&site, at_two(second), SetKind::Full)
+            .await
+            .unwrap();
+        let first_jump = site.status().clock_jumps[0].clone();
+        assert_eq!(first_jump.at, at_two(jumped));
+        // 飛んだ間は 2 日とだけ数える: 数え直した既定の置き場の 11 日空き（9 日ずらす）と、2 回目の飛びの 40 日（38 日）
+        assert_eq!(first_jump.counting_from, at_two(plus(jumped, 9 + 38)));
+
+        round_on(&site, plus(second, 1)).await.unwrap();
+
+        assert_present(&site.sets_dir(), &earlier);
+    }
+
+    // 同じ筋で、記録を失った回そのものが 2 回目の飛び（全部の置き場を数え直す回）
+    #[tokio::test]
+    async fn st30_ahead_lost_record_on_the_second_jump_keeps_the_other_places_sets() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let plus = |date: NaiveDate, days| date.checked_add_days(Days::new(days)).unwrap();
+        lay_daily(
+            &site.sets_dir(),
+            "default",
+            1,
+            day("2026-11-01"),
+            before(today, 1),
+        );
+        round_on(&site, today).await.unwrap();
+        let earlier = names_in(&site.sets_dir());
+        let jumped = plus(today, 40);
+        round_on(&site, jumped).await.unwrap();
+        choose(&site, "E", FIRST);
+        rounds_for(&site, plus(jumped, 1), 10).await;
+        fs::remove_file(site.config().status_file()).unwrap();
+        let second = plus(jumped, 10 + 40);
+        round_at(&site, at_two(second), SetKind::Full)
+            .await
+            .unwrap();
+
+        round_on(&site, plus(second, 1)).await.unwrap();
+
+        assert_present(&site.sets_dir(), &earlier);
+    }
+
+    // code.md R16: 記録が無く置き場も読み切れない回は何も消さず、次の回で数え直す（D53 の 1 つ目）
+    #[tokio::test]
+    async fn st30_ahead_lost_record_with_an_unreadable_place_waits_to_recount() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let jumped = today.checked_add_days(Days::new(40)).unwrap();
+        let laid = lay_daily(&site.sets_dir(), "default", 1, day("2026-11-01"), today);
+        lay_daily(&site.sets_dir(), "default", 100, jumped, jumped);
+        choose(&site, "E", FIRST);
+        let lock = |mode| {
+            fs::set_permissions(site.sets_dir(), fs::Permissions::from_mode(mode)).unwrap();
+        };
+        lock(0o000);
+        let unread = round_at(&site, at_two(jumped.succ_opt().unwrap()), SetKind::Full).await;
+        lock(0o700);
+        unread.unwrap();
+        assert_eq!(site.status().last_attempt, None);
+
+        for offset in 2..=3 {
+            let date = jumped.checked_add_days(Days::new(offset)).unwrap();
+            round_on(&site, date).await.unwrap();
+        }
+
+        assert_present(&site.sets_dir(), &names(&laid, |_| true));
     }
 }

@@ -749,6 +749,17 @@ public static class AshiatoRestorePrivilege {{
       CloseHandle(handle);
     }}
   }}
+  [StructLayout(LayoutKind.Sequential)] private struct SecurityAttributes {{ public uint Length; public IntPtr Descriptor; public int Inherit; }}
+  [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)] private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string text, uint revision, out IntPtr descriptor, IntPtr length);
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] private static extern bool CreateDirectory(string path, ref SecurityAttributes attributes);
+  public static void Create(string path, string sddl) {{
+    IntPtr descriptor;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptor(sddl, 1, out descriptor, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error());
+    try {{
+      var attributes = new SecurityAttributes {{ Length = (uint)Marshal.SizeOf(typeof(SecurityAttributes)), Descriptor = descriptor, Inherit = 0 }};
+      if (!CreateDirectory(path, ref attributes)) throw new Win32Exception(Marshal.GetLastWin32Error());
+    }} finally {{ LocalFree(descriptor); }}
+  }}
   public static string Describe(string path) {{
     IntPtr handle = Open(path, READ_CONTROL, 0);
     IntPtr descriptor = IntPtr.Zero, dacl = IntPtr.Zero, text = IntPtr.Zero;

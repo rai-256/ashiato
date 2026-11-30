@@ -87,6 +87,14 @@ pub const fn steps() -> [Step; 11] {
     ]
 }
 
+/// 実行した利用者の名前を DB の対応表の文字にできないとき（code.md R25）に示す文。更新と走らせ直しは
+/// 止めずに続け、写しの役割だけを整え直さない。
+pub fn skipped_notice(reason: &str) -> String {
+    format!(
+        "警告: バックアップを取る役割を整え直せません（{reason}）。ほかは続けます。前に整っていなければ、この PC のバックアップは取れません"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,6 +103,14 @@ mod tests {
 
     fn password_of(settings: &serde_json::Value) -> &str {
         role_password(settings).unwrap_or_default()
+    }
+
+    // code.md R25
+    #[test]
+    fn st30_setup_skipped_notice_names_the_reason_and_the_consequence() {
+        let notice = skipped_notice("利用者名 pc\\足跡 を表せない");
+        assert!(notice.contains("利用者名 pc\\足跡 を表せない"));
+        assert!(notice.contains("バックアップは取れません"));
     }
 
     // Scenario: 写しを取る役割の合言葉は、インストールごとに違う

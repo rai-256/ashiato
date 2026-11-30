@@ -262,6 +262,49 @@ pub fn same_acl(default_sddl: &str, chosen_sddl: &str) -> bool {
     }
 }
 
+/// 無い組の置き場を、権限（持ち主は管理者・サービスの書きと本人の読みだけ・受け継がない）を付けて作る命令。
+/// 作ってから絞るのでは、その間にほかの利用者が中に物を置ける（code.md R21）。
+pub fn create_sets_command(layout: &Layout, path: &str, owner_sid: &str) -> SetupCommand {
+    let entries = sets_entries(layout, owner_sid)
+        .iter()
+        .map(|(sid, mask, _)| format!("(A;OICI;0x{mask:x};;;{sid})"))
+        .collect::<Vec<_>>()
+        .concat();
+    commands::privileged_acl_script(&format!(
+        "[AshiatoRestorePrivilege]::Create({}, {})",
+        quoted(path),
+        quoted(&format!("O:BAD:P{entries}"))
+    ))
+}
+
+/// 前からある組の置き場を使えるか（権限を書き換える前に見る）。このインストーラが作った置き場なら、既定の
+/// 置き場と同じ権限で受け継ぎも切れている。違う置き場には、ほかの利用者が物を置けた（code.md R21）。
+pub fn check_existing_acl(default_sddl: &str, existing_sddl: &str) -> Result<(), String> {
+    if same_acl(default_sddl, existing_sddl) {
+        Ok(())
+    } else {
+        Err("前からある組の置き場の権限が、既定の置き場と違う".into())
+    }
+}
+
+/// 組の置き場の中身（印を書く前）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlaceContents {
+    pub empty: bool,
+    /// 印 `place.json` が普通のファイル（リンクでない）としてある。
+    pub has_mark: bool,
+}
+
+/// 印を書いてよい中身か。この回に作った置き場は空のはず。前からある置き場は、空か、前の印がある
+/// （前に選び終えた跡）ときだけ使う（code.md R21）。
+pub fn check_contents(created: bool, contents: PlaceContents) -> Result<(), String> {
+    match contents {
+        PlaceContents { empty: true, .. } => Ok(()),
+        PlaceContents { has_mark: true, .. } if !created => Ok(()),
+        _ => Err("組の置き場に知らないファイルがあるので止めます".into()),
+    }
+}
+
 /// 断るときの片付けの 1 手。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cleanup {
@@ -290,11 +333,37 @@ pub fn cleanup_steps(created: &[String], sets: &str, allow: &SetupCommand) -> Ve
     steps
 }
 
+/// 書き換える前の置き場の印。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MarkBefore {
+    /// 印に触れる前に断った。
+    Untouched,
+    /// 印は無かった。
+    Absent,
+    /// 前の印の中身。
+    Was(Vec<u8>),
+}
+
+/// 置き場を作り終えた後に断るときの片付け（印をどこまで書き換えたかで決まる）。
+pub fn refused_steps(
+    created: &[String],
+    sets: &str,
+    allow: &SetupCommand,
+    acl: &SetupCommand,
+    before: &MarkBefore,
+) -> Vec<Cleanup> {
+    match before {
+        MarkBefore::Untouched => cleanup_steps(created, sets, allow),
+        MarkBefore::Absent => failed_mark_steps(created, sets, allow, acl, None),
+        MarkBefore::Was(bytes) => failed_mark_steps(created, sets, allow, acl, Some(bytes)),
+    }
+}
+
 /// 印を書き換え始めた後に断るときの片付け。`before` は書き換える前の印の中身（無かったなら `None`）。
 /// この回に作った置き場は [`cleanup_steps`] のまま。前からあった置き場は、印を前の中身に戻す（前に選んで
 /// いた置き場なら、設定の印と合ったままにする）か、前に無かったなら書いた印だけを消す。どちらも書きの権限は
 /// その間だけ足し、`acl` で元に戻す（code.md R9）。
-pub fn failed_mark_steps(
+fn failed_mark_steps(
     created: &[String],
     sets: &str,
     allow: &SetupCommand,
@@ -322,7 +391,7 @@ pub const SOURCE_KEYS: [(&str, &str); 2] = [
 
 /// 選ぶフォルダの組の置き場（`<フォルダ>\ashiato-backups`）が、組に写す元の置き場の中になるか、元の置き場が
 /// その中にあれば断る（前の組を次の組に写し続ける・保持が元の置き場を消す。code.md R11）。
-pub fn check_sources(folder: &str, settings: &Value) -> Result<(), String> {
+fn check_sources(folder: &str, settings: &Value) -> Result<(), String> {
     let backups = join(folder, "ashiato-backups");
     let backups = components(&backups).unwrap_or_default();
     let within = |outer: &[&str], inner: &[&str]| {
@@ -345,6 +414,33 @@ pub fn check_sources(folder: &str, settings: &Value) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// 場所の確かめを通ったフォルダ。[`SelectedFolder::check`] でだけ作れる —— 写す元との重なりを確かめずに
+/// 置き場を用意できない（code.md R19）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectedFolder {
+    folder: String,
+    resolved: String,
+}
+
+impl SelectedFolder {
+    /// 選んだフォルダと、リンクを解いた場所の両方を、組に写す元の置き場と比べる（何も作る前。code.md R11）。
+    pub fn check(folder: String, resolved: String, settings: &Value) -> Result<Self, String> {
+        check_sources(&folder, settings)?;
+        check_sources(&resolved, settings)?;
+        Ok(Self { folder, resolved })
+    }
+
+    /// 設定に書く、本人が選んだフォルダ。
+    pub fn folder(&self) -> &str {
+        &self.folder
+    }
+
+    /// リンクを解いた場所（置き場を作る・権限を付ける場所）。
+    pub fn resolved(&self) -> &str {
+        &self.resolved
+    }
 }
 
 /// 読み返しが食い違えば、片付けの手順を返す。
@@ -818,6 +914,77 @@ mod tests {
             failed_mark_steps(&created, SETS, &allow, &acl, None),
             cleanup_steps(&created, SETS, &allow)
         );
+    }
+
+    // code.md R19: 断るときの片付けは、印をどこまで書き換えたかで決まる
+    #[test]
+    fn st30_backupdir_refusal_cleans_up_by_how_far_the_mark_went() {
+        let layout = release();
+        let allow = sets_write_acl_command(&layout, SETS, OWNER, ADMIN);
+        let acl = sets_acl_command(&layout, SETS, OWNER, None);
+        let steps = |before: &MarkBefore| refused_steps(&[], SETS, &allow, &acl, before);
+        let mark = format!(r"{SETS}\place.json");
+        assert_eq!(steps(&MarkBefore::Untouched), vec![]);
+        assert_eq!(
+            steps(&MarkBefore::Absent)[1],
+            Cleanup::RemoveFile(mark.clone())
+        );
+        let before = mark_json("0123456789abcdef0123456789abcdef");
+        assert_eq!(
+            steps(&MarkBefore::Was(before.clone()))[1],
+            Cleanup::RestoreFile(mark, before)
+        );
+    }
+
+    // code.md R19: 確かめを通らないフォルダは、置き場を用意する形（SelectedFolder）にならない
+    #[test]
+    fn st30_backupdir_selected_folder_checks_both_the_folder_and_its_target() {
+        let settings = json!({"ASHIATO_MEDIA_DIR": r"D:\photos"});
+        let check = |folder: &str, resolved: &str| {
+            SelectedFolder::check(folder.to_owned(), resolved.to_owned(), &settings)
+        };
+        assert!(check(r"D:\photos\keep", r"E:\keep").is_err());
+        assert!(check(r"E:\keep", r"D:\photos\keep").is_err());
+        let selected = check(r"E:\link", r"E:\keep").expect("重ならない");
+        assert_eq!(
+            (selected.folder(), selected.resolved()),
+            (r"E:\link", r"E:\keep")
+        );
+    }
+
+    // code.md R21: 無い置き場は、作るときから権限を付ける（既定の置き場と同じ 2 つの主体・受け継がない）
+    #[test]
+    fn st30_backupdir_new_place_is_restricted_from_the_start() {
+        let layout = release();
+        let line = create_sets_command(&layout, SETS, OWNER).line();
+        let service = commands::service_sid(layout.server_service);
+        assert!(line.contains(&format!(
+            r"Create('{SETS}', 'O:BAD:P(A;OICI;0x1301bf;;;{service})(A;OICI;0x1200a9;;;{OWNER})')"
+        )));
+    }
+
+    // code.md R21: 前からある置き場は、選び終えた跡（同じ権限・前の印）か、同じ権限で空のときだけ使う
+    #[test]
+    fn st30_backupdir_existing_place_needs_the_same_acl_and_a_previous_mark() {
+        let default = "D:AI(A;OICIID;0x1301bf;;;S-1-5-80-1)(A;OICIID;0x1200a9;;;S-1-5-21-1)";
+        let own = "D:P(A;OICI;0x1200a9;;;S-1-5-21-1)(A;OICI;0x1301bf;;;S-1-5-80-1)";
+        assert!(check_existing_acl(default, own).is_ok());
+        for loose in [
+            "D:(A;OICI;0x1200a9;;;S-1-5-21-1)(A;OICI;0x1301bf;;;S-1-5-80-1)",
+            "D:AI(A;OICIID;FA;;;BA)(A;OICIID;0x1301bf;;;AU)",
+            "D:P(A;OICI;0x1200a9;;;S-1-5-21-1)(A;OICI;0x1301bf;;;S-1-5-80-1)(A;;FA;;;AU)",
+            "",
+        ] {
+            assert!(check_existing_acl(default, loose).is_err(), "{loose}");
+        }
+
+        let contents = |empty, has_mark| PlaceContents { empty, has_mark };
+        assert!(check_contents(true, contents(true, false)).is_ok());
+        assert!(check_contents(true, contents(false, false)).is_err());
+        assert!(check_contents(true, contents(false, true)).is_err());
+        assert!(check_contents(false, contents(true, false)).is_ok());
+        assert!(check_contents(false, contents(false, true)).is_ok());
+        assert!(check_contents(false, contents(false, false)).is_err());
     }
 
     // code.md R11: 組の置き場が、組に写す元（原本・書庫の写し）の置き場と重なるフォルダは選ばせない

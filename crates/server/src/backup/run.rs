@@ -19,6 +19,7 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use ashiato_build_stamp::Channel;
@@ -29,16 +30,17 @@ use sqlx::PgPool;
 use sysinfo::{DiskRefreshKind, Disks};
 
 use super::files::{
-    copy_files, tree_bytes, unshared_bytes, FilesManifest, FilesStage, PreviousFull,
+    copy_files, remove_entry, tree_bytes, unshared_bytes, FilesManifest, FilesStage, PreviousFull,
     ARCHIVE_COPY_SUBDIR, MEDIA_SUBDIR,
 };
 use super::plan::{
-    clock_skip, count_round, destination, estimate_bytes, has_room, japan_date, kept_chains,
-    note_unread_places, order_mismatched, places_to_delete, previous_attempt, recount_jumps,
-    retention_skip, ChosenProbe, ClockJump, Destination, Place, PlaceSets, RetentionSkip, SetInfo,
-    SetKind, SetName, DEFAULT_MARK,
+    clock_skip, count_kept, count_round, destination, estimate_bytes, has_room, japan_date,
+    kept_chains, note_unread_places, order_mismatched, places_to_delete, previous_attempt,
+    recount_jumps, retention_skip, ChosenProbe, ClockJump, Destination, Place, PlaceSets,
+    RetentionSkip, SetInfo, SetKind, SetName, DEFAULT_MARK,
 };
 use crate::purge_compaction::Clock;
+use crate::service::StopSignal;
 use crate::update_status::read_bounded;
 
 /// 写しを取る役割（D25（仮））。
@@ -52,6 +54,13 @@ const PART_SUFFIX: &str = ".part";
 /// 選んだ置き場の印（インストーラが置く。D34（仮））。
 const PLACE_MARK: &str = "place.json";
 const MAX_PLACE_MARK_BYTES: usize = 4096;
+const MAX_WRITING_BYTES: usize = 64 * 1024;
+/// 1 つの道具（写し・確かめ）を待つ上限（D55（仮）。code.md R26）。
+const TOOL_LIMIT: Duration = Duration::from_secs(6 * 60 * 60);
+/// 道具が終わったか・止める知らせが来たかを見る間の上限。
+const TOOL_POLL: Duration = Duration::from_millis(50);
+/// 打ち切った道具が終わるのを待つ上限（ドライブの応答が無いと、打ち切っても終わらないことがある）。
+const KILL_WAIT: Duration = Duration::from_secs(5);
 /// 選んだ置き場に書けるかを確かめる試しのファイル（書いてすぐ消す）。
 const WRITE_TEST: &str = "write-test.tmp";
 
@@ -140,6 +149,12 @@ pub struct BackupConfig {
     pub archive_copy_dir: Option<PathBuf>,
     /// 置き場のドライブの測り方（試験はドライブの大きさと空きを差し込む）。
     pub space: SpaceProbe,
+    /// 1 つの道具を待つ上限（試験は短くする）。
+    pub tool_limit: Duration,
+    /// サーバが止まる知らせ（試験は自分の知らせを差し込む）。
+    pub stop: &'static StopSignal,
+    /// 状態の口が数えた組の大きさの控え。
+    pub(super) sizes: super::status::SizeCache,
     /// 試験の差し込み: このファイルを置いて、消されるまで原本の段の手前で待つ。
     #[cfg(ashiato_test_build)]
     pause: Option<PathBuf>,
@@ -242,6 +257,9 @@ impl BackupConfig {
             media_dir,
             archive_copy_dir: Some(copies).filter(|dir| !dir.as_os_str().is_empty()),
             space: Arc::new(measure_drive),
+            tool_limit: TOOL_LIMIT,
+            stop: crate::service::stop_signal(),
+            sizes: super::status::SizeCache::default(),
             #[cfg(ashiato_test_build)]
             pause: get("ASHIATO_SERVER_TEST_BACKUP_PAUSE").map(PathBuf::from),
             #[cfg(ashiato_test_build)]
@@ -294,6 +312,11 @@ impl BackupConfig {
     /// 状態の記録（D27（仮））。
     pub fn status_file(&self) -> PathBuf {
         self.per_channel("status.json", "status-dev.json")
+    }
+
+    /// いま書いている `.part` の場所を残すファイル（D54（仮））。
+    fn writing_file(&self) -> PathBuf {
+        self.per_channel("writing.json", "writing-dev.json")
     }
 
     /// 手で戻す手順が置く「戻した」の印（D11）。
@@ -435,6 +458,35 @@ pub fn scan_sets(sets_dir: &Path) -> io::Result<Scan> {
     scan.sets.sort_by_key(|set| set.manifest.seq);
     scan.leftovers.sort();
     Ok(scan)
+}
+
+/// 組の目録が書き換わっていないかを見る値（更新の時刻と大きさ）。
+pub type ManifestStamp = (Option<std::time::SystemTime>, u64); // wall-clock-ok: ファイルの更新の時刻の型だけ
+
+/// 置き場の直下の、目録のある組のフォルダ（中身は読まない）。
+pub fn set_folders(sets_dir: &Path) -> io::Result<Vec<(PathBuf, ManifestStamp)>> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(sets_dir)? {
+        let entry = entry?;
+        let is_set = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| SetName::parse(name).is_some());
+        if !is_set || !entry.file_type()?.is_dir() {
+            continue;
+        }
+        if let Ok(manifest) = fs::metadata(entry.path().join(SET_MANIFEST)) {
+            found.push((entry.path(), (manifest.modified().ok(), manifest.len())));
+        }
+    }
+    Ok(found)
+}
+
+/// 組の目録の、取った置き場の印。読めなければ `None`。
+pub fn place_of(set_dir: &Path) -> Option<String> {
+    let bytes = fs::read(set_dir.join(SET_MANIFEST)).ok()?;
+    let manifest: SetManifest = serde_json::from_slice(&bytes).ok()?;
+    Some(manifest.place)
 }
 
 /// 置き場の中身を読み、取れた組は今の印を持つものだけにする（D36（仮））。
@@ -605,6 +657,10 @@ pub async fn run_to(
     }
     .unwrap_or_else(|| config.default_place());
     let result = take(pool, config, &target, requested, restored, &status, started).await;
+    // サーバが止まるので途中でやめた回は、途中で落ちた回と同じに数える（失敗に残さない。D55（仮））
+    if result.is_err() && config.stop.is_requested() {
+        return result;
+    }
     match &result {
         Ok(set) => {
             let success = LastSuccess {
@@ -783,7 +839,7 @@ fn count_clock(
     started: DateTime<Utc>,
     taken: Option<&SetInfo>,
 ) {
-    let recounted_any = recount(config, status, places);
+    let counted = recount(config, status, places, taken);
     // この回より前の、置き場ごとの最後の通し番号。読めない置き場は最後の成功の記録を使う
     let mut last_seq: BTreeMap<String, u64> = [Some(config.default_place()), config.chosen_place()]
         .into_iter()
@@ -803,39 +859,55 @@ fn count_clock(
             .unwrap_or(0);
         last_seq.insert(place.mark.to_owned(), before);
     }
-    // 数え直しがこの回の組でこの回を数えていれば、重ねて数えない
-    let recounted = recounted_any
-        && taken.is_some_and(|taken| {
-            status
-                .clock_jumps
-                .iter()
-                .any(|jump| jump.at == taken.taken_at)
-        });
-    if !recounted {
+    // 数え直しがこの回の組でこの回を数えていれば、重ねて足さない。ほかの件（残している件と、ほかの
+    // 置き場の件）には、この回の飛び・戻りを必ず数える（code.md R15）
+    if counted.is_empty() {
         count_round(&mut status.clock_jumps, previous, started, &last_seq);
+    } else {
+        count_kept(&mut status.clock_jumps, previous, started);
+        status.clock_jumps.extend(counted);
     }
     note_unread_places(&mut status.clock_jumps, places);
     status.last_attempt = Some(started);
 }
 
 /// 記録を失っていれば、読めた置き場の組の時刻から時計の記録を数え直す（D50（仮））。そのとき
-/// 読めなかった選んだ置き場は、後で読めた回に数え直して足す（D53（仮））。数え直したかを返す。
-fn recount(config: &BackupConfig, status: &mut StatusRecord, places: &[PlaceSets<'_>]) -> bool {
+/// 読めなかった選んだ置き場は、後で読めた回に数え直して足す（D53（仮））。この回に取れた組 `taken` の置き場の
+/// 数え直しがこの回を時計が先へ進んだ回と数えていれば、その置き場の件は足さずに返す。
+fn recount(
+    config: &BackupConfig,
+    status: &mut StatusRecord,
+    places: &[PlaceSets<'_>],
+    taken: Option<&SetInfo>,
+) -> Vec<ClockJump> {
     let read = |mark: &str| places.iter().find(|place| place.mark == mark).copied();
-    if status.last_attempt.is_none() {
-        status.clock_jumps = recount_jumps(places);
+    let recounted: Vec<PlaceSets<'_>> = if status.last_attempt.is_none() {
+        status.clock_jumps = Vec::new();
         status.recount_pending = config
             .chosen_place()
             .map(|at| at.mark)
             .filter(|mark| read(mark).is_none());
-        return true;
-    }
-    let Some(place) = status.recount_pending.as_deref().and_then(read) else {
-        return false;
+        places.to_vec()
+    } else if let Some(place) = status.recount_pending.as_deref().and_then(read) {
+        status.recount_pending = None;
+        vec![place]
+    } else {
+        Vec::new()
     };
-    status.clock_jumps.extend(recount_jumps(&[place]));
-    status.recount_pending = None;
-    true
+    let mut counted = Vec::new();
+    for place in recounted {
+        let jumps = recount_jumps(&[place]);
+        let this_round = taken.is_some_and(|taken| {
+            place.sets.iter().any(|set| set.name == taken.name)
+                && jumps.iter().any(|jump| jump.at == taken.taken_at)
+        });
+        if this_round {
+            counted = jumps;
+        } else {
+            status.clock_jumps.extend(jumps);
+        }
+    }
+    counted
 }
 
 fn skip_retention(status: &mut StatusRecord, at: DateTime<Utc>, reason: RetentionSkip) {
@@ -902,14 +974,17 @@ async fn take(
     // 要らない残りは空きを確かめる前に片付ける。引き継ぐ残りは、この回が取れなくても残る
     let adopted = {
         let leftovers = scan.leftovers.clone();
-        blocking(move || clean_leftovers(&leftovers))
+        let written = last_written(config);
+        blocking(move || clean_leftovers(&leftovers, written.as_deref()))
             .await
             .and_then(Result::ok)
             .ok_or(DbCopyFailed)?
     };
+    clean_default_leftovers(config, target).await;
     ensure_room(pool, config, sets_dir, kind, &scan.sets, adopted.as_deref()).await?;
     let (mut name, mut taken_at) = free_name(sets_dir, &scan.leftovers, started, kind);
     let mut part = part_dir(sets_dir, &name);
+    record_writing(config, &part).map_err(|_| DbCopyFailed)?;
     {
         let part = part.clone();
         blocking(move || prepare_part(adopted.as_deref(), &part))
@@ -922,7 +997,7 @@ async fn take(
     let mut copied = copy_database(config, &part, parent_manifest.as_deref()).await;
     let mut depends_on = parent.map(|p| p.name.as_str().to_owned());
     // 増分を断られた理由は道具の言語で変わるので読まない。同じ回で完全を 1 回試す（D41（仮））
-    if !copied && parent.is_some() {
+    if copied == Tool::Failed && parent.is_some() {
         remove_tree(&part.join(DB_SUBDIR)).map_err(|_| DbCopyFailed)?;
         // 完全は増分の見込みより大きいので、空きを確かめ直す
         let room = ensure_room(
@@ -942,16 +1017,17 @@ async fn take(
         depends_on = None;
         (name, taken_at) = free_name(sets_dir, &[], started, kind);
         let full_part = part_dir(sets_dir, &name);
+        record_writing(config, &full_part).map_err(|_| DbCopyFailed)?;
         fs::rename(&part, &full_part).map_err(|_| DbCopyFailed)?;
         part = full_part;
         copied = copy_database(config, &part, None).await;
     }
-    if !copied {
+    if copied != Tool::Done {
         return Err(DbCopyFailed);
     }
     let mut verify = Command::new(&config.pg_verifybackup);
     verify.arg(part.join(DB_SUBDIR)).env_remove("PGPASSWORD");
-    if !succeeds(verify).await {
+    if run_tool(config, verify).await != Tool::Done {
         return Err(VerifyFailed);
     }
     let db_manifest_sha256 = sha256(&fs::read(db_manifest_path(&part)).map_err(|_| VerifyFailed)?);
@@ -970,6 +1046,7 @@ async fn take(
             .iter()
             .rfind(|s| s.manifest.kind == SetKind::Full)
             .map(|s| (sets_dir.join(s.name.as_str()), s.manifest.files.clone()));
+        let stop = config.stop;
         let (set_dir, media_dir, archive_copy_dir) = (
             part.clone(),
             config.media_dir.clone(),
@@ -986,6 +1063,7 @@ async fn take(
                     .as_ref()
                     .map(|(dir, files)| PreviousFull { dir, files }),
                 link: |from, to| fs::hard_link(from, to),
+                stop,
             })
         })
         .await
@@ -1212,15 +1290,53 @@ fn db_manifest_path(set_dir: &Path) -> PathBuf {
     set_dir.join(DB_SUBDIR).join(DB_MANIFEST)
 }
 
-/// 目録の無い組を片付ける。写し終えた原本があるいちばん新しい残りは、この回が引き継ぐので、
-/// 原本と書庫の写しだけにして返す。
-fn clean_leftovers(leftovers: &[PathBuf]) -> io::Result<Option<PathBuf>> {
+/// 最後に書き始めた `.part` の場所。記録が無い・読めないときは `None`（何も引き継がない）。
+fn last_written(config: &BackupConfig) -> Option<PathBuf> {
+    let bytes = read_bounded(&config.writing_file(), MAX_WRITING_BYTES).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// これから書く `.part` の場所を、状態の置き場（サービスだけが書ける）に残す。
+fn record_writing(config: &BackupConfig, part: &Path) -> io::Result<()> {
+    create_private_dirs(&config.state_dir)?;
+    let file = config.writing_file();
+    let next = file.with_extension("json.tmp");
+    write_private(&next, &serde_json::to_vec(part).map_err(io::Error::from)?)?;
+    fs::rename(next, file)
+}
+
+/// 選んだ置き場に書く回は、既定の置き場の書きかけも片付ける（書かない方の書きかけを見る者がいないと、
+/// 後で本文ごと消した記録が保持の外に残り続ける。D54（仮）。code.md R22）。消せなくても回は続ける。
+async fn clean_default_leftovers(config: &BackupConfig, target: &PlaceAt) {
+    if target.place == Place::Default {
+        return;
+    }
+    let default = config.default_place();
+    let cleaned = blocking(move || match scan_place(&default) {
+        Ok(scan) => clean_leftovers(&scan.leftovers, None).is_ok(),
+        Err(e) => e.kind() == io::ErrorKind::NotFound,
+    })
+    .await;
+    if cleaned != Some(true) {
+        tracing::warn!(kind = "backup_cleanup_failed", "目録の無い組を消せない");
+    }
+}
+
+/// 目録の無い組を片付ける。サーバ自身が最後に書き始めた `written` に写し終えた原本があれば、この回が
+/// 引き継ぐので、原本と書庫の写しだけにして返す。ほかの残りは、ほかの利用者が置いた物かもしれないので
+/// 引き継がない（D54（仮）。code.md R21）。
+fn clean_leftovers(leftovers: &[PathBuf], written: Option<&Path>) -> io::Result<Option<PathBuf>> {
+    // リンクは辿らない
+    let real_dir = |path: &Path| fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir());
     let holds_files = |dir: &&PathBuf| {
         [MEDIA_SUBDIR, ARCHIVE_COPY_SUBDIR]
             .iter()
-            .any(|sub| dir.join(sub).is_dir())
+            .any(|sub| real_dir(&dir.join(sub)))
     };
-    let adopted = leftovers.iter().rev().find(holds_files);
+    let adopted = leftovers
+        .iter()
+        .find(|dir| Some(dir.as_path()) == written)
+        .filter(holds_files);
     for leftover in leftovers.iter().filter(|dir| Some(*dir) != adopted) {
         if remove_tree(leftover).is_err() {
             tracing::warn!(kind = "backup_cleanup_failed", "目録の無い組を消せない");
@@ -1232,13 +1348,14 @@ fn clean_leftovers(leftovers: &[PathBuf]) -> io::Result<Option<PathBuf>> {
     for entry in fs::read_dir(adopted)? {
         let entry = entry?;
         let name = entry.file_name();
-        if name == MEDIA_SUBDIR || name == ARCHIVE_COPY_SUBDIR {
+        let is_dir = entry.file_type()?.is_dir();
+        if is_dir && (name == MEDIA_SUBDIR || name == ARCHIVE_COPY_SUBDIR) {
             continue;
         }
-        if entry.file_type()?.is_dir() {
+        if is_dir {
             fs::remove_dir_all(entry.path())?;
         } else {
-            fs::remove_file(entry.path())?;
+            remove_entry(&entry.path())?;
         }
     }
     Ok(Some(adopted.clone()))
@@ -1255,7 +1372,7 @@ fn prepare_part(adopted: Option<&Path>, part: &Path) -> io::Result<()> {
 }
 
 /// DB を `part\db` に写す（D13）。`parent` は前の組の DB の写しの目録。
-async fn copy_database(config: &BackupConfig, part: &Path, parent: Option<&Path>) -> bool {
+async fn copy_database(config: &BackupConfig, part: &Path, parent: Option<&Path>) -> Tool {
     let mut command = Command::new(&config.pg_basebackup);
     command
         .args(["--no-password", "-h", &config.host, "-p"])
@@ -1273,18 +1390,69 @@ async fn copy_database(config: &BackupConfig, part: &Path, parent: Option<&Path>
     if let Some(password) = &config.password {
         command.env("PGPASSWORD", password);
     }
-    succeeds(command).await && db_manifest_path(part).is_file()
+    match run_tool(config, command).await {
+        Tool::Done if !db_manifest_path(part).is_file() => Tool::Failed,
+        end => end,
+    }
 }
 
-/// 道具を走らせて、成功で終わったか。出力は捨てる。
-async fn succeeds(mut command: Command) -> bool {
+/// 道具の終わり方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tool {
+    Done,
+    Failed,
+    /// 待つ上限を過ぎたか、サーバが止まるので打ち切った。
+    Cut,
+}
+
+/// 道具を走らせて、終わるのを待つ。出力は捨てる。上限を過ぎたとき・サーバが止まるときは打ち切る
+/// （錠を握ったまま待ち続けない・サービスの停止を塞がない。D55（仮）。code.md R23・R26）。
+async fn run_tool(config: &BackupConfig, mut command: Command) -> Tool {
+    let (stop, limit) = (config.stop, config.tool_limit);
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    blocking(move || command.status().is_ok_and(|status| status.success()))
-        .await
-        .unwrap_or(false)
+    blocking(move || {
+        let Ok(mut child) = command.spawn() else {
+            return Tool::Failed;
+        };
+        let started = Instant::now(); // wall-clock-ok: 待った長さ（戻らない時計）だけ
+        let mut pause = Duration::from_millis(1);
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) if status.success() => return Tool::Done,
+                Ok(None) => {}
+                _ => return Tool::Failed,
+            }
+            let stopped = stop.is_requested();
+            if stopped || started.elapsed() >= limit {
+                if !stopped {
+                    tracing::warn!(
+                        kind = "backup_tool_timeout",
+                        "道具が上限までに終わらないので打ち切る"
+                    );
+                }
+                kill(&mut child);
+                return Tool::Cut;
+            }
+            std::thread::sleep(pause);
+            pause = TOOL_POLL.min(pause * 2);
+        }
+    })
+    .await
+    .unwrap_or(Tool::Failed)
+}
+
+/// 道具を打ち切り、終わるのを少しだけ待つ。
+fn kill(child: &mut std::process::Child) {
+    if child.kill().is_err() {
+        return;
+    }
+    let started = Instant::now(); // wall-clock-ok: 待った長さ（戻らない時計）だけ
+    while started.elapsed() < KILL_WAIT && matches!(child.try_wait(), Ok(None)) {
+        std::thread::sleep(TOOL_POLL);
+    }
 }
 
 /// 止まる呼び出しを別のスレッドで走らせる。走り切れなければ `None`。

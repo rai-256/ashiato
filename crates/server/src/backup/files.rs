@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use super::plan::SetKind;
+use crate::service::StopSignal;
 
 /// 組の中の原本の写しのフォルダ（D21（仮））。
 pub const MEDIA_SUBDIR: &str = "media";
@@ -85,6 +86,8 @@ pub struct FilesStage<'a> {
     /// 完全の回だけが使う。
     pub previous_full: Option<PreviousFull<'a>>,
     pub link: Linker,
+    /// サーバが止まる知らせ。来たら途中でやめて失敗にする（code.md R23）。
+    pub stop: &'a StopSignal,
 }
 
 /// 原本と書庫の写しを組に置き、目録の断片を返す。
@@ -150,7 +153,7 @@ fn copy_tree(
 
     let mut current = Vec::new();
     for (path, from) in found.unwrap_or_default() {
-        if let Some((size, sha256)) = digest_if_present(&from)? {
+        if let Some((size, sha256)) = digest_if_present(&from, stage.stop)? {
             current.push((FileEntry { path, size, sha256 }, from));
         }
     }
@@ -177,7 +180,7 @@ fn copy_tree(
             continue;
         }
         let to = target.join(&entry.path);
-        if holds(&to, &entry)? {
+        if holds(&to, &entry, stage.stop)? {
             files.push(entry);
             continue;
         }
@@ -190,7 +193,7 @@ fn copy_tree(
             let old = dir.join(&entry.path);
             // 前の組の中で壊れたものは共有せず、元の置き場から写し直す
             if known.get(entry.path.as_str()) == Some(&&entry)
-                && holds(&old, &entry)?
+                && holds(&old, &entry, stage.stop)?
                 && (stage.link)(&old, &to).is_ok()
             {
                 files.push(entry);
@@ -198,7 +201,7 @@ fn copy_tree(
             }
         }
         // 目録には実際に写した中身を載せる。歩いた後に消えたものは、この回には無い
-        if let Some((size, sha256)) = copy_if_present(&from, &to)? {
+        if let Some((size, sha256)) = copy_if_present(&from, &to, stage.stop)? {
             files.push(FileEntry {
                 size,
                 sha256,
@@ -340,6 +343,17 @@ fn walk(root: &Path, skipped: &mut Skipped) -> io::Result<Option<BTreeMap<String
     Ok(Some(found))
 }
 
+/// ファイルかリンクを消す。リンクの先には触らない（Windows のフォルダへのリンクは `remove_file` で消せない）。
+pub(super) fn remove_entry(path: &Path) -> io::Result<()> {
+    fs::remove_file(path).or_else(|error| {
+        if fs::symlink_metadata(path)?.file_type().is_symlink() {
+            fs::remove_dir(path)
+        } else {
+            Err(error)
+        }
+    })
+}
+
 /// 組のフォルダの下の、`keep` に無いファイルを消す。
 fn prune(dir: &Path, keep: &HashSet<PathBuf>) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
@@ -348,7 +362,7 @@ fn prune(dir: &Path, keep: &HashSet<PathBuf>) -> io::Result<()> {
         if entry.file_type()?.is_dir() {
             prune(&path, keep)?;
         } else if !keep.contains(&path) {
-            fs::remove_file(path)?;
+            remove_entry(&path)?;
         }
     }
     Ok(())
@@ -357,12 +371,16 @@ fn prune(dir: &Path, keep: &HashSet<PathBuf>) -> io::Result<()> {
 /// 大きさと SHA-256。読みながら数える。
 fn digest(
     mut from: impl Read,
+    stop: &StopSignal,
     mut to: impl FnMut(&[u8]) -> io::Result<()>,
 ) -> io::Result<(u64, String)> {
     let mut hasher = Sha256::new();
     let mut buffer = vec![0; BUFFER_BYTES];
     let mut size = 0_u64;
     loop {
+        if stop.is_requested() {
+            return Err(io::Error::other("サーバが止まる"));
+        }
         let read = match from.read(&mut buffer) {
             Ok(0) => break,
             Ok(read) => read,
@@ -384,25 +402,25 @@ fn open_if_present(path: &Path) -> io::Result<Option<File>> {
     }
 }
 
-fn digest_if_present(path: &Path) -> io::Result<Option<(u64, String)>> {
+fn digest_if_present(path: &Path, stop: &StopSignal) -> io::Result<Option<(u64, String)>> {
     open_if_present(path)?
-        .map(|file| digest(file, |_| Ok(())))
+        .map(|file| digest(file, stop, |_| Ok(())))
         .transpose()
 }
 
 /// そこに普通のファイルがあり、大きさと SHA-256 が目録と合う。
-fn holds(path: &Path, entry: &FileEntry) -> io::Result<bool> {
+fn holds(path: &Path, entry: &FileEntry, stop: &StopSignal) -> io::Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(m) if m.is_file() && m.len() == entry.size => {}
         Ok(_) => return Ok(false),
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(e),
     }
-    Ok(digest_if_present(path)?.is_some_and(|(_, sha256)| sha256 == entry.sha256))
+    Ok(digest_if_present(path, stop)?.is_some_and(|(_, sha256)| sha256 == entry.sha256))
 }
 
 /// 新しいファイルへ写してディスクに落とし、写した大きさと SHA-256 を返す。元が無ければ `None`。
-fn copy_if_present(from: &Path, to: &Path) -> io::Result<Option<(u64, String)>> {
+fn copy_if_present(from: &Path, to: &Path, stop: &StopSignal) -> io::Result<Option<(u64, String)>> {
     let Some(source) = open_if_present(from)? else {
         return Ok(None);
     };
@@ -414,7 +432,7 @@ fn copy_if_present(from: &Path, to: &Path) -> io::Result<Option<(u64, String)>> 
         options.mode(0o600);
     }
     let mut target = options.open(to)?;
-    let written = digest(source, |chunk| target.write_all(chunk))?;
+    let written = digest(source, stop, |chunk| target.write_all(chunk))?;
     target.sync_all()?;
     Ok(Some(written))
 }

@@ -4,8 +4,10 @@
 //! 状態の記録 `status.json` と組の置き場の目録を読むだけで、何も書かない。
 //! 返すのは時刻・数・大きさと閉じた語だけ（場所・ファイルの名前・誤りの本文は欄に無い）。
 
+use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use axum::{extract::State, Json};
 use chrono::{DateTime, Utc};
@@ -14,11 +16,27 @@ use sqlx::PgPool;
 
 use super::files::tree_bytes;
 use super::plan::{SetKind, DEFAULT_MARK};
-use super::run::{scan_place, BackupConfig, LastFailure, PlaceAt, RetentionSkipped, StatusRecord};
+use super::run::{
+    place_of, set_folders, BackupConfig, LastFailure, ManifestStamp, PlaceAt, RetentionSkipped,
+    StatusRecord,
+};
 use crate::update_status::{read_bounded, ReadFileError};
 
 /// これより大きい状態の記録は読まない。
 const MAX_STATUS_JSON_BYTES: usize = 1024 * 1024;
+
+/// 数えた組の大きさの控え。組は取れた後に変わらないので、目録が書き換わらない限り数え直さない。
+/// 同時の要求は 1 つずつ数える（同じ組を重ねて歩かない。code.md R31）。
+pub(super) type SizeCache = Arc<tokio::sync::Mutex<HashMap<PathBuf, Counted>>>;
+
+/// 1 つの組を数えた結果。
+#[derive(Debug, Clone)]
+pub(super) struct Counted {
+    stamp: ManifestStamp,
+    /// 目録の置き場の印。目録が読めなければ `None`（数えない）。
+    place: Option<String>,
+    bytes: u64,
+}
 
 /// 状態の口の応答（欄と語は spec「バックアップの状態を、画面のログインが要る口とログで読める」）。
 #[derive(Debug, Default, Serialize, utoipa::ToSchema)]
@@ -76,7 +94,8 @@ pub async fn get(State(app): State<crate::App>) -> Json<BackupStatus> {
         return Json(BackupStatus::default());
     };
     let missing_archive_copies = missing_archive_copies(&app.pool).await;
-    let mut status = tokio::task::spawn_blocking(move || read_places(&config))
+    let mut sizes = config.sizes.clone().lock_owned().await;
+    let mut status = tokio::task::spawn_blocking(move || read_places(&config, &mut sizes))
         .await
         .unwrap_or_else(|_| {
             tracing::warn!(
@@ -90,7 +109,7 @@ pub async fn get(State(app): State<crate::App>) -> Json<BackupStatus> {
 }
 
 /// 状態の記録と組の置き場から分かる欄。
-fn read_places(config: &BackupConfig) -> BackupStatus {
+fn read_places(config: &BackupConfig, sizes: &mut HashMap<PathBuf, Counted>) -> BackupStatus {
     let record = read_record(config);
     BackupStatus {
         last_success: record.last_success.map(|last| BackupSuccess {
@@ -107,6 +126,7 @@ fn read_places(config: &BackupConfig) -> BackupStatus {
             [Some(config.default_place()), config.readable_chosen()]
                 .into_iter()
                 .flatten(),
+            sizes,
         ),
         retention_skipped: record.retention_skipped,
         missing_archive_copies: None,
@@ -135,17 +155,27 @@ fn read_record(config: &BackupConfig) -> StatusRecord {
 
 /// 置き場の、今の印を持つ目録のある組の数と、そのファイルの大きさの和。
 /// 数えている間に消えた組と読めない組は含めない。
-fn count_sets(places: impl Iterator<Item = PlaceAt>) -> BackupSets {
+fn count_sets(
+    places: impl Iterator<Item = PlaceAt>,
+    sizes: &mut HashMap<PathBuf, Counted>,
+) -> BackupSets {
     let mut sets = BackupSets::default();
+    // 消えた組の控えは残さない
+    let mut known = std::mem::take(sizes);
     for at in places {
-        count_place(&at, &mut sets);
+        count_place(&at, &mut known, sizes, &mut sets);
     }
     sets
 }
 
-fn count_place(at: &PlaceAt, sets: &mut BackupSets) {
-    let scan = match scan_place(at) {
-        Ok(scan) => scan,
+fn count_place(
+    at: &PlaceAt,
+    known: &mut HashMap<PathBuf, Counted>,
+    sizes: &mut HashMap<PathBuf, Counted>,
+    sets: &mut BackupSets,
+) {
+    let folders = match set_folders(&at.dir) {
+        Ok(folders) => folders,
         Err(e) => {
             if e.kind() != io::ErrorKind::NotFound {
                 tracing::warn!(kind = "backup_sets_unreadable", "組の置き場を読めない");
@@ -153,14 +183,30 @@ fn count_place(at: &PlaceAt, sets: &mut BackupSets) {
             return;
         }
     };
-    for set in scan.sets {
-        match tree_bytes(&at.dir.join(set.name.as_str())) {
-            Ok(bytes) => {
-                sets.count += 1;
-                sets.bytes = sets.bytes.saturating_add(bytes);
+    for (dir, stamp) in folders {
+        let counted = match known.remove(&dir).filter(|counted| counted.stamp == stamp) {
+            Some(counted) => counted,
+            None => {
+                let place = place_of(&dir);
+                let mine = place.as_ref() == Some(&at.mark);
+                match if mine { tree_bytes(&dir) } else { Ok(0) } {
+                    Ok(bytes) => Counted {
+                        stamp,
+                        place,
+                        bytes,
+                    },
+                    Err(_) => {
+                        tracing::warn!(kind = "backup_sets_unreadable", "組の大きさを読めない");
+                        continue;
+                    }
+                }
             }
-            Err(_) => tracing::warn!(kind = "backup_sets_unreadable", "組の大きさを読めない"),
+        };
+        if counted.place.as_ref() == Some(&at.mark) {
+            sets.count += 1;
+            sets.bytes = sets.bytes.saturating_add(counted.bytes);
         }
+        sizes.insert(dir, counted);
     }
 }
 

@@ -89,6 +89,8 @@ fn run_windows_service() -> u32 {
     if end.needs_log() {
         service::log_startup_refusal("service_startup");
     }
+    // 止まらない仕事（応答の無いドライブの読み書きなど）を、サービスの停止が待ち続けない（ST30 code.md R23）
+    runtime.shutdown_timeout(std::time::Duration::from_secs(10));
     end.exit_code()
 }
 

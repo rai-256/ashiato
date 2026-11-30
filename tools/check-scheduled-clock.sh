@@ -34,8 +34,18 @@ fi
 BACKUP_DIR=${BACKUP_SCHEDULE_DIR:-crates/server/src/backup}
 [ -d "$BACKUP_DIR" ] || { echo "  NG $BACKUP_DIR が無い"; exit 1; }
 wall='::now\b|SystemTime|UNIX_EPOCH|now_utc|now_local'
-backup_hits=$( { grep -nE "$wall" "$BACKUP_DIR"/*.rs || true; grep -niE "$sql" "$BACKUP_DIR"/*.rs || true; } \
-  | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' | grep -v 'wall-clock-ok:' | sort -u || true)
+mapfile -d '' -t backup_files < <(find "$BACKUP_DIR" -name '*.rs' -type f -print0 | sort -z)
+# 1 つも見ていないのに「OK」と言わない（code.md R20）
+(( ${#backup_files[@]} > 0 )) || { echo "  NG $BACKUP_DIR に *.rs が無い（何も見ていない）"; exit 1; }
+scan() { # grep の引数（無いのは 1。読めないなど 2 は落とす）
+  local rc=0
+  grep -nH "$@" "${backup_files[@]}" || rc=$?
+  (( rc <= 1 )) || { echo "  NG $BACKUP_DIR を読めない（grep rc=$rc）" >&2; return 1; }
+}
+wall_hits=$(scan -E "$wall")
+sql_backup_hits=$(scan -iE "$sql")
+backup_hits=$(printf '%s\n%s\n' "$wall_hits" "$sql_backup_hits" |
+  grep -vE '^([^:]+:[0-9]+:[[:space:]]*//|$)' | grep -v 'wall-clock-ok:' | sort -u || true)
 if [ -n "$backup_hits" ]; then
   echo "$backup_hits" | sed 's/^/  NG /'
   echo "バックアップの予定が壁時計を読んでいる（差し込んだ時計を使う）: $BACKUP_DIR"

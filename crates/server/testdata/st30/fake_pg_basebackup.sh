@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 # 偽の pg_basebackup（ST30 の試験）。呼ばれた名前（試験ごとの symlink）の隣のファイルで振る舞いを変える:
-#   mode     ok（既定）/ copy-fail / no-summaries（増分だけ断る）
+#   mode     ok（既定）/ copy-fail / hang（終わらない）/ no-summaries（増分だけ断る）
 #   end_lsn  backup_manifest に書く終わりの位置（既定 0/0）
 #   during   DB を写している間に置かれるファイルの場所
 #   stderr   copy-fail のときに標準エラーと標準出力へ出す本文
@@ -18,6 +18,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+if [ "$mode" = hang ]; then exec sleep 300; fi
 if [ "$mode" = copy-fail ]; then
   echo "pg_basebackup: error: connection to server failed" >&2
   if [ -f "$dir/stderr" ]; then cat "$dir/stderr" >&2; cat "$dir/stderr"; fi

@@ -471,18 +471,30 @@ pub fn count_round(
     last_seq: &BTreeMap<String, u64>,
 ) {
     let skip = clock_skip(round_at, previous);
-    let jumped_from = previous.filter(|_| skip == Some(RetentionSkip::ClockAhead));
-    if let Some(previous) = jumped_from {
-        let excess = round_at - previous - CLOCK_AHEAD_LIMIT;
-        for jump in jumps.iter_mut() {
-            jump.counting_from += excess;
-        }
+    count_kept(jumps, previous, round_at);
+    if let Some(previous) = previous.filter(|_| skip == Some(RetentionSkip::ClockAhead)) {
         jumps.push(ClockJump {
             at: round_at,
             previous,
             counting_from: round_at,
             last_seq: last_seq.clone(),
         });
+    }
+}
+
+/// この回を、もう残している件（この回より前の時計が先へ進んだ回）にだけ数える: 飛んだ間は 2 日とだけ数え、
+/// 1 日目より前に戻っていればこの回の日から数え直し、30 日を数え終えた件を外す。
+pub fn count_kept(
+    jumps: &mut Vec<ClockJump>,
+    previous: Option<DateTime<Utc>>,
+    round_at: DateTime<Utc>,
+) {
+    let skip = clock_skip(round_at, previous);
+    if let Some(previous) = previous.filter(|_| skip == Some(RetentionSkip::ClockAhead)) {
+        let excess = round_at - previous - CLOCK_AHEAD_LIMIT;
+        for jump in jumps.iter_mut() {
+            jump.counting_from += excess;
+        }
     }
     let today = japan_date(round_at);
     for jump in jumps.iter_mut() {

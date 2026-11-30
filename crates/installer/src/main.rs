@@ -737,11 +737,16 @@ fn discard_stale_temporary_database(layout: &layout::Layout, trace: bool) -> Res
 
 /// 対話の利用者を、一時の `ident_file` に書くバイト列にする。表せない名前はここで止まる（D9）。
 fn temporary_ident_bytes() -> Result<Vec<u8>, String> {
+    console::repair_ident_bytes(&invoking_account()?)
+}
+
+/// 実行した利用者の名前（`whoami`）。
+fn invoking_account() -> Result<String, String> {
     let account = whoami(&[])?.trim().to_owned();
     if account.is_empty() {
         return Err("実行した利用者を読めない".into());
     }
-    console::repair_ident_bytes(&account)
+    Ok(account)
 }
 
 /// 写しの役割の合言葉が設定に無ければ作って書き、設定にある値を返す（DB を触る前。D25（仮））。
@@ -790,16 +795,15 @@ fn ensure_backup_sets(layout: &layout::Layout, invoking: &str, trace: bool) -> R
     run(&acl.grant, trace)?;
     let directory = Path::new(layout.backup_sets_dir);
     let made = match fs::create_dir(directory) {
-        Ok(()) => Ok(true),
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
-        Err(error) => Err(format!("バックアップの置き場を作れない: {error}")),
-    }
-    .and_then(|created| {
-        ensure_real_directory(directory)?;
-        if created {
-            run(&acl.own, trace)?;
+        Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+            Err(format!("バックアップの置き場を作れない: {error}"))
         }
-        Ok(())
+        _ => Ok(()),
+    }
+    .and_then(|()| {
+        ensure_real_directory(directory)?;
+        // 作った直後に止まった回の置き場も、走らせ直しで管理者の持ち物にそろえる（code.md R29）
+        run(&acl.own, trace)
     });
     // 作れなくても、足した権限は外す
     let revoked = run(&acl.revoke, trace);
@@ -814,8 +818,15 @@ fn configure_backup_database(
     owner: &str,
     trace: bool,
 ) -> Result<(), String> {
-    // 何かを止める・書く前に、利用者の名前を表せるかを見る
-    let ident_bytes = temporary_ident_bytes()?;
+    // 何かを止める・書く前に、利用者の名前を表せるかを見る。表せなければ何も触らずに続ける
+    // （動いている PC の更新を、バックアップの役割のために落とさない。D56（仮）。code.md R25）
+    let ident_bytes = match console::repair_ident_bytes(&invoking_account()?) {
+        Ok(bytes) => bytes,
+        Err(reason) => {
+            terminal_line(&backup_setup::skipped_notice(&reason), true);
+            return Ok(());
+        }
+    };
     let server_was_running = service_running(layout.server_service);
     let result = run_backup_database_steps(layout, invoking, owner, &ident_bytes, trace);
     if result.is_err() {
@@ -3307,11 +3318,12 @@ fn clean_up_backup_place(steps: &[backup_dir::Cleanup]) {
 /// この回に作ったものだけを消して断る（D37（仮））。
 fn prepare_backup_place(
     layout: &layout::Layout,
-    folder: &str,
+    selected: &backup_dir::SelectedFolder,
     owner: &str,
     invoking: &str,
     trace: bool,
 ) -> Result<ChosenSets, String> {
+    let folder = selected.resolved();
     let path = backup_dir::chosen_sets_dir(layout, folder);
     let allow = backup_dir::sets_write_acl_command(layout, &path, owner, invoking);
     let mut created = Vec::new();
@@ -3319,8 +3331,19 @@ fn prepare_backup_place(
         .into_iter()
         .try_for_each(|directory| {
             if !present(Path::new(&directory)) {
-                fs::create_dir(&directory)
-                    .map_err(|error| format!("{directory} を作れない: {error}"))?;
+                // 組の置き場は、作るときから権限を付ける（code.md R21）
+                if directory == path {
+                    run(
+                        &backup_dir::create_sets_command(layout, &directory, owner),
+                        false,
+                    )
+                    .map_err(|error| {
+                        format!("{}: {directory}（{error}）", backup_dir::ACL_REFUSED)
+                    })?;
+                } else {
+                    fs::create_dir(&directory)
+                        .map_err(|error| format!("{directory} を作れない: {error}"))?;
+                }
                 created.push(directory);
             }
             Ok::<_, String>(())
@@ -3337,8 +3360,12 @@ fn prepare_backup_place(
     }
     let creator = created.contains(&path).then_some(invoking);
     let read_back = (|| {
-        read_output(&backup_dir::sets_acl_command(layout, &path, owner, creator))?;
         let default = read_output(&backup_dir::describe_acl_command(layout.backup_sets_dir))?;
+        if !created.contains(&path) {
+            let existing = read_output(&backup_dir::describe_acl_command(&path))?;
+            backup_dir::check_existing_acl(&default, &existing)?;
+        }
+        read_output(&backup_dir::sets_acl_command(layout, &path, owner, creator))?;
         let chosen = match test_hook!("BACKUP_ACL") {
             Some(value) => value,
             None => read_output(&backup_dir::describe_acl_command(&path))?,
@@ -3369,26 +3396,37 @@ fn prepare_backup_place(
     })
 }
 
-/// 書き換える前の置き場の印。
-enum MarkBefore {
-    /// 印に触れる前に断った。
-    Untouched,
-    /// 印は無かった。
-    Absent,
-    /// 前の印の中身。
-    Was(Vec<u8>),
+/// 組の置き場の中身（印を書く前）。
+fn place_contents(path: &str) -> Result<backup_dir::PlaceContents, String> {
+    let empty = fs::read_dir(path)
+        .map_err(|error| format!("組の置き場を読めない: {error}"))?
+        .next()
+        .is_none();
+    let mark = Path::new(path).join(backup_dir::PLACE_MARK);
+    Ok(backup_dir::PlaceContents {
+        empty,
+        has_mark: fs::symlink_metadata(mark).is_ok_and(|m| m.file_type().is_file()),
+    })
 }
 
-/// 置き場の印を新しく書く。書きの権限は書く間だけ足し、書けなくても外す。この回に作った置き場は、権限を
-/// 絞った後も空のはず（絞る前に置かれた物があれば、中の権限が残りうるので使わない）。
+/// 置き場の印を新しく書く。書きの権限は書く間だけ足し、書けなくても外す。中身が
+/// [`backup_dir::check_contents`] を通らなければ、印に触れずに断る。
 /// 書き換える前の印を `before` に残す。後で断るとき戻すため（code.md R9）。
 fn write_place_mark(
     place: &ChosenSets,
     id: &str,
-    before: &mut MarkBefore,
+    before: &mut backup_dir::MarkBefore,
     trace: bool,
 ) -> Result<(), String> {
+    use backup_dir::MarkBefore;
     run(&place.allow, false)?;
+    let checked = place_contents(&place.path).and_then(|contents| {
+        backup_dir::check_contents(place.created.contains(&place.path), contents)
+    });
+    if let Err(error) = checked {
+        run(&place.acl, false)?;
+        return Err(error);
+    }
     let mark = Path::new(&place.path).join(backup_dir::PLACE_MARK);
     match fs::read(&mark) {
         Ok(bytes) => *before = MarkBefore::Was(bytes),
@@ -3398,30 +3436,18 @@ fn write_place_mark(
             return Err(format!("置き場の印を読めない: {error}"));
         }
     }
-    let empty_if_created = if place.created.contains(&place.path) {
-        fs::read_dir(&place.path)
-            .map_err(|error| format!("組の置き場を読めない: {error}"))
-            .and_then(|mut entries| match entries.next() {
-                None => Ok(()),
-                Some(_) => Err("作った組の置き場に知らないファイルがあるので止めます".to_owned()),
-            })
-    } else {
-        Ok(())
-    };
-    let written = empty_if_created.and_then(|()| {
-        match fs::remove_file(&mark) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-            _ => fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&mark)
-                .and_then(|mut file| {
-                    file.write_all(&backup_dir::mark_json(id))?;
-                    file.sync_all()
-                }),
-        }
-        .map_err(|error| format!("置き場の印を書けない: {error}"))
-    });
+    let written = match fs::remove_file(&mark) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&mark)
+            .and_then(|mut file| {
+                file.write_all(&backup_dir::mark_json(id))?;
+                file.sync_all()
+            }),
+    }
+    .map_err(|error| format!("置き場の印を書けない: {error}"));
     let restored = run(&place.acl, false);
     written.and(restored)?;
     if trace {
@@ -3449,13 +3475,12 @@ fn select_backup_dir(
     };
     let temporary = TemporaryWrite::grant(layout, invoking, trace)?;
     let settings = read_settings(&settings_path)?;
-    if let Some((folder, resolved)) = &folder {
-        // 組に写す元の置き場と重なる場所は、何も作る前に断る（code.md R11）
-        backup_dir::check_sources(folder, &settings)?;
-        backup_dir::check_sources(resolved, &settings)?;
-    }
+    // 組に写す元の置き場と重なる場所は、何も作る前に断る（code.md R11）
+    let folder = folder
+        .map(|(folder, resolved)| backup_dir::SelectedFolder::check(folder, resolved, &settings))
+        .transpose()?;
     let place = match &folder {
-        Some((_, resolved)) => {
+        Some(selected) => {
             let owner = match settings["ASHIATO_OWNER_SID"].as_str() {
                 Some(owner) if backup_dir::is_sid(owner) => owner.to_owned(),
                 _ => owner_from_state_acl(layout)?,
@@ -3463,12 +3488,12 @@ fn select_backup_dir(
             // 比べる相手（既定の置き場）が無ければ作る
             ensure_backup_sets(layout, invoking, trace)?;
             Some(prepare_backup_place(
-                layout, resolved, &owner, invoking, trace,
+                layout, selected, &owner, invoking, trace,
             )?)
         }
         None => None,
     };
-    let mut mark_before = MarkBefore::Untouched;
+    let mut mark_before = backup_dir::MarkBefore::Untouched;
     let replaced = run(
         &commands::stop_service_and_wait_command(layout.server_service),
         trace,
@@ -3480,46 +3505,39 @@ fn select_backup_dir(
         }
         let chosen = folder
             .as_ref()
-            .map(|(folder, _)| (folder.as_str(), id.as_str()));
+            .map(|selected| (selected.folder(), id.as_str()));
         write_settings(&settings_path, &backup_dir::with_chosen(&settings, chosen))
     });
     if let Err(error) = replaced {
         if let Some(place) = &place {
-            let failed = |before| {
-                backup_dir::failed_mark_steps(
-                    &place.created,
-                    &place.path,
-                    &place.allow,
-                    &place.acl,
-                    before,
-                )
-            };
-            clean_up_backup_place(&match &mark_before {
-                MarkBefore::Untouched => {
-                    backup_dir::cleanup_steps(&place.created, &place.path, &place.allow)
-                }
-                MarkBefore::Absent => failed(None),
-                MarkBefore::Was(bytes) => failed(Some(bytes)),
-            });
+            clean_up_backup_place(&backup_dir::refused_steps(
+                &place.created,
+                &place.path,
+                &place.allow,
+                &place.acl,
+                &mark_before,
+            ));
         }
         if let Err(restart) = ensure_running(layout.server_service, trace) {
             terminal_line(&format!("サーバを起こし直せない: {restart}"), true);
         }
         return Err(error);
     }
-    temporary.finish(trace)?;
+    // 一時の書きを外せなくても、設定は書き終えているのでサーバは必ず起こし直す（code.md R30）
+    let finished = temporary.finish(trace);
     ensure_running(layout.server_service, trace)?;
+    finished?;
     if !wait_for_port(layout.server_port, Duration::from_secs(180)) {
         return Err("置き場を選んだ後にサーバが起きない".into());
     }
     let same_drive = folder
         .as_ref()
-        .is_some_and(|(_, resolved)| backup_dir::same_drive(layout.state_dir, resolved));
+        .is_some_and(|selected| backup_dir::same_drive(layout.state_dir, selected.resolved()));
     terminal_line(
         &backup_dir::result_message(
             layout,
             backup_dir::previous_folder(&settings),
-            folder.as_ref().map(|(folder, _)| folder.as_str()),
+            folder.as_ref().map(backup_dir::SelectedFolder::folder),
             same_drive,
         ),
         false,

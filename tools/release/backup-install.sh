@@ -395,6 +395,13 @@ with_settings_write() {
   icacls.exe "$(win "$STATE/settings")" /reset /L >/dev/null
   return "$rc"
 }
+set_setting() { # 鍵 値
+  PY -c 'import json,sys
+path, key, value = sys.argv[1:4]
+settings = json.load(open(path, encoding="utf-8"))
+settings[key] = value
+json.dump(settings, open(path, "w", encoding="utf-8"), indent=2)' "$SETTINGS" "$1" "$2"
+}
 delete_setting() {
   PY -c 'import json,sys
 path, key = sys.argv[1:3]
@@ -636,6 +643,9 @@ check_service_takes_a_set() {
   [[ -f "$restored/PG_VERSION" && -f "$restored/global/pg_control" ]] || die '組み直した DB の置き場が揃っていない'
 }
 
+owner_of() {
+  powershell.exe -NoProfile -NonInteractive -Command "(Get-Acl -LiteralPath '$(win "$1")').GetOwner([System.Security.Principal.SecurityIdentifier]).Value" | tr -d '\r'
+}
 acl_of() { acl_lines "$(cd "$1" && icacls.exe . 2>/dev/null)" .; }
 
 # ---------------------------------------------------------------------------
@@ -738,7 +748,7 @@ duplicate_default_set() {
 
 # $1 = 試験の新 zip（check_service_takes_a_set が使ったインストールの上で走らせる）
 check_backup_dir() {
-  local out="$WORK/backup-dir.out" e f x before pid output old_mark new_mark directory me set_dir keys default_sets
+  local out="$WORK/backup-dir.out" e f x media before pid output old_mark new_mark directory me set_dir keys default_sets
   unpack "$1" new
   e="$(sets_of "$DRIVE_E")"
   f="$(sets_of "$DRIVE_F")"
@@ -801,8 +811,12 @@ check_backup_dir() {
   assert_equal "$(sets_fingerprint "$e")" "$before" '選び直した置き場の前の組'
 
   keys="$(chosen_keys)"
+  icacls.exe "$(win "$SETS")" /setowner "$me" /L >/dev/null || die '既定の置き場の持ち主を替えられない'
+  [[ "$(owner_of "$SETS")" != S-1-5-32-544 ]] || die '既定の置き場の持ち主が替わっていない'
   must_setup '置き場を選んだ後の走らせ直し' "$out" install ASHIATO_SETUP_TEST_TRACE=1
   wait_healthz
+  # 作った直後に止まって持ち主が管理者に替わらなかった既定の置き場も、走らせ直しで替わる（code.md R29）
+  assert_equal "$(owner_of "$SETS")" S-1-5-32-544 '走らせ直しの後の既定の置き場の持ち主'
 
   echo '== Scenario: 走らせ直しても、選んだ置き場の設定は変わらない'
   assert_equal "$(chosen_keys)" "$keys" '走らせ直しの後の選んだ置き場と印'
@@ -818,6 +832,25 @@ check_backup_dir() {
   refuse_choose 'この置き場には権限を付けられない' "$DRIVE_E:\\mismatch" 'ASHIATO_SETUP_TEST_BACKUP_ACL=D:(A;;FA;;;WD)'
   [[ ! -e "$DRIVE_E:/mismatch/ashiato-backups" ]] || die '断った置き場に ashiato-backups が残った'
   [[ -d "$DRIVE_E:/mismatch" ]] || die '前からあったフォルダが消えた'
+
+  # 権限の緩い（ほかの利用者が物を置けた）前からある置き場は、2 回続けて走らせても断り、中に触らない（code.md R21）
+  mkdir -p "$DRIVE_E:/loose/ashiato-backups/sets/20260101T000000Z-full.part"
+  echo '{"id":"x"}' >"$DRIVE_E:/loose/ashiato-backups/sets/place.json"
+  icacls.exe "$DRIVE_E:\\loose\\ashiato-backups\\sets" /setowner '*S-1-5-32-544' /L >/dev/null
+  before="$(sets_fingerprint "$DRIVE_E:/loose/ashiato-backups/sets")"
+  refuse_choose 'この置き場には権限を付けられない' "$DRIVE_E:\\loose"
+  refuse_choose 'この置き場には権限を付けられない' "$DRIVE_E:\\loose"
+  assert_equal "$(sets_fingerprint "$DRIVE_E:/loose/ashiato-backups/sets")" "$before" '断った緩い置き場の中身'
+  assert_equal "$(mark_of "$DRIVE_E:/loose/ashiato-backups/sets")" x '断った緩い置き場の印'
+
+  # 写す元の置き場と重なるフォルダは断り、何も作らない（code.md R11・R19）
+  media="$(json_get "$SETTINGS" ASHIATO_MEDIA_DIR)"
+  mkdir -p "$DRIVE_E:/photos"
+  with_settings_write set_setting ASHIATO_MEDIA_DIR "$DRIVE_E:\\photos"
+  refuse_choose '原本の置き場と重なる場所は選べません' "$DRIVE_E:\\photos\\keep"
+  [[ ! -e "$DRIVE_E:/photos/keep" ]] || die '断った、写す元と重なる置き場が作られた'
+  if [[ -n "$media" ]]; then with_settings_write set_setting ASHIATO_MEDIA_DIR "$media"
+  else with_settings_write delete_setting ASHIATO_MEDIA_DIR; fi
 
   echo '== Scenario: ネットワークの場所と、状態の置き場の中は選ばせない'
   refuse_choose 'ネットワークの場所は選べません' '\\nas\keep'

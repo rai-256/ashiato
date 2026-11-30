@@ -81,9 +81,9 @@ pub(crate) async fn watch(
         clock,
         booted_at,
     };
-    let mut write_tested = None;
+    let mut seen = Seen::default();
     loop {
-        schedule.review(&mut failures, &mut write_tested).await;
+        schedule.review(&mut failures, &mut seen).await;
         reviewed();
         tokio::time::sleep(POLL).await;
     }
@@ -91,6 +91,20 @@ pub(crate) async fn watch(
 
 /// 取らない判定の間に、選んだ置き場へ試しのファイルを書く間（code.md R12。D43（仮））。
 const WRITE_TEST_INTERVAL: chrono::TimeDelta = chrono::TimeDelta::hours(1);
+
+/// 取らない判定の間の試しのファイルを、書いてよい時か。
+fn write_test_due(last: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
+    last.is_none_or(|at| now < at || now - at >= WRITE_TEST_INTERVAL)
+}
+
+/// 見直しをまたいで覚えること。
+#[derive(Debug, Default)]
+struct Seen {
+    /// 最後に試しのファイルを書いた時刻。
+    write_tested: Option<DateTime<Utc>>,
+    /// 最後に「今日の組がある」と分かった時刻と、そのとき組を書くはずだった置き場。
+    done: Option<(DateTime<Utc>, Place)>,
+}
 
 /// 見直し 1 回に要るもの。
 struct Schedule {
@@ -146,7 +160,10 @@ async fn survey(config: BackupConfig) -> Option<Survey> {
 
 impl Schedule {
     /// 今取るかを決め、取るなら 1 回取る。
-    async fn review(&self, failures: &mut Failures, write_tested: &mut Option<DateTime<Utc>>) {
+    async fn review(&self, failures: &mut Failures, seen: &mut Seen) {
+        if self.nothing_to_do(failures, seen).await {
+            return;
+        }
         let Some(survey) = survey(self.config.clone()).await else {
             tracing::warn!(kind = "backup_sets_unreadable", "組の置き場を読めない");
             return;
@@ -160,8 +177,7 @@ impl Schedule {
         let now = (self.clock)();
         let write_test = destination.place == Place::Chosen
             && (matches!(decision, Decision::Take(_))
-                || (write_tested
-                    .is_none_or(|at: DateTime<Utc>| now < at || now - at >= WRITE_TEST_INTERVAL)
+                || (write_test_due(seen.write_tested, now)
                     && matches!(
                         self.decide(
                             &survey,
@@ -174,7 +190,7 @@ impl Schedule {
                         Decision::Take(_)
                     )));
         if write_test {
-            *write_tested = Some(now);
+            seen.write_tested = Some(now);
             let config = self.config.clone();
             let Ok(probed) = tokio::task::spawn_blocking(move || config.destination(true)).await
             else {
@@ -185,7 +201,11 @@ impl Schedule {
         }
         let kind = match decision {
             Decision::Take(kind) => kind,
-            Decision::Wait(Wait::Running | Wait::NotYetDue | Wait::DoneToday) => return,
+            Decision::Wait(Wait::DoneToday) => {
+                seen.done = Some((now, destination.place));
+                return;
+            }
+            Decision::Wait(Wait::Running | Wait::NotYetDue) => return,
             Decision::Wait(wait) => {
                 // log-ok: wait は中身を持たない自分の列挙（待つ理由の名前だけ）
                 tracing::debug!(kind = "backup_waiting", reason = ?wait, "今は取らない");
@@ -207,6 +227,52 @@ impl Schedule {
         }
     }
 
+    /// 組の目録を読まなくても、今は取らないと分かる（目録は原本の一覧を全部持つので、毎分は読まない。
+    /// code.md R24）。読む・書くのは、置き場を選んでいて今日の組が既定の置き場にあるときの、選んだ置き場の印だけ。
+    async fn nothing_to_do(&self, failures: &mut Failures, seen: &Seen) -> bool {
+        // 試験の差し込みは、組がまだ無いことを置き場で見る
+        #[cfg(ashiato_test_build)]
+        if self.config.due_now {
+            return false;
+        }
+        let now = (self.clock)();
+        let only = |place| Destination {
+            place,
+            chosen_unavailable: place == Place::Default && self.config.chosen.is_some(),
+        };
+        // 今日の組は消えないので、同じ日のうちは見直さない。時計が戻ったら数え直す
+        let done = seen
+            .done
+            .filter(|(at, _)| *at <= now && japan_date(*at) == japan_date(now));
+        let waits = |place, failures: &mut Failures| {
+            matches!(
+                self.decide_from(&[], &[], only(place), failures),
+                Decision::Wait(_)
+            )
+        };
+        if self.config.chosen.is_none() {
+            return done.is_some() || waits(Place::Default, failures);
+        }
+        if matches!(done, Some((_, Place::Chosen))) {
+            return true;
+        }
+        // 外した外付けが戻っていれば、その日のうちに取るかを見る（D38）
+        let config = self.config.clone();
+        let Ok(assumed) =
+            tokio::task::spawn_blocking(move || config.destination(false).place).await
+        else {
+            return false;
+        };
+        match assumed {
+            Place::Default => done.is_some() || waits(Place::Default, failures),
+            // 書けなければ既定の置き場に取ることになるので、そちらも待つか、試しのファイルをまだ書かないとき
+            Place::Chosen => {
+                waits(Place::Chosen, failures)
+                    && (waits(Place::Default, failures) || !write_test_due(seen.write_tested, now))
+            }
+        }
+    }
+
     /// `destination` に取る前提の判定。
     fn decide(
         &self,
@@ -219,11 +285,22 @@ impl Schedule {
             Place::Chosen => &survey.chosen,
         };
         let other_taken = taken_elsewhere(destination, &survey.chosen, survey.last_success);
+        self.decide_from(sets, &other_taken, destination, failures)
+    }
+
+    /// 置き場の組 `sets` と、ほかに今日の組に数える時刻 `other_taken` からの判定。
+    fn decide_from(
+        &self,
+        sets: &[SetInfo],
+        other_taken: &[DateTime<Utc>],
+        destination: Destination,
+        failures: &mut Failures,
+    ) -> Decision {
         let decision = decide(&ScheduleInput {
             now: (self.clock)(),
             channel: self.config.channel,
             sets,
-            other_taken: &other_taken,
+            other_taken,
             booted_at: self.booted_at,
             // 見直しは順に 1 つずつなので、見直しの時に走っている回は無い
             running: false,
