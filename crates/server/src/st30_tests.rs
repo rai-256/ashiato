@@ -1603,7 +1603,15 @@ mod keep {
     async fn st30_keep_latest_chain_survives_a_long_stop() {
         let site = Site::new().await;
         let today = day("2026-12-04");
-        let laid = daily(&site, before(today, 50), before(today, 45));
+        // 木曜の完全と、金曜・土曜の増分（鎖は 1 つ）
+        let laid = daily(&site, before(today, 50), before(today, 48));
+        // 昨日も取りにいった（時計の守りで見送ると、最新の鎖を残す規則まで届かない。code.md R38）
+        let record = serde_json::json!({ "last_attempt": at_two(before(today, 1)) });
+        put(
+            &site.path("state/backups"),
+            "status.json",
+            record.to_string().as_bytes(),
+        );
         fill_drive(&site);
 
         assert_eq!(
@@ -1611,6 +1619,12 @@ mod keep {
             FailureReason::NoSpace
         );
 
+        assert_eq!(skipped(&site), None);
+        assert_eq!(
+            site.status().last_attempt,
+            Some(at_two(today)),
+            "保持の段まで進んでいない"
+        );
         assert_present(&site, &names(&laid, |_| true));
     }
 
@@ -3472,12 +3486,27 @@ mod status {
         let user = uuid::Uuid::new_v4();
         let copy = |name: &str| site.path("state/archive-copies").join(name);
         // (確認待ち, 目録の写しの中身のハッシュ, 確認待ちが中身のハッシュを持つか, 写しのファイルがあるか)
-        for (inner, hash, by_hash, present) in [
+        let pending = [
             ("kept-by-hash", Some("h1"), true, true),
             ("kept-by-archive", Some("h2"), false, true),
             ("removed", Some("h3"), true, false),
             ("not-listed", None, true, false),
-        ] {
+        ];
+        // 在るか確かめられない場所（長すぎる名前）も、在る写しの前と後に指す。在る写しが 1 つあれば数を
+        // 失わない（code.md R41）
+        let unknown = |hash: &'static str| {
+            sqlx::query(
+                "INSERT INTO core.archive_file
+                   (sha256, user_id, inner_path, stored_path, archive_sha256)
+                 VALUES ($1, $2, 'kept-by-archive', $3, 'archive')",
+            )
+            .bind(hash)
+            .bind(user)
+            .bind(copy(&"x".repeat(300)).display().to_string())
+            .execute(&db.owner)
+        };
+        unknown("h0").await.unwrap();
+        for (inner, hash, by_hash, present) in pending {
             sqlx::query(
                 "INSERT INTO core.archive_pending_shape
                    (user_id, sha256, inner_path, shape_hash, shape, file_sha256)
@@ -3507,9 +3536,16 @@ mod status {
             }
         }
 
+        unknown("h9").await.unwrap();
+
         let status = read(&app_of(&site, db.app.clone())).await;
 
         assert_eq!(status["missing_archive_copies"], 2);
+
+        // どの写しも在ると言えない件があれば、数えない
+        fs::remove_file(copy("h2")).unwrap();
+        let status = read(&app_of(&site, db.app.clone())).await;
+        assert_eq!(status["missing_archive_copies"], serde_json::Value::Null);
         let left: i64 = sqlx::query_scalar("SELECT count(*) FROM core.archive_pending_shape")
             .fetch_one(&db.owner)
             .await
@@ -3534,8 +3570,11 @@ mod place {
     use super::sched::{freeze, jst, Server};
     use super::status::{app_of, backup_lines, read};
     use super::{put, sha};
-    use crate::backup::plan::{SetKind, SetName, GIB};
-    use crate::backup::run::{run_once, scan_sets, CompletedSet, DriveSpace, FailureReason};
+    use crate::backup::plan::{Place, SetKind, SetName, GIB};
+    use crate::backup::run::{
+        clean_leftovers, finish, run_once, scan_sets, CompletedSet, DriveSpace, FailureReason,
+        PlaceAt,
+    };
 
     const FIRST: &str = "0123456789abcdef0123456789abcdef";
     const SECOND: &str = "fedcba9876543210fedcba9876543210";
@@ -4428,7 +4467,16 @@ mod place {
             before(today, 40),
             before(today, 10),
         );
+        // 選んだ置き場にも期限の切れた鎖がある（code.md R38）
+        let expired = lay_daily(&chosen, FIRST, 50, before(today, 50), before(today, 48));
         let new = lay_daily(&chosen, FIRST, 100, before(today, 9), before(today, 1));
+        // 記録が無いと、組の時刻の間から時計の飛びを数え直して古い鎖を残す
+        let record = json!({ "last_attempt": at_two(before(today, 1)) });
+        put(
+            &site.path("state/backups"),
+            "status.json",
+            record.to_string().as_bytes(),
+        );
 
         round_at(&site, at_two(today), SetKind::Incremental)
             .await
@@ -4436,6 +4484,7 @@ mod place {
 
         assert_absent(&site.sets_dir(), &names(&old, |d| d < before(today, 33)));
         assert_present(&site.sets_dir(), &names(&old, |d| d >= before(today, 33)));
+        assert_absent(&chosen, &names(&expired, |_| true));
         assert_present(&chosen, &names(&new, |_| true));
     }
 
@@ -4586,6 +4635,210 @@ mod place {
                 .kind,
             SetKind::Incremental
         );
+    }
+
+    // code.md R35: 戻した後の最初の回の記録を書けなければ、戻した印を残す（次の回も完全になる）
+    #[tokio::test]
+    async fn st30_place_restored_mark_stays_until_the_record_is_written() {
+        let site = Site::new().await;
+        choose(&site, "keep", FIRST);
+        round_at(&site, jst("2026-11-30T02:00:00"), SetKind::Full)
+            .await
+            .unwrap();
+        unplug(&site, "keep");
+        let mark = site.path("state/backups/restored");
+        put(&site.path("state/backups"), "restored", b"");
+        // 記録の書きかけの名前をフォルダで塞ぐ
+        let blocked = site.path("state/backups/status.json.tmp");
+        fs::create_dir(&blocked).unwrap();
+        round_at(&site, jst("2026-12-01T02:00:00"), SetKind::Incremental)
+            .await
+            .unwrap();
+        assert!(mark.exists(), "記録を書けなかったのに戻した印を消した");
+        fs::remove_dir(&blocked).unwrap();
+        plug(&site, "keep");
+
+        let back = round_at(&site, jst("2026-12-02T02:00:00"), SetKind::Incremental)
+            .await
+            .unwrap();
+
+        assert_eq!(back.manifest.kind, SetKind::Full);
+        assert_eq!(back.manifest.place, FIRST);
+        assert!(!mark.exists());
+    }
+
+    /// 選んだ置き場を、印の無い空の `ashiato-backups/sets` に替える（別の外付け・ほかの利用者）。
+    fn swap(site: &Site) {
+        unplug(site, "keep");
+        fs::create_dir_all(sets_under(site, "keep")).unwrap();
+    }
+
+    /// 試験の差し込みで、原本の段の手前で `change` を 1 回はさんで選んだ置き場に取る。
+    async fn changed_before_the_files(
+        site: &Site,
+        change: impl FnOnce(&Path),
+    ) -> Result<CompletedSet, FailureReason> {
+        let pause = site.path("pause");
+        let mut settings = site.settings();
+        settings.insert(
+            "ASHIATO_SERVER_TEST_BACKUP_PAUSE".to_owned(),
+            pause.display().to_string(),
+        );
+        let config = site.config_for(Channel::Official, &settings);
+        *site.now.lock().unwrap() = jst("2026-11-30T02:00:00");
+        let (pool, clock) = (site.pool.clone(), site.clock());
+        let round =
+            tokio::spawn(async move { run_once(&pool, &config, SetKind::Full, &clock).await });
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            while !pause.exists() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("組を書く途中で止まらない");
+        let written: PathBuf =
+            serde_json::from_slice(&fs::read(site.path("state/backups/writing.json")).unwrap())
+                .unwrap();
+        change(&written);
+        fs::remove_file(pause).unwrap();
+        round.await.unwrap()
+    }
+
+    // code.md R34: 印を見た後に置き場が替わっても、印の無い方には書かない。次の回は既定の置き場に取る
+    #[tokio::test]
+    async fn st30_place_swapped_before_the_copy_is_never_written() {
+        let site = Site::new().await;
+        put(&site.path("state/media"), "a.jpg", b"a");
+        choose(&site, "keep", FIRST);
+        let mut config = site.config();
+        let space = DriveSpace {
+            total: 1000 * GIB,
+            free: 900 * GIB,
+        };
+        let real = folder(&site, "keep");
+        let (away, sets) = (site.path("unplugged"), sets_under(&site, "keep"));
+        config.space = Arc::new(move |_: &Path| {
+            fs::rename(&real, &away).unwrap();
+            fs::create_dir_all(&sets).unwrap();
+            Some(space)
+        });
+        *site.now.lock().unwrap() = jst("2026-11-30T02:00:00");
+
+        let result = run_once(&site.pool, &config, SetKind::Full, &site.clock()).await;
+
+        assert_eq!(result.unwrap_err(), FailureReason::DbCopyFailed);
+        assert!(names_in(&sets_under(&site, "keep")).is_empty());
+        assert_eq!(snapshot(&sets_under(&site, "keep")), []);
+        assert_eq!(site.calls("pg_basebackup").len(), 0, "DB を写し始めた");
+
+        let next = round_at(&site, jst("2026-11-30T03:00:00"), SetKind::Full)
+            .await
+            .unwrap();
+        assert_eq!(next.manifest.place, "default");
+        assert_eq!(snapshot(&sets_under(&site, "keep")), []);
+    }
+
+    // code.md R34: DB を写している間に替わったら、替わった方に書けた写しを残さない
+    #[tokio::test]
+    async fn st30_place_swapped_during_the_copy_leaves_nothing_behind() {
+        let site = Site::new().await;
+        put(&site.path("state/media"), "a.jpg", b"a");
+        choose(&site, "keep", FIRST);
+
+        let result = changed_before_the_files(&site, |written| {
+            swap(&site);
+            // 替わった後に、道具が写しの残りを書いた形
+            put(written, "db/base", b"db");
+        })
+        .await;
+
+        assert_eq!(result.unwrap_err(), FailureReason::MediaCopyFailed);
+        assert_eq!(snapshot(&sets_under(&site, "keep")), []);
+    }
+
+    // code.md R34: 原本を写している間に替わったら、替わった方で組を終えない
+    #[tokio::test]
+    async fn st30_place_swapped_during_the_files_is_never_finished() {
+        let site = Site::new().await;
+        let at = PlaceAt {
+            place: Place::Chosen,
+            dir: choose(&site, "keep", FIRST),
+            mark: FIRST.to_owned(),
+        };
+        let set = round_at(&site, jst("2026-11-30T02:00:00"), SetKind::Full)
+            .await
+            .unwrap();
+        let name = SetName::new(jst("2026-12-01T02:00:00"), SetKind::Full);
+        let part = at.dir.join(format!("{}.part", name.as_str()));
+        swap(&site);
+        // 原本の段は、替わった方にもフォルダを作って書く
+        put(&part, "media/a.jpg", b"a");
+
+        finish(&at, &part, &name, &set.manifest).unwrap_err();
+
+        assert!(names_in(&at.dir).is_empty());
+    }
+
+    // code.md R36: 目録が一度「無い」と読めただけの取れた組は、消さない
+    #[tokio::test]
+    async fn st30_place_set_seen_once_without_its_manifest_is_not_removed() {
+        let site = Site::new().await;
+        let dir = choose(&site, "keep", FIRST);
+        let set = round_at(&site, jst("2026-11-30T02:00:00"), SetKind::Full)
+            .await
+            .unwrap();
+        let taken = dir.join(set.name.as_str());
+        let broken = dir.join("20260101T000000Z-full");
+        put(&broken, "db/x", b"x");
+        let at = |place| PlaceAt {
+            place,
+            dir: dir.clone(),
+            mark: FIRST.to_owned(),
+        };
+        let leftovers = [taken.clone(), broken.clone()];
+
+        // 印が読めない間は、どれも消さない
+        fs::rename(dir.join("place.json"), dir.join("aside")).unwrap();
+        clean_leftovers(&at(Place::Chosen), &leftovers, None).unwrap_err();
+        assert!(broken.exists());
+        fs::rename(dir.join("aside"), dir.join("place.json")).unwrap();
+
+        clean_leftovers(&at(Place::Chosen), &leftovers, None).unwrap();
+        assert!(taken.join("manifest.json").is_file(), "取れた組を消した");
+        assert!(!broken.exists());
+
+        put(&broken, "db/x", b"x");
+        clean_leftovers(&at(Place::Default), &leftovers, None).unwrap();
+        assert!(taken.join("manifest.json").is_file(), "取れた組を消した");
+        assert!(!broken.exists());
+    }
+
+    // code.md R34: 印が別の置き場のリンク越しに読めるだけの置き場には書かない
+    #[tokio::test]
+    async fn st30_place_mark_behind_a_link_is_unreachable() {
+        for link_folder in [true, false] {
+            let site = Site::new().await;
+            choose(&site, "keep", FIRST);
+            unplug(&site, "keep");
+            let real = site.path("unplugged/ashiato-backups/sets");
+            if link_folder {
+                std::os::unix::fs::symlink(site.path("unplugged"), folder(&site, "keep")).unwrap();
+            } else {
+                fs::create_dir_all(sets_under(&site, "keep")).unwrap();
+                std::os::unix::fs::symlink(
+                    real.join("place.json"),
+                    sets_under(&site, "keep").join("place.json"),
+                )
+                .unwrap();
+            }
+
+            let set = round_at(&site, jst("2026-11-30T02:00:00"), SetKind::Full)
+                .await
+                .unwrap();
+
+            assert_eq!(set.manifest.place, "default", "{link_folder}");
+            assert!(taken_in(&real).is_empty(), "{link_folder}");
+        }
     }
 
     // 置き場を替えた直後でも、原本の置き場が見えなくなっていれば「空」として取らない（D40（仮））

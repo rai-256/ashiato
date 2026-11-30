@@ -5,6 +5,7 @@
 use crate::commands::{self, SetupCommand};
 use crate::layout::Layout;
 use serde_json::Value;
+use std::process::Command;
 
 /// 写しを取るだけの役割（`REPLICATION` と `LOGIN`）。実行時の役割には複製の権限を与えない。
 pub const ROLE: &str = "ashiato_backup";
@@ -52,6 +53,16 @@ SELECT format('ALTER ROLE ashiato_backup LOGIN REPLICATION PASSWORD %L', :'backu
 /// 役割の SQL を流す `psql`（管理者で `postgres` の DB へ。SQL は標準入力）。
 pub fn role_command(layout: &Layout, port: u16) -> SetupCommand {
     commands::psql_command(layout, "127.0.0.1", port, "postgres")
+}
+
+/// 写しの役割の合言葉を渡して起こす `psql`。合言葉は環境変数だけに載せる（同じ PC のプロセス一覧に出さない）。
+pub fn with_role_password_env(command: &SetupCommand, password: &str) -> Command {
+    let mut process = Command::new(&command.program);
+    process
+        .args(&command.args)
+        .env(PASSWORD_ENV, password)
+        .env_remove("PGPASSFILE");
+    process
 }
 
 /// 走らせ直しと更新で、いまある DB に設定と役割を整える段。
@@ -209,8 +220,16 @@ mod tests {
         let settings = with_role_password(&json!({})).expect("足す");
         let password = password_of(&settings);
         let command = role_command(&layout::Layout::release(), 49152);
-        assert!(!command.line().contains(password));
-        assert!(!command.line().contains(PASSWORD_ENV));
+        // 実際に起こす形（合言葉を渡した後）の引数と環境を見る（code.md R40）
+        let process = with_role_password_env(&command, password);
+        let args: Vec<_> = process.get_args().map(|a| a.to_string_lossy()).collect();
+        assert_eq!(args, command.args);
+        for arg in &args {
+            assert!(!arg.contains(password) && !arg.contains(PASSWORD_ENV));
+        }
+        let env = |key: &str| process.get_envs().find(|(k, _)| *k == key).map(|(_, v)| v);
+        assert_eq!(env(PASSWORD_ENV), Some(Some(password.as_ref())));
+        assert_eq!(env("PGPASSFILE"), Some(None));
         assert!(command.args.windows(2).any(|a| a == ["-p", "49152"]));
         assert!(command.args.windows(2).any(|a| a == ["-d", "postgres"]));
         assert!(role_sql().contains(&format!(r"\getenv backup_pw {PASSWORD_ENV}")));

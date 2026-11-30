@@ -352,8 +352,66 @@ fn read_mark(dir: &Path) -> Option<String> {
     struct Mark {
         id: String,
     }
-    let bytes = read_bounded(&dir.join(PLACE_MARK), MAX_PLACE_MARK_BYTES).ok()?;
+    let file = dir.join(PLACE_MARK);
+    if !unlinked(dir) || !fs::symlink_metadata(&file).ok()?.file_type().is_file() {
+        return None;
+    }
+    let bytes = read_bounded(&file, MAX_PLACE_MARK_BYTES).ok()?;
     serde_json::from_slice::<Mark>(&bytes).ok().map(|m| m.id)
+}
+
+/// 場所の途中にリンクが無い（あると、行き先を回の途中で替えられる。code.md R34）。設定にある場所は
+/// インストーラがリンクを解いたもの（D47（仮））。
+fn unlinked(dir: &Path) -> bool {
+    let Ok(resolved) = fs::canonicalize(dir) else {
+        return false;
+    };
+    #[cfg(windows)]
+    {
+        let text = |path: &Path| path.to_string_lossy().to_lowercase().replace('/', "\\");
+        text(&resolved).strip_prefix(r"\\?\") == Some(text(dir).as_str())
+    }
+    #[cfg(not(windows))]
+    {
+        resolved == dir
+    }
+}
+
+/// `at` が今も印の合う置き場か（既定の置き場に印は無い）。
+fn holds_mark(at: &PlaceAt) -> bool {
+    match at.place {
+        Place::Default => true,
+        Place::Chosen => read_mark(&at.dir).as_ref() == Some(&at.mark),
+    }
+}
+
+/// [`holds_mark`] を別のスレッドで見る。
+async fn still_holds(at: &PlaceAt) -> bool {
+    let at = at.clone();
+    blocking(move || holds_mark(&at)).await.unwrap_or(false)
+}
+
+/// 開いたままにする選んだ置き場の印。NTFS では、下のファイルが開かれている間、その上のフォルダは名前を替えられず、
+/// この開き方では印も消せない（回の途中に置き場を替えさせない。code.md R34）。
+struct HeldMark {
+    _file: Option<fs::File>,
+}
+
+/// 選んだ置き場の印を開いて持ち、印が合うことを確かめる。既定の置き場では何もしない。
+fn hold_mark(at: &PlaceAt) -> Option<HeldMark> {
+    if at.place == Place::Default {
+        return Some(HeldMark { _file: None });
+    }
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        // FILE_SHARE_READ だけ（書きと消すことを許さない）
+        options.share_mode(1);
+    }
+    let file = options.open(at.dir.join(PLACE_MARK)).ok()?;
+    holds_mark(at).then_some(HeldMark { _file: Some(file) })
 }
 
 /// 置き場の下に試しのファイルを書いて消せるか。
@@ -656,7 +714,14 @@ pub async fn run_to(
         Place::Default => None,
     }
     .unwrap_or_else(|| config.default_place());
-    let result = take(pool, config, &target, requested, restored, &status, started).await;
+    // 印は、古い組を消し終えるまで持つ（落とすのはこの関数の終わり）
+    let holding = target.clone();
+    let held = blocking(move || hold_mark(&holding)).await.flatten();
+    let result = if held.is_some() {
+        take(pool, config, &target, requested, restored, &status, started).await
+    } else {
+        Err(FailureReason::DbCopyFailed)
+    };
     // サーバが止まるので途中でやめた回は、途中で落ちた回と同じに数える（失敗に残さない。D55（仮））
     if result.is_err() && config.stop.is_requested() {
         return result;
@@ -684,9 +749,6 @@ pub async fn run_to(
                 status.extend_floor = set.manifest.seq;
             }
             tracing::info!(kind = "backup", reason = "taken", "組を取った");
-            if restored && fs::remove_file(config.restored_mark()).is_err() {
-                tracing::warn!(kind = "backup_restored_mark_kept", "戻した印を消せない");
-            }
         }
         Err(reason) => {
             let at = clock();
@@ -714,6 +776,9 @@ pub async fn run_to(
     // 消す途中で落ちても回の結果が残るように、記録を先に書く
     if write_status(config, &status).is_err() {
         tracing::error!(kind = "backup_status_unwritable", "状態の記録を書けない");
+    } else if restored && result.is_ok() && fs::remove_file(config.restored_mark()).is_err() {
+        // 印を消すのは `extend_floor` を書き終えてから。書けなければ印を残し、次の回も完全にする（code.md R35）
+        tracing::warn!(kind = "backup_restored_mark_kept", "戻した印を消せない");
     }
     for (sets_dir, names) in doomed {
         if blocking(move || delete_sets(&sets_dir, &names))
@@ -931,6 +996,8 @@ fn delete_sets(sets_dir: &Path, names: &[SetName]) -> io::Result<()> {
     sync_dir(sets_dir)
 }
 
+/// 1 つの組を書く。失敗した回の置き場が印の合う置き場でなくなっていれば、書きかけを残さない
+/// （替わった先のフォルダに DB と原本の写しを置いていかない。code.md R34）。
 async fn take(
     pool: &PgPool,
     config: &BackupConfig,
@@ -939,6 +1006,42 @@ async fn take(
     restored: bool,
     status: &StatusRecord,
     started: DateTime<Utc>,
+) -> Result<CompletedSet, FailureReason> {
+    let mut written = None;
+    let result = write_set(
+        pool,
+        config,
+        target,
+        requested,
+        restored,
+        status,
+        started,
+        &mut written,
+    )
+    .await;
+    if let (Err(_), Some(part)) = (&result, written) {
+        if !still_holds(target).await
+            && blocking(move || remove_tree(&part))
+                .await
+                .is_none_or(|removed| removed.is_err())
+        {
+            tracing::warn!(kind = "backup_cleanup_failed", "目録の無い組を消せない");
+        }
+    }
+    result
+}
+
+/// [`take`] の本体。`written` に、いま書いている `.part` を残す。
+#[allow(clippy::too_many_arguments)]
+async fn write_set(
+    pool: &PgPool,
+    config: &BackupConfig,
+    target: &PlaceAt,
+    requested: SetKind,
+    restored: bool,
+    status: &StatusRecord,
+    started: DateTime<Utc>,
+    written: &mut Option<PathBuf>,
 ) -> Result<CompletedSet, FailureReason> {
     use FailureReason::{DbCopyFailed, ManifestUnwritable, MediaCopyFailed, VerifyFailed};
 
@@ -973,18 +1076,22 @@ async fn take(
     };
     // 要らない残りは空きを確かめる前に片付ける。引き継ぐ残りは、この回が取れなくても残る
     let adopted = {
-        let leftovers = scan.leftovers.clone();
+        let (at, leftovers) = (target.clone(), scan.leftovers.clone());
         let written = last_written(config);
-        blocking(move || clean_leftovers(&leftovers, written.as_deref()))
+        blocking(move || clean_leftovers(&at, &leftovers, written.as_deref()))
             .await
             .and_then(Result::ok)
             .ok_or(DbCopyFailed)?
     };
     clean_default_leftovers(config, target).await;
     ensure_room(pool, config, sets_dir, kind, &scan.sets, adopted.as_deref()).await?;
+    if !still_holds(target).await {
+        return Err(DbCopyFailed);
+    }
     let (mut name, mut taken_at) = free_name(sets_dir, &scan.leftovers, started, kind);
     let mut part = part_dir(sets_dir, &name);
     record_writing(config, &part).map_err(|_| DbCopyFailed)?;
+    *written = Some(part.clone());
     {
         let part = part.clone();
         blocking(move || prepare_part(adopted.as_deref(), &part))
@@ -993,6 +1100,9 @@ async fn take(
             .ok_or(DbCopyFailed)?;
     }
 
+    if !still_holds(target).await {
+        return Err(DbCopyFailed);
+    }
     let parent_manifest = parent.map(|p| db_manifest_path(&sets_dir.join(p.name.as_str())));
     let mut copied = copy_database(config, &part, parent_manifest.as_deref()).await;
     let mut depends_on = parent.map(|p| p.name.as_str().to_owned());
@@ -1020,6 +1130,10 @@ async fn take(
         record_writing(config, &full_part).map_err(|_| DbCopyFailed)?;
         fs::rename(&part, &full_part).map_err(|_| DbCopyFailed)?;
         part = full_part;
+        *written = Some(part.clone());
+        if !still_holds(target).await {
+            return Err(DbCopyFailed);
+        }
         copied = copy_database(config, &part, None).await;
     }
     if copied != Tool::Done {
@@ -1035,6 +1149,9 @@ async fn take(
     #[cfg(ashiato_test_build)]
     pause(config).await;
 
+    if !still_holds(target).await {
+        return Err(MediaCopyFailed);
+    }
     let files = {
         // 置き場を替えた直後は、もう一方の置き場の最後の組と比べる
         // （原本の置き場が見えないことを「空」と数えない。D40（仮））
@@ -1095,7 +1212,7 @@ async fn take(
         place: target.mark.clone(),
         files,
     };
-    finish(sets_dir, &part, &name, &manifest).map_err(|_| ManifestUnwritable)?;
+    finish(target, &part, &name, &manifest).map_err(|_| ManifestUnwritable)?;
     Ok(CompletedSet { name, manifest })
 }
 
@@ -1313,7 +1430,7 @@ async fn clean_default_leftovers(config: &BackupConfig, target: &PlaceAt) {
     }
     let default = config.default_place();
     let cleaned = blocking(move || match scan_place(&default) {
-        Ok(scan) => clean_leftovers(&scan.leftovers, None).is_ok(),
+        Ok(scan) => clean_leftovers(&default, &scan.leftovers, None).is_ok(),
         Err(e) => e.kind() == io::ErrorKind::NotFound,
     })
     .await;
@@ -1322,10 +1439,27 @@ async fn clean_default_leftovers(config: &BackupConfig, target: &PlaceAt) {
     }
 }
 
+/// 書きかけか: `.part` か、中身の並びを読み切れて目録が無い（読めないことを「無い」と数えない）。
+fn unfinished(dir: &Path) -> bool {
+    let part = dir
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().ends_with(PART_SUFFIX));
+    part || fs::read_dir(dir).is_ok_and(|mut listed| {
+        listed.all(|entry| entry.is_ok_and(|entry| entry.file_name() != SET_MANIFEST))
+    })
+}
+
 /// 目録の無い組を片付ける。サーバ自身が最後に書き始めた `written` に写し終えた原本があれば、この回が
 /// 引き継ぐので、原本と書庫の写しだけにして返す。ほかの残りは、ほかの利用者が置いた物かもしれないので
 /// 引き継がない（D54（仮）。code.md R21）。
-fn clean_leftovers(leftovers: &[PathBuf], written: Option<&Path>) -> io::Result<Option<PathBuf>> {
+pub(crate) fn clean_leftovers(
+    at: &PlaceAt,
+    leftovers: &[PathBuf],
+    written: Option<&Path>,
+) -> io::Result<Option<PathBuf>> {
+    if !holds_mark(at) {
+        return Err(io::Error::other("置き場の印が合わない"));
+    }
     // リンクは辿らない
     let real_dir = |path: &Path| fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir());
     let holds_files = |dir: &&PathBuf| {
@@ -1338,7 +1472,8 @@ fn clean_leftovers(leftovers: &[PathBuf], written: Option<&Path>) -> io::Result<
         .find(|dir| Some(dir.as_path()) == written)
         .filter(holds_files);
     for leftover in leftovers.iter().filter(|dir| Some(*dir) != adopted) {
-        if remove_tree(leftover).is_err() {
+        // 読めなかっただけの取れた組を消さない（外付けが外れて戻った。code.md R36）
+        if !holds_mark(at) || !unfinished(leftover) || remove_tree(leftover).is_err() {
             tracing::warn!(kind = "backup_cleanup_failed", "目録の無い組を消せない");
         }
     }
@@ -1474,13 +1609,22 @@ async fn pause(config: &BackupConfig) {
 }
 
 /// 目録を最後に書き、`.part` を外す（D6）。
-fn finish(sets_dir: &Path, part: &Path, name: &SetName, manifest: &SetManifest) -> io::Result<()> {
+/// 置き場が替わっていれば書かない（原本の段は、フォルダを作り直しながら書く。code.md R34）。
+pub(crate) fn finish(
+    at: &PlaceAt,
+    part: &Path,
+    name: &SetName,
+    manifest: &SetManifest,
+) -> io::Result<()> {
+    if !holds_mark(at) {
+        return Err(io::Error::other("置き場の印が合わない"));
+    }
     write_private(
         &part.join(SET_MANIFEST),
         &serde_json::to_vec(manifest).map_err(io::Error::from)?,
     )?;
-    fs::rename(part, sets_dir.join(name.as_str()))?;
-    sync_dir(sets_dir)
+    fs::rename(part, at.dir.join(name.as_str()))?;
+    sync_dir(&at.dir)
 }
 
 fn write_status(config: &BackupConfig, status: &StatusRecord) -> io::Result<()> {

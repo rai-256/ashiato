@@ -920,10 +920,7 @@ fn apply_backup_role(
     trace: bool,
 ) -> Result<(), String> {
     let command = backup_setup::role_command(layout, port);
-    let mut child = Command::new(&command.program)
-        .args(&command.args)
-        .env(backup_setup::PASSWORD_ENV, password)
-        .env_remove("PGPASSFILE")
+    let mut child = backup_setup::with_role_password_env(&command, password)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -1296,14 +1293,11 @@ fn run_psql(
         ),
     ] {
         let command = commands::psql_command(layout, "127.0.0.1", port, database);
-        let mut child = Command::new(&command.program)
-            .args(&command.args)
+        let mut child = backup_setup::with_role_password_env(&command, backup_password)
             .env("PGPASSWORD", &generated.admin_password)
             .env("ADMIN_PW", &admin_after)
             .env("OWNER_PW", &generated.owner_password)
             .env("APP_PW", &generated.app_password)
-            .env(backup_setup::PASSWORD_ENV, backup_password)
-            .env_remove("PGPASSFILE")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -3477,7 +3471,7 @@ fn select_backup_dir(
     let settings = read_settings(&settings_path)?;
     // 組に写す元の置き場と重なる場所は、何も作る前に断る（code.md R11）
     let folder = folder
-        .map(|(folder, resolved)| backup_dir::SelectedFolder::check(folder, resolved, &settings))
+        .map(|(folder, resolved)| backup_dir::SelectedFolder::check(&folder, resolved, &settings))
         .transpose()?;
     let place = match &folder {
         Some(selected) => {
@@ -3505,7 +3499,7 @@ fn select_backup_dir(
         }
         let chosen = folder
             .as_ref()
-            .map(|selected| (selected.folder(), id.as_str()));
+            .map(|selected| (selected.resolved(), id.as_str()));
         write_settings(&settings_path, &backup_dir::with_chosen(&settings, chosen))
     });
     if let Err(error) = replaced {
@@ -3537,7 +3531,7 @@ fn select_backup_dir(
         &backup_dir::result_message(
             layout,
             backup_dir::previous_folder(&settings),
-            folder.as_ref().map(backup_dir::SelectedFolder::folder),
+            folder.as_ref().map(backup_dir::SelectedFolder::resolved),
             same_drive,
         ),
         false,

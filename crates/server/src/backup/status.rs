@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::{extract::State, Json};
@@ -213,6 +213,19 @@ fn count_place(
     }
 }
 
+/// どれか 1 つでも在るか。在るものがあれば、ほかが確かめられなくてもよい（code.md R41）。
+fn any_exists(paths: &[String]) -> io::Result<bool> {
+    let mut unknown = None;
+    for path in paths {
+        match Path::new(path).try_exists() {
+            Ok(true) => return Ok(true),
+            Ok(false) => {}
+            Err(e) => unknown = Some(e),
+        }
+    }
+    unknown.map_or(Ok(false), Err)
+}
+
 /// 書庫の確認待ちのうち、目録の指す写しのファイルが 1 つも無いものの数。確かめられなければ `None`。
 /// 確認待ちと写しの結び方は取り込み器（`confirmed_pending_copies`）と同じ。何も消さない。
 async fn missing_archive_copies(pool: &PgPool) -> Option<u64> {
@@ -247,11 +260,7 @@ async fn missing_archive_copies(pool: &PgPool) -> Option<u64> {
     let counted = tokio::task::spawn_blocking(move || {
         let mut missing = 0_u64;
         for paths in copies {
-            let mut found = false;
-            for path in paths {
-                found |= PathBuf::from(path).try_exists()?;
-            }
-            missing += u64::from(!found);
+            missing += u64::from(!any_exists(&paths)?);
         }
         io::Result::Ok(missing)
     })

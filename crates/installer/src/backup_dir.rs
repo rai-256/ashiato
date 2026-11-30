@@ -420,24 +420,19 @@ fn check_sources(folder: &str, settings: &Value) -> Result<(), String> {
 /// 置き場を用意できない（code.md R19）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedFolder {
-    folder: String,
     resolved: String,
 }
 
 impl SelectedFolder {
     /// 選んだフォルダと、リンクを解いた場所の両方を、組に写す元の置き場と比べる（何も作る前。code.md R11）。
-    pub fn check(folder: String, resolved: String, settings: &Value) -> Result<Self, String> {
-        check_sources(&folder, settings)?;
+    pub fn check(folder: &str, resolved: String, settings: &Value) -> Result<Self, String> {
+        check_sources(folder, settings)?;
         check_sources(&resolved, settings)?;
-        Ok(Self { folder, resolved })
+        Ok(Self { resolved })
     }
 
-    /// 設定に書く、本人が選んだフォルダ。
-    pub fn folder(&self) -> &str {
-        &self.folder
-    }
-
-    /// リンクを解いた場所（置き場を作る・権限を付ける場所）。
+    /// リンクを解いた場所。置き場を作る・権限を付ける・設定と出力に書くのは、どれもこの場所
+    /// （サーバが、権限と印を付けた所と違うドライブの空きを測らない。code.md R37）。
     pub fn resolved(&self) -> &str {
         &self.resolved
     }
@@ -941,15 +936,14 @@ mod tests {
     fn st30_backupdir_selected_folder_checks_both_the_folder_and_its_target() {
         let settings = json!({"ASHIATO_MEDIA_DIR": r"D:\photos"});
         let check = |folder: &str, resolved: &str| {
-            SelectedFolder::check(folder.to_owned(), resolved.to_owned(), &settings)
+            SelectedFolder::check(folder, resolved.to_owned(), &settings)
         };
         assert!(check(r"D:\photos\keep", r"E:\keep").is_err());
         assert!(check(r"E:\keep", r"D:\photos\keep").is_err());
         let selected = check(r"E:\link", r"E:\keep").expect("重ならない");
-        assert_eq!(
-            (selected.folder(), selected.resolved()),
-            (r"E:\link", r"E:\keep")
-        );
+        // code.md R37: 設定に書くのも、権限と印を付ける場所（リンクを解いた先）
+        let chosen = with_chosen(&json!({}), Some((selected.resolved(), "abc")));
+        assert_eq!(previous_folder(&chosen), Some(r"E:\keep"));
     }
 
     // code.md R21: 無い置き場は、作るときから権限を付ける（既定の置き場と同じ 2 つの主体・受け継がない）
