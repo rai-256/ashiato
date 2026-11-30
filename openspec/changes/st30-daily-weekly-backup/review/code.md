@@ -67,6 +67,7 @@ HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始め
 - 提案: tasks.md 5.1 の検証からこの台本を外し、制約を担保するのは差し込んだ時計の試験（`st30_sched_`）だと書く。または `backup/mod.rs`・`plan.rs` のうち予定を決める関数に限った検査を別の台本で足す（`plan.rs` は chrono の型を使うので、今の台本の型のままでは当てられない）
 - 処置: fixed 5.1
 - 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
+- 判定: ADDRESSED（re-review 2 @691d3b488dcbb3e8c28f5d8902a8d80f281860ec）
 
 ## R4. spec の「次の見直し（1 分以内）」は、どの試験にも固定されていない。見直しの間隔を 120 秒にしても全部通る
 - 成果物: crates/server/src/purge_compaction.rs:21（`POLL`）/ crates/server/src/backup/mod.rs:87 / specs/data-durability/spec.md:121 / st30_tests.rs:2108
@@ -76,6 +77,7 @@ HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始め
 - 提案: 差し込んだ時計で 9:00 から 60 秒だけ進め、その時点で取れていることを見る（`tick` を使わず、時間を 60 秒進める）試験に直す。または `POLL <= 60 秒` を試験で固定する
 - 処置: fixed 5.1
 - 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
+- 判定: ADDRESSED（re-review 2 @691d3b488dcbb3e8c28f5d8902a8d80f281860ec）
 
 ## R5. Task 10・12 は `[x]` だが、終わりの条件（PR の CI の job `install-windows` が通る）がまだ一度も満たされていない。Windows の印 28 本は走ったことがない
 - 成果物: tasks.md 10.1・12.1 / tools/release/backup-install.sh / .github/workflows/ci.yml:696-700
@@ -171,6 +173,7 @@ HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始め
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D43
 - 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
+- 判定: ADDRESSED（re-review 2 @691d3b488dcbb3e8c28f5d8902a8d80f281860ec）
 
 ## R13. `sets.bytes` in `/backup-status` overstates disk use. A full set hard-links unchanged files to the previous full set, but `count_place` adds `tree_bytes` for each set, so shared files are counted once per set. Fix: dedupe by file identity (dev/inode or file index), or label the field as the logical total.
 - 成果物: crates/server/src/backup/status.rs:144
@@ -179,6 +182,7 @@ HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始め
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 6.1
 - 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
+- 判定: ADDRESSED（re-review 2 @691d3b488dcbb3e8c28f5d8902a8d80f281860ec）
 
 ## R14. The unknown-argument error still says only `migrate` is accepted. This change adds the `backup` subcommand in test builds, and `update-history` already existed. Fix: list the subcommands that are actually accepted, built by cfg.
 - 成果物: crates/server/src/main.rs:48
@@ -242,6 +246,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 提案: 重ねて足さないのは「この回の件」だけにし、残している件のずらし・戻りの数え直しは必ず当てる（例: `count_round` を先に、数え直した件を除いた `clock_jumps` に当ててから、数え直しを足す）。上の筋の試験を足す
 - 処置: fixed D53
 - 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
+- 判定: ADDRESSED（re-review 2 @691d3b488dcbb3e8c28f5d8902a8d80f281860ec）
 
 ## R16. 記録を失い置き場も読み切れない回の見送り（D53 の 1 つ目）を、どの試験も固定していない。外すと進む前の組が全部消えるのに `st30_` は全部通る
 - 成果物: crates/server/src/st30_tests.rs / crates/server/src/backup/run.rs / design.md D53
@@ -251,6 +256,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 提案: 上の観測の形を `st30_ahead_` の試験にする（unix の権限 0 で置き場を読めなくする）
 - 処置: fixed D53
 - 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
+- 判定: ADDRESSED（re-review 2 @691d3b488dcbb3e8c28f5d8902a8d80f281860ec）
 
 ## R17. 本人の Q3（変わらない原本は前の週と共有する）を、製品の組み立てで固定する試験が無い。ハードリンクを必ず失敗させても `st30_` は全部通る
 - 成果物: crates/server/src/backup/run.rs / crates/server/src/st30_tests.rs / tools/backup-roundtrip.sh
@@ -261,6 +267,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 提案: `run_once` で完全を 2 回取り、2 つの組の `media/` の同じファイルの `ino` が等しい（1 週目の元の置き場のファイルとは違う）ことを見る試験を足す
 - 処置: fixed D14
 - 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
+- 判定: ADDRESSED（re-review 2 @691d3b488dcbb3e8c28f5d8902a8d80f281860ec）
 
 ## R18. `st30_sched_backup_waits_for_the_rewrite` が揺れる。本体の HEAD のまま `st30_` を 8 回走らせて 3 回落ちた（13.1 の検証と CI が落ちる）
 - 成果物: crates/server/src/st30_tests.rs
@@ -271,6 +278,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 提案: 書き直しが `pool.acquire()` を通り終えた（例: `pg_stat_activity` で `VACUUM FULL` が待っている）ことを見てから時計を進める。直したら `st30_` を 10 回走らせて全部通ることを示す
 - 処置: fixed 5.1
 - 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
+- 判定: ADDRESSED（re-review 2 @691d3b488dcbb3e8c28f5d8902a8d80f281860ec）
 
 ## R19. R9・R11 の直し（断るときに前の印を戻す・写す元と重なる置き場を断る）は、`main.rs` の呼び出しを無効にしても試験も Windows 向け clippy も通る
 - 成果物: crates/installer/src/main.rs / crates/installer/src/backup_dir.rs / tools/release/backup-install.sh
@@ -353,6 +361,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D43
 - 判定: NOT ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）: mod.rs:269-272: 選んだ置き場があり今日の組が既定にあって、選んだ置き場が DailyLimit のとき、waits(Default, 空の組) は seen.done を見ず偽になる。review では decide(Default) が DoneToday で試しを書かないので write_tested (mod.rs:193) も seen.done (mod.rs:205) も更新されず、最後の試しの 1 時間後から日付が変わるまで毎分 survey が全目録を読む（コードを辿って確認。実行はしていない）
+- 判定: NOT ADDRESSED（re-review 2 @691d3b488dcbb3e8c28f5d8902a8d80f281860ec）: backup/mod.rs:275-287: 選んだ置き場が印は合うが書けず、今日の組が無く、既定が上限だと、失敗は Default に数える(:228)ので waits(Chosen) は偽、done も無く :287 で false。毎分 survey が全目録を読み、試し書きもする(:191-192)。複製の観測用試験で 05:00〜06:00 に survey 60 回、pg_basebackup は 3 回のまま。D43 の「その日の上限のあいだは読まない」に反する。
 
 ## R25. Updates and install re-runs now fail for users whose Windows account name cannot be written in the ANSI code page. `configure_backup_database` always calls `temporary_ident_bytes`, which previously only `repair` needed. In an update this runs after the program swap and the migration, so a working machine goes through a full rollback. Fix: check it before anything is stopped or swapped, and skip the temporary-DB steps when the role, password and setting already exist, or treat the failure as 'no backup' with a warning.
 - 成果物: crates/installer/src/main.rs:818
@@ -409,6 +418,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D44
 - 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
+- 判定: ADDRESSED（re-review 2 @691d3b488dcbb3e8c28f5d8902a8d80f281860ec）
 
 ## R32. The new wall-clock check prints OK even when it inspected no backup source files. It only tests that the directory exists, and both greps end in `|| true`, so an unmatched `*.rs` glob counts as 'no hits'. Fix: fail when no `.rs` file is found under `$BACKUP_DIR` (and search recursively), and fail on grep exit code 2.
 - 成果物: tools/check-scheduled-clock.sh:37
@@ -425,3 +435,4 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 根拠: crates/server/src/backup/status.rs:190（re-review 1 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed D44
+- 判定: ADDRESSED（re-review 2 @691d3b488dcbb3e8c28f5d8902a8d80f281860ec）
