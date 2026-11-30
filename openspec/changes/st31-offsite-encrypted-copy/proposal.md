@@ -77,7 +77,7 @@ FR-68〜FR-70 は、暗号化した写しを拠点外へ送り 12 か月分を�
 - **壊してはいけないもの**: ST30 のバックアップ。送れない・鍵が無い・機器に届かないことで、拠点内のバックアップを止めない
 - **走っている change との重なり**:
   - `st30-daily-weekly-backup`（requires）: サーバの `backup/`・インストーラ・`distribution` と `data-durability` の同じ Requirement に積む。ST30 へは差し戻さず、この change の差分で書き換える
-  - `st42-satellite-api-contract`・`st59-change-password-from-web`: `data-sensitivity` を触るが、書き換える Requirement は違う。`st59` とはインストーラの `main.rs`・`commands.rs` と `server.json`、両方と `docs/openapi.json` が重なる（後から merge する側が rebase で解く）
+  - `st42-satellite-api-contract`・`st59-change-password-from-web`: `data-sensitivity` を触るが、書き換える Requirement は違う。`st59` とはインストーラの `main.rs`・`commands.rs` と `server.json` が重なる（ST59 の後はサーバも `server.json` を書くので、保管先の設定を足すときは互いの値を消さない）。両方と `docs/openapi.json` が重なる（後から merge する側が rebase で解く）
   - `st61-auto-version-bump`: 更新の手順（違う版での走らせ直し・途中で止まった更新）を書き換えている。ST31 で更新のときの送りの止め方を決めるなら、同じ Requirement を書き換えず、新しい Requirement に置く
   - `ch26-nightly-vulns-cleanup`: `tools/release` の PostgreSQL の lock と CI。restic の固定は別の lock に置き、重ねない
   - `ch21-trial-use-before-verify`: `distribution` の別の Requirement（更新の問い合わせ）。重ならない
