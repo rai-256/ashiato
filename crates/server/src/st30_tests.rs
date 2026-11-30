@@ -4172,6 +4172,29 @@ mod place {
         assert_present(&sets, &earlier);
     }
 
+    // 記録を失った回に読めなかった置き場は、読めた回に組の時刻から数え直す
+    #[tokio::test]
+    async fn st30_ahead_lost_record_recounts_the_chosen_place_when_it_returns() {
+        let site = Site::new().await;
+        let sets = choose(&site, "E", FIRST);
+        let today = day("2026-12-04");
+        let laid = lay_daily(&sets, FIRST, 1, day("2026-11-01"), before(today, 1));
+        // 時計が 40 日先へ進んだ回の組。状態の記録は無い
+        let jumped = today.checked_add_days(Days::new(40)).unwrap();
+        lay_daily(&sets, FIRST, 100, jumped, jumped);
+        unplug(&site, "E");
+        round_at(&site, at_two(jumped.succ_opt().unwrap()), SetKind::Full)
+            .await
+            .unwrap();
+        plug(&site, "E");
+
+        let back = jumped.checked_add_days(Days::new(2)).unwrap();
+        let next = round_on(&site, back).await.unwrap();
+
+        assert_eq!(next.manifest.place, FIRST);
+        assert_present(&sets, &names(&laid, |_| true));
+    }
+
     // Scenario: 届かない回が既定の置き場で 3 日続けて失敗した後も、選んだ置き場に取れた回は 30 日より古い鎖を消す
     #[tokio::test]
     async fn st30_ahead_failures_while_unreachable_do_not_stop_the_chosen_retention() {

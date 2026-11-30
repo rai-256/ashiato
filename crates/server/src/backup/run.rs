@@ -528,6 +528,8 @@ pub struct StatusRecord {
     pub last_attempt: Option<DateTime<Utc>>,
     /// 時計が先へ進んだ回のうち、30 日を数え終えていないもの（D50（仮））。
     pub clock_jumps: Vec<ClockJump>,
+    /// 記録を失った回に読めず、組の時刻から数え直していない置き場の印（D53（仮））。
+    pub recount_pending: Option<String>,
     /// 次に取れる回まで完全にする（DB の写しの確かめが通らなかった）。
     pub full_required: bool,
 }
@@ -781,10 +783,7 @@ fn count_clock(
     started: DateTime<Utc>,
     taken: Option<&SetInfo>,
 ) {
-    let lost = status.last_attempt.is_none();
-    if lost {
-        status.clock_jumps = recount_jumps(places);
-    }
+    let recounted_any = recount(config, status, places);
     // この回より前の、置き場ごとの最後の通し番号。読めない置き場は最後の成功の記録を使う
     let mut last_seq: BTreeMap<String, u64> = [Some(config.default_place()), config.chosen_place()]
         .into_iter()
@@ -805,7 +804,7 @@ fn count_clock(
         last_seq.insert(place.mark.to_owned(), before);
     }
     // 数え直しがこの回の組でこの回を数えていれば、重ねて数えない
-    let recounted = lost
+    let recounted = recounted_any
         && taken.is_some_and(|taken| {
             status
                 .clock_jumps
@@ -817,6 +816,26 @@ fn count_clock(
     }
     note_unread_places(&mut status.clock_jumps, places);
     status.last_attempt = Some(started);
+}
+
+/// 記録を失っていれば、読めた置き場の組の時刻から時計の記録を数え直す（D50（仮））。そのとき
+/// 読めなかった選んだ置き場は、後で読めた回に数え直して足す（D53（仮））。数え直したかを返す。
+fn recount(config: &BackupConfig, status: &mut StatusRecord, places: &[PlaceSets<'_>]) -> bool {
+    let read = |mark: &str| places.iter().find(|place| place.mark == mark).copied();
+    if status.last_attempt.is_none() {
+        status.clock_jumps = recount_jumps(places);
+        status.recount_pending = config
+            .chosen_place()
+            .map(|at| at.mark)
+            .filter(|mark| read(mark).is_none());
+        return true;
+    }
+    let Some(place) = status.recount_pending.as_deref().and_then(read) else {
+        return false;
+    };
+    status.clock_jumps.extend(recount_jumps(&[place]));
+    status.recount_pending = None;
+    true
 }
 
 fn skip_retention(status: &mut StatusRecord, at: DateTime<Utc>, reason: RetentionSkip) {
