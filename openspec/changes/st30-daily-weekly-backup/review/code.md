@@ -271,3 +271,39 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 結論: 申告と実測が一致しない（6 件。R15〜R20。検証コマンドは全部 rc=0 だが、13.1 の `st30_` は走らせ直すと 8 回中 3 回落ちる）。R1・R2・R7 の直しは効いている
 - 確かめた範囲: 14 Task の検証コマンドを全部字面のまま（本物の `postgres:17` の往復・Windows 向け clippy・依存の検査を含む）。複製で 25 通りの変異（Q3・Q8・Q10〜Q12・D50・D53・R4・R10・R12）とインストーラの変異 2 回、時計と記録の観測用の試験 3 本、申し送り・壁時計の検査を壊す試し、`st30_` を本体のまま 8 回。Task 13 の Scenario の印 18 本は全部読んだ
 - 見ていない範囲: Windows の本物（CI の `install-windows` は未実行。ACL・サービス・exFAT・`backup-dir`・同梱の `pg_*.exe`）。本物の `pg_basebackup` の `db/` の中身。外付けの抜き差しの実機。Task 13 の外の Scenario の印は、1 回目に抜き出した 6 本の他は 1 本ずつは読んでいない。`check-log-private.sh`・`backup-install.sh` を壊す試し
+
+## security review（4de6689..46a256e）
+
+見た経路:
+- `GET /backup-status` → `api_router` の `access_log::middleware` → 資格情報なしは 401・収集アプリの token は 403 → 応答は時刻・数・大きさ・閉じた語だけ。前回（851ef01）の後に `lib.rs`・`access_log.rs` の差分は無い（4）
+- 前回の後に足された `status.json` の欄（`last_attempt`・`clock_jumps`・`recount_pending`）→ 状態の置き場だけに書き、`BackupStatus` の欄に無い。新しいログの行に場所・名前・誤りの本文は無い（run.rs・status.rs を全部読んだ）（3）
+- 組の名前・目録 → `SetName::parse` の形に合うフォルダだけ。消すのは `sets_dir` の直下の組の名前で、目録の中の場所は消す・書く場所に使わない（run.rs:852。増分の依り先も `SetName` か目録の照合だけ）（3）
+- 選んだ置き場の `.part`（目録の無い組）→ `clean_leftovers` → `prepare_part` → `pg_basebackup`・`copy_files` → 組（4。R21）
+- 既定の置き場の `.part` → 置き場を替えた後の回 → `clean_leftovers`（書く置き場だけ）・保持（取れた組だけ）（4。R22）
+- `backup-dir`（前回の後の直し R9・R11 を含む）→ `check_folder`・`check_sources`・`Replace`・`write_place_mark`・断るときの片付け。外から来る文字列は `quoted` でだけ式に入る（2。やり直しの回の抜けは R21）
+- 写しの役割の合言葉 → 環境でだけ渡る（`PGPASSWORD`・`\getenv`）。引数・ログに無い（3）
+- 走らせ直しと更新が起こす一時の DB → `127.0.0.1` の一時の番号・`sspi map=repair` だけ。規則とログは Drop と `rollback` の始めで消す（main.rs の `TemporaryRules`・`discard_stale_temporary_database`）（2）
+- 試験の DB のコンテナ（`backup-roundtrip.sh`）→ `-p 127.0.0.1::5432`。新しい外の送信先・証明書の検査の緩めは無い（2）
+- 依存 `sysinfo 0.37.2`（`disk` だけ）と互換の範囲の版上げ（rustix・url ほか）。前回の後に `Cargo.toml` の差分は無い（2）
+
+安全の決め手: `/backup-status` は `access_log::middleware` の判定を必ず通る —— 確かさ 4。作業ツリーの複製で `cargo test -p ashiato-server --lib -- st30_status_requires_the_web_login` が ok（資格情報なし 401・収集アプリの token 403）。ファイルの側の決め手「選んだ組の置き場の中にある物は、サーバか管理者が置いた」は成り立たない（R21）
+見ていない範囲: 本物の Windows（ACL・junction・`backup-dir` の通し。CI の `install-windows` はまだ走っていない）。R21 の、間に物を置く競り合いそのもの。本物の `pg_basebackup` の `db/` の中身。`backup-install.sh` の中
+
+## R21. 同じ PC のほかの利用者が、`backup-dir` の 1 回目を断らせて 2 回目を通させると、サーバはその人が仕込んだ `.part` を引き継ぎ、DB と原本の写しをその人が読める権限で（または、その人のリンクの先へ）書く。リンクなら先のファイルも消す
+- 成果物: crates/installer/src/main.rs（`write_place_mark`・`prepare_backup_place`）・crates/server/src/backup/run.rs（`clean_leftovers`・`prepare_part`）・crates/server/src/backup/files.rs（`copy_tree`・`prune`）
+- 根拠: 入口（インストーラ。確かさ 3）: 選ぶフォルダの親は、ほかの利用者が書ける（C: 以外の NTFS の既定・外付け）。新しい `sets` は親の権限を継いで作られ、`Replace` が絞るまで（PowerShell の起動と `Add-Type` の間）に `<組の名前>.part` を自分の明示の権限つきで置ける。1 回目は空でないので断る（main.rs:3401 `empty_if_created`）が、`cleanup_steps`（backup_dir.rs:278）は空のフォルダしか消せず、`sets` は**持ち主が管理者に替わったまま**残る（`Replace` が先に済んでいる）。2 回目は `created` に `sets` が入らない → `CheckDirectory` は持ち主が管理者なので通る → 直下の DACL は読み返しと合う → 空かの確かめは作った回だけなので飛ばす → 設定に書かれる。D47（仮）の「前からある `sets` は、持ち主が管理者か SYSTEM のときだけ受け入れる（ほかの利用者の物を置かせない）」が、この道具自身の断りで破れる。`Replace` は中の物の明示の権限・持ち主を替えない
+  出口（サーバ。確かさ 4。作業ツリーの複製に試験を足し、サーバの本体のコードは変えずに走らせた。3 本とも「安全なら通る」形で FAILED）: (a) `20260101T000000Z-full.part`（0777）と `media`（0777）を先に置いて完全を 1 回取ると、取れた組と `media` は 0777 のまま（`SEC mode 777 20261130T170000Z-full` / `777 media` / `775 db`。本来は 0700）。Windows では継ぐ明示の ACE がこれに当たる。(b) `.part/media` を外のフォルダへのリンクにすると、`holds_files` の `is_dir()`・`create_private_dirs`・`prune`・写しがどれもリンクを辿り、外にあった `victim.txt` が消え、原本 `a.jpg` が外に書かれた（`SEC outside: ["a.jpg"]`）。Windows の junction は試していない
+- kind: technical
+- loss: exported
+- 提案: インストーラ: 前からある `sets` は、空か、前の印 `place.json` が普通のファイルとしてある（通った回の跡）ときだけ受け、どちらでもなければ断る。断った回に残る `sets` も次に通らないようにする。
+  サーバ: 引き継ぐのは自分が作ったと分かる残りだけにする（選んだ置き場では引き継がず消す、でもよい）。`media`・`archive-copy` がリンクなら辿らず、リンクだけを消す。上の (a)(b) を試験にする
+
+## R22. 置き場を替えると、元の置き場の書きかけの組（DB 全体と原本の写し）がいつまでも残る。後で本文ごと消した記録も、30 日の保持の外でそこに残る
+- 成果物: crates/server/src/backup/run.rs（`take`・`clean_leftovers`・`retention`）・design D46（仮）
+- 根拠: 片付けは書く置き場の残りだけ（run.rs:878・904 の `scan_place(target)`）、保持は目録のある組だけ（`scan.sets`）。書かない方の `.part` を見る者がいない。できる形: 既定の置き場で DB を写し終えて原本で失敗した・途中で落ちた後に選ぶ。`backup-dir` 自身も、取っている最中かを見ずにサービスを止める（main.rs:3473）。選んだ置き場に届かない日の既定の回が失敗し、翌日に戻ったときも同じ。
+  複製の試験で、既定の置き場に `20261129T000000Z-full.part`（`db/base`・`media/a.jpg`）を残し、置き場を選び、元の `a.jpg` を消して、60 日毎日取った（全部成功）: `SEC chosen sets 31 / default leftover ["db/base", "media/a.jpg"]`。選んだ置き場は 31 組に減ったのに、既定の書きかけは 60 日後も全部残る（確かさ 4）。spec「WHEN 次の回を取る THE SYSTEM SHALL 目録の無い組を片付ける」とも合わない。D17・Q6 が受け入れたのは、保持で消えていく組に残ることで、これは消える時が無い
+- kind: technical
+- loss: exported
+- 提案: 既定の置き場の残りは、選んだ置き場に書く回でも片付ける（選んだ置き場が読める・書ける回なら、その逆も）。引き継ぎは書く置き場だけでよい。上の形を試験にする
+
+範囲外: 前に選んでいた置き場の組（D36（仮））と目録の読めない組は、消した記録を含んだまま残り続ける（どちらも決めた形。前者は `docs/install.md` に書かれている）
