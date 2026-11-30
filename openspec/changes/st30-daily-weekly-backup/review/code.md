@@ -66,6 +66,7 @@ HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始め
 - kind: technical
 - 提案: tasks.md 5.1 の検証からこの台本を外し、制約を担保するのは差し込んだ時計の試験（`st30_sched_`）だと書く。または `backup/mod.rs`・`plan.rs` のうち予定を決める関数に限った検査を別の台本で足す（`plan.rs` は chrono の型を使うので、今の台本の型のままでは当てられない）
 - 処置: fixed 5.1
+- 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 
 ## R4. spec の「次の見直し（1 分以内）」は、どの試験にも固定されていない。見直しの間隔を 120 秒にしても全部通る
 - 成果物: crates/server/src/purge_compaction.rs:21（`POLL`）/ crates/server/src/backup/mod.rs:87 / specs/data-durability/spec.md:121 / st30_tests.rs:2108
@@ -74,6 +75,7 @@ HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始め
 - kind: technical
 - 提案: 差し込んだ時計で 9:00 から 60 秒だけ進め、その時点で取れていることを見る（`tick` を使わず、時間を 60 秒進める）試験に直す。または `POLL <= 60 秒` を試験で固定する
 - 処置: fixed 5.1
+- 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 
 ## R5. Task 10・12 は `[x]` だが、終わりの条件（PR の CI の job `install-windows` が通る）がまだ一度も満たされていない。Windows の印 28 本は走ったことがない
 - 成果物: tasks.md 10.1・12.1 / tools/release/backup-install.sh / .github/workflows/ci.yml:696-700
@@ -83,6 +85,7 @@ HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始め
 - kind: technical
 - 提案: PR を draft のまま開いて `install-windows` を走らせる。記録の `== Scenario:` の行と `--list` が一致するまで、10.1・12.1 は申告を「CI 待ち」として扱い、merge gate で見る
 - 処置: rejected: 終わりの条件（CI 待ち）は `[x]` でなく merge gate が見る。tasks.md 10.1・12.1 は検証の 3 つ（`--self-test`・`check-ng-observations.sh`・`check_scenarios.py` ほか）と「**終わりの条件（CI 待ち）**」を分けて書き、`[x]` は前者の Task gate でグラフが付ける。後者は PR を開いた後の `merge_gate.sh`（「head を main に追従 → その head の CI」。`.harness2/docs/flow-gates.md` の表）と `auto_merge.py`（「いまの head の CI が全部緑」）が見る。この branch は `crates/` を変えるので `ci.yml` の changes の判定（:59 `has '^(crates/|Cargo\.)…'` → `windows=true`）で job `install-windows`（:639〜642）が PR で走り、記録の `== Scenario:` と `--list` の突き合わせ（:696〜700）が落ちれば CI が赤で merge されない。PR がまだ無い（push・PR はこの後のグラフの publish）ので未実行なのは正常。成果物を変えずに直す余地が無い
+- 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 
 ## R6. Q5 の答え「サーバの状態に残すだけ（画面と通知は後の Story）」の「後の Story」が無い。バックアップが失敗し続けても本人が気づく道が、どの Story にも無い
 - 成果物: deep.md Q5 / design.md D16 / docs/stories/ / docs/handoff/
@@ -135,6 +138,7 @@ HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始め
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: rejected: 選び直すたびに新しい印にして、前の印の組を数えず・消さないのは本文どおりの仕様（Q8 の答えを受けた design D34（仮）「前に使ったフォルダを選び直しても新しい印。D36（仮）」・D36（仮）「前に使ったフォルダを選び直しても `backup-dir` は新しい印を置くので、選び直す前の組には触らない（review/spec.md R24）」・distribution spec:77「新しい印（`place.json`。選ぶたびに新しく作る）」と Scenario「前に使ったフォルダを選び直すと、印は新しくなり、前の組は残る」（:139）・data-durability spec:484 と Scenario「同じフォルダを選び直す前の組は、保持で消えない」（:580）、第 2 回 Q10 で本人が選んだ D38 の「残っている組は今の印を持つ組だけ」）。試験 `st30_backupdir_each_selection_makes_a_new_mark` と `st30_place_sets_of_an_older_mark_survive_reselection` が固定している。前の組が残って空きを食う費用は D36（仮）の代償と反転条件（「片付けずに困ると分かったら、`backup-dir` に前の置き場の組を消す口を足す」）に書いてあり、出力も前の組を消さないことを示す。印を引き継ぐと、選び直した時点で前の組がその置き場の鎖と保持の対象に戻り、仕様が守る「選び直す前の組には触らない」が崩れる
+- 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 
 ## R9. If selecting a folder fails after the mark is written, a folder that was already selected stops working. `write_place_mark` deletes and rewrites `place.json` with the new id before `write_settings` runs. If `write_settings` then fails, `cleanup_steps` only removes the mark when the folder was created in this run, so the old place keeps the new id while the settings keep the old id. Fix: write the mark to a temporary name and rename it only after the settings are saved, or restore the previous `place.json` on failure.
 - 成果物: crates/installer/src/main.rs:3357
@@ -142,6 +146,7 @@ HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始め
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D47
+- 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 
 ## R10. One file with a non-UTF-8 name in the media or archive-copy folder makes every daily backup fail. `walk` returns an `InvalidData` error for the whole tree, and both `ensure_room`/`unshared_bytes` and `copy_files` turn that into `MediaCopyFailed`. The DB copy is thrown away too, and this repeats every day. Fix: skip such entries and count them (like `skipped_links`), or encode the name losslessly, instead of failing the whole round.
 - 成果物: crates/server/src/backup/files.rs:305
@@ -149,6 +154,7 @@ HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始め
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D48 仮
+- 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 
 ## R11. The user can choose a folder that is inside (or is) the media or archive-copy source folder. Each set would then copy the earlier sets into itself. `check_folder` only refuses the state dir and the program dir; it never compares against the configured `ASHIATO_MEDIA_DIR` or archive-copy dir. Fix: also refuse folders that overlap the media and archive-copy dirs from the settings, in either direction.
 - 成果物: crates/installer/src/backup_dir.rs:36
@@ -156,6 +162,7 @@ HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始め
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D47
+- 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 
 ## R12. For the rest of a day that hit the daily limit, the scheduler writes and deletes a test file on the chosen drive every 60 seconds. The probe is skipped only for Running/NotYetDue/DoneToday, so DailyLimit, RetryLater, Updating, Rewriting and BootDelay all run `config.destination(true)` each minute. Fix: also skip the probe for waits that a writable check cannot change (DailyLimit on the chosen place, Updating, Rewriting), or rate-limit it.
 - 成果物: crates/server/src/backup/mod.rs:156
@@ -163,6 +170,7 @@ HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始め
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D43
+- 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 
 ## R13. `sets.bytes` in `/backup-status` overstates disk use. A full set hard-links unchanged files to the previous full set, but `count_place` adds `tree_bytes` for each set, so shared files are counted once per set. Fix: dedupe by file identity (dev/inode or file index), or label the field as the logical total.
 - 成果物: crates/server/src/backup/status.rs:144
@@ -170,6 +178,7 @@ HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始め
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 6.1
+- 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 
 ## R14. The unknown-argument error still says only `migrate` is accepted. This change adds the `backup` subcommand in test builds, and `update-history` already existed. Fix: list the subcommands that are actually accepted, built by cfg.
 - 成果物: crates/server/src/main.rs:48
@@ -177,6 +186,7 @@ HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始め
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 3.1
+- 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 
 # code-verify 2 回目 — st30-daily-weekly-backup（2026-11-30。Task 13・14 と R3〜R14 の直しの後）
 
@@ -231,6 +241,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - kind: technical
 - 提案: 重ねて足さないのは「この回の件」だけにし、残している件のずらし・戻りの数え直しは必ず当てる（例: `count_round` を先に、数え直した件を除いた `clock_jumps` に当ててから、数え直しを足す）。上の筋の試験を足す
 - 処置: fixed D53
+- 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 
 ## R16. 記録を失い置き場も読み切れない回の見送り（D53 の 1 つ目）を、どの試験も固定していない。外すと進む前の組が全部消えるのに `st30_` は全部通る
 - 成果物: crates/server/src/st30_tests.rs / crates/server/src/backup/run.rs / design.md D53
@@ -239,6 +250,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - kind: technical
 - 提案: 上の観測の形を `st30_ahead_` の試験にする（unix の権限 0 で置き場を読めなくする）
 - 処置: fixed D53
+- 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 
 ## R17. 本人の Q3（変わらない原本は前の週と共有する）を、製品の組み立てで固定する試験が無い。ハードリンクを必ず失敗させても `st30_` は全部通る
 - 成果物: crates/server/src/backup/run.rs / crates/server/src/st30_tests.rs / tools/backup-roundtrip.sh
@@ -248,6 +260,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - kind: technical
 - 提案: `run_once` で完全を 2 回取り、2 つの組の `media/` の同じファイルの `ino` が等しい（1 週目の元の置き場のファイルとは違う）ことを見る試験を足す
 - 処置: fixed D14
+- 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 
 ## R18. `st30_sched_backup_waits_for_the_rewrite` が揺れる。本体の HEAD のまま `st30_` を 8 回走らせて 3 回落ちた（13.1 の検証と CI が落ちる）
 - 成果物: crates/server/src/st30_tests.rs
@@ -257,6 +270,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - kind: technical
 - 提案: 書き直しが `pool.acquire()` を通り終えた（例: `pg_stat_activity` で `VACUUM FULL` が待っている）ことを見てから時計を進める。直したら `st30_` を 10 回走らせて全部通ることを示す
 - 処置: fixed 5.1
+- 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 
 ## R19. R9・R11 の直し（断るときに前の印を戻す・写す元と重なる置き場を断る）は、`main.rs` の呼び出しを無効にしても試験も Windows 向け clippy も通る
 - 成果物: crates/installer/src/main.rs / crates/installer/src/backup_dir.rs / tools/release/backup-install.sh
@@ -265,6 +279,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - kind: technical
 - 提案: `backup-install.sh` に「写す元の置き場と重なるフォルダを選ぶと断り、何も作らない」を足す（spec の distribution に Scenario も要る）。印を戻す方は、失敗を差し込めないなら、どの `MarkBefore` がどの手順になるかを純粋な関数に寄せて試験する
 - 処置: fixed D47
+- 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 
 ## R20. `check-scheduled-clock.sh` は、バックアップの `*.rs` が 1 つも無くても「OK」で rc=0 になる
 - 成果物: tools/check-scheduled-clock.sh
@@ -272,6 +287,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - kind: technical
 - 提案: 対象が 1 本以上あることを確かめ、`find … -name '*.rs'` で下の段も見る。grep の rc=2 は落とす
 - 処置: fixed 5.1
+- 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 
 ## code-verify の結論
 - 結論: 申告と実測が一致しない（6 件。R15〜R20。検証コマンドは全部 rc=0 だが、13.1 の `st30_` は走らせ直すと 8 回中 3 回落ちる）。R1・R2・R7 の直しは効いている
@@ -304,6 +320,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 提案: インストーラ: 前からある `sets` は、空か、前の印 `place.json` が普通のファイルとしてある（通った回の跡）ときだけ受け、どちらでもなければ断る。断った回に残る `sets` も次に通らないようにする。
   サーバ: 引き継ぐのは自分が作ったと分かる残りだけにする（選んだ置き場では引き継がず消す、でもよい）。`media`・`archive-copy` がリンクなら辿らず、リンクだけを消す。上の (a)(b) を試験にする
 - 処置: fixed D54 仮
+- 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 
 ## R22. 置き場を替えると、元の置き場の書きかけの組（DB 全体と原本の写し）がいつまでも残る。後で本文ごと消した記録も、30 日の保持の外でそこに残る
 - 成果物: crates/server/src/backup/run.rs（`take`・`clean_leftovers`・`retention`）・design D46（仮）
@@ -315,6 +332,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 処置: fixed D57 仮
 
 範囲外: 前に選んでいた置き場の組（D36（仮））と目録の読めない組は、消した記録を含んだまま残り続ける（どちらも決めた形。前者は `docs/install.md` に書かれている）
+- 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 
 ## /code-review（4de6689..4985d57）
 
@@ -326,6 +344,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D55 仮
+- 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 
 ## R24. The server reads and parses every set's full manifest every 60 seconds, all day. `survey` calls `sets_in` for each place on each review, before it knows whether a backup is due. Each manifest lists every original with its path and SHA-256. Fix: return early when it is not yet due or already done today using `status.json`, or keep a small header file per set and cache the scan by directory mtime.
 - 成果物: crates/server/src/backup/mod.rs:136
@@ -333,6 +352,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D43
+- 判定: NOT ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）: mod.rs:269-272: 選んだ置き場があり今日の組が既定にあって、選んだ置き場が DailyLimit のとき、waits(Default, 空の組) は seen.done を見ず偽になる。review では decide(Default) が DoneToday で試しを書かないので write_tested (mod.rs:193) も seen.done (mod.rs:205) も更新されず、最後の試しの 1 時間後から日付が変わるまで毎分 survey が全目録を読む（コードを辿って確認。実行はしていない）
 
 ## R25. Updates and install re-runs now fail for users whose Windows account name cannot be written in the ANSI code page. `configure_backup_database` always calls `temporary_ident_bytes`, which previously only `repair` needed. In an update this runs after the program swap and the migration, so a working machine goes through a full rollback. Fix: check it before anything is stopped or swapped, and skip the temporary-DB steps when the role, password and setting already exist, or treat the failure as 'no backup' with a warning.
 - 成果物: crates/installer/src/main.rs:818
@@ -340,6 +360,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D56 仮
+- 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 
 ## R26. A hung backup tool stops all later backups and the nightly rewrite with no error recorded. `succeeds` waits on `command.status()` with no time limit, and `Schedule.review` holds the shared maintenance lock for the whole run. `purge_compaction::run_once` then loops on `try_lock` indefinitely. Fix: add an upper time limit that kills the child and records `db_copy_failed`, so the lock is released.
 - 成果物: crates/server/src/backup/run.rs:1280
@@ -347,6 +368,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D55 仮
+- 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 
 ## R27. A refused `backup-dir` leaves a folder that the next attempt trusts, even with another user's files in it. `write_place_mark` checks for emptiness only when this run created `sets`. After a refusal, `cleanup_steps` cannot remove a non-empty folder, and `Replace` has already made Administrators its owner. The server then adopts any `<set name>.part` inside it (`clean_leftovers`/`prepare_part`). Fix: accept an existing `sets` only if it is empty or holds a regular `place.json`, and do not adopt leftovers (or follow a linked `media`/`archive-copy`) that the server did not create. Already recorded as R21.
 - 成果物: crates/installer/src/main.rs:3401
@@ -354,6 +376,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D54 仮
+- 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 
 ## R28. A half-written set in the place not currently being written to is never removed. `take` cleans leftovers only from `scan_place(target)`, and `retention` deletes only sets that have a manifest. Fix: also clean leftovers in the other readable place (the default place whenever writing to the chosen one), and adopt only from the target. Already recorded as R22.
 - 成果物: crates/server/src/backup/run.rs:904
@@ -361,6 +384,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D57 仮
+- 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 
 ## R29. If the installer stops between creating the default sets folder and running `takeown`, the folder stays owned by the installing user permanently. `ensure_backup_sets` runs `acl.own` only when this call created the folder, so a re-run sees AlreadyExists and skips it. Fix: run the ownership step every time (it is idempotent), or check the owner when the folder already exists.
 - 成果物: crates/installer/src/main.rs:799
@@ -368,6 +392,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D19
+- 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 
 ## R30. `backup-dir` can leave the server stopped after it has already saved the new folder. `temporary.finish(trace)?` runs after the server is stopped and the settings are written, and an error there returns before `ensure_running`. The restart-on-error branch covers only the earlier steps. Fix: always try `ensure_running` first, then report the `finish` error.
 - 成果物: crates/installer/src/main.rs:3510
@@ -375,6 +400,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D47
+- 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 
 ## R31. Each `GET /backup-status` request walks every file of every retained set and parses every manifest. `count_place` calls `scan_place` and then `tree_bytes` for each set, with no caching and no limit on concurrent requests. Fix: record each set's size in its manifest or in status.json when it is taken, and sum those values.
 - 成果物: crates/server/src/backup/status.rs:157
@@ -382,6 +408,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D44
+- 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 
 ## R32. The new wall-clock check prints OK even when it inspected no backup source files. It only tests that the directory exists, and both greps end in `|| true`, so an unmatched `*.rs` glob counts as 'no hits'. Fix: fail when no `.rs` file is found under `$BACKUP_DIR` (and search recursively), and fail on grep exit code 2.
 - 成果物: tools/check-scheduled-clock.sh:37
@@ -389,3 +416,11 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 5.1
+- 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
+
+## settle_review（re-review 1 @28bae37）: 処置の直しが新しく壊したもの
+
+## R33. place_of が一時的に目録を読めないと place: None が控えに入り、目録の時刻と大きさが変わらない限り読み直さないので、サーバを起こし直すまでその組が sets.count / sets.bytes から抜ける（ログも出ない）。None は控えないのがよい。
+- 成果物: crates/server/src/backup/status.rs
+- 根拠: crates/server/src/backup/status.rs:190（re-review 1 の New Breakage。Minor）
+- kind: technical
