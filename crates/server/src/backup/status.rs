@@ -33,8 +33,8 @@ pub(super) type SizeCache = Arc<tokio::sync::Mutex<HashMap<PathBuf, Counted>>>;
 #[derive(Debug, Clone)]
 pub(super) struct Counted {
     stamp: ManifestStamp,
-    /// 目録の置き場の印。目録が読めなければ `None`（数えない）。
-    place: Option<String>,
+    /// 目録の置き場の印。目録を読めない組は控えない（次の要求で読み直す。code.md R33）。
+    place: String,
     bytes: u64,
 }
 
@@ -187,8 +187,11 @@ fn count_place(
         let counted = match known.remove(&dir).filter(|counted| counted.stamp == stamp) {
             Some(counted) => counted,
             None => {
-                let place = place_of(&dir);
-                let mine = place.as_ref() == Some(&at.mark);
+                let Some(place) = place_of(&dir) else {
+                    tracing::warn!(kind = "backup_sets_unreadable", "組の目録を読めない");
+                    continue;
+                };
+                let mine = place == at.mark;
                 match if mine { tree_bytes(&dir) } else { Ok(0) } {
                     Ok(bytes) => Counted {
                         stamp,
@@ -202,7 +205,7 @@ fn count_place(
                 }
             }
         };
-        if counted.place.as_ref() == Some(&at.mark) {
+        if counted.place == at.mark {
             sets.count += 1;
             sets.bytes = sets.bytes.saturating_add(counted.bytes);
         }

@@ -424,3 +424,4 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 成果物: crates/server/src/backup/status.rs
 - 根拠: crates/server/src/backup/status.rs:190（re-review 1 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed D44

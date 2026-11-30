@@ -3313,6 +3313,28 @@ mod status {
         assert_eq!(read(&app).await["sets"]["count"], 1);
     }
 
+    // code.md R33: 目録を一時的に読めなかった組は、読めるようになれば次の要求で数える
+    #[tokio::test]
+    async fn st30_status_set_unreadable_once_is_counted_again() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let site = Site::new().await;
+        let set = site.taken(SetKind::Full).await;
+        let manifest = site
+            .sets_dir()
+            .join(set.name.as_str())
+            .join("manifest.json");
+        let app = app_of(&site, site.pool.clone());
+        // 読む許可は、目録の時刻と大きさを変えない
+        let lock = |mode| {
+            fs::set_permissions(&manifest, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        lock(0o000);
+        assert_eq!(read(&app).await["sets"]["count"], 0);
+        lock(0o600);
+
+        assert_eq!(read(&app).await["sets"]["count"], 1);
+    }
+
     // Scenario: ログインしていなければ状態を読めない
     #[tokio::test]
     async fn st30_status_requires_the_web_login() {
@@ -3950,6 +3972,79 @@ mod place {
         assert!(tests <= 20, "試しのファイルを {tests} 回書いた");
         assert_eq!(site.calls("pg_basebackup").len(), 3);
         assert!(taken_in(&site.sets_dir()).is_empty());
+    }
+
+    /// 置き場の組と状態の記録を消す。目録を読み直せば、今日の組が無いように見える。
+    fn forget_the_set_of_the_day(site: &Site) {
+        for set in taken_in(&site.sets_dir()) {
+            fs::remove_dir_all(site.sets_dir().join(set.name.as_str())).unwrap();
+        }
+        fs::remove_file(site.config().status_file()).unwrap();
+    }
+
+    // code.md R24: 既定の置き場に取った日に、戻った選んだ置き場がその日の上限まで失敗した後は、目録を読み直さない
+    // （起き直した後は、1 回読んで今日の組があると分かったら読まない）
+    async fn limit_after_a_default_set(restarted: bool) {
+        let site = Site::new().await;
+        let chosen = choose(&site, "keep", FIRST);
+        unplug(&site, "keep");
+        let _hold = freeze();
+        let mut server = through_two_oclock(&site, "2026-11-30").await;
+        server.run_until("2026-11-30T02:05:00").await;
+        site.tool_file("mode", "copy-fail");
+        plug(&site, "keep");
+        server.run_until("2026-11-30T06:00:00").await;
+        assert_eq!(site.calls("pg_basebackup").len(), 4);
+        if restarted {
+            drop(server);
+            server = Server::boot(&site, "2026-11-30T06:30:00").await;
+            server.run_until("2026-11-30T06:45:00").await;
+        }
+        forget_the_set_of_the_day(&site);
+        // 読み直せば既定の置き場に取る判定になり、試しのファイルを書く（前の残りを消す）
+        let leftover = chosen.join("write-test.tmp");
+        fs::write(&leftover, b"left").unwrap();
+        server.run_until("2026-11-30T12:00:00").await;
+
+        assert!(
+            leftover.exists(),
+            "目録を読み直した（起き直し: {restarted}）"
+        );
+        assert_eq!(site.calls("pg_basebackup").len(), 4);
+    }
+
+    #[tokio::test]
+    async fn st30_place_daily_limit_after_a_default_set_does_not_read_the_sets_again() {
+        limit_after_a_default_set(false).await;
+    }
+
+    #[tokio::test]
+    async fn st30_place_daily_limit_after_a_restart_does_not_read_the_sets_again() {
+        limit_after_a_default_set(true).await;
+    }
+
+    // code.md R24: 既定の置き場に取った日に、選んだ置き場が書けないままなら目録を読み直さない。書けるようになれば取る
+    #[tokio::test]
+    async fn st30_place_unwritable_chosen_place_does_not_read_the_sets_again() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let site = Site::new().await;
+        let chosen = choose(&site, "keep", FIRST);
+        let lock = |mode| {
+            fs::set_permissions(&chosen, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        lock(0o500);
+        let _hold = freeze();
+        let mut server = through_two_oclock(&site, "2026-11-30").await;
+        assert_eq!(taken_in(&site.sets_dir()).len(), 1);
+        server.run_until("2026-11-30T02:05:00").await;
+        forget_the_set_of_the_day(&site);
+        // 読み直せば既定の置き場に取りにいく
+        server.run_until("2026-11-30T09:00:00").await;
+        lock(0o700);
+        assert_eq!(site.calls("pg_basebackup").len(), 1);
+
+        server.run_until("2026-11-30T09:02:00").await;
+        assert_eq!(taken_in(&chosen).len(), 1);
     }
 
     /// `from` の 2:00 から `days` 日、毎日 1 回ずつ（日曜は完全で）取る。
