@@ -4047,6 +4047,128 @@ mod place {
         assert_eq!(taken_in(&chosen).len(), 1);
     }
 
+    /// 置き場に、目録が名前付きパイプの組を置く。目録を読もうとした回数を数える。
+    struct ReadCounter {
+        manifest: PathBuf,
+        reads: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl ReadCounter {
+        fn new(sets_dir: &Path) -> Self {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            let name = SetName::new(jst("2026-11-29T02:00:00"), SetKind::Full);
+            let folder = sets_dir.join(name.as_str());
+            fs::create_dir_all(&folder).unwrap();
+            let manifest = folder.join("manifest.json");
+            let made = std::process::Command::new("mkfifo").arg(&manifest).status();
+            assert!(made.unwrap().success());
+            let reads = Arc::new(AtomicUsize::new(0));
+            let (pipe, count) = (manifest.clone(), reads.clone());
+            // 書き手として開くと、読み手が開くまで待つ。パイプが消えたら終わる
+            std::thread::spawn(move || {
+                while let Ok(writer) = fs::OpenOptions::new().write(true).open(&pipe) {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    drop(writer);
+                    // 同じ読み手をもう一度数えないように、閉じるのを待つ
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+            });
+            Self { manifest, reads }
+        }
+
+        fn reads(&self) -> usize {
+            self.reads.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl Drop for ReadCounter {
+        fn drop(&mut self) {
+            // 待っている書き手を放してから消す
+            let reader = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&self.manifest);
+            let _ = fs::remove_file(&self.manifest);
+            drop(reader);
+        }
+    }
+
+    /// 選んだ置き場が書けず、既定の置き場の回が失敗して、次の試しを待つ間に目録を読まない。
+    async fn unwritable_and_default_waits(from: &str, until: &str, attempts: usize) {
+        let site = Site::new().await;
+        let chosen = choose(&site, "keep", FIRST);
+        site.tool_file("mode", "copy-fail");
+        let _denied = ReadOnly::new(chosen);
+        let _hold = freeze();
+        let mut server = through_two_oclock(&site, "2026-11-30").await;
+        server.run_until(from).await;
+        assert_eq!(site.calls("pg_basebackup").len(), attempts);
+        let counter = ReadCounter::new(&site.sets_dir());
+        // 数えられる組の名前で、読めば数が増える
+        assert_eq!(scan_sets(&site.sets_dir()).unwrap().unreadable.len(), 1);
+        let before = counter.reads();
+        assert!(before > 0);
+
+        server.run_until(until).await;
+
+        assert_eq!(counter.reads(), before, "目録を読み直した");
+        assert_eq!(site.calls("pg_basebackup").len(), attempts);
+    }
+
+    // code.md R24: 選んだ置き場が書けず、既定の置き場がその日の上限の間は、目録を読まない
+    #[tokio::test]
+    async fn st30_place_unwritable_with_the_default_limit_does_not_read_the_sets_again() {
+        unwritable_and_default_waits("2026-11-30T04:30:00", "2026-11-30T12:00:00", 3).await;
+    }
+
+    // code.md R24: 選んだ置き場が書けず、既定の置き場の失敗の後の間は、目録を読まない
+    #[tokio::test]
+    async fn st30_place_unwritable_with_the_default_retry_wait_does_not_read_the_sets_again() {
+        unwritable_and_default_waits("2026-11-30T02:05:00", "2026-11-30T02:55:00", 1).await;
+    }
+
+    // code.md R12・R24: 既定の置き場が上限の間、書けなかった選んだ置き場を試すのは 1 時間に 1 回。書けるようになれば取る
+    #[tokio::test]
+    async fn st30_place_unwritable_with_the_default_limit_is_tried_every_hour() {
+        let site = Site::new().await;
+        let chosen = choose(&site, "keep", FIRST);
+        site.tool_file("mode", "copy-fail");
+        let denied = ReadOnly::new(chosen.clone());
+        let _hold = freeze();
+        let mut server = through_two_oclock(&site, "2026-11-30").await;
+        server.run_until("2026-11-30T06:10:00").await;
+        assert_eq!(site.calls("pg_basebackup").len(), 3);
+        drop(denied);
+        site.tool_file("mode", "");
+        server.run_until("2026-11-30T06:50:00").await;
+        assert_eq!(site.calls("pg_basebackup").len(), 3);
+
+        server.run_until("2026-11-30T07:10:00").await;
+        assert_eq!(taken_in(&chosen).len(), 1);
+        assert!(taken_in(&site.sets_dir()).is_empty());
+    }
+
+    // code.md R24: 書けなかった選んだ置き場を外して挿し直したら、すぐに書けるかを見直す
+    #[tokio::test]
+    async fn st30_place_unwritable_then_replugged_is_tried_at_once() {
+        let site = Site::new().await;
+        let chosen = choose(&site, "keep", FIRST);
+        site.tool_file("mode", "copy-fail");
+        let denied = ReadOnly::new(chosen.clone());
+        let _hold = freeze();
+        let mut server = through_two_oclock(&site, "2026-11-30").await;
+        server.run_until("2026-11-30T06:10:00").await;
+        drop(denied);
+        site.tool_file("mode", "");
+        unplug(&site, "keep");
+        server.run_until("2026-11-30T06:15:00").await;
+        plug(&site, "keep");
+        server.run_until("2026-11-30T06:17:00").await;
+
+        assert_eq!(taken_in(&chosen).len(), 1);
+        assert!(taken_in(&site.sets_dir()).is_empty());
+    }
+
     /// `from` の 2:00 から `days` 日、毎日 1 回ずつ（日曜は完全で）取る。
     async fn rounds_for(site: &Site, from: NaiveDate, days: u64) {
         use chrono::{Datelike as _, Weekday};

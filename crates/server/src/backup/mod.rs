@@ -104,7 +104,7 @@ struct Seen {
     write_tested: Option<DateTime<Utc>>,
     /// 最後に「今日の組がある」と分かった時刻と、そのとき組を書くはずだった置き場。
     done: Option<(DateTime<Utc>, Place)>,
-    /// 最後の試しのファイルを選んだ置き場に書けなかった。
+    /// 最後の試しのファイルを選んだ置き場に書けなかった（その後に届かなくなれば消す）。
     unwritable: bool,
 }
 
@@ -232,9 +232,9 @@ impl Schedule {
     }
 
     /// 組の目録を読まなくても、今は取らないと分かる（目録は原本の一覧を全部持つので、毎分は読まない。
-    /// code.md R24）。触れるのは、置き場を選んでいるときの選んだ置き場の印と、今日の組が既定の置き場にあって
-    /// 選んだ置き場が書けなかったときの試しのファイルだけ。
-    async fn nothing_to_do(&self, failures: &mut Failures, seen: &Seen) -> bool {
+    /// code.md R24）。触れるのは、置き場を選んでいるときの選んだ置き場の印と、選んだ置き場が書けず、既定の置き場にも
+    /// 今は取らない（今日の組がある・上限など）ときの試しのファイルだけ。
+    async fn nothing_to_do(&self, failures: &mut Failures, seen: &mut Seen) -> bool {
         // 試験の差し込みは、組がまだ無いことを置き場で見る
         #[cfg(ashiato_test_build)]
         if self.config.due_now {
@@ -269,7 +269,11 @@ impl Schedule {
             return false;
         };
         match assumed {
-            Place::Default => done.is_some() || waits(Place::Default, failures),
+            Place::Default => {
+                // 外した外付けが戻ったら、書けるかを見直す
+                seen.unwritable = false;
+                done.is_some() || waits(Place::Default, failures)
+            }
             // 書けなければ既定の置き場に取ることになるので、そちらも待つ（今日の組がある）か、
             // 試しのファイルをまだ書かないとき
             Place::Chosen if waits(Place::Chosen, failures) => {
@@ -277,8 +281,15 @@ impl Schedule {
                     || waits(Place::Default, failures)
                     || !write_test_due(seen.write_tested, now)
             }
-            // 取りたいのに書けなかった。書けるようになったかだけを見る
-            Place::Chosen if done.is_some() && seen.unwritable => {
+            // 取りたいのに書けず、既定の置き場にも今は取らない。書けるようになったかだけを見る
+            // （今日の組があれば毎回、既定の置き場が上限や失敗の後の間なら 1 時間に 1 回。D43（仮））
+            Place::Chosen
+                if seen.unwritable && (done.is_some() || waits(Place::Default, failures)) =>
+            {
+                if done.is_none() && !write_test_due(seen.write_tested, now) {
+                    return true;
+                }
+                seen.write_tested = Some(now);
                 let config = self.config.clone();
                 tokio::task::spawn_blocking(move || config.destination(true).place)
                     .await
