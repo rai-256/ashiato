@@ -65,3 +65,25 @@ R1 のほかに該当なし（確かめた範囲: 6 本とも実在するコマ�
 見ていない範囲: 本物の Windows の cmd.exe での escape（製品も CI の Windows の job も eslint を走らせない）。差分が触れていない既存の依存。認可・外から届く入力・待ち受けは差分が触れていない
 
 指摘なし
+
+## /code-review（e91015b..25d1791）
+
+見た: Claude Code の組み込みの `/code-review`（3 件）。写しは scripts/code_review_record.py
+
+## R2. 1.5 の検証は、PR 本文に `Ruling:` の行が無くても rc=0 になる。固定していない grep が、PR 本文の証跡の一覧に写った 1.5 のコマンド自身の `Ruling: Closes #393` に当たるため（review/code.md の R1 と同じ。未処置）。Fix: 行頭を固定し、`grep -qsE "^(- )?Ruling: Closes #393"` にして証跡を取り直す。
+- 成果物: openspec/changes/ch27-cross-spawn-upgrade/tasks.md:32
+- 根拠: ledger（.superpowers/sdd/ch27-task-1/progress.md）が片付いた後、または worktree の作り直しで失われた後に PR 本文を作ると、`Ruling:` の行は消える。残る一致は backtick で囲まれたコマンドだけで、GitHub は閉じる語として扱わない。それでも 1.5 は PASS になり、merge しても issue #393 は開いたまま残る。いまの木では行が実在し、pr-preview.md の 14 行目に写っている。（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R3. この変更を merge しても vulns-nightly は落ち続ける。1.2 の証跡のとおり、`tools/check-vulns.sh` は minimatch 10.2.6（GHSA-c859-jr93-m5j4、重大度 5.4）を挙げ、rc=1 になる。Fix: この change では直さない（依頼の範囲外と明記済み）。minimatch を扱う issue か change があるかを確かめ、無ければ起こす。
+- 成果物: web/package-lock.json:2543
+- 根拠: PR の merge で #393 が閉じた後も、次の夜間検査は minimatch で赤になる。CH27 の「価値」に書かれた「検査が毎晩同じ勧告で落ち続けると、新しい勧告に気付きにくくなる」状態は解消しない。（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R4. この branch の commit 7 本のうち、本文に理由があるのは ae9d39478 だけ。証跡を足した 7bac122e3 の本文は Co-Authored-By だけで、640cb4e3f・23a58c8eb・a9bb0cf36・db8a8fdf1・25d1791cb の本文は空。Fix: 本文に理由を 1 行足す。グラフが機械で作る commit なら、生成側で本文を付けるか、規約に例外を書く。
+- 成果物: openspec/changes/ch27-cross-spawn-upgrade/evidence.jsonl:1
+- 根拠: /home/yosis/dev/ashiato2-ch27/CLAUDE.md の「## git」にある規則「コミットは `feat:` / `fix:` / `docs:` / `chore:` + 日本語 1 行、本文に「なぜ」。」に反する。該当する例は、`docs(ch27): Task 1 の検証の証跡を置く`（7bac122e3）の本文に理由が無いこと。（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
