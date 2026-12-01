@@ -26,5 +26,33 @@
   "code": [
    "web/package-lock.json"
   ]
+ },
+ "diff": {
+  "ok": true,
+  "why": [],
+  "reason": "same",
+  "base": "e91015bc8cccd06c34efa86bb6cfb72ce1cd6697",
+  "head": "640cb4e3f3477240ed6b972aba5eee8517d7d9f4",
+  "paths": [
+   "web/package-lock.json"
+  ],
+  "classes": [
+   "deps",
+   "screen"
+  ],
+  "code": [
+   "web/package-lock.json"
+  ],
+  "code_tasks": 1,
+  "seats": {
+   "task_review": "常に",
+   "code_review": "常に",
+   "merge_gate": "常に",
+   "code_verify": "本番のコードに触れる（web/package-lock.json）",
+   "security_review": "deps に触れる",
+   "recording": "screen に触れる"
+  },
+  "grounds": [],
+  "at": "2026-12-01T23:53:03+00:00"
  }
 }
