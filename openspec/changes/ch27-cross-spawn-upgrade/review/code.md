@@ -49,3 +49,19 @@ R1 のほかに該当なし（確かめた範囲: 6 本とも実在するコマ�
 - 結論: 申告と実測が不一致（1 件。R1）。cross-spawn の更新そのもの（1.1〜1.4）は一致
 - 確かめた範囲: 検証コマンド 6 本の再実行、integrity の独立再計算、1.1〜1.5 の破壊試験、osv.dev と registry の照会、7.0.6 と 7.1.2 のビルド結果の比較、PR 本文の生成
 - 見ていない範囲: Windows 上の eslint の実行、web/e2e と CI の実行、`verify-run` と作業箱を通した再実行、merge で issue #393 が実際に閉じること（`Ruling:` の行の `#393` が issue への参照になることまでは GitHub の描画で見た）
+
+## security review（e91015b..db8a8fd）
+
+見た経路:
+- `web/package-lock.json` の `resolved` → npm registry → `npm ci` → `web/node_modules/cross-spawn`: 名前は同じ（取り違えでない）、配布元は registry.npmjs.org。tarball の sha512 は lock の `integrity` と一致。公開者は 7.0.6 と同じ（公開は 2026-11-29。provenance の attestation は新旧とも無い）。`npm audit signatures` は 254 件とも署名が有効（4）
+- 配布物 → 中身: 入った 9 ファイルは tarball と一致し、うち index.js・`lib/` の 5 ファイル・package.json は GitHub の tag v7.1.2 と 1 バイトも違わない。難読化・通信・新しいファイル読み書きの追加は無い（4）
+- `npm ci` → 入れるときに走る script: 7.1.1 から増えた `prepare: husky` は registry からの導入では走らない。偽の `husky` を PATH の先頭に置いて `npm ci`（script を止める指定なし）を走らせ、呼ばれなかった（4）
+- 依存と権限: `dependencies`（path-key・shebang-command・which）と engines は 7.0.6 と同じ。新しく入る package は 0 件（4）
+- eslint → cross-spawn → 子プロセス（Linux と CI の ubuntu）: `eslint/bin/eslint.js:149,164`・`lib/cli.js:303`・`lib/shared/runtime-info.js:13` だけが呼ぶ。`--init`・`--mcp`・`--env-info`・formatter や plugin の案内の口で、`npm run lint` が扱う記録の中身は無い（2）
+- cross-spawn → cmd.exe（Windows のときだけ）: 変更は cmd.exe への escape の強化。`process.platform` を win32 に差し替えた `parse('npm', …)` で `%PATH%` が `%%cd:~,%PATH%%cd:~,%` に、`&` が `^&` になることを見た（本物の cmd.exe では走らせていない）（3）
+- lock → 配布する画面（`web/dist`）: `npm ls cross-spawn --omit=dev --all` は空で、`dist/assets/*.js` に cross-spawn の名は 0 件（4）
+- `evidence.jsonl`・`lane-verdict.json`・`tasks.md` → 公開される repo: 合言葉・token・接続文字列・記録の中身は無い（全行の `summary` と差分の追加行を見た）（3）
+安全の決め手: 差分で変わるのは開発用の cross-spawn 1 つだけで、その中身は上流の tag と一致し、入れるときに何も実行されず、Linux では引数を触らず shell も通さずに渡す —— 確かさ 4。使い捨ての場所で `npm ci` の後、`diff -r node_modules/cross-spawn <tarball>` が same、偽の husky の印は作られず、`sync('printf',['%s|','$(id)','a;id'])` の出力が `$(id)|a;id|`（展開されない。rc=0）
+見ていない範囲: 本物の Windows の cmd.exe での escape（製品も CI の Windows の job も eslint を走らせない）。差分が触れていない既存の依存。認可・外から届く入力・待ち受けは差分が触れていない
+
+指摘なし
