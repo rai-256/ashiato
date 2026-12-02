@@ -109,6 +109,7 @@ Critical・Important は無し。Minor 2 件。
 - kind: technical
 - 提案: deep.md の下流・第 1 回 Q1 の近くに「rebase 後は a025bdd46（旧 7bac122e3）・238753567（旧 ae9d39478）」と対応を 1 行足す。deep-questions-r1.json は問いの記録なので変えない
 - 処置: fixed deep.md —— deep.md の下流・第 1 回 Q1 の末尾に「rebase 後の番号」の行を足した（7bac122e3 → a025bdd46、ae9d39478 → 238753567、640cb4e3f → f845abdd4 ほか、族の行が名指しする 7 個すべて。題で突き合わせ、`git merge-base --is-ancestor` で新番号が HEAD の祖先であることを確かめた）。deep-questions-r1.json は問いの記録なので提案どおり変えない
+- 判定: ADDRESSED（re-review 2 @497ee1f26f831bea8bf9a08e2fdfec533abc3e36）
 
 ## R6. evidence.jsonl の `head` が、どれも今の HEAD の祖先でない
 - 成果物: openspec/changes/ch27-cross-spawn-upgrade/evidence.jsonl
@@ -116,3 +117,4 @@ Critical・Important は無し。Minor 2 件。
 - kind: technical
 - 提案: 要るなら `scripts/verify-run` で今の HEAD の証跡を取り直す。gate が通るなら記録だけでよい
 - 処置: fixed evidence.jsonl —— `scripts/verify-run 1.1〜1.5 --change ch27-cross-spawn-upgrade` で今の HEAD（1b02e97e9。R5 の deep.md の commit）の証跡を取り直した。evidence.jsonl の 8〜13 行目に 6 行（1.2 は 2 本）、どれも PASS・`head` は HEAD の祖先。古い行は追記型の記録なので消さない
+- 判定: ADDRESSED（re-review 2 @497ee1f26f831bea8bf9a08e2fdfec533abc3e36）
