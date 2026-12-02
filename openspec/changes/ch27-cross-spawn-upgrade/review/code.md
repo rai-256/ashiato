@@ -108,9 +108,11 @@ Critical・Important は無し。Minor 2 件。
 - 根拠: deep.md 143・147〜148 行目と deep-questions-r1.json 62〜66・77・81・98 行目の 7bac122e3・ae9d39478・640cb4e3f などは、どれも HEAD の祖先でない（`git merge-base --is-ancestor`）。今の履歴では 7bac122e3 → a025bdd46、ae9d39478 → 238753567。推奨の選択肢の得「枝の commit の番号が変わらず、グラフの記録とずれない」（deep-questions-r1.json:98）は、その後の rebase で成り立たなくなった。本人の答えの決め手（理由は直前の commit で読める・手間が無い）は今も成り立つので、答えは覆さず聞き直しも要らない。後から履歴を読む人が辿れないことだけが残る
 - kind: technical
 - 提案: deep.md の下流・第 1 回 Q1 の近くに「rebase 後は a025bdd46（旧 7bac122e3）・238753567（旧 ae9d39478）」と対応を 1 行足す。deep-questions-r1.json は問いの記録なので変えない
+- 処置: fixed deep.md —— deep.md の下流・第 1 回 Q1 の末尾に「rebase 後の番号」の行を足した（7bac122e3 → a025bdd46、ae9d39478 → 238753567、640cb4e3f → f845abdd4 ほか、族の行が名指しする 7 個すべて。題で突き合わせ、`git merge-base --is-ancestor` で新番号が HEAD の祖先であることを確かめた）。deep-questions-r1.json は問いの記録なので提案どおり変えない
 
 ## R6. evidence.jsonl の `head` が、どれも今の HEAD の祖先でない
 - 成果物: openspec/changes/ch27-cross-spawn-upgrade/evidence.jsonl
 - 根拠: evidence.jsonl 2〜7 行目の `head`（ae9d39478・d5c4eaf47）は rebase 前の commit で、今の枝に無い。R5 のとおり中身は今の木でも有効で、merge gate も咎めていない。証跡の新しさを head の祖先関係で見る検査があれば落ちる
 - kind: technical
 - 提案: 要るなら `scripts/verify-run` で今の HEAD の証跡を取り直す。gate が通るなら記録だけでよい
+- 処置: fixed evidence.jsonl —— `scripts/verify-run 1.1〜1.5 --change ch27-cross-spawn-upgrade` で今の HEAD（1b02e97e9。R5 の deep.md の commit）の証跡を取り直した。evidence.jsonl の 8〜13 行目に 6 行（1.2 は 2 本）、どれも PASS・`head` は HEAD の祖先。古い行は追記型の記録なので消さない
