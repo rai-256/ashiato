@@ -210,3 +210,58 @@ MODIFIED 3 本の写しは、正典 `openspec/specs/satellite-platform/spec.md` 
 - 観点 6: 該当なし（`spec --draft` で、`--answers` ではない）
 - 観点 7: 該当なし（`spec_overlap.py candidates` が 0 件）
 - 観点 8: R18
+
+---
+
+# 追記: spec --answers Q7 --iwakan の段（2026-12-03）
+
+対象: `git diff HEAD -- openspec/changes/st38-satellite-kind-approvals docs/briefs/ST38-pr.md`（Q7 の答えの突き合わせと、合意の違和感の直し「衛星の小節を見出しで畳む」）。`baf7ee723..HEAD` の commit は deep.md・agreement.json・deep-answers-1.txt の記録だけで、specs・design・tasks の変更はこの差分にだけある。
+
+| コマンド | 結果 |
+|---|---|
+| `openspec validate st38-satellite-kind-approvals --strict` | valid |
+| `python3 scripts/check_chain.py .` | chain: OK（warn 1 件は FR-109 で ST38 と無関係） |
+| `python3 scripts/check_scenarios.py . st38-satellite-kind-approvals` | FAIL: 担保なし 88 件（上流の段なので想定どおり。88 本はすべて tasks.md が名指ししている） |
+| `python3 scripts/review_triage.py . st38-satellite-kind-approvals` | triage: OK |
+| `python3 scripts/spec_overlap.py candidates . st38-satellite-kind-approvals` | `[]` |
+| `python3 scripts/wording.py …` | 足した行（spec:243-245・:253・:305-324、design:201-211）に当たり 0 件 |
+
+確かめて問題が無かったもの:
+- ST29 が印を持つ「設定画面に「衛星と資格情報」の節がある」の 8 本は、名前も本文も正典（openspec/specs/satellite-platform/spec.md:324-362）と一字一句同じ。足したのは SHALL 3 行（spec:243-245）・★ 1 行（:253）・Scenario 4 本（:305-324）だけ
+- tasks の件数: ST38 が印を置く Scenario は 88 本（data-sensitivity ADDED 64・MODIFIED 1、satellite-platform ADDED 13・MODIFIED 10）で、全部 tasks.md が名指ししている。Task 9 の e2e の名指しは 19 本で `-ge 19`、Task 10 の 5 本を足して `-ge 24` と合う。MODIFIED のそのまま写した 55 本も変わらない
+- 24 px の下限: 見出しのボタンは「節の操作の対象」に入り、既存の `衛星と資格情報の節は触れる大きさと幅の下限を守る` が測る（web/e2e/settings-satellites.spec.ts:275 は節の中の button・input・a を全部測る）。既存の e2e は小節を `data-testid` で引くので、見出しがボタンになっても印の付いた試験は壊れない
+- 承認待ちの帯から節へ移ったとき: 畳んだ小節の見出しにも「承認待ち N」が出る（spec:243・Scenario :310）ので、data-sensitivity の帯の Scenario と矛盾しない
+- 承認の確認: data-sensitivity の承認の SHALL（specs/data-sensitivity/spec.md:430 の確認を開き正しいパスワードのときだけ承認・違えば切り替えを戻す、:431 の取り消しは確認なし）と satellite-platform の spec:245「承認の確認を捨てず、開き直すと畳む前のまま出す」は、畳んで開いたあとに同じ確認が続くだけで、承認する条件も取り消しの形も変えない。矛盾は無い
+- D22 の反転条件は 2 方向（覚える・最初から畳む）とも書かれ、変わる Requirement と Scenario も名指している（design:210-211）。provisional.jsonl にも載っている
+
+## R20. 畳む Scenario 2 本が、最初から登録されている 2 つの衛星の資格情報の行を当てにしているが、その行は無い
+- 成果物: openspec/changes/st38-satellite-kind-approvals/specs/satellite-platform/spec.md
+- 根拠: spec:321-324 `畳んだ小節は、設定画面を開き直すと開いている` の THEN は「外部 AI」と「ローカル AI」の「資格情報の行と「資格情報を発行」が見える」。spec:305-308 の THEN も「「外部 AI」の資格情報の行…が見えず」。どちらにも GIVEN が無い。正典 openspec/specs/satellite-platform/spec.md:15「最初から登録しておく 2 つの衛星に、移行で資格情報を入れない」により、何も積まない状態では行が 0 本で、:324 の THEN は偽、:308 の「見えず」は何もしなくても真になる
+- kind: technical
+- 提案: 両 Scenario に GIVEN（例:「外部 AI」と「ローカル AI」に資格情報を 1 本ずつ発行してある）を足すか、THEN から「資格情報の行」を外して「資格情報を発行」と承認の切り替えで見る
+- 処置: fixed specs/satellite-platform/spec.md —— 畳む Scenario 2 本の相手を、資格情報「携帯」を持つ「読書ログ」に替え、GIVEN を足した（最初から登録されている 2 つは「資格情報を発行」で見る）
+
+
+## R21. `衛星の小節は見出しを押すと畳め、もう一度押すと開く` が 3 つの主張を束ね、「元のとおり」が測れない
+- 成果物: openspec/changes/st38-satellite-kind-approvals/specs/satellite-platform/spec.md
+- 根拠: spec:305-308。THEN に「1 回目の後は中身が見えない」「ほかの衛星の小節は開いたまま」「2 回目の後は小節の中身が元のとおり見える」の 3 つが入っている。「元のとおり」は何を見れば真かが書かれていない（何が見えれば開いたとするか）
+- kind: technical
+- 提案: 「元のとおり」を「「資格情報を発行」と承認の切り替えが見える」のように見るものを名指す。「ほかの小節は開いたまま」は別の Scenario に分けるか、残すなら見るもの（「ローカル AI」の「資格情報を発行」が見える）を書く
+- 処置: fixed specs/satellite-platform/spec.md —— 「元のとおり」を「携帯」の行・「資格情報を発行」・「外す」がまた見える、ほかの小節は「外部 AI」の「資格情報を発行」が見えたまま、と見るものを名指した
+
+
+## R22. 畳む SHALL のうち、Scenario が言っていないことがある（Space・支援技術への開閉の伝達・確認と入力途中の欄の保持・頁を移って戻ったとき）
+- 成果物: openspec/changes/st38-satellite-kind-approvals/specs/satellite-platform/spec.md・design.md
+- 根拠: spec:243 は「Enter と Space でも」「開いているか畳んでいるかを支援技術に伝える」と言うが、Scenario は :313 の Enter だけで、Space と開閉の伝え方（design:203 の `aria-expanded`）を見るものが無い。spec:245 は「発行の欄・発行した値・外すの確認・承認の確認を捨てず」と言うが、Scenario は :316-319 の発行した値だけ。spec:244 は「設定画面を開いたときは」と言うが、Scenario は :323 の読み込み直しだけで、画面の中で別の頁へ移って戻ったとき（状態を画面の枠に持たせると、読み込み直しは通っても残る）を見ない。
+  あわせて design:206「畳めるのは衛星ごとの小節だけ。節の頭の文・外した衛星の並び・マイアクティビティの製品の欄は畳まない」は観測できる振る舞いだが specs に無い（観点 3）
+- kind: technical
+- 提案: 足すなら 2 本程度に絞る: (a) 見出しに Space を押すと畳まれ、ボタンの開閉の状態が「畳んでいる」になる、(b) 承認の確認（パスワードを入れかけ）を開いたまま畳んで開くと、確認と入力が残っている。頁を移って戻るのは :321 の WHEN に「日の画面へ移って設定へ戻る」を足すか別の Scenario にする。design:206 の「畳むのは小節だけ」は spec:243 の SHALL に 1 句足す。Scenario を足すなら、tasks.md の 88 本・Task 9 の `-ge 19`・Task 10 の `-ge 24`・Task 9 の名指し、docs/briefs/ST38-pr.md の 88 本、design D22 と deep.md の「Scenario 4 本」の列挙も合わせる
+- 処置: fixed specs/satellite-platform/spec.md —— Scenario `承認の確認を開いたまま Space で畳んでも、もう一度開くと確認は残っている`（Space・`aria-expanded`・入れかけた確認の保持）を足し、読み込み直しの Scenario を `畳んだ小節は、設定画面を読み込み直しても、ほかの頁から戻っても開いている` にして頁を移って戻る場合を入れた。「畳めるのは小節だけ」を SHALL に足した。件数（89 本・-ge 20・-ge 25）・Task 9 の名指し・D22・deep.md・PR 本文を合わせた
+
+
+## R23. 「開き直す」が、同じ Requirement の中で「画面を開き直す」と「小節を開く」の 2 つの意味で使われている（低）
+- 成果物: openspec/changes/st38-satellite-kind-approvals/specs/satellite-platform/spec.md
+- 根拠: ST29 の spec:262-263 は「画面を開き直す」「開き直しても値はどこにも出ず」、足した :321 の名前も「設定画面を開き直すと」で、どちらも画面のこと。一方 :316 の名前「発行した値を開いたまま畳んでも、開き直すと値は残っている」と :245・:319 の「開き直す」は小節を開くこと。:316 の名前だけを読むと、ST29 の「開き直しても値はどこにも出ず」と逆のことを言っているように読める
+- kind: technical
+- 提案: 小節のほうを「見出しを押して開くと」「開くと」に言い換える（:316 の名前・:245・:319）。名前を変えるなら tasks.md の Task 9 の名指しも合わせる
+- 処置: fixed specs/satellite-platform/spec.md —— 小節を開く側を「もう一度開くと」に言い換えた（SHALL と Scenario の名前・THEN）。「開き直す」は画面のほう（ST29）だけに残る。tasks の名指しも合わせた

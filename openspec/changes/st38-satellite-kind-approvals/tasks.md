@@ -1,6 +1,6 @@
 # ST38 実装タスク — 衛星ごとに、読む種類と書く種類を承認できる
 
-読む順: `deep.md`（Q1〜Q7 と C1〜C11。第 1 回は推奨で先に書いてある）→ このファイル → `specs/data-sensitivity/spec.md` → `specs/satellite-platform/spec.md` → `design.md` → `premises.md` → `CLAUDE.md`。
+読む順: `deep.md`（Q1〜Q7 と C1〜C11。第 1 回は推奨で先に書き、本人の答えと合意の違和感を写した）→ このファイル → `specs/data-sensitivity/spec.md` → `specs/satellite-platform/spec.md` → `design.md` → `premises.md` → `CLAUDE.md`。
 
 **前提**: requires の ST29（衛星の資格情報）と ST42（衛星向けの契約）は archive 済みで main にある。
 
@@ -10,12 +10,12 @@
 ## Global Constraints
 
 - **テストには `Scenario: <名前>` の印を置く。** Rust はコメント（`// Scenario: …`）、TypeScript の e2e はコメント、bash は `echo "== Scenario: …"`。`scripts/check_scenarios.py` が spec の全 Scenario と突き合わせる。印の名前は spec の `#### Scenario:` と**一字一句合わせる**
-- **この change で ST38 が印を置く Scenario は 84 本**（data-sensitivity の ADDED 64 本・MODIFIED に足した 1 本、satellite-platform の ADDED 13 本・MODIFIED に足した 6 本）。全部このファイルのどこかの Task が名指しする。
+- **この change で ST38 が印を置く Scenario は 89 本**（data-sensitivity の ADDED 64 本・MODIFIED に足した 1 本、satellite-platform の ADDED 13 本・MODIFIED に足した 11 本）。全部このファイルのどこかの Task が名指しする。
   MODIFIED で本文をそのまま写した Scenario（satellite-platform の 8 つの Requirement の 55 本・data-sensitivity の 1 つの Requirement の 14 本）の印は ST28・ST29・ST42・ST44・ST59 が持っている。**消さない・名前を変えない**。
   発行にパスワードが要るようになるので、その試験はパスワードを付けるよう直す（Task 4）。版を `1.1` に上げるので、版の値 `1.0` を固定した試験は `1.1` に直す（Task 5）
-- **本人の決定（下流は変えない）**: 第 1 回の 7 問は推奨で書いた（答えが違えば `spec --answers` が写し直す）。Q1 外部 AI に検索・視聴の履歴を最初は承認しない / Q2 居た位置も URL の座標も「位置」として抜く欄に載せる /
-  Q3 承認と発行（と種類の選び直し）で画面のパスワードを入れ直す / Q4 衛星が自分の資格情報で宣言を送る / Q5 知らない製品は未分類に入れ、本人が選ぶ / Q6 パスワードを変えた後に資格情報の一覧を出し、まとめて取り消せる / Q7 推奨の画面の形。
-  聞かない既定: C1〜C11（deep.md）。決定: D1・D2・D4・D5・D7・D11・D13〜D17。仮: D3・D6・D8・D9・D10・D12・D18〜D21（反転条件は design）
+- **本人の決定（下流は変えない）**: 第 1 回の 7 問は、本人の答え（`deep-answers-1.txt`）がどれも推奨と同じだった。Q7 の画面は推奨の形のまま、合意の違和感で衛星ごとの小節を畳めるようにした（D22）。Q1 外部 AI に検索・視聴の履歴を最初は承認しない / Q2 居た位置も URL の座標も「位置」として抜く欄に載せる /
+  Q3 承認と発行（と種類の選び直し）で画面のパスワードを入れ直す / Q4 衛星が自分の資格情報で宣言を送る / Q5 知らない製品は未分類に入れ、本人が選ぶ / Q6 パスワードを変えた後に資格情報の一覧を出し、まとめて取り消せる / Q7 推奨の画面の形（衛星ごとの小節は見出しで畳める）。
+  聞かない既定: C1〜C11（deep.md）。決定: D1・D2・D4・D5・D7・D11・D13〜D17。仮: D3・D6・D8・D9・D10・D12・D18〜D22（反転条件は design）
 - **名前は統一する**: 種類の表 `core.data_kind`・欄の表 `core.kind_field`・宣言 `core.satellite_declaration`・承認 `core.satellite_approval`・印 `core.initial_approval_applied`・論理ソースの列 `core.source.kind_id`・トリガ `core.source_kind_fill`。
   口 `GET /kinds`・`PUT /sources/{logical_source}/kind`・`POST /satellites/{id}/approvals`・`DELETE /satellites/{id}/approvals/{kind}/{direction}`・`POST /satellites/{id}/declarations/{kind}/{direction}/dismiss`・`PUT /satellite/v1/declaration`・`GET /satellite/v1/declaration`。
   断りの種別 `wrong_password`・`not_declared`・`unclassified`・`removed`・`not_reassignable`・`unknown_kind`・`invalid_origin`・`invalid_body`・`builtin_satellite`。
@@ -108,17 +108,18 @@
   検証: `scripts/quiet-run immutable -- tools/check-immutable.sh` rc=0 /
   `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st38_export_ && test "$(cargo test -p ashiato-server st38_export_ -- --list 2>/dev/null | grep -c ": test$")" -ge 1 && scripts/quiet-run ct -- cargo test -p ashiato-server export_'` rc=0
 
-## Task 9: 画面の承認の欄・種類の選び直し・承認待ちの帯・発行のパスワード（D9・D10・D14）
+## Task 9: 画面の承認の欄・衛星の小節を畳む・種類の選び直し・承認待ちの帯・発行のパスワード（D9・D10・D14・D22）
 
-- [ ] 9.1 `web/src/satellites.ts`（型と口）・新しい `web/src/kinds.ts`・`web/src/SatellitesPanel.tsx`（衛星の欄の「承認」・承認待ちの頭寄せと件数・押すと開く中身と別の種類に属する欄の文・パスワードの確認・取り消し・見送る・宣言の未着の文・PERM-12 の文 2 か所・発行の欄のパスワード・節の頭の文）・
+- [ ] 9.1 `web/src/satellites.ts`（型と口）・新しい `web/src/kinds.ts`・`web/src/SatellitesPanel.tsx`（衛星の欄の「承認」・承認待ちの頭寄せと件数・押すと開く中身と別の種類に属する欄の文・パスワードの確認・取り消し・見送る・宣言の未着の文・PERM-12 の文 2 か所・発行の欄のパスワード・節の頭の文・小節の見出しで畳む・開く（D22。最初は開いていて覚えない・畳んでも中身を捨てない・畳んだ見出しにも「承認待ち N」））・
   マイアクティビティの製品の種類を選び直す欄（設定画面の「衛星と資格情報」の後）・`web/src/App.tsx` の承認待ちの帯（画面を開いたとき・頁を移るたび・承認と見送ると取り消しの後に `GET /satellites` を読み直す）。文言は spec のとおり
   単体（`web/src/__tests__`。vitest + jsdom。指定と勘定まで）: 状態ごとの並べ方（承認待ちが頭・件数）と、帯の件数の計算
   e2e（`web/e2e/st38-approvals.spec.ts`。本物の Chromium。衛星 5 つ・宣言・承認を API で積んでから操作する。数値は実寸・可視・フォーカスの位置で見る）: `衛星の欄に宣言された種類が読む・書くで並び、承認待ちが頭に来る`・`承認の切り替えを押すとパスワードの確認が開き、正しいパスワードで承認される`・`違うパスワードでは切り替えが戻る`・
   `承認済みの切り替えを押すと確認なしで取り消される`・`取り消しても戻らないことが承認の欄に出ている`・`種類を押すと中身が開く`・`見送ると承認待ちから外れる`・`宣言がまだ届いていない衛星の欄には、そのことが出る`・`画面で未分類の製品を位置に選び直すとパスワードの確認が開く`・
-  `承認の欄は触れる大きさと幅の下限を守る`・`承認待ちがあると、日の画面にも帯が出て、押すと設定の衛星の節へ移る`・`承認待ちが無ければ帯は出ない`・`設定画面で承認すると、帯の件数がその場で減る`・`画面で違うパスワードを入れると資格情報は発行されない`・`節の頭に、承認してもまだ渡らないことが出る`。
+  `承認の欄は触れる大きさと幅の下限を守る`・`承認待ちがあると、日の画面にも帯が出て、押すと設定の衛星の節へ移る`・`承認待ちが無ければ帯は出ない`・`設定画面で承認すると、帯の件数がその場で減る`・`画面で違うパスワードを入れると資格情報は発行されない`・`節の頭に、承認してもまだ渡らないことが出る`・
+  `衛星の小節は見出しを押すと畳め、もう一度押すと開く`・`畳んだ小節の見出しにも承認待ちの件数が出る`・`発行した値を開いたまま畳んでも、もう一度開くと値は残っている`・`承認の確認を開いたまま Space で畳んでも、もう一度開くと確認は残っている`・`畳んだ小節は、設定画面を読み込み直しても、ほかの頁から戻っても開いている`。
   既存の `web/e2e/settings-satellites.spec.ts` の発行の操作にパスワードの入力を足す（印の名前は変えない）
   検証: `scripts/quiet-run e2e -- bash -c 'cd web && npm run test:e2e -- st38-approvals.spec.ts settings-satellites.spec.ts'` rc=0 /
-  `bash -c 'test "$(grep -c "// Scenario:" web/e2e/st38-approvals.spec.ts)" -ge 15'` rc=0 / `bash -c 'cd web && npx tsc --noEmit && npx vitest run && npm run lint'` rc=0
+  `bash -c 'test "$(grep -c "// Scenario:" web/e2e/st38-approvals.spec.ts)" -ge 20'` rc=0 / `bash -c 'cd web && npx tsc --noEmit && npx vitest run && npm run lint'` rc=0
 
 ## Task 10: パスワードを変えた後の資格情報の一覧（D12）
 
@@ -126,7 +127,7 @@
   e2e（`web/e2e/st38-approvals.spec.ts` に足す。パスワードを変える試験は ST59 の e2e の作り方（設定のファイルを指したサーバ）に合わせる。取り消しの失敗は、その 1 本の求めだけを playwright の経路の差し替えで落とす）: `パスワードを変えると、衛星の資格情報の一覧が新しい順に出る`・`選んだ資格情報だけが取り消される`・`衛星の資格情報が無ければ、無いことが出る`・
   `取り消せなかった資格情報は一覧に残る`・`別の画面へ移ると一覧は出ない`
   検証: `scripts/quiet-run e2e -- bash -c 'cd web && npm run test:e2e -- st38-approvals.spec.ts st59-change-secrets.spec.ts'` rc=0 /
-  `bash -c 'test "$(grep -c "// Scenario:" web/e2e/st38-approvals.spec.ts)" -ge 20'` rc=0
+  `bash -c 'test "$(grep -c "// Scenario:" web/e2e/st38-approvals.spec.ts)" -ge 25'` rc=0
 
 ## Task 11: 全体
 
