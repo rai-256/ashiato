@@ -1,0 +1,73 @@
+# CH28 実装タスク — vcruntime140_1.dll の同梱と、読み込む DLL の欠けの検査
+
+読む順: `proposal.md` → `design.md`（D1〜D11）→ `premises.md` → このファイル → `docs/changes/CH28.md`（依頼の逐語・壊してはいけないもの・完了の判定）→ `tools/release/build.sh` の `windows_notices` と `bundle_vc_runtime` → `tools/release/check-artifacts.sh` の `check_windows_contents` と `self_test` の `win_fixture` → `tools/release/draft.sh` の偽の Windows の zip（2 か所）。
+
+## Global Constraints
+
+- **触ってよいのは `tools/release/build.sh`・`tools/release/check-artifacts.sh`・`tools/release/draft.sh`・`tools/release/pgsql.lock`（注記だけ）・`tools/release/check-dll-imports.sh`（新しい）・`tools/release/fake-pe.py`（新しい）・`tools/release/windows-system-dlls.txt`（新しい）・`tools/release/dll-import-exceptions.txt`（新しい）・`docs/release.md`・`docs/changes/CH28.md`・`docs/handoff/ST30.md`・`openspec/changes/ch28-bundle-vcruntime140-1/**` だけ**（Task 4 の 4.3 が機械で見る）。
+  製品のコード（`crates/**`・`collector-android/**`・`web/**`）・`migrations/`・`.github/workflows/*.yml`・`tools/release/pgsql.sh`・`openspec/specs/`・`.harness2` に触れない。workflow に触る理由が出たら手を止め、理由を ledger に書いて A で返す（design D9）
+- **`pgsql.lock` は注記だけを直す**。`version`・`url`・`sha256`・`executables`・`dlls`・`license*` の行を変えない（design D8）
+- **本物の Microsoft・EDB の DLL や exe を repo に入れない**（試験の材料にもしない。公開の repo の履歴から消せない。Q5・design D6）。偽物は `fake-pe.py` で試験の中で作る
+- **読み込みの表を読めない exe・dll を黙って飛ばさない**。`objdump` が PE を読めないときも落とす（design D2・D9）
+- `check-dll-imports.sh` と `fake-pe.py` は Linux（`ubuntu-24.04`）で走る。`check-dll-imports.sh` は bash・unzip・`objdump`（GNU binutils）・awk/sed/sort だけ、`fake-pe.py` は python3 の標準ライブラリだけで書く
+- 自己試験は、確かめる Scenario ごとに `echo "== Scenario: <名前>"`（`specs/distribution/spec.md` の名前を一字一句）を出してから確かめ、落ちたら rc≠0 で止まる。使い捨てのものは `mktemp -d "${TMPDIR:-/tmp}/…XXXXXX"` の下に作り、`trap` で消す。`/tmp` の固定名に書かない
+- **長いコマンドは `scripts/quiet-run`**（`check-artifacts.sh --self-test` は Linux のサーバと APK を組むので数分かかる）
+
+## Task 1: 偽の PE と、読み込む DLL の検査を作る（design D2〜D6・D9）
+
+- [ ] 1.1 `tools/release/fake-pe.py` を作る（design D6）: `fake-pe.py <出力> <exe|dll> [--text <ファイル>] <読み込む DLL…>` で、読み込みの表に指定の DLL を並べた x86-64 の PE（PE32+。`.idata` の節 1 つで足りる。`premises.md` の最後の行）を書き、`--text` のファイルの中身を末尾に足す。引数が足りなければ使い方を出して rc=2。
+  `tools/release/windows-system-dlls.txt`（design D3 の 17 の名前。小文字・1 行 1 つ・頭に `#` の注記で「まっさらな Windows 10 と 11 の System32 にある DLL。VC ランタイムの名前は入れない。足す前にまっさらな Windows で確かめる」）と、`tools/release/dll-import-exceptions.txt`（design D4 の 10 行。タブ区切りの 3 列と頭の注記）を作る。
+- [ ] 1.2 `tools/release/check-dll-imports.sh` を作る（引数は zip の場所 1 つ。design D2・D3・D4・D5（仮）・D9）: 始めに `objdump -i` に `pei-x86-64` が無ければ落ちる。zip を使い捨ての置き場に展開し、名前が `.exe`・`.dll` で終わる全部のファイル（大文字と小文字を区別しない）に `objdump -p` を当て、`DLL Name:` を集める。
+  `objdump` が読めないファイルは `NG: <場所>: 読み込みの表を読めない` で落とす。読む側から見える置き場（根の exe は根、`pgsql/bin`・`pgsql/lib` は `pgsql/bin`。それ以外は自分と同じ置き場）の名前と、Windows の一覧と `api-ms-win-` で始まる名前と照らし（どれも小文字で比べる）、どれにも無ければ例外の表の (場所, DLL) の組を見て、無ければ `NG: <場所>: <DLL の名前> が読む側から見える置き場にも Windows の一覧にも無い` を出す。
+  例外の表の行で、zip にその場所のファイルがあり、そのファイルがもう表の DLL を読まないか、表の DLL が置き場か一覧にあるものは `NG: 古くなった例外: <場所> <DLL の名前>` を出す（D5（仮）。zip に無い場所の行は見ない）。
+  `pgsql/bin/postgres.exe` が zip にあって、その読み込みが 1 つも取れなければ落とす（design の Risks）。NG が 1 つでもあれば全部出してから rc=1、無ければ rc=0。
+- [ ] 1.3 `check-dll-imports.sh --self-test` を作る。`fake-pe.py` で design D6 の表のとおりの偽の zip を組み、次を印つきで確かめる:
+  そのままの偽の zip は通る／Scenario「msvcp140.dll が読む vcruntime140_1.dll を抜いた zip は、検査で落ちる」（`pgsql/bin/vcruntime140_1.dll` を抜くと rc=1 で、出力に `pgsql/bin/msvcp140.dll` と `VCRUNTIME140_1.dll` がある）／
+  Scenario「読む DLL が zip にあっても、読む側から見えない置き場なら落ちる」（根の `ashiato-setup.exe` が `libpq.dll` を読む）／Scenario「Windows の一覧にも zip にも無い DLL を読むと落ちる」（`postgres.exe` が `libnotbundled.dll` を読む）／
+  Scenario「読み込みの表を読めない exe か dll があれば落ちる」（`pgsql/bin` に空の dll）／Scenario「例外の表の拡張は通り、表に無い組は落ちる」（`pgsql/lib/plperl.dll` と `pgsql/lib/other.dll` が `perl540.dll` を読む。出力に `other.dll` があり `plperl.dll` が無い）／
+  Scenario「例外が要らなくなった拡張があれば落ちる」（`plperl.dll` があり、`pgsql/bin/perl540.dll` も置く）／Scenario「Windows の一覧は VC ランタイムの名前を持たない」（一覧を読み、`^(vcruntime|msvcp|concrt)` の行が 0）。
+  大文字と小文字の揺れ（読み込みの表の `KERNEL32.dll` と一覧の `kernel32.dll`、`VCRUNTIME140.dll` と zip の `vcruntime140.dll`）で落ちないことも、そのままの偽の zip で確かめる。
+  検証: `tools/release/check-dll-imports.sh --self-test` rc=0
+  検証: `bash -c 'out=$(tools/release/check-dll-imports.sh --self-test 2>&1); for s in "msvcp140.dll が読む vcruntime140_1.dll を抜いた zip は、検査で落ちる" "読む DLL が zip にあっても、読む側から見えない置き場なら落ちる" "Windows の一覧にも zip にも無い DLL を読むと落ちる" "読み込みの表を読めない exe か dll があれば落ちる" "例外の表の拡張は通り、表に無い組は落ちる" "例外が要らなくなった拡張があれば落ちる" "Windows の一覧は VC ランタイムの名前を持たない"; do grep -Fq "== Scenario: $s" <<<"$out" || { echo "印が無い: $s"; exit 1; }; done'` rc=0
+
+## Task 2: VC ランタイムを 3 つ同梱し、許諾の行を同じ並びから書く（design D1・D8）
+
+- [ ] 2.1 `tools/release/build.sh` に VC ランタイムの名前の並び `vc_runtime_dlls=(vcruntime140.dll vcruntime140_1.dll msvcp140.dll)` を 1 つ置き、`bundle_vc_runtime` はそれを写し（1 つでも置き場に無ければ今と同じく落ちる）、`windows_notices` の `files:` の行は同じ並びから `pgsql\bin\<名前>` を `, ` でつないで書く（design D1）。
+  `bundle_vc_runtime` の上の注釈と `tools/release/pgsql.lock` の VC ランタイムの注記を design D8 のとおりに直す（`pgsql.lock` は注記の行だけ）。
+  `build.sh --self-test-vc-runtime` を足す（重い `--self-test` とは別。組み立てはしない）: 使い捨ての置き場に 3 つの名前の空のファイルを置いて `ASHIATO_VC_CRT_DIR` で渡し、`bundle_vc_runtime` が 3 つを写すこと、`windows_notices` を偽の `pgsql`（`LICENSES/postgresql-legalnotice.html` だけ）で書いた `files:` の行が `pgsql\bin\vcruntime140.dll, pgsql\bin\vcruntime140_1.dll, pgsql\bin\msvcp140.dll` であること、置き場から `vcruntime140_1.dll` を消すと `bundle_vc_runtime` が落ちることを見る。
+  検証: `tools/release/build.sh --self-test-vc-runtime` rc=0
+  検証: `bash -c 'base=$(git merge-base origin/main HEAD); d=$(git diff "$base" -- tools/release/pgsql.lock | grep -E "^[-+][^-+#]" || true); test -z "$d"'` rc=0
+
+## Task 3: 配布物の検査と自己試験の偽の zip を新しい検査に合わせる（design D2・D6・D7（仮））
+
+- [ ] 3.1 `tools/release/check-artifacts.sh` の `check_windows_contents` で、決め打ちの 2 つの名前の検査（`for crt in vcruntime140.dll msvcp140.dll`）を `"$root/tools/release/check-dll-imports.sh" "$archive"` の呼び出しに替える（落ちたら出力を示して die）。
+  `THIRD-PARTY-NOTICES.txt` の `== Microsoft Visual C++ Runtime` の節の `files:` の行から `pgsql\bin\<名前>` を集め、zip の `pgsql/bin` の `vcruntime`・`msvcp`・`concrt` で始まる DLL の名前の集まりと比べ、違えば多い名前・足りない名前を示して落とす（design D7（仮））。根の 3 つの exe の `strings` の検査（VC ランタイムの文字）は残す。
+  実物の置き場を見る `check_artifacts` の Windows の zip の所で、今の印の後に `echo '== Scenario: 組んだ Windows の配布物は、読み込む DLL が全部そろっている'` を出し、zip の `pgsql/bin` に `vcruntime140.dll`・`vcruntime140_1.dll`・`msvcp140.dll` の 3 つがあることを見る（無ければ名前を示して落ちる。`files:` の行との一致は上の突き合わせが見る）。
+- [ ] 3.2 `check-artifacts.sh` の自己試験の `win_fixture` を、`fake-pe.py` で design D6 の表のとおりの偽物を作る形にする（今の印の文字列・更新係の宛先は `--text` か作った後の `printf >>` で持たせる。`THIRD-PARTY-NOTICES.txt` の VC ランタイムの節に、3 つの名前の `files:` の行を書く）。
+  今の「VC の実行時の DLL が無い zip は落ちる（review R28）」の試しを、`pgsql/bin/vcruntime140_1.dll` を抜いた zip が `check_windows_contents` で落ち、出力に `VCRUNTIME140_1.dll` があることに替える。
+  Scenario「許諾の一覧の VC ランタイムの名前が zip の DLL と違えば落ちる」（`files:` の行から `vcruntime140_1.dll` を消した zip。出力に `vcruntime140_1.dll`）と、Scenario「根の exe が VC ランタイムを読む文字を持てば、今までどおり落ちる」（根の `ashiato-server.exe` の末尾に `VCRUNTIME140.dll` の文字を足した zip。出力に `ashiato-server.exe`）を印つきで足す。
+  自己試験の始めに `"$root/tools/release/check-dll-imports.sh" --self-test` を呼ぶ（全 PR の `package-linux` で走る。design D9）。
+  `tools/release/draft.sh` の偽の Windows の zip（2 か所。今は空の dll と文字列の exe）も同じ偽物にする（`fake-pe.py` を呼ぶ。中身の表は `win_fixture` とそろえる）。
+  検証: `scripts/quiet-run artifacts-self-test -- tools/release/check-artifacts.sh --self-test` rc=0
+  絞った検証: `tools/release/check-dll-imports.sh --self-test` rc=0
+  検証: `scripts/quiet-run draft-self-test -- tools/release/draft.sh --self-test` rc=0
+  検証: `bash -c 'out=$(tools/release/check-artifacts.sh --self-test 2>&1); for s in "許諾の一覧の VC ランタイムの名前が zip の DLL と違えば落ちる" "根の exe が VC ランタイムを読む文字を持てば、今までどおり落ちる" "組んだ Windows の配布物は、読み込む DLL が全部そろっている"; do grep -Fq "== Scenario: $s" <<<"$out" || { echo "印が無い: $s"; exit 1; }; done'` rc=0
+
+## Task 4: 手順の文書と、触ったファイルの範囲（design D1・D3・D11）
+
+- [ ] 4.1 `docs/release.md` の配布物の検査の段落（「配布物は `tools/release/check-artifacts.sh` で確認し…」）の後に、読み込む DLL の検査（`tools/release/check-dll-imports.sh`）が何を見るかと、落ちたときの直し方を足す:
+  VC ランタイムの名前が出たら `build.sh` の `vc_runtime_dlls` に足す／Windows の DLL の名前が出たら、まっさらな Windows 10・11 にあることを確かめてから `windows-system-dlls.txt` に足す（VC ランタイムの名前は足さない）／使わない拡張なら `dll-import-exceptions.txt` に理由つきで足す／古くなった例外は行を消す。PostgreSQL や Visual Studio を上げた PR で落ちることがある、とも書く。
+  検証: `bash -c 'grep -Fq "check-dll-imports.sh" docs/release.md && grep -Fq "windows-system-dlls.txt" docs/release.md && grep -Fq "dll-import-exceptions.txt" docs/release.md && grep -Fq "vc_runtime_dlls" docs/release.md'` rc=0
+- [ ] 4.2 Windows の一覧の名前を、根の Rust の exe の今の読み込みと突き合わせる（design D3）: PR の CI の `package-artifacts`（本物の zip に `check-artifacts.sh` を当てる）が通ることで見る。一覧に無い名前で落ちたら、その名前がまっさらな Windows 10・11 の System32 にある DLL かを公式の文書か `premises.md` の実物で確かめてから一覧に足し、`premises.md` に行を足す。VC ランタイムや第三者の DLL なら一覧に足さず、手を止めて ledger に書いて A で返す。
+  `objdump` が runner で `pei-x86-64` を読めることも、同じ job の緑で見る（`premises.md` の 7 行目の確かさを 4 にする）。
+  検証: `tools/release/check-dll-imports.sh --self-test` rc=0
+- [ ] 4.3 触ったファイルが Global Constraints の範囲だけであることを見る。
+  検証: `bash -c 'base=$(git merge-base origin/main HEAD); bad=$(git diff --name-only "$base" HEAD | grep -vE "^(tools/release/(build|check-artifacts|check-dll-imports|draft)\.sh|tools/release/(fake-pe\.py|pgsql\.lock|windows-system-dlls\.txt|dll-import-exceptions\.txt)|docs/release\.md|docs/changes/CH28\.md|docs/handoff/ST30\.md|docs/briefs/CH28[^/]*|openspec/changes/ch28-bundle-vcruntime140-1/.*)$" || true); test -z "$bad" || { echo "$bad"; exit 1; }'` rc=0
+
+## 人間の確認待ち（確認バッチ。PR が main に入った後）
+
+Scenario ではない —— 完了の判定の実地の確かめ（design D10）。正典の Scenario「配る zip からのインストールで、2 つのサービスが自動で起きる形で入る」を、VC ランタイムの無いまっさらな Windows で見る。
+
+- [ ] 5.1 **まっさらな Windows に配る zip を入れる**（Q3・D10）: CH28 の入った main で組んだサーバの Windows の zip を、VC ランタイムの入っていないまっさらな Windows Sandbox で `ashiato-setup.exe install` し、`initdb.exe` が 0xC0000135 で落ちずにインストールが終わり、`ashiato-db`・`ashiato-server` のサービスが動いていること。
+  CH21 が先に merge されていれば、確認バッチの PC の相手（`tools/tsukau/env-hook.sh real-check-pc`）がこれを行い、その結果で代える。CH21 がまだなら本人が一度 Sandbox に入れる。
+  落ちたら、落ちた DLL の名前で design D3 の一覧か D1 の名前の並びを直す change を立てる
