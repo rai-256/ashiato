@@ -118,7 +118,7 @@ MODIFIED 3 本の写しは、正典 `openspec/specs/satellite-platform/spec.md` 
   - :266-270「取り消した種類は承認待ちに戻らない」: WHEN は取り消して一覧を読むだけで、衛星が同じ宣言を送り直す手順が無い。送り直したら承認待ちに戻る作り方でも緑になる（:260-264 の見送りは送り直しを含む）
 - kind: technical
 - 提案: 撮影位置の欄を `part` と `path` の組で列挙し、行の数を書く（今は Task 1 で決まる名前なら、Task 1 が spec を直すと tasks に書く）。中身を開いたときの文言を「居た位置と URL の座標は『位置』として扱います」のように逐語で決める。:266 の WHEN に「『旅行メモ』が同じ宣言をもう一度送り」を足す
-- 処置: fixed specs/data-sensitivity/spec.md —— 欄の表を 35 行の表で列挙し（収集アプリが原文に写すタグを `MediaMetaReader.kt`・`MediaRecord.kt` で確かめ、`exif.GPS*` の前置きでまとめた）、Scenario は表とちょうど一致することを見る形にした。中身を開いたときの文を逐語で決めた。取り消した種類の Scenario の WHEN に同じ宣言の送り直しを足した
+- 処置: fixed specs/data-sensitivity/spec.md —— 欄の表を 32 行の表で列挙し（収集アプリが原文に写すタグ・列を `MediaMetaReader.kt`・`MediaListing.kt`・`MediaRecord.kt` で読み（確かさ 2。premises P9）、`exif.GPS*` の前置きでまとめた。検索・視聴の履歴の座標は URL 以外の欄にも入るので `*#coords` にした（P10））、Scenario は表とちょうど一致することを見る形にした。中身を開いたときの文を逐語で決めた。取り消した種類の Scenario の WHEN に同じ宣言の送り直しを足した
 
 ## R11. 答えを 1 つだけ写し直すときに直す場所が、反転条件に挙がっていない（Q7 の反転条件は誤り）
 - 成果物: openspec/changes/st38-satellite-kind-approvals/design.md・proposal.md
@@ -187,7 +187,7 @@ MODIFIED 3 本の写しは、正典 `openspec/specs/satellite-platform/spec.md` 
   `.harness2/skills/story-upstream/SKILL.md:23-25`（一般的な技術用語はそのまま使う。言い換えは仕様の正確さを下げる）。正典の Requirement の名前を逐語で引いた箇所と、MODIFIED で正典から写した行は除く
 - kind: technical
 - 提案: ADDED の本文・Scenario と design の新しい文で、「パスワード」「API」「エンドポイント」「HTTP ヘッダー」「URL パス」「マイナーバージョン」「破壊的変更」を使う。正典の語との揃え方は、正典の名前を引く箇所だけ今のまま残す
-- 処置: fixed specs/data-sensitivity/spec.md —— 新しく書いた文の「応答の見出し」を「HTTP ヘッダー」、「小さい版」を「マイナーバージョン」、「壊す変更」を「破壊的変更」に直した。「合言葉」「口」は直さない: 正典の同じ capability（`openspec/specs/data-sensitivity/spec.md:211`・`:530`）と MODIFIED で写した Requirement がこの語で書かれ、同じ仕様の中で 1 つのものを 2 つの語で呼ぶと読み違える。代わりに proposal の頭に「画面の合言葉 = Web 画面のパスワード（問いでは「パスワード」）」と書いた
+- 処置: fixed specs/data-sensitivity/spec.md —— 新しく書いた文（ADDED の本文と Scenario・MODIFIED に足した Scenario・design・tasks・proposal）の「合言葉」を「パスワード」に（Scenario の名前 18 本も。tasks の名指しも同じに直した）、「応答の見出し」を「HTTP ヘッダー」、「小さい版」を「マイナーバージョン」、「壊す変更」を「破壊的変更」に直した。変えていないもの: 正典から写した文と Requirement の名前の引用（正典の語のまま）・画面に実際に出る文字列「合言葉が違います」（`web/src/messages.ts:162`）・「API の合言葉」（収集アプリの資格情報を指す正典の語）・「口」（正典と MODIFIED の写しがこの語で書かれ、置き換える範囲が広い）。proposal の頭に語の対応を書いた
 
 ## R19. ST39 へ移した 2 つの節が docs/handoff/ST38.md に移した印なしで残っている（低）
 - 成果物: docs/handoff/ST38.md
