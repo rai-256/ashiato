@@ -14,8 +14,8 @@
 ### Q1. 本文に「なぜ」が無い commit を、merge の前に書き直すか（R4）
 
 - 問い: Task agent が作った commit 7bac122e3（`docs(ch27): Task 1 の検証の証跡を置く`。本文は Co-Authored-By だけ）の本文に理由を足してから merge するか、そのまま merge するか。
-- 答え: (未回答)
+- 答え: そのまま merge する（書き直さない）（本人の選択。推奨と同じ。補足なし。deep-answers-1.txt）
 - loss: discarded
 - 出所: review/code.md R4・CLAUDE.md「git」
 - 推奨: そのまま merge する（書き直さない）。中身は evidence.jsonl に 5 行を足しただけで、理由は直前の ae9d39478 の本文と tasks.md の検証の節で読める。書き直すと、後の commit の番号が変わり、evidence.jsonl の `head` と review/code.md の `HEAD` の行がもう無い commit を指す
-- 族「規則の形に合わない commit の本文が main に入る」: Task agent の commit 7bac122e3 → 未決 Q1／グラフが作る commit（640cb4e3f・23a58c8eb・a9bb0cf36・db8a8fdf1・25d1791cb。本文が空）→ 本人の決定済み（harness2#278「過去の commit は書き換えない」・作る側を直す）／ST61 の題「wip」→ 本人の答え済み（ST61 第 2 回 Q5「そのまま merge する」）
+- 族「規則の形に合わない commit の本文が main に入る」: Task agent の commit 7bac122e3 → 本人の答え済み（Q1「そのまま merge する」）／グラフが作る commit（640cb4e3f・23a58c8eb・a9bb0cf36・db8a8fdf1・25d1791cb。本文が空）→ 本人の決定済み（harness2#278「過去の commit は書き換えない」・作る側を直す）／ST61 の題「wip」→ 本人の答え済み（ST61 第 2 回 Q5「そのまま merge する」）
