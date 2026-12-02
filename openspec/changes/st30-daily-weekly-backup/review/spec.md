@@ -697,3 +697,80 @@ R40〜R43 は、処置の行どおりに直っていた。
 - まとめての改番（D51 → D52）が、直す前の D51 を指す R60・R61 とその確かめの節の字まで D52 に替えていた。この席が書いた字なので D51 に戻した（処置の行は変えていない）
 - 新しい指摘は無い（R62 は立てない）。確かめた範囲: 今回の差分の全部、D52・D50・D18・D23 と時計の守り・置き場の Requirement の突き合わせ
 - 観点 3・5・8: 該当なし（`wording.py` が今回足した行で挙げるもの 0 件）。観点 7: 該当なし（spec_overlap.py candidates が 0 件）。観点 6: `review/answers.md` に書いた
+
+---
+
+# spec --answers Q8,Q14,Q15 の確かめ（2026-12-02。作業ツリーの `git diff HEAD`）
+
+## 機械の検査（写し）
+
+- `openspec validate st30-daily-weekly-backup --strict` → valid
+- `check_chain.py .` → OK（0 件 / 未回収 0 件 / warn 1 件。FR-109 の SHALL が 2 つ。前からある）
+- `check_scenarios.py . st30-daily-weekly-backup` → FAIL 担保なし 3 件（「時計が先へ進んだ後に 10 日続けて飛んでも…」2 本・「利用者名を表せない管理者で前の版から更新すると…」1 本）。Task 15・16 が名指しする 3 本と差 0（実装前）
+- `review_triage.py . st30-daily-weekly-backup` → FAIL 2 件（code.md R5・R43 の「判定の後に成果物が変わった」）。どちらも、この段より前の commit（f519f97・606b193）が成果物に触れたもので、この段の差分からではない
+- `spec_overlap.py candidates . st30-daily-weekly-backup` → `[]`
+- 数の突き合わせ: data-durability の ADDED 104 本・distribution の ADDED 27 本・MODIFIED 51 本で、tasks の「104 本・27 本・計 133 本」と合う。`cargo test -p ashiato-server st30_ahead_ -- --list` は 33 本（下限 37 = 33 + 4）、`st30_` は 244 本（下限 248 = 244 + 4）、`cargo test -p ashiato-setup st30_setup_ -- --list` は 14 本（下限 15 = 14 + 1）で、どれも合う
+- 日単位の模型（`plan.rs` の `count_kept`・`count_round`・`kept_chains`・`expired` を写したもの。コードは走らせていない）で、新しい 2 本の Scenario を、進む前の最後の回の曜日 7 通りで確かめた:
+  - 飛んだ間を 1 日と数えると、29 回目は全部残り、30 回目は進む前の組が 0 になる（2 本とも通る）
+  - 2 日と数える（今のコード）と、29 回目で進む前の組が欠ける（1 本目が落ちる）。0 日と数えると、30 回目に残る（2 本目が落ちる）。2 本の組で「1 日」に決まる
+  - 2 本目の GIVEN の「完全で取れ」は効いている。進んだ最初の回が増分だと、その回が進む前の鎖に入り、後の飛ぶ回がその鎖を自分の 30 日で残すので、1 日と数えても 30 回目に残る（7 通りのうち 6 通り）
+  - 既存の「毎週 3 日止める使い方でも、90 日より前の組は残らない」は、1 日と数えても 20 週目の金曜で最古 74 日前（途中の最大 78 日前。日曜を飛ばした次の回を完全とした —— `plan.rs:338` と試験 `st30_plan_missed_sunday_makes_the_next_set_full` のとおり）。期待は変えなくてよい（Task 15.1 の言うとおり）。2 日では 67 日前で、前回の確かめ（R60 の節）と合う。tasks.md 15.1 と Q14 の問いの「85 日前」は別の模型の値で、どちらも 90 日を割る
+
+## R62. Task 16 の「どのコード頁でも表せない文字（絵文字など）」は、ANSI のコード頁が UTF-8（65001）の Windows では成り立たない
+- 成果物: openspec/changes/st30-daily-weekly-backup/tasks.md
+- 根拠: tasks.md:158「表せない名前は、どのコード頁でも表せない文字（絵文字など）を含む名前にする（CI の Windows のコード頁に依らない）」。`crates/installer/src/console.rs:288-297` は `code_page == CP_UTF8`（65001）のとき既定の文字の検出を切って変換するので、絵文字を含む名前もバイト列になり、`repair_ident_bytes` は `Ok` を返す。Windows の「ベータ: UTF-8 を使う」を有効にした環境（ACP が 65001）では、差し込みの名前が表せる名前になって飛ばす枝に入らないので、Scenario「利用者名を表せない管理者で前の版から更新すると…」は落ちる。CI の runner の ACP が何かは確かめていない。差し込みはまだ無く、65001 のときの落ち方は読んでいない
+- kind: technical
+- 提案: 16.1 の「どのコード頁でも表せない」「CI の Windows のコード頁に依らない」を、「ANSI のコード頁が 65001 でない Windows」という前提に直す。`backup-install.sh` は確かめの前に ACP を読み、65001 なら理由を示して止める
+- 処置: fixed 16.1 — 前提を「ANSI のコード頁が 65001 でない Windows」に直し、65001 なら `backup-install.sh` が理由を示して落ちる形にした
+
+## R63. 名前を表せない利用者の IF は 3 つの道と「前に整っていた設定と役割はそのまま使う」を言うが、Scenario は前の版からの更新 1 本だけ（重大度: 低）
+- 成果物: openspec/changes/st30-daily-weekly-backup/specs/distribution/spec.md
+- 根拠: distribution/spec.md:13 の IF は「更新の手順・同じ版の走らせ直し・記録を残したまま消した後の入れ直し」を挙げ、THEN の括弧に「前に整っていた設定と役割はそのまま使う」がある。Scenario は :72-76 の 1 本（変更の要約と `ashiato_backup` の無い前の版からの更新）だけ。入れ直しは `crates/installer/src/main.rs:2938`（インストールの道）で、更新の :1911 とは別の呼び出し。「表せる名前の管理者で走らせ直せば整う」（:17）も印の付く Scenario が無い（Task 16 の「同じ所で見る」は印を置かない）。また THEN の「更新か走らせ直しをそのまま続ける」は入れ直しを言っていない。飛ばす判定は `configure_backup_database` の中で道に依らず 1 か所なので、今のコードで食い違いは起きない
+- kind: technical
+- 提案: どちらかにする。(a) 入れ直し（または走らせ直し）の Scenario と、「表せる名前の管理者で走らせ直すと設定と役割が揃う」Scenario を足し、Task 16 の Windows の本物に印を置く。(b) 足さないなら、飛ばす判定が道に依らず 1 か所にあることを design D56 に書き、16.1 の純粋な関数の試験がそれを見る。THEN の「更新か走らせ直し」は「更新・走らせ直し・入れ直し」に揃える
+- 処置: fixed D56 — 提案 (b)。飛ばす判定が道に依らず 1 か所にあることを D56 に書き、16.1 の単体の試験の前提にした。IF の THEN を「更新・走らせ直し・入れ直し」に揃えた。表せる名前で走らせ直せば整うことは 16.1 の Windows の本物で同じ所で見る（印は置かない）
+
+## R64. Q14 の「記録を失った後の数え直しも飛んだ間を 1 日と数える」を、どの Scenario も見ていない（重大度: 低）
+- 成果物: openspec/changes/st30-daily-weekly-backup/specs/data-durability/spec.md
+- 根拠: deep.md:171 と design D50・D53（design.md:393・398）は、数え直しも 1 日で数えると言う。spec の :280（IF 状態の記録が無い…「残している日数を数え直し」）がこれを含むが、数え直しの Scenario（:415「状態の記録を失っても、時計が先へ進んだ回より前の組は残る」など）は時計が先へ進んだ回が 1 回だけで、飛んだ間の数え方に触れない。Task 15.1 の「記録を失った後の数え直しも飛んだ間を 1 日と数える」は純粋な関数の試験で、Scenario の印を持たない。`recount_jumps` が `count_round` を通るので、今のコードでは数え直しと記録のある回の数え方は同じ定数に依る
+- kind: technical
+- 提案: 足すなら「時計が先へ進んだ後に 10 日続けて飛び、状態の記録を失っても、進む前の組は 29 日後まで残る」の形の Scenario を 1 本にする。足さないなら、15.1 の純粋な関数の試験の名前を報告に書き、spec-review の確かめの範囲とする
+- 処置: rejected: 数え直しは `recount_jumps` が `count_round` を通り、記録のある回と同じ定数に依る（根拠の行のとおり）。1 日の数え方は記録のある回の 2 本の Scenario が固定し、数え直しの側は 15.1 の純粋な関数の試験で見る。Scenario を足しても同じ定数を二度見るだけ
+
+## R65. Task 15 は `plan.rs` の説明の「2 日とだけ数える」を直すが、同じ所の「D52（仮）」を直す対象に入れていない（重大度: 低）
+- 成果物: openspec/changes/st30-daily-weekly-backup/tasks.md
+- 根拠: `grep -n "D52（仮）" crates/server/src/backup/*.rs` は 4 件（`plan.rs` の `ClockJump`・`count_round`・`kept_chains` の説明など）。tasks.md:150 は「関数と定数の説明の『2 日とだけ数える』を 1 日に直す」だけを言う。Task 16.1（tasks.md:159）は同じ種類の直しとして「D56（仮）」を「D56（deep.md Q15）」に替えると名指している
+- kind: technical
+- 提案: 15.1 の説明の直しに「`D52（仮）` を `D52（deep.md Q14）` に」を足す。あわせて、16.1 が足す差し込み `ASHIATO_SETUP_TEST_IDENT_ACCOUNT` を、Global Constraints の「名前は統一する」の試験の差し込みの一覧（tasks.md:24 の `ASHIATO_SETUP_TEST_STOP_AT=after-backup-role` の並び）に足す
+- 処置: fixed 15.1 — 説明の「D52（仮）」4 件を直す対象に足し、差し込み `ASHIATO_SETUP_TEST_IDENT_ACCOUNT` を Global Constraints の名前の一覧に足した
+
+## R66. deep.md の「要件へ戻すもの（第 4 回）」の FR-66・FR-67 の行が、K1・K2 で直す前の主語と範囲のまま（重大度: 低）
+- 成果物: openspec/changes/st30-daily-weekly-backup/deep.md
+- 根拠: deep.md:180「インストールした本人の利用者名を Windows の文字コードで表せない PC で、バックアップの準備が無いまま更新したときは」。直した ★（docs/requirements.md:944・946）と、この段の IF（distribution/spec.md:13）は「走らせた（管理者に上がった）利用者」「更新・同じ版の走らせ直し・記録を残したまま消した後の入れ直し」。同じ行の末尾に「主語と範囲は整合の確認 K1・K2 で直した」とあるが、要約の本文は直す前の字。tasks.md の「読む順」は deep.md を最初に読ませる
+- kind: technical
+- 提案: deep.md:180 の要約を ★ の今の主語と範囲に合わせる（答えの記録の行（:159）は変えない）
+- 処置: fixed deep.md — 「要件へ戻すもの（第 4 回）」の FR-66・FR-67 の行を ★ の今の主語と範囲に合わせた
+
+## 観点ごとの該当なし・確かめた範囲（spec --answers Q8,Q14,Q15）
+
+- 観点 1: 該当なし。確かめた範囲: deep.md「当初案を覆したもの（第 4 回）」の 8 項を 1 つずつ。Q14: D52 の 1 日・約 42 日（毎週 3 日止めると 1 週の 7 日を 5 日と数える。模型の前提の「3 日の間」で合う）・最大 50 個・反転条件（0 日 / 2 日か実際の日付。どちらも聞き直す）、1 日 1 回なら 30 日を割らない・1 日に何度も飛べば早まる（design・spec の両方）、D52 のほかの決まりと境目の 2 日（`CLOCK_AHEAD_LIMIT`）は変えない、D50・D53 の参照と数え直し、spec の SHALL（:278）と 2 本の Scenario、末尾の Task 15（済んだ Task 1〜14 の行は変わっていない）。Q15: distribution の IF と Scenario、D25（仮）の 1 文、D56 の反転条件が残る、IF の主語（走らせた・管理者に上がった利用者）と範囲（更新・同じ版の走らせ直し・記録を残したまま消した後の入れ直し）が K1・K2 と ★ に合う、表せる名前の管理者で走らせ直せば整う、試験の Task 16、data-durability の例外の段落。数値（1 日・30 日・2 日の境目・29 回目 / 30 回目）は Scenario にある。Q8: この段で触っていない（FR-109 の ★ 2026-11-28・`backup-dir` の Scenario・D19 はそのまま）
+- 観点 2: R63・R64 のほかは該当なし。新しい 3 本の WHEN / THEN は観測できる（組の有無・終了コード・出力の字・役割と印と設定の鍵とファイルの有無）。distribution の新しい Scenario の THEN は 7 つを束ねるが、どれも「準備に触らない」という 1 つの主張の観測で、前からある「更新と走らせ直しの後に…」と同じ形
+- 観点 3: 該当なし（確かめた範囲: spec に足した文の `postgresql.conf`・`server.json`・`ashiato_backup`・`# ashiato backup settings` は前からある Scenario と同じ観測の対象の名前。関数名は design D56 の `whoami`・`main.rs` と tasks だけ。proposal の Capabilities と specs のディレクトリは変わっていない）
+- 観点 4: R62・R65 のほかは該当なし。Task 15・16 の検証コマンドは走る形（`tools/check-openapi.sh` はある・`scripts/verify-run` に `--focused` がある・「絞った検証:」は前からある形・`check-artifacts.sh:244,355` が `ASHIATO_SETUP_TEST_` を見る・crate 名 `ashiato-server` / `ashiato-setup` は Cargo.toml と合う）。15 → 16 の順で、`check_scenarios.py` は 16 の最後で全部を見る。16 は CI の `install-windows` 待ちと書かれている
+- 観点 5: 該当なし（check_chain は OK。完了の判定の C1 は整合の確認で leave と決まっている。satisfies に無い要件は足していない）
+- 観点 6: `review/answers.md` に書いた
+- 観点 7: 該当なし（spec_overlap.py candidates が 0 件）
+- 観点 8: 該当なし（`wording.py` が今回足した行で挙げるのは「合言葉」「状態の口」だけで、どちらも正典 distribution の語（「合言葉」は 102 回）。Requirement の名前を逐語で引いた箇所は除いた）
+
+---
+
+# R62〜R66 の処置の確かめ（2026-12-02。作業ツリーの `git diff HEAD`）
+
+- 機械の検査: 処置の後も `review/spec.md` の HEAD にある行の削除は 0。この確かめは、処置が触れた tasks.md（15.1・16.1・Global Constraints の差し込みの一覧）・distribution/spec.md:13・design D56・deep.md:180 を読んで行った
+- R62: 処置どおり。16.1 の前提は「ANSI のコード頁（65001 以外）」になり、65001 のときは `backup-install.sh` が `die` で落ちる（黙って飛ばさない）
+- R63: 提案 (b) のとおり。D56 に「飛ばす判定は道に依らず `configure_backup_database` の 1 か所にある」と書いた。`main.rs:1911`（更新）と `main.rs:2937-2939`（インストールの道で DB をそのまま使う回 = 走らせ直し・入れ直し）が同じ関数を呼ぶことは読んで確かめた。IF の THEN は「更新・走らせ直し・入れ直し」に揃った。16.1 の単体の試験は、道によらないことを「前提」とし、試験としては見ない。提案の (b) は、純粋な関数の試験が飛ばす判定を見ることを言っていて、呼び出し元が全部そこを通ることの試験までは求めていない。食い違いは無い
+- R64: rejected の理由（`recount_jumps` が `count_round` を通り、同じ定数に依る）は `plan.rs:512-528` のとおり。提案の「足さないなら、15.1 の純粋な関数の試験の名前を報告に書く」は、15.1 の「記録を失った後の数え直しも飛んだ間を 1 日と数えることを 1 本」が受けている。新しい指摘は立てない
+- R65: 処置どおり。15.1 は「D52（仮）」4 件を「D52（deep.md Q14）」に替える対象に入れ、tasks.md:24 の一覧に `ASHIATO_SETUP_TEST_IDENT_ACCOUNT` を足した
+- R66: 処置どおり。deep.md:180 の主語と範囲は ★（requirements.md:944・946）と同じになった。答えの記録の行（:159）は変わっていない
+- 新しい指摘は無い（R67 は立てない）
+- 観点 6: `review/answers.md` を取り直した digest で書き直した。処置の直しは Q14・Q15 の答えの写しの続きとして数えた（D56 の 1 文は、Q15 の「今のコード」がどこで判定しているかと、何で確かめるかの記述で、決定の中身は変えていない）
