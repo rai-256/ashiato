@@ -31,4 +31,4 @@
   > Ruling: Closes #393（依頼の指定。cross-spawn を修正済みの版へ上げた）
 
   置いた後に `python3 scripts/pr_body.py . CH27 -o .superpowers/sdd/ch27-task-1/pr-preview.md` を走らせ、出力に `Closes #393` の行があることを自分で確かめる。次の検証は、ledger を片付けた後は `docs/briefs/CH27-pr.md`（PR 本文の元）を見る。
-  検証: `bash -c 'grep -qs "Ruling: Closes #393" .superpowers/sdd/ch27-task-1/progress.md docs/briefs/CH27-pr.md'` rc=0
+  検証: `bash -c 'grep -qsE "^(- )?Ruling: Closes #393" .superpowers/sdd/ch27-task-1/progress.md docs/briefs/CH27-pr.md'` rc=0

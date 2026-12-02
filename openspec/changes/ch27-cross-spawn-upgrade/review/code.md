@@ -23,6 +23,7 @@
 - 根拠: clone で ledger を置かずに `python3 scripts/pr_body.py . CH27 -o docs/briefs/CH27-pr.md`（rc=0）を走らせた。生成物の中の一致は 27 行目の証跡の一覧（1.5 のコマンドを backtick で写した行）だけで、`Ruling:` の行は無い。この状態で 1.5 の検証は **rc=0**（`docs/briefs/CH27-pr.md` も消すと rc=2）。GitHub の `/markdown`（gfm）に backtick の行を渡すと issue への参照にならず、この本文では issue #393 は閉じない。tasks 1.5 は「ledger を片付けた後は PR 本文を見る」と言うが、片付けた後の検証は常に通るので何も守らない。いまの木では ledger の行が実在し、下見の出力の 14 行目に写っているので、実害はまだ無い
 - kind: technical
 - 提案: 行頭を固定する: `bash -c 'grep -qsE "^(- )?Ruling: Closes #393" .superpowers/sdd/ch27-task-1/progress.md docs/briefs/CH27-pr.md'`。ledger を置かずに作った本文で rc=2、ledger を置いて作り、ledger を片付けた後の本文で rc=0 を確かめた
+- 処置: fixed 1.5 —— 検証の grep の行頭を固定した（`grep -qsE "^(- )?Ruling: Closes #393" …`。提案どおり）。前のコマンドは必ず通るので `plan_fix.py`（前のコマンドの FAIL の証跡が要る）を使えず、tasks.md を直に直した（CH24 の 0d2ee0cf7 と同じ形）。受け入れ条件は同じで、一致する行は前より少ない（厳しくしただけ）。ledger の `Ruling:` に書いたので PR 本文に写る。使い捨ての clone で: ledger なしで組んだ本文では前のコマンド rc=0・新しいコマンド rc=2、ledger ありで組んで ledger を片付けた後の本文では両方 rc=0（`- Ruling: Closes #393` の行に当たる）。いまの木で `scripts/verify-run 1.5` が PASS
 
 ## 手 1: 固定値の独立再計算
 手 1: 該当なし（確かめた範囲: npm の registry から配布物を取り、python の `hashlib` で sha512 を計算した。7.1.2 = `sha512-8BPK2r+sKWC8…tDEOgPg==`、7.0.6 も、lock の新旧の `integrity` と全桁一致。registry の 7.x の最新は 7.1.2（dist-tag `7x`）、deprecated でない。osv.dev は 7.0.6 に GHSA-ghv9-86vm-4v8m、7.1.2 に 0 件）
@@ -75,15 +76,18 @@ R1 のほかに該当なし（確かめた範囲: 6 本とも実在するコマ�
 - 根拠: ledger（.superpowers/sdd/ch27-task-1/progress.md）が片付いた後、または worktree の作り直しで失われた後に PR 本文を作ると、`Ruling:` の行は消える。残る一致は backtick で囲まれたコマンドだけで、GitHub は閉じる語として扱わない。それでも 1.5 は PASS になり、merge しても issue #393 は開いたまま残る。いまの木では行が実在し、pr-preview.md の 14 行目に写っている。（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 1.5 —— R1 と同じ直し（行頭を固定した grep。tasks.md 1.5）。証跡は `scripts/verify-run 1.5` で取り直した（PASS）
 
 ## R3. この変更を merge しても vulns-nightly は落ち続ける。1.2 の証跡のとおり、`tools/check-vulns.sh` は minimatch 10.2.6（GHSA-c859-jr93-m5j4、重大度 5.4）を挙げ、rc=1 になる。Fix: この change では直さない（依頼の範囲外と明記済み）。minimatch を扱う issue か change があるかを確かめ、無ければ起こす。
 - 成果物: web/package-lock.json:2543
 - 根拠: PR の merge で #393 が閉じた後も、次の夜間検査は minimatch で赤になる。CH27 の「価値」に書かれた「検査が毎晩同じ勧告で落ち続けると、新しい勧告に気付きにくくなる」状態は解消しない。（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: rejected: この change の範囲の外で、既に経路がある。依頼（docs/changes/CH27.md の「依頼（逐語）」）は cross-spawn だけを上げると決めており、tasks.md の Global Constraints は「minimatch など cross-spawn 以外の勧告が出ても直さず、例外の表にも足さない」、proposal.md の「範囲の外」は vulns-nightly が minimatch で rc=1 のままと明記している。minimatch の issue はまだ無い（`gh issue list --state all --label 脆弱性` に minimatch は無い）が、勧告 GHSA-c859-jr93-m5j4 の公開は 2026-12-01T18:06Z（osv.dev の `published`）で、最後の夜間検査（run 46587124612、2026-12-01T06:00Z）より後。夜間検査は落ちた依存ごとに issue を立てる（`.github/workflows/vulns-nightly.yml` の `issues` の job → `tools/check-vulns.sh file-issues`。同じ依存の issue が開いていれば立て直さない）ので、次の夜に minimatch の issue が機械で立つ。手で立てると重なる
 
 ## R4. この branch の commit 7 本のうち、本文に理由があるのは ae9d39478 だけ。証跡を足した 7bac122e3 の本文は Co-Authored-By だけで、640cb4e3f・23a58c8eb・a9bb0cf36・db8a8fdf1・25d1791cb の本文は空。Fix: 本文に理由を 1 行足す。グラフが機械で作る commit なら、生成側で本文を付けるか、規約に例外を書く。
 - 成果物: openspec/changes/ch27-cross-spawn-upgrade/evidence.jsonl:1
 - 根拠: /home/yosis/dev/ashiato2-ch27/CLAUDE.md の「## git」にある規則「コミットは `feat:` / `fix:` / `docs:` / `chore:` + 日本語 1 行、本文に「なぜ」。」に反する。該当する例は、`docs(ch27): Task 1 の検証の証跡を置く`（7bac122e3）の本文に理由が無いこと。（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: escalated —— `deep.md` 下流・第 1 回 Q1（loss: discarded）。問いは `deep-questions-r1.json` / `docs/briefs/CH27-deep-r1.html`。履歴は書き換えないので settle の席では直さない。グラフが作った本文の空の commit（640cb4e3f・23a58c8eb・a9bb0cf36・db8a8fdf1・25d1791cb）は本人の決定済み（harness2#278「過去の commit は書き換えない」・作る側を直す）で、問いは Task agent の commit 7bac122e3 だけ
