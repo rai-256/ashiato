@@ -22,8 +22,10 @@ const DAILY_ATTEMPTS: usize = 3;
 /// 戻せる日の下限は、今日のこの日数だけ前の日（D12）。
 const KEEP_DAYS: Days = Days::new(30);
 /// 時計が前回に取りにいった回からこれを超えて先なら、古い組を消さない（D23（仮））。
-/// 残している間にもう一度進んだ回の間も、この長さとだけ数える（D52（仮））。
 const CLOCK_AHEAD_LIMIT: TimeDelta = TimeDelta::days(2);
+/// 残している間にもう一度進んだ回の間は、この長さとだけ数える（D52（deep.md Q14））。
+/// 境目の [`CLOCK_AHEAD_LIMIT`] とは別の幅。
+const KEPT_JUMP_SPAN: TimeDelta = TimeDelta::days(1);
 /// 1 GB（Windows の表示と同じ 1024 の 3 乗）。
 pub const GIB: u64 = 1024 * 1024 * 1024;
 /// 余白の下限（D22（仮））。
@@ -431,7 +433,7 @@ fn expired(
         .collect()
 }
 
-/// 時計が先へ進んだ回 1 件の記録（D50（仮）・D52（仮））。この回より前の組を 30 日のあいだ残す。
+/// 時計が先へ進んだ回 1 件の記録（D50（仮）・D52（deep.md Q14））。この回より前の組を 30 日のあいだ残す。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClockJump {
     /// その回の始まりの時刻。
@@ -459,10 +461,10 @@ pub struct PlaceSets<'a> {
     pub sets: &'a [SetInfo],
 }
 
-/// 取りにいった回 1 つを、時計が先へ進んだ回の記録に数える（D52（仮））。`previous` は 1 つ前に
+/// 取りにいった回 1 つを、時計が先へ進んだ回の記録に数える（D52（deep.md Q14））。`previous` は 1 つ前に
 /// 取りにいった回、`last_seq` はこの回より前の、置き場の印ごとの最後の通し番号。
 ///
-/// 先へ進んだ回は、残している件の飛んだ間を 2 日とだけ数えて 1 件足す。時計が 1 日目より前に戻った件は
+/// 先へ進んだ回は、残している件の飛んだ間を 1 日とだけ数えて 1 件足す。時計が 1 日目より前に戻った件は
 /// この回を 1 日目にする。30 日を数え終えた件は、時計が戻ったとも進んだとも見ない回だけで除く。
 pub fn count_round(
     jumps: &mut Vec<ClockJump>,
@@ -482,7 +484,7 @@ pub fn count_round(
     }
 }
 
-/// この回を、もう残している件（この回より前の時計が先へ進んだ回）にだけ数える: 飛んだ間は 2 日とだけ数え、
+/// この回を、もう残している件（この回より前の時計が先へ進んだ回）にだけ数える: 飛んだ間は 1 日とだけ数え、
 /// 1 日目より前に戻っていればこの回の日から数え直し、30 日を数え終えた件を外す。
 pub fn count_kept(
     jumps: &mut Vec<ClockJump>,
@@ -491,7 +493,7 @@ pub fn count_kept(
 ) {
     let skip = clock_skip(round_at, previous);
     if let Some(previous) = previous.filter(|_| skip == Some(RetentionSkip::ClockAhead)) {
-        let excess = round_at - previous - CLOCK_AHEAD_LIMIT;
+        let excess = round_at - previous - KEPT_JUMP_SPAN;
         for jump in jumps.iter_mut() {
             jump.counting_from += excess;
         }
@@ -540,7 +542,7 @@ pub fn note_unread_places(jumps: &mut [ClockJump], places: &[PlaceSets<'_>]) {
     }
 }
 
-/// 時計が先へ進んだ回のために残す組を、置き場ごとに返す（`places` と同じ順。D52（仮））。
+/// 時計が先へ進んだ回のために残す組を、置き場ごとに返す（`places` と同じ順。D52（deep.md Q14））。
 ///
 /// 30 日を数えている件ごとに、その回より前の組へ、1 つ前に取りにいった回の日の保持を当てたときに
 /// 残る組。どれか 1 件でも残すと決めれば残す。
@@ -1422,13 +1424,45 @@ mod tests {
     }
 
     #[test]
-    fn st30_ahead_plan_another_jump_counts_as_two_days() {
+    fn st30_ahead_plan_another_jump_counts_as_one_day() {
         let mut jumps = vec![jump("2026-12-01T02:00:00", "2026-12-10T02:00:00", 1)];
         counted(&mut jumps, "2026-12-11T02:00:00", "2027-01-20T02:00:00");
-        // 40 日の間を 2 日と数え、残りの 38 日だけ 1 日目を後ろへずらす
+        // 40 日の間を 1 日と数え、残りの 39 日だけ 1 日目を後ろへずらす
         assert_eq!(
             counting_days(&jumps),
-            [day("2027-01-17"), day("2027-01-20")]
+            [day("2027-01-18"), day("2027-01-20")]
+        );
+    }
+
+    #[test]
+    fn st30_ahead_plan_ten_jumps_in_a_row_advance_the_count_one_day_each() {
+        let mut jumps = vec![jump("2026-12-01T02:00:00", "2026-12-10T02:00:00", 1)];
+        let mut at = jst("2026-12-10T02:00:00");
+        for _ in 0..10 {
+            let next = at + TimeDelta::days(3);
+            count_round(&mut jumps, Some(at), next, &BTreeMap::new());
+            at = next;
+        }
+        // 3 日の間を 1 日と数えるので、1 日目は 1 回に 2 日ずつ後ろへずれ、30 日は 1 回につき 1 日だけ進む
+        let first = jumps[0].counting_from;
+        assert_eq!(first, jst("2026-12-10T02:00:00") + TimeDelta::days(20));
+        assert_eq!(jumps.len(), 11);
+    }
+
+    #[test]
+    fn st30_ahead_plan_recount_counts_a_jump_between_jumps_as_one_day() {
+        let a = set(1, "2026-11-01T02:00:00", SetKind::Full, None);
+        let b = set(2, "2026-12-11T02:00:00", SetKind::Full, None);
+        let c = set(3, "2027-01-20T02:00:00", SetKind::Full, None);
+        let sets = [a, b, c];
+        let jumps = recount_jumps(&[PlaceSets {
+            mark: DEFAULT_MARK,
+            sets: &sets,
+        }]);
+        // b の 1 日目 12-11 は、c への 40 日の間のうち 39 日だけ後ろへずれる
+        assert_eq!(
+            counting_days(&jumps),
+            [day("2027-01-19"), day("2027-01-20")]
         );
     }
 

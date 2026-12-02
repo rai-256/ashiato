@@ -2359,6 +2359,53 @@ mod keep {
         assert_present(&site, &earlier);
     }
 
+    /// 時計が 40 日先へ進んだ回の後、続く 10 日の回で前回から 3 日ずつ先へ進め、その後は 1 日ずつ進める。
+    /// 戻りは、飛び終えた後の `days` 日目（飛んだ最初の回から数えて `days` 回目）の日。
+    async fn ten_jumps_then_daily(
+        site: &Site,
+        today: NaiveDate,
+        kind: SetKind,
+    ) -> (NaiveDate, u64) {
+        let jumped = after(today, 40);
+        round_at(site, at_two(jumped), kind).await.unwrap();
+        let mut date = jumped;
+        for _ in 0..10 {
+            date = after(date, 3);
+            round_at(site, at_two(date), SetKind::Incremental)
+                .await
+                .unwrap();
+        }
+        // 飛んだ回の後の回の数（飛んだ回を 0 回目とする）
+        (date, 10)
+    }
+
+    // Scenario: 時計が先へ進んだ後に 10 日続けて飛んでも、進む前の組は 29 日後まで残る
+    #[tokio::test]
+    async fn st30_ahead_ten_jumps_in_a_row_keep_the_earlier_sets_until_the_twenty_ninth_round() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let earlier = established(&site, today).await;
+        let (last_jump, rounds) = ten_jumps_then_daily(&site, today, SetKind::Full).await;
+
+        // 29 回目の回まで、毎日の回を取る（飛んだ回の保持は走らない）
+        daily_rounds(&site, after(last_jump, 1), after(last_jump, 29 - rounds)).await;
+
+        assert_present(&site, &earlier);
+    }
+
+    // Scenario: 時計が先へ進んだ後に 10 日続けて飛んでも、30 回目の回で進む前の鎖は消える
+    #[tokio::test]
+    async fn st30_ahead_ten_jumps_in_a_row_remove_the_earlier_chains_at_the_thirtieth_round() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let earlier = established(&site, today).await;
+        let (last_jump, rounds) = ten_jumps_then_daily(&site, today, SetKind::Full).await;
+
+        daily_rounds(&site, after(last_jump, 1), after(last_jump, 30 - rounds)).await;
+
+        assert_absent(&site, &earlier);
+    }
+
     // Scenario: 時計が先へ進んだまま、もう一度 40 日進んでも、最初に進む前の組は残る
     #[tokio::test]
     async fn st30_ahead_second_jump_keeps_the_sets_from_before_the_first() {
@@ -5113,8 +5160,8 @@ mod place {
             .unwrap();
         let first_jump = site.status().clock_jumps[0].clone();
         assert_eq!(first_jump.at, at_two(jumped));
-        // 飛んだ間は 2 日とだけ数える: 数え直した既定の置き場の 11 日空き（9 日ずらす）と、2 回目の飛びの 40 日（38 日）
-        assert_eq!(first_jump.counting_from, at_two(plus(jumped, 9 + 38)));
+        // 飛んだ間は 1 日とだけ数える: 数え直した既定の置き場の 11 日空き（10 日ずらす）と、2 回目の飛びの 40 日（39 日）
+        assert_eq!(first_jump.counting_from, at_two(plus(jumped, 10 + 39)));
 
         round_on(&site, plus(second, 1)).await.unwrap();
 
