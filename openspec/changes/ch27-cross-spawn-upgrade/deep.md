@@ -19,3 +19,4 @@
 - 出所: review/code.md R4・CLAUDE.md「git」
 - 推奨: そのまま merge する（書き直さない）。中身は evidence.jsonl に 5 行を足しただけで、理由は直前の ae9d39478 の本文と tasks.md の検証の節で読める。書き直すと、後の commit の番号が変わり、evidence.jsonl の `head` と review/code.md の `HEAD` の行がもう無い commit を指す
 - 族「規則の形に合わない commit の本文が main に入る」: Task agent の commit 7bac122e3 → 本人の答え済み（Q1「そのまま merge する」）／グラフが作る commit（640cb4e3f・23a58c8eb・a9bb0cf36・db8a8fdf1・25d1791cb。本文が空）→ 本人の決定済み（harness2#278「過去の commit は書き換えない」・作る側を直す）／ST61 の題「wip」→ 本人の答え済み（ST61 第 2 回 Q5「そのまま merge する」）
+- rebase 後の番号（review/code.md R5）: この節の commit は、その後の rebase で番号が変わった。7bac122e3 → a025bdd46、ae9d39478 → 238753567、640cb4e3f → f845abdd4、23a58c8eb → 8920ccfab、a9bb0cf36 → 60cfa6173、db8a8fdf1 → 2c1dbca9e、25d1791cb → e0f8c7248（題で突き合わせた）。答えの決め手（理由は直前の commit で読める・手間が無い）は今の番号でも成り立つ。deep-questions-r1.json は問いの記録なので旧番号のまま
