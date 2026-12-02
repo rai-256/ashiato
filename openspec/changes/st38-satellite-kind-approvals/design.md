@@ -9,7 +9,7 @@
   `core.source` には挿入の前に取り方を埋めるトリガがある（`migrations/202610211000_source_acquisition.sql:35-49`）。同じ形で種類を埋められる
 - **衛星**: `core.satellite`（利用者識別子を持たない。ST29 の判断）と `core.satellite_credential`（値のハッシュ・取り消しの時刻）。行は消さない（ST29 D1・D7。`tools/check-immutable.d/202610241210_st29-satellite-credentials.sh`）。
   管理の口は `satellite_admin.rs`（`/satellites…`。画面のログインだけ）。発行は合言葉を入れ直させない（premises P5）
-- **衛星向けの口**: `satellite_api.rs` の `GET /satellite/v1/me` だけ。契約は `SatelliteApiDoc` と `docs/satellite-api/`（版 1.0）。口を足したら小さい版を上げ、`tools/check-satellite-contract.sh` が見る（ST42 の正典）
+- **衛星向けの口**: `satellite_api.rs` の `GET /satellite/v1/me` だけ。契約は `SatelliteApiDoc` と `docs/satellite-api/`（版 1.0）。API を足したらマイナーバージョンを上げ、`tools/check-satellite-contract.sh` が見る（ST42 の正典）
 - **合言葉の入れ直し**: ST56・ST59 の口（`/collector-setup`・`/web-password`・`/collector-token`）が、ログインの口と失敗の数えを共有する照合を持つ（`web_session.rs`）。この Story は同じ照合を使う
 - **起動のたびに全版の移行を当てる**（`migrations/202610241200_satellite_credentials.sql:3`）。移行の中の初期値は、当て直しで本人の状態を上書きしない形にする
 - **書き出し**: `export.rs` は表ごとに含める / 除くを決め、列の一覧と表の列を突き合わせる（`SOURCE_COLUMNS` など）。新しい表と列は分類が無いと書き出しの試験が落ちる
@@ -42,8 +42,10 @@
 ### D2. 論理ソースの種類は列で持ち、空なら未分類で埋める（C1）
 
 - `core.source` に `kind_id smallint REFERENCES core.data_kind(id)` を足す。移行は 27 本を spec の表のとおり埋める（**`kind_id IS NULL` の行だけ**。本人が選び直した種類を当て直しで戻さない）
-- 挿入の前のトリガ `core.source_kind_fill` が、`kind_id` が空なら `unclassified` を入れる。移行の終わりで `kind_id` を `NOT NULL` にし、`field_only` の種類を指せない検査（トリガ）を置く
-- 走っている Story が後から論理ソースを足して種類を書き忘れても、行は未分類に入り、`st38_registry_` の試験（移行が入れる論理ソースの種類が表どおり）が落ちて気づく
+- 挿入の前のトリガ `core.source_kind_fill` が、`kind_id` が空なら `unclassified` を入れる。`field_only` の種類を指せない検査（トリガ）を置く
+- 移行の順: 27 本を埋める → マイアクティビティの既存の行を製品名で埋める（D3）→ **まだ空の行を全部 `unclassified` で埋める** → `kind_id` を `NOT NULL` にする。
+  トリガは挿入にしか効かないので、ORDER で ST38 より前に入る移行（走っている Story のもの）が足した論理ソースは空のまま残る。埋めずに `NOT NULL` にすると移行が落ち、起動のたびに当てる移行なのでサーバが起動しない（review/spec.md R5）
+- 走っている Story が後から論理ソースを足して種類を書き忘れても、行は未分類に入る（外へ出ない側）。表に載せ忘れたことは `st38_registry_` の試験（移行が入れる論理ソースの種類が表どおり）が落ちて気づく
 
 ### D3（仮）. マイアクティビティの製品名で種類を決める（Q5 の推奨）
 
@@ -52,7 +54,9 @@
 - 移行は、実行時に足されていたマイアクティビティの行（本番の DB にあるもの）を、`display_name` の「マイアクティビティ: <製品名>」から同じ一覧で埋める（空の行だけ）
 
 反転条件: 実物の書庫の製品名が一覧と違う（確認バッチで、検索の製品が未分類に出る）なら一覧を直す。外れても未分類に倒れるだけで、外へは出ない（premises P8）。
-Q5 で「すべて検索・視聴の履歴に入れる」が選ばれたら、当たらない製品も `search-watch` に入れ、選び直す口（D19）を外す。
+Q5 で「すべて検索・視聴の履歴に入れる」が選ばれたら、当たらない製品も `search-watch` に入れ、選び直す口（D19）を外す。種類「未分類」そのものは残す（Q5 でなく C1 の既定。どの規則にも当たらない論理ソースの受け皿）。
+変わる Requirement と Scenario: data-sensitivity「マイアクティビティの製品は製品名で種類が決まり、本人が設定画面で選び直せる」の全部（`書庫で初めて見た製品は未分類に入る` は `search-watch` に、選び直しの Scenario 8 本は外す）・「移行の前からある製品の行は、製品名で種類が入る」・
+画面の「画面で未分類の製品を位置に選び直すと合言葉の確認が開く」・「別の種類に選び直した製品の居た位置も、位置の種類に属する」・選び直しの口を含む Scenario（「発行の口で回数の制限まで失敗すると、承認の口と選び直しの口も断る」「承認・発行・選び直しの求めの行の結果は、返した状態のとおりに残る」）
 
 ### D4. 宣言と承認は行で持ち、消さず、今の状態は行の状態で決める（C2）
 
@@ -71,16 +75,20 @@ Q5 で「すべて検索・視聴の履歴に入れる」が選ばれたら、�
 - 承認の種類は spec「外部 AI とローカル AI は、最初の承認を 1 回だけ持つ」の表。外部 AI の `search-watch` は入れない（Q1 の推奨）
 
 反転条件: Q1 で「承認する」が選ばれたら、外部 AI に `search-watch` を足して 24 行にする（印より前の移行なので、まだ main に入っていなければ表を直すだけ）。
+変わる Requirement と Scenario: data-sensitivity「外部 AI とローカル AI は、最初の承認を 1 回だけ持つ」の本文（1 行目に `search-watch` を足し、3 行目を外す）・`移行の後、2 つの AI の承認は最初の表のとおり`（8 → 9 種類）・`取り消した最初の承認は、移行を当て直しても戻らない`（ほかの 7 → 8 種類）・
+`移行を当て直しても最初の承認は増えない`（23 → 24 行）・`外部 AI に検索・視聴の履歴を後から承認できる`（外す）・`移行の後、衛星の承認待ちの件数は 0`（`search-watch` を `person` だけに）。`docs/handoff/ST27.md` の「外部 AI に 8 種類」も直す
 
 ### D6（仮）. 種類をまたぐ欄は表で持ち、欄の場所は文字列で書く（Q2 の推奨・C8）
 
-- `core.kind_field (id smallint, user_id, source_kind_id, part text CHECK IN ('parsed','raw'), path text, field_kind_id)`。「この種類の論理ソースの記録の、この欄は、この種類に属する」を表す
-- 入れる行: `photo`・`video`・`screenshot` × 解析した値の `lat`・`lon` と、原文の位置の欄（ST09 の解析が読む EXIF の GPS の欄と動画の位置の欄。名前は Task 1 が `media.rs` の解析から写す）→ `photo-location`。
-  `search-watch`・`unclassified` × 原文の `locationInfos` と `titleUrl#coords`（URL の中の座標の部分）→ `location`
-- 欄の場所の読み方（`#coords` が何を指すか）を決めて使うのは読み出しの口（ST45）。この Story は表を持ち、`GET /kinds` で見せるだけ
+- `core.kind_field (id smallint, user_id, source_pattern text, part text CHECK IN ('parsed','raw'), path text, field_kind_id)`。「この名前の形の論理ソースの記録の、この欄は、この種類に属する」を表す。`(source_pattern, part, path)` に一意の索引（当て直しで増えない）
+- 入れる行は spec の表の 35 行。写真・動画の原文は、収集アプリが EXIF のタグ・入れ物の値・端末の写真の一覧の列を名前ごとに全部写す（`collector-android/app/src/main/kotlin/dev/ashiato/collector/MediaMetaReader.kt:17-22`・`MediaRecord.kt:249-274`）。
+  位置のタグを 1 つずつ並べると、端末の版が足したタグが抜ける。名前の前置き（`exif.GPS*`）でまとめ、位置を持ちうる `Xmp` と写真の一覧の `latitude` / `longitude` の列も入れる（入っていなくても害が無い側）
+- 欄の場所の読み方（`#coords` が何を指すか・`*` の当て方）を決めて使うのは読み出しの口（ST45）。この Story は表を持ち、`GET /kinds` で見せるだけ
 
 反転条件: ST45 が欄の場所を別の形で持つほうがよいと決めたら、表の `path` を書き換える（まだ何も外へ出ていないので失うものは無い）。
-Q2 で「居た位置だけ抜く」なら `titleUrl#coords` の 2 行を外し、「抜かない」なら `search-watch`・`unclassified` の 4 行を外す。
+Q2 で「居た位置だけ抜く」なら `#coords` の 9 行を外し、「抜かない」なら `location` の 12 行を外す。
+変わる Requirement と Scenario: data-sensitivity「種類をまたぐ欄を登録簿に持つ」の表と行の数（35）・`検索・視聴の履歴の居た位置と URL の座標は位置の種類に属する`・`別の種類に選び直した製品の居た位置も、位置の種類に属する`・`移行を 2 回当てても欄の表の行の数は同じ`・
+画面の `種類を押すと中身が開く`（出す文）と、設定画面の Requirement の「居た位置と URL の座標は…」の文。`docs/handoff/ST45.md` の ST38 の節も直す
 
 ### D7. 宣言は集まりで置き換え、差だけを行にする（Q4 の推奨・C4・C7）
 
@@ -90,10 +98,13 @@ Q2 で「居た位置だけ抜く」なら `titleUrl#coords` の 2 行を外し�
 - 応答は、置き換えた後の生きた宣言ごとの状態（D4）。同じまとまりで書き、途中で落ちたら何も変えない
 - 最初の 2 つの AI の資格情報なら 409 `builtin_satellite`（D8）
 
+反転条件: Q4 で「本人が画面で宣言を入れる」か「登録のときに宣言を入れる」が選ばれたら、衛星向けの宣言の口と契約の 1.1（D15）を外し、画面か登録の口が同じ差の取り方で宣言の行を作る。
+変わる Requirement と Scenario: satellite-platform「衛星は自分の資格情報で、読む種類と書く種類を宣言する」の全部と、MODIFIED で版を `1.1` にした 5 本（正典の `1.0` のままに戻す）・「衛星の資格情報では、まだどの口も通らない」の宣言の口の文・
+data-sensitivity の「宣言が増えた種類だけが承認待ちになり、見送ると承認待ちから外れる」の Scenario の宣言の送り方・画面の「宣言がまだ届いていない衛星の欄には、そのことが出る」の文
 ### D8（仮）. 最初の 2 つの AI は宣言の行を持たず、未分類を除く全種類を読むと宣言したものとみなす
 
 - 画面の AI の欄は、`unclassified` を除く 16 種類の読むを並べる。承認待ちに数えない（宣言の行が無い）。宣言の口は 409 で断る（宣言で最初の承認を取り消させない）
-- 本人が AI の承認を取り消すと、その種類は「承認していない」になる（見送りの印は宣言の行に付けるので、AI には付かない。承認待ちにも出ない）
+- AI の承認していない種類（最初から承認しなかった種類と、本人が取り消した種類）の状態は `not_approved`（内部の `GET /satellites` にだけ出る。衛星向けの宣言の口の状態は 3 つのまま —— AI は宣言の口を 409 で断られるので、そこに出ることが無い）。見送りの印は宣言の行に付けるので、AI には付かない。承認待ちにも出ない
 
 反転条件: AI の経路（ST27）が、AI 自身に宣言を送らせる形を選んだら、AI にも宣言の行を持たせ、409 を外す（宣言の行を足すだけで、承認は変わらない）。
 
@@ -105,7 +116,9 @@ Q2 で「居た位置だけ抜く」なら `titleUrl#coords` の 2 行を外し�
 - 「取り消しても、持ち出された写しは戻らない」は、承認の欄の頭と確認の中の 2 か所に出す（PERM-12）
 - マイアクティビティの製品の種類を選び直す欄は、「衛星と資格情報」の節の後に置く（製品ごとに今の種類と選ぶ欄）
 
-反転条件: Q7 で別の形（衛星 × 種類の表・承認待ちを印だけで出す・中身をいつも出す・知らせを設定だけ）が選ばれたら、その形に作り直す（画面だけで、行と口は変わらない）。
+反転条件: Q7 で別の形（衛星 × 種類の表・承認待ちを印だけで出す・中身をいつも出す・知らせを設定だけ）が選ばれたら、その形に作り直す。並べ方と出し方だけなら行と口は変わらない。
+「見送る」を外す形が選ばれたら、見送るの口・宣言の行の `dismissed_at`・状態 `dismissed`（衛星向けの契約の版 1 に載る。契約が main に入る前に限る）・D18・D21 も外す。
+変わる Requirement と Scenario: data-sensitivity「設定画面の衛星の欄で…」と「承認待ちがあれば、どの画面でも見出しの上に件数が出る」の全部、見送るを外すなら「宣言が増えた種類だけが承認待ちになり、見送ると承認待ちから外れる」の見送るの Scenario 3 本と、宣言の口の `状態を読む口は今の宣言と承認を返す`
 
 ### D10（仮）. 承認待ちの帯はどの画面でも見出しの上に出す（Q7）
 
@@ -128,22 +141,27 @@ Q2 で「居た位置だけ抜く」なら `titleUrl#coords` の 2 行を外し�
 
 ### D13. 合言葉の入れ直しは ST59 の照合をそのまま使う（Q3 の推奨）
 
-- 承認の口・発行の口・種類を選び直す口（`unclassified` 以外へ）は、`web_session.rs` の今の合言葉の照合（失敗の遅れ・回数の制限・失敗の数えの共有）を通す。照合の前に、ログインの印 → 呼び出し元の種類 → 本文が JSON か → 回数の制限 の順に見る（ST59 と同じ順）
-- 読み出しの記録の行の口の名前は、`satellite-approval`・`satellite-credential-issue`・`source-kind`。入れた合言葉は行に残さない
+- 承認の口・発行の口・種類を選び直す口（`unclassified` 以外へ）は、`web_session.rs` の今の合言葉の照合（失敗の遅れ・回数の制限・失敗の数え）を通す。失敗の数えは画面の合言葉を照らす全部の口で 1 つ（ある口で制限まで失敗したら、ほかの口でも照らせない。spec に書いた）
+- 断る順と、読み出しの記録の口の名前・行の結果は spec に書いた（ST59 と同じ順と割り当て）。ST59 と同じにするのは、同じ照合を通る口が求めの形で違う断り方をしないため
 
 反転条件: Q3 で「承認だけ」なら発行の口から照合を外す。「どちらも押し直すだけ」なら 3 つの口から照合を外し、画面の確認を合言葉の欄の無い確認にする。
+変わる Requirement と Scenario（「承認だけ」）: satellite-platform の MODIFIED「衛星ごとに資格情報を発行し、値は発行の直後に 1 回だけ見せる」と「設定画面に「衛星と資格情報」の節がある」を正典に戻す（発行の合言葉の文と Scenario 5 本を外す）・data-sensitivity の MODIFIED「誰がいつ読んだかを…」から発行を外す・`発行の口で回数の制限まで失敗すると、承認の口と選び直しの口も断る` の前提を承認の口に替える。
+（「どちらも押し直すだけ」）: さらに data-sensitivity の合言葉を含む Scenario（`合言葉を入れ直すと、宣言された種類を承認できる`・`合言葉が違えば承認されない`・`失敗が回数の制限を超えると、正しい合言葉でも承認できない`・`書く種類も合言葉を入れ直して承認する`・`合言葉を入れ直すと、未分類の製品を位置に選び直せる`・`合言葉が違えば種類は変わらない`・画面の `承認の切り替えを押すと合言葉の確認が開き、正しい合言葉で承認される`・`違う合言葉では切り替えが戻る`・`画面で未分類の製品を位置に選び直すと合言葉の確認が開く` ほか）を、確認のボタンを押す形に書き直す。名前が変わるので試験の印も変わる
 
 ### D14. 内部の口の形
 
-- `GET /kinds` → `{"kinds": [{"name", "display_name", "field_only", "sources": [{"logical_source", "display_name", "reassignable"}], "fields": [{"source_kind", "part", "path"}]}]}`
+欄の名前は spec（`GET /kinds` と `GET /satellites`）にも書いた。画面と e2e がこの名前に依るので、spec が正本。ここは口の一覧だけ。
+
+- `GET /kinds` → `{"kinds": [{"name", "display_name", "field_only", "sources": [{"logical_source", "display_name", "reassignable"}], "fields": [{"source", "part", "path"}]}]}`
 - `PUT /sources/{logical_source}/kind` 本文 `{"kind": <名前>, "password"?: <合言葉>}`
 - `POST /satellites/{id}/approvals` 本文 `{"kind", "direction", "password"}`・`DELETE /satellites/{id}/approvals/{kind}/{direction}`・`POST /satellites/{id}/declarations/{kind}/{direction}/dismiss`
-- `GET /satellites` の衛星ごとに `kinds: [{"kind", "direction", "state", "origin"}]` と `declared: bool`（宣言の行を 1 つでも持ったか）、応答の頭に `pending_total`
+- `GET /satellites` の衛星ごとに `kinds: [{"kind", "direction", "state"（approved / pending / dismissed / not_approved）, "origin"}]` と `declared: bool`（宣言の行を 1 つでも持ったか）、応答の頭に `pending_total`
 - どれも画面のログインだけで通る（API の合言葉の許可の一覧に入れない）。`docs/openapi.json` に載せる
 
 ### D15. 衛星向けの契約を 1.1 に上げる
 
-- `docs/satellite-api/versions.json` の版 1 を `1.1` にし、`SatelliteApiDoc` に宣言の 2 つの口と型を足し、`docs/satellite-api/v1/*` を書き出し直す。`tools/check-satellite-contract.sh` が通ることを確かめる（足しただけなので壊す変更にならない）
+- `docs/satellite-api/versions.json` の版 1 を `1.1` にし、`SatelliteApiDoc` に宣言の 2 つの口と型を足し、`docs/satellite-api/v1/*` を書き出し直す。`tools/check-satellite-contract.sh` が通ることを確かめる（足しただけなので破壊的変更にならない）
+- 正典の 5 つの Requirement の Scenario が版の値 `1.0` を名指ししている（ページ・`info.version`・`/satellite/v1/me` の本文・版の一覧・`unsupported_version` の本文）。MODIFIED に写して `1.1` に直した。それを確かめる既存の試験（`crates/server/src/st42_tests.rs` の版の固定値など）も `1.1` に直す（review/spec.md R2）
 
 ### D16. `core.satellite` に利用者識別子を足さない（review R14）
 
@@ -165,6 +183,20 @@ Q2 で「居た位置だけ抜く」なら `titleUrl#coords` の 2 行を外し�
 - `unclassified` へ戻すのは締める向きなので合言葉を求めない
 
 反転条件: 本体のほかの論理ソースも本人が割り直したいと分かったら、選び直せる範囲を広げる（外へ出す向きには同じ確認）。
+
+### D20（仮）. 欄の表は論理ソースの名前の形で引く（review/spec.md R3）
+
+- 欄の表の鍵を、論理ソースの種類でなく論理ソースの名前の形（名前か前置き）にする（D6 の `source_pattern`）。本人がマイアクティビティの製品を `browser-history`（外部 AI が最初から読める）などへ選び直しても、`locationInfos` と URL の座標は `location` として抜かれる
+- 種類で引くと、選び直しで欄の行が外れ、位置を承認していない衛星に居た位置が渡る（取り消せない。PERM-12）。名前で引くのは失わない側で、費用は表の行が 3 倍（前置き 3 つ）になるだけ
+
+反転条件: 本人が「選び直した種類の承認で、居た位置も渡してよい」と決めたら、種類で引く形に戻す（表の鍵を替えるだけ。まだ何も外へ出ていない）。Q2 で「抜かない」なら、この D ごと要らない。
+
+### D21（仮）. 見送った種類が承認待ちに戻るのは、その種類が外されてもう一度宣言されたときだけ（review/spec.md R12）
+
+- 見送りの印は宣言の行に付く（D4）。衛星がほかの種類を足しても、見送った種類の宣言の行は生きたままなので、承認待ちに戻らない。その種類が宣言から外れて（行に `withdrawn_at`）、もう一度宣言されると新しい行になり、承認待ちから始まる
+- Q7 の推奨の形の文（「次に宣言が増えるまで」）をこの読み方に揃えた（`deep-questions.json` の Q7 の `draft`・`deep.md`・`proto.html`）
+
+反転条件: 本人が「衛星の宣言がほかの種類で増えたら、見送った種類も承認待ちに戻してほしい」と答えたら、宣言の置き換えで新しい種類が増えたときに、その衛星の見送りの印を外す（行の作り方だけで、記録は変わらない）。
 
 ## Risks / Trade-offs
 
