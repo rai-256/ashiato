@@ -132,6 +132,16 @@ build_updater() {
   [[ -f "$updater_src" ]] || die "更新係が無い: $updater_src"
 }
 
+# 同梱する VC ランタイムの名前の並び（CH28 D1）。bundle_vc_runtime の写しと windows_notices の files: の行は
+# どちらもこの並びから作る。Visual Studio が上がって msvcp140.dll などが新しい DLL を読むようになったら、
+# check-dll-imports.sh が落ちるので、人がここへ足す（手順は docs/release.md）
+vc_runtime_dlls=(vcruntime140.dll vcruntime140_1.dll msvcp140.dll)
+vc_runtime_files_line() {
+  local dll out=""
+  for dll in "${vc_runtime_dlls[@]}"; do out+="${out:+, }pgsql\\bin\\$dll"; done
+  printf '%s' "$out"
+}
+
 # サーバの Windows の zip に同梱する部品の許諾（ST55 D13。check-artifacts.sh が PostgreSQL の見出しを見る）。
 # 全体の一覧（FR-127）は ST53 の notices.sh が持つ。ここは同梱した PostgreSQL と DLL の節だけを書く
 windows_notices() {
@@ -144,13 +154,15 @@ windows_notices() {
   printf '\n%s\n' '== PostgreSQL bundled DLLs'
   sed -n 's/^dlls=//p' "$root/tools/release/pgsql.lock" | tr ',' '\n'
   printf '\n%s\n' '== Microsoft Visual C++ Runtime' \
-    'files: pgsql\bin\vcruntime140.dll, pgsql\bin\msvcp140.dll' \
+    "files: $(vc_runtime_files_line)" \
     'source: the Visual Studio redistributable folder (VC\Redist\MSVC\<version>\x64\Microsoft.VC14x.CRT)' \
     'terms: Microsoft Visual Studio license terms, Distributable Code (app-local deployment of the Visual C++ runtime)'
 }
 
 # 同梱の PostgreSQL（EDB の MSVC の組み立て）の実行ファイルと DLL は VCRUNTIME140.dll（ICU は MSVCP140.dll も）を
-# 読む。まっさらな Windows にはこれが無いので、Visual Studio の再頒布の置き場から pgsql\bin に写す
+# 読む。EDB の DLL で VCRUNTIME140_1.dll を読むのは pgAdmin・StackBuilder だけだが、ここで写す msvcp140.dll が
+# 読むので、3 つを同梱する（vc_runtime_dlls。欠けは check-dll-imports.sh が見る）。
+# まっさらな Windows にはこれが無いので、Visual Studio の再頒布の置き場から pgsql\bin に写す
 # （D33（仮）・review R28。Rust の 2 つは windows-gnu の組み立てで要らない）。置き場は ASHIATO_VC_CRT_DIR で渡せる
 bundle_vc_runtime() {
   local bin="$1" crt="${ASHIATO_VC_CRT_DIR:-}" dll
@@ -161,7 +173,7 @@ bundle_vc_runtime() {
     [[ -n "$install" ]] || die 'Visual Studio の置き場が分からない'
     crt="$(ls -d "$(cygpath -u "$install")"/VC/Redist/MSVC/*/x64/Microsoft.VC14*.CRT 2>/dev/null | sort -V | tail -n 1 || true)"
   fi
-  for dll in vcruntime140.dll msvcp140.dll; do
+  for dll in "${vc_runtime_dlls[@]}"; do
     [[ -f "$crt/$dll" ]] || die "VC の実行時の DLL が無い: ${crt:-（置き場なし）}/$dll"
     cp "$crt/$dll" "$bin/$dll"
   done
@@ -384,7 +396,31 @@ self_test() {
   zipinfo -1 "$work/official.zip" | grep -Fxq ashiato-collector-windows.exe
 }
 
+# 重い --self-test とは別。組み立てはせず、VC ランタイムの写しと許諾の行だけを見る（CH28 D1）
+self_test_vc_runtime() {
+  local work crt bin fake got want dll
+  work="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-vc-selftest.XXXXXX")"
+  trap 'rm -rf "$work"' RETURN
+  crt="$work/crt"; bin="$work/bin"; fake="$work/pgsql"
+  mkdir -p "$crt" "$bin" "$fake/LICENSES"
+  for dll in vcruntime140.dll vcruntime140_1.dll msvcp140.dll; do : >"$crt/$dll"; done
+  : >"$fake/LICENSES/postgresql-legalnotice.html"
+  ASHIATO_VC_CRT_DIR="$crt" bundle_vc_runtime "$bin"
+  for dll in vcruntime140.dll vcruntime140_1.dll msvcp140.dll; do
+    [[ -f "$bin/$dll" ]] || die "VC ランタイムを写していない: $dll"
+  done
+  want='files: pgsql\bin\vcruntime140.dll, pgsql\bin\vcruntime140_1.dll, pgsql\bin\msvcp140.dll'
+  got="$(windows_notices "$fake" | grep '^files: ')"
+  [[ "$got" == "$want" ]] || die "files: の行が違う: $got"
+  rm "$crt/vcruntime140_1.dll"; rm -f "$bin"/*.dll
+  if (ASHIATO_VC_CRT_DIR="$crt" bundle_vc_runtime "$bin") 2>/dev/null; then
+    die "vcruntime140_1.dll が置き場に無いのに bundle_vc_runtime が通った"
+  fi
+  echo "OK: VC ランタイムの自己試験"
+}
+
 if [[ "${1:-}" == --self-test ]]; then self_test; exit 0; fi
+if [[ "${1:-}" == --self-test-vc-runtime ]]; then self_test_vc_runtime; exit 0; fi
 [[ $# == 2 ]] || usage
 # 組み立てが途中で落ちても、画面の写しの一時の置き場を残さない（/code-review R37）
 trap 'cleanup_license_bundle; cleanup_build_tmp' EXIT
