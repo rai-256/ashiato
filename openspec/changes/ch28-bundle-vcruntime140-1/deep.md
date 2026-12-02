@@ -21,8 +21,10 @@
 
 - 問い: 同梱する VC ランタイムの DLL をどう選ぶか
 - 答え: （答え待ち・推奨: 決め打ちの 3 つ（vcruntime140・vcruntime140_1・msvcp140）を写す）
+- 出所: review/deep.md R10（runner の Visual Studio が上がると関係の無い PR の CI が落ちる。日常の手間を本人に問う）
 
 ### Q5. 自己試験の偽物
 
 - 問い: 検査の自己試験に使う偽の exe・dll をどう用意するか
 - 答え: （答え待ち・推奨: 読み込みの表だけを持つ小さな偽物を、試験の中で作る）
+- 出所: review/deep.md R2（本物の Microsoft・EDB の DLL を公開の repo に入れる案は、履歴から消せない。案 3 として本人に見せた）

@@ -28,13 +28,15 @@
 Visual Studio が上がって `msvcp140.dll` などが新しい DLL を読むようになると、D2 の検査が CI で落ちる。そのときは人が並びに足す（`docs/release.md` に手順を書く）。
 Q4 で「読み込みから要る名前だけを写す」が選ばれたら、並びの代わりに D2 の検査の結果から写す名前を決める形に直す（この D を書き直す）。
 
-### D2. 読み込みの検査は別の台本 `tools/release/check-dll-imports.sh` に置き、zip の全部の exe・dll を見る（Q1。推奨・答え待ち）
+### D2. 読み込みの検査は別のスクリプト `tools/release/check-dll-imports.sh` に置き、zip の全部の exe・dll を見る（Q1。推奨・答え待ち）
 
 - 入口: `check-dll-imports.sh <zip>`（rc=0 で通る、rc=1 で落ちる。落ちた理由は 1 行ずつ `NG: <zip の中の場所>: <DLL の名前> …` で標準エラーに出す）と `--self-test`。`check_windows_contents` は、今の 2 つの名前の検査の代わりにこれを呼ぶ
 - 見るもの: zip の中の名前が `.exe` か `.dll` で終わる全部のファイル（大文字と小文字を区別しない）。使い捨ての置き場（`mktemp -d`。終わりに消す）に展開し、1 つずつ `objdump -p` の `DLL Name:` の行を集める（遅延読み込みの表も、`objdump` が同じ形で出すものは同じに扱う）
 - 読む側から見える置き場（R3。聞かない既定）: 根の exe は zip の根、`pgsql/bin` と `pgsql/lib` の exe・dll は `pgsql/bin`。PostgreSQL は `pgsql/lib` の拡張を `postgres.exe` の置き場から依存を探させる（`premises.md` の 4 行目。`plpgsql.dll` の `libintl-9.dll` は `pgsql/bin` にだけある）。拡張の dll は `postgres.exe` も読み込むので、置き場には exe も含める
 - 名前は小文字にそろえて比べる（読み込みの表は `KERNEL32.dll`、zip は `kernel32.dll` のように揺れる）
 - 根の 3 つの exe と `pgsql/bin`・`pgsql/lib` の外の exe・dll が出てきたら（今は無い）、その exe・dll と同じ置き場を見る
+- `objdump` が PE として読めないファイル（空・文字列だけ）は落とす。PE として読めて読み込みの表を持たない dll は通す（0.1.1 の zip の `pgsql/bin/icudt67.dll` は ICU のデータだけの dll で、`DLL Name:` を 1 つも持たない。spec-review R4）
+- `pgsql/bin/postgres.exe` が zip にあって、読み込みが 1 つも取れなければ落とす（`objdump` の出し方が変わって名前を集められないまま通るのを防ぐ）
 
 ### D3. Windows の DLL は repo の名前の一覧で決め、一覧に無い名前は落とす（Q2。推奨・答え待ち）
 
@@ -42,7 +44,7 @@ Q4 で「読み込みから要る名前だけを写す」が選ばれたら、�
 最初の中身は `premises.md` で zip に無かった名前: `advapi32.dll`・`bcrypt.dll`・`bcryptprimitives.dll`・`combase.dll`・`crypt32.dll`・`iphlpapi.dll`・`kernel32.dll`・`msvcrt.dll`・`ntdll.dll`・`ole32.dll`・`oleaut32.dll`・`pdh.dll`・`secur32.dll`・`shell32.dll`・`user32.dll`・`wldap32.dll`・`ws2_32.dll`。
 基準は、まっさらな Windows 10 と 11 の System32 とする（R11。聞かない既定）。どれもまっさらな System32 にあることは名前からの知識（確かさ 2）で、Q3 の確認バッチで実地に当たる。
 
-一覧に VC ランタイムの名前（`vcruntime`・`msvcp`・`concrt` で始まる）を入れると今回の欠けを通すので、検査の自己試験が一覧を読んで、その名前が無いことを見る（Scenario「Windows の一覧は VC ランタイムの名前を持たない」）。
+一覧に VC ランタイムの名前（`vcruntime`・`msvcp`・`concrt` で始まる。大文字と小文字を区別しない）を入れると今回の欠けを通すので、検査の自己試験が一覧を読んで、その名前が無いことを見る（Scenario「Windows の一覧は VC ランタイムの名前を持たない」）。
 根の exe（Rust の 3 つ）が今の main でどの Windows の DLL を読むかは、0.1.0 の zip でしか測っていない。一覧に無い名前が出れば、PR の CI（`package-artifacts`）で落ちる。そのときは、まっさらな Windows に入っている DLL かを確かめてから一覧に足す（Task 4.2）。
 
 ### D4. 使わない言語の拡張は例外の表に載せる（Q1。推奨・答え待ち）
@@ -57,6 +59,8 @@ Q4 で「読み込みから要る名前だけを写す」が選ばれたら、�
 | `pgxml.dll` | `libxslt.dll` |
 
 理由は「ashiato は使わない言語の拡張。EDB の zip にも言語の処理系は入っておらず、今も動かない」。例外は (場所, DLL) の組で効く。同じ DLL を表に無いファイルが読めば落ちる。
+
+表の置き場は環境変数 `ASHIATO_DLL_IMPORT_EXCEPTIONS` で差し替えられる（無ければ `tools/release/dll-import-exceptions.txt`）。自己試験は本番の表の中身（`perl540.dll` など）に依らず、試験用の表（`pgsql/lib/plfake.dll`・`fakelang.dll`）で例外の規則を確かめる。PostgreSQL を上げて言語の処理系の版が変わっても、自己試験と Scenario は書き直さない（spec-review R6）。
 
 ### D5（仮）. 古くなった例外は、拡張が zip にあるときだけ落とす
 
@@ -82,6 +86,7 @@ zip にその場所のファイルが無い行は見ない（自己試験の偽�
 | `pgsql/bin/msvcp140.dll` | `VCRUNTIME140.dll`・`VCRUNTIME140_1.dll`・`KERNEL32.dll`・`api-ms-win-crt-runtime-l1-1-0.dll` |
 | `pgsql/bin/vcruntime140.dll`・`pgsql/bin/vcruntime140_1.dll` | `KERNEL32.dll`・`api-ms-win-crt-runtime-l1-1-0.dll`（`_1` は `VCRUNTIME140.dll` も） |
 | `pgsql/lib/plpgsql.dll` | `postgres.exe`・`VCRUNTIME140.dll`・`KERNEL32.dll` |
+| `pgsql/bin/icudt67.dll` | なし（読み込みの表を持たない dll） |
 
 本物の Microsoft・EDB の DLL は repo に入れない（Q5 の案 3。公開の repo の履歴から消せない）。読み込みの表を読めない exe・dll は、どの案でも検査が落とす。
 
@@ -102,7 +107,7 @@ CH26 の正典の Scenario「lock の DLL の一覧は、zip の実行ファイ�
 ### D9. 新しい検査は今の job で走らせ、`objdump` が PE を読めなければ落ちる
 
 `check-dll-imports.sh` は始めに `objdump -i` に `pei-x86-64` があることを確かめ、無ければ「objdump が Windows の PE を読めない」で落ちる（黙って飛ばさない）。`objdump` は `ubuntu-24.04` の runner に入っている binutils を使う（`premises.md`。runner での確かさは 3 で、PR の CI で確かめる）。
-`.github/workflows/*.yml` は変えない。新しい検査は `check_windows_contents` の中から呼ぶので、今それを走らせる全部の job（D2 の入口）で走る。自己試験は `check-artifacts.sh --self-test`（`package-linux`）から `check-dll-imports.sh --self-test` を呼んで、全 PR で走らせる。
+`.github/workflows/*.yml` は変えない。新しい検査は `check_windows_contents` の中から呼ぶので、今それを走らせる全部の job（D2 の入口）で走る。自己試験は `check-artifacts.sh --self-test` から `check-dll-imports.sh --self-test` と `build.sh --self-test-vc-runtime` を呼ぶ。`check-artifacts.sh --self-test` を走らせる `package-linux` は、コードに触れた PR（`changes` の `code == 'true'`）で走る。`tools/release/` を変える PR はこれに当たる。`draft.sh --self-test`（`chain`）は全 PR で走り、偽の zip を新しい検査に通す（spec-review R11）。
 
 ### D10. まっさらな Windows への実地の確かめは確認バッチに置き、着手を止めない（Q3。推奨・答え待ち）
 
@@ -118,6 +123,7 @@ ST30 が後なら、足す exe を `fake-pe.py` で作る（空のファイル�
 ## Risks / Trade-offs
 
 - D3 の一覧は名前からの知識（確かさ 2）。まっさらな Windows に無い名前を一覧に入れていても、機械の検査は通る → D10 の確認バッチで当たる。外れていたら一覧から外し、同梱に足す
+- 一覧の基準は Windows 10 と 11 だが、実地で確かめる道は Windows 11 の Sandbox だけ（spec-review R10）。Windows 10 にあるかは名前からの知識のまま残る。一覧の名前は Windows 10 より前からある DLL と `api-ms-win-crt-*`（UCRT。Windows 10 から標準）だけなので、10 で欠ける見込みは低いと読むが、確かめていない
 - `objdump` の版で `DLL Name:` の出し方が変わると、名前を 1 つも集められずに通ってしまう恐れ → 読み込みの表を持つはずの exe（`pgsql/bin/postgres.exe`）から 1 つも名前が取れなければ落とす（Task 2.1）
 - runner の Visual Studio が上がって VC ランタイムの読み込みが変わると、関係の無い PR の `package-artifacts` が落ちる（Q4 の代償）。落ちたときの直し方を `docs/release.md` に書く
 - 起動した後に名前で読み込む DLL は見えない。PostgreSQL の拡張そのもの（`plpgsql.dll` など）の有無は、今の `slim` と既存の検査（`postgres.exe` などの名前）が持つ
