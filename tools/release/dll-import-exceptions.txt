@@ -1,0 +1,12 @@
+# <zip の中の場所><TAB><読む側から見えない DLL の名前><TAB><理由>。(場所, DLL) の組で効く。
+# 古くなった行（拡張がもう読まない、または DLL が見える）は検査が落とす。
+pgsql/lib/plperl.dll	perl540.dll	ashiato は使わない言語の拡張。EDB の zip にも言語の処理系は入っておらず、今も動かない
+pgsql/lib/bool_plperl.dll	perl540.dll	ashiato は使わない言語の拡張。EDB の zip にも言語の処理系は入っておらず、今も動かない
+pgsql/lib/hstore_plperl.dll	perl540.dll	ashiato は使わない言語の拡張。EDB の zip にも言語の処理系は入っておらず、今も動かない
+pgsql/lib/jsonb_plperl.dll	perl540.dll	ashiato は使わない言語の拡張。EDB の zip にも言語の処理系は入っておらず、今も動かない
+pgsql/lib/plpython3.dll	python312.dll	ashiato は使わない言語の拡張。EDB の zip にも言語の処理系は入っておらず、今も動かない
+pgsql/lib/hstore_plpython3.dll	python312.dll	ashiato は使わない言語の拡張。EDB の zip にも言語の処理系は入っておらず、今も動かない
+pgsql/lib/jsonb_plpython3.dll	python312.dll	ashiato は使わない言語の拡張。EDB の zip にも言語の処理系は入っておらず、今も動かない
+pgsql/lib/ltree_plpython3.dll	python312.dll	ashiato は使わない言語の拡張。EDB の zip にも言語の処理系は入っておらず、今も動かない
+pgsql/lib/pltcl.dll	tcl86t.dll	ashiato は使わない言語の拡張。EDB の zip にも言語の処理系は入っておらず、今も動かない
+pgsql/lib/pgxml.dll	libxslt.dll	ashiato は使わない言語の拡張。EDB の zip にも言語の処理系は入っておらず、今も動かない
