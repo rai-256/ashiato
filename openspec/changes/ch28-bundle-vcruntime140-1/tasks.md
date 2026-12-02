@@ -30,7 +30,7 @@
 
 ## Task 2: VC ランタイムを 3 つ同梱し、許諾の行を同じ並びから書く（design D1・D8）
 
-- [ ] 2.1 `tools/release/build.sh` に VC ランタイムの名前の並び `vc_runtime_dlls=(vcruntime140.dll vcruntime140_1.dll msvcp140.dll)` を 1 つ置き、`bundle_vc_runtime` はそれを写し（1 つでも置き場に無ければ今と同じく落ちる）、`windows_notices` の `files:` の行は同じ並びから `pgsql\bin\<名前>` を `, ` でつないで書く（design D1）。
+- [x] 2.1 `tools/release/build.sh` に VC ランタイムの名前の並び `vc_runtime_dlls=(vcruntime140.dll vcruntime140_1.dll msvcp140.dll)` を 1 つ置き、`bundle_vc_runtime` はそれを写し（1 つでも置き場に無ければ今と同じく落ちる）、`windows_notices` の `files:` の行は同じ並びから `pgsql\bin\<名前>` を `, ` でつないで書く（design D1）。
   `bundle_vc_runtime` の上の注釈と `tools/release/pgsql.lock` の VC ランタイムの注記を design D8 のとおりに直す（`pgsql.lock` は注記の行だけ。直した注記は `check-dll-imports.sh` の名前を含む）。
   `build.sh --self-test-vc-runtime` を足す（重い `--self-test` とは別。組み立てはしない）: 使い捨ての置き場に 3 つの名前の空のファイルを置いて `ASHIATO_VC_CRT_DIR` で渡し、`bundle_vc_runtime` が 3 つを写すこと、`windows_notices` を偽の `pgsql`（`LICENSES/postgresql-legalnotice.html` だけ）で書いた `files:` の行が `pgsql\bin\vcruntime140.dll, pgsql\bin\vcruntime140_1.dll, pgsql\bin\msvcp140.dll` であること、置き場から `vcruntime140_1.dll` を消すと `bundle_vc_runtime` が落ちることを見る。
   `check-artifacts.sh --self-test` からもこれを呼ぶ（Task 3。CI の `package-linux` で走る）。
