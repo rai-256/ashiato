@@ -46,7 +46,7 @@ change: `openspec/changes/st38-satellite-kind-approvals/`
 ## レビュー
 
 - 深掘りのレビュー（`review/deep.md`）: 15 件
-- 仕様のレビュー（`review/spec.md`）: 19 件 —— すべて fixed（うち仮 2: D20・D21）。直したのは Scenario の追加・design から spec への移し替え・版の値を名指しする正典の写し・tasks の並べ直し・申し送り。escalated 0・deferred 0
+- 仕様のレビュー（`review/spec.md`）: 23 件 —— すべて fixed（うち仮 2: D20・D21）。R20〜R23 は答えと違和感を写した段のもので、畳む Scenario の前提・見るものの名指し・Scenario の追加・「開き直す」の言葉の揺れを直した。直したのは Scenario の追加・design から spec への移し替え・版の値を名指しする正典の写し・tasks の並べ直し・申し送り。escalated 0・deferred 0
 - `review_triage.py`・`spec_overlap.py check`・`openspec validate --strict`・`evidence.py lint`・`check_chain.py` は通る
 
 ## 申し送り
