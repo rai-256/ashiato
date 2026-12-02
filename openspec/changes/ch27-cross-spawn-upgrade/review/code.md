@@ -132,3 +132,4 @@ Critical・Important は無し。Minor 1 件。
 - 根拠: R5 の根拠は「deep.md 143・147〜148 行目」を挙げるが、openspec/changes/ch27-cross-spawn-upgrade/deep.md は 22 行しか無い（`wc -l`）。旧番号 7bac122e3・ae9d39478 が出るのは 16・20・21 行目（`grep -n`）。処置と判定には影響しないが、後から記録を辿る人が該当箇所を見つけられない
 - kind: technical
 - 提案: R5 の根拠の行番号を「deep.md 16・20・21 行目」に直す（任意。処置・判定の行は変えない）
+- 処置: rejected: 指摘の事実は再現した（R5 を足した 901b4cdca の時点でも deep.md は 21 行で、`git show 901b4cdca:openspec/changes/ch27-cross-spawn-upgrade/deep.md | grep -n 7bac122e3` は 16・20・21 行目。143・147〜148 行目は当時から無い）。ただし提案の直し方は R5 の commit 済みの「根拠」を書き換えることで、規則で禁じられている（scripts/review_triage.py:312 `altered` が R を足した commit の版と「成果物」「根拠」を比べ、変わっていれば FAIL）。正しい行番号はこの R7 の根拠に残っており、R5 の直後に読めるので、後から辿る人は R7 で該当箇所に着ける。直さない
