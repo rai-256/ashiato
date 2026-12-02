@@ -90,4 +90,4 @@ R1 のほかに該当なし（確かめた範囲: 6 本とも実在するコマ�
 - 根拠: /home/yosis/dev/ashiato2-ch27/CLAUDE.md の「## git」にある規則「コミットは `feat:` / `fix:` / `docs:` / `chore:` + 日本語 1 行、本文に「なぜ」。」に反する。該当する例は、`docs(ch27): Task 1 の検証の証跡を置く`（7bac122e3）の本文に理由が無いこと。（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
-- 処置: escalated —— `deep.md` 下流・第 1 回 Q1（loss: discarded）。問いは `deep-questions-r1.json` / `docs/briefs/CH27-deep-r1.html`。履歴は書き換えないので settle の席では直さない。グラフが作った本文の空の commit（640cb4e3f・23a58c8eb・a9bb0cf36・db8a8fdf1・25d1791cb）は本人の決定済み（harness2#278「過去の commit は書き換えない」・作る側を直す）で、問いは Task agent の commit 7bac122e3 だけ
+- 処置: escalated —— `deep.md` 下流・第 1 回 Q1（loss: discarded）。問いは `deep-questions-r1.json` / `docs/briefs/CH27-deep-r1.html`。履歴は書き換えないので settle の席では直さない。グラフが作った本文の空の commit（640cb4e3f・23a58c8eb・a9bb0cf36・db8a8fdf1・25d1791cb）は本人の決定済み（harness2#278「過去の commit は書き換えない」・作る側を直す）で、問いは Task agent の commit 7bac122e3 だけ。**答え（2026-12-02）**: 推奨のまま「そのまま merge する（書き直さない）」（`deep.md` 下流・第 1 回 Q1、`deep-answers-1.txt`）→ 履歴も成果物も変えない。7bac122e3 の理由は直前の ae9d39478 の本文と tasks.md の検証の節で読める
