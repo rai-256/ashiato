@@ -28,7 +28,7 @@
   CH28.md の完了の判定 4（本物の zip に新しい検査を当てて通る・runner の objdump が PE を読める）を支える検証コマンドがどのタスクにも無い
 - kind: technical
 - 提案: 4.2 の検証を、PR の CI の `package-artifacts` の job の成功とログの印で見るコマンドにする（例: `gh run view <run> --job <package-artifacts の id> --log | grep -F '== Scenario: 組んだ Windows の配布物は、読み込む DLL が全部そろっている'`。PR の後にしか走らないことを書く）。3.2 の grep を、この Scenario の担保に数えない
-- 処置: fixed tasks.md — 4.2 の検証を、PR の CI の package-artifacts の job の成功とログの印を gh で見るコマンドにした（PR の後にしか走らないと書いた）。3.1 に「自己試験の偽の zip で同じ印が出ても担保に数えない」と書いた
+- 処置: fixed tasks.md — 3.1 に「自己試験の偽の zip で同じ印が出ても担保に数えない」と書いた。本物の組んだ zip と runner の objdump は Task の手元の検証では見られない（Task agent は push せず、Windows でしか組めない）ので、CH26 の完了の判定 8 と同じく CH28.md の完了の判定 4（merge gate が求める PR の CI の package-artifacts の緑）に置いた。手元で答えられる部分は 4.2 を、本物の PostgreSQL 17.12-1 を組んだ zip に本番の一覧と例外の表を当てる検証に替えた
 
 ## R2. 既存の自己試験「宛先の無い更新係」が、新しい検査のあとは別の理由で落ちて緑のまま残る（壊してはいけないもの 2 が守られない）
 - 成果物: openspec/changes/ch28-bundle-vcruntime140-1/tasks.md
