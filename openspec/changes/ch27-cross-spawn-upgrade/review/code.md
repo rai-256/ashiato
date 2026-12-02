@@ -94,3 +94,23 @@ R1 のほかに該当なし（確かめた範囲: 6 本とも実在するコマ�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: escalated —— `deep.md` 下流・第 1 回 Q1（loss: discarded）。問いは `deep-questions-r1.json` / `docs/briefs/CH27-deep-r1.html`。履歴は書き換えないので settle の席では直さない。グラフが作った本文の空の commit（640cb4e3f・23a58c8eb・a9bb0cf36・db8a8fdf1・25d1791cb）は本人の決定済み（harness2#278「過去の commit は書き換えない」・作る側を直す）で、問いは Task agent の commit 7bac122e3 だけ。**答え（2026-12-02）**: 推奨のまま「そのまま merge する（書き直さない）」（`deep.md` 下流・第 1 回 Q1、`deep-answers-1.txt`）→ 履歴も成果物も変えない。7bac122e3 の理由は直前の ae9d39478 の本文と tasks.md の検証の節で読める
+
+## final review（40d9a9c..2733ab8）
+
+見た: SDD の final reviewer（`code-reviewer.md`）。review package `.superpowers/sdd/tasks/review-40d9a9c8d..2733ab878.diff`。
+製品の差分は `web/package-lock.json` の cross-spawn の 3 行だけで、今の HEAD で 1.1・1.4・1.5 を走らせ直して rc=0。
+rebase で base が e91015bc8 → 40d9a9c8d に動いたが、その間の差分は `web/`・`osv-scanner.toml`・`tools/check-*`・`.github/` に触れないので、1.2・1.3 の証跡の中身は有効と見た。
+Task の ledger（`.superpowers/sdd/ch27-task-1/progress.md`・`task-1-findings.md`）はこの worktree に無く、deferred-minor・parked・⚠️ は確かめられない（Task は 1 つ・後の 3 席が全体を独立に見直し済み）。`Ruling: Closes #393` は `docs/briefs/CH27-pr.md` に残り、`scripts/pr_body.py` が前の本文から引き継ぐ。
+Critical・Important は無し。Minor 2 件。
+
+## R5. deep.md と deep-questions-r1.json が、rebase 後の枝に無い commit を名指ししている
+- 成果物: openspec/changes/ch27-cross-spawn-upgrade/deep.md、openspec/changes/ch27-cross-spawn-upgrade/deep-questions-r1.json
+- 根拠: deep.md 143・147〜148 行目と deep-questions-r1.json 62〜66・77・81・98 行目の 7bac122e3・ae9d39478・640cb4e3f などは、どれも HEAD の祖先でない（`git merge-base --is-ancestor`）。今の履歴では 7bac122e3 → a025bdd46、ae9d39478 → 238753567。推奨の選択肢の得「枝の commit の番号が変わらず、グラフの記録とずれない」（deep-questions-r1.json:98）は、その後の rebase で成り立たなくなった。本人の答えの決め手（理由は直前の commit で読める・手間が無い）は今も成り立つので、答えは覆さず聞き直しも要らない。後から履歴を読む人が辿れないことだけが残る
+- kind: technical
+- 提案: deep.md の下流・第 1 回 Q1 の近くに「rebase 後は a025bdd46（旧 7bac122e3）・238753567（旧 ae9d39478）」と対応を 1 行足す。deep-questions-r1.json は問いの記録なので変えない
+
+## R6. evidence.jsonl の `head` が、どれも今の HEAD の祖先でない
+- 成果物: openspec/changes/ch27-cross-spawn-upgrade/evidence.jsonl
+- 根拠: evidence.jsonl 2〜7 行目の `head`（ae9d39478・d5c4eaf47）は rebase 前の commit で、今の枝に無い。R5 のとおり中身は今の木でも有効で、merge gate も咎めていない。証跡の新しさを head の祖先関係で見る検査があれば落ちる
+- kind: technical
+- 提案: 要るなら `scripts/verify-run` で今の HEAD の証跡を取り直す。gate が通るなら記録だけでよい
