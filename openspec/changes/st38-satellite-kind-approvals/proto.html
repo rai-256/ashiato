@@ -280,7 +280,203 @@ $("resetBtn").onclick=()=>{S=seed();UI.confirm=null;UI.open=null;render()};
 $("copyBtn").onclick=()=>{const t=$("prompt").textContent,n=$("copyNote");
  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(()=>n.textContent="コピーしました",()=>n.textContent="コピーできない。上の欄を長押しで選んでください");
  else n.textContent="コピーできない。上の欄を長押しで選んでください"};
-renderCtl();render();
+if(!GO){renderCtl();render();}
+</script>
+<script type="application/json" id="proto-go">
+{
+ "chosen": "推奨の形（Q7）: ST29 の衛星の欄の中に「承認」を足し、宣言された種類だけを読む・書くの切り替えで並べる。承認待ちは欄の頭に寄せて「承認待ち N」。種類の中身は押すと開く。承認する切り替えはその場にパスワードの確認を開き、取り消しは確認なし。承認待ちがあればどの画面でも見出しの上に帯。",
+ "requirements": [
+  "設定画面の衛星の欄で、宣言された種類を読む・書くで承認でき、取り消しても戻らないことが出る",
+  "承認待ちがあれば、どの画面でも見出しの上に件数が出る",
+  "画面のパスワードを変えた後、衛星の資格情報の一覧を出し、選んでまとめて取り消せる",
+  "設定画面に「衛星と資格情報」の節がある"
+ ],
+ "not_screen": [
+  {"name": "マイアクティビティの製品は製品名で種類が決まり、本人が設定画面で選び直せる", "why": "取り込みと選び直しの API の振る舞い。画面での選び直しは「設定画面の衛星の欄で…」の Scenario（状態 reassign）が受け持つ"},
+  {"name": "本人は宣言された種類を衛星ごとに読む・書くで承認し、承認には画面のパスワードの入れ直しが要る", "why": "承認の API の振る舞い（名前の「画面」は画面のパスワードのこと）。画面の承認は「設定画面の衛星の欄で…」の Scenario（状態 approve・wrongpw・revoke）が受け持つ"}
+ ],
+ "states": [
+  {"id": "overview", "name": "推奨の形（最初に開く）", "hint": "「旅行メモ」に承認待ち 3。節の頭に、承認してもまだ渡らないことと、取り消しても戻らないこと", "scenarios": ["衛星の欄に宣言された種類が読む・書くで並び、承認待ちが頭に来る", "取り消しても戻らないことが承認の欄に出ている", "設定画面に衛星と資格情報の節が出る", "節の頭に、承認してもまだ渡らないことが出る"]},
+  {"id": "approve", "name": "承認の確認（正しいパスワード）", "hint": "試しのパスワード ashiato を入れて「承認」。欄と帯の件数が 1 減る", "scenarios": ["承認の切り替えを押すとパスワードの確認が開き、正しいパスワードで承認される", "設定画面で承認すると、帯の件数がその場で減る"]},
+  {"id": "wrongpw", "name": "承認の確認（違うパスワード）", "hint": "ashiato 以外を入れて「承認」。切り替えは戻ったまま", "scenarios": ["違うパスワードでは切り替えが戻る"]},
+  {"id": "revoke", "name": "承認済みを取り消す", "hint": "「旅行メモ」の位置の読むを押す。確認は開かない", "scenarios": ["承認済みの切り替えを押すと確認なしで取り消される"]},
+  {"id": "contents", "name": "種類の中身", "hint": "ローカル AI の「検索・視聴の履歴」を開いたところ", "scenarios": ["種類を押すと中身が開く"]},
+  {"id": "skip", "name": "見送る", "hint": "「旅行メモ」の滞在の「見送る」を押す", "scenarios": ["見送ると承認待ちから外れる"]},
+  {"id": "nodecl", "name": "宣言がまだ届いていない衛星", "hint": "「家計簿」の欄", "scenarios": ["宣言がまだ届いていない衛星の欄には、そのことが出る"]},
+  {"id": "reassign", "name": "マイアクティビティの製品を選び直す", "hint": "「マップ」に「位置」を選ぶとパスワードの確認が開く（ashiato で通る）", "scenarios": ["画面で未分類の製品を位置に選び直すとパスワードの確認が開く"]},
+  {"id": "banner", "name": "日の画面の帯", "hint": "帯を押すと設定の「衛星と資格情報」へ移る", "scenarios": ["承認待ちがあると、日の画面にも帯が出て、押すと設定の衛星の節へ移る"]},
+  {"id": "nobanner", "name": "承認待ちが 0", "hint": "日の画面にも設定にも帯は無い", "scenarios": ["承認待ちが無ければ帯は出ない"]},
+  {"id": "issue", "name": "資格情報を発行する", "hint": "「読書ログ」の発行の欄。名前とパスワード ashiato で「発行する」。値は閉じると消える", "scenarios": ["画面から資格情報を発行すると値がその場に 1 回だけ出る"]},
+  {"id": "issuewrong", "name": "発行で違うパスワード", "hint": "ashiato 以外で「発行する」", "scenarios": ["画面で違うパスワードを入れると資格情報は発行されない"]},
+  {"id": "credrevoke", "name": "資格情報を取り消す", "hint": "「読書ログ」の「携帯」の「取り消す」", "scenarios": ["画面から資格情報を取り消すと行が消える"]},
+  {"id": "remove", "name": "衛星を外す確認", "hint": "「読書ログ」の「外す」を押したところ。「やめる」でも試せる", "scenarios": ["画面から衛星を外すと確認をはさんでから外れる", "確認で「やめる」を押すと衛星は外れない"]},
+  {"id": "register", "name": "衛星を登録する", "hint": "識別子に kakeibo（形が合わない）と dev.example.kakeibo を試す", "scenarios": ["画面から衛星を登録できる", "画面で形に合わない識別子を入れると理由が出て登録されない"]},
+  {"id": "pwchanged", "name": "パスワードを変えた後の一覧", "hint": "新しい順。選んで「選んだ資格情報を取り消す」", "scenarios": ["パスワードを変えると、衛星の資格情報の一覧が新しい順に出る", "選んだ資格情報だけが取り消される"]},
+  {"id": "pwnone", "name": "変えた後、資格情報が無い", "hint": "", "scenarios": ["衛星の資格情報が無ければ、無いことが出る"]},
+  {"id": "pwfail", "name": "変えた後、一部を取り消せない", "hint": "「携帯」の取り消しだけが届かない状態。2 つとも選んで押す", "scenarios": ["取り消せなかった資格情報は一覧に残る"]},
+  {"id": "pwleave", "name": "変えた後、別の画面へ移る", "hint": "「日」へ移って「設定」へ戻ると一覧は出ない", "scenarios": ["別の画面へ移ると一覧は出ない"]}
+ ],
+ "always": ["承認の欄は触れる大きさと幅の下限を守る", "衛星と資格情報の節は触れる大きさと幅の下限を守る"]
+}
+</script>
+<script>
+if(GO){
+const PW="ashiato";
+const MAN=JSON.parse(document.getElementById("proto-go").textContent);
+const INC={search:["YouTube の視聴履歴","YouTube の検索履歴","Chrome の履歴","マイアクティビティ: YouTube"],loc:["携帯の位置","タイムラインの移動","タイムラインの経路","タイムラインの生の信号","移行前のロケーション履歴","移行前の移動"],photo:["写真","保存した画像"],video:["動画"],shot:["スクリーンショット"]};
+const NOTE={search:"居た位置と URL の座標は「位置」として扱います",photo:"撮影位置は「写真の位置」として扱います",video:"撮影位置は「写真の位置」として扱います",shot:"撮影位置は「写真の位置」として扱います"};
+const AIK=ALL.filter(k=>k!=="misc");
+let G;
+function cred(n,d,u){return {n,d,u}}
+function gseed(){return {page:"settings",open:null,confirm:null,err:null,issue:null,issued:null,removing:null,register:null,regErr:null,
+ products:[["マップ","misc"],["ショッピング","misc"],["検索","search"],["YouTube","search"],["Chrome","search"]],pconfirm:null,perr:null,
+ pw:{changed:false,list:[],sel:new Set(),fail:false,failSet:new Set()},removed:[],
+ sats:[
+ {id:"ashiato.ai-external",name:"外部 AI",builtin:true,read:AIK,write:[],st:Object.fromEntries(AIK.map(k=>["r:"+k,EXT_OK.includes(k)?"ok":"na"])),creds:[cred("Claude","12/1","12/3 9:10")]},
+ {id:"ashiato.ai-local",name:"ローカル AI",builtin:true,read:AIK,write:[],st:Object.fromEntries(AIK.map(k=>["r:"+k,LOC_OK.includes(k)?"ok":"na"])),creds:[]},
+ {id:"dev.example.booklog",name:"読書ログ",read:["stay","place"],write:[["feel","本人が書いた"]],st:{"r:stay":"ok","r:place":"ok","w:feel":"ok"},creds:[cred("携帯","12/2",null),cred("ノート PC","11/20","12/2 22:41")]},
+ {id:"dev.example.trip",name:"旅行メモ",read:["loc","stay","place"],write:[["place","本人が書いた"]],st:{"r:loc":"ok","r:stay":"pend","r:place":"pend","w:place":"pend"},creds:[cred("携帯","11/28","12/3 8:02")]},
+ {id:"dev.example.sleep",name:"睡眠",read:["ops"],write:[["health","収集した"]],st:{"r:ops":"pend","w:health":"ok"},creds:[cred("腕時計","11/1","12/3 7:00")]},
+ {id:"dev.example.kakeibo",name:"家計簿",read:[],write:[],st:{},creds:[],nodecl:true}]}}
+const pendN=s=>Object.values(s.st).filter(v=>v==="pend").length;
+const total=()=>G.sats.reduce((n,s)=>n+pendN(s),0);
+function setState(id){
+ G=gseed();UI.state=id;const trip=G.sats.find(s=>s.name==="旅行メモ"),book=G.sats.find(s=>s.name==="読書ログ"),slp=G.sats.find(s=>s.name==="睡眠");
+ if(id==="approve"||id==="wrongpw"){G.confirm={s:trip.id,k:"r:stay"}}
+ if(id==="contents"){G.open="ashiato.ai-local:search"}
+ if(id==="reassign"){G.pconfirm={p:"マップ",k:"loc"}}
+ if(id==="banner"){G.page="day";trip.st["w:place"]="ok";slp.st["r:ops"]="ok"}
+ if(id==="nobanner"){G.page="day";for(const s of G.sats)for(const k in s.st)if(s.st[k]==="pend")s.st[k]="ok"}
+ if(id==="issue"||id==="issuewrong"){G.issue={s:book.id}}
+ if(id==="remove"){G.removing=book.id}
+ if(id==="register"){G.register={}}
+ if(id==="pwchanged"||id==="pwfail"){pwDone();if(id==="pwfail")G.pw.fail=true}
+ if(id==="pwnone"){for(const s of G.sats)s.creds=[];pwDone()}
+ if(id==="pwleave"){pwDone()}
+ G.scrollTo={approve:".cf",wrongpw:".cf",revoke:"#sat-dev\\.example\\.trip",skip:"#sat-dev\\.example\\.trip",contents:"[aria-expanded=true]",nodecl:"#sat-dev\\.example\\.kakeibo",reassign:".cf",issue:".confirm",issuewrong:".confirm",credrevoke:"#sat-dev\\.example\\.booklog",remove:"[aria-label=外す確認]",register:".confirm",pwchanged:"#pwsec",pwnone:"#pwsec",pwfail:"#pwsec",pwleave:"#pwsec"}[id]||null;
+ location.hash="view=go&state="+id;gctl();grender();
+}
+function pwDone(){G.pw.changed=true;G.pw.sel=new Set();G.pw.list=G.sats.flatMap(s=>s.creds.map(c=>({s:s.name,sid:s.id,...c}))).sort((a,b)=>od(b.d)-od(a.d))}
+function od(d){const [m,dd]=d.split("/").map(Number);return m*100+dd}
+function gctl(){
+ let h=`<h1>ST38 承認の画面（GO）</h1><p class="sub">${esc(MAN.chosen)}</p><p class="sub">試しのパスワードは <b>${PW}</b>。ほかの値は違うパスワードとして扱う。</p><div class="states">`;
+ for(const st of MAN.states)h+=`<button class="${UI.state===st.id?"on":""}" data-gs="${st.id}">${esc(st.name)}</button>`;
+ const cur=MAN.states.find(s=>s.id===UI.state);
+ h+=`</div>`+(cur?`<div class="shint">${esc(cur.hint||"")}<br><span style="color:var(--ui-dim)">${cur.scenarios.map(esc).join("<br>")}</span></div>`:"")+`<div class="shint">どの状態でも: 操作の対象 24 px 四方以上・確認の操作 44 px 四方以上・360 px で横に揺れない・キーボードのフォーカスが見える</div>`;
+ $("ctl").innerHTML=h;
+}
+function kr(s,k){
+ const nm=KN[k][1],w=s.write.find(x=>x[0]===k),r=s.read.includes(k);
+ const st=x=>s.st[x+":"+k];
+ const tg=x=>(x==="r"?r:!!w)?`<button class="tg ${st(x)==="ok"?"on":""}" data-g="tg" data-s="${s.id}" data-k="${x}:${k}" aria-pressed="${st(x)==="ok"}">${x==="r"?"読む":"書く"}</button>`:`<span class="tg na"></span>`;
+ const open=G.open===s.id+":"+k;
+ const inc=open?`<span class="inc">${esc((INC[k]||[KN[k][2]]).join("・"))}</span>${NOTE[k]?`<span class="inc">${NOTE[k]}</span>`:""}`:"";
+ const lbl=[st("r")==="skip"||st("w")==="skip"?'<span class="pmark">見送り</span>':"",st("r")==="na"?'<span class="inc">承認していない</span>':""].join("");
+ return `<div class="kind"><div class="kn"><button data-g="inc" data-s="${s.id}" data-k="${k}" aria-expanded="${open}">${esc(nm)}</button>${lbl}${w?`<span class="inc">書く記録の分類: ${w[1]}</span>`:""}${inc}</div>${tg("r")}${tg("w")}</div>`+gconfirm(s,k);
+}
+function gconfirm(s,k){
+ if(!G.confirm||G.confirm.s!==s.id||G.confirm.k.slice(2)!==k)return "";
+ const rw=G.confirm.k[0]==="r"?"読む":"書く";
+ return `<div class="cf" role="dialog" aria-label="承認の確認"><b>「${esc(s.name)}」に「${esc(KN[k][1])}」を${rw}ことを承認します</b>
+  <p class="keep">承認を取り消しても、それまでに衛星が持ち出した写しは戻りません。</p>
+  <label for="gpw">画面のパスワード</label><input id="gpw" type="password" autocomplete="current-password">${G.err?`<p class="err" role="alert">${G.err}</p>`:""}
+  <div class="row"><button class="btn main big" data-g="ok">承認</button><button class="btn big" data-g="cancel">やめる</button></div></div>`;
+}
+function gsat(s){
+ let h=`<div class="sat" id="sat-${s.id}"><div class="nm">${esc(s.name)}${s.builtin?'<span class="badge">最初から</span>':""}</div><div class="id">${esc(s.id)}</div>`;
+ const pk=[...new Set([...s.read,...s.write.map(w=>w[0])])];
+ const pend=pk.filter(k=>s.st["r:"+k]==="pend"||s.st["w:"+k]==="pend");
+ h+=`<div class="perm"><h4>承認${pend.length?` <span class="pmark">承認待ち ${pend.length}</span>`:""}</h4>`;
+ if(s.nodecl)h+=`<p class="ver">宣言がまだ届いていません（資格情報を衛星に設定すると届きます）</p>`;
+ else{
+  h+=`<p class="keep">承認を取り消しても、それまでに衛星が持ち出した写しは戻りません。</p>`;
+  if(pend.length)h+=`<div class="pend">`+pend.map(k=>kr(s,k)+`<div class="row" style="margin:0 0 4px"><button class="btn" data-g="skip" data-s="${s.id}" data-k="${k}">見送る</button></div>`).join("")+`</div>`;
+  h+=pk.filter(k=>!pend.includes(k)).map(k=>kr(s,k)).join("");
+ }
+ h+=`</div>`;
+ for(const c of s.creds)h+=`<div class="cred"><span><span class="who">${esc(c.n)}</span> <span class="when">発行 ${c.d}・${c.u?"最後に使われた "+c.u:"まだ使われていない"}</span></span><button class="btn" data-g="crev" data-s="${s.id}" data-c="${esc(c.n)}">取り消す</button></div>`;
+ if(G.issued&&G.issued.s===s.id)h+=`<div class="reveal"><b>「${esc(s.name)}」の資格情報</b><div class="tok">${G.issued.v}</div><p class="warn">この値は今だけ表示し、閉じると二度と表示できません。</p><div class="row"><button class="btn">コピー</button><button class="btn main" data-g="iclose">衛星に設定したので閉じる</button></div></div>`;
+ else if(G.issue&&G.issue.s===s.id)h+=`<div class="confirm"><b>「${esc(s.name)}」に資格情報を発行</b><label for="gin">資格情報の名前</label><input id="gin" value="携帯"><label for="gip">画面のパスワード</label><input id="gip" type="password">${G.issue.err?`<p class="err" role="alert">合言葉が違います</p>`:""}<div class="row"><button class="btn main big" data-g="iok" data-s="${s.id}">発行する</button><button class="btn big" data-g="icancel">やめる</button></div></div>`;
+ else h+=`<div class="row"><button class="btn" data-g="issue" data-s="${s.id}">資格情報を発行</button>${s.builtin?"":`<button class="btn big" data-g="rm" data-s="${s.id}">外す</button>`}</div>`;
+ if(G.removing===s.id)h+=`<div class="confirm" role="dialog" aria-label="外す確認"><b>「${esc(s.name)}」を外します</b><ul><li>資格情報 ${s.creds.length} 本が今すぐ使えなくなります</li><li>この衛星が書いた記録は消えずに残ります</li><li>同じ識別子で登録し直すと、この衛星の続きになります（承認は何も無い状態から）</li></ul><div class="row"><button class="btn main big" data-g="rmok" data-s="${s.id}">外す</button><button class="btn big" data-g="rmcancel">やめる</button></div></div>`;
+ return h+`</div>`;
+}
+function gproducts(){
+ let h=`<h2>マイアクティビティの製品の種類</h2><p class="note">書庫で見つかった製品ごとに種類を選べます。未分類の製品はどの衛星にも渡りません。</p><div class="sec">`;
+ for(const [p,k] of G.products){
+  h+=`<div class="kind"><div class="kn">${esc(p)}<span class="inc">今の種類: ${esc(KN[k][1])}</span></div><select aria-label="${esc(p)}の種類" data-gp="${esc(p)}" style="width:150px">${ALL.filter(x=>x!=="photoloc").map(x=>`<option value="${x}" ${x===k?"selected":""}>${esc(KN[x][1])}</option>`).join("")}</select></div>`;
+  if(G.pconfirm&&G.pconfirm.p===p)h+=`<div class="cf" role="dialog" aria-label="種類の確認"><b>「${esc(p)}」を「${esc(KN[G.pconfirm.k][1])}」にします</b><p class="keep">この種類を承認した衛星に、${esc(p)}の記録が渡るようになります。</p><label for="ppw">画面のパスワード</label><input id="ppw" type="password">${G.perr?`<p class="err" role="alert">合言葉が違います</p>`:""}<div class="row"><button class="btn main big" data-g="pok">決める</button><button class="btn big" data-g="pcancel">やめる</button></div></div>`;
+ }
+ return h+`</div>`;
+}
+function gpw(){
+ let h=`<h2 id="pwsec">画面のパスワード</h2><div class="sec">`;
+ if(!G.pw.changed)return h+`<label for="cur">今のパスワード</label><input id="cur" type="password"><label for="nw">新しいパスワード</label><input id="nw" type="password"><div class="row"><button class="btn main big" data-g="pwchg">変える</button></div></div>`;
+ h+=`<p class="warn">パスワードを変えました。</p>`;
+ if(!G.pw.list.length)return h+`<p class="note">衛星の資格情報はありません</p></div>`;
+ h+=`<p class="note">覚えの無い資格情報があれば、選んで取り消してください。</p>`;
+ for(const c of G.pw.list){const key=c.sid+"/"+c.n;h+=`<label class="cred" style="color:var(--t);margin:0"><span><input type="checkbox" data-gk="${esc(key)}" ${G.pw.sel.has(key)?"checked":""} style="width:24px;min-height:24px;vertical-align:middle"> <span class="who">${esc(c.s)}「${esc(c.n)}」</span> <span class="when">発行 ${c.d}・${c.u?"最後に使われた "+c.u:"まだ使われていない"}</span></span></label>`}
+ if(G.pw.failMsg)h+=`<p class="err" role="alert">取り消せなかった資格情報があります</p>`;
+ return h+`<div class="row"><button class="btn main big" data-g="pwrev">選んだ資格情報を取り消す</button><button class="btn big" data-g="pwclose">閉じる</button></div></div>`;
+}
+function grender(){
+ const n=total();
+ const band=n?`<button class="pend" data-g="band" style="display:block;width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer;min-height:44px"><b>衛星の承認待ち ${n}</b>（押すと設定へ）</button>`:"";
+ const nav=`<div class="row" style="margin:0 0 8px"><button class="btn ${G.page==="day"?"main":""}" data-g="go-day">日</button><button class="btn ${G.page==="settings"?"main":""}" data-g="go-set">設定</button></div>`;
+ let body;
+ if(G.page==="day")body=`${band}<h1>12月3日（水）</h1><p class="note">滞在と移動（この画面は ST38 では変わらない）</p>`;
+ else{
+  body=`${band}<h1>設定</h1><h2 id="satsec">衛星と資格情報</h2><p class="note">いまは衛星の資格情報で記録を読むことも書くこともできません。承認しても、読み出しと書き込みの仕組みができるまで衛星へは渡りません。</p><p class="keep">承認を取り消しても、それまでに衛星が持ち出した写しは戻りません。</p><div class="sec">${G.sats.map(gsat).join("")}`;
+  body+=G.register?`<div class="confirm"><b>衛星を登録</b><label for="rn">名前</label><input id="rn" value="家計簿2"><label for="ri">識別子（後から変えられません）</label><input id="ri" value="kakeibo">${G.regErr?`<p class="err" role="alert">${G.regErr}</p>`:""}<div class="row"><button class="btn main big" data-g="regok">登録</button><button class="btn big" data-g="regcancel">やめる</button></div></div>`:`<div class="row"><button class="btn" data-g="reg">衛星を登録</button></div>`;
+  if(G.removed.length)body+=`<p class="gone">外した衛星: ${G.removed.map(r=>esc(r.name)+"（"+esc(r.id)+"）").join("・")}</p>`;
+  body+=`</div>${gproducts()}${gpw()}`;
+ }
+ $("screen").innerHTML=`<div class="app ${UI.scheme}">${nav}${body}</div>`;
+ if(G.scrollSat){const e=document.getElementById("satsec");if(e)e.scrollIntoView();G.scrollSat=false}
+ if(G.scrollTo){const e=document.querySelector(G.scrollTo);if(e)e.scrollIntoView({block:"center"});G.scrollTo=null}
+ const f=$("gpw")||$("ppw");if(f)f.focus();
+}
+function rnd(){const a="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";let s="";for(let i=0;i<43;i++)s+=a[Math.floor(Math.random()*64)];return s}
+document.addEventListener("change",e=>{const t=e.target;
+ if(t.dataset.gp){const p=t.dataset.gp,k=t.value;G.perr=null;if(k==="misc"){G.products=G.products.map(x=>x[0]===p?[p,k]:x);G.pconfirm=null}else G.pconfirm={p,k};grender()}
+ if(t.dataset.gk){t.checked?G.pw.sel.add(t.dataset.gk):G.pw.sel.delete(t.dataset.gk)}});
+document.addEventListener("click",e=>{
+ const b=e.target.closest("button");if(!b)return;
+ if(b.dataset.gs){setState(b.dataset.gs);return}
+ const g=b.dataset.g;if(!g)return;const s=G.sats.find(x=>x.id===b.dataset.s);
+ if(g==="go-day"){G.page="day";G.pw.changed=false;G.pw.failMsg=false}
+ else if(g==="go-set"){G.page="settings"}
+ else if(g==="band"){G.page="settings";G.scrollSat=true}
+ else if(g==="inc"){const k=b.dataset.s+":"+b.dataset.k;G.open=G.open===k?null:k}
+ else if(g==="tg"){const k=b.dataset.k;G.err=null;if(s.st[k]==="ok"){s.st[k]=s.builtin?"na":"skip";G.confirm=null}else G.confirm={s:s.id,k}}
+ else if(g==="ok"){const s2=G.sats.find(x=>x.id===G.confirm.s);if($("gpw").value!==PW){G.err="合言葉が違います"}else{s2.st[G.confirm.k]="ok";G.confirm=null;G.err=null}}
+ else if(g==="cancel"){G.confirm=null;G.err=null}
+ else if(g==="skip"){for(const x of["r:","w:"])if(s.st[x+b.dataset.k]==="pend")s.st[x+b.dataset.k]="skip"}
+ else if(g==="issue"){G.issue={s:s.id};G.issued=null}
+ else if(g==="icancel"){G.issue=null}
+ else if(g==="iok"){if($("gip").value!==PW){G.issue.err=true}else{const n=$("gin").value||"(名前なし)";s.creds.unshift(cred(n,"12/3",null));G.issued={s:s.id,v:"ashsat_"+s.id+"_"+rnd()};G.issue=null}}
+ else if(g==="iclose"){G.issued=null}
+ else if(g==="crev"){s.creds=s.creds.filter(c=>c.n!==b.dataset.c)}
+ else if(g==="rm"){G.removing=s.id}
+ else if(g==="rmcancel"){G.removing=null}
+ else if(g==="rmok"){G.removed.push({name:s.name,id:s.id});G.sats=G.sats.filter(x=>x!==s);G.removing=null}
+ else if(g==="reg"){G.register={};G.regErr=null}
+ else if(g==="regcancel"){G.register=null}
+ else if(g==="regok"){const id=$("ri").value,nm=$("rn").value;if(!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(id)){G.regErr="識別子の形が合いません（例: dev.example.kakeibo）"}else{G.sats.push({id,name:nm,read:[],write:[],st:{},creds:[],nodecl:true});G.register=null}}
+ else if(g==="pok"){if($("ppw").value!==PW){G.perr=true}else{G.products=G.products.map(x=>x[0]===G.pconfirm.p?[x[0],G.pconfirm.k]:x);G.pconfirm=null;G.perr=null}}
+ else if(g==="pcancel"){G.pconfirm=null;G.perr=null}
+ else if(g==="pwchg"){pwDone()}
+ else if(g==="pwclose"){G.pw.changed=false}
+ else if(g==="pwrev"){const keep=[];let failed=false;for(const c of G.pw.list){const key=c.sid+"/"+c.n;if(!G.pw.sel.has(key)){keep.push(c);continue}if(G.pw.fail&&c.n==="携帯"&&c.s==="読書ログ"){keep.push(c);failed=true;continue}const ss=G.sats.find(x=>x.id===c.sid);if(ss)ss.creds=ss.creds.filter(x=>x.n!==c.n)}G.pw.list=keep;G.pw.sel=new Set();G.pw.failMsg=failed}
+ grender();
+});
+document.querySelector(".out").style.display="none";
+$("howto").textContent="左の状態を選ぶと、その状態の画面を開く。どの状態でも実際に押せる。";
+$("schemeBtn").onclick=()=>{UI.scheme=UI.scheme==="light"?"dark":"light";grender()};
+$("resetBtn").onclick=()=>setState(UI.state||"overview");
+const m=/state=([\w-]+)/.exec(location.hash);
+setState(m&&MAN.states.some(s=>s.id===m[1])?m[1]:"overview");
+}
 </script>
 </body>
 </html>
