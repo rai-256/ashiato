@@ -28,11 +28,13 @@
   ]
  },
  "diff": {
-  "ok": true,
-  "why": [],
+  "ok": false,
+  "why": [
+   "実装の途中で A が出た（deep-questions-r1.json）"
+  ],
   "reason": "same",
-  "base": "e91015bc8cccd06c34efa86bb6cfb72ce1cd6697",
-  "head": "640cb4e3f3477240ed6b972aba5eee8517d7d9f4",
+  "base": "40d9a9c8d03c3f37746727d66452f419a2c28da9",
+  "head": "95946d5432c7874c5b6dacb776334c883c10dd1f",
   "paths": [
    "web/package-lock.json"
   ],
@@ -53,6 +55,6 @@
    "recording": "screen に触れる"
   },
   "grounds": [],
-  "at": "2026-12-01T23:53:03+00:00"
+  "at": "2026-12-02T14:04:28+00:00"
  }
 }
