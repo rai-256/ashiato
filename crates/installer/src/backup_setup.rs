@@ -106,6 +106,34 @@ pub fn skipped_notice(reason: &str) -> String {
     )
 }
 
+/// 利用者の名前を対応表の文字にできたかで決まる、整えの進め方（D56。deep.md Q15）。
+/// 飛ばす判定はここ 1 か所で、更新・走らせ直し・入れ直しのどの道も `configure_backup_database` から通る。
+#[derive(Debug, PartialEq, Eq)]
+pub enum Preparation {
+    /// 一時の `ident_file` に書くバイト列で、段を全部行う。
+    Run(Vec<u8>),
+    /// 何も止めず・書かず・起こさずに、警告の文を出して続ける。
+    Skip(String),
+}
+
+/// 名前を対応表の文字にできた結果（`console::repair_ident_bytes`）から、進め方を決める。
+pub fn preparation(ident: Result<Vec<u8>, String>) -> Preparation {
+    match ident {
+        Ok(bytes) => Preparation::Run(bytes),
+        Err(reason) => Preparation::Skip(skipped_notice(&reason)),
+    }
+}
+
+impl Preparation {
+    /// 行う段。飛ばすときは 1 つも無い（一時の接続の規則・DB の設定・役割・`server.json` に触る命令を組まない）。
+    pub fn steps(&self) -> Vec<Step> {
+        match self {
+            Self::Run(_) => steps().to_vec(),
+            Self::Skip(_) => Vec::new(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,6 +142,32 @@ mod tests {
 
     fn password_of(settings: &serde_json::Value) -> &str {
         role_password(settings).unwrap_or_default()
+    }
+
+    // D56（deep.md Q15）
+    #[test]
+    fn st30_setup_unrepresentable_account_plans_no_step_and_warns() {
+        let plan = preparation(Err(
+            "利用者名 pc\\😀 を Windows の文字コード 932 で表せない".into(),
+        ));
+        assert!(plan.steps().is_empty(), "何にも触る段を組まない");
+        let Preparation::Skip(notice) = plan else {
+            panic!("飛ばす進め方になる");
+        };
+        assert!(notice.contains("表せない"));
+        assert!(notice.contains("この PC のバックアップは取れません"));
+        // 表せる名前なら、段は全部ある
+        let run = preparation(Ok(b"ident".to_vec()));
+        assert_eq!(run.steps().len(), steps().len());
+    }
+
+    // D56: 飛ばす判定は道に依らず 1 か所（更新・走らせ直し・入れ直しは同じ関数を通る）
+    #[test]
+    fn st30_setup_skip_decision_lives_in_one_place_reached_by_every_path() {
+        let main = include_str!("main.rs");
+        assert_eq!(main.matches("backup_setup::preparation(").count(), 1);
+        let calls = main.matches("configure_backup_database(").count();
+        assert_eq!(calls, 3, "定義 1 + 更新 1 + インストールの道 1");
     }
 
     // code.md R25

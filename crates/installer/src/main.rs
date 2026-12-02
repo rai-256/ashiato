@@ -749,6 +749,15 @@ fn invoking_account() -> Result<String, String> {
     Ok(account)
 }
 
+/// 対応表の文字にできるかを見る名前。試験の組み立てだけ、`ASHIATO_SETUP_TEST_IDENT_ACCOUNT` で差し替える
+/// （ACL・所有者・サービスのアカウントには使わない）。
+fn ident_account() -> Result<String, String> {
+    match test_hook!("IDENT_ACCOUNT") {
+        Some(account) => Ok(account),
+        None => invoking_account(),
+    }
+}
+
 /// 写しの役割の合言葉が設定に無ければ作って書き、設定にある値を返す（DB を触る前。D25（仮））。
 fn save_backup_password(settings_path: &Path) -> Result<String, String> {
     let mut settings = read_settings(settings_path)?;
@@ -819,14 +828,15 @@ fn configure_backup_database(
     trace: bool,
 ) -> Result<(), String> {
     // 何かを止める・書く前に、利用者の名前を表せるかを見る。表せなければ何も触らずに続ける
-    // （動いている PC の更新を、バックアップの役割のために落とさない。D56（仮）。code.md R25）
-    let ident_bytes = match console::repair_ident_bytes(&invoking_account()?) {
-        Ok(bytes) => bytes,
-        Err(reason) => {
-            terminal_line(&backup_setup::skipped_notice(&reason), true);
-            return Ok(());
-        }
-    };
+    // （動いている PC の更新を、バックアップの役割のために落とさない。D56（deep.md Q15）。code.md R25）
+    let ident_bytes =
+        match backup_setup::preparation(console::repair_ident_bytes(&ident_account()?)) {
+            backup_setup::Preparation::Run(bytes) => bytes,
+            backup_setup::Preparation::Skip(notice) => {
+                terminal_line(&notice, true);
+                return Ok(());
+            }
+        };
     let server_was_running = service_running(layout.server_service);
     let result = run_backup_database_steps(layout, invoking, owner, &ident_bytes, trace);
     if result.is_err() {
@@ -1904,7 +1914,7 @@ fn update_install_attempt(
         &backup,
     )?;
     // 移行の後・新しい版のサーバを起こす前に、変更の要約の設定と写しの役割を整える（ST30 D25（仮））。
-    // 落ちたら移行の失敗と同じく前の版へ戻る
+    // 落ちたら移行の失敗と同じく前の版へ戻る。名前を表せないときは D56 のとおり戻さず続ける
     ensure_backup_sets(layout, &identity.invoking, trace)?;
     let owner_sid =
         state::owner_sid_for_rerun(settings["ASHIATO_OWNER_SID"].as_str(), &identity.owner);

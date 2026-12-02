@@ -26,6 +26,7 @@ scenario_names=(
   '写しの役割の合言葉は出力とログに出ない'
   '役割はあるのに合言葉が無いと、新しい合言葉で揃え直す'
   'repair の後に、写しを取る役割の合言葉が設定にあり、それで繋げる'
+  '利用者名を表せない管理者で前の版から更新すると、警告を出して写しの役割を整えずに続ける'
   'ST30 より前のインストールを更新すると、設定と役割が足される'
   'ST30 より前のインストールを更新しても、記録は変わらない'
   '更新と走らせ直しの後に、合言葉なしの入口と一時の番号が残らない'
@@ -569,6 +570,54 @@ assert_no_temporary_entry() { # いつの後か
   assert_only_listener "$(db_listeners)"
 }
 
+# 対応表（ANSI のコード頁）で表せない名前。絵文字は 65001 以外のコード頁で表せない
+UNREPRESENTABLE_ACCOUNT='ashiato-test\😀'
+
+# ANSI のコード頁が UTF-8（65001）だと絵文字も表せて枝に入らないので、理由を示して落ちる（黙って飛ばさない）
+assert_ansi_code_page_not_utf8() {
+  [[ "$1" =~ ^[0-9]+$ ]] || die_seen 'ANSI のコード頁を読めない' "$1"
+  [[ "$1" != 65001 ]] ||
+    die 'ANSI のコード頁が UTF-8（65001）で、絵文字も表せるので、利用者名を表せない枝に入らない。この確かめは UTF-8 でない Windows で走らせる'
+}
+ansi_code_page() {
+  powershell.exe -NoProfile -NonInteractive -Command \
+    "(Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Nls\CodePage').ACP" | tr -d '\r'
+}
+
+# 利用者名を表せない管理者の更新: 警告を出して準備を飛ばして続け、表せる名前で走らせ直すと整う（D56。Q15）
+check_update_unrepresentable() {
+  local old_out="$WORK/skip-old.out" update_out="$WORK/skip-update.out" rerun_out="$WORK/skip-rerun.out" file
+  assert_ansi_code_page_not_utf8 "$(ansi_code_page)"
+  clean_machine
+  unpack "$1" old
+  must_setup '前の版の初めてのインストール（名前を表せない回）' "$old_out" install
+  wait_healthz
+  make_pre_st30
+  assert_pre_st30
+
+  unpack "$2" new
+  must_setup '名前を表せない管理者の更新' "$update_out" install ASHIATO_SETUP_TEST_TRACE=1 \
+    "ASHIATO_SETUP_TEST_IDENT_ACCOUNT=$UNREPRESENTABLE_ACCOUNT"
+  wait_healthz
+
+  echo '== Scenario: 利用者名を表せない管理者で前の版から更新すると、警告を出して写しの役割を整えずに続ける'
+  assert_contains "$(tr -d '\r' <"$update_out")" 'この PC のバックアップは取れません' '更新の出力の警告'
+  assert_updated
+  assert_equal "$(backup_role_count)" 0 '飛ばした更新の後の写しを取る役割の数'
+  assert_equal "$(marker_count "$(db_conf)")" 0 '飛ばした更新の後の postgresql.conf の印の数'
+  assert_no_setting_password '飛ばした更新の後'
+  for file in repair.pg_hba.conf repair.pg_ident.conf repair-db.log; do
+    [[ ! -e "$STATE/settings/$file" ]] || die "飛ばした更新の後に一時のファイルがある: $file"
+  done
+  # 表せる名前の管理者で走らせ直すと整う
+  must_setup '表せる名前の管理者での走らせ直し' "$rerun_out" install ASHIATO_SETUP_TEST_TRACE=1
+  wait_healthz
+  assert_equal "$(marker_count "$(db_conf)")" 1 '走らせ直しの後の postgresql.conf の印の数'
+  assert_backup_role "$(backup_role_row)"
+  assert_replication_works
+  assert_passwords_not_logged '名前を表せない更新の出力とログ' "$update_out" "$rerun_out"
+}
+
 check_update() {
   local old_out="$WORK/old-install.out" update_out="$WORK/update.out" rerun_out="$WORK/update-rerun.out" before
   clean_machine
@@ -958,6 +1007,7 @@ run_windows_check() {
 
   check_release_zip "$1"
   check_stop_after_role "$3"
+  check_update_unrepresentable "$2" "$3"
   check_update "$2" "$3"
   check_service_takes_a_set
   make_drives
@@ -1053,6 +1103,10 @@ self_test() {
   assert_refused 1 'この置き場には権限を付けられない: x' 'この置き場には権限を付けられない'
   expect_fail assert_refused 0 'この置き場には権限を付けられない' 'この置き場には権限を付けられない'
   expect_fail assert_refused 1 '別の理由' 'この置き場には権限を付けられない'
+
+  assert_ansi_code_page_not_utf8 932
+  expect_fail assert_ansi_code_page_not_utf8 65001
+  expect_fail assert_ansi_code_page_not_utf8 ''
 
   SETTINGS="$WORK/chosen.json"
   printf '{"API_TOKEN":"t"}\n' >"$SETTINGS"
