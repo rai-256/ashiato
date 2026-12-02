@@ -1,0 +1,25 @@
+{
+ "tool": "yomiyasu",
+ "version": "2.4.0",
+ "source": "prose.final.md",
+ "fields": 99,
+ "applied": [
+  "uses[U2].trigger",
+  "walkthroughs[W2].why",
+  "sections.lost.tldr",
+  "sections.findings.tldr",
+  "sections.rest.tldr",
+  "points[check.4].text",
+  "features[selftest].tldr",
+  "points[selftest.1].text",
+  "points[selftest.3].text",
+  "impact.scenarios[S1].lost",
+  "impact.findings[IMP-01].title",
+  "impact.findings[IMP-01].text",
+  "impact.findings[IMP-03].text",
+  "impact.scope.residual[2].text"
+ ],
+ "kept": [],
+ "missing": [],
+ "unknown": []
+}
