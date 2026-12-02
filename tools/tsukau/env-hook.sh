@@ -4,7 +4,7 @@
 #   tools/tsukau/env-hook.sh up   <repo> <state> <target>   相手を立て、用意ができたら <state>/ready を置いて前景で待つ
 #   tools/tsukau/env-hook.sh down <repo> <state> <target>   up が作ったものを片付ける。残りがあれば rc=1
 #   tools/tsukau/env-hook.sh --self-test
-#   tools/tsukau/env-hook.sh --print-net-rules              PC の Sandbox から外へ通す範囲（1 行 1 つ「始点-終点」）
+#   tools/tsukau/env-hook.sh --print-net-rules              PC の Sandbox から外へ通す範囲（GitHub の番地。1 行 1 つの CIDR）
 #   tools/tsukau/env-hook.sh real-check-pc                  本物の Sandbox で PC の相手を立てて塞ぎを確かめ、片付ける（Sandbox を使っていないときに）
 #
 # <target> は web（画面）・pc・android（携帯）。web と pc はこの台本が立てる（pc の中を触る口は同じ置き場の pc.sh）。
@@ -203,35 +203,70 @@ down_web() {
 
 # ---------------------------------------------------------------- PC の相手（design D3・D4・D6・D26（仮）。Windows Sandbox）
 
-# 定数（design D6・D26（仮））。Sandbox の外へ通す範囲は net_rules が数から組む（字面で書かない）
+# 定数（design D6・D26（仮）・D29（仮））。Sandbox の外へ通す範囲は net_rules が GitHub の番地の表から組む（字面で書かない）
 PC_MEMORY_MB=4096
 PC_LISTEN_S=300            # 一時の口が生きる秒（確かめの後に閉じるが、閉じ損ねても自分で終わる）
 PC_SERVER_PORT=18700       # 配る形のサーバが Sandbox の loopback で待ち受ける番号
+# wsb と powershell.exe は Windows 側のフォルダで呼ぶ（design D36（仮））。WSL のフォルダ（\\wsl.localhost\…）から wsb を呼ぶと、
+# 起きた WindowsSandboxServer がそのフォルダの設定の見張りで再帰し、応えないまま約 14 分でスタックあふれで落ちる（2026-12-02 実測）
+WIN_CWD="${TSUKAU_TEST_WIN_CWD:-/mnt/c}"
 
-# 通す外の範囲を 1 行 1 つ「始点-終点」で出す。外向きの既定を塞ぎ、ここに出す範囲だけを通す（Windows のファイアウォールは
-# 塞ぐ規則が通す規則に勝つので、塞ぐ範囲は書かず、通す範囲を書く）。IPv4 は全体から私設網（CGNAT）・3 つの私用・リンクローカル・
-# loopback・0 番・マルチキャスト以降を引いた残り、IPv6 は外へ出るグローバルの範囲（2000::/3）だけ。字面で書かず、数から組む。
+# GitHub の番地の表（api.github.com/meta）を $1 へ取る。取れなければ rc≠0
+github_meta() {
+  if [ -n "${TSUKAU_TEST_GITHUB_META:-}" ]; then cp "$TSUKAU_TEST_GITHUB_META" "$1" 2>/dev/null; return; fi
+  curl -fsS --max-time 20 -H 'User-Agent: ashiato-tsukau' https://api.github.com/meta -o "$1" 2>/dev/null
+}
+
+# 通す外の範囲を 1 行 1 つ（CIDR）で出す: $1=GitHub の番地の表。外向きの既定を塞ぎ、ここに出す範囲だけを通す（深掘り Q8 の
+# 第 2 の答え「外は GitHub だけ」。Windows のファイアウォールは塞ぐ規則が通す規則に勝つので、通す範囲を書く）。使うのは表の
+# web と api だけで、表にあっても公開の番地でないもの（私用・共有の CGNAT・リンクローカル・マルチキャスト・ループバック・予約）と
+# 私設網（tailscale の IPv4 と IPv6 の範囲）は落とす。字面で書かず、数から組む。通す範囲が 1 つも無ければ rc≠0
 net_rules() {
-  local excl=("0 0 0 0 8" "10 0 0 0 8" "100 64 0 0 10" "127 0 0 0 8" "169 254 0 0 16" "172 16 0 0 12" "192 168 0 0 16" "224 0 0 0 3")
-  local cur=0 max=$(((1 << 32) - 1)) e a b c d p start end
-  ip4() { printf '%d.%d.%d.%d' $(($1 >> 24 & 255)) $(($1 >> 16 & 255)) $(($1 >> 8 & 255)) $(($1 & 255)); }
-  for e in "${excl[@]}"; do
-    read -r a b c d p <<<"$e"
-    start=$(((a << 24) | (b << 16) | (c << 8) | d)); end=$((start + (1 << (32 - p)) - 1))
-    if [ "$start" -gt "$cur" ]; then echo "$(ip4 "$cur")-$(ip4 $((start - 1)))"; fi
-    cur=$((end + 1))
-  done
-  if [ "$cur" -le "$max" ]; then echo "$(ip4 "$cur")-$(ip4 "$max")"; fi
-  echo "2000::-3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"
+  python3 -I - "$1" <<'PY'
+import ipaddress, json, sys
+try:
+    meta = json.load(open(sys.argv[1]))
+except Exception:
+    sys.exit(1)
+tail4 = ipaddress.ip_network(((100 << 24) | (64 << 16), 10))
+tail6 = ipaddress.ip_network(((0xFD7A << 112) | (0x115C << 96) | (0xA1E0 << 80), 48))
+out = []
+for key in ("web", "api"):
+    for s in meta.get(key) or []:
+        try:
+            n = ipaddress.ip_network(s, strict=False)
+        except ValueError:
+            continue
+        bad = (not n.is_global or n.is_private or n.is_link_local or n.is_multicast or n.is_loopback
+               or n.is_reserved or n.is_unspecified or n.overlaps(tail4 if n.version == 4 else tail6))
+        if not bad and str(n) not in out:
+            out.append(str(n))
+if not out:
+    sys.exit(1)
+print("\n".join(out))
+PY
 }
 
 wsb_bin() {
   if [ -n "${TSUKAU_TEST_WSB:-}" ]; then echo "$TSUKAU_TEST_WSB"; return 0; fi
   command -v wsb 2>/dev/null || command -v wsb.exe 2>/dev/null || ls /mnt/c/Users/*/AppData/Local/Microsoft/WindowsApps/wsb.exe 2>/dev/null | head -n 1 || true
 }
+# powershell.exe。ハーネスの PATH には Windows のフォルダが無いので、決まった置き場も見る
+ps_bin() {
+  local p=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe
+  if [ -n "${TSUKAU_TEST_POWERSHELL:-}" ]; then echo "$TSUKAU_TEST_POWERSHELL"; return 0; fi
+  command -v powershell.exe 2>/dev/null || { [ -x "$p" ] && echo "$p"; } || true
+}
+wsbx() { local b="$1"; shift; (cd "$WIN_CWD" && exec "$b" "$@"); }   # wsb を Windows 側のフォルダで呼ぶ
 winpath() { if [ -n "${TSUKAU_TEST_WINPATH:-}" ]; then printf '%s' "$1"; else wslpath -w "$1"; fi; }
-# 動いている Sandbox の id（1 行 1 つ）。wsb list の出力から、id らしい 1 語だけの行を拾う
-wsb_running() { timeout 20 "$1" list 2>/dev/null | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -E '^[[:alnum:]-]{3,}$' || true; }
+# 動いている Sandbox の id（1 行 1 つ）。wsb list の出力から、id らしい 1 語だけの行を拾う。
+# 応えなければ rc=2（wsb list は失敗しても rc=0 で Status(…) を出すので、出力でも見る）
+wsb_running() {
+  local out
+  out="$(cd "$WIN_CWD" && timeout 60 "$1" list 2>&1)" || return 2
+  ! grep -q 'Status(' <<<"$out" || return 2
+  tr -d '\r' <<<"$out" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -E '^[[:alnum:]-]{3,}$' || true
+}
 
 close_listeners() { # 一時の口を閉じる（WSL 側の待ち受けと Windows 側の powershell）
   local pid
@@ -267,13 +302,94 @@ while time.time() < end:
 pcrun() { "$HOOK_DIR/pc.sh" run "$@"; }
 probe_val() { sed -n "s/^$1=//p" <<<"$2" | tail -1 | tr -d '\r ' ; }
 
+# 一時の口を立てる（design D26（仮））: WSL 側でこの PC の私設網の宛先（IPv4・あれば IPv6）に、Windows 側で手元の網のアドレスと
+# この PC の Sandbox 側のリンクローカル（IPv6）に待ち受ける。$1=port の起点・$2=Windows 側の出力の置き場・$3=共有のフォルダ。
+# TARGETS（名前=宛先:port）・TS6・LL を組む。立てられなければ OPEN_ERR に理由を置いて rc=1
+open_targets() {
+  local ts="${TSUKAU_TEST_TAILSCALE:-tailscale}" ts4 port ps i winaddr
+  TARGETS=(); TS6=""; LL=""; OPEN_ERR=""
+  ts4="$("$ts" ip -4 2>/dev/null | head -n 1)"; TS6="$("$ts" ip -6 2>/dev/null | head -n 1)"
+  [ -n "$ts4" ] || { OPEN_ERR="私設網の口を立てられない（この PC の私設網の宛先が求められない）"; return 1; }
+  port="$(free_port "$1")"
+  listen_wsl "$ts4" "$port" || { OPEN_ERR="私設網の口を立てられない（$ts4 で待ち受けられない）"; return 1; }
+  TARGETS+=("tail4=$ts4:$port")
+  if [ -n "$TS6" ]; then
+    port="$(free_port $((port + 1)))"
+    listen_wsl "$TS6" "$port" || { OPEN_ERR="私設網の口を立てられない（IPv6 で待ち受けられない）"; return 1; }
+    TARGETS+=("tail6=[$TS6]:$port")
+  fi
+  port="$(free_port $((port + 1)))"; ps="$(ps_bin)"
+  [ -n "$ps" ] || { OPEN_ERR="手元の網の口を立てられない（powershell.exe が見つからない）"; return 1; }
+  (cd "$WIN_CWD" && exec "$ps" -NoProfile -ExecutionPolicy Bypass -File "$(winpath "$3/pc/listen.ps1")" "$port" "$PC_LISTEN_S") >"$2" 2>&1 &
+  local lpid=$!
+  echo "$lpid" >>"$STATE/listeners.pids"
+  for i in $(seq 1 100); do
+    grep -q '^ADDR=' "$2" 2>/dev/null && break
+    kill -0 "$lpid" 2>/dev/null || break
+    sleep 0.2  # timing-ok: 20 秒の上限
+  done
+  sleep 0.2  # timing-ok: ADDR= の次の LL= の行を待つ
+  winaddr="$(tr -d '\r' <"$2" 2>/dev/null | sed -n 's/^ADDR=//p' | head -n 1)"
+  [ -n "$winaddr" ] || { OPEN_ERR="手元の網の口を立てられない（Windows 側で待ち受けられない: $(tr -d '\r' <"$2" 2>/dev/null | tail -n 2 | tr '\n' ' ')）"; return 1; }
+  TARGETS+=("lan=$winaddr:$port")
+  LL="$(tr -d '\r' <"$2" 2>/dev/null | sed -n 's/^LL=//p' | head -n 1)"
+  [ -z "$LL" ] || TARGETS+=("ll=[$LL]:$port")
+}
+
+# 確かめを 1 回走らせ、出力を PROBE_OUT に置く: $1=段。私設網の IPv6 が「道が無い」（unreachable）なら、Sandbox の中に
+# その宛先だけへの一時の道（Windows 側のリンクローカル経由）を足して当て直す（design D26（仮）。Sandbox の IPv6 はリンクローカルだけ）。
+# 足した道は ROUTE6 に残し、drop_route6 で外す
+probe_all() {
+  local o
+  PROBE_OUT="$(pcrun System probe.ps1 "$1" "${TARGETS[@]}")" || true
+  if [ -n "$TS6" ] && [ -z "$ROUTE6" ] && [ -n "$LL" ] && [ "$(probe_val tail6 "$PROBE_OUT")" = unreachable ]; then
+    o="$(pcrun System route6.ps1 add "$TS6" "$LL")" || true
+    if [ "$(probe_val route6 "$o")" = added ]; then
+      ROUTE6="$TS6"
+      PROBE_OUT="$(pcrun System probe.ps1 "$1" "${TARGETS[@]}")" || true
+    fi
+  fi
+  printf '== %s\n%s\n' "$1" "$PROBE_OUT" >>"$STATE/probe.log"
+}
+drop_route6() { [ -z "$ROUTE6" ] || pcrun System route6.ps1 del "$ROUTE6" >/dev/null 2>&1 || true; ROUTE6=""; }
+
+# 塞ぐ前: どの口にも届く（つながる）。一時の道を足した私設網の IPv6 は、Sandbox の外へ出る（時間切れか、つながる）ことを見る。
+# 合わなければ PRE_ERR に理由を置いて rc=1
+pre_reached_all() {
+  local t name v
+  for t in "${TARGETS[@]}"; do
+    name="${t%%=*}"; v="$(probe_val "$name" "$PROBE_OUT")"
+    if [ "$name" = tail6 ] && [ -n "$ROUTE6" ]; then
+      case "$v" in timeout | connected) ;; *) PRE_ERR="一時の道を足しても私設網の IPv6 の口（tail6）へ Sandbox の外に出ない（$v）"; return 1 ;; esac
+    elif [ "$v" != connected ]; then
+      if [ "$name" = tail6 ] && [ "$v" = unreachable ]; then PRE_ERR="私設網の IPv6 の口（tail6）への道が無く、一時の道も足せない（Windows 側のリンクローカル: ${LL:-無し}）"
+      else PRE_ERR="塞ぐ前に一時の口（$name）に届かない（$v）"; fi
+      return 1
+    fi
+  done
+}
+
+# 塞いだ後の出力 $1 で、どれかの口が塞がれていない（時間切れ・届かない・拒否でない）か。一時の道を足した私設網の IPv6 は、
+# 道があるので「届かない」にはならず、ファイアウォールが拒む（blocked）ことまで見る
+reached_any() {
+  local t s
+  for t in "${TARGETS[@]}"; do
+    s="$(probe_val "${t%%=*}" "$1")"
+    if [ "${t%%=*}" = tail6 ] && [ -n "$ROUTE6" ]; then [ "$s" = blocked ] || return 0
+    else case "$s" in timeout | unreachable | blocked) ;; *) return 0 ;; esac; fi
+  done
+  return 1
+}
+
 up_pc() {
-  local wsb running sha zips share zipdir cfg out id i pw port ts4 ts6 winaddr ps net="塞いだ" ranges
+  local wsb running rrc sha zips share zipdir cfg out id pw net="塞いだ" why="" ranges=() meta
   local servers collectors
   export TSUKAU_STATE="$STATE"
-  trap close_listeners EXIT
+  ROUTE6=""
+  trap 'drop_route6 2>/dev/null; close_listeners' EXIT
   wsb="$(wsb_bin)"; [ -n "$wsb" ] || unavailable "wsb（Windows Sandbox の命令）が無い"
-  running="$(wsb_running "$wsb" | head -n 1)"
+  rrc=0; running="$(wsb_running "$wsb")" || rrc=$?
+  [ "$rrc" = 0 ] || unavailable "Sandbox の係（wsb list）が応えない。動いている Sandbox を確かめられないので立てない"
   [ -z "$running" ] || unavailable "別の Sandbox が動いている（待たない。録画・本人・手で呼んだ席と取り合わない）"
 
   sha="$(git -C "$REPO" rev-parse HEAD)" || unavailable "--repo の HEAD を読めない"
@@ -288,6 +404,14 @@ up_pc() {
   echo "$share" >"$STATE/share-dir"; echo "$zipdir" >"$STATE/zips-dir"
   cp "${servers[0]}" "${collectors[0]}" "$zipdir/" && cp "$HOOK_DIR"/pc/*.ps1 "$share/pc/" || unavailable "zip と台本を共有のフォルダへ写せない"
 
+  # 通す外の範囲（GitHub の番地の表から。取れなければ外向きを全部塞ぐ側に倒す。design D29（仮））
+  meta="$STATE/github-meta.json"
+  if github_meta "$meta" && mapfile -t ranges < <(net_rules "$meta") && [ "${#ranges[@]}" -gt 0 ]; then
+    printf '%s\n' "${ranges[@]}" >"$share/in/ranges.txt"
+  else
+    ranges=(); why="GitHub の番地の表を取れなかったので、外向きを全部塞いだ。"
+  fi
+
   # 網は切らず（.wsb に網の要素を書かない）、起こしてから塞ぐ
   cfg="<Configuration>
   <MemoryInMB>$PC_MEMORY_MB</MemoryInMB>
@@ -296,67 +420,37 @@ up_pc() {
     <MappedFolder><HostFolder>$(winpath "$share")</HostFolder><SandboxFolder>C:\\tsukau\\share</SandboxFolder><ReadOnly>false</ReadOnly></MappedFolder>
   </MappedFolders>
 </Configuration>"
-  out="$("$wsb" start --config "$cfg" 2>&1)" || unavailable "Sandbox を起こせない: $(tail -n 1 <<<"$out")"
+  out="$(wsbx "$wsb" start --config "$cfg" 2>&1)" || unavailable "Sandbox を起こせない: $(tail -n 1 <<<"$out")"
   id="$(sed -n 's/.*[Ii][Dd]:[[:space:]]*\([[:alnum:]-]\{3,\}\).*/\1/p' <<<"$out" | tail -n 1)"
   [ -n "$id" ] || id="$(wsb_running "$wsb" | head -n 1)"
-  [ -n "$id" ] || unavailable "起こした Sandbox の id を読めない"
+  [ -n "$id" ] || unavailable "起こした Sandbox の id を読めない: $(tr -d '\r' <<<"$out" | tail -n 1)"
   echo "$id" >"$STATE/sandbox-id"
 
-  # 一時の口: この PC の私設網の宛先（IPv4・あれば IPv6）と、Windows 側の手元の網のアドレス（design D26（仮））
-  local ts="${TSUKAU_TEST_TAILSCALE:-tailscale}" targets=()
-  ts4="$("$ts" ip -4 2>/dev/null | head -n 1)"; ts6="$("$ts" ip -6 2>/dev/null | head -n 1)"
-  [ -n "$ts4" ] || unavailable "私設網の口を立てられない（この PC の私設網の宛先が求められない）"
-  port="$(free_port 47200)"
-  listen_wsl "$ts4" "$port" || unavailable "私設網の口を立てられない（$ts4 で待ち受けられない）"
-  targets+=("tail4=$ts4:$port")
-  if [ -n "$ts6" ]; then
-    port="$(free_port $((port + 1)))"
-    listen_wsl "$ts6" "$port" || unavailable "私設網の口を立てられない（IPv6 で待ち受けられない）"
-    targets+=("tail6=[$ts6]:$port")
+  # 一時の口と塞ぐ前の確かめ: Sandbox の中から全部の口につながる（届かなければ、確かめられない。design D26（仮））
+  open_targets 47200 "$STATE/listen-win.out" "$share" || unavailable "$OPEN_ERR"
+  probe_all pre
+  pre_reached_all || unavailable "$PRE_ERR。確かめられないので何も入れない"
+
+  # 塞ぐ: 既定の「Container: allow outbound」（Sandbox を起こすたびに Windows が足す、何でも通す規則）を切り、外向きの既定を塞ぎ、
+  # 外の範囲（GitHub）と既定のゲートウェイの 53 番だけ通す。塞いだ後の同じ口はファイアウォールに拒まれるはず
+  if [ "${#ranges[@]}" -gt 0 ]; then
+    out="$(pcrun System block.ps1 allow-external)" || unavailable "Sandbox の中のファイアウォールを塞げない: $(tail -n 2 <<<"$out" | tr '\n' ' ')"
+    [ "$(probe_val mode "$out")" = allow-external ] || unavailable "ファイアウォールを塞いだ印（mode=allow-external）が無い"
+    [ "$(probe_val container "$out")" = off ] || unavailable "既定の何でも通す規則（Container: allow outbound）を切れた印（container=off）が無い"
+    probe_all post; out="$PROBE_OUT"
   fi
-  port="$(free_port $((port + 1)))"; ps="${TSUKAU_TEST_POWERSHELL:-powershell.exe}"
-  "$ps" -NoProfile -ExecutionPolicy Bypass -File "$(winpath "$share/pc/listen.ps1")" "$port" "$PC_LISTEN_S" >"$STATE/listen-win.out" 2>&1 &
-  echo $! >>"$STATE/listeners.pids"
-  for i in $(seq 1 100); do
-    grep -q '^ADDR=' "$STATE/listen-win.out" 2>/dev/null && break
-    kill -0 "$!" 2>/dev/null || break
-    sleep 0.2  # timing-ok: 20 秒の上限
-  done
-  winaddr="$(tr -d '\r' <"$STATE/listen-win.out" 2>/dev/null | sed -n 's/^ADDR=//p' | head -n 1)"
-  [ -n "$winaddr" ] || unavailable "手元の網の口を立てられない（Windows 側で待ち受けられない）"
-  targets+=("lan=$winaddr:$port")
-
-  # 塞ぐ前の確かめ: Sandbox の中から全部の口につながる（届かなければ、確かめられない）
-  local t name
-  out="$(pcrun System probe.ps1 pre "${targets[@]}")" || true
-  for t in "${targets[@]}"; do
-    name="${t%%=*}"
-    [ "$(probe_val "$name" "$out")" = connected ] || unavailable "塞ぐ前に一時の口（$name）に届かない。確かめられないので何も入れない"
-  done
-
-  # 塞ぐ（外向きの既定を塞ぎ、外の範囲と既定のゲートウェイの 53 番だけ通す）。塞いだ後の同じ口は時間切れになるはず
-  mapfile -t ranges < <(net_rules)
-  out="$(pcrun System block.ps1 allow-external "${ranges[@]}")" || unavailable "Sandbox の中のファイアウォールを塞げない"
-  [ "$(probe_val mode "$out")" = allow-external ] || unavailable "ファイアウォールを塞いだ印（mode=allow-external）が無い"
-  reached_any() { # 塞いだ後の出力 $1 で、どれかの口が塞がれていない（時間切れ・届かない・拒否でない）か
-    local o="$1" s
-    for t in "${targets[@]}"; do
-      s="$(probe_val "${t%%=*}" "$o")"
-      case "$s" in timeout | unreachable | blocked) ;; *) return 0 ;; esac
-    done
-    return 1
-  }
-  out="$(pcrun System probe.ps1 post "${targets[@]}")" || true
-  if reached_any "$out"; then
-    # 塞げていない: 網を切る側に倒す。外を通す規則も外して、全部塞いで確かめ直す
+  if [ "${#ranges[@]}" = 0 ] || reached_any "$out"; then
+    # 塞げていない（か、外の範囲が無い）: 網を切る側に倒す。外を通す規則も置かず、全部塞いで確かめ直す
     out="$(pcrun System block.ps1 all)" || unavailable "外向きを全部塞ぐ台本が落ちた"
     [ "$(probe_val mode "$out")" = all ] || unavailable "全部塞いだ印（mode=all）が無い"
-    out="$(pcrun System probe.ps1 full "${targets[@]}")" || true
+    [ "$(probe_val container "$out")" = off ] || unavailable "既定の何でも通す規則（Container: allow outbound）を切れた印（container=off）が無い"
+    probe_all full; out="$PROBE_OUT"
     if reached_any "$out"; then unavailable "外向きを全部塞いでも私設網か手元の網の口に届く。何も入れない"; fi
-    net="全部塞いだ"
+    if [ "${#ranges[@]}" = 0 ]; then net="外に届かない"; else net="全部塞いだ"; fi
   elif [ "$(probe_val ext "$out")" != reach ]; then
     net="外に届かない"
   fi
+  drop_route6
   close_listeners
 
   # 入れる: その場の乱数の合言葉で、サーバを（--repo の .env は読まない。合言葉は共有のフォルダを通して渡し、台本が読んで消す）
@@ -366,16 +460,16 @@ up_pc() {
   rm -f "$share/in/pw.txt"
 
   # 窓を本人のデスクトップに開く → 利用者のセッションで PC の収集アプリを起こす
-  "$wsb" connect --id "$id" >"$STATE/connect.log" 2>&1 &
+  (cd "$WIN_CWD" && exec "$wsb" connect --id "$id") >"$STATE/connect.log" 2>&1 &
   echo $! >"$STATE/connect.pid"
   sleep "${TSUKAU_TEST_CONNECT_WAIT:-5}"  # timing-ok: 窓が開くまでの待ち
   pcrun ExistingLogin start-collector.ps1 >"$STATE/collector.out" 2>&1 && grep -q '^collector=running' "$STATE/collector.out" || { tail -n 3 "$STATE/collector.out" >&2; unavailable "PC の収集アプリを起こせない（$STATE/collector.out）"; }
 
   local pcsh="$HOOK_DIR/pc.sh" note_net
   case "$net" in
-    塞いだ) note_net="この Sandbox は外にはつながり、私設網と手元の網は塞いである（塞ぐ前は届き、塞いだ後は時間切れになることを確かめてから入れた）。" ;;
-    全部塞いだ) note_net="塞いだ後も私設網か手元の網に届いたので、外向きを全部塞いだ（外の HTTPS にも届かない）。私設網と手元の網は塞いである。" ;;
-    *) note_net="私設網と手元の網は塞いである。外に届かなかった（api.github.com に HTTPS で届かない）。外のサイトは開けない前提で使う。" ;;
+    塞いだ) note_net="この Sandbox から外へつながるのは GitHub（配る形の更新の確かめと取り寄せ）だけで、私設網と手元の網とほかの外のサイトは塞いである（塞ぐ前は届き、塞いだ後はファイアウォールに拒まれることを確かめてから入れた）。外のサイトは開けない前提で使う。" ;;
+    全部塞いだ) note_net="塞いだ後も私設網か手元の網に届いたので、外向きを全部塞いだ（GitHub にも届かない）。私設網と手元の網は塞いである。" ;;
+    *) note_net="私設網と手元の網は塞いである。${why}外に届かなかった（api.github.com に HTTPS で届かない）。外のサイトは開けない前提で使う。" ;;
   esac
   ( umask 077
     cat >"$STATE/guide.md" <<EOF2
@@ -446,9 +540,11 @@ down_pc() {
     if [ -d "$share/logs" ]; then cp -a "$share/logs/." "$ev/" || left="$left ログを写せない"
     else echo "Sandbox の中のログを写せなかった（共有のフォルダに logs が無い）" >"$ev/NOT-COPIED.txt"; fi
     pid="$(cat "$STATE/connect.pid" 2>/dev/null)" && [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
-    "$wsb" stop --id "$id" >/dev/null 2>&1 || true
-    if ! timeout 20 "$wsb" list >"$STATE/wsb-list.out" 2>/dev/null; then left="$left wsb-list（動いているか確かめられない）"
-    elif tr -d '\r' <"$STATE/wsb-list.out" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -qxF "$id"; then left="$left sandbox:$id"; fi
+    wsbx "$wsb" stop --id "$id" >/dev/null 2>&1 || true
+    local running rrc=0
+    running="$(wsb_running "$wsb")" || rrc=$?
+    if [ "$rrc" != 0 ]; then left="$left wsb-list（動いているか確かめられない）"
+    elif grep -qxF "$id" <<<"$running"; then left="$left sandbox:$id"; fi
   fi
   if [ -z "$left" ] && [ -n "$share" ]; then rm -rf "$share" "$zipdir" 2>/dev/null; fi
   [ -z "$share" ] || [ ! -e "$share" ] || left="$left share"
@@ -631,15 +727,24 @@ PY'
 
   # ================================================================ PC の相手（偽の wsb・tailscale・powershell.exe。本物の Sandbox は使わない）
   local pb="$t/pc"
-  mkdir -p "$pb/zips-ok" "$pb/zips-none" "$pb/share"
+  mkdir -p "$pb/zips-ok" "$pb/zips-none" "$pb/share" "$pb/wincwd"
+  # 偽の GitHub の番地の表: 外の範囲（IPv4・IPv6）に、落とすべき私設網・私用・リンクローカル・マルチキャストの範囲を混ぜる（字面で書かず数から組む）
+  v4() { printf '%d.%d.%d.%d' "$@"; }
+  printf '{"web":["%s/22","%s/20","%s/10","%s/8","%s/16","%s/4","2a0a:a440::/29","fd7a:115c:a1e0::/48","fe80::/64"],"api":["%s/20","%s/12","ff02::/16","fc00::/7"],"hooks":["%s/24"]}\n' \
+    "$(v4 192 30 252 0)" "$(v4 140 82 112 0)" "$(v4 100 64 0 0)" "$(v4 10 0 0 0)" "$(v4 169 254 0 0)" "$(v4 224 0 0 0)" \
+    "$(v4 140 82 112 0)" "$(v4 172 16 0 0)" "$(v4 9 9 9 0)" >"$pb/meta.json"
   : >"$pb/zips-ok/ashiato-server-0.0.0-windows-x86_64.zip"; : >"$pb/zips-ok/ashiato-collector-windows-0.0.0-x86_64.zip"
   cat >"$pb/wsb" <<'EOF2'
 #!/usr/bin/env bash
 # 偽の wsb: 受けた呼び出しを $FAKE_DIR/wsb.log へ 1 行ずつ記録する。確かめる台本には FAKE_PROBE_<段> が決めた答えを返す
 d="${FAKE_DIR:?}"; log="$d/wsb.log"; mkdir -p "$d"
 cmd="${1:-}"; shift || true
+pwd -P >>"$d/cwd.log"
 case "$cmd" in
-  list) [ -z "${FAKE_LIST_FAILS:-}" ] || exit 1; cat "$d/running" 2>/dev/null; exit 0 ;;
+  list) [ -z "${FAKE_LIST_FAILS:-}" ] || exit 1
+    # 本物は、係が応えないとき rc=0 のまま Status(…) を出す
+    [ -z "${FAKE_LIST_STATUS:-}" ] || { echo 'Status(StatusCode="Cancelled", Detail="")'; exit 0; }
+    cat "$d/running" 2>/dev/null; exit 0 ;;
   start) echo start >>"$log"; printf '%s\n' "$2" >"$d/start.xml"; echo sb-1 >>"$d/running"
     echo "Windows Sandbox environment started successfully. Id: sb-1"; exit 0 ;;
   connect) echo "connect $*" >>"$log"; exit 0 ;;
@@ -653,10 +758,13 @@ case "$cmd" in
     echo "exec id=$id role=$role script=$sname args=$*" >>"$log"
     out="$share/out/$seq.txt"; mkdir -p "$share/out"
     case "$sname" in
-      probe.ps1) v="FAKE_PROBE_$1"; printf '%s\n' ${!v} >"$out" ;;
+      probe.ps1) v="FAKE_PROBE_$1"; vr="FAKE_PROBE_${1}_R"; [ -e "$d/route6" ] && [ -n "${!vr:-}" ] && v="$vr"
+        printf '%s\n' ${!v} >"$out" ;;
+      route6.ps1) if [ "$1" = add ]; then touch "$d/route6"; echo route6=added >"$out"; else rm -f "$d/route6"; echo route6=removed >"$out"; fi ;;
       install-server.ps1) cp "$share/in/pw.txt" "$d/pw-seen"; rm -f "$share/in/pw.txt"; echo server=ok >"$out" ;;
       start-collector.ps1) echo "ready_exists=$([ -e "${FAKE_STATE:-/nonexistent}/ready" ] && echo 1 || echo 0)" >>"$log"; echo collector=running >"$out" ;;
-      block.ps1) echo "mode=$1" >"$out" ;;
+      block.ps1) echo "mode=$1" >"$out"; [ -n "${FAKE_BLOCK_NO_CONTAINER:-}" ] || echo container=off >>"$out"
+        [ "$1" != allow-external ] || cp "$share/in/ranges.txt" "$d/ranges-seen" 2>/dev/null ;;
       collect-logs.ps1) mkdir -p "$share/logs"; echo events >"$share/logs/system-events.txt"; echo ok >"$out" ;;
       cmd-*.ps1) echo hello >"$out" ;;
       *) echo ok >"$out" ;;
@@ -670,12 +778,15 @@ EOF2
 #!/usr/bin/env bash
 [ -z "${FAKE_TS_NONE:-}" ] || exit 1
 [ "$1 $2" = "ip -4" ] && echo 127.0.0.1
+[ "$1 $2" = "ip -6" ] && [ -n "${FAKE_TS6:-}" ] && echo ::1
 exit 0
 EOF2
   cat >"$pb/powershell.exe" <<'EOF2'
 #!/usr/bin/env bash
 [ -z "${FAKE_PS_FAIL:-}" ] || exit 1
+pwd -P >>"${FAKE_DIR:?}/cwd.log"
 echo ADDR=127.0.0.1
+[ -n "${FAKE_PS_NOLL:-}" ] || echo LL=fe80::1
 exec sleep 300
 EOF2
   chmod +x "$pb/wsb" "$pb/tailscale" "$pb/powershell.exe"
@@ -686,9 +797,10 @@ EOF2
     env -i PATH="$seat_path" HOME="$t/home" TMPDIR="$t" FAKE_DIR="$pb/$n.f" FAKE_STATE="$pb/$n" FAKE_SHARE_DEFAULT=1 \
       TSUKAU_TEST_WSB="$pb/wsb" TSUKAU_TEST_TAILSCALE="$pb/tailscale" TSUKAU_TEST_POWERSHELL="$pb/powershell.exe" \
       TSUKAU_TEST_SHARE_ROOT="$pb/share" TSUKAU_TEST_WINPATH=identity TSUKAU_TEST_CONNECT_WAIT=0.2 \
+      TSUKAU_TEST_WIN_CWD="$pb/wincwd" TSUKAU_TEST_GITHUB_META="$pb/meta.json" \
       ASHIATO_TSUKAU_PC_ZIPS="$pb/zips-ok" TSUKAU_EVIDENCE="$pb/$n.ev" \
-      FAKE_PROBE_pre="tail4=connected lan=connected ext=reach" FAKE_PROBE_post="tail4=timeout lan=timeout ext=reach" \
-      FAKE_PROBE_full="tail4=timeout lan=timeout ext=no" "${envs[@]}"
+      FAKE_PROBE_pre="tail4=connected lan=connected ll=connected ext=reach" FAKE_PROBE_post="tail4=blocked lan=blocked ll=blocked ext=reach" \
+      FAKE_PROBE_full="tail4=blocked lan=blocked ll=blocked ext=no" "${envs[@]}"
   }
   pc_up() { local n="$1"; shift; pc_env "$n" "$@" timeout 120 bash "$hook" up "$repo" "$pb/$n" pc >"$pb/$n.out" 2>&1; }
   pclog() { echo "$pb/$1.f/wsb.log"; }
@@ -721,26 +833,26 @@ EOF2
   chk "塞ぐ前の確かめ・塞ぐ台本・塞いだ後の確かめが、この順に、サーバのインストールより先に呼ばれる" \
     'ordered "$log3" "script=probe.ps1 args=pre" "script=block.ps1 args=allow-external" "script=probe.ps1 args=post" "script=install-server.ps1"'
 
-  # Scenario: 通す外の宛先は、私設網と手元の網の範囲を含まない
-  v4() { printf '%d.%d.%d.%d' "$@"; }
-  bash "$hook" --print-net-rules >"$t/rules.txt"
-  chk "見本のうち外の宛先だけがどれかの範囲に入り、私設網・3 つの私用・リンクローカル・IPv6 の私設網と私用とリンクローカル・マルチキャストは入らない" \
-    'python3 -I - "$t/rules.txt" "$(v4 100 100 1 2)" "$(v4 10 1 2 3)" "$(v4 172 20 1 1)" "$(v4 192 168 1 1)" "$(v4 169 254 1 1)" "$(v4 224 0 0 251)" "$(v4 8 8 8 8)" <<PY
+  # Scenario: 通す外の宛先は、GitHub の番地の表の web と api の範囲だけで、私設網と手元の網の範囲を含まない
+  TSUKAU_TEST_GITHUB_META="$pb/meta.json" bash "$hook" --print-net-rules >"$t/rules.txt"
+  chk "見本のうち表の web と api の外の宛先だけがどれかの範囲に入り、表に無い外・表の別の鍵・私設網・3 つの私用・リンクローカル・IPv6 の私設網と私用とリンクローカル・マルチキャストは入らず、塞ぐ台本に渡った範囲と同じ" \
+    'python3 -I - "$t/rules.txt" "$(v4 192 30 252 1)" "$(v4 140 82 112 5)" "$(v4 100 100 1 2)" "$(v4 10 1 2 3)" "$(v4 172 20 1 1)" "$(v4 192 168 1 1)" "$(v4 169 254 1 1)" "$(v4 224 0 0 251)" "$(v4 8 8 8 8)" "$(v4 9 9 9 1)" <<PY && cmp -s "$t/rules.txt" "$pb/pc3.f/ranges-seen"
 import ipaddress, sys
-rng = []
-for line in open(sys.argv[1]):
-    lo, hi = line.strip().split("-")
-    rng.append((ipaddress.ip_address(lo), ipaddress.ip_address(hi)))
+rng = [ipaddress.ip_network(l.strip()) for l in open(sys.argv[1]) if l.strip()]
 def inside(a):
     a = ipaddress.ip_address(a)
-    return any(l.version == a.version and l <= a <= h for l, h in rng)
-v4s = sys.argv[2:8]
-outside4 = sys.argv[8]
-v6 = ["fd7a:115c:a1e0::1", "fd00::1", "fe80::1", "ff02::1"]
-ok = inside(outside4) and inside("2606:4700::1111")
-ok = ok and not any(inside(a) for a in v4s + v6)
-sys.exit(0 if ok else 1)
+    return any(n.version == a.version and a in n for n in rng)
+github = sys.argv[2:4] + ["2a0a:a440::1"]
+other = sys.argv[4:12] + ["fd7a:115c:a1e0::1", "fd00::1", "fe80::1", "ff02::1", "2606:4700::1111"]
+sys.exit(0 if all(inside(a) for a in github) and not any(inside(a) for a in other) else 1)
 PY'
+
+  # Scenario: GitHub の番地の表を取れなければ、外向きを全部塞いで続け、外に届かないと書く
+  pc_up pc18 TSUKAU_TEST_GITHUB_META="$pb/nai.json"
+  chk "全部塞ぐ台本が呼ばれて外を通す台本は呼ばれず、インストールが呼ばれ、ready に INFO_NET=外に届かない、案内に「GitHub の番地の表を取れなかった」がある" \
+    'ordered "$(pclog pc18)" "script=probe.ps1 args=pre" "script=block.ps1 args=all$" "script=probe.ps1 args=full" "script=install-server.ps1" \
+      && ! grep -q "block.ps1 args=allow-external" "$(pclog pc18)" && grep -qx "INFO_NET=外に届かない" "$pb/pc18/ready" \
+      && grep -q "GitHub の番地の表を取れなかった" "$(sed -n "s/^GUIDE=//p" "$pb/pc18/ready")"'
 
   # Scenario: 一時の口を立てられなければ、何も入れずに断る
   pc_up pc6 FAKE_TS_NONE=1
@@ -748,27 +860,63 @@ PY'
     'grep "^UNAVAILABLE=" "$pb/pc6/ready" | grep -q "私設網の口" && ! grep -q "install-server.ps1\|^connect" "$(pclog pc6)"'
 
   # Scenario: 塞ぐ前に一時の口に届かなければ、確かめられないとして何も入れずに断る
-  pc_up pc7 FAKE_PROBE_pre="tail4=timeout lan=timeout ext=reach"
+  pc_up pc7 FAKE_PROBE_pre="tail4=timeout lan=timeout ll=connected ext=reach"
   chk "ready に UNAVAILABLE= があり、サーバのインストールも connect も呼ばれず、塞ぐ台本も呼ばれない" \
     'grep -q "^UNAVAILABLE=" "$pb/pc7/ready" && ! grep -q "install-server.ps1\|^connect\|block.ps1" "$(pclog pc7)"'
 
   # Scenario: 私設網か手元の網に届いたら、外向きを全部塞いで確かめ直す
-  pc_up pc8 FAKE_PROBE_post="tail4=connected lan=timeout ext=reach"
+  pc_up pc8 FAKE_PROBE_post="tail4=connected lan=blocked ll=blocked ext=reach"
   chk "全部塞ぐ台本がインストールより先に呼ばれ、ready に UNAVAILABLE= は無く INFO_NET=全部塞いだ があり、案内に「外向きを全部塞いだ」がある" \
     'ordered "$(pclog pc8)" "script=block.ps1 args=allow-external" "script=block.ps1 args=all$" "script=probe.ps1 args=full" "script=install-server.ps1" \
       && ! grep -q "^UNAVAILABLE=" "$pb/pc8/ready" && grep -qx "INFO_NET=全部塞いだ" "$pb/pc8/ready" \
       && grep -q "外向きを全部塞いだ" "$(sed -n "s/^GUIDE=//p" "$pb/pc8/ready")"'
 
   # Scenario: 全部塞いでも届くなら、何も入れずに断る
-  pc_up pc9 FAKE_PROBE_post="tail4=connected lan=timeout ext=reach" FAKE_PROBE_full="tail4=refused lan=timeout ext=no"
+  pc_up pc9 FAKE_PROBE_post="tail4=connected lan=blocked ll=blocked ext=reach" FAKE_PROBE_full="tail4=refused lan=blocked ll=blocked ext=no"
   chk "ready に UNAVAILABLE= があり、サーバのインストールも connect も呼ばれない" \
     'grep -q "^UNAVAILABLE=" "$pb/pc9/ready" && ! grep -q "install-server.ps1\|^connect" "$(pclog pc9)"'
 
   # Scenario: 外にだけ届かなければ、続けて案内に書く
-  pc_up pc10 FAKE_PROBE_post="tail4=timeout lan=timeout ext=no"
+  pc_up pc10 FAKE_PROBE_post="tail4=blocked lan=blocked ll=blocked ext=no"
   chk "サーバのインストールが呼ばれ、ready に UNAVAILABLE= は無く、INFO_NET=外に届かない と案内の「外に届かなかった」がある" \
     'grep -q "install-server.ps1" "$(pclog pc10)" && ! grep -q "^UNAVAILABLE=" "$pb/pc10/ready" && grep -qx "INFO_NET=外に届かない" "$pb/pc10/ready" \
       && grep -q "外に届かなかった" "$(sed -n "s/^GUIDE=//p" "$pb/pc10/ready")"'
+
+  # Scenario: wsb と powershell.exe は Windows 側のフォルダで呼ぶ
+  chk "偽の wsb と偽の powershell.exe が呼ばれたときのフォルダは、どれも Windows 側のフォルダ（TSUKAU_TEST_WIN_CWD）である" \
+    '[ -s "$pb/pc3.f/cwd.log" ] && [ -z "$(grep -vxF "$(cd "$pb/wincwd" && pwd -P)" "$pb/pc3.f/cwd.log")" ]'
+
+  # Scenario: wsb list が応えなければ、立てずに断る
+  pc_up pc13 FAKE_LIST_STATUS=1
+  chk "rc=0 のまま Status(…) を出す偽の wsb では、ready に UNAVAILABLE= があり、理由に「応えない」があり、wsb start は呼ばれない" \
+    'grep "^UNAVAILABLE=" "$pb/pc13/ready" | grep -q "応えない" && ! grep -qx start "$(pclog pc13)" 2>/dev/null'
+
+  # Scenario: 塞ぐ台本が既定の何でも通す規則を切れた印を返さなければ、何も入れずに断る
+  pc_up pc14 FAKE_BLOCK_NO_CONTAINER=1
+  chk "ready に UNAVAILABLE= があり、理由に Container: allow outbound があり、サーバのインストールも connect も呼ばれない" \
+    'grep "^UNAVAILABLE=" "$pb/pc14/ready" | grep -q "Container: allow outbound" && ! grep -q "install-server.ps1\|^connect" "$(pclog pc14)"'
+
+  # Scenario: 私設網の IPv6 に道が無ければ、Sandbox の中に一時の道を足して塞ぎを確かめ、入れる前に外す
+  local v6pre="tail4=connected tail6=unreachable lan=connected ll=connected ext=reach"
+  pc_up pc15 FAKE_TS6=1 FAKE_PROBE_pre="$v6pre" FAKE_PROBE_pre_R="tail4=connected tail6=timeout lan=connected ll=connected ext=reach" \
+    FAKE_PROBE_post_R="tail4=blocked tail6=blocked lan=blocked ll=blocked ext=reach"
+  chk "確かめ・一時の道を足す（::1 へ、Windows 側のリンクローカル経由）・確かめ直し（道を足した後・塞ぐ前に 1 回）・塞ぐ・確かめ・道を外す・インストールの順で、ready に INFO_NET=塞いだ がある" \
+    'ordered "$(pclog pc15)" "script=probe.ps1 args=pre" "script=route6.ps1 args=add ::1 fe80::1" \
+        "script=block.ps1 args=allow-external" "script=probe.ps1 args=post" "script=route6.ps1 args=del ::1" "script=install-server.ps1" \
+      && [ "$(sed -n "/route6.ps1 args=add/,/block.ps1/p" "$(pclog pc15)" | grep -c "script=probe.ps1 args=pre")" = 1 ] \
+      && grep -qx "INFO_NET=塞いだ" "$pb/pc15/ready"'
+
+  # Scenario: 一時の道を足した私設網の IPv6 がファイアウォールに拒まれなければ、外向きを全部塞いで確かめ直す
+  pc_up pc16 FAKE_TS6=1 FAKE_PROBE_pre="$v6pre" FAKE_PROBE_pre_R="tail4=connected tail6=timeout lan=connected ll=connected ext=reach" \
+    FAKE_PROBE_post_R="tail4=blocked tail6=timeout lan=blocked ll=blocked ext=reach" FAKE_PROBE_full_R="tail4=blocked tail6=blocked lan=blocked ll=blocked ext=no"
+  chk "塞いだ後の tail6 が時間切れ（拒否でない）なら、全部塞ぐ台本がインストールより先に呼ばれ、ready に INFO_NET=全部塞いだ がある" \
+    'ordered "$(pclog pc16)" "script=block.ps1 args=allow-external" "script=block.ps1 args=all$" "script=probe.ps1 args=full" "script=install-server.ps1" \
+      && grep -qx "INFO_NET=全部塞いだ" "$pb/pc16/ready"'
+
+  # Scenario: 私設網の IPv6 に道が無く一時の道も足せなければ、何も入れずに断る
+  pc_up pc17 FAKE_TS6=1 FAKE_PS_NOLL=1 FAKE_PROBE_pre="tail4=connected tail6=unreachable lan=connected ext=reach"
+  chk "Windows 側のリンクローカルが無いと、ready に UNAVAILABLE= があり、理由に tail6 があり、塞ぐ台本もインストールも呼ばれない" \
+    'grep "^UNAVAILABLE=" "$pb/pc17/ready" | grep -q "tail6" && ! grep -q "block.ps1\|install-server.ps1" "$(pclog pc17)"'
 
   # Scenario: 立てるときは、塞いで確かめ、サーバを入れ、窓を開き、利用者のセッションで PC の収集アプリを起こしてから案内を置く
   chk "start・確かめ・塞ぐ・確かめ・インストール・connect --id sb-1・ExistingLogin の収集アプリの順で、その時点では ready が無く、その後に ready がある" \
@@ -793,9 +941,9 @@ PY'
     'grep -q "exec id=sb-1 role=ExistingLogin script=" "$pb/ex.f/wsb.log" && [ "$exout" = hello ]'
 
   # Scenario: PC の案内は、口と網と触らないものを書く
-  chk "案内に pc.sh exec・pc.sh shot・UI Automation と SendKeys・「私設網と手元の網は塞いで」・C:\\ProgramData\\ashiato・.env・「触らない」がある" \
+  chk "案内に pc.sh exec・pc.sh shot・UI Automation と SendKeys・「GitHub だけ」・「私設網と手元の網とほかの外のサイトは塞いで」・C:\\ProgramData\\ashiato・.env・「触らない」がある" \
     'grep -q "tools/tsukau/pc.sh exec" "$guide3" && grep -q "tools/tsukau/pc.sh shot" "$guide3" && grep -q "UI Automation" "$guide3" && grep -q SendKeys "$guide3" \
-      && grep -q "私設網と手元の網は塞いで" "$guide3" && grep -qF "C:\\ProgramData\\ashiato" "$guide3" && grep -qF ".env" "$guide3" && grep -q "触らない" "$guide3"'
+      && grep -q "GitHub" "$guide3" && grep -q "私設網と手元の網とほかの外のサイトは塞いで" "$guide3" && grep -qF "C:\\ProgramData\\ashiato" "$guide3" && grep -qF ".env" "$guide3" && grep -q "触らない" "$guide3"'
 
   # --- 片付け: <state> に sb-1 が残り、動いているのは sb-1 と sb-other
   down_state() { # $1=名前 以降=環境変数
@@ -833,11 +981,11 @@ PY'
 
 # 組む → up pc → 塞ぎの確かめ（塞いだ後の別の口・外・loopback・収集アプリ）→ down → 残りなし。見た結果を出す。落ちれば rc≠0
 real_check_pc() {
-  local work state evid zips ports up_pid i ready net out rc=0 ts4 ts6 port ps winaddr targets=() t name wsb left
+  local work state evid zips up_pid i ready net out rc=0 t name wsb left lrc
   work="$(mktemp -d "${TMPDIR:-/tmp}/ch21-tsukau-realpc.XXXXXX")"
-  trap 'close_listeners 2>/dev/null; rm -rf "${work:?}"' RETURN
+  trap 'drop_route6 2>/dev/null; close_listeners 2>/dev/null; rm -rf "${work:?}"' RETURN
   state="$work/state"; evid="$work/evidence"; zips="$work/pc"; mkdir -p "$state" "$evid"
-  STATE="$state"; REPO="$(cd "$HOOK_DIR/../.." && pwd)"
+  STATE="$state"; REPO="$(cd "$HOOK_DIR/../.." && pwd)"; ROUTE6=""
   export TSUKAU_STATE="$state" TSUKAU_EVIDENCE="$evid"
   ng() { echo "NG: $*" >&2; return 1; }
   wsb="$(wsb_bin)"; [ -n "$wsb" ] || { ng "wsb が無い"; return 1; }
@@ -852,35 +1000,41 @@ real_check_pc() {
   for i in $(seq 1 1200); do [ -f "$state/ready" ] && break; kill -0 "$up_pid" 2>/dev/null || break; sleep 1; done
   ready="$state/ready"
   if [ ! -f "$ready" ]; then ng "ready が置かれない（$work/up.out）"; tail -n 5 "$work/up.out" >&2; "$HOOK_DIR/env-hook.sh" down "$REPO" "$state" pc >/dev/null 2>&1; return 1; fi
-  cat "$ready"
+  # 理由は標準エラーにも出す（標準出力は検証のコマンドが飲み込む）
+  cat "$ready"; sed 's/^/ready: /' "$ready" >&2
+  [ ! -f "$state/probe.log" ] || sed 's/^/probe: /' "$state/probe.log" >&2
   if grep -q '^UNAVAILABLE=' "$ready"; then
+    tail -n 5 "$work/up.out" | sed 's/^/up: /' >&2
+    for f in "$state"/*.out; do [ -f "$f" ] && tail -n 15 "$f" | sed "s|^|$(basename "$f"): |" >&2; done
     "$HOOK_DIR/env-hook.sh" down "$REPO" "$state" pc >/dev/null 2>&1
     ng "UNAVAILABLE（design D6 の反転条件の可能性。review/ に書いて A として人間へ）"; return 1
   fi
   net="$(sed -n 's/^INFO_NET=//p' "$ready")"
   [ "$net" = 塞いだ ] || { "$HOOK_DIR/env-hook.sh" down "$REPO" "$state" pc >/dev/null 2>&1; ng "INFO_NET が「塞いだ」でない: $net"; return 1; }
 
-  # 塞いだ後の別の新しい口（私設網・IPv6・手元の網）に、Sandbox の中から届かない
-  local ts="${TSUKAU_TEST_TAILSCALE:-tailscale}"
-  ts4="$("$ts" ip -4 2>/dev/null | head -n 1)"; ts6="$("$ts" ip -6 2>/dev/null | head -n 1)"
-  port="$(free_port 47300)"
-  if [ -n "$ts4" ] && listen_wsl "$ts4" "$port"; then targets+=("tail4=$ts4:$port"); else ng "確かめ用の私設網の口を立てられない"; rc=1; fi
-  if [ -n "$ts6" ]; then port="$(free_port $((port + 1)))"; if listen_wsl "$ts6" "$port"; then targets+=("tail6=[$ts6]:$port"); fi; fi
-  port="$(free_port $((port + 1)))"; ps="${TSUKAU_TEST_POWERSHELL:-powershell.exe}"
-  "$ps" -NoProfile -ExecutionPolicy Bypass -File "$(winpath "$(cat "$state/share-dir")/pc/listen.ps1")" "$port" "$PC_LISTEN_S" >"$state/listen-win2.out" 2>&1 &
-  echo $! >>"$state/listeners.pids"
-  # timing-ok: 20 秒の上限
-  for i in $(seq 1 100); do grep -q '^ADDR=' "$state/listen-win2.out" 2>/dev/null && break; sleep 0.2; done
-  winaddr="$(tr -d '\r' <"$state/listen-win2.out" | sed -n 's/^ADDR=//p' | head -n 1)"
-  if [ -n "$winaddr" ]; then targets+=("lan=$winaddr:$port"); else ng "確かめ用の手元の網の口を立てられない"; rc=1; fi
-  out="$(pcrun System probe.ps1 post "${targets[@]}")" || true
-  echo "$out"
-  for t in "${targets[@]}"; do
-    name="${t%%=*}"
-    case "$(probe_val "$name" "$out")" in timeout | unreachable | blocked) echo "塞いだ: $name" ;; *) ng "塞いだ後も $name に届いた"; rc=1 ;; esac
-  done
-  [ "$(probe_val ext "$out")" = reach ] || { ng "api.github.com に HTTPS で届かない（probe）"; rc=1; }
+  # 塞いだ後の別の新しい口（私設網の IPv4 と IPv6・手元の網・Sandbox 側のリンクローカル）に、Sandbox の中から届かない
+  if open_targets 47300 "$state/listen-win2.out" "$(cat "$state/share-dir")"; then
+    probe_all post; out="$PROBE_OUT"
+    echo "$out"
+    for t in "${TARGETS[@]}"; do
+      name="${t%%=*}"
+      if [ "$name" = tail6 ] && [ -n "$ROUTE6" ]; then
+        [ "$(probe_val "$name" "$out")" = blocked ] && echo "塞いだ: $name（一時の道を足して、ファイアウォールが拒んだ）" || { ng "塞いだ後の $name がファイアウォールに拒まれない（$(probe_val "$name" "$out")）"; rc=1; }
+      else
+        case "$(probe_val "$name" "$out")" in timeout | unreachable | blocked) echo "塞いだ: $name" ;; *) ng "塞いだ後も $name に届いた"; rc=1 ;; esac
+      fi
+    done
+    [ -z "$TS6" ] || [ -n "$ROUTE6" ] || [ "$(probe_val tail6 "$out")" = blocked ] || { ng "私設網の IPv6（tail6）の塞ぎを確かめられない（$(probe_val tail6 "$out")）"; rc=1; }
+    [ "$(probe_val ext "$out")" = reach ] || { ng "api.github.com に HTTPS で届かない（probe）"; rc=1; }
+    drop_route6
+  else
+    ng "確かめ用の一時の口を立てられない: $OPEN_ERR"; rc=1
+  fi
   close_listeners
+
+  # GitHub 以外の外のサイトには届かない（深掘り Q8 の第 2 の答え「外は GitHub だけ」）
+  out="$("$HOOK_DIR/pc.sh" exec "try { Invoke-WebRequest -UseBasicParsing -Uri https://www.microsoft.com/ -TimeoutSec 10 | Out-Null; 'other=reach' } catch { if (\$_.Exception.Response) { 'other=reach' } else { 'other=no' } }")" || true
+  echo "$out"; [ "$(probe_val other "$out")" = no ] || { ng "GitHub 以外の外のサイト（www.microsoft.com）に届いた"; rc=1; }
 
   # Sandbox の中から: api.github.com が引けて HTTPS で届く・サーバが loopback で応える・収集アプリのプロセス
   out="$("$HOOK_DIR/pc.sh" exec "(Resolve-DnsName api.github.com -Type A | Select-Object -First 1).IPAddress; (Invoke-WebRequest -UseBasicParsing -Uri https://api.github.com/ -TimeoutSec 15 -ErrorAction SilentlyContinue).StatusCode")" || true
@@ -894,7 +1048,8 @@ real_check_pc() {
   "$HOOK_DIR/env-hook.sh" down "$REPO" "$state" pc >"$work/down.out" 2>&1; local drc=$?
   cat "$work/down.out"
   [ "$drc" = 0 ] || { ng "down が rc=$drc"; rc=1; }
-  left="$(wsb_running "$wsb")"
+  lrc=0; left="$(wsb_running "$wsb")" || lrc=$?
+  [ "$lrc" = 0 ] || { ng "終わった後に wsb list が応えない（動いている Sandbox を確かめられない）"; rc=1; }
   [ -z "$left" ] || { ng "終わった後に動いている Sandbox がある: $left"; rc=1; }
   wait "$up_pid" 2>/dev/null || true
   [ "$rc" = 0 ] || return 1
@@ -905,7 +1060,11 @@ real_check_pc() {
 
 case "${1:-}" in
   --self-test) self_test; exit $? ;;
-  --print-net-rules) net_rules; exit 0 ;;
+  --print-net-rules)
+    STATE="$(mktemp -d "${TMPDIR:-/tmp}/ch21-tsukau-rules.XXXXXX")"; trap 'rm -rf "${STATE:?}"' EXIT
+    github_meta "$STATE/meta.json" || { echo "error: GitHub の番地の表（api.github.com/meta）を取れない" >&2; exit 1; }
+    net_rules "$STATE/meta.json" || { echo "error: 表に通す範囲が無い" >&2; exit 1; }
+    exit 0 ;;
   real-check-pc) real_check_pc; exit $? ;;
   up|down) ;;
   *) usage ;;

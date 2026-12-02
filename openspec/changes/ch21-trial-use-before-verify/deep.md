@@ -41,6 +41,7 @@
 
 - 問い: PC を試す Sandbox をどこまで網につなぐか
 - 答え: 外にはつなぎ、私設網と手元の網を塞ぐ
+- 第 2 の答え（2026-12-02。Task 8 の本物で design D6 の反転条件に当たって A として返した後）: 外は GitHub だけにし、私設網と手元の網を塞ぐ。塞ぐ前に、Sandbox が起こすたびに足す許可の規則 `Container: allow outbound` を切る（review/real-sandbox.md）
 
 ### Q9. Sandbox の窓
 

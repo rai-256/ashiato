@@ -36,7 +36,8 @@ run_ps() {
   local role="$1" script="$2" wsb n out rc=0; shift 2
   wsb="$(wsb_bin)"; [ -n "$wsb" ] || die "wsb が無い"
   n="$(next_seq)"; mkdir -p "$SHARE/out"
-  "$wsb" exec --id "$ID" -r "$role" -c "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\\tsukau\\share\\pc\\wrap.ps1 $n $script $*" >/dev/null 2>&1 || rc=$?
+  # Windows 側のフォルダで呼ぶ（WSL のフォルダから呼ぶと WindowsSandboxServer が応えなくなる。env-hook.sh の WIN_CWD）
+  (cd "${TSUKAU_TEST_WIN_CWD:-/mnt/c}" && exec "$wsb" exec --id "$ID" -r "$role" -c "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\\tsukau\\share\\pc\\wrap.ps1 $n $script $*") >/dev/null 2>&1 || rc=$?
   out="$SHARE/out/$n.txt"
   [ -f "$out" ] && sed -e '1s/^\xEF\xBB\xBF//' -e 's/\r$//' "$out"
   return "$rc"

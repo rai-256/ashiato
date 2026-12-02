@@ -378,16 +378,18 @@ THE SYSTEM SHALL 確かめ直しでは試した記録を読ませず（範囲か
 WHEN 差し込み口が PC の相手を立てるとき（`env-hook.sh up <repo> <state> pc`）、
 THE SYSTEM SHALL 起こす前に別の Windows Sandbox が動いていれば立てずに `UNAVAILABLE=` を置かせる（待たない）。
 THE SYSTEM SHALL 配る形のサーバの zip と PC の収集アプリの zip が、`ASHIATO_TSUKAU_PC_ZIPS` の置き場にも `dist/tsukau-pc/<HEAD のコミット>/` にも無ければ、立てずに `UNAVAILABLE=` を置かせる（理由に `tools/tsukau/build-pc.sh` の名前）。
-THE SYSTEM SHALL そうでなければ、網をつないだ（`.wsb` に `<Networking>Disable</Networking>` を書かない）Sandbox を 1 つ起こし、その id を `<state>` に残し、何かを入れる前に、Sandbox の中のファイアウォールで外向きの既定を「塞ぐ」にし、外の宛先と、Sandbox の既定のゲートウェイへの名前の問い合わせ（53 番）だけを通させる。
-通す外の宛先は `env-hook.sh` が数から組み（`env-hook.sh --print-net-rules` で出せる）、私設網（tailscale の IPv4 の範囲と IPv6 の範囲）・3 つの私用の範囲・リンクローカル（IPv4 と IPv6）・IPv6 の私用の範囲・マルチキャストを含めない。
-THE SYSTEM SHALL 確かめは対照つきで行わせる: その回だけ待ち受ける一時の口を、この PC の私設網の宛先（IPv4 と、あれば IPv6）と手元の網の宛先（Windows 側のこの PC のアドレス）に立て、塞ぐ前に Sandbox の中からその口に届く（つながる）ことを、塞いだ後に同じ口が時間切れになることを見る。外は `api.github.com` を引いて HTTPS で届くかを見る。
+THE SYSTEM SHALL `wsb` と Windows 側の `powershell.exe` を、Windows 側のフォルダを作業フォルダにして呼ばせる（`powershell.exe` は名前で見つからなければ Windows の決まった置き場から）。`wsb list` が応えない（rc≠0・時間切れ・rc=0 のまま `Status(` を出す）ときは、動いている Sandbox を確かめられないとして立てずに `UNAVAILABLE=` を置かせる（理由に「応えない」）。
+THE SYSTEM SHALL そうでなければ、網をつないだ（`.wsb` に `<Networking>Disable</Networking>` を書かない）Sandbox を 1 つ起こし、その id を `<state>` に残し、何かを入れる前に、Sandbox の中のファイアウォールで、Sandbox を起こすたびに Windows が足す行き先を問わない許可の規則（`Container: allow outbound`）を切り、外向きの既定を「塞ぐ」にし、GitHub の番地と、Sandbox の既定のゲートウェイへの名前の問い合わせ（53 番）だけを通させる。塞ぐ台本が許可の規則を切れた印（`container=off`）を返さなければ、何も入れずに `UNAVAILABLE=` を置かせる。
+通す外の宛先は、立てるたびに GitHub の番地の表（`api.github.com/meta`）を取り、その `web` と `api` の範囲から `env-hook.sh` が組む（`env-hook.sh --print-net-rules` で出せる）。表にあっても、私設網（tailscale の IPv4 の範囲と IPv6 の範囲）・3 つの私用の範囲・リンクローカル（IPv4 と IPv6）・IPv6 の私用の範囲・マルチキャストに当たる範囲は含めない。表を取れないか通す範囲が無ければ、外を通す規則を置かずに外向きを全部塞いで確かめ、続けて `INFO_NET=` と案内に「外に届かない」と書かせる（案内には表を取れなかったことも書く）。
+THE SYSTEM SHALL 確かめは対照つきで行わせる: その回だけ待ち受ける一時の口を、この PC の私設網の宛先（IPv4 と、あれば IPv6）と手元の網の宛先（Windows 側のこの PC のアドレス）と、Sandbox がつながる網のこの PC のリンクローカル（IPv6。あれば）に立て、塞ぐ前に Sandbox の中からその口に届く（つながる）ことを、塞いだ後に同じ口に届かない（時間切れ・道が無い・ファイアウォールの拒否）ことを見る。外は `api.github.com` を引いて HTTPS で届くかを見る。
+私設網の IPv6 の口に、塞ぐ前に「道が無い」で届かなければ、Sandbox の中にその宛先だけへの一時の道（リンクローカル経由）と一時の送り元の番地を足して当て直し、Sandbox の外へ出る（時間切れか、つながる）ことを見て、塞いだ後はファイアウォールに拒まれることまで見る（拒まれなければ、塞げていないとして下の全部塞ぐ側に倒す）。一時の道は確かめの後、何かを入れる前に外す。リンクローカルの口が無く一時の道を足せなければ、確かめられないとして何も入れずに `UNAVAILABLE=` を置かせる（理由に口の名前 `tail6`）。
 一時の口を立てられない（この PC の私設網の宛先を求められない・待ち受けを立てられない）か、塞ぐ前に一時の口に届かなければ、確かめられないとして何も入れずに `UNAVAILABLE=` を置かせる（理由に口の名前）。塞いだ後に私設網か手元の網の口に届いたら、外の宛先を通す規則も外して外向きを全部塞ぎ、同じ口で確かめ直す。それでも届けば、何も入れずに `UNAVAILABLE=` を置かせる。外にだけ届かなかったときは続け、案内と `INFO_NET=` にそう書く。一時の口は確かめの後に閉じる。
 THE SYSTEM SHALL 確かめた後に、配る形のサーバの zip を、その場で作った乱数の合言葉でインストーラで入れ（`--repo` と確認バッチの作業ツリーの `.env` は読まない）、サーバが応えたら Sandbox の窓を本人のデスクトップに開き（`wsb connect`）、その後に配る形の PC の収集アプリを利用者のセッション（`ExistingLogin`）で起こしてから、案内（`GUIDE=`）を置いた `ready` を置かせる。
-案内には、Sandbox の中でコマンドを走らせて出力を受け取る口と画面の写しを撮る口（`tools/tsukau/pc.sh`）、サービスとログの場所、網の様子（外にはつながり、私設網と手元の網は塞いである。全部塞いだ回・外に届かなかった回はそう書く）、
+案内には、Sandbox の中でコマンドを走らせて出力を受け取る口と画面の写しを撮る口（`tools/tsukau/pc.sh`）、サービスとログの場所、網の様子（外へつながるのは GitHub だけで、私設網と手元の網とほかの外のサイトは塞いである。全部塞いだ回・外に届かなかった回はそう書く）、
 触らないもの（本人のサーバ・本人の PC の配布版 `C:\ProgramData\ashiato`・確認バッチの DB・main の checkout の `.env`・本人が起こした Sandbox・ファイアウォールの規則）を書く。
 THE SYSTEM SHALL 片付け（`env-hook.sh down <repo> <state> pc`）では、Sandbox の中のサービスのログ・更新係の置き場の `checks.jsonl` とログ・PC の収集アプリのログ・サービスに関わるシステムのイベントの抜き書きを `$TSUKAU_EVIDENCE/pc-logs/` へ写してから、`<state>` に残した id の Sandbox だけを止めさせる。
 止めた後もその id が動いていれば rc≠0 で終わらせる。ほかの Sandbox には触らせない。
-導出元: CH21（依頼「PC（Windows Sandbox に配る zip を入れる）」）。深掘り Q7（第 1 回の推奨: 確認バッチの木から手元で組む）・Q8（本人の答え: 外にはつなぎ、私設網と手元の網を塞ぐ。選んだ案の「塞げたことを確かめてから渡す」と、塞げなければ網を切る側に倒す）・Q9（窓を開いて画面も触る）。review/deep.md R4。review/spec.md R22・R23。design D6・D26（仮）・D29（仮）。
+導出元: CH21（依頼「PC（Windows Sandbox に配る zip を入れる）」）。深掘り Q7（第 1 回の推奨: 確認バッチの木から手元で組む）・Q8（本人の答え: 外にはつなぎ、私設網と手元の網を塞ぐ。選んだ案の「塞げたことを確かめてから渡す」と、塞げなければ網を切る側に倒す。2026-12-02 の本人の答えで外は GitHub だけにした。review/real-sandbox.md）・Q9（窓を開いて画面も触る）。review/deep.md R4。review/spec.md R22・R23。design D6・D26（仮）・D29（仮）。
 
 #### Scenario: 別の Sandbox が動いていれば、立てずに断る
 - **GIVEN** 動いている Sandbox の id を 1 つ返す偽の `wsb`
@@ -409,10 +411,45 @@ THE SYSTEM SHALL 片付け（`env-hook.sh down <repo> <state> pc`）では、San
 - **WHEN** `tools/tsukau/env-hook.sh up <repo> <state> pc` を走らせる
 - **THEN** 塞ぐ前の確かめ・塞ぐ台本・塞いだ後の確かめの `exec` がこの順に、サーバのインストールの `exec` より先に呼ばれる
 
-#### Scenario: 通す外の宛先は、私設網と手元の網の範囲を含まない
-- **GIVEN** 自己試験が数から組んだ見本の宛先: tailscale の IPv4 の範囲の 1 つ・IPv6 の範囲の 1 つ・3 つの私用の範囲の 1 つずつ・IPv4 のリンクローカル・IPv6 の私用の範囲の 1 つ・IPv6 のリンクローカル・マルチキャスト・外の宛先 1 つ
-- **WHEN** `tools/tsukau/env-hook.sh --print-net-rules` の出力の範囲に、見本を 1 つずつ当てる
-- **THEN** 外の宛先だけがどれかの範囲に入り、ほかの見本はどの範囲にも入らない
+#### Scenario: 通す外の宛先は、GitHub の番地の表の web と api の範囲だけで、私設網と手元の網の範囲を含まない
+- **GIVEN** 外の範囲（IPv4 と IPv6）を `web` と `api` に持ち、そこに tailscale の IPv4 と IPv6 の範囲・3 つの私用の範囲・IPv4 と IPv6 のリンクローカル・IPv6 の私用の範囲・マルチキャストを混ぜ、別の鍵に外の範囲を 1 つ持つ偽の GitHub の番地の表と、自己試験が数から組んだ見本の宛先（表の `web` と `api` の外の範囲の 1 つずつ・混ぜた範囲の 1 つずつ・表に無い外の宛先・別の鍵の範囲の 1 つ）
+- **WHEN** その表で `tools/tsukau/env-hook.sh --print-net-rules` を走らせ、出力の範囲に見本を 1 つずつ当てる
+- **THEN** 表の `web` と `api` の外の見本だけがどれかの範囲に入り、ほかの見本はどの範囲にも入らず、出力は立てたときに塞ぐ台本へ渡った範囲と同じである
+
+#### Scenario: GitHub の番地の表を取れなければ、外向きを全部塞いで続け、外に届かないと書く
+- **GIVEN** 番地の表を取れない環境と、確かめに「一時の口に届く」（塞ぐ前）・「どこにも届かない」（全部塞いだ後）と答える偽の `wsb` と配る zip の置き場
+- **WHEN** `tools/tsukau/env-hook.sh up <repo> <state> pc` を走らせる
+- **THEN** 外を通す塞ぎ方は呼ばれず、全部塞ぐ台本・確かめ・サーバのインストールの `exec` がこの順に呼ばれ、`ready` に `INFO_NET=外に届かない` があり、案内に「GitHub の番地の表を取れなかった」がある
+
+#### Scenario: wsb と powershell.exe は Windows 側のフォルダで呼ぶ
+- **GIVEN** 呼ばれたときの作業フォルダを記録する偽の `wsb` と偽の `powershell.exe`
+- **WHEN** `tools/tsukau/env-hook.sh up <repo> <state> pc` を走らせる
+- **THEN** 記録された作業フォルダは、どれも Windows 側のフォルダ（自己試験では差し替えたフォルダ）である
+
+#### Scenario: wsb list が応えなければ、立てずに断る
+- **GIVEN** `list` に rc=0 のまま `Status(StatusCode="Cancelled", …)` を返す偽の `wsb` と配る zip の置き場
+- **WHEN** `tools/tsukau/env-hook.sh up <repo> <state> pc` を走らせる
+- **THEN** `<state>/ready` に `UNAVAILABLE=` の行があり、その理由に「応えない」があり、`wsb start` は呼ばれない
+
+#### Scenario: 塞ぐ台本が既定の何でも通す規則を切れた印を返さなければ、何も入れずに断る
+- **GIVEN** 塞ぐ台本に `container=off` を返さない偽の `wsb` と配る zip の置き場
+- **WHEN** `tools/tsukau/env-hook.sh up <repo> <state> pc` を走らせる
+- **THEN** `<state>/ready` に `UNAVAILABLE=` の行があり、その理由に `Container: allow outbound` があり、サーバのインストールの `exec` も `connect` も呼ばれない
+
+#### Scenario: 私設網の IPv6 に道が無ければ、Sandbox の中に一時の道を足して塞ぎを確かめ、入れる前に外す
+- **GIVEN** 私設網の IPv6 の宛先を返す偽の `tailscale`、リンクローカルを返す偽の `powershell.exe`、塞ぐ前の確かめに「私設網の IPv6 は道が無い」、一時の道を足した後は「私設網の IPv6 は時間切れ・ほかは届く」、塞いだ後は「どれも拒まれる」と答える偽の `wsb` と配る zip の置き場
+- **WHEN** `tools/tsukau/env-hook.sh up <repo> <state> pc` を走らせる
+- **THEN** 塞ぐ前の確かめ・一時の道を足す（私設網の IPv6 の宛先へ、リンクローカル経由）・塞ぐ前の確かめ（1 回）・塞ぐ台本・塞いだ後の確かめ・一時の道を外す・サーバのインストールの `exec` がこの順に呼ばれ、`ready` に `INFO_NET=塞いだ` がある
+
+#### Scenario: 一時の道を足した私設網の IPv6 がファイアウォールに拒まれなければ、外向きを全部塞いで確かめ直す
+- **GIVEN** 上と同じ偽の `tailscale` と `powershell.exe`、塞いだ後の確かめに「私設網の IPv6 は時間切れ（拒否でない）」、全部塞いだ後は「どれも拒まれる」と答える偽の `wsb` と配る zip の置き場
+- **WHEN** `tools/tsukau/env-hook.sh up <repo> <state> pc` を走らせる
+- **THEN** 全部塞ぐ台本の `exec` がサーバのインストールの `exec` より先に呼ばれ、`ready` に `INFO_NET=全部塞いだ` がある
+
+#### Scenario: 私設網の IPv6 に道が無く一時の道も足せなければ、何も入れずに断る
+- **GIVEN** 私設網の IPv6 の宛先を返す偽の `tailscale`、リンクローカルを返さない偽の `powershell.exe`、塞ぐ前の確かめに「私設網の IPv6 は道が無い」と答える偽の `wsb` と配る zip の置き場
+- **WHEN** `tools/tsukau/env-hook.sh up <repo> <state> pc` を走らせる
+- **THEN** `<state>/ready` に `UNAVAILABLE=` の行があり、その理由に `tail6` があり、塞ぐ台本の `exec` もサーバのインストールの `exec` も呼ばれない
 
 #### Scenario: 一時の口を立てられなければ、何も入れずに断る
 - **GIVEN** この PC の私設網の宛先を返さない偽の `tailscale` と、配る zip の置き場と、受けた引数を記録する偽の `wsb`
@@ -457,7 +494,7 @@ THE SYSTEM SHALL 片付け（`env-hook.sh down <repo> <state> pc`）では、San
 #### Scenario: PC の案内は、口と網と触らないものを書く
 - **GIVEN** 塞ぐ前の確かめに「一時の口に届く」、塞いだ後の確かめに「私設網に届かない・手元の網に届かない・外に届く」と答える偽の `wsb` と配る zip の置き場
 - **WHEN** `tools/tsukau/env-hook.sh up <repo> <state> pc` を走らせる
-- **THEN** `ready` の `GUIDE=` の案内に `tools/tsukau/pc.sh exec`・`tools/tsukau/pc.sh shot`・画面の操作の仕方（`exec` で UI Automation を使う）・「私設網と手元の網は塞いで」・`C:\ProgramData\ashiato`・`.env`・「触らない」がある
+- **THEN** `ready` の `GUIDE=` の案内に `tools/tsukau/pc.sh exec`・`tools/tsukau/pc.sh shot`・画面の操作の仕方（`exec` で UI Automation を使う）・「GitHub」・「私設網と手元の網とほかの外のサイトは塞いで」・`C:\ProgramData\ashiato`・`.env`・「触らない」がある
 
 #### Scenario: 片付けは、中のログを写してから自分の Sandbox だけを止める
 - **GIVEN** `<state>` に id `sb-1` が残り、動いている Sandbox として `sb-1` と `sb-other` を返す偽の `wsb`
@@ -476,7 +513,7 @@ THE SYSTEM SHALL 片付け（`env-hook.sh down <repo> <state> pc`）では、San
 
 #### Scenario: 本物の Sandbox で、私設網と手元の網を塞いだまま配る形が入り、片付けで残らない
 - **WHEN** この PC で、組んだ配る zip を置いて `tools/tsukau/env-hook.sh up` と `down` を PC の相手で本物の Sandbox に対して走らせる
-- **THEN** `ready` に `UNAVAILABLE=` が無く、`INFO_NET=` は「塞いだ」で、塞ぐ前には届いたこの PC の私設網と手元の網の一時の口に、塞いだ後の Sandbox の中から届かず、`api.github.com` の名前が引けて HTTPS で届き、Sandbox の中のサーバが loopback で応え、PC の収集アプリのプロセスがあり、`down` は rc=0 で、終わった後に動いている Sandbox は無い
+- **THEN** `ready` に `UNAVAILABLE=` が無く、`INFO_NET=` は「塞いだ」で、塞ぐ前には届いたこの PC の私設網（IPv4 と IPv6）と手元の網とリンクローカルの一時の口に、塞いだ後の Sandbox の中から届かず（一時の道を足した私設網の IPv6 はファイアウォールに拒まれ）、GitHub 以外の外のサイト（`www.microsoft.com`）に届かず、`api.github.com` の名前が引けて HTTPS で届き、Sandbox の中のサーバが loopback で応え、PC の収集アプリのプロセスがあり、`down` は rc=0 で、終わった後に動いている Sandbox は無い
 
 ### Requirement: 携帯の相手は、専用のエミュレータを網を切って起こし、その回のサーバ向けに組んだ APK を入れて立て、自分が起こしたエミュレータだけを、中のログを写してから片付ける
 
