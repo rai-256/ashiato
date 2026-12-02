@@ -200,3 +200,110 @@ mode: `spec --draft`（deep.md の Q1〜Q3 は答え待ち・推奨で書いた�
   - R1〜R3、R5〜R17 は閉じた
   - R4 は、統合された滞在と割れた滞在については閉じた（:286、Scenario :298-306）。吸収された元の滞在の印が残る点は R18、今読める滞在が無い 409 は R19 として新しく立てた
   - 確かめた中身: R2 は :8-9・:287 の場合分けと :38-41。R3 は :9 と :280。R5 は :216・:238-241・D29。R6 は :217・:258-261・D20・tasks 4.1。R7 は :352-375・browsing-views:40-48・D30。R8 は D3 と ST45 の申し送り。R9 は :5・:180。R10 は :228-236。R11 は :103-111・browsing-views:109-112・tasks 8.1 の grep。R12 は browsing-views:57・:77。R13 は tasks 1.1。R14 は INDEX の 2 行と proposal。R15 は spec の中にハーネスの内部の呼び名が無いこと（grep 0 件）、`wording.py` の残りが「合言葉」と Requirement 名の逐語だけであること。R16 は ST45 の申し送り。R17 は :218・:263-266、browsing-views:61・:104-107、:285・:296
+
+## spec --answers Q3 の差分のレビュー（2026-12-03）
+
+確かめた範囲: `git diff HEAD -- openspec/changes/st24-withhold-from-satellites/`（未 commit。design.md・proposal.md・specs/browsing-views/spec.md・tasks.md）と未追跡の provisional.jsonl（D31）。差分の外の既存の指摘は見直していない。
+
+機械の検査（先に写す）:
+- `openspec validate st24-withhold-from-satellites --strict` → `Change 'st24-withhold-from-satellites' is valid`
+- `python3 scripts/check_chain.py .` → `chain: OK (0 件 / 未回収 0 件 / warn 1 件)`（FR-109。ST24 と無関係）
+- `python3 scripts/check_scenarios.py . st24-withhold-from-satellites` → `scenarios: FAIL (担保なし 78 件 / 名無しの確認待ち 0 件)`。試験がまだ無い段の状態で、78 件は tasks.md:14 の数と合う。
+  spec の `#### Scenario:` のうち tasks.md に名前が出てこないのは MODIFIED の既存の Scenario だけ。browsing-views の 17 本はすべて Task 7.1・8.1・9.1 に名前がある
+- `python3 scripts/review_triage.py . st24-withhold-from-satellites` → `triage: OK`（指摘 27 件・仮決め 5 件）
+- `python3 scripts/wording.py …/specs/browsing-views/spec.md …/design.md` → design.md:51 の「合言葉」だけ（差分の外）
+- `python3 scripts/spec_overlap.py candidates . st24-withhold-from-satellites` → `[]`（観点 7 は該当なし）
+
+## R20. まとめての付け外しの途中で失敗したときの扱いが、design D31（仮）と spec で食い違っている。押せなくなる範囲も design にしか無い
+- 成果物: openspec/changes/st24-withhold-from-satellites/specs/browsing-views/spec.md / design.md
+- 根拠: specs/browsing-views/spec.md:66「印の付け外しに失敗したとき、ボタンの状態を求める前に戻し」/ design.md:172-176 D31（仮）「途中で失敗したら、そこで止め、それまでに成功した記録の状態はそのまま画面に出し…送る前の状態に戻さない」。
+  spec:66 は 1 件の操作とまとめての操作を分けていないので、まとめの途中で失敗したときに「求める前に戻す」と読める。そう読むと D31 と逆になる。
+  D31 の「送っている間はまとめのボタンと中の 1 件のボタンを押せなくする」も、spec:65 では「同じボタンを押せなくする」までしか書いていない。中の 1 件のボタンが押せなくなることは design と tasks 9.1 にしか無い。
+  どちらも画面で確かめられる振る舞いだが、Scenario が無い（観点 3。R17 と同じ型）
+- kind: technical
+- 提案: spec:66 の対象を 1 件の操作に絞る。まとめの操作については「途中で失敗したらそこで止め、成功した記録は応答のとおりに出し、失敗をその場に出す」と「送る間は中の 1 件のボタンも押せない」の 2 文を足す。Scenario「まとめて付ける途中で失敗すると、そこまでに付いた印は残る」を足し、tasks 9.1 の e2e で名指す（`page.route` で 3 件目を失敗させる）
+- 処置: fixed D31 仮（spec の失敗の文を 1 件の操作に絞り、まとめの途中の失敗と送る間に中の 1 件も押せないことを D31（仮）の中身として spec に足した。Scenario「まとめて付ける途中で失敗すると、そこまでに付いた印は残る」を足し、tasks 9.1 で名指した）
+
+## R21. 答えにもどの D にも無い `aria-pressed` の文が spec と tasks に入っている（属性の名前が spec に入り、文字が変わるボタンと重なる）
+- 成果物: openspec/changes/st24-withhold-from-satellites/specs/browsing-views/spec.md / tasks.md
+- 根拠: specs/browsing-views/spec.md:53「ボタンの文字を「衛星に出さないを外す」…に変え、印の有無をボタンの押された状態（`aria-pressed`）でも示す」/ tasks.md:105（8.1「`aria-pressed` で印の有無を示す」）。出所は proto.html:241（`aria-pressed="${on}"`、文字は `label+"を外す"`）。
+  この文は、本人の答えの文（deep-answers-1.txt:4-12。proto.html:333-342 が組む playground の出力）にも、design のどの D（D15・D23・D25・D31 を含む）にも無い（`grep -n "aria-pressed\|押された状態" design.md` → 0 件）。そのため review/answers.md では、答え以外の変更でどの決定にも当たらないものとして数えた。
+  `aria-pressed` は実装の属性名でもある（観点 3）。この文の Scenario も無い（Scenario「キーボードだけで印を付けられる」は印が付くことしか見ない）。
+  加えて、ここでは確かめていない外部の出典として、WAI-ARIA Authoring Practices の Button パターンが、トグルボタン（`aria-pressed`）では状態が変わってもラベルを変えないよう求めていると記憶している。そのとおりなら、文字が変わり、しかも押された状態を持つボタンは、読み上げで状態が二重に伝わる
+- kind: technical
+- 提案: 本人の答えは「付いた後は「衛星に出さないを外す」のボタンに変わる」なので、文字が変わる形を残し、spec:53 と tasks 8.1 から `aria-pressed` を外す（状態は文字で伝わる）。外せば、答え以外の変更は D23・D25・D31（どれも仮）だけになり、review/answers.md を取り直すと決定の行を書ける。残すなら D<n>（仮）に置き、APG との関係を確かめてから書く
+- 処置: fixed specs/browsing-views/spec.md （`aria-pressed` の文を spec と tasks 8.1 から外した。状態は本人の答えどおりボタンの文字で伝える）
+
+## R22. Requirement の名前の「チェック」を残すことは、合意を引き継ぐうえでは妥当だが、正典に食い違った名前とハーネスの事情が残る
+- 成果物: openspec/changes/st24-withhold-from-satellites/specs/browsing-views/spec.md / design.md
+- 根拠: specs/browsing-views/spec.md:50（名前「印の付け外しは、詳細の中のチェックで行い、外すときだけその場で確かめる」）・:71「名前は GO 資料の参照のために変えない」/ design.md:93（D15）。
+  理由は機械で確かめられた。go.json の要点のうち、この名前を引くのは screen.2・screen.3・screen.4・impact.rules.R6・impact.findings.IMP-04・impact.acceptance.1。前の 5 つは refs.decisions に Q3 か D23・D25（仮）を持つが、impact.acceptance.1（「画面の Scenario が本物のブラウザの e2e … で通る」）は refs.decisions が空。
+  `scripts/agreement.py` の carry（:283-287）は、refs が許された答えと決定に当たらないまま中身が変わった点を見つけると引き継がない。だから名前を変えると、Q3 に依らない acceptance.1 が変わり、合意を聞き直すことになる。
+  一方で、ADDED の Requirement なので archive すると名前ごと正典（openspec/specs/browsing-views）に入る。本文（:52「ボタンを置き」）と食い違う名前と、:71 の「GO 資料の参照のため」という、ハーネスの都合が仕様に残る（観点 8）
+- kind: technical
+- 提案: どちらを取るかは決めず、得失を並べる。(a) 名前を残す: 聞き直しは要らないが、食い違った名前が正典に残る。:71 の後半（GO 資料の参照のため）は design D15 にだけ置き、spec の文は「名前の「チェック」は印を切り替える操作を指す」に留める。(b) 名前を「…詳細の中のボタンで行い…」に変える: acceptance.1 が変わるので合意を聞き直す。(c) 今は残し、archive の後の change で RENAMED にする: 聞き直しは無く、食い違いはその change までの間だけ残る
+- 処置: fixed specs/browsing-views/spec.md （(a) を取った。名前は残し、spec の注記は「名前の「チェック」は印を切り替える操作を指す（形はボタン。design D15）」に留め、GO 資料の参照の理由は design D15 にだけ置いた）
+
+## R23. 本文だけが言っていて Scenario が言っていないことがある。新しい Scenario 2 本は 1 つの THEN に主張を 3 つ束ねている
+- 成果物: openspec/changes/st24-withhold-from-satellites/specs/browsing-views/spec.md
+- 根拠: 本文だけにあるもの —— :53 時刻順の記録 1 件のボタンの文字が「出さないを外す」に変わること（Scenario「時刻順の 1 件に印を付けられる」:35-38 は印が付くことしか見ない）。
+  :56 の <対象> のうち「この 1 件」「この滞在の気分」の確認文（Scenario は「この滞在とその時間の位置」:87 と「この日の気分」:127 だけ）。
+  :63 まとめて外す確認で「やめる」を選ぶと外れないこと（Scenario「まとめて外すときは 1 回だけ確かめる」:109-112 は「外す」だけ）。
+  束ねているもの —— :102「確認は出ずに、中の 5 件の全部が印ありになり、ボタンの文字が…に変わる」と :112「確認は 1 回だけ出て、その文面は「5 件の印を外しますか。」で、外した後は中の 5 件の全部が印なしになる」。どちらも 3 つを言っていて、1 つが落ちても残りで緑に見える（観点 2）
+- kind: technical
+- 提案: 「この 1 件」の確認文と「出さないを外す」の文字を見る Scenario を 1 本足す。「まとめて外す確認でやめると、5 件とも印が残る」を足す。:102・:112 は、確認が出ないこと／全件の状態／文字・文面に分けるか、e2e でそれぞれを別の assert にすると tasks 9.1 に書く
+- 処置: fixed specs/browsing-views/spec.md （Scenario「時刻順の 1 件の印を外すときも短く確かめる」「まとめて外す確認でやめると印は残る」を足した。束ねた THEN は tasks 9.1 で別々の assert にすると書いた。「この滞在の気分」の確認文は、気分の確認の形が「この日の気分」の Scenario と同じ部品なので Scenario を足さない）
+
+## R24. spec に実装の名前 `core.event_folded` が入っている
+- 成果物: openspec/changes/st24-withhold-from-satellites/specs/browsing-views/spec.md
+- 根拠: specs/browsing-views/spec.md:72「同じ内容の記録を 1 件として読む DB の形（`core.event_folded`）とは別のもの」。ビューの名前は実装の名前（観点 3）。この注記は今回の差分で足された
+- kind: technical
+- 提案: 「`record-envelope` の『同じ内容の複数行が 1 件として読める』の 1 件にまとめる形とは別のもの」のように Requirement と Scenario の名前で指す。ビューの名前は design（D3・D4）に置く
+- 処置: fixed specs/browsing-views/spec.md （`record-envelope` の Requirement の名前で指す形に直した）
+
+## R25. 答えを写した後も、古いまま残った行がある
+- 成果物: openspec/changes/st24-withhold-from-satellites/design.md / tasks.md
+- 根拠: tasks.md:17「仮: D16〜D30（反転条件は design）」—— D31（仮）が足されたのに範囲が D30 まで。design.md:195「Q1〜Q3 は答え待ち（D13〜D15）」が、次の :196「Q3 は本人の答えが推奨と違い…写した」と食い違う。
+  design.md:135 D23（仮）の見出し「外す確認に件数を出さない」が、本文で足した「畳んだ行をまとめて外す確認だけは、外す記録の件数を出す」と食い違う。design.md:87（D14 の答えが「マスタ管理も」だったときの枝）「同じチェックを足す Task」だけが、ボタンへ直されずに残っている（proposal は「印のボタンを足す」へ直した）
+- kind: technical
+- 提案: tasks.md:17 を「仮: D16〜D31」に、design.md:195 を Q3 の答えを写したことに合わせて直す。D23 の見出しを「外す確認に、まとめて外すとき以外は件数を出さない」の類に、design.md:87 の「チェック」を「ボタン」に直す
+- 処置: fixed tasks.md （D16〜D31 に直した）・fixed design.md （Open Questions を答えた後の形に、D23（仮）の見出しを「まとめて外すとき以外は件数を出さない」に直した）。design.md:87 の「チェック」は D14 の、選ばれなかった答えのときの枝で、D14 は仮でない決定なので触らない（答え以外の変更にしない）
+
+## R20〜R25 の処置の後の差分のレビュー（2026-12-03）
+
+確かめた範囲: 前の節で見た差分と、R20〜R25 の処置で変わったところ（spec の 53・66〜68・73・74 行、Scenario 3 本の追加、tasks 8.1・9.1・14・17 行、design の D23 の見出しと Open Questions）。
+- `openspec validate st24-withhold-from-satellites --strict` → valid
+- `python3 scripts/check_scenarios.py . st24-withhold-from-satellites` → `scenarios: FAIL (担保なし 81 件 / 名無しの確認待ち 0 件)`。試験がまだ無い段で、81 件は tasks.md:14 と合う（browsing-views の `#### Scenario:` は 20 本で、新しい 3 本も tasks 9.1 に名前がある）
+- R20〜R25 の処置が指摘を閉じたか: R20・R21・R22・R24・R25 は閉じた。R23 は、「この滞在の気分」の確認文の Scenario を足さない理由が処置に書かれているので閉じた。ただし、束ねた THEN を分ける指示を置く場所が違う（R26）
+- `aria-pressed` は spec・tasks・design のどこにも残っていない（grep 0 件）
+
+## R26. 束ねた THEN を別々の assert にする指示が、指示の要らない Scenario の印に付いている
+- 成果物: openspec/changes/st24-withhold-from-satellites/tasks.md
+- 根拠: tasks.md:119 の括弧「THEN の確認が出ない・全件の状態・文字や文面は別々の assert にする」は、`// Scenario: まとめて付けた後に届いた記録には印が付かない` の後ろにある。
+  ところがこの Scenario の THEN（spec:124「先の 5 件は印ありで、後から届いた 1 件は印なし」）には、確認・文字・文面のどれも無い。
+  R23 で指したのは「畳んだ行の中の全件にまとめて印を付けられる」（spec:101）と「まとめて外すときは 1 回だけ確かめる」（spec:126）の THEN。この 2 つの印には、括弧の指示が付いていない（tasks.md:117）
+- kind: technical
+- 提案: 括弧を tasks.md:117 の `// Scenario: 畳んだ行の中の全件にまとめて印を付けられる` と `// Scenario: まとめて外すときは 1 回だけ確かめる` の後ろへ移す
+- 処置: fixed tasks.md （別々の assert の指示を「畳んだ行の中の全件にまとめて印を付けられる」「まとめて外すときは 1 回だけ確かめる」の後ろへ移した）
+
+## R27. まとめて付ける途中の失敗の Scenario は「先の 2 件」と言うが、どの順に送るかが spec にも D31 にも無い
+- 成果物: openspec/changes/st24-withhold-from-satellites/specs/browsing-views/spec.md / design.md
+- 根拠: spec:119「先の 2 件は印ありで、残りの 3 件は印なし」・tasks 9.1（`page.route` で 3 件目を失敗させる）/ spec:68「途中で失敗する … そこで止め」/ design.md:174 D31（仮）「1 件ずつ順に呼ぶ」。
+  「順」が画面の並び（時刻の早い順）なのかは決まっていない。決まっていないので、画面のどの 2 件が印ありになるかを THEN から決められない。実装が識別子の順で送っても、`Promise.all` に近い送り方で 3 件目が先に返っても、この Scenario は真偽が定まらない
+- kind: technical
+- 提案: D31（仮）と spec:68 に「畳んだ行の中の並び（時刻の早い順）に 1 件ずつ送り、前の応答が返ってから次を送る」と書く。THEN を「画面の上から 2 件は印あり、3 件目から下の 3 件は印なし」と、画面の位置で言う
+- 処置: fixed D31 仮（送る順を画面の並び順（時刻の早い順）・前の応答を待ってから次と D31（仮）と spec に書き、Scenario の THEN を「時刻の早い 2 件」に直した。tasks 9.1 も同じ）
+
+## R28. spec:66 の「記録 1 件」が、同じ Requirement の「時刻順の記録 1 件」と読み分けにくい
+- 成果物: openspec/changes/st24-withhold-from-satellites/specs/browsing-views/spec.md
+- 根拠: spec:66「記録 1 件の印の付け外しに失敗したとき、ボタンの状態を求める前に戻し」は、まとめの操作と分けるための言い方で、滞在と気分も含む（Scenario「印の付け外しに失敗するとボタンは元に戻る」は滞在で試す）。
+  一方、同じ Requirement の spec:53・59 では、「時刻順の記録 1 件」が時刻順の一覧の 1 行を指す。spec:66 だけを読むと、時刻順の 1 件に限った文とも読める（観点 2・8。重大度は低）
+- kind: technical
+- 提案: spec:66 を「1 つの記録（滞在・時刻順の 1 件・気分）のボタンで印を付け外しして失敗したとき」のように、まとめの操作でないことを対象の列挙で言う
+- 処置: fixed specs/browsing-views/spec.md （失敗の文の対象を「1 つの記録（滞在・時刻順の記録 1 件・その日の気分・滞在の気分）のボタンでの付け外し」と並べて書いた）
+
+## R26〜R28 の処置の再確認（2026-12-03）
+
+- 機械: `openspec validate --strict` → valid。`check_scenarios.py` → 担保なし 81 件（試験がまだ無い段。tasks.md:14 と合う）
+- R26 は閉じた（tasks 9.1 の指示が「畳んだ行の中の全件にまとめて印を付けられる」「まとめて外すときは 1 回だけ確かめる」の後ろにある）。R27 は閉じた（D31（仮）・spec:67・spec:120 の THEN・tasks 9.1 が同じ順を言う）。R28 は閉じた（spec:66 が対象を並べる）
+- 新しい差分に不備は見つからなかった（R29 は立てない）
