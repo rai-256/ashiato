@@ -338,9 +338,11 @@ check_artifacts() {
       echo '== Scenario: Windows の配布物にインストーラと PostgreSQL が入り、管理画面は入らない'
       check_windows_contents "$dir/$name"
       echo '== Scenario: 組んだ Windows の配布物は、読み込む DLL が全部そろっている'
-      local vc
+      # 一覧は変数に取ってから比べる（grep -q が先に抜けて unzip が SIGPIPE になるのを避ける）
+      local vc zip_listing
+      zip_listing="$(/usr/bin/unzip -Z1 "$dir/$name")" || die "$name の一覧を読めない"
       for vc in vcruntime140.dll vcruntime140_1.dll msvcp140.dll; do
-        /usr/bin/unzip -l "$dir/$name" | grep -Eq "[[:space:]]pgsql/bin/$vc\$" || die "$name の pgsql/bin に $vc が無い"
+        grep -Fxq "pgsql/bin/$vc" <<<"$zip_listing" || die "$name の pgsql/bin に $vc が無い"
       done
     fi
     if [[ "$name" == ashiato-collector-windows-*-x86_64.zip ]]; then
