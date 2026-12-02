@@ -118,3 +118,17 @@ Critical・Important は無し。Minor 2 件。
 - 提案: 要るなら `scripts/verify-run` で今の HEAD の証跡を取り直す。gate が通るなら記録だけでよい
 - 処置: fixed evidence.jsonl —— `scripts/verify-run 1.1〜1.5 --change ch27-cross-spawn-upgrade` で今の HEAD（1b02e97e9。R5 の deep.md の commit）の証跡を取り直した。evidence.jsonl の 8〜13 行目に 6 行（1.2 は 2 本）、どれも PASS・`head` は HEAD の祖先。古い行は追記型の記録なので消さない
 - 判定: ADDRESSED（re-review 2 @497ee1f26f831bea8bf9a08e2fdfec533abc3e36）
+
+## final review（40d9a9c..bed2723）
+
+見た: SDD の final reviewer（`code-reviewer.md`）。review package `.superpowers/sdd/tasks/review-40d9a9c8d..bed272313.diff`（20 commit）。2 回目。
+R5・R6 の直しを独立に確かめた: deep.md 22 行目の旧番号 7 個は題で新番号と一致し、新番号はすべて HEAD の祖先。evidence.jsonl 8〜13 行目は PASS・`head`=1b02e97e9（HEAD の祖先）で、そこから HEAD までの差分は記録だけ。base から origin/main（caec66689）までの差分は `web/`・`osv-scanner.toml`・`tools/`・`.github/` に触れない。
+Task の ledger（`.superpowers/sdd/ch27-task-1/progress.md`・`task-1-findings.md`）はこの worktree に無く、deferred-minor・parked・⚠️ は確かめられない。
+deep.md 20 行目（Q1 の推奨）の「書き直すと evidence.jsonl の `head` がもう無い commit を指す」は、その後の rebase で書き直さなくても起きたが、問いを出した当時の記録で 22 行目が補っているので指摘にしない。
+Critical・Important は無し。Minor 1 件。
+
+## R7. R5 の「根拠」が名指しする deep.md の行番号が実在しない
+- 成果物: openspec/changes/ch27-cross-spawn-upgrade/review/code.md（R5 の「根拠」）
+- 根拠: R5 の根拠は「deep.md 143・147〜148 行目」を挙げるが、openspec/changes/ch27-cross-spawn-upgrade/deep.md は 22 行しか無い（`wc -l`）。旧番号 7bac122e3・ae9d39478 が出るのは 16・20・21 行目（`grep -n`）。処置と判定には影響しないが、後から記録を辿る人が該当箇所を見つけられない
+- kind: technical
+- 提案: R5 の根拠の行番号を「deep.md 16・20・21 行目」に直す（任意。処置・判定の行は変えない）
