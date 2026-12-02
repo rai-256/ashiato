@@ -1,0 +1,31 @@
+{
+  "status": "accepted",
+  "digest": "b0082b0b94fd7c0998379fd2f74b570ee44f671f6a54313ffc09d2160e8a4a51",
+  "head": "1857049395ef13a988bc5401ff616caec49ab477",
+  "answers": "deep-answers-1.txt",
+  "picked": "合意する",
+  "notes": [],
+  "at": "2026-12-02T23:22:38Z",
+  "minor_accepted": [
+    {
+      "id": "IMP-01",
+      "severity": "medium",
+      "title": "滞在の前後の位置と空白から、居た場所を推せる"
+    },
+    {
+      "id": "IMP-02",
+      "severity": "medium",
+      "title": "退避から戻すと、印が外れたことに気づけない"
+    },
+    {
+      "id": "IMP-03",
+      "severity": "medium",
+      "title": "更新で時刻が動いた位置は、次の作り直しまで印を持たない"
+    },
+    {
+      "id": "IMP-04",
+      "severity": "medium",
+      "title": "滞在の印を外す確認の文は、位置の印も一緒に外れることを示さない"
+    }
+  ]
+}
