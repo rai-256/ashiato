@@ -108,3 +108,31 @@
 指摘なし
 
 範囲外: 例外の表の 10 行（perl540・python312・tcl86t・libxslt）の DLL は差分の前から zip に無く、まっさらな Windows では拡張を読み込むときに PATH の先まで探す。読み込ませるには DB の superuser が要り、この差分は配布物の中身を変えていない（表は既存の欠けを記録しただけ）
+
+## /code-review（caec666..005820f）
+
+見た: Claude Code の組み込みの `/code-review`（4 件）。写しは scripts/code_review_record.py
+
+## R8. D1 makes `vc_runtime_dlls` in build.sh the one list of VC runtime DLLs, and docs/release.md tells people to add new VC runtime names only there. But several places still hard-code the same three names: the `check_artifacts` presence loop, `build.sh --self-test-vc-runtime` (both the fake CRT folder and `want`), `VC_FILES_LINE` in draft.sh, and `win_fixture`. Fix: build these lists from `vc_runtime_dlls`, or pull the names from one shared file.
+- 成果物: tools/release/check-artifacts.sh:341
+- 根拠: Someone follows docs/release.md and adds concrt140.dll to `vc_runtime_dlls`. `build.sh --self-test-vc-runtime` only creates three files in the fake CRT folder, so `bundle_vc_runtime` dies with 'VC の実行時の DLL が無い: …/concrt140.dll' and the package-linux self-test turns red. The `check_artifacts` loop keeps checking only the old three names. If a name is ever dropped from the array, that loop fails the build.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R9. The D7 check compares the licence list with the zip using `comm` on `printf '%s\n' "$listed"`. When either side is empty, that printf still emits one blank line, and `comm` reports the blank line as a difference. Fix: compare with `grep -v '^$'` on both inputs, or test for an empty side first and print a clear message such as 'files: の行が無い'.
+- 成果物: tools/release/check-artifacts.sh:126
+- 根拠: The notices file has the `== Microsoft Visual C++ Runtime` heading but no `files:` line, while the zip has the three DLLs. The check fails as it should, but the message after the colon is empty: 'zip に有る … 許諾の一覧に無い: ' is followed only by the three names, and in the reverse case only by a stray blank. When the zip has no VC DLLs and the list does, the message 'zip に無い' contains just a space instead of DLL names.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R10. The script runs with `set -o pipefail` and checks objdump with `objdump -i | grep -q pei-x86-64`. `grep -q` exits on the first match, so objdump can be killed by SIGPIPE while still writing. The pipeline then fails and the script stops with 'objdump が Windows の PE を読めない'. Fix: store the output in a variable before grepping, as the check_artifacts change in this same PR already does for unzip.
+- 成果物: tools/release/check-dll-imports.sh:297
+- 根拠: On a binutils build with many targets (`--enable-targets=all`, or mingw binutils), `objdump -i` prints more than one stdio buffer. grep exits after it sees pei-x86-64, objdump gets SIGPIPE (exit 141), and the CI package check fails intermittently even though objdump can read PE. With the local Ubuntu objdump (2.3KB of output) the race is unlikely.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R11. The stale-exception loop reads the exceptions file with `IFS=$'\t' read`, which keeps a trailing CR, but the awk lookup uses `tolower($2)` the same way. If the table has CRLF line endings (for example after editing on Windows), the DLL name is stored as `perl540.dll\r`. Every exception row is then reported as stale and the real imports are no longer exempted. Fix: strip `\r` when reading the table, in both the awk lookup and the read loop.
+- 成果物: tools/release/check-dll-imports.sh:342
+- 根拠: dll-import-exceptions.txt is saved with CRLF. The plperl.dll / perl540.dll row no longer matches in awk because `$2` ends in \r, so the real EDB zip fails with 'perl540.dll が … 無い'. The read loop also prints 'NG: 古くなった例外' for every row.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
