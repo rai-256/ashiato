@@ -1,11 +1,11 @@
 {
   "status": "accepted",
-  "digest": "de7d6a65e1ffd23cb68e2d5dc7f3127f052f26f9ae31171ad7e1a7173c818feb",
-  "head": "d07a5ba732c86f9c2b2a9048c42ed9ed884d2f72",
-  "answers": "deep-answers-1.txt",
+  "digest": "0ba128113a012992522be6bd3cc1fa65fe9b9eec1456b71cee9496faaa5b443e",
+  "head": "6493c6f524ccb26e024c8792622d4095715d49ad",
+  "answers": "deep-answers-3.txt",
   "picked": "合意する",
   "notes": [],
-  "at": "2026-12-03T14:08:52Z",
+  "at": "2026-12-03T23:37:43Z",
   "risk": {
     "automatic": "high",
     "decision": "kept"
