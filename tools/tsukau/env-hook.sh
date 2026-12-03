@@ -1703,7 +1703,8 @@ real_check_android() {
     box="$(readlink "/proc/$BOX_PID/ns/net")"
     [ -n "$emu" ] && [ "$(readlink "/proc/$emu/ns/net" 2>/dev/null)" = "$box" ] || { ng "回 $n: エミュレータ（$emu）が箱の網の名前空間にいない"; rc=1; }
     [ "$box" != "$(readlink /proc/$$/ns/net)" ] || { ng "回 $n: 箱が自分と同じ網の名前空間"; rc=1; }
-    links="$(box_other_links)"; [ -z "$links" ] || { ng "回 $n: 箱に loopback のほかの網がある: $links"; rc=1; }
+    links="$(box_other_links)" || { ng "回 $n: 箱の網（ip -o link）を読めない"; rc=1; }
+    [ -z "$links" ] || { ng "回 $n: 箱に loopback のほかの網がある: $links"; rc=1; }
     echo "箱の網: loopback だけ（回 $n）"
 
     # 端末に既定のネットワークが無く、ホストの loopback の別名の宛先に届かない（切る前に届いたことは up が確かめて ready を置いた）
@@ -1751,6 +1752,7 @@ for m in re.finditer(r"<node [^>]*?text=\"(Don.t allow|許可しない)\"[^>]*?b
     wait "$up_pid" 2>/dev/null || true
     [ "$rc" = 0 ] || return 1
   done
+  # 印は全部の確かめが通った後に、成功したときだけ出す（tasks.md 10.1 は「見る前」と書くが、real_check_pc と同じく、落ちた回に Scenario が通ったと読める印を残さないため）
   echo "== Scenario: 本物のエミュレータで、網を切ったまま APK が入ってサーバに届き、片付けで残らない"
   echo "== Scenario: 本物のエミュレータで、席の口で端末を操作できる"
 }
