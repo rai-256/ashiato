@@ -25,14 +25,14 @@
 
 ## Task 1: 凍結と送信契約の検査に、候補の番号を受ける `--candidate` を足す（D1・D2）
 
-- [ ] 1.1 `tools/check-released-migrations.sh --candidate <commit>` を足す（D2）。候補の commit をラベル付きとみなし、記録のタグ `v[0-9]*` のある全番号と HEAD のそれぞれと、移行の名前と中身（`.down.sql` を除く）を比べる。候補より前の番号（タグ `build-<番号>` の番号の順）の記録のタグにある移行が候補に無ければ落とす。
+- [x] 1.1 `tools/check-released-migrations.sh --candidate <commit>` を足す（D2）。候補の commit をラベル付きとみなし、記録のタグ `v[0-9]*` のある全番号と HEAD のそれぞれと、移行の名前と中身（`.down.sql` を除く）を比べる。候補より前の番号（タグ `build-<番号>` の番号の順）の記録のタグにある移行が候補に無ければ落とす。
   食い違えば移行の名前と相手（タグの名前か `HEAD`）を出す。候補の commit を取り出せない・浅い木は今と同じく落とす。引数なしの使い方は変えない。
   `--self-test` に印: `中身の違う移行を持つ古い番号には、ラベルを付けない`・`main の HEAD と移行が食い違う番号には、ラベルを付けない`・`移行がそろっている古い番号には、ラベルを付けられる`・`記録のタグは、配った移行の検査が配ったリリースとして数える`（注釈つきの `v0.2.5` で、今の引数なしの検査が落ちる）
   検証: `tools/check-released-migrations.sh --self-test` rc=0 / `tools/check-released-migrations.sh` rc=0
-- [ ] 1.2 `tools/check-contract-version.sh --candidate <commit>` を足す（record-envelope の ADDED）。候補の封筒の形の写しと送信契約の版を、記録のタグのある全番号と HEAD のそれぞれと比べ、番号の順で新しい側（HEAD は全番号より新しい）の版が、欄が変わったときに大きくなければ落とす。
+- [x] 1.2 `tools/check-contract-version.sh --candidate <commit>` を足す（record-envelope の ADDED）。候補の封筒の形の写しと送信契約の版を、記録のタグのある全番号と HEAD のそれぞれと比べ、番号の順で新しい側（HEAD は全番号より新しい）の版が、欄が変わったときに大きくなければ落とす。
   `--self-test` に印: `版を上げずに欄を変えた古い番号には、ラベルを付けない`・`main の HEAD と比べて版を上げずに欄が違う番号には、ラベルを付けない`・`欄も版もそろっている番号は、候補の検査を通る`・`候補の番号の写しを取り出せなければ、通さない`・`最初に記録のタグを打った番号で、送信契約の版 1 が閉じる`・`記録のタグは、送信契約の版の検査が配ったリリースとして数える`
   検証: `tools/check-contract-version.sh --self-test` rc=0 / `tools/check-contract-version.sh` rc=0
-- [ ] 1.3 `tools/check-satellite-contract.sh --self-test` に、注釈つきの記録のタグの注釈の日付を「最初に配った日」として読む試験を足す（本体は変えない。読み方が commit の日なら本体を直す）。印: `衛星の API の検査は、記録のタグの注釈の日付を最初に配った日として読む`
+- [x] 1.3 `tools/check-satellite-contract.sh --self-test` に、注釈つきの記録のタグの注釈の日付を「最初に配った日」として読む試験を足す（本体は変えない。読み方が commit の日なら本体を直す）。印: `衛星の API の検査は、記録のタグの注釈の日付を最初に配った日として読む`
   検証: `tools/check-satellite-contract.sh --self-test` rc=0
 
 ## Task 2: 配る物に入る依存だけの脆弱性の検査（D5）
