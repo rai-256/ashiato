@@ -124,12 +124,12 @@ test("ST38 録画: 衛星の承認の欄・承認待ちの帯・小節の畳み"
     await page.waitForTimeout(HOLD);
   });
 
-  await test.step("6. 承認済みの位置の読むを押すと、確認なしで取り消され、承認待ちに戻る", async () => {
+  await test.step("6. 承認済みの位置の読むを押すと、確認なしで取り消され、承認待ちには戻らない（見送ったものとして扱う）", async () => {
     const trip = card(page, TRIP);
     await sw(trip, "位置 読む").click();
     await expect(sw(trip, "位置 読む")).toHaveAttribute("aria-checked", "false");
     await expect(trip.getByTestId("approval-confirm")).toHaveCount(0);
-    await expect(trip.getByTestId("approvals-pending")).toHaveText("承認待ち 3");
+    await expect(trip.getByTestId("approvals-pending")).toHaveText("承認待ち 2");
     await page.waitForTimeout(HOLD);
   });
 
@@ -154,14 +154,14 @@ test("ST38 録画: 衛星の承認の欄・承認待ちの帯・小節の畳み"
     await page.waitForTimeout(HOLD * 2);
   });
 
-  await test.step("9. 旅行メモの見出しを Enter で畳むと切り替えは隠れ、見出しに「承認待ち 3」が残る。もう一度押すと開く", async () => {
+  await test.step("9. 旅行メモの見出しを Enter で畳むと切り替えは隠れ、見出しに「承認待ち 2」が残る。もう一度押すと開く", async () => {
     const trip = card(page, TRIP);
     await heading(page, TRIP).scrollIntoViewIfNeeded();
     await heading(page, TRIP).focus();
     await page.keyboard.press("Enter");
     for (const s of await trip.locator("[role=switch]").all()) await expect(s).toBeHidden();
     await expect(heading(page, TRIP)).toContainText("旅行メモ");
-    await expect(heading(page, TRIP).getByTestId("satellite-pending")).toHaveText("承認待ち 3");
+    await expect(heading(page, TRIP).getByTestId("satellite-pending")).toHaveText("承認待ち 2");
     await page.waitForTimeout(HOLD * 2);
     await heading(page, TRIP).click();
     await expect(sw(trip, "位置 読む")).toBeVisible();
