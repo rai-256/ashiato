@@ -257,6 +257,9 @@ mod source_acquisition_tests;
 pub mod sources;
 #[cfg(test)]
 mod sources_tests;
+/// マイアクティビティの製品名で種類を入れる（ST38 / design D3）。
+#[cfg(test)]
+mod st38_myactivity_tests;
 /// 種類の登録簿・論理ソースの種類・欄の表・最初の承認の移行（ST38 / design D1〜D6・D20）。
 #[cfg(test)]
 mod st38_registry_tests;
