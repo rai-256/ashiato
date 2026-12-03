@@ -17,7 +17,7 @@ CH21 の本物の Sandbox（まっさらな Windows 11、VC++ ランタイム未
 
 - `tools/release/build.sh`: VC ランタイムの同梱を 3 つ（`vcruntime140.dll`・`vcruntime140_1.dll`・`msvcp140.dll`）にする。許諾の一覧（`THIRD-PARTY-NOTICES.txt`）の `files:` の行も同じ 3 つを、同じ 1 つの名前の並びから書く（design D1）。VC ランタイムの注記を実物に合わせて直す（D8）
 - `tools/release/check-dll-imports.sh`（新しい）: zip の中の全部の exe・dll の読み込みの表（`objdump -p` の `DLL Name:`）を読み、読み込む DLL が「読む側から見える置き場の zip の中」か「Windows に入っている DLL の一覧」にあることを見る。無ければ、読む側と DLL の名前を示して落ちる。読み込みの表を読めない exe・dll は落とす。`--self-test` を持つ（D2〜D6）
-- `tools/release/windows-system-dlls.txt`（新しい）: Windows に入っている DLL の名前の一覧（D3）。`tools/release/dll-import-exceptions.txt`（新しい）: ashiato が使わない言語の拡張（Perl・Python・Tcl・XSLT の 10 個）が読む、zip に無い DLL の例外の表（D4）
+- `tools/release/windows-system-dlls.txt`（新しい）: Windows に入っている DLL の名前の一覧（D3）。`tools/release/dll-import-exceptions.txt`（新しい）: ashiato が使わない言語の拡張（Perl・Python・Tcl・XSLT の 10 個）と、PostgreSQL の試験の道具（`lib/pgxs/src/test/` の 3 つ）が読む、読む側から見える置き場に無い DLL の例外の表（D4）
 - `tools/release/fake-pe.py`（新しい）: 自己試験の偽の exe・dll（読み込みの表と、印の文字列を持つ小さな PE）を作る（D6）
 - `tools/release/check-artifacts.sh`: `check_windows_contents` の決め打ちの 2 つの名前の検査を、新しい検査の呼び出しと許諾の `files:` の行の突き合わせに替える。根の 3 つの exe が VC ランタイムを読まないことを見る今の検査は残す（D7）。自己試験の偽の zip（`win_fixture`）を、読み込みの表を持つ偽物にする
 - `tools/release/draft.sh`: 自己試験の偽の Windows の zip（2 か所）を、同じ偽物にする

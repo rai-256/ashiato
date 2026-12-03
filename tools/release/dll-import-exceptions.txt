@@ -10,3 +10,12 @@ pgsql/lib/jsonb_plpython3.dll	python312.dll	ashiato は使わない言語の拡�
 pgsql/lib/ltree_plpython3.dll	python312.dll	ashiato は使わない言語の拡張。EDB の zip にも言語の処理系は入っておらず、今も動かない
 pgsql/lib/pltcl.dll	tcl86t.dll	ashiato は使わない言語の拡張。EDB の zip にも言語の処理系は入っておらず、今も動かない
 pgsql/lib/pgxml.dll	libxslt.dll	ashiato は使わない言語の拡張。EDB の zip にも言語の処理系は入っておらず、今も動かない
+pgsql/lib/pgxs/src/test/isolation/isolationtester.exe	VCRUNTIME140.dll	PostgreSQL の拡張を作るときの試験の道具。ashiato は走らせない（2026-12-03 本人の決定）
+pgsql/lib/pgxs/src/test/isolation/isolationtester.exe	libintl-9.dll	PostgreSQL の拡張を作るときの試験の道具。ashiato は走らせない（2026-12-03 本人の決定）
+pgsql/lib/pgxs/src/test/isolation/isolationtester.exe	libpq.dll	PostgreSQL の拡張を作るときの試験の道具。ashiato は走らせない（2026-12-03 本人の決定）
+pgsql/lib/pgxs/src/test/isolation/pg_isolation_regress.exe	VCRUNTIME140.dll	PostgreSQL の拡張を作るときの試験の道具。ashiato は走らせない（2026-12-03 本人の決定）
+pgsql/lib/pgxs/src/test/isolation/pg_isolation_regress.exe	libintl-9.dll	PostgreSQL の拡張を作るときの試験の道具。ashiato は走らせない（2026-12-03 本人の決定）
+pgsql/lib/pgxs/src/test/isolation/pg_isolation_regress.exe	libpq.dll	PostgreSQL の拡張を作るときの試験の道具。ashiato は走らせない（2026-12-03 本人の決定）
+pgsql/lib/pgxs/src/test/regress/pg_regress.exe	VCRUNTIME140.dll	PostgreSQL の拡張を作るときの試験の道具。ashiato は走らせない（2026-12-03 本人の決定）
+pgsql/lib/pgxs/src/test/regress/pg_regress.exe	libintl-9.dll	PostgreSQL の拡張を作るときの試験の道具。ashiato は走らせない（2026-12-03 本人の決定）
+pgsql/lib/pgxs/src/test/regress/pg_regress.exe	libpq.dll	PostgreSQL の拡張を作るときの試験の道具。ashiato は走らせない（2026-12-03 本人の決定）

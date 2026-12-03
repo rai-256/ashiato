@@ -60,6 +60,8 @@ Q4 で「読み込みから要る名前だけを写す」が選ばれたら、�
 
 理由は「ashiato は使わない言語の拡張。EDB の zip にも言語の処理系は入っておらず、今も動かない」。例外は (場所, DLL) の組で効く。同じ DLL を表に無いファイルが読めば落ちる。
 
+**試験の道具も載せる（2026-12-03 本人の決定。Task 4.2 で本物の PostgreSQL 17.12-1 に当てて分かった）**: `slim` した `pgsql` には、拡張を作るときの試験の道具 `lib/pgxs/src/test/isolation/isolationtester.exe`・`lib/pgxs/src/test/isolation/pg_isolation_regress.exe`・`lib/pgxs/src/test/regress/pg_regress.exe` が残り、どれも `VCRUNTIME140.dll`・`libintl-9.dll`・`libpq.dll` を、読む側から見える置き場（exe と同じ置き場）に無いまま読む（DLL は `bin` にだけある）。ashiato はこれらを走らせないので、3 つ × 3 つの 9 組を理由「PostgreSQL の拡張を作るときの試験の道具。ashiato は走らせない」で表に載せる。`slim` で落とす案は `pgsql.sh` が範囲の外（ST30 と重なる）、検査を緩める案（zip の別の場所にあれば通す）は本物の欠けを見逃すので採らなかった。
+
 表の置き場は環境変数 `ASHIATO_DLL_IMPORT_EXCEPTIONS` で差し替えられる（無ければ `tools/release/dll-import-exceptions.txt`）。自己試験は本番の表の中身（`perl540.dll` など）に依らず、試験用の表（`pgsql/lib/plfake.dll`・`fakelang.dll`）で例外の規則を確かめる。PostgreSQL を上げて言語の処理系の版が変わっても、自己試験と Scenario は書き直さない（spec-review R6）。
 
 ### D5（仮）. 古くなった例外は、拡張が zip にあるときだけ落とす
