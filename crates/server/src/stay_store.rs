@@ -987,6 +987,50 @@ pub(crate) fn item_located_sql(alias: &str) -> String {
     )
 }
 
+/// 「その時間の位置」の範囲（design D28（仮））。滞在を消す・滞在に印を付ける・印を外すが同じものを使う。
+///
+/// 滞在を作った元の位置のソース ∪ 書庫の位置の論理ソースを、点で見るものと区間で見るものに分け、
+/// 位置を持つ書庫の項目（マイアクティビティ・YouTube・Chrome）の論理ソースを点の側へ足したもの。
+pub(crate) struct LocationScope {
+    pub(crate) points: Vec<String>,
+    pub(crate) intervals: Vec<String>,
+}
+
+impl LocationScope {
+    /// 利用者の今の基準から範囲を組む。
+    pub(crate) async fn of_user(
+        ex: &mut sqlx::PgConnection,
+        user: uuid::Uuid,
+    ) -> sqlx::Result<Self> {
+        let base = current_criteria(&mut *ex, user)
+            .await?
+            .unwrap_or_else(Criteria::default_values)
+            .sources;
+        // 基準のソース ∪ 書庫の位置の論理ソース（design D22）。滞在の判定の入力は変えない。
+        let all = with_archive_sources(&base);
+        // 点の側は始まりの時刻の上下限で索引を効かせる（R73）。
+        let (mut points, intervals) = split_by_span(&all);
+        // 位置を持つ項目（マイアクティビティ・YouTube・Chrome）も対象（design D22-b / D22-d。持たない項目は `located` で外れる）
+        points.extend(item_sources(&mut *ex).await?);
+        Ok(Self { points, intervals })
+    }
+
+    /// 時間帯 `[start, end]`（SQL の式）に入る位置の記録の条件。束縛は `points` と `intervals`（文字列の配列）の 2 つ。
+    pub(crate) fn within_sql(
+        alias: &str,
+        points: &str,
+        intervals: &str,
+        start: &str,
+        end: &str,
+    ) -> String {
+        format!(
+            "{} AND {}",
+            overlaps_erased_sql(alias, points, intervals, start, end),
+            item_located_sql(alias)
+        )
+    }
+}
+
 /// 消す側の論理ソースの集合を、点で見るもの（基準のソースと点のソース）と区間で見るもの
 /// （`archive::INTERVAL_SOURCES`）に分ける（`overlaps_erased_sql` の 2 つの束縛）。
 pub(crate) fn split_by_span(sources: &[String]) -> (Vec<String>, Vec<String>) {

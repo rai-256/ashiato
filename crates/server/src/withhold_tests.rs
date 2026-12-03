@@ -921,3 +921,257 @@ mod feeling {
         }
     }
 }
+
+// ================================================================ Task 3: 滞在の印はその時間の位置へ広がる
+
+mod stay {
+    use crate::deletion_tests::{put_event, put_stay, t};
+    use crate::{deletion, testdb, withhold};
+    use sqlx::PgPool;
+    use std::collections::BTreeSet;
+    use uuid::Uuid;
+
+    const DAY: &str = "2026-10-01";
+
+    fn at(hm: &str) -> String {
+        format!("{DAY}T{hm}:00+09:00")
+    }
+
+    async fn stay_of(pool: &PgPool, user: Uuid) -> Uuid {
+        put_stay(pool, user, &at("10:00"), &at("11:00")).await
+    }
+
+    /// 書庫の 1 行（区間の位置・位置の欄を持つ項目・持たない項目）。
+    async fn put_raw(pool: &PgPool, user: Uuid, source: &str, time: &str, raw: &str) -> Uuid {
+        let id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO core.event
+               (id, user_id, logical_source, device_id, origin, event_time,
+                tz_offset_min, tz_id, schema_version, content_hash, raw, payload)
+             VALUES ($1,$2,$3,'test','collected',$4,540,'Asia/Tokyo',1,$5,$6,$7::jsonb)",
+        )
+        .bind(id)
+        .bind(user)
+        .bind(source)
+        .bind(t(time))
+        .bind(id.to_string())
+        .bind(raw)
+        .bind(raw)
+        .execute(pool)
+        .await
+        .unwrap();
+        id
+    }
+
+    async fn mark(pool: &PgPool, id: Uuid) -> Option<String> {
+        super::mark_of(pool, id).await.1
+    }
+
+    async fn ledger(pool: &PgPool, id: Uuid) -> Vec<(String, String)> {
+        sqlx::query_as(
+            "SELECT action, mark FROM core.withhold_ledger WHERE event_id = $1 ORDER BY seq",
+        )
+        .bind(id)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    async fn marked_ids(pool: &PgPool, user: Uuid) -> BTreeSet<Uuid> {
+        sqlx::query_scalar(
+            "SELECT id FROM core.event WHERE user_id = $1 AND withheld_at IS NOT NULL",
+        )
+        .bind(user)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .collect()
+    }
+
+    // Scenario: 滞在に印を付けるとその時間の位置も印を持つ
+    #[tokio::test]
+    async fn st24_stay_withhold_marks_the_locations_of_that_time() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        let stay = stay_of(&pool, user).await;
+        let a = put_event(&pool, user, "c01-location", t(&at("10:00"))).await;
+        let b = put_event(&pool, user, "c01-location", t(&at("10:59"))).await;
+        let n = withhold::withhold(&pool, stay, None).await.unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(mark(&pool, stay).await.as_deref(), Some("user"));
+        for id in [a, b] {
+            assert_eq!(mark(&pool, id).await.as_deref(), Some("user:span"));
+            assert_eq!(
+                ledger(&pool, id).await,
+                vec![("withhold".into(), "user:span".into())]
+            );
+        }
+        let spans: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM core.withhold_span WHERE stay_id = $1 AND released_at IS NULL",
+        )
+        .bind(stay)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(spans, 1);
+    }
+
+    // Scenario: 滞在の印は書庫の位置と位置の欄を持つ書庫の項目にも付く
+    #[tokio::test]
+    async fn st24_stay_withhold_reaches_archive_locations_and_located_items() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        let stay = stay_of(&pool, user).await;
+        let visit = put_raw(
+            &pool,
+            user,
+            "c03-timeline-visit",
+            &at("10:20"),
+            &format!(r#"{{"end_time":"{}"}}"#, t(&at("10:40")).to_rfc3339()),
+        )
+        .await;
+        let located = put_raw(
+            &pool,
+            user,
+            "c03-youtube-watch",
+            &at("10:30"),
+            r#"{"locationInfos":[{"name":"x"}]}"#,
+        )
+        .await;
+        let plain = put_raw(&pool, user, "c03-youtube-watch", &at("10:31"), "{}").await;
+        withhold::withhold(&pool, stay, None).await.unwrap();
+        assert_eq!(mark(&pool, visit).await.as_deref(), Some("user:span"));
+        assert_eq!(mark(&pool, located).await.as_deref(), Some("user:span"));
+        assert_eq!(mark(&pool, plain).await, None);
+    }
+
+    // Scenario: 滞在の印の範囲は滞在を消す範囲と同じ
+    #[tokio::test]
+    async fn st24_stay_withhold_scope_equals_the_erase_scope() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        let stay = stay_of(&pool, user).await;
+        put_event(&pool, user, "c01-location", t(&at("10:10"))).await;
+        put_event(&pool, user, "c01-location", t(&at("09:59"))).await;
+        put_event(&pool, user, "c02-window", t(&at("10:15"))).await;
+        put_raw(
+            &pool,
+            user,
+            "c03-timeline-visit",
+            &at("10:20"),
+            &format!(r#"{{"end_time":"{}"}}"#, t(&at("10:40")).to_rfc3339()),
+        )
+        .await;
+        put_raw(
+            &pool,
+            user,
+            "c03-youtube-watch",
+            &at("10:30"),
+            r#"{"locationInfos":[1]}"#,
+        )
+        .await;
+        put_raw(&pool, user, "c03-youtube-watch", &at("10:31"), "{}").await;
+        withhold::withhold(&pool, stay, None).await.unwrap();
+        let mut marked = marked_ids(&pool, user).await;
+        marked.remove(&stay);
+        assert_eq!(withhold::release(&pool, stay, None).await.unwrap(), 1);
+        assert!(marked_ids(&pool, user).await.is_empty());
+        deletion::erase(&pool, stay, None).await.unwrap();
+        let erased: BTreeSet<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM core.event WHERE user_id = $1 AND deleted_by = 'user:cascade'",
+        )
+        .bind(user)
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .collect();
+        assert_eq!(marked.len(), 3);
+        assert_eq!(marked, erased);
+    }
+
+    // Scenario: 滞在の時間の外の位置には滞在の印が付かない
+    #[tokio::test]
+    async fn st24_stay_withhold_leaves_locations_outside_the_time() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        let stay = stay_of(&pool, user).await;
+        let before = put_event(&pool, user, "c01-location", t(&at("09:59"))).await;
+        let after = put_event(&pool, user, "c01-location", t(&at("11:01"))).await;
+        withhold::withhold(&pool, stay, None).await.unwrap();
+        assert_eq!(mark(&pool, before).await, None);
+        assert_eq!(mark(&pool, after).await, None);
+    }
+
+    // Scenario: 同じ時間の PC のウィンドウの記録には滞在の印が付かない
+    #[tokio::test]
+    async fn st24_stay_withhold_leaves_pc_windows_of_the_same_time() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        let stay = stay_of(&pool, user).await;
+        let window = put_event(&pool, user, "c02-window", t(&at("10:30"))).await;
+        withhold::withhold(&pool, stay, None).await.unwrap();
+        assert_eq!(mark(&pool, window).await, None);
+    }
+
+    // Scenario: 滞在の印を外すとその時間の位置の印も外れる
+    #[tokio::test]
+    async fn st24_stay_release_clears_the_locations_too() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        let stay = stay_of(&pool, user).await;
+        let loc = put_event(&pool, user, "c01-location", t(&at("10:30"))).await;
+        withhold::withhold(&pool, stay, None).await.unwrap();
+        let n = withhold::release(&pool, stay, None).await.unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(mark(&pool, stay).await, None);
+        assert_eq!(mark(&pool, loc).await, None);
+        assert_eq!(
+            ledger(&pool, loc).await,
+            vec![
+                ("withhold".into(), "user:span".into()),
+                ("release".into(), "user:span".into())
+            ]
+        );
+        let released: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM core.withhold_span WHERE stay_id = $1 AND released_at IS NOT NULL",
+        )
+        .bind(stay)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(released, 1);
+    }
+
+    // Scenario: 1 件で付けた位置の印は滞在の印を外しても残る
+    #[tokio::test]
+    async fn st24_stay_release_keeps_the_mark_set_on_one_location() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        let stay = stay_of(&pool, user).await;
+        let own = put_event(&pool, user, "c01-location", t(&at("10:30"))).await;
+        let other = put_event(&pool, user, "c01-location", t(&at("10:31"))).await;
+        withhold::withhold(&pool, own, None).await.unwrap();
+        withhold::withhold(&pool, stay, None).await.unwrap();
+        withhold::release(&pool, stay, None).await.unwrap();
+        assert_eq!(mark(&pool, own).await.as_deref(), Some("user"));
+        assert_eq!(mark(&pool, other).await, None);
+    }
+
+    // 重なる時間帯の一方を外しても、ほかの有効な時間帯に入る位置の印は残る（D18（仮））。
+    #[tokio::test]
+    async fn st24_stay_release_keeps_locations_inside_another_active_span() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        let first = put_stay(&pool, user, &at("10:00"), &at("11:00")).await;
+        let second = put_stay(&pool, user, &at("10:30"), &at("11:30")).await;
+        let shared = put_event(&pool, user, "c01-location", t(&at("10:45"))).await;
+        let only_first = put_event(&pool, user, "c01-location", t(&at("10:10"))).await;
+        withhold::withhold(&pool, first, None).await.unwrap();
+        withhold::withhold(&pool, second, None).await.unwrap();
+        withhold::release(&pool, first, None).await.unwrap();
+        assert_eq!(mark(&pool, shared).await.as_deref(), Some("user:span"));
+        assert_eq!(mark(&pool, only_first).await, None);
+    }
+}

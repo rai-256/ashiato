@@ -3,7 +3,7 @@
 //!
 //! 今の状態は `core.event` の `withheld_at` / `withheld_by`、経緯は追記のみの `core.withhold_ledger`。
 //! 印の列と台帳の行は 1 つのトランザクションで書く。4 段階の感度（`sensitivity`）は見ない・変えない（D1）。
-//! 滞在の時間帯（`core.withhold_span`）で付く印は後続の Task が持つ。ここでは滞在も 1 件として扱う。
+//! 滞在に付けると、その時間帯（`core.withhold_span`）の位置にも `'user:span'` の印が付く（D13・D28（仮））。作り直し・後から届いた記録の印は後続の Task が持つ。
 
 use axum::{extract::State, http::HeaderMap, http::StatusCode, Json};
 use serde::{Deserialize, Serialize};
@@ -108,19 +108,124 @@ async fn ledger(
     action: &str,
     mark: &str,
 ) -> sqlx::Result<()> {
+    ledger_for_span(tx, id, user, source, action, mark, None).await
+}
+
+/// 滞在の時間帯から付けた・外した行には、時間帯の識別子も台帳に残す。
+async fn ledger_for_span(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    user: Uuid,
+    source: &str,
+    action: &str,
+    mark: &str,
+    span: Option<Uuid>,
+) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT INTO core.withhold_ledger
-           (event_id, user_id, logical_source, action, mark, server_version)
-         VALUES ($1,$2,$3,$4,$5,$6)",
+           (event_id, user_id, logical_source, action, mark, span_id, server_version)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)",
     )
     .bind(id)
     .bind(user)
     .bind(source)
     .bind(action)
     .bind(mark)
+    .bind(span)
     .bind(crate::BUILD_STAMP)
     .execute(&mut **tx)
     .await?;
+    Ok(())
+}
+
+/// 滞在を指したときの時間帯の印。滞在の時間を「印の時間帯」として持ち、その時間の位置（滞在を消す範囲と同じ。
+/// `stay_store::LocationScope`。D13・D28（仮））に `'user:span'` の印を付けて台帳に積む。
+/// すでに印のある行（1 件で付けた印・ほかの時間帯の印）は触らない。
+async fn spread_to_span(
+    tx: &mut Transaction<'_, Postgres>,
+    stay: &Target,
+    stay_id: Uuid,
+    action: &str,
+) -> sqlx::Result<()> {
+    let (start, end) = stay_store::span_of(stay.event_time, &stay.payload);
+    let span: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.withhold_span (user_id, stay_id, start_at, end_at)
+         VALUES ($1,$2,$3,$4) RETURNING id",
+    )
+    .bind(stay.user_id)
+    .bind(stay_id)
+    .bind(start)
+    .bind(end)
+    .fetch_one(&mut **tx)
+    .await?;
+    let scope = stay_store::LocationScope::of_user(tx, stay.user_id).await?;
+    let within = stay_store::LocationScope::within_sql("core.event", "$2", "$3", "$4", "$5");
+    let marked: Vec<(Uuid, String)> = sqlx::query_as(&format!(
+        "UPDATE core.event SET withheld_at = now(), withheld_by = '{MARK_SPAN}'
+          WHERE user_id = $1 AND {within} AND withheld_at IS NULL AND id <> $6
+          RETURNING id, logical_source"
+    ))
+    .bind(stay.user_id)
+    .bind(&scope.points)
+    .bind(&scope.intervals)
+    .bind(start)
+    .bind(end)
+    .bind(stay_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    for (id, source) in marked {
+        ledger_for_span(tx, id, stay.user_id, &source, action, MARK_SPAN, Some(span)).await?;
+    }
+    Ok(())
+}
+
+/// 滞在の印を外すとき、その滞在の有効な時間帯を外し、その時間帯から付いた位置の印を外す。
+/// ほかの有効な時間帯にも入る行と、1 件で付けた行（`'user'`）は外さない（D18（仮））。
+async fn release_spans(
+    tx: &mut Transaction<'_, Postgres>,
+    user: Uuid,
+    stay_id: Uuid,
+) -> sqlx::Result<()> {
+    let spans: Vec<(
+        Uuid,
+        chrono::DateTime<chrono::Utc>,
+        chrono::DateTime<chrono::Utc>,
+    )> = sqlx::query_as(
+        "UPDATE core.withhold_span SET released_at = now()
+              WHERE user_id = $1 AND stay_id = $2 AND released_at IS NULL
+              RETURNING id, start_at, end_at",
+    )
+    .bind(user)
+    .bind(stay_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    if spans.is_empty() {
+        return Ok(());
+    }
+    let scope = stay_store::LocationScope::of_user(tx, user).await?;
+    let in_span = stay_store::LocationScope::within_sql("core.event", "$2", "$3", "$4", "$5");
+    let in_other =
+        stay_store::LocationScope::within_sql("core.event", "$2", "$3", "s.start_at", "s.end_at");
+    for (span, start, end) in spans {
+        let freed: Vec<(Uuid, String)> = sqlx::query_as(&format!(
+            "UPDATE core.event SET withheld_at = NULL, withheld_by = NULL
+              WHERE user_id = $1 AND {in_span} AND withheld_by = '{MARK_SPAN}'
+                AND NOT EXISTS (
+                  SELECT 1 FROM core.withhold_span s
+                   WHERE s.user_id = $1 AND s.released_at IS NULL AND {in_other})
+              RETURNING id, logical_source"
+        ))
+        .bind(user)
+        .bind(&scope.points)
+        .bind(&scope.intervals)
+        .bind(start)
+        .bind(end)
+        .fetch_all(&mut **tx)
+        .await?;
+        for (id, source) in freed {
+            ledger_for_span(tx, id, user, &source, RELEASE, MARK_SPAN, Some(span)).await?;
+        }
+    }
     Ok(())
 }
 
@@ -162,6 +267,9 @@ pub(crate) async fn withhold_with_action(
             )
             .await?;
             own = 1;
+            if row.logical_source == "s01-stay" {
+                spread_to_span(&mut tx, &row, id, action).await?;
+            }
         }
         // 時間帯の印に 1 件の印を重ねる（D21）。付けた時刻は動かさない。滞在なら、その時間を新しい時間帯として持つ。
         Some(MARK_SPAN) => {
@@ -180,17 +288,7 @@ pub(crate) async fn withhold_with_action(
             )
             .await?;
             if row.logical_source == "s01-stay" {
-                let (start, end) = stay_store::span_of(row.event_time, &row.payload);
-                sqlx::query(
-                    "INSERT INTO core.withhold_span (user_id, stay_id, start_at, end_at)
-                     VALUES ($1,$2,$3,$4)",
-                )
-                .bind(row.user_id)
-                .bind(id)
-                .bind(start)
-                .bind(end)
-                .execute(&mut *tx)
-                .await?;
+                spread_to_span(&mut tx, &row, id, action).await?;
             }
         }
         Some(_) => {}
@@ -275,6 +373,9 @@ pub async fn release(
                 MARK_USER,
             )
             .await?;
+        }
+        if row.logical_source == "s01-stay" && row.withheld_by.as_deref() == Some(MARK_USER) {
+            release_spans(&mut tx, row.user_id, id).await?;
         }
     }
     tx.commit().await?;
