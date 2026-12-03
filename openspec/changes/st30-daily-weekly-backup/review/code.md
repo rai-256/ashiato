@@ -91,6 +91,7 @@ HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始め
 - 処置: rejected: 終わりの条件（CI 待ち）は `[x]` でなく merge gate が見る。tasks.md 10.1・12.1 は検証の 3 つ（`--self-test`・`check-ng-observations.sh`・`check_scenarios.py` ほか）と「**終わりの条件（CI 待ち）**」を分けて書き、`[x]` は前者の Task gate でグラフが付ける。後者は PR を開いた後の `merge_gate.sh`（「head を main に追従 → その head の CI」。`.harness2/docs/flow-gates.md` の表）と `auto_merge.py`（「いまの head の CI が全部緑」）が見る。この branch は `crates/` を変えるので `ci.yml` の changes の判定（:59 `has '^(crates/|Cargo\.)…'` → `windows=true`）で job `install-windows`（:639〜642）が PR で走り、記録の `== Scenario:` と `--list` の突き合わせ（:696〜700）が落ちれば CI が赤で merge されない。PR がまだ無い（push・PR はこの後のグラフの publish）ので未実行なのは正常。成果物を変えずに直す余地が無い
 - 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 - 判定: ADDRESSED（re-review 5 @37fe2edf1aa9b7b96d8b0b2a7ba165521db9460e）
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## R6. Q5 の答え「サーバの状態に残すだけ（画面と通知は後の Story）」の「後の Story」が無い。バックアップが失敗し続けても本人が気づく道が、どの Story にも無い
 - 成果物: deep.md Q5 / design.md D16 / docs/stories/ / docs/handoff/
@@ -145,6 +146,7 @@ HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始め
 - 処置: rejected: 選び直すたびに新しい印にして、前の印の組を数えず・消さないのは本文どおりの仕様（Q8 の答えを受けた design D34（仮）「前に使ったフォルダを選び直しても新しい印。D36（仮）」・D36（仮）「前に使ったフォルダを選び直しても `backup-dir` は新しい印を置くので、選び直す前の組には触らない（review/spec.md R24）」・distribution spec:77「新しい印（`place.json`。選ぶたびに新しく作る）」と Scenario「前に使ったフォルダを選び直すと、印は新しくなり、前の組は残る」（:139）・data-durability spec:484 と Scenario「同じフォルダを選び直す前の組は、保持で消えない」（:580）、第 2 回 Q10 で本人が選んだ D38 の「残っている組は今の印を持つ組だけ」）。試験 `st30_backupdir_each_selection_makes_a_new_mark` と `st30_place_sets_of_an_older_mark_survive_reselection` が固定している。前の組が残って空きを食う費用は D36（仮）の代償と反転条件（「片付けずに困ると分かったら、`backup-dir` に前の置き場の組を消す口を足す」）に書いてあり、出力も前の組を消さないことを示す。印を引き継ぐと、選び直した時点で前の組がその置き場の鎖と保持の対象に戻り、仕様が守る「選び直す前の組には触らない」が崩れる
 - 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 - 判定: ADDRESSED（re-review 4 @ff0ae0304b2f51963d9c352f9dad4a860f66a44a）
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## R9. If selecting a folder fails after the mark is written, a folder that was already selected stops working. `write_place_mark` deletes and rewrites `place.json` with the new id before `write_settings` runs. If `write_settings` then fails, `cleanup_steps` only removes the mark when the folder was created in this run, so the old place keeps the new id while the settings keep the old id. Fix: write the mark to a temporary name and rename it only after the settings are saved, or restore the previous `place.json` on failure.
 - 成果物: crates/installer/src/main.rs:3357
@@ -154,6 +156,7 @@ HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始め
 - 処置: fixed D47
 - 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 - 判定: ADDRESSED（re-review 4 @ff0ae0304b2f51963d9c352f9dad4a860f66a44a）
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## R10. One file with a non-UTF-8 name in the media or archive-copy folder makes every daily backup fail. `walk` returns an `InvalidData` error for the whole tree, and both `ensure_room`/`unshared_bytes` and `copy_files` turn that into `MediaCopyFailed`. The DB copy is thrown away too, and this repeats every day. Fix: skip such entries and count them (like `skipped_links`), or encode the name losslessly, instead of failing the whole round.
 - 成果物: crates/server/src/backup/files.rs:305
@@ -258,6 +261,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 判定: ADDRESSED（re-review 3 @ac003ad9af4b1252603816b5241fc80e5c7935b5）
 - 判定: ADDRESSED（re-review 4 @ff0ae0304b2f51963d9c352f9dad4a860f66a44a）
 - 判定: ADDRESSED（re-review 5 @37fe2edf1aa9b7b96d8b0b2a7ba165521db9460e）
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## R16. 記録を失い置き場も読み切れない回の見送り（D53 の 1 つ目）を、どの試験も固定していない。外すと進む前の組が全部消えるのに `st30_` は全部通る
 - 成果物: crates/server/src/st30_tests.rs / crates/server/src/backup/run.rs / design.md D53
@@ -271,6 +275,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 判定: ADDRESSED（re-review 3 @ac003ad9af4b1252603816b5241fc80e5c7935b5）
 - 判定: ADDRESSED（re-review 4 @ff0ae0304b2f51963d9c352f9dad4a860f66a44a）
 - 判定: ADDRESSED（re-review 5 @37fe2edf1aa9b7b96d8b0b2a7ba165521db9460e）
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## R17. 本人の Q3（変わらない原本は前の週と共有する）を、製品の組み立てで固定する試験が無い。ハードリンクを必ず失敗させても `st30_` は全部通る
 - 成果物: crates/server/src/backup/run.rs / crates/server/src/st30_tests.rs / tools/backup-roundtrip.sh
@@ -285,6 +290,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 判定: ADDRESSED（re-review 3 @ac003ad9af4b1252603816b5241fc80e5c7935b5）
 - 判定: ADDRESSED（re-review 4 @ff0ae0304b2f51963d9c352f9dad4a860f66a44a）
 - 判定: ADDRESSED（re-review 5 @37fe2edf1aa9b7b96d8b0b2a7ba165521db9460e）
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## R18. `st30_sched_backup_waits_for_the_rewrite` が揺れる。本体の HEAD のまま `st30_` を 8 回走らせて 3 回落ちた（13.1 の検証と CI が落ちる）
 - 成果物: crates/server/src/st30_tests.rs
@@ -299,6 +305,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 判定: ADDRESSED（re-review 3 @ac003ad9af4b1252603816b5241fc80e5c7935b5）
 - 判定: ADDRESSED（re-review 4 @ff0ae0304b2f51963d9c352f9dad4a860f66a44a）
 - 判定: ADDRESSED（re-review 5 @37fe2edf1aa9b7b96d8b0b2a7ba165521db9460e）
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## R19. R9・R11 の直し（断るときに前の印を戻す・写す元と重なる置き場を断る）は、`main.rs` の呼び出しを無効にしても試験も Windows 向け clippy も通る
 - 成果物: crates/installer/src/main.rs / crates/installer/src/backup_dir.rs / tools/release/backup-install.sh
@@ -310,6 +317,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 - 判定: ADDRESSED（re-review 4 @ff0ae0304b2f51963d9c352f9dad4a860f66a44a）
 - 判定: ADDRESSED（re-review 5 @37fe2edf1aa9b7b96d8b0b2a7ba165521db9460e）
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## R20. `check-scheduled-clock.sh` は、バックアップの `*.rs` が 1 つも無くても「OK」で rc=0 になる
 - 成果物: tools/check-scheduled-clock.sh
@@ -353,6 +361,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 - 判定: ADDRESSED（re-review 4 @ff0ae0304b2f51963d9c352f9dad4a860f66a44a）
 - 判定: ADDRESSED（re-review 5 @37fe2edf1aa9b7b96d8b0b2a7ba165521db9460e）
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## R22. 置き場を替えると、元の置き場の書きかけの組（DB 全体と原本の写し）がいつまでも残る。後で本文ごと消した記録も、30 日の保持の外でそこに残る
 - 成果物: crates/server/src/backup/run.rs（`take`・`clean_leftovers`・`retention`）・design D46（仮）
@@ -367,6 +376,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 - 判定: ADDRESSED（re-review 4 @ff0ae0304b2f51963d9c352f9dad4a860f66a44a）
 - 判定: ADDRESSED（re-review 5 @37fe2edf1aa9b7b96d8b0b2a7ba165521db9460e）
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## /code-review（4de6689..4985d57）
 
@@ -381,6 +391,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 - 判定: ADDRESSED（re-review 4 @ff0ae0304b2f51963d9c352f9dad4a860f66a44a）
 - 判定: ADDRESSED（re-review 5 @37fe2edf1aa9b7b96d8b0b2a7ba165521db9460e）
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## R24. The server reads and parses every set's full manifest every 60 seconds, all day. `survey` calls `sets_in` for each place on each review, before it knows whether a backup is due. Each manifest lists every original with its path and SHA-256. Fix: return early when it is not yet due or already done today using `status.json`, or keep a small header file per set and cache the scan by directory mtime.
 - 成果物: crates/server/src/backup/mod.rs:136
@@ -410,6 +421,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 - 判定: ADDRESSED（re-review 4 @ff0ae0304b2f51963d9c352f9dad4a860f66a44a）
 - 判定: ADDRESSED（re-review 5 @37fe2edf1aa9b7b96d8b0b2a7ba165521db9460e）
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## R27. A refused `backup-dir` leaves a folder that the next attempt trusts, even with another user's files in it. `write_place_mark` checks for emptiness only when this run created `sets`. After a refusal, `cleanup_steps` cannot remove a non-empty folder, and `Replace` has already made Administrators its owner. The server then adopts any `<set name>.part` inside it (`clean_leftovers`/`prepare_part`). Fix: accept an existing `sets` only if it is empty or holds a regular `place.json`, and do not adopt leftovers (or follow a linked `media`/`archive-copy`) that the server did not create. Already recorded as R21.
 - 成果物: crates/installer/src/main.rs:3401
@@ -419,6 +431,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 処置: fixed D54 仮
 - 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 - 判定: ADDRESSED（re-review 4 @ff0ae0304b2f51963d9c352f9dad4a860f66a44a）
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## R28. A half-written set in the place not currently being written to is never removed. `take` cleans leftovers only from `scan_place(target)`, and `retention` deletes only sets that have a manifest. Fix: also clean leftovers in the other readable place (the default place whenever writing to the chosen one), and adopt only from the target. Already recorded as R22.
 - 成果物: crates/server/src/backup/run.rs:904
@@ -429,6 +442,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 - 判定: ADDRESSED（re-review 4 @ff0ae0304b2f51963d9c352f9dad4a860f66a44a）
 - 判定: ADDRESSED（re-review 5 @37fe2edf1aa9b7b96d8b0b2a7ba165521db9460e）
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## R29. If the installer stops between creating the default sets folder and running `takeown`, the folder stays owned by the installing user permanently. `ensure_backup_sets` runs `acl.own` only when this call created the folder, so a re-run sees AlreadyExists and skips it. Fix: run the ownership step every time (it is idempotent), or check the owner when the folder already exists.
 - 成果物: crates/installer/src/main.rs:799
@@ -438,6 +452,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 処置: fixed D19
 - 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 - 判定: ADDRESSED（re-review 4 @ff0ae0304b2f51963d9c352f9dad4a860f66a44a）
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## R30. `backup-dir` can leave the server stopped after it has already saved the new folder. `temporary.finish(trace)?` runs after the server is stopped and the settings are written, and an error there returns before `ensure_running`. The restart-on-error branch covers only the earlier steps. Fix: always try `ensure_running` first, then report the `finish` error.
 - 成果物: crates/installer/src/main.rs:3510
@@ -447,6 +462,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 処置: fixed D47
 - 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 - 判定: ADDRESSED（re-review 4 @ff0ae0304b2f51963d9c352f9dad4a860f66a44a）
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## R31. Each `GET /backup-status` request walks every file of every retained set and parses every manifest. `count_place` calls `scan_place` and then `tree_bytes` for each set, with no caching and no limit on concurrent requests. Fix: record each set's size in its manifest or in status.json when it is taken, and sum those values.
 - 成果物: crates/server/src/backup/status.rs:157
@@ -489,6 +505,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 処置: fixed D58 仮
 - 判定: ADDRESSED（re-review 4 @ff0ae0304b2f51963d9c352f9dad4a860f66a44a）
 - 判定: ADDRESSED（re-review 5 @37fe2edf1aa9b7b96d8b0b2a7ba165521db9460e）
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## R35. 「戻した」印を、`extend_floor` を状態の記録に書き終える前に消すので、記録を書けない・その間に落ちると、戻す前の鎖に増分を積みうる（Important）
 - 成果物: crates/server/src/backup/run.rs（`run_to`）
@@ -498,6 +515,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 処置: fixed D46
 - 判定: ADDRESSED（re-review 4 @ff0ae0304b2f51963d9c352f9dad4a860f66a44a）
 - 判定: ADDRESSED（re-review 5 @37fe2edf1aa9b7b96d8b0b2a7ba165521db9460e）
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## R36. 目録が一時的に「無い」と読めた取れた組を、同じ回で書きかけとして消す（Minor）
 - 成果物: crates/server/src/backup/run.rs（`scan_sets`・`clean_leftovers`）
@@ -507,6 +525,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 処置: fixed D46
 - 判定: ADDRESSED（re-review 4 @ff0ae0304b2f51963d9c352f9dad4a860f66a44a）
 - 判定: ADDRESSED（re-review 5 @37fe2edf1aa9b7b96d8b0b2a7ba165521db9460e）
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## R37. `backup-dir` は設定にリンクを解く前の場所を書く。権限と印を付けた場所と違い、Windows では別のドライブの空きを測る（Minor。Task 12 F1 の持ち越し）
 - 成果物: crates/installer/src/main.rs・crates/installer/src/backup_dir.rs
@@ -515,6 +534,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 提案: 設定と出力に `resolved()` を書くか、渡した場所と違えば断る
 - 処置: fixed D47
 - 判定: ADDRESSED（re-review 4 @ff0ae0304b2f51963d9c352f9dad4a860f66a44a）
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## R38. Scenario の印がある試験 2 本が、その主張を確かめていない（Minor。Task 4 F1・Task 11 F2 の持ち越し）
 - 成果物: crates/server/src/st30_tests.rs
@@ -524,6 +544,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 処置: fixed 4.1
 - 判定: ADDRESSED（re-review 4 @ff0ae0304b2f51963d9c352f9dad4a860f66a44a）
 - 判定: ADDRESSED（re-review 5 @37fe2edf1aa9b7b96d8b0b2a7ba165521db9460e）
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## R39. 手で戻す手順の 5 が、台本が途中で止まった後に戻した印を手で作るよう読め、「手順 1 と同じ組」が鎖の全部に読める（Minor。Task 7 F1・F3 の持ち越し）
 - 成果物: docs/backup-restore.md
@@ -540,6 +561,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 提案: 合言葉を渡して実行する命令まで組む純粋な関数にして、その引数と環境を見る
 - 処置: fixed 9.1
 - 判定: ADDRESSED（re-review 4 @ff0ae0304b2f51963d9c352f9dad4a860f66a44a）
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## R41. `missing_archive_copies` は写しが 1 つ見つかっても残りのパスを見続け、後のパスが読めないだけで数の全体が空になる（Minor。Task 6 F3 の持ち越し）
 - 成果物: crates/server/src/backup/status.rs
@@ -565,6 +587,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 提案: 版を直書きしない。渡された新しい zip を展開した `ashiato-server.exe --version` を読み、入った版がそれと同じで、旧 zip の版とは違うことを見る。自己試験に「版が違えば落ちる」を足す
 - 処置: fixed 10.1
 - 判定: ADDRESSED（re-review 5 @37fe2edf1aa9b7b96d8b0b2a7ba165521db9460e）
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## R43. 戻した後に状態の記録を失うか壊すと `extend_floor` も消え、戻す前の鎖に増分を積みうる（Minor。R35 と同じ壊れ方の別の道）
 - 成果物: crates/server/src/backup/run.rs（`read_status`・`run_to`・`write_set`）・crates/server/src/st30_tests.rs・openspec/changes/st30-daily-weekly-backup/design.md（D46（仮））
@@ -573,6 +596,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 提案: 記録が無い・壊れている回で、読める置き場に組があるか置き場を選んでいるなら、その回を完全にし、`extend_floor` をその組の番号にする（番号は読める組の最大より大きくする）。代償は記録を失ったときに置き場ごとに完全が 1 回増えること。上の 2 つの形を試験にする。openspec/changes/st30-daily-weekly-backup/specs/data-durability/spec.md:10 の「完全で取る」条件には、記録を失った回が無い（Scenario にこれと逆を決めるものは見つからない）ので、直すなら spec の文と合わせる必要があるかを settle が決める
 - 処置: fixed D46
 - 判定: ADDRESSED（re-review 5 @37fe2edf1aa9b7b96d8b0b2a7ba165521db9460e）
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 # code-verify 3 回目 — st30-daily-weekly-backup（2026-12-03。Task 15・16（Q14・Q15 の答え）の後）
 
@@ -623,6 +647,7 @@ HEAD `2496bb2e3`。作業ツリーの `git status --porcelain` と `git diff` �
 - kind: defer
 - 提案: ST30 の差分の外で、全部の枝に効く。cross-spawn は CH27 の merge を取り込む。minimatch は AGENTS.md の「依存の脆弱性」のとおり互換の範囲で上げるか例外の表に書く change を、issue #399 から立てる（`hx change`）。両方が main に入るまで、この枝の merge gate は CI のこの job で止まる
 - 処置: rejected: ST30 の差分の外で、ST30 では直さない。再現: この枝の HEAD で `tools/check-vulns.sh` が `npm cross-spawn 7.0.6 GHSA-ghv9-86vm-4v8m` と `npm minimatch 10.2.6 GHSA-c859-jr93-m5j4` の 2 行で落ち、`git diff --quiet origin/main HEAD -- web/package-lock.json osv-scanner.toml` は rc=0（この枝は依存も例外の表も変えていない。main でも同じく落ちる）。直すのは `web/package-lock.json` で、cross-spawn は CH27（PR #398、OPEN。変えるのは同じ `web/package-lock.json`）が持つので、ここで上げると CH27 と同じ行を取り合う。minimatch は issue #399（ラベル 脆弱性、OPEN）が受け皿。両方が main に入れば、グラフが head を main に追従させた後の CI の job（ci.yml:123）で 4.1 の検査は通る。merge gate がその CI を見るので、落ちたまま merge されることはない
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## R45. 本人の Q15（名前を表せないときは警告を出して続け、前の版へ戻さない）を、手元の試験は何も固定していない。飛ばす枝を「失敗にして戻す」にも「止まらずに段へ進む」にも変えて、走らせた 16.1 の検証（`st30_setup_`・clippy・`--self-test`）は通る
 - 成果物: crates/installer/src/main.rs:832-839（`configure_backup_database` の `Skip` の枝）/ crates/installer/src/backup_setup.rs:139・:158 / tools/release/backup-install.sh:588-619 / tasks.md 16.1
@@ -635,6 +660,7 @@ HEAD `2496bb2e3`。作業ツリーの `git status --porcelain` と `git diff` �
 - kind: technical
 - 提案: 枝を純粋な関数に寄せる（例: `preparation` が `Skip` のとき `configure_backup_database` が返す値と、組む段の列を返す関数を本番が使い、試験で「`Ok(())` を返し、段は 0」を見る）。寄せないなら、16.1 の試験の文を「担保は `install-windows` の Scenario」と書き直し、merge gate でその記録を見る
 - 処置: fixed 16.1
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## R46. Windows の Scenario「利用者名を表せない管理者で…続ける」は、spec の THEN の「表せない理由」を見ていない。警告の後半の文しか照らさない
 - 成果物: tools/release/backup-install.sh:604 / openspec/changes/st30-daily-weekly-backup/specs/distribution/spec.md:76 / crates/installer/src/backup_setup.rs:103-107
@@ -642,6 +668,7 @@ HEAD `2496bb2e3`。作業ツリーの `git status --porcelain` と `git diff` �
 - kind: technical
 - 提案: 更新の出力に、差し込んだ名前と `で表せない`（`console::repair_ident_bytes` の文の形）があることも `assert_contains` で見る
 - 処置: fixed 16.1
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## code-verify の結論
 - 結論: 申告と実測が一致しない（3 件。R44〜R46）。検証コマンドは 4.1 の `check-vulns.sh`（rc=1。main でも同じ）の他は全部 rc=0 で、本数も下限以上。Q14 の「1 日と数える」は両側（2 日・0 日）で試験が落ち、固定されている。Q15 の「続ける」は手元の試験では固定されておらず（R45）、守るのはまだ走っていない `install-windows` だけ
@@ -676,6 +703,7 @@ HEAD `2496bb2e3`。作業ツリーの `git status --porcelain` と `git diff` �
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 3.1
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## R48. On the incremental-to-full fallback, `writing.json` is changed to point at `full_part` before the `.part` folder is renamed. If the rename fails, the record points at a folder that does not exist while the real `.part` (holding the adopted media copy) stays on disk. The next round no longer adopts that `.part`, so `clean_leftovers` deletes it and all media is copied again. Fix: rename first and call `record_writing` after it succeeds, or put the old path back in the record if the rename fails.
 - 成果物: crates/server/src/backup/run.rs:1133
@@ -683,6 +711,7 @@ HEAD `2496bb2e3`。作業ツリーの `git status --porcelain` と `git diff` �
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 3.1
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## R49. `free_name` reuses a name whenever its path is in `leftovers`, assuming `clean_leftovers` already removed that folder. `clean_leftovers` only logs when it cannot remove a leftover (`unfinished` is false because `read_dir` failed, `remove_tree` failed, or the mark check failed), so the folder can still exist. The round then copies and verifies the whole DB and media and fails only at `finish()`, when the rename onto the existing folder fails with ManifestUnwritable. Fix: in `free_name`, treat a leftover as free only if it no longer exists (for example check `!path.exists()` alone after cleanup).
 - 成果物: crates/server/src/backup/run.rs:1381
@@ -690,6 +719,7 @@ HEAD `2496bb2e3`。作業ツリーの `git status --porcelain` と `git diff` �
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 3.1
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## R50. `can_write` ignores the result of removing a leftover `write-test.tmp` and then uses `create_new`. If something that cannot be deleted with `remove_file` sits at that name (a directory, or a read-only file), every write test fails and the chosen place is treated as unwritable for good, with no log saying why. Fix: remove a leftover directory too, or log a distinct kind when the leftover cannot be removed.
 - 成果物: crates/server/src/backup/run.rs:421
@@ -697,6 +727,7 @@ HEAD `2496bb2e3`。作業ツリーの `git status --porcelain` と `git diff` �
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 11.1
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 
 ## R51. When `ASHIATO_BACKUP_CHOSEN_DIR` is set but `ASHIATO_BACKUP_CHOSEN_ID` is missing or empty, `chosen` is still built with `id: None`. Then `ChosenProbe::readable()` is always false, so every round records `chosen_unavailable` and logs a warning, and nothing reports this as a settings error. Fix: in `from_values`, reject a chosen dir without an ID (or treat it as not chosen) and log a distinct `backup_config` kind.
 - 成果物: crates/server/src/backup/run.rs:264
@@ -704,3 +735,4 @@ HEAD `2496bb2e3`。作業ツリーの `git status --porcelain` と `git diff` �
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 11.1
+- 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
