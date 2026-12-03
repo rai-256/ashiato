@@ -644,3 +644,21 @@ HEAD `2496bb2e3`。作業ツリーの `git status --porcelain` と `git diff` �
 - 結論: 申告と実測が一致しない（3 件。R44〜R46）。検証コマンドは 4.1 の `check-vulns.sh`（rc=1。main でも同じ）の他は全部 rc=0 で、本数も下限以上。Q14 の「1 日と数える」は両側（2 日・0 日）で試験が落ち、固定されている。Q15 の「続ける」は手元の試験では固定されておらず（R45）、守るのはまだ走っていない `install-windows` だけ
 - 確かめた範囲: 16 Task の検証コマンド 31 個を字面のまま（本物の `postgres:17` の往復・`check-artifacts --self-test`・Windows 向け clippy・依存の検査を含む）。`check-vulns.sh` は origin/main の clone でも走らせた。Task 15 の期待値 3 つを Python で再計算。複製で `KEPT_JUMP_SPAN` を 2 日・0 日、Q15 の枝を 2 通り、`assert_ansi_code_page_not_utf8` を 1 通り壊して走らせた。Task 15 の Scenario 2 本と Task 16 の Windows の Scenario を読んだ。更新と走らせ直し・入れ直しの道が飛ばす判定を通ることを読んだ。`plan_fix.py pending` / `check`
 - 見ていない範囲: Windows の本物（`install-windows` は一度も走っていない。絵文字の名前が Git Bash の `env` を通ってインストーラへ壊れずに届くか・ランナーの ANSI のコード頁が 65001 でないか・ACL・サービス・exFAT・同梱の `pg_*.exe`）。PR の CI（head が push されていない）。`st30_` の繰り返しは 2 回だけ（R18 の揺れの再発は見ていない）。Task 1〜14 の変異は 1・2 回目のものを信じ、今回やり直していない。2 回目（`10ae3f74b`）の後の R15〜R43 の直しと、そこで足された試験（213→248 本）も、この席では壊しておらず、re-review・final review の判定に依っている。`check-artifacts.sh` の `ASHIATO_SETUP_TEST_` の検査を壊す試し。本物の `pg_basebackup` の `db/` の中身。外付けの抜き差しの実機
+
+## security review（56fffa8..d3bb8b4）
+
+見た経路:
+- `GET /backup-status`（`/api/backup-status` も `strip_api_prefix` で同じ道）→ `api_router` の `route_layer(access_log::middleware)`（`lib.rs:4652`）→ 許可の一覧（`access_log.rs:223-228`）に無いので `decided` の判定 → 未ログインは 401・収集アプリの token は `collector_allows` で 403 → `backup::status::get`。応答は時刻・数・大きさ・閉じた語だけ（`status.rs:41-55`。場所・ファイル名・誤りの本文の欄が無い）（4）
+- 予定の仕事 → `copy_database`（`run.rs:1506-1527`）→ `pg_basebackup`。役割の合言葉は `PGPASSWORD` の環境変数だけで渡し、引数に出さない。道具の stdout/stderr は `Stdio::null()`（`run.rs:1543-1546`）で、ログは `kind`・`reason` の決まった語だけ（`grep tracing:: backup/*.rs`）（3）
+- 原本と書庫の写しの段 → `files.rs:304-345` の `walk` はリンクを辿らず飛ばし、`remove_entry`（`files.rs:347-356`）もリンクの先を消さない。`.part` と組の置き場は Unix で 0700（`run.rs:1659-1673`）（2）
+- 手で戻す台本 `tools/backup-restore-files.sh` → `read_manifest` が目録の `path`・`removed` の `..`・空・区切り・ドライブ付きを断り、`depends_on` も名前 1 つに限る → 出力は空のフォルダだけ（3）
+- `ashiato-setup.exe backup-dir <フォルダ>` → 昇格前は `powershell_quote(windows_arg_quote(..))`（`commands.rs:388-397`。本人の権限のまま走るので境界を越えない）→ 昇格後は `check_folder`（ネットワーク・相対・状態とプログラムの置き場の中を断る）・`canonicalize`・`quoted`（曲がった単一引用符も重ねる。`backup_dir.rs:81-91`）→ `Replace` はリンクを開かず、開いた先と持ち主（管理者・SYSTEM・この回の作成者）を見てから同じハンドルで DACL を替える（`commands.rs` の `CheckDirectory`）。設定から読む本人の SID は `is_sid` で形を見る（3）
+- インストーラの役割 → `role_sql` は `\getenv backup_pw BACKUP_PW` で環境変数から読み、`LOGIN REPLICATION` だけ（`backup_setup.rs:46-65`）。DB のログは `log_statement='none'`・`log_min_error_statement='panic'`（`db.rs:33`）なので `ALTER ROLE … PASSWORD` の文はログに残らない。合言葉は既存の秘密と同じ `server.json`（3）
+- 本人が組を読めること → 組の置き場の ACL はサーバのサービスの書きと本人の読み（`backup_dir.rs:181-194`）。DB の置き場 `state\db` も前から本人に RX（`commands.rs:461-486` の `acl_targets`・`acl_commands`）なので、本人の利用者で走るものに新しく DB の中身が届くわけではない（3）
+- 試験の組み立てだけの口 `ashiato-server backup run` → `#[cfg(ashiato_test_build)]`（`main.rs`）で、配る zip は `check-artifacts.sh` が `backup run [--full]` の文字列で落とす（自己試験で単独に落ちることも見ている）（2）
+- 足した依存 `sysinfo 0.37.2`（crates.io・checksum 付き・`default-features = false, features = ["disk"]`）（2）
+
+安全の決め手: 新しい HTTP の口は `/backup-status` の 1 つだけで、`access_log::middleware` は許可の一覧に無い道を、ログインした画面（`WebSession`）だけ通す —— 確かさ 4。`scripts/quiet-run st30sec -- cargo test -p ashiato-server st30_status_`（`--lib` の `--list` で 9 本）で `st30_tests::status::st30_status_requires_the_web_login ... ok` を含む 9 passed（未ログイン 401・収集アプリの Bearer 403・どちらも本文に `last_success` が無い）。
+見ていない範囲: Windows の本物（ACL の読み返し・`Replace` のリンク検査・exFAT の拒否は `install-windows` に依り、ここでは走らせていない）。外付けを別の PC で読める・消した本文が組から戻る（D17）は、spec・`docs/install.md`・`docs/backup-restore.md` に書いた受け入れ済みの残りとして扱い、指摘にしていない。CI の `backup-install.sh`（使い捨ての runner で一時的に `pg_hba.conf` へ `trust` を足す）の中は流し読みだけ。
+
+指摘なし
