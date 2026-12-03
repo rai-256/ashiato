@@ -714,6 +714,8 @@ check_service_takes_a_set() {
   local manifest set_dir restored me
   # 差し込みは組がまだ無いときに取る。予定の仕事が先に取っていれば、その組を見る
   manifest="$(taken_set)"
+  # 差し込む前の実際の C: の大きさと空き（余白に足りないから差し込む、という見立ての記録）
+  echo "記録: 既定の置き場のドライブ（差し込まない実際の値）: $(df -B1 --output=size,avail "$STATE" 2>&1 | tr -s ' \n' ' ')"
   take_a_set "$SETS" '' "$ROOMY_DRIVE"
   manifest="${manifest:-$TAKEN}"
   set_dir="${manifest%/manifest.json}"

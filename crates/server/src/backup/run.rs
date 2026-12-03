@@ -1720,6 +1720,10 @@ fn fixed_space(value: &str) -> anyhow::Result<SpaceProbe> {
         );
     };
     let fixed = DriveSpace { total, free };
+    tracing::info!(
+        kind = "backup_test_space",
+        "試験の差し込み: 置き場のドライブを測らずに決めた大きさと空きとみなす"
+    );
     Ok(Arc::new(move |_: &Path| Some(fixed)))
 }
 
