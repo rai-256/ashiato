@@ -91,6 +91,7 @@
 - 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
 - 判定: ADDRESSED（re-review 2 @0f6fa0fdacaa0ee10d9ca9d4654a75c376024be0）
 - 判定: ADDRESSED（re-review 3 @2deca8ceb45d50ee3ca5e2df3c31ae064f04ad13）
+- 判定: ADDRESSED（re-review 5 @8d64f9206a3c6f0987b84192d127b0ce9870e85c）
 
 ## R3. 種類の行（`core.data_kind`）は 17 行とも利用者識別子が NULL。spec の「種類の行に利用者識別子を持たせる」と食い違う
 - 成果物: `migrations/202612031200_satellite_kinds.sql:11,15-33` / `crates/server/src/st38_pending_tests.rs:376-384`
@@ -107,6 +108,7 @@
 - 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
 - 判定: ADDRESSED（re-review 2 @0f6fa0fdacaa0ee10d9ca9d4654a75c376024be0）
 - 判定: ADDRESSED（re-review 3 @2deca8ceb45d50ee3ca5e2df3c31ae064f04ad13）
+- 判定: ADDRESSED（re-review 5 @8d64f9206a3c6f0987b84192d127b0ce9870e85c）
 
 ## R4. マイアクティビティの製品名の一覧（Q5・D3）が試験で固定されておらず、2 か所の一覧のずれも見ていない
 - 成果物: `crates/server/src/archive/worker.rs:1120`（`SEARCH_WATCH_PRODUCTS`）/ `migrations/202612031200_satellite_kinds.sql:107`（`IN ('YouTube', '検索', 'Search', 'Google 検索', 'Chrome')`）/ `st38_myactivity_tests.rs:58-63` / `st38_registry_tests.rs:345-346`
@@ -124,6 +126,7 @@
 - 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
 - 判定: ADDRESSED（re-review 2 @0f6fa0fdacaa0ee10d9ca9d4654a75c376024be0）
 - 判定: ADDRESSED（re-review 3 @2deca8ceb45d50ee3ca5e2df3c31ae064f04ad13）
+- 判定: ADDRESSED（re-review 5 @8d64f9206a3c6f0987b84192d127b0ce9870e85c）
 
 ## R5. 「パスワードを HTTP ヘッダーに出さない」は、どの試験も応答の見出しを見ていない
 - 成果物: `crates/server/src/st38_reassign_tests.rs:332-379` / `st38_approve_tests.rs` / `st38_issue_tests.rs`
@@ -135,6 +138,7 @@
 - 提案: 3 つの「…残らない」の試験で、応答の見出しの値を全部つなぎ、パスワード（と発行の口では値）が含まれないことも確かめる
 - 処置: fixed 6.1
 - 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
+- 判定: ADDRESSED（re-review 5 @8d64f9206a3c6f0987b84192d127b0ce9870e85c）
 
 ## R6. 欄を抜いて渡す処理（Q2 の実行）と、原本の EXIF の位置は ST45 に回されている。ただし ST45 の Story の本文には載っていない
 - 成果物: `docs/handoff/ST45.md:40-47` / `docs/stories/ST45.md`
@@ -208,6 +212,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 8.1
 - 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
+- 判定: ADDRESSED（re-review 5 @8d64f9206a3c6f0987b84192d127b0ce9870e85c）
 
 ## R10. Satellites can declare the field-only kind `photo-location`, including for write. The list of nameable kinds is built from `name <> 'unclassified'` only, so `field_only` is not checked. A field-only kind can never be a logical source's kind (spec data-sensitivity:173), so a write declaration for it becomes a pending item that means nothing. Fix: in `replace`, reject field-only kinds for write with `unknown_kind`, or confirm with the spec that this is allowed.
 - 成果物: crates/server/src/approvals.rs:163
@@ -263,6 +268,7 @@
 - 処置: fixed 8.1
 - 判定: ADDRESSED（re-review 2 @0f6fa0fdacaa0ee10d9ca9d4654a75c376024be0）
 - 判定: ADDRESSED（re-review 3 @2deca8ceb45d50ee3ca5e2df3c31ae064f04ad13）
+- 判定: ADDRESSED（re-review 5 @8d64f9206a3c6f0987b84192d127b0ce9870e85c）
 
 ## final review（1ec94ed..9b4a1f7）
 
@@ -355,6 +361,7 @@
 - kind: technical
 - 処置: fixed 1.1 —— 再現した: 直す前の `source_column_alters` は `ADD note2 text`（数字入りの列名）・`DROP retired_on`・`ALTER retired_on TYPE date`（COLUMN の語を省いた形。PostgreSQL では書ける）・`ADD "Note" text`（引用符の列名）を拾わず、書き出し用の読み出しを作り直さない版を通していた。句（`,` 区切り）ごとに、COLUMN を省ける形・数字や `$`・引用符の列名を拾い、制約の付け外し・既定値・NOT NULL は拾わない形に直し、self-test に 6 本足した
 - 判定: ADDRESSED（re-review 4 @7c4d799de7443b786dc0e134f6e6528553d090cc）
+- 判定: ADDRESSED（re-review 5 @8d64f9206a3c6f0987b84192d127b0ce9870e85c）
 
 ## final review（1ec94ed..dcb3589）
 
@@ -366,6 +373,7 @@
 - kind: technical
 - 提案: `202612031300` を「無いときだけ作る」形にする（例: `DO $$ BEGIN IF to_regclass('core.source_export') IS NULL THEN CREATE VIEW … END IF; END $$;`。`DROP VIEW` は破壊的変更の検査に当たるので使わない）。移行の注釈と ADR を直す。列を足した後の版を置いて全部を 2 回当てる形を、ST38 の check-immutable の台本か `check-migrations.sh` の self-test に 1 つ置く
 - 処置: fixed 8.1 —— 再現した: 全部の版を当てた DB で core.source に列を足し、読み出しの末尾にも足した（ADR の手順の形）後、直す前の `202612031300_source_export_view.sql` を当て直すと `ERROR:  cannot drop columns from view` で落ちる。版を `DO` の中で `to_regclass('core.source_export') IS NULL` のときだけ `CREATE VIEW` する形に直した（`DROP VIEW` は使わない）。移行の注釈と ADR を実際の動きに合わせ、ADR に「後の版も、足した列がもう読み出しにあるときは何もしない」と理由（全部を 2 回当てる）を書いた。`tools/check-immutable.d/202612031400_st38-satellite-approvals.sh` に、列を足した後の版を置いて全部の版を当て直す節を足した（取引の中で試して ROLLBACK）
+- 判定: ADDRESSED（re-review 5 @8d64f9206a3c6f0987b84192d127b0ce9870e85c）
 
 ## R28. `check_source_export` は前進側しか見ず、ADR の「戻し側も同じ順にする」を機械が見ていない
 - 成果物: tools/check-migrations.sh:540
@@ -373,6 +381,7 @@
 - kind: technical
 - 提案: 同じ判定を `.down.sql` にも当てるか、ADR に「戻し側は検査の外」と書く
 - 処置: fixed 8.1 —— 再現した: 直す前の `check_source_export` は `$line.sql` だけを見て、後の版の `.down.sql` が `ALTER TABLE core.source DROP COLUMN IF EXISTS note;` だけ（読み出しを外さない）でも通した。前進側と戻し側（`.down.sql`）の両方に同じ判定を当てる形に直し、self-test に戻し側の fail 1 本・pass 1 本を足した。ADR の決定にも戻し側を見ることを書いた
+- 判定: ADDRESSED（re-review 5 @8d64f9206a3c6f0987b84192d127b0ce9870e85c）
 
 ## R29. 戻しの試験が、本物の戻し手順の写しを手で持っている（Task 11 F1。R18 は記録しただけ）
 - 成果物: crates/server/src/media_migration_tests.rs:462
@@ -380,6 +389,7 @@
 - kind: technical
 - 提案: `include_str!("../../../migrations/202612031300_source_export_view.down.sql")` で当てる
 - 処置: fixed 11.1 —— `crates/server/src/media_migration_tests.rs` の手書きの `DROP VIEW core.source_export` を、`include_str!("../../../migrations/202612031300_source_export_view.down.sql")` で本物の戻し手順を当てる形に直した（`MEDIA_DOWN` と同じ形）。手書きの `DROP VIEW` は `crates/server/src`・`tools/*.sh`・`tools/*.d` に残っていない（grep 0 件）
+- 判定: ADDRESSED（re-review 5 @8d64f9206a3c6f0987b84192d127b0ce9870e85c）
 
 ## R30. パスワードが残らないことを見る試験で、ログの捕捉が空振りしても通る（Task 3 F4）
 - 成果物: crates/server/src/st38_reassign_tests.rs:369
@@ -387,6 +397,7 @@
 - kind: technical
 - 提案: 捕捉が働いていることを 1 つ assert する（捕捉を全スレッドに効かせるか、わざと出す 1 行を捕捉できたことを見る）
 - 処置: fixed 3.1 —— 再現した: 照合は `spawn_blocking` の別のスレッドで走り、スレッド局所の `set_default` はそこで出たログを拾わない（`export_job_tests.rs` の R24 の実測と同じ）。試験をプロセス全体の受け口 `crate::archive_flow_tests::captured_log()` に替え、先に blocking のスレッドで出した印（`PROBE-<uuid>`）が届くことを assert する正の対照を足した（捕捉が空振りすると落ちる）。手元の `CapturedLog` は不要になったので外した
+- 判定: ADDRESSED（re-review 5 @8d64f9206a3c6f0987b84192d127b0ce9870e85c）
 
 ## R31. 細かいもの（手で数えた前置きの長さ・黙って捨てる待ちの timeout）
 - 成果物: migrations/202612031200_satellite_kinds.sql:114
@@ -394,3 +405,4 @@
 - kind: technical
 - 提案: (a) `LIKE 'c03-myactivity-%'` にする（版の書き換えが検査に当たるなら、処置で理由を書いて見送ってよい）。(b) 待てなかったことをログに出すか、#410 を直すときに `.catch` を外す
 - 処置: fixed 1.1 —— (a) `migrations/202612031200_satellite_kinds.sql` の `left(s.logical_source, 15) = 'c03-myactivity-'` と表示名の `left(…, length(…))` を `starts_with(…)` にした（長さを数えない。`kinds.rs` の `REASSIGNABLE_PREFIX` と同じ前置きだと注釈で名指し）。版は main に未 merge なので書き換えられ、`tools/check-migrations.sh` と `tools/check-immutable.sh` は通る。(b) `web/e2e/st59-change-secrets.spec.ts` の `.catch(() => undefined)` を、待てなかったことを試験の注記（`test.info().annotations` の `warning`。playwright の報告に出る）に残す形にした（`console` は lint の `no-console` に当たる）。`.catch` を外すのは #410 を直すとき
+- 判定: ADDRESSED（re-review 5 @8d64f9206a3c6f0987b84192d127b0ce9870e85c）
