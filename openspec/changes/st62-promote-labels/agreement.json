@@ -1,6 +1,6 @@
 {
   "status": "accepted",
-  "digest": "c0b558f8546c6e4586829a3456597c37524237e338406061d20019be50795cb9",
+  "digest": "de7d6a65e1ffd23cb68e2d5dc7f3127f052f26f9ae31171ad7e1a7173c818feb",
   "head": "d07a5ba732c86f9c2b2a9048c42ed9ed884d2f72",
   "answers": "deep-answers-1.txt",
   "picked": "合意する",
@@ -50,6 +50,16 @@
       "id": "IMP-08",
       "severity": "low",
       "title": "承認の画面に判定の要約が出るかを確かめていない"
+    }
+  ],
+  "carried": [
+    {
+      "from": "c0b558f8546c6e4586829a3456597c37524237e338406061d20019be50795cb9",
+      "because": [
+        "D19",
+        "Q2"
+      ],
+      "at": "2026-12-03T14:44:25Z"
     }
   ]
 }
