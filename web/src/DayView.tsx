@@ -35,9 +35,10 @@ import {
   type Summary,
   type TimelineRole,
 } from "./timeline";
-import { DayFeeling, stayFeelingText, useDayFeelings, type DayFeelingLoad } from "./DayFeeling";
+import { DayFeeling, dayFeelingMark, stayFeelingMark, stayFeelingText, useDayFeelings, type DayFeelingLoad, type FeelingMark } from "./DayFeeling";
+import { MarkControl } from "./MarkControl";
 import { msg } from "./messages";
-import { release as releaseMark, withhold as withholdMark } from "./withhold";
+import { FoldMarkControl, FoldTag, RecordMarkSlot, useRecordMarks, type RecordMarks } from "./RecordMarks";
 import { FOCUS_ATTR, useFocusRule, useScheme } from "./scheme";
 import { controlStyle as control, destructiveStyle, inputStyle, linkStyle, markStyle, pageStyle, titleStyle } from "./surface";
 import { font, MARK_PX, MIN_TARGET_PX, RADIUS, SCHEMES, SPACE, TYPE, tone, type Scheme, type SchemeColors } from "./tokens";
@@ -138,6 +139,10 @@ export function DayView({ date }: { date: string }): React.ReactElement {
   const [data, setData] = useState<Load<DayData>>({ at: "loading" });
   const [reload, setReload] = useState(0);
   const feelings = useDayFeelings(date);
+  // 気分の印の付け外しが通った後の値（読み直さずに出す。鍵は `day:<日>` / `stay:<滞在>`。D25（仮））
+  const [feelingNow, setFeelingNow] = useState<Record<string, boolean>>({});
+  const markOfFeeling = (key: string, mark: FeelingMark | null): FeelingMark | null => (mark === null ? null : { ...mark, withheld: feelingNow[key] ?? mark.withheld });
+  const setFeelingMark = (key: string) => (now: boolean): void => setFeelingNow((prev) => ({ ...prev, [key]: now }));
 
   useEffect(() => {
     let live = true;
@@ -196,7 +201,7 @@ export function DayView({ date }: { date: string }): React.ReactElement {
         </button>
       </div>
 
-      <DayFeeling date={date} load={feelings} scheme={scheme} />
+      <DayFeeling date={date} load={feelings} scheme={scheme} mark={markOfFeeling(`day:${date}`, dayFeelingMark(feelings))} onMark={setFeelingMark(`day:${date}`)} />
 
       {data.at === "loading" && <p data-testid="day-loading">{common.loading}</p>}
       {data.at === "failed" && (
@@ -204,12 +209,20 @@ export function DayView({ date }: { date: string }): React.ReactElement {
           {m.failed(data.why)}
         </p>
       )}
-      {data.at === "ok" && <Entries view={data.value} scheme={scheme} future={date > todayInTz(new Date())} feelings={feelings} reload={() => setReload((n) => n + 1)} />}
+      {data.at === "ok" && <Entries view={data.value} scheme={scheme} future={date > todayInTz(new Date())} feelings={feelings} markOfFeeling={markOfFeeling} setFeelingMark={setFeelingMark} reload={() => setReload((n) => n + 1)} />}
     </main>
   );
 }
 
-function Entries({ view, scheme, future, feelings, reload }: { view: DayData; scheme: Scheme; future: boolean; feelings: DayFeelingLoad; reload: () => void }): React.ReactElement {
+type FeelingMarkProps = { markOfFeeling: (key: string, mark: FeelingMark | null) => FeelingMark | null; setFeelingMark: (key: string) => (now: boolean) => void };
+
+async function readOk(path: string): Promise<unknown> {
+  const res = await fetch(path);
+  if (!res.ok) throw new Error(`status_${res.status}`);
+  return res.json();
+}
+
+function Entries({ view, scheme, future, feelings, markOfFeeling, setFeelingMark, reload }: { view: DayData; scheme: Scheme; future: boolean; feelings: DayFeelingLoad; reload: () => void } & FeelingMarkProps): React.ReactElement {
   const c = SCHEMES[scheme];
   const main = view.criteria[0];
   const byId = new Map<number, CriteriaTag>(view.criteria.map((t) => [t.criteria_id, t]));
@@ -218,6 +231,7 @@ function Entries({ view, scheme, future, feelings, reload }: { view: DayData; sc
   const [detail, setDetail] = useState<Load<StayDetail> | null>(null);
   const [records, setRecords] = useState<Load<DayRecord[]> | null>(null);
   const detailGeneration = useRef(0);
+  const recordsPath = useRef("");
   const [actionError, setActionError] = useState<{ entryKey: string; message: string } | null>(null);
   // 印の付け外しが通った滞在の、いまの印（一覧を読み直さずに閉じた行へ出す。D25（仮））
   const [withheldNow, setWithheldNow] = useState<Record<string, boolean>>({});
@@ -236,16 +250,13 @@ function Entries({ view, scheme, future, feelings, reload }: { view: DayData; sc
     detailGeneration.current = generation;
     const current = (): boolean => generation === detailGeneration.current;
     const why = (e: unknown): string => (e instanceof Error ? e.message : "unknown");
-    const read = async (path: string): Promise<unknown> => {
-      const res = await fetch(path);
-      if (!res.ok) throw new Error(`status_${res.status}`);
-      return res.json();
-    };
+    const read = readOk;
     setOpenId(id);
     setRecords({ at: "loading" });
     // **行の実際の範囲で読む**（D7）。日をまたぐ行も前の日の側を含めて出す（`from` / `to` は日の端で切られない）
     const range = `date=${view.date}&from=${encodeURIComponent(entry.start)}&to=${encodeURIComponent(entry.end)}`;
-    read(`/api/day/records?${range}`)
+    recordsPath.current = `/api/day/records?${range}`;
+    read(recordsPath.current)
       .then((body) => {
         if (!isDayRecords(body)) throw new Error("unexpected_shape");
         return body;
@@ -264,6 +275,19 @@ function Entries({ view, scheme, future, feelings, reload }: { view: DayData; sc
       })
       .then((value) => current() && setDetail({ at: "ok", value }))
       .catch((e: unknown) => current() && setDetail({ at: "failed", why: why(e) }));
+  };
+
+  /** 開いている行の時刻順の記録を読み直す（印を外した応答が件数 0 のとき。D25（仮））。読めたか。 */
+  const refreshRecords = async (): Promise<boolean> => {
+    const generation = detailGeneration.current;
+    try {
+      const body = await readOk(recordsPath.current);
+      if (!isDayRecords(body)) return false;
+      if (generation === detailGeneration.current) setRecords({ at: "ok", value: body });
+      return true;
+    } catch {
+      return false;
+    }
   };
 
   const action = (path: string, body: Record<string, unknown>, entryKey: string): void => {
@@ -320,6 +344,9 @@ function Entries({ view, scheme, future, feelings, reload }: { view: DayData; sc
               records={openId === rowKey(e) ? records : null}
               onOpen={() => open(e)}
               onAction={action}
+              refreshRecords={refreshRecords}
+              feelingMark={e.kind === "stay" && e.id !== undefined ? markOfFeeling(`stay:${e.id}`, stayFeelingMark(feelings, e.id)) : null}
+              onFeelingMark={setFeelingMark(`stay:${e.id ?? ""}`)}
               withheld={e.id !== undefined && e.id in withheldNow ? withheldNow[e.id] : e.withheld === true}
               onWithheld={(now) => e.id !== undefined && setWithheldNow((prev) => ({ ...prev, [e.id as string]: now }))}
               onPurged={reload}
@@ -356,6 +383,9 @@ function Row({
   records,
   onOpen,
   onAction,
+  refreshRecords,
+  feelingMark,
+  onFeelingMark,
   withheld,
   onWithheld,
   onPurged,
@@ -372,6 +402,11 @@ function Row({
   records: Load<DayRecord[]> | null;
   onOpen: () => void;
   onAction: (path: string, body: Record<string, unknown>, entryKey: string) => void;
+  /** 時刻順の記録を読み直す（印を外した応答が件数 0 のとき） */
+  refreshRecords: () => Promise<boolean>;
+  /** 滞在の気分の印の対象（付け外しが通った後の値を含む。気分の記録が無ければ `null`） */
+  feelingMark: FeelingMark | null;
+  onFeelingMark: (now: boolean) => void;
   /** 出さない印があるか（付け外しが通った後の値を含む。ST24） */
   withheld: boolean;
   onWithheld: (now: boolean) => void;
@@ -404,7 +439,7 @@ function Row({
           {feeling !== null && <p data-testid="row-feeling" style={{ margin: 0, color: tone(c.muted) }}>{feeling}</p>}
           <SummaryView summary={entry.summary} role="summaryOnStay" scheme={scheme} under={MARK_PX + SPACE.inRow} />
         </button>
-        {open && <StayDetailView entry={entry} viewing={viewing} detail={detail} records={records} onAction={onAction} withheld={withheld} onWithheld={onWithheld} scheme={scheme} />}
+        {open && <StayDetailView entry={entry} viewing={viewing} detail={detail} records={records} refreshRecords={refreshRecords} onAction={onAction} withheld={withheld} onWithheld={onWithheld} feelingMark={feelingMark} onFeelingMark={onFeelingMark} scheme={scheme} />}
         {actionError?.entryKey === entryKey && <p role="alert">{actionError.message}</p>}
         </div>
         {/* 閉じた行の右端。**文字で分かる**（色だけに頼らない。D15） */}
@@ -457,7 +492,7 @@ function Row({
         </button>
         <SummaryView summary={entry.summary} role="summaryOnGround" scheme={scheme} under={MARK_PX + SPACE.targetGap} />
         <ReasonsView reasons={entry.reasons} scheme={scheme} />
-        {open && <RecordsView load={records} viewing={viewing} scheme={scheme} />}
+        {open && <RecordsView load={records} viewing={viewing} scheme={scheme} refresh={refreshRecords} />}
       </div>
     </li>
   );
@@ -595,9 +630,20 @@ function recordLine(r: DayRecord, viewing: string): string {
   return `${clock(r.start, viewing)}${regionStamp(r.tz_id, r.start)} ${recordText(r)}`;
 }
 
+/** 時刻順の記録 1 件の行（文字と、右に印の操作。滞在の印だけの記録はボタンの場所に文字。D32・D33（仮））。 */
+function RecordItem({ record, text, marks, scheme }: { record: DayRecord; text: string; marks: RecordMarks; scheme: Scheme }): React.ReactElement {
+  return (
+    <li style={{ margin: 0, display: "flex", flexWrap: "wrap", alignItems: "center", gap: SPACE.targetGap }}>
+      <span style={{ flex: 1, minWidth: 0 }}>{text}</span>
+      <RecordMarkSlot record={record} marks={marks} scheme={scheme} />
+    </li>
+  );
+}
+
 /** 開いた中身（時刻順の記録）。同じアプリの連続は畳み、畳んだ行も一度に 1 つ開く（D8）。 */
-function RecordsView({ load, viewing, scheme }: { load: Load<DayRecord[]> | null; viewing: string; scheme: Scheme }): React.ReactElement | null {
+function RecordsView({ load, viewing, scheme, refresh }: { load: Load<DayRecord[]> | null; viewing: string; scheme: Scheme; refresh: () => Promise<boolean> }): React.ReactElement | null {
   const [foldOpen, setFoldOpen] = useState<string | null>(null);
+  const marks = useRecordMarks(refresh);
   if (load === null) return null;
   if (load.at === "loading") return <p>{m.recordsLoading}</p>;
   if (load.at === "failed") return <p role="alert">{m.recordsFailed(load.why)}</p>;
@@ -610,37 +656,39 @@ function RecordsView({ load, viewing, scheme }: { load: Load<DayRecord[]> | null
     >
       {foldRuns(load.value).map((f) =>
         f.at === "one" ? (
-          <li key={f.record.id} style={{ margin: 0 }}>
-            {recordLine(f.record, viewing)}
-          </li>
+          <RecordItem key={f.record.id} record={f.record} text={recordLine(f.record, viewing)} marks={marks} scheme={scheme} />
         ) : (
-          <FoldedRow key={f.key} run={f} viewing={viewing} open={foldOpen === f.key} onToggle={() => setFoldOpen(foldOpen === f.key ? null : f.key)} c={c} />
+          <FoldedRow key={f.key} run={f} viewing={viewing} open={foldOpen === f.key} onToggle={() => setFoldOpen(foldOpen === f.key ? null : f.key)} marks={marks} scheme={scheme} c={c} />
         ),
       )}
     </ol>
   );
 }
 
-function FoldedRow({ run, viewing, open, onToggle, c }: { run: FoldRun; viewing: string; open: boolean; onToggle: () => void; c: SchemeColors }): React.ReactElement {
+function FoldedRow({ run, viewing, open, onToggle, marks, scheme, c }: { run: FoldRun; viewing: string; open: boolean; onToggle: () => void; marks: RecordMarks; scheme: Scheme; c: SchemeColors }): React.ReactElement {
   return (
     <li style={{ margin: 0 }}>
-      <button
-        type="button"
-        aria-expanded={open}
-        {...{ [FOCUS_ATTR]: "" }}
-        onClick={onToggle}
-        style={{ display: "block", width: "100%", minHeight: MIN_TARGET_PX, padding: 0, textAlign: "left", font: "inherit", border: 0, ...paint(c, "folded") }}
-      >
-        {foldedText(run, m.range(clock(run.start, viewing), clock(run.end, viewing)))}
-      </button>
+      <div style={{ display: "flex", alignItems: "center", gap: SPACE.targetGap }}>
+        <button
+          type="button"
+          aria-expanded={open}
+          {...{ [FOCUS_ATTR]: "" }}
+          onClick={onToggle}
+          style={{ display: "block", flex: 1, minWidth: 0, minHeight: MIN_TARGET_PX, padding: 0, textAlign: "left", font: "inherit", border: 0, ...paint(c, "folded") }}
+        >
+          {foldedText(run, m.range(clock(run.start, viewing), clock(run.end, viewing)))}
+        </button>
+        <FoldTag run={run} marks={marks} />
+      </div>
       {open && (
-        <ol data-testid="fold-records" style={{ listStyle: "none", margin: 0, padding: "0 0 0 12px" }}>
-          {run.records.map((r) => (
-            <li key={r.id} style={{ margin: 0 }}>
-              {`${clock(r.start, viewing)}${regionStamp(r.tz_id, r.start)} ${joinParts([r.title, r.domain])}`}
-            </li>
-          ))}
-        </ol>
+        <>
+          <FoldMarkControl run={run} marks={marks} scheme={scheme} />
+          <ol data-testid="fold-records" style={{ listStyle: "none", margin: 0, padding: "0 0 0 12px" }}>
+            {run.records.map((r) => (
+              <RecordItem key={r.id} record={r} text={`${clock(r.start, viewing)}${regionStamp(r.tz_id, r.start)} ${joinParts([r.title, r.domain])}`} marks={marks} scheme={scheme} />
+            ))}
+          </ol>
+        </>
       )}
     </li>
   );
@@ -655,17 +703,38 @@ function countTitle(count: StayDetailCount): string {
   return count.logical_source === "c01-location" ? m.locationTitle : count.display_name;
 }
 
-function StayDetailView({ entry, viewing, detail, records, onAction, withheld, onWithheld, scheme }: { entry: DayEntry; viewing: string; detail: Load<StayDetail> | null; records: Load<DayRecord[]> | null; onAction: (path: string, body: Record<string, unknown>, entryKey: string) => void; withheld: boolean; onWithheld: (now: boolean) => void; scheme: Scheme }): React.ReactElement {
+type StayDetailProps = {
+  entry: DayEntry;
+  viewing: string;
+  detail: Load<StayDetail> | null;
+  records: Load<DayRecord[]> | null;
+  refreshRecords: () => Promise<boolean>;
+  onAction: (path: string, body: Record<string, unknown>, entryKey: string) => void;
+  withheld: boolean;
+  onWithheld: (now: boolean) => void;
+  feelingMark: FeelingMark | null;
+  onFeelingMark: (now: boolean) => void;
+  scheme: Scheme;
+};
+
+function StayDetailView({ entry, viewing, detail, records, refreshRecords, onAction, withheld, onWithheld, feelingMark, onFeelingMark, scheme }: StayDetailProps): React.ReactElement {
   const [confirming, setConfirming] = useState(false);
   const counts = detail?.at === "ok" ? detail.value.counts : [];
   const c: SchemeColors = SCHEMES[scheme];
   return (
     <div data-testid="stay-detail" style={{ marginTop: 8, padding: `${SPACE.rowY}px ${SPACE.rowX}px`, background: tone(c.surface2), borderRadius: RADIUS.row }}>
-      <RecordsView load={records} viewing={viewing} scheme={scheme} />
+      <RecordsView load={records} viewing={viewing} scheme={scheme} refresh={refreshRecords} />
       {detail?.at === "loading" && <p>{m.detailLoading}</p>}
       {detail?.at === "failed" && <p role="alert">{m.detailFailed(detail.why)}</p>}
       {detail?.at === "ok" && <div>{counts.map((count) => <p key={count.logical_source} style={{ margin: 0 }}>{m.detailCount(countTitle(count), count.count)}</p>)}</div>}
-      {detail?.at === "ok" && entry.id !== undefined && <WithholdControl stayId={entry.id} withheld={withheld} onWithheld={onWithheld} scheme={scheme} />}
+      {/* 滞在の気分（気分を書いた滞在だけ。滞在そのものの印とは別。D30（仮）） */}
+      {detail?.at === "ok" && feelingMark !== null && (
+        <div data-testid="stay-feeling">
+          <p style={{ margin: "8px 0 0", color: tone(c.muted) }}>{m.withholdStayFeeling}</p>
+          <MarkControl id={feelingMark.id} withheld={feelingMark.withheld} onChange={onFeelingMark} confirmText={m.withholdStayFeelingConfirm} scheme={scheme} prefix="stay-feeling-withhold" />
+        </div>
+      )}
+      {detail?.at === "ok" && entry.id !== undefined && <MarkControl id={entry.id} withheld={withheld} onChange={onWithheld} confirmText={m.withholdReleaseConfirm} scheme={scheme} />}
       {detail?.at === "ok" && !confirming ? (
         <button type="button" onClick={() => setConfirming(true)} style={{ ...destructiveStyle(c), marginTop: 8 }}>
           {m.erase}
@@ -677,56 +746,6 @@ function StayDetailView({ entry, viewing, detail, records, onAction, withheld, o
           <button type="button" onClick={() => onAction("/api/stays/erase", { stay_id: entry.id }, entry.id ?? "")} style={{ ...destructiveStyle(c), marginLeft: SPACE.targetGap }}>{m.eraseYes}</button>
         </div>
       ) : null}
-    </div>
-  );
-}
-
-/**
- * 「衛星に出さない」のボタン（ST24 / D15・D25（仮））。付けるときは確認なし、外すときだけその場で確認する。
- * 応答が返るまで押せず、失敗なら印は元のまま失敗をその場に出す。
- */
-function WithholdControl({ stayId, withheld, onWithheld, scheme }: { stayId: string; withheld: boolean; onWithheld: (now: boolean) => void; scheme: Scheme }): React.ReactElement {
-  const c: SchemeColors = SCHEMES[scheme];
-  const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-
-  const run = (call: typeof withholdMark, now: boolean): void => {
-    if (busy) return;
-    setBusy(true);
-    setFailed(false);
-    void call(stayId).then((res) => {
-      setBusy(false);
-      if (res.ok) {
-        setConfirming(false);
-        onWithheld(now);
-      } else {
-        setFailed(true);
-      }
-    });
-  };
-
-  return (
-    <div data-testid="withhold-control" style={{ marginTop: 8 }}>
-      {confirming ? (
-        <div data-testid="withhold-release-confirm">
-          <p style={{ margin: 0 }}>{m.withholdReleaseConfirm}</p>
-          <button type="button" aria-disabled={busy} {...{ [FOCUS_ATTR]: "" }} onClick={() => !busy && setConfirming(false)} style={control(c)}>{common.cancel}</button>
-          <button type="button" aria-disabled={busy} {...{ [FOCUS_ATTR]: "" }} onClick={() => run(releaseMark, false)} style={{ ...control(c), marginLeft: SPACE.targetGap }}>{m.withholdReleaseYes}</button>
-        </div>
-      ) : (
-        <button
-          type="button"
-          data-testid="withhold-button"
-          aria-disabled={busy}
-          {...{ [FOCUS_ATTR]: "" }}
-          onClick={() => !busy && (withheld ? setConfirming(true) : run(withholdMark, true))}
-          style={control(c)}
-        >
-          {withheld ? m.withholdRelease : m.withhold}
-        </button>
-      )}
-      {failed && <p role="alert" data-testid="withhold-failed" style={{ margin: "4px 0 0" }}>{m.withholdFailed}</p>}
     </div>
   );
 }

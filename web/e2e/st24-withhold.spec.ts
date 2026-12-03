@@ -72,14 +72,14 @@ function locationItem(date: string, minute: number, lat: number, lon: number): R
   };
 }
 
-/** 自分の日に 13 分の滞在を作り、その日付を返す。 */
-async function makeStayDay(request: APIRequestContext): Promise<string> {
+/** 自分の日に `minutes` 分の滞在（10:00 から）を作り、その日付を返す。 */
+async function makeStayDay(request: APIRequestContext, minutes = 13): Promise<string> {
   const date = await takeEmptyDay(request);
   const lat = Math.round((5 + Math.random() * 20) * 1e7) / 1e7;
   const lon = Math.round((100 + Math.random() * 25) * 1e7) / 1e7;
   const res = await request.post("/api/ingest", {
     headers: BEARER,
-    data: Array.from({ length: 13 }, (_, i) => locationItem(date, 10 * 60 + i, lat, lon)),
+    data: Array.from({ length: minutes }, (_, i) => locationItem(date, 10 * 60 + i, lat, lon)),
   });
   const body = (await res.json()) as { accepted: boolean }[];
   expect(body.filter((r) => !r.accepted), `取り込みが断られた（status ${res.status()}）`).toEqual([]);
@@ -261,4 +261,422 @@ test("応答を待つ間はボタンが押せず、求めは 1 回しか送ら�
   await expect(button).toHaveText("衛星に出さないを外す");
   await expect(button).toBeEnabled();
   expect(sent, "送った回数").toBe(1);
+});
+
+// ================================================================ Task 9: 時刻順の 1 件・畳んだ行のまとめ・気分
+
+/** 10:00 からの分の時刻（`at` の第 2 引数）。 */
+const TEN = 10 * 60;
+
+function rawItem(source: string, device: string | null, origin: string, date: string, minute: number, body: Record<string, unknown>, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: crypto.randomUUID(),
+    user_id: USER,
+    logical_source: source,
+    external_id: null,
+    device_id: device,
+    origin,
+    event_time: at(date, TEN + minute),
+    tz_offset_min: 540,
+    tz_id: "Asia/Tokyo",
+    schema_version: 1,
+    raw: JSON.stringify(body),
+    payload: body,
+    ...extra,
+  };
+}
+
+/** PC のウィンドウの記録（10:00 から `minute` 分。同じアプリが続けば 1 つの畳んだ行になる）。 */
+function windowItem(date: string, minute: number, title: string): Record<string, unknown> {
+  const body = { kind: "foreground", at: at(date, TEN + minute), app_name: "Code", process_name: "code.exe", title };
+  return rawItem("c02-window", `e2e-st24-pc-${TAG}`, "collected", date, minute, body);
+}
+
+/** マイアクティビティ（YouTube）の記録。`located` なら位置の欄を持つ（滞在の印の範囲に入る）。 */
+function activityItem(date: string, minute: number, title: string, located: boolean): Record<string, unknown> {
+  const body = { title, product: "YouTube", ...(located ? { locationInfos: [{ name: "自宅" }] } : {}) };
+  return rawItem("c03-myactivity-youtube", `e2e-st24-arc-${TAG}`, "collected", date, minute, body);
+}
+
+async function ingestAll(request: APIRequestContext, items: Record<string, unknown>[]): Promise<void> {
+  const res = await request.post("/api/ingest", { headers: BEARER, data: items });
+  const body = (await res.json()) as { accepted: boolean }[];
+  expect(body.filter((r) => !r.accepted), `取り込みが断られた（status ${res.status()}）`).toEqual([]);
+}
+
+interface Rec {
+  id: string;
+  title?: string;
+  withheld?: boolean;
+  withheld_by?: string | null;
+}
+
+async function recordsOf(request: APIRequestContext, date: string): Promise<Rec[]> {
+  const res = await request.get(`/api/day/records?date=${date}`);
+  expect(res.status(), `GET /day/records ${date}`).toBe(200);
+  return (await res.json()) as Rec[];
+}
+
+async function recordNamed(request: APIRequestContext, date: string, title: string): Promise<Rec> {
+  const found = (await recordsOf(request, date)).find((r) => r.title === title);
+  expect(found, `記録 ${title}`).toBeDefined();
+  return found as Rec;
+}
+
+/** 1 件の API を直に呼ぶ（画面を介さずに印を付ける・外す）。外した件数を返す。 */
+async function callMark(request: APIRequestContext, path: "withhold" | "withhold/release", id: string): Promise<number> {
+  const res = await request.post(`/api/records/${path}`, { data: path === "withhold" ? { id } : { id, confirmed: true } });
+  expect(res.status(), `POST /records/${path}: ${await res.text()}`).toBe(200);
+  const json = (await res.json()) as { withheld?: number; released?: number };
+  return json.withheld ?? json.released ?? -1;
+}
+
+async function stayIdOf(request: APIRequestContext, date: string): Promise<string> {
+  const stay = (await entriesOf(request, date)).find((e) => e.kind === "stay");
+  expect(stay?.id, `${date} の滞在`).toBeDefined();
+  return stay?.id as string;
+}
+
+/** 5 件の PC のウィンドウ（同じアプリ。10:02〜10:06）が 1 つの畳んだ行になる日を作る。 */
+async function makeFoldDay(request: APIRequestContext): Promise<string> {
+  const date = await makeStayDay(request);
+  await ingestAll(request, [2, 3, 4, 5, 6].map((minute) => windowItem(date, minute, `窓 ${minute}`)));
+  return date;
+}
+
+/** 日を開き、滞在の行を開いて、畳んだ行まで開く。 */
+async function openFold(page: Page, date: string): Promise<{ row: Locator; fold: Locator; items: Locator }> {
+  const row = await openStay(page, date);
+  const records = row.getByTestId("records");
+  await records.getByRole("button", { expanded: false }).first().click();
+  const fold = records.getByTestId("fold-records");
+  await expect(fold).toBeVisible();
+  return { row, fold, items: fold.locator("> li") };
+}
+
+const markButton = (item: Locator): Locator => item.getByTestId("record-withhold-button");
+
+// Scenario: 時刻順の 1 件に印を付けられる
+test("畳んだ行の中の 1 件の「出さない」を押すと、その 1 件にだけ印が付く", async ({ page, request }) => {
+  const date = await makeFoldDay(request);
+  const { items } = await openFold(page, date);
+  await expect(items).toHaveCount(5);
+  await markButton(items.nth(1)).click();
+
+  await expect(markButton(items.nth(1))).toHaveText("出さないを外す");
+  for (const i of [0, 2, 3, 4]) await expect(markButton(items.nth(i))).toHaveText("出さない");
+  const marked = (await recordsOf(request, date)).filter((r) => r.withheld === true).map((r) => r.title);
+  expect(marked, "サーバで印が付いた記録").toEqual(["窓 3"]);
+});
+
+// Scenario: 畳んだ行の中の全件にまとめて印を付けられる
+test("1 件に印のある畳んだ行で「まとめて衛星に出さない」を押すと、確認なしに 5 件の全部が印ありになる", async ({ page, request }) => {
+  const date = await makeFoldDay(request);
+  await callMark(request, "withhold", (await recordNamed(request, date, "窓 2")).id);
+  const { fold, items } = await openFold(page, date);
+  const bulk = fold.page().getByTestId("fold-withhold-button");
+  await expect(bulk).toHaveText("まとめて衛星に出さない");
+  await bulk.click();
+
+  await expect(bulk).toHaveText("まとめて衛星に出さないを外す");
+  await expect(page.getByTestId("fold-withhold-confirm"), "確認は出ない").toHaveCount(0);
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  for (let i = 0; i < 5; i += 1) await expect(markButton(items.nth(i))).toHaveText("出さないを外す");
+  const server = await recordsOf(request, date);
+  expect(server.filter((r) => r.withheld === true), "サーバで印が付いた記録の数").toHaveLength(5);
+});
+
+/** 5 件の全部に 1 件で印を付けた畳んだ行を開く。 */
+async function openMarkedFold(page: Page, request: APIRequestContext): Promise<{ date: string; fold: Locator; items: Locator }> {
+  const date = await makeFoldDay(request);
+  for (const r of await recordsOf(request, date)) await callMark(request, "withhold", r.id);
+  return { date, ...(await openFold(page, date)) };
+}
+
+// Scenario: まとめて外すときは 1 回だけ確かめる
+test("全件に 1 件で付けた印の畳んだ行をまとめて外すと、確認は 1 回だけ出て、外すと 5 件の全部が印なしになる", async ({ page, request }) => {
+  const { date, fold, items } = await openMarkedFold(page, request);
+  await page.getByTestId("fold-withhold-button").click();
+
+  const confirm = page.getByTestId("fold-withhold-confirm");
+  await expect(confirm, "確認は 1 回だけ").toHaveCount(1);
+  await expect(confirm).toContainText("5 件の印を外しますか。");
+  await confirm.getByRole("button", { name: "外す" }).click();
+
+  await expect(confirm).toHaveCount(0);
+  await expect(page.getByTestId("fold-withhold-button")).toHaveText("まとめて衛星に出さない");
+  for (let i = 0; i < 5; i += 1) await expect(markButton(items.nth(i))).toHaveText("出さない");
+  await expect(fold.getByTestId("record-withheld")).toHaveCount(0);
+  expect((await recordsOf(request, date)).filter((r) => r.withheld === true)).toHaveLength(0);
+});
+
+// Scenario: まとめて外す確認でやめると印は残る
+test("まとめて外す確認で「やめる」を選ぶと、5 件の全部が印ありのままである", async ({ page, request }) => {
+  const { date, items } = await openMarkedFold(page, request);
+  await page.getByTestId("fold-withhold-button").click();
+  await page.getByTestId("fold-withhold-confirm").getByRole("button", { name: "やめる" }).click();
+
+  await expect(page.getByTestId("fold-withhold-confirm")).toHaveCount(0);
+  for (let i = 0; i < 5; i += 1) await expect(markButton(items.nth(i))).toHaveText("出さないを外す");
+  expect((await recordsOf(request, date)).filter((r) => r.withheld === true)).toHaveLength(5);
+});
+
+// Scenario: 時刻順の 1 件の印を外すときも短く確かめる
+test("印のある 1 件の「出さないを外す」を押すと「この 1 件の印を外しますか。」が出て、外すと「出さない」に戻る", async ({ page, request }) => {
+  const date = await makeFoldDay(request);
+  await callMark(request, "withhold", (await recordNamed(request, date, "窓 4")).id);
+  const { items } = await openFold(page, date);
+  const item = items.nth(2);
+  await expect(item.getByTestId("record-withheld"), "閉じた行の右に文字").toHaveText("出さない");
+  await markButton(item).click();
+  const confirm = item.getByTestId("record-withhold-confirm");
+  await expect(confirm).toContainText("この 1 件の印を外しますか。");
+  await confirm.getByRole("button", { name: "外す" }).click();
+
+  await expect(markButton(item)).toHaveText("出さない");
+  await expect(item.getByTestId("record-withheld")).toHaveCount(0);
+  await expect(confirm).toHaveCount(0);
+});
+
+// Scenario: まとめて付ける途中で失敗すると、そこまでに付いた印は残る
+test("3 件目の印の API が失敗すると、早い 2 件は印あり・残る 3 件は印なしで、失敗がその場に出る", async ({ page, request }) => {
+  const date = await makeFoldDay(request);
+  const { fold, items } = await openFold(page, date);
+  let calls = 0;
+  await page.route("**/api/records/withhold", async (route) => {
+    calls += 1;
+    if (calls === 3) await route.fulfill({ status: 500, body: "boom" });
+    else await route.continue();
+  });
+  await page.getByTestId("fold-withhold-button").click();
+
+  await expect(page.getByTestId("withhold-failed")).toBeVisible();
+  for (const i of [0, 1]) await expect(markButton(items.nth(i))).toHaveText("出さないを外す");
+  for (const i of [2, 3, 4]) await expect(markButton(items.nth(i))).toHaveText("出さない");
+  await expect(fold.getByTestId("record-withheld")).toHaveCount(2);
+  expect(calls, "3 件目で止まり、4 件目以降は送らない").toBe(3);
+  const titles = (await recordsOf(request, date)).filter((r) => r.withheld === true).map((r) => r.title);
+  expect(titles.sort()).toEqual(["窓 2", "窓 3"]);
+});
+
+// Scenario: まとめて付けた後に届いた記録には印が付かない
+test("まとめて付けた後に同じアプリの記録が 1 件届いて畳んだ行に入っても、その 1 件には印が付かない", async ({ page, request }) => {
+  const date = await makeFoldDay(request);
+  await openFold(page, date);
+  await page.getByTestId("fold-withhold-button").click();
+  await expect(page.getByTestId("fold-withhold-button")).toHaveText("まとめて衛星に出さないを外す");
+  await ingestAll(request, [windowItem(date, 8, "窓 8")]);
+
+  const reopened = await openFold(page, date);
+  await expect(reopened.items).toHaveCount(6);
+  for (let i = 0; i < 5; i += 1) await expect(markButton(reopened.items.nth(i))).toHaveText("出さないを外す");
+  await expect(markButton(reopened.items.nth(5))).toHaveText("出さない");
+  expect((await recordNamed(request, date, "窓 8")).withheld).toBe(false);
+});
+
+// Scenario: その日の気分に印を付けられる
+test("その日の気分の欄の「衛星に出さない」を押すと、前と後の記録の全部に印が付き、欄に「出さない」が出る", async ({ page, request }) => {
+  const date = await takeEmptyDay(request);
+  await ingestAll(request, [feelingItem({ kind: "day", date }, `${date}T08:00:00+09:00`, 1), feelingItem({ kind: "day", date }, `${nextDate(date)}T09:00:00+09:00`, -1)]);
+  await openDay(page, date);
+  const head = page.getByTestId("day-feeling");
+  await expect(head.getByTestId("day-feeling-withheld")).toHaveCount(0);
+  await head.getByTestId("day-feeling-withhold-button").click();
+
+  await expect(head.getByTestId("day-feeling-withheld")).toHaveText("出さない");
+  await expect(head.getByTestId("day-feeling-withhold-button")).toHaveText("衛星に出さないを外す");
+  const records = (await feelingsOf(request, date)).day.records;
+  expect(records.map((r) => r.phase).sort(), "前と後の両方がある").toEqual(["after", "before"]);
+  expect(records.every((r) => r.withheld === true), "全部に印").toBe(true);
+});
+
+// Scenario: 気分の印を外そうとするとその場で確認が出て、やめると外れない
+test("印のあるその日の気分の「衛星に出さないを外す」を押すと確認が出て、やめても欄に「出さない」が残る", async ({ page, request }) => {
+  const date = await takeEmptyDay(request);
+  await ingestAll(request, [feelingItem({ kind: "day", date }, `${date}T08:00:00+09:00`, 1)]);
+  const records = (await feelingsOf(request, date)).day.records;
+  await callMark(request, "withhold", records[0].id);
+  await openDay(page, date);
+  const head = page.getByTestId("day-feeling");
+  await expect(head.getByTestId("day-feeling-withheld")).toHaveText("出さない");
+  await head.getByTestId("day-feeling-withhold-button").click();
+  const confirm = page.getByTestId("day-feeling-withhold-release-confirm");
+  await expect(confirm).toContainText("この日の気分の印を外しますか。");
+  await confirm.getByRole("button", { name: "やめる" }).click();
+
+  await expect(confirm).toHaveCount(0);
+  await expect(head.getByTestId("day-feeling-withheld")).toHaveText("出さない");
+  expect((await feelingsOf(request, date)).day.records.every((r) => r.withheld === true)).toBe(true);
+});
+
+// Scenario: 滞在の気分に印を付けられる
+test("滞在の気分の「衛星に出さない」を押すと、その滞在の気分の記録の全部に印が付き、滞在そのものには付かない", async ({ page, request }) => {
+  const date = await makeStayDay(request);
+  const stay = (await entriesOf(request, date)).find((e) => e.kind === "stay") as Entry & { start: string; end: string };
+  const target = { kind: "stay", stay: stay.id, start: stay.start, end: stay.end };
+  await ingestAll(request, [feelingItem(target, at(date, TEN + 5), 1), feelingItem(target, at(date, TEN + 30), -1)]);
+  const row = await openStay(page, date);
+  const box = row.getByTestId("stay-feeling");
+  await box.getByTestId("stay-feeling-withhold-button").click();
+
+  await expect(box.getByTestId("stay-feeling-withhold-button")).toHaveText("衛星に出さないを外す");
+  const bucket = (await feelingsOf(request, date)).stays.find((s) => s.stay === stay.id);
+  expect(bucket?.records.length, "滞在の気分の記録").toBeGreaterThanOrEqual(2);
+  expect(bucket?.records.every((r) => r.withheld === true), "全部に印").toBe(true);
+  await expect(row.getByTestId("withhold-button"), "滞在そのものは印なし").toHaveText("衛星に出さない");
+  const entry = (await entriesOf(request, date)).find((e) => e.kind === "stay") as Entry & { withheld?: boolean };
+  expect(entry.withheld, "サーバの滞在に印は付かない").not.toBe(true);
+});
+
+function nextDate(date: string): string {
+  return new Date(Date.parse(`${date}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+}
+
+function feelingItem(target: Record<string, unknown>, writtenAt: string, valence: number): Record<string, unknown> {
+  const id = crypto.randomUUID();
+  const raw = JSON.stringify({
+    feeling: id,
+    nonce: Math.random().toString(36).slice(2).padEnd(22, "x"),
+    target,
+    written_at: writtenAt,
+    written_tz: "Asia/Tokyo",
+    scales: [{ id: "valence", version: 1, value: valence }],
+    note: null,
+  });
+  const eventTime = target.kind === "day" ? `${target.date as string}T00:00:00+09:00` : (target.start as string);
+  return {
+    id,
+    user_id: USER,
+    logical_source: "s01-feeling",
+    external_id: null,
+    device_id: null,
+    origin: "authored",
+    event_time: eventTime,
+    tz_offset_min: 540,
+    tz_id: "Asia/Tokyo",
+    schema_version: 1,
+    raw,
+    payload: {},
+  };
+}
+
+interface FeelingRec {
+  id: string;
+  phase: string;
+  withheld?: boolean;
+}
+interface FeelingsDay {
+  date: string;
+  day: { records: FeelingRec[] };
+  stays: { stay: string; records: FeelingRec[] }[];
+}
+
+async function feelingsOf(request: APIRequestContext, date: string): Promise<FeelingsDay> {
+  const res = await request.get(`/api/feelings?from=${date}&to=${date}`);
+  expect(res.status(), "GET /feelings").toBe(200);
+  const day = ((await res.json()) as { days: FeelingsDay[] }).days.find((d) => d.date === date);
+  expect(day, `${date} の気分`).toBeDefined();
+  return day as FeelingsDay;
+}
+
+/** 滞在（10:00 から 31 分）に印を付け、マイアクティビティの記録を置いた日を作る（記録は印より前に置く）。 */
+async function makeArchiveDay(request: APIRequestContext, items: (date: string) => Record<string, unknown>[]): Promise<string> {
+  const date = await makeStayDay(request, 31);
+  await ingestAll(request, items(date));
+  return date;
+}
+
+const SPAN_TEXT = "出さない（滞在の印）";
+
+// Scenario: 滞在の印で付いた書庫の記録には外すボタンが出ない
+test("滞在の印だけで付いた書庫の記録 3 件には、外すボタンが無く、文字「出さない（滞在の印）」が出て、まとめのボタンも無い", async ({ page, request }) => {
+  const date = await makeArchiveDay(request, (d) => [5, 6, 7].map((minute) => activityItem(d, minute, `動画 ${minute}`, true)));
+  await callMark(request, "withhold", await stayIdOf(request, date));
+  const { fold, items } = await openFold(page, date);
+  await expect(items).toHaveCount(3);
+
+  await expect(fold.getByTestId("record-withhold-button"), "外すボタンは無い").toHaveCount(0);
+  await expect(fold.getByRole("button", { name: "出さないを外す" })).toHaveCount(0);
+  for (let i = 0; i < 3; i += 1) await expect(items.nth(i).getByTestId("record-by-span")).toHaveText(SPAN_TEXT);
+  await expect(page.getByTestId("fold-withhold"), "まとめのボタンは無い").toHaveCount(0);
+});
+
+// Scenario: 畳まれていない書庫の記録も滞在の印なら外すボタンが出ない
+test("畳まれない 1 件の書庫の記録も、滞在の印なら外すボタンが無く、文字「出さない（滞在の印）」が出る", async ({ page, request }) => {
+  const date = await makeArchiveDay(request, (d) => [activityItem(d, 5, "動画 5", true)]);
+  await callMark(request, "withhold", await stayIdOf(request, date));
+  const row = await openStay(page, date);
+  const item = row.getByTestId("records").locator("> li").first();
+
+  await expect(item).toContainText("動画 5");
+  await expect(item.getByTestId("record-withhold-button")).toHaveCount(0);
+  await expect(item.getByTestId("record-by-span")).toHaveText(SPAN_TEXT);
+});
+
+// Scenario: 滞在の印が混ざった畳んだ行のまとめて外すは、1 件で付けた記録だけを数えて外す
+test("まとめて外すは、1 件で付けた 2 件だけを数えて 2 件にだけ求めを送り、滞在の印の 3 件は変わらない", async ({ page, request }) => {
+  const date = await makeArchiveDay(request, (d) => [
+    activityItem(d, 5, "動画 5", false),
+    activityItem(d, 10, "動画 10", true),
+    activityItem(d, 15, "動画 15", true),
+    activityItem(d, 20, "動画 20", true),
+    activityItem(d, 25, "動画 25", true),
+  ]);
+  const first = await recordNamed(request, date, "動画 5");
+  const second = await recordNamed(request, date, "動画 10");
+  await callMark(request, "withhold", first.id);
+  await callMark(request, "withhold", second.id);
+  await callMark(request, "withhold", await stayIdOf(request, date));
+  const sent: string[] = [];
+  await page.route("**/api/records/withhold/release", async (route) => {
+    sent.push((route.request().postDataJSON() as { id: string }).id);
+    await route.continue();
+  });
+  const { items } = await openFold(page, date);
+  await page.getByTestId("fold-withhold-button").click();
+  const confirm = page.getByTestId("fold-withhold-confirm");
+  await expect(confirm).toContainText("2 件の印を外しますか。");
+  await confirm.getByRole("button", { name: "外す" }).click();
+
+  await expect(confirm).toHaveCount(0);
+  await expect(markButton(items.nth(0)), "10:05 は印なし").toHaveText("出さない");
+  await expect(items.nth(0).getByTestId("record-by-span")).toHaveCount(0);
+  await expect(items.nth(1).getByTestId("record-by-span"), "10:10 は滞在の印が残る").toHaveText(SPAN_TEXT);
+  await expect(items.nth(1).getByTestId("record-withhold-button")).toHaveCount(0);
+  for (const i of [2, 3, 4]) await expect(items.nth(i).getByTestId("record-by-span")).toHaveText(SPAN_TEXT);
+  expect(sent.sort(), "外す求めを送った記録").toEqual([first.id, second.id].sort());
+});
+
+// Scenario: 外しても滞在の印が残る記録は、その場で滞在の印の表示に変わる
+test("1 件で印を付けた書庫の記録を外しても滞在の印が残るなら、ボタンが消えて「出さない（滞在の印）」が出る", async ({ page, request }) => {
+  const date = await makeArchiveDay(request, (d) => [activityItem(d, 20, "動画 20", true)]);
+  await callMark(request, "withhold", (await recordNamed(request, date, "動画 20")).id);
+  await callMark(request, "withhold", await stayIdOf(request, date));
+  const row = await openStay(page, date);
+  const item = row.getByTestId("records").locator("> li").first();
+  await markButton(item).click();
+  await item.getByTestId("record-withhold-confirm").getByRole("button", { name: "外す" }).click();
+
+  await expect(item.getByTestId("record-by-span")).toHaveText(SPAN_TEXT);
+  await expect(item.getByTestId("record-withhold-button")).toHaveCount(0);
+});
+
+// Scenario: 外した件数が 0 でも印が無ければ、印の無い表示に変わる
+test("画面を読み込んだ後に別の求めで先に外された記録を外すと、応答は件数 0 で、ボタンは「出さない」に戻る", async ({ page, request }) => {
+  const date = await makeFoldDay(request);
+  const target = await recordNamed(request, date, "窓 4");
+  await callMark(request, "withhold", target.id);
+  const { items } = await openFold(page, date);
+  const item = items.nth(2);
+  await expect(markButton(item)).toHaveText("出さないを外す");
+  expect(await callMark(request, "withhold/release", target.id), "先に外す").toBe(1);
+  await markButton(item).click();
+  const [released] = await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith("/api/records/withhold/release") && r.request().method() === "POST"),
+    item.getByTestId("record-withhold-confirm").getByRole("button", { name: "外す" }).click(),
+  ]);
+
+  expect(((await released.json()) as { released: number }).released, "外す応答の件数").toBe(0);
+  await expect(markButton(item)).toHaveText("出さない");
+  await expect(item.getByTestId("record-by-span")).toHaveCount(0);
 });

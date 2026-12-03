@@ -447,6 +447,17 @@ const ja = {
     withholdReleaseConfirm: "この滞在とその時間の位置の印を外しますか。",
     withholdReleaseYes: "外す",
     withholdFailed: "印を付け外しできませんでした。印は元のままです。",
+    /** 時刻順の記録 1 件・畳んだ行のまとめ・気分（ST24 Task 9 / D15・D31・D32・D33（仮））。外し方は書かない */
+    withholdRecord: "出さない",
+    withholdRecordRelease: "出さないを外す",
+    withholdBySpan: "出さない（滞在の印）",
+    withholdRecordConfirm: "この 1 件の印を外しますか。",
+    withholdBulk: "まとめて衛星に出さない",
+    withholdBulkRelease: "まとめて衛星に出さないを外す",
+    withholdBulkConfirm: (count: number): string => `${count} 件の印を外しますか。`,
+    withholdDayFeelingConfirm: "この日の気分の印を外しますか。",
+    withholdStayFeeling: "この滞在の気分",
+    withholdStayFeelingConfirm: "この滞在の気分の印を外しますか。",
     /** 長さ（`3 時間 34 分` / `42 分`） */
     minutes: (m: number): string => `${m} 分`,
     hoursMinutes: (h: number, m: number): string => `${h} 時間 ${m} 分`,
