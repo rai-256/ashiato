@@ -387,3 +387,43 @@ mode: `spec --draft`（deep.md の Q1〜Q3 は答え待ち・推奨で書いた�
 - 提案: R29 の直しの後の畳んだ行で、1 件で付けた位置の欄を持つ記録（滞在の時間の中）を 1 件混ぜる。まとめて外した後、その記録が「出さない（滞在の印）」に変わることを THEN に足すか、別の Scenario にする
 - 処置: fixed specs/browsing-views/spec.md （混ざった畳んだ行の Scenario に、まとめて外した 10:10 が「出さない（滞在の印）」に変わることを足した。R29 と同じ直し）
 
+
+## R29〜R35 の処置の再確認（2026-12-03）
+
+- 機械: `openspec validate --strict` → valid。`check_chain.py` → OK。`check_scenarios.py` → 担保なし 87 件（tasks.md:14 の 87 本と合う。data-sensitivity 54・browsing-views 25）。`review_triage.py` → OK。`spec_overlap.py candidates` → 0 件
+- 見た範囲: `git diff 1c10a2b37 ae63c7036`（design・provisional.jsonl・browsing-views・data-sensitivity・tasks）
+- R29 は閉じた。5 件は 10:05〜10:25 の滞在の時間の中にあり、同じ製品なので 1 つの畳んだ行に入る（`timeline.ts:272` の `runKey` は位置の欄で分かれない）。
+  10:05 は範囲の外で件数 1 で外れ（data-sensitivity の新しい文）、10:10 は件数 0 で滞在の印が残る。THEN の 4 つの主張は spec と D17（仮）・D25（仮）に合う
+- R30 は閉じた。data-sensitivity:287-288 が範囲で分け、Scenario「滞在の印の範囲に入らない記録は、時間帯の中でも 1 件で外せる」を足し、Task 4.1 が名指す。本数も 17・87・69 で合う
+- R31 は閉じた。D33（仮）で置き場を決めて provisional.jsonl に載せ、spec:65 の閉じた行の並びと spec:150 の WHEN、tasks 9.1 を直した
+- R32 は直したが、指示の付け方の範囲が読めない（R36）
+- R33 は閉じた。読み直しの仕組みは D25（仮）に書かれ、D31・D32・spec:73・tasks 9.1 が同じことを言う。ただし、読み直して「印が無い」と出す側に Scenario が無い（R37）。読み直す先が「滞在の行」に限られている（R38）
+- R34・R35 は閉じた（spec:125・140 の WHEN、混ざった畳んだ行の THEN）
+
+## R36. 別々の assert の指示「この 2 本と次の 1 本」が、どの Scenario を指すか読めない
+- 成果物: openspec/changes/st24-withhold-from-satellites/tasks.md
+- 根拠: tasks.md:121 の括弧「（この 2 本と次の 1 本は、THEN の主張ごとに別々の assert にする）」は、3 本の印（「滞在の印で付いた書庫の記録には…」「畳まれていない書庫の記録も…」「滞在の印が混ざった…」）の後ろにある。
+  直前の 2 本と読むと、R32 で挙げた「滞在の印で付いた書庫の記録には外すボタンが出ない」（THEN が 3 つの主張）が外れる。
+  前に書いた括弧（tasks.md:118「この 2 本は…」）は、直前の 2 本を指している（観点 4。重大度は低）
+- kind: technical
+- 提案: 括弧の中で Scenario の名前を挙げる（「滞在の印で付いた書庫の記録には外すボタンが出ない」「滞在の印が混ざった…」「外しても滞在の印が残る…」は THEN の主張ごとに別々の assert にする）
+- 処置: fixed tasks.md （別々の assert にする 2 本を、括弧の中で Scenario の名前で挙げた）
+
+## R37. 件数 0 を読み直して「印が無い」と出す道が、Requirement の本文にだけあって Scenario に無い
+- 成果物: openspec/changes/st24-withhold-from-satellites/specs/browsing-views/spec.md
+- 根拠: spec:73 は、件数 0 のとき読み直して「印が無ければ印の無い表示に変える」と言う。この道は R33 で挙げた誤り（衛星に出る記録を「出さない」と見せる）を防ぐ側にある。
+  Scenario は滞在の印が残る側だけを試す（spec:158-161、混ざった畳んだ行の 10:10）。件数 0 で返ったときに、読み直さず「出さない（滞在の印）」と決め打ちする実装でも、全 Scenario が通る（観点 2）
+- kind: technical
+- 提案: Scenario「先に外された記録は、件数 0 でも印の無い表示になる」を足す。WHEN は、1 件で印を付けた記録の画面を開いたまま、別の求めでその記録の印を外してから、画面で「出さないを外す」を押して「外す」を選ぶ。THEN は、その記録のボタンが「出さない」になり、文字「出さない（滞在の印）」が出ない。
+  tasks 9.1 の e2e の印に足す（別の求めは `page.request` で送る）
+- 処置: fixed specs/browsing-views/spec.md （Scenario「外した件数が 0 でも印が無ければ、印の無い表示に変わる」を足し、tasks 9.1 と本数（88）に足した）
+
+## R38. 読み直す先が「開いている滞在の行」に限られ、移動などの行の時刻順の記録が入らない
+- 成果物: openspec/changes/st24-withhold-from-satellites/design.md / tasks.md
+- 根拠: D25（仮）（design.md:147）と tasks 9.1（tasks.md:117）は、「開いている滞在の行の時刻順の記録（`/day/records`）を読み直す」と言う。
+  時刻順の記録は、移動・その他の行を開いたときにも出る（`web/src/DayView.tsx:448` の `RecordsView`）。spec:66 の「時刻順の記録 1 件」と D33（仮）は、どの行の中かを分けない。
+  移動の行の中の 1 件で件数 0 が返ったとき、どこを読み直すかが書かれていない（観点 3・4。重大度は低）
+- kind: technical
+- 提案: D25（仮）と tasks 9.1 の「開いている滞在の行」を「その記録が並んでいる開いた行（滞在・移動・その他）」に直す
+- 処置: fixed D25 仮（読み直す先を「その記録が出ている行（滞在の行・移動などの行）」にした。tasks 9.1 も同じ）
+
