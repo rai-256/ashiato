@@ -71,7 +71,7 @@
 
 ## Task 5: 宣言の口と、衛星向けの契約の 1.1（D7・D8・D15）
 
-- [ ] 5.1 `crates/server/src/approvals.rs` に宣言の置き換え（衛星の行を `FOR UPDATE`・差だけを行に・外した種類の承認を `'undeclared'` で取り消す・分類の変更は外して宣言し直す・同じなら何もしない）と状態の決め方（D4）を置く。
+- [x] 5.1 `crates/server/src/approvals.rs` に宣言の置き換え（衛星の行を `FOR UPDATE`・差だけを行に・外した種類の承認を `'undeclared'` で取り消す・分類の変更は外して宣言し直す・同じなら何もしない）と状態の決め方（D4）を置く。
   `satellite_api.rs` に `PUT /satellite/v1/declaration` と `GET /satellite/v1/declaration` を足す（`lib.rs` の router に字面の `.route(` で。最初の 2 つの AI は 409）。`SatelliteApiDoc` に 2 つの口と型を載せ、`docs/satellite-api/versions.json` の版 1 を `1.1` にし、`docs/satellite-api/v1/*` を bin で書き出し直してコミットする。
   `satellite-platform` の MODIFIED「衛星の資格情報では、まだどの口も通らない」の印を持つ試験（`satellite_routes_tests.rs`・`st42_tests.rs`）が、宣言の口を衛星向けの契約の口として数えて通るように直す（印の名前は変えない）。
   版の値 `1.0` を固定した ST42 の試験（`crates/server/src/st42_tests.rs` の `info.version`・`/satellite/v1/me` の `api_versions`・今の版の一覧を返す助け。`grep -n '"1.0"' crates/server/src/st42_tests.rs` で出る行のうち、今の版の一覧を指すもの）を `1.1` に直す（MODIFIED で `1.1` に直した 5 つの Requirement の Scenario。印の名前は変えない。自前の材料の `1.0` は直さない）
