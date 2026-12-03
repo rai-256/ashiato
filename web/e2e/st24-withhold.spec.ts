@@ -179,14 +179,32 @@ test("確認で「外す」を選ぶと印が外れ、ボタンは「衛星に�
   await expect(row.getByTestId("row-withheld")).toHaveCount(0);
 });
 
+/** Tab だけで対象に焦点を移す（上限つき）。 */
+async function tabUntilFocused(page: Page, target: Locator): Promise<void> {
+  for (let i = 0; i < 40; i += 1) {
+    await page.keyboard.press("Tab");
+    if (await target.evaluate((el) => el === document.activeElement)) return;
+  }
+  await expect(target).toBeFocused();
+}
+
 // Scenario: キーボードだけで印を付けられる
 test("キーボードだけで印を付けられる", async ({ page, request }) => {
-  const row = await openStay(page, await makeStayDay(request));
+  const date = await makeStayDay(request);
+  await openDay(page, date);
+  const row = page.getByTestId("row-stay");
+  await expect(row).toHaveCount(1);
+  // 行を開くのも、ボタンへ移るのも Tab だけ（焦点を直に置かない）
+  const expander = row.getByRole("button", { expanded: false }).first();
+  await tabUntilFocused(page, expander);
+  await page.keyboard.press("Enter");
   const button = row.getByTestId("withhold-button");
-  await button.focus();
-  await expect(button).toBeFocused();
+  await expect(button).toBeVisible();
+  await tabUntilFocused(page, button);
   await page.keyboard.press("Enter");
   await expect(button).toHaveText("衛星に出さないを外す");
+  const marked = (await entriesOf(request, date)).filter((e) => e.kind === "stay");
+  expect(JSON.stringify(marked), "サーバの日に印が付いた").toMatch(/"withheld":\s*true/);
   // 外す側も Space で確認まで進める
   await page.keyboard.press("Space");
   await expect(row.getByTestId("withhold-release-confirm")).toBeVisible();
