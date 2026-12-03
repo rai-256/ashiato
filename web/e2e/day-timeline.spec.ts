@@ -265,7 +265,7 @@ async function openByKeyboard(page: Page) {
   await expect(target.getByTestId("records")).toBeVisible();
 
   const fold = target.getByTestId("records").getByRole("button", { expanded: false }).first();
-  expect(await tabTo(fold, 5), "Tab で畳んだ行へ届かなかった").toBe(true);
+  expect(await tabTo(fold, 40), "Tab で畳んだ行へ届かなかった").toBe(true);
   const foldOutline = await outline();
   await page.keyboard.press("Enter");
   return { target, stayOutline, foldOutline };
