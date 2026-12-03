@@ -1,0 +1,50 @@
+{
+ "lane": "normal",
+ "reason": "none",
+ "declared": {
+  "reason": "none",
+  "paths": [
+   "tools/release/build.sh",
+   "tools/release/draft.sh",
+   "tools/release/check-artifacts.sh",
+   "tools/release/pgsql.lock",
+   ".github/workflows/*.yml",
+   "docs/**/*.md"
+  ],
+  "why": "配るサーバの zip の中身（同梱の DLL）が変わり、VC ランタイムの無い Windows でインストールが失敗する → 成功する、に製品の振る舞いが変わるので same ではない。不具合としては正典の Scenario「配る zip からのインストールで、2 つのサービスが自動で起きる形で入る」に当たるが、bug の裏取り（本番のコードが base のままの木で、その Scenario の項目が落ちる証跡）は取れない: 落ちるのは VC ランタイムの無い本物の Windows で本物の zip を入れたときだけで、手元の verify-run でも CI の Windows（ランタイム入り）でも再現せず、新しい欠けの検査は tools/release（本番のコード扱い）に置くので base の木の試験にならない。配布の道具（tools/release は risky）に触れ、検査の範囲（どの exe・dll の import を見るか、Windows の系の DLL をどう決めるか、CH21 の本物の Sandbox での確かめ —— tools/tsukau/env-hook.sh はこの木に無い —— を完了の判定に入れるか）に決めることが残る"
+ },
+ "at": "2026-12-02T11:11:45+00:00",
+ "config": "tools/lanes.json",
+ "entry": {
+  "ok": false,
+  "why": [
+   "申告が「当たらない」（配るサーバの zip の中身（同梱の DLL）が変わり、VC ランタイムの無い Windows でインストールが失敗する → 成功する、に製品の振る舞いが変わるので same ではない。不具合としては正典の Scenario「配る zip からのインストールで、2 つのサービスが自動で起きる形で入る」に当たるが、bug の裏取り（本番のコードが base のままの木で、その Scenario の項目が落ちる証跡）は取れない: 落ちるのは VC ランタイムの無い本物の Windows で本物の zip を入れたときだけで、手元の verify-run でも CI の Windows（ランタイム入り）でも再現せず、新しい欠けの検査は tools/release（本番のコード扱い）に置くので base の木の試験にならない。配布の道具（tools/release は risky）に触れ、検査の範囲（どの exe・dll の import を見るか、Windows の系の DLL をどう決めるか、CH21 の本物の Sandbox での確かめ —— tools/tsukau/env-hook.sh はこの木に無い —— を完了の判定に入れるか）に決めることが残る）"
+  ],
+  "paths": [
+   "tools/release/build.sh",
+   "tools/release/draft.sh",
+   "tools/release/check-artifacts.sh",
+   "tools/release/pgsql.lock",
+   ".github/workflows/*.yml",
+   "docs/**/*.md"
+  ],
+  "classes": [
+   "docs",
+   "risky",
+   "tooling"
+  ],
+  "code": [
+   "tools/release/build.sh",
+   "tools/release/draft.sh",
+   "tools/release/check-artifacts.sh",
+   "tools/release/pgsql.lock"
+  ]
+ },
+ "promoted": {
+  "stage": "entry",
+  "why": [
+   "申告が「当たらない」（配るサーバの zip の中身（同梱の DLL）が変わり、VC ランタイムの無い Windows でインストールが失敗する → 成功する、に製品の振る舞いが変わるので same ではない。不具合としては正典の Scenario「配る zip からのインストールで、2 つのサービスが自動で起きる形で入る」に当たるが、bug の裏取り（本番のコードが base のままの木で、その Scenario の項目が落ちる証跡）は取れない: 落ちるのは VC ランタイムの無い本物の Windows で本物の zip を入れたときだけで、手元の verify-run でも CI の Windows（ランタイム入り）でも再現せず、新しい欠けの検査は tools/release（本番のコード扱い）に置くので base の木の試験にならない。配布の道具（tools/release は risky）に触れ、検査の範囲（どの exe・dll の import を見るか、Windows の系の DLL をどう決めるか、CH21 の本物の Sandbox での確かめ —— tools/tsukau/env-hook.sh はこの木に無い —— を完了の判定に入れるか）に決めることが残る）"
+  ],
+  "at": "2026-12-02T11:11:45+00:00"
+ }
+}

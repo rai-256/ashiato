@@ -1,0 +1,1822 @@
+{
+ "format": 2,
+ "purpose": "VC ランタイムの入っていないまっさらな Windows でも、配るサーバの zip から入れて DB とサーバが起きるようにする。zip に入れ忘れた DLL は、配る前の検査が読む側と DLL の名前を示して止める。",
+ "model": {
+  "kind": "diagram",
+  "caption": "この change が足すもの",
+  "text": "build.sh ─→ サーバの zip（pgsql/bin に VC ランタイム 3 つ）\n                 ↓\n        読み込みの検査（全部の exe・dll）\n          ↑ zip の中 / Windows の一覧 / 例外の表\n                 ↓\n        全部見つかる → 配る ／ 欠け → 名前を示して止める"
+ },
+ "before_after": [
+  {
+   "area": "サーバの Windows の zip の pgsql/bin",
+   "before": "vcruntime140.dll・msvcp140.dll の 2 つ",
+   "after": "vcruntime140_1.dll を足して 3 つ"
+  },
+  {
+   "area": "THIRD-PARTY-NOTICES.txt の VC ランタイムの files: の行",
+   "before": "2 つの名前",
+   "after": "3 つの名前（zip の DLL と突き合わせる）"
+  },
+  {
+   "area": "配布物の検査（check_windows_contents）",
+   "before": "決め打ちの 2 つの名前が zip にあるかだけ",
+   "after": "zip の全部の exe・dll の読み込む DLL を見て、欠けたら名前を示して落ちる"
+  },
+  {
+   "area": "自己試験の偽の zip",
+   "before": "空の dll と文字列だけの exe",
+   "after": "読み込みの表を持つ小さな偽の PE（fake-pe.py が試験の中で作る）"
+  }
+ ],
+ "highlights": [
+  "check.3",
+  "check.4",
+  "exc.1",
+  "real.1"
+ ],
+ "features": [
+  {
+   "id": "bundle",
+   "title": "VC ランタイムを 3 つ同梱する",
+   "summary": "vcruntime140_1.dll を足して 3 つにする",
+   "tldr": "pgsql/bin に vcruntime140_1.dll を足し、VC ランタイムを決め打ちの 3 つにする。",
+   "gist": [
+    "msvcp140.dll が vcruntime140_1.dll を読むのに、いまの zip に無い。まっさらな Windows で initdb.exe が落ちた原因。",
+    "写す名前は build.sh の 1 つの並びに持ち、許諾の files: の行も同じ並びから書く。"
+   ],
+   "words": [
+    {
+     "term": "VC ランタイム",
+     "def": "Visual C++ で組んだプログラムが読む Microsoft の DLL（vcruntime140.dll など）"
+    }
+   ],
+   "picture": {
+    "svg": "<svg viewBox=\"0 0 640 150\" role=\"img\" aria-label=\"icuuc67.dll が msvcp140.dll を読み、msvcp140.dll が vcruntime140.dll と vcruntime140_1.dll を読む。いまの zip には vcruntime140_1.dll が無く、この change で足す\"><g font-size=\"12\"><rect x=\"0\" y=\"50\" width=\"120\" height=\"44\" rx=\"8\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"60.0\" y=\"69.0\" text-anchor=\"middle\" fill=\"var(--ink)\">icuuc67.dll</text><text x=\"60.0\" y=\"84.0\" text-anchor=\"middle\" font-size=\"10\" fill=\"var(--ink-2)\">PostgreSQL の部品</text><rect x=\"170\" y=\"50\" width=\"130\" height=\"44\" rx=\"8\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"235.0\" y=\"69.0\" text-anchor=\"middle\" fill=\"var(--ink)\">msvcp140.dll</text><text x=\"235.0\" y=\"84.0\" text-anchor=\"middle\" font-size=\"10\" fill=\"var(--ink-2)\">VC ランタイム</text><rect x=\"350\" y=\"5\" width=\"150\" height=\"44\" rx=\"8\" fill=\"var(--ok-bg)\" stroke=\"var(--ok)\"/><text x=\"425.0\" y=\"24.0\" text-anchor=\"middle\" fill=\"var(--ink)\">vcruntime140.dll</text><text x=\"425.0\" y=\"39.0\" text-anchor=\"middle\" font-size=\"10\" fill=\"var(--ink-2)\">いまも入っている</text><rect x=\"350\" y=\"95\" width=\"150\" height=\"44\" rx=\"8\" fill=\"var(--warn-bg)\" stroke=\"var(--warn)\"/><text x=\"425.0\" y=\"114.0\" text-anchor=\"middle\" fill=\"var(--ink)\">vcruntime140_1.dll</text><text x=\"425.0\" y=\"129.0\" text-anchor=\"middle\" font-size=\"10\" fill=\"var(--ink-2)\">いま無い → 足す</text><path d=\"M122 72 L166 72\" stroke=\"var(--pick)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aa)\"/><path d=\"M302 66 L346 30\" stroke=\"var(--pick)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aa)\"/><path d=\"M302 80 L346 114\" stroke=\"var(--warn)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aw)\"/></g></svg>",
+    "caption": "読み込みの鎖（0.1.0 と 17.12-1 の実物で確かめた）"
+   },
+   "points": [
+    {
+     "id": "bundle.1",
+     "kind": "normal",
+     "text": "build.sh は Visual Studio の再頒布の置き場から vcruntime140.dll・vcruntime140_1.dll・msvcp140.dll の 3 つを pgsql/bin に写す。1 つでも置き場に無ければ組み立てが落ちる（いまと同じ）。",
+     "refs": {
+      "requirements": [
+       "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+      ],
+      "scenarios": [
+       "組んだ Windows の配布物は、読み込む DLL が全部そろっている"
+      ],
+      "decisions": [
+       "Q4"
+      ]
+     }
+    },
+    {
+     "id": "bundle.2",
+     "kind": "caution",
+     "tags": [
+      "直感注意"
+     ],
+     "text": "VC ランタイムは決め打ちの名前で、読み込みから自動では選ばない。Visual Studio が上がって新しい DLL を読むようになると、読み込みの検査が落ち、人が build.sh の並びに足す。",
+     "refs": {
+      "requirements": [
+       "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+      ],
+      "decisions": [
+       "Q4"
+      ]
+     }
+    },
+    {
+     "id": "bundle.3",
+     "kind": "normal",
+     "text": "pgsql.lock の誤った注記（「VCRUNTIME140_1.dll は pgAdmin だけが読む」）を実物に合わせて直す。version・url・sha256・executables・dlls は変えない。",
+     "refs": {
+      "requirements": [
+       "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "check",
+   "title": "読み込む DLL の検査",
+   "summary": "zip の全部の exe・dll の読み込む DLL が見つかるかを見る",
+   "tldr": "zip の全部の exe・dll の読み込む DLL を、zip の中か Windows の一覧で見つけられなければ落とす。",
+   "gist": [
+    "読み込みの表は Linux の objdump -p で読む。CI はいまの job（ubuntu-24.04）のまま。",
+    "Windows に入っている DLL は repo の名前の一覧で決め、一覧に無い名前は落とす。VC ランタイムは一覧に入れない。"
+   ],
+   "words": [
+    {
+     "term": "読み込みの表",
+     "def": "exe・dll が起動時に読む DLL の名前の一覧（PE の import 表）"
+    }
+   ],
+   "picture": {
+    "svg": "<svg viewBox=\"0 0 640 170\" role=\"img\" aria-label=\"zip の根の exe は zip の根を、pgsql/bin と pgsql/lib の exe と dll は pgsql/bin を見る。根の exe が pgsql/bin にだけある DLL を読めば落ちる\"><g font-size=\"12\"><rect x=\"0\" y=\"10\" width=\"170\" height=\"44\" rx=\"8\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"85.0\" y=\"29.0\" text-anchor=\"middle\" fill=\"var(--ink)\">根の exe（3 つ）</text><text x=\"85.0\" y=\"44.0\" text-anchor=\"middle\" font-size=\"10\" fill=\"var(--ink-2)\">ashiato-setup.exe など</text><rect x=\"0\" y=\"110\" width=\"170\" height=\"44\" rx=\"8\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"85.0\" y=\"129.0\" text-anchor=\"middle\" fill=\"var(--ink)\">pgsql/lib の拡張</text><text x=\"85.0\" y=\"144.0\" text-anchor=\"middle\" font-size=\"10\" fill=\"var(--ink-2)\">plpgsql.dll など</text><rect x=\"240\" y=\"10\" width=\"150\" height=\"44\" rx=\"8\" fill=\"var(--sunk)\" stroke=\"var(--line-2)\"/><text x=\"315.0\" y=\"36.0\" text-anchor=\"middle\" fill=\"var(--ink)\">zip の根</text><rect x=\"240\" y=\"110\" width=\"150\" height=\"44\" rx=\"8\" fill=\"var(--sunk)\" stroke=\"var(--line-2)\"/><text x=\"315.0\" y=\"129.0\" text-anchor=\"middle\" fill=\"var(--ink)\">pgsql/bin</text><text x=\"315.0\" y=\"144.0\" text-anchor=\"middle\" font-size=\"10\" fill=\"var(--ink-2)\">postgres.exe・libpq.dll…</text><rect x=\"460\" y=\"60\" width=\"180\" height=\"44\" rx=\"8\" fill=\"var(--sunk)\" stroke=\"var(--line-2)\"/><text x=\"550.0\" y=\"79.0\" text-anchor=\"middle\" fill=\"var(--ink)\">Windows の一覧</text><text x=\"550.0\" y=\"94.0\" text-anchor=\"middle\" font-size=\"10\" fill=\"var(--ink-2)\">kernel32.dll・api-ms-win-…</text><path d=\"M172 32 L236 32\" stroke=\"var(--pick)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aa)\"/><path d=\"M172 132 L236 132\" stroke=\"var(--pick)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aa)\"/><path d=\"M172 40 L236 120\" stroke=\"var(--warn)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aw)\"/><text x=\"200\" y=\"90\" font-size=\"10\" fill=\"var(--warn)\">見えない（落ちる）</text><path d=\"M392 32 L456 74\" stroke=\"var(--ink-3)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#as)\"/><path d=\"M392 132 L456 92\" stroke=\"var(--ink-3)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#as)\"/></g></svg>",
+    "caption": "読む側から見える置き場"
+   },
+   "points": [
+    {
+     "id": "check.1",
+     "kind": "normal",
+     "text": "新しい tools/release/check-dll-imports.sh が zip を展開し、名前が .exe・.dll で終わる全部のファイルの読み込みの表を集める。名前は大文字と小文字を区別せずに比べる。",
+     "refs": {
+      "requirements": [
+       "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+      ],
+      "scenarios": [
+       "読み込む DLL が置き場か Windows の一覧にあれば、名前の大文字と小文字が揺れても通る",
+       "組んだ Windows の配布物は、読み込む DLL が全部そろっている"
+      ],
+      "decisions": [
+       "Q1"
+      ]
+     }
+    },
+    {
+     "id": "check.2",
+     "kind": "normal",
+     "text": "読む DLL が見つかったとみなすのは、読む側から見える置き場の zip の中にあるか、Windows の一覧（windows-system-dlls.txt と api-ms-win- で始まる名前）にあるとき。",
+     "refs": {
+      "requirements": [
+       "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+      ],
+      "scenarios": [
+       "読み込む DLL が置き場か Windows の一覧にあれば、名前の大文字と小文字が揺れても通る",
+       "Windows の一覧にも zip にも無い DLL を読むと落ちる"
+      ],
+      "decisions": [
+       "Q2"
+      ]
+     }
+    },
+    {
+     "id": "check.3",
+     "kind": "caution",
+     "tags": [
+      "直感注意"
+     ],
+     "text": "zip にあっても、読む側から見えない置き場なら落ちる。根の exe は zip の根、pgsql/bin と pgsql/lib は pgsql/bin を見る。pgsql/lib の dll が pgsql/lib にだけある DLL を読んでも落ちる。",
+     "examples": [
+      {
+       "wrong": "zip のどこかにあれば通る",
+       "right": "根の ashiato-setup.exe が pgsql/bin にだけある libpq.dll を読む → 落ちる"
+      }
+     ],
+     "refs": {
+      "requirements": [
+       "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+      ],
+      "scenarios": [
+       "読む DLL が zip にあっても、読む側から見えない置き場なら落ちる",
+       "pgsql/lib の dll が pgsql/lib にだけある DLL を読むと落ちる"
+      ]
+     }
+    },
+    {
+     "id": "check.4",
+     "kind": "caution",
+     "tags": [
+      "直感注意"
+     ],
+     "text": "起動した後に名前で読み込む DLL（PostgreSQL が拡張を読むときなど）は読み込みの表に載らないので、この検査では見えない。まっさらな Windows に入れて確かめる。",
+     "refs": {
+      "requirements": [
+       "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+      ],
+      "decisions": [
+       "Q3"
+      ]
+     }
+    },
+    {
+     "id": "check.5",
+     "kind": "exception",
+     "text": "objdump が PE として読めない exe・dll は飛ばさずに落とす。objdump が Windows の PE を読めない、または postgres.exe から読み込みが 1 つも取れないときも落とす（黙って通さない）。読み込みの表を持たない PE（ICU のデータの dll）は通す。",
+     "refs": {
+      "requirements": [
+       "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+      ],
+      "scenarios": [
+       "PE として読めない exe か dll があれば落ちる",
+       "objdump が PE を読めなければ、検査は飛ばさずに落ちる",
+       "postgres.exe から読み込みが 1 つも取れなければ落ちる"
+      ]
+     }
+    },
+    {
+     "id": "check.6",
+     "kind": "normal",
+     "text": "Windows の一覧に vcruntime・msvcp・concrt で始まる名前が無いことを自己試験が見る。入れると今回の欠けを通してしまうから。",
+     "refs": {
+      "requirements": [
+       "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+      ],
+      "scenarios": [
+       "Windows の一覧は VC ランタイムの名前を持たない"
+      ],
+      "decisions": [
+       "Q2"
+      ]
+     }
+    },
+    {
+     "id": "check.7",
+     "kind": "normal",
+     "text": "今回の欠け（msvcp140.dll が読む vcruntime140_1.dll を抜いた zip）で、検査は msvcp140.dll と VCRUNTIME140_1.dll の名前を示して落ちる。",
+     "refs": {
+      "requirements": [
+       "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+      ],
+      "scenarios": [
+       "msvcp140.dll が読む vcruntime140_1.dll を抜いた zip は、検査で落ちる"
+      ]
+     }
+    },
+    {
+     "id": "check.8",
+     "kind": "normal",
+     "text": "根の 3 つの exe が VC ランタイムの名前の文字を持てば落ちる、いまの検査は残す。",
+     "refs": {
+      "requirements": [
+       "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+      ],
+      "scenarios": [
+       "根の exe が VC ランタイムを読む文字を持てば、今までどおり落ちる"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "exc",
+   "title": "使わない言語の拡張の例外",
+   "summary": "Perl・Python・Tcl・XSLT の拡張 10 個だけを表で通す",
+   "tldr": "ashiato が使わない言語の拡張 10 個が読む、zip に無い DLL を例外の表で通す。",
+   "gist": [
+    "拡張は zip に残す（いまも動かないまま）。例外は (拡張の場所, DLL の名前) の組で効く。",
+    "要らなくなった例外は、その拡張が zip にあるときだけ落とす（仮の決定）。"
+   ],
+   "no_picture": "表 1 つで足り、図にすると表の繰り返しになる",
+   "points": [
+    {
+     "id": "exc.1",
+     "kind": "normal",
+     "text": "例外の表 dll-import-exceptions.txt に、plperl など 4 つ → perl540.dll、plpython3 など 4 つ → python312.dll、pltcl.dll → tcl86t.dll、pgxml.dll → libxslt.dll の 10 行を持つ。表に無い組は落ちる。",
+     "figure": {
+      "kind": "table",
+      "caption": "最初の例外の表（pgsql/lib の拡張）",
+      "head": [
+       "拡張",
+       "zip に無い DLL"
+      ],
+      "rows": [
+       [
+        "plperl.dll ほか 3 つ",
+        "perl540.dll"
+       ],
+       [
+        "plpython3.dll ほか 3 つ",
+        "python312.dll"
+       ],
+       [
+        "pltcl.dll",
+        "tcl86t.dll"
+       ],
+       [
+        "pgxml.dll",
+        "libxslt.dll"
+       ]
+      ]
+     },
+     "refs": {
+      "requirements": [
+       "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+      ],
+      "scenarios": [
+       "例外の表の拡張は通り、表に無い組は落ちる"
+      ],
+      "decisions": [
+       "Q1"
+      ]
+     }
+    },
+    {
+     "id": "exc.2",
+     "kind": "exception",
+     "text": "例外の拡張が zip にあり、もうその DLL を読まないか、DLL が置き場か一覧で見つかるなら、古くなった例外として落とす。zip に無い場所の行は見ない。",
+     "refs": {
+      "requirements": [
+       "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+      ],
+      "scenarios": [
+       "例外が要らなくなった拡張があれば落ちる",
+       "zip に無い拡張の例外の行は見ない"
+      ],
+      "decisions": [
+       "D5"
+      ]
+     }
+    },
+    {
+     "id": "exc.3",
+     "kind": "normal",
+     "text": "自己試験は本番の表に依らず、試験用の表（plfake.dll と fakelang.dll）で例外の規則を確かめる。PostgreSQL を上げても自己試験は書き直さない。",
+     "refs": {
+      "requirements": [
+       "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+      ],
+      "scenarios": [
+       "例外の表の拡張は通り、表に無い組は落ちる",
+       "例外が要らなくなった拡張があれば落ちる",
+       "zip に無い拡張の例外の行は見ない"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "notice",
+   "title": "許諾の一覧の突き合わせ",
+   "summary": "許諾の files: の行と zip の VC ランタイムを比べる",
+   "tldr": "許諾の一覧の VC ランタイムの名前と、zip の pgsql/bin の VC ランタイムを突き合わせる。",
+   "gist": [
+    "名前が欠けても、zip に無い名前を挙げても落ちる（仮の決定）。",
+    "組み立てが同じ並びから書くので、組み立てが正しければ落ちない。"
+   ],
+   "no_picture": "2 つの名前の集まりを比べるだけで、図にすると文の繰り返しになる",
+   "points": [
+    {
+     "id": "notice.1",
+     "kind": "normal",
+     "text": "THIRD-PARTY-NOTICES.txt の == Microsoft Visual C++ Runtime の files: の行の名前と、zip の pgsql/bin の vcruntime・msvcp・concrt で始まる DLL の名前が同じ集まりであることを見る。違えば多い名前・足りない名前を示して落ちる。",
+     "refs": {
+      "requirements": [
+       "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+      ],
+      "scenarios": [
+       "許諾の一覧に zip の VC ランタイムの名前が欠ければ落ちる",
+       "許諾の一覧が zip に無い VC ランタイムの名前を挙げれば落ちる"
+      ],
+      "decisions": [
+       "D7"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "selftest",
+   "title": "自己試験の偽物",
+   "summary": "読み込みの表を持つ小さな偽の PE を試験の中で作る",
+   "tldr": "自己試験の exe・dll は読み込みの表を持つ小さな偽物を試験の中で作る。本物の DLL は repo に入れない。",
+   "gist": [
+    "新しい tools/release/fake-pe.py が、指定の DLL を読み込みの表に持つ x86-64 の PE を書く。",
+    "全 PR の自己試験が、今回の欠けを名前どおりに再現して落ちることを見る。"
+   ],
+   "no_picture": "偽物の中身は表で示し、流れは作るものの図と同じになる",
+   "points": [
+    {
+     "id": "selftest.1",
+     "kind": "normal",
+     "text": "check-artifacts.sh と draft.sh の自己試験の偽の zip は、空の dll と文字列だけの exe から、fake-pe.py で作る偽の PE に替わる。いまの目印の文字列（組み立てのバージョン・更新係の宛先など）は末尾に残し、strings で読める。",
+     "refs": {
+      "requirements": [
+       "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+      ],
+      "scenarios": [
+       "読み込む DLL が置き場か Windows の一覧にあれば、名前の大文字と小文字が揺れても通る",
+       "msvcp140.dll が読む vcruntime140_1.dll を抜いた zip は、検査で落ちる"
+      ],
+      "decisions": [
+       "Q5"
+      ]
+     }
+    },
+    {
+     "id": "selftest.2",
+     "kind": "caution",
+     "tags": [
+      "変更困難"
+     ],
+     "text": "本物の Microsoft・EDB の DLL や exe を試験の材料として repo に入れない。公開の repo の履歴に入ると、消すには履歴の書き直しが要る。",
+     "refs": {
+      "decisions": [
+       "Q5"
+      ]
+     }
+    },
+    {
+     "id": "selftest.3",
+     "kind": "exception",
+     "text": "壊した zip を使う試験（試験の差し込み・宛先の無い更新係など）も偽の PE で作り、落ちた理由の文言で確かめる。新しい検査の「PE として読めない」で落ちて、元の試験が確かめていないのに緑になるのを避ける。",
+     "refs": {
+      "requirements": [
+       "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+      ],
+      "scenarios": [
+       "PE として読めない exe か dll があれば落ちる",
+       "根の exe が VC ランタイムを読む文字を持てば、今までどおり落ちる"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "real",
+   "title": "まっさらな Windows での確かめ",
+   "summary": "確認バッチで Sandbox に入れて確かめる",
+   "tldr": "機械の検査で見えないものは、確認バッチでまっさらな Windows Sandbox に入れて確かめる。着手は止めない。",
+   "gist": [
+    "CH21 が先に入っていれば、AI が確認バッチで Sandbox に入れる。まだなら本人が一度入れる（十数分）。",
+    "PR の CI では、本物の組んだ zip に新しい検査が当たる（package-artifacts）。"
+   ],
+   "no_picture": "確かめの順番だけで、図にすると文の繰り返しになる",
+   "points": [
+    {
+     "id": "real.1",
+     "kind": "normal",
+     "text": "CH28 の入った main で組んだ zip を、VC ランタイムの無い Windows Sandbox で ashiato-setup.exe install し、initdb.exe が落ちずに 2 つのサービスが動くかを確認バッチで見る。",
+     "refs": {
+      "requirements": [
+       "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+      ],
+      "decisions": [
+       "Q3"
+      ]
+     }
+    },
+    {
+     "id": "real.2",
+     "kind": "normal",
+     "text": "本物の組んだ zip（Rust の exe と Visual Studio の置き場の VC ランタイムの実物を含む）には、PR の CI の package-artifacts が新しい検査を当てる。手元では本物の PostgreSQL 17.12-1 に偽の VC ランタイムを足した zip で本番の一覧と例外の表を確かめる。",
+     "refs": {
+      "requirements": [
+       "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+      ],
+      "scenarios": [
+       "組んだ Windows の配布物は、読み込む DLL が全部そろっている"
+      ]
+     }
+    },
+    {
+     "id": "real.3",
+     "kind": "caution",
+     "text": "Windows の一覧の 17 個がまっさらな Windows にあるかは、名前からの知識で、まだ確かめていない。確認バッチで外れが見つかれば、一覧から外して同梱する。",
+     "refs": {
+      "requirements": [
+       "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+      ],
+      "decisions": [
+       "Q2",
+       "Q3"
+      ]
+     }
+    }
+   ]
+  }
+ ],
+ "out_of_scope": [
+  {
+   "text": "使わない言語の拡張を zip から外すこと（例外の表で通す）",
+   "refs": {
+    "decisions": [
+     "Q1"
+    ]
+   }
+  },
+  {
+   "text": "起動した後に名前で読み込む DLL の欠けを機械で見ること",
+   "refs": {
+    "requirements": [
+     "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+    ]
+   }
+  },
+  {
+   "text": "同梱の PostgreSQL の版を変えること・Linux の配布物と PC の収集アプリと APK の検査・.github/workflows の変更",
+   "refs": {}
+  },
+  {
+   "text": "配った版の配り直し（GitHub に Release も版のタグも無い）",
+   "refs": {}
+  }
+ ],
+ "open": [],
+ "since_last": [],
+ "delegated": [
+  {
+   "text": "古くなった例外を落とす範囲（拡張が zip にあるときだけ）",
+   "refs": {
+    "decisions": [
+     "D5"
+    ]
+   }
+  },
+  {
+   "text": "許諾の一覧の名前を zip の DLL と突き合わせるか",
+   "refs": {
+    "decisions": [
+     "D7"
+    ]
+   }
+  }
+ ],
+ "terms": [
+  {
+   "term": "確認バッチ",
+   "def": "merge の後に本人が動く物を触って確かめる、まとめた確認の回"
+  },
+  {
+   "term": "まっさらな Windows",
+   "def": "VC ランタイムなどを入れていない、入れたばかりの Windows（ここでは Windows Sandbox）"
+  }
+ ],
+ "uses": [
+  {
+   "id": "U1",
+   "title": "VC ランタイムの無い新しい PC にサーバを入れる",
+   "trigger": "買ったばかりの Windows の PC にサーバを入れたい。いまの zip では initdb.exe が 0xC0000135 で落ち、インストールが失敗した。",
+   "steps": [
+    {
+     "do": "配るサーバの zip を展開し、ashiato-setup.exe install を走らせる",
+     "see": "pgsql/bin に vcruntime140_1.dll があり、initdb.exe が DB を初期化する"
+    },
+    {
+     "do": "サービスの一覧を見る",
+     "see": "ashiato-db と ashiato-server が動いている"
+    }
+   ],
+   "outcome": "Visual C++ の再頒布パッケージを別に入れなくても、zip だけでサーバが動く",
+   "without": "Microsoft の VC ランタイムを自分で探して入れるまで、インストールが失敗し続ける",
+   "refs": {
+    "requirements": [
+     "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+    ],
+    "scenarios": [
+     "組んだ Windows の配布物は、読み込む DLL が全部そろっている"
+    ],
+    "decisions": [
+     "Q3"
+    ]
+   }
+  },
+  {
+   "id": "U2",
+   "title": "PostgreSQL を上げる PR で、新しい DLL の欠けに気づく",
+   "trigger": "同梱の PostgreSQL を上げる PR を出した。新しいバージョンの dll が zip に入っていない DLL を読むようになったかもしれない。",
+   "steps": [
+    {
+     "do": "PR の CI の package-artifacts を見る",
+     "see": "「NG: pgsql/bin/<読む側>: <DLL の名前> が読む側から見える置き場にも Windows の一覧にも無い」の行で落ちている"
+    },
+    {
+     "do": "docs/release.md の直し方を見て、名前の種類で直す先を決める",
+     "see": "VC ランタイムなら build.sh の並び、Windows の DLL なら確かめてから一覧、使わない拡張なら例外の表"
+    }
+   ],
+   "outcome": "本物の Windows に入れる前に、どの DLL が欠けたかが分かる",
+   "without": "今回のように、まっさらな Windows に入れて initdb.exe が落ちるまで欠けに気づかない",
+   "refs": {
+    "requirements": [
+     "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+    ],
+    "scenarios": [
+     "Windows の一覧にも zip にも無い DLL を読むと落ちる"
+    ],
+    "decisions": [
+     "Q1",
+     "Q2",
+     "Q4"
+    ]
+   }
+  }
+ ],
+ "walkthroughs": [
+  {
+   "id": "W1",
+   "title": "msvcp140.dll が読む vcruntime140_1.dll の欠け",
+   "feature": "bundle",
+   "scene": "まっさらな Windows に、配るサーバの zip を入れる。zip の pgsql/bin の msvcp140.dll は vcruntime140_1.dll を読む。",
+   "values": "actual",
+   "evidence": [
+    "E10"
+   ],
+   "figure": {
+    "kind": "table",
+    "form": "before_after",
+    "caption": "zip の中身と、検査とインストールの結果",
+    "head": [
+     "",
+     "pgsql/bin の VC ランタイム",
+     "配布物の検査",
+     "まっさらな Windows に入れる"
+    ],
+    "rows": [
+     [
+      "いま",
+      "vcruntime140・msvcp140",
+      "通る（2 つの名前だけを見る）",
+      "initdb.exe が 0xC0000135 で落ちる"
+     ],
+     [
+      "この change の後",
+      "vcruntime140・vcruntime140_1・msvcp140",
+      "通る",
+      "入る見込み（確認バッチで確かめる）"
+     ],
+     [
+      "この change の後に vcruntime140_1 を抜いた zip",
+      "vcruntime140・msvcp140",
+      "msvcp140.dll と VCRUNTIME140_1.dll を示して落ちる",
+      "配る前に止まる"
+     ]
+    ]
+   },
+   "cases": [
+    {
+     "label": "いまの zip",
+     "outcome": "problem",
+     "result": "検査は通り、まっさらな Windows で initdb.exe が DLL の欠けで落ちる"
+    },
+    {
+     "label": "この change の後の zip",
+     "outcome": "ok",
+     "result": "3 つがそろい、検査も通る"
+    },
+    {
+     "label": "この change の後に 1 つ抜いた zip",
+     "outcome": "ok",
+     "result": "検査が読む側と DLL の名前を示して落ち、配る前に止まる"
+    }
+   ],
+   "why": "いまの検査は決め打ちの 2 つの名前しか見ず、msvcp140.dll が何を読むかを見ていなかった。新しい検査は読み込みの表から辿るので、読み込みの表に載る欠けは、人が名前を思い出さなくても検査で落ちて見える。ただし、見つかった名前を build.sh の並び・Windows の一覧・例外の表に足すのは人が行う。",
+   "conditions": {
+    "occurs_when": [
+     "VC ランタイムの無い Windows に入れる"
+    ],
+    "not_when": [
+     "本人の PC や CI の Windows のように、VC ランタイムが入っている"
+    ]
+   },
+   "exceptions": [
+    {
+     "text": "起動した後に名前で読む DLL は、この検査では見えない",
+     "refs": {
+      "requirements": [
+       "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+      ]
+     }
+    }
+   ],
+   "decisions": [],
+   "refs": {
+    "requirements": [
+     "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+    ],
+    "scenarios": [
+     "組んだ Windows の配布物は、読み込む DLL が全部そろっている",
+     "msvcp140.dll が読む vcruntime140_1.dll を抜いた zip は、検査で落ちる"
+    ],
+    "decisions": [
+     "Q4"
+    ]
+   }
+  },
+  {
+   "id": "W2",
+   "title": "zip にあっても、読む側から見えない DLL",
+   "feature": "check",
+   "scene": "zip の根の ashiato-setup.exe が libpq.dll を読むように変わった。libpq.dll は pgsql/bin にだけある。",
+   "values": "illustrative",
+   "figure": {
+    "kind": "table",
+    "form": "decision",
+    "caption": "読む側と DLL の置き場（説明用の組み合わせ）",
+    "head": [
+     "読む側",
+     "読む DLL の置き場",
+     "検査"
+    ],
+    "rows": [
+     [
+      "根の ashiato-setup.exe",
+      "pgsql/bin/libpq.dll だけ",
+      "落ちる"
+     ],
+     [
+      "pgsql/lib/plpgsql.dll",
+      "pgsql/bin/libintl-9.dll",
+      "通る"
+     ],
+     [
+      "pgsql/lib/plsample.dll",
+      "pgsql/lib/libsample.dll だけ",
+      "落ちる"
+     ]
+    ]
+   },
+   "cases": [
+    {
+     "label": "根の exe が pgsql/bin の DLL を読む",
+     "outcome": "problem",
+     "result": "Windows は根の exe の置き場を探すので、起動で DLL が見つからない。検査はここで落とす"
+    },
+    {
+     "label": "pgsql/lib の拡張が pgsql/bin の DLL を読む",
+     "outcome": "ok",
+     "result": "PostgreSQL は拡張の依存を postgres.exe の置き場から探すので見つかる。検査も通す"
+    }
+   ],
+   "why": "Windows は読む側の exe の置き場と System32 などから DLL を探す。zip のどこかにあるだけでは足りないので、読む側ごとに見える置き場を決めて照らす。",
+   "conditions": {
+    "occurs_when": [
+     "読む側と DLL の置き場が違う"
+    ],
+    "not_when": [
+     "DLL が読む側から見える置き場か Windows の一覧にある"
+    ]
+   },
+   "exceptions": [
+    {
+     "text": "組み合わせは説明用。いまの main の根の exe は libpq.dll を読まない",
+     "refs": {}
+    }
+   ],
+   "decisions": [],
+   "refs": {
+    "requirements": [
+     "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+    ],
+    "scenarios": [
+     "読む DLL が zip にあっても、読む側から見えない置き場なら落ちる",
+     "pgsql/lib の dll が pgsql/lib にだけある DLL を読むと落ちる",
+     "読み込む DLL が置き場か Windows の一覧にあれば、名前の大文字と小文字が揺れても通る"
+    ]
+   }
+  }
+ ],
+ "impact": {
+  "overview": "VC ランタイムの無い Windows でも、配るサーバの zip に vcruntime140_1.dll が入り、同梱の PostgreSQL が起きる見込みになる（確認バッチで確かめる）。配る前の検査は zip の全部の exe・dll の読み込む DLL を見るようになり、読み込みの表に載る欠けは名前を示して止まる。代わりに、PostgreSQL や Visual Studio を上げたとき、名前の一覧や例外の表を直すまで配布物の検査が通らないことがある。",
+  "problem": "CH21 の本物の Sandbox（VC ランタイム未導入の Windows 11）で、配る形のサーバの zip を入れると initdb.exe が 0xC0000135 で落ちた。本人の PC と CI の Windows には VC ランタイムが入っていて、いまの検査も 2 つの名前しか見ないので、誰も気づけなかった。",
+  "depth": "full",
+  "depth_why": "配布物の検査を落とす規則（読み込む DLL の欠け・PE として読めない・古くなった例外・許諾の名前の食い違い）を足す",
+  "memory": [
+   {
+    "kind": "data_flow",
+    "text": "この change は私的データを増やしも減らしもしない。zip に足すのは Microsoft の VC ランタイムの DLL 1 つで、検査は zip の中だけを読む。",
+    "why": "配布の道具と検査だけを変え、記録の流れに触れない",
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ]
+    }
+   },
+   {
+    "kind": "one_way_door",
+    "text": "配った zip に入れた DLL と許諾の一覧は、配った後には取り消せない。いまは配った版が無い。試験の材料に本物の Microsoft・EDB の DLL を repo に入れない（Q5 の推奨）。",
+    "why": "公開の repo の履歴や配った物は、後から消すのに履歴の書き直しが要る",
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ],
+     "decisions": [
+      "Q5"
+     ]
+    }
+   }
+  ],
+  "targets": [
+   {
+    "id": "T1",
+    "kind": "file",
+    "name": "サーバの Windows の zip の pgsql/bin",
+    "change": "vcruntime140_1.dll が 1 つ増える",
+    "searched": "pgsql/bin を読むインストーラ（crates/installer）と CI の install-windows を読み、build.sh の bundle_vc_runtime の呼び出し元を辿った",
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ],
+     "scenarios": [
+      "組んだ Windows の配布物は、読み込む DLL が全部そろっている"
+     ]
+    }
+   },
+   {
+    "id": "T2",
+    "kind": "code",
+    "name": "配布物の検査 check_windows_contents",
+    "change": "決め打ちの 2 つの名前の検査を、全部の exe・dll の読み込みの検査と許諾の突き合わせに替える",
+    "searched": "check-artifacts.sh と check_windows_contents の名前で .github/workflows・tools/release を検索し、呼ぶ job とスクリプトを全部開いた",
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ]
+    }
+   },
+   {
+    "id": "T3",
+    "kind": "file",
+    "name": "THIRD-PARTY-NOTICES.txt の VC ランタイムの節",
+    "change": "files: の行が 3 つの名前になり、zip と突き合わせる",
+    "searched": "windows_notices と == Microsoft Visual C++ Runtime の名前で tools/release を検索した",
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ],
+     "scenarios": [
+      "許諾の一覧に zip の VC ランタイムの名前が欠ければ落ちる",
+      "許諾の一覧が zip に無い VC ランタイムの名前を挙げれば落ちる"
+     ],
+     "decisions": [
+      "D7"
+     ]
+    }
+   },
+   {
+    "id": "T4",
+    "kind": "code",
+    "name": "自己試験の偽の Windows の zip（win_fixture・draft.sh の 2 か所）",
+    "change": "空の dll と文字列の exe から、読み込みの表を持つ偽の PE に替わる。空のファイルは新しい検査で落ちる",
+    "searched": "win_fixture の名前と check-artifacts.sh の自己試験を足す走っている change（openspec/changes/*/tasks.md）と docs/handoff を検索した",
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ],
+     "scenarios": [
+      "PE として読めない exe か dll があれば落ちる"
+     ],
+     "decisions": [
+      "Q5"
+     ]
+    }
+   },
+   {
+    "id": "T5",
+    "kind": "file",
+    "name": "tools/release/pgsql.lock の VC ランタイムの注記",
+    "change": "注記の文だけを直す（値の行は変えない）",
+    "searched": "pgsql.lock を読む crates/installer/build.rs・tools/check-pg-*.sh・pgsql-prev-lock.sh を開いた",
+    "no_dependents_why": "読む側は version= などの値の行だけを読み、# の注記を読むものは無かった",
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ]
+    }
+   },
+   {
+    "id": "T6",
+    "kind": "file",
+    "name": "Windows の一覧と例外の表（新しいファイル）",
+    "change": "検査の入力として新しく置く",
+    "searched": "新しいファイル。読むのは check-dll-imports.sh だけ",
+    "no_dependents_why": "新しく足すファイルで、ほかに読むスクリプト・コードは無い（名前で検索して出てこない）",
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ],
+     "decisions": [
+      "Q2",
+      "Q1"
+     ]
+    }
+   }
+  ],
+  "dependencies": [
+   {
+    "id": "D1",
+    "target": "T1",
+    "who": "インストーラ（ashiato-setup.exe install）が起こす initdb.exe",
+    "role": "reads",
+    "assumes": "pgsql/bin に PostgreSQL が読む DLL がそろっている",
+    "holds": "yes",
+    "affects": "DB の初期化とインストール",
+    "basis": "observed",
+    "evidence": [
+     "E1",
+     "E10"
+    ]
+   },
+   {
+    "id": "D2",
+    "target": "T1",
+    "who": "CI の install-windows（windows-latest で配る zip を入れる）",
+    "role": "reads",
+    "assumes": "VC ランタイムの入った runner で入れる",
+    "holds": "yes",
+    "affects": "VC ランタイムの欠けは、この job では見えないまま（今回の欠けも CI では見つからず、CH21 の Sandbox で見つかった）",
+    "basis": "derived",
+    "evidence": [
+     "E5",
+     "E10"
+    ],
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ],
+     "decisions": [
+      "Q3"
+     ]
+    },
+    "leads_to": [
+     "IMP-02"
+    ]
+   },
+   {
+    "id": "D3",
+    "target": "T2",
+    "who": "PR の CI の package-artifacts と、release.yml・夜の版（draft.sh）の配布物の検査",
+    "role": "reads",
+    "assumes": "runner の Visual Studio で組んだ VC ランタイムが、build.sh の 3 つの名前の外の DLL を読まない",
+    "holds": "unknown",
+    "affects": "runner の Visual Studio が上がると、関係の無い PR・夜の版・リリースの配布物の検査が落ちる",
+    "basis": "derived",
+    "evidence": [
+     "E4",
+     "E6",
+     "E7",
+     "E11"
+    ],
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ],
+     "decisions": [
+      "Q4"
+     ]
+    },
+    "leads_to": [
+     "IMP-01"
+    ],
+    "verify": "runner の Visual Studio の置き場の msvcp140.dll に objdump -p を当て、読む DLL を見る"
+   },
+   {
+    "id": "D4",
+    "target": "T4",
+    "who": "走っている ST30（win_fixture に空の exe を足す）",
+    "role": "writes",
+    "assumes": "自己試験の偽の zip の exe は空のファイルでよい",
+    "holds": "no",
+    "affects": "後から merge する側の check-artifacts.sh --self-test が「PE として読めない」で落ちる",
+    "basis": "observed",
+    "evidence": [
+     "E8",
+     "E9",
+     "E14"
+    ],
+    "leads_to": [
+     "IMP-03"
+    ]
+   },
+   {
+    "id": "D5",
+    "target": "T2",
+    "who": "Windows の一覧（windows-system-dlls.txt）を信じる検査",
+    "role": "reads",
+    "assumes": "一覧の 17 個がまっさらな Windows 10・11 の System32 にある",
+    "holds": "unknown",
+    "affects": "一覧が誤っていれば検査は通り、まっさらな Windows で同じ種類の失敗が起きる",
+    "basis": "unconfirmed",
+    "evidence": [
+     "E12"
+    ],
+    "leads_to": [
+     "IMP-02"
+    ],
+    "verify": "確認バッチでまっさらな Windows Sandbox に入れ、initdb.exe とサービスが起きるかを見る"
+   },
+   {
+    "id": "D6",
+    "target": "T2",
+    "who": "走っている CH21（tools/release を変えた change を確認バッチの PC の相手に入れる）",
+    "role": "reads",
+    "assumes": "tools/release を変えた change は、確認バッチでまっさらな Sandbox に入れて確かめられる",
+    "holds": "unknown",
+    "affects": "CH21 が CH28 より後に merge されると、確認バッチの確かめは本人の手で行う",
+    "basis": "observed",
+    "evidence": [
+     "E13"
+    ],
+    "leads_to": [
+     "IMP-02"
+    ],
+    "verify": "確認バッチの時点で CH21 が main にあるかを見る"
+   },
+   {
+    "id": "D8",
+    "target": "T2",
+    "who": "配布物の検査を走らせる ubuntu の runner の objdump（PR の package-artifacts・package-linux の自己試験・chain の draft.sh・release.yml・夜の版）",
+    "role": "reads",
+    "assumes": "runner の objdump が Windows の PE（pei-x86-64）を読める",
+    "holds": "unknown",
+    "affects": "読めなければ、新しい検査が全部の PR・夜の版・リリースで落ちる",
+    "basis": "unconfirmed",
+    "evidence": [
+     "E15",
+     "E4",
+     "E7",
+     "E11"
+    ],
+    "leads_to": [
+     "IMP-01"
+    ],
+    "verify": "この change の PR の CI の最初の run で、package-artifacts と自己試験が objdump の検査を通るかを見る"
+   },
+   {
+    "id": "D7",
+    "target": "T3",
+    "who": "許諾の一覧を書く build.sh の windows_notices",
+    "role": "writes",
+    "assumes": "files: の行に VC ランタイムの名前を挙げる",
+    "holds": "yes",
+    "affects": "files: の行と zip の VC ランタイムが食い違えば、配布物の検査が落ちる（R4）",
+    "basis": "observed",
+    "evidence": [
+     "E3"
+    ]
+   }
+  ],
+  "evidence": [
+   {
+    "id": "E1",
+    "source": "code",
+    "loc": "crates/installer/src/commands.rs:905",
+    "quote": "initdb"
+   },
+   {
+    "id": "E2",
+    "source": "ops",
+    "loc": "tools/release/check-artifacts.sh:217",
+    "quote": "for crt in vcruntime140.dll msvcp140.dll; do"
+   },
+   {
+    "id": "E3",
+    "source": "ops",
+    "loc": "tools/release/build.sh:146",
+    "quote": "Microsoft Visual C++ Runtime"
+   },
+   {
+    "id": "E4",
+    "source": "ops",
+    "loc": ".github/workflows/ci.yml:837",
+    "quote": "tools/release/check-artifacts.sh package/all"
+   },
+   {
+    "id": "E5",
+    "source": "ops",
+    "loc": ".github/workflows/ci.yml:746",
+    "quote": "runs-on: windows-latest"
+   },
+   {
+    "id": "E6",
+    "source": "ops",
+    "loc": "tools/release/build.sh:162",
+    "quote": "Microsoft.VC14*.CRT"
+   },
+   {
+    "id": "E7",
+    "source": "ops",
+    "loc": ".github/workflows/release.yml:125",
+    "quote": "tools/release/check-artifacts.sh release/all"
+   },
+   {
+    "id": "E8",
+    "source": "ops",
+    "loc": "tools/release/check-artifacts.sh:451",
+    "quote": "pgsql/bin/vcruntime140.dll"
+   },
+   {
+    "id": "E9",
+    "source": "story",
+    "loc": "docs/handoff/ST30.md:35",
+    "quote": "ST30 が後なら、足す exe を `tools/release/fake-pe.py` で作る"
+   },
+   {
+    "id": "E10",
+    "source": "design",
+    "loc": "openspec/changes/ch28-bundle-vcruntime140-1/premises.md:5",
+    "quote": "`pgsql/bin/msvcp140.dll` → `VCRUNTIME140_1.dll` が zip に無い"
+   },
+   {
+    "id": "E11",
+    "source": "ops",
+    "loc": "tools/release/draft.sh:76",
+    "quote": "check-artifacts.sh"
+   },
+   {
+    "id": "E12",
+    "source": "design",
+    "loc": "openspec/changes/ch28-bundle-vcruntime140-1/premises.md:8",
+    "quote": "まっさらな Windows 11 の System32 にあるかは名前からの知識"
+   },
+   {
+    "id": "E14",
+    "source": "story",
+    "loc": "docs/handoff/ST30.md:34",
+    "quote": "読み込みの表を読めない exe・dll"
+   },
+   {
+    "id": "E15",
+    "source": "design",
+    "loc": "openspec/changes/ch28-bundle-vcruntime140-1/premises.md:11",
+    "quote": "CI の Linux（ubuntu-24.04）の `objdump`"
+   },
+   {
+    "id": "E16",
+    "source": "ops",
+    "loc": ".github/workflows/ci.yml:836",
+    "quote": "package/package-windows-release"
+   },
+   {
+    "id": "E13",
+    "source": "design",
+    "loc": "openspec/changes/ch21-trial-use-before-verify/design.md:49",
+    "quote": "`tools/release/` を PC に入れるのは"
+   }
+  ],
+  "lost": [
+   {
+    "before": "自己試験の偽の zip の exe・dll を、空のファイルや文字列だけのファイルで作れた",
+    "after": "読み込みの表を持つ偽の PE（fake-pe.py）で作らないと、新しい検査が「PE として読めない」で落とす",
+    "who": "配布の道具を変える change（走っている ST30 など）",
+    "basis": "spec",
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ],
+     "scenarios": [
+      "PE として読めない exe か dll があれば落ちる"
+     ]
+    },
+    "harm": {
+     "when": "自己試験の偽の zip に exe を足す change を書くとき。",
+     "who": "change を書く AI と、CI の赤を見る本人。配る物には出ない。",
+     "link": "ST30 の win_fixture の 4 つの exe（IMP-03）。",
+     "unknown": "ST30 のほかに、偽の zip に exe を足す予定の change があるかは確かめていない。"
+    }
+   },
+   {
+    "before": "PostgreSQL や Visual Studio を上げても、VC ランタイムの 2 つの名前さえあれば配布物の検査は通った",
+    "after": "新しく読むようになった DLL が一覧・例外の表・同梱に無ければ、直すまで配布物の検査が通らない",
+    "who": "PostgreSQL を上げる PR・runner の Visual Studio が上がった後の PR・夜の版・リリース",
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ],
+     "scenarios": [
+      "Windows の一覧にも zip にも無い DLL を読むと落ちる",
+      "例外が要らなくなった拡張があれば落ちる"
+     ],
+     "decisions": [
+      "Q2",
+      "Q4"
+     ]
+    },
+    "harm": {
+     "when": "上げた PR や、runner の更新の後の最初の組み立てで。",
+     "who": "CI の赤として本人に見える。配る物には出ない（止まる側に倒れる）。",
+     "link": "夜の版とリリースの組み立て（IMP-01）。",
+     "unknown": "runner の Visual Studio がどれくらいの間隔で VC ランタイムの読み込みを変えるかは確かめていない。"
+    }
+   }
+  ],
+  "lost_none": "",
+  "situations": [
+   {
+    "id": "normal",
+    "applies": true,
+    "can": "VC ランタイムの無い Windows でも、zip に 3 つがそろって入る。読み込みの表に載る DLL の欠けは、配る前の検査が名前で示す",
+    "cannot": "起動した後に名前で読む DLL の欠けは検査で見えない（確認バッチで見る）",
+    "basis": "spec",
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ],
+     "scenarios": [
+      "組んだ Windows の配布物は、読み込む DLL が全部そろっている",
+      "msvcp140.dll が読む vcruntime140_1.dll を抜いた zip は、検査で落ちる"
+     ]
+    }
+   },
+   {
+    "id": "update",
+    "applies": true,
+    "can": "次の版の zip から vcruntime140_1.dll が入る。PostgreSQL を上げて新しい DLL を読むようになれば、検査が名前を示す",
+    "cannot": "上げた PR は、一覧・例外の表・build.sh の並びを直すまで配布物の検査が通らない",
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ],
+     "scenarios": [
+      "Windows の一覧にも zip にも無い DLL を読むと落ちる",
+      "例外が要らなくなった拡張があれば落ちる"
+     ],
+     "decisions": [
+      "Q4"
+     ]
+    }
+   },
+   {
+    "id": "rollback",
+    "applies": true,
+    "can": "この change を戻すと、同梱と検査は 2 つの名前の形に戻る",
+    "cannot": "戻すと、まっさらな Windows でまた initdb.exe が落ちる",
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ]
+    }
+   },
+   {
+    "id": "carryover",
+    "applies": true,
+    "can": "本人の PC の 0.1.0 は VC ランタイムのある PC に入っており、この change は入っている版に触れない",
+    "cannot": "この分析では見つけていない（更新で pgsql/bin に vcruntime140_1.dll が届くかは辿っていない）",
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ]
+    }
+   },
+   {
+    "id": "mixed",
+    "applies": true,
+    "can": "VC ランタイムのある PC にも無い PC にも、同じ zip が入る見込み（app-local の DLL を先に読む）",
+    "cannot": "CI の Windows（VC ランタイム入り）の install-windows は、VC ランタイムの欠けを見つけられないまま",
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ],
+     "decisions": [
+      "Q3"
+     ]
+    }
+   },
+   {
+    "id": "recovery",
+    "applies": false,
+    "why": "インストールの途中で落ちたときの戻し方や、退避からの戻し方のコードは変えない（配る中身と検査だけを変える）。ただし、更新や切り戻しで pgsql/bin の vcruntime140_1.dll がどう置き換わるかは辿っていない"
+   }
+  ],
+  "rules": [
+   {
+    "id": "R1",
+    "kind": "拒否",
+    "rule": "読み込む DLL が、読む側から見える置き場の zip の中にも Windows の一覧にも例外の表にも無ければ、配布物の検査を落とす",
+    "target": "DLL を入れ忘れた zip を配ること",
+    "legit": "Windows に本当にある DLL を新しく読むようになった PostgreSQL や Visual Studio を上げると、一覧に足すまで正しい zip も止まる",
+    "blocks_legit": true,
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ],
+     "scenarios": [
+      "Windows の一覧にも zip にも無い DLL を読むと落ちる",
+      "読む DLL が zip にあっても、読む側から見えない置き場なら落ちる",
+      "pgsql/lib の dll が pgsql/lib にだけある DLL を読むと落ちる"
+     ],
+     "decisions": [
+      "Q2"
+     ]
+    }
+   },
+   {
+    "id": "R2",
+    "kind": "拒否",
+    "rule": "objdump が PE として読めない exe・dll があれば落とす",
+    "target": "読み込みを確かめられないまま zip を通すこと",
+    "legit": "自己試験の偽の zip に空の exe を足す change（ST30）も止まる",
+    "blocks_legit": true,
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ],
+     "scenarios": [
+      "PE として読めない exe か dll があれば落ちる"
+     ]
+    }
+   },
+   {
+    "id": "R3",
+    "kind": "拒否",
+    "rule": "例外の表の拡張が zip にあり、もうその DLL を読まないなら、古くなった例外として落とす",
+    "target": "要らない例外が表に残り、後で同じ名前の欠けを通すこと",
+    "legit": "PostgreSQL を上げて拡張が言語の処理系を読まなくなったとき、正しい zip でも一度止まる",
+    "blocks_legit": true,
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ],
+     "scenarios": [
+      "例外が要らなくなった拡張があれば落ちる",
+      "zip に無い拡張の例外の行は見ない"
+     ],
+     "decisions": [
+      "D5"
+     ]
+    }
+   },
+   {
+    "id": "R4",
+    "kind": "拒否",
+    "rule": "許諾の一覧の VC ランタイムの名前と、zip の pgsql/bin の VC ランタイムが食い違えば落とす",
+    "target": "許諾の一覧に無い DLL を配ること・無い DLL を許諾に挙げること",
+    "legit": "build.sh が同じ並びから両方を書くので、組み立てが正しければ止まらない",
+    "blocks_legit": false,
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ],
+     "scenarios": [
+      "許諾の一覧に zip の VC ランタイムの名前が欠ければ落ちる",
+      "許諾の一覧が zip に無い VC ランタイムの名前を挙げれば落ちる"
+     ],
+     "decisions": [
+      "D7"
+     ]
+    }
+   },
+   {
+    "id": "R5",
+    "kind": "停止",
+    "rule": "objdump が Windows の PE を読めない、または postgres.exe から読み込みが 1 つも取れなければ落とす",
+    "target": "検査が名前を集められないまま通ること",
+    "legit": "正しい zip も止まるが、検査が働かない状態なので、止まることが意図どおり",
+    "blocks_legit": false,
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ],
+     "scenarios": [
+      "objdump が PE を読めなければ、検査は飛ばさずに落ちる",
+      "postgres.exe から読み込みが 1 つも取れなければ落ちる"
+     ]
+    }
+   },
+   {
+    "id": "R6",
+    "kind": "拒否",
+    "rule": "根の 3 つの exe が VC ランタイムの名前の文字を持てば落とす（いまの検査を残す）",
+    "target": "根の exe が VC ランタイムを読み、まっさらな Windows でインストーラが起きないこと",
+    "legit": "この分析では見つけていない（Rust の 3 つは VC ランタイムを静的に持つ）",
+    "blocks_legit": false,
+    "basis": "spec",
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ],
+     "scenarios": [
+      "根の exe が VC ランタイムを読む文字を持てば、今までどおり落ちる"
+     ]
+    }
+   }
+  ],
+  "scenarios": [
+   {
+    "id": "S1",
+    "rule": "R1",
+    "goal": "関係の無い PR（画面の直しなど）を merge したい",
+    "initial": "runner の Visual Studio が上がり、msvcp140.dll が build.sh の並びに無い DLL を読むようになった",
+    "action": "PR を出し、CI の package-artifacts が組んだ zip を検査する",
+    "trigger": "読み込む DLL が zip にも Windows の一覧にも無い",
+    "result": "package-artifacts が落ち、merge gate が CI の緑を待って止まる",
+    "lost": "直すまで、その PR を merge できない。nightly ビルドとリリースも同じ検査で止まる",
+    "decision": "Q4 の答え（決め打ちの名前か、読み込みから選ぶか）。決め打ちなら build.sh の並びに足す",
+    "occurs_when": [
+     "runner の Visual Studio の VC ランタイムが、新しい DLL を読むようになった"
+    ],
+    "not_when": [
+     "Visual Studio が上がっても、VC ランタイムの読む DLL が変わらない"
+    ],
+    "basis": "derived",
+    "imp": "IMP-01",
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ],
+     "scenarios": [
+      "Windows の一覧にも zip にも無い DLL を読むと落ちる"
+     ],
+     "decisions": [
+      "Q4"
+     ]
+    }
+   },
+   {
+    "id": "S2",
+    "rule": "R2",
+    "goal": "ST30 のバックアップの道具を足し、自己試験を通したい",
+    "initial": "CH28 が先に merge され、ST30 の win_fixture は空の pg_basebackup.exe などを足す",
+    "action": "ST30 のブランチで check-artifacts.sh --self-test を走らせる",
+    "trigger": "PE として読めない exe がある",
+    "result": "自己試験が「PE として読めない」で落ちる",
+    "lost": "ST30 が足す exe を fake-pe.py で作り直すまで、ST30 の CI が赤",
+    "decision": "申し送り（docs/handoff/ST30.md）のとおり、後から merge する側が合わせる",
+    "occurs_when": [
+     "ST30 が CH28 より後に merge され、空の exe のまま"
+    ],
+    "not_when": [
+     "ST30 が先に merge された（CH28 の側で偽の zip を作り直す）"
+    ],
+    "basis": "observed",
+    "evidence": [
+     "E9"
+    ],
+    "imp": "IMP-03",
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ],
+     "scenarios": [
+      "PE として読めない exe か dll があれば落ちる"
+     ]
+    }
+   },
+   {
+    "id": "S3",
+    "rule": "R3",
+    "goal": "同梱の PostgreSQL を新しい版へ上げたい",
+    "initial": "新しい版の plperl.dll が perl540.dll でなく別の版の Perl の DLL を読む",
+    "action": "pgsql.lock を上げる PR を出す",
+    "trigger": "例外の表の行（plperl.dll, perl540.dll）が古くなり、表に無い組（plperl.dll, 新しい DLL）が出る",
+    "result": "配布物の検査が古くなった例外と、表に無い組の両方で落ちる",
+    "lost": "例外の表を直すまで、PR を merge できない",
+    "decision": "例外の表の行を直す（D5 の仮の決定）",
+    "occurs_when": [
+     "上げた版の拡張が、表と違う DLL を読む"
+    ],
+    "not_when": [
+     "拡張が同じ DLL を読み続ける"
+    ],
+    "basis": "derived",
+    "imp": "IMP-01",
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ],
+     "scenarios": [
+      "例外が要らなくなった拡張があれば落ちる",
+      "例外の表の拡張は通り、表に無い組は落ちる"
+     ],
+     "decisions": [
+      "D5"
+     ]
+    }
+   }
+  ],
+  "findings": [
+   {
+    "id": "IMP-01",
+    "severity": "medium",
+    "status": "open",
+    "title": "道具のバージョンが上がると、関係の無い PR やnightly ビルドの検査が落ちうる",
+    "text": "runner の Visual Studio や同梱の PostgreSQL のバージョンが変わり、読み込む DLL が変わると、その PR と無関係な PR・nightly ビルド・リリースの配布物の検査が、名前の一覧・例外の表・build.sh の並びを直すまで落ちる。runner の objdump が Windows の PE を読めないときも、同じ場所が全部落ちる。",
+    "basis": "derived",
+    "derived": "検査は名前の一覧と決め打ちの並びで照らし（Q2・Q4 の推奨）、runner は最新の Visual Studio の置き場から写す（E6）ので、置き場の DLL の読み込みが変われば落ちる。runner の objdump が PE を読めなくなっても全部落ちる（R5）",
+    "undefined": "落ちたときに誰がいつ直すか（docs/release.md に直し方は書くが、夜の版が止まった日の扱いは決めていない）",
+    "feasibility": "unverified",
+    "unknowns": [
+     "runner の Visual Studio がどれくらいの間隔で VC ランタイムの読み込みを変えるかは確かめていない",
+     "ubuntu-24.04 の runner の objdump が pei-x86-64 を持つかは確かめていない（手元の Ubuntu では持つ。PR の CI で確かめる）"
+    ],
+    "options": [
+     {
+      "label": "Q4 の推奨のまま、落ちたら build.sh の並びに足す（docs/release.md の手順）"
+     },
+     {
+      "label": "Q4 で「読み込みから要る名前だけを写す」を選ぶ"
+     }
+    ],
+    "verify": "runner の Visual Studio の置き場の msvcp140.dll・vcruntime140*.dll に objdump -p を当て、PR の CI の package-artifacts の結果と並べる",
+    "deps": [
+     "D3",
+     "D8"
+    ],
+    "evidence": [
+     "E6",
+     "E7",
+     "E11",
+     "E15"
+    ],
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ],
+     "scenarios": [
+      "Windows の一覧にも zip にも無い DLL を読むと落ちる",
+      "例外が要らなくなった拡張があれば落ちる"
+     ],
+     "decisions": [
+      "Q4",
+      "Q2",
+      "D5"
+     ]
+    },
+    "harm": {
+     "when": "runner の更新や PostgreSQL を上げた後の最初の組み立てで。",
+     "who": "CI の赤として本人に見える。配る物には出ない（止まる側に倒れる）。",
+     "link": "merge gate の CI の緑の待ちと、夜の版の公開。",
+     "unknown": "夜の版が止まった日を本人がどう気づくかは確かめていない。"
+    }
+   },
+   {
+    "id": "IMP-02",
+    "severity": "medium",
+    "status": "open",
+    "title": "機械の検査が通っても、まっさらな Windows で落ちる道が残る",
+    "text": "Windows の一覧に、まっさらな Windows に無い DLL が入っていても検査は通る。名前で読む DLL も見えない。CI の Windows は VC ランタイム入りなので、確かめは確認バッチのまっさらな Sandbox だけになる。",
+    "basis": "unconfirmed",
+    "derived": "検査は一覧を信じて照らすので、一覧の誤りは検査を通る（Requirement の一覧の定め）",
+    "undefined": "CH21 が先に入らないとき、本人の手での確かめを何で忘れないか（tasks の確認待ちの項目だけ）",
+    "feasibility": "unverified",
+    "unknowns": [
+     "一覧の 17 個がまっさらな Windows 10・11 の System32 にあることは名前からの知識で、確かめていない",
+     "CH21 と CH28 のどちらが先に merge されるかは決まっていない"
+    ],
+    "options": [
+     {
+      "label": "Q3 の推奨のまま、確認バッチで確かめる"
+     },
+     {
+      "label": "Q3 で CH21 を前提にし、AI が Sandbox に入れる"
+     }
+    ],
+    "verify": "確認バッチでまっさらな Windows Sandbox に配る zip を入れ、initdb.exe と 2 つのサービスを見る",
+    "deps": [
+     "D2",
+     "D5",
+     "D6"
+    ],
+    "evidence": [
+     "E5",
+     "E12",
+     "E13"
+    ],
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ],
+     "decisions": [
+      "Q2",
+      "Q3"
+     ]
+    },
+    "harm": {
+     "when": "VC ランタイムの無い新しい PC に入れたとき。",
+     "who": "入れた本人。インストールが途中で失敗する。",
+     "link": "インストーラの initdb.exe とサービスの登録。",
+     "unknown": "一覧のどれかがまっさらな Windows に無い見込みがどれくらいかは確かめていない。"
+    }
+   },
+   {
+    "id": "IMP-03",
+    "severity": "medium",
+    "status": "open",
+    "title": "ST30 と後から merge する側の自己試験が落ちる",
+    "text": "ST30 の作業ブランチは自己試験の偽の zip に空の exe を 4 つ（pg_basebackup・pg_combinebackup・pg_verifybackup・pg_waldump）足し、check_windows_contents の CH28 が書き換える場所にも行を足している。後から merge する側には、同じ行の衝突と、空の exe が「PE として読めない」で落ちる赤の両方が起きる。nocrt の試験と 4 つの exe を外す試験も偽の PE に替える対象。",
+    "basis": "observed",
+    "derived": "PE として読めない exe は落とす（R2）。ST30 の作業ブランチの check-artifacts.sh は空の exe を 4 つ作る（git show で確かめた）",
+    "undefined": "どちらが先に merge されるか（決めない）",
+    "feasibility": "unverified",
+    "unknowns": [],
+    "options": [
+     {
+      "label": "申し送りのとおり、後から merge する側が合わせる"
+     },
+     {
+      "label": "ST30 の exe も、いま CH28 の側で偽の PE にしておく"
+     }
+    ],
+    "verify": "後から merge する側のブランチで check-artifacts.sh --self-test を走らせる",
+    "deps": [
+     "D4"
+    ],
+    "evidence": [
+     "E8",
+     "E9",
+     "E14"
+    ],
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ],
+     "scenarios": [
+      "PE として読めない exe か dll があれば落ちる"
+     ],
+     "decisions": [
+      "Q5"
+     ]
+    },
+    "harm": {
+     "when": "後から merge する側の CI で。",
+     "who": "CI の赤として、その change を進める AI と本人に見える。",
+     "link": "merge gate の CI の緑の待ち。",
+     "unknown": "なし（CI が落ちて気づく）。"
+    }
+   }
+  ],
+  "acceptance": [
+   {
+    "text": "check-dll-imports.sh・build.sh --self-test-vc-runtime・check-artifacts.sh・draft.sh の自己試験が rc=0 で、Scenario を全部確かめる",
+    "refs": {
+     "requirements": [
+      "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+     ]
+    }
+   },
+   {
+    "text": "PR の CI の package-artifacts が、本物の組んだ zip に新しい検査を当てて通る",
+    "refs": {
+     "scenarios": [
+      "組んだ Windows の配布物は、読み込む DLL が全部そろっている"
+     ]
+    }
+   },
+   {
+    "text": "確認バッチで、まっさらな Windows Sandbox に配る zip が入り、2 つのサービスが動く",
+    "refs": {
+     "decisions": [
+      "Q3"
+     ]
+    }
+   }
+  ],
+  "scope": {
+   "covers": [
+    {
+     "text": "サーバの Windows の zip の全部の exe・dll の、読み込みの表に載る DLL",
+     "refs": {
+      "requirements": [
+       "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+      ]
+     }
+    }
+   ],
+   "preconditions": [
+    {
+     "text": "読み込みの表は Linux の objdump（pei-x86-64）で読める。Windows の一覧は repo の名前と api-ms-win- で始まる名前。例外は表に載った (拡張, DLL) の組に限る",
+     "refs": {
+      "requirements": [
+       "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+      ]
+     }
+    }
+   ],
+   "excludes": [
+    {
+     "text": "起動した後に名前で読む DLL（LoadLibrary）。PC の収集アプリ・Linux の配布物・APK",
+     "refs": {
+      "requirements": [
+       "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+      ]
+     }
+    }
+   ],
+   "residual": [
+    {
+     "text": "PR の CI で新しい検査が当たるのは release の zip だけで、install-windows が入れる試験用の zip（test-old・test-new）は通らない",
+     "refs": {
+      "requirements": [
+       "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+      ]
+     }
+    },
+    {
+     "text": "一覧の誤りと名前で読む DLL の欠けは、確認バッチのまっさらな Windows でだけ見える（IMP-02）",
+     "refs": {
+      "decisions": [
+       "Q3"
+      ]
+     }
+    },
+    {
+     "text": "道具のバージョンが上がると、直すまで配布物の検査が落ちる（IMP-01）",
+     "refs": {
+      "decisions": [
+       "Q4"
+      ]
+     }
+    }
+   ]
+  },
+  "coverage": {
+   "examined": [
+    {
+     "text": "change の Requirement 1 本と Scenario 16 本、design の D1〜D11、premises の実物の突き合わせ",
+     "refs": {
+      "requirements": [
+       "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+      ]
+     }
+    },
+    {
+     "text": "check-artifacts.sh の check_windows_contents と自己試験、build.sh の bundle_vc_runtime と windows_notices、CI の package-artifacts・install-windows・package-linux・chain、release.yml と夜の版の draft.sh",
+     "refs": {
+      "requirements": [
+       "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+      ]
+     }
+    },
+    {
+     "text": "走っている ST30（win_fixture と pgsql.lock）と CH21（確認バッチの PC の相手）との重なり",
+     "refs": {
+      "requirements": [
+       "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+      ]
+     }
+    },
+    {
+     "text": "design の止める決定: 一覧に無い名前は落とす（D3）・objdump が PE を読めなければ落とす（D9）・まっさらな Windows の確かめは着手を止めず確認バッチに置く（D10）",
+     "refs": {
+      "requirements": [
+       "サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ"
+      ],
+      "decisions": [
+       "D3",
+       "D9",
+       "D10"
+      ]
+     }
+    }
+   ],
+   "not_examined": [
+    {
+     "text": "runner の Visual Studio の置き場の VC ランタイムが実際に読む DLL",
+     "why": "runner でしか見られない。PR の CI の package-artifacts で確かめる"
+    },
+    {
+     "text": "ubuntu-24.04 の runner の objdump が pei-x86-64 を持つこと",
+     "why": "手元の Ubuntu でだけ確かめた。PR の CI の最初の run で確かめる"
+    },
+    {
+     "text": "Windows の一覧の 17 個がまっさらな Windows 10・11 にあること",
+     "why": "手元にまっさらな Windows が無い。確認バッチで Windows 11 の Sandbox だけ確かめる"
+    },
+    {
+     "text": "更新係が新しい版の zip で pgsql/bin を置き換えるか",
+     "why": "VC ランタイムの無い PC には、いまの zip ではそもそも入らないので、更新で届く相手は VC ランタイムのある PC だけと読み、辿らなかった"
+    }
+   ],
+   "excluded": [
+    {
+     "text": "tools/release/pgsql-prev-lock.sh の notices()",
+     "why": "自分の自己試験の偽の zip の PostgreSQL の版を書くだけで、check_windows_contents を通らない"
+    },
+    {
+     "text": "製品のコード（crates・collector-android・web）",
+     "why": "この change は触らず、読み込みの表も変えない"
+    }
+   ]
+  }
+ },
+ "sections": {
+  "makes": {
+   "tldr": "サーバの zip に vcruntime140_1.dll を足し、zip の DLL の欠けを配る前の検査が名前で止める。",
+   "gist": [
+    "いまの zip は msvcp140.dll が読む vcruntime140_1.dll を持たず、まっさらな Windows で initdb.exe が落ちる。",
+    "検査は zip の全部の exe・dll の読み込む DLL を、zip の中・Windows の一覧・例外の表に照らす。"
+   ],
+   "words": [
+    {
+     "term": "まっさらな Windows",
+     "def": "VC ランタイムなどを入れていない、入れたばかりの Windows"
+    }
+   ],
+   "picture": {
+    "svg": "<svg viewBox=\"0 0 640 200\" role=\"img\" aria-label=\"組み立てが VC ランタイムを 3 つ zip に入れ、配る前の検査が zip の全部の exe と dll の読み込む DLL を、zip の中と Windows の一覧と例外の表に照らす。全部見つかれば配り、見つからなければ名前を示して止める\"><g font-size=\"12\"><rect x=\"0\" y=\"70\" width=\"120\" height=\"50\" rx=\"8\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"60.0\" y=\"92.0\" text-anchor=\"middle\" fill=\"var(--ink)\">組み立て</text><text x=\"60.0\" y=\"107.0\" text-anchor=\"middle\" font-size=\"10\" fill=\"var(--ink-2)\">build.sh</text><rect x=\"150\" y=\"70\" width=\"140\" height=\"50\" rx=\"8\" fill=\"var(--pick-soft)\" stroke=\"var(--pick)\"/><text x=\"220.0\" y=\"92.0\" text-anchor=\"middle\" fill=\"var(--ink)\">サーバの zip</text><text x=\"220.0\" y=\"107.0\" text-anchor=\"middle\" font-size=\"10\" fill=\"var(--ink-2)\">pgsql/bin に VC 3 つ</text><rect x=\"320\" y=\"70\" width=\"150\" height=\"50\" rx=\"8\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"395.0\" y=\"92.0\" text-anchor=\"middle\" fill=\"var(--ink)\">読み込みの検査</text><text x=\"395.0\" y=\"107.0\" text-anchor=\"middle\" font-size=\"10\" fill=\"var(--ink-2)\">全部の exe・dll</text><rect x=\"320\" y=\"0\" width=\"150\" height=\"40\" rx=\"8\" fill=\"var(--sunk)\" stroke=\"var(--line-2)\"/><text x=\"395.0\" y=\"24.0\" text-anchor=\"middle\" fill=\"var(--ink)\">Windows の一覧</text><rect x=\"320\" y=\"150\" width=\"150\" height=\"40\" rx=\"8\" fill=\"var(--sunk)\" stroke=\"var(--line-2)\"/><text x=\"395.0\" y=\"174.0\" text-anchor=\"middle\" fill=\"var(--ink)\">例外の表（拡張 10 個）</text><rect x=\"510\" y=\"30\" width=\"130\" height=\"44\" rx=\"8\" fill=\"var(--ok-bg)\" stroke=\"var(--ok)\"/><text x=\"575.0\" y=\"49.0\" text-anchor=\"middle\" fill=\"var(--ink)\">配る</text><text x=\"575.0\" y=\"64.0\" text-anchor=\"middle\" font-size=\"10\" fill=\"var(--ink-2)\">全部見つかった</text><rect x=\"510\" y=\"116\" width=\"130\" height=\"44\" rx=\"8\" fill=\"var(--warn-bg)\" stroke=\"var(--warn)\"/><text x=\"575.0\" y=\"135.0\" text-anchor=\"middle\" fill=\"var(--ink)\">止める</text><text x=\"575.0\" y=\"150.0\" text-anchor=\"middle\" font-size=\"10\" fill=\"var(--ink-2)\">読む側と DLL の名前</text><path d=\"M122 95 L146 95\" stroke=\"var(--pick)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aa)\"/><path d=\"M292 95 L316 95\" stroke=\"var(--pick)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aa)\"/><path d=\"M395 42 L395 66\" stroke=\"var(--ink-3)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#as)\"/><path d=\"M395 148 L395 124\" stroke=\"var(--ink-3)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#as)\"/><path d=\"M472 88 L506 56\" stroke=\"var(--pick)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aa)\"/><path d=\"M472 102 L506 136\" stroke=\"var(--warn)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aw)\"/></g></svg>",
+    "caption": "組み立てから配るまで"
+   }
+  },
+  "change": {
+   "tldr": "zip の pgsql/bin に DLL が 1 つ増え、配布物の検査が全部の exe・dll の読み込みを見るようになる。"
+  },
+  "lost": {
+   "tldr": "空のファイルで偽の zip を作れなくなり、道具のバージョンを上げると一覧を直すまで検査が落ちうる。"
+  },
+  "uses": {
+   "tldr": "VC ランタイムの無い新しい PC にも zip だけでサーバを入れられる見込みになる。"
+  },
+  "watch": {
+   "tldr": "zip にあっても読む側から見えない置き場なら落ちる。名前で読む DLL は検査で見えない。"
+  },
+  "findings": {
+   "tldr": "重大な問題は見つけていない。中程度が 3 件（道具のバージョンの更新・一覧の誤り・ST30 との順）。"
+  },
+  "rest": {
+   "tldr": "拡張は zip から外さず、PostgreSQL のバージョンも変えない。例外の範囲と許諾の突き合わせは AI の仮。"
+  }
+ }
+}
