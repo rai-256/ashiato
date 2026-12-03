@@ -139,10 +139,13 @@ export function DayView({ date }: { date: string }): React.ReactElement {
   const [data, setData] = useState<Load<DayData>>({ at: "loading" });
   const [reload, setReload] = useState(0);
   const feelings = useDayFeelings(date);
-  // 気分の印の付け外しが通った後の値（読み直さずに出す。鍵は `day:<日>` / `stay:<滞在>`。D25（仮））
-  const [feelingNow, setFeelingNow] = useState<Record<string, boolean>>({});
-  const markOfFeeling = (key: string, mark: FeelingMark | null): FeelingMark | null => (mark === null ? null : { ...mark, withheld: feelingNow[key] ?? mark.withheld });
-  const setFeelingMark = (key: string) => (now: boolean): void => setFeelingNow((prev) => ({ ...prev, [key]: now }));
+  // 気分の印の付け外しが通った後の値（読み直さずに出す。鍵は `day:<日>` / `stay:<滞在>`。D25（仮））。
+  // 気分を読み直したら捨てて読み出しのままに戻す（古い値が読み出しに勝たない。code.md R11）
+  const [feelingNow, setFeelingNow] = useState<{ of: DayFeelingLoad; marks: Record<string, boolean> }>({ of: feelings, marks: {} });
+  const feelingMarks = feelingNow.of === feelings ? feelingNow.marks : {};
+  const markOfFeeling = (key: string, mark: FeelingMark | null): FeelingMark | null => (mark === null ? null : { ...mark, withheld: feelingMarks[key] ?? mark.withheld });
+  const setFeelingMark = (key: string) => (now: boolean): void =>
+    setFeelingNow((prev) => ({ of: feelings, marks: { ...(prev.of === feelings ? prev.marks : {}), [key]: now } }));
 
   useEffect(() => {
     let live = true;
@@ -233,8 +236,12 @@ function Entries({ view, scheme, future, feelings, markOfFeeling, setFeelingMark
   const detailGeneration = useRef(0);
   const recordsPath = useRef("");
   const [actionError, setActionError] = useState<{ entryKey: string; message: string } | null>(null);
-  // 印の付け外しが通った滞在の、いまの印（一覧を読み直さずに閉じた行へ出す。D25（仮））
-  const [withheldNow, setWithheldNow] = useState<Record<string, boolean>>({});
+  // 印の付け外しが通った滞在の、いまの印（一覧を読み直さずに閉じた行へ出す。D25（仮））。
+  // 日を読み直したら捨てて読み出しのままに戻す（古い値が読み出しに勝たない。code.md R11）
+  const [withheldHeld, setWithheldHeld] = useState<{ of: DayData; marks: Record<string, boolean> }>({ of: view, marks: {} });
+  const withheldNow = withheldHeld.of === view ? withheldHeld.marks : {};
+  const setStayWithheld = (id: string, now: boolean): void =>
+    setWithheldHeld((prev) => ({ of: view, marks: { ...(prev.of === view ? prev.marks : {}), [id]: now } }));
 
   const open = (entry: DayEntry): void => {
     if (entry.kind === "erased") return;
@@ -288,6 +295,25 @@ function Entries({ view, scheme, future, feelings, markOfFeeling, setFeelingMark
     } catch {
       return false;
     }
+  };
+
+  /**
+   * 滞在の印の付け外しが通った後（code.md R6・R8）。
+   * - 外して件数 0 なら、ほかの滞在の時間帯で印が残っていることがある。日を読み直してサーバの値を出す
+   *   （読めなければ日ごと読み直す。外れたと見せたままにしない）
+   * - 滞在の時間の記録の印も変わる（位置・書庫の記録の滞在の印）ので、開いている時刻順の記録を読み直す
+   */
+  const onStayWithheld = (id: string) => (now: boolean, count: number): void => {
+    setStayWithheld(id, now);
+    void refreshRecords();
+    if (now || count > 0) return;
+    readOk(`/api/day?date=${view.date}`)
+      .then((body) => {
+        const entry = isDayView(body) ? body.entries.find((e) => e.id === id) : undefined;
+        if (entry === undefined) throw new Error("unexpected_shape");
+        setStayWithheld(id, entry.withheld === true);
+      })
+      .catch(() => reload());
   };
 
   const action = (path: string, body: Record<string, unknown>, entryKey: string): void => {
@@ -348,7 +374,7 @@ function Entries({ view, scheme, future, feelings, markOfFeeling, setFeelingMark
               feelingMark={e.kind === "stay" && e.id !== undefined ? markOfFeeling(`stay:${e.id}`, stayFeelingMark(feelings, e.id)) : null}
               onFeelingMark={setFeelingMark(`stay:${e.id ?? ""}`)}
               withheld={e.id !== undefined && e.id in withheldNow ? withheldNow[e.id] : e.withheld === true}
-              onWithheld={(now) => e.id !== undefined && setWithheldNow((prev) => ({ ...prev, [e.id as string]: now }))}
+              onWithheld={onStayWithheld(e.id ?? "")}
               onPurged={reload}
               actionError={actionError}
             />
@@ -409,7 +435,7 @@ function Row({
   onFeelingMark: (now: boolean) => void;
   /** 出さない印があるか（付け外しが通った後の値を含む。ST24） */
   withheld: boolean;
-  onWithheld: (now: boolean) => void;
+  onWithheld: (now: boolean, count: number) => void;
   /** 本文ごと消し終えた（一覧を読み直す） */
   onPurged: () => void;
   actionError: { entryKey: string; message: string } | null;
@@ -643,7 +669,7 @@ function RecordItem({ record, text, marks, scheme }: { record: DayRecord; text: 
 /** 開いた中身（時刻順の記録）。同じアプリの連続は畳み、畳んだ行も一度に 1 つ開く（D8）。 */
 function RecordsView({ load, viewing, scheme, refresh }: { load: Load<DayRecord[]> | null; viewing: string; scheme: Scheme; refresh: () => Promise<boolean> }): React.ReactElement | null {
   const [foldOpen, setFoldOpen] = useState<string | null>(null);
-  const marks = useRecordMarks(refresh);
+  const marks = useRecordMarks(refresh, load);
   if (load === null) return null;
   if (load.at === "loading") return <p>{m.recordsLoading}</p>;
   if (load.at === "failed") return <p role="alert">{m.recordsFailed(load.why)}</p>;
@@ -711,7 +737,7 @@ type StayDetailProps = {
   refreshRecords: () => Promise<boolean>;
   onAction: (path: string, body: Record<string, unknown>, entryKey: string) => void;
   withheld: boolean;
-  onWithheld: (now: boolean) => void;
+  onWithheld: (now: boolean, count: number) => void;
   feelingMark: FeelingMark | null;
   onFeelingMark: (now: boolean) => void;
   scheme: Scheme;

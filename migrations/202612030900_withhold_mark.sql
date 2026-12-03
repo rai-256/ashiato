@@ -123,6 +123,7 @@ CREATE OR REPLACE VIEW core.event_version_live AS
    WHERE e.deleted_at IS NULL;
 
 -- 畳んだ形は、畳んだ行のどれかに印があれば印あり（厳しい側。`min` は空でない最小の時刻）。
+-- 印の付き方も持つ（`min` は空を飛ばし、1 件の印 `user` を滞在の印 `user:span` より先に取る。`day_records` の読み出しと同じ）。
 CREATE OR REPLACE VIEW core.event_folded AS
   SELECT user_id,
          logical_source,
@@ -136,7 +137,8 @@ CREATE OR REPLACE VIEW core.event_folded AS
          max(sensitivity)                                    AS sensitivity,  -- **厳しい側に倒す**（扉 #15）
          array_agg(external_id ORDER BY ingest_time, id)
            FILTER (WHERE external_id IS NOT NULL)            AS external_ids,
-         min(withheld_at)                                    AS withheld_at
+         min(withheld_at)                                    AS withheld_at,
+         min(withheld_by)                                    AS withheld_by
     FROM core.event_live
    GROUP BY user_id, logical_source, content_hash;
 

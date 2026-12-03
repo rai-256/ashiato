@@ -351,6 +351,9 @@ async fn erase_using_action(
     let Some(identity) = stay_row_and_lock(&mut tx, stay_id).await? else {
         return Err(EraseError::NotFound);
     };
+    // 錠の順は「滞在の錠 → 印の錠 → 行ロック」（`restore`・作り直しと同じ）。印の付け外しも位置の行をまとめて
+    // UPDATE するので、印の錠を取らずに行を書くと、互いの行を逆の順で待って deadlock しうる（ST24 / code.md R10）
+    crate::withhold::lock_user(&mut tx, identity.user_id).await?;
     if requested_user.is_some_and(|user| user != identity.user_id) {
         return Err(EraseError::UserMismatch);
     }
@@ -962,6 +965,8 @@ async fn purge_using_span_scope(
     let Some(identity) = stay_row_and_lock(&mut tx, stay_id).await? else {
         return Err(PurgeError::NotFound);
     };
+    // 錠の順は「滞在の錠 → 印の錠 → 行ロック」（erase と同じ。ST24 / code.md R10）
+    crate::withhold::lock_user(&mut tx, identity.user_id).await?;
     if requested_user.is_some_and(|user| user != identity.user_id) {
         return Err(PurgeError::UserMismatch);
     }

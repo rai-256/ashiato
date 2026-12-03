@@ -31,9 +31,16 @@ const bulkKey = (run: FoldRun): string => `bulk:${run.key}`;
  * - 付ける: 確認なし。外す: その場で確認。応答が返るまで同じボタンを押せない。失敗は元のまま、その場に出す
  * - 外す応答が件数 0 の記録は、行の記録を読み直して（`refresh`）表示を決める（滞在の印が残ったときと、先に外されていたときの両方）
  * - 畳んだ行のまとめては、1 件の API を前の応答を待ってから 1 件ずつ呼ぶ。途中で失敗したらそこで止め、成功した分はそのまま出す
+ * - 画面が出す印は、読み出し（`loaded`）が変わったら捨てて読み出しのままに戻す（滞在の印の付け外しの後の読み直しなど。code.md R8・R11）
  */
-export function useRecordMarks(refresh: () => Promise<boolean>) {
-  const [marks, setMarks] = useState<Record<string, RecordMark>>({});
+export function useRecordMarks(refresh: () => Promise<boolean>, loaded: unknown) {
+  const [held, setHeld] = useState<{ of: unknown; marks: Record<string, RecordMark> }>({ of: loaded, marks: {} });
+  const marks = held.of === loaded ? held.marks : {};
+  const setMarks = (next: Record<string, RecordMark> | ((prev: Record<string, RecordMark>) => Record<string, RecordMark>)): void =>
+    setHeld((prev) => {
+      const base = prev.of === loaded ? prev.marks : {};
+      return { of: loaded, marks: typeof next === "function" ? next(base) : next };
+    });
   const [busyIds, setBusyIds] = useState<readonly string[]>([]);
   const [bulk, setBulk] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);

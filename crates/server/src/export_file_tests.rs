@@ -1021,9 +1021,11 @@ async fn export_readme_fold_rule_matches_the_event_folded_view() {
     assert!(def.contains("min(event_time)"));
     assert!(def.contains("max(sensitivity)"));
     assert!(def.contains("min(withheld_at)"));
+    assert!(def.contains("min(withheld_by)"));
     assert!(def.contains("ORDER BY ingest_time, id"));
     for word in [
         "どれかに印があれば印あり",
+        "1 件で付けた印（user）があればそれを",
         "いちばん早い event_time",
         "ingest_time, id の順で最初",
         "いちばん厳しい",

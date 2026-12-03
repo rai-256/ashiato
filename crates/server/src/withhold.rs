@@ -341,12 +341,16 @@ pub(crate) async fn mark_arrivals(
 }
 
 /// 取り込み API が保存した位置の記録 1 件に、保存と同じまとまりで時間帯の印を付ける（D20（仮）・D29（仮））。
-/// 位置でない記録は何もしない（錠も取らない）。応答は変えない。
+/// 位置でない記録（`located` が偽。呼ぶ側が `stay_store::is_located_arrival` で 1 回だけ求める）は何もしない（錠も取らない）。
+/// 位置なら時間帯が無くても錠は取る —— 錠を取らずに「時間帯が無い」と読むと、同時に付けた滞在の印の
+/// 位置の UPDATE（まだ commit していないこの行は見えない）と、この行の判定（まだ commit していない時間帯は見えない）が
+/// 互いを見落とし、時間帯の中の位置が印なしで残る。応答は変えない。
 pub(crate) async fn mark_ingested(
     tx: &mut Transaction<'_, Postgres>,
     stored: &crate::IngestRequest,
+    located: bool,
 ) -> sqlx::Result<()> {
-    if !stay_store::is_located_arrival(tx, stored).await? {
+    if !located {
         return Ok(());
     }
     mark_arrivals(
@@ -362,35 +366,66 @@ pub(crate) async fn mark_ingested(
     .await
 }
 
-/// 時間 `[start, end]` の `'user:span'` の位置の印を外して台帳に積む（時間帯 `span` を外した行）。
-/// ほかの有効な時間帯にも入る位置は外さない。
+/// 滞在の印を外すときにやめた時間帯 1 つ（`(時間帯, 付けた滞在, 始まり, 終わり)`）。
+type CutSpan = (
+    Uuid,
+    Uuid,
+    chrono::DateTime<chrono::Utc>,
+    chrono::DateTime<chrono::Utc>,
+);
+
+/// 時間 `[from, to]` の行を覆っていた、やめた時間帯（台帳に積む `span_id`）。`stay` が付けた時間帯を先に取り、
+/// 無ければ行の時間と重なる最も早いもの（code.md R12）。
+fn covering(
+    cut: &[CutSpan],
+    stay: Option<Uuid>,
+    from: chrono::DateTime<chrono::Utc>,
+    to: chrono::DateTime<chrono::Utc>,
+) -> Option<Uuid> {
+    cut.iter()
+        .find(|c| stay.is_some_and(|s| c.1 == s))
+        .or_else(|| cut.iter().find(|c| from <= c.3 && to >= c.2))
+        .or_else(|| cut.first())
+        .map(|c| c.0)
+}
+
+/// 時間 `[start, end]` に入る滞在以外の `'user:span'` の印を外して台帳に積む（`cut` はやめた時間帯）。
+/// ほかの有効な時間帯に入る行は外さない。
+///
+/// 範囲は**今の基準から組み直さない**（code.md R9）: 付けた時の基準のソースが今の基準から外れていても、
+/// 時間帯の印は時間帯に従って外れる。印は `mark_locations` / `mark_arrivals` と同じ「行の時間が時間帯と重なる」で見る。
+/// 台帳の `span_id` は行ごとに、その行を覆っていたやめた時間帯（code.md R12）。1 回だけ呼ぶ。
 async fn free_locations(
     tx: &mut Transaction<'_, Postgres>,
     user: Uuid,
-    span: Option<Uuid>,
+    cut: &[CutSpan],
     start: chrono::DateTime<chrono::Utc>,
     end: chrono::DateTime<chrono::Utc>,
 ) -> sqlx::Result<()> {
-    let scope = stay_store::LocationScope::of_user(tx, user).await?;
-    let in_span = stay_store::LocationScope::within_sql("core.event", "$2", "$3", "$4", "$5");
-    let in_other =
-        stay_store::LocationScope::within_sql("core.event", "$2", "$3", "s.start_at", "s.end_at");
-    let freed: Vec<(Uuid, String)> = sqlx::query_as(&format!(
-        "UPDATE core.event SET withheld_at = NULL, withheld_by = NULL
-          WHERE user_id = $1 AND {in_span} AND withheld_by = '{MARK_SPAN}'
+    let row_end = stay_store::event_end_sql("e");
+    let freed: Vec<(
+        Uuid,
+        String,
+        chrono::DateTime<chrono::Utc>,
+        chrono::DateTime<chrono::Utc>,
+    )> = sqlx::query_as(&format!(
+        "UPDATE core.event e SET withheld_at = NULL, withheld_by = NULL
+          WHERE e.user_id = $1 AND e.logical_source <> '{stay}' AND e.withheld_by = '{MARK_SPAN}'
+            AND e.event_time <= $3 AND {row_end} >= $2
             AND NOT EXISTS (
               SELECT 1 FROM core.withhold_span s
-               WHERE s.user_id = $1 AND s.released_at IS NULL AND {in_other})
-          RETURNING id, logical_source"
+               WHERE s.user_id = $1 AND s.released_at IS NULL
+                 AND e.event_time <= s.end_at AND {row_end} >= s.start_at)
+          RETURNING e.id, e.logical_source, e.event_time, {row_end}",
+        stay = crate::stay::SOURCE,
     ))
     .bind(user)
-    .bind(&scope.points)
-    .bind(&scope.intervals)
     .bind(start)
     .bind(end)
     .fetch_all(&mut **tx)
     .await?;
-    for (id, source) in freed {
+    for (id, source, from, to) in freed {
+        let span = covering(cut, None, from, to);
         ledger_for_span(tx, id, user, &source, RELEASE, MARK_SPAN, span).await?;
     }
     Ok(())
@@ -420,12 +455,7 @@ async fn release_stay(
     let user = stay.user_id;
     let own_mark = stay.withheld_by.as_deref() == Some(MARK_USER);
     let (start, end) = stay_store::span_of(stay.event_time, &stay.payload);
-    let cut: Vec<(
-        Uuid,
-        Uuid,
-        chrono::DateTime<chrono::Utc>,
-        chrono::DateTime<chrono::Utc>,
-    )> = sqlx::query_as(
+    let cut: Vec<CutSpan> = sqlx::query_as(
         "UPDATE core.withhold_span SET released_at = now()
           WHERE user_id = $1 AND released_at IS NULL AND start_at <= $3 AND end_at >= $2
             AND (NOT $4 OR stay_id = $5)
@@ -456,19 +486,24 @@ async fn release_stay(
             }
         }
     }
-    let first = cut.first().map(|c| c.0);
-    for (span, ..) in &cut {
-        free_locations(tx, user, Some(*span), start, end).await?;
-    }
+    free_locations(tx, user, &cut, start, end).await?;
     let alive = format!(
         "NOT EXISTS (SELECT 1 FROM core.withhold_span sp
                       WHERE sp.user_id = $1 AND sp.released_at IS NULL
                         AND st.event_time <= sp.end_at AND {} >= sp.start_at)",
         stay_end_sql("st")
     );
-    let freed: Vec<(Uuid, String, String)> = sqlx::query_as(&format!(
+    #[allow(clippy::type_complexity)]
+    let freed: Vec<(
+        Uuid,
+        String,
+        String,
+        chrono::DateTime<chrono::Utc>,
+        chrono::DateTime<chrono::Utc>,
+    )> = sqlx::query_as(&format!(
         "WITH hit AS (
-           SELECT st.id, st.logical_source, st.withheld_by FROM core.event st
+           SELECT st.id, st.logical_source, st.withheld_by, st.event_time, {end} AS end_at
+             FROM core.event st
             WHERE st.user_id = $1 AND st.logical_source = '{stay}' AND st.origin = 'derived'
               AND st.withheld_by IN ('{MARK_USER}', '{MARK_SPAN}')
               AND (st.id = $2
@@ -477,7 +512,7 @@ async fn release_stay(
             FOR UPDATE)
          UPDATE core.event e SET withheld_at = NULL, withheld_by = NULL
            FROM hit WHERE e.id = hit.id
-         RETURNING e.id, hit.logical_source, hit.withheld_by",
+         RETURNING e.id, hit.logical_source, hit.withheld_by, hit.event_time, hit.end_at",
         stay = crate::stay::SOURCE,
         absorbed = stay_store::ABSORBED,
         end = stay_end_sql("st"),
@@ -489,13 +524,14 @@ async fn release_stay(
     .fetch_all(&mut **tx)
     .await?;
     let mut released = 0;
-    for (freed_id, source, mark) in freed {
+    for (freed_id, source, mark, from, to) in freed {
         let mark = if mark == MARK_USER {
             MARK_USER
         } else {
             MARK_SPAN
         };
-        ledger_for_span(tx, freed_id, user, &source, RELEASE, mark, first).await?;
+        let span = covering(&cut, Some(freed_id), from, to);
+        ledger_for_span(tx, freed_id, user, &source, RELEASE, mark, span).await?;
         released += u64::from(freed_id == id);
     }
     if released == 0 && own_mark {
@@ -512,7 +548,7 @@ async fn release_stay(
             &stay.logical_source,
             RELEASE,
             MARK_USER,
-            first,
+            covering(&cut, Some(id), start, end),
         )
         .await?;
     }
@@ -563,6 +599,66 @@ async fn kept_by_span(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> sqlx::Res
     .await
 }
 
+/// 画面が 1 件に畳んで出す、同じ記録のほかの行（`(識別子, 印の付き方)`。行ロックを取る）（code.md R7）。
+///
+/// 畳み方は `day_records` の読み出しと同じ 2 つ: 同じ `content_hash` の行（`FETCH_SQL`・`core.event_folded`）と、
+/// 2 台の PC から届いた同じ訪問（`fold_visits`。時刻と URL が同じ）。代表の行だけに付け外しすると、
+/// 畳んだほかの行は印なしで残る（画面は印ありと出す）・ほかの行の印を外せない。消した行も含める（戻したときに印を持つ）。
+/// 滞在は畳まない（作り直しが持つ）。
+async fn fold_group(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+) -> sqlx::Result<Vec<(Uuid, Option<String>)>> {
+    let ids: Vec<Uuid> = sqlx::query_scalar(&format!(
+        "SELECT o.id FROM core.event r JOIN core.event o
+            ON o.user_id = r.user_id AND o.logical_source = r.logical_source AND o.id <> r.id
+          WHERE r.id = $1 AND r.logical_source <> '{stay}' AND o.content_hash = r.content_hash
+         UNION
+         SELECT o.id FROM core.event r JOIN core.event o
+            ON o.user_id = r.user_id AND o.logical_source = r.logical_source AND o.id <> r.id
+          WHERE r.id = $1 AND r.logical_source = 'c02-browser-history'
+            AND r.payload->>'kind' = 'visit' AND o.payload->>'kind' = 'visit'
+            AND o.event_time = r.event_time
+            AND COALESCE(r.payload->>'url', '') <> '' AND o.payload->>'url' = r.payload->>'url'",
+        stay = crate::stay::SOURCE,
+    ))
+    .bind(id)
+    .fetch_all(&mut **tx)
+    .await?;
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_as(
+        "SELECT id, withheld_by FROM core.event WHERE id = ANY($1) ORDER BY id FOR UPDATE",
+    )
+    .bind(&ids)
+    .fetch_all(&mut **tx)
+    .await
+}
+
+/// 1 行に 1 件の印を付けて台帳に積む。印の無い行は付けて true、時間帯の印の行は 1 件の印を重ねる（D21。付けた時刻は動かさない）。
+async fn put_user_mark(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    user: Uuid,
+    source: &str,
+    current: Option<&str>,
+    action: &str,
+) -> sqlx::Result<bool> {
+    let sql = match current {
+        None => "UPDATE core.event SET withheld_at = now(), withheld_by = $2 WHERE id = $1",
+        Some(MARK_SPAN) => "UPDATE core.event SET withheld_by = $2 WHERE id = $1",
+        Some(_) => return Ok(false),
+    };
+    sqlx::query(sql)
+        .bind(id)
+        .bind(MARK_USER)
+        .execute(&mut **tx)
+        .await?;
+    ledger(tx, id, user, source, action, MARK_USER).await?;
+    Ok(current.is_none())
+}
+
 /// 印を付ける。応答の件数は指定した 1 件だけを数える（気分の紐づけ先の残りは数えない）。
 pub async fn withhold(
     pool: &PgPool,
@@ -581,51 +677,36 @@ pub(crate) async fn withhold_with_action(
 ) -> Result<u64, WithholdError> {
     let mut tx = pool.begin().await?;
     let row = target_row(&mut tx, id, requested_user).await?;
-    let mut own = 0;
-    match row.withheld_by.as_deref() {
-        None => {
-            sqlx::query(
-                "UPDATE core.event SET withheld_at = now(), withheld_by = $2 WHERE id = $1",
-            )
-            .bind(id)
-            .bind(MARK_USER)
-            .execute(&mut *tx)
-            .await?;
-            ledger(
+    let current = row.withheld_by.as_deref();
+    let own = u64::from(
+        put_user_mark(
+            &mut tx,
+            id,
+            row.user_id,
+            &row.logical_source,
+            current,
+            action,
+        )
+        .await?,
+    );
+    if row.logical_source == crate::stay::SOURCE {
+        // 滞在なら、その時間を新しい時間帯として持つ
+        if matches!(current, None | Some(MARK_SPAN)) {
+            spread_to_span(&mut tx, &row, id, action).await?;
+        }
+    } else {
+        // 畳んで 1 件に見える同じ記録のほかの行にも付ける（code.md R7）。件数は指定した 1 件だけ
+        for (other, mark) in fold_group(&mut tx, id).await? {
+            put_user_mark(
                 &mut tx,
-                id,
+                other,
                 row.user_id,
                 &row.logical_source,
+                mark.as_deref(),
                 action,
-                MARK_USER,
             )
             .await?;
-            own = 1;
-            if row.logical_source == "s01-stay" {
-                spread_to_span(&mut tx, &row, id, action).await?;
-            }
         }
-        // 時間帯の印に 1 件の印を重ねる（D21）。付けた時刻は動かさない。滞在なら、その時間を新しい時間帯として持つ。
-        Some(MARK_SPAN) => {
-            sqlx::query("UPDATE core.event SET withheld_by = $2 WHERE id = $1")
-                .bind(id)
-                .bind(MARK_USER)
-                .execute(&mut *tx)
-                .await?;
-            ledger(
-                &mut tx,
-                id,
-                row.user_id,
-                &row.logical_source,
-                action,
-                MARK_USER,
-            )
-            .await?;
-            if row.logical_source == "s01-stay" {
-                spread_to_span(&mut tx, &row, id, action).await?;
-            }
-        }
-        Some(_) => {}
     }
     // 気分は同じ紐づけ先の全部に付ける（D30（仮））。件数は指定した 1 件だけ。
     if let Some(key) = feeling_target(&row.logical_source, &row.payload) {
@@ -666,6 +747,7 @@ pub(crate) async fn withhold_with_action(
 /// - `'user'`: 外す。ただし滞在の印の範囲に入る種類で有効な時間帯に入っていれば `'user:span'` へ移して印を保つ（件数 0。D17（仮））。
 ///   滞在なら、その滞在の時間帯をやめる（ほかの有効な時間帯に重なれば `'user:span'` で残る）。
 /// - `'user:span'`: 滞在なら時間帯のうちその滞在の時間に入る部分だけをやめる。滞在以外は外せない（`HeldByStay`）。
+/// - 滞在以外は、画面が 1 件に畳んで出す同じ記録の行（`fold_group`）も同じに扱う（code.md R7）。
 pub async fn release(
     pool: &PgPool,
     id: Uuid,
@@ -679,33 +761,46 @@ pub async fn release(
         tx.commit().await?;
         return Ok(released);
     }
-    if row.withheld_by.as_deref() == Some(MARK_SPAN) {
+    // 畳んで 1 件に見える同じ記録の行（指定した行が先頭）。どれかに 1 件の印があれば、その全部を外す（code.md R7）
+    let mut group = vec![(id, row.withheld_by.clone())];
+    if !is_stay {
+        group.extend(fold_group(&mut tx, id).await?);
+    }
+    let own_marked: Vec<Uuid> = group
+        .iter()
+        .filter(|(_, m)| m.as_deref() == Some(MARK_USER))
+        .map(|(i, _)| *i)
+        .collect();
+    if own_marked.is_empty() && row.withheld_by.as_deref() == Some(MARK_SPAN) {
         // 戻り値で捨てるので tx は commit されない（何も書いていない）
         return Err(WithholdError::HeldByStay(stays_holding(&mut tx, id).await?));
     }
-    let mut own = 0;
+    // 外した後も印が残る行があるか（滞在の印のままの行・滞在の印へ移した行）
+    let mut kept = group.iter().any(|(_, m)| m.as_deref() == Some(MARK_SPAN));
     let mut ids: Vec<Uuid> = Vec::new();
-    if row.withheld_by.as_deref() == Some(MARK_USER) {
-        if kept_by_span(&mut tx, id).await? {
+    for member in own_marked {
+        if kept_by_span(&mut tx, member).await? {
             sqlx::query("UPDATE core.event SET withheld_by = $2 WHERE id = $1")
-                .bind(id)
+                .bind(member)
                 .bind(MARK_SPAN)
                 .execute(&mut *tx)
                 .await?;
             ledger(
                 &mut tx,
-                id,
+                member,
                 row.user_id,
                 &row.logical_source,
                 RELEASE,
                 MARK_USER,
             )
             .await?;
+            kept = true;
         } else {
-            ids.push(id);
-            own = 1;
+            ids.push(member);
         }
     }
+    // 件数は、指定した 1 件（畳んだ同じ記録の行を含む）の印が外れたときだけ 1
+    let own = u64::from(!ids.is_empty() && !kept);
     if let Some(key) = feeling_target(&row.logical_source, &row.payload) {
         let rest: Vec<(Uuid,)> = sqlx::query_as(
             "SELECT id FROM core.event
@@ -723,6 +818,8 @@ pub async fn release(
         .await?;
         ids.extend(rest.into_iter().map(|(i,)| i));
     }
+    ids.sort();
+    ids.dedup();
     if !ids.is_empty() {
         sqlx::query(
             "UPDATE core.event SET withheld_at = NULL, withheld_by = NULL WHERE id = ANY($1)",

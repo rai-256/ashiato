@@ -276,7 +276,11 @@ export type Folded = { at: "one"; record: DayRecord } | FoldRun;
 /** 畳む記録の種類。取れていない時間（離席・停止・除外・取れていない）は畳まず 1 行ずつ出す（D8）。 */
 const FOLDABLE_KINDS: readonly string[] = ["foreground", "visit", "archive"];
 
-/** 「衛星に出さない」の印を付けられる記録（畳む種類と同じ。取れていない時間の行には記録の識別子が無い。ST24 / Q2） */
+/**
+ * 「衛星に出さない」の印を付けられる記録（畳む種類と同じ。ST24 / Q2）。
+ * 離席・停止・除外・取れていないの行も記録の識別子を持つ（`/day/records` の `id`）が、操作は置いていない。
+ * 置くかどうかは本人に問うている（review/code.md R3・deep.md）。
+ */
 export const isMarkable = (r: DayRecord): boolean => FOLDABLE_KINDS.includes(r.kind);
 
 const runKey = (r: DayRecord): string => `${r.source}\u0000${r.display_name ?? ""}\u0000${r.app ?? ""}`;

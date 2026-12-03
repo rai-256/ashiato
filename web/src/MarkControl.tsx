@@ -12,8 +12,9 @@ const common = msg("common");
 /**
  * 「衛星に出さない」の付け外し 1 つ分の状態（ST24 / D15・D25（仮））。付けるときは確認なし、外すときだけその場で確認する。
  * 応答が返るまで押せず、失敗なら印は元のまま失敗をその場に出す。滞在・その日の気分・滞在の気分が使う。
+ * `onChange` には応答の件数も渡す（外して件数 0 なら、印が残っていることがある。呼ぶ側が読み直す。code.md R6）。
  */
-export function useMarkControl(id: string, withheld: boolean, onChange: (now: boolean) => void) {
+export function useMarkControl(id: string, withheld: boolean, onChange: (now: boolean, count: number) => void) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -26,7 +27,7 @@ export function useMarkControl(id: string, withheld: boolean, onChange: (now: bo
       setBusy(false);
       if (res.ok) {
         setConfirming(false);
-        onChange(now);
+        onChange(now, res.count);
       } else {
         setFailed(true);
       }
@@ -93,7 +94,7 @@ export function MarkFailed({ prefix = "withhold" }: { prefix?: string }): React.
 }
 
 /** 滞在の詳細・滞在の気分の置き場に使う、ボタンと確認と失敗の一式。 */
-export function MarkControl({ id, withheld, onChange, confirmText, scheme, prefix = "withhold" }: { id: string; withheld: boolean; onChange: (now: boolean) => void; confirmText: string; scheme: Scheme; prefix?: string }): React.ReactElement {
+export function MarkControl({ id, withheld, onChange, confirmText, scheme, prefix = "withhold" }: { id: string; withheld: boolean; onChange: (now: boolean, count: number) => void; confirmText: string; scheme: Scheme; prefix?: string }): React.ReactElement {
   const state = useMarkControl(id, withheld, onChange);
   return (
     <div data-testid={`${prefix}-control`} style={{ marginTop: 8 }}>

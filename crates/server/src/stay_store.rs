@@ -1305,12 +1305,14 @@ pub(crate) async fn is_located_arrival(
 /// 錠を取ってから、消した滞在の時間帯（`core.stay_erased`。D5）に入るかを見る。入れば `user:late` を付けて削除の台帳に 1 行。
 /// さらにその滞在が本文を消した滞在で、範囲の行があれば（無ければ D14 で印だけ）、同じまとまりで本文を消し、
 /// `kind = 'late'` の操作の行と記録ごとの台帳の行を積む。`rebuild_day` の `mark_late_arrivals` は残す（取り込み以外の経路の拾い直し）。
+/// `located` は `is_located_arrival` の答え（呼ぶ側が 1 回だけ求め、印の `withhold::mark_ingested` と分け合う）。
 pub(crate) async fn settle_arrival(
     tx: &mut Transaction<'_, Postgres>,
     stored: &crate::IngestRequest,
+    located: bool,
 ) -> sqlx::Result<()> {
     let source = stored.logical_source.as_str();
-    if !is_located_arrival(tx, stored).await? {
+    if !located {
         return Ok(());
     }
     lock(tx, stored.user_id).await?;

@@ -85,30 +85,35 @@ M1〜M8 は作業ツリーで 1 つずつ壊し、試験の後に `git checkout`
 - 根拠: `withhold.rs` の `release_post` の `StatusCode::CONFLICT` を `StatusCode::INTERNAL_SERVER_ERROR` に変えて `cargo test -p ashiato-server st24_` を走らせると、rc=0（75 passed）。Scenario「滞在の印で付いた位置は 1 件では外せない」（spec.md:294-297）の THEN は「求めは 409 で断られ、応答に 10:00 から 11:00 の滞在の識別子があり」。ところが印の先の試験（withhold_tests.rs:1757-1771）は、`withhold::release` の戻り値 `Err(WithholdError::HeldByStay(stays))` を見るだけで、router を通していない。`grep -n "withheld_by_stay\|CONFLICT" crates/server/src/*_tests.rs` で ST24 の試験に当たる行は 0。e2e は、画面が外すボタンを出さない（D32）ので 409 を受けない。主張は HTTP の層、試験は関数の層にある
 - kind: technical
 - 提案: 既にある `Client::release`（withhold_tests.rs:688）を通して、状態符号 409・本文の `reason == "withheld_by_stay"`・`stays == [stay]` を assert する。今の関数の層の assert は残す
+- 処置: fixed 4.1
 
 ## R2. 滞在の気分の印を外す確認（「この滞在の気分の印を外しますか。」）と、滞在の気分を外す操作を見る試験が無い
 - 成果物: web/src/DayView.tsx / web/src/messages.ts / web/e2e/st24-withhold.spec.ts / crates/server/src/withhold_tests.rs
 - 根拠: `grep -rn "この滞在の気分の印\|withholdStayFeelingConfirm" web/src web/e2e` で当たるのは、`messages.ts` の定義と `DayView.tsx:734` の参照だけ。e2e も vitest も 0 件。browsing-views の spec.md:63 は <対象> を 4 つ定めている（滞在・1 件・その日の気分・滞在の気分）。このうち試験で文面を固定していないのは、滞在の気分だけ（手 4 の件数）。サーバの側でも、`st24_feeling_*` の 4 本（withhold_tests.rs:1034-1088）は紐づけ先がどれも `day` で、紐づけ先が滞在の気分を外す試験は無い。e2e の `滞在の気分に印を付けられる`（spec.ts:513）は付ける向きだけを見ていて、滞在の気分の「外す」を押す試験は無い。Q3 の決定（外すときだけ短く確認）のうち、滞在の気分の確認の文言は、変えても試験が落ちない
 - kind: technical
 - 提案: e2e に 1 本足す。滞在の気分の「衛星に出さないを外す」を押すと「この滞在の気分の印を外しますか。」が出て、やめると外れず、外すとその滞在の気分の記録の全部が印なしになることを見る。この操作には Scenario が無いので、browsing-views に Scenario を 1 本足すかどうかも上流で決める
+- 処置: fixed 9.1
 
 ## R3. PC の記録のうち離席・停止・除外の行と、携帯の取れていない行に、印の操作が無い。理由の注記も事実と違う
 - 成果物: web/src/timeline.ts / web/src/RecordMarks.tsx / crates/server/src/day_records.rs / specs/browsing-views/spec.md / design.md D33
 - 根拠: `npx vite-node` で `isMarkable` を種類ごとに呼んだ結果は、`foreground` `visit` `archive` が true、`away` `stopped` `excluded` `unavailable` `background` が false。false の行では `RecordMarkSlot` が null を返し、ボタンも文字も出さない（RecordMarks.tsx:127）。ところが `isMarkable` の注記には「取れていない時間の行には記録の識別子が無い」とあり、これは事実と違う。`/day/records` の 1 件 `DayRecord.id` は全種類で `Uuid`（day_records.rs:585）で、`away` `stopped` `excluded` は `c02-window` の記録そのもの（day_records.rs:226-250 の許可リスト。`sources: &["c02-window"]` は 227・235・243 行）。画面は `recordText`（timeline.ts:343-353）で、これらを時刻順の 1 件として出している。spec の browsing-views.md:36 は「時刻順の記録 1 件（PC のウィンドウ・…）」に操作を置くと書き、:37 の「画面に置かない」種類の列挙にもこれらは入っていない。design D33 も「`browsing-views`「1 日の画面から印を付けられる記録」は時刻順の記録 1 件の全部を言い、畳まれ方で分けていない」と書いている。Q2 の本人の答えは「1 日の画面の全部」
 - kind: premise
 - 提案: これらの行（PC の離席・停止・除外の件数、携帯の取れていない区間）にも印を付けられるようにするか、置かないなら理由を添えて spec の「画面に置かない」側に書くかを、上流で決める。どちらにしても、`isMarkable` の注記は事実に合わせて直す
+- 処置: escalated
 
 ## R4. 退避から D-01 を戻すと、退避の後に付けた印と台帳が消える。担当の ST32 の Story の本文には書かれていない
 - 成果物: docs/handoff/ST32.md / docs/stories/ST32.md / design.md D12
 - 根拠: 印・台帳・時間帯は、どれも D-01 の中にある（移行 `202612030900_withhold_mark.sql`）。D12 と `docs/handoff/ST32.md:15-21` は、戻すと印の無い記録に戻ること（ST45 の後なら衛星へ出る）を ST32 の上流へ申し送っている。ところが `grep -n "ST24\|出さない\|印" docs/stories/ST32.md` で当たるのは、見出し「高リスクの印（機械）」の 1 行だけで、Story の本文には入っていない。ST32 にはまだ change が無い（`openspec/changes` にも archive にも無い）ので、申し送りが上流で読まれる経路は handoff のファイルだけになっている。handoff の本文で一緒に挙げている ST58（更新の手順が DB を戻す回）は、すでに archive 済み（`2026-11-18-st58-update-apply-rollback`）
 - kind: defer
 - 提案: ST32 の上流の始まりで、`docs/handoff/ST32.md` の ST24 の節を読むことを確かめる。今のうちに `docs/stories/ST32.md` へ 1 行入れておいてもよい。ST58 の回（退避を取ってから戻すまでの間に、印の口が開いているか）も、ST32 の上流で問うときに一緒に確かめる
+- 処置: deferred ST32
 
 ## R5. 時刻順の 1 件・まとめ・気分の印のボタンの 24×24 px を測る試験が無い。8 px にしても全部通る
 - 成果物: web/src/RecordMarks.tsx / web/src/DayFeeling.tsx / web/src/DayView.tsx / web/e2e/st24-withhold.spec.ts
 - 根拠: deep.md Q3 の逐語は「操作対象は 24×24px 以上」で、印の操作の全体に掛かっている（browsing-views spec.md:59 は滞在のボタンについて書き、:66 は 1 件・気分に「同じ形のボタン」を置くと書く）。ST24 の e2e が寸法を測るのは、滞在のボタン（spec.ts:111-117）だけ。`day-timeline.spec.ts`・`day-feeling.spec.ts` の寸法の assert も、印のボタンは測っていない。`RecordMarks.tsx` の `record-withhold-button` の style を `width: 8, height: 8`（min も 8）に変え、e2e `st24-withhold day-timeline day-feeling` を走らせると 52 passed・rc=0、vitest も 528 passed のままだった。今は共通の `controlStyle`（surface.ts:52-53 の `MIN_TARGET_PX`）で 24 px が出ているが、それを固定している試験は無い
 - kind: technical
 - 提案: `st24-withhold.spec.ts` の 1 件・まとめ・その日の気分・滞在の気分のボタンを開いた状態で `boundingBox` を測り、幅と高さが 24 以上であることを assert する（滞在のボタンの試験と同じ形。定数を import せず 24 で比べる）
+- 処置: fixed 9.1
 
 ## code-verify の結論
 - 結論: 不一致（5 件。R1・R2・R3・R4・R5）。tasks の検証コマンドは 11 項目とも rc=0 で、申告の rc とは一致する。ずれは、試験が主張を固定していないもの（R1・R2・R5）、spec・Q2 と実装の範囲のずれ（R3）、ST32 への defer（R4）
@@ -144,51 +149,60 @@ M1〜M8 は作業ツリーで 1 つずつ壊し、試験の後に `git checkout`
 - 根拠: Stay S is 'user:span' because it overlaps an absorbed stay's span. The user withholds S, so it becomes 'user' and gets its own span, then releases it. release_stay cuts only S's own span. The older span still covers S, so the server responds {released:0} and S keeps withheld_by='user:span'. The row-withheld tag disappears and the button reads 'withhold', but S is still withheld on the server.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 8.1
 
 ## R7. Folded rows show a mark from any row in the group, but withhold and release act only on the representative id. Both FETCH_SQL (min over PARTITION BY content_hash) and fold_visits (same url and time from two PCs) merge marks across the folded rows. A duplicate visit or same-hash row from another PC therefore keeps no mark while the UI shows it withheld. A duplicate that carries a mark cannot be released at all. Fix: withhold and release every member of the folded group, or return the member ids so the UI can mark all of them.
 - 成果物: crates/server/src/day_records.rs:511
 - 根拠: The same visit arrives from PC-A and PC-B as two rows with different content_hash. The day view shows one record, and the user presses 'withhold', which marks only PC-A's id. PC-B's row has withheld_at NULL and is still exposed to satellites. In the reverse case, PC-B's row is 'user' and PC-A's has no mark. Release on PC-A returns 0, the refresh still shows the record withheld, and every later release returns 0, so the user cannot clear it.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 2.1
 
 ## R8. After the user withholds or releases a stay, the open stay's record list keeps showing its old marks. onWithheld only updates withheldNow for the row and never re-reads the time-ordered records. On the server, spread_to_span/free_locations have changed the located records in the stay to or from 'user:span'. Fix: call refreshRecords() (or reset useRecordMarks) after a stay mark change succeeds.
 - 成果物: web/src/DayView.tsx:737
 - 根拠: The user opens a stay that contains a located archive item and presses the stay's 'withhold'. The server marks the item 'user:span', but the item still shows the plain 'withhold' button with no tag. Pressing it silently turns the item's mark into 'user'. When the user later releases the stay, items that were freed still show the 'withheld by stay' text until the page is reloaded.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 8.1
 
 ## R9. A location record can stay 'user:span' with no way to release it. free_locations rebuilds LocationScope from the user's current criteria at release time, while the marks were placed under the criteria in force at withhold time. Fix: free 'user:span' rows by the span_id recorded in withhold_ledger rather than recomputing the scope, or free every 'user:span' row in [start,end] that no other active span covers, whatever its source.
 - 成果物: crates/server/src/withhold.rs:374
 - 根拠: Stay S is withheld while criteria include source X, so X's location rows become 'user:span'. Criteria then change to drop X, and the user releases S. free_locations no longer includes X in points/intervals, so those rows keep 'user:span' with no active span. A single-record release returns 409 withheld_by_stay with an empty stays list, and the UI shows only the 'withheld by stay' text with no button.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 4.1
 
 ## R10. Locking is inconsistent between withhold and erase/purge. Withholding a stay takes the withhold lock and the stay row lock, then runs a multi-row UPDATE over location rows in arbitrary order. Erase/purge (deletion.rs erase_using_action, purge_using_span_scope) take only the stay lock and also run multi-row UPDATEs over the same location rows. Neither path serializes against the other, so row-level deadlocks between the two bulk UPDATEs are possible. Fix: take withhold::lock_user in erase/purge after the stay lock, as rebuild_day_in and restore now do.
 - 成果物: crates/server/src/withhold.rs:163
 - 根拠: One user withholds stay A while erasing or purging stay B, and the location scopes of A and B overlap (an interval source spanning both). The two transactions update the shared location rows in different orders. Postgres detects the deadlock and aborts one of them, and the user gets a 500.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 5.1
 
 ## R11. Mark overrides on the screen can go stale. withheldNow (stays) and feelingNow (feelings, line 143) are never cleared when the day data or feelings are reloaded, and they take precedence over the server's withheld value. Fix: reset these maps when view/data or feelings reload (for example, key the state by reload generation).
 - 成果物: web/src/DayView.tsx:237
 - 根拠: The user withholds stay S, so withheldNow[S] becomes true. Later, a restore or purge triggers reload(), or a release elsewhere frees S on the server. The day list re-reads S with withheld=false, but the row still shows the withheld tag because the override wins.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 9.1
 
 ## R12. The ledger can record the wrong span for released rows. release_stay calls free_locations once per cut span with the same [start,end]. The first call frees every row and logs it under the first span. Later calls do nothing, and the stay and absorbed rows are also logged under `first` only. Fix: call free_locations once, and record the actual covering span per row (or the list of cut spans).
 - 成果物: crates/server/src/withhold.rs:460
 - 根拠: A 'user:span' stay overlaps two active spans, P1 from stay A and P2 from stay B. Releasing it cuts both spans, but every freed location row is logged with span_id=P1, including rows that only P2 covered. The audit trail then attributes the release to the wrong span.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 4.1
 
 ## R13. core.event_folded gains withheld_at but not withheld_by, so the folded view cannot tell a 'user' mark from a 'user:span' mark. The Rust read path (FETCH_SQL) does expose withheld_by. Fix: add min(withheld_by) AS withheld_by after withheld_at so the folded view matches day_records.
 - 成果物: migrations/202612030900_withhold_mark.sql:137
 - 根拠: A satellite or reader built on event_folded needs to show whether a record was withheld by itself or by a stay (D32). It has to join back to core.event per row to find out, and the folded group may contain several rows with different marks.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 6.1
 
 ## R14. Each located ingest now evaluates is_located_arrival twice. settle_arrival and mark_ingested each call it, and each call runs current_criteria. mark_ingested also takes the per-user withhold advisory lock even when no span exists. Fix: compute `located` once in ingest_request and pass it to both, and skip mark_arrivals when the user has no active withhold_span.
 - 成果物: crates/server/src/stay_store.rs:1287
 - 根拠: During a bulk upload of c01-location points, every insert runs an extra criteria query plus an advisory lock. All of one user's ingest transactions serialize on the withhold lock even though nothing is withheld.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 4.1 —— `located` を 1 回だけ求めて 2 つに渡す。時間帯が無いときに錠を省く部分は採らない（錠を取らずに「時間帯が無い」と読むと、同時に付けた滞在の印と互いを見落とす。理由と根拠は settle の report）

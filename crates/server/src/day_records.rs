@@ -469,6 +469,8 @@ fn merge_withheld(a: Option<String>, b: Option<&String>) -> Option<String> {
 
 /// 2 台の PC から届いた同じ訪問を `(event_time, url)` で畳む（D4）。`ingest_time` の最も古い行が代表。
 /// 畳んだ行のどれかに印があれば、代表は印ありで持つ（ST24 / 厳しい側）。
+/// 画面は代表の識別子で印を付け外しするので、印の API は同じ畳み方の行の全部に付け外しする
+/// （`withhold::fold_group`。**畳み方を変えたらそちらも合わせる**。ST24 / code.md R7）。
 fn fold_visits(mut rows: Vec<StoredEvent>) -> Vec<StoredEvent> {
     rows.sort_by_key(|r| (r.ingest_time, r.id));
     let visit_key = |r: &StoredEvent| {
@@ -507,7 +509,8 @@ pub(crate) const SOURCES_SQL: &str =
 pub(crate) const FETCH_SQL: &str = "SELECT DISTINCT ON (e.logical_source, e.content_hash)
                 e.id, e.logical_source, e.event_time, e.ingest_time, e.tz_id, e.device_id,
                 e.payload, s.display_name,
-                -- 畳んだ行のどれかに印があれば印あり。`min` は空を飛ばし、1 件の印 `user` を滞在の印 `user:span` より先に取る
+                -- 畳んだ行のどれかに印があれば印あり。`min` は空を飛ばし、1 件の印 `user` を滞在の印 `user:span` より先に取る。
+                -- 印の API は同じ content_hash の行の全部に付け外しする（`withhold::fold_group`。code.md R7）
                 min(e.withheld_by) OVER (PARTITION BY e.logical_source, e.content_hash) AS withheld_by
            FROM core.event_live e JOIN core.source s USING (logical_source)
           WHERE e.user_id = $1 AND e.logical_source = ANY($2)

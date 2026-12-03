@@ -508,7 +508,7 @@ async fn st24_view_folded_is_marked_when_any_folded_row_is() {
         }
     };
     let a = mk("same").await;
-    let _b = mk("same").await;
+    let b = mk("same").await;
     let read = || async {
         sqlx::query_as::<_, (i64, MaybeTime)>(
             "SELECT folded_rows, withheld_at FROM core.event_folded
@@ -525,6 +525,23 @@ async fn st24_view_folded_is_marked_when_any_folded_row_is() {
     let (n, at) = read().await;
     assert_eq!(n, 2, "畳んだ行は 1 件のまま");
     assert!(at.is_some(), "片方に印があれば畳んだ形は印あり");
+    // 印の付き方も畳んだ形が持つ（1 件の印を滞在の印より先に取る。code.md R13）
+    sqlx::query(
+        "UPDATE core.event SET withheld_at = now(), withheld_by = 'user:span' WHERE id = $1",
+    )
+    .bind(b)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let by: Option<String> = sqlx::query_scalar(
+        "SELECT withheld_by FROM core.event_folded WHERE user_id = $1 AND logical_source = $2",
+    )
+    .bind(user)
+    .bind(&src)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(by.as_deref(), Some("user"));
 }
 
 // Scenario: 印のある記録の文字起こしは印ありで読まれる
@@ -1757,8 +1774,9 @@ mod span {
     // Scenario: 滞在の印で付いた位置は 1 件では外せない
     #[tokio::test]
     async fn st24_span_a_location_marked_by_the_stay_cannot_be_released_alone() {
-        let pool = testdb::pool().await;
-        let user = testdb::user();
+        // 画面のログインで口を通す（求めは 409 で断られる。code.md R1）
+        let c = super::api::Ctx::new().await;
+        let (pool, user) = (c.pool.clone(), c.user);
         let stay = put_stay(&pool, user, &at("10:00"), &at("11:00")).await;
         let loc = put_event(&pool, user, "c01-location", t(&at("10:30"))).await;
         withhold::withhold(&pool, stay, None).await.unwrap();
@@ -1766,6 +1784,11 @@ mod span {
             Err(WithholdError::HeldByStay(stays)) => assert_eq!(stays, vec![stay]),
             other => panic!("409 になるはず: {other:?}"),
         }
+        let (status, body) = c.release(loc).await;
+        assert_eq!(status, axum::http::StatusCode::CONFLICT, "{body}");
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(body["reason"], "withheld_by_stay");
+        assert_eq!(body["stays"], serde_json::json!([stay.to_string()]));
         assert_eq!(mark(&pool, loc).await.as_deref(), Some("user:span"));
         assert_eq!(ledger(&pool, loc).await.len(), 1, "台帳に何も足さない");
     }
@@ -2263,5 +2286,244 @@ mod read {
             );
             assert!(readme.contains(table), "説明書に無い: {table}");
         }
+    }
+}
+
+// ================================================================ 処置（settle。code.md R7・R9・R10・R12）
+
+mod settle {
+    use crate::deletion_tests::{put_event, put_stay, t};
+    use crate::{deletion, testdb, withhold};
+    use sqlx::PgPool;
+    use uuid::Uuid;
+
+    const DAY: &str = "2026-10-01";
+
+    fn at(hm: &str) -> String {
+        format!("{DAY}T{hm}:00+09:00")
+    }
+
+    async fn mark(pool: &PgPool, id: Uuid) -> Option<String> {
+        sqlx::query_scalar("SELECT withheld_by FROM core.event WHERE id = $1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    /// ブラウザの訪問 1 件（端末と内容ハッシュを分けて置ける）。
+    async fn visit(pool: &PgPool, user: Uuid, device: &str, hash: &str, url: &str) -> Uuid {
+        let id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO core.event
+               (id, user_id, logical_source, device_id, origin, event_time,
+                tz_offset_min, tz_id, schema_version, content_hash, raw, payload, external_id)
+             VALUES ($1, $2, 'c02-browser-history', $3, 'collected', $4,
+                     540, 'Asia/Tokyo', 1, $5, $6, $6::jsonb, $1::text)",
+        )
+        .bind(id)
+        .bind(user)
+        .bind(device)
+        .bind(t(&at("10:10")))
+        .bind(hash)
+        .bind(format!(r#"{{"kind":"visit","url":"{url}","title":"t"}}"#))
+        .execute(pool)
+        .await
+        .unwrap();
+        id
+    }
+
+    /// 2 台の PC から届いた同じ訪問は 1 件に畳まれる。代表に付けると、畳んだ行の全部に付く（R7）
+    #[tokio::test]
+    async fn st24_settle_withhold_marks_every_folded_row() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        let a = visit(
+            &pool,
+            user,
+            "pc-a",
+            &Uuid::new_v4().to_string(),
+            "https://example.com/x",
+        )
+        .await;
+        let b = visit(
+            &pool,
+            user,
+            "pc-b",
+            &Uuid::new_v4().to_string(),
+            "https://example.com/x",
+        )
+        .await;
+        let same = Uuid::new_v4().to_string();
+        let c = visit(&pool, user, "pc-a", &same, "https://example.com/y").await;
+        let d = visit(&pool, user, "pc-a", &same, "https://example.com/y").await;
+        let other = visit(
+            &pool,
+            user,
+            "pc-b",
+            &Uuid::new_v4().to_string(),
+            "https://example.com/z",
+        )
+        .await;
+        assert_eq!(withhold::withhold(&pool, a, None).await.unwrap(), 1);
+        assert_eq!(mark(&pool, a).await.as_deref(), Some("user"));
+        assert_eq!(
+            mark(&pool, b).await.as_deref(),
+            Some("user"),
+            "同じ訪問の別の PC の行"
+        );
+        withhold::withhold(&pool, c, None).await.unwrap();
+        assert_eq!(
+            mark(&pool, d).await.as_deref(),
+            Some("user"),
+            "同じ内容ハッシュの行"
+        );
+        assert_eq!(mark(&pool, other).await, None, "別の訪問には付かない");
+        // 外すと畳んだ行の全部が外れ、件数は 1
+        assert_eq!(withhold::release(&pool, a, None).await.unwrap(), 1);
+        assert_eq!(mark(&pool, a).await, None);
+        assert_eq!(mark(&pool, b).await, None);
+    }
+
+    /// 畳んだほかの行にだけ 1 件の印があっても、代表から外せる（R7 の逆の向き）
+    #[tokio::test]
+    async fn st24_settle_release_clears_a_mark_held_by_another_folded_row() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        let a = visit(
+            &pool,
+            user,
+            "pc-a",
+            &Uuid::new_v4().to_string(),
+            "https://example.com/x",
+        )
+        .await;
+        let b = visit(
+            &pool,
+            user,
+            "pc-b",
+            &Uuid::new_v4().to_string(),
+            "https://example.com/x",
+        )
+        .await;
+        withhold::withhold(&pool, b, None).await.unwrap();
+        sqlx::query("UPDATE core.event SET withheld_at = NULL, withheld_by = NULL WHERE id = $1")
+            .bind(a)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(withhold::release(&pool, a, None).await.unwrap(), 1);
+        assert_eq!(mark(&pool, b).await, None);
+        let released: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM core.withhold_ledger WHERE event_id = $1 AND action = 'release'",
+        )
+        .bind(b)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(released, 1, "外した行の台帳");
+    }
+
+    /// 付けた時の基準のソースが今の範囲に無くても、滞在を外せば時間帯の印は外れる（R9）
+    #[tokio::test]
+    async fn st24_settle_release_frees_span_marks_outside_the_current_scope() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        let stay = put_stay(&pool, user, &at("10:00"), &at("11:00")).await;
+        withhold::withhold(&pool, stay, None).await.unwrap();
+        // 前の基準で付いた時間帯の印（今の基準の位置のソースではない記録）
+        let old = put_event(&pool, user, "c02-window", t(&at("10:30"))).await;
+        sqlx::query(
+            "UPDATE core.event SET withheld_at = now(), withheld_by = 'user:span' WHERE id = $1",
+        )
+        .bind(old)
+        .execute(&pool)
+        .await
+        .unwrap();
+        withhold::release(&pool, stay, None).await.unwrap();
+        assert_eq!(mark(&pool, old).await, None, "時間帯の印が残らない");
+    }
+
+    /// 2 つの時間帯を一度にやめたとき、台帳は行ごとに覆っていた時間帯を持つ（R12）
+    #[tokio::test]
+    async fn st24_settle_release_ledger_names_the_covering_span() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        let a = put_stay(&pool, user, &at("10:00"), &at("10:45")).await;
+        let b = put_stay(&pool, user, &at("10:35"), &at("11:20")).await;
+        let s = put_stay(&pool, user, &at("10:30"), &at("10:50")).await;
+        let only_a = put_event(&pool, user, "c01-location", t(&at("10:32"))).await;
+        let only_b = put_event(&pool, user, "c01-location", t(&at("10:48"))).await;
+        withhold::withhold(&pool, a, None).await.unwrap();
+        withhold::withhold(&pool, b, None).await.unwrap();
+        sqlx::query(
+            "UPDATE core.event SET withheld_at = now(), withheld_by = 'user:span' WHERE id = $1",
+        )
+        .bind(s)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let span_of = |stay: Uuid| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, Uuid>(
+                    "SELECT id FROM core.withhold_span WHERE stay_id = $1 ORDER BY created_at, id LIMIT 1",
+                )
+                .bind(stay)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            }
+        };
+        let (pa, pb) = (span_of(a).await, span_of(b).await);
+        withhold::release(&pool, s, None).await.unwrap();
+        assert_eq!(mark(&pool, only_a).await, None);
+        assert_eq!(mark(&pool, only_b).await, None);
+        let released_by = |id: Uuid| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, Option<Uuid>>(
+                    "SELECT span_id FROM core.withhold_ledger WHERE event_id = $1 AND action = 'release'",
+                )
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            }
+        };
+        assert_eq!(released_by(only_a).await, Some(pa));
+        assert_eq!(released_by(only_b).await, Some(pb));
+    }
+
+    /// 滞在を消す・本文ごと消すは、印の錠を取ってから行を書く（印の付け外しと錠の順をそろえる。R10）
+    #[tokio::test]
+    async fn st24_settle_erase_and_purge_wait_for_the_withhold_lock() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        let erased = put_stay(&pool, user, &at("10:00"), &at("11:00")).await;
+        let purged = put_stay(&pool, user, &at("13:00"), &at("14:00")).await;
+        // 本文ごと消すのは、先に消した滞在
+        deletion::erase(&pool, purged, None).await.unwrap();
+        let counts = crate::purge_tests::scope_counts(&pool, purged).await;
+        let mut holder = pool.begin().await.unwrap();
+        withhold::lock_user(&mut holder, user).await.unwrap();
+        let erase = tokio::spawn({
+            let pool = pool.clone();
+            async move { deletion::erase(&pool, erased, None).await.map(|_| ()) }
+        });
+        let purge = tokio::spawn({
+            let pool = pool.clone();
+            async move {
+                deletion::purge(&pool, purged, None, counts)
+                    .await
+                    .map(|_| ())
+            }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        assert!(!erase.is_finished(), "消すは印の錠を待つ");
+        assert!(!purge.is_finished(), "本文ごと消すは印の錠を待つ");
+        holder.commit().await.unwrap();
+        assert!(erase.await.unwrap().is_ok());
+        assert!(purge.await.unwrap().is_ok());
     }
 }
