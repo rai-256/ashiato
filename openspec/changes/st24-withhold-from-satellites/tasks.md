@@ -27,7 +27,7 @@
 
 ## Task 1: 印の列・台帳・時間帯の表を足す移行
 
-- [ ] 1.1 移行 `migrations/<作成時刻>_withhold_mark.sql` と `.down.sql` を足し、`migrations/ORDER` の末尾に 1 行足す（D1・D2・D11・D16（仮）・D26（仮））:
+- [x] 1.1 移行 `migrations/<作成時刻>_withhold_mark.sql` と `.down.sql` を足し、`migrations/ORDER` の末尾に 1 行足す（D1・D2・D11・D16（仮）・D26（仮））:
   `core.event` に `withheld_at timestamptz`・`withheld_by text`（空で始める。値を埋めない。2 列が揃って空か揃って値を持ち、`withheld_by` は `'user'` / `'user:span'` だけの CHECK）、
   台帳 `core.withhold_ledger`（追記のみ。書き換え・削除・切り詰めをトリガで拒む）、時間帯 `core.withhold_span`（行の削除・切り詰めと、`released_at` 以外の書き換え・`released_at` の書き直しを拒む）、
   `core.event_live` の作り直し・`core.event_version_live` の末尾に親の `withheld_at`・`withheld_by`・`core.event_folded` の末尾に `min(withheld_at) AS withheld_at`・文字起こしと写真の原本の印を読むビュー `core.text_extraction_withheld`・`core.media_original_withheld`（D24（仮）。ビューはすべてこの移行に置く）。アプリの役割への権限は既にある台帳と同じ形（`crates/server/src/grants.sql`）。
