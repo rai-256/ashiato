@@ -86,7 +86,7 @@
 
 ## Task 6: 履歴の版・畳んだ形・文字起こし・写真の原本の印
 
-- [ ] 6.1 Task 1 の移行で足したビュー（`core.event_version_live`・`core.event_folded`・`core.text_extraction_withheld`・`core.media_original_withheld`）の印の列を読む試験を足す（D3・D4・D24（仮））。
+- [x] 6.1 Task 1 の移行で足したビュー（`core.event_version_live`・`core.event_folded`・`core.text_extraction_withheld`・`core.media_original_withheld`）の印の列を読む試験を足す（D3・D4・D24（仮））。
   書き出しの説明書の畳み方の文（`crates/server/src/export/doc.rs`）を畳んだ形の印に合わせて直す（`export_file_tests.rs` の `export_readme_fold_rule_matches_the_event_folded_view` が通る）。
   試験（`withhold_tests.rs`・名前は `st24_view_`）: `// Scenario: 履歴は親の出さない印に従う`・`// Scenario: 畳んだ行のどれかに印があれば畳んだ形は印あり`・`// Scenario: 印のある記録の文字起こしは印ありで読まれる`・`// Scenario: 同じ原本を指す 2 件の一方に印があれば原本は印あり`
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st24_view_ && test "$(cargo test -p ashiato-server st24_view_ -- --list 2>/dev/null | grep -c ": test$")" -ge 4'` rc=0 /
