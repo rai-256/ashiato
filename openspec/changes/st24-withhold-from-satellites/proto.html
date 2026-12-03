@@ -372,7 +372,7 @@ if(!GO) updateAll();
 <!-- ============================ GO view（reading の段。spec に合わせた決まった形） ============================ -->
 <script type="application/json" id="proto-go">
 {
- "chosen": "本人の選んだ形（第 1 回の Q3）: 滞在の詳細の末尾、「この滞在を消す」のすぐ上に「衛星に出さない」のボタン（24 px 以上）。押すと確認なしで付き、ボタンは「衛星に出さないを外す」に変わり、閉じた行の右に文字「出さない」。外すときはその場で「<対象>の印を外しますか。」と「外す / やめる」だけ。時刻順の 1 件・その日の気分・滞在の気分にも同じ形のボタン。同じアプリが続く畳んだ行は、開いた中の「まとめて衛星に出さない」でその時点の全件に付けられ、全件に印があれば 1 回の確認でまとめて外せる。滞在の印はその時間の位置の記録にも付く。",
+ "chosen": "本人の選んだ形（第 1 回の Q3）: 滞在の詳細の末尾、「この滞在を消す」のすぐ上に「衛星に出さない」のボタン（24 px 以上）。押すと確認なしで付き、ボタンは「衛星に出さないを外す」に変わり、閉じた行の右に文字「出さない」。外すときはその場で「<対象>の印を外しますか。」と「外す / やめる」だけ。時刻順の 1 件・その日の気分・滞在の気分にも同じ形のボタン。同じアプリが続く畳んだ行は、開いた中の「まとめて衛星に出さない」でその時点の全件に付けられ、全件に印があれば 1 回の確認でまとめて外せる。滞在の印はその時間の位置の記録にも付く。第 2 回の Q4: 滞在の印だけで付いた記録（その時間の書庫の記録など。1 件ずつは外せない）には外すボタンを出さず、文字「出さない（滞在の印）」を出す。まとめて外すのは 1 件で付けた記録だけ。畳まれていない 1 件も行の右に同じボタンを置く。",
  "requirements": [
   "1 日の画面の読み出しは印で絞らず、各記録の印の有無を返す",
   "1 日の画面から印を付けられる記録",
@@ -394,7 +394,13 @@ if(!GO) updateAll();
   {"id": "day-unmark", "name": "その日の気分の印を外す", "hint": "その日の気分に印がある（欄に「出さない」）。「衛星に出さないを外す」を押すと「この日の気分の印を外しますか。」が出る。「やめる」なら印はそのまま", "scenarios": ["印のある気分も読み出しに出る", "気分の印を外そうとするとその場で確認が出て、やめると外れない"]},
   {"id": "stay-feel", "name": "滞在の気分に付ける", "hint": "職場の滞在を開き、詳細の「この滞在の気分」の「衛星に出さない」を押す。滞在そのものには付かない", "scenarios": ["滞在の気分に印を付けられる"]},
   {"id": "fail", "name": "付け外しに失敗した", "hint": "印の API が失敗を返す状態。職場の滞在の「衛星に出さない」を押すと、ボタンは「衛星に出さない」のまま戻り、その場に失敗が出る", "scenarios": ["印の付け外しに失敗するとボタンは元に戻る"]},
-  {"id": "pending", "name": "応答を待っている", "hint": "印の API の応答が遅い状態（1.5 秒）。職場の滞在の「衛星に出さない」を押すと、応答が返るまでボタンを押せない。求めは 1 回だけ", "scenarios": ["応答を待つ間はボタンを押せない"]}
+  {"id": "pending", "name": "応答を待っている", "hint": "印の API の応答が遅い状態（1.5 秒）。職場の滞在の「衛星に出さない」を押すと、応答が返るまでボタンを押せない。求めは 1 回だけ", "scenarios": ["応答を待つ間はボタンを押せない"]},
+  {"id": "span-group", "name": "滞在の印だけの書庫の記録（畳んだ行）", "hint": "印のある病院の滞在を開き、位置の欄を持つ「マイアクティビティ（地図）3 件」の畳んだ行を開いた。3 件とも滞在の印だけで印を持つので、外すボタンの代わりに文字「出さない（滞在の印）」が出て、まとめのボタンも無い", "scenarios": ["滞在の印で付いた書庫の記録には外すボタンが出ない"]},
+  {"id": "span-single", "name": "滞在の印だけの書庫の記録（畳まれていない 1 件）", "hint": "印のある病院の滞在を開いた。14:55 の位置の欄を持つマイアクティビティの記録は 1 件だけで畳まれず、行の右に文字「出さない（滞在の印）」が出る（外すボタンは無い）。印の無い畳まれていない 1 件なら、同じ場所に「出さない」のボタンが出る", "scenarios": ["畳まれていない書庫の記録も滞在の印なら外すボタンが出ない"]},
+  {"id": "span-read", "name": "読み出しで付き方が分かる", "hint": "病院の滞在の「マイアクティビティ（検索）5 件」を開いた。14:44 の位置の欄を持たない 1 件には 1 件で印を付けてある。位置の欄を持つ 14:45 からの 4 件は滞在の印だけを持つ。下の「裏で積まれたもの」に、読み出しが返す印の付き方を出す", "scenarios": ["滞在の印で付いた記録は、読み出しで付き方が分かる"]},
+  {"id": "span-mixed", "name": "滞在の印が混ざった畳んだ行をまとめて外す", "hint": "「マイアクティビティ（検索）5 件」のうち、位置の欄を持たない 14:44 と位置の欄を持つ 14:45 に 1 件で印を付けてある。残りの 3 件は滞在の印だけ。「まとめて衛星に出さないを外す」を押すと「2 件の印を外しますか。」。「外す」で求めは 2 件だけに送られ、14:44 は印なし、14:45 は滞在の印が残って「出さない（滞在の印）」に変わる", "scenarios": ["滞在の印が混ざった畳んだ行のまとめて外すは、1 件で付けた記録だけを数えて外す"]},
+  {"id": "span-remain", "name": "外しても滞在の印が残る", "hint": "位置の欄を持つ 14:45 の書庫の記録に 1 件で印を付けてあり、病院の滞在にも印がある。「出さないを外す」を押した確認で「外す」を選ぶと、応答は件数 0。記録を読み直すと滞在の印が残っているので、ボタンは消えて文字「出さない（滞在の印）」になる", "scenarios": ["外しても滞在の印が残る記録は、その場で滞在の印の表示に変わる"]},
+  {"id": "zero-none", "name": "外した件数 0 で、印は無かった", "hint": "VS Code の 9:04 の 1 件は、画面を開いた後に別の画面で先に印を外されている（画面はまだ印ありで出ている）。「出さないを外す」の確認で「外す」を選ぶと、応答は件数 0。読み直すと印が無いので、ボタンは「出さない」に戻り、「出さない（滞在の印）」は出ない", "scenarios": ["外した件数が 0 でも印が無ければ、印の無い表示に変わる"]}
  ],
  "always": []
 }
@@ -411,7 +417,7 @@ if(GO){(function(){
     {k:"move",s:"12:04",e:"12:15"},
     {k:"stay",s:"12:15",e:"12:58",name:"食堂",loc:29,recs:[["12:20","12:23","携帯","X",4]]},
     {k:"move",s:"12:58",e:"14:10"},
-    {k:"stay",s:"14:10",e:"15:20",name:"病院",loc:47,feel:"結果が出るまで不安",recs:[["14:22","14:26","携帯","Chrome",5],["14:41","14:42","携帯","LINE",2]]},
+    {k:"stay",s:"14:10",e:"15:20",name:"病院",loc:47,feel:"結果が出るまで不安",recs:[["14:22","14:26","携帯","Chrome",5],["14:30","14:32","書庫","マイアクティビティ（地図）",3,[1,1,1]],["14:41","14:42","携帯","LINE",2],["14:44","14:48","書庫","マイアクティビティ（検索）",5,[0,1,1,1,1]],["14:55","14:55","書庫","マイアクティビティ（地図）",1,[1]]]},
     {k:"move",s:"15:20",e:"15:48"},
     {k:"stay",s:"15:48",e:"18:44",name:"職場",loc:118,recs:[["15:50","15:54","PC","VS Code",5]]},
     {k:"none",s:"18:44",e:"19:30"},
@@ -420,7 +426,7 @@ if(GO){(function(){
   const cur={id:null,g:null};
   const all=(gk,n)=>Array.from({length:n},(_,k)=>`r${gk}:${k}`);
   function scene(id){
-    const g={on:new Set(),open:null,openRec:null,ask:null,fail:false,failAt:null,slow:false,pending:null,bulk:null,err:null,log:[],focusSel:null,extra:{}};
+    const g={on:new Set(),stale:new Set(),open:null,openRec:null,ask:null,fail:false,failAt:null,slow:false,pending:null,bulk:null,err:null,log:[],focusSel:null,extra:{}};
     g.on.add("s6");
     switch(id){
       case "mark": case "fail": case "pending": case "stay-feel": g.open=2; break;
@@ -435,6 +441,13 @@ if(GO){(function(){
       case "group-unmark": g.open=2; g.openRec="2:0"; all("2:0",5).forEach(k=>g.on.add(k)); g.ask="g2:0"; break;
       case "group-fail": g.open=2; g.openRec="2:0"; g.failAt=3; break;
       case "day-unmark": g.on.add("d"); g.ask="d"; break;
+      case "span-group": g.open=6; g.openRec="6:1"; break;
+      case "span-single": g.open=6; break;
+      case "span-read": g.open=6; g.openRec="6:3"; g.on.add("r6:3:0");
+        g.log.push("読み出し（その日の記録 1 件ずつ）: 14:44 の項目 withheld: true・withheld_by: \"user\"（1 件で付けた）","読み出し: 14:45 – 14:48 の 4 件 withheld: true・withheld_by: \"user:span\"（滞在の印で付いた）","読み出し: 14:22 の Chrome withheld: false・withheld_by: null（携帯の前景は滞在の印の範囲に入らない）"); break;
+      case "span-mixed": g.open=6; g.openRec="6:3"; g.on.add("r6:3:0"); g.on.add("r6:3:1"); break;
+      case "span-remain": g.open=6; g.openRec="6:3"; g.on.add("r6:3:1"); g.ask="r6:3:1"; break;
+      case "zero-none": g.open=2; g.openRec="2:0"; g.on.add("r2:0:2"); g.stale.add("r2:0:2"); g.ask="r2:0:2"; break;
     }
     if(id==="fail") g.fail=true;
     if(id==="pending") g.slow=true;
@@ -466,8 +479,14 @@ if(GO){(function(){
   const ctl=`min-height:24px;min-width:24px;padding:4px 10px;font:400 15px/1.6 system-ui,sans-serif;color:${tone(c.text)};background:${tone(c.s2)};border:1px solid ${tone(c.muted)};border-radius:8px;cursor:pointer`;
   const del=`min-height:44px;min-width:44px;padding:8px 14px;font:600 15px/1.4 system-ui,sans-serif;color:${tone(c.text)};background:${tone(c.s2)};border:1px solid ${tone(c.muted)};border-radius:8px;cursor:pointer`;
   const count=gk=>{const [i,gi]=gk.split(":").map(Number);return ROWS[i].recs[gi][4]+(cur.g.extra[gk]||0);};
-  const target=k=>k==="d"?"この日の気分":k[0]==="s"?"この滞在とその時間の位置":k[0]==="f"?"この滞在の気分":k[0]==="g"?`${count(k.slice(1))} 件`:"この 1 件";
+  const target=k=>k==="d"?"この日の気分":k[0]==="s"?"この滞在とその時間の位置":k[0]==="f"?"この滞在の気分":k[0]==="g"?`${userCount(k.slice(1))} 件`:"この 1 件";
   const inGroup=k=>k[0]==="r"?k.slice(1).split(":").slice(0,2).join(":"):null;
+  // 滞在の印だけで付く: 位置の欄を持つ記録で、その滞在に印がある（D13・Q4）
+  const span=k=>{if(k[0]!=="r") return false; const [i,gi,j]=k.slice(1).split(":").map(Number); const f=ROWS[i].recs[gi][5]; return !!(f&&f[j])&&cur.g.on.has("s"+i);};
+  const marked=k=>cur.g.on.has(k)||span(k);
+  const userCount=gk=>all(gk,count(gk)).filter(k=>cur.g.on.has(k)).length;
+  const spanText=`<span data-testid="span-mark" style="font-size:14px;color:${tone(c.text)};white-space:nowrap">出さない（滞在の印）</span>`;
+  function recCtl(rk){return (!cur.g.on.has(rk)&&span(rk))?spanText:btn(rk,"出さない","出さないを外す");}
   function badge(on){return on?`<span data-testid="mark-badge" style="font-size:13px;padding:1px 8px;border:1px solid ${tone(c.muted)};border-radius:10px;color:${tone(c.text)};white-space:nowrap">出さない</span>`:"";}
   function confirmBox(k){
     return `<div role="alertdialog" data-testid="unmark-confirm" style="margin-top:8px;padding:8px 10px;border:1px solid ${tone(c.muted)};border-radius:8px"><p style="margin:0 0 8px">${target(k)}の印を外しますか。</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button data-f type="button" style="${del}" onclick="goRelease('${k}')">外す</button><button data-f type="button" style="${del};font-weight:400;background:transparent" onclick="goKeep()">やめる</button></div></div>`;
@@ -480,7 +499,8 @@ if(GO){(function(){
     return h;
   }
   function groupBtn(gk){
-    const g=cur.g, n=count(gk), ks=all(gk,n), full=ks.every(k=>g.on.has(k)), k="g"+gk, busy=g.bulk===gk;
+    const g=cur.g, n=count(gk), ks=all(gk,n), full=ks.every(marked), k="g"+gk, busy=g.bulk===gk;
+    if(full&&!ks.some(x=>g.on.has(x))) return "";
     let h=`<div style="margin:4px 0 6px"><button data-f type="button" data-k="${k}" ${busy?"disabled":""} onclick="goGroup('${gk}')" style="${ctl};${busy?"opacity:.55;cursor:wait":""}">${full?"まとめて衛星に出さないを外す":"まとめて衛星に出さない"}${busy?"（送っています）":""}</button>`;
     if(g.err===k) h+=`<p role="alert" style="margin:4px 0 0;font-size:14px">途中で失敗しました。付いた印はそのままです。もう一度押すと残りに付けます。</p>`;
     if(g.ask===k) h+=confirmBox(k);
@@ -500,19 +520,22 @@ if(GO){(function(){
       h+=`<li style="${base};background:${tone(c.s1)};border-radius:8px">`;
       h+=`<button data-f type="button" data-row="${x.i}" aria-expanded="${open}" onclick="goToggle(${x.i})" style="width:100%;text-align:left;background:transparent;border:none;color:inherit;padding:0;cursor:pointer;min-height:24px;font:inherit"><span style="display:flex;justify-content:space-between;gap:8px;align-items:center"><span style="font:600 17px/1.4 system-ui,sans-serif">${x.s} – ${x.e} ${esc(x.name)}</span>${badge(on)}</span><span style="display:block;color:${tone(c.muted)}">${dur(x.s,x.e)}${x.feel?` ・ 気分「${esc(x.feel)}」`:""}</span></button>`;
       if(open){
-        const pc=x.recs.filter(r=>r[2]==="PC").reduce((a,r)=>a+r[4],0), ph=x.recs.filter(r=>r[2]==="携帯").reduce((a,r)=>a+r[4],0);
-        h+=`<div style="margin-top:8px;padding:8px 10px;background:${tone(c.s2)};border-radius:8px"><dl data-testid="counts" style="margin:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:15px"><dt style="color:${tone(c.muted)}">位置</dt><dd style="margin:0">${x.loc} 件</dd><dt style="color:${tone(c.muted)}">同じ時間</dt><dd style="margin:0">PC ${pc} 件・携帯 ${ph} 件</dd></dl>`;
+        const pc=x.recs.filter(r=>r[2]==="PC").reduce((a,r)=>a+r[4],0), ph=x.recs.filter(r=>r[2]==="携帯").reduce((a,r)=>a+r[4],0), ar=x.recs.filter(r=>r[2]==="書庫").reduce((a,r)=>a+r[4],0);
+        h+=`<div style="margin-top:8px;padding:8px 10px;background:${tone(c.s2)};border-radius:8px"><dl data-testid="counts" style="margin:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:15px"><dt style="color:${tone(c.muted)}">位置</dt><dd style="margin:0">${x.loc} 件</dd><dt style="color:${tone(c.muted)}">同じ時間</dt><dd style="margin:0">PC ${pc} 件・携帯 ${ph} 件${ar?`・書庫 ${ar} 件`:""}</dd></dl>`;
         if(x.recs.length){
           h+=`<ol style="list-style:none;margin:10px 0 0;padding:0;font-size:15px">`;
           x.recs.forEach((r,gi)=>{
             const gk=`${x.i}:${gi}`, gopen=g.openRec===gk, n=count(gk);
-            let m=0; for(let k=0;k<n;k++) if(g.on.has(`r${gk}:${k}`)) m++;
+            let m=0; for(let k=0;k<n;k++) if(marked(`r${gk}:${k}`)) m++;
+            if(n===1){const rk=`r${gk}:0`;
+              h+=`<li style="border-top:1px solid ${tone(c.muted)}40;padding:4px 0"><div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap"><span>${r[0]} ${r[2]} ${esc(r[3])}</span><span style="display:flex;gap:6px;align-items:center">${badge(marked(rk))}${recCtl(rk)}</span></div></li>`;
+              return;}
             h+=`<li style="border-top:1px solid ${tone(c.muted)}40;padding:4px 0"><button data-f type="button" data-rec="${gk}" aria-expanded="${gopen}" onclick="goRec('${gk}')" style="width:100%;text-align:left;background:transparent;border:none;color:inherit;padding:0;cursor:pointer;min-height:24px;font:inherit;display:flex;justify-content:space-between;gap:6px"><span>${r[0]} – ${n>r[4]?"9:07":r[1]} ${r[2]} ${esc(r[3])} ${n} 件</span>${m?`<span style="font-size:13px;color:${tone(c.muted)}">出さない ${m}</span>`:""}</button>`;
             if(gopen){
               h+=`<div style="margin:0 0 0 10px">${groupBtn(gk)}<ol style="list-style:none;margin:0;padding:0">`;
               for(let k=0;k<n;k++){
                 const rk=`r${gk}:${k}`, t=mins(r[0])+k;
-                h+=`<li style="padding:2px 0"><div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><span>${Math.floor(t/60)}:${String(t%60).padStart(2,"0")} ${r[2]==="PC"?"題名 "+(k+1):"画面 "+(k+1)}</span>${badge(g.on.has(rk))}</div>${btn(rk,"出さない","出さないを外す")}</li>`;
+                h+=`<li style="padding:2px 0"><div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><span>${Math.floor(t/60)}:${String(t%60).padStart(2,"0")} ${r[2]==="PC"?"題名 "+(k+1):r[2]==="書庫"?"項目 "+(k+1)+(r[5]&&r[5][k]?"（位置あり）":""):"画面 "+(k+1)}</span>${badge(marked(rk))}</div>${recCtl(rk)}</li>`;
               }
               h+=`</ol></div>`;
             }
@@ -546,7 +569,11 @@ if(GO){(function(){
       else g.log.push("台帳: 付ける（この 1 件だけ。同じ畳んだ行のほかの記録には付かない）");
     }else{
       g.on.delete(k);
-      g.log.push(`台帳: 外す（${target(k)}）`);
+      if(k[0]==="r"){const stale=g.stale.delete(k);
+        if(stale) g.log.push("外す応答: 件数 0（別の画面で先に外されていた）→ 記録を読み直した: withheld: false → 印の無い表示");
+        else if(span(k)) g.log.push("台帳: 外す（この 1 件）・外す応答: 件数 0 → 記録を読み直した: withheld_by: \"user:span\" → 「出さない（滞在の印）」");
+        else g.log.push("台帳: 外す（この 1 件）・外す応答: 件数 1");}
+      else g.log.push(`台帳: 外す（${target(k)}）`);
     }
   }
   function send(k,on){
@@ -558,7 +585,7 @@ if(GO){(function(){
     setTimeout(()=>{g.pending=null; if(g.fail){g.err=k; g.log.push("失敗が返った: ボタンは求める前の状態に戻した");} else apply(k,on); render();},1500);
   }
   function bulk(gk,on){
-    const g=cur.g, ks=all(gk,count(gk)).filter(k=>on?!g.on.has(k):g.on.has(k));
+    const g=cur.g, ks=all(gk,count(gk)).filter(k=>on?!marked(k):g.on.has(k));
     g.ask=null; g.err=null; g.bulk=gk; let i=0, sent=0;
     g.log.push(`まとめて${on?"付ける":"外す"}: 送った時点の ${ks.length} 件に、時刻の早い順に 1 件ずつ送る`); render();
     const step=()=>{
@@ -567,13 +594,13 @@ if(GO){(function(){
       if(g.failAt&&sent===g.failAt){g.bulk=null; g.err="g"+gk; g.log.push(`${sent} 件目で失敗が返った: そこで止めた。付いた ${sent-1} 件はそのまま`); render(); return;}
       const k=ks[i++];
       if(on) g.on.add(k); else g.on.delete(k);
-      g.log.push(`台帳: ${on?"付ける":"外す"}（${k.split(":").pop()*1+1} 件目の記録）`);
+      g.log.push(`台帳: ${on?"付ける":"外す"}（${k.split(":").pop()*1+1} 件目の記録）`+(!on&&span(k)?"・応答は件数 0 → 読み直した: 滞在の印が残る → 「出さない（滞在の印）」":""));
       render(); setTimeout(step,300);
     };
     setTimeout(step,300);
   }
   window.goPress=k=>{const g=cur.g; if(g.pending||g.bulk) return; g.focusSel=`[data-k="${k}"]`; if(g.on.has(k)){g.ask=k;g.err=null;render();} else send(k,true);};
-  window.goGroup=gk=>{const g=cur.g; if(g.pending||g.bulk) return; g.focusSel=`[data-k="g${gk}"]`; if(all(gk,count(gk)).every(k=>g.on.has(k))){g.ask="g"+gk;g.err=null;render();} else bulk(gk,true);};
+  window.goGroup=gk=>{const g=cur.g; if(g.pending||g.bulk) return; g.focusSel=`[data-k="g${gk}"]`; if(all(gk,count(gk)).every(marked)){g.ask="g"+gk;g.err=null;render();} else bulk(gk,true);};
   window.goRelease=k=>{if(k[0]==="g") bulk(k.slice(1),false); else send(k,false);};
   window.goKeep=()=>{const g=cur.g; g.log.push("やめた: 印はそのまま"); g.ask=null; render();};
   window.goToggle=i=>{const g=cur.g; g.focusSel=`[data-row="${i}"]`; g.open=g.open===i?null:i; g.openRec=null; g.ask=null; render();};
