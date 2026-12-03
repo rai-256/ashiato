@@ -71,3 +71,18 @@ st38_kept=$(psql -c "SELECT (SELECT count(*) FROM core.satellite_declaration WHE
 [ "$st38_kept" = "3,2,1" ] \
   && echo "  OK 行は残り、外した・見送った宣言と取り消した承認は印を持つ" \
   || { echo "  NG 行の数か取り消しの印が変わった: $st38_kept（3,2,1 のはず）"; fail=1; }
+
+# 前の形（種類の表の user_id が空を許し、空のまま入れていた）を当てた DB へ今の版を当て直すと、空が埋まり必須になる（review/code.md R15）。
+# 表を作る文も行を入れる文も「もうある」で何もしないので、埋め直しの文が無いと空のまま残る。
+echo "== ST38: 前の形の種類の表へ当て直すと、user_id の空が埋まり必須になる"
+psql -c "ALTER TABLE core.data_kind ALTER COLUMN user_id DROP NOT NULL;
+         UPDATE core.data_kind SET user_id = NULL;" >/dev/null \
+  || { echo "  NG 前の形（user_id が空）を作れない"; fail=1; }
+psql < migrations/202612031200_satellite_kinds.sql >/dev/null \
+  || { echo "  NG 前の形の DB へ 202612031200_satellite_kinds を当て直せない"; fail=1; }
+st38_heal=$(psql -c "SELECT (SELECT count(*) FROM core.data_kind WHERE user_id IS NULL)
+                     || ',' || (SELECT is_nullable FROM information_schema.columns
+                                 WHERE table_schema = 'core' AND table_name = 'data_kind' AND column_name = 'user_id');")
+[ "$st38_heal" = "0,NO" ] \
+  && echo "  OK 空の user_id は埋まり、列は必須になった" \
+  || { echo "  NG 当て直した後の種類の表: $st38_heal（0,NO のはず）"; fail=1; }

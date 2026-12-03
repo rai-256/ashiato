@@ -35,6 +35,12 @@ SELECT id, '00000000-0000-0000-0000-000000000000'::uuid, name, display_name, fie
 ) AS k(id, name, display_name, field_only)
 ON CONFLICT (id) DO NOTHING;
 
+-- 前の形（user_id が空を許し、空のまま入れていた）を当てた DB へ当て直したとき、上の 2 文は何もしない
+-- （表はある・行もある）。空の user_id を今の利用者で埋めてから必須にする（review/code.md R15）。
+-- 番号・名前・欄だけの印は変えないので、種類の門（下の data_kind_guard）にも当たらない。
+UPDATE core.data_kind SET user_id = '00000000-0000-0000-0000-000000000000'::uuid WHERE user_id IS NULL;
+ALTER TABLE core.data_kind ALTER COLUMN user_id SET NOT NULL;
+
 -- 種類の名前・番号・欄だけの印は変えない（衛星向けの契約の版 1 に固まる）。表示名は変えられる。行は消さない。
 CREATE OR REPLACE FUNCTION core.data_kind_guard() RETURNS trigger AS $fn$
 BEGIN

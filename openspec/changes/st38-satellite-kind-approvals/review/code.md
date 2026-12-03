@@ -246,3 +246,4 @@
 - 成果物: migrations/202612031200_satellite_kinds.sql
 - 根拠: migrations/202612031200_satellite_kinds.sql:11（re-review 1 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed 8.1
