@@ -1145,7 +1145,7 @@ async fn write_set(
     if !still_holds(target).await {
         return Err(DbCopyFailed);
     }
-    let (mut name, mut taken_at) = free_name(sets_dir, started, kind);
+    let (mut name, mut taken_at) = free_name_apart(sets_dir, started, kind).await?;
     let mut part = part_dir(sets_dir, &name);
     record_writing(config, &part).map_err(|_| DbCopyFailed)?;
     *written = Some(part.clone());
@@ -1187,7 +1187,7 @@ async fn write_set(
         }
         kind = SetKind::Full;
         depends_on = None;
-        (name, taken_at) = free_name(sets_dir, started, kind);
+        (name, taken_at) = free_name_apart(sets_dir, started, kind).await?;
         let full_part = part_dir(sets_dir, &name);
         // 名前を替えられてから記録を替える。替えられなければ、記録は引き継げる元の `.part` を指したまま
         // （次の回が原本を写し直さない。code.md R48）
@@ -1198,9 +1198,18 @@ async fn write_set(
                 .and_then(Result::ok)
                 .ok_or(DbCopyFailed)?;
         }
+        // 記録を替えられなければ名前を戻す。記録は引き継げる元の `.part` を指したまま（code.md R54。
+        // 替えた直後にサーバが落ちた窓だけは残る。D41（仮））
+        if record_writing(config, &full_part).is_err() {
+            let (from, to) = (full_part.clone(), part.clone());
+            let back = blocking(move || fs::rename(from, to)).await;
+            if back.is_none_or(|renamed| renamed.is_err()) {
+                *written = Some(full_part);
+            }
+            return Err(DbCopyFailed);
+        }
         part = full_part;
         *written = Some(part.clone());
-        record_writing(config, &part).map_err(|_| DbCopyFailed)?;
         if !still_holds(target).await {
             return Err(DbCopyFailed);
         }
@@ -1457,14 +1466,27 @@ fn parse_lsn(text: &str) -> Option<u64> {
     Some(u64::from(high) << 32 | u64::from(low))
 }
 
-/// まだ使われていない組の名前。同じ秒の名前に何かあれば 1 秒ずつ後ろへずらす。残りを片付けた後に呼ぶ
-/// （片付けられなかった残りの名前は使わない。最後に名前を替えるところで落ちる。code.md R49）。
+/// [`free_name`] を別のスレッドで（置き場は外付けでありうる。応答の無いドライブで実行環境を塞がない。code.md R52）。
+async fn free_name_apart(
+    sets_dir: &Path,
+    started: DateTime<Utc>,
+    kind: SetKind,
+) -> Result<(SetName, DateTime<Utc>), FailureReason> {
+    let dir = sets_dir.to_path_buf();
+    blocking(move || free_name(&dir, started, kind))
+        .await
+        .ok_or(FailureReason::DbCopyFailed)
+}
+
+/// まだ使われていない組の名前。同じ秒の名前か、その `.part` に何かあれば 1 秒ずつ後ろへずらす。残りを片付けた後に呼ぶ
+/// （片付けられなかった残りの名前は使わない。最後に名前を替えるところで落ちる。code.md R49・R53）。
 /// リンクも辿らずに「ある」と数える。
 fn free_name(sets_dir: &Path, started: DateTime<Utc>, kind: SetKind) -> (SetName, DateTime<Utc>) {
+    let taken = |path: PathBuf| fs::symlink_metadata(path).is_ok();
     let mut at = started;
     loop {
         let name = SetName::new(at, kind);
-        if fs::symlink_metadata(sets_dir.join(name.as_str())).is_err() {
+        if !taken(sets_dir.join(name.as_str())) && !taken(part_dir(sets_dir, &name)) {
             return (name, at);
         }
         at += TimeDelta::seconds(1);

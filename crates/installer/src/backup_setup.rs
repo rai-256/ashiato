@@ -206,10 +206,17 @@ mod tests {
         assert_eq!(given, b"ident");
     }
 
-    // D56: 飛ばす判定は道に依らず 1 か所（更新・走らせ直し・入れ直しは同じ関数を通る）
+    // D56: 飛ばす判定は道に依らず 1 か所（更新・走らせ直し・入れ直しは同じ関数を通る）。
+    // 補助の試験（code.md R57）: 振る舞いの担保は上の `prepare_with` の試験が持つ。ここが守るのは、
+    // 判定を通さずに写しの役割を整える道が `main.rs` に増えないことだけ。数えるのはコメントを除いた行の呼び出し
+    // （名前を変えたら、この数も合わせて直す）
     #[test]
     fn st30_setup_skip_decision_lives_in_one_place_reached_by_every_path() {
-        let main = include_str!("main.rs");
+        let main: String = include_str!("main.rs")
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
         assert_eq!(main.matches("backup_setup::prepare_with(").count(), 1);
         assert_eq!(main.matches("backup_setup::preparation(").count(), 0);
         let calls = main.matches("configure_backup_database(").count();

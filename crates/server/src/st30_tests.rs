@@ -1223,6 +1223,7 @@ mod run {
     async fn st30_run_slow_drive_does_not_block_the_runtime() {
         use std::os::unix::fs::OpenOptionsExt as _;
         use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Instant;
 
         /// Linux の `O_NONBLOCK`（読み手のいない FIFO を書きで開くと、待たずに断られる）。
         const O_NONBLOCK: i32 = 0o4000;
@@ -1249,15 +1250,30 @@ mod run {
                 fs::rename(&next, &manifest).unwrap();
             }
         };
-        // 塞ぐ実装でも試験が終わるよう、20 秒で別のスレッドが書き手を出す
+        // 塞ぐ実装でも試験が終わるよう、20 秒で別のスレッドが書き手を出す。書き手も待たずに開き、
+        // さらに 20 秒のうちに読み手が来なければ諦める（回が目録を読まない形に変わっても、止まらずに落ちる。code.md R55）
+        let open_writer = |manifest: &Path| {
+            fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(O_NONBLOCK)
+                .open(manifest)
+        };
         let (done, wait) = std::sync::mpsc::channel::<()>();
         let rescued = Arc::new(AtomicBool::new(false));
         let watchdog = {
             let (manifest, release, rescued) = (manifest.clone(), release.clone(), rescued.clone());
             std::thread::spawn(move || {
-                if wait.recv_timeout(Duration::from_secs(20)).is_err() {
-                    rescued.store(true, Ordering::SeqCst);
-                    release(fs::OpenOptions::new().write(true).open(&manifest).unwrap());
+                if wait.recv_timeout(Duration::from_secs(20)).is_ok() {
+                    return;
+                }
+                rescued.store(true, Ordering::SeqCst);
+                let deadline = Instant::now() + Duration::from_secs(20);
+                while Instant::now() < deadline {
+                    if let Ok(writer) = open_writer(&manifest) {
+                        release(writer);
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
                 }
             })
         };
@@ -1273,18 +1289,14 @@ mod run {
             if rescued.load(Ordering::SeqCst) {
                 break None;
             }
-            match fs::OpenOptions::new()
-                .write(true)
-                .custom_flags(O_NONBLOCK)
-                .open(&manifest)
-            {
+            match open_writer(&manifest) {
                 Ok(writer) => break Some(writer),
                 Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
             }
         };
         assert!(
             !rescued.load(Ordering::SeqCst),
-            "回が目録を読む間、実行環境を塞いだ"
+            "回が目録を読む間、実行環境を塞いだ（または 20 秒のうちに目録を読みに来なかった）"
         );
         release(writer.unwrap());
         let _ = done.send(());
@@ -1300,23 +1312,15 @@ mod run {
     async fn st30_run_failed_switch_to_full_keeps_the_record_on_the_part() {
         let site = Site::new().await;
         site.taken(SetKind::Full).await;
-        site.tool_file("mode", "no-summaries");
-        let mut config = site.config();
-        let (sets, space) = (site.sets_dir(), *site.space.lock().unwrap());
-        // 完全に切り替える直前の空きの確かめで、完全の `.part` の名前を中身のあるフォルダで塞ぐ
-        config.space = Arc::new(move |_: &Path| {
-            for entry in fs::read_dir(&sets).unwrap() {
-                let name = entry.unwrap().file_name().to_string_lossy().into_owned();
-                if let Some(stem) = name.strip_suffix("-incr.part") {
-                    put(&sets.join(format!("{stem}-full.part")), "blocker", b"x");
-                }
-            }
-            Some(space)
-        });
+        // 完全に切り替える直前の空きの確かめで、組の置き場を書けなくする（名前を替えられない。
+        // 同じ名前の `.part` で塞ぐと、名前が 1 秒ずれて替えられてしまう。code.md R53）
+        let sets = site.sets_dir();
+        let config = switch_to_full_blocked(&site, &sets);
         *site.now.lock().unwrap() += TimeDelta::days(1);
 
         let result = run_once(&site.pool, &config, SetKind::Incremental, &site.clock()).await;
 
+        set_mode(&sets, 0o700);
         assert_eq!(result.unwrap_err(), FailureReason::DbCopyFailed);
         let written: PathBuf =
             serde_json::from_slice(&fs::read(site.path("state/backups/writing.json")).unwrap())
@@ -1326,6 +1330,95 @@ mod run {
             "{written:?}"
         );
         assert!(written.is_dir(), "{written:?}");
+    }
+
+    fn set_mode(dir: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(dir, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// 増分を断られて完全に切り替える直前の空きの確かめ（`-incr.part` がある）で、`locked` を書けなくする組み立て。
+    fn switch_to_full_blocked(site: &Site, locked: &Path) -> BackupConfig {
+        site.tool_file("mode", "no-summaries");
+        let mut config = site.config();
+        let (sets, locked, space) = (
+            site.sets_dir(),
+            locked.to_path_buf(),
+            *site.space.lock().unwrap(),
+        );
+        config.space = Arc::new(move |_: &Path| {
+            let switching = fs::read_dir(&sets).unwrap().any(|entry| {
+                entry
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .ends_with("-incr.part")
+            });
+            if switching {
+                set_mode(&locked, 0o500);
+            }
+            Some(space)
+        });
+        config
+    }
+
+    // code.md R54: 完全へ名前を替えた後に書きかけの記録を替えられなければ、名前を戻し、記録は残っている `.part` を指す
+    #[tokio::test]
+    async fn st30_run_unrecorded_switch_to_full_puts_the_part_back() {
+        let site = Site::new().await;
+        site.taken(SetKind::Full).await;
+        let state = site.path("state/backups");
+        let config = switch_to_full_blocked(&site, &state);
+        *site.now.lock().unwrap() += TimeDelta::days(1);
+
+        let result = run_once(&site.pool, &config, SetKind::Incremental, &site.clock()).await;
+
+        set_mode(&state, 0o700);
+        assert_eq!(result.unwrap_err(), FailureReason::DbCopyFailed);
+        let written: PathBuf =
+            serde_json::from_slice(&fs::read(state.join("writing.json")).unwrap()).unwrap();
+        assert!(
+            written.to_string_lossy().ends_with("-incr.part"),
+            "{written:?}"
+        );
+        assert!(written.is_dir(), "{written:?}");
+        let full_parts = fs::read_dir(site.sets_dir())
+            .unwrap()
+            .filter(|entry| {
+                entry
+                    .as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .ends_with("-full.part")
+            })
+            .count();
+        assert_eq!(full_parts, 0);
+    }
+
+    // code.md R53: 消せなかった同じ秒の `.part` の名前も使わない（書きかけを用意するところで落ちない）
+    #[tokio::test]
+    async fn st30_run_unremovable_leftover_part_name_is_not_reused() {
+        use crate::backup::plan::SetName;
+
+        let site = Site::new().await;
+        *site.now.lock().unwrap() += TimeDelta::days(1);
+        let started = *site.now.lock().unwrap();
+        let stuck = site.sets_dir().join(format!(
+            "{}.part",
+            SetName::new(started, SetKind::Full).as_str()
+        ));
+        put(&stuck, "locked/half", b"half");
+        set_mode(&stuck.join("locked"), 0o500);
+
+        let result = run_once(&site.pool, &site.config(), SetKind::Full, &site.clock()).await;
+
+        set_mode(&stuck.join("locked"), 0o700);
+        let set = result.unwrap();
+        assert_eq!(
+            set.name,
+            SetName::new(started + TimeDelta::seconds(1), SetKind::Full)
+        );
     }
 
     // code.md R49: 消せなかった残りと同じ名前は使わない（写し終えた後に名前を替えられずに落ちない）
@@ -2500,24 +2593,20 @@ mod keep {
         assert_present(&site, &earlier);
     }
 
-    /// 時計が 40 日先へ進んだ回の後、続く 10 日の回で前回から 3 日ずつ先へ進め、その後は 1 日ずつ進める。
-    /// 戻りは、飛び終えた後の `days` 日目（飛んだ最初の回から数えて `days` 回目）の日。
-    async fn ten_jumps_then_daily(
-        site: &Site,
-        today: NaiveDate,
-        kind: SetKind,
-    ) -> (NaiveDate, u64) {
+    /// 時計が 40 日先へ進んだ完全の回の後、続く 10 回の増分の回で、前回から 3 日ずつ先へ進める（code.md R56）。
+    /// 戻りは、最後に飛んだ回の日と、最初の回の後に飛んだ回の数（毎日の回は呼び出し側が回す）。
+    async fn ten_jumps(site: &Site, today: NaiveDate) -> (NaiveDate, u64) {
+        const JUMPS: u64 = 10;
         let jumped = after(today, 40);
-        round_at(site, at_two(jumped), kind).await.unwrap();
+        round_at(site, at_two(jumped), SetKind::Full).await.unwrap();
         let mut date = jumped;
-        for _ in 0..10 {
+        for _ in 0..JUMPS {
             date = after(date, 3);
             round_at(site, at_two(date), SetKind::Incremental)
                 .await
                 .unwrap();
         }
-        // 飛んだ回の後の回の数（飛んだ回を 0 回目とする）
-        (date, 10)
+        (date, JUMPS)
     }
 
     // Scenario: 時計が先へ進んだ後に 10 日続けて飛んでも、進む前の組は 29 日後まで残る
@@ -2526,7 +2615,7 @@ mod keep {
         let site = Site::new().await;
         let today = day("2026-12-04");
         let earlier = established(&site, today).await;
-        let (last_jump, rounds) = ten_jumps_then_daily(&site, today, SetKind::Full).await;
+        let (last_jump, rounds) = ten_jumps(&site, today).await;
 
         // 29 回目の回まで、毎日の回を取る（飛んだ回の保持は走らない）
         daily_rounds(&site, after(last_jump, 1), after(last_jump, 29 - rounds)).await;
@@ -2540,7 +2629,7 @@ mod keep {
         let site = Site::new().await;
         let today = day("2026-12-04");
         let earlier = established(&site, today).await;
-        let (last_jump, rounds) = ten_jumps_then_daily(&site, today, SetKind::Full).await;
+        let (last_jump, rounds) = ten_jumps(&site, today).await;
 
         daily_rounds(&site, after(last_jump, 1), after(last_jump, 30 - rounds)).await;
 

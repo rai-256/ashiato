@@ -749,39 +749,46 @@ HEAD `2496bb2e3`。作業ツリーの `git status --porcelain` と `git diff` �
 - 根拠: run.rs:1148・:1190 の `free_name(sets_dir, …)` の呼び出しは `blocking` を通らず、run.rs:1463 の `free_name` は置き場（外付けでありうる）の `symlink_metadata` を見る。R47 の処置は「回の中で置き場に触る読み書きを `blocking` へ」だが、ここが残っている。直前の `still_holds` は `blocking` を通るので当たる窓は狭い
 - kind: technical
 - 提案: `free_name` の呼び出しを `blocking(...)` で包む
+- 処置: fixed 3.1
 
 ## R53. `free_name` は `<name>.part` の衝突を見ない（Minor。R49 と同じ種類）
 - 成果物: crates/server/src/backup/run.rs（`free_name`・`part_dir`）・crates/server/src/st30_tests.rs
 - 根拠: run.rs:1463 の `free_name` は組の名前のフォルダだけを見る。片付けられなかった同じ秒の `.part` が残っていると、`prepare_part` の作成か、完全への切り替えの rename（run.rs:1190 付近）で落ちる。Linux では空のフォルダへの rename が成功してしまう。落ちるのは写す前なので代償は R49 より小さく、同じ秒の衝突は稀
 - kind: technical
 - 提案: `free_name` で `<name>.part` も「ある」と数える。そうするなら、R48 の試験（`-full.part` を塞いで rename を落とす作り）の塞ぎ方を替える
+- 処置: fixed D41
 
 ## R54. R48 の裏側: 完全への切り替えの rename の後で `record_writing` が落ちる（またはその間で落ちる）と、`writing.json` が消えた `-incr.part` を指したまま残る（Minor）
 - 成果物: crates/server/src/backup/run.rs
 - 根拠: run.rs:1190-1203 は rename の後に `record_writing(config, &part)` を呼ぶ。そこで落ちると次の回は `-full.part` を引き継がずに消し、原本を写し直す。データは失わず、写し直しの時間だけ。書くのは状態の置き場（C:）なので起きにくい
 - kind: technical
 - 提案: 直さないなら design（R48 の処置の D）に残る窓として書く。直すなら、次の回の引き継ぎで記録の `-incr.part` が無く同じ名前の `-full.part` があればそれを引き継ぐ
+- 処置: fixed D41
 
 ## R55. R47 の FIFO の試験は、回が目録を読まない形に変わると落ちずに止まり続ける（Minor）
 - 成果物: crates/server/src/st30_tests.rs
 - 根拠: st30_tests.rs:1256-1262 の救出のスレッドは FIFO を blocking で開く。読み手が来ないとそのまま止まり、試験は失敗でなく停止になる
 - kind: technical
 - 提案: 救出の側も `O_NONBLOCK` で開いて再試行し、期限までに読まれなければ失敗にする
+- 処置: fixed 3.1
 
 ## R56. （持ち越し）補助の関数 `ten_jumps_then_daily` の名前・説明・引数がずれている（Minor。Task 15 F1）
 - 成果物: crates/server/src/st30_tests.rs
 - 根拠: st30_tests.rs:2505。名前に `then_daily` とあるが毎日の回は呼び出し側の `daily_rounds` が回す。説明は無い引数 `days` に触れ、`kind` は常に Full、戻り値の 10 は固定
 - kind: technical
 - 提案: 名前を `ten_jumps` などにし、説明を「最後に飛んだ回の日と、飛んだ回の数」に直し、`kind` を消すか固定にする
+- 処置: fixed 15.1
 
 ## R57. （持ち越し）`st30_setup_skip_decision_lives_in_one_place_reached_by_every_path` が `main.rs` の字面の数を数える（Minor。Task 16 F2）
 - 成果物: crates/installer/src/backup_setup.rs
 - 根拠: backup_setup.rs:211 の試験は `include_str!("main.rs")` の中の `configure_backup_database(` が 3 などを数える。コメントや名前の変更で落ち、呼ぶ道の意味は見ない。R45 の処置で本当の担保は `prepare_with` の試験に移った
 - kind: technical
 - 提案: 補助として残すなら、何を守る試験かをコメントに書く。数える対象をコメントを除いた呼び出しに絞るか、消してよい
+- 処置: fixed 16.1
 
 ## R58. 申し送り「ch28-bundle-vcruntime140-1 D11 — 配布物の検査の偽の exe は、読み込みの表を持つ PE にする」への合わせ
 - 成果物: tools/release/check-artifacts.sh（`win_fixture`）・tools/release/pgsql.lock
 - 根拠: docs/handoff/ST30.md（origin/main 8c7368875 が足した節）。ST30 は check-artifacts.sh:459 の `win_fixture` で空の `pg_basebackup.exe`・`pg_combinebackup.exe` などを作る。CH28 は zip の中の全部の exe・dll の読み込みの表を見る検査（`tools/release/check-dll-imports.sh`）を足し、空のファイルは落ちる。今の origin/main には CH28 の上流（#401）だけが入り、`fake-pe.py`・`check-dll-imports.sh` はまだ無い（`git ls-tree origin/main tools/release/` で 0 件）
 - kind: defer
 - 提案: 申し送りのとおり「後から merge する側が合わせる」。CH28 の実装が先に main に入ったら、ST30 は足す exe を `tools/release/fake-pe.py` で作り（`VCRUNTIME140.dll`・`KERNEL32.dll` を読む形）、`pgsql.lock` の注記を CH28 の形に合わせる。ST30 が先なら ST30 では何もしない（CH28 が合わせる）。settle の時点の origin/main で判断する
+- 処置: rejected: ST30 で今変えるものが無い（指摘の提案どおり「ST30 が先なら ST30 では何もしない」の場合に当たる）。再現: settle の時点（2026-12-03）で `git fetch origin main && git ls-tree origin/main tools/release/ | grep -E "fake-pe|check-dll"` が 0 件で、CH28 の実装（読み込みの表の検査と偽の PE を作る道具）は main に無い。CH28 の側は `git show origin/main:openspec/changes/ch28-bundle-vcruntime140-1/design.md` の D11（118〜121 行）で「CH28 が後なら、pgsql.lock の注記を ST30 の形の上で直す」と自分で持っている。`docs/changes/CH28.md` はこの枝に無いので followup の先にできず、CH28 への新しい申し送りも要らない（決めたことは CH28 の design にある）。CH28 の実装が ST30 より先に main に入れば、グラフが head を main に追従させた後の CI の `check-artifacts.sh --self-test` が空の exe で落ち、merge gate がその CI を見るので、合わせないまま merge されることはない
