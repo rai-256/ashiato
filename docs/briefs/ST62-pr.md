@@ -40,7 +40,7 @@ B の問い（Q3・Q4・Q5・Q8・Q9）は推奨で書いた。
 ## Task
 
 10 Task・検証つきの項目 15 個と、人間の確認待ち 6 個（11.1〜11.6。使い捨てのリポジトリでの通し・workflow の token での通し・取り下げ・承認の画面・本物の配布元がまだ開いていないこと・下書きの配布物を消す GitHub の振る舞い）。
-Scenario は 135 本（`distribution` 122・`record-envelope` 5・`dependency-vulnerability-scan` 8）。新しい名前の 84 本は tasks が全部名指しする。
+Scenario は 136 本（`distribution` 123・`record-envelope` 5・`dependency-vulnerability-scan` 8）。新しい名前の 85 本は tasks が全部名指しする。
 
 ## レビュー
 

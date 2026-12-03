@@ -10,7 +10,7 @@
 ## Global Constraints
 
 - **テストには `Scenario: <名前>` の印を置く。** Rust / Kotlin はコメント、bash は `echo "== Scenario: …"`。`scripts/check_scenarios.py` が spec の全 Scenario と突き合わせる。印の名前は spec の `#### Scenario:` と一字一句合わせる
-- **この change の Scenario は 135 本**（`distribution` 122・`record-envelope` 5・`dependency-vulnerability-scan` 8）。新しい名前の Scenario（84 本）は下の Task が全部名指しする。残りは今のスクリプト・試験が印を持つ（REMOVED + ADDED で名前を変えずに移した Scenario は、今の印のまま）。
+- **この change の Scenario は 136 本**（`distribution` 123・`record-envelope` 5・`dependency-vulnerability-scan` 8）。新しい名前の Scenario（85 本）は下の Task が全部名指しする。残りは今のスクリプト・試験が印を持つ（REMOVED + ADDED で名前を変えずに移した Scenario は、今の印のまま）。
   REMOVED の Requirement にだけあった Scenario の印は消す（Task 9 が名指しする）
 - **本人の決定（第 1 回は推奨で書いた。答えが違えば上流が写し直してから下流へ渡す）**: Q1 署名はラベルを付けるときに足す（D7（仮））/ Q2 ラベルの無い番号の下書きは 90 日で配布物を消す（本人の答え。推奨と違う側。D8・細部は D19・繋ぎ方は D20（仮））/ Q3 急ぎの直しは main で直して次の番号（D9（仮））/ Q4 前の番号へも動かせる（D10（仮））/ Q5 ベータ版も一緒に動く（D11（仮））/
   Q6 最初の本物の公開は ST63・ST64 の後（D12（仮））/ Q7 書く前に配布元の設定を確かめる（D13（仮））/ Q8 配る物に入る依存だけ・例外は main（D5（仮））/ Q9 取り下げを用意する（D14（仮））/ Q10 FR-136 の記しを足さない（D3。最初の公開は ST64 の後）/ Q11 90 日で消すのはこの change が入った時から（D19。消す手順は変数を見ない）。D19 の細部: 作った日時の行から数える・消した印・番号の job で走らせる・91 日の余白。仮: D1（記録のタグ `v<番号>`）・D2（古い番号の照らし合わせ）・D4（判定 → 承認 → 書く）・D6（公開リリースとラベルの行・配布物の名前 `<番号>-build`）・D20（組む条件は答えが `yes` でも `pruned` でもないとき・消す手順は `continue-on-error` で番号の組み立てを止めない）
@@ -56,9 +56,9 @@
 - [ ] 3.3 ラベルの無い番号の下書きを 90 日で消す（D8・D19・D20（仮））。`tools/release/number.sh`: `place` が下書きを作るときに説明文へ `ashiato-built-at: <UTC の日時>` の行を書く。`complete` は説明文に `ashiato-pruned:` の行があれば `complete=pruned` を出す。`place` はその行を見れば何も書かずに止まる。
   新しい `prune`（変数 `ASHIATO_LABELS_OPEN` を見ない。Q11）: 配布元の記録のタグ `v*` を読む（読めなければ何もしない）→ 下書きの一覧から `build-*` を拾い、`ashiato-built-at:` から 91 日を過ぎ・記録のタグ `v<番号>` が無いものに、先に `ashiato-pruned:` の行を足してから配布物を 1 つずつ消す（`ashiato-pruned:` の行があって配布物が残るものは、残りを消す）。下書きのリリースとタグ `build-*` を消さない。今の日時は `ASHIATO_NOW`（自己試験だけが渡す）で差し替えられる。
   `.github/workflows/number.yml`: `number` の job の最後の手順で `tools/release/number.sh prune` を走らせる（`continue-on-error: true`・`GH_TOKEN` を渡し、変数 `ASHIATO_LABELS_OPEN` は渡さない。`prune` は落ちたとき `::error::` の注釈と `$GITHUB_STEP_SUMMARY` に何が落ちたかを書く。D20）。組み立てと置く job の条件の `complete != 'yes'` を、`complete != 'yes' && complete != 'pruned'` にする（`complete` の手順は `reuse == 'yes'` のときだけ走り、新しい番号では答えが空なので、`complete == 'no'` にしない。D20）。
-  `number.sh --self-test` に印: `下書きを作るときに、作った日時の行を書く`・`ラベルを一度も付けていない番号の下書きは、91 日を過ぎると配布物だけを消す`・`記録のタグのある番号の下書きは、91 日を過ぎても消さない`・`90 日を過ぎていない番号の下書きは消さない`・`90 日を過ぎて 91 日を過ぎていない番号の下書きは、余白の間は消さない`・`作った日時の行の無い下書きは消さない`・`記録のタグを読めなければ、下書きを消さない`・`変数が開いていなくても、ラベルの無い 91 日を過ぎた下書きを消す`・`消し始めた後に落ちた下書きは、走らせ直すと残りの配布物を消す`・`消した番号は、番号付けを走らせ直しても組み直さない`。どれも偽の `gh` が受けた要求で見る。
+  `number.sh --self-test` に印: `下書きを作るときに、作った日時の行を書く`・`ラベルを一度も付けていない番号の下書きは、91 日を過ぎると配布物だけを消す`・`記録のタグのある番号の下書きは、91 日を過ぎても消さない`・`90 日を過ぎていない番号の下書きは消さない`・`90 日を過ぎて 91 日を過ぎていない番号の下書きは、余白の間は消さない`・`作った日時の行の無い下書きは消さない`・`記録のタグを読めなければ、下書きを消さない`・`変数が開いていなくても、ラベルの無い 91 日を過ぎた下書きを消す`・`消し始めた後に落ちた下書きは、走らせ直すと残りの配布物を消す`・`消す手順が落ちると、注釈と要約に何が落ちたかを書く`（偽の `gh` が配布物を消す要求に失敗を返し、`GITHUB_STEP_SUMMARY` を `$TMPDIR` のファイルに向ける。標準出力に `::error::` の行・要約のファイルに番号と落ちた要求・終了コードが 0 でないことを見る）・`消した番号は、番号付けを走らせ直しても組み直さない`。どれも偽の `gh` が受けた要求で見る。
   `check-guards.sh workflows` と `--self-test` に印: `番号付けの workflow は、番号の job の最後に下書きを消す手順を走らせる`・`番号付けの workflow は、消した番号を組まない`
-  検証: `tools/release/number.sh --self-test` rc=0 / `bash -c 'out=$(tools/release/number.sh --self-test 2>&1); test "$(grep -c "^== Scenario: " <<<"$out")" -ge 19'` rc=0 / `tools/release/check-guards.sh --self-test` rc=0 / `tools/release/check-guards.sh workflows` rc=0
+  検証: `tools/release/number.sh --self-test` rc=0 / `bash -c 'out=$(tools/release/number.sh --self-test 2>&1); test "$(grep -c "^== Scenario: " <<<"$out")" -ge 20'` rc=0 / `tools/release/check-guards.sh --self-test` rc=0 / `tools/release/check-guards.sh workflows` rc=0
 
 ## Task 4: 配布元の守りの確かめを直す（D13）
 
@@ -72,10 +72,10 @@
 
 ## Task 5: ラベルの判定 `label.sh plan`（D4・D10・D11・D12・D16・D19）
 
-- [ ] 5.1 `tools/release/label.sh plan <move|retract> <official|beta> <番号>` を作る（D17 の表）。書かず鍵も読まない。順: 変数（`ASHIATO_LABELS_OPEN` が `1` でなければ「変数が開いていない」で落ちる。D12）→ 浅い木なら「履歴が浅い」で落ちる → タグ `build-<番号>` が main の祖先 → 下書きの説明文の commit とタグの commit が同じ → 説明文に `ashiato-pruned:` の行が無く、記録のタグ `v<番号>` が無ければ `ashiato-built-at:` から 90 日を過ぎていない（D19（仮）。配布物を取り寄せる前に断る）→ 5 つの配布物を取り寄せて `check-artifacts.sh --allow-debug-key --expect-version <番号> --asset-version <番号>-build` →
+- [ ] 5.1 `tools/release/label.sh plan <move|retract> <official|beta> <番号>` を作る（D17 の表）。書かず鍵も読まない。順: 変数（`ASHIATO_LABELS_OPEN` が `1` でなければ「変数が開いていない」で落ちる。D12）→ 浅い木なら「履歴が浅い」で落ちる → タグ `build-<番号>` が main の祖先 → 下書きの説明文の commit とタグの commit が同じ → 説明文に `ashiato-pruned:` の行が無く、記録のタグ `v<番号>` が無ければ `ashiato-built-at:` から 90 日を過ぎていない（D19。配布物を取り寄せる前に断る）→ 5 つの配布物を取り寄せて `check-artifacts.sh --allow-debug-key --expect-version <番号> --asset-version <番号>-build` →
   `check-released-migrations.sh --candidate`・`check-contract-version.sh --candidate`（その番号の commit で）→ `check-vulns.sh --number` → 今のラベルの行を読み、今の番号・次の番号・前へ戻すか（D10）・ベータ版も動くか（D11）。要約を `$GITHUB_STEP_SUMMARY`（無ければ標準出力）へ書く（ラベル・今の番号・次の番号・`前の番号へ戻す`・`ベータ版のラベルも <番号> へ動く`・効いた例外の一覧）。
   `--self-test`（使い捨ての bare の git と偽の `gh`）に印: `下書きに配布物が欠けた番号にはラベルを付けない`・`下書きの説明文の commit とタグの commit が違う番号にはラベルを付けない`・`番号の無い番号にはラベルを付けない`・`main の祖先でない commit の番号にはラベルを付けない`・`浅い木では、ラベルの判定は通らない`・
-  `変数が開いていなければ、ラベルの操作は何も書かない`・`判定の要約は、ラベルと今の番号と次の番号と効いている例外を出す`・`判定の要約は、前の番号へ戻すことと今と次の番号を示す`・`判定の要約は、ベータ版のラベルも動くことを示す`・`判定の手順は、配布元へ書く要求を出さない`・`ベータ版を経ずに正式版のラベルを付けられる`・`消した番号にはラベルを付けない`・`ラベルの無い 90 日を過ぎた番号にはラベルを付けない`・`記録のタグのある番号には、90 日を過ぎても正式版のラベルを戻せる`（D19（仮）。説明文の `ashiato-pruned:` の行と `ashiato-built-at:` の日時と記録のタグを見る。今の日時は `ASHIATO_NOW` で固定する）。どれも偽の `gh` が書く要求（`POST`・`PATCH`・`DELETE`・`release create|edit|upload`・`git push`）を 1 つも受けていないことを見る
+  `変数が開いていなければ、ラベルの操作は何も書かない`・`判定の要約は、ラベルと今の番号と次の番号と効いている例外を出す`・`判定の要約は、前の番号へ戻すことと今と次の番号を示す`・`判定の要約は、ベータ版のラベルも動くことを示す`・`判定の手順は、配布元へ書く要求を出さない`・`ベータ版を経ずに正式版のラベルを付けられる`・`消した番号にはラベルを付けない`・`ラベルの無い 90 日を過ぎた番号にはラベルを付けない`・`記録のタグのある番号には、90 日を過ぎても正式版のラベルを戻せる`（D19。説明文の `ashiato-pruned:` の行と `ashiato-built-at:` の日時と記録のタグを見る。今の日時は `ASHIATO_NOW` で固定する）。どれも偽の `gh` が書く要求（`POST`・`PATCH`・`DELETE`・`release create|edit|upload`・`git push`）を 1 つも受けていないことを見る
   検証: `tools/release/label.sh --self-test` rc=0 / `bash -c 'out=$(tools/release/label.sh --self-test 2>&1); test "$(grep -c "^== Scenario: " <<<"$out")" -ge 14'` rc=0
 
 ## Task 6: ラベルを動かす `label.sh apply`（D1・D6・D7・D13・D17・D18）
