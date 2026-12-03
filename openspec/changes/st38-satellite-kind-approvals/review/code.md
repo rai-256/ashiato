@@ -347,9 +347,11 @@
 - 根拠: crates/server/src/web_session.rs:749-756（re-review 3 の New Breakage。Minor）
 - kind: technical
 - 処置: rejected: 再現しない。`check_given_password` の doc（`crates/server/src/web_session.rs:1479-1485`）は `///` が 7 行切れ目なく続いて関数に付く。間の `///`（中身の無い doc の行）は Markdown の段落の区切りで、`#[allow(dead_code)]` を消す前からあった（`git show 2deca8ceb -- crates/server/src/web_session.rs` で、消した行の次が元からの `///`）。`///` の直後に空行がある箇所は `crates/server/src/*.rs` に 0 件（awk で `///` の次の行が空の行を探して 0 件）。doc は 2 つに割れておらず、直すものが無い
+- 判定: ADDRESSED（re-review 4 @7c4d799de7443b786dc0e134f6e6528553d090cc）
 
 ## R26. source_column_alters の正規表現は、列の型の無い `ADD …` を拾いにくい。正規表現の検査としては十分で、今ある self-test 5 本は通る。
 - 成果物: tools/check-migrations.sh
 - 根拠: tools/check-migrations.sh:1335-1340（re-review 3 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed 1.1 —— 再現した: 直す前の `source_column_alters` は `ADD note2 text`（数字入りの列名）・`DROP retired_on`・`ALTER retired_on TYPE date`（COLUMN の語を省いた形。PostgreSQL では書ける）・`ADD "Note" text`（引用符の列名）を拾わず、書き出し用の読み出しを作り直さない版を通していた。句（`,` 区切り）ごとに、COLUMN を省ける形・数字や `$`・引用符の列名を拾い、制約の付け外し・既定値・NOT NULL は拾わない形に直し、self-test に 6 本足した
+- 判定: ADDRESSED（re-review 4 @7c4d799de7443b786dc0e134f6e6528553d090cc）
