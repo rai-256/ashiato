@@ -355,3 +355,37 @@
 - kind: technical
 - 処置: fixed 1.1 —— 再現した: 直す前の `source_column_alters` は `ADD note2 text`（数字入りの列名）・`DROP retired_on`・`ALTER retired_on TYPE date`（COLUMN の語を省いた形。PostgreSQL では書ける）・`ADD "Note" text`（引用符の列名）を拾わず、書き出し用の読み出しを作り直さない版を通していた。句（`,` 区切り）ごとに、COLUMN を省ける形・数字や `$`・引用符の列名を拾い、制約の付け外し・既定値・NOT NULL は拾わない形に直し、self-test に 6 本足した
 - 判定: ADDRESSED（re-review 4 @7c4d799de7443b786dc0e134f6e6528553d090cc）
+
+## final review（1ec94ed..dcb3589）
+
+見た: `superpowers:requesting-code-review` の code-reviewer（whole-branch。2 回目。`9b4a1f7..HEAD` の 31 ファイルは全部、ほかは R1〜R26 の該当箇所）。Task ごとの指摘の Minor・⚠️・parked も確かめた（Task 1 ⚠️・Task 3 ⚠️1・Task 6 F3・Task 9 ⚠️1/⚠️2・Task 11 F2 は解消を確かめた）。申し送り（`docs/handoff/ST38.md`）は開始時から増えていない。I1 は final の席で移行と check-immutable の該当行を読んで確かめた
+
+## R27. 書き出し用の読み出しの版は、ADR の手順に従った次の Story で「当て直し」の検査に落ちる（R9・R18 の直しが次の Story までは届いていない）
+- 成果物: migrations/202612031300_source_export_view.sql:10
+- 根拠: `tools/check-immutable.sh:30-37` は ORDER の全部の版を 2 回当てる（前からある版は当て直せる。design D12）。`docs/adr/202612040000-source-export-view-rebuild.md:14` のとおり後の版が `core.source_export` の末尾に列を足すと、2 回目に `202612031300` の 18 列の `CREATE OR REPLACE VIEW` が 19 列の読み出しに当たり、PostgreSQL は `cannot drop columns from view` で落とす。消す・型を変える版（外して作り直す）でも、当て直しが消えた列を名指しして落ちる。移行の注釈（`:4-6`「名指しなら当て直しは同じ定義になり…CREATE OR REPLACE で済む」）と ADR の記述が実際と違う。ADR に従った最初の Story が CI で赤になり、ST38 の移行を書き換えることになる
+- kind: technical
+- 提案: `202612031300` を「無いときだけ作る」形にする（例: `DO $$ BEGIN IF to_regclass('core.source_export') IS NULL THEN CREATE VIEW … END IF; END $$;`。`DROP VIEW` は破壊的変更の検査に当たるので使わない）。移行の注釈と ADR を直す。列を足した後の版を置いて全部を 2 回当てる形を、ST38 の check-immutable の台本か `check-migrations.sh` の self-test に 1 つ置く
+
+## R28. `check_source_export` は前進側しか見ず、ADR の「戻し側も同じ順にする」を機械が見ていない
+- 成果物: tools/check-migrations.sh:540
+- 根拠: `f="$d/$line.sql"` だけを見る。後の版の `.down.sql` が core.source の列を消すのに読み出しを外さないと、戻しが依存で落ちる。拾えるのは戻しを撃つ試験があるときだけ（`docs/adr/202612040000-source-export-view-rebuild.md:15`）
+- kind: technical
+- 提案: 同じ判定を `.down.sql` にも当てるか、ADR に「戻し側は検査の外」と書く
+
+## R29. 戻しの試験が、本物の戻し手順の写しを手で持っている（Task 11 F1。R18 は記録しただけ）
+- 成果物: crates/server/src/media_migration_tests.rs:462
+- 根拠: 手書きの `DROP VIEW core.source_export`。同じファイルの `MEDIA_DOWN` は `include_str!` で本物を当てている。R27 の直しなどで戻しの中身が変わると、試験だけが本番の戻しの順からずれる
+- kind: technical
+- 提案: `include_str!("../../../migrations/202612031300_source_export_view.down.sql")` で当てる
+
+## R30. パスワードが残らないことを見る試験で、ログの捕捉が空振りしても通る（Task 3 F4）
+- 成果物: crates/server/src/st38_reassign_tests.rs:369
+- 根拠: `crates/server/src/st38_reassign_tests.rs:369-402`。見出しの側は `!headers.is_empty()` を見るが、ログの側は何かを捕捉したことを見ていない。`set_default` はスレッドごとで、照合は `spawn_blocking`（別のスレッド）で走るため、照合の中のログはもともと捕捉の外にある
+- kind: technical
+- 提案: 捕捉が働いていることを 1 つ assert する（捕捉を全スレッドに効かせるか、わざと出す 1 行を捕捉できたことを見る）
+
+## R31. 細かいもの（手で数えた前置きの長さ・黙って捨てる待ちの timeout）
+- 成果物: migrations/202612031200_satellite_kinds.sql:114
+- 根拠: (a) `left(s.logical_source, 15) = 'c03-myactivity-'` は今は長さが合っているが読み違えやすく、`crates/server/src/kinds.rs` の `REASSIGNABLE_PREFIX` と二重に持つ（Task 1 F3）。(b) `web/e2e/st59-change-secrets.spec.ts:46` の `waitForResponse(…, { timeout: 5_000 }).catch(() => undefined)`（このブランチが足した行）は待ちが効かなくなっても気づけず、parked の F1（issue #410）が e2e の揺れとして戻る（Task 10 F3）
+- kind: technical
+- 提案: (a) `LIKE 'c03-myactivity-%'` にする（版の書き換えが検査に当たるなら、処置で理由を書いて見送ってよい）。(b) 待てなかったことをログに出すか、#410 を直すときに `.catch` を外す
