@@ -11,9 +11,10 @@ ST38 の中でも、前の版の戻しが依存で落ち、共有の台本と既
 
 ## 決定
 - migrations/ORDER で `202612031300_source_export_view` より後にあって、core.source の列を足す・消す・型を変える・名前を変える版は、同じ版で `core.source_export` も作り直す
-  - 足すなら `CREATE OR REPLACE VIEW` で末尾に足す
+  - 足すなら `CREATE OR REPLACE VIEW` で末尾に足す。**足した列がもう読み出しにあるときは何もしない**（`DO` の中で `information_schema.columns` を見る）
   - 消す・型を変える・名前を変えるなら、先に読み出しを外し（`DROP VIEW core.source_export`）、ALTER の後に作り直す。戻し側も同じ順にする
-- `tools/check-migrations.sh` の `check_source_export` が、core.source の列を変える ALTER を持ちながら `source_export` を名指ししない後の版を落とす（CI の `--self-test` に落ちる形と通る形がある）
+  - 理由: 前からある版は全部を 2 回当てる（`tools/check-immutable.sh` の「もう一度当てる」）。2 回目は後の版の列を持った読み出しに前の版の定義が当たり、列の少ない `CREATE OR REPLACE VIEW` は PostgreSQL が落とす。`202612031300_source_export_view` 自身も、読み出しが無いときだけ作る（ST38 review/code.md R27）
+- `tools/check-migrations.sh` の `check_source_export` が、core.source の列を変える ALTER を持ちながら `source_export` を名指ししない後の版を、前進側（`.sql`）と戻し側（`.down.sql`）の両方で落とす（CI の `--self-test` に落ちる形と通る形がある。ST38 review/code.md R28）
 - 足し忘れの列は、書き出しの試験（`crates/server/src/export.rs` の `missing_view_columns` を使うもの）も落とす
 
 ## 退けた案

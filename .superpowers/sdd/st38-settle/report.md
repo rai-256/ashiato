@@ -151,3 +151,29 @@
 - 手で 13 の文を通した: `ADD col2 int`・`DROP note`・`ALTER note TYPE varchar`・`ALTER COLUMN note SET DATA TYPE text`・`ADD "Note" text`・`ADD COLUMN note numeric(10,2)`・`ADD CONSTRAINT c CHECK (true), DROP x`（`DROP x` だけ）・`RENAME a TO b` は拾い、`ALTER COLUMN note DROP DEFAULT`・`DROP CONSTRAINT x`・`ADD CONSTRAINT c CHECK (a IN (1,2))`・`ENABLE ROW LEVEL SECURITY`・`core.source_kind ADD x int` は拾わない
 - self-test に足した: fail 5 本（`ADD note2 text`・`ADD "Note" text`・`DROP retired_on`・`ALTER retired_on TYPE date`・`ADD CONSTRAINT … , DROP retired_on`）、pass 1 本（`ALTER COLUMN retired_on SET DEFAULT now(), ALTER retired_on SET NOT NULL`）。`DROP DEFAULT` / `DROP CONSTRAINT` の pass 例は、別の規則（前進側の破壊的変更。`DROP` を含む ALTER TABLE を一律に見る）が落とすので置かなかった
 - 走らせたもの: `tools/check-migrations.sh --self-test` → `self-test OK`（rc=0）/ `tools/check-migrations.sh` → `マイグレーション OK`（rc=0）
+
+## settle（final review 2 回目の R27〜R31）
+
+### R27（fixed）
+- 再現: このブランチの全部の版を当てた scratch の DB（`st38neg`）で `ALTER TABLE core.source ADD COLUMN st38_probe text` と、末尾に `s.st38_probe` を足した `CREATE OR REPLACE VIEW core.source_export` を当てた後、直す前の版（`git show HEAD:migrations/202612031300_source_export_view.sql`）を当てると `ERROR:  cannot drop columns from view`。直した後の版で全部の版を当て直すと落ちず、読み出しに `st38_probe` が残る（1）
+- 直し: `migrations/202612031300_source_export_view.sql` を `DO $$ … IF to_regclass('core.source_export') IS NULL THEN CREATE VIEW … $$` に。注釈を実際の動きに合わせた（注釈の `cannot drop columns` は破壊的変更の検査の正規表現に当たるので日本語に言い換えた）。ADR `docs/adr/202612040000-source-export-view-rebuild.md` の決定に「足した列がもう読み出しにあるときは何もしない」と理由を足した
+- 検査: `tools/check-immutable.d/202612031400_st38-satellite-approvals.sh` に「読み出しに列を足した後の版の後でも、全部の版を当て直せる」節（取引の中で列を足した後の版の形を置き、ORDER の全部の版を当て直して ROLLBACK）
+- 走らせたもの: `scripts/quiet-run imm -- tools/check-immutable.sh` → `OK 足した列を持ったまま、全部の版を当て直せた`・`書き換え禁止 OK`（rc=0）
+
+### R28（fixed）
+- 再現: 直す前の `check_source_export` は `f="$d/$line.sql"` だけを読む（戻し側を見ない）
+- 直し: `$line.sql` と `$line.down.sql` の両方に同じ判定。self-test に fail（戻しが `DROP COLUMN IF EXISTS note` だけ）・pass（戻しが `DROP VIEW IF EXISTS` → `DROP COLUMN` → `CREATE VIEW`）を足した
+- 走らせたもの: `tools/check-migrations.sh --self-test` → `self-test OK` / `tools/check-migrations.sh` → `マイグレーション OK`
+
+### R29（fixed）
+- `st09_mig_down_drops_when_empty_and_keeps_tables_with_rows` の手書きの `DROP VIEW` を `SOURCE_EXPORT_DOWN`（`include_str!` で本物の `.down.sql`）に
+- 走らせたもの: 下の cargo test で `media_migration_tests::st09_mig_down_drops_when_empty_and_keeps_tables_with_rows ... ok`
+
+### R30（fixed）
+- 試験の受け口をプロセス全体の `crate::archive_flow_tests::captured_log()` に替え、`spawn_blocking` の中で出した `PROBE-<uuid>` が届くことを先に assert（`export_job_tests.rs` の R24 と同じ形）。手元の `CapturedLog` は外した
+- 走らせたもの: `scripts/quiet-run r -- cargo test -p ashiato-server -- st38_ st09_mig_ export media_migration` → `294 passed; 0 failed`（`st38_reassign_tests::st38_reassign_requests_are_logged_without_the_password ... ok`）/ `cargo clippy -p ashiato-server --all-targets -- -D warnings` rc=0
+
+### R31（fixed）
+- (a) `left(…, 15)` と表示名の `left(…, length(…))` を `starts_with(…)` に。`tools/check-immutable.sh`（全版を当てる・当て直す）と上の cargo test（st38 の種類の試験）で通る
+- (b) `.catch(() => undefined)` を `test.info().annotations.push({ type: "warning", … })` に（`console.warn` は eslint の `no-console` で落ちた）
+- 走らせたもの: `npx eslint e2e/st59-change-secrets.spec.ts --max-warnings 0` rc=0 / `npm run typecheck` rc=0 / `scripts/quiet-run e2e -- bash -c 'cd web && npm run -s test:e2e -- st59-change-secrets'` → `9 passed`

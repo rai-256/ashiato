@@ -22,6 +22,8 @@ fn media_sql() -> &'static str {
 }
 
 const MEDIA_DOWN: &str = include_str!("../../../migrations/202610181200_media_capture.down.sql");
+const SOURCE_EXPORT_DOWN: &str =
+    include_str!("../../../migrations/202612031300_source_export_view.down.sql");
 
 /// 全版を当てた使い捨ての DB。
 async fn migrated_db() -> (PgPool, impl std::future::Future<Output = ()>) {
@@ -458,8 +460,9 @@ async fn st09_mig_external_id_kind_is_set_only_when_no_records() {
 #[tokio::test]
 async fn st09_mig_down_drops_when_empty_and_keeps_tables_with_rows() {
     let (fresh, drop) = migrated_db().await;
-    // 戻すのは新しい移行から。ST38 の読み出し（core.source_export）は ST09 の足した欄に依るので、先に落とす
-    sqlx::raw_sql("DROP VIEW core.source_export")
+    // 戻すのは新しい移行から。ST38 の読み出し（core.source_export）は ST09 の足した欄に依るので、先にその版の
+    // 本物の戻し手順を当てる（手書きの写しにしない。review/code.md R29）
+    sqlx::raw_sql(SOURCE_EXPORT_DOWN)
         .execute(&fresh)
         .await
         .unwrap();

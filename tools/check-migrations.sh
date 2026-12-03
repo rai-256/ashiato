@@ -93,12 +93,15 @@ check_source_export() {
     [ -n "$line" ] || continue
     if [ "$line" = "$SOURCE_EXPORT_FROM" ]; then after=1; continue; fi
     [ "$after" -eq 1 ] || continue
-    f="$d/$line.sql"
-    [ -f "$f" ] || continue
-    if [ -n "$(source_column_alters "$f")" ] && ! grep -q 'source_export' "$f"; then
-      echo "  NG $f: core.source の列を変えるのに、書き出し用の読み出し（core.source_export）を作り直さない（design D24 / ADR 202612040000）"
-      bad=1
-    fi
+    # 戻し側も同じ順にする（ADR 202612040000。review/code.md R28）。前進側で足した列を戻しで消すとき、
+    # 読み出しを外さないと戻しが依存で落ちる
+    for f in "$d/$line.sql" "$d/$line.down.sql"; do
+      [ -f "$f" ] || continue
+      if [ -n "$(source_column_alters "$f")" ] && ! grep -q 'source_export' "$f"; then
+        echo "  NG $f: core.source の列を変えるのに、書き出し用の読み出し（core.source_export）を作り直さない（design D24 / ADR 202612040000）"
+        bad=1
+      fi
+    done
   done < "$d/ORDER"
   return "$bad"
 }
@@ -203,7 +206,7 @@ if [ "${mode:-}" = self-test ]; then
   [ "$fail" -eq 0 ] && echo '== Scenario: 旧名の対応の形が違えば、移行の形の検査が落ちる' || true
   # core.source の列を変える後の版が、書き出し用の読み出しを作り直さないと落ちる（ST38 / review/code.md R18）
   se_case="$work/source-export"
-  se_mk() { # se_mk <後の版の前進側>
+  se_mk() { # se_mk <後の版の前進側> [後の版の戻し側（版の記録の行を消す文の前に置く）]
     rm -rf "$se_case"; mkdir -p "$se_case/migrations"
     printf '%s\n' "$SOURCE_EXPORT_FROM" 202612050000_after > "$se_case/migrations/ORDER"
     : > "$se_case/migrations/LINEAGE"
@@ -212,10 +215,14 @@ if [ "${mode:-}" = self-test ]; then
     for n in "$SOURCE_EXPORT_FROM" 202612050000_after; do
       printf '%s\n' "DELETE FROM migration_ledger.applied WHERE name = '$n';" > "$se_case/migrations/$n.down.sql"
     done
+    if [ -n "${2:-}" ]; then
+      printf '%s\n%s\n' "$2" "DELETE FROM migration_ledger.applied WHERE name = '202612050000_after';" \
+        > "$se_case/migrations/202612050000_after.down.sql"
+    fi
   }
-  expect_se() { # expect_se <fail|pass> <後の版の前進側>
+  expect_se() { # expect_se <fail|pass> <後の版の前進側> [後の版の戻し側]
     local out rc=0
-    se_mk "$2"
+    se_mk "$2" "${3:-}"
     out="$("$self" --dir "$se_case/migrations" 2>&1)" || rc=$?
     if [ "$1" = fail ] && [ "$rc" -ne 0 ] && grep -q "source_export" <<<"$out"; then return 0; fi
     if [ "$1" = pass ] && [ "$rc" -eq 0 ]; then return 0; fi
@@ -233,6 +240,10 @@ if [ "${mode:-}" = self-test ]; then
   expect_se pass 'ALTER TABLE core.source ALTER COLUMN retired_on SET DEFAULT now(), ALTER retired_on SET NOT NULL;' || fail=1
   expect_se pass 'ALTER TABLE core.source ADD CONSTRAINT note_len CHECK (true);' || fail=1
   expect_se pass 'ALTER TABLE core.source_kind ADD COLUMN note text;' || fail=1
+  # 戻し側も見る（review/code.md R28）: 前進側で足した列を戻しで消すのに、読み出しを外さないと落ちる
+  se_up=$'ALTER TABLE core.source ADD COLUMN note text;\nCREATE OR REPLACE VIEW core.source_export AS SELECT 1;'
+  expect_se fail "$se_up" 'ALTER TABLE core.source DROP COLUMN IF EXISTS note;' || fail=1
+  expect_se pass "$se_up" $'DROP VIEW IF EXISTS core.source_export;\nALTER TABLE core.source DROP COLUMN IF EXISTS note;\nCREATE VIEW core.source_export AS SELECT 1;' || fail=1
   [ "$fail" -eq 0 ] && echo 'Scenario: core.source の列を変える後の版が書き出し用の読み出しを作り直さないと、検査が落ちる' || true
   [ "$fail" -eq 0 ] && echo "self-test OK" || { echo "self-test NG"; exit 1; }
   exit 0

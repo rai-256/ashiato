@@ -111,8 +111,8 @@ UPDATE core.source s
    SET kind_id = k.id
   FROM core.data_kind k
  WHERE s.kind_id IS NULL
-   AND left(s.logical_source, 15) = 'c03-myactivity-'
-   AND left(s.display_name, length('マイアクティビティ: ')) = 'マイアクティビティ: '
+   AND starts_with(s.logical_source, 'c03-myactivity-')  -- kinds.rs の REASSIGNABLE_PREFIX と同じ前置き（review/code.md R31）
+   AND starts_with(s.display_name, 'マイアクティビティ: ')
    AND substr(s.display_name, length('マイアクティビティ: ') + 1) IN ('YouTube', '検索', 'Search', 'Google 検索', 'Chrome')
    AND k.name = 'search-watch';
 

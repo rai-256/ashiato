@@ -17,26 +17,6 @@ use crate::{testdb, App};
 const TOKEN: &str = "test-token-0123456789abcdef";
 const MAPS: &str = "c03-myactivity-maps";
 
-#[derive(Clone, Default)]
-struct CapturedLog(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-
-impl std::io::Write for CapturedLog {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for CapturedLog {
-    type Writer = Self;
-    fn make_writer(&'a self) -> Self::Writer {
-        self.clone()
-    }
-}
-
 /// 回のテンプレートの写しの上の App・ログインの印・画面のパスワード。
 async fn app_on(pool: &sqlx::PgPool) -> (App, String, String) {
     let password = random_password();
@@ -360,13 +340,18 @@ async fn st38_reassign_requests_are_logged_without_the_password() {
     let (app, cookie, password) = app_on(&pool).await;
     let wrong = format!("wrong-{}", uuid::Uuid::new_v4());
     let before = source_kind_rows(&pool).await.len();
-    let captured = CapturedLog::default();
-    let subscriber = tracing_subscriber::fmt()
-        .with_writer(captured.clone())
-        .with_ansi(false)
-        .without_time()
-        .finish();
-    let guard = tracing::subscriber::set_default(subscriber);
+    // 受け手はプロセス全体（review/code.md R30）。スレッド局所の `set_default` だと、照合が走る `spawn_blocking` の
+    // スレッドのログを拾わず、捕捉が空振りしても通る。正の対照: blocking のスレッドで出したログが届くことを先に確かめる
+    let captured = crate::archive_flow_tests::captured_log().clone();
+    let probe = format!("PROBE-{}", uuid::Uuid::new_v4());
+    let p = probe.clone();
+    tokio::task::spawn_blocking(move || tracing::warn!(probe = %p, "受け手の確認"))
+        .await
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&captured.0.lock().unwrap()).contains(&probe),
+        "blocking のスレッドのログが受け手に届かない"
+    );
     let (ok, _) = put_kind(
         &app,
         Some(&cookie),
@@ -381,7 +366,6 @@ async fn st38_reassign_requests_are_logged_without_the_password() {
         serde_json::json!({"kind": "location", "password": wrong}),
     )
     .await;
-    drop(guard);
     assert_eq!((ok, bad), (StatusCode::OK, StatusCode::FORBIDDEN));
     let rows = source_kind_rows(&pool).await;
     assert_eq!(
@@ -393,7 +377,7 @@ async fn st38_reassign_requests_are_logged_without_the_password() {
             .fetch_one(&pool)
             .await
             .unwrap();
-    let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    let log = String::from_utf8_lossy(&captured.0.lock().unwrap()).into_owned();
     let headers = seen_headers();
     assert!(!headers.is_empty());
     for secret in [&password, &wrong] {

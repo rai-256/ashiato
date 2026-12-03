@@ -365,27 +365,32 @@
 - 根拠: `tools/check-immutable.sh:30-37` は ORDER の全部の版を 2 回当てる（前からある版は当て直せる。design D12）。`docs/adr/202612040000-source-export-view-rebuild.md:14` のとおり後の版が `core.source_export` の末尾に列を足すと、2 回目に `202612031300` の 18 列の `CREATE OR REPLACE VIEW` が 19 列の読み出しに当たり、PostgreSQL は `cannot drop columns from view` で落とす。消す・型を変える版（外して作り直す）でも、当て直しが消えた列を名指しして落ちる。移行の注釈（`:4-6`「名指しなら当て直しは同じ定義になり…CREATE OR REPLACE で済む」）と ADR の記述が実際と違う。ADR に従った最初の Story が CI で赤になり、ST38 の移行を書き換えることになる
 - kind: technical
 - 提案: `202612031300` を「無いときだけ作る」形にする（例: `DO $$ BEGIN IF to_regclass('core.source_export') IS NULL THEN CREATE VIEW … END IF; END $$;`。`DROP VIEW` は破壊的変更の検査に当たるので使わない）。移行の注釈と ADR を直す。列を足した後の版を置いて全部を 2 回当てる形を、ST38 の check-immutable の台本か `check-migrations.sh` の self-test に 1 つ置く
+- 処置: fixed 8.1 —— 再現した: 全部の版を当てた DB で core.source に列を足し、読み出しの末尾にも足した（ADR の手順の形）後、直す前の `202612031300_source_export_view.sql` を当て直すと `ERROR:  cannot drop columns from view` で落ちる。版を `DO` の中で `to_regclass('core.source_export') IS NULL` のときだけ `CREATE VIEW` する形に直した（`DROP VIEW` は使わない）。移行の注釈と ADR を実際の動きに合わせ、ADR に「後の版も、足した列がもう読み出しにあるときは何もしない」と理由（全部を 2 回当てる）を書いた。`tools/check-immutable.d/202612031400_st38-satellite-approvals.sh` に、列を足した後の版を置いて全部の版を当て直す節を足した（取引の中で試して ROLLBACK）
 
 ## R28. `check_source_export` は前進側しか見ず、ADR の「戻し側も同じ順にする」を機械が見ていない
 - 成果物: tools/check-migrations.sh:540
 - 根拠: `f="$d/$line.sql"` だけを見る。後の版の `.down.sql` が core.source の列を消すのに読み出しを外さないと、戻しが依存で落ちる。拾えるのは戻しを撃つ試験があるときだけ（`docs/adr/202612040000-source-export-view-rebuild.md:15`）
 - kind: technical
 - 提案: 同じ判定を `.down.sql` にも当てるか、ADR に「戻し側は検査の外」と書く
+- 処置: fixed 8.1 —— 再現した: 直す前の `check_source_export` は `$line.sql` だけを見て、後の版の `.down.sql` が `ALTER TABLE core.source DROP COLUMN IF EXISTS note;` だけ（読み出しを外さない）でも通した。前進側と戻し側（`.down.sql`）の両方に同じ判定を当てる形に直し、self-test に戻し側の fail 1 本・pass 1 本を足した。ADR の決定にも戻し側を見ることを書いた
 
 ## R29. 戻しの試験が、本物の戻し手順の写しを手で持っている（Task 11 F1。R18 は記録しただけ）
 - 成果物: crates/server/src/media_migration_tests.rs:462
 - 根拠: 手書きの `DROP VIEW core.source_export`。同じファイルの `MEDIA_DOWN` は `include_str!` で本物を当てている。R27 の直しなどで戻しの中身が変わると、試験だけが本番の戻しの順からずれる
 - kind: technical
 - 提案: `include_str!("../../../migrations/202612031300_source_export_view.down.sql")` で当てる
+- 処置: fixed 11.1 —— `crates/server/src/media_migration_tests.rs` の手書きの `DROP VIEW core.source_export` を、`include_str!("../../../migrations/202612031300_source_export_view.down.sql")` で本物の戻し手順を当てる形に直した（`MEDIA_DOWN` と同じ形）。手書きの `DROP VIEW` は `crates/server/src`・`tools/*.sh`・`tools/*.d` に残っていない（grep 0 件）
 
 ## R30. パスワードが残らないことを見る試験で、ログの捕捉が空振りしても通る（Task 3 F4）
 - 成果物: crates/server/src/st38_reassign_tests.rs:369
 - 根拠: `crates/server/src/st38_reassign_tests.rs:369-402`。見出しの側は `!headers.is_empty()` を見るが、ログの側は何かを捕捉したことを見ていない。`set_default` はスレッドごとで、照合は `spawn_blocking`（別のスレッド）で走るため、照合の中のログはもともと捕捉の外にある
 - kind: technical
 - 提案: 捕捉が働いていることを 1 つ assert する（捕捉を全スレッドに効かせるか、わざと出す 1 行を捕捉できたことを見る）
+- 処置: fixed 3.1 —— 再現した: 照合は `spawn_blocking` の別のスレッドで走り、スレッド局所の `set_default` はそこで出たログを拾わない（`export_job_tests.rs` の R24 の実測と同じ）。試験をプロセス全体の受け口 `crate::archive_flow_tests::captured_log()` に替え、先に blocking のスレッドで出した印（`PROBE-<uuid>`）が届くことを assert する正の対照を足した（捕捉が空振りすると落ちる）。手元の `CapturedLog` は不要になったので外した
 
 ## R31. 細かいもの（手で数えた前置きの長さ・黙って捨てる待ちの timeout）
 - 成果物: migrations/202612031200_satellite_kinds.sql:114
 - 根拠: (a) `left(s.logical_source, 15) = 'c03-myactivity-'` は今は長さが合っているが読み違えやすく、`crates/server/src/kinds.rs` の `REASSIGNABLE_PREFIX` と二重に持つ（Task 1 F3）。(b) `web/e2e/st59-change-secrets.spec.ts:46` の `waitForResponse(…, { timeout: 5_000 }).catch(() => undefined)`（このブランチが足した行）は待ちが効かなくなっても気づけず、parked の F1（issue #410）が e2e の揺れとして戻る（Task 10 F3）
 - kind: technical
 - 提案: (a) `LIKE 'c03-myactivity-%'` にする（版の書き換えが検査に当たるなら、処置で理由を書いて見送ってよい）。(b) 待てなかったことをログに出すか、#410 を直すときに `.catch` を外す
+- 処置: fixed 1.1 —— (a) `migrations/202612031200_satellite_kinds.sql` の `left(s.logical_source, 15) = 'c03-myactivity-'` と表示名の `left(…, length(…))` を `starts_with(…)` にした（長さを数えない。`kinds.rs` の `REASSIGNABLE_PREFIX` と同じ前置きだと注釈で名指し）。版は main に未 merge なので書き換えられ、`tools/check-migrations.sh` と `tools/check-immutable.sh` は通る。(b) `web/e2e/st59-change-secrets.spec.ts` の `.catch(() => undefined)` を、待てなかったことを試験の注記（`test.info().annotations` の `warning`。playwright の報告に出る）に残す形にした（`console` は lint の `no-console` に当たる）。`.catch` を外すのは #410 を直すとき

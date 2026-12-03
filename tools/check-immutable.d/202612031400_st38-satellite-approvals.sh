@@ -101,3 +101,25 @@ esac
 st38_after=$(psql -c "SELECT count(*) FROM core.satellite WHERE identifier IN ('ashiato.ai-external', 'ashiato.ai-local');")
 [ "$st38_after" = "2" ] && echo "  OK 試した後も最初の 2 つは 2 行のまま" \
   || { echo "  NG 試した後の最初の 2 つが $st38_after 行"; fail=1; }
+
+# ADR 202612040000 に従った後の版（core.source の末尾に列を足し、読み出しにも足す）を置いた後で、全部の版を
+# もう一度当てても落ちない（review/code.md R27）。前の形（18 列の CREATE OR REPLACE）は「読み出しの列は減らせない」で落ちた。
+# 試すだけで戻す（ROLLBACK）。
+echo "== ST38: 読み出しに列を足した後の版の後でも、全部の版を当て直せる"
+st38_reapply=$({ echo "BEGIN;"
+                 echo "ALTER TABLE core.source ADD COLUMN st38_probe text;"
+                 echo "CREATE OR REPLACE VIEW core.source_export AS
+                       SELECT s.logical_source, s.display_name, s.expected_gap_sec, s.registered_at, s.user_id,
+                              s.collection_started_on, s.retired_on, s.succeeds, s.external_id_kind, s.outage_target,
+                              s.alert_after_days, s.started_on_from, s.acquisition, s.fetch_trigger, s.fetch_interval_sec,
+                              s.started_on_basis, s.kind_id, k.name AS kind, s.st38_probe
+                         FROM core.source s JOIN core.data_kind k ON k.id = s.kind_id;"
+                 for m in "${MIGS[@]}"; do cat "migrations/$m.sql"; echo; done
+                 echo "SELECT 'st38-reapply-' || count(*) FROM information_schema.columns
+                        WHERE table_schema = 'core' AND table_name = 'source_export' AND column_name = 'st38_probe';"
+                 echo "ROLLBACK;"; } | psql 2>&1 || true)
+case "$st38_reapply" in
+  *"ERROR:"*) echo "  NG 当て直しが落ちた（$(grep -m1 'ERROR:' <<<"$st38_reapply")）"; fail=1 ;;
+  *"st38-reapply-1"*) echo "  OK 足した列を持ったまま、全部の版を当て直せた" ;;
+  *) echo "  NG 当て直した後の読み出しに足した列が無い"; fail=1 ;;
+esac
