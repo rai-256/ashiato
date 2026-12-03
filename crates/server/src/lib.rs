@@ -264,6 +264,9 @@ mod st38_approve_tests;
 /// 衛星の宣言の口（ST38 / design D4・D7・D8・D15）。
 #[cfg(test)]
 mod st38_declare_tests;
+/// 種類・欄・宣言・承認の書き出し（ST38 / design D11）。
+#[cfg(test)]
+mod st38_export_tests;
 /// 資格情報の発行にパスワードを求める（ST38 / design D13）。
 #[cfg(test)]
 mod st38_issue_tests;
