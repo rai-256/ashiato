@@ -1062,6 +1062,36 @@
         }
       }
     },
+    "/kinds": {
+      "get": {
+        "tags": [
+          "kinds"
+        ],
+        "summary": "種類の登録簿（種類・属する論理ソース・属する欄）。",
+        "operationId": "kinds_get",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KindsOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "500": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/media/missing": {
       "post": {
         "tags": [
@@ -4453,6 +4483,59 @@
           }
         }
       },
+      "KindField": {
+        "type": "object",
+        "description": "種類に属する欄 1 つ（欄の表の行）。`source` は論理ソースの名前の形（`*` で終わる前置きもある。D20）。",
+        "required": [
+          "source",
+          "part",
+          "path"
+        ],
+        "properties": {
+          "part": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        }
+      },
+      "KindOut": {
+        "type": "object",
+        "required": [
+          "name",
+          "display_name",
+          "field_only",
+          "sources",
+          "fields"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "field_only": {
+            "type": "boolean"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KindField"
+            }
+          },
+          "name": {
+            "type": "string"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KindSource"
+            }
+          }
+        }
+      },
       "KindRequest": {
         "type": "object",
         "description": "種類を足す・名前を変える要求の本文。",
@@ -4470,6 +4553,26 @@
             ],
             "format": "uuid",
             "description": "省けば nil UUID（ほかの読み出しと同じ。ST29 まで利用者は名乗り）"
+          }
+        }
+      },
+      "KindSource": {
+        "type": "object",
+        "description": "種類に属する論理ソース 1 本。`reassignable` はマイアクティビティの製品だけが真（D2）。",
+        "required": [
+          "logical_source",
+          "display_name",
+          "reassignable"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "logical_source": {
+            "type": "string"
+          },
+          "reassignable": {
+            "type": "boolean"
           }
         }
       },
@@ -4522,6 +4625,20 @@
               "$ref": "#/components/schemas/ClaimOut"
             },
             "description": "「いつから」が今日より後（予定）。古い順"
+          }
+        }
+      },
+      "KindsOut": {
+        "type": "object",
+        "required": [
+          "kinds"
+        ],
+        "properties": {
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KindOut"
+            }
           }
         }
       },

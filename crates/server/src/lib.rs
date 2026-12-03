@@ -224,11 +224,16 @@ pub mod satellite;
 /// 衛星の求めの読み出しの記録（ST29 / design D4 / D8 / D9）。
 #[cfg(test)]
 mod satellite_access_tests;
+/// 種類の登録簿の読み出し（ST38 / design D1・D2・D6・D14）。
+pub mod kinds;
 /// 衛星の登録と外す、その一覧（ST29 / design D7 / D11 / D16）。
 pub mod satellite_admin;
 /// 衛星の登録・外す・権限・最初の 2 つ（ST29 / design D7 / D11）。
 #[cfg(test)]
 mod satellite_admin_tests;
+/// 種類の登録簿・論理ソースの種類・欄の表・最初の承認の移行（ST38 / design D1〜D6・D20）。
+#[cfg(test)]
+mod st38_registry_tests;
 /// 衛星向けの API の契約と版の一覧（ST42 / design D1 / D8）。
 pub mod satellite_api;
 /// 衛星の資格情報の判定（ST29 / design D8 / D18 / D19）。
@@ -4604,6 +4609,7 @@ fn api_router(app: App) -> Router {
             "/satellites",
             get(satellite_admin::satellites_get).post(satellite_admin::satellites_post),
         )
+        .route("/kinds", get(kinds::kinds_get))
         .route(
             "/satellites/{id}",
             delete(satellite_admin::satellites_delete),
@@ -5022,6 +5028,7 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         web_session::collector_setup_post,
         web_session::collector_token_post,
         web_session::web_password_post,
+        kinds::kinds_get,
         satellite_admin::satellites_get,
         satellite_admin::satellites_post,
         satellite_admin::satellites_delete,
@@ -5143,6 +5150,10 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         web_session::CollectorSetupError,
         web_session::WebPasswordChangeRequest,
         web_session::WebPasswordChangeError,
+        kinds::KindsOut,
+        kinds::KindOut,
+        kinds::KindSource,
+        kinds::KindField,
         satellite_admin::SatelliteOut,
         satellite_admin::CredentialOut,
         satellite_admin::IssueRequest,
