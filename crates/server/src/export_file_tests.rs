@@ -408,11 +408,17 @@ async fn ch24_export_aes_shape_matches_previous() {
     let previous = ch24_previous_export();
     let old = ch24_zip_parts(&previous);
     let new = ch24_zip_parts(&current);
-    assert!(!old.is_empty() && old.len() == new.len());
-    assert_eq!(
-        old.keys().collect::<Vec<_>>(),
-        new.keys().collect::<Vec<_>>()
-    );
+    // 以前の版の埋め込みは項目が固定（ST38 で足した項目は入っていない）。以前の項目は全部あり、足した項目も同じ形で書かれる
+    assert!(!old.is_empty() && old.keys().all(|n| new.contains_key(n)));
+    for (name, (method, flags, _vendor, ae, strength, actual)) in &new {
+        if !old.contains_key(name) {
+            assert_eq!(
+                (*method, flags & 1, *ae, *strength, *actual),
+                (99, 1, *b"AE", 3, 8),
+                "{name}"
+            );
+        }
+    }
     for (name, (old_method, old_flags, old_vendor, old_ae, old_strength, old_actual)) in old {
         let (new_method, new_flags, new_vendor, new_ae, new_strength, new_actual) = new[&name];
         assert_eq!(

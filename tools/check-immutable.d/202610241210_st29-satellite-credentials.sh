@@ -49,6 +49,9 @@ same=$(psql -c "SELECT count(*) FROM core.satellite_credential c JOIN core.satel
 
 # (c) 戻し手順を、戻しの逆順の先頭で当てる（衛星の行が読み出しの記録に無い DB で。(b) の前に撃つ）。当て直せることも見る
 echo "== 戻し手順（…_satellite_credentials.down.sql）を当てて、当て直す"
+# 衛星の表を指す後の版（ST38 の種類と承認）を先に戻す（逆順。戻さないと衛星の表を落とせない）
+psql < migrations/202612031200_satellite_kinds.down.sql >/dev/null 2>&1 \
+  || { echo "  NG 衛星の表を指す後の版（202612031200_satellite_kinds）の戻し手順が当たらない"; fail=1; }
 if psql < migrations/202610241200_satellite_credentials.down.sql >/dev/null 2>&1; then
   gone=$(psql -c "SELECT to_regclass('core.satellite') IS NULL AND to_regclass('core.satellite_credential') IS NULL;")
   cols=$(psql -c "SELECT count(*) FROM information_schema.columns
@@ -63,6 +66,10 @@ for round in 1 2; do
   psql < migrations/202610241200_satellite_credentials.sql >/dev/null 2>&1 \
     || { echo "  NG 戻した後の移行の当て直し（$round 回目）が落ちた"; fail=1; }
 done
+# 戻した後の当て直しの続きで、後の版（ST38）も当て直し、付与を戻す
+psql < migrations/202612031200_satellite_kinds.sql >/dev/null 2>&1 \
+  || { echo "  NG 後の版（202612031200_satellite_kinds）の当て直しが落ちた"; fail=1; }
+docker compose exec -T db psql -qtA -v ON_ERROR_STOP=1 -U ashiato_owner -d ashiato < crates/server/src/grants.sql >/dev/null 2>&1 || true
 two=$(psql -c "SELECT count(*) FROM core.satellite WHERE builtin;")
 [ "$two" = "2" ] && echo "  OK 戻した後に当て直せて、最初の 2 つは 2 行のまま" \
   || { echo "  NG 戻した後の当て直しで最初の 2 つが $two 行"; fail=1; }
