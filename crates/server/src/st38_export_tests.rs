@@ -75,7 +75,9 @@ async fn st38_export_includes_kinds_fields_declarations_and_approvals() {
     let sources = scan(&path, "sources.jsonl", "");
     assert!(!sources.is_empty());
     assert!(
-        sources.iter().all(|r| r["kind_id"].is_i64()),
+        sources
+            .iter()
+            .all(|r| r["kind_id"].is_i64() && r["kind"].is_string()),
         "種類の無い論理ソースの行がある"
     );
     // 「承認の印」は書き出さない

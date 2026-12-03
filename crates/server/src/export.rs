@@ -273,6 +273,7 @@ const SOURCE_COLUMNS: &[(&str, &str)] = &[
     ("retired_on", "収集をやめた日"),
     ("succeeds", "引き継ぎ元のソース"),
     ("kind_id", "ソースが属する種類の番号（種類の表の番号）"),
+    ("kind", "ソースが属する種類の名前"),
     ("external_id_kind", "外部の識別子の種類"),
     ("outage_target", "収集の途切れを判定する対象か"),
     (
@@ -560,7 +561,7 @@ pub const CATALOG: &[(&str, Class)] = &[
         "source",
         Class::Include {
             file: "sources.jsonl",
-            view: "source",
+            view: "source_export",
             excluded_columns: &[],
             columns: SOURCE_COLUMNS,
         },
