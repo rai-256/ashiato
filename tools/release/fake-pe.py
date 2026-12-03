@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """試験用の偽の PE（x86-64。PE32+）を書く。標準ライブラリだけ。
 
-使い方: fake-pe.py <出力> <exe|dll> [--text <ファイル>] [<読み込む DLL>...]
+使い方: fake-pe.py <出力> <exe|dll> [--text <ファイル>] [--delay] [<読み込む DLL>...]
 
+--delay を付けると、データの表の遅延読み込みの項（13 番）に 0 でない場所を書く
+（check-dll-imports.sh が遅延読み込みの表を持つ PE を落とすことの試験用。中身は読まれない）。
 読み込みの表に指定の DLL を並べた最小の PE を書き、--text のファイルの中身を末尾に足す
 （印の文字列は末尾の文字として strings で読める。objdump -p は末尾の文字があっても読める）。
 読む DLL が 0 個なら、読み込みの表を持たない PE を書く。
@@ -16,7 +18,7 @@ SECT_ALIGN = 0x1000
 SECT_RVA = 0x1000
 
 
-def build(kind, dlls, text):
+def build(kind, dlls, text, delay=False):
     # 節の中身: [記述子 (n+1) * 20][ILT: 各 DLL 8 バイトの 0][名前 (NUL 終端・2 バイト境界)]
     n = len(dlls)
     desc_size = (n + 1) * 20
@@ -78,6 +80,8 @@ def build(kind, dlls, text):
     assert len(opt) == 112, len(opt)
     dirs = bytearray(16 * 8)
     struct.pack_into("<II", dirs, 8, import_rva, import_size)  # [1] = Import
+    if delay:
+        struct.pack_into("<II", dirs, 13 * 8, SECT_RVA, 32)  # [13] = Delay Import
     opt += dirs
 
     sect = sect_name + struct.pack("<IIIIIIHHI", virt_size, SECT_RVA, raw_size, FILE_ALIGN,
@@ -96,6 +100,9 @@ def main(argv):
             return usage()
         text_file = args[i + 1]
         del args[i:i + 2]
+    delay = "--delay" in args
+    if delay:
+        args.remove("--delay")
     if len(args) < 2 or args[1] not in ("exe", "dll"):
         return usage()
     out, kind, dlls = args[0], args[1], args[2:]
@@ -104,12 +111,12 @@ def main(argv):
         with open(text_file, "rb") as f:
             text = f.read()
     with open(out, "wb") as f:
-        f.write(build(kind, dlls, text))
+        f.write(build(kind, dlls, text, delay))
     return 0
 
 
 def usage():
-    sys.stderr.write("使い方: fake-pe.py <出力> <exe|dll> [--text <ファイル>] [<読み込む DLL>...]\n")
+    sys.stderr.write("使い方: fake-pe.py <出力> <exe|dll> [--text <ファイル>] [--delay] [<読み込む DLL>...]\n")
     return 2
 
 

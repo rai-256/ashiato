@@ -228,8 +228,10 @@ check_windows_contents() {
     local listed present extra lacking
     listed="$(sed -n '/^== Microsoft Visual C++ Runtime$/,/^==/{s/^files: //p}' <<<"$notices" | tr ',' '\n' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s#^pgsql\\bin\\##' | grep -v '^$' | tr 'A-Z' 'a-z' | sort -u || true)"
     present="$(sed -nE 's#^pgsql/bin/((vcruntime|msvcp|concrt)[^/]*\.dll)$#\1#Ip' <<<"$entries" | tr 'A-Z' 'a-z' | sort -u)"
-    extra="$(comm -13 <(printf '%s\n' "$listed") <(printf '%s\n' "$present") | tr '\n' ' ')"
-    lacking="$(comm -23 <(printf '%s\n' "$listed") <(printf '%s\n' "$present") | tr '\n' ' ')"
+    # 空の側を printf '%s\n' で渡すと空の 1 行が差に出て、示す名前が空になる。名前の無い行は比べない（code.md R9）
+    [[ -n "$listed" ]] || die 'THIRD-PARTY-NOTICES.txt の VC ランタイムの節に files: の行（pgsql\bin\<名前>）が無い'
+    extra="$(comm -13 <(grep -v '^$' <<<"$listed" || true) <(grep -v '^$' <<<"$present" || true) | tr '\n' ' ')"
+    lacking="$(comm -23 <(grep -v '^$' <<<"$listed" || true) <(grep -v '^$' <<<"$present" || true) | tr '\n' ' ')"
     [[ -z "$extra" ]] || die "zip に有る VC ランタイムの DLL が許諾の一覧に無い: $extra"
     [[ -z "$lacking" ]] || die "許諾の一覧にある VC ランタイムの DLL が zip に無い: $lacking"
   fi
@@ -339,9 +341,11 @@ check_artifacts() {
       check_windows_contents "$dir/$name"
       echo '== Scenario: 組んだ Windows の配布物は、読み込む DLL が全部そろっている'
       # 一覧は変数に取ってから比べる（grep -q が先に抜けて unzip が SIGPIPE になるのを避ける）
-      local vc zip_listing
+      local vc zip_listing vc_names
       zip_listing="$(/usr/bin/unzip -Z1 "$dir/$name")" || die "$name の一覧を読めない"
-      for vc in vcruntime140.dll vcruntime140_1.dll msvcp140.dll; do
+      # 名前は build.sh の vc_runtime_dlls から読む（並びは 1 つ。code.md R8）
+      vc_names="$("$root/tools/release/build.sh" --print-vc-runtime-dlls)" || die 'build.sh から VC ランタイムの名前を読めない'
+      for vc in $vc_names; do
         grep -Fxq "pgsql/bin/$vc" <<<"$zip_listing" || die "$name の pgsql/bin に $vc が無い"
       done
     fi
@@ -470,9 +474,15 @@ self_test() {
     python3 "$pe" "$stage/pgsql/bin/vcruntime140_1.dll" dll KERNEL32.dll api-ms-win-crt-runtime-l1-1-0.dll VCRUNTIME140.dll
     python3 "$pe" "$stage/pgsql/lib/plpgsql.dll" dll postgres.exe VCRUNTIME140.dll KERNEL32.dll
     python3 "$pe" "$stage/pgsql/bin/icudt67.dll" dll
+    # build.sh の vc_runtime_dlls に足した名前も、組み立てと同じに置いて許諾の行に挙げる（code.md R8）
+    local vc vc_line=""
+    for vc in $("$root/tools/release/build.sh" --print-vc-runtime-dlls); do
+      [[ -f "$stage/pgsql/bin/$vc" ]] || python3 "$pe" "$stage/pgsql/bin/$vc" dll KERNEL32.dll
+      vc_line+="${vc_line:+, }pgsql\\bin\\$vc"
+    done
     cp "$root/tools/db-roles.sql" "$stage/db-roles.sql"
     cp "$work/LICENSE" "$work/SOURCE.txt" "$stage/"
-    { fake_notices; printf '\n%s\n' '== PostgreSQL' 'PostgreSQL Database Management System' '== Microsoft Visual C++ Runtime' 'files: pgsql\bin\vcruntime140.dll, pgsql\bin\vcruntime140_1.dll, pgsql\bin\msvcp140.dll'; } >"$stage/THIRD-PARTY-NOTICES.txt"
+    { fake_notices; printf '\n%s\n' '== PostgreSQL' 'PostgreSQL Database Management System' '== Microsoft Visual C++ Runtime' "files: $vc_line"; } >"$stage/THIRD-PARTY-NOTICES.txt"
     rm -f "$zip_out"; (cd "$stage" && zip -q -r "$zip_out" .)
   }
   local out="$work/out" real="$work/real"; mkdir -p "$out" "$real"
@@ -647,12 +657,16 @@ self_test() {
   rm -f "$out/bad-windows.zip"
   # 根の実行ファイルが VC の実行時の DLL を読めば落ちる（review N1）
   echo "== Scenario: 根の exe が VC ランタイムを読む文字を持てば、今までどおり落ちる"
-  rm -rf "$bad_windows"; mkdir -p "$bad_windows"
-  (cd "$bad_windows" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip")
-  printf '\0VCRUNTIME140.dll\0' >> "$bad_windows/ashiato-setup.exe"
-  (cd "$bad_windows" && zip -q -r "$out/bad-windows.zip" .)
-  if output=$(check_windows_contents "$out/bad-windows.zip" 2>&1); then return 1; fi
-  grep -Fq 'ashiato-setup.exe が VC の実行時の DLL を読む' <<<"$output" || return 1
+  # spec の GIVEN の ashiato-server.exe を含め、根の 3 つそれぞれに当てる（code.md R5）
+  local root_exe
+  for root_exe in ashiato-server.exe ashiato-setup.exe ashiato-updater.exe; do
+    rm -rf "$bad_windows"; mkdir -p "$bad_windows"
+    (cd "$bad_windows" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip")
+    printf '\0VCRUNTIME140.dll\0' >> "$bad_windows/$root_exe"
+    rm -f "$out/bad-windows.zip"; (cd "$bad_windows" && zip -q -r "$out/bad-windows.zip" .)
+    if output=$(check_windows_contents "$out/bad-windows.zip" 2>&1); then die "VC ランタイムを読む文字を持つ $root_exe を通した"; fi
+    grep -Fq "$root_exe が VC の実行時の DLL を読む" <<<"$output" || die "$root_exe が別の理由で落ちた: $output"
+  done
   rm -f "$out/bad-windows.zip"
   # PostgreSQL を同梱した zip の許諾の見出しが無ければ落ちる（申し送り C12）
   local unnoticed="$work/unnoticed-windows"
@@ -690,6 +704,14 @@ self_test() {
   if output=$(check_windows_contents "$out/unnoticed-windows.zip" 2>&1); then die '許諾の一覧に欠けた名前を通した'; fi
   grep -Fq 'vcruntime140_1.dll' <<<"$output" || { echo "$output"; return 1; }
   grep -Fq '許諾の一覧に無い' <<<"$output" || { echo "$output"; return 1; }
+  rm -f "$out/unnoticed-windows.zip"
+  # files: の行が無い節は、空の名前でなく、行が無いと示して落ちる（code.md R9）
+  rm -rf "$unnoticed"; mkdir -p "$unnoticed"
+  (cd "$unnoticed" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip")
+  sed -i '/^files: /d' "$unnoticed/THIRD-PARTY-NOTICES.txt"
+  (cd "$unnoticed" && zip -q -r "$out/unnoticed-windows.zip" .)
+  if output=$(check_windows_contents "$out/unnoticed-windows.zip" 2>&1); then die '許諾の files: の行が無い zip を通した'; fi
+  grep -Fq 'files: の行' <<<"$output" || { echo "$output"; return 1; }
   rm -f "$out/unnoticed-windows.zip"
   echo "== Scenario: 許諾の一覧が zip に無い VC ランタイムの名前を挙げれば落ちる"
   rm -rf "$unnoticed"; mkdir -p "$unnoticed"

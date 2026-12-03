@@ -18,10 +18,16 @@ fake_windows_tree() {
   python3 "$pe" "$d/pgsql/bin/vcruntime140_1.dll" dll KERNEL32.dll api-ms-win-crt-runtime-l1-1-0.dll VCRUNTIME140.dll
   python3 "$pe" "$d/pgsql/lib/plpgsql.dll" dll postgres.exe VCRUNTIME140.dll KERNEL32.dll
   python3 "$pe" "$d/pgsql/bin/icudt67.dll" dll
+  # build.sh の vc_runtime_dlls に足した名前も組み立てと同じに置く（VC_FILES_LINE と同じ並び。code.md R8）
+  local vc
+  for vc in $("$root/tools/release/build.sh" --print-vc-runtime-dlls); do
+    [ -f "$d/pgsql/bin/$vc" ] || python3 "$pe" "$d/pgsql/bin/$vc" dll KERNEL32.dll
+  done
   printf 'https://api.github.com/repos/rai-256/ashiato/releases?per_page=20\n' >>"$d/ashiato-updater.exe"
   : >"$d/db-roles.sql"
 }
-VC_FILES_LINE='files: pgsql\bin\vcruntime140.dll, pgsql\bin\vcruntime140_1.dll, pgsql\bin\msvcp140.dll'
+# 偽の zip の許諾の行も build.sh の vc_runtime_dlls から作る（並びは 1 つ。code.md R8）
+VC_FILES_LINE="files: $("$root/tools/release/build.sh" --print-vc-runtime-dlls | sed 's#^#pgsql\\bin\\#' | paste -sd, - | sed 's/,/, /g')"
 export root VC_FILES_LINE
 export -f fake_windows_tree  # 偽の gh（別の bash）が呼ぶ
 usage() { echo "使い方: $0 <run-id> <版番号>|--channel nightly <run-id> <版番号>|--self-test" >&2; exit 2; }

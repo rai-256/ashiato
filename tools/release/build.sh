@@ -400,16 +400,24 @@ self_test() {
 self_test_vc_runtime() {
   local work crt bin fake got want dll
   work="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-vc-selftest.XXXXXX")"
-  trap 'rm -rf "$work"' RETURN
+  # die（exit）で抜けても置き場を残さない（RETURN の trap は exit で走らない。code.md R6）
+  trap "rm -rf $(printf '%q' "$work")" EXIT
   crt="$work/crt"; bin="$work/bin"; fake="$work/pgsql"
   mkdir -p "$crt" "$bin" "$fake/LICENSES"
-  for dll in vcruntime140.dll vcruntime140_1.dll msvcp140.dll; do : >"$crt/$dll"; done
+  # Q4 で決めた 3 つは並びから抜けない（並びに足すのは docs/release.md の手順のとおり自由。code.md R8）
+  for dll in vcruntime140.dll vcruntime140_1.dll msvcp140.dll; do
+    [[ " ${vc_runtime_dlls[*]} " == *" $dll "* ]] || die "VC ランタイムを写していない: $dll（vc_runtime_dlls に無い）"
+  done
+  # 偽の置き場と期待する files: の行は並びから作る（並びに足しても自己試験が古い 3 つに縛られない。code.md R8）
+  for dll in "${vc_runtime_dlls[@]}"; do : >"$crt/$dll"; done
   : >"$fake/LICENSES/postgresql-legalnotice.html"
   ASHIATO_VC_CRT_DIR="$crt" bundle_vc_runtime "$bin"
-  for dll in vcruntime140.dll vcruntime140_1.dll msvcp140.dll; do
+  want='files: '
+  for dll in "${vc_runtime_dlls[@]}"; do
     [[ -f "$bin/$dll" ]] || die "VC ランタイムを写していない: $dll"
+    [[ "$want" == 'files: ' ]] || want+=', '
+    want+="pgsql\\bin\\$dll"
   done
-  want='files: pgsql\bin\vcruntime140.dll, pgsql\bin\vcruntime140_1.dll, pgsql\bin\msvcp140.dll'
   got="$(windows_notices "$fake" | grep '^files: ')"
   [[ "$got" == "$want" ]] || die "files: の行が違う: $got"
   rm "$crt/vcruntime140_1.dll"; rm -f "$bin"/*.dll
@@ -421,6 +429,8 @@ self_test_vc_runtime() {
 
 if [[ "${1:-}" == --self-test ]]; then self_test; exit 0; fi
 if [[ "${1:-}" == --self-test-vc-runtime ]]; then self_test_vc_runtime; exit 0; fi
+# 同梱する VC ランタイムの名前を 1 行 1 つで出す（check-artifacts.sh・draft.sh が並びを写さずに読む。code.md R8）
+if [[ "${1:-}" == --print-vc-runtime-dlls ]]; then printf '%s\n' "${vc_runtime_dlls[@]}"; exit 0; fi
 [[ $# == 2 ]] || usage
 # 組み立てが途中で落ちても、画面の写しの一時の置き場を残さない（/code-review R37）
 trap 'cleanup_license_bundle; cleanup_build_tmp' EXIT

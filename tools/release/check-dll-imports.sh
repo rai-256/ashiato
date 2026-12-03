@@ -22,9 +22,12 @@ check_zip() {
   local zip="$1" sysfile="$here/windows-system-dlls.txt"
   local exc="${ASHIATO_DLL_IMPORT_EXCEPTIONS:-$here/dll-import-exceptions.txt}"
   [ -f "$zip" ] || { echo "NG: zip が無い: $zip" >&2; return 1; }
-  objdump -i 2>/dev/null | grep -q 'pei-x86-64' || { echo "NG: objdump が Windows の PE を読めない（pei-x86-64 が無い）" >&2; return 1; }
+  # 出力は変数に取ってから見る（grep -q が先に抜けて objdump が SIGPIPE で落ち、pipefail で誤って落ちるのを避ける。code.md R10）
+  local targets; targets="$(objdump -i 2>/dev/null || true)"
+  grep -q 'pei-x86-64' <<<"$targets" || { echo "NG: objdump が Windows の PE を読めない（pei-x86-64 が無い）" >&2; return 1; }
   local work; work="$(mktemp -d "${TMPDIR:-/tmp}/dllimports.XXXXXX")"
-  trap 'rm -rf "$work"' RETURN
+  # set -e で抜けても置き場を残さない（RETURN の trap は exit で走らない。code.md R6）
+  trap "rm -rf $(printf '%q' "$work")" EXIT
   unzip -q "$zip" -d "$work/x" || { echo "NG: zip を展開できない: $zip" >&2; return 1; }
 
   declare -A orig=() have=() imports=() sys=()
@@ -45,8 +48,13 @@ check_zip() {
   while IFS= read -r lp; do
     [ -n "$lp" ] || continue
     f="${orig[$lp]}"
-    if ! out="$(objdump -p "$work/x/$f" 2>/dev/null)"; then
+    # objdump は ELF なども rc=0 で読むので、形式が PE（pei-）であることまで見る（code.md R3）
+    if ! out="$(objdump -p "$work/x/$f" 2>/dev/null)" || [[ "$(sed -n 's/.*[[:space:]]file format //p' <<<"$out" | head -n 1)" != pei-* ]]; then
       echo "NG: $f: PE として読めない" >&2; ng=1; imports["$lp"]=""; continue
+    fi
+    # objdump -p は遅延読み込みの DLL を DLL Name: に出さない。名前を読めないまま通さず落とす（code.md R2）
+    if [[ "$(awk '$1 == "Entry" && $2 == "d" { print $3 }' <<<"$out")" =~ [1-9a-fA-F] ]]; then
+      echo "NG: $f: 遅延読み込みの表を持つ（この検査は遅延読み込みの DLL の名前を読めない）" >&2; ng=1
     fi
     imports["$lp"]="$(sed -n 's/^[[:space:]]*DLL Name: *//p' <<<"$out" | tr -d '\r' | tr 'A-Z' 'a-z' | sort -u | tr '\n' ' ')"
     d="$(visible_dir "$lp")"
@@ -54,7 +62,7 @@ check_zip() {
     for dll in $(sed -n 's/^[[:space:]]*DLL Name: *//p' <<<"$out" | tr -d '\r' | sort -u); do
       name="${dll,,}"
       [[ -n "${have["$d/$name"]:-}" || -n "${sys[$name]:-}" || "$name" == api-ms-win-* ]] && continue
-      if [ -f "$exc" ] && awk -F'\t' -v p="$lp" -v n="$name" '/^#/||NF<2{next} tolower($1)==p && tolower($2)==n {f=1} END{exit !f}' "$exc"; then continue; fi
+      if [ -f "$exc" ] && awk -F'\t' -v p="$lp" -v n="$name" '{sub(/\r$/, "")} /^#/||NF<2{next} p ~ /^pgsql\/lib\// && tolower($1)==p && tolower($2)==n {f=1} END{exit !f}' "$exc"; then continue; fi
       echo "NG: $f: $dll が読む側から見える置き場にも Windows の一覧にも無い" >&2; ng=1
     done
   done <<<"$sorted"
@@ -64,11 +72,17 @@ check_zip() {
     echo "NG: ${orig[pgsql/bin/postgres.exe]}: 読み込みが 1 つも取れない" >&2; ng=1
   fi
 
-  # 古くなった例外（zip にその場所のファイルがあるときだけ見る）
+  # 古くなった例外（zip にその場所のファイルがあるときだけ見る）。行末の CR は落とす（Windows で保存した表。code.md R11）
   if [ -f "$exc" ]; then
     local place edll
     while IFS=$'\t' read -r place edll _; do
+      place="${place%$'\r'}"; edll="${edll%$'\r'}"
       [[ -z "$place" || "$place" == \#* || -z "$edll" ]] && continue
+      # 例外は pgsql/lib の下（使わない言語の拡張・拡張を作るときの試験の道具）に限る。
+      # pgsql/bin や根の行を足すと、今回の VC ランタイムの欠けのような本物の欠けを黙って通す（code.md R4）
+      if [[ "${place,,}" != pgsql/lib/* ]]; then
+        echo "NG: 例外の表の行は pgsql/lib の下に限る: $place $edll" >&2; ng=1; continue
+      fi
       lp="${place,,}"; name="${edll,,}"
       [ -n "${orig[$lp]:-}" ] || continue
       d="$(visible_dir "$lp")"
@@ -83,7 +97,8 @@ check_zip() {
 self_test() {
   command -v objdump >/dev/null || { echo "NG: objdump が無い" >&2; return 1; }
   local pe="$here/fake-pe.py" work; work="$(mktemp -d "${TMPDIR:-/tmp}/dllimpst.XXXXXX")"
-  trap 'rm -rf "$work"' RETURN
+  # 落ちて exit しても置き場を残さない（code.md R6）
+  trap "rm -rf $(printf '%q' "$work")" EXIT
   local rc out
   # 偽の zip を組む。引数: 名前。stage は $work/<名前>/z（design D6 の表）。
   mk() { # <stage> : D6 の表のとおりの偽の zip の中身を作る
@@ -132,6 +147,13 @@ self_test() {
   echo "== Scenario: PE として読めない exe か dll があれば落ちる"
   mk "$s"; : >"$s/pgsql/bin/empty.dll"; zipit "$s" "$z"; run "$me" "$z"; expect_fail
   shows "pgsql/bin/empty.dll"
+  # PE でない形式（ELF）を objdump は rc=0 で読む。形式まで見て落とす（code.md R3）
+  mk "$s"; cp "$(type -P true)" "$s/pgsql/bin/elf.dll"; cp "$(type -P true)" "$s/ashiato-server.exe"
+  zipit "$s" "$z"; run "$me" "$z"; expect_fail
+  shows "pgsql/bin/elf.dll: PE として読めない" "ashiato-server.exe: PE として読めない"
+  # 遅延読み込みの表の名前は objdump -p が出さない。読めないものとして落とす（code.md R2）
+  mk "$s"; python3 "$pe" "$s/pgsql/bin/delayed.dll" dll --delay KERNEL32.dll; zipit "$s" "$z"; run "$me" "$z"; expect_fail
+  shows "pgsql/bin/delayed.dll" "遅延読み込み"
 
   echo "== Scenario: objdump が PE を読めなければ、検査は飛ばさずに落ちる"
   mk "$s"; zipit "$s" "$z"
@@ -149,6 +171,15 @@ self_test() {
   mk "$s"; python3 "$pe" "$s/pgsql/lib/plfake.dll" dll fakelang.dll; python3 "$pe" "$s/pgsql/lib/other.dll" dll fakelang.dll
   zipit "$s" "$z"; ASHIATO_DLL_IMPORT_EXCEPTIONS="$work/exc.txt" run "$me" "$z"; expect_fail
   shows "pgsql/lib/other.dll"; hides "pgsql/lib/plfake.dll"
+  # pgsql/lib の外の行で VC ランタイムの欠けを隠せない（code.md R4）
+  printf 'pgsql/bin/msvcp140.dll\tVCRUNTIME140_1.dll\t隠す\n' >"$work/exc-vc.txt"
+  mk "$s"; rm "$s/pgsql/bin/vcruntime140_1.dll"; zipit "$s" "$z"
+  ASHIATO_DLL_IMPORT_EXCEPTIONS="$work/exc-vc.txt" run "$me" "$z"; expect_fail
+  shows "pgsql/lib の下に限る" "pgsql/bin/msvcp140.dll: VCRUNTIME140_1.dll"
+  # Windows で保存した表（CRLF）でも組で効く（code.md R11）
+  printf '# 試験用\r\npgsql/lib/plfake.dll\tfakelang.dll\r\n' >"$work/exc-crlf.txt"
+  mk "$s"; python3 "$pe" "$s/pgsql/lib/plfake.dll" dll fakelang.dll
+  zipit "$s" "$z"; ASHIATO_DLL_IMPORT_EXCEPTIONS="$work/exc-crlf.txt" run "$me" "$z"; expect_pass
 
   echo "== Scenario: 例外が要らなくなった拡張があれば落ちる"
   mk "$s"; python3 "$pe" "$s/pgsql/lib/plfake.dll" dll fakelang.dll; python3 "$pe" "$s/pgsql/bin/fakelang.dll" dll KERNEL32.dll
