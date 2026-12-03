@@ -362,6 +362,25 @@ pub async fn satellites_delete(
     .execute(&mut *tx)
     .await
     .map_err(|e| internal("satellite.remove", e))?;
+    // 生きた承認は `removed` で取り消し、生きた宣言は `removed` で外す（行は消さない。D4）
+    sqlx::query(
+        "UPDATE core.satellite_approval SET revoked_at = $2, revoked_reason = 'removed'
+          WHERE satellite_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(id)
+    .bind(now)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| internal("satellite.remove", e))?;
+    sqlx::query(
+        "UPDATE core.satellite_declaration SET withdrawn_at = $2, withdrawn_reason = 'removed'
+          WHERE satellite_id = $1 AND withdrawn_at IS NULL",
+    )
+    .bind(id)
+    .bind(now)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| internal("satellite.remove", e))?;
     tx.commit()
         .await
         .map_err(|e| internal("satellite.remove", e))?;

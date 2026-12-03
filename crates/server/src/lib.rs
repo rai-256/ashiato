@@ -270,6 +270,9 @@ mod st38_issue_tests;
 /// マイアクティビティの製品名で種類を入れる（ST38 / design D3）。
 #[cfg(test)]
 mod st38_myactivity_tests;
+/// 宣言の増減と承認待ち・衛星を外すと取り消す・行の持ち方（ST38 / design D4・D18・D21）。
+#[cfg(test)]
+mod st38_pending_tests;
 /// 種類を選び直す口（ST38 / design D13・D14・D19・D20）。
 #[cfg(test)]
 mod st38_reassign_tests;
