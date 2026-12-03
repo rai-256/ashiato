@@ -209,6 +209,14 @@ const EVENT_COLUMNS: &[(&str, &str)] = &[
         "contract_version",
         "収集アプリが記録を積んだ時の送信契約の版（スキーマ版とは別の番号。収集アプリ以外が書いた記録は空）",
     ),
+    (
+        "withheld_at",
+        "どの衛星にも出さない印を付けた時刻（UTC。印が無ければ空）",
+    ),
+    (
+        "withheld_by",
+        "印の付き方（user: 1 件で付けた / user:span: 滞在の印で付いた。印が無ければ空）",
+    ),
     ("unit_system", "単位系"),
     ("crs", "座標系"),
     ("sensitivity", "感度（大きいほど厳しい）"),
@@ -258,6 +266,14 @@ const EVENT_VERSION_COLUMNS: &[(&str, &str)] = &[
     (
         "contract_version",
         "収集アプリが記録を積んだ時の送信契約の版（スキーマ版とは別の番号。収集アプリ以外が書いた記録は空）",
+    ),
+    (
+        "withheld_at",
+        "どの衛星にも出さない印を付けた時刻（UTC。印が無ければ空）",
+    ),
+    (
+        "withheld_by",
+        "印の付き方（user: 1 件で付けた / user:span: 滞在の印で付いた。印が無ければ空）",
     ),
     ("unit_system", "単位系"),
     ("crs", "座標系"),
@@ -620,6 +636,18 @@ pub const CATALOG: &[(&str, Class)] = &[
         "outage_ledger",
         Class::Exclude {
             reason: "収集の途切れの判定と通知の台帳（稼働の信号からの導出）",
+        },
+    ),
+    (
+        "withhold_ledger",
+        Class::Exclude {
+            reason: "出さない印の台帳（印の付け外しの経緯。内部の記録）",
+        },
+    ),
+    (
+        "withhold_span",
+        Class::Exclude {
+            reason: "出さない印の台帳（滞在の印の時間帯。内部の記録）",
         },
     ),
     (

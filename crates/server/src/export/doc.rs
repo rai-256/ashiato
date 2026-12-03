@@ -13,6 +13,7 @@ use super::{Class, CATALOG, COLLECTOR_VERSION_CHANGES_FILE, UPDATE_HISTORY_FILE}
 pub const FOLD_RULE: &str = "core.event_folded と同じ規則で読む。user_id・logical_source・content_hash が同じ行を 1 件とみなし、\
 時刻はいちばん早い event_time、原文（raw）・内容（payload）・由来（origin）は ingest_time, id の順で最初の行、\
 感度（sensitivity）はいちばん厳しい（大きい）値、外部の識別子（external_id）は全部を並べて持つ。\
+出さない印の時刻（withheld_at）は、畳んだ行のどれかに印があれば印ありとして、いちばん早い時刻を持つ。\
 この書き出しはこの規則を適用せず、内容が同じ行も畳まずにそのまま出している。";
 
 /// 書いたファイル 1 つの実績。`rows` は書いた行を数えた値（数え直しではない）。

@@ -298,6 +298,9 @@ pub mod web_assets;
 pub mod web_session;
 #[cfg(test)]
 mod web_session_tests;
+/// 出さない印の移行（ST24 / design D1・D2・D11・D16・D24・D26）。
+#[cfg(test)]
+mod withhold_tests;
 
 use coverage::DAY_TZ;
 use ingest::{content_hash, IngestRequest};
