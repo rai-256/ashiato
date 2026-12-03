@@ -2092,6 +2092,14 @@ async fn ingest_request(
             .map_err(|e| internal_at("ingest.settle_arrival", e))?;
     }
 
+    // 有効な印の時間帯か、印を持つ滞在の時間に入る位置の記録は、保存と同じまとまりで印を持つ（ST24 / design D20（仮）・D29（仮））。
+    // 作り直しの成否に依らない。応答は変えない。
+    if row.is_some() {
+        withhold::mark_ingested(&mut tx, &req)
+            .await
+            .map_err(|e| internal_at("ingest.withhold_span", e))?;
+    }
+
     // 印のある紐づけ先に書いた気分の記録は、保存と同じまとまりで印を持つ（ST24 / design D30（仮））。応答は変えない。
     if let (Some(f), Some(_)) = (&feeling, &row) {
         withhold::inherit_feeling_mark(&mut tx, req.user_id, req.id, &f.target)
@@ -5100,6 +5108,7 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         withhold::WithholdResponse,
         withhold::ReleaseRequest,
         withhold::ReleaseResponse,
+        withhold::WithheldByStay,
         ErasedCounts,
         RestoreRequest,
         RestoreResponse,

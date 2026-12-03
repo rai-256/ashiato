@@ -713,6 +713,8 @@ pub(crate) async fn rebuild_day_in(
     day: NaiveDate,
 ) -> anyhow::Result<DayOutcome> {
     lock(tx, user).await?;
+    // 印の付け外しの錠。**滞在の行を書く前に取る**（印の付け外しは利用者の錠 → 行ロックの順。逆だと互いの行を待って deadlock する）
+    crate::withhold::lock_user(tx, user).await?;
     #[cfg(test)]
     if FAIL_REBUILD_IN.with(std::cell::Cell::get) {
         anyhow::bail!("試験が差し込んだ作り直しの失敗");
@@ -768,6 +770,8 @@ pub(crate) async fn rebuild_day_in(
         absorb(tx, user, &existing[*j], into.map(|i| ids[i]), c.id).await?;
         out.absorbed += 1;
     }
+    // 有効な時間帯に重なる滞在と、その時間の位置に印を付ける（ST24 / D19（仮））
+    crate::withhold::mark_rebuilt_stays(tx, user, &ids).await?;
     for (j, parent) in hidden {
         let (l, p) = (&existing[j], &existing[parent]);
         // `take_hidden_overlaps` は操作の識別子を持つ窓だけを選ぶ。崩れていたら黙って飛ばさず、作り直しごと巻き戻す
@@ -1084,6 +1088,15 @@ pub async fn mark_archive_arrivals(
         true,
     )
     .await?;
+    // 有効な時間帯か印を持つ滞在の時間に入る位置にも印を付ける（ST24 / D20（仮））。削除の印と同じまとまり
+    crate::withhold::mark_arrivals(
+        &mut tx,
+        user,
+        &sources,
+        (first - margin, last + margin),
+        None,
+    )
+    .await?;
     tx.commit().await
 }
 
@@ -1265,6 +1278,24 @@ struct LateCause {
     operation_id: Option<uuid::Uuid>,
 }
 
+/// 取り込んだ記録が位置（基準のソース ∪ 書庫の位置）か、位置の欄を持つ書庫の項目か。
+/// `settle_arrival`（消した時間帯）と `withhold::mark_ingested`（印の時間帯）が同じ判定を使う。
+pub(crate) async fn is_located_arrival(
+    tx: &mut Transaction<'_, Postgres>,
+    stored: &crate::IngestRequest,
+) -> sqlx::Result<bool> {
+    let source = stored.logical_source.as_str();
+    if is_item_source(source) {
+        return Ok(carries_location(&stored.raw));
+    }
+    let criteria = current_criteria(&mut **tx, stored.user_id)
+        .await?
+        .unwrap_or_else(Criteria::default_values);
+    Ok(with_archive_sources(&criteria.sources)
+        .iter()
+        .any(|s| s == source))
+}
+
 /// 取り込みで新しく入った記録 1 件を、記録を入れたトランザクションの中（commit の前）で片付ける（ST23 / design D8（仮））。
 ///
 /// 位置（基準のソース ∪ 書庫の位置）と、位置を持つ書庫の項目だけが対象で、それ以外は何もしない（錠も取らない）。
@@ -1276,17 +1307,7 @@ pub(crate) async fn settle_arrival(
     stored: &crate::IngestRequest,
 ) -> sqlx::Result<()> {
     let source = stored.logical_source.as_str();
-    let located = if is_item_source(source) {
-        carries_location(&stored.raw)
-    } else {
-        let criteria = current_criteria(&mut **tx, stored.user_id)
-            .await?
-            .unwrap_or_else(Criteria::default_values);
-        with_archive_sources(&criteria.sources)
-            .iter()
-            .any(|s| s == source)
-    };
-    if !located {
+    if !is_located_arrival(tx, stored).await? {
         return Ok(());
     }
     lock(tx, stored.user_id).await?;
