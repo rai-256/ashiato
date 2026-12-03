@@ -1,0 +1,21 @@
+{
+  "scenarios": [
+    {
+      "id": "ST38-web-approvals",
+      "story": "ST38",
+      "spec": "tools/recording/st38/st38-approvals.rec.ts",
+      "requires": [
+        "web/e2e/st38-approvals.spec.ts",
+        "tools/recording/st38/st38-approvals.rec.ts",
+        "web/e2e/global-setup.ts",
+        "web/src/SatelliteApprovals.tsx",
+        "web/src/ApprovalBand.tsx",
+        "web/src/SatellitesPanel.tsx"
+      ],
+      "note": "ST38（Web）: 衛星 3 つを登録し旅行メモが位置・滞在・場所を読む・場所を書くと宣言する → 日の画面に「衛星の承認待ち 4」の帯 → 押すと設定の「衛星と資格情報」の節 → 旅行メモの承認の欄（承認待ちが頭・場所は 2 つの切り替え・取り消しても写しは戻らない旨）→ 違うパスワードでは承認されない → 正しいパスワードで承認され、承認待ちと帯が減る → 見送る → 承認済みを押すと確認なしで取り消し → 宣言の届いていない家計簿 → ローカル AI の種類の中身 → 小節を Enter で畳むと見出しに承認待ちが残り、押すと開く → 幅 360 px・ダークで横に揺れない。アサーションは web/e2e/st38-approvals.spec.ts の写し。"
+    }
+  ],
+  "waive": {
+    "ST38": "画面のうち 2 つの流れは録画で撮らない。未分類の製品を位置などの種類へ選び直す流れは、未分類の論理ソースを DB に直に置く必要があり、録画の Playwright（Windows 側で web/ の写しだけを持つ）から録画の環境の DB へ届かない。パスワードを変えた後の資格情報の一覧は、録画のサーバが .env の開発の形で合言葉を画面から変えられない（ST59 と同じ事情）。どちらも web/e2e/st38-approvals.spec.ts（CI の e2e）が本物のブラウザで見る。waive は merge gate の判定だけに効き、上のシナリオは確認バッチで撮られる。"
+  }
+}

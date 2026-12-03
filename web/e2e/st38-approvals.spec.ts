@@ -65,11 +65,14 @@ async function must(method: "GET" | "POST" | "DELETE", path: string, body?: unkn
   return res.json;
 }
 
-/** 本体の DB へ 1 文を流す（`tools/stack.sh` と同じ環境で `docker compose exec`）。 */
+/**
+ * 本体の DB へ 1 文を流す（`tools/stack.sh` と同じ環境で `docker compose exec`）。
+ * `.env` は有るときだけ読む（stack.sh と同じ）—— CI の e2e には `.env` が無く、値は job の env で来る。
+ */
 function sql(statement: string): void {
   execFileSync(
     "bash",
-    ["-c", 'cd .. && set -a && . ./.env && set +a && . tools/ports.sh && docker compose exec -T db psql -q -v ON_ERROR_STOP=1 -U ashiato -d ashiato -c "$1"', "sql", statement],
+    ["-c", 'cd .. && if [ -f .env ]; then set -a; . ./.env; set +a; fi && . tools/ports.sh && docker compose exec -T db psql -q -v ON_ERROR_STOP=1 -U ashiato -d ashiato -c "$1"', "sql", statement],
     { encoding: "utf8" },
   );
 }
