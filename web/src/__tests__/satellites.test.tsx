@@ -26,6 +26,8 @@ const sat = (identifier: string, name: string, builtin: boolean, labels: string[
     issued_at: "2026-10-10T00:00:00Z",
     last_used_at: i === 0 ? null : "2026-10-21T07:40:00Z",
   })),
+  kinds: [],
+  declared: false,
 });
 
 let satellites: Satellite[];
@@ -115,9 +117,10 @@ describe("衛星と資格情報の節", () => {
     const form = screen.getByTestId("satellite-issue-form");
     expect(within(form).getByRole("heading").textContent).toContain("読書ログ");
     fireEvent.change(within(form).getByRole("textbox"), { target: { value: "タブレット" } });
+    fireEvent.change(within(form).getByLabelText(/パスワード/), { target: { value: "pw-for-test" } });
     fireEvent.click(within(form).getByRole("button", { name: "発行する" }));
     await waitFor(() => expect(screen.getByTestId("satellite-credential-value").textContent).toBe(VALUE));
-    expect(posts[0]).toEqual({ path: "/api/satellites/id-dev.example.booklog/credentials", body: { label: "タブレット" } });
+    expect(posts[0]).toEqual({ path: "/api/satellites/id-dev.example.booklog/credentials", body: { label: "タブレット", password: "pw-for-test" } });
     expect(setItem).not.toHaveBeenCalled();
     expect(localStorage.length + sessionStorage.length).toBe(0);
     expect(window.location.href).not.toContain("ashsat_");

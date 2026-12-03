@@ -57,8 +57,17 @@ async function register(name: string, identifier: string): Promise<Sat> {
   return (await must("POST", "/api/satellites", { name, identifier })) as Sat;
 }
 
+declare const process: { env: Record<string, string | undefined> };
+
+/** 発行は画面の合言葉を入れ直す（ST38 / D14）。 */
+const PASSWORD = (): string => {
+  const value = process.env.WEB_PASSWORD;
+  if (!value) throw new Error("WEB_PASSWORD が無い");
+  return value;
+};
+
 async function issue(sat: Sat, label: string): Promise<string> {
-  const out = (await must("POST", `/api/satellites/${sat.id}/credentials`, { label })) as { value: string };
+  const out = (await must("POST", `/api/satellites/${sat.id}/credentials`, { label, password: PASSWORD() })) as { value: string };
   return out.value;
 }
 
@@ -139,7 +148,8 @@ test("Scenario 9.2: 発行すると値が小節の中に 1 回だけ出て、閉
   await booklog.getByRole("button", { name: "資格情報を発行" }).click();
   const form = booklog.getByTestId("satellite-issue-form");
   await expect(form.getByRole("heading")).toContainText("読書ログ");
-  await form.getByRole("textbox").fill("携帯");
+  await form.getByLabel("資格情報の名前").fill("携帯");
+  await form.getByLabel("パスワード").fill(PASSWORD());
   await form.getByRole("button", { name: "発行する" }).click();
 
   const value = booklog.getByTestId("satellite-credential-value");
@@ -330,6 +340,7 @@ test.describe("360 px", () => {
     await page.getByTestId("satellite-register-form").getByRole("button", { name: "やめる" }).click();
 
     await booklog.getByRole("button", { name: "資格情報を発行" }).click();
+    await booklog.getByTestId("satellite-issue-form").getByLabel("パスワード").fill(PASSWORD());
     await booklog.getByTestId("satellite-issue-form").getByRole("button", { name: "発行する" }).click();
     await expect(booklog.getByTestId("satellite-credential-value")).toBeVisible();
     await check("発行した値", 3);

@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { dayLabel, momentLabel } from "./export";
+import { KindReassign } from "./KindReassign";
+import { listKinds, pendingCount, type Kind } from "./kinds";
 import { msg } from "./messages";
+import { SatelliteApprovals } from "./SatelliteApprovals";
 import {
   issueCredential,
   listSatellites,
+  reasonOf,
   registerSatellite,
   removeSatellite,
   revokeCredential,
@@ -29,13 +33,8 @@ type Open =
 
 const ring = { [FOCUS_ATTR]: "" };
 
-/** 断りの理由。資格情報の名前の長さは、衛星の名前と同じ種別（`name_invalid`）で返るので文脈で引き分ける。 */
-function reasonOf<T>(out: Outcome<T>, context: "issue" | "other"): string | null {
-  if (out.at === "ok") return null;
-  if (out.at === "unreachable") return m.unreachable;
-  if (out.kind === null) return m.actionFailed;
-  return context === "issue" && out.kind === "name_invalid" ? m.labelInvalid : m.refusal[out.kind];
-}
+/** 帯から来たとき（`#/settings/satellites`）の頭出し先の判定。 */
+const wantsSection = (): boolean => /^#\/settings\/satellites\/?$/.test(window.location.hash);
 
 /**
  * S-7 設定の「衛星と資格情報」の節（ST29 / design D12）。
@@ -47,6 +46,12 @@ export function SatellitesPanel({ colors: c }: { colors: SchemeColors }): React.
   const [list, setList] = useState<Load>({ at: "loading" });
   const [open, setOpen] = useState<Open | null>(null);
   const [label, setLabel] = useState("");
+  const [issuePassword, setIssuePassword] = useState("");
+  // 畳んだ小節の識別子。**React の state だけ**（どこにも保存しない。D22）
+  const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
+  const [registry, setRegistry] = useState<Kind[] | null>(null);
+  const [kindsFailed, setKindsFailed] = useState(false);
+  const sectionRef = useRef<HTMLElement>(null);
   const [name, setName] = useState("");
   const [identifier, setIdentifier] = useState("");
   const [reason, setReason] = useState<string | null>(null);
@@ -56,7 +61,7 @@ export function SatellitesPanel({ colors: c }: { colors: SchemeColors }): React.
 
   const reload = useCallback(async (): Promise<void> => {
     try {
-      setList({ at: "ok", value: await listSatellites() });
+      setList({ at: "ok", value: (await listSatellites()).satellites });
     } catch {
       // 読み直しの失敗では前の一覧を残す
       setList((prev) => (prev.at === "ok" ? prev : { at: "failed" }));
@@ -64,13 +69,36 @@ export function SatellitesPanel({ colors: c }: { colors: SchemeColors }): React.
     }
   }, []);
 
+  const reloadKinds = useCallback(async (): Promise<void> => {
+    try {
+      setRegistry(await listKinds());
+      setKindsFailed(false);
+    } catch {
+      setKindsFailed(true);
+    }
+  }, []);
+
   useEffect(() => {
     void reload();
-  }, [reload]);
+    void reloadKinds();
+  }, [reload, reloadKinds]);
+
+  // ほかの頁（帯）から来たら、この節を見える所へ出す。一覧が出てから（高さが決まってから）動かす
+  const ready = list.at === "ok";
+  useEffect(() => {
+    const go = (): void => {
+      if (ready && wantsSection()) sectionRef.current?.scrollIntoView?.({ block: "start" });
+    };
+    go();
+    window.addEventListener("hashchange", go);
+    return () => window.removeEventListener("hashchange", go);
+  }, [ready]);
+
 
   const begin = (next: Open): void => {
     setOpen(next);
     setLabel("");
+    setIssuePassword("");
     setName("");
     setIdentifier("");
     setReason(null);
@@ -94,7 +122,7 @@ export function SatellitesPanel({ colors: c }: { colors: SchemeColors }): React.
   };
 
   const issue = async (sat: Satellite): Promise<void> => {
-    const out = await run(issueCredential(sat.id, label.trim()), "issue");
+    const out = await run(issueCredential(sat.id, label.trim(), issuePassword), "issue");
     if (out.at === "ok") {
       begin({ kind: "reveal", satellite: sat.id, satelliteName: sat.name, label: out.value.label, value: out.value.value });
     }
@@ -140,8 +168,16 @@ export function SatellitesPanel({ colors: c }: { colors: SchemeColors }): React.
     </p>
   );
 
+  const fold = (id: string): void =>
+    setFolded((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+
   return (
-    <section data-testid="satellites-section" aria-labelledby="satellites-title" style={sectionStyle(c, c.surface1)}>
+    <>
+    <section ref={sectionRef} data-testid="satellites-section" aria-labelledby="satellites-title" style={sectionStyle(c, c.surface1)}>
       <h2 id="satellites-title" style={{ font: font(TYPE.body, 600), margin: "0 0 6px" }}>
         {m.sectionTitle}
       </h2>
@@ -156,16 +192,37 @@ export function SatellitesPanel({ colors: c }: { colors: SchemeColors }): React.
         </p>
       )}
 
-      {live.map((sat) => (
+      {live.map((sat) => {
+        const isFolded = folded.has(sat.id);
+        const pendingN = pendingCount(sat.kinds);
+        return (
         <article key={sat.id} data-testid="satellite" data-identifier={sat.identifier} aria-label={sat.name} style={sub}>
+          {/* 見出しがボタン。畳んでも見出しの「承認待ち N」は残す（D22） */}
           <h3 style={{ font: font(TYPE.body, 600), margin: 0, ...wrap }}>
-            {sat.name}
-            {sat.builtin && (
-              <span data-testid="satellite-builtin" style={{ ...controlStyle(c), marginLeft: 8, display: "inline-block" }}>
-                {m.builtin}
-              </span>
-            )}
+            <button
+              type="button"
+              data-testid="satellite-heading"
+              aria-expanded={!isFolded}
+              aria-controls={`satellite-body-${sat.id}`}
+              {...ring}
+              style={{ ...controlStyle(c), display: "flex", flexWrap: "wrap", alignItems: "center", gap: SPACE.targetGap, width: "100%", font: "inherit", textAlign: "left", background: "transparent", border: "none", padding: "4px 0", ...wrap }}
+              onClick={() => fold(sat.id)}
+            >
+              <span>{sat.name}</span>
+              {sat.builtin && (
+                <span data-testid="satellite-builtin" style={{ ...controlStyle(c), display: "inline-block" }}>
+                  {m.builtin}
+                </span>
+              )}
+              {pendingN > 0 && (
+                <span data-testid="satellite-pending" style={{ font: font(TYPE.caption, 600) }}>
+                  {m.approvals.pending(String(pendingN))}
+                </span>
+              )}
+            </button>
           </h3>
+          {/* 畳むのは隠すだけ。描画は外さない（発行した値・入れかけの確認を残す。D22） */}
+          <div id={`satellite-body-${sat.id}`} hidden={isFolded}>
           <p style={{ margin: "0 0 6px", font: font(TYPE.caption), color: tone(c.muted), ...wrap }}>{sat.identifier}</p>
 
           {sat.credentials.length === 0 && <p style={{ margin: "0 0 6px", font: font(TYPE.caption) }}>{m.noCredentials}</p>}
@@ -190,7 +247,9 @@ export function SatellitesPanel({ colors: c }: { colors: SchemeColors }): React.
             </div>
           ))}
 
-          <div style={row}>
+          <SatelliteApprovals satellite={sat} registry={registry} colors={c} busy={busy} onChanged={reload} />
+
+          <div style={{ ...row, marginTop: 8 }}>
             <button
               type="button"
               disabled={revealing || busy}
@@ -229,6 +288,17 @@ export function SatellitesPanel({ colors: c }: { colors: SchemeColors }): React.
               <label style={field}>
                 {m.issueLabel}
                 <input autoFocus value={label} onChange={(e) => setLabel(e.target.value)} {...ring} style={inputStyle(c)} />
+              </label>
+              <label style={field}>
+                {m.issuePassword}
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={issuePassword}
+                  onChange={(e) => setIssuePassword(e.target.value)}
+                  {...ring}
+                  style={inputStyle(c)}
+                />
               </label>
               {reason !== null && why}
               <div style={row}>
@@ -286,8 +356,10 @@ export function SatellitesPanel({ colors: c }: { colors: SchemeColors }): React.
               </div>
             </div>
           )}
+          </div>
         </article>
-      ))}
+        );
+      })}
 
       {list.at === "ok" && (
         <div style={{ ...row, marginTop: 4 }}>
@@ -349,5 +421,7 @@ export function SatellitesPanel({ colors: c }: { colors: SchemeColors }): React.
         </div>
       )}
     </section>
+    <KindReassign registry={registry} failed={kindsFailed} colors={c} onReassigned={reloadKinds} />
+    </>
   );
 }
