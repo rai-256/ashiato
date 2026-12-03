@@ -821,3 +821,20 @@ HEAD `2496bb2e3`。作業ツリーの `git status --porcelain` と `git diff` �
 - 提案: 申し送りのとおり「後から merge する側が合わせる」。CH28 の実装が先に main に入ったら、ST30 は足す exe を `tools/release/fake-pe.py` で作り（`VCRUNTIME140.dll`・`KERNEL32.dll` を読む形）、`pgsql.lock` の注記を CH28 の形に合わせる。ST30 が先なら ST30 では何もしない（CH28 が合わせる）。settle の時点の origin/main で判断する
 - 処置: rejected: ST30 で今変えるものが無い（指摘の提案どおり「ST30 が先なら ST30 では何もしない」の場合に当たる）。再現: settle の時点（2026-12-03）で `git fetch origin main && git ls-tree origin/main tools/release/ | grep -E "fake-pe|check-dll"` が 0 件で、CH28 の実装（読み込みの表の検査と偽の PE を作る道具）は main に無い。CH28 の側は `git show origin/main:openspec/changes/ch28-bundle-vcruntime140-1/design.md` の D11（118〜121 行）で「CH28 が後なら、pgsql.lock の注記を ST30 の形の上で直す」と自分で持っている。`docs/changes/CH28.md` はこの枝に無いので followup の先にできず、CH28 への新しい申し送りも要らない（決めたことは CH28 の design にある）。CH28 の実装が ST30 より先に main に入れば、グラフが head を main に追従させた後の CI の `check-artifacts.sh --self-test` が空の exe で落ち、merge gate がその CI を見るので、合わせないまま merge されることはない
 - 判定: ADDRESSED（re-review 7 @48fd14ba9b63595aed187a6022daa789a751cb58）
+
+## final review（56fffa8..c2a984c）
+
+見た: superpowers の code-reviewer（whole-branch。4 回目）。重点は 6870fbc 以降（R52〜R58 の処置 48fd14ba9）で、それより前は 1〜3 回目の final と re-review の判定に依る。一時の worktree（c2a984c14）で `cargo test -p ashiato-server --lib st30_`（255 passed・0 failed）、`cargo test -p ashiato-setup st30_setup_`（17 passed）、`cargo clippy -p ashiato-server -p ashiato-setup --all-targets -- -D warnings`、`cargo fmt --check` が通った。わざと壊して、`free_name` の `.part` の確かめを外すと `st30_run_unremovable_leftover_part_name_is_not_reused` が、R54 を旧い順に戻すと `st30_run_unrecorded_switch_to_full_puts_the_part_back` が落ちることを確かめた。`backup-roundtrip.sh`・`check-artifacts.sh --self-test`・`backup-install.sh --self-test`・Windows 向けの clippy・本物の Windows（`install-windows`）は走らせていない。R1〜R58 に、直っていないものは見つからなかった。
+申し送り `docs/handoff/ST30.md` は、3 回目の final（R58）の後に増えた項目が無い（origin/main 688a759c7 で 4 節。`fake-pe.py`・`check-dll-imports.sh` はまだ origin/main に無い）。
+
+## R59. R47・R52 の残り: `copy_database` の終わりの目録の確かめが、選んだ置き場の stat を tokio の worker で直に行う（Minor）
+- 成果物: crates/server/src/backup/run.rs
+- 根拠: run.rs:1623 の `Tool::Done if !db_manifest_path(part).is_file() => Tool::Failed` は `blocking` を通らない。`part` は選んだ置き場（外付けでありうる）の中。R47 の処置は「回の中で置き場に触る読み書きを `blocking` へ」。直前まで道具が同じドライブに書いていたので、ここで初めて応答が止まる窓は狭い
+- kind: technical
+- 提案: 判定を `blocking(move || path.is_file()).await.unwrap_or(false)` にする。直さないなら R47 の処置の範囲として design に残す
+
+## R60. D41 の「残る窓」の説明が、記録も名前の戻しも落ちた二重の失敗を書いていない（Minor。nit）
+- 成果物: openspec/changes/st30-daily-weekly-backup/design.md（D41）・crates/server/src/backup/run.rs
+- 根拠: run.rs:1203-1209 は `record_writing` が落ち、さらに名前を戻す rename も落ちると `*written = Some(full_part)` にして終える。このとき `writing.json` は無い `-incr.part` を指したままなので、次の回は `-full.part` を引き継がずに消し、原本を写し直す（データは失わず、写し直しの時間だけ）。D41 とコメントは「替えた直後にサーバが落ちた窓だけは残る」としか書いていない
+- kind: technical
+- 提案: D41（とコメント）に、二重の失敗のときも写し直しになることを一言足す
