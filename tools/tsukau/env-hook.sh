@@ -1670,7 +1670,9 @@ real_check_pc() {
 # up android → down を 3 回続けて、箱・網の切断・reverse の道・APK・片付けを見る。続けて席の口（phone.sh）を見る。落ちれば rc≠0
 real_check_android() {
   local work state evid up_pid i n ready rc=0 out box emu api links drc pids
-  work="$(mktemp -d "${TMPDIR:-/tmp}/ch21-tsukau-realphone.XXXXXX")"
+  # 橋のソケットの道は 108 字までなので、TMPDIR が長い（verify-run の置き場など）ときは /tmp の短い名前に置く。終わりに消す
+  local tmpbase="${TMPDIR:-/tmp}"; [ "${#tmpbase}" -le 40 ] || tmpbase=/tmp
+  work="$(mktemp -d "$tmpbase/ch21-rp.XXXXXX")"
   trap 'rm -rf "${work:?}"' RETURN
   REPO="$(cd "$HOOK_DIR/../.." && pwd)"
   ng() { echo "NG: $*" >&2; return 1; }
