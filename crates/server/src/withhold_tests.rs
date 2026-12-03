@@ -37,6 +37,16 @@ async fn apply_st24(pool: &PgPool) {
 
 /// 記録 1 件（印の列を持たない形で置く。移行の前後どちらでも通る）。
 async fn put_event(pool: &PgPool, source: &str, origin: &str, sensitivity: i16) -> Uuid {
+    put_event_for(pool, testdb::user(), source, origin, sensitivity).await
+}
+
+async fn put_event_for(
+    pool: &PgPool,
+    user: Uuid,
+    source: &str,
+    origin: &str,
+    sensitivity: i16,
+) -> Uuid {
     let id = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO core.event
@@ -46,7 +56,7 @@ async fn put_event(pool: &PgPool, source: &str, origin: &str, sensitivity: i16) 
                  540, 'Asia/Tokyo', 1, $5, $6, '{\"v\":1}', '{\"v\":1}'::jsonb)",
     )
     .bind(id)
-    .bind(testdb::user())
+    .bind(user)
     .bind(source)
     .bind(origin)
     .bind(sensitivity)
@@ -413,4 +423,483 @@ async fn st24_migration_views_read_the_parent_mark() {
             .await
             .unwrap();
     assert!(folded.is_some());
+}
+
+// ================================================================ Task 2: 1 件の印の付け外しの API
+
+mod api {
+    use super::{error_text, mark_of, put_event_for};
+    use crate::feelings_ingest_tests::{self as fi, write_day};
+    use crate::satellite_authn_tests::{body_string, login, random_password};
+    use crate::withhold;
+    use crate::{router, testdb, App};
+    use axum::body::Body;
+    use axum::http::{header, Method, Request, StatusCode};
+    use serde_json::{json, Value};
+    use tower::ServiceExt as _;
+    use uuid::Uuid;
+
+    pub(super) struct Ctx {
+        pub pool: sqlx::PgPool,
+        pub app: App,
+        pub cookie: String,
+        pub user: Uuid,
+    }
+
+    impl Ctx {
+        pub async fn new() -> Self {
+            let pool = testdb::pool().await;
+            let password = random_password();
+            let app = App::for_test(pool.clone(), fi::TOKEN).with_web_login(&password, 0);
+            let cookie = login(&app, &password).await;
+            Self {
+                pool,
+                app,
+                cookie,
+                user: testdb::user(),
+            }
+        }
+
+        async fn send(
+            &self,
+            uri: &str,
+            cookie: bool,
+            bearer: bool,
+            body: Value,
+        ) -> (StatusCode, String) {
+            let mut b = Request::builder()
+                .method(Method::POST)
+                .uri(uri)
+                .header(header::CONTENT_TYPE, "application/json");
+            if cookie {
+                b = b.header(
+                    header::COOKIE,
+                    format!("{}={}", crate::web_session::COOKIE_NAME, self.cookie),
+                );
+            }
+            if bearer {
+                b = b.header(header::AUTHORIZATION, format!("Bearer {}", fi::TOKEN));
+            }
+            let res = router(self.app.clone())
+                .oneshot(b.body(Body::from(body.to_string())).unwrap())
+                .await
+                .unwrap();
+            (res.status(), body_string(res).await)
+        }
+
+        /// 画面のログイン付きで印を付ける。
+        pub async fn withhold(&self, id: Uuid) -> (StatusCode, String) {
+            self.send("/records/withhold", true, false, json!({ "id": id }))
+                .await
+        }
+
+        pub async fn withhold_as(&self, id: Uuid, user: Uuid) -> (StatusCode, String) {
+            self.send(
+                "/records/withhold",
+                true,
+                false,
+                json!({ "id": id, "user_id": user }),
+            )
+            .await
+        }
+
+        /// 確認済みの指定を添えて外す。
+        pub async fn release(&self, id: Uuid) -> (StatusCode, String) {
+            self.send(
+                "/records/withhold/release",
+                true,
+                false,
+                json!({ "id": id, "confirmed": true }),
+            )
+            .await
+        }
+
+        pub async fn put(&self, source: &str, origin: &str) -> Uuid {
+            put_event_for(&self.pool, self.user, source, origin, 1).await
+        }
+
+        pub async fn ledger(&self, id: Uuid) -> Vec<(String, String)> {
+            sqlx::query_as(
+                "SELECT action, mark FROM core.withhold_ledger WHERE event_id = $1 ORDER BY seq",
+            )
+            .bind(id)
+            .fetch_all(&self.pool)
+            .await
+            .unwrap()
+        }
+    }
+
+    pub(super) fn count(body: &str, key: &str) -> i64 {
+        serde_json::from_str::<Value>(body).unwrap()[key]
+            .as_i64()
+            .unwrap()
+    }
+
+    // Scenario: 1 件に印を付けると印と時刻が残る
+    #[tokio::test]
+    async fn st24_api_withhold_keeps_mark_and_time() {
+        let c = Ctx::new().await;
+        let id = c.put("c02-window", "collected").await;
+        let (status, body) = c.withhold(id).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(count(&body, "withheld"), 1);
+        let (at, by) = mark_of(&c.pool, id).await;
+        assert!(at.is_some());
+        assert_eq!(by.as_deref(), Some("user"));
+    }
+
+    // Scenario: 主観の記録にも印を付けられる
+    #[tokio::test]
+    async fn st24_api_withhold_feeling() {
+        let c = Ctx::new().await;
+        let (id, r) = write_day(
+            &c.app,
+            c.user,
+            "2026-10-07",
+            "2026-10-07T21:30:05+09:00",
+            fi::valence(1),
+            Some("ひとこと"),
+        )
+        .await;
+        assert!(r.accepted, "{r:?}");
+        let before: Value = sqlx::query_scalar("SELECT payload FROM core.event WHERE id = $1")
+            .bind(id)
+            .fetch_one(&c.pool)
+            .await
+            .unwrap();
+        let (status, body) = c.withhold(id).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(count(&body, "withheld"), 1);
+        assert!(mark_of(&c.pool, id).await.0.is_some());
+        let after: Value = sqlx::query_scalar("SELECT payload FROM core.event WHERE id = $1")
+            .bind(id)
+            .fetch_one(&c.pool)
+            .await
+            .unwrap();
+        assert_eq!(before, after);
+    }
+
+    // Scenario: 個人属性の主張と場所の記録にも印を付けられる
+    #[tokio::test]
+    async fn st24_api_withhold_claim_and_place() {
+        let c = Ctx::new().await;
+        for source in ["s01-attribute", "s01-place"] {
+            let id = c.put(source, "authored").await;
+            let (status, body) = c.withhold(id).await;
+            assert_eq!(status, StatusCode::OK, "{source}: {body}");
+            assert_eq!(count(&body, "withheld"), 1, "{source}");
+            assert!(mark_of(&c.pool, id).await.0.is_some(), "{source}");
+        }
+    }
+
+    // Scenario: 二度目の印で付けた時刻は動かない
+    #[tokio::test]
+    async fn st24_api_second_withhold_keeps_the_time() {
+        let c = Ctx::new().await;
+        let id = c.put("c02-window", "collected").await;
+        c.withhold(id).await;
+        let first = mark_of(&c.pool, id).await;
+        let (status, body) = c.withhold(id).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(count(&body, "withheld"), 0);
+        assert_eq!(mark_of(&c.pool, id).await, first);
+        assert_eq!(c.ledger(id).await.len(), 1);
+    }
+
+    // Scenario: 消した記録にも印を付けられ、戻しても印が残る
+    #[tokio::test]
+    async fn st24_api_withhold_a_deleted_record_keeps_the_mark_after_restore() {
+        let c = Ctx::new().await;
+        let id = c.put("c02-window", "collected").await;
+        sqlx::query("UPDATE core.event SET deleted_at = now(), deleted_by = 'user' WHERE id = $1")
+            .bind(id)
+            .execute(&c.pool)
+            .await
+            .unwrap();
+        let (status, body) = c.withhold(id).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(count(&body, "withheld"), 1);
+        sqlx::query("UPDATE core.event SET deleted_at = NULL, deleted_by = NULL WHERE id = $1")
+            .bind(id)
+            .execute(&c.pool)
+            .await
+            .unwrap();
+        assert!(mark_of(&c.pool, id).await.0.is_some());
+    }
+
+    // Scenario: 知らない識別子には印を付けられない
+    #[tokio::test]
+    async fn st24_api_unknown_id_is_not_found() {
+        let c = Ctx::new().await;
+        let (status, _) = c.withhold(Uuid::new_v4()).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    // Scenario: 本文ごと消した記録には印を付けられない
+    #[tokio::test]
+    async fn st24_api_purged_record_is_not_found() {
+        let c = Ctx::new().await;
+        let id = c.put("s01-stay", "derived").await;
+        // 本文の消去は、同じまとまりに消去の台帳の行があるときだけ通る（ST23 の錠）
+        let mut tx = c.pool.begin().await.unwrap();
+        sqlx::query(
+            "INSERT INTO core.erasure_ledger (event_id, user_id, logical_source, scope, erased_by)
+             VALUES ($1, $2, 's01-stay', 'event', 'user')",
+        )
+        .bind(id)
+        .bind(c.user)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        sqlx::query(
+            "UPDATE core.event SET raw = '', payload = '{}'::jsonb,
+                    deleted_at = now(), deleted_by = 'user:purged' WHERE id = $1",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let (status, _) = c.withhold(id).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let at: Option<chrono::DateTime<chrono::Utc>> =
+            sqlx::query_scalar("SELECT withheld_at FROM core.event WHERE id = $1")
+                .bind(id)
+                .fetch_one(&c.pool)
+                .await
+                .unwrap();
+        assert_eq!(at, None);
+    }
+
+    // Scenario: 他の利用者の記録には印を付けられない
+    #[tokio::test]
+    async fn st24_api_other_users_record_is_not_found() {
+        let c = Ctx::new().await;
+        let id = c.put("c02-window", "collected").await;
+        let (status, _) = c.withhold_as(id, testdb::user()).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(mark_of(&c.pool, id).await.0, None);
+    }
+
+    // Scenario: ログインの無い印の求めは断られる
+    #[tokio::test]
+    async fn st24_api_withhold_without_login_is_unauthorized() {
+        let c = Ctx::new().await;
+        let id = c.put("c02-window", "collected").await;
+        let (status, _) = c
+            .send("/records/withhold", false, false, json!({ "id": id }))
+            .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(mark_of(&c.pool, id).await.0, None);
+    }
+
+    // Scenario: API の合言葉では印を付けられない
+    #[tokio::test]
+    async fn st24_api_withhold_with_api_token_is_forbidden() {
+        let c = Ctx::new().await;
+        let id = c.put("c02-window", "collected").await;
+        let (status, _) = c
+            .send("/records/withhold", false, true, json!({ "id": id }))
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(mark_of(&c.pool, id).await.0, None);
+    }
+
+    // Scenario: 確認済みの指定を添えると印が外れる
+    #[tokio::test]
+    async fn st24_api_release_with_confirmation_removes_the_mark() {
+        let c = Ctx::new().await;
+        let id = c.put("c02-window", "collected").await;
+        c.withhold(id).await;
+        let (status, body) = c.release(id).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(count(&body, "released"), 1);
+        assert_eq!(mark_of(&c.pool, id).await, (None, None));
+    }
+
+    // Scenario: 確認済みの指定の無い外す求めは断られる
+    #[tokio::test]
+    async fn st24_api_release_without_confirmation_is_refused() {
+        let c = Ctx::new().await;
+        let id = c.put("c02-window", "collected").await;
+        c.withhold(id).await;
+        for body in [json!({ "id": id }), json!({ "id": id, "confirmed": false })] {
+            let (status, text) = c.send("/records/withhold/release", true, false, body).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(text, "confirm_required");
+        }
+        assert!(mark_of(&c.pool, id).await.0.is_some());
+        assert_eq!(c.ledger(id).await.len(), 1);
+    }
+
+    // Scenario: 印の無い記録を外しても何も変わらない
+    #[tokio::test]
+    async fn st24_api_release_of_an_unmarked_record_changes_nothing() {
+        let c = Ctx::new().await;
+        let id = c.put("c02-window", "collected").await;
+        let (status, body) = c.release(id).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(count(&body, "released"), 0);
+        assert!(c.ledger(id).await.is_empty());
+    }
+
+    // Scenario: ログインの無い外す求めは断られる
+    #[tokio::test]
+    async fn st24_api_release_without_login_is_unauthorized() {
+        let c = Ctx::new().await;
+        let id = c.put("c02-window", "collected").await;
+        c.withhold(id).await;
+        let (status, _) = c
+            .send(
+                "/records/withhold/release",
+                false,
+                false,
+                json!({ "id": id, "confirmed": true }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert!(mark_of(&c.pool, id).await.0.is_some());
+    }
+
+    // Scenario: API の合言葉では印を外せない
+    #[tokio::test]
+    async fn st24_api_release_with_api_token_is_forbidden() {
+        let c = Ctx::new().await;
+        let id = c.put("c02-window", "collected").await;
+        c.withhold(id).await;
+        let (status, _) = c
+            .send(
+                "/records/withhold/release",
+                false,
+                true,
+                json!({ "id": id, "confirmed": true }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(mark_of(&c.pool, id).await.0.is_some());
+    }
+
+    // Scenario: 他の利用者の記録の印は外せない
+    #[tokio::test]
+    async fn st24_api_release_of_other_users_record_is_not_found() {
+        let c = Ctx::new().await;
+        let id = c.put("c02-window", "collected").await;
+        c.withhold(id).await;
+        let (status, _) = c
+            .send(
+                "/records/withhold/release",
+                true,
+                false,
+                json!({ "id": id, "user_id": testdb::user(), "confirmed": true }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(mark_of(&c.pool, id).await.0.is_some());
+    }
+
+    // Scenario: 付けると外すが台帳に残る
+    #[tokio::test]
+    async fn st24_api_ledger_keeps_withhold_then_release() {
+        let c = Ctx::new().await;
+        let id = c.put("c02-window", "collected").await;
+        c.withhold(id).await;
+        c.release(id).await;
+        assert_eq!(
+            c.ledger(id).await,
+            vec![
+                ("withhold".to_owned(), "user".to_owned()),
+                ("release".to_owned(), "user".to_owned())
+            ]
+        );
+    }
+
+    // Scenario: 台帳に書けないと印も付かない
+    #[tokio::test]
+    async fn st24_api_ledger_failure_leaves_no_mark() {
+        let c = Ctx::new().await;
+        let id = c.put("c02-window", "collected").await;
+        let err = withhold::withhold_with_action(&c.pool, id, None, "not-an-action")
+            .await
+            .expect_err("台帳の CHECK に反する操作名で通ってはいけない");
+        match err {
+            withhold::WithholdError::Database(e) => {
+                assert!(error_text(e).contains("withhold_ledger"));
+            }
+            other @ withhold::WithholdError::NotFound => panic!("{other:?}"),
+        }
+        assert_eq!(mark_of(&c.pool, id).await, (None, None));
+        assert!(c.ledger(id).await.is_empty());
+    }
+}
+
+// ================================================================ Task 2: 気分の印は紐づけ先ごと
+
+mod feeling {
+    use super::api::{count, Ctx};
+    use super::mark_of;
+    use crate::feelings_ingest_tests::{self as fi, write_day};
+
+    const BEFORE: &str = "2026-10-07T21:30:05+09:00";
+    const AFTER: &str = "2026-10-09T08:00:00+09:00";
+
+    async fn day(c: &Ctx, date: &str, written_at: &str) -> uuid::Uuid {
+        let (id, r) = write_day(&c.app, c.user, date, written_at, fi::valence(1), None).await;
+        assert!(r.accepted, "{r:?}");
+        id
+    }
+
+    // Scenario: その日の気分に印を付けると前と後と書き直した答えの全部が印を持つ
+    #[tokio::test]
+    async fn st24_feeling_withhold_marks_every_record_of_the_day() {
+        let c = Ctx::new().await;
+        let a = day(&c, "2026-10-07", BEFORE).await;
+        let b = day(&c, "2026-10-07", "2026-10-07T22:10:00+09:00").await;
+        let last = day(&c, "2026-10-07", AFTER).await;
+        let other = day(&c, "2026-10-06", "2026-10-06T21:00:00+09:00").await;
+        let (status, body) = c.withhold(last).await;
+        assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+        assert_eq!(count(&body, "withheld"), 1);
+        for id in [a, b, last] {
+            assert_eq!(
+                mark_of(&c.pool, id).await.1.as_deref(),
+                Some("user"),
+                "{id}"
+            );
+            assert_eq!(c.ledger(id).await.len(), 1, "{id}");
+        }
+        assert_eq!(mark_of(&c.pool, other).await, (None, None));
+    }
+
+    // Scenario: 印のある日に後から書いた気分も印を持つ
+    #[tokio::test]
+    async fn st24_feeling_later_write_on_a_withheld_day_is_marked() {
+        let c = Ctx::new().await;
+        let first = day(&c, "2026-10-07", BEFORE).await;
+        c.withhold(first).await;
+        let later = day(&c, "2026-10-07", "2026-10-07T23:00:00+09:00").await;
+        assert_eq!(mark_of(&c.pool, later).await.1.as_deref(), Some("user"));
+        assert_eq!(
+            c.ledger(later).await,
+            vec![("withhold".into(), "user".into())]
+        );
+    }
+
+    // Scenario: 気分の印を外すとその日の気分の全部の印が外れる
+    #[tokio::test]
+    async fn st24_feeling_release_clears_every_record_of_the_day() {
+        let c = Ctx::new().await;
+        let a = day(&c, "2026-10-07", BEFORE).await;
+        let b = day(&c, "2026-10-07", AFTER).await;
+        let other = day(&c, "2026-10-06", "2026-10-06T21:00:00+09:00").await;
+        c.withhold(b).await;
+        c.withhold(other).await;
+        let other_mark = mark_of(&c.pool, other).await;
+        let (status, body) = c.release(a).await;
+        assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+        assert_eq!(count(&body, "released"), 1);
+        for id in [a, b] {
+            assert_eq!(mark_of(&c.pool, id).await, (None, None), "{id}");
+        }
+        assert_eq!(mark_of(&c.pool, other).await, other_mark);
+    }
 }

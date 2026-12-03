@@ -1472,6 +1472,89 @@
         }
       }
     },
+    "/records/withhold": {
+      "post": {
+        "tags": [
+          "withhold"
+        ],
+        "summary": "記録 1 件に「衛星に出さない」の印を付ける。",
+        "operationId": "withhold_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithholdRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WithholdResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/records/withhold/release": {
+      "post": {
+        "tags": [
+          "withhold"
+        ],
+        "summary": "記録 1 件の「衛星に出さない」の印を外す。確認済みの指定（`confirmed: true`）が要る。",
+        "operationId": "release_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/satellites": {
       "get": {
         "tags": [
@@ -5641,6 +5724,43 @@
           }
         }
       },
+      "ReleaseRequest": {
+        "type": "object",
+        "description": "`POST /records/withhold/release` の本文。`confirmed: true` が無ければ 400 `confirm_required`。",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "confirmed": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "user_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReleaseResponse": {
+        "type": "object",
+        "required": [
+          "released"
+        ],
+        "properties": {
+          "released": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "ReminderDecision": {
         "type": "object",
         "description": "通知の判断に要るもの。**この 2 欄だけ**（主観の中身を返さない。design D9）。",
@@ -6460,6 +6580,40 @@
           },
           "password": {
             "type": "string"
+          }
+        }
+      },
+      "WithholdRequest": {
+        "type": "object",
+        "description": "`POST /records/withhold` の本文。利用者は記録の行から決め、添えられた値は照合だけに使う。",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "user_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WithholdResponse": {
+        "type": "object",
+        "required": [
+          "withheld"
+        ],
+        "properties": {
+          "withheld": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       }

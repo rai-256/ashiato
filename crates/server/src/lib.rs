@@ -298,7 +298,9 @@ pub mod web_assets;
 pub mod web_session;
 #[cfg(test)]
 mod web_session_tests;
-/// 出さない印の移行（ST24 / design D1・D2・D11・D16・D24・D26）。
+/// 記録 1 件の「衛星に出さない」の印の付け外し（ST24 / design D2・D6・D7・D16・D21・D22・D30）。
+pub mod withhold;
+/// 出さない印の移行と API の試験（ST24 / design D1・D2・D11・D16・D24・D26）。
 #[cfg(test)]
 mod withhold_tests;
 
@@ -2083,6 +2085,13 @@ async fn ingest_request(
         stay_store::settle_arrival(&mut tx, &req)
             .await
             .map_err(|e| internal_at("ingest.settle_arrival", e))?;
+    }
+
+    // 印のある紐づけ先に書いた気分の記録は、保存と同じまとまりで印を持つ（ST24 / design D30（仮））。応答は変えない。
+    if let (Some(f), Some(_)) = (&feeling, &row) {
+        withhold::inherit_feeling_mark(&mut tx, req.user_id, req.id, &f.target)
+            .await
+            .map_err(|e| internal_at("ingest.feeling_withhold", e))?;
     }
 
     // **門はここで落ちる**（design D4）。制約トリガは `DEFERRABLE INITIALLY DEFERRED` で、
@@ -4589,6 +4598,8 @@ fn api_router(app: App) -> Router {
         .route("/stays/detail", get(stays_detail_get))
         .route("/stays/erase", post(stays_erase))
         .route("/stays/restore", post(stays_restore))
+        .route("/records/withhold", post(withhold::withhold_post))
+        .route("/records/withhold/release", post(withhold::release_post))
         .route("/stays/purge", post(stays_purge))
         .route("/stays/purge/preview", get(stays_purge_preview_get))
         .route("/stays/rebuild", post(stays_rebuild))
@@ -5009,6 +5020,8 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         stays_detail_get,
         stays_erase,
         stays_restore,
+        withhold::withhold_post,
+        withhold::release_post,
         stays_purge,
         stays_purge_preview_get,
         stays_rebuild,
@@ -5078,6 +5091,10 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         RebuildResponse,
         EraseRequest,
         EraseResponse,
+        withhold::WithholdRequest,
+        withhold::WithholdResponse,
+        withhold::ReleaseRequest,
+        withhold::ReleaseResponse,
         ErasedCounts,
         RestoreRequest,
         RestoreResponse,
