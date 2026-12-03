@@ -1,1 +1,116 @@
 <!-- 処置の判定: re-review -->
+
+# ST24 code-verify（st24-withhold-from-satellites。HEAD df9c79ef6）
+
+## 申告と実測
+
+申告: 11/11（`- [x]` 1.1・2.1・2.2・3.1・4.1・5.1・6.1・7.1・8.1・9.1・10.1 の 11 項目すべて [x]）。検証コマンドは tasks.md の各項目の「検証:」のとおり。
+
+| 項目 | 検証コマンド（要旨） | 申告 | 実測（2026-12-04） |
+|---|---|---|---|
+| 1.1 | `cargo test st24_migration_`（≥8）/ check-migrations / check-immutable / `cargo test export`（≥30） | PASS | rc は一致。全体の試験 rc=0 に含まれる。`--list` は 11 本・207 本。check-migrations rc=0。check-immutable rc=0（ST24 の節は 8 行出る。`== ST24:` が 2 行・`== Scenario:` が 6 行） |
+| 2.1 | `cargo test st24_api_`（≥18）/ check-openapi | PASS | rc は一致。18 本。check-openapi rc=0 |
+| 2.2 | `cargo test st24_feeling_`（≥3）/ `feelings`（≥10） | PASS | rc は一致。4 本・122 本。滞在の気分は試験の外にある → R2 |
+| 3.1 | `cargo test st24_stay_`（≥7）/ `deletion`（≥20） | PASS | rc は一致。8 本・34 本 |
+| 4.1 | `cargo test st24_span_`（≥17）/ `stay`（≥20） | PASS | rc は一致。17 本・238 本。409 の Scenario は HTTP を見ていない → R1 |
+| 5.1 | `cargo test st24_lock_`（≥6）/ check-immutable | PASS | rc は一致。6 本。check-immutable rc=0 |
+| 6.1 | `cargo test st24_view_`（≥4）/ `export_readme_fold_rule`（≥1） | PASS | rc は一致。4 本・1 本 |
+| 7.1 | `cargo test st24_read_`（≥6）/ `export` / check-openapi / tsc | PASS | rc は一致。6 本。tsc rc=0 |
+| 8.1 | e2e `st24-withhold day-erase st23-purge day-stays` / tsc+vitest / D10 の grep | PASS | rc は一致。e2e は 8.1 と 9.1 の 6 ファイルをまとめて 1 回走らせ、70 passed・rc=0。vitest 528 passed。grep rc=0 |
+| 9.1 | e2e `st24-withhold day-timeline day-feeling` / tsc+vitest | PASS | rc は一致（上と同じ 1 回の実行）。滞在の気分の外す確認 → R2、離席などの行に操作が無い → R3、1 件のボタンの 24 px → R5 |
+| 10.1 | check_scenarios / `cargo test -p ashiato-server` 全体 + `st24_`（≥69）/ clippy / check-migrations | PASS | rc は一致。check_scenarios rc=0（`scenarios: OK`）。全体の試験 rc=0（lib 2147 passed・server_startup 53 passed、`st24_` 75 本）。clippy rc=0。check-migrations rc=0 |
+
+注:
+- 全体の試験の 1 回目は rc=101 だった（`server_startup` の `st48_server_starts_with_fingerprint_warning`・`st51_bin_migrate_backup_failed_row` が `PoolTimedOut`）。私が複製で書き換え禁止の検査を同時に走らせ、DB の負荷が重なった回だった。`--test server_startup` だけを走らせ直すと 53 passed・rc=0。全体を単独で走らせ直しても rc=0（`.superpowers/sdd/logs/20261204-054616-ct.log`）。ST24 の不具合とはみなさない
+- 8.1・9.1 の e2e の証跡（evidence.jsonl 06:16Z・06:37Z）は、Task 10 の直し（63a689246。commit は 2026-12-03T06:52:11Z）より前に取ったもの。今の HEAD で走らせ直して 70 passed
+- 既にある移行 2 本（`202609120943_version_and_ledger.sql`・`202610300030_contract_version.sql`）に「印の列をもう持っているビューは作り直さない」守りを足している。`git ls-remote --tags origin 'v*'` は rc=0 で出力 0 行、手元にも `v*` のタグは無い。`tools/check-released-migrations.sh` は「配った印が 0 個」で rc=0。前例（ST50 の注記「配った印より前の版なので直してよい。ST48 Q1」）と同じ扱いなので、指摘にしない
+
+## 手 1: 固定値の再計算
+
+手 1: 該当なし（確かめた範囲: 差分のコード・試験・移行を `[0-9a-f]{32}|sha256|md5|hash_is|pinned` で grep した。実装の出力を写したハッシュや固定値の期待は無い。`sha256` は写真の原本の鍵として使う列名と JSON の鍵だけで、`media.rs:543,608,655` の `payload->>'sha256'` と同じ鍵を試験も使う）
+
+## 手 2: ガードをわざと壊す
+
+| 壊したもの | 実行 | 結果 |
+|---|---|---|
+| `migrations/202612030900_withhold_mark.sql` の台帳のトリガに `IF TG_OP = 'UPDATE' THEN RETURN NEW` を足す。時間帯のトリガから `AND OLD.released_at IS NULL` を消す（`git worktree add` で作った複製で。`env-init.sh` で別のポートと subnet を割り当てた） | `tools/check-immutable.sh` | rc=1。`NG owner から書き換えられた: UPDATE core.withhold_ledger …`・`NG 拒まれたのに印の台帳が変わっている`・`NG owner/app から書き換えられた: UPDATE core.withhold_span SET released_at = now()`。落ちた |
+| M1 `withhold.rs` `release_post` の `if !req.confirmed` を `if false && …` にする | `cargo test -p ashiato-server st24_` | rc=101。`st24_api_release_without_confirmation_is_refused` が落ちた |
+| M2 `web_session_only` の `Caller::WebSession => Ok(())` を `_ => Ok(())` にする | 同上 | rc=0。ただし router を通す `st24_api_*_with_api_token_is_forbidden` は 403 のまま通った。呼び出し元は 3 種類だけ（`web_session.rs:52-60` の `Caller`: WebSession・ApiToken・Satellite）。API の合言葉は `collector_scope.rs:6-24` の許可の一覧で先に 403 になり、衛星の資格情報は `lib.rs:1034-1036` の `authorize` が 403 を返す。つまりこの腕は二重の守りで、振る舞いは守られている。指摘にしない |
+| M3 `mark_ingested` を常に何もしない形にする | 同上 | rc=101。`st24_span_arrival_*` など 4 本が落ちた |
+| M4 `inherit_feeling_mark` を常に `Ok(false)` にする | 同上 | rc=101。`st24_feeling_later_write_on_a_withheld_day_is_marked` が落ちた |
+| M5 `mark_rebuilt_stays` を常に何もしない形にする | 同上 | rc=101。`st24_span_split_stays_both_keep_the_mark` など 3 本が落ちた |
+| M6 `stay_store.rs:1095` の書庫の `mark_arrivals` の範囲を空にする | 同上 | rc=101。`st24_span_archive_arrival_inside_the_span_is_marked` が落ちた |
+| M7 `release_post` の 409 を 500 にする（本文の `WithheldByStay` はそのまま） | 同上 | **rc=0。75 本すべて緑のまま**（→ R1） |
+| M8 `RecordMarks.tsx` の時刻順の 1 件のボタン（`record-withhold-button`）を 8×8 px にする | e2e `st24-withhold day-timeline day-feeling`（`WEB_PORT=5248`）・vitest | **e2e は 52 passed・rc=0、vitest は 528 passed のまま**（→ R5） |
+
+M1〜M8 は作業ツリーで 1 つずつ壊し、試験の後に `git checkout` で戻した。毎回 `git status --porcelain` と `git diff` が、この `code.md` の変更以外は空に戻ったことを確かめた。M0（壊さない状態）は 75 passed・rc=0。
+（1 回目の M1〜M6 は、私が DB を既定のポート 55432 で立て直していたため、どの変異でも同じ接続失敗で落ちた。これは無効として捨て、`tools/db.sh` で正しいポートに立て直してから全部を走らせ直した。M8 の 1 回目も、既定の 5180 を別の作業場所のサーバが使っていてログインが 401 になったので、`WEB_PORT` を変えて走らせ直した。上の表は走らせ直した結果）
+
+## 手 3: Scenario と test の突き合わせ
+
+`python3 scripts/check_scenarios.py . st24-withhold-from-satellites` は rc=0（`scenarios: OK`。全体の 3407 件のうち担保ありは 3406 件。人間の確認待ちの 1 件は device-collection のもので、ST24 のものではない）。
+`[warn] spec に無い Scenario を指す印: $scenario（tools/check-immutable.d/202612030900_st24-withhold.sh）` が出る。これは関数の中の `echo "== Scenario: $scenario"` を印として読んだもの。この 4 本の名前には Rust の `st24_lock_` にも印があるので、担保は欠けていない。
+
+抜き取って中身を読んだもの:
+- `滞在の印の範囲は滞在を消す範囲と同じ`（withhold_tests.rs:1230）: 印の集合と、消した集合が等しいことを、本物の `deletion::erase` を通して比べている。主張どおり
+- `印の台帳は書き出しに入らない` と `印のある記録も書き出しに出て、印の列を持つ`: 本物の書き出しの zip の `manifest.json`・`README.txt`・`events.jsonl` を読んでいる。主張どおり
+- 404・401・403・400 の API の Scenario: `router(...).oneshot` を通している（withhold_tests.rs:644-668）。主張どおり
+- `滞在の印で付いた位置は 1 件では外せない`: 関数の戻り値だけを見ていて、HTTP の 409 と応答の本文を見ていない → R1
+- e2e: `全件が滞在の印ならまとめのボタンを出さない`（spec.ts:601 で `fold-withhold` が 0 個）と、滞在のボタンの 24 px（spec.ts:115-116）には assert がある
+
+## 手 4: 本人の決定が test で固定されているか
+
+`web/e2e/st24-withhold.spec.ts` で文言を grep した件数: 「この滞在とその時間の位置の印を外しますか。」1・「この 1 件の印を外しますか。」2・「この日の気分の印を外しますか。」1・「件の印を外しますか」4・「出さない（滞在の印）」4・「まとめて衛星に出さない」5・「衛星に出さないを外す」13・「やめる」9。どれも定数を import せず、文字そのもので比べている。
+- **「この滞在の気分の印を外しますか。」だけは 0 件**（→ R2）
+- **Q3 の「操作対象は 24×24px 以上」**: 測っているのは滞在のボタン（spec.ts:111-117）だけ。`day-timeline.spec.ts`・`day-feeling.spec.ts` の寸法の assert（`measure24` など）が測るのは、行・開く操作・行き先・「この滞在を消す」で、印のボタンは測っていない。1 件のボタンを 8 px にしても全部通った（M8 → R5）
+
+## 手 5: tasks の `[x]` と実体
+
+すべての `[x]` について、検証コマンドが実在し rc=0 になることを、上の表で確かめた。`cargo test <名前>` 型は、どれも `-- --list` の本数が下限以上ある（st24_migration_ 11/8・st24_api_ 18/18・st24_feeling_ 4/3・st24_stay_ 8/7・st24_span_ 17/17・st24_lock_ 6/6・st24_view_ 4/4・export_readme_fold_rule 1/1・st24_read_ 6/6・st24_ 75/69）。`--test <名前>` 型の検証は無い。
+既にある試験の差分も読んだ（`deletion_tests.rs` の `pub(crate)`・`purge_tests.rs` の読み手の許可の一覧に 2 つ足したもの・`stay_tests.rs`・`day_records_tests.rs`・`feelings_read_tests.rs` の欄の追加・`media_migration_tests.rs` の down の順）。どれも期待値は変えておらず、組み立てを合わせたものだった。
+
+## 手 6: 隙間
+
+- 退避から D-01 を戻すと、退避の後に付けた印と台帳が消える（「捨てたものは戻らない」型。印が外れる側に転ぶ）→ R4（defer）
+- 錠の順（印の錠・滞在の錠・行ロック）は、`rebuild_day_in`・`deletion.rs:146-163`・取り込みの `lib.rs:1845` がそろえていることを、読んで確かめた。並行を見る試験は `st24_feeling_concurrent_marks_on_one_target_do_not_deadlock` の 1 本だけ。取り込みと印の API の並行は走らせていないので、指摘にしない（見ていない範囲に書く）
+
+## 手 7: 機械が承認した検証コマンドの訂正
+
+手 7: 該当なし（確かめた範囲: `python3 scripts/plan_fix.py pending openspec/changes/st24-withhold-from-satellites` は `[]`・rc=0）
+
+---
+
+## R1. 409 `withheld_by_stay`（状態符号と `stays`）を観測する試験が無い。409 を 500 に変えても全部通る
+- 成果物: crates/server/src/withhold.rs / crates/server/src/withhold_tests.rs / specs/data-sensitivity/spec.md
+- 根拠: `withhold.rs` の `release_post` の `StatusCode::CONFLICT` を `StatusCode::INTERNAL_SERVER_ERROR` に変えて `cargo test -p ashiato-server st24_` を走らせると、rc=0（75 passed）。Scenario「滞在の印で付いた位置は 1 件では外せない」（spec.md:294-297）の THEN は「求めは 409 で断られ、応答に 10:00 から 11:00 の滞在の識別子があり」。ところが印の先の試験（withhold_tests.rs:1757-1771）は、`withhold::release` の戻り値 `Err(WithholdError::HeldByStay(stays))` を見るだけで、router を通していない。`grep -n "withheld_by_stay\|CONFLICT" crates/server/src/*_tests.rs` で ST24 の試験に当たる行は 0。e2e は、画面が外すボタンを出さない（D32）ので 409 を受けない。主張は HTTP の層、試験は関数の層にある
+- kind: technical
+- 提案: 既にある `Client::release`（withhold_tests.rs:688）を通して、状態符号 409・本文の `reason == "withheld_by_stay"`・`stays == [stay]` を assert する。今の関数の層の assert は残す
+
+## R2. 滞在の気分の印を外す確認（「この滞在の気分の印を外しますか。」）と、滞在の気分を外す操作を見る試験が無い
+- 成果物: web/src/DayView.tsx / web/src/messages.ts / web/e2e/st24-withhold.spec.ts / crates/server/src/withhold_tests.rs
+- 根拠: `grep -rn "この滞在の気分の印\|withholdStayFeelingConfirm" web/src web/e2e` で当たるのは、`messages.ts` の定義と `DayView.tsx:734` の参照だけ。e2e も vitest も 0 件。browsing-views の spec.md:63 は <対象> を 4 つ定めている（滞在・1 件・その日の気分・滞在の気分）。このうち試験で文面を固定していないのは、滞在の気分だけ（手 4 の件数）。サーバの側でも、`st24_feeling_*` の 4 本（withhold_tests.rs:1034-1088）は紐づけ先がどれも `day` で、紐づけ先が滞在の気分を外す試験は無い。e2e の `滞在の気分に印を付けられる`（spec.ts:513）は付ける向きだけを見ていて、滞在の気分の「外す」を押す試験は無い。Q3 の決定（外すときだけ短く確認）のうち、滞在の気分の確認の文言は、変えても試験が落ちない
+- kind: technical
+- 提案: e2e に 1 本足す。滞在の気分の「衛星に出さないを外す」を押すと「この滞在の気分の印を外しますか。」が出て、やめると外れず、外すとその滞在の気分の記録の全部が印なしになることを見る。この操作には Scenario が無いので、browsing-views に Scenario を 1 本足すかどうかも上流で決める
+
+## R3. PC の記録のうち離席・停止・除外の行と、携帯の取れていない行に、印の操作が無い。理由の注記も事実と違う
+- 成果物: web/src/timeline.ts / web/src/RecordMarks.tsx / crates/server/src/day_records.rs / specs/browsing-views/spec.md / design.md D33
+- 根拠: `npx vite-node` で `isMarkable` を種類ごとに呼んだ結果は、`foreground` `visit` `archive` が true、`away` `stopped` `excluded` `unavailable` `background` が false。false の行では `RecordMarkSlot` が null を返し、ボタンも文字も出さない（RecordMarks.tsx:127）。ところが `isMarkable` の注記には「取れていない時間の行には記録の識別子が無い」とあり、これは事実と違う。`/day/records` の 1 件 `DayRecord.id` は全種類で `Uuid`（day_records.rs:585）で、`away` `stopped` `excluded` は `c02-window` の記録そのもの（day_records.rs:226-250 の許可リスト。`sources: &["c02-window"]` は 227・235・243 行）。画面は `recordText`（timeline.ts:343-353）で、これらを時刻順の 1 件として出している。spec の browsing-views.md:36 は「時刻順の記録 1 件（PC のウィンドウ・…）」に操作を置くと書き、:37 の「画面に置かない」種類の列挙にもこれらは入っていない。design D33 も「`browsing-views`「1 日の画面から印を付けられる記録」は時刻順の記録 1 件の全部を言い、畳まれ方で分けていない」と書いている。Q2 の本人の答えは「1 日の画面の全部」
+- kind: premise
+- 提案: これらの行（PC の離席・停止・除外の件数、携帯の取れていない区間）にも印を付けられるようにするか、置かないなら理由を添えて spec の「画面に置かない」側に書くかを、上流で決める。どちらにしても、`isMarkable` の注記は事実に合わせて直す
+
+## R4. 退避から D-01 を戻すと、退避の後に付けた印と台帳が消える。担当の ST32 の Story の本文には書かれていない
+- 成果物: docs/handoff/ST32.md / docs/stories/ST32.md / design.md D12
+- 根拠: 印・台帳・時間帯は、どれも D-01 の中にある（移行 `202612030900_withhold_mark.sql`）。D12 と `docs/handoff/ST32.md:15-21` は、戻すと印の無い記録に戻ること（ST45 の後なら衛星へ出る）を ST32 の上流へ申し送っている。ところが `grep -n "ST24\|出さない\|印" docs/stories/ST32.md` で当たるのは、見出し「高リスクの印（機械）」の 1 行だけで、Story の本文には入っていない。ST32 にはまだ change が無い（`openspec/changes` にも archive にも無い）ので、申し送りが上流で読まれる経路は handoff のファイルだけになっている。handoff の本文で一緒に挙げている ST58（更新の手順が DB を戻す回）は、すでに archive 済み（`2026-11-18-st58-update-apply-rollback`）
+- kind: defer
+- 提案: ST32 の上流の始まりで、`docs/handoff/ST32.md` の ST24 の節を読むことを確かめる。今のうちに `docs/stories/ST32.md` へ 1 行入れておいてもよい。ST58 の回（退避を取ってから戻すまでの間に、印の口が開いているか）も、ST32 の上流で問うときに一緒に確かめる
+
+## R5. 時刻順の 1 件・まとめ・気分の印のボタンの 24×24 px を測る試験が無い。8 px にしても全部通る
+- 成果物: web/src/RecordMarks.tsx / web/src/DayFeeling.tsx / web/src/DayView.tsx / web/e2e/st24-withhold.spec.ts
+- 根拠: deep.md Q3 の逐語は「操作対象は 24×24px 以上」で、印の操作の全体に掛かっている（browsing-views spec.md:59 は滞在のボタンについて書き、:66 は 1 件・気分に「同じ形のボタン」を置くと書く）。ST24 の e2e が寸法を測るのは、滞在のボタン（spec.ts:111-117）だけ。`day-timeline.spec.ts`・`day-feeling.spec.ts` の寸法の assert も、印のボタンは測っていない。`RecordMarks.tsx` の `record-withhold-button` の style を `width: 8, height: 8`（min も 8）に変え、e2e `st24-withhold day-timeline day-feeling` を走らせると 52 passed・rc=0、vitest も 528 passed のままだった。今は共通の `controlStyle`（surface.ts:52-53 の `MIN_TARGET_PX`）で 24 px が出ているが、それを固定している試験は無い
+- kind: technical
+- 提案: `st24-withhold.spec.ts` の 1 件・まとめ・その日の気分・滞在の気分のボタンを開いた状態で `boundingBox` を測り、幅と高さが 24 以上であることを assert する（滞在のボタンの試験と同じ形。定数を import せず 24 で比べる）
+
+## code-verify の結論
+- 結論: 不一致（5 件。R1・R2・R3・R4・R5）。tasks の検証コマンドは 11 項目とも rc=0 で、申告の rc とは一致する。ずれは、試験が主張を固定していないもの（R1・R2・R5）、spec・Q2 と実装の範囲のずれ（R3）、ST32 への defer（R4）
+- 確かめた範囲: tasks の全検証コマンドを実行した（サーバの全試験・`--list` の本数・clippy・check-migrations・check-immutable・check-openapi・tsc・vitest・e2e 6 ファイル 70 本・check_scenarios・check-released-migrations・origin のタグ）。壊した複製で、DB のトリガを壊すと check-immutable が落ちることを確かめた。印の配線と 400・403・409 の分岐を 7 通り、1 件のボタンの寸法を 1 通り壊した。Scenario の印の先は抜き取り（範囲・書き出し・API・409・e2e のまとめと 24 px）。本人の決定の文言を e2e で grep した。既存の試験の差分を読んだ。退避からの戻しと錠の順を読んだ
+- 見ていない範囲: 88 本の Scenario のうち抜き取り以外の印の先の中身。取り込みと印の API の並行（deadlock・取り逃し）の実測。書庫の格納と印付けの間でプロセスが落ちたときの取り逃し。実機の Android・Windows の収集アプリを通した取り込み。ST58 の更新の手順で戻したときの印。まとめ・気分のボタンの寸法の変異（壊したのは 1 件のボタンだけ）
