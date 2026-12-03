@@ -93,3 +93,18 @@
 - 結論: 不一致（7 件。R1〜R7）。`[x]` の 8 項目のうち 7 項目は rc=0 で一致し、1.1 だけが今の木で rc=1（R1）。依頼の欠けは本物の 0.1.0 の zip で正しく 1 件だけ示し、本物の `vcruntime140_1.dll` を足すと通る
 - 確かめた範囲: tasks の 8 項目の検証（1.3・3.1・4.2 は `scripts/quiet-run` で全体）、check_scenarios（CH28 の 16 本の印の先を通読）、check-dll-imports の 9 通り・build.sh の 2 通り・check-artifacts の 4 通り（呼び出し・根の exe の for・D7 の 2 つ）の変異（壊して戻した）、mingw で作った本物の PE（遅延読み込みあり・なし）と ELF、本人の PC の 0.1.0 の zip（本物の Rust の exe・Microsoft の DLL）と BuildTools 14.44 の `vcruntime140_1.dll`、本物の EDB 17.12-1 の slim で一覧の 17 個と例外の 19 行を 1 つずつ抜く試し、`plan_fix.py pending`（`[]`）
 - 見ていない範囲: PR の CI の `package-artifacts`（組んだ本物の Windows の zip・今の main の根の Rust の exe・ubuntu-24.04 の runner の objdump。PR がまだ無い）、まっさらな Windows Sandbox へのインストール（5.1・確認バッチ）、Windows 10 の System32 に一覧の名前があるか、`release.yml`・`nightly.yml`・`number.yml` の job での実行
+
+## security review（caec666..c9b4895）
+
+見た経路: 配る Windows の zip の中身 —— 差分が足すのは `bundle_vc_runtime` が写す `vcruntime140_1.dll` 1 つだけ。写し元は既存の 2 つと同じ Visual Studio の再頒布の置き場（`vswhere` → `VC/Redist/MSVC/*/x64/Microsoft.VC14*.CRT`、または `ASHIATO_VC_CRT_DIR`）で、写し元を決める行・`cp` の行は差分で変わっていない（tools/release/build.sh:166-179。`git diff` の非コメント行から `cp `・`crt=`・`vswhere`・`Redist` を拾うと自己試験の 1 行だけ）（3）
+見た経路: 同梱の効き目 —— 差分の前は `msvcp140.dll` が読む `VCRUNTIME140_1.dll` が pgsql\bin に無く、まっさらな Windows では Windows の DLL の探し順の先（PATH の置き場）まで探しに行っていた。同梱で pgsql\bin で見つかるようになり、植え込まれた DLL を拾う経路はこの名前については閉じる側に動く（2）
+見た経路: 組み立て後の zip → `check-artifacts.sh:217` → `check-dll-imports.sh check_zip` → `unzip -d $work/x` → `objdump -p` → 標準エラーへ zip の中の相対パスと DLL の名前だけ。読むのは CI が自分で組んだ zip（ci.yml:837・release.yml:125）と `draft.sh` が引く同じ run の成果物で、外の人の入力は届かない。出すのは配布物の中のファイル名だけで、記録の中身・秘密は通らない（3）
+見た経路: `../` と絶対パスの項目を持つ zip を `check_zip` に渡す —— unzip が絶対パスを剥がし `../` の項目で失敗し、検査は rc=1（`NG: zip を展開できない`）で落ちる。置き場の外にファイルは出来ず、使い捨ての置き場も残らない（4）
+見た経路: 例外の表の差し替え口 `ASHIATO_DLL_IMPORT_EXCEPTIONS` —— 環境変数でだけ変わり、`.github/workflows` も `tools/` のどの台本も設定しない（`grep -rn ASHIATO_DLL_IMPORT_EXCEPTIONS .github tools` は check-dll-imports.sh の中だけ）。CI を書き換えられる人にしか使えず、新しい入口にならない（3）
+見た経路: 依存 —— crate・npm・gradle は増えない。新しく使う道具は `objdump`（binutils）と標準ライブラリだけの `fake-pe.py`（試験の偽の PE。配布物には入らない）（2）
+安全の決め手: 「この差分が配布物に足すのは、既存の 2 つと同じ写し元からの Microsoft の `vcruntime140_1.dll` 1 つだけで、ほかの差分は CI が自分の zip を読む検査の道具」—— 確かさ 4。`tools/release/build.sh --self-test-vc-runtime`（rc=0、`OK: VC ランタイムの自己試験`。3 つを写し、1 つ欠けた置き場では `bundle_vc_runtime` が落ちる）と、`../../escaped-ch28sec.dll`・`/tmp/abs-ch28sec.dll` を持つ zip を `check-dll-imports.sh` に渡した台本（rc=1、`/tmp/abs-ch28sec.dll`・`$T/escaped-ch28sec.dll`・`/tmp/escaped-ch28sec.dll` は無し、`TMPDIR` の使い捨ての置き場は空）
+見ていない範囲: CI の runner の Visual Studio の再頒布の置き場そのものの真正さ（写し元は差分の前と同じで、この差分は変えない）、インストール先の pgsql\bin の書き込み権限（ST55 側）
+
+指摘なし
+
+範囲外: 例外の表の 10 行（perl540・python312・tcl86t・libxslt）の DLL は差分の前から zip に無く、まっさらな Windows では拡張を読み込むときに PATH の先まで探す。読み込ませるには DB の superuser が要り、この差分は配布物の中身を変えていない（表は既存の欠けを記録しただけ）
