@@ -73,7 +73,11 @@ psql < migrations/202612031200_satellite_kinds.sql >/dev/null 2>&1 \
   || { echo "  NG 後の版（202612031200_satellite_kinds）の当て直しが落ちた"; fail=1; }
 psql < migrations/202612031300_source_export_view.sql >/dev/null 2>&1 \
   || { echo "  NG 後の版（202612031300_source_export_view）の当て直しが落ちた"; fail=1; }
-docker compose exec -T db psql -qtA -v ON_ERROR_STOP=1 -U ashiato_owner -d ashiato < crates/server/src/grants.sql >/dev/null 2>&1 || true
+# 当て直した表は管理者の持ち物なので、所有を ashiato_owner へ移してから付与を当てる（ほかの節の作り直しと同じ。review/code.md R19）
+./tools/db-roles.sh >/dev/null \
+  || { echo "  NG 戻した後の役割と所有の当て直しが落ちた"; fail=1; }
+docker compose exec -T db psql -qtA -v ON_ERROR_STOP=1 -U ashiato_owner -d ashiato < crates/server/src/grants.sql >/dev/null \
+  || { echo "  NG 戻した後の付与（grants.sql）の当て直しが落ちた"; fail=1; }
 two=$(psql -c "SELECT count(*) FROM core.satellite WHERE builtin;")
 [ "$two" = "2" ] && echo "  OK 戻した後に当て直せて、最初の 2 つは 2 行のまま" \
   || { echo "  NG 戻した後の当て直しで最初の 2 つが $two 行"; fail=1; }

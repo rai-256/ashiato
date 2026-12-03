@@ -247,6 +247,11 @@ CREATE TABLE IF NOT EXISTS core.initial_approval_applied (
 DO $initial$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM core.initial_approval_applied) THEN
+    -- 最初の 2 つの AI の行（ST29 の版が入れる）が欠けていると、下の JOIN が黙って行を減らし、印だけが入る。落とす（review/code.md R24）
+    IF (SELECT count(*) FROM core.satellite
+         WHERE identifier IN ('ashiato.ai-external', 'ashiato.ai-local')) <> 2 THEN
+      RAISE EXCEPTION '最初の 2 つの AI の衛星の行が無いので、最初の承認を入れられない（ST38 / design D5）';
+    END IF;
     INSERT INTO core.satellite_approval (id, user_id, satellite_id, kind_id, direction, granted_at, initial)
     SELECT gen_random_uuid(), '00000000-0000-0000-0000-000000000000'::uuid, s.id, k.id, 'read', now(), true
       FROM (VALUES

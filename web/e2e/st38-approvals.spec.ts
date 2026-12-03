@@ -632,7 +632,7 @@ test.describe("パスワードを変えた後の資格情報の一覧", () => {
     await expect(rows.nth(0)).toContainText("読書ログ・携帯");
     await expect(rows.nth(1)).toContainText("外部 AI・Claude");
     for (const i of [0, 1]) {
-      await expect(rows.nth(i)).toContainText(/発行 .+・まだ使われていない/);
+      await expect(rows.nth(i)).toContainText(/発行 \d{4}\/\d{1,2}\/\d{1,2} \d{2}:\d{2}・まだ使われていない/);
       await expect(rows.nth(i).getByRole("checkbox")).not.toBeChecked();
     }
     await clean(page);

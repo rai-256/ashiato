@@ -204,7 +204,6 @@ const ja = {
   satellites: {
     sectionTitle: "衛星と資格情報",
     lead: "衛星（AI を含む、本体の外のアプリ）ごとに資格情報を発行します。いまは衛星の資格情報では、記録を読むことも書くこともできません。何を読ませ・書かせるかは種類ごとに承認します。承認しても、読み出しと書き込みの口ができるまで衛星へは渡りません。",
-    collapse: (name: string): string => `「${name}」の小節を畳む・開く`,
     issuePassword: "パスワード（画面の合言葉）",
     loading: "衛星の一覧を読み込み中…",
     loadFailed: "衛星の一覧を読み出せませんでした。",
@@ -275,7 +274,6 @@ const ja = {
       state: { approved: "承認済み", pending: "承認待ち", dismissed: "見送り済み", not_approved: "承認していない" } as Record<string, string>,
       dismiss: "見送る",
       toggle: (kind: string, direction: string): string => `${kind} ${direction}`,
-      openKind: (kind: string): string => `${kind} の中身`,
       confirmHeading: (kind: string, direction: string): string => `「${kind}」の${direction}を承認しますか`,
       password: "パスワード（画面の合言葉）",
       approve: "承認",

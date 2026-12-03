@@ -80,3 +80,61 @@
   - `tools/check-migrations.sh` → 「マイグレーション OK」
   - `scripts/quiet-run st38 -- cargo test -p ashiato-server st38`（`-- --list` で 73 本）→ 73 passed・0 failed。1 回目は試験の DB が起動しておらず接続できずに落ちたので、`tools/db.sh up -d --wait db` と `tools/db-roles.sh` の後に走らせ直した
 - 限界: 版の記録（`migration_ledger.applied`）に前の版が載っている DB では、版は当て直されない（指紋の違いを警告に出すだけ。`migration_ledger.rs` の `warn_changed_fingerprints`）。ST38 は main に入っておらず（`git show main:migrations/ORDER` に版が無い）、前の版を当てた DB は ST38 の開発用だけなので、作り直せば足りる。当て直す経路（記録の無い古い DB・`check-immutable.sh` の 2 回当て）はこの直しで揃う
+
+## settle 3（final review の R16〜R24）
+
+### R16（パスワードを変えた後の一覧が発行の日付だけ）
+- 変えたもの: `web/src/WebPasswordChangePanel.tsx` —— 発行を `momentLabel`（`2026/12/04 05:00`）で出す。使わなくなった `dayLabel` の import を外した
+- 試験: `web/e2e/st38-approvals.spec.ts` の Scenario 10.1（変えた後の一覧）が `/発行 \d{4}\/\d{1,2}\/\d{1,2} \d{2}:\d{2}・まだ使われていない/` まで見る
+- 壊して落ちるか: 発行を日付だけに戻して（`momentLabel(...).split(" ")[0]`）その 1 本を走らせる → 1 failed。元に戻した
+
+### R17（書き出しの説明書の種類の表の user_id）
+- 変えたもの: `crates/server/src/export.rs` の `DATA_KIND_COLUMNS` の `user_id` の説明を「本人が足した種類も、最初からある種類も今の利用者の値」に直した（D23 の後の実際の値）
+- 試験: `cargo test -p ashiato-server export` → 206 passed
+
+### R18（2 つ目の移行と手書きの戻しが design / tasks に無い）
+- 変えたもの: design に `D24`（2 つ目の移行の経緯・共有の台本・ST29 の台本・ST09 の試験に入れた戻しの順の回り込み・規則）。Story をまたぐ規則なので ADR `docs/adr/202612040000-source-export-view-rebuild.md`（README の一覧にも足した）。`tools/check-migrations.sh` に `check_source_export` —— ORDER で `202612031300_source_export_view` より後の版が core.source の列を足す・消す・型を変える・名前を変えるのに `source_export` を名指ししなければ落とす
+- 試験: `--self-test` に 5 本（落ちる 2: 列を足す・名前を変える、通る 3: 読み出しも作り直す・制約を足すだけ・別の表）。`tools/check-migrations.sh --self-test` → self-test OK、`tools/check-migrations.sh` → マイグレーション OK、`tools/check-adr.sh` rc=0
+- 壊して落ちるか: 本体の `check_source_export` の呼び出しを外す → self-test NG（落ちるはずの 2 本が rc=0）。元に戻した
+
+### R19（ST29 の台本で付与の当て直しの失敗を捨てていた）
+- 再現: `|| true` を外して失敗を NG にすると、実際に落ちていた: `ERROR: permission denied for table satellite`。当て直した表は管理者（`ashiato`）の持ち物で、`ashiato_owner` が付与できない。つまりこの後の節は付与が無いまま走っていた（指摘の懸念どおり）
+- 変えたもの: `tools/check-immutable.d/202610241210_st29-satellite-credentials.sh` —— 付与の前に `./tools/db-roles.sh`（所有を移す。ほかの節の作り直しと同じ手順）を当て、どちらの失敗も NG にする
+- 走らせたもの: `scripts/quiet-run immutable -- tools/check-immutable.sh` → 「書き換え禁止 OK」（NG 0）
+
+### R20（契約の KindState の説明に型に無い分類）
+- 変えたもの: `crates/server/src/approvals.rs` の doc を「種類の名前と向き」に。`satellite_api contract 1` / `page 1` で `docs/satellite-api/v1/openapi.json`・`README.md` を作り直した（説明だけの差）
+- 走らせたもの: `tools/check-satellite-contract.sh` → 衛星向けの契約の検査 OK
+
+### R21（断りの形と順）
+- (a) 発行の口の形の合わない本文: `SatelliteError::InvalidBody`（`invalid_body`）を足して `name_invalid` から変えた。画面の `REFUSAL_KINDS` と文言は `invalid_body` を既に持つ。`docs/openapi.json` を作り直した（`tools/check-openapi.sh` OK）。照合はこれまでどおり本文の検査より前（D13 の断る順）。試験 `st38_issue_malformed_body_is_invalid_body`（`{"label": 1, "password": 正しい}` → 400 `invalid_body`、発行 0）
+- (c) 選び直しの口: 本文を読めなくても照合を先に通し（`unclassified` へと読めない本文は照合の要る側に倒す）、429 → 403 → 400 の順にした。承認の口（照合の後に本文を読む）と同じ。試験 `st38_reassign_malformed_body_is_refused_after_throttle_and_password`（正しい合言葉 → 400、違う → 403、制限に届いた後 → 429）
+  - 壊して落ちるか: 照合の条件を `is_some_and`（読めない本文は照合しない＝直す前と同じ順）に戻す → `left: 400 right: 403` で FAILED。元に戻した
+- (b) 生きた承認の無い取り消しは変えない（code.md の処置に理由）。spec data-sensitivity `:256` は取り消しの後の状態（承認が無い）だけを決め、`:258` は成功も失敗も 1 行残すと決める。生きた承認が無いときの断りの形は spec に無く、求めの後の状態は求めどおり（承認は無い）なので `ok` は偽の記録でない。断りを足すと spec に無い断りの形を作り、画面の二重押し・再送で失敗の理由が出る
+
+### R22（試験の穴）
+- (a) `st38_issue_and_reassign_refuse_api_token_and_satellite_credential` —— 発行と選び直しの口に API の合言葉と衛星の資格情報で求めて、どちらも 403・発行は増えず・種類は変わらない
+- (b) `st38_registry_tests.rs` —— `sqlstate()` を足し、アプリの接続は 42501、所有者は門の P0001、欄だけの種類は P0001 と文言、空にするのは 23502 を見る
+- (c) `st38_pending_revoke_works_after_clock_goes_back` —— 行の `granted_at` が 12:00、`revoked_at` が 11:00（承認より前）であることを見る
+- (d) `st38_declare_changing_only_the_origin_returns_the_write_to_pending` —— 行の数でなく、画面のログインで `GET /satellites` を読み、「睡眠」の `health` の書くが `pending` であることを見る
+- 走らせたもの: `scripts/quiet-run st38 -- cargo test -p ashiato-server st38`（`-- --list` で 76 本）→ 76 passed
+
+### R23（画面の細部）
+- (a) `messages.ts` の使われていない `satellites.collapse` と `approvals.openKind` を消した
+- (b) `SatelliteApprovals` に `onWorking` を足し、承認・見送る・取り消しを送っている間は親の `busy` を立てる（`SatellitesPanel` は `setBusy` を渡す）。発行・外す・登録は送っている間押せない。試験 `SatelliteApprovals.test.tsx`「取り消しを送っている間は、親に…」—— `onWorking` が true → false の順に呼ばれる。壊して（`onWorking` を呼ばない）→ FAILED。元に戻した
+- (c) `ApprovalBand` は読めなかったとき前の件数を保つ（0 にしない）。試験 `ApprovalBand.test.tsx`「読み直しが読めなかったときは…」。壊して（失敗で 0 に戻す）→ FAILED。元に戻した
+
+### R24（細かいもの）
+- (a) `lib.rs` —— `approvals` の doc を「衛星の宣言と承認の状態」に、`kinds` に「種類の登録簿の読み出しと、論理ソースの種類の選び直し」の doc を付けた
+- (b) `web_session::check_given_password` の `#[allow(dead_code)]` を外した（clippy `-D warnings` 0）
+- (c) `premises.md` の P8 の注を「spec の段では 2 で止め、下流の Task 2 が 4 に上げた」に直し、表の確かさ 4 と合わせた
+- (d) 最初の承認の前に、最初の 2 つの AI の行が 2 行無ければ `RAISE EXCEPTION`（JOIN で黙って減らして印だけ入れない）。試験は `tools/check-immutable.d/202612031400_st38-satellite-approvals.sh` の新しい節 —— 取引の中で印を消し、`ashiato.ai-local` の識別子を変えて版を当て直し、`ERROR:` と文言で落ちることを見て ROLLBACK する
+  - 壊して落ちるか: `RAISE EXCEPTION` を `RAISE NOTICE` にして `check-immutable.sh` → 「NG 欠けた DB で落ちなかった」・書き換え禁止 NG。（最初は文言だけを見ていて NOTICE でも通ったので、`ERROR:` まで見る形に直してから確かめた。）元に戻した
+
+### 全体
+- `cargo fmt --all -- --check` rc=0 / `cargo clippy --workspace --all-targets -- -D warnings` rc=0
+- `scripts/quiet-run server -- cargo test -p ashiato-server` → 2147 passed・1 failed（新しい `st38_issue_malformed_body_is_invalid_body` が `"not json"` を送っていて、照合が先なので 403 —— 試験の誤り。合言葉つきの壊れた本文に直し、st38 の 76 本で passed）。その後 `media_migration` 13 passed・`export` 206 passed
+- `scripts/quiet-run immutable -- tools/check-immutable.sh` → 書き換え禁止 OK
+- `tools/check-migrations.sh`（と `--self-test`）OK / `tools/check-openapi.sh` OK / `tools/check-satellite-contract.sh` OK / `tools/check-adr.sh` rc=0 / `tools/check-shared-appends.sh` OK
+- `cd web && npx tsc --noEmit && npx vitest run && npm run lint` → rc=0（539 passed）
+- `WEB_PORT=5238 scripts/quiet-run e2e -- bash -c 'cd web && npm run test:e2e -- st38-approvals.spec.ts settings-satellites.spec.ts st59-change-secrets.spec.ts'` → 42 passed（5180 は ashiato2-st24 の vite が使っていて、既定のままだとそのサーバを使い回して global-setup のログインが 401 になったので、空いた番号で立てた）

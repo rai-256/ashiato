@@ -204,18 +204,12 @@ async fn reassign_checked(
     body: Bytes,
 ) -> Result<Response, Failed> {
     let entry = |outcome, status| source_kind_entry(&headers, Some(caller), outcome, status);
-    let Ok(req) = serde_json::from_slice::<ReassignRequest>(&body) else {
-        app.access
-            .write(entry("forbidden", StatusCode::BAD_REQUEST))
-            .await?;
-        return Ok(refusal_body(
-            StatusCode::BAD_REQUEST,
-            ReassignError::InvalidBody,
-        ));
-    };
+    // 形の合わない本文は `unclassified` へとは読めないので、照合（429・403）の後で断る。spec の断る順（429 → パスワード → 種類）と、
+    // 承認の口（照合の後に本文を読む）にそろえる（review/code.md R21）
+    let parsed = serde_json::from_slice::<ReassignRequest>(&body).ok();
     // 照合が通ったら、印を commit の後まで持つ（review/code.md R13。`unclassified` へは照合しないので持たない）
     let mut _held = None;
-    if req.kind != UNCLASSIFIED {
+    if parsed.as_ref().is_none_or(|r| r.kind != UNCLASSIFIED) {
         let (check, held) = web_session::check_given_password(&app, body.clone()).await;
         _held = held;
         match check {
@@ -238,6 +232,15 @@ async fn reassign_checked(
             PasswordCheck::Match => {}
         }
     }
+    let Some(req) = parsed else {
+        app.access
+            .write(entry("forbidden", StatusCode::BAD_REQUEST))
+            .await?;
+        return Ok(refusal_body(
+            StatusCode::BAD_REQUEST,
+            ReassignError::InvalidBody,
+        ));
+    };
     // 照合の後の DB の失敗は、どれも `forbidden`/500 の行を残して 500 にする（web_session の R27 と同じ規律）
     macro_rules! db {
         ($e:expr) => {

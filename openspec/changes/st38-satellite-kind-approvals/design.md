@@ -219,6 +219,18 @@ data-sensitivity の「宣言が増えた種類だけが承認待ちになり、
 
 反転条件: 複数の利用者を持つときに「本体の種類は全員で共有し、利用者を持つのは衛星が作る種類から」と決まったら、`user_id` を NULL 可に戻し、本体の 17 行を NULL にして、spec の SHALL を「衛星が作る種類の行」に直す。
 
+### D24. 書き出し用の読み出しを 2 つ目の移行に分け、core.source の列を変える版は作り直す（review/code.md R18）
+
+計画（tasks.md の Global Constraints「移行は 1 対・ORDER の末尾に 1 行」「書き換え禁止の検査は Story ごとの新しいファイルに置き、共有の台本の本体に書き足さない」）からずれたので、経緯と規則を残す。
+
+- **2 つ目の移行**: `migrations/202612031300_source_export_view.sql`（と `.down.sql`）。D11 の書き出しで、論理ソースの行に種類の名前（`kind`）を引き直した読み出し `core.source_export` を置く。Task 8 の指摘 F1（書き出しが種類の番号しか持たず、読む側が名前を引けない）への直しで、種類の表の版（`202612031200_satellite_kinds`）を書き換えずに後ろへ足した
+- **読み出しが core.source の列を名指しするので、それより前の版の戻しが依存で落ちる**。回り込みを手で書いた所: `tools/check-immutable.sh` の戻しの節（ST03 の戻しの前に読み出しを戻す 3 行。共有の台本の途中への挿入）・`tools/check-immutable.d/202610241210_st29-satellite-credentials.sh`（戻した後に ST38 の 2 つの版を当て直す行に版の名前を直書き）・`crates/server/src/media_migration_tests.rs` の ST09 の戻しの試験（先に `DROP VIEW core.source_export`）。どれも「後の版が前の版の表を読む」ことから来る、戻しの順の直しで、検査を緩めていない
+- **規則（Story をまたぐ）**: ORDER でこの版より後にあって core.source の列を足す・消す・型を変える・名前を変える版は、同じ版で `core.source_export` も作り直す（足すなら末尾に足す。消す・型を変えるなら先に外して作り直す）。`tools/check-migrations.sh` が機械で落とす（`check_source_export`。自己検査に落ちる形と通る形の 5 本）。規則の正本は ADR `docs/adr/202612040000-source-export-view-rebuild.md`
+
+なぜ 1 つ目の版に入れ直さないか: 1 つ目の版は ST38 の中で既に当てた DB があり（R15）、版の記録に載った版の中身を変えると指紋の警告になる。後ろに足すほうが当て直しの道が単純。
+
+反転条件: 書き出しが読み出しをやめて、種類の名前を Rust 側で引くようにしたら、2 つ目の版を戻して規則と検査を外す（ADR を置き換え済みにする）。
+
 ## Risks / Trade-offs
 
 - **種類の名前が契約に固まる**: 宣言の口に載った日から、17 の名前は版 1 で変えられない。表示名は変えられる

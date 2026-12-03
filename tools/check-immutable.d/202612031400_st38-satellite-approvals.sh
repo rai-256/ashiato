@@ -86,3 +86,18 @@ st38_heal=$(psql -c "SELECT (SELECT count(*) FROM core.data_kind WHERE user_id I
 [ "$st38_heal" = "0,NO" ] \
   && echo "  OK 空の user_id は埋まり、列は必須になった" \
   || { echo "  NG 当て直した後の種類の表: $st38_heal（0,NO のはず）"; fail=1; }
+
+# 最初の承認は、最初の 2 つの AI の行が欠けていると黙って減らさず落ちる（review/code.md R24 (d)）。試すだけで戻す（ROLLBACK）。
+echo "== ST38: 最初の 2 つの AI の行が欠けた DB では、最初の承認の版が落ちる"
+st38_missing=$({ echo "BEGIN;"
+                 echo "DELETE FROM core.initial_approval_applied;"
+                 echo "UPDATE core.satellite SET identifier = 'dev.immutable-check.gone' WHERE identifier = 'ashiato.ai-local';"
+                 cat migrations/202612031200_satellite_kinds.sql
+                 echo "ROLLBACK;"; } | psql 2>&1 >/dev/null || true)
+case "$st38_missing" in
+  *"ERROR:"*"最初の 2 つの AI の衛星の行が無い"*) echo "  OK 欠けた DB では落ちた" ;;
+  *) echo "  NG 欠けた DB で落ちなかった（$st38_missing）"; fail=1 ;;
+esac
+st38_after=$(psql -c "SELECT count(*) FROM core.satellite WHERE identifier IN ('ashiato.ai-external', 'ashiato.ai-local');")
+[ "$st38_after" = "2" ] && echo "  OK 試した後も最初の 2 つは 2 行のまま" \
+  || { echo "  NG 試した後の最初の 2 つが $st38_after 行"; fail=1; }

@@ -261,51 +261,60 @@
 - 根拠: `dayLabel(r.issuedAt)`（`web/src/export.ts:149` は日付の部分だけを返す）。spec `openspec/changes/st38-satellite-kind-approvals/specs/satellite-platform/spec.md:66`・`:74`・`:81` は「発行の日時」。e2e `web/e2e/st38-approvals.spec.ts:635` は `/発行 .+・…/` しか見ず時刻が無くても通る。同じ日に拾った人が発行した 1 本を見分けられない。申し送り `## st59-change-password-from-web R5（review/deep.md）— 締め出しの後も、拾った携帯から発行された衛星の資格情報が残る（2026-11-11、ST59 の深掘り）` の「発行した日時を見せる」が未達（Task 10 の F2 を spec の SHALL からのずれとして上げた）
 - kind: technical
 - 提案: `momentLabel(r.issuedAt)` にし、e2e で `\d{2}:\d{2}` まで見る
+- 処置: fixed 10.1
 
 ## R17. 書き出しの説明書が、種類の表の `user_id` を「最初からある種類は空」と書いたまま（R3 の直しが届いていない）
 - 成果物: crates/server/src/export.rs:478
 - 根拠: R3（D23）の後、最初からある 17 行は今の利用者の識別子を持ち列は `NOT NULL`（`migrations/202612031200_satellite_kinds.sql`）。`DATA_KIND_COLUMNS` の説明は書き出しの説明書として本人に渡る（`crates/server/src/export.rs:167`）
 - kind: technical
 - 提案: 「利用者の識別子（最初からある種類も今の利用者の値）」のように実際の値に合わせる
+- 処置: fixed 8.1
 
 ## R18. 計画からのずれ: 2 つ目の移行と、共有の台本・ST29 の台本・既存の試験への手書きの戻しが、design / tasks に記録されていない
 - 成果物: openspec/changes/st38-satellite-kind-approvals/design.md
 - 根拠: tasks.md の Global Constraints は「移行は 1 対・ORDER の末尾に 1 行」「書き換え禁止の検査は Story ごとの新しいファイルに置き、共有の台本の本体に書き足さない」。実際は `migrations/202612031300_source_export_view.sql`（Task 8 の F1 への直し）・`tools/check-immutable.sh:1238-1240` の途中への挿入・`tools/check-immutable.d/202610241210_st29-satellite-credentials.sh` への ST38 の版名の直書き・`crates/server/src/media_migration_tests.rs:461` の手書きの `DROP VIEW`。原因は「core.source を変える版は `source_export` も作り直す」という Story をまたぐ規則が SQL の注釈にしか無いこと（design・tasks に grep 0 件）
 - kind: technical
 - 提案: design に D を 1 つ足して経緯と規則を記録する。Story をまたぐ規則なら ADR。可能なら `check-migrations.sh` で、`core.source` を ALTER する版が `source_export` を作り直さなければ落とす
+- 処置: fixed D24
 
 ## R19. ST29 の書き換え禁止の台本で、付与の当て直しの失敗が `|| true` で黙って捨てられる
 - 成果物: tools/check-immutable.d/202610241210_st29-satellite-credentials.sh:76
 - 根拠: `... < crates/server/src/grants.sql >/dev/null 2>&1 || true`。付与が落ちると、後の拒否の確かめが「権限が無いから断られた」で OK になりうる（Task 8 の F2）
 - kind: technical
 - 提案: 前後の行と同じく失敗を NG にする
+- 処置: fixed 8.1
 
 ## R20. 公開した衛星向けの契約の `KindState` の説明に、型に無い「書くときの分類」が載っている
 - 成果物: crates/server/src/approvals.rs:43
 - 根拠: `docs/satellite-api/v1/README.md:103`・`docs/satellite-api/v1/openapi.json:311` にも写っている。衛星の作り手が `origin` の欄を探す（Task 5 の F3）
 - kind: technical
 - 提案: 説明を型に合わせて直し、契約（openapi.json・README）を作り直す
+- 処置: fixed 5.1
 
 ## R21. 断りの細部が spec の断りの形・順からずれている
 - 成果物: crates/server/src/satellite_admin.rs
 - 根拠: (a) 発行の口は本文の形が壊れていると 400 `name_invalid`（`issue_in_tx` の冒頭）。ほかの口は `invalid_body`（Task 4 の F2）。(b) 生きた承認が無いときの取り消しも 200 と `ok` の行を返す（`crates/server/src/approvals.rs:695`）。何も変えていない求めが `ok` で記録に残る（Task 6 の F1）。(c) 選び直しの口は壊れた本文を 429 より前に 400 で返す（`crates/server/src/kinds.rs:207`）。spec の断る順に無い位置（Task 3 の F2）
 - kind: technical
 - 提案: (a) は `invalid_body` にそろえる。(b)(c) は spec の該当の Scenario と突き合わせ、合わせるか spec に沿う理由を処置に書く
+- 処置: fixed 6.1 —— (a)(c) は直した。(b) は変えない: spec data-sensitivity の取り消しの SHALL（`specs/data-sensitivity/spec.md:256`「次の求めからその承認を無いものとして扱う」・`:258`「成功も失敗も読み出しの記録に 1 行残し」）は、生きた承認が無いときの断りを決めておらず、求めの後に承認が無い（求めの結果どおり）ので `ok` は偽でない。DELETE を冪等にしておくと、画面の二重押しや再送で失敗の理由が出ない。断りを足すと spec に無い断りの形を作ることになる（詳しくは report）
 
 ## R22. 試験の穴（実害は今のところ無い）
 - 成果物: crates/server/src/st38_registry_tests.rs:254
 - 根拠: (a) 選び直しと発行の口で、API の合言葉と衛星の資格情報が 403 になる試験が無い（Task 3 の F3。security review は一時の試験で確かめただけ）。(b) `crates/server/src/st38_registry_tests.rs:254,318,335` は `as_database_error().is_some()` でどの DB の誤りでも通る（Task 1 の F1）。(c) `crates/server/src/st38_pending_tests.rs:299-308` は時計を戻した時刻で取り消したこと（`revoked_at < granted_at`）を見ていない（Task 7 の F1）。(d) `crates/server/src/st38_declare_tests.rs:354` は Scenario の「衛星の一覧の…」を一覧の口でなく承認の表の行数で確かめている（Task 5 の F2）
 - kind: technical
 - 提案: (a) 403 の試験を足す。(b) SQLSTATE まで見る。(c)(d) assert を Scenario の観測に合わせる
+- 処置: fixed 7.1
 
 ## R23. 画面の細部: 使われない文言・送信中の二重操作・読めなかったときの帯
 - 成果物: web/src/SatelliteApprovals.tsx
 - 根拠: (a) `web/src/messages.ts:207` の `collapse` と `:278` の `openKind` はどこからも使われていない。(b) `SatelliteApprovals` の `working` が親（`web/src/SatellitesPanel.tsx`）の `busy` に伝わらず、承認を送っている間も同じ小節の発行や外すが押せる。(c) `web/src/ApprovalBand.tsx` は読めなかったとき 0 件として帯を消す（R14 で直したのは答えの順だけ）（Task 9 の F2・F3・F4）
 - kind: technical
 - 提案: (a) 消す。(b) 送信中は小節の操作を止める。(c) 読めなかったときは前の件数を保つか、読めないことを出す
+- 処置: fixed 9.1
 
 ## R24. 細かいもの（doc の付き先・不要な allow・premises の食い違い・最初の承認の JOIN）
 - 成果物: crates/server/src/lib.rs:37
 - 根拠: (a) 「種類の登録簿の読み出し」の doc が `pub mod approvals` に付き、`pub mod kinds`（`crates/server/src/lib.rs:146`）に doc が無い（Task 5 の F1）。(b) `crates/server/src/web_session.rs:1482` の `#[allow(dead_code)]` は本番の道から使われるようになり不要。(c) `openspec/changes/st38-satellite-kind-approvals/premises.md:21` の「P8 は確かさ 2 で止めた」が `:14` の確かさ 4 と食い違う（Task 2 の F2）。(d) 最初の承認は `JOIN core.satellite` で組むため（`migrations/202612031200_satellite_kinds.sql`）、組み込みの衛星の行が無いと行が黙って減り印だけ入る（Task 1 の F2）
 - kind: technical
 - 提案: (a)(b)(c) は直す。(d) は組み込みの衛星の行が無いときに落とすか、無い前提を注釈に書く
+- 処置: fixed 1.1

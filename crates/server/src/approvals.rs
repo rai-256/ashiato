@@ -40,7 +40,7 @@ impl Direction {
     }
 }
 
-/// 宣言した種類 1 つ（種類の名前・向き・書くときの分類）の今の状態。
+/// 宣言した種類 1 つ（種類の名前と向き）の今の状態。
 #[derive(Debug, Serialize, PartialEq, Eq, utoipa::ToSchema)]
 pub struct KindState {
     /// 種類の名前（`GET /kinds` の名前）。

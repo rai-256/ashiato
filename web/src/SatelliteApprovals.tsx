@@ -29,6 +29,8 @@ interface Props {
   colors: SchemeColors;
   /** ほかの操作が走っている間は押せない。 */
   busy: boolean;
+  /** 承認・見送る・取り消しを送っている間は true。親は同じ小節のほかの操作（発行・外すなど）を止める（R23）。 */
+  onWorking: (working: boolean) => void;
   /** 承認・見送る・取り消しが通った後に、一覧を読み直す。 */
   onChanged: () => Promise<void>;
 }
@@ -39,7 +41,7 @@ interface Props {
  * **入れたパスワードは state にだけ持つ**。確認を閉じるか通れば捨てる。畳んでも描画を外さない親の中にあるので、
  * 確認と入れかけた値は畳んでも残る（D22）。
  */
-export function SatelliteApprovals({ satellite: sat, registry, colors: c, busy, onChanged }: Props): React.ReactElement {
+export function SatelliteApprovals({ satellite: sat, registry, colors: c, busy, onWorking, onChanged }: Props): React.ReactElement {
   const [confirm, setConfirm] = useState<{ kind: string; direction: Direction } | null>(null);
   const [password, setPassword] = useState("");
   const [reason, setReason] = useState<string | null>(null);
@@ -51,6 +53,12 @@ export function SatelliteApprovals({ satellite: sat, registry, colors: c, busy, 
   const groups = arrangeKinds(sat.kinds, reg);
   const pending = groups.reduce((n, g) => n + g.pending, 0);
   const off = busy || working;
+
+  // 送っている間は自分と親の両方の操作を止める（R23）
+  const work = (on: boolean): void => {
+    setWorking(on);
+    onWorking(on);
+  };
 
   const closeConfirm = (): void => {
     setConfirm(null);
@@ -76,23 +84,23 @@ export function SatelliteApprovals({ satellite: sat, registry, colors: c, busy, 
       return;
     }
     closeConfirm();
-    setWorking(true);
+    work(true);
     await finish(await unapproveKind(sat.id, row.kind, row.direction));
-    setWorking(false);
+    work(false);
   };
 
   const dismiss = async (row: KindState): Promise<void> => {
     closeConfirm();
-    setWorking(true);
+    work(true);
     await finish(await dismissKind(sat.id, row.kind, row.direction));
-    setWorking(false);
+    work(false);
   };
 
   const approve = async (target: { kind: string; direction: Direction }): Promise<void> => {
-    setWorking(true);
+    work(true);
     const out = await approveKind(sat.id, target.kind, target.direction, password);
     if (await finish(out)) closeConfirm();
-    setWorking(false);
+    work(false);
   };
 
   const flip = (kind: string): void =>

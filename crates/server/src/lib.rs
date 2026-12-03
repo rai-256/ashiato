@@ -33,7 +33,7 @@ mod api_tests;
 /// アプリの役割の権限（ST28 / design D4）。
 #[cfg(test)]
 mod app_role_tests;
-/// 種類の登録簿の読み出し（ST38 / design D1・D2・D6・D14）。
+/// 衛星の宣言と承認の状態（ST38 / design D4・D7・D8）。
 pub mod approvals;
 pub mod archive;
 #[cfg(test)]
@@ -143,6 +143,7 @@ pub mod ingest;
 /// 打ち切られた回の残りを消すことを台本が確かめるための探り（CH05）。
 #[cfg(test)]
 mod killed_probe_tests;
+/// 種類の登録簿の読み出しと、論理ソースの種類の選び直し（ST38 / design D1・D2・D6・D13・D14・D19）。
 pub mod kinds;
 pub mod media;
 #[cfg(test)]

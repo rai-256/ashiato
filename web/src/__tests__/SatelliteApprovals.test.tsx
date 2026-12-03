@@ -27,7 +27,7 @@ afterEach(() => {
 
 function show(state: "approved" | "pending"): void {
   vi.stubGlobal("fetch", () => Promise.resolve({ ok: false, status: 409, json: () => Promise.resolve({ error: "conflict" }) } as Response));
-  render(<SatelliteApprovals satellite={satellite(state)} registry={registry} colors={SCHEMES.dark} busy={false} onChanged={() => Promise.resolve()} />);
+  render(<SatelliteApprovals satellite={satellite(state)} registry={registry} colors={SCHEMES.dark} busy={false} onWorking={() => undefined} onChanged={() => Promise.resolve()} />);
 }
 
 describe("承認の欄の失敗", () => {
@@ -42,5 +42,16 @@ describe("承認の欄の失敗", () => {
     show("pending");
     fireEvent.click(screen.getAllByRole("button").find((b) => b.getAttribute("role") !== "switch" && b.getAttribute("aria-expanded") === null)!);
     await waitFor(() => expect(screen.getByRole("alert").textContent).not.toBe(""));
+  });
+
+  it("取り消しを送っている間は、親に送っていることを知らせ、終われば戻す（R23）", async () => {
+    let release: (r: Response) => void = () => undefined;
+    vi.stubGlobal("fetch", () => new Promise<Response>((resolve) => (release = resolve)));
+    const working: boolean[] = [];
+    render(<SatelliteApprovals satellite={satellite("approved")} registry={registry} colors={SCHEMES.dark} busy={false} onWorking={(w) => working.push(w)} onChanged={() => Promise.resolve()} />);
+    fireEvent.click(screen.getByRole("switch"));
+    await waitFor(() => expect(working).toEqual([true]));
+    release({ ok: false, status: 409, json: () => Promise.resolve({ error: "conflict" }) } as Response);
+    await waitFor(() => expect(working).toEqual([true, false]));
   });
 });

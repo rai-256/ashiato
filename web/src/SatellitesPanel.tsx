@@ -252,7 +252,7 @@ export function SatellitesPanel({ colors: c }: { colors: SchemeColors }): React.
             </div>
           ))}
 
-          <SatelliteApprovals satellite={sat} registry={registry} colors={c} busy={busy} onChanged={reload} />
+          <SatelliteApprovals satellite={sat} registry={registry} colors={c} busy={busy} onWorking={setBusy} onChanged={reload} />
 
           <div style={{ ...row, marginTop: 8 }}>
             <button

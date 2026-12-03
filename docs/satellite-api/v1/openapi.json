@@ -308,7 +308,7 @@
       },
       "KindState": {
         "type": "object",
-        "description": "宣言した種類 1 つ（種類の名前・向き・書くときの分類）の今の状態。",
+        "description": "宣言した種類 1 つ（種類の名前と向き）の今の状態。",
         "required": [
           "kind",
           "direction",

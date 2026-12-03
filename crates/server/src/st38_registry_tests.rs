@@ -204,6 +204,13 @@ fn this_migration_sql() -> &'static str {
         .1
 }
 
+/// DB の誤りの SQLSTATE（DB の誤りでなければ None）。
+fn sqlstate(err: &sqlx::Error) -> Option<String> {
+    err.as_database_error()
+        .and_then(|e| e.code())
+        .map(|c| c.into_owned())
+}
+
 async fn insert_source(pool: &sqlx::PgPool, logical_source: &str, display_name: &str) {
     sqlx::query(
         "INSERT INTO core.source (logical_source, display_name, expected_gap_sec, external_id_kind)
@@ -246,12 +253,13 @@ async fn st38_registry_seventeen_kinds_by_name_and_display_name() {
 async fn st38_registry_builtin_kind_name_cannot_change() {
     let db = testdb::isolated_with_app().await;
     // アプリの接続は種類の表を書けない（権限）。所有者の接続も門（トリガ）で断られる
-    for pool in [&db.app, &db.owner] {
+    // 42501 は権限が無い、P0001 は門の RAISE（review/code.md R22 (b)。どの DB の誤りでも通る形にしない）
+    for (pool, code) in [(&db.app, "42501"), (&db.owner, "P0001")] {
         let err = sqlx::query("UPDATE core.data_kind SET name = 'wellness' WHERE name = 'health'")
             .execute(pool)
             .await
             .unwrap_err();
-        assert!(err.as_database_error().is_some(), "{err}");
+        assert_eq!(sqlstate(&err).as_deref(), Some(code), "{err}");
     }
     let (app, cookie) = app_on(&db.owner).await;
     let body = get_kinds(&app, &cookie).await;
@@ -315,7 +323,8 @@ async fn st38_registry_source_without_kind_goes_to_unclassified() {
     .execute(&pool)
     .await
     .unwrap_err();
-    assert!(err.as_database_error().is_some(), "{err}");
+    assert_eq!(sqlstate(&err).as_deref(), Some("P0001"), "{err}");
+    assert!(err.to_string().contains("欄だけの種類"), "{err}");
     assert_eq!(
         kind_name_of_source(&pool, "c09-new-thing").await,
         "unclassified"
@@ -332,7 +341,8 @@ async fn st38_registry_source_kind_cannot_be_emptied() {
             .execute(&pool)
             .await
             .unwrap_err();
-    assert!(err.as_database_error().is_some(), "{err}");
+    // 23502 は NOT NULL の違反
+    assert_eq!(sqlstate(&err).as_deref(), Some("23502"), "{err}");
     assert_eq!(kind_name_of_source(&pool, "c01-location").await, "location");
 }
 

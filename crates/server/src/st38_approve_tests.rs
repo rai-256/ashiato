@@ -995,3 +995,99 @@ async fn st38_approve_lookup_failure_leaves_a_row() {
         [("forbidden".to_owned(), 500)]
     );
 }
+
+async fn credential_count(pool: &sqlx::PgPool, sat: uuid::Uuid) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM core.satellite_credential WHERE satellite_id = $1")
+        .bind(sat)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// 発行の口と選び直しの口も、API の合言葉と衛星の資格情報を 403 で断る（review/code.md R22 (a)）。
+#[tokio::test]
+async fn st38_issue_and_reassign_refuse_api_token_and_satellite_credential() {
+    let c = Ctx::new().await;
+    let sat = c.add_satellite("旅行メモ").await;
+    insert_maps(&c.pool).await;
+    let identifier: String =
+        sqlx::query_scalar("SELECT identifier FROM core.satellite WHERE id = $1")
+            .bind(sat)
+            .fetch_one(&c.pool)
+            .await
+            .unwrap();
+    let (_, value) = seed_credential(&c.pool, sat, &identifier, chrono::Utc::now()).await;
+    let issue = json!({"label": "携帯", "password": c.password}).to_string();
+    let reassign = json!({"kind": "location", "password": c.password}).to_string();
+    for bearer in [TOKEN, value.as_str()] {
+        let (status, _) = c
+            .send(
+                Method::POST,
+                &format!("/satellites/{sat}/credentials"),
+                (None, Some(bearer)),
+                Some("application/json"),
+                Some(issue.clone()),
+            )
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "発行の口");
+        let (status, _) = c
+            .send(
+                Method::PUT,
+                &format!("/sources/{MAPS}/kind"),
+                (None, Some(bearer)),
+                Some("application/json"),
+                Some(reassign.clone()),
+            )
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "選び直しの口");
+    }
+    // 種まきした 1 本のほかに発行されておらず、種類も変わらない
+    assert_eq!(credential_count(&c.pool, sat).await, 1);
+    assert_eq!(kind_of_maps(&c.pool).await, "unclassified");
+}
+
+/// 発行の口の形の合わない本文は（パスワードの照合の後で）、ほかの口と同じ `invalid_body` で断る（review/code.md R21 (a)）。
+#[tokio::test]
+async fn st38_issue_malformed_body_is_invalid_body() {
+    let c = Ctx::new().await;
+    let sat = c.add_satellite("旅行メモ").await;
+    let (status, body) = c
+        .send(
+            Method::POST,
+            &format!("/satellites/{sat}/credentials"),
+            (Some(&c.cookie), None),
+            Some("application/json"),
+            Some(json!({"label": 1, "password": c.password}).to_string()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error_of(&body), "invalid_body");
+    assert_eq!(credential_count(&c.pool, sat).await, 0);
+}
+
+/// 選び直しの口の形の合わない本文は、回数の制限とパスワードの照合の後で断る（spec の断る順。review/code.md R21 (c)）。
+#[tokio::test]
+async fn st38_reassign_malformed_body_is_refused_after_throttle_and_password() {
+    let c = Ctx::new().await;
+    insert_maps(&c.pool).await;
+    let uri = format!("/sources/{MAPS}/kind");
+    let malformed = |password: &str| json!({"kind": 1, "password": password});
+    // 正しいパスワードなら 400 `invalid_body`
+    let (status, body) = c.web(Method::PUT, &uri, Some(malformed(&c.password))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error_of(&body), "invalid_body");
+    // 違うパスワードなら 403 `wrong_password`（本文の形より先）
+    let (status, body) = c
+        .web(Method::PUT, &uri, Some(malformed("wrong-password-0123")))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(error_of(&body), "wrong_password");
+    // 制限に届いたら、正しいパスワードの壊れた本文も 429（本文の形より先）
+    for _ in 0..9 {
+        c.web(Method::PUT, &uri, Some(malformed("wrong-password-0123")))
+            .await;
+    }
+    let (status, _) = c.web(Method::PUT, &uri, Some(malformed(&c.password))).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(kind_of_maps(&c.pool).await, "unclassified");
+}

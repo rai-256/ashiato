@@ -305,6 +305,21 @@ async fn st38_pending_revoke_works_after_clock_goes_back() {
     c.set_time("2026-12-02T11:00:00Z");
     c.revoke("location").await;
     assert_ne!(c.state("location").await.as_deref(), Some("approved"));
+    // 取り消しの時刻が承認の時刻より前の行になっていて、それでも取り消しとして効いている（review/code.md R22 (c)）
+    let (granted, revoked): (
+        chrono::DateTime<chrono::Utc>,
+        Option<chrono::DateTime<chrono::Utc>>,
+    ) = sqlx::query_as(
+        "SELECT a.granted_at, a.revoked_at FROM core.satellite_approval a
+           JOIN core.data_kind k ON k.id = a.kind_id
+          WHERE a.satellite_id = $1 AND k.name = 'location' AND a.direction = 'read'",
+    )
+    .bind(c.satellite)
+    .fetch_one(&c.pool)
+    .await
+    .unwrap();
+    assert_eq!(granted, at("2026-12-02T12:00:00Z"));
+    assert_eq!(revoked, Some(at("2026-12-02T11:00:00Z")));
 }
 
 // Scenario: 種類の表示名を変えても、宣言と承認は同じ種類を指したまま

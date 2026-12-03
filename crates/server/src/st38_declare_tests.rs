@@ -369,15 +369,38 @@ async fn st38_declare_changing_only_the_origin_returns_the_write_to_pending() {
     assert_eq!(status, StatusCode::OK, "{text}");
     assert_eq!(kinds_of(&text), vec![t("health", "write", "pending")]);
 
-    // 衛星の一覧に出る承認（生きた承認の行）も無い
-    let live: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM core.satellite_approval WHERE satellite_id = $1 AND revoked_at IS NULL",
-    )
-    .bind(c.satellite)
-    .fetch_one(&c.pool)
-    .await
-    .unwrap();
-    assert_eq!(live, 0);
+    // 衛星の一覧（画面の口）でも「睡眠」の `health` の書くは承認されていない（review/code.md R22 (d)。行の数でなく一覧で見る）
+    let cookie = login(&c.app, &c.password).await;
+    let res = crate::router(c.app.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/satellites")
+                .header(
+                    header::COOKIE,
+                    format!("{}={cookie}", crate::web_session::COOKIE_NAME),
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let list: Value = serde_json::from_str(&body_string(res).await).unwrap();
+    let sleep = list["satellites"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == c.satellite.to_string())
+        .unwrap();
+    let health: Vec<&str> = sleep["kinds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|k| k["kind"] == "health" && k["direction"] == "write")
+        .map(|k| k["state"].as_str().unwrap())
+        .collect();
+    assert_eq!(health, vec!["pending"]);
 }
 
 // Scenario: 最初の AI の資格情報では宣言できない

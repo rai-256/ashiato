@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 import { useState } from "react";
-import { dayLabel, momentLabel } from "./export";
+import { momentLabel } from "./export";
 import { msg } from "./messages";
 import { listSatellites, revokeCredential } from "./satellites";
 import { FOCUS_ATTR } from "./scheme";
@@ -92,7 +92,7 @@ export function WebPasswordChangePanel({ colors: c }: { colors: SchemeColors }):
               <input type="checkbox" checked={creds.picked.includes(rowKey(r))} disabled={creds.busy} onChange={() => toggle(rowKey(r))} {...{ [FOCUS_ATTR]: "" }} />
               <span>
                 <span style={{ display: "block" }}>{m.credentialRow(r.satelliteName, r.label)}</span>
-                <span style={{ display: "block", font: font(TYPE.caption) }}>{m.credentialRowMeta(dayLabel(r.issuedAt), r.lastUsedAt === null ? null : momentLabel(r.lastUsedAt))}</span>
+                <span style={{ display: "block", font: font(TYPE.caption) }}>{m.credentialRowMeta(momentLabel(r.issuedAt), r.lastUsedAt === null ? null : momentLabel(r.lastUsedAt))}</span>
               </span>
             </label>
           </li>)}

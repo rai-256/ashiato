@@ -43,6 +43,8 @@ pub enum SatelliteError {
     Builtin,
     /// 外した衛星。
     Removed,
+    /// 本文の形が合わない（発行の口。ほかの ST38 の口の `invalid_body` とそろえる。review/code.md R21）。
+    InvalidBody,
 }
 
 impl From<satellite::IdentifierRefusal> for SatelliteError {
@@ -548,7 +550,7 @@ async fn issue_in_tx(
     body: &[u8],
 ) -> Result<(sqlx::Transaction<'static, sqlx::Postgres>, IssuedCredential), Refusal> {
     let req: IssueRequest = serde_json::from_slice(body)
-        .map_err(|_| Refusal::Kind(StatusCode::BAD_REQUEST, SatelliteError::NameInvalid))?;
+        .map_err(|_| Refusal::Kind(StatusCode::BAD_REQUEST, SatelliteError::InvalidBody))?;
     if !satellite::check_credential_label(&req.label) {
         return Err(Refusal::Kind(
             StatusCode::BAD_REQUEST,

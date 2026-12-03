@@ -38,4 +38,18 @@ describe("承認待ちの帯", () => {
     });
     expect(screen.queryByTestId("approval-band")).toBeNull();
   });
+
+  it("読み直しが読めなかったときは、前に読めた件数の帯を消さない（R23）", async () => {
+    let fail = false;
+    vi.stubGlobal("fetch", () => (fail ? Promise.reject(new Error("offline")) : Promise.resolve(res({ pending_total: 2, satellites: [] }))));
+    render(<ApprovalBand />);
+    await waitFor(() => expect(screen.getByTestId("approval-band")).toBeTruthy());
+    const before = screen.getByTestId("approval-band").textContent;
+    fail = true;
+    await act(async () => {
+      window.dispatchEvent(new Event(APPROVALS_CHANGED));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(screen.getByTestId("approval-band").textContent).toBe(before);
+  });
 });
