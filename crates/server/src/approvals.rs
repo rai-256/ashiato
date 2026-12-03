@@ -69,6 +69,9 @@ impl From<sqlx::Error> for DeclareError {
     }
 }
 
+/// 向きごとの項目の数の上限。種類は 17 個なので、これを超える本文は集まりとして成り立たない（重なりの走査を短く保つ）。
+const MAX_ITEMS: usize = 64;
+
 const ORIGINS: [&str; 3] = ["collected", "authored", "derived"];
 
 /// 本文を形で読む。形が合わなければ `InvalidBody`。名前と分類の検査は [`replace`] が登録簿を見て行う。
@@ -81,7 +84,11 @@ pub fn parse(body: &[u8]) -> Result<Declared, DeclareError> {
     }
     let mut read: Vec<String> = Vec::new();
     if let Some(items) = object.get("read") {
-        for item in items.as_array().ok_or(DeclareError::InvalidBody)? {
+        let items = items.as_array().ok_or(DeclareError::InvalidBody)?;
+        if items.len() > MAX_ITEMS {
+            return Err(DeclareError::InvalidBody);
+        }
+        for item in items {
             let name = item.as_str().ok_or(DeclareError::InvalidBody)?;
             if !read.iter().any(|r| r == name) {
                 read.push(name.to_owned());
@@ -90,7 +97,11 @@ pub fn parse(body: &[u8]) -> Result<Declared, DeclareError> {
     }
     let mut write: Vec<(String, String)> = Vec::new();
     if let Some(items) = object.get("write") {
-        for item in items.as_array().ok_or(DeclareError::InvalidBody)? {
+        let items = items.as_array().ok_or(DeclareError::InvalidBody)?;
+        if items.len() > MAX_ITEMS {
+            return Err(DeclareError::InvalidBody);
+        }
+        for item in items {
             let entry = item.as_object().ok_or(DeclareError::InvalidBody)?;
             if entry.len() != 2 {
                 return Err(DeclareError::InvalidBody);

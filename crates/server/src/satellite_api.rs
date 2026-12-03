@@ -131,8 +131,9 @@ pub struct SatelliteRefusal {
     /// 断りの種別。版 1 の値は `unauthorized`（401。資格情報が無いか認められない）・
     /// `not_satellite`（403。衛星の資格情報でない）・`unsupported_version`（404。受けていない版）・
     /// `not_found`（404。契約に無い道）・`method_not_allowed`（405。契約に無いメソッド）・
-    /// `internal`（500。サーバの中の失敗。読み出しの記録に書けないときなど）。
-    /// 宣言の口は、`unknown_kind`・`invalid_origin`・`invalid_body`（400）と `builtin_satellite`（409）も返す。知らない値は状態の番号で扱う。
+    /// `unknown_kind`（400。宣言が名指しした種類を知らない）・`invalid_origin`（400。書く宣言の分類が 3 つのどれでもない）・
+    /// `invalid_body`（400。宣言の本文の形が合わない）・`builtin_satellite`（409。最初から登録されている AI は宣言できない）・
+    /// `internal`（500。サーバの中の失敗。読み出しの記録に書けないときなど）。知らない値は状態の番号で扱う。
     pub error: String,
 }
 

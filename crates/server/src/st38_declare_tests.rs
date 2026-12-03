@@ -261,6 +261,7 @@ async fn st38_declare_rejects_bad_bodies_and_keeps_the_declaration() {
         ("not json".to_owned(), "invalid_body"),
         (json!({"read": [1]}).to_string(), "invalid_body"),
         (json!({"read": [], "extra": 1}).to_string(), "invalid_body"),
+        (json!({"read": vec!["location"; 65]}).to_string(), "invalid_body"),
         (json!({"write": [{"kind": "health"}]}).to_string(), "invalid_body"),
         (
             json!({"write": [{"kind": "health", "origin": "collected"}, {"kind": "health", "origin": "authored"}]})
