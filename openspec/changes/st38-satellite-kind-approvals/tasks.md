@@ -61,7 +61,7 @@
 
 ## Task 4: 資格情報の発行にパスワードを求める（D13。ST29 の口を変える）
 
-- [ ] 4.1 `satellite_admin.rs` の `credentials_post` に今のパスワードの照合を足す（本文 `{"label"?, "password"}`。断る順は spec のとおりで、JSON でなければ 415。読み出しの記録の口の名前は `satellite-credential-issue`。値とパスワードを残さない）。`docs/openapi.json` の本文の型を直す。
+- [x] 4.1 `satellite_admin.rs` の `credentials_post` に今のパスワードの照合を足す（本文 `{"label"?, "password"}`。断る順は spec のとおりで、JSON でなければ 415。読み出しの記録の口の名前は `satellite-credential-issue`。値とパスワードを残さない）。`docs/openapi.json` の本文の型を直す。
   資格情報を発行している既存の試験（`grep -rln "credentials" crates/server/src/*_tests.rs` で出るもの。ST29・ST42・ST44 の試験）と試験の助け（`testdb.rs` など）を、正しいパスワードを付けて発行するよう直す（印の名前と確かめる中身は変えない）。
   縦串の台本 `tools/smoke.d/202610241500_st29-satellite-credentials.sh` と録画の台本 `tools/recording/st29/st29-satellites.rec.ts` の発行にもパスワードを付ける（どちらも Story ごとのファイルなので、その中を直す）
   試験（`crates/server/src/st38_issue_tests.rs`。名前は `st38_issue_` で始める）: `パスワードが違えば資格情報は発行されない`・`失敗が回数の制限を超えると、正しいパスワードでも発行されない`・`発行の求めは読み出しの記録に残り、パスワードと値は残らない`・`発行の口は JSON でない本文を断る`
