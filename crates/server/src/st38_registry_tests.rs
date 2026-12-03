@@ -327,10 +327,11 @@ async fn st38_registry_source_without_kind_goes_to_unclassified() {
 async fn st38_registry_source_kind_cannot_be_emptied() {
     let db = testdb::isolated().await;
     let pool = db.pool().await;
-    let err = sqlx::query("UPDATE core.source SET kind_id = NULL WHERE logical_source = 'c01-location'")
-        .execute(&pool)
-        .await
-        .unwrap_err();
+    let err =
+        sqlx::query("UPDATE core.source SET kind_id = NULL WHERE logical_source = 'c01-location'")
+            .execute(&pool)
+            .await
+            .unwrap_err();
     assert!(err.as_database_error().is_some(), "{err}");
     assert_eq!(kind_name_of_source(&pool, "c01-location").await, "location");
 }
@@ -354,7 +355,10 @@ async fn st38_registry_preexisting_product_rows_get_kind_by_product_name() {
         .await
         .unwrap();
     }
-    sqlx::raw_sql(this_migration_sql()).execute(&pool).await.unwrap();
+    sqlx::raw_sql(this_migration_sql())
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_eq!(
         kind_name_of_source(&pool, "c03-myactivity-map").await,
         "unclassified"
@@ -377,11 +381,20 @@ async fn st38_registry_preexisting_unknown_source_is_unclassified_and_server_sta
     .await
     .unwrap();
     // 空の行を埋めてから必須にするので、移行は落ちない（落ちるとサーバが起動しない）
-    sqlx::raw_sql(this_migration_sql()).execute(&pool).await.unwrap();
-    assert_eq!(kind_name_of_source(&pool, "c09-early").await, "unclassified");
+    sqlx::raw_sql(this_migration_sql())
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        kind_name_of_source(&pool, "c09-early").await,
+        "unclassified"
+    );
     // 起動の入口（所有者が全版を当てる `migrate`）も通る
     crate::migrate(&pool).await.unwrap();
-    assert_eq!(kind_name_of_source(&pool, "c09-early").await, "unclassified");
+    assert_eq!(
+        kind_name_of_source(&pool, "c09-early").await,
+        "unclassified"
+    );
 }
 
 // Scenario: 写真の撮影位置は写真の位置の種類に属する

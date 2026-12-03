@@ -79,7 +79,10 @@ fn internal(op: &'static str, e: sqlx::Error) -> Refusal {
 }
 
 /// 画面のログインだけを通す。API の合言葉は 403、無ければ 401（`authorize`）。
-pub(crate) async fn web_session_only(app: &App, headers: &axum::http::HeaderMap) -> Result<(), Refusal> {
+pub(crate) async fn web_session_only(
+    app: &App,
+    headers: &axum::http::HeaderMap,
+) -> Result<(), Refusal> {
     match authorize(app, headers).await {
         Ok(Caller::WebSession) => Ok(()),
         Ok(_) => Err(Refusal::Auth(StatusCode::FORBIDDEN, "forbidden".into())),

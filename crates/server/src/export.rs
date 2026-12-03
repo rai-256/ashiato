@@ -272,6 +272,7 @@ const SOURCE_COLUMNS: &[(&str, &str)] = &[
     ("collection_started_on", "収集を始めた日"),
     ("retired_on", "収集をやめた日"),
     ("succeeds", "引き継ぎ元のソース"),
+    ("kind_id", "ソースが属する種類の番号（種類の表の番号）"),
     ("external_id_kind", "外部の識別子の種類"),
     ("outage_target", "収集の途切れを判定する対象か"),
     (
@@ -602,6 +603,37 @@ pub const CATALOG: &[(&str, Class)] = &[
             view: "update_history",
             excluded_columns: &[],
             columns: UPDATE_HISTORY_COLUMNS,
+        },
+    ),
+    (
+        "data_kind",
+        Class::Exclude {
+            reason: "種類の登録簿（本体の固定の行。書き出しへは ST38 の書き出しの Task が入れる）",
+        },
+    ),
+    (
+        "kind_field",
+        Class::Exclude {
+            reason:
+                "種類をまたぐ欄の表（本体の固定の行。書き出しへは ST38 の書き出しの Task が入れる）",
+        },
+    ),
+    (
+        "satellite_declaration",
+        Class::Exclude {
+            reason: "衛星の宣言（書き出しへは ST38 の書き出しの Task が入れる）",
+        },
+    ),
+    (
+        "satellite_approval",
+        Class::Exclude {
+            reason: "衛星の承認（書き出しへは ST38 の書き出しの Task が入れる）",
+        },
+    ),
+    (
+        "initial_approval_applied",
+        Class::Exclude {
+            reason: "最初の承認を入れた印（内部の記録）",
         },
     ),
     (

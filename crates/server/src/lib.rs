@@ -141,6 +141,8 @@ pub mod ingest;
 /// 打ち切られた回の残りを消すことを台本が確かめるための探り（CH05）。
 #[cfg(test)]
 mod killed_probe_tests;
+/// 種類の登録簿の読み出し（ST38 / design D1・D2・D6・D14）。
+pub mod kinds;
 pub mod media;
 #[cfg(test)]
 mod media_coverage_tests;
@@ -224,16 +226,11 @@ pub mod satellite;
 /// 衛星の求めの読み出しの記録（ST29 / design D4 / D8 / D9）。
 #[cfg(test)]
 mod satellite_access_tests;
-/// 種類の登録簿の読み出し（ST38 / design D1・D2・D6・D14）。
-pub mod kinds;
 /// 衛星の登録と外す、その一覧（ST29 / design D7 / D11 / D16）。
 pub mod satellite_admin;
 /// 衛星の登録・外す・権限・最初の 2 つ（ST29 / design D7 / D11）。
 #[cfg(test)]
 mod satellite_admin_tests;
-/// 種類の登録簿・論理ソースの種類・欄の表・最初の承認の移行（ST38 / design D1〜D6・D20）。
-#[cfg(test)]
-mod st38_registry_tests;
 /// 衛星向けの API の契約と版の一覧（ST42 / design D1 / D8）。
 pub mod satellite_api;
 /// 衛星の資格情報の判定（ST29 / design D8 / D18 / D19）。
@@ -260,6 +257,9 @@ mod source_acquisition_tests;
 pub mod sources;
 #[cfg(test)]
 mod sources_tests;
+/// 種類の登録簿・論理ソースの種類・欄の表・最初の承認の移行（ST38 / design D1〜D6・D20）。
+#[cfg(test)]
+mod st38_registry_tests;
 /// 衛星向けの API の契約（ST42）。
 #[cfg(test)]
 mod st42_tests;
