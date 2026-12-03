@@ -1053,6 +1053,7 @@ real_check_pc() {
   [ -z "$left" ] || { ng "終わった後に動いている Sandbox がある: $left"; rc=1; }
   wait "$up_pid" 2>/dev/null || true
   [ "$rc" = 0 ] || return 1
+  # 印は全部の確かめが通った後に、成功したときだけ出す（tasks.md 8.1 は「見る前」と書くが、落ちた回に Scenario が通ったと読める印を残さないため）
   echo "== Scenario: 本物の Sandbox で、私設網と手元の網を塞いだまま配る形が入り、片付けで残らない"
 }
 
