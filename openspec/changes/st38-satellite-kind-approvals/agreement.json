@@ -1,11 +1,36 @@
 {
-  "status": "rejected",
-  "digest": "8693f3cd0b79f6cb9522378e0399e94d9570ac34eff5bc11b2e3d0530ded8ad2",
-  "head": "baf7ee723b677a125d977e66157816d5083cdde4",
-  "answers": "deep-answers-1.txt",
-  "picked": "違和感がある",
-  "notes": [
-    "補足: uiで、ローカルaiとか外部aiとかサービス単位で括られてるので、その単位で畳めるようにもしてほしいです。"
-  ],
-  "at": "2026-12-02T23:33:23Z"
+  "status": "accepted",
+  "digest": "bbdf71980fc25554883bd92523c2b45cadaa022ccfdbc0a9e407d010cd806a58",
+  "head": "dd7e094ad2652b8609cd259b36abe9dab0460e5a",
+  "answers": "deep-answers-2.txt",
+  "picked": "合意する",
+  "notes": [],
+  "at": "2026-12-03T03:54:04Z",
+  "minor_accepted": [
+    {
+      "id": "IMP-01",
+      "severity": "medium",
+      "title": "退避から戻すと、退避の後に取り消した承認が戻る"
+    },
+    {
+      "id": "IMP-02",
+      "severity": "medium",
+      "title": "衛星が種類をいったん外すと、承認し直すまで止まる"
+    },
+    {
+      "id": "IMP-03",
+      "severity": "low",
+      "title": "本体の論理ソースが未分類に入ると、画面から種類を選べない"
+    },
+    {
+      "id": "IMP-04",
+      "severity": "low",
+      "title": "発行を呼ぶ既存のスクリプトは、直すまで落ちる"
+    },
+    {
+      "id": "IMP-05",
+      "severity": "medium",
+      "title": "外部 AI は更新しただけで 8 種類を読む承認を持つ"
+    }
+  ]
 }
