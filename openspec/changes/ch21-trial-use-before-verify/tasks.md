@@ -216,7 +216,7 @@
 
 ## Task 9: 携帯の相手
 
-- [ ] 9.1 `tools/tsukau/env-hook.sh` に携帯の相手（design D22（仮）・D30（仮）・D31・D35（仮）・D25・D32・spec の携帯の Requirement）と `tools/tsukau/phone.sh`（`shell` / `shot` / `ui`）を書く。
+- [x] 9.1 `tools/tsukau/env-hook.sh` に携帯の相手（design D22（仮）・D30（仮）・D31・D35（仮）・D25・D32・spec の携帯の Requirement）と `tools/tsukau/phone.sh`（`shell` / `shot` / `ui`）を書く。
   `env-hook.sh` は頭で、自分のプロセスの `PATH` の先に `$ANDROID_HOME/platform-tools`・`$ANDROID_HOME/emulator`・`$ANDROID_HOME/cmdline-tools/latest/bin` を足してから `tools/emulator-start.sh` を読み込む（受けた `PATH` には `adb` が無い。design D32）。
   `phone.sh` は `adb` を `$ANDROID_HOME/platform-tools/adb` で、`<state>` に残した箱の PID に `nsenter --preserve-credentials --user --net --target <PID>` で入って呼び（無ければ「携帯の道具が見つからない」で rc≠0。箱の PID が無い・生きていなければ `adb` を呼ばずに rc≠0 で、この PC の adb のサーバへ落とさない）、serial は `<state>` から読んで `-s` に渡し、引数でも `ANDROID_SERIAL` でも受けない。最初の引数が `shell`・`shot`・`ui` でなければ `adb` を呼ばずに rc≠0（design D25）。`env-hook.sh` が道具を探して断るのは携帯の相手（`android`）だけで、画面と PC の相手は `$ANDROID_HOME` が無くても今のまま立てる（design D32）。`up` の順:
   `tools/emulator-start.sh` を読み込み `emu_check_kvm`（開けなければ `UNAVAILABLE=`。何も起こさない）→ SDK の `emulator`・`adb`・JDK が無ければ `UNAVAILABLE=` →
