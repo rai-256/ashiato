@@ -111,6 +111,8 @@ OpenSpec の capability は `openspec/specs/<名前>/spec.md` に残り続ける
 | `satellite-platform` | 衛星の登録・資格情報・書き込み・モノの台帳と保管場所・API の版・拡張性の試験 | ST29, ST38, ST39, ST40, ST42, ST43, ST44, ST45, ST46 |
 | `distribution` | 配布と更新（リリースと 3 つのチャンネル（★ 2026-11-21 から番号を指す札）・版番号の進め方・インストール・更新の確認と適用と戻し・DB の版の守り・更新の履歴・許諾の同梱） | ST30, ST48, ST51, ST52, ST53, ST54, ST55, ST56, ST57, ST58, ST60, ST61, ST62, ST63, ST64 |
 
+> **訂正（2026-12-03、ST62 の spec）**: ST62 は `distribution`・`record-envelope` に加えて、表に無い `dependency-vulnerability-scan`（CH11 が作った capability）にも積む。FR-135 ★ 2026-11-21 補足が脆弱性の関門を札を動かす操作へ移すことを求め、その振る舞いの正本がこの capability にある（今の「正式版とベータ版の印は、全体の検査が通らなければ組まない」は印 `v*` の公開 `release.yml` を外すと成り立たない）ので、REMOVED を 1 本・ADDED を 1 本置く（`openspec/changes/st62-promote-labels/proposal.md`）。後続の振る舞いの前倒しではない。表は Story の capability の割当なので行は足さない。
+>
 > **訂正（2026-11-27、ST30 の spec）**: `distribution` に ST30 を足した。毎日の増分（FR-66）は DB の変更の要約の設定と、写しを取る役割 `ashiato_backup` に依り、
 > どちらも管理者の権限が要るのでインストーラが作る（管理者の合言葉は保存しないので、サーバは自分で作れない。`openspec/changes/st30-daily-weekly-backup/premises.md` P10）。
 > インストーラの振る舞いの正本は `distribution` なので、ST30 はそこへ ADDED を 1 本足し、既にある 4 本（同梱の PostgreSQL の一覧・走らせ直し・3 つの役割・`repair`）を MODIFIED にして ★ ST30 を足す（`openspec/changes/st30-daily-weekly-backup/proposal.md`）。
