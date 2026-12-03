@@ -265,7 +265,7 @@
 
 ## Task 10: 本物のエミュレータで携帯の相手を立てて片付ける
 
-- [ ] 10.1 `tools/tsukau/env-hook.sh real-check-android` を作る: 一時の `<state>` と `$TSUKAU_EVIDENCE` で `up <repo> <state> android` を走らせ（サーバと画面は `<state>/tree` で組む。`up` から `down` までを 3 回続けて走らせ、3 回とも下を見る。design D35（仮））、
+- [x] 10.1 `tools/tsukau/env-hook.sh real-check-android` を作る: 一時の `<state>` と `$TSUKAU_EVIDENCE` で `up <repo> <state> android` を走らせ（サーバと画面は `<state>/tree` で組む。`up` から `down` までを 3 回続けて走らせ、3 回とも下を見る。design D35（仮））、
   `ready` に `UNAVAILABLE=` が無いこと・エミュレータのプロセス（`<state>` の `EMU_PID`）の `/proc/<PID>/ns/net` のリンク先が箱を持つプロセスと同じで、その中の網が loopback だけであること（`nsenter` で箱に入って `ip -o link`）・端末に既定のネットワークが無く、切る前には届いたホストの loopback の別名の宛先に届かないこと（`phone.sh shell` で）・端末の中の `http://127.0.0.1:18787` でその回のサーバが応えること・携帯の収集アプリのプロセスがあること（`pidof`）を見て、`down` を走らせ、rc=0 と、終わった後に AVD `ashiato-tsukau-api35` のエミュレータが無いことを見る。
   続けて、同じく立てた端末で `tools/tsukau/phone.sh shot`（PNG が 1 枚置かれる）・`phone.sh ui`（携帯の収集アプリのパッケージ名を含む XML）・`phone.sh shell 'input keyevent KEYCODE_HOME'`（rc=0）を走らせてから片付ける。
   見る前にそれぞれ `echo "== Scenario: 本物のエミュレータで、網を切ったまま APK が入ってサーバに届き、片付けで残らない"` と `echo "== Scenario: 本物のエミュレータで、席の口で端末を操作できる"` を出す。箱の中で `adb reverse` か橋の道が通らない（端末の中の `http://127.0.0.1:18787` でその回のサーバが応えない）・網を切れない・900 秒の中で立たない、のどれかなら、spec の本文（箱・Unix のソケットの橋・箱の中の adb のサーバ）を変えない範囲（`socat` の書き方・待ち受けの番地・reverse の port の取り方）で直して通らなければ、design D22（仮）・D31・D35（仮）の反転条件に当たったとして、`deep.md` に `(未回答)` の A として積み、`deep-questions-r<n>.json` を置いて終える（`.harness2/skills/story/task.md` の「A が残ったら」。Q-G2 の答え: 道が無ければ携帯の相手を回さない）。
