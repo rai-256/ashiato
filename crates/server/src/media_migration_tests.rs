@@ -458,6 +458,11 @@ async fn st09_mig_external_id_kind_is_set_only_when_no_records() {
 #[tokio::test]
 async fn st09_mig_down_drops_when_empty_and_keeps_tables_with_rows() {
     let (fresh, drop) = migrated_db().await;
+    // 戻すのは新しい移行から。ST38 の読み出し（core.source_export）は ST09 の足した欄に依るので、先に落とす
+    sqlx::raw_sql("DROP VIEW core.source_export")
+        .execute(&fresh)
+        .await
+        .unwrap();
     sqlx::raw_sql(MEDIA_DOWN).execute(&fresh).await.unwrap();
     let gone = scalar_bool(
         &fresh,
