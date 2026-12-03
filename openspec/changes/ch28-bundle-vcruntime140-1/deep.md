@@ -35,7 +35,9 @@
 ### Q6. pgxs の試験用 exe の欠け
 
 - 問い: 同梱の `lib/pgxs/src/test/` にある試験用 exe 3 つ（`isolationtester.exe`・`pg_isolation_regress.exe`・`pg_regress.exe`）が `VCRUNTIME140.dll`・`libintl-9.dll`・`libpq.dll` を読む側から見えない置き場で読む（9 件）のを、どう扱うか（例外の表に 9 行足す（推奨）／`slim` で落とす／検査の規則を変える）
-- 答え: 例外の表に 9 行足す（推奨の案）。2026-12-03 に本人が決めたと commit 9aa4f4a83・design.md D4 が記す。**本人の答えの逐語の記録は、どのファイルにも無い**（`deep-answers-3.txt` なし）。この行は commit と design の記述から写したもので、逐語ではない。本人の決定を受けた席の記録（ledger `.superpowers/sdd/ch28-task-4/progress.md` の `Ruling:`）は次のとおり: 「4.2 の 9 件は例外の表に 9 行足す（推奨の (a)）。理由は『PostgreSQL の拡張を作るときの試験の道具。ashiato は走らせない』。slim で落とす (b)・検査を緩める (c) は採らない」。これも要約で、本人の発言の逐語ではない。final review で本人の答えを確かめる
+- 答え: 例外の表に 9 行足す
+  補足: 2026-12-03 本人の答え（Claude との会話で選んだ「例外の表に 9 行足す (Recommended)」）。commit 9aa4f4a83 で表・spec・design D4・proposal に写した
+- 記録: `deep-answers-3.txt`（2026-12-03 の本人の貼り戻し）で逐語を得た。前に書いていた「逐語の記録はどのファイルにも無い」は、これで解消した。席の記録（ledger `.superpowers/sdd/ch28-task-4/progress.md` の `Ruling:`）の要約とも食い違わない
 - 出所: Task 4.2 の本物の PostgreSQL 17.12-1 での FAIL（`evidence.jsonl` の fp=7f225fc25a）
 
 ## settle の第 4 回（review/code.md R7 から。`deep-questions-r4.json`・`docs/briefs/CH28-deep-r4.html`）
@@ -45,5 +47,6 @@
 - 問い: Q6（pgxs の試験用 exe 3 つの欠け）の答えを「例外の表に 9 行足す」として確かめてよいか。本人の答えの逐語の記録が無く、9 行と design D4 は席の要約（ledger の `Ruling:`・commit 9aa4f4a83）だけに乗っている
 - kind: premise
 - loss: 既決の前提（Q6 の答え）が本人の答えとして記録されていない。違っていれば、9 行が本物の欠けを通す（`pgsql/lib/pgxs/src/test/` の 3 つの exe が見えない置き場の DLL を読むのを通す）
-- 答え: (未回答)
+- 答え: 例外の表に 9 行足す（今のまま）
+- 記録: 本人が Q6 の答えを確かめた（`deep-answers-3.txt`）。9 行・design D4 はいまのままでよく、仕様は変わらない
 - 出所: review/code.md R7（code-verify）
