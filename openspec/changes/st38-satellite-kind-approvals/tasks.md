@@ -46,7 +46,7 @@
 
 ## Task 2: マイアクティビティの製品名で種類を入れる（D3）
 
-- [ ] 2.1 `crates/server/src/archive/worker.rs` の `ensure_myactivity_source` が製品名から種類を決めて入れる（spec の製品名の一覧。既にある行は変えない）。一覧を `classify.rs` の試験の材料（製品「検索」）と突き合わせ、premises.md の P8 の行の結果を書き直す（確かさ 4 に上げる）
+- [x] 2.1 `crates/server/src/archive/worker.rs` の `ensure_myactivity_source` が製品名から種類を決めて入れる（spec の製品名の一覧。既にある行は変えない）。一覧を `classify.rs` の試験の材料（製品「検索」）と突き合わせ、premises.md の P8 の行の結果を書き直す（確かさ 4 に上げる）
   試験（`crates/server/src/st38_myactivity_tests.rs`。名前は `st38_myactivity_` で始める。書庫の取り込みの試験の材料の作り方（`archive_flow_tests.rs`）に合わせる）: `書庫の検索・YouTube・Chrome の製品は検索・視聴の履歴に入る`・`書庫で初めて見た製品は未分類に入る`
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st38_myactivity_ && test "$(cargo test -p ashiato-server st38_myactivity_ -- --list 2>/dev/null | grep -c ": test$")" -ge 2'` rc=0 /
   `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server archive_'` rc=0（書庫の取り込みの既存の試験が通る）
