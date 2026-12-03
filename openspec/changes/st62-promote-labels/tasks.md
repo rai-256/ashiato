@@ -1,6 +1,6 @@
 # ST62 実装タスク — 正式版とベータ版のラベルを、操作 1 つで番号へ動かして出す
 
-読む順: `deep.md`（Q1〜Q9。第 1 回は推奨で先に書いてある）→ このファイル → `specs/distribution/spec.md`・`specs/record-envelope/spec.md`・`specs/dependency-vulnerability-scan/spec.md` → `design.md` → `premises.md` → `CLAUDE.md`。
+読む順: `deep.md`（Q1〜Q9 と第 2 回の Q10・Q11）→ このファイル → `specs/distribution/spec.md`・`specs/record-envelope/spec.md`・`specs/dependency-vulnerability-scan/spec.md` → `design.md` → `premises.md` → `CLAUDE.md`。
 
 **前提**: requires の ST61・ST53 は archive 済みで main にある。番号付け（`tools/release/{version,number}.sh`・`.github/workflows/number.yml`）・配る組み立て（`tools/release/{build,check-artifacts,notices,sign-apk,check-guards}.sh`）・
 タグ `v*` の公開（`.github/workflows/release.yml`）・凍結と契約の検査（`tools/check-released-migrations.sh`・`tools/check-contract-version.sh`）・脆弱性の検査（`tools/check-vulns.sh`・`tools/check-vulns-wiring.sh`）・更新の確認（`crates/update-check`・携帯の `UpdateCheck.kt`）がそこにある。
@@ -12,8 +12,8 @@
 - **テストには `Scenario: <名前>` の印を置く。** Rust / Kotlin はコメント、bash は `echo "== Scenario: …"`。`scripts/check_scenarios.py` が spec の全 Scenario と突き合わせる。印の名前は spec の `#### Scenario:` と一字一句合わせる
 - **この change の Scenario は 135 本**（`distribution` 122・`record-envelope` 5・`dependency-vulnerability-scan` 8）。新しい名前の Scenario（84 本）は下の Task が全部名指しする。残りは今のスクリプト・試験が印を持つ（REMOVED + ADDED で名前を変えずに移した Scenario は、今の印のまま）。
   REMOVED の Requirement にだけあった Scenario の印は消す（Task 9 が名指しする）
-- **本人の決定（第 1 回は推奨で書いた。答えが違えば上流が写し直してから下流へ渡す）**: Q1 署名はラベルを付けるときに足す（D7（仮））/ Q2 ラベルの無い番号の下書きは 90 日で配布物を消す（本人の答え。推奨と違う側。D8・細部は D19（仮））/ Q3 急ぎの直しは main で直して次の番号（D9（仮））/ Q4 前の番号へも動かせる（D10（仮））/ Q5 ベータ版も一緒に動く（D11（仮））/
-  Q6 最初の本物の公開は ST63・ST64 の後（D12（仮））/ Q7 書く前に配布元の設定を確かめる（D13（仮））/ Q8 配る物に入る依存だけ・例外は main（D5（仮））/ Q9 取り下げを用意する（D14（仮））。仮: D1（記録のタグ `v<番号>`）・D2（古い番号の照らし合わせ）・D3（FR-136 の記しを足さない）・D4（判定 → 承認 → 書く）・D6（公開リリースとラベルの行・配布物の名前 `<番号>-build`）・D19（90 日で消す手順の細部: 作った日時の行から数える・消した印・番号の job で走らせる・変数が開くまで消さない・91 日の余白）
+- **本人の決定（第 1 回は推奨で書いた。答えが違えば上流が写し直してから下流へ渡す）**: Q1 署名はラベルを付けるときに足す（D7（仮））/ Q2 ラベルの無い番号の下書きは 90 日で配布物を消す（本人の答え。推奨と違う側。D8・細部は D19・繋ぎ方は D20（仮））/ Q3 急ぎの直しは main で直して次の番号（D9（仮））/ Q4 前の番号へも動かせる（D10（仮））/ Q5 ベータ版も一緒に動く（D11（仮））/
+  Q6 最初の本物の公開は ST63・ST64 の後（D12（仮））/ Q7 書く前に配布元の設定を確かめる（D13（仮））/ Q8 配る物に入る依存だけ・例外は main（D5（仮））/ Q9 取り下げを用意する（D14（仮））/ Q10 FR-136 の記しを足さない（D3。最初の公開は ST64 の後）/ Q11 90 日で消すのはこの change が入った時から（D19。消す手順は変数を見ない）。D19 の細部: 作った日時の行から数える・消した印・番号の job で走らせる・91 日の余白。仮: D1（記録のタグ `v<番号>`）・D2（古い番号の照らし合わせ）・D4（判定 → 承認 → 書く）・D6（公開リリースとラベルの行・配布物の名前 `<番号>-build`）・D20（組む条件は答えが `yes` でも `pruned` でもないとき・消す手順は `continue-on-error` で番号の組み立てを止めない）
 - **名前は統一する**: ラベル `official` / `beta`・記録のタグ `v<番号>`（注釈 `ashiato-label: <ラベル> <日時>`）・ラベルの行 `ashiato-labels: <ラベル…>`・配布物の名前の版 `<番号>-build`（番号の下書きも公開リリースも。`ashiato-collector-<番号>-build.apk` など）・workflow `.github/workflows/label.yml`・スクリプト `tools/release/label.sh`（`plan` / `apply` / `retract` / `verify-labels` / `--self-test`・`--repo`）・
   リポジトリ変数 `ASHIATO_LABELS_OPEN`・候補の口 `--candidate <commit>`（凍結と契約の検査）・番号の口 `tools/check-vulns.sh --number <番号>`・`check-artifacts.sh --expect-commit <commit>`・`--asset-version <番号>-build`・`check-guards.sh owner`
 - **workflow の YAML に判定の論理を書かない**（ST52 D8 の型）。判定と書き込みは `tools/release/label.sh` に置き、`--self-test` が使い捨ての bare の git と偽の `gh`（`PATH` の先に置くスクリプト。受けた要求を記録する）で確かめる。workflow の形は `tools/release/check-guards.sh workflows` が読む
@@ -42,7 +42,7 @@
   `--self-test` に印: `配る物に入る依存に勧告があれば、ラベルの操作は何も置かない`・`配る物に入らない開発用の依存の勧告では、ラベルの操作は止まらない`・`例外は main の表から読み、効いた行を一覧で出す`・`期限の切れた例外は効かない`・`許諾の一覧の見出しがロックファイルに当たらなければ、検査できなかったで落ちる`
   検証: `tools/check-vulns.sh --self-test` rc=0
 
-## Task 3: 配布物の名前と検査を、ラベルの形に合わせる（D6・D8・D15・D18・D19）
+## Task 3: 配布物の名前と検査を、ラベルの形に合わせる（D6・D8・D15・D18・D19・D20）
 
 - [ ] 3.1 `tools/release/check-artifacts.sh`: `--channel release|beta` の `SOURCE.txt` の決まりを「組み立ての印と同じ 40 桁の commit」に変え、`--expect-commit <commit>` を渡されたらそれとも比べる。`--asset-version <名前の版>` を足し（既定は `--expect-version`）、名前の版の所をそれで探し、組み立ての印の版番号は `--expect-version` と比べる。
   `--channel release|beta` で携帯の APK が debug の鍵なら落とす（今のまま）。署名した APK と署名していない APK の、署名のファイル以外の項目の名前と CRC を比べる `apk-same <署名した APK> <署名していない APK>` を足す（D18）。
@@ -53,10 +53,10 @@
   中身を変えた印: `番号を付けると、下書き 1 つに配布物を置く要求だけを出す`（`number.sh --self-test`）・`署名していない APK は、debug の鍵の APK と同じ組み立て`（今の印の置き場のまま、名前を `0.2.1-build` に）。PR と main への push と開発版の名前は変えない
   検証: `tools/release/number.sh --self-test` rc=0 / `tools/release/build.sh --self-test` rc=0 / `bash -c 'grep -q "ASHIATO_ASSET_VERSION" .github/workflows/number.yml'` rc=0
 
-- [ ] 3.3 ラベルの無い番号の下書きを 90 日で消す（D8・D19（仮））。`tools/release/number.sh`: `place` が下書きを作るときに説明文へ `ashiato-built-at: <UTC の日時>` の行を書く。`complete` は説明文に `ashiato-pruned:` の行があれば `complete=pruned` を出す。`place` はその行を見れば何も書かずに止まる。
-  新しい `prune`: 変数 `ASHIATO_LABELS_OPEN` が `1` でなければ何もしない → 配布元の記録のタグ `v*` を読む（読めなければ何もしない）→ 下書きの一覧から `build-*` を拾い、`ashiato-built-at:` から 91 日を過ぎ・記録のタグ `v<番号>` が無いものに、先に `ashiato-pruned:` の行を足してから配布物を 1 つずつ消す（`ashiato-pruned:` の行があって配布物が残るものは、残りを消す）。下書きのリリースとタグ `build-*` を消さない。今の日時は `ASHIATO_NOW`（自己試験だけが渡す）で差し替えられる。
-  `.github/workflows/number.yml`: `number` の job の最後の手順で `tools/release/number.sh prune` を走らせ（`ASHIATO_LABELS_OPEN: ${{ vars.ASHIATO_LABELS_OPEN }}`）、組み立てと置く job の条件を `complete == 'no'` にする。
-  `number.sh --self-test` に印: `下書きを作るときに、作った日時の行を書く`・`ラベルを一度も付けていない番号の下書きは、91 日を過ぎると配布物だけを消す`・`記録のタグのある番号の下書きは、91 日を過ぎても消さない`・`90 日を過ぎていない番号の下書きは消さない`・`90 日を過ぎて 91 日を過ぎていない番号の下書きは、余白の間は消さない`・`作った日時の行の無い下書きは消さない`・`記録のタグを読めなければ、下書きを消さない`・`変数が開いていなければ、下書きを消さない`・`消し始めた後に落ちた下書きは、走らせ直すと残りの配布物を消す`・`消した番号は、番号付けを走らせ直しても組み直さない`。どれも偽の `gh` が受けた要求で見る。
+- [ ] 3.3 ラベルの無い番号の下書きを 90 日で消す（D8・D19・D20（仮））。`tools/release/number.sh`: `place` が下書きを作るときに説明文へ `ashiato-built-at: <UTC の日時>` の行を書く。`complete` は説明文に `ashiato-pruned:` の行があれば `complete=pruned` を出す。`place` はその行を見れば何も書かずに止まる。
+  新しい `prune`（変数 `ASHIATO_LABELS_OPEN` を見ない。Q11）: 配布元の記録のタグ `v*` を読む（読めなければ何もしない）→ 下書きの一覧から `build-*` を拾い、`ashiato-built-at:` から 91 日を過ぎ・記録のタグ `v<番号>` が無いものに、先に `ashiato-pruned:` の行を足してから配布物を 1 つずつ消す（`ashiato-pruned:` の行があって配布物が残るものは、残りを消す）。下書きのリリースとタグ `build-*` を消さない。今の日時は `ASHIATO_NOW`（自己試験だけが渡す）で差し替えられる。
+  `.github/workflows/number.yml`: `number` の job の最後の手順で `tools/release/number.sh prune` を走らせる（`continue-on-error: true`・`GH_TOKEN` を渡し、変数 `ASHIATO_LABELS_OPEN` は渡さない。`prune` は落ちたとき `::error::` の注釈と `$GITHUB_STEP_SUMMARY` に何が落ちたかを書く。D20）。組み立てと置く job の条件の `complete != 'yes'` を、`complete != 'yes' && complete != 'pruned'` にする（`complete` の手順は `reuse == 'yes'` のときだけ走り、新しい番号では答えが空なので、`complete == 'no'` にしない。D20）。
+  `number.sh --self-test` に印: `下書きを作るときに、作った日時の行を書く`・`ラベルを一度も付けていない番号の下書きは、91 日を過ぎると配布物だけを消す`・`記録のタグのある番号の下書きは、91 日を過ぎても消さない`・`90 日を過ぎていない番号の下書きは消さない`・`90 日を過ぎて 91 日を過ぎていない番号の下書きは、余白の間は消さない`・`作った日時の行の無い下書きは消さない`・`記録のタグを読めなければ、下書きを消さない`・`変数が開いていなくても、ラベルの無い 91 日を過ぎた下書きを消す`・`消し始めた後に落ちた下書きは、走らせ直すと残りの配布物を消す`・`消した番号は、番号付けを走らせ直しても組み直さない`。どれも偽の `gh` が受けた要求で見る。
   `check-guards.sh workflows` と `--self-test` に印: `番号付けの workflow は、番号の job の最後に下書きを消す手順を走らせる`・`番号付けの workflow は、消した番号を組まない`
   検証: `tools/release/number.sh --self-test` rc=0 / `bash -c 'out=$(tools/release/number.sh --self-test 2>&1); test "$(grep -c "^== Scenario: " <<<"$out")" -ge 19'` rc=0 / `tools/release/check-guards.sh --self-test` rc=0 / `tools/release/check-guards.sh workflows` rc=0
 
@@ -117,7 +117,7 @@
 
 - [ ] 10.1 `docs/release.md` のタグ `v*` の節を、ラベルの節に書き直す: ラベルの操作（`label.yml` を起こす・判定の要約を見る・承認する。D4）・前の番号へ戻す（D10）・ベータ版が付いて動く（D11）・取り下げ（D14）・急ぎの直し（main で直して次の番号。D9）・
   最初の公開の前に本人が入れる設定と順（「エージェントの資格情報の切り替え → ルールセット（`v*`・`build-*` の作成・削除・付け替え。例外は GitHub Actions）と Environment `release`（承認者は本人・管理者が飛ばせない・配る対象は枝 `main`）→ `check-guards.sh owner` → 鍵 → 変数 `ASHIATO_LABELS_OPEN`」。D12・D13）と、最初の公開を ST63・ST64 の後にすること・変数と job の中の確かめが守りの本体でないこと。
-  §0 の番号の節の 2 行も Q2 の答えに合わせて書き直す（「下書きのリリースに全部残す…消さない」を「正式版かベータ版のラベルを一度も付けていない番号の下書きの配布物は、作った日時から 91 日を過ぎると番号付けが消す（`number.sh prune`。変数 `ASHIATO_LABELS_OPEN` を開けるまでは消さない）。ラベルを付けた番号の下書きとタグ `build-*` は消さない」に、「走らせ直せば欠けた配布物だけを足す」に「消した番号（`ashiato-pruned:` の行）には何も足さない」を添える。D8・D19。docs/audit/2026-12-03-st62-fr135-consistency.md の C2）。
+  §0 の番号の節の 2 行も Q2 の答えに合わせて書き直す（「下書きのリリースに全部残す…消さない」を「正式版かベータ版のラベルを一度も付けていない番号の下書きの配布物は、作った日時から 91 日を過ぎると番号付けが消す（`number.sh prune`。この change が入った時から消し、変数 `ASHIATO_LABELS_OPEN` は見ない）。ラベルを付けた番号の下書きとタグ `build-*` は消さない」に、「走らせ直せば欠けた配布物だけを足す」に「消した番号（`ashiato-pruned:` の行）には何も足さない」を添える。D8・D19・Q11。docs/audit/2026-12-03-st62-fr135-consistency.md の C2）。
   `docs/release.md` を読む試験を `check-guards.sh --self-test` に足し、印 `配る手順の文書は、最初の公開の前の設定と順を持つ` を置く（spec の THEN の語がこの順に出ることと、急ぎの直しの節があることを見る）。
   `docs/handoff/ST63.md`・`docs/handoff/ST64.md` の `## st62-promote-labels` の節は上流が書いた。実装で名前（ラベルの行・配布物の名前・スクリプトのオプション）が変わったら、その節を直す
   検証: `tools/release/check-guards.sh --self-test` rc=0 / `bash -c 'grep -q "## st62-promote-labels" docs/handoff/ST63.md && grep -q "## st62-promote-labels" docs/handoff/ST64.md && grep -q "ASHIATO_LABELS_OPEN" docs/release.md'` rc=0 / `bash -c '! grep -q "下書きのリリースに全部残す" docs/release.md && grep -q "ashiato-pruned" docs/release.md && grep -q "number.sh prune" docs/release.md'` rc=0 / `python3 scripts/check_scenarios.py . st62-promote-labels` rc=0
@@ -129,6 +129,6 @@
 - [ ] 11.1 **使い捨ての配布元での通し**（完了の判定 1 つ目・D12）: 本人が使い捨てのリポジトリを作り、使い捨ての正式な鍵と、番号 `0.2.x` の下書き（本物の下書きの配布物を写したもの）を置き、手元から `tools/release/label.sh` を `--repo <使い捨て>` で `beta` → `official` の順に走らせる。公開リリースの配布物の SHA-256 が下書きと同じ（APK は `check-artifacts.sh apk-same`）・記録のタグの注釈・ラベルの行を見る
 - [ ] 11.2 **workflow の token での通し**（D4・D13。review/spec.md R5・R13）: 11.1 のリポジトリに main・`label.yml`・ルールセット（`v*`・`build-*`。例外は GitHub Actions）・Environment `release`・変数を入れ、`label.yml` を workflow_dispatch で起こす。判定の job が下書きを読めること、承認の後の job の `rules`・`environments`・`approvals` が workflow の token で通ること、`check-guards.sh owner` が本人の資格情報で通ることを見る。あわせて、main 以外の枝の workflow から `v*` のタグを作れないこと（GitHub Actions の例外の範囲。P14）と、ルールセットを入れた後も開発版の作り直し（`nightly.yml`）が通ることを見る。違えば上流へ返す
 - [ ] 11.3 **取り下げの GitHub の振る舞い**（D14・Risks）: 11.2 のリポジトリで取り下げを走らせ、公開リリースが下書きに戻り、タグ `v<番号>` が残り、認証なしの `releases?per_page=20` から消えることを見る。戻らなければ D14 の反転条件で上流へ返す
-- [ ] 11.6 **下書きの配布物を消す GitHub の振る舞い**（D8・D19（仮）・Risks）: 11.2 のリポジトリで、ラベルの無い番号の下書きの説明文の `ashiato-built-at:` を 92 日前に書き換え、変数を `1` にして `tools/release/number.sh prune` を `--repo` 相当（`GH_REPO` と `ASHIATO_NUMBER_REMOTE`）で走らせる。下書きの配布物だけが消え、下書きのリリース・説明文・タグ `build-<番号>` が残ること、記録のタグのある番号は残ることを見る。下書きごと消えれば D19 の反転条件で上流へ返す
+- [ ] 11.6 **下書きの配布物を消す GitHub の振る舞い**（D8・D19・P19・Risks）: 11.2 のリポジトリで、ラベルの無い番号の下書きの説明文の `ashiato-built-at:` を 92 日前に書き換え、`tools/release/number.sh prune` を `--repo` 相当（`GH_REPO` と `ASHIATO_NUMBER_REMOTE`）で走らせる。下書きの配布物だけが消え、下書きのリリース・説明文・タグ `build-<番号>` が残ること、記録のタグのある番号は残ることを見る。下書きごと消えれば D19 の反転条件で上流へ返す
 - [ ] 11.4 **承認の画面**（D4・Risks）: 11.2 の run で、Environment の承認を待つ画面から判定の要約（今の番号・次の番号・効いた例外）が見えるかを見る。見えなければ上流へ返す。終わったら使い捨てのリポジトリを消す
 - [ ] 11.5 **本物の配布元はまだ開いていない**（D12・D13）: `tools/release/check-guards.sh rules --repo rai-256/ashiato` と `approvals` が、設定が入っていないことで落ちる（P11 のまま）ことと、リポジトリ変数 `ASHIATO_LABELS_OPEN` が無いことを見る。開けるのは ST63・ST64 の後の本人の操作

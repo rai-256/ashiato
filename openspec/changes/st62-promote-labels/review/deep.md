@@ -112,7 +112,7 @@
 - kind: conflict
 - loss: exported
 - 提案: C3 に「ST62 は記しを足さない。ST64 は記録（C1）か配布元への問い合わせで札の有無を知る形を受ける」と書き、docs/handoff/ST64.md へ申し送る。ST64 の選択肢を今ここで狭めてよいかを人間に聞くなら、B として足す
-- 処置: fixed D3 仮 —— premises.md C3（ST62 は記しを足さない。ST64 は記録 C1 か配布元への問い合わせでラベルの有無を知る形を受ける）。記しを足さない側は配布物を変えないので失わない（記しの案は ST64 の design がまだ選べる。ST62 でラベルを付けた番号だけ記録で判定する）。provisional.jsonl に D3 を載せた。spec の段で docs/handoff/ST64.md へ申し送る
+- 処置: escalated Q10 —— 2026-12-03 の merge gate で別の席が仮の D3 を否とした（provisional-review.md D3）ので、第 2 回 Q10 で本人に返した。本人の答え（2026-12-04）は「足さない（最初の公開は ST64 の後なので外に出ない）」で、design D3 に写した。もとの処置: fixed D3 仮 —— premises.md C3（ST62 は記しを足さない。ST64 は記録 C1 か配布元への問い合わせでラベルの有無を知る形を受ける）。記しを足さない側は配布物を変えないので失わない（記しの案は ST64 の design がまだ選べる。ST62 でラベルを付けた番号だけ記録で判定する）。provisional.jsonl に D3 を載せた。spec の段で docs/handoff/ST64.md へ申し送る
 
 ## R14. Q1 の要点に、要件が挙げている FR-136 との結び付きが無い
 - 成果物: openspec/changes/st62-promote-labels/deep-questions.json（Q1 の points・options[1].harm.link）
