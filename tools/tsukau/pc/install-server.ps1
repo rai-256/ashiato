@@ -11,8 +11,19 @@ Expand-Archive -LiteralPath $collector.FullName -DestinationPath 'C:\tsukau\coll
 $pwFile = Join-Path $share 'in\pw.txt'
 $pw = (Get-Content -LiteralPath $pwFile -Raw).Trim()
 Remove-Item -LiteralPath $pwFile -Force
-$pw, $pw | & 'C:\tsukau\server\ashiato-setup.exe' install
-if ($LASTEXITCODE -ne 0) { throw "インストーラが rc=$LASTEXITCODE で終わった" }
+# インストーラは実行した利用者の Downloads に読む権限を付ける。本物の利用者には必ずあるが、
+# -r System で走らせると systemprofile の Downloads を指し、まっさらな Sandbox にはまだ無い。
+New-Item -ItemType Directory -Force -Path (Join-Path $env:USERPROFILE 'Downloads') | Out-Null
+# 合言葉の 2 行は PowerShell のパイプを通さず、決めた bytes のファイルから標準入力へ渡す（パイプは
+# $OutputEncoding で書き換わりうる。-r System の Sandbox で 1 行目と 2 行目が「一致しない」と断られた）
+"encoding: out=$($OutputEncoding.WebName) console=$([Console]::OutputEncoding.WebName)"
+$pwIn = Join-Path $env:TEMP "ashiato-pw-$PID.txt"
+[System.IO.File]::WriteAllText($pwIn, "$pw`r`n$pw`r`n", [System.Text.Encoding]::ASCII)
+try {
+  & cmd.exe /d /c "`"C:\tsukau\server\ashiato-setup.exe`" install < `"$pwIn`" 2>&1"
+  $setupRc = $LASTEXITCODE
+} finally { Remove-Item -LiteralPath $pwIn -Force -ErrorAction SilentlyContinue }
+if ($setupRc -ne 0) { throw "インストーラが rc=$setupRc で終わった" }
 $ok = $false
 for ($i = 0; $i -lt 90 -and -not $ok; $i++) {
   try { Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:18700/healthz' -TimeoutSec 3 | Out-Null; $ok = $true }
