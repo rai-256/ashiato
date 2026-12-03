@@ -281,3 +281,8 @@
 - 提案: 任意。前後の空白も落とす
 - 処置: fixed D3
 - 判定: ADDRESSED（re-review 3 @1e106cb52c360928be91ef0873ad5f32e24a3015）
+
+## 手 7: 機械が承認した検証コマンドの訂正（machine-corrections・2026-12-03）
+- 1.1（at 2026-12-03T03:53:31+00:00。新しいコマンド `./openspec/changes/ch28-bundle-vcruntime140-1/verify-1.1.sh`）: 落ちた。指摘なし
+  - 例外の表から使わない言語の拡張の行を 1 つ消す → rc=1（`使わない言語の拡張の行が 10 でない: 9`）／`fake-pe.py:108` で読み込む DLL の最後の 1 つを書かない → rc=1。戻した後、`git status --porcelain`・`git diff` は壊す前と同じ、rc=0 に戻る
+  - 新しい入口は pgxs の試験の道具の 9 行を数えない。この 9 行は 4.2（本物の zip・本番の表）が守る（手 4 で 1 行ずつ消すと rc=1）。記録は `correction-review.md`
