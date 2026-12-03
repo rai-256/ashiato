@@ -427,3 +427,22 @@ mode: `spec --draft`（deep.md の Q1〜Q3 は答え待ち・推奨で書いた�
 - 提案: D25（仮）と tasks 9.1 の「開いている滞在の行」を「その記録が並んでいる開いた行（滞在・移動・その他）」に直す
 - 処置: fixed D25 仮（読み直す先を「その記録が出ている行（滞在の行・移動などの行）」にした。tasks 9.1 も同じ）
 
+
+## R36〜R38 の処置の再確認（2026-12-03）
+
+- 機械: `openspec validate --strict` → valid。`check_chain.py` → OK。`check_scenarios.py` → 担保なし 88 件（tasks.md:14 の 88 本と合う。browsing-views 26）。`review_triage.py` → OK。`spec_overlap.py candidates` → 0 件
+- R36 は閉じた（tasks.md:122 の括弧が Scenario の名前で 2 本を挙げる）
+- R37 は閉じた。Scenario「外した件数が 0 でも印が無ければ、印の無い表示に変わる」（spec:163-166）は PC のウィンドウの記録で組む。範囲の外なので、件数 0 になるのは先に外されたときだけで、読み直しの道を確かに通る。tasks 9.1 が名指し、別の求めの送り方も書いている
+- R38 は閉じた（D25（仮）と tasks 9.1 の読み直す先が「その記録が出ている行（滞在の行・移動などの行）」になった）
+- 新しく足した Scenario の THEN は 3 つの主張を束ねているのに、別々の assert の指示が無い（R39。重大度は低）
+
+## R39. 新しい Scenario の THEN が 3 つの主張を束ねているのに、別々の assert の指示が無い
+- 成果物: openspec/changes/st24-withhold-from-satellites/tasks.md
+- 根拠: spec:166 の THEN は「外す応答は件数 0」「ボタンの文字は「出さない」に戻る」「文字「出さない（滞在の印）」は出ない」の 3 つを言う。
+  R33 の誤りを防ぐのは 3 つ目で、ボタンの文字だけを見る試験でも緑になる。tasks.md:122 の括弧は別の 2 本だけを挙げる（R23・R26・R32 と同じ形。観点 2）
+- kind: technical
+- 提案: tasks.md:122 の括弧に `外した件数が 0 でも印が無ければ、印の無い表示に変わる` を足す
+- 処置: fixed tasks.md （別々の assert にする括弧に、この Scenario の名前を足した）
+
+
+- R39 の処置の再確認（2026-12-03）: 閉じた（8a860dce8。tasks.md:122 の括弧が `外した件数が 0 でも印が無ければ、印の無い表示に変わる` を足して 3 本を挙げる。spec・design は変わらず、新しい不備は無い）
