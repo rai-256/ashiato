@@ -289,14 +289,29 @@ async fn reassign_checked(
             PasswordCheck::Match => {}
         }
     }
-    let internal = |e: sqlx::Error| internal_at("source_kind.reassign", e);
-    let mut tx = app.pool.begin().await.map_err(internal)?;
-    let kind: Option<i16> =
-        sqlx::query_scalar("SELECT id FROM core.data_kind WHERE name = $1 AND NOT field_only")
-            .bind(&req.kind)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(internal)?;
+    // 照合の後の DB の失敗は、どれも `forbidden`/500 の行を残して 500 にする（web_session の R27 と同じ規律）
+    macro_rules! db {
+        ($e:expr) => {
+            match $e {
+                Ok(v) => v,
+                Err(e) => {
+                    return Err(refuse_db(
+                        &app,
+                        entry("forbidden", StatusCode::INTERNAL_SERVER_ERROR),
+                        e,
+                    )
+                    .await)
+                }
+            }
+        };
+    }
+    let mut tx = db!(app.pool.begin().await);
+    let kind: Option<i16> = db!(sqlx::query_scalar(
+        "SELECT id FROM core.data_kind WHERE name = $1 AND NOT field_only"
+    )
+    .bind(&req.kind)
+    .fetch_optional(&mut *tx)
+    .await);
     let Some(kind) = kind else {
         app.access
             .write(entry("forbidden", StatusCode::BAD_REQUEST))
@@ -307,13 +322,14 @@ async fn reassign_checked(
         ));
     };
     let changed = if logical_source.starts_with(REASSIGNABLE_PREFIX) {
-        sqlx::query("UPDATE core.source SET kind_id = $2 WHERE logical_source = $1")
-            .bind(&logical_source)
-            .bind(kind)
-            .execute(&mut *tx)
-            .await
-            .map_err(internal)?
-            .rows_affected()
+        db!(
+            sqlx::query("UPDATE core.source SET kind_id = $2 WHERE logical_source = $1")
+                .bind(&logical_source)
+                .bind(kind)
+                .execute(&mut *tx)
+                .await
+        )
+        .rows_affected()
     } else {
         0
     };
@@ -328,6 +344,23 @@ async fn reassign_checked(
     }
     // 行を書けなければ、変えずに 500（commit しない）
     app.access.write(entry("ok", StatusCode::OK)).await?;
-    tx.commit().await.map_err(internal)?;
+    if let Err(e) = tx.commit().await {
+        // `ok` の行は書いてあるので、変わっていないことを打ち消しの行で残す
+        let _ = internal_at("source_kind.reassign", e);
+        let _ = app
+            .access
+            .write(entry("forbidden", StatusCode::INTERNAL_SERVER_ERROR))
+            .await;
+        return Err((StatusCode::INTERNAL_SERVER_ERROR, "internal error".into()));
+    }
     Ok(StatusCode::OK.into_response())
+}
+
+/// DB の失敗を理由つきでログに出し、`forbidden`/500 の行を書いて 500 を返す。行も書けなければその失敗を返す。
+async fn refuse_db(app: &App, entry: AccessEntry, e: sqlx::Error) -> Failed {
+    let failed = internal_at("source_kind.reassign", e);
+    match app.access.write(entry).await {
+        Ok(()) => failed,
+        Err(error) => error,
+    }
 }
