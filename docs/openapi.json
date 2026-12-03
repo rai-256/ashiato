@@ -3109,8 +3109,7 @@
         "required": [
           "kind",
           "start",
-          "end",
-          "withheld"
+          "end"
         ],
         "properties": {
           "criteria_id": {
@@ -3184,14 +3183,14 @@
           },
           "withheld": {
             "type": "boolean",
-            "description": "出さない印があるか（滞在の行だけ。ほかの行は常に false。印で絞らない。ST24 / D9）"
+            "description": "出さない印があるか（印のある滞在の行だけ。無ければ欄ごと出さない。印で絞らない。ST24 / D9）"
           },
           "withheld_by": {
             "type": [
               "string",
               "null"
             ],
-            "description": "印の付き方（`user` / `user:span`。印が無ければ null。ST24 / D16・D32）"
+            "description": "印の付き方（`user` / `user:span`。印が無ければ欄ごと出さない。ST24 / D16・D32）"
           }
         }
       },
