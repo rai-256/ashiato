@@ -40,7 +40,7 @@
 
 ## Task 2: 1 件の印の付け外しの API と台帳・気分の紐づけ先
 
-- [ ] 2.1 `crates/server/src/withhold.rs` に、記録の識別子で印を付ける・外す段を置き、`lib.rs` の画面の API の並びに `POST /records/withhold`・`POST /records/withhold/release` を足す（D2・D6・D7・D16（仮）・D21（仮）・D22（仮））:
+- [x] 2.1 `crates/server/src/withhold.rs` に、記録の識別子で印を付ける・外す段を置き、`lib.rs` の画面の API の並びに `POST /records/withhold`・`POST /records/withhold/release` を足す（D2・D6・D7・D16（仮）・D21（仮）・D22（仮））:
   利用者は行から取り、ログインの利用者と違えば 404。本文ごと消した記録（`raw = ''` で削除の台帳に消去がある記録）は 404。消した（戻せる）記録は受け付ける。二度目の印は付けた時刻を変えず件数 0・台帳に行を足さない。
   外す求めは `confirmed: true` が無ければ 400 `confirm_required`。印の列と台帳の行は 1 つのトランザクションで書く。この Task では滞在も 1 件として扱う（滞在の時間帯は Task 3）。`docs/openapi.json` を作り直す。
   試験（`withhold_tests.rs`・名前は `st24_api_`。画面のログインの印・API の合言葉は既存の試験の組み立て（`api_tests.rs`）と同じ）:
@@ -48,7 +48,7 @@
   `// Scenario: 知らない識別子には印を付けられない`・`// Scenario: 本文ごと消した記録には印を付けられない`・`// Scenario: 他の利用者の記録には印を付けられない`・`// Scenario: ログインの無い印の求めは断られる`・`// Scenario: API の合言葉では印を付けられない`・
   `// Scenario: 確認済みの指定を添えると印が外れる`・`// Scenario: 確認済みの指定の無い外す求めは断られる`・`// Scenario: 印の無い記録を外しても何も変わらない`・`// Scenario: ログインの無い外す求めは断られる`・`// Scenario: API の合言葉では印を外せない`・`// Scenario: 他の利用者の記録の印は外せない`・`// Scenario: 付けると外すが台帳に残る`・`// Scenario: 台帳に書けないと印も付かない`（台帳の CHECK に反する値を試験用の入口から渡す。`deletion.rs` の `erase_with_action` と同じ形）
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st24_api_ && test "$(cargo test -p ashiato-server st24_api_ -- --list 2>/dev/null | grep -c ": test$")" -ge 18'` rc=0 / `scripts/quiet-run openapi -- tools/check-openapi.sh` rc=0
-- [ ] 2.2 気分の記録の印を紐づけ先（その日・その滞在）ごとに付け外しする（D30（仮））: 気分の記録に印を付けると同じ利用者・同じ紐づけ先の気分の記録の全部（前と後・書き直した前の答え）に `'user'` の印、外すと全部を外す（件数は指定した 1 件）。気分の書き込み（取り込み API の `ingest.rs` が保存する経路）は、印のある紐づけ先に書いた記録に保存と同じトランザクションで印を付け、台帳に積む。書き込みの応答は変えない。
+- [x] 2.2 気分の記録の印を紐づけ先（その日・その滞在）ごとに付け外しする（D30（仮））: 気分の記録に印を付けると同じ利用者・同じ紐づけ先の気分の記録の全部（前と後・書き直した前の答え）に `'user'` の印、外すと全部を外す（件数は指定した 1 件）。気分の書き込み（取り込み API の `ingest.rs` が保存する経路）は、印のある紐づけ先に書いた記録に保存と同じトランザクションで印を付け、台帳に積む。書き込みの応答は変えない。
   試験（`withhold_tests.rs`・名前は `st24_feeling_`）: `// Scenario: その日の気分に印を付けると前と後と書き直した答えの全部が印を持つ`・`// Scenario: 印のある日に後から書いた気分も印を持つ`・`// Scenario: 気分の印を外すとその日の気分の全部の印が外れる`
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st24_feeling_ && test "$(cargo test -p ashiato-server st24_feeling_ -- --list 2>/dev/null | grep -c ": test$")" -ge 3'` rc=0 /
   `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server feelings && test "$(cargo test -p ashiato-server feelings -- --list 2>/dev/null | grep -c ": test$")" -ge 10'` rc=0（気分の既存の試験が緑のまま）
