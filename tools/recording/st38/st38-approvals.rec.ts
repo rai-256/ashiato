@@ -47,6 +47,7 @@ const sw = (scope: Locator, name: string): Locator => scope.getByRole("switch", 
 const heading = (page: Page, identifier: string): Locator => card(page, identifier).getByTestId("satellite-heading");
 
 test("ST38 録画: 衛星の承認の欄・承認待ちの帯・小節の畳み", async ({ page, baseURL }) => {
+  test.setTimeout(240_000); // 見せるための停止と slowMo で既定の 30 秒を超える
   await test.step("0. 衛星 3 つ（旅行メモ・読書ログ・家計簿）を登録し、旅行メモが位置・滞在・場所を読む・場所を書くと宣言する", async () => {
     await page.goto("/#/coverage");
     const listed = (await must(page, "GET", "/api/satellites")) as { satellites: Sat[] };
