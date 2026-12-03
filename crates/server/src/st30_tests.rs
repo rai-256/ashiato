@@ -910,6 +910,19 @@ mod run {
         assert!(calls[1].contains("--incremental=") && !calls[2].contains("--incremental="));
     }
 
+    // code.md R59: 道具が成功で終わっても DB の写しの目録が無ければ、写せなかった回にする
+    #[tokio::test]
+    async fn st30_run_copy_without_its_manifest_is_a_failed_copy() {
+        let site = Site::new().await;
+        site.tool_file("mode", "no-manifest");
+
+        let failed = site.take(SetKind::Full).await;
+
+        assert_eq!(failed.unwrap_err(), FailureReason::DbCopyFailed);
+        assert!(site.calls("pg_verifybackup").is_empty(), "確かめに進んだ");
+        assert!(scan_sets(&site.sets_dir()).unwrap().sets.is_empty());
+    }
+
     #[tokio::test]
     async fn st30_run_failed_copy_is_recorded_and_the_set_is_not_counted() {
         let site = Site::new().await;

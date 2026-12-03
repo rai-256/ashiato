@@ -832,9 +832,11 @@ HEAD `2496bb2e3`。作業ツリーの `git status --porcelain` と `git diff` �
 - 根拠: run.rs:1623 の `Tool::Done if !db_manifest_path(part).is_file() => Tool::Failed` は `blocking` を通らない。`part` は選んだ置き場（外付けでありうる）の中。R47 の処置は「回の中で置き場に触る読み書きを `blocking` へ」。直前まで道具が同じドライブに書いていたので、ここで初めて応答が止まる窓は狭い
 - kind: technical
 - 提案: 判定を `blocking(move || path.is_file()).await.unwrap_or(false)` にする。直さないなら R47 の処置の範囲として design に残す
+- 処置: fixed 3.1
 
 ## R60. D41 の「残る窓」の説明が、記録も名前の戻しも落ちた二重の失敗を書いていない（Minor。nit）
 - 成果物: openspec/changes/st30-daily-weekly-backup/design.md（D41）・crates/server/src/backup/run.rs
 - 根拠: run.rs:1203-1209 は `record_writing` が落ち、さらに名前を戻す rename も落ちると `*written = Some(full_part)` にして終える。このとき `writing.json` は無い `-incr.part` を指したままなので、次の回は `-full.part` を引き継がずに消し、原本を写し直す（データは失わず、写し直しの時間だけ）。D41 とコメントは「替えた直後にサーバが落ちた窓だけは残る」としか書いていない
 - kind: technical
 - 提案: D41（とコメント）に、二重の失敗のときも写し直しになることを一言足す
+- 処置: fixed D41

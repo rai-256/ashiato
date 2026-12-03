@@ -1199,7 +1199,8 @@ async fn write_set(
                 .ok_or(DbCopyFailed)?;
         }
         // 記録を替えられなければ名前を戻す。記録は引き継げる元の `.part` を指したまま（code.md R54。
-        // 替えた直後にサーバが落ちた窓だけは残る。D41（仮））
+        // 替えた直後にサーバが落ちた窓と、名前を戻すのも落ちた二重の失敗は残り、次の回は原本を写し直す。
+        // D41（仮）。code.md R60）
         if record_writing(config, &full_part).is_err() {
             let (from, to) = (full_part.clone(), part.clone());
             let back = blocking(move || fs::rename(from, to)).await;
@@ -1620,7 +1621,15 @@ async fn copy_database(config: &BackupConfig, part: &Path, parent: Option<&Path>
         command.env("PGPASSWORD", password);
     }
     match run_tool(config, command).await {
-        Tool::Done if !db_manifest_path(part).is_file() => Tool::Failed,
+        Tool::Done => {
+            // 置き場（外付けでありうる）の stat は worker で直に行わない（code.md R47・R59）
+            let manifest = db_manifest_path(part);
+            if blocking(move || manifest.is_file()).await.unwrap_or(false) {
+                Tool::Done
+            } else {
+                Tool::Failed
+            }
+        }
         end => end,
     }
 }

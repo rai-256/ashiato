@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 # 偽の pg_basebackup（ST30 の試験）。呼ばれた名前（試験ごとの symlink）の隣のファイルで振る舞いを変える:
-#   mode     ok（既定）/ copy-fail / hang（終わらない）/ no-summaries（増分だけ断る）
+#   mode     ok（既定）/ copy-fail / hang（終わらない）/ no-summaries（増分だけ断る）/
+#            no-manifest（成功で終わるが backup_manifest を書かない）
 #   end_lsn  backup_manifest に書く終わりの位置（既定 0/0）
 #   during   DB を写している間に置かれるファイルの場所
 #   stderr   copy-fail のときに標準エラーと標準出力へ出す本文
@@ -32,6 +33,7 @@ if [ -n "$incremental" ]; then
   fi
 fi
 mkdir "$out" || exit 1
+if [ "$mode" = no-manifest ]; then exit 0; fi
 end=$(cat "$dir/end_lsn" 2>/dev/null || echo 0/0)
 printf '{"PostgreSQL-Backup-Manifest-Version":2,"Files":[],"WAL-Ranges":[{"Timeline":1,"Start-LSN":"0/0","End-LSN":"%s"}],"Call":"%s"}\n' \
   "$end" "$(grep -c . "$dir/calls")" > "$out/backup_manifest"
