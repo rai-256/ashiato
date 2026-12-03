@@ -2,12 +2,12 @@
 
 ### Requirement: サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ
 
-THE SYSTEM SHALL サーバの Windows の配布物（zip）の中の全部の exe と dll について、読み込みの表（`objdump -p` が `DLL Name:` で出すもの。遅延読み込みの表を含む）に載った DLL が、読む側から見える置き場の zip の中にあるか、Windows に入っている DLL の一覧（`tools/release/windows-system-dlls.txt` の名前と `api-ms-win-` で始まる名前）にあることを、配布物の検査で確かめる。
-読む側から見える置き場は、zip の根の exe なら zip の根、`pgsql/bin` と `pgsql/lib` の exe と dll なら `pgsql/bin`、それ以外の場所の exe と dll なら自分と同じ置き場とする（`pgsql/lib` の dll が `pgsql/lib` にだけある DLL を読めば落とす）。名前は大文字と小文字を区別せずに比べる。
+THE SYSTEM SHALL サーバの Windows の配布物（zip）の中の全部の exe と dll について、読み込みの表（`objdump -p` が `DLL Name:` で出すもの）に載った DLL が、読む側から見える置き場の zip の中にあるか、Windows に入っている DLL の一覧（`tools/release/windows-system-dlls.txt` の名前と `api-ms-win-` で始まる名前）にあることを、配布物の検査で確かめる。
+読む側から見える置き場は、zip の根の exe なら zip の根、`pgsql/bin` と `pgsql/lib` の直下の exe と dll なら `pgsql/bin`、それ以外の場所の exe と dll なら自分と同じ置き場とする（`pgsql/lib` の dll が `pgsql/lib` にだけある DLL を読めば落とす）。名前は大文字と小文字を区別せずに比べる。
 IF 読み込む DLL がそのどちらにも無い THEN THE SYSTEM SHALL 配布物の検査を落とし、読む側の zip の中の場所と、無い DLL の名前を示す。
-IF zip の中の exe か dll を `objdump` が PE として読めない THEN THE SYSTEM SHALL 飛ばさずに配布物の検査を落とし、読めないファイルの場所を示す。PE として読めて読み込みの表を持たない dll（ICU のデータの dll など）は、読み込む DLL が無いものとして通す。
+IF zip の中の exe か dll を `objdump` が PE（`file format pei-`）として読めない、または遅延読み込みの表を持つ（`objdump -p` は遅延読み込みの DLL の名前を出さない）THEN THE SYSTEM SHALL 飛ばさずに配布物の検査を落とし、そのファイルの場所を示す。PE として読めて読み込みの表を持たない dll（ICU のデータの dll など）は、読み込む DLL が無いものとして通す。
 IF 検査を走らせる `objdump` が Windows の PE（`pei-x86-64`）を読めない、または zip にある `pgsql/bin/postgres.exe` から読み込む DLL を 1 つも取れない THEN THE SYSTEM SHALL 配布物の検査を落とす。
-THE SYSTEM SHALL ashiato が使わない言語の拡張が読む zip に無い DLL を、例外の表（`tools/release/dll-import-exceptions.txt`。拡張の zip の中の場所・無い DLL の名前・理由）に載った組に限って通し、表に無い組は落とす。
+THE SYSTEM SHALL ashiato が使わない言語の拡張と、PostgreSQL の拡張を作るときの試験の道具（`pgsql/lib/pgxs/src/test/` の exe）が読む、読む側から見える置き場に無い DLL を、例外の表（`tools/release/dll-import-exceptions.txt`。読む側の zip の中の場所・無い DLL の名前・理由）に載った組に限って通し、表に無い組は落とす。例外の表に `pgsql/lib/` の外の場所の行があれば、配布物の検査を落とす（VC ランタイムの欠けを表で隠さない）。
 IF 例外の表の拡張が zip にあり、その拡張がもう表の DLL を読まないか、表の DLL が読む側から見える置き場か Windows の一覧にある THEN THE SYSTEM SHALL 古くなった例外として配布物の検査を落とす。zip に無い場所の行は見ない。
 THE SYSTEM SHALL Windows に入っている DLL の一覧に、VC ランタイムの DLL（`vcruntime`・`msvcp`・`concrt` で始まる名前。大文字と小文字を区別しない）を載せない。
 THE SYSTEM SHALL サーバの Windows の配布物の `pgsql\bin` に、Visual Studio の再頒布の置き場の `vcruntime140.dll`・`vcruntime140_1.dll`・`msvcp140.dll` を入れ、`THIRD-PARTY-NOTICES.txt` の VC ランタイムの節の `files:` の行に、zip の `pgsql\bin` にある VC ランタイムの DLL と同じ名前の集まりを挙げる。
@@ -53,7 +53,7 @@ Windows の一覧の基準は、まっさらな Windows 10 と 11 とする（�
 
 #### Scenario: PE として読めない exe か dll があれば落ちる
 
-- **GIVEN** `pgsql/bin` に中身が空の dll を置いた偽の zip
+- **GIVEN** `pgsql/bin` に、中身が空の dll・PE でない（ELF の）dll・遅延読み込みの表を持つ dll のどれか 1 つを置いた偽の zip
 - **WHEN** 配布物の検査を当てる
 - **THEN** 検査は 0 でない終了コードで終わり、その dll の場所を示す
 

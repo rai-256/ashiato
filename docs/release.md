@@ -41,6 +41,20 @@
 
 コードを変更した PR では、CI の `package-linux`・`package-windows`・`package-artifacts` の job が同じ版番号の Linux / Windows のサーバ、PC の収集アプリ、携帯の APK を組み立てる。配布物は `tools/release/check-artifacts.sh` で確認し、1つでも欠けたら公開しない。
 
+配布物の Windows の zip は、読み込む DLL の欠けも `tools/release/check-dll-imports.sh` が見る（`check-artifacts.sh` が呼ぶ）。zip の中の exe・dll が読む DLL を `objdump` で調べ、zip の中にも、Windows の一覧にも、例外の表にも無い名前があれば落とす。`objdump` が PE を読めないとき、zip の中の exe・dll が PE でないとき、遅延読み込みの表を持つとき（`objdump` が遅延読み込みの DLL の名前を出さない）も落とす。PostgreSQL や Visual Studio を上げた PR で落ちることがある。落ちたときは、出た名前で直し方を選ぶ。
+
+- VC ランタイムの名前（`vcruntime`・`msvcp`・`concrt` で始まる）が出たら、`tools/release/build.sh` の `vc_runtime_dlls` に足す。許諾の行と配布物の検査・自己試験の偽の zip も同じ並びから作られる
+- Windows の DLL の名前が出たら、まっさらな Windows 10・11 の System32 にあることを確かめてから `tools/release/windows-system-dlls.txt` に足す。VC ランタイムの名前は足さない（欠けを通してしまう）
+- ashiato が使わない拡張（言語の処理系を読むものなど）の欠けなら、`tools/release/dll-import-exceptions.txt` に `<zip の中の場所>`・`<無い DLL の名前>`・理由をタブ区切りで足す。足せるのは `pgsql/lib/` の下の場所だけ（`pgsql/bin` や根の行は検査が落とす。VC ランタイムの欠けを表で隠さない）
+- 古くなった例外（その拡張がもう無い、または DLL が同梱された）は行を消す
+
+名前で選べない落ち方は、次のとおり直す。
+
+- 読む DLL は zip にあるのに「読む側から見える置き場にも…無い」と出たら、置き場が違う。読む側から見える置き場は、根の exe なら根、`pgsql/bin` と `pgsql/lib` の直下の exe・dll なら `pgsql/bin`、それ以外なら自分と同じ置き場。見える置き場へ写すか、ashiato が使わない `pgsql/lib/` の下のものなら例外の表に足すかを決める（`vc_runtime_dlls` に足しても `pgsql/bin` にしか写らないので、`pgsql/lib/pgxs/` の下などからは見えないまま）
+- 「PE として読めない」「遅延読み込みの表を持つ」と出たら、そのファイルを `objdump -p` で調べる。PE でないものが紛れたなら zip から外し、遅延読み込みなら読む DLL の名前を手で確かめる（この検査は遅延読み込みの名前を読めない）
+- 「例外の表の行は pgsql/lib の下に限る」と出たら、その行を消し、欠けた DLL を同梱して直す。Windows の一覧に足してよいのは、その DLL がまっさらな Windows 10・11 の System32 にあると確かめたときだけ（第三者の DLL を一覧に足すと、同梱が要る欠けを見逃す）
+- 「objdump が Windows の PE を読めない」と出たら、検査を走らせる環境の `objdump` を PE を読めるもの（`binutils` の `pei-x86-64` を持つもの）にする
+
 正式版を公開した後は、次の開発を始める前に `Cargo.toml` の workspace の `version` を次の版へ上げて commit する。これにより、開発版が直前に公開した正式版より古く見えないようにする。
 
 リポジトリの名前を変えると、配った版は 7 日後に「確かめられていない」を出します。配った版の更新の確認先は配布後に直せないため、名前を変える前に配布済みの版が参照する更新の確認先と更新係の確かめた記録を確認します。名前を変えた後は、新しいリポジトリを参照する版を改めて配り、利用者に入れ替えてもらいます。
