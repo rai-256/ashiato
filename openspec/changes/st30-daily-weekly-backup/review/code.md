@@ -736,3 +736,52 @@ HEAD `2496bb2e3`。作業ツリーの `git status --porcelain` と `git diff` �
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 11.1
 - 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
+
+## final review（56fffa8..6870fbc）
+
+見た: superpowers の code-reviewer（whole-branch。3 回目）。重点は 26f2f3c 以降（Task 15・16 と、R44〜R51 の処置）で、それより前は 1・2 回目の final と re-review の判定に依る。一時の worktree（6870fbcad）で `cargo test -p ashiato-server st30_`（254 本・0 failed）、`cargo test -p ashiato-setup st30_setup_`（17 passed）、`check_scenarios.py`（OK）、`backup-install.sh --self-test`（OK）が通った。clippy・`check-artifacts.sh --self-test`・`backup-roundtrip.sh`・本物の Windows（`install-windows`）は走らせていない。R1〜R51 に、直っていないものは見つからなかった。
+申し送り `docs/handoff/ST30.md` は、origin/main で 8c7368875（CH28 の上流）が 1 項を足した（下の R58）。この枝の `docs/handoff/ST30.md` にはまだ無い。
+
+前の席の持ち越し: Task 15 F2（`verify-run 15.1 --focused` の RED の記録が無い）は残してよい（code-verify 3 回目が `KEPT_JUMP_SPAN` を 2 日・0 日に壊して Scenario の試験が落ちることを確かめている）。Task 16 の ⚠️「走らせ直し・入れ直しの道が `configure_backup_database` を通るか」は読んで解消した（更新は main.rs:1920、走らせ直しと記録を残した入れ直しは main.rs:2946-2947 で `init_database` が偽）。Task 16 の ⚠️「Windows の本物」は未解消で、merge gate の CI（`install-windows`）に依る。Task 16 F1 は R45 の処置で解消している
+
+## R52. R47 の残り: `free_name` が選んだ置き場の stat を tokio の worker で直に行う（Minor）
+- 成果物: crates/server/src/backup/run.rs
+- 根拠: run.rs:1148・:1190 の `free_name(sets_dir, …)` の呼び出しは `blocking` を通らず、run.rs:1463 の `free_name` は置き場（外付けでありうる）の `symlink_metadata` を見る。R47 の処置は「回の中で置き場に触る読み書きを `blocking` へ」だが、ここが残っている。直前の `still_holds` は `blocking` を通るので当たる窓は狭い
+- kind: technical
+- 提案: `free_name` の呼び出しを `blocking(...)` で包む
+
+## R53. `free_name` は `<name>.part` の衝突を見ない（Minor。R49 と同じ種類）
+- 成果物: crates/server/src/backup/run.rs（`free_name`・`part_dir`）・crates/server/src/st30_tests.rs
+- 根拠: run.rs:1463 の `free_name` は組の名前のフォルダだけを見る。片付けられなかった同じ秒の `.part` が残っていると、`prepare_part` の作成か、完全への切り替えの rename（run.rs:1190 付近）で落ちる。Linux では空のフォルダへの rename が成功してしまう。落ちるのは写す前なので代償は R49 より小さく、同じ秒の衝突は稀
+- kind: technical
+- 提案: `free_name` で `<name>.part` も「ある」と数える。そうするなら、R48 の試験（`-full.part` を塞いで rename を落とす作り）の塞ぎ方を替える
+
+## R54. R48 の裏側: 完全への切り替えの rename の後で `record_writing` が落ちる（またはその間で落ちる）と、`writing.json` が消えた `-incr.part` を指したまま残る（Minor）
+- 成果物: crates/server/src/backup/run.rs
+- 根拠: run.rs:1190-1203 は rename の後に `record_writing(config, &part)` を呼ぶ。そこで落ちると次の回は `-full.part` を引き継がずに消し、原本を写し直す。データは失わず、写し直しの時間だけ。書くのは状態の置き場（C:）なので起きにくい
+- kind: technical
+- 提案: 直さないなら design（R48 の処置の D）に残る窓として書く。直すなら、次の回の引き継ぎで記録の `-incr.part` が無く同じ名前の `-full.part` があればそれを引き継ぐ
+
+## R55. R47 の FIFO の試験は、回が目録を読まない形に変わると落ちずに止まり続ける（Minor）
+- 成果物: crates/server/src/st30_tests.rs
+- 根拠: st30_tests.rs:1256-1262 の救出のスレッドは FIFO を blocking で開く。読み手が来ないとそのまま止まり、試験は失敗でなく停止になる
+- kind: technical
+- 提案: 救出の側も `O_NONBLOCK` で開いて再試行し、期限までに読まれなければ失敗にする
+
+## R56. （持ち越し）補助の関数 `ten_jumps_then_daily` の名前・説明・引数がずれている（Minor。Task 15 F1）
+- 成果物: crates/server/src/st30_tests.rs
+- 根拠: st30_tests.rs:2505。名前に `then_daily` とあるが毎日の回は呼び出し側の `daily_rounds` が回す。説明は無い引数 `days` に触れ、`kind` は常に Full、戻り値の 10 は固定
+- kind: technical
+- 提案: 名前を `ten_jumps` などにし、説明を「最後に飛んだ回の日と、飛んだ回の数」に直し、`kind` を消すか固定にする
+
+## R57. （持ち越し）`st30_setup_skip_decision_lives_in_one_place_reached_by_every_path` が `main.rs` の字面の数を数える（Minor。Task 16 F2）
+- 成果物: crates/installer/src/backup_setup.rs
+- 根拠: backup_setup.rs:211 の試験は `include_str!("main.rs")` の中の `configure_backup_database(` が 3 などを数える。コメントや名前の変更で落ち、呼ぶ道の意味は見ない。R45 の処置で本当の担保は `prepare_with` の試験に移った
+- kind: technical
+- 提案: 補助として残すなら、何を守る試験かをコメントに書く。数える対象をコメントを除いた呼び出しに絞るか、消してよい
+
+## R58. 申し送り「ch28-bundle-vcruntime140-1 D11 — 配布物の検査の偽の exe は、読み込みの表を持つ PE にする」への合わせ
+- 成果物: tools/release/check-artifacts.sh（`win_fixture`）・tools/release/pgsql.lock
+- 根拠: docs/handoff/ST30.md（origin/main 8c7368875 が足した節）。ST30 は check-artifacts.sh:459 の `win_fixture` で空の `pg_basebackup.exe`・`pg_combinebackup.exe` などを作る。CH28 は zip の中の全部の exe・dll の読み込みの表を見る検査（`tools/release/check-dll-imports.sh`）を足し、空のファイルは落ちる。今の origin/main には CH28 の上流（#401）だけが入り、`fake-pe.py`・`check-dll-imports.sh` はまだ無い（`git ls-tree origin/main tools/release/` で 0 件）
+- kind: defer
+- 提案: 申し送りのとおり「後から merge する側が合わせる」。CH28 の実装が先に main に入ったら、ST30 は足す exe を `tools/release/fake-pe.py` で作り（`VCRUNTIME140.dll`・`KERNEL32.dll` を読む形）、`pgsql.lock` の注記を CH28 の形に合わせる。ST30 が先なら ST30 では何もしない（CH28 が合わせる）。settle の時点の origin/main で判断する
