@@ -440,6 +440,13 @@ const ja = {
     erase: "この滞在を消す",
     eraseConfirm: (count: number): string => `この滞在と一緒に消える位置の記録 ${count} 件です。消しますか？`,
     eraseYes: "消す",
+    /** 「衛星に出さない」の印（ST24 / D15・D23（仮）・D25（仮））。衛星がまだ読むかどうかは書かない（D10） */
+    withhold: "衛星に出さない",
+    withholdRelease: "衛星に出さないを外す",
+    withheldTag: "出さない",
+    withholdReleaseConfirm: "この滞在とその時間の位置の印を外しますか。",
+    withholdReleaseYes: "外す",
+    withholdFailed: "印を付け外しできませんでした。印は元のままです。",
     /** 長さ（`3 時間 34 分` / `42 分`） */
     minutes: (m: number): string => `${m} 分`,
     hoursMinutes: (h: number, m: number): string => `${h} 時間 ${m} 分`,

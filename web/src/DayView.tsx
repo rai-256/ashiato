@@ -37,6 +37,7 @@ import {
 } from "./timeline";
 import { DayFeeling, stayFeelingText, useDayFeelings, type DayFeelingLoad } from "./DayFeeling";
 import { msg } from "./messages";
+import { release as releaseMark, withhold as withholdMark } from "./withhold";
 import { FOCUS_ATTR, useFocusRule, useScheme } from "./scheme";
 import { controlStyle as control, destructiveStyle, inputStyle, linkStyle, markStyle, pageStyle, titleStyle } from "./surface";
 import { font, MARK_PX, MIN_TARGET_PX, RADIUS, SCHEMES, SPACE, TYPE, tone, type Scheme, type SchemeColors } from "./tokens";
@@ -218,6 +219,8 @@ function Entries({ view, scheme, future, feelings, reload }: { view: DayData; sc
   const [records, setRecords] = useState<Load<DayRecord[]> | null>(null);
   const detailGeneration = useRef(0);
   const [actionError, setActionError] = useState<{ entryKey: string; message: string } | null>(null);
+  // 印の付け外しが通った滞在の、いまの印（一覧を読み直さずに閉じた行へ出す。D25（仮））
+  const [withheldNow, setWithheldNow] = useState<Record<string, boolean>>({});
 
   const open = (entry: DayEntry): void => {
     if (entry.kind === "erased") return;
@@ -317,6 +320,8 @@ function Entries({ view, scheme, future, feelings, reload }: { view: DayData; sc
               records={openId === rowKey(e) ? records : null}
               onOpen={() => open(e)}
               onAction={action}
+              withheld={e.id !== undefined && e.id in withheldNow ? withheldNow[e.id] : e.withheld === true}
+              onWithheld={(now) => e.id !== undefined && setWithheldNow((prev) => ({ ...prev, [e.id as string]: now }))}
               onPurged={reload}
               actionError={actionError}
             />
@@ -351,6 +356,8 @@ function Row({
   records,
   onOpen,
   onAction,
+  withheld,
+  onWithheld,
   onPurged,
   actionError,
 }: {
@@ -365,6 +372,9 @@ function Row({
   records: Load<DayRecord[]> | null;
   onOpen: () => void;
   onAction: (path: string, body: Record<string, unknown>, entryKey: string) => void;
+  /** 出さない印があるか（付け外しが通った後の値を含む。ST24） */
+  withheld: boolean;
+  onWithheld: (now: boolean) => void;
   /** 本文ごと消し終えた（一覧を読み直す） */
   onPurged: () => void;
   actionError: { entryKey: string; message: string } | null;
@@ -394,9 +404,11 @@ function Row({
           {feeling !== null && <p data-testid="row-feeling" style={{ margin: 0, color: tone(c.muted) }}>{feeling}</p>}
           <SummaryView summary={entry.summary} role="summaryOnStay" scheme={scheme} under={MARK_PX + SPACE.inRow} />
         </button>
-        {open && <StayDetailView entry={entry} viewing={viewing} detail={detail} records={records} onAction={onAction} scheme={scheme} />}
+        {open && <StayDetailView entry={entry} viewing={viewing} detail={detail} records={records} onAction={onAction} withheld={withheld} onWithheld={onWithheld} scheme={scheme} />}
         {actionError?.entryKey === entryKey && <p role="alert">{actionError.message}</p>}
         </div>
+        {/* 閉じた行の右端。**文字で分かる**（色だけに頼らない。D15） */}
+        {withheld && <span data-testid="row-withheld" style={{ flex: "none", color: tone(c.muted), whiteSpace: "nowrap" }}>{m.withheldTag}</span>}
       </li>
     );
   }
@@ -643,7 +655,7 @@ function countTitle(count: StayDetailCount): string {
   return count.logical_source === "c01-location" ? m.locationTitle : count.display_name;
 }
 
-function StayDetailView({ entry, viewing, detail, records, onAction, scheme }: { entry: DayEntry; viewing: string; detail: Load<StayDetail> | null; records: Load<DayRecord[]> | null; onAction: (path: string, body: Record<string, unknown>, entryKey: string) => void; scheme: Scheme }): React.ReactElement {
+function StayDetailView({ entry, viewing, detail, records, onAction, withheld, onWithheld, scheme }: { entry: DayEntry; viewing: string; detail: Load<StayDetail> | null; records: Load<DayRecord[]> | null; onAction: (path: string, body: Record<string, unknown>, entryKey: string) => void; withheld: boolean; onWithheld: (now: boolean) => void; scheme: Scheme }): React.ReactElement {
   const [confirming, setConfirming] = useState(false);
   const counts = detail?.at === "ok" ? detail.value.counts : [];
   const c: SchemeColors = SCHEMES[scheme];
@@ -653,6 +665,7 @@ function StayDetailView({ entry, viewing, detail, records, onAction, scheme }: {
       {detail?.at === "loading" && <p>{m.detailLoading}</p>}
       {detail?.at === "failed" && <p role="alert">{m.detailFailed(detail.why)}</p>}
       {detail?.at === "ok" && <div>{counts.map((count) => <p key={count.logical_source} style={{ margin: 0 }}>{m.detailCount(countTitle(count), count.count)}</p>)}</div>}
+      {detail?.at === "ok" && entry.id !== undefined && <WithholdControl stayId={entry.id} withheld={withheld} onWithheld={onWithheld} scheme={scheme} />}
       {detail?.at === "ok" && !confirming ? (
         <button type="button" onClick={() => setConfirming(true)} style={{ ...destructiveStyle(c), marginTop: 8 }}>
           {m.erase}
@@ -664,6 +677,56 @@ function StayDetailView({ entry, viewing, detail, records, onAction, scheme }: {
           <button type="button" onClick={() => onAction("/api/stays/erase", { stay_id: entry.id }, entry.id ?? "")} style={{ ...destructiveStyle(c), marginLeft: SPACE.targetGap }}>{m.eraseYes}</button>
         </div>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * 「衛星に出さない」のボタン（ST24 / D15・D25（仮））。付けるときは確認なし、外すときだけその場で確認する。
+ * 応答が返るまで押せず、失敗なら印は元のまま失敗をその場に出す。
+ */
+function WithholdControl({ stayId, withheld, onWithheld, scheme }: { stayId: string; withheld: boolean; onWithheld: (now: boolean) => void; scheme: Scheme }): React.ReactElement {
+  const c: SchemeColors = SCHEMES[scheme];
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  const run = (call: typeof withholdMark, now: boolean): void => {
+    if (busy) return;
+    setBusy(true);
+    setFailed(false);
+    void call(stayId).then((res) => {
+      setBusy(false);
+      if (res.ok) {
+        setConfirming(false);
+        onWithheld(now);
+      } else {
+        setFailed(true);
+      }
+    });
+  };
+
+  return (
+    <div data-testid="withhold-control" style={{ marginTop: 8 }}>
+      {confirming ? (
+        <div data-testid="withhold-release-confirm">
+          <p style={{ margin: 0 }}>{m.withholdReleaseConfirm}</p>
+          <button type="button" aria-disabled={busy} {...{ [FOCUS_ATTR]: "" }} onClick={() => !busy && setConfirming(false)} style={control(c)}>{common.cancel}</button>
+          <button type="button" aria-disabled={busy} {...{ [FOCUS_ATTR]: "" }} onClick={() => run(releaseMark, false)} style={{ ...control(c), marginLeft: SPACE.targetGap }}>{m.withholdReleaseYes}</button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          data-testid="withhold-button"
+          aria-disabled={busy}
+          {...{ [FOCUS_ATTR]: "" }}
+          onClick={() => !busy && (withheld ? setConfirming(true) : run(withholdMark, true))}
+          style={control(c)}
+        >
+          {withheld ? m.withholdRelease : m.withhold}
+        </button>
+      )}
+      {failed && <p role="alert" data-testid="withhold-failed" style={{ margin: "4px 0 0" }}>{m.withholdFailed}</p>}
     </div>
   );
 }
