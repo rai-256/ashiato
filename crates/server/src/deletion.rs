@@ -143,7 +143,25 @@ pub async fn restore(
     }
 
     let mut tx = pool.begin().await?;
-    // 利用者は行から取る。最初の SQL で、決定的な順に対象利用者の錠を取る。
+    // 錠の順は「滞在の錠 → 印の錠 → 行ロック」（作り直し `rebuild_day_in` と同じ）。行ロックを持ってから印の錠を待つと、
+    // 印の付け外し（印の錠 → 行の UPDATE）と互いの行を待って deadlock する。先に錠なしで持ち主だけ読み、決定的な順に錠を取る。
+    let owners: Vec<uuid::Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT user_id FROM core.event
+          WHERE id = ANY($1) AND logical_source = 's01-stay' AND origin = 'derived'
+          ORDER BY user_id",
+    )
+    .bind(stay_ids)
+    .fetch_all(&mut *tx)
+    .await?;
+    for owner in owners {
+        sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2::text))")
+            .bind(stay_store::LOCK_KEY)
+            .bind(owner)
+            .execute(&mut *tx)
+            .await?;
+        crate::withhold::lock_user(&mut tx, owner).await?;
+    }
+    // 利用者は行から取る。この SQL で行ロックを取る（錠は上で取り済み。同じ鍵は取り直すだけ）。
     let stays: Vec<RestoreStayRow> = sqlx::query_as(
         "SELECT id, user_id, event_time, payload,
                 pg_advisory_xact_lock($2, hashtext(user_id::text)) AS locked
