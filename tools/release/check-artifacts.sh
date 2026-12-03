@@ -214,7 +214,7 @@ check_windows_contents() {
   grep -Eq '^pgsql/bin/postgres\.exe$' <<<"$entries" || die "Windows の zip に PostgreSQL が無い"
   # 同梱の PostgreSQL（EDB の MSVC の組み立て）が読む DLL が、読む側から見える置き場か Windows の一覧にあること（D33（仮）・review R28・CH28 D2）
   local dll_out
-  dll_out="$("$root/tools/release/check-dll-imports.sh" "$archive" 2>&1)" || die "Windows の zip の読み込む DLL が欠けている: $dll_out"
+  dll_out="$("$root/tools/release/check-dll-imports.sh" "$archive" 2>&1)" || die "Windows の zip の読み込む DLL の検査で落ちた: $dll_out"
   grep -Eq '(^|/)web/|(^|/)admin/' <<<"$entries" && die "Windows の zip に管理画面の配布物がある" || true
   # 同梱した PostgreSQL の許諾（ST55 D13・申し送り C12）。PostgreSQL があるなら、根の THIRD-PARTY-NOTICES.txt に見出しがある
   if grep -Eq '^pgsql/' <<<"$entries"; then
@@ -674,11 +674,11 @@ self_test() {
   (cd "$unnoticed" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip")
   printf '%s\n' 'no heading' >"$unnoticed/THIRD-PARTY-NOTICES.txt"
   (cd "$unnoticed" && zip -q -r "$out/unnoticed-windows.zip" .)
-  if output=$(check_windows_contents "$out/unnoticed-windows.zip" 2>&1); then die 'rustls の無い依存一覧を通した'; fi
+  if output=$(check_windows_contents "$out/unnoticed-windows.zip" 2>&1); then die 'PostgreSQL の許諾の見出しの無い依存一覧を通した'; fi
   grep -Fq 'PostgreSQL の許諾の見出し' <<<"$output" || return 1
   rm -f "$unnoticed/THIRD-PARTY-NOTICES.txt" "$out/unnoticed-windows.zip"
   (cd "$unnoticed" && zip -q -r "$out/unnoticed-windows.zip" .)
-  if output=$(check_windows_contents "$out/unnoticed-windows.zip" 2>&1); then die 'rustls の無い依存一覧を通した'; fi
+  if output=$(check_windows_contents "$out/unnoticed-windows.zip" 2>&1); then die 'THIRD-PARTY-NOTICES.txt の無い zip を通した'; fi
   grep -Fq 'THIRD-PARTY-NOTICES.txt が無い' <<<"$output" || return 1
   rm -f "$out/unnoticed-windows.zip"
   # 更新係だけが持つ rustls の節が無い依存一覧は落ちる
@@ -687,6 +687,8 @@ self_test() {
   sed -i '/^== rustls /d' "$unnoticed/THIRD-PARTY-NOTICES.txt"
   (cd "$unnoticed" && zip -q -r "$out/unnoticed-windows.zip" .)
   if output=$(check_windows_contents "$out/unnoticed-windows.zip" 2>&1); then die 'rustls の無い依存一覧を通した'; fi
+  # 別の理由（読み込みの検査など）で落ちても緑にしない（code.md R13）
+  grep -Fq 'rustls の見出しが無い' <<<"$output" || die "rustls の見出しを消した zip が別の理由で落ちた: $output"
   rm -f "$out/unnoticed-windows.zip"
   # VC の実行時の DLL が無い zip は落ちる（review R28）。読み込みの検査が、抜けた名前を示す
   local nocrt="$work/nocrt-windows"

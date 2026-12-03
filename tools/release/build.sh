@@ -421,9 +421,12 @@ self_test_vc_runtime() {
   got="$(windows_notices "$fake" | grep '^files: ')"
   [[ "$got" == "$want" ]] || die "files: の行が違う: $got"
   rm "$crt/vcruntime140_1.dll"; rm -f "$bin"/*.dll
-  if (ASHIATO_VC_CRT_DIR="$crt" bundle_vc_runtime "$bin") 2>/dev/null; then
+  local err
+  if err="$( (ASHIATO_VC_CRT_DIR="$crt" bundle_vc_runtime "$bin") 2>&1)"; then
     die "vcruntime140_1.dll が置き場に無いのに bundle_vc_runtime が通った"
   fi
+  # 欠けた DLL を名指しして落ちたこと（別の理由で落ちても緑にしない。code.md R19）
+  grep -Fq "VC の実行時の DLL が無い: $crt/vcruntime140_1.dll" <<<"$err" || die "vcruntime140_1.dll の欠け以外の理由で落ちた: $err"
   echo "OK: VC ランタイムの自己試験"
 }
 

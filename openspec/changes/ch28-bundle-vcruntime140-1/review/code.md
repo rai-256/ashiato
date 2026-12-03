@@ -168,45 +168,53 @@
 - 根拠: 使い捨ての worktree で一覧を CRLF にし、KERNEL32 だけを読む偽の zip に当てた → `NG: ashiato-server.exe: KERNEL32.dll が…無い` rc=1。LF に戻すと rc=0。R11 で例外の表には CR を落とす処置を入れたが、一覧の側には無い（Task 1 の F4 がまだある）。落ちる方向に倒れるので見逃しは起きないが、原因の分かりにくい赤になる
 - kind: technical
 - 提案: 読み込みのループに `line="${line%$'\r'}"` を足し、CRLF の一覧を置く試しを自己試験に足す
+- 処置: fixed D3
 
 ## R13. 3.1 の「壊した zip の試しは、落ちた理由の文言も grep する」が、rustls の見出しを消す試しだけ漏れている
 - 成果物: tools/release/check-artifacts.sh:684-689
 - 根拠: `sed -i '/^== rustls /d'` の試し（:689）は `if output=$(check_windows_contents …); then die …; fi` で終わる。`rustls` の見出しが無いことを示す文言（:226 の `更新係の rustls の見出しが無い`）を grep していない。DLL の検査（:217）が先に走るので、偽の zip の形が崩れて別の理由で落ちても、この試しは緑のまま残る
 - kind: technical
 - 提案: `grep -Fq 'rustls の見出しが無い' <<<"$output" || die …` を足す。あわせて、677・681 の試し（PostgreSQL の許諾の見出し・THIRD-PARTY-NOTICES.txt の欠け）は grep を持つが、通したときの die の文言が「rustls の無い依存一覧を通した」で中身と合わないので、それぞれの中身に合わせる
+- 処置: fixed 3.1
 
 ## R14. 読み込みの検査で落ちたときの die の前置きが「読み込む DLL が欠けている」で固定。原因がほかの場合と区別できない
 - 成果物: tools/release/check-artifacts.sh:217
 - 根拠: `check-dll-imports.sh` は、DLL の欠けのほかに、objdump が PE を読めない・ELF・遅延読み込み・例外の表の行が `pgsql/lib/` の外・古い例外・postgres.exe の読み込みが 0 件でも落ちる。どれでも前置きは「Windows の zip の読み込む DLL が欠けている」になる。後ろに `$dll_out` を付けるので原因は読めるが、前置きを読んで誤解しうる（Task 3 の F4 がまだある）
 - kind: technical
 - 提案: 前置きを「Windows の zip の読み込む DLL の検査で落ちた」のように中立にする
+- 処置: fixed 3.1
 
 ## R15. docs/release.md の直し方は名前で選ぶ 4 通りだけで、名前に依らない落ち方の直し方が無い
 - 成果物: docs/release.md（読み込む DLL の検査が落ちたときの箇条）
 - 根拠: 次の場合の直し方が無い。①zip にはあるが、読む側から見えない置き場にある（4.2 で `VCRUNTIME140.dll` が pgxs から見えなかった例。`pgsql/bin` にあるので `vc_runtime_dlls` に足しても直らない）、②PE として読めない・遅延読み込みの表を持つ（R2・R3 で足した NG）、③例外の表の行は `pgsql/lib/` の下に限る（R4 で足した NG）。Task 4 の F2 がまだあり、R2〜R4 で増えた落ち方の分だけ広がった
 - kind: technical
 - 提案: 箇条を足す。見えない置き場なら、見える置き場へ写すか、例外にするかを決める（例外は `pgsql/lib/` の下だけ）。PE でない・遅延読み込みなら、そのファイルを調べる
+- 処置: fixed 4.1
 
 ## R16. spec の「`pgsql/bin` と `pgsql/lib` の exe と dll」が、下の階層を含むかが曖昧。実装は直下だけ
 - 成果物: openspec/changes/ch28-bundle-vcruntime140-1/specs/distribution/spec.md:6
 - 根拠: 実装（`visible_dir`）は `pgsql/lib` の直下だけを `pgsql/bin` から見る。`pgsql/lib/pgxs/src/test/…` の exe は「それ以外の場所」として自分の置き場を見る。10 行目の例外（pgxs の exe）はこの読みに依るが、6 行目は「直下」と書いていない（Task 4 の F3 がまだある）
 - kind: technical
 - 提案: 6 行目を「`pgsql/bin` と `pgsql/lib` の直下の exe と dll」にする
+- 処置: fixed D2
 
 ## R17. objdump の Scenario の自己試験が `shows "objdump" "PE"` で、spec の THEN の文言を見ていない
 - 成果物: tools/release/check-dll-imports.sh:164
 - 根拠: spec の THEN は「objdump が Windows の PE を読めない」で落とす。試験は 2 つの語が出ることだけを見る。変異では落ちるので実害は無いが、別の文言の NG（例: `PE として読めない`）でも通る（Task 1 の F2 がまだある）
 - kind: technical
 - 提案: `shows "objdump が Windows の PE を読めない"` にする
+- 処置: fixed 1.3
 
 ## R18. 偽の objdump の台本が、本物の objdump のパスを引用せずに埋めている
 - 成果物: tools/release/check-dll-imports.sh:161
 - 根拠: `printf '…exec %s "$@"\n' "$(command -v objdump)"`。objdump のパスに空白があると偽の objdump が壊れる（Task 1 の F3 がまだある。nit）
 - kind: technical
 - 提案: `%q` で埋める
+- 処置: fixed 1.3
 
 ## R19. `build.sh --self-test-vc-runtime` の欠けた場合の試しが、rc≠0 だけを見て stderr を捨てている
 - 成果物: tools/release/build.sh:424
 - 根拠: `if (ASHIATO_VC_CRT_DIR="$crt" bundle_vc_runtime "$bin") 2>/dev/null; then`。`vcruntime140_1.dll` の欠け以外の理由で落ちても試験は通る（Task 2 の F2 がまだある。nit）
 - kind: technical
 - 提案: stderr を受け取り、`vcruntime140_1.dll` を名指しする `die` の文言が出ることを確かめる
+- 処置: fixed 2.1

@@ -3,7 +3,7 @@
 ### Requirement: サーバの Windows の配布物は、中の exe と dll が読み込む DLL を、読む側から見える置き場か Windows に持つ
 
 THE SYSTEM SHALL サーバの Windows の配布物（zip）の中の全部の exe と dll について、読み込みの表（`objdump -p` が `DLL Name:` で出すもの）に載った DLL が、読む側から見える置き場の zip の中にあるか、Windows に入っている DLL の一覧（`tools/release/windows-system-dlls.txt` の名前と `api-ms-win-` で始まる名前）にあることを、配布物の検査で確かめる。
-読む側から見える置き場は、zip の根の exe なら zip の根、`pgsql/bin` と `pgsql/lib` の exe と dll なら `pgsql/bin`、それ以外の場所の exe と dll なら自分と同じ置き場とする（`pgsql/lib` の dll が `pgsql/lib` にだけある DLL を読めば落とす）。名前は大文字と小文字を区別せずに比べる。
+読む側から見える置き場は、zip の根の exe なら zip の根、`pgsql/bin` と `pgsql/lib` の直下の exe と dll なら `pgsql/bin`、それ以外の場所の exe と dll なら自分と同じ置き場とする（`pgsql/lib` の dll が `pgsql/lib` にだけある DLL を読めば落とす）。名前は大文字と小文字を区別せずに比べる。
 IF 読み込む DLL がそのどちらにも無い THEN THE SYSTEM SHALL 配布物の検査を落とし、読む側の zip の中の場所と、無い DLL の名前を示す。
 IF zip の中の exe か dll を `objdump` が PE（`file format pei-`）として読めない、または遅延読み込みの表を持つ（`objdump -p` は遅延読み込みの DLL の名前を出さない）THEN THE SYSTEM SHALL 飛ばさずに配布物の検査を落とし、そのファイルの場所を示す。PE として読めて読み込みの表を持たない dll（ICU のデータの dll など）は、読み込む DLL が無いものとして通す。
 IF 検査を走らせる `objdump` が Windows の PE（`pei-x86-64`）を読めない、または zip にある `pgsql/bin/postgres.exe` から読み込む DLL を 1 つも取れない THEN THE SYSTEM SHALL 配布物の検査を落とす。

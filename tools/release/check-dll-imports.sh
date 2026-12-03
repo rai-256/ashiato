@@ -19,7 +19,7 @@ visible_dir() {
 }
 
 check_zip() {
-  local zip="$1" sysfile="$here/windows-system-dlls.txt"
+  local zip="$1" sysfile="${ASHIATO_WINDOWS_SYSTEM_DLLS:-$here/windows-system-dlls.txt}"
   local exc="${ASHIATO_DLL_IMPORT_EXCEPTIONS:-$here/dll-import-exceptions.txt}"
   [ -f "$zip" ] || { echo "NG: zip が無い: $zip" >&2; return 1; }
   # 出力は変数に取ってから見る（grep -q が先に抜けて objdump が SIGPIPE で落ち、pipefail で誤って落ちるのを避ける。code.md R10）
@@ -33,6 +33,7 @@ check_zip() {
   declare -A orig=() have=() imports=() sys=()
   local line f lp name
   while IFS= read -r line; do
+    line="${line%$'\r'}"  # Windows で保存した一覧（CRLF）の行末の CR を落とす（code.md R12）
     [[ -z "$line" || "$line" == \#* ]] && continue
     sys["${line,,}"]=1
   done <"$sysfile"
@@ -127,6 +128,10 @@ self_test() {
   echo "== Scenario: 読み込む DLL が置き場か Windows の一覧にあれば、名前の大文字と小文字が揺れても通る"
   mk "$s"; zipit "$s" "$z"; run "$me" "$z"; expect_pass
 
+  # Windows で保存した一覧（CRLF）でも名前で効く（code.md R12）
+  sed 's/$/\r/' "$here/windows-system-dlls.txt" >"$work/sys-crlf.txt"
+  mk "$s"; zipit "$s" "$z"; ASHIATO_WINDOWS_SYSTEM_DLLS="$work/sys-crlf.txt" run "$me" "$z"; expect_pass
+
   echo "== Scenario: msvcp140.dll が読む vcruntime140_1.dll を抜いた zip は、検査で落ちる"
   mk "$s"; rm "$s/pgsql/bin/vcruntime140_1.dll"; zipit "$s" "$z"; run "$me" "$z"; expect_fail
   shows "pgsql/bin/msvcp140.dll" "VCRUNTIME140_1.dll"
@@ -158,10 +163,10 @@ self_test() {
   echo "== Scenario: objdump が PE を読めなければ、検査は飛ばさずに落ちる"
   mk "$s"; zipit "$s" "$z"
   mkdir -p "$work/fakebin"
-  printf '#!/bin/sh\nif [ "$1" = "-i" ]; then echo "elf64-x86-64"; exit 0; fi\nexec %s "$@"\n' "$(command -v objdump)" >"$work/fakebin/objdump"
+  printf '#!/bin/sh\nif [ "$1" = "-i" ]; then echo "elf64-x86-64"; exit 0; fi\nexec %q "$@"\n' "$(command -v objdump)" >"$work/fakebin/objdump"
   chmod +x "$work/fakebin/objdump"
   run env PATH="$work/fakebin:$PATH" "$me" "$z"; expect_fail
-  shows "objdump" "PE"
+  shows "objdump が Windows の PE を読めない"
 
   echo "== Scenario: postgres.exe から読み込みが 1 つも取れなければ落ちる"
   mk "$s"; python3 "$pe" "$s/pgsql/bin/postgres.exe" exe; zipit "$s" "$z"; run "$me" "$z"; expect_fail
