@@ -60,7 +60,7 @@ async function openStayWhere(
 
 const hasFolded = (records: Locator) =>
   records
-    .getByRole("button")
+    .getByRole("button", { expanded: false })
     .count()
     .then((c) => c > 0);
 
@@ -184,7 +184,7 @@ test("行を開く操作・畳んだ行を開く操作は 24 px 以上", async (
   // 畳んだ行は、同じアプリの連続がある滞在の中にある
   const withFold = await openStayWhere(page, "畳んだ行のある", hasFolded);
   await measure24(
-    withFold.getByTestId("records").getByRole("button").first(),
+    withFold.getByTestId("records").getByRole("button", { expanded: false }).first(),
     "畳んだ行を開く操作",
   );
 });
@@ -264,7 +264,7 @@ async function openByKeyboard(page: Page) {
   await page.keyboard.press("Enter");
   await expect(target.getByTestId("records")).toBeVisible();
 
-  const fold = target.getByTestId("records").getByRole("button").first();
+  const fold = target.getByTestId("records").getByRole("button", { expanded: false }).first();
   expect(await tabTo(fold, 5), "Tab で畳んだ行へ届かなかった").toBe(true);
   const foldOutline = await outline();
   await page.keyboard.press("Enter");
