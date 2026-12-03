@@ -97,15 +97,15 @@ OpenSpec の capability は `openspec/specs/<名前>/spec.md` に残り続ける
 |---|---|---|
 | `record-envelope` | 記録の骨格・原文・エンベロープ・API 契約・書き手・終わりの時刻 | ST01, ST03, ST24, ST37, ST39, ST41, ST42, ST44, ST49, ST50, ST52, ST62 |
 | `device-collection` | 携帯端末からの収集 | **ST01**, **ST03**, ST04, **ST05**, ST06, ST09, ST11, **ST13**, ST34, ST35, ST44, ST49, ST50, ST51, ST55, ST56 |
-| `desktop-collection` | PC からの収集 | ST07, **ST05**, ST08, ST24, ST44, ST49, ST50, ST51, ST56 |
+| `desktop-collection` | PC からの収集 | ST07, **ST05**, ST08, ST44, ST49, ST50, ST51, ST56 |
 | `external-ingestion` | 外部サービスからの取り込み | ST12, ST13, ST47 |
 | `collection-coverage` | 収集の稼働状況・通知・停止 | **ST01**, ST02, **ST04**, **ST09**, ST14, ST15, **ST12**, ST39, ST41, ST51 |
-| `derived-records` | 派生（滞在） | ST16, ST24, ST49 |
+| `derived-records` | 派生（滞在） | ST16, ST49 |
 | `subjective-log` | 主観・感情の記録 | ST17, ST18, ST24, ST44, ST49 |
 | `personal-entities` | 個人属性・人物・場所 | ST19, ST20, ST21, ST24, ST37, ST39, ST49 |
 | `record-deletion` | 削除 | ST22, ST23, ST49 |
 | `data-sensitivity` | アクセス制御・衛星の承認・記録ごとの「出さない」の印・読み出しの記録（名前は 2026-09 の「感度」のまま。変えられない） | ST24, ST28, ST29, ST37, ST38, ST42, ST44, ST45, ST55, ST56, ST59 |
-| `browsing-views` | 閲覧と検索 | **ST16**, **ST17**, **ST22**, ST23, ST25, ST26, ST36, ST37 |
+| `browsing-views` | 閲覧と検索 | **ST16**, **ST17**, **ST22**, ST23, ST25, ST26, ST36, ST37, ST24 |
 | `ai-access` | AI からの問い合わせ | ST27 |
 | `data-durability` | バックアップ・整合・可搬性 | **ST09**, ST10, ST24, **ST29**, ST30, ST31, ST32, ST33, ST40, ST46, ST41, ST49, ST50, ST51, ST55, ST58 |
 | `satellite-platform` | 衛星の登録・資格情報・書き込み・モノの台帳と保管場所・API の版・拡張性の試験 | ST29, ST38, ST39, ST40, ST42, ST43, ST44, ST45, ST46 |
@@ -149,6 +149,10 @@ OpenSpec の capability は `openspec/specs/<名前>/spec.md` に残り続ける
 > - 経緯は `docs/audit/2026-10-09-satellite-foundation.md` と `docs/audit/2026-10-11-consistency.md`
 > - ★ 2026-11-27 ST42 の上流（`openspec/changes/st42-satellite-api-contract/proposal.md`）: `data-sensitivity` に ST42 を足した（衛星向けの契約の口を、API の合言葉と画面のログインで通る口の範囲から外す。前倒しではない）。
 >   `record-envelope` の ST42 は FR-103 の「記録の封筒の形」の割り当てで、封筒は衛星が書く口を作る ST39 が衛星向けの契約の同じ版に追加として載せる（ST42 は delta を置かない。`docs/handoff/ST39.md`）
+> - ★ 2026-12-02 ST24 の上流（`openspec/changes/st24-withhold-from-satellites/proposal.md`）: 上の「ST24 は 7 つの capability を MODIFIED する」は、4 段階の感度を印へ読み替える前提の見込みだった。
+>   ST24 は 4 段階の列と既定の値をそのまま残し（深掘り C1）、印を新しい列に持つので、`derived-records` と `desktop-collection` には delta を置かない（4 段階の値を固定した Scenario は今も正しい）。
+>   delta を置くのは `data-sensitivity`（ADDED）・`browsing-views`（ADDED。1 日の画面の印の操作。前倒しではない）・`data-durability`（ADDED）・`record-envelope` / `subjective-log` / `personal-entities`（錠と束ねた形の MODIFIED）。
+>   capability の表の `browsing-views` に ST24 を足し、`derived-records` と `desktop-collection` の行から ST24 を外した。4 段階の感度の値の扱い（承認へ写す・列を消す）は ST38・ST27 が持つ。C27（「第三者製プラグイン」）は `record-envelope` の MODIFIED で直した
 
 > **訂正（2026-09-08、ST01 の上流工程と実装後の検証で判明）**
 >
