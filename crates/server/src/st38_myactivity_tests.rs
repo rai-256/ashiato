@@ -1,27 +1,51 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 //! マイアクティビティの製品名で論理ソースの種類を入れる（ST38 / design D3）。
-//! 回のテンプレートの写し（`isolated()`）で行い、他の試験が足す共有の DB の行に隠れない。
+//! 書庫を置いて取り込ませ、回のテンプレートの写し（`isolated()`）で見る。
+//! 他の試験が足す共有の DB の行に隠れない。
 #![allow(clippy::unwrap_used)]
 
-use crate::archive::{myactivity::source_name, worker::ensure_myactivity_source};
+use crate::archive::classify::KnownKind::MyActivity;
+use crate::archive::myactivity::source_name;
+use crate::archive_flow_tests::{myactivity, Inbox};
 use crate::testdb;
 
-/// 製品ごとに論理ソースを足し、（製品, 種類の名前）を返す。
-async fn kinds_after_registering(products: &[&str]) -> Vec<(String, String)> {
+/// 製品を 1 つの書庫の 1 ファイルに混ぜて取り込み、（製品, 種類の名前）を返す。
+/// **混ぜる**のは、YouTube だけのファイルは視聴・検索の道へ行き（見分け D2）、
+/// 製品の道（`c03-myactivity-youtube`）へ入るのは混ざったファイルの YouTube の項目だけだから。
+async fn kinds_after_ingesting(products: &[&str]) -> Vec<(String, String)> {
     let db = testdb::isolated().await;
-    let pool = db.pool().await;
+    let inbox = Inbox::on("st38-myactivity", db.pool().await).await;
+    let rows: Vec<String> = products
+        .iter()
+        .map(|product| {
+            let one = myactivity(product);
+            one[1..one.len() - 1].to_owned()
+        })
+        .collect();
+    let body = format!("[{}]", rows.join(","));
+    inbox.confirm(MyActivity, body.as_bytes()).await;
+    inbox.put(
+        "takeout-20260912T000000Z-001.zip",
+        &[("Takeout/My Activity/活動.json", body.as_bytes())],
+    );
+    let names: Vec<String> = products.iter().map(|p| source_name(p)).collect();
+    inbox.spawn(true);
+    for name in &names {
+        inbox
+            .until(
+                &format!("マイアクティビティが格納されない {name}"),
+                || async { inbox.events(name).await == 1 },
+            )
+            .await;
+    }
     let mut got = Vec::new();
-    for product in products {
-        let name = source_name(product);
-        ensure_myactivity_source(&pool, &name, product)
-            .await
-            .unwrap();
+    for (product, name) in products.iter().zip(&names) {
         let kind: String = sqlx::query_scalar(
             "SELECT k.name FROM core.source s JOIN core.data_kind k ON k.id = s.kind_id
               WHERE s.logical_source = $1",
         )
-        .bind(&name)
-        .fetch_one(&pool)
+        .bind(name)
+        .fetch_one(&inbox.pool)
         .await
         .unwrap();
         got.push(((*product).to_owned(), kind));
@@ -32,7 +56,7 @@ async fn kinds_after_registering(products: &[&str]) -> Vec<(String, String)> {
 // Scenario: 書庫の検索・YouTube・Chrome の製品は検索・視聴の履歴に入る
 #[tokio::test]
 async fn st38_myactivity_search_youtube_chrome_products_are_search_watch() {
-    let got = kinds_after_registering(&["検索", "YouTube", "Chrome"]).await;
+    let got = kinds_after_ingesting(&["検索", "YouTube", "Chrome"]).await;
     assert_eq!(got.len(), 3);
     for (product, kind) in got {
         assert_eq!(kind, "search-watch", "{product}");
@@ -42,7 +66,7 @@ async fn st38_myactivity_search_youtube_chrome_products_are_search_watch() {
 // Scenario: 書庫で初めて見た製品は未分類に入る
 #[tokio::test]
 async fn st38_myactivity_first_seen_products_are_unclassified() {
-    let got = kinds_after_registering(&["マップ", "ショッピング"]).await;
+    let got = kinds_after_ingesting(&["マップ", "ショッピング"]).await;
     assert_eq!(got.len(), 2);
     for (product, kind) in got {
         assert_eq!(kind, "unclassified", "{product}");
@@ -55,7 +79,7 @@ async fn st38_myactivity_existing_row_keeps_its_kind() {
     let db = testdb::isolated().await;
     let pool = db.pool().await;
     let name = source_name("検索");
-    ensure_myactivity_source(&pool, &name, "検索")
+    crate::archive::worker::ensure_myactivity_source(&pool, &name, "検索")
         .await
         .unwrap();
     sqlx::query(
@@ -66,7 +90,7 @@ async fn st38_myactivity_existing_row_keeps_its_kind() {
     .execute(&pool)
     .await
     .unwrap();
-    ensure_myactivity_source(&pool, &name, "検索")
+    crate::archive::worker::ensure_myactivity_source(&pool, &name, "検索")
         .await
         .unwrap();
     let kind: String = sqlx::query_scalar(
