@@ -60,7 +60,8 @@ fn feeling_target(source: &str, payload: &serde_json::Value) -> Option<(String, 
     Some((kind.to_owned(), key.to_owned()))
 }
 
-async fn lock_user(tx: &mut Transaction<'_, Postgres>, user: Uuid) -> sqlx::Result<()> {
+/// 利用者ごとの錠（トランザクションの終わりまで）。**行ロックより先に取る**（逆順だと同じ紐づけ先の付け外しどうしが deadlock する）。
+pub(crate) async fn lock_user(tx: &mut Transaction<'_, Postgres>, user: Uuid) -> sqlx::Result<()> {
     sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2::text))")
         .bind(LOCK_KEY)
         .bind(user)
@@ -75,17 +76,24 @@ async fn target_row(
     id: Uuid,
     requested_user: Option<Uuid>,
 ) -> Result<Target, WithholdError> {
-    let row: Option<Target> = sqlx::query_as(
-        "SELECT e.user_id, e.logical_source, e.withheld_by, e.event_time, e.payload
+    const READ: &str = "SELECT e.user_id, e.logical_source, e.withheld_by, e.event_time, e.payload
            FROM core.event e
           WHERE e.id = $1
             AND NOT (e.raw = '' AND EXISTS (
-                  SELECT 1 FROM core.erasure_ledger l WHERE l.event_id = e.id AND l.scope = 'event'))
-          FOR UPDATE",
-    )
-    .bind(id)
-    .fetch_optional(&mut **tx)
-    .await?;
+                  SELECT 1 FROM core.erasure_ledger l WHERE l.event_id = e.id AND l.scope = 'event'))";
+    // 錠の順は「利用者の錠 → 行ロック」。まず錠なしで持ち主を読み、錠を取ってから行ロックで読み直す。
+    let first: Option<Target> = sqlx::query_as(READ)
+        .bind(id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    let Some(first) = first else {
+        return Err(WithholdError::NotFound);
+    };
+    lock_user(tx, first.user_id).await?;
+    let row: Option<Target> = sqlx::query_as(&format!("{READ} FOR UPDATE"))
+        .bind(id)
+        .fetch_optional(&mut **tx)
+        .await?;
     match row {
         Some(r) if requested_user.is_none_or(|u| u == r.user_id) => Ok(r),
         _ => Err(WithholdError::NotFound),
@@ -134,7 +142,6 @@ pub(crate) async fn withhold_with_action(
 ) -> Result<u64, WithholdError> {
     let mut tx = pool.begin().await?;
     let row = target_row(&mut tx, id, requested_user).await?;
-    lock_user(&mut tx, row.user_id).await?;
     let mut own = 0;
     match row.withheld_by.as_deref() {
         None => {
@@ -230,7 +237,6 @@ pub async fn release(
 ) -> Result<u64, WithholdError> {
     let mut tx = pool.begin().await?;
     let row = target_row(&mut tx, id, requested_user).await?;
-    lock_user(&mut tx, row.user_id).await?;
     let mut ids: Vec<Uuid> = Vec::new();
     if row.withheld_by.as_deref() == Some(MARK_USER) {
         ids.push(id);

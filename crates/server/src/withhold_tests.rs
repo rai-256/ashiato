@@ -902,4 +902,22 @@ mod feeling {
         }
         assert_eq!(mark_of(&c.pool, other).await, other_mark);
     }
+    // 同じ紐づけ先の気分 2 件への付け外しが同時に来ても、錠の順が揃っていて deadlock しない（利用者の錠 → 行ロック）。
+    #[tokio::test]
+    async fn st24_feeling_concurrent_marks_on_one_target_do_not_deadlock() {
+        let c = Ctx::new().await;
+        let a = day(&c, "2026-10-07", BEFORE).await;
+        let b = day(&c, "2026-10-07", AFTER).await;
+        for _ in 0..8 {
+            let (r1, r2, r3, r4) = tokio::join!(
+                crate::withhold::withhold(&c.pool, a, None),
+                crate::withhold::withhold(&c.pool, b, None),
+                crate::withhold::release(&c.pool, b, None),
+                crate::withhold::release(&c.pool, a, None),
+            );
+            for r in [r1, r2, r3, r4] {
+                r.expect("deadlock せず終わる");
+            }
+        }
+    }
 }

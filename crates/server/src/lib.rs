@@ -1840,6 +1840,11 @@ async fn ingest_request(
     // **主観の紐づけ先の DB を見る検査も、記録を入れるのと同じまとまりの中**（ST17 / design D5）。
     // 再送は検査し直さない（受理した記録を後から断らない）。
     if let Some(f) = &feeling {
+        // 印の付け外し（`withhold`）と錠の順を揃える（利用者の錠 → 行ロック）。記録の書き込みで行ロックを持ってから錠を待つと、
+        // 同じ紐づけ先の付け外しと互いの行を待って deadlock する。
+        withhold::lock_user(&mut tx, req.user_id)
+            .await
+            .map_err(|e| internal_at("ingest.feeling_lock", e))?;
         if !feelings::is_resend(&mut tx, req.user_id, &hash)
             .await
             .map_err(|e| internal_at("ingest.feeling_resend", e))?
