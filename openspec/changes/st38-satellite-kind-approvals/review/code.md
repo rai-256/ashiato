@@ -74,6 +74,7 @@
 - kind: technical
 - 提案: 2 行を lint に合わせて直す（空のパターンを使わない形にする。`res.json()` の値は `unknown` で受ける）。11.1 の全体の検証に `npm run lint` を足すことも考える
 - 処置: fixed 9.1
+- 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
 
 ## R2. 宣言の行の「外した」「見送った」印を消す UPDATE を断る門を、どの検査も守っていない
 - 成果物: `migrations/202612031200_satellite_kinds.sql`（`core.satellite_declaration_guard`）/ `tools/check-immutable.d/202612031400_st38-satellite-approvals.sh`
@@ -86,6 +87,7 @@
 - kind: technical
 - 提案: 台本の `st38_refused` を 2 本足す。1 本は宣言の `withdrawn_at` と `withdrawn_reason` を NULL に戻す UPDATE、もう 1 本は `dismissed_at` を NULL に戻す UPDATE。その前に、外した宣言の行と見送った宣言の行を置く
 - 処置: fixed 8.1
+- 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
 
 ## R3. 種類の行（`core.data_kind`）は 17 行とも利用者識別子が NULL。spec の「種類の行に利用者識別子を持たせる」と食い違う
 - 成果物: `migrations/202612031200_satellite_kinds.sql:11,15-33` / `crates/server/src/st38_pending_tests.rs:376-384`
@@ -99,6 +101,7 @@
   - 種類の行に今の利用者の値（承認・欄と同じ nil）を入れ、`NOT NULL` にする
   - 「本体の種類は利用者に属さない（利用者を持つのは衛星が作る種類から）」と spec と design を直す
 - 処置: fixed D23 仮
+- 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
 
 ## R4. マイアクティビティの製品名の一覧（Q5・D3）が試験で固定されておらず、2 か所の一覧のずれも見ていない
 - 成果物: `crates/server/src/archive/worker.rs:1120`（`SEARCH_WATCH_PRODUCTS`）/ `migrations/202612031200_satellite_kinds.sql:107`（`IN ('YouTube', '検索', 'Search', 'Google 検索', 'Chrome')`）/ `st38_myactivity_tests.rs:58-63` / `st38_registry_tests.rs:345-346`
@@ -113,6 +116,7 @@
   - 取り込みの試験を spec の 5 つ全部で回し、移行の試験も 5 つの製品の行を移行の前に置いて回す
   - `SEARCH_WATCH_PRODUCTS` と移行の SQL の `IN (…)` を突き合わせる試験を 1 本置く
 - 処置: fixed 2.1
+- 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
 
 ## R5. 「パスワードを HTTP ヘッダーに出さない」は、どの試験も応答の見出しを見ていない
 - 成果物: `crates/server/src/st38_reassign_tests.rs:332-379` / `st38_approve_tests.rs` / `st38_issue_tests.rs`
@@ -123,6 +127,7 @@
 - kind: technical
 - 提案: 3 つの「…残らない」の試験で、応答の見出しの値を全部つなぎ、パスワード（と発行の口では値）が含まれないことも確かめる
 - 処置: fixed 6.1
+- 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
 
 ## R6. 欄を抜いて渡す処理（Q2 の実行）と、原本の EXIF の位置は ST45 に回されている。ただし ST45 の Story の本文には載っていない
 - 成果物: `docs/handoff/ST45.md:40-47` / `docs/stories/ST45.md`
@@ -177,6 +182,7 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 10.1
+- 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
 
 ## R8. Removing a satellite that has pending declarations leaves the pending band ("衛星の承認待ち N") at the top of the page showing the old count. On the server, `satellites_delete` withdraws the declarations, but `remove` (and `run`) never calls `notifyApprovalsChanged()`. ApprovalBand only refreshes on `hashchange` and `APPROVALS_CHANGED`. Fix: call `notifyApprovalsChanged()` after a successful `removeSatellite`, or simply after every successful `run`.
 - 成果物: web/src/SatellitesPanel.tsx:130
@@ -184,6 +190,7 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 9.1
+- 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
 
 ## R9. The export view is defined with `SELECT s.*`, so its column list is fixed when the view is created. Later columns added to `core.source` will not appear in the view, and `ALTER`/`DROP COLUMN` on `core.source` will be blocked by the view dependency. This already forced a change to the down order in `check-immutable.sh`. Fix: list the columns explicitly, and document that migrations adding columns to `core.source` must recreate the view (for example with a comment or a check).
 - 成果物: migrations/202612031300_source_export_view.sql:4
@@ -191,6 +198,7 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 8.1
+- 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
 
 ## R10. Satellites can declare the field-only kind `photo-location`, including for write. The list of nameable kinds is built from `name <> 'unclassified'` only, so `field_only` is not checked. A field-only kind can never be a logical source's kind (spec data-sensitivity:173), so a write declaration for it becomes a pending item that means nothing. Fix: in `replace`, reject field-only kinds for write with `unknown_kind`, or confirm with the spec that this is allowed.
 - 成果物: crates/server/src/approvals.rs:163
@@ -198,6 +206,7 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: rejected: spec が許す形で、直すと spec から外れる。`openspec/changes/st38-satellite-kind-approvals/specs/satellite-platform/spec.md:7` は「宣言が名指しできる種類を本体の種類（`unclassified` を除く）に限り」と書き、欄だけの種類を書く宣言から外す文は無い（`grep -n "field_only\|欄だけ" specs/satellite-platform/spec.md` は 0 件）。欄だけの種類が論理ソースの種類になれない（data-sensitivity spec.md:173）のは選び直しの口の話で、`kinds.rs` の `AND NOT field_only` が持つ。ST38 では衛星が書く口がまだ無く（`docs/handoff/ST39.md` の ST38 の節「記録を書く口も無い」）、どの種類の書く承認も今は何も許さないので、`photo-location` の書く宣言だけが意味を持たないのではない。書き込みの口を作る ST39 が、欄だけの種類の書く承認が何を許すかを決めるか断るかを選べるよう、`docs/handoff/ST39.md` の ST38 の節に申し送りを足した
+- 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
 
 ## R11. `parse` rejects unknown top-level keys, extra keys in write items, and more than 64 items with `invalid_body`. The published contract (`DeclarationBody`/`DeclaredWrite` in docs/satellite-api/v1/openapi.json) states neither `additionalProperties: false` nor any item limit. Fix: put `#[serde(deny_unknown_fields)]` and a maximum item count into the schema so the contract matches the behaviour, or loosen `parse`.
 - 成果物: crates/server/src/approvals.rs:95
@@ -205,6 +214,7 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 5.1
+- 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
 
 ## R12. On `Authn::LookupFailed`, `gate_web_session` returns 500 without writing an access-log entry. The new routes (approve, revoke, dismiss, issue, reassign) are excluded from the access_log middleware, so these 500s leave no record at all. That contradicts the handler comment "どの断りも行を 1 つ残す". Fix: write a forbidden/500 entry before returning on LookupFailed (as best effort).
 - 成果物: crates/server/src/web_session.rs:1107
@@ -212,6 +222,7 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 6.1
+- 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
 
 ## R13. `check_given_password` drops the check permit (`.0`) and the secrets snapshot as soon as the password check returns. A web password change can then complete between the check and the approval commit, so an approval made with the old password still commits. Issue and reassign have the same gap. Fix: as `collector_*` does (R14), hold the permit until the commit (use `check_given_password_with_current_secrets` and keep `_permit` alive).
 - 成果物: crates/server/src/approvals.rs:572
@@ -219,6 +230,7 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 6.1
+- 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
 
 ## R14. `refresh` does not cancel earlier calls to `listSatellites()`, so whichever response arrives last wins. Firing `hashchange` and `APPROVALS_CHANGED` back to back can leave an older pending count on screen. Fix: number the requests and ignore responses from older ones.
 - 成果物: web/src/ApprovalBand.tsx:21
@@ -226,3 +238,11 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 9.1
+- 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
+
+## settle_review（re-review 1 @b5e7d0f）: 処置の直しが新しく壊したもの
+
+## R15. 既に旧版の移行を当てた DB は、CREATE TABLE IF NOT EXISTS と ON CONFLICT DO NOTHING のため user_id が NULL のまま残る。ST38 は未 merge なので、影響は開発用の DB に限られる。
+- 成果物: migrations/202612031200_satellite_kinds.sql
+- 根拠: migrations/202612031200_satellite_kinds.sql:11（re-review 1 の New Breakage。Minor）
+- kind: technical
