@@ -75,13 +75,14 @@ export function SatelliteApprovals({ satellite: sat, registry, colors: c, busy, 
       setConfirm({ kind: row.kind, direction: row.direction });
       return;
     }
-    setConfirm(null);
+    closeConfirm();
     setWorking(true);
     await finish(await unapproveKind(sat.id, row.kind, row.direction));
     setWorking(false);
   };
 
   const dismiss = async (row: KindState): Promise<void> => {
+    closeConfirm();
     setWorking(true);
     await finish(await dismissKind(sat.id, row.kind, row.direction));
     setWorking(false);
@@ -247,6 +248,11 @@ export function SatelliteApprovals({ satellite: sat, registry, colors: c, busy, 
           </div>
         );
       })}
+      {confirm === null && reason !== null && (
+        <p role="alert" data-testid="approval-reason" style={{ margin: "0 0 6px", font: font(TYPE.caption), ...wrap }}>
+          {reason}
+        </p>
+      )}
     </div>
   );
 }
