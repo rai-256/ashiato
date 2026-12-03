@@ -1551,6 +1551,16 @@
           },
           "404": {
             "description": ""
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WithheldByStay"
+                }
+              }
+            }
           }
         }
       }
@@ -6580,6 +6590,26 @@
           },
           "password": {
             "type": "string"
+          }
+        }
+      },
+      "WithheldByStay": {
+        "type": "object",
+        "description": "外す求めの 409 の本文（`stays`: 今読める滞在の識別子。D17（仮））。",
+        "required": [
+          "reason",
+          "stays"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "stays": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         }
       },
