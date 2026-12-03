@@ -124,6 +124,7 @@ NOTICES
   : >"$win/pgsql/bin/postgres.exe"
   : >"$win/pgsql/bin/vcruntime140.dll"
   : >"$win/pgsql/bin/msvcp140.dll"
+  for tool in pg_basebackup pg_combinebackup pg_verifybackup pg_waldump; do : >"$win/pgsql/bin/$tool.exe"; done
   cp "$work/LICENSE" "$work/SOURCE.txt" "$win/"
   { cat "$work/THIRD-PARTY-NOTICES.txt"; printf '\n%s\n' '== PostgreSQL' '== Microsoft Visual C++ Runtime'; } >"$win/THIRD-PARTY-NOTICES.txt"
   (cd "$win" && zip -qr "$work/server-windows.zip" .)
@@ -227,6 +228,7 @@ NOTICES
   : >"$out/server-fixture/pgsql/bin/postgres.exe"
   : >"$out/server-fixture/pgsql/bin/vcruntime140.dll"
   : >"$out/server-fixture/pgsql/bin/msvcp140.dll"
+  for tool in pg_basebackup pg_combinebackup pg_verifybackup pg_waldump; do : >"$out/server-fixture/pgsql/bin/$tool.exe"; done
   cp "$out/LICENSE" "$out/SOURCE.txt" "$out/server-fixture/"
   { cat "$out/THIRD-PARTY-NOTICES.txt"; printf '\n%s\n' '== PostgreSQL' '== Microsoft Visual C++ Runtime'; } >"$out/server-fixture/THIRD-PARTY-NOTICES.txt"
   (cd "$out/server-fixture" && zip -qr "../ashiato-server-$v-windows-x86_64.zip" .)

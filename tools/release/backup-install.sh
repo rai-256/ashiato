@@ -402,9 +402,16 @@ must_setup() { # 何を $@ = run_setup の引数
   (( rc == 0 )) || { ng_report "$what が失敗（rc=$rc）" '' 2 "$1"; exit 1; } # ng-observations: 直前の ng_report が理由と出力を出す
 }
 
+# Git Bash 自身にも GNU の whoami.exe があり、PATH から呼ぶと /user などを引数として受け取れず、
+# 引数無しでも Windows の「ドメイン\名前」でなく名前だけを返す。Windows 本体の実行ファイルを必ず使う（install-check.sh と同じ）
+windows_whoami() {
+  local windows_dir
+  windows_dir="$(cygpath -u "${WINDIR:-${SystemRoot:-C:\\Windows}}")"
+  "$windows_dir/System32/whoami.exe" "$@"
+}
 with_settings_write() {
   local me rc=0
-  me="$(whoami.exe /user /fo csv /nh | tr -d '\r' | grep -Eo 'S-1-[0-9-]+' | head -n 1)"
+  me="$(windows_whoami /user /fo csv /nh | tr -d '\r' | grep -Eo 'S-1-[0-9-]+' | head -n 1)"
   icacls.exe "$(win "$STATE/settings")" /grant "*$me:(OI)(CI)M" /L >/dev/null
   "$@" || rc=$?
   icacls.exe "$(win "$STATE/settings")" /reset /L >/dev/null
@@ -701,7 +708,7 @@ check_service_takes_a_set() {
   set_dir="${manifest%/manifest.json}"
 
   echo '== Scenario: 組の置き場はサーバのサービスだけが書け、本人が読める'
-  me="$(whoami.exe | tr -d '\r')"
+  me="$(windows_whoami | tr -d '\r')"
   assert_sets_acl "$(acl_of "$STATE")" "$(acl_of "$SETS")" 'NT SERVICE\ashiato-server' "$me"
   # 取れた組の中も同じ主体だけ
   assert_sets_acl "$(acl_of "$STATE")" "$(acl_of "$set_dir")" 'NT SERVICE\ashiato-server' "$me"
@@ -847,7 +854,7 @@ check_backup_dir() {
   assert_no_password "$(cat "$out")" 'backup-dir の出力' "$new_mark"
 
   echo '== Scenario: 選んだ置き場の権限は既定の置き場と同じになる'
-  me="$(whoami.exe | tr -d '\r')"
+  me="$(windows_whoami | tr -d '\r')"
   assert_chosen_acl "$(acl_of "$SETS")" "$(acl_of "$e")"
   assert_sets_acl "$(acl_of "$STATE")" "$(acl_of "$e")" 'NT SERVICE\ashiato-server' "$me"
 
@@ -1200,6 +1207,8 @@ self_test() {
     expect_fail assert_updated
     mv "$place/away" "$place/ashiato-server.exe"
   done
+  # PATH の whoami.exe は Git Bash の GNU のものになる。Windows 本体のものを windows_whoami で呼ぶ
+  ! sed '/^self_test() {/,$d' "${BASH_SOURCE[0]}" | grep -nvE '^[[:space:]]*#' | grep -E '(^|[^/])whoami\.exe' >&2 || die '実地の確かめが PATH の whoami.exe を呼ぶ'
   # 実地の確かめに版の番号を書かない
   ! sed '/^self_test() {/,$d' "${BASH_SOURCE[0]}" | grep -nE "'[0-9]+\.[0-9]+\.[0-9]+'" >&2 || die '実地の確かめに版の番号がある'
 
