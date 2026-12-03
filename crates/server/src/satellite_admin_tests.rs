@@ -23,6 +23,7 @@ struct Ctx {
     pool: sqlx::PgPool,
     app: App,
     cookie: String,
+    password: String,
     tag: String,
 }
 
@@ -39,6 +40,7 @@ impl Ctx {
             pool,
             app,
             cookie,
+            password,
             tag,
         }
     }
@@ -425,7 +427,7 @@ impl Ctx {
             .web(
                 Method::POST,
                 &format!("/satellites/{sat}/credentials"),
-                Some(json!({ "label": label })),
+                Some(json!({ "label": label, "password": self.password })),
             )
             .await;
         assert_eq!(status, StatusCode::CREATED, "{body}");
@@ -548,7 +550,7 @@ async fn satellite_credential_issue_removed_satellite_is_conflict() {
         .web(
             Method::POST,
             &format!("/satellites/{sat}/credentials"),
-            Some(json!({ "label": "携帯" })),
+            Some(json!({ "label": "携帯", "password": c.password })),
         )
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -563,7 +565,11 @@ async fn satellite_credential_issue_removed_satellite_is_conflict() {
     assert_eq!(n, 0, "{id}");
     let missing = format!("/satellites/{}/credentials", uuid::Uuid::new_v4());
     let (status, _) = c
-        .web(Method::POST, &missing, Some(json!({ "label": "" })))
+        .web(
+            Method::POST,
+            &missing,
+            Some(json!({ "label": "", "password": c.password })),
+        )
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
@@ -578,7 +584,7 @@ async fn satellite_credential_issue_label_length_edge() {
         .web(
             Method::POST,
             &uri,
-            Some(json!({ "label": "あ".repeat(41) })),
+            Some(json!({ "label": "あ".repeat(41), "password": c.password })),
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -587,14 +593,16 @@ async fn satellite_credential_issue_label_length_edge() {
         c.web(
             Method::POST,
             &uri,
-            Some(json!({ "label": "あ".repeat(40) }))
+            Some(json!({ "label": "あ".repeat(40), "password": c.password }))
         )
         .await
         .0,
         StatusCode::CREATED
     );
     assert_eq!(
-        c.web(Method::POST, &uri, Some(json!({}))).await.0,
+        c.web(Method::POST, &uri, Some(json!({ "password": c.password })))
+            .await
+            .0,
         StatusCode::CREATED,
         "名前は空でもよい"
     );

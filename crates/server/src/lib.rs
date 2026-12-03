@@ -257,6 +257,9 @@ mod source_acquisition_tests;
 pub mod sources;
 #[cfg(test)]
 mod sources_tests;
+/// 資格情報の発行にパスワードを求める（ST38 / design D13）。
+#[cfg(test)]
+mod st38_issue_tests;
 /// マイアクティビティの製品名で種類を入れる（ST38 / design D3）。
 #[cfg(test)]
 mod st38_myactivity_tests;

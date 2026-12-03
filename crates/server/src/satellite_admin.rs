@@ -4,6 +4,7 @@
 //! 行は消さない。外すのは `removed_at` と資格情報の `revoked_at` を付けるだけ。
 
 use axum::{
+    body::Bytes,
     extract::{Path, State},
     http::StatusCode,
     response::{IntoResponse, Response},
@@ -15,9 +16,13 @@ use serde::{Deserialize, Serialize};
 use sqlx::types::chrono::{DateTime, Utc};
 use uuid::Uuid;
 
-use crate::{authorize, internal_at, satellite, web_session, web_session::Caller, App};
+use crate::access_log::{via_of, AccessEntry};
+use crate::web_session::PasswordCheck;
+use crate::{
+    authorize, decided, internal_at, satellite, web_session, web_session::Caller, App, Authn,
+};
 
-/// 400 / 409 の本文の種別（D11）。画面が日本語の理由に引く。
+/// 400 / 403 / 409 の本文の種別（D11・D13）。画面が日本語の理由に引く。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SatelliteError {
@@ -29,6 +34,8 @@ pub enum SatelliteError {
     BodyPrefix,
     /// 名前が、前後の空白を除いて空か 41 文字以上。
     NameInvalid,
+    /// 画面のパスワードと違う・無い（発行の口。D13）。
+    WrongPassword,
     /// 外していない同じ識別子の衛星がある。
     IdentifierTaken,
     /// 外していない同じ名前の衛星がある。
@@ -61,6 +68,15 @@ pub enum Refusal {
     Kind(StatusCode, SatelliteError),
     NotFound,
     Internal(StatusCode, String),
+}
+
+impl Refusal {
+    fn status(&self) -> StatusCode {
+        match self {
+            Self::Auth(s, _) | Self::Kind(s, _) | Self::Internal(s, _) => *s,
+            Self::NotFound => StatusCode::NOT_FOUND,
+        }
+    }
 }
 
 impl IntoResponse for Refusal {
@@ -331,10 +347,48 @@ pub async fn satellites_delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+/// 発行の求めの本文。`password` は今の画面のパスワード（無いか違えば 403。D13）。
+#[derive(Deserialize, utoipa::ToSchema)]
 pub struct IssueRequest {
     #[serde(default)]
     pub label: String,
+    pub password: Option<String>,
+}
+
+/// パスワードを書き出さない（ログに出さない）。
+impl std::fmt::Debug for IssueRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IssueRequest")
+            .field("label", &self.label)
+            .finish_non_exhaustive()
+    }
+}
+
+/// 発行の読み出しの記録の口の名前（D13）。
+const ISSUE_ROUTE: &str = "satellite-credential-issue";
+
+fn issue_entry(
+    headers: &axum::http::HeaderMap,
+    caller: Option<Caller>,
+    outcome: &'static str,
+    status: StatusCode,
+) -> AccessEntry {
+    AccessEntry::for_caller(
+        caller,
+        via_of(headers),
+        ISSUE_ROUTE.into(),
+        "POST".into(),
+        outcome,
+        status.as_u16(),
+    )
+}
+
+/// 断りの行を書いてから、その断りを返す。行を書けなければ 500 を返す（記録に残らない断りは返さない）。
+async fn refuse_logged(app: &App, entry: AccessEntry, refusal: Refusal) -> Refusal {
+    match app.access.write(entry).await {
+        Ok(()) => refusal,
+        Err((s, b)) => Refusal::Internal(s, b),
+    }
 }
 
 /// 発行の応答。`value` はこの 1 回だけ載る（D6）。
@@ -360,14 +414,141 @@ impl std::fmt::Debug for IssuedCredential {
     params(("id" = Uuid, Path, description = "衛星の番号")),
     responses((status = 201, body = IssuedCredential), (status = 400, body = SatelliteErrorBody),
               (status = 404), (status = 409, body = SatelliteErrorBody),
-              (status = 401), (status = 403), (status = 500)))]
+              (status = 401), (status = 403, body = SatelliteErrorBody), (status = 415),
+              (status = 429), (status = 500)))]
 pub async fn credentials_post(
     State(app): State<App>,
     headers: axum::http::HeaderMap,
     Path(id): Path<Uuid>,
-    Json(req): Json<IssueRequest>,
+    body: Bytes,
 ) -> Result<(StatusCode, Json<IssuedCredential>), Refusal> {
-    web_session_only(&app, &headers).await?;
+    // 断る順（D13）: ログインの印 401 → API の合言葉・衛星 403 → JSON でない 415 → 回数の制限 429
+    // → パスワードが違う 403 → 衛星と名前の検査 409・400。どの断りも行を 1 つ残す。
+    let caller = match decided(&app, &headers).await {
+        Authn::Decided(caller) => caller,
+        Authn::LookupFailed => {
+            return Err(Refusal::Internal(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal error".into(),
+            ))
+        }
+    };
+    let Some(caller) = caller else {
+        return Err(refuse_logged(
+            &app,
+            issue_entry(&headers, None, "unauthorized", StatusCode::UNAUTHORIZED),
+            Refusal::Auth(StatusCode::UNAUTHORIZED, "unauthorized".into()),
+        )
+        .await);
+    };
+    let entry = |outcome, status| issue_entry(&headers, Some(caller), outcome, status);
+    if caller != Caller::WebSession {
+        return Err(refuse_logged(
+            &app,
+            entry("forbidden", StatusCode::FORBIDDEN),
+            Refusal::Auth(StatusCode::FORBIDDEN, "forbidden".into()),
+        )
+        .await);
+    }
+    if !is_json(&headers) {
+        return Err(refuse_logged(
+            &app,
+            entry("forbidden", StatusCode::UNSUPPORTED_MEDIA_TYPE),
+            Refusal::Auth(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "unsupported media type".into(),
+            ),
+        )
+        .await);
+    }
+    // 照合から行を書いて答えるまで、求めが取り消されても走り切る task で通す（失敗の数えを落とさない）
+    tokio::spawn(issue_checked(app, headers, caller, id, body))
+        .await
+        .unwrap_or_else(|_| {
+            tracing::error!(
+                kind = "join",
+                op = "satellite.issue",
+                "発行の task が終わらなかった"
+            );
+            Err(Refusal::Internal(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal error".into(),
+            ))
+        })
+}
+
+fn is_json(headers: &axum::http::HeaderMap) -> bool {
+    headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            v.trim()
+                .to_ascii_lowercase()
+                .starts_with("application/json")
+        })
+}
+
+async fn issue_checked(
+    app: App,
+    headers: axum::http::HeaderMap,
+    caller: Caller,
+    id: Uuid,
+    body: Bytes,
+) -> Result<(StatusCode, Json<IssuedCredential>), Refusal> {
+    let entry = |outcome, status| issue_entry(&headers, Some(caller), outcome, status);
+    match web_session::check_given_password(&app, body.clone()).await {
+        PasswordCheck::Throttled => {
+            return Err(refuse_logged(
+                &app,
+                entry("login_throttled", StatusCode::TOO_MANY_REQUESTS),
+                Refusal::Auth(StatusCode::TOO_MANY_REQUESTS, "too many requests".into()),
+            )
+            .await);
+        }
+        PasswordCheck::Mismatch => {
+            let refusal = refuse_logged(
+                &app,
+                entry("forbidden", StatusCode::FORBIDDEN),
+                Refusal::Kind(StatusCode::FORBIDDEN, SatelliteError::WrongPassword),
+            )
+            .await;
+            tokio::time::sleep(app.login.failure_delay).await;
+            return Err(refusal);
+        }
+        PasswordCheck::Match => {}
+    }
+    // 照合の後の断りも、行に実際に返す状態を書く
+    let (tx, issued) = match issue_in_tx(&app, id, &body).await {
+        Ok(done) => done,
+        Err(refusal) => {
+            return Err(refuse_logged(&app, entry("forbidden", refusal.status()), refusal).await)
+        }
+    };
+    // 行を書けなければ、発行せずに 500（commit しない）
+    app.access
+        .write(entry("ok", StatusCode::CREATED))
+        .await
+        .map_err(|(s, b)| Refusal::Internal(s, b))?;
+    if let Err(e) = tx.commit().await {
+        // `ok` の行は書いてあるので、発行していないことを打ち消しの行で残す
+        let failed = internal("satellite.issue", e);
+        let _ = app
+            .access
+            .write(entry("forbidden", StatusCode::INTERNAL_SERVER_ERROR))
+            .await;
+        return Err(failed);
+    }
+    Ok((StatusCode::CREATED, Json(issued)))
+}
+
+/// 衛星と名前を検査し、資格情報の行を入れる（commit は呼び出し元）。
+async fn issue_in_tx(
+    app: &App,
+    id: Uuid,
+    body: &[u8],
+) -> Result<(sqlx::Transaction<'static, sqlx::Postgres>, IssuedCredential), Refusal> {
+    let req: IssueRequest = serde_json::from_slice(body)
+        .map_err(|_| Refusal::Kind(StatusCode::BAD_REQUEST, SatelliteError::NameInvalid))?;
     if !satellite::check_credential_label(&req.label) {
         return Err(Refusal::Kind(
             StatusCode::BAD_REQUEST,
@@ -413,17 +594,14 @@ pub async fn credentials_post(
     .execute(&mut *tx)
     .await
     .map_err(|e| internal("satellite.issue", e))?;
-    tx.commit()
-        .await
-        .map_err(|e| internal("satellite.issue", e))?;
     Ok((
-        StatusCode::CREATED,
-        Json(IssuedCredential {
+        tx,
+        IssuedCredential {
             id: credential,
             label: req.label,
             issued_at,
             value,
-        }),
+        },
     ))
 }
 

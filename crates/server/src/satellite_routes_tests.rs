@@ -154,6 +154,12 @@ async fn every_route_refuses_satellite() {
             ("satellite", "forbidden", 403),
             "{method} {route}"
         );
+        // 自分で行を書く口は、道でなく口の名前を route に残す（ST38 D13）
+        let route = match route.as_str() {
+            "source-kind" => "/sources/{logical_source}/kind".to_owned(),
+            "satellite-credential-issue" => "/satellites/{id}/credentials".to_owned(),
+            other => other.to_owned(),
+        };
         assert!(
             logged.insert((method.clone(), route.clone())),
             "{method} {route} の行が 2 行以上ある"

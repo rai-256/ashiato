@@ -1705,7 +1705,14 @@
             "description": ""
           },
           "403": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteErrorBody"
+                }
+              }
+            }
           },
           "404": {
             "description": ""
@@ -1719,6 +1726,12 @@
                 }
               }
             }
+          },
+          "415": {
+            "description": ""
+          },
+          "429": {
+            "description": ""
           },
           "500": {
             "description": ""
@@ -4494,9 +4507,16 @@
       },
       "IssueRequest": {
         "type": "object",
+        "description": "発行の求めの本文。`password` は今の画面のパスワード（無いか違えば 403。D13）。",
         "properties": {
           "label": {
             "type": "string"
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -6023,12 +6043,13 @@
       },
       "SatelliteError": {
         "type": "string",
-        "description": "400 / 409 の本文の種別（D11）。画面が日本語の理由に引く。",
+        "description": "400 / 403 / 409 の本文の種別（D11・D13）。画面が日本語の理由に引く。",
         "enum": [
           "malformed",
           "reserved",
           "body_prefix",
           "name_invalid",
+          "wrong_password",
           "identifier_taken",
           "name_taken",
           "builtin",

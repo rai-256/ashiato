@@ -62,7 +62,7 @@ async function seed(page: Page): Promise<Record<string, string>> {
   const external = before.find((x) => x.builtin && x.identifier === "ashiato.ai-external");
   expect(external, "最初の 2 つがある").toBeDefined();
   const issue = async (sat: Sat, label: string): Promise<string> =>
-    ((await must(page, "POST", `/api/satellites/${sat.id}/credentials`, { label })) as { value: string }).value;
+    ((await must(page, "POST", `/api/satellites/${sat.id}/credentials`, { label, password: process.env.WEB_PASSWORD })) as { value: string }).value;
   const register = async (name: string, identifier: string): Promise<Sat> =>
     (await must(page, "POST", "/api/satellites", { name, identifier })) as Sat;
   await issue(external!, "Claude Desktop");

@@ -228,6 +228,7 @@ pub async fn middleware(State(app): State<App>, req: Request, next: Next) -> Res
             | "/web-password"
             | "/collector-token"
             | "/sources/{logical_source}/kind"
+            | "/satellites/{id}/credentials"
     ) {
         return next.run(req).await;
     }
