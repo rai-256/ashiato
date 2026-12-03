@@ -662,3 +662,37 @@ HEAD `2496bb2e3`。作業ツリーの `git status --porcelain` と `git diff` �
 見ていない範囲: Windows の本物（ACL の読み返し・`Replace` のリンク検査・exFAT の拒否は `install-windows` に依り、ここでは走らせていない）。外付けを別の PC で読める・消した本文が組から戻る（D17）は、spec・`docs/install.md`・`docs/backup-restore.md` に書いた受け入れ済みの残りとして扱い、指摘にしていない。CI の `backup-install.sh`（使い捨ての runner で一時的に `pg_hba.conf` へ `trust` を足す）の中は流し読みだけ。
 
 指摘なし
+
+## /code-review（56fffa8..26a2d53）
+
+見た: Claude Code の組み込みの `/code-review`（5 件）。写しは scripts/code_review_record.py
+
+## R47. Several slow or drive-touching file operations run directly on a tokio worker thread, not through `blocking()`. A hung or very slow chosen external drive can therefore stall the async runtime while the maintenance lock is held. Affected calls: `finish()` (writes the manifest, fsyncs and renames on the chosen drive) at 1218, `remove_tree(&part.join(DB_SUBDIR))` (deletes a full DB copy that can be gigabytes) at 1114, `fs::rename` at 1134, `retention()` (scans both places and every manifest) at 768, `write_status` at 777, `extendable()` and `latest_files_elsewhere()`. The module says drive I/O goes to another thread so an unresponsive drive does not block (code.md R23), and TOOL_LIMIT only covers the external tools. Fix: wrap these calls in `blocking(...)` the same way `hold_mark`, `clean_leftovers` and `copy_files` are wrapped.
+- 成果物: crates/server/src/backup/run.rs:1218
+- 根拠: The chosen USB drive stops responding after the DB copy, during `finish()` or the retention scan → a runtime worker blocks with no time limit. HTTP handlers on that worker stall, the `MaintenanceLock` is never released so the nightly rewrite (purge_compaction) never runs, and TOOL_LIMIT never fires because no tool is running.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R48. On the incremental-to-full fallback, `writing.json` is changed to point at `full_part` before the `.part` folder is renamed. If the rename fails, the record points at a folder that does not exist while the real `.part` (holding the adopted media copy) stays on disk. The next round no longer adopts that `.part`, so `clean_leftovers` deletes it and all media is copied again. Fix: rename first and call `record_writing` after it succeeds, or put the old path back in the record if the rename fails.
+- 成果物: crates/server/src/backup/run.rs:1133
+- 根拠: The incremental DB copy is refused, then `fs::rename(part, full_part)` fails (for example antivirus has a file open, or a sharing violation on Windows) → DbCopyFailed. `writing.json` now names `...-full.part`, which does not exist. Next round: `last_written` does not match the leftover `...-incr.part`, so the leftover is deleted and every original file is copied from scratch.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R49. `free_name` reuses a name whenever its path is in `leftovers`, assuming `clean_leftovers` already removed that folder. `clean_leftovers` only logs when it cannot remove a leftover (`unfinished` is false because `read_dir` failed, `remove_tree` failed, or the mark check failed), so the folder can still exist. The round then copies and verifies the whole DB and media and fails only at `finish()`, when the rename onto the existing folder fails with ManifestUnwritable. Fix: in `free_name`, treat a leftover as free only if it no longer exists (for example check `!path.exists()` alone after cleanup).
+- 成果物: crates/server/src/backup/run.rs:1381
+- 根拠: An earlier round left a folder `20261201T170000Z-full` with no manifest, and it cannot be removed (permission or read error). A later round with the same start second picks that name, writes everything, and fails at `fs::rename(part, at.dir.join(name))` → ManifestUnwritable, which counts against the daily attempt limit.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R50. `can_write` ignores the result of removing a leftover `write-test.tmp` and then uses `create_new`. If something that cannot be deleted with `remove_file` sits at that name (a directory, or a read-only file), every write test fails and the chosen place is treated as unwritable for good, with no log saying why. Fix: remove a leftover directory too, or log a distinct kind when the leftover cannot be removed.
+- 成果物: crates/server/src/backup/run.rs:421
+- 根拠: A `write-test.tmp` directory ends up in the chosen sets folder (for example after a restore or copy by hand) → `remove_file` fails silently, `create_new` fails, `destination(true)` always returns Default with `chosen_unavailable`, and backups never go to the chosen drive again.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R51. When `ASHIATO_BACKUP_CHOSEN_DIR` is set but `ASHIATO_BACKUP_CHOSEN_ID` is missing or empty, `chosen` is still built with `id: None`. Then `ChosenProbe::readable()` is always false, so every round records `chosen_unavailable` and logs a warning, and nothing reports this as a settings error. Fix: in `from_values`, reject a chosen dir without an ID (or treat it as not chosen) and log a distinct `backup_config` kind.
+- 成果物: crates/server/src/backup/run.rs:264
+- 根拠: A settings file has CHOSEN_DIR but lost CHOSEN_ID (manual edit, or a partial write by the installer) → backups go only to the default place, and `/backup-status` shows `chosen_unavailable` every day as if the drive were unplugged, hiding the real cause.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
