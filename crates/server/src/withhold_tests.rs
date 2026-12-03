@@ -1711,3 +1711,175 @@ mod span {
         assert_eq!(mark(&pool, other).await, None);
     }
 }
+
+// ================================================================ Task 5: 錠が印を通す・消す / 戻す / 本文ごと消すで印が変わらない
+
+mod lock {
+    use super::{error_text, mark_of, put_event_for};
+    use crate::purge_tests::{purge_now, scene_basic, scene_erase};
+    use crate::{deletion, testdb};
+    use sqlx::PgPool;
+    use uuid::Uuid;
+
+    async fn set_mark(pool: &PgPool, id: Uuid) -> sqlx::Result<()> {
+        sqlx::query(
+            "UPDATE core.event SET withheld_at = now(), withheld_by = 'user' WHERE id = $1",
+        )
+        .bind(id)
+        .execute(pool)
+        .await
+        .map(|_| ())
+    }
+
+    async fn clear_mark(pool: &PgPool, id: Uuid) -> sqlx::Result<()> {
+        sqlx::query("UPDATE core.event SET withheld_at = NULL, withheld_by = NULL WHERE id = $1")
+            .bind(id)
+            .execute(pool)
+            .await
+            .map(|_| ())
+    }
+
+    async fn event_time_of(pool: &PgPool, id: Uuid) -> chrono::DateTime<chrono::Utc> {
+        sqlx::query_scalar("SELECT event_time FROM core.event WHERE id = $1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    /// 印を付け外しできて、凍結した列（出来事の時刻）は引き続き拒まれ、印の付け外しで列が動かない。
+    async fn assert_lock_passes_mark(source: &str, origin: &str) -> Uuid {
+        let pool = testdb::pool().await;
+        let id = put_event_for(&pool, testdb::user(), source, origin, 1).await;
+        let time = event_time_of(&pool, id).await;
+        set_mark(&pool, id)
+            .await
+            .unwrap_or_else(|e| panic!("{source}: 印を付けられない: {e}"));
+        assert!(mark_of(&pool, id).await.0.is_some(), "{source}");
+        assert_eq!(event_time_of(&pool, id).await, time, "{source}");
+        clear_mark(&pool, id)
+            .await
+            .unwrap_or_else(|e| panic!("{source}: 印を外せない: {e}"));
+        assert_eq!(mark_of(&pool, id).await, (None, None), "{source}");
+        assert_eq!(event_time_of(&pool, id).await, time, "{source}");
+        // 凍結した列は引き続き拒まれる
+        let frozen = sqlx::query(
+            "UPDATE core.event SET event_time = event_time + interval '1 hour' WHERE id = $1",
+        )
+        .bind(id)
+        .execute(&pool)
+        .await;
+        if origin == "collected" {
+            // 収集した記録は履歴なしの内容の書き換えが門で拒まれる（commit で落ちる）
+            assert!(frozen.is_err(), "{source}: 凍結した列が書き換わった");
+        } else {
+            let msg = error_text(frozen.expect_err("凍結した列が書き換わった"));
+            assert!(msg.contains("書き換えられない"), "{source}: {msg}");
+        }
+        assert_eq!(event_time_of(&pool, id).await, time, "{source}");
+        id
+    }
+
+    // Scenario: 主観の記録に出さない印を付け外しできる
+    #[tokio::test]
+    async fn st24_lock_feeling_mark_passes() {
+        assert_lock_passes_mark("s01-feeling", "authored").await;
+    }
+
+    // Scenario: 主張に出さない印を付け外しできる
+    #[tokio::test]
+    async fn st24_lock_claim_mark_passes() {
+        assert_lock_passes_mark("s01-attribute", "authored").await;
+    }
+
+    // Scenario: 場所の記録に出さない印を付け外しできる
+    #[tokio::test]
+    async fn st24_lock_place_mark_passes() {
+        assert_lock_passes_mark("s01-place", "authored").await;
+    }
+
+    // Scenario: 収集した記録の出さない印は履歴なしで付け外しできる
+    #[tokio::test]
+    async fn st24_lock_collected_mark_passes_without_history() {
+        let pool = testdb::pool().await;
+        let id = assert_lock_passes_mark("c02-window", "collected").await;
+        let versions: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM core.event_version WHERE event_id = $1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(versions, 0, "印の付け外しで履歴に行が増えた");
+    }
+
+    async fn marked_with_time(
+        pool: &PgPool,
+        ids: &[Uuid],
+    ) -> Vec<(Option<chrono::DateTime<chrono::Utc>>, Option<String>)> {
+        let mut out = Vec::new();
+        for id in ids {
+            out.push(
+                sqlx::query_as("SELECT withheld_at, withheld_by FROM core.event WHERE id = $1")
+                    .bind(id)
+                    .fetch_one(pool)
+                    .await
+                    .unwrap(),
+            );
+        }
+        out
+    }
+
+    // Scenario: 印のある滞在を消して戻しても印は残る
+    #[tokio::test]
+    async fn st24_lock_erase_and_restore_keep_the_mark() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        let (stay, locations) = scene_basic(&pool, user).await;
+        crate::withhold::withhold(&pool, stay, None).await.unwrap();
+        let mut ids = vec![stay];
+        ids.extend(locations);
+        let before = marked_with_time(&pool, &ids).await;
+        assert!(before.iter().all(|(at, by)| at.is_some() && by.is_some()));
+
+        scene_erase(&pool, stay).await;
+        assert_eq!(marked_with_time(&pool, &ids).await, before, "消して印が変わった");
+
+        deletion::restore(&pool, &[stay], None).await.unwrap();
+        assert_eq!(marked_with_time(&pool, &ids).await, before, "戻して印が変わった");
+        let live: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM core.event_live WHERE id = ANY($1)")
+                .bind(&ids)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(live as usize, ids.len(), "戻っていない");
+    }
+
+    // Scenario: 本文ごと消しても印の列は残る
+    #[tokio::test]
+    async fn st24_lock_purge_keeps_the_mark_columns() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        let (stay, locations) = scene_basic(&pool, user).await;
+        crate::withhold::withhold(&pool, stay, None).await.unwrap();
+        let mut ids = vec![stay];
+        ids.extend(locations);
+        let before = marked_with_time(&pool, &ids).await;
+
+        scene_erase(&pool, stay).await;
+        purge_now(&pool, stay).await;
+
+        let raws: Vec<String> =
+            sqlx::query_scalar("SELECT raw FROM core.event WHERE id = ANY($1)")
+                .bind(&ids)
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert!(raws.iter().all(String::is_empty), "本文が消えていない");
+        assert_eq!(
+            marked_with_time(&pool, &ids).await,
+            before,
+            "本文ごと消して印の列が変わった"
+        );
+    }
+}

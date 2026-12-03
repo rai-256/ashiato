@@ -57,3 +57,34 @@ psql -c "UPDATE core.withhold_span SET released_at = now();" >/dev/null \
 for st24_who in owner app; do
   st24_expect_refused "$st24_who" "UPDATE core.withhold_span SET released_at = now()" "印の時間帯"
 done
+
+# 印の列は、主観・主張・場所・収集の記録の錠を変えずに通る（design D5）。凍結した列は引き続き拒まれる。
+st24_mark_case() {
+  local source="$1" origin="$2" scenario="$3" id="$4" out
+  echo "== Scenario: $scenario"
+  psql -c "INSERT INTO core.event
+             (id, user_id, logical_source, device_id, origin, event_time, tz_offset_min, tz_id,
+              schema_version, content_hash, raw, payload)
+           VALUES ('$id', '$st24_user', '$source', 'test', '$origin', '2026-10-01T00:00:00Z',
+                   540, 'Asia/Tokyo', 1, '$id', '{\"v\":1}', '{\"v\":1}'::jsonb);" >/dev/null \
+    || { echo "  NG $source の記録を置けない"; fail=1; return; }
+  psql -c "UPDATE core.event SET withheld_at = now(), withheld_by = 'user' WHERE id = '$id';" >/dev/null \
+    || { echo "  NG $source の印を付けられない"; fail=1; }
+  [ "$(psql -c "SELECT (withheld_at IS NOT NULL)::text||'/'||withheld_by FROM core.event WHERE id = '$id';")" = "true/user" ] \
+    || { echo "  NG $source の印が付いていない"; fail=1; }
+  psql -c "UPDATE core.event SET withheld_at = NULL, withheld_by = NULL WHERE id = '$id';" >/dev/null \
+    || { echo "  NG $source の印を外せない"; fail=1; }
+  [ "$(psql -c "SELECT (withheld_at IS NULL)::text FROM core.event WHERE id = '$id';")" = "true" ] \
+    || { echo "  NG $source の印が外れていない"; fail=1; }
+  if out=$(psql -c "UPDATE core.event SET event_time = event_time + interval '1 hour' WHERE id = '$id';" 2>&1 >/dev/null); then
+    echo "  NG $source の出来事の時刻が書き換えられた"; fail=1
+  else
+    echo "  OK $source の凍結した列は拒まれる"
+  fi
+  [ "$source" != "c02-window" ] || [ "$(psql -c "SELECT count(*) FROM core.event_version WHERE event_id = '$id';")" = "0" ] \
+    || { echo "  NG 印の付け外しで履歴に行が増えた"; fail=1; }
+}
+st24_mark_case s01-feeling authored "主観の記録に出さない印を付け外しできる" 00000000-0000-0000-0000-0000000000b1
+st24_mark_case s01-attribute authored "主張に出さない印を付け外しできる" 00000000-0000-0000-0000-0000000000b2
+st24_mark_case s01-place authored "場所の記録に出さない印を付け外しできる" 00000000-0000-0000-0000-0000000000b3
+st24_mark_case c02-window collected "収集した記録の出さない印は履歴なしで付け外しできる" 00000000-0000-0000-0000-0000000000b4
