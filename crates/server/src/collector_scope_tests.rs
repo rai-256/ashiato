@@ -598,19 +598,20 @@ async fn st44_routes_api_token_outside_403() {
     assert_eq!(before, after);
 
     let rows = seen.lock().unwrap();
-    // 自分で行を書く口は口の名前を route に残す（ST38 D13）。名前を分け合う口があるので、行は口の名前で数える
+    // 自分で行を書く口は口の名前を route に残す（ST38 D13）。名前を分け合う口があるので、
+    // 呼んだ口は口の名前に引いて、行と同じ並びで突き合わせる
     let mut logged: Vec<_> = rows
         .iter()
         .map(|entry| (entry.method.clone(), entry.route.clone()))
         .collect();
-    let mut expected: Vec<_> = called
+    let mut called: Vec<_> = called
         .iter()
         .map(|(method, path)| (method.clone(), log_name(method, path)))
         .collect();
     logged.sort();
-    expected.sort();
+    called.sort();
     assert_eq!(rows.len(), called.len());
-    assert_eq!(logged, expected);
+    assert_eq!(logged, called);
     assert!(rows.iter().all(|entry| {
         entry.credential == "api_token" && entry.outcome == "forbidden" && entry.status == 403
     }));
