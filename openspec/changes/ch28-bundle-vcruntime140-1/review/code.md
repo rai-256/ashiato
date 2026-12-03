@@ -245,21 +245,25 @@
 - 根拠: spec.md:6 は「`pgsql/lib` の直下の exe と dll」に直した（R16）。design.md:35 は「`pgsql/bin` と `pgsql/lib` の exe・dll は `pgsql/bin`」のまま、check-dll-imports.sh:10 の注釈も「pgsql/bin と pgsql/lib は pgsql/bin」のまま。例外の表の pgxs の 9 行は「下の階層は自分の置き場を見る」読みに依るので、design を読む人が R16 と同じ曖昧さに当たる
 - kind: technical
 - 提案: design.md:35（と :37 の「外」）と visible_dir の注釈に「直下」を足す
+- 処置: fixed D2
 
 ## R21. docs/release.md の「例外の表の行は pgsql/lib の下に限る」の直し方が、Windows の一覧へ無条件に逃がすことを許す
 - 成果物: docs/release.md:55
 - 根拠: 「その行を消し、欠けた DLL を同梱するか Windows の一覧に足して直す」。表の行が `pgsql/bin` や根を指すのは、多くは同梱が要る欠けを隠そうとした場合（R4 の趣旨）。VC ランタイムの名前は一覧の自己試験（`^(vcruntime|msvcp|concrt)`）が止めるが、ほかの第三者の DLL は一覧に足せてしまい、本物の欠けを見逃す読み方になる
 - kind: technical
 - 提案: 「Windows に入っている DLL のときだけ一覧に足す（ほかは同梱する）」と条件を書く
+- 処置: fixed 4.1
 
 ## R22. 一覧の差し替え口 `ASHIATO_WINDOWS_SYSTEM_DLLS` が増えたが、注釈と security review の記録に無い（nit）
 - 成果物: tools/release/check-dll-imports.sh:22
 - 根拠: R12 の試しのために足された。設定しているのは自己試験だけ（`grep -rn` で確認）。security review の節は `ASHIATO_DLL_IMPORT_EXCEPTIONS` についてだけ「CI を書き換えられる人にしか使えない」と記録している。害は無いが、差し替え口の記録が実態と合わない
 - kind: technical
 - 提案: 注釈に「自己試験用」と書く。code.md の security review の節に 1 行足すとなお良い
+- 処置: fixed D3
 
 ## R23. R12 で一覧から落とすのは CR だけで、行末の空白は残る（nit）
 - 成果物: tools/release/check-dll-imports.sh:36
 - 根拠: Task 1 の F4 は前後の空白も挙げていた。行末に空白のある行の名前は効かず、落ちる側に倒れる（見逃しにはならない）
 - kind: technical
 - 提案: 任意。前後の空白も落とす
+- 処置: fixed D3

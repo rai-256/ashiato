@@ -7,7 +7,8 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 here="$root/tools/release"
 usage() { echo "使い方: $0 <zip> | --self-test" >&2; exit 2; }
 
-# 読む側から見える置き場。根の exe は根、pgsql/bin と pgsql/lib は pgsql/bin（PostgreSQL は拡張の依存を postgres.exe の置き場から探す）
+# 読む側から見える置き場。根の exe は根、pgsql/bin と pgsql/lib の直下は pgsql/bin（PostgreSQL は拡張の依存を postgres.exe の置き場から探す）。
+# pgsql/lib/pgxs/… などの下の階層は含めず、自分と同じ置き場を見る（code.md R16・R20）
 visible_dir() {
   local p="$1" d
   d="$(dirname "$p")"
@@ -19,6 +20,7 @@ visible_dir() {
 }
 
 check_zip() {
+  # ASHIATO_WINDOWS_SYSTEM_DLLS は自己試験用の差し替え口（CRLF の一覧の試し。code.md R12・R22）。CI と台本は設定しない
   local zip="$1" sysfile="${ASHIATO_WINDOWS_SYSTEM_DLLS:-$here/windows-system-dlls.txt}"
   local exc="${ASHIATO_DLL_IMPORT_EXCEPTIONS:-$here/dll-import-exceptions.txt}"
   [ -f "$zip" ] || { echo "NG: zip が無い: $zip" >&2; return 1; }
@@ -34,6 +36,7 @@ check_zip() {
   local line f lp name
   while IFS= read -r line; do
     line="${line%$'\r'}"  # Windows で保存した一覧（CRLF）の行末の CR を落とす（code.md R12）
+    line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"  # 前後の空白も落とす（code.md R23）
     [[ -z "$line" || "$line" == \#* ]] && continue
     sys["${line,,}"]=1
   done <"$sysfile"
@@ -128,8 +131,8 @@ self_test() {
   echo "== Scenario: 読み込む DLL が置き場か Windows の一覧にあれば、名前の大文字と小文字が揺れても通る"
   mk "$s"; zipit "$s" "$z"; run "$me" "$z"; expect_pass
 
-  # Windows で保存した一覧（CRLF）でも名前で効く（code.md R12）
-  sed 's/$/\r/' "$here/windows-system-dlls.txt" >"$work/sys-crlf.txt"
+  # Windows で保存した一覧（CRLF）や行末に空白のある一覧でも名前で効く（code.md R12・R23）
+  sed 's/$/ \t\r/' "$here/windows-system-dlls.txt" >"$work/sys-crlf.txt"
   mk "$s"; zipit "$s" "$z"; ASHIATO_WINDOWS_SYSTEM_DLLS="$work/sys-crlf.txt" run "$me" "$z"; expect_pass
 
   echo "== Scenario: msvcp140.dll が読む vcruntime140_1.dll を抜いた zip は、検査で落ちる"

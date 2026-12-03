@@ -32,9 +32,9 @@ Q4 で「読み込みから要る名前だけを写す」が選ばれたら、�
 
 - 入口: `check-dll-imports.sh <zip>`（rc=0 で通る、rc=1 で落ちる。落ちた理由は 1 行ずつ `NG: <zip の中の場所>: <DLL の名前> …` で標準エラーに出す）と `--self-test`。`check_windows_contents` は、今の 2 つの名前の検査の代わりにこれを呼ぶ
 - 見るもの: zip の中の名前が `.exe` か `.dll` で終わる全部のファイル（大文字と小文字を区別しない）。使い捨ての置き場（`mktemp -d`。終わりに消す）に展開し、1 つずつ `objdump -p` の `DLL Name:` の行を集める。GNU objdump（2.46 で実測）は遅延読み込みの DLL を `DLL Name:` に出さないので、データの表の遅延読み込みの項（`Entry d`）が 0 でない exe・dll は、名前を読めないものとして落とす（code.md R2。今の EDB の 17.12-1 と 0.1.0 の zip には遅延読み込みを持つものが無い）
-- 読む側から見える置き場（R3。聞かない既定）: 根の exe は zip の根、`pgsql/bin` と `pgsql/lib` の exe・dll は `pgsql/bin`。PostgreSQL は `pgsql/lib` の拡張を `postgres.exe` の置き場から依存を探させる（`premises.md` の 4 行目。`plpgsql.dll` の `libintl-9.dll` は `pgsql/bin` にだけある）。拡張の dll は `postgres.exe` も読み込むので、置き場には exe も含める
+- 読む側から見える置き場（R3。聞かない既定）: 根の exe は zip の根、`pgsql/bin` と `pgsql/lib` の直下の exe・dll は `pgsql/bin`（`pgsql/lib/pgxs/…` などの下の階層は含めない。code.md R16・R20）。PostgreSQL は `pgsql/lib` の拡張を `postgres.exe` の置き場から依存を探させる（`premises.md` の 4 行目。`plpgsql.dll` の `libintl-9.dll` は `pgsql/bin` にだけある）。拡張の dll は `postgres.exe` も読み込むので、置き場には exe も含める
 - 名前は小文字にそろえて比べる（読み込みの表は `KERNEL32.dll`、zip は `kernel32.dll` のように揺れる）
-- 根の 3 つの exe と `pgsql/bin`・`pgsql/lib` の外の exe・dll が出てきたら（今は無い）、その exe・dll と同じ置き場を見る
+- 根の 3 つの exe と `pgsql/bin`・`pgsql/lib` の直下の外の exe・dll（`pgsql/lib/pgxs/src/test/…` の exe を含む） が出てきたら（今は無い）、その exe・dll と同じ置き場を見る
 - `objdump` が PE として読めないファイル（空・文字列だけ）は落とす。`objdump -p` は ELF なども rc=0 で読むので、形式が `pei-` であることまで見る（code.md R3）。PE として読めて読み込みの表を持たない dll は通す（0.1.1 の zip の `pgsql/bin/icudt67.dll` は ICU のデータだけの dll で、`DLL Name:` を 1 つも持たない。spec-review R4）
 - `pgsql/bin/postgres.exe` が zip にあって、読み込みが 1 つも取れなければ落とす（`objdump` の出し方が変わって名前を集められないまま通るのを防ぐ）
 
