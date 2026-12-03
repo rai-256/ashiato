@@ -451,6 +451,7 @@ test("3 件目の印の API が失敗すると、早い 2 件は印あり・残�
   await page.getByTestId("fold-withhold-button").click();
 
   await expect(page.getByTestId("withhold-failed")).toBeVisible();
+  await expect(page.getByTestId("withhold-failed")).toContainText("途中で止まりました");
   for (const i of [0, 1]) await expect(markButton(items.nth(i))).toHaveText("出さないを外す");
   for (const i of [2, 3, 4]) await expect(markButton(items.nth(i))).toHaveText("出さない");
   await expect(fold.getByTestId("record-withheld")).toHaveCount(2);

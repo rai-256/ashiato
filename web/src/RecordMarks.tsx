@@ -95,10 +95,10 @@ const Tag = ({ id, children }: { id: string; children: string }): React.ReactEle
   </span>
 );
 
-function Failed(): React.ReactElement {
+function Failed({ text }: { text: string }): React.ReactElement {
   return (
     <p role="alert" data-testid="withhold-failed" style={{ width: "100%", margin: "4px 0 0" }}>
-      {m.withholdFailed}
+      {text}
     </p>
   );
 }
@@ -144,7 +144,7 @@ export function RecordMarkSlot({ record, marks, scheme }: { record: DayRecord; m
       {marks.confirm === record.id && (
         <Confirm testid="record-withhold-confirm" text={m.withholdRecordConfirm} busy={busy} scheme={scheme} onCancel={() => marks.setConfirm(null)} onYes={() => void marks.one(record, false)} />
       )}
-      {marks.failed === record.id && <Failed />}
+      {marks.failed === record.id && <Failed text={m.withholdFailed} />}
     </>
   );
 }
@@ -183,7 +183,7 @@ export function FoldMarkControl({ run, marks, scheme }: { run: FoldRun; marks: R
       {marks.confirm === key && releasing && (
         <Confirm testid="fold-withhold-confirm" text={m.withholdBulkConfirm(own.length)} busy={busy} scheme={scheme} onCancel={() => marks.setConfirm(null)} onYes={() => void marks.many(key, own, false)} />
       )}
-      {marks.failed === key && <Failed />}
+      {marks.failed === key && <Failed text={m.withholdBulkFailed} />}
     </div>
   );
 }

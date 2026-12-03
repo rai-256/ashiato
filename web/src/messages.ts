@@ -453,6 +453,8 @@ const ja = {
     withholdBySpan: "出さない（滞在の印）",
     withholdRecordConfirm: "この 1 件の印を外しますか。",
     withholdBulk: "まとめて衛星に出さない",
+    /** まとめの途中で止まったとき。ここまでに付け外しできた分は残る（D31） */
+    withholdBulkFailed: "途中で止まりました。ここまでに付け外しできた分は、そのまま残っています。",
     withholdBulkRelease: "まとめて衛星に出さないを外す",
     withholdBulkConfirm: (count: number): string => `${count} 件の印を外しますか。`,
     withholdDayFeelingConfirm: "この日の気分の印を外しますか。",
