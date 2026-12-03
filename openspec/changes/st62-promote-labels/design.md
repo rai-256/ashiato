@@ -152,7 +152,6 @@ Q1 は取り消せない側を持つ問い（鍵が外に出る）で、推奨�
 ### D16. ラベルを付けられる番号（premises の C6）
 
 `label.sh plan` が、タグ `build-<番号>` が main の祖先を指す・下書きの説明文の commit がタグの commit と同じ・5 つの配布物が揃い `check-artifacts.sh --allow-debug-key --expect-version <番号>` を通る、を見る。続けて D2 の照らし合わせと D5 の検査。
-Q2 の答えに伴い、説明文の commit を見た直後に、消した番号と、記録のタグが無く 90 日を過ぎた番号を断る（D19（仮））。
 
 ### D17. スクリプトの形 `tools/release/label.sh`
 

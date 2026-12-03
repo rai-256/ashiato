@@ -42,7 +42,7 @@
   `--self-test` に印: `配る物に入る依存に勧告があれば、ラベルの操作は何も置かない`・`配る物に入らない開発用の依存の勧告では、ラベルの操作は止まらない`・`例外は main の表から読み、効いた行を一覧で出す`・`期限の切れた例外は効かない`・`許諾の一覧の見出しがロックファイルに当たらなければ、検査できなかったで落ちる`
   検証: `tools/check-vulns.sh --self-test` rc=0
 
-## Task 3: 配布物の名前と検査を、ラベルの形に合わせる（D6・D15・D18）
+## Task 3: 配布物の名前と検査を、ラベルの形に合わせる（D6・D8・D15・D18・D19）
 
 - [ ] 3.1 `tools/release/check-artifacts.sh`: `--channel release|beta` の `SOURCE.txt` の決まりを「組み立ての印と同じ 40 桁の commit」に変え、`--expect-commit <commit>` を渡されたらそれとも比べる。`--asset-version <名前の版>` を足し（既定は `--expect-version`）、名前の版の所をそれで探し、組み立ての印の版番号は `--expect-version` と比べる。
   `--channel release|beta` で携帯の APK が debug の鍵なら落とす（今のまま）。署名した APK と署名していない APK の、署名のファイル以外の項目の名前と CRC を比べる `apk-same <署名した APK> <署名していない APK>` を足す（D18）。
@@ -70,7 +70,7 @@
   `--self-test` に印: `例外に GitHub Actions 以外がいる規則では、本人の確かめが落ちる`・`例外が GitHub Actions だけなら、本人の確かめを通る`
   検証: `tools/release/check-guards.sh --self-test` rc=0
 
-## Task 5: ラベルの判定 `label.sh plan`（D4・D10・D11・D12・D16）
+## Task 5: ラベルの判定 `label.sh plan`（D4・D10・D11・D12・D16・D19）
 
 - [ ] 5.1 `tools/release/label.sh plan <move|retract> <official|beta> <番号>` を作る（D17 の表）。書かず鍵も読まない。順: 変数（`ASHIATO_LABELS_OPEN` が `1` でなければ「変数が開いていない」で落ちる。D12）→ 浅い木なら「履歴が浅い」で落ちる → タグ `build-<番号>` が main の祖先 → 下書きの説明文の commit とタグの commit が同じ → 説明文に `ashiato-pruned:` の行が無く、記録のタグ `v<番号>` が無ければ `ashiato-built-at:` から 90 日を過ぎていない（D19（仮）。配布物を取り寄せる前に断る）→ 5 つの配布物を取り寄せて `check-artifacts.sh --allow-debug-key --expect-version <番号> --asset-version <番号>-build` →
   `check-released-migrations.sh --candidate`・`check-contract-version.sh --candidate`（その番号の commit で）→ `check-vulns.sh --number` → 今のラベルの行を読み、今の番号・次の番号・前へ戻すか（D10）・ベータ版も動くか（D11）。要約を `$GITHUB_STEP_SUMMARY`（無ければ標準出力）へ書く（ラベル・今の番号・次の番号・`前の番号へ戻す`・`ベータ版のラベルも <番号> へ動く`・効いた例外の一覧）。

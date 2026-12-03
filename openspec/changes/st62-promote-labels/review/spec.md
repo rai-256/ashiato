@@ -301,7 +301,7 @@ Scenario の数: distribution 116（HEAD の 107 + 9）・record-envelope 5・de
 - 根拠: tasks 5.1 の「順:」は「変数 → 浅い木 → タグが main の祖先 → 説明文の commit → 5 つの配布物を取り寄せて検査 → …」で、Q2 の断りは印の一覧の末尾（「消した番号と 90 日を過ぎた番号にはラベルを付けない」）にだけある。D16（design.md:152-154）・D17 の `plan` の行にも無い（D19 の「D16 に加えて」だけ）。消した番号の下書きは配布物が無いので、配布物の検査より後に置くと「配布物が欠けた」で先に落ち、spec:635 の「消した番号か 90 日を過ぎた番号であることが示され」を満たさない。
 - kind: technical
 - 提案: tasks 5.1 の順の、配布物の取り寄せより前（説明文の commit を見る所）に「`ashiato-pruned:` の行 → `ashiato-built-at:` から 90 日」を置き、D16 にも 1 行足す。
-- 処置: fixed 5.1 —— tasks 5.1 の順の、説明文の commit を見た直後・配布物の取り寄せの前に Q2 の断りを置き、D16 と D19（仮）にも書いた。spec の SHALL に「配布物を取り寄せる前に」を書き、「消した番号にはラベルを付けない」の THEN に取り寄せる要求を出さないことを足した
+- 処置: fixed 5.1 —— tasks 5.1 の順の、説明文の commit を見た直後・配布物の取り寄せの前に Q2 の断りを置き、D19（仮）にも書いた（仮でない D16 は変えない）。spec の SHALL に「配布物を取り寄せる前に」を書き、「消した番号にはラベルを付けない」の THEN に取り寄せる要求を出さないことを足した
 
 ## R27. Q2 で足した Scenario のうち 2 本が、別々の場合を 1 本に束ねている
 - 成果物: openspec/changes/st62-promote-labels/specs/distribution/spec.md
@@ -348,7 +348,7 @@ Scenario の数: distribution 116（HEAD の 107 + 9）・record-envelope 5・de
 - 根拠: docs/stories/ST62.md:108「正式版かベータ版の札を一度も付けていない番号の下書きの組み立ては 90 日で消え…」。D19（design.md:182）は変数 `ASHIATO_LABELS_OPEN` が `1` になるまで消さず、本物の配布元で開けるのは ST63・ST64 の後（D12）。確認バッチと archive の判定は、本物の配布元で何も消えていないことを未達と読みうる。完了の判定 1 つ目は「この Story では使い捨ての配布元で確かめ」と但し書きを持つ（R21 の処置）。
 - kind: defer
 - 提案: record の段で、4 つ目にも「この Story では使い捨ての配布元で確かめ（tasks 11.6）、本物の配布元で消し始めるのは変数を開けた後（D19（仮））」を足す。D19 が仮のまま覆れば、そのままでよい。
-- 処置: rejected: 完了の判定 4 つ目は「消える」ことの判定で、D19（仮）の確かめは tasks 11.6 の使い捨ての配布元で行うので、本物の配布元で消えていないことは未達にならない（openspec/changes/st62-promote-labels/tasks.md:132 の 11.6 が確認バッチの項目になる）。この段（spec --answers）は Story を直さないので、但し書きは次に Story を直す段で足すかを決める。元の文: 完了の判定は stories.json の生成物で、この段（spec --answers）は要件と Story を直さない。次の record の段か確認バッチで、4 つ目に「この Story では使い捨ての配布元で確かめ（tasks 11.6）、本物の配布元で消し始めるのは変数を開けた後（D19（仮））」を足すかを決める
+- 処置: rejected: 完了の判定 4 つ目は「消える」ことの判定で、D19（仮）の確かめは tasks 11.6 の使い捨ての配布元で行うので、本物の配布元で消えていないことは未達にならない（openspec/changes/st62-promote-labels/tasks.md:132 の 11.6 が確認バッチの項目になる）。元の文: 完了の判定は stories.json の生成物で、この段（spec --answers）は要件と Story を直さない。次の record の段か確認バッチで、4 つ目に「この Story では使い捨ての配布元で確かめ（tasks 11.6）、本物の配布元で消し始めるのは変数を開けた後（D19（仮））」を足すかを決める
 
 ## R33. MODIFIED の Requirement の名前「番号を付けた組み立ては、…下書きのリリースに残し、上書きしない」が、本文の「ラベルの無い番号の配布物は 90 日で消す」と食い違って読める。本文に古い「消し方は ST62 で決める」も残る
 - 成果物: openspec/changes/st62-promote-labels/specs/distribution/spec.md
@@ -372,7 +372,7 @@ Scenario の数: distribution 116（HEAD の 107 + 9）・record-envelope 5・de
 
 Scenario の数: distribution 122（107 + 15）・record-envelope 5・dependency-vulnerability-scan 8 = 135。新しい名前は 84（69 + 15）。tasks.md:13 と docs/briefs/ST62-pr.md:42 に合う。
 件数の下限: `number.sh` は今の 9 本 + 3.3 の 10 本 = 19（`-ge 19`）。`label.sh` は Q2 で 3 本増え、5.1 が 14・6.x が 36・7.1 が 41 で合う。check-guards の workflow の 2 本は 3.3 が名指す。
-R22（90 日の断りを記録のタグの無い番号に限る）・R23・R24・R25・R26・R27・R28・R29・R30・R31・R33 の処置は、spec・design（D16・D19（仮））・tasks・premises P19・brief に入っていることを確かめた。
+R22（90 日の断りを記録のタグの無い番号に限る）・R23・R24・R25・R26・R27・R28・R29・R30・R31・R33 の処置は、spec・design（D19（仮）。D16 の節に足した 1 行は後で消され、D16 は推奨の版のまま）・tasks・premises P19・brief に入っていることを確かめた。
 
 ## R34. 台帳 provisional.jsonl の D19 の chosen が、R22 の処置（記録のタグのある番号は 90 日を過ぎても断らない）を持たない
 - 成果物: openspec/changes/st62-promote-labels/provisional.jsonl
