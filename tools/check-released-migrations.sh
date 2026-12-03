@@ -4,7 +4,10 @@
 # 配った版を持つ他人の DB は、その移行を当て済みで、後から変えても当て直されない。
 # 直したければ直さずに新しい版を足す。戻し手順（.down.sql）は見ない。
 # 印が 0 個なら通す。浅い木では印を数えずに落とす。
-# 使い方: check-released-migrations.sh [--self-test]
+# 使い方: check-released-migrations.sh [--self-test | --candidate <commit>]
+#   --candidate <commit>  その commit をラベルを付ける番号（印 build-<番号> を持つ）とみなし、記録のタグ（v[0-9]*）のある
+#     全番号と HEAD のそれぞれと、移行の名前と中身（.down.sql は見ない）を比べる（ST62 D2）。候補より前の番号の
+#     記録のタグにある移行が候補に無ければ落とす。取り出せない commit・浅い木は落とす
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
@@ -60,10 +63,92 @@ check_tree() {
   return "$bad"
 }
 
-if [ "${1:-}" != "--self-test" ]; then
-  check_tree
-  exit $?
-fi
+# 候補の commit $1 を、ラベルを付ける番号とみなして検査する。0: 通る / 1: 落ちる
+check_candidate() {
+  local cand="$1" shallow cand_commit cand_order cand_num="" name bad=0 tag ref label older
+  if ! shallow="$(git rev-parse --is-shallow-repository)"; then
+    echo "履歴が浅いかを確かめられない"
+    return 1
+  fi
+  if [ "$shallow" = true ]; then
+    echo "履歴が浅いので配った印を数えられない"
+    return 1
+  fi
+  if ! cand_commit="$(git rev-parse --verify -q "$cand^{commit}")"; then
+    echo "  NG 候補の commit $cand を取り出せない"
+    return 1
+  fi
+  if ! cand_order="$(git show "$cand_commit:migrations/ORDER" 2>/dev/null | order_names)" || [ -z "$cand_order" ]; then
+    echo "  NG 候補 $cand の migrations/ORDER を取り出せない"
+    return 1
+  fi
+  # 候補の番号: その commit に付いた印 build-<番号> のうち、番号の順で最後のもの
+  local names
+  names="$(git tag --points-at "$cand_commit" --list 'build-[0-9]*' | grep -E '^build-[0-9]+\.[0-9]+\.[0-9]+$' | sed 's/^build-/v/')" || true
+  if [ -n "$names" ]; then
+    cand_num="$(printf '%s\n' "$names" | "$ROOT/tools/release/version.sh" order | tail -n1)" || cand_num=""
+    cand_num="${cand_num#v}"
+  fi
+  if [ -z "$cand_num" ]; then
+    echo "  NG 候補 $cand に番号の印 build-<番号> が無い（番号を決められない）"
+    return 1
+  fi
+  local tags
+  tags="$(git tag --list 'v[0-9]*')"
+  for tag in $tags; do
+    if ! git rev-parse --verify "$tag^{commit}" >/dev/null 2>&1; then
+      echo "  NG 印 $tag の commit を読み取れない（タグの取り寄せが足りない可能性）"
+      return 1
+    fi
+  done
+  # 比べる相手: 記録のタグのある全番号と HEAD。older=yes は候補より前の番号
+  for ref in $tags HEAD; do
+    label="$ref"; older=no
+    if [ "$ref" != HEAD ]; then
+      older="$(printf '%s\n' "$ref" "v$cand_num" | "$ROOT/tools/release/version.sh" order | head -n1)" || {
+        echo "  NG 印 $ref と候補の番号 $cand_num の順を決められない"; bad=1; continue; }
+      if [ "$older" = "$ref" ] && [ "$ref" != "v$cand_num" ]; then older=yes; else older=no; fi
+    fi
+    local other_order
+    if ! other_order="$(git show "$ref:migrations/ORDER" 2>/dev/null | order_names)"; then
+      echo "  NG $label の migrations/ORDER を取り出せない（タグの取り寄せが足りない可能性）"
+      bad=1
+      continue
+    fi
+    while IFS= read -r name; do
+      [ -n "$name" ] || continue
+      if printf '%s\n' "$other_order" | grep -qxF -- "$name"; then
+        if [ "$(git rev-parse -q --verify "$cand_commit:migrations/$name.sql" 2>/dev/null)" != "$(git rev-parse -q --verify "$ref:migrations/$name.sql" 2>/dev/null)" ]; then
+          echo "  NG 移行 $name の中身が候補（番号 $cand_num）と $label で違う"
+          bad=1
+        fi
+      elif [ "$older" = no ]; then
+        echo "  NG 移行 $name は候補（番号 $cand_num）にあるが、新しい側の $label に無い（消した・名前を変えた）"
+        bad=1
+      fi
+    done <<<"$cand_order"
+    if [ "$older" = yes ]; then
+      while IFS= read -r name; do
+        [ -n "$name" ] || continue
+        if ! printf '%s\n' "$cand_order" | grep -qxF -- "$name"; then
+          echo "  NG 移行 $name は前の番号の $label にあるが、候補（番号 $cand_num）に無い"
+          bad=1
+        fi
+      done <<<"$other_order"
+    fi
+  done
+  [ "$bad" -eq 0 ] && echo "候補 $cand_num の移行 OK" || echo "候補 $cand_num の移行 NG"
+  return "$bad"
+}
+
+case "${1:-}" in
+  --self-test) ;;
+  --candidate)
+    [ $# -eq 2 ] || { echo "使い方: $0 [--self-test | --candidate <commit>]"; exit 2; }
+    check_candidate "$2"; exit $? ;;
+  '') check_tree; exit $? ;;
+  *) echo "使い方: $0 [--self-test | --candidate <commit>]"; exit 2 ;;
+esac
 
 # ---- --self-test: 使い捨ての git の木で 7 つの場合を走らせる ----
 work="$(mktemp -d "${TMPDIR:-/tmp}/released-migrations.XXXXXX")"
@@ -166,6 +251,70 @@ new_tree; git -C "$T" tag build-0.2.0
 echo next >"$T/next"; commit_all numbered; git -C "$T" tag build-0.2.1
 echo "ALTER TABLE x;" >>"$T/migrations/202001010000_a.sql"; commit_all edit-after-numbers
 echo "Scenario: 番号の印は、配った印に数えない"; expect 0
+
+# ---- ST62: 候補（ラベルを付ける番号）の検査 ----
+# 期待: $1=終了コード、$2=候補の commit、残りは出力に含まれるべき文字列
+expect_cand() {
+  local want="$1" commit="$2" rc=0 out
+  shift 2
+  out="$(cd "$T" && check_candidate "$commit" 2>&1)" || rc=$?
+  if [ "$rc" -ne "$want" ]; then
+    echo "  FAIL: rc=$rc（期待 $want）"; printf '%s\n' "$out" | sed 's/^/    /'; fail=1
+  fi
+  local want_msg
+  for want_msg in "$@"; do
+    if ! printf '%s\n' "$out" | grep -qF -- "$want_msg"; then
+      echo "  FAIL: 出力に「$want_msg」が無い"; printf '%s\n' "$out" | sed 's/^/    /'; fail=1
+    fi
+  done
+}
+# 番号 0.2.10 の commit（印 build-0.2.10）と、その後に移行 a の中身を変えた番号 0.2.20（記録のタグ v0.2.20）の木
+numbered_tree() {
+  new_tree; git -C "$T" tag build-0.2.10
+  CAND="$(git -C "$T" rev-parse HEAD)"
+}
+second_number() {
+  commit_all "$1"; git -C "$T" tag build-0.2.20; git -C "$T" tag -a -m "ashiato-label: official" v0.2.20
+}
+
+numbered_tree
+echo "ALTER TABLE x;" >>"$T/migrations/202001010000_a.sql"; second_number edit-a
+echo "Scenario: 中身の違う移行を持つ古い番号には、ラベルを付けない"; expect_cand 1 "$CAND" 202001010000_a v0.2.20
+
+numbered_tree
+echo "ALTER TABLE x;" >>"$T/migrations/202001010000_a.sql"; commit_all edit-head
+echo "Scenario: main の HEAD と移行が食い違う番号には、ラベルを付けない"; expect_cand 1 "$CAND" 202001010000_a HEAD
+
+numbered_tree
+echo "CREATE TABLE c();" >"$T/migrations/202001010002_c.sql"
+echo "DROP TABLE c;" >"$T/migrations/202001010002_c.down.sql"
+echo 202001010002_c >>"$T/migrations/ORDER"; second_number add-c
+echo "-- changed" >>"$T/migrations/202001010000_a.down.sql"; commit_all edit-down
+echo "Scenario: 移行がそろっている古い番号には、ラベルを付けられる"; expect_cand 0 "$CAND"
+
+# 候補より前の番号の記録のタグにある移行が、候補に無ければ落ちる
+new_tree; git -C "$T" tag -a -m "ashiato-label: beta" v0.2.5; git -C "$T" tag build-0.2.5
+echo "CREATE TABLE c();" >"$T/migrations/202001010002_c.sql"
+echo "DROP TABLE c;" >"$T/migrations/202001010002_c.down.sql"
+echo 202001010002_c >>"$T/migrations/ORDER"; commit_all add-c; git -C "$T" tag build-0.2.10
+git -C "$T" rm -q migrations/202001010001_b.sql migrations/202001010001_b.down.sql
+printf '202001010000_a\n202001010002_c\n' >"$T/migrations/ORDER"; commit_all rm-b; CAND="$(git -C "$T" rev-parse HEAD)"; git -C "$T" tag build-0.2.20
+echo "候補より前の番号の記録のタグにある移行が、候補に無ければ落ちる"; expect_cand 1 "$CAND" 202001010001_b v0.2.5
+
+# 候補の commit を取り出せない・番号の印が無い
+new_tree
+echo "候補の commit を取り出せなければ落ちる"; expect_cand 1 0123456789abcdef0123456789abcdef01234567 取り出せない
+echo "候補に番号の印が無ければ落ちる"; expect_cand 1 HEAD "build-<番号>"
+
+# 注釈つきの記録のタグ v<番号> は、配った印として数える（引数なしの検査が落ちる）
+new_tree; git -C "$T" tag -a -m "ashiato-label: official 2027-01-01T00:00:00Z" v0.2.5
+echo "ALTER TABLE x;" >>"$T/migrations/202001010000_a.sql"; commit_all edit-after-record
+echo "Scenario: 記録のタグは、配った移行の検査が配ったリリースとして数える"
+if out=$(cd "$T" && check_tree 2>&1); then
+  echo "  FAIL: 記録のタグがあるのに検査が通った"; fail=1
+elif ! grep -qF 202001010000_a <<<"$out" || ! grep -qF v0.2.5 <<<"$out"; then
+  echo "  FAIL: 出力に移行の名前と v0.2.5 が無い"; printf '%s\n' "$out" | sed 's/^/    /'; fail=1
+fi
 
 # タグだけを取り寄せた浅い木は、印が見えても検査を続けない
 new_tree; tag_v1; echo next >"$T/next"; commit_all next

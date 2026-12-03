@@ -11,7 +11,10 @@
 #      S-01 は `unknown_field` で断り、行は手元に残り続ける。final review R4）
 # 収集アプリ 2 本の欄のずれは、それぞれの単体試験（St50EnvelopeShapeTest・st50_envelope_shape）が落とす。
 # CI は rust の job の check-released-migrations.sh の隣に置く（印を取り寄せているのはその job だけ）。
-# 使い方: check-contract-version.sh [--write | --self-test]
+#   7. --candidate <commit>（ST62 D2）: その commit をラベルを付ける番号（印 build-<番号> を持つ）とみなし、候補の写しと版を、
+#      記録のタグ（v[0-9]*）のある全番号と HEAD のそれぞれと比べる。番号の順で新しい側の版が、欄が変わったのに大きくなければ
+#      落とす（HEAD は全番号より新しい）。取り出せない commit・写し・浅い木は落とす
+# 使い方: check-contract-version.sh [--write | --self-test | --candidate <commit>]
 #   --write   写しを作り直す（手元で gradle と cargo を走らせて収集アプリ 2 本の欄を書き出す）
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -147,6 +150,73 @@ check_tree() {
   return "$bad"
 }
 
+# 候補の commit $1 の写しと版を、記録のタグのある全番号と HEAD に照らす。0: 通る / 1: 落ちる
+check_candidate() {
+  local cand="$1" shallow cand_commit cand_copy cand_ver cand_num="" names tags tag ref label bad=0
+  if ! shallow="$(git rev-parse --is-shallow-repository)"; then
+    echo "履歴が浅いかを確かめられない"
+    return 1
+  fi
+  if [ "$shallow" = true ]; then
+    echo "履歴が浅いので配った印を数えられない"
+    return 1
+  fi
+  if ! cand_commit="$(git rev-parse --verify -q "$cand^{commit}")"; then
+    echo "  NG 候補の commit $cand を取り出せない"
+    return 1
+  fi
+  if ! cand_copy="$(git show "$cand_commit:$COPY" 2>/dev/null)"; then
+    echo "  NG 候補 $cand の $COPY を取り出せない"
+    return 1
+  fi
+  cand_ver="$(jq -r '.version' <<<"$cand_copy")"
+  names="$(git tag --points-at "$cand_commit" --list 'build-[0-9]*' | grep -E '^build-[0-9]+\.[0-9]+\.[0-9]+$' | sed 's/^build-/v/')" || true
+  if [ -n "$names" ]; then
+    cand_num="$(printf '%s\n' "$names" | tools/release/version.sh order | tail -n1)" || cand_num=""
+    cand_num="${cand_num#v}"
+  fi
+  if [ -z "$cand_num" ]; then
+    echo "  NG 候補 $cand に番号の印 build-<番号> が無い（番号を決められない）"
+    return 1
+  fi
+  tags="$(git tag --list 'v[0-9]*')"
+  for tag in $tags; do
+    if ! git rev-parse --verify "$tag^{commit}" >/dev/null 2>&1; then
+      echo "  NG 印 $tag の commit を読み取れない（タグの取り寄せが足りない可能性）"
+      return 1
+    fi
+  done
+  local other other_ver newer old_copy new_copy old_ver new_ver
+  for ref in $tags HEAD; do
+    label="$ref"
+    # 相手が候補より新しい側か（HEAD は全番号より新しい。同じ番号は新しい側に数える）
+    newer=yes
+    if [ "$ref" != HEAD ]; then
+      if ! newer="$(printf '%s\n' "$ref" "v$cand_num" | tools/release/version.sh order | head -n1)"; then
+        echo "  NG 印 $ref と候補の番号 $cand_num の順を決められない"; bad=1; continue
+      fi
+      if [ "$newer" = "$ref" ] && [ "$ref" != "v$cand_num" ]; then newer=no; else newer=yes; fi
+    fi
+    if ! other="$(git show "$ref:$COPY" 2>/dev/null)"; then
+      echo "  NG $label の $COPY を取り出せない（タグの取り寄せが足りない、または版に写しが無い）"
+      bad=1; continue
+    fi
+    other_ver="$(jq -r '.version' <<<"$other")"
+    if [ "$newer" = yes ]; then
+      old_copy="$cand_copy" new_copy="$other" old_ver="$cand_ver" new_ver="$other_ver"
+    else
+      old_copy="$other" new_copy="$cand_copy" old_ver="$other_ver" new_ver="$cand_ver"
+    fi
+    names="$(drift_names "$(jq -r "$LINES_JQ" <<<"$old_copy")" "$(jq -r "$LINES_JQ" <<<"$new_copy")")"
+    if [ -n "$names" ] && ! { [[ "$old_ver" =~ ^[0-9]+$ ]] && [[ "$new_ver" =~ ^[0-9]+$ ]] && [ "$new_ver" -gt "$old_ver" ]; }; then
+      echo "  NG 候補（番号 $cand_num・版 $cand_ver）と $label（版 $other_ver）で欄が違うのに、新しい側の版が古い側より上がっていない: $(printf '%s' "$names" | tr '\n' ' ')"
+      bad=1
+    fi
+  done
+  [ "$bad" -eq 0 ] && echo "候補 $cand_num の送信契約の版 OK（版 $cand_ver）" || echo "候補 $cand_num の送信契約の版 NG"
+  return "$bad"
+}
+
 # 写しを作り直す。収集アプリ 2 本の欄は試験の直列化から書き出す
 write_copy() {
   local tmp ver
@@ -167,8 +237,11 @@ write_copy() {
 case "${1:-}" in
   --write) write_copy; exit $? ;;
   --self-test) ;;
+  --candidate)
+    [ $# -eq 2 ] || { echo "使い方: $0 [--write | --self-test | --candidate <commit>]"; exit 2; }
+    check_candidate "$2"; exit $? ;;
   '') check_tree; exit $? ;;
-  *) echo "使い方: $0 [--write | --self-test]"; exit 2 ;;
+  *) echo "使い方: $0 [--write | --self-test | --candidate <commit>]"; exit 2 ;;
 esac
 
 # ---- --self-test: 使い捨ての git の木で場合を走らせる ----
@@ -336,6 +409,65 @@ new_tree; git -C "$T" tag build-0.2.0
 git -C "$T" commit --allow-empty -q -m numbered; git -C "$T" tag build-0.2.1
 edit_copy '.android.ingest.id.required = false'; commit_all current-change
 echo "== Scenario: 番号の印は、配った印に数えない"; expect 0
+
+# ---- ST62: 候補（ラベルを付ける番号）の検査 ----
+# 期待: $1=終了コード、$2=候補の commit、残りは出力に含まれるべき文字列
+expect_cand() {
+  local want="$1" commit="$2" rc=0 out want_msg
+  shift 2
+  out="$(cd "$T" && bash tools/check-contract-version.sh --candidate "$commit" 2>&1)" || rc=$?
+  if [ "$rc" -ne "$want" ]; then
+    echo "  FAIL: rc=$rc（期待 $want）"; printf '%s\n' "$out" | sed 's/^/    /'; fail=1
+  fi
+  for want_msg in "$@"; do
+    if ! printf '%s\n' "$out" | grep -qF -- "$want_msg"; then
+      echo "  FAIL: 出力に「$want_msg」が無い"; printf '%s\n' "$out" | sed 's/^/    /'; fail=1
+    fi
+  done
+}
+# 番号 0.2.10 の commit（印 build-0.2.10）を CAND に控える
+numbered_tree() { new_tree; git -C "$T" tag build-0.2.10; CAND="$(git -C "$T" rev-parse HEAD)"; }
+# 次の番号 0.2.20 を、今の commit に打つ（記録のタグ v0.2.20 は注釈つき）
+second_number() { commit_all "$1"; git -C "$T" tag build-0.2.20; git -C "$T" tag -a -m "ashiato-label: official" v0.2.20; }
+
+# 候補 0.2.10 は欄が少なく版 1。0.2.20 は欄が多いのに版 1 のまま
+numbered_tree
+add_field_both; second_number add-field-same-version
+echo "== Scenario: 版を上げずに欄を変えた古い番号には、ラベルを付けない"; expect_cand 1 "$CAND" new_field v0.2.20
+expect_cand 1 "$CAND" new_field v0.2.20
+
+numbered_tree
+add_field_both; commit_all add-field-head
+echo "== Scenario: main の HEAD と比べて版を上げずに欄が違う番号には、ラベルを付けない"; expect_cand 1 "$CAND" new_field HEAD
+
+numbered_tree
+add_field_both; bump_all 2; second_number add-field-bumped
+echo "== 欄が増え版が上がった新しい番号があっても、古い番号は通る"; expect_cand 0 "$CAND"
+numbered_tree
+git -C "$T" commit --allow-empty -q -m same; git -C "$T" tag build-0.2.20; git -C "$T" tag -a -m "ashiato-label: official" v0.2.20
+echo "== Scenario: 欄も版もそろっている番号は、候補の検査を通る"; expect_cand 0 "$CAND"
+
+new_tree
+echo 0123456789abcdef0123456789abcdef01234567 >"$T/.git/refs/tags/build-0.2.5"
+echo "== Scenario: 候補の番号の写しを取り出せなければ、通さない"; expect_cand 1 build-0.2.5 取り出せない
+new_tree; git -C "$T" tag build-0.2.5; git -C "$T" rm -q "$COPY"; commit_all no-copy-head
+echo "== 候補の commit に写しが無ければ、通さない"; expect_cand 1 HEAD "$COPY"
+
+# 最初に記録のタグを打った番号で、送信契約の版 1 が閉じる（打つ前は印が無いので欄を足しても通る）
+new_tree
+add_field_both; commit_all add-field-before-tag
+echo "== Scenario: 最初に記録のタグを打った番号で、送信契約の版 1 が閉じる"; expect 0
+git -C "$T" tag build-0.2.5; git -C "$T" tag -a -m "ashiato-label: official 2027-01-01T00:00:00Z" v0.2.5
+jq '.components.schemas.IngestRequest.properties.second_field = {"type": "string"}' "$T/$OPENAPI" >"$T/o.tmp" && mv "$T/o.tmp" "$T/$OPENAPI"
+edit_copy '.s01.IngestRequest.second_field = {type: ["string"], required: false} | .android.ingest.second_field = {type: ["string"], required: false}'
+commit_all add-second-field
+expect_msg "印 v0.2.5（版 1）"
+
+# 注釈つきの記録のタグは、配った印として数える。版を上げずに欄を足すと、印との比較で落ちる
+new_tree; git -C "$T" tag -a -m "ashiato-label: official 2027-01-01T00:00:00Z" v0.2.5
+add_field_both; commit_all add-field-after-record-tag
+echo "== Scenario: 記録のタグは、送信契約の版の検査が配ったリリースとして数える"; expect_msg "版が上がっていない"
+expect_msg "v0.2.5"
 
 new_tree; tag_beta; git -C "$T" commit --allow-empty -q -m next
 git clone -q --depth=1 "file://$T" "$work/shallow"
