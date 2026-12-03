@@ -1430,8 +1430,11 @@ EOF2
       && [ "$(grep -c "box=0 .*TCP:127.0.0.1:$api6\$" "$socats6")" = 1 ]'
 
   # Scenario: エミュレータと adb は、網を持たない箱の中で動く
-  chk "phone.sh shell は -s emulator-5600 の shell で呼ばれて hello を返す（箱の印つき）" \
-    '[ "$phone_out" = hello ] && grep -qx "box=1 -s emulator-5600 shell echo hello" "$pf/adb.log"'
+  chk "phone.sh shell は hello を返し、偽の adb・emulator の呼び出しはどれも箱の中（box=1）で、箱の中の socat が API の port を TCP-LISTEN する" \
+    '[ "$phone_out" = hello ] && grep -qx "box=1 -s emulator-5600 shell echo hello" "$pf/adb.log" \
+      && [ -s "$pf/adb.log" ] && ! grep -qv "^box=1 " "$pf/adb.log" \
+      && [ "$(grep -c "^box=1 .*-avd ashiato-tsukau-api35" "$pf/emulator.log")" -ge 1 ] && ! grep -qv "^box=1 " "$pf/emulator.log" \
+      && [ "$(grep -c "^box=1 .*TCP-LISTEN:$api6" "$socats6")" = 1 ]'
 
   # Scenario: 携帯の相手の APK は、<state>/tree で組む
   chk "偽の gradlew は <state>/tree の中で :app:assembleDebug を組み、--repo の git status --porcelain は呼ぶ前と同じである" \
