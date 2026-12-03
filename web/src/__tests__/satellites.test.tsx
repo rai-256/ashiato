@@ -47,7 +47,7 @@ beforeEach(() => {
   window.location.hash = "#/settings";
   vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
-    if (path === "/api/satellites" && method === "GET") return Promise.resolve(res(200, satellites));
+    if (path === "/api/satellites" && method === "GET") return Promise.resolve(res(200, { pending_total: 0, satellites }));
     if (method !== "GET") posts.push({ path, body: init?.body === undefined ? undefined : JSON.parse(String(init.body)) });
     if (refusal !== null) return Promise.resolve(res(refusal.status, { error: refusal.error }));
     if (method === "POST" && path.endsWith("/credentials")) {

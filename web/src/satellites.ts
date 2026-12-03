@@ -37,6 +37,12 @@ export interface Satellite {
   credentials: Credential[];
 }
 
+/** 衛星の一覧の応答。`pending_total` は全衛星の承認待ちの件数。 */
+export interface SatelliteList {
+  pending_total: number;
+  satellites: Satellite[];
+}
+
 /** 発行の応答。`value` はこの 1 回だけ載る。 */
 export interface Issued {
   id: string;
@@ -87,8 +93,9 @@ export async function listSatellites(): Promise<Satellite[]> {
   const res = await fetch("/api/satellites");
   if (!res.ok) throw new Error(`status_${res.status}`);
   const body: unknown = await res.json();
-  if (!Array.isArray(body) || !body.every(isSatellite)) throw new Error("unexpected_shape");
-  return body;
+  if (!isObj(body) || typeof body.pending_total !== "number") throw new Error("unexpected_shape");
+  if (!Array.isArray(body.satellites) || !body.satellites.every(isSatellite)) throw new Error("unexpected_shape");
+  return body.satellites;
 }
 
 async function call<T>(method: "POST" | "DELETE", path: string, body: unknown, ok: (v: unknown) => v is T): Promise<Outcome<T>> {

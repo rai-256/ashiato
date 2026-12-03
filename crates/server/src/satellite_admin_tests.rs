@@ -71,7 +71,8 @@ impl Ctx {
     async fn list(&self) -> Vec<Value> {
         let (status, body) = self.web(Method::GET, "/satellites", None).await;
         assert_eq!(status, StatusCode::OK);
-        serde_json::from_str(&body).unwrap()
+        let v: Value = serde_json::from_str(&body).unwrap();
+        v["satellites"].as_array().unwrap().clone()
     }
 
     /// この試験の接尾を持つ衛星だけ（並走する試験の行は混ざらない）。

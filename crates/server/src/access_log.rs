@@ -229,6 +229,9 @@ pub async fn middleware(State(app): State<App>, req: Request, next: Next) -> Res
             | "/collector-token"
             | "/sources/{logical_source}/kind"
             | "/satellites/{id}/credentials"
+            | "/satellites/{id}/approvals"
+            | "/satellites/{id}/approvals/{kind}/{direction}"
+            | "/satellites/{id}/declarations/{kind}/{direction}/dismiss"
     ) {
         return next.run(req).await;
     }

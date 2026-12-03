@@ -1078,6 +1078,30 @@ pub(crate) async fn gate_json_web_session(
     headers: &HeaderMap,
     entry: impl Fn(Option<Caller>, &'static str, StatusCode) -> AccessEntry,
 ) -> Result<Caller, (StatusCode, String)> {
+    let caller = gate_web_session(app, headers, &entry).await?;
+    if !is_json(headers) {
+        app.access
+            .write(entry(
+                Some(caller),
+                "forbidden",
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            ))
+            .await?;
+        return Err((
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "unsupported media type".into(),
+        ));
+    }
+    Ok(caller)
+}
+
+/// 本文を持たない口（取り消し・見送る）の前段。ログインの印 401 → API の合言葉・衛星 403 の順で断り、
+/// どの断りも `entry(呼び手, 結果, 状態)` の行を 1 つ残す。
+pub(crate) async fn gate_web_session(
+    app: &App,
+    headers: &HeaderMap,
+    entry: &impl Fn(Option<Caller>, &'static str, StatusCode) -> AccessEntry,
+) -> Result<Caller, (StatusCode, String)> {
     let caller = match crate::decided(app, headers).await {
         crate::Authn::Decided(caller) => caller,
         crate::Authn::LookupFailed => {
@@ -1095,19 +1119,6 @@ pub(crate) async fn gate_json_web_session(
             .write(entry(Some(caller), "forbidden", StatusCode::FORBIDDEN))
             .await?;
         return Err((StatusCode::FORBIDDEN, "forbidden".into()));
-    }
-    if !is_json(headers) {
-        app.access
-            .write(entry(
-                Some(caller),
-                "forbidden",
-                StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            ))
-            .await?;
-        return Err((
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            "unsupported media type".into(),
-        ));
     }
     Ok(caller)
 }

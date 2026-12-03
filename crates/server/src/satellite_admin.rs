@@ -17,6 +17,7 @@ use sqlx::types::chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use crate::access_log::{via_of, AccessEntry};
+use crate::approvals;
 use crate::web_session::PasswordCheck;
 use crate::{authorize, internal_at, satellite, web_session, web_session::Caller, App};
 
@@ -122,6 +123,17 @@ pub struct SatelliteOut {
     pub registered_at: DateTime<Utc>,
     pub removed_at: Option<DateTime<Utc>>,
     pub credentials: Vec<CredentialOut>,
+    /// 種類ごと・向きごとの状態（D14）。最初の 2 つの AI は `unclassified` を除く 16 種類の読むを並べる（D8）。
+    pub kinds: Vec<approvals::KindStatus>,
+    /// 宣言の行を 1 つでも持ったか。
+    pub declared: bool,
+}
+
+/// 衛星の一覧。`pending_total` は外していない全衛星の承認待ちの件数。
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct SatellitesOut {
+    pub pending_total: i64,
+    pub satellites: Vec<SatelliteOut>,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -151,16 +163,18 @@ fn out(row: SatelliteRow, credentials: Vec<CredentialOut>) -> SatelliteOut {
         registered_at: row.4,
         removed_at: row.5,
         credentials,
+        kinds: Vec::new(),
+        declared: false,
     }
 }
 
 /// 外していない衛星（取り消していない資格情報つき）と外した衛星の一覧。
 #[utoipa::path(get, path = "/satellites",
-    responses((status = 200, body = Vec<SatelliteOut>), (status = 401), (status = 403), (status = 500)))]
+    responses((status = 200, body = SatellitesOut), (status = 401), (status = 403), (status = 500)))]
 pub async fn satellites_get(
     State(app): State<App>,
     headers: axum::http::HeaderMap,
-) -> Result<Json<Vec<SatelliteOut>>, Refusal> {
+) -> Result<Json<SatellitesOut>, Refusal> {
     web_session_only(&app, &headers).await?;
     let rows: Vec<SatelliteRow> = sqlx::query_as(
         "SELECT id, identifier, name, builtin, registered_at, removed_at
@@ -190,14 +204,23 @@ pub async fn satellites_get(
                 last_used_at,
             });
     }
-    Ok(Json(
-        rows.into_iter()
+    let (pending_total, mut kinds) = approvals::overview(&app.pool)
+        .await
+        .map_err(|e| internal("satellite.list_kinds", e))?;
+    Ok(Json(SatellitesOut {
+        pending_total,
+        satellites: rows
+            .into_iter()
             .map(|row| {
                 let own = by_satellite.remove(&row.0).unwrap_or_default();
-                out(row, own)
+                let state = kinds.remove(&row.0).unwrap_or_default();
+                let mut s = out(row, own);
+                s.kinds = state.kinds;
+                s.declared = state.declared;
+                s
             })
             .collect(),
-    ))
+    }))
 }
 
 /// 一意制約の違反を、重なりの種別へ引く。

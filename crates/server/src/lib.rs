@@ -258,6 +258,9 @@ mod source_acquisition_tests;
 pub mod sources;
 #[cfg(test)]
 mod sources_tests;
+/// 承認・取り消し・見送るの口と、衛星の一覧の状態（ST38 / design D4・D5・D8・D13・D14・D18）。
+#[cfg(test)]
+mod st38_approve_tests;
 /// 衛星の宣言の口（ST38 / design D4・D7・D8・D15）。
 #[cfg(test)]
 mod st38_declare_tests;
@@ -4636,6 +4639,18 @@ fn api_router(app: App) -> Router {
             post(satellite_admin::credentials_post),
         )
         .route(
+            "/satellites/{id}/approvals",
+            post(approvals::approvals_post),
+        )
+        .route(
+            "/satellites/{id}/approvals/{kind}/{direction}",
+            delete(approvals::approvals_delete),
+        )
+        .route(
+            "/satellites/{id}/declarations/{kind}/{direction}/dismiss",
+            post(approvals::dismiss_post),
+        )
+        .route(
             "/satellites/{id}/credentials/{cid}",
             delete(satellite_admin::credentials_delete),
         )
@@ -5058,6 +5073,9 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         satellite_admin::satellites_delete,
         satellite_admin::credentials_post,
         satellite_admin::credentials_delete,
+        approvals::approvals_post,
+        approvals::approvals_delete,
+        approvals::dismiss_post,
         places_post,
         places_get,
         place_candidates_get,
@@ -5182,6 +5200,11 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         kinds::ReassignError,
         kinds::ReassignErrorBody,
         satellite_admin::SatelliteOut,
+        satellite_admin::SatellitesOut,
+        approvals::KindStatus,
+        approvals::ApprovalRequest,
+        approvals::ApprovalError,
+        approvals::ApprovalErrorBody,
         satellite_admin::CredentialOut,
         satellite_admin::IssueRequest,
         satellite_admin::IssuedCredential,

@@ -1515,10 +1515,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/SatelliteOut"
-                  }
+                  "$ref": "#/components/schemas/SatellitesOut"
                 }
               }
             }
@@ -1644,6 +1641,153 @@
                 }
               }
             }
+          },
+          "500": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/satellites/{id}/approvals": {
+      "post": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "承認する。パスワードを入れ直した求めだけ。",
+        "operationId": "approvals_post",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "衛星の番号",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": ""
+          },
+          "429": {
+            "description": ""
+          },
+          "500": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/satellites/{id}/approvals/{kind}/{direction}": {
+      "delete": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "承認を取り消す。パスワードは要らない。同じ種類と向きの生きた宣言は見送りにする（D18）。",
+        "operationId": "approvals_delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "衛星の番号",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "種類の名前",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "path",
+            "description": "`read` か `write`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
           },
           "500": {
             "description": ""
@@ -1780,6 +1924,82 @@
           },
           "404": {
             "description": ""
+          },
+          "500": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/satellites/{id}/declarations/{kind}/{direction}/dismiss": {
+      "post": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "見送る。承認しないまま承認待ちから外す。宣言から外されてもう一度宣言されるまで戻らない。",
+        "operationId": "dismiss_post",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "衛星の番号",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "種類の名前",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "path",
+            "description": "`read` か `write`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalErrorBody"
+                }
+              }
+            }
           },
           "500": {
             "description": ""
@@ -2538,6 +2758,54 @@
             "items": {
               "$ref": "#/components/schemas/AppSeconds"
             }
+          }
+        }
+      },
+      "ApprovalError": {
+        "type": "string",
+        "description": "断りの本文の種別。",
+        "enum": [
+          "wrong_password",
+          "not_declared",
+          "unclassified",
+          "removed",
+          "unknown_kind",
+          "invalid_body",
+          "builtin_satellite"
+        ]
+      },
+      "ApprovalErrorBody": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ApprovalError"
+          }
+        }
+      },
+      "ApprovalRequest": {
+        "type": "object",
+        "description": "承認の求めの本文。`password` は今の画面のパスワード（無いか違えば 403）。",
+        "required": [
+          "kind",
+          "direction"
+        ],
+        "properties": {
+          "direction": {
+            "type": "string",
+            "description": "`read` か `write`。"
+          },
+          "kind": {
+            "type": "string",
+            "description": "種類の名前。"
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -4673,6 +4941,36 @@
           }
         }
       },
+      "KindStatus": {
+        "type": "object",
+        "description": "衛星の一覧に載せる、種類ごと・向きごとの状態。",
+        "required": [
+          "kind",
+          "direction",
+          "state"
+        ],
+        "properties": {
+          "direction": {
+            "type": "string",
+            "description": "`read`（読む）か `write`（書く）。"
+          },
+          "kind": {
+            "type": "string",
+            "description": "種類の名前（`GET /kinds` の名前）。"
+          },
+          "origin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "書く向きの分類（`collected` / `authored` / `derived`）。読む向きには無い。"
+          },
+          "state": {
+            "type": "string",
+            "description": "`approved`（承認済み）・`pending`（承認待ち）・`dismissed`（見送り）・\n`not_approved`（承認していない。最初の 2 つの AI だけ。D8）。"
+          }
+        }
+      },
       "KindView": {
         "type": "object",
         "description": "種類 1 つぶんの読み出し（design D8）。",
@@ -6076,7 +6374,9 @@
           "name",
           "builtin",
           "registered_at",
-          "credentials"
+          "credentials",
+          "kinds",
+          "declared"
         ],
         "properties": {
           "builtin": {
@@ -6088,12 +6388,23 @@
               "$ref": "#/components/schemas/CredentialOut"
             }
           },
+          "declared": {
+            "type": "boolean",
+            "description": "宣言の行を 1 つでも持ったか。"
+          },
           "id": {
             "type": "string",
             "format": "uuid"
           },
           "identifier": {
             "type": "string"
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KindStatus"
+            },
+            "description": "種類ごと・向きごとの状態（D14）。最初の 2 つの AI は `unclassified` を除く 16 種類の読むを並べる（D8）。"
           },
           "name": {
             "type": "string"
@@ -6108,6 +6419,26 @@
               "null"
             ],
             "format": "date-time"
+          }
+        }
+      },
+      "SatellitesOut": {
+        "type": "object",
+        "description": "衛星の一覧。`pending_total` は外していない全衛星の承認待ちの件数。",
+        "required": [
+          "pending_total",
+          "satellites"
+        ],
+        "properties": {
+          "pending_total": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "satellites": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SatelliteOut"
+            }
           }
         }
       },

@@ -64,7 +64,7 @@ async function issue(sat: Sat, label: string): Promise<string> {
 
 /** 前の試験の残りを片付けて、衛星 5 つ（最初の 2 つ + 3 つ）・資格情報 0〜2 本ずつに積む。 */
 async function seed(spec: Seed = { booklog: ["携帯", "ノート PC"], sleep: ["携帯"] }): Promise<void> {
-  const before = (await must("GET", "/api/satellites")) as Sat[];
+  const before = ((await must("GET", "/api/satellites")) as { satellites: Sat[] }).satellites;
   for (const s of before.filter((x) => x.removed_at === null)) {
     if (s.builtin) {
       for (const c of s.credentials) await must("DELETE", `/api/satellites/${s.id}/credentials/${c.id}`);

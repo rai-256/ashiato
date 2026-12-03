@@ -649,8 +649,7 @@ async fn st42_me_satellite_admin_routes_are_not_satellite_paths() {
     .await;
 
     assert_eq!(web.status, StatusCode::OK);
-    assert!(web
-        .json()
+    assert!(web.json()["satellites"]
         .as_array()
         .unwrap()
         .iter()

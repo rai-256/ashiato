@@ -74,6 +74,23 @@ pub(crate) fn operations_of(document: &utoipa::openapi::OpenApi) -> Vec<(Method,
     out
 }
 
+/// 自分で行を書く口は、道でなく口の名前を route に残す（ST38 D13）。
+/// 承認・取り消し・見送るは 1 つの名前を分け合う（POST が 2 本）ので、行は口の名前で数える。
+pub(crate) fn log_name(method: &str, path: &str) -> String {
+    match path {
+        "/sources/{logical_source}/kind" => "source-kind".to_owned(),
+        "/satellites/{id}/credentials" if method == "POST" => {
+            "satellite-credential-issue".to_owned()
+        }
+        "/satellites/{id}/approvals"
+        | "/satellites/{id}/approvals/{kind}/{direction}"
+        | "/satellites/{id}/declarations/{kind}/{direction}/dismiss" => {
+            "satellite-approval".to_owned()
+        }
+        other => other.to_owned(),
+    }
+}
+
 /// path の `{…}` を形の合う値（uuid）で埋める。
 pub(crate) fn fill(path: &str) -> String {
     let mut out = String::new();
@@ -147,25 +164,22 @@ async fn every_route_refuses_satellite() {
     .fetch_all(&pool)
     .await
     .unwrap();
-    let mut logged = BTreeSet::new();
+    let mut logged = Vec::new();
     for (route, method, credential, outcome, status) in &rows {
         assert_eq!(
             (credential.as_str(), outcome.as_str(), *status),
             ("satellite", "forbidden", 403),
             "{method} {route}"
         );
-        // 自分で行を書く口は、道でなく口の名前を route に残す（ST38 D13）
-        let route = match route.as_str() {
-            "source-kind" => "/sources/{logical_source}/kind".to_owned(),
-            "satellite-credential-issue" => "/satellites/{id}/credentials".to_owned(),
-            other => other.to_owned(),
-        };
-        assert!(
-            logged.insert((method.clone(), route.clone())),
-            "{method} {route} の行が 2 行以上ある"
-        );
+        logged.push((method.clone(), route.clone()));
     }
-    assert_eq!(logged, called, "呼んだ口と記録の行が合わない");
+    let mut expected: Vec<(String, String)> = called
+        .iter()
+        .map(|(method, path)| (method.clone(), log_name(method, path)))
+        .collect();
+    logged.sort();
+    expected.sort();
+    assert_eq!(logged, expected, "呼んだ口と記録の行が合わない");
     assert_eq!(rows.len(), called.len());
 }
 

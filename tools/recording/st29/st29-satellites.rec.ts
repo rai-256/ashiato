@@ -51,7 +51,7 @@ async function readWith(page: Page, value: string): Promise<number> {
 
 /** 衛星 5 つ（最初の 2 つ + 読書ログ・睡眠・散歩）に積む。読書ログの資格情報 2 本の値を返す（e2e の `seed` の写し）。 */
 async function seed(page: Page): Promise<Record<string, string>> {
-  const before = (await must(page, "GET", "/api/satellites")) as Sat[];
+  const before = ((await must(page, "GET", "/api/satellites")) as { satellites: Sat[] }).satellites;
   for (const s of before.filter((x) => x.removed_at === null)) {
     if (s.builtin) {
       for (const c of s.credentials) await must(page, "DELETE", `/api/satellites/${s.id}/credentials/${c.id}`);
