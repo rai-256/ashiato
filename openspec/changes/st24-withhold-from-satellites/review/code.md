@@ -134,3 +134,61 @@ M1〜M8 は作業ツリーで 1 つずつ壊し、試験の後に `git checkout`
 指摘なし
 
 範囲外: なし
+
+## /code-review（688a759..0524ad3）
+
+見た: Claude Code の組み込みの `/code-review`（9 件）。写しは scripts/code_review_record.py
+
+## R6. Releasing a stay can leave the stay still withheld, but the screen shows it as released. useMarkControl calls onChange(false) whenever the response is ok and never looks at `released`. The server returns released=0 when release_stay keeps the stay under another active span by moving it to 'user:span'. Fix: when the release count is 0, re-read the stay (or the day) and show what the server returns, the same way useRecordMarks already calls refresh().
+- 成果物: web/src/MarkControl.tsx:29
+- 根拠: Stay S is 'user:span' because it overlaps an absorbed stay's span. The user withholds S, so it becomes 'user' and gets its own span, then releases it. release_stay cuts only S's own span. The older span still covers S, so the server responds {released:0} and S keeps withheld_by='user:span'. The row-withheld tag disappears and the button reads 'withhold', but S is still withheld on the server.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R7. Folded rows show a mark from any row in the group, but withhold and release act only on the representative id. Both FETCH_SQL (min over PARTITION BY content_hash) and fold_visits (same url and time from two PCs) merge marks across the folded rows. A duplicate visit or same-hash row from another PC therefore keeps no mark while the UI shows it withheld. A duplicate that carries a mark cannot be released at all. Fix: withhold and release every member of the folded group, or return the member ids so the UI can mark all of them.
+- 成果物: crates/server/src/day_records.rs:511
+- 根拠: The same visit arrives from PC-A and PC-B as two rows with different content_hash. The day view shows one record, and the user presses 'withhold', which marks only PC-A's id. PC-B's row has withheld_at NULL and is still exposed to satellites. In the reverse case, PC-B's row is 'user' and PC-A's has no mark. Release on PC-A returns 0, the refresh still shows the record withheld, and every later release returns 0, so the user cannot clear it.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R8. After the user withholds or releases a stay, the open stay's record list keeps showing its old marks. onWithheld only updates withheldNow for the row and never re-reads the time-ordered records. On the server, spread_to_span/free_locations have changed the located records in the stay to or from 'user:span'. Fix: call refreshRecords() (or reset useRecordMarks) after a stay mark change succeeds.
+- 成果物: web/src/DayView.tsx:737
+- 根拠: The user opens a stay that contains a located archive item and presses the stay's 'withhold'. The server marks the item 'user:span', but the item still shows the plain 'withhold' button with no tag. Pressing it silently turns the item's mark into 'user'. When the user later releases the stay, items that were freed still show the 'withheld by stay' text until the page is reloaded.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R9. A location record can stay 'user:span' with no way to release it. free_locations rebuilds LocationScope from the user's current criteria at release time, while the marks were placed under the criteria in force at withhold time. Fix: free 'user:span' rows by the span_id recorded in withhold_ledger rather than recomputing the scope, or free every 'user:span' row in [start,end] that no other active span covers, whatever its source.
+- 成果物: crates/server/src/withhold.rs:374
+- 根拠: Stay S is withheld while criteria include source X, so X's location rows become 'user:span'. Criteria then change to drop X, and the user releases S. free_locations no longer includes X in points/intervals, so those rows keep 'user:span' with no active span. A single-record release returns 409 withheld_by_stay with an empty stays list, and the UI shows only the 'withheld by stay' text with no button.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R10. Locking is inconsistent between withhold and erase/purge. Withholding a stay takes the withhold lock and the stay row lock, then runs a multi-row UPDATE over location rows in arbitrary order. Erase/purge (deletion.rs erase_using_action, purge_using_span_scope) take only the stay lock and also run multi-row UPDATEs over the same location rows. Neither path serializes against the other, so row-level deadlocks between the two bulk UPDATEs are possible. Fix: take withhold::lock_user in erase/purge after the stay lock, as rebuild_day_in and restore now do.
+- 成果物: crates/server/src/withhold.rs:163
+- 根拠: One user withholds stay A while erasing or purging stay B, and the location scopes of A and B overlap (an interval source spanning both). The two transactions update the shared location rows in different orders. Postgres detects the deadlock and aborts one of them, and the user gets a 500.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R11. Mark overrides on the screen can go stale. withheldNow (stays) and feelingNow (feelings, line 143) are never cleared when the day data or feelings are reloaded, and they take precedence over the server's withheld value. Fix: reset these maps when view/data or feelings reload (for example, key the state by reload generation).
+- 成果物: web/src/DayView.tsx:237
+- 根拠: The user withholds stay S, so withheldNow[S] becomes true. Later, a restore or purge triggers reload(), or a release elsewhere frees S on the server. The day list re-reads S with withheld=false, but the row still shows the withheld tag because the override wins.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R12. The ledger can record the wrong span for released rows. release_stay calls free_locations once per cut span with the same [start,end]. The first call frees every row and logs it under the first span. Later calls do nothing, and the stay and absorbed rows are also logged under `first` only. Fix: call free_locations once, and record the actual covering span per row (or the list of cut spans).
+- 成果物: crates/server/src/withhold.rs:460
+- 根拠: A 'user:span' stay overlaps two active spans, P1 from stay A and P2 from stay B. Releasing it cuts both spans, but every freed location row is logged with span_id=P1, including rows that only P2 covered. The audit trail then attributes the release to the wrong span.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R13. core.event_folded gains withheld_at but not withheld_by, so the folded view cannot tell a 'user' mark from a 'user:span' mark. The Rust read path (FETCH_SQL) does expose withheld_by. Fix: add min(withheld_by) AS withheld_by after withheld_at so the folded view matches day_records.
+- 成果物: migrations/202612030900_withhold_mark.sql:137
+- 根拠: A satellite or reader built on event_folded needs to show whether a record was withheld by itself or by a stay (D32). It has to join back to core.event per row to find out, and the folded group may contain several rows with different marks.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R14. Each located ingest now evaluates is_located_arrival twice. settle_arrival and mark_ingested each call it, and each call runs current_criteria. mark_ingested also takes the per-user withhold advisory lock even when no span exists. Fix: compute `located` once in ingest_request and pass it to both, and skip mark_arrivals when the user has no active withhold_span.
+- 成果物: crates/server/src/stay_store.rs:1287
+- 根拠: During a bulk upload of c01-location points, every insert runs an extra criteria query plus an advisory lock. All of one user's ingest transactions serialize on the withhold lock even though nothing is withheld.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
