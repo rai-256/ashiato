@@ -1884,6 +1884,83 @@
         }
       }
     },
+    "/sources/{logical_source}/kind": {
+      "put": {
+        "tags": [
+          "kinds"
+        ],
+        "summary": "論理ソースの種類を選び直す。`c03-myactivity-` で始まる論理ソースだけ。\n`unclassified` へはパスワードなし、ほかへは画面のパスワードを入れ直す（照合は `web_session` の今の道）。",
+        "operationId": "source_kind_put",
+        "parameters": [
+          {
+            "name": "logical_source",
+            "in": "path",
+            "description": "論理ソース",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReassignRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReassignErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReassignErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReassignErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": ""
+          },
+          "429": {
+            "description": ""
+          },
+          "500": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/stays": {
       "get": {
         "tags": [],
@@ -5666,6 +5743,45 @@
           "dropped",
           "archive"
         ]
+      },
+      "ReassignError": {
+        "type": "string",
+        "description": "400 / 403 / 409 の本文の種別。",
+        "enum": [
+          "invalid_body",
+          "wrong_password",
+          "unknown_kind",
+          "not_reassignable"
+        ]
+      },
+      "ReassignErrorBody": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ReassignError"
+          }
+        }
+      },
+      "ReassignRequest": {
+        "type": "object",
+        "description": "選び直す求めの本文。`password` は `unclassified` 以外へ選び直すときだけ要る。",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
       },
       "RebuildRequest": {
         "type": "object",

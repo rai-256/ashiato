@@ -260,6 +260,9 @@ mod sources_tests;
 /// マイアクティビティの製品名で種類を入れる（ST38 / design D3）。
 #[cfg(test)]
 mod st38_myactivity_tests;
+/// 種類を選び直す口（ST38 / design D13・D14・D19・D20）。
+#[cfg(test)]
+mod st38_reassign_tests;
 /// 種類の登録簿・論理ソースの種類・欄の表・最初の承認の移行（ST38 / design D1〜D6・D20）。
 #[cfg(test)]
 mod st38_registry_tests;
@@ -4614,6 +4617,10 @@ fn api_router(app: App) -> Router {
         )
         .route("/kinds", get(kinds::kinds_get))
         .route(
+            "/sources/{logical_source}/kind",
+            put(kinds::source_kind_put),
+        )
+        .route(
             "/satellites/{id}",
             delete(satellite_admin::satellites_delete),
         )
@@ -5032,6 +5039,7 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         web_session::collector_token_post,
         web_session::web_password_post,
         kinds::kinds_get,
+        kinds::source_kind_put,
         satellite_admin::satellites_get,
         satellite_admin::satellites_post,
         satellite_admin::satellites_delete,
@@ -5157,6 +5165,9 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         kinds::KindOut,
         kinds::KindSource,
         kinds::KindField,
+        kinds::ReassignRequest,
+        kinds::ReassignError,
+        kinds::ReassignErrorBody,
         satellite_admin::SatelliteOut,
         satellite_admin::CredentialOut,
         satellite_admin::IssueRequest,
