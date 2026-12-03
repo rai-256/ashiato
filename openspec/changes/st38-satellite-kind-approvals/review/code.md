@@ -75,6 +75,7 @@
 - 提案: 2 行を lint に合わせて直す（空のパターンを使わない形にする。`res.json()` の値は `unknown` で受ける）。11.1 の全体の検証に `npm run lint` を足すことも考える
 - 処置: fixed 9.1
 - 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
+- 判定: ADDRESSED（re-review 3 @2deca8ceb45d50ee3ca5e2df3c31ae064f04ad13）
 
 ## R2. 宣言の行の「外した」「見送った」印を消す UPDATE を断る門を、どの検査も守っていない
 - 成果物: `migrations/202612031200_satellite_kinds.sql`（`core.satellite_declaration_guard`）/ `tools/check-immutable.d/202612031400_st38-satellite-approvals.sh`
@@ -89,6 +90,7 @@
 - 処置: fixed 8.1
 - 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
 - 判定: ADDRESSED（re-review 2 @0f6fa0fdacaa0ee10d9ca9d4654a75c376024be0）
+- 判定: ADDRESSED（re-review 3 @2deca8ceb45d50ee3ca5e2df3c31ae064f04ad13）
 
 ## R3. 種類の行（`core.data_kind`）は 17 行とも利用者識別子が NULL。spec の「種類の行に利用者識別子を持たせる」と食い違う
 - 成果物: `migrations/202612031200_satellite_kinds.sql:11,15-33` / `crates/server/src/st38_pending_tests.rs:376-384`
@@ -104,6 +106,7 @@
 - 処置: fixed D23 仮
 - 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
 - 判定: ADDRESSED（re-review 2 @0f6fa0fdacaa0ee10d9ca9d4654a75c376024be0）
+- 判定: ADDRESSED（re-review 3 @2deca8ceb45d50ee3ca5e2df3c31ae064f04ad13）
 
 ## R4. マイアクティビティの製品名の一覧（Q5・D3）が試験で固定されておらず、2 か所の一覧のずれも見ていない
 - 成果物: `crates/server/src/archive/worker.rs:1120`（`SEARCH_WATCH_PRODUCTS`）/ `migrations/202612031200_satellite_kinds.sql:107`（`IN ('YouTube', '検索', 'Search', 'Google 検索', 'Chrome')`）/ `st38_myactivity_tests.rs:58-63` / `st38_registry_tests.rs:345-346`
@@ -120,6 +123,7 @@
 - 処置: fixed 2.1
 - 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
 - 判定: ADDRESSED（re-review 2 @0f6fa0fdacaa0ee10d9ca9d4654a75c376024be0）
+- 判定: ADDRESSED（re-review 3 @2deca8ceb45d50ee3ca5e2df3c31ae064f04ad13）
 
 ## R5. 「パスワードを HTTP ヘッダーに出さない」は、どの試験も応答の見出しを見ていない
 - 成果物: `crates/server/src/st38_reassign_tests.rs:332-379` / `st38_approve_tests.rs` / `st38_issue_tests.rs`
@@ -186,6 +190,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 10.1
 - 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
+- 判定: ADDRESSED（re-review 3 @2deca8ceb45d50ee3ca5e2df3c31ae064f04ad13）
 
 ## R8. Removing a satellite that has pending declarations leaves the pending band ("衛星の承認待ち N") at the top of the page showing the old count. On the server, `satellites_delete` withdraws the declarations, but `remove` (and `run`) never calls `notifyApprovalsChanged()`. ApprovalBand only refreshes on `hashchange` and `APPROVALS_CHANGED`. Fix: call `notifyApprovalsChanged()` after a successful `removeSatellite`, or simply after every successful `run`.
 - 成果物: web/src/SatellitesPanel.tsx:130
@@ -194,6 +199,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 9.1
 - 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
+- 判定: ADDRESSED（re-review 3 @2deca8ceb45d50ee3ca5e2df3c31ae064f04ad13）
 
 ## R9. The export view is defined with `SELECT s.*`, so its column list is fixed when the view is created. Later columns added to `core.source` will not appear in the view, and `ALTER`/`DROP COLUMN` on `core.source` will be blocked by the view dependency. This already forced a change to the down order in `check-immutable.sh`. Fix: list the columns explicitly, and document that migrations adding columns to `core.source` must recreate the view (for example with a comment or a check).
 - 成果物: migrations/202612031300_source_export_view.sql:4
@@ -210,6 +216,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: rejected: spec が許す形で、直すと spec から外れる。`openspec/changes/st38-satellite-kind-approvals/specs/satellite-platform/spec.md:7` は「宣言が名指しできる種類を本体の種類（`unclassified` を除く）に限り」と書き、欄だけの種類を書く宣言から外す文は無い（`grep -n "field_only\|欄だけ" specs/satellite-platform/spec.md` は 0 件）。欄だけの種類が論理ソースの種類になれない（data-sensitivity spec.md:173）のは選び直しの口の話で、`kinds.rs` の `AND NOT field_only` が持つ。ST38 では衛星が書く口がまだ無く（`docs/handoff/ST39.md` の ST38 の節「記録を書く口も無い」）、どの種類の書く承認も今は何も許さないので、`photo-location` の書く宣言だけが意味を持たないのではない。書き込みの口を作る ST39 が、欄だけの種類の書く承認が何を許すかを決めるか断るかを選べるよう、`docs/handoff/ST39.md` の ST38 の節に申し送りを足した
 - 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
+- 判定: ADDRESSED（re-review 3 @2deca8ceb45d50ee3ca5e2df3c31ae064f04ad13）
 
 ## R11. `parse` rejects unknown top-level keys, extra keys in write items, and more than 64 items with `invalid_body`. The published contract (`DeclarationBody`/`DeclaredWrite` in docs/satellite-api/v1/openapi.json) states neither `additionalProperties: false` nor any item limit. Fix: put `#[serde(deny_unknown_fields)]` and a maximum item count into the schema so the contract matches the behaviour, or loosen `parse`.
 - 成果物: crates/server/src/approvals.rs:95
@@ -218,6 +225,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 5.1
 - 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
+- 判定: ADDRESSED（re-review 3 @2deca8ceb45d50ee3ca5e2df3c31ae064f04ad13）
 
 ## R12. On `Authn::LookupFailed`, `gate_web_session` returns 500 without writing an access-log entry. The new routes (approve, revoke, dismiss, issue, reassign) are excluded from the access_log middleware, so these 500s leave no record at all. That contradicts the handler comment "どの断りも行を 1 つ残す". Fix: write a forbidden/500 entry before returning on LookupFailed (as best effort).
 - 成果物: crates/server/src/web_session.rs:1107
@@ -226,6 +234,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 6.1
 - 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
+- 判定: ADDRESSED（re-review 3 @2deca8ceb45d50ee3ca5e2df3c31ae064f04ad13）
 
 ## R13. `check_given_password` drops the check permit (`.0`) and the secrets snapshot as soon as the password check returns. A web password change can then complete between the check and the approval commit, so an approval made with the old password still commits. Issue and reassign have the same gap. Fix: as `collector_*` does (R14), hold the permit until the commit (use `check_given_password_with_current_secrets` and keep `_permit` alive).
 - 成果物: crates/server/src/approvals.rs:572
@@ -234,6 +243,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 6.1
 - 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
+- 判定: ADDRESSED（re-review 3 @2deca8ceb45d50ee3ca5e2df3c31ae064f04ad13）
 
 ## R14. `refresh` does not cancel earlier calls to `listSatellites()`, so whichever response arrives last wins. Firing `hashchange` and `APPROVALS_CHANGED` back to back can leave an older pending count on screen. Fix: number the requests and ignore responses from older ones.
 - 成果物: web/src/ApprovalBand.tsx:21
@@ -242,6 +252,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 9.1
 - 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
+- 判定: ADDRESSED（re-review 3 @2deca8ceb45d50ee3ca5e2df3c31ae064f04ad13）
 
 ## settle_review（re-review 1 @b5e7d0f）: 処置の直しが新しく壊したもの
 
@@ -251,6 +262,7 @@
 - kind: technical
 - 処置: fixed 8.1
 - 判定: ADDRESSED（re-review 2 @0f6fa0fdacaa0ee10d9ca9d4654a75c376024be0）
+- 判定: ADDRESSED（re-review 3 @2deca8ceb45d50ee3ca5e2df3c31ae064f04ad13）
 
 ## final review（1ec94ed..9b4a1f7）
 
@@ -262,6 +274,7 @@
 - kind: technical
 - 提案: `momentLabel(r.issuedAt)` にし、e2e で `\d{2}:\d{2}` まで見る
 - 処置: fixed 10.1
+- 判定: ADDRESSED（re-review 3 @2deca8ceb45d50ee3ca5e2df3c31ae064f04ad13）
 
 ## R17. 書き出しの説明書が、種類の表の `user_id` を「最初からある種類は空」と書いたまま（R3 の直しが届いていない）
 - 成果物: crates/server/src/export.rs:478
@@ -269,6 +282,7 @@
 - kind: technical
 - 提案: 「利用者の識別子（最初からある種類も今の利用者の値）」のように実際の値に合わせる
 - 処置: fixed 8.1
+- 判定: ADDRESSED（re-review 3 @2deca8ceb45d50ee3ca5e2df3c31ae064f04ad13）
 
 ## R18. 計画からのずれ: 2 つ目の移行と、共有の台本・ST29 の台本・既存の試験への手書きの戻しが、design / tasks に記録されていない
 - 成果物: openspec/changes/st38-satellite-kind-approvals/design.md
@@ -276,6 +290,7 @@
 - kind: technical
 - 提案: design に D を 1 つ足して経緯と規則を記録する。Story をまたぐ規則なら ADR。可能なら `check-migrations.sh` で、`core.source` を ALTER する版が `source_export` を作り直さなければ落とす
 - 処置: fixed D24
+- 判定: ADDRESSED（re-review 3 @2deca8ceb45d50ee3ca5e2df3c31ae064f04ad13）
 
 ## R19. ST29 の書き換え禁止の台本で、付与の当て直しの失敗が `|| true` で黙って捨てられる
 - 成果物: tools/check-immutable.d/202610241210_st29-satellite-credentials.sh:76
@@ -283,6 +298,7 @@
 - kind: technical
 - 提案: 前後の行と同じく失敗を NG にする
 - 処置: fixed 8.1
+- 判定: ADDRESSED（re-review 3 @2deca8ceb45d50ee3ca5e2df3c31ae064f04ad13）
 
 ## R20. 公開した衛星向けの契約の `KindState` の説明に、型に無い「書くときの分類」が載っている
 - 成果物: crates/server/src/approvals.rs:43
@@ -290,6 +306,7 @@
 - kind: technical
 - 提案: 説明を型に合わせて直し、契約（openapi.json・README）を作り直す
 - 処置: fixed 5.1
+- 判定: ADDRESSED（re-review 3 @2deca8ceb45d50ee3ca5e2df3c31ae064f04ad13）
 
 ## R21. 断りの細部が spec の断りの形・順からずれている
 - 成果物: crates/server/src/satellite_admin.rs
@@ -297,6 +314,7 @@
 - kind: technical
 - 提案: (a) は `invalid_body` にそろえる。(b)(c) は spec の該当の Scenario と突き合わせ、合わせるか spec に沿う理由を処置に書く
 - 処置: fixed 6.1 —— (a)(c) は直した。(b) は変えない: spec data-sensitivity の取り消しの SHALL（`specs/data-sensitivity/spec.md:256`「次の求めからその承認を無いものとして扱う」・`:258`「成功も失敗も読み出しの記録に 1 行残し」）は、生きた承認が無いときの断りを決めておらず、求めの後に承認が無い（求めの結果どおり）ので `ok` は偽でない。DELETE を冪等にしておくと、画面の二重押しや再送で失敗の理由が出ない。断りを足すと spec に無い断りの形を作ることになる（詳しくは report）
+- 判定: ADDRESSED（re-review 3 @2deca8ceb45d50ee3ca5e2df3c31ae064f04ad13）
 
 ## R22. 試験の穴（実害は今のところ無い）
 - 成果物: crates/server/src/st38_registry_tests.rs:254
@@ -304,6 +322,7 @@
 - kind: technical
 - 提案: (a) 403 の試験を足す。(b) SQLSTATE まで見る。(c)(d) assert を Scenario の観測に合わせる
 - 処置: fixed 7.1
+- 判定: ADDRESSED（re-review 3 @2deca8ceb45d50ee3ca5e2df3c31ae064f04ad13）
 
 ## R23. 画面の細部: 使われない文言・送信中の二重操作・読めなかったときの帯
 - 成果物: web/src/SatelliteApprovals.tsx
@@ -311,6 +330,7 @@
 - kind: technical
 - 提案: (a) 消す。(b) 送信中は小節の操作を止める。(c) 読めなかったときは前の件数を保つか、読めないことを出す
 - 処置: fixed 9.1
+- 判定: ADDRESSED（re-review 3 @2deca8ceb45d50ee3ca5e2df3c31ae064f04ad13）
 
 ## R24. 細かいもの（doc の付き先・不要な allow・premises の食い違い・最初の承認の JOIN）
 - 成果物: crates/server/src/lib.rs:37
@@ -318,3 +338,16 @@
 - kind: technical
 - 提案: (a)(b)(c) は直す。(d) は組み込みの衛星の行が無いときに落とすか、無い前提を注釈に書く
 - 処置: fixed 1.1
+- 判定: ADDRESSED（re-review 3 @2deca8ceb45d50ee3ca5e2df3c31ae064f04ad13）
+
+## settle_review（re-review 3 @2deca8c）: 処置の直しが新しく壊したもの
+
+## R25. `#[allow(dead_code)]` を消した跡で、check_given_password の doc が `///` の空行をはさんで 2 段に分かれる。見た目だけで、動作には影響しない。
+- 成果物: crates/server/src/web_session.rs
+- 根拠: crates/server/src/web_session.rs:749-756（re-review 3 の New Breakage。Minor）
+- kind: technical
+
+## R26. source_column_alters の正規表現は、列の型の無い `ADD …` を拾いにくい。正規表現の検査としては十分で、今ある self-test 5 本は通る。
+- 成果物: tools/check-migrations.sh
+- 根拠: tools/check-migrations.sh:1335-1340（re-review 3 の New Breakage。Minor）
+- kind: technical
