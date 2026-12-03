@@ -138,3 +138,25 @@
   - 断る順の組み合わせ（違うパスワードと知らない種類を同時に送る形）
   - 承認の門の DELETE と取り消しの印の部分を壊すこと（台本が直接撃つので省いた）
   - e2e の揺れ（`--repeat-each`）
+
+## security review（1ec94ed..5bd573a）
+
+見た経路:
+- 画面 → `GET /kinds` → `satellite_admin::web_session_only`（`kinds.rs:107`）→ 種類・論理ソースの表示名・欄の表を返す（4）
+- 画面 → `PUT /sources/{logical_source}/kind` → `web_session::gate_json_web_session`（`kinds.rs:186`）→ `unclassified` 以外は `check_given_password` → `c03-myactivity-` で始まる行だけ UPDATE（bind）（4）
+- 画面 → `POST /satellites/{id}/approvals` → `gate_json_web_session` → パスワード照合 → 宣言のある種類だけ INSERT（`approvals.rs:546-616`）（4）
+- 画面 → `DELETE …/approvals/{kind}/{direction}`・`POST …/declarations/{kind}/{direction}/dismiss` → `gate_web_session` → 締める向きの UPDATE だけ（`approvals.rs:620-760`）（4）
+- 画面 → `POST /satellites/{id}/credentials` → `gate_json_web_session` → パスワード照合 → 発行（`satellite_admin.rs:459-540`）（4）
+- 衛星 → `PUT/GET /satellite/v1/declaration` → `caller_satellite`（`decided` が `Caller::Satellite` のときだけ。`satellite_api.rs:280`）→ `approvals::parse`（項目 64 まで・鍵は `read`/`write` だけ）→ 自分の `satellite` の行だけ置き換え・読む（4）
+- 衛星の宣言 → 承認の表には書かない（宣言は承認待ちになるだけ。`approvals.rs:170-245` は `satellite_approval` を取り消す UPDATE しか持たない）（4）
+- 書庫 → `ensure_myactivity_source` → 製品名は bind で比べるだけ、知らない製品は `unclassified`（`archive/worker.rs:1124-1143`）（3）
+- 書き出し → 新しい 4 表と `source_export` の view。記録の中身の列は無く、`initial_approval_applied` は除外（`export.rs:465-720`）（2）
+- 画面の新しい部品（`SatelliteApprovals.tsx`・`KindReassign.tsx`・`WebPasswordChangePanel.tsx`）→ パスワードは state だけで、`localStorage`・`console`・`innerHTML` へ渡す行は差分に無い（2）
+
+安全の決め手: 新しい画面の口 8 つはどれも、handler の先頭で `Caller::WebSession` だけを通す前段（`web_session_only` か `gate_web_session` / `gate_json_web_session`）を通り、衛星の宣言の口は `Caller::Satellite` の自分の番号しか使わない —— 確かさ 4。
+一時の試験を `st38_approve_tests.rs` の末尾に足して `scripts/quiet-run secprobe -- cargo test -p ashiato-server zz_secprobe -- --nocapture` で走らせた（rc=0。走らせた後に `git checkout` で戻した）。
+`/kinds`・選び直し（パスワードあり・`unclassified`）・承認・取り消し・見送る・発行・`GET /satellites` の 8 つを、認証なし / ありもしない資格情報 → 401、API の合言葉 / 衛星の資格情報 → 403（32 通りすべて）。そのあとも生きた承認は 1 件、資格情報は 1 件のまま変わっていない。
+`/satellite/v1/declaration` の PUT・GET は、認証なし → 401、画面のログイン / API の合言葉 → 403。衛星が `health` を宣言しても状態は `pending` で、承認は生まれない。衛星を外した後は同じ資格情報で 401、生きた承認は 0 件。
+見ていない範囲: 画面の口の CSRF（Cookie の SameSite と Origin の検査は ST38 より前からの仕組みで、新しい口もそれに乗る。差分の中では辿っていない）。本物の Google Takeout の製品名（12.1）
+
+指摘なし
