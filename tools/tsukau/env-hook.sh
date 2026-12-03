@@ -1722,7 +1722,7 @@ real_check_android() {
     "$HOOK_DIR/phone.sh" shot "$out" >/dev/null && [ -s "$out/screen.png" ] && [ "$(head -c 4 "$out/screen.png" | tail -c 3)" = PNG ] || { ng "回 $n: phone.sh shot が PNG を置かない"; rc=1; }
     # 起動の直後は権限の確認（通知・位置など）が前に出る。席と同じく ui で「許可しない」の場所を探して押し、収集アプリの画面が出るまで繰り返す
     out=no
-    for i in 1 2 3 4 5 6 7 8; do
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
       xml="$("$HOOK_DIR/phone.sh" ui 2>"$work/ui.err")" || { echo "ui が落ちた（試し $i）: $(cat "$work/ui.err")" >&2; sleep 3; continue; }  # timing-ok: 画面が落ち着くまでの待ち
       if grep -q "package=\"$PHONE_PACKAGE\"" <<<"$xml"; then out=yes; break; fi
       xy="$(python3 -c '
@@ -1731,7 +1731,12 @@ x=sys.stdin.read()
 for m in re.finditer(r"<node [^>]*?text=\"(Don.t allow|許可しない)\"[^>]*?bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", x):
     a=list(map(int,m.groups()[1:])); print((a[0]+a[2])//2,(a[1]+a[3])//2); break
 ' <<<"$xml")"
-      [ -n "$xy" ] || { echo "「許可しない」が無い（試し $i）: $(grep -o 'text="[^"]*"' <<<"$xml" | head -n 8 | tr '\n' ' ')" >&2; break; }
+      if [ -z "$xy" ]; then  # 権限の確認でない前の画面（Health Connect の案内など）は、戻して収集アプリを前に出し直す
+        echo "「許可しない」が無い（試し $i）: $(grep -o 'text="[^"]\+"' <<<"$xml" | head -n 3 | tr '\n' ' ')" >&2
+        "$HOOK_DIR/phone.sh" shell 'input keyevent KEYCODE_BACK' >/dev/null; sleep 1  # timing-ok: 画面が替わるまでの待ち
+        "$HOOK_DIR/phone.sh" shell "am start -n $PHONE_PACKAGE/$PHONE_PACKAGE.MainActivity" >/dev/null; sleep 2  # timing-ok: 画面が替わるまでの待ち
+        continue
+      fi
       "$HOOK_DIR/phone.sh" shell "input tap $xy" >/dev/null; sleep 2  # timing-ok: 画面が替わるまでの待ち
     done
     [ "$out" = yes ] || { ng "回 $n: phone.sh ui に収集アプリのパッケージ名が出ない"; rc=1; }
