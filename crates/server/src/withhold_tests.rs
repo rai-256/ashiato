@@ -425,6 +425,187 @@ async fn st24_migration_views_read_the_parent_mark() {
     assert!(folded.is_some());
 }
 
+// ================================================================ Task 6: 履歴・畳んだ形・文字起こし・写真の原本の印
+
+async fn set_mark(pool: &PgPool, id: Uuid) {
+    sqlx::query("UPDATE core.event SET withheld_at = now(), withheld_by = 'user' WHERE id = $1")
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+type MaybeTime = Option<chrono::DateTime<chrono::Utc>>;
+
+// Scenario: 履歴は親の出さない印に従う
+#[tokio::test]
+async fn st24_view_history_follows_the_parent_mark() {
+    let pool = testdb::pool().await;
+    let id = put_event(&pool, "c02-window", "collected", 1).await;
+    sqlx::query(&format!(
+        "INSERT INTO core.event_version
+           (event_id, user_id, logical_source, version_no, event_time, content_hash, raw, payload,
+            collector_version, web_version, server_version, contract_version)
+         SELECT id, user_id, logical_source, 1, event_time, content_hash, raw, payload,
+                collector_version, web_version, server_version, contract_version
+           FROM core.event WHERE id = '{id}'"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let read = || async {
+        sqlx::query_as::<_, (MaybeTime, Option<String>)>(
+            "SELECT withheld_at, withheld_by FROM core.event_version_live WHERE event_id = $1",
+        )
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!(read().await, (None, None), "印の前は印なし");
+    set_mark(&pool, id).await;
+    let (at, by) = read().await;
+    assert!(at.is_some(), "親に印が付けば版も印あり");
+    assert_eq!(by.as_deref(), Some("user"));
+    // 版の行そのものには印の列を持たない（親の値を読むだけ）
+    let own: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM information_schema.columns
+          WHERE table_schema = 'core' AND table_name = 'event_version'
+            AND column_name LIKE 'withheld%'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(own, 0);
+}
+
+// Scenario: 畳んだ行のどれかに印があれば畳んだ形は印あり
+#[tokio::test]
+async fn st24_view_folded_is_marked_when_any_folded_row_is() {
+    let pool = testdb::pool().await;
+    let src = "c02-window".to_string();
+    let user = Uuid::new_v4();
+    let mk = |hash: &'static str| {
+        let (pool, src) = (pool.clone(), src.clone());
+        async move {
+            let id = Uuid::new_v4();
+            sqlx::query(
+                "INSERT INTO core.event
+                   (id, user_id, logical_source, device_id, origin, event_time,
+                    tz_offset_min, tz_id, schema_version, sensitivity, content_hash, raw, payload,
+                    external_id)
+                 VALUES ($1, $2, $3, 'test', 'collected', '2026-10-01T00:00:00Z',
+                         540, 'Asia/Tokyo', 1, 1, $4, '{\"v\":1}', '{\"v\":1}'::jsonb, $1::text)",
+            )
+            .bind(id)
+            .bind(user)
+            .bind(&src)
+            .bind(hash)
+            .execute(&pool)
+            .await
+            .unwrap();
+            id
+        }
+    };
+    let a = mk("same").await;
+    let _b = mk("same").await;
+    let read = || async {
+        sqlx::query_as::<_, (i64, MaybeTime)>(
+            "SELECT folded_rows, withheld_at FROM core.event_folded
+              WHERE user_id = $1 AND logical_source = $2",
+        )
+        .bind(user)
+        .bind(&src)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!(read().await, (2, None), "印の前は印なし");
+    set_mark(&pool, a).await;
+    let (n, at) = read().await;
+    assert_eq!(n, 2, "畳んだ行は 1 件のまま");
+    assert!(at.is_some(), "片方に印があれば畳んだ形は印あり");
+}
+
+// Scenario: 印のある記録の文字起こしは印ありで読まれる
+#[tokio::test]
+async fn st24_view_text_extraction_reads_the_parent_mark() {
+    let pool = testdb::pool().await;
+    let id = put_event(&pool, "c01-screenshot", "collected", 1).await;
+    let tid = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO core.text_extraction (id,user_id,event_id,engine,engine_version,extracted_at,text)
+         SELECT $1, user_id, id, 'ocr', '1.0', now(), 'こんにちは' FROM core.event WHERE id = $2",
+    )
+    .bind(tid)
+    .bind(id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let read = || async {
+        sqlx::query_as::<_, (MaybeTime, Option<String>)>(
+            "SELECT withheld_at, withheld_by FROM core.text_extraction_withheld WHERE id = $1",
+        )
+        .bind(tid)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!(read().await, (None, None), "印の前は印なし");
+    set_mark(&pool, id).await;
+    let (at, by) = read().await;
+    assert!(at.is_some());
+    assert_eq!(by.as_deref(), Some("user"));
+}
+
+// Scenario: 同じ原本を指す 2 件の一方に印があれば原本は印あり
+#[tokio::test]
+async fn st24_view_media_original_is_marked_when_either_record_is() {
+    let pool = testdb::pool().await;
+    let user = Uuid::new_v4();
+    let sha = format!("st24sha{}", Uuid::new_v4().simple());
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO core.event
+               (id, user_id, logical_source, device_id, origin, event_time,
+                tz_offset_min, tz_id, schema_version, sensitivity, content_hash, raw, payload)
+             VALUES ($1, $2, 'c01-image', 'test', 'collected', '2026-10-01T00:00:00Z',
+                     540, 'Asia/Tokyo', 1, 1, $1::text, '{}', jsonb_build_object('sha256', $3::text))",
+        )
+        .bind(id)
+        .bind(user)
+        .bind(&sha)
+        .execute(&pool)
+        .await
+        .unwrap();
+        ids.push(id);
+    }
+    sqlx::query(
+        "INSERT INTO core.media_original (user_id, sha256, logical_source, size_bytes)
+         VALUES ($1, $2, 'c01-image', 10)",
+    )
+    .bind(user)
+    .bind(&sha)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let read = || async {
+        sqlx::query_scalar::<_, MaybeTime>(
+            "SELECT withheld_at FROM core.media_original_withheld WHERE user_id = $1 AND sha256 = $2",
+        )
+        .bind(user)
+        .bind(&sha)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    assert!(read().await.is_none(), "印の前は印なし");
+    set_mark(&pool, ids[0]).await;
+    assert!(read().await.is_some(), "一方に印があれば原本は印あり");
+}
+
 // ================================================================ Task 2: 1 件の印の付け外しの API
 
 mod api {
