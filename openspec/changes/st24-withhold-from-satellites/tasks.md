@@ -125,7 +125,7 @@
 
 ## Task 10: 全体の確かめ
 
-- [ ] 10.1 この change の全 Scenario に印があること、サーバの全試験・lint が通ることを確かめる。
+- [x] 10.1 この change の全 Scenario に印があること、サーバの全試験・lint が通ることを確かめる。
   検証: `python3 scripts/check_scenarios.py . st24-withhold-from-satellites` rc=0 /
   `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server && test "$(cargo test -p ashiato-server st24_ -- --list 2>/dev/null | grep -c ": test$")" -ge 69'` rc=0 /
   `scripts/quiet-run clippy -- cargo clippy -p ashiato-server --all-targets -- -D warnings` rc=0 / `tools/check-migrations.sh` rc=0
