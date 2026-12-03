@@ -1903,13 +1903,11 @@ mod lock {
     use uuid::Uuid;
 
     async fn set_mark(pool: &PgPool, id: Uuid) -> sqlx::Result<()> {
-        sqlx::query(
-            "UPDATE core.event SET withheld_at = now(), withheld_by = 'user' WHERE id = $1",
-        )
-        .bind(id)
-        .execute(pool)
-        .await
-        .map(|_| ())
+        sqlx::query("UPDATE core.event SET withheld_at = now(), withheld_by = 'user' WHERE id = $1")
+            .bind(id)
+            .execute(pool)
+            .await
+            .map(|_| ())
     }
 
     async fn clear_mark(pool: &PgPool, id: Uuid) -> sqlx::Result<()> {
@@ -2023,10 +2021,18 @@ mod lock {
         assert!(before.iter().all(|(at, by)| at.is_some() && by.is_some()));
 
         scene_erase(&pool, stay).await;
-        assert_eq!(marked_with_time(&pool, &ids).await, before, "消して印が変わった");
+        assert_eq!(
+            marked_with_time(&pool, &ids).await,
+            before,
+            "消して印が変わった"
+        );
 
         deletion::restore(&pool, &[stay], None).await.unwrap();
-        assert_eq!(marked_with_time(&pool, &ids).await, before, "戻して印が変わった");
+        assert_eq!(
+            marked_with_time(&pool, &ids).await,
+            before,
+            "戻して印が変わった"
+        );
         let live: i64 =
             sqlx::query_scalar("SELECT count(*) FROM core.event_live WHERE id = ANY($1)")
                 .bind(&ids)
@@ -2050,17 +2056,212 @@ mod lock {
         scene_erase(&pool, stay).await;
         purge_now(&pool, stay).await;
 
-        let raws: Vec<String> =
-            sqlx::query_scalar("SELECT raw FROM core.event WHERE id = ANY($1)")
-                .bind(&ids)
-                .fetch_all(&pool)
-                .await
-                .unwrap();
+        let raws: Vec<String> = sqlx::query_scalar("SELECT raw FROM core.event WHERE id = ANY($1)")
+            .bind(&ids)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
         assert!(raws.iter().all(String::is_empty), "本文が消えていない");
         assert_eq!(
             marked_with_time(&pool, &ids).await,
             before,
             "本文ごと消して印の列が変わった"
         );
+    }
+}
+
+// ================================================================ Task 7: 本人の読み出しと書き出し
+
+mod read {
+    use super::api::Ctx;
+    use crate::day_records::{read_day, DayRecord, Norm};
+    use crate::export_excluded_tests::World;
+    use crate::export_file_tests::{export_once, scan, text};
+    use crate::{stay_store, withhold};
+    use serde_json::{json, Value};
+    use uuid::Uuid;
+
+    fn far_future() -> chrono::DateTime<chrono::Utc> {
+        "2100-01-01T00:00:00Z".parse().unwrap()
+    }
+
+    fn foreground(at: &str) -> Value {
+        json!({"kind": "foreground", "at": at, "app_name": "Code", "process_name": "x.exe", "title": "題名"})
+    }
+
+    async fn put_window(w: &World, hhmm: &str) -> Uuid {
+        let at = w.at(hhmm);
+        let p = foreground(&at);
+        w.put("c02-window", &at, p.clone(), &p.to_string()).await
+    }
+
+    async fn records(w: &World) -> Vec<DayRecord> {
+        read_day(&w.pool, w.user, w.day, far_future())
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(Norm::is_listed)
+            .map(DayRecord::from)
+            .collect()
+    }
+
+    fn of(rs: &[DayRecord], id: Uuid) -> &DayRecord {
+        rs.iter()
+            .find(|r| r.id == id)
+            .unwrap_or_else(|| panic!("読み出しに無い: {id}"))
+    }
+
+    // Scenario: 印のある記録も 1 日の記録に出る
+    #[tokio::test]
+    async fn st24_read_marked_record_is_in_the_day_records() {
+        let w = World::new().await;
+        let marked = put_window(&w, "10:00").await;
+        let plain = put_window(&w, "10:05").await;
+        withhold::withhold(&w.pool, marked, None).await.unwrap();
+        let rs = records(&w).await;
+        assert!(of(&rs, marked).withheld);
+        assert_eq!(of(&rs, marked).withheld_by.as_deref(), Some("user"));
+        assert!(!of(&rs, plain).withheld);
+        assert_eq!(of(&rs, plain).withheld_by, None);
+        let json = serde_json::to_value(of(&rs, plain)).unwrap();
+        assert_eq!(json["withheld"], false);
+        assert_eq!(json["withheld_by"], Value::Null);
+    }
+
+    // Scenario: 印のある滞在も 1 日の並びに出る
+    #[tokio::test]
+    async fn st24_read_marked_stay_is_in_the_day_view() {
+        let w = World::new().await;
+        let marked = w.stay(&w.at("10:00"), &w.at("11:00")).await;
+        let plain = w.stay(&w.at("12:00"), &w.at("13:00")).await;
+        withhold::withhold(&w.pool, marked, None).await.unwrap();
+        let view = stay_store::day_view(&w.pool, w.user, w.day, far_future())
+            .await
+            .unwrap();
+        let stay = |id: Uuid| {
+            view.entries
+                .iter()
+                .find(|e| e.id == Some(id))
+                .unwrap_or_else(|| panic!("並びに無い: {id}"))
+        };
+        assert_eq!(stay(marked).kind, stay_store::EntryKind::Stay);
+        assert!(stay(marked).withheld);
+        assert_eq!(stay(marked).withheld_by.as_deref(), Some("user"));
+        assert!(!stay(plain).withheld);
+        assert_eq!(stay(plain).withheld_by, None);
+    }
+
+    // Scenario: 印のある気分も読み出しに出る
+    #[tokio::test]
+    async fn st24_read_marked_feeling_is_in_the_feelings() {
+        use crate::feelings_ingest_tests::{self as fi, write_day};
+        let c = Ctx::new().await;
+        let date = "2026-10-07";
+        let (marked, _) = write_day(
+            &c.app,
+            c.user,
+            date,
+            "2026-10-07T21:30:05+09:00",
+            fi::valence(1),
+            None,
+        )
+        .await;
+        c.withhold(marked).await;
+        let day = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").unwrap();
+        let res = crate::feelings::load_response(&c.pool, c.user, day, day, far_future())
+            .await
+            .unwrap();
+        let rec = res.days[0]
+            .day
+            .records
+            .iter()
+            .find(|r| r.id == marked)
+            .expect("印のある気分が読み出しに無い");
+        assert!(rec.withheld);
+        assert_eq!(rec.withheld_by.as_deref(), Some("user"));
+        let latest = res.days[0].day.latest.before.as_ref().expect("前の答え");
+        assert!(latest.withheld, "最新の答えにも印が出る");
+    }
+
+    // Scenario: 滞在の印で付いた記録は、読み出しで付き方が分かる
+    #[tokio::test]
+    async fn st24_read_stay_mark_is_told_from_a_single_mark() {
+        let w = World::new().await;
+        let stay = w.stay(&w.at("10:00"), &w.at("11:00")).await;
+        let single = put_window(&w, "10:40").await;
+        withhold::withhold(&w.pool, single, None).await.unwrap();
+        let at = w.at("10:30");
+        let raw = r#"{"title":"x","locationInfos":[{"name":"x"}]}"#;
+        let archive = w
+            .put(
+                "c03-youtube-watch",
+                &at,
+                serde_json::from_str(raw).unwrap(),
+                raw,
+            )
+            .await;
+        withhold::withhold(&w.pool, stay, None).await.unwrap();
+        let rs = records(&w).await;
+        assert_eq!(of(&rs, archive).withheld_by.as_deref(), Some("user:span"));
+        assert!(of(&rs, archive).withheld);
+        assert_eq!(of(&rs, single).withheld_by.as_deref(), Some("user"));
+        let detail = sqlx::query_scalar::<_, Option<String>>(
+            "SELECT withheld_by FROM core.event_live WHERE id = $1",
+        )
+        .bind(stay)
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+        assert_eq!(detail.as_deref(), Some("user"));
+    }
+
+    // Scenario: 印のある記録も書き出しに出て、印の列を持つ
+    #[tokio::test]
+    async fn st24_read_export_keeps_marked_records_with_the_mark_columns() {
+        let w = World::new().await;
+        let marked = put_window(&w, "10:00").await;
+        let plain = put_window(&w, "10:05").await;
+        withhold::withhold(&w.pool, marked, None).await.unwrap();
+        let (_dir, path) = export_once(&w.pool).await;
+        let row = |id: Uuid| scan(&path, "events.jsonl", &id.to_string()).remove(0);
+        let (m, p) = (row(marked), row(plain));
+        assert!(
+            m["withheld_at"].as_str().is_some_and(|s| !s.is_empty()),
+            "{m}"
+        );
+        assert_eq!(m["withheld_by"], "user");
+        assert_eq!(p["withheld_at"], Value::Null, "{p}");
+        assert_eq!(p["withheld_by"], Value::Null);
+    }
+
+    // Scenario: 印の台帳は書き出しに入らない
+    #[tokio::test]
+    async fn st24_read_export_leaves_out_the_ledger_and_the_spans() {
+        let w = World::new().await;
+        let stay = w.stay(&w.at("10:00"), &w.at("11:00")).await;
+        let id = put_window(&w, "10:30").await;
+        withhold::withhold(&w.pool, stay, None).await.unwrap();
+        withhold::release(&w.pool, stay, None).await.unwrap();
+        withhold::withhold(&w.pool, id, None).await.unwrap();
+        let (_dir, path) = export_once(&w.pool).await;
+        let manifest: Value = serde_json::from_str(&text(&path, "manifest.json")).unwrap();
+        for f in manifest["files"].as_array().unwrap() {
+            let name = f["name"].as_str().unwrap();
+            assert!(!name.contains("withhold"), "{name}");
+        }
+        let readme = text(&path, "README.txt");
+        let listed: Vec<&str> = manifest["not_included"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        for table in ["withhold_ledger", "withhold_span"] {
+            assert!(
+                listed.iter().any(|l| l.contains(table)),
+                "目録に無い: {table}"
+            );
+            assert!(readme.contains(table), "説明書に無い: {table}");
+        }
     }
 }

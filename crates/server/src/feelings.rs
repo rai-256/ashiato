@@ -369,6 +369,8 @@ pub struct Record {
     pub ingested_at: DateTime<Utc>,
     pub scales: Vec<ScaleOut>,
     pub note: Option<String>,
+    /// 出さない印の付き方（`user` / `user:span`。印が無ければ `None`。ST24 / D16）
+    pub withheld_by: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
@@ -390,6 +392,10 @@ pub struct FeelingOut {
     pub phase: Phase,
     /// 吸収された滞在に書いた記録のとき、元の滞在
     pub target_stay: Option<uuid::Uuid>,
+    /// 出さない印があるか（印で絞らない。ST24 / D9）
+    pub withheld: bool,
+    /// 印の付き方（`user` / `user:span`。印が無ければ null。ST24 / D16・D32）
+    pub withheld_by: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, utoipa::ToSchema)]
@@ -496,6 +502,8 @@ fn bucket(items: Vec<StayItem<'_>>) -> (Latest, Vec<FeelingOut>) {
                     ingested_at: r.ingested_at,
                     phase,
                     target_stay: orig,
+                    withheld: r.withheld_by.is_some(),
+                    withheld_by: r.withheld_by.clone(),
                 },
             )
         })
@@ -613,8 +621,15 @@ pub async fn load_response(
     use crate::stay_store::Mark;
     let (lo, _) = crate::stay_store::day_bounds(from);
     let (_, hi) = crate::stay_store::day_bounds(to);
-    let rows: Vec<(uuid::Uuid, DateTime<Utc>, DateTime<Utc>, serde_json::Value)> = sqlx::query_as(
-        "SELECT id, event_time, ingest_time, payload FROM core.event_live
+    type Row = (
+        uuid::Uuid,
+        DateTime<Utc>,
+        DateTime<Utc>,
+        serde_json::Value,
+        Option<String>,
+    );
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT id, event_time, ingest_time, payload, withheld_by FROM core.event_live
           WHERE user_id = $1 AND logical_source = $2 AND raw <> ''
             AND event_time >= $3 AND event_time < $4",
     )
@@ -640,7 +655,7 @@ pub async fn load_response(
     // 滞在の記録の紐づけ先をたどる。1 往復ごとに 1 ホップ進める
     let originals: Vec<uuid::Uuid> = rows
         .iter()
-        .filter_map(|(_, _, _, p)| stay_of(p).map(|(s, _)| s))
+        .filter_map(|(_, _, _, p, _)| stay_of(p).map(|(s, _)| s))
         .collect();
     let mut marks: HashMap<uuid::Uuid, Mark> = HashMap::new();
     let mut into: HashMap<uuid::Uuid, Option<uuid::Uuid>> = HashMap::new();
@@ -689,7 +704,7 @@ pub async fn load_response(
     let total = rows.len();
     let records: Vec<Record> = rows
         .into_iter()
-        .filter_map(|(id, event_time, ingested_at, p)| {
+        .filter_map(|(id, event_time, ingested_at, p, withheld_by)| {
             let written_at = p.get("written_at")?.as_str()?.to_string();
             let placement = match stay_of(&p) {
                 None => Placement::Day,
@@ -720,6 +735,7 @@ pub async fn load_response(
                 ingested_at,
                 scales,
                 note,
+                withheld_by,
             })
         })
         .collect();

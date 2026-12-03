@@ -3277,6 +3277,10 @@ pub struct StayDetail {
     start: chrono::DateTime<chrono::Utc>,
     end: chrono::DateTime<chrono::Utc>,
     counts: Vec<StayDetailCount>,
+    /// 滞在に出さない印があるか（印で絞らない。ST24 / D9）
+    withheld: bool,
+    /// 印の付き方（`user` / `user:span`。印が無ければ null。ST24 / D16）
+    withheld_by: Option<String>,
 }
 
 /// 1 日の並び（滞在・移動・記録なし）を時刻順に返す（design D8）。
@@ -3481,19 +3485,24 @@ pub async fn stays_detail_get(
 ) -> Result<Json<StayDetail>, (StatusCode, String)> {
     authorize(&app, &headers).await?;
     let user = q.user_id.unwrap_or_default();
-    let stay: Option<(chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)> =
-        sqlx::query_as(
-            "SELECT event_time, coalesce(core.try_timestamptz(payload->>'end'), event_time)
+    type StayRow = (
+        chrono::DateTime<chrono::Utc>,
+        chrono::DateTime<chrono::Utc>,
+        Option<String>,
+    );
+    let stay: Option<StayRow> = sqlx::query_as(
+        "SELECT event_time, coalesce(core.try_timestamptz(payload->>'end'), event_time),
+                    withheld_by
                FROM core.event_live
               WHERE id = $1 AND user_id = $2
                 AND logical_source = 's01-stay' AND origin = 'derived'",
-        )
-        .bind(q.stay_id)
-        .bind(user)
-        .fetch_optional(&app.pool)
-        .await
-        .map_err(|e| internal_at("stays.detail_stay", e))?;
-    let Some((start, end)) = stay else {
+    )
+    .bind(q.stay_id)
+    .bind(user)
+    .fetch_optional(&app.pool)
+    .await
+    .map_err(|e| internal_at("stays.detail_stay", e))?;
+    let Some((start, end, withheld_by)) = stay else {
         return Err((StatusCode::NOT_FOUND, "stay_not_found".into()));
     };
 
@@ -3522,6 +3531,8 @@ pub async fn stays_detail_get(
         stay_id: q.stay_id,
         start,
         end,
+        withheld: withheld_by.is_some(),
+        withheld_by,
         counts: counts
             .into_iter()
             .map(|(logical_source, display_name, count)| StayDetailCount {

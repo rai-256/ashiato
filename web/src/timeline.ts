@@ -217,6 +217,9 @@ export const TIMELINE_PAIRS = {
 } as const;
 export type TimelineRole = keyof typeof TIMELINE_PAIRS;
 
+/** 印の付き方（列 `withheld_by` の値のまま。ST24 / D16）。 */
+export type WithheldBy = "user" | "user:span";
+
 /** `GET /day/records` の 1 件（D8）。`kind` は `foreground` / `away` / `stopped` / `excluded` / `visit` / `unavailable` / `archive`。 */
 export interface DayRecord {
   id: string;
@@ -230,6 +233,10 @@ export interface DayRecord {
   title?: string;
   domain?: string;
   count?: number;
+  /** 出さない印があるか（印で絞らない。ST24 / D9） */
+  withheld?: boolean;
+  /** 印の付き方。`user`: 1 件で付けた / `user:span`: 滞在の印で付いた / 印が無ければ null（ST24 / D16・D32） */
+  withheld_by?: WithheldBy | null;
 }
 
 const optStr = (v: unknown): boolean => v === undefined || typeof v === "string";

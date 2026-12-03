@@ -9,7 +9,7 @@
 //!
 //! 感度では外さない（C5）。記録の値（題名・URL・アプリ名）はログに出さない。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde::Serialize;
@@ -96,6 +96,8 @@ pub struct Norm {
     pub reason: Option<String>,
     /// 除外した変化の件数（`excluded` だけ。本文は持たない）。
     pub excluded_count: Option<i64>,
+    /// 出さない印の付き方（`user` / `user:span`。印が無ければ `None`。ST24 / D16）
+    pub withheld_by: Option<String>,
 }
 
 impl Norm {
@@ -124,6 +126,8 @@ pub(crate) struct StoredEvent {
     pub(crate) tz_id: String,
     pub(crate) device_id: Option<String>,
     pub(crate) payload: Value,
+    /// 出さない印の付き方。畳んだ行のどれかに印があれば印あり（1 件の印を、滞在の印より先に数える）
+    pub(crate) withheld_by: Option<String>,
 }
 
 /// 区間の置き方（D5: 始まりと終わりを種類ごとに読む）。
@@ -392,6 +396,7 @@ pub(crate) fn normalize(row: &StoredEvent) -> Option<Norm> {
         product: shape.product,
         reason: shape.reason,
         excluded_count: shape.excluded_count,
+        withheld_by: row.withheld_by.clone(),
     })
 }
 
@@ -443,6 +448,7 @@ pub(crate) fn normalize_all(rows: &[StoredEvent], now: DateTime<Utc>) -> Vec<Nor
                     product: None,
                     reason: None,
                     excluded_count: None,
+                    withheld_by: row.withheld_by.clone(),
                 });
             }
         } else if let Some(n) = normalize(row) {
@@ -452,21 +458,43 @@ pub(crate) fn normalize_all(rows: &[StoredEvent], now: DateTime<Utc>) -> Vec<Nor
     out
 }
 
+/// 2 つの印の付き方を合わせる。どちらかに印があれば印あり、両方なら 1 件の印（`user`）を先に取る。
+fn merge_withheld(a: Option<String>, b: Option<&String>) -> Option<String> {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(x.min(y.clone())),
+        (None, Some(y)) => Some(y.clone()),
+        (a, None) => a,
+    }
+}
+
 /// 2 台の PC から届いた同じ訪問を `(event_time, url)` で畳む（D4）。`ingest_time` の最も古い行が代表。
+/// 畳んだ行のどれかに印があれば、代表は印ありで持つ（ST24 / 厳しい側）。
 fn fold_visits(mut rows: Vec<StoredEvent>) -> Vec<StoredEvent> {
     rows.sort_by_key(|r| (r.ingest_time, r.id));
-    let mut seen: HashSet<(DateTime<Utc>, String)> = HashSet::new();
-    rows.into_iter()
-        .filter(|r| {
-            if r.logical_source != "c02-browser-history" || !kind_is(&r.payload, "visit") {
-                return true;
-            }
-            match s(&r.payload, "url") {
-                Some(url) => seen.insert((r.event_time, url)),
-                None => true,
-            }
-        })
-        .collect()
+    let visit_key = |r: &StoredEvent| {
+        if r.logical_source != "c02-browser-history" || !kind_is(&r.payload, "visit") {
+            return None;
+        }
+        s(&r.payload, "url").map(|url| (r.event_time, url))
+    };
+    let mut seen: HashMap<(DateTime<Utc>, String), usize> = HashMap::new();
+    let mut out: Vec<StoredEvent> = Vec::with_capacity(rows.len());
+    for r in rows {
+        match visit_key(&r) {
+            Some(key) => match seen.get(&key) {
+                Some(&i) => {
+                    let merged = merge_withheld(out[i].withheld_by.take(), r.withheld_by.as_ref());
+                    out[i].withheld_by = merged;
+                }
+                None => {
+                    seen.insert(key, out.len());
+                    out.push(r);
+                }
+            },
+            None => out.push(r),
+        }
+    }
+    out
 }
 
 /// 許可リストの前置き（`c03-myactivity-*`）を、登録簿 `core.source` の具体名に開く SQL。
@@ -478,7 +506,9 @@ pub(crate) const SOURCES_SQL: &str =
 /// サブクエリで開いても計画時に値が無く、同じく索引に乗らない）。
 pub(crate) const FETCH_SQL: &str = "SELECT DISTINCT ON (e.logical_source, e.content_hash)
                 e.id, e.logical_source, e.event_time, e.ingest_time, e.tz_id, e.device_id,
-                e.payload, s.display_name
+                e.payload, s.display_name,
+                -- 畳んだ行のどれかに印があれば印あり。`min` は空を飛ばし、1 件の印 `user` を滞在の印 `user:span` より先に取る
+                min(e.withheld_by) OVER (PARTITION BY e.logical_source, e.content_hash) AS withheld_by
            FROM core.event_live e JOIN core.source s USING (logical_source)
           WHERE e.user_id = $1 AND e.logical_source = ANY($2)
             AND e.event_time >= $3 AND e.event_time < $4
@@ -515,6 +545,7 @@ async fn fetch(
                 tz_id: r.try_get("tz_id")?,
                 device_id: r.try_get("device_id")?,
                 payload: r.try_get("payload")?,
+                withheld_by: r.try_get("withheld_by")?,
             })
         })
         .collect()
@@ -574,6 +605,10 @@ pub struct DayRecord {
     /// 除外した変化の件数（`excluded` だけ）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub count: Option<i64>,
+    /// 出さない印があるか（印で絞らない。ST24 / D9）
+    pub withheld: bool,
+    /// 印の付き方（`user` / `user:span`。印が無ければ null。ST24 / D16・D32）
+    pub withheld_by: Option<String>,
 }
 
 impl From<Norm> for DayRecord {
@@ -590,6 +625,8 @@ impl From<Norm> for DayRecord {
             title: n.title,
             domain: n.domain,
             count: n.excluded_count,
+            withheld: n.withheld_by.is_some(),
+            withheld_by: n.withheld_by,
         }
     }
 }

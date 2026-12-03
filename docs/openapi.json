@@ -3109,7 +3109,8 @@
         "required": [
           "kind",
           "start",
-          "end"
+          "end",
+          "withheld"
         ],
         "properties": {
           "criteria_id": {
@@ -3180,6 +3181,17 @@
               "format": "uuid"
             },
             "description": "この「消した」区間から戻せる、本人が消した滞在の識別子"
+          },
+          "withheld": {
+            "type": "boolean",
+            "description": "出さない印があるか（滞在の行だけ。ほかの行は常に false。印で絞らない。ST24 / D9）"
+          },
+          "withheld_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "印の付き方（`user` / `user:span`。印が無ければ null。ST24 / D16・D32）"
           }
         }
       },
@@ -3233,7 +3245,8 @@
           "kind",
           "source",
           "start",
-          "tz_id"
+          "tz_id",
+          "withheld"
         ],
         "properties": {
           "app": {
@@ -3296,6 +3309,17 @@
           },
           "tz_id": {
             "type": "string"
+          },
+          "withheld": {
+            "type": "boolean",
+            "description": "出さない印があるか（印で絞らない。ST24 / D9）"
+          },
+          "withheld_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "印の付き方（`user` / `user:span`。印が無ければ null。ST24 / D16・D32）"
           }
         }
       },
@@ -3926,7 +3950,8 @@
           "scales",
           "written_at",
           "ingested_at",
-          "phase"
+          "phase",
+          "withheld"
         ],
         "properties": {
           "id": {
@@ -3960,6 +3985,17 @@
             ],
             "format": "uuid",
             "description": "吸収された滞在に書いた記録のとき、元の滞在"
+          },
+          "withheld": {
+            "type": "boolean",
+            "description": "出さない印があるか（印で絞らない。ST24 / D9）"
+          },
+          "withheld_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "印の付き方（`user` / `user:span`。印が無ければ null。ST24 / D16・D32）"
           },
           "written_at": {
             "type": "string",
@@ -6315,7 +6351,8 @@
           "stay_id",
           "start",
           "end",
-          "counts"
+          "counts",
+          "withheld"
         ],
         "properties": {
           "counts": {
@@ -6335,6 +6372,17 @@
           "stay_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "withheld": {
+            "type": "boolean",
+            "description": "滞在に出さない印があるか（印で絞らない。ST24 / D9）"
+          },
+          "withheld_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "印の付き方（`user` / `user:span`。印が無ければ null。ST24 / D16）"
           }
         }
       },

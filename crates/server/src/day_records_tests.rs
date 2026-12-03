@@ -129,6 +129,7 @@ fn row(source: &str, at: &str, payload: Value) -> StoredEvent {
         tz_id: "Asia/Tokyo".into(),
         device_id: Some("d".into()),
         payload,
+        withheld_by: None,
     }
 }
 

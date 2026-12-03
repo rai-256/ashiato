@@ -300,6 +300,9 @@ struct ExistingRow {
     /// 作り直し（`load_existing`）だけが読む。1 日の並びは読まない
     #[sqlx(default)]
     ever_erased: bool,
+    /// 出さない印の付き方（`user` / `user:span`）。1 日の並びだけが読む
+    #[sqlx(default)]
+    withheld_by: Option<String>,
 }
 
 /// 期間の読み方。**取り込みの口から入った滞在は形が崩れていることがある**ので、
@@ -1598,6 +1601,10 @@ pub struct DayEntry {
     /// 本文ごと消した区間にすっぽり入る消した滞在（本文ごと消した区間だけ。空なら出さない。CH08 design D6）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nested: Option<Vec<NestedEntry>>,
+    /// 出さない印があるか（滞在の行だけ。ほかの行は常に false。印で絞らない。ST24 / D9）
+    pub withheld: bool,
+    /// 印の付き方（`user` / `user:span`。印が無ければ null。ST24 / D16・D32）
+    pub withheld_by: Option<String>,
 }
 
 /// 本文ごと消した区間の入れ子の項目。別の区間にはならず、親の区間の下に添える。
@@ -1623,6 +1630,8 @@ impl DayEntry {
             purge_stay_id: None,
             late_purged: None,
             nested: None,
+            withheld: false,
+            withheld_by: None,
         }
     }
 }
@@ -1711,7 +1720,7 @@ pub async fn day_view(
     let upper = d1.min(now).max(d0);
 
     let rows: Vec<ExistingRow> = sqlx::query_as(
-        "SELECT id, event_time, raw, payload, deleted_at, deleted_by
+        "SELECT id, event_time, raw, payload, deleted_at, deleted_by, withheld_by
            FROM core.event_live
           WHERE logical_source = $1 AND origin = 'derived' AND user_id = $2
             AND event_time < $3
@@ -1748,6 +1757,8 @@ pub async fn day_view(
         entries.push(DayEntry {
             id: Some(r.id),
             criteria_id: tag.map(|t| t.criteria_id),
+            withheld: r.withheld_by.is_some(),
+            withheld_by: r.withheld_by,
             ..DayEntry::plain(EntryKind::Stay, start, end)
         });
     }

@@ -37,6 +37,7 @@ fn day_rec(date: &str, written_at: &str) -> Record {
             value: 1,
         }],
         note: None,
+        withheld_by: None,
     }
 }
 
@@ -54,6 +55,7 @@ fn stay_rec(start: &str, end: &str, written_at: &str, shown: bool) -> Record {
         ingested_at: t("2026-10-14T00:00:00Z"),
         scales: Vec::new(),
         note: None,
+        withheld_by: None,
     }
 }
 
