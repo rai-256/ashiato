@@ -48,6 +48,7 @@
 - 根拠: 1.1 の鎖をそのまま走らせて rc=1。最後の `test "$(grep -cv "^#" tools/release/dll-import-exceptions.txt)" = 10` を外すと rc=0。非注記の行は 19（9aa4f4a83 で Q6 の 9 行を足した）。`evidence.jsonl` の 1.1 の PASS は head caec66689（基点。9 行を足す前）の 1 件だけで、足した後に取り直していない。4.1・4.3 は 9aa4f4a83 で取り直している
 - kind: technical
 - 提案: 1.1 の検証の `= 10` を今の表に合わせる（`= 19`、または Q1 の 10 行と Q6 の 9 行をそれぞれ数える）訂正を `plan_fix.py` で出し、証跡を取り直す
+- 処置: fixed 1.1
 
 ## R2. spec の「遅延読み込みの表を含む」は偽。GNU objdump 2.46 の `-p` は遅延読み込みの DLL を `DLL Name:` に出さず、欠けていても検査が通る
 - 成果物: tools/release/check-dll-imports.sh / openspec/changes/ch28-bundle-vcruntime140-1/specs/distribution/spec.md（Requirement の 1 段落目）/ design.md D2
@@ -55,18 +56,21 @@
   いまの実物で遅延読み込みを持つものは、17.12-1 の slim（偽の VC の DLL と偽の根の exe を含む）で 0/117、0.1.0 の zip（本物の Rust の exe と本物の VC の DLL）で 0/116。いまは実害が無い
 - kind: technical
 - 提案: `Delay Import Directory` の値が 0 でない exe・dll は `NG`（または遅延読み込みの DLL の名前を別の手段で読む）にし、自己試験に印を足す。読まないなら、spec と design D2 から「遅延読み込みの表を含む」を外し、Risks に書く
+- 処置: fixed D2
 
 ## R3. PE でないファイル（ELF）を `.exe`・`.dll` の名前で置くと、「読み込みの表を持たない PE」として通る
 - 成果物: tools/release/check-dll-imports.sh（`objdump -p` の rc だけで「PE として読める」とみなす所）
 - 根拠: `/usr/bin/true`（ELF）を `ashiato-server.exe` と `pgsql/bin/libpq.dll` として置き、偽の postgres.exe を足した zip → `check-dll-imports.sh` rc=0。`objdump -p` はこれを `file format elf64-x86-64` として rc=0 で読む。spec は「`objdump` が PE として読めない exe か dll は飛ばさずに落とす」と書く。自己試験の「PE として読めない」は空のファイルしか試していない
 - kind: technical
 - 提案: `objdump -p` の出力の `file format pei-` を確かめ、それ以外の形式は `NG: <場所>: PE として読めない` にする。ELF を置く試しを自己試験に足す
+- 処置: fixed D2
 
 ## R4. 例外の表に VC ランタイムの組を 1 行足すと、今回の欠けそのものが黙って通る。それを止める検査が無い
 - 成果物: tools/release/dll-import-exceptions.txt / tools/release/check-dll-imports.sh（`--self-test`）
 - 根拠: 本番の表に `pgsql/bin/msvcp140.dll<TAB>VCRUNTIME140_1.dll<TAB>使わない` を 1 行足した写しを `ASHIATO_DLL_IMPORT_EXCEPTIONS` で渡すと、0.1.0 の zip（依頼の欠けを持つ本物）が rc=0 で通る（足さなければ rc=1）。spec は例外を「使わない言語の拡張」と「`pgsql/lib/pgxs/src/test/` の exe」に限るが、自己試験が本番の一覧に「VC の名前が無い」ことを見るのと同じ形の検査が、例外の表には無い。`docs/release.md` の直し方は「ashiato が使わない拡張…の欠けなら、`dll-import-exceptions.txt` に…足す」と条件付きで書くが、その条件を機械は見ていない
 - kind: technical
 - 提案: 自己試験（または `check_zip`）が本番の例外の表を読み、場所が `pgsql/lib/` の下でない行を落とす。VC の名前を一律に禁じると、本番の pgxs の `VCRUNTIME140.dll` の 3 行と矛盾するので、禁じるのは場所で
+- 処置: fixed D4
 
 ## R5. Scenario「根の exe が VC ランタイムを読む文字を持てば、今までどおり落ちる」の試験は `ashiato-server.exe` を見ていない。server を検査から外しても自己試験は緑
 - 成果物: tools/release/check-artifacts.sh:649-655（試験）/ :253-257（検査の for）/ specs/distribution/spec.md の同じ Scenario
@@ -75,6 +79,7 @@
   同じ変異の `check_windows_contents` を抜き出して、server に同じ文字を足した偽の zip に当てると、元は rc=1（`ashiato-server.exe が VC の実行時の DLL を読む`）、変異は rc=0
 - kind: technical
 - 提案: 試しを spec のとおり `ashiato-server.exe` に当てる（3 つの exe それぞれに当てるとなお良い）
+- 処置: fixed 3.1
 
 ## R6. `check-dll-imports.sh --self-test` が落ちると、使い捨ての置き場を消さずに残す
 - 成果物: tools/release/check-dll-imports.sh（`self_test` の `trap 'rm -rf "$work"' RETURN`）
@@ -82,12 +87,14 @@
   この席の実行とは別に、前日 23:08 の `$TMPDIR/dllimpst.3z2Sco` が残っていた（実装の席の落ちた実行と見られる）。この席が残した 12 個は消した。`dllimpst.3z2Sco` と、01:45 の `tmp.ntMLy8D7YV` はこの席のものではないので残した
 - kind: daily
 - 提案: `self_test` の置き場の後始末を `EXIT` の trap にも置く（`check_zip` の置き場も同じ）
+- 処置: fixed D12 仮
 
 ## R7. 例外の表の 9 行が理由に書く「2026-12-03 本人の決定」に、本人の答えの逐語の記録が無い
 - 成果物: tools/release/dll-import-exceptions.txt（pgxs の 9 行）/ openspec/changes/ch28-bundle-vcruntime140-1/deep.md Q6 / design.md D4
 - 根拠: `ls openspec/changes/ch28-bundle-vcruntime140-1/` に `deep-answers-3.txt` が無い。決定の記録は ledger `.superpowers/sdd/ch28-task-4/progress.md` の 3 行目の `Ruling: 本人の決定（2026-12-03）: … 例外の表に 9 行足す（推奨の (a)）…`（席の要約）と、commit 9aa4f4a83・design D4 だけ。deep.md Q6 は「逐語の記録は、どのファイルにも無い。final review で本人の答えを確かめる」と自分で書いている
 - kind: premise
 - 提案: 確認バッチか final で、Q6 の答え（例外の表に 9 行足す）を本人に確かめ、答えのファイルを残す。違えば R1 の 1.1 の行の数も直す
+- 処置: escalated
 
 ## code-verify の結論
 - 結論: 不一致（7 件。R1〜R7）。`[x]` の 8 項目のうち 7 項目は rc=0 で一致し、1.1 だけが今の木で rc=1（R1）。依頼の欠けは本物の 0.1.0 の zip で正しく 1 件だけ示し、本物の `vcruntime140_1.dll` を足すと通る
@@ -118,21 +125,25 @@
 - 根拠: Someone follows docs/release.md and adds concrt140.dll to `vc_runtime_dlls`. `build.sh --self-test-vc-runtime` only creates three files in the fake CRT folder, so `bundle_vc_runtime` dies with 'VC の実行時の DLL が無い: …/concrt140.dll' and the package-linux self-test turns red. The `check_artifacts` loop keeps checking only the old three names. If a name is ever dropped from the array, that loop fails the build.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D1
 
 ## R9. The D7 check compares the licence list with the zip using `comm` on `printf '%s\n' "$listed"`. When either side is empty, that printf still emits one blank line, and `comm` reports the blank line as a difference. Fix: compare with `grep -v '^$'` on both inputs, or test for an empty side first and print a clear message such as 'files: の行が無い'.
 - 成果物: tools/release/check-artifacts.sh:126
 - 根拠: The notices file has the `== Microsoft Visual C++ Runtime` heading but no `files:` line, while the zip has the three DLLs. The check fails as it should, but the message after the colon is empty: 'zip に有る … 許諾の一覧に無い: ' is followed only by the three names, and in the reverse case only by a stray blank. When the zip has no VC DLLs and the list does, the message 'zip に無い' contains just a space instead of DLL names.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D7
 
 ## R10. The script runs with `set -o pipefail` and checks objdump with `objdump -i | grep -q pei-x86-64`. `grep -q` exits on the first match, so objdump can be killed by SIGPIPE while still writing. The pipeline then fails and the script stops with 'objdump が Windows の PE を読めない'. Fix: store the output in a variable before grepping, as the check_artifacts change in this same PR already does for unzip.
 - 成果物: tools/release/check-dll-imports.sh:297
 - 根拠: On a binutils build with many targets (`--enable-targets=all`, or mingw binutils), `objdump -i` prints more than one stdio buffer. grep exits after it sees pei-x86-64, objdump gets SIGPIPE (exit 141), and the CI package check fails intermittently even though objdump can read PE. With the local Ubuntu objdump (2.3KB of output) the race is unlikely.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D9
 
 ## R11. The stale-exception loop reads the exceptions file with `IFS=$'\t' read`, which keeps a trailing CR, but the awk lookup uses `tolower($2)` the same way. If the table has CRLF line endings (for example after editing on Windows), the DLL name is stored as `perl540.dll\r`. Every exception row is then reported as stale and the real imports are no longer exempted. Fix: strip `\r` when reading the table, in both the awk lookup and the read loop.
 - 成果物: tools/release/check-dll-imports.sh:342
 - 根拠: dll-import-exceptions.txt is saved with CRLF. The plperl.dll / perl540.dll row no longer matches in awk because `$2` ends in \r, so the real EDB zip fails with 'perl540.dll が … 無い'. The read loop also prints 'NG: 古くなった例外' for every row.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D4

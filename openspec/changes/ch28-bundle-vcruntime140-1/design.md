@@ -124,6 +124,14 @@ CH28 の入る確認バッチで、CH21 の PC の相手（まっさらな Sandb
 ST30 は `win_fixture` に空の exe を 4 つ（`pg_basebackup.exe` など）足し、`pgsql.lock` の `executables` とその上の注記を書き換える。merge の順は決めない。
 ST30 が後なら、足す exe を `fake-pe.py` で作る（空のファイルは D2 の検査で落ちる）。CH28 が後なら、`pgsql.lock` の注記を ST30 の形の上で D8 のとおりに直す。申し送りは `docs/handoff/ST30.md`。
 
+### D12（仮）. 自己試験と検査の使い捨ての置き場は、EXIT の trap で消す（code.md R6）
+
+`check-dll-imports.sh` の `check_zip`・`self_test` と `build.sh` の `self_test_vc_runtime` は、使い捨ての置き場の後始末を `RETURN` でなく `EXIT` の trap に置き、置き場の場所は trap を置くときに展開する（関数を抜けた後に `local` の変数は読めない）。`set -e`・`die` で exit しても置き場を残さない。どれも 1 つの process で 1 回だけ呼ばれるので、EXIT で足りる。
+
+- 失わない側: 消すのは試験の使い捨ての置き場だけ。配る中身と検査の判定は変わらない
+- 費用: 3 か所の trap の 1 行
+- **反転条件**: これらの関数を 1 つの process で複数回呼ぶ形に変わる（EXIT の trap が後の呼び出しで上書きされ、先の置き場が残る）。そのときは RETURN と EXIT の両方に置くか、呼び出し側でまとめて消す
+
 ## Risks / Trade-offs
 
 - D3 の一覧は名前からの知識（確かさ 2）。まっさらな Windows に無い名前を一覧に入れていても、機械の検査は通る → D10 の確認バッチで当たる。外れていたら一覧から外し、同梱に足す
