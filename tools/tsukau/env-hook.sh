@@ -7,8 +7,7 @@
 #   tools/tsukau/env-hook.sh --print-net-rules              PC の Sandbox から外へ通す範囲（GitHub の番地。1 行 1 つの CIDR）
 #   tools/tsukau/env-hook.sh real-check-pc                  本物の Sandbox で PC の相手を立てて塞ぎを確かめ、片付ける（Sandbox を使っていないときに）
 #
-# <target> は web（画面）・pc・android（携帯）。web と pc はこの台本が立てる（pc の中を触る口は同じ置き場の pc.sh）。
-# android は同じ置き場の phone.sh に渡す（まだ無ければ UNAVAILABLE=）。
+# <target> は web（画面）・pc・android（携帯）。どれもこの台本が立てる（pc の中を触る口は同じ置き場の pc.sh、携帯は phone.sh）。
 #
 # 画面の相手（design D7。tools/record-env.sh の up と同じ形で、source はしない）:
 #   <state>/tree に <repo> の HEAD を detached で取り出し、その木に専用の .env（compose project ashiato-tsukau-<時刻>・
@@ -20,6 +19,12 @@
 set -uo pipefail
 
 HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# 席の PATH に adb は無い（design D32）。自分のプロセスの PATH の先に SDK の置き場を足してから、emulator-start.sh（adb を名前で呼ぶ）を読み込む
+if [ -n "${ANDROID_HOME:-}" ]; then
+  PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"; export PATH
+fi
+# shellcheck disable=SC1091
+. "$HOOK_DIR/../emulator-start.sh"
 READY_WAIT_S="${TSUKAU_TEST_READY_WAIT:-600}"     # 画面と API が応えるまでの上限（秒）。台本の ready_timeout_s（900）より短く
 
 usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
@@ -44,7 +49,9 @@ stop_stack() { # 起こした起動の台本をプロセスグループごと止
   kill -KILL -- "-$pid" 2>/dev/null || true
 }
 
-up_web() {
+# その回の専用の環境（<state>/tree・専用の compose project・乱数の合言葉・偽データ）を立て、画面と API が応えるまで待つ（画面と携帯の相手が使う）。
+# 立てたものは SHA・TREE・PROJECT・DB_PORT・API_PORT・WEB_PORT・PW・STACK に置く。起動の台本は前景に残り、STACK がその PID
+stack_up() {
   local sha tree db api web project pw old_umask t0 archive_dir=""
   local server_in="${ASHIATO_TSUKAU_SERVER_BIN:-}" web_in="${ASHIATO_TSUKAU_WEB_DIST:-}"
   # 渡された置き場が無ければ、何も作らずに断る（組むと 15 分の上限を越えうる）
@@ -146,7 +153,12 @@ EOF2
   curl -sf -o /dev/null "http://127.0.0.1:$web/" || { echo "error: 画面が ${READY_WAIT_S} 秒で立たない" >&2; stop_stack; exit 1; }
   sleep 2   # stack.sh の網の外への口の検査を待つ。落ちていれば stack.sh が止まる
   kill -0 "$stack" 2>/dev/null || { echo "error: tools/stack.sh up が止まった（網の外への口の検査？）" >&2; exit 1; }
+  SHA="$sha"; TREE="$tree"; PROJECT="$project"; DB_PORT="$db"; API_PORT="$api"; WEB_PORT="$web"; PW="$pw"; STACK="$stack"
+}
 
+up_web() {
+  stack_up
+  local sha="$SHA" tree="$TREE" project="$PROJECT" api="$API_PORT" web="$WEB_PORT" pw="$PW" stack="$STACK"
   umask 077
   cat >"$STATE/guide.md" <<EOF2
 # 画面の相手（使ってみる席）
@@ -178,8 +190,10 @@ EOF2
   wait "$stack"
 }
 
-down_web() {
-  local project left="" port ports
+# その回の起動の台本・compose project・木を片付け、残りを LEFT に置く（画面と携帯の相手が使う）
+cleanup_env() {
+  local project port ports
+  LEFT=""
   project="$(cat "$STATE/project" 2>/dev/null)" || project=""
   stop_stack
   if [ -n "$project" ]; then
@@ -187,18 +201,23 @@ down_web() {
     if [ -d "$STATE/tree" ]; then
       (cd "$STATE/tree" && docker compose -p "$project" down -v --remove-orphans) 2>&1 | tail -3
     fi
-    docker ps -aq --filter "label=com.docker.compose.project=$project" | grep -q . && left="$left container"
-    docker volume ls -q --filter "label=com.docker.compose.project=$project" | grep -q . && left="$left volume"
-    docker network ls -q --filter "label=com.docker.compose.project=$project" | grep -q . && left="$left network"
+    docker ps -aq --filter "label=com.docker.compose.project=$project" | grep -q . && LEFT="$LEFT container"
+    docker volume ls -q --filter "label=com.docker.compose.project=$project" | grep -q . && LEFT="$LEFT volume"
+    docker network ls -q --filter "label=com.docker.compose.project=$project" | grep -q . && LEFT="$LEFT network"
     ports="$(cat "$STATE/ports" 2>/dev/null)"
     for port in $ports; do
-      [ -n "$(ss -ltnH "sport = :$port" 2>/dev/null)" ] && left="$left port:$port"
+      [ -n "$(ss -ltnH "sport = :$port" 2>/dev/null)" ] && LEFT="$LEFT port:$port"
     done
   fi
   rm -rf "${STATE:?}/tree"
-  [ ! -e "$STATE/tree" ] || left="$left tree"
-  if [ -n "$left" ]; then echo "残り:$left（compose project ${project:-なし}）"; return 1; fi
-  echo "残りなし（compose project ${project:-なし}）"
+  [ ! -e "$STATE/tree" ] || LEFT="$LEFT tree"
+  PROJECT_NOW="$project"
+}
+
+down_web() {
+  cleanup_env
+  if [ -n "$LEFT" ]; then echo "残り:$LEFT（compose project ${PROJECT_NOW:-なし}）"; return 1; fi
+  echo "残りなし（compose project ${PROJECT_NOW:-なし}）"
 }
 
 # ---------------------------------------------------------------- PC の相手（design D3・D4・D6・D26（仮）。Windows Sandbox）
@@ -550,6 +569,267 @@ down_pc() {
   [ -z "$share" ] || [ ! -e "$share" ] || left="$left share"
   if [ -n "$left" ]; then echo "残り:$left"; return 1; fi
   echo "残りなし（Sandbox ${id:-なし}）"
+}
+
+# ---------------------------------------------------------------- 携帯の相手（design D22（仮）・D25・D30（仮）・D31・D32・D35（仮）。専用のエミュレータ）
+
+# 定数（design D22（仮）・D30（仮）・D31）。ホストの loopback の別名の宛先は、字面で書かず数から組む
+PHONE_AVD=ashiato-tsukau-api35
+PHONE_IMAGE="system-images;android-35;google_apis;x86_64"
+PHONE_DEVICE_PORT=18787                      # 端末の中で APK がサーバと話す番号（adb reverse でその回のサーバの API の port へ渡す）
+PHONE_TRIES="${TSUKAU_TEST_TRIES:-5}"        # 確かめの回数（2 秒ごと）
+PHONE_KILL_WAIT="${TSUKAU_TEST_KILL_WAIT:-30}"   # emu kill の後、エミュレータが終わるのを待つ秒
+PHONE_PACKAGE=dev.ashiato.collector
+phone_alias() { printf '%d.%d.%d.%d' 10 0 2 2; }
+
+UNSHARE="${TSUKAU_TEST_UNSHARE:-unshare}"
+NSENTER="${TSUKAU_TEST_NSENTER:-nsenter}"
+SOCAT="${TSUKAU_TEST_SOCAT:-socat}"
+PS_BIN="${TSUKAU_TEST_PS:-ps}"
+
+# 箱（網を持たない名前空間）に入って命令を呼ぶ。BOX_PID が箱を持つプロセス
+box_run() { "$NSENTER" --preserve-credentials --user --net --target "$BOX_PID" "$@"; }
+# 箱の中の adb。引数は呼ぶ側が -s <serial> を付ける（devices のほかは全部 -s。ほかの端末を名指さない）
+box_adb() { box_run timeout "${ADB_T:-60}" "$ANDROID_HOME/platform-tools/adb" "$@"; }
+box_alive() { # 生きている（終わって回収を待つ zombie は数えない）
+  local stat
+  [ -n "${BOX_PID:-}" ] && kill -0 "$BOX_PID" 2>/dev/null || return 1
+  stat="$(ps -o stat= -p "$BOX_PID" 2>/dev/null)"
+  [[ "$stat" != Z* ]]
+}
+
+# 専用の AVD のエミュレータのプロセスがあるか（引数に -avd <AVD> を語として含むもの。ほかの端末に adb で問わない）
+avd_running() {
+  "$PS_BIN" -eo pid,args 2>/dev/null | awk -v a="$PHONE_AVD" '{ for (i = 1; i < NF; i++) if ($i == "-avd" && $(i + 1) == a) f = 1 } END { exit f ? 0 : 1 }'
+}
+
+# 箱の中の網の一覧（ip -o link）に loopback のほかがあれば、その名前を出す
+box_other_links() {
+  local ip links
+  ip="$(command -v ip || ls /usr/sbin/ip /sbin/ip 2>/dev/null | head -n 1)"; [ -n "$ip" ] || return 2
+  box_run "$ip" link set lo up >/dev/null 2>&1 || return 2
+  links="$(box_run "$ip" -o link 2>/dev/null)" || return 2
+  awk -F': ' '{ n = $2; sub(/@.*/, "", n); if (n != "" && n != "lo") print n }' <<<"$links"
+}
+
+# 端末の中から、ホストの loopback の別名の宛先のその回のサーバの port に届くか
+phone_reaches_host() {
+  local out
+  out="$(box_adb -s "$SERIAL" shell "toybox nc -w 3 $(phone_alias) $API_PORT </dev/null >/dev/null 2>&1; echo reach=\$?" 2>/dev/null | tr -d '\r')"
+  [ "$(sed -n 's/^reach=//p' <<<"$out" | tail -n 1)" = 0 ]
+}
+phone_default_network() {
+  box_adb -s "$SERIAL" shell dumpsys connectivity 2>/dev/null | tr -d '\r' | sed -n 's/^[[:space:]]*Active default network:[[:space:]]*//p' | head -n 1
+}
+# 端末の中の 18787 で、その回のサーバが応えるか
+phone_server_answers() {
+  local out
+  out="$(box_adb -s "$SERIAL" shell "printf 'GET /healthz HTTP/1.0\\r\\n\\r\\n' | toybox nc -w 5 127.0.0.1 $PHONE_DEVICE_PORT" 2>/dev/null | tr -d '\r')"
+  grep -q '^HTTP/[0-9.]* 200' <<<"$out"
+}
+
+# 箱の中のプロセス（箱の名前空間を共有するもの）を止める。箱が自分と同じ網の名前空間なら（箱になっていない）何もしない
+box_sweep() {
+  local ns mine d pid
+  ns="$(readlink "/proc/$BOX_PID/ns/net" 2>/dev/null)" || return 0
+  mine="$(readlink /proc/$$/ns/net 2>/dev/null)"
+  [ -n "$ns" ] && [ "$ns" != "$mine" ] || return 0
+  for d in /proc/[0-9]*; do
+    pid="${d#/proc/}"; [ "$pid" != "$$" ] || continue
+    [ "$(readlink "$d/ns/net" 2>/dev/null)" = "$ns" ] && kill -TERM "$pid" 2>/dev/null
+  done
+  sleep 1  # timing-ok: TERM が効くのを待つ
+  for d in /proc/[0-9]*; do
+    pid="${d#/proc/}"; [ "$pid" != "$$" ] || continue
+    [ "$(readlink "$d/ns/net" 2>/dev/null)" = "$ns" ] && kill -KILL "$pid" 2>/dev/null
+  done
+  return 0
+}
+
+up_android() {
+  local avdm java apk tok uid port i links others node out pkg api
+  export TSUKAU_STATE="$STATE"
+  rm -f "$STATE/serial"
+
+  # 1) KVM → SDK・JDK → 同じ AVD のエミュレータ（何も起こさず断る。待たない）
+  export ASHIATO_KVM_DEVICE="${TSUKAU_TEST_KVM:-${ASHIATO_KVM_DEVICE:-/dev/kvm}}"
+  emu_check_kvm 2>/dev/null || unavailable "/dev/kvm を読み書きで開けない（$ASHIATO_KVM_DEVICE）。エミュレータを起こさない"
+  avdm="${ANDROID_HOME:-}/cmdline-tools/latest/bin/avdmanager"
+  { [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/emulator/emulator" ] && [ -x "$ANDROID_HOME/platform-tools/adb" ] && [ -x "$avdm" ]; } ||
+    unavailable "エミュレータか SDK が無い（\$ANDROID_HOME の下の emulator・platform-tools/adb・cmdline-tools/latest/bin/avdmanager）"
+  if [ -n "${TSUKAU_TEST_JAVA:-}" ]; then java="$TSUKAU_TEST_JAVA"
+  else java="${JAVA_HOME:+$JAVA_HOME/bin/java}"; [ -x "$java" ] || java="$(command -v java 2>/dev/null)"; fi
+  [ -n "$java" ] && [ -x "$java" ] || unavailable "JDK（java）が無い"
+  if avd_running; then unavailable "専用の AVD（$PHONE_AVD）のエミュレータがもう動いている（待たない）"; fi
+
+  # 2) 網を持たない箱（その回の環境も APK も作る前に。作れなければ何も作らずに断る）
+  command -v "$UNSHARE" >/dev/null 2>&1 && command -v "$NSENTER" >/dev/null 2>&1 || unavailable "箱を作る道具（unshare・nsenter）が無い"
+  command -v "$SOCAT" >/dev/null 2>&1 || unavailable "橋を渡す道具（socat）が無い"
+  rm -f "$STATE/box.up" "$STATE/box.pid"
+  "$UNSHARE" --user --map-root-user --net bash -c 'touch "$1" && exec sleep infinity' _ "$STATE/box.up" >/dev/null 2>&1 &
+  BOX_PID=$!; echo "$BOX_PID" >"$STATE/box.pid"
+  for i in $(seq 1 100); do [ -f "$STATE/box.up" ] && break; kill -0 "$BOX_PID" 2>/dev/null || break; sleep 0.1; done  # timing-ok: 10 秒の上限
+  { [ -f "$STATE/box.up" ] && box_alive; } || unavailable "網を持たない箱を作れない（unshare --user --map-root-user --net）"
+  others="$(box_other_links)"; i=$?
+  [ "$i" = 0 ] || unavailable "箱の中で loopback を上げられないか、網の一覧を読めない"
+  [ -z "$others" ] || unavailable "箱に loopback のほかの網がある（$(tr '\n' ' ' <<<"$others")）。エミュレータを起こさない"
+  [ "${#STATE}" -le 95 ] || unavailable "<state> の場所が長すぎて、橋のソケットを置けない"
+
+  # 3) その回の専用の環境（画面の相手と同じ形）→ その木でその回のサーバ向けの debug の APK
+  stack_up
+  api="$API_PORT"
+  tok="$(sed -n 's/^API_TOKEN=//p' "$TREE/.env")"; uid="$(sed -n 's/^ASHIATO_USER_ID=//p' "$TREE/.env")"
+  if [ -n "${TSUKAU_TEST_GRADLEW:-}" ]; then mkdir -p "$TREE/collector-android" && cp "$TSUKAU_TEST_GRADLEW" "$TREE/collector-android/gradlew" && chmod +x "$TREE/collector-android/gradlew"; fi
+  echo "== 携帯の APK を組む（接続先 http://127.0.0.1:$PHONE_DEVICE_PORT）"
+  # 資格情報は -P で渡す（local.properties は ~/.gradle/gradle.properties の本人の値に負ける）。組み立ての間だけ ps に見える（design D30（仮））
+  (cd "$TREE" && ./collector-android/gradlew -q --no-daemon -p collector-android :app:assembleDebug \
+      -Pashiato.baseUrl="http://127.0.0.1:$PHONE_DEVICE_PORT" -Pashiato.apiToken="$tok" -Pashiato.userId="$uid") >"$STATE/build-apk.log" 2>&1 ||
+    { tail -n 5 "$STATE/build-apk.log" >&2; unavailable "携帯の APK を組めない（$STATE/build-apk.log）"; }
+  apk="$TREE/collector-android/app/build/outputs/apk/debug/app-debug.apk"
+  [ -f "$apk" ] || unavailable "APK の組み立てに app-debug.apk が無い"
+
+  # 4) AVD（無ければ作る）
+  if ! "$avdm" list avd -c 2>/dev/null | grep -qx "$PHONE_AVD"; then
+    echo "== AVD $PHONE_AVD を作る"
+    echo no | "$avdm" create avd -n "$PHONE_AVD" -k "$PHONE_IMAGE" -d pixel_6 >"$STATE/avd-create.log" 2>&1 || unavailable "AVD を作れない（$STATE/avd-create.log）"
+  fi
+
+  # 5) 橋（箱の外で <state> のソケットからその回のサーバの API の port へ、箱の中で loopback のその port からソケットへ）
+  rm -f "$STATE/bridge.sock"
+  "$SOCAT" "UNIX-LISTEN:$STATE/bridge.sock,fork,mode=600" "TCP:127.0.0.1:$api" >"$STATE/socat-out.log" 2>&1 &
+  echo $! >"$STATE/socat.pids"
+  "$NSENTER" --preserve-credentials --user --net --target "$BOX_PID" "$SOCAT" "TCP-LISTEN:$api,bind=127.0.0.1,fork,reuseaddr" "UNIX-CONNECT:$STATE/bridge.sock" >"$STATE/socat-in.log" 2>&1 &
+  echo $! >>"$STATE/socat.pids"
+  sleep 0.5  # timing-ok: 橋の待ち受けが落ちていないかを見るまでの待ち
+  for i in $(cat "$STATE/socat.pids"); do kill -0 "$i" 2>/dev/null || unavailable "橋を渡せない（socat が止まった: $STATE/socat-*.log）"; done
+
+  # 6) 箱の中でエミュレータ（空いている偶数の port・画面なし・前のデータを消す）→ 起動を待つ
+  port="${TSUKAU_TEST_EMU_PORT:-5554}"
+  while [ -n "$(ss -ltnH "sport = :$port" 2>/dev/null)" ] || [ -n "$(ss -ltnH "sport = :$((port + 1))" 2>/dev/null)" ]; do port=$((port + 2)); done
+  SERIAL="emulator-$port"; echo "$SERIAL" >"$STATE/serial"
+  rm -f "$STATE/emu.pid"
+  box_run env EMU_LOG="$STATE/emulator.log" bash -c '
+    . "$1" || exit 1
+    avd="$2"; port="$3"
+    emu_start "$avd" -port "$port" -no-window -wipe-data -no-snapshot-save -no-boot-anim -noaudio -gpu swiftshader_indirect
+    echo "$EMU_PID" >"$4"
+    emu_wait_boot "emulator-$port"
+  ' _ "$HOOK_DIR/../emulator-start.sh" "$PHONE_AVD" "$port" "$STATE/emu.pid" >"$STATE/emu-start.out" 2>&1 ||
+    { tail -n 5 "$STATE/emu-start.out" >&2; unavailable "エミュレータが起動しない（$STATE/emu-start.out・$STATE/emulator.log）"; }
+
+  # 7) 切る前の確かめ（届く）→ 網を切る → 切った後の確かめ（既定のネットワークが無い・届かない）
+  node=no
+  for i in $(seq 1 "$PHONE_TRIES"); do if phone_reaches_host; then node=yes; break; fi; sleep 2; done  # timing-ok: 端末の網が立つまでの待ち
+  [ "$node" = yes ] || unavailable "切る前に、端末の中からホストの loopback の別名の宛先のサーバの port に届かない。確かめられないので APK を入れない"
+  box_adb -s "$SERIAL" shell svc wifi disable >/dev/null 2>&1 || unavailable "端末の Wi-Fi を切れない"
+  box_adb -s "$SERIAL" shell svc data disable >/dev/null 2>&1 || unavailable "端末の携帯回線を切れない"
+  node=""
+  for i in $(seq 1 "$PHONE_TRIES"); do node="$(phone_default_network)"; [ "$node" = none ] && break; sleep 2; done  # timing-ok: 網が落ちるまでの待ち
+  [ "$node" = none ] || unavailable "網を切った後も端末に既定のネットワークがある（Active default network: ${node:-読めない}）。APK を入れない"
+  if phone_reaches_host; then unavailable "網を切った後も、端末の中からホストの別名の宛先に届く。APK を入れない"; fi
+
+  # 8) サーバへの道（adb reverse）→ 端末の中の 18787 でその回のサーバが応える
+  box_adb -s "$SERIAL" reverse "tcp:$PHONE_DEVICE_PORT" "tcp:$api" >/dev/null 2>&1 || unavailable "adb reverse を渡せない"
+  node=no
+  for i in $(seq 1 "$PHONE_TRIES"); do if phone_server_answers; then node=yes; break; fi; sleep 2; done  # timing-ok: 道が通るまでの待ち
+  [ "$node" = yes ] || unavailable "reverse の後に、端末の中の 127.0.0.1:$PHONE_DEVICE_PORT でその回のサーバが応えない。APK を入れない"
+
+  # 9) 入れて起こす
+  ADB_T=240 box_adb -s "$SERIAL" install -r "$apk" >"$STATE/install.out" 2>&1 || { tail -n 3 "$STATE/install.out" >&2; unavailable "APK を入れられない（$STATE/install.out）"; }
+  pkg="$(box_adb -s "$SERIAL" shell pm list packages "$PHONE_PACKAGE" 2>/dev/null | tr -d '\r' | sed -n 's/^package://p' | head -n 1)"
+  [ -n "$pkg" ] || pkg="$PHONE_PACKAGE"
+  box_adb -s "$SERIAL" shell am start -n "$pkg/$PHONE_PACKAGE.MainActivity" >"$STATE/am-start.out" 2>&1 || unavailable "アプリを起こせない（$STATE/am-start.out）"
+
+  umask 077
+  local phone="$HOOK_DIR/phone.sh"
+  cat >"$STATE/guide.md" <<EOF2
+# 携帯の相手（使ってみる席）
+
+この回専用のサーバ（偽データ）と、その回のサーバ向けに組んだ携帯の収集アプリ（debug の APK）を、まっさらなエミュレータ（\`$SERIAL\`）に入れて起こした。
+本人の携帯・本人のサーバ・本人の記録には触っていない。立てたコミット: \`$SHA\`（detached。木は \`$TREE\`）
+
+## 端末を触る
+
+この席の \`PATH\` に \`adb\` は無い。端末は \`tools/tsukau/phone.sh\` だけで触る（serial はこの口が持つ。引数では渡せない）。
+
+- \`tools/tsukau/phone.sh shell <命令>\` — 端末の中で命令を走らせ、出力が標準出力に返る
+- \`tools/tsukau/phone.sh shot <置き場>\` — 画面の写しを撮り、\`<置き場>/screen.png\` に置く（\`\$TSUKAU_EVIDENCE\` の下へ）
+- \`tools/tsukau/phone.sh ui\` — 画面の部品の XML（uiautomator dump）を返す。押す場所を探す
+
+    TSUKAU_STATE=$STATE $phone shot "\$TSUKAU_EVIDENCE"
+    TSUKAU_STATE=$STATE $phone ui        # <node text="…" bounds="[x1,y1][x2,y2]"> から押したい部品の真ん中を求める
+    TSUKAU_STATE=$STATE $phone shell 'input tap 540 1200'
+    TSUKAU_STATE=$STATE $phone shell 'input text abc'
+    TSUKAU_STATE=$STATE $phone shell 'input keyevent KEYCODE_BACK'
+
+\`ui\` で押したい部品の bounds を探し、その真ん中を \`input tap\` で押す。押した後は \`shot\` か \`ui\` で結果を見る。
+
+## この回のサーバ
+
+- 画面の URL: http://127.0.0.1:$WEB_PORT/
+- 画面の合言葉（この回だけの乱数）: \`$PW\`
+- API: http://127.0.0.1:$api/（compose project \`$PROJECT\`）。端末の中の収集アプリは \`http://127.0.0.1:$PHONE_DEVICE_PORT\` から \`adb reverse\` の道でここへ届く
+- サーバのログ: \`$STATE/stack.log\`
+
+## 網の様子
+
+端末の網は切ってある（Wi-Fi と携帯の回線を切った）。エミュレータは網を持たない箱の中で起こし、外にも私設網にも手元の網にも本人のサーバにもつながらない。
+サーバへは \`adb reverse\` の道だけで届く。外につながらないのはそのためで、不具合ではない。
+
+## 触らない
+
+- 本人の携帯・実機・ほかのエミュレータ（本人のもの・計測テストのもの）
+- 本人のサーバ・本人の実データ（この回の環境の外）
+- 確認バッチの DB（compose project \`ashiato-verify-\` で始まるもの）
+- main の checkout の \`.env\`（読まない・書かない）
+- 端末の網の設定（Wi-Fi・携帯回線・機内モードを戻さない）
+EOF2
+  put_ready "GUIDE=$STATE/guide.md" "LOG_SERVER=$STATE/stack.log" "INFO_COMMIT=$SHA"
+  wait "$STACK"
+}
+
+down_android() {
+  local ev pid left="" i
+  ev="${TSUKAU_EVIDENCE:-$STATE/evidence}/phone-logs"
+  SERIAL="$(cat "$STATE/serial" 2>/dev/null)" || SERIAL=""
+  BOX_PID="$(cat "$STATE/box.pid" 2>/dev/null)" || BOX_PID=""
+  EMU_PID="$(cat "$STATE/emu.pid" 2>/dev/null)" || EMU_PID=""
+
+  if [ -n "$SERIAL" ] && box_alive && [ -x "${ANDROID_HOME:-/nonexistent}/platform-tools/adb" ]; then
+    # 止める前に端末のログを写す（自分の serial だけを名指す）→ 自分のエミュレータを止める
+    mkdir -p "$ev"
+    box_adb -s "$SERIAL" logcat -d >"$ev/logcat.txt" 2>&1 || echo "logcat を写せなかった" >>"$ev/NOT-COPIED.txt"
+    [ ! -f "$STATE/emulator.log" ] || cp "$STATE/emulator.log" "$ev/emulator.log" 2>/dev/null || true
+    box_adb -s "$SERIAL" emu kill >/dev/null 2>&1 || true
+    for i in $(seq 1 "$PHONE_KILL_WAIT"); do emu_pid_alive || break; sleep 1; done  # timing-ok: emu kill が効くまでの待ち
+  fi
+  # 残れば（箱に入れないときも）自分のエミュレータの PID だけを止める。箱に入れなければ adb は呼ばない
+  emu_stop_own
+
+  # 橋と箱を持つプロセスを止め、ソケットを消す
+  for pid in $(cat "$STATE/socat.pids" 2>/dev/null); do
+    emu_signal_descendants TERM "$pid"; kill -TERM "$pid" 2>/dev/null || true
+  done
+  if box_alive; then
+    box_sweep
+    kill -TERM "$BOX_PID" 2>/dev/null || true
+    for i in $(seq 1 25); do kill -0 "$BOX_PID" 2>/dev/null || break; sleep 0.2; done  # timing-ok: 5 秒の上限
+    kill -KILL "$BOX_PID" 2>/dev/null || true
+  fi
+  for pid in $(cat "$STATE/socat.pids" 2>/dev/null); do
+    for i in $(seq 1 25); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done  # timing-ok: 5 秒の上限
+    kill -KILL "$pid" 2>/dev/null || true
+  done
+  rm -f "$STATE/bridge.sock" "$STATE/box.up"
+
+  # その回の compose project と木
+  cleanup_env
+  left="$LEFT"
+  emu_pid_alive && left="$left emulator-pid:$EMU_PID"
+  if avd_running; then left="$left avd:$PHONE_AVD"; fi
+  box_alive && left="$left box-pid:$BOX_PID"
+  if [ -n "$left" ]; then echo "残り:$left（serial ${SERIAL:-なし}・compose project ${PROJECT_NOW:-なし}）"; return 1; fi
+  echo "残りなし（serial ${SERIAL:-なし}・compose project ${PROJECT_NOW:-なし}）"
 }
 
 # ---------------------------------------------------------------- 自己試験（Linux で走る。docker・cargo・npm・起動の台本は偽）
@@ -973,6 +1253,330 @@ PY'
     '[ "$(cat "$pb/dn3.rc")" != 0 ] && grep -q "wsb-list" "$pb/dn3.out"'
 
 
+  # ================================================================ 携帯の相手（偽の adb・emulator・avdmanager・unshare・nsenter・socat・gradlew・ps。本物のエミュレータは使わない）
+  local ab="$t/ph" sdk
+  sdk="$ab/sdk"
+  mkdir -p "$ab/bin" "$ab/kvm-dir" "$ab/wd" "$ab/ph-home"
+  : >"$ab/kvm-ok"; printf '#!/bin/sh\nexit 0\n' >"$ab/java"
+  cat >"$ab/adb" <<'EOF2'
+#!/usr/bin/env bash
+# 偽の adb: 受けた引数を箱の印つきで $FAKE_DIR/adb.log へ 1 行ずつ記録し、確かめには FAKE_* が決めた答えを返す
+d="${FAKE_DIR:?}"; mkdir -p "$d"
+printf 'box=%s %s\n' "${TSUKAU_FAKE_BOX:-0}" "$*" >>"$d/adb.log"
+if [ "${1:-}" = devices ]; then
+  echo "List of devices attached"; printf 'R58N12ABCDE\tdevice\nemulator-5554\tdevice\nemulator-5600\tdevice\n'; exit 0
+fi
+[ "${1:-}" = -s ] && shift 2
+case "$*" in
+  "shell getprop sys.boot_completed") echo 1 ;;
+  "shell svc wifi disable" | "shell svc data disable") touch "$d/net-off" ;;
+  "shell printf"*127.0.0.1*) [ "${FAKE_SERVER:-1}" = 1 ] && printf 'HTTP/1.1 200 OK\r\n\r\nok\r\n' ;;
+  "shell toybox nc"*) if [ -e "$d/net-off" ]; then echo "reach=${FAKE_POST_REACH:-1}"; else echo "reach=${FAKE_PRE_REACH:-0}"; fi ;;
+  "shell dumpsys connectivity") if [ -e "$d/net-off" ]; then echo "  Active default network: ${FAKE_DEFNET:-none}"; else echo "  Active default network: 100"; fi ;;
+  "shell pm list packages"*) echo package:dev.ashiato.collector ;;
+  "shell echo hello") echo hello ;;
+  "logcat -d") echo "logcat line 1" ;;
+  "exec-out screencap -p") printf 'PNGDATA' ;;
+  "exec-out cat"*) echo '<hierarchy package="dev.ashiato.collector"/>' ;;
+  install*) echo Success ;;
+esac
+exit 0
+EOF2
+  cat >"$ab/emulator" <<'EOF2'
+#!/usr/bin/env bash
+printf 'box=%s %s\n' "${TSUKAU_FAKE_BOX:-0}" "$*" >>"${FAKE_DIR:?}/emulator.log"
+exec sleep 600
+EOF2
+  cat >"$ab/avdmanager" <<'EOF2'
+#!/usr/bin/env bash
+echo "$*" >>"${FAKE_DIR:?}/avdmanager.log"
+exit 0
+EOF2
+  cat >"$ab/bin/unshare" <<'EOF2'
+#!/usr/bin/env bash
+# 偽の unshare: 利用者と網の名前空間を分ける引数を受けたときだけ、箱の印を付けて残りを走らせる
+[ -z "${FAKE_UNSHARE_FAIL:-}" ] || exit 1
+echo "unshare $*" >>"${FAKE_DIR:?}/unshare.log"
+case " $* " in *" --user "*" --map-root-user "*" --net "*) export TSUKAU_FAKE_BOX=1 ;; esac
+while [ $# -gt 0 ]; do case "$1" in --*) shift ;; *) break ;; esac; done
+exec "$@"
+EOF2
+  cat >"$ab/bin/nsenter" <<'EOF2'
+#!/usr/bin/env bash
+# 偽の nsenter: --user と --net で箱に入るときだけ印を付け、残りを走らせる。箱の PID が生きていなければ失敗する
+flags=""; pid=""
+while [ $# -gt 0 ]; do case "$1" in --preserve-credentials | --user | --net) flags="$flags $1"; shift ;; --target) pid="$2"; shift 2 ;; *) break ;; esac; done
+kill -0 "$pid" 2>/dev/null || { echo "nsenter: 箱が無い" >&2; exit 1; }
+case "$flags" in *--user*--net* | *--net*--user*) export TSUKAU_FAKE_BOX=1 ;; esac
+exec "$@"
+EOF2
+  cat >"$ab/bin/ip" <<'EOF2'
+#!/usr/bin/env bash
+# 偽の ip: 箱の中の網の一覧に、試験が決めた答えを返す
+case "$*" in
+  "link set lo up") exit 0 ;;
+  "-o link") echo "1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN"; [ -z "${FAKE_ETH0:-}" ] || echo "2: eth0@if7: <BROADCAST,MULTICAST,UP> mtu 1500"; exit 0 ;;
+esac
+exit 0
+EOF2
+  cat >"$ab/bin/socat" <<'EOF2'
+#!/usr/bin/env bash
+printf 'box=%s %s\n' "${TSUKAU_FAKE_BOX:-0}" "$*" >>"${FAKE_DIR:?}/socat.log"
+exec sleep 600
+EOF2
+  cat >"$ab/ps" <<'EOF2'
+#!/usr/bin/env bash
+echo "  PID COMMAND"; echo "    1 /sbin/init"
+[ -z "${FAKE_PS_AVD:-}" ] || echo "  4242 /x/qemu/qemu-system-x86_64 -avd ashiato-tsukau-api35 -port 5600"
+exit 0
+EOF2
+  cat >"$ab/gradlew" <<'EOF2'
+#!/usr/bin/env bash
+d="${FAKE_DIR:?}"
+{ echo "pwd=$(pwd -P)"; echo "args=$*"; echo "localprops=$(cat collector-android/local.properties 2>/dev/null)"; } >>"$d/gradlew.log"
+mkdir -p collector-android/app/build/outputs/apk/debug && : >collector-android/app/build/outputs/apk/debug/app-debug.apk
+exit 0
+EOF2
+  chmod +x "$ab/adb" "$ab/emulator" "$ab/avdmanager" "$ab/bin/"* "$ab/ps" "$ab/gradlew" "$ab/java"
+  mk_sdk() { # $1=置き場 $2=外す道具（adb・emulator・avdmanager のどれか。省略可）
+    mkdir -p "$1/platform-tools" "$1/emulator" "$1/cmdline-tools/latest/bin"
+    [ "${2:-}" = adb ] || cp "$ab/adb" "$1/platform-tools/adb"
+    [ "${2:-}" = emulator ] || cp "$ab/emulator" "$1/emulator/emulator"
+    [ "${2:-}" = avdmanager ] || cp "$ab/avdmanager" "$1/cmdline-tools/latest/bin/avdmanager"
+  }
+  mk_sdk "$sdk"; mk_sdk "$ab/sdk-noadb" adb; mk_sdk "$ab/sdk-noemu" emulator
+  ph_env() { # $1=名前（<state>=$ab/$1・偽の記録=$ab/$1.f）以降=環境変数。席の環境の再現: PATH に adb の置き場は無い
+    local n="$1"; shift
+    mkdir -p "$ab/$n" "$ab/$n.f"
+    env -i PATH="$ab/bin:$t/bin:/usr/bin:/bin" HOME="$t/home" TMPDIR="$t" TSUKAU_CACHE="$t/cache" ANDROID_HOME="$sdk" \
+      FAKE_DIR="$ab/$n.f" TSUKAU_EVIDENCE="$ab/$n.ev" TSUKAU_TEST_DOCKER_LOG="$ab/$n.docker" TSUKAU_TEST_BUILD_LOG="$ab/$n.build" \
+      TSUKAU_TEST_READY_WAIT=60 TSUKAU_TEST_STACK="$t/fake-stack.sh" TSUKAU_TEST_REC="$ab/$n.rec" \
+      TSUKAU_TEST_KVM="$ab/kvm-ok" TSUKAU_TEST_JAVA="$ab/java" TSUKAU_TEST_UNSHARE="$ab/bin/unshare" TSUKAU_TEST_NSENTER="$ab/bin/nsenter" \
+      TSUKAU_TEST_SOCAT="$ab/bin/socat" TSUKAU_TEST_PS="$ab/ps" TSUKAU_TEST_GRADLEW="$ab/gradlew" \
+      TSUKAU_TEST_EMU_PORT=5600 TSUKAU_TEST_TRIES=1 TSUKAU_TEST_KILL_WAIT=1 \
+      ASHIATO_TSUKAU_SERVER_BIN="$t/srv/s" ASHIATO_TSUKAU_WEB_DIST="$t/dist" "$@"
+  }
+  ph_up() { # $1=名前 以降=環境変数。up を背景で起こし、ready が置かれるか終わるまで待つ
+    local n="$1" i; shift
+    ph_env "$n" "$@" bash "$hook" up "$repo" "$ab/$n" android >"$ab/$n.out" 2>&1 &
+    echo $! >"$ab/$n.pid"
+    for i in $(seq 1 300); do [ -f "$ab/$n/ready" ] && return 0; kill -0 "$(cat "$ab/$n.pid")" 2>/dev/null || return 1; sleep 0.1; done  # timing-ok: 30 秒の上限
+    return 1
+  }
+  ph_down() { # $1=名前 以降=環境変数
+    local n="$1"; shift
+    ph_env "$n" "$@" bash "$hook" down "$repo" "$ab/$n" android >"$ab/$n.down" 2>&1; echo $? >"$ab/$n.down.rc"
+    wait "$(cat "$ab/$n.pid" 2>/dev/null)" 2>/dev/null || true
+  }
+  dead() { local s; s="$(ps -o stat= -p "$1" 2>/dev/null)"; [ -z "$s" ] || [[ "$s" == Z* ]]; }
+  adblog() { echo "$ab/$1.f/adb.log"; }
+  unav() { grep -q "^UNAVAILABLE=" "$ab/$1/ready" 2>/dev/null; }
+  ph_phone() { # $1=<state> 以降=phone.sh の引数。PATH に adb は無い。環境変数は PH_ENV の配列で足す
+    local st="$1"; shift
+    env -i PATH="$ab/bin:/usr/bin:/bin" HOME="$t/home" ANDROID_HOME="${PH_HOME:-$sdk}" FAKE_DIR="$st.f" TSUKAU_STATE="$st" \
+      TSUKAU_TEST_NSENTER="$ab/bin/nsenter" "${PH_ENV[@]}" bash "$HOOK_DIR/phone.sh" "$@"
+  }
+  local PH_ENV=()
+  ph_state() { # $1=名前 $2=serial $3=箱の PID（無ければ箱の印を残さない）
+    mkdir -p "$ab/$1" "$ab/$1.f"; echo "$2" >"$ab/$1/serial"; [ -z "${3:-}" ] || echo "$3" >"$ab/$1/box.pid"
+  }
+
+  # Scenario: KVM を開けなければ、何も起こさずに断る
+  ph_up ph1 TSUKAU_TEST_KVM="$ab/kvm-dir"; ph_down ph1
+  chk "開けない置き場を /dev/kvm の代わりにすると、ready に UNAVAILABLE= があり、偽の emulator と起動の台本は呼ばれない" \
+    'unav ph1 && [ ! -e "$ab/ph1.f/emulator.log" ] && [ ! -e "$ab/ph1.rec" ]'
+
+  # Scenario: エミュレータか SDK か JDK が無ければ、何も起こさずに断る
+  ph_up ph2a ANDROID_HOME="$ab/sdk-noemu"; ph_down ph2a ANDROID_HOME="$ab/sdk-noemu"
+  ph_up ph2b ANDROID_HOME="$ab/sdk-noadb"; ph_down ph2b ANDROID_HOME="$ab/sdk-noadb"
+  ph_up ph2c TSUKAU_TEST_JAVA="$ab/nai/java"; ph_down ph2c
+  chk "emulator・adb・java のどれか 1 つが無い 3 通りとも、ready に UNAVAILABLE= があり、起動の台本は呼ばれない" \
+    'unav ph2a && unav ph2b && unav ph2c && [ ! -e "$ab/ph2a.rec" ] && [ ! -e "$ab/ph2b.rec" ] && [ ! -e "$ab/ph2c.rec" ]'
+
+  # Scenario: 網を持たない箱を作れなければ、何も起こさずに断る
+  ph_up ph3 FAKE_UNSHARE_FAIL=1; ph_down ph3
+  chk "unshare が rc≠0 なら、ready に UNAVAILABLE= があり、偽の emulator と起動の台本と偽の gradlew は呼ばれず、compose up もしない" \
+    'unav ph3 && [ ! -e "$ab/ph3.f/emulator.log" ] && [ ! -e "$ab/ph3.rec" ] && [ ! -e "$ab/ph3.f/gradlew.log" ] && ! grep -q "compose.* up" "$ab/ph3.docker" 2>/dev/null'
+
+  # Scenario: 箱に loopback のほかの網があれば、エミュレータを起こさずに断る
+  ph_up ph4 FAKE_ETH0=1; ph_down ph4
+  chk "箱の中の網の一覧に eth0 があれば、ready に UNAVAILABLE= があり、偽の emulator は呼ばれず、起動の台本と偽の gradlew も呼ばれない" \
+    'unav ph4 && [ ! -e "$ab/ph4.f/emulator.log" ] && [ ! -e "$ab/ph4.rec" ] && [ ! -e "$ab/ph4.f/gradlew.log" ]'
+
+  # Scenario: 橋を渡す道具が無ければ、何も起こさずに断る
+  ph_up ph5 TSUKAU_TEST_SOCAT="$ab/nai/socat"; ph_down ph5
+  chk "socat が無ければ、ready に UNAVAILABLE= があり、偽の emulator・起動の台本・偽の gradlew は呼ばれない" \
+    'unav ph5 && [ ! -e "$ab/ph5.f/emulator.log" ] && [ ! -e "$ab/ph5.rec" ] && [ ! -e "$ab/ph5.f/gradlew.log" ]'
+
+  # --- 全部が通る 1 回目（本人の資格情報を持つ .env を --repo に置く）。後の Scenario がこの回を見る
+  printf 'WEB_PASSWORD=honnin-no-aikotoba\nAPI_TOKEN=honnin-no-token\nASHIATO_USER_ID=honnin-no-id\n' >"$repo/.env"
+  local pbefore pafter
+  pbefore="$(git -C "$repo" status --porcelain)"
+  ph_up ph6 || ng "携帯の相手が立たなかった: $(cat "$ab/ph6.out")"
+  local pst="$ab/ph6" pf="$ab/ph6.f" pguide
+  pguide="$(sed -n 's/^GUIDE=//p' "$pst/ready")"
+  local phone_out
+  phone_out="$(env -i PATH="$ab/bin:/usr/bin:/bin" ANDROID_HOME="$sdk" FAKE_DIR="$pf" TSUKAU_STATE="$pst" TSUKAU_TEST_NSENTER="$ab/bin/nsenter" \
+    bash "$HOOK_DIR/phone.sh" shell 'echo hello' 2>&1)"
+  local api6; api6="$(awk '{print $2}' "$pst/ports")"
+  local tok6; tok6="$(sed -n 's/^API_TOKEN=//p' "$pst/tree/.env")"
+  local socats6="$pf/socat.log" grad6="$pf/gradlew.log"
+  local tree6; tree6="$(cd "$pst/tree" && pwd -P)"
+  chk_ready6() { [ -f "$pst/ready" ] && ! unav ph6; }
+
+  # Scenario: 箱の外のサーバへの道は、<state> のソケットの橋だけである
+  chk "偽の socat は 2 回呼ばれ、どちらも片方の引数が <state> の下の UNIX- で始まり、箱の外の 1 回のもう片方の引数がその回のサーバの API の port を指す" \
+    '[ "$(wc -l <"$socats6")" = 2 ] && [ "$(grep -c " UNIX-[A-Z]*:$pst/" "$socats6")" = 2 ] \
+      && [ "$(grep -c "box=0 .*TCP:127.0.0.1:$api6\$" "$socats6")" = 1 ]'
+
+  # Scenario: エミュレータと adb は、網を持たない箱の中で動く
+  chk "phone.sh shell は -s emulator-5600 の shell で呼ばれて hello を返す（箱の印つき）" \
+    '[ "$phone_out" = hello ] && grep -qx "box=1 -s emulator-5600 shell echo hello" "$pf/adb.log"'
+
+  # Scenario: 携帯の相手の APK は、<state>/tree で組む
+  chk "偽の gradlew は <state>/tree の中で :app:assembleDebug を組み、--repo の git status --porcelain は呼ぶ前と同じである" \
+    '[ "$(sed -n "s/^pwd=//p" "$grad6")" = "$tree6" ] && grep -q "^args=.*:app:assembleDebug" "$grad6" && [ "$pbefore" = "$(git -C "$repo" status --porcelain)" ]'
+
+  # Scenario: 携帯の相手の APK の接続先は、端末の中のその回のサーバである
+  chk "組み立ての引数に -Pashiato.baseUrl=http://127.0.0.1:18787 がある" \
+    'grep -q "^args=.*-Pashiato.baseUrl=http://127.0.0.1:18787" "$grad6"'
+
+  # Scenario: 携帯の相手の APK に、本人の資格情報は入らない
+  chk "組み立ての引数・local.properties・案内に本人の合言葉・トークン・利用者 id は無く、-Pashiato.apiToken= の値はその回の .env の API_TOKEN と同じである" \
+    '! grep -q "honnin-no-" "$grad6" "$pguide" && [ -n "$tok6" ] && [ "$tok6" != honnin-no-token ] && grep -q "^args=.*-Pashiato.apiToken=$tok6 " "$grad6"'
+
+  # Scenario: エミュレータは画面を出さず、前のデータを消して起こす
+  chk "偽の emulator の引数に -avd ashiato-tsukau-api35・-no-window・-wipe-data がある" \
+    'grep -q -- "-avd ashiato-tsukau-api35" "$pf/emulator.log" && grep -q -- "-no-window" "$pf/emulator.log" && grep -q -- "-wipe-data" "$pf/emulator.log"'
+
+  # Scenario: 携帯の相手は、自分の serial だけを名指す
+  chk "偽の adb の devices 以外の呼び出しはどれも -s emulator-5600 から始まり、R58N12ABCDE と emulator-5554 を名指す呼び出しは無い" \
+    '[ -z "$(grep -v " devices\$" "$pf/adb.log" | grep -v "^box=[01] -s emulator-5600 ")" ] && ! grep -q "R58N12ABCDE\|emulator-5554" "$pf/adb.log"'
+
+  # Scenario: 網を切って確かめてから、サーバへの道を渡し、APK を入れて案内を置く
+  chk "切る前の確かめ・svc wifi disable・svc data disable・既定のネットワークの確かめ・切った後の確かめ・reverse tcp:18787・127.0.0.1:18787 への問い・install・am start の順に呼ばれ、その後に ready がある" \
+    'ordered "$pf/adb.log" "toybox nc -w 3" "svc wifi disable" "svc data disable" "dumpsys connectivity" "reverse tcp:18787 tcp:$api6" "toybox nc -w 5 127.0.0.1 18787" "install -r" "am start" \
+      && [ "$(grep -c "toybox nc -w 3" "$pf/adb.log")" = 2 ] \
+      && [ "$(grep -n "toybox nc -w 3" "$pf/adb.log" | tail -n 1 | cut -d: -f1)" -gt "$(grep -n "svc data disable" "$pf/adb.log" | cut -d: -f1)" ] && chk_ready6'
+
+  # Scenario: 受けた PATH に adb が無くても、差し込み口は SDK の置き場の道具で携帯の相手を立てる
+  chk "adb・emulator・avdmanager の置き場を持たない PATH でも、ready に UNAVAILABLE= は無く、偽の adb に install の呼び出しがあり、偽の avdmanager が AVD を作った" \
+    '! env -i PATH="$ab/bin:$t/bin:/usr/bin:/bin" bash -c "command -v adb || command -v emulator || command -v avdmanager" >/dev/null 2>&1 \
+      && chk_ready6 && grep -q " install " "$pf/adb.log" && grep -q "create avd -n ashiato-tsukau-api35" "$pf/avdmanager.log"'
+
+  # Scenario: 携帯の案内は、口と網と触らないものを書く
+  chk "案内に tools/tsukau/phone.sh shell・tools/tsukau/phone.sh shot・tools/tsukau/phone.sh ui・「phone.sh だけ」・http://127.0.0.1: の URL・「網は切って」・.env・「触らない」がある" \
+    'g="$pguide"; grep -q "tools/tsukau/phone.sh shell" "$g" && grep -q "tools/tsukau/phone.sh shot" "$g" && grep -q "tools/tsukau/phone.sh ui" "$g" \
+      && grep -q "phone.sh. だけ" "$g" && grep -q "画面の URL: http://127.0.0.1:" "$g" && grep -q "網は切って" "$g" && grep -qF ".env" "$g" && grep -q "触らない" "$g" \
+      && grep -qx "LOG_SERVER=$pst/stack.log" "$pst/ready"'
+  ph_down ph6
+  rm -f "$repo/.env"
+
+  # Scenario: reverse の後に端末の中の 18787 でサーバが応えなければ、APK を入れずに断る
+  ph_up ph7 FAKE_SERVER=0; ph_down ph7
+  chk "切る前は届き・切った後は届かず、127.0.0.1:18787 に応えが無ければ、ready に UNAVAILABLE= があり、install は呼ばれない" \
+    'unav ph7 && grep -q "reverse tcp:18787" "$(adblog ph7)" && ! grep -q " install " "$(adblog ph7)"'
+
+  # Scenario: 専用の AVD のエミュレータが動いていれば、立てずに断る
+  ph_up ph8 FAKE_PS_AVD=1; ph_down ph8 FAKE_PS_AVD=1
+  chk "-avd ashiato-tsukau-api35 のプロセスを返す偽の ps では、ready に UNAVAILABLE= があり、偽の emulator は呼ばれず、偽の adb に -s の呼び出しは無い" \
+    'unav ph8 && [ ! -e "$ab/ph8.f/emulator.log" ] && ! grep -q -- " -s " "$(adblog ph8)" 2>/dev/null'
+
+  # Scenario: 切った後も既定のネットワークがあれば、APK を入れずに断る
+  ph_up ph9 FAKE_DEFNET=100; ph_down ph9
+  chk "切った後に Active default network があれば、ready に UNAVAILABLE= があり、install は呼ばれない" \
+    'unav ph9 && ! grep -q " install " "$(adblog ph9)"'
+
+  # Scenario: 切った後もホストに届けば、APK を入れずに断る
+  ph_up ph10 FAKE_POST_REACH=0; ph_down ph10
+  chk "切った後もホストの別名の宛先に届けば、ready に UNAVAILABLE= があり、install は呼ばれない" \
+    'unav ph10 && ! grep -q " install " "$(adblog ph10)"'
+
+  # Scenario: 切る前に届かなければ、確かめられないとして APK を入れずに断る
+  ph_up ph11 FAKE_PRE_REACH=1; ph_down ph11
+  chk "切る前にホストに届かなければ、ready に UNAVAILABLE= があり、install は呼ばれず、網を切る呼び出しも無い" \
+    'unav ph11 && ! grep -q " install \|svc wifi" "$(adblog ph11)"'
+
+  # --- phone.sh の単体（<state> を手で組む。箱は生きている sleep）
+  sleep 600 & local livebox=$!
+  ph_state phs emulator-5600 "$livebox"
+
+  # Scenario: 端末の中のコマンドは、自分の serial で走り、出力が返る
+  PH_ENV=(); local sh_out
+  sh_out="$(ph_phone "$ab/phs" shell 'echo hello' 2>&1)"
+  chk "偽の adb は -s emulator-5600 shell で呼ばれ、phone.sh の標準出力は hello である" \
+    '[ "$sh_out" = hello ] && grep -qx "box=1 -s emulator-5600 shell echo hello" "$(adblog phs)"'
+
+  # Scenario: phone.sh は serial を引数で受けず、ほかの端末を名指さない
+  rm -f "$(adblog phs)"
+  ph_phone "$ab/phs" -s emulator-5554 shell 'echo hello' >/dev/null 2>&1; local rc_s=$?
+  chk "-s emulator-5554 から始めた呼び出しは rc≠0 で、偽の adb を呼ばない" '[ "$rc_s" != 0 ] && [ ! -e "$(adblog phs)" ]'
+  PH_ENV=(ANDROID_SERIAL=emulator-5554)
+  ph_phone "$ab/phs" shell 'echo hello' >/dev/null 2>&1
+  PH_ENV=()
+  ph_phone "$ab/phs" shot "$ab/shots" >/dev/null 2>&1; ph_phone "$ab/phs" ui >/dev/null 2>&1
+  chk "ANDROID_SERIAL・shot・ui の呼び出しで偽の adb が受けたのは、どれも最初の 2 つの引数が -s emulator-5600 で、shot は PNG を置く" \
+    '[ -s "$(adblog phs)" ] && [ -z "$(grep -v "^box=1 -s emulator-5600 " "$(adblog phs)")" ] && [ -s "$ab/shots/screen.png" ]'
+
+  # Scenario: 箱が無いか止まっていれば、phone.sh は adb を呼ばずに断る
+  sleep 0 & local deadbox=$!; wait "$deadbox" 2>/dev/null
+  ph_state phn1 emulator-5600; ph_state phn2 emulator-5600 "$deadbox"
+  ph_phone "$ab/phn1" shell 'echo hello' >/dev/null 2>&1; local rc1=$?
+  ph_phone "$ab/phn2" shell 'echo hello' >/dev/null 2>&1; local rc2=$?
+  chk "箱の PID が残っていない・残した PID が生きていない 2 通りとも rc≠0 で、偽の adb は呼ばれない" \
+    '[ "$rc1" != 0 ] && [ "$rc2" != 0 ] && [ ! -e "$(adblog phn1)" ] && [ ! -e "$(adblog phn2)" ]'
+
+  # Scenario: 携帯の道具が見つからなければ、phone.sh は 1 行で断る
+  PH_HOME="$ab/sdk-noadb"
+  sh_out="$(ph_phone "$ab/phs" shell 'echo hello' 2>&1)"; local rc3=$?
+  PH_HOME=""
+  chk "platform-tools に adb が無ければ、rc≠0 で、出力に「携帯の道具が見つからない」がある" \
+    '[ "$rc3" != 0 ] && grep -q "携帯の道具が見つからない" <<<"$sh_out"'
+  kill "$livebox" 2>/dev/null; wait "$livebox" 2>/dev/null
+
+  # --- 片付け（<state> を手で組む）: 動いている端末は emulator-5600（自分）と emulator-5554（ほかの人）
+  down_build() { # $1=名前 $2=serial $3=箱の PID（無ければ残さない）。エミュレータと橋は生きている sleep
+    local n="$1"
+    ph_state "$n" "$2" "${3:-}"
+    sleep 600 & echo $! >"$ab/$n/emu.pid"
+    sleep 600 & local s1=$!; sleep 600 & local s2=$!
+    printf '%s\n%s\n' "$s1" "$s2" >"$ab/$n/socat.pids"
+    : >"$ab/$n/bridge.sock"; echo "ashiato-tsukau-$n" >"$ab/$n/project"; mkdir -p "$ab/$n/tree"
+  }
+  sleep 600 & local box_d=$!
+  down_build dn1 emulator-5600 "$box_d"
+  ph_down dn1
+
+  # Scenario: 片付けは、端末のログを写してから自分のエミュレータを止める
+  chk "-s emulator-5600 logcat -d が -s emulator-5600 emu kill より先に呼ばれ、\$TSUKAU_EVIDENCE/phone-logs/ に写したファイルがある" \
+    'ordered "$(adblog dn1)" " -s emulator-5600 logcat -d" " -s emulator-5600 emu kill" && [ -s "$ab/dn1.ev/phone-logs/logcat.txt" ]'
+
+  # Scenario: 携帯の片付けは、ほかのエミュレータに触らない
+  chk "emulator-5554 と R58N12ABCDE を名指す呼び出しは 1 つも無い" \
+    '! grep -q "emulator-5554\|R58N12ABCDE" "$(adblog dn1)"'
+
+  # Scenario: 携帯の片付けは、その回の project と木を消す
+  chk "docker compose の down -v は立てた回の project にだけ呼ばれ、ashiato-verify-t1 への呼び出しは無く、<state>/tree は無い" \
+    'grep -qx "compose -p ashiato-tsukau-dn1 down -v --remove-orphans" "$ab/dn1.docker" && [ "$(grep -c down "$ab/dn1.docker")" = 1 ] \
+      && ! grep -q ashiato-verify-t1 "$ab/dn1.docker" && [ ! -e "$ab/dn1/tree" ] && [ "$(cat "$ab/dn1.down.rc")" = 0 ]'
+
+  # Scenario: 携帯の片付けは、橋と箱を持つプロセスを止め、ソケットを消す
+  chk "偽の socat の 2 つのプロセスと箱を持つプロセスは生きておらず、<state> の下にソケットのファイルは無い" \
+    'dead "$(sed -n 1p "$ab/dn1/socat.pids")" && dead "$(sed -n 2p "$ab/dn1/socat.pids")" && dead "$box_d" && [ -z "$(find "$ab/dn1" -name "*.sock")" ]'
+
+  # Scenario: 箱が止まっていれば、片付けは adb を呼ばずに自分のエミュレータを止める
+  down_build dn2 emulator-5554 "$deadbox"
+  ph_down dn2
+  chk "偽の adb は呼ばれず、<state> に残したエミュレータの PID のプロセスは生きていない" \
+    '[ ! -e "$(adblog dn2)" ] && dead "$(cat "$ab/dn2/emu.pid")"'
+
+  # Scenario: 止めた後も自分のエミュレータが残っていれば、片付けは非 0 で終わる
+  sleep 600 & local box_e=$!
+  down_build dn3 emulator-5600 "$box_e"
+  ph_down dn3 FAKE_PS_AVD=1
+  chk "止めた後も引数に -avd ashiato-tsukau-api35 を持つプロセスを返す偽の ps では、rc≠0 で終わる" \
+    '[ "$(cat "$ab/dn3.down.rc")" != 0 ]'
+
   [ "$fail" = 0 ] || { echo "env-hook.sh --self-test: 落ちた" >&2; return 1; }
   echo "env-hook.sh --self-test: 通った"
 }
@@ -1075,11 +1679,6 @@ cmd="$1"; REPO="${2:-}"; STATE="${3:-}"; target="${4:-}"
 REPO="$(cd "$REPO" && pwd)"; STATE="$(cd "$STATE" && pwd)"
 
 case "$target" in
-  web | pc) "${cmd}_${target}" ;;
-  android)
-    sub="$HOOK_DIR/phone.sh"
-    if [ -x "$sub" ]; then exec "$sub" "$cmd" "$REPO" "$STATE" "$target"; fi
-    if [ "$cmd" = up ]; then unavailable "$target の相手を立てる台本がまだ無い"; fi
-    exit 0 ;;
+  web | pc | android) "${cmd}_${target}" ;;
   *) echo "error: 知らない相手: $target" >&2; exit 2 ;;
 esac
