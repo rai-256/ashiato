@@ -41,6 +41,13 @@
 
 コードを変更した PR では、CI の `package-linux`・`package-windows`・`package-artifacts` の job が同じ版番号の Linux / Windows のサーバ、PC の収集アプリ、携帯の APK を組み立てる。配布物は `tools/release/check-artifacts.sh` で確認し、1つでも欠けたら公開しない。
 
+配布物の Windows の zip は、読み込む DLL の欠けも `tools/release/check-dll-imports.sh` が見る（`check-artifacts.sh` が呼ぶ）。zip の中の exe・dll が読む DLL を `objdump` で調べ、zip の中にも、Windows の一覧にも、例外の表にも無い名前があれば落とす。`objdump` が PE を読めないときも落とす。PostgreSQL や Visual Studio を上げた PR で落ちることがある。落ちたときは、出た名前で直し方を選ぶ。
+
+- VC ランタイムの名前（`vcruntime`・`msvcp`・`concrt` で始まる）が出たら、`tools/release/build.sh` の `vc_runtime_dlls` に足す。許諾の行も同じ並びから書かれる
+- Windows の DLL の名前が出たら、まっさらな Windows 10・11 の System32 にあることを確かめてから `tools/release/windows-system-dlls.txt` に足す。VC ランタイムの名前は足さない（欠けを通してしまう）
+- ashiato が使わない拡張（言語の処理系を読むものなど）の欠けなら、`tools/release/dll-import-exceptions.txt` に `<zip の中の場所>`・`<無い DLL の名前>`・理由をタブ区切りで足す
+- 古くなった例外（その拡張がもう無い、または DLL が同梱された）は行を消す
+
 正式版を公開した後は、次の開発を始める前に `Cargo.toml` の workspace の `version` を次の版へ上げて commit する。これにより、開発版が直前に公開した正式版より古く見えないようにする。
 
 リポジトリの名前を変えると、配った版は 7 日後に「確かめられていない」を出します。配った版の更新の確認先は配布後に直せないため、名前を変える前に配布済みの版が参照する更新の確認先と更新係の確かめた記録を確認します。名前を変えた後は、新しいリポジトリを参照する版を改めて配り、利用者に入れ替えてもらいます。
