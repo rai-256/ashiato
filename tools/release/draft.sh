@@ -3,6 +3,38 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 die() { echo "NG: $*" >&2; exit 1; }
+# 偽の Windows の zip の中身（check-artifacts.sh の win_fixture と同じ表。CH28 design D6）。
+# 引数: <置き場> <印のファイル>。更新係の宛先は呼び出し側が付ける
+fake_windows_tree() {
+  local d="$1" stamp_file="$2" pe="$root/tools/release/fake-pe.py" e
+  mkdir -p "$d/pgsql/bin" "$d/pgsql/lib"
+  for e in ashiato-server ashiato-setup ashiato-updater; do
+    python3 "$pe" "$d/$e.exe" exe --text "$stamp_file" KERNEL32.dll ws2_32.dll
+  done
+  python3 "$pe" "$d/pgsql/bin/postgres.exe" exe --text "$stamp_file" VCRUNTIME140.dll libpq.dll KERNEL32.dll
+  python3 "$pe" "$d/pgsql/bin/libpq.dll" dll VCRUNTIME140.dll KERNEL32.dll
+  python3 "$pe" "$d/pgsql/bin/msvcp140.dll" dll VCRUNTIME140.dll VCRUNTIME140_1.dll KERNEL32.dll api-ms-win-crt-runtime-l1-1-0.dll
+  python3 "$pe" "$d/pgsql/bin/vcruntime140.dll" dll KERNEL32.dll api-ms-win-crt-runtime-l1-1-0.dll
+  python3 "$pe" "$d/pgsql/bin/vcruntime140_1.dll" dll KERNEL32.dll api-ms-win-crt-runtime-l1-1-0.dll VCRUNTIME140.dll
+  python3 "$pe" "$d/pgsql/lib/plpgsql.dll" dll postgres.exe VCRUNTIME140.dll KERNEL32.dll
+  python3 "$pe" "$d/pgsql/bin/icudt67.dll" dll
+  # 毎日と毎週のバックアップの道具（ST30）。本物と同じく libpq と VC の実行時を読む
+  local tool
+  for tool in pg_basebackup pg_combinebackup pg_verifybackup pg_waldump; do
+    python3 "$pe" "$d/pgsql/bin/$tool.exe" exe VCRUNTIME140.dll libpq.dll KERNEL32.dll
+  done
+  # build.sh の vc_runtime_dlls に足した名前も組み立てと同じに置く（VC_FILES_LINE と同じ並び。code.md R8）
+  local vc
+  for vc in $("$root/tools/release/build.sh" --print-vc-runtime-dlls); do
+    [ -f "$d/pgsql/bin/$vc" ] || python3 "$pe" "$d/pgsql/bin/$vc" dll KERNEL32.dll
+  done
+  printf 'https://api.github.com/repos/rai-256/ashiato/releases?per_page=20\n' >>"$d/ashiato-updater.exe"
+  : >"$d/db-roles.sql"
+}
+# 偽の zip の許諾の行も build.sh の vc_runtime_dlls から作る（並びは 1 つ。code.md R8）
+VC_FILES_LINE="files: $("$root/tools/release/build.sh" --print-vc-runtime-dlls | sed 's#^#pgsql\\bin\\#' | paste -sd, - | sed 's/,/, /g')"
+export root VC_FILES_LINE
+export -f fake_windows_tree  # 偽の gh（別の bash）が呼ぶ
 usage() { echo "使い方: $0 <run-id> <版番号>|--channel nightly <run-id> <版番号>|--self-test" >&2; exit 2; }
 
 # 下書きの印の名前は渡した版番号（v<版番号>）で、-beta. を含めば先行公開にする（D16）。
@@ -116,17 +148,9 @@ NOTICES
   (cd "$work" && zip -q collector-windows.zip "${files[@]}" ashiato-collector-windows.exe)
   # サーバの Windows の zip は ST55 の形（インストーラ・同梱の PostgreSQL・db-roles.sql）に許諾の 3 点を足す
   local win="$work/server-windows"
-  mkdir -p "$win/pgsql/bin"
-  cp "$work/stamp" "$win/ashiato-server.exe"
-  cp "$work/stamp" "$win/ashiato-setup.exe"
-  printf '%s\nhttps://api.github.com/repos/rai-256/ashiato/releases?per_page=20' "$(<"$work/stamp")" >"$win/ashiato-updater.exe"
-  : >"$win/db-roles.sql"
-  : >"$win/pgsql/bin/postgres.exe"
-  : >"$win/pgsql/bin/vcruntime140.dll"
-  : >"$win/pgsql/bin/msvcp140.dll"
-  for tool in pg_basebackup pg_combinebackup pg_verifybackup pg_waldump; do : >"$win/pgsql/bin/$tool.exe"; done
+  fake_windows_tree "$win" "$work/stamp"
   cp "$work/LICENSE" "$work/SOURCE.txt" "$win/"
-  { cat "$work/THIRD-PARTY-NOTICES.txt"; printf '\n%s\n' '== PostgreSQL' '== Microsoft Visual C++ Runtime'; } >"$win/THIRD-PARTY-NOTICES.txt"
+  { cat "$work/THIRD-PARTY-NOTICES.txt"; printf '\n%s\n' '== PostgreSQL' '== Microsoft Visual C++ Runtime' "$VC_FILES_LINE"; } >"$win/THIRD-PARTY-NOTICES.txt"
   (cd "$win" && zip -qr "$work/server-windows.zip" .)
   cat >"$fake/gh" <<'EOF'
 #!/usr/bin/env bash
@@ -221,16 +245,10 @@ Apache License of play-services-location
 NOTICES
   printf 'Commit: %s\n' 0000000000000000000000000000000000000000 >"$out/SOURCE.txt"
   tar -czf "$out/ashiato-server-$v-linux-x86_64.tar.gz" -C "$out" stamp LICENSE THIRD-PARTY-NOTICES.txt SOURCE.txt
-  printf '%s\n' "$stamp" >"$out/server-fixture/ashiato-server.exe"
-  printf '%s\n' "$stamp" >"$out/server-fixture/ashiato-setup.exe"
-  printf '%s\nhttps://api.github.com/repos/rai-256/ashiato/releases?per_page=20' "$stamp" >"$out/server-fixture/ashiato-updater.exe"
-  : >"$out/server-fixture/db-roles.sql"
-  : >"$out/server-fixture/pgsql/bin/postgres.exe"
-  : >"$out/server-fixture/pgsql/bin/vcruntime140.dll"
-  : >"$out/server-fixture/pgsql/bin/msvcp140.dll"
-  for tool in pg_basebackup pg_combinebackup pg_verifybackup pg_waldump; do : >"$out/server-fixture/pgsql/bin/$tool.exe"; done
+  printf '%s\n' "$stamp" >"$out/server-stamp"
+  fake_windows_tree "$out/server-fixture" "$out/server-stamp"
   cp "$out/LICENSE" "$out/SOURCE.txt" "$out/server-fixture/"
-  { cat "$out/THIRD-PARTY-NOTICES.txt"; printf '\n%s\n' '== PostgreSQL' '== Microsoft Visual C++ Runtime'; } >"$out/server-fixture/THIRD-PARTY-NOTICES.txt"
+  { cat "$out/THIRD-PARTY-NOTICES.txt"; printf '\n%s\n' '== PostgreSQL' '== Microsoft Visual C++ Runtime' "$VC_FILES_LINE"; } >"$out/server-fixture/THIRD-PARTY-NOTICES.txt"
   (cd "$out/server-fixture" && zip -qr "../ashiato-server-$v-windows-x86_64.zip" .)
   printf 'https://api.github.com/repos/rai-256/ashiato/releases?per_page=20\n' >"$out/ashiato-collector-windows.exe"
   (cd "$out" && zip -q "ashiato-collector-windows-$v-x86_64.zip" stamp LICENSE THIRD-PARTY-NOTICES.txt SOURCE.txt ashiato-collector-windows.exe)
@@ -244,7 +262,7 @@ NOTICES
     cp "$out/SOURCE.txt" "$out/assets/licenses/SOURCE.txt"
     (cd "$out" && zip -q "ashiato-collector-$v.apk" classes.dex assets/licenses/LICENSE assets/licenses/THIRD-PARTY-NOTICES.txt assets/licenses/SOURCE.txt)
   fi
-  rm -rf "$out/server-fixture" "$out/stamp" "$out/classes.dex" "$out/LICENSE" "$out/THIRD-PARTY-NOTICES.txt" "$out/SOURCE.txt" "$out/assets" "$out/ashiato-collector-windows.exe"
+  rm -rf "$out/server-fixture" "$out/server-stamp" "$out/stamp" "$out/classes.dex" "$out/LICENSE" "$out/THIRD-PARTY-NOTICES.txt" "$out/SOURCE.txt" "$out/assets" "$out/ashiato-collector-windows.exe"
   # 検査していないファイルが置き場にあっても、下書きには載らないこと（R22）
   printf 'x\n' >"$out/extra.txt"
   exit 0

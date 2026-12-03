@@ -1,0 +1,132 @@
+{
+  "title": "確認バッチ 20261203-1606",
+  "subtitle": "CH28 Windows の配る zip に VC ランタイムの vcruntime140_1.dll が無く、まっさらな Windows で DB を初期化できない / CH27 開発用の cross-spawn を脆弱性の無い版へ上げる",
+  "note": [
+    "選んだら一番下の「回答をコピー」を押して、セッションに貼り戻してください。通らなかったものは補足に「何が違ったか」を 1 行。",
+    "起動: `./dist/verify-20261203-1606/run.sh` —— DB → サーバ（release、ビルド済み）→ 画面（build 済み）→ 偽データ（SEED=normal|max|empty）。Ctrl-C で全部止まる。",
+    "画面 `http://127.0.0.1:5180`（`WEB_PORT` で変えられる）/ API は `.env` の BIND（既定 `127.0.0.1:18787`）。port が使用中なら run.sh がその場で止まる。どの画面がどの URL かは `docs/screens.md`。",
+    "画面を開くと合言葉のログインが出る（`.env` の `WEB_PASSWORD`。`API_TOKEN` とは別の値）。読む・作り直すのは画面の合言葉でログインして（`tools/web-login.sh`）。API の合言葉は送るだけ。",
+    "スマホ・端末から届かせるなら `https://<手元の網のホスト名>:<port>`（`tailscale serve` の HTTPS。手順は `docs/network.md`）（`.env` の `ALLOWED_HOSTS`） ——  **IP ではなくホスト名**（`tailscale serve` はホスト名で振り分けるので、IP 宛は tailscale 自身が 404 を返す。実測 2026-09-16: 収集アプリが `error=server_404` を出し続けた）。",
+    "確認に使う 1 行（手順書の問いが「手順書の…を叩く」と書いているもの）—— 作り直し: `cookie=\"$(tools/web-login.sh http://127.0.0.1:18787)\"; curl -sS -H \"$cookie\" -H 'content-type: application/json' -X POST http://127.0.0.1:18787/stays/rebuild -d '{\"radius_m\":30}'`（戻すときは `100`。範囲外の値は 400 で、基準も滞在も変わらない）。 位置が変わっていないこと: `COMPOSE_PROJECT_NAME=ashiato-verify-20261203-1606 docker compose exec -T db psql -U ashiato -d ashiato -tAc \"select count(*), md5(string_agg(content_hash, ',' order by content_hash)) from core.event where logical_source='c01-location'\"`（作り直しの前後で同じ値）。",
+    "Android: `dist/verify-20261203-1606/app-debug.apk` を作った。エミュレータが無いので入れていない（手で入れる: `adb -s エミュレータ install -r dist/verify-20261203-1606/app-debug.apk`）。接続先は `~/.gradle/gradle.properties` の `ashiato.baseUrl`（`collector-android/README.md`）。",
+    "時計のずれの測り直し（`c01-clock`）: DB 1 個（ashiato2-verify）の直近 7 日の合計は `retry` = 0 件 / `hourly` = 0 件。hourly が 0 件なので比は出ない（数えた DB に本物の端末の測定が届いていない。偽データの DB では判定できない）",
+    "この回の DB（project `ashiato-verify-20261203-1606`）は、確認を終えても消えずに残る（次の回は別の DB に立つ。本体で消した記録も、この DB からは消えない）。消すなら: `COMPOSE_PROJECT_NAME=ashiato-verify-20261203-1606 docker compose down -v`（この回に電話が送った記録も消える）。design D13・deep.md Q6。",
+    "成果物: `dist/verify-20261203-1606/`（ashiato-server / web / app-debug.apk / run.sh）。ソースは verify ブランチの head。",
+    "録画: 撮っていない —— このバッチの Story（CH28 CH27）に録画のシナリオが無い"
+  ],
+  "questions": [
+    {
+      "id": "CH28-T5.1",
+      "topic": "CH28 5.1",
+      "kind": "check",
+      "question": "まっさらな Windows に配る zip を入れる（Q3・D10）: CH28 の入った main で組んだサーバの Windows の zip を、VC ランタイムの入っていないまっさらな Windows Sandbox で `ashiato-setup.exe install` し、`initdb.exe` が 0xC0000135 で落ちずにインストールが終わり、`ashiato-db`・`ashiato-server` のサービスが動いていること。",
+      "why": "CH28 の tasks.md「人間の確認待ち」。機械で代われない",
+      "context": "",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "手順どおりに確かめて、成り立った"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "成り立たなかった。補足に何が違ったかを書く"
+        },
+        {
+          "label": "確認できない（まだ）",
+          "detail": "実データや期日が要る。持ち越しの一覧に残る（見られるようになったら操作盤で「次の確認に入れる」）"
+        }
+      ]
+    },
+    {
+      "id": "CH28-PD5",
+      "topic": "CH28 仮D5",
+      "kind": "check",
+      "question": "CH28 の仮の決定 D5: 例外の表の行が要らなくなったとき（拡張がもう zip に無い DLL を読まない）、検査で落とすか →「拡張が zip にあるときだけ、古くなった例外として落とす（zip に無い場所の行は見ない）」のままでよいか",
+      "why": "深掘りで止めずに、失わない側を仮に選んで進めた決定。覆すならここで",
+      "context": "失わない理由: 何も捨てない。表は検査の入力で、行を足し引きすれば戻る（失わない側の費用: PostgreSQL を上げて拡張が言語の処理系を読まなくなったら、一度落ちて行を消す手間）\n出所: design.md#D5",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "仮のままでいい"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "変える。補足にどう変えるかを書く"
+        }
+      ]
+    },
+    {
+      "id": "CH28-PD7",
+      "topic": "CH28 仮D7",
+      "kind": "check",
+      "question": "CH28 の仮の決定 D7: 許諾の一覧（THIRD-PARTY-NOTICES）の VC ランタイムの files: の行を、zip の DLL と突き合わせるか →「突き合わせ、違えば多い名前・足りない名前を示して落とす」のままでよいか",
+      "why": "深掘りで止めずに、失わない側を仮に選んで進めた決定。覆すならここで",
+      "context": "失わない理由: 配る中身は変わらない。外すのも検査を消すだけ（失わない側の費用: check-artifacts.sh に十数行）\n出所: design.md#D7",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "仮のままでいい"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "変える。補足にどう変えるかを書く"
+        }
+      ]
+    },
+    {
+      "id": "CH28-PD12",
+      "topic": "CH28 仮D12",
+      "kind": "check",
+      "question": "CH28 の仮の決定 D12: 落ちた自己試験・検査の使い捨ての置き場を、どの trap で消すか →「RETURN でなく EXIT の trap に、置き場の場所を展開して置く」のままでよいか",
+      "why": "深掘りで止めずに、失わない側を仮に選んで進めた決定。覆すならここで",
+      "context": "失わない理由: 消すのは試験の使い捨ての置き場だけ。配る中身と検査の判定は変わらない（失わない側の費用: 3 か所の trap の 1 行）\n出所: review/code.md#R6",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "仮のままでいい"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "変える。補足にどう変えるかを書く"
+        }
+      ]
+    },
+    {
+      "id": "CH28-F",
+      "topic": "CH28 違和感",
+      "kind": "check",
+      "question": "CH28「Windows の配る zip に VC ランタイムの vcruntime140_1.dll が無く、まっさらな Windows で DB を初期化できない」の仕様書（下）と、触った画面と動きに、違和感は無かったか（あれば補足に「何が・どこで」）",
+      "why": "正しさは機械のテストが持つ。人間にしか分からないのは「使ってみてどうか」と、merge する仕様が分かるかだけ",
+      "context": "合意したときから変わった仕様: design.md / proposal.md / specs/distribution/spec.md / tasks.md\n仕様書の要点がいまの仕様とずれている（7 件。例: 前に合意を聞いている（agreement.json がある）のに since_last が無い —— 前回から何が変わったか・違和感（deep.md の `## 仕様への違和感`）にどう対応したかを先頭に出す）\n録画 ▶ 動画なし（この Story の録画のシナリオが無い）。起動して触って確かめる",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "違和感なし"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "違和感あり。補足に何が・どこで"
+        }
+      ],
+      "doc": "docs/briefs/verify-20261203-1606/CH28-spec.html"
+    },
+    {
+      "id": "CH27-F",
+      "topic": "CH27 違和感",
+      "kind": "check",
+      "question": "CH27「開発用の cross-spawn を脆弱性の無い版へ上げる」を触ってみて、違和感は無かったか（あれば補足に「何が・どこで」）",
+      "why": "正しさは機械のテストが持つ。人間にしか分からないのは「使ってみてどうか」と、merge する仕様が分かるかだけ",
+      "context": "仕様書を組めない（この change に go.json が無い）。仕様は openspec/changes の proposal・specs・design を読む\n録画 ▶ 動画なし（この Story の録画のシナリオが無い）。起動して触って確かめる",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "違和感なし"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "違和感あり。補足に何が・どこで"
+        }
+      ]
+    }
+  ]
+}

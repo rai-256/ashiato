@@ -217,11 +217,9 @@ check_windows_contents() {
   for tool in pg_basebackup pg_combinebackup pg_verifybackup pg_waldump; do
     grep -Fxq "pgsql/bin/$tool.exe" <<<"$entries" || die "Windows の zip に pgsql/bin/$tool.exe が無い"
   done
-  # 同梱の PostgreSQL（EDB の MSVC の組み立て）が要る VC の実行時の DLL。まっさらな Windows には無い（D33（仮）・review R28）
-  local crt
-  for crt in vcruntime140.dll msvcp140.dll; do
-    grep -Fxq "pgsql/bin/$crt" <<<"$entries" || die "Windows の zip に pgsql/bin/$crt が無い（まっさらな Windows で同梱の PostgreSQL が起きない）"
-  done
+  # 同梱の PostgreSQL（EDB の MSVC の組み立て）が読む DLL が、読む側から見える置き場か Windows の一覧にあること（D33（仮）・review R28・CH28 D2）
+  local dll_out
+  dll_out="$("$root/tools/release/check-dll-imports.sh" "$archive" 2>&1)" || die "Windows の zip の読み込む DLL の検査で落ちた: $dll_out"
   grep -Eq '(^|/)web/|(^|/)admin/' <<<"$entries" && die "Windows の zip に管理画面の配布物がある" || true
   # 同梱した PostgreSQL の許諾（ST55 D13・申し送り C12）。PostgreSQL があるなら、根の THIRD-PARTY-NOTICES.txt に見出しがある
   if grep -Eq '^pgsql/' <<<"$entries"; then
@@ -231,6 +229,16 @@ check_windows_contents() {
     grep -Eq '^== PostgreSQL$' <<<"$notices" || die 'THIRD-PARTY-NOTICES.txt に PostgreSQL の許諾の見出しが無い'
     grep -Eq '^== Microsoft Visual C\+\+ Runtime$' <<<"$notices" || die 'THIRD-PARTY-NOTICES.txt に VC の実行時の DLL の見出しが無い'
     grep -Eq '^== rustls ' <<<"$notices" || die 'THIRD-PARTY-NOTICES.txt に更新係の rustls の見出しが無い'
+    # 許諾の一覧の VC ランタイムの名前と、zip の pgsql/bin の VC ランタイムの DLL の名前が同じこと（CH28 D7（仮））
+    local listed present extra lacking
+    listed="$(sed -n '/^== Microsoft Visual C++ Runtime$/,/^==/{s/^files: //p}' <<<"$notices" | tr ',' '\n' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s#^pgsql\\bin\\##' | grep -v '^$' | tr 'A-Z' 'a-z' | sort -u || true)"
+    present="$(sed -nE 's#^pgsql/bin/((vcruntime|msvcp|concrt)[^/]*\.dll)$#\1#Ip' <<<"$entries" | tr 'A-Z' 'a-z' | sort -u)"
+    # 空の側を printf '%s\n' で渡すと空の 1 行が差に出て、示す名前が空になる。名前の無い行は比べない（code.md R9）
+    [[ -n "$listed" ]] || die 'THIRD-PARTY-NOTICES.txt の VC ランタイムの節に files: の行（pgsql\bin\<名前>）が無い'
+    extra="$(comm -13 <(grep -v '^$' <<<"$listed" || true) <(grep -v '^$' <<<"$present" || true) | tr '\n' ' ')"
+    lacking="$(comm -23 <(grep -v '^$' <<<"$listed" || true) <(grep -v '^$' <<<"$present" || true) | tr '\n' ' ')"
+    [[ -z "$extra" ]] || die "zip に有る VC ランタイムの DLL が許諾の一覧に無い: $extra"
+    [[ -z "$lacking" ]] || die "許諾の一覧にある VC ランタイムの DLL が zip に無い: $lacking"
   fi
   local server_text setup_text updater_text entry
   server_text=""; setup_text=""; updater_text=""
@@ -337,6 +345,15 @@ check_artifacts() {
     if [[ "$name" == ashiato-server-*-windows-x86_64.zip ]]; then
       echo '== Scenario: Windows の配布物にインストーラと PostgreSQL が入り、管理画面は入らない'
       check_windows_contents "$dir/$name"
+      echo '== Scenario: 組んだ Windows の配布物は、読み込む DLL が全部そろっている'
+      # 一覧は変数に取ってから比べる（grep -q が先に抜けて unzip が SIGPIPE になるのを避ける）
+      local vc zip_listing vc_names
+      zip_listing="$(/usr/bin/unzip -Z1 "$dir/$name")" || die "$name の一覧を読めない"
+      # 名前は build.sh の vc_runtime_dlls から読む（並びは 1 つ。code.md R8）
+      vc_names="$("$root/tools/release/build.sh" --print-vc-runtime-dlls)" || die 'build.sh から VC ランタイムの名前を読めない'
+      for vc in $vc_names; do
+        grep -Fxq "pgsql/bin/$vc" <<<"$zip_listing" || die "$name の pgsql/bin に $vc が無い"
+      done
     fi
     if [[ "$name" == ashiato-collector-windows-*-x86_64.zip ]]; then
       echo '== Scenario: 配る組み立ては宛先を変える口を持たない'
@@ -430,6 +447,8 @@ self_test() {
   SELF_TEST_WORK="$work"
   trap self_test_cleanup EXIT
   trap 'self_test_cleanup; exit 130' INT TERM
+  "$root/tools/release/check-dll-imports.sh" --self-test
+  "$root/tools/release/build.sh" --self-test-vc-runtime
   # apksigner の出力の形は build-tools の版で違う（36.x: `Signer #1 …`、37.0.0: `V2 Signer: …`。CI の runner は 37）。
   # 手元の SDK の版に依らず、両方の形を読めることを固定の文字列で確かめる
   local fp=54b02d70bc1ee41c22df5c9bccafd3bc2de77a99e2b14c16ff15842beeb2136c
@@ -448,19 +467,34 @@ self_test() {
   # ST55 の Windows のサーバの zip の形（インストーラ・PostgreSQL・db-roles.sql）に、ST53 の許諾の 3 点を足した偽物。
   # LICENSE と SOURCE.txt は $work の今の中身を写す
   win_fixture() {
-    local stage="$1" stamp_file="$2" zip_out="$3"
-    rm -rf "$stage"; mkdir -p "$stage/pgsql/bin"
-    cp "$stamp_file" "$stage/ashiato-server.exe"
-    cp "$stamp_file" "$stage/ashiato-setup.exe"
-    cp "$stamp_file" "$stage/ashiato-updater.exe"
+    local stage="$1" stamp_file="$2" zip_out="$3" pe="$root/tools/release/fake-pe.py" e
+    rm -rf "$stage"; mkdir -p "$stage/pgsql/bin" "$stage/pgsql/lib"
+    # 偽物の中身は design D6 の表のとおり（draft.sh の偽の zip と同じ）。印の文字列は --text で末尾に持たせる
+    for e in ashiato-server ashiato-setup ashiato-updater; do
+      python3 "$pe" "$stage/$e.exe" exe --text "$stamp_file" KERNEL32.dll ws2_32.dll
+    done
     printf 'https://api.github.com/repos/rai-256/ashiato/releases?per_page=20\n' >> "$stage/ashiato-updater.exe"
-    cp "$stamp_file" "$stage/pgsql/bin/postgres.exe"
-    : >"$stage/pgsql/bin/vcruntime140.dll"; : >"$stage/pgsql/bin/msvcp140.dll"
-    : >"$stage/pgsql/bin/pg_basebackup.exe"; : >"$stage/pgsql/bin/pg_combinebackup.exe"
-    : >"$stage/pgsql/bin/pg_verifybackup.exe"; : >"$stage/pgsql/bin/pg_waldump.exe"
+    python3 "$pe" "$stage/pgsql/bin/postgres.exe" exe --text "$stamp_file" VCRUNTIME140.dll libpq.dll KERNEL32.dll
+    python3 "$pe" "$stage/pgsql/bin/libpq.dll" dll VCRUNTIME140.dll KERNEL32.dll
+    python3 "$pe" "$stage/pgsql/bin/msvcp140.dll" dll VCRUNTIME140.dll VCRUNTIME140_1.dll KERNEL32.dll api-ms-win-crt-runtime-l1-1-0.dll
+    python3 "$pe" "$stage/pgsql/bin/vcruntime140.dll" dll KERNEL32.dll api-ms-win-crt-runtime-l1-1-0.dll
+    python3 "$pe" "$stage/pgsql/bin/vcruntime140_1.dll" dll KERNEL32.dll api-ms-win-crt-runtime-l1-1-0.dll VCRUNTIME140.dll
+    python3 "$pe" "$stage/pgsql/lib/plpgsql.dll" dll postgres.exe VCRUNTIME140.dll KERNEL32.dll
+    python3 "$pe" "$stage/pgsql/bin/icudt67.dll" dll
+    # 毎日と毎週のバックアップの道具（ST30）。本物と同じく libpq と VC の実行時を読む
+    local tool
+    for tool in pg_basebackup pg_combinebackup pg_verifybackup pg_waldump; do
+      python3 "$pe" "$stage/pgsql/bin/$tool.exe" exe VCRUNTIME140.dll libpq.dll KERNEL32.dll
+    done
+    # build.sh の vc_runtime_dlls に足した名前も、組み立てと同じに置いて許諾の行に挙げる（code.md R8）
+    local vc vc_line=""
+    for vc in $("$root/tools/release/build.sh" --print-vc-runtime-dlls); do
+      [[ -f "$stage/pgsql/bin/$vc" ]] || python3 "$pe" "$stage/pgsql/bin/$vc" dll KERNEL32.dll
+      vc_line+="${vc_line:+, }pgsql\\bin\\$vc"
+    done
     cp "$root/tools/db-roles.sql" "$stage/db-roles.sql"
     cp "$work/LICENSE" "$work/SOURCE.txt" "$stage/"
-    { fake_notices; printf '\n%s\n' '== PostgreSQL' 'PostgreSQL Database Management System' '== Microsoft Visual C++ Runtime'; } >"$stage/THIRD-PARTY-NOTICES.txt"
+    { fake_notices; printf '\n%s\n' '== PostgreSQL' 'PostgreSQL Database Management System' '== Microsoft Visual C++ Runtime' "files: $vc_line"; } >"$stage/THIRD-PARTY-NOTICES.txt"
     rm -f "$zip_out"; (cd "$stage" && zip -q -r "$zip_out" .)
   }
   local out="$work/out" real="$work/real"; mkdir -p "$out" "$real"
@@ -601,6 +635,7 @@ self_test() {
   grep -Fq 'ASHIATO_SETUP_TEST_BAD' "$bad_windows/ashiato-setup.exe" || die 'self-test の偽インストーラに試験差し込みが無い'
   (cd "$bad_windows" && zip -q -r "$out/bad-windows.zip" .)
   if output=$(check_windows_contents "$out/bad-windows.zip" 2>&1); then die '試験差し込みのある Windows zip を通した'; fi
+  grep -Fq '試験差し込みがある' <<<"$output" || die "試験差し込みが別の理由で落ちた: $output"
   rm -f "$out/bad-windows.zip"
   # 試験の組み立てだけの口（予定を待たずに組を取る）も、単独で落ちる
   rm -rf "$bad_windows"; mkdir -p "$bad_windows"
@@ -616,12 +651,14 @@ self_test() {
   printf 'ASHIATO_UPDATER_TEST_BAD\nsettings/test-hooks.json\n' >> "$bad_windows/ashiato-updater.exe"
   (cd "$bad_windows" && zip -q -r "$out/bad-windows.zip" .)
   if output=$(check_windows_contents "$out/bad-windows.zip" 2>&1); then die '更新係の試験差し込みを通した'; fi
+  grep -Fq '更新係に試験' <<<"$output" || die "更新係の試験差し込みが別の理由で落ちた: $output"
   rm -f "$out/bad-windows.zip"
   rm -rf "$bad_windows"; mkdir -p "$bad_windows"
   (cd "$bad_windows" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip")
-  cp "$work/stamp" "$bad_windows/ashiato-updater.exe"
+  python3 "$root/tools/release/fake-pe.py" "$bad_windows/ashiato-updater.exe" exe --text "$work/stamp" KERNEL32.dll ws2_32.dll
   (cd "$bad_windows" && zip -q -r "$out/bad-windows.zip" .)
   if output=$(check_windows_contents "$out/bad-windows.zip" 2>&1); then die '宛先の無い更新係を通した'; fi
+  grep -Fq 'GitHub releases の宛先が無い' <<<"$output" || die "宛先の無い更新係が別の理由で落ちた: $output"
   rm -f "$out/bad-windows.zip"
   rm -rf "$bad_windows"; mkdir -p "$bad_windows"
   (cd "$bad_windows" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip")
@@ -629,20 +666,27 @@ self_test() {
   printf 'https://api.github.com\n' >> "$bad_windows/ashiato-updater.exe"
   (cd "$bad_windows" && zip -q -r "$out/bad-windows.zip" .)
   if output=$(check_windows_contents "$out/bad-windows.zip" 2>&1); then die 'GitHub API だけの更新係を通した'; fi
+  grep -Fq 'GitHub releases の宛先が無い' <<<"$output" || die "GitHub API だけの更新係が別の理由で落ちた: $output"
   rm -f "$out/bad-windows.zip"
   rm -rf "$bad_windows"; mkdir -p "$bad_windows"
   (cd "$bad_windows" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip")
   printf 'settings/test-hooks.json\nhttps://api.github.com/repos/rai-256/ashiato/releases\n' >> "$bad_windows/ashiato-updater.exe"
   (cd "$bad_windows" && zip -q -r "$out/bad-windows.zip" .)
   if output=$(check_windows_contents "$out/bad-windows.zip" 2>&1); then die '試験用設定ファイルのある更新係を通した'; fi
+  grep -Fq '試験用設定ファイルの差し込み' <<<"$output" || die "試験用設定ファイルが別の理由で落ちた: $output"
   rm -f "$out/bad-windows.zip"
   # 根の実行ファイルが VC の実行時の DLL を読めば落ちる（review N1）
-  rm -rf "$bad_windows"; mkdir -p "$bad_windows"
-  (cd "$bad_windows" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip")
-  printf '\0VCRUNTIME140.dll\0' >> "$bad_windows/ashiato-setup.exe"
-  (cd "$bad_windows" && zip -q -r "$out/bad-windows.zip" .)
-  if output=$(check_windows_contents "$out/bad-windows.zip" 2>&1); then return 1; fi
-  grep -Fq 'ashiato-setup.exe が VC の実行時の DLL を読む' <<<"$output" || return 1
+  echo "== Scenario: 根の exe が VC ランタイムを読む文字を持てば、今までどおり落ちる"
+  # spec の GIVEN の ashiato-server.exe を含め、根の 3 つそれぞれに当てる（code.md R5）
+  local root_exe
+  for root_exe in ashiato-server.exe ashiato-setup.exe ashiato-updater.exe; do
+    rm -rf "$bad_windows"; mkdir -p "$bad_windows"
+    (cd "$bad_windows" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip")
+    printf '\0VCRUNTIME140.dll\0' >> "$bad_windows/$root_exe"
+    rm -f "$out/bad-windows.zip"; (cd "$bad_windows" && zip -q -r "$out/bad-windows.zip" .)
+    if output=$(check_windows_contents "$out/bad-windows.zip" 2>&1); then die "VC ランタイムを読む文字を持つ $root_exe を通した"; fi
+    grep -Fq "$root_exe が VC の実行時の DLL を読む" <<<"$output" || die "$root_exe が別の理由で落ちた: $output"
+  done
   rm -f "$out/bad-windows.zip"
   # PostgreSQL を同梱した zip の許諾の見出しが無ければ落ちる（申し送り C12）
   local unnoticed="$work/unnoticed-windows"
@@ -650,11 +694,11 @@ self_test() {
   (cd "$unnoticed" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip")
   printf '%s\n' 'no heading' >"$unnoticed/THIRD-PARTY-NOTICES.txt"
   (cd "$unnoticed" && zip -q -r "$out/unnoticed-windows.zip" .)
-  if output=$(check_windows_contents "$out/unnoticed-windows.zip" 2>&1); then die 'rustls の無い依存一覧を通した'; fi
+  if output=$(check_windows_contents "$out/unnoticed-windows.zip" 2>&1); then die 'PostgreSQL の許諾の見出しの無い依存一覧を通した'; fi
   grep -Fq 'PostgreSQL の許諾の見出し' <<<"$output" || return 1
   rm -f "$unnoticed/THIRD-PARTY-NOTICES.txt" "$out/unnoticed-windows.zip"
   (cd "$unnoticed" && zip -q -r "$out/unnoticed-windows.zip" .)
-  if output=$(check_windows_contents "$out/unnoticed-windows.zip" 2>&1); then die 'rustls の無い依存一覧を通した'; fi
+  if output=$(check_windows_contents "$out/unnoticed-windows.zip" 2>&1); then die 'THIRD-PARTY-NOTICES.txt の無い zip を通した'; fi
   grep -Fq 'THIRD-PARTY-NOTICES.txt が無い' <<<"$output" || return 1
   rm -f "$out/unnoticed-windows.zip"
   # 更新係だけが持つ rustls の節が無い依存一覧は落ちる
@@ -663,13 +707,15 @@ self_test() {
   sed -i '/^== rustls /d' "$unnoticed/THIRD-PARTY-NOTICES.txt"
   (cd "$unnoticed" && zip -q -r "$out/unnoticed-windows.zip" .)
   if output=$(check_windows_contents "$out/unnoticed-windows.zip" 2>&1); then die 'rustls の無い依存一覧を通した'; fi
+  # 別の理由（読み込みの検査など）で落ちても緑にしない（code.md R13）
+  grep -Fq 'rustls の見出しが無い' <<<"$output" || die "rustls の見出しを消した zip が別の理由で落ちた: $output"
   rm -f "$out/unnoticed-windows.zip"
-  # VC の実行時の DLL が無い zip は落ちる（review R28）
+  # VC の実行時の DLL が無い zip は落ちる（review R28）。読み込みの検査が、抜けた名前を示す
   local nocrt="$work/nocrt-windows"
   mkdir -p "$nocrt"
-  (cd "$nocrt" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip" && rm -f pgsql/bin/vcruntime140.dll && zip -q -r "$out/nocrt-windows.zip" .)
+  (cd "$nocrt" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip" && rm -f pgsql/bin/vcruntime140_1.dll && zip -q -r "$out/nocrt-windows.zip" .)
   if output=$(check_windows_contents "$out/nocrt-windows.zip" 2>&1); then return 1; fi
-  grep -Fq 'pgsql/bin/vcruntime140.dll が無い' <<<"$output" || return 1
+  grep -Fq 'VCRUNTIME140_1.dll' <<<"$output" || { echo "$output"; return 1; }
   rm -f "$out/nocrt-windows.zip"
   # バックアップの道具が 1 つでも無い zip は落ちる（ST30）
   local missing_tool
@@ -680,6 +726,34 @@ self_test() {
     grep -Fq "pgsql/bin/$missing_tool.exe が無い" <<<"$output" || { echo "$output"; die "$missing_tool 以外の理由で落ちた"; }
     rm -f "$out/nocrt-windows.zip"
   done
+  echo "== Scenario: 許諾の一覧に zip の VC ランタイムの名前が欠ければ落ちる"
+  rm -rf "$unnoticed"; mkdir -p "$unnoticed"
+  (cd "$unnoticed" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip")
+  sed -i 's#, pgsql\\bin\\vcruntime140_1\.dll##' "$unnoticed/THIRD-PARTY-NOTICES.txt"
+  grep -Fq 'vcruntime140_1' "$unnoticed/THIRD-PARTY-NOTICES.txt" && die 'self-test: 許諾の行から名前を抜けていない'
+  (cd "$unnoticed" && zip -q -r "$out/unnoticed-windows.zip" .)
+  if output=$(check_windows_contents "$out/unnoticed-windows.zip" 2>&1); then die '許諾の一覧に欠けた名前を通した'; fi
+  grep -Fq 'vcruntime140_1.dll' <<<"$output" || { echo "$output"; return 1; }
+  grep -Fq '許諾の一覧に無い' <<<"$output" || { echo "$output"; return 1; }
+  rm -f "$out/unnoticed-windows.zip"
+  # files: の行が無い節は、空の名前でなく、行が無いと示して落ちる（code.md R9）
+  rm -rf "$unnoticed"; mkdir -p "$unnoticed"
+  (cd "$unnoticed" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip")
+  sed -i '/^files: /d' "$unnoticed/THIRD-PARTY-NOTICES.txt"
+  (cd "$unnoticed" && zip -q -r "$out/unnoticed-windows.zip" .)
+  if output=$(check_windows_contents "$out/unnoticed-windows.zip" 2>&1); then die '許諾の files: の行が無い zip を通した'; fi
+  grep -Fq 'files: の行' <<<"$output" || { echo "$output"; return 1; }
+  rm -f "$out/unnoticed-windows.zip"
+  echo "== Scenario: 許諾の一覧が zip に無い VC ランタイムの名前を挙げれば落ちる"
+  rm -rf "$unnoticed"; mkdir -p "$unnoticed"
+  (cd "$unnoticed" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip")
+  sed -i 's#^\(files: .*\)$#\1, pgsql\\bin\\concrt140.dll#' "$unnoticed/THIRD-PARTY-NOTICES.txt"
+  grep -Fq 'concrt140.dll' "$unnoticed/THIRD-PARTY-NOTICES.txt" || die 'self-test: 許諾の行へ名前を足せていない'
+  (cd "$unnoticed" && zip -q -r "$out/unnoticed-windows.zip" .)
+  if output=$(check_windows_contents "$out/unnoticed-windows.zip" 2>&1); then die '許諾の一覧にだけある名前を通した'; fi
+  grep -Fq 'concrt140.dll' <<<"$output" || { echo "$output"; return 1; }
+  grep -Fq 'zip に無い' <<<"$output" || { echo "$output"; return 1; }
+  rm -f "$out/unnoticed-windows.zip"
   echo "== Scenario: インストーラとサーバの版番号はそろう"
   local windows_name="ashiato-server-$v-windows-x86_64.zip" windows_saved="$work/windows-saved.zip"
   cp "$out/$windows_name" "$windows_saved"

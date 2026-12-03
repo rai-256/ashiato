@@ -15,6 +15,8 @@ executables=postgres.exe,initdb.exe,pg_ctl.exe,psql.exe,pg_dump.exe,pg_restore.e
 # x86_64-w64-mingw32-objdump -p.  Windows system DLLs are supplied by Windows.
 # Visual C++ runtime imports (checked 2026-11-23 on the 17.12-1 zip with the sha256 above, objdump -p over
 # the executables, these DLLs and every lib/*.dll): VCRUNTIME140.dll everywhere, MSVCP140.dll only
-# from icuuc67.dll.  VCRUNTIME140_1.dll is imported only by pgAdmin/StackBuilder files (wx*.dll,
-# stackbuilder.exe) that slim does not copy, so build.sh bundles vcruntime140.dll and msvcp140.dll only.
+# from icuuc67.dll.  Among the EDB files VCRUNTIME140_1.dll is imported only by pgAdmin/StackBuilder
+# files (wx*.dll, stackbuilder.exe) that slim does not copy, but the msvcp140.dll that build.sh copies
+# from the Visual Studio redistributable folder imports it, so build.sh bundles all three; a missing one
+# is caught by check-dll-imports.sh.
 dlls=icuuc67.dll,icuin67.dll,icudt67.dll,libintl-9.dll,libiconv-2.dll,libxml2.dll,zlib1.dll,liblz4.dll,libssl-3-x64.dll,libcrypto-3-x64.dll,libzstd.dll,libpq.dll

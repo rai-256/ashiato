@@ -26,5 +26,42 @@
   "code": [
    "web/package-lock.json"
   ]
+ },
+ "diff": {
+  "ok": false,
+  "why": [
+   "実装の途中で A が出た（deep-questions-r1.json）"
+  ],
+  "reason": "same",
+  "base": "40d9a9c8d03c3f37746727d66452f419a2c28da9",
+  "head": "95946d5432c7874c5b6dacb776334c883c10dd1f",
+  "paths": [
+   "web/package-lock.json"
+  ],
+  "classes": [
+   "deps",
+   "screen"
+  ],
+  "code": [
+   "web/package-lock.json"
+  ],
+  "code_tasks": 1,
+  "seats": {
+   "task_review": "常に",
+   "code_review": "常に",
+   "merge_gate": "常に",
+   "code_verify": "本番のコードに触れる（web/package-lock.json）",
+   "security_review": "deps に触れる",
+   "recording": "screen に触れる"
+  },
+  "grounds": [],
+  "at": "2026-12-02T14:04:28+00:00"
+ },
+ "promoted": {
+  "stage": "diff",
+  "why": [
+   "実装の途中で A が出た（deep-questions-r1.json）"
+  ],
+  "at": "2026-12-02T14:04:29+00:00"
  }
 }

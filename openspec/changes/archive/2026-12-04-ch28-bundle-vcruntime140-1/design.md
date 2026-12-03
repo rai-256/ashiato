@@ -31,11 +31,11 @@ Q4 で「読み込みから要る名前だけを写す」が選ばれたら、�
 ### D2. 読み込みの検査は別のスクリプト `tools/release/check-dll-imports.sh` に置き、zip の全部の exe・dll を見る（Q1。推奨・答え待ち）
 
 - 入口: `check-dll-imports.sh <zip>`（rc=0 で通る、rc=1 で落ちる。落ちた理由は 1 行ずつ `NG: <zip の中の場所>: <DLL の名前> …` で標準エラーに出す）と `--self-test`。`check_windows_contents` は、今の 2 つの名前の検査の代わりにこれを呼ぶ
-- 見るもの: zip の中の名前が `.exe` か `.dll` で終わる全部のファイル（大文字と小文字を区別しない）。使い捨ての置き場（`mktemp -d`。終わりに消す）に展開し、1 つずつ `objdump -p` の `DLL Name:` の行を集める（遅延読み込みの表も、`objdump` が同じ形で出すものは同じに扱う）
-- 読む側から見える置き場（R3。聞かない既定）: 根の exe は zip の根、`pgsql/bin` と `pgsql/lib` の exe・dll は `pgsql/bin`。PostgreSQL は `pgsql/lib` の拡張を `postgres.exe` の置き場から依存を探させる（`premises.md` の 4 行目。`plpgsql.dll` の `libintl-9.dll` は `pgsql/bin` にだけある）。拡張の dll は `postgres.exe` も読み込むので、置き場には exe も含める
+- 見るもの: zip の中の名前が `.exe` か `.dll` で終わる全部のファイル（大文字と小文字を区別しない）。使い捨ての置き場（`mktemp -d`。終わりに消す）に展開し、1 つずつ `objdump -p` の `DLL Name:` の行を集める。GNU objdump（2.46 で実測）は遅延読み込みの DLL を `DLL Name:` に出さないので、データの表の遅延読み込みの項（`Entry d`）が 0 でない exe・dll は、名前を読めないものとして落とす（code.md R2。今の EDB の 17.12-1 と 0.1.0 の zip には遅延読み込みを持つものが無い）
+- 読む側から見える置き場（R3。聞かない既定）: 根の exe は zip の根、`pgsql/bin` と `pgsql/lib` の直下の exe・dll は `pgsql/bin`（`pgsql/lib/pgxs/…` などの下の階層は含めない。code.md R16・R20）。PostgreSQL は `pgsql/lib` の拡張を `postgres.exe` の置き場から依存を探させる（`premises.md` の 4 行目。`plpgsql.dll` の `libintl-9.dll` は `pgsql/bin` にだけある）。拡張の dll は `postgres.exe` も読み込むので、置き場には exe も含める
 - 名前は小文字にそろえて比べる（読み込みの表は `KERNEL32.dll`、zip は `kernel32.dll` のように揺れる）
-- 根の 3 つの exe と `pgsql/bin`・`pgsql/lib` の外の exe・dll が出てきたら（今は無い）、その exe・dll と同じ置き場を見る
-- `objdump` が PE として読めないファイル（空・文字列だけ）は落とす。PE として読めて読み込みの表を持たない dll は通す（0.1.1 の zip の `pgsql/bin/icudt67.dll` は ICU のデータだけの dll で、`DLL Name:` を 1 つも持たない。spec-review R4）
+- 根の 3 つの exe と `pgsql/bin`・`pgsql/lib` の直下の外の exe・dll（`pgsql/lib/pgxs/src/test/…` の exe を含む） が出てきたら（今は無い）、その exe・dll と同じ置き場を見る
+- `objdump` が PE として読めないファイル（空・文字列だけ）は落とす。`objdump -p` は ELF なども rc=0 で読むので、形式が `pei-` であることまで見る（code.md R3）。PE として読めて読み込みの表を持たない dll は通す（0.1.1 の zip の `pgsql/bin/icudt67.dll` は ICU のデータだけの dll で、`DLL Name:` を 1 つも持たない。spec-review R4）
 - `pgsql/bin/postgres.exe` が zip にあって、読み込みが 1 つも取れなければ落とす（`objdump` の出し方が変わって名前を集められないまま通るのを防ぐ）
 
 ### D3. Windows の DLL は repo の名前の一覧で決め、一覧に無い名前は落とす（Q2。推奨・答え待ち）
@@ -59,6 +59,10 @@ Q4 で「読み込みから要る名前だけを写す」が選ばれたら、�
 | `pgxml.dll` | `libxslt.dll` |
 
 理由は「ashiato は使わない言語の拡張。EDB の zip にも言語の処理系は入っておらず、今も動かない」。例外は (場所, DLL) の組で効く。同じ DLL を表に無いファイルが読めば落ちる。
+
+**試験の道具も載せる（2026-12-03 本人の決定。deep.md Q6・Q7。Task 4.2 で本物の PostgreSQL 17.12-1 に当てて分かった）**: `slim` した `pgsql` には、拡張を作るときの試験の道具 `lib/pgxs/src/test/isolation/isolationtester.exe`・`lib/pgxs/src/test/isolation/pg_isolation_regress.exe`・`lib/pgxs/src/test/regress/pg_regress.exe` が残り、どれも `VCRUNTIME140.dll`・`libintl-9.dll`・`libpq.dll` を、読む側から見える置き場（exe と同じ置き場）に無いまま読む（DLL は `bin` にだけある）。ashiato はこれらを走らせないので、3 つ × 3 つの 9 組を理由「PostgreSQL の拡張を作るときの試験の道具。ashiato は走らせない」で表に載せる。`slim` で落とす案は `pgsql.sh` が範囲の外（ST30 と重なる）、検査を緩める案（zip の別の場所にあれば通す）は本物の欠けを見逃すので採らなかった。
+
+表の行の場所は `pgsql/lib/` の下に限る。外の行（`pgsql/bin/msvcp140.dll` など）があれば検査は落ち、その行は例外として効かない（code.md R4。VC ランタイムの名前を一律に禁じると pgxs の `VCRUNTIME140.dll` の 3 行と矛盾するので、禁じるのは場所で）。
 
 表の置き場は環境変数 `ASHIATO_DLL_IMPORT_EXCEPTIONS` で差し替えられる（無ければ `tools/release/dll-import-exceptions.txt`）。自己試験は本番の表の中身（`perl540.dll` など）に依らず、試験用の表（`pgsql/lib/plfake.dll`・`fakelang.dll`）で例外の規則を確かめる。PostgreSQL を上げて言語の処理系の版が変わっても、自己試験と Scenario は書き直さない（spec-review R6）。
 
@@ -119,6 +123,14 @@ CH28 の入る確認バッチで、CH21 の PC の相手（まっさらな Sandb
 
 ST30 は `win_fixture` に空の exe を 4 つ（`pg_basebackup.exe` など）足し、`pgsql.lock` の `executables` とその上の注記を書き換える。merge の順は決めない。
 ST30 が後なら、足す exe を `fake-pe.py` で作る（空のファイルは D2 の検査で落ちる）。CH28 が後なら、`pgsql.lock` の注記を ST30 の形の上で D8 のとおりに直す。申し送りは `docs/handoff/ST30.md`。
+
+### D12（仮）. 自己試験と検査の使い捨ての置き場は、EXIT の trap で消す（code.md R6）
+
+`check-dll-imports.sh` の `check_zip`・`self_test` と `build.sh` の `self_test_vc_runtime` は、使い捨ての置き場の後始末を `RETURN` でなく `EXIT` の trap に置き、置き場の場所は trap を置くときに展開する（関数を抜けた後に `local` の変数は読めない）。`set -e`・`die` で exit しても置き場を残さない。どれも 1 つの process で 1 回だけ呼ばれるので、EXIT で足りる。
+
+- 失わない側: 消すのは試験の使い捨ての置き場だけ。配る中身と検査の判定は変わらない
+- 費用: 3 か所の trap の 1 行
+- **反転条件**: これらの関数を 1 つの process で複数回呼ぶ形に変わる（EXIT の trap が後の呼び出しで上書きされ、先の置き場が残る）。そのときは RETURN と EXIT の両方に置くか、呼び出し側でまとめて消す
 
 ## Risks / Trade-offs
 
