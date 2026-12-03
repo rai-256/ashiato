@@ -70,12 +70,17 @@ check_new_rules() {
 # 作り直さないと、列を足した版では書き出しから列が抜け、消す・型を変える版は読み出しの依存で ALTER が落ちる
 # （ST38 では、それを共有の台本と既存の試験に手書きの DROP VIEW で回り込んだ。review/code.md R18）
 SOURCE_EXPORT_FROM=202612031300_source_export_view
-# 前進側の文のうち、core.source の列を変える ALTER TABLE を出す（コメントを外し、文を 1 行にする）
+# 前進側の文のうち、core.source の列を変える ALTER TABLE を出す（コメントを外し、文を 1 行にする）。
+# PostgreSQL では COLUMN の語は省ける（`ADD note text` / `DROP note` / `ALTER note TYPE …`）。列名は数字や `$` を含んでも、
+# 引用符で囲んでもよい。制約・既定値・NOT NULL などの付け外しは列の形を変えないので拾わない（review/code.md R26）
+SC_IDENT='("[^"]+"|[a-z_][a-z0-9_$]*)'
 source_column_alters() {
   sed -e 's/--.*$//' "$1" | tr '\n' ' ' | tr ';' '\n' |
     grep -Ei 'ALTER[[:space:]]+TABLE[[:space:]]+(IF[[:space:]]+EXISTS[[:space:]]+)?(ONLY[[:space:]]+)?core\.source([[:space:]]|$)' |
-    grep -Ei '(ADD|DROP)[[:space:]]+COLUMN|ALTER[[:space:]]+COLUMN[^,]*TYPE|RENAME|ADD[[:space:]]+(IF[[:space:]]+NOT[[:space:]]+EXISTS[[:space:]]+)?[a-z_]+[[:space:]]+[a-z]' |
-    grep -Eiv 'ADD[[:space:]]+(CONSTRAINT|PRIMARY|UNIQUE|CHECK|FOREIGN|EXCLUDE)[[:space:]]' || true
+    sed -E 's/^.*ALTER[[:space:]]+TABLE[[:space:]]+(IF[[:space:]]+EXISTS[[:space:]]+)?(ONLY[[:space:]]+)?core\.source[[:space:]]+//I' |
+    tr ',' '\n' |
+    grep -Eiv '^[[:space:]]*(ADD[[:space:]]+(CONSTRAINT|PRIMARY|UNIQUE|CHECK|FOREIGN|EXCLUDE)|DROP[[:space:]]+CONSTRAINT)([[:space:]]|\(|$)' |
+    grep -Ei "^[[:space:]]*(ADD[[:space:]]+(COLUMN[[:space:]]+)?(IF[[:space:]]+NOT[[:space:]]+EXISTS[[:space:]]+)?${SC_IDENT}[[:space:]]+[a-z\"]|DROP[[:space:]]+(COLUMN[[:space:]]+)?(IF[[:space:]]+EXISTS[[:space:]]+)?${SC_IDENT}|ALTER[[:space:]]+(COLUMN[[:space:]]+)?${SC_IDENT}[[:space:]]+(SET[[:space:]]+DATA[[:space:]]+)?TYPE|RENAME([[:space:]]|$))" || true
 }
 
 check_source_export() {
@@ -219,6 +224,13 @@ if [ "${mode:-}" = self-test ]; then
   expect_se fail $'ALTER TABLE core.source\n  ADD COLUMN note text;' || fail=1
   expect_se fail 'ALTER TABLE IF EXISTS core.source RENAME COLUMN retired_on TO retired_at;' || fail=1
   expect_se pass $'ALTER TABLE core.source ADD COLUMN note text;\nCREATE OR REPLACE VIEW core.source_export AS SELECT 1;' || fail=1
+  # COLUMN の語を省いた形・数字や引用符の列名も拾う（review/code.md R26）
+  expect_se fail 'ALTER TABLE core.source ADD note2 text;' || fail=1
+  expect_se fail 'ALTER TABLE core.source ADD "Note" text;' || fail=1
+  expect_se fail 'ALTER TABLE core.source DROP retired_on;' || fail=1
+  expect_se fail 'ALTER TABLE core.source ALTER retired_on TYPE date;' || fail=1
+  expect_se fail 'ALTER TABLE core.source ADD CONSTRAINT c CHECK (true), DROP retired_on;' || fail=1
+  expect_se pass 'ALTER TABLE core.source ALTER COLUMN retired_on SET DEFAULT now(), ALTER retired_on SET NOT NULL;' || fail=1
   expect_se pass 'ALTER TABLE core.source ADD CONSTRAINT note_len CHECK (true);' || fail=1
   expect_se pass 'ALTER TABLE core.source_kind ADD COLUMN note text;' || fail=1
   [ "$fail" -eq 0 ] && echo 'Scenario: core.source の列を変える後の版が書き出し用の読み出しを作り直さないと、検査が落ちる' || true

@@ -138,3 +138,16 @@
 - `tools/check-migrations.sh`（と `--self-test`）OK / `tools/check-openapi.sh` OK / `tools/check-satellite-contract.sh` OK / `tools/check-adr.sh` rc=0 / `tools/check-shared-appends.sh` OK
 - `cd web && npx tsc --noEmit && npx vitest run && npm run lint` → rc=0（539 passed）
 - `WEB_PORT=5238 scripts/quiet-run e2e -- bash -c 'cd web && npm run test:e2e -- st38-approvals.spec.ts settings-satellites.spec.ts st59-change-secrets.spec.ts'` → 42 passed（5180 は ashiato2-st24 の vite が使っていて、既定のままだとそのサーバを使い回して global-setup のログインが 401 になったので、空いた番号で立てた）
+
+## settle（re-review 3 の New Breakage R25・R26）
+
+### R25（rejected）
+- 再現しない。`crates/server/src/web_session.rs:1479-1485` の doc は `///` が切れ目なく続いて `check_given_password` に付く。中ほどの `///`（中身の無い doc の行）は段落の区切りで、`#[allow(dead_code)]` の行の前から元々あった（`git show 2deca8ceb -- crates/server/src/web_session.rs`: `-#[allow(dead_code)]` の次の行が元からの ` ///`）
+- `awk` で `crates/server/src/*.rs` から「`///` の次の行が空」の箇所を探して 0 件。コードは変えていない
+
+### R26（fixed）
+- 再現: 直す前の版（`git show HEAD:tools/check-migrations.sh`）の `source_column_alters` に `ALTER TABLE core.source ADD note2 text;` / `DROP retired_on;` / `ALTER retired_on TYPE date;` を通すと、どれも空（拾わない）
+- 直し: `ALTER TABLE core.source` の後ろを `,` で句に割り、句ごとに `ADD [COLUMN] [IF NOT EXISTS] <列> <型>` / `DROP [COLUMN] [IF EXISTS] <列>` / `ALTER [COLUMN] <列> [SET DATA] TYPE` / `RENAME` を拾う。列名は `[a-z_][a-z0-9_$]*` か引用符。`ADD CONSTRAINT|PRIMARY|UNIQUE|CHECK|FOREIGN|EXCLUDE`・`DROP CONSTRAINT` の句は外す（`ALTER COLUMN … SET DEFAULT / SET NOT NULL / DROP DEFAULT` は TYPE が無いので拾わない）
+- 手で 13 の文を通した: `ADD col2 int`・`DROP note`・`ALTER note TYPE varchar`・`ALTER COLUMN note SET DATA TYPE text`・`ADD "Note" text`・`ADD COLUMN note numeric(10,2)`・`ADD CONSTRAINT c CHECK (true), DROP x`（`DROP x` だけ）・`RENAME a TO b` は拾い、`ALTER COLUMN note DROP DEFAULT`・`DROP CONSTRAINT x`・`ADD CONSTRAINT c CHECK (a IN (1,2))`・`ENABLE ROW LEVEL SECURITY`・`core.source_kind ADD x int` は拾わない
+- self-test に足した: fail 5 本（`ADD note2 text`・`ADD "Note" text`・`DROP retired_on`・`ALTER retired_on TYPE date`・`ADD CONSTRAINT … , DROP retired_on`）、pass 1 本（`ALTER COLUMN retired_on SET DEFAULT now(), ALTER retired_on SET NOT NULL`）。`DROP DEFAULT` / `DROP CONSTRAINT` の pass 例は、別の規則（前進側の破壊的変更。`DROP` を含む ALTER TABLE を一律に見る）が落とすので置かなかった
+- 走らせたもの: `tools/check-migrations.sh --self-test` → `self-test OK`（rc=0）/ `tools/check-migrations.sh` → `マイグレーション OK`（rc=0）
