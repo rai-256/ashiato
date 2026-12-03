@@ -1720,7 +1720,21 @@ real_check_android() {
     # 席の口（phone.sh）
     out="$TSUKAU_EVIDENCE/shot"
     "$HOOK_DIR/phone.sh" shot "$out" >/dev/null && [ -s "$out/screen.png" ] && [ "$(head -c 4 "$out/screen.png" | tail -c 3)" = PNG ] || { ng "回 $n: phone.sh shot が PNG を置かない"; rc=1; }
-    "$HOOK_DIR/phone.sh" ui | grep -q "$PHONE_PACKAGE" || { ng "回 $n: phone.sh ui にパッケージ名が無い"; rc=1; }
+    # 起動の直後は権限の確認（通知・位置など）が前に出る。席と同じく ui で「許可しない」の場所を探して押し、収集アプリの画面が出るまで繰り返す
+    out=no
+    for i in 1 2 3 4 5 6 7 8; do
+      xml="$("$HOOK_DIR/phone.sh" ui)" || break
+      if grep -q "package=\"$PHONE_PACKAGE\"" <<<"$xml"; then out=yes; break; fi
+      xy="$(python3 -c '
+import re,sys
+x=sys.stdin.read()
+for m in re.finditer(r"<node [^>]*?text=\"(Don.t allow|許可しない)\"[^>]*?bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", x):
+    a=list(map(int,m.groups()[1:])); print((a[0]+a[2])//2,(a[1]+a[3])//2); break
+' <<<"$xml")"
+      [ -n "$xy" ] || break
+      "$HOOK_DIR/phone.sh" shell "input tap $xy" >/dev/null; sleep 2  # timing-ok: 画面が替わるまでの待ち
+    done
+    [ "$out" = yes ] || { ng "回 $n: phone.sh ui に収集アプリのパッケージ名が出ない"; rc=1; }
     "$HOOK_DIR/phone.sh" shell 'input keyevent KEYCODE_HOME' >/dev/null || { ng "回 $n: phone.sh shell input keyevent が rc≠0"; rc=1; }
     echo "席の口: shot・ui・shell が動いた（回 $n）"
 
