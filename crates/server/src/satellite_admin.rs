@@ -18,9 +18,7 @@ use uuid::Uuid;
 
 use crate::access_log::{via_of, AccessEntry};
 use crate::web_session::PasswordCheck;
-use crate::{
-    authorize, decided, internal_at, satellite, web_session, web_session::Caller, App, Authn,
-};
+use crate::{authorize, internal_at, satellite, web_session, web_session::Caller, App};
 
 /// 400 / 403 / 409 の本文の種別（D11・D13）。画面が日本語の理由に引く。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
@@ -424,68 +422,26 @@ pub async fn credentials_post(
 ) -> Result<(StatusCode, Json<IssuedCredential>), Refusal> {
     // 断る順（D13）: ログインの印 401 → API の合言葉・衛星 403 → JSON でない 415 → 回数の制限 429
     // → パスワードが違う 403 → 衛星と名前の検査 409・400。どの断りも行を 1 つ残す。
-    let caller = match decided(&app, &headers).await {
-        Authn::Decided(caller) => caller,
-        Authn::LookupFailed => {
-            return Err(Refusal::Internal(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "internal error".into(),
-            ))
-        }
-    };
-    let Some(caller) = caller else {
-        return Err(refuse_logged(
-            &app,
-            issue_entry(&headers, None, "unauthorized", StatusCode::UNAUTHORIZED),
-            Refusal::Auth(StatusCode::UNAUTHORIZED, "unauthorized".into()),
-        )
-        .await);
-    };
-    let entry = |outcome, status| issue_entry(&headers, Some(caller), outcome, status);
-    if caller != Caller::WebSession {
-        return Err(refuse_logged(
-            &app,
-            entry("forbidden", StatusCode::FORBIDDEN),
-            Refusal::Auth(StatusCode::FORBIDDEN, "forbidden".into()),
-        )
-        .await);
-    }
-    if !is_json(&headers) {
-        return Err(refuse_logged(
-            &app,
-            entry("forbidden", StatusCode::UNSUPPORTED_MEDIA_TYPE),
-            Refusal::Auth(
-                StatusCode::UNSUPPORTED_MEDIA_TYPE,
-                "unsupported media type".into(),
-            ),
-        )
-        .await);
-    }
-    // 照合から行を書いて答えるまで、求めが取り消されても走り切る task で通す（失敗の数えを落とさない）
-    tokio::spawn(issue_checked(app, headers, caller, id, body))
-        .await
-        .unwrap_or_else(|_| {
-            tracing::error!(
-                kind = "join",
-                op = "satellite.issue",
-                "発行の task が終わらなかった"
-            );
-            Err(Refusal::Internal(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "internal error".into(),
-            ))
-        })
+    let caller = web_session::gate_json_web_session(&app, &headers, |caller, outcome, status| {
+        issue_entry(&headers, caller, outcome, status)
+    })
+    .await
+    .map_err(auth_or_internal)?;
+    web_session::run_through(
+        "satellite.issue",
+        issue_checked(app, headers, caller, id, body),
+    )
+    .await
+    .map_err(auth_or_internal)?
 }
 
-fn is_json(headers: &axum::http::HeaderMap) -> bool {
-    headers
-        .get(axum::http::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| {
-            v.trim()
-                .to_ascii_lowercase()
-                .starts_with("application/json")
-        })
+/// 前段の断り（状態と本文）を口の断りへ。500 は内部の失敗、それ以外は認可の断り。
+fn auth_or_internal((s, b): (StatusCode, String)) -> Refusal {
+    if s == StatusCode::INTERNAL_SERVER_ERROR {
+        Refusal::Internal(s, b)
+    } else {
+        Refusal::Auth(s, b)
+    }
 }
 
 async fn issue_checked(

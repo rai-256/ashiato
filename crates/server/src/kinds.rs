@@ -6,7 +6,7 @@
 use axum::{
     body::Bytes,
     extract::{Path, State},
-    http::{header, HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -165,17 +165,6 @@ fn source_kind_entry(
     )
 }
 
-fn is_json(headers: &HeaderMap) -> bool {
-    headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| {
-            v.trim()
-                .to_ascii_lowercase()
-                .starts_with("application/json")
-        })
-}
-
 fn refusal_body(status: StatusCode, error: ReassignError) -> Response {
     (status, Json(ReassignErrorBody { error })).into_response()
 }
@@ -196,59 +185,15 @@ pub async fn source_kind_put(
     Path(logical_source): Path<String>,
     body: Bytes,
 ) -> Result<Response, Failed> {
-    let caller = match crate::decided(&app, &headers).await {
-        crate::Authn::Decided(caller) => caller,
-        crate::Authn::LookupFailed => {
-            return Err((StatusCode::INTERNAL_SERVER_ERROR, "internal error".into()))
-        }
-    };
-    let Some(caller) = caller else {
-        app.access
-            .write(source_kind_entry(
-                &headers,
-                None,
-                "unauthorized",
-                StatusCode::UNAUTHORIZED,
-            ))
-            .await?;
-        return Err((StatusCode::UNAUTHORIZED, "unauthorized".into()));
-    };
-    if caller != Caller::WebSession {
-        app.access
-            .write(source_kind_entry(
-                &headers,
-                Some(caller),
-                "forbidden",
-                StatusCode::FORBIDDEN,
-            ))
-            .await?;
-        return Err((StatusCode::FORBIDDEN, "forbidden".into()));
-    }
-    if !is_json(&headers) {
-        app.access
-            .write(source_kind_entry(
-                &headers,
-                Some(caller),
-                "forbidden",
-                StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            ))
-            .await?;
-        return Err((
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            "unsupported media type".into(),
-        ));
-    }
-    // 照合から行を書いて答えるまで、求めが取り消されても走り切る task で通す（失敗の数えを落とさない）
-    tokio::spawn(reassign_checked(app, headers, caller, logical_source, body))
-        .await
-        .unwrap_or_else(|_| {
-            tracing::error!(
-                kind = "join",
-                op = "source_kind.reassign",
-                "選び直しの task が終わらなかった"
-            );
-            Err((StatusCode::INTERNAL_SERVER_ERROR, "internal error".into()))
-        })
+    let caller = web_session::gate_json_web_session(&app, &headers, |caller, outcome, status| {
+        source_kind_entry(&headers, caller, outcome, status)
+    })
+    .await?;
+    web_session::run_through(
+        "source_kind.reassign",
+        reassign_checked(app, headers, caller, logical_source, body),
+    )
+    .await?
 }
 
 async fn reassign_checked(

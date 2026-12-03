@@ -1059,8 +1059,8 @@ pub(crate) fn generate_collector_token_for_test(
     generate_collector_token(api_token, session_key, web_password_verifier, next)
 }
 
-/// 本文が JSON と名乗っているか（ログインと収集アプリの設定の口）。
-fn is_json(headers: &HeaderMap) -> bool {
+/// 本文が JSON と名乗っているか（ログイン・収集アプリの設定・種類の選び直し・衛星の発行の口）。
+pub(crate) fn is_json(headers: &HeaderMap) -> bool {
     headers
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
@@ -1069,6 +1069,62 @@ fn is_json(headers: &HeaderMap) -> bool {
                 .to_ascii_lowercase()
                 .starts_with("application/json")
         })
+}
+
+/// パスワードを入れ直す口の前段（D13）。ログインの印 401 → API の合言葉・衛星 403 → JSON でない 415 の順で断り、
+/// どの断りも `entry(呼び手, 結果, 状態)` の行を 1 つ残す。通れば画面のログインの呼び手を返す。
+pub(crate) async fn gate_json_web_session(
+    app: &App,
+    headers: &HeaderMap,
+    entry: impl Fn(Option<Caller>, &'static str, StatusCode) -> AccessEntry,
+) -> Result<Caller, (StatusCode, String)> {
+    let caller = match crate::decided(app, headers).await {
+        crate::Authn::Decided(caller) => caller,
+        crate::Authn::LookupFailed => {
+            return Err((StatusCode::INTERNAL_SERVER_ERROR, "internal error".into()))
+        }
+    };
+    let Some(caller) = caller else {
+        app.access
+            .write(entry(None, "unauthorized", StatusCode::UNAUTHORIZED))
+            .await?;
+        return Err((StatusCode::UNAUTHORIZED, "unauthorized".into()));
+    };
+    if caller != Caller::WebSession {
+        app.access
+            .write(entry(Some(caller), "forbidden", StatusCode::FORBIDDEN))
+            .await?;
+        return Err((StatusCode::FORBIDDEN, "forbidden".into()));
+    }
+    if !is_json(headers) {
+        app.access
+            .write(entry(
+                Some(caller),
+                "forbidden",
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            ))
+            .await?;
+        return Err((
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "unsupported media type".into(),
+        ));
+    }
+    Ok(caller)
+}
+
+/// 求めが取り消されても走り切る task で通す（失敗の数えを落とさない）。task が終わらなければ 500。
+pub(crate) async fn run_through<T: Send + 'static>(
+    op: &'static str,
+    fut: impl std::future::Future<Output = T> + Send + 'static,
+) -> Result<T, (StatusCode, String)> {
+    tokio::spawn(fut).await.map_err(|_| {
+        tracing::error!(
+            kind = "join",
+            op = op,
+            "照合から記録までの task が終わらなかった"
+        );
+        (StatusCode::INTERNAL_SERVER_ERROR, "internal error".into())
+    })
 }
 
 /// 収集アプリの資格情報を、画面の有効なログインに一度だけ返す。
@@ -1329,15 +1385,7 @@ async fn collector_token_post_checked(
 async fn run_to_completion(
     work: impl std::future::Future<Output = Result<Response, (StatusCode, String)>> + Send + 'static,
 ) -> Result<Response, (StatusCode, String)> {
-    tokio::spawn(work).await.unwrap_or_else(|_| {
-        // task が panic したら、行が欠けた理由を後で追えるように残す（合言葉・資格情報は載せない。review/code.md R14）
-        tracing::error!(
-            kind = "join",
-            op = "login.check",
-            "照合の task が終わらなかった"
-        );
-        Err((StatusCode::INTERNAL_SERVER_ERROR, "internal error".into()))
-    })
+    run_through("login.check", work).await?
 }
 
 /// 資格情報の口の、照合から後（`collector_setup_post` が `run_to_completion` で通す）。
