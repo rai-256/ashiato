@@ -39,7 +39,7 @@
 
 ## Task 3: 配布物の検査と自己試験の偽の zip を新しい検査に合わせる（design D2・D6・D7（仮）・D9）
 
-- [ ] 3.1 `tools/release/check-artifacts.sh` の `check_windows_contents` で、決め打ちの 2 つの名前の検査（`for crt in vcruntime140.dll msvcp140.dll`）を `"$root/tools/release/check-dll-imports.sh" "$archive"` の呼び出しに替える（落ちたら出力を示して die）。
+- [x] 3.1 `tools/release/check-artifacts.sh` の `check_windows_contents` で、決め打ちの 2 つの名前の検査（`for crt in vcruntime140.dll msvcp140.dll`）を `"$root/tools/release/check-dll-imports.sh" "$archive"` の呼び出しに替える（落ちたら出力を示して die）。
   `THIRD-PARTY-NOTICES.txt` の `== Microsoft Visual C++ Runtime` の節の `files:` の行から `pgsql\bin\<名前>` を集め、zip の `pgsql/bin` の `vcruntime`・`msvcp`・`concrt` で始まる DLL の名前の集まりと比べ、違えば多い名前・足りない名前を示して落とす（design D7（仮））。根の 3 つの exe の `strings` の検査（VC ランタイムの文字）は残す。
   実物の置き場を見る `check_artifacts` の Windows の zip の所で、今の印の後に `echo '== Scenario: 組んだ Windows の配布物は、読み込む DLL が全部そろっている'` を出し、zip の `pgsql/bin` に `vcruntime140.dll`・`vcruntime140_1.dll`・`msvcp140.dll` があることを見る（無ければ名前を示して落ちる）。この Scenario を担保するのは本物の zip を通す PR の CI の `package-artifacts`（完了の判定 4）で、自己試験の偽の zip で同じ印が出ても担保に数えない。
   自己試験の `win_fixture` を、`fake-pe.py` で design D6 の表のとおりの偽物を作る形にする（今の印の文字列・更新係の宛先は `--text` か作った後の `printf >>` で持たせる。`THIRD-PARTY-NOTICES.txt` の VC ランタイムの節に、3 つの名前の `files:` の行を書く）。
