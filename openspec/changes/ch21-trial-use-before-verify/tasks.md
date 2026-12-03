@@ -274,11 +274,11 @@
 
 ## Task 11: CI・文書・harness2 への依頼
 
-- [ ] 11.1 `.github/workflows/ci.yml` の `rust` の job の `- run: ./tools/check-private.sh --self-test` の行の後に `- run: ./tools/tsukau/public-title.sh --self-test`・`- run: ./tools/tsukau/verify-batch.sh --self-test`・`- run: ./tools/tsukau/env-hook.sh --self-test` を足す（design D13。CH22 が足す位置と離す）
+- [x] 11.1 `.github/workflows/ci.yml` の `rust` の job の `- run: ./tools/check-private.sh --self-test` の行の後に `- run: ./tools/tsukau/public-title.sh --self-test`・`- run: ./tools/tsukau/verify-batch.sh --self-test`・`- run: ./tools/tsukau/env-hook.sh --self-test` を足す（design D13。CH22 が足す位置と離す）
   検証: `bash -c 'grep -A3 "tools/check-private.sh --self-test" .github/workflows/ci.yml | grep -q "tools/tsukau/public-title.sh --self-test" && grep -q "tools/tsukau/verify-batch.sh --self-test" .github/workflows/ci.yml && grep -q "tools/tsukau/env-hook.sh --self-test" .github/workflows/ci.yml'` rc=0
-- [ ] 11.2 `docs/testing.md` に、使ってみる席の差し込み口（`tools/tsukau/`。何を立てるか・PC は私設網と手元の網を塞いで外にはつないだ Sandbox・携帯は網を切った専用の AVD `ashiato-tsukau-api35` のエミュレータ・確認バッチの準備から呼ぶこと・目録 `dist/verify-<tag>/tsukau.json` と処置は harness2 の確認バッチ・手で呼ぶときの `tools/tsukau/build-pc.sh` → `/tsukau`・席の `PATH` に `adb` を置かず携帯は `phone.sh` だけで触ること（design D32）・結果の置き場・公開に出るものは止まり方と件数と `public-title.sh` を通した題だけ）を 1 節で書く
+- [x] 11.2 `docs/testing.md` に、使ってみる席の差し込み口（`tools/tsukau/`。何を立てるか・PC は私設網と手元の網を塞いで外にはつないだ Sandbox・携帯は網を切った専用の AVD `ashiato-tsukau-api35` のエミュレータ・確認バッチの準備から呼ぶこと・目録 `dist/verify-<tag>/tsukau.json` と処置は harness2 の確認バッチ・手で呼ぶときの `tools/tsukau/build-pc.sh` → `/tsukau`・席の `PATH` に `adb` を置かず携帯は `phone.sh` だけで触ること（design D32）・結果の置き場・公開に出るものは止まり方と件数と `public-title.sh` を通した題だけ）を 1 節で書く
   検証: `bash -c 'grep -q "tools/tsukau" docs/testing.md && grep -q "build-pc.sh" docs/testing.md && grep -q "public-title.sh" docs/testing.md && grep -q "ashiato-tsukau-api35" docs/testing.md && grep -q "phone.sh" docs/testing.md'` rc=0
-- [ ] 11.3 harness2 へ 2 つの依頼を置く: 処置（design D15）の `openspec/changes/ch21-trial-use-before-verify/harness2-request.json` と、席の環境から命令を隠す差し込み口の鍵（design D34（仮））の `openspec/changes/ch21-trial-use-before-verify/harness2-request-seat-path.json`。
+- [x] 11.3 harness2 へ 2 つの依頼を置く: 処置（design D15）の `openspec/changes/ch21-trial-use-before-verify/harness2-request.json` と、席の環境から命令を隠す差し込み口の鍵（design D34（仮））の `openspec/changes/ch21-trial-use-before-verify/harness2-request-seat-path.json`。
   合意したものを書き換えずに、それぞれ `python3 scripts/intake.py save <ファイル>` で置き、標準出力の JSON（`number`・`url`）を `harness2-request.placed.json`・`harness2-request-seat-path.placed.json` に書く。同じ題の開いた依頼が harness2 にもうあれば、新しく置かずにその番号と URL を書く
   検証: `bash -c 'for f in harness2-request harness2-request-seat-path; do python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert isinstance(d[\"number\"], int) and d[\"url\"].rstrip(\"/\").endswith(\"/issues/%d\" % d[\"number\"])" openspec/changes/ch21-trial-use-before-verify/$f.placed.json || exit 1; done'` rc=0
 
