@@ -94,6 +94,7 @@ HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始め
 - 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 - 判定: ADDRESSED（re-review 9 @1b6517e59985ab7e3a940ed209e7d54ce9a3f565）
 - 判定: ADDRESSED（re-review 10 @6c594586291cc28ba66a8d3b0b158da1d1d7214e）
+- 判定: ADDRESSED（re-review 11 @5bfe457065ad0d77c89a778c971af729f66fff91）
 
 ## R6. Q5 の答え「サーバの状態に残すだけ（画面と通知は後の Story）」の「後の Story」が無い。バックアップが失敗し続けても本人が気づく道が、どの Story にも無い
 - 成果物: deep.md Q5 / design.md D16 / docs/stories/ / docs/handoff/
@@ -334,6 +335,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 - 判定: ADDRESSED（re-review 9 @1b6517e59985ab7e3a940ed209e7d54ce9a3f565）
 - 判定: ADDRESSED（re-review 10 @6c594586291cc28ba66a8d3b0b158da1d1d7214e）
+- 判定: ADDRESSED（re-review 11 @5bfe457065ad0d77c89a778c971af729f66fff91）
 
 ## R20. `check-scheduled-clock.sh` は、バックアップの `*.rs` が 1 つも無くても「OK」で rc=0 になる
 - 成果物: tools/check-scheduled-clock.sh
@@ -634,6 +636,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 - 判定: ADDRESSED（re-review 9 @1b6517e59985ab7e3a940ed209e7d54ce9a3f565）
 - 判定: ADDRESSED（re-review 10 @6c594586291cc28ba66a8d3b0b158da1d1d7214e）
+- 判定: ADDRESSED（re-review 11 @5bfe457065ad0d77c89a778c971af729f66fff91）
 
 ## R43. 戻した後に状態の記録を失うか壊すと `extend_floor` も消え、戻す前の鎖に増分を積みうる（Minor。R35 と同じ壊れ方の別の道）
 - 成果物: crates/server/src/backup/run.rs（`read_status`・`run_to`・`write_set`）・crates/server/src/st30_tests.rs・openspec/changes/st30-daily-weekly-backup/design.md（D46（仮））
@@ -697,6 +700,7 @@ HEAD `2496bb2e3`。作業ツリーの `git status --porcelain` と `git diff` �
 - 提案: ST30 の差分の外で、全部の枝に効く。cross-spawn は CH27 の merge を取り込む。minimatch は AGENTS.md の「依存の脆弱性」のとおり互換の範囲で上げるか例外の表に書く change を、issue #399 から立てる（`hx change`）。両方が main に入るまで、この枝の merge gate は CI のこの job で止まる
 - 処置: rejected: ST30 の差分の外で、ST30 では直さない。再現: この枝の HEAD で `tools/check-vulns.sh` が `npm cross-spawn 7.0.6 GHSA-ghv9-86vm-4v8m` と `npm minimatch 10.2.6 GHSA-c859-jr93-m5j4` の 2 行で落ち、`git diff --quiet origin/main HEAD -- web/package-lock.json osv-scanner.toml` は rc=0（この枝は依存も例外の表も変えていない。main でも同じく落ちる）。直すのは `web/package-lock.json` で、cross-spawn は CH27（PR #398、OPEN。変えるのは同じ `web/package-lock.json`）が持つので、ここで上げると CH27 と同じ行を取り合う。minimatch は issue #399（ラベル 脆弱性、OPEN）が受け皿。両方が main に入れば、グラフが head を main に追従させた後の CI の job（ci.yml:123）で 4.1 の検査は通る。merge gate がその CI を見るので、落ちたまま merge されることはない
 - 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
+- 判定: ADDRESSED（re-review 11 @5bfe457065ad0d77c89a778c971af729f66fff91）
 
 ## R45. 本人の Q15（名前を表せないときは警告を出して続け、前の版へ戻さない）を、手元の試験は何も固定していない。飛ばす枝を「失敗にして戻す」にも「止まらずに段へ進む」にも変えて、走らせた 16.1 の検証（`st30_setup_`・clippy・`--self-test`）は通る
 - 成果物: crates/installer/src/main.rs:832-839（`configure_backup_database` の `Skip` の枝）/ crates/installer/src/backup_setup.rs:139・:158 / tools/release/backup-install.sh:588-619 / tasks.md 16.1
@@ -713,6 +717,7 @@ HEAD `2496bb2e3`。作業ツリーの `git status --porcelain` と `git diff` �
 - 判定: ADDRESSED（re-review 7 @48fd14ba9b63595aed187a6022daa789a751cb58）
 - 判定: ADDRESSED（re-review 9 @1b6517e59985ab7e3a940ed209e7d54ce9a3f565）
 - 判定: ADDRESSED（re-review 10 @6c594586291cc28ba66a8d3b0b158da1d1d7214e）
+- 判定: ADDRESSED（re-review 11 @5bfe457065ad0d77c89a778c971af729f66fff91）
 
 ## R46. Windows の Scenario「利用者名を表せない管理者で…続ける」は、spec の THEN の「表せない理由」を見ていない。警告の後半の文しか照らさない
 - 成果物: tools/release/backup-install.sh:604 / openspec/changes/st30-daily-weekly-backup/specs/distribution/spec.md:76 / crates/installer/src/backup_setup.rs:103-107
@@ -724,6 +729,7 @@ HEAD `2496bb2e3`。作業ツリーの `git status --porcelain` と `git diff` �
 - 判定: ADDRESSED（re-review 7 @48fd14ba9b63595aed187a6022daa789a751cb58）
 - 判定: ADDRESSED（re-review 9 @1b6517e59985ab7e3a940ed209e7d54ce9a3f565）
 - 判定: ADDRESSED（re-review 10 @6c594586291cc28ba66a8d3b0b158da1d1d7214e）
+- 判定: ADDRESSED（re-review 11 @5bfe457065ad0d77c89a778c971af729f66fff91）
 
 ## code-verify の結論
 - 結論: 申告と実測が一致しない（3 件。R44〜R46）。検証コマンドは 4.1 の `check-vulns.sh`（rc=1。main でも同じ）の他は全部 rc=0 で、本数も下限以上。Q14 の「1 日と数える」は両側（2 日・0 日）で試験が落ち、固定されている。Q15 の「続ける」は手元の試験では固定されておらず（R45）、守るのはまだ走っていない `install-windows` だけ
@@ -879,6 +885,7 @@ HEAD `2496bb2e3`。作業ツリーの `git status --porcelain` と `git diff` �
 - 提案: 申し送りのとおり「後から merge する側が合わせる」。CH28 の実装が先に main に入ったら、ST30 は足す exe を `tools/release/fake-pe.py` で作り（`VCRUNTIME140.dll`・`KERNEL32.dll` を読む形）、`pgsql.lock` の注記を CH28 の形に合わせる。ST30 が先なら ST30 では何もしない（CH28 が合わせる）。settle の時点の origin/main で判断する
 - 処置: rejected: ST30 で今変えるものが無い（指摘の提案どおり「ST30 が先なら ST30 では何もしない」の場合に当たる）。再現: settle の時点（2026-12-03）で `git fetch origin main && git ls-tree origin/main tools/release/ | grep -E "fake-pe|check-dll"` が 0 件で、CH28 の実装（読み込みの表の検査と偽の PE を作る道具）は main に無い。CH28 の側は `git show origin/main:openspec/changes/ch28-bundle-vcruntime140-1/design.md` の D11（118〜121 行）で「CH28 が後なら、pgsql.lock の注記を ST30 の形の上で直す」と自分で持っている。`docs/changes/CH28.md` はこの枝に無いので followup の先にできず、CH28 への新しい申し送りも要らない（決めたことは CH28 の design にある）。CH28 の実装が ST30 より先に main に入れば、グラフが head を main に追従させた後の CI の `check-artifacts.sh --self-test` が空の exe で落ち、merge gate がその CI を見るので、合わせないまま merge されることはない
 - 判定: ADDRESSED（re-review 7 @48fd14ba9b63595aed187a6022daa789a751cb58）
+- 判定: ADDRESSED（re-review 11 @5bfe457065ad0d77c89a778c971af729f66fff91）
 
 ## final review（56fffa8..c2a984c）
 
