@@ -36,16 +36,15 @@ design の（仮）:
 - D46（仮）. 2 つの置き場の細かい形（`plan.rs`・`run.rs`・`mod.rs`・`status.rs`）
 - D47（仮）. `backup-dir` の細かい形（`crates/installer/src/backup_dir.rs`）
 - D48（仮）. 名前が UTF-8 でないファイルは写さずに数える（`files.rs`）
-- D52（仮）. 時計が先へ進んだ回の後に残す鎖と、30 日の数え方
 - D50（仮）. 前回に取りにいった回と、時計が先へ進んだ回の記録の形（`run.rs`・`plan.rs`）
 - D53（仮）. 時計の記録の細かい形（`run.rs`・`plan.rs`）
 - D54（仮）. 書きかけの組は、サーバ自身が書き始めたものだけ引き継ぐ（`run.rs`）
 - D55（仮）. 道具は 6 時間で打ち切り、サーバが止まるときは途中でやめる（`run.rs`・`files.rs`）
-- D56（仮）. 利用者の名前を対応表の文字にできないときは、写しの役割を整えずに更新と走らせ直しを続ける（`main.rs`）
 - D57（仮）. 選んだ置き場に書く回は、既定の置き場の書きかけも片付ける（`run.rs`）
 - D58（仮）. 回の途中で置き場が替わったら、その回を失敗にして書きかけを残さない（`run.rs`）
 
 全 Task の ledger の `Ruling:`（逐語）:
+- 全 Task の ledger の `Ruling:`（逐語）:
 - Ruling: 「その日の組」は通し番号が最後の組の時刻が [今日の取る時刻, 今] にあること（design D39（仮）） — 時計が戻っても取る Scenario を満たすため — 違えば `decide` の 1 行。余分な組が 1 つ増える側
 - Ruling: 前の見直しの時刻は `decide` の入力に持たせない（design D39（仮）） — 眠りから覚めた回は次の見直しが同じ判定で拾い、結論が変わらない — 違えば `ScheduleInput` に欄を 1 つ足す
 - Ruling: 起きた時刻が今より先なら起動の待ちを当てない・今より先の失敗は回数には数え 1 時間の起点にしない（design D39（仮）） — 時計が戻って待ち続けるのと毎分やり直すのを避ける — 違えば `decide` の条件 2 つ
@@ -105,7 +104,7 @@ design の（仮）:
 
 ## Task
 
-14 Task のうち、埋めた Task は 14 本。
+16 Task のうち、埋めた Task は 16 本。
 残した項目は無い。
 
 ## 通した検証（`evidence.jsonl` の項目とコマンドごとの最新）
@@ -150,11 +149,19 @@ design の（仮）:
 - 13.1 `python3 scripts/check_scenarios.py . st30-daily-weekly-backup` → rc=0（PASS・head e96f492）
 - 14.1 `tools/check-st30-handoff.sh` → rc=0（PASS・head 0b2e274）
 - 14.1 `bash -c 'set -o pipefail; tools/check-st30-handoff.sh --self-test | tail -n 1 | grep -x "OK: 6/6"'` → rc=0（PASS・head 0b2e274）
+- 15.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st30_ahead_ && test "$(cargo test -p ashiato-server st30_ahead_ -- --list 2>/dev/null | grep -c ": test$")" -ge 37'` → rc=0（PASS・head 61479fa）
+- 15.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st30_ && test "$(cargo test -p ashiato-server st30_ -- --list 2>/dev/null | grep -c ": test$")" -ge 248'` → rc=0（PASS・head 61479fa）
+- 15.1 `./tools/check-openapi.sh` → rc=0（PASS・head 61479fa）
+- 16.1 `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-setup st30_setup_ && test "$(cargo test -p ashiato-setup st30_setup_ -- --list 2>/dev/null | grep -c ": test$")" -ge 15'` → rc=0（PASS・head ddb5d03）
+- 16.1 `cargo clippy -p ashiato-setup --all-targets --target x86_64-pc-windows-gnu -- -D warnings` → rc=0（PASS・head ddb5d03）
+- 16.1 `tools/release/backup-install.sh --self-test` → rc=0（PASS・head ddb5d03）
+- 16.1 `tools/release/check-ng-observations.sh tools/release/backup-install.sh` → rc=0（PASS・head ddb5d03）
+- 16.1 `python3 scripts/check_scenarios.py . st30-daily-weekly-backup` → rc=0（PASS・head ddb5d03）
 
 ## レビュー（`review/code.md`）
 
-- 指摘 43 件（deferred 1・escalated 3・fixed 37・rejected 2）
-- 処置の re-review: 5 回。最後の判定が NOT ADDRESSED のもの: なし
+- 指摘 60 件（deferred 1・escalated 4・fixed 51・rejected 4）
+- 処置の re-review: 8 回。最後の判定が NOT ADDRESSED のもの: なし
 
 ## 未処置の申し送り
 
