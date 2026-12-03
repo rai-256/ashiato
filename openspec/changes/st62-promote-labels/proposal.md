@@ -21,7 +21,7 @@
 - **最初の本物の公開は ST63・ST64 の後**（Q6 の推奨。D12（仮））: 配布元のリポジトリ変数 `ASHIATO_LABELS_OPEN` が `1` でなければ、ラベルの操作は何も置かずに終わる。変数を入れるのは本人。この Story の確かめは、使い捨てのリポジトリと使い捨ての鍵で行う
 - **設定の守り**（Q7 の推奨。D13（仮））: 書き込む前に、配布元に次の 3 つがあるかを機械が確かめ、無ければ何も置かない —— 承認者を本人にした Environment `release`（配る対象は枝 `main`）、Git タグ `v*` と `build-*` の作成・削除・付け替えを拒むルールセット、管理者が承認を飛ばせない設定。workflow の token で読めないルールセットの例外（GitHub Actions だけか）は、本人が管理者の資格情報で `check-guards.sh owner` で確かめる。公開した配布物の固定（immutable releases）は、開発版の作り直しが公開済みの配布物を置き換えるので求めない。設定を入れても、書き込みの権限で下書きを公開にすることと、ラベルの行を書き換えることは残る（Q7 に書いた）
 - **急ぎの直し**（Q3 の推奨。D9（仮））: main で直して次の番号へ正式版のラベルを動かす。別の枝は作らない
-- **番号の下書きは全部残す**（Q2 の推奨。D8（仮））
+- **ラベルの無い番号の下書きは 90 日で消す**（Q2 の本人の答え。推奨「全部残す」と違う側。D8・D19（仮））: 正式版かベータ版のラベルを一度も付けていない番号（記録のタグ `v<番号>` の無い番号）の下書きの配布物を、下書きを作った日時から 91 日を過ぎたら番号付けの workflow が消す（1 日は書き込みの途中で消えないための余白）。下書きのリリースとタグ `build-*` は残し、消した番号は番号付けが組み直さず、ラベルも付けない（90 日を過ぎた番号にも付けない）。最初の本物の公開で変数 `ASHIATO_LABELS_OPEN` を開けるまでは消さない
 - **REMOVED**: 「印（タグ）の名前で 3 つのチャンネルに分けて配り、印は番号を付けた commit にだけ付ける」。タグ `v*` の push で組んで公開する `release.yml` と、その判定 `version.sh plan` を外す。開発版の部分は新しい Requirement に移す
 - **REMOVED**（dependency-vulnerability-scan）: 「正式版とベータ版の印は、全体の検査が通らなければ組まない」。ラベルの操作の検査に置き換える
 - **BREAKING**: タグ `v*` を push しても何も組まれず公開されない。正式版・ベータ版の配布物の `SOURCE.txt` は、タグでなく組み立てた commit の 40 桁を持つ（組み直さないので、番号の組み立てのときに書いたものがそのまま出る。FR-127 ★ 2026-11-21）
@@ -50,9 +50,9 @@ FR-135 の補足が脆弱性の関門をラベルの操作へ移すことを求�
 
 ## Impact
 
-- **コード**: 新しい `tools/release/label.sh`（判定・署名・公開・記録のタグ・ラベルの行・取り下げ）・`tools/release/check-guards.sh`（ルールセットに `build-*` と作成を足す・Environment `release` の対象を枝 `main` に・本人が走らせる `owner`・workflow の形）・`tools/release/check-artifacts.sh`（正式版・ベータ版の `SOURCE.txt` を commit に・`<番号>-build` の名前・署名した APK と署名していない APK の比べ）・`tools/check-released-migrations.sh` と `tools/check-contract-version.sh`（候補の番号を相手にする `--candidate`）・`tools/check-vulns.sh`（配る物に入る依存だけを見る `--number`）・`tools/release/version.sh`（`plan` を外す）・`tools/release/number.sh`・`tools/release/build.sh`・`.github/workflows/number.yml`（下書きの配布物の名前を `<番号>-build` に）
+- **コード**: 新しい `tools/release/label.sh`（判定・署名・公開・記録のタグ・ラベルの行・取り下げ）・`tools/release/check-guards.sh`（ルールセットに `build-*` と作成を足す・Environment `release` の対象を枝 `main` に・本人が走らせる `owner`・workflow の形）・`tools/release/check-artifacts.sh`（正式版・ベータ版の `SOURCE.txt` を commit に・`<番号>-build` の名前・署名した APK と署名していない APK の比べ）・`tools/check-released-migrations.sh` と `tools/check-contract-version.sh`（候補の番号を相手にする `--candidate`）・`tools/check-vulns.sh`（配る物に入る依存だけを見る `--number`）・`tools/release/version.sh`（`plan` を外す）・`tools/release/number.sh`・`tools/release/build.sh`・`.github/workflows/number.yml`（下書きの配布物の名前を `<番号>-build` に。下書きに作った日時の行を書き、ラベルの無い番号の配布物を 90 日で消す `number.sh prune`・消した番号を組み直さない）
 - **CI**: 新しい `.github/workflows/label.yml`。`release.yml` を消す。`ci.yml` の自己試験の呼び出し
 - **文書**: `docs/release.md`（ラベルの操作・最初の公開の前に本人が入れる設定と変数・急ぎの直し・取り下げ）・`docs/handoff/ST63.md`（ラベルの行の形と読み方・前へ戻す・ベータ版が付いて動く意味・`<番号>-build` の名前・今の確認の 64 KiB の上限と PC の入れ替えの取り違え・ST62 の「今の更新の確認は…」の Scenario を置き換えること）・`docs/handoff/ST64.md`（0.1.x の機器に「更新あり」が出ず手で入れ替えること・FR-136 の記し）
 - **変えないもの（ST63・ST64 の範囲）**: 更新の確認がどのリリースを見るか（「新しい版かどうかは、入っている版のチャンネルで決める」）・系統の決め方（「開発版かどうかは、組み立てのときの版番号で決まる」）・版の表の `-beta.N` の形（`version-check-table.tsv`）・開発版の作り直し（`nightly.yml`）・確かめの下書き（`draft.sh`）。衛星の API の検査（`check-satellite-contract.sh`）は記録のタグの作った日を「最初に配った日」として今のまま読むので変えない
 - **走っている change との重なり**: `ch28-bundle-vcruntime140-1` は `check-artifacts.sh` と `release.yml` と `docs/release.md` に触れる（design）。`st30-daily-weekly-backup` は `check-artifacts.sh` の自己試験に触れる。`ch27-cross-spawn-upgrade` は `osv-scanner.toml` と全体の脆弱性の検査を直す（P12）。どれも後から入る側が rebase で追従する。`release.yml` を消すのはこの Story なので、ch28 が先に入れば、その変更をこの Story の `label.yml` へ写す
-- **できなくなること**: タグ `v*` の push での公開・`-beta.<N>` の版番号での公開（FR-104 ★ 2026-11-21）。ラベルをどの番号も指さない形にすること（C8）
+- **できなくなること**: タグ `v*` の push での公開・`-beta.<N>` の版番号での公開（FR-104 ★ 2026-11-21）。ラベルをどの番号も指さない形にすること（C8）。最初の公開で変数を開けた後、ラベルの無い番号へ 90 日を過ぎてからラベルを付けること・91 日を過ぎた番号の下書きの配布物を取り出すこと（Q2 の本人の答え）
