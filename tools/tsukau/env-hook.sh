@@ -5,6 +5,7 @@
 #   tools/tsukau/env-hook.sh down <repo> <state> <target>   up が作ったものを片付ける。残りがあれば rc=1
 #   tools/tsukau/env-hook.sh --self-test
 #   tools/tsukau/env-hook.sh --print-net-rules              PC の Sandbox から外へ通す範囲（GitHub の番地。1 行 1 つの CIDR）
+#   tools/tsukau/env-hook.sh real-check-android             本物のエミュレータで携帯の相手を 3 回立てて片付ける（/dev/kvm が要る）
 #   tools/tsukau/env-hook.sh real-check-pc                  本物の Sandbox で PC の相手を立てて塞ぎを確かめ、片付ける（Sandbox を使っていないときに）
 #
 # <target> は web（画面）・pc・android（携帯）。どれもこの台本が立てる（pc の中を触る口は同じ置き場の pc.sh、携帯は phone.sh）。
@@ -621,10 +622,10 @@ phone_reaches_host() {
 phone_default_network() {
   box_adb -s "$SERIAL" shell dumpsys connectivity 2>/dev/null | tr -d '\r' | sed -n 's/^[[:space:]]*Active default network:[[:space:]]*//p' | head -n 1
 }
-# 端末の中の 18787 で、その回のサーバが応えるか
+# 端末の中の 18787 で、その回のサーバが応えるか（送った直後に標準入力を閉じると、箱の中の reverse の道で応答が返らない。2 秒開けておく。Task 10 の実測）
 phone_server_answers() {
   local out
-  out="$(box_adb -s "$SERIAL" shell "printf 'GET /healthz HTTP/1.0\\r\\n\\r\\n' | toybox nc -w 5 127.0.0.1 $PHONE_DEVICE_PORT" 2>/dev/null | tr -d '\r')"
+  out="$(box_adb -s "$SERIAL" shell "(printf 'GET /healthz HTTP/1.0\\r\\n\\r\\n'; sleep 2) | toybox nc -w 5 127.0.0.1 $PHONE_DEVICE_PORT" 2>/dev/null | tr -d '\r')"
   grep -q '^HTTP/[0-9.]* 200' <<<"$out"
 }
 
@@ -1270,7 +1271,7 @@ fi
 case "$*" in
   "shell getprop sys.boot_completed") echo 1 ;;
   "shell svc wifi disable" | "shell svc data disable") touch "$d/net-off" ;;
-  "shell printf"*127.0.0.1*) [ "${FAKE_SERVER:-1}" = 1 ] && printf 'HTTP/1.1 200 OK\r\n\r\nok\r\n' ;;
+  "shell (printf"*127.0.0.1*) [ "${FAKE_SERVER:-1}" = 1 ] && printf 'HTTP/1.1 200 OK\r\n\r\nok\r\n' ;;
   "shell toybox nc"*) if [ -e "$d/net-off" ]; then echo "reach=${FAKE_POST_REACH:-1}"; else echo "reach=${FAKE_PRE_REACH:-0}"; fi ;;
   "shell dumpsys connectivity") if [ -e "$d/net-off" ]; then echo "  Active default network: ${FAKE_DEFNET:-none}"; else echo "  Active default network: 100"; fi ;;
   "shell pm list packages"*) echo package:dev.ashiato.collector ;;
@@ -1664,6 +1665,75 @@ real_check_pc() {
   echo "== Scenario: 本物の Sandbox で、私設網と手元の網を塞いだまま配る形が入り、片付けで残らない"
 }
 
+# ---------------------------------------------------------------- 本物のエミュレータでの確かめ（Task 10。/dev/kvm が要る）
+
+# up android → down を 3 回続けて、箱・網の切断・reverse の道・APK・片付けを見る。続けて席の口（phone.sh）を見る。落ちれば rc≠0
+real_check_android() {
+  local work state evid up_pid i n ready rc=0 out box emu api links drc pids
+  work="$(mktemp -d "${TMPDIR:-/tmp}/ch21-tsukau-realphone.XXXXXX")"
+  trap 'rm -rf "${work:?}"' RETURN
+  REPO="$(cd "$HOOK_DIR/../.." && pwd)"
+  ng() { echo "NG: $*" >&2; return 1; }
+  for n in 1 2 3; do
+    state="$work/state$n"; evid="$work/evidence$n"; mkdir -p "$state" "$evid"
+    export TSUKAU_STATE="$state" TSUKAU_EVIDENCE="$evid"
+    STATE="$state"; unset ASHIATO_TSUKAU_SERVER_BIN ASHIATO_TSUKAU_WEB_DIST
+    echo "== 回 $n: up android"
+    "$HOOK_DIR/env-hook.sh" up "$REPO" "$state" android >"$work/up$n.out" 2>&1 &
+    up_pid=$!
+    # timing-ok: 立てる上限 900 秒に、組み立ての余裕を足した 1500 秒
+    for i in $(seq 1 1500); do [ -f "$state/ready" ] && break; kill -0 "$up_pid" 2>/dev/null || break; sleep 1; done
+    ready="$state/ready"
+    if [ ! -f "$ready" ]; then
+      ng "回 $n: ready が置かれない（$work/up$n.out）"; tail -n 8 "$work/up$n.out" >&2
+      "$HOOK_DIR/env-hook.sh" down "$REPO" "$state" android >/dev/null 2>&1; return 1
+    fi
+    cat "$ready"
+    if grep -q '^UNAVAILABLE=' "$ready"; then
+      tail -n 8 "$work/up$n.out" | sed 's/^/up: /' >&2
+      "$HOOK_DIR/env-hook.sh" down "$REPO" "$state" android >/dev/null 2>&1
+      ng "回 $n: UNAVAILABLE（design D22（仮）・D31・D35（仮）の反転条件の可能性。deep.md に A として積む）"; return 1
+    fi
+    BOX_PID="$(cat "$state/box.pid")"; SERIAL="$(cat "$state/serial")"; emu="$(cat "$state/emu.pid" 2>/dev/null)"
+    api="$(sed -n 's|^- API: http://127.0.0.1:\([0-9]*\)/.*|\1|p' "$state/guide.md" | head -n 1)"; API_PORT="$api"
+
+    # エミュレータは箱（自分の名前空間と違う）の中にあり、その中の網は loopback だけ
+    box="$(readlink "/proc/$BOX_PID/ns/net")"
+    [ -n "$emu" ] && [ "$(readlink "/proc/$emu/ns/net" 2>/dev/null)" = "$box" ] || { ng "回 $n: エミュレータ（$emu）が箱の網の名前空間にいない"; rc=1; }
+    [ "$box" != "$(readlink /proc/$$/ns/net)" ] || { ng "回 $n: 箱が自分と同じ網の名前空間"; rc=1; }
+    links="$(box_other_links)"; [ -z "$links" ] || { ng "回 $n: 箱に loopback のほかの網がある: $links"; rc=1; }
+    echo "箱の網: loopback だけ（回 $n）"
+
+    # 端末に既定のネットワークが無く、ホストの loopback の別名の宛先に届かない（切る前に届いたことは up が確かめて ready を置いた）
+    [ "$(phone_default_network)" = none ] || { ng "回 $n: 端末に既定のネットワークがある"; rc=1; }
+    if phone_reaches_host; then ng "回 $n: 切った端末からホストの別名の宛先に届く"; rc=1; else echo "届かない: ホストの別名の宛先（回 $n）"; fi
+    # 端末の中の 18787 でその回のサーバが応える
+    phone_server_answers || { ng "回 $n: 端末の中の 127.0.0.1:$PHONE_DEVICE_PORT でその回のサーバが応えない"; rc=1; }
+    echo "応えた: 端末の中の 127.0.0.1:$PHONE_DEVICE_PORT（回 $n）"
+    # 収集アプリのプロセス
+    pids="$(box_adb -s "$SERIAL" shell pidof "$PHONE_PACKAGE" 2>/dev/null | tr -d '\r')"
+    [ -n "$pids" ] || { ng "回 $n: 携帯の収集アプリのプロセスが無い"; rc=1; }
+    echo "収集アプリの PID: $pids"
+
+    # 席の口（phone.sh）
+    out="$TSUKAU_EVIDENCE/shot"
+    "$HOOK_DIR/phone.sh" shot "$out" >/dev/null && [ -s "$out/screen.png" ] && [ "$(head -c 4 "$out/screen.png" | tail -c 3)" = PNG ] || { ng "回 $n: phone.sh shot が PNG を置かない"; rc=1; }
+    "$HOOK_DIR/phone.sh" ui | grep -q "$PHONE_PACKAGE" || { ng "回 $n: phone.sh ui にパッケージ名が無い"; rc=1; }
+    "$HOOK_DIR/phone.sh" shell 'input keyevent KEYCODE_HOME' >/dev/null || { ng "回 $n: phone.sh shell input keyevent が rc≠0"; rc=1; }
+    echo "席の口: shot・ui・shell が動いた（回 $n）"
+
+    # 片付け
+    "$HOOK_DIR/env-hook.sh" down "$REPO" "$state" android >"$work/down$n.out" 2>&1; drc=$?
+    cat "$work/down$n.out"
+    [ "$drc" = 0 ] || { ng "回 $n: down が rc=$drc"; rc=1; }
+    avd_running && { ng "回 $n: 終わった後に AVD $PHONE_AVD のエミュレータが残っている"; rc=1; }
+    wait "$up_pid" 2>/dev/null || true
+    [ "$rc" = 0 ] || return 1
+  done
+  echo "== Scenario: 本物のエミュレータで、網を切ったまま APK が入ってサーバに届き、片付けで残らない"
+  echo "== Scenario: 本物のエミュレータで、席の口で端末を操作できる"
+}
+
 # ---------------------------------------------------------------- 入口
 
 case "${1:-}" in
@@ -1674,6 +1744,7 @@ case "${1:-}" in
     net_rules "$STATE/meta.json" || { echo "error: 表に通す範囲が無い" >&2; exit 1; }
     exit 0 ;;
   real-check-pc) real_check_pc; exit $? ;;
+  real-check-android) real_check_android; exit $? ;;
   up|down) ;;
   *) usage ;;
 esac
