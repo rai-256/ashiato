@@ -267,14 +267,6 @@ const EVENT_VERSION_COLUMNS: &[(&str, &str)] = &[
         "contract_version",
         "収集アプリが記録を積んだ時の送信契約の版（スキーマ版とは別の番号。収集アプリ以外が書いた記録は空）",
     ),
-    (
-        "withheld_at",
-        "どの衛星にも出さない印を付けた時刻（UTC。印が無ければ空）",
-    ),
-    (
-        "withheld_by",
-        "印の付き方（user: 1 件で付けた / user:span: 滞在の印で付いた。印が無ければ空）",
-    ),
     ("unit_system", "単位系"),
     ("crs", "座標系"),
 ];
