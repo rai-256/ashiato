@@ -1,0 +1,30 @@
+{
+ "lane": "light",
+ "reason": "same",
+ "declared": {
+  "reason": "same",
+  "paths": [
+   "web/package-lock.json",
+   "docs/changes/CH27.md"
+  ],
+  "why": "web/package-lock.json の開発用の間接依存 cross-spawn（eslint が ^7.0.6 で使う）を 7.0.6 から 7.1 系へ上げるだけ。7.1 系の依存（path-key・shebang-command・which）の指定は 7.0.6 と同じなので、ほかの項目は動かない見込み。配る画面には入らず、web/package.json・eslint の版・例外の表（osv-scanner.toml）・製品のコード・API・移行に触れないので、製品の振る舞いは変わらない。何を・どこまで・完了の判定は依頼で決まっている"
+ },
+ "at": "2026-12-01T23:27:05+00:00",
+ "config": "tools/lanes.json",
+ "entry": {
+  "ok": true,
+  "why": [],
+  "paths": [
+   "web/package-lock.json",
+   "docs/changes/CH27.md"
+  ],
+  "classes": [
+   "deps",
+   "docs",
+   "screen"
+  ],
+  "code": [
+   "web/package-lock.json"
+  ]
+ }
+}
