@@ -160,3 +160,55 @@
 見ていない範囲: 画面の口の CSRF（Cookie の SameSite と Origin の検査は ST38 より前からの仕組みで、新しい口もそれに乗る。差分の中では辿っていない）。本物の Google Takeout の製品名（12.1）
 
 指摘なし
+
+## /code-review（1ec94ed..468b42f）
+
+見た: Claude Code の組み込みの `/code-review`（8 件）。写しは scripts/code_review_record.py
+
+## R7. `npm run lint` still fails on this branch, so CI's web job (`ci.yml` runs `npm run lint` in `web`) will go red. The failures are `async ({}, testInfo)` at :537 (`no-empty-pattern`) and the untyped `await res.json()` at :568 (`no-unsafe-assignment`). Both lines came in with Task 10, after Task 9.1's evidence was taken; code-verify R1 recorded this and it has not been fixed. Fix: use `async ({ page: _ }, testInfo)` or `test.beforeEach(async (_fixtures, testInfo) => …)`, and give the `res.json()` value an `unknown` annotation. Add `npm run lint` to the whole-tree check in 11.1.
+- 成果物: web/e2e/st38-approvals.spec.ts:537
+- 根拠: Push the branch and CI's web job reports 2 ESLint errors and fails, while Task 9.1 is still marked [x].（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R8. Removing a satellite that has pending declarations leaves the pending band ("衛星の承認待ち N") at the top of the page showing the old count. On the server, `satellites_delete` withdraws the declarations, but `remove` (and `run`) never calls `notifyApprovalsChanged()`. ApprovalBand only refreshes on `hashchange` and `APPROVALS_CHANGED`. Fix: call `notifyApprovalsChanged()` after a successful `removeSatellite`, or simply after every successful `run`.
+- 成果物: web/src/SatellitesPanel.tsx:130
+- 根拠: Satellite A has 2 pending declarations and the band reads "承認待ち 2". The user removes A in Settings, which succeeds and makes `pending_total` 0. The band still shows "承認待ち 2" and its link leads to a section with nothing to approve, until the user changes page.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R9. The export view is defined with `SELECT s.*`, so its column list is fixed when the view is created. Later columns added to `core.source` will not appear in the view, and `ALTER`/`DROP COLUMN` on `core.source` will be blocked by the view dependency. This already forced a change to the down order in `check-immutable.sh`. Fix: list the columns explicitly, and document that migrations adding columns to `core.source` must recreate the view (for example with a comment or a check).
+- 成果物: migrations/202612031300_source_export_view.sql:4
+- 根拠: A later Story adds `core.source.foo` and puts it in SOURCE_COLUMNS. The view still lacks `foo`, so `missing_view_columns` flags it and the export fails. A migration that changes the type of an existing column fails with `cannot alter type of a column used by a view`.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R10. Satellites can declare the field-only kind `photo-location`, including for write. The list of nameable kinds is built from `name <> 'unclassified'` only, so `field_only` is not checked. A field-only kind can never be a logical source's kind (spec data-sensitivity:173), so a write declaration for it becomes a pending item that means nothing. Fix: in `replace`, reject field-only kinds for write with `unknown_kind`, or confirm with the spec that this is allowed.
+- 成果物: crates/server/src/approvals.rs:163
+- 根拠: A satellite sends `PUT /satellite/v1/declaration` with `{"write":[{"kind":"photo-location","origin":"derived"}]}` and gets 200 with state pending. The approvals band and the satellite's section then show a pending item the person cannot meaningfully approve.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R11. `parse` rejects unknown top-level keys, extra keys in write items, and more than 64 items with `invalid_body`. The published contract (`DeclarationBody`/`DeclaredWrite` in docs/satellite-api/v1/openapi.json) states neither `additionalProperties: false` nor any item limit. Fix: put `#[serde(deny_unknown_fields)]` and a maximum item count into the schema so the contract matches the behaviour, or loosen `parse`.
+- 成果物: crates/server/src/approvals.rs:95
+- 根拠: A satellite following the contract sends `{"read":["location"],"note":"v2"}` or a write item with an extra `comment` field. It gets 400 `invalid_body` even though the contract allows the body.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R12. On `Authn::LookupFailed`, `gate_web_session` returns 500 without writing an access-log entry. The new routes (approve, revoke, dismiss, issue, reassign) are excluded from the access_log middleware, so these 500s leave no record at all. That contradicts the handler comment "どの断りも行を 1 つ残す". Fix: write a forbidden/500 entry before returning on LookupFailed (as best effort).
+- 成果物: crates/server/src/web_session.rs:1107
+- 根拠: The DB lookup in `decided` fails while `POST /satellites/{id}/approvals` is being handled. The client gets 500, and `core.access_log` has no entry for that approval request.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R13. `check_given_password` drops the check permit (`.0`) and the secrets snapshot as soon as the password check returns. A web password change can then complete between the check and the approval commit, so an approval made with the old password still commits. Issue and reassign have the same gap. Fix: as `collector_*` does (R14), hold the permit until the commit (use `check_given_password_with_current_secrets` and keep `_permit` alive).
+- 成果物: crates/server/src/approvals.rs:572
+- 根拠: Request A starts an approval with the old password and passes the check. Request B then changes the password and commits. A's approval still commits afterwards, so an approval goes through with a password that is no longer valid.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R14. `refresh` does not cancel earlier calls to `listSatellites()`, so whichever response arrives last wins. Firing `hashchange` and `APPROVALS_CHANGED` back to back can leave an older pending count on screen. Fix: number the requests and ignore responses from older ones.
+- 成果物: web/src/ApprovalBand.tsx:21
+- 根拠: Right after an approval, `APPROVALS_CHANGED` and a page change fire together. The older response (count 1) arrives after the newer one (count 0), so the band shows "承認待ち 1" when nothing is pending.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
