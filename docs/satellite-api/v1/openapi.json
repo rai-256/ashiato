@@ -7,9 +7,175 @@
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "1.0"
+    "version": "1.1"
   },
   "paths": {
+    "/satellite/v1/declaration": {
+      "get": {
+        "tags": [],
+        "summary": "状態を読む口。今の宣言と、本人の承認・見送りの状態を返す。",
+        "operationId": "declaration_get",
+        "responses": {
+          "200": {
+            "description": "宣言ごとの今の状態",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeclarationState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "資格情報が無いか認められない（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "衛星の資格情報でない（`not_satellite`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "この版を受けていない（`unsupported_version`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteUnsupportedVersion"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "契約に無いメソッド（`method_not_allowed`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "サーバの中の失敗（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [],
+        "summary": "宣言の口。衛星が、読む種類と書く種類（書く種類は分類つき）の集まりを送り、今の宣言をそれに置き換える。\n前と同じ宣言は何も変えない。宣言が増えた種類は承認待ちになり、本人が画面で承認する。",
+        "operationId": "declaration_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeclarationBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "置き換えた後の宣言ごとの状態",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeclarationState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "知らない種類・未分類（`unknown_kind`）、分類が 3 つのどれでもない（`invalid_origin`）、形の合わない本文（`invalid_body`）。宣言は変わらない",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "資格情報が無いか認められない（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "衛星の資格情報でない（`not_satellite`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "この版を受けていない（`unsupported_version`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteUnsupportedVersion"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "契約に無いメソッド（`method_not_allowed`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "最初から登録されている AI の資格情報（`builtin_satellite`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "サーバの中の失敗（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/satellite/v1/me": {
       "get": {
         "tags": [],
@@ -82,6 +248,83 @@
   },
   "components": {
     "schemas": {
+      "DeclarationBody": {
+        "type": "object",
+        "description": "宣言の本文。`read` と `write` はどちらも省ける（省くと空の集まり）。",
+        "properties": {
+          "read": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "読む種類の名前。`unclassified` は名指しできない。"
+          },
+          "write": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeclaredWrite"
+            },
+            "description": "書く種類と、その分類。"
+          }
+        }
+      },
+      "DeclarationState": {
+        "type": "object",
+        "description": "宣言と承認の今の状態。宣言ごとに 1 項目で、記録・件数・ほかの衛星・資格情報は持たない。",
+        "required": [
+          "kinds"
+        ],
+        "properties": {
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KindState"
+            },
+            "description": "宣言した種類と向きごとの今の状態（種類の番号・向きの順）。"
+          }
+        }
+      },
+      "DeclaredWrite": {
+        "type": "object",
+        "description": "書く種類 1 つの宣言。",
+        "required": [
+          "kind",
+          "origin"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "種類の名前。"
+          },
+          "origin": {
+            "type": "string",
+            "description": "分類。`collected`（収集した）・`authored`（本人が書いた）・`derived`（導いた）のどれか。"
+          }
+        }
+      },
+      "KindState": {
+        "type": "object",
+        "description": "宣言した種類 1 つ（種類の名前・向き・書くときの分類）の今の状態。",
+        "required": [
+          "kind",
+          "direction",
+          "state"
+        ],
+        "properties": {
+          "direction": {
+            "type": "string",
+            "description": "`read`（読む）か `write`（書く）。"
+          },
+          "kind": {
+            "type": "string",
+            "description": "種類の名前（`GET /kinds` の名前）。"
+          },
+          "state": {
+            "type": "string",
+            "description": "`approved`（承認済み）・`pending`（承認待ち）・`dismissed`（本人が見送った）。"
+          }
+        }
+      },
       "SatelliteIdentity": {
         "type": "object",
         "description": "衛星の識別子と名前。",
@@ -130,7 +373,7 @@
         "properties": {
           "error": {
             "type": "string",
-            "description": "断りの種別。版 1 の値は `unauthorized`（401。資格情報が無いか認められない）・\n`not_satellite`（403。衛星の資格情報でない）・`unsupported_version`（404。受けていない版）・\n`not_found`（404。契約に無い道）・`method_not_allowed`（405。契約に無いメソッド）・\n`internal`（500。サーバの中の失敗。読み出しの記録に書けないときなど）。知らない値は状態の番号で扱う。"
+            "description": "断りの種別。版 1 の値は `unauthorized`（401。資格情報が無いか認められない）・\n`not_satellite`（403。衛星の資格情報でない）・`unsupported_version`（404。受けていない版）・\n`not_found`（404。契約に無い道）・`method_not_allowed`（405。契約に無いメソッド）・\n`internal`（500。サーバの中の失敗。読み出しの記録に書けないときなど）。\n宣言の口は、`unknown_kind`・`invalid_origin`・`invalid_body`（400）と `builtin_satellite`（409）も返す。知らない値は状態の番号で扱う。"
           }
         }
       },

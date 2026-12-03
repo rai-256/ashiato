@@ -33,6 +33,8 @@ mod api_tests;
 /// アプリの役割の権限（ST28 / design D4）。
 #[cfg(test)]
 mod app_role_tests;
+/// 種類の登録簿の読み出し（ST38 / design D1・D2・D6・D14）。
+pub mod approvals;
 pub mod archive;
 #[cfg(test)]
 mod archive_flow_tests;
@@ -141,7 +143,6 @@ pub mod ingest;
 /// 打ち切られた回の残りを消すことを台本が確かめるための探り（CH05）。
 #[cfg(test)]
 mod killed_probe_tests;
-/// 種類の登録簿の読み出し（ST38 / design D1・D2・D6・D14）。
 pub mod kinds;
 pub mod media;
 #[cfg(test)]
@@ -257,6 +258,9 @@ mod source_acquisition_tests;
 pub mod sources;
 #[cfg(test)]
 mod sources_tests;
+/// 衛星の宣言の口（ST38 / design D4・D7・D8・D15）。
+#[cfg(test)]
+mod st38_declare_tests;
 /// 資格情報の発行にパスワードを求める（ST38 / design D13）。
 #[cfg(test)]
 mod st38_issue_tests;
@@ -4649,6 +4653,12 @@ fn api_router(app: App) -> Router {
         .route(
             "/satellite/v1/me",
             get(satellite_api::me_get).fallback(satellite_api::method_not_allowed),
+        )
+        .route(
+            "/satellite/v1/declaration",
+            put(satellite_api::declaration_put)
+                .get(satellite_api::declaration_get)
+                .fallback(satellite_api::method_not_allowed),
         )
         // 版の受け口（ST42 D11）。字面の道に当たらない衛星向けの求めを断る。契約の口ではない
         .route("/satellite", any(satellite_api::unmatched))
