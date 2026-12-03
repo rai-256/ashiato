@@ -45,8 +45,12 @@ function stopSettingsServer(): void {
 }
 
 async function openSettings(page: Page, base = `http://127.0.0.1:${settingsPort}`): Promise<void> {
+  const summary = page.waitForResponse((r) => r.url().includes("/api/export/summary"), { timeout: 5_000 }).catch(() => undefined);
   await page.goto(`${base}/#/settings`);
   await expect(page.getByLabel("今の合言葉").first()).toBeVisible();
+  // 設定の画面の読み出しが済むのを待つ。途中で合言葉を変えると、古い印の Set-Cookie が新しい印を上書きして 401 になる
+  await summary;
+  await expect(page.getByTestId("satellite").first()).toBeVisible();
 }
 
 async function login(page: Page, value: string, base = `http://127.0.0.1:${settingsPort}`): Promise<void> {
