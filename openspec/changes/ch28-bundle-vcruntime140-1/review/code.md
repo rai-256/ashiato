@@ -95,6 +95,7 @@
 - kind: premise
 - 提案: 確認バッチか final で、Q6 の答え（例外の表に 9 行足す）を本人に確かめ、答えのファイルを残す。違えば R1 の 1.1 の行の数も直す
 - 処置: escalated
+- 答えの後の見直し: deep.md Q7 の答えは「例外の表に 9 行足す（今のまま）」。本人の逐語は `deep-answers-3.txt`（Q6・Q7）に残った。表の pgxs の 9 行（`grep -c pgxs/src/test tools/release/dll-import-exceptions.txt` → 9）・design D4・spec はいまのままで答えと合うので、成果物は変えない。premise の処置は escalated のまま
 
 ## code-verify の結論
 - 結論: 不一致（7 件。R1〜R7）。`[x]` の 8 項目のうち 7 項目は rc=0 で一致し、1.1 だけが今の木で rc=1（R1）。依頼の欠けは本物の 0.1.0 の zip で正しく 1 件だけ示し、本物の `vcruntime140_1.dll` を足すと通る
