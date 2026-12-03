@@ -904,7 +904,10 @@ check_backup_dir() {
   assert_equal "$(sets_fingerprint "$e")" "$before" '選び直した置き場の前の組'
 
   keys="$(chosen_keys)"
-  icacls.exe "$(win "$SETS")" /setowner "$me" /L >/dev/null || die '既定の置き場の持ち主を替えられない'
+  # 持ち主を管理者でない本人にして、作った直後に止まった既定の置き場を作る。`icacls /setowner` は
+  # SeTakeOwnershipPrivilege を有効にせず、WRITE_OWNER の無い置き場では拒まれる（run 47088790974 の rc=5）。
+  # 特権を自分で有効にする `takeown`（/A なし = 今の利用者が持ち主）を使う。
+  takeown.exe /F "$(win "$SETS")" >/dev/null || die '既定の置き場の持ち主を替えられない'
   [[ "$(owner_of "$SETS")" != S-1-5-32-544 ]] || die '既定の置き場の持ち主が替わっていない'
   must_setup '置き場を選んだ後の走らせ直し' "$out" install ASHIATO_SETUP_TEST_TRACE=1
   wait_healthz
