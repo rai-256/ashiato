@@ -1,6 +1,6 @@
 {
   "status": "accepted",
-  "digest": "e64341da429d4fdb223916215c141d373f9f3e779814a43faae170aef89e8c0b",
+  "digest": "5c3c1ff6ea38bf2d493594b6cc3774d113d092e43be4c17a7b78675929f4da7d",
   "head": "1857049395ef13a988bc5401ff616caec49ab477",
   "answers": "deep-answers-1.txt",
   "picked": "合意する",
@@ -38,6 +38,19 @@
         "Q3"
       ],
       "at": "2026-12-02T23:45:46Z"
+    },
+    {
+      "from": "e64341da429d4fdb223916215c141d373f9f3e779814a43faae170aef89e8c0b",
+      "because": [
+        "D16",
+        "D17",
+        "D23",
+        "D25",
+        "D33",
+        "Q3",
+        "Q4"
+      ],
+      "at": "2026-12-03T03:06:21Z"
     }
   ]
 }
