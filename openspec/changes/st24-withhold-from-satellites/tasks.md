@@ -1,6 +1,6 @@
 # ST24 実装タスク — 記録ごとに「どの衛星にも出さない」の印を付けられる
 
-読む順: `deep.md`（**本人の答え Q1〜Q3**。第 1 回は推奨で先に書いてある）→ `defaults.md`（聞かない既定 C1〜C12）→ このファイル → `specs/data-sensitivity/spec.md` → `specs/browsing-views/spec.md` → ほかの `specs/` → `design.md` → `CLAUDE.md`。
+読む順: `deep.md`（**本人の答え Q1〜Q4**。第 1 回は推奨で先に書いてある）→ `defaults.md`（聞かない既定 C1〜C12）→ このファイル → `specs/data-sensitivity/spec.md` → `specs/browsing-views/spec.md` → ほかの `specs/` → `design.md` → `CLAUDE.md`。
 
 **前提**: ST22（滞在を消す）・ST23（本文ごと消す）・ST25（1 日の記録）・ST17（気分）・ST19 / ST21（個人属性・場所）・ST29（衛星の資格情報）は archive 済みで main にある。
 
@@ -11,14 +11,14 @@
 
 - **テストには `Scenario: <名前>` の印を置く。** Rust はコメント（`// Scenario: 1 件に印を付けると印と時刻が残る`）、TypeScript の e2e もコメント、bash は `echo "== Scenario: …"`。
   `scripts/check_scenarios.py` が spec の全 Scenario と突き合わせる。印の名前は spec の `#### Scenario:` と**一字一句合わせる**
-- **この change の Scenario**: `data-sensitivity` の ADDED 53 本・`browsing-views` の ADDED 20 本・`data-durability` の ADDED 2 本と、MODIFIED で足した 6 本（`主観の記録に出さない印を付け外しできる`・`主張に出さない印を付け外しできる`・`場所の記録に出さない印を付け外しできる`・`収集した記録の出さない印は履歴なしで付け外しできる`・`履歴は親の出さない印に従う`・`畳んだ行のどれかに印があれば畳んだ形は印あり`）、計 **81 本に ST24 が印を置く**。全部このファイルのどこかの Task が名指しする。
+- **この change の Scenario**: `data-sensitivity` の ADDED 53 本・`browsing-views` の ADDED 25 本・`data-durability` の ADDED 2 本と、MODIFIED で足した 6 本（`主観の記録に出さない印を付け外しできる`・`主張に出さない印を付け外しできる`・`場所の記録に出さない印を付け外しできる`・`収集した記録の出さない印は履歴なしで付け外しできる`・`履歴は親の出さない印に従う`・`畳んだ行のどれかに印があれば畳んだ形は印あり`）、計 **86 本に ST24 が印を置く**。全部このファイルのどこかの Task が名指しする。
   MODIFIED の 5 本にある既存の Scenario は文を変えていないので、今の印のある試験のまま通す。**既存の印を消さない**
-- **本人の決定（下流は変えない）**: Q1 滞在の印は ST22 の消す範囲と同じ位置（携帯の位置・書庫の位置・位置の欄を持つ書庫の項目）にも付く / Q2 画面は 1 日の画面の全部（滞在・時刻順の 1 件・その日と滞在の気分）/ Q3 「この滞在を消す」のすぐ上のボタン（付いた後は「衛星に出さないを外す」）・閉じた行に「出さない」・外すときだけその場で短く確認（「<対象>の印を外しますか。」）・畳んだ行を開いた中に「まとめて衛星に出さない」（その時点の全件。後から届いた記録には付かない）。
-  （第 1 回は推奨で先に書いた。本人の答えが推奨と違えば上流が写してから下流へ渡す。）聞かない既定: D1〜D12（`defaults.md` C1〜C12）。仮: D16〜D31（反転条件は design）
+- **本人の決定（下流は変えない）**: Q1 滞在の印は ST22 の消す範囲と同じ位置（携帯の位置・書庫の位置・位置の欄を持つ書庫の項目）にも付く / Q2 画面は 1 日の画面の全部（滞在・時刻順の 1 件・その日と滞在の気分）/ Q3 「この滞在を消す」のすぐ上のボタン（付いた後は「衛星に出さないを外す」）・閉じた行に「出さない」・外すときだけその場で短く確認（「<対象>の印を外しますか。」）・畳んだ行を開いた中に「まとめて衛星に出さない」（その時点の全件。後から届いた記録には付かない）/ Q4 滞在の印だけで付いた記録（書庫の記録）には外すボタンを出さず、文字「出さない（滞在の印）」を出す・まとめて外すは 1 件で付けた印の記録だけ（全件が滞在の印ならまとめのボタンを出さない）・外しても滞在の印が残れば（件数 0）その場で「出さない（滞在の印）」に変える。
+  （第 1 回は推奨で先に書いた。本人の答えが推奨と違えば上流が写してから下流へ渡す。）聞かない既定: D1〜D12（`defaults.md` C1〜C12）。本人の答えに依る決定: D13〜D15・D31・D32。仮: D16〜D30（反転条件は design）
 - **4 段階の感度に触らない**（D1）: `sensitivity` の列・`default_sensitivity()`・畳んだ形の `max(sensitivity)` を変えない。感度の値で印を判定するコードを書かない。既存の感度の Scenario（`主観の感度を変えられる` など）は今の試験のまま通す
 - **錠の関数を変えない**（D5）: `core.reject_feeling_rewrite()` など主観・個人属性・場所の錠と、収集の記録の門の関数本体を書き換えない（md5 の守りがある）。印の列は錠を変えずに通る
 - **名前は統一する**（D16（仮）・D27（仮））: 列 `withheld_at`・`withheld_by`（`'user'` / `'user:span'`）・台帳 `core.withhold_ledger`・時間帯 `core.withhold_span`・ビュー `core.text_extraction_withheld`・`core.media_original_withheld`・
-  API `POST /records/withhold`（`{"id"}` → `{"withheld"}`）・`POST /records/withhold/release`（`{"id","confirmed":true}` → `{"released"}`）・拒否の理由 `confirm_required`（400）・`withheld_by_stay`（409。`stays` に今読める滞在の識別子）・読み出しの欄 `withheld`・
+  API `POST /records/withhold`（`{"id"}` → `{"withheld"}`）・`POST /records/withhold/release`（`{"id","confirmed":true}` → `{"released"}`）・拒否の理由 `confirm_required`（400）・`withheld_by_stay`（409。`stays` に今読める滞在の識別子）・読み出しの欄 `withheld`・`withheld_by`（`"user"` / `"user:span"` / `null`）・
   モジュール `crates/server/src/withhold.rs`・試験 `crates/server/src/withhold_tests.rs`（名前の接頭辞 `st24_`）・画面 `web/src/withhold.ts`・e2e `web/e2e/st24-withhold.spec.ts`・移行 `<作成時刻>_withhold_mark.sql`・検査 `tools/check-immutable.d/<移行と同じ時刻>_st24-withhold.sh`
 - **API は画面のログインでだけ通す**: API の合言葉の許可の一覧（`data-sensitivity`「API の合言葉で通る口は…」）に足さない。衛星の資格情報の認可（ST29）も変えない
 - **画面の文言**は `web/src/messages.ts` に置き、衛星がまだ読まないことを書かない（「今はまだ記録を読む衛星はありません」の類を置かない。D10）
@@ -94,9 +94,9 @@
 
 ## Task 7: 本人の読み出しと書き出し
 
-- [ ] 7.1 1 日の並びの滞在・`/stays/detail`・`/day/records`・`/feelings` の各記録に `withheld`（印の有無）を足す。既にある欄は変えない。印で絞らない（D9）。書き出しは Task 1 の分類で印の列を出し、印の台帳と時間帯の表を「入らないもの」に出す。`docs/openapi.json` を作り直し、`web/src` の型（`timeline.ts`・`stays.ts`・`feelings.ts`）に欄を足す。
-  試験（`withhold_tests.rs`・名前は `st24_read_`）: `// Scenario: 印のある記録も 1 日の記録に出る`・`// Scenario: 印のある滞在も 1 日の並びに出る`・`// Scenario: 印のある気分も読み出しに出る`・`// Scenario: 印のある記録も書き出しに出て、印の列を持つ`・`// Scenario: 印の台帳は書き出しに入らない`
-  検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st24_read_ && test "$(cargo test -p ashiato-server st24_read_ -- --list 2>/dev/null | grep -c ": test$")" -ge 5'` rc=0 /
+- [ ] 7.1 1 日の並びの滞在・`/stays/detail`・`/day/records`・`/feelings` の各記録に `withheld`（印の有無）と `withheld_by`（印の付き方。列の値のまま、印が無ければ `null`。D16（仮）・D32）を足す。既にある欄は変えない。印で絞らない（D9）。書き出しは Task 1 の分類で印の列を出し、印の台帳と時間帯の表を「入らないもの」に出す。`docs/openapi.json` を作り直し、`web/src` の型（`timeline.ts`・`stays.ts`・`feelings.ts`）に欄を足す。
+  試験（`withhold_tests.rs`・名前は `st24_read_`）: `// Scenario: 印のある記録も 1 日の記録に出る`・`// Scenario: 印のある滞在も 1 日の並びに出る`・`// Scenario: 印のある気分も読み出しに出る`・`// Scenario: 滞在の印で付いた記録は、読み出しで付き方が分かる`・`// Scenario: 印のある記録も書き出しに出て、印の列を持つ`・`// Scenario: 印の台帳は書き出しに入らない`
+  検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st24_read_ && test "$(cargo test -p ashiato-server st24_read_ -- --list 2>/dev/null | grep -c ": test$")" -ge 6'` rc=0 /
   `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server export && test "$(cargo test -p ashiato-server export -- --list 2>/dev/null | grep -c ": test$")" -ge 30'` rc=0（書き出しの既存の試験が緑のまま）/
   `scripts/quiet-run openapi -- tools/check-openapi.sh` rc=0 / `bash -c 'cd web && npx tsc --noEmit'` rc=0
 
@@ -110,19 +110,22 @@
   `scripts/quiet-run e2e -- bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cd web && npm run test:e2e -- day-erase.spec.ts st23-purge.spec.ts day-stays.spec.ts'` rc=0（ST22・ST23 の画面が緑のまま）/ `bash -c 'cd web && npx tsc --noEmit && npx vitest run'` rc=0 /
   `bash -c '! grep -nE "読む衛星は(まだ)?ありません|まだ.{0,10}衛星.{0,10}読" web/src/messages.ts'` rc=0（衛星がまだ読まないことを書かない。D10）
 
-## Task 9: 時刻順の 1 件・畳んだ行のまとめ・気分のボタン（Q2・Q3）
+## Task 9: 時刻順の 1 件・畳んだ行のまとめ・気分のボタン（Q2・Q3・Q4）
 
 - [ ] 9.1 Task 8 と同じ形のボタンと確認を、時刻順の記録 1 件（畳んだ行を開いた中の 1 件ごと。ラベル「出さない」/「出さないを外す」。確認は「この 1 件の印を外しますか。」）・その日の気分の欄（`DayFeeling.tsx`。確認は「この日の気分の印を外しますか。」）・滞在の詳細の滞在の気分（確認は「この滞在の気分の印を外しますか。」）に置く（D14・D15）。
-  畳んだ行を開いた中に「まとめて衛星に出さない」を置く（D15・D31（仮））: 印の無い記録があれば、画面が読み込んだその畳んだ行の印の無い記録について、画面の並び順（時刻の早い順）に、前の応答を待ってから次の 1 件の API を呼び、確認を出さない。全件に印があれば「まとめて衛星に出さないを外す」になり、押すと「<件数> 件の印を外しますか。」の確認を 1 回だけ出し、「外す」で全件の外す API を順に呼ぶ。送る間はまとめと中の 1 件のボタンを押せなくし、途中で失敗したらそこで止め、成功した分は応答のとおりに出して失敗をその場に出す。印のある記録の閉じた行・気分の欄に文字「出さない」。
+  畳んだ行を開いた中に「まとめて衛星に出さない」を置く（D15・D31）: 印の無い記録があれば、画面が読み込んだその畳んだ行の印の無い記録について、画面の並び順（時刻の早い順）に、前の応答を待ってから次の 1 件の API を呼び、確認を出さない。全件に印があれば「まとめて衛星に出さないを外す」になり、押すと「<件数> 件の印を外しますか。」（件数は 1 件で付けた印の記録の数。D23（仮））の確認を 1 回だけ出し、「外す」で 1 件で付けた印の記録の外す API を順に呼ぶ（滞在の印だけの記録には送らない。D32）。送る間はまとめと中の 1 件のボタンを押せなくし、途中で失敗したらそこで止め、成功した分は応答のとおりに出して失敗をその場に出す。印のある記録の閉じた行・気分の欄に文字「出さない」。
+  滞在の印だけで付いた記録（`withheld_by` が `"user:span"`。時刻順の記録には書庫の記録も並ぶ）には、畳んだ行の中の 1 件も畳まれていない 1 件も外すボタンを出さず、ボタンの場所に文字「出さない（滞在の印）」を出す。全件が滞在の印の畳んだ行にはまとめのボタンを出さない。外す応答が件数 0 なら、その記録をその場で「出さない（滞在の印）」に変える（D32）。409 が返ったときは、ほかの失敗と同じに扱う（D17（仮））。文言は `messages.ts` に置き、外し方（「滞在から外してください」の類）を書かない。
   e2e（`web/e2e/st24-withhold.spec.ts` に足す）: `// Scenario: 時刻順の 1 件に印を付けられる`・`// Scenario: その日の気分に印を付けられる`・`// Scenario: 滞在の気分に印を付けられる`・`// Scenario: 畳んだ行の中の全件にまとめて印を付けられる`・`// Scenario: まとめて外すときは 1 回だけ確かめる`（この 2 本は、THEN の確認が出ない・全件の状態・文字や文面を別々の assert にする）・
   `// Scenario: 時刻順の 1 件の印を外すときも短く確かめる`・`// Scenario: まとめて外す確認でやめると印は残る`・`// Scenario: まとめて付ける途中で失敗すると、そこまでに付いた印は残る`（`page.route` で 3 件目を失敗させる）・
-  `// Scenario: まとめて付けた後に届いた記録には印が付かない`（まとめて付けた後、取り込み API で同じアプリの記録を 1 件足して同じ畳んだ行に入れ、画面を読み直す）・`// Scenario: 気分の印を外そうとするとその場で確認が出て、やめると外れない`
+  `// Scenario: まとめて付けた後に届いた記録には印が付かない`（まとめて付けた後、取り込み API で同じアプリの記録を 1 件足して同じ畳んだ行に入れ、画面を読み直す）・`// Scenario: 気分の印を外そうとするとその場で確認が出て、やめると外れない`・
+  `// Scenario: 滞在の印で付いた書庫の記録には外すボタンが出ない`・`// Scenario: 畳まれていない書庫の記録も滞在の印なら外すボタンが出ない`・`// Scenario: 滞在の印が混ざった畳んだ行のまとめて外すは、1 件で付けた記録だけを数えて外す`（外す API に送られた識別子を `page.route` で数える）・`// Scenario: 外しても滞在の印が残る記録は、その場で滞在の印の表示に変わる`
+  （滞在の印を持つ位置の欄つきのマイアクティビティの記録は、偽データを `tools/seed.d/` の新しいファイルに置くか、試験の中で書庫の読み込みと滞在の印の API で作る）
   検証: `scripts/quiet-run e2e -- bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cd web && npm run test:e2e -- st24-withhold.spec.ts day-timeline.spec.ts day-feeling.spec.ts'` rc=0 / `bash -c 'cd web && npx tsc --noEmit && npx vitest run'` rc=0
 
 ## Task 10: 全体の確かめ
 
 - [ ] 10.1 この change の全 Scenario に印があること、サーバの全試験・lint が通ることを確かめる。
   検証: `python3 scripts/check_scenarios.py . st24-withhold-from-satellites` rc=0 /
-  `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server && test "$(cargo test -p ashiato-server st24_ -- --list 2>/dev/null | grep -c ": test$")" -ge 67'` rc=0 /
+  `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server && test "$(cargo test -p ashiato-server st24_ -- --list 2>/dev/null | grep -c ": test$")" -ge 68'` rc=0 /
   `scripts/quiet-run clippy -- cargo clippy -p ashiato-server --all-targets -- -D warnings` rc=0 / `tools/check-migrations.sh` rc=0
-  絞った検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st24_ && test "$(cargo test -p ashiato-server st24_ -- --list 2>/dev/null | grep -c ": test$")" -ge 67'` rc=0
+  絞った検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st24_ && test "$(cargo test -p ashiato-server st24_ -- --list 2>/dev/null | grep -c ": test$")" -ge 68'` rc=0
