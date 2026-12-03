@@ -92,6 +92,7 @@ HEAD `930eeeb84`（`feat/st30-daily-weekly-backup`）。作業ツリーは始め
 - 判定: ADDRESSED（re-review 1 @28bae373765d11ce28db4761bf2901ea2d4ef981）
 - 判定: ADDRESSED（re-review 5 @37fe2edf1aa9b7b96d8b0b2a7ba165521db9460e）
 - 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
+- 判定: ADDRESSED（re-review 9 @1b6517e59985ab7e3a940ed209e7d54ce9a3f565）
 
 ## R6. Q5 の答え「サーバの状態に残すだけ（画面と通知は後の Story）」の「後の Story」が無い。バックアップが失敗し続けても本人が気づく道が、どの Story にも無い
 - 成果物: deep.md Q5 / design.md D16 / docs/stories/ / docs/handoff/
@@ -326,6 +327,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 判定: ADDRESSED（re-review 4 @ff0ae0304b2f51963d9c352f9dad4a860f66a44a）
 - 判定: ADDRESSED（re-review 5 @37fe2edf1aa9b7b96d8b0b2a7ba165521db9460e）
 - 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
+- 判定: ADDRESSED（re-review 9 @1b6517e59985ab7e3a940ed209e7d54ce9a3f565）
 
 ## R20. `check-scheduled-clock.sh` は、バックアップの `*.rs` が 1 つも無くても「OK」で rc=0 になる
 - 成果物: tools/check-scheduled-clock.sh
@@ -615,6 +617,7 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 処置: fixed 10.1
 - 判定: ADDRESSED（re-review 5 @37fe2edf1aa9b7b96d8b0b2a7ba165521db9460e）
 - 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
+- 判定: ADDRESSED（re-review 9 @1b6517e59985ab7e3a940ed209e7d54ce9a3f565）
 
 ## R43. 戻した後に状態の記録を失うか壊すと `extend_floor` も消え、戻す前の鎖に増分を積みうる（Minor。R35 と同じ壊れ方の別の道）
 - 成果物: crates/server/src/backup/run.rs（`read_status`・`run_to`・`write_set`）・crates/server/src/st30_tests.rs・openspec/changes/st30-daily-weekly-backup/design.md（D46（仮））
@@ -691,6 +694,7 @@ HEAD `2496bb2e3`。作業ツリーの `git status --porcelain` と `git diff` �
 - 処置: fixed 16.1
 - 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 - 判定: ADDRESSED（re-review 7 @48fd14ba9b63595aed187a6022daa789a751cb58）
+- 判定: ADDRESSED（re-review 9 @1b6517e59985ab7e3a940ed209e7d54ce9a3f565）
 
 ## R46. Windows の Scenario「利用者名を表せない管理者で…続ける」は、spec の THEN の「表せない理由」を見ていない。警告の後半の文しか照らさない
 - 成果物: tools/release/backup-install.sh:604 / openspec/changes/st30-daily-weekly-backup/specs/distribution/spec.md:76 / crates/installer/src/backup_setup.rs:103-107
@@ -700,6 +704,7 @@ HEAD `2496bb2e3`。作業ツリーの `git status --porcelain` と `git diff` �
 - 処置: fixed 16.1
 - 判定: ADDRESSED（re-review 6 @083887d15e194c430b88328510ff9a6cf04d7d3a）
 - 判定: ADDRESSED（re-review 7 @48fd14ba9b63595aed187a6022daa789a751cb58）
+- 判定: ADDRESSED（re-review 9 @1b6517e59985ab7e3a940ed209e7d54ce9a3f565）
 
 ## code-verify の結論
 - 結論: 申告と実測が一致しない（3 件。R44〜R46）。検証コマンドは 4.1 の `check-vulns.sh`（rc=1。main でも同じ）の他は全部 rc=0 で、本数も下限以上。Q14 の「1 日と数える」は両側（2 日・0 日）で試験が落ち、固定されている。Q15 の「続ける」は手元の試験では固定されておらず（R45）、守るのはまだ走っていない `install-windows` だけ
