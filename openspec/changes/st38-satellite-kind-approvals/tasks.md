@@ -131,7 +131,7 @@
 
 ## Task 11: 全体
 
-- [ ] 11.1 `cargo fmt --all -- --check`・`cargo clippy --workspace --all-targets -- -D warnings`・`cargo test --workspace`・契約の検査・縦串・e2e の全体・Scenario の突き合わせ
+- [x] 11.1 `cargo fmt --all -- --check`・`cargo clippy --workspace --all-targets -- -D warnings`・`cargo test --workspace`・契約の検査・縦串・e2e の全体・Scenario の突き合わせ
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && scripts/quiet-run all -- cargo test --workspace'` rc=0 /
   `bash -c 'tools/check-openapi.sh && tools/check-satellite-contract.sh && tools/check-migrations.sh && tools/check-log-private.sh && tools/check-secrets.sh && python3 scripts/check_scenarios.py . st38-satellite-kind-approvals'` rc=0 /
   `scripts/quiet-run smoke -- tools/smoke.sh` rc=0 /
