@@ -94,7 +94,7 @@
 
 ## Task 7: 本人の読み出しと書き出し
 
-- [ ] 7.1 1 日の並びの滞在・`/stays/detail`・`/day/records`・`/feelings` の各記録に `withheld`（印の有無）と `withheld_by`（印の付き方。列の値のまま、印が無ければ `null`。D16（仮）・D32）を足す。既にある欄は変えない。印で絞らない（D9）。書き出しは Task 1 の分類で印の列を出し、印の台帳と時間帯の表を「入らないもの」に出す。`docs/openapi.json` を作り直し、`web/src` の型（`timeline.ts`・`stays.ts`・`feelings.ts`）に欄を足す。
+- [x] 7.1 1 日の並びの滞在・`/stays/detail`・`/day/records`・`/feelings` の各記録に `withheld`（印の有無）と `withheld_by`（印の付き方。列の値のまま、印が無ければ `null`。D16（仮）・D32）を足す。既にある欄は変えない。印で絞らない（D9）。書き出しは Task 1 の分類で印の列を出し、印の台帳と時間帯の表を「入らないもの」に出す。`docs/openapi.json` を作り直し、`web/src` の型（`timeline.ts`・`stays.ts`・`feelings.ts`）に欄を足す。
   試験（`withhold_tests.rs`・名前は `st24_read_`）: `// Scenario: 印のある記録も 1 日の記録に出る`・`// Scenario: 印のある滞在も 1 日の並びに出る`・`// Scenario: 印のある気分も読み出しに出る`・`// Scenario: 滞在の印で付いた記録は、読み出しで付き方が分かる`・`// Scenario: 印のある記録も書き出しに出て、印の列を持つ`・`// Scenario: 印の台帳は書き出しに入らない`
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st24_read_ && test "$(cargo test -p ashiato-server st24_read_ -- --list 2>/dev/null | grep -c ": test$")" -ge 6'` rc=0 /
   `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server export && test "$(cargo test -p ashiato-server export -- --list 2>/dev/null | grep -c ": test$")" -ge 30'` rc=0（書き出しの既存の試験が緑のまま）/
