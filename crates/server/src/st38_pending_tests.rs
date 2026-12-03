@@ -375,7 +375,9 @@ async fn st38_pending_revoke_and_dismiss_only_stamp_rows() {
     assert_eq!(dismissed, (true, true));
     let none_without_user: i64 = sqlx::query_scalar(
         "SELECT (SELECT count(*) FROM core.satellite_declaration WHERE user_id IS NULL)
-              + (SELECT count(*) FROM core.satellite_approval WHERE user_id IS NULL)",
+              + (SELECT count(*) FROM core.satellite_approval WHERE user_id IS NULL)
+              + (SELECT count(*) FROM core.data_kind WHERE user_id IS NULL)
+              + (SELECT count(*) FROM core.kind_field WHERE user_id IS NULL)",
     )
     .fetch_one(&c.pool)
     .await

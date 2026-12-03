@@ -36,6 +36,27 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for CapturedLog {
     }
 }
 
+thread_local! {
+    /// この試験の糸で受けた応答の見出し（名前と値）を全部つなぐ（R5。パスワードと値が見出しに出ないことを見る）。
+    static SEEN_HEADERS: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+fn remember_headers(headers: &axum::http::HeaderMap) {
+    SEEN_HEADERS.with(|s| {
+        let mut s = s.borrow_mut();
+        for (name, value) in headers {
+            s.push_str(name.as_str());
+            s.push_str(": ");
+            s.push_str(&String::from_utf8_lossy(value.as_bytes()));
+            s.push('\n');
+        }
+    });
+}
+
+fn seen_headers() -> String {
+    SEEN_HEADERS.with(|s| s.borrow().clone())
+}
+
 struct Ctx {
     /// 回の写しを試験の終わりまで持つ（落とすと DB が消える）。
     _db: testdb::TestDb,
@@ -84,6 +105,7 @@ impl Ctx {
         }
         let req = b.body(Body::from(body.unwrap_or_default())).unwrap();
         let res = crate::router(self.app.clone()).oneshot(req).await.unwrap();
+        remember_headers(res.headers());
         (res.status(), body_string(res).await)
     }
 
@@ -718,9 +740,12 @@ async fn st38_approve_requests_are_logged_without_the_password() {
             .await
             .unwrap();
     let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    let headers = seen_headers();
+    assert!(!headers.is_empty());
     for secret in [&c.password, &wrong] {
         assert!(!dump.contains(secret.as_str()));
         assert!(!log.contains(secret.as_str()));
+        assert!(!headers.contains(secret.as_str()));
     }
 }
 
@@ -836,4 +861,137 @@ async fn st38_approve_dismiss_refuses_what_has_no_declaration() {
     let (status, body) = c.dismiss(sat, "location", "sideways").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(error_of(&body), "invalid_body");
+}
+
+/// 画面のログイン付きで JSON を送り、状態だけを返す（`tokio::spawn` に渡せるよう、借りを持たない）。
+pub(crate) async fn post_json_status(
+    app: App,
+    cookie: String,
+    method: Method,
+    uri: String,
+    body: Value,
+) -> StatusCode {
+    let req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(
+            header::COOKIE,
+            format!("{}={cookie}", crate::web_session::COOKIE_NAME),
+        )
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    crate::router(app).oneshot(req).await.unwrap().status()
+}
+
+/// パスワードを照合した求めを、書き込みの手前の行の錠（`lock_sql`）で止め、その間は 1 つずつの印
+/// （画面のパスワードの差し替えも取るもの）が取れないことを見る。錠を放した後に求めの状態を返す（review/code.md R13）。
+/// 印が照合の直後に放されると、差し替えが照合と commit の間に終わり、古いパスワードの求めが commit される。
+pub(crate) async fn held_until_commit(
+    pool: &sqlx::PgPool,
+    lock_sql: String,
+    start: impl FnOnce() -> tokio::task::JoinHandle<StatusCode>,
+) -> StatusCode {
+    use sqlx::{ConnectOptions as _, Connection as _};
+    // 錠と見張りは pool の外の接続で持つ（試験の pool は小さく、求めの側の接続を奪わない）
+    let mut locker = pool.connect_options().connect().await.unwrap();
+    let mut watcher = pool.connect_options().connect().await.unwrap();
+    let mut lock = locker.begin().await.unwrap();
+    sqlx::query(&lock_sql).execute(&mut *lock).await.unwrap();
+    let request = start();
+    // 求めが行の錠を待つまで待つ（照合はその前に済んでいる）。DB は試験ごとの写しなので、待つのはこの求めだけ
+    let mut tries = 0;
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity
+              WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(&mut watcher)
+        .await
+        .unwrap();
+        if waiting > 0 {
+            break;
+        }
+        tries += 1;
+        assert!(
+            tries < 400,
+            "求めが行の錠を待たない（照合で断られたか、錠の手前で終わった）"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    let during = tokio::time::timeout(
+        std::time::Duration::from_millis(300),
+        crate::web_session::hold_login_check_for_test(),
+    )
+    .await;
+    assert!(
+        during.is_err(),
+        "照合の後、commit の前に印が放された（パスワードの差し替えが割り込める）"
+    );
+    lock.rollback().await.unwrap();
+    let status = request.await.unwrap();
+    let after = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        crate::web_session::hold_login_check_for_test(),
+    )
+    .await;
+    assert!(after.is_ok(), "commit の後も印が放されない");
+    status
+}
+
+/// 承認は、照合から commit まで印を持つ（古いパスワードの承認が、差し替えの後に commit されない。review/code.md R13）。
+#[tokio::test]
+async fn st38_approve_holds_the_check_permit_until_commit() {
+    let c = Ctx::new().await;
+    let sat = c.add_satellite("旅行メモ").await;
+    c.declare(sat, "location", "read").await;
+    let (app, cookie, password) = (c.app.clone(), c.cookie.clone(), c.password.clone());
+    let status = held_until_commit(
+        &c.pool,
+        format!("SELECT 1 FROM core.satellite WHERE id = '{sat}' FOR UPDATE"),
+        move || {
+            tokio::spawn(post_json_status(
+                app,
+                cookie,
+                Method::POST,
+                format!("/satellites/{sat}/approvals"),
+                json!({"kind": "location", "direction": "read", "password": password}),
+            ))
+        },
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+/// 判定の照会が DB で落ちた（`LookupFailed`）求めも、500 の行を残す。承認の口は読み出しの記録の middleware を
+/// 通らないので、前段が書かなければ行が 1 つも残らない（review/code.md R12）。
+#[tokio::test]
+async fn st38_approve_lookup_failure_leaves_a_row() {
+    let c = Ctx::new().await;
+    let sat = c.add_satellite("旅行メモ").await;
+    let before = c.rows("satellite-approval").await.len();
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+    let refused = crate::AUTHN
+        .scope(
+            crate::Authn::LookupFailed,
+            crate::approvals::approvals_post(
+                axum::extract::State(c.app.clone()),
+                headers,
+                axum::extract::Path(sat),
+                axum::body::Bytes::from(
+                    json!({"kind": "location", "direction": "read", "password": c.password})
+                        .to_string(),
+                ),
+            ),
+        )
+        .await;
+    assert_eq!(
+        refused.err().map(|(s, _)| s),
+        Some(StatusCode::INTERNAL_SERVER_ERROR)
+    );
+    assert_eq!(
+        c.rows("satellite-approval").await[before..],
+        [("forbidden".to_owned(), 500)]
+    );
 }

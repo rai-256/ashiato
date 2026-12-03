@@ -255,19 +255,24 @@ pub struct DeclarationState {
     pub kinds: Vec<KindState>,
 }
 
-/// 宣言の本文。`read` と `write` はどちらも省ける（省くと空の集まり）。
+// 契約に載る形と `approvals::parse` が断る形を揃える（ほかの欄・項目の数の上限。review/code.md R11）。
+/// 宣言の本文。`read` と `write` はどちらも省ける（省くと空の集まり）。ほかの欄は断る（`invalid_body`）。
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct DeclarationBody {
-    /// 読む種類の名前。`unclassified` は名指しできない。
+    /// 読む種類の名前。`unclassified` は名指しできない。64 個まで。
     #[serde(default)]
+    #[schema(max_items = 64)]
     pub read: Vec<String>,
-    /// 書く種類と、その分類。
+    /// 書く種類と、その分類。64 個まで。
     #[serde(default)]
+    #[schema(max_items = 64)]
     pub write: Vec<DeclaredWrite>,
 }
 
-/// 書く種類 1 つの宣言。
+/// 書く種類 1 つの宣言。`kind` と `origin` のほかの欄は断る（`invalid_body`）。
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct DeclaredWrite {
     /// 種類の名前。
     pub kind: String,

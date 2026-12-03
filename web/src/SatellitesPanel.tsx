@@ -8,6 +8,7 @@ import { SatelliteApprovals } from "./SatelliteApprovals";
 import {
   issueCredential,
   listSatellites,
+  notifyApprovalsChanged,
   reasonOf,
   registerSatellite,
   removeSatellite,
@@ -116,7 +117,11 @@ export function SatellitesPanel({ colors: c }: { colors: SchemeColors }): React.
     setBusy(true);
     const out = await call;
     setBusy(false);
-    if (out.at === "ok") await reload();
+    if (out.at === "ok") {
+      await reload();
+      // 衛星を外すとサーバが宣言を外し承認待ちが減る。上の帯にも読み直させる（R8）
+      notifyApprovalsChanged();
+    }
     setReason(reasonOf(out, context));
     return out;
   };

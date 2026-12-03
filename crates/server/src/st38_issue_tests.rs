@@ -32,6 +32,27 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for CapturedLog {
     }
 }
 
+thread_local! {
+    /// この試験の糸で受けた応答の見出し（名前と値）を全部つなぐ（R5。パスワードと値が見出しに出ないことを見る）。
+    static SEEN_HEADERS: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+fn remember_headers(headers: &axum::http::HeaderMap) {
+    SEEN_HEADERS.with(|s| {
+        let mut s = s.borrow_mut();
+        for (name, value) in headers {
+            s.push_str(name.as_str());
+            s.push_str(": ");
+            s.push_str(&String::from_utf8_lossy(value.as_bytes()));
+            s.push('\n');
+        }
+    });
+}
+
+fn seen_headers() -> String {
+    SEEN_HEADERS.with(|s| s.borrow().clone())
+}
+
 struct Ctx {
     /// 回の写しを試験の終わりまで持つ（落とすと DB が消える）。
     _db: testdb::TestDb,
@@ -95,6 +116,7 @@ impl Ctx {
             )
             .await
             .unwrap();
+        remember_headers(res.headers());
         (res.status(), body_string(res).await)
     }
 
@@ -241,9 +263,12 @@ async fn st38_issue_requests_are_logged_without_password_or_value() {
             .await
             .unwrap();
     let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    let headers = seen_headers();
+    assert!(!headers.is_empty());
     for secret in [&c.password, &wrong, &value] {
         assert!(!dump.contains(secret.as_str()));
         assert!(!log.contains(secret.as_str()));
+        assert!(!headers.contains(secret.as_str()));
     }
 }
 
@@ -260,4 +285,31 @@ async fn st38_issue_refuses_a_body_that_is_not_json() {
     assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
     assert!(!text.contains("ashsat_"));
     assert_eq!(c.credentials().await, 0);
+}
+
+/// 発行は、照合から commit まで印を持つ（review/code.md R13）。
+#[tokio::test]
+async fn st38_issue_holds_the_check_permit_until_commit() {
+    let c = Ctx::new().await;
+    let (app, cookie, password, sat) = (
+        c.app.clone(),
+        c.cookie.clone(),
+        c.password.clone(),
+        c.satellite,
+    );
+    let status = crate::st38_approve_tests::held_until_commit(
+        &c.pool,
+        format!("SELECT 1 FROM core.satellite WHERE id = '{sat}' FOR UPDATE"),
+        move || {
+            tokio::spawn(crate::st38_approve_tests::post_json_status(
+                app,
+                cookie,
+                Method::POST,
+                format!("/satellites/{sat}/credentials"),
+                json!({"label": "携帯", "password": password}),
+            ))
+        },
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
 }

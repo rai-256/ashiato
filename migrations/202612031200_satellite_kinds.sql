@@ -8,11 +8,13 @@ CREATE TABLE IF NOT EXISTS core.data_kind (
   name         text        NOT NULL UNIQUE CHECK (name ~ '^[a-z0-9-]+$'),
   display_name text        NOT NULL CHECK (length(display_name) > 0),
   field_only   boolean     NOT NULL DEFAULT false,
-  user_id      uuid,
+  user_id      uuid        NOT NULL,
   created_at   timestamptz NOT NULL DEFAULT now()
 );
 
-INSERT INTO core.data_kind (id, name, display_name, field_only) VALUES
+-- 本体の種類も今の利用者（欄・宣言・承認と同じ nil）に属する（spec data-sensitivity「利用者識別子を持たせる」。D23（仮））
+INSERT INTO core.data_kind (id, user_id, name, display_name, field_only)
+SELECT id, '00000000-0000-0000-0000-000000000000'::uuid, name, display_name, field_only FROM (VALUES
   (1,  'location',        '位置',                     false),
   (2,  'stay',            '滞在',                     false),
   (3,  'place',           '場所',                     false),
@@ -30,6 +32,7 @@ INSERT INTO core.data_kind (id, name, display_name, field_only) VALUES
   (15, 'attribute',       '個人属性',                 false),
   (16, 'person',          '人物',                     false),
   (17, 'unclassified',    '未分類',                   false)
+) AS k(id, name, display_name, field_only)
 ON CONFLICT (id) DO NOTHING;
 
 -- 種類の名前・番号・欄だけの印は変えない（衛星向けの契約の版 1 に固まる）。表示名は変えられる。行は消さない。

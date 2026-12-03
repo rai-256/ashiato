@@ -1105,7 +1105,13 @@ pub(crate) async fn gate_web_session(
     let caller = match crate::decided(app, headers).await {
         crate::Authn::Decided(caller) => caller,
         crate::Authn::LookupFailed => {
-            return Err((StatusCode::INTERNAL_SERVER_ERROR, "internal error".into()))
+            // 判定の照会が DB で落ちた。この口は読み出しの記録の middleware を通らないので、書ければ行を残す
+            // （DB が落ちていれば書けない。書けなくても 500 で返す。review/code.md R12）
+            let _ = app
+                .access
+                .write(entry(None, "forbidden", StatusCode::INTERNAL_SERVER_ERROR))
+                .await;
+            return Err((StatusCode::INTERNAL_SERVER_ERROR, "internal error".into()));
         }
     };
     let Some(caller) = caller else {
@@ -1474,8 +1480,28 @@ fn given_password(body: &[u8]) -> String {
 /// 断る数の判定から失敗の数え上げまでを 1 つずつ通す。照合を blocking の側へ逃がしても、
 /// 数え上げより先に照合が並んで上限をすり抜けないように（review R23）。
 #[allow(dead_code)]
-pub(crate) async fn check_given_password(app: &App, body: Bytes) -> PasswordCheck {
-    check_given_password_with_current_secrets(app, body).await.0
+///
+/// 照合が通ったときだけ、1 つずつの印（`LOGIN_CHECK`）を返す。呼び出し元は**書き込みの commit まで印を持つ**
+/// （画面のパスワードの差し替えも同じ印を取るので、照合と commit の間に差し替えが終わらない。古いパスワードで
+/// 承認・発行・選び直しが通らない。review/code.md R13）。断ったときは印を返さない（失敗の遅れの間ほかの照合を止めない。R26）。
+pub(crate) async fn check_given_password(
+    app: &App,
+    body: Bytes,
+) -> (PasswordCheck, Option<LoginCheckPermit>) {
+    if app.login.limiter.throttled() {
+        return (PasswordCheck::Throttled, None);
+    }
+    let given = given_password(&body);
+    drop(body);
+    #[cfg(test)]
+    app.login.check_waiting.notify_waiters();
+    let permit = login_check_permit().await;
+    let secrets = app.secrets_snapshot();
+    let (check, permit) = check_with_permit_using_secrets(app, given, permit, &secrets).await;
+    match check {
+        PasswordCheck::Match => (check, permit),
+        PasswordCheck::Mismatch | PasswordCheck::Throttled => (check, None),
+    }
 }
 
 async fn check_given_password_with_current_secrets(

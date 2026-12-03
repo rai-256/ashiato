@@ -494,7 +494,9 @@ async fn issue_checked(
     body: Bytes,
 ) -> Result<(StatusCode, Json<IssuedCredential>), Refusal> {
     let entry = |outcome, status| issue_entry(&headers, Some(caller), outcome, status);
-    match web_session::check_given_password(&app, body.clone()).await {
+    // 照合が通ったら、印を commit の後まで持つ（review/code.md R13）
+    let (check, _held) = web_session::check_given_password(&app, body.clone()).await;
+    match check {
         PasswordCheck::Throttled => {
             return Err(refuse_logged(
                 &app,

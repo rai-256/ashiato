@@ -68,6 +68,27 @@ async fn kind_of_source(pool: &sqlx::PgPool, source: &str) -> String {
     .unwrap()
 }
 
+thread_local! {
+    /// この試験の糸で受けた応答の見出し（名前と値）を全部つなぐ（R5。パスワードと値が見出しに出ないことを見る）。
+    static SEEN_HEADERS: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+fn remember_headers(headers: &axum::http::HeaderMap) {
+    SEEN_HEADERS.with(|s| {
+        let mut s = s.borrow_mut();
+        for (name, value) in headers {
+            s.push_str(name.as_str());
+            s.push_str(": ");
+            s.push_str(&String::from_utf8_lossy(value.as_bytes()));
+            s.push('\n');
+        }
+    });
+}
+
+fn seen_headers() -> String {
+    SEEN_HEADERS.with(|s| s.borrow().clone())
+}
+
 fn cookie_header(cookie: &str) -> String {
     format!("{}={cookie}", crate::web_session::COOKIE_NAME)
 }
@@ -89,6 +110,7 @@ async fn put_kind(
         .oneshot(req.body(Body::from(body.to_string())).unwrap())
         .await
         .unwrap();
+    remember_headers(res.headers());
     (res.status(), body_string(res).await)
 }
 
@@ -372,9 +394,12 @@ async fn st38_reassign_requests_are_logged_without_the_password() {
             .await
             .unwrap();
     let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    let headers = seen_headers();
+    assert!(!headers.is_empty());
     for secret in [&password, &wrong] {
         assert!(!dump.contains(secret.as_str()));
         assert!(!log.contains(secret.as_str()));
+        assert!(!headers.contains(secret.as_str()));
     }
 }
 
@@ -446,4 +471,29 @@ async fn st38_reassign_refuses_without_web_login_and_with_wrong_content_type() {
             ("forbidden".to_owned(), 415)
         ]
     );
+}
+
+/// 選び直しは、照合から commit まで印を持つ（review/code.md R13）。
+#[tokio::test]
+async fn st38_reassign_holds_the_check_permit_until_commit() {
+    let db = testdb::isolated().await;
+    let pool = db.pool().await;
+    insert_source(&pool, MAPS, "マイアクティビティ: マップ").await;
+    let (app, cookie, password) = app_on(&pool).await;
+    let status = crate::st38_approve_tests::held_until_commit(
+        &pool,
+        format!("SELECT 1 FROM core.source WHERE logical_source = '{MAPS}' FOR UPDATE"),
+        move || {
+            tokio::spawn(crate::st38_approve_tests::post_json_status(
+                app,
+                cookie,
+                Method::PUT,
+                format!("/sources/{MAPS}/kind"),
+                serde_json::json!({"kind": "location", "password": password}),
+            ))
+        },
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(kind_of_source(&pool, MAPS).await, "location");
 }

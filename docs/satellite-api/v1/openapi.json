@@ -250,23 +250,26 @@
     "schemas": {
       "DeclarationBody": {
         "type": "object",
-        "description": "宣言の本文。`read` と `write` はどちらも省ける（省くと空の集まり）。",
+        "description": "宣言の本文。`read` と `write` はどちらも省ける（省くと空の集まり）。ほかの欄は断る（`invalid_body`）。",
         "properties": {
           "read": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "読む種類の名前。`unclassified` は名指しできない。"
+            "description": "読む種類の名前。`unclassified` は名指しできない。64 個まで。",
+            "maxItems": 64
           },
           "write": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/DeclaredWrite"
             },
-            "description": "書く種類と、その分類。"
+            "description": "書く種類と、その分類。64 個まで。",
+            "maxItems": 64
           }
-        }
+        },
+        "additionalProperties": false
       },
       "DeclarationState": {
         "type": "object",
@@ -286,7 +289,7 @@
       },
       "DeclaredWrite": {
         "type": "object",
-        "description": "書く種類 1 つの宣言。",
+        "description": "書く種類 1 つの宣言。`kind` と `origin` のほかの欄は断る（`invalid_body`）。",
         "required": [
           "kind",
           "origin"
@@ -300,7 +303,8 @@
             "type": "string",
             "description": "分類。`collected`（収集した）・`authored`（本人が書いた）・`derived`（導いた）のどれか。"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "KindState": {
         "type": "object",

@@ -39,6 +39,24 @@ st38_refused "取り消した承認の取り消しの印を消す UPDATE" \
 st38_refused "取り消した承認の時刻を書き換える UPDATE" \
   "UPDATE core.satellite_approval SET revoked_at = now() WHERE satellite_id = '$ST38_SAT'"
 st38_refused "論理ソースの種類を空にする UPDATE" "UPDATE core.source SET kind_id = NULL"
+# 外した宣言と見送った宣言の印を消せば、宣言が生き返り・見送った種類が承認待ちに戻る（R2）
+psql -c "INSERT INTO core.satellite_declaration (id, user_id, satellite_id, kind_id, direction, declared_at)
+         SELECT gen_random_uuid(), '$ST38_USER', '$ST38_SAT', id, 'read', now() FROM core.data_kind WHERE name = 'health';
+         INSERT INTO core.satellite_declaration (id, user_id, satellite_id, kind_id, direction, declared_at)
+         SELECT gen_random_uuid(), '$ST38_USER', '$ST38_SAT', id, 'read', now() FROM core.data_kind WHERE name = 'stay';" >/dev/null \
+  || { echo "  NG 外す宣言と見送る宣言の行を置けない"; fail=1; }
+app_psql -c "UPDATE core.satellite_declaration SET withdrawn_at = now(), withdrawn_reason = 'undeclared'
+             WHERE satellite_id = '$ST38_SAT' AND kind_id = (SELECT id FROM core.data_kind WHERE name = 'health');
+             UPDATE core.satellite_declaration SET dismissed_at = now()
+             WHERE satellite_id = '$ST38_SAT' AND kind_id = (SELECT id FROM core.data_kind WHERE name = 'stay');" >/dev/null \
+  && echo "  OK 宣言を外す・見送る UPDATE（空の欄を埋める）は通る" \
+  || { echo "  NG 宣言を外す・見送る UPDATE が拒まれた"; fail=1; }
+st38_refused "外した宣言の印を消す UPDATE" \
+  "UPDATE core.satellite_declaration SET withdrawn_at = NULL, withdrawn_reason = NULL WHERE satellite_id = '$ST38_SAT' AND withdrawn_at IS NOT NULL"
+st38_refused "外した宣言の理由を書き換える UPDATE" \
+  "UPDATE core.satellite_declaration SET withdrawn_reason = 'removed' WHERE satellite_id = '$ST38_SAT' AND withdrawn_at IS NOT NULL"
+st38_refused "見送った宣言の印を消す UPDATE" \
+  "UPDATE core.satellite_declaration SET dismissed_at = NULL WHERE satellite_id = '$ST38_SAT' AND dismissed_at IS NOT NULL"
 # 所有者の接続でも、門（トリガ）が行を守る
 for st38_sql in "DELETE FROM core.satellite_declaration" "DELETE FROM core.satellite_approval" \
                 "TRUNCATE core.satellite_declaration" "TRUNCATE core.satellite_approval"; do
@@ -46,8 +64,10 @@ for st38_sql in "DELETE FROM core.satellite_declaration" "DELETE FROM core.satel
   else echo "  OK 所有者からも拒んだ: $st38_sql"; fi
 done
 st38_kept=$(psql -c "SELECT (SELECT count(*) FROM core.satellite_declaration WHERE satellite_id = '$ST38_SAT')
+                      || ',' || (SELECT count(*) FROM core.satellite_declaration
+                                  WHERE satellite_id = '$ST38_SAT' AND (withdrawn_at IS NOT NULL OR dismissed_at IS NOT NULL))
                       || ',' || (SELECT count(*) FROM core.satellite_approval
                                   WHERE satellite_id = '$ST38_SAT' AND revoked_at IS NOT NULL AND revoked_reason = 'person');")
-[ "$st38_kept" = "1,1" ] \
-  && echo "  OK 行は残り、取り消した承認は取り消しの時刻を持つ" \
-  || { echo "  NG 行の数か取り消しの印が変わった: $st38_kept（1,1 のはず）"; fail=1; }
+[ "$st38_kept" = "3,2,1" ] \
+  && echo "  OK 行は残り、外した・見送った宣言と取り消した承認は印を持つ" \
+  || { echo "  NG 行の数か取り消しの印が変わった: $st38_kept（3,2,1 のはず）"; fail=1; }

@@ -74,12 +74,12 @@
 
 ### `DeclarationBody`
 
-宣言の本文。`read` と `write` はどちらも省ける（省くと空の集まり）。
+宣言の本文。`read` と `write` はどちらも省ける（省くと空の集まり）。ほかの欄は断る（`invalid_body`）。
 
 | 欄 | 型 | 必須 | 説明 |
 |---|---|---|---|
-| `read` | string の配列 | いいえ | 読む種類の名前。`unclassified` は名指しできない。 |
-| `write` | [`DeclaredWrite`](#declaredwrite) の配列 | いいえ | 書く種類と、その分類。 |
+| `read` | string の配列 | いいえ | 読む種類の名前。`unclassified` は名指しできない。64 個まで。 |
+| `write` | [`DeclaredWrite`](#declaredwrite) の配列 | いいえ | 書く種類と、その分類。64 個まで。 |
 
 ### `DeclarationState`
 
@@ -91,7 +91,7 @@
 
 ### `DeclaredWrite`
 
-書く種類 1 つの宣言。
+書く種類 1 つの宣言。`kind` と `origin` のほかの欄は断る（`invalid_body`）。
 
 | 欄 | 型 | 必須 | 説明 |
 |---|---|---|---|

@@ -263,6 +263,8 @@ const EVENT_VERSION_COLUMNS: &[(&str, &str)] = &[
     ("crs", "座標系"),
 ];
 
+/// 論理ソースの列は読み出し `core.source_export`（移行 `202612031300_source_export_view`）が名指しで出す。
+/// ここに列を足すときは、その読み出しを作り直す版も足す（無ければ `missing_view_columns` が落とす。R9）。
 const SOURCE_COLUMNS: &[(&str, &str)] = &[
     ("logical_source", "ソースの名前"),
     ("display_name", "表示名"),

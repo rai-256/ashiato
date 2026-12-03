@@ -103,3 +103,30 @@ async fn st38_myactivity_existing_row_keeps_its_kind() {
     .unwrap();
     assert_eq!(kind, "location");
 }
+
+/// 製品名の一覧は spec（data-sensitivity「マイアクティビティの製品は製品名で種類が決まり…」）の 5 つで、
+/// 取り込み（`SEARCH_WATCH_PRODUCTS`）と移行（`satellite_kinds` の `IN (…)`）の 2 か所が同じ（R4）。
+/// 片方だけを狭めても広げても落ちる。
+#[test]
+fn st38_myactivity_product_list_matches_spec_and_migration() {
+    use crate::archive::worker::SEARCH_WATCH_PRODUCTS;
+    let spec: [&str; 5] = ["YouTube", "検索", "Search", "Google 検索", "Chrome"];
+    let mut ingest: Vec<&str> = SEARCH_WATCH_PRODUCTS.to_vec();
+    ingest.sort_unstable();
+    let mut want: Vec<&str> = spec.to_vec();
+    want.sort_unstable();
+    assert_eq!(ingest, want, "取り込みの一覧が spec の 5 つと違う");
+
+    let sql = include_str!("../../../migrations/202612031200_satellite_kinds.sql");
+    let line = sql
+        .lines()
+        .find(|l| l.contains("length('マイアクティビティ: ') + 1) IN ("))
+        .expect("移行に製品名の一覧の行が無い");
+    let inside = &line[line.find("IN (").unwrap() + 4..line.rfind(')').unwrap()];
+    let mut migration: Vec<&str> = inside
+        .split(',')
+        .map(|p| p.trim().trim_matches('\''))
+        .collect();
+    migration.sort_unstable();
+    assert_eq!(migration, want, "移行の一覧が spec の 5 つと違う");
+}

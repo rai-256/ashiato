@@ -455,3 +455,41 @@ fn st38_declare_contract_carries_the_declaration_routes_at_1_1() {
     .unwrap();
     assert!(json_text.contains("/satellite/v1/declaration"));
 }
+
+/// 契約は、`parse` が `invalid_body` で断る形（ほかの欄・65 個以上の項目）を載せる（review/code.md R11）。
+/// 契約を読んで作った衛星が、契約の上では通るはずの本文で断られないように。
+#[test]
+fn st38_declare_contract_states_what_parse_refuses() {
+    let versions = crate::satellite_api::ApiVersions::embedded();
+    let doc = serde_json::to_value(crate::satellite_api::contract(&versions, 1).unwrap()).unwrap();
+    let schemas = &doc["components"]["schemas"];
+    let body = &schemas["DeclarationBody"];
+    let write = &schemas["DeclaredWrite"];
+    assert_eq!(body["additionalProperties"], false, "{body}");
+    assert_eq!(write["additionalProperties"], false, "{write}");
+    for key in ["read", "write"] {
+        assert_eq!(
+            body["properties"][key]["maxItems"],
+            crate::approvals::MAX_ITEMS,
+            "{key}"
+        );
+    }
+    // 契約が断る形は、parse も断る（上限ちょうどは通り、1 つ超えると断る）
+    let many = |n: usize| -> Vec<String> { (0..n).map(|i| format!("k{i}")).collect() };
+    assert!(crate::approvals::parse(
+        serde_json::json!({"read": many(crate::approvals::MAX_ITEMS)})
+            .to_string()
+            .as_bytes()
+    )
+    .is_ok());
+    for bad in [
+        serde_json::json!({"read": many(crate::approvals::MAX_ITEMS + 1)}),
+        serde_json::json!({"read": ["location"], "note": "v2"}),
+        serde_json::json!({"write": [{"kind": "health", "origin": "derived", "comment": "x"}]}),
+    ] {
+        assert!(
+            crate::approvals::parse(bad.to_string().as_bytes()).is_err(),
+            "{bad}"
+        );
+    }
+}

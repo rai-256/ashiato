@@ -213,8 +213,12 @@ async fn reassign_checked(
             ReassignError::InvalidBody,
         ));
     };
+    // 照合が通ったら、印を commit の後まで持つ（review/code.md R13。`unclassified` へは照合しないので持たない）
+    let mut _held = None;
     if req.kind != UNCLASSIFIED {
-        match web_session::check_given_password(&app, body.clone()).await {
+        let (check, held) = web_session::check_given_password(&app, body.clone()).await;
+        _held = held;
+        match check {
             PasswordCheck::Throttled => {
                 app.access
                     .write(entry("login_throttled", StatusCode::TOO_MANY_REQUESTS))

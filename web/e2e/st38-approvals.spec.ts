@@ -534,6 +534,8 @@ test.describe("パスワードを変えた後の資格情報の一覧", () => {
   let serverDir = "";
   let serverProc: { kill(): void } | undefined;
 
+  // Playwright は第 1 引数に分割代入の形を求める。使う fixture が無いので空の形にする（R1・R7）
+  // eslint-disable-next-line no-empty-pattern
   test.beforeEach(async ({}, testInfo) => {
     serverDir = `${testInfo.outputDir}/settings-server`;
     execFileSync("bash", ["../tools/settings-server.sh", "make", serverDir], { encoding: "utf8" });
@@ -565,7 +567,8 @@ test.describe("パスワードを変えた後の資格情報の一覧", () => {
     return page.evaluate(
       async ({ method, path, body }) => {
         const res = await fetch(path, { method, headers: body === undefined ? {} : { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
-        return { ok: res.ok, status: res.status, json: await res.json().catch(() => null) };
+        const json: unknown = await res.json().catch(() => null);
+        return { ok: res.ok, status: res.status, json };
       },
       { method, path, body },
     );

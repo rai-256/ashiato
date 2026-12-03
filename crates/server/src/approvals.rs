@@ -83,7 +83,8 @@ impl From<sqlx::Error> for DeclareError {
 }
 
 /// 向きごとの項目の数の上限。種類は 17 個なので、これを超える本文は集まりとして成り立たない（重なりの走査を短く保つ）。
-const MAX_ITEMS: usize = 64;
+/// 契約（`satellite_api::DeclarationBody` の `max_items`）と同じ値（試験 `st38_declare_contract_states_what_parse_refuses` が突き合わせる）。
+pub const MAX_ITEMS: usize = 64;
 
 const ORIGINS: [&str; 3] = ["collected", "authored", "derived"];
 
@@ -569,7 +570,9 @@ async fn approve_checked(
     body: Bytes,
 ) -> Result<Response, Failed> {
     let entry = |outcome, status| entry_of(&headers, "POST", Some(caller), outcome, status);
-    match web_session::check_given_password(&app, body.clone()).await {
+    // 照合が通ったら、印を commit（`conclude`）の後まで持つ（review/code.md R13）
+    let (check, _held) = web_session::check_given_password(&app, body.clone()).await;
+    match check {
         PasswordCheck::Throttled => {
             app.access
                 .write(entry("login_throttled", StatusCode::TOO_MANY_REQUESTS))
