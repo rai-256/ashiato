@@ -29,3 +29,11 @@
 - 問い: 検査の自己試験に使う偽の exe・dll をどう用意するか
 - 答え: (推奨のまま: 読み込みの表だけを持つ小さな偽物を、試験の中で作る)
 - 出所: review/deep.md R2（本物の Microsoft・EDB の DLL を公開の repo に入れる案は、履歴から消せない。案 3 として本人に見せた）
+
+## 下流の第 3 回（Task 4.2 から。`deep-questions-r3.json`・`docs/briefs/CH28-deep-r3.html`）
+
+### Q6. pgxs の試験用 exe の欠け
+
+- 問い: 同梱の `lib/pgxs/src/test/` にある試験用 exe 3 つ（`isolationtester.exe`・`pg_isolation_regress.exe`・`pg_regress.exe`）が `VCRUNTIME140.dll`・`libintl-9.dll`・`libpq.dll` を読む側から見えない置き場で読む（9 件）のを、どう扱うか（例外の表に 9 行足す（推奨）／`slim` で落とす／検査の規則を変える）
+- 答え: (未回答)
+- 出所: Task 4.2 の本物の PostgreSQL 17.12-1 での FAIL（`evidence.jsonl` の fp=7f225fc25a）
