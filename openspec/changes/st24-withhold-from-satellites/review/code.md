@@ -114,3 +114,23 @@ M1〜M8 は作業ツリーで 1 つずつ壊し、試験の後に `git checkout`
 - 結論: 不一致（5 件。R1・R2・R3・R4・R5）。tasks の検証コマンドは 11 項目とも rc=0 で、申告の rc とは一致する。ずれは、試験が主張を固定していないもの（R1・R2・R5）、spec・Q2 と実装の範囲のずれ（R3）、ST32 への defer（R4）
 - 確かめた範囲: tasks の全検証コマンドを実行した（サーバの全試験・`--list` の本数・clippy・check-migrations・check-immutable・check-openapi・tsc・vitest・e2e 6 ファイル 70 本・check_scenarios・check-released-migrations・origin のタグ）。壊した複製で、DB のトリガを壊すと check-immutable が落ちることを確かめた。印の配線と 400・403・409 の分岐を 7 通り、1 件のボタンの寸法を 1 通り壊した。Scenario の印の先は抜き取り（範囲・書き出し・API・409・e2e のまとめと 24 px）。本人の決定の文言を e2e で grep した。既存の試験の差分を読んだ。退避からの戻しと錠の順を読んだ
 - 見ていない範囲: 88 本の Scenario のうち抜き取り以外の印の先の中身。取り込みと印の API の並行（deadlock・取り逃し）の実測。書庫の格納と印付けの間でプロセスが落ちたときの取り逃し。実機の Android・Windows の収集アプリを通した取り込み。ST58 の更新の手順で戻したときの印。まとめ・気分のボタンの寸法の変異（壊したのは 1 件のボタンだけ）
+
+## security review（688a759..e689b95）
+
+見た経路:
+- `POST /records/withhold`・`/records/withhold/release`（lib.rs:4625-4626、`api_router` の中）→ `withhold::web_session_only`（withhold.rs:819-824）→ `authorize`（lib.rs:1029-1036。衛星は 403）→ `Caller::WebSession` 以外は 403、資格情報なしは 401（4）
+- 同じ 2 つの口を衛星の資格情報で呼ぶ → `satellite_routes_tests::every_route_refuses_satellite` が `ApiDoc::openapi()` から口を列挙（docs/openapi.json:1475・1515 に両方あり）、`st42_routes_match_both_contracts_*` が lib.rs の route と契約の一致を見る（4）
+- 本文の `id`・`user_id` → `target_row`（withhold.rs:76-103）は持ち主を行から決め、添えた `user_id` は照合だけ。他の利用者の記録は 404（4。`st24_api_other_users_record_is_not_found`）
+- withhold.rs の `format!` で組む SQL（180・272-290・304・329・378・401・463-472・525・551 行）→ 差し込むのは定数（`MARK_SPAN`・`'s01-stay'`）とコードの別名・`stay_store` の SQL 片だけ。値はすべて `bind`（3）
+- 取り込み（lib.rs:1843-1847・2095-2108）→ `mark_ingested`・`inherit_feeling_mark` は印を足すだけ。API の合言葉（収集アプリ・拾った端末）から印を外す・台帳を書き換える経路は無い（3）
+- 移行 202612030900 → 台帳は UPDATE/DELETE/TRUNCATE をトリガで拒み、grants.sql で実行時の役割から UPDATE・DELETE を外す。時間帯は `released_at` を空→値以外拒む（2）
+- 本文ごと消した後の `core.withhold_span`（start_at/end_at・stay_id が消えずに残る）→ 同じ時間帯は既存の `core.erasure_span` も持ち、記録の `event_time` も消さない（deletion.rs:1140-1153）ので、新しく残る私的データではない（3）
+- 書き出し（export.rs:212-219・633-644）→ 記録の行に印の 2 列を足すだけ。台帳と時間帯の表は Exclude（2）
+- 画面（web/src/withhold.ts・RecordMarks.tsx・DayView.tsx・DayFeeling.tsx）→ 同じ origin の `/api/...` へ fetch するだけ。`dangerouslySetInnerHTML`・`console.*`・保存域への書き込み・外部の送信先は差分に 0 件（2）
+- cookie は `SameSite=Strict; HttpOnly; Secure`（web_session.rs:600）で、新しい POST の口を別サイトから cookie 付きで叩けない（2）
+安全の決め手: 2 つの新しい口は必ず `web_session_only`（→ `authorize`）を通り、`Caller::WebSession` 以外を断る —— 確かさ 4。`scripts/quiet-run sec -- cargo test -p ashiato-server -- every_route_refuses_satellite st24_api_ st42_routes_` で 21 passed（`st24_api_withhold_without_login_is_unauthorized`・`st24_api_withhold_with_api_token_is_forbidden`・release の同じ 2 本・`every_route_refuses_satellite`・`st42_routes_match_both_contracts_health_and_version_catchers` を含む。ログ `.superpowers/sdd/logs/20261204-060551-sec.log`）
+見ていない範囲: 印が衛星の読み出しで効くこと（読み出しの口はまだ `/me` だけで、記録を返す口は ST45。`docs/handoff/ST45.md`）。依存・待ち受けの変更は差分に無い。退避から戻すと印が消えること（R4 で defer 済み）
+
+指摘なし
+
+範囲外: なし
