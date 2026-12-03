@@ -829,27 +829,26 @@ fn configure_backup_database(
 ) -> Result<(), String> {
     // 何かを止める・書く前に、利用者の名前を表せるかを見る。表せなければ何も触らずに続ける
     // （動いている PC の更新を、バックアップの役割のために落とさない。D56（deep.md Q15）。code.md R25）
-    let ident_bytes =
-        match backup_setup::preparation(console::repair_ident_bytes(&ident_account()?)) {
-            backup_setup::Preparation::Run(bytes) => bytes,
-            backup_setup::Preparation::Skip(notice) => {
-                terminal_line(&notice, true);
-                return Ok(());
+    // 飛ばす枝（警告を出して Ok を返す）は backup_setup::prepare_with が持ち、試験で固定する（code.md R45）
+    backup_setup::prepare_with(
+        console::repair_ident_bytes(&ident_account()?),
+        |notice| terminal_line(notice, true),
+        |ident_bytes| {
+            let server_was_running = service_running(layout.server_service);
+            let result = run_backup_database_steps(layout, invoking, owner, ident_bytes, trace);
+            if result.is_err() {
+                if let Err(error) = ensure_running(layout.db_service, trace) {
+                    terminal_line(&format!("DB を起こし直せない: {error}"), true);
+                }
+                if server_was_running {
+                    if let Err(error) = ensure_running(layout.server_service, trace) {
+                        terminal_line(&format!("サーバを起こし直せない: {error}"), true);
+                    }
+                }
             }
-        };
-    let server_was_running = service_running(layout.server_service);
-    let result = run_backup_database_steps(layout, invoking, owner, &ident_bytes, trace);
-    if result.is_err() {
-        if let Err(error) = ensure_running(layout.db_service, trace) {
-            terminal_line(&format!("DB を起こし直せない: {error}"), true);
-        }
-        if server_was_running {
-            if let Err(error) = ensure_running(layout.server_service, trace) {
-                terminal_line(&format!("サーバを起こし直せない: {error}"), true);
-            }
-        }
-    }
-    result.map_err(|error| format!("写しを取る役割を整えられない: {error}"))
+            result.map_err(|error| format!("写しを取る役割を整えられない: {error}"))
+        },
+    )
 }
 
 fn run_backup_database_steps(

@@ -622,6 +622,7 @@ HEAD `2496bb2e3`。作業ツリーの `git status --porcelain` と `git diff` �
   持ち主: cross-spawn は CH27（`gh pr list --search cross-spawn` で PR #398 `feat/ch27-cross-spawn-upgrade` が OPEN。変えるのは `web/package-lock.json` だけ。issue #393）。minimatch は issue #399（OPEN）だけで、どの change も持っていない —— CH27 の review/code.md R3（PR #398 の差分）は「minimatch は依頼の範囲外。扱う issue か change があるかを確かめ、無ければ起こす」と書き、CH27 の 1.2 の証跡も minimatch の 1 行で rc=1 のまま。`docs/changes/` に minimatch・GHSA-c859 を含むファイルは無い（grep 0 件）
 - kind: defer
 - 提案: ST30 の差分の外で、全部の枝に効く。cross-spawn は CH27 の merge を取り込む。minimatch は AGENTS.md の「依存の脆弱性」のとおり互換の範囲で上げるか例外の表に書く change を、issue #399 から立てる（`hx change`）。両方が main に入るまで、この枝の merge gate は CI のこの job で止まる
+- 処置: rejected: ST30 の差分の外で、ST30 では直さない。再現: この枝の HEAD で `tools/check-vulns.sh` が `npm cross-spawn 7.0.6 GHSA-ghv9-86vm-4v8m` と `npm minimatch 10.2.6 GHSA-c859-jr93-m5j4` の 2 行で落ち、`git diff --quiet origin/main HEAD -- web/package-lock.json osv-scanner.toml` は rc=0（この枝は依存も例外の表も変えていない。main でも同じく落ちる）。直すのは `web/package-lock.json` で、cross-spawn は CH27（PR #398、OPEN。変えるのは同じ `web/package-lock.json`）が持つので、ここで上げると CH27 と同じ行を取り合う。minimatch は issue #399（ラベル 脆弱性、OPEN）が受け皿。両方が main に入れば、グラフが head を main に追従させた後の CI の job（ci.yml:123）で 4.1 の検査は通る。merge gate がその CI を見るので、落ちたまま merge されることはない
 
 ## R45. 本人の Q15（名前を表せないときは警告を出して続け、前の版へ戻さない）を、手元の試験は何も固定していない。飛ばす枝を「失敗にして戻す」にも「止まらずに段へ進む」にも変えて、走らせた 16.1 の検証（`st30_setup_`・clippy・`--self-test`）は通る
 - 成果物: crates/installer/src/main.rs:832-839（`configure_backup_database` の `Skip` の枝）/ crates/installer/src/backup_setup.rs:139・:158 / tools/release/backup-install.sh:588-619 / tasks.md 16.1
@@ -633,12 +634,14 @@ HEAD `2496bb2e3`。作業ツリーの `git status --porcelain` と `git diff` �
   この決定を守るのは、`backup-install.sh` の Windows の Scenario（:588-619）だけで、`install-windows` はまだ一度も走っていない（PR #392 は draft・checks なし。上の手 5）
 - kind: technical
 - 提案: 枝を純粋な関数に寄せる（例: `preparation` が `Skip` のとき `configure_backup_database` が返す値と、組む段の列を返す関数を本番が使い、試験で「`Ok(())` を返し、段は 0」を見る）。寄せないなら、16.1 の試験の文を「担保は `install-windows` の Scenario」と書き直し、merge gate でその記録を見る
+- 処置: fixed 16.1
 
 ## R46. Windows の Scenario「利用者名を表せない管理者で…続ける」は、spec の THEN の「表せない理由」を見ていない。警告の後半の文しか照らさない
 - 成果物: tools/release/backup-install.sh:604 / openspec/changes/st30-daily-weekly-backup/specs/distribution/spec.md:76 / crates/installer/src/backup_setup.rs:103-107
 - 根拠: spec:76 の THEN は「出力に表せない理由と『この PC のバックアップは取れません』の警告があり」。`check_update_unrepresentable`（:588-619）で出力を照らすのは :604 の `assert_contains … 'この PC のバックアップは取れません'` の 1 行だけで、関数の中を `grep -n '表せない\|理由'` で探すと当たるのは見出しと `must_setup` の説明の語だけ。警告の文（backup_setup.rs:103-107）は理由を括弧の中に埋めるので、理由が空でも、別の理由（例: 名前と関係の無い失敗）でもこの行は通る。Windows では走らせていない（読んだだけ。`--self-test` はこの関数を通らない）
 - kind: technical
 - 提案: 更新の出力に、差し込んだ名前と `で表せない`（`console::repair_ident_bytes` の文の形）があることも `assert_contains` で見る
+- 処置: fixed 16.1
 
 ## code-verify の結論
 - 結論: 申告と実測が一致しない（3 件。R44〜R46）。検証コマンドは 4.1 の `check-vulns.sh`（rc=1。main でも同じ）の他は全部 rc=0 で、本数も下限以上。Q14 の「1 日と数える」は両側（2 日・0 日）で試験が落ち、固定されている。Q15 の「続ける」は手元の試験では固定されておらず（R45）、守るのはまだ走っていない `install-windows` だけ
@@ -672,27 +675,32 @@ HEAD `2496bb2e3`。作業ツリーの `git status --porcelain` と `git diff` �
 - 根拠: The chosen USB drive stops responding after the DB copy, during `finish()` or the retention scan → a runtime worker blocks with no time limit. HTTP handlers on that worker stall, the `MaintenanceLock` is never released so the nightly rewrite (purge_compaction) never runs, and TOOL_LIMIT never fires because no tool is running.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 3.1
 
 ## R48. On the incremental-to-full fallback, `writing.json` is changed to point at `full_part` before the `.part` folder is renamed. If the rename fails, the record points at a folder that does not exist while the real `.part` (holding the adopted media copy) stays on disk. The next round no longer adopts that `.part`, so `clean_leftovers` deletes it and all media is copied again. Fix: rename first and call `record_writing` after it succeeds, or put the old path back in the record if the rename fails.
 - 成果物: crates/server/src/backup/run.rs:1133
 - 根拠: The incremental DB copy is refused, then `fs::rename(part, full_part)` fails (for example antivirus has a file open, or a sharing violation on Windows) → DbCopyFailed. `writing.json` now names `...-full.part`, which does not exist. Next round: `last_written` does not match the leftover `...-incr.part`, so the leftover is deleted and every original file is copied from scratch.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 3.1
 
 ## R49. `free_name` reuses a name whenever its path is in `leftovers`, assuming `clean_leftovers` already removed that folder. `clean_leftovers` only logs when it cannot remove a leftover (`unfinished` is false because `read_dir` failed, `remove_tree` failed, or the mark check failed), so the folder can still exist. The round then copies and verifies the whole DB and media and fails only at `finish()`, when the rename onto the existing folder fails with ManifestUnwritable. Fix: in `free_name`, treat a leftover as free only if it no longer exists (for example check `!path.exists()` alone after cleanup).
 - 成果物: crates/server/src/backup/run.rs:1381
 - 根拠: An earlier round left a folder `20261201T170000Z-full` with no manifest, and it cannot be removed (permission or read error). A later round with the same start second picks that name, writes everything, and fails at `fs::rename(part, at.dir.join(name))` → ManifestUnwritable, which counts against the daily attempt limit.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 3.1
 
 ## R50. `can_write` ignores the result of removing a leftover `write-test.tmp` and then uses `create_new`. If something that cannot be deleted with `remove_file` sits at that name (a directory, or a read-only file), every write test fails and the chosen place is treated as unwritable for good, with no log saying why. Fix: remove a leftover directory too, or log a distinct kind when the leftover cannot be removed.
 - 成果物: crates/server/src/backup/run.rs:421
 - 根拠: A `write-test.tmp` directory ends up in the chosen sets folder (for example after a restore or copy by hand) → `remove_file` fails silently, `create_new` fails, `destination(true)` always returns Default with `chosen_unavailable`, and backups never go to the chosen drive again.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 11.1
 
 ## R51. When `ASHIATO_BACKUP_CHOSEN_DIR` is set but `ASHIATO_BACKUP_CHOSEN_ID` is missing or empty, `chosen` is still built with `id: None`. Then `ChosenProbe::readable()` is always false, so every round records `chosen_unavailable` and logs a warning, and nothing reports this as a settings error. Fix: in `from_values`, reject a chosen dir without an ID (or treat it as not chosen) and log a distinct `backup_config` kind.
 - 成果物: crates/server/src/backup/run.rs:264
 - 根拠: A settings file has CHOSEN_DIR but lost CHOSEN_ID (manual edit, or a partial write by the installer) → backups go only to the default place, and `/backup-status` shows `chosen_unavailable` every day as if the drive were unplugged, hiding the real cause.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 11.1

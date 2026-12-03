@@ -124,6 +124,26 @@ pub fn preparation(ident: Result<Vec<u8>, String>) -> Preparation {
     }
 }
 
+/// 進め方どおりに整える。`Skip` なら警告を `warn` に渡すだけで `steps` を呼ばずに `Ok(())` を返す
+/// （更新を失敗にして前の版へ戻さない・DB にも設定にも触らない。D56（deep.md Q15）。code.md R45）。
+/// `Run` なら `steps` にバイト列を渡し、その結果を返す。
+///
+/// # Errors
+/// `steps` の誤り。
+pub fn prepare_with(
+    ident: Result<Vec<u8>, String>,
+    warn: impl FnOnce(&str),
+    steps: impl FnOnce(&[u8]) -> Result<(), String>,
+) -> Result<(), String> {
+    match preparation(ident) {
+        Preparation::Run(bytes) => steps(&bytes),
+        Preparation::Skip(notice) => {
+            warn(&notice);
+            Ok(())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -153,11 +173,45 @@ mod tests {
         );
     }
 
+    // D56（deep.md Q15。code.md R45）: 表せない名前なら、警告を 1 回出して段を 1 つも行わずに続ける
+    // （失敗にして前の版へ戻さない・段の列へ進まない）
+    #[test]
+    fn st30_setup_unrepresentable_account_warns_and_continues_without_any_step() {
+        let mut warned = Vec::new();
+        let mut ran = 0;
+        let result = prepare_with(
+            Err("利用者名 pc\\😀 を Windows の文字コード 932 で表せない".into()),
+            |notice| warned.push(notice.to_owned()),
+            |_| {
+                ran += 1;
+                Ok(())
+            },
+        );
+        assert_eq!(result, Ok(()), "更新を失敗にしない");
+        assert_eq!(ran, 0, "段の列に入らない");
+        assert_eq!(warned.len(), 1);
+        assert!(warned[0].contains("利用者名 pc\\😀 を Windows の文字コード 932 で表せない"));
+        assert!(warned[0].contains("この PC のバックアップは取れません"));
+        // 表せる名前なら、そのバイト列で段を行い、段の誤りはそのまま返す
+        let mut given = Vec::new();
+        let result = prepare_with(
+            Ok(b"ident".to_vec()),
+            |_| panic!("警告しない"),
+            |bytes| {
+                given = bytes.to_vec();
+                Err("段が落ちた".into())
+            },
+        );
+        assert_eq!(result, Err("段が落ちた".into()));
+        assert_eq!(given, b"ident");
+    }
+
     // D56: 飛ばす判定は道に依らず 1 か所（更新・走らせ直し・入れ直しは同じ関数を通る）
     #[test]
     fn st30_setup_skip_decision_lives_in_one_place_reached_by_every_path() {
         let main = include_str!("main.rs");
-        assert_eq!(main.matches("backup_setup::preparation(").count(), 1);
+        assert_eq!(main.matches("backup_setup::prepare_with(").count(), 1);
+        assert_eq!(main.matches("backup_setup::preparation(").count(), 0);
         let calls = main.matches("configure_backup_database(").count();
         assert_eq!(calls, 3, "定義 1 + 更新 1 + インストールの道 1");
     }

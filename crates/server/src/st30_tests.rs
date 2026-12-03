@@ -1216,6 +1216,147 @@ mod run {
         assert!(written.to_string_lossy().ends_with(".part"));
     }
 
+    // code.md R47: 応答の無いドライブの読み書きで止まっている間も、実行環境（ほかの口と錠を待つ仕事）を塞がない。
+    // 前の組の DB の写しの目録を FIFO に替え、回がそれを読んで止まっている間に、この試験の task が動けるかを見る
+    // （`#[tokio::test]` は 1 本のスレッドで走るので、回がそのスレッドで読めば、書き手を出すまで何も動かない）
+    #[tokio::test]
+    async fn st30_run_slow_drive_does_not_block_the_runtime() {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        /// Linux の `O_NONBLOCK`（読み手のいない FIFO を書きで開くと、待たずに断られる）。
+        const O_NONBLOCK: i32 = 0o4000;
+
+        let site = Site::new().await;
+        let first = site.taken(SetKind::Full).await;
+        let manifest = site.set_dir(&first).join("db/backup_manifest");
+        let bytes = fs::read(&manifest).unwrap();
+        fs::remove_file(&manifest).unwrap();
+        assert!(std::process::Command::new("mkfifo")
+            .arg(&manifest)
+            .status()
+            .unwrap()
+            .success());
+        // 書き終えたら、偽の道具が読めるよう普通のファイルに戻す
+        let release = {
+            let (manifest, bytes) = (manifest.clone(), bytes.clone());
+            move |mut writer: fs::File| {
+                use std::io::Write as _;
+                writer.write_all(&bytes).unwrap();
+                drop(writer);
+                let next = manifest.with_extension("tmp");
+                fs::write(&next, &bytes).unwrap();
+                fs::rename(&next, &manifest).unwrap();
+            }
+        };
+        // 塞ぐ実装でも試験が終わるよう、20 秒で別のスレッドが書き手を出す
+        let (done, wait) = std::sync::mpsc::channel::<()>();
+        let rescued = Arc::new(AtomicBool::new(false));
+        let watchdog = {
+            let (manifest, release, rescued) = (manifest.clone(), release.clone(), rescued.clone());
+            std::thread::spawn(move || {
+                if wait.recv_timeout(Duration::from_secs(20)).is_err() {
+                    rescued.store(true, Ordering::SeqCst);
+                    release(fs::OpenOptions::new().write(true).open(&manifest).unwrap());
+                }
+            })
+        };
+        *site.now.lock().unwrap() += TimeDelta::days(1);
+        let (pool, config, clock) = (site.pool.clone(), site.config(), site.clock());
+        let round =
+            tokio::spawn(
+                async move { run_once(&pool, &config, SetKind::Incremental, &clock).await },
+            );
+
+        // 回が目録を読みに来る（読み手が現れる）まで、この task から待つ
+        let writer = loop {
+            if rescued.load(Ordering::SeqCst) {
+                break None;
+            }
+            match fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(O_NONBLOCK)
+                .open(&manifest)
+            {
+                Ok(writer) => break Some(writer),
+                Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+            }
+        };
+        assert!(
+            !rescued.load(Ordering::SeqCst),
+            "回が目録を読む間、実行環境を塞いだ"
+        );
+        release(writer.unwrap());
+        let _ = done.send(());
+        watchdog.join().unwrap();
+
+        let set = round.await.unwrap().unwrap();
+        assert_eq!(set.manifest.kind, SetKind::Incremental);
+    }
+
+    // code.md R48: 断られた増分から完全へ名前を替えられなかった回も、書きかけの記録は残っている `.part` を指す
+    // （次の回が引き継げ、原本を写し直さない）
+    #[tokio::test]
+    async fn st30_run_failed_switch_to_full_keeps_the_record_on_the_part() {
+        let site = Site::new().await;
+        site.taken(SetKind::Full).await;
+        site.tool_file("mode", "no-summaries");
+        let mut config = site.config();
+        let (sets, space) = (site.sets_dir(), *site.space.lock().unwrap());
+        // 完全に切り替える直前の空きの確かめで、完全の `.part` の名前を中身のあるフォルダで塞ぐ
+        config.space = Arc::new(move |_: &Path| {
+            for entry in fs::read_dir(&sets).unwrap() {
+                let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+                if let Some(stem) = name.strip_suffix("-incr.part") {
+                    put(&sets.join(format!("{stem}-full.part")), "blocker", b"x");
+                }
+            }
+            Some(space)
+        });
+        *site.now.lock().unwrap() += TimeDelta::days(1);
+
+        let result = run_once(&site.pool, &config, SetKind::Incremental, &site.clock()).await;
+
+        assert_eq!(result.unwrap_err(), FailureReason::DbCopyFailed);
+        let written: PathBuf =
+            serde_json::from_slice(&fs::read(site.path("state/backups/writing.json")).unwrap())
+                .unwrap();
+        assert!(
+            written.to_string_lossy().ends_with("-incr.part"),
+            "{written:?}"
+        );
+        assert!(written.is_dir(), "{written:?}");
+    }
+
+    // code.md R49: 消せなかった残りと同じ名前は使わない（写し終えた後に名前を替えられずに落ちない）
+    #[tokio::test]
+    async fn st30_run_unremovable_leftover_name_is_not_reused() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        use crate::backup::plan::SetName;
+
+        let site = Site::new().await;
+        *site.now.lock().unwrap() += TimeDelta::days(1);
+        let started = *site.now.lock().unwrap();
+        let stuck = site
+            .sets_dir()
+            .join(SetName::new(started, SetKind::Full).as_str());
+        put(&stuck, "locked/half", b"half");
+        let lock = |mode| {
+            fs::set_permissions(stuck.join("locked"), fs::Permissions::from_mode(mode)).unwrap();
+        };
+        lock(0o500);
+
+        let result = run_once(&site.pool, &site.config(), SetKind::Full, &site.clock()).await;
+
+        lock(0o700);
+        let set = result.unwrap();
+        assert_eq!(
+            set.name,
+            SetName::new(started + TimeDelta::seconds(1), SetKind::Full)
+        );
+    }
+
     /// 道具が終わらない組み立て。
     fn hanging(site: &Site) -> BackupConfig {
         site.tool_file("mode", "hang");
@@ -3847,6 +3988,84 @@ mod place {
         assert_eq!(taken.len(), 1);
         assert!(chosen.join(taken[0].name.as_str()).join("db").is_dir());
         assert!(taken_in(&site.sets_dir()).is_empty());
+    }
+
+    // code.md R50: 書き込みの試しの名前にフォルダが残っていても、選んだ置き場を塞がない
+    #[tokio::test]
+    async fn st30_place_leftover_write_test_folder_does_not_shut_the_place() {
+        let site = Site::new().await;
+        let sets = choose(&site, "keep", FIRST);
+        put(&sets, "write-test.tmp/x", b"x");
+
+        let set = round_at(&site, jst("2026-11-30T02:00:00"), SetKind::Full)
+            .await
+            .unwrap();
+
+        assert_eq!(names_in(&sets), [set.name.as_str()]);
+        assert!(!sets.join("write-test.tmp").exists());
+    }
+
+    // code.md R50: 消せない試しの残りは、届かない理由と分けてログに残す
+    #[tokio::test]
+    async fn st30_place_stuck_write_test_is_logged() {
+        let site = Site::new().await;
+        let _ = crate::archive_flow_tests::captured_log();
+        let sets = choose(&site, "keep", FIRST);
+        let stuck = sets.join("write-test.tmp");
+        put(&stuck, "locked/x", b"x");
+        let lock = |mode| {
+            fs::set_permissions(stuck.join("locked"), fs::Permissions::from_mode(mode)).unwrap();
+        };
+        lock(0o500);
+
+        let result = round_at(&site, jst("2026-11-30T02:00:00"), SetKind::Full).await;
+
+        lock(0o700);
+        result.unwrap();
+        assert!(names_in(&sets).is_empty(), "書けない置き場に書いた");
+        // 試しは別のスレッドで走るので、この試験だけが出す語で探す
+        let captured = crate::archive_flow_tests::captured_log().0.lock().unwrap();
+        assert!(String::from_utf8_lossy(&captured).contains("kind=\"backup_write_test_stuck\""));
+    }
+
+    /// この試験のスレッドが出した `backup_config` のログの行。
+    fn config_lines() -> Vec<String> {
+        let me = format!(" {} ", std::thread::current().name().unwrap());
+        let captured = crate::archive_flow_tests::captured_log().0.lock().unwrap();
+        String::from_utf8_lossy(&captured)
+            .lines()
+            .filter(|line| line.contains(&me) && line.contains("kind=\"backup_config\""))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    // code.md R51: 設定に選んだ置き場の印が無い回は、外付けを外した回と分けて理由をログに残す
+    #[tokio::test]
+    async fn st30_place_missing_id_in_the_settings_is_logged_apart_from_unplugged() {
+        let site = Site::new().await;
+        let _ = crate::archive_flow_tests::captured_log();
+        choose(&site, "keep", FIRST);
+        unplug(&site, "keep");
+        round_at(&site, jst("2026-11-30T02:00:00"), SetKind::Full)
+            .await
+            .unwrap();
+        assert!(config_lines().is_empty(), "外した回を設定の誤りとした");
+        plug(&site, "keep");
+        let mut settings = site.settings();
+        settings.remove("ASHIATO_BACKUP_CHOSEN_ID");
+        let config = site.config_for(Channel::Official, &settings);
+        *site.now.lock().unwrap() = jst("2026-12-01T02:00:00");
+
+        run_once(&site.pool, &config, SetKind::Full, &site.clock())
+            .await
+            .unwrap();
+
+        let lines = config_lines();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].contains("reason=\"chosen_id_missing\""),
+            "{lines:?}"
+        );
     }
 
     // Scenario: 選んだ置き場に届かない回は、既定の置き場に完全を取る

@@ -584,6 +584,16 @@ ansi_code_page() {
     "(Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Nls\CodePage').ACP" | tr -d '\r'
 }
 
+# 名前を表せずに飛ばした警告: 警告の行に、表せない名前（$2）とその理由、「この PC のバックアップは取れません」がある
+# （spec の THEN の「表せない理由」。理由の形は console::repair_ident_bytes。code.md R46）
+assert_unrepresentable_notice() { # 出力 名前
+  local line
+  line="$(grep -F -- 'この PC のバックアップは取れません' <<<"$1" || true)"
+  [[ -n "$line" ]] || die_seen '更新の出力に「この PC のバックアップは取れません」の警告が無い' "$1"
+  assert_contains "$line" "利用者名 $2 を Windows の文字コード " '警告の理由（表せない名前）'
+  assert_contains "$line" ' で表せない）' '警告の理由（表せない）'
+}
+
 # 利用者名を表せない管理者の更新: 警告を出して準備を飛ばして続け、表せる名前で走らせ直すと整う（D56。Q15）
 check_update_unrepresentable() {
   local old_out="$WORK/skip-old.out" update_out="$WORK/skip-update.out" rerun_out="$WORK/skip-rerun.out" file
@@ -601,7 +611,7 @@ check_update_unrepresentable() {
   wait_healthz
 
   echo '== Scenario: 利用者名を表せない管理者で前の版から更新すると、警告を出して写しの役割を整えずに続ける'
-  assert_contains "$(tr -d '\r' <"$update_out")" 'この PC のバックアップは取れません' '更新の出力の警告'
+  assert_unrepresentable_notice "$(tr -d '\r' <"$update_out")" "$UNREPRESENTABLE_ACCOUNT"
   assert_updated
   assert_equal "$(backup_role_count)" 0 '飛ばした更新の後の写しを取る役割の数'
   assert_equal "$(marker_count "$(db_conf)")" 0 '飛ばした更新の後の postgresql.conf の印の数'
@@ -1105,6 +1115,13 @@ self_test() {
   expect_fail assert_refused 1 '別の理由' 'この置き場には権限を付けられない'
 
   assert_ansi_code_page_not_utf8 932
+  local warned='警告: バックアップを取る役割を整え直せません（利用者名 ashiato-test\😀 を Windows の文字コード 932 で表せない）。ほかは続けます。前に整っていなければ、この PC のバックアップは取れません'
+  assert_unrepresentable_notice $'更新します\n'"$warned" 'ashiato-test\😀'
+  expect_fail assert_unrepresentable_notice '警告: バックアップを取る役割を整え直せません（）。ほかは続けます。前に整っていなければ、この PC のバックアップは取れません' 'ashiato-test\😀'
+  expect_fail assert_unrepresentable_notice "${warned/ashiato-test\\😀/someone}" 'ashiato-test\😀'
+  expect_fail assert_unrepresentable_notice "${warned/で表せない/を読めない}" 'ashiato-test\😀'
+  expect_fail assert_unrepresentable_notice $'利用者名 ashiato-test\\😀 を Windows の文字コード 932 で表せない）\nこの PC のバックアップは取れません' 'ashiato-test\😀'
+  expect_fail assert_unrepresentable_notice '' 'ashiato-test\😀'
   expect_fail assert_ansi_code_page_not_utf8 65001
   expect_fail assert_ansi_code_page_not_utf8 ''
 

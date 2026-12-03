@@ -417,8 +417,21 @@ fn hold_mark(at: &PlaceAt) -> Option<HeldMark> {
 /// 置き場の下に試しのファイルを書いて消せるか。
 fn can_write(dir: &Path) -> bool {
     let file = dir.join(WRITE_TEST);
-    // 前の回の残りは先に消す（リンクならリンクだけが消える）
-    let _ = fs::remove_file(&file);
+    // 前の回の残りは先に消す（リンクならリンクだけが消える。その名前のフォルダは下ごと消す）。
+    // 消せない残りは、書けない理由をログに分けて残す（届かない置き場と区別する。code.md R50）
+    let leftover = match fs::symlink_metadata(&file) {
+        Ok(meta) if meta.file_type().is_dir() => fs::remove_dir_all(&file),
+        Ok(_) => fs::remove_file(&file),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    };
+    if leftover.is_err() {
+        tracing::warn!(
+            kind = "backup_write_test_stuck",
+            "選んだ置き場の書き込みの試しの残りを消せない"
+        );
+        return false;
+    }
     // 新しく作るときだけ書く。置かれたリンクの先は開かない
     let Ok(mut probe) = fs::OpenOptions::new()
         .write(true)
@@ -765,20 +778,30 @@ pub async fn run_to(
     }
     let taken = result.as_ref().ok().map(CompletedSet::info);
     let retain = matches!(result, Ok(_) | Err(FailureReason::NoSpace));
+    // 置き場を読むことと記録を書くことは、応答の無いドライブで実行環境を塞がないよう別のスレッドで行う（code.md R47）
+    let owned = config.clone();
+    let scanned = blocking(move || scan_places(&owned)).await;
     let doomed = retention(
         config,
         &mut status,
+        scanned,
         target.place,
         started,
         taken.as_ref(),
         retain,
     );
     // 消す途中で落ちても回の結果が残るように、記録を先に書く
-    if write_status(config, &status).is_err() {
-        tracing::error!(kind = "backup_status_unwritable", "状態の記録を書けない");
-    } else if restored && result.is_ok() && fs::remove_file(config.restored_mark()).is_err() {
+    let (owned, succeeded) = (config.clone(), result.is_ok());
+    let written = blocking(move || {
+        write_status(&owned, &status)
+            .map(|()| !(restored && succeeded) || fs::remove_file(owned.restored_mark()).is_ok())
+    })
+    .await;
+    match written {
+        Some(Ok(true)) => {}
         // 印を消すのは `extend_floor` を書き終えてから。書けなければ印を残し、次の回も完全にする（code.md R35）
-        tracing::warn!(kind = "backup_restored_mark_kept", "戻した印を消せない");
+        Some(Ok(false)) => tracing::warn!(kind = "backup_restored_mark_kept", "戻した印を消せない"),
+        _ => tracing::error!(kind = "backup_status_unwritable", "状態の記録を書けない"),
     }
     for (sets_dir, names) in doomed {
         if blocking(move || delete_sets(&sets_dir, &names))
@@ -795,30 +818,55 @@ pub async fn run_to(
             reason = "chosen_unavailable",
             "選んだ置き場に届かない"
         );
+        // 設定に印が無いと、外付けを挿しても届かない。外した回と区別できるよう理由を分けて残す（code.md R51）
+        if config
+            .chosen
+            .as_ref()
+            .is_some_and(|chosen| chosen.id.is_none())
+        {
+            tracing::warn!(
+                kind = "backup_config",
+                reason = "chosen_id_missing",
+                "選んだ置き場の印が設定に無い"
+            );
+        }
     }
     result
 }
 
+/// 保持が見る置き場を読む。見るのは既定の置き場と今の選んだ置き場の、直下の組の名前だけ
+/// （移行の前の退避も、前に選んでいた置き場も入らない。D7・D36（仮））。
+fn scan_places(config: &BackupConfig) -> Vec<(PlaceAt, io::Result<Scan>)> {
+    [Some(config.default_place()), config.readable_chosen()]
+        .into_iter()
+        .flatten()
+        .map(|at| {
+            let scan = scan_place(&at);
+            (at, scan)
+        })
+        .collect()
+}
+
 /// この回の時計を記録に数え（D50（仮））、保持（D12・D36（仮））で消す組を置き場ごとに新しい順に返す。
-/// 時計が狂ったと見える回は理由を記録して何も返さない。`written` はこの回に組を書く置き場、
-/// `taken` はこの回に取れた組。`retain` が偽の回（空き以外の失敗）は保持を走らせない。
+/// 時計が狂ったと見える回は理由を記録して何も返さない。`scanned` は [`scan_places`] の結果（読み切れなければ `None`）、
+/// `written` はこの回に組を書く置き場、`taken` はこの回に取れた組。`retain` が偽の回（空き以外の失敗）は保持を走らせない。
 fn retention(
     config: &BackupConfig,
     status: &mut StatusRecord,
+    scanned: Option<Vec<(PlaceAt, io::Result<Scan>)>>,
     written: Place,
     started: DateTime<Utc>,
     taken: Option<&SetInfo>,
     retain: bool,
 ) -> Vec<(PathBuf, Vec<SetName>)> {
-    // 見るのは既定の置き場と今の選んだ置き場の、直下の組の名前だけ
-    // （移行の前の退避も、前に選んでいた置き場も入らない。D7・D36（仮））
     let mut places = Vec::new();
-    let mut unreadable_place = false;
-    for at in [Some(config.default_place()), config.readable_chosen()]
-        .into_iter()
-        .flatten()
-    {
-        match scan_place(&at) {
+    // 読みに出したスレッドが戻らなければ、どの置き場も読めなかった回と同じに数える
+    let mut unreadable_place = scanned.is_none();
+    if unreadable_place {
+        tracing::warn!(kind = "backup_retention_failed", "組の置き場を読めない");
+    }
+    for (at, scan) in scanned.into_iter().flatten() {
+        match scan {
             Ok(scan) => places.push((at, scan)),
             // 既定の置き場は、選んだ置き場にしか取っていなければ作られていない
             Err(e) if e.kind() == io::ErrorKind::NotFound && at.place != written => {}
@@ -1050,7 +1098,13 @@ async fn write_set(
     if target.place == Place::Default {
         create_private_dirs(sets_dir).map_err(|_| DbCopyFailed)?;
     }
-    let scan = scan_place(target).map_err(|_| DbCopyFailed)?;
+    let scan = {
+        let at = target.clone();
+        blocking(move || scan_place(&at))
+            .await
+            .and_then(Result::ok)
+            .ok_or(DbCopyFailed)?
+    };
     let previous = scan.sets.last();
     let parent = match previous {
         Some(previous)
@@ -1091,7 +1145,7 @@ async fn write_set(
     if !still_holds(target).await {
         return Err(DbCopyFailed);
     }
-    let (mut name, mut taken_at) = free_name(sets_dir, &scan.leftovers, started, kind);
+    let (mut name, mut taken_at) = free_name(sets_dir, started, kind);
     let mut part = part_dir(sets_dir, &name);
     record_writing(config, &part).map_err(|_| DbCopyFailed)?;
     *written = Some(part.clone());
@@ -1111,7 +1165,11 @@ async fn write_set(
     let mut depends_on = parent.map(|p| p.name.as_str().to_owned());
     // 増分を断られた理由は道具の言語で変わるので読まない。同じ回で完全を 1 回試す（D41（仮））
     if copied == Tool::Failed && parent.is_some() {
-        remove_tree(&part.join(DB_SUBDIR)).map_err(|_| DbCopyFailed)?;
+        let db = part.join(DB_SUBDIR);
+        blocking(move || remove_tree(&db))
+            .await
+            .and_then(Result::ok)
+            .ok_or(DbCopyFailed)?;
         // 完全は増分の見込みより大きいので、空きを確かめ直す
         let room = ensure_room(
             pool,
@@ -1123,17 +1181,26 @@ async fn write_set(
         );
         if let Err(reason) = room.await {
             // 引き継いだ原本があれば残り、空の書きかけだけが消える
-            let _ = fs::remove_dir(&part);
+            let empty = part.clone();
+            let _ = blocking(move || fs::remove_dir(empty)).await;
             return Err(reason);
         }
         kind = SetKind::Full;
         depends_on = None;
-        (name, taken_at) = free_name(sets_dir, &[], started, kind);
+        (name, taken_at) = free_name(sets_dir, started, kind);
         let full_part = part_dir(sets_dir, &name);
-        record_writing(config, &full_part).map_err(|_| DbCopyFailed)?;
-        fs::rename(&part, &full_part).map_err(|_| DbCopyFailed)?;
+        // 名前を替えられてから記録を替える。替えられなければ、記録は引き継げる元の `.part` を指したまま
+        // （次の回が原本を写し直さない。code.md R48）
+        {
+            let (from, to) = (part.clone(), full_part.clone());
+            blocking(move || fs::rename(from, to))
+                .await
+                .and_then(Result::ok)
+                .ok_or(DbCopyFailed)?;
+        }
         part = full_part;
         *written = Some(part.clone());
+        record_writing(config, &part).map_err(|_| DbCopyFailed)?;
         if !still_holds(target).await {
             return Err(DbCopyFailed);
         }
@@ -1147,7 +1214,15 @@ async fn write_set(
     if run_tool(config, verify).await != Tool::Done {
         return Err(VerifyFailed);
     }
-    let db_manifest_sha256 = sha256(&fs::read(db_manifest_path(&part)).map_err(|_| VerifyFailed)?);
+    let db_manifest_sha256 = {
+        let manifest = db_manifest_path(&part);
+        sha256(
+            &blocking(move || fs::read(manifest))
+                .await
+                .and_then(Result::ok)
+                .ok_or(VerifyFailed)?,
+        )
+    };
 
     #[cfg(ashiato_test_build)]
     pause(config).await;
@@ -1158,9 +1233,8 @@ async fn write_set(
     let files = {
         // 置き場を替えた直後は、もう一方の置き場の最後の組と比べる
         // （原本の置き場が見えないことを「空」と数えない。D40（仮））
-        let previous_files = previous
-            .map(|p| p.manifest.files.clone())
-            .or_else(|| latest_files_elsewhere(config, target.place));
+        let previous_files = previous.map(|p| p.manifest.files.clone());
+        let (elsewhere, written_place) = (config.clone(), target.place);
         let previous_full = scan
             .sets
             .iter()
@@ -1173,6 +1247,8 @@ async fn write_set(
             config.archive_copy_dir.clone(),
         );
         blocking(move || {
+            let previous_files =
+                previous_files.or_else(|| latest_files_elsewhere(&elsewhere, written_place));
             copy_files(&FilesStage {
                 kind,
                 set_dir: &set_dir,
@@ -1215,7 +1291,11 @@ async fn write_set(
         place: target.mark.clone(),
         files,
     };
-    finish(target, &part, &name, &manifest).map_err(|_| ManifestUnwritable)?;
+    let (at, set_name, written_manifest) = (target.clone(), name.clone(), manifest.clone());
+    blocking(move || finish(&at, &part, &set_name, &written_manifest))
+        .await
+        .and_then(Result::ok)
+        .ok_or(ManifestUnwritable)?;
     Ok(CompletedSet { name, manifest })
 }
 
@@ -1308,43 +1388,43 @@ async fn extendable(
     previous: &CompletedSet,
     sets: &[CompletedSet],
 ) -> bool {
+    // 目録を読むのは別のスレッド（応答の無いドライブで実行環境を塞がない。code.md R47）
+    let (dir, previous_owned, sets_owned) =
+        (sets_dir.to_path_buf(), previous.clone(), sets.to_vec());
+    let Some(Some(previous_end)) =
+        blocking(move || chain_end(&dir, &previous_owned, &sets_owned)).await
+    else {
+        return false;
+    };
+    let now: Result<String, _> = sqlx::query_scalar("SELECT pg_current_wal_lsn()::text")
+        .fetch_one(pool)
+        .await;
+    now.ok()
+        .and_then(|text| parse_lsn(&text))
+        .is_some_and(|now| now >= previous_end)
+}
+
+/// `previous` から完全の組まで、依る組と DB の写しの目録が全部そろって読めれば、`previous` の写しの
+/// 終わりの位置。
+fn chain_end(sets_dir: &Path, previous: &CompletedSet, sets: &[CompletedSet]) -> Option<u64> {
     let by_name: HashMap<&str, &CompletedSet> = sets.iter().map(|s| (s.name.as_str(), s)).collect();
     let mut current = previous;
     let mut previous_end = None;
     // 目録が壊れて依り方が輪になっていても終わるように、組の数で打ち切る
     for _ in 0..sets.len() {
-        let path = db_manifest_path(&sets_dir.join(current.name.as_str()));
-        let Ok(bytes) = fs::read(path) else {
-            return false;
-        };
+        let bytes = fs::read(db_manifest_path(&sets_dir.join(current.name.as_str()))).ok()?;
         if sha256(&bytes) != current.manifest.db_manifest_sha256 {
-            return false;
+            return None;
         }
         if previous_end.is_none() {
-            let Some(end) = end_lsn(&bytes) else {
-                return false;
-            };
-            previous_end = Some(end);
+            previous_end = Some(end_lsn(&bytes)?);
         }
         match &current.manifest.depends_on {
-            Some(parent) => match by_name.get(parent.as_str()) {
-                Some(found) => current = found,
-                None => return false,
-            },
-            None => {
-                let now: Result<String, _> =
-                    sqlx::query_scalar("SELECT pg_current_wal_lsn()::text")
-                        .fetch_one(pool)
-                        .await;
-                return now
-                    .ok()
-                    .and_then(|text| parse_lsn(&text))
-                    .zip(previous_end)
-                    .is_some_and(|(now, end)| now >= end);
-            }
+            Some(parent) => current = by_name.get(parent.as_str())?,
+            None => return previous_end,
         }
     }
-    false
+    None
 }
 
 /// `backup_manifest` の WAL の範囲の終わりの位置。
@@ -1377,18 +1457,14 @@ fn parse_lsn(text: &str) -> Option<u64> {
     Some(u64::from(high) << 32 | u64::from(low))
 }
 
-/// まだ使われていない組の名前。同じ秒の組があれば 1 秒ずつ後ろへずらす（`leftovers` はこの回が片付ける）。
-fn free_name(
-    sets_dir: &Path,
-    leftovers: &[PathBuf],
-    started: DateTime<Utc>,
-    kind: SetKind,
-) -> (SetName, DateTime<Utc>) {
+/// まだ使われていない組の名前。同じ秒の名前に何かあれば 1 秒ずつ後ろへずらす。残りを片付けた後に呼ぶ
+/// （片付けられなかった残りの名前は使わない。最後に名前を替えるところで落ちる。code.md R49）。
+/// リンクも辿らずに「ある」と数える。
+fn free_name(sets_dir: &Path, started: DateTime<Utc>, kind: SetKind) -> (SetName, DateTime<Utc>) {
     let mut at = started;
     loop {
         let name = SetName::new(at, kind);
-        let path = sets_dir.join(name.as_str());
-        if !path.exists() || leftovers.contains(&path) {
+        if fs::symlink_metadata(sets_dir.join(name.as_str())).is_err() {
             return (name, at);
         }
         at += TimeDelta::seconds(1);
