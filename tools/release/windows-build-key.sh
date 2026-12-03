@@ -12,7 +12,8 @@
 set -euo pipefail
 
 # 除くパス（bash の glob。`*` は `/` も越える）。理由: これらは組み立て（build.sh・package.sh など）が読まない。
-# 試験の台本 3 つ（install-check.sh だけが conpty-run.ps1 を読む）と、changes.sh code が「コードでない」とするもの。
+# 試験の台本 3 つ（install-check.sh だけが conpty-run.ps1 を読む）と、changes.sh code が「コードでない」とするもの
+# （changes.sh code が製品に数える docs/satellite-api/versions.json は、下の KEEP_PATHS で鍵に戻す）。
 # 足すときは、組み立てがそれを読まないことを確かめる。Cargo.toml と LICENSE は外さない（design D1）。
 EXCLUDE_PATHS=(
   'tools/release/install-check.sh'
@@ -21,6 +22,13 @@ EXCLUDE_PATHS=(
   'docs/*'
   'openspec/*'
   '*.md'
+)
+
+# 除くパスに当たっても鍵に入れるパス（完全一致）。組み立てが読むのに除くパスの下に置かれているもの。
+# docs/satellite-api/versions.json はサーバに埋め込まれ（include_str!）、受ける版・確かめる口の版の一覧・Sunset を決める
+# （ST42 design D15（仮）・review/code.md R6）。足すときは、組み立てがそれを読むことを確かめる
+KEEP_PATHS=(
+  'docs/satellite-api/versions.json'
 )
 
 # --check-workflow の本体（python3 と yaml）。使い方: python3 - check <ci.yml> / python3 - mutate <名前> <入力> <出力>
@@ -384,6 +392,9 @@ key() {
         # shellcheck disable=SC2053
         if [[ "$path" == $pat ]]; then skip=1; break; fi
       done
+      for pat in "${KEEP_PATHS[@]}"; do
+        if [ "$path" = "$pat" ]; then skip=0; break; fi
+      done
       [ "$skip" = 1 ] || printf '%s\n' "$line"
     done
   } | sha256sum | cut -d' ' -f1)" || { echo "windows-build-key: 木を読めない: $commit" >&2; return 2; }
@@ -501,6 +512,23 @@ self_test() {
   # repo の根でない cwd から走らせても同じ鍵になる
   k="$(mkdir -p "$t/crates" && cd "$t/crates" && "$script" "$base")"
   [ "$k" = "$base_key" ] || { echo "NG: cwd が違うと鍵が変わる"; return 1; }
+  echo "ok"
+
+  echo '== Scenario: 組み立てが読む衛星向けの API の版の一覧は、`docs/` の下でも鍵に入れる'
+  # 版の一覧はサーバに埋め込まれる（ST42 design D15（仮）・review/code.md R6）
+  got="$(printf '%s\n' "${KEEP_PATHS[@]}")"
+  [ "$got" = 'docs/satellite-api/versions.json' ] || { echo "NG: 鍵に戻すパスが版の一覧の 1 つと違う:"; printf '%s\n' "$got"; return 1; }
+  k="$(key_with "$script" 'docs/satellite-api/versions.json=changed')"
+  [ "$k" != "$base_key" ] || { echo "NG: docs/satellite-api/versions.json を変えても鍵が変わらない"; return 1; }
+  # 戻すのは名指しの 1 つだけ（同じ置き場のページ・契約の写しは除いたまま）
+  k="$(key_with "$script" 'docs/satellite-api/v1/openapi.json=changed' 'docs/satellite-api/v1/README.md=changed')"
+  [ "$k" = "$base_key" ] || { echo "NG: docs/satellite-api/ の版の一覧でないファイルで鍵が変わった"; return 1; }
+  # 戻すことが効いている確かめ: KEEP_PATHS の行を外した台本では、版の一覧を変えても鍵が変わらない
+  alt="$work/windows-build-key-nokeep.sh"
+  grep -v "^  'docs/satellite-api/versions.json'$" "$script" >"$alt"
+  chmod +x "$alt"
+  k="$(key_with "$alt" 'docs/satellite-api/versions.json=changed')"
+  [ "$k" = "$(cd "$t" && "$alt" "$base")" ] || { echo "NG: KEEP_PATHS を外しても鍵が変わる（戻すことの確かめが効いていない）"; return 1; }
   echo "ok"
 
   echo "== Scenario: 名指ししていないファイルが増えれば、鍵が変わる"

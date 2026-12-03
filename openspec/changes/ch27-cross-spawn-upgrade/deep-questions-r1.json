@@ -1,0 +1,74 @@
+{
+  "format": 2,
+  "title": "CH27 の深掘り（下流・第 1 回）",
+  "subtitle": "開発用の cross-spawn を上げる —— 枝の commit の本文",
+  "makes": "main に merge すると、この枝の commit もそのまま main の履歴に残る。Task agent が作った commit 1 つの本文に「なぜ」が無く、規則に合わない。",
+  "note": "選んだら一番下の「回答をコピー」を押して、セッションに貼り戻してください。",
+  "questions": [
+    {
+      "id": "Q1",
+      "topic": "本文に「なぜ」が無い commit（review/code.md R4）",
+      "kind": "irreversible",
+      "loss": "discarded",
+      "question": "本文に「なぜ」が無い commit を、merge の前に書き直すか",
+      "decide": "Task agent が作った commit 7bac122e3 の本文に理由を足すか、そのまま merge するか。",
+      "points": [
+        "規則は「本文に『なぜ』」（CLAUDE.md）。7bac122e3（Task 1 の検証の証跡を置く）は、本文が Co-Authored-By だけ。",
+        "中身は evidence.jsonl に検証の結果を 5 行足しただけ。理由は直前の ae9d39478 の本文と tasks.md の検証の節で読める。",
+        "グラフが作った本文の空の commit（5 つ）は harness2#278 で「書き換えない・作る側を直す」と決め済み。"
+      ],
+      "no_figure": "commit の本文 1 つの違いで、図にすると要点の繰り返しになる",
+      "why": "merge した後の main の履歴は書き換えない。だから本文の無い commit は、**merge した時点で main に永久に残る**。",
+      "context": "main への merge は merge commit の形（squash しない）なので、枝の commit がそのまま main に入る。2026-11-01 以降の main の commit 1350 個のうち、本文が空か trailer だけのものは 663 個ある。ST61 の題「wip」の commit も、第 2 回 Q5 で「そのまま merge する」と答えている。",
+      "multi": false,
+      "allow_free": true,
+      "family": {
+        "name": "規則の形に合わない commit の本文が main に入る",
+        "siblings": [
+          {
+            "case": "Task agent が作った commit 7bac122e3（本文は trailer だけ）",
+            "decided": "未決 Q1"
+          },
+          {
+            "case": "グラフが作る commit（640cb4e3f・23a58c8eb・a9bb0cf36・db8a8fdf1・25d1791cb。本文が空）",
+            "decided": "本人の決定済み（harness2#278。過去の commit は書き換えない・作る側を直す）"
+          },
+          {
+            "case": "ST61 の題「wip」の commit",
+            "decided": "本人の答え済み（ST61 第 2 回 Q5。そのまま merge する）"
+          }
+        ]
+      },
+      "upstream_miss": {
+        "stage": "premises",
+        "why": "上流が拾える問いではない。Task 1 の実装で agent が本文に理由を書かずに commit し、Task のレビューも commit の本文を見ていなかった",
+        "prevention": "commit の本文の形を commit-msg の hook で機械に止めさせる（ハーネスの改良。harness2#278 と同じ族）"
+      },
+      "options": [
+        {
+          "label": "そのまま merge する（書き直さない）",
+          "gain": "枝の commit の番号が変わらず、グラフの記録（evidence.jsonl の head・review/code.md の HEAD の行）とずれない。手間が無い。",
+          "irreversible": "main に本文の無い commit が 1 つ永久に残る",
+          "harm": {
+            "when": "git log で main の履歴を読み、この commit の理由を知りたいとき。",
+            "who": "だれにも見えない（自分の repo の履歴の中だけ）。",
+            "link": "直前の ae9d39478 の本文を読めば分かる。",
+            "unknown": "なし。"
+          },
+          "recommended": true
+        },
+        {
+          "label": "本文を書き直してから merge する",
+          "gain": "この枝で Task agent が作った commit が全部規則の形になる。",
+          "irreversible": "7bac122e3 から後の commit（7 個以上）の番号が変わり、前の番号は捨てられる",
+          "harm": {
+            "when": "グラフの記録や指摘の根拠が、前の commit の番号を指していて、読み直したいとき。",
+            "who": "だれにも見えない（自分の repo とハーネスの記録の中だけ）。",
+            "link": "review/code.md の「HEAD a9bb0cf36」などの行が、もう無い commit を指す。",
+            "unknown": "グラフの merge gate が、書き換えた後の番号で指摘の commit の前後を正しく読めるか（試していない）。"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -3,6 +3,33 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 die() { echo "NG: $*" >&2; exit 1; }
+# 偽の Windows の zip の中身（check-artifacts.sh の win_fixture と同じ表。CH28 design D6）。
+# 引数: <置き場> <印のファイル>。更新係の宛先は呼び出し側が付ける
+fake_windows_tree() {
+  local d="$1" stamp_file="$2" pe="$root/tools/release/fake-pe.py" e
+  mkdir -p "$d/pgsql/bin" "$d/pgsql/lib"
+  for e in ashiato-server ashiato-setup ashiato-updater; do
+    python3 "$pe" "$d/$e.exe" exe --text "$stamp_file" KERNEL32.dll ws2_32.dll
+  done
+  python3 "$pe" "$d/pgsql/bin/postgres.exe" exe --text "$stamp_file" VCRUNTIME140.dll libpq.dll KERNEL32.dll
+  python3 "$pe" "$d/pgsql/bin/libpq.dll" dll VCRUNTIME140.dll KERNEL32.dll
+  python3 "$pe" "$d/pgsql/bin/msvcp140.dll" dll VCRUNTIME140.dll VCRUNTIME140_1.dll KERNEL32.dll api-ms-win-crt-runtime-l1-1-0.dll
+  python3 "$pe" "$d/pgsql/bin/vcruntime140.dll" dll KERNEL32.dll api-ms-win-crt-runtime-l1-1-0.dll
+  python3 "$pe" "$d/pgsql/bin/vcruntime140_1.dll" dll KERNEL32.dll api-ms-win-crt-runtime-l1-1-0.dll VCRUNTIME140.dll
+  python3 "$pe" "$d/pgsql/lib/plpgsql.dll" dll postgres.exe VCRUNTIME140.dll KERNEL32.dll
+  python3 "$pe" "$d/pgsql/bin/icudt67.dll" dll
+  # build.sh の vc_runtime_dlls に足した名前も組み立てと同じに置く（VC_FILES_LINE と同じ並び。code.md R8）
+  local vc
+  for vc in $("$root/tools/release/build.sh" --print-vc-runtime-dlls); do
+    [ -f "$d/pgsql/bin/$vc" ] || python3 "$pe" "$d/pgsql/bin/$vc" dll KERNEL32.dll
+  done
+  printf 'https://api.github.com/repos/rai-256/ashiato/releases?per_page=20\n' >>"$d/ashiato-updater.exe"
+  : >"$d/db-roles.sql"
+}
+# 偽の zip の許諾の行も build.sh の vc_runtime_dlls から作る（並びは 1 つ。code.md R8）
+VC_FILES_LINE="files: $("$root/tools/release/build.sh" --print-vc-runtime-dlls | sed 's#^#pgsql\\bin\\#' | paste -sd, - | sed 's/,/, /g')"
+export root VC_FILES_LINE
+export -f fake_windows_tree  # 偽の gh（別の bash）が呼ぶ
 usage() { echo "使い方: $0 <run-id> <版番号>|--channel nightly <run-id> <版番号>|--self-test" >&2; exit 2; }
 
 # 下書きの印の名前は渡した版番号（v<版番号>）で、-beta. を含めば先行公開にする（D16）。
@@ -116,16 +143,9 @@ NOTICES
   (cd "$work" && zip -q collector-windows.zip "${files[@]}" ashiato-collector-windows.exe)
   # サーバの Windows の zip は ST55 の形（インストーラ・同梱の PostgreSQL・db-roles.sql）に許諾の 3 点を足す
   local win="$work/server-windows"
-  mkdir -p "$win/pgsql/bin"
-  cp "$work/stamp" "$win/ashiato-server.exe"
-  cp "$work/stamp" "$win/ashiato-setup.exe"
-  printf '%s\nhttps://api.github.com/repos/rai-256/ashiato/releases?per_page=20' "$(<"$work/stamp")" >"$win/ashiato-updater.exe"
-  : >"$win/db-roles.sql"
-  : >"$win/pgsql/bin/postgres.exe"
-  : >"$win/pgsql/bin/vcruntime140.dll"
-  : >"$win/pgsql/bin/msvcp140.dll"
+  fake_windows_tree "$win" "$work/stamp"
   cp "$work/LICENSE" "$work/SOURCE.txt" "$win/"
-  { cat "$work/THIRD-PARTY-NOTICES.txt"; printf '\n%s\n' '== PostgreSQL' '== Microsoft Visual C++ Runtime'; } >"$win/THIRD-PARTY-NOTICES.txt"
+  { cat "$work/THIRD-PARTY-NOTICES.txt"; printf '\n%s\n' '== PostgreSQL' '== Microsoft Visual C++ Runtime' "$VC_FILES_LINE"; } >"$win/THIRD-PARTY-NOTICES.txt"
   (cd "$win" && zip -qr "$work/server-windows.zip" .)
   cat >"$fake/gh" <<'EOF'
 #!/usr/bin/env bash
@@ -220,15 +240,10 @@ Apache License of play-services-location
 NOTICES
   printf 'Commit: %s\n' 0000000000000000000000000000000000000000 >"$out/SOURCE.txt"
   tar -czf "$out/ashiato-server-$v-linux-x86_64.tar.gz" -C "$out" stamp LICENSE THIRD-PARTY-NOTICES.txt SOURCE.txt
-  printf '%s\n' "$stamp" >"$out/server-fixture/ashiato-server.exe"
-  printf '%s\n' "$stamp" >"$out/server-fixture/ashiato-setup.exe"
-  printf '%s\nhttps://api.github.com/repos/rai-256/ashiato/releases?per_page=20' "$stamp" >"$out/server-fixture/ashiato-updater.exe"
-  : >"$out/server-fixture/db-roles.sql"
-  : >"$out/server-fixture/pgsql/bin/postgres.exe"
-  : >"$out/server-fixture/pgsql/bin/vcruntime140.dll"
-  : >"$out/server-fixture/pgsql/bin/msvcp140.dll"
+  printf '%s\n' "$stamp" >"$out/server-stamp"
+  fake_windows_tree "$out/server-fixture" "$out/server-stamp"
   cp "$out/LICENSE" "$out/SOURCE.txt" "$out/server-fixture/"
-  { cat "$out/THIRD-PARTY-NOTICES.txt"; printf '\n%s\n' '== PostgreSQL' '== Microsoft Visual C++ Runtime'; } >"$out/server-fixture/THIRD-PARTY-NOTICES.txt"
+  { cat "$out/THIRD-PARTY-NOTICES.txt"; printf '\n%s\n' '== PostgreSQL' '== Microsoft Visual C++ Runtime' "$VC_FILES_LINE"; } >"$out/server-fixture/THIRD-PARTY-NOTICES.txt"
   (cd "$out/server-fixture" && zip -qr "../ashiato-server-$v-windows-x86_64.zip" .)
   printf 'https://api.github.com/repos/rai-256/ashiato/releases?per_page=20\n' >"$out/ashiato-collector-windows.exe"
   (cd "$out" && zip -q "ashiato-collector-windows-$v-x86_64.zip" stamp LICENSE THIRD-PARTY-NOTICES.txt SOURCE.txt ashiato-collector-windows.exe)
@@ -242,7 +257,7 @@ NOTICES
     cp "$out/SOURCE.txt" "$out/assets/licenses/SOURCE.txt"
     (cd "$out" && zip -q "ashiato-collector-$v.apk" classes.dex assets/licenses/LICENSE assets/licenses/THIRD-PARTY-NOTICES.txt assets/licenses/SOURCE.txt)
   fi
-  rm -rf "$out/server-fixture" "$out/stamp" "$out/classes.dex" "$out/LICENSE" "$out/THIRD-PARTY-NOTICES.txt" "$out/SOURCE.txt" "$out/assets" "$out/ashiato-collector-windows.exe"
+  rm -rf "$out/server-fixture" "$out/server-stamp" "$out/stamp" "$out/classes.dex" "$out/LICENSE" "$out/THIRD-PARTY-NOTICES.txt" "$out/SOURCE.txt" "$out/assets" "$out/ashiato-collector-windows.exe"
   # 検査していないファイルが置き場にあっても、下書きには載らないこと（R22）
   printf 'x\n' >"$out/extra.txt"
   exit 0
@@ -277,17 +292,23 @@ EOF
   local version
   version="$("$root/tools/release/version.sh" source)"
   export DRAFT_SELF_TEST_VERSION="$version"
+  # 確かめの下書きに渡す版番号は固定の 0.0.1-beta.1。下書きの印の名前は v<版番号>で、番号の印 build-* と混ざらない（D7）
+  local draft_version=0.0.1-beta.1
 
   echo "== Scenario: 確かめの組み立ては、印を作らずに下書きのリリースになる"
-  DRAFT_SELF_TEST_CALLS="$calls" PATH="$fake_bin:$PATH" "$0" 42 "${version}-beta.1"
+  DRAFT_SELF_TEST_CALLS="$calls" PATH="$fake_bin:$PATH" "$0" 42 "$draft_version"
   [[ "$(wc -l <"$calls")" == 1 ]] || die '下書きの要求が 1 つでない'
-  grep -Fq "release create v${version}-beta.1 " "$calls" || die '下書きの release create が無い'
+  grep -Fq "release create v$draft_version " "$calls" || die '下書きの release create が無い'
   grep -Fq -- '--draft' "$calls" || die 'draft 指定が無い'
   grep -Fq -- '--prerelease' "$calls" || die 'prerelease 指定が無い'
   grep -Fq -- '--target main' "$calls" || die 'main target 指定が無い'
   grep -Fq -- '--notes' "$calls" || die '本文の指定が無い'
   grep -Fq "出所の版 $version" "$calls" || die '本文に配布物の出所の版が無い'
   ! grep -Eq 'tag|publish' "$calls" || die '印または公開の要求が出た'
+  local created_tag
+  created_tag="$(awk '{print $3}' "$calls")"
+  [[ "$created_tag" == "v$draft_version" ]] || die "下書きの印の名前が想定と違う: $created_tag"
+  [[ "$created_tag" != build-* ]] || die "下書きの印の名前が build- で始まる: $created_tag"
   [[ "$(tr ' ' '\n' <"$calls" | grep -cE '\.(tar\.gz|zip|apk)$')" == 4 ]] || die '載せる配布物が 4 つでない'
   for name in "ashiato-server-$version-linux-x86_64.tar.gz" "ashiato-server-$version-windows-x86_64.zip" \
     "ashiato-collector-windows-$version-x86_64.zip" "ashiato-collector-$version.apk"; do
@@ -303,7 +324,7 @@ EOF
   echo "== Scenario: 確かめの組み立ても、配布物が欠ければ下書きを作らない"
   : >"$calls"
   if DRAFT_SELF_TEST_CALLS="$calls" DRAFT_SELF_TEST_MISSING_APK=1 PATH="$fake_bin:$PATH" \
-      "$0" 42 "${version}-beta.1" >/dev/null 2>&1; then
+      "$0" 42 "$draft_version" >/dev/null 2>&1; then
     die '配布物が欠けたのに成功した'
   fi
   [[ ! -s "$calls" ]] || die '配布物が欠けたのに配布元へ要求を出した'
@@ -312,7 +333,7 @@ EOF
   local run out
   for run in $'fork/ashiato\to/ashiato\tsuccess\tci' $'o/ashiato\to/ashiato\tsuccess\tnightly' $'o/ashiato\to/ashiato\tfailure\tci'; do
     : >"$calls"
-    if out="$(DRAFT_SELF_TEST_CALLS="$calls" DRAFT_SELF_TEST_RUN="$run" PATH="$fake_bin:$PATH" "$0" 42 "${version}-beta.1" 2>&1)"; then
+    if out="$(DRAFT_SELF_TEST_CALLS="$calls" DRAFT_SELF_TEST_RUN="$run" PATH="$fake_bin:$PATH" "$0" 42 "$draft_version" 2>&1)"; then
       die "出所の確かめを通らない run で成功した: $run"
     fi
     grep -Fq 'run 42 は' <<<"$out" || die "出所の確かめ以外の理由で落ちた: $out"

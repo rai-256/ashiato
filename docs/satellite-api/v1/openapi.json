@@ -1,0 +1,194 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "ashiato 衛星向け API",
+    "description": "衛星が使う口の契約。本体の収集アプリと画面のための内部の口は載せない。\n\n断りの本文は `{\"error\": <種別>}`。資格情報の判定は版と道の判定より先で、資格情報が無いか認められない求めはどの道でも 401 `unauthorized`、衛星でない資格情報は 403 `not_satellite`。受けていない版の道（`/satellite` そのものを含む）は 404 `unsupported_version` で、受ける版の一覧 `api_versions` が付く。受ける版の中の契約に無い道は 404 `not_found`、契約にある道への契約に無いメソッドは 405 `method_not_allowed`。\n\n外す日を置いた版の道の応答には、断りを含めて見出し `Sunset`（外す日の 00:00 UTC。例 `Sat, 10 Jul 2027 00:00:00 GMT`。RFC 8594）が付く。外す日を置いていない版の応答には付かない。",
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    },
+    "version": "1.0"
+  },
+  "paths": {
+    "/satellite/v1/me": {
+      "get": {
+        "tags": [],
+        "summary": "確かめる口。衛星が、資格情報を設定できたかと、サーバが受ける版を確かめる。",
+        "operationId": "me_get",
+        "responses": {
+          "200": {
+            "description": "求めた衛星自身と、受ける版の一覧",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteMe"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "資格情報が無いか認められない（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "衛星の資格情報でない（`not_satellite`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "この版を受けていない（`unsupported_version`。版を外した後など）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteUnsupportedVersion"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "契約に無いメソッド（`method_not_allowed`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "サーバの中の失敗（`internal`。読み出しの記録に書けないときなど）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "SatelliteIdentity": {
+        "type": "object",
+        "description": "衛星の識別子と名前。",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "登録した識別子。"
+          },
+          "name": {
+            "type": "string",
+            "description": "登録した名前。"
+          }
+        }
+      },
+      "SatelliteMe": {
+        "type": "object",
+        "description": "確かめる口の応答。衛星自身と受ける版のほかは返さない。",
+        "required": [
+          "satellite",
+          "api_versions"
+        ],
+        "properties": {
+          "api_versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServedVersion"
+            },
+            "description": "サーバが受ける衛星向けの API の版。"
+          },
+          "satellite": {
+            "$ref": "#/components/schemas/SatelliteIdentity",
+            "description": "求めた衛星自身。"
+          }
+        }
+      },
+      "SatelliteRefusal": {
+        "type": "object",
+        "description": "衛星向けの口の断りの本文。",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "断りの種別。版 1 の値は `unauthorized`（401。資格情報が無いか認められない）・\n`not_satellite`（403。衛星の資格情報でない）・`unsupported_version`（404。受けていない版）・\n`not_found`（404。契約に無い道）・`method_not_allowed`（405。契約に無いメソッド）・\n`internal`（500。サーバの中の失敗。読み出しの記録に書けないときなど）。知らない値は状態の番号で扱う。"
+          }
+        }
+      },
+      "SatelliteUnsupportedVersion": {
+        "type": "object",
+        "description": "受けていない版を呼ばれたときの断りの本文（404）。",
+        "required": [
+          "error",
+          "api_versions"
+        ],
+        "properties": {
+          "api_versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServedVersion"
+            },
+            "description": "サーバが受ける衛星向けの API の版。"
+          },
+          "error": {
+            "type": "string",
+            "description": "断りの種別。`unsupported_version`。"
+          }
+        }
+      },
+      "ServedVersion": {
+        "type": "object",
+        "description": "サーバが受ける版の 1 つ。",
+        "required": [
+          "version",
+          "sunset"
+        ],
+        "properties": {
+          "sunset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "外す日（`YYYY-MM-DD`）。置いていなければ `null`。"
+          },
+          "version": {
+            "type": "string",
+            "description": "`<大きい版>.<小さい版>`。"
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "satellite_credential": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "衛星の資格情報。`Authorization: Bearer ashsat_<識別子>_<乱数>` の見出しを付ける。"
+      }
+    }
+  },
+  "security": [
+    {
+      "satellite_credential": []
+    }
+  ]
+}

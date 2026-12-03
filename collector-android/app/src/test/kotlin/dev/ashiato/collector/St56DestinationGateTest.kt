@@ -110,7 +110,9 @@ class St56DestinationGateTest {
     fun `保留通知を押すと設定画面に未送信件数と承認ボタンが出る`() {
         // Scenario: 保留の間は通知で促し、押すと設定の画面が開く
         DestinationGate(prefs).reconcile("https://b.example/api", backlog(3))
-        val service = Robolectric.buildService(LocationService::class.java, Intent()).create().get()
+        // 起動の突き合わせ（reconcileDestination）を同じ糸で終わらせる。本物の LocationService だと裏の糸で
+        // 未送信 0 件として承認し直し、下の保留を後から消して通知が出ないことがある（CI run 46170052091）
+        val service = Robolectric.buildService(TestableLocationService::class.java, Intent()).create().get()
         DestinationGate(prefs).reconcile("https://b.example/api", backlog(3))
         service.showDestinationNotice()
         val notification = shadowOf(service.getSystemService(android.app.NotificationManager::class.java))

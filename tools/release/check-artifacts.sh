@@ -8,7 +8,7 @@ quiet_build() {
   "$@" >"$log" 2>&1 || { tail -n 40 "$log" >&2; return 1; }
 }
 . "$root/tools/release/android-tools.sh"
-usage() { echo "使い方: $0 <置き場> [--channel <release|beta|nightly>] [--allow-debug-key] [--expect-version <版番号>] [--expect-license <ファイル>] | check <置き場> [...] | apk-version [--expect-version <版番号>] <apk...> | apk-label <apk> | apk-manifest <apk> | --self-test | --self-test-android" >&2; exit 2; }
+usage() { echo "使い方: $0 <置き場> [--channel <release|beta|nightly>] [--allow-debug-key] [--expect-version <版番号>] [--expect-license <ファイル>] | check <置き場> [...] | apk-version --expect-version <版番号> <apk...> | apk-build <版番号> | apk-label <apk> | apk-manifest <apk> | --self-test | --self-test-android" >&2; exit 2; }
 
 apk_dump() {
   local apk="$1"; [ -f "$apk" ] || die "APK が無い: $apk"
@@ -73,15 +73,31 @@ apk_version() {
   [ -n "$line" ] || die "APK の版番号が読めない: $apk"
   version_code="${line#versionCode=\'}"; version_code="${version_code%%\'*}"
   version_name="${line#*versionName=\'}"; version_name="${version_name%\'}"
-  expected_code="$("$root/tools/release/version.sh" code "$version_name")" || die "APK の versionName が不正: $version_name"
   echo "== Scenario: 組み立てた APK の versionCode は、渡した版番号から計算した値"
-  if [ -n "$want" ]; then
-    # 渡した版番号と比べる（APK 自身の versionName から計算するだけでは、渡した値を無視しても通る。code_verify R25）
-    [ "$version_name" = "$want" ] || die "APK の versionName が渡した版番号と違う: $line（期待 $want）"
-    expected_code="$("$root/tools/release/version.sh" code "$want")"
-  fi
+  # 渡した版番号と必ず比べる（APK 自身の versionName から計算するだけでは、渡した値を無視した APK や、
+  # 置き場に残った別の組み立ての APK でも通る。code_verify R25・code-verify R4）
+  [ -n "$want" ] || die "比べる版番号（--expect-version）が無い: $apk"
+  [ "$version_name" = "$want" ] || die "APK の versionName が渡した版番号と違う: $line（期待 $want）"
+  expected_code="$("$root/tools/release/version.sh" code "$want")" || die "渡した版番号が不正: $want"
   [ "$version_code" = "$expected_code" ] || die "APK の versionCode が版番号から計算した値と違う: $line（期待 $expected_code）"
   echo "OK: $line"
+}
+
+# 渡した版番号で携帯の release を組み、組んだ APK の版を渡した版番号と比べる（tasks 2.2）。
+# 前の組み立ての APK を拾わないよう、組む前に置き場を空にする（code-verify R4）
+apk_build() {
+  local v="$1" out="$root/collector-android/app/build/outputs/apk/release" apk n=0 log
+  "$root/tools/release/version.sh" check "$v" >/dev/null
+  rm -rf "$out"
+  log="$(mktemp "${TMPDIR:-/tmp}/apk-build.XXXXXX")"
+  quiet_build "$log" env ASHIATO_BUILD_VERSION="$v" "$root/collector-android/gradlew" -p "$root/collector-android" :app:assembleRelease \
+    || { rm -f "$log"; die "携帯の release を組めない（版番号 $v）"; }
+  rm -f "$log"
+  for apk in "$out"/*.apk; do
+    [ -f "$apk" ] || continue
+    apk_version "$apk" "$v"; n=$((n + 1))
+  done
+  [ "$n" -ge 1 ] || die "組んだ APK が無い: $out"
 }
 
 artifact_stamp() {
@@ -196,11 +212,9 @@ check_windows_contents() {
   grep -Fxq 'ashiato-updater.exe' <<<"$entries" || die "Windows の zip に更新係が無い"
   grep -Fxq 'db-roles.sql' <<<"$entries" || die "Windows の zip に db-roles.sql が無い"
   grep -Eq '^pgsql/bin/postgres\.exe$' <<<"$entries" || die "Windows の zip に PostgreSQL が無い"
-  # 同梱の PostgreSQL（EDB の MSVC の組み立て）が要る VC の実行時の DLL。まっさらな Windows には無い（D33（仮）・review R28）
-  local crt
-  for crt in vcruntime140.dll msvcp140.dll; do
-    grep -Fxq "pgsql/bin/$crt" <<<"$entries" || die "Windows の zip に pgsql/bin/$crt が無い（まっさらな Windows で同梱の PostgreSQL が起きない）"
-  done
+  # 同梱の PostgreSQL（EDB の MSVC の組み立て）が読む DLL が、読む側から見える置き場か Windows の一覧にあること（D33（仮）・review R28・CH28 D2）
+  local dll_out
+  dll_out="$("$root/tools/release/check-dll-imports.sh" "$archive" 2>&1)" || die "Windows の zip の読み込む DLL の検査で落ちた: $dll_out"
   grep -Eq '(^|/)web/|(^|/)admin/' <<<"$entries" && die "Windows の zip に管理画面の配布物がある" || true
   # 同梱した PostgreSQL の許諾（ST55 D13・申し送り C12）。PostgreSQL があるなら、根の THIRD-PARTY-NOTICES.txt に見出しがある
   if grep -Eq '^pgsql/' <<<"$entries"; then
@@ -210,6 +224,16 @@ check_windows_contents() {
     grep -Eq '^== PostgreSQL$' <<<"$notices" || die 'THIRD-PARTY-NOTICES.txt に PostgreSQL の許諾の見出しが無い'
     grep -Eq '^== Microsoft Visual C\+\+ Runtime$' <<<"$notices" || die 'THIRD-PARTY-NOTICES.txt に VC の実行時の DLL の見出しが無い'
     grep -Eq '^== rustls ' <<<"$notices" || die 'THIRD-PARTY-NOTICES.txt に更新係の rustls の見出しが無い'
+    # 許諾の一覧の VC ランタイムの名前と、zip の pgsql/bin の VC ランタイムの DLL の名前が同じこと（CH28 D7（仮））
+    local listed present extra lacking
+    listed="$(sed -n '/^== Microsoft Visual C++ Runtime$/,/^==/{s/^files: //p}' <<<"$notices" | tr ',' '\n' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s#^pgsql\\bin\\##' | grep -v '^$' | tr 'A-Z' 'a-z' | sort -u || true)"
+    present="$(sed -nE 's#^pgsql/bin/((vcruntime|msvcp|concrt)[^/]*\.dll)$#\1#Ip' <<<"$entries" | tr 'A-Z' 'a-z' | sort -u)"
+    # 空の側を printf '%s\n' で渡すと空の 1 行が差に出て、示す名前が空になる。名前の無い行は比べない（code.md R9）
+    [[ -n "$listed" ]] || die 'THIRD-PARTY-NOTICES.txt の VC ランタイムの節に files: の行（pgsql\bin\<名前>）が無い'
+    extra="$(comm -13 <(grep -v '^$' <<<"$listed" || true) <(grep -v '^$' <<<"$present" || true) | tr '\n' ' ')"
+    lacking="$(comm -23 <(grep -v '^$' <<<"$listed" || true) <(grep -v '^$' <<<"$present" || true) | tr '\n' ' ')"
+    [[ -z "$extra" ]] || die "zip に有る VC ランタイムの DLL が許諾の一覧に無い: $extra"
+    [[ -z "$lacking" ]] || die "許諾の一覧にある VC ランタイムの DLL が zip に無い: $lacking"
   fi
   local server_text setup_text updater_text entry
   server_text=""; setup_text=""; updater_text=""
@@ -247,6 +271,23 @@ check_collector_windows_contents() {
   return 0
 }
 
+# 署名していない APK（D2（仮））: 署名した APK と同じ組み立ての印を持ち、署名を持たない
+check_unsigned_apk() {
+  local unsigned="$1" signed="$2" version="$3" name signer entries signed_stamp
+  name="$(basename "$unsigned")"
+  ARTIFACT_STAMP="$(artifact_stamp "$unsigned" "$version")" || exit 1
+  signed_stamp="$(artifact_stamp "$signed" "$version")" || exit 1
+  [[ "$ARTIFACT_STAMP" == "$signed_stamp" ]] || die "$name の組み立ての印が署名した APK と違う: $ARTIFACT_STAMP（署名した APK $signed_stamp）"
+  check_artifact_files "$unsigned" "$name"
+  check_apk_fields "$unsigned"
+  # 一覧を先に取る（grep -q が早く閉じると unzip が SIGPIPE で落ち、pipefail が拾う）
+  entries="$(/usr/bin/unzip -Z1 "$unsigned")" || die "$name を読めない"
+  if grep -Eiq '^META-INF/.*\.(SF|RSA|DSA|EC)$' <<<"$entries"; then die "$name が署名を持つ"; fi
+  signer="$(android_tool apksigner)" || die "apksigner が無い"
+  if "$signer" verify "$unsigned" >/dev/null 2>&1; then die "$name が署名を持つ"; fi
+  return 0
+}
+
 check_artifacts() {
   local dir="$1" channel=release allow_debug=0 expected_version="" expected_license="" expected cert apk name
   shift
@@ -265,6 +306,7 @@ check_artifacts() {
   [[ -d "$dir" ]] || die "配布物の置き場が無い: $dir"
   if [[ -z "$expected_version" ]]; then
     expected_version="$(find "$dir" -maxdepth 1 -type f -printf '%f\n' | sed -nE \
+      -e '/-unsigned\.apk$/d' \
       -e 's/^ashiato-server-(.*)-linux-x86_64\.tar\.gz$/\1/p' \
       -e 's/^ashiato-server-(.*)-windows-x86_64\.zip$/\1/p' \
       -e 's/^ashiato-collector-windows-(.*)-x86_64\.zip$/\1/p' \
@@ -283,6 +325,12 @@ check_artifacts() {
     expected_names+=("ashiato-collector-${expected_version}.apk")
   fi
   EXPECTED_VERSION="$expected_version"
+  # 署名していない APK は番号の下書きの置き場（--allow-debug-key の検査）にだけ置く。公開へ上げる置き場にあれば落とす（D2（仮）・code.md R17）
+  if [[ "$allow_debug" != 1 ]]; then
+    for name in "$dir"/*-unsigned.apk; do
+      [[ -e "$name" ]] && die "署名していない APK は下書きの置き場にだけ置く（公開する置き場にある）: $(basename "$name")"
+    done
+  fi
   if [[ "$channel" == nightly || "$allow_debug" == 1 ]]; then SOURCE_BY_COMMIT=1; else SOURCE_BY_COMMIT=0; fi
   for name in "${expected_names[@]}"; do
     [[ -f "$dir/$name" ]] || die "欠けた配布物: $name"
@@ -291,6 +339,15 @@ check_artifacts() {
     if [[ "$name" == ashiato-server-*-windows-x86_64.zip ]]; then
       echo '== Scenario: Windows の配布物にインストーラと PostgreSQL が入り、管理画面は入らない'
       check_windows_contents "$dir/$name"
+      echo '== Scenario: 組んだ Windows の配布物は、読み込む DLL が全部そろっている'
+      # 一覧は変数に取ってから比べる（grep -q が先に抜けて unzip が SIGPIPE になるのを避ける）
+      local vc zip_listing vc_names
+      zip_listing="$(/usr/bin/unzip -Z1 "$dir/$name")" || die "$name の一覧を読めない"
+      # 名前は build.sh の vc_runtime_dlls から読む（並びは 1 つ。code.md R8）
+      vc_names="$("$root/tools/release/build.sh" --print-vc-runtime-dlls)" || die 'build.sh から VC ランタイムの名前を読めない'
+      for vc in $vc_names; do
+        grep -Fxq "pgsql/bin/$vc" <<<"$zip_listing" || die "$name の pgsql/bin に $vc が無い"
+      done
     fi
     if [[ "$name" == ashiato-collector-windows-*-x86_64.zip ]]; then
       echo '== Scenario: 配る組み立ては宛先を変える口を持たない'
@@ -339,6 +396,11 @@ check_artifacts() {
       [[ -n "${ASHIATO_EXPECT_CERT_SHA256:-}" && "$cert" == "$ASHIATO_EXPECT_CERT_SHA256" ]] || die "APK の署名の指紋が期待値と違う"
     fi
   fi
+  # 番号の置き場（D2（仮））: 署名していない APK があれば、debug の鍵の APK と同じ組み立てで、署名を持たないことを見る
+  local unsigned="$dir/ashiato-collector-${expected_version}-unsigned.apk"
+  if [[ "$channel" != nightly && -f "$unsigned" ]]; then
+    check_unsigned_apk "$unsigned" "$dir/ashiato-collector-${expected_version}.apk" "$expected_version"
+  fi
   echo "OK: $channel の配布物を検査した（版 $expected_version）"
 }
 
@@ -349,12 +411,14 @@ range_self_test() {
   clone="$work/clone"
   git clone -q --local --no-hardlinks "$root" "$clone"
   echo "== Scenario: 桁を超える版番号では、携帯の組み立てが失敗する"
-  sed -i 's/^version = "[^"]*"/version = "0.100.0"/' "$clone/Cargo.toml"
+  # 出所 0.0.1・左の数字のファイル 0 の写しの木に、真ん中の数字が上限 999 を超える番号（左は MAJOR と同じ）を渡す
+  sed -i 's/^version = "[^"]*"/version = "0.0.1"/' "$clone/Cargo.toml"
+  printf '0\n' >"$clone/tools/release/MAJOR"
   local output
-  if output=$(cd "$clone/collector-android" && ./gradlew --no-build-cache --no-configuration-cache -q :app:assembleDebug 2>&1); then
+  if output=$(cd "$clone/collector-android" && ASHIATO_BUILD_VERSION=0.1000.0 ./gradlew --no-build-cache --no-configuration-cache -q :app:assembleDebug 2>&1); then
     die "桁を超えた版番号の検査が成功した"
   fi
-  grep -Fq 'MINOR が上限を超えた' <<<"$output" || die "Gradle が MINOR 超過以外の理由で失敗した: $output"
+  grep -Fq '真ん中の数字が上限 999 を超えた' <<<"$output" || die "Gradle が真ん中の数字の超過以外の理由で失敗した: $output"
   echo "OK: 桁を超えた版番号を Gradle の版検査が拒否した"
 }
 
@@ -376,6 +440,8 @@ self_test() {
   SELF_TEST_WORK="$work"
   trap self_test_cleanup EXIT
   trap 'self_test_cleanup; exit 130' INT TERM
+  "$root/tools/release/check-dll-imports.sh" --self-test
+  "$root/tools/release/build.sh" --self-test-vc-runtime
   # apksigner の出力の形は build-tools の版で違う（36.x: `Signer #1 …`、37.0.0: `V2 Signer: …`。CI の runner は 37）。
   # 手元の SDK の版に依らず、両方の形を読めることを固定の文字列で確かめる
   local fp=54b02d70bc1ee41c22df5c9bccafd3bc2de77a99e2b14c16ff15842beeb2136c
@@ -394,17 +460,29 @@ self_test() {
   # ST55 の Windows のサーバの zip の形（インストーラ・PostgreSQL・db-roles.sql）に、ST53 の許諾の 3 点を足した偽物。
   # LICENSE と SOURCE.txt は $work の今の中身を写す
   win_fixture() {
-    local stage="$1" stamp_file="$2" zip_out="$3"
-    rm -rf "$stage"; mkdir -p "$stage/pgsql/bin"
-    cp "$stamp_file" "$stage/ashiato-server.exe"
-    cp "$stamp_file" "$stage/ashiato-setup.exe"
-    cp "$stamp_file" "$stage/ashiato-updater.exe"
+    local stage="$1" stamp_file="$2" zip_out="$3" pe="$root/tools/release/fake-pe.py" e
+    rm -rf "$stage"; mkdir -p "$stage/pgsql/bin" "$stage/pgsql/lib"
+    # 偽物の中身は design D6 の表のとおり（draft.sh の偽の zip と同じ）。印の文字列は --text で末尾に持たせる
+    for e in ashiato-server ashiato-setup ashiato-updater; do
+      python3 "$pe" "$stage/$e.exe" exe --text "$stamp_file" KERNEL32.dll ws2_32.dll
+    done
     printf 'https://api.github.com/repos/rai-256/ashiato/releases?per_page=20\n' >> "$stage/ashiato-updater.exe"
-    cp "$stamp_file" "$stage/pgsql/bin/postgres.exe"
-    : >"$stage/pgsql/bin/vcruntime140.dll"; : >"$stage/pgsql/bin/msvcp140.dll"
+    python3 "$pe" "$stage/pgsql/bin/postgres.exe" exe --text "$stamp_file" VCRUNTIME140.dll libpq.dll KERNEL32.dll
+    python3 "$pe" "$stage/pgsql/bin/libpq.dll" dll VCRUNTIME140.dll KERNEL32.dll
+    python3 "$pe" "$stage/pgsql/bin/msvcp140.dll" dll VCRUNTIME140.dll VCRUNTIME140_1.dll KERNEL32.dll api-ms-win-crt-runtime-l1-1-0.dll
+    python3 "$pe" "$stage/pgsql/bin/vcruntime140.dll" dll KERNEL32.dll api-ms-win-crt-runtime-l1-1-0.dll
+    python3 "$pe" "$stage/pgsql/bin/vcruntime140_1.dll" dll KERNEL32.dll api-ms-win-crt-runtime-l1-1-0.dll VCRUNTIME140.dll
+    python3 "$pe" "$stage/pgsql/lib/plpgsql.dll" dll postgres.exe VCRUNTIME140.dll KERNEL32.dll
+    python3 "$pe" "$stage/pgsql/bin/icudt67.dll" dll
+    # build.sh の vc_runtime_dlls に足した名前も、組み立てと同じに置いて許諾の行に挙げる（code.md R8）
+    local vc vc_line=""
+    for vc in $("$root/tools/release/build.sh" --print-vc-runtime-dlls); do
+      [[ -f "$stage/pgsql/bin/$vc" ]] || python3 "$pe" "$stage/pgsql/bin/$vc" dll KERNEL32.dll
+      vc_line+="${vc_line:+, }pgsql\\bin\\$vc"
+    done
     cp "$root/tools/db-roles.sql" "$stage/db-roles.sql"
     cp "$work/LICENSE" "$work/SOURCE.txt" "$stage/"
-    { fake_notices; printf '\n%s\n' '== PostgreSQL' 'PostgreSQL Database Management System' '== Microsoft Visual C++ Runtime'; } >"$stage/THIRD-PARTY-NOTICES.txt"
+    { fake_notices; printf '\n%s\n' '== PostgreSQL' 'PostgreSQL Database Management System' '== Microsoft Visual C++ Runtime' "files: $vc_line"; } >"$stage/THIRD-PARTY-NOTICES.txt"
     rm -f "$zip_out"; (cd "$stage" && zip -q -r "$zip_out" .)
   }
   local out="$work/out" real="$work/real"; mkdir -p "$out" "$real"
@@ -545,6 +623,7 @@ self_test() {
   grep -Fq 'ASHIATO_SETUP_TEST_BAD' "$bad_windows/ashiato-setup.exe" || die 'self-test の偽インストーラに試験差し込みが無い'
   (cd "$bad_windows" && zip -q -r "$out/bad-windows.zip" .)
   if output=$(check_windows_contents "$out/bad-windows.zip" 2>&1); then die '試験差し込みのある Windows zip を通した'; fi
+  grep -Fq '試験差し込みがある' <<<"$output" || die "試験差し込みが別の理由で落ちた: $output"
   rm -f "$out/bad-windows.zip"
   # 更新係の試験差し込み・試験用設定ファイル・宛先の欠落も配る形では落ちる
   rm -rf "$bad_windows"; mkdir -p "$bad_windows"
@@ -552,12 +631,14 @@ self_test() {
   printf 'ASHIATO_UPDATER_TEST_BAD\nsettings/test-hooks.json\n' >> "$bad_windows/ashiato-updater.exe"
   (cd "$bad_windows" && zip -q -r "$out/bad-windows.zip" .)
   if output=$(check_windows_contents "$out/bad-windows.zip" 2>&1); then die '更新係の試験差し込みを通した'; fi
+  grep -Fq '更新係に試験' <<<"$output" || die "更新係の試験差し込みが別の理由で落ちた: $output"
   rm -f "$out/bad-windows.zip"
   rm -rf "$bad_windows"; mkdir -p "$bad_windows"
   (cd "$bad_windows" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip")
-  cp "$work/stamp" "$bad_windows/ashiato-updater.exe"
+  python3 "$root/tools/release/fake-pe.py" "$bad_windows/ashiato-updater.exe" exe --text "$work/stamp" KERNEL32.dll ws2_32.dll
   (cd "$bad_windows" && zip -q -r "$out/bad-windows.zip" .)
   if output=$(check_windows_contents "$out/bad-windows.zip" 2>&1); then die '宛先の無い更新係を通した'; fi
+  grep -Fq 'GitHub releases の宛先が無い' <<<"$output" || die "宛先の無い更新係が別の理由で落ちた: $output"
   rm -f "$out/bad-windows.zip"
   rm -rf "$bad_windows"; mkdir -p "$bad_windows"
   (cd "$bad_windows" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip")
@@ -565,20 +646,27 @@ self_test() {
   printf 'https://api.github.com\n' >> "$bad_windows/ashiato-updater.exe"
   (cd "$bad_windows" && zip -q -r "$out/bad-windows.zip" .)
   if output=$(check_windows_contents "$out/bad-windows.zip" 2>&1); then die 'GitHub API だけの更新係を通した'; fi
+  grep -Fq 'GitHub releases の宛先が無い' <<<"$output" || die "GitHub API だけの更新係が別の理由で落ちた: $output"
   rm -f "$out/bad-windows.zip"
   rm -rf "$bad_windows"; mkdir -p "$bad_windows"
   (cd "$bad_windows" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip")
   printf 'settings/test-hooks.json\nhttps://api.github.com/repos/rai-256/ashiato/releases\n' >> "$bad_windows/ashiato-updater.exe"
   (cd "$bad_windows" && zip -q -r "$out/bad-windows.zip" .)
   if output=$(check_windows_contents "$out/bad-windows.zip" 2>&1); then die '試験用設定ファイルのある更新係を通した'; fi
+  grep -Fq '試験用設定ファイルの差し込み' <<<"$output" || die "試験用設定ファイルが別の理由で落ちた: $output"
   rm -f "$out/bad-windows.zip"
   # 根の実行ファイルが VC の実行時の DLL を読めば落ちる（review N1）
-  rm -rf "$bad_windows"; mkdir -p "$bad_windows"
-  (cd "$bad_windows" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip")
-  printf '\0VCRUNTIME140.dll\0' >> "$bad_windows/ashiato-setup.exe"
-  (cd "$bad_windows" && zip -q -r "$out/bad-windows.zip" .)
-  if output=$(check_windows_contents "$out/bad-windows.zip" 2>&1); then return 1; fi
-  grep -Fq 'ashiato-setup.exe が VC の実行時の DLL を読む' <<<"$output" || return 1
+  echo "== Scenario: 根の exe が VC ランタイムを読む文字を持てば、今までどおり落ちる"
+  # spec の GIVEN の ashiato-server.exe を含め、根の 3 つそれぞれに当てる（code.md R5）
+  local root_exe
+  for root_exe in ashiato-server.exe ashiato-setup.exe ashiato-updater.exe; do
+    rm -rf "$bad_windows"; mkdir -p "$bad_windows"
+    (cd "$bad_windows" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip")
+    printf '\0VCRUNTIME140.dll\0' >> "$bad_windows/$root_exe"
+    rm -f "$out/bad-windows.zip"; (cd "$bad_windows" && zip -q -r "$out/bad-windows.zip" .)
+    if output=$(check_windows_contents "$out/bad-windows.zip" 2>&1); then die "VC ランタイムを読む文字を持つ $root_exe を通した"; fi
+    grep -Fq "$root_exe が VC の実行時の DLL を読む" <<<"$output" || die "$root_exe が別の理由で落ちた: $output"
+  done
   rm -f "$out/bad-windows.zip"
   # PostgreSQL を同梱した zip の許諾の見出しが無ければ落ちる（申し送り C12）
   local unnoticed="$work/unnoticed-windows"
@@ -586,11 +674,11 @@ self_test() {
   (cd "$unnoticed" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip")
   printf '%s\n' 'no heading' >"$unnoticed/THIRD-PARTY-NOTICES.txt"
   (cd "$unnoticed" && zip -q -r "$out/unnoticed-windows.zip" .)
-  if output=$(check_windows_contents "$out/unnoticed-windows.zip" 2>&1); then die 'rustls の無い依存一覧を通した'; fi
+  if output=$(check_windows_contents "$out/unnoticed-windows.zip" 2>&1); then die 'PostgreSQL の許諾の見出しの無い依存一覧を通した'; fi
   grep -Fq 'PostgreSQL の許諾の見出し' <<<"$output" || return 1
   rm -f "$unnoticed/THIRD-PARTY-NOTICES.txt" "$out/unnoticed-windows.zip"
   (cd "$unnoticed" && zip -q -r "$out/unnoticed-windows.zip" .)
-  if output=$(check_windows_contents "$out/unnoticed-windows.zip" 2>&1); then die 'rustls の無い依存一覧を通した'; fi
+  if output=$(check_windows_contents "$out/unnoticed-windows.zip" 2>&1); then die 'THIRD-PARTY-NOTICES.txt の無い zip を通した'; fi
   grep -Fq 'THIRD-PARTY-NOTICES.txt が無い' <<<"$output" || return 1
   rm -f "$out/unnoticed-windows.zip"
   # 更新係だけが持つ rustls の節が無い依存一覧は落ちる
@@ -599,14 +687,44 @@ self_test() {
   sed -i '/^== rustls /d' "$unnoticed/THIRD-PARTY-NOTICES.txt"
   (cd "$unnoticed" && zip -q -r "$out/unnoticed-windows.zip" .)
   if output=$(check_windows_contents "$out/unnoticed-windows.zip" 2>&1); then die 'rustls の無い依存一覧を通した'; fi
+  # 別の理由（読み込みの検査など）で落ちても緑にしない（code.md R13）
+  grep -Fq 'rustls の見出しが無い' <<<"$output" || die "rustls の見出しを消した zip が別の理由で落ちた: $output"
   rm -f "$out/unnoticed-windows.zip"
-  # VC の実行時の DLL が無い zip は落ちる（review R28）
+  # VC の実行時の DLL が無い zip は落ちる（review R28）。読み込みの検査が、抜けた名前を示す
   local nocrt="$work/nocrt-windows"
   mkdir -p "$nocrt"
-  (cd "$nocrt" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip" && rm -f pgsql/bin/vcruntime140.dll && zip -q -r "$out/nocrt-windows.zip" .)
+  (cd "$nocrt" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip" && rm -f pgsql/bin/vcruntime140_1.dll && zip -q -r "$out/nocrt-windows.zip" .)
   if output=$(check_windows_contents "$out/nocrt-windows.zip" 2>&1); then return 1; fi
-  grep -Fq 'pgsql/bin/vcruntime140.dll が無い' <<<"$output" || return 1
+  grep -Fq 'VCRUNTIME140_1.dll' <<<"$output" || { echo "$output"; return 1; }
   rm -f "$out/nocrt-windows.zip"
+  echo "== Scenario: 許諾の一覧に zip の VC ランタイムの名前が欠ければ落ちる"
+  rm -rf "$unnoticed"; mkdir -p "$unnoticed"
+  (cd "$unnoticed" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip")
+  sed -i 's#, pgsql\\bin\\vcruntime140_1\.dll##' "$unnoticed/THIRD-PARTY-NOTICES.txt"
+  grep -Fq 'vcruntime140_1' "$unnoticed/THIRD-PARTY-NOTICES.txt" && die 'self-test: 許諾の行から名前を抜けていない'
+  (cd "$unnoticed" && zip -q -r "$out/unnoticed-windows.zip" .)
+  if output=$(check_windows_contents "$out/unnoticed-windows.zip" 2>&1); then die '許諾の一覧に欠けた名前を通した'; fi
+  grep -Fq 'vcruntime140_1.dll' <<<"$output" || { echo "$output"; return 1; }
+  grep -Fq '許諾の一覧に無い' <<<"$output" || { echo "$output"; return 1; }
+  rm -f "$out/unnoticed-windows.zip"
+  # files: の行が無い節は、空の名前でなく、行が無いと示して落ちる（code.md R9）
+  rm -rf "$unnoticed"; mkdir -p "$unnoticed"
+  (cd "$unnoticed" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip")
+  sed -i '/^files: /d' "$unnoticed/THIRD-PARTY-NOTICES.txt"
+  (cd "$unnoticed" && zip -q -r "$out/unnoticed-windows.zip" .)
+  if output=$(check_windows_contents "$out/unnoticed-windows.zip" 2>&1); then die '許諾の files: の行が無い zip を通した'; fi
+  grep -Fq 'files: の行' <<<"$output" || { echo "$output"; return 1; }
+  rm -f "$out/unnoticed-windows.zip"
+  echo "== Scenario: 許諾の一覧が zip に無い VC ランタイムの名前を挙げれば落ちる"
+  rm -rf "$unnoticed"; mkdir -p "$unnoticed"
+  (cd "$unnoticed" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip")
+  sed -i 's#^\(files: .*\)$#\1, pgsql\\bin\\concrt140.dll#' "$unnoticed/THIRD-PARTY-NOTICES.txt"
+  grep -Fq 'concrt140.dll' "$unnoticed/THIRD-PARTY-NOTICES.txt" || die 'self-test: 許諾の行へ名前を足せていない'
+  (cd "$unnoticed" && zip -q -r "$out/unnoticed-windows.zip" .)
+  if output=$(check_windows_contents "$out/unnoticed-windows.zip" 2>&1); then die '許諾の一覧にだけある名前を通した'; fi
+  grep -Fq 'concrt140.dll' <<<"$output" || { echo "$output"; return 1; }
+  grep -Fq 'zip に無い' <<<"$output" || { echo "$output"; return 1; }
+  rm -f "$out/unnoticed-windows.zip"
   echo "== Scenario: インストーラとサーバの版番号はそろう"
   local windows_name="ashiato-server-$v-windows-x86_64.zip" windows_saved="$work/windows-saved.zip"
   cp "$out/$windows_name" "$windows_saved"
@@ -740,10 +858,19 @@ self_test() {
   fi
   if output=$(ASHIATO_EXPECT_CERT_SHA256=0000 check_artifacts "$release_out" --expect-version "$v" 2>&1); then return 1; fi
   grep -Fq '署名の指紋' <<<"$output" || { echo "$output"; return 1; }
+  echo "== Scenario: 署名していない APK は、公開する置き場にあれば検査が落ちる"
+  cp "$release_out/ashiato-collector-$v.apk" "$release_out/ashiato-collector-$v-unsigned.apk"
+  if output=$(ASHIATO_EXPECT_CERT_SHA256="$cert" check_artifacts "$release_out" --expect-version "$v" 2>&1); then return 1; fi
+  grep -Fq '署名していない APK は下書きの置き場にだけ置く' <<<"$output" || { echo "$output"; return 1; }
+  rm -f "$release_out/ashiato-collector-$v-unsigned.apk"
   # apk-version --expect-version は APK の版を渡した版番号と比べる（code_verify R25）
   (apk_version "$real/ashiato-collector-$v.apk" "$v") >/dev/null
   if output=$( (apk_version "$real/ashiato-collector-$v.apk" "$v-beta.2") 2>&1); then return 1; fi
   grep -Fq '渡した版番号と違う' <<<"$output" || { echo "$output"; return 1; }
+  # 比べる版番号を渡さなければ、APK 自身の版だけで通さない（code-verify R4）
+  if output=$("$0" apk-version "$real/ashiato-collector-$v.apk" 2>&1); then return 1; fi
+  if output=$( (apk_version "$real/ashiato-collector-$v.apk" "") 2>&1); then return 1; fi
+  grep -Fq -- '--expect-version' <<<"$output" || { echo "$output"; return 1; }
   local nightly="$work/nightly"; mkdir -p "$nightly"
   local nightly_version="$v-dev.20261102"
   echo "== Scenario: 開発版のリリースの配布物は、開発版の APK を含む 4 つで、同じ版番号を持つ"
@@ -781,13 +908,47 @@ self_test() {
     echo "$output"
     return 1
   fi
+  # 番号 0.2.1 で組んだ 4 つ + 署名していない APK の 5 つ（番号の置き場。D2（仮））。携帯の 2 つは実物、残りは同じ印を持つ偽物
+  local n=0.2.1 num="$work/numbered" nstamp ncommit
+  mkdir -p "$num"
+  ASHIATO_BUILD_VERSION="$n" ASHIATO_APK_ALSO_UNSIGNED=1 "$root/tools/release/build.sh" apk "$num"
+  nstamp="$(artifact_stamp "$num/ashiato-collector-$n.apk" "$n")"
+  ncommit="${nstamp#*+}"
+  printf '%s' "$nstamp" >"$work/stamp"
+  printf 'Commit: %s\n' "$ncommit" >"$work/SOURCE.txt"
+  tar -czf "$num/ashiato-server-$n-linux-x86_64.tar.gz" -C "$work" stamp LICENSE SOURCE.txt THIRD-PARTY-NOTICES.txt
+  win_fixture "$work/windows-numbered" "$work/stamp" "$num/ashiato-server-$n-windows-x86_64.zip"
+  (cd "$work" && zip -q "$num/ashiato-collector-windows-$n-x86_64.zip" stamp ashiato-collector-windows.exe LICENSE SOURCE.txt THIRD-PARTY-NOTICES.txt)
+  echo "== Scenario: 番号を付けた配布物の印は、番号と commit を持つ"
+  check_artifacts "$num" --allow-debug-key --expect-version "$n" >/dev/null
+  [[ "$(find "$num" -maxdepth 1 -type f | wc -l)" == 5 ]] || die '番号の置き場が 5 つでない'
+  for name in "ashiato-server-$n-linux-x86_64.tar.gz" "ashiato-server-$n-windows-x86_64.zip" \
+    "ashiato-collector-windows-$n-x86_64.zip" "ashiato-collector-$n.apk"; do
+    [[ "$(artifact_stamp "$num/$name" "$n")" == "$n+$ncommit" ]] || die "$name の印が $n+<commit> でない"
+  done
+  [[ "$ncommit" =~ ^[0-9a-f]{40}$ ]] || die "印の commit が 40 桁でない: $ncommit"
+  echo "== Scenario: 署名していない APK は、debug の鍵の APK と同じ組み立て"
+  local unsigned="$num/ashiato-collector-$n-unsigned.apk" signed="$num/ashiato-collector-$n.apk" badging
+  [[ "$(artifact_stamp "$unsigned" "$n")" == "$(artifact_stamp "$signed" "$n")" ]] || die '署名していない APK の印が違う'
+  for name in "$signed" "$unsigned"; do
+    badging="$(apk_dump "$name")"
+    grep -Fq "versionCode='20001' versionName='$n'" <<<"$badging" || die "$(basename "$name") の versionCode が 20001 でない"
+  done
+  if "$(android_tool apksigner)" verify "$unsigned" >/dev/null 2>&1; then die '署名していない APK が署名を持つ'; fi
+  "$(android_tool apksigner)" verify "$signed" >/dev/null || die 'debug の鍵の APK の署名が読めない'
+  # 署名した APK を「署名していない」名前で置くと落ちる
+  cp "$signed" "$unsigned"
+  if output=$(check_artifacts "$num" --allow-debug-key --expect-version "$n" 2>&1); then return 1; fi
+  grep -Fq '署名を持つ' <<<"$output" || { echo "$output"; return 1; }
   echo "OK: 実物の release、欠落、印、資格情報、名前、チャンネルを検査した"
 }
 
 case "${1:-}" in
-  apk-version) shift; want=
-    if [ "${1:-}" = --expect-version ]; then [ "$#" -ge 2 ] || usage; want="$2"; shift 2; fi
+  apk-version) shift
+    [ "${1:-}" = --expect-version ] && [ "$#" -ge 2 ] || usage
+    want="$2"; shift 2
     [ "$#" -ge 1 ] || die "APK が無い"; for apk in "$@"; do apk_version "$apk" "$want"; done ;;
+  apk-build) [ "$#" = 2 ] || usage; apk_build "$2" ;;
   --self-test) self_test ;;
   --self-test-android) self_test_android ;;
   apk-label) [ "$#" = 2 ] || usage; apk_label "$2" ;;

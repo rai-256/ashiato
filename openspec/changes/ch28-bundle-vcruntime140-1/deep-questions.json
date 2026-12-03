@@ -1,0 +1,186 @@
+{
+  "format": 2,
+  "title": "CH28 の深掘り",
+  "subtitle": "配るサーバの zip に vcruntime140_1.dll を入れ、欠けを機械で見つける",
+  "makes": "VC ランタイムの無い Windows でもサーバの zip が入るように vcruntime140_1.dll を同梱し、zip の exe・dll が読み込む DLL の欠けを検査で落とす。いまは決め打ちの 2 つの名前しか見ていない。",
+  "note": "5 問とも後から変えられる問いです。推奨のままでよければ触らずに「回答をコピー」を押してください。",
+  "questions": [
+    {
+      "id": "Q1",
+      "topic": "検査が見る範囲",
+      "kind": "open",
+      "question": "新しい検査は zip のどの exe・dll を見るか",
+      "decide": "全部の exe・dll を見て使わない拡張を例外にするか、拡張を外すか、exe から辿れる分だけ見るか。",
+      "points": [
+        "17.12-1 で全部を見ると、今回の欠けのほかに Perl・Python・Tcl・XSLT の拡張 10 個が、zip に無い DLL を読んでいて落ちる。",
+        "この 10 個は ashiato が使わない言語拡張で、いまも動かない。ashiato の移行が使う plpgsql.dll は zip の中で足りている。",
+        "拡張の dll（plpgsql を含む）は exe の読み込みの表に無く、使うときに PostgreSQL が名前で読み込む。"
+      ],
+      "figure": {
+        "svg": "<svg viewBox=\"0 0 560 170\" role=\"img\" aria-label=\"initdb.exe から icuuc67.dll、msvcp140.dll と辿ると vcruntime140_1.dll が zip に無い。別の枝で plperl.dll は perl540.dll を読むが、これも zip に無い\"><g font-size=\"12\" fill=\"var(--ink)\"><rect x=\"0\" y=\"10\" width=\"100\" height=\"28\" rx=\"6\" fill=\"var(--sunk)\"/><text x=\"10\" y=\"29\">initdb.exe</text><rect x=\"140\" y=\"10\" width=\"110\" height=\"28\" rx=\"6\" fill=\"var(--sunk)\"/><text x=\"150\" y=\"29\">icuuc67.dll</text><rect x=\"290\" y=\"10\" width=\"110\" height=\"28\" rx=\"6\" fill=\"var(--sunk)\"/><text x=\"300\" y=\"29\">msvcp140.dll</text><rect x=\"430\" y=\"10\" width=\"130\" height=\"28\" rx=\"6\" fill=\"var(--warn-bg)\" stroke=\"var(--warn-line)\"/><text x=\"438\" y=\"29\" fill=\"var(--warn)\">vcruntime140_1.dll</text><rect x=\"0\" y=\"100\" width=\"100\" height=\"28\" rx=\"6\" fill=\"var(--sunk)\"/><text x=\"10\" y=\"119\">postgres.exe</text><rect x=\"140\" y=\"100\" width=\"110\" height=\"28\" rx=\"6\" fill=\"var(--sunk)\"/><text x=\"150\" y=\"119\">plperl.dll</text><rect x=\"290\" y=\"100\" width=\"110\" height=\"28\" rx=\"6\" fill=\"var(--hold-bg)\" stroke=\"var(--line-2)\"/><text x=\"300\" y=\"119\" fill=\"var(--ink-2)\">perl540.dll</text></g><line x1=\"100\" y1=\"24\" x2=\"138\" y2=\"24\" stroke=\"var(--ink-3)\" marker-end=\"url(#as)\"/><line x1=\"250\" y1=\"24\" x2=\"288\" y2=\"24\" stroke=\"var(--ink-3)\" marker-end=\"url(#as)\"/><line x1=\"400\" y1=\"24\" x2=\"428\" y2=\"24\" stroke=\"var(--warn)\" marker-end=\"url(#aw)\"/><line x1=\"100\" y1=\"114\" x2=\"138\" y2=\"114\" stroke=\"var(--ink-3)\" stroke-dasharray=\"4 3\" marker-end=\"url(#as)\"/><line x1=\"250\" y1=\"114\" x2=\"288\" y2=\"114\" stroke=\"var(--ink-3)\" marker-end=\"url(#as)\"/><g font-size=\"11\" fill=\"var(--ink-2)\"><text x=\"430\" y=\"56\">zip に無い（今回の欠け）</text><text x=\"0\" y=\"150\">点線: 使うときに名前で読み込む</text><text x=\"290\" y=\"150\">zip に無い（使わない拡張）</text></g></svg>",
+        "caption": "読み込みを辿ると、zip に無い DLL に 2 種類ある"
+      },
+      "why": "依頼は「同梱の exe と dll が読み込む DLL のうち、Windows の DLL でないものが全部 zip にあること」を見る形を求めている。そのまま全部に当てると、使っていない拡張で必ず落ちる。",
+      "context": "確かめは premises.md（0.1.0 の zip と、この change が組む 17.12-1 の両方）。拡張の 10 個は plperl・bool_plperl・hstore_plperl・jsonb_plperl（perl540.dll）、plpython3・hstore_plpython3・jsonb_plpython3・ltree_plpython3（python312.dll）、pltcl（tcl86t.dll）、pgxml（libxslt.dll）。\n\nどの案でも、探す置き場は読む側から見える所にする（根の exe は zip の根、pgsql/bin と pgsql/lib の dll は pgsql/bin）。名前が zip のどこかにあるだけでは通さない。根の 3 つの exe が VC ランタイムを読まないことを見る今の検査も残す。\n\n正典（distribution）には VC ランタイムの同梱にも、この検査にも Scenario が無い。この change で「読み込む DLL が、読む側から見える置き場にあるか Windows のもの」と「VC ランタイムを抜いた zip は落ちる」の 2 つを足す。",
+      "options": [
+        {
+          "label": "全部を見て、使わない拡張は例外の表に載せる",
+          "gain": "今回の欠けも、ほかの場所に新しく出た欠けも落ちる。zip の中身は変わらない。",
+          "cost": "例外の表（拡張の名前と、読めない DLL と、理由）を持ち、PostgreSQL を上げたときに見直す。",
+          "recommended": true
+        },
+        {
+          "label": "使わない拡張を zip から外し、例外なしで全部を見る",
+          "gain": "例外の表が要らない。zip が少し小さくなる。",
+          "cost": "zip の中身が変わる（今も動かない拡張が消える）。組み立てで外す範囲を決め、許諾の一覧も直す。"
+        },
+        {
+          "label": "exe から読み込みを辿れる分だけを見る",
+          "gain": "例外の表が要らず、組み立ても変えない。",
+          "cost": "ashiato の移行が毎日使う plpgsql.dll も exe から辿れないので見ない。これが VC ランタイムを新しく読むようになっても通る。"
+        }
+      ]
+    },
+    {
+      "id": "Q2",
+      "topic": "Windows に入っている DLL の決め方",
+      "kind": "open",
+      "question": "どの DLL を「Windows に入っている」とみなすか",
+      "decide": "名前の一覧を repo に持つか、まっさらな Windows から取り込むか、zip に無いものは全部そうとみなすか。",
+      "points": [
+        "zip に無い Windows の名前は 20 個に満たない（kernel32・ws2_32・crypt32 など）と api-ms-win-*。",
+        "VC ランタイム（vcruntime・msvcp・concrt）は Windows に入っていない。これを Windows 側に数えると今回の欠けを見逃す。",
+        "一覧に無い名前を落とす形なら、知らない DLL が出たときに人が確かめてから一覧に足す。"
+      ],
+      "no_figure": "名前の一覧の持ち方の違いで、図にすると要点の繰り返しになる",
+      "why": "検査の正しさはこの一覧で決まる。広すぎると今回のような欠けを通し、狭すぎると PostgreSQL を上げるたびに落ちる。",
+      "context": "0.1.0 で見た名前: advapi32・bcrypt・bcryptprimitives・combase・crypt32・IPHLPAPI・kernel32・msvcrt・ntdll・ole32・OLEAUT32・pdh・Secur32・shell32・USER32・WLDAP32・ws2_32。17.12-1 の pgsql の分はこのうち 13 個（premises.md）。まっさらな System32 にあることは名前からの知識で、実物では確かめていない（確かさ 2）。\n\n基準の Windows は 10 と 11 のまっさらな状態とする（要件に版の定めは無い）。api-ms-win-crt-*（UCRT）は Windows 10 から標準で入る。",
+      "options": [
+        {
+          "label": "名前の一覧を repo に持ち、一覧に無い名前は落とす",
+          "gain": "知らない DLL は必ず止まる。VC ランタイムの名前は一覧に入れられない形にできる。",
+          "cost": "PostgreSQL を上げて新しい Windows の DLL を読むようになると、一度落ちて一覧に足す手間がある。",
+          "recommended": true
+        },
+        {
+          "label": "まっさらな Windows の System32 の名前を取り込んで一覧にする",
+          "gain": "一覧が実物どおりになり、名前からの思い込みが入らない。",
+          "cost": "Sandbox で名前を取り出す手間があり、取り出す仕組み（CH21）が先に要る。"
+        },
+        {
+          "label": "zip に無いものは Windows のものとみなし、VC ランタイムの名前だけ見る",
+          "gain": "一覧が要らず、PostgreSQL を上げても落ちにくい。",
+          "cost": "VC ランタイム以外の第三者の DLL の欠け（例: libxml2 の依存）は見逃す。"
+        }
+      ]
+    },
+    {
+      "id": "Q3",
+      "topic": "まっさらな Windows での確かめ",
+      "kind": "open",
+      "question": "本物のまっさらな Windows に入れる確かめを完了の判定に入れるか",
+      "decide": "CH21 の Sandbox の仕組みで確かめるか、CH21 を待つか、機械の検査だけで終えるか。",
+      "points": [
+        "機械の検査が見るのは exe・dll の読み込みの表だけで、起動後に名前で読み込む DLL の欠けは見えない。",
+        "Sandbox に入れる CH21 の仕組みは main に無いが CH21 の作業ブランチにあり、今回の欠けもそれで見つけた。",
+        "確認バッチは merge の後に本人が動きを確かめる回。CH21 が先に入れば、その zip を AI が Sandbox に入れる。"
+      ],
+      "figure": {
+        "svg": "<svg viewBox=\"0 0 560 120\" role=\"img\" aria-label=\"機械の検査は読み込みの表の欠けを捕まえる。名前で読み込む DLL の欠けと、Windows の一覧の誤りは、まっさらな Windows に入れたときにだけ分かる\"><g font-size=\"12\"><rect x=\"0\" y=\"10\" width=\"270\" height=\"100\" rx=\"8\" fill=\"var(--pick-soft)\"/><text x=\"12\" y=\"32\" fill=\"var(--pick)\">機械の検査（CI で毎回）</text><text x=\"12\" y=\"56\" fill=\"var(--ink)\">読み込みの表の欠け</text><text x=\"12\" y=\"78\" fill=\"var(--ink)\">（今回の vcruntime140_1.dll）</text><rect x=\"290\" y=\"10\" width=\"270\" height=\"100\" rx=\"8\" fill=\"var(--sunk)\"/><text x=\"302\" y=\"32\" fill=\"var(--ink-2)\">まっさらな Windows に入れる</text><text x=\"302\" y=\"56\" fill=\"var(--ink)\">上に加えて、名前で読み込む</text><text x=\"302\" y=\"78\" fill=\"var(--ink)\">DLL の欠け・一覧の誤り</text></g></svg>",
+        "caption": "どの確かめが何を捕まえるか"
+      },
+      "why": "依頼は「可能なら」と書いている。今回の不具合は本物の Sandbox でだけ見えたので、直ったことも同じ場所で見るかを決める。",
+      "context": "本人の PC と CI の Windows には VC ランタイムが入っているので、そこで入れても今回の欠けは再現しない。人間の確認に置けるのは機械が再現できないものだけ（docs/testing.md）で、Sandbox は CH21 で機械が再現できる。",
+      "options": [
+        {
+          "label": "待たずに進め、確認バッチで CH21 の仕組みが回ればそれで確かめる",
+          "gain": "着手は止めない。CH21 が先に入れば本人の手間は無い。",
+          "cost": "CH21 が後になったら、本人が一度 Sandbox に入れる（十数分ほど）。",
+          "recommended": true
+        },
+        {
+          "label": "CH21 を前提（requires）にし、その仕組みで AI が入れる",
+          "gain": "本人の手間が必ず無い。",
+          "cost": "CH21 の実装が gate を通るまで、この change の着手が止まる。"
+        },
+        {
+          "label": "機械の検査と自己試験だけで終える",
+          "gain": "早く終わり、本人の手間も無い。",
+          "cost": "名前で読み込む DLL の欠けや一覧の誤りは、次に本物の Windows に入れるまで見えない。"
+        }
+      ]
+    },
+    {
+      "id": "Q4",
+      "topic": "同梱する VC ランタイムの選び方",
+      "kind": "open",
+      "question": "同梱する VC ランタイムの DLL をどう選ぶか",
+      "decide": "名前を決め打ちで写すか、zip の読み込みから要る名前だけ写すか、置き場の全部を写すか。",
+      "points": [
+        "VC ランタイムは、CI の Windows にある Visual Studio の置き場のうち最新のものから写す。版は固定していない。",
+        "Visual Studio が上がって読み込みが変わると、決め打ちの形では新しい検査が CI で落ち、人が組み立てを直す。",
+        "同梱の許諾の一覧（THIRD-PARTY-NOTICES）に、写した DLL の名前を並べる行がある。"
+      ],
+      "no_figure": "写す名前の決め方の違いで、図にすると要点の繰り返しになる",
+      "why": "依頼は vcruntime140_1.dll を足すと書いている。同じ欠けが次に起きたときに、だれがどう気づいて直すかが変わる。",
+      "context": "置き場には vcruntime140・vcruntime140_1・msvcp140 のほか、concrt140・msvcp140_1・msvcp140_2 などが並ぶ（premises.md）。\n\nどの案でも、この change で pgsql.lock と build.sh の注記（「VCRUNTIME140_1 は pgAdmin だけが読む」）を直す。EDB の DLL だけを見た結論で、Visual Studio の置き場の msvcp140.dll を見ていなかった。走っている ST30 も pgsql.lock の近くを書き換えるので、後から merge する側が合わせる。",
+      "options": [
+        {
+          "label": "決め打ちの 3 つ（vcruntime140・vcruntime140_1・msvcp140）を写す",
+          "gain": "依頼のとおりで、組み立ての中身が読めば分かる。新しい要求は検査が必ず止める。",
+          "cost": "Visual Studio が上がって要るものが変わると、関係の無い PR の CI が落ちて手で直す。",
+          "recommended": true
+        },
+        {
+          "label": "zip の読み込みから要る名前だけを、置き場から写す",
+          "gain": "Visual Studio が上がっても自分で追いつく。",
+          "cost": "組み立てが複雑になり、何が入るかは組んでみるまで分からない。許諾の行も組み立てが書く。"
+        },
+        {
+          "label": "置き場の全部を写す",
+          "gain": "欠けが起きにくい。",
+          "cost": "使わない DLL が 10 個ほど zip に入り、許諾の行も長くなる。"
+        }
+      ]
+    },
+    {
+      "id": "Q5",
+      "topic": "自己試験の偽物",
+      "kind": "open",
+      "question": "検査の自己試験に使う偽の exe・dll をどう用意するか",
+      "decide": "読み込みの表を持つ小さな偽物を試験の中で作るか、組んだ本物の zip でだけ試すか。",
+      "points": [
+        "いまの自己試験と組み立ての試し（draft.sh）の偽物は、文字列だけの exe と空の dll で、読み込みの表を読めない。",
+        "読めない exe・dll を黙って飛ばす形にすると、本物の zip に壊れたファイルが入っても通る。どの案でも、読めなければ落とす。",
+        "走っている ST30 も、同じ偽物に空の exe を 4 つ足している。後から merge する側が合わせる。"
+      ],
+      "no_figure": "偽物の作り方の違いで、図にすると要点の繰り返しになる",
+      "why": "依頼は「今回の欠けで落ちることを確かめる自己試験」を求めている。自己試験は Linux の CI で全 PR に走るので、Windows の本物の DLL は手元に無い。",
+      "context": "自己試験は package-linux と chain の job（全 PR）で走る。本物の zip に対する検査は package-artifacts・release などの job で走る。repo は公開で、いまバイナリを 1 つも持っていない。",
+      "options": [
+        {
+          "label": "読み込みの表だけを持つ小さな偽物を、試験の中で作る",
+          "gain": "全 PR の自己試験で、今回の欠け（msvcp140 → vcruntime140_1）を名前どおりに再現して落ちることを見られる。",
+          "cost": "偽物を作る小さなスクリプトを持つ。",
+          "recommended": true
+        },
+        {
+          "label": "組んだ本物の zip から dll を抜いて試す（Windows の組み立ての後の job だけ）",
+          "gain": "本物の DLL で確かめられる。",
+          "cost": "コードを変えた PR でしか走らず、手元の自己試験では確かめられない。"
+        },
+        {
+          "label": "本物の Microsoft・EDB の DLL を試験の材料として repo に入れる",
+          "gain": "本物で、どこでも走る。",
+          "irreversible": "公開の repo の履歴に Microsoft の再頒布物が残り、消すには履歴の書き直しが要る",
+          "harm": {
+            "when": "repo を公開している間ずっと。",
+            "who": "repo を見られるだれにでも見える。",
+            "link": "Visual Studio の再頒布の条件（アプリと一緒に配る範囲）と結びつく。",
+            "unknown": "試験の材料として置くことが再頒布の条件に入るかは確かめていない。"
+          }
+        }
+      ]
+    }
+  ]
+}

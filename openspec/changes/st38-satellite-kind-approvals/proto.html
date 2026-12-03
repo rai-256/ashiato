@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ST38 proto — 衛星と承認（S-7 設定）</title>
+<!--
+  1 つのソースに 2 つの view（2026-10-08 の形）。
+  - 相談の view（既定）: 深掘り Q6 で承認の画面の構造を選ぶための軸・プリセット・「指示をコピー」
+  - GO view（window.PROTO_VIEW = "go"、または #view=go）: reading の段が足す（状態の一覧と目録 id="proto-go"）
+  データは実物の量（衛星 6 つ・種類 17）。種類の中身は 2026-12-02 の登録簿の論理ソースから。
+-->
+<style>
+  /* ---- playground 自体の UI（ダーク固定。プレビューの明暗とは別物） ---- */
+  :root{--ui-bg:#14161a;--ui-panel:#1b1e24;--ui-line:#2b3039;--ui-fg:#dfe3ea;--ui-dim:#939bab;--ui-accent:#7fb98a}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--ui-bg);color:var(--ui-fg);font-family:system-ui,-apple-system,"Segoe UI","Noto Sans JP",sans-serif;font-size:14px}
+  .wrap{display:grid;grid-template-columns:360px 1fr;min-height:100vh}
+  @media (max-width:900px){.wrap{grid-template-columns:1fr}}
+  .controls{background:var(--ui-panel);border-right:1px solid var(--ui-line);padding:16px;overflow-y:auto;max-height:100vh}
+  @media (max-width:900px){.controls{max-height:none;border-right:none;border-bottom:1px solid var(--ui-line)}}
+  .right{display:flex;flex-direction:column;min-width:0}
+  h1{font-size:16px;margin:0 0 4px}
+  .sub{color:var(--ui-dim);font-size:12px;margin:0 0 14px;line-height:1.6}
+  .sub b{color:var(--ui-fg)}
+  .grp{border-top:1px solid var(--ui-line);padding:14px 0 4px}
+  .grp>.lbl{font-size:11px;letter-spacing:.08em;color:var(--ui-accent);margin-bottom:10px}
+  .hint{display:block;color:var(--ui-dim);font-size:11px;margin-top:6px;line-height:1.55}
+  .cards{display:grid;gap:6px}
+  .card{background:#232730;border:1px solid var(--ui-line);border-radius:8px;padding:9px 10px;cursor:pointer;font-size:12.5px;line-height:1.45;text-align:left;color:inherit;font-family:inherit;width:100%}
+  .card:hover{border-color:#3d4552}
+  .card.on{border-color:var(--ui-accent);background:#22302460}
+  .card .t{font-weight:600}
+  .card .d{color:var(--ui-dim);font-size:11px;margin-top:3px}
+  .presets{display:flex;flex-wrap:wrap;gap:6px}
+  .presets button{background:#232730;border:1px solid var(--ui-line);color:var(--ui-fg);border-radius:14px;padding:5px 10px;font-size:12px;cursor:pointer;font-family:inherit}
+  .fixed{background:#1f2229;border:1px solid var(--ui-line);border-radius:8px;padding:10px 12px;font-size:11.5px;color:var(--ui-dim);line-height:1.75}
+  .fixed b{color:var(--ui-fg)}
+  .stage{flex:1;padding:18px;overflow:auto;display:flex;flex-direction:column;align-items:center;gap:10px;background:repeating-linear-gradient(45deg,#15171c,#15171c 12px,#171a1f 12px,#171a1f 24px)}
+  .meta{display:flex;gap:10px;flex-wrap:wrap;font-size:11.5px;color:var(--ui-dim);justify-content:center}
+  .meta button{background:#232730;border:1px solid var(--ui-line);color:var(--ui-fg);border-radius:6px;padding:3px 8px;font-size:11.5px;cursor:pointer;font-family:inherit}
+  .phone{border:1px solid var(--ui-line);border-radius:20px;overflow:hidden;box-shadow:0 10px 40px #0008;width:362px}
+  .phone .cap{font-size:11px;color:var(--ui-dim);padding:6px 10px;background:#101216;display:flex;justify-content:space-between;font-family:ui-monospace,Menlo,monospace}
+  .screen{overflow-y:auto;height:680px;width:360px;position:relative}
+  .howto{font-size:11.5px;color:var(--ui-dim);max-width:520px;text-align:center;line-height:1.6}
+  .out{border-top:1px solid var(--ui-line);background:var(--ui-panel);padding:14px 18px}
+  .out h2{font-size:11px;letter-spacing:.08em;color:var(--ui-accent);margin:0 0 8px}
+  pre#prompt{white-space:pre-wrap;background:#101216;border:1px solid var(--ui-line);border-radius:8px;padding:12px;font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.6;max-height:230px;overflow:auto;margin:0 0 10px;color:#cbd2dd}
+  button.copy{background:var(--ui-accent);color:#10231a;border:none;border-radius:8px;padding:10px 18px;font-weight:600;cursor:pointer;font-family:inherit}
+
+  /* ---- プレビュー（あしあと。の表面。docs/ui-direction.md の 2026-10-12 の値） ---- */
+  .app{--fs:15.5px;--h2:18.3px;--cap:13.1px;min-height:100%;padding:18px 16px 40px;font:400 var(--fs)/1.7 "Hiragino Sans","Noto Sans JP","Noto Sans CJK JP",system-ui,sans-serif;background:var(--g);color:var(--t)}
+  .app.light{--g:hsl(140 18% 99%);--s1:hsl(140 18% 95%);--s2:hsl(140 18% 91%);--ln:hsl(140 18% 82%);--t:hsl(140 18% 14%);--m:hsl(140 18% 30%);--a:hsl(307 42% 36%);--af:hsl(307 42% 38%);--sp:hsl(150 42% 32.5%)}
+  .app.dark{--g:hsl(140 18% 13%);--s1:hsl(140 18% 19%);--s2:hsl(140 18% 25%);--ln:hsl(140 18% 31%);--t:hsl(140 18% 92%);--m:hsl(140 18% 72%);--a:hsl(307 42% 74.5%);--af:hsl(307 42% 32%);--sp:hsl(150 42% 72%)}
+  .app h1{font:600 21.6px/1.4 inherit;font-family:inherit;color:var(--a);margin:0 0 4px}
+  .app h2{font-size:var(--h2);font-weight:600;color:var(--a);margin:22px 0 6px}
+  .app .note{font-size:var(--cap);color:var(--m);margin:0 0 10px}
+  .sec{background:var(--s1);border-radius:12px;padding:12px}
+  .sat{background:var(--s2);border-radius:7px;padding:10px 12px;margin:0 0 10px}
+  .sat .nm{font-weight:600}
+  .sat .id{font:400 var(--cap)/1.5 ui-monospace,Menlo,monospace;color:var(--m);word-break:break-all}
+  .badge{display:inline-block;font-size:var(--cap);color:var(--m);border:1px solid var(--m);border-radius:7px;padding:0 6px;margin-left:6px}
+  .cred{display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px solid var(--ln);padding:6px 0;font-size:var(--cap)}
+  .cred .who{font-weight:600}
+  .cred .when{color:var(--m)}
+  .btn{min-height:32px;min-width:32px;padding:4px 12px;border-radius:7px;border:1px solid var(--m);background:transparent;color:var(--t);font:inherit;font-size:var(--cap);cursor:pointer}
+  .btn.main{background:var(--af);border-color:var(--af);color:#fff;font-weight:600}
+  .btn.big{min-height:44px;min-width:44px}
+  .btn:focus-visible,.app input:focus-visible,.app select:focus-visible{outline:3px solid var(--t);outline-offset:2px}
+  .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+  .app label{display:block;font-size:var(--cap);color:var(--m);margin:8px 0 2px}
+  .app input,.app select{width:100%;min-height:36px;border-radius:7px;border:1px solid var(--m);background:var(--g);color:var(--t);font:inherit;padding:4px 8px}
+  .reveal{border:1px solid var(--sp);border-radius:7px;padding:10px;margin-top:8px;background:var(--g)}
+  .reveal .tok{font:400 12.5px/1.5 ui-monospace,Menlo,monospace;word-break:break-all;background:var(--s1);border-radius:7px;padding:6px 8px;margin:6px 0}
+  .warn{color:var(--sp);font-size:var(--cap);font-weight:600}
+  .confirm{border:1px solid var(--m);border-radius:7px;padding:10px;margin-top:8px;background:var(--g);font-size:var(--cap)}
+  .confirm ul{margin:4px 0 0;padding-left:18px}
+  .overlay{position:absolute;inset:0;background:#0007;display:flex;align-items:flex-end}
+  .sheet{width:100%;background:var(--g);color:var(--t);border-radius:12px 12px 0 0;padding:16px;font:400 var(--fs)/1.7 "Hiragino Sans","Noto Sans JP",system-ui,sans-serif}
+  .sheet h3{margin:0 0 6px;font-size:var(--h2);color:var(--a)}
+  .other{opacity:.75}
+  .gone{color:var(--m);font-size:var(--cap);margin:0 0 8px}
+  /* ---- GO view ---- */
+  .states{display:grid;gap:6px}
+  .states button{text-align:left;background:#232730;border:1px solid var(--ui-line);color:var(--ui-fg);border-radius:8px;padding:8px 10px;font:inherit;font-size:12.5px;cursor:pointer}
+  .states button.on{border-color:var(--ui-accent);background:#22302460}
+  .shint{background:#1f2229;border:1px solid var(--ui-line);border-radius:8px;padding:10px 12px;font-size:12px;line-height:1.7;margin-top:10px}
+  .try select,.try button{font:inherit;font-size:12px}
+  .try select{width:100%;background:#101216;color:var(--ui-fg);border:1px solid var(--ui-line);border-radius:6px;padding:5px}
+  .try button{margin-top:6px;background:#232730;border:1px solid var(--ui-line);color:var(--ui-fg);border-radius:6px;padding:5px 10px;cursor:pointer}
+  .log{font:11.5px/1.6 ui-monospace,Menlo,monospace;color:#cbd2dd;background:#101216;border:1px solid var(--ui-line);border-radius:8px;padding:8px;margin-top:8px;max-height:220px;overflow:auto;white-space:pre-wrap}
+  .err{color:hsl(0 60% 42%);font-size:var(--cap)}
+  .app.dark .err{color:hsl(0 70% 75%)}
+</style><style>
+  /* ---- ST38 で足すもの ---- */
+  .perm{border-top:1px solid var(--ln);margin-top:8px;padding-top:6px}
+  .perm h4{margin:2px 0 4px;font-size:var(--cap);color:var(--m);font-weight:600}
+  .kind{display:flex;align-items:center;gap:6px;min-height:32px;border-top:1px dashed var(--ln);padding:3px 0}
+  .kind:first-of-type{border-top:none}
+  .kind .kn{flex:1;min-width:0;font-size:var(--cap)}
+  .kind .kn button{background:none;border:none;color:var(--t);font:inherit;padding:0;min-height:24px;cursor:pointer;text-align:left;text-decoration:underline dotted}
+  .kind .inc{display:block;color:var(--m);font-size:12px;line-height:1.5}
+  .tg{min-width:52px;min-height:28px;border-radius:14px;border:1px solid var(--m);background:transparent;color:var(--m);font:inherit;font-size:12px;cursor:pointer;padding:0 8px}
+  .tg.on{background:var(--af);border-color:var(--af);color:#fff;font-weight:600}
+  .tg:focus-visible{outline:3px solid var(--t);outline-offset:2px}
+  .sathd{display:flex;align-items:center;flex-wrap:wrap;gap:4px;width:100%;min-height:44px;background:none;border:none;padding:0;font:inherit;color:inherit;text-align:left;cursor:pointer}
+  .sathd:focus-visible{outline:3px solid var(--t);outline-offset:2px}
+  .sathd .chev{margin-left:auto;color:var(--m)}
+  .tg.na{visibility:hidden}
+  .pend{border:1px solid var(--sp);border-radius:7px;padding:6px 8px;margin:6px 0;background:var(--g)}
+  .pend b{color:var(--sp)}
+  .pmark{font-size:11.5px;color:var(--sp);border:1px solid var(--sp);border-radius:6px;padding:0 4px;margin-left:4px;white-space:nowrap}
+  .keep{font-size:var(--cap);color:var(--sp);font-weight:600;margin:6px 0 2px}
+  .cf{border:1px solid var(--sp);border-radius:7px;padding:10px;margin:6px 0;background:var(--g);font-size:var(--cap)}
+  .mx{width:100%;border-collapse:collapse;font-size:12px}
+  .mx th,.mx td{border-top:1px solid var(--ln);padding:3px 2px;text-align:center}
+  .mx th:first-child,.mx td:first-child{text-align:left}
+  .mx th{font-weight:600;color:var(--m);font-size:11.5px;vertical-align:bottom}
+  .mx .tg{min-width:28px;min-height:26px;padding:0 4px;border-radius:7px}
+  .mxwrap{overflow-x:auto}
+  .ver{font-size:12px;color:var(--m)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="controls" id="ctl"></div>
+  <div class="right">
+    <div class="stage">
+      <div class="meta"><span>明暗</span><button id="schemeBtn">ライト / ダーク</button><button id="resetBtn">最初に戻す</button></div>
+      <div class="phone"><div class="cap"><span>S-7 設定</span><span>360 px</span></div><div class="screen" id="screen"></div></div>
+      <div class="howto" id="howto">切り替えを押すと承認・取り消しができる。承認するときだけ確認が開く（試しのパスワードは何でも通る）。「旅行メモ」には更新で増えた承認待ちがある。</div>
+    </div>
+    <div class="out">
+      <h2>指示（これを貼り戻す）</h2>
+      <pre id="prompt"></pre>
+      <button class="copy" id="copyBtn">指示をコピー</button><span id="copyNote" style="margin-left:10px;font-size:12px;color:var(--ui-dim)"></span>
+    </div>
+  </div>
+</div>
+<script>
+const GO=window.PROTO_VIEW==="go"||/(^|[#&])view=go/.test(location.hash);
+// 種類（FR-88 の表の順）。inc は含まれる論理ソース（いまの登録簿から。健康・人物はまだソースが無い）
+const KINDS=[
+ ["loc","位置","携帯の位置・タイムラインの経路と移動と生の信号・移行前のロケーション履歴と移動"],
+ ["stay","滞在","滞在・タイムラインの訪問・移行前の訪問"],
+ ["place","場所","本人が付けた場所の名前・座標・広さ"],
+ ["app","アプリ利用","携帯のアプリ利用（集計を含む）"],
+ ["win","ウィンドウ（題名）","PC の前景の窓の題名"],
+ ["url","ブラウザ履歴（URL）","PC の Chrome の履歴（検索語を含む URL）"],
+ ["health","健康","睡眠・心拍など（まだ取り込んでいない）"],
+ ["search","検索・視聴の履歴","書庫の YouTube の検索と視聴・マイアクティビティの YouTube と Google 検索と Chrome・書庫の Chrome の履歴"],
+ ["ops","稼働状況","端末の時計のずれ・健康データの権限・書庫の取り込み器"],
+ ["photo","写真","写真・保存した画像"],
+ ["video","動画","動画"],
+ ["photoloc","写真の位置","写真・動画・画像の撮影地（記録の中の欄。抜いて渡す）"],
+ ["shot","スクリーンショット","スクリーンショット"],
+ ["feel","主観","その日の気分"],
+ ["attr","個人属性","本人が書いた自分についての主張"],
+ ["person","人物","人物の記録（まだ無い）"],
+ ["misc","未分類","書庫で見つかった、種類を決めていない製品（マップ 10,495 件など）。本人が種類を選ぶまでどの衛星にも渡らない"],
+];
+const KN=Object.fromEntries(KINDS.map(k=>[k[0],k]));
+const ALL=KINDS.map(k=>k[0]);
+const EXT_OK=["loc","stay","place","app","win","url","health","ops"];
+const LOC_OK=ALL.filter(k=>k!=="person"&&k!=="misc");
+// 宣言: read/write の種類。approved: "r:loc" のような鍵 → true。pending: 宣言されたがまだ決めていない鍵
+const seed=()=>({sats:[
+ {id:"ashiato.ai-external",name:"外部 AI",builtin:true,read:ALL,write:[],ok:new Set(EXT_OK.map(k=>"r:"+k)),pending:new Set(),creds:1},
+ {id:"ashiato.ai-local",name:"ローカル AI",builtin:true,read:ALL,write:[],ok:new Set(LOC_OK.map(k=>"r:"+k)),pending:new Set(),creds:1},
+ {id:"dev.example.booklog",name:"読書ログ",read:["stay","place"],write:[["feel","本人が書いた"]],ok:new Set(["r:stay","r:place","w:feel"]),pending:new Set(),creds:2},
+ {id:"dev.example.sleep",name:"睡眠",read:["ops"],write:[["health","収集した"]],ok:new Set(["w:health"]),pending:new Set(["r:ops"]),creds:1,ver:"宣言を受けた: 10/30"},
+ {id:"dev.example.kakeibo",name:"家計簿",read:[],write:[],ok:new Set(),pending:new Set(),creds:0,nodecl:true},
+ {id:"dev.example.trip",name:"旅行メモ",read:["loc","stay","place","photo","photoloc","app"],write:[],ok:new Set(["r:loc","r:stay","r:place","r:photo"]),pending:new Set(["r:app"]),creds:1,ver:"更新で宣言が増えた: 11/28"},
+]});
+const AXES=[
+ {key:"layout",name:"並べ方",opts:[
+  {v:"nest",t:"衛星ごとの欄の中に、宣言された種類を並べる",d:"スマホのアプリの権限と同じ。ST29 の欄に「承認」を足す。衛星が多いと縦に伸びる"},
+  {v:"matrix",t:"種類 × 衛星の表",d:"どの種類がどの衛星に出ているかを一度に見渡せる。360 px では列が詰まる"}]},
+ {key:"pending",name:"承認待ちの見せ方",opts:[
+  {v:"top",t:"欄の頭に寄せて「承認待ち N」",d:"更新で増えた種類に気づきやすい。「承認する」「見送る」をその場で押す"},
+  {v:"inline",t:"一覧の中で印だけ付ける",d:"並びが変わらない。印を見落とすと承認待ちのまま残る"}]},
+ {key:"notify",name:"承認待ちの知らせ",opts:[
+  {v:"banner",t:"どの画面でも見出しの上に件数の帯",d:"設定を開かなくても、更新で増えた種類に気づける"},
+  {v:"settings",t:"設定を開いたときだけ",d:"ふだんの画面に帯が増えない。設定を開くまで気づかない"}]},
+ {key:"inc",name:"種類の中身",opts:[
+  {v:"tap",t:"種類の名前を押すと開く",d:"ふだんの画面が短い"},
+  {v:"always",t:"いつも名前の下に出す",d:"何が渡るかを読まずに承認することが減る。画面は長くなる"}]},
+];
+const DEFAULT={layout:"nest",pending:"top",notify:"banner",inc:"tap"};
+const PRESETS=[{name:"推奨の形",v:DEFAULT},{name:"見渡す表",v:{layout:"matrix",pending:"inline",notify:"settings",inc:"tap"}},{name:"読んでから決める",v:{layout:"nest",pending:"top",notify:"banner",inc:"always"}}];
+let A={...DEFAULT}, S=seed(), UI={open:null,confirm:null,scheme:"light"};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function wlabel(s,k){const w=s.write.find(x=>x[0]===k);return w?w[1]:null}
+function kindRow(s,k,mode){
+ const [id,nm,inc]=KN[k];const r=s.read.includes(k),w=!!wlabel(s,k);
+ const pend=(s.pending.has("r:"+k)||s.pending.has("w:"+k));
+ const showInc=A.inc==="always"||UI.open===s.id+":"+k;
+ const tg=(rw,has)=>has?`<button class="tg ${s.ok.has(rw+":"+k)?"on":""}" data-act="tg" data-s="${s.id}" data-k="${rw}:${k}" aria-pressed="${s.ok.has(rw+":"+k)}">${rw==="r"?"読む":"書く"}</button>`:`<span class="tg na"></span>`;
+ return `<div class="kind"><div class="kn"><button data-act="inc" data-s="${s.id}" data-k="${k}">${esc(nm)}</button>${pend&&mode==="inline"?'<span class="pmark">承認待ち</span>':""}${w?`<span class="inc">書く記録の分類: ${wlabel(s,k)}</span>`:""}${showInc?`<span class="inc">${esc(inc)}</span>`:""}</div>${tg("r",r)}${tg("w",w)}</div>`+confirmHtml(s,k);
+}
+function confirmHtml(s,k){
+ if(!UI.confirm||UI.confirm.s!==s.id||UI.confirm.k.slice(2)!==k)return "";
+ const rw=UI.confirm.k[0]==="r"?"読む":"書く";
+ return `<div class="cf" role="dialog" aria-label="承認の確認"><b>「${esc(s.name)}」に「${esc(KN[k][1])}」を${rw}ことを承認します</b>
+  <div class="inc">${esc(KN[k][2])}</div>
+  ${rw==="読む"?'<p class="keep">承認を取り消しても、それまでに衛星が持ち出した写しは戻りません。</p>':""}
+  <label for="pw">画面のパスワード</label><input id="pw" type="password" autocomplete="current-password">
+  <div class="row"><button class="btn main big" data-act="ok">承認する</button><button class="btn big" data-act="cancel">やめる</button></div></div>`;
+}
+function satNest(s){
+ if(s.nodecl)return `<div class="sat"><div class="nm">${esc(s.name)}</div><div class="id">${esc(s.id)}</div><div class="perm"><h4>承認</h4><p class="ver">宣言がまだ届いていません（資格情報を発行して衛星に設定すると届きます）</p></div><div class="cred"><span class="who">資格情報 ${s.creds} 本</span><span class="when">（ST29 のまま）</span></div></div>`;
+ const keys=[...new Set([...s.read,...s.write.map(w=>w[0])])];
+ const pk=keys.filter(k=>s.pending.has("r:"+k)||s.pending.has("w:"+k));
+ const rest=A.pending==="top"?keys.filter(k=>!pk.includes(k)):keys;
+ let h=`<div class="sat"><div class="nm">${esc(s.name)}${s.builtin?'<span class="badge">最初から</span>':""}</div><div class="id">${esc(s.id)}</div>${s.ver?`<div class="ver">${s.ver}</div>`:""}
+ <div class="perm"><h4>承認（宣言された種類だけ）</h4>`;
+ if(A.pending==="top"&&pk.length){h+=`<div class="pend"><b>承認待ち ${pk.length}</b>`+pk.map(k=>kindRow(s,k,"top")+`<div class="row" style="margin:0 0 4px"><button class="btn" data-act="skip" data-s="${s.id}" data-k="${k}">見送る</button></div>`).join("")+`</div>`}
+ h+=rest.map(k=>kindRow(s,k,A.pending)).join("");
+ h+=`</div><div class="cred"><span class="who">資格情報 ${s.creds} 本</span><span class="when">（ST29 のまま）</span></div></div>`;
+ return h;
+}
+function matrix(){
+ const sats=S.sats;
+ let h=`<div class="mxwrap"><table class="mx"><thead><tr><th>種類</th>${sats.map(s=>`<th>${esc(s.name)}</th>`).join("")}</tr></thead><tbody>`;
+ for(const [k,nm,inc] of KINDS){
+  h+=`<tr><td><button class="tg" style="border:none;min-width:0;text-align:left;color:var(--t)" data-act="inc" data-s="mx" data-k="${k}">${esc(nm)}</button>${A.inc==="always"||UI.open==="mx:"+k?`<span class="inc">${esc(inc)}</span>`:""}</td>`;
+  for(const s of sats){
+   const r=s.read.includes(k),w=!!wlabel(s,k),pend=s.pending.has("r:"+k)||s.pending.has("w:"+k);
+   const b=rw=>`<button class="tg ${s.ok.has(rw+":"+k)?"on":""}" data-act="tg" data-s="${s.id}" data-k="${rw}:${k}">${rw==="r"?"読":"書"}</button>`;
+   h+=`<td>${r?b("r"):""}${w?b("w"):""}${pend?'<span class="pmark">待</span>':""}${!r&&!w?"—":""}</td>`;
+  }
+  h+=`</tr>`;
+ }
+ h+=`</tbody></table></div>`;
+ if(UI.confirm){const s=S.sats.find(x=>x.id===UI.confirm.s);h+=confirmHtml(s,UI.confirm.k.slice(2))}
+ return h;
+}
+function render(){
+ const np=S.sats.reduce((n,s)=>n+s.pending.size,0);
+ const app=`<div class="app ${UI.scheme}">${A.notify==="banner"&&np?`<div class="pend"><b>衛星の承認待ち ${np}</b>（設定の「衛星と承認」）</div>`:""}<h1>設定</h1><h2>衛星と承認</h2>
+ <p class="note">衛星（本体の外で動くアプリ。AI も含む）ごとに、読んでよい・書いてよい種類を承認します。承認していない種類は渡りません。</p>
+ <p class="keep">承認を取り消しても、それまでに衛星が持ち出した写しは戻りません。</p>
+ <div class="sec">${A.layout==="nest"?S.sats.map(satNest).join(""):matrix()}</div>
+ <p class="note">「—」は衛星が宣言していない種類で、承認できません。外部 AI とローカル AI は全部の種類を読むと宣言し、書く種類はありません。「見送る」を押した種類は承認していないとして残り、衛星がその種類を宣言から外して、もう一度宣言するまで承認待ちに出ません（ほかの種類の宣言が増えても戻りません）。</p></div>`;
+ $("screen").innerHTML=app;
+ const f=$("pw");if(f)f.focus();
+ renderPrompt();
+}
+function renderCtl(){
+ let h=`<h1>ST38 承認の画面（相談）</h1><p class="sub">深掘り Q7。<b>並べ方・承認待ち・種類の中身</b>を選ぶ。どの形でも「取り消しても戻らない」は承認と同じ画面に出し、承認するときだけ確認を開く。</p>`;
+ h+=`<div class="grp"><div class="lbl">プリセット</div><div class="presets">${PRESETS.map((p,i)=>`<button data-p="${i}">${p.name}</button>`).join("")}</div></div>`;
+ for(const ax of AXES){h+=`<div class="grp"><div class="lbl">${ax.name}</div><div class="cards">${ax.opts.map(o=>`<button class="card ${A[ax.key]===o.v?"on":""}" data-ax="${ax.key}" data-v="${o.v}"><div class="t">${o.t}</div><div class="d">${o.d}</div></button>`).join("")}</div></div>`}
+ h+=`<div class="grp"><div class="lbl">固定（どの形でも満たす）</div><div class="fixed">
+ <b>PERM-12</b> 「取り消しても、持ち出された写しは戻らない」を承認の操作と同じ画面に出す<br>
+ <b>PERM-9</b> 承認（読む・書く）は確認を開く。取り消しは確認なしでその場で切れる<br>
+ <b>確認の中身</b> パスワードの再入力（Q3 の推奨。Q3 の答えで変わる）<br>
+ <b>宣言</b> 衛星が宣言した種類だけに切り替えが出る<br>
+ <b>下限</b> 操作の対象 24 px 四方以上・確認の操作 44 px 四方以上・360 px で横に揺れない（表の形は表の中だけ横に流れる）<br>
+ <b>量</b> 衛星 6 つ（うち 1 つは宣言が未着）・種類 17（Q5 の推奨の未分類を含む）</div></div>`;
+ $("ctl").innerHTML=h;
+}
+const DESC={layout:{nest:"衛星ごとの欄の中に宣言された種類を並べる",matrix:"種類 × 衛星の表にする"},pending:{top:"承認待ちは欄の頭に寄せて「承認待ち N」と出す",inline:"承認待ちは一覧の中で印だけ付ける"},notify:{banner:"承認待ちがあれば、どの画面でも見出しの上に件数の帯を出す",settings:"承認待ちは設定を開いたときだけ見える"},inc:{tap:"種類の中身は名前を押すと開く",always:"種類の中身はいつも名前の下に出す"}};
+function renderPrompt(){
+ const parts=AXES.map(ax=>DESC[ax.key][A[ax.key]]);
+ const diff=AXES.filter(ax=>A[ax.key]!==DEFAULT[ax.key]).map(ax=>ax.name);
+ $("prompt").textContent=`ST38 の承認の画面（S-7 設定）は、${parts.join("。")}。\n承認する切り替えを押すとその場に確認（パスワードの再入力と「取り消しても戻らない」）を開き、取り消しは確認なしで切る。`+(diff.length?`\n推奨から変えたところ: ${diff.join("・")}。`:"\n（推奨の形のまま）");
+}
+document.addEventListener("click",e=>{
+ const b=e.target.closest("button");if(!b)return;
+ if(b.dataset.p!=null){A={...PRESETS[+b.dataset.p].v};renderCtl();render();return}
+ if(b.dataset.ax){A[b.dataset.ax]=b.dataset.v;renderCtl();render();return}
+ const act=b.dataset.act;if(!act)return;
+ const s=S.sats.find(x=>x.id===b.dataset.s);
+ if(act==="inc"){const key=b.dataset.s+":"+b.dataset.k;UI.open=UI.open===key?null:key;render()}
+ else if(act==="tg"){const k=b.dataset.k;if(s.ok.has(k)){s.ok.delete(k);s.pending.delete(k);UI.confirm=null}else{UI.confirm={s:s.id,k}}render()}
+ else if(act==="ok"){const s2=S.sats.find(x=>x.id===UI.confirm.s);if(!$("pw").value){$("pw").setAttribute("aria-invalid","true");$("pw").placeholder="パスワードを入れてください";return}s2.ok.add(UI.confirm.k);s2.pending.delete(UI.confirm.k);UI.confirm=null;render()}
+ else if(act==="cancel"){UI.confirm=null;render()}
+ else if(act==="skip"){s.pending.delete("r:"+b.dataset.k);s.pending.delete("w:"+b.dataset.k);render()}
+});
+$("schemeBtn").onclick=()=>{UI.scheme=UI.scheme==="light"?"dark":"light";render()};
+$("resetBtn").onclick=()=>{S=seed();UI.confirm=null;UI.open=null;render()};
+$("copyBtn").onclick=()=>{const t=$("prompt").textContent,n=$("copyNote");
+ if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(()=>n.textContent="コピーしました",()=>n.textContent="コピーできない。上の欄を長押しで選んでください");
+ else n.textContent="コピーできない。上の欄を長押しで選んでください"};
+if(!GO){renderCtl();render();}
+</script>
+<script type="application/json" id="proto-go">
+{
+ "chosen": "推奨の形（Q7）と合意の違和感の直し: ST29 の衛星の欄の中に「承認」を足し、宣言された種類だけを読む・書くの切り替えで並べる。承認待ちは欄の頭に寄せて「承認待ち N」。種類の中身は押すと開く。承認する切り替えはその場にパスワードの確認を開き、取り消しは確認なし。承認待ちがあればどの画面でも見出しの上に帯。衛星ごとの小節は見出しで畳める（最初は開いていて、畳んだことは覚えない）。",
+ "requirements": [
+  "設定画面の衛星の欄で、宣言された種類を読む・書くで承認でき、取り消しても戻らないことが出る",
+  "承認待ちがあれば、どの画面でも見出しの上に件数が出る",
+  "画面のパスワードを変えた後、衛星の資格情報の一覧を出し、選んでまとめて取り消せる",
+  "設定画面に「衛星と資格情報」の節がある"
+ ],
+ "not_screen": [
+  {"name": "マイアクティビティの製品は製品名で種類が決まり、本人が設定画面で選び直せる", "why": "取り込みと選び直しの API の振る舞い。画面での選び直しは「設定画面の衛星の欄で…」の Scenario（状態 reassign）が受け持つ"},
+  {"name": "本人は宣言された種類を衛星ごとに読む・書くで承認し、承認には画面のパスワードの入れ直しが要る", "why": "承認の API の振る舞い（名前の「画面」は画面のパスワードのこと）。画面の承認は「設定画面の衛星の欄で…」の Scenario（状態 approve・wrongpw・revoke）が受け持つ"}
+ ],
+ "states": [
+  {"id": "overview", "name": "推奨の形（最初に開く）", "hint": "「旅行メモ」に承認待ち 3。節の頭に、承認してもまだ渡らないことと、取り消しても戻らないこと", "scenarios": ["衛星の欄に宣言された種類が読む・書くで並び、承認待ちが頭に来る", "取り消しても戻らないことが承認の欄に出ている", "設定画面に衛星と資格情報の節が出る", "節の頭に、承認してもまだ渡らないことが出る"]},
+  {"id": "approve", "name": "承認の確認（正しいパスワード）", "hint": "試しのパスワード ashiato を入れて「承認」。欄と帯の件数が 1 減る", "scenarios": ["承認の切り替えを押すとパスワードの確認が開き、正しいパスワードで承認される", "設定画面で承認すると、帯の件数がその場で減る"]},
+  {"id": "wrongpw", "name": "承認の確認（違うパスワード）", "hint": "ashiato 以外を入れて「承認」。切り替えは戻ったまま", "scenarios": ["違うパスワードでは切り替えが戻る"]},
+  {"id": "revoke", "name": "承認済みを取り消す", "hint": "「旅行メモ」の位置の読むを押す。確認は開かない", "scenarios": ["承認済みの切り替えを押すと確認なしで取り消される"]},
+  {"id": "contents", "name": "種類の中身", "hint": "ローカル AI の「検索・視聴の履歴」を開いたところ", "scenarios": ["種類を押すと中身が開く"]},
+  {"id": "skip", "name": "見送る", "hint": "「旅行メモ」の滞在の「見送る」を押す", "scenarios": ["見送ると承認待ちから外れる"]},
+  {"id": "nodecl", "name": "宣言がまだ届いていない衛星", "hint": "「家計簿」の欄", "scenarios": ["宣言がまだ届いていない衛星の欄には、そのことが出る"]},
+  {"id": "reassign", "name": "マイアクティビティの製品を選び直す", "hint": "「マップ」に「位置」を選ぶとパスワードの確認が開く（ashiato で通る）", "scenarios": ["画面で未分類の製品を位置に選び直すとパスワードの確認が開く"]},
+  {"id": "banner", "name": "日の画面の帯", "hint": "帯を押すと設定の「衛星と資格情報」へ移る", "scenarios": ["承認待ちがあると、日の画面にも帯が出て、押すと設定の衛星の節へ移る"]},
+  {"id": "nobanner", "name": "承認待ちが 0", "hint": "日の画面にも設定にも帯は無い", "scenarios": ["承認待ちが無ければ帯は出ない"]},
+  {"id": "issue", "name": "資格情報を発行する", "hint": "「読書ログ」の発行の欄。名前とパスワード ashiato で「発行する」。値は閉じると消える", "scenarios": ["画面から資格情報を発行すると値がその場に 1 回だけ出る"]},
+  {"id": "issuewrong", "name": "発行で違うパスワード", "hint": "ashiato 以外で「発行する」", "scenarios": ["画面で違うパスワードを入れると資格情報は発行されない"]},
+  {"id": "credrevoke", "name": "資格情報を取り消す", "hint": "「読書ログ」の「携帯」の「取り消す」", "scenarios": ["画面から資格情報を取り消すと行が消える"]},
+  {"id": "remove", "name": "衛星を外す確認", "hint": "「読書ログ」の「外す」を押したところ。「やめる」でも試せる", "scenarios": ["画面から衛星を外すと確認をはさんでから外れる", "確認で「やめる」を押すと衛星は外れない"]},
+  {"id": "register", "name": "衛星を登録する", "hint": "識別子に kakeibo（形が合わない）と dev.example.kakeibo を試す", "scenarios": ["画面から衛星を登録できる", "画面で形に合わない識別子を入れると理由が出て登録されない"]},
+  {"id": "pwchanged", "name": "パスワードを変えた後の一覧", "hint": "新しい順。選んで「選んだ資格情報を取り消す」", "scenarios": ["パスワードを変えると、衛星の資格情報の一覧が新しい順に出る", "選んだ資格情報だけが取り消される"]},
+  {"id": "pwnone", "name": "変えた後、資格情報が無い", "hint": "", "scenarios": ["衛星の資格情報が無ければ、無いことが出る"]},
+  {"id": "pwfail", "name": "変えた後、一部を取り消せない", "hint": "「携帯」の取り消しだけが届かない状態。2 つとも選んで押す", "scenarios": ["取り消せなかった資格情報は一覧に残る"]},
+  {"id": "pwleave", "name": "変えた後、別の画面へ移る", "hint": "「日」へ移って「設定」へ戻ると一覧は出ない", "scenarios": ["別の画面へ移ると一覧は出ない"]},
+  {"id": "fold", "name": "衛星の小節を畳む", "hint": "「旅行メモ」を畳んだところ。見出しに「承認待ち 3」（読む 2・書く 1）が残る。見出しを押すか、フォーカスして Enter / Space で開く", "scenarios": ["衛星の小節は見出しを押すと畳め、もう一度押すと開く", "畳んだ小節の見出しにも承認待ちの件数が出る"]},
+  {"id": "foldissued", "name": "発行した値を出したまま畳む", "hint": "「読書ログ」を畳んだところ。開くと発行した値が残っている", "scenarios": ["発行した値を開いたまま畳んでも、もう一度開くと値は残っている"]},
+  {"id": "foldconfirm", "name": "承認の確認を開いたまま畳む", "hint": "「旅行メモ」の滞在の確認を開いて畳んだところ。開くと確認が残る（パスワードを入れかけてから見出しで畳み・開いても値は残る）", "scenarios": ["承認の確認を開いたまま Space で畳んでも、もう一度開くと確認は残っている"]},
+  {"id": "foldreturn", "name": "畳んだ後に別の画面から戻る", "hint": "「外部 AI」と「読書ログ」を畳んだところ。「日」へ移って「設定」へ戻ると、どの小節も開いている", "scenarios": ["畳んだ小節は、設定画面を読み込み直しても、ほかの頁から戻っても開いている"]}
+ ],
+ "always": ["承認の欄は触れる大きさと幅の下限を守る", "衛星と資格情報の節は触れる大きさと幅の下限を守る"]
+}
+</script>
+<script>
+if(GO){
+const PW="ashiato";
+const MAN=JSON.parse(document.getElementById("proto-go").textContent);
+const INC={search:["YouTube の視聴履歴","YouTube の検索履歴","Chrome の履歴","マイアクティビティ: YouTube"],loc:["携帯の位置","タイムラインの移動","タイムラインの経路","タイムラインの生の信号","移行前のロケーション履歴","移行前の移動"],photo:["写真","保存した画像"],video:["動画"],shot:["スクリーンショット"]};
+const NOTE={search:"居た位置と URL の座標は「位置」として扱います",photo:"撮影位置は「写真の位置」として扱います",video:"撮影位置は「写真の位置」として扱います",shot:"撮影位置は「写真の位置」として扱います"};
+const AIK=ALL.filter(k=>k!=="misc");
+let G;
+function cred(n,d,u){return {n,d,u}}
+function gseed(){return {page:"settings",folded:new Set(),open:null,confirm:null,err:null,issue:null,issued:null,removing:null,register:null,regErr:null,
+ products:[["マップ","misc"],["ショッピング","misc"],["検索","search"],["YouTube","search"],["Chrome","search"]],pconfirm:null,perr:null,
+ pw:{changed:false,list:[],sel:new Set(),fail:false,failSet:new Set()},removed:[],
+ sats:[
+ {id:"ashiato.ai-external",name:"外部 AI",builtin:true,read:AIK,write:[],st:Object.fromEntries(AIK.map(k=>["r:"+k,EXT_OK.includes(k)?"ok":"na"])),creds:[cred("Claude","12/1","12/3 9:10")]},
+ {id:"ashiato.ai-local",name:"ローカル AI",builtin:true,read:AIK,write:[],st:Object.fromEntries(AIK.map(k=>["r:"+k,LOC_OK.includes(k)?"ok":"na"])),creds:[]},
+ {id:"dev.example.booklog",name:"読書ログ",read:["stay","place"],write:[["feel","本人が書いた"]],st:{"r:stay":"ok","r:place":"ok","w:feel":"ok"},creds:[cred("携帯","12/2",null),cred("ノート PC","11/20","12/2 22:41")]},
+ {id:"dev.example.trip",name:"旅行メモ",read:["loc","stay","place"],write:[["place","本人が書いた"]],st:{"r:loc":"ok","r:stay":"pend","r:place":"pend","w:place":"pend"},creds:[cred("携帯","11/28","12/3 8:02")]},
+ {id:"dev.example.sleep",name:"睡眠",read:["ops"],write:[["health","収集した"]],st:{"r:ops":"pend","w:health":"ok"},creds:[cred("腕時計","11/1","12/3 7:00")]},
+ {id:"dev.example.kakeibo",name:"家計簿",read:[],write:[],st:{},creds:[],nodecl:true}]}}
+const pendN=s=>Object.values(s.st).filter(v=>v==="pend").length;
+const total=()=>G.sats.reduce((n,s)=>n+pendN(s),0);
+function setState(id){
+ G=gseed();UI.state=id;const trip=G.sats.find(s=>s.name==="旅行メモ"),book=G.sats.find(s=>s.name==="読書ログ"),slp=G.sats.find(s=>s.name==="睡眠");
+ if(id==="approve"||id==="wrongpw"){G.confirm={s:trip.id,k:"r:stay"}}
+ if(id==="contents"){G.open="ashiato.ai-local:search"}
+ if(id==="reassign"){G.pconfirm={p:"マップ",k:"loc"}}
+ if(id==="banner"){G.page="day";trip.st["w:place"]="ok";slp.st["r:ops"]="ok"}
+ if(id==="nobanner"){G.page="day";for(const s of G.sats)for(const k in s.st)if(s.st[k]==="pend")s.st[k]="ok"}
+ if(id==="issue"||id==="issuewrong"){G.issue={s:book.id}}
+ if(id==="remove"){G.removing=book.id}
+ if(id==="register"){G.register={}}
+ if(id==="pwchanged"||id==="pwfail"){pwDone();if(id==="pwfail")G.pw.fail=true}
+ if(id==="pwnone"){for(const s of G.sats)s.creds=[];pwDone()}
+ if(id==="pwleave"){pwDone()}
+ if(id==="fold"){G.folded.add(trip.id)}
+ if(id==="foldissued"){G.issued={s:book.id,v:"ashsat_"+book.id+"_"+rnd()};book.creds.unshift(cred("タブレット","12/3",null));G.folded.add(book.id)}
+ if(id==="foldconfirm"){G.confirm={s:trip.id,k:"r:stay"};G.folded.add(trip.id)}
+ if(id==="foldreturn"){G.folded.add(book.id);G.folded.add(G.sats[0].id)}
+ G.scrollTo={approve:".cf",wrongpw:".cf",revoke:"#sat-dev\\.example\\.trip",skip:"#sat-dev\\.example\\.trip",contents:".kn [aria-expanded=true]",nodecl:"#sat-dev\\.example\\.kakeibo",reassign:".cf",issue:".confirm",issuewrong:".confirm",credrevoke:"#sat-dev\\.example\\.booklog",remove:"[aria-label=外す確認]",register:".confirm",pwchanged:"#pwsec",pwnone:"#pwsec",pwfail:"#pwsec",pwleave:"#pwsec",fold:"#sat-dev\\.example\\.trip",foldissued:"#sat-dev\\.example\\.booklog",foldconfirm:"#sat-dev\\.example\\.trip",foldreturn:"#sat-ashiato\\.ai-external"}[id]||null;
+ location.hash="view=go&state="+id;gctl();grender();
+}
+function pwDone(){G.pw.changed=true;G.pw.sel=new Set();G.pw.list=G.sats.flatMap(s=>s.creds.map(c=>({s:s.name,sid:s.id,...c}))).sort((a,b)=>od(b.d)-od(a.d))}
+function od(d){const [m,dd]=d.split("/").map(Number);return m*100+dd}
+function gctl(){
+ let h=`<h1>ST38 承認の画面（GO）</h1><p class="sub">${esc(MAN.chosen)}</p><p class="sub">試しのパスワードは <b>${PW}</b>。ほかの値は違うパスワードとして扱う。</p><div class="states">`;
+ for(const st of MAN.states)h+=`<button class="${UI.state===st.id?"on":""}" data-gs="${st.id}">${esc(st.name)}</button>`;
+ const cur=MAN.states.find(s=>s.id===UI.state);
+ h+=`</div>`+(cur?`<div class="shint">${esc(cur.hint||"")}<br><span style="color:var(--ui-dim)">${cur.scenarios.map(esc).join("<br>")}</span></div>`:"")+`<div class="shint">どの状態でも: 操作の対象 24 px 四方以上・確認の操作 44 px 四方以上・360 px で横に揺れない・キーボードのフォーカスが見える</div>`;
+ $("ctl").innerHTML=h;
+}
+function kr(s,k){
+ const nm=KN[k][1],w=s.write.find(x=>x[0]===k),r=s.read.includes(k);
+ const st=x=>s.st[x+":"+k];
+ const tg=x=>(x==="r"?r:!!w)?`<button class="tg ${st(x)==="ok"?"on":""}" data-g="tg" data-s="${s.id}" data-k="${x}:${k}" aria-pressed="${st(x)==="ok"}">${x==="r"?"読む":"書く"}</button>`:`<span class="tg na"></span>`;
+ const open=G.open===s.id+":"+k;
+ const inc=open?`<span class="inc">${esc((INC[k]||[KN[k][2]]).join("・"))}</span>${NOTE[k]?`<span class="inc">${NOTE[k]}</span>`:""}`:"";
+ const lbl=[st("r")==="skip"||st("w")==="skip"?'<span class="pmark">見送り</span>':"",st("r")==="na"?'<span class="inc">承認していない</span>':""].join("");
+ return `<div class="kind"><div class="kn"><button data-g="inc" data-s="${s.id}" data-k="${k}" aria-expanded="${open}">${esc(nm)}</button>${lbl}${w?`<span class="inc">書く記録の分類: ${w[1]}</span>`:""}${inc}</div>${tg("r")}${tg("w")}</div>`+gconfirm(s,k);
+}
+function gconfirm(s,k){
+ if(!G.confirm||G.confirm.s!==s.id||G.confirm.k.slice(2)!==k)return "";
+ const rw=G.confirm.k[0]==="r"?"読む":"書く";
+ return `<div class="cf" role="dialog" aria-label="承認の確認"><b>「${esc(s.name)}」に「${esc(KN[k][1])}」を${rw}ことを承認します</b>
+  <p class="keep">承認を取り消しても、それまでに衛星が持ち出した写しは戻りません。</p>
+  <label for="gpw">画面のパスワード</label><input id="gpw" type="password" autocomplete="current-password">${G.err?`<p class="err" role="alert">${G.err}</p>`:""}
+  <div class="row"><button class="btn main big" data-g="ok">承認</button><button class="btn big" data-g="cancel">やめる</button></div></div>`;
+}
+function gsat(s){
+ const pk=[...new Set([...s.read,...s.write.map(w=>w[0])])];
+ const pend=pk.filter(k=>s.st["r:"+k]==="pend"||s.st["w:"+k]==="pend");
+ const fold=G.folded.has(s.id);
+ let h=`<div class="sat" id="sat-${s.id}"><button class="sathd" data-g="fold" data-s="${s.id}" aria-expanded="${!fold}" aria-controls="satb-${s.id}"><span class="nm">${esc(s.name)}</span>${s.builtin?'<span class="badge">最初から</span>':""}${pendN(s)?`<span class="pmark">承認待ち ${pendN(s)}</span>`:""}<span class="chev" aria-hidden="true">${fold?"▸":"▾"}</span></button><div id="satb-${s.id}"${fold?" hidden":""}><div class="id">${esc(s.id)}</div>`;
+ h+=`<div class="perm"><h4>承認</h4>`;
+ if(s.nodecl)h+=`<p class="ver">宣言がまだ届いていません（資格情報を衛星に設定すると届きます）</p>`;
+ else{
+  h+=`<p class="keep">承認を取り消しても、それまでに衛星が持ち出した写しは戻りません。</p>`;
+  if(pend.length)h+=`<div class="pend">`+pend.map(k=>kr(s,k)+`<div class="row" style="margin:0 0 4px"><button class="btn" data-g="skip" data-s="${s.id}" data-k="${k}">見送る</button></div>`).join("")+`</div>`;
+  h+=pk.filter(k=>!pend.includes(k)).map(k=>kr(s,k)).join("");
+ }
+ h+=`</div>`;
+ for(const c of s.creds)h+=`<div class="cred"><span><span class="who">${esc(c.n)}</span> <span class="when">発行 ${c.d}・${c.u?"最後に使われた "+c.u:"まだ使われていない"}</span></span><button class="btn" data-g="crev" data-s="${s.id}" data-c="${esc(c.n)}">取り消す</button></div>`;
+ if(G.issued&&G.issued.s===s.id)h+=`<div class="reveal"><b>「${esc(s.name)}」の資格情報</b><div class="tok">${G.issued.v}</div><p class="warn">この値は今だけ表示し、閉じると二度と表示できません。</p><div class="row"><button class="btn">コピー</button><button class="btn main" data-g="iclose">衛星に設定したので閉じる</button></div></div>`;
+ else if(G.issue&&G.issue.s===s.id)h+=`<div class="confirm"><b>「${esc(s.name)}」に資格情報を発行</b><label for="gin">資格情報の名前</label><input id="gin" value="携帯"><label for="gip">画面のパスワード</label><input id="gip" type="password">${G.issue.err?`<p class="err" role="alert">合言葉が違います</p>`:""}<div class="row"><button class="btn main big" data-g="iok" data-s="${s.id}">発行する</button><button class="btn big" data-g="icancel">やめる</button></div></div>`;
+ else h+=`<div class="row"><button class="btn" data-g="issue" data-s="${s.id}">資格情報を発行</button>${s.builtin?"":`<button class="btn big" data-g="rm" data-s="${s.id}">外す</button>`}</div>`;
+ if(G.removing===s.id)h+=`<div class="confirm" role="dialog" aria-label="外す確認"><b>「${esc(s.name)}」を外します</b><ul><li>資格情報 ${s.creds.length} 本が今すぐ使えなくなります</li><li>この衛星が書いた記録は消えずに残ります</li><li>同じ識別子で登録し直すと、この衛星の続きになります（承認は何も無い状態から）</li></ul><div class="row"><button class="btn main big" data-g="rmok" data-s="${s.id}">外す</button><button class="btn big" data-g="rmcancel">やめる</button></div></div>`;
+ return h+`</div></div>`;
+}
+function gproducts(){
+ let h=`<h2>マイアクティビティの製品の種類</h2><p class="note">書庫で見つかった製品ごとに種類を選べます。未分類の製品はどの衛星にも渡りません。</p><div class="sec">`;
+ for(const [p,k] of G.products){
+  h+=`<div class="kind"><div class="kn">${esc(p)}<span class="inc">今の種類: ${esc(KN[k][1])}</span></div><select aria-label="${esc(p)}の種類" data-gp="${esc(p)}" style="width:150px">${ALL.filter(x=>x!=="photoloc").map(x=>`<option value="${x}" ${x===k?"selected":""}>${esc(KN[x][1])}</option>`).join("")}</select></div>`;
+  if(G.pconfirm&&G.pconfirm.p===p)h+=`<div class="cf" role="dialog" aria-label="種類の確認"><b>「${esc(p)}」を「${esc(KN[G.pconfirm.k][1])}」にします</b><p class="keep">この種類を承認した衛星に、${esc(p)}の記録が渡るようになります。</p><label for="ppw">画面のパスワード</label><input id="ppw" type="password">${G.perr?`<p class="err" role="alert">合言葉が違います</p>`:""}<div class="row"><button class="btn main big" data-g="pok">決める</button><button class="btn big" data-g="pcancel">やめる</button></div></div>`;
+ }
+ return h+`</div>`;
+}
+function gpw(){
+ let h=`<h2 id="pwsec">画面のパスワード</h2><div class="sec">`;
+ if(!G.pw.changed)return h+`<label for="cur">今のパスワード</label><input id="cur" type="password"><label for="nw">新しいパスワード</label><input id="nw" type="password"><div class="row"><button class="btn main big" data-g="pwchg">変える</button></div></div>`;
+ h+=`<p class="warn">パスワードを変えました。</p>`;
+ if(!G.pw.list.length)return h+`<p class="note">衛星の資格情報はありません</p></div>`;
+ h+=`<p class="note">覚えの無い資格情報があれば、選んで取り消してください。</p>`;
+ for(const c of G.pw.list){const key=c.sid+"/"+c.n;h+=`<label class="cred" style="color:var(--t);margin:0"><span><input type="checkbox" data-gk="${esc(key)}" ${G.pw.sel.has(key)?"checked":""} style="width:24px;min-height:24px;vertical-align:middle"> <span class="who">${esc(c.s)}「${esc(c.n)}」</span> <span class="when">発行 ${c.d}・${c.u?"最後に使われた "+c.u:"まだ使われていない"}</span></span></label>`}
+ if(G.pw.failMsg)h+=`<p class="err" role="alert">取り消せなかった資格情報があります</p>`;
+ return h+`<div class="row"><button class="btn main big" data-g="pwrev">選んだ資格情報を取り消す</button><button class="btn big" data-g="pwclose">閉じる</button></div></div>`;
+}
+function grender(){
+ const n=total();
+ const band=n?`<button class="pend" data-g="band" style="display:block;width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer;min-height:44px"><b>衛星の承認待ち ${n}</b>（押すと設定へ）</button>`:"";
+ const nav=`<div class="row" style="margin:0 0 8px"><button class="btn ${G.page==="day"?"main":""}" data-g="go-day">日</button><button class="btn ${G.page==="settings"?"main":""}" data-g="go-set">設定</button></div>`;
+ let body;
+ if(G.page==="day")body=`${band}<h1>12月3日（水）</h1><p class="note">滞在と移動（この画面は ST38 では変わらない）</p>`;
+ else{
+  body=`${band}<h1>設定</h1><h2 id="satsec">衛星と資格情報</h2><p class="note">いまは衛星の資格情報で記録を読むことも書くこともできません。承認しても、読み出しと書き込みの仕組みができるまで衛星へは渡りません。</p><p class="keep">承認を取り消しても、それまでに衛星が持ち出した写しは戻りません。</p><div class="sec">${G.sats.map(gsat).join("")}`;
+  body+=G.register?`<div class="confirm"><b>衛星を登録</b><label for="rn">名前</label><input id="rn" value="家計簿2"><label for="ri">識別子（後から変えられません）</label><input id="ri" value="kakeibo">${G.regErr?`<p class="err" role="alert">${G.regErr}</p>`:""}<div class="row"><button class="btn main big" data-g="regok">登録</button><button class="btn big" data-g="regcancel">やめる</button></div></div>`:`<div class="row"><button class="btn" data-g="reg">衛星を登録</button></div>`;
+  if(G.removed.length)body+=`<p class="gone">外した衛星: ${G.removed.map(r=>esc(r.name)+"（"+esc(r.id)+"）").join("・")}</p>`;
+  body+=`</div>${gproducts()}${gpw()}`;
+ }
+ $("screen").innerHTML=`<div class="app ${UI.scheme}">${nav}${body}</div>`;
+ if(G.scrollSat){const e=document.getElementById("satsec");if(e)e.scrollIntoView();G.scrollSat=false}
+ if(G.scrollTo){const e=document.querySelector(G.scrollTo);if(e)e.scrollIntoView({block:"center"});G.scrollTo=null}
+ const f=$("gpw")||$("ppw");if(f)f.focus();
+}
+function rnd(){const a="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";let s="";for(let i=0;i<43;i++)s+=a[Math.floor(Math.random()*64)];return s}
+document.addEventListener("change",e=>{const t=e.target;
+ if(t.dataset.gp){const p=t.dataset.gp,k=t.value;G.perr=null;if(k==="misc"){G.products=G.products.map(x=>x[0]===p?[p,k]:x);G.pconfirm=null}else G.pconfirm={p,k};grender()}
+ if(t.dataset.gk){t.checked?G.pw.sel.add(t.dataset.gk):G.pw.sel.delete(t.dataset.gk)}});
+document.addEventListener("click",e=>{
+ const b=e.target.closest("button");if(!b)return;
+ if(b.dataset.gs){setState(b.dataset.gs);return}
+ const g=b.dataset.g;if(!g)return;const s=G.sats.find(x=>x.id===b.dataset.s);
+ if(g==="fold"){/* 描き直さずに隠すだけ（入れかけた値・発行した値・確認を捨てない） */const f=!G.folded.has(s.id);f?G.folded.add(s.id):G.folded.delete(s.id);$("satb-"+s.id).hidden=f;b.setAttribute("aria-expanded",String(!f));b.querySelector(".chev").textContent=f?"▸":"▾";return}
+ if(g==="go-day"){G.page="day";G.pw.changed=false;G.pw.failMsg=false;G.folded=new Set()}
+ else if(g==="go-set"){G.page="settings";G.folded=new Set()}
+ else if(g==="band"){G.page="settings";G.scrollSat=true;G.folded=new Set()}
+ else if(g==="inc"){const k=b.dataset.s+":"+b.dataset.k;G.open=G.open===k?null:k}
+ else if(g==="tg"){const k=b.dataset.k;G.err=null;if(s.st[k]==="ok"){s.st[k]=s.builtin?"na":"skip";G.confirm=null}else G.confirm={s:s.id,k}}
+ else if(g==="ok"){const s2=G.sats.find(x=>x.id===G.confirm.s);if($("gpw").value!==PW){G.err="合言葉が違います"}else{s2.st[G.confirm.k]="ok";G.confirm=null;G.err=null}}
+ else if(g==="cancel"){G.confirm=null;G.err=null}
+ else if(g==="skip"){for(const x of["r:","w:"])if(s.st[x+b.dataset.k]==="pend")s.st[x+b.dataset.k]="skip"}
+ else if(g==="issue"){G.issue={s:s.id};G.issued=null}
+ else if(g==="icancel"){G.issue=null}
+ else if(g==="iok"){if($("gip").value!==PW){G.issue.err=true}else{const n=$("gin").value||"(名前なし)";s.creds.unshift(cred(n,"12/3",null));G.issued={s:s.id,v:"ashsat_"+s.id+"_"+rnd()};G.issue=null}}
+ else if(g==="iclose"){G.issued=null}
+ else if(g==="crev"){s.creds=s.creds.filter(c=>c.n!==b.dataset.c)}
+ else if(g==="rm"){G.removing=s.id}
+ else if(g==="rmcancel"){G.removing=null}
+ else if(g==="rmok"){G.removed.push({name:s.name,id:s.id});G.sats=G.sats.filter(x=>x!==s);G.removing=null}
+ else if(g==="reg"){G.register={};G.regErr=null}
+ else if(g==="regcancel"){G.register=null}
+ else if(g==="regok"){const id=$("ri").value,nm=$("rn").value;if(!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(id)){G.regErr="識別子の形が合いません（例: dev.example.kakeibo）"}else{G.sats.push({id,name:nm,read:[],write:[],st:{},creds:[],nodecl:true});G.register=null}}
+ else if(g==="pok"){if($("ppw").value!==PW){G.perr=true}else{G.products=G.products.map(x=>x[0]===G.pconfirm.p?[x[0],G.pconfirm.k]:x);G.pconfirm=null;G.perr=null}}
+ else if(g==="pcancel"){G.pconfirm=null;G.perr=null}
+ else if(g==="pwchg"){pwDone()}
+ else if(g==="pwclose"){G.pw.changed=false}
+ else if(g==="pwrev"){const keep=[];let failed=false;for(const c of G.pw.list){const key=c.sid+"/"+c.n;if(!G.pw.sel.has(key)){keep.push(c);continue}if(G.pw.fail&&c.n==="携帯"&&c.s==="読書ログ"){keep.push(c);failed=true;continue}const ss=G.sats.find(x=>x.id===c.sid);if(ss)ss.creds=ss.creds.filter(x=>x.n!==c.n)}G.pw.list=keep;G.pw.sel=new Set();G.pw.failMsg=failed}
+ grender();
+});
+document.querySelector(".out").style.display="none";
+$("howto").textContent="左の状態を選ぶと、その状態の画面を開く。どの状態でも実際に押せる。";
+$("schemeBtn").onclick=()=>{UI.scheme=UI.scheme==="light"?"dark":"light";grender()};
+$("resetBtn").onclick=()=>setState(UI.state||"overview");
+const m=/state=([\w-]+)/.exec(location.hash);
+setState(m&&MAN.states.some(s=>s.id===m[1])?m[1]:"overview");
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+{
+ "tool": "yomiyasu",
+ "version": "2.4.0",
+ "source": "prose.final.md",
+ "fields": 166,
+ "applied": [
+  "points[screen.7].text"
+ ],
+ "kept": [],
+ "missing": [],
+ "unknown": []
+}

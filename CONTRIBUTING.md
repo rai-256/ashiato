@@ -6,6 +6,9 @@
 
 本体は **AGPL-3.0-only** です（`LICENSE`）。
 
+衛星向けの API の契約（[`docs/satellite-api/`](docs/satellite-api/README.md)）は、本体と分けて **Apache-2.0** です（[`docs/satellite-api/LICENSE`](docs/satellite-api/LICENSE)）。
+契約から生成したクライアントには、本体の AGPL は及びません。
+
 ## CLA（貢献者ライセンス同意）
 
 **貢献は CLA の下でのみ受け付けます。** 全文は [`docs/CLA.md`](docs/CLA.md)。要点は次の 1 点です。

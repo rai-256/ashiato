@@ -2,13 +2,58 @@
 
 本物の作業は ST53 が main に入った後に本人が行う。ST53 の確認バッチでは下書きだけを確認し、本物の印や正式な鍵は扱わない。
 
+## 0. 番号（ST61）
+
+番号は main の番号付け（`.github/workflows/number.yml`）が付ける。人間が `Cargo.toml` を上げたり印を打ったりしない。
+
+### 番号の付き方（D4・D5）
+
+- 付く commit: main への push の CI が成功し、前の番号の commit の子孫（first-parent の上）で、前の番号から `tools/release/changes.sh code` が真（`docs/`・`openspec/`・`*.md` 以外に触れた）で、まだ番号が無いもの。判定は `tools/release/version.sh number <commit>`
+- 番号が既にある commit は、走らせ直してもその番号を返し、下書きに欠けた配布物だけを足す
+- 右の数字は 1 つずつ進む。前の番号の commit から間に確認バッチの merge（題が `Merge pull request #<数字> from <owner>/verify/` で始まる first-parent の merge。D15）があれば、真ん中を上げて右を 0 にする
+- 番号を持たない組み立て（PR の CI・手元）は `Cargo.toml` の `0.0.1`（D6）。番号と取り違えない
+
+### 左の数字を本人が変える（D9）
+
+左の数字は `tools/release/MAJOR`（数字 1 つ。今は `0`）。本人が PR で変える（0.x → 1.0 など）。その PR が main に入って最初に付く番号が `<左>.0.0`。
+`Cargo.toml` の版は `0.0.1` のままにする（番号にすると main に commit を積むことになる）。左は上げるだけで、下げない。
+
+### 番号の組み立ての置き場と欠番（D1・D7）
+
+- 番号を決めたら組む前に、その commit を指す印 `build-<番号>` を配布元へ push する（`tools/release/number.sh tag`）。同じ名前の印があれば断られる。配った印 `v*` ・開発版の印には数えない
+- 組み立てた配布物は、同じ名前の下書きのリリースに全部残す（`number.sh place`。署名していない携帯の APK `ashiato-collector-<番号>-unsigned.apk` も）。説明文の行は `ashiato-build: <番号> <commit の 40 桁>`。消さない
+- 組み立てが落ちた番号は、番号付けの run を走らせ直せば同じ番号の続きを置く。走らせ直さずに次の番号が付けば、落ちた番号は欠番になる（中身は次の番号の組み立てに入っている）。欠番を別の commit に作り直さない。印を消さず動かさない
+- 下書きの説明文の commit が渡した commit と違うとき、`number.sh` は何も置かずに止まる（印を消して別の commit に作り直した形）
+
+### 番号付けが止まったとき（D9・D14）
+
+止まると番号付けの run が落ち、理由が出る。
+
+- 左の数字を下げた（`MAJOR` が前の番号の左より小さい）: 番号は下がらない。`MAJOR` を前の番号の左以上に戻す PR を出す
+- 上限に届いた（真ん中 999・右 9,999・左 209 を超える。versionCode の式が組めない）: 左の数字を上げるか、式（`tools/release/version-table.tsv` と 4 か所の版の検査）を見直す。真ん中は年に 250 ほど進むので約 4 年で届く
+- どちらも直したら、落ちた run を走らせ直す
+
 ## 1. 版番号と準備
 
-> ★ 2026-11-21: **この手順書の §1・§6・§8 は置き換え中。** 要件の改訂（依頼 #352。`docs/requirements.md` FR-104・FR-105・FR-134〜FR-137）で、版番号は main の merge ごとに機械が進め、正式版・ベータ版・開発版は番号を指す札になった。改訂を受ける Story が書き直すまで、§1・§6・§8 の手順で `Cargo.toml` の版を上げたり印 `v*` を打ったりしない（打つと旧い形の正式版ができる）。整合の確認 `docs/audit/2026-11-21-version-labels-consistency.md` の C10。
+> ★ 2026-11-21: **この手順書の §1・§6・§8 は置き換え中。** 要件の改訂（依頼 #352。`docs/requirements.md` FR-104・FR-105・FR-134〜FR-137）で、版番号は CI が通り製品が変わった main の commit に機械が付け（★ 2026-11-23 訂正。ST61 の深掘り Q1。整合の確認 `docs/audit/2026-11-23-st61-fr134-consistency.md` の C4）、正式版・ベータ版・開発版は番号を指す札になった。改訂を受ける Story が書き直すまで、§1・§6・§8 の手順で `Cargo.toml` の版を上げたり印 `v*` を打ったりしない（打つと旧い形の正式版ができる）。整合の確認 `docs/audit/2026-11-21-version-labels-consistency.md` の C10。
 
 版番号の出所は `Cargo.toml` の workspace の `version` だけとする。`tools/release/version.sh source` で読み、他のファイルに版番号を手書きしない。ベータ版は `v<出所>-beta.N` の印、開発版は出所に日付を足した `<出所>-dev.YYYYMMDD` とする。
 
-コードを変更した PR では、CI の `package` job が同じ版番号の Linux / Windows のサーバ、PC の収集アプリ、携帯の APK を組み立てる。配布物は `tools/release/check-artifacts.sh` で確認し、1つでも欠けたら公開しない。
+コードを変更した PR では、CI の `package-linux`・`package-windows`・`package-artifacts` の job が同じ版番号の Linux / Windows のサーバ、PC の収集アプリ、携帯の APK を組み立てる。配布物は `tools/release/check-artifacts.sh` で確認し、1つでも欠けたら公開しない。
+
+配布物の Windows の zip は、読み込む DLL の欠けも `tools/release/check-dll-imports.sh` が見る（`check-artifacts.sh` が呼ぶ）。zip の中の exe・dll が読む DLL を `objdump` で調べ、zip の中にも、Windows の一覧にも、例外の表にも無い名前があれば落とす。`objdump` が PE を読めないとき、zip の中の exe・dll が PE でないとき、遅延読み込みの表を持つとき（`objdump` が遅延読み込みの DLL の名前を出さない）も落とす。PostgreSQL や Visual Studio を上げた PR で落ちることがある。落ちたときは、出た名前で直し方を選ぶ。
+
+- VC ランタイムの名前（`vcruntime`・`msvcp`・`concrt` で始まる）が出たら、`tools/release/build.sh` の `vc_runtime_dlls` に足す。許諾の行と配布物の検査・自己試験の偽の zip も同じ並びから作られる
+- Windows の DLL の名前が出たら、まっさらな Windows 10・11 の System32 にあることを確かめてから `tools/release/windows-system-dlls.txt` に足す。VC ランタイムの名前は足さない（欠けを通してしまう）
+- ashiato が使わない拡張（言語の処理系を読むものなど）の欠けなら、`tools/release/dll-import-exceptions.txt` に `<zip の中の場所>`・`<無い DLL の名前>`・理由をタブ区切りで足す。足せるのは `pgsql/lib/` の下の場所だけ（`pgsql/bin` や根の行は検査が落とす。VC ランタイムの欠けを表で隠さない）
+- 古くなった例外（その拡張がもう無い、または DLL が同梱された）は行を消す
+
+名前で選べない落ち方は、次のとおり直す。
+
+- 読む DLL は zip にあるのに「読む側から見える置き場にも…無い」と出たら、置き場が違う。読む側から見える置き場は、根の exe なら根、`pgsql/bin` と `pgsql/lib` の直下の exe・dll なら `pgsql/bin`、それ以外なら自分と同じ置き場。見える置き場へ写すか、ashiato が使わない `pgsql/lib/` の下のものなら例外の表に足すかを決める（`vc_runtime_dlls` に足しても `pgsql/bin` にしか写らないので、`pgsql/lib/pgxs/` の下などからは見えないまま）
+- 「PE として読めない」「遅延読み込みの表を持つ」と出たら、そのファイルを `objdump -p` で調べる。PE でないものが紛れたなら zip から外し、遅延読み込みなら読む DLL の名前を手で確かめる（この検査は遅延読み込みの名前を読めない）
+- 「例外の表の行は pgsql/lib の下に限る」と出たら、その行を消し、欠けた DLL を同梱して直す。Windows の一覧に足してよいのは、その DLL がまっさらな Windows 10・11 の System32 にあると確かめたときだけ（第三者の DLL を一覧に足すと、同梱が要る欠けを見逃す）
+- 「objdump が Windows の PE を読めない」と出たら、検査を走らせる環境の `objdump` を PE を読めるもの（`binutils` の `pei-x86-64` を持つもの）にする
 
 正式版を公開した後は、次の開発を始める前に `Cargo.toml` の workspace の `version` を次の版へ上げて commit する。これにより、開発版が直前に公開した正式版より古く見えないようにする。
 
@@ -105,41 +150,20 @@ gh api --method DELETE repos/rai-256/ashiato/actions/artifacts/<artifact-id>
 
 サーバを移した後、収集アプリの送り先や資格情報を設定し直すときは [収集アプリの設定手順](collector-setup.md) に従う。携帯と PC の両方に新しい設定の文字列を貼り、未送信の記録がある場合は送り先を変えた後に内容を確認してから送信する。
 
-## 8. 壊れた版と修正の枝
+## 8. 壊れた版
 
-壊れた正式版は削除・付け替えせず、次の版で修正する。緊急修正が必要なときは正式版から `release/<MAJOR>.<MINOR>` の修正の枝を切り、移行 (`migrations/ORDER`) と封筒 (`docs/contract/envelope.json`) を元の正式版から変更しない。`tools/release/version.sh plan` でその条件を確認してから正式版の印を打つ。修正の枝からベータ版は出さない。
-
-修正の枝の例:
-
-```bash
-git switch -c release/0.1 <正式版の印>
-# Cargo.toml の workspace version を 0.1.1 に上げて commit
-# （版番号を上げた commit を修正の枝に先に置く）
-<エディタで Cargo.toml の workspace version を 0.1.1 に変更>
-git add Cargo.toml
-git commit -m "chore: 次の版番号へ上げる"
-# 修正、テスト、commit
-git add <修正したファイル>
-git commit -m "fix: 正式版の不具合を修正"
-git push -u origin release/0.1
-git tag v0.1.1
-tools/release/version.sh plan v0.1.1
-git push origin v0.1.1
-# release workflow の完了と配布物を確認してから枝を消す
-run_id="$(gh run list --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
-gh run watch "$run_id" --exit-status
-git switch main
-git branch -d release/0.1
-git push origin --delete release/0.1
-```
-
-実際の版番号と commit は対象のリリースに置き換える。削除前に修正が正式版へ取り込まれていることを確認し、印そのものは削除しない。
+壊れた正式版は削除・付け替えせず、次の番号で直す。修正は main に入れ、CI が通って付いた次の番号（`build-<番号>`）の commit に印 `v<番号>` を付ける。修正の枝（`release/*`）は切らない。印は main の祖先で、印の commit に番号の印があり、印の 3 つの数字がその番号と同じときだけ公開される（`tools/release/version.sh plan v<番号>` で確かめる）。
 
 ### PostgreSQL の小さい版を上げる PR
 
-`tools/release/pgsql.lock` の小さい版（minor version）を上げる PR では、変更前の小さい版を
-同梱した zip から更新と戻しの両方を通します。移行が失敗した場合に前の版へ戻ること、同じ
-大きい版（major version）のまま更新できることを確認し、結果を PR に残してから変更を取り込みます。
+`tools/release/pgsql.lock` を変える PR では、CI の `package-windows` が更新の試験の古い側の zip を、
+PR が変える前の lock（base との分岐点の lock）で組みます。`install-windows` が、その古い側から
+新しい側（PR の lock）への更新と、移行が落ちたときの古い側への戻しを Windows で通します。手で通す必要はありません。
+
+- PR では `install-windows` が緑で、`package-windows` の出力に `古い側 <前の版> → 新しい側 <今の版>` があることを見ます。
+- 大きい版（major version）が前の lock と違う lock では、CI が古い側を組まずに落ちます（大きい版を上げる道は別の Story が扱います）。
+- 分岐点の lock が取れないときや、前の lock と中身が同じときも CI が落ちます。lock を変えない PR は今のまま組みます。
+- 判定と確かめは `tools/release/pgsql-prev-lock.sh` にあります（`--self-test` と `check-workflow` は `chain` の job が走らせます）。
 
 ## 9. ST53 の確認バッチ（人間の確認待ち）
 

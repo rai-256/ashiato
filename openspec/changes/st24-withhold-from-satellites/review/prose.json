@@ -1,0 +1,19 @@
+{
+ "tool": "yomiyasu",
+ "version": "2.4.0",
+ "source": "prose.final.md",
+ "fields": 128,
+ "applied": [
+  "uses[U1].steps[2].do",
+  "walkthroughs[W2].cases[1].result",
+  "sections.findings.tldr",
+  "impact.scenarios[S2].lost",
+  "impact.rules[R8].legit",
+  "impact.findings[IMP-02].text",
+  "impact.findings[IMP-04].title",
+  "impact.scope.residual[4].text"
+ ],
+ "kept": [],
+ "missing": [],
+ "unknown": []
+}

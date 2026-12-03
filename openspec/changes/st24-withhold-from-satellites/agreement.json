@@ -1,0 +1,56 @@
+{
+  "status": "accepted",
+  "digest": "5c3c1ff6ea38bf2d493594b6cc3774d113d092e43be4c17a7b78675929f4da7d",
+  "head": "1857049395ef13a988bc5401ff616caec49ab477",
+  "answers": "deep-answers-1.txt",
+  "picked": "合意する",
+  "notes": [],
+  "at": "2026-12-02T23:22:38Z",
+  "minor_accepted": [
+    {
+      "id": "IMP-01",
+      "severity": "medium",
+      "title": "滞在の前後の位置と空白から、居た場所を推せる"
+    },
+    {
+      "id": "IMP-02",
+      "severity": "medium",
+      "title": "退避から戻すと、印が外れたことに気づけない"
+    },
+    {
+      "id": "IMP-03",
+      "severity": "medium",
+      "title": "更新で時刻が動いた位置は、次の作り直しまで印を持たない"
+    },
+    {
+      "id": "IMP-04",
+      "severity": "medium",
+      "title": "滞在の印を外す確認の文は、位置の印も一緒に外れることを示さない"
+    }
+  ],
+  "carried": [
+    {
+      "from": "b0082b0b94fd7c0998379fd2f74b570ee44f671f6a54313ffc09d2160e8a4a51",
+      "because": [
+        "D23",
+        "D25",
+        "D31",
+        "Q3"
+      ],
+      "at": "2026-12-02T23:45:46Z"
+    },
+    {
+      "from": "e64341da429d4fdb223916215c141d373f9f3e779814a43faae170aef89e8c0b",
+      "because": [
+        "D16",
+        "D17",
+        "D23",
+        "D25",
+        "D33",
+        "Q3",
+        "Q4"
+      ],
+      "at": "2026-12-03T03:06:21Z"
+    }
+  ]
+}

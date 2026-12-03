@@ -1,0 +1,62 @@
+{
+  "format": 2,
+  "title": "CH28 の深掘り（下流の第 3 回）",
+  "subtitle": "本物の PostgreSQL に当てたら、試験用の exe 3 つが検査に落ちた",
+  "makes": "同梱の PostgreSQL の中の、拡張のビルド用の試験ツール 3 つが読む DLL の欠けを、どう扱うかを決める。",
+  "note": "選んだら一番下の「回答をコピー」を押して、セッションに貼り戻してください。",
+  "questions": [
+    {
+      "id": "Q6",
+      "topic": "pgxs の試験用 exe の欠け",
+      "kind": "premise",
+      "question": "同梱の `lib/pgxs/src/test/` にある試験用 exe 3 つの「読む DLL が無い」を、どう扱うか",
+      "decide": "この 3 つを例外の表に載せるか、同梱から外すか、検査の規則を変えるか。",
+      "points": [
+        "本物の PostgreSQL を `slim` した zip で、試験用 exe 3 つが 3 つの DLL を読めない（9 件）。",
+        "ashiato は走らせない拡張のビルド用ツール。`VCRUNTIME140.dll` は `bin` にあるが見えない。",
+        "VC ランタイムと第三者の DLL なので一覧には足さない。`pgsql.sh` は今回触れない範囲。"
+      ],
+      "no_figure": "3 つの案の違いは書いた文で足りる",
+      "why": "設計（D2・D3・D4）は、この 3 つの exe を予期していなかった。検査の規則か範囲を変える判断なので、独断で決めない。",
+      "context": "`scripts/verify-run 4.2` の出力。NG は `lib/pgxs/src/test/` の `isolationtester.exe`・`pg_isolation_regress.exe`・`pg_regress.exe` が `VCRUNTIME140.dll`・`libintl-9.dll`・`libpq.dll` を読む 9 件だけ。",
+      "multi": false,
+      "allow_free": true,
+      "family": {
+        "name": "同梱の PostgreSQL の中の、読む側から見えない DLL",
+        "siblings": [
+          {
+            "case": "使わない言語の拡張（perl・python・tcl・libxslt）",
+            "decided": "deep.md Q1（例外の表）"
+          },
+          {
+            "case": "pgxs の試験用 exe 3 つ",
+            "decided": "未決 Q6"
+          }
+        ]
+      },
+      "upstream_miss": {
+        "stage": "premises",
+        "why": "premises.md は zip の bin と lib の拡張だけを測り、lib/pgxs の下の exe を数えなかった。",
+        "prevention": "zip の中の全 exe・dll を数え上げる測り方（find で *.exe と *.dll を全部）を premises の手順にする。"
+      },
+      "options": [
+        {
+          "label": "例外の表に 9 行足す",
+          "gain": "検査の規則も同梱も変えない。(場所, DLL) の組で効くので、他の exe の欠けは落ち続ける。",
+          "cost": "PostgreSQL を上げて試験ツールが増えると、行を足す手間が出る。",
+          "recommended": true
+        },
+        {
+          "label": "`slim` で `lib/pgxs` の試験ツールを落とす",
+          "gain": "zip が小さくなり、例外が要らない。",
+          "cost": "`pgsql.sh` を直す必要があり、触れる範囲を広げる。ST30 の変更と重なる。"
+        },
+        {
+          "label": "検査の規則を変える（zip の別の場所にあれば通す）",
+          "gain": "表の手間が減る。",
+          "cost": "読む側から見えない欠けを通してしまい、今回の欠けと同じ型を見逃す。D2 の書き直しになる。"
+        }
+      ]
+    }
+  ]
+}

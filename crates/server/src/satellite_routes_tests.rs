@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
-//! 衛星の資格情報では、まだどの口も通らない（ST29 / design D8 / D14）。
-//! route は手で列挙せず、契約（`ApiDoc::openapi()`）から取り、`lib.rs` の `.route(` の path と突き合わせる。
+//! 衛星の資格情報では、内部の口はどれも通らない（ST29 / design D8 / D14）。
+//! 口は手で列挙せず、内部の口の契約（`ApiDoc::openapi()`）から取る。
+//! `lib.rs` の `.route(` の path と 2 つの契約の和との突き合わせは `st42_tests` の `st42_routes_`（ST42 D11）。
 #![allow(clippy::unwrap_used)]
 
 use std::collections::BTreeSet;
@@ -35,7 +36,7 @@ fn lib_source() -> &'static str {
 }
 
 /// `\.route\(\s*"([^"]+)"` と同じ取り方（path が次の行に送られた形も拾う）。
-fn routes_in_lib() -> BTreeSet<String> {
+pub(crate) fn routes_in_lib() -> BTreeSet<String> {
     let src = lib_source();
     let mut out = BTreeSet::new();
     for (at, _) in src.match_indices(".route(") {
@@ -51,8 +52,8 @@ fn routes_in_lib() -> BTreeSet<String> {
 }
 
 /// 契約の（method, path）。path の項目の method でない key（`parameters` `summary` など）は飛ばす。
-fn contract_operations() -> Vec<(Method, String)> {
-    let doc = serde_json::to_value(ApiDoc::openapi()).unwrap();
+pub(crate) fn operations_of(document: &utoipa::openapi::OpenApi) -> Vec<(Method, String)> {
+    let doc = serde_json::to_value(document).unwrap();
     let mut out = Vec::new();
     for (path, item) in doc["paths"].as_object().unwrap() {
         for method in item.as_object().unwrap().keys() {
@@ -74,7 +75,7 @@ fn contract_operations() -> Vec<(Method, String)> {
 }
 
 /// path の `{…}` を形の合う値（uuid）で埋める。
-fn fill(path: &str) -> String {
+pub(crate) fn fill(path: &str) -> String {
     let mut out = String::new();
     let mut rest = path;
     while let Some(open) = rest.find('{') {
@@ -86,7 +87,7 @@ fn fill(path: &str) -> String {
     out
 }
 
-fn request(method: &Method, uri: &str, bearer: Option<&str>) -> Request<Body> {
+pub(crate) fn request(method: &Method, uri: &str, bearer: Option<&str>) -> Request<Body> {
     let mut b = Request::builder().method(method.clone()).uri(uri);
     if let Some(v) = bearer {
         b = b.header(header::AUTHORIZATION, format!("Bearer {v}"));
@@ -103,33 +104,22 @@ fn request(method: &Method, uri: &str, bearer: Option<&str>) -> Request<Body> {
 // Scenario: 衛星の資格情報では、資格情報の要らない口のほかに 2xx を返す口が無い
 #[tokio::test]
 async fn every_route_refuses_satellite() {
-    // 字面から見えない route ができる書き方は、この試験の抽出を広げるまで許さない（D14）
+    // 字面から見えない route ができる書き方は、経路の抽出（`routes_in_lib`）を広げるまで許さない（D14）
     let src = lib_source();
     for banned in [".merge(", ".nest(", ".nest_service("] {
         assert!(
             !src.contains(banned),
-            "lib.rs に {banned} がある。この試験の route の抽出をその Router まで広げる"
+            "lib.rs に {banned} がある。routes_in_lib の抽出をその Router まで広げる"
         );
     }
-
-    // 契約の path と、lib.rs の `.route(` の path が一致する（/selftest/panic は既定の構成に無い）
-    let operations = contract_operations();
-    let mut contract: BTreeSet<String> = operations.iter().map(|(_, p)| p.clone()).collect();
-    contract.insert("/healthz".into()); // 契約に載せない生存確認
-    let mut in_lib = routes_in_lib();
-    in_lib.remove("/selftest/panic"); // 既定の構成に無い（環境変数で開けたときだけ生える）
-    let only_lib: Vec<_> = in_lib.difference(&contract).collect();
-    let only_contract: Vec<_> = contract.difference(&in_lib).collect();
-    assert!(
-        only_lib.is_empty() && only_contract.is_empty(),
-        "lib.rs だけにある path: {only_lib:?} / 契約だけにある path: {only_contract:?}"
-    );
 
     let pool = testdb::pool().await;
     let app = App::for_test(pool.clone(), TOKEN).at(now());
     let (sat, ident) = seed_satellite(&pool).await;
     let (_, value) = seed_credential(&pool, sat, &ident, now()).await;
 
+    // 衛星向けの口は衛星の資格情報が通るので、ここで 403 を見るのは内部の口の契約の口だけ（ST42 D11）
+    let operations = operations_of(&ApiDoc::openapi());
     let mut called = BTreeSet::new();
     for (method, path) in &operations {
         if is_exempt(method, path) {

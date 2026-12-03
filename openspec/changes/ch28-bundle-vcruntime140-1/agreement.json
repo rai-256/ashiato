@@ -1,0 +1,26 @@
+{
+  "status": "accepted",
+  "digest": "40e4527d5d09a6d66815fb0b900892b2d031836219288a229457143107cffafe",
+  "head": "f108b2d41cad02e3877d96731cb44e4e75065fd3",
+  "answers": "deep-answers-1.txt",
+  "picked": "合意する",
+  "notes": [],
+  "at": "2026-12-02T13:54:07Z",
+  "minor_accepted": [
+    {
+      "id": "IMP-01",
+      "severity": "medium",
+      "title": "道具のバージョンが上がると、関係の無い PR やnightly ビルドの検査が落ちうる"
+    },
+    {
+      "id": "IMP-02",
+      "severity": "medium",
+      "title": "機械の検査が通っても、まっさらな Windows で落ちる道が残る"
+    },
+    {
+      "id": "IMP-03",
+      "severity": "medium",
+      "title": "ST30 と後から merge する側の自己試験が落ちる"
+    }
+  ]
+}

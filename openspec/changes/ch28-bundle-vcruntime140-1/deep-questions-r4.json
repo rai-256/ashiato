@@ -1,0 +1,62 @@
+{
+  "format": 2,
+  "title": "CH28 の深掘り（settle の第 4 回）",
+  "subtitle": "Q6 の答えを確かめる（記録が残っていなかった）",
+  "makes": "同梱の PostgreSQL の中の、拡張を作るときの試験の道具 3 つの「読む DLL が見えない」9 件を、例外の表に載せたままにするかを確かめる。",
+  "note": "選んだら一番下の「回答をコピー」を押して、セッションに貼り戻してください。",
+  "questions": [
+    {
+      "id": "Q7",
+      "topic": "Q6 の答えの確かめ",
+      "kind": "premise",
+      "question": "Q6 の答えは「例外の表に 9 行足す」で合っているか",
+      "decide": "例外の表の pgxs の 9 行を残すか、別の案に変えるか。",
+      "points": [
+        "Q6 の答えを書いたファイルが無く、9 行は席の要約（ledger と commit）だけに乗っている。",
+        "9 行は pgxs の試験の道具 3 つが読む 3 つの DLL。ashiato はこの道具を走らせない。",
+        "例外は pgsql/lib の下の組でだけ効く。他の exe の欠けは落ち続ける。"
+      ],
+      "no_figure": "答えの確かめで、案の違いは文で足りる",
+      "why": "本人が決めたと記録した答えに、本人の答えの記録が無い。既決の前提なので、席は独断で決めない。",
+      "context": "deep.md Q6・design D4・`tools/release/dll-import-exceptions.txt` の後ろの 9 行（`pgsql/lib/pgxs/src/test/` の 3 つ × `VCRUNTIME140.dll`・`libintl-9.dll`・`libpq.dll`）。settle で `pgsql/lib` の外の行は落とすようにした。code-verify の R7。",
+      "multi": false,
+      "allow_free": true,
+      "family": {
+        "name": "本人の答えの逐語の記録が無い決定",
+        "siblings": [
+          {
+            "case": "Q1〜Q5（第 1 回）",
+            "decided": "deep-answers-1.txt・deep-answers-2.txt に記録あり"
+          },
+          {
+            "case": "Q6（下流の第 3 回）",
+            "decided": "未決 Q7（この問い）"
+          }
+        ]
+      },
+      "upstream_miss": {
+        "stage": "questions",
+        "why": "第 3 回の答えを deep.md に写すとき、答えのファイル（deep-answers-3.txt）を残さずに commit と design にだけ書いた。",
+        "prevention": "答えを写す段が、答えのファイルが無ければ deep.md の答えを書かずに止まる。"
+      },
+      "options": [
+        {
+          "label": "例外の表に 9 行足す（今のまま）",
+          "gain": "検査の規則も同梱も変えない。(場所, DLL) の組で効くので、他の exe の欠けは落ち続ける。",
+          "cost": "PostgreSQL を上げて試験の道具が増えると、行を足す手間が出る。",
+          "recommended": true
+        },
+        {
+          "label": "`slim` で `lib/pgxs` の試験の道具を落とす",
+          "gain": "zip が小さくなり、例外が要らない。",
+          "cost": "`pgsql.sh` を直す必要があり、この change の範囲を広げる。ST30 の変更と重なる。"
+        },
+        {
+          "label": "検査の規則を変える（zip の別の場所にあれば通す）",
+          "gain": "表の手間が減る。",
+          "cost": "読む側から見えない欠けを通してしまい、今回の欠けと同じ型を見逃す。D2 の書き直しになる。"
+        }
+      ]
+    }
+  ]
+}

@@ -2,7 +2,8 @@
 use super::*;
 use crate::access_log::{AccessEntry, AccessFuture, AccessSink, PgAccessSink};
 use crate::collector_scope::COLLECTOR_ALLOWED;
-use crate::satellite_routes_tests::is_exempt as satellite_is_exempt;
+use crate::satellite_api::SatelliteApiDoc;
+use crate::satellite_routes_tests::{is_exempt as satellite_is_exempt, operations_of};
 use crate::testdb;
 use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
@@ -65,25 +66,7 @@ fn no_credentials_req(method: &Method, uri: &str, body: Option<&str>) -> Request
 }
 
 fn contract_operations() -> Vec<(Method, String)> {
-    let doc = serde_json::to_value(ApiDoc::openapi()).unwrap();
-    let mut out = Vec::new();
-    for (path, item) in doc["paths"].as_object().unwrap() {
-        for method in item.as_object().unwrap().keys() {
-            let method = match method.as_str() {
-                "get" => Method::GET,
-                "post" => Method::POST,
-                "put" => Method::PUT,
-                "delete" => Method::DELETE,
-                "patch" => Method::PATCH,
-                "head" => Method::HEAD,
-                "options" => Method::OPTIONS,
-                "trace" => panic!("trace の口は試験していない（path {path}）"),
-                _ => continue,
-            };
-            out.push((method, path.clone()));
-        }
-    }
-    out
+    operations_of(&ApiDoc::openapi())
 }
 
 fn fill(path: &str) -> String {
@@ -596,6 +579,18 @@ async fn st44_routes_api_token_outside_403() {
         called.insert((method.to_string(), path));
     }
     assert!(!called.is_empty());
+    // 衛星向けの契約の口は許可の一覧に無く、API の合言葉は衛星向けの道の断りの形で 403（ST42 D5・D11）
+    let satellite_operations = operations_of(&SatelliteApiDoc::openapi());
+    assert!(!satellite_operations.is_empty());
+    for (method, path) in satellite_operations {
+        assert!(!allowed.contains(&(method.clone(), path.clone())), "{path}");
+        let (status, body) = send(&app, req(method.clone(), &fill(&path), Some("{}"))).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}");
+        if method != Method::HEAD {
+            assert_eq!(body, r#"{"error":"not_satellite"}"#, "{method} {path}");
+        }
+        called.insert((method.to_string(), path));
+    }
     let after = protected_row_counts(&pool).await;
     assert_eq!(before, after);
 

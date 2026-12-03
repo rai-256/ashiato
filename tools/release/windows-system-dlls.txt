@@ -1,0 +1,20 @@
+# まっさらな Windows 10 と 11 の System32 にある DLL（小文字・1 行 1 つ）。api-ms-win- で始まる名前は検査が別に通す。
+# VC ランタイム（vcruntime・msvcp・concrt で始まる名前）は入れない。入れると今回の欠けを通す。
+# 足す前に、まっさらな Windows で確かめる。
+advapi32.dll
+bcrypt.dll
+bcryptprimitives.dll
+combase.dll
+crypt32.dll
+iphlpapi.dll
+kernel32.dll
+msvcrt.dll
+ntdll.dll
+ole32.dll
+oleaut32.dll
+pdh.dll
+secur32.dll
+shell32.dll
+user32.dll
+wldap32.dll
+ws2_32.dll

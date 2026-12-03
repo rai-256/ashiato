@@ -1,0 +1,23 @@
+{
+ "tool": "yomiyasu",
+ "version": "2.4.0",
+ "source": "prose.final.md",
+ "fields": 148,
+ "applied": [
+  "walkthroughs[W3].scene",
+  "sections.lost.tldr",
+  "points[restore.1].text"
+ ],
+ "kept": [
+  {
+   "field": "impact.findings[IMP-04].title",
+   "why": [
+    "否定の言い方の数が変わった（1 → 2）"
+   ],
+   "old": "印を置かずに戻すと、分かれた歴史が黙って混ざる",
+   "new": "印を置かずに戻すと、分かれた歴史が気づかないうちに混ざる"
+  }
+ ],
+ "missing": [],
+ "unknown": []
+}

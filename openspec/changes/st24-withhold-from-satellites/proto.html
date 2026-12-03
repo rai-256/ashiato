@@ -1,0 +1,618 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ST24 proto — 記録ごとに「衛星に出さない」の印（S-2 の 1 日の一覧 / S-5 はその場で開く）</title>
+<style>
+  :root{--ui-bg:#14161a;--ui-panel:#1b1e24;--ui-line:#2b3039;--ui-fg:#dfe3ea;--ui-dim:#939bab;--ui-accent:#7fb98a}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--ui-bg);color:var(--ui-fg);font-family:system-ui,-apple-system,"Segoe UI","Noto Sans JP",sans-serif;font-size:14px}
+  .wrap{display:grid;grid-template-columns:360px 1fr;min-height:100vh}
+  @media (max-width:900px){.wrap{grid-template-columns:1fr}}
+  .controls{background:var(--ui-panel);border-right:1px solid var(--ui-line);padding:16px;overflow-y:auto;max-height:100vh}
+  @media (max-width:900px){.controls{max-height:none;border-right:none;border-bottom:1px solid var(--ui-line)}}
+  .right{display:flex;flex-direction:column;min-width:0}
+  h1{font-size:16px;margin:0 0 4px}
+  .sub{color:var(--ui-dim);font-size:12px;margin:0 0 14px;line-height:1.6}
+  .sub b{color:var(--ui-fg)}
+  .grp{border-top:1px solid var(--ui-line);padding:14px 0 4px}
+  .grp:first-of-type{border-top:none}
+  .grp > .lbl{font-size:11px;letter-spacing:.08em;color:var(--ui-accent);margin-bottom:10px}
+  .hint{display:block;color:var(--ui-dim);font-size:11px;margin-top:6px;line-height:1.55}
+  .cards{display:grid;gap:6px}
+  .card{background:#232730;border:1px solid var(--ui-line);border-radius:8px;padding:9px 10px;cursor:pointer;font-size:12.5px;line-height:1.45;text-align:left;color:inherit;font-family:inherit;width:100%}
+  .card:hover{border-color:#3d4552}
+  .card.on{border-color:var(--ui-accent);background:#22302460}
+  .card .t{font-weight:600}
+  .card .d{color:var(--ui-dim);font-size:11px;margin-top:3px}
+  .presets{display:flex;flex-wrap:wrap;gap:6px}
+  .presets button{background:#232730;border:1px solid var(--ui-line);color:var(--ui-fg);border-radius:14px;padding:5px 10px;font-size:12px;cursor:pointer;font-family:inherit}
+  .presets button:hover{border-color:var(--ui-accent)}
+  .fixed{background:#1f2229;border:1px solid var(--ui-line);border-radius:8px;padding:10px 12px;font-size:11.5px;color:var(--ui-dim);line-height:1.75}
+  .fixed b{color:var(--ui-fg);font-weight:600}
+  .stage{flex:1;padding:18px;overflow:auto;display:flex;flex-direction:column;align-items:center;gap:10px;background:repeating-linear-gradient(45deg,#15171c,#15171c 12px,#171a1f 12px,#171a1f 24px)}
+  .meta{width:100%;max-width:920px;display:flex;gap:14px;flex-wrap:wrap;font-size:11.5px;color:var(--ui-dim);justify-content:center}
+  .meta b{color:var(--ui-accent);font-family:ui-monospace,Menlo,monospace}
+  .meta button{background:#232730;border:1px solid var(--ui-line);color:var(--ui-fg);border-radius:6px;padding:3px 8px;font-size:11.5px;cursor:pointer;font-family:inherit}
+  .phone{border:1px solid var(--ui-line);border-radius:20px;overflow:hidden;flex:0 0 auto;box-shadow:0 10px 40px #0008;width:362px}
+  .phone .cap{font-size:11px;color:var(--ui-dim);padding:6px 10px;background:#101216;display:flex;justify-content:space-between;font-family:ui-monospace,Menlo,monospace}
+  .screen{overflow-y:auto;height:640px;width:360px;position:relative}
+  .howto{font-size:11.5px;color:var(--ui-dim);max-width:520px;text-align:center;line-height:1.6}
+  .out{border-top:1px solid var(--ui-line);background:var(--ui-panel);padding:14px 18px}
+  .out h2{font-size:11px;letter-spacing:.08em;color:var(--ui-accent);margin:0 0 8px}
+  pre#prompt{white-space:pre-wrap;background:#101216;border:1px solid var(--ui-line);border-radius:8px;padding:12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.6;max-height:230px;overflow:auto;margin:0 0 10px;color:#cbd2dd;user-select:text}
+  button.copy{background:var(--ui-accent);color:#10231a;border:none;border-radius:8px;padding:10px 18px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<div class="controls">
+  <h1>ST24 — 記録ごとに「衛星に出さない」</h1>
+  <p class="sub">
+    完了の判定は「記録の詳細から 1 件に<b>「出さない」の印</b>を付けられ、<b>外すときは確認</b>を求められる」。
+    いまの画面（ST22・ST25・ST17）は、滞在の行を開くと件数・時刻順の記録・「この滞在を消す」が出て、1 日の頭と滞在の行に気分が出る。
+    ここに<b>印を付ける・外す</b>を足す。右の画面で<b>滞在や 1 件の記録を開いて、印を付けたり外したりしてみてください</b>。<br>
+    印を付けても<b>本人の画面からは消えない</b>（本人には全部見える）。衛星が記録を読むようになるのは後の Story（ST45）からで、それまで印は効き目を持たない。
+  </p>
+
+  <div class="grp"><div class="lbl">まとめて選ぶ</div><div class="presets" id="presets"></div></div>
+
+  <div class="grp">
+    <div class="lbl">軸 1 — 詳細の中の、付け外しの形と置き場</div>
+    <div class="cards" id="formCards"></div>
+    <span class="hint">付けるのは締める向きなので確認なし（PERM-9）。付け外しの操作対象は 24×24 px 以上（NFR-19）。「この滞在を消す」は ST22 のまま末尾に 44 px で残す。</span>
+  </div>
+
+  <div class="grp">
+    <div class="lbl">軸 2 — 印の付いた記録を、閉じた行でどう見せるか</div>
+    <div class="cards" id="badgeCards"></div>
+  </div>
+
+  <div class="grp">
+    <div class="lbl">軸 3 — 外すときの確認に何を書くか</div>
+    <div class="cards" id="confirmCards"></div>
+  </div>
+
+  <div class="grp">
+    <div class="lbl">軸 4 — 付けるときの添え書き</div>
+    <div class="cards" id="noteCards"></div>
+    <span class="hint">付けるのは締める向きなので確認はかけない。印を付けても、それより前に衛星が読んだ写しは衛星の手元に残る。</span>
+  </div>
+
+  <div class="grp">
+    <div class="lbl">軸 5 — 畳んだ行（同じアプリの連続）に付けられるか</div>
+    <div class="cards" id="groupCards"></div>
+    <span class="hint">畳んだ行の中の 1 件には、どの形でも 1 件ずつ付けられる。</span>
+  </div>
+
+  <div class="grp">
+    <div class="lbl">入力（軸ではない。文字の問い Q1 の答え）</div>
+    <div class="cards" id="spreadCards"></div>
+    <span class="hint">滞在に印を付けたとき、ほかの何に印が付くか。詳細の件数の横の「印」の数に効く。</span>
+  </div>
+
+  <div class="grp">
+    <div class="lbl">動かせないもの（要件と ui-direction の決着）</div>
+    <div class="fixed">
+      <b>色相 132° / 彩度 30% / 面 3 段</b>（tokens.ts）・<b>詳細はその場で開く</b>（ui-direction の骨格）<br>
+      <b>ST22・ST25 の形</b>: 滞在の詳細の件数・時刻順の記録（同じアプリの連続は畳む）・末尾の「この滞在を消す」（44 px）<br>
+      <b>PERM-9</b> 外すときだけ確認（付けるときはかけない）・<b>NFR-17</b> OS の明暗に追従・<b>NFR-18</b> 本文 4.5:1・<b>NFR-19</b> 触れる対象 24×24px・<b>NFR-22</b> フォーカスが見える<br>
+      <b>本人の画面は印で絞らない</b>（印のある記録も一覧に出る）
+    </div>
+  </div>
+</div>
+
+<div class="right">
+  <div class="stage">
+    <div class="meta">
+      <span>印の付いた記録 <b id="mMarked">—</b> 件</span>
+      <span>一覧の高さ <b id="mHeight">—</b></span>
+      <button id="schemeBtn" type="button">明暗</button>
+      <button id="resetBtn" type="button">最初の状態に戻す</button>
+    </div>
+    <div class="phone">
+      <div class="cap"><span>360 × 640</span><span>S-2 1 日の一覧</span></div>
+      <div class="screen" id="screen"></div>
+    </div>
+    <div class="howto">最初は 14:10 – 15:20 の滞在（病院）に印を付けてある。軸を変えると、操作した結果は保ったまま描き直す。</div>
+  </div>
+  <div class="out">
+    <h2>この設定を指示として出す</h2>
+    <pre id="prompt"></pre>
+    <button class="copy" id="copyBtn">指示をコピー</button>
+    <span id="copyNote" style="margin-left:10px;font-size:12px;color:var(--ui-dim)"></span>
+  </div>
+</div>
+</div>
+
+<script>
+const GO = window.PROTO_VIEW==="go" || /(^#|[#&])view=go(&|$)/.test(location.hash);
+const HUE=132, SAT=30;
+const SCHEMES={dark:{ground:12,s1:18,s2:24,text:92,muted:72},light:{ground:96,s1:91,s2:86,text:14,muted:30}};
+const tone=l=>`hsl(${HUE} ${SAT}% ${l}%)`;
+
+const FORMS=[
+  {id:"check",t:"件数のすぐ下に「衛星に出さない」のチェック",d:"押すとすぐ付く。付いていればチェックが入り、もう一度押すと外す確認が出る"},
+  {id:"button",t:"「この滞在を消す」の上に「衛星に出さない」のボタン",d:"付いた後は「衛星に出さないを外す」のボタンに変わる。消す操作と並ぶ"},
+  {id:"head",t:"詳細の頭（時刻の横）に印のボタン",d:"開いてすぐ目に入る。件数や記録より先に出る"},
+];
+const BADGES=[
+  {id:"text",t:"行の右に「出さない」の文字",d:"文字で分かる。色だけに頼らない"},
+  {id:"none",t:"閉じた行には何も出さない",d:"開いたときだけ分かる。一覧は今のまま"},
+];
+const CONFIRMS=[
+  {id:"effect",t:"外すとどうなるかを書く",d:"「外すと、この記録の種類を承認した衛星が読めるようになります」＋外す / やめる"},
+  {id:"plain",t:"短く確かめるだけ",d:"「印を外しますか」＋外す / やめる"},
+];
+const NOTES=[
+  {id:"none",t:"何も出さない",d:"付けるとチェックが入るだけ"},
+  {id:"copies",t:"「既に読んだ衛星の手元の写しは消えません」を添える",d:"付けた直後に、確認なしで 1 行だけ出る"},
+];
+const GROUPS=[
+  {id:"one",t:"1 件ずつだけ",d:"畳んだ行を開き、中の 1 件ごとに付ける"},
+  {id:"group",t:"畳んだ行にも「まとめて出さない」",d:"畳んだ行の中の全件に一度に付く（その時点の件数。後から届いた記録には付かない）"},
+];
+const SPREADS=[
+  {id:"loc",t:"滞在とその時間の位置（ST22 の消す範囲と同じ 4 組。推奨）"},
+  {id:"stay",t:"滞在だけ"},
+  {id:"all",t:"その時間の記録すべて（位置・PC・ブラウザ・携帯の前景・写真と動画・その滞在の気分）"},
+];
+const DEFAULTS={form:"check",badge:"text",confirm:"effect",note:"none",group:"one",spread:"loc"};
+const PRESETS=[
+  {n:"推奨の形",v:{...DEFAULTS}},
+  {n:"付けたら添え書き",v:{form:"check",badge:"text",confirm:"effect",note:"copies",group:"one"}},
+  {n:"消す操作と並べる",v:{form:"button",badge:"text",confirm:"effect",note:"none",group:"one"}},
+  {n:"一覧は今のまま",v:{form:"check",badge:"none",confirm:"plain",note:"none",group:"one"}},
+  {n:"まとめて付けられる",v:{form:"check",badge:"text",confirm:"effect",note:"none",group:"group"}},
+];
+
+const DAY="9月14日（月）";
+/* 1 日の実物の量: 滞在 9 件、PC のウィンドウ・ブラウザ・携帯の前景の記録が昼に数百件 */
+const ENTRIES=[
+  {k:"stay",s:"0:00",e:"7:42",name:"自宅",recs:[]},
+  {k:"move",s:"7:42",e:"8:31"},
+  {k:"stay",s:"8:31",e:"12:04",name:"職場",feel:"集中できた",recs:[["9:02","9:14","PC","VS Code",23],["9:14","9:20","PC","Chrome",8],["9:20","11:58","PC","VS Code",381],["12:00","12:03","携帯","LINE",3]]},
+  {k:"move",s:"12:04",e:"12:15"},
+  {k:"stay",s:"12:15",e:"12:58",name:"食堂",recs:[["12:20","12:31","携帯","X",6]]},
+  {k:"move",s:"12:58",e:"14:10"},
+  {k:"stay",s:"14:10",e:"15:20",name:"病院",feel:"結果が出るまで不安",recs:[["14:22","14:40","携帯","Chrome",5],["14:41","14:44","携帯","LINE",2]]},
+  {k:"move",s:"15:20",e:"15:48"},
+  {k:"stay",s:"15:48",e:"18:44",name:"職場",recs:[["15:50","18:40","PC","VS Code",412],["16:10","16:14","PC","Chrome",9]]},
+  {k:"none",s:"18:44",e:"19:30"},
+  {k:"stay",s:"19:30",e:"21:12",name:"ジム",recs:[]},
+  {k:"move",s:"21:12",e:"21:40"},
+  {k:"stay",s:"21:40",e:"24:00",name:"自宅",recs:[["22:31","23:10","PC","Chrome",22]]},
+].map((x,i)=>({...x,i}));
+const mins=t=>{const [h,m]=t.split(":").map(Number);return h*60+m};
+const dur=(s,e)=>{const d=mins(e)-mins(s),h=Math.floor(d/60),m=d%60;return h?(m?`${h} 時間 ${m} 分`:`${h} 時間`):`${m} 分`};
+const locCount=x=>Math.round((mins(x.e)-mins(x.s))*0.67);
+
+function fresh(){return {stay:new Set([6]),rec:new Set(),day:false,open:null,openRec:null,ask:null,just:null};}
+const state={...DEFAULTS, scheme:"dark", ...fresh()};
+
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
+function renderCards(id,list,key){
+  const box=document.getElementById(id); box.innerHTML="";
+  list.forEach(o=>{
+    const b=document.createElement("button"); b.type="button";
+    b.className="card"+(state[key]===o.id?" on":"");
+    b.innerHTML=`<div class="t">${esc(o.t)}</div>${o.d?`<div class="d">${esc(o.d)}</div>`:""}`;
+    b.onclick=()=>{state[key]=o.id; state.ask=null; updateAll();};
+    box.appendChild(b);
+  });
+}
+/* 記録 1 件の鍵: `${行}:${畳んだ行}:${中の番号}`。畳んだ行の全件は `${行}:${畳んだ行}:*` */
+const recKey=(i,g,n)=>`${i}:${g}:${n}`;
+function groupMarked(i,g,cnt){let n=0;for(let k=0;k<cnt;k++) if(recMarked(i,g,k)) n++;return n;}
+function recMarked(i,g,n){
+  if(state.rec.has(recKey(i,g,n))) return true;
+  if(state.spread==="all" && state.stay.has(i)) return true;
+  return false;
+}
+function markedTotal(){
+  let n=0;
+  ENTRIES.forEach(x=>{
+    if(x.k!=="stay") return;
+    if(state.stay.has(x.i)){ n+=1; if(state.spread!=="stay") n+=locCount(x); if(state.spread==="all" && x.feel) n+=1; }
+    (x.recs||[]).forEach((r,g)=>{n+=groupMarked(x.i,g,r[4]);});
+  });
+  if(state.day) n+=1;
+  return n;
+}
+function confirmBox(c,del,what,onok){
+  const text = state.confirm==="effect"
+    ? `${what}の印を外します。外すと、この記録の種類を承認した衛星が読めるようになります。`
+    : `${what}の印を外しますか。`;
+  return `<div role="alertdialog" data-testid="unmark-confirm" style="margin-top:8px;padding:8px 10px;border:1px solid ${tone(c.muted)};border-radius:8px">
+    <p style="margin:0 0 8px">${text}</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button data-f type="button" style="${del}" onclick="${onok}">外す</button>
+    <button data-f type="button" style="${del};font-weight:400;background:transparent" onclick="state.ask=null;renderPreview()">やめる</button></div></div>`;
+}
+function noteLine(c,key){
+  if(state.note!=="copies" || state.just!==key) return "";
+  return `<p data-testid="mark-note" style="margin:4px 0 0;font-size:14px;color:${tone(c.muted)}">印を付けました。既に読んだ衛星の手元の写しは消えません。</p>`;
+}
+function markCtl(c,ctl,on,label,onclick){
+  if(state.form==="check"){
+    return `<label style="display:flex;align-items:center;gap:8px;min-height:32px;cursor:pointer"><input data-f type="checkbox" ${on?"checked":""} onclick="event.preventDefault();${onclick}" style="width:24px;height:24px;margin:0;accent-color:${tone(c.text)}"><span>${label}</span></label>`;
+  }
+  return `<button data-f type="button" aria-pressed="${on}" onclick="${onclick}" style="${ctl}">${on?label+"を外す":label}</button>`;
+}
+function badge(c,on){
+  if(!on || state.badge==="none") return "";
+  return `<span data-testid="mark-badge" style="font-size:13px;padding:1px 8px;border:1px solid ${tone(c.muted)};border-radius:10px;color:${tone(c.text)};white-space:nowrap">出さない</span>`;
+}
+function renderPreview(){
+  const c=SCHEMES[state.scheme];
+  const scr=document.getElementById("screen");
+  scr.style.background=tone(c.ground); scr.style.color=tone(c.text);
+  const ctl=`min-height:24px;min-width:24px;padding:4px 10px;font:400 15px/1.6 system-ui,sans-serif;color:${tone(c.text)};background:${tone(c.s2)};border:1px solid ${tone(c.muted)};border-radius:8px;cursor:pointer`;
+  const del=`min-height:44px;min-width:44px;padding:8px 14px;font:600 15px/1.4 system-ui,sans-serif;color:${tone(c.text)};background:${tone(c.s2)};border:1px solid ${tone(c.muted)};border-radius:8px;cursor:pointer`;
+  let h=`<style>#screen [data-f]:focus-visible{outline:3px solid ${tone(c.text)};outline-offset:2px}</style><div style="padding:12px;font:400 16px/1.65 system-ui,sans-serif">`;
+  h+=`<h1 style="font:600 18px/1.3 system-ui,sans-serif;margin:0 0 8px">${DAY}</h1>`;
+  /* 1 日の頭の気分 */
+  h+=`<div style="padding:8px 10px;background:${tone(c.s1)};border-radius:8px;margin-bottom:10px">`;
+  h+=`<div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><span>今日の気分: ふつう ・「検査の日。夜は眠れなかった」</span>${badge(c,state.day)}</div>`;
+  h+=`<div style="margin-top:6px">${markCtl(c,ctl,state.day,"衛星に出さない","toggleDay()")}</div>`+noteLine(c,"day");
+  if(state.ask==="day") h+=confirmBox(c,del,"この日の気分","state.day=false;state.ask=null;updateAll()");
+  h+=`</div>`;
+  h+=`<ol style="list-style:none;margin:0;padding:0">`;
+  ENTRIES.forEach(x=>{
+    const base=`border-left:3px ${x.k==="none"?"dashed":"solid"} ${tone(c.muted)};padding:6px 10px;margin:0 0 6px`;
+    if(x.k!=="stay"){
+      h+=`<li style="${base};color:${tone(c.muted)}">${x.k==="move"?`移動 ${dur(x.s,x.e)} ・ ${x.s} – ${x.e}`:`記録なし ${x.s} – ${x.e}`}</li>`;
+      return;
+    }
+    const open=state.open===x.i, on=state.stay.has(x.i);
+    h+=`<li style="${base};background:${tone(c.s1)};border-radius:8px">`;
+    h+=`<button data-f type="button" aria-expanded="${open}" onclick="toggle(${x.i})" style="width:100%;text-align:left;background:transparent;border:none;color:inherit;padding:0;cursor:pointer;min-height:24px;font:inherit">`;
+    h+=`<span style="display:flex;justify-content:space-between;gap:8px;align-items:center"><span style="font:600 17px/1.4 system-ui,sans-serif">${x.s} – ${x.e} ${esc(x.name)}</span>${badge(c,on)}</span>`;
+    h+=`<span style="display:block;color:${tone(c.muted)}">${dur(x.s,x.e)}${x.feel?` ・ 気分「${esc(x.feel)}」`:""}</span></button>`;
+    if(open){
+      h+=`<div style="margin-top:8px;padding:8px 10px;background:${tone(c.s2)};border-radius:8px">`;
+      if(state.form==="head") h+=`<div style="margin-bottom:8px">${markCtl(c,ctl,on,"衛星に出さない",`toggleStay(${x.i})`)}</div>`;
+      const pc=(x.recs||[]).filter(r=>r[2]==="PC").reduce((a,r)=>a+r[4],0), ph=(x.recs||[]).filter(r=>r[2]==="携帯").reduce((a,r)=>a+r[4],0);
+      const mk = on ? (state.spread==="stay"?"":"（印あり）") : "";
+      h+=`<dl style="margin:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:15px">`;
+      h+=`<dt style="color:${tone(c.muted)}">位置</dt><dd style="margin:0">${locCount(x)} 件${mk}</dd>`;
+      h+=`<dt style="color:${tone(c.muted)}">同じ時間</dt><dd style="margin:0">PC ${pc} 件・携帯 ${ph} 件${on&&state.spread==="all"?"（印あり）":""}</dd></dl>`;
+      if(state.form==="check") h+=`<div style="margin-top:8px">${markCtl(c,ctl,on,"衛星に出さない",`toggleStay(${x.i})`)}</div>`;
+      h+=noteLine(c,`s${x.i}`);
+      if(state.ask===`s${x.i}`) h+=confirmBox(c,del,"この滞在"+(state.spread==="stay"?"":"とその時間の位置"),`state.stay.delete(${x.i});state.ask=null;updateAll()`);
+      /* 時刻順の記録（同じアプリの連続を畳む） */
+      if((x.recs||[]).length){
+        h+=`<ol style="list-style:none;margin:10px 0 0;padding:0;font-size:15px">`;
+        x.recs.forEach((r,g)=>{
+          const gk=`${x.i}:${g}`, gopen=state.openRec===gk, nm=groupMarked(x.i,g,r[4]);
+          h+=`<li style="border-top:1px solid ${tone(c.muted)}40;padding:4px 0">`;
+          h+=`<button data-f type="button" aria-expanded="${gopen}" onclick="toggleRec('${gk}')" style="width:100%;text-align:left;background:transparent;border:none;color:inherit;padding:0;cursor:pointer;min-height:24px;font:inherit;display:flex;justify-content:space-between;gap:6px"><span>${r[0]} – ${r[1]} ${r[2]} ${esc(r[3])} ${r[4]} 件</span>${nm&&state.badge!=="none"?`<span style="font-size:13px;color:${tone(c.muted)}">出さない ${nm}</span>`:""}</button>`;
+          if(gopen){
+            if(state.group==="group") h+=`<div style="margin:4px 0 6px">${markCtl(c,ctl,nm===r[4],"まとめて衛星に出さない",`toggleGroup(${x.i},${g},${r[4]})`)}</div>`;
+            if(state.ask===`g${gk}`) h+=confirmBox(c,del,`${r[4]} 件`,`unGroup(${x.i},${g},${r[4]})`);
+            h+=`<ol style="list-style:none;margin:0 0 0 10px;padding:0">`;
+            const show=Math.min(r[4],4);
+            for(let n=0;n<show;n++){
+              const m=recMarked(x.i,g,n), t=mins(r[0])+n;
+              h+=`<li style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:2px 0"><span>${Math.floor(t/60)}:${String(t%60).padStart(2,"0")} ${r[2]==="PC"?"題名 "+(n+1):"画面 "+(n+1)}</span>`;
+              h+=`<span>${markCtl(c,ctl,m,"出さない",`toggleOne(${x.i},${g},${n})`)}</span></li>`;
+              if(state.just===`r${recKey(x.i,g,n)}`) h+=`<li>${noteLine(c,state.just)}</li>`;
+              if(state.ask===`r${recKey(x.i,g,n)}`) h+=`<li>${confirmBox(c,del,"この 1 件",`state.rec.delete('${recKey(x.i,g,n)}');state.ask=null;updateAll()`)}</li>`;
+            }
+            if(r[4]>show) h+=`<li style="color:${tone(c.muted)}">…ほか ${r[4]-show} 件</li>`;
+            h+=`</ol>`;
+          }
+          h+=`</li>`;
+        });
+        h+=`</ol>`;
+      }
+      if(x.feel){
+        h+=`<div style="margin-top:10px;border-top:1px solid ${tone(c.muted)}40;padding-top:6px">この滞在の気分「${esc(x.feel)}」${state.spread==="all"&&on?"（印あり）":""}</div>`;
+      }
+      if(state.form==="button") h+=`<div style="margin-top:10px">${markCtl(c,ctl,on,"衛星に出さない",`toggleStay(${x.i})`)}</div>`;
+      h+=`<div style="margin-top:10px"><button data-f type="button" style="${del}">この滞在を消す</button></div>`;
+      h+=`</div>`;
+    }
+    h+=`</li>`;
+  });
+  h+=`</ol></div>`;
+  scr.innerHTML=h;
+  document.getElementById("mMarked").textContent=markedTotal();
+  document.getElementById("mHeight").textContent=scr.scrollHeight+" px";
+  document.getElementById("schemeBtn").textContent="明暗: "+(state.scheme==="dark"?"ダーク":"ライト")+"（判断ではない）";
+}
+function toggle(i){state.open=state.open===i?null:i; state.openRec=null; state.ask=null; state.just=null; renderPreview();}
+function toggleRec(k){state.openRec=state.openRec===k?null:k; state.ask=null; renderPreview();}
+function toggleStay(i){ if(state.stay.has(i)){state.ask=`s${i}`; renderPreview();} else {state.stay.add(i); state.ask=null; state.just=`s${i}`; updateAll();} }
+function toggleDay(){ if(state.day){state.ask="day"; renderPreview();} else {state.day=true; state.ask=null; state.just="day"; updateAll();} }
+function toggleOne(i,g,n){ const k=recKey(i,g,n); if(recMarked(i,g,n)){ if(!state.rec.has(k)) return; state.ask=`r${k}`; renderPreview(); } else {state.rec.add(k); state.ask=null; state.just=`r${k}`; updateAll();} }
+function toggleGroup(i,g,cnt){ if(groupMarked(i,g,cnt)===cnt){state.ask=`g${i}:${g}`; renderPreview();} else {for(let n=0;n<cnt;n++) state.rec.add(recKey(i,g,n)); state.ask=null; updateAll();} }
+function unGroup(i,g,cnt){for(let n=0;n<cnt;n++) state.rec.delete(recKey(i,g,n)); state.ask=null; updateAll();}
+
+function updatePrompt(){
+  const nt=NOTES.find(o=>o.id===state.note), f=FORMS.find(o=>o.id===state.form), b=BADGES.find(o=>o.id===state.badge), c=CONFIRMS.find(o=>o.id===state.confirm), g=GROUPS.find(o=>o.id===state.group);
+  const L=[];
+  L.push("ST24 の 1 日の一覧（ST22 の滞在の詳細・ST25 の時刻順の記録・ST17 の気分）に、記録ごとの「衛星に出さない」の印を次の形で足す。付けるときは確認なし、外すときだけその場で確認（PERM-9）。操作対象は 24×24px 以上。本人の画面は印で絞らない。");
+  L.push(`- 付け外しの形と置き場: ${f.t} —— ${f.d}。`);
+  L.push(`- 閉じた行での見せ方: ${b.t} —— ${b.d}。`);
+  L.push(`- 外すときの確認: ${c.t} —— ${c.d}。`);
+  L.push(`- 付けるときの添え書き: ${nt.t} —— ${nt.d}。`);
+  L.push(`- 畳んだ行: ${g.t} —— ${g.d}。`);
+  L.push(`見たときの入力: 滞在に付けたときに広がる範囲は「${SPREADS.find(o=>o.id===state.spread).t}」で見た。付けた記録 ${markedTotal()} 件。`);
+  const nonDef=Object.keys(DEFAULTS).filter(k=>k!=="spread" && state[k]!==DEFAULTS[k]);
+  L.push(nonDef.length ? `proto の初期値から動かした軸: ${nonDef.map(k=>({form:"軸 1",badge:"軸 2",confirm:"軸 3",note:"軸 4",group:"軸 5"})[k]).join("・")}。` : "proto の初期値のまま（どの軸も動かしていない）。");
+  document.getElementById("prompt").textContent=L.join("\n");
+}
+function updateAll(){
+  renderCards("formCards",FORMS,"form");
+  renderCards("badgeCards",BADGES,"badge");
+  renderCards("confirmCards",CONFIRMS,"confirm");
+  renderCards("noteCards",NOTES,"note");
+  renderCards("groupCards",GROUPS,"group");
+  renderCards("spreadCards",SPREADS,"spread");
+  renderPreview(); updatePrompt();
+}
+const pbox=document.getElementById("presets");
+PRESETS.forEach(p=>{const b=document.createElement("button");b.type="button";b.textContent=p.n;b.onclick=()=>{Object.assign(state,p.v);state.ask=null;updateAll();};pbox.appendChild(b);});
+document.getElementById("schemeBtn").onclick=()=>{state.scheme=state.scheme==="dark"?"light":"dark";renderPreview();};
+document.getElementById("resetBtn").onclick=()=>{Object.assign(state,fresh());updateAll();};
+if(window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) state.scheme="light";
+document.getElementById("copyBtn").onclick=()=>{
+  const t=document.getElementById("prompt").textContent, note=document.getElementById("copyNote");
+  const p=(navigator.clipboard && navigator.clipboard.writeText) ? navigator.clipboard.writeText(t) : Promise.reject(new Error("no clipboard"));
+  p.then(()=>{note.textContent="コピーしました"; setTimeout(()=>note.textContent="",1400);})
+   .catch(()=>{note.textContent="コピーできない。上の欄を長押しして選んでください";});
+};
+/* 開いた状態で見せる: 病院の滞在を開く */
+state.open=6;
+if(!GO) updateAll();
+</script>
+
+<!-- ============================ GO view（reading の段。spec に合わせた決まった形） ============================ -->
+<script type="application/json" id="proto-go">
+{
+ "chosen": "本人の選んだ形（第 1 回の Q3）: 滞在の詳細の末尾、「この滞在を消す」のすぐ上に「衛星に出さない」のボタン（24 px 以上）。押すと確認なしで付き、ボタンは「衛星に出さないを外す」に変わり、閉じた行の右に文字「出さない」。外すときはその場で「<対象>の印を外しますか。」と「外す / やめる」だけ。時刻順の 1 件・その日の気分・滞在の気分にも同じ形のボタン。同じアプリが続く畳んだ行は、開いた中の「まとめて衛星に出さない」でその時点の全件に付けられ、全件に印があれば 1 回の確認でまとめて外せる。滞在の印はその時間の位置の記録にも付く。第 2 回の Q4: 滞在の印だけで付いた記録（その時間の書庫の記録など。1 件ずつは外せない）には外すボタンを出さず、文字「出さない（滞在の印）」を出す。まとめて外すのは 1 件で付けた記録だけ。畳まれていない 1 件も行の右に同じボタンを置く。",
+ "requirements": [
+  "1 日の画面の読み出しは印で絞らず、各記録の印の有無を返す",
+  "1 日の画面から印を付けられる記録",
+  "印の付け外しは、詳細の中のチェックで行い、外すときだけその場で確かめる"
+ ],
+ "states": [
+  {"id": "initial", "name": "印のある滞在（初期表示）", "hint": "14:10 – 15:20 の病院の滞在に印がある。一覧から消えずに、閉じた行の右に「出さない」が出る", "scenarios": ["印のある滞在も 1 日の並びに出る"]},
+  {"id": "mark", "name": "滞在に印を付ける", "hint": "8:31 – 12:04 の職場の滞在を開いた。詳細の末尾、「この滞在を消す」のすぐ上に「衛星に出さない」のボタン（24 px 以上）。押すと確認なしで付き、ボタンは「衛星に出さないを外す」に変わる。行を閉じると右に「出さない」", "scenarios": ["ボタンは「この滞在を消す」のすぐ上にあり 24 px を下回らない", "押すと確認なしで印が付き、閉じた行に「出さない」が出る"]},
+  {"id": "keyboard", "name": "キーボードだけで付ける", "hint": "Tab で職場の行に移って Enter で開き、Tab で「衛星に出さない」に移って Enter か Space で押す。フォーカスは枠で見える", "scenarios": ["キーボードだけで印を付けられる"]},
+  {"id": "unmark", "name": "滞在の印を外す", "hint": "病院の滞在を開き、「衛星に出さないを外す」を押した。その場に「この滞在とその時間の位置の印を外しますか。」と「外す / やめる」。「やめる」なら印はそのまま、「外す」なら外れる", "scenarios": ["外そうとするとその場で確認が出て、やめると外れない", "確認で外すを選ぶと印が外れる"]},
+  {"id": "one", "name": "時刻順の 1 件に付ける", "hint": "職場の滞在の「VS Code 5 件」の畳んだ行を開いた。中の 5 件それぞれに「出さない」のボタンがあり、押したその 1 件だけに付く", "scenarios": ["時刻順の 1 件に印を付けられる"]},
+  {"id": "one-marked", "name": "印のある 1 件", "hint": "VS Code の 9:04 の 1 件に印がある。その 1 件は一覧に出たまま、右に「出さない」。ボタンは「出さないを外す」", "scenarios": ["印のある記録も 1 日の記録に出る"]},
+  {"id": "one-unmark", "name": "時刻順の 1 件の印を外す", "hint": "9:04 の 1 件の「出さないを外す」を押した。その場に「この 1 件の印を外しますか。」。「外す」でボタンは「出さない」に戻る", "scenarios": ["時刻順の 1 件の印を外すときも短く確かめる"]},
+  {"id": "group", "name": "畳んだ行にまとめて付ける", "hint": "「VS Code 5 件」を開いた。9:04 の 1 件にだけ印がある。中の頭の「まとめて衛星に出さない」を押すと、確認なしで印の無い 4 件に 1 件ずつ送り、5 件の全部が印ありになる。ボタンは「まとめて衛星に出さないを外す」に変わる", "scenarios": ["畳んだ行の中の全件にまとめて印を付けられる"]},
+  {"id": "group-late", "name": "まとめて付けた後に届いた記録", "hint": "「VS Code」の 5 件にまとめて付けた後、同じアプリの記録がもう 1 件（9:07）届いて同じ畳んだ行に入った。先の 5 件は印あり、後から届いた 1 件は印なし。全件には印が無いので、まとめのボタンは「まとめて衛星に出さない」に戻る", "scenarios": ["まとめて付けた後に届いた記録には印が付かない"]},
+  {"id": "group-unmark", "name": "畳んだ行をまとめて外す", "hint": "「VS Code 5 件」の全部に印がある。「まとめて衛星に出さないを外す」を押すと、その場に「5 件の印を外しますか。」が 1 回だけ出る。「やめる」なら 5 件とも印ありのまま、「外す」なら 5 件とも外れる", "scenarios": ["まとめて外す確認でやめると印は残る", "まとめて外すときは 1 回だけ確かめる"]},
+  {"id": "group-fail", "name": "まとめて付ける途中で失敗した", "hint": "印の API が 3 件目で失敗を返す状態。印の無い「VS Code 5 件」で「まとめて衛星に出さない」を押すと、時刻の早い 2 件に付いたところで止まり、残りの 3 件は印なしのまま、その場に失敗が出る（付いた 2 件は戻さない）", "scenarios": ["まとめて付ける途中で失敗すると、そこまでに付いた印は残る"]},
+  {"id": "day", "name": "その日の気分に付ける", "hint": "頭のその日の気分の「衛星に出さない」を押すと、その日の気分の全部（前と後）に印が付き、欄に「出さない」", "scenarios": ["その日の気分に印を付けられる"]},
+  {"id": "day-unmark", "name": "その日の気分の印を外す", "hint": "その日の気分に印がある（欄に「出さない」）。「衛星に出さないを外す」を押すと「この日の気分の印を外しますか。」が出る。「やめる」なら印はそのまま", "scenarios": ["印のある気分も読み出しに出る", "気分の印を外そうとするとその場で確認が出て、やめると外れない"]},
+  {"id": "stay-feel", "name": "滞在の気分に付ける", "hint": "職場の滞在を開き、詳細の「この滞在の気分」の「衛星に出さない」を押す。滞在そのものには付かない", "scenarios": ["滞在の気分に印を付けられる"]},
+  {"id": "fail", "name": "付け外しに失敗した", "hint": "印の API が失敗を返す状態。職場の滞在の「衛星に出さない」を押すと、ボタンは「衛星に出さない」のまま戻り、その場に失敗が出る", "scenarios": ["印の付け外しに失敗するとボタンは元に戻る"]},
+  {"id": "pending", "name": "応答を待っている", "hint": "印の API の応答が遅い状態（1.5 秒）。職場の滞在の「衛星に出さない」を押すと、応答が返るまでボタンを押せない。求めは 1 回だけ", "scenarios": ["応答を待つ間はボタンを押せない"]},
+  {"id": "span-group", "name": "滞在の印だけの書庫の記録（畳んだ行）", "hint": "印のある病院の滞在を開き、位置の欄を持つ「マイアクティビティ（地図）3 件」の畳んだ行を開いた。3 件とも滞在の印だけで印を持つので、外すボタンの代わりに文字「出さない（滞在の印）」が出て、まとめのボタンも無い", "scenarios": ["滞在の印で付いた書庫の記録には外すボタンが出ない"]},
+  {"id": "span-single", "name": "滞在の印だけの書庫の記録（畳まれていない 1 件）", "hint": "印のある病院の滞在を開いた。14:55 の位置の欄を持つマイアクティビティの記録は 1 件だけで畳まれず、行の右に文字「出さない（滞在の印）」が出る（外すボタンは無い）。印の無い畳まれていない 1 件なら、同じ場所に「出さない」のボタンが出る", "scenarios": ["畳まれていない書庫の記録も滞在の印なら外すボタンが出ない"]},
+  {"id": "span-read", "name": "読み出しで付き方が分かる", "hint": "病院の滞在の「マイアクティビティ（検索）5 件」を開いた。14:44 の位置の欄を持たない 1 件には 1 件で印を付けてある。位置の欄を持つ 14:45 からの 4 件は滞在の印だけを持つ。下の「裏で積まれたもの」に、読み出しが返す印の付き方を出す", "scenarios": ["滞在の印で付いた記録は、読み出しで付き方が分かる"]},
+  {"id": "span-mixed", "name": "滞在の印が混ざった畳んだ行をまとめて外す", "hint": "「マイアクティビティ（検索）5 件」のうち、位置の欄を持たない 14:44 と位置の欄を持つ 14:45 に 1 件で印を付けてある。残りの 3 件は滞在の印だけ。「まとめて衛星に出さないを外す」を押すと「2 件の印を外しますか。」。「外す」で求めは 2 件だけに送られ、14:44 は印なし、14:45 は滞在の印が残って「出さない（滞在の印）」に変わる", "scenarios": ["滞在の印が混ざった畳んだ行のまとめて外すは、1 件で付けた記録だけを数えて外す"]},
+  {"id": "span-remain", "name": "外しても滞在の印が残る", "hint": "位置の欄を持つ 14:45 の書庫の記録に 1 件で印を付けてあり、病院の滞在にも印がある。「出さないを外す」を押した確認で「外す」を選ぶと、応答は件数 0。記録を読み直すと滞在の印が残っているので、ボタンは消えて文字「出さない（滞在の印）」になる", "scenarios": ["外しても滞在の印が残る記録は、その場で滞在の印の表示に変わる"]},
+  {"id": "zero-none", "name": "外した件数 0 で、印は無かった", "hint": "VS Code の 9:04 の 1 件は、画面を開いた後に別の画面で先に印を外されている（画面はまだ印ありで出ている）。「出さないを外す」の確認で「外す」を選ぶと、応答は件数 0。読み直すと印が無いので、ボタンは「出さない」に戻り、「出さない（滞在の印）」は出ない", "scenarios": ["外した件数が 0 でも印が無ければ、印の無い表示に変わる"]}
+ ],
+ "always": []
+}
+</script>
+<script>
+if(GO){(function(){
+  const S=JSON.parse(document.getElementById("proto-go").textContent);
+  const scheme=(window.matchMedia&&window.matchMedia("(prefers-color-scheme: light)").matches)?"light":"dark";
+  const c=SCHEMES[scheme];
+  const ROWS=[
+    {k:"stay",s:"0:00",e:"7:42",name:"自宅",loc:310,recs:[]},
+    {k:"move",s:"7:42",e:"8:31"},
+    {k:"stay",s:"8:31",e:"12:04",name:"職場",loc:143,feel:"集中できた",recs:[["9:02","9:07","PC","VS Code",5],["9:14","9:16","PC","Chrome",3],["12:00","12:02","携帯","LINE",3]]},
+    {k:"move",s:"12:04",e:"12:15"},
+    {k:"stay",s:"12:15",e:"12:58",name:"食堂",loc:29,recs:[["12:20","12:23","携帯","X",4]]},
+    {k:"move",s:"12:58",e:"14:10"},
+    {k:"stay",s:"14:10",e:"15:20",name:"病院",loc:47,feel:"結果が出るまで不安",recs:[["14:22","14:26","携帯","Chrome",5],["14:30","14:32","書庫","マイアクティビティ（地図）",3,[1,1,1]],["14:41","14:42","携帯","LINE",2],["14:44","14:48","書庫","マイアクティビティ（検索）",5,[0,1,1,1,1]],["14:55","14:55","書庫","マイアクティビティ（地図）",1,[1]]]},
+    {k:"move",s:"15:20",e:"15:48"},
+    {k:"stay",s:"15:48",e:"18:44",name:"職場",loc:118,recs:[["15:50","15:54","PC","VS Code",5]]},
+    {k:"none",s:"18:44",e:"19:30"},
+    {k:"stay",s:"19:30",e:"21:12",name:"ジム",loc:68,recs:[]},
+  ].map((x,i)=>({...x,i}));
+  const cur={id:null,g:null};
+  const all=(gk,n)=>Array.from({length:n},(_,k)=>`r${gk}:${k}`);
+  function scene(id){
+    const g={on:new Set(),stale:new Set(),open:null,openRec:null,ask:null,fail:false,failAt:null,slow:false,pending:null,bulk:null,err:null,log:[],focusSel:null,extra:{}};
+    g.on.add("s6");
+    switch(id){
+      case "mark": case "fail": case "pending": case "stay-feel": g.open=2; break;
+      case "keyboard": g.focusSel='[data-row="2"]'; break;
+      case "unmark": g.open=6; g.ask="s6"; break;
+      case "one": g.open=2; g.openRec="2:0"; break;
+      case "one-marked": g.open=2; g.openRec="2:0"; g.on.add("r2:0:2"); break;
+      case "one-unmark": g.open=2; g.openRec="2:0"; g.on.add("r2:0:2"); g.ask="r2:0:2"; break;
+      case "group": g.open=2; g.openRec="2:0"; g.on.add("r2:0:2"); break;
+      case "group-late": g.open=2; g.openRec="2:0"; all("2:0",5).forEach(k=>g.on.add(k)); g.extra["2:0"]=1;
+        g.log.push("台帳: 付ける（まとめて。9:02 – 9:06 の 5 件に 1 件ずつ）","後から届いた: VS Code の 9:07 の 1 件（同じ畳んだ行に入った。印は付いていない）"); break;
+      case "group-unmark": g.open=2; g.openRec="2:0"; all("2:0",5).forEach(k=>g.on.add(k)); g.ask="g2:0"; break;
+      case "group-fail": g.open=2; g.openRec="2:0"; g.failAt=3; break;
+      case "day-unmark": g.on.add("d"); g.ask="d"; break;
+      case "span-group": g.open=6; g.openRec="6:1"; break;
+      case "span-single": g.open=6; break;
+      case "span-read": g.open=6; g.openRec="6:3"; g.on.add("r6:3:0");
+        g.log.push("読み出し（その日の記録 1 件ずつ）: 14:44 の項目 withheld: true・withheld_by: \"user\"（1 件で付けた）","読み出し: 14:45 – 14:48 の 4 件 withheld: true・withheld_by: \"user:span\"（滞在の印で付いた）","読み出し: 14:22 の Chrome withheld: false・withheld_by: null（携帯の前景は滞在の印の範囲に入らない）"); break;
+      case "span-mixed": g.open=6; g.openRec="6:3"; g.on.add("r6:3:0"); g.on.add("r6:3:1"); break;
+      case "span-remain": g.open=6; g.openRec="6:3"; g.on.add("r6:3:1"); g.ask="r6:3:1"; break;
+      case "zero-none": g.open=2; g.openRec="2:0"; g.on.add("r2:0:2"); g.stale.add("r2:0:2"); g.ask="r2:0:2"; break;
+    }
+    if(id==="fail") g.fail=true;
+    if(id==="pending") g.slow=true;
+    return g;
+  }
+  document.querySelector(".wrap").style.display="none";
+  const root=document.createElement("div");
+  root.innerHTML=`<style>
+    .gw{display:grid;grid-template-columns:300px 1fr;min-height:100vh}
+    @media (max-width:820px){.gw{grid-template-columns:1fr}}
+    .gs{background:var(--ui-panel);border-right:1px solid var(--ui-line);padding:14px;overflow-y:auto;max-height:100vh}
+    @media (max-width:820px){.gs{max-height:none;border-right:none;border-bottom:1px solid var(--ui-line)}}
+    .gs h1{font-size:15px;margin:0 0 4px}.gs p{color:var(--ui-dim);font-size:12px;line-height:1.6;margin:0 0 10px}
+    .gs button{display:block;width:100%;text-align:left;background:#232730;border:1px solid var(--ui-line);color:var(--ui-fg);border-radius:8px;padding:8px 10px;margin:0 0 6px;font:inherit;font-size:12.5px;cursor:pointer}
+    .gs button.on{border-color:var(--ui-accent);background:#22302460}
+    .gr{display:flex;flex-direction:column;align-items:center;gap:10px;padding:16px;background:repeating-linear-gradient(45deg,#15171c,#15171c 12px,#171a1f 12px,#171a1f 24px)}
+    .gh{max-width:520px;font-size:12.5px;line-height:1.65;color:var(--ui-fg);background:#1f2229;border:1px solid var(--ui-line);border-radius:8px;padding:8px 12px}
+    .gl{max-width:520px;width:100%;font-size:11.5px;color:var(--ui-dim);line-height:1.6}
+    .gl b{color:var(--ui-accent)}
+  </style>
+  <div class="gw"><div class="gs"><h1>ST24 GO 用 proto</h1><p>${esc(S.chosen)}</p><div id="gList"></div></div>
+  <div class="gr"><div class="gh" id="gHint"></div>
+  <div class="phone"><div class="cap"><span>360 × 640</span><span>S-2 1 日の一覧</span></div><div class="screen" id="gScreen"></div></div>
+  <div class="gl" id="gLog"></div></div></div>`;
+  document.body.appendChild(root);
+  const list=document.getElementById("gList");
+  S.states.forEach(st=>{const b=document.createElement("button");b.type="button";b.dataset.id=st.id;b.textContent=st.name;b.onclick=()=>{location.hash="state="+st.id;};list.appendChild(b);});
+
+  const ctl=`min-height:24px;min-width:24px;padding:4px 10px;font:400 15px/1.6 system-ui,sans-serif;color:${tone(c.text)};background:${tone(c.s2)};border:1px solid ${tone(c.muted)};border-radius:8px;cursor:pointer`;
+  const del=`min-height:44px;min-width:44px;padding:8px 14px;font:600 15px/1.4 system-ui,sans-serif;color:${tone(c.text)};background:${tone(c.s2)};border:1px solid ${tone(c.muted)};border-radius:8px;cursor:pointer`;
+  const count=gk=>{const [i,gi]=gk.split(":").map(Number);return ROWS[i].recs[gi][4]+(cur.g.extra[gk]||0);};
+  const target=k=>k==="d"?"この日の気分":k[0]==="s"?"この滞在とその時間の位置":k[0]==="f"?"この滞在の気分":k[0]==="g"?`${userCount(k.slice(1))} 件`:"この 1 件";
+  const inGroup=k=>k[0]==="r"?k.slice(1).split(":").slice(0,2).join(":"):null;
+  // 滞在の印だけで付く: 位置の欄を持つ記録で、その滞在に印がある（D13・Q4）
+  const span=k=>{if(k[0]!=="r") return false; const [i,gi,j]=k.slice(1).split(":").map(Number); const f=ROWS[i].recs[gi][5]; return !!(f&&f[j])&&cur.g.on.has("s"+i);};
+  const marked=k=>cur.g.on.has(k)||span(k);
+  const userCount=gk=>all(gk,count(gk)).filter(k=>cur.g.on.has(k)).length;
+  const spanText=`<span data-testid="span-mark" style="font-size:14px;color:${tone(c.text)};white-space:nowrap">出さない（滞在の印）</span>`;
+  function recCtl(rk){return (!cur.g.on.has(rk)&&span(rk))?spanText:btn(rk,"出さない","出さないを外す");}
+  function badge(on){return on?`<span data-testid="mark-badge" style="font-size:13px;padding:1px 8px;border:1px solid ${tone(c.muted)};border-radius:10px;color:${tone(c.text)};white-space:nowrap">出さない</span>`:"";}
+  function confirmBox(k){
+    return `<div role="alertdialog" data-testid="unmark-confirm" style="margin-top:8px;padding:8px 10px;border:1px solid ${tone(c.muted)};border-radius:8px"><p style="margin:0 0 8px">${target(k)}の印を外しますか。</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button data-f type="button" style="${del}" onclick="goRelease('${k}')">外す</button><button data-f type="button" style="${del};font-weight:400;background:transparent" onclick="goKeep()">やめる</button></div></div>`;
+  }
+  function btn(k,text,onText){
+    const g=cur.g, on=g.on.has(k), gk=inGroup(k), busy=g.pending===k||(gk&&g.bulk===gk);
+    let h=`<button data-f type="button" data-k="${k}" aria-pressed="${on}" ${busy?"disabled":""} onclick="goPress('${k}')" style="${ctl};${busy?"opacity:.55;cursor:wait":""}">${on?onText:text}${g.pending===k?"（送っています）":""}</button>`;
+    if(g.err===k) h+=`<p role="alert" style="margin:4px 0 0;font-size:14px">印を${on?"外せません":"付けられません"}でした。もう一度押してください。</p>`;
+    if(g.ask===k) h+=confirmBox(k);
+    return h;
+  }
+  function groupBtn(gk){
+    const g=cur.g, n=count(gk), ks=all(gk,n), full=ks.every(marked), k="g"+gk, busy=g.bulk===gk;
+    if(full&&!ks.some(x=>g.on.has(x))) return "";
+    let h=`<div style="margin:4px 0 6px"><button data-f type="button" data-k="${k}" ${busy?"disabled":""} onclick="goGroup('${gk}')" style="${ctl};${busy?"opacity:.55;cursor:wait":""}">${full?"まとめて衛星に出さないを外す":"まとめて衛星に出さない"}${busy?"（送っています）":""}</button>`;
+    if(g.err===k) h+=`<p role="alert" style="margin:4px 0 0;font-size:14px">途中で失敗しました。付いた印はそのままです。もう一度押すと残りに付けます。</p>`;
+    if(g.ask===k) h+=confirmBox(k);
+    return h+`</div>`;
+  }
+  function render(){
+    const g=cur.g, scr=document.getElementById("gScreen");
+    scr.style.background=tone(c.ground); scr.style.color=tone(c.text);
+    let h=`<style>#gScreen [data-f]:focus-visible{outline:3px solid ${tone(c.text)};outline-offset:2px}</style><div style="padding:12px;font:400 16px/1.65 system-ui,sans-serif">`;
+    h+=`<h1 style="font:600 18px/1.3 system-ui,sans-serif;margin:0 0 8px">9月14日（月）</h1>`;
+    h+=`<div style="padding:8px 10px;background:${tone(c.s1)};border-radius:8px;margin-bottom:10px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><span>今日の気分: ふつう ・「検査の日。夜は眠れなかった」</span>${badge(g.on.has("d"))}</div><div style="margin-top:6px">${btn("d","衛星に出さない","衛星に出さないを外す")}</div></div>`;
+    h+=`<ol style="list-style:none;margin:0;padding:0">`;
+    ROWS.forEach(x=>{
+      const base=`border-left:3px ${x.k==="none"?"dashed":"solid"} ${tone(c.muted)};padding:6px 10px;margin:0 0 6px`;
+      if(x.k!=="stay"){h+=`<li style="${base};color:${tone(c.muted)}">${x.k==="move"?`移動 ${dur(x.s,x.e)} ・ ${x.s} – ${x.e}`:`記録なし ${x.s} – ${x.e}`}</li>`;return;}
+      const open=g.open===x.i, sk="s"+x.i, on=g.on.has(sk);
+      h+=`<li style="${base};background:${tone(c.s1)};border-radius:8px">`;
+      h+=`<button data-f type="button" data-row="${x.i}" aria-expanded="${open}" onclick="goToggle(${x.i})" style="width:100%;text-align:left;background:transparent;border:none;color:inherit;padding:0;cursor:pointer;min-height:24px;font:inherit"><span style="display:flex;justify-content:space-between;gap:8px;align-items:center"><span style="font:600 17px/1.4 system-ui,sans-serif">${x.s} – ${x.e} ${esc(x.name)}</span>${badge(on)}</span><span style="display:block;color:${tone(c.muted)}">${dur(x.s,x.e)}${x.feel?` ・ 気分「${esc(x.feel)}」`:""}</span></button>`;
+      if(open){
+        const pc=x.recs.filter(r=>r[2]==="PC").reduce((a,r)=>a+r[4],0), ph=x.recs.filter(r=>r[2]==="携帯").reduce((a,r)=>a+r[4],0), ar=x.recs.filter(r=>r[2]==="書庫").reduce((a,r)=>a+r[4],0);
+        h+=`<div style="margin-top:8px;padding:8px 10px;background:${tone(c.s2)};border-radius:8px"><dl data-testid="counts" style="margin:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:15px"><dt style="color:${tone(c.muted)}">位置</dt><dd style="margin:0">${x.loc} 件</dd><dt style="color:${tone(c.muted)}">同じ時間</dt><dd style="margin:0">PC ${pc} 件・携帯 ${ph} 件${ar?`・書庫 ${ar} 件`:""}</dd></dl>`;
+        if(x.recs.length){
+          h+=`<ol style="list-style:none;margin:10px 0 0;padding:0;font-size:15px">`;
+          x.recs.forEach((r,gi)=>{
+            const gk=`${x.i}:${gi}`, gopen=g.openRec===gk, n=count(gk);
+            let m=0; for(let k=0;k<n;k++) if(marked(`r${gk}:${k}`)) m++;
+            if(n===1){const rk=`r${gk}:0`;
+              h+=`<li style="border-top:1px solid ${tone(c.muted)}40;padding:4px 0"><div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap"><span>${r[0]} ${r[2]} ${esc(r[3])}</span><span style="display:flex;gap:6px;align-items:center">${badge(marked(rk))}${recCtl(rk)}</span></div></li>`;
+              return;}
+            h+=`<li style="border-top:1px solid ${tone(c.muted)}40;padding:4px 0"><button data-f type="button" data-rec="${gk}" aria-expanded="${gopen}" onclick="goRec('${gk}')" style="width:100%;text-align:left;background:transparent;border:none;color:inherit;padding:0;cursor:pointer;min-height:24px;font:inherit;display:flex;justify-content:space-between;gap:6px"><span>${r[0]} – ${n>r[4]?"9:07":r[1]} ${r[2]} ${esc(r[3])} ${n} 件</span>${m?`<span style="font-size:13px;color:${tone(c.muted)}">出さない ${m}</span>`:""}</button>`;
+            if(gopen){
+              h+=`<div style="margin:0 0 0 10px">${groupBtn(gk)}<ol style="list-style:none;margin:0;padding:0">`;
+              for(let k=0;k<n;k++){
+                const rk=`r${gk}:${k}`, t=mins(r[0])+k;
+                h+=`<li style="padding:2px 0"><div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><span>${Math.floor(t/60)}:${String(t%60).padStart(2,"0")} ${r[2]==="PC"?"題名 "+(k+1):r[2]==="書庫"?"項目 "+(k+1)+(r[5]&&r[5][k]?"（位置あり）":""):"画面 "+(k+1)}</span>${badge(marked(rk))}</div>${recCtl(rk)}</li>`;
+              }
+              h+=`</ol></div>`;
+            }
+            h+=`</li>`;
+          });
+          h+=`</ol>`;
+        }
+        if(x.feel){
+          h+=`<div style="margin-top:10px;border-top:1px solid ${tone(c.muted)}40;padding-top:6px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><span>この滞在の気分「${esc(x.feel)}」</span>${badge(g.on.has("f"+x.i))}</div>${btn("f"+x.i,"衛星に出さない","衛星に出さないを外す")}</div>`;
+        }
+        h+=`<div data-testid="mark-slot" style="margin-top:14px;border-top:1px solid ${tone(c.muted)}40;padding-top:10px">${btn(sk,"衛星に出さない","衛星に出さないを外す")}</div>`;
+        h+=`<div style="margin-top:8px"><button data-f type="button" style="${del}">この滞在を消す</button></div></div>`;
+      }
+      h+=`</li>`;
+    });
+    h+=`</ol></div>`;
+    scr.innerHTML=h;
+    const st=S.states.find(s=>s.id===cur.id);
+    document.getElementById("gHint").innerHTML=`<b>${esc(st.name)}</b> —— ${esc(st.hint)}`;
+    document.getElementById("gLog").innerHTML=g.log.length?("<b>裏で積まれたもの</b><br>"+g.log.map(esc).join("<br>")):"";
+    list.querySelectorAll("button").forEach(b=>b.classList.toggle("on",b.dataset.id===cur.id));
+    if(g.focusSel){const el=scr.querySelector(g.focusSel); g.focusSel=null; if(el) el.focus();}
+  }
+  function apply(k,on){
+    const g=cur.g;
+    if(on){
+      g.on.add(k);
+      if(k[0]==="s"){const x=ROWS[+k.slice(1)];g.log.push(`台帳: 付ける（${x.s} – ${x.e} の滞在）・印の時間帯 ${x.s} – ${x.e} を持つ・その時間の位置 ${x.loc} 件にも印`);}
+      else if(k==="d") g.log.push("台帳: 付ける（その日の気分の全部。前 2 件・後 1 件）・この日に後から書く気分にも付く");
+      else if(k[0]==="f") g.log.push("台帳: 付ける（この滞在の気分の全部）・滞在そのものには付かない");
+      else g.log.push("台帳: 付ける（この 1 件だけ。同じ畳んだ行のほかの記録には付かない）");
+    }else{
+      g.on.delete(k);
+      if(k[0]==="r"){const stale=g.stale.delete(k);
+        if(stale) g.log.push("外す応答: 件数 0（別の画面で先に外されていた）→ 記録を読み直した: withheld: false → 印の無い表示");
+        else if(span(k)) g.log.push("台帳: 外す（この 1 件）・外す応答: 件数 0 → 記録を読み直した: withheld_by: \"user:span\" → 「出さない（滞在の印）」");
+        else g.log.push("台帳: 外す（この 1 件）・外す応答: 件数 1");}
+      else g.log.push(`台帳: 外す（${target(k)}）`);
+    }
+  }
+  function send(k,on){
+    const g=cur.g;
+    g.ask=null; g.err=null;
+    if(g.pending||g.bulk) return;
+    if(!g.slow && !g.fail){apply(k,on);render();return;}
+    g.pending=k; g.log.push(`送った: ${on?"付ける":"外す"}の求め（1 回）`); render();
+    setTimeout(()=>{g.pending=null; if(g.fail){g.err=k; g.log.push("失敗が返った: ボタンは求める前の状態に戻した");} else apply(k,on); render();},1500);
+  }
+  function bulk(gk,on){
+    const g=cur.g, ks=all(gk,count(gk)).filter(k=>on?!marked(k):g.on.has(k));
+    g.ask=null; g.err=null; g.bulk=gk; let i=0, sent=0;
+    g.log.push(`まとめて${on?"付ける":"外す"}: 送った時点の ${ks.length} 件に、時刻の早い順に 1 件ずつ送る`); render();
+    const step=()=>{
+      if(i>=ks.length){g.bulk=null; render(); return;}
+      sent++;
+      if(g.failAt&&sent===g.failAt){g.bulk=null; g.err="g"+gk; g.log.push(`${sent} 件目で失敗が返った: そこで止めた。付いた ${sent-1} 件はそのまま`); render(); return;}
+      const k=ks[i++];
+      if(on) g.on.add(k); else g.on.delete(k);
+      g.log.push(`台帳: ${on?"付ける":"外す"}（${k.split(":").pop()*1+1} 件目の記録）`+(!on&&span(k)?"・応答は件数 0 → 読み直した: 滞在の印が残る → 「出さない（滞在の印）」":""));
+      render(); setTimeout(step,300);
+    };
+    setTimeout(step,300);
+  }
+  window.goPress=k=>{const g=cur.g; if(g.pending||g.bulk) return; g.focusSel=`[data-k="${k}"]`; if(g.on.has(k)){g.ask=k;g.err=null;render();} else send(k,true);};
+  window.goGroup=gk=>{const g=cur.g; if(g.pending||g.bulk) return; g.focusSel=`[data-k="g${gk}"]`; if(all(gk,count(gk)).every(marked)){g.ask="g"+gk;g.err=null;render();} else bulk(gk,true);};
+  window.goRelease=k=>{if(k[0]==="g") bulk(k.slice(1),false); else send(k,false);};
+  window.goKeep=()=>{const g=cur.g; g.log.push("やめた: 印はそのまま"); g.ask=null; render();};
+  window.goToggle=i=>{const g=cur.g; g.focusSel=`[data-row="${i}"]`; g.open=g.open===i?null:i; g.openRec=null; g.ask=null; render();};
+  window.goRec=k=>{const g=cur.g; g.focusSel=`[data-rec="${k}"]`; g.openRec=g.openRec===k?null:k; render();};
+  function route(){
+    const m=/(?:^#|[#&])state=([\w-]+)/.exec(location.hash);
+    const id=(m&&S.states.some(s=>s.id===m[1]))?m[1]:"initial";
+    cur.id=id; cur.g=scene(id); render();
+  }
+  window.addEventListener("hashchange",route);
+  route();
+})();}
+</script>
+</body>
+</html>
