@@ -102,7 +102,7 @@
 
 ## Task 8: 行を消せないことと、書き出し（D4・D11・D17）
 
-- [ ] 8.1 `tools/check-immutable.d/<YYYYMMDDHHMM>_st38-satellite-approvals.sh` を足す（ST29 のファイルと同じ形。アプリの接続で宣言と承認の行の `DELETE`・`TRUNCATE`、生きていない行の取り消しの印を消す `UPDATE`、`core.source.kind_id` を空にする `UPDATE` が拒まれることを見る）。
+- [x] 8.1 `tools/check-immutable.d/<YYYYMMDDHHMM>_st38-satellite-approvals.sh` を足す（ST29 のファイルと同じ形。アプリの接続で宣言と承認の行の `DELETE`・`TRUNCATE`、生きていない行の取り消しの印を消す `UPDATE`、`core.source.kind_id` を空にする `UPDATE` が拒まれることを見る）。
   `export.rs` の分類に 4 つの表を `Include`（列の一覧を足す）、`initial_approval_applied` を `Exclude` で足し、`SOURCE_COLUMNS` に種類を足す
   試験: bash の台本の中に `宣言と承認の行は消せない`（`echo "== Scenario: 宣言と承認の行は消せない"`）。Rust（`crates/server/src/st38_export_tests.rs`。名前は `st38_export_` で始める）: `種類と承認は全記録の書き出しに入る`
   検証: `scripts/quiet-run immutable -- tools/check-immutable.sh` rc=0 /
