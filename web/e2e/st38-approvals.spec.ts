@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { expect, request as pwRequest, test, type APIRequestContext, type BrowserContext, type Locator, type Page } from "@playwright/test";
 
 /**
@@ -516,4 +516,180 @@ test("Scenario 9.1: 畳んで読み込み直しても、日の画面から設定
   await page.goto("/#/settings");
   await expect(page.getByTestId("satellite")).toHaveCount(5);
   await visible();
+});
+
+// ---------------------------------------------------------------- パスワードを変えた後の資格情報の一覧（D12）
+//
+// パスワードを変える口は設定ファイルを指したサーバだけが開ける。ST59 の e2e と同じ作り方で、同じ DB を指す
+// 設定ファイル型のサーバを立て、そのサーバの上で衛星と資格情報を積む（本体の衛星・資格情報は試験ごとに片付ける）。
+
+const SETTINGS_PASSWORD = "st59-test-password-012345";
+const SETTINGS_NEW_PASSWORD = "st59-new-password-012345";
+const settingsPort = Number(execFileSync("bash", ["-c", ". ../tools/ports.sh; printf '%s' \"$ASHIATO_HTTP_PORT\""], { encoding: "utf8" })) + 1;
+const SETTINGS_BASE = `http://127.0.0.1:${settingsPort}`;
+const EXTERNAL_AI = "ashiato.ai-external";
+
+test.describe("パスワードを変えた後の資格情報の一覧", () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+  let serverDir = "";
+  let serverProc: { kill(): void } | undefined;
+
+  test.beforeEach(async ({}, testInfo) => {
+    serverDir = `${testInfo.outputDir}/settings-server`;
+    execFileSync("bash", ["../tools/settings-server.sh", "make", serverDir], { encoding: "utf8" });
+    serverProc = spawn("bash", ["tools/settings-server.sh", "up", `${serverDir}/settings/server.json`], {
+      cwd: "..",
+      env: { ...process.env, ASHIATO_SETTINGS_SERVER_PID_FILE: `${serverDir}/settings-server.pid` },
+      stdio: "ignore",
+    });
+    for (let i = 0; i < 50; i++) {
+      try { await fetch(`${SETTINGS_BASE}/healthz`); return; } catch { await new Promise((r) => setTimeout(r, 200)); }
+    }
+    throw new Error("設定ファイル型サーバが起動しない");
+  });
+
+  test.afterEach(() => {
+    execFileSync("bash", ["../tools/settings-server.sh", "down"], { encoding: "utf8", env: { ...process.env, ASHIATO_SETTINGS_SERVER_PID_FILE: `${serverDir}/settings-server.pid` } });
+    serverProc?.kill();
+    });
+
+  async function loginSettings(page: Page, value = SETTINGS_PASSWORD): Promise<void> {
+    await page.goto(`${SETTINGS_BASE}/#/coverage`);
+    await page.getByLabel("合言葉").fill(value);
+    await page.getByRole("button", { name: "ログイン" }).click();
+    await expect(page.getByRole("link", { name: "設定" })).toBeVisible();
+  }
+
+  /** ログインした頁の fetch で設定ファイル型サーバの口を呼ぶ。 */
+  async function api(page: Page, method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<{ ok: boolean; status: number; json: unknown }> {
+    return page.evaluate(
+      async ({ method, path, body }) => {
+        const res = await fetch(path, { method, headers: body === undefined ? {} : { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+        return { ok: res.ok, status: res.status, json: await res.json().catch(() => null) };
+      },
+      { method, path, body },
+    );
+  }
+  const okJson = async (page: Page, method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<unknown> => {
+    const res = await api(page, method, path, body);
+    expect(res.ok, `${method} ${path} は ${res.status}`).toBe(true);
+    return res.json;
+  };
+
+  /** 取り消していない資格情報と自前の衛星を全部外す（前の試験の残りと、次の試験への持ち越しを断つ）。 */
+  async function clean(page: Page): Promise<void> {
+    const out = (await okJson(page, "GET", "/api/satellites")) as { satellites: Sat[] };
+    for (const s of out.satellites) {
+      for (const c of s.credentials) await okJson(page, "DELETE", `/api/satellites/${s.id}/credentials/${c.id}`);
+      if (!s.builtin && s.removed_at === null) await okJson(page, "DELETE", `/api/satellites/${s.id}`);
+    }
+  }
+
+  /** 「外部 AI」に「Claude」、「読書ログ」に「携帯」を、この順に発行する。発行した値を返す。 */
+  async function seedTwo(page: Page): Promise<{ claude: string; keitai: string; claudeId: string; keitaiId: string; aiId: string; bookId: string }> {
+    await clean(page);
+    const sats = ((await okJson(page, "GET", "/api/satellites")) as { satellites: Sat[] }).satellites;
+    const ai = sats.find((s) => s.identifier === EXTERNAL_AI);
+    if (ai === undefined) throw new Error("外部 AI が無い");
+    const book = (await okJson(page, "POST", "/api/satellites", { name: "読書ログ", identifier: BOOKLOG })) as Sat;
+    const c1 = (await okJson(page, "POST", `/api/satellites/${ai.id}/credentials`, { label: "Claude", password: SETTINGS_PASSWORD })) as { id: string; value: string };
+    const c2 = (await okJson(page, "POST", `/api/satellites/${book.id}/credentials`, { label: "携帯", password: SETTINGS_PASSWORD })) as { id: string; value: string };
+    return { claude: c1.value, keitai: c2.value, claudeId: c1.id, keitaiId: c2.id, aiId: ai.id, bookId: book.id };
+  }
+
+  async function changePassword(page: Page): Promise<Locator> {
+    await page.goto(`${SETTINGS_BASE}/#/settings`);
+    const section = page.getByTestId("web-password-change-section");
+    await section.getByLabel("今の合言葉").fill(SETTINGS_PASSWORD);
+    await section.getByLabel("新しい合言葉", { exact: true }).fill(SETTINGS_NEW_PASSWORD);
+    await section.getByLabel("新しい合言葉（もう一度）").fill(SETTINGS_NEW_PASSWORD);
+    await section.getByRole("button", { name: "変える" }).click();
+    await expect(section.getByRole("status")).toContainText("合言葉を変えました");
+    return section;
+  }
+
+  const meStatus = async (value: string): Promise<number> => {
+    const res = await anon.get(`${SETTINGS_BASE}/api/satellite/v1/me`, { headers: { authorization: `Bearer ${value}` } });
+    return res.status();
+  };
+
+  // Scenario: パスワードを変えると、衛星の資格情報の一覧が新しい順に出る
+  test("Scenario 10.1: 変えた後に「読書ログ」の「携帯」が上、「外部 AI」の「Claude」が下で、発行の日時と最後に使われた時刻つきで、どの行も選ばれていない", async ({ page }) => {
+    await loginSettings(page);
+    await seedTwo(page);
+    const section = await changePassword(page);
+    const rows = section.getByTestId("web-password-credential");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(0)).toContainText("読書ログ・携帯");
+    await expect(rows.nth(1)).toContainText("外部 AI・Claude");
+    for (const i of [0, 1]) {
+      await expect(rows.nth(i)).toContainText(/発行 .+・まだ使われていない/);
+      await expect(rows.nth(i).getByRole("checkbox")).not.toBeChecked();
+    }
+    await clean(page);
+  });
+
+  // Scenario: 選んだ資格情報だけが取り消される
+  test("Scenario 10.1: 「携帯」だけを選んで取り消すと、確認は開かず、一覧から「携帯」が消え、「携帯」は 401・「Claude」は 200", async ({ page }) => {
+    await loginSettings(page);
+    const seeded = await seedTwo(page);
+    expect(await meStatus(seeded.keitai)).toBe(200);
+    const section = await changePassword(page);
+    const rows = section.getByTestId("web-password-credential");
+    await rows.filter({ hasText: "読書ログ・携帯" }).getByRole("checkbox").check();
+    await section.getByRole("button", { name: "選んだ資格情報を取り消す" }).click();
+    await expect(rows).toHaveCount(1);
+    await expect(section.getByText("読書ログ・携帯")).toHaveCount(0);
+    await expect(rows.first()).toContainText("外部 AI・Claude");
+    await expect(page.getByTestId("approval-confirm")).toHaveCount(0);
+    await expect(page.getByLabel("パスワード")).toHaveCount(0);
+    expect(await meStatus(seeded.keitai)).toBe(401);
+    expect(await meStatus(seeded.claude)).toBe(200);
+    await clean(page);
+  });
+
+  // Scenario: 衛星の資格情報が無ければ、無いことが出る
+  test("Scenario 10.1: 取り消していない資格情報が無いと、変えた後に「衛星の資格情報はありません」が出る", async ({ page }) => {
+    await loginSettings(page);
+    await clean(page);
+    const section = await changePassword(page);
+    await expect(section.getByText("衛星の資格情報はありません")).toBeVisible();
+    await expect(section.getByTestId("web-password-credential")).toHaveCount(0);
+  });
+
+  // Scenario: 取り消せなかった資格情報は一覧に残る
+  test("Scenario 10.1: 「携帯」の取り消しの求めだけ届かないと、「Claude」は消え、「携帯」は残り、「取り消せなかった資格情報があります」が出る", async ({ page }) => {
+    await loginSettings(page);
+    const seeded = await seedTwo(page);
+    const section = await changePassword(page);
+    await page.route(`**/api/satellites/${seeded.bookId}/credentials/${seeded.keitaiId}`, (route) => route.abort());
+    const rows = section.getByTestId("web-password-credential");
+    await expect(rows).toHaveCount(2);
+    await rows.nth(0).getByRole("checkbox").check();
+    await rows.nth(1).getByRole("checkbox").check();
+    await section.getByRole("button", { name: "選んだ資格情報を取り消す" }).click();
+    await expect(section.getByText("取り消せなかった資格情報があります")).toBeVisible();
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText("読書ログ・携帯");
+    await expect(section.getByText("外部 AI・Claude")).toHaveCount(0);
+    expect(await meStatus(seeded.claude)).toBe(401);
+    await page.unroute(`**/api/satellites/${seeded.bookId}/credentials/${seeded.keitaiId}`);
+    await clean(page);
+  });
+
+  // Scenario: 別の画面へ移ると一覧は出ない
+  test("Scenario 10.1: 日の画面へ移って設定へ戻ると、パスワードの節に一覧は無く、「衛星と資格情報」の節に「携帯」の行がある", async ({ page }) => {
+    await loginSettings(page);
+    await seedTwo(page);
+    const section = await changePassword(page);
+    await expect(section.getByTestId("web-password-credential")).toHaveCount(2);
+    await page.goto(`${SETTINGS_BASE}/#/day/`);
+    await expect(page.getByTestId("day-view")).toBeVisible();
+    await page.goto(`${SETTINGS_BASE}/#/settings`);
+    await expect(page.getByTestId("settings-view")).toBeVisible();
+    await expect(page.getByTestId("web-password-credentials")).toHaveCount(0);
+    await expect(page.getByTestId("web-password-credential")).toHaveCount(0);
+    await expect(card(page, BOOKLOG).getByTestId("credential")).toContainText("携帯");
+    await clean(page);
+  });
 });
