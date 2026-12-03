@@ -33,7 +33,7 @@
 
 ## Task 1: 種類の表・論理ソースの種類・欄の表・最初の承認の移行と、種類を読む口（D1・D2・D4・D5・D6・D14 の `GET /kinds`・D17・D20）
 
-- [ ] 1.1 移行 `migrations/<YYYYMMDDHHMM>_satellite_kinds.sql`（と `.down.sql`、`migrations/ORDER` の末尾に 1 行）: `core.data_kind`（17 行・固定の番号・名前を変える更新を拒むトリガ）・`core.source.kind_id` と `core.source_kind_fill`（空なら未分類。`field_only` の種類は拒む）・27 本の割当て（空の行だけ）・
+- [x] 1.1 移行 `migrations/<YYYYMMDDHHMM>_satellite_kinds.sql`（と `.down.sql`、`migrations/ORDER` の末尾に 1 行）: `core.data_kind`（17 行・固定の番号・名前を変える更新を拒むトリガ）・`core.source.kind_id` と `core.source_kind_fill`（空なら未分類。`field_only` の種類は拒む）・27 本の割当て（空の行だけ）・
   実行時に足されていたマイアクティビティの行の割当て（`display_name` の製品名を spec の製品名の一覧で。空の行だけ）・**残った空の行を `unclassified` で埋めてから** `kind_id` を `NOT NULL` に・`core.kind_field`（spec の表の 32 行。`source_pattern` で引く。`(source_pattern, part, path)` に一意の索引）・
   `core.satellite_declaration`・`core.satellite_approval`（生きた行の一意の索引・`DELETE` を拒むトリガ・空の欄を埋める `UPDATE` だけを許すトリガ）・`core.initial_approval_applied` と最初の承認 23 行（印が無いときだけ）。`crates/server/src/grants.sql` に D17 の権限を足す。
   `crates/server/src/kinds.rs` に種類の読み出しと `GET /kinds`（画面のログインだけ。欄の名前は spec のとおり。`docs/openapi.json` に載せる）を置く。
