@@ -19,3 +19,13 @@
   - tasks.md:58 は、組み立てと置く job の条件を `complete == 'no'` にすると書いている。しかし `.github/workflows/number.yml` の `complete` の手順は `if: steps.decide.outputs.reuse == 'yes'` のときだけ走るので、新しい番号（reuse が yes でない）では出力が空になり、`'' == 'no'` は偽になる。書いたとおりに作ると、新しい番号はどれも組まれず、下書きに置かれない（uncaptured。走らせ直せば同じ commit から組めるので戻せるが、気付くまで番号が空のまま増える）。条件は「`!= 'yes'` かつ `!= 'pruned'`」にする必要がある
   - 失わない理由は、P19（配布物を全部消しても下書きのリリースと説明文が残る。確かさ 2・公式文書の読み・tasks 11.6 で未確認）に依っている。外れると `ashiato-build:`・`ashiato-pruned:` の行が消え（discarded）、番号付けが同じ commit から組み直す（K1）。rests_on に P19 が無い（条件 4）
   - `prune` を `number` の job の最後に置くと、`prune` が落ちたときにその job が落ち、`needs: number` の build と place が飛ぶ（number.yml）。消す手順が落ちただけで、その run の番号の組み立てが置かれない。消すのと組むのを、互いに落とし合わない形にする必要がある
+
+## D20
+- 判定: 確か
+- 根拠: 条件 1（失うものは無い）を、workflow と台本を辿って確かめた。
+  - 組む条件: `.github/workflows/number.yml` の `complete` の手順は `if: steps.decide.outputs.reuse == 'yes'` のときだけ走り、組み立て・置く job は今も `complete != 'yes'` で、空の答えのときは組む。消した番号は印 `build-<番号>` を残すので（spec distribution:593、D19）、`tools/release/version.sh:209-215` で必ず `reuse=yes` になり、`complete` の手順が走って `pruned` を返す。だから `complete != 'yes' && complete != 'pruned'` を条件にすると、新しい番号（空の答え）は組み、消した番号は組まない。どちらの向きにも取りこぼしは無い。`number.sh place` も `ashiato-pruned:` の行で止まるので（tasks.md:56）、二重に守られている。
+  - 消す手順が落ちたとき: `continue-on-error: true` は手順の失敗を job の結論に出さない。`number` の job の `outputs` は、それより前の `decide`・`complete` の手順で決まっている。したがって `needs: number` の build-linux・build-windows・place は飛ばされず、番号の組み立ては置かれる（uncaptured は起きない）。失敗の向きは「消さない」側だけで、`ashiato-pruned:` の行を足した後に落ちても、残りは次の run が消す（tasks.md:57）。その番号は `label.sh plan` が断る（tasks.md:75）ので、残った配布物が外へ出ることも無い（exported は起きない）。discarded は Q2 の答えがもともと消すと決めた分だけで、この選択で増えない。rewrite-all は起きない。
+  - 条件 2: 代償は「prune が落ちても run は緑で、注釈と要約にだけ出る」だけ。番号付けの workflow の中で閉じていて、要件の本文を変えない。FR-135 ★ 2026-12-03 の「90 日で消す」に、失敗の知らせ方の定めは無い（`docs/requirements.md:1202-1210`）。新しい workflow や書く権限を持つ job も足さない（design D19「どこで走らせるか」・spec distribution:794）。Story の範囲を越えない。
+  - 条件 3: `follows` なし。Q11 の答え（この change が入った時から消す・変数を見ない）とは、spec distribution:591・595 で同じ向き。
+  - 条件 4: 土台は P19・D19・Q11 で、どれも `rests_on` に挙がっている。P19 が外れて下書きごと消えても、D20 の 2 点（組む条件・失敗で組み立てを止めない）の「失わない」は崩れない（崩れるのは D19 の消した印のほう）。ほかの土台は見つからなかった。Q2 は D19 を通して載っている。
+  補足（判定を変えない）: 反転条件の「続けて落ちても気づかれない」は、置き場の量が増えるだけで、失うものは無い。ただし Q2 の gain（量が一定の幅に収まる）を黙って削るので、確認バッチで run の注釈を見る手順があるとよい
