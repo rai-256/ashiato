@@ -345,6 +345,7 @@ wait_database() {
     sleep 1
   done
 }
+remove_program_dirs() { rm -rf "$PROGRAM" "$PROGRAM-dev" 'C:/ProgramData/ashiato-updater' 'C:/ProgramData/ashiato-updater-dev'; }
 
 # PC を何も入っていない形へ戻す（同じ job の前の段が残した開発版も消す。DB のプロセスと待ち受けを正式版だけにする）
 reset_wait_seconds=120
@@ -362,7 +363,14 @@ clean_machine() {
   taskkill.exe /F /IM ashiato-server.exe >/dev/null 2>&1 || true
   taskkill.exe /F /IM postgres.exe >/dev/null 2>&1 || true
   reg.exe delete 'HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\ashiato' /f >/dev/null 2>&1 || true
-  rm -rf "$PROGRAM" "$PROGRAM-dev" 'C:/ProgramData/ashiato-updater' 'C:/ProgramData/ashiato-updater-dev'
+  # taskkill の後も、終わりかけの postgres が pgsql/share の中を少しの間握っていて、`rm` が Permission denied に
+  # なることがある（run 47116922691）。10 回まで待って消し直し、最後の 1 回だけ失敗を出す
+  local attempt=0
+  until remove_program_dirs 2>/dev/null; do
+    attempt=$((attempt + 1))
+    [[ "$attempt" -lt 10 ]] || { remove_program_dirs; break; }
+    sleep 1
+  done
   local directory
   for directory in "$STATE" "$STATE-dev"; do
     [[ -e "$directory" ]] || continue
@@ -783,11 +791,22 @@ remove_restricted() {
   icacls.exe "$(win "$1")" /grant '*S-1-5-32-544:(OI)(CI)F' /T /C /L >/dev/null 2>&1 || true
   rm -rf "$1"
 }
+# VHD を外す。diskpart で外せなければその出力を記録し、PowerShell の Dismount-DiskImage でもう一度試す
+detach_vhd() {
+  disk_part vhd_detach_script "$1" && return 0
+  echo "記録: VHD を diskpart で外せない: $1（$({ tr -d '\r' <"$WORK/diskpart.out" | tr '\n' ' '; } 2>/dev/null || true)）"
+  local out
+  out="$(powershell.exe -NoProfile -NonInteractive -Command \
+    "Dismount-DiskImage -ImagePath '$1' -ErrorAction Stop | Out-Null" 2>&1)" ||
+    echo "記録: VHD を Dismount-DiskImage でも外せない: $1（$(printf '%s' "$out" | tr -d '\r' | tr '\n' ' ')）"
+}
+# 片付けは確かめの結果ではない。外せない・消せないものは記録し、終わりの rc を変えない
+# （VHD が付いたままだと `rm` が「使用中」で落ち、ERR の罠が通った確かめを rc=1 にしていた）
 windows_cleanup() {
   local file
-  for file in "${VHDS[@]}"; do disk_part vhd_detach_script "$file" || true; done
+  for file in "${VHDS[@]}"; do detach_vhd "$file" || true; done
   remove_restricted "$SAME_DRIVE_FOLDER" || true
-  rm -rf "$WORK"
+  rm -rf "$WORK" 2>/dev/null || echo "記録: 一時の置き場を消しきれなかった: $WORK"
 }
 
 # $1 = 出力のファイル、$2 = backup-dir の引数、残り = インストーラの環境に置く差し込み。rc はインストーラのもの
@@ -1034,7 +1053,8 @@ run_windows_check() {
   [[ ! -e "$SAME_DRIVE_FOLDER" ]] || die "$SAME_DRIVE_FOLDER が既にある（確かめの終わりに消すので、走らせない）"
   WORK="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-backup-install.XXXXXX")"
   trap windows_cleanup EXIT
-  WORK="$(cygpath -m "$WORK")"
+  # 8.3 の短い名前（RUNNER~1）を長い名前に直す。diskpart は短い名前の場所で付けた VHD を後から選べないことがある
+  WORK="$(cygpath -m -l "$WORK")"
   ng_inputs
   powershell.exe -NoProfile -NonInteractive -Command 'Set-Culture ja-JP' || die '地域の設定を ja-JP にできない'
 
