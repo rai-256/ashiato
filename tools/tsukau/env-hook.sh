@@ -616,7 +616,7 @@ box_other_links() {
 # 端末の中から、ホストの loopback の別名の宛先のその回のサーバの port に届くか
 phone_reaches_host() {
   local out
-  out="$(box_adb -s "$SERIAL" shell "toybox nc -w 3 $(phone_alias) $API_PORT </dev/null >/dev/null 2>&1; echo reach=\$?" 2>/dev/null | tr -d '\r')"
+  out="$(box_adb -s "$SERIAL" shell "(sleep 1) | toybox nc -w 3 $(phone_alias) $API_PORT >/dev/null 2>&1; echo reach=\$?" 2>/dev/null | tr -d '\r')"
   [ "$(sed -n 's/^reach=//p' <<<"$out" | tail -n 1)" = 0 ]
 }
 phone_default_network() {
@@ -1272,7 +1272,7 @@ case "$*" in
   "shell getprop sys.boot_completed") echo 1 ;;
   "shell svc wifi disable" | "shell svc data disable") touch "$d/net-off" ;;
   "shell (printf"*127.0.0.1*) [ "${FAKE_SERVER:-1}" = 1 ] && printf 'HTTP/1.1 200 OK\r\n\r\nok\r\n' ;;
-  "shell toybox nc"*) if [ -e "$d/net-off" ]; then echo "reach=${FAKE_POST_REACH:-1}"; else echo "reach=${FAKE_PRE_REACH:-0}"; fi ;;
+  "shell (sleep 1) | toybox nc"*) if [ -e "$d/net-off" ]; then echo "reach=${FAKE_POST_REACH:-1}"; else echo "reach=${FAKE_PRE_REACH:-0}"; fi ;;
   "shell dumpsys connectivity") if [ -e "$d/net-off" ]; then echo "  Active default network: ${FAKE_DEFNET:-none}"; else echo "  Active default network: 100"; fi ;;
   "shell pm list packages"*) echo package:dev.ashiato.collector ;;
   "shell echo hello") echo hello ;;
