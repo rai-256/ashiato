@@ -59,6 +59,7 @@
 - 提案: `Delay Import Directory` の値が 0 でない exe・dll は `NG`（または遅延読み込みの DLL の名前を別の手段で読む）にし、自己試験に印を足す。読まないなら、spec と design D2 から「遅延読み込みの表を含む」を外し、Risks に書く
 - 処置: fixed D2
 - 判定: ADDRESSED（re-review 1 @02d099e9171bdb206109b7b8a71883b22c1e45e2）
+- 判定: ADDRESSED（re-review 2 @442951fe1b6e235a27f294eaa9325ee1dece9779）
 
 ## R3. PE でないファイル（ELF）を `.exe`・`.dll` の名前で置くと、「読み込みの表を持たない PE」として通る
 - 成果物: tools/release/check-dll-imports.sh（`objdump -p` の rc だけで「PE として読める」とみなす所）
@@ -67,6 +68,7 @@
 - 提案: `objdump -p` の出力の `file format pei-` を確かめ、それ以外の形式は `NG: <場所>: PE として読めない` にする。ELF を置く試しを自己試験に足す
 - 処置: fixed D2
 - 判定: ADDRESSED（re-review 1 @02d099e9171bdb206109b7b8a71883b22c1e45e2）
+- 判定: ADDRESSED（re-review 2 @442951fe1b6e235a27f294eaa9325ee1dece9779）
 
 ## R4. 例外の表に VC ランタイムの組を 1 行足すと、今回の欠けそのものが黙って通る。それを止める検査が無い
 - 成果物: tools/release/dll-import-exceptions.txt / tools/release/check-dll-imports.sh（`--self-test`）
@@ -75,6 +77,7 @@
 - 提案: 自己試験（または `check_zip`）が本番の例外の表を読み、場所が `pgsql/lib/` の下でない行を落とす。VC の名前を一律に禁じると、本番の pgxs の `VCRUNTIME140.dll` の 3 行と矛盾するので、禁じるのは場所で
 - 処置: fixed D4
 - 判定: ADDRESSED（re-review 1 @02d099e9171bdb206109b7b8a71883b22c1e45e2）
+- 判定: ADDRESSED（re-review 2 @442951fe1b6e235a27f294eaa9325ee1dece9779）
 
 ## R5. Scenario「根の exe が VC ランタイムを読む文字を持てば、今までどおり落ちる」の試験は `ashiato-server.exe` を見ていない。server を検査から外しても自己試験は緑
 - 成果物: tools/release/check-artifacts.sh:649-655（試験）/ :253-257（検査の for）/ specs/distribution/spec.md の同じ Scenario
@@ -85,6 +88,7 @@
 - 提案: 試しを spec のとおり `ashiato-server.exe` に当てる（3 つの exe それぞれに当てるとなお良い）
 - 処置: fixed 3.1
 - 判定: ADDRESSED（re-review 1 @02d099e9171bdb206109b7b8a71883b22c1e45e2）
+- 判定: ADDRESSED（re-review 2 @442951fe1b6e235a27f294eaa9325ee1dece9779）
 
 ## R6. `check-dll-imports.sh --self-test` が落ちると、使い捨ての置き場を消さずに残す
 - 成果物: tools/release/check-dll-imports.sh（`self_test` の `trap 'rm -rf "$work"' RETURN`）
@@ -94,6 +98,7 @@
 - 提案: `self_test` の置き場の後始末を `EXIT` の trap にも置く（`check_zip` の置き場も同じ）
 - 処置: fixed D12 仮
 - 判定: ADDRESSED（re-review 1 @02d099e9171bdb206109b7b8a71883b22c1e45e2）
+- 判定: ADDRESSED（re-review 2 @442951fe1b6e235a27f294eaa9325ee1dece9779）
 
 ## R7. 例外の表の 9 行が理由に書く「2026-12-03 本人の決定」に、本人の答えの逐語の記録が無い
 - 成果物: tools/release/dll-import-exceptions.txt（pgxs の 9 行）/ openspec/changes/ch28-bundle-vcruntime140-1/deep.md Q6 / design.md D4
@@ -134,6 +139,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D1
 - 判定: ADDRESSED（re-review 1 @02d099e9171bdb206109b7b8a71883b22c1e45e2）
+- 判定: ADDRESSED（re-review 2 @442951fe1b6e235a27f294eaa9325ee1dece9779）
 
 ## R9. The D7 check compares the licence list with the zip using `comm` on `printf '%s\n' "$listed"`. When either side is empty, that printf still emits one blank line, and `comm` reports the blank line as a difference. Fix: compare with `grep -v '^$'` on both inputs, or test for an empty side first and print a clear message such as 'files: の行が無い'.
 - 成果物: tools/release/check-artifacts.sh:126
@@ -142,6 +148,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D7
 - 判定: ADDRESSED（re-review 1 @02d099e9171bdb206109b7b8a71883b22c1e45e2）
+- 判定: ADDRESSED（re-review 2 @442951fe1b6e235a27f294eaa9325ee1dece9779）
 
 ## R10. The script runs with `set -o pipefail` and checks objdump with `objdump -i | grep -q pei-x86-64`. `grep -q` exits on the first match, so objdump can be killed by SIGPIPE while still writing. The pipeline then fails and the script stops with 'objdump が Windows の PE を読めない'. Fix: store the output in a variable before grepping, as the check_artifacts change in this same PR already does for unzip.
 - 成果物: tools/release/check-dll-imports.sh:297
@@ -150,6 +157,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D9
 - 判定: ADDRESSED（re-review 1 @02d099e9171bdb206109b7b8a71883b22c1e45e2）
+- 判定: ADDRESSED（re-review 2 @442951fe1b6e235a27f294eaa9325ee1dece9779）
 
 ## R11. The stale-exception loop reads the exceptions file with `IFS=$'\t' read`, which keeps a trailing CR, but the awk lookup uses `tolower($2)` the same way. If the table has CRLF line endings (for example after editing on Windows), the DLL name is stored as `perl540.dll\r`. Every exception row is then reported as stale and the real imports are no longer exempted. Fix: strip `\r` when reading the table, in both the awk lookup and the read loop.
 - 成果物: tools/release/check-dll-imports.sh:342
@@ -158,6 +166,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D4
 - 判定: ADDRESSED（re-review 1 @02d099e9171bdb206109b7b8a71883b22c1e45e2）
+- 判定: ADDRESSED（re-review 2 @442951fe1b6e235a27f294eaa9325ee1dece9779）
 
 ## final review（caec666..ea8945f）
 
@@ -169,6 +178,7 @@
 - kind: technical
 - 提案: 読み込みのループに `line="${line%$'\r'}"` を足し、CRLF の一覧を置く試しを自己試験に足す
 - 処置: fixed D3
+- 判定: ADDRESSED（re-review 2 @442951fe1b6e235a27f294eaa9325ee1dece9779）
 
 ## R13. 3.1 の「壊した zip の試しは、落ちた理由の文言も grep する」が、rustls の見出しを消す試しだけ漏れている
 - 成果物: tools/release/check-artifacts.sh:684-689
@@ -176,6 +186,7 @@
 - kind: technical
 - 提案: `grep -Fq 'rustls の見出しが無い' <<<"$output" || die …` を足す。あわせて、677・681 の試し（PostgreSQL の許諾の見出し・THIRD-PARTY-NOTICES.txt の欠け）は grep を持つが、通したときの die の文言が「rustls の無い依存一覧を通した」で中身と合わないので、それぞれの中身に合わせる
 - 処置: fixed 3.1
+- 判定: ADDRESSED（re-review 2 @442951fe1b6e235a27f294eaa9325ee1dece9779）
 
 ## R14. 読み込みの検査で落ちたときの die の前置きが「読み込む DLL が欠けている」で固定。原因がほかの場合と区別できない
 - 成果物: tools/release/check-artifacts.sh:217
@@ -183,6 +194,7 @@
 - kind: technical
 - 提案: 前置きを「Windows の zip の読み込む DLL の検査で落ちた」のように中立にする
 - 処置: fixed 3.1
+- 判定: ADDRESSED（re-review 2 @442951fe1b6e235a27f294eaa9325ee1dece9779）
 
 ## R15. docs/release.md の直し方は名前で選ぶ 4 通りだけで、名前に依らない落ち方の直し方が無い
 - 成果物: docs/release.md（読み込む DLL の検査が落ちたときの箇条）
@@ -190,6 +202,7 @@
 - kind: technical
 - 提案: 箇条を足す。見えない置き場なら、見える置き場へ写すか、例外にするかを決める（例外は `pgsql/lib/` の下だけ）。PE でない・遅延読み込みなら、そのファイルを調べる
 - 処置: fixed 4.1
+- 判定: ADDRESSED（re-review 2 @442951fe1b6e235a27f294eaa9325ee1dece9779）
 
 ## R16. spec の「`pgsql/bin` と `pgsql/lib` の exe と dll」が、下の階層を含むかが曖昧。実装は直下だけ
 - 成果物: openspec/changes/ch28-bundle-vcruntime140-1/specs/distribution/spec.md:6
@@ -197,6 +210,7 @@
 - kind: technical
 - 提案: 6 行目を「`pgsql/bin` と `pgsql/lib` の直下の exe と dll」にする
 - 処置: fixed D2
+- 判定: ADDRESSED（re-review 2 @442951fe1b6e235a27f294eaa9325ee1dece9779）
 
 ## R17. objdump の Scenario の自己試験が `shows "objdump" "PE"` で、spec の THEN の文言を見ていない
 - 成果物: tools/release/check-dll-imports.sh:164
@@ -204,6 +218,7 @@
 - kind: technical
 - 提案: `shows "objdump が Windows の PE を読めない"` にする
 - 処置: fixed 1.3
+- 判定: ADDRESSED（re-review 2 @442951fe1b6e235a27f294eaa9325ee1dece9779）
 
 ## R18. 偽の objdump の台本が、本物の objdump のパスを引用せずに埋めている
 - 成果物: tools/release/check-dll-imports.sh:161
@@ -211,6 +226,7 @@
 - kind: technical
 - 提案: `%q` で埋める
 - 処置: fixed 1.3
+- 判定: ADDRESSED（re-review 2 @442951fe1b6e235a27f294eaa9325ee1dece9779）
 
 ## R19. `build.sh --self-test-vc-runtime` の欠けた場合の試しが、rc≠0 だけを見て stderr を捨てている
 - 成果物: tools/release/build.sh:424
@@ -218,3 +234,4 @@
 - kind: technical
 - 提案: stderr を受け取り、`vcruntime140_1.dll` を名指しする `die` の文言が出ることを確かめる
 - 処置: fixed 2.1
+- 判定: ADDRESSED（re-review 2 @442951fe1b6e235a27f294eaa9325ee1dece9779）
