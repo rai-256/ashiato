@@ -88,6 +88,7 @@
 - 提案: 台本の `st38_refused` を 2 本足す。1 本は宣言の `withdrawn_at` と `withdrawn_reason` を NULL に戻す UPDATE、もう 1 本は `dismissed_at` を NULL に戻す UPDATE。その前に、外した宣言の行と見送った宣言の行を置く
 - 処置: fixed 8.1
 - 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
+- 判定: ADDRESSED（re-review 2 @0f6fa0fdacaa0ee10d9ca9d4654a75c376024be0）
 
 ## R3. 種類の行（`core.data_kind`）は 17 行とも利用者識別子が NULL。spec の「種類の行に利用者識別子を持たせる」と食い違う
 - 成果物: `migrations/202612031200_satellite_kinds.sql:11,15-33` / `crates/server/src/st38_pending_tests.rs:376-384`
@@ -102,6 +103,7 @@
   - 「本体の種類は利用者に属さない（利用者を持つのは衛星が作る種類から）」と spec と design を直す
 - 処置: fixed D23 仮
 - 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
+- 判定: ADDRESSED（re-review 2 @0f6fa0fdacaa0ee10d9ca9d4654a75c376024be0）
 
 ## R4. マイアクティビティの製品名の一覧（Q5・D3）が試験で固定されておらず、2 か所の一覧のずれも見ていない
 - 成果物: `crates/server/src/archive/worker.rs:1120`（`SEARCH_WATCH_PRODUCTS`）/ `migrations/202612031200_satellite_kinds.sql:107`（`IN ('YouTube', '検索', 'Search', 'Google 検索', 'Chrome')`）/ `st38_myactivity_tests.rs:58-63` / `st38_registry_tests.rs:345-346`
@@ -117,6 +119,7 @@
   - `SEARCH_WATCH_PRODUCTS` と移行の SQL の `IN (…)` を突き合わせる試験を 1 本置く
 - 処置: fixed 2.1
 - 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
+- 判定: ADDRESSED（re-review 2 @0f6fa0fdacaa0ee10d9ca9d4654a75c376024be0）
 
 ## R5. 「パスワードを HTTP ヘッダーに出さない」は、どの試験も応答の見出しを見ていない
 - 成果物: `crates/server/src/st38_reassign_tests.rs:332-379` / `st38_approve_tests.rs` / `st38_issue_tests.rs`
@@ -247,3 +250,4 @@
 - 根拠: migrations/202612031200_satellite_kinds.sql:11（re-review 1 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed 8.1
+- 判定: ADDRESSED（re-review 2 @0f6fa0fdacaa0ee10d9ca9d4654a75c376024be0）
