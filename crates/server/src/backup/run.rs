@@ -243,6 +243,13 @@ impl BackupConfig {
             None => None,
         };
         let copies = crate::archive::config::from_values(values)?.copy_dir;
+        #[cfg(ashiato_test_build)]
+        let space = match get("ASHIATO_SERVER_TEST_BACKUP_SPACE") {
+            Some(value) => fixed_space(&value)?,
+            None => Arc::new(measure_drive) as SpaceProbe,
+        };
+        #[cfg(not(ashiato_test_build))]
+        let space: SpaceProbe = Arc::new(measure_drive);
         Ok(Self {
             channel,
             sets_dir,
@@ -256,7 +263,7 @@ impl BackupConfig {
             pg_verifybackup: tool("PG_VERIFYBACKUP", "pg_verifybackup"),
             media_dir,
             archive_copy_dir: Some(copies).filter(|dir| !dir.as_os_str().is_empty()),
-            space: Arc::new(measure_drive),
+            space,
             tool_limit: TOOL_LIMIT,
             stop: crate::service::stop_signal(),
             sizes: super::status::SizeCache::default(),
@@ -1696,6 +1703,24 @@ fn kill(child: &mut std::process::Child) {
 /// 止まる呼び出しを別のスレッドで走らせる。走り切れなければ `None`。
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     tokio::task::spawn_blocking(work).await.ok()
+}
+
+/// 試験の差し込み `ASHIATO_SERVER_TEST_BACKUP_SPACE=<大きさ>:<空き>`（バイト）: 置き場のドライブを測らず、
+/// この大きさと空きとみなす。CI の runner の C: の空きは余白（D22（仮））に足りないことがあるので、
+/// 既定の置き場に取らせる Windows の確かめだけが使う。読めない値は設定の誤りにして起動を止める
+/// （黙って実測に戻ると、空きの失敗の待ちで同じ形に落ちる）。
+#[cfg(ashiato_test_build)]
+fn fixed_space(value: &str) -> anyhow::Result<SpaceProbe> {
+    let parsed = value
+        .split_once(':')
+        .and_then(|(total, free)| Some((total.parse().ok()?, free.parse().ok()?)));
+    let Some((total, free)) = parsed else {
+        anyhow::bail!(
+            "ASHIATO_SERVER_TEST_BACKUP_SPACE は <大きさ>:<空き>（バイト）で指定する: {value}"
+        );
+    };
+    let fixed = DriveSpace { total, free };
+    Ok(Arc::new(move |_: &Path| Some(fixed)))
 }
 
 #[cfg(ashiato_test_build)]

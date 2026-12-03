@@ -3045,6 +3045,38 @@ mod sched {
         assert_eq!(folder_count(&site), 1);
     }
 
+    // ST30 Task 10: Windows の実地の確かめ（backup-install.sh）が、runner の C: の空きに依らずに既定の置き場へ取らせる差し込み
+    #[tokio::test]
+    async fn st30_sched_test_hook_fixes_the_drive_space() {
+        let site = Site::new().await;
+        let mut settings: BTreeMap<String, String> = site.settings();
+        settings.insert(
+            "ASHIATO_SERVER_TEST_BACKUP_SPACE".to_owned(),
+            "214748364800:107374182400".to_owned(),
+        );
+        let config = BackupConfig::from_values(Channel::Official, &settings).unwrap();
+        assert_eq!(
+            (config.space)(std::path::Path::new("/nowhere")),
+            Some(DriveSpace {
+                total: 214_748_364_800,
+                free: 107_374_182_400,
+            })
+        );
+
+        // 読めない値は黙って実測に戻さず、設定の誤りにする
+        for bad in ["100", "a:1", "1:", "1:2:3"] {
+            settings.insert(
+                "ASHIATO_SERVER_TEST_BACKUP_SPACE".to_owned(),
+                bad.to_owned(),
+            );
+            let err = BackupConfig::from_values(Channel::Official, &settings).unwrap_err();
+            assert!(
+                err.to_string().contains("ASHIATO_SERVER_TEST_BACKUP_SPACE"),
+                "{bad}: {err}"
+            );
+        }
+    }
+
     // Scenario: 3 日逃しても、取り直しは 1 回
     #[tokio::test]
     async fn st30_sched_three_missed_days_are_retaken_once() {

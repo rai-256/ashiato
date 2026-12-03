@@ -194,7 +194,7 @@ DB の表に持つと、DB を戻したときに記録も戻り（後の組を�
 手元と Linux の CI に `pg_basebackup` は無く、共有の試験の DB（`docker compose` の `db`）で `summarize_wal` を入れると他の試験の DB に効く。新しい台本 `tools/backup-roundtrip.sh` が、使い捨ての `postgres:17` のコンテナを空いた番号で起こし（`summarize_wal = on`・`ashiato_backup`）、
 サーバの実行ファイルの `PG_BASEBACKUP` などに、コンテナの中の道具を同じ場所に組の置き場を据えて呼ぶ包み（`tools/pg_dump-docker.sh` と同じ形の `tools/pg_backup-docker.sh`）を渡し、試験の組み立ての `ashiato-server backup run` で組を取って組み直し、行の数と原本の指紋を比べる。
 Windows の本物（同梱の道具・ProgramData の権限・サービスのアカウント）は、新しい台本 `tools/release/backup-install.sh` を CI の job `install-windows` で回す（ST58 の `update-apply-install.sh` と同じ形。`--self-test` は偽の道具で確かめの論理だけを試す）。
-- サービスのサーバに予定を待たずに取らせる差し込みは、試験の組み立ての `ASHIATO_SERVER_TEST_BACKUP_NOW`（組がまだ無いときだけ、取る時刻の前と起動の後の待ちを飛ばす）。サービスの環境（登録簿）に置く
+- サービスのサーバに予定を待たずに取らせる差し込みは、試験の組み立ての `ASHIATO_SERVER_TEST_BACKUP_NOW`（組がまだ無いときだけ、取る時刻の前と起動の後の待ちを飛ばす）。サービスの環境（登録簿）に置く。既定の置き場（C:）に取らせる回だけ、`ASHIATO_SERVER_TEST_BACKUP_SPACE=<大きさ>:<空き>` で置き場のドライブを測らずにその値とみなす（CI の runner の C: の空きが余白に足りず、毎回 `no_space` で落ちた。2026-12-03 の merge gate）。空きの守りは単体の試験が見て、VHD の置き場に取らせる回は実際に測る
 - 更新の試験の「前の版」の zip は同じ commit から版番号だけを替えて組むので ST30 の整えを含む。ST30 より前の形は、入れた後に要約の塊・`ashiato_backup`・設定の合言葉・組の置き場を外して作り、外れたことを読んでから更新する
 - 反転条件: Linux の CI で docker の中の docker が使えないと分かったら、組み直しの試験を `install-windows` の job だけに置く
 

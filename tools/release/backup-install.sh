@@ -685,12 +685,23 @@ wait_for_a_set() {
   deadline=$((SECONDS + 600))
   until TAKEN="$(LC_ALL=C comm -13 <(printf '%s\n' "$before") <(set_manifests "$sets") | head -n 1)" && [[ -n "$TAKEN" ]]; do
     [[ "$SECONDS" -lt "$deadline" ]] ||
-      die_seen 'サービスのサーバが 10 分で組を取らない' "$(cat "$STATE/backups/status.json" 2>/dev/null || true)"
+      die_seen 'サービスのサーバが 10 分で組を取らない' \
+        "$(cat "$STATE/backups/status.json" 2>/dev/null || true; echo; df -B1 "$sets" 2>&1 || true)"
     sleep 5
   done
 }
-take_a_set() { # 組の置き場 増える前の目録
-  reg.exe add "$SERVICE_ENVIRONMENT_KEY" /v Environment /t REG_MULTI_SZ /d ASHIATO_SERVER_TEST_BACKUP_NOW=1 /f >/dev/null ||
+# サーバのサービスの環境（REG_MULTI_SZ。reg.exe の既定の区切り \0 で値を並べる）。
+# $1 = 置き場のドライブの大きさと空きを差し込む値（<大きさ>:<空き>。空なら実際のドライブを測る）
+service_test_environment() {
+  printf '%s' 'ASHIATO_SERVER_TEST_BACKUP_NOW=1'
+  [[ -z "${1:-}" ]] || printf '\\0ASHIATO_SERVER_TEST_BACKUP_SPACE=%s' "$1"
+}
+# CI の runner の C: は空きが余白（ドライブの 10 % と 20 GB の大きい方。D22（仮））に足りないことがある。
+# 既定の置き場（C:）に取らせる回だけ、200 GiB のドライブに 100 GiB 空いているとみなす。
+# 空きの守りそのものは単体の試験（st30_keep_・st30_place_）が見て、VHD の置き場に取らせる回は実際に測る
+ROOMY_DRIVE='214748364800:107374182400'
+take_a_set() { # 組の置き場 増える前の目録 [ドライブの大きさと空き]
+  reg.exe add "$SERVICE_ENVIRONMENT_KEY" /v Environment /t REG_MULTI_SZ /d "$(service_test_environment "${3:-}")" /f >/dev/null ||
     die 'サーバのサービスの環境に差し込みを置けない'
   stop_service ashiato-server
   start_service ashiato-server
@@ -703,7 +714,7 @@ check_service_takes_a_set() {
   local manifest set_dir restored me
   # 差し込みは組がまだ無いときに取る。予定の仕事が先に取っていれば、その組を見る
   manifest="$(taken_set)"
-  take_a_set "$SETS" ''
+  take_a_set "$SETS" '' "$ROOMY_DRIVE"
   manifest="${manifest:-$TAKEN}"
   set_dir="${manifest%/manifest.json}"
 
@@ -1145,6 +1156,11 @@ self_test() {
   assert_equal "$(vhd_create_script 'C:\t\a.vhdx' ntfs 1024 R | tr -d '\r')" \
     $'create vdisk file="C:\\t\\a.vhdx" maximum=1024 type=expandable\nselect vdisk file="C:\\t\\a.vhdx"\nattach vdisk\ncreate partition primary\nformat fs=ntfs quick label=ashiato\nassign letter=R' 'VHD を作る台本'
   assert_equal "$(vhd_detach_script 'C:\t\a.vhdx' | tr -d '\r')" $'select vdisk file="C:\\t\\a.vhdx"\ndetach vdisk' 'VHD を外す台本'
+  assert_equal "$(service_test_environment '')" 'ASHIATO_SERVER_TEST_BACKUP_NOW=1' '実測の回のサービスの環境'
+  assert_equal "$(service_test_environment 2:1)" 'ASHIATO_SERVER_TEST_BACKUP_NOW=1\0ASHIATO_SERVER_TEST_BACKUP_SPACE=2:1' '空きを差し込む回のサービスの環境'
+  # 空きを差し込むのは既定の置き場（C:）に取らせる回だけ。VHD の置き場に取らせる回は実際に測る
+  assert_equal "$(grep -c '^ *take_a_set .*"\$ROOMY_DRIVE"$' "${BASH_SOURCE[0]}")" 1 '空きを差し込む回の数'
+  assert_equal "$(grep -c '^ *take_a_set "\$SETS" .*"\$ROOMY_DRIVE"$' "${BASH_SOURCE[0]}")" 1 '空きを差し込むのは既定の置き場'
 
   # 組の指紋は、印のファイルを除いた名前と中身で決まる
   local fingerprint
