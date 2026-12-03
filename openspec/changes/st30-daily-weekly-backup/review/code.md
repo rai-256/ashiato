@@ -573,3 +573,74 @@ HEAD `10ae3f74b`。作業ツリーの `git status --porcelain` と `git diff` �
 - 提案: 記録が無い・壊れている回で、読める置き場に組があるか置き場を選んでいるなら、その回を完全にし、`extend_floor` をその組の番号にする（番号は読める組の最大より大きくする）。代償は記録を失ったときに置き場ごとに完全が 1 回増えること。上の 2 つの形を試験にする。openspec/changes/st30-daily-weekly-backup/specs/data-durability/spec.md:10 の「完全で取る」条件には、記録を失った回が無い（Scenario にこれと逆を決めるものは見つからない）ので、直すなら spec の文と合わせる必要があるかを settle が決める
 - 処置: fixed D46
 - 判定: ADDRESSED（re-review 5 @37fe2edf1aa9b7b96d8b0b2a7ba165521db9460e）
+
+# code-verify 3 回目 — st30-daily-weekly-backup（2026-12-03。Task 15・16（Q14・Q15 の答え）の後）
+
+HEAD `2496bb2e3`。作業ツリーの `git status --porcelain` と `git diff` は始めと終わりで同じ（どちらも空。途中で `check-artifacts.sh --self-test` が自分で `lib.rs` に足す `// self-test dirty` は、台本の終わりに消えたことを確かめた）。
+壊す試しは全部 `$TMPDIR/cv3/mut`（rsync の複製・別の target・`ASHIATO_DB_PORT=55530`）で行い、本体のコードには触れていない。R1〜R43 と処置は書き換えていない。
+
+## 申告と実測（3 回目）
+
+申告: 16/16 Task が `[x]`。検証コマンドは tasks.md の `検証:` の行から字面のまま抜き出して全部走らせた（45 個。同じ字面は 1 回だけで、31 個）。
+
+| Task | 検証コマンド（要点） | 申告 | 実測 |
+|---|---|---|---|
+| 1.1 | `st30_plan_`・≥ 30 | rc=0 | rc=0 一致 |
+| 2.1 | `st30_media_`・≥ 8 | rc=0 | rc=0 一致 |
+| 3.1 | `st30_run_`・≥ 10 / `check-artifacts.sh --self-test` | rc=0 | rc=0 / rc=0（808 秒）一致 |
+| 4.1 | `st30_keep_`・≥ 16 / `check-licenses.sh` / `check-vulns.sh` | rc=0 | rc=0 / rc=0 / **rc=1（2 回とも）不一致**（R44） |
+| 5.1 | `st30_sched_`・≥ 15 / `purge_compaction`・≥ 1 / `check-scheduled-clock.sh` | rc=0 | rc=0 / rc=0 / rc=0 一致 |
+| 6.1 | `st30_status_`・≥ 6 / openapi / log-private | rc=0 | rc=0 / rc=0 / rc=0 一致 |
+| 7.1 | `check-st30-handoff.sh` / grep の束 | rc=0 | rc=0 / rc=0 一致 |
+| 8.1 | `backup-roundtrip.sh` / `--list` ≥ 9 | rc=0 | rc=0（120 秒。本物の `postgres:17`）/ rc=0 一致 |
+| 9.1 | `st30_setup_`・≥ 10 / Windows 向け clippy / self-test | rc=0 | rc=0 / rc=0 / （3.1 と同じ字面）一致 |
+| 10.1 | `backup-install.sh --self-test` / ng-observations | rc=0 | rc=0 / rc=0 一致 |
+| 11.1 | `st30_place_`・≥ 25 / openapi / log-private | rc=0 | rc=0 一致 |
+| 12.1 | `st30_backupdir_`・≥ 12 / clippy / self-test / grep / scenarios | rc=0 | 全部 rc=0（`scenarios: OK`）一致 |
+| 13.1 | `st30_ahead_`・≥ 21 / `st30_`・≥ 199 / openapi / log-private / scenarios | rc=0 | 全部 rc=0 一致 |
+| 14.1 | `check-st30-handoff.sh` / `--self-test` の `OK: 6/6` | rc=0 | rc=0 / rc=0 一致 |
+| 15.1 | `st30_ahead_`・≥ 37 / `st30_`・≥ 248 / openapi | rc=0 | rc=0（37 本）/ rc=0（248 本、`247 passed`＋1、44.9 秒）/ rc=0 一致 |
+| 16.1 | `st30_setup_`・≥ 15 / clippy / self-test / ng-observations / scenarios | rc=0 | rc=0（16 本）/ 他は同じ字面で rc=0 一致。CI `install-windows` は未実行（下の手 5） |
+
+`cargo test --test <名前>` の形は無い。`st30_` 全体は 13.1 と 15.1 で 2 回走り、2 回とも通った（R18 の揺れは今回は出ていない。繰り返しは 2 回だけ）。
+
+## 手ごとの結果（3 回目）
+
+- **手 1**: Task 15 の試験に直に書いた日付を Python の `datetime` で計算し直した。`st30_ahead_plan_another_jump_counts_as_one_day`（12-10 から、12-11→2027-01-20 の 40 日のうち 39 日ずらす）= 2027-01-18、`…recount_counts_a_jump_between_jumps_as_one_day` = 2027-01-19、`…ten_jumps_in_a_row_advance_the_count_one_day_each`（3 日の飛びを 10 回、1 回 2 日ずつずれる）= 12-10＋20 日 = 2026-12-30。3 つとも試験の期待値と一致した。実装の出力を写した値ではない。Task 15 で変わったもう 1 つの期待値（st30_tests.rs の place の `plus(jumped, 10 + 39)`）は再計算していない
+- **手 2**: `backup-install.sh` の新しい守り `assert_ansi_code_page_not_utf8`（コード頁 65001 で落ちる）の頭に `return 0` を足すと、`--self-test` は `NG: 壊れた入力で通った: assert_ansi_code_page_not_utf8` で rc=1（守りは自己試験で固定されている）。`check-artifacts.sh` の `ASHIATO_SETUP_TEST_` の検査は壊していない（`test_hook!` は `cfg(ashiato_test_build)` の中で、配る組み立てに文字列が入らない形だけを読んだ）
+- **手 3**: `check_scenarios.py` は `scenarios: OK`。Task 15 の Scenario 2 本（st30_tests.rs:2384・:2398）を読み、主張（29 回目まで残る・30 回目で消える）を `assert_present` / `assert_absent` で観測していると見た。Task 16 の Scenario は `backup-install.sh` だけにあり、spec の THEN の「表せない理由」を見る行が無い（R46）
+- **手 4**: Q14（1 日と数える）は両側で固定されている。複製で `KEPT_JUMP_SPAN` を 2 日にすると `st30_ahead_plan_` の 3 本と、29 回目の Scenario の試験が落ちた（30 回目の試験は通る）。0 日にすると同じ純粋な関数の 3 本と、30 回目の Scenario の試験が落ちた（29 回目の試験は通る）。Q15（警告を出して続ける）は固定されていない（R45）
+- **手 5**: 名指しされた試験とコマンドは全部実在し、本数は下限以上（`st30_ahead_` 37・`st30_` 248・`st30_setup_` 16）。食い違いは 4.1 の R44。ほかに 2 つ:
+  - 15.1 の本文は「直す前に、2 日の数え方で 29 回目の試験が落ちることを `scripts/verify-run 15.1 --focused` で記録する」と求めるが、evidence.jsonl と verify-attempts.jsonl の 15.1 は PASS だけで、`--focused` の FAIL の記録は無い（Task 15 の review F2 と同じ）。落ちることは上の手 4 で、2 日の変異を走らせて確かめたので、R にはしない
+  - 16.1 の「終わりの条件（CI 待ち）」は満たされていない。PR #392 は draft で、head は `a03d6f02c`（今の HEAD `2496bb2e3` は push されていない）。`statusCheckRollup` は空で、`install-windows` はまだ一度も走っていない。R5 の処置（merge gate が見る）のとおりなので、新しい R にはしない
+- **手 6**: Q15 の飛ばす判定を、更新（main.rs:1921）と走らせ直し・入れ直し（main.rs:2947 の `!init_database`）の両方が通ることを読んだ。更新は人が `ashiato-setup.exe` を走らせる形と読める（docs/install.md:36-48 の更新係は `update-check` の確かめで、インストーラを走らせる呼び出しを crates の中に見つけていない。走らせてはいない）。警告は stderr に出て、`run_setup` は `2>&1` で拾う。準備を飛ばした PC では、`ashiato_backup` も合言葉も無いので毎日の回が DB の写しで失敗し、`status.json` の `last_failure` に `db_copy_failed` が残ると読める（run.rs:1509-1522 は合言葉が無ければ `PGPASSWORD` を置かずに `--no-password` で呼ぶ。`db_copy_failed` を見る既存の試験 `st30_run_failed_copy_is_recorded_and_the_set_is_not_counted` は偽の道具を失敗させる形で、役割の無い DB では走らせていない）。その失敗が名前を表せないためだと示す道は無い。失敗を見せる道は R6 で ST32 に申し送ってあり、選んだ案の代償（uncaptured）は Q15 に書いてあるので、R にはしない。Q14 の代償（1 日に何度も飛ぶと早く消える）は design D52 に書いてある
+- **手 7: 該当なし**（確かめた範囲: `plan_fix.py pending` は `[]`、`plan_fix.py check` は `[OK]` で rc=0。`correction-review.md` には触れていない）
+
+## R44. 4.1 の検証 `tools/check-vulns.sh` が rc=1 になる。web の npm の依存 2 つに新しい勧告が出ている（main でも同じく落ちる）
+- 成果物: tasks.md 4.1 / web/package-lock.json / tools/check-vulns.sh / .github/workflows/ci.yml:123
+- 根拠: 本体の HEAD で 2 回走らせて、2 回とも rc=1。出力は `npm cross-spawn 7.0.6 GHSA-ghv9-86vm-4v8m … severity=9.2` と `npm minimatch 10.2.6 GHSA-c859-jr93-m5j4 … severity=5.4` の 2 行。この枝は `web/package-lock.json` と `osv-scanner.toml` を変えていない（`git diff --quiet origin/main HEAD -- …` rc=0）。`git clone --local` で origin/main（`caec66689`）を取り出して同じ台本を走らせても、同じ 2 行で rc=1。CI の job（ci.yml:123 `tools/check-vulns.sh --base "$BASE_SHA"`）も、PR の head を push すれば落ちると読める（CI では走らせていない）。4.1 の最後の証跡（evidence.jsonl 2026-11-29T07:14:55Z）と 2 回目の code-verify（11-30）では rc=0 だったので、その後に出た勧告と読める
+  持ち主: cross-spawn は CH27（`gh pr list --search cross-spawn` で PR #398 `feat/ch27-cross-spawn-upgrade` が OPEN。変えるのは `web/package-lock.json` だけ。issue #393）。minimatch は issue #399（OPEN）だけで、どの change も持っていない —— CH27 の review/code.md R3（PR #398 の差分）は「minimatch は依頼の範囲外。扱う issue か change があるかを確かめ、無ければ起こす」と書き、CH27 の 1.2 の証跡も minimatch の 1 行で rc=1 のまま。`docs/changes/` に minimatch・GHSA-c859 を含むファイルは無い（grep 0 件）
+- kind: defer
+- 提案: ST30 の差分の外で、全部の枝に効く。cross-spawn は CH27 の merge を取り込む。minimatch は AGENTS.md の「依存の脆弱性」のとおり互換の範囲で上げるか例外の表に書く change を、issue #399 から立てる（`hx change`）。両方が main に入るまで、この枝の merge gate は CI のこの job で止まる
+
+## R45. 本人の Q15（名前を表せないときは警告を出して続け、前の版へ戻さない）を、手元の試験は何も固定していない。飛ばす枝を「失敗にして戻す」にも「止まらずに段へ進む」にも変えて、走らせた 16.1 の検証（`st30_setup_`・clippy・`--self-test`）は通る
+- 成果物: crates/installer/src/main.rs:832-839（`configure_backup_database` の `Skip` の枝）/ crates/installer/src/backup_setup.rs:139・:158 / tools/release/backup-install.sh:588-619 / tasks.md 16.1
+- 根拠: 複製で main.rs:837 の `return Ok(());` を 2 通りに壊した。
+  - `return Err(notice);`（警告の後、更新を失敗にして前の版へ戻す = Q15 で本人が選ばなかった案）: `cargo test -p ashiato-setup` は `174 passed`・`25 passed`・0 failed、`st30_setup_` は 16 passed、`cargo clippy -p ashiato-setup --all-targets --target x86_64-pc-windows-gnu -- -D warnings` rc=0、`backup-install.sh --self-test` rc=0
+  - `Vec::new()`（警告だけ出して、空の対応表で段の列へ進む = 一時の接続の規則・DB の設定・役割・`server.json` に触る）: `cargo test -p ashiato-setup` は同じく全部通り、clippy も rc=0
+  どちらも元に戻し、本体と同じであることを `cmp` で確かめた。16.1 の検証のうち `check-ng-observations.sh` と `check_scenarios.py` は、壊した状態では走らせていない（どちらも Rust のコードを読まない台本の形と印の検査）。
+  試験 `st30_setup_unrepresentable_account_plans_skip_and_warns` が見るのは、純粋な関数 `preparation` が `Err` から `Skip(警告)` を返すことだけ。`…skip_decision_lives_in_one_place…` は `main.rs` の字面の数（`preparation(` が 1・`configure_backup_database(` が 3）を数えるので、枝の中身を変えても落ちない。16.1 の本文は試験に「名前を表せないと分かった時点で、…に触る命令を 1 つも組まないこと」を求めるが、それを見ていた `Preparation::steps` は ddb5d0364 で「本番が呼ばない」として消え（Task 16 の review F1）、主張が「Skip と警告の文」に狭まった。
+  この決定を守るのは、`backup-install.sh` の Windows の Scenario（:588-619）だけで、`install-windows` はまだ一度も走っていない（PR #392 は draft・checks なし。上の手 5）
+- kind: technical
+- 提案: 枝を純粋な関数に寄せる（例: `preparation` が `Skip` のとき `configure_backup_database` が返す値と、組む段の列を返す関数を本番が使い、試験で「`Ok(())` を返し、段は 0」を見る）。寄せないなら、16.1 の試験の文を「担保は `install-windows` の Scenario」と書き直し、merge gate でその記録を見る
+
+## R46. Windows の Scenario「利用者名を表せない管理者で…続ける」は、spec の THEN の「表せない理由」を見ていない。警告の後半の文しか照らさない
+- 成果物: tools/release/backup-install.sh:604 / openspec/changes/st30-daily-weekly-backup/specs/distribution/spec.md:76 / crates/installer/src/backup_setup.rs:103-107
+- 根拠: spec:76 の THEN は「出力に表せない理由と『この PC のバックアップは取れません』の警告があり」。`check_update_unrepresentable`（:588-619）で出力を照らすのは :604 の `assert_contains … 'この PC のバックアップは取れません'` の 1 行だけで、関数の中を `grep -n '表せない\|理由'` で探すと当たるのは見出しと `must_setup` の説明の語だけ。警告の文（backup_setup.rs:103-107）は理由を括弧の中に埋めるので、理由が空でも、別の理由（例: 名前と関係の無い失敗）でもこの行は通る。Windows では走らせていない（読んだだけ。`--self-test` はこの関数を通らない）
+- kind: technical
+- 提案: 更新の出力に、差し込んだ名前と `で表せない`（`console::repair_ident_bytes` の文の形）があることも `assert_contains` で見る
+
+## code-verify の結論
+- 結論: 申告と実測が一致しない（3 件。R44〜R46）。検証コマンドは 4.1 の `check-vulns.sh`（rc=1。main でも同じ）の他は全部 rc=0 で、本数も下限以上。Q14 の「1 日と数える」は両側（2 日・0 日）で試験が落ち、固定されている。Q15 の「続ける」は手元の試験では固定されておらず（R45）、守るのはまだ走っていない `install-windows` だけ
+- 確かめた範囲: 16 Task の検証コマンド 31 個を字面のまま（本物の `postgres:17` の往復・`check-artifacts --self-test`・Windows 向け clippy・依存の検査を含む）。`check-vulns.sh` は origin/main の clone でも走らせた。Task 15 の期待値 3 つを Python で再計算。複製で `KEPT_JUMP_SPAN` を 2 日・0 日、Q15 の枝を 2 通り、`assert_ansi_code_page_not_utf8` を 1 通り壊して走らせた。Task 15 の Scenario 2 本と Task 16 の Windows の Scenario を読んだ。更新と走らせ直し・入れ直しの道が飛ばす判定を通ることを読んだ。`plan_fix.py pending` / `check`
+- 見ていない範囲: Windows の本物（`install-windows` は一度も走っていない。絵文字の名前が Git Bash の `env` を通ってインストーラへ壊れずに届くか・ランナーの ANSI のコード頁が 65001 でないか・ACL・サービス・exFAT・同梱の `pg_*.exe`）。PR の CI（head が push されていない）。`st30_` の繰り返しは 2 回だけ（R18 の揺れの再発は見ていない）。Task 1〜14 の変異は 1・2 回目のものを信じ、今回やり直していない。2 回目（`10ae3f74b`）の後の R15〜R43 の直しと、そこで足された試験（213→248 本）も、この席では壊しておらず、re-review・final review の判定に依っている。`check-artifacts.sh` の `ASHIATO_SETUP_TEST_` の検査を壊す試し。本物の `pg_basebackup` の `db/` の中身。外付けの抜き差しの実機
