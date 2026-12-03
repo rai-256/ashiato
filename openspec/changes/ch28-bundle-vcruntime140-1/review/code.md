@@ -60,6 +60,7 @@
 - 処置: fixed D2
 - 判定: ADDRESSED（re-review 1 @02d099e9171bdb206109b7b8a71883b22c1e45e2）
 - 判定: ADDRESSED（re-review 2 @442951fe1b6e235a27f294eaa9325ee1dece9779）
+- 判定: ADDRESSED（re-review 3 @1e106cb52c360928be91ef0873ad5f32e24a3015）
 
 ## R3. PE でないファイル（ELF）を `.exe`・`.dll` の名前で置くと、「読み込みの表を持たない PE」として通る
 - 成果物: tools/release/check-dll-imports.sh（`objdump -p` の rc だけで「PE として読める」とみなす所）
@@ -69,6 +70,7 @@
 - 処置: fixed D2
 - 判定: ADDRESSED（re-review 1 @02d099e9171bdb206109b7b8a71883b22c1e45e2）
 - 判定: ADDRESSED（re-review 2 @442951fe1b6e235a27f294eaa9325ee1dece9779）
+- 判定: ADDRESSED（re-review 3 @1e106cb52c360928be91ef0873ad5f32e24a3015）
 
 ## R4. 例外の表に VC ランタイムの組を 1 行足すと、今回の欠けそのものが黙って通る。それを止める検査が無い
 - 成果物: tools/release/dll-import-exceptions.txt / tools/release/check-dll-imports.sh（`--self-test`）
@@ -78,6 +80,7 @@
 - 処置: fixed D4
 - 判定: ADDRESSED（re-review 1 @02d099e9171bdb206109b7b8a71883b22c1e45e2）
 - 判定: ADDRESSED（re-review 2 @442951fe1b6e235a27f294eaa9325ee1dece9779）
+- 判定: ADDRESSED（re-review 3 @1e106cb52c360928be91ef0873ad5f32e24a3015）
 
 ## R5. Scenario「根の exe が VC ランタイムを読む文字を持てば、今までどおり落ちる」の試験は `ashiato-server.exe` を見ていない。server を検査から外しても自己試験は緑
 - 成果物: tools/release/check-artifacts.sh:649-655（試験）/ :253-257（検査の for）/ specs/distribution/spec.md の同じ Scenario
@@ -99,6 +102,7 @@
 - 処置: fixed D12 仮
 - 判定: ADDRESSED（re-review 1 @02d099e9171bdb206109b7b8a71883b22c1e45e2）
 - 判定: ADDRESSED（re-review 2 @442951fe1b6e235a27f294eaa9325ee1dece9779）
+- 判定: ADDRESSED（re-review 3 @1e106cb52c360928be91ef0873ad5f32e24a3015）
 
 ## R7. 例外の表の 9 行が理由に書く「2026-12-03 本人の決定」に、本人の答えの逐語の記録が無い
 - 成果物: tools/release/dll-import-exceptions.txt（pgxs の 9 行）/ openspec/changes/ch28-bundle-vcruntime140-1/deep.md Q6 / design.md D4
@@ -158,6 +162,7 @@
 - 処置: fixed D9
 - 判定: ADDRESSED（re-review 1 @02d099e9171bdb206109b7b8a71883b22c1e45e2）
 - 判定: ADDRESSED（re-review 2 @442951fe1b6e235a27f294eaa9325ee1dece9779）
+- 判定: ADDRESSED（re-review 3 @1e106cb52c360928be91ef0873ad5f32e24a3015）
 
 ## R11. The stale-exception loop reads the exceptions file with `IFS=$'\t' read`, which keeps a trailing CR, but the awk lookup uses `tolower($2)` the same way. If the table has CRLF line endings (for example after editing on Windows), the DLL name is stored as `perl540.dll\r`. Every exception row is then reported as stale and the real imports are no longer exempted. Fix: strip `\r` when reading the table, in both the awk lookup and the read loop.
 - 成果物: tools/release/check-dll-imports.sh:342
@@ -167,6 +172,7 @@
 - 処置: fixed D4
 - 判定: ADDRESSED（re-review 1 @02d099e9171bdb206109b7b8a71883b22c1e45e2）
 - 判定: ADDRESSED（re-review 2 @442951fe1b6e235a27f294eaa9325ee1dece9779）
+- 判定: ADDRESSED（re-review 3 @1e106cb52c360928be91ef0873ad5f32e24a3015）
 
 ## final review（caec666..ea8945f）
 
@@ -179,6 +185,7 @@
 - 提案: 読み込みのループに `line="${line%$'\r'}"` を足し、CRLF の一覧を置く試しを自己試験に足す
 - 処置: fixed D3
 - 判定: ADDRESSED（re-review 2 @442951fe1b6e235a27f294eaa9325ee1dece9779）
+- 判定: ADDRESSED（re-review 3 @1e106cb52c360928be91ef0873ad5f32e24a3015）
 
 ## R13. 3.1 の「壊した zip の試しは、落ちた理由の文言も grep する」が、rustls の見出しを消す試しだけ漏れている
 - 成果物: tools/release/check-artifacts.sh:684-689
@@ -203,6 +210,7 @@
 - 提案: 箇条を足す。見えない置き場なら、見える置き場へ写すか、例外にするかを決める（例外は `pgsql/lib/` の下だけ）。PE でない・遅延読み込みなら、そのファイルを調べる
 - 処置: fixed 4.1
 - 判定: ADDRESSED（re-review 2 @442951fe1b6e235a27f294eaa9325ee1dece9779）
+- 判定: ADDRESSED（re-review 3 @1e106cb52c360928be91ef0873ad5f32e24a3015）
 
 ## R16. spec の「`pgsql/bin` と `pgsql/lib` の exe と dll」が、下の階層を含むかが曖昧。実装は直下だけ
 - 成果物: openspec/changes/ch28-bundle-vcruntime140-1/specs/distribution/spec.md:6
@@ -219,6 +227,7 @@
 - 提案: `shows "objdump が Windows の PE を読めない"` にする
 - 処置: fixed 1.3
 - 判定: ADDRESSED（re-review 2 @442951fe1b6e235a27f294eaa9325ee1dece9779）
+- 判定: ADDRESSED（re-review 3 @1e106cb52c360928be91ef0873ad5f32e24a3015）
 
 ## R18. 偽の objdump の台本が、本物の objdump のパスを引用せずに埋めている
 - 成果物: tools/release/check-dll-imports.sh:161
@@ -227,6 +236,7 @@
 - 提案: `%q` で埋める
 - 処置: fixed 1.3
 - 判定: ADDRESSED（re-review 2 @442951fe1b6e235a27f294eaa9325ee1dece9779）
+- 判定: ADDRESSED（re-review 3 @1e106cb52c360928be91ef0873ad5f32e24a3015）
 
 ## R19. `build.sh --self-test-vc-runtime` の欠けた場合の試しが、rc≠0 だけを見て stderr を捨てている
 - 成果物: tools/release/build.sh:424
@@ -246,6 +256,7 @@
 - kind: technical
 - 提案: design.md:35（と :37 の「外」）と visible_dir の注釈に「直下」を足す
 - 処置: fixed D2
+- 判定: ADDRESSED（re-review 3 @1e106cb52c360928be91ef0873ad5f32e24a3015）
 
 ## R21. docs/release.md の「例外の表の行は pgsql/lib の下に限る」の直し方が、Windows の一覧へ無条件に逃がすことを許す
 - 成果物: docs/release.md:55
@@ -253,6 +264,7 @@
 - kind: technical
 - 提案: 「Windows に入っている DLL のときだけ一覧に足す（ほかは同梱する）」と条件を書く
 - 処置: fixed 4.1
+- 判定: ADDRESSED（re-review 3 @1e106cb52c360928be91ef0873ad5f32e24a3015）
 
 ## R22. 一覧の差し替え口 `ASHIATO_WINDOWS_SYSTEM_DLLS` が増えたが、注釈と security review の記録に無い（nit）
 - 成果物: tools/release/check-dll-imports.sh:22
@@ -260,6 +272,7 @@
 - kind: technical
 - 提案: 注釈に「自己試験用」と書く。code.md の security review の節に 1 行足すとなお良い
 - 処置: fixed D3
+- 判定: ADDRESSED（re-review 3 @1e106cb52c360928be91ef0873ad5f32e24a3015）
 
 ## R23. R12 で一覧から落とすのは CR だけで、行末の空白は残る（nit）
 - 成果物: tools/release/check-dll-imports.sh:36
@@ -267,3 +280,4 @@
 - kind: technical
 - 提案: 任意。前後の空白も落とす
 - 処置: fixed D3
+- 判定: ADDRESSED（re-review 3 @1e106cb52c360928be91ef0873ad5f32e24a3015）
