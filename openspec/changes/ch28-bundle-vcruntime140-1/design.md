@@ -60,7 +60,7 @@ Q4 で「読み込みから要る名前だけを写す」が選ばれたら、�
 
 理由は「ashiato は使わない言語の拡張。EDB の zip にも言語の処理系は入っておらず、今も動かない」。例外は (場所, DLL) の組で効く。同じ DLL を表に無いファイルが読めば落ちる。
 
-**試験の道具も載せる（2026-12-03 本人の決定。Task 4.2 で本物の PostgreSQL 17.12-1 に当てて分かった）**: `slim` した `pgsql` には、拡張を作るときの試験の道具 `lib/pgxs/src/test/isolation/isolationtester.exe`・`lib/pgxs/src/test/isolation/pg_isolation_regress.exe`・`lib/pgxs/src/test/regress/pg_regress.exe` が残り、どれも `VCRUNTIME140.dll`・`libintl-9.dll`・`libpq.dll` を、読む側から見える置き場（exe と同じ置き場）に無いまま読む（DLL は `bin` にだけある）。ashiato はこれらを走らせないので、3 つ × 3 つの 9 組を理由「PostgreSQL の拡張を作るときの試験の道具。ashiato は走らせない」で表に載せる。`slim` で落とす案は `pgsql.sh` が範囲の外（ST30 と重なる）、検査を緩める案（zip の別の場所にあれば通す）は本物の欠けを見逃すので採らなかった。
+**試験の道具も載せる（2026-12-03 本人の決定。deep.md Q6・Q7。Task 4.2 で本物の PostgreSQL 17.12-1 に当てて分かった）**: `slim` した `pgsql` には、拡張を作るときの試験の道具 `lib/pgxs/src/test/isolation/isolationtester.exe`・`lib/pgxs/src/test/isolation/pg_isolation_regress.exe`・`lib/pgxs/src/test/regress/pg_regress.exe` が残り、どれも `VCRUNTIME140.dll`・`libintl-9.dll`・`libpq.dll` を、読む側から見える置き場（exe と同じ置き場）に無いまま読む（DLL は `bin` にだけある）。ashiato はこれらを走らせないので、3 つ × 3 つの 9 組を理由「PostgreSQL の拡張を作るときの試験の道具。ashiato は走らせない」で表に載せる。`slim` で落とす案は `pgsql.sh` が範囲の外（ST30 と重なる）、検査を緩める案（zip の別の場所にあれば通す）は本物の欠けを見逃すので採らなかった。
 
 表の行の場所は `pgsql/lib/` の下に限る。外の行（`pgsql/bin/msvcp140.dll` など）があれば検査は落ち、その行は例外として効かない（code.md R4。VC ランタイムの名前を一律に禁じると pgxs の `VCRUNTIME140.dll` の 3 行と矛盾するので、禁じるのは場所で）。
 
