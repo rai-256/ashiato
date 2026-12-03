@@ -861,24 +861,25 @@ pub async fn release_post(
     State(app): State<App>,
     headers: HeaderMap,
     Json(req): Json<ReleaseRequest>,
-) -> Result<Json<ReleaseResponse>, axum::response::Response> {
+) -> axum::response::Response {
+    // `Result<_, Response>` にしない（`Err` が大きく clippy の `result_large_err` に当たる）。
     use axum::response::IntoResponse;
-    web_session_only(&app, &headers)
-        .await
-        .map_err(IntoResponse::into_response)?;
+    if let Err(denied) = web_session_only(&app, &headers).await {
+        return denied.into_response();
+    }
     if !req.confirmed {
-        return Err((StatusCode::BAD_REQUEST, "confirm_required").into_response());
+        return (StatusCode::BAD_REQUEST, "confirm_required").into_response();
     }
     match release(&app.pool, req.id, req.user_id).await {
-        Ok(released) => Ok(Json(ReleaseResponse { released })),
-        Err(WithholdError::HeldByStay(stays)) => Err((
+        Ok(released) => Json(ReleaseResponse { released }).into_response(),
+        Err(WithholdError::HeldByStay(stays)) => (
             StatusCode::CONFLICT,
             Json(WithheldByStay {
                 reason: "withheld_by_stay",
                 stays,
             }),
         )
-            .into_response()),
-        Err(e) => Err(refusal(e, "records.withhold_release").into_response()),
+            .into_response(),
+        Err(e) => refusal(e, "records.withhold_release").into_response(),
     }
 }

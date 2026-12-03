@@ -1601,9 +1601,11 @@ pub struct DayEntry {
     /// 本文ごと消した区間にすっぽり入る消した滞在（本文ごと消した区間だけ。空なら出さない。CH08 design D6）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nested: Option<Vec<NestedEntry>>,
-    /// 出さない印があるか（滞在の行だけ。ほかの行は常に false。印で絞らない。ST24 / D9）
+    /// 出さない印があるか（印のある滞在の行だけ。無ければ欄ごと出さない。印で絞らない。ST24 / D9）
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub withheld: bool,
-    /// 印の付き方（`user` / `user:span`。印が無ければ null。ST24 / D16・D32）
+    /// 印の付き方（`user` / `user:span`。印が無ければ欄ごと出さない。ST24 / D16・D32）
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub withheld_by: Option<String>,
 }
 
