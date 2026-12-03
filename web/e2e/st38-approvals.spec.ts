@@ -598,7 +598,13 @@ test.describe("パスワードを変えた後の資格情報の一覧", () => {
   }
 
   async function changePassword(page: Page): Promise<Locator> {
+    const summary = page.waitForResponse((r) => r.url().includes("/api/export/summary"));
     await page.goto(`${SETTINGS_BASE}/#/settings`);
+    await summary;
+    // 設定の画面の読み出しが全部済むのを待ってから変える。読み出しの途中で合言葉を変えると、古い印の Set-Cookie が
+    // 新しい印を上書きして次の読み出しが 401 になり、ログインの入力欄へ戻される
+    await expect(page.getByTestId("settings-view")).toBeVisible();
+    await expect(page.getByTestId("satellite").first()).toBeVisible();
     const section = page.getByTestId("web-password-change-section");
     await section.getByLabel("今の合言葉").fill(SETTINGS_PASSWORD);
     await section.getByLabel("新しい合言葉", { exact: true }).fill(SETTINGS_NEW_PASSWORD);
