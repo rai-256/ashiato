@@ -245,39 +245,46 @@
 - 根拠: `tools/release/check-guards.sh:195` は `line.startswith("tools/release/label.sh ")` だけで許す。reviewer の実測（一時 dir に label.yml を写して書き換え、`CHECK_GUARDS_ROOT` を向けて `check-guards.sh workflows`）で、`tools/release/label.sh plan "$OP" "$LABEL" "$NUMBER"; gh release create v1` と `tools/release/label.sh retract "$(gh release create v1)"` がどちらも rc=0。判定の job は `contents: write` の token を持つ（R5）。R17 が塞いだ if の行と同じ抜け道が呼ぶ行に残る
 - kind: technical
 - 提案: 呼ぶ行を `re.fullmatch(r'tools/release/label\.sh (plan "\$OP" "\$LABEL" "\$NUMBER"|apply "\$LABEL" "\$NUMBER"|retract "\$NUMBER")', line)` 程度の完全一致で見る（実際の label.yml の行に合わせる）。後ろにコマンドを付けた写しとコマンド置換の写しを落とす変異試験を 2 つ足す
+- 処置: fixed D4
 
 ## R20. `docs/release.md` の手順 5（R13 の直しで足した、公開した配布物を手元で確かめる手順）は、書いたとおりに走らせると必ず落ちる
 - 成果物: `docs/release.md`
 - 根拠: `docs/release.md:139-145` は `check-artifacts.sh "$dir" --channel <release|beta> …` を `--allow-debug-key` なしで示す。`tools/release/check-artifacts.sh:416-422` はこのとき `ASHIATO_EXPECT_CERT_SHA256` が空なら `die "APK の署名の指紋が期待値と違う"`、apksigner が無ければ `die "apksigner が無い"`。文書はどちらも渡していない・書いていない。文書どおりに確かめた人が、配布物が壊れていると誤解する
 - kind: technical
 - 提案: コード片に `ASHIATO_EXPECT_CERT_SHA256=<正式な鍵の指紋>` を付け、指紋の求め方（文書の既存の節を指す）と Android SDK（apksigner）が要ることを書く
+- 処置: fixed 10.1
 
 ## R21. 配布元の下書きから配布物を消す `number.sh` の自己試験が CI で走らない
 - 成果物: `.github/workflows/ci.yml`
 - 根拠: `grep -n number.sh .github/workflows/ci.yml` は 0 行（base の cea2252 も 0 行で、ST61 からの抜け）。このブランチは `tools/release/number.sh` に prune（本物の配布元の下書きを消す）を足し、R2・R15 の試験もこの自己試験にしか無い。tasks.md 3.2・3.3 の検証コマンドとしてだけ走る。後の変更で壊れても CI が気づかない
 - kind: technical
 - 提案: ci.yml の `version.sh --self-test` の隣に `./tools/release/number.sh --self-test` を 1 行足す（jq・git だけで数秒）
+- 処置: fixed 9.1
 
 ## R22. R12 で足した workflow 単位の `concurrency` の副作用（待ちは 1 本だけ・後から起こすと前の待ちが消える・未承認の run があると取り下げの判定も始まらない）がどこにも書かれていない
 - 成果物: `.github/workflows/label.yml` / `docs/release.md` / `openspec/changes/st62-promote-labels/tasks.md`（11.x）
 - 根拠: `.github/workflows/label.yml:24-28` は workflow 単位の `concurrency: group: label`。GitHub の concurrency は group ごとに走っている run 1 本と待ちの run 1 本しか持たず、新しい待ちは `cancel-in-progress: false` でも前の待ちを取り消す。承認待ちの apply が group を握る間は、急ぎの retract の plan も始まらない（reviewer は実測していない）。`.github/workflows/number.yml:15` のコメントは同じ教訓（workflow に置くと待ちの席を取る）を残している。`docs/release.md` §4 にこの振る舞いの記述が無い
 - kind: technical
 - 提案: `docs/release.md` に「未承認の run を却下してから次を起こす」「後から起こすと前の待ちが消える」を書き、人間の確認の項目で振る舞いを確かめる。apply の job 単位に置く案は、承認待ちとの絡みを確かめてから
+- 処置: fixed D4
 
 ## R23. R12・R14 の処置が design・spec に写っていない
 - 成果物: `openspec/changes/st62-promote-labels/design.md` / `openspec/changes/st62-promote-labels/specs/distribution/spec.md`
 - 根拠: R12 の処置は「fixed D4」、R14 は「fixed D14」だが、2352410..2cc1291 は design.md と spec を変えていない。design.md に concurrency の記述は無く、`design.md:200` は「承認の後の `label.sh retract` は今のまま D13 → D14」のままで、書く前の変数の見直しと書いた後の `verify_labels` が無い。取り下げの自己試験の印は `==` で、spec の Scenario になっていない
 - kind: technical
 - 提案: D4 に concurrency と R22 の振る舞いを、D14 に変数の見直しと `verify_labels` を書き足し、取り下げの変数を 0 にすると何も書かない Scenario を spec に足す（自己試験に `// Scenario:` 相当の印）
+- 処置: fixed D14
 
 ## R24. 取り下げの書き込みの step に、承認の job の署名の secrets が env で渡ったまま（R14 の根拠の残り）
 - 成果物: `.github/workflows/label.yml`
 - 根拠: `.github/workflows/label.yml:75-94` は move と retract を 1 つの step の `if [[ "$OP" == retract ]]` で分け、その step の env に署名の secrets（91〜94 行）を渡すので、retract のときも渡る。retract は署名しないので使わない。R14 の根拠が挙げたが処置されていない。害は無いが、鍵の露出面を必要な step に限るのが D13 の守りの向き
 - kind: technical
 - 提案: step を `if: inputs.op == 'retract'` と move の 2 つに分けて署名の secrets の env を move の step だけに置き、`check-guards.sh` で retract の step が secrets を読まないことを見る
+- 処置: fixed D4
 
 ## R25. 日時を解せない下書きが 1 つあると、番号付けの run の prune が毎回赤くなるが、直し方が文書に無い
 - 成果物: `docs/release.md` / `tools/release/number.sh`
 - 根拠: R15 の直しで `tools/release/number.sh` の prune は読めない・日時を解せない下書きを `prune_failure` に回し、終了コードを 0 でなくする（workflow は `continue-on-error: true`）。意図どおりだが、原因の下書きを直すか消すまで毎回赤く出続け、その直し方（説明文の行 `ashiato-built-at:` を直す・下書きを消す）が `docs/release.md` に無い
 - kind: technical
 - 提案: `docs/release.md` の消す手順の節に、prune が落ちたときの読み方と直し方を 2〜3 行書く
+- 処置: fixed D20

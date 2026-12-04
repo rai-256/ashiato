@@ -71,16 +71,22 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      # 守りの確かめ（rules・environments・approvals）は label.sh の中で、署名と書き込みの前に走る
-      - shell: bash
-        run: |
-          if [[ "$OP" == retract ]]; then
-            tools/release/label.sh retract "$NUMBER"
-          else
-            tools/release/label.sh apply "$LABEL" "$NUMBER"
-          fi
+      # 守りの確かめ（rules・environments・approvals）は label.sh の中で、署名と書き込みの前に走る。
+      # 取り下げと移動は step を分け、署名の secrets は移動の step にだけ渡す（取り下げは署名しない。code.md R24）
+      - if: inputs.op == 'retract'
+        shell: bash
+        run: tools/release/label.sh retract "$NUMBER"
         env:
-          OP: ${{ inputs.op }}
+          NUMBER: ${{ inputs.number }}
+          GH_TOKEN: ${{ github.token }}
+          ASHIATO_LABELS_OPEN: ${{ vars.ASHIATO_LABELS_OPEN }}
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: url.https://x-access-token:${{ github.token }}@github.com/.insteadOf
+          GIT_CONFIG_VALUE_0: https://github.com/
+      - if: inputs.op == 'move'
+        shell: bash
+        run: tools/release/label.sh apply "$LABEL" "$NUMBER"
+        env:
           LABEL: ${{ inputs.label }}
           NUMBER: ${{ inputs.number }}
           GH_TOKEN: ${{ github.token }}

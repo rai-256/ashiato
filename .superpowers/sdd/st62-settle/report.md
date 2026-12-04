@@ -73,3 +73,21 @@
 - `cargo test -p ashiato-update-check st62_` rc=0（3 passed）
 - gradle `:app:testDebugUnitTest --tests '*St62UpdateCheckTest*'` rc=0（tests=3 failures=0）
 - actionlint 1.7.7（docker）`label.yml` rc=0 / `python3 scripts/check_scenarios.py . st62-promote-labels` OK / `review_triage.py --no-verdict` OK
+
+## settle（R19〜R25。final review 2 回目の指摘）
+
+- R19（fixed D4）: `tools/release/check-guards.sh` の `label_workflow` を、前方一致から (job, step の if) ごとの決まった 1 行の完全一致（`RUNS`）に替えた。同じ操作の run が 2 つ・決まった run が無い形も落とす。R17 で許していた `if [[ "$OP" == retract ]]` の行の扱いは、step を分けた（R24）ので外した。変異試験を足した: plan-trailing-command・retract-command-substitution・apply-trailing-command・retract-trailing-command・retract-if-swapped・retract-if-removed。reviewer の 2 つの再現（`…plan "$OP" "$LABEL" "$NUMBER"; gh release create v1`・`label.sh retract "$(gh release create v1)"`）を一時 dir で手で走らせ、どちらも `NG: label.yml の形が違う`・rc=1 を見た
+- R24（fixed D4）: `.github/workflows/label.yml` の承認の job を `if: inputs.op == 'retract'` の step（`label.sh retract "$NUMBER"`。env は NUMBER・GH_TOKEN・ASHIATO_LABELS_OPEN・GIT_CONFIG_*。署名の secrets と指紋なし）と `if: inputs.op == 'move'` の step（従来の env 全部）に分けた。`label.sh retract` は署名も指紋も使わない（`retract()` と `verify_labels()` を読んで確かめた）。`label_workflow` が取り下げの step の `secrets.` を落とし、変異 retract-secret（既存の env の中に secrets を 1 行足す）を足した。ASHIATO_LABELS_OPEN の数の検査は 2 つの step に合わせて 1 → 2
+- R21（fixed 9.1）: `.github/workflows/ci.yml` の `version.sh --self-test` の隣に `./tools/release/number.sh --self-test` を足した（手元 3 秒）。`check-guards.sh workflows` がこの行を見て、行を消した偽の ci.yml を落とす自己試験を足した
+- R20（fixed 10.1）: `docs/release.md` §4 の手順 5 に、Android SDK（apksigner・aapt2・apkanalyzer。`ANDROID_HOME`）と `ASHIATO_EXPECT_CERT_SHA256` が要ることと、無いときの落ち方を書き、コード片に `ASHIATO_EXPECT_CERT_SHA256="$(gh variable get ASHIATO_CERT_SHA256 --env release)"` を付けた（§5 の計算も指す）
+- R25（fixed D20）: `docs/release.md` の「番号が消えた・ラベルを付けられない」の節に、prune が落ちたときの出方（step が赤・注釈と要約）と直し方（`ashiato-built-at:` の形に直す・`gh release` の失敗の読み方・配布物を手で消す）を書いた
+- R22（fixed D4）: `docs/release.md` §4 に concurrency の 3 つの振る舞い（承認待ちも group を握る→急ぎは却下してから・待ちは 1 本で前の待ちが消える・消えた run は何も書いていない）を書いた。design D4 に同じことと反転条件（apply の job の単位へ移す）を書き、tasks.md 11.2 に実地で (a)(b) を見る項目を足した（`[ ]` のまま）。apply の job 単位へ移すのは、承認待ちとの絡みを確かめていないので見送った
+- R23（fixed D14）: design D4 に concurrency と step の分け方（R12・R22・R24）、D14 に承認の後の変数の見直しと `verify_labels`（R14）、D21 の「今のまま」を書き直した。spec（distribution）に要件の文 2 つ（取り下げの承認の後の見直しと読み直し・取り下げに署名の secrets を渡さない・ラベルの操作を 1 本ずつ）と Scenario 3 つ（「承認の後に変数が閉じていれば、取り下げは何も書かない」「ラベルの workflow は、ラベルの操作を 1 本ずつ走らせる」「取り下げの手順は、署名の鍵を受け取らない」）を足し、label.sh・check-guards.sh の自己試験の `==` の印を `== Scenario:` に替えた
+
+走らせたもの（すべて手元）:
+- `openspec validate st62-promote-labels --strict` → valid
+- `tools/release/check-guards.sh --self-test` → rc=0（`== ` 40 本）/ `check-guards.sh workflows` → rc=0
+- `tools/release/number.sh --self-test` → rc=0（24 本）
+- `scripts/quiet-run label -- tools/release/label.sh --self-test` → rc=0（35 秒）
+- actionlint `.github/workflows/label.yml`（docker `rhysd/actionlint:1.7.7`）→ rc=0
+- `python3 scripts/review_triage.py . st62-promote-labels --no-verdict` → triage: OK

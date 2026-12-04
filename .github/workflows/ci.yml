@@ -888,6 +888,8 @@ jobs:
       - run: ./tools/check-version.sh
       # ST52: 配る判定の台本の軽い自己試験（使い捨ての git の木・偽の gh。重い組み立ては持たない。D8 / final review R9）
       - run: ./tools/release/version.sh --self-test
+      # ST62: 番号付けの台本（印・下書きへの置き場・配布元の下書きから配布物を消す prune）の自己試験（code.md R21）
+      - run: ./tools/release/number.sh --self-test
       - run: ./tools/release/check-guards.sh --self-test
       - run: ./tools/release/package.sh --self-test
       # ST55: install-windows の確かめの部品と、--list の全部が実地の確かめに印を持つこと（D24。Windows の実地は install-windows）

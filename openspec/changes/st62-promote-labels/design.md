@@ -62,7 +62,15 @@ workflow_dispatch(op=move|retract, label=official|beta, number)   run-name: labe
            label.sh plan → run の要約（ラベル・今の番号・次の番号・戻すか・ベータ版も動くか・付けられるか・その番号で効いた例外）。op=retract は D21（仮）の軽い判定
   apply  : needs plan / environment: release（本人の承認を待つ）
            label.sh apply|retract → check-guards.sh rules・environments・approvals → 判定をもう一度 → 署名（初めてのときだけ）→ 配布物の検査 → 書く
+           移動（if: inputs.op == 'move'）と取り下げ（if: inputs.op == 'retract'）は別の step。署名の secrets は移動の step にだけ渡す（review/code.md R24）
+  concurrency: group label・cancel-in-progress: false（workflow の単位。review/code.md R12）
 ```
+
+ラベルの操作は 1 本ずつ走らせる（review/code.md R12）。並ぶと互いに相手のラベルを外し（official が 0 本になりうる）、同じ説明文を両方が書いて片方の書き換えが消える。走っている run は止めない（書き込みの途中で止めると、ラベルの行が食い違ったまま残る）。
+GitHub の concurrency は group ごとに走っている run 1 本と待ちの run 1 本しか持たない。そのため（review/code.md R22。GitHub の文書の振る舞いで、実地では 11.2 で見る）:
+- 承認を待っている run も group を握る。その間に起こした run は、取り下げの判定も含めて待ちになり始まらない。急ぎの取り下げは、承認待ちの run を却下してから起こす
+- 待ちは 1 本だけ。待ちがあるときにさらに起こすと、前の待ちは取り消される（`cancel-in-progress: false` でも）。起こし直すのは前の run が終わってから
+- 反転条件: 待ちが消える・取り下げが止まることで本人が困る（その時は concurrency を apply の job の単位へ移し、承認待ちとの絡みを実地で確かめる）
 
 C5 は「承認の job を先頭に」としたが、判定を承認より前に置き、承認の画面で結果を見てから承認できるようにした。判定は鍵も Environment も持たないので、前に置いても鍵の守りは減らない。
 下書きは書き込みの権限でしか読めない（P13・公式文書）ので、判定の job の token は `contents: write` にする。書かないことは、偽の `gh` と git が書く要求を受けないことを自己試験で見て固定する（Scenario「判定の手順は、配布元へ書く要求を出さない」）。
@@ -143,7 +151,7 @@ Q1 は取り消せない側を持つ問い（鍵が外に出る）で、推奨�
 
 ### D14（仮）. 取り下げは、ラベルの無い公開リリースを下書きへ戻す（deep.md Q9）
 
-`label.sh retract <番号>`。ラベルの行が空でなければ断る（先に動かす）。記録のタグと下書き `build-*` は消さない。公開リリースを下書きへ戻す GitHub の API（`PATCH releases/<id>` の `draft: true`。公式文書にある）が、タグを残したまま効くか、公開した配布物の固定（D13）の下で効くかは確かめていない（Risks）。
+`label.sh retract <番号>`。ラベルの行が空でなければ断る（先に動かす）。記録のタグと下書き `build-*` は消さない。承認の後の `label.sh retract` は、移動の `apply` と揃え、書く前に変数 `ASHIATO_LABELS_OPEN` をもう一度見て（閉じていれば何も書かない）、書いた後に `verify_labels`（ラベルの数の決まり）を走らせる（review/code.md R14）。取り下げは署名しないので、承認の job の取り下げの step に署名の secrets を渡さない（D4。review/code.md R24）。公開リリースを下書きへ戻す GitHub の API（`PATCH releases/<id>` の `draft: true`。公式文書にある）が、タグを残したまま効くか、公開した配布物の固定（D13）の下で効くかは確かめていない（Risks）。
 - 反転条件: Q9 の答えが「用意しない」になる。下書きへ戻せないと分かる（その時は、取り下げの形を問い直す）
 
 ### D15. `release.yml` と `tools/release/version.sh plan` を外し、Git タグの push で起きる workflow を持たない（premises の C7）
@@ -197,7 +205,7 @@ Q1 は取り消せない側を持つ問い（鍵が外に出る）で、推奨�
 
 ### D21（仮）. 取り下げの判定は、変数と公開リリースのラベルの行だけを見る（deep.md Q9 と同じ向き。review/code.md R1・R6）
 
-`label.sh plan retract <label> <番号>` は、D12 の変数・番号の形・公開リリース `v<番号>` があること・その行 `ashiato-labels:` が空なことだけを見て、要約（取り下げる番号・公開中か既に下書きか・記録のタグと下書きを残すこと）を出す。D16（印・下書き・5 つの配布物）・D2（凍結と契約）・D5（依存の脆弱性）は通さない。入力 `label` は取り下げでは使わない。承認の後の `label.sh retract` は今のまま D13 → D14。
+`label.sh plan retract <label> <番号>` は、D12 の変数・番号の形・公開リリース `v<番号>` があること・その行 `ashiato-labels:` が空なことだけを見て、要約（取り下げる番号・公開中か既に下書きか・記録のタグと下書きを残すこと）を出す。D16（印・下書き・5 つの配布物）・D2（凍結と契約）・D5（依存の脆弱性）は通さない。入力 `label` は取り下げでは使わない。承認の後の `label.sh retract` は D13 → 変数の見直し → D14 → `verify_labels`（D14。review/code.md R14）。
 取り下げは配っている物を減らすだけで、配布元に新しい物を置かない。勧告の出た番号・凍結の検査が断る番号ほど取り下げが要るので、付けるときの検査を取り下げに掛けると、Q9 で本人が用意すると決めた取り下げが一番要る場面で使えない。
 - 失わない理由: 取り下げの書き込みは公開リリースを下書きへ戻すだけ（記録のタグと下書きは消さない。D14）で、承認（Environment `release`）と守りの確かめ（D13）は残る。外した検査は「配る物が正しいか」を見るもので、配るのをやめる操作では守る物が無い
 - 反転条件: 取り下げの承認の画面で、その番号の配布物・依存の検査の結果も見たいと本人が求める（その時は検査を走らせ、落ちても判定を落とさず要約に結果だけ出す）

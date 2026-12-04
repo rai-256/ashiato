@@ -187,13 +187,24 @@ if needs not in ("plan", ["plan"]): bad.append("承認の job が判定の job �
 env = apply_.get("environment")
 if (env.get("name") if isinstance(env, dict) else env) != "release": bad.append("承認の job が Environment release を持たない")
 labelsh = re.compile(r"tools/release/label\.sh (plan|apply|retract) ")
+# run は label.sh を呼ぶ 1 行の完全一致だけを許す（job と step の if の組で決まる）。後ろに付けたコマンドもコマンド置換も通さない（code.md R17・R19）
+RUNS = {
+    ("plan", ""): 'tools/release/label.sh plan "$OP" "$LABEL" "$NUMBER"',
+    ("apply", "inputs.op=='retract'"): 'tools/release/label.sh retract "$NUMBER"',
+    ("apply", "inputs.op=='move'"): 'tools/release/label.sh apply "$LABEL" "$NUMBER"',
+}
+seen = set()
 for name, job in jobs.items():
     for step in job.get("steps") or []:
-        for line in str(step.get("run", "")).splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or line in ("fi", "else") or re.fullmatch(r'if \[\[ "\$[A-Z_]+" == [a-z]+ \]\]; then', line): continue
-            if not line.startswith("tools/release/label.sh "): bad.append("%s の run が label.sh を呼ぶだけでない: %s" % (name, line))
+        if "run" in step:
+            key = (name, re.sub(r"\s|\$\{\{|\}\}", "", str(step.get("if", ""))))
+            if RUNS.get(key) != str(step["run"]).strip(): bad.append("%s の run が label.sh を呼ぶ決まった 1 行でない: %s" % (name, str(step["run"]).strip()))
+            elif key in seen: bad.append("%s に同じ操作の run が 2 つある" % name)
+            else: seen.add(key)
+            # 取り下げは署名しない。署名の secrets を取り下げの step に渡さない（code.md R24）
+            if key == ("apply", "inputs.op=='retract'") and "secrets." in json.dumps(step): bad.append("取り下げの step が secrets を読む")
         if "uses" in step and not re.match(r"actions/(checkout|setup-java)@[0-9a-f]{40}", step["uses"]): bad.append("%s が許さない action を使う: %s" % (name, step["uses"]))
+for key in sorted(set(RUNS) - seen): bad.append("%s の job に決まった run（if: %s）が無い" % (key[0], key[1] or "なし"))
 def calls(job): return set(labelsh.findall(json.dumps(job)))
 if "plan" not in calls(plan): bad.append("判定の job が label.sh plan を呼ばない")
 if not {"apply", "retract"} <= calls(apply_): bad.append("承認の job が label.sh apply と retract を呼ばない")
@@ -465,6 +476,8 @@ workflow() {
   no_tag_workflows || return 1
   label_script_order "$root/tools/release/label.sh" || return 1
   grep -q 'tools/release/label.sh --self-test' "$ci" || die 'ci が label.sh の自己試験を走らせない'
+  # 番号付けの台本は配布元の下書きから配布物を消す。壊れても CI が気づくよう自己試験を走らせる（code.md R21）
+  grep -qE '^      - run: \./tools/release/number\.sh --self-test$' "$ci" || die 'ci が number.sh の自己試験を走らせない'
   job_block "$nightly" plan | grep -q 'version.sh nightly-plan' || die 'nightly の nightly-plan が無い'
   # 判定の step（id: plan）は shell: bash で走らせる。書かないと bash -e（pipefail なし）で走り、
   # version.sh が出力の後に落ちても tee の 0 で緑になる（code.md R13・R25・R27・R32）
@@ -527,7 +540,8 @@ workflow() {
   done
   # 署名の台本にも期待の指紋を渡す（鍵の取り違えを署名の前に止める。code_verify R26）
   [[ "$(job_block "$label" apply | grep -c 'ASHIATO_EXPECT_CERT_SHA256: \${{ vars.ASHIATO_CERT_SHA256 }}')" == 1 ]] || die 'label の署名と検査に期待の指紋が渡らない'
-  [[ "$(job_block "$label" apply | grep -c 'ASHIATO_LABELS_OPEN: \${{ vars.ASHIATO_LABELS_OPEN }}')" == 1 ]] || die 'label の承認の job に ASHIATO_LABELS_OPEN が渡らない'
+  # 移動と取り下げの 2 つの step のどちらにも渡す（code.md R24 で step を分けた）
+  [[ "$(job_block "$label" apply | grep -c 'ASHIATO_LABELS_OPEN: \${{ vars.ASHIATO_LABELS_OPEN }}')" == 2 ]] || die 'label の承認の job の移動と取り下げの step に ASHIATO_LABELS_OPEN が渡らない'
   [[ "$(job_block "$label" plan | grep -c 'contents: write')" == 1 && "$(job_block "$label" apply | grep -c 'contents: write')" == 1 ]] || die 'label の判定と承認の job の書く権限が 1 つずつでない'
   [[ "$(job_block "$label" apply | grep -c 'actions: read')" == 1 ]] || die 'label の承認の job が Environment の規則を読めない'
   [[ "$(job_block "$nightly" publish | grep -c 'contents: write')" == 1 ]] || die 'nightly publish の書く権限が無い'
@@ -704,10 +718,17 @@ EOF
   label_mutant no-fingerprint -e '/ASHIATO_EXPECT_CERT_SHA256:/d'
   label_mutant no-labels-open -e '/ASHIATO_LABELS_OPEN:/d'
   label_mutant no-actions-read -e '/^      actions: read$/d'
-  # 承認の job の if の行に、コマンド置換を書けない（code.md R17）
-  label_mutant if-command-substitution -e 's#^          if \[\[ "\$OP" == retract \]\]; then$#          if [[ $(gh release create v1) ]]; then#'
-  label_mutant if-other-test -e 's#^          if \[\[ "\$OP" == retract \]\]; then$#          if [[ -n "$OP" \&\& -z "$(gh release create v1)" ]]; then#'
-  echo "== ラベルの workflow は、ラベルの操作を 1 本ずつ走らせる（code.md R12）"
+  # label.sh を呼ぶ行は決まった 1 行の完全一致だけ。後ろのコマンド・コマンド置換・if の取り違えを通さない（code.md R17・R19）
+  label_mutant plan-trailing-command -e 's#^        run: tools/release/label.sh plan "\$OP" "\$LABEL" "\$NUMBER"$#&; gh release create v1#'
+  label_mutant apply-trailing-command -e 's#^        run: tools/release/label.sh apply "\$LABEL" "\$NUMBER"$#&; gh release create v1#'
+  label_mutant retract-if-swapped -e "s#^      - if: inputs.op == 'retract'\$#      - if: inputs.op == 'move'#"
+  label_mutant retract-if-removed -e "s#^      - if: inputs.op == 'retract'\$#      - name: retract#"
+  echo "== Scenario: 取り下げの手順は、署名の鍵を受け取らない"
+  # 取り下げの step は決まった 1 行だけ・署名の secrets を読まない（code.md R19・R24）
+  label_mutant retract-command-substitution -e 's#^        run: tools/release/label.sh retract "\$NUMBER"$#        run: tools/release/label.sh retract "$(gh release create v1)"#'
+  label_mutant retract-trailing-command -e 's#^        run: tools/release/label.sh retract "\$NUMBER"$#&; gh release create v1#'
+  label_mutant retract-secret -e '/^        run: tools\/release\/label.sh retract "\$NUMBER"$/,/^          NUMBER: /s#^          NUMBER: .*#&\n          K: ${{ secrets.ASHIATO_SIGNING_KEY_ALIAS }}#'
+  echo "== Scenario: ラベルの workflow は、ラベルの操作を 1 本ずつ走らせる"
   label_mutant no-concurrency -e '/^concurrency:$/,/^  cancel-in-progress: false$/d'
   label_mutant cancel-in-progress -e 's/^  cancel-in-progress: false$/  cancel-in-progress: true/'
   label_mutant other-group -e 's/^  group: label$/  group: label-${{ inputs.number }}/'
@@ -727,6 +748,11 @@ EOF
   cp "$root/.github/workflows/ci.yml" "$fake_root/.github/workflows/release.yml"
   if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die 'release.yml を通した'; fi
   rm "$fake_root/.github/workflows/release.yml"
+  echo "== CI は番号付けの台本の自己試験を走らせる（code.md R21）"
+  sed '/^      - run: \.\/tools\/release\/number\.sh --self-test$/d' "$root/.github/workflows/ci.yml" >"$fake_root/.github/workflows/ci.yml"
+  ! cmp -s "$root/.github/workflows/ci.yml" "$fake_root/.github/workflows/ci.yml" || die 'number.sh の自己試験を外した偽 ci が元と同じ'
+  if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die 'number.sh の自己試験を走らせない偽 ci を通した'; fi
+  cp "$root/.github/workflows/ci.yml" "$fake_root/.github/workflows/ci.yml"
   echo "== Scenario: CI の更新の試験の組み立ては、0.0.x だけを名乗る"
   CHECK_GUARDS_ROOT="$root" "$0" workflows >/dev/null 2>&1 || die '本物の ci.yml が 0.0.x の検査を通らない'
   if sed 's/0\.0\.2:old/0.4.0:old/' "$root/.github/workflows/ci.yml" >"$fake_root/.github/workflows/ci.yml" && ! cmp -s "$root/.github/workflows/ci.yml" "$fake_root/.github/workflows/ci.yml" && CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die '0.4.0 の更新の試験の組み立てを通した'; fi

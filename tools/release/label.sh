@@ -1028,7 +1028,8 @@ EOF
   # 書いた後にラベルの数の決まりを読み直す（code.md R14）
   grep -q 'ラベルの数の決まりを確かめた' <<<"$out" || { echo "取り下げの後に読み直さない"; echo "$out"; return 1; }
 
-  echo "== 取り下げは、承認の後にも変数 ASHIATO_LABELS_OPEN を見直し、閉じていれば何も書かない（code.md R14）"
+  # 承認の後にも変数 ASHIATO_LABELS_OPEN を見直す（code.md R14）
+  echo "== Scenario: 承認の後に変数が閉じていれば、取り下げは何も書かない"
   reset_world; mkdraft 0.2.5 "$c5"; mkrelease 0.2.5 ""; record_tag 0.2.5 "$c5"
   : >"$pushes"; : >"$calls"
   if out=$(RETRACT_OPEN=0 run_retract 0.2.5); then echo "$out"; return 1; fi

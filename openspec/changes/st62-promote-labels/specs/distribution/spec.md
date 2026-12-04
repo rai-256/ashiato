@@ -273,6 +273,8 @@ THE SYSTEM SHALL ラベルの workflow に、公開リリースを下書きへ�
 IF 取り下げる番号の公開リリースの行がラベルを持つ THEN THE SYSTEM SHALL 何もせずに止まり、先にラベルを別の番号へ動かすことを示す。
 THE SYSTEM SHALL 取り下げても、記録のタグ `v<番号>` と、番号の下書き `build-<番号>` を消さない（移行の凍結と送信契約の版の受け付けは続く）。
 THE SYSTEM SHALL 取り下げの判定（承認の前の job）では、変数・番号の形・公開リリース `v<番号>` があること・その行が空なことだけを見て、配布物・移行の凍結と送信契約・依存の脆弱性の検査を通さない（勧告の出た番号ほど取り下げが要る。D21（仮）。review/code.md R1・R6）。
+WHEN 本人が取り下げを承認した後 THE SYSTEM SHALL 書く前に変数 `ASHIATO_LABELS_OPEN` をもう一度見て、閉じていれば何も書かずに 0 でない終了コードで終わり、書いた後にラベルの数の決まりを読み直す（ラベルを動かす操作と揃える。D14（仮）。review/code.md R14）。
+THE SYSTEM SHALL 取り下げの書き込みの手順に署名の鍵の secrets を渡さない（取り下げは署名しない。review/code.md R24）。
 
 導出元: FR-105・FR-124。深掘り Q9（推奨: 取り下げを用意する）。premises の C8。review/deep.md R11。D14（仮）。
 
@@ -280,6 +282,11 @@ THE SYSTEM SHALL 取り下げの判定（承認の前の job）では、変数�
 - **GIVEN** 行が空の公開リリース `v0.2.5` と記録のタグ `v0.2.5` がある偽の配布元
 - **WHEN** 番号 `0.2.5` を取り下げる手順を走らせる
 - **THEN** 公開リリース `v0.2.5` を下書きにする要求だけが出て、タグ `v0.2.5` と下書き `build-0.2.5` を消す要求は出ない
+
+#### Scenario: 承認の後に変数が閉じていれば、取り下げは何も書かない
+- **GIVEN** 行が空の公開リリース `v0.2.5` と記録のタグ `v0.2.5` があり、変数 `ASHIATO_LABELS_OPEN` が `1` でない偽の配布元
+- **WHEN** 番号 `0.2.5` を取り下げる手順（承認の後の段）を走らせる
+- **THEN** 手順は 0 でない終了コードで終わり、変数が開いていないことが示され、公開リリース `v0.2.5` は下書きに戻らず、配布元へ書く要求は出ない
 
 #### Scenario: ラベルの付いた公開リリースは取り下げない
 - **GIVEN** 行が `official` を持つ公開リリース `v0.2.5` がある偽の配布元
@@ -296,12 +303,21 @@ THE SYSTEM SHALL 取り下げの判定（承認の前の job）では、変数�
 THE SYSTEM SHALL ラベルの workflow の最初の job を、配布元へ書く要求を出さず鍵も読まない判定にし、その要約（run の要約）に、ラベル・今指している番号・次の番号・前の番号へ戻すか・ベータ版のラベルも動くか・付けられるか（落ちたならその理由）・その番号の依存の脆弱性の検査で効いた例外の一覧（表の期限内の行のうち、その番号の配る物に当たった行だけ。review/code.md R10）を出す。判定が落ちたら承認の job を始めない。
 THE SYSTEM SHALL 判定の job に、下書きを読むための書き込みの権限の token を渡してよい（下書きは書き込みの権限でしか読めない）。判定の job には Environment も鍵の secrets も持たせず、main の commit だけを走らせる（書き込みの権限の token はルールセットの例外を持つので、ほかの枝の台本に渡さない。review/code.md R5）。
 WHEN 本人が承認した後 THE SYSTEM SHALL 配布元へ書く前に、守りの確かめ（`rules`・`environments`・`approvals`）と、付ける前の判定（ラベルを付けられる番号か・移行と送信契約の照らし合わせ・依存の脆弱性の検査）をもう一度走らせ、1 つでも落ちれば正式な鍵を使わず、配布元に何も書かない。
+THE SYSTEM SHALL ラベルの操作の run を 1 本ずつ走らせ（workflow の単位の `concurrency`。group `label`）、走っている run を後から起こした run で止めない（書き込みの途中で止めると、ラベルの行が食い違ったまま残る。D4（仮）。review/code.md R12・R22）。
 
 導出元: FR-135 ★ 2026-11-21 補足（本人の承認・脆弱性の関門を札を動かす操作へ移す）。premises の C5・P13。review/deep.md R15。review/spec.md R5。D4（仮）・D13（仮）。
 
 #### Scenario: 判定の job は、Environment も鍵も持たず、承認の job の前にある
 - **WHEN** 守りの確かめで `.github/workflows/label.yml` を読む
 - **THEN** 最初の job は Environment も鍵の secrets も持たず `if: github.ref == 'refs/heads/main'` を持ち、承認の job はその job を `needs` に持つ。そうでなければ確かめは 0 でない終了コードで終わる
+
+#### Scenario: ラベルの workflow は、ラベルの操作を 1 本ずつ走らせる
+- **WHEN** 守りの確かめで `.github/workflows/label.yml` を読む
+- **THEN** workflow は `concurrency` の group `label` と `cancel-in-progress: false` を持つ。どちらかが無い・違えば確かめは 0 でない終了コードで終わる
+
+#### Scenario: 取り下げの手順は、署名の鍵を受け取らない
+- **WHEN** 守りの確かめで `.github/workflows/label.yml` を読む
+- **THEN** 承認の job の取り下げの step（`if: inputs.op == 'retract'`）は `label.sh retract "$NUMBER"` の 1 行だけを走らせ、secrets を読まない。後ろにコマンドを付けた・コマンド置換を書いた・secrets を渡した形は、確かめが 0 でない終了コードで落とす
 
 #### Scenario: 判定の手順は、配布元へ書く要求を出さない
 - **WHEN** ラベル `official` を番号 `0.2.5` へ動かす判定を、偽の配布元に向けて走らせる

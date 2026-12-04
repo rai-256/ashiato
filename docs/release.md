@@ -136,13 +136,22 @@ tools/release/check-guards.sh owner --repo rai-256/ashiato
 2. `plan` の job が、書かずに判定して run の要約に出す: ラベル・今の番号・次の番号・前の番号へ戻すか・ベータ版も動くか・付けられるか・その番号の依存の脆弱性の検査で効いた例外。`plan` は Environment も鍵も持たず、main から起こしたときだけ走る（ほかの枝を選ぶと飛ばされ、`apply` も始まらない）
 3. 要約を見て、`apply` の job を承認する（Environment `release`。本人）。`apply` は `check-guards.sh rules`・`environments`・`approvals` を走らせ、判定をもう一度行い、初めて付けるときだけ署名して、配布物を検査してから書く。落ちれば鍵を使わず何も書かない
 4. `apply` は書いた後に `tools/release/label.sh verify-labels` を走らせる。見るのは公開リリースの説明文の行 `ashiato-labels:` の数の決まりだけ（`official` は通常のリリースがあればちょうど 1 つ・無ければ 0、`beta` は 1 つまで）。記録のタグ `v<番号>` との突き合わせはしない。手元から `tools/release/label.sh verify-labels` を走らせても同じものを見る
-5. 公開した配布物を手元で確かめるときは、記録のタグ `v<番号>` を checkout した手元で取り寄せて検査する（`--channel` は `official` なら `release`、`beta` なら `beta`）
+5. 公開した配布物を手元で確かめるときは、記録のタグ `v<番号>` を checkout した手元で取り寄せて検査する（`--channel` は `official` なら `release`、`beta` なら `beta`）。検査は APK の署名が正式な鍵かを見るので、次の 2 つが要る（無いと「apksigner が無い」「APK の署名の指紋が期待値と違う」で落ち、配布物が壊れて見える）
+   - Android SDK の build-tools と cmdline-tools（`apksigner`・`aapt2`・`apkanalyzer`）。PATH に無ければ `ANDROID_HOME` で SDK を指す（`tools/release/android-tools.sh` が探す）
+   - 正式な証明書の SHA-256 を `ASHIATO_EXPECT_CERT_SHA256` に。§5 で `release` Environment の変数 `ASHIATO_CERT_SHA256` に置いた値を読む（値は画面やログに出さない。手元に keystore があれば §5 のコマンドで計算してもよい）
 
    ```bash
    dir="$(mktemp -d)"
    gh release download v<番号> -D "$dir"
-   tools/release/check-artifacts.sh "$dir" --channel <release|beta> --expect-version <番号> --asset-version <番号>-build --expect-commit "$(git rev-parse 'v<番号>^{commit}')"
+   ASHIATO_EXPECT_CERT_SHA256="$(gh variable get ASHIATO_CERT_SHA256 --env release)" \
+     tools/release/check-artifacts.sh "$dir" --channel <release|beta> --expect-version <番号> --asset-version <番号>-build --expect-commit "$(git rev-parse 'v<番号>^{commit}')"
    ```
+
+ラベルの操作の run は 1 本ずつ走る（`label.yml` の `concurrency`。group `label`。走っている run は止めない）。GitHub は group ごとに走っている run 1 本と待ちの run 1 本しか持たないので、次の 3 つに気を付ける。
+
+- 承認を待っている run も group を握る。その間に起こした run は、取り下げの判定も含めて始まらない。急ぎで別の操作（取り下げなど）をするときは、承認待ちの run を Actions の画面で却下（Reject）してから起こす
+- 待ちは 1 本だけ。待ちの run があるときにさらに起こすと、前の待ちは取り消される。起こし直すのは前の run が終わってから
+- 取り消された run は何も書いていない（判定の job も始まっていない）。要る操作なら起こし直す
 
 手元から `label.sh --repo <owner/repo>` で走らせるとき、gh はそのリポジトリへ、印 `build-<番号>` と記録のタグ `v<番号>` の読み書き（git）は `ASHIATO_LABEL_REMOTE`（既定 `origin`）へ向く。`plan move` と `apply` は、その remote の URL が `--repo` と同じリポジトリを指さなければ何もせずに止まる。使い捨てのリポジトリへ向けるときは、そのリポジトリの clone から走らせる（main と印 `build-<番号>` をそのリポジトリへ入れておく）。
 
@@ -165,6 +174,11 @@ tools/release/check-guards.sh owner --repo rai-256/ashiato
 ### 番号が消えた・ラベルを付けられない
 
 ラベルを一度も付けていない番号の下書きの配布物は、作った日時（`ashiato-built-at:`）から 91 日を過ぎると消える（§0）。消した番号（`ashiato-pruned:` の行）と、記録のタグが無く 90 日を過ぎた番号には、`label.sh plan` がラベルの付与を断る。新しい番号で出し直す。
+
+消す手順（`number.sh prune`）が落ちると、番号付けの run のその step が赤くなり（run 自体は続く）、注釈と run の要約に「番号の下書きを消す手順が落ちた」と番号・落ちた要求・出力が出る。原因の下書きを直すまで、毎回の run で赤く出続ける。
+
+- 要求が `date -u -d '…'`（説明文の `ashiato-built-at:` の日時を解せない）: その下書き `build-<番号>` の説明文の行を `ashiato-built-at: <UTC の日時>`（例 `2026-12-04T00:00:00Z`）の形に直す（`gh release edit build-<番号> --notes-file <直した説明文>`）。日時が分からなければ、行を作った日（下書きの作成日）で書く
+- 要求が `gh release view` / `edit` / `delete-asset`: 出力を読む。権限や一時的な応答の失敗なら、次の run で走らせ直される。同じ下書きで落ち続けるなら、その下書きを手で直すか、配布物を `gh release delete-asset build-<番号> <名前> --yes` で消す（下書きとタグ `build-*` は消さない）
 
 ## 5. 鍵と Secrets
 
