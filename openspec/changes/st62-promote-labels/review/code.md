@@ -164,3 +164,49 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D17
 - 判定: ADDRESSED（re-review 1 @15eee4a0f4721a05a9e6cb572337609de14f021b）
+
+## final review（cea2252..2352410）
+
+見た: SDD の final reviewer（requesting-code-review の code-reviewer.md）。差分をファイルごとに読み、`label.sh --self-test`・`number.sh --self-test`・`check-guards.sh --self-test` を走らせた（3 本とも rc=0、作業木は変わらず）。check-contract-version.sh・check-artifacts.sh・version.sh・notices.sh は流し読み。結論は With fixes（Critical 0・Important 1・Minor 6）。R1〜R11 の処置は妥当と判断。申し送り（docs/handoff/ST62.md）は開始時から増えていない
+
+## R12. ラベルの workflow に `concurrency` が無く、承認を続けて押すとラベルの操作が並んで走り、配布元のラベルの行が食い違う
+- 成果物: `.github/workflows/label.yml` / `tools/release/check-guards.sh`（`label_workflow`）
+- 根拠: `grep -n concurrency .github/workflows/label.yml` は 0 行。apply の手順 4 は説明文を読み → 書き換え → `gh release edit --notes`（`tools/release/label.sh` の `edit_label_line`）で、その後に `numbers_of_label` で他の番号からラベルを外す。承認待ちの run が 2 本あり続けて承認すると並んで走る。`move official 0.4.1` と `move official 0.4.2` が並ぶと互いに相手からラベルを外し official が 0 本になりうる。`move official`（D11 で beta も動く）と `move beta` が並ぶと同じ説明文を両方が書き、片方の書き換えが消える。`retract` と同じ番号への `move` が並ぶとラベルを付けたリリースが下書きへ戻りうる。`verify_labels` は最後に落ちるが書き込みは済んでいる。spec・design はこの点に触れていない（計画の抜け）。code-verify の「見ていない範囲」にも挙がっていた
+- kind: technical
+- 提案: workflow か apply の job に `concurrency: { group: label, cancel-in-progress: false }` を置く。`check-guards.sh` の `label_workflow` でこの形を見て、消した形を落とす自己試験を足す
+
+## R13. `docs/release.md` の verify-labels の説明が実装と違う（記録のタグとの突き合わせはしていない）
+- 成果物: `docs/release.md`
+- 根拠: `docs/release.md:138` は「公開リリースの説明文の行 `ashiato-labels:` と記録のタグ `v<番号>` が合うことを見る」と書く。`tools/release/label.sh` の `verify_labels`（277〜299 行）は数（official は 0 か 1・beta は 1 つまで）だけを見て記録のタグを読まない。design の Risks も「数の食い違いだけを見る」。あわせて task-10 の F4（書いた後に手元で配布物を取り寄せて検査する手順が消えた）も同じ節
+- kind: technical
+- 提案: 文書を実装に合わせる（数の決まりだけを見る、と書く）
+
+## R14. 取り下げ（retract）は承認の後に `ASHIATO_LABELS_OPEN` を見直さず、書いた後に `verify_labels` も走らせない。move と振る舞いが揃っていない
+- 成果物: `tools/release/label.sh`
+- 根拠: move は apply の中で `( plan move … )` を走らせ直すので変数を見直す。`retract`（`label.sh` 302〜321 行）は守りの確かめ 3 つの後すぐ書き、変数は承認の前の plan_retract でしか見ない。spec 322 行は「判定の段で」止めるとするので違反ではなく、取り下げは配る物を減らすだけなので害は小さい。apply の job では retract の step にも署名の secrets が env で渡る（使わない）
+- kind: technical
+- 提案: retract の書く前にも変数を見直し、書いた後に `verify_labels` を走らせる（か、揃えない理由を design に書く）
+
+## R15. 消す手順（prune）は読めない下書きを黙って飛ばす（task-3 F3 の残り）
+- 成果物: `tools/release/number.sh`
+- 根拠: `number.sh:178` の `view=$(gh release view …) || continue` と `number.sh:185` の `built=$(date …) || continue` は、読めない・日時を解せない下書きを数えずに飛ばす。D20 は落ちたことを注釈と要約に出すとしており、読めない状態が続くと誰も気づかない。消さない側に倒れているので害は小さい
+- kind: technical
+- 提案: 読めない下書きを `prune_failure` に回して注釈と要約に出す
+
+## R16. 更新の確認の st62 試験に陽性の対照が無い（task-8 F1 の残り）
+- 成果物: `crates/update-check/src/lib.rs`（st62 の試験）/ `St62UpdateCheckTest.kt`
+- 根拠: `-build` の無い同じ形の名前なら `latest` が見つかる、という対照が無い。名前の形がずれてどの名前も版に読めなくなっても試験は緑のままで、「`-build` の名前を候補にしない」ことを確かめなくなる
+- kind: technical
+- 提案: 同じ組で `-build` を外した名前なら版が見つかることを確かめる対照を足す（Rust と Kotlin の両方）
+
+## R17. `check-guards.sh` の `label_workflow` が許す if の行が広く、コマンド置換を通す（task-9 F1 の残り）
+- 成果物: `tools/release/check-guards.sh`
+- 根拠: `label_workflow` の if の行の許し方 `if \[\[ [^;&|]* \]\]; then` は `if [[ $(gh release create …) ]]; then` を通す。run の直書きを禁じる検査の抜け道になる
+- kind: technical
+- 提案: `"\$[A-Z_]+" == [a-z]+` 程度に狭め、コマンド置換を含む if を落とす自己試験を足す
+
+## R18. 凍結と契約の候補の検査に、自己試験が通らない分岐がある（task-1 F2・F3 の残り）
+- 成果物: `tools/check-released-migrations.sh` / `tools/check-contract-version.sh`
+- 根拠: 候補の移行が新しい側に無い場合の分岐（`check-released-migrations.sh`）と、契約で記録のタグが候補より前にある場合の分岐（`check-contract-version.sh`）を、どの自己試験も通していない。code-verify は受け入れる向きの誤りが捕まることを確かめているので害は小さい
+- kind: technical
+- 提案: 2 つの分岐を通す Scenario と自己試験を足す
