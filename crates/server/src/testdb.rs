@@ -175,7 +175,7 @@ struct Run {
 
 /// 片付けと作成の直列化の鍵（design D2。移行の直列化だった 4820251 とは別）。
 const LOCK_SWEEP_AND_CREATE: i64 = 4_820_252;
-/// 回の助言ロックの第 1 鍵（第 2 鍵は `hashtext('<id>')`）。
+/// 回の助言ロックの第 1 鍵（第 2 鍵は `hashtext('<id>')`）。`tools/check-test-db-growth.sh` が同じ値で外れるのを待つ。
 pub(crate) const LOCK_RUN_CLASS: i32 = 4_820_253;
 
 /// 回の database の名前（`url()` の末尾）。
@@ -239,6 +239,28 @@ pub(crate) fn run_id_of(name: &str) -> Option<&str> {
     .then(|| &name[.."ashiato_run_".len() + 12])
 }
 
+/// `DROP DATABASE IF EXISTS <name> WITH (FORCE)` を、通るか実時間の期限 30 秒（CH09 design D4）まで打ち直す。
+/// `name` は打つ字のまま（引用が要るなら呼ぶ側で付ける）。
+/// WITH (FORCE) が「permission denied to terminate process」で拒まれたことがある（ch04_isolated_many_in_parallel の Drop、
+/// 前の回の片付け）。原因は去りきっていない他の役や superuser の backend と疑うが、確かめていない。
+/// そうした接続はすぐ去るので、100ms から倍々（上限 3.2 秒）で待ってやり直して吸収する。
+async fn drop_database_retrying(conn: &mut sqlx::PgConnection, name: &str) -> Result<(), String> {
+    let mut wait_ms = 100;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let dropped = sqlx::raw_sql(&format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
+            .execute(&mut *conn)
+            .await
+            .map(|_| ())
+            .map_err(|e| format!("DROP DATABASE が通らない: {e}"));
+        if dropped.is_ok() || std::time::Instant::now() >= deadline {
+            return dropped;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
+        wait_ms = (wait_ms * 2).min(3200);
+    }
+}
+
 /// 前の回の database の片付け（design D6）。呼ぶ側が `LOCK_SWEEP_AND_CREATE` を持っている。
 /// 消すのは、持ち主のいない回（助言ロックを取れた）のものと、回の印の無い `_tmp_` の残りだけ。
 /// 消せなかったものは名前と理由を出して戻る（次の回がまた消す）。
@@ -276,11 +298,10 @@ async fn sweep_previous_runs(admin: &mut sqlx::PgConnection) {
         if !doomed {
             continue;
         }
-        let sql = format!(
-            "DROP DATABASE IF EXISTS \"{}\" WITH (FORCE)",
-            name.replace('"', "\"\"")
-        );
-        if let Err(e) = sqlx::raw_sql(&sql).execute(&mut *admin).await {
+        // 前の回の接続（app の役のものも）がまだ去りきっていないと WITH (FORCE) が一時的に断られる。
+        // Drop と同じやり直しで吸収する（1 度だけ打って諦めると、回の database が次の回まで残る。2026-12-04 の CI の疑い）。
+        let quoted = format!("\"{}\"", name.replace('"', "\"\""));
+        if let Err(e) = drop_database_retrying(&mut *admin, &quoted).await {
             // log-ok: 試験の足場の診断。database 名と DB のエラーだけで私的データは含まない
             eprintln!("testdb: {name} を片付けられなかった: {e}");
         }
@@ -443,28 +464,8 @@ impl Drop for TestDb {
                         let mut conn = sqlx::PgConnection::connect(&postgres_url)
                             .await
                             .map_err(|e| format!("postgres database へ繋げない: {e}"))?;
-                        let mut dropped: Result<(), String>;
-                        // WITH (FORCE) が「permission denied to terminate process」で拒まれたことが 1 度ある
-                        // （ch04_isolated_many_in_parallel。app の役で繋いだ試験は無く、ashiato_app の接続ではない）。
-                        // 原因は突き止めていない（autovacuum など superuser の backend を疑うが、確かめていない）。
-                        // そうした接続はすぐ去るので、100ms から倍々（上限 3.2 秒）で待ち、実時間の期限 30 秒（CH09 design D4）までやり直して吸収する。
-                        // それでも消せなければ、下で pg_stat_activity の繋がっているものを書き出し、次に起きたときに原因を名指す。
-                        let mut wait_ms = 100;
-                        let deadline =
-                            std::time::Instant::now() + std::time::Duration::from_secs(30);
-                        loop {
-                            dropped =
-                                sqlx::raw_sql(&format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
-                                    .execute(&mut conn)
-                                    .await
-                                    .map(|_| ())
-                                    .map_err(|e| format!("DROP DATABASE が通らない: {e}"));
-                            if dropped.is_ok() || std::time::Instant::now() >= deadline {
-                                break;
-                            }
-                            tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
-                            wait_ms = (wait_ms * 2).min(3200);
-                        }
+                        let mut dropped = drop_database_retrying(&mut conn, &name).await;
+                        // 消せなければ、pg_stat_activity の繋がっているものを書き出し、次に起きたときに原因を名指す。
                         if dropped.is_err() {
                             let who: Vec<String> = sqlx::query_scalar(
                                 "SELECT usename || '/' || backend_type FROM pg_stat_activity WHERE datname = $1",
