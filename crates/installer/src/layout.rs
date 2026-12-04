@@ -7,6 +7,8 @@ pub struct Layout {
     pub state_dir: &'static str,
     pub updater_dir: &'static str,
     pub db_dir: &'static str,
+    /// 拠点内のバックアップの組の既定の置き場（系統ごと。D19・D32（仮））
+    pub backup_sets_dir: &'static str,
     pub db_port: u16,
     pub server_port: u16,
 }
@@ -22,6 +24,7 @@ impl Layout {
             state_dir: r"C:\ProgramData\ashiato",
             updater_dir: updater.directory,
             db_dir: r"C:\ProgramData\ashiato\db\17",
+            backup_sets_dir: r"C:\ProgramData\ashiato\backups\sets",
             db_port: 55400,
             server_port: 18700,
         }
@@ -37,6 +40,7 @@ impl Layout {
             state_dir: r"C:\ProgramData\ashiato-dev",
             updater_dir: updater.directory,
             db_dir: r"C:\ProgramData\ashiato-dev\db\17",
+            backup_sets_dir: r"C:\ProgramData\ashiato-dev\backups\sets-dev",
             db_port: 55401,
             server_port: 18701,
         }

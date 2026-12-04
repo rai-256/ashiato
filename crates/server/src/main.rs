@@ -42,9 +42,28 @@ fn main() -> anyhow::Result<()> {
             }
             Some("migrate") => ashiato_server::run_migrate().await,
             Some("update-history") => ashiato_server::run_update_history(args).await,
-            Some(other) => anyhow::bail!("知らない引数: {other}（使えるのは migrate だけ）"),
+            // 予定を待たずに 1 回取る口は試験の組み立てだけ（ST30 / design D8）
+            #[cfg(ashiato_test_build)]
+            Some("backup") => ashiato_server::backup::run::run_command(args).await,
+            Some(other) => anyhow::bail!("{}", unknown_argument(other)),
         }
     })
+}
+
+/// 引数で選べる口（上の `match` と同じ並び）。試験の組み立てだけの口は、その組み立てでだけ挙げる。
+fn commands() -> Vec<&'static str> {
+    let mut names = vec!["service", "--version", "migrate", "update-history"];
+    if cfg!(ashiato_test_build) {
+        names.push("backup");
+    }
+    names
+}
+
+fn unknown_argument(other: &str) -> String {
+    format!(
+        "知らない引数: {other}（使えるのは {}）",
+        commands().join(" / ")
+    )
 }
 
 #[cfg(windows)]
@@ -70,10 +89,27 @@ fn run_windows_service() -> u32 {
     if end.needs_log() {
         service::log_startup_refusal("service_startup");
     }
+    // 止まらない仕事（応答の無いドライブの読み書きなど）を、サービスの停止が待ち続けない（ST30 code.md R23）
+    runtime.shutdown_timeout(std::time::Duration::from_secs(10));
     end.exit_code()
 }
 
 #[cfg(windows)]
 fn request_service_stop() {
     ashiato_server::service::request_stop();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // ST30 code.md R14: 知らない引数の文が、使える口を全部挙げる
+    #[test]
+    fn st30_cli_unknown_argument_names_every_command() {
+        let text = unknown_argument("bakup");
+        for name in ["service", "--version", "migrate", "update-history"] {
+            assert!(text.contains(name), "{text}");
+        }
+        assert_eq!(text.contains("backup"), cfg!(ashiato_test_build), "{text}");
+    }
 }
