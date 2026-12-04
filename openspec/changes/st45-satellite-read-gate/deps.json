@@ -4,5 +4,11 @@
     "spec_pr": 415,
     "spec_change": "st38-satellite-kind-approvals",
     "spec_at": "2026-12-04T15:10:46+00:00"
+  },
+  "ST24": {
+    "spec_sha": "c78e62dbdb9f085cd76c3a6da1eb14b353c0bda0",
+    "spec_pr": 418,
+    "spec_change": "st24-withhold-from-satellites",
+    "spec_at": "2026-12-04T15:10:52+00:00"
   }
 }
