@@ -462,7 +462,7 @@ EOF
   no_prune_writes || return 1
 
   echo "== Scenario: 90 日を過ぎて 91 日を過ぎていない番号の下書きは、余白の間は消さない"
-  set_draft "$(ago '90 days 12 hours')" 0 5
+  set_draft "$(ago '90 days - 12 hours')" 0 5
   run_prune >/dev/null 2>&1 || return 1
   no_prune_writes || return 1
 

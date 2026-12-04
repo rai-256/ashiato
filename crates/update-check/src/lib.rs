@@ -777,12 +777,13 @@ mod tests {
         }
     }
 
+    // 公開リリースに置く 4 つの名前（tools/release/label.sh の public_names と同じ）
     fn st62_build_assets(version: &str) -> Vec<String> {
         vec![
+            format!("ashiato-server-{version}-build-linux-x86_64.tar.gz"),
             format!("ashiato-server-{version}-build-windows-x86_64.zip"),
             format!("ashiato-collector-windows-{version}-build-x86_64.zip"),
             format!("ashiato-collector-{version}-build.apk"),
-            format!("ashiato-setup-{version}-build-windows-x86_64.exe"),
         ]
     }
 
@@ -816,8 +817,9 @@ mod tests {
     // Scenario: 下書きの名前の配布物は、今の更新の確認の候補にならない
     #[test]
     fn st62_build_named_assets_are_not_candidates() {
+        // 番号の下書きの 5 つ（tools/release/number.sh の expected_names と同じ。署名していない APK を含む）
         let mut assets = st62_build_assets("0.2.1");
-        assets.push("ashiato-collector-dev-0.2.1-build.apk".to_owned());
+        assets.push("ashiato-collector-0.2.1-build-unsigned.apk".to_owned());
         let refs: Vec<&str> = assets.iter().map(String::as_str).collect();
         st62_assert_no_update(&[release("v0.2.1", &refs)]);
     }

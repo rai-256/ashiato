@@ -174,6 +174,7 @@ jobs = doc.get("jobs") or {}
 if list(jobs)[:1] != ["plan"]: bad.append("最初の job が判定（plan）でない")
 plan, apply_ = jobs.get("plan") or {}, jobs.get("apply") or {}
 if "environment" in plan: bad.append("判定の job が Environment を持つ")
+if re.sub(r"\s|\$\{\{|\}\}", "", str(plan.get("if", ""))) != "github.ref=='refs/heads/main'": bad.append("判定の job が main の commit に限られていない（if: github.ref == 'refs/heads/main'）")
 if "needs" in plan: bad.append("判定の job が別の job を待つ")
 for name, job in jobs.items():
     if name != "apply" and "secrets." in json.dumps(job): bad.append("承認の job の外（%s）が secrets を読む" % name)
@@ -703,6 +704,8 @@ EOF
   label_mutant plan-environment -e '/^  plan:$/a\    environment: release'
   label_mutant plan-secret -e 's#^          GH_TOKEN: \${{ github.token }}$#&\n          K: ${{ secrets.ASHIATO_SIGNING_KEY_ALIAS }}#'
   label_mutant no-needs -e '/^    needs: plan$/d'
+  label_mutant plan-any-ref -e "/^    if: github.ref == 'refs\/heads\/main'$/d"
+  label_mutant plan-other-ref -e "s#^    if: github.ref == 'refs/heads/main'\$#    if: github.ref != ''#"
   label_mutant plan-writes -e 's#^        run: tools/release/label.sh plan "\$OP" "\$LABEL" "\$NUMBER"$#        run: tools/release/label.sh apply "$LABEL" "$NUMBER"#'
   label_mutant shallow-plan -e '0,/fetch-depth: 0/s//fetch-depth: 1/'
   echo "== Scenario: Git タグの push で起きる workflow は無い"

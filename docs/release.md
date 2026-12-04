@@ -133,9 +133,11 @@ tools/release/check-guards.sh owner --repo rai-256/ashiato
 正式版（`official`）・ベータ版（`beta`）のラベルは、番号を指す。操作は手動実行の `.github/workflows/label.yml`（`tools/release/label.sh`）だけで、人間が印 `v*` を打たない。
 
 1. Actions から `label.yml` を起こす。入力は `op`（`move`＝ラベルを番号へ動かす・`retract`＝取り下げ）・`label`（`official` / `beta`）・`number`（例 `0.4.1`）。起こすのは本人でもエージェントでも操作盤でもよい
-2. `plan` の job が、書かずに判定して run の要約に出す: ラベル・今の番号・次の番号・前の番号へ戻すか・ベータ版も動くか・付けられるか・効いている例外。`plan` は Environment も鍵も持たない
+2. `plan` の job が、書かずに判定して run の要約に出す: ラベル・今の番号・次の番号・前の番号へ戻すか・ベータ版も動くか・付けられるか・その番号の依存の脆弱性の検査で効いた例外。`plan` は Environment も鍵も持たず、main から起こしたときだけ走る（ほかの枝を選ぶと飛ばされ、`apply` も始まらない）
 3. 要約を見て、`apply` の job を承認する（Environment `release`。本人）。`apply` は `check-guards.sh rules`・`environments`・`approvals` を走らせ、判定をもう一度行い、初めて付けるときだけ署名して、配布物を検査してから書く。落ちれば鍵を使わず何も書かない
 4. 書いた後は `tools/release/label.sh verify-labels` で、公開リリースの説明文の行 `ashiato-labels:` と記録のタグ `v<番号>` が合うことを見る
+
+手元から `label.sh --repo <owner/repo>` で走らせるとき、gh はそのリポジトリへ、印 `build-<番号>` と記録のタグ `v<番号>` の読み書き（git）は `ASHIATO_LABEL_REMOTE`（既定 `origin`）へ向く。`plan move` と `apply` は、その remote の URL が `--repo` と同じリポジトリを指さなければ何もせずに止まる。使い捨てのリポジトリへ向けるときは、そのリポジトリの clone から走らせる（main と印 `build-<番号>` をそのリポジトリへ入れておく）。
 
 ### 前の番号へ戻す（D10）
 
@@ -147,7 +149,7 @@ tools/release/check-guards.sh owner --repo rai-256/ashiato
 
 ### 取り下げ（D14）
 
-`label.yml` の `op=retract`（`label.sh retract <番号>`）は、ラベルの無い公開リリースを下書きへ戻す。ラベルの行が空でなければ断る（先にラベルを別の番号へ動かす）。記録のタグと下書き `build-*` は消さない。
+`label.yml` の `op=retract`（`label.sh retract <番号>`）は、ラベルの無い公開リリースを下書きへ戻す。ラベルの行が空でなければ断る（先にラベルを別の番号へ動かす）。記録のタグと下書き `build-*` は消さない。取り下げの `plan` は、公開リリースがあることとラベルの行が空なことだけを見て、配布物・凍結と契約・依存の脆弱性の検査を通さない（勧告の出た番号も取り下げられる。D21（仮））。
 
 ### 急ぎの直し（D9）
 

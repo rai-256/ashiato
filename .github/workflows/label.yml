@@ -25,6 +25,9 @@ permissions:
   contents: read
 jobs:
   plan:
+    # 判定の job は Environment を持たずに書く権限の token（ルールセットの例外）を持つので、main の commit の label.sh だけを走らせる。
+    # 承認の job は Environment release の枝の規則で main に限られ、needs: plan で判定の後にしか始まらない
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       contents: write

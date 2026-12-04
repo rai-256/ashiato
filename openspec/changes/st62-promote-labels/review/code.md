@@ -48,8 +48,9 @@
 - 根拠: 実装は設計どおり。design D17 の表は `plan <op> <label> <number>` を op に依らず「D12 の変数・D16・D2・D5・…」とし、tasks 5.1 も `plan <move|retract>` を同じ順で書く。spec（286 行付近）は「判定が落ちたら承認の job を始めない」とする。`label.yml` の job `plan` は `op` に依らず `label.sh plan "$OP" "$LABEL" "$NUMBER"` を走らせ、取り下げを書く job `apply` は `needs: plan`。
   実測: `label.sh` の自己試験の偽の配布元（記録のタグ `v0.2.5` と、ラベルの行が空の公開リリース `v0.2.5`。Scenario「ラベルの無い公開リリースを下書きへ戻し、記録のタグを残す」と同じ形）で、`LABEL_FAKE_FAIL=tools/check-vulns.sh` にして `plan retract official 0.2.5` を走らせると rc=1・`NG: 配る物に入る依存の脆弱性の検査に落ちた`（落とさなければ rc=0）。試しの写し（`tools/release/label-probe.sh`）は走らせた後に消し、`git status --porcelain` と `git diff` が前と同じことを確かめた。
   design.md:116 は「今の確認から外すには取り下げ（D14）を使う」とする。外したい番号のうち、その番号の依存に勧告が出たもの・凍結の検査がその番号を断るものは、判定の job が落ちて承認の job まで届かない。取り下げで使わない入力 `label` も必須になっている
-- kind: premise
+- kind: conflict
 - 提案: 取り下げの判定は、変数と番号の形と公開リリースのラベルの行だけを見る（D16・D2・D5 を通さない）よう design D17・spec を直す。あわせて「脆弱性の検査が落ちる番号も取り下げの判定を通る」の Scenario と自己試験を足す
+- 処置: fixed D21 仮
 
 ## R2. 本人の決めた 90 日（ラベルの判定）と 91 日（消す手順）は試験で固定されていない。余白の Scenario の試験は 89.5 日前を見ている
 - 成果物: `tools/release/number.sh` / `tools/release/label.sh`
@@ -58,6 +59,7 @@
   91 日が 90 日以下になると、承認の後の判定（90 日まで通す）を通った書き込みの途中で配布物が消えうる（spec 600 行の 1 日の余白）。Q2 の「90 日」は本人の答え
 - kind: technical
 - 提案: 余白の試験の日時を `date -u -d "$now_s - 90 days - 12 hours"`（実測で `2026-09-04T12:00:00Z` = 90.5 日前）にする。`label.sh` に「89 日前の番号にはラベルを付けられる」の試験を足し、90 日の下限も固定する
+- 処置: fixed D19
 
 ## R3. `--repo` は gh の宛先だけを変え、記録のタグの読み書き（git）は `origin` に向く。11.1 の手順のとおり手元から `--repo <使い捨て>` で走らせると、本物の配布元を読み、条件がそろえば本物へ書く
 - 成果物: `tools/release/label.sh` / `openspec/changes/st62-promote-labels/tasks.md` 11.1 / `docs/release.md`
@@ -69,6 +71,7 @@
   逆に `ASHIATO_LABEL_REMOTE` を使い捨てに向けても、11.1 の使い捨てのリポジトリには main が無い（main を入れるのは 11.2）ので、`refs/remotes/<remote>/main` の祖先の確かめで止まる。11.1 は書いてある手順のままでは通らない
 - kind: irreversible
 - 提案: `--repo` を渡したら git の配布元も `https://github.com/<repo>.git` にする（か、`origin` の URL が `--repo` と違えば何もせずに止まる）。試験は push の宛先も `--repo` と突き合わせる。11.1 の手順に、使い捨てのリポジトリへ main と `build-<番号>` を入れることを書く
+- 処置: fixed D22 仮
 
 ## R4. 更新の確認の試験の「`<番号>-build` の名前」が、実際に置く名前の組と違う
 - 成果物: `crates/update-check/src/lib.rs`（`st62_build_assets`）/ `St62UpdateCheckTest.kt`
@@ -76,6 +79,7 @@
   壊して確かめた: 試験の名前を `expected_names` の 5 つに差し替えても `cargo test -p ashiato-update-check st62_` は 2 passed（結論は実際の名前でも成り立つ）。`-build` を外すと 2 failed（rc=101。試験は空振りでない）。どちらも戻して前と同じことを確かめた。Kotlin の試験の名前は読んだだけで、差し替えては走らせていない
 - kind: technical
 - 提案: 試験の名前を `number.sh` の `expected_names` と同じ 5 つ（(a) は `public_names` の 4 つ）にする
+- 処置: fixed 8.1
 
 ## code-verify の結論
 - 結論: 不一致（4 件。R1・R2・R3・R4）。検証コマンドの rc と本数は全部一致したが、R2 は `[x]` の 3.3 が名指しした Scenario を試験が観測していない。ほかは緑のまま残る隙間（R1 取り下げが判定の検査で止まる・R3 `--repo` が git の宛先を変えない・R4 試験の名前が実際の名前と違う）
@@ -102,6 +106,7 @@
 - 根拠: `label.yml:27-48` の plan は `environment` を持たず `permissions: contents: write`、checkout は `ref:` なし（= dispatch で選んだ ref の `GITHUB_SHA`）、job に `if: github.ref == 'refs/heads/main'` も無い（`grep -c 'github.ref' .github/workflows/label.yml` → 0）。走るのはその ref の `tools/release/label.sh` で、これは workflow のファイルではないので、変えるのに Workflows の権限は要らない。docs/release.md:101 のとおりルールセットの例外は GitHub Actions（全 workflow の token）なので、この token は `v*`・`build-*` の作成・削除・付け替えの規則を越え、公開リリースの配布物と説明文（ラベルの行）も書ける。D13 の Environment `release` の承認（本人）を通らずに、記録のタグを打つ・ラベルを動かす・公開の配布物（署名の無い Windows の zip を含む）を差し替える経路になる。`check-guards.sh workflows` はこの形を通す（rc=0 を実行して確かめた）。差分の前は、書く権限の token を持つ job は main の commit だけを走らせていた（number.yml は main の workflow_run の head_sha、nightly の publish は main に限る Environment）。なお §3.1 のエージェントの資格情報は Actions の書き（dispatch）を持たず、Workflows の書きは持つので、エージェントにとっては既存の経路（PR の workflow の書き換え）と同じ高さで、新たに届くのは「Actions の書きを持ち、Workflows の書きを持たない資格情報」から（確かさ 3。本物の dispatch は走らせていない）
 - kind: technical
 - 提案: plan の job に `if: github.ref == 'refs/heads/main'` を置く（apply は Environment の枝の規則で既に main に限られる）。`check-guards.sh workflows` の `label_workflow` で、plan にこの条件があることを見る
+- 処置: fixed D4
 
 ## /code-review（cea2252..46581e2）
 
@@ -112,33 +117,39 @@
 - 根拠: 公開済みの v0.4.1（ラベル無し）に入っている依存に新しい勧告が出て、取り下げたい。label.yml を op=retract で起こすと、plan の check-vulns.sh --number が rc=1 になり job が落ちる。apply（retract）は起動せず、脆弱な版は公開されたままになる。取り下げが一番要る場面で取り下げられない。（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D21 仮
 
 ## R7. 下書きの説明文に `ashiato-built-at:` の行が無いと、90 日の期限の確かめを丸ごと飛ばす。行が無いのは、この change より前（ST61）に作った下書きと、place が既にある下書きへ配布物を足した場合。place が built-at を書くのは create のときだけ。number.sh prune も行が無い下書きを消さないので、こうした番号は何日経ってもラベルを付けられる。Fix: 行が無いときは断るか、印 build-<番号> の commit の日時か下書きの作成日時を代わりに使う。
 - 成果物: tools/release/label.sh:137
 - 根拠: ST61 で作った build-0.2.1 の下書きに、number の run を走らせ直して -build 名の配布物を足す（built-at の行は付かない）。200 日後に `label.sh plan move official 0.2.1` を走らせると、90 日の判定を通ってラベルが付く。D19 の「90 日を過ぎた番号にはラベルを付けない」が破られる。（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D19
 
 ## R8. 前の公開リリースからラベルを外す手順で、一覧の読み込みの失敗を握りつぶしている。`mapfile -t held < <(numbers_of_label ...)` はプロセス置換なので、中の gh release list/view が落ちて die しても apply は止まらず、held が空のまま進む。新しい番号にはラベルが付き、前の番号からは外れない。その後 verify_labels が「official が 2 つ」で落ちるが、その時点で書き込みは全部済んでいる。Fix: 一覧はコマンド置換で一度変数に受け、失敗なら die してから配列にする（`list=$(numbers_of_label "$name") || die ...`）。
 - 成果物: tools/release/label.sh:392
 - 根拠: official を 0.2.5 から 0.2.6 へ動かす途中で、GitHub API が一時的に 502 を返す。v0.2.6 にラベルが付いた後、held が空になり v0.2.5 の official が残る。verify_labels が落ちて run は赤になるが、配布元では official を持つ公開リリースが 2 つある状態のまま止まる。（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D17
 
 ## R9. `--repo <owner/repo>` は GH_REPO だけを差し替え、git の宛先は REMOTE（既定は origin）のまま残る。そのため印 build-<番号> と記録のタグの読みや push（remote_ref_commit・git push）は、gh が書くリポジトリと別の場所へ行く。Fix: --repo のときは REMOTE も `https://github.com/<repo>` に合わせるか、手元の origin と --repo が違えば断る。
 - 成果物: tools/release/label.sh:968
 - 根拠: 手元が rai-256/ashiato2 の clone で、`label.sh --repo rai-256/ashiato apply official 0.4.1` を走らせる。build-0.4.1 と v0.4.1 は ashiato2 の origin で読んで push し、リリースは ashiato に作る。記録のタグとリリースが別のリポジトリに分かれて書かれる。（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D22 仮
 
 ## R10. 判定の要約の「効いている例外」に、この番号の検査で実際に使った行ではなく、osv-scanner.toml の期限内の行を全部出している。承認する人は、どの例外がこの番号を通したのかを要約から読み取れない。check-vulns.py --number は「== 効いた例外」を出しているが、label.sh はその出力を >/dev/null で捨てている。Fix: check-vulns.sh --number の「== 効いた例外」の節を要約に写す。
 - 成果物: tools/release/label.sh:173
 - 根拠: 表に期限内の例外が 5 行あり、番号 0.4.1 の配る物に当たるのは 1 行だけ。要約には 5 行全部が出るので、承認者は 1 行だけが効いたことを判断できないまま承認する。（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D17
 
 ## R11. apply の local 宣言で `release_tag="v$1"` と書いているが、$1 は番号でなくラベル（official・beta）。直後に `release_tag="v$number"` で上書きしているので今は害が無い。ただ、間に release_tag を使う行が入ると `vofficial` というタグを読むことになる。Fix: 宣言での初期化をやめる（`release_tag=` だけにする）。
 - 成果物: tools/release/label.sh:292
 - 根拠: 宣言と再代入の間に release_tag を使う確かめを足すと、存在しない vofficial を読み、リリースが無いと判定される。（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D17
