@@ -880,6 +880,17 @@ EOF
   ! cmp -s "$nreal" "$nf" || die '組を workflow の単位に置いた偽の number.yml が元と同じ'
   if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die '組を workflow の単位に置いた偽の number.yml を通した'; fi
   cp "$nreal" "$nf"
+  # 配る手順の文書（docs/release.md）が、最初の公開の前の設定をこの順で持つ
+  echo "== Scenario: 配る手順の文書は、最初の公開の前の設定と順を持つ"
+  local doc="${CHECK_GUARDS_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}/docs/release.md" term pos prev=0
+  [[ -f "$doc" ]] || die "配る手順の文書が無い: $doc"
+  for term in 'エージェントの資格情報' 'ルールセット' 'Environment `release`' 'check-guards.sh owner' '鍵' 'ASHIATO_LABELS_OPEN'; do
+    pos="$(grep -bo -F -- "$term" "$doc" | awk -F: -v p="$prev" '$1 > p {print $1; exit}')"
+    [[ -n "$pos" ]] || die "配る手順の文書に、前の語より後ろで '$term' が無い"
+    prev="$pos"
+  done
+  grep -q 'ST63・ST64 の後' "$doc" || die '配る手順の文書に、最初の公開を ST63・ST64 の後にすると書かれていない'
+  grep -q '^### 急ぎの直し' "$doc" || die '配る手順の文書に、急ぎの直しの節が無い'
   workflow
   echo "OK: rules・Environment・workflow の守りを検査した"
 }

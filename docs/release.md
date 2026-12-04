@@ -21,8 +21,8 @@
 ### 番号の組み立ての置き場と欠番（D1・D7）
 
 - 番号を決めたら組む前に、その commit を指す印 `build-<番号>` を配布元へ push する（`tools/release/number.sh tag`）。同じ名前の印があれば断られる。配った印 `v*` ・開発版の印には数えない
-- 組み立てた配布物は、同じ名前の下書きのリリースに全部残す（`number.sh place`。署名していない携帯の APK `ashiato-collector-<番号>-unsigned.apk` も）。説明文の行は `ashiato-build: <番号> <commit の 40 桁>`。消さない
-- 組み立てが落ちた番号は、番号付けの run を走らせ直せば同じ番号の続きを置く。走らせ直さずに次の番号が付けば、落ちた番号は欠番になる（中身は次の番号の組み立てに入っている）。欠番を別の commit に作り直さない。印を消さず動かさない
+- 組み立てた配布物は、同じ名前の下書きのリリースに置く（`number.sh place`。署名していない携帯の APK `ashiato-collector-<番号>-unsigned.apk` も）。説明文の行は `ashiato-build: <番号> <commit の 40 桁>` と `ashiato-built-at: <UTC の日時>`。正式版かベータ版のラベルを一度も付けていない番号の下書きの配布物は、作った日時から 91 日を過ぎると番号付けが消す（`number.sh prune`。この change が入った時から消し、変数 `ASHIATO_LABELS_OPEN` は見ない。消す前に説明文へ `ashiato-pruned: <UTC の日時>` の行を足す）。ラベルを付けた番号の下書きとタグ `build-*` は消さない（下書きのリリースの説明文も残す）
+- 組み立てが落ちた番号は、番号付けの run を走らせ直せば同じ番号の欠けた配布物だけを足す（消した番号（`ashiato-pruned:` の行）には何も足さない）。走らせ直さずに次の番号が付けば、落ちた番号は欠番になる（中身は次の番号の組み立てに入っている）。欠番を別の commit に作り直さない。印を消さず動かさない
 - 下書きの説明文の commit が渡した commit と違うとき、`number.sh` は何も置かずに止まる（印を消して別の commit に作り直した形）
 
 ### 番号付けが止まったとき（D9・D14）
@@ -71,34 +71,95 @@
 
 開発版の鍵は正式な鍵と別にする。開発版に携帯の APK を載せ始めるのは ST54 からなので、ST52 では作らず、`nightly` にも置かない。ST54 で `tools/release/make-key.sh dev <keystore>` を実行し、控えを USB に 1 部置く。
 
-## 3. エージェントの資格情報
+## 3. 最初の公開の前に本人が入れる設定と順
 
-本物の作業は ST53 が main に入った後に本人が行う。最初の印を打つ前に、ハーネスの token を fine-grained token に差し替える。持たせる権限は Contents の読み書き、Pull requests と Issues の読み書き、Workflows の書き、Actions の読みだけとし、Administration・Environments・Deployments・Secrets は持たせない。
+本物の作業は ST53 が main に入った後に本人が行う。**最初の本物の公開は ST63・ST64 の後にする**（D12。ST63 が更新の確認でラベルを読み、ST64 が 0.1.x の機器の入れ替えを決める。その前に出すと、記しの無いラベル付きの配布物が外に出る）。
+次の順に進める。順を飛ばさない。
 
-**正式な鍵を `release` に置く前に、ST53 で「受け入れて進める（リリースの前に判断し直す）」とした IMP-01・IMP-02 を判断し直す**（`python3 scripts/imp_ledger.py risks .` に出る。印を push できる人が main を通さずに鍵を読む経路と、本人の管理者の資格情報がエージェントと同じ OS の利用者に残る件。鍵は一度読まれると取り返せないので、期限に依らず、鍵を置く前にここで必ず判断する）。
+1. エージェントの資格情報の切り替え（§3.1）
+2. ルールセットと Environment `release`（§3.2）
+3. `check-guards.sh owner`（§3.3）
+4. 鍵（§3.4）
+5. 変数 `ASHIATO_LABELS_OPEN`（§3.5）
 
-差し替えた資格情報で、管理権限が無いことを確認する。
+変数と job の中の確かめ（`rules`・`environments`・`approvals`）は守りの本体ではない。書き込みの権限があれば変数は開けられ、印の commit の workflow は変えられる。守りの本体は Environment `release` の承認と、ルールセットと、鍵を置く前の本人の判断である。
+
+### 3.1 エージェントの資格情報
+
+最初の公開の前に、ハーネスの token を fine-grained token に差し替える。持たせる権限は Contents の読み書き、Pull requests と Issues の読み書き、Workflows の書き、Actions の読みだけとし、Administration・Environments・Deployments・Secrets は持たせない。
+
+**正式な鍵を `release` に置く前に、ST53 で「受け入れて進める（リリースの前に判断し直す）」とした IMP-01・IMP-02 を判断し直す**（`python3 scripts/imp_ledger.py risks .` に出る。印を push できる人が main を通さずに鍵を読む経路と、本人の管理者の資格情報がエージェントと同じ OS の利用者に残る件。鍵は一度読まれると取り返せないので、鍵を置く前にここで必ず判断する）。
 
 ```bash
 tools/release/check-guards.sh agent-credential --repo rai-256/ashiato
 ```
 
-このコマンドが `rc=0` でなければ鍵を置かない。ハーネスの `gh pr merge --merge` と PR 本文の PATCH は管理権限を使わない。workflow の中の確かめは、印の commit の workflow を変更できれば守りの本体にならない。
+`rc=0` でなければ鍵を置かない。
 
-## 4. ルールセットと承認者
+### 3.2 ルールセットと Environment `release`
 
-最初の印の前に、印 `v*` の削除と付け替えを拒む ST52 のルールセットを入れる。`release` Environment は tag `v*` だけを対象にし、本人を必須の承認者として付ける。管理者の飛ばしを外し、自分の承認を禁じない。`nightly` Environment は branch `main` だけを対象にする。
+- ルールセット: 印 `v*` と `build-*` の作成・削除・付け替えを拒む（`creation`・`deletion`・`update` か `non_fast_forward`）。例外は GitHub Actions だけにする。開発版の印 `nightly` は毎回付け替えるので対象にしない
+- Environment `release`: 承認者は本人。管理者が飛ばせない設定にし、自分の承認を禁じない。**配る対象は枝 `main` だけ**（旧い印 `v*` ではない）。`nightly` Environment は今のまま枝 `main` だけ
 
 ```bash
 tools/release/check-guards.sh rules --repo rai-256/ashiato
+tools/release/check-guards.sh environments --repo rai-256/ashiato
 tools/release/check-guards.sh approvals --repo rai-256/ashiato
 ```
 
-`check-guards.sh approvals` が `rc=0` でなければ公開を止める。承認するときは、印の commit が main の祖先で、PR を通って入ったことを見る。workflow の中の `check-guards.sh approvals` は守りの本体ではなく、印の commit の workflow で走る補助の止めである。
+どれかが `rc=0` でなければ鍵を置かず、公開しない。承認するときは、`label.yml` の判定の要約（§4）を見る。
+
+### 3.3 `check-guards.sh owner`
+
+ルールセットの例外の一覧は workflow の token では返らないので、本人が管理者の資格情報で手元から走らせる。`v*`・`build-*` の規則の例外が GitHub Actions だけであることを見る。
+
+```bash
+tools/release/check-guards.sh owner --repo rai-256/ashiato
+```
+
+`rc=0` でなければ鍵を置かない。走らせた後は、エージェントの資格情報へ戻す。
+
+### 3.4 鍵
+
+§3.1〜§3.3 の後で、`release` Environment に正式な鍵を置く（§5）。
+
+### 3.5 変数 `ASHIATO_LABELS_OPEN`
+
+リポジトリ変数 `ASHIATO_LABELS_OPEN` を `1` にするまで、`label.sh plan` と `apply` は何も書かずに落ちる。**最後に開ける。** ST63・ST64 が済み、§3.1〜§3.4 が済んだ後に、本人が `1` にする。変数は誤って承認を押すことを防ぐだけで、書き込みの権限があれば変えられる（守りの本体ではない）。
+90 日で消す手順（`number.sh prune`）は変数を見ない。変数が閉じていても、ラベルの無い 91 日を過ぎた下書きの配布物は消える。
+
+## 4. ラベルの操作（D4）
+
+正式版（`official`）・ベータ版（`beta`）のラベルは、番号を指す。操作は手動実行の `.github/workflows/label.yml`（`tools/release/label.sh`）だけで、人間が印 `v*` を打たない。
+
+1. Actions から `label.yml` を起こす。入力は `op`（`move`＝ラベルを番号へ動かす・`retract`＝取り下げ）・`label`（`official` / `beta`）・`number`（例 `0.4.1`）。起こすのは本人でもエージェントでも操作盤でもよい
+2. `plan` の job が、書かずに判定して run の要約に出す: ラベル・今の番号・次の番号・前の番号へ戻すか・ベータ版も動くか・付けられるか・効いている例外。`plan` は Environment も鍵も持たない
+3. 要約を見て、`apply` の job を承認する（Environment `release`。本人）。`apply` は `check-guards.sh rules`・`environments`・`approvals` を走らせ、判定をもう一度行い、初めて付けるときだけ署名して、配布物を検査してから書く。落ちれば鍵を使わず何も書かない
+4. 書いた後は `tools/release/label.sh verify-labels` で、公開リリースの説明文の行 `ashiato-labels:` と記録のタグ `v<番号>` が合うことを見る
+
+### 前の番号へ戻す（D10）
+
+ラベルは前の番号へも動かせる。要約が「前の番号へ戻す」と今と次の番号を出す。効くのはラベルを読む更新の確認（ST63）の組み立てからで、**今の更新の確認は配布物の名前の版の最大を取るので、戻しても今は効かない**。今の確認から外すには取り下げ（下）を使う。
+
+### ベータ版が付いて動く（D11）
+
+正式版がベータ版より新しい番号へ動くと、ベータ版も同じ番号へ動く（「新しい」は番号の 3 つの数字の比べ）。ベータ版を一度も付けていなければ、ベータ版は付かない。
+
+### 取り下げ（D14）
+
+`label.yml` の `op=retract`（`label.sh retract <番号>`）は、ラベルの無い公開リリースを下書きへ戻す。ラベルの行が空でなければ断る（先にラベルを別の番号へ動かす）。記録のタグと下書き `build-*` は消さない。
+
+### 急ぎの直し（D9）
+
+別の枝の番号は作らない。壊れた番号は削除・付け替えせず、**main で直して次の番号へ正式版のラベルを動かす**。出したくない変更が main に入っていれば、main で戻してから次の番号（CI が通って付く）を待つ。修正の枝（`release/*`）は切らない。
+
+### 番号が消えた・ラベルを付けられない
+
+ラベルを一度も付けていない番号の下書きの配布物は、作った日時（`ashiato-built-at:`）から 91 日を過ぎると消える（§0）。消した番号（`ashiato-pruned:` の行）と、記録のタグが無く 90 日を過ぎた番号には、`label.sh plan` がラベルの付与を断る。新しい番号で出し直す。
 
 ## 5. 鍵と Secrets
 
-§3 の資格情報と §4 の承認者を確認した後で、`release` Environment に正式な鍵を置く。`ASHIATO_SIGNING_KEYSTORE_B64`、`ASHIATO_SIGNING_STORE_PASSWORD`、`ASHIATO_SIGNING_KEY_ALIAS`、`ASHIATO_SIGNING_KEY_PASSWORD` を同じ名前で登録し、正式な証明書の SHA-256 を `ASHIATO_CERT_SHA256` に置く。keystore の値は `base64 -w0 <正式なkeystore>`（`-w` が無い環境では改行を除いた base64）から作る。
+§3.1〜§3.3 の後で、`release` Environment に正式な鍵を置く。`ASHIATO_SIGNING_KEYSTORE_B64`、`ASHIATO_SIGNING_STORE_PASSWORD`、`ASHIATO_SIGNING_KEY_ALIAS`、`ASHIATO_SIGNING_KEY_PASSWORD` を同じ名前で登録し、正式な証明書の SHA-256 を `ASHIATO_CERT_SHA256` に置く。keystore の値は `base64 -w0 <正式なkeystore>`（`-w` が無い環境では改行を除いた base64）から作る。
 
 証明書の指紋は、次の完全なコマンドで計算し、値は手順・ログ・チャットに出さない。
 
@@ -110,23 +171,10 @@ keytool -exportcert -keystore <正式なkeystore> -alias "$ASHIATO_SIGNING_KEY_A
 
 開発版の公開設定はリポジトリ変数 `ASHIATO_NIGHTLY_PUBLISH=on` とし、設定が無い間は公開しない。
 
-## 6. 最初の印と開発版の公開
+## 6. 開発版の公開と PR の成果物
 
-§3 の資格情報・§4 のルールセットと承認者・§5 の鍵を確認した後で、本人が次の順に進める。正式版・ベータ版は印でソースを示し、それ以外は組み立てた commit で示す。
-
-1. main の CI が緑で、配布物の組み立てが完了していることを確認する。
-2. main の公開する commit を checkout し、`git tag v<版番号> <commit>` で最初の印を main の commit に打つ。`tools/release/version.sh plan v<版番号>` が通ることを確認してから `git push origin v<版番号>` を行う。
-3. release workflow が `check-guards.sh rules`、`check-guards.sh approvals`、正式版の署名、`ASHIATO_CERT_SHA256` による指紋確認、`check-artifacts.sh`、GitHub Release 作成の順で進むことを確認する。
-4. 公開された配布物を、印 `v<版番号>` を checkout した手元で検査する。
-
-   ```bash
-   dir="$(mktemp -d)"
-   gh release download v<版番号> -D "$dir"
-   tools/release/check-artifacts.sh "$dir" --channel <beta|release> --expect-version <版番号>
-   ```
-
-5. 開発版の公開を始めるときは、main の変更がある日に nightly workflow を動かし、`ASHIATO_NIGHTLY_PUBLISH=on` のときだけ公開する。nightly の公開先は main に開いた `nightly` Environment である。携帯の APK は開発版の鍵で公開 job 内だけで署名し、正式版とは別のアプリとして公開する。開発版は正式版と別の DB に接続し、説明文の先頭にサポートしない旨を毎回書き直す。
-   最初の公開では workflow がリリース `nightly` を先行公開として作る（手で作らなくてよい）。公開は、新しい配布物を先に載せ（同じ名前は置き換え）、載った後で今回の配布物に無い名前（前日の版の配布物）だけを消し、最後に印 `nightly` を動かす。載せるのに失敗したときは前の配布物が残る。
+開発版の公開を始めるときは、main の変更がある日に nightly workflow を動かし、`ASHIATO_NIGHTLY_PUBLISH=on` のときだけ公開する。nightly の公開先は main に開いた `nightly` Environment である。携帯の APK は開発版の鍵で公開 job 内だけで署名し、正式版とは別のアプリとして公開する。開発版は正式版と別の DB に接続し、説明文の先頭にサポートしない旨を毎回書き直す。
+最初の公開では workflow がリリース `nightly` を先行公開として作る（手で作らなくてよい）。公開は、新しい配布物を先に載せ（同じ名前は置き換え）、載った後で今回の配布物に無い名前（前日の版の配布物）だけを消し、最後に印 `nightly` を動かす。載せるのに失敗したときは前の配布物が残る。
 
 PR の成果物は ST53 が main に入った後に本人が掃除する。ST53 より前の commit の `package-linux`・`release-package` だけを対象にし、ST53 後の成果物は消さない。
 
@@ -152,7 +200,7 @@ gh api --method DELETE repos/rai-256/ashiato/actions/artifacts/<artifact-id>
 
 ## 8. 壊れた版
 
-壊れた正式版は削除・付け替えせず、次の番号で直す。修正は main に入れ、CI が通って付いた次の番号（`build-<番号>`）の commit に印 `v<番号>` を付ける。修正の枝（`release/*`）は切らない。印は main の祖先で、印の commit に番号の印があり、印の 3 つの数字がその番号と同じときだけ公開される（`tools/release/version.sh plan v<番号>` で確かめる）。
+壊れた番号は削除・付け替えしない。急ぎの直しは §4 の「急ぎの直し」のとおり、main で直して次の番号へ正式版のラベルを動かす。今の更新の確認から外したいときは取り下げ（§4）を使う。
 
 ### PostgreSQL の小さい版を上げる PR
 
