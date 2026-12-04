@@ -150,28 +150,82 @@ checkout_block() {
   ' <<<"$block"
 }
 
-# 公開の job の手順を割り、承認者の確かめの手順と署名の手順の番号を「<承認> <署名>」で出す（どちらも無ければ 0）。
-# 字面でなく手順として見る: 注釈の行は数えず、承認の手順は run がちょうど `tools/release/check-guards.sh approvals` で、
-# `if:` と `continue-on-error` を持たないものだけ（code_verify R15・/code-review R26）
-publish_steps() {
-  python3 -c 'import re,sys
-steps=[]; cur=None
-for line in sys.stdin.read().splitlines():
-    # 空行と注釈の行は手順を切らない（YAML では同じ手順の中。再レビュー）
-    if not line.strip() or line.lstrip().startswith("#"): continue
-    if re.match(r"      - ", line): cur=[line]; steps.append(cur)
-    elif cur is not None and re.match(r"        \S", line): cur.append(line)
-    elif cur is not None and not re.match(r"\s{9,}", line): cur=None
-    elif cur is not None: cur.append(line)
-approval=sign=0
-for i, st in enumerate(steps, 1):
-    keys=[re.sub(r"^      - ", "        ", l) for l in st]
-    if not approval and any(re.fullmatch(r"        run: tools/release/check-guards\.sh approvals\s*", k) for k in keys) \
-       and not any(re.match(r"        (if|continue-on-error):", k) for k in keys):
-        approval=i
-    if not sign and any("tools/release/sign-apk.sh" in k for k in keys):
-        sign=i
-print(approval, sign)'
+# ラベルの workflow を読む（ST62 D4）。判定の job（plan）は最初で、Environment も鍵の secrets も needs も持たない。
+# 承認の job（apply）は plan を needs に持ち、Environment release を持つ。run は tools/release/label.sh を呼ぶだけ（論理は台本に置く）。
+label_workflow() {
+  python3 - "$1" <<'PY'
+import json, re, sys
+try:
+    import yaml
+except ImportError:
+    print("label.yml を読むのに python3 の yaml が要る"); sys.exit(1)
+text = open(sys.argv[1], encoding="utf-8").read()
+doc = yaml.safe_load(text) or {}
+bad = []
+on = doc.get(True, doc.get("on")) or {}
+inputs = ((on.get("workflow_dispatch") or {}).get("inputs")) or {}
+if (inputs.get("op") or {}).get("options") != ["move", "retract"]: bad.append("入力 op の選択肢が move・retract でない")
+if (inputs.get("label") or {}).get("options") != ["official", "beta"]: bad.append("入力 label の選択肢が official・beta でない")
+if "number" not in inputs: bad.append("入力 number が無い")
+run_name = str(doc.get("run-name", ""))
+for k in ("op", "label", "number"):
+    if "inputs." + k not in run_name: bad.append("run-name に入力 %s が無い" % k)
+jobs = doc.get("jobs") or {}
+if list(jobs)[:1] != ["plan"]: bad.append("最初の job が判定（plan）でない")
+plan, apply_ = jobs.get("plan") or {}, jobs.get("apply") or {}
+if "environment" in plan: bad.append("判定の job が Environment を持つ")
+if "needs" in plan: bad.append("判定の job が別の job を待つ")
+for name, job in jobs.items():
+    if name != "apply" and "secrets." in json.dumps(job): bad.append("承認の job の外（%s）が secrets を読む" % name)
+needs = apply_.get("needs")
+if needs not in ("plan", ["plan"]): bad.append("承認の job が判定の job を needs に持たない")
+env = apply_.get("environment")
+if (env.get("name") if isinstance(env, dict) else env) != "release": bad.append("承認の job が Environment release を持たない")
+labelsh = re.compile(r"tools/release/label\.sh (plan|apply|retract) ")
+for name, job in jobs.items():
+    for step in job.get("steps") or []:
+        for line in str(step.get("run", "")).splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or line in ("fi", "else") or re.fullmatch(r"if \[\[ [^;&|]* \]\]; then", line): continue
+            if not line.startswith("tools/release/label.sh "): bad.append("%s の run が label.sh を呼ぶだけでない: %s" % (name, line))
+        if "uses" in step and not re.match(r"actions/(checkout|setup-java)@[0-9a-f]{40}", step["uses"]): bad.append("%s が許さない action を使う: %s" % (name, step["uses"]))
+def calls(job): return set(labelsh.findall(json.dumps(job)))
+if "plan" not in calls(plan): bad.append("判定の job が label.sh plan を呼ばない")
+if not {"apply", "retract"} <= calls(apply_): bad.append("承認の job が label.sh apply と retract を呼ばない")
+if calls(plan) & {"apply", "retract"}: bad.append("判定の job が書く操作を呼ぶ")
+for line in bad: print(line)
+sys.exit(1 if bad else 0)
+PY
+}
+
+# タグ v* の push で起きる workflow を持たない（ST62 D15）。release.yml も無い
+no_tag_workflows() {
+  local f
+  [[ ! -e "$root/.github/workflows/release.yml" ]] || { die 'release.yml がある（タグ v* の公開は外した）'; return 1; }
+  for f in "$root"/.github/workflows/*.yml; do
+    python3 - "$f" <<'PY' || { die "$(basename "$f") が Git タグの push で起きる（on.push.tags）"; return 1; }
+import sys
+import yaml
+doc = yaml.safe_load(open(sys.argv[1], encoding="utf-8")) or {}
+on = doc.get(True, doc.get("on"))
+push = on.get("push") if isinstance(on, dict) else None
+sys.exit(1 if isinstance(push, dict) and ("tags" in push or "tags-ignore" in push) else 0)
+PY
+  done
+}
+
+# 台本の関数の中で、承認者の確かめ（check-guards.sh approvals を含む守りの確かめの反復）が、署名と配布元への書き込みより前にある（ST62 D13）
+label_script_order() {
+  local file="$1" fn body approval first_bad
+  for fn in apply retract; do
+    body="$(awk -v fn="$fn" '$0 == fn "() {" {f=1} f {print} f && /^}/ {exit}' "$file")"
+    [[ -n "$body" ]] || { die "label.sh に $fn が無い"; return 1; }
+    approval="$(grep -nE '^  for name in rules environments approvals; do$' <<<"$body" | head -n1 | cut -d: -f1)"
+    [[ -n "$approval" ]] || { die "label.sh の $fn が守りの確かめ（rules・environments・approvals）の反復を持たない"; return 1; }
+    sed -n "$((approval + 1))p" <<<"$body" | grep -qF 'check-guards.sh" "$name"' || { die "label.sh の $fn の守りの確かめの反復が check-guards.sh を呼ばない"; return 1; }
+    first_bad="$(grep -nE 'sign-apk\.sh|gh release (create|upload|edit)|git -C .* (tag|push) ' <<<"$body" | head -n1 | cut -d: -f1)"
+    [[ -z "$first_bad" || "$approval" -lt "$first_bad" ]] || { die "label.sh の $fn が、承認者の確かめより前に署名か書き込みをする"; return 1; }
+  done
 }
 
 # 番号付けの workflow の手順を許す形に限る（spec: 公開する手順と印 v* を作る手順を持たない。code-verify R2）。
@@ -386,8 +440,8 @@ number_workflow() {
 }
 
 workflow() {
-  local ci="$root/.github/workflows/ci.yml" release="$root/.github/workflows/release.yml" nightly="$root/.github/workflows/nightly.yml"
-  [[ -f "$ci" && -f "$release" && -f "$nightly" ]] || die 'workflow が不足している'
+  local ci="$root/.github/workflows/ci.yml" label="$root/.github/workflows/label.yml" nightly="$root/.github/workflows/nightly.yml"
+  [[ -f "$ci" && -f "$label" && -f "$nightly" ]] || die 'workflow が不足している'
   number_workflow "$root/.github/workflows/number.yml" || return 1
   grep -q 'tools/release/changes.sh code' "$ci" || die 'ci が共有の code 判定を使っていない'
   # 変わったものの一覧をパイプで判定へ渡さない。大きな一覧では grep -q が先に終わり、左の printf が SIGPIPE で落ち、
@@ -402,18 +456,20 @@ workflow() {
   grep -q 'upload-artifact' "$ci" || die 'ci に upload-artifact が無い'
   grep -q 'cron: "0 15 \* \* \*"' "$nightly" || die 'nightly の cron が違う'
   job_block "$nightly" publish | grep -q "ASHIATO_NIGHTLY_PUBLISH == 'on'" || die 'nightly publish の条件が無い'
-  job_block "$release" plan | grep -q 'version.sh plan' || die 'release の plan が無い'
+  label_workflow "$label" || { die 'label.yml の形が違う'; return 1; }
+  no_tag_workflows || return 1
+  label_script_order "$root/tools/release/label.sh" || return 1
+  grep -q 'tools/release/label.sh --self-test' "$ci" || die 'ci が label.sh の自己試験を走らせない'
   job_block "$nightly" plan | grep -q 'version.sh nightly-plan' || die 'nightly の nightly-plan が無い'
   # 判定の step（id: plan）は shell: bash で走らせる。書かないと bash -e（pipefail なし）で走り、
   # version.sh が出力の後に落ちても tee の 0 で緑になる（code.md R13・R25・R27・R32）
   local plan_name plan_file plan_step
-  for plan_name in nightly release; do
+  for plan_name in nightly; do
     plan_file="$root/.github/workflows/$plan_name.yml"
     plan_step="$(job_block "$plan_file" plan | awk '/^      - id: plan$/{f=1; print; next} f && /^      - /{exit} f{print}')"
     [[ -n "$plan_step" ]] || { die "$plan_name の判定 job に id: plan の step が無い"; return 1; }
     grep -qxF '        shell: bash' <<<"$plan_step" || { die "$plan_name の判定の step（id: plan）の shell が bash と書かれていない（書かないと pipefail なしで走る）"; return 1; }
   done
-  job_block "$release" package-linux | grep -qE 'ASHIATO_APK_UNSIGNED(:[[:space:]]*|=)"?1' || die 'release の APK が unsigned でない'
   job_block "$nightly" package-linux | grep -q 'tools/release/build.sh apk' || die 'nightly の組み立て job に APK が無い'
   job_block "$nightly" publish | grep -q 'tools/release/publish-nightly.sh' || die 'nightly の公開 job が公開手順を使っていない'
   [[ "$(grep -c 'tools/release/publish-nightly.sh' "$nightly")" == "$(job_block "$nightly" publish | grep -c 'tools/release/publish-nightly.sh')" ]] || die 'nightly の公開手順が publish 以外から呼ばれる'
@@ -445,10 +501,6 @@ workflow() {
   for job in package-linux package-windows; do
     job_block "$ci" "$job" | grep -q "^[[:space:]]*$head_ref" || die "ci の $job が配布物を組む commit を checkout しない"
   done
-  local approval_step sign_step
-  # 無いときも 0 を出し、下の NG の文で落とす（pipefail で黙って落ちない。final review R7）
-  read -r approval_step sign_step < <(job_block "$release" publish | publish_steps)
-  [[ "$approval_step" -gt 0 && "$sign_step" -gt 0 && "$approval_step" -lt "$sign_step" ]] || die 'release publish が署名前に承認者を確かめない'
   local artifacts_block
   artifacts_block="$(job_block "$ci" package-artifacts)"
   grep -q 'uses: actions/checkout@' <<<"$artifacts_block" || die 'ci の package-artifacts に checkout が無い'
@@ -460,18 +512,21 @@ workflow() {
   grep -q "^[[:space:]]*$head_ref" <<<"$built_checkout" || die 'package-artifacts の built checkout が commit を指定しない'
   grep -q 'version.sh source built/Cargo.toml' <<<"$artifacts_block" || die 'package-artifacts の版番号が built からでない'
   grep -q -- '--expect-license built/LICENSE' <<<"$artifacts_block" || die 'package-artifacts の LICENSE が built からでない'
-  job_block "$release" plan | grep -q 'version.sh plan' && job_block "$release" plan | grep -q 'fetch-depth: 0' || die 'release の判定 job が shallow checkout'
+  job_block "$label" plan | grep -q 'fetch-depth: 0' || die 'label の判定 job が shallow checkout'
+  job_block "$label" apply | grep -q 'fetch-depth: 0' || die 'label の承認の job が shallow checkout'
   job_block "$nightly" plan | grep -q 'version.sh nightly-plan' && job_block "$nightly" plan | grep -q 'fetch-depth: 0' || die 'nightly の判定 job が shallow checkout'
   # 配る組み立ての重い自己試験は package-linux（Rust・Java・node・Android SDK がそろう job）で走らせる（code_verify R29）
   local heavy
-  for heavy in check-artifacts.sh sign-apk.sh make-key.sh; do
+  for heavy in check-artifacts.sh sign-apk.sh make-key.sh label.sh; do
     job_block "$ci" package-linux | grep -q "tools/release/$heavy --self-test" || die "ci の package-linux で $heavy の自己試験が走らない"
   done
   # 署名の台本にも期待の指紋を渡す（鍵の取り違えを署名の前に止める。code_verify R26）
-  [[ "$(job_block "$release" publish | grep -c 'ASHIATO_EXPECT_CERT_SHA256: \${{ vars.ASHIATO_CERT_SHA256 }}\|ASHIATO_EXPECT_CERT_SHA256: "\${{ vars.ASHIATO_CERT_SHA256 }}"')" -ge 2 ]] || die 'release の署名または検査に期待の指紋が渡らない'
-  [[ "$(job_block "$release" publish | grep -c 'contents: write')" == 1 ]] || die 'release publish の書く権限が無い'
+  [[ "$(job_block "$label" apply | grep -c 'ASHIATO_EXPECT_CERT_SHA256: \${{ vars.ASHIATO_CERT_SHA256 }}')" == 1 ]] || die 'label の署名と検査に期待の指紋が渡らない'
+  [[ "$(job_block "$label" apply | grep -c 'ASHIATO_LABELS_OPEN: \${{ vars.ASHIATO_LABELS_OPEN }}')" == 1 ]] || die 'label の承認の job に ASHIATO_LABELS_OPEN が渡らない'
+  [[ "$(job_block "$label" plan | grep -c 'contents: write')" == 1 && "$(job_block "$label" apply | grep -c 'contents: write')" == 1 ]] || die 'label の判定と承認の job の書く権限が 1 つずつでない'
+  [[ "$(job_block "$label" apply | grep -c 'actions: read')" == 1 ]] || die 'label の承認の job が Environment の規則を読めない'
   [[ "$(job_block "$nightly" publish | grep -c 'contents: write')" == 1 ]] || die 'nightly publish の書く権限が無い'
-  [[ "$(grep -h -c 'contents: write' "$release" "$nightly" | awk '{s += $1} END {print s+0}')" == 2 ]] || die '書く権限が publish 以外にもある'
+  [[ "$(grep -c 'contents: write' "$nightly")" == 1 && "$(grep -c 'contents: write' "$label")" == 2 ]] || die '書く権限が publish・label の job 以外にもある'
 }
 
 code_change_requires_package() {
@@ -565,8 +620,6 @@ EOF
   if GH_REPO_JSON="$work/repo-admin.json" PATH="$work:$PATH" "$0" agent-credential --repo fake/repo >/dev/null 2>&1; then die '管理者資格情報を通した'; fi
   echo "== Scenario: 管理者でない資格情報では、エージェントの資格情報の確かめを通る"
   GH_REPO_JSON="$work/repo-agent.json" PATH="$work:$PATH" "$0" agent-credential --repo fake/repo >/dev/null
-  local saved="$root/.github/workflows/release.yml"
-  cp "$saved" "$work/release.yml"
   printf '{"branch_policies":[{"type":"branch","name":"main"},{"type":"tag","name":"v*"}]}\n' >"$work/release-env-too-open.json"
   export GH_ENV_RELEASE_JSON="$work/release-env-too-open.json"
   if PATH="$work:$PATH" environments >/dev/null 2>&1; then die 'Environment の開きすぎを通した'; fi
@@ -590,7 +643,8 @@ EOF
   export GH_ENV_RELEASE_JSON="$work/release-env.json"
   local fake_root="$work/tree"
   mkdir -p "$fake_root/.github/workflows"
-  cp "$root/.github/workflows/ci.yml" "$root/.github/workflows/release.yml" "$root/.github/workflows/nightly.yml" "$root/.github/workflows/number.yml" "$fake_root/.github/workflows/"
+  mkdir -p "$fake_root/tools/release"; cp "$root/tools/release/label.sh" "$fake_root/tools/release/label.sh"
+  cp "$root/.github/workflows/ci.yml" "$root/.github/workflows/label.yml" "$root/.github/workflows/nightly.yml" "$root/.github/workflows/number.yml" "$fake_root/.github/workflows/"
   sed '/tools\/release\/build.sh apk/d' "$root/.github/workflows/nightly.yml" >"$fake_root/.github/workflows/nightly.yml"
   if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die 'APK の無い偽 nightly を通した'; fi
   sed '/tools\/release\/build.sh apk/a\      - run: tools/release/sign-apk.sh' "$root/.github/workflows/nightly.yml" >"$fake_root/.github/workflows/nightly.yml"
@@ -614,12 +668,38 @@ EOF
   ! cmp -s "$root/.github/workflows/nightly.yml" "$fake_root/.github/workflows/nightly.yml" || die 'shell: bash を外した偽 nightly が元と同じ'
   if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die '判定の step に shell: bash の無い偽 nightly を通した'; fi
   cp "$root/.github/workflows/ci.yml" "$root/.github/workflows/nightly.yml" "$fake_root/.github/workflows/"
-  # 判定の step の shell: bash を外した偽 release（code.md R32）
-  sed '/^      - id: plan$/,/^        run: /{/^        shell: bash$/d}' "$root/.github/workflows/release.yml" >"$fake_root/.github/workflows/release.yml"
-  ! cmp -s "$root/.github/workflows/release.yml" "$fake_root/.github/workflows/release.yml" || die 'shell: bash を外した偽 release が元と同じ'
-  if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die '判定の step に shell: bash の無い偽 release を通した'; fi
-  if sed 's/contents: write/contents: read/' "$root/.github/workflows/release.yml" >"$fake_root/.github/workflows/release.yml" && CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die 'release publish の権限欠落を通した'; fi
-  cp "$root/.github/workflows/release.yml" "$fake_root/.github/workflows/release.yml"
+  echo "== Scenario: ラベルの workflow は、書く job を承認の Environment に置き、論理をスクリプトに置く"
+  local lf="$fake_root/.github/workflows/label.yml" lreal="$root/.github/workflows/label.yml"
+  label_mutant() {  # $1 = 名前、残りは sed の引数。壊した偽の label.yml は workflows の検査が落とす
+    local name="$1"; shift
+    sed "$@" "$lreal" >"$lf"
+    ! cmp -s "$lreal" "$lf" || die "偽の label.yml（$name）が元と同じ"
+    if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die "偽の label.yml（$name）を通した"; fi
+    cp "$lreal" "$lf"
+  }
+  label_mutant no-run-name -e '/^run-name:/d'
+  label_mutant no-retract -e 's/options: \[move, retract\]/options: [move]/'
+  label_mutant no-beta -e 's/options: \[official, beta\]/options: [official]/'
+  label_mutant no-environment -e '/^    environment:$/,/^      name: release$/d'
+  label_mutant other-environment -e 's/^      name: release$/      name: nightly/'
+  label_mutant inline-logic -e 's#^        run: tools/release/label.sh plan "\$OP" "\$LABEL" "\$NUMBER"$#        run: gh release create v1; tools/release/label.sh plan "$OP" "$LABEL" "$NUMBER"#'
+  label_mutant no-fingerprint -e '/ASHIATO_EXPECT_CERT_SHA256:/d'
+  label_mutant no-labels-open -e '/ASHIATO_LABELS_OPEN:/d'
+  label_mutant no-actions-read -e '/^      actions: read$/d'
+  echo "== Scenario: 判定の job は、Environment も鍵も持たず、承認の job の前にある"
+  label_mutant plan-environment -e '/^  plan:$/a\    environment: release'
+  label_mutant plan-secret -e 's#^          GH_TOKEN: \${{ github.token }}$#&\n          K: ${{ secrets.ASHIATO_SIGNING_KEY_ALIAS }}#'
+  label_mutant no-needs -e '/^    needs: plan$/d'
+  label_mutant plan-writes -e 's#^        run: tools/release/label.sh plan "\$OP" "\$LABEL" "\$NUMBER"$#        run: tools/release/label.sh apply "$LABEL" "$NUMBER"#'
+  label_mutant shallow-plan -e '0,/fetch-depth: 0/s//fetch-depth: 1/'
+  echo "== Scenario: Git タグの push で起きる workflow は無い"
+  label_mutant tag-push -e 's#^  workflow_dispatch:$#  push:\n    tags: ["v*"]\n  workflow_dispatch:#'
+  printf 'name: x\non:\n  push:\n    tags: ["v*"]\njobs: {}\n' >"$fake_root/.github/workflows/x.yml"
+  if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die 'on.push.tags を持つ workflow を通した'; fi
+  rm "$fake_root/.github/workflows/x.yml"
+  cp "$root/.github/workflows/ci.yml" "$fake_root/.github/workflows/release.yml"
+  if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die 'release.yml を通した'; fi
+  rm "$fake_root/.github/workflows/release.yml"
   echo "== Scenario: CI の更新の試験の組み立ては、0.0.x だけを名乗る"
   CHECK_GUARDS_ROOT="$root" "$0" workflows >/dev/null 2>&1 || die '本物の ci.yml が 0.0.x の検査を通らない'
   if sed 's/0\.0\.2:old/0.4.0:old/' "$root/.github/workflows/ci.yml" >"$fake_root/.github/workflows/ci.yml" && ! cmp -s "$root/.github/workflows/ci.yml" "$fake_root/.github/workflows/ci.yml" && CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die '0.4.0 の更新の試験の組み立てを通した'; fi
@@ -642,29 +722,23 @@ EOF
   if sed '/^  package-linux:$/,/^    steps:$/ s/^    steps:$/    steps:\n      - run: echo ASHIATO_BUILD_VERSION=0.2.0 >> "$GITHUB_ENV"/' "$root/.github/workflows/ci.yml" >"$fake_root/.github/workflows/ci.yml" && CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die 'GITHUB_ENV へ番号の版番号を書く偽の ci.yml を通した'; fi
   grep -q 'ASHIATO_BUILD_VERSION=0.2.0 >> ' "$fake_root/.github/workflows/ci.yml" || die '偽の ci.yml（GITHUB_ENV）に版番号が入っていない'
   cp "$root/.github/workflows/ci.yml" "$fake_root/.github/workflows/ci.yml"
-  echo "== Scenario: 公開の job は、署名の前に承認者を確かめる"
-  # approvals の行が無いときは、理由（NG の文）を出して落ちる（pipefail で黙って落ちない。final review R7）
-  local no_approvals_output
-  if sed '/tools\/release\/check-guards.sh approvals/d' "$root/.github/workflows/release.yml" >"$work/release-no-approvals.yml" && cp "$work/release-no-approvals.yml" "$fake_root/.github/workflows/release.yml" && no_approvals_output="$(CHECK_GUARDS_ROOT="$fake_root" "$0" workflows 2>&1)"; then die '承認者の確かめ無しを通した'; fi
-  grep -qF 'NG: release publish が署名前に承認者を確かめない' <<<"$no_approvals_output" || die "承認者の確かめ無しで NG の文を出さない: $no_approvals_output"
-  if awk '/check-guards.sh approvals/{line=$0; next} /sign-apk.sh/{print; print line; next} {print}' "$root/.github/workflows/release.yml" >"$work/release-swapped.yml" && cp "$work/release-swapped.yml" "$fake_root/.github/workflows/release.yml" && CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die '署名前でない承認者の確かめを通した'; fi
-  cp "$root/.github/workflows/release.yml" "$fake_root/.github/workflows/release.yml"
-  # 字面が残っていても、走らない・失敗を飲む承認の手順は数えない（code_verify R15・/code-review R26）
-  local variant
-  for variant in comment or-true if-false continue-on-error blank-continue-on-error; do
-    case "$variant" in
-      comment) sed 's#^      - run: tools/release/check-guards.sh approvals$#      \# - run: tools/release/check-guards.sh approvals#' ;;
-      or-true) sed 's#^\(      - run: tools/release/check-guards.sh approvals\)$#\1 || true#' ;;
-      if-false) sed 's#^      - run: tools/release/check-guards.sh approvals$#      - if: false\n        run: tools/release/check-guards.sh approvals#' ;;
-      continue-on-error) sed 's#^      - run: tools/release/check-guards.sh approvals$#      - run: tools/release/check-guards.sh approvals\n        continue-on-error: true#' ;;
-      blank-continue-on-error) sed 's#^      - run: tools/release/check-guards.sh approvals$#      - run: tools/release/check-guards.sh approvals\n\n        continue-on-error: true#' ;;
-    esac <"$root/.github/workflows/release.yml" >"$fake_root/.github/workflows/release.yml"
-    ! cmp -s "$root/.github/workflows/release.yml" "$fake_root/.github/workflows/release.yml" || die "偽の release.yml（$variant）が元と同じ"
-    if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die "走らない承認者の確かめ（$variant）を通した"; fi
-  done
-  cp "$root/.github/workflows/release.yml" "$fake_root/.github/workflows/release.yml"
+  echo "== Scenario: ラベルの操作の job は、署名と書き込みの前に承認者を確かめる"
+  local lsh="$fake_root/tools/release/label.sh" lsreal="$root/tools/release/label.sh"
+  script_mutant() {  # $1 = 名前、残りは sed の引数
+    local name="$1"; shift
+    sed "$@" "$lsreal" >"$lsh"
+    ! cmp -s "$lsreal" "$lsh" || die "偽の label.sh（$name）が元と同じ"
+    if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die "偽の label.sh（$name）を通した"; fi
+    cp "$lsreal" "$lsh"
+  }
+  script_mutant no-approvals -e 's/^  for name in rules environments approvals; do$/  for name in rules environments; do/'
+  script_mutant sign-before-approvals -e '/^apply() {/,/^}/{' -e '/^  for name in rules environments approvals; do$/i\' -e '  "$ROOT/tools/release/sign-apk.sh" early' -e '}'
+  script_mutant write-before-approvals -e '/^apply() {/,/^}/{' -e '/^  for name in rules environments approvals; do$/i\' -e '  gh release create early' -e '}'
+  script_mutant push-before-approvals -e '/^apply() {/,/^}/{' -e '/^  for name in rules environments approvals; do$/i\' -e '  git -C "$ROOT" push -q "$REMOTE" early' -e '}'
+  script_mutant retract-edit-before-approvals -e '/^retract() {/,/^}/{' -e '/^  for name in rules environments approvals; do$/i\' -e '  gh release edit early' -e '}'
+  script_mutant guards-not-called -e 's#check-guards.sh" "\$name"#check-guards.sh" rules#'
   # ci の code 判定が共有の台本を呼ばなくなれば、workflows の検査が落ちる（final review R19）
-  cp "$root/.github/workflows/release.yml" "$root/.github/workflows/nightly.yml" "$fake_root/.github/workflows/"
+  cp "$root/.github/workflows/label.yml" "$root/.github/workflows/nightly.yml" "$fake_root/.github/workflows/"
   sed 's#tools/release/changes.sh code#tools/release/not-changes.sh code#' "$root/.github/workflows/ci.yml" >"$fake_root/.github/workflows/ci.yml"
   if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die 'YAML の code 判定が台本を呼ばないのを通した'; fi
   # 変わったものの一覧をパイプで判定へ渡す偽の ci.yml（code.md R28）

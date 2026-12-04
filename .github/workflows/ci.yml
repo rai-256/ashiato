@@ -563,6 +563,7 @@ jobs:
       - run: tools/release/check-artifacts.sh --self-test
       - run: tools/release/sign-apk.sh --self-test
       - run: tools/release/make-key.sh --self-test
+      - run: tools/release/label.sh --self-test
 
   package-windows:
     needs: changes

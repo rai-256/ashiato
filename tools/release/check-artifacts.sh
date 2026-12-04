@@ -512,7 +512,6 @@ self_test() {
     rm -f "$zip_out"; (cd "$stage" && zip -q -r "$zip_out" .)
   }
   local out="$work/out" real="$work/real"; mkdir -p "$out" "$real"
-  echo "== Scenario: 配布物が 1 つでも欠ければ公開しない"
   printf '%s+0000000000000000000000000000000000000000' "$v" > "$work/missing-stamp"
   cp "$root/LICENSE" "$work/LICENSE"
   fake_notices >"$work/THIRD-PARTY-NOTICES.txt"
