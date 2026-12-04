@@ -133,14 +133,14 @@
 
 ## Task 11: 離席・停止・除外・取れていない区間の行の印（Q5）
 
-- [ ] 11.1 離席の記録の印を対にそろえる（`data-sensitivity`「離席の記録は、離席した記録と戻った記録の対で印を持つ」。D35（仮））。`crates/server/src/withhold.rs` の 1 件の付け外しで、指定した記録が PC の離席の記録（`c02-window` の `kind = 'idle'`）なら、同じ利用者・同じ `device_id`・同じ `event_time` で `transition` が逆の記録を同じまとまりで付け・外し、台帳に記録ごとに行を積む（件数は指定した 1 件）。
+- [x] 11.1 離席の記録の印を対にそろえる（`data-sensitivity`「離席の記録は、離席した記録と戻った記録の対で印を持つ」。D35（仮））。`crates/server/src/withhold.rs` の 1 件の付け外しで、指定した記録が PC の離席の記録（`c02-window` の `kind = 'idle'`）なら、同じ利用者・同じ `device_id`・同じ `event_time` で `transition` が逆の記録を同じまとまりで付け・外し、台帳に記録ごとに行を積む（件数は指定した 1 件）。
   印のある「離席した」（`enter`）記録の対になる「戻った」（`leave`）記録が後から届いたら、保存と同じまとまりで印を付ける（D29（仮）の後から届いた記録の段と同じ置き場）。読み出し（`crates/server/src/day_records.rs`）は変えない（対の印はいつもそろう）。錠の関数・収集の記録の門の関数本体は変えない（D5）。
   試験（`crates/server/src/withhold_tests.rs`。名前の接頭辞 `st24_away_pair_`）: `// Scenario: 戻った後の離席の行に印を付けると、離席した記録にも印が付く`・`// Scenario: 離席の間に付けた印は、後から届いた戻った記録にも付く`（取り込みの API で届ける。偽データの戻った記録は、記録の時刻を離席の始まりにし、区間の終わりを戻った時刻にする。読み出しは `/day/records`）・`// Scenario: 離席の記録の印を外すと、対の両方の印が外れる`
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st24_ && test "$(cargo test -p ashiato-server st24_away_pair_ -- --list 2>/dev/null | grep -c ": test$")" -ge 3 && test "$(cargo test -p ashiato-server st24_ -- --list 2>/dev/null | grep -c ": test$")" -ge 83'` rc=0
-- [ ] 11.2 時刻順の記録の PC の離席・PC の停止・PC の除外の件数・携帯の取れていない区間の行に、畳まれていない 1 件と同じボタン（「出さない」/「出さないを外す」）と確認（「この 1 件の印を外しますか。」）を行の右に置く（`browsing-views`「1 日の画面から印を付けられる記録」。D34・D33（仮））。1 日の一覧の取れていない時間の行（`GapRow`）には置かない（D36（仮））。`web/src/timeline.ts` の `isMarkable` を時刻順の記録 1 件の全部（画面に出る種類）に広げ、事実と違う注記（「識別子が無い」「本人に問うている」）を直す。印のある行の右に文字「出さない」。
+- [x] 11.2 時刻順の記録の PC の離席・PC の停止・PC の除外の件数・携帯の取れていない区間の行に、畳まれていない 1 件と同じボタン（「出さない」/「出さないを外す」）と確認（「この 1 件の印を外しますか。」）を行の右に置く（`browsing-views`「1 日の画面から印を付けられる記録」。D34・D33（仮））。1 日の一覧の取れていない時間の行（`GapRow`）には置かない（D36（仮））。`web/src/timeline.ts` の `isMarkable` を時刻順の記録 1 件の全部（画面に出る種類）に広げ、事実と違う注記（「識別子が無い」「本人に問うている」）を直す。印のある行の右に文字「出さない」。
   e2e（`web/e2e/st24-withhold.spec.ts` に足す。偽データは `tools/seed.d/` の新しいファイルか試験の中の取り込み API で置く）: `// Scenario: 離席・停止・除外・取れていない区間の行にも印を付けられる`（4 つの行ごとに、確認が出ない・文字「出さない」・ボタンの文字を別々の assert にする。ボタンの幅と高さが 24 以上であることも測る）・`// Scenario: 離席の行の印を外すときは 1 件と同じに確かめる`・`// Scenario: 離席・停止・除外・取れていない区間の行も、確認で外すを選ぶと印が外れる`（行ごとに、確認の文・「出さない」の文字が消えること・ボタンの文字を別々の assert にする）・`// Scenario: 滞在に印を付けた時間の中の離席の行は、印の無いまま 1 件で付けられる`（THEN の 4 つ —— 印が無いこと・「出さない」のボタンが出ること・文字「出さない（滞在の印）」が出ないこと・押すと確認なしで印が付くこと —— を別々の assert にする）
   検証: `scripts/quiet-run e2e -- bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cd web && npm run test:e2e -- st24-withhold.spec.ts day-timeline.spec.ts day-feeling.spec.ts'` rc=0 / `bash -c 'cd web && npx tsc --noEmit && npx vitest run'` rc=0
-- [ ] 11.3 この change の全 Scenario に印があること、サーバの全試験・lint が通ることを確かめ直す（Task 10 の後に Scenario を足したため）。
+- [x] 11.3 この change の全 Scenario に印があること、サーバの全試験・lint が通ることを確かめ直す（Task 10 の後に Scenario を足したため）。
   検証: `python3 scripts/check_scenarios.py . st24-withhold-from-satellites` rc=0 /
   `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server && test "$(cargo test -p ashiato-server st24_ -- --list 2>/dev/null | grep -c ": test$")" -ge 83'` rc=0 /
   `scripts/quiet-run clippy -- cargo clippy -p ashiato-server --all-targets -- -D warnings` rc=0
