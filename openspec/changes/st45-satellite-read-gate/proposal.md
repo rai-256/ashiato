@@ -50,29 +50,30 @@
 
 ### Modified Capabilities
 
-- **`data-sensitivity`** —— 読み出しの門（承認・印・欄の抜き取り・消した滞在の時間の座標）、読んだ台帳（追記のみ・断った求めも残す・書けなければ 500）、台帳を書き出しに入れることを **ADDED** で足す見込み。
-  欄の表（ST38 の「種類をまたぐ欄を登録簿に持つ」）に PC と主観の行を足すか、門の側の規則で持つかは design で決める。足すなら ST38 の delta の Requirement を **MODIFIED** で積む
-- **`satellite-platform`** —— 「衛星の資格情報では、まだどの口も通らない」（ST38 の delta）を **MODIFIED** して記録を読むエンドポイントだけを通す。衛星向けの API 契約の版の値を名指しする Requirement と、
-  「衛星向けの口への求めを、読み出しの記録に 1 求め 1 行残す」（ST42。`access_log.rs` の「衛星向けの API は記録を返さない」という前提を直す。C17）も **MODIFIED** の見込み
+- **`data-sensitivity`** —— **ADDED 6**: 承認のある種類だけを返す・「出さない」の印と消した記録を返さない（書庫の印付けの隙間も閉じる）・承認していない種類の欄を抜く・消した滞在の時間の座標をソースを問わず抜く・読んだ台帳（追記のみ・断った求めも残す・書けなければ 500）・台帳を書き出しに入れる。
+  欄の表（ST38 の「種類をまたぐ欄を登録簿に持つ」）には PC と主観の行を足さず、門の規則（位置を承認していない衛星には、位置が中身でない種類の記録から座標を抜く）で持つ（design D13（仮））。ST38 の Requirement は変えない
+- **`satellite-platform`** —— **ADDED 2**: 記録を読むエンドポイント（引数・並び・区切り・続き・断り）・版 1 の記録の形。
+  **MODIFIED 9**: 「衛星の資格情報では、まだどの口も通らない」（記録を読むエンドポイントを契約に載せる）・「設定画面に「衛星と資格情報」の節がある」（節の頭の文。下の「画面」）・「衛星向けの口への求めを、読み出しの記録に 1 求め 1 行残す」（記録を読むエンドポイントは台帳と同じトランザクションで返す前に書く。C17）・
+  版の値を名指しする 6 つ（宣言・契約・版の一覧・自分が誰か・壊す変更・無い版。版 `1.1` → `1.2`）
 
 **capability の照合**（`docs/stories/INDEX.md`）: ST45 は `data-sensitivity` と `satellite-platform` に割り当てられていて、合っている。前倒しは無い。INDEX の表は変えない。
 
 - 台帳を書き出しに入れる（Q2）のは、ST38 D11 と同じく `data-sensitivity` の ADDED に置く（`data-durability` の書き出しの Requirement は変えない）
-- 申し送り `docs/handoff/ST45.md` の st17 C2（主観の口 `/feelings` を門に通す）は、C1 で内部の API を衛星に開けないので、正典 `subjective-log` の「資格情報を持つ呼び出し元」は書き換えずに済む見込み
-  （衛星の資格情報を断るのは `satellite-platform` の側の Requirement）。主観は新しいエンドポイントから門を通って出る。spec の段で正典の文を確かめ、書き換えが要るなら `subjective-log` を足し、INDEX の行に ST45 を足す
+- 申し送り `docs/handoff/ST45.md` の st17 C2（主観の口 `/feelings` を門に通す）は、C1 で内部の API を衛星に開けないので、正典 `subjective-log` の「資格情報を持つ呼び出し元」は書き換えない
+  （衛星の資格情報を断るのは `satellite-platform` の側の Requirement。data-sensitivity の Scenario `衛星の資格情報では主観の内部の口は通らない` で固定する）。主観は新しいエンドポイントから門を通って出る。`subjective-log` は触らないので INDEX の行は変えない
 - FR-50 の改訂（Q1）は衛星と AI への読み出しだけに効き、書き出し（NFR-16）と削除（`record-deletion`）の振る舞いは変えない
 
 ## Impact
 
 - **サーバ**（`crates/server`）: 衛星の読むエンドポイント（`satellite_api.rs` の隣に門のモジュール）・欄を抜く関数（座標の形は書き出しの `export/excluded.rs` の見つけ方を共有）・読んだ台帳・
   `access_log.rs`（衛星向けの API の注記と同じトランザクション）・`export.rs`（台帳の分類）・`lib.rs`（router と衛星向けの契約）
-- **移行**（`migrations/`）: 読んだ台帳の表 2 つ（追記のみ）と、欄の表に行を足すならその行。`migrations/ORDER` の末尾に 1 行。書き換え禁止の検査は `tools/check-immutable.d/` の新しいファイル
-- **契約**: `docs/satellite-api/versions.json` と `docs/satellite-api/v1/*`（読むエンドポイント。マイナーバージョンを 1 つ上げる）
-- **画面**: 無い（Q2。e2e は増えない）
+- **移行**（`migrations/`）: 読んだ台帳の表 2 つ（追記のみ）。欄の表には行を足さない。`migrations/ORDER` の末尾に 1 行。書き換え禁止の検査は `tools/check-immutable.d/` の新しいファイル
+- **契約**: `docs/satellite-api/versions.json` と `docs/satellite-api/v1/*`（読むエンドポイント。版 `1.1` → `1.2`）。版の値を固定している ST42・ST38 の試験も直す
+- **画面**: 台帳の画面は作らない（Q2）。設定画面の「衛星と資格情報」の節の頭の文だけを直す（ST38 の文「承認しても、読み出しと書き込みの口ができるまで衛星へは渡りません」は、この Story で偽になる。design D10）。e2e は ST38・ST29 の 2 つのファイルの確かめを直す
 - **試験**: 登録簿の全論理ソースを「緯度経度が中身の種類」か「抜く側」に分類し尽くす試験（書き出しの `COORD_SOURCES` / `NO_COORD_SOURCES` と同じ形）、解析した値の文字列にだけ座標を持つ記録の材料、
   消した時間をまたぐウィンドウの題名の材料（09:50〜10:20 の地図の題名と 10:00〜11:00 の消した滞在）
-- **前提の Story**: ST42 は archive 済み。**ST38（承認と欄の表）と ST24（「出さない」の印と束ねた形）は archive 前で、下流の gate もまだ**。
-  この Story の specs はどちらの delta にも積む（承認の行・欄の表・印の列と束ねた形）ので、**specs 以降は両方の gate（か archive）を待ち、この段は proposal までで止める**
+- **前提の Story**: ST42 は archive 済み。ST38（承認と欄の表。gate 済み `aff8e8d`・PR #415）と ST24（「出さない」の印と束ねた形。gate 済み `c78e62d`・PR #418）は archive 前で、specs はその SHA の delta を読んで書いた（`deps.json`）。
+  satellite-platform の MODIFIED のうち 7 つは ST38 の delta の Requirement に積む（archive は ST38 の archive の後）
 - **走っている change との重なり**:
   - `st38-satellite-kind-approvals`: `data-sensitivity`・`satellite-platform` と、`satellite_api.rs`・`export.rs`・`lib.rs`・衛星向けの契約の版を触る。ST45 は ST38 の上に積む（requires）。差し戻しはしない
   - `st24-withhold-from-satellites`: `data-sensitivity` と `export.rs`・記録の表のビューを触る。ST45 は印と束ねた形を読むだけで、印の付け方は変えない
