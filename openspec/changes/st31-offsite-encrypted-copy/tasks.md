@@ -28,8 +28,8 @@
 
 ## Task 1: restic を版と指紋で固定し、試験の rest-server を用意する
 
-- [ ] 1.1 `tools/release/restic.lock`（D14）: Windows（`restic_0.18.1_windows_amd64.zip`）と Linux（`restic_0.18.1_linux_amd64.bz2`）の `url_windows=`・`url_linux=` と `sha256_windows=`・`sha256_linux=`（GitHub の release から 1 回落として `sha256sum` で控える）・`version=0.18.1`・許諾の文の場所。`tools/release/restic.sh`: `fetch <windows|linux> <置き場>`（指紋を比べ、違えば rc≠0 で「指紋が違う」）・`--self-test`（偽の zip と、指紋を差し替えた lock で `// Scenario: restic の指紋が違えば組まない` の印つきで rc≠0 と「指紋が違う」を見る）
-  検証: `tools/release/restic.sh --self-test` rc=0 / `bash -c 'grep -cE "^sha256_(windows|linux)=[0-9a-f]{64}$" tools/release/restic.lock | grep -qx 2'` rc=0
+- [ ] 1.1 `tools/release/restic.lock`（D14）: Windows（`restic_0.18.1_windows_amd64.zip`）と Linux（`restic_0.18.1_linux_amd64.bz2`）の `url_windows=`・`url_linux=` と `sha256_windows=`・`sha256_linux=`（GitHub の release から 1 回落として `sha256sum` で控える）・`version=0.18.1`・許諾の文の場所。Windows の CI の試験（Task 10.2）だけで使う rest-server（`rest-server_0.14.0_windows_amd64.zip`）の `url_rest_server_windows=`・`sha256_rest_server_windows=` も同じ lock に置く（配布物には入れない）。`tools/release/restic.sh`: `fetch <windows|linux> <置き場>`（指紋を比べ、違えば rc≠0 で「指紋が違う」）・`--self-test`（偽の zip と、指紋を差し替えた lock で `// Scenario: restic の指紋が違えば組まない` の印つきで rc≠0 と「指紋が違う」を見る）
+  検証: `tools/release/restic.sh --self-test` rc=0 / `bash -c 'grep -cE "^sha256_(windows|linux|rest_server_windows)=[0-9a-f]{64}$" tools/release/restic.lock | grep -qx 3'` rc=0
 - [ ] 1.2 `tools/st31-offsite-env.sh`（`up` / `down` / `--self-test`）: `restic.sh fetch linux` で restic を取り、docker で rest-server 0.14.0 を `--private-repos` とパスワードの表で起こし（番号は `tools/ports.sh` の割り当てに足す。並走する worktree と被らない形）、環境を `$TMPDIR/st31-offsite.env` に書く。`--self-test` は起こして `restic init`・`backup`・`snapshots` が通り、`down` で container と置き場と `$TMPDIR/st31-offsite.env` が消えることを見る
   検証: `tools/st31-offsite-env.sh --self-test` rc=0
 - [ ] 1.3 許諾と脆弱性: `tools/licenses/` の表と全文に restic（BSD 2 条項）を足す。`tools/check-vulns.sh` に restic の版の問い合わせ（OSV の Go の module `github.com/restic/restic`。D14）を足し、自己検査に `// Scenario: 脆弱性の検査が restic の版を見る`（既知の脆弱性を持つ版として偽の答えを返す差し込みで、restic の名前と版を挙げて落ちる）を置く。依存を変えたら AGENTS.md の「依存の脆弱性」に従う
@@ -71,13 +71,13 @@
 - [ ] 5.1 `crates/server/src/offsite/restic.rs`（D1・D12）: `spawn.rs` から restic を起こす（`RESTIC_PASSWORD` と rest-server の URLのパスワードは子プロセスの環境にだけ。機械の名前 `ashiato`・cache は `offsite\cache`・`--json`）。終了コードと JSON の決まった欄だけを読み、標準誤りの本文は捨てて失敗の種類（D12 の対応）に写す。`unlock`（止まった送りのロック）を送りの前に走らせる。
   試験（Task 1 の rest-server）: `// Scenario: restic の引数にパスワードと鍵が無い`・`// Scenario: 止まった送りのロックは、次の送りの前に外れる`（restic を止めてロックを残し、次の送りと prune が通る）
   検証: `bash -c 'tools/st31-offsite-env.sh up && set -a && . "$TMPDIR/st31-offsite.env" && set +a && scripts/quiet-run ct -- cargo test -p ashiato-server st31_restic_ ; rc=$?; tools/st31-offsite-env.sh down; [ $rc = 0 ] && test "$(cargo test -p ashiato-server st31_restic_ -- --list 2>/dev/null | grep -c ": test$")" -ge 2'` rc=0
-- [ ] 5.2 `crates/server/src/offsite/target.rs`（D2・D3）: 名前を引いてIP アドレスの全部が許した範囲に入るかを見る（名前解決は差し込める形）・初めて繋ぐと保管庫を作り id を `offsite\state.json` に控える・id が違えば `repo_mismatch`・控えた id があって保管庫が無ければ作り直して `repo_recreated`。
+- [ ] 5.2 `crates/server/src/offsite/target.rs`（D2・D3）: 既定の範囲は `crates/server/src/offsite/nets.rs` の定数だけに置き、そのパスを `tools/check-private.allow` に足す（試験は IP アドレスを定数から作り、字面を書かない）。名前を引いてIP アドレスの全部が許した範囲に入るかを見る（名前解決は差し込める形）・初めて繋ぐと保管庫を作り id を `offsite\state.json` に控える・id が違えば `repo_mismatch`・控えた id があって保管庫が無ければ作り直して `repo_recreated`。
   試験: `// Scenario: 私設網の外のIP アドレスには送らない`・`// Scenario: 私設網の中のIP アドレスには送る`・`// Scenario: 名前の 1 つでも私設網の外を指せば送らない`・`// Scenario: 初めて繋ぐと保管庫を作り、id を控える`・`// Scenario: 別の保管庫を指していれば送らない`・`// Scenario: 保管庫が消えていたら作り直して送り、作り直したことを残す`
   検証: `bash -c 'tools/st31-offsite-env.sh up && set -a && . "$TMPDIR/st31-offsite.env" && set +a && scripts/quiet-run ct -- cargo test -p ashiato-server st31_target_ ; rc=$?; tools/st31-offsite-env.sh down; [ $rc = 0 ] && test "$(cargo test -p ashiato-server st31_target_ -- --list 2>/dev/null | grep -c ": test$")" -ge 6'` rc=0
 
 ## Task 6: 拠点内の組の暗号化と、解く口
 
-- [ ] 6.1 ST30 の組を取る流れに、拠点内の暗号化を足す（D5・D6）: 入れている間は `backups\staging` に写して ST30 の確かめを済ませ、ファイルごとに age で暗号化して組の置き場に書き、`encryption.json` を置き、暗号化した目録を最後に書き、一時の写しを消す。共有は暗号化した後のファイルどうし（同じ鍵の指紋のときだけ）。増分の元の目録は前の組が暗号化してあれば一時の場所へ解いて渡す。空きの見込みに一時の分を足す。切っている間は ST30 の流れのまま（1 バイトも変えない）。
+- [ ] 6.1 ST30 の組を取る流れに、拠点内の暗号化を足す（D5・D6）: 入れている間は `backups\staging` に写して ST30 の確かめを済ませ、ファイルごとに age で暗号化して組の置き場に書き、`encryption.json` を置き、暗号化した目録を ST30 と同じ名前（`manifest.json`）で最後に書き（D5。前の版へ戻したとき「目録はあるが読めない組」として残るため。試験で名前を固定する）、一時の写しを消す。共有は暗号化した後のファイルどうし（同じ鍵の指紋のときだけ）。増分の元の目録は前の組が暗号化してあれば一時の場所へ解いて渡す。空きの見込みに一時の分を足す。切っている間は ST30 の流れのまま（1 バイトも変えない）。
   premises.md の P13 を、この Task の試験の結果で確かさ 4 に上げて書き直す。
   試験: `// Scenario: 既定では、拠点内の組は暗号化しない`・`// Scenario: 暗号化を入れると、組の中に平文が無い`・`// Scenario: 暗号化した組の置き場に、暗号化する前の写しが書かれない`・`// Scenario: 暗号化した毎週の完全も、変わらない原本を前の完全と共有する`・`// Scenario: 暗号化した組の増分を順に組み直すと、取った時点の DB になる`・`// Scenario: 暗号化を入れても、前に取った組はそのまま残る`・`// Scenario: 暗号化していない組の次の増分は、暗号化して取れる`・`// Scenario: 暗号化を切っても、暗号化した組は残り、次の組から暗号化しない`・`// Scenario: 鍵の無い組は、鍵が無ければ読めない`・`// Scenario: 暗号化して書いたファイルが壊れていれば、組は取れた回にならない`・`// Scenario: 前の組の暗号化した原本が壊れていれば、共有せずに写す`・`// Scenario: 暗号化した完全に依る平文の増分も組み直せる`・`// Scenario: 暗号化を入れたまま鍵を読めない回は、既定の置き場に暗号化せずに取る`・`// Scenario: 鍵が無くても、暗号化した組は保持で消える`。
   書いた後の読み戻しの確かめ・共有の前の確かめ・`encryption.json` の平文の欄（保持が鍵なしで走る）・鍵が無い回の既定の置き場（D22）を入れる。暗号化を切っている間は `encryption.json` を置かない
@@ -90,7 +90,7 @@
 
 ## Task 7: 送る仕事（区切り・速さ・ST30 との繋ぎ目）
 
-- [ ] 7.1 `crates/server/src/offsite/sender.rs`（D7・D8・D19・D20）: ST30 から「完全の組が取れて確かめが通った」を受け、最新の完全を送る。区切り（DB・2 GB までの区切り・全体）の写しで確定させ、全体が確定したら `part` を外す。止まった後は確定した区切りの次から。昼は `--limit-upload`、時間帯をまたぐときは次の区切りから。暗号化した組は `offsite\staging` に解いてから送る。新しい完全が取れたら・送っている組が消えたら最新へ移る。ST30 のロックを握らない。保管先か鍵が無ければ `not_configured`。失敗は 1 時間空けて試し直す。
+- [ ] 7.1 `crates/server/src/offsite/sender.rs`（D7・D8・D19・D20）: ST30 の回が終わるたびの知らせ（組の種類・確かめの結果・その回の時計の判断。D20）を受け、完全の組が取れて確かめが通った回だけ最新の完全を送る。時計の判断は全部の回で Task 8.1 の控えに渡す。区切り（DB・2 GB までの区切り・全体）の写しで確定させ、全体が確定したら `part` を外す。止まった後は確定した区切りの次から。昼は `--limit-upload`、時間帯をまたぐときは次の区切りから。暗号化した組は `offsite\staging` に解いてから送る。新しい完全が取れたら・送っている組が消えたら最新へ移る。ST30 のロックを握らない。保管先か鍵が無ければ `not_configured`。失敗は 1 時間空けて試し直す。
   試験（Task 1 の rest-server と ST30 の組の材料）: `// Scenario: 確かめの通った完全の組が拠点外の保管庫に届く`・`// Scenario: 保管庫の中に記録の平文が無い`・`// Scenario: 増分の組は拠点外へ送らない`・`// Scenario: 日曜以外に取れた完全も送る`・`// Scenario: 確かめの通らなかった完全は送らない`・`// Scenario: 拠点内の暗号化を切っていても、拠点外の写しは暗号化されている`・`// Scenario: 拠点外の写しに設定のファイルと鍵が無い`・`// Scenario: 保管先が無ければ送らず、未設定と出す`・`// Scenario: 鍵がサーバに無ければ送らず、未設定と出す`・`// Scenario: 送り終える前に次の完全が取れたら、新しい組を送る`・`// Scenario: 送っている組が拠点内の保持で消えたら、最も新しい完全を送る`・`// Scenario: 送っている間も増分の組が取れ、記録を受け取る`・`// Scenario: 機器に届かなくても、拠点内の組は取れる`・`// Scenario: 止まった送りは、確定した区切りを送り直さない`・`// Scenario: 全体のスナップショットが確定したら区切りのスナップショットは残らない`・`// Scenario: 昼は速さを絞って送る`・`// Scenario: 夜中は速さを絞らずに送る`・`// Scenario: 8:00 をまたぐと、次の区切りから絞る`・`// Scenario: 失敗した回は 1 時間空けて試し直す`・`// Scenario: 拠点内の暗号化を入れていても、送った写しは元の中身と合い、2 回目は重複の除去が効く`・`// Scenario: 拠点内の回の空きが足りなければ、拠点外の一時の写しを消して拠点内の組を取る`・`// Scenario: 落ちた後に残った拠点外の一時の写しは、次の起動で消える`・`// Scenario: 送った写しに DB の大きな版の印が付く`・`// Scenario: 送りをやめた組の区切りのスナップショットは、次の組が確定したときに外れる`。
   一時の写しと restic の手元の目録を ST30 の空きの見込みに数え、拠点内の回を先にする（D19）。スナップショットに `pg=17` の印（D21）。
   区切りの大きさは試験の組み立てでだけ小さくできる（`ASHIATO_OFFSITE_TEST_PART_BYTES`）
@@ -101,7 +101,7 @@
 
 - [ ] 8.1 `crates/server/src/offsite/retention.rs`（D9・D10・D11）: 全体のスナップショットの後に `check --read-data-subset <k>/12`。終了コード 3 は写しを外して `source_unreadable`。確かめが通ったら、組の時刻から 12 か月前の同じ日より前の `full` のスナップショットを id で外し（最後に送れたスナップショットを除く・`clock_behind`・`clock_ahead`（ST30 のその回の判断）・`order_mismatch`）、`prune --max-unused 0`。保管庫の外に触れない。
   試験（Task 1 の rest-server。写しの時刻は `--time` で作る）: `// Scenario: 送った後に保管庫の確かめが走る`・`// Scenario: 確かめが通らなければ送れたと数えない`・`// Scenario: 読めないファイルがあった送りは外され、送れたと数えない`・`// Scenario: 12 か月より前の写しは消える`・`// Scenario: 消した写しだけが持っていた中身は保管庫から消える`・`// Scenario: 最後に送れたスナップショットは、古くても消えない`・`// Scenario: 前に送れた組より古い組の回は消さない`・`// Scenario: 拠点内が時計で消さなかった回は、拠点外も消さない`・`// Scenario: 先の日付のスナップショットは残り、ほかの古いスナップショットは消える`・`// Scenario: 保管庫の外のファイルは消さない`・`// Scenario: 12 か月前の同じ日のスナップショットは残る`・`// Scenario: 12 か月前に同じ日が無ければ、その月の末日を境目にする`・`// Scenario: 機器の空きが足りなくても、新しいスナップショットを外して空きを作らない`（rest-server の手前に 507 を返す差し込み）。
-  時計が先へ進んだ回の控え（`offsite\state.json` の J と、その後に送れた回の数。D9）を入れる
+  時計が先へ進んだ回の控え（`offsite\state.json` の J と、その後に送れた回の数。D9。平日の増分の回の `clock_ahead` も Task 7.1 の知らせから受ける）を入れる
   検証: `bash -c 'tools/st31-offsite-env.sh up && set -a && . "$TMPDIR/st31-offsite.env" && set +a && scripts/quiet-run ct -- cargo test -p ashiato-server st31_retention_ ; rc=$?; tools/st31-offsite-env.sh down; [ $rc = 0 ] && test "$(cargo test -p ashiato-server st31_retention_ -- --list 2>/dev/null | grep -c ": test$")" -ge 13'` rc=0
 
 ## Task 9: 状態の API の拠点外の欄とログ
@@ -117,8 +117,10 @@
 - [ ] 10.2 Windows の CI の job `install-windows`（`tools/release/install-check.sh`）に ST31 の通しを足す。rest-server は同じ runner の中で rest-server の Windows の実行ファイルを起こす（私設網の範囲の確かめは、試験の組み立ての `ASHIATO_OFFSITE_ALLOWED_NETS=127.0.0.0/8` で loopback を許す）。鍵の打ち直しは試験の組み立てで標準入力から流せる形にする（配る組み立ては端末でなければ断る）。
   通しで印を置く: `打ち直した鍵が合えば、サーバが鍵を持ち、引き継ぎのファイルは残らない`・`紙の鍵を打ち込むと、サーバが同じ鍵を持つ`・`鍵を替えると保管先も新しい保管庫になり、前の保管庫の場所が示される`・`保管先を設定すると、設定に場所とパスワードが入り、サーバが起き直す`・`保管先を外しても、保管庫は残る`・`鍵があれば、拠点内の暗号化を入れられる`・`消すときに保管庫の場所が示され、保管庫は残る`・`消して入れ直すと、同じ鍵で続けて送る`・`更新しても、拠点外の設定は変わらない`
   検証: `tools/release/install-check.sh --self-test` rc=0 / `tools/release/install-check.sh --check-coverage openspec/changes/st31-offsite-encrypted-copy` rc=0（本物の通しは PR の CI の `install-windows` が見る。merge gate が CI の緑を見る）
-- [ ] 10.3 文書: `docs/install.md`（rest-server を本人の機器で起こす手順・紙に書く欄（機器の置き場所・PC なしで機器に入る手立て）・`--private-repos` とパスワードの表・保管庫をごみ箱やスナップショットの外に置く・サブコマンド・消すときの案内・ST31 より前の版へ戻す前に `backup-encrypt off` にすること（design の Migration Plan））、`docs/backup-restore.md`（紙に書くもの・火事の後に PC なしで写しを開く 2 つの道・暗号化した拠点内の組を `backup-decrypt` で解いてから ST30 の手順で組み直す・紙を失ったとき）。`tools/requirements_brief.py` の FR-69 の 1 行要約を「拠点内のバックアップの暗号化は設定で切り替えられる（拠点外はいつも暗号化）」に直す（整合の確認 C13）
+- [ ] 10.3 文書: `docs/install.md`（rest-server を本人の機器で起こす手順・紙に書く欄（機器の置き場所・PC なしで機器に入る手立て）・`--private-repos` とパスワードの表・保管庫をごみ箱やスナップショットの外に置く・サブコマンド・消すときの案内・ST31 より前の版へ戻したときの暗号化した組の扱い（design の Migration Plan））、`docs/backup-restore.md`（紙に書くもの・火事の後に PC なしで写しを開く 2 つの道・暗号化した拠点内の組を `backup-decrypt` で解いてから ST30 の手順で組み直す・紙を失ったとき）。`tools/requirements_brief.py` の FR-69 の 1 行要約を「拠点内のバックアップの暗号化は設定で切り替えられる（拠点外はいつも暗号化）」に直す（整合の確認 C13）
   検証: `bash -c 'grep -q "offsite-key" docs/install.md && grep -q "backup-decrypt" docs/backup-restore.md && grep -q "拠点内のバックアップの暗号化" tools/requirements_brief.py'` rc=0 / `python3 scripts/check_chain.py .` rc=0
+- [ ] 10.4 Linux の CI（`.github/workflows/ci.yml` の `rust` の job）で、`./tools/tmp-leak-check.sh rust` の前に `tools/st31-offsite-env.sh up` を走らせて `$TMPDIR/st31-offsite.env` の値を `$GITHUB_ENV` に写し、終わりに `down` する。ST31 の試験は受け口が無ければ落ちるので、これが無いと CI が赤になる
+  検証: `bash -c 'grep -q "st31-offsite-env.sh up" .github/workflows/ci.yml && grep -q "st31-offsite-env.sh down" .github/workflows/ci.yml'` rc=0
 
 ## Task 11: 全体の確かめ
 
