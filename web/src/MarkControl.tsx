@@ -14,7 +14,7 @@ const common = msg("common");
  * 応答が返るまで押せず、失敗なら印は元のまま失敗をその場に出す。滞在・その日の気分・滞在の気分が使う。
  * `onChange` には応答の件数も渡す（外して件数 0 なら、印が残っていることがある。呼ぶ側が読み直す。code.md R6）。
  */
-export function useMarkControl(id: string, withheld: boolean, onChange: (now: boolean, count: number) => void) {
+export function useMarkControl(id: string, withheld: boolean, onChange: (now: boolean, count: number) => void): MarkControlState {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -53,7 +53,14 @@ export function useMarkControl(id: string, withheld: boolean, onChange: (now: bo
   };
 }
 
-export type MarkControlState = ReturnType<typeof useMarkControl>;
+export interface MarkControlState {
+  confirming: boolean;
+  busy: boolean;
+  failed: boolean;
+  press: () => void;
+  cancel: () => void;
+  release: () => void;
+}
 
 /** 付け外しのボタン。`compact` は 24 px の欄（気分の欄）に収める形。 */
 export function MarkButton({ state, withheld, scheme, prefix = "withhold", compact = false }: { state: MarkControlState; withheld: boolean; scheme: Scheme; prefix?: string; compact?: boolean }): React.ReactElement {

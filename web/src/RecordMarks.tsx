@@ -34,7 +34,7 @@ const bulkKey = (run: FoldRun): string => `bulk:${run.key}`;
  * - 畳んだ行のまとめては、1 件の API を前の応答を待ってから 1 件ずつ呼ぶ。途中で失敗したらそこで止め、成功した分はそのまま出す
  * - 画面が出す印は、読み出し（`loaded`）が変わったら捨てて読み出しのままに戻す（滞在の印の付け外しの後の読み直しなど。code.md R8・R11）
  */
-export function useRecordMarks(refresh: () => Promise<boolean>, loaded: unknown) {
+export function useRecordMarks(refresh: () => Promise<boolean>, loaded: unknown): RecordMarks {
   const [held, setHeld] = useState<{ of: unknown; marks: Record<string, RecordMark> }>({ of: loaded, marks: {} });
   const marks = held.of === loaded ? held.marks : {};
   const setMarks = (next: Record<string, RecordMark> | ((prev: Record<string, RecordMark>) => Record<string, RecordMark>)): void =>
@@ -117,7 +117,17 @@ export function useRecordMarks(refresh: () => Promise<boolean>, loaded: unknown)
   return { markOf, busy: (id: string): boolean => bulk !== null || busyIds.includes(id), bulk, confirm, setConfirm, cancel, failed, one, many };
 }
 
-export type RecordMarks = ReturnType<typeof useRecordMarks>;
+export interface RecordMarks {
+  markOf: (r: DayRecord) => RecordMark;
+  busy: (id: string) => boolean;
+  bulk: string | null;
+  confirm: string | null;
+  setConfirm: (key: string | null) => void;
+  cancel: () => void;
+  failed: string | null;
+  one: (r: DayRecord, to: boolean) => Promise<void>;
+  many: (key: string, targets: DayRecord[], to: boolean) => Promise<void>;
+}
 
 /** 付いている印の記録 1 件ぶんの「出さない」の文字（閉じた行の右。色だけに頼らない）。 */
 const Tag = ({ id, children }: { id: string; children: string }): React.ReactElement => (
