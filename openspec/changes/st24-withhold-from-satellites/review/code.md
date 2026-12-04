@@ -674,3 +674,43 @@ Q1〜Q5 の文言とボタンの固定は 1 回目・2 回目の手 4 で見た�
 指摘なし
 
 範囲外: 本文ごと消した滞在の時間（始まりと終わり）は、既存の本文ごと消した範囲の表（`202610240500_record_purge.sql`）にも残り、この差分の `core.withhold_span` だけの性質ではない（design D17 の「残るもの」）。
+
+## /code-review（cea2252..6916eb8）
+
+見た: Claude Code の組み込みの `/code-review`（6 件）。写しは scripts/code_review_record.py
+
+## R40. Releasing a stay can strip marks that belong to another stay the user marked directly. When the released stay only has a `user:span` mark, `release_stay` sets `released_at` on every active span that overlaps it, including spans owned by a different stay B that still has a `user` mark (for example an overlapping stay from another criteria, which `mark_rebuilt_stays` gave a `user:span` mark through B's span). Fix: when `own_mark` is false, only cut spans whose owning stay no longer holds a `user` mark, or keep B's part of the span; this matches the doc comment's rule that other stays' spans are kept.
+- 成果物: crates/server/src/withhold.rs:481
+- 根拠: Stay B (criteria 1) is marked 'user', which creates span S_B. Stay A (criteria 2) overlaps B, so a rebuild gives A 'user:span' via S_B. The user releases A. The UPDATE cuts S_B over A's time, `free_locations` clears 'user:span' from B's location rows in that time, and B still shows '出さない'. Records the user withheld are now exposed to satellites.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R41. Locations that are still inside a withheld stay's time can lose their mark when a stay is released. `free_locations` only checks active `withhold_span` rows before clearing 'user:span'. `mark_arrivals` and `kept_by_span` also count the time of a stay that still has a mark (`in_withheld_time_sql(.., true)`), so the release rule and the mark rule disagree. Fix: use `in_withheld_time_sql("e", true)` in the NOT EXISTS of `free_locations` (excluding the stay being released).
+- 成果物: crates/server/src/withhold.rs:435
+- 根拠: A merged stay C has 'user:span' and its time is wider than any span. The user releases an overlapping stay. Location rows in C's wider time get their mark cleared, but C is still withheld. A late arrival or the next rebuild marks the same time again. Until then those rows count as releasable (satellite-visible) while sitting inside a withheld stay.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R42. Records can end up with a mark nobody can remove. `release_stay` re-inserts the parts of a cut span that fall outside the stay's current time as new active spans, still carrying the old `stay_id`. If the stay has shrunk since it was marked, no live stay covers those leftover spans. Records inside them return 409 from `release`, and `stays_holding` gives an empty `stays` list, so the UI has no stay to point the user at. Fix: drop leftover pieces that no live stay overlaps, or make `stays_holding` and the 409 path offer a way to release spans that have no stay.
+- 成果物: crates/server/src/withhold.rs:496
+- 根拠: Stay X (10:00-12:00) is marked 'user', so span 10:00-12:00 exists. A rebuild shrinks X to 10:00-11:00 with the same id. The user releases X, which re-inserts span 11:00:00.000001-12:00. Locations at 11:30 stay 'user:span'. Releasing one of them gives 409 `{stays: []}` every time.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R43. An updated record does not get marks re-checked. The withhold hooks (`mark_ingested`, `inherit_fold_mark`, `inherit_idle_pair_mark`) only run when `row.is_some()`, which means a new insert. An update by external id (`Update::Applied`) rewrites `event_time` and `content_hash` but never re-evaluates the mark. Fix: after an applied update, run `mark_arrivals` (only=id) and the fold-mark inheritance for the updated row too, or say explicitly that updates are out of scope.
+- 成果物: crates/server/src/lib.rs:2117
+- 根拠: An external-id record updated to a time inside an active withhold span stays unmarked, so it is exposed. An update that moves `content_hash` into a group whose rows have a 'user' mark shows up as withheld in `/day/records` (window `min`). The row itself has no mark, so anything that reads per row (export, satellites) treats it as releasable.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R44. `/day/records` can show a mark state that disagrees with what the API acts on. The window `min(withheld_by) OVER (PARTITION BY logical_source, content_hash)` only sees rows that are in `event_live` and inside the requested time range. `withhold::fold_group` also includes deleted rows and rows of the same hash at any time. Fix: compute the shown mark with the same set of rows as `fold_group` (for example a subquery over `core.event` by hash), or limit `fold_group` to the rows the reader can see.
+- 成果物: crates/server/src/day_records.rs:514
+- 根拠: Two rows share a content_hash and one is deleted with 'user'. The screen shows the live row as unmarked. Withholding it then also re-marks the deleted row, and releasing it releases both. Visits in `fold_visits` are merged only within the fetched range, so the shown marks can differ from what the API changed.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R45. Withholding a stay that already has a span mark returns 0. `put_user_mark` returns false when it raises 'user:span' to 'user', so `withhold` answers `{withheld: 0}` even though the stay now has its own mark and a new span. Fix: count the raise to 'user' as 1, or document that 0 means "already withheld" and make sure callers do not read 0 as a failure.
+- 成果物: crates/server/src/withhold.rs:771
+- 根拠: The user presses 出さない on a stay shown as 'user:span' (merged by a rebuild). The API returns `withheld: 0` while it creates a new span and changes the row to 'user'. Anything that checks `withheld > 0` treats the request as having done nothing.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
