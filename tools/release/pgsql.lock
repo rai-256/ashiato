@@ -7,8 +7,9 @@ sha256=a2cd8a774389347b70be7748ac4a37ef43cb6ee539c5fc3e85ae264b15e4a04c
 license=pgsql/doc/src/sgml/html/legalnotice.html
 license_destination=LICENSES/postgresql-legalnotice.html
 
-# Executables used by the installer and the server.
-executables=postgres.exe,initdb.exe,pg_ctl.exe,psql.exe,pg_dump.exe,pg_restore.exe,pg_isready.exe
+# Executables used by the installer and the server.  The backup tools (ST30) include pg_waldump:
+# pg_verifybackup stops without it next to itself (design D30).
+executables=postgres.exe,initdb.exe,pg_ctl.exe,psql.exe,pg_dump.exe,pg_restore.exe,pg_isready.exe,pg_basebackup.exe,pg_combinebackup.exe,pg_verifybackup.exe,pg_waldump.exe
 
 # DLLs reachable from the executables above, following local DLL imports with
 # x86_64-w64-mingw32-objdump -p.  Windows system DLLs are supplied by Windows.

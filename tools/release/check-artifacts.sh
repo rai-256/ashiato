@@ -211,6 +211,11 @@ check_windows_contents() {
   grep -Fxq 'ashiato-updater.exe' <<<"$entries" || die "Windows の zip に更新係が無い"
   grep -Fxq 'db-roles.sql' <<<"$entries" || die "Windows の zip に db-roles.sql が無い"
   grep -Eq '^pgsql/bin/postgres\.exe$' <<<"$entries" || die "Windows の zip に PostgreSQL が無い"
+  # 毎日と毎週のバックアップを取る・組み直す道具（ST30）。pg_verifybackup は同じ場所の pg_waldump が要る
+  local tool
+  for tool in pg_basebackup pg_combinebackup pg_verifybackup pg_waldump; do
+    grep -Fxq "pgsql/bin/$tool.exe" <<<"$entries" || die "Windows の zip に pgsql/bin/$tool.exe が無い"
+  done
   # 同梱の PostgreSQL（EDB の MSVC の組み立て）が読む DLL が、読む側から見える置き場か Windows の一覧にあること（D33（仮）・review R28・CH28 D2）
   local dll_out
   dll_out="$("$root/tools/release/check-dll-imports.sh" "$archive" 2>&1)" || die "Windows の zip の読み込む DLL の検査で落ちた: $dll_out"
@@ -246,6 +251,7 @@ check_windows_contents() {
   grep -Fq 'ASHIATO_SETUP_TEST_' <<<"$setup_text" && die 'Windows のインストーラに試験差し込みがある'
   grep -Fq 'ASHIATO_SERVICE_TEST_' <<<"$server_text" && die 'Windows のサーバに試験差し込みがある'
   grep -Fq 'ASHIATO_SERVER_TEST_' <<<"$server_text" && die 'Windows のサーバに試験差し込みがある'
+  grep -Fq 'backup run [--full]' <<<"$server_text" && die 'Windows のサーバに試験の組み立てだけの口 backup run がある'
   grep -Fq 'ASHIATO_UPDATER_TEST_' <<<"$updater_text" && die 'Windows の更新係に試験差し込みがある'
   grep -Fq 'settings/test-hooks.json' <<<"$updater_text" && die 'Windows の更新係に試験用設定ファイルの差し込みがある'
   grep -Fq 'https://api.github.com/repos/rai-256/ashiato/releases?per_page=20' <<<"$updater_text" || die 'Windows の更新係に GitHub releases の宛先が無い'
@@ -392,6 +398,7 @@ check_artifacts() {
   grep -Fq 'ASHIATO_SETUP_TEST_' <<<"$windows_text" && die '配るインストーラに試験差し込みがある'
   grep -Fq 'ASHIATO_SERVICE_TEST_' <<<"$windows_text" && die '配るサーバに試験差し込みがある'
   grep -Fq 'ASHIATO_SERVER_TEST_' <<<"$windows_text" && die '配るサーバに試験差し込みがある'
+  grep -Fq 'backup run [--full]' <<<"$windows_text" && die '配るサーバに試験の組み立てだけの口 backup run がある'
   local linux_archive="$dir/ashiato-server-${asset_version}-linux-x86_64.tar.gz"
   if [[ -f "$linux_archive" ]]; then
     local linux_entries
@@ -500,6 +507,11 @@ self_test() {
     python3 "$pe" "$stage/pgsql/bin/vcruntime140_1.dll" dll KERNEL32.dll api-ms-win-crt-runtime-l1-1-0.dll VCRUNTIME140.dll
     python3 "$pe" "$stage/pgsql/lib/plpgsql.dll" dll postgres.exe VCRUNTIME140.dll KERNEL32.dll
     python3 "$pe" "$stage/pgsql/bin/icudt67.dll" dll
+    # 毎日と毎週のバックアップの道具（ST30）。本物と同じく libpq と VC の実行時を読む
+    local tool
+    for tool in pg_basebackup pg_combinebackup pg_verifybackup pg_waldump; do
+      python3 "$pe" "$stage/pgsql/bin/$tool.exe" exe VCRUNTIME140.dll libpq.dll KERNEL32.dll
+    done
     # build.sh の vc_runtime_dlls に足した名前も、組み立てと同じに置いて許諾の行に挙げる（code.md R8）
     local vc vc_line=""
     for vc in $("$root/tools/release/build.sh" --print-vc-runtime-dlls); do
@@ -646,6 +658,14 @@ self_test() {
   if output=$(check_windows_contents "$out/bad-windows.zip" 2>&1); then die '試験差し込みのある Windows zip を通した'; fi
   grep -Fq '試験差し込みがある' <<<"$output" || die "試験差し込みが別の理由で落ちた: $output"
   rm -f "$out/bad-windows.zip"
+  # 試験の組み立てだけの口（予定を待たずに組を取る）も、単独で落ちる
+  rm -rf "$bad_windows"; mkdir -p "$bad_windows"
+  (cd "$bad_windows" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip")
+  printf 'backup run [--full]\n' >> "$bad_windows/ashiato-server.exe"
+  (cd "$bad_windows" && zip -q -r "$out/bad-windows.zip" .)
+  if output=$(check_windows_contents "$out/bad-windows.zip" 2>&1); then die 'backup run の口のある Windows zip を通した'; fi
+  grep -Fq 'backup run' <<<"$output" || { echo "$output"; die 'backup run の口以外の理由で落ちた'; }
+  rm -f "$out/bad-windows.zip"
   # 更新係の試験差し込み・試験用設定ファイル・宛先の欠落も配る形では落ちる
   rm -rf "$bad_windows"; mkdir -p "$bad_windows"
   (cd "$bad_windows" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip")
@@ -718,6 +738,15 @@ self_test() {
   if output=$(check_windows_contents "$out/nocrt-windows.zip" 2>&1); then return 1; fi
   grep -Fq 'VCRUNTIME140_1.dll' <<<"$output" || { echo "$output"; return 1; }
   rm -f "$out/nocrt-windows.zip"
+  # バックアップの道具が 1 つでも無い zip は落ちる（ST30）
+  local missing_tool
+  for missing_tool in pg_basebackup pg_combinebackup pg_verifybackup pg_waldump; do
+    rm -rf "$nocrt"; mkdir -p "$nocrt"
+    (cd "$nocrt" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip" && rm -f "pgsql/bin/$missing_tool.exe" && zip -q -r "$out/nocrt-windows.zip" .)
+    if output=$(check_windows_contents "$out/nocrt-windows.zip" 2>&1); then die "$missing_tool の無い Windows zip を通した"; fi
+    grep -Fq "pgsql/bin/$missing_tool.exe が無い" <<<"$output" || { echo "$output"; die "$missing_tool 以外の理由で落ちた"; }
+    rm -f "$out/nocrt-windows.zip"
+  done
   echo "== Scenario: 許諾の一覧に zip の VC ランタイムの名前が欠ければ落ちる"
   rm -rf "$unnoticed"; mkdir -p "$unnoticed"
   (cd "$unnoticed" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip")

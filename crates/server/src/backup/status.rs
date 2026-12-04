@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
+//! バックアップの状態を画面向けに読み出す口 `GET /backup-status`（ST30 / design D16・D28（仮））。
+//!
+//! 状態の記録 `status.json` と組の置き場の目録を読むだけで、何も書かない。
+//! 返すのは時刻・数・大きさと閉じた語だけ（場所・ファイルの名前・誤りの本文は欄に無い）。
+
+use std::collections::HashMap;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use axum::{extract::State, Json};
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+use sqlx::PgPool;
+
+use super::files::tree_bytes;
+use super::plan::{SetKind, DEFAULT_MARK};
+use super::run::{
+    place_of, set_folders, BackupConfig, LastFailure, ManifestStamp, PlaceAt, RetentionSkipped,
+    StatusRecord,
+};
+use crate::update_status::{read_bounded, ReadFileError};
+
+/// これより大きい状態の記録は読まない。
+const MAX_STATUS_JSON_BYTES: usize = 1024 * 1024;
+
+/// 数えた組の大きさの控え。組は取れた後に変わらないので、目録が書き換わらない限り数え直さない。
+/// 同時の要求は 1 つずつ数える（同じ組を重ねて歩かない。code.md R31）。
+pub(super) type SizeCache = Arc<tokio::sync::Mutex<HashMap<PathBuf, Counted>>>;
+
+/// 1 つの組を数えた結果。
+#[derive(Debug, Clone)]
+pub(super) struct Counted {
+    stamp: ManifestStamp,
+    /// 目録の置き場の印。目録を読めない組は控えない（次の要求で読み直す。code.md R33）。
+    place: String,
+    bytes: u64,
+}
+
+/// 状態の口の応答（欄と語は spec「バックアップの状態を、画面のログインが要る口とログで読める」）。
+#[derive(Debug, Default, Serialize, utoipa::ToSchema)]
+pub struct BackupStatus {
+    /// 最後に取れた組。
+    pub last_success: Option<BackupSuccess>,
+    /// 最後の失敗。
+    pub last_failure: Option<LastFailure>,
+    /// 残っている組。
+    pub sets: BackupSets,
+    /// 最後に古い組を消さなかった回。
+    pub retention_skipped: Option<RetentionSkipped>,
+    /// 写しの無い書庫の確認待ちの数。数えられなければ空。
+    pub missing_archive_copies: Option<u64>,
+    /// 最後に選んだ置き場に届かなかった回。置き場を選んでいなければ空。
+    pub chosen_unavailable: Option<BackupChosenUnavailable>,
+}
+
+/// 最後に取れた組。
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct BackupSuccess {
+    pub at: DateTime<Utc>,
+    pub kind: SetKind,
+    pub place: BackupPlace,
+}
+
+/// 組の置き場。
+#[derive(Debug, Clone, Copy, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BackupPlace {
+    /// 既定の置き場。
+    Default,
+    /// 本人が選んだ置き場。
+    Chosen,
+}
+
+/// その回に読める置き場の、取れた組の数と大きさの合計。
+#[derive(Debug, Default, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct BackupSets {
+    pub count: u64,
+    /// 組ごとのファイルの大きさの和（spec「状態の組の数と大きさの合計」）。完全の組どうしが共有する
+    /// 原本（ハードリンク）は組ごとに数えるので、ドライブで占める大きさより大きくなりうる（code.md R13）。
+    pub bytes: u64,
+}
+
+/// 選んだ置き場に届かなかった回。
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct BackupChosenUnavailable {
+    pub at: DateTime<Utc>,
+}
+
+#[utoipa::path(get, path = "/backup-status", operation_id = "getBackupStatus", responses((status = 200, description = "バックアップの状態", body = BackupStatus)))]
+pub async fn get(State(app): State<crate::App>) -> Json<BackupStatus> {
+    let Some(config) = app.backup.clone() else {
+        return Json(BackupStatus::default());
+    };
+    let missing_archive_copies = missing_archive_copies(&app.pool).await;
+    let mut sizes = config.sizes.clone().lock_owned().await;
+    let mut status = tokio::task::spawn_blocking(move || read_places(&config, &mut sizes))
+        .await
+        .unwrap_or_else(|_| {
+            tracing::warn!(
+                kind = "backup_status_unreadable",
+                "バックアップの状態を読めない"
+            );
+            BackupStatus::default()
+        });
+    status.missing_archive_copies = missing_archive_copies;
+    Json(status)
+}
+
+/// 状態の記録と組の置き場から分かる欄。
+fn read_places(config: &BackupConfig, sizes: &mut HashMap<PathBuf, Counted>) -> BackupStatus {
+    let record = read_record(config);
+    BackupStatus {
+        last_success: record.last_success.map(|last| BackupSuccess {
+            at: last.at,
+            kind: last.kind,
+            place: if last.place == DEFAULT_MARK {
+                BackupPlace::Default
+            } else {
+                BackupPlace::Chosen
+            },
+        }),
+        last_failure: record.last_failure,
+        sets: count_sets(
+            [Some(config.default_place()), config.readable_chosen()]
+                .into_iter()
+                .flatten(),
+            sizes,
+        ),
+        retention_skipped: record.retention_skipped,
+        missing_archive_copies: None,
+        chosen_unavailable: record
+            .chosen_unavailable
+            .filter(|_| config.chosen.is_some())
+            .map(|at| BackupChosenUnavailable { at }),
+    }
+}
+
+/// 状態の記録。無い・読めない・大きすぎるときは空（その欄が `null` になる）。
+fn read_record(config: &BackupConfig) -> StatusRecord {
+    let record = match read_bounded(&config.status_file(), MAX_STATUS_JSON_BYTES) {
+        Ok(bytes) => serde_json::from_slice(&bytes).ok(),
+        Err(ReadFileError::Missing) => return StatusRecord::default(),
+        Err(ReadFileError::Unreadable | ReadFileError::TooLarge) => None,
+    };
+    record.unwrap_or_else(|| {
+        tracing::warn!(
+            kind = "backup_status_unreadable",
+            "バックアップの状態を読めない"
+        );
+        StatusRecord::default()
+    })
+}
+
+/// 置き場の、今の印を持つ目録のある組の数と、そのファイルの大きさの和。
+/// 数えている間に消えた組と読めない組は含めない。
+fn count_sets(
+    places: impl Iterator<Item = PlaceAt>,
+    sizes: &mut HashMap<PathBuf, Counted>,
+) -> BackupSets {
+    let mut sets = BackupSets::default();
+    // 消えた組の控えは残さない
+    let mut known = std::mem::take(sizes);
+    for at in places {
+        count_place(&at, &mut known, sizes, &mut sets);
+    }
+    sets
+}
+
+fn count_place(
+    at: &PlaceAt,
+    known: &mut HashMap<PathBuf, Counted>,
+    sizes: &mut HashMap<PathBuf, Counted>,
+    sets: &mut BackupSets,
+) {
+    let folders = match set_folders(&at.dir) {
+        Ok(folders) => folders,
+        Err(e) => {
+            if e.kind() != io::ErrorKind::NotFound {
+                tracing::warn!(kind = "backup_sets_unreadable", "組の置き場を読めない");
+            }
+            return;
+        }
+    };
+    for (dir, stamp) in folders {
+        let counted = match known.remove(&dir).filter(|counted| counted.stamp == stamp) {
+            Some(counted) => counted,
+            None => {
+                let Some(place) = place_of(&dir) else {
+                    tracing::warn!(kind = "backup_sets_unreadable", "組の目録を読めない");
+                    continue;
+                };
+                let mine = place == at.mark;
+                match if mine { tree_bytes(&dir) } else { Ok(0) } {
+                    Ok(bytes) => Counted {
+                        stamp,
+                        place,
+                        bytes,
+                    },
+                    Err(_) => {
+                        tracing::warn!(kind = "backup_sets_unreadable", "組の大きさを読めない");
+                        continue;
+                    }
+                }
+            }
+        };
+        if counted.place == at.mark {
+            sets.count += 1;
+            sets.bytes = sets.bytes.saturating_add(counted.bytes);
+        }
+        sizes.insert(dir, counted);
+    }
+}
+
+/// どれか 1 つでも在るか。在るものがあれば、ほかが確かめられなくてもよい（code.md R41）。
+fn any_exists(paths: &[String]) -> io::Result<bool> {
+    let mut unknown = None;
+    for path in paths {
+        match Path::new(path).try_exists() {
+            Ok(true) => return Ok(true),
+            Ok(false) => {}
+            Err(e) => unknown = Some(e),
+        }
+    }
+    unknown.map_or(Ok(false), Err)
+}
+
+/// 書庫の確認待ちのうち、目録の指す写しのファイルが 1 つも無いものの数。確かめられなければ `None`。
+/// 確認待ちと写しの結び方は取り込み器（`confirmed_pending_copies`）と同じ。何も消さない。
+async fn missing_archive_copies(pool: &PgPool) -> Option<u64> {
+    let copies: Result<Vec<Vec<String>>, _> = sqlx::query_scalar(
+        "SELECT array_remove(array_agg(f.stored_path), NULL)
+           FROM core.archive_pending_shape p
+           LEFT JOIN core.archive_file f
+             ON f.user_id = p.user_id
+            AND (f.sha256 = p.file_sha256
+                 OR (p.file_sha256 IS NULL
+                     AND f.archive_sha256 = p.sha256
+                     AND f.inner_path = p.inner_path))
+          GROUP BY p.user_id, p.sha256, p.inner_path",
+    )
+    .fetch_all(pool)
+    .await;
+    let copies = match copies {
+        Ok(copies) => copies,
+        Err(e) => {
+            tracing::warn!(
+                kind = "backup_status_pending",
+                sqlstate = e
+                    .as_database_error()
+                    .and_then(|d| d.code())
+                    .as_deref()
+                    .unwrap_or(""),
+                "確認待ちを数えられない"
+            );
+            return None;
+        }
+    };
+    let counted = tokio::task::spawn_blocking(move || {
+        let mut missing = 0_u64;
+        for paths in copies {
+            missing += u64::from(!any_exists(&paths)?);
+        }
+        io::Result::Ok(missing)
+    })
+    .await;
+    match counted {
+        Ok(Ok(missing)) => Some(missing),
+        _ => {
+            tracing::warn!(
+                kind = "backup_status_pending",
+                "書庫の写しの有無を確かめられない"
+            );
+            None
+        }
+    }
+}

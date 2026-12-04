@@ -52,6 +52,8 @@ mod attributes_tests;
 /// 取り込みの「人が書いた記録」の規則の拒み方（CH01 / Task 4）。
 #[cfg(test)]
 mod authored_rule_tests;
+/// 拠点内の毎日と毎週のバックアップ（ST30）。
+pub mod backup;
 #[cfg(test)]
 mod clock_tests;
 pub mod collector_scope;
@@ -259,6 +261,8 @@ mod source_acquisition_tests;
 pub mod sources;
 #[cfg(test)]
 mod sources_tests;
+#[cfg(test)]
+mod st30_tests;
 /// 承認・取り消し・見送るの口と、衛星の一覧の状態（ST38 / design D4・D5・D8・D13・D14・D18）。
 #[cfg(test)]
 mod st38_approve_tests;
@@ -620,6 +624,8 @@ pub struct App {
     exports: export::ExportJobs,
     /// 原本の置き場 D-02 の設定（ST09 / design D10）。
     media: media::MediaConfig,
+    /// 状態の口が読むバックアップの置き場の設定（ST30 / design D28（仮））。設定を読めなければ `None`。
+    backup: Option<backup::run::BackupConfig>,
     /// S-01 が受け付ける契約の版（ST50 / design D4）。本番は定数のまま。設定や環境変数では変えられない。
     contract_version: u32,
     /// 受ける衛星向けの API の版の一覧（ST42 / design D8）。本番は埋め込んだ一覧のまま。
@@ -676,6 +682,7 @@ impl App {
             export: export::ExportConfig::from_env(),
             exports: export::ExportJobs::default(),
             media: media::MediaConfig::none(),
+            backup: None,
             contract_version: contract_version::CONTRACT_VERSION,
             satellite_versions: satellite_api::ApiVersions::embedded(),
         }
@@ -716,6 +723,11 @@ impl App {
     /// 原本の置き場を差し替えた複製（起動の環境変数と試験）。
     pub fn with_media(self, media: media::MediaConfig) -> Self {
         Self { media, ..self }
+    }
+
+    /// 状態の口が読むバックアップの設定を差し替えた複製（起動の環境変数と試験）。
+    pub fn with_backup(self, backup: Option<backup::run::BackupConfig>) -> Self {
+        Self { backup, ..self }
     }
 
     /// 途切れを判定しない間を差し替えた複製。**起動の環境変数 `OUTAGE_WARMUP_SEC` だけが使う**。
@@ -4790,6 +4802,7 @@ fn api_router(app: App) -> Router {
         .route("/collector-token", post(web_session::collector_token_post))
         .route("/web-password", post(web_session::web_password_post))
         .route("/update-status", get(update_status::get))
+        .route("/backup-status", get(backup::status::get))
         // 衛星向けの口（ST42）。契約は `satellite_api::SatelliteApiDoc` が持ち、内部の口の契約に載せない
         .route(
             "/satellite/v1/me",
@@ -5086,15 +5099,32 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
     .with_reading(reading)
     .with_warmup(warmup)
     .with_media(media);
-    // 夜の書き直し（毎日 03:30。ST23 / design D11）。書き出しが走っている間は始めない
+    // 夜の書き直し（毎日 03:30。ST23 / design D11）。書き出しが走っている間は始めない。
+    // バックアップ（ST30）とは同じ錠を握り、重ならない（ST30 / design D8）
+    let maintenance = purge_compaction::MaintenanceLock::default();
     // 書き出しの台帳だけを握る（App の全体を仕事の寿命まで持たない。/code-review R28）
     let exports = state.exports.clone();
     let purge_exports = exports.clone();
     drop(purge_compaction::spawn(
         state.pool.clone(),
+        maintenance.clone(),
         move || purge_exports.running_view().is_some(),
         std::sync::Arc::new(chrono::Utc::now),
     ));
+    // 毎日と毎週のバックアップ（正式版は 2:00。ST30 / design D15・D24（仮））。`ASHIATO_BACKUP=off` なら起こさない
+    let settings = std::env::vars_os()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .collect();
+    drop(backup::start(
+        state.pool.clone(),
+        server_channel,
+        &settings,
+        maintenance,
+        std::sync::Arc::new(chrono::Utc::now),
+    ));
+    // 状態の口は切っていても読める。設定を読めないことは `backup::start` がログに残す
+    let state =
+        state.with_backup(backup::run::BackupConfig::from_values(server_channel, &settings).ok());
     let mut app = router(state);
 
     // 未捕捉の異常がログに出ることを確かめるための経路。
@@ -5207,7 +5237,8 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         places_post,
         places_get,
         place_candidates_get,
-        update_status::get
+        update_status::get,
+        backup::status::get
     ),
     components(schemas(
         IngestResult,
@@ -5357,6 +5388,16 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         places::PlaceOut,
         places::PlaceStays,
         update_status::UpdateStatus,
+        backup::status::BackupStatus,
+        backup::status::BackupSuccess,
+        backup::status::BackupPlace,
+        backup::status::BackupSets,
+        backup::status::BackupChosenUnavailable,
+        backup::plan::SetKind,
+        backup::plan::RetentionSkip,
+        backup::run::FailureReason,
+        backup::run::LastFailure,
+        backup::run::RetentionSkipped,
         places::NameRecordOut,
         places::PreviousNameOut,
         places::CoordOut,

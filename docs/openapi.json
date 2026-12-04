@@ -184,6 +184,29 @@
         }
       }
     },
+    "/backup-status": {
+      "get": {
+        "tags": [
+          "backup::status"
+        ],
+        "operationId": "getBackupStatus",
+        "responses": {
+          "200": {
+            "description": "バックアップの状態",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupStatus"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API の合言葉では通らない"
+          }
+        }
+      }
+    },
     "/collector-setup": {
       "post": {
         "tags": [
@@ -3020,6 +3043,135 @@
           }
         }
       },
+      "BackupChosenUnavailable": {
+        "type": "object",
+        "description": "選んだ置き場に届かなかった回。",
+        "required": [
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "BackupPlace": {
+        "type": "string",
+        "description": "組の置き場。",
+        "enum": [
+          "default",
+          "chosen"
+        ]
+      },
+      "BackupSets": {
+        "type": "object",
+        "description": "その回に読める置き場の、取れた組の数と大きさの合計。",
+        "required": [
+          "count",
+          "bytes"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "組ごとのファイルの大きさの和（spec「状態の組の数と大きさの合計」）。完全の組どうしが共有する\n原本（ハードリンク）は組ごとに数えるので、ドライブで占める大きさより大きくなりうる（code.md R13）。",
+            "minimum": 0
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "BackupStatus": {
+        "type": "object",
+        "description": "状態の口の応答（欄と語は spec「バックアップの状態を、画面のログインが要る口とログで読める」）。",
+        "required": [
+          "sets"
+        ],
+        "properties": {
+          "chosen_unavailable": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/BackupChosenUnavailable",
+                "description": "最後に選んだ置き場に届かなかった回。置き場を選んでいなければ空。"
+              }
+            ]
+          },
+          "last_failure": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LastFailure",
+                "description": "最後の失敗。"
+              }
+            ]
+          },
+          "last_success": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/BackupSuccess",
+                "description": "最後に取れた組。"
+              }
+            ]
+          },
+          "missing_archive_copies": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "写しの無い書庫の確認待ちの数。数えられなければ空。",
+            "minimum": 0
+          },
+          "retention_skipped": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RetentionSkipped",
+                "description": "最後に古い組を消さなかった回。"
+              }
+            ]
+          },
+          "sets": {
+            "$ref": "#/components/schemas/BackupSets",
+            "description": "残っている組。"
+          }
+        }
+      },
+      "BackupSuccess": {
+        "type": "object",
+        "description": "最後に取れた組。",
+        "required": [
+          "at",
+          "kind",
+          "place"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SetKind"
+          },
+          "place": {
+            "$ref": "#/components/schemas/BackupPlace"
+          }
+        }
+      },
       "Band": {
         "type": "string",
         "description": "格子の 3 段。**8 状態の区別は週を選んだときの文字が担う**（第 5 回 Q20 / Q21）。",
@@ -4325,6 +4477,17 @@
           }
         }
       },
+      "FailureReason": {
+        "type": "string",
+        "description": "回が失敗した理由。状態の口とログに出す語はこれだけ。",
+        "enum": [
+          "no_space",
+          "db_copy_failed",
+          "verify_failed",
+          "media_copy_failed",
+          "manifest_unwritable"
+        ]
+      },
       "FailureView": {
         "type": "object",
         "required": [
@@ -5174,6 +5337,23 @@
             "items": {
               "$ref": "#/components/schemas/KindOut"
             }
+          }
+        }
+      },
+      "LastFailure": {
+        "type": "object",
+        "description": "最後の失敗。",
+        "required": [
+          "at",
+          "reason"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/FailureReason"
           }
         }
       },
@@ -6475,6 +6655,32 @@
           }
         }
       },
+      "RetentionSkip": {
+        "type": "string",
+        "description": "古い組を消さなかった理由（D18）。",
+        "enum": [
+          "clock_behind",
+          "clock_ahead",
+          "order_mismatch"
+        ]
+      },
+      "RetentionSkipped": {
+        "type": "object",
+        "description": "最後に古い組を消さなかった回（D18）。",
+        "required": [
+          "at",
+          "reason"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/RetentionSkip"
+          }
+        }
+      },
       "RowKind": {
         "type": "string",
         "description": "並びの 1 行の種類。`day_view` の種類に「ほかの記録」を足したもの（並びは `day_view` の順のまま）。",
@@ -6653,6 +6859,14 @@
             "description": "`web_session` または `api_token`"
           }
         }
+      },
+      "SetKind": {
+        "type": "string",
+        "description": "組の種類。",
+        "enum": [
+          "full",
+          "incremental"
+        ]
       },
       "SourceAchievement": {
         "type": "object",
