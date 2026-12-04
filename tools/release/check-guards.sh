@@ -228,6 +228,9 @@ for jname, job in jobs.items():
             if key not in ALLOWED_STEP_KEYS:
                 bad.append(f"{where}: 許していない鍵 {key!r}")
         check_env(step.get("env"), where)
+        # continue-on-error は下書きを消す手順にだけ許す（ほかに付くと、落ちても番号付けが緑になる）
+        if "continue-on-error" in step and str(step.get("run", "")).strip() != "tools/release/number.sh prune":
+            bad.append(f"{where}: continue-on-error は下書きを消す手順にしか許さない")
         if "uses" in step:
             name = str(step["uses"]).split("@")[0]
             if name not in ALLOWED_USES:
@@ -727,6 +730,8 @@ EOF
   echo "== Scenario: 番号付けの workflow は、番号の job の最後に下書きを消す手順を走らせる"
   number_mutant no-prune -e '/^      - id: prune$/,/^          GH_TOKEN: \${{ github.token }}$/d'
   number_mutant prune-continue-off -e '/^      - id: prune$/,/^        shell: bash$/{/^        continue-on-error: true$/d}'
+  number_mutant coe-on-place -e 's#^      - run: tools/release/number.sh place.*#&\n        continue-on-error: true#'
+  number_mutant coe-on-decide -e 's#^      - id: decide$#&\n        continue-on-error: true#'
   number_mutant prune-labels-open -e '/^      - id: prune$/,${s/^          GH_TOKEN: .*/&\n          ASHIATO_LABELS_OPEN: ${{ vars.ASHIATO_LABELS_OPEN }}/}'
   number_mutant prune-not-last -e '/^  build-linux:$/i\      - run: echo after prune' -e '/^  build-linux:$/i\        shell: bash'
   echo "== Scenario: 番号付けの workflow は、消した番号を組まない"
