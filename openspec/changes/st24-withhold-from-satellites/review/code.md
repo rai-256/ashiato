@@ -90,6 +90,7 @@ M1〜M8 は作業ツリーで 1 つずつ壊し、試験の後に `git checkout`
 - 判定: ADDRESSED（re-review 2 @b74c8074e56f7712d173884884fbc72d4841d44a）
 - 判定: ADDRESSED（re-review 3 @9e2b41d8766552eac7a147d8d81c0d1b133b4aa9）
 - 判定: ADDRESSED（re-review 4 @74013f9f503b907e73f94e1c4281775bbd6198af）
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## R2. 滞在の気分の印を外す確認（「この滞在の気分の印を外しますか。」）と、滞在の気分を外す操作を見る試験が無い
 - 成果物: web/src/DayView.tsx / web/src/messages.ts / web/e2e/st24-withhold.spec.ts / crates/server/src/withhold_tests.rs
@@ -101,6 +102,7 @@ M1〜M8 は作業ツリーで 1 つずつ壊し、試験の後に `git checkout`
 - 判定: ADDRESSED（re-review 2 @b74c8074e56f7712d173884884fbc72d4841d44a）
 - 判定: ADDRESSED（re-review 3 @9e2b41d8766552eac7a147d8d81c0d1b133b4aa9）
 - 判定: ADDRESSED（re-review 4 @74013f9f503b907e73f94e1c4281775bbd6198af）
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## R3. PC の記録のうち離席・停止・除外の行と、携帯の取れていない行に、印の操作が無い。理由の注記も事実と違う
 - 成果物: web/src/timeline.ts / web/src/RecordMarks.tsx / crates/server/src/day_records.rs / specs/browsing-views/spec.md / design.md D33
@@ -124,6 +126,7 @@ M1〜M8 は作業ツリーで 1 つずつ壊し、試験の後に `git checkout`
 - 処置: fixed 9.1
 - 判定: ADDRESSED（re-review 1 @d718baab83fc8c1362d42c4e83e39392b977e473）
 - 判定: ADDRESSED（re-review 2 @b74c8074e56f7712d173884884fbc72d4841d44a）
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## code-verify の結論
 - 結論: 不一致（5 件。R1・R2・R3・R4・R5）。tasks の検証コマンドは 11 項目とも rc=0 で、申告の rc とは一致する。ずれは、試験が主張を固定していないもの（R1・R2・R5）、spec・Q2 と実装の範囲のずれ（R3）、ST32 への defer（R4）
@@ -162,6 +165,7 @@ M1〜M8 は作業ツリーで 1 つずつ壊し、試験の後に `git checkout`
 - 処置: fixed 8.1
 - 判定: ADDRESSED（re-review 1 @d718baab83fc8c1362d42c4e83e39392b977e473）
 - 判定: ADDRESSED（re-review 2 @b74c8074e56f7712d173884884fbc72d4841d44a）
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## R7. Folded rows show a mark from any row in the group, but withhold and release act only on the representative id. Both FETCH_SQL (min over PARTITION BY content_hash) and fold_visits (same url and time from two PCs) merge marks across the folded rows. A duplicate visit or same-hash row from another PC therefore keeps no mark while the UI shows it withheld. A duplicate that carries a mark cannot be released at all. Fix: withhold and release every member of the folded group, or return the member ids so the UI can mark all of them.
 - 成果物: crates/server/src/day_records.rs:511
@@ -170,6 +174,7 @@ M1〜M8 は作業ツリーで 1 つずつ壊し、試験の後に `git checkout`
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 2.1
 - 判定: ADDRESSED（re-review 1 @d718baab83fc8c1362d42c4e83e39392b977e473）
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## R8. After the user withholds or releases a stay, the open stay's record list keeps showing its old marks. onWithheld only updates withheldNow for the row and never re-reads the time-ordered records. On the server, spread_to_span/free_locations have changed the located records in the stay to or from 'user:span'. Fix: call refreshRecords() (or reset useRecordMarks) after a stay mark change succeeds.
 - 成果物: web/src/DayView.tsx:737
@@ -189,6 +194,7 @@ M1〜M8 は作業ツリーで 1 つずつ壊し、試験の後に `git checkout`
 - 判定: ADDRESSED（re-review 2 @b74c8074e56f7712d173884884fbc72d4841d44a）
 - 判定: ADDRESSED（re-review 3 @9e2b41d8766552eac7a147d8d81c0d1b133b4aa9）
 - 判定: ADDRESSED（re-review 4 @74013f9f503b907e73f94e1c4281775bbd6198af）
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## R10. Locking is inconsistent between withhold and erase/purge. Withholding a stay takes the withhold lock and the stay row lock, then runs a multi-row UPDATE over location rows in arbitrary order. Erase/purge (deletion.rs erase_using_action, purge_using_span_scope) take only the stay lock and also run multi-row UPDATEs over the same location rows. Neither path serializes against the other, so row-level deadlocks between the two bulk UPDATEs are possible. Fix: take withhold::lock_user in erase/purge after the stay lock, as rebuild_day_in and restore now do.
 - 成果物: crates/server/src/withhold.rs:163
@@ -200,6 +206,7 @@ M1〜M8 は作業ツリーで 1 つずつ壊し、試験の後に `git checkout`
 - 判定: ADDRESSED（re-review 2 @b74c8074e56f7712d173884884fbc72d4841d44a）
 - 判定: ADDRESSED（re-review 3 @9e2b41d8766552eac7a147d8d81c0d1b133b4aa9）
 - 判定: ADDRESSED（re-review 4 @74013f9f503b907e73f94e1c4281775bbd6198af）
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## R11. Mark overrides on the screen can go stale. withheldNow (stays) and feelingNow (feelings, line 143) are never cleared when the day data or feelings are reloaded, and they take precedence over the server's withheld value. Fix: reset these maps when view/data or feelings reload (for example, key the state by reload generation).
 - 成果物: web/src/DayView.tsx:237
@@ -219,6 +226,7 @@ M1〜M8 は作業ツリーで 1 つずつ壊し、試験の後に `git checkout`
 - 判定: ADDRESSED（re-review 2 @b74c8074e56f7712d173884884fbc72d4841d44a）
 - 判定: ADDRESSED（re-review 3 @9e2b41d8766552eac7a147d8d81c0d1b133b4aa9）
 - 判定: ADDRESSED（re-review 4 @74013f9f503b907e73f94e1c4281775bbd6198af）
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## R13. core.event_folded gains withheld_at but not withheld_by, so the folded view cannot tell a 'user' mark from a 'user:span' mark. The Rust read path (FETCH_SQL) does expose withheld_by. Fix: add min(withheld_by) AS withheld_by after withheld_at so the folded view matches day_records.
 - 成果物: migrations/202612030900_withhold_mark.sql:137
@@ -313,6 +321,7 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
 - 判定: ADDRESSED（re-review 2 @b74c8074e56f7712d173884884fbc72d4841d44a）
 - 判定: ADDRESSED（re-review 3 @9e2b41d8766552eac7a147d8d81c0d1b133b4aa9）
 - 判定: ADDRESSED（re-review 4 @74013f9f503b907e73f94e1c4281775bbd6198af）
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## code-verify の結論
 - 結論: 不一致（1 件。R15）。14 項目の検証コマンドは今の HEAD でどれも rc=0 で、申告の rc とは一致する。ずれは、spec の「同じ端末」をどの試験も固定していないこと（R15）
@@ -356,6 +365,7 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
 - 処置: fixed 9.1
 - 判定: ADDRESSED（re-review 1 @d718baab83fc8c1362d42c4e83e39392b977e473）
 - 判定: ADDRESSED（re-review 2 @b74c8074e56f7712d173884884fbc72d4841d44a）
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## R18. Removing a `user` mark and receiving a new record judge the same record by different rules. `kept_by_span` passes `in_withheld_time_sql("e", false)` and so ignores marked stays. `mark_arrivals` passes `true`, so a record that falls within the time of a marked stay also gets `user:span`. When only `user` is removed from a record that is inside the time of a stay marked through a rebuild, but outside any active span, the record loses its mark entirely, while a new record at the same time is marked. Fix: use the same `with_stays` setting in both, or record the reason for the difference as a design decision.
 - 成果物: crates/server/src/withhold.rs:593
@@ -367,6 +377,7 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
 - 判定: ADDRESSED（re-review 2 @b74c8074e56f7712d173884884fbc72d4841d44a）
 - 判定: ADDRESSED（re-review 3 @9e2b41d8766552eac7a147d8d81c0d1b133b4aa9）
 - 判定: ADDRESSED（re-review 4 @74013f9f503b907e73f94e1c4281775bbd6198af）
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## R19. Asking to remove the mark on a folded record can quietly return `released: 0` with nothing changed, when it should return 409 `withheld_by_stay`. The check only looks at whether the representative row is `user:span`. It does not cover an unmarked representative row whose companions (same `content_hash` / the idle pair) are all `user:span`. Fix: decide whether to return `HeldByStay` from the marks of the whole group, for example `own_marked.is_empty() && group.iter().any(|(_, m)| m.as_deref() == Some(MARK_SPAN))`.
 - 成果物: crates/server/src/withhold.rs:812
@@ -378,6 +389,7 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
 - 判定: ADDRESSED（re-review 2 @b74c8074e56f7712d173884884fbc72d4841d44a）
 - 判定: ADDRESSED（re-review 3 @9e2b41d8766552eac7a147d8d81c0d1b133b4aa9）
 - 判定: ADDRESSED（re-review 4 @74013f9f503b907e73f94e1c4281775bbd6198af）
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## R20. Every new record now triggers an extra criteria lookup (`is_located_arrival` → `current_criteria`), even when the in-transaction settle (`Settle::InTx`) does not run. Every new location record also takes the withhold lock and runs an extra `item_sources` query in `mark_arrivals`. Before this change the lookup only ran inside `settle_arrival`. Fix: compute `located` only when `settle == Settle::InTx` or when there may be an active span, or cache `item_sources`.
 - 成果物: crates/server/src/lib.rs:2089
@@ -388,6 +400,7 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
 - 判定: ADDRESSED（re-review 1 @d718baab83fc8c1362d42c4e83e39392b977e473）
 - 判定: NOT ADDRESSED（re-review 2 @b74c8074e56f7712d173884884fbc72d4841d44a）: withhold.rs:574〜 の inherit_fold_mark が、滞在以外の取り込みのたびに lock_user と fold_group（FOR UPDATE）を取る。lib.rs:2118〜 の呼び出しは row.is_some() だけが条件で、Settle::Later（書庫の格納）も含む。R20 が省いた行ごとの印の錠と照会が戻った。inherit_idle_pair_mark は対象外の記録で早期に抜ける（withhold.rs:966〜975）が、こちらは抜けない。
 - 判定: ADDRESSED（re-review 3 @9e2b41d8766552eac7a147d8d81c0d1b133b4aa9）
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## final review（688a759..03daf35）
 
@@ -402,6 +415,7 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
 - 判定: ADDRESSED（re-review 2 @b74c8074e56f7712d173884884fbc72d4841d44a）
 - 判定: ADDRESSED（re-review 3 @9e2b41d8766552eac7a147d8d81c0d1b133b4aa9）
 - 判定: ADDRESSED（re-review 4 @74013f9f503b907e73f94e1c4281775bbd6198af）
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## R22. 畳まれる仲間（もう 1 台の PC の同じ訪問・同じ content_hash の行）が印の後に届くと、印を持たない
 - 成果物: crates/server/src/lib.rs:2108 / crates/server/src/withhold.rs:613 / crates/server/src/withhold_tests.rs
@@ -412,6 +426,7 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
 - 判定: ADDRESSED（re-review 2 @b74c8074e56f7712d173884884fbc72d4841d44a）
 - 判定: ADDRESSED（re-review 3 @9e2b41d8766552eac7a147d8d81c0d1b133b4aa9）
 - 判定: ADDRESSED（re-review 4 @74013f9f503b907e73f94e1c4281775bbd6198af）
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## R23. 外すのに失敗した後で確認を閉じても、失敗の文言が残る
 - 成果物: web/src/MarkControl.tsx:46 / web/src/RecordMarks.tsx
@@ -420,6 +435,7 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
 - 提案: 確認を閉じるときに `failed` も消す
 - 処置: fixed 9.1 —— `useMarkControl` の `cancel` と、`useRecordMarks` に足した `cancel`（1 件と畳んだ行の「やめる」）が、確認を閉じるときに `failed` も消す
 - 判定: ADDRESSED（re-review 2 @b74c8074e56f7712d173884884fbc72d4841d44a）
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## R24. 滞在の終わりの式を手で書いていて、同じファイルの `stay_end_sql` を使っていない
 - 成果物: crates/server/src/withhold.rs:277
@@ -430,6 +446,7 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
 - 判定: ADDRESSED（re-review 2 @b74c8074e56f7712d173884884fbc72d4841d44a）
 - 判定: ADDRESSED（re-review 3 @9e2b41d8766552eac7a147d8d81c0d1b133b4aa9）
 - 判定: ADDRESSED（re-review 4 @74013f9f503b907e73f94e1c4281775bbd6198af）
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## R25. `isDayRecords` が `withheld` / `withheld_by` の型を検査しない
 - 成果物: web/src/timeline.ts:244
@@ -463,6 +480,7 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
 - 処置: fixed D38 —— `inherit_fold_mark` は 1 件ずつ保存する取り込み（`Settle::InTx`）だけが呼ぶ（lib.rs）。書庫の格納（`Settle::Later`）は 1 件ごとに錠も `fold_group` も取らず、格納の直後の書庫の見回り（`stay_store::mark_archive_arrivals`）が印の錠を 1 回取り、`withhold::inherit_fold_marks`（`fold_group` と同じ 2 つの畳み方を共有の SQL 断片 `folded_by_hash_sql` / `folded_visit_sql` で持つ 1 本の UPDATE）でまとめて継ぐ。位置の無い書庫でも継ぐ（滞在の錠は取らない。R78 の試験はそのまま通る）。継ぐ行は格納の結果（`StoreOutcome::row_id`。入れた行も重複だった既存の行も）で指す —— 書庫の要求の識別子は読みごとに `new_v4()` で作り直すので、見回りが落ちて読み直した周では重複の行を指さず、印を継げなくなる（`mark_archive_arrivals` に `rows` を足し、`archive/worker.rs` の 2 か所が格納の結果から渡す）。格納は commit 済みなので、見回りの前に仲間へ付けた印はその求めの `fold_group` がこの行も見て付ける —— 錠を省いた 1 件ごとの先読みは、同時の付け外しと互いを見落とすので採らない。D38（仮）に置き場を追記。試験 `st24_settle_archive_store_inherits_fold_mark_in_the_sweep_without_per_row_lock`（格納は錠を待たない・見回りを飛ばして読み直した周の重複の行でも継ぐ。lib.rs の条件を外すと「書庫の格納が印の錠を待った」、見回りが要求の識別子で指すと「同じ訪問は継ぐ（読み直しでも）」で落ちることを確かめた）
 - 判定: ADDRESSED（re-review 3 @9e2b41d8766552eac7a147d8d81c0d1b133b4aa9）
 - 判定: ADDRESSED（re-review 4 @74013f9f503b907e73f94e1c4281775bbd6198af）
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## final review 2 回目（688a759..c368c9e）
 
@@ -481,6 +499,7 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
 - 提案: HEAD で `scripts/verify-run 11.3` と `9.1` を走らせ、全体の PASS の証跡を取り直す。再現したら、throttle の判定と見回りの失敗の数え方を、`mark_archive_arrivals` に `rows` を渡すようにした直しとの関係で調べる
 - 処置: fixed 11.3 —— 落ちた試験は時間に依る揺れでなく、本物の競合だった。走査は読み手を待たず（`mpsc::channel(32)`）、1 回の読みが走査の間隔（1 秒）より長いと同じ書庫が列に積まれる。3 回目の失敗で `record_store_failure` が 1 時間の待ちを置いても、待ちの前に積まれた分を読み手がそのまま読み直していた（全体の試験の負荷の下で 1 回の読みが延びると「5 ≠ 3」）。読み手が列から取り出したときにも `archive_sighting.retry_after` を見て、待ちの中なら捨てる（`archive/worker.rs`）。試験 `archive_throttled_archive_queued_before_the_wait_is_not_reread`（印付けを落とす前に 2.5 秒待たせて列に積ませる）を足した。worker.rs を HEAD に戻すと、この試験が同じ「left: 5 right: 3」で落ちる（再現）。直して PASS。HEAD bfb602f4f で `scripts/verify-run 11.3` を走らせ、check_scenarios・`cargo test -p ashiato-server` 全体（2166 passed; 0 failed）・clippy が PASS（evidence.jsonl）。1 回目の全体は `drops_tests::drops_api_idempotent` の deadlock（40P01。DDL の AccessExclusiveLock との取り合い。前の回の report にも同じ記録）で落ち、2 回目で PASS。9.1 も走らせ直した（report）
 - 判定: ADDRESSED（re-review 4 @74013f9f503b907e73f94e1c4281775bbd6198af）
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## R30. 畳んだ行の仲間に印をそろえる振る舞い（R7 の付け外しの範囲、D38 の後から届いた行の継承）と、滞在の気分の欄の出し方（D37）が、spec の Requirement と Scenario に無い
 - 成果物: openspec/changes/st24-withhold-from-satellites/specs/data-sensitivity/spec.md / openspec/changes/st24-withhold-from-satellites/specs/browsing-views/spec.md / crates/server/src/withhold_tests.rs / web/src/__tests__/st24-stay-feeling-mark.test.ts
@@ -494,6 +513,7 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
 - 提案: data-sensitivity に、畳んだ行の仲間の印の Requirement と Scenario を足し、上の 2 本の試験に印を付ける。browsing-views に、気分の欄の印の出し方を 1 文足す。直した後に `check_scenarios.py` を走らせ直す
 - 処置: fixed D38 —— data-sensitivity に Requirement「畳んで 1 件に見える同じ記録の行は、付ける・外す・後から届くで印がそろう」と Scenario 4 本（付け外し・取り込みの継承・書庫の見回りの継承・時間帯の印の上げ。R32）を足し、`withhold_tests.rs` の `st24_settle_withhold_marks_every_folded_row`・`st24_settle_folded_visit_arriving_later_inherits_the_mark`・`st24_settle_archive_store_inherits_fold_mark_in_the_sweep_without_per_row_lock`・`st24_settle_fold_inheritance_upgrades_a_span_mark_to_user` に印を付けた。書庫の格納から見回りまでの隙間も Requirement の説明に書いた。browsing-views の「印の付け外しは…」に、気分の欄は欄の記録の全部が印を持つときだけ印のある欄とし、一部だけなら印の無い欄とする 1 文を足した（D37。`DayFeeling.tsx` の `markOf` は日と滞在の両方で `every`）。`check_scenarios.py . st24-withhold-from-satellites` は `scenarios: OK`、`openspec validate --strict` は valid
 - 判定: ADDRESSED（re-review 4 @74013f9f503b907e73f94e1c4281775bbd6198af）
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## R31. R28 の処置の後で、D38 の台帳の文と ST45 への申し送りが古いままになっている
 - 成果物: openspec/changes/st24-withhold-from-satellites/provisional.jsonl（D38）/ openspec/changes/st24-withhold-from-satellites/design.md（D38）/ docs/handoff/ST45.md
@@ -505,6 +525,7 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
 - 提案: 書庫は格納の後の見回りで継ぐことと、その間に印が無い隙間があることを、D38 の `chosen` と `cost`、design、ST45 への申し送りにそれぞれ 1 文足す。`cost` には、取り込みのたびに錠を取ることも書く
 - 処置: fixed D38 —— provisional.jsonl の D38 の `chosen` を「1 件ずつ保存する取り込みは保存と同じまとまりで、書庫の格納は commit した後の見回りでまとめて継ぐ（時間帯の印だけの行は上げる）」に、`cost` を「1 件ずつ保存する取り込みは滞在以外の行を保存するたびに利用者ごとの印の錠を取る・照会が 1 つ増える・書庫の行は格納から見回りまで（読み直すまでを含む）印なしで読める」に書き直した。design D38 に隙間の文と「費用」の項（錠を取る・見回りは継ぐ行が無ければ取らない）を足した。docs/handoff/ST45.md の畳んだ行の仲間の節に、書庫の行の隙間とそれを門が許すかを決めることを足した
 - 判定: ADDRESSED（re-review 4 @74013f9f503b907e73f94e1c4281775bbd6198af）
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## R32. 印の継承は、既に `user:span` を持つ行を `user` へ上げない
 - 成果物: crates/server/src/withhold.rs（`inherit_fold_mark` / `inherit_fold_marks`）
@@ -517,6 +538,7 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
 - 提案: 継承でも `user:span` を `user` に上げる。上げないなら、至らない理由を D38 に書く
 - 処置: fixed D38 —— `inherit_fold_mark` と `inherit_fold_marks` は、印の無い行に加えて時間帯の印（`user:span`）だけの行も 1 件の印へ上げる（`withheld_at` は `COALESCE` で動かさない。D21 と同じ。台帳には「付ける / user」を積む）。design D38 の 1 つ目の項に書いた。試験 `st24_settle_fold_inheritance_upgrades_a_span_mark_to_user`（後着の 2 行に時間帯の印を置き、取り込みの継承と位置の無い書庫の見回りの継承でそれぞれ `user` になり、時刻が変わらず、台帳が 1 行で、最初の行を外すと全部が外れる）。withhold.rs を HEAD に戻すとこの試験が FAILED（withhold_tests.rs の `時間帯の印は 1 件の印へ上がる`）
 - 判定: ADDRESSED（re-review 4 @74013f9f503b907e73f94e1c4281775bbd6198af）
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## R33. 位置の無い書庫の見回りは、継ぐ行が空でも印の錠を取る
 - 成果物: crates/server/src/stay_store.rs（`mark_archive_arrivals` の位置の無い枝）
@@ -536,6 +558,7 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
 - 提案: D16 に「1 日の並びの行では、印が無ければ欄ごと出さない」と書く
 - 処置: fixed D16 —— D16 の読み出しの欄の項に、1 日の並び（`/day/records`）の行は印が無ければ 2 つの欄を省く（読む側は欄が無いことを印なしと読む。OpenAPI でも必須でない）と書いた
 - 判定: ADDRESSED（re-review 4 @74013f9f503b907e73f94e1c4281775bbd6198af）
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## R35. 外部識別子の更新で、有効な時間帯へ時刻が移った既存の行に印が付かないことが、design に書かれていない（Task 4 F6。HEAD でも残っている）
 - 成果物: openspec/changes/st24-withhold-from-satellites/design.md / crates/server/src/lib.rs（取り込みの後段の `mark_ingested`）
@@ -547,6 +570,7 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
 - 提案: design の「残るもの」に 1 行書く
 - 処置: fixed D20 —— D20（仮）に「残るもの」を足した: 取り込み API が印を付けるのは新しく入った行だけで、外部識別子の一致で既存の行の時刻が有効な時間帯へ移ったときは印が付かない（次の作り直しか印の付け直しまで印なしで読める）。書庫の経路は見回りが時間帯の範囲で拾うので起きず、1 件ずつ保存する取り込みで外部識別子を持つ位置のソースは今は無い
 - 判定: ADDRESSED（re-review 4 @74013f9f503b907e73f94e1c4281775bbd6198af）
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## R36. check-immutable の ST24 の台本は判定が緩い（Task 5 F2・F3。HEAD でも残っている）
 - 成果物: tools/check-immutable.d/202612030900_st24-withhold.sh:62 / tools/check-immutable.d/202612030900_st24-withhold.sh:78
@@ -635,6 +659,7 @@ Q1〜Q5 の文言とボタンの固定は 1 回目・2 回目の手 4 で見た�
 - kind: technical
 - 提案: `st24_settle_withhold_marks_every_folded_row` の同じ内容ハッシュの 2 行を、Task 12 の試験と同じく訪問でない種類（外部識別子で畳むソース・同じ `content_hash`・外部識別子は別）にする。一方に付けるともう一方が `user` を持ち台帳に「付ける」が 1 行あること、もう一方から外すと両方が外れ件数 1 であることを assert する
 - 処置: fixed 12.1 —— `st24_settle_withhold_marks_every_folded_row` の同じ内容ハッシュの 2 行（c・d）を、訪問でない種類（外部識別子で畳むソース `x-st24-record`・同じ `content_hash`・外部識別子と端末は別）に替えた。d が `user` を持ち台帳に「付ける」が 1 行あること、d から外すと c・d の両方が外れ件数 1 であることを assert に足した。付ける側の仲間を同じ訪問と離席の対だけに絞る壊し（M2b と同じ）で、この試験が落ちることを確かめた
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## R38. 書庫の worker が見回りへ格納の行を渡すこと（Q6 の書庫の側）を、どの試験も固定していない。渡す行を空にしても全体が通る
 - 成果物: crates/server/src/archive/worker.rs / crates/server/src/stay_store.rs / crates/server/src/withhold_tests.rs / crates/server/src/archive_flow_tests.rs
@@ -642,6 +667,7 @@ Q1〜Q5 の文言とボタンの固定は 1 回目・2 回目の手 4 で見た�
 - kind: technical
 - 提案: `archive_flow_tests.rs` に 1 本足す。先に 1 件の印を持つ記録を置き、同じ内容ハッシュ（または同じ訪問）の項目を持つ書庫を worker の読み（`reread_archive` か走査の入口）に通して、戻った後に後着の行が `user` を持ち、台帳に「付ける」が 1 行あることを assert する
 - 処置: fixed 12.1 —— `archive_flow_tests.rs` に `archive_flow_st24_worker_passes_stored_rows_to_the_withhold_sweep` を足した。worker の 2 つの入口を本物の書庫で通す: (1) 走査の入口（`spawn_inspecting`）: 視聴履歴を読み、同じ内容ハッシュ・外部識別子つきの別の行に 1 件の印を置いて（仲間を継ぐ前に見回りが落ちた状態）から、同じ項目を含む別の書庫を読むと、格納の結果の既存の行が `user` を持ち台帳に「付ける」が 1 行。(2) 読み直しの入口（形の確認の後の `reread_archive`）: 確認済みの形で 1 件を読み、印を置いてから、同じ項目のバイト列を含む確認待ちの形の書庫を置き、形を確認すると同じく継ぐ。`worker.rs` の `:1840` だけ・`:2684` だけをそれぞれ `&[]` にすると、この試験はそれぞれの入口の段で落ちる
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## R39. ST24 の e2e が 2021 年の日に気分を書き残すので、DB を作り直さない走らせ方では day-feeling の 1 本が落ちる。9.1・11.2 の緑は DB の作り直しとファイルの並び順に頼っている
 - 成果物: web/e2e/st24-withhold.spec.ts / web/e2e/day-feeling.spec.ts
@@ -649,6 +675,7 @@ Q1〜Q5 の文言とボタンの固定は 1 回目・2 回目の手 4 で見た�
 - kind: technical
 - 提案: st24-withhold の気分の試験を、seed の最初の記録の日（2026-09-05）以後の空いた日に書くか、気分の読み出しを `page.route` で差し替える形にする。どちらもできなければ、day-feeling の前提（最初の記録の日）を試験の中で `/feelings` から読む形にする
 - 処置: fixed 9.1 —— `web/e2e/st24-withhold.spec.ts` の自分の日を `2021-01-01` からでなく `2500-01-01` から取る（seed の最初の気分 2026-09-05 より後。ほかの spec の遠い日 2100・2200（feel-parts）・2300 と被らない）。気分を書いても「最初の記録の日」が前へ動かず、`day-feeling.spec.ts` と `feel-parts.spec.ts` の「使い始める前」の日が変わらない。今日より後の日でも、この spec は気分の状態の文字を見ず、印は記録から出る。DB を作り直して st24 を走らせた後に作り直さずに day-feeling・feel-parts を走らせて緑（直す前は day-feeling の 1 本が落ちた。2200 年にした途中の版では feel-parts の 2 本が落ちたので 2500 年にした）
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## code-verify の結論
 - 結論: 不一致（3 件。R37・R38・R39）。16 項目の検証コマンドは、ハーネスと同じ DB を作り直す条件で今の HEAD でどれも rc=0 で、申告の rc とは一致する。ずれは、Q6 の要の 2 か所を試験が固定していないこと（同じ内容ハッシュの仲間を付ける側でそろえる R37、書庫の worker から見回りへの配線 R38）と、ST24 の e2e が DB に書き残して day-feeling を落とすこと（R39）
@@ -688,6 +715,7 @@ Q1〜Q5 の文言とボタンの固定は 1 回目・2 回目の手 4 で見た�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D17 —— 再現した（`st24_settle_releasing_a_span_stay_keeps_another_stays_own_span`: b に 1 件の印・重なる a に `user:span`・a を外すと、直す前は b の時間帯が a の時間の分だけ切られ b の時間の位置の印が外れた）。`release_stay` の `'user:span'` の枝でやめる時間帯から、付けた滞在が今読める滞在として `user` を持ち続けているもの（外す滞在以外）を除いた。a は b の時間帯に重なって印を保つ（件数 0）。D17（仮）に除く条件を書いた。既存の `st24_settle_release_ledger_names_the_covering_span` は a・b を吸収された形（統合の後）にして R12 の台帳の確かめを保った
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## R41. Locations that are still inside a withheld stay's time can lose their mark when a stay is released. `free_locations` only checks active `withhold_span` rows before clearing 'user:span'. `mark_arrivals` and `kept_by_span` also count the time of a stay that still has a mark (`in_withheld_time_sql(.., true)`), so the release rule and the mark rule disagree. Fix: use `in_withheld_time_sql("e", true)` in the NOT EXISTS of `free_locations` (excluding the stay being released).
 - 成果物: crates/server/src/withhold.rs:435
@@ -695,6 +723,7 @@ Q1〜Q5 の文言とボタンの固定は 1 回目・2 回目の手 4 で見た�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D18 —— 再現した（`st24_settle_release_keeps_locations_inside_a_marked_stays_time`: 印を持つ c の時間に入る位置が、重なる d を外すと印を失い、同じ時刻に後から届いた位置には印が付いた）。`free_locations` の残す判定を `in_withheld_time_sql("e", true)`（付ける側と同じ）にし、外す滞在と吸収された滞在の印を片付けた後に呼ぶ順にした（外れた滞在の時間は残す理由に数えない）。D18（仮）を書き直した。既存の `st24_stay_release_keeps_locations_inside_another_active_span` は新しい判定に合わせ、first が重なりで印を保つ間はその時間の位置も保ち、second・first を順に外すと外れることまでを assert にした
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## R42. Records can end up with a mark nobody can remove. `release_stay` re-inserts the parts of a cut span that fall outside the stay's current time as new active spans, still carrying the old `stay_id`. If the stay has shrunk since it was marked, no live stay covers those leftover spans. Records inside them return 409 from `release`, and `stays_holding` gives an empty `stays` list, so the UI has no stay to point the user at. Fix: drop leftover pieces that no live stay overlaps, or make `stays_holding` and the 409 path offer a way to release spans that have no stay.
 - 成果物: crates/server/src/withhold.rs:496
@@ -702,6 +731,7 @@ Q1〜Q5 の文言とボタンの固定は 1 回目・2 回目の手 4 で見た�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D39 仮 —— 再現した（`st24_settle_release_of_a_shrunk_stay_keeps_the_part_outside_strictly`: 10:00〜12:00 で付けた滞在が同じ識別子で 10:00〜11:00 に縮んだ後に外すと、11:30 の位置は `user:span` のまま、1 件で外すと 409・`stays` が空）。外す側（外に残る部分も外す）は、外す確認の文が示す今の滞在の時間を越えて衛星へ出る。残す側は外へ出るものが増えず、印・台帳・時間帯が残るので後から外す口を足せる（D17（仮）の「残るもの」と同じ型）。失わない側の残すを仮で選び、design に D39（仮）、台帳に `provisional.py add … --id D39 --source review/code.md#R42`。`withhold.rs` の `release_stay` の説明に残す規則を書き、試験は残す振る舞いを固定した
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## R43. An updated record does not get marks re-checked. The withhold hooks (`mark_ingested`, `inherit_fold_mark`, `inherit_idle_pair_mark`) only run when `row.is_some()`, which means a new insert. An update by external id (`Update::Applied`) rewrites `event_time` and `content_hash` but never re-evaluates the mark. Fix: after an applied update, run `mark_arrivals` (only=id) and the fold-mark inheritance for the updated row too, or say explicitly that updates are out of scope.
 - 成果物: crates/server/src/lib.rs:2117
@@ -709,6 +739,7 @@ Q1〜Q5 の文言とボタンの固定は 1 回目・2 回目の手 4 で見た�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D20 —— 再現した（直す前は、外部識別子の更新で内容ハッシュが印のある仲間に入った行が印なしで残った）。`withhold::recheck_updated` を足し、取り込み口（`lib.rs`）が `Update::Applied`・`Settle::InTx` のとき、書き換えた後の行で同じまとまりのうちに呼ぶ: 時間帯・印のある滞在の時間への移動（`mark_ingested`）・離席の対・仲間の 1 件の印の継承、加えて 1 件の印を持つ行が印の無い仲間に入ったら仲間にも付ける。試験 `st24_settle_update_into_a_marked_fold_inherits_the_mark`・`st24_settle_update_of_a_marked_row_into_a_fold_marks_the_companions`（取り込み API を通す）・`st24_settle_update_moving_a_location_into_a_span_marks_it`（時刻の移動）。D20（仮）の「残るもの」（R35）を直した形に書き換えた（見直しは足すだけで外さない）
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## R44. `/day/records` can show a mark state that disagrees with what the API acts on. The window `min(withheld_by) OVER (PARTITION BY logical_source, content_hash)` only sees rows that are in `event_live` and inside the requested time range. `withhold::fold_group` also includes deleted rows and rows of the same hash at any time. Fix: compute the shown mark with the same set of rows as `fold_group` (for example a subquery over `core.event` by hash), or limit `fold_group` to the rows the reader can see.
 - 成果物: crates/server/src/day_records.rs:514
@@ -716,6 +747,7 @@ Q1〜Q5 の文言とボタンの固定は 1 回目・2 回目の手 4 で見た�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D16 —— 再現した（`st24_settle_day_records_read_the_mark_from_the_whole_fold`: 同じ内容ハッシュの消した行だけが `user` を持つと、1 日の並びは今読める行を印なしと出し、外すと消した行の印も外れた）。`day_records` の読み出しの SQL を `fetch_sql()` にし、印を `withhold::fold_group` と同じ 2 つの畳み方（`folded_by_hash_sql`・`folded_visit_sql` を共有）で `core.event` の全部（消した行・範囲の外を含む）から読む相関の副問い合わせにした。D16（仮）に書いた。`st25_read_sql_uses_source_time_index`（論理ソースが索引条件に乗る）は緑のまま
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
 
 ## R45. Withholding a stay that already has a span mark returns 0. `put_user_mark` returns false when it raises 'user:span' to 'user', so `withhold` answers `{withheld: 0}` even though the stay now has its own mark and a new span. Fix: count the raise to 'user' as 1, or document that 0 means "already withheld" and make sure callers do not read 0 as a failure.
 - 成果物: crates/server/src/withhold.rs:771
@@ -723,3 +755,4 @@ Q1〜Q5 の文言とボタンの固定は 1 回目・2 回目の手 4 で見た�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: rejected: 件数 0 は design D21（仮）の決定どおり（「`withheld_by` が `'user:span'` なら `'user'` に移し…台帳に行を積む（件数 0）」）。D16 の API の件数も「指定した 1 件だけを数える」で、新しく印が付いた行を数える。試験 `st24_span_releasing_a_user_mark_in_the_widened_part_keeps_the_stay_mark`（`withhold_tests.rs`）がこの 0 を固定している。応答を読む画面は付ける側で件数を読まない: `RecordMarks.tsx` の `apply` は付ける（`to`）なら件数を見ずに印を立て、`MarkControl.tsx` の `onChange(now, count)` を受ける `DayView.tsx` の `onStayWithheld` は `now || count > 0` で付けたときは件数を見ない。件数 0 を失敗と読む呼び手は無い
+- 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
