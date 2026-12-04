@@ -1,1 +1,83 @@
 <!-- 処置の判定: re-review -->
+# code-verify — ST62 st62-promote-labels（2026-12-04）
+
+## 申告と実測
+
+申告: tasks.md の実装タスク 15/15 が `[x]`（1.1〜1.3・2.1・3.1〜3.3・4.1・4.2・5.1・6.1・7.1・8.1・9.1・10.1。`grep -c '^- \[x\]'` = 15）。人間の確認待ち 11.1〜11.6 は `[ ]`。検証コマンドは各タスクの本文のとおり。
+
+| タスク | 検証コマンド | 実測 | 一致 |
+|---|---|---|---|
+| 1.1 | `tools/check-released-migrations.sh --self-test` / 引数なし | rc=0 / rc=0（「配った印が 0 個」） | 一致 |
+| 1.2 | `tools/check-contract-version.sh --self-test` / 引数なし | rc=0（Scenario 23）/ rc=0（版 1） | 一致 |
+| 1.3 | `tools/check-satellite-contract.sh --self-test` | rc=0（35） | 一致 |
+| 2.1 | `tools/check-vulns.sh --self-test` | rc=0（61） | 一致 |
+| 3.1 | `tools/release/check-artifacts.sh --self-test` / `notices.sh --self-test` / `! grep ASHIATO_SOURCE_REF tools/release/*.sh` | rc=0（43、762 秒）/ rc=0（16）/ rc=0 | 一致（注） |
+| 3.2 | `number.sh --self-test` / `build.sh --self-test` / `grep ASHIATO_ASSET_VERSION number.yml` | rc=0（20）/ rc=0（3）/ rc=0 | 一致 |
+| 3.3 | `number.sh --self-test` と本数 ≥20 / `check-guards.sh --self-test` / `check-guards.sh workflows` | rc=0（ちょうど 20）/ rc=0（37）/ rc=0 | rc は一致。名指しの Scenario 1 本を観測していない（R2） |
+| 4.1・4.2 | `check-guards.sh --self-test` | rc=0（37） | 一致 |
+| 5.1・6.1・7.1 | `label.sh --self-test` と本数 ≥14・≥36・≥41 / `sign-apk.sh --self-test` | rc=0（42）/ rc=0（4） | 一致 |
+| 8.1 | `cargo test -p ashiato-update-check st62_` と `--list` ≥2 / gradle `*St62UpdateCheckTest*` | rc=0（2 本）/ rc=0（tests=2 failures=0） | 一致 |
+| 9.1 | `check-guards.sh --self-test`・`workflows` / `check-vulns-wiring.sh --self-test`・引数なし / `version.sh --self-test` / release.yml と `tags: [v*]` と `ASHIATO_SOURCE_REF` の無いこと / actionlint `label.yml` | すべて rc=0（actionlint は手元に無く docker の `rhysd/actionlint:1.7.7` で rc=0） | 一致 |
+| 10.1 | `check-guards.sh --self-test` / handoff と release.md の grep 2 本 / `python3 scripts/check_scenarios.py . st62-promote-labels` | rc=0 / rc=0・rc=0 / rc=0（`scenarios: OK`） | 一致 |
+
+注: `check-artifacts.sh --self-test` は 1 回目に rc=1（`NG: 組み立ての印が読めない: ashiato-collector-dev-0.0.1-dev.20261102.apk`）。このとき自分が同じ `collector-android` で `sign-apk.sh --self-test`（gradle）を並べて走らせていた。単独で走らせ直すと rc=0。実装の不具合とは見ず、指摘にしない。
+
+実測: **検証コマンドの rc と本数は全部一致**。ただし緑のまま残る隙間が 4 件（R1〜R4）。うち R2 は `[x]` の 3.3 が名指しした Scenario を試験が観測していない。
+
+## 手ごとの結果
+
+- 手 1: 固定値の独立した再計算 —— 差分で足された 40〜64 桁の値は、workflow の action の pin 2 つ（`actions/checkout@fbc6f399…` = v5、`actions/setup-java@c5195efe…` = v4.7.1）と試験の仮の commit（`0123…`・`1111…`・`2222…`）だけ。pin は `git ls-remote https://github.com/actions/checkout refs/tags/v5` と `…/setup-java 'refs/tags/v4*'` で独立に一致を確かめた。ハッシュを固定する試験は無い
+- 手 2: ガードを壊す（どれも戻し、`git status --porcelain` と `git diff` が前と同じことを確かめた）
+  - workflow の形: `label.yml` の `environment: release` を消す・plan の job に鍵の secrets を足す・`needs: plan` を消す・`on.push.tags` の workflow を足す・`ci.yml` から `label.sh --self-test` を消す・`number.yml` の `prune` / `!= 'pruned'` の条件 / `continue-on-error` を消す・apply の run を `gh release create` の直書きにする、の 9 つは、どれも `check-guards.sh workflows` が rc=1 で名指しした。`label.sh` の apply から `approvals` を外すと `check-guards.sh workflows` が rc=1、plan から `check-vulns.sh --number` を外すと `check-vulns-wiring.sh` が rc=1
+  - 新しい検査の本体: `check-released-migrations.sh` の候補の検査から「前の番号の移行が候補に無い」の判定を外すと `--self-test` が rc=1、「中身が違う」の判定を外すと rc=1。`check-contract-version.sh` の候補の検査で記録のタグを全部「古い側」にすると rc=1（受け入れてしまう向きの誤りは捕まる）。全部「新しい側」にすると rc=0（候補より古い番号と版を上げて欄を変えた正しい候補を断る向き。安全な側の誤りなので指摘にしない）
+  - 0 件で緑: `check-vulns.sh --number` に、許諾の一覧の見出しが `rust-std` と `(gms の中の第三者)` だけの 4 つの配布物を渡すと rc=0・`配る物に入る依存 0 件を検査`。単独では 0 件で緑になる。ただし `label.sh plan` は同じ置き場で先に `check-artifacts.sh` を走らせ、その自己試験に Scenario「部品を失った依存の一覧（rust-std だけ・…）の配布物は、公開しない」（`check-artifacts.sh:584`。自己試験 rc=0）があるので、指摘にしない
+- 手 3: `check_scenarios.py` は rc=0。印の先の中身は `label.sh` の自己試験の 540〜700・775〜812・926〜940 行付近、`number.sh` の自己試験の消す手順（417〜503 行）、`crates/update-check` の st62_ の試験を読んだ。そこから R2・R3・R4。ほかの Scenario の印の先は読んでいない
+- 手 4: 本人の決定の値を壊して確かめた（どれも戻した）
+  - Q2・D19 の 90 日・91 日 —— 壊しても通る（R2）
+  - Q11（消す手順は変数を見ない）: `prune` の頭に `ASHIATO_LABELS_OPEN` の関門を足すと `number.sh --self-test` rc=1
+  - Q5（ベータ版も一緒に動く）: apply の `move_labels+=(beta)` を消すと `label.sh --self-test` rc=1（`正式版がベータ版を追い越すと、…` で落ちる）
+  - Q4（前の番号へも動かせる）: apply で前の番号へ戻すと落ちるようにすると rc=1（`正式版のラベルを前の番号へ戻せる` で落ちる）
+  - Q8（期限の切れた例外は効かない）: `check-vulns.py` の `effective_exceptions` で期限を見ないようにすると `check-vulns.sh --self-test` rc=1（`期限の切れた例外は効かない` で落ちる）
+  - Q1・Q9 は値を変える変異を走らせていない（自己試験の Scenario `初めてのラベルで、署名していない APK に正式な鍵の署名を足す`・`ラベルの無い公開リリースを下書きへ戻し、記録のタグを残す` の中身を読んだだけ）
+- 手 5: `[x]` の検証コマンドは全部実在し rc=0（上の表）。`cargo test --test` 型は無い
+- 手 6: R1・R3
+- 手 7: 該当なし（`python3 scripts/plan_fix.py pending openspec/changes/st62-promote-labels` が `[]`）
+
+## R1. 取り下げの run は判定の job で配布物・凍結・脆弱性の検査を通さないと進まない。勧告の出た版を取り下げられない
+- 成果物: `.github/workflows/label.yml` / `tools/release/label.sh` / `openspec/changes/st62-promote-labels/design.md` D17 / `specs/distribution/spec.md`
+- 根拠: 実装は設計どおり。design D17 の表は `plan <op> <label> <number>` を op に依らず「D12 の変数・D16・D2・D5・…」とし、tasks 5.1 も `plan <move|retract>` を同じ順で書く。spec（286 行付近）は「判定が落ちたら承認の job を始めない」とする。`label.yml` の job `plan` は `op` に依らず `label.sh plan "$OP" "$LABEL" "$NUMBER"` を走らせ、取り下げを書く job `apply` は `needs: plan`。
+  実測: `label.sh` の自己試験の偽の配布元（記録のタグ `v0.2.5` と、ラベルの行が空の公開リリース `v0.2.5`。Scenario「ラベルの無い公開リリースを下書きへ戻し、記録のタグを残す」と同じ形）で、`LABEL_FAKE_FAIL=tools/check-vulns.sh` にして `plan retract official 0.2.5` を走らせると rc=1・`NG: 配る物に入る依存の脆弱性の検査に落ちた`（落とさなければ rc=0）。試しの写し（`tools/release/label-probe.sh`）は走らせた後に消し、`git status --porcelain` と `git diff` が前と同じことを確かめた。
+  design.md:116 は「今の確認から外すには取り下げ（D14）を使う」とする。外したい番号のうち、その番号の依存に勧告が出たもの・凍結の検査がその番号を断るものは、判定の job が落ちて承認の job まで届かない。取り下げで使わない入力 `label` も必須になっている
+- kind: premise
+- 提案: 取り下げの判定は、変数と番号の形と公開リリースのラベルの行だけを見る（D16・D2・D5 を通さない）よう design D17・spec を直す。あわせて「脆弱性の検査が落ちる番号も取り下げの判定を通る」の Scenario と自己試験を足す
+
+## R2. 本人の決めた 90 日（ラベルの判定）と 91 日（消す手順）は試験で固定されていない。余白の Scenario の試験は 89.5 日前を見ている
+- 成果物: `tools/release/number.sh` / `tools/release/label.sh`
+- 根拠: `number.sh` の自己試験の `ago '90 days 12 hours'`（465 行）は、GNU date が「90 日前の 12 時間後」と読む。`now_s=2026-12-04T00:00:00Z` から `2026-09-05T12:00:00Z`（89.50 日前）になる（`date -u -d "$now_s - 90 days 12 hours"` で実測）。spec の Scenario「90 日を過ぎて 91 日を過ぎていない番号の下書きは、余白の間は消さない」の GIVEN（90 日と 12 時間前）を観測していない。
+  壊して確かめた: `number.sh` の `PRUNE_AFTER_SECONDS` を `91 * 86400` → `90 * 86400` にしても `number.sh --self-test` は rc=0。`label.sh` の `EXPIRE_SECONDS` を `90 * 86400` → `30 * 86400` にしても `label.sh --self-test` は rc=0（試験の日時は 1 日前・91 日前・92 日前・120 日前だけ）。どちらも戻して前と同じことを確かめた。
+  91 日が 90 日以下になると、承認の後の判定（90 日まで通す）を通った書き込みの途中で配布物が消えうる（spec 600 行の 1 日の余白）。Q2 の「90 日」は本人の答え
+- kind: technical
+- 提案: 余白の試験の日時を `date -u -d "$now_s - 90 days - 12 hours"`（実測で `2026-09-04T12:00:00Z` = 90.5 日前）にする。`label.sh` に「89 日前の番号にはラベルを付けられる」の試験を足し、90 日の下限も固定する
+
+## R3. `--repo` は gh の宛先だけを変え、記録のタグの読み書き（git）は `origin` に向く。11.1 の手順のとおり手元から `--repo <使い捨て>` で走らせると、本物の配布元を読み、条件がそろえば本物へ書く
+- 成果物: `tools/release/label.sh` / `openspec/changes/st62-promote-labels/tasks.md` 11.1 / `docs/release.md`
+- 根拠: `label.sh:11` は `REMOTE="${ASHIATO_LABEL_REMOTE:-origin}"`。`--repo` は `GH_REPO` だけを export する（966〜971 行）。`remote_ref_commit`（`git ls-remote "$REMOTE"`）と apply の `git push -q "$REMOTE" "refs/tags/$release_tag"` は `--repo` を見ない。この worktree の `git remote -v` は `origin https://github.com/rai-256/ashiato.git`。
+  `ASHIATO_LABEL_REMOTE` を書いているのは `label.sh:11` と design.md:168 だけで、`docs/release.md` にも tasks 11.1 にも無い（`grep -rn ASHIATO_LABEL_REMOTE tools docs .github openspec/changes/st62-promote-labels`）。
+  Scenario「ラベルの操作のスクリプトは、渡したリポジトリにだけ要求を出す」の試験（`label.sh` 813〜814 行）は、偽の gh が受けた `GH_REPO` だけを見る。同じ run の記録のタグの push は `origin`（使い捨ての bare）へ出ており、試験はそれを宛先として数えていない。
+  今の本物の配布元: `git ls-remote origin 'refs/tags/build-*' 'refs/tags/v*'` は rc=0 で 0 行、`git ls-remote origin refs/heads/main` は rc=0 で 1 行。今 11.1 を手順どおりに走らせると「番号が無い」で止まる。
+  `number.yml` が本物の配布元に `build-<番号>` を作った後なら、判定は本物のタグと本物の main と、使い捨ての下書き（同じ commit を写した説明文）で通る。そのあと記録のタグ `v<番号>` を本物の配布元へ push する（ルールセットは 11.5 のとおりまだ無い）。記録のタグは「消さない」決まり（spec 103 行）で、凍結と契約の検査はそれを配ったリリースとして数え始める。
+  逆に `ASHIATO_LABEL_REMOTE` を使い捨てに向けても、11.1 の使い捨てのリポジトリには main が無い（main を入れるのは 11.2）ので、`refs/remotes/<remote>/main` の祖先の確かめで止まる。11.1 は書いてある手順のままでは通らない
+- kind: irreversible
+- 提案: `--repo` を渡したら git の配布元も `https://github.com/<repo>.git` にする（か、`origin` の URL が `--repo` と違えば何もせずに止まる）。試験は push の宛先も `--repo` と突き合わせる。11.1 の手順に、使い捨てのリポジトリへ main と `build-<番号>` を入れることを書く
+
+## R4. 更新の確認の試験の「`<番号>-build` の名前」が、実際に置く名前の組と違う
+- 成果物: `crates/update-check/src/lib.rs`（`st62_build_assets`）/ `St62UpdateCheckTest.kt`
+- 根拠: 試験の名前は `server-…-build-windows-x86_64.zip`・`collector-windows-…`・`collector-…-build.apk`・`ashiato-setup-…-build-windows-x86_64.exe` の 4 つ（(b) はさらに `collector-dev-0.2.1-build.apk`）。`number.sh` の `expected_names`（60〜68 行）と `label.sh` の `public_names` は `server-…-build-linux-x86_64.tar.gz` と `collector-…-build-unsigned.apk` を持ち、`ashiato-setup-…exe` は持たない。spec の (b) の GIVEN は「`0.2.1-build` の名前の 5 つ」。
+  壊して確かめた: 試験の名前を `expected_names` の 5 つに差し替えても `cargo test -p ashiato-update-check st62_` は 2 passed（結論は実際の名前でも成り立つ）。`-build` を外すと 2 failed（rc=101。試験は空振りでない）。どちらも戻して前と同じことを確かめた。Kotlin の試験の名前は読んだだけで、差し替えては走らせていない
+- kind: technical
+- 提案: 試験の名前を `number.sh` の `expected_names` と同じ 5 つ（(a) は `public_names` の 4 つ）にする
+
+## code-verify の結論
+- 結論: 不一致（4 件。R1・R2・R3・R4）。検証コマンドの rc と本数は全部一致したが、R2 は `[x]` の 3.3 が名指しした Scenario を試験が観測していない。ほかは緑のまま残る隙間（R1 取り下げが判定の検査で止まる・R3 `--repo` が git の宛先を変えない・R4 試験の名前が実際の名前と違う）
+- 確かめた範囲: tasks 1.1〜10.1 の検証コマンドを全部（cargo・gradle・actionlint（docker）・check_scenarios を含む）走らせた。workflow の形と配線のガードを 11 通り、候補の凍結・契約の検査の本体を 4 通り壊した。`check-vulns.sh --number` を見出し 0 件で走らせた。90/91 日の定数と Q4・Q5・Q8・Q11 の決定と、更新の確認の試験の名前を書き換えて走らせた。自己試験の偽の配布元で取り下げの判定を走らせた。action の pin と本物の配布元のタグを ls-remote で読んだ。plan_fix の pending を見た（空）
+- 見ていない範囲: 本物の GitHub（ルールセット・Environment の承認・`draft: true` に戻す振る舞い・workflow の token での `label.yml` の通し）は 11.1〜11.6 の人間の確認待ちのまま。`label.yml` を同時に 2 本起こしたときのラベルの行の取り合い（`concurrency` が無い）は走らせていない。Kotlin の試験の変異と、Q1・Q9 の値の変異は走らせていない。`label.sh` / `number.sh` の自己試験のうち上に挙げた行の外の Scenario は、印の先の中身を読んでいない
