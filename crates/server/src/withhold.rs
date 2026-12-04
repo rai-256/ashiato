@@ -624,6 +624,26 @@ async fn kept_by_span(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> sqlx::Res
     .await
 }
 
+/// `fold_group` の 1 つ目の畳み方: `{o}` が `{r}` と同じ `content_hash` の別の行（滞在は畳まない）。
+fn folded_by_hash_sql(r: &str, o: &str) -> String {
+    format!(
+        "{o}.user_id = {r}.user_id AND {o}.logical_source = {r}.logical_source AND {o}.id <> {r}.id
+         AND {r}.logical_source <> '{stay}' AND {o}.content_hash = {r}.content_hash",
+        stay = crate::stay::SOURCE,
+    )
+}
+
+/// `fold_group` の 2 つ目の畳み方: `{o}` が `{r}` と同じ訪問（2 台の PC から届いた、時刻と URL が同じ訪問）の別の行。
+fn folded_visit_sql(r: &str, o: &str) -> String {
+    format!(
+        "{o}.user_id = {r}.user_id AND {o}.logical_source = {r}.logical_source AND {o}.id <> {r}.id
+         AND {r}.logical_source = 'c02-browser-history'
+         AND {r}.payload->>'kind' = 'visit' AND {o}.payload->>'kind' = 'visit'
+         AND {o}.event_time = {r}.event_time
+         AND COALESCE({r}.payload->>'url', '') <> '' AND {o}.payload->>'url' = {r}.payload->>'url'"
+    )
+}
+
 /// 画面が 1 件に畳んで出す、同じ記録のほかの行（`(識別子, 印の付き方)`。行ロックを取る）（code.md R7）。
 ///
 /// 畳み方は `day_records` の読み出しと同じ 2 つ: 同じ `content_hash` の行（`FETCH_SQL`・`core.event_folded`）と、
@@ -635,17 +655,13 @@ async fn fold_group(
     id: Uuid,
 ) -> sqlx::Result<Vec<(Uuid, Option<String>)>> {
     let ids: Vec<Uuid> = sqlx::query_scalar(&format!(
-        "SELECT o.id FROM core.event r JOIN core.event o
-            ON o.user_id = r.user_id AND o.logical_source = r.logical_source AND o.id <> r.id
-          WHERE r.id = $1 AND r.logical_source <> '{stay}' AND o.content_hash = r.content_hash
+        "SELECT o.id FROM core.event r JOIN core.event o ON {same_hash}
+          WHERE r.id = $1
          UNION
-         SELECT o.id FROM core.event r JOIN core.event o
-            ON o.user_id = r.user_id AND o.logical_source = r.logical_source AND o.id <> r.id
-          WHERE r.id = $1 AND r.logical_source = 'c02-browser-history'
-            AND r.payload->>'kind' = 'visit' AND o.payload->>'kind' = 'visit'
-            AND o.event_time = r.event_time
-            AND COALESCE(r.payload->>'url', '') <> '' AND o.payload->>'url' = r.payload->>'url'",
-        stay = crate::stay::SOURCE,
+         SELECT o.id FROM core.event r JOIN core.event o ON {same_visit}
+          WHERE r.id = $1",
+        same_hash = folded_by_hash_sql("r", "o"),
+        same_visit = folded_visit_sql("r", "o"),
     ))
     .bind(id)
     .fetch_all(&mut **tx)
@@ -1009,6 +1025,9 @@ pub(crate) async fn inherit_idle_pair_mark(
 /// 取り込み口が保存と同じまとまりで呼ぶ。画面が 1 件に畳んで出す同じ記録のほかの行（`fold_group`。同じ `content_hash`・
 /// 2 台の PC から届いた同じ訪問）に 1 件で付けた印があれば、後から届いた新しい行にも印を付けて台帳に積む（D38（仮）。code.md R22）。
 /// 付けたら true。滞在は畳まないので何もしない（錠も取らない）。離席の対を継ぐ `inherit_idle_pair_mark` と同じ形。
+///
+/// **1 件ずつ保存する取り込み（`Settle::InTx`）だけが呼ぶ。** 書庫の格納（`Settle::Later`）は 1 件ごとに錠を取らず、
+/// 格納の直後の書庫の見回り（`mark_archive_arrivals`）が `inherit_fold_marks` でまとめて継ぐ（code.md R20・R28）。
 pub(crate) async fn inherit_fold_mark(
     tx: &mut Transaction<'_, Postgres>,
     stored: &crate::IngestRequest,
@@ -1043,6 +1062,45 @@ pub(crate) async fn inherit_fold_mark(
         .await?;
     }
     Ok(marked)
+}
+
+/// 書庫の見回り（`stay_store::mark_archive_arrivals`）が、格納を commit した後に 1 つのまとまりで呼ぶ。
+/// `stored` のうち、畳んで 1 件に見える仲間の行（`fold_group` と同じ 2 つの畳み方）に 1 件で付けた印がある行に
+/// 印を付けて台帳に積む（D38（仮）の書庫の置き場。code.md R28）。付けた件数を返す。
+///
+/// 呼ぶ側が印の錠（`lock_user`）を持っていること。格納は commit 済みなので、この後に仲間へ印を付ける求めは
+/// その畳み方でこの行も見て付ける —— 錠は付け外しの求めと同じ時に読み書きしないためだけに要る。
+pub(crate) async fn inherit_fold_marks(
+    tx: &mut Transaction<'_, Postgres>,
+    user: Uuid,
+    stored: &[crate::IngestRequest],
+) -> sqlx::Result<u64> {
+    let ids: Vec<Uuid> = stored
+        .iter()
+        .filter(|r| r.user_id == user && r.logical_source != crate::stay::SOURCE)
+        .map(|r| r.id)
+        .collect();
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    let marked: Vec<(Uuid, String)> = sqlx::query_as(&format!(
+        "UPDATE core.event n SET withheld_at = now(), withheld_by = $3
+          WHERE n.id = ANY($2) AND n.user_id = $1 AND n.withheld_at IS NULL
+            AND (EXISTS (SELECT 1 FROM core.event o WHERE {same_hash} AND o.withheld_by = $3)
+              OR EXISTS (SELECT 1 FROM core.event o WHERE {same_visit} AND o.withheld_by = $3))
+          RETURNING n.id, n.logical_source",
+        same_hash = folded_by_hash_sql("n", "o"),
+        same_visit = folded_visit_sql("n", "o"),
+    ))
+    .bind(user)
+    .bind(&ids)
+    .bind(MARK_USER)
+    .fetch_all(&mut **tx)
+    .await?;
+    for (id, source) in &marked {
+        ledger(tx, *id, user, source, WITHHOLD, MARK_USER).await?;
+    }
+    Ok(marked.len() as u64)
 }
 
 // ------------------------------------------------------------------ API

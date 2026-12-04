@@ -2119,7 +2119,9 @@ async fn ingest_request(
 
     // 畳んで 1 件に見える同じ記録（同じ内容ハッシュ・2 台の PC の同じ訪問）に 1 件の印があれば、後から届いた行も
     // 保存と同じまとまりで印を持つ（ST24 / design D38（仮））。応答は変えない。
-    if row.is_some() {
+    // 書庫の格納（`Settle::Later`）では 1 件ごとに印の錠を取らない —— 格納の直後に書庫の見回り
+    // （`mark_archive_arrivals`）がまとめて継ぐ（code.md R20・R28）
+    if row.is_some() && settle == Settle::InTx {
         withhold::inherit_fold_mark(&mut tx, &req)
             .await
             .map_err(|e| internal_at("ingest.fold_withhold", e))?;

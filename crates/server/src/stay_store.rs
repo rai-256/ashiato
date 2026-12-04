@@ -1051,8 +1051,10 @@ pub(crate) fn split_by_span(sources: &[String]) -> (Vec<String>, Vec<String>) {
 ///
 /// **見る範囲はその書庫が入れた位置の始まりの時刻の範囲だけ**（final review 第 2 回 R73）。この書庫の行は
 /// すべてその範囲にあり、それより前に格納された行は、その書庫の印付けか消すときの連鎖が既に見ている。
-/// **位置を持たない項目だけの書庫では何もしない**（`locationInfos` を持たない YouTube・Chrome・
-/// マイアクティビティだけの書庫。R78）。位置を持つ項目は位置と同じく範囲に入る（D22-b / D22-d）。
+/// **位置を持たない項目だけの書庫では滞在の錠を取らず、消した時間帯の印も付けない**（`locationInfos` を持たない
+/// YouTube・Chrome・マイアクティビティだけの書庫。R78）。位置を持つ項目は位置と同じく範囲に入る（D22-b / D22-d）。
+/// どちらの書庫でも、畳んで 1 件に見える仲間の 1 件の印は印の錠を 1 回取ってまとめて継ぐ
+/// （ST24 / D38（仮）。格納は 1 件ごとに錠を取らない。code.md R28）。
 /// **本文を消した時間帯に入る行は、同じまとまりで本文も消す**（ST23 / design D9（仮））。落ちたら全部巻き戻り、
 /// 取り込み器は `read` の台帳の行を書かない —— 次の見回りが書庫を読み直して、この関数を呼び直す。
 /// **滞在の作り直しを呼ばない・待たない**。錠と transaction は作り直しと同じ。
@@ -1061,6 +1063,9 @@ pub async fn mark_archive_arrivals(
     user: uuid::Uuid,
     stored: &[crate::IngestRequest],
 ) -> sqlx::Result<()> {
+    if stored.is_empty() {
+        return Ok(());
+    }
     let Some((first, last)) = stored
         .iter()
         .filter(|r| {
@@ -1072,7 +1077,12 @@ pub async fn mark_archive_arrivals(
             Some(span.map_or((t, t), |(lo, hi)| (lo.min(t), hi.max(t))))
         })
     else {
-        return Ok(());
+        // 位置を持たない項目だけの書庫でも、畳んで 1 件に見える仲間の印は継ぐ（ST24 / D38（仮）。code.md R28）。
+        // 格納は 1 件ごとに錠を取らないので、ここで印の錠を 1 回だけ取ってまとめて付ける
+        let mut tx = pool.begin().await?;
+        crate::withhold::lock_user(&mut tx, user).await?;
+        crate::withhold::inherit_fold_marks(&mut tx, user, stored).await?;
+        return tx.commit().await;
     };
     let mut tx = pool.begin().await?;
     lock(&mut tx, user).await?;
@@ -1103,6 +1113,8 @@ pub async fn mark_archive_arrivals(
         None,
     )
     .await?;
+    // 畳んで 1 件に見える仲間に 1 件の印があれば継ぐ（ST24 / D38（仮）。格納は 1 件ごとに継がない。code.md R28）
+    crate::withhold::inherit_fold_marks(&mut tx, user, stored).await?;
     tx.commit().await
 }
 

@@ -364,7 +364,7 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
 - 根拠: During a bulk archive import (`Settle` other than InTx), every row runs the criteria lookup, the `item_sources` query and the withhold lock. That adds round trips per row, and the withhold API waits on the import transactions holding the lock.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
-- 処置: fixed 4.1 —— 書庫の格納（`Settle::Later`）では基準を読まず 1 件ごとの印も付けない（格納の直後の `mark_archive_arrivals` が同じ判定でまとめて付ける。D20（仮））。取り込み API の 1 件では `item_sources` の照会を省く。位置の取り込みで印の錠を取るのは残す（R14 の処置のとおり、錠を省くと同時に付けた滞在の印と互いを見落とす）
+- 処置: fixed 4.1 —— 書庫の格納（`Settle::Later`）では基準を読まず 1 件ごとの印も付けない（格納の直後の `mark_archive_arrivals` が同じ判定でまとめて付ける。D20（仮））。取り込み API の 1 件では `item_sources` の照会を省く。位置の取り込みで印の錠を取るのは残す（R14 の処置のとおり、錠を省くと同時に付けた滞在の印と互いを見落とす）。re-review 2 の指摘（`inherit_fold_mark` が書庫の格納でも 1 件ごとに印の錠と `fold_group` を取る）も直した: lib.rs の呼び出しを `settle == Settle::InTx` のときだけにし、書庫の分は `mark_archive_arrivals` が錠を 1 回取って `withhold::inherit_fold_marks` でまとめて継ぐ（D38（仮）に追記。R28 と同じ直し）。試験 `st24_settle_archive_store_inherits_fold_mark_in_the_sweep_without_per_row_lock`（印の錠を握ったまま `store_one` が待たずに返る・見回りで継ぐ）
 - 判定: ADDRESSED（re-review 1 @d718baab83fc8c1362d42c4e83e39392b977e473）
 - 判定: NOT ADDRESSED（re-review 2 @b74c8074e56f7712d173884884fbc72d4841d44a）: withhold.rs:574〜 の inherit_fold_mark が、滞在以外の取り込みのたびに lock_user と fold_group（FOR UPDATE）を取る。lib.rs:2118〜 の呼び出しは row.is_some() だけが条件で、Settle::Later（書庫の格納）も含む。R20 が省いた行ごとの印の錠と照会が戻った。inherit_idle_pair_mark は対象外の記録で早期に抜ける（withhold.rs:966〜975）が、こちらは抜けない。
 
@@ -385,7 +385,7 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
 - 根拠: 取り込みで印を継ぐのは、時間帯の位置・離席の対・気分の 3 つだけ（lib.rs:2108〜2124）。`fold_group`（withhold.rs:613）は操作した時点にある行にしか付けない。PC-A の訪問に印を付けた後で PC-B の同じ訪問（時刻と URL が同じ）が届くと、新しい行は印なしで入る。それでも読み出しは `fold_visits` の `merge_withheld`、または `FETCH_SQL` の `min()` で、畳んだ行を「出さない」と出す。`core.event_folded` は content_hash でしか畳まないので、訪問を畳む型の新しい行（端末が違えばハッシュも違いうる）はビューでも印なしになる。R7 で直した食い違い（画面は印あり、行は印なし）が、遅れて届いた側で再び起きる。`st24_settle_release_clears_a_mark_held_by_another_folded_row`（withhold_tests.rs:2444）はこの状態を UPDATE で手作りしており、自然に起きる経路があるのに、印を継ぐ段が無い。離席の対には、同じ理由で D35「後から届いた対は印を継ぐ」を置いている。コードを読んで確かめた。実行はしていない
 - kind: technical
 - 提案: `inherit_idle_pair_mark` と同じ形の段を足す。新しい行に `fold_group` と同じ条件の仲間があり、その中に `'user'` があれば、保存と同じまとまりで `'user'` を付けて台帳に積む。後から届く場合の試験を 1 本足す。「付けない」と決めるなら、design に決定として書き、docs/handoff/ST45.md に「行ごとに読むと漏れる」と申し送る
-- 処置: fixed D38 仮 —— 提案のとおり `inherit_idle_pair_mark` と同じ形の `inherit_fold_mark` を足し、取り込み口が保存と同じまとまりで呼ぶ。`fold_group` と同じ条件の仲間に `'user'` があれば、新しい行に `'user'` を付けて台帳に積む。design D38（仮）・docs/handoff/ST45.md に書いた
+- 処置: fixed D38 —— 提案のとおり `inherit_idle_pair_mark` と同じ形の `inherit_fold_mark` を足し、取り込み口が保存と同じまとまりで呼ぶ。`fold_group` と同じ条件の仲間に `'user'` があれば、新しい行に `'user'` を付けて台帳に積む。design D38（仮）・docs/handoff/ST45.md に書いた
 - 判定: ADDRESSED（re-review 2 @b74c8074e56f7712d173884884fbc72d4841d44a）
 
 ## R23. 外すのに失敗した後で確認を閉じても、失敗の文言が残る
@@ -433,3 +433,4 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
 - 成果物: crates/server/src/withhold.rs
 - 根拠: crates/server/src/withhold.rs:574（re-review 2 の New Breakage。Important）
 - kind: technical
+- 処置: fixed D38 —— `inherit_fold_mark` は 1 件ずつ保存する取り込み（`Settle::InTx`）だけが呼ぶ（lib.rs）。書庫の格納（`Settle::Later`）は 1 件ごとに錠も `fold_group` も取らず、格納の直後の書庫の見回り（`stay_store::mark_archive_arrivals`）が印の錠を 1 回取り、`withhold::inherit_fold_marks`（`fold_group` と同じ 2 つの畳み方を共有の SQL 断片 `folded_by_hash_sql` / `folded_visit_sql` で持つ 1 本の UPDATE）でまとめて継ぐ。位置の無い書庫でも継ぐ（滞在の錠は取らない。R78 の試験はそのまま通る）。格納は commit 済みなので、見回りの前に仲間へ付けた印はその求めの `fold_group` がこの行も見て付ける —— 錠を省いた 1 件ごとの先読みは、同時の付け外しと互いを見落とすので採らない。D38（仮）に置き場を追記。試験 `st24_settle_archive_store_inherits_fold_mark_in_the_sweep_without_per_row_lock`（lib.rs の条件を外すと「書庫の格納が印の錠を待った」で落ちることを確かめた）
