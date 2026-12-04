@@ -756,3 +756,54 @@ Q1〜Q5 の文言とボタンの固定は 1 回目・2 回目の手 4 で見た�
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: rejected: 件数 0 は design D21（仮）の決定どおり（「`withheld_by` が `'user:span'` なら `'user'` に移し…台帳に行を積む（件数 0）」）。D16 の API の件数も「指定した 1 件だけを数える」で、新しく印が付いた行を数える。試験 `st24_span_releasing_a_user_mark_in_the_widened_part_keeps_the_stay_mark`（`withhold_tests.rs`）がこの 0 を固定している。応答を読む画面は付ける側で件数を読まない: `RecordMarks.tsx` の `apply` は付ける（`to`）なら件数を見ずに印を立て、`MarkControl.tsx` の `onChange(now, count)` を受ける `DayView.tsx` の `onStayWithheld` は `now || count > 0` で付けたときは件数を見ない。件数 0 を失敗と読む呼び手は無い
 - 判定: ADDRESSED（re-review 5 @14de408b2548398c7d9be9df5ee0080753296cf1）
+
+## final review 3 回目（cea2252..a573065）
+
+この回で読んだもの:
+- 前の席の指摘 R1〜R45 と、その処置と判定
+- 直前の処置の commit `14de408b2` の差分。`withhold.rs` は全文、`lib.rs` の取り込みのフック、`day_records.rs`、`deletion.rs`、`stay_store.rs`
+- 移行・grants と、画面の印の部品
+
+結論はコードを読んで出したもので、試験は走らせていない。
+
+申し送り「st17-daily-feeling R18 — 主観の既定の感度はコードの分岐で持っている」は、1 回目の final review で対応済みと判断している。開始の後に増えた申し送りは「st38-satellite-kind-approvals review/deep.md R4 — 「出さない」の印を外す確認を、承認と同じ形に揃える」で、R47 に書く。
+
+## R46. R43 の処置（`recheck_updated`）で、外部識別子の更新の経路だけ錠の順が逆になった。先に行ロック、後で印の錠を取る。印の API と同時に走ると deadlock する
+- 成果物: crates/server/src/lib.rs:2144 / crates/server/src/withhold.rs:1091 / crates/server/src/withhold_tests.rs
+- 根拠:
+  - 外部識別子の更新では、`apply_external_update`（lib.rs:2029 付近）が既存の行 R を UPDATE する。このため取り込みのトランザクションは R の行ロックを持つ。
+  - その後で `recheck_updated` が、`mark_ingested`→`mark_arrivals`（位置のとき）か `inherit_fold_mark`（滞在以外のとき）の中で初めて `lock_user` を取る。
+  - 同じ時に本人が R（または R の畳む仲間・離席の対）で「出さない」か「外す」を押すとする。API 側は `target_row` で `lock_user` を取ってから、R を `FOR UPDATE` で待つ。仲間なら `fold_group` / `idle_pair` の `FOR UPDATE` で待つ。
+  - その結果、2 つのトランザクションがお互いの錠を待つ。advisory lock も deadlock の検出の対象なので、どちらかが 40P01 で落ちる。取り込みなら 500（`ingest.update_withhold`）になり、API なら画面に失敗が出る。
+  - R43 より前は、新しく入った行だけがフックを通った。その行はまだ commit されておらず他から見えないので、この循環は起きなかった。この branch は錠の順（滞在の錠 → 印の錠 → 行ロック）を規則にしていて、同じ種類の R10・R16 は直している。
+  - コードを読んで確かめた。実行はしていない
+- kind: technical
+- 提案: 取り込みが外部識別子の更新に当たり、`settle == Settle::InTx` のときは、`apply_external_update` の前に `withhold::lock_user(&mut tx, req.user_id)` を取る。`recheck_updated` の中の錠は取り直すだけになる。更新のときだけ取るので、新しく入る行の取り込みには費用が戻らない（R20・R28）。試験は既存の `holder` を使う型にする。印の錠と R の `FOR UPDATE` を持たせたまま更新を送り、両方が成功することを見る
+
+## R47. 申し送り「st38-satellite-kind-approvals review/deep.md R4 — 「出さない」の印を外す確認を、承認と同じ形に揃える」に応えていない。印を外すときの確認は「印を外しますか」＋外す / やめる だけで、合言葉を入れ直さない
+- 成果物: web/src/MarkControl.tsx / web/src/RecordMarks.tsx / crates/server/src/withhold.rs:1188
+- 根拠:
+  - docs/handoff/ST24.md の上の見出しの節は、印を外す確認を ST38 の承認と同じ形にするよう求めている。同じ形とは、今の合言葉を照合し、ログインの口と失敗の数えを共有し、回数を制限し、読み出しの記録に合言葉を残さないこと。理由は PERM-9 の 2 つの操作で確認の強さがそろわないと、ログインしたままの携帯を拾った人が弱い側から記録を外へ出せるから。
+  - ST24 の外す口（withhold.rs:1188 付近）は、画面のログインだけを通す（D6）。画面の確認は、deep.md Q3 で本人が選んだ短い確認（「印を外しますか」＋外す / やめる）。
+  - この申し送りは ST24 の深掘りの答え（2026-12-03 record）と同じ頃に届いた。本人の Q3 の答えは、申し送りの求めを知らずに出されたものかもしれない。
+- kind: premise
+- loss: 合言葉の入れ直しにすると、本人が Q3 で選んだ「短く確かめるだけ」の手軽さを失う。今の形のままでは、PERM-9 の 2 つの操作の確認の強さがそろわず、ログインしたままの端末からは印を外して記録を衛星へ出せる
+- 提案: 本人に返して決める。(a) 外す確認を ST38 の承認と同じ合言葉の入れ直しにする。web_session.rs の今の合言葉の照合を使う（ST38 D13 と同じ）。(b) Q3 の短い確認のまま残す。その場合は、確認の強さがそろわないことを design に書き、ST38 への申し送りで返す
+
+## R48. Task 12 の F1 が残っている。D38 は本人が第 4 回 Q6 で決めた仮でない決定なのに、コードの説明が `D38（仮）` のまま
+- 成果物: crates/server/src/withhold.rs:1039 / crates/server/src/withhold.rs:1124 / crates/server/src/withhold_tests.rs:2621 / crates/server/src/withhold_tests.rs:2686 / crates/server/src/withhold_tests.rs:2813 / crates/server/src/lib.rs:2132 / crates/server/src/stay_store.rs:1057 / crates/server/src/stay_store.rs:1083 / crates/server/src/stay_store.rs:1122
+- 根拠: design.md の D38（223〜225 行付近）は、Q6 の答えとして決めたもの。`.superpowers/sdd/st24-task-12/task-12-findings.md` の F1 が同じことを指摘しているが、まだ直っていない。後から読む人が、本人に返す仮の決定と取り違える
+- kind: technical
+- 提案: 9 か所の `D38（仮）` を `D38・Q6` に直す
+
+## R49. Task 12 の F2 が残っている。後から届いた行が同じ content_hash で保存されたことを、試験が assert していない
+- 成果物: crates/server/src/withhold_tests.rs:2815
+- 根拠: `st24_settle_same_hash_row_arriving_later_inherits_the_mark_on_both_paths` は、`api_row`・`archive_row` が `first` と同じ `content_hash` で保存されたことを見ていない。ハッシュの作り方が変わって割れると、この試験は「継がない」で落ちる。そのとき、原因が畳み方なのか継承なのかを見分けられない（task-12-findings.md F2）
+- kind: technical
+- 提案: `SELECT content_hash … WHERE id = ANY(...)` で 3 行のハッシュが一致することを 1 行 assert する
+
+## R50. `recheck_updated` に渡す「書き換えた後の行」が、DB の行でなく届いた要求の値（`req.clone()`）になっている
+- 成果物: crates/server/src/lib.rs:2145 / crates/server/src/withhold.rs:1091
+- 根拠: 判定に使う値の出どころが DB の行ではない。`is_located_arrival` は `req.raw` を見て、`inherit_idle_pair_mark` は `req.payload` を見る。今は、保存の時に payload を正規化した値と要求の値の差がこれらの判定に効かないので、実害はない。ただ、正規化が増えると、保存した行と判定がずれる（確かさ 1）
+- kind: technical
+- 提案: 書き換えた後の行を DB から読み直して渡す。または `recheck_updated` の説明に「要求の値が保存した値と判定上同じであること」を前提として書く
