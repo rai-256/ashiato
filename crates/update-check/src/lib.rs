@@ -776,4 +776,71 @@ mod tests {
             assert_eq!(result, vector.expected, "timing vector: {}", vector.kind);
         }
     }
+
+    // 公開リリースに置く 4 つの名前（tools/release/label.sh の public_names と同じ）
+    fn st62_build_assets(version: &str) -> Vec<String> {
+        vec![
+            format!("ashiato-server-{version}-build-linux-x86_64.tar.gz"),
+            format!("ashiato-server-{version}-build-windows-x86_64.zip"),
+            format!("ashiato-collector-windows-{version}-build-x86_64.zip"),
+            format!("ashiato-collector-{version}-build.apk"),
+        ]
+    }
+
+    fn st62_release(tag: &str, version: &str) -> Release {
+        let assets = st62_build_assets(version);
+        let refs: Vec<&str> = assets.iter().map(String::as_str).collect();
+        release(tag, &refs)
+    }
+
+    fn st62_assert_no_update(releases: &[Release]) {
+        for component in [
+            Component::Server,
+            Component::CollectorWindows,
+            Component::Android,
+        ] {
+            let found = choose(component, "0.1.1", releases).unwrap();
+            assert_eq!(found.latest, None, "{component:?}");
+            assert!(!found.update_available, "{component:?}");
+        }
+    }
+
+    // Scenario: 今の更新の確認は、ラベルを付けた公開リリースを更新に数えない
+    #[test]
+    fn st62_labeled_public_releases_are_not_updates() {
+        st62_assert_no_update(&[
+            st62_release("v0.2.5", "0.2.5"),
+            st62_release("v0.2.6", "0.2.6"),
+        ]);
+    }
+
+    // Scenario: 下書きの名前の配布物は、今の更新の確認の候補にならない
+    #[test]
+    fn st62_build_named_assets_are_not_candidates() {
+        // 番号の下書きの 5 つ（tools/release/number.sh の expected_names と同じ。署名していない APK を含む）
+        let mut assets = st62_build_assets("0.2.1");
+        assets.push("ashiato-collector-0.2.1-build-unsigned.apk".to_owned());
+        let refs: Vec<&str> = assets.iter().map(String::as_str).collect();
+        st62_assert_no_update(&[release("v0.2.1", &refs)]);
+    }
+
+    // 陽性の対照（code.md R16）: 同じ組で `-build` を外した名前なら版が見つかる。
+    // 名前の形がずれてどの名前も版に読めなくなったとき、上の 2 本が緑のまま残らないようにする
+    #[test]
+    fn st62_same_names_without_build_are_updates() {
+        let mut assets = st62_build_assets("0.2.6");
+        assets.push("ashiato-collector-0.2.6-build-unsigned.apk".to_owned());
+        let plain: Vec<String> = assets.iter().map(|n| n.replace("-build", "")).collect();
+        assert!(plain.iter().all(|n| !n.contains("-build")));
+        let refs: Vec<&str> = plain.iter().map(String::as_str).collect();
+        for component in [
+            Component::Server,
+            Component::CollectorWindows,
+            Component::Android,
+        ] {
+            let found = choose(component, "0.1.1", &[release("v0.2.6", &refs)]).unwrap();
+            assert_eq!(found.latest.as_deref(), Some("0.2.6"), "{component:?}");
+            assert!(found.update_available, "{component:?}");
+        }
+    }
 }
