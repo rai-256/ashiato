@@ -62,6 +62,25 @@ fn feeling_target(source: &str, payload: &serde_json::Value) -> Option<(String, 
     Some((kind.to_owned(), key.to_owned()))
 }
 
+/// 気分の紐づけ先 `(種類, 鍵の一覧)`（D30（仮））。日はその日 1 つ。滞在は、画面が同じ行に出す滞在の全部
+/// （吸収をたどった先の生きている滞在と、そこへ吸収された滞在。`feelings::stay_family`。D37（仮）・code.md R21）。
+/// 印の付け外しと後から書いた気分の継承が、この一覧の紐づけ先の気分を同じに扱う。
+async fn feeling_keys(
+    conn: &mut sqlx::PgConnection,
+    user: Uuid,
+    kind: &str,
+    key: &str,
+) -> sqlx::Result<Vec<String>> {
+    match (kind, Uuid::parse_str(key)) {
+        ("stay", Ok(stay)) => Ok(crate::feelings::stay_family(conn, user, stay)
+            .await?
+            .into_iter()
+            .map(|s| s.to_string())
+            .collect()),
+        _ => Ok(vec![key.to_owned()]),
+    }
+}
+
 /// 利用者ごとの錠（トランザクションの終わりまで）。**行ロックより先に取る**（逆順だと同じ紐づけ先の付け外しどうしが deadlock する）。
 pub(crate) async fn lock_user(tx: &mut Transaction<'_, Postgres>, user: Uuid) -> sqlx::Result<()> {
     sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2::text))")
@@ -269,14 +288,15 @@ pub(crate) async fn mark_rebuilt_stays(
 fn in_withheld_time_sql(alias: &str, with_stays: bool) -> String {
     let end = stay_store::event_end_sql(alias);
     let stays = if with_stays {
+        // 滞在の終わりは `stay_end_sql` の 1 か所で読む（手で書くと定義を変えたときにずれる。code.md R24）
         format!(
             "OR EXISTS (SELECT 1 FROM core.event st
                   WHERE st.user_id = {alias}.user_id AND st.logical_source = 's01-stay'
                     AND st.origin = 'derived' AND st.deleted_at IS NULL AND st.raw <> ''
                     AND st.withheld_at IS NOT NULL
-                    AND {alias}.event_time <= GREATEST(st.event_time,
-                          COALESCE(core.try_timestamptz(st.payload->>'end'), st.event_time))
-                    AND {end} >= st.event_time)"
+                    AND {alias}.event_time <= {stay_end}
+                    AND {end} >= st.event_time)",
+            stay_end = stay_end_sql("st"),
         )
     } else {
         String::new()
@@ -753,18 +773,19 @@ pub(crate) async fn withhold_with_action(
     }
     // 気分は同じ紐づけ先の全部に付ける（D30（仮））。件数は指定した 1 件だけ。
     if let Some(key) = feeling_target(&row.logical_source, &row.payload) {
+        let keys = feeling_keys(&mut tx, row.user_id, &key.0, &key.1).await?;
         let rest: Vec<(Uuid,)> = sqlx::query_as(
             "UPDATE core.event SET withheld_at = now(), withheld_by = $5
               WHERE user_id = $1 AND logical_source = $2 AND id <> $6
                 AND payload->'target'->>'kind' = $3
-                AND COALESCE(payload->'target'->>'date', payload->'target'->>'stay') = $4
+                AND COALESCE(payload->'target'->>'date', payload->'target'->>'stay') = ANY($4)
                 AND withheld_at IS NULL
               RETURNING id",
         )
         .bind(row.user_id)
         .bind(&row.logical_source)
         .bind(&key.0)
-        .bind(&key.1)
+        .bind(&keys)
         .bind(MARK_USER)
         .bind(id)
         .fetch_all(&mut *tx)
@@ -853,17 +874,18 @@ pub async fn release(
     // 件数は、指定した 1 件（畳んだ同じ記録の行を含む）の印が外れたときだけ 1
     let own = u64::from(!ids.is_empty() && !kept);
     if let Some(key) = feeling_target(&row.logical_source, &row.payload) {
+        let keys = feeling_keys(&mut tx, row.user_id, &key.0, &key.1).await?;
         let rest: Vec<(Uuid,)> = sqlx::query_as(
             "SELECT id FROM core.event
               WHERE user_id = $1 AND logical_source = $2 AND id <> $5
                 AND payload->'target'->>'kind' = $3
-                AND COALESCE(payload->'target'->>'date', payload->'target'->>'stay') = $4
+                AND COALESCE(payload->'target'->>'date', payload->'target'->>'stay') = ANY($4)
                 AND withheld_by = 'user'",
         )
         .bind(row.user_id)
         .bind(&row.logical_source)
         .bind(&key.0)
-        .bind(&key.1)
+        .bind(&keys)
         .bind(id)
         .fetch_all(&mut *tx)
         .await?;
@@ -895,7 +917,7 @@ pub async fn release(
 }
 
 /// 気分の書き込み（取り込み口）が保存と同じまとまりで呼ぶ。同じ紐づけ先に 1 件で付けた印の記録があれば、
-/// 新しい記録にも印を付けて台帳に積む（D30（仮））。付けたら true。
+/// 新しい記録にも印を付けて台帳に積む（D30（仮））。滞在の紐づけ先は同じ行に出る滞在の全部（`feeling_keys`。D37（仮））。付けたら true。
 pub(crate) async fn inherit_feeling_mark(
     tx: &mut Transaction<'_, Postgres>,
     user: Uuid,
@@ -907,6 +929,7 @@ pub(crate) async fn inherit_feeling_mark(
         crate::feelings::Target::Stay { stay, .. } => ("stay", stay.to_string()),
     };
     lock_user(tx, user).await?;
+    let keys = feeling_keys(tx, user, kind, &key).await?;
     let marked = sqlx::query(
         "UPDATE core.event SET withheld_at = now(), withheld_by = $5
           WHERE id = $6
@@ -914,13 +937,13 @@ pub(crate) async fn inherit_feeling_mark(
               SELECT 1 FROM core.event o
                WHERE o.user_id = $1 AND o.logical_source = $2 AND o.id <> $6
                  AND o.payload->'target'->>'kind' = $3
-                 AND COALESCE(o.payload->'target'->>'date', o.payload->'target'->>'stay') = $4
+                 AND COALESCE(o.payload->'target'->>'date', o.payload->'target'->>'stay') = ANY($4)
                  AND o.withheld_by = 'user')",
     )
     .bind(user)
     .bind(crate::feelings::SOURCE)
     .bind(kind)
-    .bind(key)
+    .bind(&keys)
     .bind(MARK_USER)
     .bind(id)
     .execute(&mut **tx)
@@ -962,6 +985,45 @@ pub(crate) async fn inherit_idle_pair_mark(
                  AND o.payload->>'transition' IN ('enter','leave')
                  AND o.payload->>'transition' <> n.payload->>'transition'
                  AND o.withheld_by = 'user')",
+    )
+    .bind(stored.id)
+    .bind(MARK_USER)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected()
+        > 0;
+    if marked {
+        ledger(
+            tx,
+            stored.id,
+            stored.user_id,
+            &stored.logical_source,
+            WITHHOLD,
+            MARK_USER,
+        )
+        .await?;
+    }
+    Ok(marked)
+}
+
+/// 取り込み口が保存と同じまとまりで呼ぶ。画面が 1 件に畳んで出す同じ記録のほかの行（`fold_group`。同じ `content_hash`・
+/// 2 台の PC から届いた同じ訪問）に 1 件で付けた印があれば、後から届いた新しい行にも印を付けて台帳に積む（D38（仮）。code.md R22）。
+/// 付けたら true。滞在は畳まないので何もしない（錠も取らない）。離席の対を継ぐ `inherit_idle_pair_mark` と同じ形。
+pub(crate) async fn inherit_fold_mark(
+    tx: &mut Transaction<'_, Postgres>,
+    stored: &crate::IngestRequest,
+) -> sqlx::Result<bool> {
+    if stored.logical_source == crate::stay::SOURCE {
+        return Ok(false);
+    }
+    lock_user(tx, stored.user_id).await?;
+    let group = fold_group(tx, stored.id).await?;
+    if !group.iter().any(|(_, m)| m.as_deref() == Some(MARK_USER)) {
+        return Ok(false);
+    }
+    let marked = sqlx::query(
+        "UPDATE core.event SET withheld_at = now(), withheld_by = $2
+          WHERE id = $1 AND withheld_at IS NULL",
     )
     .bind(stored.id)
     .bind(MARK_USER)

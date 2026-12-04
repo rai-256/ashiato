@@ -1983,8 +1983,7 @@ fn purge_range_reader_allowlist() {
         "lib.rs:stays_detail_get",
         // 本文が残る前の版の本文の補い
         "export/excluded.rs:excluded_sql",
-        // 印の時間帯・印を持つ今読める滞在の時間の判定（ST24。生きた滞在の時間で、消した時間帯の読みではない）
-        "withhold.rs:in_withheld_time_sql",
+        // 印を持つ今読める滞在の終わり（ST24。生きた滞在の時間で、消した時間帯の読みではない）
         "withhold.rs:stay_end_sql",
     ]
     .into_iter()

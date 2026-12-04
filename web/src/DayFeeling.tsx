@@ -72,8 +72,9 @@ export function stayFeelingText(load: DayFeelingLoad, stayId: string): string | 
 }
 
 /**
- * 気分の記録に付ける印の対象（ST24 / D30（仮））。印は紐づけ先（その日・その滞在）の記録の全部に付くので、
- * 付け外しは新しい 1 件の識別子で求め、印の有無は記録のどれかが印ありかで見る。記録が無ければ `null`。
+ * 気分の記録に付ける印の対象（ST24 / D30（仮）・D37（仮））。印は紐づけ先（その日・その滞在。滞在は同じ行に出る滞在の全部）の
+ * 記録の全部に付くので、付け外しは新しい 1 件の識別子で求める。印の有無は記録の全部が印ありかで見る —— 印を付けた後に
+ * 別の滞在が吸収されて印の無い気分が欄に入ったときに、付いたと出さない（code.md R21）。記録が無ければ `null`。
  */
 export interface FeelingMark {
   id: string;
@@ -82,7 +83,7 @@ export interface FeelingMark {
 
 function markOf(records: Feeling[]): FeelingMark | null {
   const newest = [...records].sort((a, b) => Date.parse(b.written_at) - Date.parse(a.written_at))[0];
-  return newest === undefined ? null : { id: newest.id, withheld: records.some((f) => f.withheld === true) };
+  return newest === undefined ? null : { id: newest.id, withheld: records.every((f) => f.withheld === true) };
 }
 
 /** その日の気分（紐づけ先が「日」の記録）の印の対象。 */

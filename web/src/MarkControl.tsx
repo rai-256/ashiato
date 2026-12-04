@@ -43,8 +43,11 @@ export function useMarkControl(id: string, withheld: boolean, onChange: (now: bo
       if (withheld) setConfirming(true);
       else run(withholdMark, true);
     },
+    // 確認を閉じるときは前の失敗の文言も消す（閉じた後に失敗だけが残らない。code.md R23）
     cancel: (): void => {
-      if (!busy) setConfirming(false);
+      if (busy) return;
+      setConfirming(false);
+      setFailed(false);
     },
     release: (): void => run(releaseMark, false),
   };

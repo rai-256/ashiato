@@ -108,7 +108,13 @@ export function useRecordMarks(refresh: () => Promise<boolean>, loaded: unknown)
     setBulk(null);
   };
 
-  return { markOf, busy: (id: string): boolean => bulk !== null || busyIds.includes(id), bulk, confirm, setConfirm, failed, one, many };
+  /** 確認を「やめる」で閉じる。前の失敗の文言も消す（閉じた後に失敗だけが残らない。code.md R23）。 */
+  const cancel = (): void => {
+    setConfirm(null);
+    setFailed(null);
+  };
+
+  return { markOf, busy: (id: string): boolean => bulk !== null || busyIds.includes(id), bulk, confirm, setConfirm, cancel, failed, one, many };
 }
 
 export type RecordMarks = ReturnType<typeof useRecordMarks>;
@@ -167,7 +173,7 @@ export function RecordMarkSlot({ record, marks, scheme }: { record: DayRecord; m
         {mark.withheld ? m.withholdRecordRelease : m.withholdRecord}
       </button>
       {marks.confirm === record.id && (
-        <Confirm testid="record-withhold-confirm" text={m.withholdRecordConfirm} busy={busy} scheme={scheme} onCancel={() => marks.setConfirm(null)} onYes={() => void marks.one(record, false)} />
+        <Confirm testid="record-withhold-confirm" text={m.withholdRecordConfirm} busy={busy} scheme={scheme} onCancel={marks.cancel} onYes={() => void marks.one(record, false)} />
       )}
       {marks.failed === record.id && <Failed text={m.withholdFailed} />}
     </>
@@ -206,7 +212,7 @@ export function FoldMarkControl({ run, marks, scheme }: { run: FoldRun; marks: R
         {releasing ? m.withholdBulkRelease : m.withholdBulk}
       </button>
       {marks.confirm === key && releasing && (
-        <Confirm testid="fold-withhold-confirm" text={m.withholdBulkConfirm(own.length)} busy={busy} scheme={scheme} onCancel={() => marks.setConfirm(null)} onYes={() => void marks.many(key, own, false)} />
+        <Confirm testid="fold-withhold-confirm" text={m.withholdBulkConfirm(own.length)} busy={busy} scheme={scheme} onCancel={marks.cancel} onYes={() => void marks.many(key, own, false)} />
       )}
       {marks.failed === key && <Failed text={m.withholdBulkFailed} />}
     </div>

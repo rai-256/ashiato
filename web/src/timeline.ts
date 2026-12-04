@@ -241,6 +241,12 @@ export interface DayRecord {
 
 const optStr = (v: unknown): boolean => v === undefined || typeof v === "string";
 
+const WITHHELD_BY: readonly unknown[] = ["user", "user:span"] satisfies WithheldBy[];
+/** 印の 2 列の型の守り（`withheld` は真偽、`withheld_by` は null か既知の値。無くてもよい。code.md R25）。 */
+const withheldOk = (r: Record<string, unknown>): boolean =>
+  (r.withheld === undefined || typeof r.withheld === "boolean") &&
+  (r.withheld_by === undefined || r.withheld_by === null || WITHHELD_BY.includes(r.withheld_by));
+
 export const isDayRecords = (v: unknown): v is DayRecord[] =>
   isArr(
     v,
@@ -256,7 +262,8 @@ export const isDayRecords = (v: unknown): v is DayRecord[] =>
       optStr(r.app) &&
       optStr(r.title) &&
       optStr(r.domain) &&
-      (r.count === undefined || isNum(r.count)),
+      (r.count === undefined || isNum(r.count)) &&
+      withheldOk(r),
   );
 
 /** 同じアプリの連続を畳んだ 1 行（D8）。`end` は中の最後の記録の終わり（点なら出来事の時刻）。 */

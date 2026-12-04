@@ -302,11 +302,11 @@ async fn read(
 }
 
 /// `date` の 1 日だけ読む
-async fn read_day(app: &App, user: uuid::Uuid, date: &str) -> serde_json::Value {
+pub(crate) async fn read_day(app: &App, user: uuid::Uuid, date: &str) -> serde_json::Value {
     read(app, user, date, date).await.unwrap()["days"][0].clone()
 }
 
-async fn write_stay_feeling(
+pub(crate) async fn write_stay_feeling(
     app: &App,
     user: uuid::Uuid,
     stay: uuid::Uuid,
@@ -327,10 +327,10 @@ async fn write_stay_feeling(
     id
 }
 
-const A: (&str, &str) = ("2026-10-07T09:12:00+09:00", "2026-10-07T11:40:00+09:00");
-const B: (&str, &str) = ("2026-10-07T14:00:00+09:00", "2026-10-07T15:00:00+09:00");
+pub(crate) const A: (&str, &str) = ("2026-10-07T09:12:00+09:00", "2026-10-07T11:40:00+09:00");
+pub(crate) const B: (&str, &str) = ("2026-10-07T14:00:00+09:00", "2026-10-07T15:00:00+09:00");
 
-async fn put_stay_row(app: &App, user: uuid::Uuid, span: (&str, &str)) -> uuid::Uuid {
+pub(crate) async fn put_stay_row(app: &App, user: uuid::Uuid, span: (&str, &str)) -> uuid::Uuid {
     let id = uuid::Uuid::new_v4();
     put_stay(app, user, id, span.0, span.1).await;
     id
@@ -345,7 +345,7 @@ async fn mark_stay(app: &App, stay: uuid::Uuid, by: Option<&str>) {
         .unwrap();
 }
 
-async fn absorb(app: &App, user: uuid::Uuid, from: uuid::Uuid, into: uuid::Uuid) {
+pub(crate) async fn absorb(app: &App, user: uuid::Uuid, from: uuid::Uuid, into: uuid::Uuid) {
     let cid: i64 = sqlx::query_scalar(
         "INSERT INTO core.stay_criteria (user_id, radius_m, min_minutes, gap_minutes, sources)
          VALUES ($1, 100, 10, 10, '{c01-location}') RETURNING id",

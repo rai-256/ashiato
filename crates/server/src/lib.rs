@@ -2117,6 +2117,14 @@ async fn ingest_request(
             .map_err(|e| internal_at("ingest.idle_pair_withhold", e))?;
     }
 
+    // 畳んで 1 件に見える同じ記録（同じ内容ハッシュ・2 台の PC の同じ訪問）に 1 件の印があれば、後から届いた行も
+    // 保存と同じまとまりで印を持つ（ST24 / design D38（仮））。応答は変えない。
+    if row.is_some() {
+        withhold::inherit_fold_mark(&mut tx, &req)
+            .await
+            .map_err(|e| internal_at("ingest.fold_withhold", e))?;
+    }
+
     // 印のある紐づけ先に書いた気分の記録は、保存と同じまとまりで印を持つ（ST24 / design D30（仮））。応答は変えない。
     if let (Some(f), Some(_)) = (&feeling, &row) {
         withhold::inherit_feeling_mark(&mut tx, req.user_id, req.id, &f.target)

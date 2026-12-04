@@ -609,6 +609,102 @@ pub fn day_feelings(
     days
 }
 
+/// 吸収の印と吸収先（`resolve_stay` の材料）。`originals` から 1 往復ごとに 1 ホップ進める（design D6）。
+/// 読み出し（`load_response`）と、気分の印の紐づけ先（`stay_family`）が同じたどり方を使う。
+type AbsorbMaps = (
+    HashMap<uuid::Uuid, crate::stay_store::Mark>,
+    HashMap<uuid::Uuid, Option<uuid::Uuid>>,
+);
+
+async fn absorb_chain(
+    conn: &mut sqlx::PgConnection,
+    user_id: uuid::Uuid,
+    originals: Vec<uuid::Uuid>,
+) -> sqlx::Result<AbsorbMaps> {
+    use crate::stay_store::Mark;
+    let mut marks: HashMap<uuid::Uuid, Mark> = HashMap::new();
+    let mut into: HashMap<uuid::Uuid, Option<uuid::Uuid>> = HashMap::new();
+    let mut frontier = originals;
+    for _ in 0..=ABSORB_HOPS_MAX {
+        frontier.retain(|id| !marks.contains_key(id));
+        frontier.sort();
+        frontier.dedup();
+        if frontier.is_empty() {
+            break;
+        }
+        let found: Vec<(uuid::Uuid, Option<DateTime<Utc>>, Option<String>)> = sqlx::query_as(
+            "SELECT id, deleted_at, deleted_by FROM core.event
+              WHERE user_id = $1 AND logical_source = 's01-stay' AND id = ANY($2)",
+        )
+        .bind(user_id)
+        .bind(&frontier)
+        .fetch_all(&mut *conn)
+        .await?;
+        let mut absorbed = Vec::new();
+        for (id, at, by) in found {
+            let m = Mark::of(at, by.as_deref());
+            if m == Mark::Absorbed {
+                absorbed.push(id);
+            }
+            marks.insert(id, m);
+        }
+        // 見つからなかった行は印を持たない（`resolve_stay` が表示しない側に回す）
+        let next: Vec<(uuid::Uuid, Option<uuid::Uuid>)> = sqlx::query_as(
+            "SELECT DISTINCT ON (event_id) event_id, into_event_id FROM core.stay_absorbed
+              WHERE user_id = $1 AND event_id = ANY($2) ORDER BY event_id, id DESC",
+        )
+        .bind(user_id)
+        .bind(&absorbed)
+        .fetch_all(&mut *conn)
+        .await?;
+        frontier = Vec::new();
+        for (e, i) in next {
+            into.insert(e, i);
+            frontier.extend(i);
+        }
+    }
+    Ok((marks, into))
+}
+
+/// 気分の紐づけ先の滞在 `stay` と同じ行に出る滞在の全部（ST24 / design D30（仮）・code.md R21）。
+///
+/// 画面は滞在の気分を吸収をたどった先の生きている滞在の行に出す（`resolve_stay`）ので、同じ行に出る気分の紐づけ先は、
+/// その生きている滞在と、吸収をたどってそこへ着く滞在の全部。`stay` が表示されない（消した・たどり着かない）なら `stay` だけ。
+/// 返す一覧は `stay` を必ず含む。
+pub(crate) async fn stay_family(
+    conn: &mut sqlx::PgConnection,
+    user_id: uuid::Uuid,
+    stay: uuid::Uuid,
+) -> sqlx::Result<Vec<uuid::Uuid>> {
+    let (marks, into) = absorb_chain(conn, user_id, vec![stay]).await?;
+    let Some(shown) = resolve_stay(stay, &marks, &into) else {
+        return Ok(vec![stay]);
+    };
+    // 吸収先から逆向きに、そこへ吸収された滞在を集める（候補）。最後は前向きにたどって同じ行に着くものだけを残す
+    let mut found = vec![shown, stay];
+    let mut frontier = vec![shown];
+    for _ in 0..=ABSORB_HOPS_MAX {
+        if frontier.is_empty() {
+            break;
+        }
+        let next: Vec<uuid::Uuid> = sqlx::query_scalar(
+            "SELECT DISTINCT event_id FROM core.stay_absorbed
+              WHERE user_id = $1 AND into_event_id = ANY($2)",
+        )
+        .bind(user_id)
+        .bind(&frontier)
+        .fetch_all(&mut *conn)
+        .await?;
+        frontier = next.into_iter().filter(|e| !found.contains(e)).collect();
+        found.extend(frontier.iter().copied());
+    }
+    let (marks, into) = absorb_chain(conn, user_id, found.clone()).await?;
+    found.retain(|s| *s == stay || resolve_stay(*s, &marks, &into) == Some(shown));
+    found.sort();
+    found.dedup();
+    Ok(found)
+}
+
 /// 範囲の日に紐づく主観を DB から読み、滞在の記録は吸収をたどって `Record` にする（design D6）。
 /// 読むのは生きた行（`event_live`）で本文が消えていないものだけ。**感度では絞らない。**
 pub async fn load_response(
@@ -618,7 +714,6 @@ pub async fn load_response(
     to: NaiveDate,
     now: DateTime<Utc>,
 ) -> sqlx::Result<FeelingsResponse> {
-    use crate::stay_store::Mark;
     let (lo, _) = crate::stay_store::day_bounds(from);
     let (_, hi) = crate::stay_store::day_bounds(to);
     type Row = (
@@ -657,47 +752,9 @@ pub async fn load_response(
         .iter()
         .filter_map(|(_, _, _, p, _)| stay_of(p).map(|(s, _)| s))
         .collect();
-    let mut marks: HashMap<uuid::Uuid, Mark> = HashMap::new();
-    let mut into: HashMap<uuid::Uuid, Option<uuid::Uuid>> = HashMap::new();
-    let mut frontier = originals;
-    for _ in 0..=ABSORB_HOPS_MAX {
-        frontier.retain(|id| !marks.contains_key(id));
-        frontier.sort();
-        frontier.dedup();
-        if frontier.is_empty() {
-            break;
-        }
-        let found: Vec<(uuid::Uuid, Option<DateTime<Utc>>, Option<String>)> = sqlx::query_as(
-            "SELECT id, deleted_at, deleted_by FROM core.event
-              WHERE user_id = $1 AND logical_source = 's01-stay' AND id = ANY($2)",
-        )
-        .bind(user_id)
-        .bind(&frontier)
-        .fetch_all(pool)
-        .await?;
-        let mut absorbed = Vec::new();
-        for (id, at, by) in found {
-            let m = Mark::of(at, by.as_deref());
-            if m == Mark::Absorbed {
-                absorbed.push(id);
-            }
-            marks.insert(id, m);
-        }
-        // 見つからなかった行は印を持たない（`resolve_stay` が表示しない側に回す）
-        let next: Vec<(uuid::Uuid, Option<uuid::Uuid>)> = sqlx::query_as(
-            "SELECT DISTINCT ON (event_id) event_id, into_event_id FROM core.stay_absorbed
-              WHERE user_id = $1 AND event_id = ANY($2) ORDER BY event_id, id DESC",
-        )
-        .bind(user_id)
-        .bind(&absorbed)
-        .fetch_all(pool)
-        .await?;
-        frontier = Vec::new();
-        for (e, i) in next {
-            into.insert(e, i);
-            frontier.extend(i);
-        }
-    }
+    let mut conn = pool.acquire().await?;
+    let (marks, into) = absorb_chain(&mut conn, user_id, originals).await?;
+    drop(conn);
 
     // 解析済みの形が読めない行（取り込み口の検査を通ったものなので、本来は無い）は読み飛ばす。
     // 黙って捨てると画面の「未記入」や件数が静かにずれるので、捨てた件数だけを記録に残す（値・本文は出さない）

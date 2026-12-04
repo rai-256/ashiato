@@ -235,6 +235,25 @@ test("外す求めが失敗すると、印は付いたまま失敗がその場�
   await expect(row.getByTestId("withhold-release-confirm").getByRole("button", { name: "外す" })).toBeEnabled();
   await row.getByTestId("withhold-release-confirm").getByRole("button", { name: "やめる" }).click();
   await expect(row.getByTestId("withhold-button")).toHaveText("衛星に出さないを外す");
+  await expect(row.getByTestId("withhold-failed"), "確認を閉じたら失敗の文言も消える（code.md R23）").toHaveCount(0);
+});
+
+// Scenario: 印の付け外しに失敗するとボタンは元に戻る
+test("時刻順の 1 件の外す求めが失敗した後で「やめる」を押すと、確認と失敗の文言が消える", async ({ page, request }) => {
+  const date = await makeFoldDay(request);
+  await callMark(request, "withhold", (await recordNamed(request, date, "窓 4")).id);
+  const { items } = await openFold(page, date);
+  const item = items.nth(2);
+  await page.route("**/api/records/withhold/release", (route) => route.fulfill({ status: 500, body: "boom" }));
+  await markButton(item).click();
+  const confirm = item.getByTestId("record-withhold-confirm");
+  await confirm.getByRole("button", { name: "外す" }).click();
+  await expect(item.getByTestId("withhold-failed")).toBeVisible();
+
+  await confirm.getByRole("button", { name: "やめる" }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(item.getByTestId("withhold-failed"), "確認を閉じたら失敗の文言も消える（code.md R23）").toHaveCount(0);
+  await expect(markButton(item)).toHaveText("出さないを外す");
 });
 
 // Scenario: 応答を待つ間はボタンを押せない

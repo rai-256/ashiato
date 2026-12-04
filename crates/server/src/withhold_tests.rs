@@ -1100,6 +1100,87 @@ mod feeling {
         }
         assert_eq!(mark_of(&c.pool, other).await, other_mark);
     }
+
+    // Scenario: 吸収された滞在の気分も、吸収先の滞在の気分と一緒に印を持ち、一緒に外れる
+    // 画面は吸収された滞在 A の気分を吸収先 B の行に出す。B の行の新しい 1 件に付けると、A に書いた気分にも付き、
+    // 後から B に書いた気分も継ぎ、外すと全部が外れる（design D37（仮）・code.md R21）
+    #[tokio::test]
+    async fn st24_feeling_absorbed_stay_feelings_share_the_mark_with_the_target() {
+        use crate::feelings_read_tests::{
+            absorb, put_stay_row, read_day, write_stay_feeling, A, B,
+        };
+        let c = Ctx::new().await;
+        let (a, b) = (
+            put_stay_row(&c.app, c.user, A).await,
+            put_stay_row(&c.app, c.user, B).await,
+        );
+        let on_a = write_stay_feeling(&c.app, c.user, a, A, "2026-10-07T12:00:00+09:00", 1).await;
+        absorb(&c.app, c.user, a, b).await;
+        let on_b = write_stay_feeling(&c.app, c.user, b, B, "2026-10-07T15:10:00+09:00", -1).await;
+        // 別の滞在の気分は巻き込まない
+        let other = put_stay_row(
+            &c.app,
+            c.user,
+            ("2026-10-07T17:00:00+09:00", "2026-10-07T18:00:00+09:00"),
+        )
+        .await;
+        let on_other = write_stay_feeling(
+            &c.app,
+            c.user,
+            other,
+            ("2026-10-07T17:00:00+09:00", "2026-10-07T18:00:00+09:00"),
+            "2026-10-07T18:10:00+09:00",
+            0,
+        )
+        .await;
+        // 前提: 2 件は B の行に出る（画面の 1 つの欄）
+        let day = read_day(&c.app, c.user, "2026-10-07").await;
+        let row_b = day["stays"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["stay"] == b.to_string())
+            .expect("B の行");
+        assert_eq!(row_b["records"].as_array().unwrap().len(), 2);
+
+        let (status, body) = c.withhold(on_b).await;
+        assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+        assert_eq!(count(&body, "withheld"), 1);
+        assert_eq!(
+            mark_of(&c.pool, on_a).await.1.as_deref(),
+            Some("user"),
+            "A に書いた気分"
+        );
+        assert_eq!(
+            c.ledger(on_a).await,
+            vec![("withhold".into(), "user".into())]
+        );
+        assert_eq!(mark_of(&c.pool, on_other).await, (None, None), "別の滞在");
+
+        // 後から吸収先に書いた気分も継ぐ（A の気分を書き直しても同じ）
+        let later = write_stay_feeling(&c.app, c.user, b, B, "2026-10-07T16:00:00+09:00", 0).await;
+        assert_eq!(
+            mark_of(&c.pool, later).await.1.as_deref(),
+            Some("user"),
+            "後から B に書いた気分"
+        );
+        let later_a =
+            write_stay_feeling(&c.app, c.user, a, A, "2026-10-07T16:30:00+09:00", -1).await;
+        assert_eq!(
+            mark_of(&c.pool, later_a).await.1.as_deref(),
+            Some("user"),
+            "後から A に書いた気分"
+        );
+
+        // A に書いた 1 件から外しても、欄の全部が外れる
+        let (status, body) = c.release(on_a).await;
+        assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+        assert_eq!(count(&body, "released"), 1);
+        for id in [on_a, on_b, later, later_a] {
+            assert_eq!(mark_of(&c.pool, id).await, (None, None), "{id}");
+        }
+    }
+
     // 同じ紐づけ先の気分 2 件への付け外しが同時に来ても、錠の順が揃っていて deadlock しない（利用者の錠 → 行ロック）。
     #[tokio::test]
     async fn st24_feeling_concurrent_marks_on_one_target_do_not_deadlock() {
@@ -2435,6 +2516,70 @@ mod settle {
         assert_eq!(mark(&pool, other).await, None, "別の訪問には付かない");
         // 外すと畳んだ行の全部が外れ、件数は 1
         assert_eq!(withhold::release(&pool, a, None).await.unwrap(), 1);
+        assert_eq!(mark(&pool, a).await, None);
+        assert_eq!(mark(&pool, b).await, None);
+    }
+
+    /// 印を付けた訪問と同じ訪問（時刻と URL が同じ）がもう 1 台の PC から後で届くと、保存と同じまとまりで印を継ぐ
+    /// （design D38（仮）・code.md R22）。URL が違う訪問は継がない
+    #[tokio::test]
+    async fn st24_settle_folded_visit_arriving_later_inherits_the_mark() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        let a = visit(
+            &pool,
+            user,
+            "pc-a",
+            &Uuid::new_v4().to_string(),
+            "https://example.com/x",
+        )
+        .await;
+        withhold::withhold(&pool, a, None).await.unwrap();
+        let app = crate::App {
+            pool: pool.clone(),
+            ..crate::purge_late_tests::app().await
+        };
+        let send = |url: &'static str| {
+            let app = app.clone();
+            async move {
+                let p = serde_json::json!({"kind": "visit", "url": url, "title": "t"});
+                let item = serde_json::json!({
+                    "id": Uuid::new_v4(),
+                    "user_id": user,
+                    "logical_source": "c02-browser-history",
+                    "external_id": Uuid::new_v4().to_string(),
+                    "device_id": "pc-b",
+                    "origin": "collected",
+                    "event_time": at("10:10"),
+                    "tz_offset_min": 540,
+                    "tz_id": "Asia/Tokyo",
+                    "schema_version": 1,
+                    "raw": p.to_string(),
+                    "payload": p,
+                });
+                let res = crate::purge_late_tests::send_one(&app, item).await;
+                assert!(res.accepted, "{:?}", res.error);
+                res.id.unwrap()
+            }
+        };
+        let b = send("https://example.com/x").await;
+        assert_eq!(
+            mark(&pool, b).await.as_deref(),
+            Some("user"),
+            "後から届いた同じ訪問"
+        );
+        let ledger: Vec<(String, String)> = sqlx::query_as(
+            "SELECT action, mark FROM core.withhold_ledger WHERE event_id = $1 ORDER BY seq",
+        )
+        .bind(b)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(ledger, vec![("withhold".into(), "user".into())]);
+        let other = send("https://example.com/y").await;
+        assert_eq!(mark(&pool, other).await, None, "別の訪問は継がない");
+        // 外すと両方が外れる（件数 1）
+        assert_eq!(withhold::release(&pool, b, None).await.unwrap(), 1);
         assert_eq!(mark(&pool, a).await, None);
         assert_eq!(mark(&pool, b).await, None);
     }
