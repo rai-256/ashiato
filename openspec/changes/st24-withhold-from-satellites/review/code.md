@@ -790,7 +790,7 @@ Q1〜Q5 の文言とボタンの固定は 1 回目・2 回目の手 4 で見た�
 - kind: premise
 - loss: exported —— 合言葉の入れ直しにすると、本人が Q3 で選んだ「短く確かめるだけ」の手軽さを失う。今の形のままでは、PERM-9 の 2 つの操作の確認の強さがそろわず、ログインしたままの端末からは印を外して記録を衛星へ出せる
 - 提案: 本人に返して決める。(a) 外す確認を ST38 の承認と同じ合言葉の入れ直しにする。web_session.rs の今の合言葉の照合を使う（ST38 D13 と同じ）。(b) Q3 の短い確認のまま残す。その場合は、確認の強さがそろわないことを design に書き、ST38 への申し送りで返す
-- 処置: escalated —— 外す確認を合言葉の入れ直しにそろえると、本人が Q3 で選んだ「短く確かめるだけ」の形（仮でない決定）が変わり、そろえないとログインしたままの端末から記録が衛星へ出る（exported）。どちらも失う側があるので AI は仮で決めない。`deep.md` 第 5 回 Q7（`(未回答)`）・`deep-questions-r5.json`・`docs/briefs/ST24-deep-r5.html` で本人に返した。loss を使える値（`exported —— …`）の形に直した（中身は同じ）
+- 処置: escalated —— 本人に返し、`deep.md` 第 5 回 Q7 で答えを得た（「今のまま（短い確認）」。推奨と違う選択肢、ST38 の申し送りを知ったうえで）。外す確認は Q3 の「<対象>の印を外しますか。」＋外す / やめる のまま、外す口も画面のログインだけ（D6）で、合言葉の照合は足さない。`web/src/MarkControl.tsx` / `web/src/RecordMarks.tsx` / `crates/server/src/withhold.rs` は変えない。答えは `spec --answers Q7` で写した（b2b39c292）: design に本人の決定 D40 と Risks（確認の強さがそろわないこと・ログインしたままの端末から印を外して衛星へ出せる残り）、`specs/browsing-views/spec.md` の導出元、ST38 へ「そろえないことにした」（`docs/handoff/ST38.md`）。loss（exported）は本人が引き受けたので、この指摘は人間の答えで閉じる（escalated のまま）
 
 ## R48. Task 12 の F1 が残っている。D38 は本人が第 4 回 Q6 で決めた仮でない決定なのに、コードの説明が `D38（仮）` のまま
 - 成果物: crates/server/src/withhold.rs:1039 / crates/server/src/withhold.rs:1124 / crates/server/src/withhold_tests.rs:2621 / crates/server/src/withhold_tests.rs:2686 / crates/server/src/withhold_tests.rs:2813 / crates/server/src/lib.rs:2132 / crates/server/src/stay_store.rs:1057 / crates/server/src/stay_store.rs:1083 / crates/server/src/stay_store.rs:1122
