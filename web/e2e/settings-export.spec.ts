@@ -461,6 +461,8 @@ test.describe("360 px", () => {
       });
     const onStart = (): Promise<boolean> =>
       page.evaluate(() => document.activeElement?.getAttribute("data-testid") === "export-start");
+    // 衛星の節（ST38 で種類ごとの承認が並ぶ）が書き出しの前にあるので、書き出しの節の中を起点にして Tab を始める
+    await page.getByTestId("export-sources").click({ position: { x: 1, y: 1 } });
     for (let i = 0; i < 20 && !(await onStart()); i++) await page.keyboard.press("Tab");
     expect(await onStart(), "Tab で全記録を書き出すへ移れない").toBe(true);
     expect(await outlined(), "全記録を書き出すに輪郭が無い").toBe(true);

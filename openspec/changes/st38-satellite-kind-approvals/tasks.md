@@ -33,7 +33,7 @@
 
 ## Task 1: 種類の表・論理ソースの種類・欄の表・最初の承認の移行と、種類を読む口（D1・D2・D4・D5・D6・D14 の `GET /kinds`・D17・D20）
 
-- [ ] 1.1 移行 `migrations/<YYYYMMDDHHMM>_satellite_kinds.sql`（と `.down.sql`、`migrations/ORDER` の末尾に 1 行）: `core.data_kind`（17 行・固定の番号・名前を変える更新を拒むトリガ）・`core.source.kind_id` と `core.source_kind_fill`（空なら未分類。`field_only` の種類は拒む）・27 本の割当て（空の行だけ）・
+- [x] 1.1 移行 `migrations/<YYYYMMDDHHMM>_satellite_kinds.sql`（と `.down.sql`、`migrations/ORDER` の末尾に 1 行）: `core.data_kind`（17 行・固定の番号・名前を変える更新を拒むトリガ）・`core.source.kind_id` と `core.source_kind_fill`（空なら未分類。`field_only` の種類は拒む）・27 本の割当て（空の行だけ）・
   実行時に足されていたマイアクティビティの行の割当て（`display_name` の製品名を spec の製品名の一覧で。空の行だけ）・**残った空の行を `unclassified` で埋めてから** `kind_id` を `NOT NULL` に・`core.kind_field`（spec の表の 32 行。`source_pattern` で引く。`(source_pattern, part, path)` に一意の索引）・
   `core.satellite_declaration`・`core.satellite_approval`（生きた行の一意の索引・`DELETE` を拒むトリガ・空の欄を埋める `UPDATE` だけを許すトリガ）・`core.initial_approval_applied` と最初の承認 23 行（印が無いときだけ）。`crates/server/src/grants.sql` に D17 の権限を足す。
   `crates/server/src/kinds.rs` に種類の読み出しと `GET /kinds`（画面のログインだけ。欄の名前は spec のとおり。`docs/openapi.json` に載せる）を置く。
@@ -46,14 +46,14 @@
 
 ## Task 2: マイアクティビティの製品名で種類を入れる（D3）
 
-- [ ] 2.1 `crates/server/src/archive/worker.rs` の `ensure_myactivity_source` が製品名から種類を決めて入れる（spec の製品名の一覧。既にある行は変えない）。一覧を `classify.rs` の試験の材料（製品「検索」）と突き合わせ、premises.md の P8 の行の結果を書き直す（確かさ 4 に上げる）
+- [x] 2.1 `crates/server/src/archive/worker.rs` の `ensure_myactivity_source` が製品名から種類を決めて入れる（spec の製品名の一覧。既にある行は変えない）。一覧を `classify.rs` の試験の材料（製品「検索」）と突き合わせ、premises.md の P8 の行の結果を書き直す（確かさ 4 に上げる）
   試験（`crates/server/src/st38_myactivity_tests.rs`。名前は `st38_myactivity_` で始める。書庫の取り込みの試験の材料の作り方（`archive_flow_tests.rs`）に合わせる）: `書庫の検索・YouTube・Chrome の製品は検索・視聴の履歴に入る`・`書庫で初めて見た製品は未分類に入る`
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st38_myactivity_ && test "$(cargo test -p ashiato-server st38_myactivity_ -- --list 2>/dev/null | grep -c ": test$")" -ge 2'` rc=0 /
   `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server archive_'` rc=0（書庫の取り込みの既存の試験が通る）
 
 ## Task 3: 種類を選び直す口（D13・D14・D19・D20）
 
-- [ ] 3.1 `PUT /sources/{logical_source}/kind` を `kinds.rs` に置く。`c03-myactivity-` で始まる論理ソースだけ。`unclassified` へはパスワードなし、ほかへは `web_session.rs` の今のパスワードの照合（失敗の数えは画面のパスワードを照らすすべての口で 1 つ・回数の制限）。断る順は spec のとおり。
+- [x] 3.1 `PUT /sources/{logical_source}/kind` を `kinds.rs` に置く。`c03-myactivity-` で始まる論理ソースだけ。`unclassified` へはパスワードなし、ほかへは `web_session.rs` の今のパスワードの照合（失敗の数えは画面のパスワードを照らすすべての口で 1 つ・回数の制限）。断る順は spec のとおり。
   読み出しの記録に口の名前 `source-kind` で 1 行（行の結果は spec のとおり。パスワードを残さない）。`docs/openapi.json` に載せる
   試験（`crates/server/src/st38_reassign_tests.rs`。名前は `st38_reassign_` で始める）: `パスワードを入れ直すと、未分類の製品を位置に選び直せる`・`パスワードが違えば種類は変わらない`・`未分類へ戻すのにパスワードは要らない`・`マイアクティビティでない論理ソースは選び直せない`・`知らない種類と写真の位置には選び直せない`・
   `移行を当て直しても、選び直した種類は戻らない`・`書庫を取り込み直しても、選び直した種類は戻らない`・`選び直しの求めは読み出しの記録に残り、パスワードは残らない`・`別の種類に選び直した製品の居た位置も、位置の種類に属する`
@@ -61,7 +61,7 @@
 
 ## Task 4: 資格情報の発行にパスワードを求める（D13。ST29 の口を変える）
 
-- [ ] 4.1 `satellite_admin.rs` の `credentials_post` に今のパスワードの照合を足す（本文 `{"label"?, "password"}`。断る順は spec のとおりで、JSON でなければ 415。読み出しの記録の口の名前は `satellite-credential-issue`。値とパスワードを残さない）。`docs/openapi.json` の本文の型を直す。
+- [x] 4.1 `satellite_admin.rs` の `credentials_post` に今のパスワードの照合を足す（本文 `{"label"?, "password"}`。断る順は spec のとおりで、JSON でなければ 415。読み出しの記録の口の名前は `satellite-credential-issue`。値とパスワードを残さない）。`docs/openapi.json` の本文の型を直す。
   資格情報を発行している既存の試験（`grep -rln "credentials" crates/server/src/*_tests.rs` で出るもの。ST29・ST42・ST44 の試験）と試験の助け（`testdb.rs` など）を、正しいパスワードを付けて発行するよう直す（印の名前と確かめる中身は変えない）。
   縦串の台本 `tools/smoke.d/202610241500_st29-satellite-credentials.sh` と録画の台本 `tools/recording/st29/st29-satellites.rec.ts` の発行にもパスワードを付ける（どちらも Story ごとのファイルなので、その中を直す）
   試験（`crates/server/src/st38_issue_tests.rs`。名前は `st38_issue_` で始める）: `パスワードが違えば資格情報は発行されない`・`失敗が回数の制限を超えると、正しいパスワードでも発行されない`・`発行の求めは読み出しの記録に残り、パスワードと値は残らない`・`発行の口は JSON でない本文を断る`
@@ -71,7 +71,7 @@
 
 ## Task 5: 宣言の口と、衛星向けの契約の 1.1（D7・D8・D15）
 
-- [ ] 5.1 `crates/server/src/approvals.rs` に宣言の置き換え（衛星の行を `FOR UPDATE`・差だけを行に・外した種類の承認を `'undeclared'` で取り消す・分類の変更は外して宣言し直す・同じなら何もしない）と状態の決め方（D4）を置く。
+- [x] 5.1 `crates/server/src/approvals.rs` に宣言の置き換え（衛星の行を `FOR UPDATE`・差だけを行に・外した種類の承認を `'undeclared'` で取り消す・分類の変更は外して宣言し直す・同じなら何もしない）と状態の決め方（D4）を置く。
   `satellite_api.rs` に `PUT /satellite/v1/declaration` と `GET /satellite/v1/declaration` を足す（`lib.rs` の router に字面の `.route(` で。最初の 2 つの AI は 409）。`SatelliteApiDoc` に 2 つの口と型を載せ、`docs/satellite-api/versions.json` の版 1 を `1.1` にし、`docs/satellite-api/v1/*` を bin で書き出し直してコミットする。
   `satellite-platform` の MODIFIED「衛星の資格情報では、まだどの口も通らない」の印を持つ試験（`satellite_routes_tests.rs`・`st42_tests.rs`）が、宣言の口を衛星向けの契約の口として数えて通るように直す（印の名前は変えない）。
   版の値 `1.0` を固定した ST42 の試験（`crates/server/src/st42_tests.rs` の `info.version`・`/satellite/v1/me` の `api_versions`・今の版の一覧を返す助け。`grep -n '"1.0"' crates/server/src/st42_tests.rs` で出る行のうち、今の版の一覧を指すもの）を `1.1` に直す（MODIFIED で `1.1` に直した 5 つの Requirement の Scenario。印の名前は変えない。自前の材料の `1.0` は直さない）
@@ -83,7 +83,7 @@
 
 ## Task 6: 承認・取り消し・見送るの口と、衛星の一覧の状態（D4・D5・D8・D13・D14・D18）
 
-- [ ] 6.1 `approvals.rs` に承認の口（パスワードの照合は Task 3 と同じ。断る順は spec のとおり）・取り消しの口（パスワードなし。`'person'` で取り消し、宣言に `dismissed_at`）・見送るの口を置く。読み出しの記録の口の名前は `satellite-approval`（行の結果は spec のとおり）。
+- [x] 6.1 `approvals.rs` に承認の口（パスワードの照合は Task 3 と同じ。断る順は spec のとおり）・取り消しの口（パスワードなし。`'person'` で取り消し、宣言に `dismissed_at`）・見送るの口を置く。読み出しの記録の口の名前は `satellite-approval`（行の結果は spec のとおり）。
   `GET /satellites` に衛星ごとの `kinds`・`declared` と `pending_total` を足す（最初の 2 つの AI は `unclassified` を除く 16 種類の読むを並べ、承認していない種類は `not_approved`。D8）。どの口も `docs/openapi.json` に載せる
   試験（`crates/server/src/st38_approve_tests.rs`。名前は `st38_approve_` で始める）: `移行の後、2 つの AI の承認は最初の表のとおり`・`取り消した最初の承認は、移行を当て直しても戻らない`・`移行の後、衛星の承認待ちの件数は 0`・`外部 AI の承認を取り消すと、承認していない状態になり、承認待ちは増えない`・
   `外部 AI に検索・視聴の履歴を後から承認できる`・`パスワードを入れ直すと、宣言された種類を承認できる`・`パスワードが違えば承認されない`・`失敗が回数の制限を超えると、正しいパスワードでも承認できない`・`宣言していない種類と未分類は承認できない`・`書く種類もパスワードを入れ直して承認する`・
@@ -93,7 +93,7 @@
 
 ## Task 7: 宣言の増減と承認待ち・衛星を外すと取り消す・行の持ち方（D4・D18・D21）
 
-- [ ] 7.1 宣言の置き換え（Task 5）と承認の状態（Task 6）を合わせて、宣言の増減・見送り・取り消しの後の承認待ちが spec のとおりになるようにする（見送りの印は、その種類が外されてもう一度宣言されたときだけ外れる。D21）。
+- [x] 7.1 宣言の置き換え（Task 5）と承認の状態（Task 6）を合わせて、宣言の増減・見送り・取り消しの後の承認待ちが spec のとおりになるようにする（見送りの印は、その種類が外されてもう一度宣言されたときだけ外れる。D21）。
   `satellite_admin.rs` の衛星を外す処理が、同じまとまりで生きた承認を `'removed'` で取り消し、生きた宣言を `'removed'` で外す
   試験（`crates/server/src/st38_pending_tests.rs`。名前は `st38_pending_` で始める。時刻はアプリの時計を差し替えて進める・戻す）: `宣言を増やすと、増えた種類だけが承認待ちになる`・`宣言から外した種類の承認は取り消され、もう一度宣言すると承認待ちから`・`見送った種類は承認待ちから外れる`・
   `取り消した種類は承認待ちに戻らない`・`見送った種類は、宣言から外されてもう一度宣言されると承認待ちに戻る`・`衛星を外すと承認が取り消され、登録し直すと何も承認していない`・`時計が戻った後の取り消しも効く`・
@@ -102,7 +102,7 @@
 
 ## Task 8: 行を消せないことと、書き出し（D4・D11・D17）
 
-- [ ] 8.1 `tools/check-immutable.d/<YYYYMMDDHHMM>_st38-satellite-approvals.sh` を足す（ST29 のファイルと同じ形。アプリの接続で宣言と承認の行の `DELETE`・`TRUNCATE`、生きていない行の取り消しの印を消す `UPDATE`、`core.source.kind_id` を空にする `UPDATE` が拒まれることを見る）。
+- [x] 8.1 `tools/check-immutable.d/<YYYYMMDDHHMM>_st38-satellite-approvals.sh` を足す（ST29 のファイルと同じ形。アプリの接続で宣言と承認の行の `DELETE`・`TRUNCATE`、生きていない行の取り消しの印を消す `UPDATE`、`core.source.kind_id` を空にする `UPDATE` が拒まれることを見る）。
   `export.rs` の分類に 4 つの表を `Include`（列の一覧を足す）、`initial_approval_applied` を `Exclude` で足し、`SOURCE_COLUMNS` に種類を足す
   試験: bash の台本の中に `宣言と承認の行は消せない`（`echo "== Scenario: 宣言と承認の行は消せない"`）。Rust（`crates/server/src/st38_export_tests.rs`。名前は `st38_export_` で始める）: `種類と承認は全記録の書き出しに入る`
   検証: `scripts/quiet-run immutable -- tools/check-immutable.sh` rc=0 /
@@ -110,7 +110,7 @@
 
 ## Task 9: 画面の承認の欄・衛星の小節を畳む・種類の選び直し・承認待ちの帯・発行のパスワード（D9・D10・D14・D22）
 
-- [ ] 9.1 `web/src/satellites.ts`（型と口）・新しい `web/src/kinds.ts`・`web/src/SatellitesPanel.tsx`（衛星の欄の「承認」・承認待ちの頭寄せと件数・押すと開く中身と別の種類に属する欄の文・パスワードの確認・取り消し・見送る・宣言の未着の文・PERM-12 の文 2 か所・発行の欄のパスワード・節の頭の文・小節の見出しで畳む・開く（D22。最初は開いていて覚えない・畳んでも中身を捨てない・畳んだ見出しにも「承認待ち N」））・
+- [x] 9.1 `web/src/satellites.ts`（型と口）・新しい `web/src/kinds.ts`・`web/src/SatellitesPanel.tsx`（衛星の欄の「承認」・承認待ちの頭寄せと件数・押すと開く中身と別の種類に属する欄の文・パスワードの確認・取り消し・見送る・宣言の未着の文・PERM-12 の文 2 か所・発行の欄のパスワード・節の頭の文・小節の見出しで畳む・開く（D22。最初は開いていて覚えない・畳んでも中身を捨てない・畳んだ見出しにも「承認待ち N」））・
   マイアクティビティの製品の種類を選び直す欄（設定画面の「衛星と資格情報」の後）・`web/src/App.tsx` の承認待ちの帯（画面を開いたとき・頁を移るたび・承認と見送ると取り消しの後に `GET /satellites` を読み直す）。文言は spec のとおり
   単体（`web/src/__tests__`。vitest + jsdom。指定と勘定まで）: 状態ごとの並べ方（承認待ちが頭・件数）と、帯の件数の計算
   e2e（`web/e2e/st38-approvals.spec.ts`。本物の Chromium。衛星 5 つ・宣言・承認を API で積んでから操作する。数値は実寸・可視・フォーカスの位置で見る）: `衛星の欄に宣言された種類が読む・書くで並び、承認待ちが頭に来る`・`承認の切り替えを押すとパスワードの確認が開き、正しいパスワードで承認される`・`違うパスワードでは切り替えが戻る`・
@@ -123,7 +123,7 @@
 
 ## Task 10: パスワードを変えた後の資格情報の一覧（D12）
 
-- [ ] 10.1 `web/src/WebPasswordChangePanel.tsx` が、変え終えた後に `GET /satellites` から取り消していない資格情報を発行の新しい順に並べ、選ぶ印と「選んだ資格情報を取り消す」を出す（今の取り消しの口を選んだ数だけ呼ぶ。落ちた行は残して「取り消せなかった資格情報があります」）。無ければ「衛星の資格情報はありません」。別の画面へ移ったら一覧を捨てる
+- [x] 10.1 `web/src/WebPasswordChangePanel.tsx` が、変え終えた後に `GET /satellites` から取り消していない資格情報を発行の新しい順に並べ、選ぶ印と「選んだ資格情報を取り消す」を出す（今の取り消しの口を選んだ数だけ呼ぶ。落ちた行は残して「取り消せなかった資格情報があります」）。無ければ「衛星の資格情報はありません」。別の画面へ移ったら一覧を捨てる
   e2e（`web/e2e/st38-approvals.spec.ts` に足す。パスワードを変える試験は ST59 の e2e の作り方（設定のファイルを指したサーバ）に合わせる。取り消しの失敗は、その 1 本の求めだけを playwright の経路の差し替えで落とす）: `パスワードを変えると、衛星の資格情報の一覧が新しい順に出る`・`選んだ資格情報だけが取り消される`・`衛星の資格情報が無ければ、無いことが出る`・
   `取り消せなかった資格情報は一覧に残る`・`別の画面へ移ると一覧は出ない`
   検証: `scripts/quiet-run e2e -- bash -c 'cd web && npm run test:e2e -- st38-approvals.spec.ts st59-change-secrets.spec.ts'` rc=0 /
@@ -131,7 +131,7 @@
 
 ## Task 11: 全体
 
-- [ ] 11.1 `cargo fmt --all -- --check`・`cargo clippy --workspace --all-targets -- -D warnings`・`cargo test --workspace`・契約の検査・縦串・e2e の全体・Scenario の突き合わせ
+- [x] 11.1 `cargo fmt --all -- --check`・`cargo clippy --workspace --all-targets -- -D warnings`・`cargo test --workspace`・契約の検査・縦串・e2e の全体・Scenario の突き合わせ
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && scripts/quiet-run all -- cargo test --workspace'` rc=0 /
   `bash -c 'tools/check-openapi.sh && tools/check-satellite-contract.sh && tools/check-migrations.sh && tools/check-log-private.sh && tools/check-secrets.sh && python3 scripts/check_scenarios.py . st38-satellite-kind-approvals'` rc=0 /
   `scripts/quiet-run smoke -- tools/smoke.sh` rc=0 /

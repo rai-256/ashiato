@@ -65,6 +65,47 @@ check_new_rules() {
   return "$rc"
 }
 
+# 書き出し用の読み出し（core.source_export。ST38 / design D24）は core.source の列を名指しする。ORDER でこの版より後にあって、
+# core.source の列を足す・消す・型を変える・名前を変える版は、同じ版で読み出しも作り直す（`source_export` を名指しする）。
+# 作り直さないと、列を足した版では書き出しから列が抜け、消す・型を変える版は読み出しの依存で ALTER が落ちる
+# （ST38 では、それを共有の台本と既存の試験に手書きの DROP VIEW で回り込んだ。review/code.md R18）
+SOURCE_EXPORT_FROM=202612031300_source_export_view
+# 前進側の文のうち、core.source の列を変える ALTER TABLE を出す（コメントを外し、文を 1 行にする）。
+# PostgreSQL では COLUMN の語は省ける（`ADD note text` / `DROP note` / `ALTER note TYPE …`）。列名は数字や `$` を含んでも、
+# 引用符で囲んでもよい。制約・既定値・NOT NULL などの付け外しは列の形を変えないので拾わない（review/code.md R26）
+SC_IDENT='("[^"]+"|[a-z_][a-z0-9_$]*)'
+source_column_alters() {
+  sed -e 's/--.*$//' "$1" | tr '\n' ' ' | tr ';' '\n' |
+    grep -Ei 'ALTER[[:space:]]+TABLE[[:space:]]+(IF[[:space:]]+EXISTS[[:space:]]+)?(ONLY[[:space:]]+)?core\.source([[:space:]]|$)' |
+    sed -E 's/^.*ALTER[[:space:]]+TABLE[[:space:]]+(IF[[:space:]]+EXISTS[[:space:]]+)?(ONLY[[:space:]]+)?core\.source[[:space:]]+//I' |
+    tr ',' '\n' |
+    grep -Eiv '^[[:space:]]*(ADD[[:space:]]+(CONSTRAINT|PRIMARY|UNIQUE|CHECK|FOREIGN|EXCLUDE)|DROP[[:space:]]+CONSTRAINT)([[:space:]]|\(|$)' |
+    grep -Ei "^[[:space:]]*(ADD[[:space:]]+(COLUMN[[:space:]]+)?(IF[[:space:]]+NOT[[:space:]]+EXISTS[[:space:]]+)?${SC_IDENT}[[:space:]]+[a-z\"]|DROP[[:space:]]+(COLUMN[[:space:]]+)?(IF[[:space:]]+EXISTS[[:space:]]+)?${SC_IDENT}|ALTER[[:space:]]+(COLUMN[[:space:]]+)?${SC_IDENT}[[:space:]]+(SET[[:space:]]+DATA[[:space:]]+)?TYPE|RENAME([[:space:]]|$))" || true
+}
+
+check_source_export() {
+  local d="$1" bad=0 line after=0 f
+  [ -f "$d/ORDER" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%%#*}"
+    line="${line#${line%%[![:space:]]*}}"
+    line="${line%${line##*[![:space:]]}}"
+    [ -n "$line" ] || continue
+    if [ "$line" = "$SOURCE_EXPORT_FROM" ]; then after=1; continue; fi
+    [ "$after" -eq 1 ] || continue
+    # 戻し側も同じ順にする（ADR 202612040000。review/code.md R28）。前進側で足した列を戻しで消すとき、
+    # 読み出しを外さないと戻しが依存で落ちる
+    for f in "$d/$line.sql" "$d/$line.down.sql"; do
+      [ -f "$f" ] || continue
+      if [ -n "$(source_column_alters "$f")" ] && ! grep -q 'source_export' "$f"; then
+        echo "  NG $f: core.source の列を変えるのに、書き出し用の読み出し（core.source_export）を作り直さない（design D24 / ADR 202612040000）"
+        bad=1
+      fi
+    done
+  done < "$d/ORDER"
+  return "$bad"
+}
+
 check_lineage() {
   local d="$1" bad=0 line kind old new
   local lineage="$d/LINEAGE" order="$d/ORDER"
@@ -163,6 +204,47 @@ if [ "${mode:-}" = self-test ]; then
   expect_lineage 'renamed 202611030001_a 202611030002_b' pass '' || fail=1
   expect_lineage 'rewritten 202611030003_c 202611030004_d' pass '' || fail=1
   [ "$fail" -eq 0 ] && echo '== Scenario: 旧名の対応の形が違えば、移行の形の検査が落ちる' || true
+  # core.source の列を変える後の版が、書き出し用の読み出しを作り直さないと落ちる（ST38 / review/code.md R18）
+  se_case="$work/source-export"
+  se_mk() { # se_mk <後の版の前進側> [後の版の戻し側（版の記録の行を消す文の前に置く）]
+    rm -rf "$se_case"; mkdir -p "$se_case/migrations"
+    printf '%s\n' "$SOURCE_EXPORT_FROM" 202612050000_after > "$se_case/migrations/ORDER"
+    : > "$se_case/migrations/LINEAGE"
+    printf '%s\n' 'CREATE OR REPLACE VIEW core.source_export AS SELECT 1;' > "$se_case/migrations/$SOURCE_EXPORT_FROM.sql"
+    printf '%s\n' "$1" > "$se_case/migrations/202612050000_after.sql"
+    for n in "$SOURCE_EXPORT_FROM" 202612050000_after; do
+      printf '%s\n' "DELETE FROM migration_ledger.applied WHERE name = '$n';" > "$se_case/migrations/$n.down.sql"
+    done
+    if [ -n "${2:-}" ]; then
+      printf '%s\n%s\n' "$2" "DELETE FROM migration_ledger.applied WHERE name = '202612050000_after';" \
+        > "$se_case/migrations/202612050000_after.down.sql"
+    fi
+  }
+  expect_se() { # expect_se <fail|pass> <後の版の前進側> [後の版の戻し側]
+    local out rc=0
+    se_mk "$2" "${3:-}"
+    out="$("$self" --dir "$se_case/migrations" 2>&1)" || rc=$?
+    if [ "$1" = fail ] && [ "$rc" -ne 0 ] && grep -q "source_export" <<<"$out"; then return 0; fi
+    if [ "$1" = pass ] && [ "$rc" -eq 0 ]; then return 0; fi
+    echo "  self-test NG: source_export の規則が '$2' で期待（$1）と違う (rc=$rc)"; echo "$out"; return 1
+  }
+  expect_se fail $'ALTER TABLE core.source\n  ADD COLUMN note text;' || fail=1
+  expect_se fail 'ALTER TABLE IF EXISTS core.source RENAME COLUMN retired_on TO retired_at;' || fail=1
+  expect_se pass $'ALTER TABLE core.source ADD COLUMN note text;\nCREATE OR REPLACE VIEW core.source_export AS SELECT 1;' || fail=1
+  # COLUMN の語を省いた形・数字や引用符の列名も拾う（review/code.md R26）
+  expect_se fail 'ALTER TABLE core.source ADD note2 text;' || fail=1
+  expect_se fail 'ALTER TABLE core.source ADD "Note" text;' || fail=1
+  expect_se fail 'ALTER TABLE core.source DROP retired_on;' || fail=1
+  expect_se fail 'ALTER TABLE core.source ALTER retired_on TYPE date;' || fail=1
+  expect_se fail 'ALTER TABLE core.source ADD CONSTRAINT c CHECK (true), DROP retired_on;' || fail=1
+  expect_se pass 'ALTER TABLE core.source ALTER COLUMN retired_on SET DEFAULT now(), ALTER retired_on SET NOT NULL;' || fail=1
+  expect_se pass 'ALTER TABLE core.source ADD CONSTRAINT note_len CHECK (true);' || fail=1
+  expect_se pass 'ALTER TABLE core.source_kind ADD COLUMN note text;' || fail=1
+  # 戻し側も見る（review/code.md R28）: 前進側で足した列を戻しで消すのに、読み出しを外さないと落ちる
+  se_up=$'ALTER TABLE core.source ADD COLUMN note text;\nCREATE OR REPLACE VIEW core.source_export AS SELECT 1;'
+  expect_se fail "$se_up" 'ALTER TABLE core.source DROP COLUMN IF EXISTS note;' || fail=1
+  expect_se pass "$se_up" $'DROP VIEW IF EXISTS core.source_export;\nALTER TABLE core.source DROP COLUMN IF EXISTS note;\nCREATE VIEW core.source_export AS SELECT 1;' || fail=1
+  [ "$fail" -eq 0 ] && echo 'Scenario: core.source の列を変える後の版が書き出し用の読み出しを作り直さないと、検査が落ちる' || true
   [ "$fail" -eq 0 ] && echo "self-test OK" || { echo "self-test NG"; exit 1; }
   exit 0
 fi
@@ -201,4 +283,5 @@ for f in "$dir"/*.sql; do
   check_new_rules "$f" "$d" || bad=1
 done
 check_lineage "$dir" || bad=1
+check_source_export "$dir" || bad=1
 [ "$bad" -eq 0 ] && echo "マイグレーション OK" || { echo "マイグレーション NG"; exit 1; }

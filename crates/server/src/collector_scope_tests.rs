@@ -3,7 +3,7 @@ use super::*;
 use crate::access_log::{AccessEntry, AccessFuture, AccessSink, PgAccessSink};
 use crate::collector_scope::COLLECTOR_ALLOWED;
 use crate::satellite_api::SatelliteApiDoc;
-use crate::satellite_routes_tests::{is_exempt as satellite_is_exempt, operations_of};
+use crate::satellite_routes_tests::{is_exempt as satellite_is_exempt, log_name, operations_of};
 use crate::testdb;
 use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
@@ -79,6 +79,9 @@ fn fill(path: &str) -> String {
         out.push_str(match name {
             "sha256" => "0000000000000000000000000000000000000000000000000000000000000000",
             "id" | "cid" => "00000000-0000-0000-0000-000000000000",
+            "kind" => "location",
+            "direction" => "read",
+            "logical_source" => "c03-myactivity-maps",
             _ => panic!("形を埋める値が無い path parameter: {name}"),
         });
         rest = &rest[close + 1..];
@@ -595,10 +598,18 @@ async fn st44_routes_api_token_outside_403() {
     assert_eq!(before, after);
 
     let rows = seen.lock().unwrap();
-    let logged: std::collections::BTreeSet<_> = rows
+    // 自分で行を書く口は口の名前を route に残す（ST38 D13）。名前を分け合う口があるので、
+    // 呼んだ口は口の名前に引いて、行と同じ並びで突き合わせる
+    let mut logged: Vec<_> = rows
         .iter()
         .map(|entry| (entry.method.clone(), entry.route.clone()))
         .collect();
+    let mut called: Vec<_> = called
+        .iter()
+        .map(|(method, path)| (method.clone(), log_name(method, path)))
+        .collect();
+    logged.sort();
+    called.sort();
     assert_eq!(rows.len(), called.len());
     assert_eq!(logged, called);
     assert!(rows.iter().all(|entry| {
