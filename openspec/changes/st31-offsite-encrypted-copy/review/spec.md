@@ -27,7 +27,7 @@
 - kind: irreversible
 - loss: discarded
 - 提案: 失わない側は高くつかない（保管先は本人の機器で料金は 0 円。残す期間のぶん空きを使うだけ）。ST30 の Q11 と同じ形で「時計が先へ進んだ回より前の写しは、その回から一定の期間（12 か月か、ST30 と同じ 30 日か）外さない」を spec の Requirement と Scenario（平日の増分の回で時計が先へ進み、次の日曜の完全を送る）に置く。期間の長さが本人の Q4 の答えに当たるなら A として本人に返す。`order_mismatch` は ST30 と同じ意味にするか、別の語に分ける
-- 処置: fixed D9 仮（失わない側: ST30 が clock_ahead と見た回の後に送れた組が 52 になるまで、その回より前のスナップショットを外さない。平日の回で飛んだ Scenario を足した。order_mismatch は future_snapshot に分けた。反転条件は D3・D9・D11・D19 に足した。provisional.jsonl に D9）
+- 処置: escalated — 第 2 回 Q14。初めは fixed D9 仮で閉じた（以下）が、merge gate で別の席が D9 の「失わない」を否とした（provisional-review.md D9）ので、A として本人に返した。答え「境目をまたぐ写しだけ守り、重ねて延ばさない」を D9 と D23（仮）・spec data-durability に写した。初めの直し: （失わない側: ST30 が clock_ahead と見た回の後に送れた組が 52 になるまで、その回より前のスナップショットを外さない。平日の回で飛んだ Scenario を足した。order_mismatch は future_snapshot に分けた。反転条件は D3・D9・D11・D19 に足した。provisional.jsonl に D9）
 
 ## R3. 送るのをやめた組の区切りの写しは、どこからも外されず 12 か月を越えて残る
 - 成果物: openspec/changes/st31-offsite-encrypted-copy/specs/data-durability/spec.md
