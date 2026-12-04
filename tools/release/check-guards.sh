@@ -5,12 +5,13 @@ root="${CHECK_GUARDS_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 die() { echo "NG: $*" >&2; return 1; }
 repo="${GITHUB_REPOSITORY:-rai-256/ashiato2}"
 
-# 印 v* の削除と付け替えを拒むルールセットがあるか（final review R4）。
+# 印 v* と build-* の削除・付け替え・作成を拒むルールセットがあるか（D13。final review R4）。
 # `rules/tags/<印>` の API は無いので、ルールセットの一覧と各ルールセットの詳細を読む。
-# 数えるのは target=tag・enforcement=active・include に refs/tags/v*（か ~ALL）があり、exclude に当たらないもの。
-# 当たるルールセットの規則を合わせて、deletion と update（または non_fast_forward）がそろえば通る。
+# 数えるのは target=tag・enforcement=active のルールセットのうち、include に対象の印（か refs/tags/* ・~ALL）があり、exclude に当たらないもの。
+# 印ごとに、当たるルールセットの規則を合わせて、deletion・update（または non_fast_forward）・creation がそろえば通る。
+# 例外（bypass_actors）は workflow の token では返らないので、ここでは見ない（`owner` が本人の資格情報で見る）。
 rules() {
-  local list id detail types="" ids
+  local list id detail types="" ids pattern
   list="$(gh api "repos/$repo/rulesets?per_page=100" 2>/dev/null)" || { die 'ルールセットの一覧を読めない'; return 1; }
   ids="$(python3 -c 'import json,sys
 for r in json.load(sys.stdin):
@@ -22,13 +23,50 @@ for r in json.load(sys.stdin):
 r = json.load(sys.stdin)
 ref = (r.get("conditions") or {}).get("ref_name") or {}
 inc, exc = ref.get("include") or [], ref.get("exclude") or []
-covers = lambda pats: any(p in ("~ALL", "refs/tags/v*", "refs/tags/*") for p in pats)
-if r.get("target") == "tag" and r.get("enforcement") == "active" and covers(inc) and not covers(exc):
-    for rule in r.get("rules") or []:
-        print(rule.get("type", ""))' <<<"$detail")"$'\n'
+if r.get("target") == "tag" and r.get("enforcement") == "active":
+    for pat in ("refs/tags/v*", "refs/tags/build-*"):
+        covers = lambda pats: any(p in ("~ALL", "refs/tags/*", pat) for p in pats)
+        if covers(inc) and not covers(exc):
+            for rule in r.get("rules") or []:
+                print(pat, rule.get("type", ""))' <<<"$detail")"$'\n'
   done
-  grep -qx deletion <<<"$types" || { die '印 v* の削除を拒む規則が無い'; return 1; }
-  grep -Eqx 'update|non_fast_forward' <<<"$types" || { die '印 v* の付け替えを拒む規則が無い'; return 1; }
+  local failed=0
+  for pattern in 'refs/tags/v*' 'refs/tags/build-*'; do
+    grep -Fqx "$pattern deletion" <<<"$types" || { die "印 ${pattern#refs/tags/} の削除を拒む規則が無い" || true; failed=1; }
+    grep -Eqx "$(sed 's/[*]/[*]/g' <<<"$pattern") (update|non_fast_forward)" <<<"$types" || { die "印 ${pattern#refs/tags/} の付け替えを拒む規則が無い" || true; failed=1; }
+    grep -Fqx "$pattern creation" <<<"$types" || { die "印 ${pattern#refs/tags/} の作成を拒む規則が無い" || true; failed=1; }
+  done
+  return "$failed"
+}
+
+# 本人が管理者の資格情報で手元から走らせる（D13）。v* と build-* の規則の例外が GitHub Actions（アプリ）だけであること。
+owner() {
+  local list id detail extras="" ids
+  list="$(gh api "repos/$repo/rulesets?per_page=100" 2>/dev/null)" || { die 'ルールセットの一覧を読めない'; return 1; }
+  ids="$(python3 -c 'import json,sys
+for r in json.load(sys.stdin):
+    if r.get("target") == "tag" and r.get("enforcement") == "active":
+        print(r["id"])' <<<"$list")" || { die 'ルールセットの一覧の形が違う'; return 1; }
+  for id in $ids; do
+    detail="$(gh api "repos/$repo/rulesets/$id" 2>/dev/null)" || { die "ルールセット $id を読めない"; return 1; }
+    extras+="$(python3 -c 'import json,sys
+r = json.load(sys.stdin)
+if "bypass_actors" not in r:
+    print("ルールセット %s: 例外の一覧が読めない（管理者の資格情報で走らせる）" % r.get("id"))
+ref = (r.get("conditions") or {}).get("ref_name") or {}
+inc, exc = ref.get("include") or [], ref.get("exclude") or []
+covers = lambda pats, pat: any(p in ("~ALL", "refs/tags/*", pat) for p in pats)
+if any(covers(inc, pat) and not covers(exc, pat) for pat in ("refs/tags/v*", "refs/tags/build-*")):
+    for a in r.get("bypass_actors") or []:
+        # GitHub Actions のアプリ（actor_type Integration・actor_id 15368）だけを許す
+        if not (a.get("actor_type") == "Integration" and a.get("actor_id") == 15368):
+            print("ルールセット %s: GitHub Actions 以外の例外 %s %s" % (r.get("id"), a.get("actor_type"), a.get("actor_id")))' <<<"$detail")"$'\n'
+  done
+  if [[ -n "${extras//$'\n'/}" ]]; then
+    printf '%s' "$extras" | sed '/^$/d' >&2
+    die '印 v* と build-* の規則の例外に GitHub Actions 以外がいる。例外は GitHub Actions のアプリだけにする'
+    return 1
+  fi
 }
 
 environments() {
@@ -39,8 +77,8 @@ environments() {
 kind, expected = sys.argv[1:]
 items = json.load(sys.stdin).get("branch_policies", [])
 if len(items) != 1 or items[0].get("type") != kind or items[0].get("name") != expected:
-    raise SystemExit(1)' tag 'v*' <<<"$release"; then
-    die 'release Environment の対象が tag v* だけでない'
+    raise SystemExit(1)' branch main <<<"$release"; then
+    die 'release Environment の対象が branch main だけでない'
     return 1
   fi
   if ! python3 -c 'import json,sys
@@ -460,33 +498,50 @@ EOF
   export PATH="$work:$PATH"
   # ルールセットの偽の配布元（一覧 list.json と詳細 <id>.json）。GITHUB_REF_NAME は渡さない（要らない）
   rulesets() {
-    local dir="$work/rulesets-$1" target="$2" enforcement="$3" include="$4" rules_json="$5"
+    local dir="$work/rulesets-$1" target="$2" enforcement="$3" include="$4" rules_json="$5" bypass="${6:-}"
     mkdir -p "$dir"
     printf '[{"id":7,"name":"tags","target":"%s","enforcement":"%s"}]\n' "$target" "$enforcement" >"$dir/list.json"
-    printf '{"id":7,"target":"%s","enforcement":"%s","conditions":{"ref_name":{"include":[%s],"exclude":[]}},"rules":%s}\n' \
-      "$target" "$enforcement" "$include" "$rules_json" >"$dir/7.json"
+    printf '{"id":7,"target":"%s","enforcement":"%s","conditions":{"ref_name":{"include":[%s],"exclude":[]}},"rules":%s,"bypass_actors":[%s]}\n' \
+      "$target" "$enforcement" "$include" "$rules_json" "$bypass" >"$dir/7.json"
     printf '%s' "$dir"
   }
-  local both='[{"type":"deletion"},{"type":"update"}]' dir
+  local both='[{"type":"deletion"},{"type":"update"},{"type":"creation"}]' dir
+  local vb='"refs/tags/v*","refs/tags/build-*"' vonly='"refs/tags/v*"'
   echo "== Scenario: 印の規則が入っていなければ、公開しない"
   printf '[]\n' >"$work/empty-list.json"; mkdir -p "$work/rulesets-none"; cp "$work/empty-list.json" "$work/rulesets-none/list.json"
   if env -u GITHUB_REF_NAME GH_RULESETS_DIR="$work/rulesets-none" PATH="$work:$PATH" "$0" rules --repo fake/repo >/dev/null 2>&1; then die 'ルールセット無しを通した'; fi
-  dir="$(rulesets delete-only tag active '"refs/tags/v*"' '[{"type":"deletion"}]')"
+  dir="$(rulesets delete-only tag active "$vb" '[{"type":"deletion"},{"type":"creation"}]')"
   if env -u GITHUB_REF_NAME GH_RULESETS_DIR="$dir" PATH="$work:$PATH" "$0" rules --repo fake/repo >/dev/null 2>&1; then die '付け替えの規則無しを通した'; fi
   dir="$(rulesets branch branch active '"refs/heads/main"' "$both")"
   if env -u GITHUB_REF_NAME GH_RULESETS_DIR="$dir" PATH="$work:$PATH" "$0" rules --repo fake/repo >/dev/null 2>&1; then die '枝のルールセットを印の規則とみなした'; fi
   dir="$(rulesets other-tags tag active '"refs/tags/release-*"' "$both")"
   if env -u GITHUB_REF_NAME GH_RULESETS_DIR="$dir" PATH="$work:$PATH" "$0" rules --repo fake/repo >/dev/null 2>&1; then die 'v* に当たらないルールセットを通した'; fi
-  dir="$(rulesets disabled tag disabled '"refs/tags/v*"' "$both")"
+  dir="$(rulesets disabled tag disabled "$vb" "$both")"
   if env -u GITHUB_REF_NAME GH_RULESETS_DIR="$dir" PATH="$work:$PATH" "$0" rules --repo fake/repo >/dev/null 2>&1; then die '止めてあるルールセットを通した'; fi
+  echo "== Scenario: 番号の印 build-* を守る規則が無ければ、公開しない"
+  dir="$(rulesets v-only tag active "$vonly" "$both")"
+  if env -u GITHUB_REF_NAME GH_RULESETS_DIR="$dir" PATH="$work:$PATH" "$0" rules --repo fake/repo >"$work/out" 2>&1; then die 'build-* の規則無しを通した'; fi
+  grep -q 'build-\*' "$work/out" || die 'build-* を守る規則が無いことが示されない'
+  echo "== Scenario: 印の作成を拒まない規則では、公開しない"
+  dir="$(rulesets no-creation tag active "$vb" '[{"type":"deletion"},{"type":"update"}]')"
+  if env -u GITHUB_REF_NAME GH_RULESETS_DIR="$dir" PATH="$work:$PATH" "$0" rules --repo fake/repo >"$work/out" 2>&1; then die '作成を拒む規則無しを通した'; fi
+  grep -q '作成を拒む規則が無い' "$work/out" || die '作成を拒む規則が無いことが示されない'
   echo "== Scenario: 印の規則が入っていれば、公開の前の確かめを通る"
-  dir="$(rulesets good tag active '"refs/tags/v*"' "$both")"
+  dir="$(rulesets good tag active "$vb" "$both")"
   env -u GITHUB_REF_NAME GH_RULESETS_DIR="$dir" PATH="$work:$PATH" "$0" rules --repo fake/repo >/dev/null
   # --repo は前にも後にも置ける。non_fast_forward も付け替えを拒む規則として数える
   env -u GITHUB_REF_NAME GH_RULESETS_DIR="$dir" PATH="$work:$PATH" "$0" --repo fake/repo rules >/dev/null
-  dir="$(rulesets nff tag active '"~ALL"' '[{"type":"deletion"},{"type":"non_fast_forward"}]')"
+  dir="$(rulesets nff tag active '"~ALL"' '[{"type":"deletion"},{"type":"non_fast_forward"},{"type":"creation"}]')"
   env -u GITHUB_REF_NAME GH_RULESETS_DIR="$dir" PATH="$work:$PATH" "$0" rules --repo fake/repo >/dev/null
-  printf '{"branch_policies":[{"type":"tag","name":"v*"}]}\n' >"$work/release-env.json"
+  echo "== Scenario: 例外に GitHub Actions 以外がいる規則では、本人の確かめが落ちる"
+  local actions='{"actor_id":15368,"actor_type":"Integration","bypass_mode":"always"}'
+  dir="$(rulesets bypass-admin tag active "$vb" "$both" "$actions"',{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"always"}')"
+  if env -u GITHUB_REF_NAME GH_RULESETS_DIR="$dir" PATH="$work:$PATH" "$0" owner --repo fake/repo >"$work/out" 2>&1; then die '管理者の例外を通した'; fi
+  grep -q 'GitHub Actions 以外' "$work/out" || die 'GitHub Actions 以外の例外が示されない'
+  echo "== Scenario: 例外が GitHub Actions だけなら、本人の確かめを通る"
+  dir="$(rulesets bypass-actions tag active "$vb" "$both" "$actions")"
+  env -u GITHUB_REF_NAME GH_RULESETS_DIR="$dir" PATH="$work:$PATH" "$0" owner --repo fake/repo >/dev/null
+  printf '{"branch_policies":[{"type":"branch","name":"main"}]}\n' >"$work/release-env.json"
   printf '{"branch_policies":[{"type":"branch","name":"main"}]}\n' >"$work/nightly-env.json"
   printf '{"protection_rules":[],"can_admins_bypass":false}\n' >"$work/release-details-no-reviewer.json"
   printf '{"protection_rules":[{"type":"required_reviewers","reviewers":[{"type":"User","reviewer":{"login":"fake","id":1}}]}],"can_admins_bypass":true,"prevent_self_review":false}\n' >"$work/release-details-bypass.json"
@@ -494,7 +549,7 @@ EOF
   printf '{"protection_rules":[{"type":"required_reviewers","reviewers":[{"type":"User","reviewer":{"login":"other","id":2}}]}],"can_admins_bypass":false}\n' >"$work/release-details-other.json"
   printf '{"admin":true,"maintain":false,"push":true}\n' >"$work/repo-admin.json"
   printf '{"admin":false,"maintain":false,"push":true}\n' >"$work/repo-agent.json"
-  echo "== Scenario: 鍵の置き場は、印と main のそれぞれにだけ開いている"
+  echo "== Scenario: 鍵の置き場は、どちらも枝 main にだけ開いている"
   export GH_ENV_RELEASE_JSON="$work/release-env.json" GH_ENV_NIGHTLY_JSON="$work/nightly-env.json"
   repo=fake/repo
   PATH="$work:$PATH" environments >/dev/null
@@ -512,7 +567,7 @@ EOF
   GH_REPO_JSON="$work/repo-agent.json" PATH="$work:$PATH" "$0" agent-credential --repo fake/repo >/dev/null
   local saved="$root/.github/workflows/release.yml"
   cp "$saved" "$work/release.yml"
-  printf '{"branch_policies":[{"type":"tag","name":"v*"},{"type":"branch","name":"main"}]}\n' >"$work/release-env-too-open.json"
+  printf '{"branch_policies":[{"type":"branch","name":"main"},{"type":"tag","name":"v*"}]}\n' >"$work/release-env-too-open.json"
   export GH_ENV_RELEASE_JSON="$work/release-env-too-open.json"
   if PATH="$work:$PATH" environments >/dev/null 2>&1; then die 'Environment の開きすぎを通した'; fi
   printf '{"branch_policies":[{"type":"branch","name":"main"},{"type":"branch","name":"develop"}]}\n' >"$work/nightly-env-too-open.json"
@@ -756,15 +811,15 @@ EOF
 }
 
 [[ "${1:-}" == --self-test ]] && { self_test; exit 0; }
-usage() { echo "使い方: $0 <rules|environments|workflows|approvals|agent-credential> [--repo <owner/name>] [--reviewer <login>]（--repo は前後どちらでもよい）" >&2; exit 2; }
+usage() { echo "使い方: $0 <rules|environments|workflows|approvals|owner|agent-credential> [--repo <owner/name>] [--reviewer <login>]（--repo は前後どちらでもよい）" >&2; exit 2; }
 kind=""
 reviewer_opt=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --repo) [[ $# -ge 2 && -n "$2" ]] || usage; repo="$2"; shift 2 ;;
     --reviewer) [[ $# -ge 2 && -n "$2" ]] || usage; reviewer_opt="$2"; shift 2 ;;
-    rules|environments|workflows|approvals|agent-credential) [[ -z "$kind" ]] || usage; kind="$1"; shift ;;
+    rules|environments|workflows|approvals|owner|agent-credential) [[ -z "$kind" ]] || usage; kind="$1"; shift ;;
     *) usage ;;
   esac
 done
-case "$kind" in rules) rules;; environments) environments;; workflows) workflow;; approvals) approvals;; agent-credential) agent_credential;; *) usage;; esac
+case "$kind" in rules) rules;; environments) environments;; workflows) workflow;; approvals) approvals;; owner) owner;; agent-credential) agent_credential;; *) usage;; esac
