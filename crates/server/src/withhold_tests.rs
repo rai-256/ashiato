@@ -2527,3 +2527,151 @@ mod settle {
         assert!(purge.await.unwrap().is_ok());
     }
 }
+
+// ================================================================ Task 11: 離席の記録の印を対にそろえる（D35（仮））
+
+mod away_pair {
+    use crate::day_records::{read_day, DayRecord, Norm};
+    use crate::export_excluded_tests::World;
+    use crate::{withhold, App};
+    use serde_json::{json, Value};
+    use sqlx::PgPool;
+    use uuid::Uuid;
+
+    fn far_future() -> chrono::DateTime<chrono::Utc> {
+        "2100-01-01T00:00:00Z".parse().unwrap()
+    }
+
+    /// 離席した記録を置く。
+    async fn enter(w: &World, from: &str) -> Uuid {
+        let at = w.at(from);
+        let p = json!({"kind": "idle", "transition": "enter", "at": at});
+        w.put("c02-window", &at, p.clone(), &p.to_string()).await
+    }
+
+    /// 戻った記録を置く。記録の時刻は離席の始まり、区間の終わりが戻った時刻。
+    async fn leave(w: &World, from: &str, to: &str) -> Uuid {
+        let at = w.at(from);
+        let p = json!({"kind": "idle", "transition": "leave", "at": at, "range_end": w.at(to)});
+        w.put("c02-window", &at, p.clone(), &p.to_string()).await
+    }
+
+    async fn mark(pool: &PgPool, id: Uuid) -> Option<String> {
+        sqlx::query_scalar("SELECT withheld_by FROM core.event WHERE id = $1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    async fn ledger(pool: &PgPool, id: Uuid) -> Vec<(String, String)> {
+        sqlx::query_as(
+            "SELECT action, mark FROM core.withhold_ledger WHERE event_id = $1 ORDER BY seq",
+        )
+        .bind(id)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    async fn app_on(pool: &PgPool) -> App {
+        App {
+            pool: pool.clone(),
+            ..crate::purge_late_tests::app().await
+        }
+    }
+
+    async fn day_records(w: &World) -> Vec<DayRecord> {
+        read_day(&w.pool, w.user, w.day, far_future())
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(Norm::is_listed)
+            .map(DayRecord::from)
+            .collect()
+    }
+
+    // Scenario: 戻った後の離席の行に印を付けると、離席した記録にも印が付く
+    #[tokio::test]
+    async fn st24_away_pair_marking_the_leave_marks_the_enter_too() {
+        let w = World::new().await;
+        let e = enter(&w, "10:00").await;
+        let l = leave(&w, "10:00", "10:30").await;
+        let other = leave(&w, "12:00", "12:10").await;
+        assert_eq!(withhold::withhold(&w.pool, l, None).await.unwrap(), 1);
+        assert_eq!(mark(&w.pool, l).await.as_deref(), Some("user"));
+        assert_eq!(mark(&w.pool, e).await.as_deref(), Some("user"));
+        assert_eq!(mark(&w.pool, other).await, None, "別の離席には付かない");
+        // 台帳は記録ごとに 1 行
+        assert_eq!(
+            ledger(&w.pool, e).await,
+            vec![("withhold".into(), "user".into())]
+        );
+        assert_eq!(
+            ledger(&w.pool, l).await,
+            vec![("withhold".into(), "user".into())]
+        );
+        // 読み出しは離席の行を作る 1 件の印をそのまま返す
+        let rs = day_records(&w).await;
+        let away = rs.iter().find(|r| r.id == l).expect("離席の行");
+        assert!(away.withheld);
+        assert_eq!(away.withheld_by.as_deref(), Some("user"));
+        assert_eq!(withhold::withhold(&w.pool, e, None).await.unwrap(), 0);
+    }
+
+    // Scenario: 離席の間に付けた印は、後から届いた戻った記録にも付く
+    #[tokio::test]
+    async fn st24_away_pair_a_leave_arriving_later_inherits_the_mark() {
+        let w = World::new().await;
+        let e = enter(&w, "10:00").await;
+        assert_eq!(withhold::withhold(&w.pool, e, None).await.unwrap(), 1);
+        let app = app_on(&w.pool).await;
+        let at = w.at("10:00");
+        let p = json!({"kind": "idle", "transition": "leave", "at": at, "range_end": w.at("10:30")});
+        let item = json!({
+            "id": Uuid::new_v4(),
+            "user_id": w.user,
+            "logical_source": "c02-window",
+            "external_id": null,
+            "device_id": "pc",
+            "origin": "collected",
+            "event_time": at,
+            "tz_offset_min": 540,
+            "tz_id": "Asia/Tokyo",
+            "schema_version": 1,
+            "raw": p.to_string(),
+            "payload": p,
+        });
+        let res = crate::purge_late_tests::send_one(&app, item).await;
+        assert!(res.accepted);
+        let l = res.id.unwrap();
+        assert_eq!(mark(&w.pool, l).await.as_deref(), Some("user"));
+        assert_eq!(
+            ledger(&w.pool, l).await,
+            vec![("withhold".into(), "user".into())]
+        );
+        let rs = day_records(&w).await;
+        let away = rs.iter().find(|r| r.id == l).expect("離席の行");
+        assert!(away.withheld);
+        let json: Value = serde_json::to_value(away).unwrap();
+        assert_eq!(json["withheld_by"], "user");
+    }
+
+    // Scenario: 離席の記録の印を外すと、対の両方の印が外れる
+    #[tokio::test]
+    async fn st24_away_pair_releasing_clears_both() {
+        let w = World::new().await;
+        let e = enter(&w, "10:00").await;
+        let l = leave(&w, "10:00", "10:30").await;
+        withhold::withhold(&w.pool, l, None).await.unwrap();
+        assert_eq!(withhold::release(&w.pool, l, None).await.unwrap(), 1);
+        assert_eq!(mark(&w.pool, l).await, None);
+        assert_eq!(mark(&w.pool, e).await, None);
+        let last = |id: Uuid| {
+            let pool = w.pool.clone();
+            async move { ledger(&pool, id).await.pop().unwrap() }
+        };
+        assert_eq!(last(l).await, ("release".into(), "user".into()));
+        assert_eq!(last(e).await, ("release".into(), "user".into()));
+    }
+}

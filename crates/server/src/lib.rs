@@ -2108,6 +2108,13 @@ async fn ingest_request(
             .map_err(|e| internal_at("ingest.withhold_span", e))?;
     }
 
+    // 印のある離席の記録の対（離席した / 戻った）が後から届いたら、保存と同じまとまりで印を持つ（ST24 / design D35（仮））。応答は変えない。
+    if row.is_some() {
+        withhold::inherit_idle_pair_mark(&mut tx, &req)
+            .await
+            .map_err(|e| internal_at("ingest.idle_pair_withhold", e))?;
+    }
+
     // 印のある紐づけ先に書いた気分の記録は、保存と同じまとまりで印を持つ（ST24 / design D30（仮））。応答は変えない。
     if let (Some(f), Some(_)) = (&feeling, &row) {
         withhold::inherit_feeling_mark(&mut tx, req.user_id, req.id, &f.target)

@@ -636,6 +636,44 @@ async fn fold_group(
     .await
 }
 
+/// 離席の記録（`c02-window` の `kind = 'idle'`。`transition` が `enter` / `leave`）の対の行（`(識別子, 印の付き方)`。行ロックを取る）
+/// （D35（仮））。同じ利用者・同じ端末・同じ時刻で `transition` が逆のもの。離席でなければ・対が無ければ空。
+/// 1 日の画面の離席の行は戻った後は「戻った」、離席の間は「離席した」から作るので、付け外しは対にそろえる。
+async fn idle_pair(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+) -> sqlx::Result<Vec<(Uuid, Option<String>)>> {
+    sqlx::query_as(
+        "SELECT o.id, o.withheld_by FROM core.event r JOIN core.event o
+            ON o.user_id = r.user_id AND o.logical_source = r.logical_source
+           AND o.device_id IS NOT DISTINCT FROM r.device_id
+           AND o.event_time = r.event_time AND o.id <> r.id
+          WHERE r.id = $1 AND r.logical_source = 'c02-window'
+            AND r.payload->>'kind' = 'idle' AND o.payload->>'kind' = 'idle'
+            AND r.payload->>'transition' IN ('enter','leave')
+            AND o.payload->>'transition' IN ('enter','leave')
+            AND o.payload->>'transition' <> r.payload->>'transition'
+          ORDER BY o.id FOR UPDATE OF o",
+    )
+    .bind(id)
+    .fetch_all(&mut **tx)
+    .await
+}
+
+/// 指定した 1 件と一緒に付け外しする、ほかの行: 畳んで 1 件に見える同じ記録（`fold_group`）と、離席の対（`idle_pair`）。
+async fn companions(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+) -> sqlx::Result<Vec<(Uuid, Option<String>)>> {
+    let mut rows = fold_group(tx, id).await?;
+    for pair in idle_pair(tx, id).await? {
+        if !rows.iter().any(|(i, _)| *i == pair.0) {
+            rows.push(pair);
+        }
+    }
+    Ok(rows)
+}
+
 /// 1 行に 1 件の印を付けて台帳に積む。印の無い行は付けて true、時間帯の印の行は 1 件の印を重ねる（D21。付けた時刻は動かさない）。
 async fn put_user_mark(
     tx: &mut Transaction<'_, Postgres>,
@@ -696,7 +734,7 @@ pub(crate) async fn withhold_with_action(
         }
     } else {
         // 畳んで 1 件に見える同じ記録のほかの行にも付ける（code.md R7）。件数は指定した 1 件だけ
-        for (other, mark) in fold_group(&mut tx, id).await? {
+        for (other, mark) in companions(&mut tx, id).await? {
             put_user_mark(
                 &mut tx,
                 other,
@@ -764,7 +802,7 @@ pub async fn release(
     // 畳んで 1 件に見える同じ記録の行（指定した行が先頭）。どれかに 1 件の印があれば、その全部を外す（code.md R7）
     let mut group = vec![(id, row.withheld_by.clone())];
     if !is_stay {
-        group.extend(fold_group(&mut tx, id).await?);
+        group.extend(companions(&mut tx, id).await?);
     }
     let own_marked: Vec<Uuid> = group
         .iter()
@@ -878,6 +916,56 @@ pub(crate) async fn inherit_feeling_mark(
         > 0;
     if marked {
         ledger(tx, id, user, crate::feelings::SOURCE, WITHHOLD, MARK_USER).await?;
+    }
+    Ok(marked)
+}
+
+/// 離席の記録の書き込み（取り込み口）が保存と同じまとまりで呼ぶ。対の記録（同じ端末・同じ時刻で `transition` が逆）に
+/// 1 件で付けた印があれば、新しい記録にも印を付けて台帳に積む（D35（仮））。付けたら true。離席の記録でなければ何もしない（錠も取らない）。
+pub(crate) async fn inherit_idle_pair_mark(
+    tx: &mut Transaction<'_, Postgres>,
+    stored: &crate::IngestRequest,
+) -> sqlx::Result<bool> {
+    let p = &stored.payload;
+    if stored.logical_source != "c02-window"
+        || p.get("kind").and_then(|v| v.as_str()) != Some("idle")
+        || !matches!(
+            p.get("transition").and_then(|v| v.as_str()),
+            Some("enter" | "leave")
+        )
+    {
+        return Ok(false);
+    }
+    lock_user(tx, stored.user_id).await?;
+    let marked = sqlx::query(
+        "UPDATE core.event n SET withheld_at = now(), withheld_by = $2
+          WHERE n.id = $1 AND n.withheld_at IS NULL
+            AND EXISTS (
+              SELECT 1 FROM core.event o
+               WHERE o.user_id = n.user_id AND o.logical_source = n.logical_source
+                 AND o.device_id IS NOT DISTINCT FROM n.device_id
+                 AND o.event_time = n.event_time AND o.id <> n.id
+                 AND o.payload->>'kind' = 'idle'
+                 AND o.payload->>'transition' IN ('enter','leave')
+                 AND o.payload->>'transition' <> n.payload->>'transition'
+                 AND o.withheld_by = 'user')",
+    )
+    .bind(stored.id)
+    .bind(MARK_USER)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected()
+        > 0;
+    if marked {
+        ledger(
+            tx,
+            stored.id,
+            stored.user_id,
+            &stored.logical_source,
+            WITHHOLD,
+            MARK_USER,
+        )
+        .await?;
     }
     Ok(marked)
 }
