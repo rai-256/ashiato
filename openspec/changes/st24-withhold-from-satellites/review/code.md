@@ -206,3 +206,79 @@ M1〜M8 は作業ツリーで 1 つずつ壊し、試験の後に `git checkout`
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 4.1 —— `located` を 1 回だけ求めて 2 つに渡す。時間帯が無いときに錠を省く部分は採らない（錠を取らずに「時間帯が無い」と読むと、同時に付けた滞在の印と互いを見落とす。理由と根拠は settle の report）
+
+---
+
+# ST24 code-verify（2 回目。HEAD daff32e1e。見た差分は e689b95..HEAD）
+
+1 回目（上の R1〜R5）の後に、settle の直し（R1〜R14）と Task 11（Q5。R3 を本人に問うた答え「置く」）が入った。この回は 14 項目の検証コマンドを今の HEAD で走らせ直し、Task 11 を中心に壊して確かめた。R1〜R14 の直しが妥当かは settle_review の席が判定する。ここでは R1・R2・R5 の試験があることを抜き取りで確かめただけ。
+
+## 申告と実測
+
+申告: 14/14（1.1〜10.1 と 11.1・11.2・11.3 がすべて [x]）。
+
+| 項目 | 検証コマンド（要旨） | 申告 | 実測（2026-12-04、HEAD daff32e1e） |
+|---|---|---|---|
+| 1.1 | `st24_migration_`（8 本以上）/ check-migrations / check-immutable / `export`（30 本以上） | PASS | 一致。全体の試験 rc=0 に含まれる。`--list` は 11/8・207/30。check-migrations rc=0。check-immutable rc=0（`20261204-095452-immutable.log`。最後の行は「書き換え禁止 OK」）。check-released-migrations rc=0 |
+| 2.1 | `st24_api_`（18 本以上）/ check-openapi | PASS | 一致。全体の試験 rc=0。`--list` は 18/18。check-openapi rc=0（`20261204-095717-openapi.log`） |
+| 2.2・3.1・4.1・5.1・6.1・7.1 | `st24_feeling_` / `st24_stay_` / `st24_span_` / `st24_lock_` / `st24_view_` / `st24_read_` と関連の試験 | PASS | 一致。全体の試験 rc=0 に含まれる（lib は 2155 passed・3 ignored、server_startup は 53 passed。ログ `20261204-091802-ct.log`）。`--list` は st24_feeling_ 4/3・feelings 122/10・st24_stay_ 8/7・deletion 34/20・st24_span_ 17/17・stay 238/20・st24_lock_ 6/6・st24_view_ 4/4・export_readme_fold_rule 1/1・st24_read_ 6/6 |
+| 8.1 | e2e `st24-withhold` / e2e `day-erase st23-purge day-stays` / tsc+vitest / D10 の grep | PASS | 一致。st24-withhold は下の 11.2 の 1 回にまとめて走らせた。day-erase など 3 ファイルは 18 passed・rc=0。tsc+vitest は 528 passed・rc=0。D10 の grep は rc=0 |
+| 9.1 | e2e `st24-withhold day-timeline day-feeling` / tsc+vitest | PASS | 一致。11.2 と同じコマンド |
+| 10.1 | check_scenarios / 全体の試験 / clippy / check-migrations | PASS | 一致。check_scenarios rc=0（`scenarios: OK`）。clippy rc=0。`st24_` の `--list` は 83/69 |
+| 11.1 | `cargo test st24_` と、`st24_away_pair_` が 3 本以上・`st24_` が 83 本以上 | PASS | 一致。`--list` は `st24_away_pair_` が 3 本、`st24_` が 83 本（下限ちょうど）。ただし 3 本はどれも端末を 1 つしか使わない → R15 |
+| 11.2 | e2e `st24-withhold day-timeline day-feeling` / tsc+vitest | PASS | 一致。61 passed・rc=0（`20261204-092541-e2e.log`）。vitest は 528 passed |
+| 11.3 | check_scenarios / `cargo test -p ashiato-server` 全体と `st24_`（83 本以上）/ clippy | PASS | 一致。全体の試験 rc=0（上の 2155 passed・53 passed）。clippy rc=0（`20261204-092522-clippy.log`） |
+
+## 手 1: 固定値の再計算
+
+手 1: 該当なし（確かめた範囲: `git diff e689b95c5 HEAD -- crates web migrations` で足された行を `[0-9a-f]{32}|sha256|md5|hash_is|pinned` で grep して 0 件）
+
+## 手 2: ガードをわざと壊す（Task 11）
+
+| 壊したもの | 実行 | 結果 |
+|---|---|---|
+| M1 `withhold.rs:669` の `companions` で、離席の対（`idle_pair`）を空にする | `cargo test -p ashiato-server st24_` | rc=101。`st24_away_pair_marking_the_leave_marks_the_enter_too`・`st24_away_pair_releasing_clears_both` の 2 本が落ちた |
+| M2 `inherit_idle_pair_mark` を、何もせず `Ok(false)` を返す形にする | 同上 | rc=101。`st24_away_pair_a_leave_arriving_later_inherits_the_mark` が落ちた |
+| M3 対を探す鍵から端末を外す（`withhold.rs:649` の `o.device_id IS NOT DISTINCT FROM r.device_id` と `:946` の同じ条件を `true` にする） | 同上 / e2e `st24-withhold day-timeline day-feeling` | **cargo は rc=0（lib 83 passed。`20261204-093036-ct.log`）、e2e も 61 passed・rc=0（`20261204-094228-e2e.log`）**（→ R15） |
+| M4 後から届いた離席の記録が、対の印の有無に関わらず印を持つようにする（`withhold.rs:951` の `AND o.withheld_by = 'user'` を `AND true` にする） | 同上 / e2e `st24-withhold` | cargo は rc=0（lib 83 passed。`20261204-093114-ct.log`）。e2e は rc=1 で 2 failed（「…押すと、確認なしに印が付く」「滞在に印を付けた時間の中の離席の行には印が無く…」。印の無い対が一緒に届いて、押す前から印があった）。振る舞いは e2e（11.2）が守っている。11.1 の検証コマンド（cargo だけ）では捕まらないことだけ書いておく |
+| M5 `timeline.ts` の `isMarkable` から `excluded` を外す | e2e `st24-withhold` | rc=1、2 failed（4 つの行を付ける試験と、外す試験）。Q5 の「置く」は固定されている |
+
+M1〜M5 は作業ツリーで 1 つずつ壊し、走らせた後に `git checkout -- <file>` で戻した。毎回 `git status --porcelain` が空に戻ったことを確かめた。
+
+## 手 3: Scenario と test の突き合わせ
+
+`python3 scripts/check_scenarios.py . st24-withhold-from-satellites` は rc=0（`scenarios: OK`）。出た `[warn]` 3 件は、どれも ST24 の外のファイル（`tools/release/version.sh`・`tools/st12_delta_diff.py`・`web/src/__tests__/satellites.test.tsx`）のもの。
+Task 11 で足した 7 本の Scenario について、印の先を全部読んだ:
+- data-sensitivity の 3 本（withhold_tests.rs:2594-2677）: 付けると対の両方に `user`・台帳は記録ごとに 1 行・件数 1・外すと両方が外れる・後から届いた戻った記録は取り込み API（`send_one`）を通して印を持つ、を assert している。主張どおり。ただし「同じ端末」の部分は、どの試験にも端末が 1 つしか無い → R15。「離席の行は印ありと示される」は `read_day` → `DayRecord::from` を読み、HTTP の `/day/records` は通していない。R1 と同じ型だが、壊して確かめてはいないので指摘にしない
+- browsing-views の 4 本（st24-withhold.spec.ts:843-916）: 4 つの行ごとに、確認が出ない・文字「出さない」・ボタンの文字・24 px・サーバの印、を別々の assert にしている。外す確認の文と「外す」「やめる」、滞在の印の時間の中の離席の行に印が無い・「出さない（滞在の印）」が出ない・押すと確認なしに付く、も別々に見ている。主張どおり
+- 1 回目の R1・R2・R5 は抜き取りで見た: HTTP の 409 と `withheld_by_stay`（withhold_tests.rs:1788-1790）、「この滞在の気分の印を外しますか。」（spec.ts:695-718）、4 種類のボタンの 24 px（spec.ts:729-743）の試験がある
+
+## 手 4: 本人の決定が test で固定されているか
+
+Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの行それぞれで「出さない」「出さないを外す」「この 1 件の印を外しますか。」を文字そのもので比べている（定数は import していない）。`isMarkable` から 1 種類を外すと落ちた（M5）。Q1〜Q4 の文言の固定は 1 回目の手 4 で見た。そのときの R2・R5 の穴は、上の抜き取りで埋まっていた。
+1 日の一覧の取れていない時間の行（`row-gap`）に印の操作を置かないこと（D36。仮で、本人の決定ではない）を見る試験は、見た範囲には無い（`row-gap` を参照する e2e は `web/e2e` 全体で 0 件、`st24-withhold.spec.ts` の `gap-|data-kind` も 0 件。ほかの選び方の e2e は見ていない）。本人の決定ではないので、この手の対象外とする。
+
+## 手 5: tasks の `[x]` と実体
+
+11.1〜11.3 の検証コマンドは実在し、rc=0。`cargo test <名前>` 型の本数は、tasks.md に書かれた全部の接頭辞を `-- --list` で数え、どれも下限以上だった（上の表）。11.1 の `st24_away_pair_` は 3/3、`st24_` は 83/83 で、どちらも下限ちょうど。11.1 の試験の名前・3 本の Scenario の印は tasks のとおり。11.2 の偽データは、試験の中から取り込み API で置いている（tasks が許した 2 つの置き方の一方）。`--test <名前>` 型の検証は無い。
+
+## 手 6: 隙間
+
+- 対の作り方を収集アプリと突き合わせた（`crates/collector-windows/src/engine.rs:547-577` の `enter_record(since)`・`leave_record(since, resumed)`。理由が入れ替わったときは `leave(away.since)` の後に `enter(obs.at)`（:342-349）、再起動のときは前の `away.since` の `leave`（:265-268））。どの経路でも、1 つの離席の「離席した」と「戻った」は同じ `since` を持つ。続く 2 つの離席が同じ `since` を持つ経路は見つからなかった
+- 「戻った」が先に届いてから「離席した」が届く順でも、`inherit_idle_pair_mark` は `enter` / `leave` のどちらにも効く（`withhold.rs:929-936`）。新しい記録を書くのは取り込み口 1 つだけ（`lib.rs:1940`・`:1952`。`stay_store.rs:1433` は `insert_stay` で、`origin = 'derived'` の滞在の行だけを書く）で、印の段（`lib.rs:2106-2124`）を通らずに `c02-window` を入れる経路は無い
+- 退避から D-01 を戻すと印が消える件は、1 回目の R4（ST32 へ defer 済み）のまま。新しい「捨てたものは戻らない」型は見つからなかった
+
+## 手 7: 機械が承認した検証コマンドの訂正
+
+手 7: 該当なし（確かめた範囲: `python3 scripts/plan_fix.py pending openspec/changes/st24-withhold-from-satellites` は `[]`）
+
+## R15. 離席の対を「同じ端末」に限る条件を、どの試験も固定していない。条件を消しても cargo と e2e が全部通る
+- 成果物: crates/server/src/withhold.rs / crates/server/src/withhold_tests.rs / specs/data-sensitivity/spec.md
+- 根拠: `withhold.rs:649`（`idle_pair`）と `:946`（`inherit_idle_pair_mark`）の `o.device_id IS NOT DISTINCT FROM …` を `true` にして `cargo test -p ashiato-server st24_` を走らせると、rc=0（lib 83 passed）。e2e `st24-withhold day-timeline day-feeling` も 61 passed・rc=0。Requirement「離席の記録は、離席した記録と戻った記録の対で印を持つ」は 3 か所すべてで「同じ端末」と書いている。ところが `st24_away_pair_*` の 3 本（withhold_tests.rs:2596-2677）は端末を 1 つしか使わず、e2e の `makeBlankDay` も PC が 1 台だけ。条件が無くなると、2 台の PC が同じ時刻に離席したとき、片方を外すともう片方の 1 件の印も一緒に外れる（印が外れる側に転ぶ）。付ける側も、別の PC の記録に印が付く
+- kind: technical
+- 提案: `st24_away_pair_` に 1 本足す。同じ `event_time` で別の `device_id` の離席の対を置き、(a) 一方の端末の対に付けても、もう一方の端末の記録には付かない、(b) 両方に付けてから一方を外しても、もう一方は `user` のまま、(c) 別の端末の印のある「離席した」記録と同じ時刻の「戻った」記録が届いても、印を持たない、を assert する
+
+## code-verify の結論
+- 結論: 不一致（1 件。R15）。14 項目の検証コマンドは今の HEAD でどれも rc=0 で、申告の rc とは一致する。ずれは、spec の「同じ端末」をどの試験も固定していないこと（R15）
+- 確かめた範囲: tasks の全検証コマンドを走らせ直した（全体の試験 2155+53・tasks.md の全接頭辞の `--list` の本数・clippy・check-migrations・check-immutable・check-released-migrations・check-openapi・check_scenarios・tsc・vitest 528・e2e 61 本と 18 本・D10 の grep）。Task 11 の守りを 5 通り壊した（離席の対・後から届く・端末の鍵・印の有無の条件・isMarkable）。Task 11 の 7 本の Scenario の印の先を全部読んだ。対の作り方を収集アプリの engine.rs と突き合わせた。R1・R2・R5 の試験があることを抜き取りで確かめた
+- 見ていない範囲: R1〜R14 の直しが妥当か（settle_review の席の判定）。HTTP の `/day/records` を通した離席の行の印の読み出し（関数の層だけ読んだ）。1 日の一覧の取れていない時間の行に印の操作が無いこと（D36）の画面での確かめ。実機の Windows の収集アプリから届く離席の対。取り込みと印の API の並行の実測
