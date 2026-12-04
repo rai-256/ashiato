@@ -1449,8 +1449,27 @@ mod stay {
         let only_first = put_event(&pool, user, "c01-location", t(&at("10:10"))).await;
         withhold::withhold(&pool, first, None).await.unwrap();
         withhold::withhold(&pool, second, None).await.unwrap();
-        withhold::release(&pool, first, None).await.unwrap();
+        // first は second の時間帯に重なって印を保つ（件数 0）。印を持つ滞在の時間の位置は、付ける側と同じ判定で残る
+        // （同じ時刻に後から届いた位置や次の作り直しでも印が付く。code.md R41）
+        assert_eq!(withhold::release(&pool, first, None).await.unwrap(), 0);
+        assert_eq!(mark(&pool, first).await.as_deref(), Some("user:span"));
         assert_eq!(mark(&pool, shared).await.as_deref(), Some("user:span"));
+        assert_eq!(mark(&pool, only_first).await.as_deref(), Some("user:span"));
+        // second を外すと、印を持ち続ける first の時間に入る shared は残り、second だけの位置は外れる
+        let only_second = put_event(&pool, user, "c01-location", t(&at("11:20"))).await;
+        sqlx::query(
+            "UPDATE core.event SET withheld_at = now(), withheld_by = 'user:span' WHERE id = $1",
+        )
+        .bind(only_second)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(withhold::release(&pool, second, None).await.unwrap(), 1);
+        assert_eq!(mark(&pool, shared).await.as_deref(), Some("user:span"));
+        assert_eq!(mark(&pool, only_second).await, None);
+        // first を外すと、残っていた位置も外れる
+        assert_eq!(withhold::release(&pool, first, None).await.unwrap(), 1);
+        assert_eq!(mark(&pool, shared).await, None);
         assert_eq!(mark(&pool, only_first).await, None);
     }
 }
@@ -2490,9 +2509,10 @@ mod settle {
             "https://example.com/x",
         )
         .await;
-        let same = Uuid::new_v4().to_string();
-        let c = visit(&pool, user, "pc-a", &same, "https://example.com/y").await;
-        let d = visit(&pool, user, "pc-a", &same, "https://example.com/y").await;
+        // 同じ内容ハッシュの 2 行は訪問でない種類にする（訪問だと「同じ訪問」の畳み方でも付き、
+        // 内容ハッシュの畳み方を外しても緑のまま。code.md R37）。時刻・URL を分けた 2 つの訪問は同じ訪問にならない
+        let c = same_hash_record(&pool, user, "pc-a").await;
+        let d = same_hash_twin(&pool, user, c, "pc-b").await;
         let other = visit(
             &pool,
             user,
@@ -2515,10 +2535,85 @@ mod settle {
             "同じ内容ハッシュの行"
         );
         assert_eq!(mark(&pool, other).await, None, "別の訪問には付かない");
+        let ledger_of = |id: Uuid| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_as::<_, (String, String)>(
+                    "SELECT action, mark FROM core.withhold_ledger WHERE event_id = $1 ORDER BY seq",
+                )
+                .bind(id)
+                .fetch_all(&pool)
+                .await
+                .unwrap()
+            }
+        };
+        assert_eq!(
+            ledger_of(d).await,
+            vec![("withhold".to_string(), "user".to_string())],
+            "同じ内容ハッシュの行の台帳"
+        );
         // 外すと畳んだ行の全部が外れ、件数は 1
         assert_eq!(withhold::release(&pool, a, None).await.unwrap(), 1);
         assert_eq!(mark(&pool, a).await, None);
         assert_eq!(mark(&pool, b).await, None);
+        // 同じ内容ハッシュのもう一方から外しても、両方が外れ件数は 1
+        assert_eq!(withhold::release(&pool, d, None).await.unwrap(), 1);
+        assert_eq!(mark(&pool, c).await, None);
+        assert_eq!(mark(&pool, d).await, None);
+    }
+
+    /// 外部識別子で畳む種類のソースの前景の記録 1 件（訪問ではない）。
+    async fn same_hash_record(pool: &PgPool, user: Uuid, device: &str) -> Uuid {
+        sqlx::query(
+            "INSERT INTO core.source (logical_source, display_name, expected_gap_sec, external_id_kind)
+             VALUES ('x-st24-record', 'ST24 試験の記録', 86400, 'record') ON CONFLICT (logical_source) DO NOTHING",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+        let id = Uuid::new_v4();
+        let raw = format!(
+            r#"{{"kind":"focus","app":"editor","title":"{}"}}"#,
+            Uuid::new_v4()
+        );
+        sqlx::query(
+            "INSERT INTO core.event
+               (id, user_id, logical_source, device_id, origin, event_time,
+                tz_offset_min, tz_id, schema_version, content_hash, raw, payload, external_id)
+             VALUES ($1, $2, 'x-st24-record', $3, 'collected', $4,
+                     540, 'Asia/Tokyo', 1, $5, $6, $6::jsonb, $1::text)",
+        )
+        .bind(id)
+        .bind(user)
+        .bind(device)
+        .bind(t(&at("10:10")))
+        .bind(Uuid::new_v4().to_string())
+        .bind(raw)
+        .execute(pool)
+        .await
+        .unwrap();
+        id
+    }
+
+    /// `of` と同じ内容ハッシュ・別の外部識別子の行。
+    async fn same_hash_twin(pool: &PgPool, user: Uuid, of: Uuid, device: &str) -> Uuid {
+        let id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO core.event
+               (id, user_id, logical_source, device_id, origin, event_time,
+                tz_offset_min, tz_id, schema_version, content_hash, raw, payload, external_id)
+             SELECT $1, $2, logical_source, $3, origin, event_time, tz_offset_min, tz_id,
+                    schema_version, content_hash, raw, payload, $1::text
+               FROM core.event WHERE id = $4",
+        )
+        .bind(id)
+        .bind(user)
+        .bind(device)
+        .bind(of)
+        .execute(pool)
+        .await
+        .unwrap();
+        id
     }
 
     // Scenario: 印のある訪問と同じ訪問が後から届くと印を持つ
@@ -3011,6 +3106,14 @@ mod settle {
         .execute(&pool)
         .await
         .unwrap();
+        // a と b は統合で s に吸収された（読み出しに出ない）。今読める滞在として 1 件の印を持つ滞在の時間帯は、
+        // 'user:span' の滞在を外しても残る（code.md R40）ので、ここでは吸収された形にする
+        sqlx::query("UPDATE core.event SET deleted_at = now(), deleted_by = $2 WHERE id = ANY($1)")
+            .bind(vec![a, b])
+            .bind(crate::stay_store::ABSORBED)
+            .execute(&pool)
+            .await
+            .unwrap();
         let span_of = |stay: Uuid| {
             let pool = pool.clone();
             async move {
@@ -3394,5 +3497,412 @@ mod away_pair {
         let l3 = res.id.unwrap();
         assert_eq!(mark(&w.pool, l3).await, None, "別の端末の対の印は継がない");
         assert!(ledger(&w.pool, l3).await.is_empty());
+    }
+}
+
+// ================================================================ 処置（settle。code.md R40〜R44）
+
+mod resettle {
+    use crate::deletion_tests::{put_event, put_stay, t};
+    use crate::export_excluded_tests::World;
+    use crate::{testdb, withhold};
+    use sqlx::PgPool;
+    use uuid::Uuid;
+
+    const DAY: &str = "2026-10-01";
+    /// 外部識別子で畳む種類のソース（同じ内容ハッシュの行が別の行として並べる）
+    const SRC: &str = "x-st24-record";
+
+    fn at(hm: &str) -> String {
+        format!("{DAY}T{hm}:00+09:00")
+    }
+
+    async fn mark(pool: &PgPool, id: Uuid) -> Option<String> {
+        sqlx::query_scalar("SELECT withheld_by FROM core.event WHERE id = $1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    async fn ledger(pool: &PgPool, id: Uuid) -> Vec<(String, String)> {
+        sqlx::query_as(
+            "SELECT action, mark FROM core.withhold_ledger WHERE event_id = $1 ORDER BY seq",
+        )
+        .bind(id)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    async fn set_span_mark(pool: &PgPool, id: Uuid) {
+        sqlx::query(
+            "UPDATE core.event SET withheld_at = now(), withheld_by = 'user:span' WHERE id = $1",
+        )
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    async fn active_spans_of(pool: &PgPool, stay: Uuid) -> Vec<(String, String)> {
+        let rows: Vec<(chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)> =
+            sqlx::query_as(
+                "SELECT start_at, end_at FROM core.withhold_span
+                  WHERE stay_id = $1 AND released_at IS NULL ORDER BY start_at",
+            )
+            .bind(stay)
+            .fetch_all(pool)
+            .await
+            .unwrap();
+        rows.into_iter()
+            .map(|(s, e)| (s.to_rfc3339(), e.to_rfc3339()))
+            .collect()
+    }
+
+    // R40: 'user:span' の滞在を外しても、今読める滞在として 1 件の印を持つ別の滞在の時間帯はやめない
+    #[tokio::test]
+    async fn st24_settle_releasing_a_span_stay_keeps_another_stays_own_span() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        let b = put_stay(&pool, user, &at("10:00"), &at("11:00")).await;
+        let a = put_stay(&pool, user, &at("10:30"), &at("11:30")).await;
+        let held = put_event(&pool, user, "c01-location", t(&at("10:45"))).await;
+        withhold::withhold(&pool, b, None).await.unwrap();
+        // a は作り直しで b の時間帯から 'user:span' を受けた（mark_rebuilt_stays と同じ形）
+        set_span_mark(&pool, a).await;
+        assert_eq!(mark(&pool, held).await.as_deref(), Some("user:span"));
+        let before = active_spans_of(&pool, b).await;
+        assert_eq!(before.len(), 1);
+
+        assert_eq!(withhold::release(&pool, a, None).await.unwrap(), 0);
+        assert_eq!(
+            active_spans_of(&pool, b).await,
+            before,
+            "b が付けた時間帯が a の時間の分だけ切られた"
+        );
+        assert_eq!(
+            mark(&pool, held).await.as_deref(),
+            Some("user:span"),
+            "b が出さないとした時間の位置の印が外れた"
+        );
+        assert_eq!(mark(&pool, b).await.as_deref(), Some("user"));
+        assert_eq!(mark(&pool, a).await.as_deref(), Some("user:span"));
+    }
+
+    // R41: 滞在を外すとき、印を持つ今読める滞在の時間に入る位置は印を保つ（付ける側と同じ判定）
+    #[tokio::test]
+    async fn st24_settle_release_keeps_locations_inside_a_marked_stays_time() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        // c は統合で時間帯より広がった滞在（時間帯を持たずに 'user:span'）
+        let c = put_stay(&pool, user, &at("10:00"), &at("12:00")).await;
+        set_span_mark(&pool, c).await;
+        let d = put_stay(&pool, user, &at("11:00"), &at("11:45")).await;
+        let inside_c = put_event(&pool, user, "c01-location", t(&at("11:30"))).await;
+        withhold::withhold(&pool, d, None).await.unwrap();
+        assert_eq!(mark(&pool, inside_c).await.as_deref(), Some("user:span"));
+
+        assert_eq!(withhold::release(&pool, d, None).await.unwrap(), 1);
+        assert_eq!(
+            mark(&pool, inside_c).await.as_deref(),
+            Some("user:span"),
+            "印を持つ滞在 c の時間の位置の印が外れた"
+        );
+        // 同じ時刻に後から届いた位置にも印が付く（外す側と付ける側が同じ判定）
+        let late = put_event(&pool, user, "c01-location", t(&at("11:31"))).await;
+        let mut tx = pool.begin().await.unwrap();
+        withhold::mark_arrivals(
+            &mut tx,
+            user,
+            &["c01-location".to_string()],
+            (t(&at("11:31")), t(&at("11:31"))),
+            Some(late),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(mark(&pool, late).await.as_deref(), Some("user:span"));
+    }
+
+    // R42: 縮んだ滞在を外したとき、今の時間の外に残る自分の時間帯は残す（D39（仮）。厳しい側）
+    #[tokio::test]
+    async fn st24_settle_release_of_a_shrunk_stay_keeps_the_part_outside_strictly() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        let x = put_stay(&pool, user, &at("10:00"), &at("12:00")).await;
+        let outside = put_event(&pool, user, "c01-location", t(&at("11:30"))).await;
+        let inside = put_event(&pool, user, "c01-location", t(&at("10:30"))).await;
+        withhold::withhold(&pool, x, None).await.unwrap();
+        // 作り直しで同じ識別子のまま 10:00〜11:00 に縮んだ
+        let shrunk = serde_json::json!({
+            "start": t(&at("10:00")).to_rfc3339(),
+            "end": t(&at("11:00")).to_rfc3339(),
+            "lat": 35.68,
+            "lon": 139.76,
+        });
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query(
+            "INSERT INTO core.event_version
+               (id, event_id, user_id, logical_source, version_no, event_time, content_hash, raw, payload)
+             SELECT gen_random_uuid(), e.id, e.user_id, e.logical_source, 1, e.event_time,
+                    e.content_hash, e.raw, e.payload
+               FROM core.event e WHERE e.id = $1",
+        )
+        .bind(x)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE core.event SET payload = $2, raw = $2::text WHERE id = $1")
+            .bind(x)
+            .bind(&shrunk)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        assert_eq!(withhold::release(&pool, x, None).await.unwrap(), 1);
+        assert_eq!(mark(&pool, inside).await, None, "今の時間の位置は外れる");
+        assert_eq!(
+            mark(&pool, outside).await.as_deref(),
+            Some("user:span"),
+            "縮んだ外の時間の位置は厳しい側で残る（外へ出るものは増えない）"
+        );
+        let left = active_spans_of(&pool, x).await;
+        assert_eq!(left.len(), 1, "{left:?}");
+        // 1 件では外せず、指す滞在も無い（D17（仮）の「残るもの」と同じ型）
+        match withhold::release(&pool, outside, None).await {
+            Err(withhold::WithholdError::HeldByStay(stays)) => assert!(stays.is_empty()),
+            other => panic!("409 でない: {other:?}"),
+        }
+    }
+
+    async fn record_source(pool: &PgPool) {
+        sqlx::query(
+            "INSERT INTO core.source (logical_source, display_name, expected_gap_sec, external_id_kind)
+             VALUES ($1, 'ST24 試験の記録', 86400, 'record') ON CONFLICT (logical_source) DO NOTHING",
+        )
+        .bind(SRC)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    fn raw_of(title: &str) -> String {
+        format!(r#"{{"kind":"focus","app":"editor","title":"{title}"}}"#)
+    }
+
+    /// 外部識別子を持つ記録 1 件を直に置く（内容ハッシュは取り込みと同じ作り方）。
+    async fn put_record(pool: &PgPool, user: Uuid, raw: &str) -> Uuid {
+        let id = Uuid::new_v4();
+        let when = t(&at("10:10"));
+        sqlx::query(
+            "INSERT INTO core.event
+               (id, user_id, logical_source, device_id, origin, event_time,
+                tz_offset_min, tz_id, schema_version, content_hash, raw, payload, external_id)
+             VALUES ($1, $2, $3, 'pc-a', 'collected', $4,
+                     540, 'Asia/Tokyo', 1, $5, $6, $6::jsonb, $1::text)",
+        )
+        .bind(id)
+        .bind(user)
+        .bind(SRC)
+        .bind(when)
+        .bind(crate::ingest::content_hash_of(SRC, when, raw))
+        .bind(raw)
+        .execute(pool)
+        .await
+        .unwrap();
+        id
+    }
+
+    fn item(user: Uuid, external: &str, raw: &str, updated: &str) -> serde_json::Value {
+        serde_json::json!({
+            "id": Uuid::new_v4(),
+            "user_id": user,
+            "logical_source": SRC,
+            "external_id": external,
+            "device_id": "pc-b",
+            "origin": "collected",
+            "event_time": at("10:10"),
+            "tz_offset_min": 540,
+            "tz_id": "Asia/Tokyo",
+            "schema_version": 1,
+            "source_updated_at": updated,
+            "raw": raw,
+            "payload": serde_json::from_str::<serde_json::Value>(raw).unwrap(),
+        })
+    }
+
+    async fn quiet(pool: &PgPool) -> crate::App {
+        crate::App {
+            pool: pool.clone(),
+            ..crate::purge_late_tests::app().await
+        }
+    }
+
+    // R43: 外部識別子の更新で内容ハッシュが印のある仲間に入った行は、保存と同じまとまりで印を持つ
+    #[tokio::test]
+    async fn st24_settle_update_into_a_marked_fold_inherits_the_mark() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        record_source(&pool).await;
+        let marked_raw = raw_of(&Uuid::new_v4().to_string());
+        let marked = put_record(&pool, user, &marked_raw).await;
+        withhold::withhold(&pool, marked, None).await.unwrap();
+        let app = quiet(&pool).await;
+        let external = Uuid::new_v4().to_string();
+        let first = crate::purge_late_tests::send_one(
+            &app,
+            item(user, &external, &raw_of("別の題"), "2026-10-01T01:00:00Z"),
+        )
+        .await;
+        assert!(first.accepted, "{:?}", first.error);
+        let row = first.id.unwrap();
+        assert_eq!(mark(&pool, row).await, None);
+        // 同じ外部識別子の新しい版が、印のある記録と同じ内容で届く
+        let update = crate::purge_late_tests::send_one(
+            &app,
+            item(user, &external, &marked_raw, "2026-10-01T02:00:00Z"),
+        )
+        .await;
+        assert!(update.accepted, "{:?}", update.error);
+        assert_eq!(update.id, Some(row), "更新は同じ行に当たる");
+        assert_eq!(
+            mark(&pool, row).await.as_deref(),
+            Some("user"),
+            "更新で印のある仲間に入った行が印なしで残った"
+        );
+        assert_eq!(
+            ledger(&pool, row).await,
+            vec![("withhold".into(), "user".into())]
+        );
+    }
+
+    // R43: 1 件の印を持つ行が更新で印の無い仲間に入ったら、仲間にも付ける（読み出しは畳んだ行を「出さない」と出す）
+    #[tokio::test]
+    async fn st24_settle_update_of_a_marked_row_into_a_fold_marks_the_companions() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        record_source(&pool).await;
+        let plain_raw = raw_of(&Uuid::new_v4().to_string());
+        let plain = put_record(&pool, user, &plain_raw).await;
+        let app = quiet(&pool).await;
+        let external = Uuid::new_v4().to_string();
+        let first = crate::purge_late_tests::send_one(
+            &app,
+            item(user, &external, &raw_of("別の題 2"), "2026-10-01T01:00:00Z"),
+        )
+        .await;
+        let row = first.id.unwrap();
+        withhold::withhold(&pool, row, None).await.unwrap();
+        assert_eq!(mark(&pool, plain).await, None);
+        let update = crate::purge_late_tests::send_one(
+            &app,
+            item(user, &external, &plain_raw, "2026-10-01T02:00:00Z"),
+        )
+        .await;
+        assert_eq!(update.id, Some(row));
+        assert_eq!(mark(&pool, plain).await.as_deref(), Some("user"));
+        assert_eq!(
+            ledger(&pool, plain).await,
+            vec![("withhold".into(), "user".into())]
+        );
+    }
+
+    // R43: 更新で時刻が有効な時間帯へ移った位置は、書き換えた後の行で印を見直す
+    #[tokio::test]
+    async fn st24_settle_update_moving_a_location_into_a_span_marks_it() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        let stay = put_stay(&pool, user, &at("10:00"), &at("11:00")).await;
+        let moved = put_event(&pool, user, "c01-location", t(&at("09:00"))).await;
+        withhold::withhold(&pool, stay, None).await.unwrap();
+        assert_eq!(mark(&pool, moved).await, None);
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query(
+            "INSERT INTO core.event_version
+               (id, event_id, user_id, logical_source, version_no, event_time, content_hash, raw, payload)
+             SELECT gen_random_uuid(), e.id, e.user_id, e.logical_source, 1, e.event_time,
+                    e.content_hash, e.raw, e.payload
+               FROM core.event e WHERE e.id = $1",
+        )
+        .bind(moved)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE core.event SET event_time = $2 WHERE id = $1")
+            .bind(moved)
+            .bind(t(&at("10:30")))
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let (raw, payload): (String, serde_json::Value) =
+            sqlx::query_as("SELECT raw, payload FROM core.event WHERE id = $1")
+                .bind(moved)
+                .fetch_one(&mut *tx)
+                .await
+                .unwrap();
+        let updated: crate::IngestRequest = serde_json::from_value(serde_json::json!({
+            "id": moved,
+            "user_id": user,
+            "logical_source": "c01-location",
+            "external_id": "ext-moved",
+            "device_id": "test",
+            "origin": "collected",
+            "event_time": at("10:30"),
+            "tz_offset_min": 540,
+            "tz_id": "Asia/Tokyo",
+            "schema_version": 1,
+            "raw": raw,
+            "payload": payload,
+        }))
+        .unwrap();
+        withhold::recheck_updated(&mut tx, &updated).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(mark(&pool, moved).await.as_deref(), Some("user:span"));
+    }
+
+    // R44: 1 日の並びの印は、印の API が一緒に扱う行（消した仲間を含む）と同じ集まりから読む
+    #[tokio::test]
+    async fn st24_settle_day_records_read_the_mark_from_the_whole_fold() {
+        let w = World::new().await;
+        let at_ = w.at("10:00");
+        let p = serde_json::json!({"kind": "foreground", "at": at_, "app_name": "Code", "process_name": "x.exe", "title": "題名"});
+        let live = w.put("c02-window", &at_, p.clone(), &p.to_string()).await;
+        // 同じ内容ハッシュの、消した行（1 件の印を持つ）
+        let gone = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO core.event
+               (id, user_id, logical_source, device_id, origin, event_time, tz_offset_min, tz_id,
+                schema_version, content_hash, raw, payload, external_id, withheld_at, withheld_by)
+             SELECT $1, user_id, logical_source, device_id, origin, event_time, tz_offset_min, tz_id,
+                    schema_version, content_hash, raw, payload, $1::text, now(), 'user'
+               FROM core.event WHERE id = $2",
+        )
+        .bind(gone)
+        .bind(live)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE core.event SET deleted_at = now(), deleted_by = 'test' WHERE id = $1")
+            .bind(gone)
+            .execute(&w.pool)
+            .await
+            .unwrap();
+        let far: chrono::DateTime<chrono::Utc> = "2100-01-01T00:00:00Z".parse().unwrap();
+        let rs: Vec<crate::day_records::DayRecord> =
+            crate::day_records::read_day(&w.pool, w.user, w.day, far)
+                .await
+                .unwrap()
+                .into_iter()
+                .filter(crate::day_records::Norm::is_listed)
+                .map(crate::day_records::DayRecord::from)
+                .collect();
+        let shown = rs.iter().find(|r| r.id == live).expect("読み出しに無い");
+        assert!(shown.withheld, "消した仲間の印が読み出しに出ていない");
+        assert_eq!(shown.withheld_by.as_deref(), Some("user"));
+        // API も同じ集まりを扱う: 外すと消した仲間の印も外れ、件数 1
+        assert_eq!(withhold::release(&w.pool, live, None).await.unwrap(), 1);
+        assert_eq!(mark(&w.pool, gone).await, None);
     }
 }

@@ -6386,3 +6386,160 @@ async fn archive_hands_off_a_device_timeline_is_read_without_making_the_folder()
             .await;
     }
 }
+
+// ---------------------------------------------------------------- ST24: 書庫の worker が見回りへ格納の行を渡す（code.md R38）
+
+impl Inbox {
+    /// `source` の唯一の行と同じ内容ハッシュで、外部識別子を持つ別の行を 1 件の印つきで置く
+    /// （画面は同じ内容ハッシュの行を 1 件に畳む。仲間の印を継ぐ前に見回りが落ちた状態と同じ食い違い）。
+    async fn marked_twin_of(&self, source: &str) -> (uuid::Uuid, uuid::Uuid) {
+        let existing: uuid::Uuid = sqlx::query_scalar(
+            "SELECT id FROM core.event WHERE user_id = $1 AND logical_source = $2",
+        )
+        .bind(self.user)
+        .bind(source)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap();
+        let twin = uuid::Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO core.event
+               (id, user_id, logical_source, device_id, origin, event_time, tz_offset_min, tz_id,
+                schema_version, content_hash, raw, payload, external_id, withheld_at, withheld_by)
+             SELECT $1, user_id, logical_source, device_id, origin, event_time, tz_offset_min, tz_id,
+                    schema_version, content_hash, raw, payload, $1::text, now(), 'user'
+               FROM core.event WHERE id = $2",
+        )
+        .bind(twin)
+        .bind(existing)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        (existing, twin)
+    }
+
+    async fn mark_of(&self, id: uuid::Uuid) -> Option<String> {
+        sqlx::query_scalar("SELECT withheld_by FROM core.event WHERE id = $1")
+            .bind(id)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+
+    async fn withhold_ledger(&self, id: uuid::Uuid) -> Vec<(String, String)> {
+        sqlx::query_as(
+            "SELECT action, mark FROM core.withhold_ledger WHERE event_id = $1 ORDER BY seq",
+        )
+        .bind(id)
+        .fetch_all(&self.pool)
+        .await
+        .unwrap()
+    }
+}
+
+/// Scenario: 印のある記録と同じ内容ハッシュの行が後から届くと印を持つ
+///
+/// 書庫の側（走査の読みと、印を置いた後の読み直しの両方の入口）。
+/// 同じ内容ハッシュの仲間に 1 件の印がある行を、書庫の worker が読んだら、格納の結果の行が見回りに渡り、
+/// 印を継いで台帳に「付ける」を 1 行積む（design D38・D20（仮）の書庫の置き場）。worker の 2 つの入口
+/// （`spawn_inspecting` の走査と、形の確認の後の `reread_archive`）が渡す行を空にすると落ちる。
+#[tokio::test]
+async fn archive_flow_st24_worker_passes_stored_rows_to_the_withhold_sweep() {
+    let inbox = Inbox::new("archive-st24-withhold").await;
+    // 1. 走査の入口: 視聴履歴を読み、同じ内容の別の行に印を置いてから、同じ項目を含む別の書庫を読む
+    let body = watch("2026-09-10T03:00:00Z", "ある動画");
+    let other = watch("2026-09-11T03:00:00Z", "別の動画");
+    let mixed = format!(
+        "[{},{}]",
+        body.trim_matches(['[', ']']),
+        other.trim_matches(['[', ']'])
+    );
+    for content in [&body, &mixed] {
+        inbox
+            .confirm(
+                crate::archive::classify::KnownKind::YouTube,
+                content.as_bytes(),
+            )
+            .await;
+    }
+    inbox.put(
+        "takeout-20260913-041200.zip",
+        &[("Takeout/YouTube/watch-history.json", body.as_bytes())],
+    );
+    inbox.spawn(true);
+    inbox
+        .until("1 本目が読まれない", || async {
+            inbox.ledger_rows("read").await == 1
+        })
+        .await;
+    let (existing, _) = inbox.marked_twin_of("c03-youtube-watch").await;
+    assert_eq!(inbox.mark_of(existing).await, None);
+    inbox.put(
+        "takeout-20260914-041200.zip",
+        &[("Takeout/YouTube/watch-history.json", mixed.as_bytes())],
+    );
+    inbox
+        .until(
+            "走査の読みで既存の行が仲間の印を継がない",
+            || async { inbox.mark_of(existing).await.as_deref() == Some("user") },
+        )
+        .await;
+    assert_eq!(
+        inbox.withhold_ledger(existing).await,
+        vec![("withhold".to_string(), "user".to_string())]
+    );
+
+    // 2. 読み直しの入口: 確認済みの形で 1 件を読み、印を置いてから、確認待ちの形の書庫を置いて形を確認する
+    let first = r#"{"header":"Search","title":"見た 0","titleUrl":"https://www.google.com/search?q=0","time":"2026-09-10T03:00:00Z","products":["Search"]}"#;
+    let single = format!("[{first}]");
+    let pending = myactivity_products(&["Search", "Discover"]);
+    assert!(pending.contains(first), "同じ項目のバイト列を持たない");
+    inbox
+        .confirm(
+            crate::archive::classify::KnownKind::MyActivity,
+            single.as_bytes(),
+        )
+        .await;
+    inbox.put(
+        "takeout-20260915-041200.zip",
+        &[(
+            "Takeout/My Activity/Search/MyActivity.json",
+            single.as_bytes(),
+        )],
+    );
+    inbox
+        .until("検索の 1 件が読まれない", || async {
+            inbox.events("c03-myactivity-search").await == 1
+        })
+        .await;
+    let (searched, _) = inbox.marked_twin_of("c03-myactivity-search").await;
+    inbox.put(
+        "takeout-20260916-041200.zip",
+        &[(
+            "Takeout/My Activity/Search/MyActivity.json",
+            pending.as_bytes(),
+        )],
+    );
+    inbox
+        .until("確認待ちが積まれない", || async {
+            inbox.pending_files().await == 1
+        })
+        .await;
+    assert_eq!(inbox.mark_of(searched).await, None, "確認待ちの間に継いだ");
+    inbox
+        .confirm(
+            crate::archive::classify::KnownKind::MyActivity,
+            pending.as_bytes(),
+        )
+        .await;
+    inbox
+        .until(
+            "読み直しで既存の行が仲間の印を継がない",
+            || async { inbox.mark_of(searched).await.as_deref() == Some("user") },
+        )
+        .await;
+    assert_eq!(
+        inbox.withhold_ledger(searched).await,
+        vec![("withhold".to_string(), "user".to_string())]
+    );
+}

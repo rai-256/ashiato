@@ -506,16 +506,29 @@ pub(crate) const SOURCES_SQL: &str =
 /// `fetch` の SQL。論理ソースは具体名の `= ANY` で引く（D3。`LIKE ANY` だと
 /// `event_by_source_time` が使われず、位置の記録も含めて ±40 日を全部走る。
 /// サブクエリで開いても計画時に値が無く、同じく索引に乗らない）。
-pub(crate) const FETCH_SQL: &str = "SELECT DISTINCT ON (e.logical_source, e.content_hash)
+///
+/// 印（`withheld_by`）は、印の API が一緒に付け外しする行（`withhold::fold_group`: 同じ `content_hash` の行と
+/// 2 台の PC から届いた同じ訪問。消した行・読む範囲の外の行も含む）と同じ集まりから読む（ST24 / code.md R44）。
+/// 読んだ範囲の今読める行だけで畳むと、消した仲間だけが印を持つときに印なしと出し、押すと消した行まで変わる。
+/// `min` は空を飛ばし、1 件の印 `user` を滞在の印 `user:span` より先に取る。
+pub(crate) fn fetch_sql() -> &'static str {
+    static SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        format!(
+            "SELECT DISTINCT ON (e.logical_source, e.content_hash)
                 e.id, e.logical_source, e.event_time, e.ingest_time, e.tz_id, e.device_id,
                 e.payload, s.display_name,
-                -- 畳んだ行のどれかに印があれば印あり。`min` は空を飛ばし、1 件の印 `user` を滞在の印 `user:span` より先に取る。
-                -- 印の API は同じ content_hash の行の全部に付け外しする（`withhold::fold_group`。code.md R7）
-                min(e.withheld_by) OVER (PARTITION BY e.logical_source, e.content_hash) AS withheld_by
+                (SELECT min(o.withheld_by) FROM core.event o
+                  WHERE o.id = e.id OR ({same_hash}) OR ({same_visit})) AS withheld_by
            FROM core.event_live e JOIN core.source s USING (logical_source)
           WHERE e.user_id = $1 AND e.logical_source = ANY($2)
             AND e.event_time >= $3 AND e.event_time < $4
-          ORDER BY e.logical_source, e.content_hash, e.ingest_time, e.id";
+          ORDER BY e.logical_source, e.content_hash, e.ingest_time, e.id",
+            same_hash = crate::withhold::folded_by_hash_sql("e", "o"),
+            same_visit = crate::withhold::folded_visit_sql("e", "o"),
+        )
+    });
+    &SQL
+}
 
 /// 内容ハッシュで畳んだ行を日の範囲（±40 日）で読む（D3）。
 /// `core.event_live` を日付で先に絞ってから畳む。感度は読まない（C5）。
@@ -530,7 +543,7 @@ async fn fetch(
         .bind(like_patterns())
         .fetch_all(pool)
         .await?;
-    let rows = sqlx::query(FETCH_SQL)
+    let rows = sqlx::query(fetch_sql())
         .bind(user)
         .bind(sources)
         .bind(from - margin)

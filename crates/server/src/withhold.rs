@@ -413,7 +413,10 @@ fn covering(
 }
 
 /// 時間 `[start, end]` に入る滞在以外の `'user:span'` の印を外して台帳に積む（`cut` はやめた時間帯）。
-/// ほかの有効な時間帯に入る行は外さない。
+/// ほかの有効な時間帯か、印を持つ今読める滞在の時間に入る行は外さない —— 付ける側（`mark_arrivals`・`kept_by_span`）と
+/// 同じ判定（`in_withheld_time_sql(.., true)`。D29（仮））。時間帯だけで見ると、統合で時間帯より広がった印のある滞在の
+/// 時間の位置が外れ、同じ時刻に後から届いた位置や次の作り直しでは印が付く（code.md R41）。
+/// 外す滞在そのものの印を片付けた後に呼ぶ（外れた滞在の時間は残す理由に数えない）。
 ///
 /// 範囲は**今の基準から組み直さない**（code.md R9）: 付けた時の基準のソースが今の基準から外れていても、
 /// 時間帯の印は時間帯に従って外れる。印は `mark_locations` / `mark_arrivals` と同じ「行の時間が時間帯と重なる」で見る。
@@ -435,12 +438,10 @@ async fn free_locations(
         "UPDATE core.event e SET withheld_at = NULL, withheld_by = NULL
           WHERE e.user_id = $1 AND e.logical_source <> '{stay}' AND e.withheld_by = '{MARK_SPAN}'
             AND e.event_time <= $3 AND {row_end} >= $2
-            AND NOT EXISTS (
-              SELECT 1 FROM core.withhold_span s
-               WHERE s.user_id = $1 AND s.released_at IS NULL
-                 AND e.event_time <= s.end_at AND {row_end} >= s.start_at)
+            AND NOT {kept}
           RETURNING e.id, e.logical_source, e.event_time, {row_end}",
         stay = crate::stay::SOURCE,
+        kept = in_withheld_time_sql("e", true),
     ))
     .bind(user)
     .bind(start)
@@ -465,8 +466,12 @@ fn stay_end_sql(alias: &str) -> String {
 /// 滞在の印を外す（D17（仮）・D18（仮））。外す時間は、その滞在の今の時間 `[start, end]`。
 ///
 /// - 時間帯のうち `[start, end]` に入る部分だけをやめ、外に残る部分は新しい時間帯の行にする。やめる時間帯は、
-///   `'user'` の滞在なら自分が付けたもの（`stay_id`）、`'user:span'` の滞在（作り直しで割れた・統合された）なら重なる全部。
+///   `'user'` の滞在なら自分が付けたもの（`stay_id`）、`'user:span'` の滞在（作り直しで割れた・統合された）なら重なるもの
+///   のうち、付けた滞在が今読める滞在として 1 件の印（`'user'`）を持ち続けているもの以外の全部（code.md R40）。
 ///   ほかの滞在が付けた時間帯は、この滞在の時間の分も残す（本人が指していない時間の印は外さない。扉 #15）。
+/// - 外に残る部分は、それに重なる今読める滞在が無くても残す（D39（仮）。厳しい側）。滞在が作り直しで縮んだ後に外すと、
+///   縮んだ外の時間の位置は `'user:span'` のまま残り、1 件では外せない（409 の `stays` が空）。外へ出るものは増えない
+///   （code.md R42。D17（仮）の「残るもの」と同じ型）。
 /// - その時間の位置の印と、吸収された滞在の行（読み出しに出ない）の印は、ほかの有効な時間帯に入らないものを外す。
 ///   残すと、基準が戻ったときに元の滞在が印つきで戻る。
 /// - この滞在がほかの有効な時間帯に重なって残るときは `'user:span'` に移して印を保つ（件数 0）。外れたら 1。
@@ -481,7 +486,12 @@ async fn release_stay(
     let cut: Vec<CutSpan> = sqlx::query_as(
         "UPDATE core.withhold_span SET released_at = now()
           WHERE user_id = $1 AND released_at IS NULL AND start_at <= $3 AND end_at >= $2
-            AND (NOT $4 OR stay_id = $5)
+            AND (($4 AND stay_id = $5)
+              OR (NOT $4 AND NOT EXISTS (
+                    SELECT 1 FROM core.event o
+                     WHERE o.id = withhold_span.stay_id AND o.id <> $5 AND o.user_id = $1
+                       AND o.logical_source = $6 AND o.origin = 'derived'
+                       AND o.deleted_at IS NULL AND o.raw <> '' AND o.withheld_by = $7)))
           RETURNING id, stay_id, start_at, end_at",
     )
     .bind(user)
@@ -489,6 +499,8 @@ async fn release_stay(
     .bind(end)
     .bind(own_mark)
     .bind(id)
+    .bind(crate::stay::SOURCE)
+    .bind(MARK_USER)
     .fetch_all(&mut **tx)
     .await?;
     // DB の時刻はマイクロ秒なので、滞在の外に残る部分は 1 マイクロ秒だけ離す
@@ -509,7 +521,6 @@ async fn release_stay(
             }
         }
     }
-    free_locations(tx, user, &cut, start, end).await?;
     let alive = format!(
         "NOT EXISTS (SELECT 1 FROM core.withhold_span sp
                       WHERE sp.user_id = $1 AND sp.released_at IS NULL
@@ -557,6 +568,8 @@ async fn release_stay(
         ledger_for_span(tx, freed_id, user, &source, RELEASE, mark, span).await?;
         released += u64::from(freed_id == id);
     }
+    // 位置の印は、この滞在（と吸収された滞在）の印を片付けた後に外す（印を持ち続ける滞在の時間は残す。code.md R41）
+    free_locations(tx, user, &cut, start, end).await?;
     if released == 0 && own_mark {
         // ほかの有効な時間帯に重なって残る。1 件の印は外れるが、時間帯の印で保つ
         sqlx::query("UPDATE core.event SET withheld_by = $2 WHERE id = $1")
@@ -625,7 +638,7 @@ async fn kept_by_span(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> sqlx::Res
 }
 
 /// `fold_group` の 1 つ目の畳み方: `{o}` が `{r}` と同じ `content_hash` の別の行（滞在は畳まない）。
-fn folded_by_hash_sql(r: &str, o: &str) -> String {
+pub(crate) fn folded_by_hash_sql(r: &str, o: &str) -> String {
     format!(
         "{o}.user_id = {r}.user_id AND {o}.logical_source = {r}.logical_source AND {o}.id <> {r}.id
          AND {r}.logical_source <> '{stay}' AND {o}.content_hash = {r}.content_hash",
@@ -634,7 +647,7 @@ fn folded_by_hash_sql(r: &str, o: &str) -> String {
 }
 
 /// `fold_group` の 2 つ目の畳み方: `{o}` が `{r}` と同じ訪問（2 台の PC から届いた、時刻と URL が同じ訪問）の別の行。
-fn folded_visit_sql(r: &str, o: &str) -> String {
+pub(crate) fn folded_visit_sql(r: &str, o: &str) -> String {
     format!(
         "{o}.user_id = {r}.user_id AND {o}.logical_source = {r}.logical_source AND {o}.id <> {r}.id
          AND {r}.logical_source = 'c02-browser-history'
@@ -646,7 +659,7 @@ fn folded_visit_sql(r: &str, o: &str) -> String {
 
 /// 画面が 1 件に畳んで出す、同じ記録のほかの行（`(識別子, 印の付き方)`。行ロックを取る）（code.md R7）。
 ///
-/// 畳み方は `day_records` の読み出しと同じ 2 つ: 同じ `content_hash` の行（`FETCH_SQL`・`core.event_folded`）と、
+/// 畳み方は `day_records` の読み出しと同じ 2 つ: 同じ `content_hash` の行（`day_records::fetch_sql`・`core.event_folded`）と、
 /// 2 台の PC から届いた同じ訪問（`fold_visits`。時刻と URL が同じ）。代表の行だけに付け外しすると、
 /// 畳んだほかの行は印なしで残る（画面は印ありと出す）・ほかの行の印を外せない。消した行も含める（戻したときに印を持つ）。
 /// 滞在は畳まない（作り直しが持つ）。
@@ -1065,6 +1078,45 @@ pub(crate) async fn inherit_fold_mark(
         .await?;
     }
     Ok(marked)
+}
+
+/// 取り込み口が、外部識別子の一致で既存の行を書き換えた（`Update::Applied`）ときに、保存と同じまとまりで呼ぶ（code.md R43）。
+/// `updated` は書き換えた後の行（識別子は DB の行）。新しく入った行と同じ判定で印を見直す:
+/// 時刻が有効な時間帯か印を持つ滞在の時間へ移った位置（D20（仮）・D29（仮））、離席の対（D35（仮））、
+/// 内容ハッシュが変わって入った畳む仲間の 1 件の印（D38）。加えて、この行が 1 件の印を持ったまま印の無い仲間に
+/// 入ったら仲間にも付ける（読み出しは畳んだ行を「出さない」と出すので、仲間が印なしで残ると R7 の食い違いになる）。
+/// 印を足すだけで外さない（時間帯の外へ移った行の印は残る。厳しい側）。1 件ずつ保存する取り込み（`Settle::InTx`）だけが呼ぶ
+/// —— 書庫の格納は見回り（`mark_archive_arrivals`）が時間帯の範囲と格納の結果の行で拾う。
+pub(crate) async fn recheck_updated(
+    tx: &mut Transaction<'_, Postgres>,
+    updated: &crate::IngestRequest,
+) -> sqlx::Result<()> {
+    let located = stay_store::is_located_arrival(tx, updated).await?;
+    mark_ingested(tx, updated, located).await?;
+    inherit_idle_pair_mark(tx, updated).await?;
+    inherit_fold_mark(tx, updated).await?;
+    if updated.logical_source == crate::stay::SOURCE {
+        return Ok(());
+    }
+    let own: Option<String> =
+        sqlx::query_scalar("SELECT withheld_by FROM core.event WHERE id = $1")
+            .bind(updated.id)
+            .fetch_one(&mut **tx)
+            .await?;
+    if own.as_deref() == Some(MARK_USER) {
+        for (other, mark) in fold_group(tx, updated.id).await? {
+            put_user_mark(
+                tx,
+                other,
+                updated.user_id,
+                &updated.logical_source,
+                mark.as_deref(),
+                WITHHOLD,
+            )
+            .await?;
+        }
+    }
+    Ok(())
 }
 
 /// 書庫の見回り（`stay_store::mark_archive_arrivals`）が、格納を commit した後に 1 つのまとまりで呼ぶ。

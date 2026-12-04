@@ -2138,6 +2138,19 @@ async fn ingest_request(
             .map_err(|e| internal_at("ingest.fold_withhold", e))?;
     }
 
+    // 外部識別子の一致で既存の行を書き換えた（`Update::Applied`）ときも、書き換えた後の行で印を見直す（ST24 / code.md R43。
+    // design D20（仮））。時刻が時間帯へ移った・内容ハッシュが変わって印のある仲間に入ったのに印なしで残ると、衛星へ出る。
+    // 印を足すだけなので、上の後着の片付け（本文を消す。final review R13 で範囲外）とは別に扱う。書庫の格納は見回りが拾う。
+    if let (Update::Applied, Some(stored), Settle::InTx) = (&outcome, &folded, settle) {
+        let updated = IngestRequest {
+            id: stored.id,
+            ..req.clone()
+        };
+        withhold::recheck_updated(&mut tx, &updated)
+            .await
+            .map_err(|e| internal_at("ingest.update_withhold", e))?;
+    }
+
     // 印のある紐づけ先に書いた気分の記録は、保存と同じまとまりで印を持つ（ST24 / design D30（仮））。応答は変えない。
     if let (Some(f), Some(_)) = (&feeling, &row) {
         withhold::inherit_feeling_mark(&mut tx, req.user_id, req.id, &f.target)

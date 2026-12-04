@@ -634,18 +634,21 @@ Q1〜Q5 の文言とボタンの固定は 1 回目・2 回目の手 4 で見た�
 - 根拠: `withhold.rs:778` の付ける側の仲間（`companions`）を、同じ訪問と離席の対だけに絞った（M2b）。`cargo test -p ashiato-server st24_` は rc=0、94 passed（`20261204-153819-ct.log`）。全体を走らせても、落ちたのは印に触れない走査の回数の試験 1 本だけ（`20261204-155247-ct.log`。木を戻して単独で走らせると通る）。付け外しの両方から同じ内容ハッシュだけの仲間を外した M2 でも、落ちたのは R19 の 409 の 1 本だけで、e2e `st24-withhold` は 34 passed・rc=0。Requirement「畳んで 1 件に見える同じ記録の行は…」の 1 文目（同じ内容ハッシュの行と同じ訪問の行の全部に付け、台帳に記録ごとに積む）と、Scenario「同じ訪問の一方に印を付けると畳んだ仲間の全部が…」の「同じ内容ハッシュのもう一方も印を持ち」が守られていない。印の先の試験（withhold_tests.rs:2493-2516）の c・d は同じ URL（`https://example.com/y`）・同じ時刻なので、内容ハッシュの畳み方を外しても同じ訪問の畳み方で付く（M1 で緑のまま）。この経路が壊れると、画面は畳んだ行を「出さない」と出すのに、もう 1 行が印なしで残る（R7 の事故がそのまま戻る）
 - kind: technical
 - 提案: `st24_settle_withhold_marks_every_folded_row` の同じ内容ハッシュの 2 行を、Task 12 の試験と同じく訪問でない種類（外部識別子で畳むソース・同じ `content_hash`・外部識別子は別）にする。一方に付けるともう一方が `user` を持ち台帳に「付ける」が 1 行あること、もう一方から外すと両方が外れ件数 1 であることを assert する
+- 処置: fixed 12.1 —— `st24_settle_withhold_marks_every_folded_row` の同じ内容ハッシュの 2 行（c・d）を、訪問でない種類（外部識別子で畳むソース `x-st24-record`・同じ `content_hash`・外部識別子と端末は別）に替えた。d が `user` を持ち台帳に「付ける」が 1 行あること、d から外すと c・d の両方が外れ件数 1 であることを assert に足した。付ける側の仲間を同じ訪問と離席の対だけに絞る壊し（M2b と同じ）で、この試験が落ちることを確かめた
 
 ## R38. 書庫の worker が見回りへ格納の行を渡すこと（Q6 の書庫の側）を、どの試験も固定していない。渡す行を空にしても全体が通る
 - 成果物: crates/server/src/archive/worker.rs / crates/server/src/stay_store.rs / crates/server/src/withhold_tests.rs / crates/server/src/archive_flow_tests.rs
 - 根拠: `archive/worker.rs:1840`（`reread_archive`）と `:2684`（`spawn_inspecting`）が `mark_archive_arrivals` に渡す `&stored_rows(&stored_outcomes)` を `&[]` にした（M6）。`stay_store.rs` の `mark_archive_arrivals` の中で `rows` は `inherit_fold_marks` にだけ使われる。`cargo test -p ashiato-server archive` は rc=0（260+1 passed）、`st24_` は rc=0（94 passed）、全体も rc=0（2167+2+53 passed。`20261204-154029-ct.log`）。Q6（本人の答え「継ぐ」。kind: irreversible、loss: exported）の「書庫は格納の後の見回りで継ぐ」を試す試験（`…archive_store_inherits_fold_mark…`・`…same_hash_row_arriving_later…`）は、どちらも `store_one` と `mark_archive_arrivals` を直に呼び、worker を通していない。`archive_flow_tests.rs` には `withheld` を見る行が 1 つも無い。この配線が抜けると、書庫から入った仲間は印なしのまま「読み終えた」になり、ST45 の後に衛星へ出る
 - kind: technical
 - 提案: `archive_flow_tests.rs` に 1 本足す。先に 1 件の印を持つ記録を置き、同じ内容ハッシュ（または同じ訪問）の項目を持つ書庫を worker の読み（`reread_archive` か走査の入口）に通して、戻った後に後着の行が `user` を持ち、台帳に「付ける」が 1 行あることを assert する
+- 処置: fixed 12.1 —— `archive_flow_tests.rs` に `archive_flow_st24_worker_passes_stored_rows_to_the_withhold_sweep` を足した。worker の 2 つの入口を本物の書庫で通す: (1) 走査の入口（`spawn_inspecting`）: 視聴履歴を読み、同じ内容ハッシュ・外部識別子つきの別の行に 1 件の印を置いて（仲間を継ぐ前に見回りが落ちた状態）から、同じ項目を含む別の書庫を読むと、格納の結果の既存の行が `user` を持ち台帳に「付ける」が 1 行。(2) 読み直しの入口（形の確認の後の `reread_archive`）: 確認済みの形で 1 件を読み、印を置いてから、同じ項目のバイト列を含む確認待ちの形の書庫を置き、形を確認すると同じく継ぐ。`worker.rs` の `:1840` だけ・`:2684` だけをそれぞれ `&[]` にすると、この試験はそれぞれの入口の段で落ちる
 
 ## R39. ST24 の e2e が 2021 年の日に気分を書き残すので、DB を作り直さない走らせ方では day-feeling の 1 本が落ちる。9.1・11.2 の緑は DB の作り直しとファイルの並び順に頼っている
 - 成果物: web/e2e/st24-withhold.spec.ts / web/e2e/day-feeling.spec.ts
 - 根拠: 9.1・11.2 の検証コマンドを `HARNESS_VERIFY` なしで走らせると rc=1・1 failed・62 passed（`20261204-151704-e2e.log`）。落ちたのは `day-feeling.spec.ts:128`「最初の記録より前の日は「気分 使い始める前」で…」で、`2026-09-04` が「気分 未記入書く」になった。DB を作り直して同じコマンドを走らせると 63 passed・rc=0（`20261204-152331-e2e.log`）。その直後に作り直さずに `day-feeling.spec.ts` だけを走らせると rc=1・同じ 1 本が落ちる（`20261204-152519-e2e.log`）。DB を作り直して 3 ファイルを走らせた後、DB の `s01-feeling` の最も早い記録は 2021-01-16 だった。`web/e2e` で `feelingItem|s01-feeling` が当たるのは `st24-withhold.spec.ts` だけ（`stayWithFeelings` が `takeEmptyDay` の 2021 年の日に書く）。day-feeling は「最初の記録」が seed の 09-05 である前提に立つ。作り直した DB で通るのは、playwright がファイル名の順に走らせて day-feeling（ログの 1〜10 本目）が st24-withhold より先に走るため。手元の `npm run test:e2e` は `STACK_RESET` なしでは DB を作り直さないので、st24-withhold を走らせた後の DB では day-feeling が落ちる（実測の手順: 作り直して 3 ファイル → 作り直さずに day-feeling だけ → rc=1）
 - kind: technical
 - 提案: st24-withhold の気分の試験を、seed の最初の記録の日（2026-09-05）以後の空いた日に書くか、気分の読み出しを `page.route` で差し替える形にする。どちらもできなければ、day-feeling の前提（最初の記録の日）を試験の中で `/feelings` から読む形にする
+- 処置: fixed 9.1 —— `web/e2e/st24-withhold.spec.ts` の自分の日を `2021-01-01` からでなく `2500-01-01` から取る（seed の最初の気分 2026-09-05 より後。ほかの spec の遠い日 2100・2200（feel-parts）・2300 と被らない）。気分を書いても「最初の記録の日」が前へ動かず、`day-feeling.spec.ts` と `feel-parts.spec.ts` の「使い始める前」の日が変わらない。今日より後の日でも、この spec は気分の状態の文字を見ず、印は記録から出る。DB を作り直して st24 を走らせた後に作り直さずに day-feeling・feel-parts を走らせて緑（直す前は day-feeling の 1 本が落ちた。2200 年にした途中の版では feel-parts の 2 本が落ちたので 2500 年にした）
 
 ## code-verify の結論
 - 結論: 不一致（3 件。R37・R38・R39）。16 項目の検証コマンドは、ハーネスと同じ DB を作り直す条件で今の HEAD でどれも rc=0 で、申告の rc とは一致する。ずれは、Q6 の要の 2 か所を試験が固定していないこと（同じ内容ハッシュの仲間を付ける側でそろえる R37、書庫の worker から見回りへの配線 R38）と、ST24 の e2e が DB に書き残して day-feeling を落とすこと（R39）
@@ -684,33 +687,39 @@ Q1〜Q5 の文言とボタンの固定は 1 回目・2 回目の手 4 で見た�
 - 根拠: Stay B (criteria 1) is marked 'user', which creates span S_B. Stay A (criteria 2) overlaps B, so a rebuild gives A 'user:span' via S_B. The user releases A. The UPDATE cuts S_B over A's time, `free_locations` clears 'user:span' from B's location rows in that time, and B still shows '出さない'. Records the user withheld are now exposed to satellites.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D17 —— 再現した（`st24_settle_releasing_a_span_stay_keeps_another_stays_own_span`: b に 1 件の印・重なる a に `user:span`・a を外すと、直す前は b の時間帯が a の時間の分だけ切られ b の時間の位置の印が外れた）。`release_stay` の `'user:span'` の枝でやめる時間帯から、付けた滞在が今読める滞在として `user` を持ち続けているもの（外す滞在以外）を除いた。a は b の時間帯に重なって印を保つ（件数 0）。D17（仮）に除く条件を書いた。既存の `st24_settle_release_ledger_names_the_covering_span` は a・b を吸収された形（統合の後）にして R12 の台帳の確かめを保った
 
 ## R41. Locations that are still inside a withheld stay's time can lose their mark when a stay is released. `free_locations` only checks active `withhold_span` rows before clearing 'user:span'. `mark_arrivals` and `kept_by_span` also count the time of a stay that still has a mark (`in_withheld_time_sql(.., true)`), so the release rule and the mark rule disagree. Fix: use `in_withheld_time_sql("e", true)` in the NOT EXISTS of `free_locations` (excluding the stay being released).
 - 成果物: crates/server/src/withhold.rs:435
 - 根拠: A merged stay C has 'user:span' and its time is wider than any span. The user releases an overlapping stay. Location rows in C's wider time get their mark cleared, but C is still withheld. A late arrival or the next rebuild marks the same time again. Until then those rows count as releasable (satellite-visible) while sitting inside a withheld stay.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D18 —— 再現した（`st24_settle_release_keeps_locations_inside_a_marked_stays_time`: 印を持つ c の時間に入る位置が、重なる d を外すと印を失い、同じ時刻に後から届いた位置には印が付いた）。`free_locations` の残す判定を `in_withheld_time_sql("e", true)`（付ける側と同じ）にし、外す滞在と吸収された滞在の印を片付けた後に呼ぶ順にした（外れた滞在の時間は残す理由に数えない）。D18（仮）を書き直した。既存の `st24_stay_release_keeps_locations_inside_another_active_span` は新しい判定に合わせ、first が重なりで印を保つ間はその時間の位置も保ち、second・first を順に外すと外れることまでを assert にした
 
 ## R42. Records can end up with a mark nobody can remove. `release_stay` re-inserts the parts of a cut span that fall outside the stay's current time as new active spans, still carrying the old `stay_id`. If the stay has shrunk since it was marked, no live stay covers those leftover spans. Records inside them return 409 from `release`, and `stays_holding` gives an empty `stays` list, so the UI has no stay to point the user at. Fix: drop leftover pieces that no live stay overlaps, or make `stays_holding` and the 409 path offer a way to release spans that have no stay.
 - 成果物: crates/server/src/withhold.rs:496
 - 根拠: Stay X (10:00-12:00) is marked 'user', so span 10:00-12:00 exists. A rebuild shrinks X to 10:00-11:00 with the same id. The user releases X, which re-inserts span 11:00:00.000001-12:00. Locations at 11:30 stay 'user:span'. Releasing one of them gives 409 `{stays: []}` every time.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D39 仮 —— 再現した（`st24_settle_release_of_a_shrunk_stay_keeps_the_part_outside_strictly`: 10:00〜12:00 で付けた滞在が同じ識別子で 10:00〜11:00 に縮んだ後に外すと、11:30 の位置は `user:span` のまま、1 件で外すと 409・`stays` が空）。外す側（外に残る部分も外す）は、外す確認の文が示す今の滞在の時間を越えて衛星へ出る。残す側は外へ出るものが増えず、印・台帳・時間帯が残るので後から外す口を足せる（D17（仮）の「残るもの」と同じ型）。失わない側の残すを仮で選び、design に D39（仮）、台帳に `provisional.py add … --id D39 --source review/code.md#R42`。`withhold.rs` の `release_stay` の説明に残す規則を書き、試験は残す振る舞いを固定した
 
 ## R43. An updated record does not get marks re-checked. The withhold hooks (`mark_ingested`, `inherit_fold_mark`, `inherit_idle_pair_mark`) only run when `row.is_some()`, which means a new insert. An update by external id (`Update::Applied`) rewrites `event_time` and `content_hash` but never re-evaluates the mark. Fix: after an applied update, run `mark_arrivals` (only=id) and the fold-mark inheritance for the updated row too, or say explicitly that updates are out of scope.
 - 成果物: crates/server/src/lib.rs:2117
 - 根拠: An external-id record updated to a time inside an active withhold span stays unmarked, so it is exposed. An update that moves `content_hash` into a group whose rows have a 'user' mark shows up as withheld in `/day/records` (window `min`). The row itself has no mark, so anything that reads per row (export, satellites) treats it as releasable.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D20 —— 再現した（直す前は、外部識別子の更新で内容ハッシュが印のある仲間に入った行が印なしで残った）。`withhold::recheck_updated` を足し、取り込み口（`lib.rs`）が `Update::Applied`・`Settle::InTx` のとき、書き換えた後の行で同じまとまりのうちに呼ぶ: 時間帯・印のある滞在の時間への移動（`mark_ingested`）・離席の対・仲間の 1 件の印の継承、加えて 1 件の印を持つ行が印の無い仲間に入ったら仲間にも付ける。試験 `st24_settle_update_into_a_marked_fold_inherits_the_mark`・`st24_settle_update_of_a_marked_row_into_a_fold_marks_the_companions`（取り込み API を通す）・`st24_settle_update_moving_a_location_into_a_span_marks_it`（時刻の移動）。D20（仮）の「残るもの」（R35）を直した形に書き換えた（見直しは足すだけで外さない）
 
 ## R44. `/day/records` can show a mark state that disagrees with what the API acts on. The window `min(withheld_by) OVER (PARTITION BY logical_source, content_hash)` only sees rows that are in `event_live` and inside the requested time range. `withhold::fold_group` also includes deleted rows and rows of the same hash at any time. Fix: compute the shown mark with the same set of rows as `fold_group` (for example a subquery over `core.event` by hash), or limit `fold_group` to the rows the reader can see.
 - 成果物: crates/server/src/day_records.rs:514
 - 根拠: Two rows share a content_hash and one is deleted with 'user'. The screen shows the live row as unmarked. Withholding it then also re-marks the deleted row, and releasing it releases both. Visits in `fold_visits` are merged only within the fetched range, so the shown marks can differ from what the API changed.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D16 —— 再現した（`st24_settle_day_records_read_the_mark_from_the_whole_fold`: 同じ内容ハッシュの消した行だけが `user` を持つと、1 日の並びは今読める行を印なしと出し、外すと消した行の印も外れた）。`day_records` の読み出しの SQL を `fetch_sql()` にし、印を `withhold::fold_group` と同じ 2 つの畳み方（`folded_by_hash_sql`・`folded_visit_sql` を共有）で `core.event` の全部（消した行・範囲の外を含む）から読む相関の副問い合わせにした。D16（仮）に書いた。`st25_read_sql_uses_source_time_index`（論理ソースが索引条件に乗る）は緑のまま
 
 ## R45. Withholding a stay that already has a span mark returns 0. `put_user_mark` returns false when it raises 'user:span' to 'user', so `withhold` answers `{withheld: 0}` even though the stay now has its own mark and a new span. Fix: count the raise to 'user' as 1, or document that 0 means "already withheld" and make sure callers do not read 0 as a failure.
 - 成果物: crates/server/src/withhold.rs:771
 - 根拠: The user presses 出さない on a stay shown as 'user:span' (merged by a rebuild). The API returns `withheld: 0` while it creates a new span and changes the row to 'user'. Anything that checks `withheld > 0` treats the request as having done nothing.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: rejected: 件数 0 は design D21（仮）の決定どおり（「`withheld_by` が `'user:span'` なら `'user'` に移し…台帳に行を積む（件数 0）」）。D16 の API の件数も「指定した 1 件だけを数える」で、新しく印が付いた行を数える。試験 `st24_span_releasing_a_user_mark_in_the_widened_part_keeps_the_stay_mark`（`withhold_tests.rs`）がこの 0 を固定している。応答を読む画面は付ける側で件数を読まない: `RecordMarks.tsx` の `apply` は付ける（`to`）なら件数を見ずに印を立て、`MarkControl.tsx` の `onChange(now, count)` を受ける `DayView.tsx` の `onStayWithheld` は `now || count > 0` で付けたときは件数を見ない。件数 0 を失敗と読む呼び手は無い
