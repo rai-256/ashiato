@@ -31,7 +31,7 @@ mode は通常の `spec`（観点 6 は対象外）。
   - 消した時間の Requirement（spec:168-178）も位置を承認していない衛星の Requirement（spec:95-106）も、この 2 つの形を扱う Scenario を持たない
 - kind: conflict
 - 提案: 消した時間の Requirement に、「書き出しが緯度経度を持つとみなすソース（一覧に無いソースを含む）の記録は、消した時間なら名前と文字列の規則で見つからない座標も渡さない」の形を足す。方法は、解析した値を空にするか、数の組にも形を当てるかの 2 つで、どちらを採るかで渡る中身が変わるので design の D 番号（仮）で決める。数の組の材料の Scenario を 1 本置く。
-- 処置: fixed D24 仮 —— design D24（仮）を足した: 消した滞在の時間では、書き出しの `NO_COORD_SOURCES` に無い論理ソース（一覧に無い新しいものを含む）の `payload` を `{}` にし、ある論理ソースは名前と文字列の欄を除く。data-sensitivity の Requirement を 2 つの場合に書き直し、数値の配列 `position` を持つ材料の Scenario（`登録簿のどの論理ソースからも、消した滞在の時間の座標は渡らない`）を置いた。位置を承認していない衛星の側の見落とし（数値の配列・`start_lat`）は Risks に書いた
+- 処置: fixed D24 仮 —— design D24（仮）を足した: 消した滞在の時間では、書き出しの `NO_COORD_SOURCES` に無い論理ソース（一覧に無い新しいものを含む）の `payload` を `{}` にし、ある論理ソースは名前と文字列の欄を除く。data-sensitivity の Requirement を 2 つの場合に書き直し、数値の配列 `position` を持つ材料の Scenario（`登録簿のどの論理ソースからも、消した滞在の時間の座標は渡らない`）を置いた。数値だけの配列にも座標の形を当てる（D14（仮）・data-sensitivity の欄の除去の Requirement）ので、`NO_COORD_SOURCES` の論理ソースでも配列の座標は渡らない。残る見落とし（規則に無い名前の数値 `start_lat` など。位置を承認していない衛星と、消した時間の `NO_COORD_SOURCES` の論理ソース）は Risks に書いた
 
 ## R3. 消した時間の規則について deep.md が約束した「登録簿の全論理ソースを分類し尽くす試験」と、幅の読み方ごとの Scenario が無い
 - 成果物: openspec/changes/st45-satellite-read-gate/specs/data-sensitivity/spec.md
@@ -140,7 +140,7 @@ mode は通常の `spec`（観点 6 は対象外）。
 - 根拠: AGENTS.md「`cargo test <名前>` 型は `-- --list` で 1 本以上あることも確かめる（0 本でも rc=0）」。tasks.md:58（`satellite_`）・:66（`st24_`）・:82 と :95（`export_`）・:89（`access_`）・:103（`st42_`・`st38_declare_`）は下限を見ない。`st24_` はこの木では 0 本（`grep -rhoE "fn st24_" crates/server/src` は 0）で、ST24 の実装（`c78e62d` では 104 本）を取り込み損ねても緑になる。「壊してはいけないもの」の ST24 の印（ST45.md）を守る検証がこれだけである
 - kind: technical
 - 提案: 各回帰の検証にも `-- --list | grep -c ": test$"` の下限を付ける（`st24_` は取り込んだ実装の本数、`st38_declare_` も同じ）。
-- 処置: fixed 12.1 —— Task 3・4・6・7・8・9 の回帰の検証に `-- --list` の下限を付けた（`satellite_` ≥40・`st24_` ≥104・`export_` ≥136・`access_` ≥10・`st42_` ≥36・`st38_declare_` ≥10。数は gate 済みの SHA と main で数えた本数）
+- 処置: fixed 3.1 —— Task 3・4・6・7・8・9（3.1・4.1・6.1・7.1・8.1・9.1）の回帰の検証に `-- --list` の下限を付けた（`satellite_` ≥40・`st24_` ≥104・`export_` ≥136・`access_` ≥10・`st42_` ≥36・`st38_declare_` ≥10。数は gate 済みの SHA と main で数えた本数）
 
 ## R17. Task 10 が、前の節の頭の文を確かめる録画の台本と、もう 1 つの古い文を拾わない
 - 成果物: openspec/changes/st45-satellite-read-gate/tasks.md
@@ -179,7 +179,7 @@ mode は通常の `spec`（観点 6 は対象外）。
 - 根拠: satellite-platform spec:105「この形が衛星向けの契約の最初の記録の形になり、欄の名前・型・終わりの時刻が無いときの表し方は版 1 の中で変えない」（defaults C9「この形が衛星向けの契約の最初の記録の形（FR-103 の記録の封筒）になり」）。docs/stories/INDEX.md:153「封筒は衛星が書く口を作る ST39 が衛星向けの契約の同じ版に追加として載せる」。INDEX:573-580 の「satisfies に無い条項を ST45 が満たす」の表は FR-50・FR-88 だけで、FR-103 が無い。申し送り（docs/handoff/ST39.md:80）はある
 - kind: technical
 - 提案: INDEX:573 の表に FR-103（記録の封筒の読む側の形を ST45 が先に凍らせる）の行を足すか、INDEX:153 の注記に ST45 の分を書く。
-- 処置: fixed D6 —— `docs/stories/INDEX.md` の ★ 2026-11-27 ST42 の注記の後に ★ 2026-12-05 ST45 の注記（FR-103 の読む側の記録の形を ST45 が版 1 の `1.2` に先に凍らせる。書く側は ST39）を足した
+- 処置: fixed proposal.md —— `docs/stories/INDEX.md` の ★ 2026-11-27 ST42 の注記の後に ★ 2026-12-05 ST45 の注記（FR-103 の読む側の記録の形を ST45 が版 1 の `1.2` に先に凍らせる。書く側は ST39）を足した
 
 ## R22. 新しく書いた spec と design の文が、一般的な技術用語を日常語に言い換えている
 - 成果物: openspec/changes/st45-satellite-read-gate/specs/data-sensitivity/spec.md・specs/satellite-platform/spec.md・design.md
@@ -217,4 +217,4 @@ mode は通常の `spec`（観点 6 は対象外）。
 - st38-satellite-kind-approvals / 衛星は自分が誰かと、サーバが受ける版を確かめられる: 前提（ST38 が 1.1 にした確かめる口の応答の版の値を、1.2 に書き換えている）
 - st38-satellite-kind-approvals / 壊す変更は新しい大きい版として出し、前の版は 6 か月以上と本人への知らせの後でしか外さない: 前提（ST38 が 1.1 にした今の木の版の一覧の値を、1.2 に書き換えている）
 - st38-satellite-kind-approvals / サーバに無い版や外した版を呼ばれたら版の一覧つきで断り、外す日の決まった版は見出しで予告する: 前提（ST38 が 1.1 にした無い版の応答の版の一覧を、1.2 に書き換えている）
-- 処置: fixed D23 —— data-sensitivity の全文・satellite-platform の ADDED と ★ ST45 の注記と ST45 が足した SHALL・design・tasks・proposal を、エンドポイント・リクエスト・エラーレスポンス・トランザクション・カーソル・URL パス・メジャーバージョン・テストの語に揃えた。`scripts/wording.py` の残りは、正典と ST38・ST42 の Requirement の名前と文の引用・既存のコードの注記の引用だけ
+- 処置: fixed specs/data-sensitivity/spec.md —— data-sensitivity の全文・satellite-platform の ADDED と ★ ST45 の注記と ST45 が足した SHALL・design・tasks・proposal を、エンドポイント・リクエスト・エラーレスポンス・トランザクション・カーソル・URL パス・メジャーバージョン・テストの語に揃えた。`scripts/wording.py` の残りは、正典と ST38・ST42 の Requirement の名前と文の引用・既存のコードの注記の引用だけ
