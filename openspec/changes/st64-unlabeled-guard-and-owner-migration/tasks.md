@@ -58,10 +58,10 @@
 
 - [ ] 4.1 インストーラと PC の収集アプリの `build.rs` が、組み立てた commit の `tools/release/label-keys/*.pub` の全部を信じる鍵として組み込む（無ければ空。組み立ては落とさない）。試験の組み立てだけが、実行のときに試験用の環境変数 `ASHIATO_SETUP_TEST_LABEL_PUBKEY`・`ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY` の公開鍵を 1 つ足す（D4（仮））。
   `tools/release/build.sh`・`package.sh` の `windows --test-build` を、サーバに加えて PC の収集アプリも試験の組み立てで組み、`label-key.sh test` の使い捨ての鍵で 2 つの zip の実行ファイルへの署名ファイル（番号は組み立ての版番号）を置き場に置き、公開鍵 `label-test-key.pub` は置き場の外（`<置き場>.label-test-key.pub`）に書き、秘密の鍵を消す形にする。`tools/release/check-artifacts.sh` の試験用の名前の一覧に 2 つの名前を足す。
-  新しいスクリプト `tools/release/label-embed-check.sh`（使い捨ての作業木に使い捨ての公開鍵を `label-keys/` に置き、`ASHIATO_RELEASE=1` でインストーラか PC の収集アプリを組み、その鍵の署名ファイルと別の鍵の署名ファイルを確かめさせる。Linux で組んで走らせられないものは Windows の CI の `package-windows` の段で走らせる）。
+  新しいスクリプト `tools/release/label-embed-check.sh`（使い捨ての作業木に使い捨ての公開鍵を `label-keys/` に置き、`ASHIATO_RELEASE=1` で PC の収集アプリを組み、正式版の置き場から、その鍵の署名ファイルと別の鍵の署名ファイルで起こして、通る／止まるを見る。配る組み立ての守りは Windows でしか起きないので、実地は CI の Windows の `package-windows` の job の段で走らせ、`--self-test` は偽の組み立てで段の順と判定の論理だけを見る）。
   試験: `package.sh --self-test` に `echo "== Scenario: 試験の組み立ての zip は、使い捨ての試験の鍵の署名ファイルを持ち、秘密の鍵を残さない"`・`check-artifacts.sh --self-test` に `echo "== Scenario: 配る形の実行ファイルは、試験の鍵の環境変数の名前を持たない"`・`build.sh --self-test` に `echo "== Scenario: 公開鍵の無い commit の配る組み立ても組める"`・`label-embed-check.sh` に `echo "== Scenario: 配る組み立ては、リポジトリに置いた公開鍵の署名ファイルを通し、ほかの鍵の署名ファイルを通さない"`。
   インストーラの試験（`#[cfg(test)]`、名前は `st64_keys_`）: 公開鍵の無い組み立ての信じる鍵が空で、どの署名ファイルも通らない
-  検証: `tools/release/package.sh --self-test` rc=0 / `tools/release/check-artifacts.sh --self-test` rc=0 / `bash -c 'tools/release/build.sh --self-test'` rc=0 / `scripts/quiet-run embed -- tools/release/label-embed-check.sh` rc=0 / `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-setup st64_keys_ && test "$(cargo test -p ashiato-setup st64_keys_ -- --list 2>/dev/null | grep -c ": test$")" -ge 1'` rc=0
+  検証: `tools/release/package.sh --self-test` rc=0 / `tools/release/check-artifacts.sh --self-test` rc=0 / `bash -c 'tools/release/build.sh --self-test'` rc=0 / `tools/release/label-embed-check.sh --self-test` rc=0 / `bash -c 'grep -q "label-embed-check.sh" .github/workflows/ci.yml'` rc=0 / `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-setup st64_keys_ && test "$(cargo test -p ashiato-setup st64_keys_ -- --list 2>/dev/null | grep -c ": test$")" -ge 1'` rc=0 / 終了の条件: PR の CI の `package-windows` が緑（`label-embed-check.sh` の実地。下流の手元では走らない）
 
 ## Task 5: ラベルの無い組み立てを入れる・起こす今の道具を、試験の鍵で通す
 
@@ -74,13 +74,13 @@
 
 - [ ] 6.1 `crates/installer` のサブコマンド install の最初（中断した更新の再開・ポートの確かめ・何かを書くより前）に守りを置く（D5）: 正式版の系統の組み立てで、正式版の系統の部品（設定 2 つ・`PG_VERSION`・サーバの実行ファイル・呼んだ人のプロファイルの下の `AppData\Local\ashiato\collector`）のどれかがあれば、署名ファイルを同じフォルダ → ダウンロードのフォルダの順に探し、Task 1 の関数で `ashiato-setup.exe`・`ashiato-server.exe`・`ashiato-updater.exe` を確かめる（網に繋がない）。
   通らなければ何も書かずに 0 でない終了コードで、版と「ラベルを一度も付けていない組み立ては、正式版の上に入れません」と理由（無い / 合わない。無いときは署名ファイルの名前）をコンソールに表示する。通ってインストールか更新を終えたら、署名ファイルをプログラムの置き場に置く（uninstall はプログラムの置き場ごと消す）。サブコマンド rollback・uninstall・repair・password・update-check には掛けない。
-  判定（入っているか・どこを探すか・どのサブコマンドに掛けるか）は純粋な関数にする。試験（`#[cfg(test)]`、名前は `st64_guard_`）: 入っているかの 4 つの印それぞれと、何も無いとき・開発版・6 つのサブコマンドの表・探す順。`// Scenario: 修復・パスワード・更新の確認のサブコマンドは、署名ファイルを確かめない`
-  検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-setup st64_guard_ && test "$(cargo test -p ashiato-setup st64_guard_ -- --list 2>/dev/null | grep -c ": test$")" -ge 12'` rc=0 / `cargo clippy -p ashiato-setup --all-targets --target x86_64-pc-windows-gnu -- -D warnings` rc=0 / `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-setup'` rc=0（既存の試験が通る）
+  判定（入っているか・どこを探すか・どのサブコマンドに掛けるか）は純粋な関数にする。試験（`#[cfg(test)]`、名前は `st64_guard_`）: 入っているかの印を 1 本ずつ（`server.json`・`owner.json`・`PG_VERSION`・サーバの実行ファイル・PC の収集アプリの置き場の 5 本）・何も無いとき 1 本・開発版 1 本・6 つのサブコマンドを 1 本ずつ（6 本）・探す順 1 本の 14 本。`// Scenario: 修復・パスワード・更新の確認のサブコマンドは、署名ファイルを確かめない`
+  検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-setup st64_guard_ && test "$(cargo test -p ashiato-setup st64_guard_ -- --list 2>/dev/null | grep -c ": test$")" -ge 14'` rc=0 / `cargo clippy -p ashiato-setup --all-targets --target x86_64-pc-windows-gnu -- -D warnings` rc=0 / `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-setup'` rc=0（既存の試験が通る）
 - [ ] 6.2 新しいスクリプト `tools/release/label-guard-install.sh`（Windows の CI の `install-windows` が走らせる。`--self-test` は偽の `ashiato-setup.exe` で段の順と確かめの論理を見る。`--list` は印の一覧）。試験の zip 2 つ（版の違う `package-windows-test-old`・`-new`。試験の鍵の署名ファイルつき）・開発版の試験の zip・配る形の zip で:
   `echo "== Scenario: 正式版のサーバが入った PC に、署名ファイルの無い組み立てを入れようとすると、何も書かずに止まる"`（サービスの状態・プログラムの置き場・状態の置き場の前後の一覧を比べる）・`署名ファイルが通る組み立ては、正式版のサーバの上に更新として入り、署名ファイルを置く`・`署名ファイルの確かめは、網に繋がずに通る`（`update-check-install.sh --block-outbound` と同じ外への通信の塞ぎの下で走らせ、塞いだ通信の記録を見る）・`署名ファイルがダウンロードのフォルダにあっても通る`・`実行ファイルを 1 つ替えた組み立ては、署名ファイルがあっても止まる`・
   `別の番号の署名ファイルでは止まる`・`信じない鍵の署名ファイルでは止まる`・`何も入っていない PC には、署名ファイルの無い組み立ても入る`・`消した後に状態が残っている PC は、入っているとみなす`・`PC の収集アプリの置き場だけがある PC も、入っているとみなす`・`中断した更新が残っていても、再開より前に止まる`（`ASHIATO_SETUP_TEST_STOP_AT` で止めた印を使う）・`開発版の組み立ては、署名ファイルを確かめない`（`package-windows-test-dev-*`）・`戻しは、署名ファイルが無くても止めない`・`削除は、署名ファイルが無くても止めない`・`どの起動の引数を付けても、署名ファイルの無い組み立ては止まる`（インストーラの側。受け付ける起動の引数を 1 つずつ付ける）。
   `ci.yml` の `install-windows` に段を足し、`--list` の全部が実地の出力に印を持つことを見る（ST55 と同じ形）
-  検証: `tools/release/label-guard-install.sh --self-test` rc=0 / `bash -c 'grep -q "label-guard-install.sh --self-test" .github/workflows/ci.yml && grep -q "label-guard-install.sh --list" .github/workflows/ci.yml && test "$(tools/release/label-guard-install.sh --list | wc -l)" -ge 16'` rc=0 / 終了の条件: PR の CI の `install-windows` が緑（下流の手元では走らない）
+  検証: `tools/release/label-guard-install.sh --self-test` rc=0 / `bash -c 'grep -q "label-guard-install.sh --self-test" .github/workflows/ci.yml && grep -q "label-guard-install.sh --list" .github/workflows/ci.yml && test "$(tools/release/label-guard-install.sh --list | wc -l)" -ge 15'` rc=0 / 終了の条件: PR の CI の `install-windows` が緑（下流の手元では走らない）
 
 ## Task 7: PC の収集アプリの起動の守り
 
@@ -90,7 +90,7 @@
   検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-collector-windows st64_guard_ && test "$(cargo test -p ashiato-collector-windows st64_guard_ -- --list 2>/dev/null | grep -c ": test$")" -ge 8'` rc=0 / `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-collector-windows'` rc=0（既存の試験が通る）/ `cargo clippy -p ashiato-collector-windows --all-targets --target x86_64-pc-windows-gnu -- -D warnings` rc=0
 - [ ] 7.2 Windows の実行時の試験（`crates/collector-windows/tests/runtime_windows.rs`）: 既存の試験が、試験の中で作った鍵の署名ファイルと試験用の環境変数で起きるように直し、st64 の関数を足す（通知の仕組みを呼んだこと・自動起動のスクリプトの有無は Windows でだけ観測できる）: `// Scenario: 何も入っていない PC で初めて起こしても、署名ファイルが無ければ収集を始めない`・`// Scenario: 署名ファイルが無ければ、入れ替えを始めない`・`// Scenario: 署名ファイルが無ければ、自動起動のスクリプトを書かない`・`// Scenario: どの起動の引数を付けても、署名ファイルの無い組み立ては止まる`（PC の収集アプリの側）。
   CI の `collector-windows-runtime` の本数の下限（`ci.yml` の `-lt 19`）を 23 に上げ、文の「19 本のはず」も直す
-  検証: `cargo clippy -p ashiato-collector-windows --tests --target x86_64-pc-windows-gnu -- -D warnings` rc=0 / `bash -c 'test "$(grep -c "// Scenario: " crates/collector-windows/tests/runtime_windows.rs)" -ge 4 && grep -q "fn st64_" crates/collector-windows/tests/runtime_windows.rs && grep -q "\-lt 23" .github/workflows/ci.yml'` rc=0 / 終了の条件: PR の CI の `collector-windows-runtime` が緑（下流の手元では走らない）
+  検証: `cargo clippy -p ashiato-collector-windows --tests --target x86_64-pc-windows-gnu -- -D warnings` rc=0 / `bash -c 'test "$(grep -c "fn st64_" crates/collector-windows/tests/runtime_windows.rs)" -ge 4 && grep -q "\-lt 23" .github/workflows/ci.yml'` rc=0 / 終了の条件: PR の CI の `collector-windows-runtime` が緑（下流の手元では走らない）
 
 ## Task 8: PC の収集アプリの入れ替えが署名ファイルを運ぶ
 
@@ -135,6 +135,7 @@
 - [ ] 13.1 新しい段のスクリプト `tools/android-st64-reinstall.sh`（D14。ST58 の `android-st58-replace.sh` と同じ形。`--self-test` は印の行の欠けた出力で落ちる）: debug の鍵の試験の組み立ての APK と、試験用の正式な鍵（使い捨て）で署名した同じ版番号より大きい APK を組む → 前者を入れて手元のサーバ（CI のエミュレータの job が既に使う `127.0.0.1:18787` の受け手と、同じ job の DB）に設定し、位置（`adb emu geo fix`）・写真・アプリの利用を積んで送る → 手元のサーバで `ashiato-server last-received` を走らせ `追いついた` を見る →
   `echo "== Scenario: 鍵の違う版は、上書きでは入らない"`（`adb install -r` が拒否され、前の版の `versionCode` のまま）→ `adb uninstall` → 後者を入れて設定し直す → `echo "== Scenario: 携帯は追いついたことを確かめてから入れ直すと、記録が届き続ける"`（入れ直した後の位置の記録が別の端末の識別子で届く）。
   写真とアプリの利用が読み直されて重ならないこと（同じ内容の記録の件数が増えない）と、位置を取る間隔と送る間隔（止まっている間も含む）を見て、`premises.md` の P11・P12・P16・P23 に結果を書き、確かさを 4 に上げる（P16 か P23 が外れたら D10 の判定を上流へ返す）。
+  位置を取る間隔が 1 分・送る間隔が 5 分から外れたら（止まっている間に位置が作られない・送りが 10 分を越えて遅れる）、スクリプトは理由を出して rc≠0 で落ちる（D10 の前提 P23 が崩れた印で、上流へ返す）。
   CI のエミュレータの job（`ci.yml` の `../tools/android-st58-replace.sh` の後）に `../tools/android-st64-reinstall.sh` の段を足す
   検証: `scripts/quiet-run emu -- tools/android-st64-reinstall.sh` rc=0（スクリプトの中で段ごとの印を照らし、1 つでも欠ければ落ちる） / `tools/android-st64-reinstall.sh --self-test` rc=0 / `bash -c 'grep -q "android-st64-reinstall.sh" .github/workflows/ci.yml'` rc=0
 
