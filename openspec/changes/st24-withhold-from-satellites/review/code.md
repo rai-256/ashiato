@@ -892,15 +892,18 @@ reviewer が HEAD でサーバの試験の全体を走らせた。lib は 2176 p
     4. その別のトランザクションで `lock_user` を取る。
     5. 両方とも成功することを見る。
   - 待ちは sleep で済ませず、`pg_locks` で確かめる（R52）。
+- 処置: fixed D20 —— 再現した（新しい試験 `st24_settle_update_writes_coverage_before_the_withhold_lock`: 最初の行を取り込み、別のトランザクションでその日の `core.coverage` の行を持たせたまま同じ外部識別子の更新を送り、更新がその錠を待つのを `pg_blocking_pids` で確かめてから印の錠を取る。直す前の `lib.rs` では更新の取り込みが 500 になって落ちた）。取り込み口（`lib.rs` の `ingest_request`）で、稼働記録（`core.coverage` の upsert と `touch_started_on`）を `folded` を求めた直後・更新の判定より前に移した。件数は `row.is_some()` だけで決まるので値は変わらない。錠の順「稼働記録の行 → 滞在の錠 → 印の錠 → 記録の行ロック」を `lib.rs` の稼働記録の注記と D20（仮）に正本として書いた。`lib.rs` の更新の錠（R46）は残した。試験は直した後に緑
 
 ## R52. R46 の錠の順の試験は、遅い環境では何も確かめずに通りうる
 - 成果物: crates/server/src/withhold_tests.rs:3796
 - 根拠: `st24_settle_update_takes_the_withhold_lock_before_the_row_lock` は、500ms の sleep で「更新が印の錠を待っている状態」になるのを待つ。その間に更新が錠まで進んでいないと、`!is_finished()` の確かめも `FOR UPDATE NOWAIT` の確かめも素通りになり、試験は通ってしまう。誤って落ちることはない。ただし、壊れていても緑になりうる。R51 の回帰試験を同じ形で書くと、同じ穴を持つ。
 - kind: technical
 - 提案: `pg_locks` で、更新の接続が advisory lock を待っている（`granted = false`）ことを確かめるまで待つ。上限の時間を置き、超えたら落とす。それから NOWAIT を打つ。R51 の試験も同じ形にする。
+- 処置: fixed D20 —— sleep を外し、`withhold_tests.rs` の `mod resettle` に `wait_blocked_by`（別のプールで `pg_stat_activity` と `pg_blocking_pids` を引き、holder の錠を待つ接続が現れるまで待つ。30 秒で落とす）を足して、R46 の試験と R51 の試験の両方をこの形にした。R46 の試験は、`lib.rs` の更新の錠を外すと `FOR UPDATE NOWAIT` が 55P03 で落ちることを確かめた（確かめた後に戻した）
 
 ## R53. `withhold.rs:1125` の「D38・Q6の書庫の置き場」で、空白が抜けている
 - 成果物: crates/server/src/withhold.rs:1125
 - 根拠: R48 の置き換えで「D38（仮）の」が「D38・Q6の」になり、続く語との間の区切りが無くなった。re-review 6 も同じことを書いている。
 - kind: technical
 - 提案: 「D38・Q6 の書庫の置き場」にする。
+- 処置: fixed D38 —— `withhold.rs` の `inherit_fold_marks` の説明を「D38・Q6 の書庫の置き場」にした

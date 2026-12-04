@@ -3745,6 +3745,39 @@ mod resettle {
         })
     }
 
+    async fn backend_pid(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> i32 {
+        sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut **tx)
+            .await
+            .unwrap()
+    }
+
+    /// 別の接続が `holder` の持つ錠（行ロック・advisory lock のどちらでも）を待つまで待つ。上限を超えたら落とす（code.md R52）。
+    /// sleep の長さに頼ると、遅い環境では相手が錠まで進む前に確かめが走り、何も確かめずに通る。
+    /// 見張りは別のプールで繋ぐ（試験のプールは holder と取り込みで埋まっている）。
+    async fn wait_blocked_by(holder: i32) {
+        let pool = testdb::pool().await;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            let blocked: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                                 WHERE $1 = ANY (pg_blocking_pids(pid)))",
+            )
+            .bind(holder)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            if blocked {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "30 秒待っても holder（pid {holder}）の錠を待つ接続が現れない"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+
     async fn quiet(pool: &PgPool) -> crate::App {
         crate::App {
             pool: pool.clone(),
@@ -3813,6 +3846,7 @@ mod resettle {
         let row = first.id.unwrap();
         // 印の付け外しの側: 印の錠を持つ
         let mut holder = pool.begin().await.unwrap();
+        let holder_pid = backend_pid(&mut holder).await;
         withhold::lock_user(&mut holder, user).await.unwrap();
         let update = tokio::spawn({
             let app = app.clone();
@@ -3824,7 +3858,9 @@ mod resettle {
             );
             async move { crate::purge_late_tests::send_one(&app, next).await }
         });
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        // 更新が印の付け外しの側（holder）の錠を待つまで待つ（code.md R52。sleep で済ませると、遅い環境では更新が錠まで
+        // 進む前に下の確かめが走り、壊れていても通る）
+        wait_blocked_by(holder_pid).await;
         assert!(!update.is_finished(), "更新は印の錠を待つ");
         // 更新はまだ既存の行を書き換えていない（行ロックを持っていない）。付け外しの側はこの後に行を取れる
         let free = sqlx::query("SELECT id FROM core.event WHERE id = $1 FOR UPDATE NOWAIT")
@@ -3838,6 +3874,64 @@ mod resettle {
         holder.commit().await.unwrap();
         let res = update.await.unwrap();
         assert!(res.accepted, "{:?}", res.error);
+        assert_eq!(res.id, Some(row), "更新は同じ行に当たる");
+    }
+
+    // R51: 外部識別子の更新は、稼働記録（`core.coverage`）の行を印の錠より前に書く。新しく入る行の取り込みと同じ順
+    // （稼働記録の行 → 印の錠）なので、同じ利用者・同じソース・同じ日の新しい行の取り込みと同時に走っても deadlock しない
+    #[tokio::test]
+    async fn st24_settle_update_writes_coverage_before_the_withhold_lock() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        record_source(&pool).await;
+        let app = quiet(&pool).await;
+        let external = Uuid::new_v4().to_string();
+        let first = crate::purge_late_tests::send_one(
+            &app,
+            item(
+                user,
+                &external,
+                &raw_of("稼働記録の順の前"),
+                "2026-10-01T01:00:00Z",
+            ),
+        )
+        .await;
+        assert!(first.accepted, "{:?}", first.error);
+        let row = first.id.unwrap();
+        // 新しい行の取り込みの側を模す: 同じ日の稼働記録の行を upsert で持ち、この後で印の錠を取る
+        let mut holder = pool.begin().await.unwrap();
+        let holder_pid = backend_pid(&mut holder).await;
+        let touched = sqlx::query(
+            "UPDATE core.coverage SET event_count = event_count
+              WHERE user_id = $1 AND logical_source = $2",
+        )
+        .bind(user)
+        .bind(SRC)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+        assert_eq!(
+            touched.rows_affected(),
+            1,
+            "最初の取り込みがその日の稼働記録の行を作る"
+        );
+        let update = tokio::spawn({
+            let app = app.clone();
+            let next = item(
+                user,
+                &external,
+                &raw_of("稼働記録の順の後"),
+                "2026-10-01T02:00:00Z",
+            );
+            async move { crate::purge_late_tests::send_one(&app, next).await }
+        });
+        wait_blocked_by(holder_pid).await;
+        // 更新はまだ印の錠を取っていない。新しい行の側はこの後に印の錠を取れる（逆の順なら互いに待って片方が落ちる）
+        let locked = withhold::lock_user(&mut holder, user).await;
+        assert!(locked.is_ok(), "新しい行の側が印の錠で落ちた: {locked:?}");
+        holder.commit().await.unwrap();
+        let res = update.await.unwrap();
+        assert!(res.accepted, "更新の取り込みが落ちた: {:?}", res.error);
         assert_eq!(res.id, Some(row), "更新は同じ行に当たる");
     }
 

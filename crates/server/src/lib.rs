@@ -2020,6 +2020,43 @@ async fn ingest_request(
         None => load_stored(&mut tx, &req, &hash, external_id.as_deref()).await?,
     };
 
+    // **錠の順は「稼働記録の行 → 滞在の錠 → 印の錠 → 記録の行ロック」**（ST24 / design D20（仮）の錠の順。code.md R46・R51）。
+    // 稼働記録（`core.coverage` の upsert と収集開始日）は、外部識別子の更新が印の錠を取るより**前に**書く。
+    // 新しく入る行は稼働記録の行ロックを持ってから（位置なら滞在の錠、それから）印の錠を取るので、更新が
+    // 「印の錠 → 稼働記録」の順で取ると、同じ利用者・同じソース・同じ日の取り込みと互いの錠を待って deadlock する。
+    // 件数は `row.is_some()` だけで決まるので、更新の判定より前に書いても値は変わらない。
+    // 稼働記録は取り込みと同じ関門で更新する。別経路にすると
+    // 「データが無いのは収集が止まっていたのか」が後から区別できなくなる（FR-33）。
+    // **件数は新しく入った行だけ数える**（design D13 / 正典「新しく入った記録の数」）——
+    // **更新は「新しく入った」ではない**ので 0 件。
+    // 行そのものは重複でも立てる。「その日は収集が動いていた」は重複の到着でも真だから。
+    //
+    // **日は `Asia/Tokyo` で切る**（ST02 の深掘り Q2 / design D1）。
+    sqlx::query(&format!(
+        "INSERT INTO core.coverage (user_id, logical_source, day, event_count)
+         VALUES ($1, $2, ($3 AT TIME ZONE '{DAY_TZ}')::date, $4)
+         ON CONFLICT (user_id, logical_source, day)
+         DO UPDATE SET event_count = core.coverage.event_count + $4"
+    ))
+    .bind(req.user_id)
+    .bind(&req.logical_source)
+    .bind(req.event_time)
+    .bind(i32::from(row.is_some()))
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| internal_at("ingest.coverage_upsert", e))?;
+
+    // 収集開始日は**いちばん古い記録が作られた日**（FR-79 / 第 6 回 Q24 / 第 7 回 Q26）。
+    // 重複でも当てる —— 同じ記録の再送でも「その日に取られた」ことは変わらない。
+    coverage::touch_started_on(
+        &mut *tx,
+        &req.logical_source,
+        req.event_time,
+        coverage::Arrival::Record,
+    )
+    .await
+    .map_err(|e| internal_at("ingest.started_on", e))?;
+
     // 外部サービス由来の更新かどうか（深掘り Q1）。**内容の鍵が違えば更新**
     let mut outcome = Update::NotApplicable;
     if let Some(stored) = &folded {
@@ -2063,38 +2100,6 @@ async fn ingest_request(
             "外部サービス由来の更新を当てなかった"
         );
     }
-
-    // 稼働記録は取り込みと同じ関門で更新する。別経路にすると
-    // 「データが無いのは収集が止まっていたのか」が後から区別できなくなる（FR-33）。
-    // **件数は新しく入った行だけ数える**（design D13 / 正典「新しく入った記録の数」）——
-    // **更新は「新しく入った」ではない**ので 0 件。
-    // 行そのものは重複でも立てる。「その日は収集が動いていた」は重複の到着でも真だから。
-    //
-    // **日は `Asia/Tokyo` で切る**（ST02 の深掘り Q2 / design D1）。
-    sqlx::query(&format!(
-        "INSERT INTO core.coverage (user_id, logical_source, day, event_count)
-         VALUES ($1, $2, ($3 AT TIME ZONE '{DAY_TZ}')::date, $4)
-         ON CONFLICT (user_id, logical_source, day)
-         DO UPDATE SET event_count = core.coverage.event_count + $4"
-    ))
-    .bind(req.user_id)
-    .bind(&req.logical_source)
-    .bind(req.event_time)
-    .bind(i32::from(row.is_some()))
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| internal_at("ingest.coverage_upsert", e))?;
-
-    // 収集開始日は**いちばん古い記録が作られた日**（FR-79 / 第 6 回 Q24 / 第 7 回 Q26）。
-    // 重複でも当てる —— 同じ記録の再送でも「その日に取られた」ことは変わらない。
-    coverage::touch_started_on(
-        &mut *tx,
-        &req.logical_source,
-        req.event_time,
-        coverage::Arrival::Record,
-    )
-    .await
-    .map_err(|e| internal_at("ingest.started_on", e))?;
 
     // **新しく入った記録だけ**、消した滞在の時間帯に入るかをこのまとまりの中で見て、印と本文の消去を同じ commit にする
     // （ST23 / design D8（仮）。位置でない記録は何もしない）。応答は変えない。
