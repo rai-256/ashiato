@@ -1065,22 +1065,18 @@ pub(crate) async fn inherit_fold_mark(
 }
 
 /// 書庫の見回り（`stay_store::mark_archive_arrivals`）が、格納を commit した後に 1 つのまとまりで呼ぶ。
-/// `stored` のうち、畳んで 1 件に見える仲間の行（`fold_group` と同じ 2 つの畳み方）に 1 件で付けた印がある行に
-/// 印を付けて台帳に積む（D38（仮）の書庫の置き場。code.md R28）。付けた件数を返す。
+/// `rows`（格納の結果が返した DB の行。入れた行も重複だった既存の行も）のうち、畳んで 1 件に見える仲間の行
+/// （`fold_group` と同じ 2 つの畳み方）に 1 件で付けた印がある行に印を付けて台帳に積む（D38（仮）の書庫の置き場。
+/// code.md R28）。付けた件数を返す。滞在は畳まないので外れる。
 ///
 /// 呼ぶ側が印の錠（`lock_user`）を持っていること。格納は commit 済みなので、この後に仲間へ印を付ける求めは
 /// その畳み方でこの行も見て付ける —— 錠は付け外しの求めと同じ時に読み書きしないためだけに要る。
 pub(crate) async fn inherit_fold_marks(
     tx: &mut Transaction<'_, Postgres>,
     user: Uuid,
-    stored: &[crate::IngestRequest],
+    rows: &[Uuid],
 ) -> sqlx::Result<u64> {
-    let ids: Vec<Uuid> = stored
-        .iter()
-        .filter(|r| r.user_id == user && r.logical_source != crate::stay::SOURCE)
-        .map(|r| r.id)
-        .collect();
-    if ids.is_empty() {
+    if rows.is_empty() {
         return Ok(0);
     }
     let marked: Vec<(Uuid, String)> = sqlx::query_as(&format!(
@@ -1093,7 +1089,7 @@ pub(crate) async fn inherit_fold_marks(
         same_visit = folded_visit_sql("n", "o"),
     ))
     .bind(user)
-    .bind(&ids)
+    .bind(rows)
     .bind(MARK_USER)
     .fetch_all(&mut **tx)
     .await?;

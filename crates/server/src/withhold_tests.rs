@@ -1790,7 +1790,7 @@ mod span {
             "schema_version": 1, "raw": raw, "payload": {},
         }))
         .unwrap();
-        stay_store::mark_archive_arrivals(&pool, user, &[stored])
+        stay_store::mark_archive_arrivals(&pool, user, &[stored], &[])
             .await
             .unwrap();
         assert_eq!(mark(&pool, id).await.as_deref(), Some("user:span"));
@@ -1816,7 +1816,7 @@ mod span {
             other => panic!("格納されない: {other:?}"),
         };
         assert_eq!(mark(&pool, id).await, None, "格納の 1 件では付けない");
-        stay_store::mark_archive_arrivals(&pool, user, &[stored])
+        stay_store::mark_archive_arrivals(&pool, user, &[stored], &[])
             .await
             .unwrap();
         assert_eq!(mark(&pool, id).await.as_deref(), Some("user:span"));
@@ -2585,7 +2585,8 @@ mod settle {
     }
 
     /// 書庫の格納（`Settle::Later`）は 1 件ごとに印の錠を取らず、畳んだ仲間の印も継がない。格納の直後の
-    /// 書庫の見回り（`mark_archive_arrivals`）がまとめて継ぐ（design D38（仮）・code.md R20・R28）
+    /// 書庫の見回り（`mark_archive_arrivals`）が、格納の結果の DB の行でまとめて継ぐ（design D38（仮）・code.md R20・R28）。
+    /// 見回りが落ちて書庫を読み直すと、要求の識別子は作り直され、格納は重複（既存の行）を返す —— それでも継ぐ
     #[tokio::test]
     async fn st24_settle_archive_store_inherits_fold_mark_in_the_sweep_without_per_row_lock() {
         let pool = testdb::pool().await;
@@ -2599,77 +2600,113 @@ mod settle {
         )
         .await;
         withhold::withhold(&pool, a, None).await.unwrap();
-        let req = |url: &str| -> crate::IngestRequest {
-            let p = serde_json::json!({"kind": "visit", "url": url, "title": "t"});
-            serde_json::from_value(serde_json::json!({
-                "id": Uuid::new_v4(),
-                "user_id": user,
-                "logical_source": "c02-browser-history",
-                "external_id": Uuid::new_v4().to_string(),
-                "device_id": "pc-b",
-                "origin": "collected",
-                "event_time": at("10:10"),
-                "tz_offset_min": 540,
-                "tz_id": "Asia/Tokyo",
-                "schema_version": 1,
-                "raw": p.to_string(),
-                "payload": p,
-            }))
-            .unwrap()
+        let (ext_same, ext_other) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+        // 書庫の読みと同じく、読むたびに要求の識別子を作り直す
+        let read = || -> Vec<crate::IngestRequest> {
+            [
+                ("https://example.com/x", &ext_same),
+                ("https://example.com/y", &ext_other),
+            ]
+            .into_iter()
+            .map(|(url, ext)| {
+                let p = serde_json::json!({"kind": "visit", "url": url, "title": "t"});
+                serde_json::from_value(serde_json::json!({
+                    "id": Uuid::new_v4(),
+                    "user_id": user,
+                    "logical_source": "c02-browser-history",
+                    "external_id": ext,
+                    "device_id": "pc-b",
+                    "origin": "collected",
+                    "event_time": at("10:10"),
+                    "tz_offset_min": 540,
+                    "tz_id": "Asia/Tokyo",
+                    "schema_version": 1,
+                    "raw": p.to_string(),
+                    "payload": p,
+                }))
+                .unwrap()
+            })
+            .collect()
         };
-        let (same, other) = (req("https://example.com/x"), req("https://example.com/y"));
+        let store = |requests: Vec<crate::IngestRequest>| {
+            let pool = pool.clone();
+            async move {
+                let mut rows = Vec::new();
+                for r in requests {
+                    let outcome = tokio::time::timeout(
+                        std::time::Duration::from_secs(5),
+                        crate::store_one(&pool, r),
+                    )
+                    .await
+                    .expect("書庫の格納が印の錠を待った")
+                    .unwrap();
+                    rows.push(outcome);
+                }
+                rows
+            }
+        };
         // 印の錠を握ったままでも、書庫の格納は待たずに返る（1 件ごとに錠を取らない）
         let mut holder = pool.begin().await.unwrap();
         withhold::lock_user(&mut holder, user).await.unwrap();
-        for r in [&same, &other] {
-            let stored = tokio::time::timeout(
-                std::time::Duration::from_secs(5),
-                crate::store_one(&pool, r.clone()),
-            )
-            .await
-            .expect("書庫の格納が印の錠を待った")
-            .unwrap();
-            assert!(
-                matches!(stored, crate::StoreOutcome::Inserted(_)),
-                "{stored:?}"
-            );
-        }
-        assert_eq!(mark(&pool, same.id).await, None, "格納では継がない");
+        let first = read();
+        let outcomes = store(first.clone()).await;
+        assert!(
+            outcomes
+                .iter()
+                .all(|o| matches!(o, crate::StoreOutcome::Inserted(_))),
+            "{outcomes:?}"
+        );
+        let (same, other) = (first[0].id, first[1].id);
+        assert_eq!(mark(&pool, same).await, None, "格納では継がない");
+        // 見回りが落ちた（呼ばれなかった）として書庫を読み直す: 要求の識別子は変わり、格納は既存の行を返す
+        let again = read();
+        assert_ne!(again[0].id, same);
+        let outcomes = store(again.clone()).await;
+        let rows: Vec<Uuid> = outcomes
+            .iter()
+            .filter_map(crate::StoreOutcome::row_id)
+            .collect();
+        assert!(
+            outcomes
+                .iter()
+                .all(|o| matches!(o, crate::StoreOutcome::Duplicate(_))),
+            "{outcomes:?}"
+        );
+        assert_eq!(rows, vec![same, other]);
         // 見回りは印の錠を 1 回取る（握っている間は待つ）
         let sweep = tokio::spawn({
-            let pool = pool.clone();
-            let stored = vec![same.clone(), other.clone()];
-            async move { crate::stay_store::mark_archive_arrivals(&pool, user, &stored).await }
+            let (pool, again, rows) = (pool.clone(), again.clone(), rows.clone());
+            async move { crate::stay_store::mark_archive_arrivals(&pool, user, &again, &rows).await }
         });
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         assert!(!sweep.is_finished(), "見回りは印の錠を待つ");
         holder.commit().await.unwrap();
         sweep.await.unwrap().unwrap();
         assert_eq!(
-            mark(&pool, same.id).await.as_deref(),
+            mark(&pool, same).await.as_deref(),
             Some("user"),
-            "同じ訪問は継ぐ"
+            "同じ訪問は継ぐ（読み直しでも）"
         );
-        assert_eq!(mark(&pool, other.id).await, None, "別の訪問は継がない");
+        assert_eq!(mark(&pool, other).await, None, "別の訪問は継がない");
         let ledger: Vec<(String, String)> = sqlx::query_as(
             "SELECT action, mark FROM core.withhold_ledger WHERE event_id = $1 ORDER BY seq",
         )
-        .bind(same.id)
+        .bind(same)
         .fetch_all(&pool)
         .await
         .unwrap();
         assert_eq!(ledger, vec![("withhold".into(), "user".into())]);
         // 見回りをもう一度呼んでも台帳は増えない
-        crate::stay_store::mark_archive_arrivals(&pool, user, std::slice::from_ref(&same))
+        crate::stay_store::mark_archive_arrivals(&pool, user, &again, &rows)
             .await
             .unwrap();
-        let again: i64 =
+        let count: i64 =
             sqlx::query_scalar("SELECT count(*) FROM core.withhold_ledger WHERE event_id = $1")
-                .bind(same.id)
+                .bind(same)
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        assert_eq!(again, 1);
+        assert_eq!(count, 1);
     }
 
     /// 畳んだほかの行にだけ 1 件の印があっても、代表から外せる（R7 の逆の向き）
@@ -2896,7 +2933,7 @@ mod settle {
         withhold::lock_user(&mut holder, user).await.unwrap();
         let sweep = tokio::spawn({
             let pool = pool.clone();
-            async move { crate::stay_store::mark_archive_arrivals(&pool, user, &[stored]).await }
+            async move { crate::stay_store::mark_archive_arrivals(&pool, user, &[stored], &[]).await }
         });
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         assert!(!sweep.is_finished(), "見回りは印の錠を待つ");

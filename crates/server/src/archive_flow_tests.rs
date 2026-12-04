@@ -3124,7 +3124,7 @@ async fn archive_erased_late_marks_on_route_and_records_points_are_restored() {
         .await;
     let records = inbox.store_records(LEGACY_RECORDS).await;
     assert_eq!(records.len(), 2);
-    crate::stay_store::mark_archive_arrivals(&inbox.pool, inbox.user, &records)
+    crate::stay_store::mark_archive_arrivals(&inbox.pool, inbox.user, &records, &[])
         .await
         .unwrap();
 
@@ -3473,7 +3473,7 @@ async fn purge_archive_reading_again_never_brings_bodies_back() {
     let stay = inbox.put_stay().await;
     inbox.purge_stay(stay).await;
     let first = inbox.store_records(LEGACY_RECORDS).await;
-    crate::stay_store::mark_archive_arrivals(&inbox.pool, inbox.user, &first)
+    crate::stay_store::mark_archive_arrivals(&inbox.pool, inbox.user, &first, &[])
         .await
         .unwrap();
     let (emptied, kept) = inbox.archive_bodies().await;
@@ -3482,7 +3482,7 @@ async fn purge_archive_reading_again_never_brings_bodies_back() {
 
     // 同じ書庫をもう一度読む（格納は内容の鍵で増えず、印付けが呼び直される）
     let again = inbox.store_records(LEGACY_RECORDS).await;
-    crate::stay_store::mark_archive_arrivals(&inbox.pool, inbox.user, &again)
+    crate::stay_store::mark_archive_arrivals(&inbox.pool, inbox.user, &again, &[])
         .await
         .unwrap();
     assert_eq!(inbox.archive_row_count().await, rows, "行が増えた");
@@ -3794,7 +3794,7 @@ async fn archive_erased_legacy_millisecond_spans_follow_the_erased_stay() {
 
     // (1) 格納の直後: 消した後に届いた、始まりが前で終わりが中の訪問に後着の印。
     let after = inbox.store_semantic(LEGACY_SEMANTIC_AFTER).await;
-    crate::stay_store::mark_archive_arrivals(&inbox.pool, inbox.user, &after)
+    crate::stay_store::mark_archive_arrivals(&inbox.pool, inbox.user, &after, &[])
         .await
         .unwrap();
     let late: Vec<_> = inbox
@@ -3834,7 +3834,7 @@ async fn archive_marking_skips_an_archive_without_locations() {
     let other = testdb::pool().await;
     let skipped = tokio::time::timeout(
         std::time::Duration::from_secs(5),
-        crate::stay_store::mark_archive_arrivals(&other, inbox.user, &requests),
+        crate::stay_store::mark_archive_arrivals(&other, inbox.user, &requests, &[]),
     )
     .await;
     assert!(
@@ -3845,7 +3845,7 @@ async fn archive_marking_skips_an_archive_without_locations() {
     let located = inbox.store_semantic(LEGACY_SEMANTIC_AFTER).await;
     let waited = tokio::time::timeout(
         std::time::Duration::from_millis(500),
-        crate::stay_store::mark_archive_arrivals(&other, inbox.user, &located),
+        crate::stay_store::mark_archive_arrivals(&other, inbox.user, &located, &[]),
     )
     .await;
     assert!(waited.is_err(), "位置を入れた書庫の印付けが錠を待たない");
@@ -4325,7 +4325,7 @@ async fn archive_erased_chrome_history_late_mark() {
         .await
         .unwrap();
     let stored = inbox.store_chrome().await;
-    crate::stay_store::mark_archive_arrivals(&inbox.pool, inbox.user, &stored)
+    crate::stay_store::mark_archive_arrivals(&inbox.pool, inbox.user, &stored, &[])
         .await
         .unwrap();
     assert_eq!(

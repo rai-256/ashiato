@@ -1282,6 +1282,17 @@ pub enum StoreOutcome {
     Rejected(IngestError),
 }
 
+impl StoreOutcome {
+    /// 格納で入った・重複だった DB の行の識別子（弾かれたら無い）。書庫の要求の識別子は読みごとに作り直すので、
+    /// 格納の後に行を指すときはこちらを使う（重複のときは要求の識別子と違う。code.md R28）。
+    pub fn row_id(&self) -> Option<uuid::Uuid> {
+        match self {
+            Self::Inserted(id) | Self::Duplicate(id) | Self::DuplicateOfDeleted(id) => Some(*id),
+            Self::Rejected(_) => None,
+        }
+    }
+}
+
 /// 書庫の読み手が差し替えられる格納口。
 ///
 /// 失敗を注入する読み手は archive 側に置く。HTTP ハンドラを経由しないため、
