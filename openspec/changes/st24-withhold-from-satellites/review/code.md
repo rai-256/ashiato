@@ -651,3 +651,26 @@ Q1〜Q5 の文言とボタンの固定は 1 回目・2 回目の手 4 で見た�
 - 結論: 不一致（3 件。R37・R38・R39）。16 項目の検証コマンドは、ハーネスと同じ DB を作り直す条件で今の HEAD でどれも rc=0 で、申告の rc とは一致する。ずれは、Q6 の要の 2 か所を試験が固定していないこと（同じ内容ハッシュの仲間を付ける側でそろえる R37、書庫の worker から見回りへの配線 R38）と、ST24 の e2e が DB に書き残して day-feeling を落とすこと（R39）
 - 確かめた範囲: tasks の全検証コマンドを走らせ直した（全体の試験 2167+2+53・tasks.md の全接頭辞の `--list` の本数・clippy・check-migrations・check-immutable 2 回・check-openapi・check_scenarios・tsc・vitest 533・e2e 63 本（作り直しあり・なしの両方）と 18 本・D10 の grep）。Q6 とそのまわりを 8 通り壊した（M1〜M7 と M2b。内容ハッシュの畳み方・付け外しの仲間・付ける側だけ・2 つの継承・書庫の継承の内容ハッシュの枝・worker の配線・時間帯の守り）。Task 12 の 9 本の Scenario の印の先を全部読んだ。deep.md の Q4〜Q6 の答えと推奨の細部を読んで突き合わせた。書庫の見回りが落ちたとき・プロセスが落ちたときの経路を worker で読んだ
 - 見ていない範囲: `feel*.spec.ts` が画面から気分を書く経路（R39 の grep の外）。R16〜R36 の直しが妥当か（settle_review の席の判定。今回は M7 で R36 の台本を、手 3 で R15 の試験を見ただけ）。Q6 以外の今回の差分（`feelings.rs`・`stay_store.rs`・`lib.rs` の settle の直し、画面の `MarkControl.tsx`・`RecordMarks.tsx`・`DayFeeling.tsx`）を壊して確かめること。CI の上での e2e 全体（手元では 3 ファイルと 3 ファイルだけ）。実機の Windows の収集アプリから届く同じ訪問・本物の Takeout の書庫。取り込みと印の API・書庫の見回りの並行の実測
+
+## security review（cea2252..0d31dae）
+
+見た経路:
+- `POST /records/withhold`・`/records/withhold/release` → `access_log::middleware`（衛星の資格情報は `access_log.rs:250` で 403、API の合言葉は `collector_allows` に無いので 403）→ `withhold::web_session_only`（`withhold.rs:1137`。`Caller::WebSession` 以外は 403、資格情報が無ければ `authorize` が 401）→ `target_row`（`withhold.rs:95`。`user_id` を添えれば行の持ち主と照らし、違えば 404）（4）
+- 外す求め → `confirmed: true` が無ければ 400 `confirm_required`（`withhold.rs:1188`）。cookie での別サイトからの送信は `Json` の取り出しが `application/json` を求めるので、既存の守りのまま（3）
+- 取り込み（`ingest_request`）→ `withhold::mark_ingested` / `inherit_idle_pair_mark` / `inherit_fold_mark` / `inherit_feeling_mark`（`lib.rs:2115〜2146`）→ `core.event` の印の 2 列と `core.withhold_ledger`。値はすべて bind。`format!` に入るのは `MARK_SPAN`・`stay::SOURCE`・表の別名・`stay_store` の SQL 片といった定数だけで、要求の値は入らない（`withhold.rs` の `{…}` の展開を全部見た）（3）
+- 書庫の見回り（`archive/worker.rs` → `mark_archive_arrivals` に `stored_rows`）→ 格納した行の識別子だけを渡す。パスや ZIP の中身は新しく SQL・ファイルへ入らない（3）
+- 1 日の画面・滞在の詳細（`stays_detail_get`・`day_records`・`feelings`）→ `withheld` / `withheld_by` を足しただけで、入口は既存の `authorize`（衛星は 403）。衛星向けの口（`satellite_api.rs`）は記録を返さず、この差分も触れていない（3）
+- 書き出し（`export.rs`）→ 印の 2 列を本人の書き出しに出し、台帳と時間帯の表は `Class::Exclude`（3）
+- 失敗の出し方 → `refusal` / `internal_at`（`lib.rs:4575`）はログに `op` と `sqlstate` だけを出し、記録の中身・識別子は出さない。`withhold.rs` は `tracing` を呼ばない（3）
+- 台帳 `core.withhold_ledger`（`event_id`・`logical_source`・時刻だけで本文・位置は持たない）・時間帯 `core.withhold_span`（滞在の始まりと終わり）。`grants.sql` が台帳の UPDATE/DELETE と時間帯の DELETE を外し、トリガが書き換え・切り詰めを断る（2）
+- e2e・録画の台本の合言葉は `process.env.API_TOKEN` か開発用の既定値（`tools/stack.sh:34` と同じ値）で、新しい固定の秘密は無い。依存（Cargo / npm / gradle）の変更は無い。新しい待ち受け・外への送信先は無い（2）
+
+安全の決め手: 印を付け外しする 2 つの口は、`access_log::middleware` と `web_session_only` の 2 段を必ず通り、画面のログイン以外（無し・API の合言葉・衛星の資格情報。衛星は cookie を併せ持っても）は 401/403 で、印は変わらない —— 確かさ 4。
+既存の試験 `scripts/quiet-run sec -- cargo test -p ashiato-server -- st24_api_withhold_without_login st24_api_withhold_with_api_token st24_api_release_without_login st24_api_release_with_api_token st24_api_other_users` は 5 passed（401・403・403・401・404）。
+衛星の資格情報の試験は無かったので、一時の試験 `sec_tmp_satellite_cannot_withhold_or_release` を `withhold_tests.rs` に足して走らせ（1 passed、走らせた後に元へ戻した）、`cookie=false/true × withhold/release` の 4 通りがすべて `403 forbidden` で、画面で付けた印が残ることを確かめた。
+
+見ていない範囲: 画面（`web/src` の `RecordMarks.tsx` `MarkControl.tsx` `DayView.tsx`）は React の既定のエスケープに頼っていることを grep（`dangerouslySetInnerHTML` / `innerHTML` 無し）で見ただけで、描画は辿っていない。衛星が印を見て絞る読み出し（ST45）はこの差分に無い。
+
+指摘なし
+
+範囲外: 本文ごと消した滞在の時間（始まりと終わり）は、既存の本文ごと消した範囲の表（`202610240500_record_purge.sql`）にも残り、この差分の `core.withhold_span` だけの性質ではない（design D17 の「残るもの」）。
