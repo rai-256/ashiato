@@ -74,3 +74,5 @@
 # ST51: 更新の履歴の表と門・生存信号の版の列・版の変化のビュー（design D4・D5・D6・D10）
 202610300900_update_history
 202611152200_update_history_rolled_back
+# ST24: 記録ごとの「どの衛星にも出さない」の印の列・台帳・時間帯の表・読むビュー（design D1・D2・D11・D16・D24・D26）
+202612030900_withhold_mark

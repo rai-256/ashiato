@@ -5,7 +5,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use sqlx::{PgPool, Postgres, Transaction};
 use std::collections::HashSet;
 
-use crate::{archive, stay, stay::Criteria, stay_store};
+use crate::{archive, stay, stay_store};
 
 /// 消す操作が成立しなかった理由。404 に畳む 2 種類は、ログの要否だけが違う。
 #[derive(Debug)]
@@ -143,7 +143,25 @@ pub async fn restore(
     }
 
     let mut tx = pool.begin().await?;
-    // 利用者は行から取る。最初の SQL で、決定的な順に対象利用者の錠を取る。
+    // 錠の順は「滞在の錠 → 印の錠 → 行ロック」（作り直し `rebuild_day_in` と同じ）。行ロックを持ってから印の錠を待つと、
+    // 印の付け外し（印の錠 → 行の UPDATE）と互いの行を待って deadlock する。先に錠なしで持ち主だけ読み、決定的な順に錠を取る。
+    let owners: Vec<uuid::Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT user_id FROM core.event
+          WHERE id = ANY($1) AND logical_source = 's01-stay' AND origin = 'derived'
+          ORDER BY user_id",
+    )
+    .bind(stay_ids)
+    .fetch_all(&mut *tx)
+    .await?;
+    for owner in owners {
+        sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2::text))")
+            .bind(stay_store::LOCK_KEY)
+            .bind(owner)
+            .execute(&mut *tx)
+            .await?;
+        crate::withhold::lock_user(&mut tx, owner).await?;
+    }
+    // 利用者は行から取る。この SQL で行ロックを取る（錠は上で取り済み。同じ鍵は取り直すだけ）。
     let stays: Vec<RestoreStayRow> = sqlx::query_as(
         "SELECT id, user_id, event_time, payload,
                 pg_advisory_xact_lock($2, hashtext(user_id::text)) AS locked
@@ -333,6 +351,9 @@ async fn erase_using_action(
     let Some(identity) = stay_row_and_lock(&mut tx, stay_id).await? else {
         return Err(EraseError::NotFound);
     };
+    // 錠の順は「滞在の錠 → 印の錠 → 行ロック」（`restore`・作り直しと同じ）。印の付け外しも位置の行をまとめて
+    // UPDATE するので、印の錠を取らずに行を書くと、互いの行を逆の順で待って deadlock しうる（ST24 / code.md R10）
+    crate::withhold::lock_user(&mut tx, identity.user_id).await?;
     if requested_user.is_some_and(|user| user != identity.user_id) {
         return Err(EraseError::UserMismatch);
     }
@@ -351,18 +372,9 @@ async fn erase_using_action(
         });
     }
 
-    let sources = stay_store::current_criteria(&mut *tx, row.user_id)
-        .await?
-        .unwrap_or_else(Criteria::default_values)
-        .sources;
-    // 基準のソース ∪ 書庫の位置の論理ソース（design D22）。滞在の判定の入力は変えない。
-    let sources = stay_store::with_archive_sources(&sources);
-    // 点で見るソースと区間で見るソースに分け、点の側は始まりの時刻の上下限で索引を効かせる（R73）。
-    let (mut points, intervals) = stay_store::split_by_span(&sources);
-    // 位置を持つ項目（マイアクティビティ・YouTube・Chrome）も連鎖の対象（design D22-b / D22-d。持たない項目は `located` で外れる）
-    points.extend(stay_store::item_sources(&mut *tx).await?);
-    let overlaps = stay_store::overlaps_erased_sql("core.event", "$2", "$5", "$3", "$4");
-    let located = stay_store::item_located_sql("core.event");
+    let scope = stay_store::LocationScope::of_user(&mut tx, row.user_id).await?;
+    let (points, intervals) = (scope.points, scope.intervals);
+    let within = stay_store::LocationScope::within_sql("core.event", "$2", "$5", "$3", "$4");
     let stay_changed: Vec<(uuid::Uuid, String)> = sqlx::query_as(
         "UPDATE core.event SET deleted_at = now(), deleted_by = 'user'
           WHERE id = $1 AND deleted_at IS NULL
@@ -373,7 +385,7 @@ async fn erase_using_action(
     .await?;
     let locations: Vec<(uuid::Uuid, String)> = sqlx::query_as(&format!(
         "UPDATE core.event SET deleted_at = now(), deleted_by = 'user:cascade'
-          WHERE user_id = $1 AND {overlaps} AND {located} AND deleted_at IS NULL
+          WHERE user_id = $1 AND {within} AND deleted_at IS NULL
           RETURNING id, logical_source",
     ))
     .bind(row.user_id)
@@ -387,12 +399,11 @@ async fn erase_using_action(
     // 既に別の消去原因で隠れている位置にも、この操作の原因を追記する。
     // A を戻したとき、重なる B の消去まで戻さないために必要な因果関係である。
     // 新たに消した行はまだ台帳に載せていないため、この検索には含まれない。
-    let overlaps_e = stay_store::overlaps_erased_sql("e", "$2", "$5", "$3", "$4");
-    let located_e = stay_store::item_located_sql("e");
+    let within_e = stay_store::LocationScope::within_sql("e", "$2", "$5", "$3", "$4");
     let already_deleted: Vec<ActiveDeletionRow> = sqlx::query_as(&format!(
         "SELECT e.id AS event_id, e.logical_source, e.deleted_by AS mark
            FROM core.event e
-          WHERE e.user_id = $1 AND {overlaps_e} AND {located_e}
+          WHERE e.user_id = $1 AND {within_e}
             AND e.deleted_at IS NOT NULL
             AND EXISTS (
               SELECT 1 FROM core.deletion_ledger d
@@ -954,6 +965,8 @@ async fn purge_using_span_scope(
     let Some(identity) = stay_row_and_lock(&mut tx, stay_id).await? else {
         return Err(PurgeError::NotFound);
     };
+    // 錠の順は「滞在の錠 → 印の錠 → 行ロック」（erase と同じ。ST24 / code.md R10）
+    crate::withhold::lock_user(&mut tx, identity.user_id).await?;
     if requested_user.is_some_and(|user| user != identity.user_id) {
         return Err(PurgeError::UserMismatch);
     }

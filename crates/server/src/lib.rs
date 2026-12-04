@@ -298,6 +298,11 @@ pub mod web_assets;
 pub mod web_session;
 #[cfg(test)]
 mod web_session_tests;
+/// 記録 1 件の「衛星に出さない」の印の付け外し（ST24 / design D2・D6・D7・D16・D21・D22・D30）。
+pub mod withhold;
+/// 出さない印の移行と API の試験（ST24 / design D1・D2・D11・D16・D24・D26）。
+#[cfg(test)]
+mod withhold_tests;
 
 use coverage::DAY_TZ;
 use ingest::{content_hash, IngestRequest};
@@ -1277,6 +1282,17 @@ pub enum StoreOutcome {
     Rejected(IngestError),
 }
 
+impl StoreOutcome {
+    /// 格納で入った・重複だった DB の行の識別子（弾かれたら無い）。書庫の要求の識別子は読みごとに作り直すので、
+    /// 格納の後に行を指すときはこちらを使う（重複のときは要求の識別子と違う。code.md R28）。
+    pub fn row_id(&self) -> Option<uuid::Uuid> {
+        match self {
+            Self::Inserted(id) | Self::Duplicate(id) | Self::DuplicateOfDeleted(id) => Some(*id),
+            Self::Rejected(_) => None,
+        }
+    }
+}
+
 /// 書庫の読み手が差し替えられる格納口。
 ///
 /// 失敗を注入する読み手は archive 側に置く。HTTP ハンドラを経由しないため、
@@ -1835,6 +1851,11 @@ async fn ingest_request(
     // **主観の紐づけ先の DB を見る検査も、記録を入れるのと同じまとまりの中**（ST17 / design D5）。
     // 再送は検査し直さない（受理した記録を後から断らない）。
     if let Some(f) = &feeling {
+        // 印の付け外し（`withhold`）と錠の順を揃える（利用者の錠 → 行ロック）。記録の書き込みで行ロックを持ってから錠を待つと、
+        // 同じ紐づけ先の付け外しと互いの行を待って deadlock する。
+        withhold::lock_user(&mut tx, req.user_id)
+            .await
+            .map_err(|e| internal_at("ingest.feeling_lock", e))?;
         if !feelings::is_resend(&mut tx, req.user_id, &hash)
             .await
             .map_err(|e| internal_at("ingest.feeling_resend", e))?
@@ -1999,42 +2020,11 @@ async fn ingest_request(
         None => load_stored(&mut tx, &req, &hash, external_id.as_deref()).await?,
     };
 
-    // 外部サービス由来の更新かどうか（深掘り Q1）。**内容の鍵が違えば更新**
-    let mut outcome = Update::NotApplicable;
-    if let Some(stored) = &folded {
-        if blocked_by_deleted.is_some() {
-            outcome = Update::SkippedDeletedContent;
-        } else if external_id.is_some() && is_update(stored, &req, &hash) {
-            outcome = apply_external_update(
-                &mut tx,
-                stored,
-                &req,
-                &hash,
-                &payload,
-                (&collector_version, &web_version),
-                contract_version,
-            )
-            .await?;
-        } else if external_id.is_some() {
-            // **内容は同じでも更新時刻だけ新しい到着で、水位を進める**（R113）。
-            // 進めないと、その後に届く**中間の時刻**の版が「新しい」と判定されて
-            // 内容が過去へ動く（より新しい版を一度見ているのに戻る）。
-            // 内容が変わらないので門は素通しし、履歴も要らない。
-            outcome = advance_watermark(&mut tx, stored, &req).await?;
-        }
-    }
-    if outcome.was_skipped() {
-        // **捨てた側もログに残す**（R110）。当たった側だけを出していたときは、
-        // 「本当の重複」「更新を当てた」「削除済みなので捨てた」「古いので捨てた」の
-        // 4 つが応答から区別できないうえ、**捨てた側だけログにも残らなかった。**
-        tracing::warn!(
-            kind = "ingest_update_skipped",
-            logical_source = %req.logical_source,
-            reason = outcome.reason(),
-            "外部サービス由来の更新を当てなかった"
-        );
-    }
-
+    // **錠の順は「稼働記録の行 → 滞在の錠 → 印の錠 → 記録の行ロック」**（ST24 / design D20（仮）の錠の順。code.md R46・R51）。
+    // 稼働記録（`core.coverage` の upsert と収集開始日）は、外部識別子の更新が印の錠を取るより**前に**書く。
+    // 新しく入る行は稼働記録の行ロックを持ってから（位置なら滞在の錠、それから）印の錠を取るので、更新が
+    // 「印の錠 → 稼働記録」の順で取ると、同じ利用者・同じソース・同じ日の取り込みと互いの錠を待って deadlock する。
+    // 件数は `row.is_some()` だけで決まるので、更新の判定より前に書いても値は変わらない。
     // 稼働記録は取り込みと同じ関門で更新する。別経路にすると
     // 「データが無いのは収集が止まっていたのか」が後から区別できなくなる（FR-33）。
     // **件数は新しく入った行だけ数える**（design D13 / 正典「新しく入った記録の数」）——
@@ -2067,6 +2057,50 @@ async fn ingest_request(
     .await
     .map_err(|e| internal_at("ingest.started_on", e))?;
 
+    // 外部サービス由来の更新かどうか（深掘り Q1）。**内容の鍵が違えば更新**
+    let mut outcome = Update::NotApplicable;
+    if let Some(stored) = &folded {
+        if blocked_by_deleted.is_some() {
+            outcome = Update::SkippedDeletedContent;
+        } else if external_id.is_some() && is_update(stored, &req, &hash) {
+            // 印の錠を、既存の行を書き換える（行ロックを持つ）**前に**取る（code.md R46）。錠の順は印の付け外しと同じ
+            // （印の錠 → 行ロック）。後の `recheck_updated` で初めて取ると、同じ行（とその畳む仲間・離席の対）の付け外しと
+            // 互いの錠を待って deadlock する。書庫の格納（`Settle::Later`）は見直しをしないので取らない（R20・R28）
+            if settle == Settle::InTx {
+                withhold::lock_user(&mut tx, req.user_id)
+                    .await
+                    .map_err(|e| internal_at("ingest.update_lock", e))?;
+            }
+            outcome = apply_external_update(
+                &mut tx,
+                stored,
+                &req,
+                &hash,
+                &payload,
+                (&collector_version, &web_version),
+                contract_version,
+            )
+            .await?;
+        } else if external_id.is_some() {
+            // **内容は同じでも更新時刻だけ新しい到着で、水位を進める**（R113）。
+            // 進めないと、その後に届く**中間の時刻**の版が「新しい」と判定されて
+            // 内容が過去へ動く（より新しい版を一度見ているのに戻る）。
+            // 内容が変わらないので門は素通しし、履歴も要らない。
+            outcome = advance_watermark(&mut tx, stored, &req).await?;
+        }
+    }
+    if outcome.was_skipped() {
+        // **捨てた側もログに残す**（R110）。当たった側だけを出していたときは、
+        // 「本当の重複」「更新を当てた」「削除済みなので捨てた」「古いので捨てた」の
+        // 4 つが応答から区別できないうえ、**捨てた側だけログにも残らなかった。**
+        tracing::warn!(
+            kind = "ingest_update_skipped",
+            logical_source = %req.logical_source,
+            reason = outcome.reason(),
+            "外部サービス由来の更新を当てなかった"
+        );
+    }
+
     // **新しく入った記録だけ**、消した滞在の時間帯に入るかをこのまとまりの中で見て、印と本文の消去を同じ commit にする
     // （ST23 / design D8（仮）。位置でない記録は何もしない）。応答は変えない。
     //
@@ -2076,10 +2110,82 @@ async fn ingest_request(
     // spec の後着の Scenario も新しく入った記録だけを持つ（D8）。その行は、その日の作り直し（`rebuild_day` の
     // `mark_late_arrivals`。印だけ）で `user:late` が付いて隠れる。書庫の位置・項目なら、書庫の見回り
     // （`mark_archive_arrivals`）が本文を残した `user:late` の行の本文と前の版も消して台帳に積む。
+    // 位置の記録か（基準を読む）は 1 回だけ求め、後着の片付けと印で分け合う（ST24 / code.md R14）。
+    // 書庫の格納（`Settle::Later`）では求めない —— 後着の片付けも時間帯の印も、格納の直後に書庫の見回り
+    // （`mark_archive_arrivals`）がまとめて付ける（design D20（仮）の書庫の置き場）。1 件ごとに基準を読み錠を取らない（code.md R20）
+    let located = if row.is_some() && settle == Settle::InTx {
+        stay_store::is_located_arrival(&mut tx, &req)
+            .await
+            .map_err(|e| internal_at("ingest.located", e))?
+    } else {
+        false
+    };
     if row.is_some() && settle == Settle::InTx {
-        stay_store::settle_arrival(&mut tx, &req)
+        stay_store::settle_arrival(&mut tx, &req, located)
             .await
             .map_err(|e| internal_at("ingest.settle_arrival", e))?;
+    }
+
+    // 有効な印の時間帯か、印を持つ滞在の時間に入る位置の記録は、保存と同じまとまりで印を持つ（ST24 / design D20（仮）・D29（仮））。
+    // 作り直しの成否に依らない。応答は変えない。書庫の格納では `located` が偽なので何もしない（上のとおり見回りが付ける）。
+    if row.is_some() {
+        withhold::mark_ingested(&mut tx, &req, located)
+            .await
+            .map_err(|e| internal_at("ingest.withhold_span", e))?;
+    }
+
+    // 印のある離席の記録の対（離席した / 戻った）が後から届いたら、保存と同じまとまりで印を持つ（ST24 / design D35（仮））。応答は変えない。
+    if row.is_some() {
+        withhold::inherit_idle_pair_mark(&mut tx, &req)
+            .await
+            .map_err(|e| internal_at("ingest.idle_pair_withhold", e))?;
+    }
+
+    // 畳んで 1 件に見える同じ記録（同じ内容ハッシュ・2 台の PC の同じ訪問）に 1 件の印があれば、後から届いた行も
+    // 保存と同じまとまりで印を持つ（ST24 / design D38・Q6）。応答は変えない。
+    // 書庫の格納（`Settle::Later`）では 1 件ごとに印の錠を取らない —— 格納の直後に書庫の見回り
+    // （`mark_archive_arrivals`）がまとめて継ぐ（code.md R20・R28）
+    if row.is_some() && settle == Settle::InTx {
+        withhold::inherit_fold_mark(&mut tx, &req)
+            .await
+            .map_err(|e| internal_at("ingest.fold_withhold", e))?;
+    }
+
+    // 外部識別子の一致で既存の行を書き換えた（`Update::Applied`）ときも、書き換えた後の行で印を見直す（ST24 / code.md R43。
+    // design D20（仮））。時刻が時間帯へ移った・内容ハッシュが変わって印のある仲間に入ったのに印なしで残ると、衛星へ出る。
+    // 印を足すだけなので、上の後着の片付け（本文を消す。final review R13 で範囲外）とは別に扱う。書庫の格納は見回りが拾う。
+    // 判定に使う値（時刻・本文・正規化した payload）は、届いた要求でなく**書き換えた後の DB の行**から読む（code.md R50）。
+    if let (Update::Applied, Some(stored), Settle::InTx) = (&outcome, &folded, settle) {
+        let (event_time, raw, payload, end_time): (
+            chrono::DateTime<chrono::Utc>,
+            String,
+            serde_json::Value,
+            Option<chrono::DateTime<chrono::Utc>>,
+        ) = sqlx::query_as(
+            "SELECT event_time, raw, payload, end_time FROM core.event WHERE id = $1",
+        )
+        .bind(stored.id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| internal_at("ingest.update_reread", e))?;
+        let updated = IngestRequest {
+            id: stored.id,
+            event_time,
+            raw,
+            payload,
+            end_time,
+            ..req.clone()
+        };
+        withhold::recheck_updated(&mut tx, &updated)
+            .await
+            .map_err(|e| internal_at("ingest.update_withhold", e))?;
+    }
+
+    // 印のある紐づけ先に書いた気分の記録は、保存と同じまとまりで印を持つ（ST24 / design D30（仮））。応答は変えない。
+    if let (Some(f), Some(_)) = (&feeling, &row) {
+        withhold::inherit_feeling_mark(&mut tx, req.user_id, req.id, &f.target)
+            .await
+            .map_err(|e| internal_at("ingest.feeling_withhold", e))?;
     }
 
     // **門はここで落ちる**（design D4）。制約トリガは `DEFERRABLE INITIALLY DEFERRED` で、
@@ -3252,6 +3358,10 @@ pub struct StayDetail {
     start: chrono::DateTime<chrono::Utc>,
     end: chrono::DateTime<chrono::Utc>,
     counts: Vec<StayDetailCount>,
+    /// 滞在に出さない印があるか（印で絞らない。ST24 / D9）
+    withheld: bool,
+    /// 印の付き方（`user` / `user:span`。印が無ければ null。ST24 / D16）
+    withheld_by: Option<String>,
 }
 
 /// 1 日の並び（滞在・移動・記録なし）を時刻順に返す（design D8）。
@@ -3456,19 +3566,24 @@ pub async fn stays_detail_get(
 ) -> Result<Json<StayDetail>, (StatusCode, String)> {
     authorize(&app, &headers).await?;
     let user = q.user_id.unwrap_or_default();
-    let stay: Option<(chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)> =
-        sqlx::query_as(
-            "SELECT event_time, coalesce(core.try_timestamptz(payload->>'end'), event_time)
+    type StayRow = (
+        chrono::DateTime<chrono::Utc>,
+        chrono::DateTime<chrono::Utc>,
+        Option<String>,
+    );
+    let stay: Option<StayRow> = sqlx::query_as(
+        "SELECT event_time, coalesce(core.try_timestamptz(payload->>'end'), event_time),
+                    withheld_by
                FROM core.event_live
               WHERE id = $1 AND user_id = $2
                 AND logical_source = 's01-stay' AND origin = 'derived'",
-        )
-        .bind(q.stay_id)
-        .bind(user)
-        .fetch_optional(&app.pool)
-        .await
-        .map_err(|e| internal_at("stays.detail_stay", e))?;
-    let Some((start, end)) = stay else {
+    )
+    .bind(q.stay_id)
+    .bind(user)
+    .fetch_optional(&app.pool)
+    .await
+    .map_err(|e| internal_at("stays.detail_stay", e))?;
+    let Some((start, end, withheld_by)) = stay else {
         return Err((StatusCode::NOT_FOUND, "stay_not_found".into()));
     };
 
@@ -3497,6 +3612,8 @@ pub async fn stays_detail_get(
         stay_id: q.stay_id,
         start,
         end,
+        withheld: withheld_by.is_some(),
+        withheld_by,
         counts: counts
             .into_iter()
             .map(|(logical_source, display_name, count)| StayDetailCount {
@@ -4586,6 +4703,8 @@ fn api_router(app: App) -> Router {
         .route("/stays/detail", get(stays_detail_get))
         .route("/stays/erase", post(stays_erase))
         .route("/stays/restore", post(stays_restore))
+        .route("/records/withhold", post(withhold::withhold_post))
+        .route("/records/withhold/release", post(withhold::release_post))
         .route("/stays/purge", post(stays_purge))
         .route("/stays/purge/preview", get(stays_purge_preview_get))
         .route("/stays/rebuild", post(stays_rebuild))
@@ -5006,6 +5125,8 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         stays_detail_get,
         stays_erase,
         stays_restore,
+        withhold::withhold_post,
+        withhold::release_post,
         stays_purge,
         stays_purge_preview_get,
         stays_rebuild,
@@ -5075,6 +5196,11 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         RebuildResponse,
         EraseRequest,
         EraseResponse,
+        withhold::WithholdRequest,
+        withhold::WithholdResponse,
+        withhold::ReleaseRequest,
+        withhold::ReleaseResponse,
+        withhold::WithheldByStay,
         ErasedCounts,
         RestoreRequest,
         RestoreResponse,

@@ -43,8 +43,15 @@ async fn app_role_privileges_reach_every_table() {
             ("SELECT", true),
             ("INSERT", true),
             // 更新の履歴は読むことと足すことだけ（ST51 / design D10）
-            ("UPDATE", name != "update_history"),
-            ("DELETE", name != "update_history"),
+            // 出さない印の台帳は追記のみ・時間帯は消せない（ST24 / design D2・D11。grants.sql が REVOKE する）
+            (
+                "UPDATE",
+                name != "update_history" && name != "withhold_ledger",
+            ),
+            (
+                "DELETE",
+                name != "update_history" && name != "withhold_ledger" && name != "withhold_span",
+            ),
             ("TRUNCATE", false),
             ("REFERENCES", false),
             ("TRIGGER", false),

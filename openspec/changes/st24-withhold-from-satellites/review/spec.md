@@ -446,3 +446,273 @@ mode: `spec --draft`（deep.md の Q1〜Q3 は答え待ち・推奨で書いた�
 
 
 - R39 の処置の再確認（2026-12-03）: 閉じた（8a860dce8。tasks.md:122 の括弧が `外した件数が 0 でも印が無ければ、印の無い表示に変わる` を足して 3 本を挙げる。spec・design は変わらず、新しい不備は無い）
+
+
+## Q5 の写し（3540a7195）の確かめ（2026-12-04）
+
+- 機械: `openspec validate --strict` → valid。`check_chain.py` → OK（warn 1 件は FR-109。この change と関係しない）。
+  `check_scenarios.py` → 担保なし 6 件（3540a7195 で足した 6 本。browsing-views 3・data-sensitivity 3。Task 11 の前なので想定どおり）。
+  `review_triage.py` → FAIL 12 件（code.md R1〜R14 の fixed に再判定が無い。settle_review の受け持ちで、この席の対象外）。
+  `spec_overlap.py candidates` → 0 件
+- 本数: ADDED の Scenario は data-sensitivity 57・browsing-views 29・data-durability 2（`#### Scenario:` を節ごとに数えた）。tasks.md:14 の 57 / 29 / 94 と合う
+- D35（仮）の前提は正しい: 離席の行は `leave` の記録から作り（`crates/server/src/day_records.rs:226-233` の許可リスト）、対の `leave` がまだ無い `enter` だけを離席中の行にする（同 :421-458 の `normalize_all`。対の鍵は `(device_id, event_time)`）。
+  `leave` の `event_time` は離席の始まり（`crates/collector-windows/src/engine.rs:572-579` の `leave_record(since, …)` は `WindowPayload::new(RecordKind::Idle, since)`）で、`enter` も同じ `since`（同 :331-333・:547-553）。
+  停止（`powered-off`）・除外（`excluded`）・取れていない区間（`gap`）は 1 件の記録から 1 行を作る（day_records.rs:234-252・:290-300）ので、対を持つのは離席だけ。
+  収集の記録は `device_id` が空にならない（`crates/server/src/ingest.rs:196`）。後から届いた記録に付ける段（`mark_arrivals`）は利用者ごとの錠を取る（`crates/server/src/withhold.rs:294-301`）ので、11.1 が D29（仮）と同じ置き場に置けば、付けると届くが重なっても片割れは残らない
+- Task 11 の検証コマンドは実在の形（`crates/server/src/withhold_tests.rs`・`web/e2e/st24-withhold.spec.ts`・`day-timeline.spec.ts`・`day-feeling.spec.ts` はある。`cargo test -p ashiato-server st24_away_pair_ -- --list` はいま 0 本で、11.1 の `-ge 3` が新しい試験を求める）。依存の順（11.1 → 11.2 → 11.3）も合う。人間の確認待ちは要らない
+- 観点 3: D34 の観測できる振る舞い（4 つの行のボタンと確認・滞在の印の文字が出ない）は browsing-views に、D35（仮）の対の付け外し・後から届いた記録・読み出しは data-sensitivity にある。新しい specs の文に関数名・列名は無い。proposal の Capabilities と specs のディレクトリは変わっていない
+- 観点 5: ST24.md の「完了の判定」（docs/stories/ST24.md:53-57）と Q5 は食い違わない。`satisfies` の外の要件を足していない
+- 観点 7: 該当なし（spec_overlap.py candidates が 0 件）
+- 観点 8: 新しい文に、日常語への言い換えとハーネスの呼び名は無い（`wording.py` が当てたのは前からある行だけ。「同じまとまりで」「求め」は、この spec が前から使う語（data-sensitivity に「同じまとまりで」が 10 か所）で、新しい言い換えではない）
+
+## R40. 新しい SHALL の「離席…の行」が、1 日の一覧の取れていない時間の行とも読める
+- 成果物: openspec/changes/st24-withhold-from-satellites/specs/browsing-views/spec.md / specs/data-sensitivity/spec.md
+- 根拠: browsing-views:37 の 2 つ目の SHALL は「PC の離席・PC の停止・PC の除外の件数・携帯の記録が取れていない区間の行に、…ボタン…を、行の右に置く」とだけ言い、時刻順の記録の中の行に限っていない。
+  正典の openspec/specs/browsing-views/spec.md:689 は、1 日の一覧の取れていない時間の行（Requirement「取れていない時間は行として出る」）を、まさに「離席・PC の停止・除外・スマホの行」と呼ぶ。
+  この一覧の行は記録の識別子を持たず（`web/src/timeline.ts:52-61` の `Gap`。`web/src/DayView.tsx:96` の `GapRow`）、除外は続く記録を 1 行にまとめて件数を足す（正典 :685-686）。そのため「この 1 件」の印を付ける相手が決まらない。
+  data-sensitivity:389 の「1 日の画面の読み出しで、離席の行の印の有無を…」も、どちらの読み出しかを言っていない。
+  Q5 の族（deep-questions-r3.json の family）も、この一覧の行を「置く」「置かない」のどちらにも挙げていない。これは Q5 の upstream_miss（「全部の種類を『置く』『置かない』のどちらかに書く」）と同じ型（観点 2。重大度は中）
+- kind: technical
+- 提案: browsing-views:37 を「時刻順の記録のうち、PC の離席…の行に」とし、:38 の「画面に置かない」に「1 日の一覧の取れていない時間の行（記録の識別子を持たず、除外は複数の記録をまとめる）」を理由とともに足す。data-sensitivity:389 は「時刻順の記録の読み出し（`/day/records` の 1 件）」と言う。
+  置かなくても、同じ記録は開ける行（滞在・移動・その他・記録なし）の時刻順の記録に出る。時刻順の記録は行の範囲と重なる区間の記録を返し（`web/src/DayView.tsx:262-265`・正典 browsing-views:404）、取れていない時間の行は始まりを含む行の直後に置かれる（正典 :689）。
+  届かないのは「消した」の行の時間だけで、この行は開けない（DayView.tsx:247）。ここは前景の記録も同じで、Q5 の 4 つに限らない。そのため kind は technical とした。「消した」の行の時間の記録の扱いを Q5 の範囲と見るなら、premise に上げる
+- 処置: fixed specs/browsing-views/spec.md （SHALL を「時刻順の記録のうち」に限り、一覧の取れていない時間の行に置かない SHALL と理由を足した）・specs/data-sensitivity/spec.md（読み出しの SHALL は R43 で消した）・tasks 11.2（`GapRow` に置かない）
+
+## R41. D35（仮）は Q5 で本人に見せた細部（行を作る 1 件に付ける）を広げているのに、そう書いていない
+- 成果物: openspec/changes/st24-withhold-from-satellites/design.md
+- 根拠: deep.md:66 の推奨の細部と deep-questions-r3.json の context の「案 1 の細部」は、「離席の行は収集アプリが送った『離席から戻った』記録（離席中なら『離席した』記録）に付ける」。本人はこれを見て案 1 を選んだ。
+  D35（仮）（design.md:203-207）は対の両方に付け・外し、後から届いた記録にも付けるので、見せた細部より広い。厳しい側で、（仮）の印もあり、provisional.jsonl にも載っている。ただ本文は、Q5 の細部を置き換えたことを言っていない。
+  確認バッチと deep-review の席は、本人が見た形との差を D35 の本文から読めない（観点 1）
+- kind: technical
+- 提案: D35（仮）の本文に 1 行足す。「Q5 で見せた細部（行を作る 1 件に付ける）では、離席の間に付けた印が戻った後の行に出ない。そのため対の両方へ広げた」。provisional.jsonl の `rests_on` は今のままでよい
+- 処置: fixed D35 （Q5 で見せた細部を対の両方へ広げた理由の行を足した）
+
+## R42. 対を決める「同じ時刻」が、戻った記録のどの時刻かを言っていない
+- 成果物: openspec/changes/st24-withhold-from-satellites/specs/data-sensitivity/spec.md
+- 根拠: data-sensitivity:385 は「同じ利用者・同じ端末・同じ時刻の対」と言い、Scenario :396 は「10:10 に離席し 10:20 に戻った PC の『戻った』記録」、:407 は「同じ端末・同じ時刻の『離席した』記録」と言う。
+  対が当たるのは、戻った記録が離席の始まりの時刻（10:10）を持つからだ（engine.rs:572-579・day_records.rs:417-425）。ところが正典の desktop-collection:85-99 は、出入りを「その時刻とともに記録する」「そこから出た時刻が…残る」と言い、spec の言葉では戻った記録の時刻は 10:20 と読める。
+  そう読んで試験を組むと、:396 の偽データを 10:20 で積んで対が当たらない。spec だけでは真偽が決まらない（観点 2。重大度は低）
+- kind: technical
+- 提案: :385 を「同じ利用者・同じ端末で、離席の始まりの時刻が同じ対（戻った記録も、離席の始まりの時刻を記録の時刻として持ち、戻った時刻は区間の終わりに持つ）」とする。:396 の WHEN にも「記録の時刻は 10:10、区間の終わりは 10:20」と書く
+- 処置: fixed specs/data-sensitivity/spec.md （対の鍵を「離席の始まりの時刻」と言い、Scenario の WHEN に記録の時刻と区間の終わりを書いた）・D35・tasks 11.1（偽データの時刻）
+
+## R43. 読み出しの「対のどちらかに印があれば印あり」を、Scenario が独立に試さない
+- 成果物: openspec/changes/st24-withhold-from-satellites/specs/data-sensitivity/spec.md
+- 根拠: data-sensitivity:389 は、読み出しで対のどちらかに印があれば離席の行を印ありとする、と言う。これを言う Scenario は :399-402 だけで、その THEN「離席の行は印ありと示される」は、取り込みの段（:386）が戻った記録そのものに印を付ければ、読み出しで対を合わせなくても通る。
+  `normalize_all` で `enter` の `withheld_by` を `leave` の行へ合わせる直し（tasks 11.1）を抜いても緑のまま（観点 2。Requirement の本文だけが言っていて Scenario が言っていないこと。重大度は低）
+- kind: technical
+- 提案: 「離席した記録にだけ印があり戻った記録には無い状態」を試験の中で DB に直接置いて読み出す Scenario を 1 本足す（例:「離席した記録にだけ印があれば、戻った後の離席の行も印ありと示される」）。あるいは、D35 の後ではその状態が起きないとして :389 を消す。
+  :389 を残すなら、その状態で印の無い側（戻った記録）を指定して外したときにどうなるかも決める。いまは :77（印の無い記録を外すと件数 0 で何も変えない）と :387（対の両方を外す）のどちらが効くかが書かれていない。画面は印ありと出して「出さないを外す」を置くので、:77 が効くと外せない行が残る
+- 処置: fixed specs/data-sensitivity/spec.md （付ける・外す・後から届くで対の印はいつもそろうので、読み出しで対を合わせる SHALL を消し、行を作る 1 件の印をそのまま返すと書いた）・D35・tasks 11.1
+
+## R44. Task 11.1・11.3 の `st24_` の本数の下限 78 は、いまの本数 80 を下回る
+- 成果物: openspec/changes/st24-withhold-from-satellites/tasks.md
+- 根拠: tasks.md:139・:145・:147 は `cargo test -p ashiato-server st24_ -- --list` が 78 本以上かを見る。いま（3540a7195）の `cargo test -p ashiato-server st24_ -- --list 2>/dev/null | grep -c ": test$"` は 80。
+  78 は、code.md:21 の 75 本に 3 を足した数と見える。そうなら、R1〜R14 の処置（e714302d5）で増えた分が入っていない。新しい 3 本が 0 本でも、全体の下限は通る（観点 4。11.1 は `st24_away_pair_` の `-ge 3` が守るので、実害は 11.3 だけ。重大度は低）
+- kind: technical
+- 提案: 3 か所の 78 を 83（いまの 80 + Task 11.1 の 3 本）にする
+- 処置: fixed 11.1 （11.3 も。下限を 83 に）
+
+## R45. Q5 の答えの「確認」と、印の無い離席の行から「付けられる」ことの一部が Scenario に無い
+- 成果物: openspec/changes/st24-withhold-from-satellites/specs/browsing-views/spec.md
+- 根拠: Q5 の答えは「ほかの 1 件と同じボタンと確認」（deep.md:64）。外すときの確認を言う Scenario は離席の行だけ（browsing-views:54-57）。停止・除外の件数・取れていない区間の行の確認と、4 つのどの行でも「外す」を選んで印が外れることは、どの Scenario にも無い。
+  また、Scenario :59 の名前は「…印の無いまま 1 件で付けられる」だが、THEN（:62）はボタンが出ることだけを言い、押して付くことを言わない。
+  1 件の行の判定は 1 つの関数（`isMarkable`）にまとまるので、抜けても実装が分かれる余地は小さい（観点 1・2。重大度は低）
+- kind: technical
+- 提案: :49-52 の Scenario に続けて「4 つの行のどれも、外すときは『この 1 件の印を外しますか。』が出て、『外す』で印が外れる」を 1 本足す（tasks 11.2 で行ごとに別々の assert にする）。:59 の名前は THEN に合わせて「…離席の行には、1 件のボタンが出る」とするか、THEN に「押すと確認なしで印が付く」を足す
+- 処置: fixed specs/browsing-views/spec.md （Scenario「停止・除外・取れていない区間の行も、確認で外すを選ぶと印が外れる」を足し、「…印の無いまま 1 件で付けられる」の THEN に押すと確認なしで付くことを足した）・tasks 11.2・Global Constraints の本数（browsing-views 30・計 95）
+
+
+## R40〜R45 の処置の再確認（2026-12-04）
+
+- 機械: `openspec validate --strict` → valid。`check_chain.py` → OK。`check_scenarios.py` → 担保なし 7 件（前の 6 本と、R45 で足した 1 本。Task 11 の前なので想定どおり）。`review_triage.py` → FAIL 12 件（code.md R1・R2・R5〜R14 の再判定待ち。前と同じで、この席の対象外）。`spec_overlap.py candidates` → 0 件。browsing-views の ADDED の Scenario は 30 本で、tasks.md:14 の 30 / 95 と合う
+- R40 は閉じた。browsing-views:37 は「時刻順の記録のうち」に限っている。:39 は一覧の取れていない時間の行に置かないと言い、:43 に理由がある。data-sensitivity の読み出しの SHALL は消えた。ただし :39 の「置かない」は design のどの D にも書かれていない（R46）。:43 の理由の文は「消した」の行の時間では成り立たない（R48）
+- R41 は閉じた（design D35 の 1 つ目の項目）。ただし provisional.jsonl の D35 は古いまま（R47）
+- R42 は閉じた。data-sensitivity:385 が対の鍵を「離席の始まりの時刻」と言い、戻った時刻は区間の終わりに持つと言う。Scenario :396 の WHEN にも記録の時刻と区間の終わりがある。tasks 11.1 も偽データの時刻を言う
+- R43 は閉じた。読み出しで対を合わせる SHALL を消し、「付ける・外す・後から届くのどれでも対の印がそろう」を導出に置いた。片方だけに印がある状態は、印のある戻った記録の後に、その対の離席した記録が届くときにしか生まれない。
+  PC の収集は outbox の順に送る（`crates/collector-windows/src/sender.rs:188`・:228。積んだ順を起動をまたいで保つのは `outbox.rs:427-429` の試験）。そのため逆順は、離席した記録だけが個別に断られて後から送り直される場合に限る。重大度は無視できるとして指摘にしない
+- R44 は閉じた（tasks 11.1・11.3 の 3 か所が 83）
+- R45 は閉じた。Scenario「停止・除外・取れていない区間の行も、確認で外すを選ぶと印が外れる」（browsing-views:60-63）が足され、「…印の無いまま 1 件で付けられる」の THEN（:68）に押すと付くことが入った。残りは R48
+- :39 に Scenario が無いのは、隣の :38（画面に出ていない種類に置かない）と同じ扱いなので指摘しない
+
+## R46. 一覧の取れていない時間の行に「置かない」という決定が、design のどの D にも書かれていない
+- 成果物: openspec/changes/st24-withhold-from-satellites/design.md / specs/browsing-views/spec.md
+- 根拠: browsing-views:39（R40 の処置で足した SHALL）と tasks 11.2 の「1 日の一覧の取れていない時間の行（`GapRow`）には置かない」は、新しい振る舞いの決定である。`grep -n "一覧の取れていない\|GapRow\|取れていない時間の行" design.md provisional.jsonl` は 0 件。
+  この決定は Q5 の答えの写しにも数えられない。Q5 の問い（deep-questions-r3.json）の図と族は、滞在を開いた中の時刻順の記録の行だけを挙げ、一覧の行を「置く」「置かない」のどちらにも挙げていない（R40 の根拠）。
+  一方、「時刻順の記録のうち」の限定（:37）は Q5 の範囲をはっきりさせただけなので、写しに数えた。
+  観点 6 の規則では、どの D にも当たらない変更があると、答え以外の変更の決定は名指せない。review/answers.md はその行を書いていないので、このままでは合意は引き継がれず、本人に聞き直しになる（観点 3・6）
+- kind: technical
+- 提案: design に新しい D（仮）（例:「D36（仮）. 1 日の一覧の取れていない時間の行には印の操作を置かない」。理由は識別子が無く除外は複数の記録をまとめること。同じ記録は開ける行の時刻順の記録で付けられること。反転条件は本人が一覧の行でも付けたいと言ったら）を書き、provisional.jsonl に載せる。D34 の中に書くと D34 は仮でないので引き継げない。D（仮）にした後で answers.md を取り直せば、その D を名指せる
+- 処置: fixed D36 （一覧の取れていない時間の行に置かない決定を D36（仮）として design に書き、provisional.jsonl に載せた。spec の注記と tasks 11.2 から D36 を指す）
+
+## R47. provisional.jsonl の D35 の chosen が、処置の後の D35 と逆のことを言う
+- 成果物: openspec/changes/st24-withhold-from-satellites/provisional.jsonl
+- 根拠: provisional.jsonl:4 の D35 の `chosen` は「…読み出しはどちらかに印があれば印あり」のまま。処置の後の design D35（design.md:205）は「読み出しで対を合わせる段は足さない」と言う。作業木の `git status` に provisional.jsonl は無く、R43 の処置で直されていない。
+  台帳を読む別の席（deep-review）と確認バッチは、消した段を仮の決定として見る（重大度は低）
+- kind: technical
+- 提案: provisional.jsonl に D35 の行を足し直す（台帳は追記の形なので、同じ id で新しい `chosen`「対の両方にそろえる（付ける・外す・後から届いた戻った記録に付ける。読み出しは行を作る 1 件の印をそのまま返す）」の行を積む。書き方は既存の D31 の resolve の行にならう）
+- 処置: fixed provisional.jsonl （D35 の行は 3540a7195 で積んだばかりで、まだ別の席の確かめを受けていない。provisional.py add は同じ id を 2 度載せないので、その行の chosen を処置の後の形に直した）
+
+## R48. R45 の処置の残り（名前と WHEN の食い違い・4 つの主張の THEN・理由の文の言い過ぎ）
+- 成果物: openspec/changes/st24-withhold-from-satellites/specs/browsing-views/spec.md / tasks.md
+- 根拠:
+  - Scenario の名前「停止・除外・取れていない区間の行も、…」（browsing-views:60）は 3 つの行を挙げるが、WHEN（:62）は離席を含む 4 つの行を言う
+  - 「…印の無いまま 1 件で付けられる」の THEN（:68）は 4 つの主張（印が無い・ボタンが出る・『出さない（滞在の印）』が出ない・押すと確認なしで付く）を束ねる。tasks 11.2（tasks.md:141）は、この Scenario に別々の assert の指示を置いていない。押して付くことを見ない試験でも緑になる（R39 と同じ型）
+  - :43 の「同じ記録は、その時間を含む行を開いた時刻順の記録に出るので、そこで付けられる」は、「消した」の行の時間では成り立たない。その行は開けない（`web/src/DayView.tsx:247`）。前景の記録も同じだが、文は言い切っている（重大度はどれも低）
+- kind: technical
+- 提案: :60 の名前を「離席・停止・除外・取れていない区間の行も、…」にそろえる（tasks 11.2 の印の名前も合わせる）。tasks 11.2 の括弧に、:65 の Scenario も 4 つの主張を別々の assert にすると足す。:43 を「…開いた時刻順の記録に出る（「消した」の行の時間を除く。これは前景などの記録も同じ）」とする
+- 処置: fixed specs/browsing-views/spec.md （Scenario の名前を「離席・停止・除外・…」にそろえ、注記に「消した」の行の時間を除くと足した）・tasks 11.2 （印の名前と、別々の assert にする 3 つの主張）
+
+
+## R46〜R48 の処置の再確認（2026-12-04）
+
+- 機械: `openspec validate --strict` → valid。`check_chain.py` → OK。`check_scenarios.py` → 担保なし 7 件（前と同じ 7 本。Task 11 の前）。`review_triage.py` → FAIL 12 件（code.md の再判定待ち。この席の対象外）。`spec_overlap.py candidates` → 0 件。
+  `provisional.py check` が落とすのは D35・D36 の「provisional-review.md に別の席の確かめが無い」だけで、これはグラフの deep-review が書くもの。台帳の形（id ごとに 1 行・見出しの（仮）・rests_on の先）は通る
+- R46 は閉じた。design D36（仮）（design.md:210-213）が、一覧の取れていない時間の行に置かないことを理由と反転条件とともに書く。provisional.jsonl:5 に載り、rests_on は D34・Q5。browsing-views:43 と tasks 11.2・Global Constraints の仮の一覧（tasks.md:17）が D36 を指す。失う側が無く（API と台帳を変えない画面の置き場）、仮で進めてよい形
+- R47 は閉じた。provisional.jsonl:4 の D35 の chosen が「読み出しは行を作る 1 件の印をそのまま返す」になり、design D35 と合う。`provisional.py` は同じ id の行を 2 つ持てない（provisional.py:167）。D35 はまだ別の席の確かめの前なので、行を直す形でよい
+- R48 は一部が残る。
+  - 名前（browsing-views:60）は WHEN（:62）と同じく 4 つの行を挙げるようになった
+  - 理由の文（:43）は「消した」の行の時間を除くと言うようになった
+  - 別々の assert の指示は、:60 の Scenario に足された（tasks.md:141）。だが R48 が挙げた :65 の Scenario（THEN :68 が 4 つの主張を束ねる）には足されていない（R49）
+
+## R49. 「…印の無いまま 1 件で付けられる」の 4 つの主張に、別々の assert の指示がまだ無い
+- 成果物: openspec/changes/st24-withhold-from-satellites/tasks.md
+- 根拠: browsing-views:68 の THEN は 4 つの主張を束ねる（印が無い・『出さない』のボタンが出る・『出さない（滞在の印）』が出ない・押すと確認なしで印が付く）。R48 の 2 つ目の項目はこの Scenario を指していた。
+  処置で別々の assert の指示が足されたのは、tasks.md:141 の `離席・停止・除外・取れていない区間の行も、確認で外すを選ぶと印が外れる` だった。同じ行の末尾の `滞在に印を付けた時間の中の離席の行は、印の無いまま 1 件で付けられる` には括弧が無い。
+  押して付くことを見ない試験でも緑になる（R39 と同じ型。重大度は低）
+- kind: technical
+- 提案: tasks.md:141 の末尾の Scenario 名に「（印が無いこと・ボタンが出ること・『出さない（滞在の印）』が出ないこと・押すと確認なしで印が付くことを別々の assert にする）」を足す
+- 処置: fixed 11.2 （この Scenario の THEN の 4 つを別々の assert にする括弧を足した）
+
+
+- R49 の処置の再確認（2026-12-04）: 閉じた。tasks.md:141 の `滞在に印を付けた時間の中の離席の行は、印の無いまま 1 件で付けられる` の後に、THEN の 4 つ（印が無い・『出さない』のボタンが出る・『出さない（滞在の印）』が出ない・押すと確認なしで印が付く）を別々の assert にする括弧がある。`openspec validate --strict` は valid。新しい不備は無い
+
+
+## `spec --answers Q3,Q5,Q6` の確かめ（2026-12-04）
+
+mode: `spec --answers Q3,Q5,Q6`（第 4 回 Q6「継ぐ（いま作ってある形）」を写した回。対象は HEAD 551a11592 から未 commit の作業木への差分 —— design / proposal / specs/data-sensitivity / tasks）。観点 6 の結果は review/answers.md（Q3・Q5・Q6 とも写った。答え以外の変更は tasks の仮の一覧への D37（仮）の追記だけ）。
+
+### 機械の検査（先に写す）
+
+- `openspec validate st24-withhold-from-satellites --strict` → `Change 'st24-withhold-from-satellites' is valid`
+- `python3 scripts/check_chain.py .` → `chain: OK (0 件 / 未回収 0 件 / warn 1 件)`（warn は FR-109。ST24 と無関係）
+- `python3 scripts/check_scenarios.py . st24-withhold-from-satellites` → `scenarios: OK`（warn はほかの Story の印だけ）
+- `python3 scripts/review_triage.py . st24-withhold-from-satellites` → `triage: FAIL (8 件)`。全部 code.md（R5・R6・R17・R23・R30・R31・R34・R35 の判定の後に db27616 / 369b321 が成果物に触れた）。code の席の再判定待ちで、この席の対象外
+- `python3 scripts/spec_overlap.py candidates . st24-withhold-from-satellites` → `[]`
+- `python3 scripts/wording.py specs/data-sensitivity/spec.md design.md` → design.md:228「の口」（R54）。spec.md:11 ほかの「合言葉」「る口」は前からある文で、この回の差分ではない
+- `python3 scripts/agreement.py spec-digest …` → `7596e11a…`（answers.md と同じ）。`deep_draft.py` の `_reflected(cd, [Q5, Q6])` は True、`reask` は空、`status` は settled
+
+### 観点ごと
+
+- 観点 1: D38 は本人の決定になった（design.md:222 の見出しに（仮）が無い・:224・provisional.jsonl:8 の resolved・tasks.md:16-17）。「D20・D21 が変われば継ぎ方を合わせる」（deep.md:84）は design.md:224 の末尾にある。数値を含む決定は無い。族の 3 つのうち 2 つが Scenario に無い（R51）
+- 観点 2: この回の差分は Scenario を足し・変えていない。R51 を除き該当なし
+- 観点 3: 置き場の誤りは該当なし（確かめた範囲: この回の design D38 の変更が観測できる振る舞いを足していないこと・specs の変更が導出元の 1 行だけで実装の名前を足していないこと。proposal の Capabilities の節と specs/ のディレクトリはこの回の差分が触れていないので突き合わせ直していない）。proposal:20 の出所の書き方は R53
+- 観点 4: Task 12 はコマンドと終了条件を持つ。`[x]` の Task は書き換えられていない。Scenario の本数と Task の名指しが古い（R50）
+- 観点 5: check_chain の観点 8 は通っている。docs/stories/ST24.md の「価値」（:14-16）と「完了の判定」（:53-57。1 件に印を付けられ外すときは確認・既にある記録は印なし・履歴の版は親の印）は、Q6 の「継ぐ」と矛盾しない。handoff の古い行は R52
+- 観点 6: review/answers.md
+- 観点 7: 該当なし（spec_overlap.py candidates が 0 件）
+- 観点 8: R54
+
+## R50. tasks の Scenario の本数（95 本）と「全部この Task が名指しする」が、settle で足した 8 本を数えていない
+- 成果物: openspec/changes/st24-withhold-from-satellites/tasks.md
+- 根拠: tasks.md:14 は「data-sensitivity の ADDED 57 本・browsing-views の ADDED 30 本・data-durability の ADDED 2 本と MODIFIED で足した 6 本、計 95 本 … 全部このファイルのどこかの Task が名指しする」と言う。
+  いまの specs の `#### Scenario:` は data-sensitivity の ADDED 64・browsing-views の ADDED 31・data-durability 2・MODIFIED で足した 6 で、計 103 本（awk で `## ADDED Requirements` の節ごとに数えた）。
+  tasks.md のどの行も名指していない ST24 の Scenario が 4 本ある（spec の全 Scenario 名を `grep -F` で tasks.md に当てた。MODIFIED の既存の Scenario を除く）:
+  `まとめて外す途中で滞在の印が残る記録があっても、後の記録の印が外れたことはその場で出る`（browsing-views）・`統合で広がった部分の位置の 1 件の印を外しても、滞在の印は残る`・`吸収された滞在の気分も、吸収先の滞在の気分と一緒に印を持ち、一緒に外れる`・`別の端末の同じ時刻の離席の記録は、対として扱わない`（data-sensitivity）。
+  印は試験にある（withhold_tests.rs:1104・:1672・:3233、web/e2e/st24-withhold.spec.ts:671）ので check_scenarios は通る。この回の Task 12 は D38 の 4 本を名指したが、ほかの 4 本は残った
+- kind: technical
+- 提案: tasks.md:14 を「data-sensitivity の ADDED 64 本・browsing-views の ADDED 31 本 … 計 103 本」に直す。残りの 4 本は、済んだ Task の `[x]` を書き換えずに、Task 12 に「確かめる Scenario」として名指しを足す（または 12.2 を足す）。`cargo test` と e2e の検証の行を、その 4 本の置き場に合わせる
+- 処置: fixed tasks.md （14 行目の本数を 65・31・計 104 に直し、名指しの無かった 4 本を Task 12.2 に置いた）
+
+## R51. Q6 の族のうち「同じ内容ハッシュの行が後から届く」2 つを、どの Scenario も試験も名指していない
+- 成果物: openspec/changes/st24-withhold-from-satellites/specs/data-sensitivity/spec.md
+- 根拠: Q6 の族（deep.md:89・deep-questions-r4.json の family）は「同じ content_hash の行が 1 件ずつ届く」「2 台の PC の同じ訪問」「同じ内容の行が書庫から届く」の 3 つを Q6 で決めると挙げ、答えは「継ぐ」。
+  Requirement の本文（data-sensitivity:430-431）は「仲間」一般で言うが、後から届く 3 本の Scenario（:444・:449・:454）の WHEN はどれも「同じ訪問」（時刻と URL が同じ・別の PC）。同じ内容ハッシュの行を名指すのは付けるの Scenario（:439。WHEN :441）だけで、その THEN の外す半分も同じ訪問の 2 行しか見ない（:442）。
+  試験も同じで、後から届く 3 本（withhold_tests.rs の `st24_settle_folded_visit_arriving_later_inherits_the_mark`:2528・`st24_settle_archive_store_inherits_fold_mark_in_the_sweep_without_per_row_lock`:2594・`st24_settle_fold_inheritance_upgrades_a_span_mark_to_user`:2719）は、先の行をどれも `visit` で乱数の内容ハッシュ（第 4 引数 `Uuid::new_v4()`）で置き、後の行は同じ時刻と URL の別の端末の訪問（取り込み API・書庫の外部識別子・`visit` の乱数のハッシュ）で、先の行と内容ハッシュのそろう後着の行が 1 つも無い。同じ内容ハッシュの 2 行を置くのは付ける試験（:2474 の `same`）だけで、そこは後着でない。継ぐ段が同じ訪問の畳み方（`withhold.rs` の `fold_group` の 2 つ目）だけを見る形に壊れても、Scenario は全部緑のまま
+- kind: technical
+- 提案: data-sensitivity に Scenario を 1 本足す（例「印のある記録と同じ内容ハッシュの行が後から届くと印を持つ」。WHEN: 1 件で印を付けた記録と同じ内容ハッシュの行が、取り込み API と書庫の格納の後の見回りで届く / THEN: どちらの行も 1 件で付けた印を持つ）。Task 12 に試験を足す行と本数（`st24_settle_` -ge 12 など）を置く
+- 処置: fixed specs/data-sensitivity/spec.md （Scenario「印のある記録と同じ内容ハッシュの行が後から届くと印を持つ」を足した）・12.1 （その試験を足す指示と本数 -ge 12 / -ge 94）
+
+## R52. ST45 への申し送りが、Q6 を「本人に返した」のまま書いている
+- 成果物: docs/handoff/ST45.md
+- 根拠: docs/handoff/ST45.md:59「**畳んだ行の仲間**（ST24 D38。deep.md Q6 で本人に返した）」。Q6 は deep-answers-5.txt で答えが「継ぐ」になり、design.md:224 は D38 を本人の決定にした。申し送りを読む ST45 は、D38 がまだ仮か未決かと読む（重大度は低）
+- kind: technical
+- 提案: 括弧を「（ST24 D38。deep.md Q6 で本人が継ぐと決めた）」にする
+- 処置: fixed D38 （D38 を引く申し送り docs/handoff/ST45.md:59 の括弧を「本人が継ぐと決めた」に直した）
+
+## R53. proposal は「付ける・外すで仲間がそろう」まで Q6 の本人の答えとして名指すが、Q6 は遅れて届く行だけを問うた
+- 成果物: openspec/changes/st24-withhold-from-satellites/proposal.md
+- 根拠: proposal.md:20 に足した文は「…付ける・外すで仲間の全部がそろい、印の後に遅れて届いた仲間も印を継ぐ（Q6 の本人の答え・D38）」と、括弧を文の全体に掛ける。
+  Q6 の問い（deep-questions-r4.json の question・decide、deep.md:80）は「印を付けた後、その仲間が遅れて届いたとき」だけを問うた。付ける・外すで仲間の全部に付け・外すのは code.md R7 の直し（判定 ADDRESSED）で、design のどの D の節も決定として書いていない（D38 の本文 :226 は R7 を前置きとして引くだけ）。
+  data-sensitivity:435 の導出元も Q6 と D38 だけを挙げる。後で「付ける・外す」の形を変えたくなったとき、本人の決定に見えて止まる（重大度は低）
+- kind: technical
+- 提案: proposal.md:20 の括弧を「（付ける・外すは code.md R7。遅れて届いた仲間は Q6 の本人の答え・D38）」に分ける。data-sensitivity:435 の導出元にも code.md R7 を足す
+- 処置: fixed proposal.md （specs/data-sensitivity/spec.md の導出元も。付ける・外すは code.md R7、遅れて届く仲間は Q6・D38 と出所を分けた）
+
+## R54. D38 の「取り込みの口で分ける」が、口を言い換えに使っている
+- 成果物: openspec/changes/st24-withhold-from-satellites/design.md
+- 根拠: design.md:228「継ぐ場所は取り込みの口で分ける」（`wording.py` が「の口」で拾った）。指しているのは API の 1 つのエンドポイントではなく、1 件ずつ保存する取り込みと書庫の格納という 2 つの経路。D38 はこの回で本人の決定の節になり、ST45 の上流も読む（重大度は低）
+- kind: technical
+- 提案: 「継ぐ場所は取り込みの経路で分ける」にする
+- 処置: fixed design.md （「取り込みの経路で分ける」）
+
+
+## R50〜R54 の処置の再確認（2026-12-04）
+
+- 機械: `openspec validate --strict` → valid。`check_chain.py` → OK（warn は FR-109）。`check_scenarios.py` → `scenarios: FAIL (担保なし 1 件)`。1 件は処置で足した「印のある記録と同じ内容ハッシュの行が後から届くと印を持つ」で、試験は Task 12.1（`[ ]`）が足す。下流の前の段の状態で R にしない。
+  `review_triage.py` → FAIL 8 件（code.md だけ。この席の対象外）。`spec_overlap.py candidates` → 0 件。`wording.py`（data-sensitivity・design・proposal）→ 前からある data-sensitivity:11 の「る口」だけで、design.md:228 は拾わない。spec-digest は `f4b4759b…`（review/answers.md と同じ）
+- R50 は閉じた。tasks.md:14 は「data-sensitivity の ADDED 65 本・browsing-views の ADDED 31 本・… 計 104 本」で、数え直した数（data-sensitivity の ADDED 65・browsing-views 31・data-durability 2・MODIFIED で足した 6）と合う。ST24 の Scenario の全部の名前を `grep -F` で tasks.md に当てると、名指しの無いものは 0 件。名指しの無かった 4 本は 12.2（tasks.md:155-159）にあり、済んだ Task の `[x]` は書き換えられていない
+- R51 は一部が残る。Scenario（data-sensitivity:459-462）と Task 12.1 の試験の指示は足された。だが WHEN は「同じ内容ハッシュの行」とだけ言い、同じ訪問の畳み方（`withhold.rs:637-645`）でも仲間になる行を除いていない（R55）
+- R52 は閉じた。docs/handoff/ST45.md:59 が「deep.md Q6 で本人が継ぐと決めた」
+- R53 は閉じた。proposal.md:20 の括弧が「付ける・外すは `review/code.md` R7。遅れて届いた仲間は Q6 の本人の答え・D38」に分かれ、data-sensitivity:435 の導出元も同じ形に分かれた
+- R54 は閉じた。design.md:228 が「継ぐ場所は取り込みの経路で分ける」
+
+## R55. 足した Scenario の WHEN は、同じ訪問の畳み方でも通る行を除いていない
+- 成果物: openspec/changes/st24-withhold-from-satellites/specs/data-sensitivity/spec.md
+- 根拠: 内容ハッシュはソース・時刻・本文から作る（`crates/server/src/ingest.rs:254-262` の `content_hash_of`）。閲覧の訪問（`c02-browser-history` の `visit`）で同じ内容ハッシュの行を作ると、時刻と URL も同じになり、同じ訪問の畳み方（`withhold.rs:637-645` の `folded_visit_sql`）でも仲間になる。
+  data-sensitivity:461 の WHEN は「1 件で印を付けた記録と同じ内容ハッシュの行」とだけ言うので、閲覧の訪問で置いた試験でも Scenario を満たす。その試験は、内容ハッシュの畳み方（`folded_by_hash_sql`）が壊れても緑のまま。R51 が挙げた穴は Scenario の文では閉じていない。
+  別の訪問にする指示は Task 12.1 の括弧（tasks.md:151「同じ時刻と URL の別の端末の訪問にしない」）にしかない。tasks は archive で正典に残らない（重大度は低）。
+  なお、同じ内容ハッシュで外部識別子の違う行は取り込みで保存される（`lib.rs` の `ON CONFLICT (user_id, logical_source, external_id) WHERE external_id IS NOT NULL`。record-envelope「同じ内容の複数行が 1 件として読める」）ので、WHEN が言う行は届きうる
+- kind: technical
+- 提案: :461 の WHEN を「1 件で印を付けた記録（閲覧の訪問でない記録。例: 携帯の位置）と同じ内容ハッシュの行が…」にする。Task 12.1 の括弧もその種類に合わせる
+- 処置: fixed specs/data-sensitivity/spec.md （WHEN を「閲覧の訪問でない記録と、外部識別子が違い同じ内容ハッシュの行」にした）
+
+## R56. 足した Scenario の THEN の台帳の行に、別々の assert の指示が無い
+- 成果物: openspec/changes/st24-withhold-from-satellites/tasks.md
+- 根拠: data-sensitivity:462 の THEN は 3 つを言う（取り込み API の行が保存の直後に印を持つ・書庫の行が見回りの後に印を持つ・台帳にそれぞれ「付ける」の行が 1 つ）。tasks.md:151 は前の 2 つ（と、書庫の行が格納の直後に印を持たないこと）を別々の assert にすると言うが、台帳の行の数には触れない。台帳を見ない試験でも緑になる（R39・R49 と同じ型。重大度は低）
+- kind: technical
+- 提案: tasks.md:151 の括弧に「台帳の『付ける』の行が、2 つの行のそれぞれに 1 つあることも別の assert にする」を足す
+- 処置: fixed 12.1 （台帳の「付ける」の行を取り込み API の行と書庫の行で別々に assert する指示を足した）
+
+## R57. design の Open Questions の Q6 の行が、足した Scenario を写し先に挙げていない
+- 成果物: openspec/changes/st24-withhold-from-satellites/design.md
+- 根拠: design.md:252「`spec --answers Q3,Q5,Q6` で D38 を本人の決定とし、`data-sensitivity`『…』の導出元と Task 12 に写した」。R51 の処置で、Q6 の族を名指す Scenario「印のある記録と同じ内容ハッシュの行が後から届くと印を持つ」（data-sensitivity:459）も写し先になった。Q3〜Q5 の行は写した Requirement・Scenario を挙げているので、この行だけ写し先が欠ける（重大度は低）
+- kind: technical
+- 提案: :252 を「…の導出元と Scenario『印のある記録と同じ内容ハッシュの行が後から届くと印を持つ』、Task 12 に写した」にする
+- 処置: fixed design.md （Open Questions の Q6 の行に足した Scenario を挙げた）
+
+
+## R55〜R57 の処置の再確認（2026-12-04）
+
+- 機械: `openspec validate --strict` → valid。`check_chain.py` → OK。`check_scenarios.py` → FAIL（担保なし 1 件。前と同じく足した Scenario の試験で、Task 12.1（`[ ]`）が足す）。`review_triage.py` → FAIL 8 件（code.md だけ。この席の対象外）。`spec_overlap.py candidates` → 0 件。spec-digest は `04c11bce…`（review/answers.md と同じ）
+- R55 は閉じた。data-sensitivity:461 の WHEN が「1 件で印を付けた閲覧の訪問でない記録と、外部識別子が違い同じ内容ハッシュの行」になった。同じ訪問の畳み方（`withhold.rs` の `folded_visit_sql`）は `c02-browser-history` の `visit` どうしだけを仲間にするので、この WHEN の行は内容ハッシュの畳み方でしか仲間にならない。外部識別子が違うことも書かれ、取り込みで保存される条件（`ON CONFLICT … WHERE external_id IS NOT NULL`）と合う。tasks.md:151 の括弧も「先の記録は閲覧の訪問でない種類にする」と合わせてある
+- R56 は閉じた。tasks.md:151 の括弧に「台帳の『付ける』の行が取り込み API の行と書庫の行にそれぞれ 1 つあることを別々の assert にする」がある。THEN（:462）の 3 つの主張に、それぞれ assert の指示がある
+- R57 は閉じた。design.md:252 が、導出元と Scenario「印のある記録と同じ内容ハッシュの行が後から届くと印を持つ」と Task 12 を写し先に挙げる
+- 新しい不備は無い（確かめた範囲: この回の 3 つの処置の差分と、それが触れた data-sensitivity:459-462・tasks.md:151・design.md:252）
+
+## spec --answers Q3,Q7 の確かめ（2026-12-04）
+
+- 機械: `openspec validate --strict` → valid。`check_chain.py` → OK（warn は FR-109）。`check_scenarios.py` → OK。`review_triage.py` → FAIL 33 件（code.md の R48〜R50 などの re-review の判定。この席の対象外）。`spec_overlap.py candidates` → 0 件。`wording.py`（design・browsing-views）→ 「合言葉」を design.md:51・:240〜:270・browsing-views:106 で拾う。正典が「画面の合言葉」110 件・「今の合言葉」39 件で使う既存の語なので R にしない
+- 基線は HEAD（ca61716a0）から未 commit の作業木。差分は Q7 の写し（design D40・Risks・Open Questions、browsing-views:106 の導出元、tasks.md:3・:16・:17、docs/handoff/ST38.md・ST24.md）だけ。推奨の案（合言葉の照合・`web_session.rs`・回数の制限）は、D40・Risks・Open Questions・tasks.md:16 の否定の形のほかに無い
+- Task を足さないのは妥当。外す API や画面に合言葉を足すと、今の Scenario が赤くなる: data-sensitivity:83-86「確認済みの指定を添えると印が外れる」（識別子と確認済みの指定だけで件数 1）・browsing-views:127-130「確認で外すを選ぶと印が外れる」・:142-145・:162-165（「外す」を選ぶだけで外れる）。答えの振る舞いは前から Scenario で固定されている
+
+## R58. tasks の Global Constraints の仮の一覧に D39（仮）が無い
+- 成果物: openspec/changes/st24-withhold-from-satellites/tasks.md
+- 根拠: design.md:233「### D39（仮）. 縮んだ滞在を外したとき、今の時間の外に残る自分の時間帯は残す」・provisional.jsonl に D39 の行がある。tasks.md:17 は「本人の答えに依る決定: D13〜D15・D31・D32・D34・D38・D40。仮: D16〜D30・D33・D35〜D37」で、D39 がどちらにも無い。この回の差分は同じ行に D40 を足したが、D39 は HEAD（ca61716a0）の時点から抜けている（R50 の後の D37 の記載漏れと同じ型。重大度は低）
+- kind: technical
+- 提案: tasks.md:17 の仮の一覧を「D16〜D30・D33・D35〜D37・D39」にする。D39 の本文・Scenario・試験は変えない
+- 処置: fixed tasks.md —— tasks.md の Global Constraints の仮の一覧を「D16〜D30・D33・D35〜D37・D39」にした。D39 の本文・Scenario・試験は変えていない。あわせて同じ節の Q6 と Q7 のあいだの「。 /」を「 /」に直した（表記だけ）
+
+## R58 の処置の再確認（2026-12-04）
+
+- R58 は閉じた。tasks.md:17 が「仮: D16〜D30・D33・D35〜D37・D39」になり、design.md の（仮）の見出し（D16〜D30・D33・D35〜D37・D39）と合う。tasks.md:16 の「。 /」→「 /」は表記だけで、Q6・Q7 の文は変わっていない。ほかの成果物（design・specs・handoff）の差分は前の確かめから変わっていない。spec-digest は `bd388539…`（review/answers.md と同じ）
