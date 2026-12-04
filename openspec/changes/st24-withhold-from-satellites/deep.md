@@ -79,6 +79,7 @@
 
 - 問い: 画面で 1 件に畳まれる記録（同じ `content_hash` の行・2 台の PC から届いた同じ訪問）に印を付けた後、その仲間が遅れて届いたとき、遅れて届いた行にも同じ印を付けるか
 - 答え: (未回答)
+  （deep-answers-4.txt は第 3 回の答え（Q5 -> 置く）と同じ中身で、Q6 の答えが無かった。2026-12-04 record。Q5 の記録は変えない。Q6 はもう一度聞く）
 - kind: irreversible
 - loss: exported（継がないと、画面は「出さない」と出すのに遅れて届いた行は印なしで残り、ST45 の後に衛星へ出る）
 - 出所: `provisional-review.md` D38・design D38・`review/code.md` R7・R22・R31・R32・`crates/server/src/withhold.rs` の `inherit_fold_mark`・`inherit_fold_marks`
