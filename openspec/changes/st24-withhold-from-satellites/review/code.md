@@ -449,3 +449,81 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
 - kind: technical
 - 処置: fixed D38 —— `inherit_fold_mark` は 1 件ずつ保存する取り込み（`Settle::InTx`）だけが呼ぶ（lib.rs）。書庫の格納（`Settle::Later`）は 1 件ごとに錠も `fold_group` も取らず、格納の直後の書庫の見回り（`stay_store::mark_archive_arrivals`）が印の錠を 1 回取り、`withhold::inherit_fold_marks`（`fold_group` と同じ 2 つの畳み方を共有の SQL 断片 `folded_by_hash_sql` / `folded_visit_sql` で持つ 1 本の UPDATE）でまとめて継ぐ。位置の無い書庫でも継ぐ（滞在の錠は取らない。R78 の試験はそのまま通る）。継ぐ行は格納の結果（`StoreOutcome::row_id`。入れた行も重複だった既存の行も）で指す —— 書庫の要求の識別子は読みごとに `new_v4()` で作り直すので、見回りが落ちて読み直した周では重複の行を指さず、印を継げなくなる（`mark_archive_arrivals` に `rows` を足し、`archive/worker.rs` の 2 か所が格納の結果から渡す）。格納は commit 済みなので、見回りの前に仲間へ付けた印はその求めの `fold_group` がこの行も見て付ける —— 錠を省いた 1 件ごとの先読みは、同時の付け外しと互いを見落とすので採らない。D38（仮）に置き場を追記。試験 `st24_settle_archive_store_inherits_fold_mark_in_the_sweep_without_per_row_lock`（格納は錠を待たない・見回りを飛ばして読み直した周の重複の行でも継ぐ。lib.rs の条件を外すと「書庫の格納が印の錠を待った」、見回りが要求の識別子で指すと「同じ訪問は継ぐ（読み直しでも）」で落ちることを確かめた）
 - 判定: ADDRESSED（re-review 3 @9e2b41d8766552eac7a147d8d81c0d1b133b4aa9）
+
+## final review 2 回目（688a759..c368c9e）
+
+申し送り「st17-daily-feeling R18 — 主観の既定の感度はコードの分岐で持っている」（docs/handoff/ST24.md）は、1 回目の final review で対応済みと判断した。開始時より後に増えた項目は無い。今回は 03daf35..HEAD の直しを全部読み、枝の全体は withhold.rs・取り込みの後段・書庫の見回り・画面の印の部品を読み直した。deletion.rs・day_records.rs の差分、DayView.tsx の本文、.down.sql の全体は読み直していない。結論はすべてコードを読んで出したもので、試験は走らせていない。
+
+## R29. 最後のコードの木で、サーバの試験全体が緑になった証跡が無い。最後に全体を走らせたときは、直しが触った書庫の経路の試験が 1 本落ちた
+- 成果物: crates/server/src/archive_flow_tests.rs:3696 / crates/server/src/stay_store.rs（`mark_archive_arrivals`）/ crates/server/src/archive/worker.rs
+- 根拠:
+  - `.superpowers/sdd/verify-attempts.jsonl` の最後の `cargo test -p ashiato-server` は、2026-12-04T11:41:14 に FAIL した。走らせた木 `77dd8976c` は e576fb0df（最後のコードの commit）の木と同じ。
+  - ログ `.superpowers/sdd/logs/20261204-113446-unit.log` の結果は `2162 passed; 1 failed`。落ちたのは `archive_flow_tests::archive_erased_window_persistent_marking_failure_is_ledgered_and_throttled` で、文言は「store_failed の後も走査のたびに読み直している left: 5 right: 3」。
+  - その後は、この 1 本だけに絞った実行（2 回とも PASS）しか無い。
+  - `evidence.jsonl` の最新（11.3 / 9.1）は、1852ea053 と e576fb0df より前に取ったもの。
+  - AGENTS.md は「絞った実行は Task の完了の証跡にしない」と定めている。
+  - 失敗の側の振る舞いは、引数が増えた以外に変わっていないとコードからは読める。時間に依る揺れの見込みが高いが、それを実証したものは無い。
+- kind: technical
+- 提案: HEAD で `scripts/verify-run 11.3` と `9.1` を走らせ、全体の PASS の証跡を取り直す。再現したら、throttle の判定と見回りの失敗の数え方を、`mark_archive_arrivals` に `rows` を渡すようにした直しとの関係で調べる
+
+## R30. 畳んだ行の仲間に印をそろえる振る舞い（R7 の付け外しの範囲、D38 の後から届いた行の継承）と、滞在の気分の欄の出し方（D37）が、spec の Requirement と Scenario に無い
+- 成果物: openspec/changes/st24-withhold-from-satellites/specs/data-sensitivity/spec.md / openspec/changes/st24-withhold-from-satellites/specs/browsing-views/spec.md / crates/server/src/withhold_tests.rs / web/src/__tests__/st24-stay-feeling-mark.test.ts
+- 根拠:
+  - data-sensitivity に足した Requirement は、気分（D37、363 行目）と離席の対（D35、395 行目）まで。「畳んで 1 件に見える同じ content_hash の行と、2 台の PC の同じ訪問は、付ける・外す・後から届いた行の継承で印をそろえる。書庫の行は格納の後の見回りで継ぐ」という観測できる振る舞いは、design D38（仮）と review/code.md にしか書かれていない。
+  - 試験 `st24_settle_folded_visit_arriving_later_inherits_the_mark` と `st24_settle_archive_store_inherits_fold_mark_in_the_sweep_without_per_row_lock` に Scenario の印が無い。
+  - 同じ種類の決定でも、D35 と D37 は Requirement を足しているのに D38 は足しておらず、扱いがそろっていない。
+  - D37 の画面の規則「欄の記録の全部に印があるときだけ『出さない』と出す」は、design と jsdom の試験にしか無い。browsing-views:88 の文だけでは、一部の記録にだけ印がある欄をどう出すかが決まらない。
+  - ST45 の門と後の作り直しが正典として読むのは spec なので、仮の決定が反転したときに、外す対象を Scenario からたどれない。
+- kind: technical
+- 提案: data-sensitivity に、畳んだ行の仲間の印の Requirement と Scenario を足し、上の 2 本の試験に印を付ける。browsing-views に、気分の欄の印の出し方を 1 文足す。直した後に `check_scenarios.py` を走らせ直す
+
+## R31. R28 の処置の後で、D38 の台帳の文と ST45 への申し送りが古いままになっている
+- 成果物: openspec/changes/st24-withhold-from-satellites/provisional.jsonl（D38）/ openspec/changes/st24-withhold-from-satellites/design.md（D38）/ docs/handoff/ST45.md
+- 根拠:
+  - D38 の `chosen` には「保存と同じまとまりで新しい行にも…付け」とあるが、書庫ではもう当てはまらない。書庫の行は、格納を commit した後の見回りで継ぐ。
+  - D38 の `cost` は「照会が 1 つ増える」とだけ書いている。1 件ずつ保存する取り込みが毎回、利用者ごとの錠（`inherit_fold_mark` → `lock_user`）を取ることが書かれていない。
+  - docs/handoff/ST45.md の畳んだ行の仲間の節には、書庫の格納から見回りまでの間（見回りが落ちて読み直すまでを含む）は印が無い状態で読める、という注記が無い。1 行上の D20 の節には同じ種類の注記がある。
+- kind: technical
+- 提案: 書庫は格納の後の見回りで継ぐことと、その間に印が無い隙間があることを、D38 の `chosen` と `cost`、design、ST45 への申し送りにそれぞれ 1 文足す。`cost` には、取り込みのたびに錠を取ることも書く
+
+## R32. 印の継承は、既に `user:span` を持つ行を `user` へ上げない
+- 成果物: crates/server/src/withhold.rs（`inherit_fold_mark` / `inherit_fold_marks`）
+- 根拠:
+  - 付けるときの `put_user_mark` は、仲間の `user:span` を `user` に上げる（D21）。継承の 2 つの関数は `withheld_at IS NULL` の行にしか付けない。
+  - 継承は `mark_ingested` / `mark_arrivals` の後に走る。そのため、先に `user:span` が付いた後着の行は、`user:span` のまま残る。
+  - その後で滞在の印を外すと、`free_locations` がその行の印を外し、仲間だけが `user` のまま残る。R7 と R22 で直したのと同じ食い違いになる。
+  - 今の取り込みでは、この状態には至らないと読んだ。書庫の位置の行は `external_id: None`（archive/worker.rs:1084）なので、同じ content_hash の行が入らない。訪問を畳むのは `c02-browser-history` だけで、位置の範囲の外にある。
+- kind: technical
+- 提案: 継承でも `user:span` を `user` に上げる。上げないなら、至らない理由を D38 に書く
+
+## R33. 位置の無い書庫の見回りは、継ぐ行が空でも印の錠を取る
+- 成果物: crates/server/src/stay_store.rs（`mark_archive_arrivals` の位置の無い枝）
+- 根拠: `rows` が空でも（全件が弾かれたときなど）トランザクションを開き、`lock_user` を取る
+- kind: technical
+- 提案: 枝の先頭で `rows` が空なら抜ける
+
+## R34. 1 日の並びの行の直列化が、D16 の読み出しの形と合っていない（Task 10 F1。HEAD でも残っている）
+- 成果物: openspec/changes/st24-withhold-from-satellites/design.md（D16）/ crates/server/src/stay_store.rs:1625
+- 根拠:
+  - D16（仮）は、読み出しで `withheld: boolean` を返し、印が無ければ `withheld_by: null` を返すと定めている。
+  - `DayEntry` は、`withheld` が false で `withheld_by` が None のとき、欄ごと出さない。
+  - OpenAPI ではこの 2 つの欄が required に入っていないので、契約のファイルとは合っている。合っていないのは design の文だけ。
+- kind: technical
+- 提案: D16 に「1 日の並びの行では、印が無ければ欄ごと出さない」と書く
+
+## R35. 外部識別子の更新で、有効な時間帯へ時刻が移った既存の行に印が付かないことが、design に書かれていない（Task 4 F6。HEAD でも残っている）
+- 成果物: openspec/changes/st24-withhold-from-satellites/design.md / crates/server/src/lib.rs（取り込みの後段の `mark_ingested`）
+- 根拠:
+  - 取り込み口は、新しく入った行（`row.is_some()`）にだけ `mark_ingested` を呼ぶ。
+  - 書庫の経路では、見回りの `mark_arrivals(..., None)` が時間帯の範囲で拾うので、この漏れは起きない。
+  - 1 件ずつ保存する経路で外部識別子を持つ位置のソースは、読んだ範囲には無かった。起きる見込みは低い。
+- kind: technical
+- 提案: design の「残るもの」に 1 行書く
+
+## R36. check-immutable の ST24 の台本は判定が緩い（Task 5 F2・F3。HEAD でも残っている）
+- 成果物: tools/check-immutable.d/202612030900_st24-withhold.sh:62 / tools/check-immutable.d/202612030900_st24-withhold.sh:78
+- 根拠:
+  - 凍結した列の書き換えを拒んだかを「何かのエラーが出たか」で判定している。SQL の誤りや権限のエラーでも OK になる。
+  - `echo "== Scenario: $scenario"` は変数のままなので、Scenario の突き合わせに数えられない。Scenario は Rust の試験の印で押さえてある。
+- kind: technical
+- 提案: `out` を錠の文言で照合する。Scenario の名前は文字どおりに書く
