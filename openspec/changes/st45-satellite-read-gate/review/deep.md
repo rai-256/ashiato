@@ -91,7 +91,7 @@
 - 根拠: defaults.md C11（1 記録 1 行・64 文字の内容のハッシュ・切り詰めを拒む）/ FR-88 の表（外部 AI は位置・アプリ利用・ウィンドウ・URL を最初から読める）/ docs/requirements.md:1385-1389（NFR-9: 月 100 円以内。拠点外の保管は年 12 GB 前後の想定）/ premises.md に量の行が無い
 - kind: daily
 - 提案: premises.md に、本人の D-01 の種類ごとの 1 日の件数（`logical_source` ごとの件数を 1 回数える）と、AI が 1 問で読む期間の想定から出した台帳の年の量を書く。多ければ、持ち方（ハッシュを `bytea` にする、求め 1 回 1 行に識別子の配列を持つ）を design で決める。持つ情報は変わらないので B（仮でよい）。
-- 処置: fixed defaults.md C18・premises.md —— 量は下流が本人の DB で数えて書き、多ければ持ち方だけを変える（残す情報は変えない）
+- 処置: fixed D19 仮 —— defaults.md C18 を design D19（仮）に写した。量は下流がスクリプトで数えて design に書き、本人の DB には確認バッチ（13.1）で当てる。多ければ持ち方だけを変える（残す情報は変えない。反転条件は D19（仮））
 
 ## R7. P1・P3 の確かさが、書いた確かめ方と合わない（P1 はこの席で走らせて 4 を確かめた）
 - 成果物: openspec/changes/st45-satellite-read-gate/premises.md
