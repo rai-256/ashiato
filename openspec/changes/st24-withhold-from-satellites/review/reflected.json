@@ -54,5 +54,19 @@
     "reask": "",
     "visual": [],
     "at": "2026-12-04T06:03:23Z"
+  },
+  {
+    "answers": "deep-answers-6.txt",
+    "ids": [
+      "Q7"
+    ],
+    "spec_digest": "bd388539c9a5cf8d786ccf38d665a17326dbff60da1c0f75c9535e20fbc3f565",
+    "other": "tasks の Global Constraints の仮の一覧に D39（仮）を足した（「D16〜D30・D33・D35〜D37」→「D16〜D30・D33・D35〜D37・D39」。tasks.md:17。R58 の処置で、HEAD の時点からの記載漏れの直し。D39 の本文・Scenario・試験は変えていない）",
+    "other_decisions": [
+      "D39"
+    ],
+    "reask": "",
+    "visual": [],
+    "at": "2026-12-04T09:50:07Z"
   }
 ]
