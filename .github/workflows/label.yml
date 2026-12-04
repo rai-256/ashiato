@@ -1,0 +1,101 @@
+name: label
+# ラベル（official・beta）を番号へ動かす・取り下げる手動実行（ST62 D4・D15）。タグ v* の push で起きる workflow は持たない。
+# 判定と書き込みは tools/release/label.sh に置く。YAML には論理を書かない。
+# plan: 読むだけの判定（Environment なし・鍵の secrets なし）。結果は run の要約に出る。下書きを読むため書き込みの権限の token を持つが、書く要求は出さない。
+# apply: 本人の承認（Environment release）を待ち、守りの確かめ → 判定をもう一度 → 署名 → 配布物の検査 → 書く。
+run-name: label ${{ inputs.op }} ${{ inputs.label }} ${{ inputs.number }}
+on:
+  workflow_dispatch:
+    inputs:
+      op:
+        description: 操作（move=ラベルを番号へ動かす・retract=ラベルの無い公開リリースを下書きへ戻す）
+        type: choice
+        required: true
+        options: [move, retract]
+      label:
+        description: ラベル
+        type: choice
+        required: true
+        options: [official, beta]
+      number:
+        description: 番号（例 0.4.1）
+        type: string
+        required: true
+# ラベルの操作は 1 本ずつ走らせる（code.md R12）。並ぶと互いに相手のラベルを外し、同じ説明文を両方が書いて片方が消える。
+# 走っている run は止めない（書き込みの途中で止めると、ラベルの行が食い違ったまま残る）
+concurrency:
+  group: label
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  plan:
+    # 判定の job は Environment を持たずに書く権限の token（ルールセットの例外）を持つので、main の commit の label.sh だけを走らせる。
+    # 承認の job は Environment release の枝の規則で main に限られ、needs: plan で判定の後にしか始まらない
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    # osv.dev や GitHub が応答しないとき、runner を握らない
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { fetch-depth: 0, persist-credentials: false }
+      # shell: bash を書く（書かないと bash -e で走り、pipefail が無い）。入力は env で渡し、run に埋め込まない
+      - shell: bash
+        run: tools/release/label.sh plan "$OP" "$LABEL" "$NUMBER"
+        env:
+          OP: ${{ inputs.op }}
+          LABEL: ${{ inputs.label }}
+          NUMBER: ${{ inputs.number }}
+          GH_TOKEN: ${{ github.token }}
+          ASHIATO_LABELS_OPEN: ${{ vars.ASHIATO_LABELS_OPEN }}
+          # 作業木に token を残さず、スクリプトの中の git（配布元の印の読み）にだけ渡す
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: url.https://x-access-token:${{ github.token }}@github.com/.insteadOf
+          GIT_CONFIG_VALUE_0: https://github.com/
+  apply:
+    needs: plan
+    runs-on: ubuntu-24.04
+    environment:
+      name: release
+    permissions:
+      contents: write
+      # check-guards.sh approvals が release Environment の保護規則を読める（GET environments は actions の読みが要る）
+      actions: read
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      # 守りの確かめ（rules・environments・approvals）は label.sh の中で、署名と書き込みの前に走る。
+      # 取り下げと移動は step を分け、署名の secrets は移動の step にだけ渡す（取り下げは署名しない。code.md R24）
+      - if: inputs.op == 'retract'
+        shell: bash
+        run: tools/release/label.sh retract "$NUMBER"
+        env:
+          NUMBER: ${{ inputs.number }}
+          GH_TOKEN: ${{ github.token }}
+          ASHIATO_LABELS_OPEN: ${{ vars.ASHIATO_LABELS_OPEN }}
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: url.https://x-access-token:${{ github.token }}@github.com/.insteadOf
+          GIT_CONFIG_VALUE_0: https://github.com/
+      - if: inputs.op == 'move'
+        shell: bash
+        run: tools/release/label.sh apply "$LABEL" "$NUMBER"
+        env:
+          LABEL: ${{ inputs.label }}
+          NUMBER: ${{ inputs.number }}
+          GH_TOKEN: ${{ github.token }}
+          ASHIATO_LABELS_OPEN: ${{ vars.ASHIATO_LABELS_OPEN }}
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: url.https://x-access-token:${{ github.token }}@github.com/.insteadOf
+          GIT_CONFIG_VALUE_0: https://github.com/
+          ASHIATO_SIGNING_KEYSTORE_B64: ${{ secrets.ASHIATO_SIGNING_KEYSTORE_B64 }}
+          ASHIATO_SIGNING_STORE_PASSWORD: ${{ secrets.ASHIATO_SIGNING_STORE_PASSWORD }}
+          ASHIATO_SIGNING_KEY_ALIAS: ${{ secrets.ASHIATO_SIGNING_KEY_ALIAS }}
+          ASHIATO_SIGNING_KEY_PASSWORD: ${{ secrets.ASHIATO_SIGNING_KEY_PASSWORD }}
+          ASHIATO_EXPECT_CERT_SHA256: ${{ vars.ASHIATO_CERT_SHA256 }}
