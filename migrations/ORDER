@@ -76,3 +76,6 @@
 202611152200_update_history_rolled_back
 # ST24: 記録ごとの「どの衛星にも出さない」の印の列・台帳・時間帯の表・読むビュー（design D1・D2・D11・D16・D24・D26）
 202612030900_withhold_mark
+# ST38: 種類の表・論理ソースの種類・欄の表・宣言と承認・最初の承認（design D1・D2・D4・D5・D6）
+202612031200_satellite_kinds
+202612031300_source_export_view

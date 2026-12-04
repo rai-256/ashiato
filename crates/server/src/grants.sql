@@ -23,3 +23,11 @@ REVOKE UPDATE, DELETE ON core.update_history FROM ashiato_app;
 -- 印の時間帯は外す（`released_at` を足す）ために UPDATE を残し、削除だけ外す（門が外す以外の書き換えを断る）。
 REVOKE UPDATE, DELETE ON core.withhold_ledger FROM ashiato_app;
 REVOKE DELETE ON core.withhold_span FROM ashiato_app;
+
+-- 種類の登録簿・欄の表・宣言と承認・最初の承認の印（ST38 / design D17）。どの表にも DELETE・TRUNCATE を渡さない。
+-- 論理ソースの種類の選び直し（core.source.kind_id の UPDATE）は表への UPDATE が既にある。
+REVOKE INSERT, UPDATE, DELETE ON core.kind_field FROM ashiato_app;
+REVOKE INSERT, UPDATE, DELETE ON core.initial_approval_applied FROM ashiato_app;
+REVOKE INSERT, UPDATE, DELETE ON core.data_kind FROM ashiato_app;
+REVOKE DELETE ON core.satellite_declaration FROM ashiato_app;
+REVOKE DELETE ON core.satellite_approval FROM ashiato_app;

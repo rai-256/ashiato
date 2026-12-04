@@ -11,7 +11,7 @@ use serde_json::Value;
 const USAGE: &str = "使い方: satellite_api contract <大きい版> | page <大きい版> | index";
 
 /// 版のページの断りの種別の表（値・状態の番号・意味。design D5）。契約の型の説明との一致は試験が見る。
-const REFUSALS: [(&str, u16, &str); 6] = [
+const REFUSALS: [(&str, u16, &str); 10] = [
     ("unauthorized", 401, "資格情報が無いか認められない"),
     ("not_satellite", 403, "衛星の資格情報でない"),
     (
@@ -21,6 +21,22 @@ const REFUSALS: [(&str, u16, &str); 6] = [
     ),
     ("not_found", 404, "契約に無い道"),
     ("method_not_allowed", 405, "契約に無いメソッド"),
+    (
+        "unknown_kind",
+        400,
+        "宣言が名指しした種類を知らない（`unclassified` も名指しできない）",
+    ),
+    (
+        "invalid_origin",
+        400,
+        "書く宣言の分類が `collected`・`authored`・`derived` のどれでもない",
+    ),
+    ("invalid_body", 400, "宣言の本文の形が合わない"),
+    (
+        "builtin_satellite",
+        409,
+        "最初から登録されている AI の資格情報では宣言できない",
+    ),
     (
         "internal",
         500,

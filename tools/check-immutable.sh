@@ -1237,6 +1237,9 @@ ST03_UP=(202609120940_source_columns 202609120941_event_columns 202609120942_ded
 psql -c "DROP SCHEMA core CASCADE;" >/dev/null
 for m in "${MIGS[@]}"; do psql < "migrations/$m.sql" >/dev/null; done
 down_fail=0
+# **ST38 の書き出し用の読み出しを、さらにその前に戻す**（最後に足した版。論理ソースの列を読むので、先に戻さないと ST03 の戻しが依存で落ちる）
+psql < "migrations/202612031300_source_export_view.down.sql" >/dev/null 2>&1 \
+  || { echo "  NG 202612031300_source_export_view.down.sql が当たらない"; fail=1; down_fail=1; }
 # **ST23 の本文ごと消す操作をいちばん先に戻す**（最後に足した版。core.stay_erased_purge が ST41 の end_time を読むので、
 # これを戻さないと ST41 の戻しが依存で落ちる）。戻して進め直せること、2 回目の戻しも当たることまで見る
 psql < "migrations/202610240500_record_purge.down.sql" >/dev/null 2>&1 \

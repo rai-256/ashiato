@@ -37,20 +37,31 @@ fn is_denied(e: &sqlx::Error) -> bool {
 async fn app_role_privileges_reach_every_table() {
     let app = testdb::app_pool().await;
     let tables = core_tables(&app).await;
+    let read_only_tables = ["data_kind", "kind_field", "initial_approval_applied"];
     for (name, owner) in &tables {
         let q = format!("core.\"{name}\"");
         for (privilege, want) in [
             ("SELECT", true),
-            ("INSERT", true),
-            // 更新の履歴は読むことと足すことだけ（ST51 / design D10）
+            // 種類の登録簿・欄の表・最初の承認の印は読むだけ（ST38 / design D17）
+            ("INSERT", !read_only_tables.contains(&name.as_str())),
+            // 更新の履歴は読むことと足すことだけ（ST51 / design D10）。宣言と承認は消せない（ST38 / D17）
             // 出さない印の台帳は追記のみ・時間帯は消せない（ST24 / design D2・D11。grants.sql が REVOKE する）
             (
                 "UPDATE",
-                name != "update_history" && name != "withhold_ledger",
+                name != "update_history"
+                    && name != "withhold_ledger"
+                    && !read_only_tables.contains(&name.as_str()),
             ),
             (
                 "DELETE",
-                name != "update_history" && name != "withhold_ledger" && name != "withhold_span",
+                name != "update_history"
+                    && name != "withhold_ledger"
+                    && name != "withhold_span"
+                    && !read_only_tables.contains(&name.as_str())
+                    && !matches!(
+                        name.as_str(),
+                        "satellite_declaration" | "satellite_approval"
+                    ),
             ),
             ("TRUNCATE", false),
             ("REFERENCES", false),

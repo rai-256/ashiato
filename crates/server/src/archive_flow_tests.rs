@@ -22,13 +22,13 @@ fn watch(time: &str, title: &str) -> String {
 }
 
 /// 置き場・写し・DB をひとまとめにした足場。落ちても片付くよう `TempDir` が消す。
-struct Inbox {
+pub(crate) struct Inbox {
     /// 起こした取り込み器。**落ちると止まる**ので、足場が生きている間だけ握る。
     workers: std::sync::Mutex<Vec<crate::archive::worker::WorkerHandle>>,
     inbox: PathBuf,
     downloads: PathBuf,
     copies: PathBuf,
-    pool: sqlx::PgPool,
+    pub(crate) pool: sqlx::PgPool,
     user: uuid::Uuid,
     /// 見回りの間隔を読む、この足場専用の登録簿の行（間隔 1 秒）。
     scan_row: &'static str,
@@ -37,8 +37,12 @@ struct Inbox {
 }
 
 impl Inbox {
-    async fn new(name: &str) -> Self {
-        let pool = testdb::pool().await;
+    pub(crate) async fn new(name: &str) -> Self {
+        Self::on(name, testdb::pool().await).await
+    }
+
+    /// 渡した DB の上に足場を組む（回で共有しない DB で見たいとき）。
+    pub(crate) async fn on(name: &str, pool: sqlx::PgPool) -> Self {
         let tmp = tempfile::Builder::new()
             .prefix(&format!("ashiato-{name}-"))
             .tempdir()
@@ -70,7 +74,7 @@ impl Inbox {
         }
     }
 
-    fn spawn(&self, keep_copies: bool) {
+    pub(crate) fn spawn(&self, keep_copies: bool) {
         let handle = crate::archive::worker::spawn_inspecting(
             self.pool.clone(),
             self.config(keep_copies),
@@ -82,7 +86,7 @@ impl Inbox {
     }
 
     /// その中身の形に印を置く（`tools/archive-shape.sh --confirm` と同じことを直に行う）。
-    async fn confirm(&self, kind: crate::archive::classify::KnownKind, bytes: &[u8]) {
+    pub(crate) async fn confirm(&self, kind: crate::archive::classify::KnownKind, bytes: &[u8]) {
         let shape =
             crate::archive::worker::shape_for_file(kind, "Takeout/fixture.json", bytes).unwrap();
         sqlx::query(
@@ -98,7 +102,7 @@ impl Inbox {
     }
 
     /// 専用のフォルダへ書庫を置く。
-    fn put(&self, name: &str, entries: &[(&str, &[u8])]) {
+    pub(crate) fn put(&self, name: &str, entries: &[(&str, &[u8])]) {
         write_zip(&self.inbox.join(name), entries);
     }
 
@@ -108,7 +112,7 @@ impl Inbox {
     }
 
     /// 条件が満たされるまで待つ。満たされなければ `why` を添えて落とす。
-    async fn until<F, Fut>(&self, why: &str, mut check: F)
+    pub(crate) async fn until<F, Fut>(&self, why: &str, mut check: F)
     where
         F: FnMut() -> Fut,
         Fut: std::future::Future<Output = bool>,
@@ -125,7 +129,7 @@ impl Inbox {
         assert!(waited.is_ok(), "{why}");
     }
 
-    async fn events(&self, logical_source: &str) -> i64 {
+    pub(crate) async fn events(&self, logical_source: &str) -> i64 {
         sqlx::query_scalar(
             "SELECT count(*) FROM core.event
               WHERE user_id = $1 AND logical_source = $2 AND deleted_at IS NULL",
@@ -389,7 +393,7 @@ async fn archive_flow_skipped_files_are_counted_in_the_ledger() {
 ///
 /// **`titleUrl` を持たせる** —— 見分け（`classify`）は最初の項目の `titleUrl` で
 /// 種類を決めるので、これが無いと読む対象にすらならない。
-fn myactivity(product: &str) -> String {
+pub(crate) fn myactivity(product: &str) -> String {
     format!(
         r#"[{{"header":"{product}","title":"見た","titleUrl":"https://www.google.com/search?q=x","time":"2026-09-12T03:00:00Z","products":["{product}"]}}]"#
     )
@@ -3193,7 +3197,7 @@ async fn archive_erased_cascade_marks_and_restores_records_points() {
 /// （sequence は transaction が巻き戻っても戻らない）。
 /// **条件にこの利用者を入れる**ので、DB を共有する他の試験には掛からない。
 struct LateMarkFault {
-    pool: sqlx::PgPool,
+    pub(crate) pool: sqlx::PgPool,
     name: String,
     table: &'static str,
 }

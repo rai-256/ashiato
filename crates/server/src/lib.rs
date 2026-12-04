@@ -33,6 +33,8 @@ mod api_tests;
 /// アプリの役割の権限（ST28 / design D4）。
 #[cfg(test)]
 mod app_role_tests;
+/// 衛星の宣言と承認の状態（ST38 / design D4・D7・D8）。
+pub mod approvals;
 pub mod archive;
 #[cfg(test)]
 mod archive_flow_tests;
@@ -141,6 +143,8 @@ pub mod ingest;
 /// 打ち切られた回の残りを消すことを台本が確かめるための探り（CH05）。
 #[cfg(test)]
 mod killed_probe_tests;
+/// 種類の登録簿の読み出しと、論理ソースの種類の選び直し（ST38 / design D1・D2・D6・D13・D14・D19）。
+pub mod kinds;
 pub mod media;
 #[cfg(test)]
 mod media_coverage_tests;
@@ -255,6 +259,30 @@ mod source_acquisition_tests;
 pub mod sources;
 #[cfg(test)]
 mod sources_tests;
+/// 承認・取り消し・見送るの口と、衛星の一覧の状態（ST38 / design D4・D5・D8・D13・D14・D18）。
+#[cfg(test)]
+mod st38_approve_tests;
+/// 衛星の宣言の口（ST38 / design D4・D7・D8・D15）。
+#[cfg(test)]
+mod st38_declare_tests;
+/// 種類・欄・宣言・承認の書き出し（ST38 / design D11）。
+#[cfg(test)]
+mod st38_export_tests;
+/// 資格情報の発行にパスワードを求める（ST38 / design D13）。
+#[cfg(test)]
+mod st38_issue_tests;
+/// マイアクティビティの製品名で種類を入れる（ST38 / design D3）。
+#[cfg(test)]
+mod st38_myactivity_tests;
+/// 宣言の増減と承認待ち・衛星を外すと取り消す・行の持ち方（ST38 / design D4・D18・D21）。
+#[cfg(test)]
+mod st38_pending_tests;
+/// 種類を選び直す口（ST38 / design D13・D14・D19・D20）。
+#[cfg(test)]
+mod st38_reassign_tests;
+/// 種類の登録簿・論理ソースの種類・欄の表・最初の承認の移行（ST38 / design D1〜D6・D20）。
+#[cfg(test)]
+mod st38_registry_tests;
 /// 衛星向けの API の契約（ST42）。
 #[cfg(test)]
 mod st42_tests;
@@ -4723,6 +4751,11 @@ fn api_router(app: App) -> Router {
             "/satellites",
             get(satellite_admin::satellites_get).post(satellite_admin::satellites_post),
         )
+        .route("/kinds", get(kinds::kinds_get))
+        .route(
+            "/sources/{logical_source}/kind",
+            put(kinds::source_kind_put),
+        )
         .route(
             "/satellites/{id}",
             delete(satellite_admin::satellites_delete),
@@ -4730,6 +4763,18 @@ fn api_router(app: App) -> Router {
         .route(
             "/satellites/{id}/credentials",
             post(satellite_admin::credentials_post),
+        )
+        .route(
+            "/satellites/{id}/approvals",
+            post(approvals::approvals_post),
+        )
+        .route(
+            "/satellites/{id}/approvals/{kind}/{direction}",
+            delete(approvals::approvals_delete),
+        )
+        .route(
+            "/satellites/{id}/declarations/{kind}/{direction}/dismiss",
+            post(approvals::dismiss_post),
         )
         .route(
             "/satellites/{id}/credentials/{cid}",
@@ -4749,6 +4794,12 @@ fn api_router(app: App) -> Router {
         .route(
             "/satellite/v1/me",
             get(satellite_api::me_get).fallback(satellite_api::method_not_allowed),
+        )
+        .route(
+            "/satellite/v1/declaration",
+            put(satellite_api::declaration_put)
+                .get(satellite_api::declaration_get)
+                .fallback(satellite_api::method_not_allowed),
         )
         // 版の受け口（ST42 D11）。字面の道に当たらない衛星向けの求めを断る。契約の口ではない
         .route("/satellite", any(satellite_api::unmatched))
@@ -5143,11 +5194,16 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         web_session::collector_setup_post,
         web_session::collector_token_post,
         web_session::web_password_post,
+        kinds::kinds_get,
+        kinds::source_kind_put,
         satellite_admin::satellites_get,
         satellite_admin::satellites_post,
         satellite_admin::satellites_delete,
         satellite_admin::credentials_post,
         satellite_admin::credentials_delete,
+        approvals::approvals_post,
+        approvals::approvals_delete,
+        approvals::dismiss_post,
         places_post,
         places_get,
         place_candidates_get,
@@ -5269,7 +5325,19 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         web_session::CollectorSetupError,
         web_session::WebPasswordChangeRequest,
         web_session::WebPasswordChangeError,
+        kinds::KindsOut,
+        kinds::KindOut,
+        kinds::KindSource,
+        kinds::KindField,
+        kinds::ReassignRequest,
+        kinds::ReassignError,
+        kinds::ReassignErrorBody,
         satellite_admin::SatelliteOut,
+        satellite_admin::SatellitesOut,
+        approvals::KindStatus,
+        approvals::ApprovalRequest,
+        approvals::ApprovalError,
+        approvals::ApprovalErrorBody,
         satellite_admin::CredentialOut,
         satellite_admin::IssueRequest,
         satellite_admin::IssuedCredential,

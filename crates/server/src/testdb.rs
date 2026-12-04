@@ -534,6 +534,25 @@ pub async fn scratch() -> TestDb {
     }
 }
 
+/// 空の使い捨て DB に、`MIGRATIONS` の中で名前が `name` の版の**手前まで**を当てる（ST38）。
+/// 「移行の前の DB」に行を足してから、その移行を当てる試験のための足場。版の記録と付与は当てない（素の `raw_sql`）。
+/// 返した `TestDb` を試験の最後まで持つ（Drop が DB を消す）。`name` が `MIGRATIONS` に無ければ落ちる。
+pub async fn scratch_migrated_before(name: &str) -> (TestDb, sqlx::PgPool) {
+    let db = scratch().await;
+    let pool = db.pool().await;
+    let upto = crate::MIGRATIONS
+        .iter()
+        .position(|(n, _)| *n == name)
+        .unwrap_or_else(|| panic!("MIGRATIONS に {name} が無い"));
+    for (label, sql) in &crate::MIGRATIONS[..upto] {
+        sqlx::raw_sql(sql)
+            .execute(&pool)
+            .await
+            .unwrap_or_else(|e| panic!("{label}: {e}"));
+    }
+    (db, pool)
+}
+
 /// 環境からだけ読む。**既定の URL（固定の合言葉入り）は持たない**（ST28 / design D19）。
 /// 無ければ飛ばさずに落ちる。値（合言葉入りの URL）は出さない。
 fn url_from_env(name: &str) -> String {

@@ -24,6 +24,8 @@ fn media_sql() -> &'static str {
 const MEDIA_DOWN: &str = include_str!("../../../migrations/202610181200_media_capture.down.sql");
 /// 後の版（ST24）が本文の表・原本の表を読むビューを足したので、この版を戻す前に、それを逆順で戻す。
 const WITHHOLD_DOWN: &str = include_str!("../../../migrations/202612030900_withhold_mark.down.sql");
+const SOURCE_EXPORT_DOWN: &str =
+    include_str!("../../../migrations/202612031300_source_export_view.down.sql");
 
 /// 全版を当てた使い捨ての DB。
 async fn migrated_db() -> (PgPool, impl std::future::Future<Output = ()>) {
@@ -460,6 +462,12 @@ async fn st09_mig_external_id_kind_is_set_only_when_no_records() {
 #[tokio::test]
 async fn st09_mig_down_drops_when_empty_and_keeps_tables_with_rows() {
     let (fresh, drop) = migrated_db().await;
+    // 戻すのは新しい移行から。ST38 の読み出し（core.source_export）は ST09 の足した欄に依るので、先にその版の
+    // 本物の戻し手順を当てる（手書きの写しにしない。review/code.md R29）
+    sqlx::raw_sql(SOURCE_EXPORT_DOWN)
+        .execute(&fresh)
+        .await
+        .unwrap();
     sqlx::raw_sql(WITHHOLD_DOWN).execute(&fresh).await.unwrap();
     sqlx::raw_sql(MEDIA_DOWN).execute(&fresh).await.unwrap();
     let gone = scalar_bool(
