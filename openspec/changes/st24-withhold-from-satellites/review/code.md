@@ -282,3 +282,18 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
 - 結論: 不一致（1 件。R15）。14 項目の検証コマンドは今の HEAD でどれも rc=0 で、申告の rc とは一致する。ずれは、spec の「同じ端末」をどの試験も固定していないこと（R15）
 - 確かめた範囲: tasks の全検証コマンドを走らせ直した（全体の試験 2155+53・tasks.md の全接頭辞の `--list` の本数・clippy・check-migrations・check-immutable・check-released-migrations・check-openapi・check_scenarios・tsc・vitest 528・e2e 61 本と 18 本・D10 の grep）。Task 11 の守りを 5 通り壊した（離席の対・後から届く・端末の鍵・印の有無の条件・isMarkable）。Task 11 の 7 本の Scenario の印の先を全部読んだ。対の作り方を収集アプリの engine.rs と突き合わせた。R1・R2・R5 の試験があることを抜き取りで確かめた
 - 見ていない範囲: R1〜R14 の直しが妥当か（settle_review の席の判定）。HTTP の `/day/records` を通した離席の行の印の読み出し（関数の層だけ読んだ）。1 日の一覧の取れていない時間の行に印の操作が無いこと（D36）の画面での確かめ。実機の Windows の収集アプリから届く離席の対。取り込みと印の API の並行の実測
+
+## security review（688a759..c15b5b0）
+
+見た経路:
+- `POST /records/withhold`・`/records/withhold/release` → `access_log::middleware`（衛星は 403・合言葉なしは 401）→ `web_session_only`（`withhold.rs:1004`。`Caller::WebSession` 以外は 403）→ `target_row` が持ち主を記録の行から決め、添えた `user_id` は照合だけ（`withhold.rs:100`）（4）
+- 印を外す（`withheld_at = NULL`）SQL は `withhold.rs:412`・`:513`・`:863` の 3 か所だけで、どれも `release`（`:789`）の下。`release` の呼び手は `release_post` だけ（`grep withhold::` の結果）。取り込み・作り直し・消去は印を付けるか錠を取るだけ（3）
+- 取り込み（API の合言葉）→ `ingest_request` → `mark_ingested` / `inherit_idle_pair_mark` / `inherit_feeling_mark`（`lib.rs:2089-2124`）。届いた値は bind だけで、`format!` に入るのは定数（`MARK_SPAN`）・別名・`stay_store` の SQL 片だけ（`withhold.rs:180`・`:304`・`:329`）（3）
+- 1 日の読み出し・`/stays/detail` → 応答に `withheld` / `withheld_by` を足すだけ。本文の欄は増えない（`lib.rs:3295-3298`）（2）
+- 移行 → `core.withhold_ledger`（`event_id`・`logical_source`・印・時間帯の id。本文を持たない）と `core.withhold_span`（滞在の始まり・終わり。削除を `grants.sql` と trigger で断る）。本文ごと消した滞在の時間は既存の `core.erasure_span`（`202610240500_record_purge.sql:28`）が既に残しているので、新しく残る私的データは無い（3）
+- 画面 → `web/src/withhold.ts` は同じ origin の `fetch` の JSON。cookie は `SameSite=Strict`（`web_session.rs:600`）。`innerHTML` などの追加は 0 件（2）
+- 衛星向けの口 → まだ記録を返さない（`access_log.rs:171` の注記）。印を効かせるのは ST45 で、この差分で印を無視して記録を出す口は増えていない（2）
+安全の決め手: 印を外せる経路は `release` 1 つで、その入口 `release_post` は必ず `web_session_only` を通る —— 確かさ 4。`tools/verify-env.sh` の後に `scripts/quiet-run sec -- cargo test -p ashiato-server --lib -- st24_api_ every_route_refuses_satellite` を走らせ、rc=0・19 passed（ログ `.superpowers/sdd/logs/20261204-095953-sec.log`）。ログインなしは 401、API の合言葉は 403（`st24_api_withhold_with_api_token_is_forbidden`・`st24_api_release_with_api_token_is_forbidden`）、衛星の資格情報は openapi の全部の口で 403（`every_route_refuses_satellite`。`docs/openapi.json:1475`・`:1515` に新しい 2 本が載っている）。外す SQL が 3 か所だけであることは grep で確かめた（3）
+見ていない範囲: 書き出し（`export.rs`）の印の列の中身。e2e の偽データの置き方（既存の開発用の合言葉の既定値をそのまま使っている。新しい秘密は無い）。依存の追加は無い（`Cargo.toml`・`package.json`・gradle の差分 0）
+
+指摘なし
