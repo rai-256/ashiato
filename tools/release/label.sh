@@ -4,7 +4,7 @@
 # 組み直さない（build.sh・cargo・gradlew を呼ばない）。配布物は番号の下書き build-<番号> から取り寄せる。
 # apply は承認の後の段（ST62 D1・D6・D7・D13・D17・D18）: 守りの確かめ → plan → 取り寄せ・署名 → 公開リリース・記録のタグ・ラベルの行を書く。
 # 走らせ直すと、揃っていない所から続ける（置いた配布物は上書きしない）。要求の宛先は --repo（既定は GITHUB_REPOSITORY）だけ。
-# 使い方: label.sh [--repo <owner/repo>] plan <move|retract> <official|beta> <番号> | apply <official|beta> <番号> | verify-labels | --self-test
+# 使い方: label.sh [--repo <owner/repo>] plan <move|retract> <official|beta> <番号> | apply <official|beta> <番号> | retract <番号> | verify-labels | --self-test
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -16,7 +16,7 @@ EXPIRE_SECONDS=$((90 * 86400))
 
 die() { echo "NG: $*" >&2; exit 1; }
 usage() {
-  echo "使い方: $0 [--repo <owner/repo>] plan <move|retract> <official|beta> <番号> | apply <official|beta> <番号> | verify-labels | --self-test" >&2
+  echo "使い方: $0 [--repo <owner/repo>] plan <move|retract> <official|beta> <番号> | apply <official|beta> <番号> | retract <番号> | verify-labels | --self-test" >&2
   exit 2
 }
 
@@ -263,6 +263,27 @@ verify_labels() {
   fi
   (( beta <= 1 )) || die "beta を持つ公開リリースが 2 つ以上ある:$beta_tags"
   echo "OK: ラベルの数の決まりを確かめた（official $official・beta $beta）"
+}
+
+# 取り下げ（D14）。ラベルの無い公開リリースだけを下書きへ戻す。記録のタグと下書き build-<番号> は消さない。
+# 先に守りの確かめ（apply と同じ 3 つ）。ラベルの行が空でなければ「先にラベルを別の番号へ動かす」で落ちる
+retract() {
+  local number="$1" name rel line words release_tag repo_args=()
+  check_number "$number"
+  release_tag="v$number"
+  if [[ -n "${GH_REPO:-}" ]]; then repo_args=(--repo "$GH_REPO"); fi
+  for name in rules environments approvals; do
+    "$ROOT/tools/release/check-guards.sh" "$name" "${repo_args[@]+"${repo_args[@]}"}" >/dev/null \
+      || die "取り下げの前の守りの確かめに落ちた: $name。何も書かない"
+  done
+  rel=$(view_release "$release_tag")
+  [[ -n "$rel" ]] || die "公開リリース $release_tag が無い"
+  line=$(jq -r '.body // ""' <<<"$rel" | grep -E '^ashiato-labels:' | head -n1 || true)
+  words="${line#ashiato-labels:}"
+  [[ -z "${words//[[:space:]]/}" ]] || die "$release_tag はラベルを持つ（$line）。先にラベルを別の番号へ動かす"
+  [[ "$(jq -r '.isDraft' <<<"$rel")" != true ]] || { echo "OK: $release_tag は既に下書き"; return 0; }
+  gh release edit "$release_tag" --draft=true >/dev/null || die "$release_tag を下書きへ戻せない"
+  echo "OK: $release_tag を下書きへ戻した（記録のタグと build-$number は残す）"
 }
 
 # 承認の後の段。書く順は「公開リリースを先行公開の下書きとして作り配布物を置く → 記録のタグ → 公開 → ラベルの行 → リリースの種類」。
@@ -897,11 +918,49 @@ EOF
   no_remote_writes || return 1
   [[ -z "$(ls -A "$state/assets" | grep '^v' || true)" ]] || { echo "公開リリースの置き場ができた"; return 1; }
 
+  # ---- 取り下げと、ラベルの行の読み直し（D14・D6）----
+  run_retract() {
+    env -u GITHUB_STEP_SUMMARY -u GITHUB_REPOSITORY PATH="$fake:$PATH" LABEL_FAKE_CALLS="$calls" LABEL_FAKE_STATE="$state" "$ls" --repo o/throwaway retract "$@" 2>&1
+  }
+
+  echo "== Scenario: ラベルの無い公開リリースを下書きへ戻し、記録のタグを残す"
+  reset_world; mkdraft 0.2.5 "$c5"; mkrelease 0.2.5 ""; record_tag 0.2.5 "$c5"
+  : >"$pushes"; : >"$calls"
+  out=$(run_retract 0.2.5) || { echo "$out"; return 1; }
+  grep -q '^release edit v0.2.5 --draft=true' "$calls" || { cat "$calls"; return 1; }
+  ! grep -Eq '^release (delete|create|upload)|^api .*(DELETE|POST)' "$calls" || { cat "$calls"; return 1; }
+  ! grep -Eq '^release edit .*(build-|--notes)' "$calls" || { cat "$calls"; return 1; }
+  [[ ! -s "$pushes" ]] || { cat "$pushes"; return 1; }
+  [[ "$(rel_field 0.2.5 '.isDraft')" == true && -f "$state/rel/build-0.2.5.json" ]] || return 1
+  [[ -n "$(git -C "$bare" tag -l v0.2.5)" && -n "$(git -C "$bare" tag -l build-0.2.5)" ]] || { echo "タグが消えた"; return 1; }
+
+  echo "== Scenario: ラベルの付いた公開リリースは取り下げない"
+  reset_world; mkdraft 0.2.5 "$c5"; mkrelease 0.2.5 official; record_tag 0.2.5 "$c5"
+  : >"$pushes"; : >"$calls"
+  if out=$(run_retract 0.2.5); then echo "$out"; return 1; fi
+  grep -q '先にラベルを別の番号へ動かす' <<<"$out" || { echo "$out"; return 1; }
+  no_remote_writes || return 1
+  ! grep -Eq '^api .*(DELETE|POST|PATCH)' "$calls" || { cat "$calls"; return 1; }
+
+  echo "== Scenario: ベータ版だけを付けた後の読み直しは通る"
+  reset_world; mkpublic 0.2.5 beta
+  out=$(run_plan verify-labels) || { echo "$out"; return 1; }
+
+  echo "== Scenario: 正式版のラベルが 2 つの公開リリースにあれば、読み直しで落ちる"
+  reset_world; mkpublic 0.2.5 official; mkpublic 0.2.6 official
+  if out=$(run_plan verify-labels); then echo "$out"; return 1; fi
+  grep -q 'v0.2.5' <<<"$out" && grep -q 'v0.2.6' <<<"$out" || { echo "$out"; return 1; }
+
+  echo "== Scenario: 正式版を付けた後に正式版のラベルがどこにも無ければ、読み直しで落ちる"
+  reset_world; mkpublic 0.2.5 ""
+  jq '.isPrerelease = false' "$state/rel/v0.2.5.json" >"$state/r.new" && mv "$state/r.new" "$state/rel/v0.2.5.json"
+  if out=$(run_plan verify-labels); then echo "$out"; return 1; fi
+
   echo "== 判定の台本は、止まっても一時ファイルを残さない"
   [[ -z "$(ls -A "$work/tmp")" ]] || { echo "一時ファイルが残った:"; ls -A "$work/tmp"; return 1; }
   if [[ -n "$outer_tmp" ]]; then export TMPDIR="$outer_tmp"; else unset TMPDIR; fi
 
-  echo "OK: ラベルの判定と承認の後の段を確認した"
+  echo "OK: ラベルの判定・承認の後の段・取り下げ・読み直しを確認した"
 }
 
 if [[ "${1:-}" == --repo ]]; then
@@ -913,6 +972,7 @@ fi
 case "${1:-}" in
   --self-test) self_test ;;
   apply) [[ $# == 3 ]] || usage; apply "$2" "$3" ;;
+  retract) [[ $# == 2 ]] || usage; retract "$2" ;;
   verify-labels) [[ $# == 1 ]] || usage; verify_labels ;;
   plan) [[ $# == 4 ]] || usage; plan "$2" "$3" "$4" ;;
   *) usage ;;
