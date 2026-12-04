@@ -694,7 +694,7 @@ EOF
   c3=$(mknum 0.2.3); c5=$(mknum 0.2.5); c7=$(mknum 0.2.7); c6=$(mknum 0.2.6)
 
   # 署名していない APK の実物（aapt2 で作る最小の APK。識別子は dev.ashiato.collector）と、使い捨ての正式な鍵
-  local aapt2 android_jar signer official_cert official_b64 password=self-test-password
+  local aapt2 android_jar signer official_cert official_b64 store_pw=self-test-password
   aapt2=$(android_tool aapt2) || { echo "aapt2 が無い"; return 1; }
   android_jar=$(ls -d "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"/platforms/*/android.jar 2>/dev/null | sort -V | tail -n1)
   [[ -f "$android_jar" ]] || { echo "android.jar が無い"; return 1; }
@@ -703,17 +703,17 @@ EOF
 EOF
   "$aapt2" link -o "$unsigned_fixture" --manifest "$work/AndroidManifest.xml" -I "$android_jar" >/dev/null || { echo "最小の APK を作れない"; return 1; }
   signer=$(android_tool apksigner) || { echo "apksigner が無い"; return 1; }
-  printf '%s\n' "$password" | "$ROOT/tools/release/make-key.sh" official "$work/official.jks" >/dev/null || return 1
+  printf '%s\n' "$store_pw" | "$ROOT/tools/release/make-key.sh" official "$work/official.jks" >/dev/null || return 1
   official_b64=$(base64 -w0 "$work/official.jks")
-  official_cert=$(keytool -J-Duser.language=en -J-Duser.country=US -list -v -keystore "$work/official.jks" -storepass "$password" 2>/dev/null \
+  official_cert=$(keytool -J-Duser.language=en -J-Duser.country=US -list -v -keystore "$work/official.jks" -storepass "$store_pw" 2>/dev/null \
     | sed -n 's/^\s*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f' | head -n1)
   [[ -n "$official_cert" ]] || { echo "使い捨ての鍵の指紋を読めない"; return 1; }
 
   # 承認の後の段。鍵と期待する指紋を渡し、偽の配布元 o/throwaway に向けて走らせる（$@ は label.sh apply への引数）
   run_apply() {
     env -u GITHUB_STEP_SUMMARY -u GITHUB_REPOSITORY PATH="$fake:$PATH" LABEL_FAKE_CALLS="$calls" LABEL_FAKE_STATE="$state" ASHIATO_LABELS_OPEN=1 ASHIATO_NOW="$now_s" \
-      ASHIATO_EXPECT_CERT_SHA256="$official_cert" ASHIATO_SIGNING_KEYSTORE_B64="${LABEL_TEST_KEYSTORE_B64-$official_b64}" ASHIATO_SIGNING_STORE_PASSWORD="$password" \
-      ASHIATO_SIGNING_KEY_ALIAS=ashiato-official ASHIATO_SIGNING_KEY_PASSWORD="$password" "$ls" --repo o/throwaway apply "$@" 2>&1
+      ASHIATO_EXPECT_CERT_SHA256="$official_cert" ASHIATO_SIGNING_KEYSTORE_B64="${LABEL_TEST_KEYSTORE_B64-$official_b64}" ASHIATO_SIGNING_STORE_PASSWORD="$store_pw" \
+      ASHIATO_SIGNING_KEY_ALIAS=ashiato-official ASHIATO_SIGNING_KEY_PASSWORD="$store_pw" "$ls" --repo o/throwaway apply "$@" 2>&1
   }
   # 配布元へ書く要求（リリースの作成・変更・配布物・削除、git の push）が無い
   no_remote_writes() {
