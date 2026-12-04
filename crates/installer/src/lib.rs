@@ -1,3 +1,5 @@
+pub mod backup_dir;
+pub mod backup_setup;
 pub mod commands;
 pub mod console;
 pub mod db;
