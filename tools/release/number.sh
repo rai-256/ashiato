@@ -175,14 +175,22 @@ prune() {
     local has_record=0 r
     for r in "${recorded[@]+"${recorded[@]}"}"; do [[ "$r" == "$number" ]] && has_record=1; done
     (( has_record )) && continue
-    view=$(gh release view "$tag" --json body,isDraft,assets 2>/dev/null </dev/null) || continue
+    # 読めない下書き・日時を解せない下書きは消さないが、黙って飛ばさず注釈と要約に出す（code.md R15）
+    request="gh release view $tag --json body,isDraft,assets"
+    err=$(mktemp "${TMPDIR:-/tmp}/number-prune-err.XXXXXX"); rc=0
+    view=$(gh release view "$tag" --json body,isDraft,assets 2>"$err" </dev/null) || rc=$?
+    err_text=$(cat "$err"); rm -f "$err"
+    if (( rc != 0 )); then prune_failure "$number" "$request" "$rc" "$err_text"; failures=$((failures + 1)); continue; fi
     [[ "$(jq -r '.isDraft' <<<"$view")" == true ]] || continue
     body=$(jq -r '.body // ""' <<<"$view")
     mapfile -t have < <(jq -r '.assets[].name' <<<"$view")
     if ! grep -q '^ashiato-pruned:' <<<"$body"; then
       built_at=$(grep -E '^ashiato-built-at: ' <<<"$body" | head -n1 | sed 's/^ashiato-built-at: //' || true)
       [[ -n "$built_at" ]] || continue
-      built=$(date -u -d "$built_at" +%s 2>/dev/null) || continue
+      if ! built=$(date -u -d "$built_at" +%s 2>/dev/null); then
+        prune_failure "$number" "date -u -d '$built_at'（説明文の ashiato-built-at: の日時を解せない）" 1 ""
+        failures=$((failures + 1)); continue
+      fi
       (( now - built > PRUNE_AFTER_SECONDS )) || continue
       request="gh release edit $tag --notes <説明文に ashiato-pruned: の行を足す>"
       err=$(mktemp "${TMPDIR:-/tmp}/number-prune-err.XXXXXX"); rc=0
@@ -229,6 +237,7 @@ printf '%s\n' "$*" >>"${NUMBER_FAKE_CALLS:?}"
 state="${NUMBER_FAKE_STATE:?}"
 case "$1 $2" in
   "release view")
+    [[ -z "${NUMBER_FAKE_FAIL_VIEW:-}" ]] || { echo "HTTP 502: view failed" >&2; exit 42; }
     [[ -f "$state/release.json" ]] || { echo "release not found" >&2; exit 1; }
     cat "$state/release.json" ;;
   "release create")
@@ -497,6 +506,23 @@ EOF
   [[ "$prune_rc" != 0 ]] || { echo "落ちた消す手順の終了コードが 0"; return 1; }
   grep -q '^::error::' <<<"$out" || { echo "$out"; return 1; }
   grep -qF "$number" "$summary" && grep -qF 'delete-asset' "$summary" || { cat "$summary"; return 1; }
+  rm -f "$summary"
+
+  echo "== 読めない下書き・作った日時を解せない下書きは消さず、注釈と要約に出す（code.md R15）"
+  set_draft "$(ago '92 days')" 0 5
+  : >"$summary"; prune_rc=0
+  out=$(run_gh env ASHIATO_NOW="$now_s" NUMBER_FAKE_FAIL_VIEW=1 GITHUB_STEP_SUMMARY="$summary" "$ns" prune 2>/dev/null) || prune_rc=$?
+  [[ "$prune_rc" != 0 ]] || { echo "下書きを読めないのに消す手順の終了コードが 0"; return 1; }
+  grep -q '^::error::.*release view' <<<"$out" || { echo "$out"; return 1; }
+  grep -qF "$number" "$summary" && grep -qF 'HTTP 502' "$summary" || { cat "$summary"; return 1; }
+  no_prune_writes || return 1
+  set_draft "not-a-date" 0 5
+  : >"$summary"; prune_rc=0
+  out=$(run_gh env ASHIATO_NOW="$now_s" GITHUB_STEP_SUMMARY="$summary" "$ns" prune 2>/dev/null) || prune_rc=$?
+  [[ "$prune_rc" != 0 ]] || { echo "日時を解せないのに消す手順の終了コードが 0"; return 1; }
+  grep -q '^::error::.*not-a-date' <<<"$out" || { echo "$out"; return 1; }
+  grep -qF 'not-a-date' "$summary" || { cat "$summary"; return 1; }
+  no_prune_writes || return 1
   rm -f "$summary"
 
   echo "== Scenario: 消した番号は、番号付けを走らせ直しても組み直さない"

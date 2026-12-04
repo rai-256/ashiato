@@ -170,6 +170,10 @@ if "number" not in inputs: bad.append("入力 number が無い")
 run_name = str(doc.get("run-name", ""))
 for k in ("op", "label", "number"):
     if "inputs." + k not in run_name: bad.append("run-name に入力 %s が無い" % k)
+# ラベルの操作は workflow の単位で 1 本ずつ。走っている run は止めない（code.md R12）
+conc = doc.get("concurrency")
+if not (isinstance(conc, dict) and conc.get("group") == "label" and conc.get("cancel-in-progress") is False):
+    bad.append("ラベルの workflow が 1 本ずつ走らない（concurrency: group: label・cancel-in-progress: false が無い）")
 jobs = doc.get("jobs") or {}
 if list(jobs)[:1] != ["plan"]: bad.append("最初の job が判定（plan）でない")
 plan, apply_ = jobs.get("plan") or {}, jobs.get("apply") or {}
@@ -187,7 +191,7 @@ for name, job in jobs.items():
     for step in job.get("steps") or []:
         for line in str(step.get("run", "")).splitlines():
             line = line.strip()
-            if not line or line.startswith("#") or line in ("fi", "else") or re.fullmatch(r"if \[\[ [^;&|]* \]\]; then", line): continue
+            if not line or line.startswith("#") or line in ("fi", "else") or re.fullmatch(r'if \[\[ "\$[A-Z_]+" == [a-z]+ \]\]; then', line): continue
             if not line.startswith("tools/release/label.sh "): bad.append("%s の run が label.sh を呼ぶだけでない: %s" % (name, line))
         if "uses" in step and not re.match(r"actions/(checkout|setup-java)@[0-9a-f]{40}", step["uses"]): bad.append("%s が許さない action を使う: %s" % (name, step["uses"]))
 def calls(job): return set(labelsh.findall(json.dumps(job)))
@@ -700,6 +704,13 @@ EOF
   label_mutant no-fingerprint -e '/ASHIATO_EXPECT_CERT_SHA256:/d'
   label_mutant no-labels-open -e '/ASHIATO_LABELS_OPEN:/d'
   label_mutant no-actions-read -e '/^      actions: read$/d'
+  # 承認の job の if の行に、コマンド置換を書けない（code.md R17）
+  label_mutant if-command-substitution -e 's#^          if \[\[ "\$OP" == retract \]\]; then$#          if [[ $(gh release create v1) ]]; then#'
+  label_mutant if-other-test -e 's#^          if \[\[ "\$OP" == retract \]\]; then$#          if [[ -n "$OP" \&\& -z "$(gh release create v1)" ]]; then#'
+  echo "== ラベルの workflow は、ラベルの操作を 1 本ずつ走らせる（code.md R12）"
+  label_mutant no-concurrency -e '/^concurrency:$/,/^  cancel-in-progress: false$/d'
+  label_mutant cancel-in-progress -e 's/^  cancel-in-progress: false$/  cancel-in-progress: true/'
+  label_mutant other-group -e 's/^  group: label$/  group: label-${{ inputs.number }}/'
   echo "== Scenario: 判定の job は、Environment も鍵も持たず、承認の job の前にある"
   label_mutant plan-environment -e '/^  plan:$/a\    environment: release'
   label_mutant plan-secret -e 's#^          GH_TOKEN: \${{ github.token }}$#&\n          K: ${{ secrets.ASHIATO_SIGNING_KEY_ALIAS }}#'

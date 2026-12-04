@@ -301,6 +301,12 @@ git -C "$T" rm -q migrations/202001010001_b.sql migrations/202001010001_b.down.s
 printf '202001010000_a\n202001010002_c\n' >"$T/migrations/ORDER"; commit_all rm-b; CAND="$(git -C "$T" rev-parse HEAD)"; git -C "$T" tag build-0.2.20
 echo "候補より前の番号の記録のタグにある移行が、候補に無ければ落ちる"; expect_cand 1 "$CAND" 202001010001_b v0.2.5
 
+# 候補にある移行が、新しい側の番号の記録のタグに無ければ落ちる（task-1 F3・code.md R18。elif [ "$older" = no ] の分岐）
+numbered_tree
+git -C "$T" rm -q migrations/202001010001_b.sql migrations/202001010001_b.down.sql
+printf '202001010000_a\n' >"$T/migrations/ORDER"; second_number rm-b
+echo "候補にある移行が新しい側の番号に無ければ落ちる"; expect_cand 1 "$CAND" 202001010001_b "新しい側の v0.2.20 に無い"
+
 # 候補の commit を取り出せない・番号の印が無い
 new_tree
 echo "候補の commit を取り出せなければ落ちる"; expect_cand 1 0123456789abcdef0123456789abcdef01234567 取り出せない

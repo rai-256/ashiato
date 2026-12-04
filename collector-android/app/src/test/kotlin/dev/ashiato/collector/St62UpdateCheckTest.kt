@@ -2,6 +2,7 @@ package dev.ashiato.collector
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class St62UpdateCheckTest {
@@ -37,5 +38,18 @@ class St62UpdateCheckTest {
         // Scenario: 下書きの名前の配布物は、今の更新の確認の候補にならない
         // 番号の下書きの 5 つ（tools/release/number.sh の expected_names と同じ。署名していない APK を含む）
         assertNoUpdate("[" + release("v0.2.1", assets("0.2.1", listOf("ashiato-collector-0.2.1-build-unsigned.apk"))) + "]")
+    }
+
+    @Test
+    fun `同じ組で -build を外した名前なら版が見つかる`() {
+        // 陽性の対照（code.md R16）。名前の形がずれてどの名前も版に読めなくなったとき、上の 2 本が緑のまま残らないようにする
+        val plain = assets("0.2.6", listOf("ashiato-collector-0.2.6-build-unsigned.apk")).replace("-build", "")
+        assertFalse(plain.contains("-build"))
+        val json = "[" + release("v0.2.6", plain) + "]"
+        for (component in listOf("collector-android", "server", "collector-windows")) {
+            val found = UpdateCheck.choose(component, "0.1.1", json)
+            assertEquals(component, "0.2.6", found.latest)
+            assertTrue(component, found.available)
+        }
     }
 }

@@ -135,7 +135,14 @@ tools/release/check-guards.sh owner --repo rai-256/ashiato
 1. Actions から `label.yml` を起こす。入力は `op`（`move`＝ラベルを番号へ動かす・`retract`＝取り下げ）・`label`（`official` / `beta`）・`number`（例 `0.4.1`）。起こすのは本人でもエージェントでも操作盤でもよい
 2. `plan` の job が、書かずに判定して run の要約に出す: ラベル・今の番号・次の番号・前の番号へ戻すか・ベータ版も動くか・付けられるか・その番号の依存の脆弱性の検査で効いた例外。`plan` は Environment も鍵も持たず、main から起こしたときだけ走る（ほかの枝を選ぶと飛ばされ、`apply` も始まらない）
 3. 要約を見て、`apply` の job を承認する（Environment `release`。本人）。`apply` は `check-guards.sh rules`・`environments`・`approvals` を走らせ、判定をもう一度行い、初めて付けるときだけ署名して、配布物を検査してから書く。落ちれば鍵を使わず何も書かない
-4. 書いた後は `tools/release/label.sh verify-labels` で、公開リリースの説明文の行 `ashiato-labels:` と記録のタグ `v<番号>` が合うことを見る
+4. `apply` は書いた後に `tools/release/label.sh verify-labels` を走らせる。見るのは公開リリースの説明文の行 `ashiato-labels:` の数の決まりだけ（`official` は通常のリリースがあればちょうど 1 つ・無ければ 0、`beta` は 1 つまで）。記録のタグ `v<番号>` との突き合わせはしない。手元から `tools/release/label.sh verify-labels` を走らせても同じものを見る
+5. 公開した配布物を手元で確かめるときは、記録のタグ `v<番号>` を checkout した手元で取り寄せて検査する（`--channel` は `official` なら `release`、`beta` なら `beta`）
+
+   ```bash
+   dir="$(mktemp -d)"
+   gh release download v<番号> -D "$dir"
+   tools/release/check-artifacts.sh "$dir" --channel <release|beta> --expect-version <番号> --asset-version <番号>-build --expect-commit "$(git rev-parse 'v<番号>^{commit}')"
+   ```
 
 手元から `label.sh --repo <owner/repo>` で走らせるとき、gh はそのリポジトリへ、印 `build-<番号>` と記録のタグ `v<番号>` の読み書き（git）は `ASHIATO_LABEL_REMOTE`（既定 `origin`）へ向く。`plan move` と `apply` は、その remote の URL が `--repo` と同じリポジトリを指さなければ何もせずに止まる。使い捨てのリポジトリへ向けるときは、そのリポジトリの clone から走らせる（main と印 `build-<番号>` をそのリポジトリへ入れておく）。
 

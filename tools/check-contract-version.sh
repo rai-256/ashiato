@@ -447,6 +447,15 @@ numbered_tree
 git -C "$T" commit --allow-empty -q -m same; git -C "$T" tag build-0.2.20; git -C "$T" tag -a -m "ashiato-label: official" v0.2.20
 echo "== Scenario: 欄も版もそろっている番号は、候補の検査を通る"; expect_cand 0 "$CAND"
 
+# 記録のタグが候補より前の番号にある場合（task-1 F2・code.md R18。newer=no の分岐）。
+# v0.2.5（版 1）の後の候補 build-0.2.10 が欄を足したら、版 2 なら通り、版 1 のままなら落ちる
+new_tree; git -C "$T" tag build-0.2.5; git -C "$T" tag -a -m "ashiato-label: official" v0.2.5
+add_field_both; commit_all add-field-after-record; git -C "$T" tag build-0.2.10
+echo "== 前の番号の記録のタグより欄を足して版を上げない候補には、ラベルを付けない"; expect_cand 1 HEAD new_field v0.2.5
+new_tree; git -C "$T" tag build-0.2.5; git -C "$T" tag -a -m "ashiato-label: official" v0.2.5
+add_field_both; bump_all 2; commit_all add-field-bumped-after-record; git -C "$T" tag build-0.2.10
+echo "== 前の番号の記録のタグより欄を足して版を上げた候補は通る"; expect_cand 0 HEAD
+
 new_tree
 echo 0123456789abcdef0123456789abcdef01234567 >"$T/.git/refs/tags/build-0.2.5"
 echo "== Scenario: 候補の番号の写しを取り出せなければ、通さない"; expect_cand 1 build-0.2.5 取り出せない

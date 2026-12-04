@@ -823,4 +823,24 @@ mod tests {
         let refs: Vec<&str> = assets.iter().map(String::as_str).collect();
         st62_assert_no_update(&[release("v0.2.1", &refs)]);
     }
+
+    // 陽性の対照（code.md R16）: 同じ組で `-build` を外した名前なら版が見つかる。
+    // 名前の形がずれてどの名前も版に読めなくなったとき、上の 2 本が緑のまま残らないようにする
+    #[test]
+    fn st62_same_names_without_build_are_updates() {
+        let mut assets = st62_build_assets("0.2.6");
+        assets.push("ashiato-collector-0.2.6-build-unsigned.apk".to_owned());
+        let plain: Vec<String> = assets.iter().map(|n| n.replace("-build", "")).collect();
+        assert!(plain.iter().all(|n| !n.contains("-build")));
+        let refs: Vec<&str> = plain.iter().map(String::as_str).collect();
+        for component in [
+            Component::Server,
+            Component::CollectorWindows,
+            Component::Android,
+        ] {
+            let found = choose(component, "0.1.1", &[release("v0.2.6", &refs)]).unwrap();
+            assert_eq!(found.latest.as_deref(), Some("0.2.6"), "{component:?}");
+            assert!(found.update_available, "{component:?}");
+        }
+    }
 }

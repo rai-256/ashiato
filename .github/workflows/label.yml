@@ -21,6 +21,11 @@ on:
         description: 番号（例 0.4.1）
         type: string
         required: true
+# ラベルの操作は 1 本ずつ走らせる（code.md R12）。並ぶと互いに相手のラベルを外し、同じ説明文を両方が書いて片方が消える。
+# 走っている run は止めない（書き込みの途中で止めると、ラベルの行が食い違ったまま残る）
+concurrency:
+  group: label
+  cancel-in-progress: false
 permissions:
   contents: read
 jobs:

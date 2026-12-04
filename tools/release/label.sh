@@ -298,11 +298,13 @@ verify_labels() {
 }
 
 # 取り下げ（D14）。ラベルの無い公開リリースだけを下書きへ戻す。記録のタグと下書き build-<番号> は消さない。
-# 先に守りの確かめ（apply と同じ 3 つ）。ラベルの行が空でなければ「先にラベルを別の番号へ動かす」で落ちる
+# 先に守りの確かめ（apply と同じ 3 つ）。ラベルの行が空でなければ「先にラベルを別の番号へ動かす」で落ちる。
+# move の apply と揃え、承認の後にも変数 ASHIATO_LABELS_OPEN を見直し、書いた後にラベルの数の決まりを読み直す（code.md R14）
 retract() {
   local number="$1" name rel line words release_tag repo_args=()
   check_number "$number"
   release_tag="v$number"
+  [[ "${ASHIATO_LABELS_OPEN:-}" == 1 ]] || die "変数 ASHIATO_LABELS_OPEN が開いていない（1 でない）。何も書かない"
   if [[ -n "${GH_REPO:-}" ]]; then repo_args=(--repo "$GH_REPO"); fi
   for name in rules environments approvals; do
     "$ROOT/tools/release/check-guards.sh" "$name" "${repo_args[@]+"${repo_args[@]}"}" >/dev/null \
@@ -313,9 +315,13 @@ retract() {
   line=$(jq -r '.body // ""' <<<"$rel" | grep -E '^ashiato-labels:' | head -n1 || true)
   words="${line#ashiato-labels:}"
   [[ -z "${words//[[:space:]]/}" ]] || die "$release_tag はラベルを持つ（$line）。先にラベルを別の番号へ動かす"
-  [[ "$(jq -r '.isDraft' <<<"$rel")" != true ]] || { echo "OK: $release_tag は既に下書き"; return 0; }
-  gh release edit "$release_tag" --draft=true >/dev/null || die "$release_tag を下書きへ戻せない"
-  echo "OK: $release_tag を下書きへ戻した（記録のタグと build-$number は残す）"
+  if [[ "$(jq -r '.isDraft' <<<"$rel")" == true ]]; then
+    echo "OK: $release_tag は既に下書き"
+  else
+    gh release edit "$release_tag" --draft=true >/dev/null || die "$release_tag を下書きへ戻せない"
+    echo "OK: $release_tag を下書きへ戻した（記録のタグと build-$number は残す）"
+  fi
+  verify_labels
 }
 
 # 承認の後の段。書く順は「公開リリースを先行公開の下書きとして作り配布物を置く → 記録のタグ → 公開 → ラベルの行 → リリースの種類」。
@@ -1006,7 +1012,7 @@ EOF
 
   # ---- 取り下げと、ラベルの行の読み直し（D14・D6）----
   run_retract() {
-    env -u GITHUB_STEP_SUMMARY -u GITHUB_REPOSITORY PATH="$fake:$PATH" LABEL_FAKE_CALLS="$calls" LABEL_FAKE_STATE="$state" "$ls" --repo o/throwaway retract "$@" 2>&1
+    env -u GITHUB_STEP_SUMMARY -u GITHUB_REPOSITORY PATH="$fake:$PATH" LABEL_FAKE_CALLS="$calls" LABEL_FAKE_STATE="$state" ASHIATO_LABELS_OPEN="${RETRACT_OPEN:-1}" "$ls" --repo o/throwaway retract "$@" 2>&1
   }
 
   echo "== Scenario: ラベルの無い公開リリースを下書きへ戻し、記録のタグを残す"
@@ -1019,6 +1025,16 @@ EOF
   [[ ! -s "$pushes" ]] || { cat "$pushes"; return 1; }
   [[ "$(rel_field 0.2.5 '.isDraft')" == true && -f "$state/rel/build-0.2.5.json" ]] || return 1
   [[ -n "$(git -C "$bare" tag -l v0.2.5)" && -n "$(git -C "$bare" tag -l build-0.2.5)" ]] || { echo "タグが消えた"; return 1; }
+  # 書いた後にラベルの数の決まりを読み直す（code.md R14）
+  grep -q 'ラベルの数の決まりを確かめた' <<<"$out" || { echo "取り下げの後に読み直さない"; echo "$out"; return 1; }
+
+  echo "== 取り下げは、承認の後にも変数 ASHIATO_LABELS_OPEN を見直し、閉じていれば何も書かない（code.md R14）"
+  reset_world; mkdraft 0.2.5 "$c5"; mkrelease 0.2.5 ""; record_tag 0.2.5 "$c5"
+  : >"$pushes"; : >"$calls"
+  if out=$(RETRACT_OPEN=0 run_retract 0.2.5); then echo "$out"; return 1; fi
+  grep -q '開いていない' <<<"$out" || { echo "$out"; return 1; }
+  no_remote_writes || return 1
+  [[ "$(rel_field 0.2.5 '.isDraft')" != true ]] || { echo "変数が閉じているのに下書きへ戻した"; return 1; }
 
   echo "== Scenario: ラベルの付いた公開リリースは取り下げない"
   reset_world; mkdraft 0.2.5 "$c5"; mkrelease 0.2.5 official; record_tag 0.2.5 "$c5"
