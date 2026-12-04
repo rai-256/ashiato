@@ -117,6 +117,7 @@ async function openStay(page: Page, date: string): Promise<Locator> {
 const markButton = (item: Locator): Locator => item.getByTestId("record-withhold-button");
 
 test("ST24 録画: 滞在と時刻順の記録に「衛星に出さない」を付け外しする", async ({ page }) => {
+  test.setTimeout(180_000);
   const request = page.request;
   await page.goto("/#/coverage");
   const auth = await cookieOf(page);
@@ -129,8 +130,12 @@ test("ST24 録画: 滞在と時刻順の記録に「衛星に出さない」を�
     const erase = await row.getByRole("button", { name: "この滞在を消す" }).boundingBox();
     expect(mark, "衛星に出さないの箱").not.toBeNull();
     expect(erase, "この滞在を消すの箱").not.toBeNull();
+    expect(mark?.width ?? 0, "幅が 24 CSS px 未満").toBeGreaterThanOrEqual(24);
     expect(mark?.height ?? 0, "高さが 24 CSS px 未満").toBeGreaterThanOrEqual(24);
-    expect((mark?.y ?? 0) + (mark?.height ?? 0), "ボタンが「この滞在を消す」より上にある").toBeLessThanOrEqual(erase?.y ?? 0);
+    expect(erase?.height ?? 0, "この滞在を消すは 44 px のまま").toBeGreaterThanOrEqual(44);
+    const markBottom = (mark?.y ?? 0) + (mark?.height ?? 0);
+    expect(markBottom, "ボタンが「この滞在を消す」より上にある").toBeLessThanOrEqual(erase?.y ?? 0);
+    expect((erase?.y ?? 0) - markBottom, "間にほかの部品が挟まらない").toBeLessThanOrEqual(24);
     await page.waitForTimeout(HOLD * 2);
   });
 
@@ -140,7 +145,18 @@ test("ST24 録画: 滞在と時刻順の記録に「衛星に出さない」を�
     await expect(row.getByTestId("withhold-button")).toHaveText("衛星に出さないを外す");
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
     await expect(row.getByTestId("withhold-release-confirm")).toHaveCount(0);
+    // 添え書きを出さない: ボタンの文字だけ
+    await expect(row.getByTestId("withhold-control")).toHaveText("衛星に出さないを外す");
     await page.waitForTimeout(HOLD);
+    await row.getByRole("button", { expanded: true }).first().click();
+    const tag = row.getByTestId("row-withheld");
+    await expect(tag).toHaveText("出さない");
+    const [r, t] = [await row.boundingBox(), await tag.boundingBox()];
+    expect((t?.x ?? 0) + (t?.width ?? 0), "行の右端にある").toBeGreaterThan(((r?.x ?? 0) + (r?.width ?? 0)) * 0.9);
+    await page.waitForTimeout(HOLD);
+    // 読み直しても付いたまま
+    row = await openStay(page, stayDay);
+    await expect(row.getByTestId("withhold-button")).toHaveText("衛星に出さないを外す");
     await row.getByRole("button", { expanded: true }).first().click();
     await expect(row.getByTestId("row-withheld")).toHaveText("出さない");
     await page.waitForTimeout(HOLD * 2);
@@ -151,17 +167,23 @@ test("ST24 録画: 滞在と時刻順の記録に「衛星に出さない」を�
     await row.getByTestId("withhold-button").click();
     const confirm = row.getByTestId("withhold-release-confirm");
     await expect(confirm).toContainText("この滞在とその時間の位置の印を外しますか。");
+    await expect(confirm.getByRole("button", { name: "外す" })).toBeVisible();
+    await expect(confirm).not.toContainText("衛星が");
     await page.waitForTimeout(HOLD * 2);
     await confirm.getByRole("button", { name: "やめる" }).click();
     await expect(confirm).toHaveCount(0);
     await expect(row.getByTestId("withhold-button")).toHaveText("衛星に出さないを外す");
+    await row.getByRole("button", { expanded: true }).first().click();
+    await expect(row.getByTestId("row-withheld")).toHaveText("出さない");
     await page.waitForTimeout(HOLD);
+    await row.getByRole("button", { expanded: false }).first().click();
   });
 
   await test.step("4. 確認で「外す」を選ぶと印が外れ、閉じた行の「出さない」が消える", async () => {
     await row.getByTestId("withhold-button").click();
     await row.getByTestId("withhold-release-confirm").getByRole("button", { name: "外す" }).click();
     await expect(row.getByTestId("withhold-button")).toHaveText("衛星に出さない");
+    await expect(row.getByTestId("withhold-release-confirm")).toHaveCount(0);
     await row.getByRole("button", { expanded: true }).first().click();
     await expect(row.getByTestId("row-withheld")).toHaveCount(0);
     await page.waitForTimeout(HOLD * 2);
