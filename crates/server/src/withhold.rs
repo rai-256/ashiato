@@ -300,7 +300,10 @@ pub(crate) async fn mark_arrivals(
 ) -> sqlx::Result<()> {
     lock_user(tx, user).await?;
     let mut sources = sources.to_vec();
-    sources.extend(stay_store::item_sources(&mut **tx).await?);
+    // 1 件だけを見るとき（取り込みの 1 件。`sources` はその記録のソース）は、書庫の項目のソースを足さない（code.md R20）
+    if only.is_none() {
+        sources.extend(stay_store::item_sources(&mut **tx).await?);
+    }
     let candidates: Vec<(Uuid, String, Option<Uuid>)> = sqlx::query_as(&format!(
         "SELECT e.id, e.logical_source,
                 (SELECT sp.id FROM core.withhold_span sp
@@ -577,7 +580,9 @@ async fn stays_holding(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> sqlx::Re
     .await
 }
 
-/// 1 件で付けた印の位置の記録が、滞在の印の範囲に入る種類で有効な時間帯に入っているか（D17（仮））。
+/// 1 件で付けた印の位置の記録が、滞在の印の範囲に入る種類で、有効な時間帯か印を持つ今読める滞在の時間に入っているか（D17（仮））。
+/// 時間の判定は後から届いた記録（`mark_arrivals`）と同じ —— 時間帯だけで見ると、統合で広がった部分の位置は外すと印が消え、
+/// 同じ時刻に後から届いた位置や次の作り直しでは印が付く（code.md R18）。
 async fn kept_by_span(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> sqlx::Result<bool> {
     let user: Uuid = sqlx::query_scalar("SELECT user_id FROM core.event WHERE id = $1")
         .bind(id)
@@ -590,7 +595,7 @@ async fn kept_by_span(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> sqlx::Res
             WHERE e.id = $1 AND (e.logical_source = ANY($2) OR e.logical_source = ANY($3))
               AND {located} AND {within})",
         located = stay_store::item_located_sql("e"),
-        within = in_withheld_time_sql("e", false),
+        within = in_withheld_time_sql("e", true),
     ))
     .bind(id)
     .bind(&scope.points)
@@ -809,9 +814,17 @@ pub async fn release(
         .filter(|(_, m)| m.as_deref() == Some(MARK_USER))
         .map(|(i, _)| *i)
         .collect();
-    if own_marked.is_empty() && row.withheld_by.as_deref() == Some(MARK_SPAN) {
+    // 1 件で付けた印が 1 つも無く、畳んだ行のどれかが滞在の印を持つ（読み出しは畳んだ行を滞在の印と出す）なら 409。
+    // 代表の行の印だけで見ると、代表に印が無くほかの行だけが滞在の印のとき、黙って件数 0 を返す（code.md R19）
+    let held = group
+        .iter()
+        .find(|(_, m)| m.as_deref() == Some(MARK_SPAN))
+        .map(|(i, _)| *i);
+    if let (true, Some(held)) = (own_marked.is_empty(), held) {
         // 戻り値で捨てるので tx は commit されない（何も書いていない）
-        return Err(WithholdError::HeldByStay(stays_holding(&mut tx, id).await?));
+        return Err(WithholdError::HeldByStay(
+            stays_holding(&mut tx, held).await?,
+        ));
     }
     // 外した後も印が残る行があるか（滞在の印のままの行・滞在の印へ移した行）
     let mut kept = group.iter().any(|(_, m)| m.as_deref() == Some(MARK_SPAN));

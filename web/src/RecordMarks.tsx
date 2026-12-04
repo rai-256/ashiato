@@ -29,7 +29,8 @@ const bulkKey = (run: FoldRun): string => `bulk:${run.key}`;
  * 時刻順の記録の印の付け外し（ST24 / D15・D25（仮）・D31・D32・D33（仮））。
  *
  * - 付ける: 確認なし。外す: その場で確認。応答が返るまで同じボタンを押せない。失敗は元のまま、その場に出す
- * - 外す応答が件数 0 の記録は、行の記録を読み直して（`refresh`）表示を決める（滞在の印が残ったときと、先に外されていたときの両方）
+ * - 外す応答が件数 0 の記録は、行の記録を読み直して（`refresh`）表示を決める（滞在の印が残ったときと、先に外されていたときの両方）。
+ *   まとめてでは途中で読み直さず、最後に 1 回だけ読み直す（code.md R17）
  * - 畳んだ行のまとめては、1 件の API を前の応答を待ってから 1 件ずつ呼ぶ。途中で失敗したらそこで止め、成功した分はそのまま出す
  * - 画面が出す印は、読み出し（`loaded`）が変わったら捨てて読み出しのままに戻す（滞在の印の付け外しの後の読み直しなど。code.md R8・R11）
  */
@@ -48,8 +49,19 @@ export function useRecordMarks(refresh: () => Promise<boolean>, loaded: unknown)
 
   const markOf = (r: DayRecord): RecordMark => marks[r.id] ?? readMark(r);
 
-  /** 求め 1 件。成功したか。 */
-  const apply = async (r: DayRecord, to: boolean): Promise<boolean> => {
+  /** 読み直して読み出しのままに戻す。成功したか。 */
+  const reread = async (): Promise<boolean> => {
+    if (!(await refresh())) return false;
+    setMarks({});
+    return true;
+  };
+
+  /**
+   * 求め 1 件。成功したか。外す応答が件数 0 なら読み直す —— ただし `later` があれば（まとめて）読み直さずに印を立てる。
+   * まとめての途中で読み直すと読み出し（`loaded`）が変わり、この描画の `setMarks` が後の記録に出す印は古い読み出しに
+   * 付いたとして捨てられる（外れたのに「出さない」のまま。code.md R17）。読み直しはまとめての最後に 1 回だけ行う。
+   */
+  const apply = async (r: DayRecord, to: boolean, later?: { reread: boolean }): Promise<boolean> => {
     const res = await (to ? withholdMark : releaseMark)(r.id);
     if (!res.ok) return false;
     if (to) {
@@ -60,9 +72,11 @@ export function useRecordMarks(refresh: () => Promise<boolean>, loaded: unknown)
       setMarks((prev) => ({ ...prev, [r.id]: { withheld: false, by: null } }));
       return true;
     }
-    if (!(await refresh())) return false;
-    setMarks({});
-    return true;
+    if (later) {
+      later.reread = true;
+      return true;
+    }
+    return reread();
   };
 
   const one = async (r: DayRecord, to: boolean): Promise<void> => {
@@ -81,12 +95,16 @@ export function useRecordMarks(refresh: () => Promise<boolean>, loaded: unknown)
     setBulk(key);
     setConfirm(null);
     setFailed(null);
+    const later = { reread: false };
+    let ok = true;
     for (const r of targets) {
-      if (!(await apply(r, to))) {
-        setFailed(key);
+      if (!(await apply(r, to, later))) {
+        ok = false;
         break;
       }
     }
+    if (later.reread && !(await reread())) ok = false;
+    if (!ok) setFailed(key);
     setBulk(null);
   };
 

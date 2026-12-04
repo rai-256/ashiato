@@ -649,6 +649,30 @@ test("まとめて外すは、1 件で付けた 2 件だけを数えて 2 件に
   expect(sent.sort(), "外す求めを送った記録").toEqual([first.id, second.id].sort());
 });
 
+// Scenario: まとめて外す途中で滞在の印が残る記録があっても、後の記録の印が外れたことはその場で出る
+test("まとめて外すとき、先頭の記録に滞在の印が残っても、後の 2 件はその場で「出さない」のボタンに戻る", async ({ page, request }) => {
+  const date = await makeArchiveDay(request, (d) => [
+    activityItem(d, 5, "動画 5", true),
+    activityItem(d, 10, "動画 10", false),
+    activityItem(d, 15, "動画 15", false),
+  ]);
+  for (const title of ["動画 5", "動画 10", "動画 15"]) await callMark(request, "withhold", (await recordNamed(request, date, title)).id);
+  await callMark(request, "withhold", await stayIdOf(request, date));
+  const { items } = await openFold(page, date);
+  await expect(items).toHaveCount(3);
+  await page.getByTestId("fold-withhold-button").click();
+  const confirm = page.getByTestId("fold-withhold-confirm");
+  await expect(confirm).toContainText("3 件の印を外しますか。");
+  await confirm.getByRole("button", { name: "外す" }).click();
+
+  await expect(confirm).toHaveCount(0);
+  await expect(items.nth(0).getByTestId("record-by-span"), "10:05 は滞在の印が残る").toHaveText(SPAN_TEXT);
+  await expect(markButton(items.nth(1)), "10:10 は印なし").toHaveText("出さない");
+  await expect(markButton(items.nth(2)), "10:15 は印なし").toHaveText("出さない");
+  const recs = await recordsOf(request, date);
+  for (const title of ["動画 10", "動画 15"]) expect(recs.find((r) => r.title === title)?.withheld, title).not.toBe(true);
+});
+
 // Scenario: 外しても滞在の印が残る記録は、その場で滞在の印の表示に変わる
 test("1 件で印を付けた書庫の記録を外しても滞在の印が残るなら、ボタンが消えて「出さない（滞在の印）」が出る", async ({ page, request }) => {
   const date = await makeArchiveDay(request, (d) => [activityItem(d, 20, "動画 20", true)]);

@@ -2086,8 +2086,10 @@ async fn ingest_request(
     // spec の後着の Scenario も新しく入った記録だけを持つ（D8）。その行は、その日の作り直し（`rebuild_day` の
     // `mark_late_arrivals`。印だけ）で `user:late` が付いて隠れる。書庫の位置・項目なら、書庫の見回り
     // （`mark_archive_arrivals`）が本文を残した `user:late` の行の本文と前の版も消して台帳に積む。
-    // 位置の記録か（基準を読む）は 1 回だけ求め、後着の片付けと印で分け合う（ST24 / code.md R14）
-    let located = if row.is_some() {
+    // 位置の記録か（基準を読む）は 1 回だけ求め、後着の片付けと印で分け合う（ST24 / code.md R14）。
+    // 書庫の格納（`Settle::Later`）では求めない —— 後着の片付けも時間帯の印も、格納の直後に書庫の見回り
+    // （`mark_archive_arrivals`）がまとめて付ける（design D20（仮）の書庫の置き場）。1 件ごとに基準を読み錠を取らない（code.md R20）
+    let located = if row.is_some() && settle == Settle::InTx {
         stay_store::is_located_arrival(&mut tx, &req)
             .await
             .map_err(|e| internal_at("ingest.located", e))?
@@ -2101,7 +2103,7 @@ async fn ingest_request(
     }
 
     // 有効な印の時間帯か、印を持つ滞在の時間に入る位置の記録は、保存と同じまとまりで印を持つ（ST24 / design D20（仮）・D29（仮））。
-    // 作り直しの成否に依らない。応答は変えない。
+    // 作り直しの成否に依らない。応答は変えない。書庫の格納では `located` が偽なので何もしない（上のとおり見回りが付ける）。
     if row.is_some() {
         withhold::mark_ingested(&mut tx, &req, located)
             .await

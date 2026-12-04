@@ -277,6 +277,7 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
 - 根拠: `withhold.rs:649`（`idle_pair`）と `:946`（`inherit_idle_pair_mark`）の `o.device_id IS NOT DISTINCT FROM …` を `true` にして `cargo test -p ashiato-server st24_` を走らせると、rc=0（lib 83 passed）。e2e `st24-withhold day-timeline day-feeling` も 61 passed・rc=0。Requirement「離席の記録は、離席した記録と戻った記録の対で印を持つ」は 3 か所すべてで「同じ端末」と書いている。ところが `st24_away_pair_*` の 3 本（withhold_tests.rs:2596-2677）は端末を 1 つしか使わず、e2e の `makeBlankDay` も PC が 1 台だけ。条件が無くなると、2 台の PC が同じ時刻に離席したとき、片方を外すともう片方の 1 件の印も一緒に外れる（印が外れる側に転ぶ）。付ける側も、別の PC の記録に印が付く
 - kind: technical
 - 提案: `st24_away_pair_` に 1 本足す。同じ `event_time` で別の `device_id` の離席の対を置き、(a) 一方の端末の対に付けても、もう一方の端末の記録には付かない、(b) 両方に付けてから一方を外しても、もう一方は `user` のまま、(c) 別の端末の印のある「離席した」記録と同じ時刻の「戻った」記録が届いても、印を持たない、を assert する
+- 処置: fixed 11.1
 
 ## code-verify の結論
 - 結論: 不一致（1 件。R15）。14 項目の検証コマンドは今の HEAD でどれも rc=0 で、申告の rc とは一致する。ずれは、spec の「同じ端末」をどの試験も固定していないこと（R15）
@@ -307,27 +308,32 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
 - 根拠: Transaction A, the withhold API (`withhold` on a stay → `spread_to_span` → `mark_locations`), holds the withhold lock and runs UPDATE on archive location rows in the stay's time. Transaction B, `mark_archive_arrivals` for the same user, holds the stay lock, has already written `user:late` on one of those archive location rows with `mark_late`, and is waiting for the withhold lock inside `mark_arrivals`. A waits for B's row lock and B waits for A's withhold lock, so PostgreSQL detects a deadlock and aborts one of them. Either the withhold request returns 500, or the late-arrival marks and withhold marks for the archive import roll back.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 5.1
 
 ## R17. During a bulk release on a folded row, results that come back after a re-read are thrown away, so the screen still shows records as withheld after their marks were removed. `setMarks` holds the `loaded` value from the render that created `many`. Once `apply` calls `refresh()` partway through the loop, `loaded` becomes a new object, so later `setMarks` calls write a stale `of` and `held.of === loaded` is false. Fix: keep `loaded` in a ref and compare against the latest value, or re-read the records once after the loop ends, not partway through.
 - 成果物: web/src/RecordMarks.tsx:583
 - 根拠: A folded run has 3 records with `user`. The first record falls inside an active span, so release turns it into `user:span` and the API answers `released: 0`. `refresh()` re-reads the records (records 2 and 3 still read as `user`), which produces a new `loaded`. Records 2 and 3 then return `released: 1`, but `setMarks` saves them under the old `of`, so the render discards them. The screen keeps showing "出さない" and the "出さないを外す" button on records 2 and 3, even though the server has removed their marks.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 9.1
 
 ## R18. Removing a `user` mark and receiving a new record judge the same record by different rules. `kept_by_span` passes `in_withheld_time_sql("e", false)` and so ignores marked stays. `mark_arrivals` passes `true`, so a record that falls within the time of a marked stay also gets `user:span`. When only `user` is removed from a record that is inside the time of a stay marked through a rebuild, but outside any active span, the record loses its mark entirely, while a new record at the same time is marked. Fix: use the same `with_stays` setting in both, or record the reason for the difference as a design decision.
 - 成果物: crates/server/src/withhold.rs:593
 - 根拠: A rebuild merges stays into a `user:span` stay that extends past its span. After that, a location record within the extended part, outside the span, gets its own `user` mark and then has it removed. `kept_by_span` returns false, so `withheld_at` becomes NULL and the record can be handed to satellites. A record arriving afterwards at the same time is marked by `mark_arrivals`, so the outcome is not consistent.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 4.1
 
 ## R19. Asking to remove the mark on a folded record can quietly return `released: 0` with nothing changed, when it should return 409 `withheld_by_stay`. The check only looks at whether the representative row is `user:span`. It does not cover an unmarked representative row whose companions (same `content_hash` / the idle pair) are all `user:span`. Fix: decide whether to return `HeldByStay` from the marks of the whole group, for example `own_marked.is_empty() && group.iter().any(|(_, m)| m.as_deref() == Some(MARK_SPAN))`.
 - 成果物: crates/server/src/withhold.rs:812
 - 根拠: Two rows share a `content_hash`. One of them was deleted and later restored, so only that row has `user:span`. The read-out (`min` over the window) shows the representative row as `user:span`. When a release is sent for the representative id, `own_marked` is empty and the representative's own `withheld_by` is None, so the response is 200 `released: 0` with nothing changed. The caller cannot get the stay ids that hold the mark.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 2.1
 
 ## R20. Every new record now triggers an extra criteria lookup (`is_located_arrival` → `current_criteria`), even when the in-transaction settle (`Settle::InTx`) does not run. Every new location record also takes the withhold lock and runs an extra `item_sources` query in `mark_arrivals`. Before this change the lookup only ran inside `settle_arrival`. Fix: compute `located` only when `settle == Settle::InTx` or when there may be an active span, or cache `item_sources`.
 - 成果物: crates/server/src/lib.rs:2089
 - 根拠: During a bulk archive import (`Settle` other than InTx), every row runs the criteria lookup, the `item_sources` query and the withhold lock. That adds round trips per row, and the withhold API waits on the import transactions holding the lock.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 4.1 —— 書庫の格納（`Settle::Later`）では基準を読まず 1 件ごとの印も付けない（格納の直後の `mark_archive_arrivals` が同じ判定でまとめて付ける。D20（仮））。取り込み API の 1 件では `item_sources` の照会を省く。位置の取り込みで印の錠を取るのは残す（R14 の処置のとおり、錠を省くと同時に付けた滞在の印と互いを見落とす）

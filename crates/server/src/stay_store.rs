@@ -1076,6 +1076,9 @@ pub async fn mark_archive_arrivals(
     };
     let mut tx = pool.begin().await?;
     lock(&mut tx, user).await?;
+    // 錠の順は「滞在の錠 → 印の錠 → 行ロック」（作り直し・消す・戻すと同じ）。後着の印で位置の行を書く前に印の錠を取る。
+    // 後で（`mark_arrivals` の中で）取ると、印の錠を持って位置の行を書く滞在の印と互いに待ち合う（ST24 / code.md R16）
+    crate::withhold::lock_user(&mut tx, user).await?;
     let sources: Vec<String> = crate::archive::LOCATION_SOURCES
         .iter()
         .map(|s| (*s).to_owned())

@@ -1588,6 +1588,34 @@ mod span {
         );
     }
 
+    // Scenario: 統合で広がった部分の位置の 1 件の印を外しても、滞在の印は残る
+    #[tokio::test]
+    async fn st24_span_releasing_a_user_mark_in_the_widened_part_keeps_the_stay_mark() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        two_stays_with_a_marked(&pool, user).await;
+        merge(&pool, user).await;
+        let widened = location_at(&pool, user, "11:30").await;
+        assert_eq!(mark(&pool, widened).await.as_deref(), Some("user:span"));
+        assert_eq!(withhold::withhold(&pool, widened, None).await.unwrap(), 0);
+        assert_eq!(mark(&pool, widened).await.as_deref(), Some("user"));
+        assert_eq!(withhold::release(&pool, widened, None).await.unwrap(), 0);
+        assert_eq!(mark(&pool, widened).await.as_deref(), Some("user:span"));
+        // 同じ時刻に後から届いた位置と同じ扱い
+        let res = send_one(
+            &App {
+                pool: pool.clone(),
+                ..quiet().await
+            },
+            location(user, "11:30", 35.9),
+        )
+        .await;
+        assert_eq!(
+            mark(&pool, res.id.unwrap()).await.as_deref(),
+            Some("user:span")
+        );
+    }
+
     // Scenario: 作り直しで割れた滞在はどちらも印を持つ
     #[tokio::test]
     async fn st24_span_split_stays_both_keep_the_mark() {
@@ -1681,6 +1709,32 @@ mod span {
             "schema_version": 1, "raw": raw, "payload": {},
         }))
         .unwrap();
+        stay_store::mark_archive_arrivals(&pool, user, &[stored])
+            .await
+            .unwrap();
+        assert_eq!(mark(&pool, id).await.as_deref(), Some("user:span"));
+    }
+
+    /// 書庫の格納（`store_one`）は 1 件ごとに基準を読まず印も付けない。印は格納の直後の見回りがまとめて付ける（R20）
+    #[tokio::test]
+    async fn st24_span_archive_store_leaves_marking_to_the_sweep() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        let stay = put_stay(&pool, user, &at("10:00"), &at("11:00")).await;
+        withhold::withhold(&pool, stay, None).await.unwrap();
+        let raw = format!(r#"{{"end_time":"{}"}}"#, t(&at("10:40")).to_rfc3339());
+        let stored: crate::IngestRequest = serde_json::from_value(serde_json::json!({
+            "id": Uuid::new_v4(), "user_id": user, "logical_source": "c03-timeline-visit",
+            "external_id": null, "device_id": "test", "origin": "collected",
+            "event_time": at("10:20"), "tz_offset_min": 540, "tz_id": "Asia/Tokyo",
+            "schema_version": 1, "raw": raw, "payload": {},
+        }))
+        .unwrap();
+        let id = match crate::store_one(&pool, stored.clone()).await.unwrap() {
+            crate::StoreOutcome::Inserted(id) => id,
+            other => panic!("格納されない: {other:?}"),
+        };
+        assert_eq!(mark(&pool, id).await, None, "格納の 1 件では付けない");
         stay_store::mark_archive_arrivals(&pool, user, &[stored])
             .await
             .unwrap();
@@ -2526,6 +2580,112 @@ mod settle {
         assert!(erase.await.unwrap().is_ok());
         assert!(purge.await.unwrap().is_ok());
     }
+
+    /// 畳んで 1 件に見える記録の代表に印が無く、同じ記録のほかの行が滞在の印だけを持つとき、外す求めは 409 で
+    /// 滞在を返す（読み出しは畳んだ行を滞在の印と出す。黙って件数 0 を返さない。R19）
+    #[tokio::test]
+    async fn st24_settle_release_on_a_fold_held_only_by_a_companion_is_refused() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        let stay = put_stay(&pool, user, &at("10:00"), &at("11:00")).await;
+        // 同じ内容の鍵の位置 2 行（外部識別子を持つ行は一意索引に当たらない）
+        let hash = Uuid::new_v4().to_string();
+        let mut rows = Vec::new();
+        for _ in 0..2 {
+            let id = Uuid::new_v4();
+            sqlx::query(
+                "INSERT INTO core.event
+                   (id, user_id, logical_source, device_id, origin, event_time,
+                    tz_offset_min, tz_id, schema_version, content_hash, raw, payload, external_id)
+                 VALUES ($1, $2, 'c01-location', 'test', 'collected', $3,
+                         540, 'Asia/Tokyo', 1, $4, $5, $5::jsonb, $1::text)",
+            )
+            .bind(id)
+            .bind(user)
+            .bind(t(&at("10:30")))
+            .bind(&hash)
+            .bind(r#"{"lat":35.0,"lon":139.0,"acc_m":10}"#)
+            .execute(&pool)
+            .await
+            .unwrap();
+            rows.push(id);
+        }
+        let (rep, other) = (rows[0], rows[1]);
+        withhold::withhold(&pool, stay, None).await.unwrap();
+        assert_eq!(mark(&pool, other).await.as_deref(), Some("user:span"));
+        // 代表の行だけ印が無い（消して戻した行など）
+        sqlx::query("UPDATE core.event SET withheld_at = NULL, withheld_by = NULL WHERE id = $1")
+            .bind(rep)
+            .execute(&pool)
+            .await
+            .unwrap();
+        match withhold::release(&pool, rep, None).await {
+            Err(withhold::WithholdError::HeldByStay(stays)) => assert_eq!(stays, vec![stay]),
+            other => panic!("409 withheld_by_stay ではない: {other:?}"),
+        }
+        assert_eq!(mark(&pool, other).await.as_deref(), Some("user:span"));
+    }
+
+    /// 書庫の見回り（`mark_archive_arrivals`）は、後着の印で位置の行を書く前に印の錠を取る（錠の順は
+    /// 「滞在の錠 → 印の錠 → 行ロック」。逆だと、印の錠を持って位置の行を書く滞在の印と互いに待ち合う。R16）
+    #[tokio::test]
+    async fn st24_settle_archive_sweep_takes_the_withhold_lock_before_rows() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        let stay = put_stay(&pool, user, &at("10:00"), &at("11:00")).await;
+        deletion::erase(&pool, stay, None).await.unwrap();
+        // 消した滞在の時間に書庫から届いた位置（見回りが後着の印を付ける行）
+        let raw = format!(r#"{{"end_time":"{}"}}"#, t(&at("10:40")).to_rfc3339());
+        let id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO core.event
+               (id, user_id, logical_source, device_id, origin, event_time,
+                tz_offset_min, tz_id, schema_version, content_hash, raw, payload)
+             VALUES ($1,$2,'c03-timeline-visit','test','collected',$3,540,'Asia/Tokyo',1,$4,$5,$5::jsonb)",
+        )
+        .bind(id)
+        .bind(user)
+        .bind(t(&at("10:20")))
+        .bind(id.to_string())
+        .bind(&raw)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let stored: crate::IngestRequest = serde_json::from_value(serde_json::json!({
+            "id": id, "user_id": user, "logical_source": "c03-timeline-visit",
+            "external_id": null, "device_id": "test", "origin": "collected",
+            "event_time": at("10:20"), "tz_offset_min": 540, "tz_id": "Asia/Tokyo",
+            "schema_version": 1, "raw": raw, "payload": {},
+        }))
+        .unwrap();
+        // 滞在の印の側: 印の錠を持つ
+        let mut holder = pool.begin().await.unwrap();
+        withhold::lock_user(&mut holder, user).await.unwrap();
+        let sweep = tokio::spawn({
+            let pool = pool.clone();
+            async move { crate::stay_store::mark_archive_arrivals(&pool, user, &[stored]).await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        assert!(!sweep.is_finished(), "見回りは印の錠を待つ");
+        // 見回りはまだ位置の行を書いていない（行ロックを持っていない）
+        let free = sqlx::query("SELECT id FROM core.event WHERE id = $1 FOR UPDATE NOWAIT")
+            .bind(id)
+            .fetch_one(&mut *holder)
+            .await;
+        assert!(
+            free.is_ok(),
+            "見回りが印の錠より先に位置の行を書いた: {free:?}"
+        );
+        holder.commit().await.unwrap();
+        sweep.await.unwrap().unwrap();
+        let late: Option<String> =
+            sqlx::query_scalar("SELECT deleted_by FROM core.event WHERE id = $1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(late.as_deref(), Some(crate::stay_store::USER_LATE));
+    }
 }
 
 // ================================================================ Task 11: 離席の記録の印を対にそろえる（D35（仮））
@@ -2547,6 +2707,22 @@ mod away_pair {
         let at = w.at(from);
         let p = json!({"kind": "idle", "transition": "enter", "at": at});
         w.put("c02-window", &at, p.clone(), &p.to_string()).await
+    }
+
+    /// 端末 `device` の離席した記録を置く（code.md R15）。
+    async fn enter_on(w: &World, device: &str, from: &str) -> Uuid {
+        let at = w.at(from);
+        let p = json!({"kind": "idle", "transition": "enter", "at": at});
+        w.put_as(w.user, "c02-window", device, &at, p.clone(), &p.to_string())
+            .await
+    }
+
+    /// 端末 `device` の戻った記録を置く（code.md R15）。
+    async fn leave_on(w: &World, device: &str, from: &str, to: &str) -> Uuid {
+        let at = w.at(from);
+        let p = json!({"kind": "idle", "transition": "leave", "at": at, "range_end": w.at(to)});
+        w.put_as(w.user, "c02-window", device, &at, p.clone(), &p.to_string())
+            .await
     }
 
     /// 戻った記録を置く。記録の時刻は離席の始まり、区間の終わりが戻った時刻。
@@ -2627,7 +2803,8 @@ mod away_pair {
         assert_eq!(withhold::withhold(&w.pool, e, None).await.unwrap(), 1);
         let app = app_on(&w.pool).await;
         let at = w.at("10:00");
-        let p = json!({"kind": "idle", "transition": "leave", "at": at, "range_end": w.at("10:30")});
+        let p =
+            json!({"kind": "idle", "transition": "leave", "at": at, "range_end": w.at("10:30")});
         let item = json!({
             "id": Uuid::new_v4(),
             "user_id": w.user,
@@ -2673,5 +2850,55 @@ mod away_pair {
         };
         assert_eq!(last(l).await, ("release".into(), "user".into()));
         assert_eq!(last(e).await, ("release".into(), "user".into()));
+    }
+
+    // Scenario: 別の端末の同じ時刻の離席の記録は、対として扱わない
+    #[tokio::test]
+    async fn st24_away_pair_is_limited_to_the_same_device() {
+        let w = World::new().await;
+        // 2 台の PC が同じ時刻に離席して戻った
+        let e1 = enter_on(&w, "pc", "10:00").await;
+        let l1 = leave_on(&w, "pc", "10:00", "10:30").await;
+        let e2 = enter_on(&w, "pc2", "10:00").await;
+        let l2 = leave_on(&w, "pc2", "10:00", "10:20").await;
+        // (a) 一方の端末の対に付けても、もう一方の端末の記録には付かない
+        assert_eq!(withhold::withhold(&w.pool, l1, None).await.unwrap(), 1);
+        assert_eq!(mark(&w.pool, e1).await.as_deref(), Some("user"));
+        assert_eq!(mark(&w.pool, e2).await, None, "別の端末の離席した記録");
+        assert_eq!(mark(&w.pool, l2).await, None, "別の端末の戻った記録");
+        // (b) 両方に付けてから一方を外しても、もう一方は `user` のまま
+        assert_eq!(withhold::withhold(&w.pool, l2, None).await.unwrap(), 1);
+        assert_eq!(withhold::release(&w.pool, l1, None).await.unwrap(), 1);
+        assert_eq!(mark(&w.pool, l1).await, None);
+        assert_eq!(mark(&w.pool, e1).await, None);
+        assert_eq!(mark(&w.pool, l2).await.as_deref(), Some("user"));
+        assert_eq!(mark(&w.pool, e2).await.as_deref(), Some("user"));
+
+        // (c) 別の端末の印のある離席した記録と同じ時刻の戻った記録が届いても、印を持たない
+        let e3 = enter_on(&w, "pc", "15:00").await;
+        assert_eq!(withhold::withhold(&w.pool, e3, None).await.unwrap(), 1);
+        let app = app_on(&w.pool).await;
+        let at = w.at("15:00");
+        let p =
+            json!({"kind": "idle", "transition": "leave", "at": at, "range_end": w.at("15:30")});
+        let item = json!({
+            "id": Uuid::new_v4(),
+            "user_id": w.user,
+            "logical_source": "c02-window",
+            "external_id": null,
+            "device_id": "pc2",
+            "origin": "collected",
+            "event_time": at,
+            "tz_offset_min": 540,
+            "tz_id": "Asia/Tokyo",
+            "schema_version": 1,
+            "raw": p.to_string(),
+            "payload": p,
+        });
+        let res = crate::purge_late_tests::send_one(&app, item).await;
+        assert!(res.accepted);
+        let l3 = res.id.unwrap();
+        assert_eq!(mark(&w.pool, l3).await, None, "別の端末の対の印は継がない");
+        assert!(ledger(&w.pool, l3).await.is_empty());
     }
 }
