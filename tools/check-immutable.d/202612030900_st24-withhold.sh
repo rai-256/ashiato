@@ -58,10 +58,11 @@ for st24_who in owner app; do
   st24_expect_refused "$st24_who" "UPDATE core.withhold_span SET released_at = now()" "印の時間帯"
 done
 
-# 印の列は、主観・主張・場所・収集の記録の錠を変えずに通る（design D5）。凍結した列は引き続き拒まれる。
+# 印の列は、主観・主張・場所・収集の記録の錠を変えずに通る（design D5）。凍結した列は引き続き**その記録の錠**に拒まれる
+# （拒んだ理由を錠の文言で照合する。SQL の誤りや権限の拒否を「拒まれた」と数えない。code.md R36）。
+# Scenario の見出しは呼ぶ側で文字どおりに書く（Scenario の突き合わせが数えられるように）。
 st24_mark_case() {
-  local source="$1" origin="$2" scenario="$3" id="$4" out
-  echo "== Scenario: $scenario"
+  local source="$1" origin="$2" id="$3" lock="$4" out
   psql -c "INSERT INTO core.event
              (id, user_id, logical_source, device_id, origin, event_time, tz_offset_min, tz_id,
               schema_version, content_hash, raw, payload)
@@ -78,13 +79,19 @@ st24_mark_case() {
     || { echo "  NG $source の印が外れていない"; fail=1; }
   if out=$(psql -c "UPDATE core.event SET event_time = event_time + interval '1 hour' WHERE id = '$id';" 2>&1 >/dev/null); then
     echo "  NG $source の出来事の時刻が書き換えられた"; fail=1
+  elif [[ "$out" != *"$lock"* ]]; then
+    echo "  NG $source の拒否がその記録の錠の文言でない: $out"; fail=1
   else
-    echo "  OK $source の凍結した列は拒まれる"
+    echo "  OK $source の凍結した列は錠に拒まれる"
   fi
   [ "$source" != "c02-window" ] || [ "$(psql -c "SELECT count(*) FROM core.event_version WHERE event_id = '$id';")" = "0" ] \
     || { echo "  NG 印の付け外しで履歴に行が増えた"; fail=1; }
 }
-st24_mark_case s01-feeling authored "主観の記録に出さない印を付け外しできる" 00000000-0000-0000-0000-0000000000b1
-st24_mark_case s01-attribute authored "主張に出さない印を付け外しできる" 00000000-0000-0000-0000-0000000000b2
-st24_mark_case s01-place authored "場所の記録に出さない印を付け外しできる" 00000000-0000-0000-0000-0000000000b3
-st24_mark_case c02-window collected "収集した記録の出さない印は履歴なしで付け外しできる" 00000000-0000-0000-0000-0000000000b4
+echo "== Scenario: 主観の記録に出さない印を付け外しできる"
+st24_mark_case s01-feeling authored 00000000-0000-0000-0000-0000000000b1 "主観の記録の出来事の時刻は書き換えられない"
+echo "== Scenario: 主張に出さない印を付け外しできる"
+st24_mark_case s01-attribute authored 00000000-0000-0000-0000-0000000000b2 "主張した日時は書き換えられない"
+echo "== Scenario: 場所の記録に出さない印を付け外しできる"
+st24_mark_case s01-place authored 00000000-0000-0000-0000-0000000000b3 "場所の記録を書いた日時は書き換えられない"
+echo "== Scenario: 収集した記録の出さない印は履歴なしで付け外しできる"
+st24_mark_case c02-window collected 00000000-0000-0000-0000-0000000000b4 "収集した記録の書き換えは、同じまとまりに**更新前の版**の履歴があるときだけ通る"

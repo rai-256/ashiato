@@ -1040,12 +1040,15 @@ pub(crate) async fn inherit_fold_mark(
     if !group.iter().any(|(_, m)| m.as_deref() == Some(MARK_USER)) {
         return Ok(false);
     }
+    // 時間帯の印（`user:span`）だけの行は 1 件の印へ上げる（付けるときの `put_user_mark` と同じ。D21。付けた時刻は動かさない）。
+    // 上げないと、時間帯の印を外したときにこの行だけが外れ、仲間は `user` のまま残る（code.md R32）
     let marked = sqlx::query(
-        "UPDATE core.event SET withheld_at = now(), withheld_by = $2
-          WHERE id = $1 AND withheld_at IS NULL",
+        "UPDATE core.event SET withheld_at = COALESCE(withheld_at, now()), withheld_by = $2
+          WHERE id = $1 AND (withheld_at IS NULL OR withheld_by = $3)",
     )
     .bind(stored.id)
     .bind(MARK_USER)
+    .bind(MARK_SPAN)
     .execute(&mut **tx)
     .await?
     .rows_affected()
@@ -1067,7 +1070,7 @@ pub(crate) async fn inherit_fold_mark(
 /// 書庫の見回り（`stay_store::mark_archive_arrivals`）が、格納を commit した後に 1 つのまとまりで呼ぶ。
 /// `rows`（格納の結果が返した DB の行。入れた行も重複だった既存の行も）のうち、畳んで 1 件に見える仲間の行
 /// （`fold_group` と同じ 2 つの畳み方）に 1 件で付けた印がある行に印を付けて台帳に積む（D38（仮）の書庫の置き場。
-/// code.md R28）。付けた件数を返す。滞在は畳まないので外れる。
+/// code.md R28）。付けた件数を返す。滞在は畳まないので外れる。時間帯の印（`user:span`）だけの行は 1 件の印へ上げる（code.md R32）。
 ///
 /// 呼ぶ側が印の錠（`lock_user`）を持っていること。格納は commit 済みなので、この後に仲間へ印を付ける求めは
 /// その畳み方でこの行も見て付ける —— 錠は付け外しの求めと同じ時に読み書きしないためだけに要る。
@@ -1080,8 +1083,8 @@ pub(crate) async fn inherit_fold_marks(
         return Ok(0);
     }
     let marked: Vec<(Uuid, String)> = sqlx::query_as(&format!(
-        "UPDATE core.event n SET withheld_at = now(), withheld_by = $3
-          WHERE n.id = ANY($2) AND n.user_id = $1 AND n.withheld_at IS NULL
+        "UPDATE core.event n SET withheld_at = COALESCE(n.withheld_at, now()), withheld_by = $3
+          WHERE n.id = ANY($2) AND n.user_id = $1 AND (n.withheld_at IS NULL OR n.withheld_by = $4)
             AND (EXISTS (SELECT 1 FROM core.event o WHERE {same_hash} AND o.withheld_by = $3)
               OR EXISTS (SELECT 1 FROM core.event o WHERE {same_visit} AND o.withheld_by = $3))
           RETURNING n.id, n.logical_source",
@@ -1091,6 +1094,7 @@ pub(crate) async fn inherit_fold_marks(
     .bind(user)
     .bind(rows)
     .bind(MARK_USER)
+    .bind(MARK_SPAN)
     .fetch_all(&mut **tx)
     .await?;
     for (id, source) in &marked {

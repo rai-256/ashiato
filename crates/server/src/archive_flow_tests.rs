@@ -3219,17 +3219,40 @@ impl LateMarkFault {
         Self::install_on(inbox, "core.event", "", times).await
     }
 
+    /// 印付けを落とす前に `delay_sec` 秒待つ（1 回の読みを走査の間隔より長くし、同じ書庫を列に積ませる。code.md R29）。
+    async fn install_slow(inbox: &Inbox, delay_sec: f64) -> Self {
+        Self::install_with(
+            inbox,
+            "core.deletion_ledger",
+            "AND NEW.mark = 'user:late'",
+            i64::MAX,
+            delay_sec,
+        )
+        .await
+    }
+
     async fn install_on(
         inbox: &Inbox,
         table: &'static str,
         condition: &str,
         fail_first: i64,
     ) -> Self {
+        Self::install_with(inbox, table, condition, fail_first, 0.0).await
+    }
+
+    async fn install_with(
+        inbox: &Inbox,
+        table: &'static str,
+        condition: &str,
+        fail_first: i64,
+        delay_sec: f64,
+    ) -> Self {
         let name = format!("st12_fault_{}", inbox.user.simple());
         sqlx::raw_sql(&format!(
             "CREATE SEQUENCE core.{name}_seq;
              CREATE FUNCTION core.{name}_fn() RETURNS trigger AS $fn$
              BEGIN
+               PERFORM pg_sleep({delay_sec});
                IF nextval('core.{name}_seq') <= {fail_first} THEN
                  RAISE EXCEPTION '試験の差し込み: 書き込みを落とす';
                END IF;
@@ -3703,6 +3726,42 @@ async fn archive_erased_window_persistent_marking_failure_is_ledgered_and_thrott
     let latest = status.latest_archive.expect("直近の書庫が箱に出ない");
     assert_eq!(latest.outcome, "store_failed");
     assert_eq!(latest.file_name.as_deref(), Some("Timeline.json.zip"));
+}
+
+// Scenario: 格納に続けて失敗した書庫は台帳と画面に出る
+//
+// 1 回の読みが走査の間隔（1 秒）より長いと、走査は同じ書庫を読み手の列に積む。3 回目の失敗で 1 時間の待ちに
+// 入った後も、待ちの前に積まれた分を読み直していた（ST24 / code.md R29。全体の試験の負荷の下で上の試験が
+// 「left: 5 right: 3」で落ちた）。読み手は列から取り出したときにも待ちを見る。
+#[tokio::test]
+async fn archive_throttled_archive_queued_before_the_wait_is_not_reread() {
+    let inbox = Inbox::new("archive-erased-mark-slow").await;
+    let stay = inbox.put_stay().await;
+    crate::deletion::erase(&inbox.pool, stay, None)
+        .await
+        .unwrap();
+    let fault = LateMarkFault::install_slow(&inbox, 2.5).await;
+    inbox.put(
+        "Timeline.json.zip",
+        &[("Timeline.json", ERASE_TIMELINE.as_bytes())],
+    );
+    inbox.spawn(true);
+    inbox
+        .until(
+            "印付けが 3 回落ちても store_failed の行が無い",
+            || async { inbox.ledger_rows("store_failed").await == 1 },
+        )
+        .await;
+    let fired = fault.fired().await;
+    // 待ちの前に積まれた分（1 回 2.5 秒の間に走査が 2 回以上積む）を読み手が取り出し終えるまで待つ
+    tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+    let fired_later = fault.fired().await;
+    fault.remove().await;
+    assert_eq!(fired, 3, "store_failed の行が 3 回目の失敗で書かれていない");
+    assert_eq!(
+        fired_later, fired,
+        "待ちに入る前に列に積まれた同じ書庫を、待ちの後に読み直した"
+    );
 }
 
 /// 移行前の `Semantic Location History`。消した滞在（03:00Z〜04:00Z）に対して、**始まりは前で終わりだけが

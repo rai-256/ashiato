@@ -2398,6 +2398,21 @@ pub fn spawn_inspecting(
                 // 台帳を引けないときは読みに進まない（次の走査でやり直す）。
                 Err(_) => return,
             }
+            // **列に並んでいる間に 1 時間の待ちに入った書庫も捨てる**（ST24 / code.md R29）。走査は読み手を
+            // 待たないので、1 回の読みが走査の間隔より長いと、3 回目の失敗（`record_store_failure` が待ちを置く）の
+            // 前に積まれた同じ書庫が待ちの後に読まれ、待ちの間も読み直していた。
+            match sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM core.archive_sighting
+                   WHERE user_id = $1 AND path = $2 AND retry_after > now())",
+            )
+            .bind(user_id)
+            .bind(candidate.path.to_string_lossy().as_ref())
+            .fetch_one(&pool)
+            .await
+            {
+                Ok(false) => {}
+                Ok(true) | Err(_) => return,
+            }
             let inbox_kind = if candidate.from_downloads {
                 "downloads"
             } else {

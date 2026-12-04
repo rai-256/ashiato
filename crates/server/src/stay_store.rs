@@ -1081,7 +1081,10 @@ pub async fn mark_archive_arrivals(
         })
     else {
         // 位置を持たない項目だけの書庫でも、畳んで 1 件に見える仲間の印は継ぐ（ST24 / D38（仮）。code.md R28）。
-        // 格納は 1 件ごとに錠を取らないので、ここで印の錠を 1 回だけ取ってまとめて付ける
+        // 格納は 1 件ごとに錠を取らないので、ここで印の錠を 1 回だけ取ってまとめて付ける。継ぐ行が無ければ錠も取らない（code.md R33）
+        if rows.is_empty() {
+            return Ok(());
+        }
         let mut tx = pool.begin().await?;
         crate::withhold::lock_user(&mut tx, user).await?;
         crate::withhold::inherit_fold_marks(&mut tx, user, rows).await?;

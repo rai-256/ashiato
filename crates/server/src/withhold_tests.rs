@@ -2468,6 +2468,7 @@ mod settle {
         id
     }
 
+    // Scenario: 同じ訪問の一方に印を付けると畳んだ仲間の全部が印を持ち、外すと全部が外れる
     /// 2 台の PC から届いた同じ訪問は 1 件に畳まれる。代表に付けると、畳んだ行の全部に付く（R7）
     #[tokio::test]
     async fn st24_settle_withhold_marks_every_folded_row() {
@@ -2520,6 +2521,7 @@ mod settle {
         assert_eq!(mark(&pool, b).await, None);
     }
 
+    // Scenario: 印のある訪問と同じ訪問が後から届くと印を持つ
     /// 印を付けた訪問と同じ訪問（時刻と URL が同じ）がもう 1 台の PC から後で届くと、保存と同じまとまりで印を継ぐ
     /// （design D38（仮）・code.md R22）。URL が違う訪問は継がない
     #[tokio::test]
@@ -2584,6 +2586,7 @@ mod settle {
         assert_eq!(mark(&pool, b).await, None);
     }
 
+    // Scenario: 書庫から入った同じ訪問は格納の後の見回りで印を持つ
     /// 書庫の格納（`Settle::Later`）は 1 件ごとに印の錠を取らず、畳んだ仲間の印も継がない。格納の直後の
     /// 書庫の見回り（`mark_archive_arrivals`）が、格納の結果の DB の行でまとめて継ぐ（design D38（仮）・code.md R20・R28）。
     /// 見回りが落ちて書庫を読み直すと、要求の識別子は作り直され、格納は重複（既存の行）を返す —— それでも継ぐ
@@ -2707,6 +2710,111 @@ mod settle {
                 .await
                 .unwrap();
         assert_eq!(count, 1);
+    }
+
+    // Scenario: 時間帯の印だけを持つ後着の仲間は 1 件の印へ上がる
+    /// 後から届いた仲間の行が先に時間帯の印（`user:span`）を持っていても、継ぐときに 1 件の印（`user`）へ上げる。
+    /// 1 件ずつ保存する取り込みの継承（`inherit_fold_mark`）と書庫の見回りの継承（`inherit_fold_marks`）の両方（code.md R32）
+    #[tokio::test]
+    async fn st24_settle_fold_inheritance_upgrades_a_span_mark_to_user() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        let url = "https://example.com/x";
+        let a = visit(&pool, user, "pc-a", &Uuid::new_v4().to_string(), url).await;
+        withhold::withhold(&pool, a, None).await.unwrap();
+        let b = visit(&pool, user, "pc-b", &Uuid::new_v4().to_string(), url).await;
+        let c = visit(&pool, user, "pc-c", &Uuid::new_v4().to_string(), url).await;
+        let span_at: chrono::DateTime<chrono::Utc> = "2026-01-01T00:00:00Z".parse().unwrap();
+        for id in [b, c] {
+            sqlx::query(
+                "UPDATE core.event SET withheld_at = $2, withheld_by = 'user:span' WHERE id = $1",
+            )
+            .bind(id)
+            .bind(span_at)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        // 1 件ずつ保存する取り込みの継承
+        let p = serde_json::json!({"kind": "visit", "url": url, "title": "t"});
+        let stored: crate::IngestRequest = serde_json::from_value(serde_json::json!({
+            "id": b,
+            "user_id": user,
+            "logical_source": "c02-browser-history",
+            "external_id": Uuid::new_v4().to_string(),
+            "device_id": "pc-b",
+            "origin": "collected",
+            "event_time": at("10:10"),
+            "tz_offset_min": 540,
+            "tz_id": "Asia/Tokyo",
+            "schema_version": 1,
+            "raw": p.to_string(),
+            "payload": p,
+        }))
+        .unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        assert!(withhold::inherit_fold_mark(&mut tx, &stored).await.unwrap());
+        tx.commit().await.unwrap();
+        // 書庫の見回りの継承（位置の無い書庫の枝）
+        crate::stay_store::mark_archive_arrivals(&pool, user, &[], &[c])
+            .await
+            .unwrap();
+        for id in [b, c] {
+            let (at_, by): (Option<chrono::DateTime<chrono::Utc>>, Option<String>) =
+                sqlx::query_as("SELECT withheld_at, withheld_by FROM core.event WHERE id = $1")
+                    .bind(id)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(by.as_deref(), Some("user"), "時間帯の印は 1 件の印へ上がる");
+            assert_eq!(at_, Some(span_at), "付けた時刻は動かさない（D21）");
+            let ledger: Vec<(String, String)> = sqlx::query_as(
+                "SELECT action, mark FROM core.withhold_ledger WHERE event_id = $1 ORDER BY seq",
+            )
+            .bind(id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            assert_eq!(ledger, vec![("withhold".into(), "user".into())]);
+        }
+        // 外すと仲間の全部が外れる（上げていなければ時間帯の印の行だけが残る食い違い）
+        withhold::release(&pool, a, None).await.unwrap();
+        for id in [a, b, c] {
+            assert_eq!(mark(&pool, id).await, None);
+        }
+    }
+
+    /// 位置の無い書庫の見回りは、継ぐ行が無ければ印の錠を取らない（code.md R33）
+    #[tokio::test]
+    async fn st24_settle_archive_sweep_without_rows_takes_no_mark_lock() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        let p = serde_json::json!({"kind": "visit", "url": "https://example.com/x", "title": "t"});
+        let stored: crate::IngestRequest = serde_json::from_value(serde_json::json!({
+            "id": Uuid::new_v4(),
+            "user_id": user,
+            "logical_source": "c02-browser-history",
+            "external_id": Uuid::new_v4().to_string(),
+            "device_id": "pc-b",
+            "origin": "collected",
+            "event_time": at("10:10"),
+            "tz_offset_min": 540,
+            "tz_id": "Asia/Tokyo",
+            "schema_version": 1,
+            "raw": p.to_string(),
+            "payload": p,
+        }))
+        .unwrap();
+        let mut holder = pool.begin().await.unwrap();
+        withhold::lock_user(&mut holder, user).await.unwrap();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            crate::stay_store::mark_archive_arrivals(&pool, user, &[stored], &[]),
+        )
+        .await
+        .expect("継ぐ行が無いのに印の錠を待った")
+        .unwrap();
+        holder.rollback().await.unwrap();
     }
 
     /// 畳んだほかの行にだけ 1 件の印があっても、代表から外せる（R7 の逆の向き）
