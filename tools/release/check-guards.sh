@@ -533,6 +533,19 @@ code_change_requires_package() {
   printf '%s\n' "$@" | "$root/tools/release/changes.sh" code
 }
 
+# 配る手順の文書の §3 が、5 つの設定をこの順で、番号の一覧と `### 3.<n>` の見出しの両方に持つ
+release_doc_order() {
+  local sec terms=('エージェントの資格情報' 'Environment `release`' 'check-guards.sh owner' '鍵' 'ASHIATO_LABELS_OPEN') kind i line
+  sec="$(awk '/^## 3\. /{f=1; next} /^## /{f=0} f' "$1")"
+  for kind in '^[0-9]+\. ' '^### 3\.[0-9]+ '; do
+    mapfile -t lines < <(printf '%s\n' "$sec" | grep -E -- "$kind")
+    [[ ${#lines[@]} -eq ${#terms[@]} ]] || return 1
+    for i in "${!terms[@]}"; do
+      [[ "${lines[$i]}" == *"${terms[$i]}"* ]] || return 1
+    done
+  done
+}
+
 self_test() {
   local work fakegh
   work="$(mktemp -d "${TMPDIR:-/tmp}/release-guards.XXXXXX")"
@@ -882,13 +895,17 @@ EOF
   cp "$nreal" "$nf"
   # 配る手順の文書（docs/release.md）が、最初の公開の前の設定をこの順で持つ
   echo "== Scenario: 配る手順の文書は、最初の公開の前の設定と順を持つ"
-  local doc="${CHECK_GUARDS_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}/docs/release.md" term pos prev=0
+  local doc="${CHECK_GUARDS_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}/docs/release.md" swapped
   [[ -f "$doc" ]] || die "配る手順の文書が無い: $doc"
-  for term in 'エージェントの資格情報' 'ルールセット' 'Environment `release`' 'check-guards.sh owner' '鍵' 'ASHIATO_LABELS_OPEN'; do
-    pos="$(grep -bo -F -- "$term" "$doc" | awk -F: -v p="$prev" '$1 > p {print $1; exit}')"
-    [[ -n "$pos" ]] || die "配る手順の文書に、前の語より後ろで '$term' が無い"
-    prev="$pos"
-  done
+  release_doc_order "$doc" || die '配る手順の文書の §3 が、最初の公開の前の設定を決めた順で持っていない'
+  # 段を入れ替えた写し（番号の一覧の 4 と 5・見出しの 3.4 と 3.5）では確認が落ちる
+  swapped="$work/release-swapped.md"
+  awk '/^4\. 鍵（§3\.4）$/{h=$0; next} h && /^5\. 変数 `ASHIATO_LABELS_OPEN`/{print; print h; h=""; next} {print}' "$doc" >"$swapped"
+  ! cmp -s "$doc" "$swapped" || die '一覧を入れ替えた写しが元と同じ'
+  if release_doc_order "$swapped"; then die '一覧の段を入れ替えた写しを通した'; fi
+  awk '/^### 3\.4 鍵$/{h=$0; next} h && /^### 3\.5 /{print; print h; h=""; next} {print}' "$doc" >"$swapped"
+  ! cmp -s "$doc" "$swapped" || die '見出しを入れ替えた写しが元と同じ'
+  if release_doc_order "$swapped"; then die '見出しの段を入れ替えた写しを通した'; fi
   grep -q 'ST63・ST64 の後' "$doc" || die '配る手順の文書に、最初の公開を ST63・ST64 の後にすると書かれていない'
   grep -q '^### 急ぎの直し' "$doc" || die '配る手順の文書に、急ぎの直しの節が無い'
   workflow
