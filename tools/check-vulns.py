@@ -224,8 +224,10 @@ def print_exception_changes(base: dict[str, dict[str, str]], head: dict[str, dic
 
 # ---- 番号の検査（ST62 D5）: 配る物に入る依存だけを問い合わせる ----
 
-# ロックファイルの項を持たず、配る物に別の形で入る許諾の見出し（版も持たない）
-NON_LOCK_HEADINGS = {"PostgreSQL", "Microsoft Visual C++ Runtime"}
+# ロックファイルの項を持たず、配る物に別の形で入る許諾の見出し（版も持たない）。
+# build.sh の windows_notices が書く 3 つ。同梱の PostgreSQL・DLL・VC の実行時はロックファイルに無いので、この検査では
+# 問い合わせない。PostgreSQL の遅れは夜の検査（check-vulns-issues.py の「PostgreSQL の minor の遅れ」）が見る（D5）
+NON_LOCK_HEADINGS = {"PostgreSQL", "PostgreSQL bundled DLLs", "Microsoft Visual C++ Runtime"}
 NON_LOCK_NAMES = {"rust-std"}
 NOTICES = "THIRD-PARTY-NOTICES.txt"
 

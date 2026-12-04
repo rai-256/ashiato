@@ -260,13 +260,15 @@ PY
   printf '{"name":"x","version":"1.0.0","lockfileVersion":3,"packages":{"":{"name":"x","version":"1.0.0"},"node_modules/ms":{"version":"2.1.3"},"node_modules/lodash":{"version":"4.17.20","dev":true}}}\n' > "$ntree/web/package-lock.json"
   printf 'com.example:safe:1.0.0=releaseRuntimeClasspath\n' > "$ntree/collector-android/gradle.lockfile"
   number_artifacts() {  # $1 = Rust の見出しに足す行（空でもよい）
-    python3 - "$nart" "$1" <<'PY'
-import sys, io, tarfile, zipfile, pathlib
+    python3 - "$nart" "$1" "$SCRIPT_DIR/.." <<'PY'
+import sys, io, re, tarfile, zipfile, pathlib
 out = pathlib.Path(sys.argv[1]); extra = sys.argv[2]
 rust = "== rust-std 1.0.0\nLicense: MIT\n\n== ashiato-self-test-safe 1.0.0\nLicense: MIT\n" + extra
 node = "== ms 2.1.3\nLicense: MIT\n"
 android = "== com.example:safe 1.0.0\nLicense: Apache-2.0\n\n(gms の中の第三者)\nx\n"
-win = rust + "\n== PostgreSQL\nx\n== Microsoft Visual C++ Runtime\nfiles: x\n"
+# Windows の zip の非ロックの見出しは build.sh の windows_notices が書くものをそのまま写す（食い違えば rc=2 で落ちる）
+build_sh = (pathlib.Path(sys.argv[3]) / "tools/release/build.sh").read_text()
+win = rust + "".join(f"\n== {h}\nx\n" for h in re.findall(r"'== ([^']+)'", build_sh.split("windows_notices()")[1].split("\n}\n")[0]))
 data = rust.encode()
 with tarfile.open(out / "ashiato-server-1-linux-x86_64.tar.gz", "w:gz") as t:
     i = tarfile.TarInfo("THIRD-PARTY-NOTICES.txt"); i.size = len(data); t.addfile(i, io.BytesIO(data))
