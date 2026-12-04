@@ -1,6 +1,6 @@
 # ST24 実装タスク — 記録ごとに「どの衛星にも出さない」の印を付けられる
 
-読む順: `deep.md`（**本人の答え Q1〜Q5**。第 1 回は推奨で先に書いてある）→ `defaults.md`（聞かない既定 C1〜C12）→ このファイル → `specs/data-sensitivity/spec.md` → `specs/browsing-views/spec.md` → ほかの `specs/` → `design.md` → `CLAUDE.md`。
+読む順: `deep.md`（**本人の答え Q1〜Q6**。第 1 回は推奨で先に書いてある）→ `defaults.md`（聞かない既定 C1〜C12）→ このファイル → `specs/data-sensitivity/spec.md` → `specs/browsing-views/spec.md` → ほかの `specs/` → `design.md` → `CLAUDE.md`。
 
 **前提**: ST22（滞在を消す）・ST23（本文ごと消す）・ST25（1 日の記録）・ST17（気分）・ST19 / ST21（個人属性・場所）・ST29（衛星の資格情報）は archive 済みで main にある。
 
@@ -11,10 +11,10 @@
 
 - **テストには `Scenario: <名前>` の印を置く。** Rust はコメント（`// Scenario: 1 件に印を付けると印と時刻が残る`）、TypeScript の e2e もコメント、bash は `echo "== Scenario: …"`。
   `scripts/check_scenarios.py` が spec の全 Scenario と突き合わせる。印の名前は spec の `#### Scenario:` と**一字一句合わせる**
-- **この change の Scenario**: `data-sensitivity` の ADDED 57 本・`browsing-views` の ADDED 30 本・`data-durability` の ADDED 2 本と、MODIFIED で足した 6 本（`主観の記録に出さない印を付け外しできる`・`主張に出さない印を付け外しできる`・`場所の記録に出さない印を付け外しできる`・`収集した記録の出さない印は履歴なしで付け外しできる`・`履歴は親の出さない印に従う`・`畳んだ行のどれかに印があれば畳んだ形は印あり`）、計 **95 本に ST24 が印を置く**。全部このファイルのどこかの Task が名指しする。
+- **この change の Scenario**: `data-sensitivity` の ADDED 65 本・`browsing-views` の ADDED 31 本・`data-durability` の ADDED 2 本と、MODIFIED で足した 6 本（`主観の記録に出さない印を付け外しできる`・`主張に出さない印を付け外しできる`・`場所の記録に出さない印を付け外しできる`・`収集した記録の出さない印は履歴なしで付け外しできる`・`履歴は親の出さない印に従う`・`畳んだ行のどれかに印があれば畳んだ形は印あり`）、計 **104 本に ST24 が印を置く**。全部このファイルのどこかの Task が名指しする。
   MODIFIED の 5 本にある既存の Scenario は文を変えていないので、今の印のある試験のまま通す。**既存の印を消さない**
-- **本人の決定（下流は変えない）**: Q1 滞在の印は ST22 の消す範囲と同じ位置（携帯の位置・書庫の位置・位置の欄を持つ書庫の項目）にも付く / Q2 画面は 1 日の画面の全部（滞在・時刻順の 1 件・その日と滞在の気分）/ Q3 「この滞在を消す」のすぐ上のボタン（付いた後は「衛星に出さないを外す」）・閉じた行に「出さない」・外すときだけその場で短く確認（「<対象>の印を外しますか。」）・畳んだ行を開いた中に「まとめて衛星に出さない」（その時点の全件。後から届いた記録には付かない）/ Q4 滞在の印だけで付いた記録（書庫の記録）には外すボタンを出さず、文字「出さない（滞在の印）」を出す・まとめて外すは 1 件で付けた印の記録だけ（全件が滞在の印ならまとめのボタンを出さない）・外しても滞在の印が残れば（件数 0）その場で「出さない（滞在の印）」に変える / Q5 PC の離席・停止・除外の件数・携帯の取れていない区間の行にも、畳まれていない 1 件と同じボタンと確認を置く。
-  （第 1 回は推奨で先に書いた。本人の答えが推奨と違えば上流が写してから下流へ渡す。）聞かない既定: D1〜D12（`defaults.md` C1〜C12）。本人の答えに依る決定: D13〜D15・D31・D32・D34。仮: D16〜D30・D33・D35・D36（反転条件は design）
+- **本人の決定（下流は変えない）**: Q1 滞在の印は ST22 の消す範囲と同じ位置（携帯の位置・書庫の位置・位置の欄を持つ書庫の項目）にも付く / Q2 画面は 1 日の画面の全部（滞在・時刻順の 1 件・その日と滞在の気分）/ Q3 「この滞在を消す」のすぐ上のボタン（付いた後は「衛星に出さないを外す」）・閉じた行に「出さない」・外すときだけその場で短く確認（「<対象>の印を外しますか。」）・畳んだ行を開いた中に「まとめて衛星に出さない」（その時点の全件。後から届いた記録には付かない）/ Q4 滞在の印だけで付いた記録（書庫の記録）には外すボタンを出さず、文字「出さない（滞在の印）」を出す・まとめて外すは 1 件で付けた印の記録だけ（全件が滞在の印ならまとめのボタンを出さない）・外しても滞在の印が残れば（件数 0）その場で「出さない（滞在の印）」に変える / Q5 PC の離席・停止・除外の件数・携帯の取れていない区間の行にも、畳まれていない 1 件と同じボタンと確認を置く / Q6 画面が 1 件に畳んで出す同じ記録の行（同じ内容ハッシュの行・2 台の PC から届いた同じ訪問）は、印の後に遅れて届いた仲間も 1 件で付けた印を継ぐ（D38。いまの `withhold.rs` の `inherit_fold_mark`・`inherit_fold_marks` の形。継ぐ段を外さない）。
+  （第 1 回は推奨で先に書いた。本人の答えが推奨と違えば上流が写してから下流へ渡す。）聞かない既定: D1〜D12（`defaults.md` C1〜C12）。本人の答えに依る決定: D13〜D15・D31・D32・D34・D38。仮: D16〜D30・D33・D35〜D37（反転条件は design）
 - **4 段階の感度に触らない**（D1）: `sensitivity` の列・`default_sensitivity()`・畳んだ形の `max(sensitivity)` を変えない。感度の値で印を判定するコードを書かない。既存の感度の Scenario（`主観の感度を変えられる` など）は今の試験のまま通す
 - **錠の関数を変えない**（D5）: `core.reject_feeling_rewrite()` など主観・個人属性・場所の錠と、収集の記録の門の関数本体を書き換えない（md5 の守りがある）。印の列は錠を変えずに通る
 - **名前は統一する**（D16（仮）・D27（仮））: 列 `withheld_at`・`withheld_by`（`'user'` / `'user:span'`）・台帳 `core.withhold_ledger`・時間帯 `core.withhold_span`・ビュー `core.text_extraction_withheld`・`core.media_original_withheld`・
@@ -145,3 +145,15 @@
   `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server && test "$(cargo test -p ashiato-server st24_ -- --list 2>/dev/null | grep -c ": test$")" -ge 83'` rc=0 /
   `scripts/quiet-run clippy -- cargo clippy -p ashiato-server --all-targets -- -D warnings` rc=0
   絞った検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st24_ && test "$(cargo test -p ashiato-server st24_ -- --list 2>/dev/null | grep -c ": test$")" -ge 83'` rc=0
+
+## Task 12: 畳んで 1 件に見える仲間の印の継承を、本人の決定として確かめる（Q6）
+
+- [ ] 12.1 `data-sensitivity`「畳んで 1 件に見える同じ記録の行は、付ける・外す・後から届くで印がそろう」（D38。Q6 の本人の答え「継ぐ」）の 5 本の Scenario が、試験（`crates/server/src/withhold_tests.rs` の `st24_settle_`）で印を持って通ることを確かめる。そのうち `印のある記録と同じ内容ハッシュの行が後から届くと印を持つ` はまだ試験が無いので、`withhold_tests.rs` に `st24_settle_` の試験を 1 本足す（先の記録と後着の 2 行は同じ内容ハッシュにし、同じ時刻と URL の別の端末の訪問にしない。同じ訪問の畳み方だけで通らないようにする。取り込み API の行は保存の直後に、書庫の行は格納の直後に印が無く見回りの後に印があること・台帳の「付ける」の行が取り込み API の行と書庫の行にそれぞれ 1 つあることを別々の assert にする。先の記録は閲覧の訪問でない種類にする）。継ぐ段（`withhold.rs` の `inherit_fold_mark`・`inherit_fold_marks`）は外さず、振る舞いを変えない。印が欠けていれば足す:
+  `// Scenario: 同じ訪問の一方に印を付けると畳んだ仲間の全部が印を持ち、外すと全部が外れる`・`// Scenario: 印のある訪問と同じ訪問が後から届くと印を持つ`・`// Scenario: 書庫から入った同じ訪問は格納の後の見回りで印を持つ`・`// Scenario: 時間帯の印だけを持つ後着の仲間は 1 件の印へ上がる`・`// Scenario: 印のある記録と同じ内容ハッシュの行が後から届くと印を持つ`
+  検証: `python3 scripts/check_scenarios.py . st24-withhold-from-satellites` rc=0 /
+  `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st24_ && test "$(cargo test -p ashiato-server st24_settle_ -- --list 2>/dev/null | grep -c ": test$")" -ge 12 && test "$(cargo test -p ashiato-server st24_ -- --list 2>/dev/null | grep -c ": test$")" -ge 94'` rc=0
+- [ ] 12.2 どの Task も名指していなかった 4 本の Scenario が、いまの試験で印を持って通ることを確かめる（振る舞いは変えない。印が欠けていれば足す）:
+  `// Scenario: 統合で広がった部分の位置の 1 件の印を外しても、滞在の印は残る`・`// Scenario: 吸収された滞在の気分も、吸収先の滞在の気分と一緒に印を持ち、一緒に外れる`・`// Scenario: 別の端末の同じ時刻の離席の記録は、対として扱わない`（`crates/server/src/withhold_tests.rs`）・`// Scenario: まとめて外す途中で滞在の印が残る記録があっても、後の記録の印が外れたことはその場で出る`（`web/e2e/st24-withhold.spec.ts`）
+  検証: `python3 scripts/check_scenarios.py . st24-withhold-from-satellites` rc=0 /
+  `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st24_ && test "$(cargo test -p ashiato-server st24_ -- --list 2>/dev/null | grep -c ": test$")" -ge 94'` rc=0 /
+  `scripts/quiet-run e2e -- bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cd web && npm run test:e2e -- st24-withhold.spec.ts'` rc=0
