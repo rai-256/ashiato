@@ -62,11 +62,11 @@
 
 ## Task 4: 配布元の守りの確かめを直す（D13）
 
-- [ ] 4.1 `tools/release/check-guards.sh`: `rules` を D13 にする（tag を対象にした有効なルールセットの規則を合わせて、`refs/tags/v*` と `refs/tags/build-*` の両方に `deletion`・`update`（か `non_fast_forward`）・`creation`。`refs/tags/nightly` は求めない。例外の一覧は workflow の token で返らないので `rules` では見ない。足りないものごとに何が無いかを出す）。`environments` の `release` の期待を枝 `main` にする。
+- [x] 4.1 `tools/release/check-guards.sh`: `rules` を D13 にする（tag を対象にした有効なルールセットの規則を合わせて、`refs/tags/v*` と `refs/tags/build-*` の両方に `deletion`・`update`（か `non_fast_forward`）・`creation`。`refs/tags/nightly` は求めない。例外の一覧は workflow の token で返らないので `rules` では見ない。足りないものごとに何が無いかを出す）。`environments` の `release` の期待を枝 `main` にする。
   `--self-test` に印: `番号の印 build-* を守る規則が無ければ、公開しない`・`印の作成を拒まない規則では、公開しない`・`鍵の置き場は、どちらも枝 main にだけ開いている`、中身を変えた `印の規則が入っていれば、公開の前の確かめを通る`（`v*` と `build-*` の作成も拒む偽の配布元）。
   旧い印 `鍵の置き場は、印と main のそれぞれにだけ開いている` は消す
   検証: `tools/release/check-guards.sh --self-test` rc=0
-- [ ] 4.2 `check-guards.sh owner` を足す（本人が管理者の資格情報で走らせる）: `v*`・`build-*` の規則の例外が GitHub Actions（`actor_type: Integration` で GitHub Actions のアプリ）だけ。違えば何がいるかを出して落ちる。
+- [x] 4.2 `check-guards.sh owner` を足す（本人が管理者の資格情報で走らせる）: `v*`・`build-*` の規則の例外が GitHub Actions（`actor_type: Integration` で GitHub Actions のアプリ）だけ。違えば何がいるかを出して落ちる。
   `--self-test` に印: `例外に GitHub Actions 以外がいる規則では、本人の確かめが落ちる`・`例外が GitHub Actions だけなら、本人の確かめを通る`
   検証: `tools/release/check-guards.sh --self-test` rc=0
 
