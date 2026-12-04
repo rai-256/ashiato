@@ -557,3 +557,97 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
 - 提案: `out` を錠の文言で照合する。Scenario の名前は文字どおりに書く
 - 処置: fixed 5.1 —— `st24_mark_case` が凍結した列の書き換えの拒否を、その記録の錠の文言（主観「主観の記録の出来事の時刻は書き換えられない」・主張「主張した日時は書き換えられない」・場所「場所の記録を書いた日時は書き換えられない」・収集「収集した記録の書き換えは、同じまとまりに**更新前の版**の履歴があるときだけ通る」）で照合し、違う理由で落ちたら NG にする。文言は一度台本に拒否の出力を出させて実測した。`echo "== Scenario: …"` を呼ぶ側で文字どおりに 4 行書いた。`scripts/quiet-run immutable -- tools/check-immutable.sh` rc=0（4 件とも「凍結した列は錠に拒まれる」、NG 0 行）
 - 判定: ADDRESSED（re-review 4 @74013f9f503b907e73f94e1c4281775bbd6198af）
+
+# ST24 code-verify（3 回目。HEAD 0cef51b01。見た差分は daff32e1e..HEAD）
+
+2 回目（上の R15）の後に、settle の直し（R15〜R36）と Task 12（Q6「継ぐ」の確かめと、試験の足し）が入った。この回は 16 項目の検証コマンドを今の HEAD で走らせ直し、Q6 の継ぐ段とそのまわりを 8 通り壊して確かめた。R16〜R36 の直しが妥当かは settle_review の席が判定する。
+
+## 申告と実測
+
+申告: 16/16（1.1〜10.1・11.1〜11.3・12.1・12.2 がすべて [x]）。
+
+| 項目 | 検証コマンド（要旨） | 申告 | 実測（2026-12-04、HEAD 0cef51b01） |
+|---|---|---|---|
+| 1.1 | `st24_migration_`（8 本以上）/ check-migrations / check-immutable / `export`（30 本以上） | PASS | 一致。全体の試験 rc=0 に含まれる（`20261204-151059-ct.log`）。`--list` は 11/8・207/30。check-migrations rc=0。check-immutable rc=0（`20261204-152022-immutable.log`、壊して戻した後も `20261204-154610-immutable.log` で rc=0。NG の行は 0） |
+| 2.1 | `st24_api_`（18 本以上）/ check-openapi | PASS | 一致。`--list` は 18/18（下限ちょうど）。check-openapi rc=0（`20261204-151946-openapi.log`） |
+| 2.2・3.1・4.1・5.1・6.1・7.1 | `st24_feeling_` / `st24_stay_` / `st24_span_` / `st24_lock_` / `st24_view_` / `st24_read_` と関連の試験 | PASS | 一致。全体の試験 rc=0（lib 2167 passed・3 ignored、2 passed、server_startup 53 passed）。`--list` は st24_feeling_ 5/3・feelings 123/10・st24_stay_ 8/7・deletion 34/20・st24_span_ 19/17・stay 240/20・st24_lock_ 6/6・st24_view_ 4/4・export_readme_fold_rule 1/1・st24_read_ 6/6 |
+| 8.1 | e2e `st24-withhold` / e2e `day-erase st23-purge day-stays` / tsc+vitest / D10 の grep | PASS | 一致。st24-withhold は下の 9.1 の 1 回に含む。day-erase など 3 ファイルは 18 passed・rc=0（`20261204-151854-e2e.log`）。tsc+vitest は 58 ファイル 533 passed。D10 の grep rc=0 |
+| 9.1・11.2 | e2e `st24-withhold day-timeline day-feeling` / tsc+vitest | PASS | **条件つきで一致**。DB を作り直す条件（`HARNESS_VERIFY=1`。ハーネスと CI と同じ）では 63 passed・rc=0（`20261204-152331-e2e.log`）。作り直さない条件（tasks の文面のままを手元で）では rc=1・1 failed（`20261204-151704-e2e.log`。day-feeling の「最初の記録より前の日は…」）→ R39 |
+| 10.1・11.3 | check_scenarios / 全体の試験 / clippy / check-migrations | PASS | 一致。check_scenarios rc=0（`scenarios: OK`）。clippy rc=0（`20261204-151933-clippy.log`）。`st24_` の `--list` は 94（下限 69・83 以上） |
+| 11.1 | `cargo test st24_` と、`st24_away_pair_` が 3 本以上・`st24_` が 83 本以上 | PASS | 一致。`st24_away_pair_` 4/3 |
+| 12.1 | check_scenarios / `cargo test st24_` と、`st24_settle_` が 12 本以上・`st24_` が 94 本以上 | PASS | 一致。`st24_settle_` 12/12・`st24_` 94/94（どちらも下限ちょうど）。足した試験 `st24_settle_same_hash_row_arriving_later_inherits_the_mark_on_both_paths` は実在し緑 |
+| 12.2 | check_scenarios / `cargo test st24_`（94 本以上）/ e2e `st24-withhold` | PASS | 一致。4 本の印は実在（withhold_tests.rs:1672・:1104・:3349、st24-withhold.spec.ts:671）。e2e は 9.1 の 1 回に含む |
+
+## 手 1: 固定値の再計算
+
+手 1: 該当なし（確かめた範囲: `git diff daff32e1e HEAD -- crates web migrations` で足された行を `[0-9a-f]{32}|sha256|md5|hash_is|pinned` で grep して 0 件。Task 12 の試験の内容ハッシュは `ingest::content_hash_of` で求めていて、直書きの値ではない）
+
+## 手 2: ガードをわざと壊す（Task 12・Q6 のまわり）
+
+| 壊したもの | 実行 | 結果 |
+|---|---|---|
+| M1 内容ハッシュの畳み方を無効にする（`withhold.rs:631` の末尾に `AND false`。付け外しと 2 つの継承の全部に効く） | `cargo test -p ashiato-server st24_` | rc=101、2 failed（Task 12 の `…same_hash_row_arriving_later…` と R19 の `…release_on_a_fold_held_only_by_a_companion_is_refused`）。**Scenario「同じ訪問の一方に印を付けると畳んだ仲間の全部が…」の試験 `st24_settle_withhold_marks_every_folded_row` は緑のまま**（→ R37） |
+| M2 付け外しの仲間（`companions`）から、同じ内容ハッシュだけの仲間を外す（同じ訪問と離席の対は残す） | 同上 / e2e `st24-withhold`（`HARNESS_VERIFY=1`） | cargo は rc=101、1 failed（R19 の 409 の試験だけ）。e2e は 34 passed・rc=0 |
+| M2b M2 と同じ形を、**付ける側（`withhold.rs:778`）だけ**に当てる（外す側の `:847` は元のまま） | `cargo test -p ashiato-server st24_` / 全体 | **`st24_` は rc=0、94 passed（`20261204-153819-ct.log`）**。全体は rc=101 で 2166 passed・1 failed（`20261204-155247-ct.log`）。落ちたのは `archive_scan_interval_default_is_120_seconds`（「10 分の走査は 4 回以上 6 回以下のはず: 3」。走査の回数を時間で数える試験で、印に触れない）で、木を戻して単独で走らせると 1 passed。印に関わる試験は全部緑（→ R37） |
+| M3 `inherit_fold_mark` を何もせず `Ok(false)` を返す形にする | 同上 | rc=101、3 failed（`…folded_visit_arriving_later…`・`…same_hash_row_arriving_later…`・`…upgrades_a_span_mark_to_user`） |
+| M4 `inherit_fold_marks` を何もせず `Ok(0)` を返す形にする | 同上 | rc=101、3 failed（`…archive_store_inherits_fold_mark…`・`…same_hash_row_arriving_later…`・`…upgrades_a_span_mark_to_user`） |
+| M5 `inherit_fold_marks` の内容ハッシュの枝だけを無効にする（`withhold.rs:1088` に `AND false`） | 同上 | rc=101、1 failed（Task 12 で足した試験）。Task 12 の試験が内容ハッシュの継承を書庫の側でも固定している |
+| M6 書庫の worker が見回りに渡す行を空にする（`archive/worker.rs:1840`・`:2684` の `&stored_rows(&stored_outcomes)` を `&[]`。`rows` は `mark_archive_arrivals` の中で畳んだ仲間の継承にだけ使われる） | `cargo test -p ashiato-server archive` / `st24_` / 全体 | **3 つとも rc=0**（archive 260+1 passed・st24_ 94 passed・全体 2167+2+53 passed。`20261204-154029-ct.log`）（→ R38） |
+| M7 時間帯の守りから `AND OLD.released_at IS NULL` を外す（`migrations/202612030900_withhold_mark.sql:84` を `AND true`） | `tools/check-immutable.sh` | rc=1。`NG owner から書き換えられた: UPDATE core.withhold_span SET released_at = now()` と app の同じ行。R36 の直しの後も台本は守りの欠けを捕まえる |
+
+M1〜M7 は作業ツリーで 1 つずつ壊し、走らせた後に `git checkout -- <file>` で戻した。毎回 `git status --porcelain` が空（この節を書いた後は `review/code.md` だけ）に戻ったことを確かめた（壊す前は `git status --porcelain` も `git diff` も空）。check-immutable は終わりに DB を止めるので、その後の 2 回（M2b の `st24_` と M2b の全体）は全件が接続の失敗で落ちた。DB を起こして走らせ直した結果を書いた。
+
+## 手 3: Scenario と test の突き合わせ
+
+`python3 scripts/check_scenarios.py . st24-withhold-from-satellites` は rc=0（`scenarios: OK`。`[warn]` はどれも ST24 の外のファイル）。
+Task 12 の 9 本の印の先を全部読んだ:
+- `同じ訪問の一方に印を付けると畳んだ仲間の全部が印を持ち、外すと全部が外れる`（withhold_tests.rs:2471）: Scenario は「同じ訪問の 2 行」と「同じ内容ハッシュの 2 行」の 2 つを主張する。ところが試験の同じ内容ハッシュの 2 行（c・d）は、URL・時刻も同じなので同じ訪問の畳み方でも仲間になる。内容ハッシュの畳み方を外しても緑（M1）→ R37
+- `印のある記録と同じ内容ハッシュの行が後から届くと印を持つ`（:2715）: 先の記録は訪問でない種類（`x-st24-record` の `focus`）で、外部識別子が違う。取り込み API の行は保存の直後に印あり、書庫の行は格納の直後に印なし・見回りの後に印あり、台帳はそれぞれ「付ける」が 1 行。tasks 12.1 の注文どおり別々の assert にしている。ただし書庫の側は `store_one` と `mark_archive_arrivals` を直に呼んでいて、書庫の worker を通していない（→ R38）
+- `印のある訪問と同じ訪問が後から届くと印を持つ`・`書庫から入った同じ訪問は格納の後の見回りで印を持つ`・`時間帯の印だけを持つ後着の仲間は 1 件の印へ上がる`: 主張どおり。最後の 1 本は「付けた時刻は変わらない」（`withheld_at` が元の値のまま）も見ている
+- 12.2 の 4 本: `統合で広がった部分の位置の 1 件の印を外しても、滞在の印は残る`（:1672。件数 0・`user:span` のまま・同じ時刻に後から届いた位置も `user:span`）、`吸収された滞在の気分も…`（:1104。A の気分・後から B に書いた気分が印を持ち、A から外すと全部が外れる）、`別の端末の同じ時刻の離席の記録は、対として扱わない`（:3349。R15 の提案の (a)(b)(c) を全部見ている）、e2e の `まとめて外す途中で…`（spec.ts:671。確認の文「3 件」、10:05 が「出さない（滞在の印）」、10:10・10:15 が読み直さずに「出さない」、サーバの印も無い）。どれも主張どおり
+
+## 手 4: 本人の決定が test で固定されているか
+
+deep.md の第 4 回 Q6「継ぐ」（kind: irreversible、loss: exported）と、推奨の細部（仲間に 1 件の印があれば後着にも 1 件の印と台帳・時間帯の印は 1 件の印へ上げて時刻は動かさない・1 件ずつの取り込みは保存と同じまとまり・書庫は格納の後の見回り）を 1 つずつ壊した:
+- 1 件ずつの取り込みで継ぐ: M3 で 3 本落ちる。固定されている
+- 書庫の見回りで継ぐ（関数の層）: M4・M5 で落ちる。固定されている
+- 書庫の見回りで継ぐ（worker から見回りへ行を渡す配線）: M6 で全体が緑。**固定されていない**（→ R38）
+- 時間帯の印を 1 件の印へ上げ、時刻は動かさない: `st24_settle_fold_inheritance_upgrades_a_span_mark_to_user` が `withheld_by` と `withheld_at` の両方を見ている（M3・M4 で落ちる）
+Q1〜Q5 の文言とボタンの固定は 1 回目・2 回目の手 4 で見た。2 回目の後に `withhold_tests.rs` と `st24-withhold.spec.ts` から消えた行は 2 行で、assert・`expect(`・Scenario の印は 0 行（`git diff daff32e1e HEAD -- … | grep '^-[^-]'`）。今回の差分（`web/src` の `MarkControl.tsx`・`RecordMarks.tsx`・`DayFeeling.tsx`・`timeline.ts`）でそれらの文言は変わっていない（`git diff daff32e1e HEAD -- web/src/messages.ts` は空）。
+
+## 手 5: tasks の `[x]` と実体
+
+12.1・12.2 の検証コマンドは実在し、rc=0。名指しのテストと印は実在する（上の表）。`cargo test <名前>` 型の本数は tasks.md に書かれた全部の接頭辞を `-- --list` で数え、どれも下限以上。`st24_settle_` 12/12、`st24_` 94/94、`st24_api_` 18/18 は下限ちょうど。`--test <名前>` 型の検証は無い。9.1・11.2 の e2e は、DB を作り直さない手元の走らせ方では rc=1 になる（R39）。
+
+## 手 6: 隙間
+
+- 書庫の見回りが落ちたとき: どちらの呼び出し口（`archive/worker.rs:1836` の `reread_archive`、`:2680` の `spawn_inspecting` の中）も、落ちたら `read` の台帳の行を書かずに返し、次の走査で読み直す（格納は内容の鍵で増えない）。格納と見回りの間でプロセスが落ちても同じ。継ぐ前の行が「読み終えた」扱いで残る経路は見つからなかった。取り込み API の継承は保存と同じトランザクション（`inherit_fold_mark`）
+- 書庫の行が格納から見回りまで印なしで読める隙は spec（data-sensitivity の導出元の段）と Q6 の代償に書かれ、ST45 へ申し送り済み
+- 新しく見つけたのは、記録を失う型ではなく試験の独立性の隙（R39）。退避から D-01 を戻すと印が消える件は 1 回目の R4（ST32 へ defer 済み）のまま
+
+## 手 7: 機械が承認した検証コマンドの訂正
+
+手 7: 該当なし（確かめた範囲: `python3 scripts/plan_fix.py pending openspec/changes/st24-withhold-from-satellites` は `[]`）
+
+## R37. 同じ内容ハッシュの行を付ける側でそろえることを、どの試験も固定していない。付ける側だけを外しても `st24_` が全部通る
+- 成果物: crates/server/src/withhold.rs / crates/server/src/withhold_tests.rs / specs/data-sensitivity/spec.md
+- 根拠: `withhold.rs:778` の付ける側の仲間（`companions`）を、同じ訪問と離席の対だけに絞った（M2b）。`cargo test -p ashiato-server st24_` は rc=0、94 passed（`20261204-153819-ct.log`）。全体を走らせても、落ちたのは印に触れない走査の回数の試験 1 本だけ（`20261204-155247-ct.log`。木を戻して単独で走らせると通る）。付け外しの両方から同じ内容ハッシュだけの仲間を外した M2 でも、落ちたのは R19 の 409 の 1 本だけで、e2e `st24-withhold` は 34 passed・rc=0。Requirement「畳んで 1 件に見える同じ記録の行は…」の 1 文目（同じ内容ハッシュの行と同じ訪問の行の全部に付け、台帳に記録ごとに積む）と、Scenario「同じ訪問の一方に印を付けると畳んだ仲間の全部が…」の「同じ内容ハッシュのもう一方も印を持ち」が守られていない。印の先の試験（withhold_tests.rs:2493-2516）の c・d は同じ URL（`https://example.com/y`）・同じ時刻なので、内容ハッシュの畳み方を外しても同じ訪問の畳み方で付く（M1 で緑のまま）。この経路が壊れると、画面は畳んだ行を「出さない」と出すのに、もう 1 行が印なしで残る（R7 の事故がそのまま戻る）
+- kind: technical
+- 提案: `st24_settle_withhold_marks_every_folded_row` の同じ内容ハッシュの 2 行を、Task 12 の試験と同じく訪問でない種類（外部識別子で畳むソース・同じ `content_hash`・外部識別子は別）にする。一方に付けるともう一方が `user` を持ち台帳に「付ける」が 1 行あること、もう一方から外すと両方が外れ件数 1 であることを assert する
+
+## R38. 書庫の worker が見回りへ格納の行を渡すこと（Q6 の書庫の側）を、どの試験も固定していない。渡す行を空にしても全体が通る
+- 成果物: crates/server/src/archive/worker.rs / crates/server/src/stay_store.rs / crates/server/src/withhold_tests.rs / crates/server/src/archive_flow_tests.rs
+- 根拠: `archive/worker.rs:1840`（`reread_archive`）と `:2684`（`spawn_inspecting`）が `mark_archive_arrivals` に渡す `&stored_rows(&stored_outcomes)` を `&[]` にした（M6）。`stay_store.rs` の `mark_archive_arrivals` の中で `rows` は `inherit_fold_marks` にだけ使われる。`cargo test -p ashiato-server archive` は rc=0（260+1 passed）、`st24_` は rc=0（94 passed）、全体も rc=0（2167+2+53 passed。`20261204-154029-ct.log`）。Q6（本人の答え「継ぐ」。kind: irreversible、loss: exported）の「書庫は格納の後の見回りで継ぐ」を試す試験（`…archive_store_inherits_fold_mark…`・`…same_hash_row_arriving_later…`）は、どちらも `store_one` と `mark_archive_arrivals` を直に呼び、worker を通していない。`archive_flow_tests.rs` には `withheld` を見る行が 1 つも無い。この配線が抜けると、書庫から入った仲間は印なしのまま「読み終えた」になり、ST45 の後に衛星へ出る
+- kind: technical
+- 提案: `archive_flow_tests.rs` に 1 本足す。先に 1 件の印を持つ記録を置き、同じ内容ハッシュ（または同じ訪問）の項目を持つ書庫を worker の読み（`reread_archive` か走査の入口）に通して、戻った後に後着の行が `user` を持ち、台帳に「付ける」が 1 行あることを assert する
+
+## R39. ST24 の e2e が 2021 年の日に気分を書き残すので、DB を作り直さない走らせ方では day-feeling の 1 本が落ちる。9.1・11.2 の緑は DB の作り直しとファイルの並び順に頼っている
+- 成果物: web/e2e/st24-withhold.spec.ts / web/e2e/day-feeling.spec.ts
+- 根拠: 9.1・11.2 の検証コマンドを `HARNESS_VERIFY` なしで走らせると rc=1・1 failed・62 passed（`20261204-151704-e2e.log`）。落ちたのは `day-feeling.spec.ts:128`「最初の記録より前の日は「気分 使い始める前」で…」で、`2026-09-04` が「気分 未記入書く」になった。DB を作り直して同じコマンドを走らせると 63 passed・rc=0（`20261204-152331-e2e.log`）。その直後に作り直さずに `day-feeling.spec.ts` だけを走らせると rc=1・同じ 1 本が落ちる（`20261204-152519-e2e.log`）。DB を作り直して 3 ファイルを走らせた後、DB の `s01-feeling` の最も早い記録は 2021-01-16 だった。`web/e2e` で `feelingItem|s01-feeling` が当たるのは `st24-withhold.spec.ts` だけ（`stayWithFeelings` が `takeEmptyDay` の 2021 年の日に書く）。day-feeling は「最初の記録」が seed の 09-05 である前提に立つ。作り直した DB で通るのは、playwright がファイル名の順に走らせて day-feeling（ログの 1〜10 本目）が st24-withhold より先に走るため。手元の `npm run test:e2e` は `STACK_RESET` なしでは DB を作り直さないので、st24-withhold を走らせた後の DB では day-feeling が落ちる（実測の手順: 作り直して 3 ファイル → 作り直さずに day-feeling だけ → rc=1）
+- kind: technical
+- 提案: st24-withhold の気分の試験を、seed の最初の記録の日（2026-09-05）以後の空いた日に書くか、気分の読み出しを `page.route` で差し替える形にする。どちらもできなければ、day-feeling の前提（最初の記録の日）を試験の中で `/feelings` から読む形にする
+
+## code-verify の結論
+- 結論: 不一致（3 件。R37・R38・R39）。16 項目の検証コマンドは、ハーネスと同じ DB を作り直す条件で今の HEAD でどれも rc=0 で、申告の rc とは一致する。ずれは、Q6 の要の 2 か所を試験が固定していないこと（同じ内容ハッシュの仲間を付ける側でそろえる R37、書庫の worker から見回りへの配線 R38）と、ST24 の e2e が DB に書き残して day-feeling を落とすこと（R39）
+- 確かめた範囲: tasks の全検証コマンドを走らせ直した（全体の試験 2167+2+53・tasks.md の全接頭辞の `--list` の本数・clippy・check-migrations・check-immutable 2 回・check-openapi・check_scenarios・tsc・vitest 533・e2e 63 本（作り直しあり・なしの両方）と 18 本・D10 の grep）。Q6 とそのまわりを 8 通り壊した（M1〜M7 と M2b。内容ハッシュの畳み方・付け外しの仲間・付ける側だけ・2 つの継承・書庫の継承の内容ハッシュの枝・worker の配線・時間帯の守り）。Task 12 の 9 本の Scenario の印の先を全部読んだ。deep.md の Q4〜Q6 の答えと推奨の細部を読んで突き合わせた。書庫の見回りが落ちたとき・プロセスが落ちたときの経路を worker で読んだ
+- 見ていない範囲: `feel*.spec.ts` が画面から気分を書く経路（R39 の grep の外）。R16〜R36 の直しが妥当か（settle_review の席の判定。今回は M7 で R36 の台本を、手 3 で R15 の試験を見ただけ）。Q6 以外の今回の差分（`feelings.rs`・`stay_store.rs`・`lib.rs` の settle の直し、画面の `MarkControl.tsx`・`RecordMarks.tsx`・`DayFeeling.tsx`）を壊して確かめること。CI の上での e2e 全体（手元では 3 ファイルと 3 ファイルだけ）。実機の Windows の収集アプリから届く同じ訪問・本物の Takeout の書庫。取り込みと印の API・書庫の見回りの並行の実測
