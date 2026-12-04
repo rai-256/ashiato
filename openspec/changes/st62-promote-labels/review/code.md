@@ -54,6 +54,7 @@
 - 判定: ADDRESSED（re-review 1 @15eee4a0f4721a05a9e6cb572337609de14f021b）
 - 判定: ADDRESSED（re-review 2 @cdc5a532632a938f75b6fa964d67bffe5ff2e330）
 - 判定: ADDRESSED（re-review 3 @9f2a264162009b32ab86250c3df119f05d950944）
+- 判定: ADDRESSED（re-review 4 @78aaf2982e1d3ba10dbe0a7e2e15a17d56a0e2e8）
 
 ## R2. 本人の決めた 90 日（ラベルの判定）と 91 日（消す手順）は試験で固定されていない。余白の Scenario の試験は 89.5 日前を見ている
 - 成果物: `tools/release/number.sh` / `tools/release/label.sh`
@@ -66,6 +67,7 @@
 - 判定: ADDRESSED（re-review 1 @15eee4a0f4721a05a9e6cb572337609de14f021b）
 - 判定: ADDRESSED（re-review 2 @cdc5a532632a938f75b6fa964d67bffe5ff2e330）
 - 判定: ADDRESSED（re-review 3 @9f2a264162009b32ab86250c3df119f05d950944）
+- 判定: ADDRESSED（re-review 4 @78aaf2982e1d3ba10dbe0a7e2e15a17d56a0e2e8）
 
 ## R3. `--repo` は gh の宛先だけを変え、記録のタグの読み書き（git）は `origin` に向く。11.1 の手順のとおり手元から `--repo <使い捨て>` で走らせると、本物の配布元を読み、条件がそろえば本物へ書く
 - 成果物: `tools/release/label.sh` / `openspec/changes/st62-promote-labels/tasks.md` 11.1 / `docs/release.md`
@@ -81,6 +83,7 @@
 - 判定: ADDRESSED（re-review 1 @15eee4a0f4721a05a9e6cb572337609de14f021b）
 - 判定: ADDRESSED（re-review 2 @cdc5a532632a938f75b6fa964d67bffe5ff2e330）
 - 判定: ADDRESSED（re-review 3 @9f2a264162009b32ab86250c3df119f05d950944）
+- 判定: ADDRESSED（re-review 4 @78aaf2982e1d3ba10dbe0a7e2e15a17d56a0e2e8）
 
 ## R4. 更新の確認の試験の「`<番号>-build` の名前」が、実際に置く名前の組と違う
 - 成果物: `crates/update-check/src/lib.rs`（`st62_build_assets`）/ `St62UpdateCheckTest.kt`
@@ -145,6 +148,7 @@
 - 判定: ADDRESSED（re-review 1 @15eee4a0f4721a05a9e6cb572337609de14f021b）
 - 判定: ADDRESSED（re-review 2 @cdc5a532632a938f75b6fa964d67bffe5ff2e330）
 - 判定: ADDRESSED（re-review 3 @9f2a264162009b32ab86250c3df119f05d950944）
+- 判定: ADDRESSED（re-review 4 @78aaf2982e1d3ba10dbe0a7e2e15a17d56a0e2e8）
 
 ## R8. 前の公開リリースからラベルを外す手順で、一覧の読み込みの失敗を握りつぶしている。`mapfile -t held < <(numbers_of_label ...)` はプロセス置換なので、中の gh release list/view が落ちて die しても apply は止まらず、held が空のまま進む。新しい番号にはラベルが付き、前の番号からは外れない。その後 verify_labels が「official が 2 つ」で落ちるが、その時点で書き込みは全部済んでいる。Fix: 一覧はコマンド置換で一度変数に受け、失敗なら die してから配列にする（`list=$(numbers_of_label "$name") || die ...`）。
 - 成果物: tools/release/label.sh:392
@@ -155,6 +159,7 @@
 - 判定: ADDRESSED（re-review 1 @15eee4a0f4721a05a9e6cb572337609de14f021b）
 - 判定: ADDRESSED（re-review 2 @cdc5a532632a938f75b6fa964d67bffe5ff2e330）
 - 判定: ADDRESSED（re-review 3 @9f2a264162009b32ab86250c3df119f05d950944）
+- 判定: ADDRESSED（re-review 4 @78aaf2982e1d3ba10dbe0a7e2e15a17d56a0e2e8）
 
 ## R9. `--repo <owner/repo>` は GH_REPO だけを差し替え、git の宛先は REMOTE（既定は origin）のまま残る。そのため印 build-<番号> と記録のタグの読みや push（remote_ref_commit・git push）は、gh が書くリポジトリと別の場所へ行く。Fix: --repo のときは REMOTE も `https://github.com/<repo>` に合わせるか、手元の origin と --repo が違えば断る。
 - 成果物: tools/release/label.sh:968
@@ -165,6 +170,7 @@
 - 判定: ADDRESSED（re-review 1 @15eee4a0f4721a05a9e6cb572337609de14f021b）
 - 判定: ADDRESSED（re-review 2 @cdc5a532632a938f75b6fa964d67bffe5ff2e330）
 - 判定: ADDRESSED（re-review 3 @9f2a264162009b32ab86250c3df119f05d950944）
+- 判定: ADDRESSED（re-review 4 @78aaf2982e1d3ba10dbe0a7e2e15a17d56a0e2e8）
 
 ## R10. 判定の要約の「効いている例外」に、この番号の検査で実際に使った行ではなく、osv-scanner.toml の期限内の行を全部出している。承認する人は、どの例外がこの番号を通したのかを要約から読み取れない。check-vulns.py --number は「== 効いた例外」を出しているが、label.sh はその出力を >/dev/null で捨てている。Fix: check-vulns.sh --number の「== 効いた例外」の節を要約に写す。
 - 成果物: tools/release/label.sh:173
@@ -175,6 +181,7 @@
 - 判定: ADDRESSED（re-review 1 @15eee4a0f4721a05a9e6cb572337609de14f021b）
 - 判定: ADDRESSED（re-review 2 @cdc5a532632a938f75b6fa964d67bffe5ff2e330）
 - 判定: ADDRESSED（re-review 3 @9f2a264162009b32ab86250c3df119f05d950944）
+- 判定: ADDRESSED（re-review 4 @78aaf2982e1d3ba10dbe0a7e2e15a17d56a0e2e8）
 
 ## R11. apply の local 宣言で `release_tag="v$1"` と書いているが、$1 は番号でなくラベル（official・beta）。直後に `release_tag="v$number"` で上書きしているので今は害が無い。ただ、間に release_tag を使う行が入ると `vofficial` というタグを読むことになる。Fix: 宣言での初期化をやめる（`release_tag=` だけにする）。
 - 成果物: tools/release/label.sh:292
@@ -185,6 +192,7 @@
 - 判定: ADDRESSED（re-review 1 @15eee4a0f4721a05a9e6cb572337609de14f021b）
 - 判定: ADDRESSED（re-review 2 @cdc5a532632a938f75b6fa964d67bffe5ff2e330）
 - 判定: ADDRESSED（re-review 3 @9f2a264162009b32ab86250c3df119f05d950944）
+- 判定: ADDRESSED（re-review 4 @78aaf2982e1d3ba10dbe0a7e2e15a17d56a0e2e8）
 
 ## final review（cea2252..2352410）
 
@@ -216,6 +224,7 @@
 - 処置: fixed D14
 - 判定: ADDRESSED（re-review 2 @cdc5a532632a938f75b6fa964d67bffe5ff2e330）
 - 判定: ADDRESSED（re-review 3 @9f2a264162009b32ab86250c3df119f05d950944）
+- 判定: ADDRESSED（re-review 4 @78aaf2982e1d3ba10dbe0a7e2e15a17d56a0e2e8）
 
 ## R15. 消す手順（prune）は読めない下書きを黙って飛ばす（task-3 F3 の残り）
 - 成果物: `tools/release/number.sh`
