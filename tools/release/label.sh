@@ -288,7 +288,7 @@ EOF
     : >"$calls"; : >"$pushes"; : >"$stubs"
   }
   # 偽の gh の下で、変数を開けて判定を走らせる（$@ は label.sh への引数）
-  run_plan() { PATH="$fake:$PATH" LABEL_FAKE_CALLS="$calls" LABEL_FAKE_STATE="$state" ASHIATO_LABELS_OPEN=1 ASHIATO_NOW="$now_s" "$ls" "$@" 2>&1; }
+  run_plan() { env -u GITHUB_STEP_SUMMARY PATH="$fake:$PATH" LABEL_FAKE_CALLS="$calls" LABEL_FAKE_STATE="$state" ASHIATO_LABELS_OPEN=1 ASHIATO_NOW="$now_s" "$ls" "$@" 2>&1; }
   # 配布元へ書く要求（gh の作る・変える・消す・置く・API の書き、git の push）が無い
   no_writes() {
     ! grep -Eq '^release (create|edit|upload|delete)|^api |POST|PATCH|DELETE|^variable |^secret ' "$calls" || { cat "$calls"; return 1; }
@@ -336,13 +336,13 @@ EOF
   git clone -q --depth 1 "file://$bare" "$shallow" 2>/dev/null
   mkdir -p "$shallow/tools/release"; cp "$ls" "$shallow/tools/release/"
   [[ "$(git -C "$shallow" rev-parse --is-shallow-repository)" == true ]] || { echo "浅い木にならなかった"; return 1; }
-  if out=$(PATH="$fake:$PATH" LABEL_FAKE_CALLS="$calls" LABEL_FAKE_STATE="$state" ASHIATO_LABELS_OPEN=1 "$shallow/tools/release/label.sh" plan move official 0.2.5 2>&1); then echo "$out"; return 1; fi
+  if out=$(env -u GITHUB_STEP_SUMMARY PATH="$fake:$PATH" LABEL_FAKE_CALLS="$calls" LABEL_FAKE_STATE="$state" ASHIATO_LABELS_OPEN=1 "$shallow/tools/release/label.sh" plan move official 0.2.5 2>&1); then echo "$out"; return 1; fi
   grep -q '履歴が浅い' <<<"$out" || { echo "$out"; return 1; }
   no_writes || return 1
 
   echo "== Scenario: 変数が開いていなければ、ラベルの操作は何も書かない"
   reset_world; mkdraft 0.2.5 "$c5"
-  if out=$(PATH="$fake:$PATH" LABEL_FAKE_CALLS="$calls" LABEL_FAKE_STATE="$state" env -u ASHIATO_LABELS_OPEN "$ls" plan move beta 0.2.5 2>&1); then echo "$out"; return 1; fi
+  if out=$(PATH="$fake:$PATH" LABEL_FAKE_CALLS="$calls" LABEL_FAKE_STATE="$state" env -u ASHIATO_LABELS_OPEN -u GITHUB_STEP_SUMMARY "$ls" plan move beta 0.2.5 2>&1); then echo "$out"; return 1; fi
   grep -q '開いていない' <<<"$out" || { echo "$out"; return 1; }
   no_writes || return 1
 
@@ -364,6 +364,13 @@ EOF
   reset_world; mkdraft 0.2.7 "$c7"; mkpublic 0.2.5 beta; mkpublic 0.2.3 official
   out=$(run_plan plan move official 0.2.7) || { echo "$out"; return 1; }
   grep -q 'ベータ版のラベルも 0.2.7 へ動く' <<<"$out" || { echo "$out"; return 1; }
+
+  echo "== Scenario: 判定の要約は、GITHUB_STEP_SUMMARY があればそのファイルへ書く"
+  reset_world; mkdraft 0.2.5 "$c5"
+  local gss="$work/step-summary"; : >"$gss"
+  out=$(GITHUB_STEP_SUMMARY="$gss" PATH="$fake:$PATH" LABEL_FAKE_CALLS="$calls" LABEL_FAKE_STATE="$state" ASHIATO_LABELS_OPEN=1 ASHIATO_NOW="$now_s" "$ls" plan move official 0.2.5 2>&1) || { echo "$out"; return 1; }
+  grep -q 'GHSA-test-aaaa-bbbb' "$gss" || { echo "要約がファイルへ行かなかった"; cat "$gss"; return 1; }
+  ! grep -q 'GHSA-test-aaaa-bbbb' <<<"$out" || { echo "要約が標準出力にも出た"; return 1; }
 
   echo "== Scenario: 判定の手順は、配布元へ書く要求を出さない"
   reset_world; mkdraft 0.2.5 "$c5"; mkpublic 0.2.3 official
