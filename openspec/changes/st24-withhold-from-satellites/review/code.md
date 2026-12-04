@@ -355,3 +355,49 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 4.1 —— 書庫の格納（`Settle::Later`）では基準を読まず 1 件ごとの印も付けない（格納の直後の `mark_archive_arrivals` が同じ判定でまとめて付ける。D20（仮））。取り込み API の 1 件では `item_sources` の照会を省く。位置の取り込みで印の錠を取るのは残す（R14 の処置のとおり、錠を省くと同時に付けた滞在の印と互いを見落とす）
 - 判定: ADDRESSED（re-review 1 @d718baab83fc8c1362d42c4e83e39392b977e473）
+
+## final review（688a759..03daf35）
+
+申し送り「st17-daily-feeling R18 — 主観の既定の感度はコードの分岐で持っている」（docs/handoff/ST24.md）は対応済み。主観の錠（`core.reject_feeling_rewrite()`、migrations/202610231200_event_end_time.sql:279〜）は、凍結する列を 1 列ずつ拒む形で、印の 2 列は対象に入っていない。試験は `st24_lock_feeling_mark_passes`（crates/server/src/withhold_tests.rs:2041）で、付け外しが通ることと、凍結した列が引き続き拒まれることを見ている。指摘にはしない。
+
+## R21. 吸収された滞在の気分が混ざると、滞在の気分の印が一部の記録にしか付かない。画面は全部に付いたと出す
+- 成果物: web/src/DayFeeling.tsx:83 / web/src/DayFeeling.tsx:94 / crates/server/src/withhold.rs:754 / crates/server/src/withhold.rs:855 / crates/server/src/withhold.rs:899 / crates/server/src/withhold_tests.rs
+- 根拠: 画面の「滞在の気分」の箱には、吸収をたどった先の生きている滞在の気分に加えて、吸収された元の滞在の気分も入る（crates/server/src/feelings.rs:713 `resolve_stay`、Scenario「吸収された滞在の気分は吸収先の行に出る」）。`stayFeelingMark` はその箱でいちばん新しい 1 件の id を送り、サーバはその 1 件の `payload.target.stay`（元の滞在 id）と同じ気分にしか付け外ししない（withhold.rs:754〜 の UPDATE、:855 付近の release の気分の枝）。紐づけ先が違う気分は印なしで残るのに、画面は `records.some(withheld)` と `setFeelingMark` で「出さない」と出す。外すときも紐づけ先が違う側の `'user'` が残り、同じ id で何度外しても件数 0 のままで、画面からは外せない。後から吸収先に書いた気分も、元の滞在の印を継がない（:899 `inherit_feeling_mark`）。Scenario「滞在の気分に印を付けられる」（browsing-views）の THEN「その滞在の気分の記録の全部に印が付き」に反し、緩い側に転ぶ。data-sensitivity の要件は「同じ紐づけ先」とだけ書いていて、吸収のときに元の滞在と吸収先のどちらを紐づけ先とみなすかを決めていない（計画の穴でもある）。サーバの試験は日の気分だけを見ている。コードを読んで確かめた。実行はしていない
+- kind: technical
+- 提案: (a) 付け外しと継承で、吸収をたどった先の滞在が同じ気分を全部対象にする。または (b) 画面が、紐づけ先ごとの代表の id を全部送る。どちらにしても決定を design に書き、吸収をまたぐ気分の試験を 1 本足す
+
+## R22. 畳まれる仲間（もう 1 台の PC の同じ訪問・同じ content_hash の行）が印の後に届くと、印を持たない
+- 成果物: crates/server/src/lib.rs:2108 / crates/server/src/withhold.rs:613 / crates/server/src/withhold_tests.rs
+- 根拠: 取り込みで印を継ぐのは、時間帯の位置・離席の対・気分の 3 つだけ（lib.rs:2108〜2124）。`fold_group`（withhold.rs:613）は操作した時点にある行にしか付けない。PC-A の訪問に印を付けた後で PC-B の同じ訪問（時刻と URL が同じ）が届くと、新しい行は印なしで入る。それでも読み出しは `fold_visits` の `merge_withheld`、または `FETCH_SQL` の `min()` で、畳んだ行を「出さない」と出す。`core.event_folded` は content_hash でしか畳まないので、訪問を畳む型の新しい行（端末が違えばハッシュも違いうる）はビューでも印なしになる。R7 で直した食い違い（画面は印あり、行は印なし）が、遅れて届いた側で再び起きる。`st24_settle_release_clears_a_mark_held_by_another_folded_row`（withhold_tests.rs:2444）はこの状態を UPDATE で手作りしており、自然に起きる経路があるのに、印を継ぐ段が無い。離席の対には、同じ理由で D35「後から届いた対は印を継ぐ」を置いている。コードを読んで確かめた。実行はしていない
+- kind: technical
+- 提案: `inherit_idle_pair_mark` と同じ形の段を足す。新しい行に `fold_group` と同じ条件の仲間があり、その中に `'user'` があれば、保存と同じまとまりで `'user'` を付けて台帳に積む。後から届く場合の試験を 1 本足す。「付けない」と決めるなら、design に決定として書き、docs/handoff/ST45.md に「行ごとに読むと漏れる」と申し送る
+
+## R23. 外すのに失敗した後で確認を閉じても、失敗の文言が残る
+- 成果物: web/src/MarkControl.tsx:46 / web/src/RecordMarks.tsx
+- 根拠: `cancel` が `failed` を消さない。`RecordMarks` の「やめる」も同じ（Task 8 F3 が HEAD でも残っている）
+- kind: technical
+- 提案: 確認を閉じるときに `failed` も消す
+
+## R24. 滞在の終わりの式を手で書いていて、同じファイルの `stay_end_sql` を使っていない
+- 成果物: crates/server/src/withhold.rs:277
+- 根拠: Task 4 F2 が HEAD でも残っている。滞在の終わりの定義を変えると、2 か所がずれる
+- kind: technical
+- 提案: `stay_end_sql` を使う
+
+## R25. `isDayRecords` が `withheld` / `withheld_by` の型を検査しない
+- 成果物: web/src/timeline.ts:244
+- 根拠: 想定外の文字列が `WithheldBy` 型のまま素通りする（Task 7 F3 が HEAD でも残っている）
+- kind: technical
+- 提案: 型の守りで `withheld` は真偽、`withheld_by` は null か既知の値であることを確かめる
+
+## R26. 既にある試験に ST24 の down の先当てを足したのに、agreed-test-changes.md に載っていない
+- 成果物: crates/server/src/media_migration_tests.rs / openspec/changes/st24-withhold-from-satellites/agreed-test-changes.md
+- 根拠: `st09_mig_down_drops_when_empty_and_keeps_tables_with_rows` に ST24 の down を先に当てる手順を足した。期待は変わらないが、既存の試験を変えたことの記録が抜けている
+- kind: technical
+- 提案: agreed-test-changes.md に 1 行足す
+
+## R27. `core.media_original_withheld` が論理ソースで絞らず、索引も無い
+- 成果物: migrations/（ST24 の移行のうち `core.media_original_withheld` を作る版）
+- 根拠: Task 1 F2 が HEAD でも残っている。厳しい側に倒れるので漏れは無いが、行数が増えると遅くなる
+- kind: defer
+- 提案: ST45 で読み方を決めるときに直す。docs/handoff/ST45.md に申し送る
