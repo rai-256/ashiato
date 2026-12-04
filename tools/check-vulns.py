@@ -222,6 +222,180 @@ def print_exception_changes(base: dict[str, dict[str, str]], head: dict[str, dic
                 f"{row['id']} ignoreUntil={row['ignoreUntil']} reason={row['reason']}\n" for row in changed))
 
 
+# ---- 番号の検査（ST62 D5）: 配る物に入る依存だけを問い合わせる ----
+
+# ロックファイルの項を持たず、配る物に別の形で入る許諾の見出し（版も持たない）
+NON_LOCK_HEADINGS = {"PostgreSQL", "Microsoft Visual C++ Runtime"}
+NON_LOCK_NAMES = {"rust-std"}
+NOTICES = "THIRD-PARTY-NOTICES.txt"
+
+
+class NumberCheckError(Exception):
+    """The number check could not be carried out (rc=2)."""
+
+
+def notices_text(artifact: Path) -> str:
+    name = artifact.name
+    try:
+        if name.endswith(".tar.gz"):
+            import tarfile
+            with tarfile.open(artifact) as tar:
+                member = tar.extractfile(NOTICES)
+                if member is None:
+                    raise KeyError(NOTICES)
+                return member.read().decode("utf-8")
+        import zipfile
+        member_name = ("assets/licenses/" if name.endswith(".apk") else "") + NOTICES
+        with zipfile.ZipFile(artifact) as z:
+            return z.read(member_name).decode("utf-8")
+    except Exception as exc:  # noqa: BLE001
+        raise NumberCheckError(f"{name} の {NOTICES} を読めない: {exc}") from exc
+
+
+def shipped_headings(artifacts: Path) -> list[tuple[str, str]]:
+    files = sorted(p for p in artifacts.iterdir()
+                   if p.is_file() and p.name.endswith((".apk", ".zip", ".tar.gz")) and not p.name.endswith("-unsigned.apk"))
+    if not files:
+        raise NumberCheckError(f"配布物が無い: {artifacts}")
+    found: dict[tuple[str, str], None] = {}
+    for artifact in files:
+        for line in notices_text(artifact).splitlines():
+            if not line.startswith("== "):
+                continue
+            heading = line[3:].strip()
+            if heading in NON_LOCK_HEADINGS:
+                continue
+            name, _, version = heading.rpartition(" ")
+            if not name or not version:
+                raise NumberCheckError(f"{artifact.name} の見出しを名前と版に分けられない: == {heading}")
+            if name in NON_LOCK_NAMES:
+                continue
+            found[(name, version)] = None
+    return list(found)
+
+
+def write_filtered_locks(tree: Path, out: Path, wanted: set[tuple[str, str]]) -> tuple[list[Path], set[tuple[str, str]]]:
+    """Copy only the lockfile entries named by `wanted` into `out`. Returns written files and the matched pairs."""
+    written: list[Path] = []
+    matched: set[tuple[str, str]] = set()
+
+    cargo = tree / "Cargo.lock"
+    if cargo.is_file():
+        with cargo.open("rb") as f:
+            packages = tomllib.load(f).get("package", [])
+        keep = [(p["name"], p["version"]) for p in packages if (p.get("name"), p.get("version")) in wanted]
+        if keep:
+            matched.update(keep)
+            target = out / "Cargo.lock"
+            target.write_text("version = 3\n" + "".join(
+                f'[[package]]\nname = "{n}"\nversion = "{v}"\n' for n, v in dict.fromkeys(keep)), encoding="utf-8")
+            written.append(target)
+
+    npm = tree / "web/package-lock.json"
+    if npm.is_file():
+        data = json.loads(npm.read_text(encoding="utf-8"))
+        kept: dict[str, dict] = {}
+        for key, entry in data.get("packages", {}).items():
+            if not key or not isinstance(entry, dict):
+                continue
+            pair = (key.rsplit("node_modules/", 1)[-1], entry.get("version", ""))
+            if pair in wanted:
+                kept[key] = entry
+                matched.add(pair)
+        if kept:
+            target = out / "web/package-lock.json"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(json.dumps({"name": "x", "version": "1.0.0", "lockfileVersion": 3,
+                                          "packages": {"": {"name": "x", "version": "1.0.0"}, **kept}}), encoding="utf-8")
+            written.append(target)
+
+    for lock in sorted((tree / "collector-android").rglob("*.lockfile")):
+        lines = []
+        for line in lock.read_text(encoding="utf-8").splitlines():
+            coordinate = line.split("=", 1)[0]
+            group_module, _, version = coordinate.rpartition(":")
+            if (group_module, version) in wanted and not line.startswith("#"):
+                lines.append(line)
+                matched.add((group_module, version))
+        if lines:
+            target = out / lock.relative_to(tree)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            written.append(target)
+    return written, matched
+
+
+def effective_exceptions(path: Path) -> dict[str, str]:
+    """Rows of main's table that still apply today: id -> ignoreUntil. Expired or unreadable rows do not apply."""
+    today = dt.datetime.now(dt.timezone.utc).date()
+    result: dict[str, str] = {}
+    for ident, row in raw_exception_rows(path).items():
+        if not ident or row.get("duplicate"):
+            continue
+        try:
+            expiry = dt.date.fromisoformat(row["ignoreUntil"])
+        except ValueError:
+            continue
+        if expiry >= today:
+            result[ident] = row["ignoreUntil"]
+    return result
+
+
+def number_check(root: Path, scanner: Path, number: str, artifacts: Path, tree: Path) -> int:
+    try:
+        # 例外は今の木（main の HEAD）の表。番号の木の表は読まない
+        applying = effective_exceptions(root / "osv-scanner.toml")
+        headings = shipped_headings(artifacts)
+        with tempfile.TemporaryDirectory(prefix="check-vulns-number-") as temp:
+            out = Path(temp)
+            files, matched = write_filtered_locks(tree, out, set(headings))
+            missing = [h for h in headings if h not in matched]
+            if missing:
+                for name, version in missing:
+                    print(f"error: 検査できなかった（許諾の一覧の見出しがロックファイルに当たらない: == {name} {version}）")
+                return 2
+            findings, failure = scan_root(scanner, out, files, require_all=False)
+    except (NumberCheckError, ValueError, OSError, KeyError) as exc:
+        return error(str(exc))
+    if failure:
+        return error(failure)
+    outstanding: list[dict] = []
+    used: list[tuple[str, dict]] = []
+    for row in findings:
+        ids = [row["id"], *row["aliases"]]
+        hit = next((i for i in ids if i in applying), None)
+        if hit is None:
+            outstanding.append(row)
+        else:
+            used.append((hit, row))
+    print(f"番号 {number}: 配る物に入る依存 {len(headings)} 件を検査")
+    for row in outstanding:
+        print(f"{row['ecosystem']} {row['name']} {row['version']} {row['id']} aliases={','.join(row['aliases'])} severity={row['severity']}")
+    print("== 効いた例外")
+    seen: set[tuple[str, str]] = set()
+    for ident, row in used:
+        key = (ident, f"{row['name']} {row['version']}")
+        if key not in seen:
+            seen.add(key)
+            print(f"{ident}\t{key[1]}\t{applying[ident]}")
+    if not seen:
+        print("なし")
+    return 1 if outstanding else 0
+
+
+def number_main(argv: list[str], root: Path, scanner: Path) -> int:
+    opts: dict[str, str] = {}
+    it = iter(argv)
+    for flag in it:
+        value = next(it, None)
+        if flag not in ("--number", "--artifacts", "--tree") or value is None:
+            return error("使い方")
+        opts[flag] = value
+    if set(opts) != {"--number", "--artifacts", "--tree"}:
+        return error("使い方")
+    return number_check(root, scanner, opts["--number"], Path(opts["--artifacts"]), Path(opts["--tree"]))
+
+
 def main() -> int:
     root = Path(os.environ.get("CHECK_VULNS_ROOT", Path.cwd()))
     scanner = Path(os.environ.get("OSV_SCANNER_BIN", ""))
@@ -230,6 +404,8 @@ def main() -> int:
         return allow_ghsas(root)
     if not scanner:
         return error("osv-scanner の場所")
+    if len(os.sys.argv) > 1 and os.sys.argv[1] == "--number":
+        return number_main(os.sys.argv[1:], root, scanner)
     try:
         rows = exception_rows(config)
     except ExceptionTableError as exc:
