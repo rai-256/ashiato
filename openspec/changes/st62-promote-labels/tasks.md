@@ -96,7 +96,7 @@
 
 ## Task 8: 今の更新の確認が `<番号>-build` の名前を新しい版に数えないことを固定する（D6）
 
-- [ ] 8.1 `crates/update-check/src/lib.rs` の `#[cfg(test)]` に `st62_` の試験を足す（本体は変えない）: (a) 先行公開の `v0.2.5` と通常のリリースの `v0.2.6`（どちらも `<番号>-build` の名前の 4 つ）の一覧、(b) `0.2.1-build` の名前の 5 つを持つリリースの一覧で、入っている版 `0.1.1` のサーバと PC の収集アプリの `choose` が、新しい版を見つけず `update_available` が false。
+- [x] 8.1 `crates/update-check/src/lib.rs` の `#[cfg(test)]` に `st62_` の試験を足す（本体は変えない）: (a) 先行公開の `v0.2.5` と通常のリリースの `v0.2.6`（どちらも `<番号>-build` の名前の 4 つ）の一覧、(b) `0.2.1-build` の名前の 5 つを持つリリースの一覧で、入っている版 `0.1.1` のサーバと PC の収集アプリの `choose` が、新しい版を見つけず `update_available` が false。
   (a) に `// Scenario: 今の更新の確認は、ラベルを付けた公開リリースを更新に数えない`、(b) に `// Scenario: 下書きの名前の配布物は、今の更新の確認の候補にならない`。
   携帯の `app/src/test/kotlin/dev/ashiato/collector/St62UpdateCheckTest.kt` に同じ 2 つの一覧で `UpdateCheck.choose("collector-android", "0.1.1", <JSON>)` と `server`・`collector-windows` を当てる試験を足し、同じ印を置く
   検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-update-check st62_ && test "$(cargo test -p ashiato-update-check st62_ -- --list 2>/dev/null | grep -c ": test$")" -ge 2'` rc=0 /
