@@ -81,3 +81,24 @@
 - 結論: 不一致（4 件。R1・R2・R3・R4）。検証コマンドの rc と本数は全部一致したが、R2 は `[x]` の 3.3 が名指しした Scenario を試験が観測していない。ほかは緑のまま残る隙間（R1 取り下げが判定の検査で止まる・R3 `--repo` が git の宛先を変えない・R4 試験の名前が実際の名前と違う）
 - 確かめた範囲: tasks 1.1〜10.1 の検証コマンドを全部（cargo・gradle・actionlint（docker）・check_scenarios を含む）走らせた。workflow の形と配線のガードを 11 通り、候補の凍結・契約の検査の本体を 4 通り壊した。`check-vulns.sh --number` を見出し 0 件で走らせた。90/91 日の定数と Q4・Q5・Q8・Q11 の決定と、更新の確認の試験の名前を書き換えて走らせた。自己試験の偽の配布元で取り下げの判定を走らせた。action の pin と本物の配布元のタグを ls-remote で読んだ。plan_fix の pending を見た（空）
 - 見ていない範囲: 本物の GitHub（ルールセット・Environment の承認・`draft: true` に戻す振る舞い・workflow の token での `label.yml` の通し）は 11.1〜11.6 の人間の確認待ちのまま。`label.yml` を同時に 2 本起こしたときのラベルの行の取り合い（`concurrency` が無い）は走らせていない。Kotlin の試験の変異と、Q1・Q9 の値の変異は走らせていない。`label.sh` / `number.sh` の自己試験のうち上に挙げた行の外の Scenario は、印の先の中身を読んでいない
+
+## security review（cea2252..e7a7478）
+
+見た経路:
+- `label.yml` workflow_dispatch（op・label は choice、number は自由文字列）→ env で `label.sh` へ（run に埋め込まない）→ `check_number` が `^[0-9]+\.[0-9]+\.[0-9]+$` で弾く（label.sh:23-25, 109。apply/retract も同じ）（3）
+- `label.yml` apply → Environment `release`（承認・配る枝は main）→ 署名の secrets（`ASHIATO_SIGNING_*`）→ `sign-apk.sh`。secrets は apply の step にだけ渡り、plan には無い（label.yml:36-48, 76-80）（3）。branch 規則の検査 `check-guards.sh environments` の開きすぎの判定は自己試験で確かめた（4）
+- `label.yml` plan → `contents: write` の token（Environment なし）→ 作業木は dispatch で選んだ ref の `label.sh`（checkout に `ref:` も job に `if: github.ref` も無い）→ R5（3）
+- 下書き `build-<番号>` の配布物 → `gh release download` → 署名 → `check-artifacts.sh apk-same`・`--expect-commit` → 公開リリースへ upload（label.sh:327-358）（2）
+- 公開リリースの説明文（書く権限の人が書ける）→ `numbers_of_label` は `^ashiato-labels:` の行を `grep -wF` で読み、タグは `^v[0-9.]+$` に絞る（label.sh:70-82）。シェル・正規表現へそのまま入る値は無い（3）
+- `number.yml` prune → 消す対象は `build-<数字.数字.数字>` の下書きで記録のタグ `v<番号>` の無いものだけ（number.sh prune）。公開リリースと記録のある番号には届かない（3）
+- token の受け渡し: `GIT_CONFIG_*` の env で git にだけ渡し、checkout は `persist-credentials: false`（label.yml:34, 45-48）（2）
+- `crates/update-check` と Kotlin の追加は試験だけ（本体の変更なし）（2）
+
+安全の決め手: 署名の鍵は Environment `release` の job（apply）にしか渡らず、その Environment は配る枝を main だけに限る（GitHub 側の設定。`check-guards.sh environments` が `release` の branch 規則に main 以外があれば落ちる）—— 確かさ 4（`tools/release/check-guards.sh --self-test` rc=0。「Environment の開きすぎを通した」の変異を含む）。ただし本物の配布元の Environment の設定そのものは未証明（11.x の人間の確認待ち）。鍵ではなく **ルールセットの例外（GitHub Actions）を持つ token** については、この決め手が効かない（R5）
+見ていない範囲: 本物の GitHub での workflow_dispatch の ref の選び方・ルールセットの例外の実際の挙動（走らせていない）。`check-vulns.py` の osv.dev への問い合わせの中身（既存の送信先で、差分は対象の絞り込み）。`label.sh` の自己試験の偽 gh の外の経路
+
+## R5. 判定の job（plan）は承認なしに、dispatch で選んだ任意の枝のコードを、ルールセットの例外になる `contents: write` の token で走らせる
+- 成果物: .github/workflows/label.yml
+- 根拠: `label.yml:27-48` の plan は `environment` を持たず `permissions: contents: write`、checkout は `ref:` なし（= dispatch で選んだ ref の `GITHUB_SHA`）、job に `if: github.ref == 'refs/heads/main'` も無い（`grep -c 'github.ref' .github/workflows/label.yml` → 0）。走るのはその ref の `tools/release/label.sh` で、これは workflow のファイルではないので、変えるのに Workflows の権限は要らない。docs/release.md:101 のとおりルールセットの例外は GitHub Actions（全 workflow の token）なので、この token は `v*`・`build-*` の作成・削除・付け替えの規則を越え、公開リリースの配布物と説明文（ラベルの行）も書ける。D13 の Environment `release` の承認（本人）を通らずに、記録のタグを打つ・ラベルを動かす・公開の配布物（署名の無い Windows の zip を含む）を差し替える経路になる。`check-guards.sh workflows` はこの形を通す（rc=0 を実行して確かめた）。差分の前は、書く権限の token を持つ job は main の commit だけを走らせていた（number.yml は main の workflow_run の head_sha、nightly の publish は main に限る Environment）。なお §3.1 のエージェントの資格情報は Actions の書き（dispatch）を持たず、Workflows の書きは持つので、エージェントにとっては既存の経路（PR の workflow の書き換え）と同じ高さで、新たに届くのは「Actions の書きを持ち、Workflows の書きを持たない資格情報」から（確かさ 3。本物の dispatch は走らせていない）
+- kind: technical
+- 提案: plan の job に `if: github.ref == 'refs/heads/main'` を置く（apply は Environment の枝の規則で既に main に限られる）。`check-guards.sh workflows` の `label_workflow` で、plan にこの条件があることを見る
