@@ -297,3 +297,37 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
 見ていない範囲: 書き出し（`export.rs`）の印の列の中身。e2e の偽データの置き方（既存の開発用の合言葉の既定値をそのまま使っている。新しい秘密は無い）。依存の追加は無い（`Cargo.toml`・`package.json`・gradle の差分 0）
 
 指摘なし
+
+## /code-review（688a759..f7fdf4c）
+
+見た: Claude Code の組み込みの `/code-review`（5 件）。写しは scripts/code_review_record.py
+
+## R16. Saving a withhold mark and running the archive late-arrival sweep at the same time can deadlock, and one of them fails with a 500. `mark_archive_arrivals` takes the stay lock, then `mark_late_arrivals` updates location rows (`mark_late` / `purge_late_body` hold row locks), and only then does `withhold::mark_arrivals` take the withhold lock. That is stay lock → row lock → withhold lock, which breaks the stated order (stay lock → withhold lock → row lock) that `rebuild_day_in`, `erase` and `restore` follow. Fix: call `crate::withhold::lock_user(&mut tx, user)` right after `lock(&mut tx, user)`, before `mark_late_arrivals`.
+- 成果物: crates/server/src/stay_store.rs:1095
+- 根拠: Transaction A, the withhold API (`withhold` on a stay → `spread_to_span` → `mark_locations`), holds the withhold lock and runs UPDATE on archive location rows in the stay's time. Transaction B, `mark_archive_arrivals` for the same user, holds the stay lock, has already written `user:late` on one of those archive location rows with `mark_late`, and is waiting for the withhold lock inside `mark_arrivals`. A waits for B's row lock and B waits for A's withhold lock, so PostgreSQL detects a deadlock and aborts one of them. Either the withhold request returns 500, or the late-arrival marks and withhold marks for the archive import roll back.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R17. During a bulk release on a folded row, results that come back after a re-read are thrown away, so the screen still shows records as withheld after their marks were removed. `setMarks` holds the `loaded` value from the render that created `many`. Once `apply` calls `refresh()` partway through the loop, `loaded` becomes a new object, so later `setMarks` calls write a stale `of` and `held.of === loaded` is false. Fix: keep `loaded` in a ref and compare against the latest value, or re-read the records once after the loop ends, not partway through.
+- 成果物: web/src/RecordMarks.tsx:583
+- 根拠: A folded run has 3 records with `user`. The first record falls inside an active span, so release turns it into `user:span` and the API answers `released: 0`. `refresh()` re-reads the records (records 2 and 3 still read as `user`), which produces a new `loaded`. Records 2 and 3 then return `released: 1`, but `setMarks` saves them under the old `of`, so the render discards them. The screen keeps showing "出さない" and the "出さないを外す" button on records 2 and 3, even though the server has removed their marks.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R18. Removing a `user` mark and receiving a new record judge the same record by different rules. `kept_by_span` passes `in_withheld_time_sql("e", false)` and so ignores marked stays. `mark_arrivals` passes `true`, so a record that falls within the time of a marked stay also gets `user:span`. When only `user` is removed from a record that is inside the time of a stay marked through a rebuild, but outside any active span, the record loses its mark entirely, while a new record at the same time is marked. Fix: use the same `with_stays` setting in both, or record the reason for the difference as a design decision.
+- 成果物: crates/server/src/withhold.rs:593
+- 根拠: A rebuild merges stays into a `user:span` stay that extends past its span. After that, a location record within the extended part, outside the span, gets its own `user` mark and then has it removed. `kept_by_span` returns false, so `withheld_at` becomes NULL and the record can be handed to satellites. A record arriving afterwards at the same time is marked by `mark_arrivals`, so the outcome is not consistent.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R19. Asking to remove the mark on a folded record can quietly return `released: 0` with nothing changed, when it should return 409 `withheld_by_stay`. The check only looks at whether the representative row is `user:span`. It does not cover an unmarked representative row whose companions (same `content_hash` / the idle pair) are all `user:span`. Fix: decide whether to return `HeldByStay` from the marks of the whole group, for example `own_marked.is_empty() && group.iter().any(|(_, m)| m.as_deref() == Some(MARK_SPAN))`.
+- 成果物: crates/server/src/withhold.rs:812
+- 根拠: Two rows share a `content_hash`. One of them was deleted and later restored, so only that row has `user:span`. The read-out (`min` over the window) shows the representative row as `user:span`. When a release is sent for the representative id, `own_marked` is empty and the representative's own `withheld_by` is None, so the response is 200 `released: 0` with nothing changed. The caller cannot get the stay ids that hold the mark.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R20. Every new record now triggers an extra criteria lookup (`is_located_arrival` → `current_criteria`), even when the in-transaction settle (`Settle::InTx`) does not run. Every new location record also takes the withhold lock and runs an extra `item_sources` query in `mark_arrivals`. Before this change the lookup only ran inside `settle_arrival`. Fix: compute `located` only when `settle == Settle::InTx` or when there may be an active span, or cache `item_sources`.
+- 成果物: crates/server/src/lib.rs:2089
+- 根拠: During a bulk archive import (`Settle` other than InTx), every row runs the criteria lookup, the `item_sources` query and the withhold lock. That adds round trips per row, and the withhold API waits on the import transactions holding the lock.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
