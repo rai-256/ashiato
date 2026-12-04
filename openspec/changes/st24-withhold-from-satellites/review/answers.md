@@ -1,24 +1,19 @@
-spec-digest: 04c11bce78fdab6afeaa240d998dc003ec91f916e633be2163c132d8c19b9644
+spec-digest: bd388539c9a5cf8d786ccf38d665a17326dbff60da1c0f75c9535e20fbc3f565
 - Q3: 写った
-- Q5: 写った
-- Q6: 写った
-答え以外の変更: あり（tasks の Global Constraints の仮の一覧に D37（仮）を足した（「D33・D35・D36」→「D33・D35〜D37」。tasks.md:17。記載漏れの直しで D37 の本文・Scenario・試験は変えていない）/ R50 の処置の Task 12.2（tasks.md:155-159）と、tasks.md:14 の本数のうちその 4 本の分 —— settle で足した Scenario 4 本を、振る舞いを変えずにいまの試験で確かめる Task。4 本の振る舞いはそれぞれ D17（仮）（「統合で広がった部分の位置の 1 件の印を外しても、滞在の印は残る」。design.md:107 の「印を持つ今読める滞在の時間（D29（仮）と同じ判定。統合で広がった部分も入る。code.md R18）」）・D37（仮）（「吸収された滞在の気分も…一緒に外れる」。design.md:216-220）・D35（仮）（「別の端末の同じ時刻の離席の記録は、対として扱わない」。design.md:208 の対を探す鍵に端末）・D25（仮）（「まとめて外す途中で滞在の印が残る記録があっても…その場で出る」。design.md:148 の「成功で変え」「件数 0 のときは…読み直し、withheld・withheld_by のとおりに出す」）の節が書く）
-答え以外の変更の決定: D17 D25 D35 D37
+- Q7: 写った
+答え以外の変更: あり（tasks の Global Constraints の仮の一覧に D39（仮）を足した（「D16〜D30・D33・D35〜D37」→「D16〜D30・D33・D35〜D37・D39」。tasks.md:17。R58 の処置で、HEAD の時点からの記載漏れの直し。D39 の本文・Scenario・試験は変えていない））
+答え以外の変更の決定: D39
 
 確かめた根拠（機械は読まない）:
-- 基線: HEAD（551a11592）から未 commit の作業木への差分（design / proposal / specs/data-sensitivity / tasks。docs/handoff/ST45.md は digest の外）。前の確かめ（digest 7596e11a…）の後に、R50〜R54 の処置が入った。Q6 を本人に返した 27dfe904a から HEAD までに仕様に触れたのは 369b321b8 の 2 行（D38 の費用の行・導出元）だけで、どちらも問い（deep-questions-r4.json の points 3 つ目・why）が見せた中身と同じなので写しに数えた
-- この席が判定していないもの: Q5 を積んだ ad459c15c から 27dfe904a までの settle の変更（D16（仮）・D17（仮）・D20（仮）・D37（仮）の新設・D38 の新設・browsing-views の気分の欄の文と Scenario「まとめて外す途中で…」）。gate の fix で、`spec --answers` の差分ではない。上の「答え以外の変更」は、この回の差分だけを見たもの
-- Q6（第 4 回。deep-answers-5.txt「継ぐ（いま作ってある形）」。推奨と同じ選択肢で補足なし。deep.md:78-89）に写しとして数えたもの:
-  - D38 を本人の決定にした（design.md:222 の見出しに（仮）が無い・:224 の冒頭・provisional.jsonl:8 の resolved・tasks.md:16 の Q6 の行・:17 の「本人の答えに依る決定」に D38・読む順 tasks.md:3 が Q1〜Q6・Open Questions design.md:252 は写し先に足した Scenario も挙げる）
-  - 「D20・D21 が変われば継ぎ方を合わせる」→ design.md:224 の末尾。deep.md:84・:88 と問いの context と同じ
-  - 「反転条件」→「継ぐ段を外してよいとき」（design.md:230）: 条件は仮のときと同じで、継ぐ相手が無いときに外すので答えを覆さない
-  - 足した Scenario「印のある記録と同じ内容ハッシュの行が後から届くと印を持つ」（data-sensitivity:459-462）: Q6 の族（deep.md:89・deep-questions-r4.json の family）が「同じ content_hash の行が 1 件ずつの取り込みで後から届く」「同じ内容の行が書庫から後から届く」を「未決 Q6」として挙げ、答えはその全部を「継ぐ」に決めた。Requirement の本文（:430-432）も前からこの 2 つを言う。答えが決めた範囲を Scenario で名指したもので、振る舞いを足していない。Task 12.1 の試験を足す指示・`-ge 12`・`-ge 94` と、tasks.md:14 の本数のうちこの 1 本の分も同じ
-  - 導出元（data-sensitivity:435）と proposal.md:20 の括弧を「付ける・外すは code.md R7、遅れて届く仲間は Q6・D38」に分けた: Q6 の答えが決めた範囲を問いのとおりに狭めて書いたもので、Requirement の本文と D38 の節のどの文も変えていない。どの D の中身でもないが、振る舞いを変えないので写しの直しに数えた
-  - D38 の「取り込みの口」→「取り込みの経路」（design.md:228）: 言い換えの直し（R54）で、D38 の決めていることは変わらない。D38 は（仮）を持たないので答え以外の変更の決定に名指すと聞き直しになるが、意味を変えない語の直しなので写しの中に置いた
-  - 推奨と反対の案（継がない）は specs・design・tasks のどこにも残っていない
-  - R55〜R57 の処置も写しの直しに数えた: 足した Scenario の WHEN（data-sensitivity:461）を「1 件で印を付けた閲覧の訪問でない記録と、外部識別子が違い同じ内容ハッシュの行」に絞った（同じ訪問の畳み方で通らないようにし、Q6 の族の「同じ content_hash の行」をその畳み方で確かめる形にしたもの。振る舞いは足していない）・Task 12.1 に台帳の「付ける」の行を 2 つの行で別々に assert する指示を足した（tasks.md:151）・design の Open Questions の Q6 の行（design.md:252）に足した Scenario を挙げた。どれも Q6 の写しを読み違えない形にしたもので、どの D の決めていることも変えていない
-- 答え以外の変更の 4 つの D は、どれも design.md の見出しに（仮）がある（D17:105・D25:146・D35:204・D37:216）。Task 12.2 は振る舞いを変えない確かめで、名指しはそれぞれの Scenario の振る舞いを書く節に限った。「まとめて外す途中で…」は D31（本人の決定）の流れの中の表示だが、THEN の 2 つ（滞在の印が残る記録の表示・後の記録が開き直さずに印なしになる）を書くのは D25（仮）の節で、D31 の文はこの回の差分で変わっていない
-- Q3（第 1 回）: この回の差分は browsing-views・D15・D31・D32・Task 8・9 に触れていない。崩れていない
-- Q5（第 3 回）: この回の差分は browsing-views・D34・D35（仮）・D36（仮）の節と Task 11 に触れていない（D35 は Task 12.2 が既存の Scenario を名指しただけ）。tasks.md:16 の Q5 の行も変わっていない。崩れていない。deep-answers-4.txt が Q5 を繰り返すので、`deep_draft.py later` は Q5・Q6 を対象に取る
-- Task 12: 12.1 の 5 本の印のうち 4 本は withhold_tests.rs:2471・:2524・:2589・:2715（`st24_settle_` の関数の直前）にあり、足した 1 本はまだ試験が無い（check_scenarios の担保なし 1 件。12.1 が足す）。`st24_settle_` はいま 11 本・`st24_` の試験は grep で 93 本で、12.1 で 1 本足すと `-ge 12`・`-ge 94` に届く。12.2 の `-ge 94` は 12.1 の後でしか通らない（並びは 12.1 が先）。済んだ Task の `[x]` と証跡は変わっていない
-- 新しく見つけた不備は review/spec.md の R55〜R57（どれも処置で閉じた。再確認は review/spec.md の「R55〜R57 の処置の再確認」）
+- 基線: HEAD（ca61716a0）から未 commit の作業木への差分（design.md・specs/browsing-views/spec.md・tasks.md。docs/handoff/ST24.md・ST38.md は digest の外）。digest は R58 の処置（tasks.md:16-17）の後に取り直した（前の確かめの 499eb46d… から変わった）。R58 の処置のほかに、design・specs・handoff の差分は前の確かめから変わっていない（git diff --stat で同じ行数）
+- Q7（第 5 回。deep-answers-6.txt「今のまま（短い確認）」。推奨（合言葉の入れ直しにそろえる）と違う選択肢で補足なし。deep.md:95-107）に写しとして数えたもの。deep.md:101 が挙げる写す中身（design に本人の決定として、強さがそろわないこと・残るものを書く／ST38 へ「そろえないことにした」と返す／R47 を閉じる）の全部がある:
+  - design D40（design.md:240-246）: 見出しに（仮）が無く「仮ではない」と書く。確認の形は D15・D23（仮）のまま「<対象>の印を外しますか。」＋外す / やめる、合言葉の欄を出さない、外す API は画面のログイン（D6。design.md:51）と確認済みの指定（D7。design.md:55）のほかに照合を足さない、付ける向きは確認なし —— deep.md:100 と同じ。対象（1 件・まとめて外す・滞在・気分）は問いの族（deep-questions-r5.json の family の 4 つの「未決 Q7」）と同じ。PERM-9 の強さがそろわないこと・要件を改訂しない理由は deep.md:102 と同じ（PERM-9 の本文 docs/requirements.md:1309-1310 は強さを決めていない。requirements.md は差分に無い）。残るものは問いの harm・irreversible と同じ
+  - Risks（design.md:254）・Open Questions（design.md:270）: D40 の要約と写し先の一覧で、D40 を越えることを言っていない
+  - browsing-views:106 の導出元に Q7 と D40 を足した: Requirement の本文と Scenario は変えていない
+  - tasks.md:3（読む順 Q1〜Q7）・:16（本人の決定に Q7）・:17（本人の答えに依る決定に D40）: D40 と同じことを言う。済んだ Task の `[x]` と証跡は変わっていない
+  - docs/handoff/ST38.md の新しい節・docs/handoff/ST24.md の ★ 注記: deep.md:101 の「ST38 への申し送りで返す」。外す API の名前と `confirmed: true` は design.md:101・crates/server/src/withhold.rs:1174-1241 と合う
+  - Task を足さないのは妥当: 合言葉を足すと今の Scenario（data-sensitivity:83-86・browsing-views:127-130・:142-145・:162-165）が赤くなるので、答えの振る舞いは前から固定されている
+  - 推奨と反対の案（合言葉の照合・`web_session.rs`・回数の制限・入れ直し）は、specs・design・tasks・proposal のどこにも、D40・Risks・Open Questions・tasks.md:16 の否定の形のほかに無い（grep で確かめた）
+- Q3（第 1 回）: この回の差分は browsing-views:106 の導出元の文に触れたが、Q3 の括弧（「この滞在を消す」の上のボタン・短く確かめるだけ・畳んだ行にも「まとめて出さない」）は変わらず、Q7 を後ろに足しただけ。D15（design.md:89）・tasks.md:16 の Q3 の部分・Task 8・9・browsing-views の Requirement の本文と Scenario は変わっていない。D40 は Q3 の短い確認を残す決定で、Q3 を覆さない。崩れていない
+- 答え以外の変更: R58 の処置の D39 の 1 つだけ。D39 は design.md:233 の見出しに（仮）があり、tasks.md:17 は D39 を仮の一覧に名指しただけ（前回の D37 と同じ型）。R58 の処置で一緒に直した tasks.md:16 の「。 /」→「 /」は、HEAD では Q6 の文の終わりの「。」で、この回が Q7 をその後ろにつないだ継ぎ目の句読点。Q7 の写しの一部に数えた（Q6 の文も Q7 の文も意味は変わらない）。ほかの差分は全部 Q7 の写し（D40 とその要約・導出元・読む順・申し送り）
+- 新しく見つけた不備は review/spec.md の R58（tasks.md:17 の仮の一覧に D39（仮）が無い。HEAD の時点からの記載漏れ）。処置で閉じた（再確認は review/spec.md の「R58 の処置の再確認」）

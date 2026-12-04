@@ -699,3 +699,20 @@ mode: `spec --answers Q3,Q5,Q6`（第 4 回 Q6「継ぐ（いま作ってある�
 - R56 は閉じた。tasks.md:151 の括弧に「台帳の『付ける』の行が取り込み API の行と書庫の行にそれぞれ 1 つあることを別々の assert にする」がある。THEN（:462）の 3 つの主張に、それぞれ assert の指示がある
 - R57 は閉じた。design.md:252 が、導出元と Scenario「印のある記録と同じ内容ハッシュの行が後から届くと印を持つ」と Task 12 を写し先に挙げる
 - 新しい不備は無い（確かめた範囲: この回の 3 つの処置の差分と、それが触れた data-sensitivity:459-462・tasks.md:151・design.md:252）
+
+## spec --answers Q3,Q7 の確かめ（2026-12-04）
+
+- 機械: `openspec validate --strict` → valid。`check_chain.py` → OK（warn は FR-109）。`check_scenarios.py` → OK。`review_triage.py` → FAIL 33 件（code.md の R48〜R50 などの re-review の判定。この席の対象外）。`spec_overlap.py candidates` → 0 件。`wording.py`（design・browsing-views）→ 「合言葉」を design.md:51・:240〜:270・browsing-views:106 で拾う。正典が「画面の合言葉」110 件・「今の合言葉」39 件で使う既存の語なので R にしない
+- 基線は HEAD（ca61716a0）から未 commit の作業木。差分は Q7 の写し（design D40・Risks・Open Questions、browsing-views:106 の導出元、tasks.md:3・:16・:17、docs/handoff/ST38.md・ST24.md）だけ。推奨の案（合言葉の照合・`web_session.rs`・回数の制限）は、D40・Risks・Open Questions・tasks.md:16 の否定の形のほかに無い
+- Task を足さないのは妥当。外す API や画面に合言葉を足すと、今の Scenario が赤くなる: data-sensitivity:83-86「確認済みの指定を添えると印が外れる」（識別子と確認済みの指定だけで件数 1）・browsing-views:127-130「確認で外すを選ぶと印が外れる」・:142-145・:162-165（「外す」を選ぶだけで外れる）。答えの振る舞いは前から Scenario で固定されている
+
+## R58. tasks の Global Constraints の仮の一覧に D39（仮）が無い
+- 成果物: openspec/changes/st24-withhold-from-satellites/tasks.md
+- 根拠: design.md:233「### D39（仮）. 縮んだ滞在を外したとき、今の時間の外に残る自分の時間帯は残す」・provisional.jsonl に D39 の行がある。tasks.md:17 は「本人の答えに依る決定: D13〜D15・D31・D32・D34・D38・D40。仮: D16〜D30・D33・D35〜D37」で、D39 がどちらにも無い。この回の差分は同じ行に D40 を足したが、D39 は HEAD（ca61716a0）の時点から抜けている（R50 の後の D37 の記載漏れと同じ型。重大度は低）
+- kind: technical
+- 提案: tasks.md:17 の仮の一覧を「D16〜D30・D33・D35〜D37・D39」にする。D39 の本文・Scenario・試験は変えない
+- 処置: fixed tasks.md —— tasks.md の Global Constraints の仮の一覧を「D16〜D30・D33・D35〜D37・D39」にした。D39 の本文・Scenario・試験は変えていない。あわせて同じ節の Q6 と Q7 のあいだの「。 /」を「 /」に直した（表記だけ）
+
+## R58 の処置の再確認（2026-12-04）
+
+- R58 は閉じた。tasks.md:17 が「仮: D16〜D30・D33・D35〜D37・D39」になり、design.md の（仮）の見出し（D16〜D30・D33・D35〜D37・D39）と合う。tasks.md:16 の「。 /」→「 /」は表記だけで、Q6・Q7 の文は変わっていない。ほかの成果物（design・specs・handoff）の差分は前の確かめから変わっていない。spec-digest は `bd388539…`（review/answers.md と同じ）
