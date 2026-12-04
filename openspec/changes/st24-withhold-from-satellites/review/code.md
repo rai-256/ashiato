@@ -465,6 +465,7 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
   - 失敗の側の振る舞いは、引数が増えた以外に変わっていないとコードからは読める。時間に依る揺れの見込みが高いが、それを実証したものは無い。
 - kind: technical
 - 提案: HEAD で `scripts/verify-run 11.3` と `9.1` を走らせ、全体の PASS の証跡を取り直す。再現したら、throttle の判定と見回りの失敗の数え方を、`mark_archive_arrivals` に `rows` を渡すようにした直しとの関係で調べる
+- 処置: fixed 11.3 —— 落ちた試験は時間に依る揺れでなく、本物の競合だった。走査は読み手を待たず（`mpsc::channel(32)`）、1 回の読みが走査の間隔（1 秒）より長いと同じ書庫が列に積まれる。3 回目の失敗で `record_store_failure` が 1 時間の待ちを置いても、待ちの前に積まれた分を読み手がそのまま読み直していた（全体の試験の負荷の下で 1 回の読みが延びると「5 ≠ 3」）。読み手が列から取り出したときにも `archive_sighting.retry_after` を見て、待ちの中なら捨てる（`archive/worker.rs`）。試験 `archive_throttled_archive_queued_before_the_wait_is_not_reread`（印付けを落とす前に 2.5 秒待たせて列に積ませる）を足した。worker.rs を HEAD に戻すと、この試験が同じ「left: 5 right: 3」で落ちる（再現）。直して PASS。HEAD bfb602f4f で `scripts/verify-run 11.3` を走らせ、check_scenarios・`cargo test -p ashiato-server` 全体（2166 passed; 0 failed）・clippy が PASS（evidence.jsonl）。1 回目の全体は `drops_tests::drops_api_idempotent` の deadlock（40P01。DDL の AccessExclusiveLock との取り合い。前の回の report にも同じ記録）で落ち、2 回目で PASS。9.1 も走らせ直した（report）
 
 ## R30. 畳んだ行の仲間に印をそろえる振る舞い（R7 の付け外しの範囲、D38 の後から届いた行の継承）と、滞在の気分の欄の出し方（D37）が、spec の Requirement と Scenario に無い
 - 成果物: openspec/changes/st24-withhold-from-satellites/specs/data-sensitivity/spec.md / openspec/changes/st24-withhold-from-satellites/specs/browsing-views/spec.md / crates/server/src/withhold_tests.rs / web/src/__tests__/st24-stay-feeling-mark.test.ts
@@ -476,6 +477,7 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
   - ST45 の門と後の作り直しが正典として読むのは spec なので、仮の決定が反転したときに、外す対象を Scenario からたどれない。
 - kind: technical
 - 提案: data-sensitivity に、畳んだ行の仲間の印の Requirement と Scenario を足し、上の 2 本の試験に印を付ける。browsing-views に、気分の欄の印の出し方を 1 文足す。直した後に `check_scenarios.py` を走らせ直す
+- 処置: fixed D38 —— data-sensitivity に Requirement「畳んで 1 件に見える同じ記録の行は、付ける・外す・後から届くで印がそろう」と Scenario 4 本（付け外し・取り込みの継承・書庫の見回りの継承・時間帯の印の上げ。R32）を足し、`withhold_tests.rs` の `st24_settle_withhold_marks_every_folded_row`・`st24_settle_folded_visit_arriving_later_inherits_the_mark`・`st24_settle_archive_store_inherits_fold_mark_in_the_sweep_without_per_row_lock`・`st24_settle_fold_inheritance_upgrades_a_span_mark_to_user` に印を付けた。書庫の格納から見回りまでの隙間も Requirement の説明に書いた。browsing-views の「印の付け外しは…」に、気分の欄は欄の記録の全部が印を持つときだけ印のある欄とし、一部だけなら印の無い欄とする 1 文を足した（D37。`DayFeeling.tsx` の `markOf` は日と滞在の両方で `every`）。`check_scenarios.py . st24-withhold-from-satellites` は `scenarios: OK`、`openspec validate --strict` は valid
 
 ## R31. R28 の処置の後で、D38 の台帳の文と ST45 への申し送りが古いままになっている
 - 成果物: openspec/changes/st24-withhold-from-satellites/provisional.jsonl（D38）/ openspec/changes/st24-withhold-from-satellites/design.md（D38）/ docs/handoff/ST45.md
@@ -485,6 +487,7 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
   - docs/handoff/ST45.md の畳んだ行の仲間の節には、書庫の格納から見回りまでの間（見回りが落ちて読み直すまでを含む）は印が無い状態で読める、という注記が無い。1 行上の D20 の節には同じ種類の注記がある。
 - kind: technical
 - 提案: 書庫は格納の後の見回りで継ぐことと、その間に印が無い隙間があることを、D38 の `chosen` と `cost`、design、ST45 への申し送りにそれぞれ 1 文足す。`cost` には、取り込みのたびに錠を取ることも書く
+- 処置: fixed D38 —— provisional.jsonl の D38 の `chosen` を「1 件ずつ保存する取り込みは保存と同じまとまりで、書庫の格納は commit した後の見回りでまとめて継ぐ（時間帯の印だけの行は上げる）」に、`cost` を「1 件ずつ保存する取り込みは滞在以外の行を保存するたびに利用者ごとの印の錠を取る・照会が 1 つ増える・書庫の行は格納から見回りまで（読み直すまでを含む）印なしで読める」に書き直した。design D38 に隙間の文と「費用」の項（錠を取る・見回りは継ぐ行が無ければ取らない）を足した。docs/handoff/ST45.md の畳んだ行の仲間の節に、書庫の行の隙間とそれを門が許すかを決めることを足した
 
 ## R32. 印の継承は、既に `user:span` を持つ行を `user` へ上げない
 - 成果物: crates/server/src/withhold.rs（`inherit_fold_mark` / `inherit_fold_marks`）
@@ -495,12 +498,14 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
   - 今の取り込みでは、この状態には至らないと読んだ。書庫の位置の行は `external_id: None`（archive/worker.rs:1084）なので、同じ content_hash の行が入らない。訪問を畳むのは `c02-browser-history` だけで、位置の範囲の外にある。
 - kind: technical
 - 提案: 継承でも `user:span` を `user` に上げる。上げないなら、至らない理由を D38 に書く
+- 処置: fixed D38 —— `inherit_fold_mark` と `inherit_fold_marks` は、印の無い行に加えて時間帯の印（`user:span`）だけの行も 1 件の印へ上げる（`withheld_at` は `COALESCE` で動かさない。D21 と同じ。台帳には「付ける / user」を積む）。design D38 の 1 つ目の項に書いた。試験 `st24_settle_fold_inheritance_upgrades_a_span_mark_to_user`（後着の 2 行に時間帯の印を置き、取り込みの継承と位置の無い書庫の見回りの継承でそれぞれ `user` になり、時刻が変わらず、台帳が 1 行で、最初の行を外すと全部が外れる）。withhold.rs を HEAD に戻すとこの試験が FAILED（withhold_tests.rs の `時間帯の印は 1 件の印へ上がる`）
 
 ## R33. 位置の無い書庫の見回りは、継ぐ行が空でも印の錠を取る
 - 成果物: crates/server/src/stay_store.rs（`mark_archive_arrivals` の位置の無い枝）
 - 根拠: `rows` が空でも（全件が弾かれたときなど）トランザクションを開き、`lock_user` を取る
 - kind: technical
 - 提案: 枝の先頭で `rows` が空なら抜ける
+- 処置: fixed D38 —— `mark_archive_arrivals` の位置の無い枝の先頭で、`rows` が空なら錠を取らずに抜ける（stay_store.rs）。試験 `st24_settle_archive_sweep_without_rows_takes_no_mark_lock`（印の錠を握ったまま、位置の無い要求 1 件・行 0 件で見回りを呼び、5 秒以内に返る）。stay_store.rs を HEAD に戻すと「継ぐ行が無いのに印の錠を待った」で FAILED
 
 ## R34. 1 日の並びの行の直列化が、D16 の読み出しの形と合っていない（Task 10 F1。HEAD でも残っている）
 - 成果物: openspec/changes/st24-withhold-from-satellites/design.md（D16）/ crates/server/src/stay_store.rs:1625
@@ -510,6 +515,7 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
   - OpenAPI ではこの 2 つの欄が required に入っていないので、契約のファイルとは合っている。合っていないのは design の文だけ。
 - kind: technical
 - 提案: D16 に「1 日の並びの行では、印が無ければ欄ごと出さない」と書く
+- 処置: fixed D16 —— D16 の読み出しの欄の項に、1 日の並び（`/day/records`）の行は印が無ければ 2 つの欄を省く（読む側は欄が無いことを印なしと読む。OpenAPI でも必須でない）と書いた
 
 ## R35. 外部識別子の更新で、有効な時間帯へ時刻が移った既存の行に印が付かないことが、design に書かれていない（Task 4 F6。HEAD でも残っている）
 - 成果物: openspec/changes/st24-withhold-from-satellites/design.md / crates/server/src/lib.rs（取り込みの後段の `mark_ingested`）
@@ -519,6 +525,7 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
   - 1 件ずつ保存する経路で外部識別子を持つ位置のソースは、読んだ範囲には無かった。起きる見込みは低い。
 - kind: technical
 - 提案: design の「残るもの」に 1 行書く
+- 処置: fixed D20 —— D20（仮）に「残るもの」を足した: 取り込み API が印を付けるのは新しく入った行だけで、外部識別子の一致で既存の行の時刻が有効な時間帯へ移ったときは印が付かない（次の作り直しか印の付け直しまで印なしで読める）。書庫の経路は見回りが時間帯の範囲で拾うので起きず、1 件ずつ保存する取り込みで外部識別子を持つ位置のソースは今は無い
 
 ## R36. check-immutable の ST24 の台本は判定が緩い（Task 5 F2・F3。HEAD でも残っている）
 - 成果物: tools/check-immutable.d/202612030900_st24-withhold.sh:62 / tools/check-immutable.d/202612030900_st24-withhold.sh:78
@@ -527,3 +534,4 @@ Q5「置く（ほかの 1 件と同じボタンと確認）」: e2e は 4 つの
   - `echo "== Scenario: $scenario"` は変数のままなので、Scenario の突き合わせに数えられない。Scenario は Rust の試験の印で押さえてある。
 - kind: technical
 - 提案: `out` を錠の文言で照合する。Scenario の名前は文字どおりに書く
+- 処置: fixed 5.1 —— `st24_mark_case` が凍結した列の書き換えの拒否を、その記録の錠の文言（主観「主観の記録の出来事の時刻は書き換えられない」・主張「主張した日時は書き換えられない」・場所「場所の記録を書いた日時は書き換えられない」・収集「収集した記録の書き換えは、同じまとまりに**更新前の版**の履歴があるときだけ通る」）で照合し、違う理由で落ちたら NG にする。文言は一度台本に拒否の出力を出させて実測した。`echo "== Scenario: …"` を呼ぶ側で文字どおりに 4 行書いた。`scripts/quiet-run immutable -- tools/check-immutable.sh` rc=0（4 件とも「凍結した列は錠に拒まれる」、NG 0 行）
