@@ -148,11 +148,11 @@
 
 ## Task 12: 畳んで 1 件に見える仲間の印の継承を、本人の決定として確かめる（Q6）
 
-- [ ] 12.1 `data-sensitivity`「畳んで 1 件に見える同じ記録の行は、付ける・外す・後から届くで印がそろう」（D38。Q6 の本人の答え「継ぐ」）の 5 本の Scenario が、試験（`crates/server/src/withhold_tests.rs` の `st24_settle_`）で印を持って通ることを確かめる。そのうち `印のある記録と同じ内容ハッシュの行が後から届くと印を持つ` はまだ試験が無いので、`withhold_tests.rs` に `st24_settle_` の試験を 1 本足す（先の記録と後着の 2 行は同じ内容ハッシュにし、同じ時刻と URL の別の端末の訪問にしない。同じ訪問の畳み方だけで通らないようにする。取り込み API の行は保存の直後に、書庫の行は格納の直後に印が無く見回りの後に印があること・台帳の「付ける」の行が取り込み API の行と書庫の行にそれぞれ 1 つあることを別々の assert にする。先の記録は閲覧の訪問でない種類にする）。継ぐ段（`withhold.rs` の `inherit_fold_mark`・`inherit_fold_marks`）は外さず、振る舞いを変えない。印が欠けていれば足す:
+- [x] 12.1 `data-sensitivity`「畳んで 1 件に見える同じ記録の行は、付ける・外す・後から届くで印がそろう」（D38。Q6 の本人の答え「継ぐ」）の 5 本の Scenario が、試験（`crates/server/src/withhold_tests.rs` の `st24_settle_`）で印を持って通ることを確かめる。そのうち `印のある記録と同じ内容ハッシュの行が後から届くと印を持つ` はまだ試験が無いので、`withhold_tests.rs` に `st24_settle_` の試験を 1 本足す（先の記録と後着の 2 行は同じ内容ハッシュにし、同じ時刻と URL の別の端末の訪問にしない。同じ訪問の畳み方だけで通らないようにする。取り込み API の行は保存の直後に、書庫の行は格納の直後に印が無く見回りの後に印があること・台帳の「付ける」の行が取り込み API の行と書庫の行にそれぞれ 1 つあることを別々の assert にする。先の記録は閲覧の訪問でない種類にする）。継ぐ段（`withhold.rs` の `inherit_fold_mark`・`inherit_fold_marks`）は外さず、振る舞いを変えない。印が欠けていれば足す:
   `// Scenario: 同じ訪問の一方に印を付けると畳んだ仲間の全部が印を持ち、外すと全部が外れる`・`// Scenario: 印のある訪問と同じ訪問が後から届くと印を持つ`・`// Scenario: 書庫から入った同じ訪問は格納の後の見回りで印を持つ`・`// Scenario: 時間帯の印だけを持つ後着の仲間は 1 件の印へ上がる`・`// Scenario: 印のある記録と同じ内容ハッシュの行が後から届くと印を持つ`
   検証: `python3 scripts/check_scenarios.py . st24-withhold-from-satellites` rc=0 /
   `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st24_ && test "$(cargo test -p ashiato-server st24_settle_ -- --list 2>/dev/null | grep -c ": test$")" -ge 12 && test "$(cargo test -p ashiato-server st24_ -- --list 2>/dev/null | grep -c ": test$")" -ge 94'` rc=0
-- [ ] 12.2 どの Task も名指していなかった 4 本の Scenario が、いまの試験で印を持って通ることを確かめる（振る舞いは変えない。印が欠けていれば足す）:
+- [x] 12.2 どの Task も名指していなかった 4 本の Scenario が、いまの試験で印を持って通ることを確かめる（振る舞いは変えない。印が欠けていれば足す）:
   `// Scenario: 統合で広がった部分の位置の 1 件の印を外しても、滞在の印は残る`・`// Scenario: 吸収された滞在の気分も、吸収先の滞在の気分と一緒に印を持ち、一緒に外れる`・`// Scenario: 別の端末の同じ時刻の離席の記録は、対として扱わない`（`crates/server/src/withhold_tests.rs`）・`// Scenario: まとめて外す途中で滞在の印が残る記録があっても、後の記録の印が外れたことはその場で出る`（`web/e2e/st24-withhold.spec.ts`）
   検証: `python3 scripts/check_scenarios.py . st24-withhold-from-satellites` rc=0 /
   `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st24_ && test "$(cargo test -p ashiato-server st24_ -- --list 2>/dev/null | grep -c ": test$")" -ge 94'` rc=0 /
