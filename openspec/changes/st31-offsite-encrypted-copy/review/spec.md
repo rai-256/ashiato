@@ -1,0 +1,175 @@
+# ST31 spec-review（上流の成果物の整合）
+
+対象: `openspec/changes/st31-offsite-encrypted-copy/`（proposal・specs 3 つ・design D1〜D21・tasks・deep Q1〜Q11・defaults C1〜C15・premises P1〜P14）、
+`docs/stories/ST31.md`、`docs/requirements.md` の FR-68/69/70/109・NFR-9・NFR-15・PERM-7・扉 24、ST30 の gate 済みの仕様 `docs/briefs/deps/ST30@574a461/`。
+
+## 機械の検査（2026-12-04、ブランチ docs/st31-upstream の 50b3dcb2e）
+
+- `openspec validate st31-offsite-encrypted-copy --strict` → valid。INFO「distribution MODIFIED … `本人はインストーラのサブコマンドで、拠点内のバックアップの置き場…` not found」は ST30 が archive 前だから（想定どおり）
+- `python3 scripts/check_chain.py .` → **FAIL 1 件**「整合の確認の後に要件が変わった（この監査を名指ししない改訂）: FR-109」・warn 1 件（FR-109 に SHALL が 2 つ）。観点 8（stories.json からの再生成との一致）は通っている → R1
+- `python3 scripts/check_scenarios.py . st31-offsite-encrypted-copy` → FAIL（担保なし 98 件）。内訳は ST31 の 83 本（data-durability 53・data-sensitivity 3・distribution 27）と、ST30 の `backup-dir` から写した 15 本。上流の段では試験が無いので想定どおり。tasks.md は 83 本を全部名指ししている（`grep -F` で確かめた。名指しの無いのは ST28 の 1 本と ST30 の 15 本だけ）
+- `python3 scripts/review_triage.py . st31-offsite-encrypted-copy` → OK（指摘 17 件 / 仮決め 0 件 / 要件へ戻すもの 5 件。review/deep.md の分）
+- `python3 scripts/spec_overlap.py candidates . st31-offsite-encrypted-copy` → 1 件（st30-daily-weekly-backup / distribution / `backup-dir` の Requirement。自分 MODIFIED・相手 ADDED）→ 観点 7
+- 補足: `python3 scripts/provisional.py pending …` → `["D3","D5","D6","D10"]`（graph の provisional_review が書くもので、いまは指摘しない）
+
+## R1. FR-109 の最新の ★ が整合の確認の監査を名指ししておらず、check_chain が落ちている
+- 成果物: docs/requirements.md
+- 根拠: `python3 scripts/check_chain.py .` →「[FAIL] 整合の確認: 整合の確認の後に要件が変わった（この監査を名指ししない改訂）: FR-109」。docs/requirements.md:1053-1054（FR-109 の最新の ★「★ 2026-11-30 訂正。ST31 の深掘り Q1（本人の選択）…」に監査のファイル名が無い）。同じ日に改訂した FR-68（:954）・FR-69（:957）・FR-70（:961）・NFR-9（:1406）の最新の ★ は `docs/audit/2026-11-30-st31-fr69-consistency.md` を名指ししていて落ちていない（scripts/consistency_triage.py:136-138 は最新の ★ に監査の名前があるかを見る）。tasks.md:118（Task 10.3）は `check_chain.py` rc=0 を検証に持つので、このままでは下流の検証も通らない
+- kind: technical
+- 提案: FR-109 の 2026-11-30 の ★ が、その監査（`2026-11-30-st31-fr69-consistency.md`）で確かめた改訂なら、★ の文にその名前を足す。確かめていない改訂なら /requirements の Step 5 をやり直す。どちらでも、終わったら `check_chain.py` rc=0 を確かめる
+- 処置: fixed ../../../docs/requirements.md （FR-109 の ★ 2026-11-30 に監査の名前を足した。check_chain rc=0）
+
+## R2. 時計が先へ進んで戻らないと、拠点外の 12 か月分がまとめて消える。D9（仮）が失う側を選んでいる
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/design.md
+- 根拠: design.md:102-109（D9: 外さないのは「T の組を取った回に ST30 が時計を理由に古い組を消さなかった」その回だけ。「その回の判断をそのまま使い」）/ specs/data-durability/spec.md:229-231・:262-266（Scenario も 1 回だけを見る）/ ST30 design.md:116（「その回だけを見送ると、次の日の回は前回から 1 日に見えて、進む前の組をまとめて消す」。だから ST30 は Q11・Q14 の本人の答えで、進む前の組を 30 日残す。D52）/ ST30 design.md:390（D50: 進む前の組を残している回は `retention_skipped` を書き直さない → 飛んだ後の 2 回目からは、ST31 は ST30 の「消さなかった」を受け取らない）/ defaults.md:33（C5「ST30 deep Q7 と同じ規則を当てる」。Q11・Q14 は写っていない）/ docs/requirements.md:961（FR-70 ★「時計が狂った回は消さない」）。
+  例: ST30 の回は毎日ある（ST30 spec data-durability:5-6）ので、時計の飛びを最初に見るのはふつう平日の増分の回になる。月曜〜土曜のどこかで時計が 13 か月先へ進むと、その増分の回が `clock_ahead` になり、次の日曜の完全の回は前回から 1 日に見えて ST30 は消さなかった印を出さない。D9 は日曜の組の時刻（13 か月先）から 12 か月前より古い `full` を全部外す。D9 の守りは一度も効かず、残るのは「最後に送れた写し」だけになる。外した後の `prune --max-unused 0`（D10）で中身も戻らない（日曜に飛んだときも、2 回目の日曜で同じことが起きる）
+  加えて、`order_mismatch` は ST30 では「消さない」理由（ST30 design.md:114・ST30 spec data-durability:526）なのに、D9 では「その写しだけ残してほかは消し続ける」（design.md:109）。同じ状態の口に同じ語が違う意味で並ぶ。D9 には反転条件も無い（design.md:202 の「反転条件と一緒に置いた」と食い違う。（仮）で反転条件の無いものは D3・D9・D11・D19 の 4 つ）。`provisional.jsonl` にも D9 は載っていない
+- kind: irreversible
+- loss: discarded
+- 提案: 失わない側は高くつかない（保管先は本人の機器で料金は 0 円。残す期間のぶん空きを使うだけ）。ST30 の Q11 と同じ形で「時計が先へ進んだ回より前の写しは、その回から一定の期間（12 か月か、ST30 と同じ 30 日か）外さない」を spec の Requirement と Scenario（平日の増分の回で時計が先へ進み、次の日曜の完全を送る）に置く。期間の長さが本人の Q4 の答えに当たるなら A として本人に返す。`order_mismatch` は ST30 と同じ意味にするか、別の語に分ける
+- 処置: fixed D9 仮（失わない側: ST30 が clock_ahead と見た回の後に送れた組が 52 になるまで、その回より前のスナップショットを外さない。平日の回で飛んだ Scenario を足した。order_mismatch は future_snapshot に分けた。反転条件は D3・D9・D11・D19 に足した。provisional.jsonl に D9）
+
+## R3. 送るのをやめた組の区切りの写しは、どこからも外されず 12 か月を越えて残る
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/specs/data-durability/spec.md
+- 根拠: spec data-durability:98（区切りを外すのは「組の全体の写しが確定する」ときに「その組の」区切りだけ）/ :10-11（送り終える前に次の完全が取れる・送っている組が保持で消える → その組の送りをやめる。やめた組の区切りの写しを外す文は無い）/ :197（終了コード 3 で外すのは「その送りの写し」で、区切りの写しを含むか書いていない）/ design.md:104（D9 が選ぶのは `full` の写しだけ）/ design.md:186（初回は数日かかり、送り終わる前に次の完全ができる、を想定している）/ Scenario :71-75 の THEN「前の組の全体の写しは保管庫に無い」は、やめた組の全体はそもそも作られないので、何もしなくても真になる。
+  やめた組の区切りの写しが持つ塊（本文ごと消した記録の本文を含みうる）は、`prune` でも消えずに残り続ける。Q4（12 か月より前は消す）・Q5（消す前の写しに **12 か月**残ることを受け入れた）・D10（外した写しの中身を残さない）の範囲を越える
+- kind: technical
+- 提案: 「組の全体の写しが確定したら、その組以外の組の区切りの写しも外す」（または、送る組を替えたときに前の組の区切りを外す）を Requirement に足す。Scenario :71-75 の THEN を「前の組の名前の印を持つ写しは、区切りも含めて保管庫に無い」に直し、新しい組の全体が確定した後を見る。終了コード 3 のときに外す範囲（区切りの写しを含む）も文にする
+- 処置: fixed specs/data-durability/spec.md （全体のスナップショットが確定したら、送りをやめたほかの組の区切りも外す。終了コード 3 は区切りも外す。Scenario を足し、THEN を直した）
+
+## R4. 拠点内の暗号化を入れた後も、入れる前の平文の組が外付けに 30 日以上残る。D6（仮）は失う側を選んでいる
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/design.md
+- 根拠: deep.md:112（spec の段が決めること「入れる前に取った暗号化していない組を、30 日の保持で消えるまで残すか。外付けに置いた組は、入れた後もそれまでは読める」）/ design.md:80-82（D6（仮）: 書き換えず 30 日の保持のまま残す。退けた案は「消すと 30 日の戻し先を失う」）/ specs/data-durability/spec.md:287・:324-328 / docs/requirements.md:1051-1054（FR-109: 外付けは別の PC の管理者が所有権を取って読める。それが暗号化を入れる理由）/ ST30 design.md:116・:382（時計が先へ進む・PC を止めると、前の組は 30 日より長く残る）/ provisional.jsonl の D6 は `keeps`・`cost` が null で、どちらの側も失わないことを示していない。
+  残せば、本人が守ろうとした外付けに平文が 30〜37 日（時計の守りが効けばさらに長く）残る（`exported`）。消せば 30 日の戻し先を失う（`discarded`）。暗号化し直す案は書き換えの途中で落ちる危険を理由に退けた。どちらの側も失うものがあり、仮で閉じる条件（失わない側があって高くつかない）に当たらない
+- kind: irreversible
+- loss: exported
+- 提案: A として本人に返す。案は (a) 残す（いまの D6）、(b) `backup-encrypt on` のときに、選んだ置き場の平文の組を消すかを本人に選ばせる（消せば戻し先が暗号化した組の分だけになる）、(c) 新しい名前で暗号化した組を作ってから元を消す形で、前の組を暗号化し直す（時間と空き）。答えに合わせて `backup-encrypt on` の出力の文（distribution:104）も直す
+- 処置: fixed D6 仮（入れる前の平文の組は ST30 で本人が受け入れた置き場に既にあり、残しても読める人は増えない。消すのは戻らないので残す側。backup-encrypt on がその置き場を示す。早く無くしたい場合の形を反転条件に置いた。provisional.jsonl の D6 に keeps・cost）
+
+## R5. 拠点内の暗号化を入れると、置き場に書いた暗号化したファイルを誰も確かめない
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/specs/data-durability/spec.md
+- 根拠: spec data-durability:284（DB の写しの確かめを一時の場所で済ませてから暗号化する）/ design.md:66-69（D5: 確かめは一時の場所の平文に掛け、暗号化して書いた後の読み戻しは無い）/ ST30 design.md:89（D13: 写し終えたら組の DB を `pg_verifybackup` で確かめ、通らなければ `verify_failed`、次の回は完全）/ ST30 design.md:279（D40: 共有する前に、前の完全の組のファイルの大きさと SHA-256 を読んで確かめる）/ design.md:68（D5 の共有は「目録の SHA-256 が同じで、鍵の指紋が同じ」だけを見る。目録の SHA-256 は平文のものなので、前の組の暗号化したファイルが壊れていても気づかない）。
+  外付けへの書き込みで壊れた暗号化した組は、取れた回として数えられ、次の増分の元にもなる。壊れていたと分かるのは戻すときだけになり、ST30 の「写した後に確かめる」が守っていたものを失う
+- kind: technical
+- 提案: 暗号化して書いたファイルを読み戻して解き、平文の SHA-256 が一時の写しと合うことを確かめてから目録を書く、を Requirement に足す（合わなければ ST30 と同じ `verify_failed`）。共有する前の前の組の確かめも、解いて SHA-256 を見る形にする。それぞれ Scenario を置く（書いたファイルを 1 バイト壊す差し込みで `verify_failed`、前の組の暗号化したファイルを壊すと共有せずに写す）
+- 処置: fixed D5 （書いた後に読み戻して解き SHA-256 を確かめてから目録を書く・共有の前に前の組を解いて確かめる。Scenario 2 本）
+
+## R6. 拠点内の暗号化を入れたまま鍵が無い・替わったときの振る舞いが無く、ST30 の保持が止まりうる
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/specs/data-durability/spec.md
+- 根拠: spec data-durability:283（目録も暗号化する）/ :288（鍵が無いときに断るのは「入れる」ときのインストーラの口だけ）/ :13（鍵が無いことを理由に拠点内のバックアップを止めない）/ distribution:11（`offsite-key new --replace` は新しい鍵と保管庫に替えるが、拠点内の古い鍵の組に触れない）/ design.md:67（拠点内の鍵は拠点外の鍵から HKDF で作るので、鍵を替えると拠点内の鍵も替わる）/ ST30 design.md:292（目録はあるが読めない組は消さない）・:305（残す組が目録の読めない組に依る回は、どの組も消さない。その鎖が期間を過ぎれば、ほかと同じに消える）。
+  次の 3 つが決まっていない:
+  1. 印が入っていて鍵を読めない回（資格情報ストアを失った・読めない）に、組を平文で取るのか（本人が暗号化を選んだ外付けに平文が出る）、取らないのか（拠点内のバックアップが止まり :13 と食い違う）
+  2. 鍵を替えた後や鍵を読めない間は、暗号化した組の目録をサーバが読めない。ST30 は目録が読めない組を消さず、それに依る回はどの組も消さない（:292・:305）。読めない組は鎖の日付も種類も読めないので、それが期間を過ぎたかを ST30 がどう見るかが決まっていない。決まらなければ、その間は外付けの空きが減り続けて `no_space` になりうる。古い紙の鍵がいつまで要るかも本人に示されない
+  3. 暗号化を切った後の平文の増分が暗号化した完全に依る鎖（:336-340）を組み直す Scenario が無い（:330-334 は逆向きだけ）
+- kind: technical
+- 提案: 1 は失わない側として「印が入っていて鍵が無い回は、選んだ置き場でなく既定の置き場（状態の置き場。DB と同じドライブなので読める人は増えない）に平文で取り、状態とログに語を残す」がある（ST30 D35 の「届かなければ既定の置き場へ」と同じ形）。これを採れないなら A として本人に返す。2 は、保持・鎖・時計の守りが読む欄（種類・通し番号・依る組・時刻）を目録の外の印に平文で置き、鍵が無くても保持が走る形にする。`--replace` の出力に「拠点内の暗号化した組は前の紙の鍵で 30 日解ける」を足す。それぞれ Scenario を置く。3 は Scenario を 1 本足す
+- 処置: fixed D22 仮（1: 鍵を読めない回は既定の置き場に暗号化せずに取る。2: encryption.json に保持・鎖・時計の守りの欄を平文で置き、鍵なしで保持が走る。--replace の出力に前の紙を 30 日残すことを足した。3: 逆向きの鎖の Scenario を足した）
+
+## R7. repair の後、拠点内の暗号化の印が黙って外れ、本人は入れ直す案内を受けない
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/specs/distribution/spec.md
+- 根拠: distribution:183（`repair` の案内は `offsite-dest` と `offsite-key enter` だけ）/ distribution:107（`repair` は印を勝手に入れない。設定のファイルを作り直すので、印は消える）/ distribution:222（ST30: `repair` の後は `backup-dir` で選び直すよう示す）/ Scenario distribution:205-209 は保管先の案内だけを見る。
+  `repair` の後に本人が `backup-dir` で外付けを選び直すと、その後の組は平文で外付けに書かれる。本人が暗号化を選んだ外付けに平文が出る（`exported`）
+- kind: technical
+- 提案: `repair` の案内に「拠点内の暗号化を入れていた場合は `backup-encrypt on` で入れ直してください」を足し、Scenario distribution:205-209 の THEN に入れる。失わない側で、費用は案内の 1 文だけ
+- 処置: fixed specs/distribution/spec.md （repair は拠点内の暗号化の印も持たない設定を作り、backup-encrypt on の案内を出す）
+
+## R8. 一時の写しが状態の置き場の空きを食い、拠点外の送りが拠点内のバックアップを止めうる。C15 の「余白に数える」が落ちた
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/design.md
+- 根拠: design.md:169（D19: 暗号化した完全を `offsite\staging` に解いたまま、送る数日のあいだ置く。空きが足りなければ `no_space`。どの余白で測るかは書いていない）/ design.md:75（D5: 拠点内の暗号化を入れると、組を取るたびに状態の置き場に組 1 つ分の一時の空きが要る）/ defaults.md:82-83（C15「restic の手元の目録と一時の置き場は…その大きさを ST30 の余白に数える」）。D19・D20 にも spec にも写っていない / spec data-durability:13（送れないことを理由に拠点内のバックアップを止めない）。
+  拠点外の一時の写し（初回は数十 GB。P5）が状態の置き場を占めている間に ST30 の回が一時の空きを測ると、`no_space` で拠点内の組が取れない。DB と同じドライブなので、DB の書き込みの余白も削る。
+  ほかにも次の問題がある:
+  - design.md:169「まだ送っていない区切りの分だけ解き直す」は、D7 の 3（design.md:91: 組の全体を 1 つの写しとして送る）が組の全部の平文を要ることと合わない
+  - 落ちた後に残る平文の一時の写し（`backups\staging`・`offsite\staging`）を片付ける規則が無い（ST30 D57 は書きかけを残さない理由を書いている）
+  - ST30 の空きの見込みは、前の完全と相対の場所と大きさが同じ原本を「共有できる」と数える（ST30 design.md:301）。暗号化を入れた直後・切った直後・鍵を替えた直後は共有できない（D5 の 3 は同じ鍵の指紋のときだけ共有）ので、見込みが小さくなる
+  - 一時の空きが足りないときの振る舞い（D5 の代償・D19）は spec に無い
+  - D19（暗号化した組は解いてから送る）を担保する Scenario が無い。拠点内の暗号化を入れたまま送る Scenario は 0 本で（data-durability の Scenario のうち「拠点内の暗号化を入れ」を持つ 8 本はどれも送らない）、age の暗号文をそのまま送る実装でも全部の Scenario が通る
+- kind: technical
+- 提案: 一時の写しと restic の手元の目録を、ST30 の余白の確かめ（状態の置き場のドライブ）に数え、拠点外の一時の写しは拠点内の回の空きを奪わない（拠点内の回を先にし、拠点外が退く）ことを Requirement と Scenario に置く。暗号化の有無・鍵の指紋が前の完全と違う回は、原本の全部を「共有できない」と見込む。起動のときと回の始めに、残った一時の写しを消す。D19 は、組の全部を一度に解く（D7 の 3 に合わせる）か、全体の写しの作り方を変えるかのどちらかに揃える。拠点内の暗号化を入れたまま 2 回の完全を送り、2 回目に増えた保管庫の量が組の大きさより十分小さい（重複の除去が効く）ことと、取り出したファイルが平文の SHA-256 と合うことを見る Scenario を足す
+- 処置: fixed D19 （組の全部を解いて送る。一時の写しと restic の手元の目録を空きの見込みに数え、拠点内の回を先にする。落ちた後の一時の写しを消す。共有できない回の見込み（D5）。Scenario 3 本）
+
+## R9. 状態の符号の意味（D12 の対応）と、機器の空き・認証・消す失敗の振る舞いが design だけにあり、Scenario も無い
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/specs/data-durability/spec.md
+- 根拠: design.md:125（D12: 名前を引けない・繋がらない → `unreachable`、401 → `auth_failed`、507 か空き不足 → `no_space`、forget・prune の失敗 → `prune_failed`、ほか → `send_failed`）は、状態の口の符号の意味を決める観測できる振る舞いで、`openspec archive` で正典に入らない / spec data-durability:351 は語の一覧だけ / spec data-durability:232（機器の空きや費用を理由に新しい写しを消さない）に Scenario が無い / deep.md:121（Q2: 機器の空きが無いとき、古い写しを期間より早く消さない側）/ `auth_failed`・`no_space`・`prune_failed` を出す Scenario は 0 本（3 つの spec の Scenario の本文を awk で抜いて `grep -c` した結果がどれも 0）/ design.md:179（D21: 写しの印 `pg=17`）と defaults.md:62-65（C11: 送る写しの目録に DB の大きな版を書く）は spec にも Task の本文にも無い（tasks.md:20 の名前の一覧にあるだけ）
+- kind: technical
+- 提案: D12 の対応を data-durability の「バックアップの状態の口に、拠点外の欄を足す」の本文へ移す。受け口が 507 を返す差し込みで「`no_space` になり、保管庫の写しは 1 つも消えない」、違う合言葉で `auth_failed`、prune を失敗させて `prune_failed` の Scenario を置く。DB の大きな版の印は Requirement の 1 文と Scenario（送った写しの印に `pg=17` がある）にし、Task 7.1 に名指しする
+- 処置: fixed specs/data-durability/spec.md （失敗の種類の対応を spec に移した。auth_failed・no_space・prune_failed・pg=17 の Scenario を足した）
+
+## R10. 紙に書くものが deep の決めごと・proposal と食い違う（機器へ入る手立てを紙に書かない）
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/design.md
+- 根拠: deep.md:124（spec の段が決めること「火事の後に、PC なしでその機器へ入る手立て（Tailscale のアカウント・機器の合言葉、または機器のディスクを直に読む）を紙に書く内容に入れる（C12）」）/ deep.md:94（C12: 保管先の名前は「機器の場所とその機器に入る手立て」と読み替える）/ proposal.md:17（「紙には、火事の後に PC なしで機器の写しへたどり着く手立ても書く」）/ design.md:159（D17:「受け口の合言葉と私設網の入り方は本人が別に控える」）/ specs/distribution/spec.md:6・:37-40（示す紙の中身は、鍵・受け口の場所・手順の場所だけ）
+- kind: technical
+- 提案: deep と proposal のとおり、`offsite-key new` が示す「紙に書くもの」に、機器の置き場所と機器へ入る手立て（私設網のアカウント・受け口の合言葉、またはディスクを直に読む道）を書く欄を足し、Scenario distribution:37-40 の THEN に入れる。紙に書かない側を選ぶなら、その理由を D17 に書き、proposal を直す（火事の後に開けなくなる側なので、そのときは A）
+- 処置: fixed D17 （紙に書くものに機器の置き場所と PC なしで入る手立ての欄を足し、spec と Scenario に入れた）
+
+## R11. proposal と defaults C1 は「送っている組を拠点内の保持から守る」と言い、spec と D20 は「守らない」と言う
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/proposal.md
+- 根拠: proposal.md:18（「送っている組は拠点内の保持で消さない」）/ defaults.md:13（C1「送っている途中の組は、ST30 の保持が消さないよう印を付ける」）。deep.md:83 は C1 の末尾だけを外し、この文は残している / spec data-durability:11・:16（「拠点内の保持は送っている組を待たない」）/ design.md:175（D20: 消えたら最も新しい完全を送る）
+- kind: technical
+- 提案: spec の側（守らない。新しい完全が常にあるので失うものは無い）を採るなら、proposal.md:18 の句を直し、C1 からの変更とその理由を D20 に 1 行書く
+- 処置: fixed proposal.md （送っている組は守らない側に揃え、C1 から変えた理由を D20 に書いた）
+
+## R12. 「切っている間は ST30 の組の形を 1 バイトも変えない」と、「暗号化していなくても組に印を置く」が食い違う
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/specs/data-durability/spec.md
+- 根拠: spec data-durability:286（どの組にも、目録の外に「暗号化しているか」の印を置く）・:298（既定でも「目録の外の印は『暗号化していない』」）・:340 / tasks.md:22（「拠点内の暗号化を切っている間の組の形は ST30 と 1 バイトも変えない」）/ tasks.md:80（「切っている間は ST30 の流れのまま（1 バイトも変えない）」）/ design.md:80（D6「既定は切る（ST30 の形のまま）」）
+- kind: technical
+- 提案: どちらかに揃える。印を「暗号化した組にだけ置き、無ければ暗号化していない」と読む形なら、ST30 の形のままで Scenario :298・:340 の THEN を「`encryption.json` に当たる印が無い」に直す。どの組にも置くなら、tasks.md:22・:80 と D6 の「1 バイトも変えない」を外す（その場合、ST30 の書きかけの片付け（ST30 design.md:281「この回に置くものでないファイルは消す」）と ST30 の Scenario に当たらないかを Task 6.1 で確かめる）
+- 処置: fixed D5 （encryption.json は暗号化した組にだけ置き、無ければ暗号化していないと読む。Scenario の THEN を直した）
+
+## R13. Scenario の 3 本が、確かめたい性質を測れていない
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/specs/data-durability/spec.md
+- 根拠: 次の 3 本（行番号は specs/data-durability/spec.md）
+  - :24-28「保管庫の中に記録の平文が無い」: restic の保管庫は既定で中身を圧縮する。PostgreSQL も長い値を圧縮して置く。暗号化していなくても印の文字列が見つからないことがあり、「見つからない」が暗号化の証にならない（:48-52 は「鍵が無ければ開けない」も見るので測れている）
+  - :244-248「消した写しだけが持っていた中身は保管庫から消える」: THEN「その原本の暗号化した大きさの分だけ減っている」は、同じ回で新しい写しが足され、圧縮と塊の詰め直し（D10）も入るので、等しいかが決まらない
+  - :106-110「止まった送りは、確定した区切りを送り直さない」: THEN「保管庫の目録の分を足したものより小さく」の「目録の分」に値が無い。「1 つ目と 2 つ目の区切りの大きさを含まない」は書かれた量からは観測できない
+- kind: technical
+- 提案: :24-28 に陽性の対照を足す（同じ印の文字列が、拠点内の暗号化していない組では見つかる）か、「鍵が無ければ開けない」と同じ見方にする。:244-248 は乱数の原本を使い、「その原本の塊の id が保管庫の索引に無い」か「減った量が原本の大きさの 9 割以上」のように閾値で書く。:106-110 は「やり直しで書かれた量が、1 つ目と 2 つ目の区切りの大きさの和の 1 割より小さい」のように数で書く
+- 処置: fixed specs/data-durability/spec.md （陽性の対照・45 MB 以上・1 割より小さい、の形に直した）
+
+## R14. Task の検証が今の時点で既に通る・名前が食い違う・インストーラが状態の口に入る手立てが無い
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/tasks.md
+- 根拠: 次の 4 つ
+  - tasks.md:116（10.2 の検証 `grep -c "Scenario: " tools/release/install-check.sh` ≥1）は、いま 92 で通る。ST31 の印が 0 本でもチェックが付く。`tools/release/install-check.sh --check-coverage <change>`（install-check.sh:119・:1986。change の Scenario が `--list` と印で覆われているかを見る）がある
+  - tasks.md:31-32（1.1）は本文で「`url=` と `sha256=`」と言い、検証の正規表現は `^sha256_(windows|linux)=` を 2 行求める。design.md:136（D14）も `sha256=`
+  - tasks.md:56・:60、design.md:56（インストーラは「状態の口の鍵の指紋」を見て終える。`backup-encrypt on` も同じ口で鍵の有無を見る）。`GET /backup-status` は画面のログインが要る口（spec data-durability:350）で、インストーラがどう入るかがどこにも無い
+  - tasks.md:33（1.2）の `down` が `$TMPDIR/st31-offsite.env` を消すかが書かれていない（verify-run は検証ごとの `TMPDIR` に残ったものを記録する。`.harness2/scripts/evidence.py:38-43`）
+- kind: technical
+- 提案: 10.2 の検証を `tools/release/install-check.sh --check-coverage openspec/changes/st31-offsite-encrypted-copy` rc=0 に替える。1.1 は lock の鍵の名前を 1 つに決め、本文・D14・正規表現を揃える。インストーラが鍵の指紋を読む道（サーバが状態の置き場に、管理者が読めるファイルで指紋を書く、など）を D4 に決めて Task 3.1・4.1 に書く。1.2 の `down` に env のファイルを消すことを足す
+- 処置: fixed tasks.md （10.2 を --check-coverage に・lock の鍵の名前を揃えた・インストーラは offsite\key.json で鍵の指紋を見る（D4）・down で env のファイルを消す）
+
+## R15. 12 か月の境目（同じ日・月の末日）が spec に無い
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/specs/data-durability/spec.md
+- 根拠: design.md:104（D9:「12 か月前の同じ日（その日が無い月は月の末日）より前の時刻」）/ spec data-durability:227 は「12 か月前の同じ日より前の時刻」だけで、無い日の読みが無い / Scenario :238-242 は境目から 1 日以上離れた日付だけ（2025-11-30・2025-12-07 と組の時刻 2026-12-06）で、境目の日（2025-12-06）を消すか残すかが決まらない
+- kind: technical
+- 提案: 月の末日の読みを Requirement の本文に入れる。Scenario を 2 本足す: 境目の日（組の時刻 2026-12-06 に対して 2025-12-06 の写しは残る）と、閏日（組の時刻 2028-02-29 に対して 2027-02-28 の写しは残り、2027-02-27 は消える）
+- 処置: fixed specs/data-durability/spec.md （月の末日の読みを本文に入れ、境目の日と閏日の Scenario を足した）
+
+## R16. 子プロセスの検査が見る範囲が Requirement より狭く、spec に Rust の名前が入っている
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/specs/data-sensitivity/spec.md
+- 根拠: data-sensitivity:9（「サーバが子プロセスとして起こす実行ファイルを…限り、子プロセスを起こすコードを 1 つの部品に集める」）/ tasks.md:43（検査は `crates/server/src` だけを見る）/ crates/server/Cargo.toml:11（`ashiato-build-stamp` は build-dependencies だけでなく通常の依存にもある）と crates/build-stamp/src/lib.rs:270・:294（`Command::new("git")`）。サーバに組み込まれる path の依存の中の子プロセスは、検査の外にある / data-sensitivity:31・:41（Scenario に `std::process::Command`・`tokio::process::Command`・`std::process::Command::new` という実装の名前がある）
+- kind: technical
+- 提案: 検査の範囲を「サーバが依る workspace の crate」に広げるか、Requirement の範囲を「サーバの crate のコード」に絞り、build-stamp の git が配る組み立ての実行時に届かないことを 1 行書く。Scenario の言葉は「子プロセスを起こす標準の書き方」にし、具体の名前は検査の側（tasks）に置く
+- 処置: fixed D13 （Requirement の範囲をサーバの crate のコードに絞り、build-stamp の組み立てのときの git を名前で例外に置く。Scenario から Rust の名前を外した）
+
+## R17. 新しく書いた文の言い換えが、何を指すかを曖昧にしている（重大度: 低）
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/specs/data-durability/spec.md
+- 根拠: `python3 scripts/wording.py <change>/specs/*/spec.md <change>/design.md` が 44 か所を挙げた（合言葉・口・道・断り）。網に掛からない言い換えも多い。spec data-durability:143「受け口の名前を引き、得た番地」（受け口 = rest-server のエンドポイント、名前を引く = DNS で名前解決する、番地 = IP アドレス）・:100「錠」（restic のロック）・:195「塊」（restic のパック・ブロブ）・:97「区切り」（パート）・:22「その組の名前の印を持つ写し」（写し = restic のスナップショット。同じ文の「DB の写し」は DB のコピーで、1 文に 2 つの意味がある）・:288「インストーラの口」（サブコマンド）・design.md:29「自分の名前の道」（URL のパス）
+- kind: technical
+- 提案: 新しく足した文で、restic のスナップショットは「スナップショット」、ロック・パックは restic の用語、名前解決・IP アドレス・エンドポイント・パスワード・サブコマンドは一般の技術用語に直す。ST30 の正典の語（組・置き場・目録）と、要件から逐語で引いた「私設網」はそのままにする
+- 処置: fixed specs/data-durability/spec.md （restic の用語（スナップショット・ロック・パック）と一般の技術用語（rest-server・URL・IP アドレス・名前解決・パスワード・サブコマンド）に直した。ST30 の正典の語と私設網はそのまま）
+
+
+---
+
+## 観点ごとの確かめ
+
+- 観点 1（deep の決定が正典に写っているか）: Q1〜Q11 は spec の Requirement・Scenario に写っている（Q1: data-durability:7・:282-289、Q2: :143・distribution:67、Q3: distribution:156、Q4: :227、Q5: :235 の導出元、Q6: distribution:5-7、Q7: :6、Q8: :233、Q9: :232・:389-393、Q10: :350-355、Q11: :101 と 1,024 KiB/s・8:00〜24:00 の数）。覆した Q1・Q2 の古い側（「切ったら送らない」・B2）は specs に残っていない。要件へ戻すもの 5 件と扉 24 は requirements.md に ★ 2026-11-30 で入っている。
+  「答えを受けて spec の段が決めること」（deep.md:108-133）の落ち先: 既定 → D6、鍵 → D4・D5、入れる前の組 → D6（R4）、混ざった鎖 → D6・Scenario（逆向きが欠ける。R6）、ST30 との両立 → D5（R5・R8・R12）、暗号化した組を送るもの → D19（R8）、ST30 の仕様の書き直し → distribution の MODIFIED、送り方 → D1・P12、機器の停止・空き → R9、届くか・取り違え → D2・D3・Task 12.1、data-sensitivity → MODIFIED、紙に書く手立て → **欠ける（R10）**、電気代 → D18、C11 → INDEX、C13 → Task 10.3、C14 → GO の段、K2 → D13・Task 2.2、Q8 の範囲 → D1・spec :233
+- 観点 2: R13（測れない Scenario）・R9（本文にあって Scenario の無いもの）・R15（数の境目）
+- 観点 3: R9（D12・D21）・R15（D9 の月の末日）・R16（spec の中の Rust の名前）。proposal の Capabilities（data-durability・data-sensitivity・distribution）と `specs/` は一致し、INDEX の capability の表も 3 つの行に ST31 がある（docs/stories/INDEX.md:107・:110・:112、訂正の節 :579-582）
+- 観点 4: R14。依存順は Task 1（restic の lock）→ 2（spawn）→ 3（サーバの鍵）→ 4（インストーラ）→ 5〜9（送り）→ 10 で、鍵と spawn に依る Task より前にある。人間の確認待ちは 12.1（物理: device）に書かれている。`-- --list` の下限はどの Task も名指しした Scenario の数以上で、crate 名 `ashiato-server`・`ashiato-setup` と道具（`tools/check-offsite.sh`・`check-vulns.sh --self-test`・`check-licenses.sh`・`check-openapi.sh`・`check-log-private.sh`・`ports.sh`・`release/package.sh`・`release/install-check.sh`・`scripts/quiet-run`）は実在する。ST30 の試験の接頭辞 `st30_` も `origin/feat/st30-daily-weekly-backup` の `st30_tests.rs` に 185 本ある。`$TMPDIR` は verify-run が検証ごとに渡す（evidence.py:38）
+- 観点 5: check_chain の観点 8（stories.json からの再生成との一致）は通っている。落ちているのは整合の確認の鮮度（R1）。ST31.md の価値・完了の判定（「切っていても拠点外の写しは暗号化」「最新の写しは古くても消えない」「月 100 円以内」）は deep Q1・Q4・Q9 と D18 に合う。satisfies に無い要件を specs は満たしにいっていない（NFR-15・PERM-7 は導出元として引くだけ）
+- 観点 6: 該当なし（`spec --answers` の呼び出しではない）
+- 観点 8: R17
+
+## 観点 7: 走っている change との前提関係
+- st30-daily-weekly-backup / 本人はインストーラのサブコマンドで、拠点内のバックアップの置き場を別のドライブ・外付けに選べる: 前提（ST30 が ADDED する Requirement の本文を写して、導出元の 1 文だけを変えている。ST30 は既に requires にある。写した元の 574a461 と、いまの `origin/docs/st30-upstream`・`origin/feat/st30-daily-weekly-backup`・`origin/main` の ST30 の delta の同じ Requirement は同じで、写した後の食い違いは無い）

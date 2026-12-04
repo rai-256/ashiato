@@ -1,14 +1,14 @@
 ## ADDED Requirements
 
-### Requirement: 本人はインストーラの口で暗号化の鍵を作り、紙に書き写したことを確かめてからサーバに渡す
+### Requirement: 本人はインストーラのサブコマンドで暗号化の鍵を作り、紙に書き写したことを確かめてからサーバに渡す
 
 WHEN 本人がインストーラのサブコマンド `ashiato-setup.exe offsite-key new` を開く THE SYSTEM SHALL 管理者の確認（UAC）を 1 回出し、OS の暗号の乱数で 160 ビットの鍵を作り、紙に書き写しやすい 32 文字（数字と大文字の英字。0・1 と紛れる O・I・L・U を使わない）を 4 文字ずつ区切って端末に示す。
-WHEN 鍵を示した後 THE SYSTEM SHALL 紙に書くもの（鍵・保管先の受け口の場所・火事の後に PC なしで機器の写しを開く手順の場所 `docs/backup-restore.md`）と、紙を自宅の外に置くことを示し、本人に紙から鍵を打ち直させ、区切りと大文字・小文字の違いを除いて合うまで（3 回まで）確かめる。
+WHEN 鍵を示した後 THE SYSTEM SHALL 紙に書くもの（鍵・保管先の rest-server の URL・機器の置き場所・PC なしで機器に入る手立て（私設網のアカウントと rest-server のパスワード、または機器のディスクを直に読む道）・火事の後に PC なしで機器の写しを開く手順の場所 `docs/backup-restore.md`）と、紙を自宅の外に置くことを示し、本人に紙から鍵を打ち直させ、区切りと大文字・小文字の違いを除いて合うまで（3 回まで）確かめる。
 IF 3 回とも打ち直した鍵が合わない、または端末が対話できない THEN THE SYSTEM SHALL 鍵をサーバに渡さず、設定を変えずに rc≠0 で止まる。
-WHEN 打ち直した鍵が合う THE SYSTEM SHALL 鍵を状態の置き場の引き継ぎのファイル（`settings\offsite-key.handoff`。サーバのサービスのアカウントと管理者だけが読め書ける）に置いてサーバのサービスを起こし直し、サーバが鍵を自分の資格情報ストアに入れて引き継ぎのファイルを消したことを確かめてから、鍵の指紋（SHA-256 の先頭 8 文字）を示して終える。
+WHEN 打ち直した鍵が合う THE SYSTEM SHALL 鍵を状態の置き場の引き継ぎのファイル（`settings\offsite-key.handoff`。サーバのサービスのアカウントと管理者だけが読め書ける）に置いてサーバのサービスを起こし直し、サーバが鍵を自分の資格情報ストアに入れて引き継ぎのファイルを消し、状態の置き場の `offsite\key.json` に同じ指紋を書いたことを確かめてから、鍵の指紋（SHA-256 の先頭 8 文字）を示して終える。
 WHEN 本人が `ashiato-setup.exe offsite-key enter` を開く THE SYSTEM SHALL 紙の鍵を打ち込ませ、形を確かめて同じ引き継ぎでサーバに渡す（入れ直し・`repair` の後に使う）。
 IF サーバに鍵が既にある THEN THE SYSTEM SHALL `offsite-key new` を断り、鍵を替えるには `offsite-key new --replace <新しい保管庫の場所>` を使うよう示す。
-WHEN 本人が `offsite-key new --replace <新しい保管庫の場所>` を開く THE SYSTEM SHALL 新しい鍵を同じ手順で確かめて渡し、保管先を新しい保管庫の場所に替え、前の保管庫の場所と「前の保管庫は消さない。12 か月の後に機器で手で消す」ことを示す。
+WHEN 本人が `offsite-key new --replace <新しい保管庫の場所>` を開く THE SYSTEM SHALL 新しい鍵を同じ手順で確かめて渡し、保管先を新しい保管庫の場所に替え、前の保管庫の場所と「前の保管庫は消さない。12 か月の後に機器で手で消す」ことと、「拠点内の暗号化した組は、30 日の保持で消えるまで前の紙の鍵で解ける。前の紙は 30 日残す」ことを示す。
 THE SYSTEM SHALL 鍵を、設定のファイル・ログ・命令の引数・組・拠点外の写しに置かない。鍵を端末に示すのは `offsite-key new` の 1 回だけにする。
 
 導出元: 扉 24（★ 2026-11-30。Windows の資格情報ストアに置き、紙が本体。鍵は機械が作る）・FR-68。deep.md Q6（本人の選択（推奨と同じ）: 機械が作り、紙に書き写して確かめる）。defaults.md C7・C12。premises P6（仮想のサービスのアカウントは自分の資格情報ストアに書け、別の起動で読める）・P8（鍵の包みを替えても中身の鍵は替わらないので、鍵を替えるのは新しい保管庫にする）。design D4・D16・D17。
@@ -22,7 +22,7 @@ THE SYSTEM SHALL 鍵を、設定のファイル・ログ・命令の引数・組
 #### Scenario: 打ち直した鍵が合えば、サーバが鍵を持ち、引き継ぎのファイルは残らない
 
 - **WHEN** 管理者の確認を通して `ashiato-setup.exe offsite-key new` を走らせ、示された鍵を小文字と区切りを変えて打ち直す
-- **THEN** rc=0 で鍵の指紋が示され、`settings\offsite-key.handoff` は無く、サーバの状態の拠点外の欄は鍵が無いことを理由に `not_configured` を出さない
+- **THEN** rc=0 で鍵の指紋が示され、`settings\offsite-key.handoff` は無く、`offsite\key.json` の指紋は示された指紋と同じである
 
 #### Scenario: 打ち直しが 3 回合わなければ、鍵を渡さない
 
@@ -37,13 +37,13 @@ THE SYSTEM SHALL 鍵を、設定のファイル・ログ・命令の引数・組
 #### Scenario: 鍵を示す前後に、紙に書くものと置き場所が示される
 
 - **WHEN** `offsite-key new` の出力を読む
-- **THEN** 鍵・保管先の受け口の場所・`docs/backup-restore.md` の場所と、紙を自宅の外に置くことが出ている
+- **THEN** 鍵・保管先の rest-server の URL・機器の置き場所と機器に入る手立てを書く欄・`docs/backup-restore.md` の場所と、紙を自宅の外に置くことが出ている
 
 #### Scenario: 鍵が既にあれば、new は断る
 
 - **GIVEN** サーバが鍵を持っている
 - **WHEN** `ashiato-setup.exe offsite-key new` を走らせる
-- **THEN** rc≠0 で `offsite-key new --replace` の案内が示され、サーバの鍵の指紋は前と同じである
+- **THEN** rc≠0 で `offsite-key new --replace` の案内が示され、`offsite\key.json` の指紋は前と同じである
 
 #### Scenario: 紙の鍵を打ち込むと、サーバが同じ鍵を持つ
 
@@ -55,28 +55,28 @@ THE SYSTEM SHALL 鍵を、設定のファイル・ログ・命令の引数・組
 
 - **GIVEN** サーバが鍵を持ち、保管先に保管庫がある
 - **WHEN** `ashiato-setup.exe offsite-key new --replace rest:http://keep-node:8000/ashiato2/` を走らせて新しい鍵を打ち直す
-- **THEN** 設定の保管先は新しい場所で、前の保管庫の場所と、前の保管庫は消さないことが出力にあり、前の保管庫は受け口に残っている
+- **THEN** 設定の保管先は新しい場所で、前の保管庫の場所と、前の保管庫は消さないことと、前の紙を 30 日残すことが出力にあり、前の保管庫は rest-server に残っている
 
 #### Scenario: 鍵は設定のファイルとログと命令の引数に出ない
 
 - **WHEN** `offsite-key new` を走らせた後に、`settings\server.json`・ログのファイル・インストーラが組んだ命令の記録を、鍵の値で探す
 - **THEN** 見つからない
 
-### Requirement: 本人はインストーラの口で、拠点外の保管先を設定し、外せる
+### Requirement: 本人はインストーラのサブコマンドで、拠点外の保管先を設定し、外せる
 
-WHEN 本人が `ashiato-setup.exe offsite-dest <受け口の場所>` を開く THE SYSTEM SHALL 管理者の確認を 1 回出し、受け口の場所の形（`rest:http://<名前>:<番号>/<利用者>/` か `rest:https://…`）を確かめ、受け口の利用者の合言葉を打ち込ませ、場所と合言葉を設定（`settings\server.json`）に書いて、サーバのサービスを起こし直す。設定のほかの値は変えない。
-IF 受け口の場所の形が違う THEN THE SYSTEM SHALL 設定を変えずに、理由を示して rc≠0 で止まる。
+WHEN 本人が `ashiato-setup.exe offsite-dest <rest-server の URL>` を開く THE SYSTEM SHALL 管理者の確認を 1 回出し、rest-server の URLの形（`rest:http://<名前>:<番号>/<利用者>/` か `rest:https://…`）を確かめ、rest-server の利用者のパスワードを打ち込ませ、場所とパスワードを設定（`settings\server.json`）に書いて、サーバのサービスを起こし直す。設定のほかの値は変えない。
+IF rest-server の URLの形が違う THEN THE SYSTEM SHALL 設定を変えずに、理由を示して rc≠0 で止まる。
 WHEN 本人が `ashiato-setup.exe offsite-dest off` を開く THE SYSTEM SHALL 設定から保管先を外してサーバを起こし直し、保管庫の場所と「保管庫は消さない。要らなければ機器で手で消す」ことを示す。
-THE SYSTEM SHALL 保管先を設定する口・外す口で、受け口へ繋がず、保管庫を作りも消しもしない（保管庫を作るのはサーバの最初の送り）。
-WHEN 保管先を設定し終える THE SYSTEM SHALL 紙に書く受け口の場所と、受け口を本人の機器で起こす手順の場所（`docs/install.md`）を示す。
+THE SYSTEM SHALL 保管先を設定する口・外す口で、rest-server へ繋がず、保管庫を作りも消しもしない（保管庫を作るのはサーバの最初の送り）。
+WHEN 保管先を設定し終える THE SYSTEM SHALL 紙に書く rest-server の URLと、rest-server を本人の機器で起こす手順の場所（`docs/install.md`）を示す。
 
 導出元: FR-68（★ 2026-11-30）・PERM-7。deep.md Q2（本人の選択: 自分の別の場所の機器）・Q8。defaults.md C2・C12・C14。premises P12。design D1・D15・D17。
-受け口（rest-server）は本人が機器で起こす。合言葉と `--private-repos` の付け方は `docs/install.md` に書く（D1）。
+rest-server（rest-server）は本人が機器で起こす。パスワードと `--private-repos` の付け方は `docs/install.md` に書く（D1）。
 
-#### Scenario: 保管先を設定すると、設定に場所と合言葉が入り、サーバが起き直す
+#### Scenario: 保管先を設定すると、設定に場所とパスワードが入り、サーバが起き直す
 
-- **WHEN** 管理者の確認を通して `ashiato-setup.exe offsite-dest rest:http://keep-node:8000/ashiato/` を走らせ、合言葉を打ち込む
-- **THEN** `settings\server.json` に受け口の場所と合言葉の項目があり、ほかの項目は走らせる前と同じで、サービス `ashiato-server` は起き直して `/healthz` に 200 で答える
+- **WHEN** 管理者の確認を通して `ashiato-setup.exe offsite-dest rest:http://keep-node:8000/ashiato/` を走らせ、パスワードを打ち込む
+- **THEN** `settings\server.json` に rest-server の URLとパスワードの項目があり、ほかの項目は走らせる前と同じで、サービス `ashiato-server` は起き直して `/healthz` に 200 で答える
 
 #### Scenario: 形の違う場所は設定しない
 
@@ -87,21 +87,21 @@ WHEN 保管先を設定し終える THE SYSTEM SHALL 紙に書く受け口の場
 
 - **GIVEN** 保管先を設定して、保管庫に写しがある
 - **WHEN** `ashiato-setup.exe offsite-dest off` を走らせる
-- **THEN** `settings\server.json` に保管先の項目は無く、出力に保管庫の場所と手で消す案内があり、受け口の保管庫の写しの数は前と同じである
+- **THEN** `settings\server.json` に保管先の項目は無く、出力に保管庫の場所と手で消す案内があり、rest-server の保管庫のスナップショットの数は前と同じである
 
-#### Scenario: 保管先を設定する口は受け口へ繋がない
+#### Scenario: 保管先を設定する口は rest-server へ繋がない
 
-- **WHEN** 受け口が止まっている状態で `offsite-dest rest:http://keep-node:8000/ashiato/` を走らせる
-- **THEN** rc=0 で設定が書かれ、インストーラの命令の記録に受け口への接続も restic の起こし方も無い
+- **WHEN** rest-server が止まっている状態で `offsite-dest rest:http://keep-node:8000/ashiato/` を走らせる
+- **THEN** rc=0 で設定が書かれ、インストーラの命令の記録に rest-server への接続も restic の起こし方も無い
 
-#### Scenario: 保管先を設定すると、紙に書く場所と受け口の手順の場所が示される
+#### Scenario: 保管先を設定すると、紙に書く場所と rest-server の手順の場所が示される
 
 - **WHEN** `offsite-dest rest:http://keep-node:8000/ashiato/` の出力を読む
-- **THEN** 受け口の場所と `docs/install.md` の場所が出ている
+- **THEN** rest-server の URLと `docs/install.md` の場所が出ている
 
-### Requirement: 本人はインストーラの口で、拠点内の組の暗号化を入れ切りできる
+### Requirement: 本人はインストーラのサブコマンドで、拠点内の組の暗号化を入れ切りできる
 
-WHEN 本人が `ashiato-setup.exe backup-encrypt on` を開く THE SYSTEM SHALL 管理者の確認を 1 回出し、サーバが暗号化の鍵を持っていることを確かめ、設定に拠点内の暗号化を入れる印を書いてサーバを起こし直し、「次に取る組から暗号化する。前に取った組はそのまま 30 日残る」ことを示す。
+WHEN 本人が `ashiato-setup.exe backup-encrypt on` を開く THE SYSTEM SHALL 管理者の確認を 1 回出し、サーバが暗号化の鍵を持っていること（`offsite\key.json`）を確かめ、設定に拠点内の暗号化を入れる印を書いてサーバを起こし直し、「次に取る組から暗号化する。前に取った組は暗号化されないまま 30 日の保持で消えるまで残る」ことと、暗号化していない組がある置き場の場所を示す。
 IF サーバが暗号化の鍵を持っていない THEN THE SYSTEM SHALL 設定を変えずに、`offsite-key new` で鍵を作るよう示して rc≠0 で止まる。
 WHEN 本人が `ashiato-setup.exe backup-encrypt off` を開く THE SYSTEM SHALL 設定から印を外してサーバを起こし直し、「次に取る組から暗号化しない。暗号化した組は 30 日残り、戻すには鍵が要る」ことを示す。
 THE SYSTEM SHALL 走らせ直し・更新・`repair` で、拠点内の暗号化の印を勝手に入れない。
@@ -112,7 +112,7 @@ THE SYSTEM SHALL 走らせ直し・更新・`repair` で、拠点内の暗号化
 
 - **GIVEN** サーバが暗号化の鍵を持っている
 - **WHEN** `ashiato-setup.exe backup-encrypt on` を走らせる
-- **THEN** rc=0 で `settings\server.json` に拠点内の暗号化の印があり、出力に「次に取る組から暗号化する」ことがある
+- **THEN** rc=0 で `settings\server.json` に拠点内の暗号化の印があり、出力に「次に取る組から暗号化する」ことと、暗号化していない組が残る置き場の場所がある
 
 #### Scenario: 鍵が無ければ、拠点内の暗号化を入れない
 
@@ -179,8 +179,8 @@ restic の許諾は BSD 2 条項。PostgreSQL の固定（`tools/release/pgsql.l
 
 WHEN 利用者がサーバを消す THE SYSTEM SHALL 拠点外の保管庫に触れず、保管先を設定していればその場所と「機器の場所を取り続ける。要らなければ機器で手で消す」ことを示す。
 THE SYSTEM SHALL サーバを消しても、サーバの資格情報ストアの鍵を消さない（記録を残して入れ直したときに、同じ鍵で続けて送る）。
-THE SYSTEM SHALL 走らせ直しと更新で、保管先の設定・受け口の合言葉・拠点内の暗号化の印・サーバの鍵を変えない。
-WHEN `repair` が設定を作り直す THE SYSTEM SHALL 保管先の設定を持たない設定を作り、「拠点外へ送っていた場合は `offsite-dest` で設定し直し、鍵が無いと出れば `offsite-key enter` で紙の鍵を入れてください」と示す。
+THE SYSTEM SHALL 走らせ直しと更新で、保管先の設定・ rest-server のパスワード・拠点内の暗号化の印・サーバの鍵を変えない。
+WHEN `repair` が設定を作り直す THE SYSTEM SHALL 保管先の設定と拠点内の暗号化の印を持たない設定を作り、「拠点外へ送っていた場合は `offsite-dest` で設定し直し、鍵が無いと出れば `offsite-key enter` で紙の鍵を入れてください。拠点内の暗号化を入れていた場合は `backup-encrypt on` で入れ直してください」と示す。
 
 導出元: FR-108・FR-109・FR-68。defaults.md C14。design D16。
 
@@ -188,25 +188,25 @@ WHEN `repair` が設定を作り直す THE SYSTEM SHALL 保管先の設定を持
 
 - **GIVEN** 保管先を設定して、保管庫に写しがある
 - **WHEN** インストーラの `uninstall` の口でサーバを消す
-- **THEN** 出力に保管庫の場所と手で消す案内があり、受け口の保管庫の写しの数は前と同じである
+- **THEN** 出力に保管庫の場所と手で消す案内があり、rest-server の保管庫のスナップショットの数は前と同じである
 
 #### Scenario: 消して入れ直すと、同じ鍵で続けて送る
 
 - **GIVEN** 保管先と鍵を設定して 1 回送った後に、記録を残してサーバを消した
 - **WHEN** もう一度インストールし、次の完全の組が取れる
-- **THEN** サーバの鍵の指紋は消す前と同じで、新しい写しは同じ保管庫に届く
+- **THEN** `offsite\key.json` の指紋は消す前と同じで、新しい写しは同じ保管庫に届く
 
 #### Scenario: 更新しても、拠点外の設定は変わらない
 
 - **GIVEN** 保管先と拠点内の暗号化を設定している
 - **WHEN** 更新の手順で新しい版を入れる
-- **THEN** `settings\server.json` の保管先・受け口の合言葉・拠点内の暗号化の印は更新の前と同じで、サーバの鍵の指紋も同じである
+- **THEN** `settings\server.json` の保管先・ rest-server のパスワード・拠点内の暗号化の印は更新の前と同じで、`offsite\key.json` の指紋も同じである
 
 #### Scenario: repair で設定を作り直すと、保管先の設定し直しを示す
 
 - **GIVEN** 保管先を設定していたが、設定のファイルを退けて止まっている
 - **WHEN** `ashiato-setup.exe repair` を走らせる
-- **THEN** 作り直した `settings\server.json` に保管先の項目は無く、出力に `offsite-dest` と `offsite-key enter` の案内がある
+- **THEN** 作り直した `settings\server.json` に保管先の項目と拠点内の暗号化の印は無く、出力に `offsite-dest`・`offsite-key enter`・`backup-encrypt on` の案内がある
 
 ## MODIFIED Requirements
 
