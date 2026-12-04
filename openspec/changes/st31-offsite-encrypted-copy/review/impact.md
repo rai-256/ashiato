@@ -79,3 +79,44 @@ seen: IMP-01 medium, IMP-02 medium, IMP-03 medium, IMP-04 medium, IMP-05 low, IM
 - 直し方の案: harm.link に API_TOKEN と収集アプリを足し、インストーラの一時ファイル名を別にするか、重なる窓をなくす手当て（書く間は止める）を `low` の理由にする。
 - 処置: fixed: IMP-06 の harm に、書き戻すのが画面のパスワードと API_TOKEN で、古い値に戻るとログインできない・収集アプリが断られうること、一時ファイル名が固定なことを足し、根拠に E15（service.rs:276）を足した
 
+
+---
+
+# 追記 — 第 2 回の答え（Q12〜Q14）を写した後の確かめ
+
+seen: IMP-01 medium, IMP-02 medium, IMP-03 medium, IMP-04 medium, IMP-05 low, IMP-06 low, IMP-07 low, IMP-08 low(reflected), IMP-09 low, IMP-10 medium
+
+## R12 — IMP-01 が Q12・Q13 で増えた「黙って止まり続ける」道を言っていない
+- 対象: impact.findings[IMP-01].text・harm.when・options、situations / scenarios[S3]、features send.7
+- 種類: 新しい帰結
+- 指摘: S3 は `imp: IMP-01` を指すが、IMP-01 の text・harm.when は「URL・パスワードの誤り・機器の停止・届かない」のままで（go.json の IMP-01）、`repo_missing` を挙げない。Q12 の前は作り直して自分で直った（`repo_recreated`）道が、いまは本人が offsite-repo new を走らせるまで永久に止まる（spec data-durability:179。一時の外れは 1 時間ごとの試し直しで戻るが、入れ替えは戻らない）。気づく道は状態の API とログだけ（R2.legit も自分でそう書く）。もう 1 つ、Q13 の代償（send.7・D19）で C: が組の全部より狭いと拠点外へ送れない回が「続く」。こちらは `no_space` 系で、同じく状態を開くまで分からず、IMP にも落とした先が無い（send.7 は「直感注意」だけ）。拠点外を持つ目的（火事の後に写しがある）を黙って欠く点は IMP-01 の眼目そのもの。`high` の 3 条件のうち「仕様から見える道が無い」は当たらない（サブコマンドがある）ので medium は妥当だが、本文が追いついていない。
+- 直し方の案: IMP-01 の text・harm.when に「機器の入れ替え後（repo_missing）」「C: が狭くて解けない回（no_space）」を足し、options に「repo_missing が 1 週を超えたら画面かログの目立つ場所へ出す」など気づく手当てを置く。
+- 処置: fixed: IMP-01 の text と harm.when に repo_missing と C: が狭くて送れない回（Q13 の代償）を足し、refs に Q12・Q13 を足した。R2 の target に、見えないだけの保管庫を作り直して元を置き去りにすることを足した
+
+## R13 — S3 の `lost`「拠点内には残る」は 30 日までしか言えない
+- 対象: impact.scenarios[S3].lost、rules[R2].legit
+- 種類: 言い切り
+- 指摘: S3.lost は「本人が気づくまでの週の写し（拠点内には残る）」。拠点内の組は保持で 30 日（最長およそ 37 日。lost[0] の before）で消える。本人が気づくのが 1 か月を過ぎれば、その間の週の完全は拠点内にも拠点外にも無い。offsite-repo new の後に送るのは最新の完全だけ（D7・D20）なので、途中の週は後から拠点外へ入らない。「残る」は気づくのが早い場合だけ。R2.legit の「拠点外の写しが増えない」も、この期限の限定が無い。
+- 直し方の案: S3.lost を「拠点内にあるのは 30 日分まで。それを過ぎて気づくと、その週の写しはどこにも無い」に直し、S3 の occurs_when か unknown に気づくまでの日数を確かめていないと置く。
+- 処置: fixed: S3.lost を、拠点内は 30 日の保持の間しか残らず、それより後に気づくと途中の週の写しはどこにも無い（offsite-repo new の後に送るのは最新の完全だけ）に直した
+
+## R14 — D23 の代償（時計が 12 か月未満狂ったまま送り続けると早く外れる）を keep12.6 の 1 点に置くのは軽い
+- 対象: features keep12.6、rules[R7].legit、since.4
+- 種類: 重大度
+- 指摘: これは記録を早く捨てる側の帰結で、外した写しは戻せない。Q14 の問い（docs/briefs/ST31-deep-r2.html・deep.md:154 以降）に出ていた「守りを当てない案」の代償は「最新以外を外す」で、この「守りを当てても、狂ったまま送り続けると 12 − k か月まで縮む」は問いに無い（`早く外れ` は design.md と go.json にしか無い）。本人が受け入れたのは「長く残る」側（R7.legit も Q14 で受け入れたのは延びる側と書く）で、早く外れる側は D23（仮）＝AI の数え方から出た。keep12.6 には refs の scenarios が 1 つも無く、spec にこの場面の Scenario が無い（時計 1 年先の Scenario は 12 か月以上の場合だけ）。since.4 は「これで IMP-08 は起きなくなった」と言い、裏返しの帰結が一覧に無い。起きる頻度が低く（時計が数週狂ったまま）、本人の手元の拠点内にも写しは残るので `low` の IMP が妥当で、keep12.6（caution）だけでは「確認バッチで人間が見る」入口が無い。
+- 直し方の案: 新しい IMP（low、basis: derived、refs に D9・D23・keep12.6、unknowns に時計が狂う頻度）を立てて keep12.6 から指す。Q14 を聞き直さない仮の決定なら、その旨を since に書く。
+- 処置: fixed: 新しい IMP-11（low。時計が 12 か月未満先へ狂ったまま送り続けると履歴が早く縮む。D23（仮）から出る）を足し、keep12.6 から IMP-11 を指した
+
+## R15 — IMP-08 の `reflected` は実質は成り立つが、resolution と since.4 の言い切りが広い
+- 対象: impact.findings[IMP-08].resolution・harm.unknown、since_last[since.4]
+- 種類: 閉じ方
+- 指摘: 確かめた。送れた組を 52 まで数える規則は消え（design.md:112-126）、延びは E = P→J の日数 − 1 日で、送れた回の数に依らない（D23:216-218）。元の場面（1 日だけ 1 年先→翌日直る・2 週に 1 回送る）は、時計が戻った回で E が戻った分だけ減る（spec:283・Scenario「時計が戻ったら…」）ので、24 か月残る道は閉じている。ただし (a) 「起きなくなった」は言い過ぎ: 守った写しが 12 か月より E 日長く残る帰結は残り、受け入れた（Q14）ので閉じたのは「期限なく残る」だけ。(b) E を減らすのは ST30 が戻った回を知らせたときだけ（D23:220）。直す間に PC が止まっていて戻った回が無い・知らせも clock_jumps（ST30 D50 の 30 日の消し込み、ST30 設計 :389）も取りこぼすと E は減らない。(c) harm.unknown「送れない週がどれくらい続くか」は、この resolution で意味が変わったのに残っている。
+- 直し方の案: resolution と since.4 を「期限なく残る道を閉じた。残る帰結は E 日（Q14 で受け入れ）」に限り、harm.unknown を E が減らない場合（知らせの取りこぼし）に差し替える。
+- 処置: fixed: IMP-08 の resolution から「起きなくなった」の言い切りを外し、E 日長く残ることは残る（Q14 で受け入れた）・E を減らすのは知らせか clock_jumps を読めたときだけ、と書いた。harm.unknown を取りこぼしの頻度に直した
+
+## R16 — offsite-dest で URL を替えると、前の保管庫が黙って放置され、12 か月の外し方も走らなくなる
+- 対象: features target.2、rules[R19]、impact.rules[R2].legit（旧 R10 の文が消えた）
+- 種類: 新しい帰結
+- 指摘: D3 は id を URL と組で控えるので、offsite-dest で URL を替えた後の最初の送りは初めて繋ぐのと同じ（spec data-durability:234-238）。新しい URL に保管庫が無ければ、全量を送る新しい保管庫ができる。前の保管庫は forget が走らず、本文ごと消した記録が期限なく残る（Q12 が止めると決めた理由と同じ `exported`）。spec distribution:67 の offsite-dest <URL> には、前の保管庫の場所と手で消す案内を示す文が無い（示すのは `off`（:69）・`--replace`（:11）・`offsite-repo new`（:104）だけ）。URL の打ち間違えで空の道を指しても同じで、旧 R10 で R2.legit に足した「打ち間違えで空の場所へ全量を送り直す」が、今回の書き直しで消えている。R19.legit は offsite-repo new の場合だけを言う。
+- 直し方の案: offsite-dest <URL> が控えのある状態で別の URL に替えるときも、前の保管庫の場所と「forget が走らなくなる・手で消す」ことを示す Requirement/Scenario を足し、R2.legit に打ち間違えの 1 文を戻す。
+- 処置: fixed: 新しい IMP-12（medium。URL を替えると前の保管庫が外されず黙って残る。案: offsite-dest で前の保管庫の場所と手で消す案内を示す／受け入れる）を足し、根拠に E16（spec distribution:67）を置いた。打ち間違えの件は IMP-12 の unknown に置いた

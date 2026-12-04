@@ -2,24 +2,18 @@
  "tool": "yomiyasu",
  "version": "2.4.0",
  "source": "prose.final.md",
- "fields": 181,
- "applied": [
-  "purpose",
-  "walkthroughs[W2].scene",
-  "walkthroughs[W3].title",
-  "walkthroughs[W3].scene",
-  "walkthroughs[W3].why",
-  "walkthroughs[W3].exceptions[0].text",
-  "sections.findings.tldr",
-  "points[send.8].text",
-  "points[status.4].text",
-  "points[install.3].text",
-  "impact.findings[IMP-02].text",
-  "impact.findings[IMP-03].title",
-  "impact.findings[IMP-03].text",
-  "impact.scope.preconditions[4].text"
+ "fields": 193,
+ "applied": [],
+ "kept": [
+  {
+   "field": "impact.findings[IMP-12].title",
+   "why": [
+    "否定の言い方の数が変わった（1 → 2）"
+   ],
+   "old": "保管先の URL を替えると、前の保管庫は外されないまま黙って残る",
+   "new": "保管先の URL を替えると、前の保管庫は外されず、知らされないまま残る"
+  }
  ],
- "kept": [],
  "missing": [],
  "unknown": []
 }
