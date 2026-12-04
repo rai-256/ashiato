@@ -150,7 +150,7 @@ ALLOWED_USES = {"actions/checkout", "actions/upload-artifact", "actions/download
                 "actions/setup-java", "actions/setup-node", "dtolnay/rust-toolchain"}
 ALLOWED_CMDS = {"tools/release/version.sh", "tools/release/number.sh", "tools/release/build.sh",
                 "echo", "sed", "tee", "mkdir", "find", "cp", "[["}
-ALLOWED_STEP_KEYS = {"id", "name", "if", "uses", "with", "run", "shell", "env"}
+ALLOWED_STEP_KEYS = {"id", "name", "if", "uses", "with", "run", "shell", "env", "continue-on-error"}
 # 前が / でも拾う（/usr/bin/gh）。前が . や英数字なら別の語（number.sh の sh）
 FORBIDDEN = re.compile(r"(?<![\w.-])(gh|git|curl|wget|eval|exec|source|xargs|bash|sh|python3?|node|npx|jq)(?![\w./-])")
 ASSIGN = re.compile(r"""^[A-Za-z_][A-Za-z0-9_]*=("[^"]*"?|'[^']*'?|\S*)\s*""")
@@ -265,6 +265,40 @@ ci_changes_base() {
   grep -qxF '          BASE: ${{ github.event.pull_request.base.sha || steps.prev.outputs.base }}' <<<"$block" || { die 'ci の差分の基準が、前に成功した run の commit でない'; return 1; }
 }
 
+# 番号の job の最後の手順は下書きを消す手順（ST62 D19・D20）。落ちても番号の job を落とさず（continue-on-error）、変数 ASHIATO_LABELS_OPEN を渡さない。
+# 組み立てと置く job は、揃っているかの答えが yes か pruned のときは走らず、それ以外（no と、新しい番号で答えの無いとき）は走る
+number_prune() {
+  local file="$1" job
+  python3 - "$file" <<'PY' || return 1
+import sys
+try:
+    import yaml
+except ImportError:
+    print("number.yml を読むのに python3 の yaml が要る"); sys.exit(1)
+doc = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+steps = doc["jobs"]["number"]["steps"]
+last = steps[-1] if steps else {}
+bad = []
+if str(last.get("run", "")).strip() != "tools/release/number.sh prune":
+    bad.append("番号の job の最後の手順が tools/release/number.sh prune でない")
+if last.get("continue-on-error") is not True:
+    bad.append("下書きを消す手順が continue-on-error: true でない（落ちると組み立てと置く job を飛ばす）")
+if "GH_TOKEN" not in (last.get("env") or {}):
+    bad.append("下書きを消す手順に GH_TOKEN が渡されていない")
+if any("prune" in str(st.get("run", "")) for st in steps[:-1]):
+    bad.append("下書きを消す手順が最後以外にもある")
+if "ASHIATO_LABELS_OPEN" in yaml.safe_dump(doc):
+    bad.append("番号付けの workflow が変数 ASHIATO_LABELS_OPEN を渡している（消す手順は変数を見ない）")
+for b in bad:
+    print(b)
+sys.exit(1 if bad else 0)
+PY
+  for job in build-linux build-windows place; do
+    grep -qxF "    if: needs.number.outputs.number != '' && needs.number.outputs.complete != 'yes' && needs.number.outputs.complete != 'pruned'" <<<"$(job_block "$file" "$job")" \
+      || { die "$job の条件が、揃っているかの答えが yes でも pruned でもないときだけ走る形でない"; return 1; }
+  done
+}
+
 # 番号付けの workflow（ST61 D10・D12）。条件・権限・順番待ち・取り出しを字面でなく job の単位で見る
 number_workflow() {
   local file="$1" job block
@@ -304,6 +338,10 @@ number_workflow() {
   job_block "$file" place | grep -qxF '          persist-credentials: false' || { die '置く job が書く権限の token を作業木に残す（persist-credentials: false でない）'; return 1; }
   if job_block "$file" place | grep -q 'persist-credentials: true'; then die '置く job が書く権限の token を作業木に残す'; return 1; fi
   grep -q 'ASHIATO_APK_ALSO_UNSIGNED' <<<"$(job_block "$file" build-linux)" || { die '番号付けの APK に署名していない APK が足されない'; return 1; }
+  for job in build-linux build-windows; do
+    grep -q 'ASHIATO_ASSET_VERSION: "\${{ needs.number.outputs.number }}-build"' <<<"$(job_block "$file" "$job")" || { die "$job が配布物の名前の版を <番号>-build にしない"; return 1; }
+  done
+  number_prune "$file" || return 1
 }
 
 workflow() {
@@ -686,6 +724,15 @@ EOF
   number_mutant defaults-job -e '/^  place:$/a\    defaults:\n      run:\n        shell: "gh release create v1 {0}"'
   number_mutant env-workflow -e 's/^jobs:$/env: { BASH_ENV: .\/evil }\n&/'
   number_mutant env-job -e '/^  place:$/a\    env:\n      ENV: ./evil'
+  echo "== Scenario: 番号付けの workflow は、番号の job の最後に下書きを消す手順を走らせる"
+  number_mutant no-prune -e '/^      - id: prune$/,/^          GH_TOKEN: \${{ github.token }}$/d'
+  number_mutant prune-continue-off -e '/^      - id: prune$/,/^        shell: bash$/{/^        continue-on-error: true$/d}'
+  number_mutant prune-labels-open -e '/^      - id: prune$/,${s/^          GH_TOKEN: .*/&\n          ASHIATO_LABELS_OPEN: ${{ vars.ASHIATO_LABELS_OPEN }}/}'
+  number_mutant prune-not-last -e '/^  build-linux:$/i\      - run: echo after prune' -e '/^  build-linux:$/i\        shell: bash'
+  echo "== Scenario: 番号付けの workflow は、消した番号を組まない"
+  number_mutant build-if-no -e "s/ \&\& needs.number.outputs.complete != 'pruned'//"
+  number_mutant build-if-complete-is-no -e "/^  build-linux:/,/^    runs-on/s/needs.number.outputs.complete != 'yes' \&\& needs.number.outputs.complete != 'pruned'/needs.number.outputs.complete == 'no'/"
+  number_mutant place-if-only-yes -e "/^  place:/,/^    runs-on/s/ \&\& needs.number.outputs.complete != 'pruned'//"
   echo "== Scenario: 番号付けは、CI と別の、取り消さない 1 本ずつの流れにある"
   number_mutant no-concurrency -e '/^    concurrency:/,/^      cancel-in-progress: false/d'
   number_mutant cancel -e 's/cancel-in-progress: false/cancel-in-progress: true/'
