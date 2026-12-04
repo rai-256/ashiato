@@ -2712,6 +2712,122 @@ mod settle {
         assert_eq!(count, 1);
     }
 
+    // Scenario: 印のある記録と同じ内容ハッシュの行が後から届くと印を持つ
+    /// 閲覧の訪問でない記録（外部識別子で畳む種類のソースの前景の窓）に 1 件で付けた印は、外部識別子が違い内容ハッシュが同じ行が
+    /// 取り込み API（保存の直後）と書庫の格納（格納の後の見回り）で後から届いたとき、どちらにも継がれる。
+    /// 閲覧の訪問ではないので「同じ訪問」の畳み方では通らず、内容ハッシュの畳み方だけで通る。後着の 2 行は端末を分ける（D38（仮）・Q6）
+    #[tokio::test]
+    async fn st24_settle_same_hash_row_arriving_later_inherits_the_mark_on_both_paths() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        // 外部識別子で畳む種類のソース（'none' のソースは外部識別子を捨て、同じ内容ハッシュは重複で弾かれる）
+        const SRC: &str = "x-st24-record";
+        sqlx::query(
+            "INSERT INTO core.source (logical_source, display_name, expected_gap_sec, external_id_kind)
+             VALUES ($1, 'ST24 試験の記録', 86400, 'record') ON CONFLICT (logical_source) DO NOTHING",
+        )
+        .bind(SRC)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let raw = format!(
+            r#"{{"kind":"focus","app":"editor","title":"{}"}}"#,
+            Uuid::new_v4()
+        );
+        let when = t(&at("10:10"));
+        let hash = crate::ingest::content_hash_of(SRC, when, &raw);
+        let first = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO core.event
+               (id, user_id, logical_source, device_id, origin, event_time,
+                tz_offset_min, tz_id, schema_version, content_hash, raw, payload, external_id)
+             VALUES ($1, $2, 'x-st24-record', 'pc-a', 'collected', $3,
+                     540, 'Asia/Tokyo', 1, $4, $5, $5::jsonb, $1::text)",
+        )
+        .bind(first)
+        .bind(user)
+        .bind(when)
+        .bind(&hash)
+        .bind(&raw)
+        .execute(&pool)
+        .await
+        .unwrap();
+        withhold::withhold(&pool, first, None).await.unwrap();
+        let item = |device: &str| {
+            serde_json::json!({
+                "id": Uuid::new_v4(),
+                "user_id": user,
+                "logical_source": SRC,
+                "external_id": Uuid::new_v4().to_string(),
+                "device_id": device,
+                "origin": "collected",
+                "event_time": at("10:10"),
+                "tz_offset_min": 540,
+                "tz_id": "Asia/Tokyo",
+                "schema_version": 1,
+                "raw": raw,
+                "payload": serde_json::from_str::<serde_json::Value>(&raw).unwrap(),
+            })
+        };
+        let ledger_of = |id: Uuid| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_as::<_, (String, String)>(
+                    "SELECT action, mark FROM core.withhold_ledger WHERE event_id = $1 ORDER BY seq",
+                )
+                .bind(id)
+                .fetch_all(&pool)
+                .await
+                .unwrap()
+            }
+        };
+        // 取り込み API: 保存の直後から印を持つ
+        let app = crate::App {
+            pool: pool.clone(),
+            ..crate::purge_late_tests::app().await
+        };
+        let res = crate::purge_late_tests::send_one(&app, item("pc-b")).await;
+        assert!(res.accepted, "{:?}", res.error);
+        let api_row = res.id.unwrap();
+        assert_eq!(
+            mark(&pool, api_row).await.as_deref(),
+            Some("user"),
+            "取り込み API の行は保存の直後に印を持つ"
+        );
+        // 書庫の格納: 格納の直後は印なし、見回りの後に印を持つ
+        let request: crate::IngestRequest = serde_json::from_value(item("pc-c")).unwrap();
+        let outcome = crate::store_one(&pool, request.clone()).await.unwrap();
+        assert!(
+            matches!(outcome, crate::StoreOutcome::Inserted(_)),
+            "{outcome:?}"
+        );
+        let archive_row = outcome.row_id().unwrap();
+        assert_eq!(
+            mark(&pool, archive_row).await,
+            None,
+            "書庫の行は格納の直後は印なし"
+        );
+        crate::stay_store::mark_archive_arrivals(&pool, user, &[request], &[archive_row])
+            .await
+            .unwrap();
+        assert_eq!(
+            mark(&pool, archive_row).await.as_deref(),
+            Some("user"),
+            "書庫の行は見回りの後に印を持つ"
+        );
+        // 台帳の「付ける」の行はそれぞれ 1 つ
+        assert_eq!(
+            ledger_of(api_row).await,
+            vec![("withhold".to_string(), "user".to_string())],
+            "取り込み API の行の台帳"
+        );
+        assert_eq!(
+            ledger_of(archive_row).await,
+            vec![("withhold".to_string(), "user".to_string())],
+            "書庫の行の台帳"
+        );
+    }
+
     // Scenario: 時間帯の印だけを持つ後着の仲間は 1 件の印へ上がる
     /// 後から届いた仲間の行が先に時間帯の印（`user:span`）を持っていても、継ぐときに 1 件の印（`user`）へ上げる。
     /// 1 件ずつ保存する取り込みの継承（`inherit_fold_mark`）と書庫の見回りの継承（`inherit_fold_marks`）の両方（code.md R32）
