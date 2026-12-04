@@ -776,4 +776,49 @@ mod tests {
             assert_eq!(result, vector.expected, "timing vector: {}", vector.kind);
         }
     }
+
+    fn st62_build_assets(version: &str) -> Vec<String> {
+        vec![
+            format!("ashiato-server-{version}-build-windows-x86_64.zip"),
+            format!("ashiato-collector-windows-{version}-build-x86_64.zip"),
+            format!("ashiato-collector-{version}-build.apk"),
+            format!("ashiato-setup-{version}-build-windows-x86_64.exe"),
+        ]
+    }
+
+    fn st62_release(tag: &str, version: &str) -> Release {
+        let assets = st62_build_assets(version);
+        let refs: Vec<&str> = assets.iter().map(String::as_str).collect();
+        release(tag, &refs)
+    }
+
+    fn st62_assert_no_update(releases: &[Release]) {
+        for component in [
+            Component::Server,
+            Component::CollectorWindows,
+            Component::Android,
+        ] {
+            let found = choose(component, "0.1.1", releases).unwrap();
+            assert_eq!(found.latest, None, "{component:?}");
+            assert!(!found.update_available, "{component:?}");
+        }
+    }
+
+    // Scenario: 今の更新の確認は、ラベルを付けた公開リリースを更新に数えない
+    #[test]
+    fn st62_labeled_public_releases_are_not_updates() {
+        st62_assert_no_update(&[
+            st62_release("v0.2.5", "0.2.5"),
+            st62_release("v0.2.6", "0.2.6"),
+        ]);
+    }
+
+    // Scenario: 下書きの名前の配布物は、今の更新の確認の候補にならない
+    #[test]
+    fn st62_build_named_assets_are_not_candidates() {
+        let mut assets = st62_build_assets("0.2.1");
+        assets.push("ashiato-collector-dev-0.2.1-build.apk".to_owned());
+        let refs: Vec<&str> = assets.iter().map(String::as_str).collect();
+        st62_assert_no_update(&[release("v0.2.1", &refs)]);
+    }
 }
