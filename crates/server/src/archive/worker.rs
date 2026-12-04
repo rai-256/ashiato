@@ -1115,7 +1115,12 @@ pub async fn retire_legacy_sources(
     Ok(())
 }
 
+/// 検索・視聴の履歴に入れるマイアクティビティの製品名（ST38 / D3）。
+/// 当たらない製品は `unclassified`。移行（`satellite_kinds`）の一覧と同じ。
+pub const SEARCH_WATCH_PRODUCTS: [&str; 5] = ["YouTube", "検索", "Search", "Google 検索", "Chrome"];
+
 /// マイアクティビティの製品名は書庫ごとに増えるため、印を通った製品だけ登録簿へ足す。
+/// 種類は製品名で決める。既にある行は変えない（本人が選び直した種類を戻さない）。
 pub async fn ensure_myactivity_source(
     pool: &sqlx::PgPool,
     logical_source: &str,
@@ -1123,12 +1128,16 @@ pub async fn ensure_myactivity_source(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO core.source
-           (logical_source, display_name, expected_gap_sec, external_id_kind, alert_after_days)
-         VALUES ($1, $2, 5184000, 'none', $3) ON CONFLICT (logical_source) DO NOTHING",
+           (logical_source, display_name, expected_gap_sec, external_id_kind, alert_after_days, kind_id)
+         VALUES ($1, $2, 5184000, 'none', $3,
+                 (SELECT id FROM core.data_kind
+                   WHERE name = CASE WHEN $4 THEN 'search-watch' ELSE 'unclassified' END))
+         ON CONFLICT (logical_source) DO NOTHING",
     )
     .bind(logical_source)
     .bind(format!("マイアクティビティ: {product}"))
     .bind(super::ARCHIVE_ALERT_AFTER_DAYS)
+    .bind(SEARCH_WATCH_PRODUCTS.contains(&product))
     .execute(pool)
     .await?;
     Ok(())

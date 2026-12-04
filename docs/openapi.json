@@ -1062,6 +1062,36 @@
         }
       }
     },
+    "/kinds": {
+      "get": {
+        "tags": [
+          "kinds"
+        ],
+        "summary": "種類の登録簿（種類・属する論理ソース・属する欄）。",
+        "operationId": "kinds_get",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KindsOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "500": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/media/missing": {
       "post": {
         "tags": [
@@ -1485,10 +1515,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/SatelliteOut"
-                  }
+                  "$ref": "#/components/schemas/SatellitesOut"
                 }
               }
             }
@@ -1621,6 +1648,153 @@
         }
       }
     },
+    "/satellites/{id}/approvals": {
+      "post": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "承認する。パスワードを入れ直した求めだけ。",
+        "operationId": "approvals_post",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "衛星の番号",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": ""
+          },
+          "429": {
+            "description": ""
+          },
+          "500": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/satellites/{id}/approvals/{kind}/{direction}": {
+      "delete": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "承認を取り消す。パスワードは要らない。同じ種類と向きの生きた宣言は見送りにする（D18）。",
+        "operationId": "approvals_delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "衛星の番号",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "種類の名前",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "path",
+            "description": "`read` か `write`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "500": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/satellites/{id}/credentials": {
       "post": {
         "tags": [
@@ -1675,7 +1849,14 @@
             "description": ""
           },
           "403": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteErrorBody"
+                }
+              }
+            }
           },
           "404": {
             "description": ""
@@ -1689,6 +1870,12 @@
                 }
               }
             }
+          },
+          "415": {
+            "description": ""
+          },
+          "429": {
+            "description": ""
           },
           "500": {
             "description": ""
@@ -1737,6 +1924,82 @@
           },
           "404": {
             "description": ""
+          },
+          "500": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/satellites/{id}/declarations/{kind}/{direction}/dismiss": {
+      "post": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "見送る。承認しないまま承認待ちから外す。宣言から外されてもう一度宣言されるまで戻らない。",
+        "operationId": "dismiss_post",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "衛星の番号",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "種類の名前",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "path",
+            "description": "`read` か `write`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalErrorBody"
+                }
+              }
+            }
           },
           "500": {
             "description": ""
@@ -1850,6 +2113,83 @@
           },
           "403": {
             "description": "API の合言葉では通らない"
+          }
+        }
+      }
+    },
+    "/sources/{logical_source}/kind": {
+      "put": {
+        "tags": [
+          "kinds"
+        ],
+        "summary": "論理ソースの種類を選び直す。`c03-myactivity-` で始まる論理ソースだけ。\n`unclassified` へはパスワードなし、ほかへは画面のパスワードを入れ直す（照合は `web_session` の今の道）。",
+        "operationId": "source_kind_put",
+        "parameters": [
+          {
+            "name": "logical_source",
+            "in": "path",
+            "description": "論理ソース",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReassignRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReassignErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReassignErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReassignErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": ""
+          },
+          "429": {
+            "description": ""
+          },
+          "500": {
+            "description": ""
           }
         }
       }
@@ -2418,6 +2758,54 @@
             "items": {
               "$ref": "#/components/schemas/AppSeconds"
             }
+          }
+        }
+      },
+      "ApprovalError": {
+        "type": "string",
+        "description": "断りの本文の種別。",
+        "enum": [
+          "wrong_password",
+          "not_declared",
+          "unclassified",
+          "removed",
+          "unknown_kind",
+          "invalid_body",
+          "builtin_satellite"
+        ]
+      },
+      "ApprovalErrorBody": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ApprovalError"
+          }
+        }
+      },
+      "ApprovalRequest": {
+        "type": "object",
+        "description": "承認の求めの本文。`password` は今の画面のパスワード（無いか違えば 403）。",
+        "required": [
+          "kind",
+          "direction"
+        ],
+        "properties": {
+          "direction": {
+            "type": "string",
+            "description": "`read` か `write`。"
+          },
+          "kind": {
+            "type": "string",
+            "description": "種類の名前。"
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -4387,9 +4775,16 @@
       },
       "IssueRequest": {
         "type": "object",
+        "description": "発行の求めの本文。`password` は今の画面のパスワード（無いか違えば 403。D13）。",
         "properties": {
           "label": {
             "type": "string"
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -4453,6 +4848,59 @@
           }
         }
       },
+      "KindField": {
+        "type": "object",
+        "description": "種類に属する欄 1 つ（欄の表の行）。`source` は論理ソースの名前の形（`*` で終わる前置きもある。D20）。",
+        "required": [
+          "source",
+          "part",
+          "path"
+        ],
+        "properties": {
+          "part": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        }
+      },
+      "KindOut": {
+        "type": "object",
+        "required": [
+          "name",
+          "display_name",
+          "field_only",
+          "sources",
+          "fields"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "field_only": {
+            "type": "boolean"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KindField"
+            }
+          },
+          "name": {
+            "type": "string"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KindSource"
+            }
+          }
+        }
+      },
       "KindRequest": {
         "type": "object",
         "description": "種類を足す・名前を変える要求の本文。",
@@ -4470,6 +4918,56 @@
             ],
             "format": "uuid",
             "description": "省けば nil UUID（ほかの読み出しと同じ。ST29 まで利用者は名乗り）"
+          }
+        }
+      },
+      "KindSource": {
+        "type": "object",
+        "description": "種類に属する論理ソース 1 本。`reassignable` はマイアクティビティの製品だけが真（D2）。",
+        "required": [
+          "logical_source",
+          "display_name",
+          "reassignable"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "logical_source": {
+            "type": "string"
+          },
+          "reassignable": {
+            "type": "boolean"
+          }
+        }
+      },
+      "KindStatus": {
+        "type": "object",
+        "description": "衛星の一覧に載せる、種類ごと・向きごとの状態。",
+        "required": [
+          "kind",
+          "direction",
+          "state"
+        ],
+        "properties": {
+          "direction": {
+            "type": "string",
+            "description": "`read`（読む）か `write`（書く）。"
+          },
+          "kind": {
+            "type": "string",
+            "description": "種類の名前（`GET /kinds` の名前）。"
+          },
+          "origin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "書く向きの分類（`collected` / `authored` / `derived`）。読む向きには無い。"
+          },
+          "state": {
+            "type": "string",
+            "description": "`approved`（承認済み）・`pending`（承認待ち）・`dismissed`（見送り）・\n`not_approved`（承認していない。最初の 2 つの AI だけ。D8）。"
           }
         }
       },
@@ -4522,6 +5020,20 @@
               "$ref": "#/components/schemas/ClaimOut"
             },
             "description": "「いつから」が今日より後（予定）。古い順"
+          }
+        }
+      },
+      "KindsOut": {
+        "type": "object",
+        "required": [
+          "kinds"
+        ],
+        "properties": {
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KindOut"
+            }
           }
         }
       },
@@ -5550,6 +6062,45 @@
           "archive"
         ]
       },
+      "ReassignError": {
+        "type": "string",
+        "description": "400 / 403 / 409 の本文の種別。",
+        "enum": [
+          "invalid_body",
+          "wrong_password",
+          "unknown_kind",
+          "not_reassignable"
+        ]
+      },
+      "ReassignErrorBody": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ReassignError"
+          }
+        }
+      },
+      "ReassignRequest": {
+        "type": "object",
+        "description": "選び直す求めの本文。`password` は `unclassified` 以外へ選び直すときだけ要る。",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "RebuildRequest": {
         "type": "object",
         "description": "`POST /stays/rebuild` の本文。**すべて省ける**（省いた基準はいまの値のまま）。",
@@ -5790,16 +6341,18 @@
       },
       "SatelliteError": {
         "type": "string",
-        "description": "400 / 409 の本文の種別（D11）。画面が日本語の理由に引く。",
+        "description": "400 / 403 / 409 の本文の種別（D11・D13）。画面が日本語の理由に引く。",
         "enum": [
           "malformed",
           "reserved",
           "body_prefix",
           "name_invalid",
+          "wrong_password",
           "identifier_taken",
           "name_taken",
           "builtin",
-          "removed"
+          "removed",
+          "invalid_body"
         ]
       },
       "SatelliteErrorBody": {
@@ -5822,7 +6375,9 @@
           "name",
           "builtin",
           "registered_at",
-          "credentials"
+          "credentials",
+          "kinds",
+          "declared"
         ],
         "properties": {
           "builtin": {
@@ -5834,12 +6389,23 @@
               "$ref": "#/components/schemas/CredentialOut"
             }
           },
+          "declared": {
+            "type": "boolean",
+            "description": "宣言の行を 1 つでも持ったか。"
+          },
           "id": {
             "type": "string",
             "format": "uuid"
           },
           "identifier": {
             "type": "string"
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KindStatus"
+            },
+            "description": "種類ごと・向きごとの状態（D14）。最初の 2 つの AI は `unclassified` を除く 16 種類の読むを並べる（D8）。"
           },
           "name": {
             "type": "string"
@@ -5854,6 +6420,26 @@
               "null"
             ],
             "format": "date-time"
+          }
+        }
+      },
+      "SatellitesOut": {
+        "type": "object",
+        "description": "衛星の一覧。`pending_total` は外していない全衛星の承認待ちの件数。",
+        "required": [
+          "pending_total",
+          "satellites"
+        ],
+        "properties": {
+          "pending_total": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "satellites": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SatelliteOut"
+            }
           }
         }
       },
