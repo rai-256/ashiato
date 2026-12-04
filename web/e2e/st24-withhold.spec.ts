@@ -306,6 +306,7 @@ async function ingestAll(request: APIRequestContext, items: Record<string, unkno
 
 interface Rec {
   id: string;
+  kind?: string;
   title?: string;
   withheld?: boolean;
   withheld_by?: string | null;
@@ -797,4 +798,110 @@ test("その日の気分に印を付けた後、別の求めで外されてか�
   await expect(head.getByTestId("day-feeling-text")).not.toHaveText(/読み込み/);
   await expect(head.getByTestId("day-feeling-withhold-button")).toHaveText("衛星に出さない");
   await expect(head.getByTestId("day-feeling-withheld")).toHaveCount(0);
+});
+
+// ================================================================ Task 11: 離席・停止・除外・取れていない区間の行（Q5。D34・D36（仮））
+
+/** 内容を持たない 4 つの行（行の文字の目印と、行を作る記録の種類）。 */
+const BLANK_ROWS = [
+  { name: "PC の離席", text: "離席", kind: "away" },
+  { name: "PC の停止", text: "PC 停止", kind: "stopped" },
+  { name: "PC の除外の件数", text: "除外", kind: "excluded" },
+  { name: "携帯の取れていない区間", text: "取れていない", kind: "unavailable" },
+] as const;
+
+/** 10:00 から 61 分の滞在の中に、離席（10:10〜10:20）・停止・除外の件数・携帯の取れていない区間がある日を作る。 */
+async function makeBlankDay(request: APIRequestContext): Promise<string> {
+  const date = await makeStayDay(request, 61);
+  const pc = `e2e-st24-pc-${TAG}`;
+  const span = (kind: string, from: number, to: number, extra: Record<string, unknown> = {}): Record<string, unknown> =>
+    rawItem("c02-window", pc, "collected", date, from, { kind, at: at(date, TEN + from), range_end: at(date, TEN + to), ...extra });
+  await ingestAll(request, [
+    // 離席は「離席した」と「戻った」の対で届く（記録の時刻はどちらも離席の始まり）
+    rawItem("c02-window", pc, "collected", date, 10, { kind: "idle", transition: "enter", at: at(date, TEN + 10) }),
+    span("idle", 10, 20, { transition: "leave" }),
+    span("powered-off", 22, 25),
+    span("excluded", 30, 35, { excluded_count: 3 }),
+    rawItem("c01-app-usage", `e2e-st24-ph-${TAG}`, "collected", date, 40, { kind: "gap", begin: at(date, TEN + 40), end: at(date, TEN + 45), reason: "retention" }),
+  ]);
+  return date;
+}
+
+const blankRow = (row: Locator, text: string): Locator => row.getByTestId("records").locator("> li", { hasText: text });
+
+async function openBlankDay(page: Page, request: APIRequestContext): Promise<{ date: string; row: Locator }> {
+  const date = await makeBlankDay(request);
+  const row = await openStay(page, date);
+  for (const b of BLANK_ROWS) await expect(blankRow(row, b.text), `${b.name} の行`).toHaveCount(1);
+  return { date, row };
+}
+
+async function markedKinds(request: APIRequestContext, date: string): Promise<string[]> {
+  return (await recordsOf(request, date)).filter((r) => r.withheld === true && BLANK_ROWS.some((b) => b.kind === r.kind)).map((r) => r.kind as string).sort();
+}
+
+// Scenario: 離席・停止・除外・取れていない区間の行にも印を付けられる
+test("離席・停止・除外の件数・取れていない区間の行の「出さない」を押すと、確認なしに印が付く", async ({ page, request }) => {
+  const { date, row } = await openBlankDay(page, request);
+  for (const b of BLANK_ROWS) {
+    const item = blankRow(row, b.text);
+    await expectTarget24(markButton(item), `${b.name} の「出さない」`);
+    await markButton(item).click();
+    await expect(item.getByTestId("record-withhold-confirm"), `${b.name}: 確認は出ない`).toHaveCount(0);
+    await expect(item.getByTestId("record-withheld"), `${b.name}: 行の右の文字`).toHaveText("出さない");
+    await expect(markButton(item), `${b.name}: ボタンの文字`).toHaveText("出さないを外す");
+  }
+  expect(await markedKinds(request, date), "サーバで印が付いた行").toEqual(["away", "excluded", "stopped", "unavailable"]);
+});
+
+// Scenario: 離席の行の印を外すときは 1 件と同じに確かめる
+test("印を付けた離席の行の「出さないを外す」を押すと、印は外れずに確認が出る", async ({ page, request }) => {
+  const { date, row } = await openBlankDay(page, request);
+  const item = blankRow(row, "離席");
+  await markButton(item).click();
+  await expect(markButton(item)).toHaveText("出さないを外す");
+  await markButton(item).click();
+
+  const confirm = item.getByTestId("record-withhold-confirm");
+  await expect(confirm).toContainText("この 1 件の印を外しますか。");
+  await expect(confirm.getByRole("button", { name: "外す" })).toBeVisible();
+  await expect(confirm.getByRole("button", { name: "やめる" })).toBeVisible();
+  await expect(item.getByTestId("record-withheld")).toHaveText("出さない");
+  expect(await markedKinds(request, date), "まだ印は付いたまま").toEqual(["away"]);
+});
+
+// Scenario: 離席・停止・除外・取れていない区間の行も、確認で外すを選ぶと印が外れる
+test("4 つの行のそれぞれで、確認で「外す」を選ぶと印が外れる", async ({ page, request }) => {
+  const { date, row } = await openBlankDay(page, request);
+  for (const b of BLANK_ROWS) await markButton(blankRow(row, b.text)).click();
+  expect((await markedKinds(request, date)).length, "4 行に付いた").toBe(4);
+
+  for (const b of BLANK_ROWS) {
+    const item = blankRow(row, b.text);
+    await markButton(item).click();
+    await expect(item.getByTestId("record-withhold-confirm"), `${b.name}: 確認の文`).toContainText("この 1 件の印を外しますか。");
+    await item.getByTestId("record-withhold-confirm").getByRole("button", { name: "外す" }).click();
+    await expect(item.getByTestId("record-withheld"), `${b.name}: 「出さない」の文字が消える`).toHaveCount(0);
+    await expect(markButton(item), `${b.name}: ボタンの文字`).toHaveText("出さない");
+  }
+  expect(await markedKinds(request, date), "サーバで印が外れた").toEqual([]);
+});
+
+// Scenario: 滞在に印を付けた時間の中の離席の行は、印の無いまま 1 件で付けられる
+test("滞在に印を付けた時間の中の離席の行には印が無く、「出さない」を押すと確認なしに印が付く", async ({ page, request }) => {
+  const date = await makeBlankDay(request);
+  await callMark(request, "withhold", await stayIdOf(request, date));
+  const row = await openStay(page, date);
+  const item = blankRow(row, "離席");
+
+  await expect(item.getByTestId("record-withheld"), "印は無い").toHaveCount(0);
+  await expect(markButton(item), "「出さない」のボタンが出る").toHaveText("出さない");
+  await expect(item.getByTestId("record-by-span"), "「出さない（滞在の印）」は出ない").toHaveCount(0);
+  await expect(item, "文字「出さない（滞在の印）」は無い").not.toContainText(SPAN_TEXT);
+  expect(await markedKinds(request, date), "押す前は印なし").toEqual([]);
+
+  await markButton(item).click();
+  await expect(item.getByTestId("record-withhold-confirm"), "確認なし").toHaveCount(0);
+  await expect(item.getByTestId("record-withheld")).toHaveText("出さない");
+  expect(await markedKinds(request, date), "押すと印が付く").toEqual(["away"]);
 });
