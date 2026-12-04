@@ -845,3 +845,62 @@ Q1〜Q5 の文言とボタンの固定は 1 回目・2 回目の手 4 で見た�
 - 提案: 書き換えた後の行を DB から読み直して渡す。または `recheck_updated` の説明に「要求の値が保存した値と判定上同じであること」を前提として書く
 - 処置: fixed D20 —— 取り込み口（`lib.rs`）で、`recheck_updated` に渡す行の時刻・本文・payload・終わりを、書き換えた後の `core.event` の行から読み直して入れるようにした（識別子は前から DB の行）。`recheck_updated` の説明と D20（仮）に書いた。R43 の 3 本の試験（取り込み API を通す 2 本と時刻の移動）は緑
 - 判定: ADDRESSED（re-review 6 @b7e41df906747d9ab5519c2bed64f59a378a6d0c）
+
+## final review 4 回目（cea2252..786c4e2）
+
+この回で読んだもの:
+- 前の席の指摘 R1〜R50 と、その処置と判定
+- 前回からの差分 `5cb508050` の全部と、docs の commit（deep.md 第 5 回 Q7・design D20 / D40・Risks・browsing-views の導出元・handoff ST24 / ST38）
+- `lib.rs` の `ingest_request` の 1700〜2200 行と、`withhold.rs` の 60〜1200 行のほぼ全部
+- `stay_store.rs` の錠の部分、移行 202612030900 の up と down、grants
+- task-12 の帳簿。F1・F2 は R48・R49 で直っていた。F3 は範囲外。⚠️ と parked の行は無い
+
+reviewer が HEAD でサーバの試験の全体を走らせた。lib は 2176 passed・3 ignored、server_startup は 53 passed で、rc=0 だった。R29 の「全体の緑の証跡が無い」は、これで HEAD について埋まった。
+
+申し送りは 2 つとも前の回で扱った。「st17-daily-feeling R18 — 主観の既定の感度はコードの分岐で持っている」は 1 回目の final で対応済みと判断した。「st38-satellite-kind-approvals review/deep.md R4 — 「出さない」の印を外す確認を、承認と同じ形に揃える」は R47 で扱い、本人の答え（第 5 回 Q7）で閉じた。
+
+## R51. R46 の直しで、外部識別子の更新と新しい行の取り込みの間に新しい deadlock ができた。同じ利用者・同じソース・同じ日の取り込みが並ぶと、片方が 500 になる
+- 成果物: crates/server/src/lib.rs:2033 / crates/server/src/lib.rs:2075 / crates/server/src/withhold_tests.rs / openspec/changes/st24-withhold-from-satellites/design.md
+- 根拠:
+  - 更新の経路（`Settle::InTx`）は次の順に錠を取る。
+    1. lib.rs:2033 で印の錠（`withhold::lock_user`）
+    2. `apply_external_update` で行の UPDATE
+    3. lib.rs:2075 で `core.coverage` の upsert。`ON CONFLICT DO UPDATE` は、加える数が 0 でもその日の coverage の行をロックする
+  - 新しい行の取り込み（`Settle::InTx` の滞在以外の全部）は次の順に取る。
+    1. INSERT
+    2. lib.rs:2075 で coverage の行ロック
+    3. `inherit_fold_mark` の中で印の錠。位置の記録なら `mark_ingested` の中で取る
+  - 2 つの経路で順が逆なので、互いの錠を待つ。直す前（R46 の前）は、更新も印の錠を最後（`recheck_updated` の中）に取っていたので、順がそろっていた。
+  - 普通の運用で起きる。`c02-browser-history` は `external_id_kind='record'` で、end_time が変わっただけで `is_update` が真になる。2 台の PC が同じ日の閲覧履歴を同時に送れば、「片方は訪問の更新、もう片方は新しい訪問」という組ができる。片方が 500 になり、まとめ送りの全体を送り直すことになる（D20）。外へは漏れない。R10・R16・R46 と同じ種類の不具合。
+  - reviewer が、壊していない HEAD を `/tmp` の worktree に取って再現した。
+    - 更新は本物の取り込みで送った。新しい行の側は、coverage の同じ upsert を打ってから `lock_user` を呼んで模した。
+    - HEAD では、更新の取り込みが 500（`Refusal(Response { status: 500 …`）になった。
+    - lib.rs:2033 の錠を外すと、同じ試験は ok になった。
+    - SQLSTATE（40P01）は取っていない。
+  - re-review 6 は、5cb508050 を「New Breakage: None」と判定している。この再現と食い違う。
+  - D20（仮）と `recheck_updated` の説明は「印の錠 → 行ロック」と書いている。実際は、新しい行のどの経路でも、coverage の行ロックを印の錠より先に取っている。
+- kind: technical
+- 提案:
+  - coverage の upsert と `touch_started_on` を、更新のブロックより前に移す（`folded` を求めた直後、`let mut outcome` の前）。件数は `row.is_some()` だけで決まるので、前に移しても値は変わらない。こうすると、更新は「coverage → 印の錠 → 行」、新しい行は「coverage → 印の錠」の順になり、2 つの経路の順がそろう。reviewer が `/tmp` で試した。`-- review4_ st24_ ingest` の 255 本は通ったが、全体は走らせていない。
+  - 本番のコードで `core.coverage` に書くのは lib.rs:2075 の 1 か所だけ。
+  - 次の直し方は採らない。lib.rs:2033 の錠を外すと R46 が戻る。どの取り込みでも最初に印の錠を取ると、R20・R28 で省いた費用が戻る。
+  - 錠の順「coverage → 滞在の錠 → 印の錠 → 行ロック」を、D20 と lib.rs の注記の 1 か所に正本として書く。
+  - 回帰試験を `withhold_tests.rs` の `mod resettle` の R46 の試験の隣に置く。形は次のとおり。
+    1. 最初の行を取り込む。
+    2. 別のトランザクションで、同じ日の coverage の upsert を打つ。
+    3. 同じ外部識別子の更新を spawn する。
+    4. その別のトランザクションで `lock_user` を取る。
+    5. 両方とも成功することを見る。
+  - 待ちは sleep で済ませず、`pg_locks` で確かめる（R52）。
+
+## R52. R46 の錠の順の試験は、遅い環境では何も確かめずに通りうる
+- 成果物: crates/server/src/withhold_tests.rs:3796
+- 根拠: `st24_settle_update_takes_the_withhold_lock_before_the_row_lock` は、500ms の sleep で「更新が印の錠を待っている状態」になるのを待つ。その間に更新が錠まで進んでいないと、`!is_finished()` の確かめも `FOR UPDATE NOWAIT` の確かめも素通りになり、試験は通ってしまう。誤って落ちることはない。ただし、壊れていても緑になりうる。R51 の回帰試験を同じ形で書くと、同じ穴を持つ。
+- kind: technical
+- 提案: `pg_locks` で、更新の接続が advisory lock を待っている（`granted = false`）ことを確かめるまで待つ。上限の時間を置き、超えたら落とす。それから NOWAIT を打つ。R51 の試験も同じ形にする。
+
+## R53. `withhold.rs:1125` の「D38・Q6の書庫の置き場」で、空白が抜けている
+- 成果物: crates/server/src/withhold.rs:1125
+- 根拠: R48 の置き換えで「D38（仮）の」が「D38・Q6の」になり、続く語との間の区切りが無くなった。re-review 6 も同じことを書いている。
+- kind: technical
+- 提案: 「D38・Q6 の書庫の置き場」にする。
