@@ -80,7 +80,7 @@
 
 ## Task 6: ラベルを動かす `label.sh apply`（D1・D6・D7・D13・D17・D18）
 
-- [ ] 6.1 `tools/release/label.sh apply <official|beta> <番号>` を作る（D17 の書く順）。`check-guards.sh rules`・`environments`・`approvals` → `plan` をもう一度 → 取り寄せ → 初めてのラベルなら `sign-apk.sh` で署名（D7）し `check-artifacts.sh apk-same` で確かめる。既にラベルのある番号なら配布物に触れない →
+- [x] 6.1 `tools/release/label.sh apply <official|beta> <番号>` を作る（D17 の書く順）。`check-guards.sh rules`・`environments`・`approvals` → `plan` をもう一度 → 取り寄せ → 初めてのラベルなら `sign-apk.sh` で署名（D7）し `check-artifacts.sh apk-same` で確かめる。既にラベルのある番号なら配布物に触れない →
   `check-artifacts.sh --channel <release|beta> --expect-version <番号> --asset-version <番号>-build --expect-commit <commit>` → 公開リリース `v<番号>` を（無ければ）先行公開の下書きとして作り `<番号>-build` の名前の 4 つを置く（上書きしない。署名していない APK は置かない）→ 記録のタグ（無ければ注釈つきで打つ。別の commit なら止まる）→ 公開 → ラベルの行（先に足し、前の公開リリースから外す。正式版がベータ版を追い越せばベータ版も。D11）→ `official` なら通常のリリース → `verify-labels`。走らせ直すと揃っていない所から続ける。要求の宛先は `--repo`（既定は `GITHUB_REPOSITORY`）だけ。
   `--self-test` に印: `承認の後に、下書きの配布物を同じファイルのまま公開リリースへ置く`・`ラベルの操作は、組み立ての命令を呼ばない`（偽の `build.sh`・`cargo`・`gradlew` を `PATH` に置き、呼ばれたら落ちる）・`初めてのラベルで、署名していない APK に正式な鍵の署名を足す`・`2 つ目のラベルでは署名し直さず、配布物を置き直さない`・`公開リリースに debug の鍵の APK と署名していない APK を置かない`・`ラベルを付けても、番号の下書きとタグは消さない`・
   `書く途中で落ちた後に走らせ直すと、足りない所だけを足す`・`ラベルの操作のスクリプトは、渡したリポジトリにだけ要求を出す`・`初めてのラベルで、ラベルと日時を持つ注釈つきの記録のタグを打つ`・`2 つ目のラベルでは、記録のタグを打ち直さない`・`記録のタグが別の commit を指していれば、何も書かずに止まる`・`ラベルを別の番号へ動かした後も、前の番号の記録のタグは残り、検査が数える`（`check-released-migrations.sh` を呼ぶ）・
