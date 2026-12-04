@@ -194,3 +194,5 @@ Q2（自分の別の場所の機器）:
 
 - FR-70（Q14）: 時計が狂った（PC を止めた回を含む）回の守りは、その回の前後で 12 か月の境目をまたぐ写しだけに当て、次の回で重ねて延ばさない。守りで残した写しが 12 か月より長く残ることは受け入れる
 - Q12・Q13 は要件を変えない（送り先の取り違えの扱いと、拠点内の組を暗号化するときの置き場で、spec と design に写す）
+- 整合の確認 `docs/audit/2026-12-05-st31-fr70-consistency.md`（C 4 件・K 0 件）: C1 ST31 の完了の判定に時計の守りの例外を足し `judged` を 2026-12-05 にした（stories）／C2 拠点内の側の ★ は ST30 の merge の後（`docs/handoff/ST30.md`）／C3・C4 FR-70 の ★ 2026-12-05 の文を直した（時計が狂った回の値の正本は ST30 の design・2026-11-30 の補足との関係）
+- spec --answers Q12,Q13,Q14 で直すところ（監査の印）: design D9・D20・spec data-durability の「52 回待つ」の箇所と Scenario、provisional-review D10 の条件 3・D21・`docs/handoff/ST31.md:19` の前提
