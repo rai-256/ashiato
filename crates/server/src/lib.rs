@@ -2026,6 +2026,14 @@ async fn ingest_request(
         if blocked_by_deleted.is_some() {
             outcome = Update::SkippedDeletedContent;
         } else if external_id.is_some() && is_update(stored, &req, &hash) {
+            // 印の錠を、既存の行を書き換える（行ロックを持つ）**前に**取る（code.md R46）。錠の順は印の付け外しと同じ
+            // （印の錠 → 行ロック）。後の `recheck_updated` で初めて取ると、同じ行（とその畳む仲間・離席の対）の付け外しと
+            // 互いの錠を待って deadlock する。書庫の格納（`Settle::Later`）は見直しをしないので取らない（R20・R28）
+            if settle == Settle::InTx {
+                withhold::lock_user(&mut tx, req.user_id)
+                    .await
+                    .map_err(|e| internal_at("ingest.update_lock", e))?;
+            }
             outcome = apply_external_update(
                 &mut tx,
                 stored,
@@ -2129,7 +2137,7 @@ async fn ingest_request(
     }
 
     // 畳んで 1 件に見える同じ記録（同じ内容ハッシュ・2 台の PC の同じ訪問）に 1 件の印があれば、後から届いた行も
-    // 保存と同じまとまりで印を持つ（ST24 / design D38（仮））。応答は変えない。
+    // 保存と同じまとまりで印を持つ（ST24 / design D38・Q6）。応答は変えない。
     // 書庫の格納（`Settle::Later`）では 1 件ごとに印の錠を取らない —— 格納の直後に書庫の見回り
     // （`mark_archive_arrivals`）がまとめて継ぐ（code.md R20・R28）
     if row.is_some() && settle == Settle::InTx {
@@ -2141,9 +2149,26 @@ async fn ingest_request(
     // 外部識別子の一致で既存の行を書き換えた（`Update::Applied`）ときも、書き換えた後の行で印を見直す（ST24 / code.md R43。
     // design D20（仮））。時刻が時間帯へ移った・内容ハッシュが変わって印のある仲間に入ったのに印なしで残ると、衛星へ出る。
     // 印を足すだけなので、上の後着の片付け（本文を消す。final review R13 で範囲外）とは別に扱う。書庫の格納は見回りが拾う。
+    // 判定に使う値（時刻・本文・正規化した payload）は、届いた要求でなく**書き換えた後の DB の行**から読む（code.md R50）。
     if let (Update::Applied, Some(stored), Settle::InTx) = (&outcome, &folded, settle) {
+        let (event_time, raw, payload, end_time): (
+            chrono::DateTime<chrono::Utc>,
+            String,
+            serde_json::Value,
+            Option<chrono::DateTime<chrono::Utc>>,
+        ) = sqlx::query_as(
+            "SELECT event_time, raw, payload, end_time FROM core.event WHERE id = $1",
+        )
+        .bind(stored.id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| internal_at("ingest.update_reread", e))?;
         let updated = IngestRequest {
             id: stored.id,
+            event_time,
+            raw,
+            payload,
+            end_time,
             ..req.clone()
         };
         withhold::recheck_updated(&mut tx, &updated)

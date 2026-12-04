@@ -779,6 +779,7 @@ Q1〜Q5 の文言とボタンの固定は 1 回目・2 回目の手 4 で見た�
   - コードを読んで確かめた。実行はしていない
 - kind: technical
 - 提案: 取り込みが外部識別子の更新に当たり、`settle == Settle::InTx` のときは、`apply_external_update` の前に `withhold::lock_user(&mut tx, req.user_id)` を取る。`recheck_updated` の中の錠は取り直すだけになる。更新のときだけ取るので、新しく入る行の取り込みには費用が戻らない（R20・R28）。試験は既存の `holder` を使う型にする。印の錠と R の `FOR UPDATE` を持たせたまま更新を送り、両方が成功することを見る
+- 処置: fixed D20 —— 再現した（新しい試験 `st24_settle_update_takes_the_withhold_lock_before_the_row_lock`: 印の錠を持たせたまま外部識別子の更新を送ると、直す前は更新が既存の行を書き換えて行ロックを持ったまま錠を待ち、付け外しの側の `FOR UPDATE NOWAIT` が落ちた（ロックを外して確かめた）。取り込み口（`lib.rs`）で、更新に当たり `Settle::InTx` のときは `apply_external_update` の前に `withhold::lock_user` を取るようにした。`recheck_updated` の中の錠は取り直しで素通りする。新しく入る行と書庫の格納には錠を足していない（R20・R28）。D20（仮）と `recheck_updated` の説明に錠の順を書いた。試験は直した後に緑
 
 ## R47. 申し送り「st38-satellite-kind-approvals review/deep.md R4 — 「出さない」の印を外す確認を、承認と同じ形に揃える」に応えていない。印を外すときの確認は「印を外しますか」＋外す / やめる だけで、合言葉を入れ直さない
 - 成果物: web/src/MarkControl.tsx / web/src/RecordMarks.tsx / crates/server/src/withhold.rs:1188
@@ -787,23 +788,27 @@ Q1〜Q5 の文言とボタンの固定は 1 回目・2 回目の手 4 で見た�
   - ST24 の外す口（withhold.rs:1188 付近）は、画面のログインだけを通す（D6）。画面の確認は、deep.md Q3 で本人が選んだ短い確認（「印を外しますか」＋外す / やめる）。
   - この申し送りは ST24 の深掘りの答え（2026-12-03 record）と同じ頃に届いた。本人の Q3 の答えは、申し送りの求めを知らずに出されたものかもしれない。
 - kind: premise
-- loss: 合言葉の入れ直しにすると、本人が Q3 で選んだ「短く確かめるだけ」の手軽さを失う。今の形のままでは、PERM-9 の 2 つの操作の確認の強さがそろわず、ログインしたままの端末からは印を外して記録を衛星へ出せる
+- loss: exported —— 合言葉の入れ直しにすると、本人が Q3 で選んだ「短く確かめるだけ」の手軽さを失う。今の形のままでは、PERM-9 の 2 つの操作の確認の強さがそろわず、ログインしたままの端末からは印を外して記録を衛星へ出せる
 - 提案: 本人に返して決める。(a) 外す確認を ST38 の承認と同じ合言葉の入れ直しにする。web_session.rs の今の合言葉の照合を使う（ST38 D13 と同じ）。(b) Q3 の短い確認のまま残す。その場合は、確認の強さがそろわないことを design に書き、ST38 への申し送りで返す
+- 処置: escalated —— 外す確認を合言葉の入れ直しにそろえると、本人が Q3 で選んだ「短く確かめるだけ」の形（仮でない決定）が変わり、そろえないとログインしたままの端末から記録が衛星へ出る（exported）。どちらも失う側があるので AI は仮で決めない。`deep.md` 第 5 回 Q7（`(未回答)`）・`deep-questions-r5.json`・`docs/briefs/ST24-deep-r5.html` で本人に返した。loss を使える値（`exported —— …`）の形に直した（中身は同じ）
 
 ## R48. Task 12 の F1 が残っている。D38 は本人が第 4 回 Q6 で決めた仮でない決定なのに、コードの説明が `D38（仮）` のまま
 - 成果物: crates/server/src/withhold.rs:1039 / crates/server/src/withhold.rs:1124 / crates/server/src/withhold_tests.rs:2621 / crates/server/src/withhold_tests.rs:2686 / crates/server/src/withhold_tests.rs:2813 / crates/server/src/lib.rs:2132 / crates/server/src/stay_store.rs:1057 / crates/server/src/stay_store.rs:1083 / crates/server/src/stay_store.rs:1122
 - 根拠: design.md の D38（223〜225 行付近）は、Q6 の答えとして決めたもの。`.superpowers/sdd/st24-task-12/task-12-findings.md` の F1 が同じことを指摘しているが、まだ直っていない。後から読む人が、本人に返す仮の決定と取り違える
 - kind: technical
 - 提案: 9 か所の `D38（仮）` を `D38・Q6` に直す
+- 処置: fixed D38 —— 9 か所の `D38（仮）` を `D38・Q6` に直した（`withhold.rs`・`withhold_tests.rs`・`lib.rs`・`stay_store.rs`）。`withhold_tests.rs` の 1 か所は元が `D38（仮）・Q6` だったので重ならないよう `D38・Q6` にした。`grep -rn 'D38（仮）' crates/` は 0 件
 
 ## R49. Task 12 の F2 が残っている。後から届いた行が同じ content_hash で保存されたことを、試験が assert していない
 - 成果物: crates/server/src/withhold_tests.rs:2815
 - 根拠: `st24_settle_same_hash_row_arriving_later_inherits_the_mark_on_both_paths` は、`api_row`・`archive_row` が `first` と同じ `content_hash` で保存されたことを見ていない。ハッシュの作り方が変わって割れると、この試験は「継がない」で落ちる。そのとき、原因が畳み方なのか継承なのかを見分けられない（task-12-findings.md F2）
 - kind: technical
 - 提案: `SELECT content_hash … WHERE id = ANY(...)` で 3 行のハッシュが一致することを 1 行 assert する
+- 処置: fixed D38 —— `st24_settle_same_hash_row_arriving_later_inherits_the_mark_on_both_paths` に、`first`・`api_row`・`archive_row` の `content_hash` を `SELECT DISTINCT content_hash … WHERE id = ANY($1)` で読み、1 つ（最初の行のハッシュ）だけであることの assert を足した。試験は緑
 
 ## R50. `recheck_updated` に渡す「書き換えた後の行」が、DB の行でなく届いた要求の値（`req.clone()`）になっている
 - 成果物: crates/server/src/lib.rs:2145 / crates/server/src/withhold.rs:1091
 - 根拠: 判定に使う値の出どころが DB の行ではない。`is_located_arrival` は `req.raw` を見て、`inherit_idle_pair_mark` は `req.payload` を見る。今は、保存の時に payload を正規化した値と要求の値の差がこれらの判定に効かないので、実害はない。ただ、正規化が増えると、保存した行と判定がずれる（確かさ 1）
 - kind: technical
 - 提案: 書き換えた後の行を DB から読み直して渡す。または `recheck_updated` の説明に「要求の値が保存した値と判定上同じであること」を前提として書く
+- 処置: fixed D20 —— 取り込み口（`lib.rs`）で、`recheck_updated` に渡す行の時刻・本文・payload・終わりを、書き換えた後の `core.event` の行から読み直して入れるようにした（識別子は前から DB の行）。`recheck_updated` の説明と D20（仮）に書いた。R43 の 3 本の試験（取り込み API を通す 2 本と時刻の移動）は緑

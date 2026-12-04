@@ -2618,7 +2618,7 @@ mod settle {
 
     // Scenario: 印のある訪問と同じ訪問が後から届くと印を持つ
     /// 印を付けた訪問と同じ訪問（時刻と URL が同じ）がもう 1 台の PC から後で届くと、保存と同じまとまりで印を継ぐ
-    /// （design D38（仮）・code.md R22）。URL が違う訪問は継がない
+    /// （design D38・Q6・code.md R22）。URL が違う訪問は継がない
     #[tokio::test]
     async fn st24_settle_folded_visit_arriving_later_inherits_the_mark() {
         let pool = testdb::pool().await;
@@ -2683,7 +2683,7 @@ mod settle {
 
     // Scenario: 書庫から入った同じ訪問は格納の後の見回りで印を持つ
     /// 書庫の格納（`Settle::Later`）は 1 件ごとに印の錠を取らず、畳んだ仲間の印も継がない。格納の直後の
-    /// 書庫の見回り（`mark_archive_arrivals`）が、格納の結果の DB の行でまとめて継ぐ（design D38（仮）・code.md R20・R28）。
+    /// 書庫の見回り（`mark_archive_arrivals`）が、格納の結果の DB の行でまとめて継ぐ（design D38・Q6・code.md R20・R28）。
     /// 見回りが落ちて書庫を読み直すと、要求の識別子は作り直され、格納は重複（既存の行）を返す —— それでも継ぐ
     #[tokio::test]
     async fn st24_settle_archive_store_inherits_fold_mark_in_the_sweep_without_per_row_lock() {
@@ -2810,7 +2810,7 @@ mod settle {
     // Scenario: 印のある記録と同じ内容ハッシュの行が後から届くと印を持つ
     /// 閲覧の訪問でない記録（外部識別子で畳む種類のソースの前景の窓）に 1 件で付けた印は、外部識別子が違い内容ハッシュが同じ行が
     /// 取り込み API（保存の直後）と書庫の格納（格納の後の見回り）で後から届いたとき、どちらにも継がれる。
-    /// 閲覧の訪問ではないので「同じ訪問」の畳み方では通らず、内容ハッシュの畳み方だけで通る。後着の 2 行は端末を分ける（D38（仮）・Q6）
+    /// 閲覧の訪問ではないので「同じ訪問」の畳み方では通らず、内容ハッシュの畳み方だけで通る。後着の 2 行は端末を分ける（D38・Q6）
     #[tokio::test]
     async fn st24_settle_same_hash_row_arriving_later_inherits_the_mark_on_both_paths() {
         let pool = testdb::pool().await;
@@ -2909,6 +2909,18 @@ mod settle {
             mark(&pool, archive_row).await.as_deref(),
             Some("user"),
             "書庫の行は見回りの後に印を持つ"
+        );
+        // 後着の 2 行が最初の行と同じ内容ハッシュで保存されたこと（継いだ理由が内容ハッシュの畳み方であることの前提。code.md R49）
+        let hashes: Vec<String> =
+            sqlx::query_scalar("SELECT DISTINCT content_hash FROM core.event WHERE id = ANY($1)")
+                .bind(vec![first, api_row, archive_row])
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            hashes,
+            vec![hash.clone()],
+            "3 行は同じ内容ハッシュで保存される"
         );
         // 台帳の「付ける」の行はそれぞれ 1 つ
         assert_eq!(
@@ -3776,6 +3788,57 @@ mod resettle {
             ledger(&pool, row).await,
             vec![("withhold".into(), "user".into())]
         );
+    }
+
+    // R46: 外部識別子の更新は、既存の行を書き換える（行ロックを持つ）前に印の錠を取る。印の付け外しと同じ順
+    // （印の錠 → 行ロック）なので、同じ行の付け外しと同時に走っても deadlock しない
+    #[tokio::test]
+    async fn st24_settle_update_takes_the_withhold_lock_before_the_row_lock() {
+        let pool = testdb::pool().await;
+        let user = testdb::user();
+        record_source(&pool).await;
+        let app = quiet(&pool).await;
+        let external = Uuid::new_v4().to_string();
+        let first = crate::purge_late_tests::send_one(
+            &app,
+            item(
+                user,
+                &external,
+                &raw_of("錠の順の前"),
+                "2026-10-01T01:00:00Z",
+            ),
+        )
+        .await;
+        assert!(first.accepted, "{:?}", first.error);
+        let row = first.id.unwrap();
+        // 印の付け外しの側: 印の錠を持つ
+        let mut holder = pool.begin().await.unwrap();
+        withhold::lock_user(&mut holder, user).await.unwrap();
+        let update = tokio::spawn({
+            let app = app.clone();
+            let next = item(
+                user,
+                &external,
+                &raw_of("錠の順の後"),
+                "2026-10-01T02:00:00Z",
+            );
+            async move { crate::purge_late_tests::send_one(&app, next).await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        assert!(!update.is_finished(), "更新は印の錠を待つ");
+        // 更新はまだ既存の行を書き換えていない（行ロックを持っていない）。付け外しの側はこの後に行を取れる
+        let free = sqlx::query("SELECT id FROM core.event WHERE id = $1 FOR UPDATE NOWAIT")
+            .bind(row)
+            .fetch_one(&mut *holder)
+            .await;
+        assert!(
+            free.is_ok(),
+            "更新が印の錠より先に既存の行を書き換えた: {free:?}"
+        );
+        holder.commit().await.unwrap();
+        let res = update.await.unwrap();
+        assert!(res.accepted, "{:?}", res.error);
+        assert_eq!(res.id, Some(row), "更新は同じ行に当たる");
     }
 
     // R43: 1 件の印を持つ行が更新で印の無い仲間に入ったら、仲間にも付ける（読み出しは畳んだ行を「出さない」と出す）
