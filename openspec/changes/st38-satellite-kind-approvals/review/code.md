@@ -76,6 +76,7 @@
 - 処置: fixed 9.1
 - 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
 - 判定: ADDRESSED（re-review 3 @2deca8ceb45d50ee3ca5e2df3c31ae064f04ad13）
+- 判定: ADDRESSED（re-review 6 @51efafb8b7c1079edb3387577c3689ceda7970ad）
 
 ## R2. 宣言の行の「外した」「見送った」印を消す UPDATE を断る門を、どの検査も守っていない
 - 成果物: `migrations/202612031200_satellite_kinds.sql`（`core.satellite_declaration_guard`）/ `tools/check-immutable.d/202612031400_st38-satellite-approvals.sh`
@@ -195,6 +196,7 @@
 - 処置: fixed 10.1
 - 判定: ADDRESSED（re-review 1 @b5e7d0f8a8b03173bf9e366b16fff9be1881db36）
 - 判定: ADDRESSED（re-review 3 @2deca8ceb45d50ee3ca5e2df3c31ae064f04ad13）
+- 判定: ADDRESSED（re-review 6 @51efafb8b7c1079edb3387577c3689ceda7970ad）
 
 ## R8. Removing a satellite that has pending declarations leaves the pending band ("衛星の承認待ち N") at the top of the page showing the old count. On the server, `satellites_delete` withdraws the declarations, but `remove` (and `run`) never calls `notifyApprovalsChanged()`. ApprovalBand only refreshes on `hashchange` and `APPROVALS_CHANGED`. Fix: call `notifyApprovalsChanged()` after a successful `removeSatellite`, or simply after every successful `run`.
 - 成果物: web/src/SatellitesPanel.tsx:130
