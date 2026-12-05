@@ -89,6 +89,23 @@
   .login .btn{min-height:44px;border:none;border-radius:7px;background:var(--af);color:var(--onaf);font:inherit;font-weight:600}
   .login .brand{font-size:21.6px;font-weight:600;color:var(--a);text-align:center;margin:0 0 4px}
   .pad-bottom{padding-bottom:70px}
+  /* ---- GO view（状態の一覧と、状態ごとの描き分け） ---- */
+  .golist .st{display:block;width:100%;text-align:left;background:#232730;border:1px solid var(--ui-line);border-radius:8px;padding:8px 10px;margin:0 0 6px;color:inherit;font:inherit;font-size:12.5px;cursor:pointer}
+  .golist .st.on{border-color:var(--ui-accent);background:#22302460}
+  .golist .st small{display:block;color:var(--ui-dim);font-size:11px;margin-top:2px;line-height:1.5}
+  .golist .chosen{font-size:12px;line-height:1.7;color:var(--ui-fg);background:#1f2229;border:1px solid var(--ui-line);border-radius:8px;padding:10px 12px;margin:0 0 12px}
+  .box{border:1px solid var(--ln);border-radius:7px;padding:8px 12px;margin:0 0 6px;background:var(--s1);font-size:13.1px;max-height:160px;overflow:hidden}
+  .howto{font-size:13.1px;color:var(--m);background:var(--s2);border-radius:7px;padding:8px 12px;margin:0 0 10px}
+  .lnk{background:none;border:none;color:var(--a);text-decoration:underline;font:inherit;min-height:24px;padding:0 4px;cursor:pointer}
+  .fail{background:var(--s2);border-radius:7px;padding:8px 12px;margin:0 0 10px;font-size:13.1px}
+  .fail summary{color:var(--a);cursor:pointer;min-height:24px}
+  .add{font-size:13.1px;color:var(--m)}
+  .veil{position:absolute;inset:0;background:#0007;display:flex;align-items:center;justify-content:center;padding:16px}
+  .dlg{background:var(--g);color:var(--t);border-radius:10px;padding:16px;max-width:420px;font-size:14px;box-shadow:0 8px 30px #0006}
+  .dlg .acts{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+  .dlg .discard{min-height:44px;min-width:44px;border:none;border-radius:7px;background:var(--af);color:var(--onaf);font:inherit;font-weight:600;padding:0 14px}
+  .dlg .stay{min-height:32px;border:1px solid var(--ln);border-radius:7px;background:var(--s1);color:var(--t);font:inherit;padding:0 12px;outline:3px solid var(--a);outline-offset:2px}
+  .browser{position:absolute;top:10px;left:50%;transform:translateX(-50%);background:#f2f2f2;color:#222;border-radius:8px;padding:12px 14px;font:13px system-ui;box-shadow:0 6px 24px #0007;width:300px}
 </style>
 </head>
 <body>
@@ -170,14 +187,21 @@ const PRESETS=[
   {n:"行を増やさない",s:{pos:"title",cur:"underline",feel:"navonly",login:"center"}},
 ];
 const PAGES=[["day","1 日"],["coverage","稼働状況"],["feel","気分を書く"],["master","マスタ管理"],["settings","設定"],["login","ログイン"]];
-const state={...DEFAULTS,page:"day",scheme:"light"};
+const state={...DEFAULTS,page:"day",scheme:"light",f:{}};
 
 function cards(key){
   $("c-"+key).innerHTML=OPTS[key].map(o=>`<button class="card${state[key]===o.v?" on":""}" data-k="${key}" data-v="${o.v}"><div class="t">${o.t}</div><div class="d">${o.d}</div></button>`).join("");
 }
 document.addEventListener("click",e=>{
   const b=e.target.closest("[data-k]");if(b){state[b.dataset.k]=b.dataset.v;updateAll();}
-  const p=e.target.closest("[data-page]");if(p){state.page=p.dataset.page;updateAll();}
+  const a=e.target.closest("[data-act]");if(a){
+    if(a.dataset.act==="stay"){state.f.confirm=false;}
+    if(a.dataset.act==="discard"){const to=state.f.pending;state.f={};state.page=to;}
+    if(a.dataset.act==="howto"){state.f.howto=!state.f.howto;}
+    updateAll();return;}
+  const p=e.target.closest("[data-page]");if(p){
+    if(GO&&state.f&&state.f.draft&&!state.f.confirm){state.f.confirm=true;state.f.pending=p.dataset.page;updateAll();return;}
+    state.page=p.dataset.page;if(GO)state.f={today:p.dataset.page==="day"};updateAll();}
   const pr=e.target.closest("[data-preset]");if(pr){Object.assign(state,PRESETS[+pr.dataset.preset].s);updateAll();}
 });
 $("presets").innerHTML=PRESETS.map((p,i)=>`<button data-preset="${i}">${p.n}</button>`).join("");
@@ -186,7 +210,9 @@ $("sch-dark").onclick=()=>{state.scheme="dark";updateAll()};
 
 const NAV=[["day","今日"],["coverage","稼働状況"],["master","マスタ管理"],["settings","設定"]];
 function navHtml(cls){
-  const here=state.page==="feel"?null:state.page;
+  const f=state.f||{};
+  let here=(state.page==="feel"||state.page==="feelinvalid"||state.page==="dayinvalid")?null:state.page;
+  if(GO&&state.page==="day"&&!f.today)here=null;
   return `<nav class="nav ${cls}" aria-label="行き先">`+NAV.map(([k,l])=>{
     if(k===here&&state.cur!=="none")return `<span aria-current="page" class="cur-${state.cur==="underline"?"u":"p"}">${l}</span>`;
     if(k===here)return `<span aria-current="page" class="cur-n">${l}</span>`;
@@ -194,6 +220,12 @@ function navHtml(cls){
   }).join("")+`</nav>`;
 }
 function body(page){
+  const f=state.f||{};
+  if(page==="dayinvalid")return `<p class="note">2026-13-45 は暦に無い日付です。並びの「今日」から今日の画面へ移れます。</p>`;
+  if(page==="feelinvalid")return `<p class="note">2026-13-45 は暦に無い日付です。</p><a href="javascript:void 0" data-page="feel">今日の気分を書く</a>`;
+  if(page==="day"&&GO&&f.opFailed){
+    return `<div class="fail" role="alert">消える件数を数えられませんでした。何も消していません。<details><summary>詳しく</summary>status_500</details></div><div class="row">自宅 <span class="tm">19:42 – 24:00</span> <button class="ctrl">消す</button></div>`;
+  }
   if(page==="day"){
     let r=`<div style="display:flex;gap:8px;flex-wrap:wrap;margin:0 0 10px"><button class="ctrl">前の日</button><span class="ctrl">2026-12-04</span><button class="ctrl">次の日</button></div>`;
     r+=`<p class="note">滞在は、半径 100 m の中に 10 分以上とどまった時間です</p>`;
@@ -201,19 +233,29 @@ function body(page){
     return r+rows.map(([a,b])=>`<div class="row">${a}${b?` <span class="tm">${b}</span>`:""}</div>`).join("");
   }
   if(page==="coverage"){
-    let r=`<h2 style="margin-top:0">収集が動いていた日数</h2><table class="t"><tr><th>ソース</th><th>動いていた日</th><th>対象の日</th><th>必要な日（95 %）</th></tr>`;
+    if(GO&&f.loadFailed)return `<div class="fail" role="alert">達成の読み出しに失敗しました。達成日数が 0 なのではありません。<details><summary>詳しく</summary>status_500</details></div>`;
+    let r="";
+    if(GO&&f.archive){
+      r+=`<div class="box"><b>直近に置いた書庫</b><br>takeout-2026-12-01.zip は読めませんでした（中身が壊れています）<br>形の確認を待っている書庫が 2 冊あります <button class="lnk" data-act="howto" aria-expanded="${!!f.howto}">どうすれば？</button></div>`;
+      if(f.howto)r+=`<div class="howto">新しい種類の書庫は、中身の形を本人が確かめるまで取り込みません。サーバの PC で tools/archive-shape.sh を走らせて形を見て、よければ tools/archive-shape.sh --confirm で印を置きます。</div>`;
+    }
+    r+=`<h2 style="margin-top:0">収集が動いていた日数</h2><table class="t"><tr><th>ソース</th><th>動いていた日</th><th>対象の日</th><th>必要な日（95 %）</th></tr>`;
     [["携帯端末の位置",88,95,91],["携帯端末のアプリ利用",95,95,91],["端末に保存された写真",60,95,91],["PC のウィンドウ",92,95,91],["PC のブラウザ履歴",94,95,91]].forEach(x=>r+=`<tr><td>${x[0]}</td><td>${x[1]}</td><td>${x[2]}</td><td>${x[3]}</td></tr>`);
     r+=`</table>`;
-    ["携帯端末の位置","携帯端末のアプリ利用","端末に保存された写真"].forEach(n=>{r+=`<h2>${n}</h2><div class="grid">`+Array.from({length:28},(_,i)=>`<i class="${(i*7)%5?"on":""}"></i>`).join("")+`</div>`});
+    ["携帯端末の位置","携帯端末のアプリ利用","端末に保存された写真"].forEach(n=>{r+=`<h2>${n}</h2>`+(GO&&f.handover&&n==="端末に保存された写真"?`<div class="add">${f.handover} を引き継ぎ</div>`:"")+`<div class="grid">`+Array.from({length:28},(_,i)=>`<i class="${(i*7)%5?"on":""}"></i>`).join("")+`</div>`});
     return r;
   }
   if(page==="feel"){
-    let r=state.feel==="both"?`<a class="back" href="javascript:void 0" data-page="day">← 12 月 4 日の一覧へ戻る</a>`:"";
+    let r=state.feel==="both"?`<a class="back" href="javascript:void 0" data-page="day">← ${GO&&f.nodate?"12 月 5 日":"12 月 4 日"}の一覧へ戻る</a>`:"";
+    if(GO&&f.sending)r+=`<p class="note">送っています…</p>`;
     r+=`<p class="note">快い・不快・元気さを押すと、その場で残ります</p>`;
     ["快–不快","元気さ"].forEach(n=>{r+=`<div class="row">${n}<div style="display:flex;gap:8px;margin-top:6px">${[1,2,3,4,5].map(i=>`<span class="ctrl">${i}</span>`).join("")}</div></div>`});
-    return r+`<div class="row">ひとこと<div class="ctrl" style="margin-top:6px;width:100%;min-height:64px"></div></div>`;
+    r+=`<div class="row">ひとこと<div class="ctrl" style="margin-top:6px;width:100%;min-height:64px">${GO&&f.text?f.text:""}</div></div>`;
+    if(GO&&f.draft&&!f.unload)r+=`<p class="note">（この状態で並びや「一覧へ戻る」を押すと確かめが出ます）</p>`;
+    return r;
   }
   if(page==="master"){
+    if(GO&&f.places)return `<div style="display:flex;gap:14px;margin:0 0 10px"><a href="javascript:void 0">個人属性</a><span style="border-bottom:3px solid var(--a);font-weight:700">場所</span></div>`+["自宅","オフィス","カフェ"].map(n=>`<div class="row">${n}</div>`).join("")+`<p class="note">設定の衛星の節（#/settings/satellites）では「設定」が今いる画面になります。</p>`;
     return `<div style="display:flex;gap:14px;margin:0 0 10px"><span style="border-bottom:3px solid var(--a);font-weight:700">個人属性</span><a href="javascript:void 0">場所</a></div>`+["誕生日","住んでいる地域","仕事"].map(n=>`<div class="row">${n}</div>`).join("");
   }
   if(page==="settings"){
@@ -221,7 +263,11 @@ function body(page){
   }
   return "";
 }
-const TITLES={day:"12 月 4 日（木）",coverage:"稼働状況",feel:"12 月 4 日（木）の気分",master:"マスタ管理",settings:"設定"};
+const TITLES={day:"12 月 4 日（木）",coverage:"稼働状況",feel:"12 月 4 日（木）の気分",master:"マスタ管理",settings:"設定",dayinvalid:"日付が読めません",feelinvalid:"日付が読めません"};
+function title(){const f=state.f||{};
+  if(GO&&state.page==="day")return f.today?"2026 年 12 月 5 日":"2026 年 12 月 4 日";
+  if(GO&&state.page==="feel")return f.nodate?"12 月 5 日の気分":"12 月 4 日の気分";
+  return TITLES[state.page];}
 function screen(kind){
   if(state.page==="login"){
     const cls="login";
@@ -230,12 +276,16 @@ function screen(kind){
   const band=`<div style="text-align:right;font-size:13.1px;margin:0 0 6px"><a href="javascript:void 0">ログアウト</a></div><div class="band">更新があります（0.9.0）</div>`;
   const pos=(state.pos==="bottom"&&kind==="phone")?"bottom":state.pos==="bottom"?"top":state.pos;
   let head;
-  if(pos==="title")head=`<div class="titlerow"><h1>${TITLES[state.page]}</h1>${navHtml("")}</div>`;
-  else if(pos==="top")head=navHtml("")+`<h1>${TITLES[state.page]}</h1>`;
-  else head=`<h1>${TITLES[state.page]}</h1>`;
+  if(pos==="title")head=`<div class="titlerow"><h1>${title()}</h1>${navHtml("")}</div>`;
+  else if(pos==="top")head=navHtml("")+`<h1>${title()}</h1>`;
+  else head=`<h1>${title()}</h1>`;
   const inner=`<div class="inner">${band}${head}${body(state.page)}</div>`;
   const app=`<div class="app ${state.scheme}${pos==="bottom"?" pad-bottom":""}">${inner}</div>`;
-  return `<div class="scroller">${app}</div>`+(pos==="bottom"?`<div class="app ${state.scheme}" style="padding:0;min-height:0">${navHtml("bottom")}</div>`:"");
+  const f=state.f||{};
+  let over="";
+  if(GO&&f.confirm)over=`<div class="veil"><div class="dlg app ${state.scheme}" style="min-height:0;padding:16px" role="alertdialog" aria-label="送っていない入力の確かめ">送っていない入力があります。移ると、この画面から消えます。捨てて移りますか<br><small>送れていないもの: ${f.draft}</small><div class="acts"><button class="stay" data-act="stay">このまま残る</button><button class="discard" data-act="discard">捨てて移る</button></div></div></div>`;
+  if(GO&&f.unload)over=`<div class="browser">このサイトを離れますか？<br><small>行った変更が保存されない可能性があります。（ブラウザが出す確かめ。文はブラウザが決める）</small></div>`;
+  return `<div class="scroller">${app}</div>${over}`+(pos==="bottom"?`<div class="app ${state.scheme}" style="padding:0;min-height:0">${navHtml("bottom")}</div>`:"");
 }
 
 function updatePrompt(){
@@ -258,6 +308,88 @@ $("copyBtn").onclick=()=>{const t=$("prompt").textContent,n=$("copyNote");
   if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(()=>n.textContent="コピーしました",()=>n.textContent="コピーできない。上の欄を長押しで選んでください");
   else n.textContent="コピーできない。上の欄を長押しで選んでください";};
 updateAll();
+</script>
+<script type="application/json" id="proto-go">
+{
+ "chosen": "どの画面も、ログアウトの行と帯の下・見出しの上に「今日／稼働状況／マスタ管理／設定」を 1 行で並べ、今いる画面は太字と下線（リンクにしない）。気分を書く画面には見出しの上に「← 12 月 4 日の一覧へ戻る」を足し、送っていない入力があれば移る前に確かめる。ログイン画面は縦横の中央に「あしあと。」の見出しつきで置く。",
+ "requirements": [
+  "どの画面も、同じ位置に共通の行き先の並びを持つ",
+  "今いる画面は、並びの中で太字と下線で示し、リンクにしない",
+  "画面に作り手の言葉を出さない",
+  "ログイン画面は画面の中央に置く",
+  "ルートは今日の 1 日の画面で、日を移れる",
+  "主観入力の画面から、書いている日の 1 日の画面へ戻れる",
+  "主観入力の画面を離れる前に、送っていない入力を確かめる",
+  "形の確認を待つ書庫の直し方は、押したときだけ箱の下に出る"
+ ],
+ "states": [
+  {"id": "day-today", "name": "今日の 1 日の画面", "hint": "ルートや読めないアドレスもここ。「今日」が今いる画面で、ほかの 3 つへ移れる", "scenarios": ["ルートを開くと今日の 1 日の画面が出る", "解釈できないアドレスでは今日の 1 日の画面が出る", "1 日の画面の見出しは日付", "1 日の画面から稼働状況へ移れる", "1 日の画面からマスタ管理へ移れる", "1 日の画面から設定へ移れる"]},
+  {"id": "day-past", "name": "過去の日の 1 日の画面", "hint": "「今日」がリンクに戻り、押すと今日へ。前の日・次の日は今のまま", "scenarios": ["日付を含むアドレスでその日の一覧が開く", "前の日へ移ると前の日の滞在が出る", "過去の日を見ているときは「今日」で今日へ戻れる"]},
+  {"id": "day-invalid", "name": "暦に無い日付", "hint": "4 つともリンク。前にあった「今日へ」のリンクは並びの「今日」に置き換わる", "scenarios": ["暦に無い日付と気分を書く画面では 4 つともリンク"]},
+  {"id": "op-failed", "name": "消す前の件数の数えに失敗", "hint": "エラーの名前は「詳しく」を開いたときだけ", "scenarios": ["操作に失敗しても、エラーの名前は開くまで出ない"]},
+  {"id": "coverage", "name": "稼働状況", "hint": "「稼働状況」が今いる画面。達成の表は整数、引き継いだ元は表示名", "scenarios": ["今いる画面はリンクでなく、太字と下線で出る", "稼働状況は専用のアドレスで開く", "稼働状況から 1 日の画面へ移れる", "共通の行き先の並びの行は 48 px を超えない", "引き継いだソースは表示名で出る"]},
+  {"id": "coverage-unknown-source", "name": "引き継いだ元が一覧に無い", "hint": "表示名が分からないときは「前のソース」", "scenarios": ["引き継いだ元の表示名が分からなければ「前のソース」"]},
+  {"id": "coverage-archive", "name": "形の確認を待つ書庫がある", "hint": "「どうすれば？」を押すと箱の下に直し方。読めなかった書庫の知らせは省かない", "scenarios": ["形の確認を待つ知らせにコマンドの名前が出ない", "「どうすれば？」を押すと直し方が箱の下に出る", "直し方を開いても、読めなかった書庫の知らせは省かれない"]},
+  {"id": "load-failed", "name": "読み出しに失敗", "hint": "失敗の文はそのまま、括弧の中のエラーの名前は「詳しく」の中へ", "scenarios": ["読み出しに失敗しても、エラーの名前は開くまで出ない"]},
+  {"id": "master-places", "name": "マスタ管理の場所のタブ", "hint": "場所のタブでも「マスタ管理」が今いる画面（設定の衛星の節では「設定」）", "scenarios": ["場所のタブと衛星の節でも今いる画面が分かる"]},
+  {"id": "settings", "name": "設定", "hint": "「設定」が今いる画面。並びから 3 つの画面へ移れる", "scenarios": ["並びから各画面へ移れる"]},
+  {"id": "feel", "name": "気分を書く画面（12 月 4 日）", "hint": "並びに加えて「← 12 月 4 日の一覧へ戻る」。書きかけが無ければすぐ移る", "scenarios": ["気分を書く画面から、その日の 1 日の画面へ戻れる", "戻るリンクは 24 px を下回らず、フォーカスが見える", "送っていない入力が無ければ、すぐ移る"]},
+  {"id": "feel-nodate", "name": "日付なしで開いた気分の画面", "hint": "戻る先は今日の 1 日の画面", "scenarios": ["日付を含まないアドレスで開いたときは、今日の 1 日の画面へ戻る"]},
+  {"id": "feel-invalid", "name": "暦に無い日付の気分の画面", "hint": "戻るリンクは無く、並びと今日の気分の画面への入口だけ", "scenarios": ["暦に無い日付の気分の画面には戻るリンクが無い"]},
+  {"id": "feel-draft", "name": "快–不快を押す前に書いたひとことがある", "hint": "行き先を押すと確かめが出る。「このまま残る」か Escape で何も消えない", "scenarios": ["快–不快を押す前に書いたひとことがあると、移る前に確かめる", "「このまま残る」と Escape では移らず、何も消えない", "「捨てて移る」を選ぶと移る", "確かめの操作の大きさとフォーカス"]},
+  {"id": "feel-over", "name": "上限を超えたひとことがある", "hint": "送れないひとことも送っていない入力として確かめる", "scenarios": ["上限を超えたひとことがあると、移る前に確かめる"]},
+  {"id": "feel-retry", "name": "送り直しを待つ記録がある", "hint": "前の日・次の日・暦の日・ログアウトでも確かめる", "scenarios": ["送り直しを待つ記録があると、移る前に確かめる"]},
+  {"id": "feel-sending", "name": "送っている途中", "hint": "確かめの間に届けば、確かめを閉じて移る", "scenarios": ["送っている途中の記録が届けば、確かめを閉じて移る"]},
+  {"id": "feel-unload", "name": "書きかけのままタブを閉じる", "hint": "ブラウザの確かめが出る（ブラウザの戻るでは出ない）", "scenarios": ["送っていない入力があると、タブを閉じる前にブラウザが確かめる"]},
+  {"id": "login", "name": "ログイン画面", "hint": "縦横の中央・幅は最大 360 px・並びは無い", "scenarios": ["ログイン画面は携帯の幅でも PC の幅でも中央にある", "ログイン画面に見出しがあり、入力欄とボタンは 44 px を下回らない", "ログインしていない画面には並びが無い"]}
+ ],
+ "always": [
+  "どの画面にも同じ 4 つの行き先が同じ順で並ぶ",
+  "並びは帯の下・見出しの上の同じ位置にある",
+  "並びのリンクは 24 px を下回らず、横に揺れない",
+  "どの画面の見える文字にも作り手の言葉が出ない"
+ ]
+}
+</script>
+<script>
+/* ---- GO view: 本人の選んだ形（推奨）を初期表示にし、状態の一覧から開く ---- */
+if(GO){
+  const MAN=JSON.parse(document.getElementById("proto-go").textContent);
+  const F={
+    "day-today":{page:"day",today:true},
+    "day-past":{page:"day"},
+    "day-invalid":{page:"dayinvalid"},
+    "op-failed":{page:"day",today:true,opFailed:true},
+    "coverage":{page:"coverage",handover:"端末に保存された写真"},
+    "coverage-unknown-source":{page:"coverage",handover:"前のソース"},
+    "coverage-archive":{page:"coverage",archive:true},
+    "load-failed":{page:"coverage",loadFailed:true},
+    "master-places":{page:"master",places:true},
+    "settings":{page:"settings"},
+    "feel":{page:"feel"},
+    "feel-nodate":{page:"feel",nodate:true},
+    "feel-invalid":{page:"feelinvalid"},
+    "feel-draft":{page:"feel",draft:"ひとこと「散歩した」（快–不快をまだ押していない）",text:"散歩した"},
+    "feel-over":{page:"feel",draft:"ひとこと（上限の 280 字を超えていて送れない）",text:"今日は朝から…（281 字）"},
+    "feel-retry":{page:"feel",draft:"快–不快 +1・元気さ 2（届かずに送り直しを待っている）",text:""},
+    "feel-sending":{page:"feel",draft:"快–不快 +1（送っている途中。届けば確かめを閉じて移る）",text:"",sending:true},
+    "feel-unload":{page:"feel",draft:"ひとこと「散歩した」",text:"散歩した",unload:true},
+    "login":{page:"login"}
+  };
+  let cur=(location.hash.match(/state=([\w-]+)/)||[])[1]||"day-today";
+  function apply(id){
+    cur=F[id]?id:"day-today";
+    const f=F[cur];state.f={...f};state.page=f.page;
+    $("golist").querySelectorAll(".st").forEach(b=>b.classList.toggle("on",b.dataset.st===cur));
+    updateAll();
+  }
+  $("golist").innerHTML=`<div class="grp"><div class="lbl">決まった形</div><div class="chosen">${MAN.chosen}</div></div><div class="grp"><div class="lbl">状態の一覧（押すとその状態を開く）</div>`+
+    MAN.states.map(s=>`<button class="st" data-st="${s.id}">${s.name}<small>${s.hint}</small></button>`).join("")+`</div>`;
+  $("golist").addEventListener("click",e=>{const b=e.target.closest("[data-st]");if(b){history.replaceState(null,"","#view=go&state="+b.dataset.st);apply(b.dataset.st);}});
+  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&state.f&&state.f.confirm){state.f.confirm=false;updateAll();}});
+  window.addEventListener("hashchange",()=>{const m=location.hash.match(/state=([\w-]+)/);if(m)apply(m[1]);});
+  apply(cur);
+}
 </script>
 </body>
 </html>
