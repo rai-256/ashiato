@@ -116,9 +116,10 @@
 
 - [ ] 11.1 `tools/smoke.d/202612061200_ch30-video-originals.sh` を足す（本物のサーバ・DB。`tools/smoke.sh` が読む）: 動画の記録を取り込み、その動画のバイトを `PUT /media/originals/<sha>` へ送って 201 と置き場の撮影の年/月のフォルダのファイルを確かめ（`# Scenario: 動画を撮ると、Wi-Fi のときに原本が D-02 に入る`）、`GET /media/storage` が段とドライブの行を返し応答に置き場の場所が無いことを確かめる。
   `tools/smoke.d/202610200900_st09-media-capture.sh` の動画の断り（`video_not_accepted`）を確かめていた行と、その `# Scenario: 動画を撮るとメタだけが入り原本は送られない` の印を外す（ほかの行は変えない）。
+  `docs/collector-contract.md` の原本の節を、動画も送る・受け口が `HEAD` と `PUT` で 503 `storage_low` を返す・`video_not_accepted` は前のサーバだけが返す（design D13（仮））形に書き直し、`crates/server/src/media_missing.rs` の欠けのソースの doc コメントを動画込みに直す（`docs/audit/2026-12-06-ch30-consistency.md` C3）。
   `docs/storage.md` を書く（design D14）: 稼働状況の画面の欄と段の読み方、原本の置き場を別のドライブへ移す手順（サービスを止める → フォルダを作る → `robocopy` → `icacls` でサービスのアカウントに変更の権限 → `settings\server.json` の `ASHIATO_MEDIA_DIR` → 開始 → 画面で確かめる → 古い `media` は確かめてから消す）、
   バックアップの置き場を別のドライブにする手順（`ashiato-setup.exe backup-dir <フォルダ>`）、空きが足りないときに何が止まり何が止まらないか（記録は止まらない・原本は携帯に残る・最新のバックアップの組は消えない）
-  検証: `scripts/quiet-run smoke -- tools/smoke.sh` rc=0 / `bash -c 'grep -q "ASHIATO_MEDIA_DIR" docs/storage.md && grep -q "backup-dir" docs/storage.md && grep -q "robocopy" docs/storage.md && grep -q "icacls" docs/storage.md'` rc=0 / `tools/check-shared-appends.sh` rc=0
+  検証: `scripts/quiet-run smoke -- tools/smoke.sh` rc=0 / `bash -c 'grep -q "ASHIATO_MEDIA_DIR" docs/storage.md && grep -q "backup-dir" docs/storage.md && grep -q "robocopy" docs/storage.md && grep -q "icacls" docs/storage.md && grep -q "storage_low" docs/collector-contract.md'` rc=0 / `tools/check-shared-appends.sh` rc=0
 
 ## Task 12: 全体の確かめ
 

@@ -165,7 +165,7 @@ Q1 の補足（原本の置き場の変更・ドライブの追加で続けら�
 
 依頼の決定済み・defaults.md C11・C12。
 - `docs/requirements.md` の FR-5（★ の「動画はメタだけを送り…」）・FR-6・NFR-6 の「動画の原本を含めると…含めない」・§範囲外「動画の原本の保存」の先頭に、
-  「→ CH30（2026-12-06）で openspec/specs/device-collection・data-durability に置き換え。以後は spec を正とする」の 1 行を足す（★ は足さない）。Story を作り直して鎖を検査する
+  「→ CH30（2026-12-06）で openspec/specs/device-collection・data-durability に置き換え。以後は spec を正とする」の 1 行を足す（★ は足さない）。Story を作り直して鎖を検査する。NFR-9 にも、動画が拠点外に載ることを示す → の 1 行を足す。改訂は整合の確認 `docs/audit/2026-12-06-ch30-consistency.md`（C1〜C12）で確かめ、指摘の行き先（ST10・ST31・ST35・ST45 への申し送り、`docs/ui-direction.md`・`tools/requirements_brief.py`・`docs/collector-contract.md`）を処置した
 - `docs/handoff/ST10.md` の「動画は原本を送らない」を書き換え、動画も原本と記録の突き合わせの対象にする
 - `docs/handoff/ST31.md` に、拠点外の写しに動画の原本が載ること（見込み 年 10〜30 GB。要件の拠点外 年 12 GB の外）を申し送る
 
