@@ -30,7 +30,7 @@
 
 ## Task 1: 読んだ台帳の表と追記のみ（D18（仮））
 
-- [ ] 1.1 `migrations/<YYYYMMDDHHMM>_satellite_read_ledger.sql`（と `.down.sql`）を足し、`migrations/ORDER` の末尾に 1 行。`core.satellite_read_request`・`core.satellite_read_record` を D18（仮）の列で作る（当て直せる形）。`UPDATE`・`DELETE`・`TRUNCATE` を拒むトリガ（ST28 の `core.access_log` と同じ形）。`grants.sql` でアプリの役割に `SELECT, INSERT` と `seq` の `USAGE` だけを渡す。
+- [x] 1.1 `migrations/<YYYYMMDDHHMM>_satellite_read_ledger.sql`（と `.down.sql`）を足し、`migrations/ORDER` の末尾に 1 行。`core.satellite_read_request`・`core.satellite_read_record` を D18（仮）の列で作る（当て直せる形）。`UPDATE`・`DELETE`・`TRUNCATE` を拒むトリガ（ST28 の `core.access_log` と同じ形）。`grants.sql` でアプリの役割に `SELECT, INSERT` と `seq` の `USAGE` だけを渡す。
   `tools/check-immutable.d/<移行と同じ時刻>_st45-satellite-read.sh` を足す（ST29・ST38 のファイルと同じ形。アプリの接続で 2 つの表の行の `UPDATE`・`DELETE`・`TRUNCATE` が拒まれることを見る）
   テスト（`crates/server/src/st45_ledger_tests.rs`。名前は `st45_ledger_` で始める）: `台帳の行は更新も削除もできない`・移行を 2 回当てても表と制約が同じ（印なし）
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st45_ledger_ && test "$(cargo test -p ashiato-server st45_ledger_ -- --list 2>/dev/null | grep -c ": test$")" -ge 2'` rc=0 /
