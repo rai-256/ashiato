@@ -48,7 +48,7 @@ async fn stay(w: &World, start: &str, end: &str, deleted_by: &str) -> Uuid {
 }
 
 /// 本人が 10:00 から 11:00 の滞在を消した。
-async fn erased_ten_to_eleven(w: &World) -> Uuid {
+pub(crate) async fn erased_ten_to_eleven(w: &World) -> Uuid {
     stay(
         w,
         "2026-11-10T10:00:00+09:00",

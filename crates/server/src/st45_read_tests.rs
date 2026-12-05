@@ -30,7 +30,7 @@ pub(crate) struct Sat {
 pub(crate) struct World {
     pub(crate) db: testdb::ScratchDb,
     pub(crate) app: App,
-    password: String,
+    pub(crate) password: String,
 }
 
 impl World {

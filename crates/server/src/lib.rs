@@ -292,6 +292,9 @@ mod st38_registry_tests;
 /// 衛星向けの API の契約（ST42）。
 #[cfg(test)]
 mod st42_tests;
+/// 衛星の読み出しの台帳に残るもの・書けないときの 500（ST45 / design D8（仮）・D18（仮））。
+#[cfg(test)]
+mod st45_audit_tests;
 /// 消した滞在の時間に入る記録の座標を除く（ST45 / design D16（仮）・D17（仮）・D24（仮））。
 #[cfg(test)]
 mod st45_erased_tests;
