@@ -59,6 +59,7 @@
   io の理由の種別は、作れなかったときに原因を追う唯一の手がかり（design D1・spec レビュー R6。作れなかった後は `media_dir_prepare` のログも出ない）で、本番の Windows でも効く
 - kind: technical
 - 提案: `ch29_installed_start_does_not_create_export_or_copy_places` に `#[cfg(unix)]` で `metadata(state/media).permissions().mode() & 0o777 == 0o700` を、`ch29_installed_media_create_failure_does_not_stop_start` に `logs.contains("reason=")`（同じ名前のファイルなら Linux では `AlreadyExists` か `NotADirectory`）を足す。重大度は低
+- 処置: fixed 1.2
 
 ## R2. 絶対の場所でも親の無い設定の場所（`/server.json`・`C:\server.json`）で作業フォルダの下に作らないことを、どの試験も固定していない
 - 成果物: crates/server/src/service.rs / crates/server/src/st55_tests.rs
@@ -67,6 +68,7 @@
   `ch29_relative_settings_path_creates_nothing` は相対の場所だけを試し（M2 では落ちる）、この半分を見ない。インストーラは `C:\ProgramData\ashiato\settings\server.json` を渡す（installer/src/lib.rs:1009）ので、実害は手で `--settings` を渡したときに限る
 - kind: technical
 - 提案: 作業フォルダを変えずに試せる形として、`apply_settings_for_service(Path::new("/ch29-<uuid>.json"), …)`（Unix で親が `/` だけ）を呼び、作業フォルダの下に `media` ができていないこと（もとから無いときだけ見る）を確かめる試験を足す。重大度は低
+- 処置: fixed 1.2
 
 ## code-verify の結論
 - 結論: 申告と実測が一致（2/2 項目・検証コマンド 7 本すべて rc=0）。指摘は試験の隙間の低い重大度の 2 件（R1・R2。壊しても通る決定）
@@ -82,39 +84,46 @@
 - 根拠: The settings file is at C:\settings\server.json and ASHIATO_MEDIA_DIR is not set. prepare_service creates C:\media at the top of the drive and points the photo folder there.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D1
 
 ## R4. If the media folder cannot be created and the log line also cannot be written, the reason is lost with no trace. `create_filled_media_dir` discards the result of `log_server_line` with `let _`. This happens when the state folder's `logs\server` cannot be created either, for example because the state folder is read-only. Fix: when the log write fails, fall back to stderr (as `log_startup_refusal` does) and print only the kind, so the reason still reaches someone.
 - 成果物: crates/server/src/service.rs:377
 - 根拠: The state folder is not writable. The media folder fails to be created and the log write fails too. The server starts and later returns 503 dir_missing for uploads, but nothing records why the folder was never created.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D1
 
 ## R5. If any `unwrap()` in `ch29_installed_config` panics, `LOCALAPPDATA` and the `ASHIATO_*` variables are never restored. The same applies to the `ch29_*` tests in `st55_tests.rs`. The cleanup is ordinary code that runs only on success, and `env_lock` ignores poisoning, so later tests keep running in the polluted environment. Fix: restore the environment in a guard's `Drop` (an RAII guard).
 - 成果物: crates/server/src/media_tests.rs:966
 - 根拠: prepare_service returns Err and the unwrap panics. LOCALAPPDATA stays pointed at a temp folder that has already been deleted, and ASHIATO_MEDIA_DIR and ASHIATO_SETTINGS_PATH stay set. Later env-dependent tests such as st55/st59 read these leftover values and fail in a way that depends on test order.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 1.2
 
 ## R6. The assertion that nothing was created under the profile (LOCALAPPDATA) can never fail. Once prepare_service sets ASHIATO_MEDIA_DIR, `MediaConfig::from_env` returns before it ever reads LOCALAPPDATA, so the test passes whether or not the profile is used. Fix: either drop this assertion, or test the case it is meant to cover (the profile is never used as a fallback) with ASHIATO_MEDIA_DIR left unset.
 - 成果物: crates/server/src/media_tests.rs:992
 - 根拠: A later change makes the service path fall back to LOCALAPPDATA. The `read_dir(profile).count()==0` assertion in this test still passes and does not catch the regression.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 1.2
 
 ## R7. When the settings path is relative, the folder is not created, but the relative default is still written to ASHIATO_MEDIA_DIR. The `set_var` in `apply_settings_for_service` runs before and regardless of the `has_state` check. As a result, the later `MediaConfig::from_env` refuses to start with media_dir_relative. Fix: use the same rule when deciding whether to fill the value as when deciding whether to create the folder, or note in a comment that the refusal is intended. The design says the refusal is intended (R5), so this mostly needs confirming.
 - 成果物: crates/server/src/service.rs:352
 - 根拠: The service starts with `service --settings settings\server.json` (a relative path). ASHIATO_MEDIA_DIR=settings\..\media… is set, and run returns refuse_startup(media_dir_relative), so the server does not start.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D1
 
 ## R8. The existing test `st55_place_media_default_is_not_based_on_service_profile` sets LOCALAPPDATA and never restores it. With this change, `apply_settings_for_service` now actually creates `media` in a temp folder. LOCALAPPDATA still points at a temp folder that has been deleted, and that leaks into later tests. Fix: save the value first and restore it afterwards, as the new `ch29_installed_config` does.
 - 成果物: crates/server/src/st55_tests.rs:283
 - 根拠: After this test runs, LOCALAPPDATA in the test process points at a deleted temp folder. A later test that reads LOCALAPPDATA through from_env or similar resolves a different folder depending on test order.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 1.2
 
 ## R9. The commit messages on this branch do not follow the project's convention. They use `test(ch29):`, `docs(ch29):`, `chore(CH29):` and `fix(ch29):`, which add a scope, and `test:` is not one of the allowed prefixes. Fix: rewrite them with `fix:` / `docs:` / `chore:` + a one-line Japanese summary (put test commits under `fix:` or `chore:`).
 - 成果物: crates/server/src/st55_tests.rs:882
 - 根拠: Breaks the CLAUDE.md rule (/home/yosis/dev/ashiato2-ch29/CLAUDE.md, the git section): 「コミットは `feat:` / `fix:` / `docs:` / `chore:` + 日本語 1 行、本文に「なぜ」」. f90941525 'test(ch29): …' uses a prefix outside the allowed set.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: rejected: 再現した。`git log --format=%s main -n 2000 | grep -cE '^[a-z]+\([^)]*\):'` → 1529（main の直近 2000 件の 4 分の 3 が `docs(stNN):` などの scope 付き）、`test:` も main に 24 件ある。プロジェクトは CLAUDE.md の「`feat:` / `fix:` / `docs:` / `chore:`」を scope を許す形として運用しており、`docs(ch29):` `chore(CH29):` はグラフ自身が付ける題でもある。加えて履歴は書き換えない（settle の規則。push 済みの題を直すと rebase が要る）。この指摘の `成果物`（st55_tests.rs:882）を変えて直す筋も無い

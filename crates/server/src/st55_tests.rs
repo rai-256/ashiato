@@ -20,6 +20,40 @@ pub(crate) fn env_lock() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// 試験が触る環境変数を覚え、落ちても（panic でも）抜けるときに元へ戻す（CH29 code.md R5・R8）。
+/// `env_lock()` の後に置く（逆の順で落ちるので、鍵を放す前に戻る）。
+pub(crate) struct EnvRestore(Vec<(&'static str, Option<std::ffi::OsString>)>);
+
+impl EnvRestore {
+    pub(crate) fn save(keys: &[&'static str]) -> Self {
+        Self(
+            keys.iter()
+                .map(|key| (*key, std::env::var_os(key)))
+                .collect(),
+        )
+    }
+}
+
+impl Drop for EnvRestore {
+    fn drop(&mut self) {
+        for (key, value) in &self.0 {
+            match value {
+                Some(value) => std::env::set_var(key, value),
+                None => std::env::remove_var(key),
+            }
+        }
+    }
+}
+
+/// CH29 の試験が触る鍵（3 つの置き場・設定のファイルの場所・利用者の置き場）。
+pub(crate) const CH29_ENV_KEYS: [&str; 5] = [
+    "ASHIATO_EXPORT_DIR",
+    "ASHIATO_MEDIA_DIR",
+    "ASHIATO_ARCHIVE_COPY_DIR",
+    "ASHIATO_SETTINGS_PATH",
+    "LOCALAPPDATA",
+];
+
 #[test]
 fn st55_verifier_accepts_matching_password_and_rejects_other_password() {
     // ログインの口を通した確かめは st55_verifier_login_route_accepts_only_matching_password（review R42）
@@ -274,6 +308,7 @@ fn st55_place_defaults_are_under_the_service_state_directory() {
 #[test]
 fn st55_place_media_default_is_not_based_on_service_profile() {
     let _env = env_lock();
+    let _restore = EnvRestore::save(&CH29_ENV_KEYS);
     // Scenario: インストールした形では、設定が無ければ状態の置き場の media に置く
     let dir = tempfile::tempdir().unwrap();
     let service_profile = tempfile::tempdir().unwrap();
@@ -900,6 +935,7 @@ fn ch29_settings_in(state: &Path) -> PathBuf {
 #[test]
 fn ch29_installed_start_does_not_create_export_or_copy_places() {
     let _env = env_lock();
+    let _restore = EnvRestore::save(&CH29_ENV_KEYS);
     // 起動時に作るのは原本の置き場だけ（design D1）。書き出しと書庫の写しは書く直前に作る
     let state = tempfile::tempdir().unwrap();
     let settings_path = ch29_settings_in(state.path());
@@ -909,11 +945,22 @@ fn ch29_installed_start_does_not_create_export_or_copy_places() {
     assert!(state.path().join("media").is_dir());
     assert!(!state.path().join("export").exists());
     assert!(!state.path().join("archive-copies").exists());
+    // Unix では media.rs の既定の置き場と同じ 0700（design D1。code.md R1）
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(state.path().join("media"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700, "{mode:o}");
+    }
 }
 
 #[test]
 fn ch29_installed_media_create_failure_does_not_stop_start() {
     let _env = env_lock();
+    let _restore = EnvRestore::save(&CH29_ENV_KEYS);
     // 作れない（同じ名前のファイルがある）。起動は止めず、種別をサーバのログに残す（R3・R6）
     let state = tempfile::tempdir().unwrap();
     let settings_path = ch29_settings_in(state.path());
@@ -928,12 +975,18 @@ fn ch29_installed_media_create_failure_does_not_stop_start() {
         .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
         .collect();
     assert!(logs.contains("kind=media_dir_create"), "{logs}");
+    // io の理由の種別も残す（作れなかった原因を追う唯一の手がかり。design D1。code.md R1）
+    assert!(
+        logs.contains("reason=AlreadyExists") || logs.contains("reason=NotADirectory"),
+        "{logs}"
+    );
     assert!(!logs.contains(&media), "場所の値をログに出した: {logs}");
 }
 
 #[test]
 fn ch29_relative_settings_path_creates_nothing() {
     let _env = env_lock();
+    let _restore = EnvRestore::save(&CH29_ENV_KEYS);
     // 相対の場所では、サービスの作業フォルダの下に何も作らない（R5）
     let name = format!("ch29-rel-{}", uuid::Uuid::new_v4());
     let settings_path = Path::new(&name).join("settings").join("server.json");
@@ -942,10 +995,58 @@ fn ch29_relative_settings_path_creates_nothing() {
         &settings_path,
         &super::service::Settings(std::collections::BTreeMap::new()),
     );
+    // 値は補うが相対の場所なので、後の from_env が起動を断る（design D1・R5 の意図。code.md R7）
+    let refused = super::media::MediaConfig::from_env(|k| std::env::var(k).ok()).is_err();
     ch29_clear_place_env();
     let created = Path::new(&name).exists();
     if created {
         let _ = std::fs::remove_dir_all(&name);
     }
     assert!(!created, "作業フォルダの下に作った");
+    assert!(refused, "相対の既定の置き場で起動を断らなかった");
+}
+
+#[test]
+fn ch29_settings_path_without_state_parent_creates_nothing() {
+    let _env = env_lock();
+    let _restore = EnvRestore::save(&CH29_ENV_KEYS);
+    // 絶対の場所でも、2 つ上が無い（`/x.json`）と既定は `./media` に倒れる。作業フォルダの下に作らない（design D1・R5。code.md R2）
+    let cwd_media = Path::new("media");
+    let existed = cwd_media.exists();
+    let settings_path = PathBuf::from(format!("/ch29-{}.json", uuid::Uuid::new_v4()));
+    ch29_clear_place_env();
+    super::service::apply_settings_for_service(
+        &settings_path,
+        &super::service::Settings(std::collections::BTreeMap::new()),
+    );
+    ch29_clear_place_env();
+    if !existed {
+        let created = cwd_media.exists();
+        if created {
+            let _ = std::fs::remove_dir(cwd_media);
+        }
+        assert!(!created, "作業フォルダの下に作った");
+    }
+}
+
+#[test]
+fn ch29_creates_media_only_under_a_non_root_state_directory() {
+    use super::service::creates_filled_media_dir;
+    // 状態の置き場（設定のファイルの 2 つ上）が根でない絶対の場所のときだけ作る（design D1。code.md R2・R3）
+    assert!(creates_filled_media_dir(Path::new(
+        "/ProgramData/ashiato/settings/server.json"
+    )));
+    assert!(creates_filled_media_dir(Path::new(
+        "/a/settings/server.json"
+    )));
+    // 状態の置き場が根（`/`・`C:\`）: 根の直下に media を作らない（code.md R3）
+    assert!(!creates_filled_media_dir(Path::new(
+        "/settings/server.json"
+    )));
+    // 2 つ上が無い: 既定が `./media` に倒れる（code.md R2）
+    assert!(!creates_filled_media_dir(Path::new("/server.json")));
+    // 相対の場所（R5）
+    assert!(!creates_filled_media_dir(Path::new(
+        "ashiato/settings/server.json"
+    )));
 }

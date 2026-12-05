@@ -955,7 +955,8 @@ const CH29_PLACE_KEYS: [&str; 4] = [
 /// 環境の準備から後片付けまでを `.await` の前に終える（鍵を持ったまま待たない）。
 fn ch29_installed_config(state: &Path, profile: &Path, server_json: &str) -> MediaConfig {
     let _env = crate::st55_tests::env_lock();
-    let saved_profile = std::env::var_os("LOCALAPPDATA");
+    // 落ちても（unwrap の panic でも）環境を元へ戻す（code.md R5）
+    let _restore = crate::st55_tests::EnvRestore::save(&crate::st55_tests::CH29_ENV_KEYS);
     let settings_path = state.join("settings").join("server.json");
     std::fs::create_dir_all(settings_path.parent().unwrap()).unwrap();
     std::fs::write(&settings_path, server_json).unwrap();
@@ -966,13 +967,6 @@ fn ch29_installed_config(state: &Path, profile: &Path, server_json: &str) -> Med
     crate::service::prepare_service(&settings_path).unwrap();
     let config = MediaConfig::from_env(|k| std::env::var(k).ok()).unwrap();
     config.prepare().unwrap();
-    for key in CH29_PLACE_KEYS {
-        std::env::remove_var(key);
-    }
-    match saved_profile {
-        Some(value) => std::env::set_var("LOCALAPPDATA", value),
-        None => std::env::remove_var("LOCALAPPDATA"),
-    }
     config
 }
 
@@ -993,7 +987,8 @@ async fn ch29_installed_media_default_is_created_and_original_is_placed() {
     let files = placed(&media_dir);
     assert_eq!(files.len(), 1, "{files:?}");
     assert!(files[0].starts_with("2026/10/"), "{files:?}");
-    assert_eq!(std::fs::read_dir(profile.path()).unwrap().count(), 0);
+    // 利用者の置き場（LOCALAPPDATA）に倒れないことは `config.dir() == state/media` が見る。
+    // profile の中身の数は from_env が LOCALAPPDATA を読む前に返るので何も確かめない（code.md R6。消した）
 }
 
 /// Scenario: 設定した置き場が無ければ作らずに書けない失敗にする
