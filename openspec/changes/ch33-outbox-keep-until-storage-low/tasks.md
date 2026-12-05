@@ -55,7 +55,9 @@
   テスト（今の印のまま中身を直す）: `DropReportTest.kt` の `上限で捨てると範囲と件数と理由の報告が積まれる`（理由 `bytes`）・`理由が違う破棄は別の報告になる`（空きで捨てた `bytes` と置き場に書けなかった `write_failed` の 2 本）、
   `UnreadableLineTest.kt` の `退避した行は上限を超えても消されない`、`LocationServiceClockTest.kt` の `測定記録も保持の上限で捨てられ破棄として報告される`。
   新しい印: `更新の前に積んだ理由 age の破棄の報告は、更新の後もそのまま送られる`（`DropReportSendTest.kt`。D4（仮）・D13）
-  検証: `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*DropReport*" --tests "*UnreadableLineTest*" --tests "*LocationServiceClockTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*DropReport*.xml | grep -c "<testcase ")" -ge 25'` rc=0 /
+  90 日の経過で破棄を作っている試験を、空きが足りずに捨てる形で破棄を作るように直す: `LocationServiceTest.kt` の `送信の契機で 90 日を超えた記録を捨て、破棄の報告を drops へ送る`（印なし）と
+  `本番の配線で断られた破棄の報告も未送信に残る`（印 `断られた破棄の報告も未送信から取り除かれない`）、`LocationServiceClockTest.kt` の `破棄の報告の受け口の応答の日付を次の測定が使う`（印なし）
+  検証: `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*DropReport*" --tests "*UnreadableLineTest*" --tests "*LocationServiceClockTest*" --tests "*LocationServiceTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*DropReport*.xml | grep -c "<testcase ")" -ge 25'` rc=0 /
   `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*DropReportContractTest*"'` rc=0（送る形が契約の文書のまま）
 
 ## Task 4: 最後に届いた時と「サーバに届いていません」の知らせ（D5（仮）・D7（仮）・D8（仮））
@@ -107,7 +109,7 @@
   原本の欠けの報告を「90 日・2 GB の上限で捨てない」→ 空きが足りないときの破棄で捨てない、破棄の報告の理由の表の `age`（CH33 より前の版の収集アプリだけが送る）と `bytes`（容量の上限で捨てた。CH33 より前は 2 GB）。受け付ける値と欄は変えない。
   `docs/network.md` 43 行の「90 日・2 GB を越えた分は捨てる」を「端末の空きが足りなくなれば古い分から捨てる」に直す
   検証: `bash -c 'f=docs/collector-contract.md; ! grep -nE "90 日・2 GB|記録が 7 日届かなかった|（2 GB）|積んでから 90 日）|最初の .409. から 7 日続いたら原本" "$f" && grep -q "容量の上限で捨てた" "$f" && grep -qE "\`age\`.*CH33" "$f" && ! grep -n "90 日・2 GB" docs/network.md'` rc=0
-- [ ] 8.2 `docs/requirements.md` の FR-8・FR-9・NFR-7・FR-125 の箇条（`- **FR-8**: …` の行）の直前に、字下げしない 1 行「→ CH33（2026-12-05）で <ID> の保持の上限（90 日・2 GB）と 7 日前の知らせは `openspec/specs/device-collection/spec.md` に置き換え。以後は spec を正とする。」を足す（★ は付けない。D14（仮））。
+- [ ] 8.2 `docs/requirements.md` の FR-8・FR-9・NFR-7・FR-125 の箇条（`- **FR-8**: …` の行）の直前に、前後を空行で挟んで字下げしない 1 行「→ CH33（2026-12-05）で <ID> の保持の上限（90 日・2 GB）と 7 日前の知らせは `openspec/specs/device-collection/spec.md` に置き換え。以後は spec を正とする。」を足す（★ は付けない。D14（仮））。
   要件の本文と Story の逐語は変わらない（`scripts/reqparse.py` は箇条の外の行を読まない）
   検証: `bash -c 'test "$(grep -c "^→ CH33（2026-12-05）で" docs/requirements.md)" -eq 4 && python3 scripts/check_chain.py .'` rc=0
 
