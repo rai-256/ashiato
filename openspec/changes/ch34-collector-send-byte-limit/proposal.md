@@ -34,9 +34,13 @@ PC の未送信（`outbox.jsonl`）には 7,013 行・14.5 MB が残っている
 
 ### Modified Capabilities
 
-- `desktop-collection`: PC の収集アプリの送信の束の切り方・413 の扱い・送らずに残す大きな記録の知らせ・「消えた」記録 1 行の大きさ（どれも ADDED。既存の Requirement の文言は変えない）
-- `device-collection`: 携帯の収集アプリの送信の束の切り方・413 の扱い・1 件でも送れない記録の扱い（Q1）・知らせ（どれも ADDED）
-- `record-envelope`: 取り込み口の本文の上限の値と、収集アプリが同じ値を持つこと（ADDED）
+- `desktop-collection`: PC の収集アプリの送信の束の切り方・413 の扱い・送らずに残す大きな記録の知らせ・「消えた」記録 1 行の大きさ（ADDED）。
+  MODIFIED は 3 つ: 「PC 側の収集は到達できない間の記録を保持する」（送らない印の記録は届くようになっても送らずに保持する）・
+  「PC は契約の版で記録を手元に残している間、通知で…知らせる」（日数の数えから送らない印の行を外す）・
+  「一度取った訪問がブラウザから消えていたら、消えた事実が残る」（区切りの件数の違う版をまたぎ、前の版の記録を送り終えた後に止まった場合を、やり直しで 2 件目を残さない規則から除く。design D4）
+- `device-collection`: 携帯の収集アプリの送信の束の切り方・413 の扱い・1 件でも送れない記録の扱い（Q1）・知らせ（ADDED）。
+  MODIFIED は 1 つ: 「到達できるとき未送信の記録をまとめて送る」（「1 回の送信に載る件数」は件数の上限 200 件を指す・413 は一時的な失敗の枝から外す）
+- `record-envelope`: 取り込み口の本文の上限 2 MiB（ADDED。値は変えず、ちょうどは通り +1 バイトは 413）
 
 `docs/changes/CH34.md` の front matter の `capability` にも同じ 3 つを書く。
 
@@ -45,7 +49,7 @@ PC の未送信（`outbox.jsonl`）には 7,013 行・14.5 MB が残っている
 - **コード**: `crates/collector-windows/src/sender.rs`（束の切り方・413・送らない印）・`runtime.rs`（知らせの組み込み）・`toast.rs`（通知の札）・新しい `too_large_notice.rs`（知らせた件数の状態のファイル）・`history/fetch.rs` と `history/collect.rs`（「消えた」記録の区切りとやり直しの手当て）・`examples/`（縦串の道具）・
   `crates/server/src/ingest.rs`（上限の定数）・`crates/server/src/lib.rs`（`/ingest` の経路に上限を明示）・新しい `crates/server/src/ch34_tests.rs`・
   `collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt`・`LocationFix.kt`（定数）・`Retention.kt` か常駐の通知の文言の組み立て・`app/src/test` の新しい試験・
-  `docs/contracts/ingest-limits.json`（新しい）・`docs/collector-contract.md`・`tools/smoke.d/<時刻>_ch34-send-byte-limit.sh`（新しい）
+  `docs/contracts/ingest-limits.json`（新しい）・`docs/collector-contract.md`・`tools/smoke.d/<時刻>_ch34-send-byte-limit.sh`（新しい）・`tools/smoke.d/README.md`（名前の形に change の行）
 - **API**: 変えない。`/ingest` の上限の値は今の axum の既定と同じ 2,097,152 バイトで、明示するだけ。`/contract` の応答も変えない（逐語の試験 `st54_tests.rs` がそのまま通る）
 - **データ**: 移行なし。PC と携帯の未送信の行の形も変えない（旧版で読めずに退避される心配が無い）。「送らない」印はメモリだけに持つ。PC に知らせた件数の状態のファイルが 1 つ増える
 - **運用**: 今の詰まりは、正式版の系統で本番のサーバと同じ系統の PC の収集アプリを入れれば、同じ `outbox.jsonl` を読んで流れる（design D11）。溜まった 7,013 行は件数の上限と 5 分の間隔で少なくとも 36 回（約 3 時間）かかる
