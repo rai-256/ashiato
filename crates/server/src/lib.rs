@@ -292,6 +292,9 @@ mod st38_registry_tests;
 /// 衛星向けの API の契約（ST42）。
 #[cfg(test)]
 mod st42_tests;
+/// 消した滞在の時間に入る記録の座標を除く（ST45 / design D16（仮）・D17（仮）・D24（仮））。
+#[cfg(test)]
+mod st45_erased_tests;
 /// 衛星に渡す記録の欄の除去と形（ST45 / design D6・D7・D13・D15）。
 #[cfg(test)]
 mod st45_fields_tests;

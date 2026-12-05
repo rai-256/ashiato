@@ -441,6 +441,7 @@ pub async fn read_page(
     // 6. 欄の除去（座標の形は SQL の 1 回の照会で当てる。D14（仮））
     let field_rows = load_field_rows(conn).await?;
     let hits = coord_hits(conn, &events).await?;
+    let in_erased_stay = in_erased_stay(conn, &events).await?;
     let mut records = Vec::with_capacity(events.len());
     let mut ledger = Vec::with_capacity(events.len());
     for (event, hit) in events.into_iter().zip(hits) {
@@ -455,8 +456,7 @@ pub async fn read_page(
                 source_kind: kind_name,
                 approved: &approved,
                 field_rows: &rows,
-                // 消した滞在の時間に入るかは、幅の計算を使う Task で引く（D16（仮））。それまでは「入らない」
-                erased_stay: false,
+                erased_stay: in_erased_stay.contains(&event.id),
             },
             event.payload,
             &hit,
@@ -535,6 +535,35 @@ async fn load_field_rows(conn: &mut PgConnection) -> Result<Vec<(String, FieldRo
         .into_iter()
         .map(|(pattern, path, kind)| (pattern, FieldRow { path, kind }))
         .collect())
+}
+
+/// ページの記録のうち、時刻の幅が本人の消した滞在の時間と重なるものの識別子（D16（仮）・D17（仮））。
+/// 書き出しの幅の計算を、座標の有無で絞らず、ページの識別子だけに絞って使う。
+/// 次の記録はページの外も見る（幅はページの境目で変わらない）。作り直しで消えた滞在は消した時間に数えない。
+async fn in_erased_stay(
+    conn: &mut PgConnection,
+    events: &[EventRow],
+) -> Result<HashSet<Uuid>, sqlx::Error> {
+    if events.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let ids: Vec<Uuid> = events.iter().map(|e| e.id).collect();
+    let x = export::excluded_sql_scoped(
+        "transaction_timestamp()",
+        &export::ExcludedScope {
+            coordinates_only: false,
+            event_ids: Some("$1::uuid[]"),
+        },
+    );
+    let found: Vec<Uuid> = sqlx::query_scalar(&format!(
+        "WITH {} SELECT id FROM {}",
+        x.ctes(),
+        export::EXCLUDED_EVENT
+    ))
+    .bind(&ids)
+    .fetch_all(conn)
+    .await?;
+    Ok(found.into_iter().collect())
 }
 
 /// 記録ごとに、座標の形を持つ文字列の番号（`strip::candidates` の並びの 0 始まり）を引く。
