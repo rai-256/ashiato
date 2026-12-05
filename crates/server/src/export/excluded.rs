@@ -226,6 +226,22 @@ pub fn excluded_sql_scoped(snapshot_at: &str, scope: &ExcludedScope) -> Excluded
                        FROM core.event_version_live v
                        JOIN core.event_live e ON e.id = v.event_id)";
     let overlap_event = overlap_sql(events, true, snapshot_at, scope);
+    // 衛星のページ（`event_ids` が `Some`）では、窓もページの記録の組（利用者・論理ソース・端末）と、
+    // ページの最小の時刻以上の記録だけに絞る（D16。書き出しの全件の窓をページごとに走らせない）。
+    // 前の版はページでは引かないので窓にも載せない。
+    let (page_event, page_version) = match scope.event_ids {
+        Some(ids) => (
+            format!(
+                "AND EXISTS (SELECT 1 FROM core.event_live p
+                              WHERE p.id = ANY({ids})
+                                AND p.user_id = e.user_id AND p.logical_source = e.logical_source
+                                AND p.device_id IS NOT DISTINCT FROM e.device_id
+                                AND p.event_time <= e.event_time)"
+            ),
+            "AND false".to_string(),
+        ),
+        None => (String::new(), String::new()),
+    };
     let overlap_version = overlap_sql(versions, false, snapshot_at, scope);
     // 窓に載せるのは鍵の列だけ（`payload` / `raw` は載せず、窓の後に `id` で戻す。D2）。
     // 消した滞在が 0 件なら、各枝の `WHERE EXISTS` が One-Time Filter になって表を読まない（D3）。
@@ -269,11 +285,13 @@ pub fn excluded_sql_scoped(snapshot_at: &str, scope: &ExcludedScope) -> Excluded
                      FROM core.event_live e
                     WHERE EXISTS (SELECT 1 FROM erased_spans)
                       AND e.event_time <= (SELECT max(end_at) FROM erased_spans)
+                      {page_event}
                    UNION ALL
                    SELECT NULL::uuid, e.user_id, e.logical_source, e.device_id, min(e.event_time), true
                      FROM core.event_live e
                     WHERE EXISTS (SELECT 1 FROM erased_spans)
                       AND e.event_time > (SELECT max(end_at) FROM erased_spans)
+                      {page_event}
                     GROUP BY e.user_id, e.logical_source, e.device_id
                    UNION ALL
                    SELECT v.id, e.user_id, e.logical_source, e.device_id, v.event_time, false
@@ -281,6 +299,7 @@ pub fn excluded_sql_scoped(snapshot_at: &str, scope: &ExcludedScope) -> Excluded
                      JOIN core.event_live e ON e.id = v.event_id
                     WHERE EXISTS (SELECT 1 FROM erased_spans)
                       AND v.event_time <= (SELECT max(end_at) FROM erased_spans)
+                      {page_version}
                  ) q
              ) w
             WHERE w.id IS NOT NULL

@@ -175,7 +175,8 @@ async fn st45_erased_width_of_the_last_record_of_a_page_comes_from_the_next_reco
     let w = World::new().await;
     let sat = satellite(&w, &["window", "location"]).await;
     erased_ten_to_eleven(&w).await;
-    // 08:00 から 1 秒おきに 999 件、ページの最後が 09:50（座標の題名）、ページの外の次が 10:20
+    // 08:00 から 1 秒おきに 999 件、ページの最後が 09:50（座標の題名）、ページの外の次が 09:55
+    // （消した時間 10:00〜11:00 の手前で終わる。次の記録をページの中だけで探すと幅が今まで伸びて除かれてしまう）
     w.events("c02-window", "2026-11-10T08:00:00+09:00", 999)
         .await;
     let last = w
@@ -187,7 +188,7 @@ async fn st45_erased_width_of_the_last_record_of_a_page_comes_from_the_next_reco
         .await;
     w.event(
         "c02-window",
-        "2026-11-10T10:20:00+09:00",
+        "2026-11-10T09:55:00+09:00",
         json!({"app": "memo"}),
     )
     .await;
@@ -198,7 +199,7 @@ async fn st45_erased_width_of_the_last_record_of_a_page_comes_from_the_next_reco
     assert_eq!(records.len(), 1000);
     assert!(body["next_cursor"].is_string(), "次のページがあるはず");
     let record = record_of(records, last);
-    assert_eq!(keys(&record["payload"]), BTreeSet::from(["app"]));
+    assert_eq!(keys(&record["payload"]), BTreeSet::from(["app", "title"]));
 }
 
 // Scenario: 消した滞在の時間の PC の閲覧と主観は座標の欄を除き、場所は中身を渡さない
