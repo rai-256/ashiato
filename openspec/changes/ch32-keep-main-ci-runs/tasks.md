@@ -19,7 +19,7 @@
 
 ## Task 1: main への push の CI を commit ごとの組にし、その形を検査で固定する
 
-- [ ] 1.1 `tools/check-ci-ch32-concurrency.sh` を置く（実行権を付ける）。
+- [x] 1.1 `tools/check-ci-ch32-concurrency.sh` を置く（実行権を付ける）。
   引数なし: `${CHECK_CI_CH32_ROOT:-<repo の根>}/.github/workflows/ci.yml` を読み、次を全部満たせば rc=0、どれか欠ければ理由を標準エラーに出して rc=1:
   (i) workflow の単位の `concurrency` が辞書で、`group` が design D1（仮）の字面と完全に一致する。(ii) `cancel-in-progress` が `true`（group とは別に比べる）。
   (iii) `jobs` のどの job も `concurrency` を持たない。(iv) `chain` の job の `steps` に `run` が `./tools/check-ci-ch32-concurrency.sh --self-test && ./tools/check-ci-ch32-concurrency.sh` の段がちょうど 1 つあり、それが `run` が `./tools/check-version.sh` の段のすぐ次にある。
@@ -29,10 +29,10 @@
   `ref-only`（`group: ci-${{ github.ref }}`。直す前の形）・`ref-no-cancel`（`group: ci-${{ github.ref }}` と `cancel-in-progress: false`）・`d1-no-cancel`（D1 の字面のまま `cancel-in-progress: false`。(ii) だけで落ちる）・`sha-for-all`（`group: ci-${{ github.sha }}`）・`no-concurrency`（`concurrency` の塊を消す）・`job-concurrency`（`chain` の job に `concurrency: { group: x, cancel-in-progress: true }` を足す）・`no-chain-call`（`chain` から (iv) の段を消す）。
   知らない引数は使い方を出して rc=2。自己試験は本物の ci.yml の今の `concurrency` と `chain` の段に依らずに通る（良い写しを自分で作る）。
   検証: `tools/check-ci-ch32-concurrency.sh --self-test` rc=0
-- [ ] 1.2 **ci.yml を直す前に** `scripts/verify-run 1.2` を走らせ、**FAIL を記録する**（必須。今の ci.yml は `group: ci-${{ github.ref }}` で、`chain` に (iv) の段も無いので落ちる。ログの失敗が組の字面の不一致であること —— スクリプトの誤りでないこと —— を自分で確かめる）。
+- [x] 1.2 **ci.yml を直す前に** `scripts/verify-run 1.2` を走らせ、**FAIL を記録する**（必須。今の ci.yml は `group: ci-${{ github.ref }}` で、`chain` に (iv) の段も無いので落ちる。ログの失敗が組の字面の不一致であること —— スクリプトの誤りでないこと —— を自分で確かめる）。
   その後 Global Constraints の (a)・(b) のとおり ci.yml の `group` の行を置き換え、`chain` に段を 1 つ足し、`scripts/verify-run 1.2` で PASS を記録する。
   検証: `tools/check-ci-ch32-concurrency.sh` rc=0
-- [ ] 1.3 `chain` の job から検査を呼ぶ行がちょうど 1 つであることを、検査のスクリプトとは別に確かめる。
+- [x] 1.3 `chain` の job から検査を呼ぶ行がちょうど 1 つであることを、検査のスクリプトとは別に確かめる。
   検証: `bash -c 'test "$(awk "/^  chain:/{c=1;next} c&&/^  [A-Za-z0-9_-]+:/{exit} c" .github/workflows/ci.yml | grep -Fxc "      - run: ./tools/check-ci-ch32-concurrency.sh --self-test && ./tools/check-ci-ch32-concurrency.sh")" -eq 1'` rc=0
 
 ## Task 2: CI の定義を読む既存の検査が今と同じに通る
