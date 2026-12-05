@@ -32,7 +32,7 @@
 - [ ] 1.2 今の振る舞いが残ることを確かめる試験を足し、今ある試験と合わせて走らせる。1.1 の直しの後に書いてよい（この項目は直す前に落ちる必要が無い）:
   `crates/server/src/media_tests.rs` に `ch29_installed_configured_media_dir_is_not_created`（`// Scenario: 設定した置き場が無ければ作らずに書けない失敗にする`。1.1 と同じ形で `server.json` に `ASHIATO_MEDIA_DIR` = まだ無い絶対の場所 → 同じ手順 → 503・本文に `storage_unavailable`・その場所は作られていない）/
   `crates/server/src/st55_tests.rs` に `ch29_installed_start_does_not_create_export_or_copy_places`（設定の無い `server.json` で `prepare_service` → 状態の置き場の `media` はあり、`export` と `archive-copies` は無い。design D1 の「原本だけ」）/
-  `ch29_installed_media_create_failure_does_not_stop_start`（状態の置き場の `media` の場所に同じ名前のファイルを置いて作れなくし、`prepare_service` → `Ok`・`ASHIATO_MEDIA_DIR` は補われ、状態の置き場の `logs/server` の下のログに作れなかった種別の行がある。design D1。review/spec.md R3・R6）/
+  `ch29_installed_media_create_failure_does_not_stop_start`（状態の置き場の `media` の場所に同じ名前のファイルを置いて作れなくし（直しは「在るか」を先に見ずに毎回 recursive に作りに行く。在るものがフォルダなら成功、ファイルならエラーになる）、`prepare_service` → `Ok`・`ASHIATO_MEDIA_DIR` は補われ、状態の置き場の `logs/server` の下のログに作れなかった種別の行がある。design D1。review/spec.md R3・R6）/
   `ch29_relative_settings_path_creates_nothing`（作業フォルダは変えない。相対の場所 `ch29-rel-<uuid>/settings/server.json` で `apply_settings_for_service` → 作業フォルダの下に `ch29-rel-<uuid>` が無い。できていたら消してから落とす。R5）。
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; test "$(cargo test -p ashiato-server ch29_ -- --list 2>/dev/null | grep -c ": test$")" -ge 5 && scripts/quiet-run ct -- cargo test -p ashiato-server ch29_'` rc=0（`-- --list` で 5 本以上）/
   `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; test "$(cargo test -p ashiato-server st09_up_ -- --list 2>/dev/null | grep -c ": test$")" -ge 30 && scripts/quiet-run ct -- cargo test -p ashiato-server st09_up_'` rc=0（`-- --list` で 30 本以上）/
