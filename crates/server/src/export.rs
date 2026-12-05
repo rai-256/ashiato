@@ -525,6 +525,35 @@ const SATELLITE_DECLARATION_COLUMNS: &[(&str, &str)] = &[
 ];
 
 /// 衛星の承認（ST38）。追記のみで、行は消えない。生きた承認は `revoked_at` が空の行。
+const SATELLITE_READ_REQUEST_COLUMNS: &[(&str, &str)] = &[
+    ("seq", "書いた順の番号"),
+    ("user_id", "利用者の識別子"),
+    ("at", "リクエストを受けた時刻（UTC）"),
+    ("satellite_id", "読んだ衛星の番号"),
+    ("credential_id", "使った資格情報の番号"),
+    ("kind_id", "リクエストした種類の番号（種類の名前に当たったときだけ）"),
+    ("period_from", "期間の始まり（UTC。読めたときだけ）"),
+    ("period_to", "期間の終わり（UTC。読めたときだけ）"),
+    ("after_time", "カーソルの位置の出来事の時刻（UTC。読めたときだけ）"),
+    ("after_id", "カーソルの位置の記録の識別子（読めたときだけ）"),
+    (
+        "result",
+        "結果（ok・invalid_query・unknown_kind・field_only_kind・not_approved・invalid_cursor・internal）",
+    ),
+    ("returned", "返した記録の件数"),
+    ("server_version", "サーバの版"),
+];
+
+const SATELLITE_READ_RECORD_COLUMNS: &[(&str, &str)] = &[
+    ("request_seq", "リクエストの行の番号"),
+    ("user_id", "利用者の識別子"),
+    ("ord", "レスポンスの中の順"),
+    ("event_id", "返した記録の識別子"),
+    ("content_hash", "返した記録の内容ハッシュ"),
+    ("repr_sha256", "返した表現のバイト列の SHA-256（16 進）"),
+    ("removed", "除いた欄の一覧（場所と理由）"),
+];
+
 const SATELLITE_APPROVAL_COLUMNS: &[(&str, &str)] = &[
     ("id", "承認の識別子"),
     ("user_id", "利用者の識別子"),
@@ -718,6 +747,24 @@ pub const CATALOG: &[(&str, Class)] = &[
             view: "satellite_approval",
             excluded_columns: &[],
             columns: SATELLITE_APPROVAL_COLUMNS,
+        },
+    ),
+    (
+        "satellite_read_request",
+        Class::Include {
+            file: "satellite_read_requests.jsonl",
+            view: "satellite_read_request",
+            excluded_columns: &[],
+            columns: SATELLITE_READ_REQUEST_COLUMNS,
+        },
+    ),
+    (
+        "satellite_read_record",
+        Class::Include {
+            file: "satellite_read_records.jsonl",
+            view: "satellite_read_record",
+            excluded_columns: &[],
+            columns: SATELLITE_READ_RECORD_COLUMNS,
         },
     ),
     (

@@ -388,6 +388,7 @@ pub async fn read_page(
                 e.tz_id, e.schema_version, e.content_hash, e.payload
            FROM core.event_live e JOIN core.source s ON s.logical_source = e.logical_source
           WHERE s.kind_id = $1
+            AND e.withheld_at IS NULL
             AND e.event_time >= $2 AND e.event_time < $3
             AND ($4::timestamptz IS NULL OR (e.event_time, e.id) > ($4::timestamptz, $5::uuid))
           ORDER BY e.event_time, e.id

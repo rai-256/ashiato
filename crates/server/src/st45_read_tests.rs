@@ -751,6 +751,7 @@ async fn st45_read_each_request_leaves_one_access_row_with_its_status() {
     )
     .await;
 
+    #[allow(clippy::type_complexity)]
     let rows: Vec<(String, String, String, i16, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
         "SELECT route, method, outcome, status, satellite_id, satellite_credential_id
            FROM core.access_log WHERE route = '/satellite/v1/records' ORDER BY at",
