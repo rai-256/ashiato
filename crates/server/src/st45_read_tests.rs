@@ -844,3 +844,27 @@ fn st45_read_handler_source_never_touches_the_raw_event_table() {
     }
     assert!(source.contains("satellite_read::read_page"));
 }
+
+/// 本文は記録のバイト列を整形し直さずに埋める。本文から切り出したバイト列の SHA-256 が、
+/// 台帳に書くハッシュの元（`Page::records`）と同じになる（D6）。
+#[test]
+fn st45_read_body_embeds_record_bytes_verbatim() {
+    use sha2::{Digest as _, Sha256};
+    // 整形し直されると変わる形（空白・キーの並び）をわざと使う
+    let first = br#"{"z": 1,  "a":[1, 2]}"#.to_vec();
+    let second = br#"{"id":"x"}"#.to_vec();
+    let page = crate::satellite_read::Page {
+        records: vec![first.clone(), second.clone()],
+        next_cursor: Some("abc_-".into()),
+    };
+    let body = page.body();
+    let text = std::str::from_utf8(&body).unwrap();
+    let v: Value = serde_json::from_str(text).unwrap();
+    assert_eq!(v["next_cursor"], "abc_-");
+    let head = br#"{"records":["#.len();
+    assert_eq!(&body[head..head + first.len()], first.as_slice());
+    let second_at = head + first.len() + 1;
+    let cut = &body[second_at..second_at + second.len()];
+    assert_eq!(cut, second.as_slice());
+    assert_eq!(Sha256::digest(cut), Sha256::digest(&second));
+}
