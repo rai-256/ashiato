@@ -72,3 +72,49 @@
 - 結論: 申告と実測が一致（2/2 項目・検証コマンド 7 本すべて rc=0）。指摘は試験の隙間の低い重大度の 2 件（R1・R2。壊しても通る決定）
 - 確かめた範囲: 1.1・1.2 の検証コマンド 7 本を走らせ、1.1 の直す前の FAIL の証跡（tree の service.rs が base の blob・503≠201）を git で照合し、service.rs を 8 通り・1.2 の差分の検査を 1 通り壊して落ちるかを見て、書き出し・書庫の写しが無い置き場へ書く既存の試験 2 本を走らせ、check_scenarios・正典の Scenario の文・インストーラの設定の場所・携帯の 503 の扱いを読んだ
 - 見ていない範囲: Windows の上での実行（main.rs のサービスの口・`C:\ProgramData` での作成と ACL の継承）は Linux の試験だけで確かめていない（9.1 の確認バッチ）。本番の PC のサーバ・携帯から実際に原本が届くことは見ていない
+
+## /code-review（bdb471b..0d9e509）
+
+見た: Claude Code の組み込みの `/code-review`（7 件）。写しは scripts/code_review_record.py
+
+## R3. The check that a state folder exists only asks whether the settings path has a grandparent. When the state folder is a drive or filesystem root, the server creates `media` directly under that root. This happens in `create_filled_media_dir` for a settings path like `C:\settings\server.json` or `/settings/server.json`, where the state folder is `C:\` or `/`. Fix: also skip creation when the state folder has no parent (it is a root), or decide whether such a path should be refused at all.
+- 成果物: crates/server/src/service.rs:365
+- 根拠: The settings file is at C:\settings\server.json and ASHIATO_MEDIA_DIR is not set. prepare_service creates C:\media at the top of the drive and points the photo folder there.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R4. If the media folder cannot be created and the log line also cannot be written, the reason is lost with no trace. `create_filled_media_dir` discards the result of `log_server_line` with `let _`. This happens when the state folder's `logs\server` cannot be created either, for example because the state folder is read-only. Fix: when the log write fails, fall back to stderr (as `log_startup_refusal` does) and print only the kind, so the reason still reaches someone.
+- 成果物: crates/server/src/service.rs:377
+- 根拠: The state folder is not writable. The media folder fails to be created and the log write fails too. The server starts and later returns 503 dir_missing for uploads, but nothing records why the folder was never created.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R5. If any `unwrap()` in `ch29_installed_config` panics, `LOCALAPPDATA` and the `ASHIATO_*` variables are never restored. The same applies to the `ch29_*` tests in `st55_tests.rs`. The cleanup is ordinary code that runs only on success, and `env_lock` ignores poisoning, so later tests keep running in the polluted environment. Fix: restore the environment in a guard's `Drop` (an RAII guard).
+- 成果物: crates/server/src/media_tests.rs:966
+- 根拠: prepare_service returns Err and the unwrap panics. LOCALAPPDATA stays pointed at a temp folder that has already been deleted, and ASHIATO_MEDIA_DIR and ASHIATO_SETTINGS_PATH stay set. Later env-dependent tests such as st55/st59 read these leftover values and fail in a way that depends on test order.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R6. The assertion that nothing was created under the profile (LOCALAPPDATA) can never fail. Once prepare_service sets ASHIATO_MEDIA_DIR, `MediaConfig::from_env` returns before it ever reads LOCALAPPDATA, so the test passes whether or not the profile is used. Fix: either drop this assertion, or test the case it is meant to cover (the profile is never used as a fallback) with ASHIATO_MEDIA_DIR left unset.
+- 成果物: crates/server/src/media_tests.rs:992
+- 根拠: A later change makes the service path fall back to LOCALAPPDATA. The `read_dir(profile).count()==0` assertion in this test still passes and does not catch the regression.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R7. When the settings path is relative, the folder is not created, but the relative default is still written to ASHIATO_MEDIA_DIR. The `set_var` in `apply_settings_for_service` runs before and regardless of the `has_state` check. As a result, the later `MediaConfig::from_env` refuses to start with media_dir_relative. Fix: use the same rule when deciding whether to fill the value as when deciding whether to create the folder, or note in a comment that the refusal is intended. The design says the refusal is intended (R5), so this mostly needs confirming.
+- 成果物: crates/server/src/service.rs:352
+- 根拠: The service starts with `service --settings settings\server.json` (a relative path). ASHIATO_MEDIA_DIR=settings\..\media… is set, and run returns refuse_startup(media_dir_relative), so the server does not start.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R8. The existing test `st55_place_media_default_is_not_based_on_service_profile` sets LOCALAPPDATA and never restores it. With this change, `apply_settings_for_service` now actually creates `media` in a temp folder. LOCALAPPDATA still points at a temp folder that has been deleted, and that leaks into later tests. Fix: save the value first and restore it afterwards, as the new `ch29_installed_config` does.
+- 成果物: crates/server/src/st55_tests.rs:283
+- 根拠: After this test runs, LOCALAPPDATA in the test process points at a deleted temp folder. A later test that reads LOCALAPPDATA through from_env or similar resolves a different folder depending on test order.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R9. The commit messages on this branch do not follow the project's convention. They use `test(ch29):`, `docs(ch29):`, `chore(CH29):` and `fix(ch29):`, which add a scope, and `test:` is not one of the allowed prefixes. Fix: rewrite them with `fix:` / `docs:` / `chore:` + a one-line Japanese summary (put test commits under `fix:` or `chore:`).
+- 成果物: crates/server/src/st55_tests.rs:882
+- 根拠: Breaks the CLAUDE.md rule (/home/yosis/dev/ashiato2-ch29/CLAUDE.md, the git section): 「コミットは `feat:` / `fix:` / `docs:` / `chore:` + 日本語 1 行、本文に「なぜ」」. f90941525 'test(ch29): …' uses a prefix outside the allowed set.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
