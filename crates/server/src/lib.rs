@@ -301,6 +301,9 @@ mod st45_read_tests;
 /// 衛星に渡す欄の除去（ST45 / design D14・D15・D24）。
 #[cfg(test)]
 mod st45_strip_tests;
+/// 衛星に返さない記録（印・消した・書庫の印付けの隙間。ST45 / design D11・D12）。
+#[cfg(test)]
+mod st45_withhold_tests;
 #[cfg(test)]
 mod st52_web_tests;
 #[cfg(test)]

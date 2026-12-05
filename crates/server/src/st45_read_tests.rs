@@ -20,21 +20,21 @@ const TOKEN: &str = "test-token-0123456789abcdef";
 const JST: &str = "%2B09:00";
 
 /// 衛星 1 つと、その資格情報（番号, 値）。
-struct Sat {
-    id: Uuid,
-    credential: Uuid,
-    bearer: String,
+pub(crate) struct Sat {
+    pub(crate) id: Uuid,
+    pub(crate) credential: Uuid,
+    pub(crate) bearer: String,
 }
 
 /// 使い捨ての DB と、アプリの役割で繋いだ `App`。
-struct World {
-    db: testdb::ScratchDb,
-    app: App,
+pub(crate) struct World {
+    pub(crate) db: testdb::ScratchDb,
+    pub(crate) app: App,
     password: String,
 }
 
 impl World {
-    async fn new() -> Self {
+    pub(crate) async fn new() -> Self {
         let db = testdb::isolated_with_app().await;
         let password = random_password();
         let app = App::for_test(db.app.clone(), TOKEN).with_web_login(&password, 0);
@@ -42,7 +42,7 @@ impl World {
     }
 
     /// 衛星を 1 つ置く。
-    async fn satellite(&self) -> Sat {
+    pub(crate) async fn satellite(&self) -> Sat {
         let (id, identifier) = seed_satellite(&self.db.owner).await;
         self.credential_of(id, &identifier).await
     }
@@ -67,7 +67,7 @@ impl World {
         self.credential_of(id, identifier).await
     }
 
-    async fn approve(&self, sat: &Sat, kind: &str) {
+    pub(crate) async fn approve(&self, sat: &Sat, kind: &str) {
         sqlx::query(
             "INSERT INTO core.satellite_approval (id, user_id, satellite_id, kind_id, direction, granted_at)
              SELECT gen_random_uuid(), $1, $2, k.id, 'read', now() FROM core.data_kind k WHERE k.name = $3",
@@ -97,7 +97,7 @@ impl World {
     }
 
     /// 種類 `kind` の論理ソースを足す。
-    async fn source(&self, kind: &str) -> String {
+    pub(crate) async fn source(&self, kind: &str) -> String {
         let name = testdb::source(&self.db.owner, "st45-read", 21_600).await;
         self.set_kind(&name, kind).await;
         name
@@ -116,12 +116,12 @@ impl World {
     }
 
     /// 記録を 1 件置く。`time` は RFC 3339。
-    async fn event(&self, source: &str, time: &str, payload: Value) -> Uuid {
+    pub(crate) async fn event(&self, source: &str, time: &str, payload: Value) -> Uuid {
         self.event_with(source, time, None, payload, &Uuid::new_v4().to_string())
             .await
     }
 
-    async fn event_with(
+    pub(crate) async fn event_with(
         &self,
         source: &str,
         time: &str,
@@ -155,7 +155,7 @@ impl World {
     }
 
     /// 記録を `count` 件、`start` から 1 秒おきに置く。
-    async fn events(&self, source: &str, start: &str, count: i32) {
+    pub(crate) async fn events(&self, source: &str, start: &str, count: i32) {
         sqlx::query(
             "INSERT INTO core.event
                (id, user_id, logical_source, device_id, origin, event_time,
@@ -174,7 +174,7 @@ impl World {
         .unwrap();
     }
 
-    async fn get(&self, bearer: Option<&str>, uri: &str) -> (StatusCode, String) {
+    pub(crate) async fn get(&self, bearer: Option<&str>, uri: &str) -> (StatusCode, String) {
         self.get_with(&self.app, bearer, uri).await
     }
 
@@ -187,7 +187,7 @@ impl World {
     }
 
     /// 11-10 の 1 日（日本時間）を `kind` で読む。
-    async fn day(&self, sat: &Sat, kind: &str) -> (StatusCode, String) {
+    pub(crate) async fn day(&self, sat: &Sat, kind: &str) -> (StatusCode, String) {
         self.get(Some(&sat.bearer), &day_uri(kind)).await
     }
 
@@ -203,12 +203,12 @@ impl World {
     }
 }
 
-fn uri(kind: &str, from: &str, to: &str) -> String {
+pub(crate) fn uri(kind: &str, from: &str, to: &str) -> String {
     format!("/satellite/v1/records?kind={kind}&from={from}&to={to}")
 }
 
 /// 2026-11-10 の 1 日（日本時間）。
-fn day_uri(kind: &str) -> String {
+pub(crate) fn day_uri(kind: &str) -> String {
     uri(
         kind,
         &format!("2026-11-10T00:00:00{JST}"),
@@ -216,11 +216,11 @@ fn day_uri(kind: &str) -> String {
     )
 }
 
-fn json_of(body: &str) -> Value {
+pub(crate) fn json_of(body: &str) -> Value {
     serde_json::from_str(body).unwrap()
 }
 
-fn ids(body: &Value) -> Vec<String> {
+pub(crate) fn ids(body: &Value) -> Vec<String> {
     body["records"]
         .as_array()
         .unwrap()

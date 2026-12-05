@@ -18,6 +18,8 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::export;
+use crate::stay_store::{self, LocationScope};
+use crate::withhold;
 use strip::{Candidate, FieldRow, StripInput};
 
 /// 1 回に返す記録の上限（D5（仮））。
@@ -360,19 +362,22 @@ pub async fn read_page(
     }
 
     // 3. 承認（not_approved）。有効な読む承認の行で決める（D3）
-    let approved: HashSet<String> = sqlx::query_scalar(
-        "SELECT k.name
+    let approvals: Vec<(String, Uuid)> = sqlx::query_as(
+        "SELECT k.name, a.user_id
            FROM core.satellite_approval a JOIN core.data_kind k ON k.id = a.kind_id
           WHERE a.satellite_id = $1 AND a.direction = 'read' AND a.revoked_at IS NULL",
     )
     .bind(caller.satellite)
     .fetch_all(&mut *conn)
-    .await?
-    .into_iter()
-    .collect();
-    if !approved.contains(kind_name) {
+    .await?;
+    let user = approvals
+        .iter()
+        .find(|(name, _)| name == kind_name)
+        .map(|(_, user)| *user);
+    let approved: HashSet<String> = approvals.into_iter().map(|(name, _)| name).collect();
+    let Some(user) = user else {
         return refuse(conn, caller, now, &row, Refusal::NotApproved).await;
-    }
+    };
 
     // 4. カーソル（invalid_cursor）
     if let Some(text) = &query.cursor {
@@ -383,23 +388,42 @@ pub async fn read_page(
     }
 
     // 5. 記録（出来事の時刻が from 以上 to 未満。並びは event_time, id。1 件多く取って次のページの有無を知る）
-    let mut events: Vec<EventRow> = sqlx::query_as(
+    // 返さない記録は、ページで区切る前に除く（D11（仮）・D12（仮））。
+    let scope = LocationScope::of_user(&mut *conn, user).await?;
+    let mut events: Vec<EventRow> = sqlx::query_as(&format!(
         "SELECT e.id, e.logical_source, e.origin, e.event_time, e.end_time, e.tz_offset_min,
                 e.tz_id, e.schema_version, e.content_hash, e.payload
            FROM core.event_live e JOIN core.source s ON s.logical_source = e.logical_source
           WHERE s.kind_id = $1
-            AND e.withheld_at IS NULL
+            AND e.raw <> '' AND e.withheld_at IS NULL
+            AND NOT EXISTS (SELECT 1 FROM core.event o
+                             WHERE o.withheld_at IS NOT NULL AND ({same_hash}))
+            AND NOT EXISTS (SELECT 1 FROM core.event o
+                             WHERE o.withheld_at IS NOT NULL AND ({same_visit}))
+            AND NOT ((e.logical_source = ANY($7) OR e.logical_source = ANY($8))
+                     AND {item_located} AND {in_withheld})
+            AND NOT EXISTS (SELECT 1 FROM core.stay_erased s
+                             WHERE s.user_id = e.user_id AND {erased} AND {within})
             AND e.event_time >= $2 AND e.event_time < $3
             AND ($4::timestamptz IS NULL OR (e.event_time, e.id) > ($4::timestamptz, $5::uuid))
           ORDER BY e.event_time, e.id
           LIMIT $6",
-    )
+        same_hash = withhold::folded_by_hash_sql("e", "o"),
+        same_visit = withhold::folded_visit_sql("e", "o"),
+        item_located = stay_store::item_located_sql("e"),
+        in_withheld = withhold::in_withheld_time_sql("e", true),
+        erased = stay_store::user_erased_stay_sql("s", 9),
+        within = LocationScope::within_sql("e", "$7", "$8", "s.start_at", "s.end_at"),
+    ))
     .bind(kind_id)
     .bind(from)
     .bind(to)
     .bind(row.after.map(|(t, _)| t))
     .bind(row.after.map(|(_, id)| id))
     .bind(i64::try_from(PAGE_SIZE + 1).unwrap_or(i64::MAX))
+    .bind(&scope.points)
+    .bind(&scope.intervals)
+    .bind(format!("{}%", stay_store::REBUILD_PREFIX))
     .fetch_all(&mut *conn)
     .await?;
     let has_next = events.len() > PAGE_SIZE;
