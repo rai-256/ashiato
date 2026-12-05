@@ -47,7 +47,7 @@
 
 ## Task 3: 記録を読むエンドポイント・承認・期間とページ（D1〜D5（仮）・D25・D26・D8（仮）の書き方）
 
-- [ ] 3.1 `crates/server/src/satellite_read.rs` に `read_page` を置き、`satellite_api.rs` に `GET /satellite/v1/records` のハンドラを足して `lib.rs` の router に固定の文字列の `.route(` で足す（メソッド違いは既存の `method_not_allowed`）。
+- [x] 3.1 `crates/server/src/satellite_read.rs` に `read_page` を置き、`satellite_api.rs` に `GET /satellite/v1/records` のハンドラを足して `lib.rs` の router に固定の文字列の `.route(` で足す（メソッド違いは既存の `method_not_allowed`）。
   パラメータの読み方・エラーレスポンスの順・期間（出来事の時刻が `from` 以上 `to` 未満）・並び（`event_time, id`）・1,001 件取って 1,000 件を返すページ・カーソル（D5（仮）。署名しない base64url の JSON）・承認（D3。同じトランザクションで確かめる）・重複の行をまとめないこと（D7（仮））を実装する。この Task から、欄の除去（Task 2 の関数。消した滞在の時間は Task 6 まで「入らない」として呼ぶ）を通した記録だけを返す。
   台帳のリクエストの行・記録の行と、読み出しの記録の行を同じトランザクションで書いてから返す（D8（仮））: `access_log::middleware` は、このエンドポイントで衛星の資格情報を通したリクエストの行を書かず、ハンドラが `AccessLog` の新しい「トランザクションで書く」関数で書く。`access_log.rs:171` の注記を直す。
   D26 の検査: `satellite_api.rs` のソースに `core.event` の文字列が無いことを grep で確かめるテストを 1 本置く（印なし）
