@@ -119,7 +119,7 @@
 
 ## Task 11: 台帳の量と期間のインデックス（D19（仮）・D21）
 
-- [ ] 11.1 `tools/st45-ledger-volume.sh` を置く（DB の URL を引数か環境で受け、論理ソースごとの直近 30 日の 1 日あたりの件数と、想定（引数で変えられる。既定は「1 週間の `location`・`window`・`browser-history`・`app-usage` を 1 日 20 問」）から台帳の年の行数とバイトを出す。`--self-test` で材料の DB に当てて数を確かめる）。
+- [x] 11.1 `tools/st45-ledger-volume.sh` を置く（DB の URL を引数か環境で受け、論理ソースごとの直近 30 日の 1 日あたりの件数と、想定（引数で変えられる。既定は「1 週間の `location`・`window`・`browser-history`・`app-usage` を 1 日 20 問」）から台帳の年の行数とバイトを出す。`--self-test` で材料の DB に当てて数を確かめる）。
   テスト用の DB で 1 回走らせ、結果を design.md の D19（仮）の節に「年の量:」で始まる行として書き足す。読み出しの関数の照会の `EXPLAIN` をテスト用の DB で見て、1 日分の期間の計画が `core.event` の Seq Scan なら移行に `(user_id, logical_source, event_time, id)` のインデックスを足す（足したか・足さなかった理由と `EXPLAIN` の要点を D21 に「インデックス:」で始まる行として書き足す）
   検証: `tools/st45-ledger-volume.sh --self-test` rc=0 / `tools/check-migrations.sh` rc=0 /
   `bash -c 'grep -q "^- 年の量:" openspec/changes/st45-satellite-read-gate/design.md && grep -q "^- インデックス:" openspec/changes/st45-satellite-read-gate/design.md'` rc=0
