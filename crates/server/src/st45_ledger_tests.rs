@@ -82,11 +82,12 @@ async fn st45_ledger_rows_cannot_be_rewritten() {
 async fn st45_ledger_app_role_can_append_and_read_only() {
     let app = testdb::app_pool().await;
     let seq = put_one(&app).await;
-    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM core.satellite_read_request WHERE seq = $1")
-        .bind(seq)
-        .fetch_one(&app)
-        .await
-        .unwrap();
+    let n: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM core.satellite_read_request WHERE seq = $1")
+            .bind(seq)
+            .fetch_one(&app)
+            .await
+            .unwrap();
     assert_eq!(n, 1);
 }
 

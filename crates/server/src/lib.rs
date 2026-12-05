@@ -258,6 +258,9 @@ mod sources_tests;
 /// 衛星向けの API の契約（ST42）。
 #[cfg(test)]
 mod st42_tests;
+/// 衛星の読み出しの台帳の置き場・錠・付与（ST45 / design D18）。
+#[cfg(test)]
+mod st45_ledger_tests;
 #[cfg(test)]
 mod st52_web_tests;
 #[cfg(test)]
@@ -279,9 +282,6 @@ pub mod stay_store;
 /// 滞在の移行・作り直し・読み出し（ST16）。
 #[cfg(test)]
 mod stay_tests;
-/// 衛星の読み出しの台帳の置き場・錠・付与（ST45 / design D18）。
-#[cfg(test)]
-mod st45_ledger_tests;
 #[cfg(test)]
 pub mod testdb;
 /// 試験の足場の繋ぎ先（回の database）を本物の DB で見る（CH04）。
