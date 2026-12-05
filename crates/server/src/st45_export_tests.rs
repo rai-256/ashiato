@@ -54,7 +54,10 @@ async fn st45_export_includes_both_ledger_files_with_all_columns() {
     let sat_id = sat.to_string();
     let requests: Vec<Value> = scan(&path, "satellite_read_requests.jsonl", &sat_id);
     assert_eq!(requests.len(), 2, "リクエストの行: {requests:?}");
-    let seqs: BTreeSet<i64> = requests.iter().map(|r| r["seq"].as_i64().unwrap()).collect();
+    let seqs: BTreeSet<i64> = requests
+        .iter()
+        .map(|r| r["seq"].as_i64().unwrap())
+        .collect();
     assert_eq!(seqs, BTreeSet::from([ok, denied]));
     let records: Vec<Value> = scan(&path, "satellite_read_records.jsonl", "")
         .into_iter()
@@ -83,7 +86,10 @@ async fn st45_export_includes_both_ledger_files_with_all_columns() {
 
     // 説明書の「入るもの」に 2 つのファイルの名前がある
     let readme = text(&path, "README.txt");
-    for name in ["satellite_read_requests.jsonl", "satellite_read_records.jsonl"] {
+    for name in [
+        "satellite_read_requests.jsonl",
+        "satellite_read_records.jsonl",
+    ] {
         assert!(readme.contains(name), "説明書に {name} が無い");
     }
 }

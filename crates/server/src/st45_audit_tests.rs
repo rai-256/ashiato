@@ -481,7 +481,9 @@ async fn st45_audit_ledger_does_not_appear_in_reads_or_to_satellites() {
     assert!(!bodies.is_empty());
     // 試験が空振りでない証拠: 画面の cookie が効き（401 でない）、記録を返す読み出しが 200 で本文に記録の id を含む
     assert!(
-        bodies.iter().all(|(_, s, _)| *s != StatusCode::UNAUTHORIZED),
+        bodies
+            .iter()
+            .all(|(_, s, _)| *s != StatusCode::UNAUTHORIZED),
         "cookie が効いていない: {:?}",
         bodies.iter().map(|(u, s, _)| (u, s)).collect::<Vec<_>>()
     );
