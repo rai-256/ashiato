@@ -18,3 +18,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE ashiato_owner IN SCHEMA core
 -- 更新の履歴は読むことと足すことだけ（ST51 / design D10）。全部の表への付与の後ろで UPDATE・DELETE を外す。
 -- 書き換えの門は所有者の接続でも断る。実行時の役割は起動の行を書く（D2）ので INSERT は残す。
 REVOKE UPDATE, DELETE ON core.update_history FROM ashiato_app;
+
+-- 衛星の読み出しの台帳は読むことと足すことだけ（ST45 / design D18）。`seq` の列は USAGE（nextval）だけ。
+REVOKE UPDATE, DELETE ON core.satellite_read_request, core.satellite_read_record FROM ashiato_app;
+REVOKE SELECT ON SEQUENCE core.satellite_read_request_seq_seq FROM ashiato_app;
