@@ -151,6 +151,8 @@ OpenSpec の capability は `openspec/specs/<名前>/spec.md` に残り続ける
 > - 経緯は `docs/audit/2026-10-09-satellite-foundation.md` と `docs/audit/2026-10-11-consistency.md`
 > - ★ 2026-11-27 ST42 の上流（`openspec/changes/st42-satellite-api-contract/proposal.md`）: `data-sensitivity` に ST42 を足した（衛星向けの契約の口を、API の合言葉と画面のログインで通る口の範囲から外す。前倒しではない）。
 >   `record-envelope` の ST42 は FR-103 の「記録の封筒の形」の割り当てで、封筒は衛星が書く口を作る ST39 が衛星向けの契約の同じ版に追加として載せる（ST42 は delta を置かない。`docs/handoff/ST39.md`）
+> - ★ 2026-12-05 ST45 の上流（`openspec/changes/st45-satellite-read-gate/proposal.md`）: FR-103 の記録の形のうち**読む側**（衛星が記録を読むエンドポイントが返す記録のフィールド・型・時刻の書き方）は、ST45 が衛星向けの契約の版 1（`1.2`）に先に載せて凍らせる。
+>   書く側の記録の形は今どおり ST39 が持ち、読む側の形と揃える（`docs/handoff/ST39.md`）。capability の表は変えない
 > - ★ 2026-12-02 ST24 の上流（`openspec/changes/st24-withhold-from-satellites/proposal.md`）: 上の「ST24 は 7 つの capability を MODIFIED する」は、4 段階の感度を印へ読み替える前提の見込みだった。
 >   ST24 は 4 段階の列と既定の値をそのまま残し（深掘り C1）、印を新しい列に持つので、`derived-records` と `desktop-collection` には delta を置かない（4 段階の値を固定した Scenario は今も正しい）。
 >   delta を置くのは `data-sensitivity`（ADDED）・`browsing-views`（ADDED。1 日の画面の印の操作。前倒しではない）・`data-durability`（ADDED）・`record-envelope` / `subjective-log` / `personal-entities`（錠と束ねた形の MODIFIED）。
@@ -569,3 +571,14 @@ OpenSpec の capability は `openspec/specs/<名前>/spec.md` に残り続ける
 >   ST62 は送信契約の版の受け付け（FR-124・FR-130）の数え方を変えるので `record-envelope` にも積む
 > - ST50・ST52・ST53・ST57 は archive 済みで作り直さない。満たす要件の本文が変わったので生成物（`ST<NN>.md`）だけ貼り直した。旧い形（印 `v*`・`-beta.N`・番号のチャンネル）は ST61〜ST64 が置き換える（整合の確認の C1・C12）
 > - 優先は ST61 → ST62（本人の言葉「最優先は形をつくること」）。本人の環境の移行（ST64）は手で 1 回入れ直す程度を受け入れる
+
+> **訂正（2026-12-04、ST45 の深掘り第 1 回の答え。整合の確認 `docs/audit/2026-12-04-st45-consistency.md` の C3）**
+>
+> **要件の側でも、satisfies に無い条項を ST45 が満たす**（ST45 の深掘りが要件に ★ を足したもの）。本体の Story は変えない:
+>
+> | 要件 | 本体の Story | ST45 が満たす条項 |
+> |---|---|---|
+> | FR-50（削除） | ST22 | 衛星と AI への読み出しで、消した滞在の時間に入る記録から座標をソースを問わず抜く（撮影位置と文字の欄の座標。時間は幅で読む）（★ 2026-12-04。Q1） |
+> | FR-88（種類） | ST38 | 位置を承認していない衛星には、PC の閲覧とウィンドウの文字の欄・主観のひとことの座標も欄ごと抜く（★ 2026-12-04。Q4） |
+>
+> ST45 の完了の判定に欄の抜き取りを 1 行足し、judged を 2026-12-04 にした。
