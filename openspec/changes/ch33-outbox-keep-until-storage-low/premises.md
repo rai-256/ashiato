@@ -13,7 +13,7 @@
 | 保持の値は `RetentionPolicy` にだけあり、90 日は破棄（`Retention.enforce`）と 83 日の知らせ・知らせの「あと N 日」（`LocationService.kt:1629`）が読む | 変える箇所の範囲 | `collector-android/app/src/main/kotlin/dev/ashiato/collector/Retention.kt` と `rg RetentionPolicy` | 3 か所 | 実物（コード） | 2 |
 | `StatFs.availableBytes` は OS が消せるキャッシュを空きに数えない（`StorageManager.getAllocatableBytes` は数える） | 空き不足の判定にどの値を読むか（Q4 の下限） | 公式文書 https://developer.android.com/reference/android/os/storage/StorageManager#getAllocatableBytes(java.util.UUID) 。エミュレータで空きを埋めて実測するのは tasks に置く（確かさ 4 にしてから値を決める） | 未実測 | 公式文書 | 2 |
 | 2026-11-23〜12-04 の不達のあいだ、記録は携帯の未送信に溜まっていた（サーバが恒久的な拒否を返して携帯がその場で捨てていなかった） | Q2・Q6 の知らせがその場面で鳴るか | 携帯のログの `send_failed` / `dropped` の種別を見る（携帯の中は WSL から届かない） | 確かめていない | 知識 | 1 |
-| 溜まりが 90 日分（129,600 件・1.9 GB）を超えても、新しい記録は 1 時間以内に届く | NFR-1 の Scenario の量（上限が外れて溜まりが大きくなりうる） | 送り切りの時間をエミュレータで実測する（tasks に置く） | 未実測 | 既存のテスト材料（device-collection の 90 日分の試験） | 2 |
+| 溜まりが 90 日分（129,600 件・約 94 MB）を超えても、新しい記録は 1 時間以内に届く | NFR-1 の Scenario の量（上限が外れて溜まりが大きくなりうる） | 送り切りの時間をエミュレータで実測する（tasks に置く） | 未実測 | 既存のテスト材料（device-collection の 90 日分の試験） | 2 |
 
 捨てる規則（Q4）は `loss: discarded` を持つが、問うているのは「どれだけ捨てるか」の方針で、空きの読み方（確かさ 2）には依らない。
 読み方と下限の値は、tasks の実測で確かさ 4 にしてから決める（spec の段で D（仮）と反転条件に書く）。
