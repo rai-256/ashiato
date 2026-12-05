@@ -1,0 +1,41 @@
+{
+  "status": "accepted",
+  "digest": "6da4ec5d49cc9db82270b078aee9d177b361e529129c93d947a4cd381a8fc23d",
+  "head": "4a96cfe427e7e2001164ab69a02324b40b42e1ae",
+  "answers": "deep-answers-2.txt",
+  "picked": "合意する",
+  "notes": [],
+  "at": "2026-12-05T02:33:31Z",
+  "minor_accepted": [
+    {
+      "id": "IMP-01",
+      "severity": "medium",
+      "title": "2 つの AI の最初の承認が、この版に更新した日から効く"
+    },
+    {
+      "id": "IMP-02",
+      "severity": "medium",
+      "title": "規則に無い書き方の座標は見落として渡る"
+    },
+    {
+      "id": "IMP-03",
+      "severity": "medium",
+      "title": "退避から戻すか前の版へ戻すと、台帳の行が消える"
+    },
+    {
+      "id": "IMP-06",
+      "severity": "medium",
+      "title": "退避から戻すと、取り消した承認が戻り、衛星がまた読める"
+    },
+    {
+      "id": "IMP-04",
+      "severity": "low",
+      "title": "後から届いた記録を、衛星は期間を読み直さないと見落とす"
+    },
+    {
+      "id": "IMP-05",
+      "severity": "low",
+      "title": "設定画面の「位置に属する欄」に、PC と主観の欄が出ない"
+    }
+  ]
+}
