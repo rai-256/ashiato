@@ -8,7 +8,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Root } from "../Root";
 import { msg } from "../messages";
-import { REFUSAL_KINDS, type Satellite } from "../satellites";
+import { APPROVALS_CHANGED, REFUSAL_KINDS, type Satellite } from "../satellites";
 import satelliteRs from "../../../crates/server/src/satellite.rs?raw";
 
 const VALUE = "ashsat_dev.example.booklog_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_ABCDE";
@@ -26,6 +26,8 @@ const sat = (identifier: string, name: string, builtin: boolean, labels: string[
     issued_at: "2026-10-10T00:00:00Z",
     last_used_at: i === 0 ? null : "2026-10-21T07:40:00Z",
   })),
+  kinds: [],
+  declared: false,
 });
 
 let satellites: Satellite[];
@@ -47,7 +49,7 @@ beforeEach(() => {
   window.location.hash = "#/settings";
   vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
-    if (path === "/api/satellites" && method === "GET") return Promise.resolve(res(200, satellites));
+    if (path === "/api/satellites" && method === "GET") return Promise.resolve(res(200, { pending_total: 0, satellites }));
     if (method !== "GET") posts.push({ path, body: init?.body === undefined ? undefined : JSON.parse(String(init.body)) });
     if (refusal !== null) return Promise.resolve(res(refusal.status, { error: refusal.error }));
     if (method === "POST" && path.endsWith("/credentials")) {
@@ -115,9 +117,10 @@ describe("衛星と資格情報の節", () => {
     const form = screen.getByTestId("satellite-issue-form");
     expect(within(form).getByRole("heading").textContent).toContain("読書ログ");
     fireEvent.change(within(form).getByRole("textbox"), { target: { value: "タブレット" } });
+    fireEvent.change(within(form).getByLabelText(/パスワード/), { target: { value: "pw-for-test" } });
     fireEvent.click(within(form).getByRole("button", { name: "発行する" }));
     await waitFor(() => expect(screen.getByTestId("satellite-credential-value").textContent).toBe(VALUE));
-    expect(posts[0]).toEqual({ path: "/api/satellites/id-dev.example.booklog/credentials", body: { label: "タブレット" } });
+    expect(posts[0]).toEqual({ path: "/api/satellites/id-dev.example.booklog/credentials", body: { label: "タブレット", password: "pw-for-test" } });
     expect(setItem).not.toHaveBeenCalled();
     expect(localStorage.length + sessionStorage.length).toBe(0);
     expect(window.location.href).not.toContain("ashsat_");
@@ -150,6 +153,21 @@ describe("衛星と資格情報の節", () => {
     fireEvent.click(screen.getByRole("button", { name: "衛星を登録" }));
     expect(screen.queryByTestId("satellite-issue-form")).toBeNull();
     expect(screen.getAllByTestId("satellite-register-form").length).toBe(1);
+  });
+
+  it("衛星を外したら、承認待ちの帯に読み直しを知らせる（R8）", async () => {
+    await open();
+    const heard = vi.fn();
+    window.addEventListener(APPROVALS_CHANGED, heard);
+    try {
+      fireEvent.click(within(card("dev.example.booklog")).getByRole("button", { name: "外す" }));
+      const confirm = screen.getByTestId("satellite-remove-confirm");
+      fireEvent.click(within(confirm).getByRole("button", { name: "外す" }));
+      await waitFor(() => expect(posts.some((p) => p.path.endsWith("/satellites/id-dev.example.booklog"))).toBe(true));
+      await waitFor(() => expect(heard).toHaveBeenCalled());
+    } finally {
+      window.removeEventListener(APPROVALS_CHANGED, heard);
+    }
   });
 
   it("操作の対象に大きさの指定が付いている（24 px、外すと確認は 44 px）", async () => {

@@ -16,5 +16,57 @@
     "reask": "",
     "visual": [],
     "at": "2026-12-03T03:02:24Z"
+  },
+  {
+    "answers": "deep-answers-3.txt",
+    "ids": [
+      "Q5"
+    ],
+    "spec_digest": "7559d1657dee0c93a3843fe388cbc1bd534d545d6f6bcc89850fb7aa11c14a71",
+    "other": "D17（仮）の本文と、それに当たる data-sensitivity の文・Scenario —— 時刻順の記録に書庫の記録が並び、画面は滞在の印だけの記録に外すボタンを出さないので 409 を受けない、それでも 409 が返ったらほかの失敗と同じに扱う。1 件で付けた記録が外しても件数 0 で印を保つのは滞在の印の範囲（D13）に入る種類だけにし、範囲に入らない種類は時間帯の中でも件数 1 で外れる（design D17・data-sensitivity:287-288・Scenario「滞在の印の範囲に入らない記録は、時間帯の中でも 1 件で外せる」・Task 4.1・tasks 9.1 の 409 の行・本数 87 / -ge 17 / -ge 69）/ D16（仮）の読み出しの欄の名前と値 —— `withheld_by: \"user\" | \"user:span\" | null`（design D16・tasks 7.1・Global Constraints の名前の行）/ D23（仮）の見出しと本文 —— 滞在の外す確認の文を「この滞在とその時間の位置の印を外しますか。」とし、まとめて外す確認だけ件数を出す / D25（仮）の本文 —— 「チェック」を「ボタン」に言い換えた。外す応答が件数 0 のときは、その記録が出ている行（滞在の行・移動などの行）の `/day/records` を読み直し、`withheld`・`withheld_by` のとおりに出す（design D25・spec:96・D31 と D32 のその参照の文・tasks 9.1・Scenario「外した件数が 0 でも印が無ければ、印の無い表示に変わる」と本数 88）/ D33（仮）—— 畳まれない時刻順の記録 1 件の行の右に、畳んだ行の中の 1 件と同じボタンと確認を置く（design D33・provisional.jsonl・spec:88 の閉じた行の並び・spec:173 の WHEN「…がある滞在の行を開く」・tasks 9.1 の置き場）/ D35（仮）—— 離席の行の印を、離席した記録と戻った記録の対にそろえる。1 件で付ける・外すときは対の両方に付け・外し、印のある離席した記録と対になる戻った記録が後から届いたら印を付ける。対の鍵は離席の始まりの時刻（戻った記録も離席の始まりを記録の時刻として持つ）。読み出しは行を作る 1 件の印をそのまま返す。Q5 で見せた細部（行を作る 1 件に付ける）より広い（design D35・provisional.jsonl・data-sensitivity の Requirement「離席の記録は、離席した記録と戻った記録の対で印を持つ」とその導出の文と Scenario 3 本・browsing-views:43 の「離席の行の印は、その行を作る記録の対にそろう」の文・proposal の画面の節の「離席の行の印は…対にそろえる」・tasks 11.1（`st24_away_pair_` の試験 3 本・偽データの時刻・`-ge 3`・`-ge 83`）・本数 95 のうち data-sensitivity の 3 本）/ D36（仮）—— 1 日の一覧の取れていない時間の行（離席・PC の停止・除外・スマホの行）には印の操作を置かない。同じ記録は、その時間を含む行を開いた時刻順の記録で付けられる（design D36・provisional.jsonl・browsing-views:39・:43 の「1 日の一覧の取れていない時間の行は記録の識別子を持たず…一覧の行に置かないことは design D36（仮）」の文・tasks 11.2 の「`GapRow` には置かない（D36（仮））」・Global Constraints の仮の一覧）",
+    "other_decisions": [
+      "D16",
+      "D17",
+      "D23",
+      "D25",
+      "D33",
+      "D35",
+      "D36"
+    ],
+    "reask": "",
+    "visual": [],
+    "at": "2026-12-04T00:00:32Z"
+  },
+  {
+    "answers": "deep-answers-5.txt",
+    "ids": [
+      "Q5",
+      "Q6"
+    ],
+    "spec_digest": "04c11bce78fdab6afeaa240d998dc003ec91f916e633be2163c132d8c19b9644",
+    "other": "tasks の Global Constraints の仮の一覧に D37（仮）を足した（「D33・D35・D36」→「D33・D35〜D37」。tasks.md:17。記載漏れの直しで D37 の本文・Scenario・試験は変えていない）/ R50 の処置の Task 12.2（tasks.md:155-159）と、tasks.md:14 の本数のうちその 4 本の分 —— settle で足した Scenario 4 本を、振る舞いを変えずにいまの試験で確かめる Task。4 本の振る舞いはそれぞれ D17（仮）（「統合で広がった部分の位置の 1 件の印を外しても、滞在の印は残る」。design.md:107 の「印を持つ今読める滞在の時間（D29（仮）と同じ判定。統合で広がった部分も入る。code.md R18）」）・D37（仮）（「吸収された滞在の気分も…一緒に外れる」。design.md:216-220）・D35（仮）（「別の端末の同じ時刻の離席の記録は、対として扱わない」。design.md:208 の対を探す鍵に端末）・D25（仮）（「まとめて外す途中で滞在の印が残る記録があっても…その場で出る」。design.md:148 の「成功で変え」「件数 0 のときは…読み直し、withheld・withheld_by のとおりに出す」）の節が書く",
+    "other_decisions": [
+      "D17",
+      "D25",
+      "D35",
+      "D37"
+    ],
+    "reask": "",
+    "visual": [],
+    "at": "2026-12-04T06:03:23Z"
+  },
+  {
+    "answers": "deep-answers-6.txt",
+    "ids": [
+      "Q7"
+    ],
+    "spec_digest": "bd388539c9a5cf8d786ccf38d665a17326dbff60da1c0f75c9535e20fbc3f565",
+    "other": "tasks の Global Constraints の仮の一覧に D39（仮）を足した（「D16〜D30・D33・D35〜D37」→「D16〜D30・D33・D35〜D37・D39」。tasks.md:17。R58 の処置で、HEAD の時点からの記載漏れの直し。D39 の本文・Scenario・試験は変えていない）",
+    "other_decisions": [
+      "D39"
+    ],
+    "reask": "",
+    "visual": [],
+    "at": "2026-12-04T09:50:07Z"
   }
 ]

@@ -11,6 +11,7 @@ export API_TOKEN="${API_TOKEN:-panic-token-0123456789abcdef}"
 export WEB_PASSWORD="${WEB_PASSWORD:?.env を読み込む（set -a; . ./.env; set +a）か WEB_PASSWORD を渡す}"
 export WEB_SESSION_KEY="${WEB_SESSION_KEY:-panic-session-key-0123456789abcdef}"
 export ASHIATO_SELFTEST_PANIC=1
+export ASHIATO_BACKUP=off   # 使い捨ての DB のサーバは毎日のバックアップ（ST30）を起こさない
 LOG=$(mktemp)
 # SRV が無いときに kill 0 にしない（プロセスグループ全体を止める。tools/smoke.sh と同じ）
 cleanup(){ if [ -n "${SRV:-}" ]; then kill "$SRV" 2>/dev/null || true; fi; docker compose down -v >/dev/null 2>&1 || true; }

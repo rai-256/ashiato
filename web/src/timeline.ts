@@ -217,6 +217,9 @@ export const TIMELINE_PAIRS = {
 } as const;
 export type TimelineRole = keyof typeof TIMELINE_PAIRS;
 
+/** 印の付き方（列 `withheld_by` の値のまま。ST24 / D16）。 */
+export type WithheldBy = "user" | "user:span";
+
 /** `GET /day/records` の 1 件（D8）。`kind` は `foreground` / `away` / `stopped` / `excluded` / `visit` / `unavailable` / `archive`。 */
 export interface DayRecord {
   id: string;
@@ -230,9 +233,19 @@ export interface DayRecord {
   title?: string;
   domain?: string;
   count?: number;
+  /** 出さない印があるか（印で絞らない。ST24 / D9） */
+  withheld?: boolean;
+  /** 印の付き方。`user`: 1 件で付けた / `user:span`: 滞在の印で付いた / 印が無ければ null（ST24 / D16・D32） */
+  withheld_by?: WithheldBy | null;
 }
 
 const optStr = (v: unknown): boolean => v === undefined || typeof v === "string";
+
+const WITHHELD_BY: readonly unknown[] = ["user", "user:span"] satisfies WithheldBy[];
+/** 印の 2 列の型の守り（`withheld` は真偽、`withheld_by` は null か既知の値。無くてもよい。code.md R25）。 */
+const withheldOk = (r: Record<string, unknown>): boolean =>
+  (r.withheld === undefined || typeof r.withheld === "boolean") &&
+  (r.withheld_by === undefined || r.withheld_by === null || WITHHELD_BY.includes(r.withheld_by));
 
 export const isDayRecords = (v: unknown): v is DayRecord[] =>
   isArr(
@@ -249,7 +262,8 @@ export const isDayRecords = (v: unknown): v is DayRecord[] =>
       optStr(r.app) &&
       optStr(r.title) &&
       optStr(r.domain) &&
-      (r.count === undefined || isNum(r.count)),
+      (r.count === undefined || isNum(r.count)) &&
+      withheldOk(r),
   );
 
 /** 同じアプリの連続を畳んだ 1 行（D8）。`end` は中の最後の記録の終わり（点なら出来事の時刻）。 */
@@ -268,6 +282,13 @@ export type Folded = { at: "one"; record: DayRecord } | FoldRun;
 
 /** 畳む記録の種類。取れていない時間（離席・停止・除外・取れていない）は畳まず 1 行ずつ出す（D8）。 */
 const FOLDABLE_KINDS: readonly string[] = ["foreground", "visit", "archive"];
+
+/**
+ * 「衛星に出さない」の印を付けられる記録。`/day/records` に出る時刻順の記録 1 件の全部（ST24 / Q2・Q5。D34）:
+ * 前景・訪問・書庫に加え、離席・停止・除外の件数・取れていない区間も、記録の識別子を持つ 1 件として同じボタンを置く。
+ * 後ろに下がった記録（`background`）は画面に出ない（区切りにだけ使う）ので対象外。
+ */
+export const isMarkable = (r: DayRecord): boolean => r.kind !== "background";
 
 const runKey = (r: DayRecord): string => `${r.source}\u0000${r.display_name ?? ""}\u0000${r.app ?? ""}`;
 

@@ -757,7 +757,7 @@ def check(value):
     assert '\n      # spec の Scenario' in value[soak_step_start:]
     soak_step_end = value.index('\n      # spec の Scenario', soak_step_start)
     assert 'timeout-minutes: 15' in value[soak_step_start:soak_step_end]
-    assert 'install-windows:\n    timeout-minutes: 100' in value
+    assert 'install-windows:\n    timeout-minutes: 125' in value
 assert files
 check(ci)
 all_blocks = []
@@ -783,7 +783,7 @@ must_fail('soak-install.sh package/', 'soak-install.sh broken/')
 must_fail('update-check-install.sh --block-outbound', 'update-check-install.sh --no-block-outbound')
 must_fail('timeout-minutes: 15', 'timeout-minutes: 14')
 must_fail('soak-install.sh --list', 'soak-install.sh --scenarios')
-must_fail('timeout-minutes: 100', 'timeout-minutes: 99')
+must_fail('timeout-minutes: 125', 'timeout-minutes: 124')
 must_fail('tools/release/soak-install.sh --list', 'tools/release/soak-install.sh --list --ignored')
 must_fail('soak-install.sh package/', 'netsh.exe advfirewall firewall delete rule name=ashiato-update-check-ci-outbound\n          soak-install.sh package/')
 must_fail('soak-install.sh package/', 'Remove-NetFirewallRule -Name ashiato-update-check-ci-outbound\n          soak-install.sh package/')

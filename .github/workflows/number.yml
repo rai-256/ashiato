@@ -1,6 +1,8 @@
 name: number
 # main の push で CI が成功した run の commit に番号の印 build-<番号> を付け、番号で組んだ配布物を下書きのリリースへ置く（ST61 D10・D12）。
 # 判定は tools/release/version.sh number、印と置くのは tools/release/number.sh。YAML には論理を書かない。
+# 配布物の名前の版は <番号>-build（ASHIATO_ASSET_VERSION）。組み立ての印の版番号は <番号> のまま（ST62 D6）。
+# number の job の最後で、ラベルの無い 91 日を過ぎた番号の下書きの配布物を消す（number.sh prune。ST62 D8・D19・D20）。
 on:
   workflow_run:
     workflows: [ci]
@@ -43,9 +45,17 @@ jobs:
         run: tools/release/number.sh complete "${{ steps.decide.outputs.number }}" "${{ github.event.workflow_run.head_sha }}" | tee -a "$GITHUB_OUTPUT"
         env:
           GH_TOKEN: ${{ github.token }}
+      # 最後の手順。落ちても number の job を落とさない（組み立てと置く job を飛ばさない）。落ちたことは手順が注釈と要約に書く。
+      # 消す判定はリポジトリ変数 ASHIATO_LABELS_OPEN を見ない（渡さない。ST62 D19・D20）
+      - id: prune
+        continue-on-error: true
+        shell: bash
+        run: tools/release/number.sh prune
+        env:
+          GH_TOKEN: ${{ github.token }}
   build-linux:
     needs: number
-    if: needs.number.outputs.number != '' && needs.number.outputs.complete != 'yes'
+    if: needs.number.outputs.number != '' && needs.number.outputs.complete != 'yes' && needs.number.outputs.complete != 'pruned'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -65,17 +75,19 @@ jobs:
         env:
           ASHIATO_RELEASE: "1"
           ASHIATO_BUILD_VERSION: "${{ needs.number.outputs.number }}"
+          ASHIATO_ASSET_VERSION: "${{ needs.number.outputs.number }}-build"
       - run: tools/release/build.sh apk "$RUNNER_TEMP/number"
         shell: bash
         env:
           ASHIATO_RELEASE: "1"
           ASHIATO_BUILD_VERSION: "${{ needs.number.outputs.number }}"
+          ASHIATO_ASSET_VERSION: "${{ needs.number.outputs.number }}-build"
           ASHIATO_APK_ALSO_UNSIGNED: "1"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: number-linux, path: "${{ runner.temp }}/number" }
   build-windows:
     needs: number
-    if: needs.number.outputs.number != '' && needs.number.outputs.complete != 'yes'
+    if: needs.number.outputs.number != '' && needs.number.outputs.complete != 'yes' && needs.number.outputs.complete != 'pruned'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -91,16 +103,18 @@ jobs:
         env:
           ASHIATO_RELEASE: "1"
           ASHIATO_BUILD_VERSION: "${{ needs.number.outputs.number }}"
+          ASHIATO_ASSET_VERSION: "${{ needs.number.outputs.number }}-build"
       - run: tools/release/build.sh collector-windows "$RUNNER_TEMP/number"
         shell: bash
         env:
           ASHIATO_RELEASE: "1"
           ASHIATO_BUILD_VERSION: "${{ needs.number.outputs.number }}"
+          ASHIATO_ASSET_VERSION: "${{ needs.number.outputs.number }}-build"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: number-windows, path: "${{ runner.temp }}/number" }
   place:
     needs: [number, build-linux, build-windows]
-    if: needs.number.outputs.number != '' && needs.number.outputs.complete != 'yes'
+    if: needs.number.outputs.number != '' && needs.number.outputs.complete != 'yes' && needs.number.outputs.complete != 'pruned'
     runs-on: ubuntu-24.04
     permissions:
       contents: write

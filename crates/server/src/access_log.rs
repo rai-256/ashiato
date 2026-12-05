@@ -222,7 +222,16 @@ pub async fn middleware(State(app): State<App>, req: Request, next: Next) -> Res
         .unwrap_or_default();
     if matches!(
         route.as_str(),
-        "/healthz" | "/session" | "/collector-setup" | "/web-password" | "/collector-token"
+        "/healthz"
+            | "/session"
+            | "/collector-setup"
+            | "/web-password"
+            | "/collector-token"
+            | "/sources/{logical_source}/kind"
+            | "/satellites/{id}/credentials"
+            | "/satellites/{id}/approvals"
+            | "/satellites/{id}/approvals/{kind}/{direction}"
+            | "/satellites/{id}/declarations/{kind}/{direction}/dismiss"
     ) {
         return next.run(req).await;
     }

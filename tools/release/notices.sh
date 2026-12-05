@@ -35,15 +35,10 @@ commit_value() {
 
 source_notice() {
   [[ $# == 3 ]] || usage
-  local out="$1" version="$2" commit="$3" ref="${ASHIATO_SOURCE_REF:-}" repo="${ASHIATO_SOURCE_REPO:-https://github.com/rai-256/ashiato}" second
-  if [[ -n "$ref" ]]; then
-    [[ "$ref" == "v$version" ]] || die "印が版番号と違う: $ref（期待 v$version）"
-    second="Ref: $ref"
-  else
-    [[ -n "$commit" ]] || commit="$(commit_value)"
-    valid_commit "$commit" || die "組み立ての commit が 40 桁の 16 進でない: $commit"
-    second="Commit: $commit"
-  fi
+  local out="$1" version="$2" commit="$3" repo="${ASHIATO_SOURCE_REPO:-https://github.com/rai-256/ashiato}" second
+  [[ -n "$commit" ]] || commit="$(commit_value)"
+  valid_commit "$commit" || die "組み立ての commit が 40 桁の 16 進でない: $commit"
+  second="Commit: $commit"
   local tmp; tmp="$(mktemp "${TMPDIR:-/tmp}/source.XXXXXX")"
   trap 'rm -f "${tmp:-}"' EXIT
   {
@@ -350,7 +345,6 @@ self_test() {
   echo '== Scenario: 自分の部品（workspace の crate）は第三者の一覧に入らない'
   "$0" collector-windows "$work/own" >/dev/null || die '自分の部品で一覧の組み立てが落ちた'
   ! grep -q '^== ashiato-' "$work/own" || die '自分の部品が第三者の一覧に入った'
-  echo '== Scenario: 正式版の配布物のソースの場所は、その版の印'; ASHIATO_SOURCE_REF=v0.4.0 "$0" source "$work/ref" 0.4.0 ""; grep -q '^Ref: v0.4.0$' "$work/ref"
   local main_tree="$work/main-tree" pr_tree="$work/pr-tree" main_commit pr_commit actual
   git init -q "$main_tree"; git -C "$main_tree" config user.email test@example.invalid; git -C "$main_tree" config user.name test; : > "$main_tree/file"; git -C "$main_tree" add file; git -C "$main_tree" commit -qm main
   main_commit="$(git -C "$main_tree" rev-parse HEAD)"
@@ -359,7 +353,6 @@ self_test() {
   echo '== Scenario: 開発版と main への push の配布物のソースの場所は、組み立てた commit'; actual="$(ASHIATO_NOTICES_ROOT="$main_tree" "$0" commit)"; [[ "$actual" == "$main_commit" ]]; ASHIATO_NOTICES_ROOT="$main_tree" "$0" source "$work/main" 0.4.0 ""; grep -q "^Commit: $main_commit$" "$work/main"; if grep -q nightly "$work/main"; then die '開発版の SOURCE.txt に nightly が入った'; fi
   echo '== Scenario: PR の組み立ての配布物のソースの場所は、PR の head の commit'; actual="$(ASHIATO_NOTICES_ROOT="$pr_tree" "$0" commit)"; [[ "$actual" == "$pr_commit" ]]; ASHIATO_NOTICES_ROOT="$pr_tree" "$0" source "$work/pr" 0.4.0 ""; grep -q "^Commit: $pr_commit$" "$work/pr"
   echo '== Scenario: 組み立ての commit が 40 桁の 16 進でなければ、配布物を作らずに落ちる'; if ASHIATO_BUILD_COMMIT=main "$0" source "$work/bad" 0.4.0 "" >/dev/null 2>&1; then die '不正な commit を受け入れた'; fi; [[ ! -e "$work/bad" ]]
-  echo '== Scenario: 印が版番号と違う公開の組み立ては、配布物を作らずに落ちる'; if ASHIATO_SOURCE_REF=v0.4.1 "$0" source "$work/wrong" 0.4.0 "$main_commit" >/dev/null 2>&1; then die '不一致の印を受け入れた'; fi; [[ ! -e "$work/wrong" ]]
   echo '== Scenario: 許諾のファイルも作者も無い Rust の部品は、本文が著作権者を求めない式（Apache-2.0）なら全文で通り、求める式（BSD）なら落ちる'
   mkdir -p "$work/bare"; : > "$work/bare/Cargo.toml"
   printf 'bare-apache\t1.0\tApache-2.0\t-\t%s/bare/Cargo.toml\n' "$work" > "$work/list"

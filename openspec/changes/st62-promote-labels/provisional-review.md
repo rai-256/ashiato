@@ -29,3 +29,27 @@
   - 条件 3: `follows` なし。Q11 の答え（この change が入った時から消す・変数を見ない）とは、spec distribution:591・595 で同じ向き。
   - 条件 4: 土台は P19・D19・Q11 で、どれも `rests_on` に挙がっている。P19 が外れて下書きごと消えても、D20 の 2 点（組む条件・失敗で組み立てを止めない）の「失わない」は崩れない（崩れるのは D19 の消した印のほう）。ほかの土台は見つからなかった。Q2 は D19 を通して載っている。
   補足（判定を変えない）: 反転条件の「続けて落ちても気づかれない」は、置き場の量が増えるだけで、失うものは無い。ただし Q2 の gain（量が一定の幅に収まる）を黙って削るので、確認バッチで run の注釈を見る手順があるとよい
+
+## D21
+- 判定: 確か
+- 根拠: 条件 1（失うものは無い）を、台本と workflow を辿って確かめた。
+  - 外した検査の先で書くのは、承認の後の `label.sh retract`（`tools/release/label.sh:303-326`）だけ。書き込みは `gh release edit v<番号> --draft=true` の 1 つで、記録のタグにも下書き `build-<番号>` にも触れない。git の配布元も使わない（`retract` と `plan_retract`（115-131 行）の中に `git` の呼び出しは無い）。uncaptured は起きない（何も取り込まない）。exported は起きない（配っている物を減らす向きで、新しい物を外に置かない）。rewrite-all も起きない。
+  - discarded: 取り下げて下書きへ戻した `v<番号>` は、90 日で消す手順の対象に入らない。`tools/release/number.sh:172` が `build-*` 以外の下書きを飛ばし、さらに記録のタグのある番号も飛ばす（175-177 行）。そのため、取り下げた番号の配布物が後で消えることは無い。
+  - 承認と守りは残る: `label.yml` の `apply` は `needs: plan` と Environment `release` を持つ。`retract` は書く前に `check-guards.sh` の rules・environments・approvals（309-312 行）と変数（307 行）を見直し、書いた後に `verify_labels` を走らせる。判定の側でも、番号の形（`plan` 140 行の `check_number`）と変数（143 行）は、取り下げへ分かれる前に見る。
+  - 実行: `tools/release/label.sh --self-test` で rc=0。「取り下げの判定は、ラベルを持つ公開リリースと、無い公開リリースを断る」と、検査を落としても取り下げの判定が通る試験（1066 行。`LABEL_FAKE_FAIL` を変えながら回す）が通った。
+  - 条件 2: 代償は、使わない入力 `label` が workflow で必須のまま残ること（`label.yml:14-18`）だけ。高くつかない。番号付けとラベルの workflow の中で閉じていて、要件の本文も変えない（`docs/requirements.md` に、取り下げにも付けるときの検査を掛けるとする定めは無い。`grep -n 取り下げ docs/requirements.md` は 0 件）。
+  - 条件 3: Q9 の答え「取り下げを用意する」（`deep-answers-1.txt:10`）の gain は「問題のある版を、ST63 より前の組み立てにも届かなくできる」。勧告の出た版ほど取り下げが要るので、付けるときの検査を外す D21 は Q9 と同じ向き。外さなければ、review/code.md R1 の実測（`check-vulns.sh` を落とすと `plan retract` が rc=1）のとおり、gain が一番要る場面で効かない。
+  - 条件 4: 土台は D14（下書きへ戻す・タグを残す。GitHub の振る舞いは確かさ未確認で tasks 11.3 に載っている）・D13・Q9。どれも `rests_on` にある。D12（変数）は判定に残っているが、D12 が反転しても止まる側に倒れるだけで、D21 の「失わない」は崩れない。ほかの土台は見つからなかった。
+  補足（判定を変えない）: 台帳の行の `keeps`・`cost` が null。失わない理由は design D21 の本文にある（`design.md:210`）が、台帳だけを読む確認バッチでは理由が見えない。self-test の後の `git status` に ` D .superpowers/sdd/st62-settle/report.md` が出ている。self-test が消したものかは確かめていない（この確かめの前の状態は見ていない）
+
+## D22
+- 判定: 確か
+- 根拠: 条件 1（失うものは無い）。
+  - 止まる側は何も書かない: `check_remote_matches_repo`（`tools/release/label.sh:60-70`）は、書く入口の `apply` で最初に呼ばれる（336 行。守りの確かめ・取り寄せ・署名・`git push`（419 行）より前）。`plan move` でも、変数の後・印の読み取りの前に呼ばれる（145 行）。違えば `die` するので、どの書き込みにも届かない。
+  - self-test（rc=0）の「git の配布元が渡したリポジトリと違えば、ラベルの操作は何もしない」で確かめた（915-923 行）。`--repo o/other apply` と `GITHUB_REPOSITORY=o/other plan move` の両方が止まり、`no_remote_writes`・`no_writes` が通る。「渡したリポジトリにだけ要求を出す」では、push の宛先（`remote.origin.url`）も `--repo` と同じことを見ている（886-888 行）。review/code.md R3 の「試験は push の宛先を数えていない」は直っている。
+  - 選ばなかった側（`--repo` から git の配布元を作り直す）は、`refs/remotes/<remote>/main` の祖先を見る判定（`label.sh:155-156`）が読めなくなる。止まる側を選んだことで、本物の配布元へ消さない決まりの記録のタグ `v<番号>` を打つ経路（exported・取り消せない）が塞がれる。
+  - 本番の workflow が止まって組み立ての記録を取りこぼすこと（uncaptured）は無い。止まるのはラベルの操作だけで、番号付け（`number.sh`）には掛からない。止まっても走らせ直せば続きから進む。
+  - 条件 2: 代償は、手元で通すときに使い捨ての clone から走らせる手間だけ。`tasks.md:129`（11.1）と `docs/release.md:156` に書いてある。要件の本文は変えず、Story の範囲も越えない。
+  - 条件 3: `follows` なし。
+  - 条件 4: 土台は D17（スクリプトの形）と D1（記録のタグ）で、どちらも `rests_on` にある。
+  補足（判定を変えない）: 前提の確かさで 1 つ残る。`label.yml` の run では `actions/checkout` が `origin` を `https://github.com/<owner>/<repo>` で置き、`GITHUB_REPOSITORY` と一致するので止まらない、という前提。これは実物で見ていない（tasks 11.2 の通しで見る）。外れても本番のラベルの操作がどれも止まるだけで、失うものは無い（止まる側）

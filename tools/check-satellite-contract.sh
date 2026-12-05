@@ -1103,6 +1103,14 @@ remove_v1
 echo "== Scenario: 印を commit より後に作ったときは、印を作った日から数える"
 expect_removable_from 2027-07-10
 
+# 記録のタグ v<番号>（注釈つき）の注釈の日付が、最初に配った日になる（ST62。commit の日 2027-01-01 でなく注釈の日）
+two_versions 2027-01-01
+tag_at v0.2.5 2027-03-01
+echo "== Scenario: 衛星の API の検査は、記録のタグの注釈の日付を最初に配った日として読む"
+if ! got="$(cd "$T" && first_distribution 2 && echo "$first_date $first_tag")" || [ "$got" != "2027-03-01 v0.2.5" ]; then
+  echo "  FAIL: 最初に配った日が 2027-03-01（v0.2.5）でない: ${got:-<求められない>}"; fail=1
+fi
+
 two_versions 2027-08-31
 tag_at v0.5.0 2027-08-31
 remove_v1
