@@ -195,6 +195,8 @@
 - `tools/st45-ledger-volume.sh` を置く: 論理ソースごとの 1 日あたりの記録の件数（直近 30 日の平均）を DB から数え、「AI が 1 問で 1 週間の `location`・`window`・`browser-history`・`app-usage` を読み、1 日 20 問」の想定で台帳の年の量（行数とバイト）を出す。想定の値は引数で変えられる
 - テスト用の DB の値で 1 回走らせ、結果をこの節の「年の量」の行として書き足す（下流の Task）。本人の DB の値は確認バッチで同じスクリプトを当てて見る（`> 物理: realdata`）
 
+- 年の量: テスト用の DB（移行を全部当て、1 年ぶん 71 万行: location 1,440 件/日・window 300・browser-history 100・app-usage 100・photo 20）に `tools/st45-ledger-volume.sh --db <テスト用の DB>` を 1 回当てた結果は、想定（1 週間の 4 種類を 1 日 20 問）で 記録の行 約 9,900 万行 / リクエストの行 約 11.7 万行 / 計 約 25 GB（主キーの索引を含む見積もり）。**1 割（約 1.2 GB）を超える**ので反転条件に当たる。ただしテスト用の DB の件数は本人の実際の量ではない（location を 1 分 1 件とした上限寄りの値）。本人の DB の値は確認バッチで同じスクリプトを当てて見て、超えたままなら D18（仮）の持ち方（ハッシュを `bytea`・識別子をリクエストの行の配列）を替える
+
 反転条件: 年の量が NFR-9 の拠点外の保管（年 12 GB 前後）の 1 割を超えたら、D18（仮）の持ち方を替える。
 
 ### D20. 台帳を書き出しに入れる（Q2）
@@ -206,6 +208,7 @@
 
 - 読み出しの関数の照会（`logical_source = ANY(<種類の論理ソース>) AND event_time >= $from AND event_time < $to AND (event_time, id) > $after ORDER BY event_time, id`）に合うインデックスが今の `core.event` に無ければ、移行で `(user_id, logical_source, event_time, id)` のインデックスを足すかを、テスト用の DB の `EXPLAIN` を見て下流が決める。基準: 1 日分の期間の照会の計画が `core.event` の Seq Scan なら足す。速さだけの話で、渡るものは変わらない
 - 決めた結果（「足す」か「足さない」と、その `EXPLAIN` の要点）を、この節に「インデックス:」の行として書き足す
+- インデックス: 足さない。テスト用の DB（`core.event` 71.5 万行・ANALYZE 済み）で、読み出しの関数の照会の形（`core.event_live` と `core.source` の結合で種類を絞り、1 日分の期間・`ORDER BY event_time, id LIMIT 1001`）と D21 の `logical_source = ANY(…)` の形のどちらも、計画は既存の `event_by_source_time (logical_source, event_time)` の Index Scan（`event` への Seq Scan は出ない）→ Sort → Limit で、実行は 1〜2 ms。基準（Seq Scan なら足す）に当たらないので移行に足さない
 
 ### D22. 後から届いた記録を見つけるエンドポイントは作らない（C15）
 
