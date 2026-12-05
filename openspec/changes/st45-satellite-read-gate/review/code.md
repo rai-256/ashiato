@@ -190,3 +190,55 @@
 見ていない範囲: R1・R5（座標が欄の除去をすり抜ける）は前の席の指摘なので重ねていない。欄の表に将来足す、配列の中を指す path（`row_pointer` は配列を辿れない）は今の表に無いので試していない。HEAD（axum の `get` が受ける）で本文なしに台帳の行が残る点は漏れでないので追っていない。本人の DB・実機の衛星からの読み出し
 
 指摘なし
+
+## /code-review（5fa4a84..bcce9a0）
+
+見た: Claude Code の組み込みの `/code-review`（8 件）。写しは scripts/code_review_record.py
+
+## R7. If `from` or `to` has more than six fractional digits, page 2 always fails with `invalid_cursor`. `encode_cursor` saves `from`/`to` truncated to microseconds (`micros()`), but `decode_cursor` compares them with exact equality against the request's `from`/`to`, which keep nanoseconds. Fix: truncate the parsed request times to microseconds before comparing and before encoding (or compare the `micros()` strings), so the cursor matches what was stored.
+- 成果物: crates/server/src/satellite_read.rs:298
+- 根拠: A satellite sends `from=2026-01-01T00:00:00.0000001Z&to=...` and gets 1,000 records plus a `next_cursor`. It sends the same `kind`/`from`/`to` with that cursor. The cursor's `from` (`...00.000000Z`) differs from the request's `from` (100 ns), so `decode_cursor` returns None and the server answers 400 `invalid_cursor`. The rest of the period can never be read.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R8. A HEAD request to `/satellite/v1/records` writes ledger rows saying records were returned, though none were sent. axum's `get()` also sends HEAD to `records_get`, which runs `read_page` and commits `satellite_read_request` (`ok`, returned=N) and N `satellite_read_record` rows; the body is then dropped. Fix: refuse HEAD with `method_not_allowed` (route only GET), or skip the ledger write for HEAD.
+- 成果物: crates/server/src/lib.rs:4845
+- 根拠: `curl -I` with a satellite credential and valid kind/from/to records `ok` with returned=1000 and 1,000 record rows. The audit ledger then lists reads that never sent any data.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R9. Ledger rows always get `user_id = Uuid::nil()`, but the read uses the approval's `a.user_id` (`user`) for `LocationScope::of_user`. The two can disagree. Fix: bind `user` (from the approval) into `insert_request` and `insert_records` instead of the constant. For the `internal` fallback, pick a consistent value.
+- 成果物: crates/server/src/satellite_read.rs:204
+- 根拠: An approval row whose user_id is not nil (for example from a test fixture or a future multi-user setup) gets location scope from that user. The ledger rows are written under nil, so the export's per-user ledger no longer matches the user whose data was read.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R10. The records query does not fold duplicates. Two live, unwithheld rows with the same `content_hash` (or the same browser visit from two PCs) both go to the satellite, while the screen shows them as one (`folded_by_hash_sql` / `folded_visit_sql` are only used to propagate the withhold mark). Fix: check whether the design wants folding. If so, keep only the representative row, as `day_records` does.
+- 成果物: crates/server/src/satellite_read.rs:393
+- 根拠: One browser visit arrives from two PCs (same time and URL, `c02-browser-history`). The satellite gets two records with different ids for one visit and double-counts it. The ledger also logs both.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R11. A doc comment is now attached to the wrong constant. The new `SATELLITE_READ_REQUEST_COLUMNS` was inserted between ST38's comment "衛星の承認（ST38）…" and `SATELLITE_APPROVAL_COLUMNS`. That comment now documents the ledger columns, and the approval columns have no doc. Fix: move the comment back above `SATELLITE_APPROVAL_COLUMNS` and give the two ledger constants their own comments.
+- 成果物: crates/server/src/export.rs:528
+- 根拠: Rustdoc and readers see the read-request columns described as "衛星の承認。生きた承認は revoked_at が空の行", which is wrong.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R12. The contract says `from`/`to` are "オフセットを持つ RFC 3339" but never says the `+` in an offset must be percent-encoded. A literal `+09:00` in the query string decodes as a space, `parse_time` fails, and the request gets `invalid_query`. Fix: say in the parameter description (`satellite_api.rs` `records_get` params, which generate this page) that the value must be URL-encoded, e.g. `%2B09:00`, or that a `Z` offset is recommended.
+- 成果物: docs/satellite-api/v1/README.md:83
+- 根拠: A satellite sends `?kind=location&from=2026-01-01T00:00:00+09:00&to=...` and always gets 400 `invalid_query`. Nothing in the page explains why.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R13. `record_in_tx` has a default implementation that writes straight to the DB. Test sinks that override only `record` (`FailingSink` in `st42_tests.rs` / `access_log_tests.rs`, `Tee`, `Recorder`) silently bypass the fake on `/satellite/v1/records`. A "failing" sink then succeeds, and a recording sink sees no entry. Fix: make `record_in_tx` a required method, or have the default call `record`, so every sink handles the records route on purpose.
+- 成果物: crates/server/src/access_log.rs:47
+- 根拠: A test installs `FailingSink` and calls `/satellite/v1/records`, expecting a 500. The default `record_in_tx` inserts into `core.access_log` and the request returns 200, so the test passes or fails for the wrong reason.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R14. Branch commits use the subjects `chore(ST45):` (23) and `docs(st45):` (4). CLAUDE.md says: "コミットは `feat:` / `fix:` / `docs:` / `chore:` + 日本語 1 行". Fix: use bare `chore:` / `docs:`, or update the rule if scoped prefixes are intended (these commits come from the graph).
+- 成果物: CLAUDE.md:1
+- 根拠: Rule in /home/yosis/dev/ashiato2-st45/CLAUDE.md (git section): "コミットは `feat:` / `fix:` / `docs:` / `chore:` + 日本語 1 行、本文に「なぜ」". Commits such as `docs(st45): security-review の指摘を記録する` do not use the stated prefix.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
