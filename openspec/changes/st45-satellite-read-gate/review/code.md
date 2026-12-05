@@ -86,3 +86,90 @@
 - 結論: 不一致（4 件。R1 irreversible・R2 technical・R3 premise・R4 daily。申告との数値の不一致は 12.1 の workspace の赤 1 件＝R4）
 - 確かめた範囲: tasks 1.1〜12.1 の全検証コマンドを走らせ直した（cargo の各接頭辞と本数・workspace・fmt・clippy・書き換え禁止・移行・契約・Scenario の突き合わせ・縦串・e2e の全体 337 本）。表現のハッシュは Python で計算し直した。複製で 16 か所を壊した（本人の決定 Q1〜Q4・1,000 件・D8・除外の句 6 つ・承認・書き出し）。書き換え禁止の検査も、錠を外して落ちることを見た。キーの座標・internal の行・台帳の量・試験の deadlock を実際に走らせた。
 - 見ていない範囲: 新しい Scenario 67 本の印の先を 1 件ずつは読んでいない（壊して落ちたものと上に挙げたものだけ）。`tsc/vitest/lint` と `satellite_api -- contract 1` の jq は証跡を採用し、走らせ直していない。本人の DB に当てる台帳の量（13.1・realdata）。実機・外部の AI からの実際の読み出しも見ていない。
+
+---
+
+# 再検証（code_verify をもう一度。HEAD `37752e5`、2026-12-06）
+
+前回（`9e3f737`）からの commit は `review/code.md` だけで、コードは変わっていない（`git diff --stat 9e3f737 HEAD` は code.md の 1 本だけ）。
+前回の表と R1〜R4 は申告として扱い、この席で走らせ直した。R1〜R4 の本文は書き換えない（merge gate が書き換えを FAIL にする）。前回の指摘を再現した結果は下の表に、新しい指摘は R5・R6 に書く。
+
+## 申告と実測（この席で 2026-12-06 に走らせた）
+
+申告: tasks.md の `[x]` は 12/12（13.1 は確認バッチ待ちの `[ ]`）。evidence.jsonl は 1.1〜11.1 と 12.1 の 1 本目に PASS がある。
+
+| 項目 | 検証コマンド（要約） | 申告 | 実測 |
+|---|---|---|---|
+| 1.1 | `st45_ledger_`（下限 2）/ `check-immutable.sh` / `check-migrations.sh` | PASS | 3 本・書かれたとおりに 3 回走らせて 3 回とも rc=0 / rc=0（`quiet-run immutable` 181 秒）/ rc=0 |
+| 2.1〜9.1 の cargo | 各接頭辞の `cargo test`（下限つき） | PASS | 本数は下の各行。**コマンドを 1 本ずつは走らせていない**。同じ試験を workspace の走り（rc=0）で通したことで代えた |
+| 2.1 | `st45_strip_`（7） | PASS | 10 本・通過 |
+| 3.1 | `st45_read_`（21）/ `satellite_`（40） | PASS | 22 本 / 57 本・通過 |
+| 4.1 | `st45_withhold_`（7）+ `st24_`（104） | PASS | 7 本 / 104 本・通過 |
+| 5.1 | `st45_fields_`（17） | PASS | 17 本・通過 |
+| 6.1 | `st45_erased_`（10）+ `export_`（136） | PASS | 10 本 / 203 本・通過 |
+| 7.1 | `st45_audit_`（10）+ `access_`（10） | PASS | 10 本 / 24 本・通過 |
+| 8.1 | `st45_export_`（1）+ `export_` | PASS | 1 本・通過 |
+| 9.1 | 契約の検査・`st42_`（36）・`st38_declare_`（10）・`contract 1` の jq・`! git grep "版は 1.1"` | PASS | rc=0・36 本・10 本・**jq rc=0（前回は走らせていない）**・rc=0 |
+| 10.1 | e2e 2 本・`tsc/vitest/lint`・`! git grep` 前の文 | PASS | e2e は下の全体に含む・**tsc rc=0 / vitest 544 passed / lint rc=0（前回は走らせていない）**・rc=0 |
+| 11.1 | `st45-ledger-volume.sh --self-test`・移行の検査・design の 2 行 | PASS | rc=0・rc=0・rc=0。**self-test はバイトを固定していない（R6）** |
+| 12.1 | `cargo fmt --check && clippy -D warnings && cargo test --workspace` | PASS | fmt rc=0・clippy rc=0・workspace **rc=0**（3384 passed / 0 failed。今回は deadlock が当たらなかった。R4 は下で再現） |
+| 12.1 | 絞った `cargo test -p ashiato-server st45_` | — | 書かれたとおりに 3 回走らせて 3 回とも rc=0（各 140〜149 秒） |
+| 12.1 | `check-openapi && check-satellite-contract && check-migrations && check-log-private && check-secrets && check_scenarios` | 証跡なし | rc=0 |
+| 12.1 | `tools/smoke.sh` | 証跡なし | rc=0（`縦串 OK`。97 秒） |
+| 12.1 | `cd web && npm run test:e2e`（全体） | 証跡なし | rc=0（337 passed・8.4 分） |
+
+実測: 走らせた検証コマンドは今回すべて rc=0（2.1〜9.1 の cargo は workspace の走りで代えた）。R4 の deadlock は、当て直しの試験が `app_role_` などの台帳に書く試験と並んだときに起きる。tasks の絞ったコマンド（1.1 の `st45_ledger_`・12.1 の `st45_`）には `app_role_` が入らないので、3 回ずつとも当たらなかった。12.1 の `cargo test --workspace` には入るので、確率で赤になる（前回の席は rc=101、今回は 1 回走らせて rc=0）。
+
+### 前回の指摘の再現
+
+| R | 再現の方法（この席） | 結果 |
+|---|---|---|
+| R1 | 複製に試しを足した。`browser-history` だけを承認（`location` なし）、payload `{"title":"t","visits":{"35.6812,139.7671":3}}`（`raw` も同じ JSON） | 200・payload はキーの座標つきのまま。同じ記録で書き出しの `has_coordinates_sql`=true。消した 10:00〜11:00 の滞在の 10:20 に置き、`location` も承認した場合も同じく渡り、書き出しの `excluded_sql_scoped(coordinates_only=true)` は除く。**再現した** |
+| R2 | 複製で、記録の行の表に `BEFORE INSERT` で例外を投げるトリガを置き、`location` の 1 日分を読んだ | 500。台帳の行は `("internal", kind_id=None, period_from=None, period_to=None)`。**再現した** |
+| R3 | この DB で `pg_column_size` を測り直した（道具と同じ式） | 今の形 271 B → 9,900 万行で 25.0 GiB。bytea の下限 134 B → 12.4 GiB、識別子を配列（80 B）→ 7.4 GiB、ハッシュ 2 つだけ（64 B）→ 5.9 GiB。閾値約 1.2 GB に収まるのは 64 B でも約 1,875 万行まで。**再現した** |
+| R4 | 前回と同じ絞り込み `cargo test -p ashiato-server -- st45_ledger_ st45_export_ app_role_` を続けて 6 回（ほかの試しは止めた） | **6 回とも rc=101**（`deadlock detected`。落ちたのは 1〜3 本で、`st45_ledger_migration_applies_twice`・`st45_export_includes_both_ledger_files_with_all_columns` など）。対照として `--skip st45_ledger_migration_applies_twice` を付けると 3 回とも 9 passed。**再現した** |
+
+## R5. 混ざった配列と前置きの名前の座標は、design は「書き出しも見落とす」と書くが、書き出しは除き、衛星には渡る（消した滞在の時間でも）
+- 成果物: `openspec/changes/st45-satellite-read-gate/design.md:259`（Risks「[座標の見落とし]… 書き出しも原文の形で見るので、名前と値が離れた数値は同じく見落とす」）/ `crates/server/src/satellite_read/strip.rs`（`collect`。:99-129。配列は全部が数値のときだけ文字列にし、数値の値は名前が座標の名前のときだけ見る）/ `crates/server/src/st45_erased_tests.rs:265-319`（`登録簿のどの論理ソースからも、消した滞在の時間の座標は渡らない` の材料は `lat`・`lon`・`note`・`position` の 4 形だけ）
+- 根拠: 複製に試しを足して走らせた（`c02-browser-history`、`raw` は payload と同じ JSON。PC の収集アプリも `raw` を `serde_json::to_string(payload)` で作る（`crates/collector-windows/src/contract.rs:357`）ので、同じ条件になる。作業ツリーは触っていない）。各形について (a) `location` を承認していない衛星、(b) 本人が 10:00〜11:00 の滞在を消し 10:20 の記録を `browser-history`・`location` を承認した衛星、の 2 通りで読み、同じ記録に書き出しの判定を当てた:
+  - `{"title":"t","pt":["here",35.6812,139.7671]}`（数値と文字列の混ざった配列）→ (a)(b) とも 200 で payload そのまま。`has_coordinates_sql`=true、(b) の `excluded_sql_scoped(coordinates_only=true)` は除く
+  - `{"title":"t","pt":[35.6812,139.7671,null]}`（`null` を含む数値の配列）→ 同じ（渡る・書き出しは除く）
+  - `{"title":"t","start_lat":35.6812,"start_lng":139.7671}`（前置きの名前）→ 同じ（渡る・書き出しは除く。書き出しの原文の形 `(^|[^a-z])(lat|…)"?\s*[=:]` が `_lat":` に当たる）
+  - 対照の `{"title":"35.6812,139.7671"}` → (a)(b) とも `{}`（欄ごと除いた）
+  design の Risks は「書き出しも同じく見落とす」を前提に、この見落としを受け入れている。premises P3（確かさ 2、読んだだけ）は「書き出しの見つけ方に無い書き方は、どの案でも見落とす」としているが、上の 3 形は書き出しの見つけ方の内にある（小数の緯度経度の組と、`lat` の名前と値の組）。見落とすのは、同じ形を値ごとにしか当てない読み出しの側だけである。実測では、これら 3 つの形は書き出しが座標ありと読んで除き、読み出しだけが渡す。本人の Q1 の得「書き出しと同じ範囲」（整合の確認 C1「書き出しが緯度経度と読む欄をすべて抜く」）からずれる。Scenario「どの論理ソースからも…渡らない」の試験は 4 つの形しか置いていないので、この形では落ちない。渡した座標は戻らない（`loss: exported`）。R1（キーの座標）と同じ根で、spec が座標を探す場所を「文字列と数値だけの配列の値・座標の名前のキー」に限っていることが原因
+- kind: irreversible
+- 提案: 書き出しと同じ範囲にするなら、`NO_COORD_SOURCES` の記録は欄ごとの判定の前に、記録の原文（または解析した値の全文）に `coord_in_raw_sql` を当て、当たったのに欄で拾えなければ値全体を `{}` にする（D24（仮）と同じ倒し方）。design:259 の前提の文を実測に合わせて直し、上の 3 形とキーの形を「どの論理ソースからも」の試験の材料に足す
+
+## R6. 台帳の量の道具の self-test は、本人が 13.1 で判断に使う「年のバイト」を固定していない
+- 成果物: `tools/st45-ledger-volume.sh:63-68`（1 行の大きさ `record_bytes`）/ `:119-120`（self-test はバイトが 1,000,000,000 を超えるかだけを見る）/ tasks.md 11.1・13.1
+- 根拠: 道具の写しで 1 行の大きさの式を変え、写しを作業ツリーの DB（`COMPOSE_PROJECT_NAME=ashiato2-st45`）に当てて `--self-test` を走らせた（作業ツリーの道具は触っていない）。
+  `+ 40 AS record_bytes`（主キーの索引の分）を `+ 0` にした → `ok: …` rc=0。`+ 40 + 300`（1 行を 2 倍以上にした）→ `ok: …` rc=0。元のまま → rc=0。
+  行数（8,176,000・29,200）と 1 日あたりの件数は固定しているが、バイトは下限だけで、2 倍以上ずれても通る。13.1 は本人がこの数を閾値（1 割＝約 1.2 GB）と比べて D18（仮）を替えるかを決める項目で、判断する値そのものを試験が守っていない
+- kind: technical
+- 提案: self-test の材料（8,176,000 行・29,200 行）でバイトの期待値を 1 つの値（または ±数 % の幅）で固定する。1 行の大きさは合成した `ROW(...)` でなく、台帳の表に材料の行を実際に入れて `pg_total_relation_size` で測る形にすると、列の型を替えたとき（R3 の持ち替え）に式が追随する
+
+## 手ごとの記録（再検証）
+
+- **手 1（固定値の再計算）**: st45 の試験に直書きのハッシュは無い。複製の試しで、写真 2 件（引用符・`\`・U+2028・`é`・`2.5e10`・`-0.0`・絵文字・`</script>`・`-3e-7` を含む）を `photo`・`photo-location` を承認した衛星が読み、本文と台帳の `repr_sha256` を書き出した。Python の `json.JSONDecoder.raw_decode` で `records` の n 件目を本文から切り出し、`hashlib.sha256` で計算 → **2 件とも一致**（`e610d5ec…`・`f3dcaaa9…`）
+- **手 2（ガードを壊す）**:
+  - 複製の移行から `satellite_read_record_immutable` のトリガを外し、複製で `tools/check-immutable.sh` を走らせた → **rc=1**（`NG owner から台帳が書き換えられた: UPDATE core.satellite_read_record SET ord=9`・`DELETE …`・`NG 拒まれたのに台帳の記録の行が変わっている`）。ST45 の節（`check-immutable.d/202611201000_st45-satellite-read.sh`）は本体の走りで実際に呼ばれている（`== ST45: 台帳に 1 リクエスト・1 記録を置く` がログにある）
+  - 契約の検査: 複製でページ（`docs/satellite-api/v1/README.md`）から `1,000` を消して `--generated` で走らせた → `NG docs/satellite-api/v1/README.md に 1,000 が無い`・rc=1。戻すとこの NG は消える（複製の置き場のせいで、相対リンクの NG は戻した後も出る）
+  - 台帳の量の道具の self-test は、1 行の大きさを変えても通る（R6）
+- **手 3（Scenario と試験）**: `check_scenarios.py . st45-satellite-read-gate` → `scenarios: OK`・rc=0。この change の spec の Scenario 134 本は、どれも印の先がある（ST45 の新しい試験 7 ファイルに 65 本、`st45_ledger_tests.rs` と書き換え禁止の節が共に持つものが 1 本、ほかは ST42・ST38 の試験・契約の検査・e2e 2 本など）。読んだのは否定形のうち 5 本（`どの論理ソースからも…渡らない`・`台帳は…出ない`・`前の版・文字起こし・原本は…返らない`・`承認を取り消すと…返らない`・`台帳には…残らない`）。どれも主張と同じ階層で観測している（本文の文字列・payload のキー・状態と種別）。ただし `どの論理ソースからも` は材料が 4 形だけで、主張より狭い（R5）
+- **手 4（本人の決定が試験で固定されているか）**: 複製で 1 つずつ壊した。どれも落ちた。
+  - Q3（始まりの時刻）: 期間を `coalesce(end_time, event_time)` で当てる → `st45_read_stay_crossing_midnight_belongs_to_the_day_it_starts` が落ちた
+  - C13 の 1,000 件: `PAGE_SIZE` を 999 → `st45_read_pages_of_exactly_1000_with_a_cursor` が落ちた
+  - Q4（位置を承認していない衛星から抜く）: 2 つ目の規則を無効にする → `st45_fields_` 7 本が落ちた
+  - 整合の確認 C2（幅で読む）: 幅の終わりを `r.event_time` にする（`export/excluded.rs` の `width_end`）→ `st45_erased_video_starting_before_…`・`st45_erased_window_starting_before_…` の 2 本が落ちた
+  - 整合の確認 K1（題名と URL の両方）: `title` の文字列を座標の候補から外す → 3 本、`url` を外す → 6 本が落ちた
+  - Q1・Q2・D8 は前回の席が壊して確かめており、コードが変わっていないので今回は壊していない
+- **手 5（`[x]` と実体）**: 上の表のとおり。各接頭辞の `-- --list` の本数は下限以上。`tests/<名前>.rs` 型のターゲットを名指す検証は無い
+- **手 6（隙間）**: R5（混ざった配列・`null` を含む配列・前置きの名前）を新たに見つけた。R1（キー）・R2（internal の行）・R4（deadlock）は上の表で再現した。他 Story への持ち越しは無い
+- **手 7**: 該当なし（`python3 scripts/plan_fix.py pending openspec/changes/st45-satellite-read-gate` → `[]`）
+
+壊す試しは作業ツリーの複製（`$TMPDIR/st45-mut`。前回の席が置いたもので、コードが作業ツリーと同じことを `diff -rq` で確かめてから使った）と、道具の写し（`$TMPDIR/st45cv-vol`）で行った。どれも終わった後に消した。作業ツリーのコードは触っていない。最後に `git status --porcelain` は空（このファイルの追記の前）。この作業ツリーの試験用 DB（`ashiato2-st45-db-1`）は、始めたときに止まっていたので起動した。今も動いている。
+
+## code-verify の結論
+- 結論: 不一致（6 件。前回の R1 irreversible・R2 technical・R3 premise・R4 daily をこの席で再現し、新たに R5 irreversible・R6 technical。今回は検証コマンドがすべて rc=0 だったが、12.1 の workspace は R4 で確率的に赤になる）
+- 確かめた範囲: tasks 1.1〜12.1 の検証コマンドを走らせ直した（2.1〜9.1 の cargo は workspace の走りと `-- --list` の本数で代えた。1.1 と 12.1 の絞ったものは書かれたとおりに 3 回ずつ。workspace・fmt・clippy・書き換え禁止・移行・契約・jq・tsc/vitest/lint・Scenario の突き合わせ・縦串・e2e 337 本）。表現のハッシュは Python で計算し直した。複製で、本人の決定・整合の確認の C2/K1・書き換え禁止の錠・契約のページを 8 か所壊し、どれも落ちることを見た。台帳の量の self-test も壊したが、こちらは落ちなかった（R6）。R1〜R4 は実際に走らせて再現した。座標は 5 つの形について、読み出しと書き出しの判定を突き合わせた（R5）
+- 見ていない範囲: Scenario 134 本の印の先のうち、読んだのは否定形の 5 本と、壊して落ちた試験だけ。Q1・Q2・D8 は前回の壊しを採用し、今回は壊していない。本人の DB に当てる台帳の量（13.1・realdata）。R5 の 3 形を今の収集アプリや書庫が実際に作るか（`NO_COORD_SOURCES` の収集アプリの payload は決まった欄の形で、試しの形は衛星が書く記録・後から足される欄を想定したもの。どの論理ソースが作るかは数えていない）。実機・外部の AI からの実際の読み出し
