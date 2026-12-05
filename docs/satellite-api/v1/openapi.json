@@ -7,7 +7,7 @@
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "1.1"
+    "version": "1.2"
   },
   "paths": {
     "/satellite/v1/declaration": {
@@ -244,6 +244,123 @@
           }
         }
       }
+    },
+    "/satellite/v1/records": {
+      "get": {
+        "tags": [],
+        "summary": "記録を読む口。承認した種類の記録を、出来事の時刻が `from` 以上 `to` 未満の期間で、1 回に 1,000 件まで返す。\n返した記録は台帳に残る。",
+        "operationId": "records_get",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "種類の名前（1 回に 1 つ）",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "期間の始まり（含む）。オフセットを持つ RFC 3339",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "期間の終わり（含まない）。オフセットを持つ RFC 3339",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "前のレスポンスの `next_cursor`（不透明な文字列）",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "記録（出来事の時刻と識別子の順）と次のページのカーソル",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordsPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "パラメータが足りない・読めない・期間が逆（`invalid_query`）、知らない種類（`unknown_kind`）、欄だけの種類（`field_only_kind`）、読めないか別のリクエストのカーソル（`invalid_cursor`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "資格情報が無いか認められない（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "衛星の資格情報でない（`not_satellite`）か、読む承認の無い種類（`not_approved`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "この版を受けていない（`unsupported_version`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteUnsupportedVersion"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "契約に無いメソッド（`method_not_allowed`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "サーバの中の失敗（`internal`。台帳か読み出しの記録に書けないときなど）。記録は返さない",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -329,6 +446,30 @@
           }
         }
       },
+      "RecordsPage": {
+        "type": "object",
+        "description": "記録を読む口の 200 の本文。",
+        "required": [
+          "records",
+          "next_cursor"
+        ],
+        "properties": {
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "次のページがあるときの不透明な文字列。同じ `kind`・`from`・`to` に添えて次を読む。無ければ `null`。"
+          },
+          "records": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SatelliteRecord"
+            },
+            "description": "出来事の時刻と記録の識別子の順。1 回に 1,000 件まで。"
+          }
+        }
+      },
       "SatelliteIdentity": {
         "type": "object",
         "description": "衛星の識別子と名前。",
@@ -365,6 +506,70 @@
           "satellite": {
             "$ref": "#/components/schemas/SatelliteIdentity",
             "description": "求めた衛星自身。"
+          }
+        }
+      },
+      "SatelliteRecord": {
+        "type": "object",
+        "description": "記録 1 件の形（版 1 に凍る 10 個のフィールド。D6）。",
+        "required": [
+          "id",
+          "logical_source",
+          "kind",
+          "event_time",
+          "end_time",
+          "tz_offset_min",
+          "tz_id",
+          "origin",
+          "schema_version",
+          "payload"
+        ],
+        "properties": {
+          "end_time": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "出来事の終わりの時刻（秒の小数 6 桁の UTC）。無ければ `null`。"
+          },
+          "event_time": {
+            "type": "string",
+            "description": "出来事の時刻（秒の小数 6 桁の UTC）。"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "記録の識別子。"
+          },
+          "kind": {
+            "type": "string",
+            "description": "論理ソースの今の種類の名前（リクエストした種類）。"
+          },
+          "logical_source": {
+            "type": "string",
+            "description": "論理ソースの名前。"
+          },
+          "origin": {
+            "type": "string",
+            "description": "由来（`collected`・`authored`・`derived`）。"
+          },
+          "payload": {
+            "type": "object",
+            "description": "解析した値（承認していない種類の欄を除いたもの）。"
+          },
+          "schema_version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "記録が書かれた時点の版。"
+          },
+          "tz_id": {
+            "type": "string",
+            "description": "タイムゾーンの識別子。"
+          },
+          "tz_offset_min": {
+            "type": "integer",
+            "format": "int32",
+            "description": "出来事の時刻の UTC からのずれ（分）。"
           }
         }
       },

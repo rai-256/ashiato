@@ -1,4 +1,4 @@
-# ashiato 衛星向け API 版 1.1
+# ashiato 衛星向け API 版 1.2
 
 <!-- 機械が作るページ。手で書き換えない（cargo run -p ashiato-server --bin satellite_api -- page 1） -->
 
@@ -70,6 +70,30 @@
 | 405 | 契約に無いメソッド（`method_not_allowed`） | `application/json` の [`SatelliteRefusal`](#satelliterefusal) |
 | 500 | サーバの中の失敗（`internal`。読み出しの記録に書けないときなど） | `application/json` の [`SatelliteRefusal`](#satelliterefusal) |
 
+### `GET /satellite/v1/records`
+
+記録を読む口。承認した種類の記録を、出来事の時刻が `from` 以上 `to` 未満の期間で、1 回に 1,000 件まで返す。
+返した記録は台帳に残る。
+
+資格情報: `satellite_credential`
+
+| 引数 | 場所 | 型 | 必須 | 説明 |
+|---|---|---|---|---|
+| `kind` | query | string | はい | 種類の名前（1 回に 1 つ） |
+| `from` | query | string | はい | 期間の始まり（含む）。オフセットを持つ RFC 3339 |
+| `to` | query | string | はい | 期間の終わり（含まない）。オフセットを持つ RFC 3339 |
+| `cursor` | query | string | いいえ | 前のレスポンスの `next_cursor`（不透明な文字列） |
+
+| 状態 | 説明 | 応答の型 |
+|---|---|---|
+| 200 | 記録（出来事の時刻と識別子の順）と次のページのカーソル | `application/json` の [`RecordsPage`](#recordspage) |
+| 400 | パラメータが足りない・読めない・期間が逆（`invalid_query`）、知らない種類（`unknown_kind`）、欄だけの種類（`field_only_kind`）、読めないか別のリクエストのカーソル（`invalid_cursor`） | `application/json` の [`SatelliteRefusal`](#satelliterefusal) |
+| 401 | 資格情報が無いか認められない（`unauthorized`） | `application/json` の [`SatelliteRefusal`](#satelliterefusal) |
+| 403 | 衛星の資格情報でない（`not_satellite`）か、読む承認の無い種類（`not_approved`） | `application/json` の [`SatelliteRefusal`](#satelliterefusal) |
+| 404 | この版を受けていない（`unsupported_version`） | `application/json` の [`SatelliteUnsupportedVersion`](#satelliteunsupportedversion) |
+| 405 | 契約に無いメソッド（`method_not_allowed`） | `application/json` の [`SatelliteRefusal`](#satelliterefusal) |
+| 500 | サーバの中の失敗（`internal`。台帳か読み出しの記録に書けないときなど）。記録は返さない | `application/json` の [`SatelliteRefusal`](#satelliterefusal) |
+
 ## 型
 
 ### `DeclarationBody`
@@ -108,6 +132,15 @@
 | `kind` | string | はい | 種類の名前（`GET /kinds` の名前）。 |
 | `state` | string | はい | `approved`（承認済み）・`pending`（承認待ち）・`dismissed`（本人が見送った）。 |
 
+### `RecordsPage`
+
+記録を読む口の 200 の本文。
+
+| 欄 | 型 | 必須 | 説明 |
+|---|---|---|---|
+| `next_cursor` | string または null | はい | 次のページがあるときの不透明な文字列。同じ `kind`・`from`・`to` に添えて次を読む。無ければ `null`。 |
+| `records` | [`SatelliteRecord`](#satelliterecord) の配列 | はい | 出来事の時刻と記録の識別子の順。1 回に 1,000 件まで。 |
+
 ### `SatelliteIdentity`
 
 衛星の識別子と名前。
@@ -125,6 +158,23 @@
 |---|---|---|---|
 | `api_versions` | [`ServedVersion`](#servedversion) の配列 | はい | サーバが受ける衛星向けの API の版。 |
 | `satellite` | [`SatelliteIdentity`](#satelliteidentity) | はい | 求めた衛星自身。 |
+
+### `SatelliteRecord`
+
+記録 1 件の形（版 1 に凍る 10 個のフィールド。D6）。
+
+| 欄 | 型 | 必須 | 説明 |
+|---|---|---|---|
+| `end_time` | string または null | はい | 出来事の終わりの時刻（秒の小数 6 桁の UTC）。無ければ `null`。 |
+| `event_time` | string | はい | 出来事の時刻（秒の小数 6 桁の UTC）。 |
+| `id` | string（uuid） | はい | 記録の識別子。 |
+| `kind` | string | はい | 論理ソースの今の種類の名前（リクエストした種類）。 |
+| `logical_source` | string | はい | 論理ソースの名前。 |
+| `origin` | string | はい | 由来（`collected`・`authored`・`derived`）。 |
+| `payload` | object | はい | 解析した値（承認していない種類の欄を除いたもの）。 |
+| `schema_version` | integer（int32） | はい | 記録が書かれた時点の版。 |
+| `tz_id` | string | はい | タイムゾーンの識別子。 |
+| `tz_offset_min` | integer（int32） | はい | 出来事の時刻の UTC からのずれ（分）。 |
 
 ### `SatelliteRefusal`
 

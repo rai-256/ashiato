@@ -453,12 +453,12 @@ async fn st38_declare_refuses_missing_and_non_satellite_credentials() {
     assert_eq!(c.snapshot().await, before);
 }
 
-// Scenario: 衛星向けの契約は宣言の口を載せ、版は 1.1
+// Scenario: 衛星向けの契約は宣言の口を載せ、版は 1.2
 #[test]
-fn st38_declare_contract_carries_the_declaration_routes_at_1_1() {
+fn st38_declare_contract_carries_the_declaration_routes_at_1_2() {
     let versions = crate::satellite_api::ApiVersions::embedded();
     let doc = serde_json::to_value(crate::satellite_api::contract(&versions, 1).unwrap()).unwrap();
-    assert_eq!(doc["info"]["version"], "1.1");
+    assert_eq!(doc["info"]["version"], "1.2");
     let item = &doc["paths"]["/satellite/v1/declaration"];
     assert!(item["put"].is_object() && item["get"].is_object(), "{item}");
     // /me の応答の欄は前と同じ
