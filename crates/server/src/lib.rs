@@ -240,6 +240,8 @@ mod satellite_form_tests;
 /// 衛星の登録簿・資格情報の移行（ST29 / design D7 / D9）。
 #[cfg(test)]
 mod satellite_migration_tests;
+/// 衛星が記録を読む門（ST45 / design D2）。
+pub mod satellite_read;
 /// 衛星の資格情報では、まだどの口も通らない（ST29 / design D8 / D14）。
 #[cfg(test)]
 mod satellite_routes_tests;
@@ -261,6 +263,9 @@ mod st42_tests;
 /// 衛星の読み出しの台帳の置き場・錠・付与（ST45 / design D18）。
 #[cfg(test)]
 mod st45_ledger_tests;
+/// 衛星に渡す欄の除去（ST45 / design D14・D15・D24）。
+#[cfg(test)]
+mod st45_strip_tests;
 #[cfg(test)]
 mod st52_web_tests;
 #[cfg(test)]
