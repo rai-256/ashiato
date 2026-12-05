@@ -61,6 +61,7 @@
 - 提案: `ch29_installed_start_does_not_create_export_or_copy_places` に `#[cfg(unix)]` で `metadata(state/media).permissions().mode() & 0o777 == 0o700` を、`ch29_installed_media_create_failure_does_not_stop_start` に `logs.contains("reason=")`（同じ名前のファイルなら Linux では `AlreadyExists` か `NotADirectory`）を足す。重大度は低
 - 処置: fixed 1.2
 - 判定: ADDRESSED（re-review 1 @1c9da02deb1fbfba1ac55305f232040fe2cd91b4）
+- 判定: ADDRESSED（re-review 2 @764246ec3c5cedd6a764177657b04422aeb90883）
 
 ## R2. 絶対の場所でも親の無い設定の場所（`/server.json`・`C:\server.json`）で作業フォルダの下に作らないことを、どの試験も固定していない
 - 成果物: crates/server/src/service.rs / crates/server/src/st55_tests.rs
@@ -71,6 +72,7 @@
 - 提案: 作業フォルダを変えずに試せる形として、`apply_settings_for_service(Path::new("/ch29-<uuid>.json"), …)`（Unix で親が `/` だけ）を呼び、作業フォルダの下に `media` ができていないこと（もとから無いときだけ見る）を確かめる試験を足す。重大度は低
 - 処置: fixed 1.2
 - 判定: ADDRESSED（re-review 1 @1c9da02deb1fbfba1ac55305f232040fe2cd91b4）
+- 判定: ADDRESSED（re-review 2 @764246ec3c5cedd6a764177657b04422aeb90883）
 
 ## code-verify の結論
 - 結論: 申告と実測が一致（2/2 項目・検証コマンド 7 本すべて rc=0）。指摘は試験の隙間の低い重大度の 2 件（R1・R2。壊しても通る決定）
@@ -128,6 +130,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 1.2
 - 判定: ADDRESSED（re-review 1 @1c9da02deb1fbfba1ac55305f232040fe2cd91b4）
+- 判定: ADDRESSED（re-review 2 @764246ec3c5cedd6a764177657b04422aeb90883）
 
 ## R9. The commit messages on this branch do not follow the project's convention. They use `test(ch29):`, `docs(ch29):`, `chore(CH29):` and `fix(ch29):`, which add a scope, and `test:` is not one of the allowed prefixes. Fix: rewrite them with `fix:` / `docs:` / `chore:` + a one-line Japanese summary (put test commits under `fix:` or `chore:`).
 - 成果物: crates/server/src/st55_tests.rs:882
@@ -136,6 +139,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: rejected: 再現した。`git log --format=%s main -n 2000 | grep -cE '^[a-z]+\([^)]*\):'` → 1529（main の直近 2000 件の 4 分の 3 が `docs(stNN):` などの scope 付き）、`test:` も main に 24 件ある。プロジェクトは CLAUDE.md の「`feat:` / `fix:` / `docs:` / `chore:`」を scope を許す形として運用しており、`docs(ch29):` `chore(CH29):` はグラフ自身が付ける題でもある。加えて履歴は書き換えない（settle の規則。push 済みの題を直すと rebase が要る）。この指摘の `成果物`（st55_tests.rs:882）を変えて直す筋も無い
 - 判定: ADDRESSED（re-review 1 @1c9da02deb1fbfba1ac55305f232040fe2cd91b4）
+- 判定: ADDRESSED（re-review 2 @764246ec3c5cedd6a764177657b04422aeb90883）
 
 ## settle_review（re-review 1 @1c9da02）: 処置の直しが新しく壊したもの
 
@@ -144,3 +148,4 @@
 - 根拠: crates/server/src/st55_tests.rs (ch29_settings_path_without_state_parent_creates_nothing)（re-review 1 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed 1.2
+- 判定: ADDRESSED（re-review 2 @764246ec3c5cedd6a764177657b04422aeb90883）
