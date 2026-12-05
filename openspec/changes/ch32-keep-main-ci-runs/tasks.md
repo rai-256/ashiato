@@ -64,7 +64,7 @@ assert i>0 and sb[i-1].get(\"run\")==\"./tools/check-version.sh\"
 
 ## Task 3: 触ったのが予定のパスだけであることを確かめる
 
-- [ ] 3.1 この change が触ったファイルが予定のパスの中だけであることを確かめる（作業ツリーの変更と未追跡のファイルも見る。`git` が落ちたら落ちる。完了の判定 5）。
+- [x] 3.1 この change が触ったファイルが予定のパスの中だけであることを確かめる（作業ツリーの変更と未追跡のファイルも見る。`git` が落ちたら落ちる。完了の判定 5）。
   検証: `bash -c 'set -o pipefail; base=$(git merge-base origin/main HEAD) || exit 1; files=$( { git diff --name-only "$base" -- . && git ls-files -o --exclude-standard; } ) || exit 1; ! printf "%s\n" "$files" | grep -vE "^(\.github/workflows/ci\.yml|tools/check-ci-ch32-concurrency\.sh|docs/changes/CH32\.md|openspec/changes/ch32-keep-main-ci-runs/|docs/briefs/CH32|\.superpowers/|$)"'` rc=0
 
 ## 人間の確認待ち
