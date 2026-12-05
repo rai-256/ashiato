@@ -391,3 +391,64 @@ WHEN 衛星向けの口への求めの行を書けない THE SYSTEM SHALL その
 - **GIVEN** 読み出しの記録に行を書けない状態のサーバ（試しの材料）
 - **WHEN** 有効な衛星の資格情報を付けて `GET /satellite/v1/me` を呼ぶ
 - **THEN** 500 で、本文は `{"error": "internal"}` で、衛星の識別子も名前も版の一覧も含まない
+
+### Requirement: 衛星は自分の資格情報で、読む種類と書く種類を宣言する
+
+WHEN 有効な衛星の資格情報を付けた求めが `PUT /satellite/v1/declaration`（本文 `{"read": [<種類の名前>…], "write": [{"kind": <種類の名前>, "origin": "collected" | "authored" | "derived"}…]}`）に届く THE SYSTEM SHALL その衛星の宣言を、本文の読む種類と書く種類（書く種類ごとの分類）の集まりに置き換え、200 で今の状態を返す。
+THE SYSTEM SHALL 宣言の口と、今の状態を読む口（`GET /satellite/v1/declaration`）の応答の本文を `{"kinds": [{"kind": <名前>, "direction": "read" | "write", "state": "approved" | "pending" | "dismissed"}…]}` にし、ほかの欄（記録・件数・ほかの衛星・資格情報）を持たせない。
+THE SYSTEM SHALL 宣言が名指しできる種類を本体の種類（`unclassified` を除く）に限り、知らない名前を 400（`{"error": "unknown_kind"}`）、分類の値が 3 つのどれでもない書く宣言を 400（`{"error": "invalid_origin"}`）、形の合わない本文を 400（`{"error": "invalid_body"}`）で断って、宣言を変えない。
+THE SYSTEM SHALL 最初の 2 つの AI の資格情報で届いた宣言を 409（`{"error": "builtin_satellite"}`）で断る。
+THE SYSTEM SHALL 前と同じ宣言を受けても、宣言と承認を変えない。
+THE SYSTEM SHALL 書く種類の分類だけを変えた宣言を、前の書く宣言を外して新しく宣言したものとして扱う。
+THE SYSTEM SHALL 宣言の口と状態を読む口を衛星向けの契約に載せ、契約の版を 1.1 にする。
+THE SYSTEM SHALL 自分が誰かを確かめる口（`/satellite/v1/me`）の応答に、宣言と承認を足さない。
+
+導出元: FR-62 / FR-97 / FR-25 / FR-89。深掘り Q4（推奨: 衛星が自分の資格情報で送る）・C4・C6・C7・C10。review/deep.md R5・R6。
+衛星の作り手は、資格情報を設定した後に宣言を送り、応答で承認待ちの種類を知る。本人は画面で承認する（スマホのアプリの権限と同じ形）。
+登録の時点では宣言が無く、資格情報を設定した後に届く（要件 FR-62 の「登録の時」をこの順に読み替える。答えが決まったら record の段が要件を直す）。
+衛星が自分で作る種類（FR-94）と、衛星が登録する名前の検査は ST39 が持つ（`docs/handoff/ST39.md`）。
+宣言の口を足すのは、同じ版の中の追加（互換性を保つ変更）なのでマイナーバージョンを上げる（「衛星向けの口は道に大きい版を持ち、版の一覧を 1 か所に持つ」と ST42 の深掘り Q7）。
+
+#### Scenario: 宣言を送ると、宣言した種類が承認待ちで返る
+
+- **WHEN** 衛星「旅行メモ」の資格情報を付けて、`{"read": ["location", "stay"], "write": [{"kind": "place", "origin": "authored"}]}` を宣言の口に送る
+- **THEN** 応答は 200 で、`kinds` は `location` の読む・`stay` の読む・`place` の書くの 3 つで、どれも `pending` で、ほかの欄は無い
+
+#### Scenario: 状態を読む口は今の宣言と承認を返す
+
+- **GIVEN** 衛星「旅行メモ」が `location` と `stay` を読むと宣言し、本人が `location` を承認し、`stay` を見送った
+- **WHEN** 「旅行メモ」の資格情報を付けて状態を読む口を呼ぶ
+- **THEN** 応答は 200 で、`location` の読むは `approved`、`stay` の読むは `dismissed` である
+
+#### Scenario: 知らない種類・未分類・形の合わない本文は断られ、宣言は変わらない
+
+- **GIVEN** 衛星「旅行メモ」が `location` を読むと宣言した
+- **WHEN** 「旅行メモ」の資格情報で、`{"read": ["sleep"]}`・`{"read": ["unclassified"]}`・`{"read": ["location"], "write": [{"kind": "health", "origin": "copied"}]}`・`{"read": "location"}` をそれぞれ宣言の口に送る
+- **THEN** 1・2 つ目は 400（`unknown_kind`）、3 つ目は 400（`invalid_origin`）、4 つ目は 400（`invalid_body`）で断られ、宣言は `location` の読むだけのまま
+
+#### Scenario: 同じ宣言を何度送っても、宣言と承認の行は増えない
+
+- **GIVEN** 衛星「旅行メモ」が `location` を読むと宣言し、本人が承認した
+- **WHEN** 「旅行メモ」が同じ宣言を 3 回送り、宣言と承認の行を数える
+- **THEN** 宣言の行と承認の行の数は送る前と同じで、`location` は承認済みのまま
+
+#### Scenario: 書く種類の分類だけを変えると、書く承認は承認待ちに戻る
+
+- **GIVEN** 衛星「睡眠」が `health` を書く（分類は収集した）と宣言し、本人が承認した
+- **WHEN** 「睡眠」が `health` を書く（分類は本人が書いた）と宣言し直す
+- **THEN** 応答の `health` の書くは `pending` で、衛星の一覧の「睡眠」の `health` の書くは承認されていない
+
+#### Scenario: 最初の AI の資格情報では宣言できない
+
+- **WHEN** 「外部 AI」の資格情報を付けて、`{"read": ["location"]}` を宣言の口に送る
+- **THEN** 409（`builtin_satellite`）で断られ、「外部 AI」の承認は最初の表のまま
+
+#### Scenario: 資格情報の無い求めと、衛星でない資格情報は宣言の口を通らない
+
+- **WHEN** 資格情報を付けずに、API の合言葉を付けて、画面のログインの印を付けて、それぞれ宣言の口に送る
+- **THEN** 1 つ目は 401（`unauthorized`）、2 つ目と 3 つ目は 403（`not_satellite`）で断られ、どの衛星の宣言も変わらない
+
+#### Scenario: 衛星向けの契約は宣言の口を載せ、版は 1.1
+
+- **WHEN** 衛星向けの契約を書き出す
+- **THEN** 契約の版は `1.1` で、口に `PUT /satellite/v1/declaration` と `GET /satellite/v1/declaration` があり、`/satellite/v1/me` の応答の欄は前と同じ
