@@ -20,7 +20,7 @@
 
 ## Task 1: インストールした形で、既定の原本の置き場が無くても原本が置かれる
 
-- [ ] 1.1 Scenario: インストールした形では、設定が無ければ状態の置き場の media に置く を試験で確かめる。直す前に verify-run で落ちることを記録する。
+- [x] 1.1 Scenario: インストールした形では、設定が無ければ状態の置き場の media に置く を試験で確かめる。直す前に verify-run で落ちることを記録する。
   **先に試験だけを書く**（本番のコードはまだ触らない）: `crates/server/src/media_tests.rs` に `ch29_installed_media_default_is_created_and_original_is_placed`（`// Scenario: インストールした形では、設定が無ければ状態の置き場の media に置く`。
   tempdir の状態の置き場に `settings/server.json`（`{}`。置き場の鍵なし）を置き、`media` は作らない。`LOCALAPPDATA` を別の tempdir（サービスのアカウントのプロファイルの代わり）にし、3 つの置き場の環境変数を消す →
   `service::prepare_service` → `MediaConfig::from_env(|k| std::env::var(k).ok())` → `prepare()` → その設定で App を組み、記録を入れて原本を PUT →
@@ -29,7 +29,7 @@
   直す前の FAIL のログに、この試験の失敗（503 と 201 の不一致）が出ていること（コンパイルの失敗で落ちたのではないこと）を自分で確かめる（本数の下限は 1.2 が見る）。
   その後に design D1 のとおり `crates/server/src/service.rs` を直し（`apply_settings_for_service` が `ASHIATO_MEDIA_DIR` を補ったときだけ、設定のファイルの場所が絶対の場所なら、無ければ作る。作れなくても起動を止めず、理由の種別をサーバのログに 1 行残す）、もう一度 `scripts/verify-run 1.1` で **PASS** を記録する。
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch29_installed_media_default'` rc=0
-- [ ] 1.2 今の振る舞いが残ることを確かめる試験を足し、今ある試験と合わせて走らせる。1.1 の直しの後に書いてよい（この項目は直す前に落ちる必要が無い）:
+- [x] 1.2 今の振る舞いが残ることを確かめる試験を足し、今ある試験と合わせて走らせる。1.1 の直しの後に書いてよい（この項目は直す前に落ちる必要が無い）:
   `crates/server/src/media_tests.rs` に `ch29_installed_configured_media_dir_is_not_created`（`// Scenario: 設定した置き場が無ければ作らずに書けない失敗にする`。1.1 と同じ形で `server.json` に `ASHIATO_MEDIA_DIR` = まだ無い絶対の場所 → 同じ手順 → 503・本文に `storage_unavailable`・その場所は作られていない）/
   `crates/server/src/st55_tests.rs` に `ch29_installed_start_does_not_create_export_or_copy_places`（設定の無い `server.json` で `prepare_service` → 状態の置き場の `media` はあり、`export` と `archive-copies` は無い。design D1 の「原本だけ」）/
   `ch29_installed_media_create_failure_does_not_stop_start`（状態の置き場の `media` の場所に同じ名前のファイルを置いて作れなくし（直しは「在るか」を先に見ずに毎回 recursive に作りに行く。在るものがフォルダなら成功、ファイルならエラーになる）、`prepare_service` → `Ok`・`ASHIATO_MEDIA_DIR` は補われ、状態の置き場の `logs/server` の下のログに作れなかった種別の行がある。design D1。review/spec.md R3・R6）/
