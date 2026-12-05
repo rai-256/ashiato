@@ -1,0 +1,19 @@
+{
+ "tool": "yomiyasu",
+ "version": "2.4.0",
+ "source": "prose.final.md",
+ "fields": 113,
+ "applied": [
+  "purpose",
+  "impact.overview",
+  "sections.makes.tldr",
+  "features[batch].tldr",
+  "points[refuse.2].text",
+  "impact.findings[IMP-02].title",
+  "impact.scope.preconditions[0].text",
+  "impact.scope.residual[0].text"
+ ],
+ "kept": [],
+ "missing": [],
+ "unknown": []
+}
