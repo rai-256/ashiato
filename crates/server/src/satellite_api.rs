@@ -17,7 +17,9 @@ use serde::{Deserialize, Serialize};
 use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::{Modify, OpenApi as _};
 
+use crate::access_log::{via_of, AccessEntry, WrittenByHandler};
 use crate::approvals::{self, DeclareError, KindState};
+use crate::satellite_read::{self, Answer, RawQuery, SatelliteCaller, SatelliteRecord};
 use crate::web_session::Caller;
 use crate::{decided, internal_at, App, Authn};
 
@@ -369,6 +371,128 @@ pub(crate) async fn declaration_get(State(app): State<App>, headers: HeaderMap) 
     }
 }
 
+/// 記録を読む口の道（読み出しの記録の行はハンドラが書く。`access_log::WrittenByHandler`）。
+pub(crate) const RECORDS_ROUTE: &str = "/satellite/v1/records";
+
+/// 記録を読む口の 200 の本文。
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct RecordsPage {
+    /// 出来事の時刻と記録の識別子の順。1 回に 1,000 件まで。
+    pub records: Vec<SatelliteRecord>,
+    /// 次のページがあるときの不透明な文字列。同じ `kind`・`from`・`to` に添えて次を読む。無ければ `null`。
+    #[schema(required = true)]
+    pub next_cursor: Option<String>,
+}
+
+/// 記録を読む口。承認した種類の記録を、出来事の時刻が `from` 以上 `to` 未満の期間で、1 回に 1,000 件まで返す。
+/// 返した記録は台帳に残る。
+#[utoipa::path(get, path = "/satellite/v1/records",
+    params(
+        ("kind" = String, Query, description = "種類の名前（1 回に 1 つ）"),
+        ("from" = String, Query, description = "期間の始まり（含む）。オフセットを持つ RFC 3339"),
+        ("to" = String, Query, description = "期間の終わり（含まない）。オフセットを持つ RFC 3339"),
+        ("cursor" = Option<String>, Query, description = "前のレスポンスの `next_cursor`（不透明な文字列）"),
+    ),
+    responses(
+        (status = 200, description = "記録（出来事の時刻と識別子の順）と次のページのカーソル", body = RecordsPage),
+        (status = 400, description = "パラメータが足りない・読めない・期間が逆（`invalid_query`）、知らない種類（`unknown_kind`）、\
+欄だけの種類（`field_only_kind`）、読めないか別のリクエストのカーソル（`invalid_cursor`）", body = SatelliteRefusal),
+        (status = 401, description = "資格情報が無いか認められない（`unauthorized`）", body = SatelliteRefusal),
+        (status = 403, description = "衛星の資格情報でない（`not_satellite`）か、読む承認の無い種類（`not_approved`）", body = SatelliteRefusal),
+        (status = 404, description = "この版を受けていない（`unsupported_version`）", body = SatelliteUnsupportedVersion),
+        (status = 405, description = "契約に無いメソッド（`method_not_allowed`）", body = SatelliteRefusal),
+        (status = 500, description = "サーバの中の失敗（`internal`。台帳か読み出しの記録に書けないときなど）。記録は返さない", body = SatelliteRefusal),
+    ))]
+pub(crate) async fn records_get(
+    State(app): State<App>,
+    method: axum::http::Method,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    let (satellite, credential) = match decided(&app, &headers).await {
+        Authn::Decided(Some(Caller::Satellite {
+            satellite,
+            credential,
+        })) => (satellite, credential),
+        Authn::Decided(Some(_)) => return refusal(StatusCode::FORBIDDEN, "not_satellite"),
+        Authn::Decided(None) => return refusal(StatusCode::UNAUTHORIZED, "unauthorized"),
+        Authn::LookupFailed => return refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal"),
+    };
+    let caller = SatelliteCaller {
+        satellite,
+        credential,
+    };
+    let query = RawQuery::from_pairs(
+        axum::extract::Query::<Vec<(String, String)>>::try_from_uri(&uri)
+            .map(|q| q.0)
+            .map_err(|_| ()),
+    );
+    let entry = |status: StatusCode| {
+        AccessEntry::for_caller(
+            Some(Caller::Satellite {
+                satellite,
+                credential,
+            }),
+            via_of(&headers),
+            RECORDS_ROUTE.to_owned(),
+            method.as_str().to_owned(),
+            crate::access_log::satellite_outcome(status),
+            status.as_u16(),
+        )
+    };
+
+    // 台帳・読み出しの記録・commit のどれかが落ちたら、トランザクションを捨てて記録を返さない
+    let mut response = match serve(&app, caller, &query, &entry).await {
+        Ok(response) => response,
+        Err(e) => {
+            internal_at("satellite_api.records", e);
+            // リクエストの行と読み出しの記録の行は、それぞれ別のトランザクションで書き直す。書けなくても返す
+            if let Err(e) = satellite_read::record_internal(&app.pool, caller, app.now()).await {
+                internal_at("satellite_api.records.ledger", e);
+            }
+            if app
+                .access
+                .write(entry(StatusCode::INTERNAL_SERVER_ERROR))
+                .await
+                .is_err()
+            {
+                tracing::error!(
+                    kind = "access_log",
+                    "記録を読む口の読み出しの記録を書き直せない"
+                );
+            }
+            refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal")
+        }
+    };
+    // 行はここまでに書いた（書けなかったときも、書き直した）。middleware は足さない
+    response.extensions_mut().insert(WrittenByHandler);
+    response
+}
+
+/// 1 つのトランザクションで、読み出し・台帳・読み出しの記録の行を書き、commit が通ってから応答を組む。
+async fn serve(
+    app: &App,
+    caller: SatelliteCaller,
+    query: &RawQuery,
+    entry: &(dyn Fn(StatusCode) -> AccessEntry + Sync),
+) -> Result<Response, sqlx::Error> {
+    let mut tx = satellite_read::begin(&app.pool).await?;
+    let answer = satellite_read::read_page(&mut tx, caller, query, app.now()).await?;
+    app.access
+        .write_in_tx(&mut tx, entry(answer.status()))
+        .await?;
+    tx.commit().await?;
+    Ok(match answer {
+        Answer::Page(page) => (
+            StatusCode::OK,
+            [(axum::http::header::CONTENT_TYPE, "application/json")],
+            page.body(),
+        )
+            .into_response(),
+        Answer::Refused(r) => refusal(r.status(), r.as_str()),
+    })
+}
+
 /// 衛星の資格情報の渡し方（securitySchemes）の名前。
 const CREDENTIAL_SCHEME: &str = "satellite_credential";
 
@@ -393,7 +517,7 @@ impl Modify for CredentialScheme {
 /// `info.version` はここでは決めない。[`contract`] が版の一覧から入れる。
 #[derive(Debug, utoipa::OpenApi)]
 #[openapi(
-    paths(me_get, declaration_put, declaration_get),
+    paths(me_get, declaration_put, declaration_get, records_get),
     components(schemas(
         SatelliteRefusal,
         SatelliteUnsupportedVersion,
@@ -403,7 +527,9 @@ impl Modify for CredentialScheme {
         DeclarationState,
         DeclarationBody,
         DeclaredWrite,
-        KindState
+        KindState,
+        RecordsPage,
+        SatelliteRecord
     )),
     modifiers(&CredentialScheme),
     security(("satellite_credential" = [])),

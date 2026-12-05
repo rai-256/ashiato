@@ -80,12 +80,51 @@ impl AccessEntry {
 pub type AccessFuture =
     std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), sqlx::Error>> + Send>>;
 
+/// 渡された接続（トランザクション）に書く口が返す future。
+pub type AccessTxFuture<'a> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), sqlx::Error>> + Send + 'a>>;
+
+/// 記録を返す口（`/satellite/v1/records`）のハンドラが、行を自分で書いたしるし。応答の拡張に付く。
+/// 付いた応答には middleware が行を足さない（ハンドラが記録の行と同じトランザクションで書く。ST45 D8（仮））。
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WrittenByHandler;
+
+/// 1 行を、渡された接続に書く（本物の書き方）。
+async fn insert_entry(conn: &mut sqlx::PgConnection, e: AccessEntry) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO core.access_log
+           (via, credential, route, method, outcome, status, satellite_id, satellite_credential_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+    )
+    .bind(e.via)
+    .bind(e.credential)
+    .bind(e.route)
+    .bind(e.method)
+    .bind(e.outcome)
+    .bind(i16::try_from(e.status).unwrap_or(0))
+    .bind(e.satellite.map(|(s, _)| s))
+    .bind(e.satellite.map(|(_, c)| c))
+    .execute(conn)
+    .await
+    .map(|_| ())
+}
+
 /// 読み出しの記録を書く口（design D8）。
 ///
 /// **差し替えられる形にしてある** —— 書けないときに記録を返さないことを、表の権限を剥がさずに
 /// 確かめるため（剥がすと並走する試験を壊す）。
 pub trait AccessSink: Send + Sync {
     fn record(&self, entry: AccessEntry) -> AccessFuture;
+
+    /// 渡されたトランザクションに 1 行書く。記録を返す口が、記録の行と同じトランザクションで書くのに使う
+    /// （ST45 D8（仮））。既定は本物の書き方。試験の偽の口は、書けない場合を作るために差し替える。
+    fn record_in_tx<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        entry: AccessEntry,
+    ) -> AccessTxFuture<'a> {
+        Box::pin(insert_entry(conn, entry))
+    }
 }
 
 /// 本物。`core.access_log` へ 1 行足す。
@@ -96,22 +135,8 @@ impl AccessSink for PgAccessSink {
     fn record(&self, e: AccessEntry) -> AccessFuture {
         let pool = self.0.clone();
         Box::pin(async move {
-            sqlx::query(
-                "INSERT INTO core.access_log
-                   (via, credential, route, method, outcome, status, satellite_id, satellite_credential_id)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-            )
-            .bind(e.via)
-            .bind(e.credential)
-            .bind(e.route)
-            .bind(e.method)
-            .bind(e.outcome)
-            .bind(i16::try_from(e.status).unwrap_or(0))
-            .bind(e.satellite.map(|(s, _)| s))
-            .bind(e.satellite.map(|(_, c)| c))
-            .execute(&pool)
-            .await
-            .map(|_| ())
+            let mut conn = pool.acquire().await?;
+            insert_entry(&mut conn, e).await
         })
     }
 }
@@ -131,6 +156,17 @@ impl AccessLog {
             .record(entry)
             .await
             .map_err(|e| internal_at("access_log.insert", e))
+    }
+}
+
+impl AccessLog {
+    /// 渡されたトランザクションに 1 行書く。失敗は呼び出し側が 500 にし、トランザクションを捨てる。
+    pub(crate) async fn write_in_tx(
+        &self,
+        conn: &mut sqlx::PgConnection,
+        entry: AccessEntry,
+    ) -> Result<(), sqlx::Error> {
+        self.0.record_in_tx(conn, entry).await
     }
 }
 
@@ -168,7 +204,9 @@ fn warn_unauthorized(app: &App, headers: &HeaderMap) {
 /// 衛星向けの道（ST42 D5・D13）。通すのは衛星の資格情報だけで、断りは種別つきの JSON。
 ///
 /// 行は**ハンドラの後に**、返す状態で書く。書けなければ作った応答を捨てて 500。
-/// 衛星向けの口は記録を返さず DB を変えないので、後で書いても行の無い読み出しは生まれない。
+/// 記録を返さない口は DB を変えないので、後で書いても行の無い読み出しは生まれない。
+/// 記録を返す口（`/satellite/v1/records`）はハンドラが記録の行と同じトランザクションで書き（`WrittenByHandler`）、
+/// ここでは足さない（ST45 D8（仮））。
 async fn satellite_request(
     app: App,
     caller: Option<Caller>,
@@ -188,6 +226,9 @@ async fn satellite_request(
             refusal(StatusCode::UNAUTHORIZED, "unauthorized")
         }
     };
+    if response.extensions().get::<WrittenByHandler>().is_some() {
+        return response;
+    }
     let status = response.status();
     let outcome = satellite_outcome(status);
     let entry = AccessEntry::for_caller(caller, via, route, method, outcome, status.as_u16());

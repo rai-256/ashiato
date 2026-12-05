@@ -295,6 +295,9 @@ mod st42_tests;
 /// 衛星の読み出しの台帳の置き場・錠・付与（ST45 / design D18）。
 #[cfg(test)]
 mod st45_ledger_tests;
+/// 衛星が記録を読む口（ST45 / design D1〜D5・D8・D25・D26）。
+#[cfg(test)]
+mod st45_read_tests;
 /// 衛星に渡す欄の除去（ST45 / design D14・D15・D24）。
 #[cfg(test)]
 mod st45_strip_tests;
@@ -4821,6 +4824,10 @@ fn api_router(app: App) -> Router {
             put(satellite_api::declaration_put)
                 .get(satellite_api::declaration_get)
                 .fallback(satellite_api::method_not_allowed),
+        )
+        .route(
+            "/satellite/v1/records",
+            get(satellite_api::records_get).fallback(satellite_api::method_not_allowed),
         )
         // 版の受け口（ST42 D11）。字面の道に当たらない衛星向けの求めを断る。契約の口ではない
         .route("/satellite", any(satellite_api::unmatched))
