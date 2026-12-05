@@ -5,6 +5,7 @@
 
 use anyhow::Context as _;
 use axum::{
+    body::Bytes,
     extract::{Request, State},
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode, Uri},
     middleware::Next,
@@ -16,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::{Modify, OpenApi as _};
 
+use crate::approvals::{self, DeclareError, KindState};
 use crate::web_session::Caller;
 use crate::{decided, internal_at, App, Authn};
 
@@ -129,6 +131,8 @@ pub struct SatelliteRefusal {
     /// 断りの種別。版 1 の値は `unauthorized`（401。資格情報が無いか認められない）・
     /// `not_satellite`（403。衛星の資格情報でない）・`unsupported_version`（404。受けていない版）・
     /// `not_found`（404。契約に無い道）・`method_not_allowed`（405。契約に無いメソッド）・
+    /// `unknown_kind`（400。宣言が名指しした種類を知らない）・`invalid_origin`（400。書く宣言の分類が 3 つのどれでもない）・
+    /// `invalid_body`（400。宣言の本文の形が合わない）・`builtin_satellite`（409。最初から登録されている AI は宣言できない）・
     /// `internal`（500。サーバの中の失敗。読み出しの記録に書けないときなど）。知らない値は状態の番号で扱う。
     pub error: String,
 }
@@ -244,6 +248,127 @@ pub(crate) async fn me_get(State(app): State<App>, headers: HeaderMap) -> Respon
     }
 }
 
+/// 宣言と承認の今の状態。宣言ごとに 1 項目で、記録・件数・ほかの衛星・資格情報は持たない。
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct DeclarationState {
+    /// 宣言した種類と向きごとの今の状態（種類の番号・向きの順）。
+    pub kinds: Vec<KindState>,
+}
+
+// 契約に載る形と `approvals::parse` が断る形を揃える（ほかの欄・項目の数の上限。review/code.md R11）。
+/// 宣言の本文。`read` と `write` はどちらも省ける（省くと空の集まり）。ほかの欄は断る（`invalid_body`）。
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeclarationBody {
+    /// 読む種類の名前。`unclassified` は名指しできない。64 個まで。
+    #[serde(default)]
+    #[schema(max_items = 64)]
+    pub read: Vec<String>,
+    /// 書く種類と、その分類。64 個まで。
+    #[serde(default)]
+    #[schema(max_items = 64)]
+    pub write: Vec<DeclaredWrite>,
+}
+
+/// 書く種類 1 つの宣言。`kind` と `origin` のほかの欄は断る（`invalid_body`）。
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeclaredWrite {
+    /// 種類の名前。
+    pub kind: String,
+    /// 分類。`collected`（収集した）・`authored`（本人が書いた）・`derived`（導いた）のどれか。
+    pub origin: String,
+}
+
+/// 求めた衛星の番号。断りは読み出しの記録の middleware が先に返すので、ここは同じ判定を読む。
+async fn caller_satellite(
+    app: &App,
+    headers: &HeaderMap,
+) -> Result<uuid::Uuid, (StatusCode, &'static str)> {
+    match decided(app, headers).await {
+        Authn::Decided(Some(Caller::Satellite { satellite, .. })) => Ok(satellite),
+        Authn::Decided(Some(_)) => Err((StatusCode::FORBIDDEN, "not_satellite")),
+        Authn::Decided(None) => Err((StatusCode::UNAUTHORIZED, "unauthorized")),
+        Authn::LookupFailed => Err((StatusCode::INTERNAL_SERVER_ERROR, "internal")),
+    }
+}
+
+fn declaration_response(states: Vec<KindState>) -> Response {
+    Json(DeclarationState { kinds: states }).into_response()
+}
+
+/// 宣言の口。衛星が、読む種類と書く種類（書く種類は分類つき）の集まりを送り、今の宣言をそれに置き換える。
+/// 前と同じ宣言は何も変えない。宣言が増えた種類は承認待ちになり、本人が画面で承認する。
+#[utoipa::path(put, path = "/satellite/v1/declaration",
+    request_body = DeclarationBody,
+    responses(
+        (status = 200, description = "置き換えた後の宣言ごとの状態", body = DeclarationState),
+        (status = 400, description = "知らない種類・未分類（`unknown_kind`）、分類が 3 つのどれでもない（`invalid_origin`）、形の合わない本文（`invalid_body`）。宣言は変わらない", body = SatelliteRefusal),
+        (status = 401, description = "資格情報が無いか認められない（`unauthorized`）", body = SatelliteRefusal),
+        (status = 403, description = "衛星の資格情報でない（`not_satellite`）", body = SatelliteRefusal),
+        (status = 404, description = "この版を受けていない（`unsupported_version`）", body = SatelliteUnsupportedVersion),
+        (status = 405, description = "契約に無いメソッド（`method_not_allowed`）", body = SatelliteRefusal),
+        (status = 409, description = "最初から登録されている AI の資格情報（`builtin_satellite`）", body = SatelliteRefusal),
+        (status = 500, description = "サーバの中の失敗（`internal`）", body = SatelliteRefusal),
+    ))]
+pub(crate) async fn declaration_put(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let satellite = match caller_satellite(&app, &headers).await {
+        Ok(satellite) => satellite,
+        Err((status, error)) => return refusal(status, error),
+    };
+    let declared = match approvals::parse(&body) {
+        Ok(declared) => declared,
+        Err(e) => return declare_refusal(e),
+    };
+    match approvals::replace(&app.pool, satellite, &declared, app.now()).await {
+        Ok(states) => declaration_response(states),
+        Err(e) => declare_refusal(e),
+    }
+}
+
+fn declare_refusal(e: DeclareError) -> Response {
+    match e {
+        DeclareError::InvalidBody => refusal(StatusCode::BAD_REQUEST, "invalid_body"),
+        DeclareError::UnknownKind => refusal(StatusCode::BAD_REQUEST, "unknown_kind"),
+        DeclareError::InvalidOrigin => refusal(StatusCode::BAD_REQUEST, "invalid_origin"),
+        DeclareError::Builtin => refusal(StatusCode::CONFLICT, "builtin_satellite"),
+        // 判定の後に外された衛星は、資格情報が認められないのと同じに扱う
+        DeclareError::Gone => refusal(StatusCode::UNAUTHORIZED, "unauthorized"),
+        DeclareError::Db(sqlstate) => {
+            tracing::error!(kind = "db", op = "satellite_api.declaration", sqlstate = %sqlstate, "データベース操作に失敗");
+            refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal")
+        }
+    }
+}
+
+/// 状態を読む口。今の宣言と、本人の承認・見送りの状態を返す。
+#[utoipa::path(get, path = "/satellite/v1/declaration",
+    responses(
+        (status = 200, description = "宣言ごとの今の状態", body = DeclarationState),
+        (status = 401, description = "資格情報が無いか認められない（`unauthorized`）", body = SatelliteRefusal),
+        (status = 403, description = "衛星の資格情報でない（`not_satellite`）", body = SatelliteRefusal),
+        (status = 404, description = "この版を受けていない（`unsupported_version`）", body = SatelliteUnsupportedVersion),
+        (status = 405, description = "契約に無いメソッド（`method_not_allowed`）", body = SatelliteRefusal),
+        (status = 500, description = "サーバの中の失敗（`internal`）", body = SatelliteRefusal),
+    ))]
+pub(crate) async fn declaration_get(State(app): State<App>, headers: HeaderMap) -> Response {
+    let satellite = match caller_satellite(&app, &headers).await {
+        Ok(satellite) => satellite,
+        Err((status, error)) => return refusal(status, error),
+    };
+    match approvals::states(&app.pool, satellite).await {
+        Ok(states) => declaration_response(states),
+        Err(e) => {
+            internal_at("satellite_api.declaration", e);
+            refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal")
+        }
+    }
+}
+
 /// 衛星の資格情報の渡し方（securitySchemes）の名前。
 const CREDENTIAL_SCHEME: &str = "satellite_credential";
 
@@ -268,13 +393,17 @@ impl Modify for CredentialScheme {
 /// `info.version` はここでは決めない。[`contract`] が版の一覧から入れる。
 #[derive(Debug, utoipa::OpenApi)]
 #[openapi(
-    paths(me_get),
+    paths(me_get, declaration_put, declaration_get),
     components(schemas(
         SatelliteRefusal,
         SatelliteUnsupportedVersion,
         SatelliteMe,
         SatelliteIdentity,
-        ServedVersion
+        ServedVersion,
+        DeclarationState,
+        DeclarationBody,
+        DeclaredWrite,
+        KindState
     )),
     modifiers(&CredentialScheme),
     security(("satellite_credential" = [])),

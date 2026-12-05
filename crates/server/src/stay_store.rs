@@ -300,6 +300,9 @@ struct ExistingRow {
     /// 作り直し（`load_existing`）だけが読む。1 日の並びは読まない
     #[sqlx(default)]
     ever_erased: bool,
+    /// 出さない印の付き方（`user` / `user:span`）。1 日の並びだけが読む
+    #[sqlx(default)]
+    withheld_by: Option<String>,
 }
 
 /// 期間の読み方。**取り込みの口から入った滞在は形が崩れていることがある**ので、
@@ -713,6 +716,8 @@ pub(crate) async fn rebuild_day_in(
     day: NaiveDate,
 ) -> anyhow::Result<DayOutcome> {
     lock(tx, user).await?;
+    // 印の付け外しの錠。**滞在の行を書く前に取る**（印の付け外しは利用者の錠 → 行ロックの順。逆だと互いの行を待って deadlock する）
+    crate::withhold::lock_user(tx, user).await?;
     #[cfg(test)]
     if FAIL_REBUILD_IN.with(std::cell::Cell::get) {
         anyhow::bail!("試験が差し込んだ作り直しの失敗");
@@ -768,6 +773,8 @@ pub(crate) async fn rebuild_day_in(
         absorb(tx, user, &existing[*j], into.map(|i| ids[i]), c.id).await?;
         out.absorbed += 1;
     }
+    // 有効な時間帯に重なる滞在と、その時間の位置に印を付ける（ST24 / D19（仮））
+    crate::withhold::mark_rebuilt_stays(tx, user, &ids).await?;
     for (j, parent) in hidden {
         let (l, p) = (&existing[j], &existing[parent]);
         // `take_hidden_overlaps` は操作の識別子を持つ窓だけを選ぶ。崩れていたら黙って飛ばさず、作り直しごと巻き戻す
@@ -987,6 +994,50 @@ pub(crate) fn item_located_sql(alias: &str) -> String {
     )
 }
 
+/// 「その時間の位置」の範囲（design D28（仮））。滞在を消す・滞在に印を付ける・印を外すが同じものを使う。
+///
+/// 滞在を作った元の位置のソース ∪ 書庫の位置の論理ソースを、点で見るものと区間で見るものに分け、
+/// 位置を持つ書庫の項目（マイアクティビティ・YouTube・Chrome）の論理ソースを点の側へ足したもの。
+pub(crate) struct LocationScope {
+    pub(crate) points: Vec<String>,
+    pub(crate) intervals: Vec<String>,
+}
+
+impl LocationScope {
+    /// 利用者の今の基準から範囲を組む。
+    pub(crate) async fn of_user(
+        ex: &mut sqlx::PgConnection,
+        user: uuid::Uuid,
+    ) -> sqlx::Result<Self> {
+        let base = current_criteria(&mut *ex, user)
+            .await?
+            .unwrap_or_else(Criteria::default_values)
+            .sources;
+        // 基準のソース ∪ 書庫の位置の論理ソース（design D22）。滞在の判定の入力は変えない。
+        let all = with_archive_sources(&base);
+        // 点の側は始まりの時刻の上下限で索引を効かせる（R73）。
+        let (mut points, intervals) = split_by_span(&all);
+        // 位置を持つ項目（マイアクティビティ・YouTube・Chrome）も対象（design D22-b / D22-d。持たない項目は `located` で外れる）
+        points.extend(item_sources(&mut *ex).await?);
+        Ok(Self { points, intervals })
+    }
+
+    /// 時間帯 `[start, end]`（SQL の式）に入る位置の記録の条件。束縛は `points` と `intervals`（文字列の配列）の 2 つ。
+    pub(crate) fn within_sql(
+        alias: &str,
+        points: &str,
+        intervals: &str,
+        start: &str,
+        end: &str,
+    ) -> String {
+        format!(
+            "{} AND {}",
+            overlaps_erased_sql(alias, points, intervals, start, end),
+            item_located_sql(alias)
+        )
+    }
+}
+
 /// 消す側の論理ソースの集合を、点で見るもの（基準のソースと点のソース）と区間で見るもの
 /// （`archive::INTERVAL_SOURCES`）に分ける（`overlaps_erased_sql` の 2 つの束縛）。
 pub(crate) fn split_by_span(sources: &[String]) -> (Vec<String>, Vec<String>) {
@@ -1000,8 +1051,12 @@ pub(crate) fn split_by_span(sources: &[String]) -> (Vec<String>, Vec<String>) {
 ///
 /// **見る範囲はその書庫が入れた位置の始まりの時刻の範囲だけ**（final review 第 2 回 R73）。この書庫の行は
 /// すべてその範囲にあり、それより前に格納された行は、その書庫の印付けか消すときの連鎖が既に見ている。
-/// **位置を持たない項目だけの書庫では何もしない**（`locationInfos` を持たない YouTube・Chrome・
-/// マイアクティビティだけの書庫。R78）。位置を持つ項目は位置と同じく範囲に入る（D22-b / D22-d）。
+/// **位置を持たない項目だけの書庫では滞在の錠を取らず、消した時間帯の印も付けない**（`locationInfos` を持たない
+/// YouTube・Chrome・マイアクティビティだけの書庫。R78）。位置を持つ項目は位置と同じく範囲に入る（D22-b / D22-d）。
+/// どちらの書庫でも、畳んで 1 件に見える仲間の 1 件の印は印の錠を 1 回取ってまとめて継ぐ
+/// （ST24 / D38・Q6。格納は 1 件ごとに錠を取らない。code.md R28）。継ぐ行は `rows`（格納の結果の DB の行。
+/// `StoreOutcome::row_id`）で指す —— 要求の識別子は読みごとに作り直すので、見回りが落ちた後の読み直しでは
+/// 重複の行を指さない。
 /// **本文を消した時間帯に入る行は、同じまとまりで本文も消す**（ST23 / design D9（仮））。落ちたら全部巻き戻り、
 /// 取り込み器は `read` の台帳の行を書かない —— 次の見回りが書庫を読み直して、この関数を呼び直す。
 /// **滞在の作り直しを呼ばない・待たない**。錠と transaction は作り直しと同じ。
@@ -1009,7 +1064,11 @@ pub async fn mark_archive_arrivals(
     pool: &PgPool,
     user: uuid::Uuid,
     stored: &[crate::IngestRequest],
+    rows: &[uuid::Uuid],
 ) -> sqlx::Result<()> {
+    if stored.is_empty() && rows.is_empty() {
+        return Ok(());
+    }
     let Some((first, last)) = stored
         .iter()
         .filter(|r| {
@@ -1021,10 +1080,21 @@ pub async fn mark_archive_arrivals(
             Some(span.map_or((t, t), |(lo, hi)| (lo.min(t), hi.max(t))))
         })
     else {
-        return Ok(());
+        // 位置を持たない項目だけの書庫でも、畳んで 1 件に見える仲間の印は継ぐ（ST24 / D38・Q6。code.md R28）。
+        // 格納は 1 件ごとに錠を取らないので、ここで印の錠を 1 回だけ取ってまとめて付ける。継ぐ行が無ければ錠も取らない（code.md R33）
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let mut tx = pool.begin().await?;
+        crate::withhold::lock_user(&mut tx, user).await?;
+        crate::withhold::inherit_fold_marks(&mut tx, user, rows).await?;
+        return tx.commit().await;
     };
     let mut tx = pool.begin().await?;
     lock(&mut tx, user).await?;
+    // 錠の順は「滞在の錠 → 印の錠 → 行ロック」（作り直し・消す・戻すと同じ）。後着の印で位置の行を書く前に印の錠を取る。
+    // 後で（`mark_arrivals` の中で）取ると、印の錠を持って位置の行を書く滞在の印と互いに待ち合う（ST24 / code.md R16）
+    crate::withhold::lock_user(&mut tx, user).await?;
     let sources: Vec<String> = crate::archive::LOCATION_SOURCES
         .iter()
         .map(|s| (*s).to_owned())
@@ -1040,6 +1110,17 @@ pub async fn mark_archive_arrivals(
         true,
     )
     .await?;
+    // 有効な時間帯か印を持つ滞在の時間に入る位置にも印を付ける（ST24 / D20（仮））。削除の印と同じまとまり
+    crate::withhold::mark_arrivals(
+        &mut tx,
+        user,
+        &sources,
+        (first - margin, last + margin),
+        None,
+    )
+    .await?;
+    // 畳んで 1 件に見える仲間に 1 件の印があれば継ぐ（ST24 / D38・Q6。格納は 1 件ごとに継がない。code.md R28）
+    crate::withhold::inherit_fold_marks(&mut tx, user, rows).await?;
     tx.commit().await
 }
 
@@ -1221,27 +1302,37 @@ struct LateCause {
     operation_id: Option<uuid::Uuid>,
 }
 
+/// 取り込んだ記録が位置（基準のソース ∪ 書庫の位置）か、位置の欄を持つ書庫の項目か。
+/// `settle_arrival`（消した時間帯）と `withhold::mark_ingested`（印の時間帯）が同じ判定を使う。
+pub(crate) async fn is_located_arrival(
+    tx: &mut Transaction<'_, Postgres>,
+    stored: &crate::IngestRequest,
+) -> sqlx::Result<bool> {
+    let source = stored.logical_source.as_str();
+    if is_item_source(source) {
+        return Ok(carries_location(&stored.raw));
+    }
+    let criteria = current_criteria(&mut **tx, stored.user_id)
+        .await?
+        .unwrap_or_else(Criteria::default_values);
+    Ok(with_archive_sources(&criteria.sources)
+        .iter()
+        .any(|s| s == source))
+}
+
 /// 取り込みで新しく入った記録 1 件を、記録を入れたトランザクションの中（commit の前）で片付ける（ST23 / design D8（仮））。
 ///
 /// 位置（基準のソース ∪ 書庫の位置）と、位置を持つ書庫の項目だけが対象で、それ以外は何もしない（錠も取らない）。
 /// 錠を取ってから、消した滞在の時間帯（`core.stay_erased`。D5）に入るかを見る。入れば `user:late` を付けて削除の台帳に 1 行。
 /// さらにその滞在が本文を消した滞在で、範囲の行があれば（無ければ D14 で印だけ）、同じまとまりで本文を消し、
 /// `kind = 'late'` の操作の行と記録ごとの台帳の行を積む。`rebuild_day` の `mark_late_arrivals` は残す（取り込み以外の経路の拾い直し）。
+/// `located` は `is_located_arrival` の答え（呼ぶ側が 1 回だけ求め、印の `withhold::mark_ingested` と分け合う）。
 pub(crate) async fn settle_arrival(
     tx: &mut Transaction<'_, Postgres>,
     stored: &crate::IngestRequest,
+    located: bool,
 ) -> sqlx::Result<()> {
     let source = stored.logical_source.as_str();
-    let located = if is_item_source(source) {
-        carries_location(&stored.raw)
-    } else {
-        let criteria = current_criteria(&mut **tx, stored.user_id)
-            .await?
-            .unwrap_or_else(Criteria::default_values);
-        with_archive_sources(&criteria.sources)
-            .iter()
-            .any(|s| s == source)
-    };
     if !located {
         return Ok(());
     }
@@ -1533,6 +1624,12 @@ pub struct DayEntry {
     /// 本文ごと消した区間にすっぽり入る消した滞在（本文ごと消した区間だけ。空なら出さない。CH08 design D6）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nested: Option<Vec<NestedEntry>>,
+    /// 出さない印があるか（印のある滞在の行だけ。無ければ欄ごと出さない。印で絞らない。ST24 / D9）
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub withheld: bool,
+    /// 印の付き方（`user` / `user:span`。印が無ければ欄ごと出さない。ST24 / D16・D32）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub withheld_by: Option<String>,
 }
 
 /// 本文ごと消した区間の入れ子の項目。別の区間にはならず、親の区間の下に添える。
@@ -1558,6 +1655,8 @@ impl DayEntry {
             purge_stay_id: None,
             late_purged: None,
             nested: None,
+            withheld: false,
+            withheld_by: None,
         }
     }
 }
@@ -1646,7 +1745,7 @@ pub async fn day_view(
     let upper = d1.min(now).max(d0);
 
     let rows: Vec<ExistingRow> = sqlx::query_as(
-        "SELECT id, event_time, raw, payload, deleted_at, deleted_by
+        "SELECT id, event_time, raw, payload, deleted_at, deleted_by, withheld_by
            FROM core.event_live
           WHERE logical_source = $1 AND origin = 'derived' AND user_id = $2
             AND event_time < $3
@@ -1683,6 +1782,8 @@ pub async fn day_view(
         entries.push(DayEntry {
             id: Some(r.id),
             criteria_id: tag.map(|t| t.criteria_id),
+            withheld: r.withheld_by.is_some(),
+            withheld_by: r.withheld_by,
             ..DayEntry::plain(EntryKind::Stay, start, end)
         });
     }

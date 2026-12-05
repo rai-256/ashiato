@@ -509,6 +509,11 @@ pub fn request_stop() {
     STOP.request();
 }
 
+/// サービスの停止の知らせ（予定の仕事が、走っている道具と写しを打ち切るのに見る。ST30 D55（仮））。
+pub fn stop_signal() -> &'static StopSignal {
+    &STOP
+}
+
 pub async fn wait_for_stop() {
     STOP.wait().await;
 }

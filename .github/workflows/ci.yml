@@ -218,6 +218,8 @@ jobs:
         env:
           SATELLITE_BASE: ${{ needs.changes.outputs.base }}
       - run: ./tools/release/update-apply-install.sh --self-test
+      # ST30: Windows のバックアップの実地の確かめ（backup-install.sh）の論理。実地は install-windows
+      - run: ./tools/release/backup-install.sh --self-test
       - run: ./tools/release/soak-install.sh --self-test
       - run: ./tools/check-boundaries.sh
       - run: ./tools/check-openapi.sh
@@ -256,6 +258,16 @@ jobs:
       - run: ./tools/test-android-emulator.sh --self-test
       - run: ./tools/docker-tidy.sh --verify-env-check
       - run: ./tools/check-test-db-killed.sh
+      # 本物の PostgreSQL 17（使い捨てのコンテナ）でバックアップを取り、手で戻す手順で組み直す（ST30 / design D29）。
+      # --list の Scenario の全部が、走った記録に印を持つことも見る
+      - shell: bash
+        run: |
+          tools/backup-roundtrip.sh | tee "$RUNNER_TEMP/backup-roundtrip.log"
+          tools/backup-roundtrip.sh --list | sort -u > "$RUNNER_TEMP/backup-roundtrip-scenarios.expected"
+          sed -n 's/^== Scenario: //p' "$RUNNER_TEMP/backup-roundtrip.log" | sort -u > "$RUNNER_TEMP/backup-roundtrip-scenarios.actual"
+          comm -23 "$RUNNER_TEMP/backup-roundtrip-scenarios.expected" "$RUNNER_TEMP/backup-roundtrip-scenarios.actual" |
+            tee "$RUNNER_TEMP/backup-roundtrip-scenarios.missing"
+          test ! -s "$RUNNER_TEMP/backup-roundtrip-scenarios.missing"
   # C-02（Windows 収集）の**実機側**。ubuntu の runner には Windows が無いので、
   # `cargo test` は cfg(windows) の中身を 1 行もコンパイルしない ——
   # **書いたまま腐る**ので、windows 向けにクロスで型検査だけ通す（ST07 / design D20）。
@@ -563,6 +575,7 @@ jobs:
       - run: tools/release/check-artifacts.sh --self-test
       - run: tools/release/sign-apk.sh --self-test
       - run: tools/release/make-key.sh --self-test
+      - run: tools/release/label.sh --self-test
 
   package-windows:
     needs: changes
@@ -740,7 +753,7 @@ jobs:
             "$rt"/package-windows-test-old/ashiato-server-*.zip "$rt"/package-windows-test-new/ashiato-server-*.zip
 
   install-windows:
-    timeout-minutes: 100
+    timeout-minutes: 125
     needs: [changes, package-windows]
     if: needs.changes.outputs.windows == 'true'
     runs-on: windows-latest
@@ -790,6 +803,18 @@ jobs:
           tr -d '\r' < "$RUNNER_TEMP/update-apply-install.log" | sed -n 's/^== Scenario: //p' | sort -u > "$RUNNER_TEMP/update-apply-scenarios.actual"
           comm -23 "$RUNNER_TEMP/update-apply-scenarios.expected" "$RUNNER_TEMP/update-apply-scenarios.actual" | tee "$RUNNER_TEMP/update-apply-scenarios.missing"
           test ! -s "$RUNNER_TEMP/update-apply-scenarios.missing"
+      # ST30: 要約の設定・写しの役割・サービスのサーバが取る組・置き場の選び直し（VHD のドライブ）を、
+      # 配る zip と試験の zip で見る。出た印は --list と一致させる
+      - name: 毎日のバックアップに要る整えと組の確かめ
+        timeout-minutes: 45
+        shell: bash
+        run: |
+          tools/release/backup-install.sh package/package-windows-release/ashiato-server-*.zip \
+            package/package-windows-test-old/ashiato-server-*.zip package/package-windows-test-new/ashiato-server-*.zip |
+            tee "$RUNNER_TEMP/backup-install.log"
+          tools/release/backup-install.sh --list | sort -u > "$RUNNER_TEMP/backup-scenarios.expected"
+          tr -d '\r' < "$RUNNER_TEMP/backup-install.log" | sed -n 's/^== Scenario: //p' | sort -u > "$RUNNER_TEMP/backup-scenarios.actual"
+          diff "$RUNNER_TEMP/backup-scenarios.expected" "$RUNNER_TEMP/backup-scenarios.actual"
       - name: 配る形を外につながる状態で置く
         timeout-minutes: 15
         shell: bash
@@ -887,6 +912,8 @@ jobs:
       - run: ./tools/check-version.sh
       # ST52: 配る判定の台本の軽い自己試験（使い捨ての git の木・偽の gh。重い組み立ては持たない。D8 / final review R9）
       - run: ./tools/release/version.sh --self-test
+      # ST62: 番号付けの台本（印・下書きへの置き場・配布元の下書きから配布物を消す prune）の自己試験（code.md R21）
+      - run: ./tools/release/number.sh --self-test
       - run: ./tools/release/check-guards.sh --self-test
       - run: ./tools/release/package.sh --self-test
       # ST55: install-windows の確かめの部品と、--list の全部が実地の確かめに印を持つこと（D24。Windows の実地は install-windows）

@@ -23,8 +23,8 @@ use crate::testdb;
 /// 書き出しに渡す合言葉（`export_tests::pass()` と同じ）。テストの中だけに置く。
 const PASS: &str = "pw-for-test-0123456789";
 
-/// D7 の 18 個の項目（ST29 で衛星の登録簿、ST51 で更新の履歴と収集アプリの版の変化が加わった）。
-const ENTRIES: [&str; 18] = [
+/// D7 の 22 個の項目（ST38 で種類・欄・宣言・承認、ST29 で衛星の登録簿、ST51 で更新の履歴と収集アプリの版の変化が加わった）。
+const ENTRIES: [&str; 22] = [
     "events.jsonl",
     "event_versions.jsonl",
     "sources.jsonl",
@@ -39,6 +39,10 @@ const ENTRIES: [&str; 18] = [
     "drop_reports.jsonl",
     "drop_report_hours.jsonl",
     "satellites.jsonl",
+    "kinds.jsonl",
+    "kind_fields.jsonl",
+    "satellite_declarations.jsonl",
+    "satellite_approvals.jsonl",
     "update_history.jsonl",
     "collector_version_changes.jsonl",
     "README.txt",
@@ -404,11 +408,17 @@ async fn ch24_export_aes_shape_matches_previous() {
     let previous = ch24_previous_export();
     let old = ch24_zip_parts(&previous);
     let new = ch24_zip_parts(&current);
-    assert!(!old.is_empty() && old.len() == new.len());
-    assert_eq!(
-        old.keys().collect::<Vec<_>>(),
-        new.keys().collect::<Vec<_>>()
-    );
+    // 以前の版の埋め込みは項目が固定（ST38 で足した項目は入っていない）。以前の項目は全部あり、足した項目も同じ形で書かれる
+    assert!(!old.is_empty() && old.keys().all(|n| new.contains_key(n)));
+    for (name, (method, flags, _vendor, ae, strength, actual)) in &new {
+        if !old.contains_key(name) {
+            assert_eq!(
+                (*method, flags & 1, *ae, *strength, *actual),
+                (99, 1, *b"AE", 3, 8),
+                "{name}"
+            );
+        }
+    }
     for (name, (old_method, old_flags, old_vendor, old_ae, old_strength, old_actual)) in old {
         let (new_method, new_flags, new_vendor, new_ae, new_strength, new_actual) = new[&name];
         assert_eq!(
@@ -1020,8 +1030,12 @@ async fn export_readme_fold_rule_matches_the_event_folded_view() {
     // 時刻はいちばん早い・原文と内容と由来は最初の行・感度は最大・外部の識別子は全部
     assert!(def.contains("min(event_time)"));
     assert!(def.contains("max(sensitivity)"));
+    assert!(def.contains("min(withheld_at)"));
+    assert!(def.contains("min(withheld_by)"));
     assert!(def.contains("ORDER BY ingest_time, id"));
     for word in [
+        "どれかに印があれば印あり",
+        "1 件で付けた印（user）があればそれを",
         "いちばん早い event_time",
         "ingest_time, id の順で最初",
         "いちばん厳しい",

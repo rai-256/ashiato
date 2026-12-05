@@ -7,6 +7,8 @@ die() { echo "NG: $*" >&2; exit 1; }
 usage() { echo "使い方: $0 <server-linux|server-windows|collector-windows|apk> <出力の置き場>|--self-test" >&2; exit 2; }
 
 version=""
+# 配布物の名前の版。番号の組み立ては <番号>-build（ASHIATO_ASSET_VERSION）、無ければ組み立ての印の版番号と同じ（D6）
+asset_version=""
 out=""
 web_dist=""
 renamed_dir=""
@@ -19,6 +21,7 @@ resolve_version() {
   else
     version="$($root/tools/release/version.sh source)"
   fi
+  asset_version="${ASHIATO_ASSET_VERSION:-$version}"
 }
 
 build_web() {
@@ -112,10 +115,10 @@ build_server() {
     # 許諾の 3 点（ST53）。依存の一覧は notices.sh の全体の一覧に、同梱した PostgreSQL と DLL の節を足す
     cp "$license_bundle/licenses/LICENSE" "$license_bundle/licenses/SOURCE.txt" "$stage/"
     { cat "$license_bundle/licenses/THIRD-PARTY-NOTICES.txt"; printf '\n'; windows_notices "$pgsql_dir"; } >"$stage/THIRD-PARTY-NOTICES.txt"
-    archive_directory "$out/ashiato-server-$version-windows-x86_64.zip" "$stage"
+    archive_directory "$out/ashiato-server-$asset_version-windows-x86_64.zip" "$stage"
     rm -rf "$stage" "$out/.pgsql-slim" "$out/.pgsql-cache" "$out/.pgsql-extracted"
   else
-    tar -czf "$out/ashiato-server-$version-linux-x86_64.tar.gz" -C "$(dirname "$src")" "$binary" -C "$license_bundle/licenses" LICENSE SOURCE.txt THIRD-PARTY-NOTICES.txt
+    tar -czf "$out/ashiato-server-$asset_version-linux-x86_64.tar.gz" -C "$(dirname "$src")" "$binary" -C "$license_bundle/licenses" LICENSE SOURCE.txt THIRD-PARTY-NOTICES.txt
   fi
   cleanup_license_bundle
   cleanup_build_tmp
@@ -227,7 +230,7 @@ build_collector() {
   local src="$target_dir/${target_dir_name}release/$binary"
   [[ -f "$src" ]] || die "PC の収集アプリが無い: $src"
   make_license_bundle collector-windows "$target"
-  archive_collector "$out/ashiato-collector-windows-$version-x86_64.zip" "$src" "$license_bundle/licenses/LICENSE" "$license_bundle/licenses/SOURCE.txt" "$license_bundle/licenses/THIRD-PARTY-NOTICES.txt"
+  archive_collector "$out/ashiato-collector-windows-$asset_version-x86_64.zip" "$src" "$license_bundle/licenses/LICENSE" "$license_bundle/licenses/SOURCE.txt" "$license_bundle/licenses/THIRD-PARTY-NOTICES.txt"
   cleanup_license_bundle
 }
 
@@ -328,10 +331,10 @@ assemble_apk() {
 build_apk() {
   mkdir -p "$out"
   make_license_bundle apk
-  assemble_apk "ashiato-collector-$version.apk" "${ASHIATO_APK_UNSIGNED:-}"
+  assemble_apk "ashiato-collector-$asset_version.apk" "${ASHIATO_APK_UNSIGNED:-}"
   # 番号付けの組み立てだけが立てる（D2（仮））。署名していない APK を同じ置き場に足す。署名していない組み立てだけを頼んだときは足さない
   if [[ "${ASHIATO_APK_ALSO_UNSIGNED:-}" == 1 && "${ASHIATO_APK_UNSIGNED:-}" != 1 ]]; then
-    assemble_apk "ashiato-collector-$version-unsigned.apk" 1
+    assemble_apk "ashiato-collector-$asset_version-unsigned.apk" 1
   fi
   cleanup_license_bundle
 }

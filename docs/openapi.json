@@ -184,6 +184,29 @@
         }
       }
     },
+    "/backup-status": {
+      "get": {
+        "tags": [
+          "backup::status"
+        ],
+        "operationId": "getBackupStatus",
+        "responses": {
+          "200": {
+            "description": "バックアップの状態",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupStatus"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API の合言葉では通らない"
+          }
+        }
+      }
+    },
     "/collector-setup": {
       "post": {
         "tags": [
@@ -1062,6 +1085,36 @@
         }
       }
     },
+    "/kinds": {
+      "get": {
+        "tags": [
+          "kinds"
+        ],
+        "summary": "種類の登録簿（種類・属する論理ソース・属する欄）。",
+        "operationId": "kinds_get",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KindsOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "500": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/media/missing": {
       "post": {
         "tags": [
@@ -1472,6 +1525,99 @@
         }
       }
     },
+    "/records/withhold": {
+      "post": {
+        "tags": [
+          "withhold"
+        ],
+        "summary": "記録 1 件に「衛星に出さない」の印を付ける。",
+        "operationId": "withhold_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithholdRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WithholdResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/records/withhold/release": {
+      "post": {
+        "tags": [
+          "withhold"
+        ],
+        "summary": "記録 1 件の「衛星に出さない」の印を外す。確認済みの指定（`confirmed: true`）が要る。",
+        "operationId": "release_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WithheldByStay"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/satellites": {
       "get": {
         "tags": [
@@ -1485,10 +1631,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/SatelliteOut"
-                  }
+                  "$ref": "#/components/schemas/SatellitesOut"
                 }
               }
             }
@@ -1621,6 +1764,153 @@
         }
       }
     },
+    "/satellites/{id}/approvals": {
+      "post": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "承認する。パスワードを入れ直した求めだけ。",
+        "operationId": "approvals_post",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "衛星の番号",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": ""
+          },
+          "429": {
+            "description": ""
+          },
+          "500": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/satellites/{id}/approvals/{kind}/{direction}": {
+      "delete": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "承認を取り消す。パスワードは要らない。同じ種類と向きの生きた宣言は見送りにする（D18）。",
+        "operationId": "approvals_delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "衛星の番号",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "種類の名前",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "path",
+            "description": "`read` か `write`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "500": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/satellites/{id}/credentials": {
       "post": {
         "tags": [
@@ -1675,7 +1965,14 @@
             "description": ""
           },
           "403": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteErrorBody"
+                }
+              }
+            }
           },
           "404": {
             "description": ""
@@ -1689,6 +1986,12 @@
                 }
               }
             }
+          },
+          "415": {
+            "description": ""
+          },
+          "429": {
+            "description": ""
           },
           "500": {
             "description": ""
@@ -1737,6 +2040,82 @@
           },
           "404": {
             "description": ""
+          },
+          "500": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/satellites/{id}/declarations/{kind}/{direction}/dismiss": {
+      "post": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "見送る。承認しないまま承認待ちから外す。宣言から外されてもう一度宣言されるまで戻らない。",
+        "operationId": "dismiss_post",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "衛星の番号",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "種類の名前",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "path",
+            "description": "`read` か `write`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalErrorBody"
+                }
+              }
+            }
           },
           "500": {
             "description": ""
@@ -1850,6 +2229,83 @@
           },
           "403": {
             "description": "API の合言葉では通らない"
+          }
+        }
+      }
+    },
+    "/sources/{logical_source}/kind": {
+      "put": {
+        "tags": [
+          "kinds"
+        ],
+        "summary": "論理ソースの種類を選び直す。`c03-myactivity-` で始まる論理ソースだけ。\n`unclassified` へはパスワードなし、ほかへは画面のパスワードを入れ直す（照合は `web_session` の今の道）。",
+        "operationId": "source_kind_put",
+        "parameters": [
+          {
+            "name": "logical_source",
+            "in": "path",
+            "description": "論理ソース",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReassignRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReassignErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReassignErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReassignErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": ""
+          },
+          "429": {
+            "description": ""
+          },
+          "500": {
+            "description": ""
           }
         }
       }
@@ -2421,6 +2877,54 @@
           }
         }
       },
+      "ApprovalError": {
+        "type": "string",
+        "description": "断りの本文の種別。",
+        "enum": [
+          "wrong_password",
+          "not_declared",
+          "unclassified",
+          "removed",
+          "unknown_kind",
+          "invalid_body",
+          "builtin_satellite"
+        ]
+      },
+      "ApprovalErrorBody": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ApprovalError"
+          }
+        }
+      },
+      "ApprovalRequest": {
+        "type": "object",
+        "description": "承認の求めの本文。`password` は今の画面のパスワード（無いか違えば 403）。",
+        "required": [
+          "kind",
+          "direction"
+        ],
+        "properties": {
+          "direction": {
+            "type": "string",
+            "description": "`read` か `write`。"
+          },
+          "kind": {
+            "type": "string",
+            "description": "種類の名前。"
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "ArchiveCount": {
         "type": "object",
         "required": [
@@ -2536,6 +3040,135 @@
           "today": {
             "type": "string",
             "description": "`Asia/Tokyo` の今日"
+          }
+        }
+      },
+      "BackupChosenUnavailable": {
+        "type": "object",
+        "description": "選んだ置き場に届かなかった回。",
+        "required": [
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "BackupPlace": {
+        "type": "string",
+        "description": "組の置き場。",
+        "enum": [
+          "default",
+          "chosen"
+        ]
+      },
+      "BackupSets": {
+        "type": "object",
+        "description": "その回に読める置き場の、取れた組の数と大きさの合計。",
+        "required": [
+          "count",
+          "bytes"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "組ごとのファイルの大きさの和（spec「状態の組の数と大きさの合計」）。完全の組どうしが共有する\n原本（ハードリンク）は組ごとに数えるので、ドライブで占める大きさより大きくなりうる（code.md R13）。",
+            "minimum": 0
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "BackupStatus": {
+        "type": "object",
+        "description": "状態の口の応答（欄と語は spec「バックアップの状態を、画面のログインが要る口とログで読める」）。",
+        "required": [
+          "sets"
+        ],
+        "properties": {
+          "chosen_unavailable": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/BackupChosenUnavailable",
+                "description": "最後に選んだ置き場に届かなかった回。置き場を選んでいなければ空。"
+              }
+            ]
+          },
+          "last_failure": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LastFailure",
+                "description": "最後の失敗。"
+              }
+            ]
+          },
+          "last_success": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/BackupSuccess",
+                "description": "最後に取れた組。"
+              }
+            ]
+          },
+          "missing_archive_copies": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "写しの無い書庫の確認待ちの数。数えられなければ空。",
+            "minimum": 0
+          },
+          "retention_skipped": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RetentionSkipped",
+                "description": "最後に古い組を消さなかった回。"
+              }
+            ]
+          },
+          "sets": {
+            "$ref": "#/components/schemas/BackupSets",
+            "description": "残っている組。"
+          }
+        }
+      },
+      "BackupSuccess": {
+        "type": "object",
+        "description": "最後に取れた組。",
+        "required": [
+          "at",
+          "kind",
+          "place"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SetKind"
+          },
+          "place": {
+            "$ref": "#/components/schemas/BackupPlace"
           }
         }
       },
@@ -3087,6 +3720,17 @@
               "format": "uuid"
             },
             "description": "この「消した」区間から戻せる、本人が消した滞在の識別子"
+          },
+          "withheld": {
+            "type": "boolean",
+            "description": "出さない印があるか（印のある滞在の行だけ。無ければ欄ごと出さない。印で絞らない。ST24 / D9）"
+          },
+          "withheld_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "印の付き方（`user` / `user:span`。印が無ければ欄ごと出さない。ST24 / D16・D32）"
           }
         }
       },
@@ -3140,7 +3784,8 @@
           "kind",
           "source",
           "start",
-          "tz_id"
+          "tz_id",
+          "withheld"
         ],
         "properties": {
           "app": {
@@ -3203,6 +3848,17 @@
           },
           "tz_id": {
             "type": "string"
+          },
+          "withheld": {
+            "type": "boolean",
+            "description": "出さない印があるか（印で絞らない。ST24 / D9）"
+          },
+          "withheld_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "印の付き方（`user` / `user:span`。印が無ければ null。ST24 / D16・D32）"
           }
         }
       },
@@ -3254,7 +3910,8 @@
         "required": [
           "kind",
           "start",
-          "end"
+          "end",
+          "withheld"
         ],
         "properties": {
           "criteria_id": {
@@ -3339,6 +3996,17 @@
                 "$ref": "#/components/schemas/Summary"
               }
             ]
+          },
+          "withheld": {
+            "type": "boolean",
+            "description": "出さない印があるか（滞在の行だけ。ほかの行は常に false。印で絞らない。ST24 / D9）"
+          },
+          "withheld_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "印の付き方（`user` / `user:span`。印が無ければ null。ST24 / D16・D32）"
           }
         }
       },
@@ -3809,6 +4477,17 @@
           }
         }
       },
+      "FailureReason": {
+        "type": "string",
+        "description": "回が失敗した理由。状態の口とログに出す語はこれだけ。",
+        "enum": [
+          "no_space",
+          "db_copy_failed",
+          "verify_failed",
+          "media_copy_failed",
+          "manifest_unwritable"
+        ]
+      },
       "FailureView": {
         "type": "object",
         "required": [
@@ -3833,7 +4512,8 @@
           "scales",
           "written_at",
           "ingested_at",
-          "phase"
+          "phase",
+          "withheld"
         ],
         "properties": {
           "id": {
@@ -3867,6 +4547,17 @@
             ],
             "format": "uuid",
             "description": "吸収された滞在に書いた記録のとき、元の滞在"
+          },
+          "withheld": {
+            "type": "boolean",
+            "description": "出さない印があるか（印で絞らない。ST24 / D9）"
+          },
+          "withheld_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "印の付き方（`user` / `user:span`。印が無ければ null。ST24 / D16・D32）"
           },
           "written_at": {
             "type": "string",
@@ -4387,9 +5078,16 @@
       },
       "IssueRequest": {
         "type": "object",
+        "description": "発行の求めの本文。`password` は今の画面のパスワード（無いか違えば 403。D13）。",
         "properties": {
           "label": {
             "type": "string"
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -4453,6 +5151,59 @@
           }
         }
       },
+      "KindField": {
+        "type": "object",
+        "description": "種類に属する欄 1 つ（欄の表の行）。`source` は論理ソースの名前の形（`*` で終わる前置きもある。D20）。",
+        "required": [
+          "source",
+          "part",
+          "path"
+        ],
+        "properties": {
+          "part": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        }
+      },
+      "KindOut": {
+        "type": "object",
+        "required": [
+          "name",
+          "display_name",
+          "field_only",
+          "sources",
+          "fields"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "field_only": {
+            "type": "boolean"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KindField"
+            }
+          },
+          "name": {
+            "type": "string"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KindSource"
+            }
+          }
+        }
+      },
       "KindRequest": {
         "type": "object",
         "description": "種類を足す・名前を変える要求の本文。",
@@ -4470,6 +5221,56 @@
             ],
             "format": "uuid",
             "description": "省けば nil UUID（ほかの読み出しと同じ。ST29 まで利用者は名乗り）"
+          }
+        }
+      },
+      "KindSource": {
+        "type": "object",
+        "description": "種類に属する論理ソース 1 本。`reassignable` はマイアクティビティの製品だけが真（D2）。",
+        "required": [
+          "logical_source",
+          "display_name",
+          "reassignable"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "logical_source": {
+            "type": "string"
+          },
+          "reassignable": {
+            "type": "boolean"
+          }
+        }
+      },
+      "KindStatus": {
+        "type": "object",
+        "description": "衛星の一覧に載せる、種類ごと・向きごとの状態。",
+        "required": [
+          "kind",
+          "direction",
+          "state"
+        ],
+        "properties": {
+          "direction": {
+            "type": "string",
+            "description": "`read`（読む）か `write`（書く）。"
+          },
+          "kind": {
+            "type": "string",
+            "description": "種類の名前（`GET /kinds` の名前）。"
+          },
+          "origin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "書く向きの分類（`collected` / `authored` / `derived`）。読む向きには無い。"
+          },
+          "state": {
+            "type": "string",
+            "description": "`approved`（承認済み）・`pending`（承認待ち）・`dismissed`（見送り）・\n`not_approved`（承認していない。最初の 2 つの AI だけ。D8）。"
           }
         }
       },
@@ -4522,6 +5323,37 @@
               "$ref": "#/components/schemas/ClaimOut"
             },
             "description": "「いつから」が今日より後（予定）。古い順"
+          }
+        }
+      },
+      "KindsOut": {
+        "type": "object",
+        "required": [
+          "kinds"
+        ],
+        "properties": {
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KindOut"
+            }
+          }
+        }
+      },
+      "LastFailure": {
+        "type": "object",
+        "description": "最後の失敗。",
+        "required": [
+          "at",
+          "reason"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/FailureReason"
           }
         }
       },
@@ -5550,6 +6382,45 @@
           "archive"
         ]
       },
+      "ReassignError": {
+        "type": "string",
+        "description": "400 / 403 / 409 の本文の種別。",
+        "enum": [
+          "invalid_body",
+          "wrong_password",
+          "unknown_kind",
+          "not_reassignable"
+        ]
+      },
+      "ReassignErrorBody": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ReassignError"
+          }
+        }
+      },
+      "ReassignRequest": {
+        "type": "object",
+        "description": "選び直す求めの本文。`password` は `unclassified` 以外へ選び直すときだけ要る。",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "RebuildRequest": {
         "type": "object",
         "description": "`POST /stays/rebuild` の本文。**すべて省ける**（省いた基準はいまの値のまま）。",
@@ -5638,6 +6509,43 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "ReleaseRequest": {
+        "type": "object",
+        "description": "`POST /records/withhold/release` の本文。`confirmed: true` が無ければ 400 `confirm_required`。",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "confirmed": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "user_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReleaseResponse": {
+        "type": "object",
+        "required": [
+          "released"
+        ],
+        "properties": {
+          "released": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },
@@ -5747,6 +6655,32 @@
           }
         }
       },
+      "RetentionSkip": {
+        "type": "string",
+        "description": "古い組を消さなかった理由（D18）。",
+        "enum": [
+          "clock_behind",
+          "clock_ahead",
+          "order_mismatch"
+        ]
+      },
+      "RetentionSkipped": {
+        "type": "object",
+        "description": "最後に古い組を消さなかった回（D18）。",
+        "required": [
+          "at",
+          "reason"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/RetentionSkip"
+          }
+        }
+      },
       "RowKind": {
         "type": "string",
         "description": "並びの 1 行の種類。`day_view` の種類に「ほかの記録」を足したもの（並びは `day_view` の順のまま）。",
@@ -5790,16 +6724,18 @@
       },
       "SatelliteError": {
         "type": "string",
-        "description": "400 / 409 の本文の種別（D11）。画面が日本語の理由に引く。",
+        "description": "400 / 403 / 409 の本文の種別（D11・D13）。画面が日本語の理由に引く。",
         "enum": [
           "malformed",
           "reserved",
           "body_prefix",
           "name_invalid",
+          "wrong_password",
           "identifier_taken",
           "name_taken",
           "builtin",
-          "removed"
+          "removed",
+          "invalid_body"
         ]
       },
       "SatelliteErrorBody": {
@@ -5822,7 +6758,9 @@
           "name",
           "builtin",
           "registered_at",
-          "credentials"
+          "credentials",
+          "kinds",
+          "declared"
         ],
         "properties": {
           "builtin": {
@@ -5834,12 +6772,23 @@
               "$ref": "#/components/schemas/CredentialOut"
             }
           },
+          "declared": {
+            "type": "boolean",
+            "description": "宣言の行を 1 つでも持ったか。"
+          },
           "id": {
             "type": "string",
             "format": "uuid"
           },
           "identifier": {
             "type": "string"
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KindStatus"
+            },
+            "description": "種類ごと・向きごとの状態（D14）。最初の 2 つの AI は `unclassified` を除く 16 種類の読むを並べる（D8）。"
           },
           "name": {
             "type": "string"
@@ -5854,6 +6803,26 @@
               "null"
             ],
             "format": "date-time"
+          }
+        }
+      },
+      "SatellitesOut": {
+        "type": "object",
+        "description": "衛星の一覧。`pending_total` は外していない全衛星の承認待ちの件数。",
+        "required": [
+          "pending_total",
+          "satellites"
+        ],
+        "properties": {
+          "pending_total": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "satellites": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SatelliteOut"
+            }
           }
         }
       },
@@ -5890,6 +6859,14 @@
             "description": "`web_session` または `api_token`"
           }
         }
+      },
+      "SetKind": {
+        "type": "string",
+        "description": "組の種類。",
+        "enum": [
+          "full",
+          "incremental"
+        ]
       },
       "SourceAchievement": {
         "type": "object",
@@ -6185,7 +7162,8 @@
           "stay_id",
           "start",
           "end",
-          "counts"
+          "counts",
+          "withheld"
         ],
         "properties": {
           "counts": {
@@ -6205,6 +7183,17 @@
           "stay_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "withheld": {
+            "type": "boolean",
+            "description": "滞在に出さない印があるか（印で絞らない。ST24 / D9）"
+          },
+          "withheld_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "印の付き方（`user` / `user:span`。印が無ければ null。ST24 / D16）"
           }
         }
       },
@@ -6460,6 +7449,60 @@
           },
           "password": {
             "type": "string"
+          }
+        }
+      },
+      "WithheldByStay": {
+        "type": "object",
+        "description": "外す求めの 409 の本文（`stays`: 今読める滞在の識別子。D17（仮））。",
+        "required": [
+          "reason",
+          "stays"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "stays": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      },
+      "WithholdRequest": {
+        "type": "object",
+        "description": "`POST /records/withhold` の本文。利用者は記録の行から決め、添えられた値は照合だけに使う。",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "user_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WithholdResponse": {
+        "type": "object",
+        "required": [
+          "withheld"
+        ],
+        "properties": {
+          "withheld": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       }

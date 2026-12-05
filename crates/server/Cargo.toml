@@ -33,6 +33,8 @@ zip = "9"
 zeroize = "1"
 futures-util = { version = "0.3", default-features = false }
 http-body-util = "0.1"
+# バックアップの置き場のドライブの空き（ST30 D26）
+sysinfo = { version = "0.37", default-features = false, features = ["disk"] }
 
 [target.'cfg(windows)'.dependencies]
 ashiato-winsvc = { package = "ashiato-winsvc", path = "../winsvc" }

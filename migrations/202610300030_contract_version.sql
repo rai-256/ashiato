@@ -31,20 +31,30 @@ $mig$;
 CREATE OR REPLACE VIEW core.event_live AS
   SELECT * FROM core.event WHERE deleted_at IS NULL;
 
-CREATE OR REPLACE VIEW core.event_version_live AS
-  SELECT v.id, v.event_id, v.user_id, v.logical_source, v.version_no,
-         v.event_time, v.content_hash, v.raw, v.payload,
-         v.source_updated_at, v.external_ref, v.superseded_at,
-         v.tz_offset_min, v.tz_id, v.schema_version, v.unit_system, v.crs,
-         e.sensitivity,          -- **親の値**（Q21。履歴は自分の感度を持たない）
-         e.origin,
-         e.external_id,
-         v.end_time, v.end_tz_offset_min, v.end_tz_id,
-         v.collector_version, v.web_version, v.server_version,
-         v.contract_version
-    FROM core.event_version v
-    JOIN core.event e ON e.id = v.event_id
-   WHERE e.deleted_at IS NULL;
+-- 後の版（ST24 の印）が列を足した後の当て直しでは、列を減らす作り直しになって落ちる。
+-- 印の列をもう持っているビューは作り直さない（上の ST49 の版と同じ型の守り）。
+DO $mig$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                  WHERE table_schema = 'core' AND table_name = 'event_version_live'
+                    AND column_name = 'withheld_at') THEN
+    CREATE OR REPLACE VIEW core.event_version_live AS
+      SELECT v.id, v.event_id, v.user_id, v.logical_source, v.version_no,
+             v.event_time, v.content_hash, v.raw, v.payload,
+             v.source_updated_at, v.external_ref, v.superseded_at,
+             v.tz_offset_min, v.tz_id, v.schema_version, v.unit_system, v.crs,
+             e.sensitivity,          -- **親の値**（Q21。履歴は自分の感度を持たない）
+             e.origin,
+             e.external_id,
+             v.end_time, v.end_tz_offset_min, v.end_tz_id,
+             v.collector_version, v.web_version, v.server_version,
+             v.contract_version
+        FROM core.event_version v
+        JOIN core.event e ON e.id = v.event_id
+       WHERE e.deleted_at IS NULL;
+  END IF;
+END
+$mig$;
 
 -- ------------------------------------------------------------------ 3. 本体を置き換える前の確かめ（D20）
 -- 当てる直前の本体が、写した元（ORDER の 1 つ前までで最後に関数を置いた 202610251000_record_component_version の本体。
