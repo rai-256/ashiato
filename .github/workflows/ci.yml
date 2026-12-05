@@ -2,7 +2,7 @@ name: ci
 on:
   push: { branches: [main] }
   pull_request:
-# 二重トリガの抑止（同じ commit で push と pull_request が両方走らないよう concurrency で畳む）
+# 同時実行の組: push と pull_request は別の組に入る（push は ci-push-<sha>、PR は ci-<ref>）。同じ組の run だけが畳まれる
 # main への push は commit ごとの組で取り消さない（CH32）。PR は ref ごとの組で、後の push が来れば取り消す
 concurrency:
   group: ${{ github.event_name == 'push' && format('ci-push-{0}', github.sha) || format('ci-{0}', github.ref) }}

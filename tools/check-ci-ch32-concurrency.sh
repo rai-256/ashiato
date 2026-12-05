@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # CH32: main への push の CI は commit ごとの組、PR は ref ごとの組（design D1（仮））。その形が崩れていないかを見る。
 #   引数なし      : ${CHECK_CI_CH32_ROOT:-<repo の根>}/.github/workflows/ci.yml を読んで形を確かめる
-#   --self-test   : 良い写しで通り、崩した 7 つの写しで落ちることを確かめる
+#   --self-test   : 同じ ci.yml（${CHECK_CI_CH32_ROOT:-<repo の根>}）から写しを作り、良い写しで通り、崩した 7 つの写しで落ちることを確かめる
 # 式は解釈せず、字面の一致だけを見る。
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -54,7 +54,9 @@ group, call = os.environ["GROUP"], os.environ["CALL"]
 doc = yaml.safe_load(open(src, encoding="utf-8"))
 steps = doc["jobs"]["chain"]["steps"]
 steps[:] = [s for s in steps if s.get("run") != call]
-i = next(n for n, s in enumerate(steps) if s.get("run") == "./tools/check-version.sh")
+i = next((n for n, s in enumerate(steps) if s.get("run") == "./tools/check-version.sh"), None)
+if i is None:
+    sys.exit("自己試験: %s の chain に ./tools/check-version.sh の段が無い（検査の段を置く場所が決まらない）" % src)
 steps.insert(i + 1, {"run": call})
 doc["concurrency"] = {"group": group, "cancel-in-progress": True}
 ref = "ci-${{ github.ref }}"
@@ -84,7 +86,7 @@ case "${1:-}" in
     echo "== Scenario: 同時実行の組の形が崩れた CI の定義では、検査が落ちる"
     work="$(mktemp -d "${TMPDIR:-/tmp}/check-ci-ch32.XXXXXX")"
     trap "rm -rf '$work'" EXIT
-    src="$here/.github/workflows/ci.yml"
+    src="$root/.github/workflows/ci.yml"
     make_copy "$src" "$work/good.yml" good
     check "$work/good.yml" || { echo "自己試験: 良い写しで落ちた" >&2; exit 1; }
     for m in ref-only ref-no-cancel d1-no-cancel sha-for-all no-concurrency job-concurrency no-chain-call; do
