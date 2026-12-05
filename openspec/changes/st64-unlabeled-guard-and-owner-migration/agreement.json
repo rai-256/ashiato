@@ -1,0 +1,50 @@
+{
+  "status": "accepted",
+  "digest": "83efefada0c8a8e5cde3ebd990bb7d86584ce100b7ec124b52436d0226f66693",
+  "head": "b3edc271d1b276476ea1d5e7fd25822cdd59048a",
+  "answers": "deep-answers-3.txt",
+  "picked": "合意する",
+  "notes": [],
+  "at": "2026-12-05T02:35:38Z",
+  "risk": {
+    "automatic": "high",
+    "decision": "kept"
+  },
+  "minor_accepted": [
+    {
+      "id": "IMP-01",
+      "severity": "medium",
+      "title": "CI の置く段の PC の収集アプリが、配る形から試験の組み立てに替わる"
+    },
+    {
+      "id": "IMP-02",
+      "severity": "medium",
+      "title": "署名ファイルを置き忘れると、PC の収集アプリが自動起動のたびに止まる"
+    },
+    {
+      "id": "IMP-03",
+      "severity": "medium",
+      "title": "最初の本物のラベルまで、本人の機器は守りの無い 0.1.x のまま"
+    },
+    {
+      "id": "IMP-04",
+      "severity": "medium",
+      "title": "「追いついた」の判定は、位置が 1 分ごとに作られることに依る"
+    },
+    {
+      "id": "IMP-05",
+      "severity": "low",
+      "title": "公開リリースの一覧の答えが、署名ファイルの分だけ大きくなる"
+    },
+    {
+      "id": "IMP-06",
+      "severity": "low",
+      "title": "録画の環境と CH21 の使ってみる席は、試験の鍵を渡さないと PC の収集アプリが起きない"
+    },
+    {
+      "id": "IMP-08",
+      "severity": "medium",
+      "title": "インストーラの repair は実行ファイルを写すのに、署名ファイルを確かめない"
+    }
+  ]
+}
