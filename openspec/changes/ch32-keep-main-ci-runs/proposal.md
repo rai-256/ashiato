@@ -36,9 +36,8 @@
 - 触れる予定のパス（`lane.json`）: `.github/workflows/ci.yml`・`tools/check-ci-*.sh`（`tools/check-ci-ch32-concurrency.sh` を新しく置く）・`docs/testing.md`（触らない見込み。下）・`docs/changes/CH32.md`・この change
 - 触れないもの: `tools/release/**`（`version.sh`・`changes.sh`・`check-guards.sh`）・`.github/workflows/number.yml` ほかの workflow・製品のコード・`openspec/specs/`
 - `docs/testing.md` は CI の形の検査（`tools/check-ci-ch14-step.sh` など）を一覧に載せていないので、書き足さない
-- **費用**（design D3（仮））: これまで後の push で途中で止まっていた main の run が最後まで走る。コードの merge のすぐ後に文書だけの merge が来ると、
-  文書だけの run も「前に成功した main の run」（コードの merge の run がまだ走っていればその前の成功）からの差分で出し分けるので、
-  コードの job が 2 本分走る。ワークフローの注記のとおり Actions の月の枠を使い切ったことがある（2026-09-19）
+- **費用**（design D3（仮））: これまで後の push で途中で止まっていた main の run が最後まで走る。製品の push の後に続く push がそれぞれコードの job を最後まで走らせ、
+  2026-11-05〜12-05 の実績では月に約 30 本の run（1 本は約 92 分・13 job）が増える。repo は公開で課金は 0 なので、費用は分ではなく同時に走る run と PR の CI が待たされる時間で見る
 - 残る穴（design D2（仮））: 印が 1 つも無い間に、製品に触れる merge の run が落ちる・番号付けの待ちが入れ替わると、その中身は次に製品に触れる merge の run が成功するまで番号に乗らない
 - 走っている change との重なり: `ch21-trial-use-before-verify` も `.github/workflows/ci.yml` を触る（`rust` の job に自己試験を 3 行）。この change は workflow の先頭の `concurrency` と `chain` の job の 2 行だけを触るので位置が重ならない。後から merge する側が rebase で追従する。
   `ch29-create-default-dirs`・`st45-satellite-read-gate` はこれらのパスに触れない
