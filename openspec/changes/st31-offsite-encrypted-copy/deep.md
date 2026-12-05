@@ -197,3 +197,11 @@ Q2（自分の別の場所の機器）:
 - Q12・Q13 は要件を変えない（送り先の取り違えの扱いと、拠点内の組を暗号化するときの置き場で、spec と design に写す）
 - 整合の確認 `docs/audit/2026-12-05-st31-fr70-consistency.md`（C 4 件・K 0 件）: C1 ST31 の完了の判定に時計の守りの例外を足し `judged` を 2026-12-05 にした（stories）／C2 拠点内の側の ★ は ST30 の merge の後（`docs/handoff/ST30.md`）／C3・C4 FR-70 の ★ 2026-12-05 の文を直した（時計が狂った回の値の正本は ST30 の design・2026-11-30 の補足との関係）
 - spec --answers Q12,Q13,Q14 で直すところ（監査の印）: design D9・D20・spec data-durability の「52 回待つ」の箇所と Scenario、provisional-review D10 の条件 3・D21・`docs/handoff/ST31.md:19` の前提
+
+## 仕様への合意（QA・QR。第 2 回の答えを写した後の合意）
+
+> 答えは `deep-answers-5.txt`（2026-12-05）から書き写した。問いは `deep-questions-agree-3.json`（`deep-questions-agree-2.json` は第 2 回の答えの 2 度目の記録で答え待ちから外れたため、同じ中身で置き直したもの）。合意の記録は `agreement.json`（機械が書く）。
+
+- QR（高リスクの印）: 高リスクのままにする（本人の選択。補足なし。`agreement.json` の `risk.decision: kept`）
+- QA（仕様への合意）: 合意する（本人の選択。補足なし）。Q12〜Q14 を写した後の仕様と GO 資料に合意した。重大な IMP は無く、IMP-01〜12 は medium / low で、書いた残るもののまま受け入れた（第 2 回の答えを写して足した IMP-11（low）・IMP-12（medium）を含む）
+- 違和感は返っていないので、`## 仕様への違和感` は無い。要件と Story へ戻すものは無い

@@ -1,11 +1,11 @@
 {
   "status": "accepted",
-  "digest": "fac71dc7c1a52233b3c8a486798650990f91652a089a9a53bb7af02284afb965",
-  "head": "9e7af601e9676ae88bcb585a0c100a96ffa231be",
-  "answers": "deep-answers-2.txt",
+  "digest": "7f9f3463fed7a4a97dc9ff24d0e16747d52a2d5a841bfa4e93d4cc8e57fc8597",
+  "head": "7cdb34a6c61693e8d8548b7f00eca26f02ecfb36",
+  "answers": "deep-answers-5.txt",
   "picked": "合意する",
   "notes": [],
-  "at": "2026-12-04T15:23:33Z",
+  "at": "2026-12-05T02:34:30Z",
   "risk": {
     "automatic": "high",
     "decision": "kept"
@@ -60,6 +60,16 @@
       "id": "IMP-08",
       "severity": "low",
       "title": "時計が先へ進んだ後に送れない週が続くと、12 か月より古い写しが長く残る"
+    },
+    {
+      "id": "IMP-11",
+      "severity": "low",
+      "title": "時計が 12 か月未満先へ狂ったまま送り続けると、拠点外の履歴が早く縮む"
+    },
+    {
+      "id": "IMP-12",
+      "severity": "medium",
+      "title": "保管先の URL を替えると、前の保管庫は外されず、本人に示されないまま残る"
     }
   ]
 }
