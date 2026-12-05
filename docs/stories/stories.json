@@ -752,6 +752,8 @@
     "satisfies": [
       "FR-68",
       "FR-69",
+      "FR-70",
+      "FR-109",
       "NFR-9"
     ],
     "requires": [
@@ -763,11 +765,31 @@
       "ST30 のバックアップ経路"
     ],
     "done": [
-      "完全バックアップが暗号化されて拠点外へ送られる",
-      "暗号化を設定で切れる",
+      "完全バックアップが暗号化されて、自宅の外の本人の機器へ送られる",
+      "拠点内のバックアップの暗号化を設定で入れ切りでき、切っていても拠点外の写しは暗号化されている",
+      "拠点外に 12 か月分が残っており、それより古いものは消えている（最新の写しと、時計が狂った回の守りで残した写しは、守りの間は古くても消えない）",
       "月あたりの費用が 100 円以内に収まっている"
     ],
-    "judged": "2026-10-17"
+    "judged": "2026-12-05",
+    "paths": [
+      "crates/server/src/backup/**",
+      "crates/server/src/lib.rs",
+      "crates/server/src/main.rs",
+      "crates/server/src/st31_tests.rs",
+      "crates/server/Cargo.toml",
+      "crates/installer/**",
+      "tools/release/**",
+      "tools/licenses/**",
+      "tools/check-offsite.sh",
+      "tools/check-licenses.sh",
+      "tools/check-vulns.sh",
+      "tools/requirements_brief.py",
+      ".github/workflows/**",
+      "docs/backup-restore.md",
+      "docs/install.md",
+      "docs/openapi.json",
+      "docs/testing.md"
+    ]
   },
   {
     "id": "ST32",

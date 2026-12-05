@@ -1,0 +1,75 @@
+{
+  "status": "accepted",
+  "digest": "7f9f3463fed7a4a97dc9ff24d0e16747d52a2d5a841bfa4e93d4cc8e57fc8597",
+  "head": "7cdb34a6c61693e8d8548b7f00eca26f02ecfb36",
+  "answers": "deep-answers-5.txt",
+  "picked": "合意する",
+  "notes": [],
+  "at": "2026-12-05T02:34:30Z",
+  "risk": {
+    "automatic": "high",
+    "decision": "kept"
+  },
+  "minor_accepted": [
+    {
+      "id": "IMP-01",
+      "severity": "medium",
+      "title": "送れていないことに、状態を開くまで気づけない"
+    },
+    {
+      "id": "IMP-02",
+      "severity": "medium",
+      "title": "鍵を替えた後、前の保管庫は前の紙でしか開けないが、案内は前の紙を 30 日残すとだけ言う"
+    },
+    {
+      "id": "IMP-03",
+      "severity": "medium",
+      "title": "拠点内の暗号化を入れたまま前のバージョンへ戻すと、戻した間の組は外付けに平文で書かれる"
+    },
+    {
+      "id": "IMP-04",
+      "severity": "medium",
+      "title": "私設網の範囲・昼の速さ・単価を替えるサブコマンドが無い"
+    },
+    {
+      "id": "IMP-05",
+      "severity": "low",
+      "title": "本文を消す確認の文は、拠点外の写しに残ることを挙げない"
+    },
+    {
+      "id": "IMP-06",
+      "severity": "low",
+      "title": "サーバとインストーラが server.json を同時に書くと、片方の値が消えうる"
+    },
+    {
+      "id": "IMP-07",
+      "severity": "low",
+      "title": "子プロセスを 1 つの部品に集めるので、ST30 の写しの道具の起こし方も移す"
+    },
+    {
+      "id": "IMP-09",
+      "severity": "low",
+      "title": "ST62 の配る物だけを見る脆弱性の検査に、restic が入るか分からない"
+    },
+    {
+      "id": "IMP-10",
+      "severity": "medium",
+      "title": "名前を引いて範囲を確かめた後、restic が名前を引き直す"
+    },
+    {
+      "id": "IMP-08",
+      "severity": "low",
+      "title": "時計が先へ進んだ後に送れない週が続くと、12 か月より古い写しが長く残る"
+    },
+    {
+      "id": "IMP-11",
+      "severity": "low",
+      "title": "時計が 12 か月未満先へ狂ったまま送り続けると、拠点外の履歴が早く縮む"
+    },
+    {
+      "id": "IMP-12",
+      "severity": "medium",
+      "title": "保管先の URL を替えると、前の保管庫は外されず、本人に示されないまま残る"
+    }
+  ]
+}
