@@ -292,6 +292,9 @@ mod st38_registry_tests;
 /// 衛星向けの API の契約（ST42）。
 #[cfg(test)]
 mod st42_tests;
+/// 衛星に渡す記録の欄の除去と形（ST45 / design D6・D7・D13・D15）。
+#[cfg(test)]
+mod st45_fields_tests;
 /// 衛星の読み出しの台帳の置き場・錠・付与（ST45 / design D18）。
 #[cfg(test)]
 mod st45_ledger_tests;
