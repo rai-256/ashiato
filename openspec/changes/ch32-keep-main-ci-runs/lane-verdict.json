@@ -31,5 +31,28 @@
   "code": [
    "openspec/changes/ch32-keep-main-ci-runs/**"
   ]
+ },
+ "diff": {
+  "ok": true,
+  "why": [],
+  "reason": "same",
+  "base": "cb17ce4cc98cd5075e0bf1bb202df2f873397580",
+  "head": "4c5276ae3505318f79ac6a87d68137a18fd4024d",
+  "paths": [
+   ".github/workflows/ci.yml",
+   "tools/check-ci-ch32-concurrency.sh"
+  ],
+  "classes": [
+   "tooling"
+  ],
+  "code": [],
+  "code_tasks": 0,
+  "seats": {
+   "task_review": "常に",
+   "code_review": "常に",
+   "merge_gate": "常に"
+  },
+  "grounds": [],
+  "at": "2026-12-05T12:32:14+00:00"
  }
 }
