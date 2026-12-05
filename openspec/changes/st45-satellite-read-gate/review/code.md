@@ -173,3 +173,20 @@
 - 結論: 不一致（6 件。前回の R1 irreversible・R2 technical・R3 premise・R4 daily をこの席で再現し、新たに R5 irreversible・R6 technical。今回は検証コマンドがすべて rc=0 だったが、12.1 の workspace は R4 で確率的に赤になる）
 - 確かめた範囲: tasks 1.1〜12.1 の検証コマンドを走らせ直した（2.1〜9.1 の cargo は workspace の走りと `-- --list` の本数で代えた。1.1 と 12.1 の絞ったものは書かれたとおりに 3 回ずつ。workspace・fmt・clippy・書き換え禁止・移行・契約・jq・tsc/vitest/lint・Scenario の突き合わせ・縦串・e2e 337 本）。表現のハッシュは Python で計算し直した。複製で、本人の決定・整合の確認の C2/K1・書き換え禁止の錠・契約のページを 8 か所壊し、どれも落ちることを見た。台帳の量の self-test も壊したが、こちらは落ちなかった（R6）。R1〜R4 は実際に走らせて再現した。座標は 5 つの形について、読み出しと書き出しの判定を突き合わせた（R5）
 - 見ていない範囲: Scenario 134 本の印の先のうち、読んだのは否定形の 5 本と、壊して落ちた試験だけ。Q1・Q2・D8 は前回の壊しを採用し、今回は壊していない。本人の DB に当てる台帳の量（13.1・realdata）。R5 の 3 形を今の収集アプリや書庫が実際に作るか（`NO_COORD_SOURCES` の収集アプリの payload は決まった欄の形で、試しの形は衛星が書く記録・後から足される欄を想定したもの。どの論理ソースが作るかは数えていない）。実機・外部の AI からの実際の読み出し
+
+## security review（5fa4a84..bdc0656）
+
+見た経路:
+- 衛星 → `GET /satellite/v1/records` → `api_router` の `route_layer(access_log::middleware)`（`lib.rs:4843-4855`）→ `satellite_request` は `Caller::Satellite` のときだけ `next.run`（`access_log.rs:218-226`）→ `records_get` も `decided` で衛星以外を 401/403（`satellite_api.rs:407-415`）（4）
+- 衛星の資格情報 → `read_page` の承認（`satellite_read.rs:363-376`。`satellite_id = caller.satellite` かつ `revoked_at IS NULL`）→ 記録の論理ソースは `s.kind_id = $1`（`:392`）（4）
+- クエリ文字列・カーソル（base64url の JSON）→ `RawQuery`・`decode_cursor` → SQL へは bind だけ。`format!` に入るのは `withhold`・`stay_store`・`export` の固定の断片だけ（`satellite_read.rs:387-411`）（3）
+- 記録の `payload` → `strip::strip`（欄の表の `parsed` の行は今 `lat`・`lon`・`*#coords` だけ。写真の収集アプリの payload も最上位の `lat`・`lon`（`MediaRecord.kt:149-150`））→ 本文。`raw` は本文に載らない（3）
+- 読み出しの失敗 → `internal_at`（`lib.rs:4684-4691`）は sqlstate だけをログに出す。新しい `satellite_read*`・st45 の試験に `println!`/`tracing` の記録の中身は無い（3）
+- 台帳（`removed` の JSON Pointer・`repr_sha256`・`content_hash`）→ 全記録の書き出し。本文ごと消した後も残るが、`content_hash` は既に `core.event` と書き出しの events に残っており、確かめられる中身は増えない（`export.rs:223`・`deletion.rs:1154`）（3）
+- 台帳の量の道具 `tools/st45-ledger-volume.sh` → `--url` は psql に渡すだけで echo しない（2）
+- 依存: Cargo.toml・Cargo.lock・package.json・gradle の変更は無い（`git diff --stat`）（2）
+
+安全の決め手: 「`/satellite/v1/records` は middleware が `Caller::Satellite` を確かめてからしかハンドラに届かず、承認は呼んだ衛星自身の `revoked_at IS NULL` の行だけで引く」—— 確かさ 4。作業ツリーの写し（`$TMPDIR/st45sec`。終わった後に消した）に使い捨ての試験を 1 本足し、作業ツリーの DB で `cargo test -p ashiato-server --lib secprobe` を走らせた（rc=0）。出力: 承認した衛星 A は `200`（記録あり）、A の承認だけがある別の衛星 B は `403 {"error":"not_approved"}`（本文に記録の識別子なし）、形の正しい偽の値は `401`、失効した資格情報は `401`、登録を取り消した衛星（`removed_at`）の資格情報は `401`。401 の前後で台帳の行数は `(3, 2)` のまま変わらず、`core.access_log` には `unauthorized/401` の行が middleware から残った。API の合言葉・画面のログイン・資格情報なしの 403/401 は既存の `st45_read_non_satellite_credentials_do_not_pass` が持つ
+見ていない範囲: R1・R5（座標が欄の除去をすり抜ける）は前の席の指摘なので重ねていない。欄の表に将来足す、配列の中を指す path（`row_pointer` は配列を辿れない）は今の表に無いので試していない。HEAD（axum の `get` が受ける）で本文なしに台帳の行が残る点は漏れでないので追っていない。本人の DB・実機の衛星からの読み出し
+
+指摘なし
