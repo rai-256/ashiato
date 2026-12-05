@@ -94,7 +94,7 @@
 
 ## Task 8: 台帳を書き出しに入れる（D20）
 
-- [ ] 8.1 `export.rs` の分類に `satellite_read_request`・`satellite_read_record` を `Include` で足し（列の一覧を足す）、説明書（`export/doc.rs`）の「入るもの」に 2 つのファイルを足す
+- [x] 8.1 `export.rs` の分類に `satellite_read_request`・`satellite_read_record` を `Include` で足し（列の一覧を足す）、説明書（`export/doc.rs`）の「入るもの」に 2 つのファイルを足す
   テスト（`crates/server/src/st45_export_tests.rs`。名前は `st45_export_` で始める）: `書き出しに 2 つの台帳のファイルが全列で入る`
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st45_export_ && test "$(cargo test -p ashiato-server st45_export_ -- --list 2>/dev/null | grep -c ": test$")" -ge 1 && scripts/quiet-run ct -- cargo test -p ashiato-server export_ && test "$(cargo test -p ashiato-server export_ -- --list 2>/dev/null | grep -c ": test$")" -ge 136'` rc=0
 
