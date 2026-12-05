@@ -25,5 +25,6 @@
 | メディアの台帳の行（`LedgerEntry`）は内容ハッシュ・大きさ・ソースを持つが、置き場・保存の時刻・記録の識別子を持たない | D3（流し込みは一覧の項目から行を作る） | コードを読む | `MediaLedger.kt` の `LedgerEntry`（`media_id`・`sha256`・`size`・`date_modified`・`generation_modified`・`source`・`trashed`・`raw_digest`）と `OriginalLedger.kt` の `OriginalEntry`（`volume`・`date_added`・`record_id` を要る） | 実物（コード） | 2 |
 | 前のサーバは動画の `PUT` を 422 `video_not_accepted` で断り、今の携帯は 422 を「中身が変わった」と読んで行を残して試し直す | D13（仮）（携帯が先に新しくなったときの待ち） | コードを読む | `media.rs` の `Failure::VideoNotAccepted`（422）、`OriginalUploader.kt` の `putResult` の `HTTP_UNPROCESSABLE -> Step.Retry(kind, stop = false)` | 実物（コード） | 2 |
 | `authorize` は収集アプリの資格情報と画面のログインを受け、衛星の資格情報を 403 で断る | D11（仮）（空きの口を携帯と画面の両方が読む） | コードを読む | `crates/server/src/lib.rs` の `authorize`（`Caller::Satellite` → `FORBIDDEN`） | 実物（コード） | 2 |
+| 移行の前の退避は、インストーラが今回の実行の 1 つだけを残す。本番の 878 バイトの退避は、最初の移行の前（DB がほぼ空）に取ったもの | D5（仮）・D12（下限の内訳・消せるもの） | コードを読む（`retain_backups` と試験 `st58_plan_backup_selection_keeps_only_current_completed_dump`）。878 バイトの正体は大きさからの推測 | 残すのは 1 つ。正体は確かめていない | 実物（コード） | 2 |
 
 失われるもの（`loss`）のある決定のうち、Q1 の下限の値（D5（仮））は本番の実物の値（確かさ 5）に載せた。D2（仮）・D4（仮）の失う側は依頼が仮で進めてよいと認めたもので、前提には依らない。
