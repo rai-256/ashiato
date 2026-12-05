@@ -349,7 +349,56 @@ pub fn apply_settings_for_service(settings_path: &Path, settings: &Settings) {
     ] {
         let missing = std::env::var_os(key).is_none_or(|value| value.is_empty());
         if missing {
+            // 相対・親の無い設定の場所でも値は補う。その値は相対の場所になり、後の `MediaConfig::from_env` が
+            // 相対の場所（`RelativeDir`）として起動を断る（design D1・R5 の意図どおり。作るかどうかとは別に、補う規則は変えない。code.md R7）
+            if key == "ASHIATO_MEDIA_DIR" {
+                create_filled_media_dir(settings_path, &directory);
+            }
             std::env::set_var(key, directory);
+        }
+    }
+}
+
+/// 補った原本の既定の置き場を作ってよい設定の場所か: 絶対の場所で、状態の置き場（2 つ上）があり、それが根でない
+/// （code.md R2・R3。試験が場所の組み合わせを直に確かめる）。
+pub(crate) fn creates_filled_media_dir(settings_path: &Path) -> bool {
+    settings_path.is_absolute()
+        && settings_path
+            .parent()
+            .and_then(Path::parent)
+            .and_then(Path::parent)
+            .is_some()
+}
+
+/// 補った原本の既定の置き場を、無ければ作る（CH29 D1）。設定にあった値は作らない（呼ばれない）。
+/// 設定のファイルの場所が絶対の場所のときだけ作る（相対・親の無い場所では `.` に倒れ、作業フォルダの下に作ってしまう。R5）。
+/// 状態の置き場がドライブやファイルシステムの根（`C:\settings\server.json` の `C:\`）のときも作らない（根の直下に作らない。code.md R3）。
+/// 作れなくても起動は止めず、理由の種別だけをサーバのログに残す（R3・R6）。ログも書けなければ同じ種別を tracing に出す（code.md R4）。
+/// 権限は書き換えない（Unix は 0700）。
+fn create_filled_media_dir(settings_path: &Path, directory: &Path) {
+    if !creates_filled_media_dir(settings_path) {
+        return;
+    }
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    if let Err(error) = builder.create(directory) {
+        let reason = format!("{:?}", error.kind());
+        if log_server_line(
+            settings_path,
+            &format!("kind=media_dir_create reason={reason}"),
+        )
+        .is_err()
+        {
+            tracing::error!(
+                kind = "media_dir_create",
+                reason = reason.as_str(),
+                "原本の既定の置き場を作れず、サーバのログにも書けない"
+            );
         }
     }
 }
@@ -469,6 +518,11 @@ pub fn prepare_service(path: &Path) -> Result<(), SettingsError> {
 
 /// 起動拒否の種別を、設定ファイルと同じ状態置き場のサーバログへ書く。
 pub fn log_settings_refusal(path: &Path, error: SettingsError) -> std::io::Result<()> {
+    log_server_line(path, &error.to_string())
+}
+
+/// 設定ファイルと同じ状態置き場のサーバログへ 1 行書く。
+fn log_server_line(path: &Path, line: &str) -> std::io::Result<()> {
     let state = path
         .parent()
         .and_then(Path::parent)
@@ -476,7 +530,7 @@ pub fn log_settings_refusal(path: &Path, error: SettingsError) -> std::io::Resul
     let directory = state.join("logs").join("server");
     let today = log_day(chrono::Utc::now());
     let mut log = ServerLog::new(directory, today)?;
-    log.write_at(today, &error.to_string())
+    log.write_at(today, line)
 }
 
 /// サービス起動前の拒否を、端末と同じ理由でサーバログにも残す。
