@@ -37,9 +37,9 @@
 
 ## Task 2: CI の定義を読む既存の検査が今と同じに通る
 
-- [ ] 2.1 ci.yml を読む既存の検査が、直した ci.yml でも通ることを確かめる（依存の検査の配線・Windows の組み立ての鍵・前の lock の形・番号付けと配る組み立ての守り・ADR の chain の行・CH14 の段・一時フォルダの配線）。
+- [x] 2.1 ci.yml を読む既存の検査が、直した ci.yml でも通ることを確かめる（依存の検査の配線・Windows の組み立ての鍵・前の lock の形・番号付けと配る組み立ての守り・ADR の chain の行・CH14 の段・一時フォルダの配線）。
   検証: `bash -c 'set -e; tools/check-vulns-wiring.sh --self-test; tools/check-vulns-wiring.sh; tools/release/windows-build-key.sh --check-workflow; tools/release/pgsql-prev-lock.sh check-workflow; tools/release/check-guards.sh --self-test; tools/release/check-guards.sh workflows; tools/check-adr.sh --self-test; tools/check-adr.sh; tools/check-ci-ch14-step.sh; tools/check-tmp-hygiene.sh; tools/tmp-leak-check.sh --self-test'` rc=0
-- [ ] 2.2 ci.yml が YAML として読め、base と比べて違うのは workflow の単位の `concurrency` と、`chain` の job に足した 1 段だけであることを確かめる（完了の判定 4）。
+- [x] 2.2 ci.yml が YAML として読め、base と比べて違うのは workflow の単位の `concurrency` と、`chain` の job に足した 1 段だけであることを確かめる（完了の判定 4）。
   最上位のキーの集合と、`concurrency` と `jobs` のほかの値・job の名前の並び・`chain` のほかの job の全部・`chain` の `steps` のほかのキーが base と同じで、
   `chain` の `steps` は base の `steps` に 1 段を足したもの、その段は `./tools/check-version.sh` の段のすぐ次にある。
   検証: `bash -c 'set -o pipefail; base=$(git merge-base origin/main HEAD) || exit 1; git show "$base:.github/workflows/ci.yml" > "$TMPDIR/base-ci.yml" || exit 1; python3 -c "
