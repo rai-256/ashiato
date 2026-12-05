@@ -46,6 +46,16 @@ run_sql() {
   fi
 }
 
+# 台帳の 1 行の大きさの式（1 行ぶんの材料を台帳の表の行の型に当てる）。self-test は同じ材料を表に実際に入れて測り、これと突き合わせる。
+ROW_HEAD=$((24 + 4)); ROW_INDEX=40
+row_values() {
+  case "$1" in
+    record) echo "1::bigint, '00000000-0000-0000-0000-000000000000'::uuid, 1, gen_random_uuid(), repeat('a', 64), repeat('a', 64), '[]'::jsonb" ;;
+    request) echo "1::bigint, '00000000-0000-0000-0000-000000000000'::uuid, now(), gen_random_uuid(), gen_random_uuid(), 1::smallint, now(), now(), now(), gen_random_uuid(), 'ok', 1000, '0.1.0'" ;;
+  esac
+}
+row_bytes() { echo "$ROW_HEAD + pg_column_size(ROW($(row_values "$1"))::core.satellite_read_$1) + $ROW_INDEX"; }
+
 # 1 つの DB を数えて表を出す。出力: 「種類|1 日あたりの件数」の行と、最後に「年の量」の要約。
 report() {
   local db="$1" quoted
@@ -60,12 +70,9 @@ WITH per_kind AS (
    WHERE k.name IN ($quoted)
    GROUP BY k.name
 ), sizes AS (
-  -- 台帳の 1 行の大きさ: 行の頭 24 + 行の位置 4 + 値 + 主キーの索引の 1 項目（約 40）
-  SELECT 24 + 4 + pg_column_size(ROW(1::bigint, gen_random_uuid(), 1, gen_random_uuid(),
-                                     repeat('a', 64), repeat('a', 64), '[]'::jsonb)) + 40 AS record_bytes,
-         24 + 4 + pg_column_size(ROW(1::bigint, gen_random_uuid(), now(), gen_random_uuid(), gen_random_uuid(),
-                                     1::smallint, now(), now(), now(), gen_random_uuid(), 'ok', 1000,
-                                     '0.1.0')) + 40 AS request_bytes
+  -- 台帳の 1 行の大きさ: 行の頭 24 + 行の位置 4 + 値 + 主キーの索引の 1 項目（約 40）。
+  -- 値は台帳の表の行の型に当てて測る（列の型を替えれば式も追随する。列を足し引きすると当てられずに落ちる）
+  SELECT $(row_bytes record) AS record_bytes, $(row_bytes request) AS request_bytes
 ), tot AS (
   SELECT coalesce(sum(per_day), 0) AS per_day,
          coalesce(sum(greatest(1, ceil(per_day * $READ_DAYS / $PAGE))), 0) AS pages_per_query,
@@ -73,6 +80,8 @@ WITH per_kind AS (
     FROM per_kind
 )
 SELECT 'kind|' || kind || '|' || round(per_day, 1) FROM per_kind
+UNION ALL
+SELECT 'row|' || record_bytes || '|' || request_bytes FROM sizes
 UNION ALL
 SELECT 'summary|' || kinds || '|' || round(per_day, 1) || '|'
        || round(per_day * $READ_DAYS * $QPD * 365) || '|'
@@ -117,9 +126,27 @@ SQL
   check "記録の行の年の行数" "$(printf '%s' "$sum" | cut -d'|' -f4)" "8176000"
   check "リクエストの行の年の行数" "$(printf '%s' "$sum" | cut -d'|' -f5)" "29200"
   bytes="$(printf '%s' "$sum" | cut -d'|' -f6)"
-  [ "${bytes:-0}" -gt 1000000000 ] || { echo "FAIL: 年のバイトが小さすぎる: $bytes" >&2; fail=1; }
+  # 1 行の大きさ: 同じ材料の行を台帳の表に実際に入れ、表の行の大きさ（行の頭・行の位置・主キーの索引の 1 項目を足す）と突き合わせる
+  # （式の型・足す数がずれれば落ちる。review/code.md R6）
+  measured="$(run_sql "$scratch" -f - <<SQL
+INSERT INTO core.satellite_read_request (seq, user_id, at, satellite_id, credential_id, kind_id, period_from, period_to,
+                                         after_time, after_id, result, returned, server_version)
+VALUES ($(row_values request));
+INSERT INTO core.satellite_read_record (request_seq, user_id, ord, event_id, content_hash, repr_sha256, removed)
+VALUES ($(row_values record));
+SELECT (SELECT 24 + 4 + pg_column_size(t.*) + 40 FROM core.satellite_read_record t) || '|'
+    || (SELECT 24 + 4 + pg_column_size(t.*) + 40 FROM core.satellite_read_request t);
+SQL
+)"
+  rows="$(printf '%s\n' "$out" | grep '^row|' | cut -d'|' -f2-)"
+  check "1 行の大きさ（記録の行|リクエストの行。表に入れて測った値）" "$rows" "$measured"
+  # 年のバイトは、年の行数 × 1 行の大きさ（8,176,000 × 記録の行 + 29,200 × リクエストの行）
+  rec_b="${measured%%|*}"; req_b="${measured##*|}"
+  check "年のバイト" "$bytes" "$((8176000 * rec_b + 29200 * req_b))"
+  # 1 行の大きさは今の表の形で 200〜400 B に収まる（表の形を替えたら、この幅も見直す）
+  { [ "${rec_b:-0}" -ge 200 ] && [ "${rec_b:-0}" -le 400 ]; } || { echo "FAIL: 記録の行の大きさが幅の外: $rec_b" >&2; fail=1; }
   [ "$fail" = 0 ] || exit 1
-  echo "ok: st45-ledger-volume --self-test（材料の DB で件数 4 種類・年の行数・バイトを確かめた）"
+  echo "ok: st45-ledger-volume --self-test（材料の DB で件数 4 種類・年の行数・1 行の大きさ（表に入れて測った値）・年のバイトを確かめた）"
   exit 0
 fi
 

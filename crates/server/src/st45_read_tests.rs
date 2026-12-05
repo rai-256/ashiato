@@ -868,3 +868,145 @@ fn st45_read_body_embeds_record_bytes_verbatim() {
     assert_eq!(cut, second.as_slice());
     assert_eq!(Sha256::digest(cut), Sha256::digest(&second));
 }
+
+/// 秒の小数が 7 桁以上の `from`・`to` でも、次のページのカーソルが同じリクエストに一致する（review/code.md R7）。
+#[tokio::test]
+async fn st45_read_cursor_matches_from_and_to_with_more_than_six_fractional_digits() {
+    let w = World::new().await;
+    let sat = w.satellite().await;
+    w.approve(&sat, "location").await;
+    let source = w.source("location").await;
+    w.events(&source, "2026-11-10T00:00:01+09:00", 1001).await;
+
+    let base = uri(
+        "location",
+        &format!("2026-11-10T00:00:00.0000001{JST}"),
+        &format!("2026-11-11T00:00:00.123456789{JST}"),
+    );
+    let (status, body) = w.get(Some(&sat.bearer), &base).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let first = json_of(&body);
+    assert_eq!(first["records"].as_array().unwrap().len(), 1000);
+    let cursor = first["next_cursor"].as_str().unwrap().to_owned();
+    let (status, body) = w
+        .get(Some(&sat.bearer), &format!("{base}&cursor={cursor}"))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(json_of(&body)["records"].as_array().unwrap().len(), 1);
+}
+
+/// HEAD は GET のハンドラへ回らず 405 で断られ、台帳に行を残さない（本文を送らない読みを、返したと残さない。review/code.md R8）。
+#[tokio::test]
+async fn st45_read_head_is_refused_and_leaves_no_ledger_row() {
+    let w = World::new().await;
+    let sat = w.satellite().await;
+    w.approve(&sat, "location").await;
+    let source = w.source("location").await;
+    w.event(&source, "2026-11-10T09:00:00+09:00", json!({}))
+        .await;
+
+    let res = router(w.app.clone())
+        .oneshot(request(
+            &Method::HEAD,
+            &day_uri("location"),
+            Some(&sat.bearer),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert!(w.request_results(&sat).await.is_empty());
+    let records: i64 = sqlx::query_scalar("SELECT count(*) FROM core.satellite_read_record")
+        .fetch_one(&w.db.owner)
+        .await
+        .unwrap();
+    assert_eq!(records, 0);
+    // 断りは middleware が読み出しの記録に残す（ほかの契約に無いメソッドと同じ）
+    let rows: Vec<(String, i16)> = sqlx::query_as(
+        "SELECT method, status FROM core.access_log
+          WHERE satellite_id = $1 AND route = '/satellite/v1/records'",
+    )
+    .bind(sat.id)
+    .fetch_all(&w.db.owner)
+    .await
+    .unwrap();
+    assert_eq!(rows, [("HEAD".to_owned(), 405)]);
+}
+
+/// 台帳の行の利用者は、読んだ記録の持ち主（承認の行の利用者）。承認を引く前の断りは 1 人の利用者の番号（review/code.md R9）。
+#[tokio::test]
+async fn st45_read_ledger_rows_carry_the_user_of_the_approval() {
+    let w = World::new().await;
+    let sat = w.satellite().await;
+    let owner = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO core.satellite_approval (id, user_id, satellite_id, kind_id, direction, granted_at)
+         SELECT gen_random_uuid(), $1, $2, k.id, 'read', now() FROM core.data_kind k WHERE k.name = 'location'",
+    )
+    .bind(owner)
+    .bind(sat.id)
+    .execute(&w.db.owner)
+    .await
+    .unwrap();
+    let source = w.source("location").await;
+    w.event(&source, "2026-11-10T09:00:00+09:00", json!({}))
+        .await;
+
+    let (status, body) = w.day(&sat, "location").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _) = w.day(&sat, "no-such-kind").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let requests: Vec<(String, Uuid)> = sqlx::query_as(
+        "SELECT result, user_id FROM core.satellite_read_request WHERE satellite_id = $1 ORDER BY seq",
+    )
+    .bind(sat.id)
+    .fetch_all(&w.db.owner)
+    .await
+    .unwrap();
+    assert_eq!(
+        requests,
+        [
+            ("ok".to_owned(), owner),
+            ("unknown_kind".to_owned(), Uuid::nil())
+        ]
+    );
+    let records: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT c.user_id FROM core.satellite_read_record c
+           JOIN core.satellite_read_request r ON r.seq = c.request_seq
+          WHERE r.satellite_id = $1",
+    )
+    .bind(sat.id)
+    .fetch_all(&w.db.owner)
+    .await
+    .unwrap();
+    assert_eq!(records, [owner]);
+}
+
+/// `record` だけを差し替えた偽の書く口（書けない）。`record_in_tx` は既定のまま。
+struct RecordOnlyFailing;
+
+impl AccessSink for RecordOnlyFailing {
+    fn record(&self, _: AccessEntry) -> AccessFuture {
+        Box::pin(async { Err(sqlx::Error::PoolClosed) })
+    }
+}
+
+/// `record` だけを差し替えた書く口も、記録を返す口で効く（既定の `record_in_tx` が `record` へ回る。review/code.md R13）。
+#[tokio::test]
+async fn st45_read_sink_overriding_only_record_also_governs_the_records_route() {
+    let w = World::new().await;
+    let sat = w.satellite().await;
+    w.approve(&sat, "location").await;
+    let source = w.source("location").await;
+    let id = w
+        .event(&source, "2026-11-10T09:00:00+09:00", json!({}))
+        .await;
+
+    let app = w.app.clone().with_access_sink(RecordOnlyFailing);
+    let (status, body) = w
+        .get_with(&app, Some(&sat.bearer), &day_uri("location"))
+        .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(!body.contains(&id.to_string()));
+    assert_eq!(w.request_results(&sat).await, [("internal".to_owned(), 0)]);
+}

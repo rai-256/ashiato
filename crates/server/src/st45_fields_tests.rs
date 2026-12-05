@@ -527,3 +527,75 @@ async fn st45_fields_versions_transcripts_and_originals_are_not_returned() {
         assert!(!text.contains(secret), "{secret} が本文にある");
     }
 }
+
+/// 欄ごとの判定（値の文字列・数値だけの配列・座標の名前）が拾わない座標の書き方と、渡す値（review/code.md R1・R5）。
+/// 書き出しはどれも座標ありと読む。キーの座標はそのキーの欄だけを除き、ほかは値全体を `{}` にする（D27（仮）・D29（仮））。
+/// 最後の 1 つは座標の無い対照で、そのまま渡る。
+pub(crate) fn hidden_coordinate_shapes() -> Vec<(Value, Value)> {
+    vec![
+        (
+            json!({"title": "t", "visits": {"35.6812,139.7671": 3}}),
+            json!({"title": "t", "visits": {}}),
+        ),
+        (
+            json!({"title": "t", "pt": ["here", 35.6812, 139.7671]}),
+            json!({}),
+        ),
+        (
+            json!({"title": "t", "pt": [35.6812, 139.7671, null]}),
+            json!({}),
+        ),
+        (
+            json!({"title": "t", "start_lat": 35.6812, "start_lng": 139.7671}),
+            json!({}),
+        ),
+        (
+            json!({"title": "t", "n": [1.5, 2]}),
+            json!({"title": "t", "n": [1.5, 2]}),
+        ),
+    ]
+}
+
+// Scenario: 位置を承認していない衛星には、キー・混ざった配列・前置きの名前の座標も渡らない
+#[tokio::test]
+async fn st45_fields_hidden_coordinate_shapes_do_not_reach_a_satellite_without_location() {
+    let w = World::new().await;
+    let sat = satellite(&w, &["browser-history"]).await;
+    let shapes = hidden_coordinate_shapes();
+    let mut expected = std::collections::BTreeMap::new();
+    for (i, (payload, want)) in shapes.into_iter().enumerate() {
+        let id = w
+            .event(
+                "c02-browser-history",
+                &format!("2026-11-10T09:0{i}:00+09:00"),
+                payload,
+            )
+            .await;
+        expected.insert(id.to_string(), want);
+    }
+    let (status, body) = w.day(&sat, "browser-history").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains("35.6812"), "{body}");
+    let records = json_of(&body)["records"].as_array().unwrap().clone();
+    assert_eq!(records.len(), expected.len());
+    for r in &records {
+        assert_eq!(
+            &r["payload"],
+            &expected[r["id"].as_str().unwrap()],
+            "{}",
+            r["id"]
+        );
+    }
+    // 値全体を空にした記録は、台帳に場所が空の文字列・理由 no-location で残る
+    let removed: Vec<Value> =
+        sqlx::query_scalar("SELECT removed FROM core.satellite_read_record ORDER BY ord")
+            .fetch_all(&w.db.owner)
+            .await
+            .unwrap();
+    assert_eq!(removed[1], json!([{"path": "", "reason": "no-location"}]));
+    assert_eq!(
+        removed[0],
+        json!([{"path": "/visits/35.6812,139.7671", "reason": "no-location"}])
+    );
+    assert_eq!(removed[4], json!([]));
+}

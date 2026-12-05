@@ -112,7 +112,9 @@ async fn shape(pool: &sqlx::PgPool) -> Vec<String> {
 
 #[tokio::test]
 async fn st45_ledger_migration_applies_twice() {
-    let pool = testdb::pool().await;
+    // 試験だけの database で当て直す。回の共有 DB でトリガを付け直すと、台帳に書く試験と deadlock する（review/code.md R4）
+    let db = testdb::isolated().await;
+    let pool = db.pool().await;
     let (name, sql) = crate::MIGRATIONS
         .iter()
         .find(|(n, _)| n.ends_with("_satellite_read_ledger"))

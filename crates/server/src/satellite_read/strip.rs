@@ -88,7 +88,8 @@ fn child(pointer: &str, key: &str) -> String {
     format!("{pointer}/{}", escape(key))
 }
 
-/// 値の文字列と、数値だけの配列（`,` でつないだ文字列）を、深さ優先の決まった順で集める。
+/// 値の文字列と、数値だけの配列（`,` でつないだ文字列）と、オブジェクトのキーを、深さ優先の決まった順で集める。
+/// キーの持ち主はそのキー自身の欄（`{"visits": {"35.6812,139.7671": 3}}` のキーは `/visits/35.6812,139.7671`。D27（仮）・review/code.md R1）。
 pub fn candidates(value: &Value) -> Vec<Candidate> {
     let mut out = Vec::new();
     collect(value, "", "", &mut out);
@@ -121,6 +122,10 @@ fn collect(value: &Value, path: &str, owner: &str, out: &mut Vec<Candidate>) {
         Value::Object(map) => {
             for (k, v) in map {
                 let p = child(path, k);
+                out.push(Candidate {
+                    owner: p.clone(),
+                    text: k.clone(),
+                });
                 collect(v, &p, &p, out);
             }
         }
@@ -146,6 +151,63 @@ fn row_pointer(path: &str) -> String {
 
 fn is_no_coord_source(source: &str) -> bool {
     export::listed(&export::NO_COORD_SOURCES, source)
+}
+
+/// 2 つ目の規則（位置を承認していない衛星には、位置が中身でない種類の記録から座標を除く）が効くか。
+fn second_rule(input: &StripInput) -> bool {
+    !POSITION_KINDS.contains(&input.source_kind) && !input.approved.contains(LOCATION_KIND)
+}
+
+/// 欄ごとの除去の後に残った値へ、書き出しと同じ座標の判定をもう一度当てる文字列（D29（仮）。review/code.md R5）。
+///
+/// 規則が効く記録（消した滞在の時間・2 つ目の規則）だけ `Some`。消した滞在の時間では残りの全部、
+/// 2 つ目の規則では欄の表に当たる欄（表の種類で決めた欄）を除いた残りを、JSON の文字列にして返す。
+/// 呼び出し側は [`residual_hits_sql`] に当て、当たった記録を [`blank`] で `{}` にする
+/// （欄ごとの判定が拾えない形 —— 数値と文字列の混ざった配列・前置きの付いた名前 `start_lat` など —— も、書き出しと同じ範囲で止める）。
+pub fn residual(input: &StripInput, stripped: &Value) -> Option<String> {
+    if stripped.as_object().is_some_and(Map::is_empty) {
+        return None;
+    }
+    if input.erased_stay {
+        return Some(stripped.to_string());
+    }
+    if !second_rule(input) {
+        return None;
+    }
+    let mut rest = stripped.clone();
+    for r in input.field_rows.iter().filter(|r| r.path != COORDS_PATH) {
+        let p = row_pointer(&r.path);
+        if rest.pointer(&p).is_some() {
+            remove_at(&mut rest, &p);
+        }
+    }
+    Some(rest.to_string())
+}
+
+/// [`residual`] の文字列のうち、書き出しが座標ありと読むもの（座標の名前のキー・原文の座標の形）の番号を引く照会。
+/// `$1` が `text[]`（JSON の文字列）、結果は `ord`（1 始まり）。
+pub fn residual_hits_sql() -> String {
+    format!(
+        "SELECT s.ord::int8 FROM unnest($1::text[]) WITH ORDINALITY AS s(t, ord) WHERE {} OR {}",
+        export::coord_in_payload_sql("s.t::jsonb"),
+        export::coord_in_raw_sql("s.t")
+    )
+}
+
+/// 網に当たった記録の値全体を `{}` にする（D29（仮））。理由は消した滞在の時間なら `erased-stay`、そうでなければ `no-location`。
+pub fn blank(erased_stay: bool) -> Stripped {
+    Stripped {
+        value: Value::Object(Map::new()),
+        removed: vec![Removed {
+            pointer: String::new(),
+            reason: if erased_stay {
+                ERASED_STAY
+            } else {
+                NO_LOCATION
+            }
+            .to_string(),
+        }],
+    }
 }
 
 /// 解析した値から欄を除く。`coord_hits` は [`candidates`] の並びのうち、座標の形を持つものの番号（0 始まり）。
@@ -180,8 +242,7 @@ pub fn strip(input: &StripInput, value: Value, coord_hits: &BTreeSet<usize>) -> 
         units.entry(p.clone()).or_default();
     }
     let coords_row = input.field_rows.iter().find(|r| r.path == COORDS_PATH);
-    let second_rule =
-        !POSITION_KINDS.contains(&input.source_kind) && !input.approved.contains(LOCATION_KIND);
+    let no_location = second_rule(input);
 
     let mut removed: Vec<Removed> = Vec::new();
     for (pointer, unit) in &units {
@@ -198,7 +259,7 @@ pub fn strip(input: &StripInput, value: Value, coord_hits: &BTreeSet<usize>) -> 
             Some(ERASED_STAY.to_string())
         } else if let Some(r) = covering.iter().find(|r| !input.approved.contains(&r.kind)) {
             Some(format!("kind:{}", r.kind))
-        } else if unit.coord && covering.is_empty() && second_rule {
+        } else if unit.coord && covering.is_empty() && no_location {
             Some(NO_LOCATION.to_string())
         } else {
             None

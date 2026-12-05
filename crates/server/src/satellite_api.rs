@@ -19,7 +19,7 @@ use utoipa::{Modify, OpenApi as _};
 
 use crate::access_log::{via_of, AccessEntry, WrittenByHandler};
 use crate::approvals::{self, DeclareError, KindState};
-use crate::satellite_read::{self, Answer, RawQuery, SatelliteCaller, SatelliteRecord};
+use crate::satellite_read::{self, Answer, RawQuery, RequestRow, SatelliteCaller, SatelliteRecord};
 use crate::web_session::Caller;
 use crate::{decided, internal_at, App, Authn};
 
@@ -389,8 +389,9 @@ pub struct RecordsPage {
 #[utoipa::path(get, path = "/satellite/v1/records",
     params(
         ("kind" = String, Query, description = "種類の名前（1 回に 1 つ）"),
-        ("from" = String, Query, description = "期間の始まり（含む）。オフセットを持つ RFC 3339"),
-        ("to" = String, Query, description = "期間の終わり（含まない）。オフセットを持つ RFC 3339"),
+        ("from" = String, Query, description = "期間の始まり（含む）。オフセットを持つ RFC 3339。\
+クエリ文字列では URL エンコードする（`+09:00` の `+` は `%2B09:00`。符号化しない `+` は空白と読まれ `invalid_query` になる。`Z` なら符号化は要らない）"),
+        ("to" = String, Query, description = "期間の終わり（含まない）。オフセットを持つ RFC 3339。`from` と同じく URL エンコードする"),
         ("cursor" = Option<String>, Query, description = "前のレスポンスの `next_cursor`（不透明な文字列）"),
     ),
     responses(
@@ -442,12 +443,16 @@ pub(crate) async fn records_get(
     };
 
     // 台帳・読み出しの記録・commit のどれかが落ちたら、トランザクションを捨てて記録を返さない
-    let mut response = match serve(&app, caller, &query, &entry).await {
+    let mut row = RequestRow::default();
+    let mut response = match serve(&app, caller, &query, &entry, &mut row).await {
         Ok(response) => response,
         Err(e) => {
             internal_at("satellite_api.records", e);
-            // リクエストの行と読み出しの記録の行は、それぞれ別のトランザクションで書き直す。書けなくても返す
-            if let Err(e) = satellite_read::record_internal(&app.pool, caller, app.now()).await {
+            // リクエストの行と読み出しの記録の行は、それぞれ別のトランザクションで書き直す。書けなくても返す。
+            // リクエストの行には、落ちるまでに読めた種類・期間・カーソルの位置を残す（review/code.md R2）
+            if let Err(e) =
+                satellite_read::record_internal(&app.pool, caller, app.now(), &row).await
+            {
                 internal_at("satellite_api.records.ledger", e);
             }
             if app
@@ -475,9 +480,10 @@ async fn serve(
     caller: SatelliteCaller,
     query: &RawQuery,
     entry: &(dyn Fn(StatusCode) -> AccessEntry + Sync),
+    row: &mut RequestRow,
 ) -> Result<Response, sqlx::Error> {
     let mut tx = satellite_read::begin(&app.pool).await?;
-    let answer = satellite_read::read_page(&mut tx, caller, query, app.now()).await?;
+    let answer = satellite_read::read_page(&mut tx, caller, query, app.now(), row).await?;
     app.access
         .write_in_tx(&mut tx, entry(answer.status()))
         .await?;

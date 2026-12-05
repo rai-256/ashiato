@@ -263,7 +263,7 @@
           {
             "name": "from",
             "in": "query",
-            "description": "期間の始まり（含む）。オフセットを持つ RFC 3339",
+            "description": "期間の始まり（含む）。オフセットを持つ RFC 3339。クエリ文字列では URL エンコードする（`+09:00` の `+` は `%2B09:00`。符号化しない `+` は空白と読まれ `invalid_query` になる。`Z` なら符号化は要らない）",
             "required": true,
             "schema": {
               "type": "string"
@@ -272,7 +272,7 @@
           {
             "name": "to",
             "in": "query",
-            "description": "期間の終わり（含まない）。オフセットを持つ RFC 3339",
+            "description": "期間の終わり（含まない）。オフセットを持つ RFC 3339。`from` と同じく URL エンコードする",
             "required": true,
             "schema": {
               "type": "string"

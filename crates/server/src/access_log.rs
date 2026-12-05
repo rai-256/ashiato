@@ -117,13 +117,15 @@ pub trait AccessSink: Send + Sync {
     fn record(&self, entry: AccessEntry) -> AccessFuture;
 
     /// 渡されたトランザクションに 1 行書く。記録を返す口が、記録の行と同じトランザクションで書くのに使う
-    /// （ST45 D8（仮））。既定は本物の書き方。試験の偽の口は、書けない場合を作るために差し替える。
+    /// （ST45 D8（仮））。**既定は [`AccessSink::record`] へ回す** —— `record` だけを差し替えた試験の偽の口
+    /// （書けない口・書いた行を集める口）が、記録を返す口でも同じに効く（review/code.md R13）。
+    /// 本物（[`PgAccessSink`]）は渡されたトランザクションに書くよう差し替える。
     fn record_in_tx<'a>(
         &'a self,
-        conn: &'a mut sqlx::PgConnection,
+        _conn: &'a mut sqlx::PgConnection,
         entry: AccessEntry,
     ) -> AccessTxFuture<'a> {
-        Box::pin(insert_entry(conn, entry))
+        self.record(entry)
     }
 }
 
@@ -138,6 +140,14 @@ impl AccessSink for PgAccessSink {
             let mut conn = pool.acquire().await?;
             insert_entry(&mut conn, e).await
         })
+    }
+
+    fn record_in_tx<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        entry: AccessEntry,
+    ) -> AccessTxFuture<'a> {
+        Box::pin(insert_entry(conn, entry))
     }
 }
 

@@ -378,3 +378,46 @@ async fn st45_erased_a_stay_removed_by_a_rebuild_does_not_count_as_erased() {
     let records = read(&w, &sat, "photo").await;
     assert_eq!(keys(&records[0]["payload"]), BTreeSet::from(["lat", "lon"]));
 }
+
+// Scenario: 消した滞在の時間には、緯度経度を持たない論理ソースの記録からも、キー・混ざった配列・前置きの名前の座標が渡らない
+#[tokio::test]
+async fn st45_erased_hidden_coordinate_shapes_do_not_reach_satellites() {
+    let w = World::new().await;
+    let sat = satellite(&w, &["browser-history", "location"]).await;
+    erased_ten_to_eleven(&w).await;
+    let shapes = crate::st45_fields_tests::hidden_coordinate_shapes();
+    let mut expected = std::collections::BTreeMap::new();
+    for (i, (payload, want)) in shapes.into_iter().enumerate() {
+        let id = w
+            .event(
+                "c02-browser-history",
+                &format!("2026-11-10T10:1{i}:00+09:00"),
+                payload,
+            )
+            .await;
+        expected.insert(id.to_string(), want);
+    }
+    let (status, body) = w.day(&sat, "browser-history").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains("35.6812"), "{body}");
+    let records = json_of(&body)["records"].as_array().unwrap().clone();
+    assert_eq!(records.len(), expected.len());
+    for r in &records {
+        assert_eq!(
+            &r["payload"],
+            &expected[r["id"].as_str().unwrap()],
+            "{}",
+            r["id"]
+        );
+    }
+    let removed: Vec<Value> =
+        sqlx::query_scalar("SELECT removed FROM core.satellite_read_record ORDER BY ord")
+            .fetch_all(&w.db.owner)
+            .await
+            .unwrap();
+    assert_eq!(removed[1], json!([{"path": "", "reason": "erased-stay"}]));
+    assert_eq!(
+        removed[0],
+        json!([{"path": "/visits/35.6812,139.7671", "reason": "erased-stay"}])
+    );
+}

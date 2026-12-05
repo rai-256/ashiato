@@ -418,6 +418,25 @@ async fn st45_audit_unwritable_ledger_leaves_one_internal_row() {
     let rows = requests(&w, &sat).await;
     assert_eq!(rows.len(), 1);
     assert_eq!((rows[0].1.as_str(), rows[0].5), ("internal", 0));
+    // 落ちるまでに読めていた種類と期間は、internal の行にも残る（review/code.md R2）
+    assert_eq!(rows[0].2.as_deref(), Some("location"));
+    let period: (
+        Option<chrono::DateTime<chrono::Utc>>,
+        Option<chrono::DateTime<chrono::Utc>>,
+    ) = sqlx::query_as(
+        "SELECT period_from, period_to FROM core.satellite_read_request WHERE seq = $1",
+    )
+    .bind(rows[0].0)
+    .fetch_one(&w.db.owner)
+    .await
+    .unwrap();
+    assert_eq!(
+        period,
+        (
+            Some("2026-11-09T15:00:00Z".parse().unwrap()),
+            Some("2026-11-10T15:00:00Z".parse().unwrap())
+        )
+    );
     let n: i64 = sqlx::query_scalar("SELECT count(*) FROM core.satellite_read_record")
         .fetch_one(&w.db.owner)
         .await

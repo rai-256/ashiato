@@ -34,6 +34,7 @@
   本人の答え Q1 の得は「どの記録からも渡らない・書き出しと同じ範囲」、Q4 は「入り口に依らず渡らない」。spec の文は値だけに絞っており、実装は spec どおり。ずれは spec の文と本人の答えの間にある。渡した座標は取り消せない（`loss: exported`）
 - kind: irreversible
 - 提案: `candidates` にオブジェクトのキーも入れ（持ち主はそのキー自身の場所）、spec の「座標を見つけた値の欄」を「値かキー」に広げる。2 つの規則（位置の承認なし・消した滞在の時間）のそれぞれに、キーに座標を持つ材料の試験を足す
+- 処置: fixed D27 仮 —— 再現した（settle の席で `st45_fields_hidden_coordinate_shapes_do_not_reach_a_satellite_without_location` を直す前の木に当てると落ちた）。`strip::candidates` にオブジェクトのキーを入れ（持ち主はそのキー自身の欄）、座標を見つけたキーはその欄ごと除く（design D27（仮）。Q1・Q4 と同じ向き）。キーで拾えない書き方は R5 の網（D29（仮））が止める。spec の座標の形の文に「キーも当てる」を足し、2 つの規則（位置の承認なし・消した滞在の時間）のそれぞれに Scenario と試験を足した（`st45_fields_hidden_coordinate_shapes_do_not_reach_a_satellite_without_location`・`st45_erased_hidden_coordinate_shapes_do_not_reach_satellites`。材料の 1 つ目がキーの座標）
 
 ## R2. 台帳に書けずに書き直す `internal` のリクエストの行は、読めていた種類と期間を落とす
 - 成果物: `crates/server/src/satellite_read.rs:222-238`（`record_internal` が `RequestRow::default()` で書く）/ `crates/server/src/st45_audit_tests.rs:407-435`（結果と件数だけを見る）
@@ -41,6 +42,7 @@
   spec の Requirement（data-sensitivity「衛星が読んだ記録を…台帳に残す」）は、リクエストの行が「リクエストした種類（本体の種類の名前に当たったときだけ）・期間（読めたときだけ）」を持つと書いている。この経路ではどちらも当たって読めていたのに、行に残らない。design D8（仮）は `internal` の行の種類と期間について何も書いていない。書き直す行の目的は「何かをリクエストして渡らなかったことを残す」（spec の注記）だが、何をリクエストしたかが落ちる。後から作り直せない
 - kind: technical
 - 提案: `read_page` が落ちたときも、読めた `RequestRow` をハンドラへ返し（たとえば `Err` に添える）、`record_internal` がそれで書く。internal の行の Scenario の試験に、種類と期間の列を足す
+- 処置: fixed 7.1 —— 再現した（直す前は `internal` の行の `kind_id`・`period_from` が空）。`RequestRow` を呼び出し側（`satellite_api::records_get`）が持ち、`read_page` が読めたものを埋め、落ちたときは `record_internal(…, &row)` がその種類・期間・カーソルの位置で書く。`st45_audit_unwritable_ledger_leaves_one_internal_row` に種類と期間の列の確かめを足した。design D8（仮）に 1 文足した
 
 ## R3. 台帳の量の反転条件は当たっていて、design が用意した持ち替え（ハッシュを bytea に・識別子を配列に）では閾値の下に戻らない
 - 成果物: `openspec/changes/st45-satellite-read-gate/design.md:192`（D18（仮）の反転条件）・`:198`（年の量 約 25 GB。1 割の約 1.2 GB を超えると本人が書いた）/ `tools/st45-ledger-volume.sh` / tasks.md 13.1
@@ -49,6 +51,7 @@
   テスト用の DB の件数は上限寄り（design の注記）だが、13.1 で本人の DB が超えたとき、D18（仮）の反転先では閾値の下に戻らない。持つもの（返した記録 1 件 1 行。C11・PERM-13）を変えないと閾値の下に入らない
 - kind: premise
 - 提案: 13.1 の前に、超えたときの次の手を決めておく。候補は、記録の行を種類と期間とページのハッシュに畳む（1 件ごとの表現のハッシュをやめる）か、NFR-9 の 1 割という閾値そのものを見直すか。どちらも spec（「返した記録 1 件ごとに 1 行」）か要件の側の判断になる
+- 処置: escalated —— `deep.md` 第 2 回 Q5（premise・loss: uncaptured）。問いは `deep-questions-r2.json` / `docs/briefs/ST45-deep-r2.html`。settle の席で道具を直した後も記録の行は 271 B（R6 の self-test が表に入れて測った値）で、R3 の数字は変わらない。PERM-13（どの記録（識別子）を読んだか）を保つ限り、持ち替えでは 1 割に戻らないので、spec か要件の側の判断になる
 
 ## R4. `st45_ledger_migration_applies_twice` は、共有の回の DB で移行を当て直すので、台帳に書く試験と deadlock する（workspace 全体を赤にした）
 - 成果物: `crates/server/src/st45_ledger_tests.rs:112-129`（`testdb::pool()`＝回の共有 DB に `DROP TRIGGER`/`CREATE TRIGGER` を含む移行を 2 回当てる）/ 同じ回の DB で台帳に書く `st45_export_tests.rs`・`st45_ledger_rows_cannot_be_rewritten`・`app_role_tests.rs`・`export_file_tests.rs`
@@ -57,6 +60,7 @@
   証跡の PASS（`ac0f1fc`）は当たらなかった回。CI と次の Story の `cargo test --workspace` が確率で赤になる
 - kind: daily
 - 提案: 当て直しの試験は、試験ごとの使い捨ての DB（`World` と同じ作り方）か、移行だけを当てた別の database で走らせる。共有の回の DB では DDL を流さない
+- 処置: fixed D28 仮 —— `st45_ledger_migration_applies_twice` を、回の共有 DB でなく試験だけの database（`testdb::isolated()`。回のテンプレートの写し）で当て直す形にした。共有の DB には DDL を流さない（design D28（仮））
 
 ## 手ごとの記録
 
@@ -139,6 +143,7 @@
   design の Risks は「書き出しも同じく見落とす」を前提に、この見落としを受け入れている。premises P3（確かさ 2、読んだだけ）は「書き出しの見つけ方に無い書き方は、どの案でも見落とす」としているが、上の 3 形は書き出しの見つけ方の内にある（小数の緯度経度の組と、`lat` の名前と値の組）。見落とすのは、同じ形を値ごとにしか当てない読み出しの側だけである。実測では、これら 3 つの形は書き出しが座標ありと読んで除き、読み出しだけが渡す。本人の Q1 の得「書き出しと同じ範囲」（整合の確認 C1「書き出しが緯度経度と読む欄をすべて抜く」）からずれる。Scenario「どの論理ソースからも…渡らない」の試験は 4 つの形しか置いていないので、この形では落ちない。渡した座標は戻らない（`loss: exported`）。R1（キーの座標）と同じ根で、spec が座標を探す場所を「文字列と数値だけの配列の値・座標の名前のキー」に限っていることが原因
 - kind: irreversible
 - 提案: 書き出しと同じ範囲にするなら、`NO_COORD_SOURCES` の記録は欄ごとの判定の前に、記録の原文（または解析した値の全文）に `coord_in_raw_sql` を当て、当たったのに欄で拾えなければ値全体を `{}` にする（D24（仮）と同じ倒し方）。design:259 の前提の文を実測に合わせて直し、上の 3 形とキーの形を「どの論理ソースからも」の試験の材料に足す
+- 処置: fixed D29 仮 —— 欄ごとの除去の後の網（除いた後の残りに書き出しと同じ判定を当て、当たれば値全体を `{}`）で、混ざった配列・`null` を含む数値の配列・前置きの名前の 3 形を止めた。design:259 の Risks の前提の文（「書き出しも見落とす」）を実測に合わせて直し、3 形とキーの形と座標の無い対照（`[1.5, 2]`）を、位置の承認なし・消した滞在の時間の 2 つの試験の材料にした
 
 ## R6. 台帳の量の道具の self-test は、本人が 13.1 で判断に使う「年のバイト」を固定していない
 - 成果物: `tools/st45-ledger-volume.sh:63-68`（1 行の大きさ `record_bytes`）/ `:119-120`（self-test はバイトが 1,000,000,000 を超えるかだけを見る）/ tasks.md 11.1・13.1
@@ -147,6 +152,7 @@
   行数（8,176,000・29,200）と 1 日あたりの件数は固定しているが、バイトは下限だけで、2 倍以上ずれても通る。13.1 は本人がこの数を閾値（1 割＝約 1.2 GB）と比べて D18（仮）を替えるかを決める項目で、判断する値そのものを試験が守っていない
 - kind: technical
 - 提案: self-test の材料（8,176,000 行・29,200 行）でバイトの期待値を 1 つの値（または ±数 % の幅）で固定する。1 行の大きさは合成した `ROW(...)` でなく、台帳の表に材料の行を実際に入れて `pg_total_relation_size` で測る形にすると、列の型を替えたとき（R3 の持ち替え）に式が追随する
+- 処置: fixed 11.1 —— 1 行の大きさの式を、材料を台帳の表の行の型に当てる形（`ROW(…)::core.satellite_read_record`）にした（列の型を替えれば追随し、列を足し引きすると当てられずに落ちる）。self-test は同じ材料の行を使い捨ての DB の台帳の表に実際に入れて測った大きさと、道具の出す 1 行の大きさを突き合わせ、年のバイトを「年の行数 × 1 行の大きさ」で固定し、記録の行が 200〜400 B に収まることも見る。R6 の壊し方（索引の 40 を 0 に・340 に）で落ちることを確かめた
 
 ## 手ごとの記録（再検証）
 
@@ -200,45 +206,53 @@
 - 根拠: A satellite sends `from=2026-01-01T00:00:00.0000001Z&to=...` and gets 1,000 records plus a `next_cursor`. It sends the same `kind`/`from`/`to` with that cursor. The cursor's `from` (`...00.000000Z`) differs from the request's `from` (100 ns), so `decode_cursor` returns None and the server answers 400 `invalid_cursor`. The rest of the period can never be read.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 3.1 —— 再現した（`st45_read_cursor_matches_from_and_to_with_more_than_six_fractional_digits` が直す前は 2 ページ目で 400）。`parse_time` が秒の小数をマイクロ秒で切る（DB の `timestamptz` とカーソルと同じ細かさ。SQL へ渡る値は前から切られていた）
 
 ## R8. A HEAD request to `/satellite/v1/records` writes ledger rows saying records were returned, though none were sent. axum's `get()` also sends HEAD to `records_get`, which runs `read_page` and commits `satellite_read_request` (`ok`, returned=N) and N `satellite_read_record` rows; the body is then dropped. Fix: refuse HEAD with `method_not_allowed` (route only GET), or skip the ledger write for HEAD.
 - 成果物: crates/server/src/lib.rs:4845
 - 根拠: `curl -I` with a satellite credential and valid kind/from/to records `ok` with returned=1000 and 1,000 record rows. The audit ledger then lists reads that never sent any data.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 3.1 —— `/satellite/v1/records` の経路に `.head(method_not_allowed)` を足し、HEAD を GET のハンドラへ回さない（405 `method_not_allowed`、断りは middleware が読み出しの記録に残す）。`st45_read_head_is_refused_and_leaves_no_ledger_row` を足した
 
 ## R9. Ledger rows always get `user_id = Uuid::nil()`, but the read uses the approval's `a.user_id` (`user`) for `LocationScope::of_user`. The two can disagree. Fix: bind `user` (from the approval) into `insert_request` and `insert_records` instead of the constant. For the `internal` fallback, pick a consistent value.
 - 成果物: crates/server/src/satellite_read.rs:204
 - 根拠: An approval row whose user_id is not nil (for example from a test fixture or a future multi-user setup) gets location scope from that user. The ledger rows are written under nil, so the export's per-user ledger no longer matches the user whose data was read.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 3.1 —— 台帳のリクエストの行と記録の行の `user_id` を、読んだ記録の持ち主（承認の行の `user_id`。`LocationScope::of_user` に渡すのと同じ値）にした。承認を引く前の断り（と、そこまでで落ちた `internal`）は 1 人の利用者の番号のまま。`st45_read_ledger_rows_carry_the_user_of_the_approval` を足し、design D18（仮）に 1 文足した
 
 ## R10. The records query does not fold duplicates. Two live, unwithheld rows with the same `content_hash` (or the same browser visit from two PCs) both go to the satellite, while the screen shows them as one (`folded_by_hash_sql` / `folded_visit_sql` are only used to propagate the withhold mark). Fix: check whether the design wants folding. If so, keep only the representative row, as `day_records` does.
 - 成果物: crates/server/src/satellite_read.rs:393
 - 根拠: One browser visit arrives from two PCs (same time and URL, `c02-browser-history`). The satellite gets two records with different ids for one visit and double-counts it. The ledger also logs both.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: rejected: design D7（仮）が「同じ内容ハッシュの行・2 台の PC から届いた同じ訪問は、まとめずに行ごとに返す（識別子と時刻を行のまま保ち、カーソルの位置が 1 つに決まる）」と決めていて、spec satellite-platform の Scenario `印の無い重複の行は、まとめずにどちらも返る`（`specs/satellite-platform/spec.md:101`）がそのとおりの振る舞いを求め、`crates/server/src/st45_read_tests.rs:560` の試験が固定している。指摘の筋書き（2 台の PC の同じ訪問が 2 件返る）は仕様どおりの振る舞いで、まとめた形で読みたいときはパラメータを版 1 の中の追加として足す（D7（仮）の反転条件）
 
 ## R11. A doc comment is now attached to the wrong constant. The new `SATELLITE_READ_REQUEST_COLUMNS` was inserted between ST38's comment "衛星の承認（ST38）…" and `SATELLITE_APPROVAL_COLUMNS`. That comment now documents the ledger columns, and the approval columns have no doc. Fix: move the comment back above `SATELLITE_APPROVAL_COLUMNS` and give the two ledger constants their own comments.
 - 成果物: crates/server/src/export.rs:528
 - 根拠: Rustdoc and readers see the read-request columns described as "衛星の承認。生きた承認は revoked_at が空の行", which is wrong.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 8.1 —— ST38 の「衛星の承認（ST38）…」の doc コメントを `SATELLITE_APPROVAL_COLUMNS` の上へ戻し、台帳の 2 つの定数にそれぞれの doc コメントを足した
 
 ## R12. The contract says `from`/`to` are "オフセットを持つ RFC 3339" but never says the `+` in an offset must be percent-encoded. A literal `+09:00` in the query string decodes as a space, `parse_time` fails, and the request gets `invalid_query`. Fix: say in the parameter description (`satellite_api.rs` `records_get` params, which generate this page) that the value must be URL-encoded, e.g. `%2B09:00`, or that a `Z` offset is recommended.
 - 成果物: docs/satellite-api/v1/README.md:83
 - 根拠: A satellite sends `?kind=location&from=2026-01-01T00:00:00+09:00&to=...` and always gets 400 `invalid_query`. Nothing in the page explains why.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 9.1 —— `records_get` の `from`・`to` の説明に「クエリ文字列では URL エンコードする（`+09:00` の `+` は `%2B09:00`。符号化しない `+` は空白と読まれ `invalid_query`。`Z` なら符号化は要らない）」を足し、`satellite_api` の bin で契約（`docs/satellite-api/v1/openapi.json`）とページ（`docs/satellite-api/v1/README.md`）を作り直した
 
 ## R13. `record_in_tx` has a default implementation that writes straight to the DB. Test sinks that override only `record` (`FailingSink` in `st42_tests.rs` / `access_log_tests.rs`, `Tee`, `Recorder`) silently bypass the fake on `/satellite/v1/records`. A "failing" sink then succeeds, and a recording sink sees no entry. Fix: make `record_in_tx` a required method, or have the default call `record`, so every sink handles the records route on purpose.
 - 成果物: crates/server/src/access_log.rs:47
 - 根拠: A test installs `FailingSink` and calls `/satellite/v1/records`, expecting a 500. The default `record_in_tx` inserts into `core.access_log` and the request returns 200, so the test passes or fails for the wrong reason.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 3.1 —— `AccessSink::record_in_tx` の既定を `record` へ回す形にし、本物（`PgAccessSink`）だけが渡されたトランザクションに書くよう差し替えた。`record` だけを差し替えた偽の口（書けない）で記録を返す口が 500 になり、台帳に `internal` が残ることを `st45_read_sink_overriding_only_record_also_governs_the_records_route` で確かめた
 
 ## R14. Branch commits use the subjects `chore(ST45):` (23) and `docs(st45):` (4). CLAUDE.md says: "コミットは `feat:` / `fix:` / `docs:` / `chore:` + 日本語 1 行". Fix: use bare `chore:` / `docs:`, or update the rule if scoped prefixes are intended (these commits come from the graph).
 - 成果物: CLAUDE.md:1
 - 根拠: Rule in /home/yosis/dev/ashiato2-st45/CLAUDE.md (git section): "コミットは `feat:` / `fix:` / `docs:` / `chore:` + 日本語 1 行、本文に「なぜ」". Commits such as `docs(st45): security-review の指摘を記録する` do not use the stated prefix.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: rejected: 規則の読み違い。`docs(st45):` は Conventional Commits の型 `docs` に範囲 `(st45)` を添えた形で、CLAUDE.md の「`feat:` / `fix:` / `docs:` / `chore:` + 日本語 1 行」の型の語を守っている。この形はグラフが付ける題で、main の直近 400 件の題でも `docs(st24):` 72 件・`docs(st62):` 37 件・`fix(st38):` 20 件・`chore(ST62):` 16 件など、統合済みの Story がすべて同じ形を使う（`git log --format=%s origin/main -400`）。また履歴（commit の題）は書き換えない（settle の規則）ので、成果物（CLAUDE.md）を変えて直すものでもない

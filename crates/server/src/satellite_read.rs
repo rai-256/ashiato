@@ -10,7 +10,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use axum::http::StatusCode;
 use base64::Engine as _;
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, SecondsFormat, SubsecRound as _, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
@@ -24,7 +24,7 @@ use strip::{Candidate, FieldRow, StripInput};
 
 /// 1 回に返す記録の上限（D5（仮））。
 pub const PAGE_SIZE: usize = 1000;
-/// 利用者の番号（1 人。FR-29）。
+/// 利用者の番号（1 人。FR-29）。読んだ記録の持ち主（承認の行の利用者）が決まる前の台帳の行に使う。
 const USER_ID: Uuid = Uuid::nil();
 /// 台帳のリクエストの行に残すサーバの版。
 const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -177,8 +177,13 @@ impl Answer {
 }
 
 /// 台帳のリクエストの行に残す、リクエストの材料。読めたものだけが入る。
-#[derive(Debug, Default)]
-struct RequestRow {
+///
+/// 呼び出し側が持ち、[`read_page`] が読めたものから埋める。途中で落ちても、読めていたものは
+/// [`record_internal`] の `internal` の行に残る（review/code.md R2）。
+#[derive(Debug, Default, Clone)]
+pub struct RequestRow {
+    /// 読んだ記録の持ち主（承認の行の利用者）。承認を引く前に断ったときは空で、行には [`USER_ID`] が入る（review/code.md R9）。
+    user: Option<Uuid>,
     kind_id: Option<i16>,
     from: Option<DateTime<Utc>>,
     to: Option<DateTime<Utc>>,
@@ -201,7 +206,7 @@ async fn insert_request(
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
          RETURNING seq",
     )
-    .bind(USER_ID)
+    .bind(row.user.unwrap_or(USER_ID))
     .bind(now)
     .bind(caller.satellite)
     .bind(caller.credential)
@@ -218,23 +223,18 @@ async fn insert_request(
 }
 
 /// どこかで落ちたときの書き直し。記録の行を持たない結果 `internal` のリクエストの行を、
-/// 読み出しの記録とは別のトランザクションで足す（D8（仮））。
+/// 読み出しの記録とは別のトランザクションで足す（D8（仮））。`row` は落ちるまでに読めたリクエストの材料
+/// （種類・期間・カーソルの位置。review/code.md R2）。
 pub async fn record_internal(
     pool: &PgPool,
     caller: SatelliteCaller,
     now: DateTime<Utc>,
+    row: &RequestRow,
 ) -> Result<(), sqlx::Error> {
     let mut conn = pool.acquire().await?;
-    insert_request(
-        &mut conn,
-        caller,
-        now,
-        &RequestRow::default(),
-        "internal",
-        0,
-    )
-    .await
-    .map(|_| ())
+    insert_request(&mut conn, caller, now, row, "internal", 0)
+        .await
+        .map(|_| ())
 }
 
 /// 読み出しのトランザクションを始める。承認と記録の読み出しを同じ見え方で行う（D3）。
@@ -250,11 +250,12 @@ fn micros(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Micros, true)
 }
 
-/// オフセットを持つ RFC 3339 の時刻だけを受ける（D4（仮））。
+/// オフセットを持つ RFC 3339 の時刻だけを受ける（D4（仮））。秒の小数はマイクロ秒で切る
+/// （DB の `timestamptz` とカーソルの時刻の細かさ。7 桁以上の `from`・`to` でも次のページのカーソルが一致する。review/code.md R7）。
 fn parse_time(text: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(text)
         .ok()
-        .map(|t| t.with_timezone(&Utc))
+        .map(|t| t.with_timezone(&Utc).trunc_subsecs(6))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -320,15 +321,15 @@ async fn refuse(
 /// 承認・期間・ページ・欄の除去を通した記録を 1 ページ返し、台帳のリクエストの行と記録の行を足す（D2・D3・D5（仮））。
 ///
 /// `conn` は [`begin`] のトランザクション。呼び出し側が読み出しの記録の行を足してから commit する（D8（仮））。
-/// 断りの場合も台帳のリクエストの行を足す。
+/// 断りの場合も台帳のリクエストの行を足す。`row` は空で渡し、読めたリクエストの材料がここに入る
+/// （落ちたときに呼び出し側が [`record_internal`] へ渡す）。
 pub async fn read_page(
     conn: &mut PgConnection,
     caller: SatelliteCaller,
     query: &RawQuery,
     now: DateTime<Utc>,
+    row: &mut RequestRow,
 ) -> Result<Answer, sqlx::Error> {
-    let mut row = RequestRow::default();
-
     // 1. パラメータ（invalid_query）
     let period = match (&query.kind, &query.from, &query.to) {
         (Some(kind), Some(from), Some(to)) if !query.malformed && !kind.is_empty() => {
@@ -342,7 +343,7 @@ pub async fn read_page(
             row.from = query.from.as_deref().and_then(parse_time);
             row.to = query.to.as_deref().and_then(parse_time);
         }
-        return refuse(conn, caller, now, &row, Refusal::InvalidQuery).await;
+        return refuse(conn, caller, now, row, Refusal::InvalidQuery).await;
     };
     row.from = Some(from);
     row.to = Some(to);
@@ -354,11 +355,11 @@ pub async fn read_page(
             .fetch_optional(&mut *conn)
             .await?;
     let Some((kind_id, field_only)) = kind else {
-        return refuse(conn, caller, now, &row, Refusal::UnknownKind).await;
+        return refuse(conn, caller, now, row, Refusal::UnknownKind).await;
     };
     row.kind_id = Some(kind_id);
     if field_only {
-        return refuse(conn, caller, now, &row, Refusal::FieldOnlyKind).await;
+        return refuse(conn, caller, now, row, Refusal::FieldOnlyKind).await;
     }
 
     // 3. 承認（not_approved）。有効な読む承認の行で決める（D3）
@@ -376,13 +377,14 @@ pub async fn read_page(
         .map(|(_, user)| *user);
     let approved: HashSet<String> = approvals.into_iter().map(|(name, _)| name).collect();
     let Some(user) = user else {
-        return refuse(conn, caller, now, &row, Refusal::NotApproved).await;
+        return refuse(conn, caller, now, row, Refusal::NotApproved).await;
     };
+    row.user = Some(user);
 
     // 4. カーソル（invalid_cursor）
     if let Some(text) = &query.cursor {
         let Some(after) = decode_cursor(text, kind_name, from, to) else {
-            return refuse(conn, caller, now, &row, Refusal::InvalidCursor).await;
+            return refuse(conn, caller, now, row, Refusal::InvalidCursor).await;
         };
         row.after = Some(after);
     }
@@ -438,29 +440,39 @@ pub async fn read_page(
         _ => None,
     };
 
-    // 6. 欄の除去（座標の形は SQL の 1 回の照会で当てる。D14（仮））
+    // 6. 欄の除去（座標の形は SQL の 1 回の照会で当てる。D14（仮））。
+    // 除いた後の残りに書き出しと同じ判定をもう一度当て、当たった記録は値全体を `{}` にする（D29（仮））
     let field_rows = load_field_rows(conn).await?;
     let hits = coord_hits(conn, &events).await?;
     let in_erased_stay = in_erased_stay(conn, &events).await?;
-    let mut records = Vec::with_capacity(events.len());
-    let mut ledger = Vec::with_capacity(events.len());
-    for (event, hit) in events.into_iter().zip(hits) {
+    let mut stripped_all = Vec::with_capacity(events.len());
+    let mut residuals: Vec<(usize, String)> = Vec::new();
+    for (i, (event, hit)) in events.iter_mut().zip(hits).enumerate() {
         let rows: Vec<FieldRow> = field_rows
             .iter()
             .filter(|(pattern, _)| export::listed(&[pattern.as_str()], &event.logical_source))
             .map(|(_, r)| r.clone())
             .collect();
-        let stripped = strip::strip(
-            &StripInput {
-                logical_source: &event.logical_source,
-                source_kind: kind_name,
-                approved: &approved,
-                field_rows: &rows,
-                erased_stay: in_erased_stay.contains(&event.id),
-            },
-            event.payload,
-            &hit,
-        );
+        let input = StripInput {
+            logical_source: &event.logical_source,
+            source_kind: kind_name,
+            approved: &approved,
+            field_rows: &rows,
+            erased_stay: in_erased_stay.contains(&event.id),
+        };
+        let stripped = strip::strip(&input, std::mem::take(&mut event.payload), &hit);
+        if let Some(text) = strip::residual(&input, &stripped.value) {
+            residuals.push((i, text));
+        }
+        stripped_all.push((stripped, input.erased_stay));
+    }
+    for i in residual_hits(conn, &residuals).await? {
+        let (stripped, erased) = &mut stripped_all[i];
+        *stripped = strip::blank(*erased);
+    }
+    let mut records = Vec::with_capacity(events.len());
+    let mut ledger = Vec::with_capacity(events.len());
+    for (event, (stripped, _)) in events.into_iter().zip(stripped_all) {
         let record = SatelliteRecord {
             id: event.id,
             logical_source: event.logical_source,
@@ -490,8 +502,8 @@ pub async fn read_page(
     }
 
     // 7. 台帳（リクエストの行と記録の行）
-    let seq = insert_request(conn, caller, now, &row, "ok", records.len()).await?;
-    insert_records(conn, seq, &ledger).await?;
+    let seq = insert_request(conn, caller, now, row, "ok", records.len()).await?;
+    insert_records(conn, seq, user, &ledger).await?;
 
     Ok(Answer::Page(Page {
         records,
@@ -605,9 +617,30 @@ async fn coord_hits(
         .collect())
 }
 
+/// [`strip::residual`] の文字列のうち、書き出しが座標ありと読むものの番号（ページの中の記録の番号）を、1 回の照会で引く。
+async fn residual_hits(
+    conn: &mut PgConnection,
+    residuals: &[(usize, String)],
+) -> Result<Vec<usize>, sqlx::Error> {
+    if residuals.is_empty() {
+        return Ok(Vec::new());
+    }
+    let texts: Vec<&str> = residuals.iter().map(|(_, t)| t.as_str()).collect();
+    let found: Vec<i64> = sqlx::query_scalar(&strip::residual_hits_sql())
+        .bind(&texts)
+        .fetch_all(conn)
+        .await?;
+    Ok(found
+        .into_iter()
+        .filter_map(|ord| usize::try_from(ord - 1).ok())
+        .filter_map(|k| residuals.get(k).map(|(i, _)| *i))
+        .collect())
+}
+
 async fn insert_records(
     conn: &mut PgConnection,
     seq: i64,
+    user: Uuid,
     ledger: &[LedgerRecord],
 ) -> Result<(), sqlx::Error> {
     if ledger.is_empty() {
@@ -628,7 +661,7 @@ async fn insert_records(
                 AS t(ord, event_id, content_hash, repr_sha256, removed)",
     )
     .bind(seq)
-    .bind(USER_ID)
+    .bind(user)
     .bind(&ords)
     .bind(&ids)
     .bind(&hashes)

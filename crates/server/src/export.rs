@@ -524,7 +524,7 @@ const SATELLITE_DECLARATION_COLUMNS: &[(&str, &str)] = &[
     ),
 ];
 
-/// 衛星の承認（ST38）。追記のみで、行は消えない。生きた承認は `revoked_at` が空の行。
+/// 衛星が読んだ記録の台帳のリクエストの行（ST45 / design D18（仮）・D20）。追記のみで、1 リクエスト 1 行。
 const SATELLITE_READ_REQUEST_COLUMNS: &[(&str, &str)] = &[
     ("seq", "書いた順の番号"),
     ("user_id", "利用者の識別子"),
@@ -544,6 +544,7 @@ const SATELLITE_READ_REQUEST_COLUMNS: &[(&str, &str)] = &[
     ("server_version", "サーバの版"),
 ];
 
+/// 衛星が読んだ記録の台帳の記録の行（ST45 / design D18（仮）・D20）。追記のみで、返した記録 1 件につき 1 行。
 const SATELLITE_READ_RECORD_COLUMNS: &[(&str, &str)] = &[
     ("request_seq", "リクエストの行の番号"),
     ("user_id", "利用者の識別子"),
@@ -554,6 +555,7 @@ const SATELLITE_READ_RECORD_COLUMNS: &[(&str, &str)] = &[
     ("removed", "除いた欄の一覧（場所と理由）"),
 ];
 
+/// 衛星の承認（ST38）。追記のみで、行は消えない。生きた承認は `revoked_at` が空の行。
 const SATELLITE_APPROVAL_COLUMNS: &[(&str, &str)] = &[
     ("id", "承認の識別子"),
     ("user_id", "利用者の識別子"),

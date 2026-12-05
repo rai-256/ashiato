@@ -4842,7 +4842,10 @@ fn api_router(app: App) -> Router {
         )
         .route(
             "/satellite/v1/records",
-            get(satellite_api::records_get).fallback(satellite_api::method_not_allowed),
+            // HEAD は GET のハンドラへ回さない（本文を送らないのに、返したとして台帳に残る。review/code.md R8）
+            get(satellite_api::records_get)
+                .head(satellite_api::method_not_allowed)
+                .fallback(satellite_api::method_not_allowed),
         )
         // 版の受け口（ST42 D11）。字面の道に当たらない衛星向けの求めを断る。契約の口ではない
         .route("/satellite", any(satellite_api::unmatched))
