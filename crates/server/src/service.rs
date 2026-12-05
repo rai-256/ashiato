@@ -349,8 +349,35 @@ pub fn apply_settings_for_service(settings_path: &Path, settings: &Settings) {
     ] {
         let missing = std::env::var_os(key).is_none_or(|value| value.is_empty());
         if missing {
+            if key == "ASHIATO_MEDIA_DIR" {
+                create_filled_media_dir(settings_path, &directory);
+            }
             std::env::set_var(key, directory);
         }
+    }
+}
+
+/// 補った原本の既定の置き場を、無ければ作る（CH29 D1）。設定にあった値は作らない（呼ばれない）。
+/// 設定のファイルの場所が絶対の場所のときだけ作る（相対・親の無い場所では `.` に倒れ、作業フォルダの下に作ってしまう。R5）。
+/// 作れなくても起動は止めず、理由の種別だけをサーバのログに残す（R3・R6）。権限は書き換えない（Unix は 0700）。
+fn create_filled_media_dir(settings_path: &Path, directory: &Path) {
+    let has_state =
+        settings_path.is_absolute() && settings_path.parent().and_then(Path::parent).is_some();
+    if !has_state {
+        return;
+    }
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    if let Err(error) = builder.create(directory) {
+        let _ = log_server_line(
+            settings_path,
+            &format!("kind=media_dir_create reason={:?}", error.kind()),
+        );
     }
 }
 
@@ -469,6 +496,11 @@ pub fn prepare_service(path: &Path) -> Result<(), SettingsError> {
 
 /// 起動拒否の種別を、設定ファイルと同じ状態置き場のサーバログへ書く。
 pub fn log_settings_refusal(path: &Path, error: SettingsError) -> std::io::Result<()> {
+    log_server_line(path, &error.to_string())
+}
+
+/// 設定ファイルと同じ状態置き場のサーバログへ 1 行書く。
+fn log_server_line(path: &Path, line: &str) -> std::io::Result<()> {
     let state = path
         .parent()
         .and_then(Path::parent)
@@ -476,7 +508,7 @@ pub fn log_settings_refusal(path: &Path, error: SettingsError) -> std::io::Resul
     let directory = state.join("logs").join("server");
     let today = log_day(chrono::Utc::now());
     let mut log = ServerLog::new(directory, today)?;
-    log.write_at(today, &error.to_string())
+    log.write_at(today, line)
 }
 
 /// サービス起動前の拒否を、端末と同じ理由でサーバログにも残す。

@@ -878,3 +878,74 @@ fn st55_log_keeps_thirty_days_and_removes_the_thirty_first() {
     assert!(dir.path().join("server-2026-10-05.log").exists());
     assert!(!dir.path().join("server-2026-10-04.log").exists());
 }
+
+fn ch29_clear_place_env() {
+    for key in [
+        "ASHIATO_EXPORT_DIR",
+        "ASHIATO_MEDIA_DIR",
+        "ASHIATO_ARCHIVE_COPY_DIR",
+        "ASHIATO_SETTINGS_PATH",
+    ] {
+        std::env::remove_var(key);
+    }
+}
+
+fn ch29_settings_in(state: &Path) -> PathBuf {
+    let settings_path = state.join("settings").join("server.json");
+    std::fs::create_dir_all(settings_path.parent().unwrap()).unwrap();
+    std::fs::write(&settings_path, "{}").unwrap();
+    settings_path
+}
+
+#[test]
+fn ch29_installed_start_does_not_create_export_or_copy_places() {
+    let _env = env_lock();
+    // 起動時に作るのは原本の置き場だけ（design D1）。書き出しと書庫の写しは書く直前に作る
+    let state = tempfile::tempdir().unwrap();
+    let settings_path = ch29_settings_in(state.path());
+    ch29_clear_place_env();
+    super::service::prepare_service(&settings_path).unwrap();
+    ch29_clear_place_env();
+    assert!(state.path().join("media").is_dir());
+    assert!(!state.path().join("export").exists());
+    assert!(!state.path().join("archive-copies").exists());
+}
+
+#[test]
+fn ch29_installed_media_create_failure_does_not_stop_start() {
+    let _env = env_lock();
+    // 作れない（同じ名前のファイルがある）。起動は止めず、種別をサーバのログに残す（R3・R6）
+    let state = tempfile::tempdir().unwrap();
+    let settings_path = ch29_settings_in(state.path());
+    std::fs::write(state.path().join("media"), b"not a directory").unwrap();
+    ch29_clear_place_env();
+    super::service::prepare_service(&settings_path).unwrap();
+    let media = std::env::var("ASHIATO_MEDIA_DIR").unwrap();
+    ch29_clear_place_env();
+    assert_eq!(media, state.path().join("media").display().to_string());
+    let logs: String = std::fs::read_dir(state.path().join("logs").join("server"))
+        .unwrap()
+        .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+        .collect();
+    assert!(logs.contains("kind=media_dir_create"), "{logs}");
+    assert!(!logs.contains(&media), "場所の値をログに出した: {logs}");
+}
+
+#[test]
+fn ch29_relative_settings_path_creates_nothing() {
+    let _env = env_lock();
+    // 相対の場所では、サービスの作業フォルダの下に何も作らない（R5）
+    let name = format!("ch29-rel-{}", uuid::Uuid::new_v4());
+    let settings_path = Path::new(&name).join("settings").join("server.json");
+    ch29_clear_place_env();
+    super::service::apply_settings_for_service(
+        &settings_path,
+        &super::service::Settings(std::collections::BTreeMap::new()),
+    );
+    ch29_clear_place_env();
+    let created = Path::new(&name).exists();
+    if created {
+        let _ = std::fs::remove_dir_all(&name);
+    }
+    assert!(!created, "作業フォルダの下に作った");
+}

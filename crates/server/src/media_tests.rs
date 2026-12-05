@@ -995,3 +995,24 @@ async fn ch29_installed_media_default_is_created_and_original_is_placed() {
     assert!(files[0].starts_with("2026/10/"), "{files:?}");
     assert_eq!(std::fs::read_dir(profile.path()).unwrap().count(), 0);
 }
+
+/// Scenario: 設定した置き場が無ければ作らずに書けない失敗にする
+#[tokio::test]
+async fn ch29_installed_configured_media_dir_is_not_created() {
+    let state = tempfile::tempdir().unwrap();
+    let profile = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let missing = elsewhere.path().join("media");
+    let server_json = serde_json::json!({ "ASHIATO_MEDIA_DIR": missing }).to_string();
+    let config = ch29_installed_config(state.path(), profile.path(), &server_json);
+    assert_eq!(config.dir().unwrap(), missing);
+    let app = App::for_test(testdb::pool().await, TOKEN).with_media(config);
+    let user = testdb::user();
+    let bytes = unique_bytes("ch29-configured");
+    let sha = photo(&app, user, &bytes, "a.jpg", TAKEN).await;
+    let (status, body) = put(&app, &sha, user, &bytes).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(body.contains("storage_unavailable"), "{body}");
+    assert!(!missing.exists(), "設定された置き場を作った");
+    assert!(!state.path().join("media").exists());
+}
