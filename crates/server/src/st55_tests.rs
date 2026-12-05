@@ -1010,23 +1010,21 @@ fn ch29_relative_settings_path_creates_nothing() {
 fn ch29_settings_path_without_state_parent_creates_nothing() {
     let _env = env_lock();
     let _restore = EnvRestore::save(&CH29_ENV_KEYS);
-    // 絶対の場所でも、2 つ上が無い（`/x.json`）と既定は `./media` に倒れる。作業フォルダの下に作らない（design D1・R5。code.md R2）
-    let cwd_media = Path::new("media");
-    let existed = cwd_media.exists();
+    // 絶対の場所でも、2 つ上が無い（`/x.json`）と既定は `./media` に倒れる。作業フォルダの下に作らない（design D1・R5。code.md R2）。
+    // 作業フォルダの `media` の有無は並行の試験に左右されるので見ない（code.md R10）。作るかどうかは `creates_filled_media_dir`
+    // が決め（作る口はそれが false なら何もしない）、ここでは補う値がその判定の対象（相対の `./media`）であることと判定が false であることを見る
     let settings_path = PathBuf::from(format!("/ch29-{}.json", uuid::Uuid::new_v4()));
+    assert!(!super::service::creates_filled_media_dir(&settings_path));
     ch29_clear_place_env();
     super::service::apply_settings_for_service(
         &settings_path,
         &super::service::Settings(std::collections::BTreeMap::new()),
     );
+    let filled = std::env::var_os("ASHIATO_MEDIA_DIR").map(PathBuf::from);
+    let refused = super::media::MediaConfig::from_env(|k| std::env::var(k).ok()).is_err();
     ch29_clear_place_env();
-    if !existed {
-        let created = cwd_media.exists();
-        if created {
-            let _ = std::fs::remove_dir(cwd_media);
-        }
-        assert!(!created, "作業フォルダの下に作った");
-    }
+    assert_eq!(filled, Some(Path::new(".").join("media")));
+    assert!(refused, "相対の既定の置き場で起動を断らなかった");
 }
 
 #[test]

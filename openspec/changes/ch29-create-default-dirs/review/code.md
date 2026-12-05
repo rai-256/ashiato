@@ -143,3 +143,4 @@
 - 成果物: crates/server/src/st55_tests.rs (ch29_settings_path_without_state_parent_creates_nothing)
 - 根拠: crates/server/src/st55_tests.rs (ch29_settings_path_without_state_parent_creates_nothing)（re-review 1 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed 1.2
