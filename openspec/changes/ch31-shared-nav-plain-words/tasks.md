@@ -125,7 +125,8 @@
   検証: `python3 -c 'import glob,json;f=glob.glob("tools/recording/scenarios.d/*_ch31.json");assert len(f)==1,f;d=json.load(open(f[0],encoding="utf-8"));assert d[0]["id"]=="CH31-screens" and d[0]["story"]=="CH31";import os;assert os.path.exists(d[0]["spec"]),d[0]["spec"]'` rc=0
   検証（後の画面が撮れる）: `scripts/quiet-run rec -- scripts/record-run run HEAD --story CH31` rc=0
   検証（前の画面が撮れる）: `scripts/quiet-run rec -- bash -c 'scripts/record-run run "$(git merge-base origin/main HEAD)" --story CH31'` rc=0
-  `--story` が CH の番号を受けなければ、受ける形をハーネスに聞かず、`--story` を外して全シナリオを撮る形に検証を直す（plan の訂正として `scripts/plan_fix.py`）。
+  前の画面の録画の置き場（`record-run` の出力の動画の場所）を、`docs/changes/CH31.md` の「完了の判定」6 の行の後に「前の画面の録画: <場所>（<base の commit>）」の 1 行で書く（確認バッチは後の画面の録画を自動で添え、問いは完了の判定を引く）。
+  検証: `bash -c 'grep -qE "^前の画面の録画: .+（[0-9a-f]{7,}）" docs/changes/CH31.md'` rc=0
 
 ## Task 9: 全体を走らせ、触ったのが予定のパスだけであることを確かめる
 
@@ -137,5 +138,5 @@
 
 ## 人間の確認待ち
 
-画面の Scenario はすべて上の e2e が持つ。確認バッチは、CH31 の録画（Task 8.2。360 px と PC の幅の各画面）を見て「触ってみて違和感は無かったか」を 1 問で聞く（`docs/testing.md` §7）。
-前の画面と比べるときは、同じシナリオを base の commit で撮った録画（`scripts/record-run run <base の commit>`）と並べる。
+**無し。** 画面の Scenario はすべて上の e2e（本物のブラウザ）が担保する。機械が再現できない物理（ロック・電池・本物の GPS・時間そのもの・実機）に当たるものは、この change に無い。
+確認バッチの手順書が change ごとに聞く「触ってみて違和感は無かったか」で、本人は CH31 の録画（Task 8.2。360 px と PC の幅の各画面。確認バッチが自動で添える）と、`docs/changes/CH31.md` の「完了の判定」6 に書いた前の画面の録画を比べる。
