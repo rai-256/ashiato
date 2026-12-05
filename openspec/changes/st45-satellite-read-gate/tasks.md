@@ -100,7 +100,7 @@
 
 ## Task 9: 衛星向けの契約を 1.2 に上げる（D9）
 
-- [ ] 9.1 `docs/satellite-api/versions.json` の版 1 を `1.2` にし、`SatelliteApiDoc` に記録を読むエンドポイント（パラメータ・本文・記録の型・エラーの種別。説明に「1 回 1,000 件まで」「カーソルは不透明な文字列」「期間は出来事の時刻が `from` 以上 `to` 未満」「時刻は秒の小数 6 桁の UTC」）を載せ、`docs/satellite-api/v1/openapi.json` と `README.md` を bin で生成し直す。
+- [x] 9.1 `docs/satellite-api/versions.json` の版 1 を `1.2` にし、`SatelliteApiDoc` に記録を読むエンドポイント（パラメータ・本文・記録の型・エラーの種別。説明に「1 回 1,000 件まで」「カーソルは不透明な文字列」「期間は出来事の時刻が `from` 以上 `to` 未満」「時刻は秒の小数 6 桁の UTC」）を載せ、`docs/satellite-api/v1/openapi.json` と `README.md` を bin で生成し直す。
   版の値 `1.1` を固定している既存のテスト（`st42_tests.rs` の契約の版・版の一覧の材料・`/me` の本文・漏れの検査の値、`st38_declare_tests.rs`）を `1.2` に直し、`st38_declare_tests.rs` の印 `衛星向けの契約は宣言の口を載せ、版は 1.1` を `衛星向けの契約は宣言の口を載せ、版は 1.2` に直す。
   spec の MODIFIED の Scenario で値が変わったもの（`衛星向けの契約のページは、口・資格情報の渡し方・断りの種別・版・許諾を示す`・`衛星向けの契約の版は、版の一覧の版で、渡した版番号に依らない`・`版の一覧と契約の版が食い違うと検査が落ちる`（書き換え先は `1.3`）・`確かめる口は、衛星の識別子・名前と受ける版の一覧を返す`・`今の木では、どの版も外す日を持たず、外す変更も無い`・`版の一覧に無い版の道は、版の一覧つきの 404 になる`）の確かめを新しい値に合わせる
   検証: `scripts/quiet-run contract -- tools/check-satellite-contract.sh` rc=0 /
