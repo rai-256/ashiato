@@ -439,12 +439,13 @@ async fn st45_audit_unwritable_ledger_leaves_one_internal_row() {
 async fn st45_audit_ledger_does_not_appear_in_reads_or_to_satellites() {
     let w = World::new().await;
     let sat = satellite(&w, &["photo"]).await;
-    w.event(
-        "c01-photo",
-        "2026-11-10T09:00:00+09:00",
-        json!({"caption": "35.6812,139.7671"}),
-    )
-    .await;
+    let event_id = w
+        .event(
+            "c01-photo",
+            "2026-11-10T09:00:00+09:00",
+            json!({"caption": "35.6812,139.7671"}),
+        )
+        .await;
     let (status, _) = w.day(&sat, "photo").await;
     assert_eq!(status, StatusCode::OK);
     let seq = requests(&w, &sat).await[0].0;
@@ -474,14 +475,28 @@ async fn st45_audit_ledger_does_not_appear_in_reads_or_to_satellites() {
             )
             .await
             .unwrap();
-        bodies.push((u, body_string(res).await));
+        let status = res.status();
+        bodies.push((u, status, body_string(res).await));
     }
     assert!(!bodies.is_empty());
+    // 試験が空振りでない証拠: 画面の cookie が効き（401 でない）、記録を返す読み出しが 200 で本文に記録の id を含む
+    assert!(
+        bodies.iter().all(|(_, s, _)| *s != StatusCode::UNAUTHORIZED),
+        "cookie が効いていない: {:?}",
+        bodies.iter().map(|(u, s, _)| (u, s)).collect::<Vec<_>>()
+    );
+    let id_text = event_id.to_string();
+    assert!(
+        bodies
+            .iter()
+            .any(|(_, s, b)| s.is_success() && b.contains(&id_text)),
+        "記録を返す読み出しが 200 で記録の id を返していない"
+    );
     for kind in ["photo"] {
         let (_, body) = w.day(&sat, kind).await;
-        bodies.push((kind.to_owned(), body));
+        bodies.push((kind.to_owned(), StatusCode::OK, body));
     }
-    for (u, body) in &bodies {
+    for (u, _, body) in &bodies {
         assert!(!body.contains(&repr), "{u} に表現のハッシュ");
         assert!(!body.contains("no-location"), "{u} に除いた理由");
     }
