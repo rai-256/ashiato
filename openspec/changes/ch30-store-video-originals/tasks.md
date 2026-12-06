@@ -123,7 +123,7 @@
 
 ## Task 11: 縦串と、置き場を移す手順
 
-- [ ] 11.1 `tools/smoke.d/202612061200_ch30-video-originals.sh` を足す（本物のサーバ・DB。`tools/smoke.sh` が読む）: 動画の記録を取り込み、その動画のバイトを `PUT /media/originals/<sha>` へ送って 201 と置き場の撮影の年/月のフォルダのファイルを確かめ（`# Scenario: 動画を撮ると、原本が D-02 に入る`）、`GET /media/storage` がレベルとドライブの行を返し応答に置き場の場所が無いことを確かめる。
+- [x] 11.1 `tools/smoke.d/202612061200_ch30-video-originals.sh` を足す（本物のサーバ・DB。`tools/smoke.sh` が読む）: 動画の記録を取り込み、その動画のバイトを `PUT /media/originals/<sha>` へ送って 201 と置き場の撮影の年/月のフォルダのファイルを確かめ（`# Scenario: 動画を撮ると、原本が D-02 に入る`）、`GET /media/storage` がレベルとドライブの行を返し応答に置き場の場所が無いことを確かめる。
   `tools/smoke.d/202610200900_st09-media-capture.sh` の動画の断り（`video_not_accepted`）を確かめていた行と、その `# Scenario: 動画を撮るとメタだけが入り原本は送られない` の印を外す（ほかの行は変えない）。
   `docs/collector-contract.md` の原本の節を、動画も送る・受け口が `HEAD` と `PUT` で 503 `storage_low` を返す・`video_not_accepted` は前のサーバだけが返す（design D13（仮））形に書き直し、`crates/server/src/media_missing.rs` の欠けのソースの doc コメントを動画込みに直す（`docs/audit/2026-12-06-ch30-consistency.md` C3）。
   `docs/storage.md` を書く（design D14）: 稼働状況の画面の欄とレベルの読み方、原本の置き場を別のドライブへ移す手順（サービスを止める → フォルダを作る → `robocopy` → `icacls` でサービスのアカウントに変更の権限 → `settings\server.json` の `ASHIATO_MEDIA_DIR` → 開始 → 画面で確かめる → 古い `media` は確かめてから消す）、
