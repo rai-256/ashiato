@@ -1,60 +1,82 @@
-# CH30 —— 動画の原本も自宅の原本の置き場に保存し、量を監視する（上流）
+# CH30 —— 動画の原本も自宅の原本の置き場に保存し、量を見張る
 
 change: `openspec/changes/ch30-store-video-originals/`
 
-携帯の動画は、これまで記録（撮影日時・長さ・内容ハッシュ）だけをサーバに送り、原本は携帯にしかなかった。この change で、動画の原本も写真と同じ台帳・受け口・置き場で送って保存する（写真と同じ通信の規則: 新しく撮ったものはどの通信でも、過去ぶんは Wi-Fi のときだけ・写真の後）。1 GiB を超えて送れない動画は画面に一覧を出し、携帯にも「自宅に保存されていない動画がある」と知らせる。
-あわせて、原本とバックアップの置き場のドライブの空きを毎日測る。空きがしきい値に届く見込みを稼働状況の画面と携帯の通知で知らせ、空きが本当に足りないときは原本の受け取りだけを拒否する（記録・DB・サーバは止めない）。
-前提の CH29（原本の既定の置き場）は gate 済みの `a308252`（PR #434）の spec を読んで書いた（`deps.json`）。
+## deep.md に積んだ未決（A）
 
-## 深掘りで本人が決めたこと（3 巡・6 問）
+なし
 
-| 問い | 本人の答え |
-|---|---|
-| Q1 空きが足りないとき、原本とバックアップのどちらを先に止めるか（取り消せない決定。拒否した原本は携帯から消えると戻らない） | A. 原本を受け取り続け、DB を守る小さな下限でだけ拒否する。補足で方針を足した（記録の継続を最優先・十分前に画面を見なくても気づける形で知らせる・未送信は端末に残して送り直す・しきい値の値は AI が実測から決める・大規模なストレージ管理にしない） |
-| Q2 空きの見込みを何で計算するか | 実際の空きの減り方（直近 30 日）。推奨と同じ・補足なし |
-| Q3（第 2 回。仮の D2 を別の席が否とした）新しく撮った動画をモバイル通信でも送るか（取り消せない決定。待つ間に消した動画は戻らない） | 新しく撮った動画はどの通信でも送る（写真と同じ規則）。補足「携帯の通信量が月 0.5 GB 前後増えてよい」 |
-| Q4（第 2 回。仮の D4 を別の席が否とした）1 GiB を超える動画をどう扱うか（取り消せない決定） | 欠けにして画面に一覧を出し、携帯にも「自宅に保存されていない動画がある」と知らせる（区切って送る仕組みは作らない） |
-| Q5（第 3 回。仮の D16 を別の席が否とした）送れない大きい動画の通知をいつ出すか（取り消せない決定。通知が遅れる間に消した原本は戻らない） | 送れないと分かった直後に件数を読み直し、すぐ通知する（6 時間ごとの問い合わせも続ける）。補足: 出所は第 2 回 Q4 と `docs/brief.md` の価値観 1、増える問い合わせは大きすぎる動画が出たときだけ |
-| Q6（第 3 回。仮の D17 を別の席が否とした）CH30 と CH33 のどちらを先に入れるか | CH30 を先に入れる（CH30 の前提から CH33 を外し、CH33 が後から合わせる）。補足: どちらも失うものは無く、CH33 は既に CH30 を先にする準備をしている |
+## 仮決め（B）と Ruling
 
-Q1 の補足（拒否やバックアップの停止の十分前に知らせる）で、問いにしなかった既定 C8（`defaults.md`。携帯の通知は拒否を始めたときだけ）を覆した。
-依頼の仮の決定「空きが見込みで 1 年分を切ったら知らせる」は、本人は残してよいとしたが、Q2 の見込みでは初日から当たって役に立たないので、AI の仮の決定として外し、しきい値までの残り 30 日で知らせる形にした（D8（仮））。
-
-## 仮決め（design の（仮））
-
-- D3（仮）. 記録を作った動画は、この版で初めての全部の突き合わせで一度だけ送り待ちに足し、端末から消えていたものは欠け `vanished` にする（review/spec.md R8）
-- D5（仮）. 原本の受け取りの下限は原本の置き場のドライブの空き 10 GiB。`HEAD` と `PUT` で本文を読む前に確かめ、503 `storage_low` で拒否する。拒否している間、携帯は何日続いても送り待ちを消さない（台帳 `provisional.jsonl`。失う側: 拒否している間に携帯から消した原本。review/spec.md R3）
-- D6（仮）. バックアップの余白を「ドライブの 10 % と 20 GB の大きい方」から 20 GB の固定に下げる（ST30 D22（仮）の反転条件）
+design の（仮）:
+- D3（仮）. 記録を作った動画は、この版で初めての全部の突き合わせで一度だけ送り待ちに足す（消えていたものは欠けにする）
+- D5（仮）. 原本の受け取りの下限は、原本の置き場のドライブの空き 10 GiB。本文を読む前に `HEAD` と `PUT` で確かめる
+- D6（仮）. バックアップの余白を 20 GiB の固定にする
 - D7（仮）. 空きの記録は状態の置き場の `storage\free-history.json` に 1 日 1 行・60 日
-- D8（仮）. しきい値（拒否 10 GiB・バックアップの停止 20 GiB + 次の組の見込み）・減り方の式・4 つのレベル（`ok` / `soon` / `backup_stopped` / `refusing`）
-- D9（仮）. 携帯の通知は途切れの問い合わせと同じタイミングで読み、レベルが重くなったときだけ音を鳴らす
-- D10（仮）. 稼働状況の画面に「原本の置き場」の欄を足す（空き・残り日数・年あたりの増え方と年 100 GB の目安・原本の量と理由ごとの欠けの件数）
-- D11（仮）. `GET /media/storage?user_id=` は収集アプリの資格情報と画面のログインで読める（衛星は 403）
-- D13（仮）. 動画を受け取らない前のサーバ（422 `video_not_accepted`）には、携帯が 24 時間送らずに待つ
+- D8（仮）. しきい値・減り方・レベルの決め方
+- D9（仮）. 携帯の通知は、途切れの問い合わせと同じタイミングで読み、レベルが重くなったときだけ鳴らす
+- D10（仮）. 稼働状況の画面に「原本の置き場」の欄を、ソースごとの格子の後ろに足す
+- D11（仮）. 空きの読み出しのエンドポイントは `GET /media/storage?user_id=`、携帯と画面の両方の資格情報で読める
+- D13（仮）. 動画を受け取らない前のサーバには、携帯が 24 時間送らずに待つ
+- D18（仮）. 収集アプリの資格情報には、送れない動画の 1 件ごとの値とソースごとの量を返さない
+- D19（仮）. 手元の件数は、サーバが最後に返した件数に、まだサーバの件数で読めていない手元の本数を足す
 
-仮でない決定: D1（画像と同じ台帳・受け口・置き場）・D2（第 2 回 Q3。新しく撮った動画はどの通信でも、過去ぶんは Wi-Fi のときだけ）・D4（第 2 回 Q4。欠けと画面の一覧と携帯の通知）・D12（空ける仕組みは新しく作らない）・D14（置き場を移す手順を `docs/storage.md` に書く）・D15（要件の置き換えと申し送り）・D16（第 3 回 Q5。送れない大きい動画の欠けの報告が受け取られた直後と 6 時間ごとに件数を読み、増えたときだけ鳴らす）・D17（第 3 回 Q6。CH30 が先に入り、CH33 が後から合わせる。requires は CH29 だけ）。聞かない既定は C1〜C12（`defaults.md`）。
+全 Task の ledger の `Ruling:`（逐語）:
+- Ruling: 原本の置き場の欄は格子の後ろに置く（D10（仮）の「書庫の欄の下」でなく） — 上に置くと one-scroll / archive-one-scroll の予算（collection-coverage の正典、箱 160 px 以外は緩めない）が落ちる。正典が仮に勝つ — 間違っていたときの費用は App.tsx 1 か所の移動だけ（ただし予算の文を直す判断になる）
 
-## 要件の置き換え
+## Task
 
-FR-5（★ の「動画はメタだけ」）・FR-6・NFR-6（動画の年 50 GB と ★ 2026-10-17 の「画像のぶん」の文）・NFR-9・§範囲外「動画の原本の保存」に、
-「→ CH30（2026-12-06）で openspec/specs/… に置き換え。以後は spec を正とする」の 1 行を足した。**★ は足していない**（本人の決定）。
-ST09・ST31 の Story は貼り直した。置き換えの整合の確認は `docs/audit/2026-12-06-ch30-consistency.md`（C1〜C12。行き先は docs 5・handoff 5・requirements 1・leave 1）で、申し送りは `docs/handoff/ST10.md`・`ST31.md`・`ST35.md`（新）・`ST45.md`。
+13 Task のうち、埋めた Task は 13 本。
 
-## capability
+残した項目:
+- 13.1（人間の確認待ち（確認バッチが持つ））: 13.1 本番に入れた後、本人の携帯で撮った動画の原本が、モバイル通信のときも自宅の原本の置き場（撮影の年/月のフォルダ）に届き、端末のファイルと大きさが同じ。記録だけ送っていた過去の動画（実測 17 本）も Wi-Fi のときに届いている。稼働状況の画面の「原本の置き場」の欄に C: の空き・残り日数・動画の量が出る（依頼の完了のレベル「提供完了まで」。design の Migration Plan）
+- 13.2（人間の確認待ち（確認バッチが持つ））: 13.2 入れてから 1 か月後に、稼働状況の画面の減り方（測った値）と年あたりの増え方を読み、年 100 GB の目安と比べる。本人が携帯から動画を消しても、自宅の置き場に原本が残っている（依頼の「価値の確認」）
 
-`device-collection`（ADDED 2・名前を変えて書き直した 2（REMOVED 2 + ADDED 2）・MODIFIED 2）と `data-durability`（ADDED 5・名前を変えて書き直した 1）。
-どちらも既存の capability で、**前倒しは無い**。空きの監視は原本とバックアップの置き場を守る性質なので `data-durability` に置き、画面と携帯の通知の振る舞いもその Requirement が持つ（`collection-coverage` は収集の途切れのまま）。
+## 通した検証（`evidence.jsonl` の項目とコマンドごとの最新）
 
-## tasks
+- 1.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch30_video_ && test "$(cargo test -p ashiato-server ch30_video_ -- --list 2>/dev/null | grep -c ": test$")" -ge 4'` → rc=0（PASS・head 8a4079c）
+- 1.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server media_ && test "$(cargo test -p ashiato-server media_ -- --list 2>/dev/null | grep -c ": test$")" -ge 20'` → rc=0（PASS・head 8a4079c）
+- 1.1 `./tools/check-openapi.sh` → rc=0（PASS・head 8a4079c）
+- 2.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch30_floor_ && test "$(cargo test -p ashiato-server ch30_floor_ -- --list 2>/dev/null | grep -c ": test$")" -ge 10'` → rc=0（PASS・head 8a4079c）
+- 2.1 `tools/check-log-private.sh` → rc=0（PASS・head 8a4079c）
+- 2.1 `tools/release/check-artifacts.sh --self-test` → rc=0（PASS・head 8a4079c）
+- 3.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st30_keep_ && test "$(cargo test -p ashiato-server st30_keep_ -- --list 2>/dev/null | grep -c ": test$")" -ge 16'` → rc=0（PASS・head 8a4079c）
+- 3.1 `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-server --lib st30_plan_ && test "$(cargo test -p ashiato-server --lib st30_plan_ -- --list 2>/dev/null | grep -c ": test$")" -ge 30'` → rc=0（PASS・head 8a4079c）
+- 3.1 `bash -c '! grep -rn "MARGIN_DRIVE_DIVISOR\|10 % の余白" crates/server/src docs/backup-restore.md'` → rc=0（PASS・head 8a4079c）
+- 4.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch30_watch_ && test "$(cargo test -p ashiato-server ch30_watch_ -- --list 2>/dev/null | grep -c ": test$")" -ge 19'` → rc=0（PASS・head 8a4079c）
+- 4.1 `tools/check-scheduled-clock.sh` → rc=0（PASS・head 8a4079c）
+- 5.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch30_storage_api_ && test "$(cargo test -p ashiato-server ch30_storage_api_ -- --list 2>/dev/null | grep -c ": test$")" -ge 7'` → rc=0（PASS・head 8a4079c）
+- 5.1 `./tools/check-openapi.sh` → rc=0（PASS・head 8a4079c）
+- 5.1 `tools/check-contract-version.sh` → rc=0（PASS・head 8a4079c）
+- 6.1 `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch30VideoOriginalTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch30VideoOriginalTest*.xml | grep -c "<testcase ")" -ge 13'` → rc=0（PASS・head 8a4079c）
+- 6.1 `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*OriginalUploaderTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*OriginalUploaderTest*.xml | grep -c "<testcase ")" -ge 1'` → rc=0（PASS・head 8a4079c）
+- 7.1 `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch30VideoBackfillTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch30VideoBackfillTest*.xml | grep -c "<testcase ")" -ge 4'` → rc=0（PASS・head 8a4079c）
+- 8.1 `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch30StorageNoticeTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch30StorageNoticeTest*.xml | grep -c "<testcase ")" -ge 11'` → rc=0（PASS・head 2ff4dfb）
+- 8.1 `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Outage*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Outage*.xml | grep -c "<testcase ")" -ge 1'` → rc=0（PASS・head 2ff4dfb）
+- 8.2 `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch30UnsavedVideoNoticeTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch30UnsavedVideoNoticeTest*.xml | grep -c "<testcase ")" -ge 12'` → rc=0（PASS・head 8a4079c）
+- 8.2 `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch30StorageNoticeTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch30StorageNoticeTest*.xml | grep -c "<testcase ")" -ge 11'` → rc=0（PASS・head 8a4079c）
+- 9.1 `scripts/quiet-run emu -- env ONLY=dev.ashiato.collector.MediaCaptureInstrumentedTest tools/android-emulator.sh` → rc=0（PASS・head 2d6ab34）
+- 9.1 `scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest` → rc=0（PASS・head 2d6ab34）
+- 10.1 `bash -c 'cd web && npx tsc --noEmit && npx vitest run src/__tests__/mediaStorage.test.ts'` → rc=0（PASS・head 8a4079c）
+- 10.1 `scripts/quiet-run e2e -- bash -c 'cd web && npm run test:e2e -- ch30-media-storage.spec.ts'` → rc=0（PASS・head 8a4079c）
+- 10.1 `bash -c 'cd web && npx vitest run'` → rc=0（PASS・head 8a4079c）
+- 11.1 `scripts/quiet-run smoke -- tools/smoke.sh` → rc=0（PASS・head 8a4079c）
+- 11.1 `bash -c 'grep -q "ASHIATO_MEDIA_DIR" docs/storage.md && grep -q "backup-dir" docs/storage.md && grep -q "robocopy" docs/storage.md && grep -q "icacls" docs/storage.md && grep -q "storage_low" docs/collector-contract.md'` → rc=0（PASS・head 8a4079c）
+- 11.1 `tools/check-shared-appends.sh` → rc=0（PASS・head 8a4079c）
+- 12.1 `python3 scripts/check_scenarios.py . ch30-store-video-originals` → rc=0（PASS・head 8a4079c）
+- 12.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server'` → rc=0（PASS・head 8a4079c）
+- 12.1 `cargo clippy -p ashiato-server --all-targets -- -D warnings` → rc=0（PASS・head 8a4079c）
+- 12.1 `bash -c '! grep -rn "動画の原本は受け取られない\|動画を撮るとメタだけが入り原本は送られない\|大きいドライブでは 10 % の余白が効く" crates collector-android/app/src tools web/src web/e2e'` → rc=0（PASS・head 8a4079c）
+- 14.1 `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch30UnsavedVideoNoticeTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch30UnsavedVideoNoticeTest*.xml | grep -c "<testcase ")" -ge 18'` → rc=0（PASS・head 8a4079c）
+- 14.1 `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch30VideoOriginalTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch30VideoOriginalTest*.xml | grep -c "<testcase ")" -ge 14'` → rc=0（PASS・head 8a4079c）
+- 14.1 `scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest` → rc=0（PASS・head 8a4079c）
+- 14.1 `python3 scripts/check_scenarios.py . ch30-store-video-originals` → rc=0（PASS・head 8a4079c）
 
-12 Task と確認バッチの 2 項目（13.1 携帯で動画を撮って原本が届くこと・13.2 本人の環境で 1 か月後の減り方と年の目安）。この change が新しく印を置く Scenario は 82 本（device-collection 26・data-durability 56）で、全部どこかの Task が名指ししている（第 3 回 Q5 で data-durability に 3 本足した。delta の `#### Scenario` は 116 本。名前も本文も変わらないものは今の印のまま通す）。
+## レビュー（`review/code.md`）
 
-## レビュー
+- 指摘 37 件（escalated 1・fixed 35・rejected 1）
+- 処置の re-review: 3 回。最後の判定が NOT ADDRESSED のもの: なし
 
-- 深掘りのレビュー（`review/deep.md`）: 11 件 —— fixed 6・escalated 5（R1・R2・R3・R7 は Q1、R9 は Q2 の問いに写した）
-- 整合の確認（`docs/audit/2026-12-06-ch30-consistency.md`）: 12 件 —— すべて行き先あり
-- 仕様のレビュー（`review/spec.md`）: 15 件 —— fixed 14（うち仮 3: D3・D5・D17。D5 は失う側のある指摘 R3 を、印を残す側の仮として台帳に載せた）・rejected 1（R14。D5 と D12 は食い違っていない —— インストーラが更新の後に退避を 1 つだけ残すことをコードで確かめ、文を揃えた）
-- 第 2 回の答えの写りの確かめ: Q3・Q4 とも写った。指摘 4 件（R1〜R4）はすべて fixed
-- 第 3 回の答えの写りの確かめ（`review/answers.md`）: Q5・Q6 とも写った・答え以外の変更なし。仕様のレビューの指摘 6 件（R16〜R21）はすべて fixed。R15 の処置を D17（仮）から第 3 回 Q6 の答えに改め、観点 7 の CH33 の判定は「独立」になった（順は CH33 の `requires: [CH30]` が持つ）
+## 未処置の申し送り
 
-🤖 Generated with [Claude Code](https://claude.com/claude-code)
+なし
