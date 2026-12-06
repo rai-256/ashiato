@@ -25,7 +25,12 @@ internal fun isUnmetered(context: Context): Boolean {
  */
 class ContentResolverOriginalSource(private val context: Context) : OriginalSource {
     override fun open(entry: OriginalEntry): OriginalOpen = try {
-        val base = MediaStore.Images.Media.getContentUri(entry.volume)
+        // 番号は集まり（画像・動画）ごとに振られる。動画を画像の集まりで開くと別の項目か「無い」になる
+        val base = if (entry.source == MEDIA_VIDEO_SOURCE) {
+            MediaStore.Video.Media.getContentUri(entry.volume)
+        } else {
+            MediaStore.Images.Media.getContentUri(entry.volume)
+        }
         val uri = MediaStore.setRequireOriginal(ContentUris.withAppendedId(base, entry.mediaId))
         context.contentResolver.openInputStream(uri)?.let { OriginalOpen.Opened(it) } ?: OriginalOpen.Unreadable
     } catch (_: FileNotFoundException) {
