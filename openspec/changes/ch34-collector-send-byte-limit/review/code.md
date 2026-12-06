@@ -1,1 +1,119 @@
 <!-- 処置の判定: re-review -->
+# CH34 code-verify（`ch34-collector-send-byte-limit`。HEAD a548ff777）
+
+## 申告と実測
+
+申告: tasks の `[x]` 10/11（1.1〜9.1。10.1 は人間の確認待ち・物理 realdata で未チェックのまま）。検証コマンド 19 本。
+
+| # | 項目 | 検証コマンド（要点） | 申告 | 実測 |
+|---|---|---|---|---|
+| 0 | 1.1 | `cargo test -p ashiato-server ch34_` ＋ `--list` ≥3 | rc=0 | rc=0（3 passed） |
+| 1 | 1.1 | `cargo test -p ashiato-server st54_` | rc=0 | rc=0 |
+| 2 | 2.1 | `cargo test -p ashiato-collector-windows ch34_batch_` ＋ ≥6 | rc=0 | rc=0 |
+| 3 | 2.1 | `… sender::` | rc=0 | rc=0 |
+| 4 | 3.1 | `… ch34_too_large_` ＋ ≥11 | rc=0 | rc=0 |
+| 5 | 3.1 | `… sender::` | rc=0 | rc=0（46 passed） |
+| 6 | 4.1 | `… ch34_notice_` ＋ ≥7 | rc=0 | rc=0 |
+| 7 | 4.1 | `… contract_notice` | rc=0 | rc=0 |
+| 8 | 5.1 | `… ch34_vanished_` ＋ ≥6 | rc=0 | rc=0 |
+| 9 | 5.1 | `… history::` | rc=0 | rc=0 |
+| 10 | 6.1 | `scripts/quiet-run smoke -- tools/smoke.sh` | rc=0 | rc=0。ログ 501 行目に `== Scenario: 2.5 MB ぶん…`、道具の stderr は `bytes=2500988 rounds=3 statuses={200: 3} left=0` |
+| 11 | 6.1 | grep の印 ＋ `cargo build --example send_byte_limit_smoke` | rc=0 | rc=0 |
+| 12 | 7.1 | gradle `*Ch34SenderTest*` ＋ XML の testcase ≥14 | rc=0 | rc=0 |
+| 13 | 7.1 | gradle `:app:testDebugUnitTest`（全体） | rc=0 | rc=0 |
+| 14 | 8.1 | `! grep -rqF "サーバが受け取らない記録" collector-android/app/src/main` | rc=0 | rc=0 |
+| 15 | 8.2 | gradle `*Ch34RetentionTest*` ＋ ≥14 | rc=0 | rc=0（XML: tests=15 failures=0） |
+| 16 | 8.2 | gradle `*Retention*` `*SegmentStore*` `*Outbox*` | rc=0 | rc=0 |
+| 17 | 9.1 | 契約の文書の grep 3 つ | rc=0 | rc=0 |
+| 18 | 9.1 | `python3 scripts/check_scenarios.py . ch34-collector-send-byte-limit` | rc=0 | rc=0（`scenarios: OK`） |
+
+**実測: 19/19 一致。** 申告のコマンドはどれも実在し、rc=0 になる。ずれは「コマンドが通るか」ではなく、通った試験が何を守っているかに出た（R1〜R4）。
+
+壊した実験（作業ツリーには触らず、`git archive HEAD` の複製で 1 つずつ壊して戻した。PC は `cargo test -p ashiato-collector-windows --lib`、サーバは `cargo test -p ashiato-server ch34_`、携帯は `:app:testDebugUnitTest` 全体。落ちた回の出力では 947 本。通った回はどれも `> Task :app:compileDebugKotlin` と `> Task :app:testDebugUnitTest` が実行され（UP-TO-DATE・FROM-CACHE でない）、`BUILD SUCCESSFUL`）:
+
+| 印 | 壊したもの | 結果 |
+|---|---|---|
+| P1 | PC `BATCH_BODY_FLOOR_BYTES` 65_536 → 32_768 | 落ちた（`ch34_too_large_byte_limit_stays_above_the_floor`） |
+| P2 | PC `VANISHED_PER_RECORD` 600 → 1000 | 落ちた（256 KiB の試験 2 本） |
+| P3 | PC 束の測り方 `.len()` → `.chars().count()` | 落ちた（`ch34_batch_multibyte_is_measured_in_bytes`） |
+| P4 | PC 413 の次の束のバイト `b / 2` → `b`（sender.rs:292） | **通った（484 passed）** → R2 |
+| P5 | PC 413 の次の束の件数 `n / 2` → `n`（sender.rs:292） | **通った（484 passed）** → R2 |
+| P6 | PC `eligible` の段で `too_large` を外さない | 落ちた（3 本） |
+| P7 | PC 契約の版の通知の日数から送らない行を外さない | 落ちた |
+| P8 | PC 取得の契機に未送信の「消えた」訪問を渡さない | 落ちた（`ch34_vanished_runtime_does_not_queue_a_visit_already_unsent`） |
+| P9 | PC 1 件の束の 413 で `too_large` に入れない | 落ちた（3 本） |
+| S1 | サーバの層を `INGEST_BODY_LIMIT_BYTES - 1` に | 落ちた（ちょうどの試験） |
+| S2 | サーバの `/ingest` の層を外す | 通った —— 既定の値が同じ 2,097,152 なので design D3 のとおり。指摘にしない |
+| A1 | 携帯 `LocationService.kt:813` の `Retention(… held = tooLargeLedger::ids)` を外す | **通った（rc=0）** → R1 |
+| A2 | 携帯 `LocationService.kt:1135` の `heldLedger = tooLargeLedger` を外す | **通った（rc=0）** → R1 |
+| A7 | 携帯 `LocationService.kt:824` の `RetentionNotifier(… held = tooLargeLedger::ids)` を外す | **通った（rc=0）** → R1 |
+| A3 | 携帯 `Retention.enforce` の 90 日の側に `emptySet()` を渡す | 落ちた（4 本） |
+| A4 | 携帯 `MIN_BATCH_BYTES` 65_536 → 32_768 | 落ちた |
+| A5 | 携帯 `encodeToByteArray().size` → `length` | 落ちた |
+| A6 | 携帯 台帳の起動時の読み込みを消す | 落ちた（2 本） |
+| A8 | 携帯 `nextCountCap = maxOf(1, batch.size / 2)` → `batch.size`（Sender.kt:444） | **通った（rc=0）** → R2 |
+| A9 | 携帯 `nextByteCap = bodyBytes / 2` → `bodyBytes`（Sender.kt:445） | **通った（rc=0）** → R2 |
+
+サーバの S1・S2 は 1 回目に DB が止まっていて（`tools/smoke.sh` の後片付けで落ちていた。`Connection refused`）落ちたので、`tools/db.sh up -d --wait db` と `tools/db-roles.sh` の後に、壊さない複製（S0: 3 passed）で土台を確かめてから走らせ直した。上の S1・S2 は走らせ直した結果。
+
+## R1. 携帯の Q1（送れない記録を 90 日で捨てない）の本番の配線が、どの試験にも固定されていない
+- 成果物: `collector-android/app/src/main/kotlin/dev/ashiato/collector/LocationService.kt` / `collector-android/app/src/test/kotlin/dev/ashiato/collector/Ch34RetentionTest.kt`
+- 根拠: 複製で `LocationService.kt:813`（`Retention` に `held = tooLargeLedger::ids`）・`:1135`（記録の送り手に `heldLedger = tooLargeLedger`）・`:824`（`RetentionNotifier` に `held`）を 1 つずつ外し、`./collector-android/gradlew -p collector-android :app:testDebugUnitTest` を走らせると、3 つともどれも **rc=0**（`> Task :app:testDebugUnitTest` が実行され `BUILD SUCCESSFUL`。同じ全体は落ちた回の出力で 947 本）。
+  `:1135` を外すと本番では台帳に 1 行も書かれない。台帳が空なので、送らない印の記録は 90 日の側で捨てられる（本人の決定 Q1 の反対。捨てた記録は戻らない）。
+  `Ch34RetentionTest.kt:34-41` は `Retention(… held = ledger::ids)` を試験の中で自分で組み（注記「本番の配線と同じ」）、起動し直しも「台帳と `Retention` を作り直す」で表している。そのため、Scenario「携帯で起動し直しても、送れない記録は積んでからの日数で捨てられない」「携帯で起動し直しても、常駐の通知に送れない記録の件数が出る」は「携帯の収集アプリが起動し直し、起動の時点の上限の見回りが走る」と主張しているのに、試験はアプリの階層を通っていない。
+  `grep -rn "tooLargeLedger\|too-large-held\|TooLargeLedger" app/src/test app/src/androidTest`（Ch34RetentionTest を除く）は 0 件。`maintainForTest()` で `LocationService` を作り直す試験の型はもうある（`LocationServiceTest.kt:586` の `reborn.maintainForTest()`）。PC 側の同じ型は b0dd85778 で Runtime 越しに固定してある。
+- kind: technical
+- 提案: Robolectric で `LocationService` を通す試験を足す。送らない印の付いた記録を作り（1 件の束で 413）、時計を 120 日進め、サービスを作り直して `maintainForTest()` の後もその記録が未送信に残ること、常駐の文言に「送れない大きな記録 1 件」が出ることを見る。A1・A2・A7 のどれを外しても落ちる形にする。
+  同じ型で、「…端末の空きを守る規則で捨てられると、常駐の通知から件数が消える」の試験（`Ch34RetentionTest.kt:218`）も、本番の `LocationService.onRecordsDropped` でなく試験の helper の `onDropped` を通っている（読んだだけで、壊していない）。足す試験の範囲に入れる。
+
+## R2. 413 の次の束を「件数を半分・バイトを半分」にする規則は、どちらを外しても試験が通る（PC・携帯）
+- 成果物: `crates/collector-windows/src/sender.rs` / `collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt` / 両方の 413 の試験
+- 根拠: PC の `sender.rs:292` の `(n / 2).max(1)` を `n.max(1)` にしたもの（P5）、`self.byte_limit.min(b / 2)` を `self.byte_limit.min(b)` にしたもの（P4）は、どちらも `cargo test -p ashiato-collector-windows --lib` で **rc=0（484 passed）**。
+  携帯の `Sender.kt:444`（`batch.size / 2` → `batch.size`。A8）と `:445`（`bodyBytes / 2` → `bodyBytes`。A9）も `:app:testDebugUnitTest` で **rc=0**。
+  理由: Scenario「413 で断られた束は、次の契機で件数とバイト数を半分以下にして送る」の試験（`sender.rs:1371` `ch34_too_large_halves_the_next_batch`、`Ch34SenderTest.kt:178`）は、同じ大きさの行（898・900 バイト）だけを使う。2 件以上の束の 413 で覚える上限 `max(65_536, min(B, b/2))` = 90,000 だけで、件数もバイトも半分に収まってしまう。
+  束は先頭から詰めて、上限を超える最初の行で切る（PC も携帯も）。そのため、次の 1 回だけの半分の規則（design D5）が独立に効くのは次の 2 つの並びだけで、どちらの試験も無い。同じ詰め方を python で再現して数を追った。
+  (a) 件数: 小さい行が先で大きい行が後ろ。例は 100 バイト × 150 件の後に 5,000 バイト × 50 件で、断られた束は 200 件・265,201 バイト。次の束は規則ありで 100 件、件数の規則なしで 173 件。
+  (b) バイト: `b/2 < 65,536` で、大きい行が先。例は 20,000 バイト × 2 件の後に 1,000 バイト × 10 件で、断られた束は 12 件・50,013 バイト。次の束は規則ありで 1 件・20,002 バイト、バイトの規則なしで 6 件・44,007 バイト（b/2 = 25,006 を超える）。
+- kind: technical
+- 提案: 上の (a)（次の要求が `n/2` 件以下）と (b)（次の要求の本文が `b/2` 以下）の試験を、PC と携帯の両方に足す。足した試験は、P5・A8（件数）と P4・A9（バイト）でそれぞれ落ちることを確かめる。
+
+## R3. 413 の次の束で、先頭の 1 件が断られた束の半分を超えると、その 1 件を単独で送り「バイト数の半分以下」を破る（PC で再現）
+- 成果物: `crates/collector-windows/src/sender.rs:313` / `specs/desktop-collection/spec.md`（Requirement「…束を小さくして後ろを流す」）
+- 根拠: 複製の `sender.rs` の tests に一時の試験を足して走らせた（`cargo test -p ashiato-collector-windows --lib zz_scratch -- --nocapture`、rc=101）。未送信は 900,000 字の行と 100,000 字の行の 2 件で、送り先は 1 回目だけ 413 を返す。
+  要求は `SCRATCH seen(count,bytes)=[(2, 1000967), (1, 900484)]` で、413 の次の束は 900,484 バイト（断られた束の半分 500,483 を超える）。
+  `sender.rs:313` の `if batch.is_empty() && bytes + len > byte_cap { batch.push(c); … }` が、半分の規則（`byte_cap = min(byte_limit, b/2)`）の下でも先頭を単独で載せるため。
+  spec の本文は「413 の次の契機の束を…断られた束の本文のバイト数の半分以下にし」で例外を持たず、「先頭の 1 件だけで束の上限を超え…その 1 件だけを送る」の「束の上限」は 1,048,576 を指す。束は前と同じでなく、413 なら 1 件の束として送らない印が付くので、記録は失われない。
+  携帯の `cutToBytes`（`Sender.kt:315`。先頭は `byteLimit` を見ずに載せる）も同じ形をしているが、携帯では走らせていない。
+- kind: conflict
+- 提案: どちらかに揃える。spec に「半分の規則の下でも、先頭の 1 件が半分を超えるときはその 1 件だけを送る」と例外を足すか、実装を変えてその行を飛ばし、後ろを半分以下で送るか。揃えた側を PC と携帯の両方の試験で固定する。
+
+## R4. Scenario「送らない記録を知らせる通知は、ほかの通知を置き換えない」の試験は、偽の口が自分で付けた札を見ているだけで、本物の札を観測していない
+- 成果物: `crates/collector-windows/src/toast.rs`（`show_too_large` → `show_tagged(xml, true, TOO_LARGE_TAG)`）/ `crates/collector-windows/src/too_large_notice.rs:390-398` / `crates/collector-windows/tests/runtime_windows.rs`
+- 根拠: `too_large_notice.rs:392` `ch34_notice_uses_its_own_tag` は、偽の `Fake::show_too_large`（`:266-`）が記録する札の名前を比べている。札を付ける本物の `WindowsToaster` の実装は `toast.rs` にあり、`lib.rs:50-51` の `#[cfg(windows)] pub mod toast;` で ubuntu の試験には入らない。
+  `grep -rn "too-large\|TOO_LARGE" crates/collector-windows/tests/` は 0 件（rc=1）。本物の札を付ける行は、ubuntu の試験では組まれず、Windows の試験にも観測する試験が無い。
+  前例の ST50 は同じ主張（「更新を促す通知は途切れの通知を置き換えない」）を、`runtime_windows.rs:1686` `st50_contract_toast_coexists_with_outage` で本物の通知の履歴の `Tag()` を読んで固定している。
+- kind: technical
+- 提案: `runtime_windows.rs` に、途切れの通知を出したあと `show_too_large` を出し、履歴の札が `[TAG, TOO_LARGE_TAG]` の 2 つになることを見る試験を足す（ST50 の試験と同じ形。Windows の runner で走る）。
+
+## 手ごとの結果
+
+- 手 1: 一致。`VANISHED_PER_RECORD` の根拠（消えた訪問 1 つが `payload` 181 + `raw` 193 = 374 バイト、600 件 + 16 KiB = 240,784 バイト）を python の `json.dumps` で独立に計算して一致した。`age_days` が負（時計が戻る）の最大 `-9223372036854775808` でも 1 つ 376 バイト・241,984 バイトで 262,144 に収まる。上限の値 3 つは共有の材料 `docs/contracts/ingest-limits.json` と突き合わせる試験がある（P2・S1 が落ちることで確かめた）
+- 手 2: サーバの層の値を 1 減らすと落ちる（S1）。層を外しても通る（S2。既定の値が同じなので design D3 のとおり）。縦串は 413 を数えて rc=1 にし、`psql` で件数を突き合わせる（実測 `statuses={200: 3}`）
+- 手 3: `check_scenarios.py` は rc=0・`scenarios: OK`。主張の階層と試験の階層のずれは R1（アプリの起動し直しを部品の作り直しで代えている）と R4（本物の通知の札を偽の口で代えている）。
+  印の先の本文を読んだのは次のとおり（壊した実験で落ちた試験は、落ちたことで観測を確かめた）。
+  - `ch34_tests.rs` の全部
+  - `sender.rs` の `ch34_batch_*` と、`ch34_too_large_` の半分・当たり直し・1 件の 413・上限超え（1371〜1495 行）
+  - `runtime.rs` の `ch34_notice_*`、`too_large_notice.rs` の札と覚え
+  - `Ch34RetentionTest.kt` の 1〜232 行、`Ch34SenderTest.kt` の 178〜192 行
+  - 縦串の台本と道具
+
+  `collect.rs` の `ch34_vanished_*` と、`Ch34SenderTest.kt`・`Ch34RetentionTest.kt` の残りは、本文を読まず、P2・P8・A3〜A6 で落ちることだけを見た
+- 手 4: 本人の決定 Q1・Q2 を、値と配線の両方で書き換えた。Q1 の `Retention` の中（A3）と台帳の読み込み（A6）は落ちる。本番の配線（A1・A2・A7）は落ちない → R1。Q2（携帯も同じ規則）の下限・バイトの測り方（A4・A5）は落ちる。半分の規則（A8・A9）は落ちない → R2。PC の決めた値（65,536・600・バイトの測り方）は落ちる
+- 手 5: `[x]` の 10 項目の検証コマンドは 19 本とも実在し、rc=0。`cargo test --test <名前>` の形は無い。件数の下限は各コマンドの `-- --list` と XML の数えで同じコマンドの中で見ている
+- 手 6: 携帯で未送信から行が消える経路を grep した。`Outbox.remove`（Sender の受理）・`dropHead`・`dropUntilBytes` の 3 つだけで、どれも台帳を外す（`Sender.kt` の受理・`onRecordsDropped`）。起動の順（`openStores()` 479 行 → `maintain(force = true)` 493 行）でも、台帳は見回りより前に開く。台帳が書けないまま起動し直した場合の隙は design の Risks に書いてある。新しい指摘は R1 だけ（配線が外れると捨てた記録が戻らない型）
+- 手 7: 該当なし（`python3 scripts/plan_fix.py pending openspec/changes/ch34-collector-send-byte-limit` → `[]`。`correction-review.md` は作っていない）
+
+## code-verify の結論
+- 結論: 申告と実測が不一致（4 件。R1・R2・R3・R4）—— 検証コマンドは 19/19 が rc=0 で一致するが、携帯の Q1 の本番の配線（R1）と 413 の次の半分の規則（R2）は壊しても試験が通り、半分の規則には先頭 1 件の例外が spec に無い（R3）、PC の通知の札は本物の口で観測していない（R4）
+- 確かめた範囲: tasks の検証コマンド 19 本（縦串の `tools/smoke.sh` を含む）・`check_scenarios.py`・`plan_fix.py pending`、複製で壊した実験 PC 9・サーバ 3・携帯 9 と一時の試験 1 本、`VANISHED_PER_RECORD` の python での独立の計算、携帯で未送信から行が消える経路と起動の順の grep
+- 見ていない範囲: Windows の実機・runner での `tests/runtime_windows.rs`（本物のトースト）、携帯のエミュレータの計測テスト、本番の PC での流し切り（10.1・物理 realdata）、携帯での R3 の再現（読んだだけ）、印の先の試験の本文のうち `collect.rs` の `ch34_vanished_*` と携帯の 2 つの試験の残り（壊した実験で落ちることだけを見た）
