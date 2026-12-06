@@ -1,0 +1,41 @@
+{
+  "status": "accepted",
+  "digest": "b1396de9a8944f34398f332b54a50fc0b1811ad58178267569bd071ce549a3cc",
+  "head": "91fde29188495170e3279623c9c2c11908a2f50f",
+  "answers": "deep-answers-1.txt",
+  "picked": "合意する",
+  "notes": [],
+  "at": "2026-12-06T01:16:41Z",
+  "minor_accepted": [
+    {
+      "id": "IMP-01",
+      "severity": "medium",
+      "title": "前の版に戻すと、90 日を超えた溜まりがすぐ捨てられる"
+    },
+    {
+      "id": "IMP-02",
+      "severity": "medium",
+      "title": "毎日の知らせを切ると、空きと捨てた知らせも止まる"
+    },
+    {
+      "id": "IMP-03",
+      "severity": "medium",
+      "title": "11 月の不達が恒久的な拒否だったなら、この知らせでは気づけない"
+    },
+    {
+      "id": "IMP-04",
+      "severity": "low",
+      "title": "ほかの正典の説明文に 90 日・2 GB が残る"
+    },
+    {
+      "id": "IMP-05",
+      "severity": "medium",
+      "title": "原因の知らせの通知を切っていると、どちらの知らせも出ない"
+    },
+    {
+      "id": "IMP-06",
+      "severity": "low",
+      "title": "再起動の直後は「受け取らない記録」の件数が 0 になる"
+    }
+  ]
+}
