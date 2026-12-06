@@ -281,3 +281,4 @@ final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超�
 - 根拠: collector-android/app/src/main/kotlin/dev/ashiato/collector/Outbox.kt (presentOf)（re-review 3 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed 8.2 —— Outbox.presentOf の KDoc に代償と受け入れる理由を書いた: 読む間は錠を持つので未送信が大きいと add が待たされる（span と同じ型）。台帳が空なら TooLargeLedger.releaseMissing が呼ばないので、待たされるのは 413 で送れない行を覚えている起動だけ。錠を外して読むと、読む間の remove と区切りの片付け（SegmentStore の区切りの削除）で行を「無い」と取り違え、台帳から誤って外すので、錠は残す。振る舞いは変えない（指摘自身も許容範囲と判定）
+- 判定: ADDRESSED（re-review 4 @0a8b14f54ec556ef2791d230b7bc632fe1543472）
