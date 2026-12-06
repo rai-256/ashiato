@@ -12,7 +12,7 @@ use tower::ServiceExt as _;
 use crate::media::{MediaConfig, FREE_FLOOR};
 use crate::media_missing_tests::{post, report};
 use crate::media_summary_tests::{get, source};
-use crate::media_tests::{app_with, put, record, sha_of, store, unique_bytes, Tmp};
+use crate::media_tests::{app_with, placed, put, record, sha_of, store, unique_bytes, Tmp};
 use crate::{router, testdb, App};
 
 const TAKEN: &str = "2026-12-06T01:15:00Z";
@@ -203,6 +203,8 @@ async fn ch30_floor_put_refuses_without_writing() {
     assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
     assert!(body.contains("storage_low"), "{body}");
     assert_eq!(entries(&root), 0, "`.incoming` にも何も作らない");
+    let low = app.media_storage_low();
+    assert_eq!((low.since, low.refused), (Some(t0()), 1));
 }
 
 // Scenario: 空きが下限を割ると、受け取り済みかの問い合わせで断る
@@ -242,6 +244,12 @@ async fn ch30_floor_records_heartbeats_and_missing_reports_still_accepted() {
     let user = testdb::user();
     let sha = video(&app, user, &unique_bytes("rec"), 10).await;
     let gone = video(&app, user, &unique_bytes("gone"), 10).await;
+    assert_eq!(
+        head_of(&app, &sha, user).await,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "GIVEN: 原本を空き不足で断っている"
+    );
+    assert!(app.media_storage_low().since.is_some());
     let (code, res) = post(&app, missing_report(user, &gone, "vanished"), true).await;
     assert_eq!((code, res[0].accepted), (StatusCode::OK, true));
     let source = testdb::source(&app.pool, "ch30-floor-hb", 21_600).await;
@@ -277,13 +285,15 @@ async fn ch30_floor_records_heartbeats_and_missing_reports_still_accepted() {
 #[tokio::test]
 async fn ch30_floor_above_floor_receives() {
     let tmp = Tmp::new();
-    let app = floor_app(tmp.made(), &free_of(FREE_FLOOR + 2 * GIB), &free_of(0)).await;
+    let root = tmp.made();
+    let app = floor_app(root.clone(), &free_of(FREE_FLOOR + 2 * GIB), &free_of(0)).await;
     let user = testdb::user();
     let bytes = unique_bytes("ok");
     let sha = video(&app, user, &bytes, 10).await;
     assert_eq!(head_of(&app, &sha, user).await, StatusCode::NOT_FOUND);
     let (code, _) = put_len(&app, &sha, user, &bytes, Some(bytes.len())).await;
     assert_eq!(code, StatusCode::CREATED);
+    assert_eq!(placed(&root).len(), 1);
 }
 
 // Scenario: 断り始めと戻りがログに 1 行ずつ残り、断った回数が読める
@@ -298,20 +308,16 @@ async fn ch30_floor_logs_start_and_return_once_and_counts() {
     let sha = video(&app, user, &bytes, 10).await;
     // 受け手はプロセス全体（他の試験の糸のログも流れ込むので、この試験の糸の名前の行だけを選ぶ）
     let captured = crate::archive_flow_tests::captured_log().clone();
-    assert_eq!(
-        head_of(&app, &sha, user).await,
-        StatusCode::SERVICE_UNAVAILABLE
-    );
-    assert_eq!(
-        head_of(&app, &sha, user).await,
-        StatusCode::SERVICE_UNAVAILABLE
-    );
+    for _ in 0..3 {
+        let (code, _) = put_len(&app, &sha, user, &bytes, Some(bytes.len())).await;
+        assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
+    }
     let low = app.media_storage_low();
-    assert_eq!((low.since, low.refused), (Some(t0()), 2));
+    assert_eq!((low.since, low.refused), (Some(t0()), 3));
     free.store(FREE_FLOOR + 3 * GIB, Ordering::SeqCst);
     let back = later(&app, 120);
-    assert_eq!(head_of(&back, &sha, user).await, StatusCode::NOT_FOUND);
-    assert_eq!(head_of(&back, &sha, user).await, StatusCode::NOT_FOUND);
+    let (code, _) = put_len(&back, &sha, user, &bytes, Some(bytes.len())).await;
+    assert_eq!(code, StatusCode::CREATED);
     let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
     let lines: Vec<&str> = log
         .lines()
@@ -323,7 +329,7 @@ async fn ch30_floor_logs_start_and_return_once_and_counts() {
         "{log}"
     );
     let after = app.media_storage_low();
-    assert_eq!((after.since, after.refused), (None, 2));
+    assert_eq!((after.since, after.refused), (None, 3));
     let shown = root.to_string_lossy().into_owned();
     assert!(!log.contains(&shown) && !log.contains(&sha), "{log}");
 }
@@ -348,7 +354,8 @@ async fn ch30_floor_unsized_body_counts_as_one_gib() {
 #[tokio::test]
 async fn ch30_floor_receives_above_floor_however_fast_it_grows() {
     let tmp = Tmp::new();
-    let app = floor_app(tmp.made(), &free_of(FREE_FLOOR + 3 * GIB), &free_of(0)).await;
+    let root = tmp.made();
+    let app = floor_app(root.clone(), &free_of(FREE_FLOOR + 3 * GIB), &free_of(0)).await;
     let user = testdb::user();
     for tag in ["g1", "g2", "g3"] {
         let bytes = unique_bytes(tag);
@@ -356,6 +363,7 @@ async fn ch30_floor_receives_above_floor_however_fast_it_grows() {
         let (code, _) = put_len(&app, &sha, user, &bytes, Some(bytes.len())).await;
         assert_eq!(code, StatusCode::CREATED);
     }
+    assert_eq!(placed(&root).len(), 3);
 }
 
 #[tokio::test]

@@ -190,8 +190,8 @@ async fn st09_sum_storage_error_lasts_until_restart() {
     assert_eq!(first["last_storage_error"]["kind"], "dir_missing");
     assert!(first["last_storage_error"]["at"].is_string());
     // 起動し直す = 状態を持たない新しい設定
-    let restarted =
-        App::for_test(testdb::pool().await, TOKEN).with_media(MediaConfig::with_dir(tmp.root()));
+    let restarted = App::for_test(testdb::pool().await, TOKEN)
+        .with_media(MediaConfig::with_dir(tmp.root()).with_free_probe(|_| Some(1 << 40)));
     let (_, second) = get(&restarted, user, true).await;
     assert!(second["last_storage_error"].is_null());
 }
