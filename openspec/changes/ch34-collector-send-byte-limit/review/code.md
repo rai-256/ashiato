@@ -450,3 +450,20 @@ final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超�
 - 結論: 申告と実測が不一致（2 件。R23・R24）—— 走らせた検証コマンド 28 本はどれも rc=0 で申告と一致し、本人の決定 Q3（3 回・大きさに依らず）は PC・携帯とも、Q4 は PC で、壊すと試験が落ちる（携帯の Q4 は壊すと試験が終わらず、緑にならない）。ただし、PC の 24 時間（D17（仮））は値を変えても全部の試験が通り（R23）、時計が戻ると 413 の印の記録の送り直しが PC・携帯とも遅れる（R24。失いはしない）
 - 確かめた範囲: tasks の検証コマンド 28 本（`tools/smoke.sh`・`cargo test` の全体・gradle の全体・detekt を含む。gradle の絞った 4 本は全体の実行と XML の数えで代えた）・`check_scenarios.py`・`plan_fix.py pending`。作業ツリーで一時的に壊した実験は PC 10・携帯 10（A10 は絞って 2 回）で、時計の戻りの一時の試験は PC 1・携帯 1。上限の値は python で独立に計算した。Task 11 の差分（`sender.rs`・`Sender.kt`・試験 4 ファイル・detekt の基準・契約の文書）を読み、Task 11 の前の文書と録画のファイルに検査の grep を当てた
 - 見ていない範囲: 録画の撮り直し（`record-run`。エミュレータと Windows Sandbox）、Windows の実機と runner での `tests/runtime_windows.rs`（本物のトースト）、携帯のエミュレータの計測テスト、本番の PC での流し切り（10.1・物理 realdata）、携帯の A10（Q4 を壊した版）がどの assert で落ちるか（試験が終わらず JVM を止めた）、`VANISHED_PER_RECORD` の今回の独立の再計算（前回の結果を採った）
+
+## security review（62c1ce6..4d03d37）
+
+見た経路:
+- 外 → サーバ `POST /ingest`・`/api/ingest` → `DefaultBodyLimit::max(INGEST_BODY_LIMIT_BYTES)` の層 → `ingest_route` が `authorize_versioned` を本文の取り出し（`body?`）より先に呼ぶ（`crates/server/src/lib.rs:2529-2531`・`:4719-4724`）。上限の層を足しても認証の外に出る道は無い（4）
+- PC 送信: `Sender::flush` の 413 → ログ `send_too_large`（件数・`413`・`bytes=`）→ 印 `too_large`（メモリ）→ `runtime.rs` → `too_large_notice::held_line` / `heartbeat_held_line`（件数・バイト数・理由の種別）（3。中身が出ないことは既存の試験 `ch34_notice_runtime_*` が URL・題名・`raw` を仕込んで見ている）
+- PC 通知: `TooLargeNotice::after_send` → トースト `too-large`（文言は件数だけ・XML はエスケープ。`too_large_notice.rs:31-49`）→ 状態のファイル `too-large-notice.json`（行の UUID だけ。`NoticeState`）（2）
+- PC 履歴: 見回りの未送信 → `pending_vanished_of`（`c02-browser-history` の `kind: vanished` の `external_id` を集めるだけ）→ `Planner` → `queue_vanished` で新しく積む分から除く。メモリの中だけで、外へ出ず保存もしない（2）
+- 携帯送信: `Sender.kt` の `hold` → `Telemetry.line("send_too_large_held", source, count=1, bytes, error=理由)`（論理ソース・件数・バイト数・理由だけ）→ `TooLargeLedger` → 端末のファイル `too-large-held.json`（識別子・理由・バイト数だけ。アプリの置き場 `store(...)`）（2）
+- 携帯保持: `Retention.enforce` の 90 日の側 → `Outbox.dropHead(..., skip = 台帳)` → `SegmentStore.dropHead` が台帳の行を飛ばす。2 GB の側（`dropUntilBytes`）は台帳を見ず、捨てた識別子を `onRecordsDropped` が台帳と印から外す（2。保持の延長は本人の答え Q1・D10）
+- 縦串: `tools/smoke.d/202612051300_ch34-send-byte-limit.sh` → `examples/send_byte_limit_smoke.rs`（tempdir の未送信を `http://$BIND` へ送る。合言葉を引数で渡すのは ST08 の台本と同じ型）。録画の `ch34-desktop.ps1` の偽サーバは `IPAddress::Loopback` で待つ（2）
+安全の決め手: サーバの `/ingest` は本文を取り出す前に資格情報を確かめる（`ingest_route` の `authorize_versioned` が `body?` より先）ので、足した上限の層は認証の外から届く道を作らない —— 確かさ 4。一時の試験（`crates/server/src/zz_secprobe_tests.rs`。走らせた後に消し、`lib.rs` を戻した）で本物の router に要求を組み、`/ingest` と `/api/ingest` のそれぞれで本文 10 B・2,097,152 B・2,097,153 B を送った: 資格情報なし・誤った token はどれも `401`、正しい token は `400`・`400`・`413`（`test result: ok. 1 passed`）。収集アプリ側の新しいログ・通知・ファイルは件数・バイト数・理由・UUID だけで、記録の中身を持たない（2〜3。PC は既存の試験が中身を仕込んで落とす形）
+見ていない範囲: Windows の本物のトースト（`toast.rs` の `show_tagged`）と携帯の常駐の通知の実機表示、録画の台本 `tools/recording/ch34/*` の Windows Sandbox での実行、携帯の `Sender.kt` の束の組み立ての全行（ログと台帳への書き込みの行だけを読んだ）
+
+指摘なし
+
+範囲外: なし
