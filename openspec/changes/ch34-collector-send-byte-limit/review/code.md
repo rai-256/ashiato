@@ -467,3 +467,31 @@ final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超�
 指摘なし
 
 範囲外: なし
+
+## /code-review（62c1ce6..6619e96）
+
+見た: Claude Code の組み込みの `/code-review`（4 件）。写しは scripts/code_review_record.py
+
+## R25. After one 413 on a 1-row batch, every later send sends only that one row until it gets two more 413s, is accepted, or is rejected per-item. Any other reply (5xx, 401, 426, unreadable body) or a network failure leaves `single_413` unchanged, so the pin stays and no other row in the outbox is sent. The Kotlin `Sender.forcedBatch` behaves the same way through `single413`. Fix: count a send as an attempt even when the reply is not a 413, or end the pin after N sends that are not 413s, so the rows behind can still go.
+- 成果物: crates/collector-windows/src/sender.rs:326
+- 根拠: A reverse proxy returns 413 once for a 1.5 MB row, then 502 for that body from then on. `single_413 = (id, 1)` never reaches 3, `forced` is always that row, and every later record (PC or phone) stays in the outbox indefinitely.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R26. `forcedBatch` calls `outbox.presentOf`, which reads every segment while holding the outbox lock, on the send path. Its own doc says not to use it there ('全区切りを読むので送信の経路では使わない'), and `add` waits while it runs. It runs whenever the pinned or due-for-retry row is missing from the 200-row head window. `dueRetry()` does not filter by contract version, but `headStored(..., upTo)` does. Fix: filter `dueRetry` by `contractVersion <= upTo` and use a cheap way to check that the row still exists, or skip the check when the window is short.
+- 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt:371
+- 根拠: A 413-held row is due for its 24h retry while the server's accepted version A is below the row's version, or the row has fallen outside the window. Every flush then decodes the whole outbox under the lock (up to 2 GB), which stalls collection writes on each send.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R27. `/ingest` now sets an explicit 2 MiB body limit and clients rely on a 413 reply. But the utoipa annotation that feeds the generated API contract (`src/bin/openapi.rs`) still lists only 200/400/401/426. Fix: add `(status = 413)` to the `responses(...)` of the `#[utoipa::path]` for `/ingest`.
+- 成果物: crates/server/src/lib.rs:2512
+- 根拠: Anyone writing a client from the generated OpenAPI contract never sees a 413 response, although `docs/collector-contract.md` and both collectors now treat it as a defined outcome.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R28. `after_send` reads `too-large-notice.json` from disk on every send, even when nothing is held and nothing has ever been notified. The module and runtime comments say this work happens only when needed. Fix: return early when `held.count == 0` and the in-memory `session` is empty and the file was already loaded once, or keep the loaded state in memory.
+- 成果物: crates/collector-windows/src/too_large_notice.rs:177
+- 根拠: A normal PC with no oversized rows still does a file read every 5 minutes for the whole session. If the state directory cannot be read, it also writes a `too_large_notice_state_unreadable` log line on every send.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
