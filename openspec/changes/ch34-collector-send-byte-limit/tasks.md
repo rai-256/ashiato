@@ -29,7 +29,7 @@
 
 ## Task 1: 上限の値を共有の材料で固定し、サーバの `/ingest` に明示する（design D3）
 
-- [ ] 1.1 `docs/contracts/ingest-limits.json` を作る（`{"ingest_body_limit_bytes": 2097152, "batch_body_limit_bytes": 1048576}`。頭の注記の欄は置かない —— JSON なので、意味は `docs/collector-contract.md` に書く（Task 9））。
+- [x] 1.1 `docs/contracts/ingest-limits.json` を作る（`{"ingest_body_limit_bytes": 2097152, "batch_body_limit_bytes": 1048576}`。頭の注記の欄は置かない —— JSON なので、意味は `docs/collector-contract.md` に書く（Task 9））。
   サーバ: `crates/server/src/ingest.rs` に `pub const INGEST_BODY_LIMIT_BYTES: usize = 2_097_152;` を置き、`crates/server/src/lib.rs` の `/ingest` の経路に `.layer(axum::extract::DefaultBodyLimit::max(ingest::INGEST_BODY_LIMIT_BYTES))` を付ける（ほかの経路は触らない）。
   `crates/server/src/ch34_tests.rs`（`lib.rs` に `#[cfg(test)] mod ch34_tests;`）に試験を置く: 正しい資格情報と受け付ける契約の版の見出しで、本文がちょうど 2,097,152 バイトの要求（JSON として読めなくてよい）が 413 にならないこと、2,097,153 バイトが 413 で `core.event` の行が増えないこと、`INGEST_BODY_LIMIT_BYTES` が材料の `ingest_body_limit_bytes` と同じこと（Scenario ではない。design D3）。
   Scenario「上限ちょうどの本文は、大きさを理由に拒否されない」「上限を 1 バイト超える本文は 413 になる」の印を置く。
