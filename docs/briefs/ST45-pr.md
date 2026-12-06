@@ -20,18 +20,17 @@ design の（仮）:
 - D15（仮）. 位置が中身の種類は `location`・`stay`・`place`。欄の表が先に効く（C9）
 - D16（仮）. 消した滞在の時間は、書き出しの幅の計算を使い回して決める（Q1・整合の確認 C2）
 - D24（仮）. 消した滞在の時間では、緯度経度を持ちうる論理ソースの解析した値を全部除く（Q1・review/spec.md R2）
-- D27（仮）. 座標の形を当てる候補に、オブジェクトのキーも入れる（Q1・Q4・review/code.md R1）
-- D29（仮）. 欄ごとの除去の後に、書き出しと同じ座標の判定をもう一度当て、当たれば値全体を `{}` にする（Q1・Q4・review/code.md R5）
 - D28（仮）. 台帳の移行の当て直しの試験は、試験だけの database で走らせる（review/code.md R4）
 - D17（仮）. 作り直しで消えた滞在の時間では除かない
 - D18（仮）. 台帳の形（C11・C12・review/spec.md R6・R7・R19）
 - D19（仮）. 台帳の量は数えるスクリプトを置き、確認バッチで本人の DB に当てる（C18）
 
-全 Task の ledger に `Ruling:` の行は無い。
+全 Task の ledger の `Ruling:`（逐語）:
+- 全 Task の ledger に `Ruling:` の行は無い。
 
 ## Task
 
-12 Task のうち、埋めた Task は 12 本。
+13 Task のうち、埋めた Task は 13 本。
 
 残した項目:
 - 13.1（人間の確認待ち（確認バッチが持つ））: 13.1 本人の DB に `tools/st45-ledger-volume.sh` を当て、台帳の年の量が NFR-9 の拠点外の保管（年 12 GB 前後）の 1 割を超えないかを見る（超えたら 1 件 1 行の形は保ち、台帳の量を ST31 の拠点外の保管の試算に入れて決め直す。design D19（仮）・deep.md Q5）
@@ -60,11 +59,13 @@ design の（仮）:
 - 11.1 `tools/check-migrations.sh` → rc=0（PASS・head 1e14720）
 - 11.1 `bash -c 'grep -q "^- 年の量:" openspec/changes/st45-satellite-read-gate/design.md && grep -q "^- インデックス:" openspec/changes/st45-satellite-read-gate/design.md'` → rc=0（PASS・head 1e14720）
 - 12.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && scripts/quiet-run all -- cargo test --workspace'` → rc=0（PASS・head 1e14720）
+- 14.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st45_audit_ && test "$(cargo test -p ashiato-server st45_audit_ -- --list 2>/dev/null | grep -c ": test$")" -ge 11 && scripts/quiet-run ct -- cargo test -p ashiato-server st45_erased_ && test "$(cargo test -p ashiato-server st45_erased_ -- --list 2>/dev/null | grep -c ": test$")" -ge 11 && scripts/quiet-run ct -- cargo test -p ashiato-server st45_fields_ && test "$(cargo test -p ashiato-server st45_fields_ -- --list 2>/dev/null | grep -c ": test$")" -ge 18'` → rc=0（PASS・head e944839）
+- 14.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && python3 scripts/check_scenarios.py . st45-satellite-read-gate'` → rc=0（PASS・head e944839）
 
 ## レビュー（`review/code.md`）
 
-- 指摘 18 件（escalated 1・fixed 14・rejected 3）
-- 処置の re-review: 2 回。最後の判定が NOT ADDRESSED のもの: なし
+- 指摘 22 件（escalated 3・fixed 15・rejected 4）
+- 処置の re-review: 4 回。最後の判定が NOT ADDRESSED のもの: なし
 
 ## 未処置の申し送り
 
