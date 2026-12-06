@@ -88,7 +88,7 @@
 
 ## Task 7: 記録だけ送った動画を、一度だけ原本の送り待ちに足す
 
-- [ ] 7.1 `MediaScanner.kt` の一覧の全部と突き合わせる走査に、一度きりの流し込みを足す（design D3）: 一覧の項目と台帳（`LedgerEntry`）が変わらない動画のうち、原本の送り待ちに無いものを、一覧の項目から行を作って足す（`backlog = true`・`state = ready`・`record_id` は空・`contract_version = 1`）。済んだ印をカーソル（`cursor.json`）に持ち、2 度目からは足さない。台帳にあって一覧に無い動画（端末から消えた）は、送り待ちに足さず、原本の欠け `vanished` を一度だけ報告する（defaults.md C3。`review/spec.md` R8）。記録をまだ送っていない動画も足す（spec の「記録を作った動画」）。
+- [x] 7.1 `MediaScanner.kt` の一覧の全部と突き合わせる走査に、一度きりの流し込みを足す（design D3）: 一覧の項目と台帳（`LedgerEntry`）が変わらない動画のうち、原本の送り待ちに無いものを、一覧の項目から行を作って足す（`backlog = true`・`state = ready`・`record_id` は空・`contract_version = 1`）。済んだ印をカーソル（`cursor.json`）に持ち、2 度目からは足さない。台帳にあって一覧に無い動画（端末から消えた）は、送り待ちに足さず、原本の欠け `vanished` を一度だけ報告する（defaults.md C3。`review/spec.md` R8）。記録をまだ送っていない動画も足す（spec の「記録を作った動画」）。
   試験（`app/src/test/.../Ch30VideoBackfillTest.kt`。偽の一覧と台帳）: `// Scenario: 記録だけ送った動画は、一度だけ原本の送り待ちに足される`・`// Scenario: 記録だけ送った動画が端末から消えていれば、送り待ちに足さず欠けにする`、ほかに写真の項目は足されないこと・カーソルが読めなくても台帳の行を壊さないことを 1 本ずつ
   検証: `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch30VideoBackfillTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch30VideoBackfillTest*.xml | grep -c "<testcase ")" -ge 4'` rc=0
 
