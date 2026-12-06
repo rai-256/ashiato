@@ -595,7 +595,7 @@ async fn st45_fields_hidden_coordinate_shapes_do_not_reach_a_satellite_without_l
     assert_eq!(removed[1], json!([{"path": "", "reason": "no-location"}]));
     assert_eq!(
         removed[0],
-        json!([{"path": "/visits/35.6812,139.7671", "reason": "no-location"}])
+        json!([{"path": "/visits", "key": true, "reason": "no-location"}])
     );
     assert_eq!(removed[4], json!([]));
 }

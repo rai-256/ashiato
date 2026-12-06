@@ -418,6 +418,6 @@ async fn st45_erased_hidden_coordinate_shapes_do_not_reach_satellites() {
     assert_eq!(removed[1], json!([{"path": "", "reason": "erased-stay"}]));
     assert_eq!(
         removed[0],
-        json!([{"path": "/visits/35.6812,139.7671", "reason": "erased-stay"}])
+        json!([{"path": "/visits", "key": true, "reason": "erased-stay"}])
     );
 }

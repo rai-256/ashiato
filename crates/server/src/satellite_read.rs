@@ -491,7 +491,13 @@ pub async fn read_page(
         let removed: Vec<Value> = stripped
             .removed
             .iter()
-            .map(|r| serde_json::json!({"path": r.pointer, "reason": r.reason}))
+            .map(|r| {
+                if r.key {
+                    serde_json::json!({"path": r.ledger_path(), "key": true, "reason": r.reason})
+                } else {
+                    serde_json::json!({"path": r.pointer, "reason": r.reason})
+                }
+            })
             .collect();
         ledger.push(LedgerRecord {
             event_id: record.id,

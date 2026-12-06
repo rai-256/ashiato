@@ -49,6 +49,22 @@ pub struct StripInput<'a> {
 pub struct Removed {
     pub pointer: String,
     pub reason: String,
+    /// 座標を見つけたオブジェクトのキーの欄を除いた印（D27）。`pointer` の最後の段がキーの名前なので、台帳には書かない
+    /// （[`Removed::ledger_path`] が親の場所にする）。
+    pub key: bool,
+}
+
+impl Removed {
+    /// 台帳に書く場所。キーで除いた欄は、キーの名前（座標）を書かず、キーを持つオブジェクトの場所にする。
+    pub fn ledger_path(&self) -> &str {
+        if self.key {
+            self.pointer
+                .rsplit_once('/')
+                .map_or("", |(parent, _)| parent)
+        } else {
+            &self.pointer
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -62,6 +78,8 @@ pub struct Stripped {
 pub struct Candidate {
     pub owner: String,
     pub text: String,
+    /// オブジェクトのキーの文字列か。
+    pub key: bool,
 }
 
 /// 座標の形を持つ文字列の番号（[`candidates`] の並びの 0 始まり）を引く照会。`$1` が `text[]`、結果は `ord`（1 始まり）。
@@ -102,6 +120,7 @@ fn collect(value: &Value, path: &str, owner: &str, out: &mut Vec<Candidate>) {
         Value::String(s) => out.push(Candidate {
             owner: owner.to_string(),
             text: s.clone(),
+            key: false,
         }),
         Value::Array(items) => {
             if !items.is_empty() && items.iter().all(Value::is_number) {
@@ -113,6 +132,7 @@ fn collect(value: &Value, path: &str, owner: &str, out: &mut Vec<Candidate>) {
                 out.push(Candidate {
                     owner: owner.to_string(),
                     text,
+                    key: false,
                 });
             }
             for (i, item) in items.iter().enumerate() {
@@ -125,6 +145,7 @@ fn collect(value: &Value, path: &str, owner: &str, out: &mut Vec<Candidate>) {
                 out.push(Candidate {
                     owner: p.clone(),
                     text: k.clone(),
+                    key: true,
                 });
                 collect(v, &p, &p, out);
             }
@@ -139,6 +160,8 @@ struct Unit {
     coord: bool,
     /// 座標を見つけた文字列の欄。
     hit: bool,
+    /// 座標を見つけたオブジェクトのキーの欄。
+    key_hit: bool,
 }
 
 fn is_prefix(row_pointer: &str, pointer: &str) -> bool {
@@ -206,6 +229,7 @@ pub fn blank(erased_stay: bool) -> Stripped {
                 NO_LOCATION
             }
             .to_string(),
+            key: false,
         }],
     }
 }
@@ -218,6 +242,7 @@ pub fn strip(input: &StripInput, value: Value, coord_hits: &BTreeSet<usize>) -> 
             removed: vec![Removed {
                 pointer: String::new(),
                 reason: ERASED_STAY.to_string(),
+                key: false,
             }],
         };
     }
@@ -229,6 +254,7 @@ pub fn strip(input: &StripInput, value: Value, coord_hits: &BTreeSet<usize>) -> 
             let u = units.entry(c.owner.clone()).or_default();
             u.coord = true;
             u.hit = true;
+            u.key_hit |= c.key;
         }
     }
     let rows: Vec<(String, &FieldRow)> = input
@@ -268,6 +294,7 @@ pub fn strip(input: &StripInput, value: Value, coord_hits: &BTreeSet<usize>) -> 
             removed.push(Removed {
                 pointer: pointer.clone(),
                 reason,
+                key: unit.key_hit,
             });
         }
     }

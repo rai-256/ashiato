@@ -550,3 +550,41 @@ async fn st45_audit_ledger_keeps_no_identifier_credential_or_payload() {
     assert_no_text(&w, &sat.bearer).await;
     assert_no_text(&w, "ひみつの文字列").await;
 }
+
+// Scenario: キーの中の座標で除いた欄は、台帳にキーの名前を残さない
+#[tokio::test]
+async fn st45_audit_key_coordinates_leave_no_key_name_in_ledger() {
+    let w = World::new().await;
+    let sat = satellite(&w, &["browser-history"]).await;
+    let source = w.source("browser-history").await;
+    w.event(
+        &source,
+        "2026-11-10T09:00:00+09:00",
+        json!({"title": "t", "visits": {"35.6812,139.7671": 3, "34.7025,135.4959": 1}}),
+    )
+    .await;
+    w.event(
+        &source,
+        "2026-11-10T10:00:00+09:00",
+        json!({"35.6812,139.7671": 2}),
+    )
+    .await;
+    let (status, body) = w.day(&sat, "browser-history").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let seq = requests(&w, &sat).await[0].0;
+    let ledger = ledger_records(&w, seq).await;
+    assert_eq!(ledger.len(), 2);
+    assert_eq!(
+        ledger[0].3,
+        json!([
+            {"path": "/visits", "key": true, "reason": "no-location"},
+            {"path": "/visits", "key": true, "reason": "no-location"},
+        ])
+    );
+    assert_eq!(
+        ledger[1].3,
+        json!([{"path": "", "key": true, "reason": "no-location"}])
+    );
+    assert_no_text(&w, "35.6812").await;
+    assert_no_text(&w, "34.7025").await;
+}
