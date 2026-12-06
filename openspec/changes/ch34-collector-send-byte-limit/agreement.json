@@ -1,13 +1,13 @@
 {
   "status": "accepted",
-  "digest": "59a98632e765895b68b2a45af1bea35984b9a42b399611fc272123eba66d66ce",
-  "head": "f87bdb6dc1aac865feb1b8ff1351df6aa7e03785",
-  "answers": "deep-answers-1.txt",
+  "digest": "4642e3b0acddb592770eae5da2f54dcc06fd08e7a30ddeda3d30de2e2f49fd6b",
+  "head": "c42d4882a036b70fb5719228be70238a953ac842",
+  "answers": "deep-answers-2.txt",
   "picked": "合意する",
   "notes": [
-    "補足: 上の Q1 の答えに合わせて直すこと。"
+    "補足: AI が確かめて答えた。前回の合意からの GO 資料の差分は、本人の答え Q1（携帯の送れない記録は日数で捨てない・空きを守る規則でだけ古い順）を写したものだけで、それ以外の変更は無かった。"
   ],
-  "at": "2026-12-06T01:16:41Z",
+  "at": "2026-12-06T10:34:09Z",
   "minor_accepted": [
     {
       "id": "IMP-01",
@@ -17,7 +17,7 @@
     {
       "id": "IMP-02",
       "severity": "medium",
-      "title": "携帯で一時的な 413 の記録が起動し直さないまま 90 日で捨てられうる"
+      "title": "携帯で一時的な 413 の記録は、起動し直すまで送り直さない"
     },
     {
       "id": "IMP-03",
