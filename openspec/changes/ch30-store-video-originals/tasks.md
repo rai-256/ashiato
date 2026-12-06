@@ -69,7 +69,7 @@
 
 ## Task 5: 空きの読み出しのエンドポイント `GET /media/storage` を足す
 
-- [ ] 5.1 `storage_watch.rs` と `lib.rs` の routerに `GET /media/storage?user_id=` を足す（design D11（仮））: `authorize`（収集アプリの資格情報と画面のログイン。衛星は断る）で、ドライブごとの行・レベル・断っている状態・送れない大きい動画（`too_large` の `c01-video` の欠けのうち原本が届いていないもの。撮影日時・大きさ・長さは記録から引く）・ソースごとの量（`/media/summary` と同じ計算を共有）を返す。
+- [x] 5.1 `storage_watch.rs` と `lib.rs` の routerに `GET /media/storage?user_id=` を足す（design D11（仮））: `authorize`（収集アプリの資格情報と画面のログイン。衛星は断る）で、ドライブごとの行・レベル・断っている状態・送れない大きい動画（`too_large` の `c01-video` の欠けのうち原本が届いていないもの。撮影日時・大きさ・長さは記録から引く）・ソースごとの量（`/media/summary` と同じ計算を共有）を返す。
   ドライブの名前だけを載せ、置き場のフォルダの場所・位置・ファイル名・原文・内容ハッシュを載せない。`docs/openapi.json` を作り直す。
   試験（`ch30_tests.rs`・名前は `ch30_storage_api_`）: `// Scenario: 監視するドライブごとに空きと見込みとレベルが読める`・`// Scenario: 断っている間は、断り始めた時刻と回数が読める`・`// Scenario: 1 GiB を超えて送れない動画の一覧が読める`・`// Scenario: 後で届いた大きい動画は、送れない一覧から外れる`・
   `// Scenario: GET /media/storage に記録の値と置き場の場所が出ない`（置き場 `D:\ashiato-media` を差し込み、応答の文字列に `ashiato-media`・内容ハッシュ・ファイル名が無い）・`// Scenario: 資格情報の無い GET /media/storage は断られる`・`// Scenario: 衛星の資格情報では空きを読めない`
