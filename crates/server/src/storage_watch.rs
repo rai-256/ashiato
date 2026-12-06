@@ -63,13 +63,19 @@ pub struct History {
 }
 
 /// `drive` に `row` を足す。同じ日の行は後の値に置き換え、直近 60 日（今日を含む）の外の行は落とす。
-pub fn record(history: &mut History, drive: &str, row: DayRow) {
+/// 最後の行より前の日の値（時計が過去へ戻った）は足さずに `false` を返す。記録の行は消さない
+/// （バックアップの `clock_skip` と同じ扱い。code.md R4）。
+pub fn record(history: &mut History, drive: &str, row: DayRow) -> bool {
     let rows = history.drives.entry(drive.to_owned()).or_default();
+    if rows.last().is_some_and(|last| row.day < last.day) {
+        return false;
+    }
     rows.retain(|r| r.day != row.day);
     rows.push(row);
     rows.sort_by_key(|r| r.day);
     let oldest = row.day.checked_sub_days(Days::new(KEEP_DAYS - 1));
-    rows.retain(|r| r.day <= row.day && oldest.is_none_or(|oldest| r.day >= oldest));
+    rows.retain(|r| oldest.is_none_or(|oldest| r.day >= oldest));
+    true
 }
 
 /// 空きの記録を読む。無い・読めない・大きすぎる・JSON でないときは空（S-01 を止めない）。
@@ -166,7 +172,7 @@ pub struct Inputs<'a> {
     pub drives: &'a [WatchedDrive],
     /// 次に取る組の見込みの大きさ（`plan.rs` の見込みの関数の値）。
     pub next_backup_bytes: u64,
-    /// 直近 30 日に D-02 に置いた原本の大きさの合計（減り方の見積もりに使う）。
+    /// 直近 30 日に撮って直近 30 日に D-02 に置いた原本の大きさの合計（減り方の見積もりに使う）。
     pub received_30d_bytes: u64,
     /// 原本の受け取りを空き不足で断っている（`StorageLow`。大きい本文を断った後も含む）。
     pub refusing: bool,
@@ -411,6 +417,9 @@ pub struct WatchConfig {
     pub backup_dirs: Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync>,
     pub history_file: PathBuf,
     pub probe: DriveProbe,
+    /// DB の大きさから、次に取る組の見込みの大きさを出す（バックアップ本体と同じ見込みの関数。code.md R1・R8）。
+    /// バックアップを切っていれば DB の大きさのまま（バックアップのドライブが無いので使われない）。
+    pub next_backup: Arc<dyn Fn(u64) -> u64 + Send + Sync>,
 }
 
 impl std::fmt::Debug for WatchConfig {
@@ -453,16 +462,17 @@ pub fn measure_drives(config: &WatchConfig) -> Vec<Measured> {
     found.into_values().collect()
 }
 
-/// 測って記録に足して書く。測れたドライブが無ければ何も書かない。
-pub fn measure_and_record(config: &WatchConfig, now: DateTime<Utc>) -> io::Result<()> {
+/// 測って記録に足して書く。測れたドライブが無ければ何も書かずに `Ok(false)`（まだ測れていない）。
+pub fn measure_and_record(config: &WatchConfig, now: DateTime<Utc>) -> io::Result<bool> {
     let measured = measure_drives(config);
     if measured.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let day = japan_date(now);
     let mut history = read_history(&config.history_file);
+    let mut added = false;
     for drive in &measured {
-        record(
+        added |= record(
             &mut history,
             &drive.name,
             DayRow {
@@ -473,10 +483,15 @@ pub fn measure_and_record(config: &WatchConfig, now: DateTime<Utc>) -> io::Resul
             },
         );
     }
-    write_history(&config.history_file, &history)
+    // 時計が戻って 1 行も足さなかった日は書かない（測れてはいるので、その日は測り直さない）
+    if added {
+        write_history(&config.history_file, &history)?;
+    }
+    Ok(true)
 }
 
 /// 見直し 1 回。日本時間の今日をまだ測っていなければ測る。
+/// 測れるドライブがまだ無ければ（置き場がまだ作られていないなど）、その日は次の見直し（60 秒後）で測り直す（code.md R14）。
 pub(crate) async fn review(
     config: &WatchConfig,
     clock: &Clock,
@@ -487,15 +502,17 @@ pub(crate) async fn review(
     if *last_measured == Some(today) {
         return;
     }
-    *last_measured = Some(today);
     let config = config.clone();
     let wrote = tokio::task::spawn_blocking(move || measure_and_record(&config, now)).await;
-    if !matches!(wrote, Ok(Ok(()))) {
-        tracing::warn!(
+    match wrote {
+        Ok(Ok(false)) => return,
+        Ok(Ok(true)) => {}
+        _ => tracing::warn!(
             kind = "storage_history_unwritten",
             "空きの記録を書けなかった（次の日に測り直す）"
-        );
+        ),
     }
+    *last_measured = Some(today);
 }
 
 /// 起動時と 1 日 1 回測る仕事を起こす。バックアップの予定の見直しと同じ 60 秒ごとに日が変わったかを見る。
@@ -511,6 +528,7 @@ pub fn spawn(config: WatchConfig, clock: Clock) -> tokio::task::JoinHandle<()> {
 
 /// 設定から監視の設定を組む。バックアップの設定を読めなければ（状態の置き場が決まらず）`None`（測らない）。
 /// `backup_off`（`ASHIATO_BACKUP=off`）ならバックアップのドライブを外す。
+/// バックアップのドライブは、いま組を書く置き場（選んだ置き場が読めればそこ、でなければ既定の置き場）の 1 つだけ（code.md R10）。
 pub fn config(
     original_dir: Option<PathBuf>,
     backup: Option<&BackupConfig>,
@@ -523,22 +541,26 @@ pub fn config(
         );
         return None;
     };
-    let backup_dirs: Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync> = match backup {
+    type Dirs = Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync>;
+    type Estimate = Arc<dyn Fn(u64) -> u64 + Send + Sync>;
+    let (backup_dirs, next_backup): (Dirs, Estimate) = match backup {
         Some(config) if !backup_off => {
-            let config = config.clone();
-            Arc::new(move || {
-                let mut dirs = vec![config.default_place().dir];
-                dirs.extend(config.readable_chosen().map(|chosen| chosen.dir));
-                dirs
-            })
+            let (dirs, estimate) = (config.clone(), config.clone());
+            (
+                Arc::new(move || vec![dirs.current_place().dir]),
+                Arc::new(move |db| {
+                    crate::backup::run::next_set_estimate(&estimate, &estimate.current_place(), db)
+                }),
+            )
         }
-        _ => Arc::new(Vec::new),
+        _ => (Arc::new(Vec::new), Arc::new(|db| db)),
     };
     Some(WatchConfig {
         original_dir,
         backup_dirs,
         history_file,
         probe: default_probe(),
+        next_backup,
     })
 }
 
@@ -557,7 +579,7 @@ pub struct StorageQuery {
 pub struct LineView {
     pub kind: String,
     pub bytes: u64,
-    /// そこまでの残り日数（減っていなければ `null`。もう割っていれば 0）
+    /// そこまでの残り日数（減っていなければ `null`。もう割っていれば 0。まだ割っていなければ 1 以上）
     pub days_left: Option<u64>,
 }
 
@@ -596,6 +618,7 @@ pub struct TooLargeVideo {
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct TooLargeVideos {
     pub count: usize,
+    /// 画面のログインだけに返す（収集アプリの資格情報では空）
     pub items: Vec<TooLargeVideo>,
 }
 
@@ -607,6 +630,7 @@ pub struct MediaStorage {
     /// 断っていなければ `null`
     pub refusing: Option<RefusingView>,
     pub too_large_videos: TooLargeVideos,
+    /// 画面のログインだけに返す（収集アプリの資格情報では空）
     pub sources: Vec<crate::media_summary::MediaSourceSummary>,
 }
 
@@ -636,7 +660,8 @@ fn drive_view(report: &DriveReport, watched: &WatchedDrive) -> DriveView {
                 days_left: match t.remaining {
                     Remaining::NotDecreasing => None,
                     Remaining::Passed => Some(0),
-                    Remaining::Days(days) => Some(days),
+                    // 0 は「もう割っている」だけに使う（1 日未満で割る見込みは 1。code.md R11）
+                    Remaining::Days(days) => Some(days.max(1)),
                 },
             })
             .collect(),
@@ -703,15 +728,19 @@ async fn too_large_videos(
     })
 }
 
-/// 直近 30 日に置いた原本の量と、次のバックアップの見込み（DB の大きさ）。
+/// DB の大きさと、直近 30 日に撮って直近 30 日に置いた原本の量。
+/// 撮影日時が 30 日より前の原本（過去ぶんの一度きりの流し込み・溜まっていた送り待ち）は、これからの減り方ではないので数えない（code.md R12）。
 async fn forecast_inputs(
     pool: &sqlx::PgPool,
     user: uuid::Uuid,
     now: DateTime<Utc>,
 ) -> Result<(u64, u64), sqlx::Error> {
     let received: i64 = sqlx::query_scalar(
-        "SELECT coalesce(sum(size_bytes), 0)::bigint FROM core.media_original
-          WHERE user_id = $1 AND received_at > $2",
+        "SELECT coalesce(sum(o.size_bytes), 0)::bigint FROM core.media_original o
+          WHERE o.user_id = $1 AND o.received_at > $2
+            AND EXISTS (SELECT 1 FROM core.event e
+                         WHERE e.user_id = o.user_id AND e.event_time > $2
+                           AND e.payload->>'kind' = 'media' AND e.payload->>'sha256' = o.sha256)",
     )
     .bind(user)
     .bind(now - chrono::TimeDelta::days(i64::try_from(WINDOW_DAYS).unwrap_or(30)))
@@ -735,25 +764,35 @@ pub async fn storage_get(
     Query(q): Query<StorageQuery>,
     headers: HeaderMap,
 ) -> Result<Json<MediaStorage>, (StatusCode, String)> {
-    authorize(&app, &headers).await?;
+    // 収集アプリの資格情報（携帯と PC が持つ 1 つの値）には、送れない動画の撮影日時・大きさ・長さの一覧と
+    // ソースごとの量を返さない。携帯が読むのはレベル・空き・残り日数・件数だけ（D18（仮）。code.md R7）
+    let screen = matches!(
+        authorize(&app, &headers).await?,
+        crate::web_session::Caller::WebSession
+    );
     let user = q
         .user_id
         .ok_or((StatusCode::BAD_REQUEST, "user_id is required".to_string()))?;
     let now = app.now();
-    let (next_backup_bytes, received_30d_bytes) = forecast_inputs(&app.pool, user, now)
+    let (database_bytes, received_30d_bytes) = forecast_inputs(&app.pool, user, now)
         .await
         .map_err(|e| internal_at("media_storage.inputs", e))?;
-    let drives = match app.storage_watch.clone() {
-        Some(config) => tokio::task::spawn_blocking(move || watched_drives(&config))
-            .await
-            .map_err(|_| {
-                tracing::error!(kind = "media_storage_measure", "空きを測る仕事が落ちた");
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "internal error".to_string(),
-                )
-            })?,
-        None => Vec::new(),
+    let (drives, next_backup_bytes) = match app.storage_watch.clone() {
+        Some(config) => tokio::task::spawn_blocking(move || {
+            (
+                watched_drives(&config),
+                (config.next_backup)(database_bytes),
+            )
+        })
+        .await
+        .map_err(|_| {
+            tracing::error!(kind = "media_storage_measure", "空きを測る仕事が落ちた");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal error".to_string(),
+            )
+        })?,
+        None => (Vec::new(), database_bytes),
     };
     let low = app.media_storage_low();
     let forecast = forecast(&Inputs {
@@ -763,10 +802,15 @@ pub async fn storage_get(
         received_30d_bytes,
         refusing: low.since.is_some(),
     });
-    let too_large = too_large_videos(&app.pool, user)
+    let mut too_large = too_large_videos(&app.pool, user)
         .await
         .map_err(|e| internal_at("media_storage.too_large", e))?;
-    let sources = crate::media_summary::source_summaries(&app, user).await?;
+    let sources = if screen {
+        crate::media_summary::source_summaries(&app, user).await?
+    } else {
+        too_large.items.clear();
+        Vec::new()
+    };
     Ok(Json(MediaStorage {
         drives: forecast
             .drives

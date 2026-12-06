@@ -309,6 +309,16 @@ impl BackupConfig {
         }
     }
 
+    /// いま組を書く置き場の場所（`destination(false)` と同じ決め方。何も書かない）。
+    /// 空きの監視（CH30 D7（仮））が、バックアップの役を持つドライブをこれ 1 つに決める。
+    pub fn current_place(&self) -> PlaceAt {
+        match self.destination(false).place {
+            Place::Chosen => self.chosen_place(),
+            Place::Default => None,
+        }
+        .unwrap_or_else(|| self.default_place())
+    }
+
     fn per_channel(&self, official: &str, dev: &str) -> PathBuf {
         self.state_dir.join(match self.channel {
             Channel::Official => official,
@@ -1323,6 +1333,32 @@ fn latest_files_elsewhere(config: &BackupConfig, written: Place) -> Option<Files
         Place::Chosen => Some(config.default_place()),
     }?;
     sets_in(&other).pop().map(|set| set.manifest.files)
+}
+
+/// 次の回に `at` へ書く組の見込みの大きさ（D4。空きの見込み CH30 D8（仮）が読む）。中身は読まない。
+///
+/// 回の種類は回の始めまで決まらない（日曜・鎖・前の回の結果）ので、[`ensure_room`] と同じ見込みの関数で
+/// 完全（DB + 前の完全の組に無い原本と書庫の写し）と増分（前の増分の 2 倍、無ければ DB）を出し、大きい方を返す。
+/// 引き継ぐ書きかけの組は数えない（見込みは大きい側に寄る）。原本の置き場を読めなければ DB の分だけで数える
+/// （その回のバックアップも原本を写せずに失敗し、状態の口に出る）。
+pub fn next_set_estimate(config: &BackupConfig, at: &PlaceAt, db_bytes: u64) -> u64 {
+    let sets = sets_in(at);
+    let latest = |kind| sets.iter().rfind(|s| s.manifest.kind == kind);
+    let unshared = unshared_bytes(
+        config.media_dir.as_deref(),
+        config.archive_copy_dir.as_deref(),
+        latest(SetKind::Full).map(|s| &s.manifest.files),
+        None,
+    )
+    .unwrap_or(0);
+    let previous_incremental =
+        latest(SetKind::Incremental).and_then(|s| tree_bytes(&at.dir.join(s.name.as_str())).ok());
+    estimate_bytes(SetKind::Full, db_bytes, unshared, None).max(estimate_bytes(
+        SetKind::Incremental,
+        db_bytes,
+        0,
+        previous_incremental,
+    ))
 }
 
 /// 写す見込みの大きさ（D4）を足しても置き場のドライブに余白（D22（仮））が残るかを確かめる。

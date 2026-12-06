@@ -400,7 +400,8 @@ async fn ch30_floor_boundary_is_exactly_ten_gib() {
 #[tokio::test]
 async fn ch30_floor_head_not_yet_ends_refusing() {
     let tmp = Tmp::new();
-    let app = floor_app(tmp.made(), &free_of(FREE_FLOOR + GIB / 2), &free_of(0)).await;
+    let free = free_of(FREE_FLOOR + GIB / 2);
+    let app = floor_app(tmp.made(), &free, &free_of(0)).await;
     let user = testdb::user();
     let bytes = unique_bytes("ends");
     let sha = video(&app, user, &bytes, 10).await;
@@ -409,9 +410,52 @@ async fn ch30_floor_head_not_yet_ends_refusing() {
     assert!(app.media_storage_low().since.is_some());
     assert_eq!(head_of(&app, &sha, user).await, StatusCode::NOT_FOUND);
     assert!(
-        app.media_storage_low().since.is_none(),
-        "まだと返したら断っている状態は終わる"
+        app.media_storage_low().since.is_some(),
+        "断った 1 GiB を引くとまだ下限を割るので、まだと返しても断っている"
     );
+    free.store(FREE_FLOOR + GIB, Ordering::SeqCst);
+    assert_eq!(
+        head_of(&later(&app, 120), &sha, user).await,
+        StatusCode::NOT_FOUND
+    );
+    assert!(
+        app.media_storage_low().since.is_none(),
+        "断った本文を引いても下限が残る確かめを通ったら、断っている状態は終わる"
+    );
+}
+
+// Scenario: 大きい動画を断った後に小さい写真を受け取っても、断っている状態は終わらない
+#[tokio::test]
+async fn ch30_floor_small_photo_does_not_end_refusing_a_big_video() {
+    let tmp = Tmp::new();
+    let root = tmp.made();
+    // 空き 10.5 GiB・1 GiB の動画は断られ、小さい写真は受け取られる（code.md R9）
+    let app = floor_app(root.clone(), &free_of(FREE_FLOOR + GIB / 2), &free_of(0)).await;
+    let user = testdb::user();
+    let captured = crate::archive_flow_tests::captured_log().clone();
+    let big = GIB;
+    for round in 0..3 {
+        let photo = unique_bytes(&format!("flap-photo-{round}"));
+        let sha = video(&app, user, &photo, 10).await;
+        let (code, _) = put_len(&app, &sha, user, &photo, Some(photo.len())).await;
+        assert_eq!(code, StatusCode::CREATED, "小さい本文は受け取る");
+        let clip = unique_bytes(&format!("flap-video-{round}"));
+        let sha = video(&app, user, &clip, 10).await;
+        let (code, _) = put_len(&app, &sha, user, &clip, Some(big as usize)).await;
+        assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "大きい本文は断る");
+    }
+    let low = app.media_storage_low();
+    assert_eq!(
+        (low.since, low.refused),
+        (Some(t0()), 3),
+        "断り始めは 1 回目のまま"
+    );
+    let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    let lines = log
+        .lines()
+        .filter(|l| l.contains("ch30_floor_small_photo") && l.contains("media_storage_low"))
+        .count();
+    assert_eq!(lines, 1, "断り始めの 1 行だけ: {log}");
 }
 
 #[tokio::test]
@@ -553,6 +597,7 @@ mod watch {
             backup_dirs: Arc::new(move || backups.clone()),
             history_file: tmp.path().join("storage").join("free-history.json"),
             probe,
+            next_backup: Arc::new(|db| db),
         }
     }
 
@@ -580,6 +625,80 @@ mod watch {
             (rows[0].total, rows[0].free, rows[0].at),
             (931 * GIB, 49 * GIB, at)
         );
+    }
+
+    // Scenario: 時計が過去へ戻っても、それより新しい空きの記録は消えない
+    #[test]
+    fn ch30_watch_clock_back_keeps_newer_rows() {
+        let mut history = History::default();
+        history.drives.insert(
+            "C:".to_owned(),
+            (0..30).rev().map(|back| row(ago(back), 50 * GIB)).collect(),
+        );
+        let before = history.clone();
+        let reset = NaiveDate::from_ymd_opt(2000, 1, 1).unwrap();
+        assert!(!record(&mut history, "C:", row(reset, 40 * GIB)));
+        assert!(!record(&mut history, "C:", row(ago(1), 40 * GIB)));
+        assert_eq!(history, before, "戻った日の値は足さず、行も消さない");
+        assert!(
+            record(&mut history, "C:", row(today(), 40 * GIB)),
+            "同じ日は置き換える"
+        );
+        assert_eq!(history.drives["C:"].len(), 30);
+        assert_eq!(history.drives["C:"].last().unwrap().free, 40 * GIB);
+    }
+
+    // 時計が戻った日は記録を書き換えず、その日は測り直さない（code.md R4）
+    #[tokio::test]
+    async fn ch30_watch_clock_back_does_not_rewrite_the_history() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = config(
+            &tmp,
+            Some("/d/o"),
+            &[],
+            probe(&[("/d", "C:", 931 * GIB, 49 * GIB)]),
+        );
+        let mut history = History::default();
+        history.drives.insert(
+            "C:".to_owned(),
+            (0..30).rev().map(|back| row(ago(back), 50 * GIB)).collect(),
+        );
+        write_history(&cfg.history_file, &history).unwrap();
+        let mut last = None;
+        review(&cfg, &fixed(utc(2000, 1, 1, 1, 0, 0)), &mut last).await;
+        assert_eq!(read_history(&cfg.history_file), history);
+        assert_eq!(last, NaiveDate::from_ymd_opt(2000, 1, 1));
+    }
+
+    // 起動の時に測れるドライブがまだ無ければ、同じ日のうちに測り直す（code.md R14）
+    #[tokio::test]
+    async fn ch30_watch_unmeasurable_boot_measures_again_the_same_day() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let tmp = tempfile::tempdir().unwrap();
+        let ready = Arc::new(AtomicBool::new(false));
+        let probe: DriveProbe = {
+            let ready = ready.clone();
+            Arc::new(move |_: &Path| {
+                ready.load(Ordering::SeqCst).then(|| {
+                    (
+                        "C:".to_owned(),
+                        DriveSpace {
+                            total: 931 * GIB,
+                            free: 49 * GIB,
+                        },
+                    )
+                })
+            })
+        };
+        let cfg = config(&tmp, Some("/d/o"), &["/d/b"], probe);
+        let mut last = None;
+        review(&cfg, &fixed(utc(2026, 12, 6, 1, 0, 0)), &mut last).await;
+        assert_eq!(last, None, "測れなかった日は測ったことにしない");
+        assert!(read_history(&cfg.history_file).drives.is_empty());
+        ready.store(true, Ordering::SeqCst);
+        review(&cfg, &fixed(utc(2026, 12, 6, 1, 1, 0)), &mut last).await;
+        assert_eq!(last, Some(today()));
+        assert_eq!(read_history(&cfg.history_file).drives["C:"].len(), 1);
     }
 
     // Scenario: 原本とバックアップの置き場が別のドライブなら 2 つ測る
@@ -977,6 +1096,7 @@ mod storage_api {
             backup_dirs: Arc::new(|| vec![r"D:\ashiato-backups".into()]),
             history_file: tmp.path().join("storage").join("free-history.json"),
             probe: Arc::new(move |_: &Path| Some((name.to_owned(), DriveSpace { total, free }))),
+            next_backup: Arc::new(|db| db),
         }
     }
 
@@ -1244,5 +1364,278 @@ mod storage_api {
             body["drives"].is_null() && !text.contains("free_bytes"),
             "{text}"
         );
+    }
+
+    // 1 日未満で割る見込みのしきい値は、もう割ったと読める 0 にしない（code.md R11）
+    #[tokio::test]
+    async fn ch30_storage_api_less_than_a_day_left_is_not_zero() {
+        let tmp = tempfile::tempdir().unwrap();
+        // 原本の下限 10 GiB の 0.5 GiB 上・1 日 1 GiB 減る。バックアップのしきい値（20 GiB 以上）はもう割っている
+        let free = FREE_FLOOR + GIB / 2;
+        let config = watch(&tmp, "C:", 931 * GIB, free);
+        history_30_days_ago(&config, "C:", 931 * GIB, free + 30 * GIB);
+        let app = app(&tmp, Some(config)).await;
+        let (code, body, text) = get(&app, testdb::user(), Auth::Web).await;
+        assert_eq!(code, StatusCode::OK, "{text}");
+        let lines = &body["drives"][0]["lines"];
+        assert_eq!(lines[0]["kind"], "original");
+        assert_eq!(lines[0]["days_left"], 1, "まだ割っていない: {text}");
+        assert_eq!(lines[1]["kind"], "backup");
+        assert_eq!(lines[1]["days_left"], 0, "もう割っている: {text}");
+    }
+
+    // バックアップが止まるしきい値は、次に取る組の見込み（前の完全の組に無い原本を含む）で決まる（code.md R1・R8）
+    #[tokio::test]
+    async fn ch30_storage_api_backup_threshold_counts_the_next_full_set() {
+        let tmp = tempfile::tempdir().unwrap();
+        // E: のバックアップの置き場。空き 40 GiB・前の完全の組に無い原本 30 GiB
+        let config = WatchConfig {
+            original_dir: None,
+            backup_dirs: Arc::new(|| vec![r"E:\ashiato-backups".into()]),
+            history_file: tmp.path().join("storage").join("free-history.json"),
+            probe: Arc::new(|_: &Path| {
+                Some((
+                    "E:".to_owned(),
+                    DriveSpace {
+                        total: 931 * GIB,
+                        free: 40 * GIB,
+                    },
+                ))
+            }),
+            next_backup: Arc::new(|db| db + 30 * GIB),
+        };
+        let app = app(&tmp, Some(config)).await;
+        let (code, body, text) = get(&app, testdb::user(), Auth::Web).await;
+        assert_eq!(code, StatusCode::OK, "{text}");
+        let line = &body["drives"][0]["lines"][0];
+        assert_eq!(line["kind"], "backup");
+        assert!(line["bytes"].as_u64().unwrap() >= 50 * GIB, "{text}");
+        assert_eq!(body["level"], "backup_stopped", "{text}");
+    }
+
+    // Scenario: 収集アプリの資格情報では、送れない動画の件数だけが読める
+    // （撮影日時・大きさ・長さとソースごとの量は返さない。code.md R7・D18（仮））
+    #[tokio::test]
+    async fn ch30_storage_api_collector_token_reads_counts_without_items_or_sources() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = app(&tmp, Some(watch(&tmp, "D:", 931 * GIB, 400 * GIB))).await;
+        let user = testdb::user();
+        let sha = sha_of(&unique_bytes("big-token"));
+        crate::media_tests::store(
+            &app,
+            vec![crate::media_tests::record(
+                user,
+                "c01-video",
+                &sha,
+                "v.mp4",
+                "2026-11-03T18:20:00+09:00",
+                serde_json::json!({ "size_bytes": 1_503_238_554_i64, "duration_ms": 720_000 }),
+            )],
+        )
+        .await;
+        let (code, _) = crate::media_missing_tests::post(
+            &app,
+            serde_json::json!([missing(user, &sha, "too_large")]),
+            true,
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK);
+        let (code, body, text) = get(&app, user, Auth::Bearer(TOKEN.into())).await;
+        assert_eq!(code, StatusCode::OK, "{text}");
+        assert_eq!(body["too_large_videos"]["count"], 1, "{text}");
+        assert_eq!(
+            body["too_large_videos"]["items"],
+            serde_json::json!([]),
+            "{text}"
+        );
+        assert_eq!(body["sources"], serde_json::json!([]), "{text}");
+        assert!(
+            !text.contains("2026-11-03") && !text.contains("720000"),
+            "{text}"
+        );
+        assert!(body["level"].is_string() && body["drives"][0]["free_bytes"].is_u64());
+        // 画面のログインでは一覧とソースごとの量が読める
+        let (_, body, text) = get(&app, user, Auth::Web).await;
+        assert_eq!(
+            body["too_large_videos"]["items"].as_array().unwrap().len(),
+            1,
+            "{text}"
+        );
+        assert!(!body["sources"].as_array().unwrap().is_empty(), "{text}");
+    }
+
+    // 減り方の見積もりは、撮影日時が 30 日より前の原本（過去ぶんの流し込み）を数えない（code.md R12）
+    #[tokio::test]
+    async fn ch30_storage_api_estimate_skips_backfilled_originals() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = Tmp::new();
+        let user = testdb::user();
+        let app = App::for_test(testdb::pool().await, TOKEN)
+            .with_media(MediaConfig::with_dir(root.made()))
+            .with_storage_watch(Some(watch(&tmp, "D:", 931 * GIB, 400 * GIB)))
+            .at(t0());
+        // 新しく撮った動画（撮影日時は t0 の 2 時間前）
+        let recent = unique_bytes("recent-clip");
+        let sha = video(&app, user, &recent, 10).await;
+        let (code, _) = put_len(&app, &sha, user, &recent, Some(recent.len())).await;
+        assert_eq!(code, StatusCode::CREATED);
+        // 過去ぶんの動画（1 年前に撮った）。今日届いても、これからの減り方には数えない
+        let old = unique_bytes("backfilled-clip-with-a-much-longer-body-than-the-recent-one");
+        let old_sha = sha_of(&old);
+        crate::media_tests::store(
+            &app,
+            vec![crate::media_tests::record(
+                user,
+                "c01-video",
+                &old_sha,
+                "old.mp4",
+                "2025-12-01T10:00:00+09:00",
+                serde_json::json!({ "size_bytes": old.len() }),
+            )],
+        )
+        .await;
+        let (code, _) = put_len(&app, &old_sha, user, &old, Some(old.len())).await;
+        assert_eq!(code, StatusCode::CREATED);
+        let (code, body, text) = get(&app, user, Auth::Web).await;
+        assert_eq!(code, StatusCode::OK, "{text}");
+        let drive = &body["drives"][0];
+        assert_eq!(drive["estimated"], true);
+        // 同じドライブに原本とバックアップがあるので 2 倍
+        let expected = 2.0 * recent.len() as f64 / 30.0;
+        assert!(
+            (drive["daily_bytes"].as_f64().unwrap() - expected).abs() < 1e-6,
+            "{text}"
+        );
+    }
+}
+
+#[allow(clippy::unwrap_used)]
+mod wiring {
+    // 本番の組み立て（`run_inner` が呼ぶ `storage_watch::config`）を、本番と同じ設定の形から組んで確かめる（code.md R3・R10・R1）。
+
+    use std::collections::BTreeMap;
+    use std::path::Path;
+
+    use ashiato_build_stamp::Channel;
+
+    use crate::backup::run::{next_set_estimate, BackupConfig};
+    use crate::storage_watch;
+
+    fn settings(root: &Path) -> BTreeMap<String, String> {
+        [
+            (
+                "ASHIATO_STATE_DIR",
+                root.join("state").display().to_string(),
+            ),
+            (
+                "ASHIATO_MEDIA_DIR",
+                root.join("media").display().to_string(),
+            ),
+            (
+                "DATABASE_URL",
+                "postgres://ashiato_app:x@127.0.0.1:5432/ashiato".to_owned(),
+            ),
+        ]
+        .map(|(k, v)| (k.to_owned(), v))
+        .into_iter()
+        .collect()
+    }
+
+    fn backup(root: &Path, channel: Channel, extra: &[(&str, String)]) -> BackupConfig {
+        let mut values = settings(root);
+        values.extend(extra.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
+        BackupConfig::from_values(channel, &values).unwrap()
+    }
+
+    // Scenario: 起動すると空きが 1 つ測られて残る
+    #[test]
+    fn ch30_wiring_config_watches_the_media_place_and_the_backup_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let media = tmp.path().join("media");
+        let config = backup(tmp.path(), Channel::Official, &[]);
+        let watch = storage_watch::config(Some(media.clone()), Some(&config), false).unwrap();
+        assert_eq!(watch.original_dir, Some(media));
+        assert_eq!((watch.backup_dirs)(), vec![config.sets_dir.clone()]);
+        assert_eq!(
+            watch.history_file,
+            tmp.path()
+                .join("state")
+                .join("storage")
+                .join("free-history.json")
+        );
+    }
+
+    #[test]
+    fn ch30_wiring_dev_channel_keeps_its_own_history_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = backup(tmp.path(), Channel::Dev, &[]);
+        let watch = storage_watch::config(None, Some(&config), false).unwrap();
+        assert_eq!(
+            watch.history_file,
+            tmp.path()
+                .join("state")
+                .join("storage")
+                .join("free-history-dev.json")
+        );
+    }
+
+    #[test]
+    fn ch30_wiring_backup_off_drops_the_backup_drive() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = backup(tmp.path(), Channel::Official, &[]);
+        let watch =
+            storage_watch::config(Some(tmp.path().join("media")), Some(&config), true).unwrap();
+        assert!((watch.backup_dirs)().is_empty());
+        assert_eq!((watch.next_backup)(7), 7);
+    }
+
+    #[test]
+    fn ch30_wiring_no_state_place_does_not_watch() {
+        assert!(storage_watch::config(None, None, false).is_none());
+    }
+
+    // 選んだ置き場が読めれば、バックアップの役はそこだけに付く（既定の置き場のドライブには付けない。code.md R10）
+    #[test]
+    fn ch30_wiring_readable_chosen_place_is_the_only_backup_drive() {
+        let tmp = tempfile::tempdir().unwrap();
+        let external = tmp.path().join("external");
+        let config = backup(
+            tmp.path(),
+            Channel::Official,
+            &[
+                ("ASHIATO_BACKUP_CHOSEN_DIR", external.display().to_string()),
+                ("ASHIATO_BACKUP_CHOSEN_ID", "chosen-1".to_owned()),
+            ],
+        );
+        let sets = external.join("ashiato-backups").join("sets");
+        let watch = storage_watch::config(None, Some(&config), false).unwrap();
+        assert_eq!(
+            (watch.backup_dirs)(),
+            vec![config.sets_dir.clone()],
+            "選んだ置き場がまだ読めなければ既定の置き場"
+        );
+        std::fs::create_dir_all(&sets).unwrap();
+        std::fs::write(sets.join("place.json"), br#"{"id":"chosen-1"}"#).unwrap();
+        assert_eq!((watch.backup_dirs)(), vec![sets]);
+    }
+
+    // 次に取る組の見込みは、バックアップ本体と同じく前の完全の組に無い原本を数える（code.md R1・R8）
+    #[test]
+    fn ch30_wiring_next_backup_counts_originals_not_yet_in_a_full_set() {
+        let tmp = tempfile::tempdir().unwrap();
+        let media = tmp.path().join("media");
+        std::fs::create_dir_all(media.join("2026").join("12")).unwrap();
+        std::fs::write(
+            media.join("2026").join("12").join("a.mp4"),
+            vec![0_u8; 3000],
+        )
+        .unwrap();
+        let config = backup(tmp.path(), Channel::Official, &[]);
+        assert_eq!(
+            next_set_estimate(&config, &config.current_place(), 500),
+            3500
+        );
+        let watch = storage_watch::config(Some(media), Some(&config), false).unwrap();
+        assert_eq!((watch.next_backup)(500), 3500);
     }
 }

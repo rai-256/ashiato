@@ -133,6 +133,9 @@ pub struct StorageLow {
 struct FloorState {
     measured: Option<(DateTime<Utc>, u64)>,
     low: StorageLow,
+    /// 断っている間に断った本文の大きさのうち最も大きいもの（問い合わせは 0）。
+    /// 空きからこれを引いても下限が残る確かめを通るまで、断っている状態を終えない（code.md R9）。
+    refused_need: u64,
 }
 
 struct FloorGuard {
@@ -220,6 +223,8 @@ impl MediaConfig {
 
     /// 原本を受け取ってよいか。置き場のドライブの空きから `incoming` を引いた残りが下限を割れば `false`。
     /// 空きは 60 秒使い回す。測れなければ断らない。断り始めと戻りをログに 1 行ずつ残す。
+    /// 断っている状態は、断った本文のうち最も大きいものを引いても下限が残る確かめを通ったときに終わる
+    /// （小さい写真が通っただけでは終わらない。大きい動画と写真が交互に来ても断り始めと戻りを繰り返さない。D5（仮））。
     fn has_room_for(&self, incoming: u64, now: DateTime<Utc>) -> bool {
         let Some(dir) = &self.dir else { return true };
         let Ok(mut state) = self.floor.state.lock() else {
@@ -240,6 +245,7 @@ impl MediaConfig {
         };
         if free.saturating_sub(incoming) < FREE_FLOOR {
             state.low.refused += 1;
+            state.refused_need = state.refused_need.max(incoming);
             if state.low.since.is_none() {
                 state.low.since = Some(now);
                 tracing::warn!(
@@ -250,7 +256,11 @@ impl MediaConfig {
             }
             false
         } else {
-            if state.low.since.take().is_some() {
+            if state.low.since.is_some()
+                && free.saturating_sub(state.refused_need.max(incoming)) >= FREE_FLOOR
+            {
+                state.low.since = None;
+                state.refused_need = 0;
                 tracing::info!(
                     kind = "media_storage_low",
                     free_gib = gib(free),

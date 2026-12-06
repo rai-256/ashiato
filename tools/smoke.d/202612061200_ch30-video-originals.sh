@@ -38,3 +38,16 @@ esac
 if grep -qF "$ASHIATO_MEDIA_DIR" /tmp/smoke.storage.body || grep -qF "video-gps" /tmp/smoke.storage.body || grep -qF "$ch30_video_sha" /tmp/smoke.storage.body; then
   echo "GET /media/storage に置き場の場所かファイル名・ハッシュが出ている"; exit 1
 fi
+
+# Scenario: 起動すると空きが 1 つ測られて残る
+echo "== CH30. 起動した本物のサーバが、状態の置き場の storage/free-history*.json に起動の後の空きを 1 行残している"
+# 状態の置き場はバックアップの設定と同じ決め方（開発: ASHIATO_STATE_DIR か、LOCALAPPDATA / XDG_DATA_HOME / ~/.local/share の ashiato）
+ch30_state="${ASHIATO_STATE_DIR:-${LOCALAPPDATA:-${XDG_DATA_HOME:-$HOME/.local/share}}/ashiato}"
+ch30_history=$(ls -t "$ch30_state"/storage/free-history*.json 2>/dev/null | head -1)
+[ -n "$ch30_history" ] || { echo "空きの記録のファイルが $ch30_state/storage に無い（起動時の監視が配線されていない）"; exit 1; }
+# 前の回のファイルが残っていても通らないように、このサーバの起動より後に測った行があることを見る
+ch30_started=$(stat -c %Y "/proc/$SRV")
+ch30_latest=$(jq -r '[.drives[][] | .at | sub("\\.[0-9]+"; "") | fromdateiso8601] | max // 0' "$ch30_history")
+[ "$ch30_latest" -ge $((ch30_started - 5)) ] \
+  || { echo "空きの記録に、このサーバの起動より後の行が無い（最後の行 $ch30_latest・起動 $ch30_started）"; exit 1; }
+if grep -qF "$ASHIATO_MEDIA_DIR" "$ch30_history"; then echo "空きの記録に置き場の場所が出ている"; exit 1; fi

@@ -170,8 +170,14 @@ class Ch30VideoOriginalTest {
         assertEquals("写真の 2 回の読みだけ（動画は開かない）", 2, h.source.opens - opensBefore)
         assertEquals("動画の PUT は最初の 1 回だけ", listOf(h.shaOf(1), h.shaOf(2)), h.transport.puts)
 
-        // 25 時間後: 動画を送る
-        h.advanceMs(Duration.ofHours(24).toMillis())
+        // 23 時間 59 分後: まだ動画は送らない（24 時間の境。code.md R5）
+        h.advanceMs(Duration.ofHours(23).plusMinutes(59).minusHours(1).toMillis())
+        assertEquals(0, h.uploader.run())
+        assertTrue("24 時間に 1 分足りない間は動画を送らない", h.shaOf(1) !in h.transport.stored)
+        assertEquals("動画の PUT は最初の 1 回だけ", listOf(h.shaOf(1), h.shaOf(2)), h.transport.puts)
+
+        // 24 時間ちょうど: 動画を送る
+        h.advanceMs(Duration.ofMinutes(1).toMillis())
         assertEquals(1, h.uploader.run())
         assertTrue(h.shaOf(1) in h.transport.stored)
     }

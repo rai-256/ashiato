@@ -91,9 +91,18 @@ test("30 日ぶん無いときは残り日数に見積もりの印が付く", as
 
 // Scenario: 原本の量がソースごとに出る
 test("写真と動画の原本の量と待ちの件数がソースごとに出る", async ({ page }) => {
-  await open(page, body());
-  await expect(page.getByTestId("storage-source-c01-photo")).toContainText("写真: 記録 12 件 / 原本 10 件 3.0 GB / 待ち 2 件");
-  await expect(page.getByTestId("storage-source-c01-video")).toContainText("動画: 記録 5 件 / 原本 2 件 1.5 GB / 待ち 1 件");
+  // spec の GIVEN の値（写真 1,068 件・2.9 GB、動画 17 件・0.79 GB、動画の待ち 2 件）。0.79 GB は小数 1 桁で 0.8 GB（code.md R6）
+  await open(
+    page,
+    body({
+      sources: [
+        { logical_source: "c01-photo", records: 1068, record_bytes: 0, originals_stored: { count: 1068, bytes: 2.9 * GIB }, originals_waiting: 0, missing: [] },
+        { logical_source: "c01-video", records: 19, record_bytes: 0, originals_stored: { count: 17, bytes: 0.79 * GIB }, originals_waiting: 2, missing: [] },
+      ],
+    }),
+  );
+  await expect(page.getByTestId("storage-source-c01-photo")).toContainText("原本 1068 件 2.9 GB");
+  await expect(page.getByTestId("storage-source-c01-video")).toContainText("原本 17 件 0.8 GB / 待ち 2 件");
 });
 
 // Scenario: 原本の欠けの件数が理由ごとに出る

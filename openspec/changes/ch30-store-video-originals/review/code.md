@@ -48,6 +48,7 @@
   API の試験はしきい値を `>= 20 GiB` でしか見ておらず（`ch30_tests.rs:1076`）、純粋な関数の試験は見込みを 5 GiB の固定値で渡している（`ch30_tests.rs:742`）ので、どちらもこの食い違いを観測しない。design D8 は「`plan.rs` の見込みの関数をそのまま使う」と書いている
 - kind: technical
 - 提案: `forecast_inputs` で、バックアップ本体と同じ見込み（次の回の種類と、前の完全の組の目録から出した `unshared_bytes`）を使う。少なくとも「DB + 前の完全の組に無い原本」を数える。完全の組の見込みが DB より大きい場面の試験を 1 本足す（Q1「バックアップ停止の十分前に知らせる」を守るため）
+- 処置: fixed D8 — `backup::run::next_set_estimate` を足し、バックアップ本体の `ensure_room` と同じ `estimate_bytes` で完全（DB + `unshared_bytes`）と増分（前の増分の 2 倍）の見込みを出して大きい方を使う。`WatchConfig.next_backup` に載せ、`GET /media/storage` が DB の大きさから引く。試験 `ch30_wiring_next_backup_counts_originals_not_yet_in_a_full_set`（置き場の 3000 バイトが見込みに入る）・`ch30_storage_api_backup_threshold_counts_the_next_full_set`（空き 40 GiB・前の完全の組に無い原本 30 GiB で `backup_stopped`）
 
 ## R2. 1 GiB を超える動画だと携帯は一覧の大きさから分かっているのに、サーバに届いて報告が受け取られるまで知らせない（圏外の間はずっと出ない）
 - 成果物: `collector-android/app/src/main/kotlin/dev/ashiato/collector/OriginalUploader.kt` / `StoragePoller.kt` / design D16
@@ -56,6 +57,7 @@
   design D16 は「届かない間は…どの契機でも先に知らせる手段は無い」と書く。しかし、送り待ちの行の大きさ（`row.size`。動画を見つけたときの一覧の値）だけで、携帯は送れないことを自分で決められる。圏外や旅行中に 1 GiB を超える動画を撮って、空きのために携帯から消すと、原本は戻らない（`uncaptured`）。第 2 回 Q4・第 3 回 Q5 の目的（消す前に気づけるように）が、通信できない間は効かない
 - kind: premise
 - 提案: 携帯が送り待ちに 1 GiB を超える動画を見つけた時点で、手元の件数から同じ `storage` チャネルの通知を出す（サーバの件数は、届いた後に読む受け皿にする）か、届かない間は知らせないことを本人に確かめる。失う側があるので、本人に返す
+- 処置: escalated — deep.md 第 4 回 Q7（`deep-questions-r4.json`・`docs/briefs/CH30-deep-r4.html`）。design D16 の「届かない間は先に知らせる手段は無い」が崩れた premise で、選ぶ側によって圏外の間に消した 1 GiB 超えの動画が戻らない（uncaptured）ので本人に返した
 
 ## R3. 「起動すると空きが 1 つ測られて残る」は関数の階層でしか観測されておらず、本番の組み立て（起動時の監視・`ASHIATO_BACKUP=off`・記録のファイル名）はどの試験も固定していない
 - 成果物: `crates/server/src/lib.rs`（`run_inner` の `storage_watch::config`・`spawn`）/ `crates/server/src/storage_watch.rs`（`config`・`history_file`）/ `crates/server/src/ch30_tests.rs`
@@ -63,6 +65,7 @@
   `grep -rln "storage_watch::config\|storage_watch::spawn" crates/server/src` の結果は `crates/server/src/lib.rs` の 1 つだけ（試験のファイルは呼んでいない）。`grep -rn free-history tools/ web/e2e | wc -l` は 0 で、縦串も空きの記録を見ていない。Q2（直近 30 日の減り方）は本番で記録が 1 日 1 行たまることが前提で、起動の配線が外れても全部緑のまま、画面はずっと見積もりになる
 - kind: technical
 - 提案: `storage_watch::config(...)` を本番と同じ引数で呼ぶ試験（`ASHIATO_BACKUP=off` でバックアップのドライブが外れる・チャネルごとのファイル名）を足す。縦串（`tools/smoke.d/202612061200_ch30-video-originals.sh`）で、起動後に状態の置き場の `storage/free-history*.json` に 1 行あることを見る
+- 処置: fixed D7 — 本番と同じ設定の形（`BackupConfig::from_values`）から `storage_watch::config` を組む試験 `ch30_tests::wiring` を 5 本足した（置き場とバックアップの置き場・`ASHIATO_BACKUP=off` で外れる・開発版のファイル名 `free-history-dev.json`・状態の置き場が無ければ測らない・選んだ置き場）。縦串 `tools/smoke.d/202612061200_ch30-video-originals.sh` に、起動した本物のサーバが `storage/free-history*.json` にそのサーバの起動より後の行を残していることを見る節を足した（`run_inner` の `spawn` の配線が外れると落ちる）
 
 ## R4. 時計が過去へ戻ると、空きの記録のそれより新しい行が全部消える
 - 成果物: `crates/server/src/storage_watch.rs`（`record`）
@@ -70,18 +73,21 @@
   PC の時計が電池切れで初期値に戻るなどで 1 回でも起きると、測った空きの記録は戻らず、減り方は 30 日のあいだ見積もりに戻る（D7 の反転条件は「ファイルが壊れた」だけを見ている）
 - kind: technical
 - 提案: 最後の行より前の日の値が来たら、記録を書かずに飛ばす（バックアップの `clock_skip` と同じ扱い）。時計が戻る場合の試験を 1 本足す
+- 処置: fixed D7 — `record` が最後の行より前の日の値を足さずに `false` を返し、行を消さない。`measure_and_record` は 1 行も足さなければ書かない。試験 `ch30_watch_clock_back_keeps_newer_rows`（Scenario を spec に足した）・`ch30_watch_clock_back_does_not_rewrite_the_history`
 
 ## R5. 「動画を受け取らない前の S-01 には、24 時間送らずに待つ」の 24 時間が、試験では 1 時間と 25 時間の間でしか挟まれていない
 - 成果物: `collector-android/app/src/main/kotlin/dev/ashiato/collector/OriginalUploader.kt`（`VIDEO_NOT_ACCEPTED_WAIT`）/ `collector-android/app/src/test/kotlin/dev/ashiato/collector/Ch30VideoOriginalTest.kt`
 - 根拠: `VIDEO_NOT_ACCEPTED_WAIT` を `Duration.ofHours(24)` → `ofHours(2)` に変えて `:app:testDebugUnitTest --tests "*Ch30VideoOriginalTest*"` → rc=0（13 本・fail 0）。試験は「1 時間後は読まない・25 時間後に送る」だけを見ている（tasks 6.1）ので、2〜25 時間のどの値でも通る。design D13（仮）の値で本人の答えではないが、Scenario の名前は「24 時間」と言っている
 - kind: daily
 - 提案: 23 時間 59 分では飛ばし、24 時間で送る境の試験にする
+- 処置: fixed D13 仮 — `Ch30VideoOriginalTest.an_old_server_that_refuses_videos_is_left_alone_for_a_day_while_photos_still_go` を、23 時間 59 分では送らず 24 時間ちょうどで送る境の試験にした。`VIDEO_NOT_ACCEPTED_WAIT` を 23 時間に壊すと FAILED、戻して 13 本 pass
 
 ## R6. spec の「原本の量がソースごとに出る」の「0.79 GB」は、同じ Requirement の「小数 1 桁」では出せない。e2e は spec の値を使っていないので、この食い違いが見えていない
 - 成果物: `openspec/changes/ch30-store-video-originals/specs/data-durability/spec.md`（画面の Requirement）/ `web/src/mediaStorage.ts`（`gbLabel`）/ `web/e2e/ch30-media-storage.spec.ts`
 - 根拠: Requirement は「量を GB（1024 の 3 乗）で小数 1 桁」、Scenario の THEN は「動画 17 件・0.79 GB」。`node -e` で `gbLabel` と同じ式を走らせると `0.79 → "0.8 GB"`。e2e の印の先（`ch30-media-storage.spec.ts:92-97`）は写真 3.0 GB・動画 1.5 GB という別の値で確かめていて、spec の GIVEN（1,068 件・2.9 GB・17 件・0.79 GB・動画の待ち 2 件）を使っていない。ほかの画面の Scenario（C: 931 GiB・空き 49 GiB・24 日）も e2e は D: 1000 GB・400 GB・150 日で確かめている
 - kind: daily
 - 提案: Scenario の「0.79 GB」を「0.8 GB」に直す（spec の側）。e2e の値を spec の GIVEN に寄せると、文言と数値の主張をそのまま観測できる
+- 処置: fixed D10 仮 — spec の Scenario「原本の量がソースごとに出る」の THEN を「動画 17 件・0.8 GB（小数 1 桁）」に直し、GIVEN に 1024 の 3 乗の単位を書いた。e2e の印の先を spec の GIVEN の値（写真 1068 件 2.9 GB・動画 17 件 0.79 GiB・動画の待ち 2 件）にし、「原本 17 件 0.8 GB / 待ち 2 件」を確かめる
 
 ## 作業ツリーの確認
 
@@ -112,6 +118,7 @@
 - kind: technical
 - loss: exported
 - 提案: `authorize` が返す `Caller` を見て、`ApiToken` には `items` と `sources` を空にした応答を返す（携帯の DTO は `ignoreUnknownKeys` なので壊れない）。収集アプリの資格情報で `items` が空になる試験を 1 本足す。design D11（仮）の「携帯と画面の両方で同じものを読める」を直す
+- 処置: fixed D18 仮 — `storage_get` が `authorize` の `Caller` を見て、収集アプリの資格情報（`ApiToken`）には `too_large_videos.items` と `sources` を空で返す（件数・レベル・空き・残り日数は返す）。design D18（仮）と台帳（`provisional.py add --id D18 --rests-on D11`）、spec に条項と Scenario「収集アプリの資格情報では、送れない動画の件数だけが読める」を足した。試験 `ch30_storage_api_collector_token_reads_counts_without_items_or_sources`。`docs/openapi.json` を作り直した
 
 ## /code-review（62c1ce6..584d967）
 
@@ -122,39 +129,46 @@
 - 根拠: DB is 2 GiB, 80 GiB of video originals not yet in a full set, 60 GiB free on the backup drive. The forecast threshold is 22 GiB, so the level is ok. The real full backup needs 20 + 82 GiB and is refused with NoSpace, but the screen and phone still say there is room.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D8 — R1 と同じ直し（`next_set_estimate` で完全と増分の見込みの大きい方を使う）。試験も R1 と同じ 2 本
 
 ## R9. The refusing state turns on and off on every upload run, which spams the log and repeats the phone notification. `has_room_for` sets `since` when one large body (a video) does not fit above the floor. The next small image that does fit runs `since.take()` and logs "戻った". The uploader sends images before videos, so every run has an image accept followed by a video refusal. Fix: only clear `since` when the free space itself is above the floor plus a margin, or track a size-independent low state separately from per-request refusals.
 - 成果物: crates/server/src/media.rs:238
 - 根拠: 12 GiB free and a 2.5 GiB video queued with new photos. Each run logs "断り始め" then "戻った", and `GET /media/storage` alternates between `refusing` and `ok`. On Android, an `ok` poll resets `sounded` to OK and the next `refusing` poll sounds the notification again.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D5 仮 — `FloorState.refused_need`（断っている間に断った本文の最大）を持ち、空きからそれを引いても下限が残る確かめを通ったときだけ断っている状態を終える。小さい写真を受け取っただけでは終わらない。spec（device-collection）の「断っている」の定義と design D5（仮）を直し、Scenario「大きい動画を断った後に小さい写真を受け取っても、断っている状態は終わらない」を足した。試験 `ch30_floor_small_photo_does_not_end_refusing_a_big_video`（写真と 1 GiB の動画を 3 回交互に送って、断り始めは 1 回目のまま・ログは 1 行）・`ch30_floor_head_not_yet_ends_refusing` を新しい定義に直した（2.5 GiB の本文は本文の上限で 413 になるので、根拠の場面は 10.5 GiB の空きと 1 GiB の動画で再現した）
 
 ## R10. The backup role is given to the default backup place's drive even when a chosen place is active and backups actually go there. `config` always watches `default_place().dir` plus `readable_chosen()`. If the system drive is low, the level becomes `backup_stopped` even though backups are written to the external drive with plenty of room. Fix: watch only the place `BackupConfig::destination` would write to (or the chosen place when it is set and readable).
 - 成果物: crates/server/src/storage_watch.rs:491
 - 根拠: A chosen external backup drive has 500 GiB free and C: has 15 GiB free. C: carries the backup line (20 GiB + DB), so it is below, the level is `backup_stopped`, the phone notifies "バックアップが空き不足で止まっています", and backups keep succeeding.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D7 — `BackupConfig::current_place`（`destination(false)` と同じ決め方）を足し、監視するバックアップのドライブを、いま組を書く置き場 1 つにした（既定の置き場のドライブに役を付けない）。試験 `ch30_wiring_readable_chosen_place_is_the_only_backup_drive`（選んだ置き場が読める前は既定の置き場、印を置くと選んだ置き場だけ）
 
 ## R11. `days_left: 0` is ambiguous. `Remaining::Passed` maps to `Some(0)`, but `Remaining::Days(0)` (less than one day left, not yet below the line) also maps to `Some(0)`. The web `daysLeftLabel` shows 0 as "already below" (`m.passed`), so the screen claims the line has been crossed when it has not. Fix: report 0 only for Passed and clamp Days to at least 1, or add an explicit `below` flag to `LineView`.
 - 成果物: crates/server/src/storage_watch.rs:637
 - 根拠: The drive is 3 GiB above the backup line and losing 5 GiB a day. `Days(0)` gives `days_left 0`, and the screen shows the line as already crossed while the backup still runs.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D8 — `drive_view` で `Remaining::Days(d)` を `d.max(1)` にし、0 は `Passed` だけにした（openapi の説明も直した）。spec に「0 はもう割っていることだけ」を書いた。試験 `ch30_storage_api_less_than_a_day_left_is_not_zero`（下限の 0.5 GiB 上・1 日 1 GiB 減りで 1、割っているバックアップの線は 0）
 
 ## R12. The estimated drain rate is inflated by the one-time video backfill. With no history row 30 days old (true for the first 30 days after this change ships, since the history file is new), `rate_of` uses `received_30d_bytes / 30`. That sum includes every past video uploaded by the backfill burst, so the forecast reports a few days left and the level is `soon`, which sounds the notification. Fix: exclude backfilled or backlog originals from the estimate (e.g. count by event time, not `received_at`), or skip estimated rates when choosing the level.
 - 成果物: crates/server/src/storage_watch.rs:251
 - 根拠: After the update, the phone backfills 150 GiB of old videos within a week. The estimate is about 5 GiB/day, so a drive with 80 GiB above the floor shows about 14 days and `soon`, and the phone sounds "空きが減っています" while real growth is much lower.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D8 — 見積もりの元を、直近 30 日に受け取った原本のうち記録の撮影日時（`core.event.event_time`）も直近 30 日のものにした（過去ぶんの流し込みを数えない）。spec と design D8（仮）を直した。試験 `ch30_storage_api_estimate_skips_backfilled_originals`（1 年前に撮った動画を今日受け取っても見積もりに入らない）
 
 ## R13. Each HEAD probe for an unreceived original runs `has_room_for(0, …)`, and every refusal increments `refused`. The count shown on the screen as "断った回数" therefore also counts HEAD queries, not only rejected originals. Fix: count refusals only on PUT, or count HEAD and PUT separately.
 - 成果物: crates/server/src/media.rs:932
 - 根拠: While the drive is low, the phone's uploader sends a HEAD each retry, and the panel's refusal count grows with HEAD polling frequency even though no original body was ever refused.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: rejected: HEAD の拒否は spec が「断る」と定めている（device-collection の「受け取り済みかの問い合わせの時点で…10 GiB を割る THEN…送り直せる失敗を返す」と Scenario「空きが下限を割ると、受け取り済みかの問い合わせで断る」。回数の条項は「断り始めた時刻と、それから断った回数」）。さらに携帯は 1 本ごとに必ず HEAD を先に送り、503 ならその回をやめて PUT しない（`OriginalUploader.kt` の `send` → `headStep` の `else -> Step.Retry(..., stop = true)`）。空きが下限を割っている間は PUT が来ないので、PUT だけを数えると「断っている・0 回」と出て、断っていることと回数が食い違う。503 を受けた携帯はその送る回を止める（`stop = true`）ので、断っている間の HEAD は送る回ごとに 1 回で、回数は断った送りの試みの数になる（問い合わせの頻度で膨らまない）。design D5（仮）に書いた
 
 ## R14. `review` sets `last_measured = Some(today)` before measuring. If nothing can be measured yet (for example the backup sets dir does not exist yet and fails canonicalize on unix, with no media dir), `measure_and_record` returns Ok without writing, and nobody retries until the next day. Fix: set `last_measured` only after a successful write that recorded at least one drive.
 - 成果物: crates/server/src/storage_watch.rs:452
 - 根拠: The server starts before the backup dir is created. The startup measure records nothing, and the history misses that day even after the dir appears minutes later, which delays the 30-day measured rate.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D7 — `measure_and_record` が測れたドライブの有無を返し（`io::Result<bool>`）、`review` は測れなかった見直しでは `last_measured` を進めず、60 秒後の次の見直しで測り直す（書けなかったときは今どおり次の日）。試験 `ch30_watch_unmeasurable_boot_measures_again_the_same_day`

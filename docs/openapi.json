@@ -5634,7 +5634,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "そこまでの残り日数（減っていなければ `null`。もう割っていれば 0）",
+            "description": "そこまでの残り日数（減っていなければ `null`。もう割っていれば 0。まだ割っていなければ 1 以上）",
             "minimum": 0
           },
           "kind": {
@@ -5853,7 +5853,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/MediaSourceSummary"
-            }
+            },
+            "description": "画面のログインだけに返す（収集アプリの資格情報では空）"
           },
           "too_large_videos": {
             "$ref": "#/components/schemas/TooLargeVideos"
@@ -7566,7 +7567,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/TooLargeVideo"
-            }
+            },
+            "description": "画面のログインだけに返す（収集アプリの資格情報では空）"
           }
         }
       },
