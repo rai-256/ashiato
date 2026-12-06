@@ -1,2 +1,4 @@
 {"id": "D27", "question": "オブジェクトのキーの中の座標を、衛星に渡すか", "chosen": "キーも座標の形を当てる候補に入れ、座標を見つけたキーはその欄ごと除く", "keeps": null, "cost": null, "follows": "Q1", "rests_on": ["Q4", "D14", "D24"], "source": "review/code.md#R1", "at": "2026-12-06"}
 {"id": "D29", "question": "欄ごとの除去が拾わない座標の書き方（混ざった配列・null を含む配列・前置きの名前）を、衛星に渡すか", "chosen": "除いた後の残りに書き出しと同じ判定を当て、当たれば値全体を {} にする", "keeps": null, "cost": null, "follows": "Q1", "rests_on": ["Q4", "D14", "D24", "D27"], "source": "review/code.md#R5", "at": "2026-12-06"}
+{"id": "D27", "resolved": true, "reason": "別の席が否（条件 1・4）: 座標を見つけたキーの Pointer が台帳の removed に写り、追記のみで消せず書き出しにも出る（provisional-review.md）。deep Q6 で本人に返す", "at": "2026-12-06"}
+{"id": "D29", "resolved": true, "reason": "別の席が否（条件 4）: 網を当てる範囲を決める D15（仮）が rests_on に無く、乗っている D27 も否（provisional-review.md）。deep Q7 で本人に返す", "at": "2026-12-06"}
