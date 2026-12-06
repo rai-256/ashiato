@@ -29,7 +29,7 @@
 
 ## Task 1: 上限の値を共有の材料で固定し、サーバの `/ingest` に明示する（design D3）
 
-- [ ] 1.1 `docs/contracts/ingest-limits.json` を作る（`{"ingest_body_limit_bytes": 2097152, "batch_body_limit_bytes": 1048576}`。頭の注記の欄は置かない —— JSON なので、意味は `docs/collector-contract.md` に書く（Task 9））。
+- [x] 1.1 `docs/contracts/ingest-limits.json` を作る（`{"ingest_body_limit_bytes": 2097152, "batch_body_limit_bytes": 1048576}`。頭の注記の欄は置かない —— JSON なので、意味は `docs/collector-contract.md` に書く（Task 9））。
   サーバ: `crates/server/src/ingest.rs` に `pub const INGEST_BODY_LIMIT_BYTES: usize = 2_097_152;` を置き、`crates/server/src/lib.rs` の `/ingest` の経路に `.layer(axum::extract::DefaultBodyLimit::max(ingest::INGEST_BODY_LIMIT_BYTES))` を付ける（ほかの経路は触らない）。
   `crates/server/src/ch34_tests.rs`（`lib.rs` に `#[cfg(test)] mod ch34_tests;`）に試験を置く: 正しい資格情報と受け付ける契約の版の見出しで、本文がちょうど 2,097,152 バイトの要求（JSON として読めなくてよい）が 413 にならないこと、2,097,153 バイトが 413 で `core.event` の行が増えないこと、`INGEST_BODY_LIMIT_BYTES` が材料の `ingest_body_limit_bytes` と同じこと（Scenario ではない。design D3）。
   Scenario「上限ちょうどの本文は、大きさを理由に拒否されない」「上限を 1 バイト超える本文は 413 になる」の印を置く。
@@ -38,7 +38,7 @@
 
 ## Task 2: PC の束を、件数とバイト数の両方で切る（design D2・D3）
 
-- [ ] 2.1 `crates/collector-windows/src/sender.rs` に `INGEST_BODY_LIMIT_BYTES = 2_097_152` と `BATCH_BODY_LIMIT_BYTES = INGEST_BODY_LIMIT_BYTES / 2` を置き、`Sender::flush` の束を「候補を今どおり並べた後、先頭から 200 件まで、かつ直列化した本文（`[`・`]`・`,` を含む UTF-8 のバイト数）が束の上限以下」で切る。
+- [x] 2.1 `crates/collector-windows/src/sender.rs` に `INGEST_BODY_LIMIT_BYTES = 2_097_152` と `BATCH_BODY_LIMIT_BYTES = INGEST_BODY_LIMIT_BYTES / 2` を置き、`Sender::flush` の束を「候補を今どおり並べた後、先頭から 200 件まで、かつ直列化した本文（`[`・`]`・`,` を含む UTF-8 のバイト数）が束の上限以下」で切る。
   先頭の 1 件だけで束の上限を超え `INGEST_BODY_LIMIT_BYTES` 以下なら、その 1 件だけの束にする。`probe`（版で断られた行の当たり直し）を足すときも、足した後の本文が束の上限以下になるように切る。
   送るたびに本文を組み直さず、1 件ずつ直列化した長さを足して決めてから、選んだ行だけで本文を 1 回組む（送る本文と測った本文が同じになること）。
   試験（`sender.rs` の `#[cfg(test)]`。偽の送り先で送った本文を受け取る）: 340 KB の行 7 件 + 小さな行の未送信で、送信の契機ごとにどの本文も 1,048,576 バイト以下で、受理されたぶん未送信が減ること／
@@ -50,7 +50,7 @@
 
 ## Task 3: PC の 413 を、次の契機で割って送り、1 件でも送れない行に送らない印を付ける（design D5・D6）
 
-- [ ] 3.1 `Sender::flush` で状態符号 413 を、今の「応答が読めない」の枝より先に見る: 何も取り除かず、ログ `send_too_large`（件数・バイト数・`413`）を出し、その契機を終える（2 つ目の要求を出さない）。
+- [x] 3.1 `Sender::flush` で状態符号 413 を、今の「応答が読めない」の枝より先に見る: 何も取り除かず、ログ `send_too_large`（件数・バイト数・`413`）を出し、その契機を終える（2 つ目の要求を出さない）。
   断られた束（n 件・b バイト）を覚え、次の契機の束を「件数 ≤ max(1, n/2)」かつ「バイト ≤ b/2」にし、`probe` を足さない（件数の上限は次の 1 回だけ）。2 件以上の束の 413 では、以後その送り手の束のバイトの上限を `max(65_536, min(BATCH_BODY_LIMIT_BYTES, b/2))` として起動し直すまで覚える（1 件だけの束の 413 では縮めず、次の束に半分の規則も当てない）。
   1 件だけの束が 413 なら、その行を `too_large` の集合（`skipped` とは別。メモリだけ）に入れる。送る前に測って 1 件で `INGEST_BODY_LIMIT_BYTES` を超える行も、送らずに `too_large` に入れる。
   `too_large` の行は `eligible`（版で絞った候補）の段で外す —— `retry_all` は候補を `eligible` にするので、外す段がそれより後だと当たり直しに入る。`retry_all` と `clear_skipped` では `too_large` を消さない。もう未送信に無い行は `too_large` から外す。
@@ -68,7 +68,7 @@
 
 ## Task 4: PC で送らない行を、ログと通知で知らせる（design D7・D8）
 
-- [ ] 4.1 送らない行があれば、送信の契機ごとにログ `send_too_large_held`（件数・合計のバイト数・理由の種別 `413` / `over_limit`）を 1 行出す（`telemetry::line` の形。本文・URL・題名・原文を載せない）。
+- [x] 4.1 送らない行があれば、送信の契機ごとにログ `send_too_large_held`（件数・合計のバイト数・理由の種別 `413` / `over_limit`）を 1 行出す（`telemetry::line` の形。本文・URL・題名・原文を載せない）。
   新しい `crates/collector-windows/src/too_large_notice.rs`（純粋な決め方と状態のファイル。ubuntu で走る）: 知らせた行の識別子を PC の置き場の `too-large-notice.json` に覚え（書き方は `outage_notice.rs` の覚えと同じ）、
   まだ知らせていない行に送らない印が付いたときだけ「通知を出す」と決め、もう未送信に無い行の識別子を忘れる。書けない・読めないときはログに種別だけ残して収集を止めない。
   `toast.rs` に札 `TOO_LARGE_TAG = "too-large"` を足し、`runtime.rs` の送信の後で決め方を呼んで、出すときだけトーストを出す（題「送れない大きな記録があります」、本文「n 件の記録が大きすぎて送れません。PC に残しています。」。件数だけ。ほかの札の通知を置き換えない）。
@@ -84,7 +84,7 @@
 
 ## Task 5: 「消えた」記録 1 件を 256 KiB 以下にし、版をまたぐやり直しで同じ訪問を 2 件目に積まない（design D4）
 
-- [ ] 5.1 `crates/collector-windows/src/history/fetch.rs` の `vanished_chunks` の 1000 を、消えた訪問 1 つが記録の本文に占める最大のバイト数（識別子 `v1:visit:` + 64 桁・日数は `i64` の最大の桁・真偽 3 つ。`raw` と `payload` の両方に載る）と封筒の残りの欄の最大から、記録 1 件の本文が 262,144 バイト以下になる件数の定数 `VANISHED_PER_RECORD` に替える（計算の根拠をその定数の注記に書く）。
+- [x] 5.1 `crates/collector-windows/src/history/fetch.rs` の `vanished_chunks` の 1000 を、消えた訪問 1 つが記録の本文に占める最大のバイト数（識別子 `v1:visit:` + 64 桁・日数は `i64` の最大の桁・真偽 3 つ。`raw` と `payload` の両方に載る）と封筒の残りの欄の最大から、記録 1 件の本文が 262,144 バイト以下になる件数の定数 `VANISHED_PER_RECORD` に替える（計算の根拠をその定数の注記に書く）。
   整列してから件数で区切る形は変えない（バイトで区切らない）。
   版をまたぐやり直しの手当て（design D4）: 取得を始める時に、見回りの側（`runtime.rs` の `self.events`）で未送信の「消えた」記録（`c02-browser-history` の `kind: vanished`）に載っている消えた訪問の識別子を、ブラウザ・プロファイルごとの集合に写して `Planner` に渡す（`queue_vanished` は読みのスレッドで走り、未送信を持っていない）。
   `history/collect.rs` の `queue_vanished` は、その集合に入っている訪問を新しく積む分から除く（帳面からは今どおり外す）。写すのは取得の契機だけ。未送信にある記録は区切り直さない。
@@ -98,7 +98,7 @@
 
 ## Task 6: PC の縦串 —— 2.5 MB の溜まりを本物の取り込み口へ送り切る
 
-- [ ] 6.1 `crates/collector-windows/examples/send_byte_limit_smoke.rs` を作る（引数は送り先の URL と合言葉）: 一時の置き場に PC の未送信を作り、本物の形の 340 KB 前後の「消えた」記録 7 件（1000 件ずつ。今の版が積んだ形）と、1 KB 前後の前景の窓の記録を合わせて 2.5 MB ぶん積む。
+- [x] 6.1 `crates/collector-windows/examples/send_byte_limit_smoke.rs` を作る（引数は送り先の URL と合言葉）: 一時の置き場に PC の未送信を作り、本物の形の 340 KB 前後の「消えた」記録 7 件（1000 件ずつ。今の版が積んだ形）と、1 KB 前後の前景の窓の記録を合わせて 2.5 MB ぶん積む。
   `HttpTransport` と `Sender::ingest()` で、`GET /contract` の版を確かめてから、未送信が空になるまで（上限 100 回）送信を繰り返す。各要求の状態符号を数え、413 が 1 度でもあるか、空にならなければ rc=1。最後に積んだ件数を標準出力に 1 行で出す。
   `tools/smoke.d/202612051300_ch34-send-byte-limit.sh` を作る: `echo "== Scenario: 2.5 MB ぶん溜まった未送信が、本物の取り込み口に全部受け付けられる"` の後で、その道具を `"http://$BIND"` と `$API_TOKEN` で走らせ、
   `core.event` にその道具が使った端末識別子の行が積んだ件数だけあることを `psql` で確かめる（違えば `exit 1`）。
@@ -108,7 +108,7 @@
 
 ## Task 7: 携帯の束をバイト数でも切り、413 を割って次の契機で送る（design D2・D3・D5・D9）
 
-- [ ] 7.1 `collector-android/.../LocationFix.kt` の `MAX_BATCH` の隣に `INGEST_BODY_LIMIT_BYTES = 2_097_152` と `BATCH_BODY_LIMIT_BYTES = INGEST_BODY_LIMIT_BYTES / 2` を置く。
+- [x] 7.1 `collector-android/.../LocationFix.kt` の `MAX_BATCH` の隣に `INGEST_BODY_LIMIT_BYTES = 2_097_152` と `BATCH_BODY_LIMIT_BYTES = INGEST_BODY_LIMIT_BYTES / 2` を置く。
   `Sender.kt` の `nextBatch` で読んだ候補（今どおり先頭から最大 200 件）を、送る本文の UTF-8 のバイト数（`encodeToByteArray().size`。配列の括弧と区切りを含む）が束の上限以下になる件数で切る。先頭の 1 件だけで束の上限を超え取り込み口の上限以下なら、その 1 件だけにする。
   `verdictOf` で 413 を「一時的な失敗」の枝から外し、PC の Task 3 と同じに扱う: 何も取り除かず、次の契機の束を「件数 ≤ max(1, n/2)」かつ「バイト ≤ b/2」にして `probe` を足さない、2 件以上の束の 413 で以後の束のバイトの上限を `max(65_536, min(B, b/2))` として覚える（1 件だけの束の 413 では縮めず、次の束に半分の規則も当てない）、
   1 件の束の 413 と 1 件で取り込み口の上限を超える行に送らない印（`tooLarge`。`skipped` とは別。メモリだけ）。
@@ -129,10 +129,10 @@
 
 ## Task 8: 携帯の送れない記録を台帳に載せ、積んでからの日数では捨てず、件数を常駐の通知とログに出す（Q1。design D9・D10・D13（仮））
 
-- [ ] 8.1 **8.2 に着手する前に、CH33 のコードが main に無いことを確かめる**（design D12）。CH33（`ch33-outbox-keep-until-storage-low`）の携帯のコードが先に入っていると（携帯の収集アプリのソースに CH33 の知らせの文言「サーバが受け取らない記録」がある）、
+- [x] 8.1 **8.2 に着手する前に、CH33 のコードが main に無いことを確かめる**（design D12）。CH33（`ch33-outbox-keep-until-storage-low`）の携帯のコードが先に入っていると（携帯の収集アプリのソースに CH33 の知らせの文言「サーバが受け取らない記録」がある）、
   90 日の側と 83 日の知らせはもう無く、8.2 の Scenario のうち 90 日・83 日・理由「2 GB を超えた」に依るものの試験が成り立たない。そのときは手を止めて ledger に書き、A で返す（この change の device-collection の 2 つの ADDED Requirement を CH33 の正典に合わせて上流で書き直し、CH33 の毎日の知らせの N に台帳の件数を足す項目をそこで置く）。CH33 のコードが無ければ、8.2 のとおり進める。
   検証: `bash -c '! grep -rqF "サーバが受け取らない記録" collector-android/app/src/main'` rc=0
-- [ ] 8.2 送らない印の付いた記録を未送信から取り除かない（`rejectedForGood` に回さない）。
+- [x] 8.2 送らない印の付いた記録を未送信から取り除かない（`rejectedForGood` に回さない）。
   **送れない記録の台帳**: 新しい `TooLargeLedger`（`collector-android/.../TooLargeLedger.kt`。端末のファイル `too-large-held.json` を `retention-alerted` と同じ置き場に置く）に、送らない印を付けた記録の識別子・理由の種別（`413` / `over_limit`）・バイト数を書き、起動し直しても読む。
   記録が受け付けられて未送信から取り除かれたとき（`Sender` の受理）と、2 GB の側で捨てたとき（Task 7.1 で渡す識別子）だけ台帳から外す。起動し直して (ii) を再び送るときは外さない。書けない・読めないときはログに種別だけ残し、メモリの写しで続ける。
   `Outbox.dropHead` と `SegmentStore.dropHead` に飛ばす識別子の集合（`skip`）を足す: 集合に入る行は捨てず、止まる理由にもせずに先へ進み、集合に無い行で条件が偽になったら今どおり止まる。`Retention.enforce` の 90 日の側は、この `skip` 引数に台帳の識別子を渡す。2 GB の側（`dropUntilBytes`）は台帳を見ない。
@@ -158,7 +158,7 @@
 
 ## Task 9: 送信の契約の文書と、完了の判定
 
-- [ ] 9.1 `docs/collector-contract.md` の送る形（「送る間隔」の節の近く）に、束の切り方（200 件まで、かつ本文が 1,048,576 バイト以下。測るのは UTF-8 のバイト数）・取り込み口の上限 2,097,152 バイトと共有の材料 `docs/contracts/ingest-limits.json`・
+- [x] 9.1 `docs/collector-contract.md` の送る形（「送る間隔」の節の近く）に、束の切り方（200 件まで、かつ本文が 1,048,576 バイト以下。測るのは UTF-8 のバイト数）・取り込み口の上限 2,097,152 バイトと共有の材料 `docs/contracts/ingest-limits.json`・
   413 の扱い（何も取り除かず次の契機で半分。1 件で断られる行と上限を超える行は送らない印で後ろを流す。PC は残し続け、携帯は送れない記録の台帳に載せて積んでからの日数では捨てず、端末の空きを守る規則だけを掛ける）を書く。`docs/changes/CH34.md` の「完了の判定」が tasks の番号と合っていることを確かめる。
   検証: `bash -c 'grep -Fq "ingest-limits.json" docs/collector-contract.md && grep -Fq "1,048,576" docs/collector-contract.md && grep -Fq "413" docs/collector-contract.md'` rc=0
   検証: `python3 scripts/check_scenarios.py . ch34-collector-send-byte-limit` rc=0

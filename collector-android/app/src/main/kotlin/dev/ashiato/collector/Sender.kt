@@ -2,9 +2,9 @@
 package dev.ashiato.collector
 
 import kotlinx.serialization.KSerializer
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import java.util.concurrent.ConcurrentHashMap
 
 /** 取り込み口を叩いた結果。網の失敗と、サーバが返した応答を区別する。 */
 sealed interface Outcome {
@@ -74,6 +74,8 @@ class Sender<T : Outboxable>(
     private val responseDates: ResponseDateCache? = null,
     /** いまの送信契約の版（試験だけが差し替える。ST50 / D9） */
     private val currentVersion: () -> Int = { CONTRACT_VERSION },
+    /** 送れない記録の台帳（記録の送り手だけが持つ。CH34 / D10）。送らない印を付けた行を書き、未送信から無くなったら外す */
+    private val heldLedger: TooLargeLedger? = null,
     private val onOutcome: (Outcome) -> Unit = {},
     private val log: (String) -> Unit = {},
 ) {
@@ -155,6 +157,14 @@ class Sender<T : Outboxable>(
         val VERSION_ERRORS = setOf("unknown_field", "contract_unsupported")
 
         private const val HTTP_UPGRADE_REQUIRED = 426
+        private const val HTTP_PAYLOAD_TOO_LARGE = 413
+
+        /** 送らない印の理由の種別（台帳とログ。CH34 / D10） */
+        private const val HELD_413 = "413"
+        private const val HELD_OVER_LIMIT = "over_limit"
+
+        /** 413 を受けても束のバイトの上限がこれより下がらない下限（64 KiB。CH34 / D5） */
+        private const val MIN_BATCH_BYTES = 65_536
     }
 
     /**
@@ -193,10 +203,11 @@ class Sender<T : Outboxable>(
         items: List<T>,
         error: String? = null,
         sources: List<String> = items.map { it.logicalSource }.distinct(),
+        bytes: Int? = null,
     ) {
         val counts = items.groupingBy { it.logicalSource }.eachCount()
         sources.distinct().forEach { source ->
-            log(Telemetry.line(kind, source = source, count = counts[source] ?: 0, error = error))
+            log(Telemetry.line(kind, source = source, count = counts[source] ?: 0, error = error, bytes = bytes))
         }
     }
 
@@ -208,11 +219,46 @@ class Sender<T : Outboxable>(
         return flushed
     }
 
-    /** 断られて飛ばす印を捨てる（S-01 の更新を待つ状態を抜けた契機。ST50 / D14）。 */
+    /**
+     * 送らない印（CH34 / D6・D9）。1 件の束が 413 で断られた行と、1 件で取り込み口の上限を超える行。
+     * [skipped] とは別（`clearSkipped`・全部が断られたときの読み直しで消さない）。**メモリだけ** —— 起動し直すと送り直す。
+     * 捨てた行の識別子は [forgetTooLarge] で外す（見回りの別の糸から呼ばれるので並行に触れる集合）。
+     */
+    private val tooLarge: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** 413 の後の次の 1 回だけに当てる束の件数・バイトの上限（D5。1 件の束の 413 では立てない） */
+    private var nextCountCap: Int? = null
+    private var nextByteCap: Int? = null
+
+    /** 2 件以上の束の 413 で覚える束のバイトの上限。起動し直すまで（D5） */
+    private var byteCeiling: Int = BATCH_BODY_LIMIT_BYTES
+
+    /** 送る 1 件ぶんの本文と、その UTF-8 のバイト数 */
+    private class Prepared<T>(val stored: Stored<T>, val json: String, val bytes: Int)
+
+    /** 断られて飛ばす印を捨てる（S-01 の更新を待つ状態を抜けた契機。ST50 / D14）。送らない印は消さない。 */
     fun clearSkipped() {
         skipped.clear()
         versionRejected.clear()
     }
+
+    /** 保持の上限で捨てた行の送らない印を外す（常駐の通知の件数を残さない。CH34 / D9）。 */
+    fun forgetTooLarge(ids: Collection<String>) {
+        tooLarge.removeAll(ids.toSet())
+        heldLedger?.release(ids)
+    }
+
+    /** 送らない印を付ける。台帳に書き（起動し直しても守る）、件数・バイト数・種別・論理ソースだけをログに出す（D8・D10） */
+    private fun hold(item: T, bytes: Int, reason: String) {
+        tooLarge += item.id
+        heldLedger?.hold(item.id, reason, bytes)
+        log(Telemetry.line("send_too_large_held", source = item.logicalSource, count = 1, bytes = bytes, error = reason))
+    }
+
+    /** 送らない印の付いた行の数（試験と通知が読む） */
+    val tooLargeCount: Int get() = tooLarge.size
+
+    private fun skipSet(extra: Set<String>): Set<String> = if (tooLarge.isEmpty()) extra else extra + tooLarge
 
     /**
      * 次に送る 1 回分（版 ≤ [upTo] の行）。
@@ -220,12 +266,27 @@ class Sender<T : Outboxable>(
      * **1 回に載せる件数を切る**（design D23）。切らないと、長い圏外のあと
      * 1 回の POST が読み取り上限を超え、1 件も取り除けないまま永久に繰り返す。
      * **先頭から 1 回ぶんだけ読む**（ST04 / C7。全件をメモリに載せない）。
+     * 読んだ候補は、送る本文の UTF-8 のバイト数でも切る（CH34 / D2）。
      */
-    private fun nextBatch(upTo: Int): List<Stored<T>> {
+    private fun nextBatch(upTo: Int): List<Prepared<T>> {
+        while (true) {
+            val read = readCandidates(upTo)
+            if (read.isEmpty()) return emptyList()
+            val cut = cutToBytes(read)
+            // 全部が 1 件で取り込み口の上限を超える行だったときは、送らない印を付けた分を除いて読み直す
+            if (cut.isNotEmpty()) return cut
+        }
+    }
+
+    private fun readCandidates(upTo: Int): List<Stored<T>> {
         // 版で断られて飛ばしている行を 1 件だけ飛ばさずに当たり直す（final review R2）。止まっている間は待ちを抜けないので、
-        // 抜けた契機で印を捨てる（D14）だけでは S-01 を更新しても当たり直す契機が来ない
-        val probe = versionRejected.firstOrNull()
-        val fresh = outbox.headStored(MAX_BATCH, if (probe == null) skipped else skipped - probe, upTo)
+        // 抜けた契機で印を捨てる（D14）だけでは S-01 を更新しても当たり直す契機が来ない。
+        // **413 で割った束は当たり直しを足さない**（足すと半分にした束が半分でなくなる。CH34 / D5）
+        val halving = nextCountCap != null || nextByteCap != null
+        // 送らない印の付いた行は当たり直さない。その行は skipSet で読まれないので、読めないことを「もう未送信に無い」と
+        // 取り違えて待つ理由から外してしまう（review/code.md R8）
+        val probe = if (halving) null else versionRejected.firstOrNull { it !in tooLarge }
+        val fresh = outbox.headStored(MAX_BATCH, skipSet(if (probe == null) skipped else skipped - probe), upTo)
         if (probe != null && fresh.size < MAX_BATCH && fresh.none { it.item.id == probe }) {
             // 飛ばさずに読んでも先頭の 1 回分に無く、読み切った = もう未送信に無い（上限で手放した）。待つ理由から外す
             versionRejected.remove(probe)
@@ -234,10 +295,38 @@ class Sender<T : Outboxable>(
         // 飛ばす印が無ければ同じ読み方になるので読み直さない（版 > A の行だけが残る間は、読み直すと未送信を毎契機 2 回
         // 全部復号していた。final review R9）
         if (fresh.isNotEmpty() || skipped.isEmpty()) return fresh
-        // 全部が断られたものなら、もう一度だけ当たり直す（サーバ側の一時的な事情かもしれない）
-        val retry = outbox.headStored(MAX_BATCH, maxVersion = upTo)
+        // 全部が断られたものなら、もう一度だけ当たり直す（サーバ側の一時的な事情かもしれない）。**送らない印の行は載せない**
+        val retry = outbox.headStored(MAX_BATCH, skipSet(emptySet()), upTo)
         if (retry.isNotEmpty()) skipped.clear()
         return retry
+    }
+
+    /**
+     * 候補を先頭から、本文（`[` `]` と区切りの `,` を含む）が束の上限以下になる件数で切る（D2・D5）。
+     * **先頭の 1 件は上限を超えても、取り込み口の上限以下なら単独で送る。** それも超える行は送らない印を付けて除く。
+     */
+    private fun cutToBytes(read: List<Stored<T>>): List<Prepared<T>> {
+        val countCap = minOf(MAX_BATCH, nextCountCap ?: MAX_BATCH)
+        val byteLimit = minOf(byteCeiling, nextByteCap ?: Int.MAX_VALUE)
+        val out = ArrayList<Prepared<T>>()
+        var total = 2 // `[` と `]`
+        for (s in read) {
+            if (out.size >= countCap) break
+            val json = withUnknownFields(s.json, ingestJson.encodeToJsonElement(serializer, s.item)).toString()
+            val bytes = json.encodeToByteArray().size
+            // 先頭の 1 件は束の上限（413 の次の半分を含む）を超えても単独で載せる（design D14（仮））
+            if (out.isEmpty()) {
+                if (2 + bytes > INGEST_BODY_LIMIT_BYTES) {
+                    hold(s.item, 2 + bytes, HELD_OVER_LIMIT)
+                    continue
+                }
+            } else if (total + 1 + bytes > byteLimit) {
+                break
+            }
+            total += bytes + if (out.isEmpty()) 0 else 1
+            out += Prepared(s, json, bytes)
+        }
+        return out
     }
 
     /**
@@ -262,15 +351,14 @@ class Sender<T : Outboxable>(
         // 行の版は積んだ時のアプリの定数以下なので、A がいまの定数以上なら新しい行は無く、確かめなくてよい
         val ahead = limit != null && limit < currentVersion() && outbox.hasVersionAbove(limit)
         val upTo = limit ?: Int.MAX_VALUE
-        val stored = nextBatch(upTo)
-        if (stored.isEmpty()) return finish(Flushed(0, 0), ContractOutcome(ahead = ahead))
-        val batch = stored.map { it.item }
+        val prepared = nextBatch(upTo)
+        if (prepared.isEmpty()) return finish(Flushed(0, 0), ContractOutcome(ahead = ahead))
+        val batch = prepared.map { it.stored.item }
 
         // **型に通した欄に、行だけが持つ欄を足して送る**（ST49 / design D3（仮））。型に通しただけだと、この版が
         // 知らない欄が落ちる。行をそのまま送ると、古い版が積んだ行に今の型の既定値（`encodeDefaults`）が入らない（review/code.md R21）
-        val body = JsonArray(
-            stored.map { s -> withUnknownFields(s.json, ingestJson.encodeToJsonElement(serializer, s.item)) },
-        ).toString()
+        val body = prepared.joinToString(",", "[", "]") { it.json }
+        val bodyBytes = body.encodeToByteArray().size
         val sentVersion = batch.maxOf { it.contractVersion }
         val verdict = when (val outcome = transport.post(body, sentVersion).also(onOutcome)) {
             is Outcome.Unreachable -> {
@@ -289,7 +377,7 @@ class Sender<T : Outboxable>(
                         outcome.host
                     ),
                 )
-                verdictOf(batch, outcome)
+                verdictOf(batch, outcome, bodyBytes)
             }
         }
         val responded = verdict.responded
@@ -305,6 +393,9 @@ class Sender<T : Outboxable>(
             val stuck = toRemove.toSet()
             logEachSource("outbox_shrink_failed", batch.filter { it.id in stuck })
             removed = 0
+        } else if (heldLedger != null && toRemove.isNotEmpty()) {
+            // 受け付けられて未送信から無くなった。台帳に載っていれば外す（起動し直した後の受理。D10）
+            heldLedger.release(toRemove)
         }
         logEachSource("send", batch)
         // **受理が 0 件のソースも 1 行残す** —— 行が無いのと 0 件なのを読み手に区別させない
@@ -343,6 +434,27 @@ class Sender<T : Outboxable>(
     }
 
     /**
+     * 413 の束（n 件・b バイト）。**何も取り除かない**（CH34 / D5）。次の契機の束を半分以下にする。
+     * 1 件だけの束なら、その行に送らない印を付けるだけで、次の束に半分の規則を当てない。
+     * **束の下限以下の 1 件には印を付けない**（大きさのせいでない 413。どの要求にも 413 を返す送り先で半分を繰り返すと
+     * 1 件まで落ち、小さな記録が台帳に載って 90 日で捨てられなくなる。review/code.md R6・design D15（仮））。
+     * その記録は未送信に残り、次の契機は元の束の上限で送る。
+     */
+    private fun tooLargeVerdict(batch: List<T>, bodyBytes: Int): Verdict {
+        logEachSource("send_too_large", batch, error = "413", bytes = bodyBytes)
+        if (batch.size == 1) {
+            if (bodyBytes > MIN_BATCH_BYTES) hold(batch[0], bodyBytes, HELD_413)
+            nextCountCap = null
+            nextByteCap = null
+        } else {
+            nextCountCap = maxOf(1, batch.size / 2)
+            nextByteCap = bodyBytes / 2
+            byteCeiling = maxOf(MIN_BATCH_BYTES, minOf(BATCH_BODY_LIMIT_BYTES, bodyBytes / 2))
+        }
+        return Verdict(emptyList(), emptyList())
+    }
+
+    /**
      * 未送信から取り除いてよい識別子。**結果は送った順に並ぶ**ので位置で対応づける
      * （docs/collector-contract.md §返る形）。
      *
@@ -352,7 +464,11 @@ class Sender<T : Outboxable>(
      * **一時的な失敗（到達できない・サーバ側の失敗・資格情報の不一致）では 1 件も取り除かない。**
      * 恒久的な拒否と違い、**再び送れば結果が変わる**。
      */
-    private fun verdictOf(batch: List<T>, res: Outcome.Responded): Verdict {
+    private fun verdictOf(batch: List<T>, res: Outcome.Responded, bodyBytes: Int): Verdict {
+        if (res.status == HTTP_PAYLOAD_TOO_LARGE) return tooLargeVerdict(batch, bodyBytes)
+        // 413 以外の応答が来たら、割った束の上限は役目を終える（次の束は元の大きさに戻る）
+        nextCountCap = null
+        nextByteCap = null
         if (res.status == 401) {
             // 資格情報の不一致は**一時的**（合言葉を直せば通る）。捨てると記録が失われる
             logEachSource("send_failed", batch, error = "unauthorized")
