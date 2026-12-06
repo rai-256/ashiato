@@ -120,6 +120,11 @@ pub trait AccessSink: Send + Sync {
     /// （ST45 D8（仮））。**既定は [`AccessSink::record`] へ回す** —— `record` だけを差し替えた試験の偽の口
     /// （書けない口・書いた行を集める口）が、記録を返す口でも同じに効く（review/code.md R13）。
     /// 本物（[`PgAccessSink`]）は渡されたトランザクションに書くよう差し替える。
+    ///
+    /// **既定は渡されたトランザクションの外（`record` の接続）に書く。** 本物の口を包む口（届いた行を
+    /// 手元にも残す口など）は、`record` だけでなくこれも中の口の `record_in_tx` へ回すこと
+    /// —— 回さないと、記録を返す口の読み出しの記録が台帳と別に commit され、台帳が巻き戻っても 200 の行が残る
+    /// （D8（仮）の「同じトランザクション」が崩れる。review/code.md R20）。
     fn record_in_tx<'a>(
         &'a self,
         _conn: &'a mut sqlx::PgConnection,

@@ -895,6 +895,58 @@ async fn st45_read_cursor_matches_from_and_to_with_more_than_six_fractional_digi
     assert_eq!(json_of(&body)["records"].as_array().unwrap().len(), 1);
 }
 
+/// 秒の小数が 7 桁以上の `from`・`to` でも、期間は「from 以上 to 未満」のまま（マイクロ秒へ切り捨てて
+/// 期間の外の記録を返したり、順序の正しい期間を断ったりしない。review/code.md R19）。
+#[tokio::test]
+async fn st45_read_period_with_more_than_six_fractional_digits_stays_half_open() {
+    let w = World::new().await;
+    let sat = w.satellite().await;
+    w.approve(&sat, "location").await;
+    let source = w.source("location").await;
+    let id = w
+        .event(&source, "2026-11-10T09:00:00.000000+09:00", json!({}))
+        .await;
+    let at = |frac: &str| format!("2026-11-10T09:00:00.{frac}{JST}");
+
+    // to は記録より 0.5µs 後 → 記録は to 未満なので返る（切り捨てると to = 記録の時刻になり落ちる）
+    let (status, body) = w
+        .get(
+            Some(&sat.bearer),
+            &uri(
+                "location",
+                &format!("2026-11-10T00:00:00{JST}"),
+                &at("0000005"),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(ids(&json_of(&body)), [id.to_string()]);
+
+    // from は記録より 0.5µs 後 → 記録は from より前なので返らない（切り捨てると from = 記録の時刻になり返る）
+    let (status, body) = w
+        .get(
+            Some(&sat.bearer),
+            &uri(
+                "location",
+                &at("0000005"),
+                &format!("2026-11-11T00:00:00{JST}"),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(ids(&json_of(&body)).is_empty(), "{body}");
+
+    // 同じマイクロ秒の中で from < to → 順序は正しいので断らない（その間に記録は無い）
+    let (status, body) = w
+        .get(
+            Some(&sat.bearer),
+            &uri("location", &at("0000001"), &at("0000009")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(ids(&json_of(&body)).is_empty(), "{body}");
+}
+
 /// HEAD は GET のハンドラへ回らず 405 で断られ、台帳に行を残さない（本文を送らない読みを、返したと残さない。review/code.md R8）。
 #[tokio::test]
 async fn st45_read_head_is_refused_and_leaves_no_ledger_row() {

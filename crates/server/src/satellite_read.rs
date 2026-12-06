@@ -250,12 +250,29 @@ fn micros(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Micros, true)
 }
 
-/// オフセットを持つ RFC 3339 の時刻だけを受ける（D4（仮））。秒の小数はマイクロ秒で切る
-/// （DB の `timestamptz` とカーソルの時刻の細かさ。7 桁以上の `from`・`to` でも次のページのカーソルが一致する。review/code.md R7）。
-fn parse_time(text: &str) -> Option<DateTime<Utc>> {
+/// オフセットを持つ RFC 3339 の時刻だけを受ける（D4（仮））。秒の小数は書かれたまま（切らない）。
+fn parse_exact(text: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(text)
         .ok()
-        .map(|t| t.with_timezone(&Utc).trunc_subsecs(6))
+        .map(|t| t.with_timezone(&Utc))
+}
+
+/// 秒の小数をマイクロ秒（DB の `timestamptz` とカーソルの時刻の細かさ）へ**切り上げる**。
+/// 記録の時刻 `e` はマイクロ秒で持つので、`e >= t ⇔ e >= ceil(t)`・`e < t ⇔ e < ceil(t)` が成り立ち、
+/// 「from 以上 to 未満」の期間が変わらない（切り捨てると期間の外の記録が入り、入るべき記録が落ちる。review/code.md R19）。
+/// 7 桁以上の `from`・`to` でも、カーソルはこの値で一致を見る（review/code.md R7）。
+fn ceil_micros(t: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    let cut = t.trunc_subsecs(6);
+    if cut == t {
+        Some(t)
+    } else {
+        cut.checked_add_signed(chrono::TimeDelta::microseconds(1))
+    }
+}
+
+/// [`parse_exact`] の後に [`ceil_micros`]。
+fn parse_time(text: &str) -> Option<DateTime<Utc>> {
+    parse_exact(text).and_then(ceil_micros)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -333,7 +350,11 @@ pub async fn read_page(
     // 1. パラメータ（invalid_query）
     let period = match (&query.kind, &query.from, &query.to) {
         (Some(kind), Some(from), Some(to)) if !query.malformed && !kind.is_empty() => {
-            parse_time(from).zip(parse_time(to)).filter(|(f, t)| f < t)
+            // 順序は書かれたままの値で見る（同じマイクロ秒の中の from < to を断らない。review/code.md R19）
+            parse_exact(from)
+                .zip(parse_exact(to))
+                .filter(|(f, t)| f < t)
+                .and_then(|(f, t)| ceil_micros(f).zip(ceil_micros(t)))
         }
         _ => None,
     };

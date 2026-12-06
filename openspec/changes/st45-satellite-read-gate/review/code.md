@@ -33,8 +33,9 @@
   (2) 本人が 10:00〜11:00 の滞在を消し、10:20 の `c02-browser-history`（原文も同じ JSON）を、`browser-history`・`location` を承認した衛星が読む → 200 で payload はキーの座標つきのまま。同じ記録に書き出しの判定を当てると `has_coordinates_sql=true`・`excluded_sql_scoped(coordinates_only=true)` が除く（`PROBE export has_coordinates=true export_excludes=true`）。
   本人の答え Q1 の得は「どの記録からも渡らない・書き出しと同じ範囲」、Q4 は「入り口に依らず渡らない」。spec の文は値だけに絞っており、実装は spec どおり。ずれは spec の文と本人の答えの間にある。渡した座標は取り消せない（`loss: exported`）
 - kind: irreversible
+- loss: exported
 - 提案: `candidates` にオブジェクトのキーも入れ（持ち主はそのキー自身の場所）、spec の「座標を見つけた値の欄」を「値かキー」に広げる。2 つの規則（位置の承認なし・消した滞在の時間）のそれぞれに、キーに座標を持つ材料の試験を足す
-- 処置: fixed D27 仮 —— 再現した（settle の席で `st45_fields_hidden_coordinate_shapes_do_not_reach_a_satellite_without_location` を直す前の木に当てると落ちた）。`strip::candidates` にオブジェクトのキーを入れ（持ち主はそのキー自身の欄）、座標を見つけたキーはその欄ごと除く（design D27（仮）。Q1・Q4 と同じ向き）。キーで拾えない書き方は R5 の網（D29（仮））が止める。spec の座標の形の文に「キーも当てる」を足し、2 つの規則（位置の承認なし・消した滞在の時間）のそれぞれに Scenario と試験を足した（`st45_fields_hidden_coordinate_shapes_do_not_reach_a_satellite_without_location`・`st45_erased_hidden_coordinate_shapes_do_not_reach_satellites`。材料の 1 つ目がキーの座標）
+- 処置: escalated —— 衛星に渡した座標は取り消せない（loss: exported）。仮の D27 は別の席（provisional-review.md）が否としたので台帳から外し、deep.md Q6（R1）で本人に返した。本人の答え（`deep-answers-5.txt`: 衛星に渡さず、台帳には親の欄の場所だけ書く）を design D27 に写し、実装済み（`strip::candidates` がキーを当てる・台帳の removed にキーの座標を書かない（commit `6e879941c`））。試験は `st45_fields_hidden_coordinate_shapes_do_not_reach_a_satellite_without_location`・`st45_erased_hidden_coordinate_shapes_do_not_reach_satellites`
 - 判定: ADDRESSED（re-review 1 @ca6d23539d5de20cc6a015f207ff2ed9057e88b2）
 
 ## R2. 台帳に書けずに書き直す `internal` のリクエストの行は、読めていた種類と期間を落とす
@@ -146,8 +147,9 @@
   - 対照の `{"title":"35.6812,139.7671"}` → (a)(b) とも `{}`（欄ごと除いた）
   design の Risks は「書き出しも同じく見落とす」を前提に、この見落としを受け入れている。premises P3（確かさ 2、読んだだけ）は「書き出しの見つけ方に無い書き方は、どの案でも見落とす」としているが、上の 3 形は書き出しの見つけ方の内にある（小数の緯度経度の組と、`lat` の名前と値の組）。見落とすのは、同じ形を値ごとにしか当てない読み出しの側だけである。実測では、これら 3 つの形は書き出しが座標ありと読んで除き、読み出しだけが渡す。本人の Q1 の得「書き出しと同じ範囲」（整合の確認 C1「書き出しが緯度経度と読む欄をすべて抜く」）からずれる。Scenario「どの論理ソースからも…渡らない」の試験は 4 つの形しか置いていないので、この形では落ちない。渡した座標は戻らない（`loss: exported`）。R1（キーの座標）と同じ根で、spec が座標を探す場所を「文字列と数値だけの配列の値・座標の名前のキー」に限っていることが原因
 - kind: irreversible
+- loss: exported
 - 提案: 書き出しと同じ範囲にするなら、`NO_COORD_SOURCES` の記録は欄ごとの判定の前に、記録の原文（または解析した値の全文）に `coord_in_raw_sql` を当て、当たったのに欄で拾えなければ値全体を `{}` にする（D24（仮）と同じ倒し方）。design:259 の前提の文を実測に合わせて直し、上の 3 形とキーの形を「どの論理ソースからも」の試験の材料に足す
-- 処置: fixed D29 仮 —— 欄ごとの除去の後の網（除いた後の残りに書き出しと同じ判定を当て、当たれば値全体を `{}`）で、混ざった配列・`null` を含む数値の配列・前置きの名前の 3 形を止めた。design:259 の Risks の前提の文（「書き出しも見落とす」）を実測に合わせて直し、3 形とキーの形と座標の無い対照（`[1.5, 2]`）を、位置の承認なし・消した滞在の時間の 2 つの試験の材料にした
+- 処置: escalated —— 衛星に渡した座標は取り消せない（loss: exported）。仮の D29 は別の席（provisional-review.md）が否としたので台帳から外し、deep.md Q7（R5）で本人に返した。本人の答え（`deep-answers-5.txt`: 網をかけ、当たった記録は中身を全部 {} にする）は今の実装のとおりで、design D29 の土台と反転条件に写した。試験は R1 と同じ 2 本（混ざった配列・`null` を含む数値の配列・前置きの名前と座標の無い対照を材料に持つ）
 - 判定: ADDRESSED（re-review 1 @ca6d23539d5de20cc6a015f207ff2ed9057e88b2）
 - 判定: ADDRESSED（re-review 2 @d0f4559ab7b3c3857ce6eab8cbfb69badc66f6c9）
 
@@ -405,15 +407,18 @@ R1〜R18 の本文は書き換えない。この回の新しい指摘は無い�
 - 根拠: Asking for `to=2026-01-01T00:00:00.0000005Z` leaves out an event stored at `00:00:00.000000Z`, even though that event is before `to`. A `from` with 7 or more fractional digits pulls in an event up to 1µs before `from`, which breaks the half-open period in D25. If `from=…00.0000001Z` and `to=…00.0000009Z`, both round to the same value and the request is refused as `invalid_query`, although the period is in order.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 3.1 —— `crates/server/src/satellite_read.rs`。再現した（下の試験が直す前の木で `left: [] right: [<id>]` で落ちた）。`parse_time` の切り捨てをやめ、`parse_exact`（書かれたまま）で `from < to` を見てから、`ceil_micros` でマイクロ秒へ切り上げる。記録の時刻はマイクロ秒なので `e >= t ⇔ e >= ceil(t)`・`e < t ⇔ e < ceil(t)` で「from 以上 to 未満」が変わらず、カーソルの一致（R7）も切り上げた値で見る。試験 `st45_read_period_with_more_than_six_fractional_digits_stays_half_open`（to が 0.5µs 後なら返る・from が 0.5µs 後なら返らない・同じマイクロ秒の中の from < to は 200 で空）
 
 ## R20. For some sinks, the access-log row for `/satellite/v1/records` is written outside the read transaction. The default `AccessSink::record_in_tx` ignores the connection it gets and calls `record`, which writes through its own pool. That applies to any sink that overrides only `record`, including the `Tee` wrappers around the real sink in `collector_scope_tests.rs` and `contract_version_tests.rs`. Fix: have wrapping sinks pass `record_in_tx` on to the inner sink, or make the default fail loudly instead of quietly leaving the transaction.
 - 成果物: crates/server/src/access_log.rs:123
 - 根拠: With a `Tee` wrapping `PgAccessSink`, the handler writes a 200 access row in its own commit. If the ledger insert or `tx.commit()` then fails, the ledger work rolls back but the 200 row stays. The error path then adds a 500 row, so one request ends up with two access rows and one of them reports a success that never happened. That breaks the D8 rule that the access row and the ledger commit together.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 7.1 —— `crates/server/src/access_log.rs`。`AccessSink::record_in_tx` の既定がトランザクションの外に書くことと、本物の口を包む口は中の口の `record_in_tx` へ回すことを、トレイトの文に書いた（既定を「大きく落とす」形にしないのは R13 の決定 —— `record` だけを差し替えた書けない口が記録を返す口でも効く —— を保つため）。指摘の 3 つの `Tee`（`collector_scope_tests.rs`・`access_log_tests.rs`・`contract_version_tests.rs`）は `record_in_tx` を本物の `record_in_tx` へ回すようにした。本番の口は `PgAccessSink` だけで、もとから渡されたトランザクションに書く（`access_log.rs` の `impl AccessSink for PgAccessSink`）
 
 ## R21. Refusals made before the approval lookup (`invalid_query`, `unknown_kind`, `field_only_kind`, and `not_approved`) are written to the ledger with `user_id` set to the nil UUID, not the real user. The ledger is append-only and is included in the full export. `insert_request` falls back to `USER_ID` whenever `row.user` is unset. Fix: check whether per-user scoping (FR-29) is acceptable with these placeholder rows, or look up the satellite's owning user before refusing.
 - 成果物: crates/server/src/satellite_read.rs:208
 - 根拠: A satellite sends a request with no `kind`. The request row gets `user_id = 00000000-…`, so in `satellite_read_requests.jsonl` it is not linked to the user whose ledger it belongs to. Any later per-user filter on `user_id` misses these rows, and the append-only trigger stops anyone from fixing them.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: rejected: 置き換えの値ではなく、今の唯一の利用者の値である。利用者は 1 人で `Uuid::nil()` に固定され、承認の行もその値で入る —— `crates/server/src/approvals.rs:25`（`const USER_ID: Uuid = Uuid::nil()`、:644 で `satellite_approval` に bind）・`migrations/202612031200_satellite_kinds.sql:255-256`（最初の承認も `00000000-…` で入れる）。読み出しが使う `a.user_id`（`satellite_read.rs` の承認の引き）も同じ値になるので、承認の前の断りの行と後の行で `user_id` は食い違わない。`core.satellite` には利用者の列が無く（`migrations/202610241200_satellite_credentials.sql:7-15`）、衛星から利用者を引く先も無い。複数の利用者を持つときは承認と同じ所で引き方を変える（R9 で承認の行の利用者を使うようにした所）
