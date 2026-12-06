@@ -12,7 +12,8 @@ import kotlinx.serialization.json.Json
  * 理由の種別・バイト数を、端末のファイルに書く。**起動し直しても読む** ——
  * 起動の時点の上限の見回りは送信より前に走るので、印がまだ付き直していない記録も 90 日の側で捨てないため。
  *
- * - 台帳から外すのは、記録が未送信から無くなったとき（受け付けられた・2 GB の側で捨てた）だけ
+ * - 台帳から外すのは、記録が未送信から無くなったとき（受け付けられた・2 GB の側で捨てた）だけ。
+ *   ほかの経路で無くなった記録（読めない行を退避した・書く前に落ちた）は、起動の時点の見直し（[releaseMissing]）で外す
  * - 書けない・読めないときはログに種別だけ残し、メモリの写しで続ける（次に書けたときに書く）
  * - ログにも台帳にも記録の中身は載せない
  */
@@ -52,6 +53,27 @@ class TooLargeLedger(
         var changed = false
         for (id in ids) if (entries.remove(id) != null) changed = true
         if (changed || dirty) persist()
+    }
+
+    /**
+     * もう未送信に無い識別子を台帳から外す（起動の時点に 1 度。CH34 review/code.md R14）。
+     * 外れないと常駐の通知の「送れない大きな記録 N 件」が下がらず、利用者が直す手段も無い。
+     * `present` は台帳の識別子のうち未送信に残るもの。**読み切れなかった（null）ときは何も外さない**
+     * （外すと、残っている記録が 90 日の側で捨てられる）。外した件数を返す。
+     */
+    fun releaseMissing(present: (Set<String>) -> Set<String>?): Int {
+        val held = ids()
+        val still = if (held.isEmpty()) held else present(held)
+        if (still == null) {
+            log(Telemetry.line("too_large_ledger_reconcile_skipped", source = null))
+            return 0
+        }
+        val gone = held - still
+        if (gone.isNotEmpty()) {
+            release(gone)
+            log(Telemetry.line("too_large_ledger_released_missing", source = null, count = gone.size))
+        }
+        return gone.size
     }
 
     /** 台帳の識別子（90 日の側と知らせの数えが飛ばす集合）。写しを返す */

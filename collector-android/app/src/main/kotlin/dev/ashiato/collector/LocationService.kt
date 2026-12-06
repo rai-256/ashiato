@@ -489,6 +489,7 @@ open class LocationService : Service() {
         )
         sources = buildSources()
         reconcileDestination()
+        reconcileHeldLedger()
         // 起動の時点で 1 度見回る（設定が揃っていなくても上限はかかる。深掘り Q1）
         maintain(force = true)
         watchTimeChange()
@@ -517,6 +518,25 @@ open class LocationService : Service() {
                 Log.w(
                     TAG,
                     Telemetry.line("destination_reconcile_crashed", source = null, error = it.javaClass.simpleName)
+                )
+            }
+        }
+    }
+
+    /**
+     * 送れない記録の台帳から、もう未送信に無い識別子を外す（CH34 review/code.md R14）。台帳が空なら何も読まない。
+     * **主糸の外**（未送信を全部読む。[reconcileDestination] と同じ糸）。
+     */
+    private fun reconcileHeldLedger() {
+        runCollection {
+            runCatching { tooLargeLedger.releaseMissing(outbox::presentOf) }.onFailure {
+                Log.w(
+                    TAG,
+                    Telemetry.line(
+                        "too_large_ledger_reconcile_crashed",
+                        source = null,
+                        error = it.javaClass.simpleName,
+                    ),
                 )
             }
         }

@@ -113,6 +113,22 @@ class Ch34LocationServiceTest {
     }
 
     /**
+     * 台帳が外れる経路（受理・2 GB の側）以外で未送信から無くなった記録は、起動し直したときの見直しで台帳から外れる
+     * （review/code.md R14）。`LocationService` が見直しを呼び忘れると、件数が常駐の通知に残り続ける。
+     */
+    @Test
+    fun `本番の配線で台帳を通らずに未送信から無くなった記録は 起動し直すと台帳と常駐の通知から外れる`() {
+        val service = holdBig()
+        // 読めない行の退避・書く前の異常終了など、台帳を通らない経路で未送信から無くなった
+        assertTrue(service.outboxForTest.remove(listOf("big")))
+
+        val reborn = start()
+        reborn.maintainForTest()
+
+        assertFalse("未送信に無い記録の件数が残った: ${ongoing()}", ongoing()!!.contains("送れない大きな記録"))
+    }
+
+    /**
      * 契約の版の通知の日数は、台帳に載った記録を数えない（review/code.md R7・R11）。
      * `oldestUnsentDays` の関数の層の試験（`Ch34RetentionTest`）だけでは、`LocationService` が台帳を渡し忘れても通った。
      */

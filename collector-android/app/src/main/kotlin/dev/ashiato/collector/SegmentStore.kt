@@ -253,6 +253,26 @@ class SegmentStore<T : Outboxable>(
         true
     }
 
+    /**
+     * 取り除かれていない行の識別子のうち、`ids` に入るもの。**全区切りを読み切れたときだけ**返し、
+     * 区切りの一覧を取れない・読めない区切りがあったときは null（読めなかった行を「無い」と取り違えない。CH34 review/code.md R14）。
+     * 1 件ずつ読んで溜めない。
+     */
+    fun presentOf(ids: Set<String>): Set<String>? {
+        if (!list()) return null
+        val found = HashSet<String>()
+        var complete = true
+        for (s in segments.values.toList()) {
+            val r = forEachLine(s) { _, _, entry ->
+                if (entry != null && entry.item.id in ids) found += entry.item.id
+                true
+            }
+            complete = r != Read.FAILED
+            if (!complete) break
+        }
+        return if (complete) found else null
+    }
+
     /** 全件（試験と診断のため。**送信の経路では使わない**）。 */
     fun readAll(): List<T> {
         val out = ArrayList<T>()

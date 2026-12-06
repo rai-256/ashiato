@@ -154,6 +154,16 @@ class Outbox<T : Outboxable>(
         return DestinationBacklog(count, oldest, newest)
     }
 
+    /**
+     * `ids` のうち、まだ未送信にあるもの。読み切れなかったら null（CH34 / 送れない記録の台帳の見直し。review/code.md R14）。
+     * **全区切りを読む**ので送信の経路では使わない（起動の時点に 1 度だけ、主糸の外で）。
+     */
+    @Synchronized
+    fun presentOf(ids: Set<String>): Set<String>? {
+        if (ids.isEmpty()) return emptySet()
+        return store.presentOf(ids)?.let { found -> found + unwritten.map { it.item.id }.filter { it in ids } }
+    }
+
     /** いま溜まっているもの全部。**試験と診断のため** —— 送信は `head` を使う。 */
     @Synchronized
     fun snapshot(): List<T> = store.readAll() + unwritten.map { it.item }

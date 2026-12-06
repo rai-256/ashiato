@@ -305,6 +305,43 @@ class Ch34RetentionTest {
         assertFalse(ledgerFile.readText().contains(secret))
     }
 
+    /** 台帳が外れる経路（受理・2 GB の側）以外で未送信から無くなった記録は、起動の時点の見直しで外れる（review/code.md R14） */
+    @Test
+    fun `起動の見直しで、もう未送信に無い識別子だけが台帳から外れ、通知の件数が下がる`() {
+        val first = openLedger()
+        st.records.add(req("gone", raw = bigRaw))
+        st.records.add(req("kept", raw = bigRaw))
+        // 2 件の束の 413 → 半分（1 件）の束で 1 件ずつ断られ、両方に印が付く
+        val s = sender(first, { tooLarge })
+        repeat(3) { s.flush() }
+        assertEquals(setOf("gone", "kept"), first.ids())
+        // 台帳を通らない経路で未送信から無くなった（読めない行の退避・異常終了で失われた行に当たる）
+        assertTrue(st.records.remove(listOf("gone")))
+
+        val second = openLedger()
+        assertEquals(1, second.releaseMissing(st.records::presentOf))
+
+        assertEquals(setOf("kept"), second.ids())
+        assertEquals("ファイルにも書かれていない", setOf("kept"), openLedger().ids())
+        val alerts = Alerts()
+        notifier(second, alerts).update()
+        assertTrue(alerts.text!!, alerts.text!!.endsWith("送れない大きな記録 1 件"))
+    }
+
+    @Test
+    fun `未送信を読み切れなかったときは、起動の見直しで台帳から何も外さない`() {
+        val ledger = openLedger()
+        st.records.add(req("held", raw = bigRaw))
+        holdBy413(ledger, "held")
+        val lines = mutableListOf<String>()
+        val reopened = openLedger { lines += it }
+
+        assertEquals(0, reopened.releaseMissing { null })
+
+        assertEquals(setOf("held"), reopened.ids())
+        assertTrue(lines.any { it.startsWith("kind=too_large_ledger_reconcile_skipped") })
+    }
+
     @Test
     fun `台帳を書けないときは種別だけをログに残し、メモリの写しで続ける`() {
         // 親が通常のファイルなので、書けない

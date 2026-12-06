@@ -3105,6 +3105,12 @@ mod tests {
         assert!(!rt2.events.is_empty(), "未送信の行は起動し直しても残る");
         rt2.send_at(t(500));
         rt2.send_at(t(510));
+        // 印が付き直したこと（付かずに終わっても通知は出ないので、件数を見ないと区別できない。review/code.md R17）
+        assert_eq!(
+            rt2.ingest.too_large().count,
+            1,
+            "起動し直した後に印が付き直していない"
+        );
         assert_eq!(toasts.too_large.lock().unwrap().len(), 1);
     }
 

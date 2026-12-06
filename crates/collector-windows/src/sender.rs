@@ -149,10 +149,10 @@ pub struct Sender {
     /// 契約の版で断られた（`unknown_field` / `contract_unsupported`）まま未送信に残っている行（final review R2）。
     /// `skipped` にも入る。止まっている間も 1 契機に 1 件だけ当たり直し、受け付けられたら全部の印を外す
     version_rejected: HashSet<uuid::Uuid>,
-    /// 送らない行（行の識別子 → 送る本文でのバイト数）。メモリだけに持ち、`skipped` とは別（CH34 D6）。
+    /// 送らない行（行の識別子 → 理由と、その 1 件だけの束の本文のバイト数）。メモリだけに持ち、`skipped` とは別（CH34 D6）。
     /// 1 件だけの束で 413 になった行と、1 件で `INGEST_BODY_LIMIT_BYTES` を超える行。
     /// `retry_all` と `clear_skipped` では消さない。起動し直すと消える（前者は再び送る）
-    too_large: HashMap<uuid::Uuid, usize>,
+    too_large: HashMap<uuid::Uuid, (HeldReason, usize)>,
     /// 直前の 413 で断られた束（件数・バイト数）。次の束を半分にするために、次の 1 回だけ使う（D5）
     refused: Option<(usize, usize)>,
     /// この送り手の束のバイトの上限。2 件以上の束が 413 になるたびに縮み、起動し直すまで戻らない（D5）
@@ -160,12 +160,21 @@ pub struct Sender {
     last: SendOutcome,
 }
 
+/// 送らない印を付けた理由（CH34 D6・D7）。携帯の `HELD_413` / `HELD_OVER_LIMIT` と同じ 2 種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HeldReason {
+    /// 1 件だけの束で 413 になった（D6 の (a)）
+    Refused413,
+    /// 1 件で `INGEST_BODY_LIMIT_BYTES` を超えるので送らない（D6 の (b)）
+    OverLimit,
+}
+
 /// 送らない行の読み口（CH34 D6）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Withheld {
     /// 送らない行の件数
     pub count: usize,
-    /// 送らない行を 1 件ずつ送るときの本文のバイト数の合計
+    /// 送らない行を 1 件ずつ送るときの本文（`[` と `]` を含む）のバイト数の合計。携帯の台帳のバイト数と同じ定義
     pub bytes: usize,
     /// そのうち、1 件で `INGEST_BODY_LIMIT_BYTES` を超えるために送らない行の件数（残りは 413 で断られた行）
     pub over_limit: usize,
@@ -211,11 +220,11 @@ impl Sender {
         ids.sort();
         Withheld {
             count: ids.len(),
-            bytes: self.too_large.values().sum(),
+            bytes: self.too_large.values().map(|(_, b)| b).sum(),
             over_limit: self
                 .too_large
                 .values()
-                .filter(|b| **b > INGEST_BODY_LIMIT_BYTES)
+                .filter(|(r, _)| *r == HeldReason::OverLimit)
                 .count(),
             ids,
         }
@@ -303,7 +312,8 @@ impl Sender {
             let len = serde_json::to_string(c)?.len();
             if len + 2 > INGEST_BODY_LIMIT_BYTES {
                 // 1 件だけでも取り込み口の上限を超える。送らずに残す（捨てない・切り詰めない。D6）
-                self.too_large.insert(c.id(), len + 2);
+                self.too_large
+                    .insert(c.id(), (HeldReason::OverLimit, len + 2));
                 continue;
             }
             let add = len + usize::from(!batch.is_empty());
@@ -330,8 +340,6 @@ impl Sender {
                 accepted: 0,
             });
         }
-        // 半分の規則は次の 1 回だけ
-        self.refused = None;
         let header_version = batch
             .iter()
             .map(|i| i.contract_version())
@@ -341,7 +349,12 @@ impl Sender {
         let body = serde_json::to_string(&batch)?;
         self.last.posted = true;
         let reply = match transport.post(self.path, &body, header_version) {
-            Ok(r) => r,
+            // 半分の規則は、応答が来た次の 1 回だけで役目を終える（413 ならこの後で立て直す）。
+            // 網の失敗では消さない —— 消すと、断られた束と同じ大きさの束を次に送りうる（携帯と同じ。review/code.md R15）
+            Ok(r) => {
+                self.refused = None;
+                r
+            }
             Err(e) => {
                 // **一時的な失敗。未送信はそのまま残す**（FR-10）
                 log(telemetry::line(
@@ -386,7 +399,8 @@ impl Sender {
                 // 半分を繰り返すと 1 件まで落ち、小さな行に印が付いてしまう。review/code.md R5・design D15（仮））。
                 // その行は未送信に残り、次の契機は元の束の上限で送る（同じ束にならない）
                 if body.len() > BATCH_BODY_FLOOR_BYTES {
-                    self.too_large.insert(only.id(), body.len() - 2);
+                    self.too_large
+                        .insert(only.id(), (HeldReason::Refused413, body.len()));
                 }
             } else {
                 self.refused = Some((batch.len(), body.len()));
@@ -1486,6 +1500,33 @@ mod tests {
         assert_eq!(o.len(), 3);
     }
 
+    /// 413 の後の半分の束が網の失敗で終わっても、半分の規則は次の契機に残る（携帯と同じ。review/code.md R15）。
+    /// 断られた束が 128 KiB 未満だと覚えた上限は下限の 65,536 に止まるので、規則が消えると断られた束の半分を超えて載る
+    #[test]
+    fn ch34_too_large_halving_survives_a_network_failure() {
+        let (_tmp, mut o) = outbox_of((0..100).map(|n| row_of(n, 1_000)));
+        let mut s = Sender::ingest();
+        let refuse = Gate::new(0);
+        s.flush(&mut o, &refuse, Some(1), &mut quiet()).unwrap();
+        let first = refuse.last();
+        assert_eq!(count_of(&first), 100);
+        assert!(first.len() < 2 * BATCH_BODY_FLOOR_BYTES);
+        // 半分にした束が届かなかった
+        let down = FakeTransport::with(vec![None]);
+        s.flush(&mut o, &down, Some(1), &mut quiet()).unwrap();
+        let halved = count_of(&down.seen.borrow()[0]);
+        assert!(halved <= 50, "{halved}");
+        // 次の契機も半分のまま
+        let ok = Gate::new(usize::MAX);
+        let f = s.flush(&mut o, &ok, Some(1), &mut quiet()).unwrap();
+        assert_eq!(f.sent, halved);
+        assert!(ok.last().len() <= first.len() / 2);
+        // 応答が来たら規則は役目を終え、覚えた上限（下限 65,536）で送る
+        let g = s.flush(&mut o, &ok, Some(1), &mut quiet()).unwrap();
+        assert!(g.sent > 50, "{}", g.sent);
+        assert_eq!(o.len(), 100 - f.sent - g.sent);
+    }
+
     // Scenario: 413 を返す送り先に、同じ束を 2 回続けて送らない
     #[test]
     fn ch34_too_large_does_not_repeat_the_same_batch() {
@@ -1555,6 +1596,9 @@ mod tests {
         assert_eq!(o.len(), 4);
         let head = o.snapshot()[0].id;
         assert_eq!(s.too_large().ids, vec![head]);
+        // バイト数は断られた本文（`[` と `]` を含む）の長さ。理由は 413（携帯の台帳と同じ定義。review/code.md R16）
+        let w = s.too_large();
+        assert_eq!((w.bytes, w.over_limit), (t.last().len(), 0));
         let f = s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
         assert_eq!((f.sent, f.accepted), (3, 3));
         assert!(!t.last().contains("app-0-"), "断られた行をまた載せた");

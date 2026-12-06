@@ -1330,9 +1330,10 @@ mod tests {
         let dir = "p".repeat(255);
         let v = Visit::vanished(Browser::Chrome, &dir, Utc::now(), items).unwrap();
         let n = ch34_body_bytes(&v);
+        // 件数が多すぎないこと（最大の大きさの行が 256 KiB 以下）
         assert!(n <= 262_144, "{n} バイト");
-        // 件数が多すぎないこと（余白が 2 倍を超えるなら定数が小さすぎる）
-        assert!(n * 2 > 262_144 / 2, "{n} バイトで余白が大きすぎる");
+        // 件数が少なすぎないこと（最大の大きさの行が 256 KiB の半分以下なら、定数が小さすぎる。review/code.md R17）
+        assert!(n > 262_144 / 2, "{n} バイトで余白が大きすぎる");
     }
 
     // Scenario: 同じ取得をやり直すと、同じ区切りの「消えた」記録になる
