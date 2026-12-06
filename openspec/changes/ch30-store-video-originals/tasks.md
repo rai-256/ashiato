@@ -31,7 +31,7 @@
 
 ## Task 1: サーバが動画の原本と動画の欠けを受け、量に動画を数える
 
-- [ ] 1.1 `crates/server/src/media.rs`・`media_missing.rs`・`media_summary.rs` で、原本を持つソースを画像の 3 つと `c01-video` にする（design D1・D4）: `put_inner` の動画の断り（`Failure::VideoNotAccepted`）を外し、`find_record`・`on_disk`・`media_missing` の `validate`・`media_summary` の置いた原本と待ちを `c01-video` にも当てる。
+- [x] 1.1 `crates/server/src/media.rs`・`media_missing.rs`・`media_summary.rs` で、原本を持つソースを画像の 3 つと `c01-video` にする（design D1・D4）: `put_inner` の動画の断り（`Failure::VideoNotAccepted`）を外し、`find_record`・`on_disk`・`media_missing` の `validate`・`media_summary` の置いた原本と待ちを `c01-video` にも当てる。
   量の読み出しの待ちは今どおり欠けのある記録を数えず、欠けの件数は同じ内容ハッシュの原本が `core.media_original` にあるものを数えない（欠けの行は消さない）。`docs/openapi.json` を作り直す。
   `crates/server/src/media_tests.rs` の `/// Scenario: 動画の原本は受け取られない` の試験を、`// Scenario: 動画の原本は受け取られ、撮影の年/月のフォルダに置かれる`（撮影時刻 `2026-12-06T10:15:00+09:00`・元の名前 `PXL_20261206_011500000.mp4` → `2026/12/20261206-101500_PXL_20261206_011500000.mp4`）に書き直す。
   動画の欠けが断られることを前提にした `crates/server/src/media_missing_tests.rs` の `st09_miss_bad_items_are_refused_one_by_one`（`c01-video` の欠けを断る assert）を、`c01-video` を受ける形に直す（`review/spec.md` R12）。
