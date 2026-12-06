@@ -1,11 +1,13 @@
 {
   "status": "accepted",
-  "digest": "aae4401f308cc298111763eb45624a3639257365d2a2b1bee1c986a34c37ef30",
-  "head": "c58ba33a7274cee988e232bac029dec7cf77bafa",
-  "answers": "deep-answers-2.txt",
+  "digest": "c05e06760ac840d089c406254026006ed4013f8a79f4d0be3fb15301540c7135",
+  "head": "9105183c4b6546f3ef78752c3fb8dfc9ef25610f",
+  "answers": "deep-answers-4.txt",
   "picked": "合意する",
-  "notes": [],
-  "at": "2026-12-06T01:16:42Z",
+  "notes": [
+    "補足: AI が確かめて答えた。前回の合意からの GO 資料の差分は、本人の答え（第 2 回 Q3・Q4）と、それに従う仮の決定 D9・D16・D17（通知の出し方の細部・チャネル名・CH33 を前提に足す）を写したものだけだった。仮の決定は確認バッチで見る。"
+  ],
+  "at": "2026-12-06T11:39:08Z",
   "minor_accepted": [
     {
       "id": "IMP-01",
