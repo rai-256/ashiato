@@ -179,7 +179,7 @@ Scenario ではない —— 完了の判定の実地の確かめ（design D11�
 Q4 は今の作り（半分を超える先頭はその 1 件だけで送る）のままで、コードは変えない。整合の確認 `docs/audit/2026-12-07-ch34-fr8-q3-consistency.md` の C2・C5・K1・K2 をここで受ける。
 CH34 が書いた試験（`ch34_` / `Ch34*`）は、1 回の 413 で印を期待するところを、続けて 3 回の 413 にしてから確かめる形に直してよい（Scenario の名前と期待する結果は spec のとおり）。CH34 より前からある試験は今どおり書き換えずに通す。
 
-- [ ] 11.1 PC（`crates/collector-windows/src/sender.rs`）: 1 件だけの束の 413 で、`body.len() > BATCH_BODY_FLOOR_BYTES` の条件を外し、記録ごとの 413 の数を持つ（メモリだけ）。
+- [x] 11.1 PC（`crates/collector-windows/src/sender.rs`）: 1 件だけの束の 413 で、`body.len() > BATCH_BODY_FLOOR_BYTES` の条件を外し、記録ごとの 413 の数を持つ（メモリだけ）。
   印が付くか受理されるまでは、束の上限を下げず、次の契機の束も同じ 1 件だけにする（元の上限の束に戻さない）。その間の 413 を通算で数え、3 回で `too_large` に `Refused413` で入れ、次の契機で後ろを流す（D15）。
   その間に 413 以外の応答（500 など）が返っても、応答が来なかった回（網の失敗・時間切れ）でも、数を 0 に戻さず、次の契機も同じ 1 件だけを送る。1 件ごとの結果で断られたら今どおり飛ばし、数を消す。数はメモリだけ（D16（仮））。2 件以上の束の 413 は今どおり（D5）。
   `Refused413` の印を付けた時刻を持ち、24 時間経った記録は次の契機でその 1 件だけの束で送る（その契機の要求はそれだけ）。受理で取り除き、413 かそのほかの応答なら印を残して 24 時間を数え直し、応答が来なければ次の契機でもう一度その 1 件だけを送る。`OverLimit` の印は送り直さない（D17（仮））。
@@ -204,7 +204,7 @@ CH34 が書いた試験（`ch34_` / `Ch34*`）は、1 回の 413 で印を期待
   検証: `bash -c '! grep -nF "65,536 バイト以下の 1 件" docs/collector-contract.md && ! grep -nF "65,536 バイトを超えるもの" docs/collector-contract.md && ! grep -nF "同じ束を 2 回続けて送らない" docs/collector-contract.md && grep -Fq "続けて 3 回" docs/collector-contract.md && grep -Fq "24 時間ごとに 1 件だけで送り直す" docs/collector-contract.md'` rc=0
   絞った検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-collector-windows ch34_'` rc=0
 
-- [ ] 11.2 携帯（`collector-android/.../Sender.kt` の `tooLargeVerdict` と `nextBatch`）: 11.1 と同じ規則を入れる —— `bodyBytes > MIN_BATCH_BYTES` の条件を外し、記録ごとの 413 の数（メモリだけ）、3 回に届くまでは印を付けず次の契機も同じ 1 件だけ、続けて 3 回で `HELD_413` の印と台帳（`TooLargeLedger`）への記入、
+- [x] 11.2 携帯（`collector-android/.../Sender.kt` の `tooLargeVerdict` と `nextBatch`）: 11.1 と同じ規則を入れる —— `bodyBytes > MIN_BATCH_BYTES` の条件を外し、記録ごとの 413 の数（メモリだけ）、3 回に届くまでは印を付けず次の契機も同じ 1 件だけ、続けて 3 回で `HELD_413` の印と台帳（`TooLargeLedger`）への記入、
   印が付くか受理されるまで同じ 1 件だけを送り、その間の 413 を通算で数える（500 などの応答・`Outcome` の網の失敗で 0 に戻さない。1 件ごとの結果で断られたら今どおり飛ばして数を消す）、`HELD_413` の印は 24 時間経ったら次の回にその 1 件だけで送り直し（受理で未送信と台帳から外す。413 かそのほかの応答なら印と台帳を残して 24 時間を数え直す）、`over_limit` は送り直さない。
   時刻は `Sender` に注入できる時計（`() -> Long` の形。既定は今の時刻）から読む。印を付けた時刻はメモリだけに持つ（起動し直したら今どおり再び送る。台帳は外さない）。常駐の通知の語は変えない（D18（仮））。記録・生存信号・破棄の報告・原本の欠けの報告の送り手に同じに当たる。
   試験（`app/src/test/.../Ch34Single413Test.kt`。JUnit4 + 偽の送り先と偽の時計）: 11.1 の試験と同じ 11 の場面（印と一緒に台帳に載る・載らない、24 時間後の受理で台帳から外れる、を確かめる。起動し直しは新しい `Sender` を同じ台帳から作る）。
