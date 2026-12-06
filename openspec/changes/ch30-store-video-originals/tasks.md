@@ -94,13 +94,13 @@
 
 ## Task 8: 携帯が空きのレベルと、自宅に保存されていない大きい動画を OS の通知で知らせる
 
-- [ ] 8.1 `collector-android` に `StorageNotice.kt`（レベルと保存した状態から、音つき・音なしの差し替え・黙って消す・変えないを決める純粋な関数と、`SharedPreferences` に保存する状態）・`StorageNotifier.kt`（通知チャネル `storage`「自宅への保存」・レベルごとの決まった文面に空きの GB と残り日数）・`StoragePoller.kt`（`GET /media/storage` を引く）を足し、
+- [x] 8.1 `collector-android` に `StorageNotice.kt`（レベルと保存した状態から、音つき・音なしの差し替え・黙って消す・変えないを決める純粋な関数と、`SharedPreferences` に保存する状態）・`StorageNotifier.kt`（通知チャネル `storage`「自宅への保存」・レベルごとの決まった文面に空きの GB と残り日数）・`StoragePoller.kt`（`GET /media/storage` を引く）を足し、
   `LocationService.kt` で途切れの問い合わせ（`OutagePoller`）と同じ契機・同じ単一スレッドの executor で 1 回だけ引く（design D9（仮））。届かない・失敗のときは変えない。通知を出せなければログに残して続ける。
   試験（`app/src/test/.../Ch30StorageNoticeTest.kt`。Robolectric・偽の問い合わせ）: `// Scenario: レベルが soon になると音つきの通知が 1 通出る`・`// Scenario: 同じレベルが続く間は音を鳴らさずに通知が残る`・`// Scenario: レベルが重くなるとまた音が鳴る`・`// Scenario: レベルが軽くなると音を鳴らさずに差し替わる`・`// Scenario: レベルが ok に戻ると通知が黙って消える`・
   `// Scenario: サーバに届かない間は空きの通知が変わらない`・`// Scenario: 収集アプリを起動し直しても同じレベルでは鳴らない`・`// Scenario: 空きの通知に記録の値が載らない`・`// Scenario: 空きの通知は専用のチャネルで出る`・`// Scenario: GET /media/storage は途切れの問い合わせの契機で 1 回`・`// Scenario: 空きの通知を出せなくても収集は止まらない`
   検証: `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch30StorageNoticeTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch30StorageNoticeTest*.xml | grep -c "<testcase ")" -ge 11'` rc=0 / `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Outage*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Outage*.xml | grep -c "<testcase ")" -ge 1'` rc=0
 
-- [ ] 8.2 `collector-android` に `UnsavedVideoNotice.kt`（送れない大きい動画の件数と保存した状態（最後に音を鳴らした件数・出ているか）から、音つき・音なしの差し替え・黙って消す・変えないを決める純粋な関数と、`SharedPreferences` に保存する状態）を足し、
+- [x] 8.2 `collector-android` に `UnsavedVideoNotice.kt`（送れない大きい動画の件数と保存した状態（最後に音を鳴らした件数・出ているか）から、音つき・音なしの差し替え・黙って消す・変えないを決める純粋な関数と、`SharedPreferences` に保存する状態）を足し、
   `StorageNotifier.kt` に、同じチャネル `storage` で空きの通知とは別の id の通知（題「自宅に保存されていない動画が N 本あります」・本文「1 GiB を超えて送れませんでした。PC へ写すまで携帯から消さないでください。一覧は稼働状況の画面にあります」）を足す。
   件数は 8.1 の `StoragePoller` が引いた応答の `too_large_videos.count` から取る。読む契機は 2 つ（design D16。深掘り第 3 回 Q5）: 8.1 の途切れの問い合わせの契機と、`c01-video` の欠け `too_large` の報告（`POST /media/missing`）が受け取られた送信の回の直後（`Retention.kt` の送信の回で `missing` の flush が受け取らせた報告に `too_large` の `c01-video` があれば、同じ単一スレッドの executor に `GET /media/storage` を 1 回積む。同じ回の報告が何本でも 1 回。報告が届かない間は読まない。この読みでは空きのレベルは決めない）。どちらの契機でも送れない大きい動画の通知は同じ決め方を通す。届かない・失敗のときは変えない。通知を出せなければログに残して続ける（design D4・D16）。
   試験（`app/src/test/.../Ch30UnsavedVideoNoticeTest.kt`。Robolectric・偽の問い合わせ）: `// Scenario: 送れない大きい動画が増えると音つきの通知が 1 通出る`・`// Scenario: 送れない大きい動画の欠けの報告が受け取られると、途切れの問い合わせを待たずに通知が出る`・`// Scenario: 送れない大きい動画の欠けの報告が届かない間は読み直さない`・`// Scenario: 同じ送信の回で送れない大きい動画の欠けの報告が 2 本受け取られても、読み直しは 1 回`・`// Scenario: 送れない大きい動画の件数が変わらない間は音を鳴らさずに通知が残る`・`// Scenario: 送れない大きい動画がさらに増えるとまた音が鳴る`・
