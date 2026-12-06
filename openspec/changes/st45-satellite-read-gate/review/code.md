@@ -47,6 +47,7 @@
 - 処置: fixed 7.1 —— 再現した（直す前は `internal` の行の `kind_id`・`period_from` が空）。`RequestRow` を呼び出し側（`satellite_api::records_get`）が持ち、`read_page` が読めたものを埋め、落ちたときは `record_internal(…, &row)` がその種類・期間・カーソルの位置で書く。`st45_audit_unwritable_ledger_leaves_one_internal_row` に種類と期間の列の確かめを足した。design D8（仮）に 1 文足した
 - 判定: ADDRESSED（re-review 1 @ca6d23539d5de20cc6a015f207ff2ed9057e88b2）
 - 判定: ADDRESSED（re-review 2 @d0f4559ab7b3c3857ce6eab8cbfb69badc66f6c9）
+- 判定: ADDRESSED（re-review 3 @dfcb2b3bd70c7c8a9777c96e88b76a71fb43cfa3）
 
 ## R3. 台帳の量の反転条件は当たっていて、design が用意した持ち替え（ハッシュを bytea に・識別子を配列に）では閾値の下に戻らない
 - 成果物: `openspec/changes/st45-satellite-read-gate/design.md:192`（D18（仮）の反転条件）・`:198`（年の量 約 25 GB。1 割の約 1.2 GB を超えると本人が書いた）/ `tools/st45-ledger-volume.sh` / tasks.md 13.1
@@ -218,6 +219,7 @@
 - 処置: fixed 3.1 —— 再現した（`st45_read_cursor_matches_from_and_to_with_more_than_six_fractional_digits` が直す前は 2 ページ目で 400）。`parse_time` が秒の小数をマイクロ秒で切る（DB の `timestamptz` とカーソルと同じ細かさ。SQL へ渡る値は前から切られていた）
 - 判定: ADDRESSED（re-review 1 @ca6d23539d5de20cc6a015f207ff2ed9057e88b2）
 - 判定: ADDRESSED（re-review 2 @d0f4559ab7b3c3857ce6eab8cbfb69badc66f6c9）
+- 判定: ADDRESSED（re-review 3 @dfcb2b3bd70c7c8a9777c96e88b76a71fb43cfa3）
 
 ## R8. A HEAD request to `/satellite/v1/records` writes ledger rows saying records were returned, though none were sent. axum's `get()` also sends HEAD to `records_get`, which runs `read_page` and commits `satellite_read_request` (`ok`, returned=N) and N `satellite_read_record` rows; the body is then dropped. Fix: refuse HEAD with `method_not_allowed` (route only GET), or skip the ledger write for HEAD.
 - 成果物: crates/server/src/lib.rs:4845
@@ -235,6 +237,7 @@
 - 処置: fixed 3.1 —— 台帳のリクエストの行と記録の行の `user_id` を、読んだ記録の持ち主（承認の行の `user_id`。`LocationScope::of_user` に渡すのと同じ値）にした。承認を引く前の断り（と、そこまでで落ちた `internal`）は 1 人の利用者の番号のまま。`st45_read_ledger_rows_carry_the_user_of_the_approval` を足し、design D18（仮）に 1 文足した
 - 判定: ADDRESSED（re-review 1 @ca6d23539d5de20cc6a015f207ff2ed9057e88b2）
 - 判定: ADDRESSED（re-review 2 @d0f4559ab7b3c3857ce6eab8cbfb69badc66f6c9）
+- 判定: ADDRESSED（re-review 3 @dfcb2b3bd70c7c8a9777c96e88b76a71fb43cfa3）
 
 ## R10. The records query does not fold duplicates. Two live, unwithheld rows with the same `content_hash` (or the same browser visit from two PCs) both go to the satellite, while the screen shows them as one (`folded_by_hash_sql` / `folded_visit_sql` are only used to propagate the withhold mark). Fix: check whether the design wants folding. If so, keep only the representative row, as `day_records` does.
 - 成果物: crates/server/src/satellite_read.rs:393
@@ -244,6 +247,7 @@
 - 処置: rejected: design D7（仮）が「同じ内容ハッシュの行・2 台の PC から届いた同じ訪問は、まとめずに行ごとに返す（識別子と時刻を行のまま保ち、カーソルの位置が 1 つに決まる）」と決めていて、spec satellite-platform の Scenario `印の無い重複の行は、まとめずにどちらも返る`（`specs/satellite-platform/spec.md:101`）がそのとおりの振る舞いを求め、`crates/server/src/st45_read_tests.rs:560` の試験が固定している。指摘の筋書き（2 台の PC の同じ訪問が 2 件返る）は仕様どおりの振る舞いで、まとめた形で読みたいときはパラメータを版 1 の中の追加として足す（D7（仮）の反転条件）
 - 判定: ADDRESSED（re-review 1 @ca6d23539d5de20cc6a015f207ff2ed9057e88b2）
 - 判定: ADDRESSED（re-review 2 @d0f4559ab7b3c3857ce6eab8cbfb69badc66f6c9）
+- 判定: ADDRESSED（re-review 3 @dfcb2b3bd70c7c8a9777c96e88b76a71fb43cfa3）
 
 ## R11. A doc comment is now attached to the wrong constant. The new `SATELLITE_READ_REQUEST_COLUMNS` was inserted between ST38's comment "衛星の承認（ST38）…" and `SATELLITE_APPROVAL_COLUMNS`. That comment now documents the ledger columns, and the approval columns have no doc. Fix: move the comment back above `SATELLITE_APPROVAL_COLUMNS` and give the two ledger constants their own comments.
 - 成果物: crates/server/src/export.rs:528
@@ -269,6 +273,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 3.1 —— `AccessSink::record_in_tx` の既定を `record` へ回す形にし、本物（`PgAccessSink`）だけが渡されたトランザクションに書くよう差し替えた。`record` だけを差し替えた偽の口（書けない）で記録を返す口が 500 になり、台帳に `internal` が残ることを `st45_read_sink_overriding_only_record_also_governs_the_records_route` で確かめた
 - 判定: ADDRESSED（re-review 1 @ca6d23539d5de20cc6a015f207ff2ed9057e88b2）
+- 判定: ADDRESSED（re-review 3 @dfcb2b3bd70c7c8a9777c96e88b76a71fb43cfa3）
 
 ## R14. Branch commits use the subjects `chore(ST45):` (23) and `docs(st45):` (4). CLAUDE.md says: "コミットは `feat:` / `fix:` / `docs:` / `chore:` + 日本語 1 行". Fix: use bare `chore:` / `docs:`, or update the rule if scoped prefixes are intended (these commits come from the graph).
 - 成果物: CLAUDE.md:1
@@ -290,6 +295,7 @@ Minor で merge を止めないもの（R にしない）: 台帳の量の道具
 - 提案: ページを組ごとの `min(event_time)`・`max(event_time)` にまとめ、窓の events の枝をその組と `[組の min, 組の max]`（と組ごとに `event_time > max` の最初の 1 行を `LIMIT 1`）の範囲に絞って `event_by_source_time` の範囲引きにする。直したら書庫の規模で EXPLAIN ANALYZE を取り D16 に「計画:」として残す。後に回すなら D16 に反転条件として書き、13.1 で時間も測る
 - 処置: fixed D16 —— 再現した（70 万行の合成の表・ページは真ん中の 1,000 件で、直す前の形は `Rows Removed by Join Filter: 300499500`・31.5 秒）。窓のページの絞りを、ページの記録の組ごとの `[組の最小の時刻, 組の最大の時刻（消した時間の最後の終わりで頭を打つ）]` の範囲引きと、その後の組の最初の 1 行（`LATERAL … LIMIT 1`）に替えた（`page_groups`）。同じ表で 26 ms、ソースの最後のページでも 23 ms。計画（`event_by_source_time` の範囲引きと `Limit`）と、`OFFSET 0`・`IS TRUE` を外したときの計画を design D16（仮）に「計画:」として書いた。書き出し（`ExcludedScope::EXPORT`）の文字列は変わらない
 - 判定: ADDRESSED（re-review 2 @d0f4559ab7b3c3857ce6eab8cbfb69badc66f6c9）
+- 判定: ADDRESSED（re-review 3 @dfcb2b3bd70c7c8a9777c96e88b76a71fb43cfa3）
 
 ## R16. 公開する契約の `SatelliteRefusal.error` の説明が版 1 の値を並べるのに、記録の読み出しの 4 つの断り（`invalid_query`・`field_only_kind`・`not_approved`・`invalid_cursor`）が無い（Task 9 F2 が未処置）
 - 成果物: `crates/server/src/satellite_api.rs`（:133-138 の doc コメント）/ `docs/satellite-api/v1/openapi.json`・`docs/satellite-api/v1/README.md`（ここから生成）
@@ -314,6 +320,7 @@ Minor で merge を止めないもの（R にしない）: 台帳の量の道具
 - 提案: `?` 相当で誤りを返し、`internal` の経路に乗せる
 - 処置: fixed 3.1 —— `serde_json::to_vec(&record)` の失敗を `sqlx::Error::Encode` にして `?` で返す。`read_page` の誤りは `records_get` の `internal` の経路（トランザクションを捨て、`record_internal` で `internal` の行を書き直し、500）に乗り、空のバイト列とそのハッシュは本文にも台帳にも入らない
 - 判定: ADDRESSED（re-review 2 @d0f4559ab7b3c3857ce6eab8cbfb69badc66f6c9）
+- 判定: ADDRESSED（re-review 3 @dfcb2b3bd70c7c8a9777c96e88b76a71fb43cfa3）
 
 ## final review（5fa4a84..8360e7e）: 指摘なし
 
@@ -408,6 +415,7 @@ R1〜R18 の本文は書き換えない。この回の新しい指摘は無い�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 3.1 —— `crates/server/src/satellite_read.rs`。再現した（下の試験が直す前の木で `left: [] right: [<id>]` で落ちた）。`parse_time` の切り捨てをやめ、`parse_exact`（書かれたまま）で `from < to` を見てから、`ceil_micros` でマイクロ秒へ切り上げる。記録の時刻はマイクロ秒なので `e >= t ⇔ e >= ceil(t)`・`e < t ⇔ e < ceil(t)` で「from 以上 to 未満」が変わらず、カーソルの一致（R7）も切り上げた値で見る。試験 `st45_read_period_with_more_than_six_fractional_digits_stays_half_open`（to が 0.5µs 後なら返る・from が 0.5µs 後なら返らない・同じマイクロ秒の中の from < to は 200 で空）
+- 判定: ADDRESSED（re-review 3 @dfcb2b3bd70c7c8a9777c96e88b76a71fb43cfa3）
 
 ## R20. For some sinks, the access-log row for `/satellite/v1/records` is written outside the read transaction. The default `AccessSink::record_in_tx` ignores the connection it gets and calls `record`, which writes through its own pool. That applies to any sink that overrides only `record`, including the `Tee` wrappers around the real sink in `collector_scope_tests.rs` and `contract_version_tests.rs`. Fix: have wrapping sinks pass `record_in_tx` on to the inner sink, or make the default fail loudly instead of quietly leaving the transaction.
 - 成果物: crates/server/src/access_log.rs:123
@@ -415,6 +423,7 @@ R1〜R18 の本文は書き換えない。この回の新しい指摘は無い�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 7.1 —— `crates/server/src/access_log.rs`。`AccessSink::record_in_tx` の既定がトランザクションの外に書くことと、本物の口を包む口は中の口の `record_in_tx` へ回すことを、トレイトの文に書いた（既定を「大きく落とす」形にしないのは R13 の決定 —— `record` だけを差し替えた書けない口が記録を返す口でも効く —— を保つため）。指摘の 3 つの `Tee`（`collector_scope_tests.rs`・`access_log_tests.rs`・`contract_version_tests.rs`）は `record_in_tx` を本物の `record_in_tx` へ回すようにした。本番の口は `PgAccessSink` だけで、もとから渡されたトランザクションに書く（`access_log.rs` の `impl AccessSink for PgAccessSink`）
+- 判定: ADDRESSED（re-review 3 @dfcb2b3bd70c7c8a9777c96e88b76a71fb43cfa3）
 
 ## R21. Refusals made before the approval lookup (`invalid_query`, `unknown_kind`, `field_only_kind`, and `not_approved`) are written to the ledger with `user_id` set to the nil UUID, not the real user. The ledger is append-only and is included in the full export. `insert_request` falls back to `USER_ID` whenever `row.user` is unset. Fix: check whether per-user scoping (FR-29) is acceptable with these placeholder rows, or look up the satellite's owning user before refusing.
 - 成果物: crates/server/src/satellite_read.rs:208
@@ -422,3 +431,4 @@ R1〜R18 の本文は書き換えない。この回の新しい指摘は無い�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: rejected: 置き換えの値ではなく、今の唯一の利用者の値である。利用者は 1 人で `Uuid::nil()` に固定され、承認の行もその値で入る —— `crates/server/src/approvals.rs:25`（`const USER_ID: Uuid = Uuid::nil()`、:644 で `satellite_approval` に bind）・`migrations/202612031200_satellite_kinds.sql:255-256`（最初の承認も `00000000-…` で入れる）。読み出しが使う `a.user_id`（`satellite_read.rs` の承認の引き）も同じ値になるので、承認の前の断りの行と後の行で `user_id` は食い違わない。`core.satellite` には利用者の列が無く（`migrations/202610241200_satellite_credentials.sql:7-15`）、衛星から利用者を引く先も無い。複数の利用者を持つときは承認と同じ所で引き方を変える（R9 で承認の行の利用者を使うようにした所）
+- 判定: ADDRESSED（re-review 3 @dfcb2b3bd70c7c8a9777c96e88b76a71fb43cfa3）
