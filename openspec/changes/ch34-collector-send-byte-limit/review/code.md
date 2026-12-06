@@ -117,3 +117,20 @@
 - 結論: 申告と実測が不一致（4 件。R1・R2・R3・R4）—— 検証コマンドは 19/19 が rc=0 で一致するが、携帯の Q1 の本番の配線（R1）と 413 の次の半分の規則（R2）は壊しても試験が通り、半分の規則には先頭 1 件の例外が spec に無い（R3）、PC の通知の札は本物の口で観測していない（R4）
 - 確かめた範囲: tasks の検証コマンド 19 本（縦串の `tools/smoke.sh` を含む）・`check_scenarios.py`・`plan_fix.py pending`、複製で壊した実験 PC 9・サーバ 3・携帯 9 と一時の試験 1 本、`VANISHED_PER_RECORD` の python での独立の計算、携帯で未送信から行が消える経路と起動の順の grep
 - 見ていない範囲: Windows の実機・runner での `tests/runtime_windows.rs`（本物のトースト）、携帯のエミュレータの計測テスト、本番の PC での流し切り（10.1・物理 realdata）、携帯での R3 の再現（読んだだけ）、印の先の試験の本文のうち `collect.rs` の `ch34_vanished_*` と携帯の 2 つの試験の残り（壊した実験で落ちることだけを見た）
+
+## security review（ba0f8aa..fad5ec5）
+
+見た経路: サーバ `POST /ingest` に本文の上限の層を足しただけ。認証は今どおり先 → 413 はその後（4）／ほか 9 行は下
+- `POST /ingest`（上限超え・資格情報なし／誤り）→ `ingest_route`（`crates/server/src/lib.rs:2529` の `authorize_versioned` が `body?` より先）→ 401・行は入らない（4）
+- 上限の値 2,097,152 は axum-core 0.5.6 の既定 `DEFAULT_LIMIT`（`ext_traits/request.rs:319`）と同じ。受け付ける大きさは広がっていない（2）
+- PC 送り手の 413・上限超え → `sender.rs` の `too_large`（メモリ）→ ログ `send_too_large`／`send_too_large_held` は件数・バイト数・種別だけ（`telemetry::line` に中身を渡していない）（3）
+- PC の通知 → `too_large_notice::toast_xml(count)` は件数だけ・押しても何も開かない → 覚え `too-large-notice.json` は行の UUID だけ（3）
+- PC の取得 → `pending_vanished_of(self.events.snapshot())` は手元の未送信を読むだけ。外へ出さず、新しく積む分から除くだけ（3）
+- 携帯の送り手 → `Sender.hold` のログは論理ソース・件数・バイト数・理由だけ → 台帳 `too-large-held.json`（`outboxDir()` の下。ほかの状態と同じ場所）は id・理由・バイト数だけ（3）
+- 携帯の常駐の通知 → `RetentionNotifier` の文言に件数だけを足す（3）
+- 携帯の 90 日の破棄 → 台帳の id を飛ばす（`SegmentStore.dropHead` の `skip`）。2 GB の側は飛ばさず、捨てたら台帳から外す（`onRecordsDropped` → `release`）。送らない行を残すのは決まった仕様（Q1）で、外へ出る経路は増えていない（3）
+- 縦串 `send_byte_limit_smoke` は試験用の DB と使い捨ての合言葉だけを使う。`psql` に入る `device_id` は台本自身が UUID で作った値（3）
+安全の決め手: 新しい経路はどれも外へ出す口を増やしていない。足した入口は `/ingest` の上限だけで、それも資格情報の判定（`authorize_versioned`）の後に断る —— 確かさ 4。`ch34_tests.rs` に一時の試験を足して `cargo test -p ashiato-server zzsec_` を走らせた（終えた後 `git checkout` で戻した）。資格情報なし・誤りのそれぞれで、本文 2,097,153 バイトと 6,291,456 バイトがどれも `401 Unauthorized`、`core.event` の行数は変わらず（`test result: ok. 1 passed`。ログ `.superpowers/sdd/logs/20261206-233131-sec.log`）。ログ・通知・台帳に中身が出ないことは読んだだけ（3）
+見ていない範囲: Windows の実機での通知の表示（OS の通知の履歴に残る文言は件数だけと読んだのみ）・携帯の端末のバックアップの規則（差分の外）・携帯の台帳の id が未送信の外から消える経路（利用者の操作での削除）で外れるか
+
+指摘なし
