@@ -16,6 +16,13 @@ use crate::telemetry;
 /// 読み取り上限を超え、**1 件も取り除けないまま永久に繰り返す**。
 pub const MAX_BATCH: usize = 200;
 
+/// サーバの `/ingest` が受け付ける本文の上限（バイト）。`docs/contracts/ingest-limits.json` と同じ値（CH34 D3）。
+pub const INGEST_BODY_LIMIT_BYTES: usize = 2_097_152;
+
+/// 1 回に載せる本文の上限（バイト）。サーバの上限の半分（CH34 D2）。
+/// 測るのは実際に送る本文（`[`・`]`・`,` を含む UTF-8 のバイト数）。
+pub const BATCH_BODY_LIMIT_BYTES: usize = INGEST_BODY_LIMIT_BYTES / 2;
+
 /// 取り込み口の応答。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reply {
@@ -224,9 +231,39 @@ impl Sender {
         let mut candidates: Vec<&T> = if retry_all { eligible } else { fresh };
         // 後回しにするもの（履歴）は、そうでないものの後ろへ。どちらの中でも積んだ順のまま（R69）
         candidates.sort_by_key(|i| i.sends_late());
+        // 件数（200）とバイト数（束の上限）の両方で、先頭から切る（CH34 D2）。
+        // 1 件ずつ直列化した長さを足して決め、選んだ行だけで本文を 1 回組む（測った本文と送る本文を同じにする）
+        let probe_len: Option<usize> = match probe {
+            Some(p) => Some(serde_json::to_string(p)?.len()),
+            None => None,
+        };
+        // 当たり直しの行は先頭の候補と一緒に載せる。束の上限に収まらないほど大きいときは載せない
+        let probe = probe
+            .zip(probe_len)
+            .filter(|(_, l)| l + 2 <= BATCH_BODY_LIMIT_BYTES);
+        let reserved = probe.map_or(0, |(_, l)| l + 1);
         let room = MAX_BATCH - usize::from(probe.is_some());
-        let mut batch: Vec<&T> = candidates.into_iter().take(room).collect();
-        batch.extend(probe);
+        let mut batch: Vec<&T> = Vec::new();
+        // `[` と `]` の 2 バイト、行どうしの `,` は 2 件目から
+        let mut bytes = 2 + reserved;
+        for c in candidates.into_iter().take(room) {
+            let len = serde_json::to_string(c)?.len();
+            let add = len + usize::from(!batch.is_empty());
+            if !batch.is_empty() && bytes + add > BATCH_BODY_LIMIT_BYTES {
+                break;
+            }
+            if batch.is_empty() && bytes + len > BATCH_BODY_LIMIT_BYTES {
+                // 先頭の 1 件だけで束の上限を超える。その 1 件だけの束にする（当たり直しの行も載せない）
+                batch.push(c);
+                bytes = usize::MAX;
+                break;
+            }
+            batch.push(c);
+            bytes += add;
+        }
+        if bytes != usize::MAX {
+            batch.extend(probe.map(|(p, _)| p));
+        }
         if batch.is_empty() {
             return Ok(Flushed {
                 sent: 0,
@@ -838,6 +875,180 @@ mod tests {
         let f = s.flush(&mut o, &t, Some(1), &mut log).unwrap();
         assert_eq!(f.sent, MAX_BATCH);
         assert_eq!(o.len(), 50);
+    }
+
+    // ---- CH34: 束を件数とバイト数の両方で切る ----
+
+    /// 本文の大きさを決めた行（`app_name` を `filler` で埋める）。
+    fn sized_req(n: u32, filler: &str, count: usize) -> IngestRequest {
+        let mut r = req(n);
+        r.payload["app_name"] = serde_json::json!(format!("app-{n}-{}", filler.repeat(count)));
+        r
+    }
+
+    /// 全部受理する応答を、送られた本文の件数に合わせて返す偽の送り先。
+    #[derive(Debug)]
+    struct AcceptAll {
+        seen: RefCell<Vec<String>>,
+    }
+
+    impl Transport for AcceptAll {
+        fn post(&self, _path: &str, body: &str, _version: u32) -> anyhow::Result<Reply> {
+            self.seen.borrow_mut().push(body.to_string());
+            let n = serde_json::from_str::<Vec<serde_json::Value>>(body)?.len();
+            Ok(ok_reply(&vec![true; n]).unwrap())
+        }
+
+        fn get(&self, _path: &str) -> anyhow::Result<Reply> {
+            anyhow::bail!("使わない")
+        }
+    }
+
+    fn drain(
+        sender: &mut Sender,
+        o: &mut Outbox<IngestRequest>,
+        t: &AcceptAll,
+    ) -> Vec<(usize, usize)> {
+        let mut log = |_: String| {};
+        let mut steps = Vec::new();
+        while !o.is_empty() && steps.len() < 20 {
+            let before = o.len();
+            let f = sender.flush(o, t, Some(1), &mut log).unwrap();
+            assert_eq!(before - o.len(), f.accepted);
+            steps.push((f.sent, f.accepted));
+        }
+        steps
+    }
+
+    // Scenario: 大きな記録が並んでも、1 回に送る本文は束の上限以下である
+    #[test]
+    fn ch34_batch_large_rows_stay_under_limit() {
+        let (_tmp, path) = tmp_path();
+        let mut o: Outbox<IngestRequest> = Outbox::open(path).unwrap();
+        for n in 0..7 {
+            o.add(sized_req(n, "x", 340_000)).unwrap();
+        }
+        for n in 7..12 {
+            o.add(req(n)).unwrap();
+        }
+        let t = AcceptAll {
+            seen: RefCell::new(Vec::new()),
+        };
+        let steps = drain(&mut Sender::ingest(), &mut o, &t);
+        assert!(o.is_empty());
+        assert!(steps.len() >= 3, "{steps:?}");
+        assert_eq!(steps.iter().map(|s| s.1).sum::<usize>(), 12);
+        for body in t.seen.borrow().iter() {
+            assert!(body.len() <= BATCH_BODY_LIMIT_BYTES, "{}", body.len());
+        }
+    }
+
+    // Scenario: 多バイトの文字を含む記録は、文字数でなくバイト数で測る
+    #[test]
+    fn ch34_batch_multibyte_is_measured_in_bytes() {
+        let (_tmp, path) = tmp_path();
+        let mut o: Outbox<IngestRequest> = Outbox::open(path).unwrap();
+        // 1 件 = 約 90,000 文字（JSON のまま 270 KB 超）。10 件は文字数で約 90 万 < 1,048,576、バイトでは約 2.7 MB
+        for n in 0..10 {
+            o.add(sized_req(n, "題", 90_000)).unwrap();
+        }
+        let t = AcceptAll {
+            seen: RefCell::new(Vec::new()),
+        };
+        let steps = drain(&mut Sender::ingest(), &mut o, &t);
+        assert!(o.is_empty());
+        assert!(steps.len() >= 3, "{steps:?}");
+        let seen = t.seen.borrow();
+        assert!(seen
+            .iter()
+            .any(|b| b.chars().count() <= BATCH_BODY_LIMIT_BYTES
+                && b.len() > BATCH_BODY_LIMIT_BYTES / 2));
+        for body in seen.iter() {
+            assert!(body.len() <= BATCH_BODY_LIMIT_BYTES, "{}", body.len());
+        }
+    }
+
+    // Scenario: 束の上限を超える 1 件は、その 1 件だけで送る
+    #[test]
+    fn ch34_batch_oversize_head_goes_alone() {
+        let (_tmp, path) = tmp_path();
+        let mut o: Outbox<IngestRequest> = Outbox::open(path).unwrap();
+        o.add(sized_req(0, "x", 1_500_000)).unwrap();
+        for n in 1..4 {
+            o.add(req(n)).unwrap();
+        }
+        let t = AcceptAll {
+            seen: RefCell::new(Vec::new()),
+        };
+        let mut s = Sender::ingest();
+        let mut log = |_: String| {};
+        let f = s.flush(&mut o, &t, Some(1), &mut log).unwrap();
+        assert_eq!((f.sent, f.accepted), (1, 1));
+        assert!(t.seen.borrow()[0].len() > BATCH_BODY_LIMIT_BYTES);
+        assert!(t.seen.borrow()[0].len() <= INGEST_BODY_LIMIT_BYTES);
+        let f = s.flush(&mut o, &t, Some(1), &mut log).unwrap();
+        assert_eq!((f.sent, f.accepted), (3, 3));
+        assert!(o.is_empty());
+    }
+
+    // Scenario: 本文が小さければ、今どおり 1 回に 200 件まで送る
+    #[test]
+    fn ch34_batch_small_rows_still_200() {
+        let (_tmp, path) = tmp_path();
+        let mut o: Outbox<IngestRequest> = Outbox::open(path).unwrap();
+        for n in 0..500 {
+            o.add(sized_req(n, "x", 1_000)).unwrap();
+        }
+        let t = AcceptAll {
+            seen: RefCell::new(Vec::new()),
+        };
+        let f = Sender::ingest()
+            .flush(&mut o, &t, Some(1), &mut |_: String| {})
+            .unwrap();
+        assert_eq!((f.sent, f.accepted), (MAX_BATCH, MAX_BATCH));
+        assert!(t.seen.borrow()[0].len() <= BATCH_BODY_LIMIT_BYTES);
+    }
+
+    // Scenario: 生存信号も、本文が束の上限以下になるように切って送る
+    #[test]
+    fn ch34_batch_heartbeat_sender_is_cut_too() {
+        let (_tmp, path) = tmp_path();
+        let mut o: Outbox<IngestRequest> = Outbox::open(path).unwrap();
+        for n in 0..7 {
+            o.add(sized_req(n, "x", 340_000)).unwrap();
+        }
+        let t = AcceptAll {
+            seen: RefCell::new(Vec::new()),
+        };
+        let steps = drain(&mut Sender::heartbeat(), &mut o, &t);
+        assert!(o.is_empty());
+        assert!(steps.len() >= 3, "{steps:?}");
+        for body in t.seen.borrow().iter() {
+            assert!(body.len() <= BATCH_BODY_LIMIT_BYTES);
+        }
+    }
+
+    /// 送る本文は、足し上げて測った長さと同じ（組み直して差が出ない）。
+    #[test]
+    fn ch34_batch_body_equals_measured_sum() {
+        let rows: Vec<IngestRequest> = (0..3).map(|n| sized_req(n, "題", 100)).collect();
+        let sum: usize = rows
+            .iter()
+            .map(|r| serde_json::to_string(r).unwrap().len())
+            .sum();
+        let refs: Vec<&IngestRequest> = rows.iter().collect();
+        assert_eq!(serde_json::to_string(&refs).unwrap().len(), sum + 2 + 2);
+    }
+
+    /// 共有の材料の値と、この crate の定数が同じ（ずれたら落ちる。CH34 D3）。
+    #[test]
+    fn ch34_batch_limits_match_shared_material() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/contracts/ingest-limits.json");
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(v["ingest_body_limit_bytes"], INGEST_BODY_LIMIT_BYTES as u64);
+        assert_eq!(v["batch_body_limit_bytes"], BATCH_BODY_LIMIT_BYTES as u64);
     }
 
     /// 履歴の大きな取り込みの後ろに積んだウィンドウの記録が、次の 1 回で出る（R69。design D3（仮））。
