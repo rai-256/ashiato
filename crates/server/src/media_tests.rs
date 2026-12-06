@@ -358,31 +358,33 @@ async fn st09_up_put_before_the_record_is_retriable() {
     assert_eq!(incoming_files(&root), 0);
 }
 
-/// Scenario: 動画の原本は受け取られない
+// Scenario: 動画の原本は受け取られ、撮影の年/月のフォルダに置かれる
 #[tokio::test]
-async fn st09_up_put_video_is_not_accepted() {
+async fn st09_up_put_video_is_stored_under_year_month() {
     let tmp = Tmp::new();
     let root = tmp.made();
     let app = app_with(root.clone()).await;
     let user = testdb::user();
     let bytes = unique_bytes("video");
     let sha = sha_of(&bytes);
+    // 2026-12-06T10:15:00+09:00
     store(
         &app,
         vec![record(
             user,
             "c01-video",
             &sha,
-            "v.mp4",
-            TAKEN,
+            "PXL_20261206_011500000.mp4",
+            "2026-12-06T01:15:00Z",
             serde_json::json!({}),
         )],
     )
     .await;
-    let (status, body) = put(&app, &sha, user, &bytes).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(body.contains("video_not_accepted"), "{body}");
-    assert!(placed(&root).is_empty());
+    assert_eq!(put(&app, &sha, user, &bytes).await.0, StatusCode::CREATED);
+    assert_eq!(
+        placed(&root),
+        ["2026/12/20261206-101500_PXL_20261206_011500000.mp4"]
+    );
 }
 
 /// Scenario: 同じ原本が 2 度届いても 1 つだけ置かれる

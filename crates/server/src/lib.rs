@@ -55,6 +55,8 @@ mod authored_rule_tests;
 /// 拠点内の毎日と毎週のバックアップ（ST30）。
 pub mod backup;
 #[cfg(test)]
+mod ch30_tests;
+#[cfg(test)]
 mod clock_tests;
 pub mod collector_scope;
 #[cfg(test)]

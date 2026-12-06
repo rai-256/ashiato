@@ -14,7 +14,11 @@ const TOKEN: &str = "test-token-0123456789abcdef";
 const TAKEN: &str = "2026-10-17T05:30:12Z";
 const MB: i64 = 1_000_000;
 
-async fn get(app: &App, user: uuid::Uuid, auth: bool) -> (StatusCode, serde_json::Value) {
+pub(crate) async fn get(
+    app: &App,
+    user: uuid::Uuid,
+    auth: bool,
+) -> (StatusCode, serde_json::Value) {
     let mut b = Request::builder()
         .method(Method::GET)
         .uri(format!("/media/summary?user_id={user}"));
@@ -38,7 +42,7 @@ async fn get(app: &App, user: uuid::Uuid, auth: bool) -> (StatusCode, serde_json
     )
 }
 
-fn source<'a>(body: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
+pub(crate) fn source<'a>(body: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
     body["sources"]
         .as_array()
         .unwrap()

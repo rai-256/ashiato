@@ -12,7 +12,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::media::IMAGE_SOURCES;
+use crate::media::ORIGINAL_SOURCES;
 use crate::{internal_at, App, Writer};
 
 /// 原本の欠けの理由（D11 の 7 つ）。**文字列で受けてから検査する**（`drops::REASONS` と同じ向き）。
@@ -32,7 +32,7 @@ pub struct MediaMissingRequest {
     /// 端末が採番した識別子。冪等キー
     pub id: uuid::Uuid,
     pub user_id: uuid::Uuid,
-    /// 画像のソース（`c01-photo` / `c01-screenshot` / `c01-image`）。動画は原本を置かないので欠けも無い
+    /// 原本を持つソース（`c01-photo` / `c01-screenshot` / `c01-image` / `c01-video`）
     pub logical_source: String,
     /// どの端末が気づいたか。空なら断る
     #[serde(default)]
@@ -103,7 +103,7 @@ fn is_sha256(s: &str) -> bool {
 impl MediaMissingRequest {
     /// 格納の前に断るものを 1 か所で見る。
     pub fn validate(&self) -> Result<(), MediaMissingError> {
-        if !IMAGE_SOURCES.contains(&self.logical_source.as_str()) {
+        if !ORIGINAL_SOURCES.contains(&self.logical_source.as_str()) {
             return Err(MediaMissingError::UnknownSource);
         }
         if !is_sha256(&self.sha256) {

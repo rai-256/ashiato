@@ -43,8 +43,9 @@ const PRIVATE_DIR_MODE: u32 = 0o700;
 #[cfg(unix)]
 const PRIVATE_FILE_MODE: u32 = 0o600;
 const PART_EXT: &str = "part";
-pub(crate) const IMAGE_SOURCES: [&str; 3] = ["c01-photo", "c01-screenshot", "c01-image"];
-pub(crate) const VIDEO_SOURCE: &str = "c01-video";
+/// 原本を持つソース（画像の 3 つと動画。design D1）。
+pub(crate) const ORIGINAL_SOURCES: [&str; 4] =
+    ["c01-photo", "c01-screenshot", "c01-image", "c01-video"];
 
 // ---------------------------------------------------------------------------
 // 置き場の設定
@@ -307,7 +308,6 @@ enum Failure {
     TooLarge,
     Interrupted,
     HashMismatch,
-    VideoNotAccepted,
     RecordMissing,
     /// 名前を決められない（置き場の外を指す・名前に区切りが残る・どの名前も別の中身が取っている）。
     /// 行ごとの欠陥で置き場の障害ではないので `503` にせず、直近の失敗にも残さない（design Risks）。
@@ -325,7 +325,6 @@ impl IntoResponse for Failure {
             Self::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
             Self::Interrupted => (StatusCode::BAD_REQUEST, "interrupted"),
             Self::HashMismatch => (StatusCode::UNPROCESSABLE_ENTITY, "hash_mismatch"),
-            Self::VideoNotAccepted => (StatusCode::UNPROCESSABLE_ENTITY, "video_not_accepted"),
             Self::RecordMissing => (StatusCode::CONFLICT, "record_missing"),
             Self::NameRefused(_) => (StatusCode::UNPROCESSABLE_ENTITY, "name_refused"),
             Self::Storage(_) => (StatusCode::SERVICE_UNAVAILABLE, "storage_unavailable"),
@@ -448,7 +447,6 @@ impl Failure {
             Self::TooLarge => "too_large",
             Self::Interrupted => "interrupted",
             Self::HashMismatch => "hash_mismatch",
-            Self::VideoNotAccepted => "video_not_accepted",
             Self::RecordMissing => "record_missing",
             Self::NameRefused(kind) | Self::Storage(kind) => kind,
             Self::Auth(_) | Self::Contract(_) | Self::Internal(_) => "other",
@@ -537,22 +535,7 @@ async fn put_inner(
 
     let record = find_record(app, user_id, &sha256).await?;
     let Some(record) = record else {
-        let video = sqlx::query_scalar::<_, i32>(
-            "SELECT 1 FROM core.event
-              WHERE user_id = $1 AND external_id = $2 AND logical_source = $3 AND deleted_at IS NULL
-                AND payload->>'sha256' = $2 LIMIT 1",
-        )
-        .bind(user_id)
-        .bind(&sha256)
-        .bind(VIDEO_SOURCE)
-        .fetch_optional(&app.pool)
-        .await
-        .map_err(|e| Failure::Internal(internal_at("media.video", e)))?;
-        return Err(if video.is_some() {
-            Failure::VideoNotAccepted
-        } else {
-            Failure::RecordMissing
-        });
+        return Err(Failure::RecordMissing);
     };
 
     let _placing = app.media.place.lock().await;
@@ -610,7 +593,7 @@ async fn find_record(
     )
     .bind(user_id)
     .bind(sha256)
-    .bind(&IMAGE_SOURCES[..])
+    .bind(&ORIGINAL_SOURCES[..])
     .fetch_optional(&app.pool)
     .await
     .map_err(|e| Failure::Internal(internal_at("media.record", e)))?;
@@ -661,7 +644,7 @@ async fn on_disk(
     )
     .bind(user_id)
     .bind(sha256)
-    .bind(&IMAGE_SOURCES[..])
+    .bind(&ORIGINAL_SOURCES[..])
     .fetch_all(&app.pool)
     .await
     .map_err(|e| Failure::Internal(internal_at("media.versions", e)))?;

@@ -5572,7 +5572,7 @@
           },
           "logical_source": {
             "type": "string",
-            "description": "画像のソース（`c01-photo` / `c01-screenshot` / `c01-image`）。動画は原本を置かないので欠けも無い"
+            "description": "原本を持つソース（`c01-photo` / `c01-screenshot` / `c01-image` / `c01-video`）"
           },
           "noticed_at": {
             "type": "string",
@@ -5649,7 +5649,7 @@
             "items": {
               "$ref": "#/components/schemas/MissingByReason"
             },
-            "description": "原本の欠けの理由ごとの件数（画像のソースだけ。件数のある理由だけ）"
+            "description": "原本の欠けの理由ごとの件数（原本を持つソースだけ。件数のある理由だけ。同じ内容の原本が届いたものは数えない）"
           },
           "originals_stored": {
             "oneOf": [
@@ -5658,7 +5658,7 @@
               },
               {
                 "$ref": "#/components/schemas/CountBytes",
-                "description": "D-02 に置いた原本（画像のソースだけ）"
+                "description": "D-02 に置いた原本（原本を持つソースだけ）"
               }
             ]
           },
@@ -5668,7 +5668,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "記録はあるが、受け取りの行も欠けも無い件数（画像のソースだけ）"
+            "description": "記録はあるが、受け取りの行も欠けも無い件数（原本を持つソースだけ）"
           },
           "record_bytes": {
             "type": "integer",
