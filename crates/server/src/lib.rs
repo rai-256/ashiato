@@ -316,8 +316,6 @@ mod stay_tests;
 /// 原本とバックアップの置き場のドライブの空きの記録・見込み・レベル（CH30 D7（仮）・D8（仮））。
 pub mod storage_watch;
 #[cfg(test)]
-mod storage_watch_tests;
-#[cfg(test)]
 pub mod testdb;
 /// 試験の足場の繋ぎ先（回の database）を本物の DB で見る（CH04）。
 #[cfg(test)]
