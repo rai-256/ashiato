@@ -103,7 +103,7 @@ test("ST29 録画: 設定画面の衛星と資格情報（登録・発行・取�
     const section = page.getByTestId("satellites-section");
     await section.scrollIntoViewIfNeeded();
     await expect(section.getByRole("heading", { level: 2, name: "衛星と資格情報" })).toBeVisible();
-    await expect(page.getByTestId("satellites-lead")).toContainText("記録を読むことも書くこともできません");
+    await expect(page.getByTestId("satellites-lead")).toContainText("承認した種類の記録を読めます。読ませた記録は取り戻せません。記録を書くことは、まだできません。");
     for (const [identifier, name] of [
       ["ashiato.ai-external", "外部 AI"],
       ["ashiato.ai-local", "ローカル AI"],

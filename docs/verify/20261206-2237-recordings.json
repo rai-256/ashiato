@@ -1,0 +1,25 @@
+{
+  "tag": "20261206-2237",
+  "run_id": "20261206-223746-3c40751",
+  "commit": "3c407514b87b6a408a425d1c8a1716b9f389e93f",
+  "overall": "ok",
+  "cleanup": "ok",
+  "failed_step": "",
+  "folder": "/mnt/c/dev/ashiato2-recordings/20261206-223746-3c40751",
+  "folder_windows": "C:\\dev\\ashiato2-recordings\\20261206-223746-3c40751",
+  "note": "AI の実行結果（テストの合否・録画・再生できるか）。見やすさと人間の承認は含まない",
+  "scenarios": [
+    {
+      "id": "ST45-web-satellites-lead",
+      "story": "ST45",
+      "overall": "ok",
+      "test": "passed",
+      "test_note": "passed 1 / failed 0 / skipped 0 / interrupted 0 / Playwright rc=0",
+      "recording": "recorded",
+      "playable": "playable",
+      "video": "scenarios/ST45-web-satellites-lead/video.webm",
+      "trace": "scenarios/ST45-web-satellites-lead/trace.zip"
+    }
+  ],
+  "uncovered_stories": []
+}

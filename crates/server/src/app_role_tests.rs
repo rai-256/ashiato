@@ -50,6 +50,9 @@ async fn app_role_privileges_reach_every_table() {
                 "UPDATE",
                 name != "update_history"
                     && name != "withhold_ledger"
+                    // 衛星の読み出しの台帳は追記のみ（ST45。grants.sql が REVOKE する）
+                    && name != "satellite_read_request"
+                    && name != "satellite_read_record"
                     && !read_only_tables.contains(&name.as_str()),
             ),
             (
@@ -57,6 +60,8 @@ async fn app_role_privileges_reach_every_table() {
                 name != "update_history"
                     && name != "withhold_ledger"
                     && name != "withhold_span"
+                    && name != "satellite_read_request"
+                    && name != "satellite_read_record"
                     && !read_only_tables.contains(&name.as_str())
                     && !matches!(
                         name.as_str(),

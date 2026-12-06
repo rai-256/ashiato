@@ -865,7 +865,7 @@ pub(crate) fn with_archive_sources(base: &[String]) -> Vec<String> {
 /// `mark_late_for_user` の範囲と `mark_late_arrivals` の候補が同じ判定を使う（D6）。
 /// ビューが派生の滞在・削除済み・`user:purged` 除外を持つので、ここは台帳の最新の行が erase で、
 /// かつ作り直しの置き換え（`REBUILD_PREFIX`）で消えたものではない、だけを見る。時間もビューの `start_at` / `end_at`（D5）。
-fn user_erased_stay_sql(alias: &str, prefix: u8) -> String {
+pub(crate) fn user_erased_stay_sql(alias: &str, prefix: u8) -> String {
     format!(
         "({a}.deleted_by IS NULL OR {a}.deleted_by NOT LIKE ${prefix})
             AND EXISTS (

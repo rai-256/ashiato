@@ -285,7 +285,7 @@ pub(crate) async fn mark_rebuilt_stays(
 }
 
 /// 記録 `alias` の時間が、有効な時間帯か、印を持つ今読める滞在の時間に入る条件（D29（仮））。
-fn in_withheld_time_sql(alias: &str, with_stays: bool) -> String {
+pub(crate) fn in_withheld_time_sql(alias: &str, with_stays: bool) -> String {
     let end = stay_store::event_end_sql(alias);
     let stays = if with_stays {
         // 滞在の終わりは `stay_end_sql` の 1 か所で読む（手で書くと定義を変えたときにずれる。code.md R24）
