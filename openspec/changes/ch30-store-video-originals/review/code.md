@@ -236,3 +236,20 @@
 - 結論: 不一致（2 件。R15・R16）。申告した 14 項目の検証コマンドは、この席で走らせ直して全部一致した
 - 確かめた範囲: tasks の全検証コマンド（cargo 全体 2635 本・clippy・携帯の単体の全体 964 本・エミュレータの MediaCaptureInstrumentedTest・e2e・vitest 全体・smoke・検査 7 本と check_scenarios）、固定値の python での再計算、壊す試し（携帯 8 か所・サーバ 9 か所・縦串の起動の配線 1 か所）、一時の試験 1 本（R15）
 - 見ていない範囲: Windows の実物（`sysinfo` のドライブ名・`icacls`/`robocopy`）、本人の携帯と本番（13.1・13.2）、エミュレータは ONLY の 1 クラスだけ・e2e は ch30 の 1 ファイルだけ、欠けの報告の受け取りを知らせた後に `outbox.remove` が書けない場合と `SharedPreferences.apply()` が書き終わる前にプロセスが落ちる場合の手元の件数（読んだだけで走らせていない）、R16 の数値の例は算術だけで本体のバックアップは走らせていない
+
+## security review（f87fe13..6e14131）
+
+前の security review（62c1ce6..f87fe13）の後に入った、settle の直し（8154598d2）と Task 14（91fa44e40）だけを見た。
+見た経路:
+- `GET /media/storage` → `access_log::middleware` → `storage_get` の `authorize` の `Caller` → `matches!(…, Caller::WebSession)` が真のときだけ `too_large_videos.items` と `sources` を返す。`ApiToken` は `items.clear()`・`sources` は空（`storage_watch.rs:767-813`）。許すのが `WebSession` だけなので、`Caller` に種類が増えても絞る側に倒れる（4）
+- 同じ口の見込みに足した `next_set_estimate`（`backup/run.rs:1344`）→ `unshared_bytes`・`tree_bytes`（`backup/files.rs:233,274`）は `symlink_metadata` の大きさだけを読み、中身もパスも応答に出さない。応答に足したのは `next_backup_bytes` の数だけ（3）
+- 減り方の見積もりの SQL（`storage_watch.rs:738-746`）→ 値は `bind` だけ・返すのは合計の 1 つ（2）
+- `PUT/HEAD /media/originals/{sha256}` の `has_room_for` に足した `refused_need`（`media.rs:248,259`）→ ログは前と同じ `free_gib` だけ（2）
+- 空きの記録 `record`・`measure_and_record`（時計が戻った日は書かない）→ 書く中身は前と同じ（日・空き・大きさ）（2）
+- 携帯: 走査 → `onLargeVideoQueued` → `StoragePoller.pollLocal`（通信しない）→ 通知は件数だけ。`SharedPreferences` に足したのは件数 2 つ（`server_count`・`unread_accepted`）だけで、識別子・撮影日時・名前は置かない。`LocalUnsavedVideos.counted` は報告の識別子をメモリにだけ持つ（`UnsavedVideoNotice.kt:87-106`）。ログは `Telemetry.line` の種類と例外のクラス名だけ（3）
+- 携帯の `OriginalExchange.send`: 一覧の大きさが上限を超える行は `HEAD` も送らず欠け `too_large` にする（`OriginalUploader.kt:281`）→ 新しい送信先・新しい通信は無い（3）
+- 縦串 `tools/smoke.d/202612061200_ch30-video-originals.sh` の追加 → 空きの記録に置き場の場所（`$ASHIATO_MEDIA_DIR`）が出ていないことを確かめる行がある。出力は時刻の数だけ（2）
+安全の決め手: 収集アプリの資格情報で読める `GET /media/storage` は、`Caller::WebSession` のときだけ動画の撮影日時・大きさ・長さの一覧とソースごとの量を返す（R7 の直し）—— 確かさ 4。`scripts/quiet-run sec -- cargo test -p ashiato-server -- ch30_storage_api collector_scope st44_routes` → rc=0・32 passed / 0 failed（`ch30_storage_api_collector_token_reads_counts_without_items_or_sources`: 収集アプリの token で `items` `sources` が `[]`・応答に `2026-11-03` と `720000` が無い、画面のログインでは 1 件読める。`…refuses_without_credentials` 401・`…refuses_satellite_credentials` 403）。壊すと落ちることは code-verify 第 2 回の手 2（`screen` を常に真 → 1 本 FAILED）で確かめ済み
+見ていない範囲: 動画の記録を消した後も置き場とバックアップの組に原本が残ること（design の範囲外 C10。前回と同じ）、Windows の実物（`sysinfo` のドライブ名・ACL）、携帯の通知の鍵の画面での見え方（文面は件数だけなので走らせていない）
+
+指摘なし
