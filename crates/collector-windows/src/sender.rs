@@ -220,27 +220,24 @@ impl Sender {
         }
         // 版で断られて飛ばしている行を、1 契機に 1 件だけ当たり直す（final review R2）。止まっている間は
         // 待ちを抜けないので、抜けた契機で印を捨てる（D14）だけでは S-01 を更新しても当たり直す契機が来ない
-        let probe: Option<&T> = if retry_all {
-            None
-        } else {
-            eligible
-                .iter()
-                .copied()
-                .find(|i| self.version_rejected.contains(&i.id()) && self.skipped.contains(&i.id()))
-        };
+        // 束の上限に収まる最初の行を選ぶ（収まらない行で枠を塞がない。CH34 D2）
+        let mut probe: Option<(&T, usize)> = None;
+        if !retry_all {
+            for i in eligible.iter().copied() {
+                if self.version_rejected.contains(&i.id()) && self.skipped.contains(&i.id()) {
+                    let l = serde_json::to_string(i)?.len();
+                    if l + 2 <= BATCH_BODY_LIMIT_BYTES {
+                        probe = Some((i, l));
+                        break;
+                    }
+                }
+            }
+        }
         let mut candidates: Vec<&T> = if retry_all { eligible } else { fresh };
         // 後回しにするもの（履歴）は、そうでないものの後ろへ。どちらの中でも積んだ順のまま（R69）
         candidates.sort_by_key(|i| i.sends_late());
         // 件数（200）とバイト数（束の上限）の両方で、先頭から切る（CH34 D2）。
         // 1 件ずつ直列化した長さを足して決め、選んだ行だけで本文を 1 回組む（測った本文と送る本文を同じにする）
-        let probe_len: Option<usize> = match probe {
-            Some(p) => Some(serde_json::to_string(p)?.len()),
-            None => None,
-        };
-        // 当たり直しの行は先頭の候補と一緒に載せる。束の上限に収まらないほど大きいときは載せない
-        let probe = probe
-            .zip(probe_len)
-            .filter(|(_, l)| l + 2 <= BATCH_BODY_LIMIT_BYTES);
         let reserved = probe.map_or(0, |(_, l)| l + 1);
         let room = MAX_BATCH - usize::from(probe.is_some());
         let mut batch: Vec<&T> = Vec::new();
@@ -1049,6 +1046,91 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(v["ingest_body_limit_bytes"], INGEST_BODY_LIMIT_BYTES as u64);
         assert_eq!(v["batch_body_limit_bytes"], BATCH_BODY_LIMIT_BYTES as u64);
+    }
+
+    /// 版で断られて飛ばしている行を 1 件作る（`rows` を 1 件ずつ送って断らせる）。
+    fn reject_by_version(s: &mut Sender, o: &mut Outbox<IngestRequest>, count: usize) {
+        let t = FakeTransport::with(
+            (0..count)
+                .map(|_| item_replies(&[Some("unknown_field")]))
+                .collect(),
+        );
+        for _ in 0..count {
+            s.flush(o, &t, Some(1), &mut |_: String| {}).unwrap();
+        }
+        assert_eq!(s.version_rejected.len(), count);
+    }
+
+    fn sent_names(body: &str) -> Vec<String> {
+        let v: Vec<serde_json::Value> = serde_json::from_str(body).unwrap();
+        v.iter()
+            .map(|i| {
+                i["payload"]["app_name"]
+                    .as_str()
+                    .unwrap()
+                    .chars()
+                    .take(5)
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// 束の上限より大きい当たり直しの行は、枠を塞がない。収まる次の行が当たり直される（CH34 F1）。
+    #[test]
+    fn ch34_batch_probe_skips_rows_too_big_for_the_batch() {
+        let (_tmp, path) = tmp_path();
+        let mut o: Outbox<IngestRequest> = Outbox::open(path).unwrap();
+        o.add(sized_req(0, "x", 1_200_000)).unwrap();
+        o.add(sized_req(1, "x", 100)).unwrap();
+        let mut s = Sender::ingest();
+        reject_by_version(&mut s, &mut o, 2);
+        o.add(sized_req(2, "x", 100)).unwrap();
+        let t = FakeTransport::with(vec![item_replies(&[None, Some("unknown_field")])]);
+        s.flush(&mut o, &t, Some(1), &mut |_: String| {}).unwrap();
+        let body = t.seen.borrow()[0].clone();
+        assert_eq!(
+            sent_names(&body),
+            ["app-2", "app-1"],
+            "収まる行が当たり直されていない"
+        );
+        assert!(body.len() <= BATCH_BODY_LIMIT_BYTES);
+    }
+
+    /// 当たり直しの行の分を差し引いて切る。束は上限以下で、当たり直しの行は末尾に載る（CH34 F2）。
+    #[test]
+    fn ch34_batch_probe_bytes_are_reserved() {
+        let (_tmp, path) = tmp_path();
+        let mut o: Outbox<IngestRequest> = Outbox::open(path).unwrap();
+        o.add(sized_req(0, "x", 400_000)).unwrap();
+        let mut s = Sender::ingest();
+        reject_by_version(&mut s, &mut o, 1);
+        for n in 1..4 {
+            o.add(sized_req(n, "x", 300_000)).unwrap();
+        }
+        let t = FakeTransport::with(vec![item_replies(&[None, None, None])]);
+        let f = s.flush(&mut o, &t, Some(1), &mut |_: String| {}).unwrap();
+        let body = t.seen.borrow()[0].clone();
+        assert_eq!(sent_names(&body), ["app-1", "app-2", "app-0"]);
+        assert!(body.len() <= BATCH_BODY_LIMIT_BYTES, "{}", body.len());
+        assert_eq!(f.accepted, 3);
+        assert_eq!(o.len(), 1);
+    }
+
+    /// 先頭の 1 件が単独では収まるが、当たり直しの行と合わせると超えるとき、先頭だけで送る（当たり直しは載せない）。
+    #[test]
+    fn ch34_batch_probe_is_left_out_when_head_would_overflow() {
+        let (_tmp, path) = tmp_path();
+        let mut o: Outbox<IngestRequest> = Outbox::open(path).unwrap();
+        o.add(sized_req(0, "x", 400_000)).unwrap();
+        let mut s = Sender::ingest();
+        reject_by_version(&mut s, &mut o, 1);
+        o.add(sized_req(1, "x", 700_000)).unwrap();
+        o.add(sized_req(2, "x", 100)).unwrap();
+        let t = FakeTransport::with(vec![item_replies(&[None])]);
+        s.flush(&mut o, &t, Some(1), &mut |_: String| {}).unwrap();
+        let body = t.seen.borrow()[0].clone();
+        assert_eq!(sent_names(&body), ["app-1"]);
+        assert!(body.len() <= BATCH_BODY_LIMIT_BYTES);
     }
 
     /// 履歴の大きな取り込みの後ろに積んだウィンドウの記録が、次の 1 回で出る（R69。design D3（仮））。
