@@ -395,3 +395,25 @@ R1〜R18 の本文は書き換えない。この回の新しい指摘は無い�
 指摘なし
 
 範囲外: なし
+
+## /code-review（daec580..ae2444f）
+
+見た: Claude Code の組み込みの `/code-review`（3 件）。写しは scripts/code_review_record.py
+
+## R19. A satellite can get records from slightly outside the period it asked for, or get `invalid_query` for a valid period. `parse_time` rounds `from` and `to` down to the microsecond before `read_page` checks `f < t` and runs the `event_time >= from AND event_time < to` query. Fix: round `from` up and `to` down only for the SQL comparison, or refuse times with more than 6 fractional digits, and keep the `from < to` check on the untruncated values.
+- 成果物: crates/server/src/satellite_read.rs:262
+- 根拠: Asking for `to=2026-01-01T00:00:00.0000005Z` leaves out an event stored at `00:00:00.000000Z`, even though that event is before `to`. A `from` with 7 or more fractional digits pulls in an event up to 1µs before `from`, which breaks the half-open period in D25. If `from=…00.0000001Z` and `to=…00.0000009Z`, both round to the same value and the request is refused as `invalid_query`, although the period is in order.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R20. For some sinks, the access-log row for `/satellite/v1/records` is written outside the read transaction. The default `AccessSink::record_in_tx` ignores the connection it gets and calls `record`, which writes through its own pool. That applies to any sink that overrides only `record`, including the `Tee` wrappers around the real sink in `collector_scope_tests.rs` and `contract_version_tests.rs`. Fix: have wrapping sinks pass `record_in_tx` on to the inner sink, or make the default fail loudly instead of quietly leaving the transaction.
+- 成果物: crates/server/src/access_log.rs:123
+- 根拠: With a `Tee` wrapping `PgAccessSink`, the handler writes a 200 access row in its own commit. If the ledger insert or `tx.commit()` then fails, the ledger work rolls back but the 200 row stays. The error path then adds a 500 row, so one request ends up with two access rows and one of them reports a success that never happened. That breaks the D8 rule that the access row and the ledger commit together.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R21. Refusals made before the approval lookup (`invalid_query`, `unknown_kind`, `field_only_kind`, and `not_approved`) are written to the ledger with `user_id` set to the nil UUID, not the real user. The ledger is append-only and is included in the full export. `insert_request` falls back to `USER_ID` whenever `row.user` is unset. Fix: check whether per-user scoping (FR-29) is acceptable with these placeholder rows, or look up the satellite's owning user before refusing.
+- 成果物: crates/server/src/satellite_read.rs:208
+- 根拠: A satellite sends a request with no `kind`. The request row gets `user_id = 00000000-…`, so in `satellite_read_requests.jsonl` it is not linked to the user whose ledger it belongs to. Any later per-user filter on `user_id` misses these rows, and the append-only trigger stops anyone from fixing them.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
