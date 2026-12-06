@@ -69,6 +69,7 @@
 - 判定: ADDRESSED（re-review 1 @73deb221bd3a43225f3be028e13428e1b3d128f9）
 - 判定: ADDRESSED（re-review 2 @fd0c0972d141d4278c32ab88751263f5ea67ada2）
 - 判定: ADDRESSED（re-review 3 @e0cf4af86c1a43e47e8fce167cb61b222e8e98bb）
+- 判定: ADDRESSED（re-review 5 @f6eaacdaf6d3a446f49c6fe0067b20dd6a50d4aa）
 
 ## R2. 413 の次の束を「件数を半分・バイトを半分」にする規則は、どちらを外しても試験が通る（PC・携帯）
 - 成果物: `crates/collector-windows/src/sender.rs` / `collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt` / 両方の 413 の試験
@@ -83,6 +84,7 @@
 - 処置: fixed 3.1 —— (a)（小さい行が先）と (b)（大きい行が先・b/2 < 65,536）の試験を PC（`sender.rs` の `ch34_too_large_next_batch_halves_the_count_on_its_own` / `…_bytes_on_its_own`）と携帯（`Ch34SenderTest.kt`）に足した。P5・A8 で件数の試験が、P4・A9 でバイトの試験が落ちる
 - 判定: ADDRESSED（re-review 1 @73deb221bd3a43225f3be028e13428e1b3d128f9）
 - 判定: ADDRESSED（re-review 3 @e0cf4af86c1a43e47e8fce167cb61b222e8e98bb）
+- 判定: ADDRESSED（re-review 5 @f6eaacdaf6d3a446f49c6fe0067b20dd6a50d4aa）
 
 ## R3. 413 の次の束で、先頭の 1 件が断られた束の半分を超えると、その 1 件を単独で送り「バイト数の半分以下」を破る（PC で再現）
 - 成果物: `crates/collector-windows/src/sender.rs:313` / `specs/desktop-collection/spec.md`（Requirement「…束を小さくして後ろを流す」）
@@ -96,6 +98,7 @@
 - 処置: fixed D14 仮 —— spec 側に揃えた。PC と携帯の spec に「先頭の 1 件だけで断られた束の半分を超えるときは、その 1 件だけの束にする」と例外を足し、design D14（仮）と台帳に載せた。実装は今の形のまま（`sender.rs` と `Sender.kt` に注記）、PC と携帯の両方に試験（900,000 + 100,000 → 次は 900,000 の 1 件だけ → 断られたら次は後ろ）を足して固定した
 - 判定: ADDRESSED（re-review 1 @73deb221bd3a43225f3be028e13428e1b3d128f9）
 - 判定: ADDRESSED（re-review 3 @e0cf4af86c1a43e47e8fce167cb61b222e8e98bb）
+- 判定: ADDRESSED（re-review 5 @f6eaacdaf6d3a446f49c6fe0067b20dd6a50d4aa）
 
 ## R4. Scenario「送らない記録を知らせる通知は、ほかの通知を置き換えない」の試験は、偽の口が自分で付けた札を見ているだけで、本物の札を観測していない
 - 成果物: `crates/collector-windows/src/toast.rs`（`show_too_large` → `show_tagged(xml, true, TOO_LARGE_TAG)`）/ `crates/collector-windows/src/too_large_notice.rs:390-398` / `crates/collector-windows/tests/runtime_windows.rs`
@@ -106,6 +109,7 @@
 - 提案: `runtime_windows.rs` に、途切れの通知を出したあと `show_too_large` を出し、履歴の札が `[TAG, TOO_LARGE_TAG]` の 2 つになることを見る試験を足す（ST50 の試験と同じ形。Windows の runner で走る）。
 - 処置: fixed 4.1 —— `runtime_windows.rs` に `ch34_too_large_toast_coexists_with_outage` を足した（途切れの通知の後に本物の `WindowsToaster::show_too_large` を出し、履歴の札が `[outage, too-large]`。件数を変えて出し直しても 2 つのまま）。WSL から Windows 側の cargo で走らせて ok、`show_too_large` の札を `TAG` にすると落ちる
 - 判定: ADDRESSED（re-review 1 @73deb221bd3a43225f3be028e13428e1b3d128f9）
+- 判定: ADDRESSED（re-review 5 @f6eaacdaf6d3a446f49c6fe0067b20dd6a50d4aa）
 
 ## 手ごとの結果
 
@@ -159,6 +163,7 @@
 - 処置: fixed D15 仮 —— 再現した（PC: 1 KB × 3 件・どの要求にも 413 → 3 → 1 件まで落ちて、その 1 件に印が付いた）。1 件だけの束の 413 で印を付けるのは、本文が束の下限 65,536 バイトを超えるときだけにした（`sender.rs`）。以下なら印を付けず、上限も縮めず、次の契機は覚えた上限で送る。design D15（仮）・spec・台帳に載せた
 - 判定: ADDRESSED（re-review 1 @73deb221bd3a43225f3be028e13428e1b3d128f9）
 - 判定: ADDRESSED（re-review 3 @e0cf4af86c1a43e47e8fce167cb61b222e8e98bb）
+- 判定: ADDRESSED（re-review 5 @f6eaacdaf6d3a446f49c6fe0067b20dd6a50d4aa）
 
 ## R6. Android has the same flaw as Windows: a 413 on a one-row batch is taken to mean the row is too large. The difference is that `hold` also writes the row to TooLargeLedger, which survives restarts and exempts the row from the 90-day retention drop. `nextCountCap = maxOf(1, batch.size / 2)` has no lower bound, so a 413 that keeps coming back for reasons unrelated to size records small rows in the persistent ledger. Fix: in `tooLargeVerdict`, only `hold` a one-row batch when the body is clearly large (for example, above MIN_BATCH_BYTES), or keep the count cap from falling below a minimum.
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt:437
@@ -200,6 +205,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 4.1 —— 覚えをファイルから読んだ値と比べ、変わらない契機では書き直さないようにした（`too_large_notice.rs` の `remember`。読めなかったときは今どおり書く）。未送信をなめるのは覚えがある契機だけで、外れた行を覚えから外すのに要るので残した。`ch34_notice_unchanged_memory_is_not_rewritten` で固定した
 - 判定: ADDRESSED（re-review 1 @73deb221bd3a43225f3be028e13428e1b3d128f9）
+- 判定: ADDRESSED（re-review 5 @f6eaacdaf6d3a446f49c6fe0067b20dd6a50d4aa）
 
 ## settle_review（re-review 1 @73deb22）: 処置の直しが新しく壊したもの
 
@@ -210,6 +216,7 @@
 - 処置: fixed 8.2 —— 本番の配線ごと通す試験 `Ch34LocationServiceTest` の `本番の配線で契約の版の通知の日数は 台帳に載った送れない記録を数えない` を足した（413 で台帳に載った `big` を 32 日、対照の `plain` を 2 日にし、契約の問い合わせを 404 にして送る契機 → 画面の写しの日数が 2）。`LocationService.kt` の `tooLargeLedger.ids()` の渡しを外すと `expected:<2> but was:<32>` で落ちることを確かめ、元に戻した。渡しの行に試験の名を注記した
 - 判定: ADDRESSED（re-review 2 @fd0c0972d141d4278c32ab88751263f5ea67ada2）
 - 判定: ADDRESSED（re-review 3 @e0cf4af86c1a43e47e8fce167cb61b222e8e98bb）
+- 判定: ADDRESSED（re-review 5 @f6eaacdaf6d3a446f49c6fe0067b20dd6a50d4aa）
 
 ## R12. どの要求にも 413 を返す送り先では、1 件まで割って元の上限に戻る循環が続く（1 周 7 回前後）。D15 の「失うもの」に明記済みの仮の判断で、反転条件も書いてある。
 - 成果物: openspec/changes/ch34-collector-send-byte-limit/design.md D15
@@ -218,6 +225,7 @@
 - 処置: rejected: 指摘の振る舞いは D15（仮）が「失うもの」として選んだ代償そのもので、新しく壊れたものではない。循環は送るたびに件数が増える方向へ戻るので有界（1 周 7 回前後・PC は 5 分ごと）で、記録は捨てず、同じ束を続けて送らない規則も保つ。止める側（同じ 1 件の連続した 413 で印を付ける）を取ると、小さな記録に印が付き携帯では 90 日で捨てられなくなる（R5・R6 が直した壊れ）。反転条件も D15 に書いてあり、確かめは provisional_review の席が持つ。D15 の文と既存の試験（PC `ch34_too_large_small_single_refusal_is_not_marked`、携帯 `どの要求にも413を返す送り先で 1件まで落ちても…`）は変えない
 - 判定: ADDRESSED（re-review 2 @fd0c0972d141d4278c32ab88751263f5ea67ada2）
 - 判定: ADDRESSED（re-review 3 @e0cf4af86c1a43e47e8fce167cb61b222e8e98bb）
+- 判定: ADDRESSED（re-review 5 @f6eaacdaf6d3a446f49c6fe0067b20dd6a50d4aa）
 
 ## final review（ba0f8aa..086701b）
 
@@ -246,6 +254,7 @@ final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超�
 - 提案: PC も応答を受けてから `refused` を消す
 - 処置: fixed 3.1 —— 再現した（100 件・100 KB の束が 413 → 半分の束が網の失敗 → 次の束が 64 件＝断られた束の半分を超える）。PC も `refused` を応答が来てから消す（`sender.rs` の `transport.post` の `Ok` の枝）。`ch34_too_large_halving_survives_a_network_failure` で固定し、POST の前で消す形に戻すと落ちる
 - 判定: ADDRESSED（re-review 3 @e0cf4af86c1a43e47e8fce167cb61b222e8e98bb）
+- 判定: ADDRESSED（re-review 5 @f6eaacdaf6d3a446f49c6fe0067b20dd6a50d4aa）
 
 ## R16. 送らない理由とバイト数の持ち方が PC と携帯で揃っていない（Task-3 F1、Task-4 F1・F2 が未処置）
 - 成果物: crates/collector-windows/src/sender.rs / crates/collector-windows/src/too_large_notice.rs
@@ -254,6 +263,7 @@ final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超�
 - 提案: 理由を明示して持ち、バイト数は本文の長さに揃える。`mixed` を残すなら D8 に追記する
 - 処置: fixed 4.1 —— `sender.rs` の送らない印に理由（`HeldReason::Refused413` / `OverLimit`）を持たせ、`Withheld.over_limit` はバイト数から逆算せず理由で数える。413 の行のバイト数を `body.len() - 2` から `body.len()`（その 1 件だけの束の本文）にし、上限を超える行（`len + 2`）と携帯の台帳と同じ定義に揃えた。`mixed` は PC が契機ごとに全体を 1 行に畳むので要るため残し、design D7 に種別の意味とバイト数の定義を足した。`ch34_too_large_single_refusal_does_not_stop_the_rest` にバイト数と理由の確かめを足した
 - 判定: ADDRESSED（re-review 3 @e0cf4af86c1a43e47e8fce167cb61b222e8e98bb）
+- 判定: ADDRESSED（re-review 5 @f6eaacdaf6d3a446f49c6fe0067b20dd6a50d4aa）
 
 ## R17. Task の Minor のうち、試験の弱さが 3 つ残っている（Task-4 F3・Task-5 F2・Task-6 F1）
 - 成果物: crates/collector-windows/src/runtime.rs / crates/collector-windows/src/history/collect.rs / tools/smoke.d/202612051300_ch34-send-byte-limit.sh
@@ -273,6 +283,7 @@ final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超�
 - 提案: D5 か D6 の「失うもの」に一行足す
 - 処置: fixed D6 —— design D6 に「失うもの」を足した: 起動し直した後、(a) の行を含む 2 件以上の束が 413 になり、D5 のとおり束の上限が下がって次に起動し直すまで戻らない（何も捨てない。携帯も同じ）。印をファイルに覚えるより軽いので受け入れ、反転条件（溜まりが 1 日で流し切れないなら (a) の印をファイルに覚える）を書いた。契約の文書（R13）にも同じ扱いを 1 行書いた
 - 判定: ADDRESSED（re-review 3 @e0cf4af86c1a43e47e8fce167cb61b222e8e98bb）
+- 判定: ADDRESSED（re-review 5 @f6eaacdaf6d3a446f49c6fe0067b20dd6a50d4aa）
 
 ## settle_review（re-review 3 @e0cf4af）: 処置の直しが新しく壊したもの
 
@@ -293,6 +304,7 @@ final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超�
 - kind: technical
 - 提案: 見直しで識別子を外したときに通知を 1 度更新する。直さないなら R19 と同じく注記に残す
 - 処置: fixed 8.2 —— 再現した: 主糸の外の仕事を預かるだけの入口（`ParkingLocationService`）で起動すると、起動の見回りが見直しより先に走り、未送信に無い 1 件が常駐の通知に「送れない大きな記録 1 件」と出た。`LocationService.reconcileHeldLedger` が `releaseMissing` で 1 件以上外したら `refreshOngoingNotice()`（見回りと同じ錠の中で `notifier.update()` だけ。保持の上限の見回りは走らせない）を呼ぶ。試験 `Ch34LocationServiceTest` の「見直しが起動の見回りより後に済んでも 外した直後に常駐の通知から件数が消える」を足した（呼び出しを外すと落ち、戻すと通る）
+- 判定: ADDRESSED（re-review 5 @f6eaacdaf6d3a446f49c6fe0067b20dd6a50d4aa）
 
 ## R21. `ch34_too_large_halving_survives_a_network_failure` の `assert!(g.sent > 50)` は、括弧と区切りのぶんで半分の束が 49 件に収まるという数の偶然に頼っている
 - 成果物: crates/collector-windows/src/sender.rs
@@ -300,6 +312,7 @@ final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超�
 - kind: technical
 - 提案: `g.sent > halved`（半分にした束の件数より多い）か、未送信が空になったことで書く
 - 処置: fixed 3.1 —— `g.sent > halved` は半分の束がちょうど 50 件だと残りも 50 件で同じく落ちるので採らず、意図そのものを書いた: 応答の後の束の本文が断られた束の半分を超える（規則が残っていれば半分に収まる。残りの件数がどうであれ、半分の件数以上の行の束は括弧と区切りのぶん半分を超える）こと、残りが 1 つの束で送られて未送信が空になること。`cargo test -p ashiato-collector-windows ch34_too_large` 17 本 PASS
+- 判定: ADDRESSED（re-review 5 @f6eaacdaf6d3a446f49c6fe0067b20dd6a50d4aa）
 
 ## R22. 送らない印のログ `send_too_large_held` が、送る要求を出さない契機（送り先が無効・系統の不一致で `send_at` が早く戻る経路）では出ないことが、design にも spec にも書かれていない（Task-4 の ⚠️ が未決着）
 - 成果物: openspec/changes/ch34-collector-send-byte-limit/design.md D7
@@ -307,3 +320,4 @@ final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超�
 - kind: technical
 - 提案: design D7 の「送信の契機ごと」を「送る要求を出した契機ごと」とする
 - 処置: fixed D7 —— `send_at` を読んで確かめた: 早く戻るのは送り先が無効（`send_held` の `destination`）と系統の不一致（`channel_mismatch`）の 2 つで、`/contract` の答えで送らずに残した契機（`send_held`）は送り手まで進み `send_too_large_held` も出る。「送る要求を出した契機」では後者を外してしまうので、design D7 を「送り手（記録の送信）まで進んだ送信の契機ごと」とし、出さない 2 つの契機とその理由（何も送ろうとせず印の行は変わらない。その契機自身のログだけを残す）、spec の「送信の契機ごと」がこの意味であることを書いた。`too_large_notice.rs` の頭の注記も同じに直した
+- 判定: ADDRESSED（re-review 5 @f6eaacdaf6d3a446f49c6fe0067b20dd6a50d4aa）
