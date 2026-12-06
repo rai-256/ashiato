@@ -170,3 +170,121 @@ R14 のほかは該当なし（確かめた範囲: 各 Task の検証コマン�
 観点 7: 該当なし（spec_overlap.py candidates が 0 件）
 
 （補足: proposal.md:58-61 の st45-satellite-read-gate との重なりは crates/server/src/lib.rs の router のファイルの重なりで、Requirement の重なりではない。この change は st45・ch29・ch21 が足す振る舞いを当てにしていないので、requires が空で足りる）
+
+---
+
+# spec-review（`spec --answers Q1`。2026-12-06）
+
+対象: `git diff 79e8adb1d` の作業木（device-collection の 2 つの ADDED Requirement とその前の Requirement の 3 行・design Goals / D9 / D10 / D12 / D13（仮）/ Risks・tasks Global Constraints / 7.1 / Task 8 / 9.1・proposal・premises・provisional.jsonl・docs/changes/CH34.md・docs/handoff/CH33.md）。
+材料: deep-answers-1.txt・deep.md の Q1・docs/requirements.md の FR-8 / FR-9 / NFR-7 の ★ 2026-12-06・docs/audit/2026-12-06-ch34-fr8-consistency.md・`origin/docs/ch33-upstream` の CH33 の delta。
+
+機械の検査:
+- `openspec validate ch34-collector-send-byte-limit --strict` → valid
+- `python3 scripts/check_chain.py .` → chain: OK（warn 1 件は FR-109。この change に関係しない）
+- `python3 scripts/check_scenarios.py . ch34-collector-send-byte-limit` → FAIL（担保なし 55 件。上流の段で試験がまだ無いので想定どおり。55 は tasks.md:14 の本数と一致）
+- `python3 scripts/review_triage.py . ch34-collector-send-byte-limit` → triage: OK（指摘 24 件 / 仮決め 10 件 / 要件へ戻すもの 3 件）
+- `python3 scripts/spec_overlap.py candidates . ch34-collector-send-byte-limit` → `[]`（ただし R17 のとおり、相手の REMOVED を名指す関係は候補の作り方が拾わない）
+- 古い推奨の残り: `rg '90 日で捨て|90 日を超えると破棄|今の保持の上限に任せる|保持の上限に任せ|答え待ち'` を specs / design / tasks / proposal / CH34.md に → design.md:147（「推奨の『90 日で捨てる』を退けた」の経緯）だけ。残りは無い
+- Scenario の名指し: tasks の Task 8 の印 11 本は spec の `#### Scenario:` と一字一句一致（スクリプトで突き合わせた）。ADDED の device-collection は 24 本で tasks.md:14 の内訳と一致
+
+## R17. CH33 が後から archive すると、この change の Scenario 3 本が CH33 の正典と食い違う（「どちらが先でも成り立つ」は Scenario の水準で偽）
+- 成果物: openspec/changes/ch34-collector-send-byte-limit/specs/device-collection/spec.md・design.md（D12）・docs/handoff/CH33.md
+- 根拠:
+  - この change の ADDED は、CH33 が消す振る舞いを Scenario で言い切っている: spec:127-131「携帯で送れない記録が前にあっても、後ろの 90 日を超えた記録は捨てられる」（THEN 91 日の記録が理由「90 日を超えた」で捨てられる）・spec:176-179「…ほかの記録が 83 日に達すると知らせが鳴る」・spec:133-137 の THEN 理由「2 GB を超えた」。本文 spec:103-104 も Requirement「端末の未送信は、端末に積んでから 90 日かつ 2 GB を上限に保持する」を名指して「今どおりかけ」と言う
+  - CH33 の delta（`git show origin/docs/ch33-upstream:openspec/changes/ch33-outbox-keep-until-storage-low/specs/device-collection/spec.md`）: :1063 その Requirement を REMOVED・:1068「上限が近づくと端末で知らせる」を REMOVED・:24-27 Scenario「端末に積んでから 90 日を超えた記録も捨てられない」・:545 理由「2 GB を超えた」を「容量の上限で捨てた」に置き換え
+  - どちらの順で archive しても、REMOVED は CH34 の ADDED の Requirement に当たらないので、正典に「後ろの 90 日超えは捨てられる」と「90 日を超えた記録も捨てられない」が並ぶ。design.md:186-188 と proposal.md:60 は「どちらが先に archive しても成り立たせる」と書くが、それはコードと REMOVED / MODIFIED の当たりの話で、Scenario の真偽は CH33 の後に偽になる。spec:113 の「そのときこの例外は働く場所が無くなる」は導出の段落で、SHALL と Scenario を外さない
+  - docs/handoff/CH33.md の 1〜3 はコード（`Retention.kt`・`RetentionNotifier`・知らせ）だけで、CH34 の Requirement・Scenario を CH33 の archive で外す / 書き換えることを申し送っていない
+  - `spec_overlap.py candidates` は相手の ADDED / MODIFIED の名前だけを名指しとして拾う（scripts/spec_overlap.py:96 の `op in ("ADDED", "MODIFIED")`）ので、相手が REMOVED する Requirement をこちらが名指す組は候補に出ない
+- kind: technical
+- 提案: 順を決めて、後から archive する側が前の側の文を外す道を書く。例: (a) CH33 が先に入りそうなら、この change の 90 日・83 日・「2 GB を超えた」に依る Scenario 3 本と spec:103-104 を、archive の前に CH33 の正典に合わせて書き直す（台帳は件数と CH33 の日数の数えから外すためだけに残る）ことを D12 と tasks に書く。(b) この change が先なら、CH33 の archive の前に、この change の ADDED のその文と Scenario を MODIFIED / REMOVED にすることを docs/handoff/CH33.md に 4. として足す。どちらにするかは requires か D12 に書く。
+- 処置: fixed D12 —— （後から archive する側が先の側の正典に合わせて delta を直す道を書いた。CH34 が後なら CH34 の上流に戻して Scenario 3 本を書き直す、CH33 が後なら CH33 の delta で CH34 の 2 つの Requirement を MODIFIED にする —— docs/handoff/CH33.md の 4. に足した）
+
+## R18. 補足の「断られ続ける記録は件数を知らせる」の毎日の知らせ（申し送りの 3.）を、どの Task も持たず、D12 の「CH33 が先なら」の手順にも無い
+- 成果物: openspec/changes/ch34-collector-send-byte-limit/design.md（D12・D13（仮））・tasks.md（Task 8）・docs/handoff/CH33.md
+- 根拠: deep-answers-1.txt の補足「断られ続ける記録は CH33 Q6 のとおり件数を知らせる」。design.md D13（仮）はこの change では常駐の文言とログだけにし、毎日の知らせは CH33 に申し送る。docs/handoff/CH33.md:9「3. CH33 の毎日の知らせ…の N に、台帳の件数を入れる」・:11「3. は CH33 の下流（か CH33 の後の小さな change）で足す。担当は CH34 の側」。しかし tasks.md の Task 8（:130-152）は申し送りが「書いてある」ことに触れるだけ（:148）で、CH33 が先に入ったときに N に台帳の件数を足す Task が無い。design.md:188 の「CH33 が先なら…常駐の日数の数えから台帳の記録を外すだけにする」も 3. を挙げない。CH33 の delta の Requirement「サーバに届いていないことを、1 日を過ぎたら毎日知らせる」（CH33 spec:108-）は、要求ごと断られた記録を N に数えない（整合の確認 C3）ので、CH33 の側だけでは入らない
+- kind: technical
+- 提案: 「担当は CH34 の側」にそろえて、D12 の「CH33 が先なら」の手順に「CH33 の N に台帳の件数を足す」を足し、Task 8 にその条件つきの項目（CH33 が main に在るときだけ。検証は CH33 の知らせの試験に台帳の 1 件を足した 1 本）を置く。CH34 が先なら、申し送りの 3. の担当を CH33 の下流と書き直す（どちらでも、受け持つ change の名を 1 つに決める）。
+- 処置: fixed 8.2 —— （CH33 が先に main に在るときだけ CH34 の下流が N に台帳の件数を足す条件つきの項目を置き、D12 と handoff の担当を「後から merge する側の下流」に揃えた）
+
+## R19. Requirement の本文の「起動し直して再び送るときも台帳から外さない」を言う Scenario が無い
+- 成果物: openspec/changes/ch34-collector-send-byte-limit/specs/device-collection/spec.md
+- 根拠: spec:107「携帯の収集アプリが起動し直して、1 件だけの束で 413 になった記録を再び送るときも、その記録を台帳から外さない（受け付けられるまで）」。Scenario のうち起動し直しを扱う 3 本は、spec:122-125（見回りで捨てられない。送る前）・spec:139-142（受け付けられたら外れる）・spec:160-163（「送信の契機がまだ来ていない」と送る前に限る）で、再び送って 413 になった後に台帳に残る（常駐の件数が残る・90 日の側で捨てられない）ことを言うものが無い。再び送る時に台帳から外し、413 で付け直す実装でも全部が緑のまま、その間に見回りが走れば 90 日の側に当たる
+- kind: technical
+- 提案: 「携帯で起動し直して再び送った送れない記録が、また 413 になっても台帳に残る」（WHEN 120 日の台帳の記録を起動し直した後に送り、1 件の束で 413 になる、THEN 常駐の通知に件数が出たままで、続く見回りで未送信に残る）を 1 本足し、Task 8 の印と本数（:153 の `-ge 12`）を合わせる。
+- 処置: fixed specs/device-collection/spec.md —— （Scenario「携帯で起動し直して再び送った送れない記録が、また 413 になっても台帳に残る」を足し、Task 8.1 の印と本数を合わせた）
+
+## R20. 「上限が近い知らせは鳴らない」が 2 つの知らせを 1 本に束ねている
+- 成果物: openspec/changes/ch34-collector-send-byte-limit/specs/device-collection/spec.md
+- 根拠: spec:170-174 の THEN「音の鳴る知らせは出ない」と AND「常駐の通知の文言の未送信の日数は 2 日」は別の知らせ（spec:148 の括弧の 2 つ）。音の知らせだけを台帳から外し、常駐の日数を外し忘れても、知らせが鳴らないことだけを見る試験で緑になる。常駐の日数は CH33 の後も残る数え（CH33 spec:124）で、こちらだけが CH33 の後まで効く
+- kind: technical
+- 提案: 「携帯で送れない記録だけが古くても、常駐の通知の未送信の日数に数えない」を分けて 1 本にし、Task 8 の印に足す。
+- 処置: fixed specs/device-collection/spec.md —— （常駐の日数を Scenario「携帯で送れない記録だけが古くても、常駐の通知の未送信の日数に数えない」に分け、Task 8.1 の印に足した）
+
+## R21. 文: 関数の引数を「口」と書いている（新しく書いた design の文）
+- 成果物: openspec/changes/ch34-collector-send-byte-limit/design.md・docs/handoff/CH33.md
+- 根拠: `python3 scripts/wording.py …/design.md` → design.md:188「の口」。読んで拾ったもの: design.md:155「『飛ばす識別子の集合』を受け取る口（`Outbox.dropHead(...)`）」・:166「`Outbox.dropHead` の飛ばす口」・:187「90 日の側の飛ばす口」・:188「90 日の側の口を足さず」。指しているのは `dropHead` の引数 `skip` で、API でもエンドポイントでもない。呼び出し元の説明の「90 日の側を飛ばす口」も同じ
+- kind: technical
+- 提案: 「飛ばす識別子の集合を受け取る引数（`skip`）」「`dropHead` の `skip` 引数」に直す。
+- 処置: fixed design.md docs/handoff/CH33.md —— （「口」を `dropHead` の `skip` 引数に直した）
+
+## 観点 6: 答えが写ったか（`spec --answers Q1`）
+結果は review/answers.md。Q1 は写った。答えに伴う変更とそれ以外の変更の分け方もそこに書いた（D13（仮）だけを「答え以外」に数えた）。
+
+## 観点 7 の補足（この段）
+spec_overlap.py candidates は 0 件。ただし読んで、`ch33-outbox-keep-until-storage-low`（`origin/docs/ch33-upstream`）が REMOVED する Requirement「端末の未送信は、端末に積んでから 90 日かつ 2 GB を上限に保持する」「上限が近づくと端末で知らせる」を、この change の ADDED の本文と Scenario が当てにしている（R17）。相手が足す振る舞いを当てにする「前提」ではなく、相手が消す振る舞いを当てにする逆向きの関係で、どちらの順で入っても正典が食い違う。順の付け方と、後から入る側が前の側の文を外す道は R17。
+
+---
+
+# spec-review（R17〜R21 の処置の後。2026-12-06）
+
+機械の検査（処置の後）: `openspec validate --strict` valid。Task 8 の印 13 本は spec の `#### Scenario:` と一字一句一致（スクリプトで突き合わせた）。R19・R20 で足した Scenario 2 本は主張が 1 つずつで観測できる。
+
+## R22. 8.2 を差し込んだ位置で、8.1 の検証と Scenario の印が 8.2 の下に移り、8.1 が検証を持たなくなった
+- 成果物: openspec/changes/ch34-collector-send-byte-limit/tasks.md
+- 根拠: tasks.md:132-148 の 8.1 は「…CH33 への申し送りは上流で…書いてある」で終わり、`検証:` が 0 行（`awk '/^- \[ \] 8.1/,/^- \[ \] 8.2/' | grep -c 検証:` → 0）。8.1 の Scenario の印 13 本（:152-155）と `Ch34RetentionTest` の `-ge 14`（:156）・`*Retention*` ほか（:157）が、条件つきの 8.2（:149「CH33 が先に main に入っているときだけ」）の検証（:151）の後ろに並んでいる。8.1 は検証なしでチェックでき、8.2 は CH33 が無いときに「何もしない」のに、全部の Scenario を担保する検証を持つ形になった
+- kind: technical
+- 提案: :152-157 の Scenario の印と検証 2 行を 8.1 の末尾（:148 の後ろ）に戻し、8.2 は自分の条件つきの検証（:151）だけを持つ形にする。
+- 処置: fixed 8.1 —— （Scenario の印 13 本と検証 2 行を 8.1 の末尾に戻し、8.2 を Task 8 の最後に置いた）
+
+## R23. 8.2 の条件は CH33 の仕様が main にあるだけで真になり、CH33 のコードが無い間に「CH33 の知らせに足す」を求める。CH33 が先のときに 8.1 の Scenario が偽になる場合の止め方も無い
+- 成果物: openspec/changes/ch34-collector-send-byte-limit/tasks.md（8.2）・design.md（D12）
+- 根拠:
+  - tasks.md:149 の条件「`openspec/changes/ch33-*` か `openspec/changes/archive/*-ch33-*` がある」。上流の PR が merge されると change のディレクトリは main に現れる（`git ls-tree --name-only origin/main openspec/changes/` に、まだ下流の ch21・ch29・st45 がある）ので、CH33 の上流だけが merge された時点で条件が真になる。そのとき CH33 の毎日の知らせ（「サーバが受け取らない記録が N 件あります」）と常駐の日数の数えのコードは main に無く、8.2 の「N に台帳の件数を足す」「`Ch34Ch33NoticeTest`」は足し先が無い。同じ時点で 8.1 の 90 日の側の `skip` 引数と 83 日の知らせを「足さない」とするので、CH33 のコードが入るまで台帳の記録が今の 90 日の側で捨てられる
+  - CH33 のコードが先に main にあるとき、8.1 の Scenario のうち「後ろの 90 日を超えた記録は捨てられる」「上限が近い知らせは鳴らない」「ほかの記録が 83 日に達すると知らせが鳴る」と、理由「2 GB を超えた」を見る「空きを守る規則では古い順に捨てられる」は、CH33 が 90 日の側・83 日の知らせを消し理由の名を変える（CH33 delta :1063・:1068・:545）ので試験が通らない。design.md の D12 は「この change が後なら、archive の前に…書き直す（上流の段に戻す）」と書くが、8.2 は「足さない」と言うだけで、その Scenario の印と `-ge 14` を残したまま（R22）。下流で止めて A で返すとは書かれていない
+- kind: technical
+- 提案: 8.2 の条件を CH33 のコードが main にあること（例: CH33 の毎日の知らせの組み立てか `openspec/changes/archive/*-ch33-*` だけ）で判定する。CH33 のコードがあるときは、8.1 の 90 日・83 日・「2 GB を超えた」に依る 4 本に手を付ける前に手を止めて ledger に書き、A で返す（D12 の「上流の段に戻す」）と 8.2 に書く。
+- 処置: fixed 8.2 —— （条件を CH33 の携帯のコード（知らせの文言）の有無で機械が見る形にし、在れば手を止めて A で返し、上流で 2 つの ADDED Requirement を書き直すと 8.2・D12・handoff に書いた。条件つきの N の足し込みは上流の書き直しへ移した）
+
+## R24. 文: tasks の 8.1 に「口」が 1 つ残っている
+- 成果物: openspec/changes/ch34-collector-send-byte-limit/tasks.md
+- 根拠: tasks.md:135「`Retention.enforce` の 90 日の側は**この口に**台帳の識別子を渡す」。R21 で design と handoff は `skip` 引数に直したが、tasks の同じ箇所が残っている
+- kind: technical
+- 提案: 「この `skip` 引数に」に直す。
+- 処置: fixed tasks.md —— （「この口に」を「この `skip` 引数に」に直した）
+
+## 観点 6: 答えが写ったか（処置の後に取り直し）
+review/answers.md を、処置の後の仕様の digest で取り直した。Q1 は写った。D12（仮でない）に足した文は答えに伴う変更とした（理由は answers.md）。答え以外の変更として名指したのは D13（仮）だけで、前回と同じ。
+
+---
+
+# spec-review（R22〜R24 の処置の後。2026-12-06）
+
+確かめたこと: 8.1 は Scenario の印 13 本と検証 2 行（`-ge 14`・`*Retention*` ほか）を持つ（tasks.md:151-156）。8.2 の検証 `! grep -rqF "サーバが受け取らない記録" collector-android/app/src/main` は、いまの main のソースでは当たらず（`grep -rlF` が rc=1）、CH33 の tasks（`origin/docs/ch33-upstream` の tasks.md:67）がその文言を携帯の知らせに出すので、CH33 の上流だけが merge された時点では真にならない（R23 の前半は解けた）。D12 と handoff の「CH33 のコードが先なら CH34 が受け持つ（8.2 で止めて上流で書き直す）」は 8.2 と揃っている。R24 の「この口に」と「引く口」は直っている。`openspec validate --strict` valid。
+
+## R25. 「着手の前に確かめる」8.2 が、8.1 の後ろに並んでいる
+- 成果物: openspec/changes/ch34-collector-send-byte-limit/tasks.md
+- 根拠: tasks.md:155 の 8.2「**着手の前に、CH33 のコードが main に無いことを確かめる**…そのときは手を止めて ledger に書き、A で返す」が、8.1（:132-156）の後ろにある。Task は番号の順に進むので、CH33 のコードが先に入っていると、8.1 で 90 日の側の `skip` 引数・83 日の知らせの数えを実装し、その Scenario の試験（`-ge 14`）が CH33 の後のコードで通らずに 8.1 の中で直そうとし始め、8.2 の止める判定に届く前に CH33 の書き換えと取り合う
+- kind: technical
+- 提案: 8.2 の確かめを 8.1 の前（Task 8 の最初の項目か、Global Constraints の携帯の行）に移し、8.1 は「8.2（前の項目）が rc=0 のときだけ」と書く。
+- 処置: fixed 8.1 —— （CH33 のコードの確かめを Task 8 の最初の項目 8.1 に移し、実装を 8.2 にした。D12・handoff・CH34.md の完了の判定 6 の番号を合わせた）
+
+## 観点 6: 答えが写ったか（R22〜R24 の処置の後に取り直し）
+review/answers.md を取り直した。判定は前回と同じ（Q1 は写った。答え以外の変更として名指したのは D13（仮）だけ）。D12 の「CH33 のコードが先なら下流で止めて上流に戻し、ADDED の 2 つの Requirement を CH33 の正典に合わせて書き直す」は、C2 が名指した順の受けで、いまの仕様の振る舞いを変えないので、答えに伴う変更とした。
+
+---
+
+# spec-review（R25 の処置の後。2026-12-06）
+
+番号の入れ替えの食い違い: 該当なし（確かめた範囲: tasks.md の 8.1 が CH33 のコードの確かめ（検証 `! grep -rqF "サーバが受け取らない記録" collector-android/app/src/main`）で 8.2 より前、8.2 が実装で Scenario の印 13 本（spec の `#### Scenario:` と一字一句一致）と検証 2 行を持つ。8.1 の本文は「8.2 の Scenario」を指し、design.md:188「tasks 8.1 が機械で見る」・docs/handoff/CH33.md:13「CH34 tasks 8.1 で手を止め」・docs/changes/CH34.md:48 の完了の判定 6「tasks 7.1・8.2」・docs/briefs/CH34-pr.md:21・:31 は入れ替えた後の番号と合う。tasks.md:13 の 57 本は device-collection の ADDED 26 本（数え直した）と合う。`openspec validate --strict` valid、`review_triage.py` OK）。
+
+観点 6: review/answers.md を取り直した。判定は前回と同じ（Q1 は写った。答え以外の変更として名指したのは D13（仮）だけ）。

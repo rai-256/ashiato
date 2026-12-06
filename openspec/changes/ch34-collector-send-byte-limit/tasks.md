@@ -10,15 +10,15 @@
 ## Global Constraints
 
 - **テストには `Scenario: <名前>` の印を置く。** Rust / Kotlin はコメント（`// Scenario: 大きな記録が並んでも、1 回に送る本文は束の上限以下である`）、bash は `echo "== Scenario: …"`。
-  印の名前は `specs/*/spec.md` の `#### Scenario:` と**一字一句合わせる**。この change で新しく担保する Scenario は 49 本（`desktop-collection` の ADDED 28 と MODIFIED で足した 1・`device-collection` の ADDED 18・`record-envelope` 2）で、下の Task が全部を名指しする。
+  印の名前は `specs/*/spec.md` の `#### Scenario:` と**一字一句合わせる**。この change で新しく担保する Scenario は 57 本（`desktop-collection` の ADDED 28 と MODIFIED で足した 1・`device-collection` の ADDED 26・`record-envelope` 2）で、下の Task が全部を名指しする。
   MODIFIED で写した既存の Scenario（desktop 25・device 15）は今の試験が印を持っている —— その試験を書き換えずに通す
 - **PC の Task（1〜6）を先に終える。** PC の送信は本番で今も止まっている。携帯（Task 7・8）が大きくなって PC を遅らせると分かったら、手を止めて ledger に書き、A で返す（design D9 の反転条件。携帯を別の change に分けるかを人間が決める）
-- **本人の決定**: Q1（携帯で 1 件でも送れない記録は、未送信に残し、今の保持の上限（90 日）で捨てる。推奨・答え待ち。design D10）。
-  聞かない既定: D1・D8・D11。仮: D2・D3・D4・D5・D6・D7・D9（反転条件は design）
-- **捨てない**: PC は何も捨てない・切り詰めない・別のファイルへ移さない（D6）。携帯の記録は Q1 のとおり、保持の上限より早く捨てない（D10）
+- **本人の決定**: Q1（携帯で 1 件だけで送れない記録は、未送信に残し、積んでからの日数では捨てない。送れない記録の台帳に載せて起動し直しても守る。design D10）。
+  聞かない既定: D1・D8・D11。仮: D2・D3・D4・D5・D6・D7・D9・D13（反転条件は design）
+- **捨てない**: PC は何も捨てない・切り詰めない・別のファイルへ移さない（D6）。携帯の送れない記録は Q1 のとおり、積んでからの日数（90 日の側）では捨てず、端末の空きを守る規則（2 GB の側）だけが掛かる（D10）
 - **見回りを止めない**: PC の 1 回の送信の契機で出す記録の要求は 1 つまで（413 で割った束は次の契機。D5）。`SUSPEND_GAP_SEC` を超えて止める形を作らない
 - **今の送り方を壊さない**（`docs/changes/CH34.md` の「壊してはいけないもの」）: 件数の上限 200・受理された分だけを取り除く・426 / 401 / 読めない応答で何も取り除かない・断られた分を飛ばす印と `retry_all`・
-  版で断られた行の `probe` と待ち・履歴を後ろへ回す並び・携帯の続けて送る規則と保持の上限・送り先の変更の保留。今ある `sender.rs` の試験と `Sender.kt` の試験は書き換えずに通す
+  版で断られた行の `probe` と待ち・履歴を後ろへ回す並び・携帯の続けて送る規則と保持の上限（台帳に無い記録への 90 日の側と 2 GB の側）・送り先の変更の保留。今ある `sender.rs` の試験と `Sender.kt` の試験は書き換えずに通す
 - **送らない印は `skipped` と別の集合に持つ**（`too_large` / `tooLarge`）。版で絞った候補（`eligible`）の段で外し、`retry_all`・全部が断られたときの読み直し・`clear_skipped` で消さない。未送信から無くなった行の印は外す（D6・D9）
 - **バイト数は実際に送る本文の UTF-8 で測る**（携帯は `encodeToByteArray().size`。`String.length` を使わない。D2）
 - **ログに私的な内容を出さない**（D8）: 新しいログは件数・バイト数・状態符号・理由の種別・論理ソースだけ。本文・URL・題名・原文を載せない
@@ -112,7 +112,7 @@
   `Sender.kt` の `nextBatch` で読んだ候補（今どおり先頭から最大 200 件）を、送る本文の UTF-8 のバイト数（`encodeToByteArray().size`。配列の括弧と区切りを含む）が束の上限以下になる件数で切る。先頭の 1 件だけで束の上限を超え取り込み口の上限以下なら、その 1 件だけにする。
   `verdictOf` で 413 を「一時的な失敗」の枝から外し、PC の Task 3 と同じに扱う: 何も取り除かず、次の契機の束を「件数 ≤ max(1, n/2)」かつ「バイト ≤ b/2」にして `probe` を足さない、2 件以上の束の 413 で以後の束のバイトの上限を `max(65_536, min(B, b/2))` として覚える（1 件だけの束の 413 では縮めず、次の束に半分の規則も当てない）、
   1 件の束の 413 と 1 件で取り込み口の上限を超える行に送らない印（`tooLarge`。`skipped` とは別。メモリだけ）。
-  `tooLarge` は `headStored` で `skipped` と同じに除き、全部が断られたときの読み直し（`Sender.kt:238`。今は何も除かずに読む）でも除き、`clearSkipped` で消さない。`Retention` の上限の見回りが捨てた行の識別子（`Outbox.dropHead`・`dropUntilBytes` の `commit` が受け取る一覧）を記録の送り手に渡し、`tooLarge` から外す（`Outbox` に識別子で引く口は無いので、未送信を読み直さない）。
+  `tooLarge` は `headStored` で `skipped` と同じに除き、全部が断られたときの読み直し（`Sender.kt:238`。今は何も除かずに読む）でも除き、`clearSkipped` で消さない。`Retention` の上限の見回りが捨てた行の識別子（`Outbox.dropUntilBytes` の `commit` が受け取る一覧）を記録の送り手に渡し、`tooLarge` から外す（`Outbox` に識別子で引く関数は無いので、未送信を読み直さない）。台帳（Task 8）にも同じ識別子を渡す。
   ログは `send_too_large`（件数・バイト数・`413`・論理ソース。`logEachSource` の形）。記録・生存信号・破棄の報告・原本の欠けの報告の送り手に同じに当たる（同じ `Sender`）。`Drainer` の「続けて送る」の判定（`hasMoreThan(MAX_BATCH)`）は件数のまま変えない。
   試験（`app/src/test/.../Ch34SenderTest.kt`。JUnit4 + 偽の送り先）: 400 KB の行 5 件 + 小さな行で、どの本文も 1,048,576 バイト以下で受理されたぶん取り除かれること／日本語の文字の行で UTF-8 のバイト数が上限以下のこと／先頭 1,500,000 バイトの行を 1 件だけで送ること／
   1 KB の行 500 件で最初の要求が 200 件であること／生存信号・破棄の報告・原本の欠けの報告の送り手でも本文が上限以下のこと／200 件・180,000 バイトの束の 413 の後の束が 100 件以下・90,000 バイト以下で前と同じでなく、何も取り除かれていないこと／
@@ -127,20 +127,39 @@
   検証: `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest'` rc=0
   絞った検証: `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Sender*" --tests "*Drainer*" --tests "*Ch34*"'` rc=0
 
-## Task 8: 携帯で送れない記録を未送信に残し、件数を常駐の通知とログに出す（Q1。design D9・D10）
+## Task 8: 携帯の送れない記録を台帳に載せ、積んでからの日数では捨てず、件数を常駐の通知とログに出す（Q1。design D9・D10・D13（仮））
 
-- [ ] 8.1 送らない印の付いた記録を未送信から取り除かない（`rejectedForGood` に回さない）。保持の上限（`Retention.kt` の 90 日・2 GB）は今どおり全部の未送信にかかる —— 印の付いた記録を上限の見回りから外さない（Q1 の推奨。答えが違えば design D10 のとおり直す）。
-  `Sender` に送らない記録の件数を返す読み口を足し、常駐の通知の文言（`ongoingBaseText` の組み立て）に「送れない大きな記録 n 件」を足す（0 件なら足さない。音の鳴る通知は増やさない）。
-  印を付けたとき、ログ `send_too_large_held`（件数・合計のバイト数・理由の種別 `413` / `over_limit`・論理ソース）を出し、記録の原文と本文の値を載せない。
-  試験（`app/src/test/.../Ch34RetentionTest.kt`。今の `Retention` の試験と同じ偽の時計）: 送らない印の記録が、積んでから 89 日の時点で未送信に残っていること／90 日を超えた後に取り除かれて理由「90 日を超えた」の破棄の報告に数えられること／
-  送らない記録が 2 件のとき常駐の通知の文言に「送れない大きな記録 2 件」が出ること／送らない記録 1 件が保持の上限で捨てられた後の契機で、常駐の通知の文言に件数が出ないこと／写真の目録の記録に印が付いたときのログに件数・バイト数・種別・論理ソースがあり、原文と本文の値が無いこと。
-  Scenario「携帯で送れない記録は、90 日を超えるまで未送信に残る」「携帯で送れない記録は、90 日を超えると破棄の報告に載る」「携帯で送らない記録があると、常駐の通知に件数が出る」「携帯で送らない記録が保持の上限で捨てられると、常駐の通知から件数が消える」「携帯で送らない記録のログに、記録の中身が出ない」の印を置く。
-  検証: `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch34RetentionTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch34RetentionTest*.xml | grep -c "<testcase ")" -ge 5'` rc=0
+- [ ] 8.1 **8.2 に着手する前に、CH33 のコードが main に無いことを確かめる**（design D12）。CH33（`ch33-outbox-keep-until-storage-low`）の携帯のコードが先に入っていると（携帯の収集アプリのソースに CH33 の知らせの文言「サーバが受け取らない記録」がある）、
+  90 日の側と 83 日の知らせはもう無く、8.2 の Scenario のうち 90 日・83 日・理由「2 GB を超えた」に依るものの試験が成り立たない。そのときは手を止めて ledger に書き、A で返す（この change の device-collection の 2 つの ADDED Requirement を CH33 の正典に合わせて上流で書き直し、CH33 の毎日の知らせの N に台帳の件数を足す項目をそこで置く）。CH33 のコードが無ければ、8.2 のとおり進める。
+  検証: `bash -c '! grep -rqF "サーバが受け取らない記録" collector-android/app/src/main'` rc=0
+- [ ] 8.2 送らない印の付いた記録を未送信から取り除かない（`rejectedForGood` に回さない）。
+  **送れない記録の台帳**: 新しい `TooLargeLedger`（`collector-android/.../TooLargeLedger.kt`。端末のファイル `too-large-held.json` を `retention-alerted` と同じ置き場に置く）に、送らない印を付けた記録の識別子・理由の種別（`413` / `over_limit`）・バイト数を書き、起動し直しても読む。
+  記録が受け付けられて未送信から取り除かれたとき（`Sender` の受理）と、2 GB の側で捨てたとき（Task 7.1 で渡す識別子）だけ台帳から外す。起動し直して (ii) を再び送るときは外さない。書けない・読めないときはログに種別だけ残し、メモリの写しで続ける。
+  `Outbox.dropHead` と `SegmentStore.dropHead` に飛ばす識別子の集合（`skip`）を足す: 集合に入る行は捨てず、止まる理由にもせずに先へ進み、集合に無い行で条件が偽になったら今どおり止まる。`Retention.enforce` の 90 日の側は、この `skip` 引数に台帳の識別子を渡す。2 GB の側（`dropUntilBytes`）は台帳を見ない。
+  `RetentionNotifier.update` の「最も古い未送信」を、台帳に無い記録のうちで数える（`Outbox.headStored(1, skip = 台帳)`）—— 常駐の「未送信 N 日」も 83 日の音の鳴る知らせも同じ数え。
+  常駐の通知の文言（`ongoingBaseText` の組み立て）に「送れない大きな記録 n 件」（n は台帳の件数。0 件なら足さない。音の鳴る通知は増やさない —— D13（仮））を足す。
+  印を付けたとき、ログ `send_too_large_held`（件数・合計のバイト数・理由の種別・論理ソース）を出し、記録の原文と本文の値を載せない。
+  試験（`app/src/test/.../Ch34RetentionTest.kt`。今の `Retention` の試験と同じ偽の時計。起動し直しは Robolectric で `LocationService` を作り直すか、台帳と `Retention` を同じファイルから作り直す）:
+  送らない印の記録が積んでから 120 日経っても見回りの後に未送信に残り、理由「90 日を超えた」の破棄の報告に数えられないこと／
+  1 件の束で 413 になった記録（2,097,152 バイト以下）が 120 日の状態で起動し直し、起動の時点の見回り（`maintainForTest`）の後に未送信に残ること／
+  先頭に送らない記録 1 件・後ろに 91 日の記録 1 件で、後ろの 1 件だけが理由「90 日を超えた」で捨てられること／
+  合計が 2 GB の上限（試験では小さくした上限）を超え、最も古いのが送らない記録のとき、それが理由「2 GB を超えた」で捨てられて台帳から外れること／
+  起動し直した後に 1 件の束で再び送って 413 になった 120 日の記録が、台帳に残り、常駐の件数が出たまま、続く見回りの後も未送信に残ること／起動し直した後に受け付けられた送らない記録が台帳から外れること／送らない記録が 2 件のとき常駐の通知の文言に「送れない大きな記録 2 件」が出ること／
+  台帳に 1 件のまま起動し直し、送信の前に常駐の通知の文言に「送れない大きな記録 1 件」が出ること／送らない記録 1 件が 2 GB の側で捨てられた後の契機で、常駐の通知の文言に件数が出ないこと／
+  84 日の送らない記録と 2 日の記録だけのとき、音の鳴る知らせが出ないこと／同じ状態で常駐の日数が 2 日であること／100 日の送らない記録が残ったまま、ほかの記録が 83 日に達すると音の鳴る知らせが 1 回出ること／
+  写真の目録の記録に印が付いたときのログに件数・バイト数・種別・論理ソースがあり、原文と本文の値が無いこと／`SegmentStore.dropHead` に飛ばす集合を渡したとき、集合の行を残して後ろの条件に合う行を捨て、集合に無い偽の行で止まること（印なし）／
+  今の `Retention`・`RetentionNotifier`・`SegmentStore` の試験がそのまま通ること。CH33 への申し送りは上流で `docs/handoff/CH33.md` に書いてある（design D12・D13（仮））。
+  Scenario「携帯で送れない記録は、積んでから 90 日を超えても未送信に残る」「携帯で起動し直しても、送れない記録は積んでからの日数で捨てられない」「携帯で送れない記録が前にあっても、後ろの 90 日を超えた記録は捨てられる」
+  「携帯で送れない記録も、端末の空きを守る規則では古い順に捨てられる」「携帯で起動し直して再び送った送れない記録が、また 413 になっても台帳に残る」「携帯で起動し直した後に受け付けられた送れない記録は、台帳から外れる」「携帯で送らない記録があると、常駐の通知に件数が出る」
+  「携帯で起動し直しても、常駐の通知に送れない記録の件数が出る」「携帯で送らない記録が端末の空きを守る規則で捨てられると、常駐の通知から件数が消える」「携帯で送れない記録だけが古くても、上限が近い知らせは鳴らない」「携帯で送れない記録だけが古くても、常駐の通知の未送信の日数に数えない」
+  「携帯で送れない記録が残っていても、ほかの記録が 83 日に達すると知らせが鳴る」「携帯で送らない記録のログに、記録の中身が出ない」の印を置く。
+  検証: `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch34RetentionTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch34RetentionTest*.xml | grep -c "<testcase ")" -ge 14'` rc=0
+  検証: `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Retention*" --tests "*SegmentStore*" --tests "*Outbox*"'` rc=0
 
 ## Task 9: 送信の契約の文書と、完了の判定
 
 - [ ] 9.1 `docs/collector-contract.md` の送る形（「送る間隔」の節の近く）に、束の切り方（200 件まで、かつ本文が 1,048,576 バイト以下。測るのは UTF-8 のバイト数）・取り込み口の上限 2,097,152 バイトと共有の材料 `docs/contracts/ingest-limits.json`・
-  413 の扱い（何も取り除かず次の契機で半分。1 件で断られる行と上限を超える行は送らない印で後ろを流す。PC は残し続け、携帯は保持の上限に任せる）を書く。`docs/changes/CH34.md` の「完了の判定」が tasks の番号と合っていることを確かめる。
+  413 の扱い（何も取り除かず次の契機で半分。1 件で断られる行と上限を超える行は送らない印で後ろを流す。PC は残し続け、携帯は送れない記録の台帳に載せて積んでからの日数では捨てず、端末の空きを守る規則だけを掛ける）を書く。`docs/changes/CH34.md` の「完了の判定」が tasks の番号と合っていることを確かめる。
   検証: `bash -c 'grep -Fq "ingest-limits.json" docs/collector-contract.md && grep -Fq "1,048,576" docs/collector-contract.md && grep -Fq "413" docs/collector-contract.md'` rc=0
   検証: `python3 scripts/check_scenarios.py . ch34-collector-send-byte-limit` rc=0
 
