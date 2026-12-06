@@ -525,3 +525,43 @@ final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超�
 - 処置: fixed 4.1 —— `TooLargeNotice` に「前の契機で覚え（ファイルとメモリ）が空で、送らない行も無かった」印を持たせ、その間は送らない行が現れるまでファイルを読まない（空のファイルを変えるのはこの係だけ）。試験 `ch34_notice_nothing_held_does_not_read_the_memory_every_round`（読めないファイルを置いても「読めない」のログが出ない・送らない行が現れたら読む・知らせた行が無くなって覚えが空に戻るとまた読まない）を足した。早く戻る行を外すと落ちる
 - 判定: ADDRESSED（re-review 6 @f240b0789e8a70374747bdb37a63e15063289076）
 
+
+## final review（62c1ce6..97b9b21）
+
+3 回目の final reviewer の判定は「With fixes」。Task 11 と R23〜R28 の処置は、振る舞いとしては D15〜D17 と契約の文書のとおりで、記録を失う経路も無い。ただし R26 の処置（f240b07）で携帯の detekt が落ちている（R29。Important）。R30〜R34 は Minor で、うち R31〜R33・R34 は Task 11 の reviewer の F1〜F3・⚠️1 が未処置のまま残っていたもの。Task 11 の F4（報告の数の誤記）と ⚠️2（送り直しで通知を出し直さないこと。`sender.rs:437-439` で印を外さず時刻だけを書き換えるので構造で担保）・⚠️3（Scenario の印。`check_scenarios.py` OK）は問題なし。参考: R25 の却下の根拠「釘が無くても要求は必ず先頭を含む」は、PC が `sender.rs:375` の `sort_by_key(sends_late)` で履歴の行を後ろへ回すので、釘の行が 1 MiB 近い履歴の行のときだけ不完全。ただし履歴の行は小さく前景の行と同じ束に入るので、結論（判定）は変わらない。
+
+## R29. 携帯の detekt が HEAD で落ちる（tasks 11.2 の検証コマンドと CI の `./gradlew detekt` が赤）
+- 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt / collector-android/app/src/test/kotlin/dev/ashiato/collector/Ch34Single413Test.kt / collector-android/config/detekt-baseline.xml
+- 根拠: `./collector-android/gradlew -p collector-android detekt` が 5 weighted issues で BUILD FAILED。collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt:53 の LongParameterList（R26 の処置で作り口に `presentOf` が増え、collector-android/config/detekt-baseline.xml:350 の ID が古い署名のまま）・Sender.kt:382 の `forcedBatch` の NestedBlockDepth と ReturnCount（return が 4 つ）・collector-android/app/src/test/kotlin/dev/ashiato/collector/Ch34Single413Test.kt:352・:370 の Wrapping（`;` の後に改行が無い）。R26 の処置（f240b07）で入った。2 回目の code-verify（1958c6004）は detekt を緑と記録しているが、re-review 6 は detekt を走らせていない（Important）
+- kind: technical
+- 提案: 試験の 2 か所は文を行に分ける。`forcedBatch` は窓に無いときの確かめ（presentOf の間引き）を小さな関数に切り出し、深さと return の数を下げる。作り口の LongParameterList は baseline の ID を新しい署名に付け替える（Task 11 と同じ形）。直した後に tasks 11.2 の detekt の検証コマンドを走らせ直す
+
+## R30. 携帯で、24 時間後の送り直しが 413 になると、直前の 413 で立てた半分の規則が消える（PC と逆。R15 と同じ型の不揃い）
+- 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt
+- 根拠: collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt:539-540。`tooLargeVerdict` は 1 件の束なら `retrying` かどうかに依らず `nextCountCap` / `nextByteCap` を null にする。同じファイルの `verdictOf`（:577-581）の注記「24 時間後の送り直しは割った束とは別なので、その規則に触れない」とも、PC（crates/collector-windows/src/sender.rs:434-441。送り直しのときは `refused` に触れない）とも食い違う。順: 2 件以上の束が 413 → 次の契機に送り直しの期限が来る → 送り直しも 413 → 次の普通の束から件数の半分の規則が抜ける。バイトの側は `byteCeiling` が残るので多くは断られた本文の半分以下に収まり、失うものは無い（Minor）
+- kind: technical
+- 提案: 539-540 を `if (retrying == null)` で囲み、送り直しの 413 の後も半分の規則が残ることを試験で固定する
+
+## R31. 携帯の `dueRetry` が窓に無い・版が A を超える印を選び続け、ほかに期限の来た印が送り直されない（Task-11 F2 が未処置。R26 の処置でも解けていない）
+- 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt
+- 根拠: collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt:406-410（`dueRetry` は期限の来た印から識別子の最小を 1 件選び、版でも窓でも絞らない）と :382-400（その記録が窓に無い・版が A を超えると `forcedBatch` は null を返し、次の契機も同じ識別子が選ばれる）。R26 の提案の前半（`dueRetry` を版で絞る）は採られていない。PC は `pending` を版で絞ってから選ぶ（crates/collector-windows/src/sender.rs:330-345）のでこの偏りが無い。窓の外は `clearSkipped` の後のような一時的な場面、A が下がるのはサーバを戻したときだけで、失うものは無い（Minor）
+- kind: technical
+- 提案: 候補を「窓にあって版 ≤ A」の印に絞ってから最小を選ぶ（PC と同じ形）
+
+## R32. PC は、数えている記録が `eligible` から外れた契機で 1 件の 413 の数（`single_413`）を消す。携帯は保つ（Task-11 F1 が未処置）
+- 成果物: crates/collector-windows/src/sender.rs
+- 根拠: crates/collector-windows/src/sender.rs:321-325。`eligible` は契約の版 A でも絞るので、`/contract` が一時的に低い版を返すと 413 の数が 0 に戻る。D16 が数を消すのは「受理」と「1 件ごとの結果で断られた」だけで、携帯（collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt:398 の `forcedBatch`）は未送信に残っていれば数を保つ。PC は何も捨てず、印が付くのが遅れるだけ（Minor）
+- kind: technical
+- 提案: 消す条件を「`pending_ids` に無い」だけにする
+
+## R33. 携帯の送り直しの 413 で `heldAt[retrying] = clock()` を 2 度入れている（Task-11 F3 が未処置）
+- 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt
+- 根拠: collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt:574（`verdictOf`）で入れた後、:541（`tooLargeVerdict`）が同じ代入をもう一度する。害は無いが、413 のときだけ特別に時刻を数え直すように読める（Minor）
+- kind: technical
+- 提案: :541 を消す（R30 と一緒に直せる）
+
+## R34. tasks.md の 11.1 の文書の項目が「413 以外の応答で数え直し」と書き、同じ節と D16（0 に戻さない）に矛盾する（Task-11 ⚠️1 が未処置。誤りは計画の側）
+- 成果物: openspec/changes/ch34-collector-send-byte-limit/tasks.md
+- 根拠: openspec/changes/ch34-collector-send-byte-limit/tasks.md:187 と :184・design.md D16。実装（PC・携帯）と docs/collector-contract.md:268（「`413` 以外の応答では 0 に戻さず」）は D16 に従っている（Minor）
+- kind: technical
+- 提案: tasks.md:187 の文を D16 に合わせる（実装は変えない）
