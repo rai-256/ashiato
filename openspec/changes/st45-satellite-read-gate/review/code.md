@@ -317,3 +317,63 @@ Minor で merge を止めないもの（R にしない）: 台帳の量の道具
 
 見た: whole-branch の package（`.superpowers/sdd/tasks/review-5fa4a8483..8360e7efe.diff`、61 commit）を `requesting-code-review` の `code-reviewer.md` で。d0f4559ab（R15〜R18 の処置）を中心に、ブランチ全体を読み直した。R15 の `page_groups`（`crates/server/src/export/excluded.rs`）は旧い形と同じ結果を返す（「次」の記録は (t, hi] の中か hi の後の最初の 1 行にあり、`overlap_sql` が見る行は全部 [lo, hi] に入る。lo > hi の組・NULL の扱い・`end_at` が全部 NULL のときも結果は同じ）。R16 の doc コメント・bin の `REFUSALS`・`docs/satellite-api/v1/openapi.json`・README は揃い、`tools/check-satellite-contract.sh` と `scripts/check_scenarios.py` は OK。R17 の rejected と R18 の直しは根拠どおり。Task の ⚠️ のうち前の回が触れていないもの（Task 4 の書き出しのバイトの揺れ・Task 5 の本文と台帳のハッシュの一致・Task 8 の台帳を読む所・Task 2 の候補の番号の振り分け）は確かめられた。申し送り（`docs/handoff/ST45.md`）は開始時から増えていない。
 Minor で merge を止めないもの（R にしない）: R15 の処置の「書き出しの文字列は変わらない」は、`event_rows` の `None` の枝で空白だけの 2 行が消えていて字面としては違う（照会の意味と計画は同じ）・`page_groups` の計画を決める書き方（`OFFSET 0`・`IS TRUE`）を守る「ページで絞った結果 = 全件の結果をページの id に絞ったもの」の差分の試験が無い（hi が `max(end_at)` で抑えられる組・lo > hi の組・1 ページに複数の組は直接見ていない。後の change で足すとよい）・`satellite_read.rs` の `encode_cursor` に `unwrap_or_default()` が残る（文字列だけの構造体で失敗しない）
+
+---
+
+# 再検証 3（code_verify をもう一度。HEAD `7f063942c`、2026-12-06）
+
+前回の検証（final review `8360e7e`・`bd09b74`）の後に入ったのは、深掘り第 3 回の Q6・Q7（D27・D29 を本人に返した答え）と、それを写した Task 14（`6e879941c` 台帳の除いた欄に、キーの座標を書かない）。
+ST45 のコードの差分は `crates/server/src/satellite_read.rs`・`satellite_read/strip.rs` と試験 3 本（`st45_audit_`・`st45_erased_`・`st45_fields_`）だけ。`git diff --stat bd09b74 HEAD -- crates` にはほかに main から取り込んだ CH29 の `service.rs`・`media_tests.rs`・`st55_tests.rs` が出る（下の workspace の走りに含む）。`-- web` の差分は空。ほかは spec・design・録画のシナリオと、CH29・CH32 の archive。
+R1〜R18 の本文は書き換えない。この回の新しい指摘は無い。
+
+## 申告と実測（この席で 2026-12-06 に走らせた）
+
+申告: tasks.md の `[x]` は 13（`grep -c '^- \[x\]'`。1.1〜12.1 と 14.1。13.1 は確認バッチ待ちの `[ ]`。`> 物理: realdata`）。evidence.jsonl の 14.1 は 4 行: 1 本目（cargo）は PASS が 2 回、2 本目（fmt・clippy・Scenario）は 1 回目が FAIL（`cargo fmt --check` の差分 `strip.rs:58`）、整形の後の 2 回目が PASS。どれも head `e944839`（直した commit の前。作業ツリーの tree で取った）。
+
+| 項目 | 検証コマンド（要約） | 申告 | 実測 |
+|---|---|---|---|
+| 14.1 | `st45_audit_`（下限 11）・`st45_erased_`（11）・`st45_fields_`（18）を quiet-run と `-- --list` で | PASS | rc=0。11 passed・11 passed・18 passed。`-- --list` も 11・11・18 |
+| 14.1 | `cargo fmt --check && clippy -D warnings && check_scenarios` | PASS | fmt rc=0・clippy は警告なし（`Finished`）・`scenarios: OK` |
+| 12.1 | `cargo fmt --check && clippy -D warnings && scripts/quiet-run all -- cargo test --workspace` | PASS（前回の回） | rc=0。workspace は 3398 passed / 0 failed（前回 R4 の deadlock は出ない） |
+| 12.1 | `check-openapi && check-satellite-contract && check-migrations && check-log-private && check-secrets && check_scenarios` | PASS | rc=0（鎖ごとの rc を取り直した。`scenarios: OK`。warn は他 Story の印だけ） |
+| 12.1 | `scripts/quiet-run smoke -- tools/smoke.sh` | PASS | 2 回走らせ、1 回目は最後の行 `縦串 OK（…tools/smoke.d/ の節）`、2 回目は rc=0 を写した。縦串は後片付けで `docker compose down -v` をするので、この木の試験用 DB を止める。試験の前に `tools/db.sh up -d --wait db` と `tools/db-roles.sh` で起こし直し、最後も起こした状態に戻した |
+| 12.1 | `cd web && npm run test:e2e`（全体・絞った 2 本） | PASS | **走らせ直していない**。この席が最後に e2e を走らせたのは再検証 2（`37752e5`。337 passed）で、そこから `web/` の差分は無い（`git diff --stat 37752e5 HEAD -- web` が空）。サーバ側は R7〜R18・Task 14 で変わっており、e2e が触れる経路（設定の衛星の節）への影響は workspace の緑と縦串でしか見ていない |
+| 1.1 | `tools/check-immutable.sh` | PASS | rc=0 |
+| 1.1〜11.1 | 各接頭辞の cargo | PASS | 上の workspace の 3398 本に含む。1 本ずつは走らせていない |
+
+実測: **一致**（不一致 0 件）。
+
+## 手ごとの記録（再検証 3）
+
+- **手 1（固定値の再計算）**: 該当なし（確かめた範囲: Task 14 の差分に直書きのハッシュ・16 進の期待値は無い。新しい期待値は JSON の場所と理由で、spec の Scenario の文から読める値。表現のハッシュは前回 Python で計算し直したまま、その計算の経路（`serde_json::to_vec(&record)` の 1 回のバイト列を本文と台帳に使う）は、R18 で失敗を空列にせず `internal` へ回すようになった以外は変わっていない）。
+- **手 2（ガードを壊す）**: 作業ツリーの複製（`$TMPDIR/st45-mut`。`git archive HEAD` から作った。作業ツリーは触っていない）で 5 か所を壊した（1 つずつ。壊すたびに元のファイルを写し戻した）。
+  - M1: `Removed::ledger_path` がキーの欄でも `pointer`（キーの名前つき）をそのまま返す → `cargo test -p ashiato-server st45_` が 85 passed / **3 failed**（`st45_audit_key_coordinates_leave_no_key_name_in_ledger`・`st45_erased_hidden_coordinate_shapes_do_not_reach_satellites`・`st45_fields_hidden_coordinate_shapes_do_not_reach_a_satellite_without_location`）
+  - M2: 台帳へ書く組から `"key": true` を落とす → 同じ 3 本が落ちた
+  - M3: 網（D29）に当たった記録を `{}` にする 1 行を無効にする → 86 passed / **2 failed**（`st45_erased_hidden_…`・`st45_fields_hidden_…`）
+  - M4: キーの文字列を座標の候補に積まない（`strip::collect` のオブジェクトの枝）→ `st45_` が 86 passed / **3 failed**（M1 と同じ 3 本）
+  - Q1 の当て直し: R15（`d0f4559`）で書き直した消した滞在の窓のうち、「組のページの後の最初の 1 行」（`export/excluded.rs` の `e.event_time > g.hi`）に `AND false` を足す → `st45_erased_` が 11 passed / **1 failed**（`st45_erased_width_of_the_last_record_of_a_page_comes_from_the_next_record_outside_it`）
+  - 書き換え禁止の検査は rc=0（前回、錠を外して rc=1 になるのを見ている。移行は変わっていない）
+- **手 3（Scenario と試験）**: `python3 scripts/check_scenarios.py . st45-satellite-read-gate` → `scenarios: OK`（rc=0）。新しい Scenario `キーの中の座標で除いた欄は、台帳にキーの名前を残さない` の印の先（`st45_audit_tests.rs:554-590`）を読んだ。spec の THEN「1 件目は `/visits`・キーの印・`no-location` の 2 組、2 件目は空の文字列・キーの印の 1 組、台帳の記録の行のどの列にも `35.6812`・`34.7025` が無い」に対し、試験は `removed` の JSON の等しさと、リクエストの行と記録の行の両方の表の行全体（`r::text`）に文字列が無いことを見る。主張と同じ階層（台帳の列そのもの）で、spec より広い（リクエストの行も見る）。GIVEN の「消した滞在の時間に入らない」「`location` を承認していない」も材料どおり。
+  spec の「キーの印は、キーで除いた組にだけ付ける（値全体を空にした組には付けない）」は、既存の試験が値全体を空にした組を `{"path": "", "reason": …}` の完全一致で見ているので、印を足せば落ちる（読みで確かめた。`st45_erased_tests.rs:418`・`st45_fields_tests.rs:595`）。
+- **手 4（本人の決定が試験で固定されているか）**:
+  - Q6「衛星に渡さず、台帳には親の欄の場所だけ書く（キーの座標は書かない）」→ 台帳の側は M1・M2、渡さない側は M4 で、どれも 3 本落ちる。固定されている
+  - Q7「網をかけ、当たった記録は中身を全部 `{}` にする」→ M3 で 2 本落ちる。固定されている
+  - Q1（消した滞在の時間）は、R15 で書き直した窓を壊して当て直した（上の手 2）。Q2〜Q4・C13 の 1,000 件・D8 は前回までの回の壊しを採用し、今回は壊していない。その後の R7〜R18 の修正（`ca6d235`・`d0f4559`）が経路に触れているが、workspace の緑しか見ていない
+- **手 5（`[x]` と実体）**: 14.1 の試験名 `st45_audit_key_coordinates_leave_no_key_name_in_ledger` は実在し、`-- --list` の本数は下限ちょうど（11・11・18）。期待を直すと書かれた 2 本（`st45_erased_tests.rs`・`st45_fields_tests.rs`）は `/visits`＋`"key": true` に直っている。`tests/<名前>.rs` 型のターゲットは無い（すべて `-p ashiato-server <接頭辞>`）。
+- **手 6（隙間）**: 台帳にキーの座標が写る経路を、spec の Scenario に無い形で探した。複製に試しを 2 本足し、6 つの形を 2 つの経路で実際に読ませた。経路 1 は `location` を承認していない衛星が `browser-history` を読む（`no-location`）。経路 2 は `browser-history`・`location` を承認した衛星が、消した 10:00〜11:00 の滞在の時間に置いた `c02-browser-history` を読む（`erased-stay`。Q6 が名指しした害の側）。経路 1 の結果:
+  `{"35.6812,139.7671": {"34.7025,135.4959": 1}}`（入れ子のキー）→ `[{"key":true,"path":""}]` /
+  `{"a": {"35.6812,139.7671": "34.7025,135.4959"}}`（キーと値の両方）→ `[{"key":true,"path":"/a"}]` /
+  `{"visits": [{"35.6812,139.7671": 1}], "ok": "x"}`（配列の中のキー）→ `[{"key":true,"path":"/visits/0"}]` /
+  `{"a": {"35.6812,139.7671": {"t": "34.7025,135.4959"}}}`（キーの下の座標の値）→ `/a` の 1 組 /
+  `{"a": {"35.6812,139.7671": {"lat": 1}}}`（キーの下の座標の名前）→ `/a` の 1 組 /
+  `{"a/b": {"35.6812,139.7671": 1}}`（`/` を含む親の名前）→ `/a~1b` の 1 組。
+  経路 2 も同じ場所（`""`・`/a`・`/visits/0`・`/a`・`/a`・`/a~1b`）で理由が `erased-stay`、応答の本文にも座標は無かった。
+  両経路の 12 件とも記録の行の全列（`r::text`）に `35.6812`・`34.7025` は無かった（`PROBE leak35=false leak34=false`）。内側の欄は `strip` の「外側の欄で足りる」の畳み込みで落ち、子孫の場所が台帳に出ない。衛星への応答の本文は除いた欄の一覧を持たない（`satellite_read.rs:474-511`。`removed` は `LedgerRecord` にだけ入る）。指摘にするものは無かった。
+- **手 7**: 該当なし（`python3 scripts/plan_fix.py pending openspec/changes/st45-satellite-read-gate` → `[]`）。
+
+壊す試しは複製（`$TMPDIR/st45-mut`。`git archive HEAD` から作り、壊す試しの途中（M3 を戻した後）に、壊す 3 ファイルが作業ツリーと同じことを `cmp` で確かめた）だけで行い、DB はこの木の port（`ASHIATO_DB_PORT=55545`）を指した。複製は終わった後に消した。作業ツリーに残した変更はこのファイルだけ（`git status --porcelain` は始める前は空、今はこのファイルの 1 行だけ）。この木の試験用 DB は縦串で止まったので起こし直し、今も動いている。
+
+## code-verify の結論
+- 結論: 申告と実測が一致（新しい指摘 0 件。R1〜R18 は前回までの処置のまま）
+- 確かめた範囲: Task 14.1 の検証コマンド 2 本・12.1 の fmt・clippy・`cargo test --workspace`（3398 passed）・契約／移行／秘密／Scenario の検査の鎖・縦串・書き換え禁止を走らせ直した。複製で 5 か所を壊し（台帳の場所・キーの印・キーの候補・D29 の網・R15 の後の消した滞在の窓）、Q6・Q7・Q1 を守る試験が落ちることを見た。キーの座標の 6 つの形を、位置の承認なしと消した滞在の時間の 2 つの経路で実際に読ませ、応答にも台帳にも座標が写らないことを確かめた
+- 見ていない範囲: e2e（`37752e5` から `web/` の差分が無いので再検証 2 の 337 passed を採用）・`tsc/vitest/lint`。Q2〜Q4・C13・D8 は R7〜R18 の後に壊し直していない（workspace の緑だけ）。1.1〜11.1 の接頭辞ごとのコマンドは 1 本ずつは走らせていない。本人の DB に当てる台帳の量（13.1・realdata）。実機・外部の AI からの実際の読み出し
