@@ -775,6 +775,59 @@ const ja = {
     reminderSaved: (at: string): string => `通知の時刻を ${at} にしました`,
     reminderNotSaved: "通知の時刻を保存できませんでした。入れた時刻はそのまま残っています",
   },
+
+  /** 稼働状況の「原本の置き場」の欄（MediaStoragePanel.tsx / mediaStorage.ts。CH30 / design D10） */
+  mediaStorage: {
+    title: "原本の置き場",
+    loading: "原本の置き場を読み込み中…",
+    failed: "原本の置き場の状態を読み出せませんでした（問題が無いのではありません）",
+    level: {
+      ok: "空きに余裕があります",
+      soon: "空きが少なくなってきました",
+      backup_stopped: "バックアップが止まる下限を割っています",
+      refusing: "空き不足で原本の受け取りを断っています",
+    } as Record<string, string>,
+    levelUnknown: (level: string): string => `空きの状態: ${level}`,
+    procedure: (doc: string): string => `手順は ${doc} にあります`,
+    refusing: (since: string, count: number): string =>
+      `${since} から原本の受け取りを断っています（断った原本 ${count} 件）。記録は受け取り続けています。断った原本は携帯に残り、空きが戻ったあとの送り直しで届きます`,
+    noDrives: "監視しているドライブがありません",
+    role: { original: "原本", backup: "バックアップ" } as Record<string, string>,
+    roleSeparator: "・",
+    drive: (name: string, roles: string, free: string, total: string): string =>
+      `${name}（${roles}）空き ${free} / ${total}`,
+    line: {
+      original: "原本を断る下限",
+      backup: "バックアップが止まる下限",
+    } as Record<string, string>,
+    lineText: (label: string, threshold: string, left: string): string => `${label} ${threshold} まで${left}`,
+    notDecreasing: "（減っていません）",
+    passed: "（もう割っています）",
+    daysLeft: (days: number, estimated: boolean): string => `あと ${days} 日${estimated ? "（見積もり）" : ""}`,
+    estimatedNote: "30 日ぶんの空きの記録がまだ無いので、置いた原本の量から見積もっています",
+    growth: (yearly: string, guide: string): string => `年あたりの増え方 ${yearly}（目安: 年 ${guide}）`,
+    sourcesHeading: "ソースごとの原本",
+    sourceName: { "c01-photo": "写真", "c01-video": "動画" } as Record<string, string>,
+    source: (name: string, records: number, stored: string, waiting: number): string =>
+      `${name}: 記録 ${records} 件 / 原本 ${stored} / 待ち ${waiting} 件`,
+    sourceNoOriginal: (name: string, records: number): string => `${name}: 記録 ${records} 件`,
+    stored: (count: number, bytes: string): string => `${count} 件 ${bytes}`,
+    missingHeading: "欠け",
+    missingReason: {
+      vanished: "消えた",
+      changed: "変わった",
+      unreadable: "読めなかった",
+      too_large: "大きすぎた",
+      record_dropped: "記録が破棄された",
+      record_rejected: "記録が断られた",
+      record_missing: "記録が無い",
+    } as Record<string, string>,
+    missingItem: (reason: string, count: number): string => `${reason} ${count} 件`,
+    tooLargeHeading: (count: number): string => `1 GiB を超えて送れない動画 ${count} 本（携帯の中にだけあります）`,
+    tooLargeNone: "1 GiB を超えて送れない動画はありません",
+    tooLargeItem: (at: string, size: string, duration: string): string => `${at} 撮影 / ${size} / ${duration}`,
+    unknownValue: "不明",
+  },
 };
 
 /** 文言の表の形。言語を足すときはこの形を満たす表を作る。 */
