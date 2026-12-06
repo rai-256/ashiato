@@ -98,7 +98,7 @@
 
 ## Task 6: PC の縦串 —— 2.5 MB の溜まりを本物の取り込み口へ送り切る
 
-- [ ] 6.1 `crates/collector-windows/examples/send_byte_limit_smoke.rs` を作る（引数は送り先の URL と合言葉）: 一時の置き場に PC の未送信を作り、本物の形の 340 KB 前後の「消えた」記録 7 件（1000 件ずつ。今の版が積んだ形）と、1 KB 前後の前景の窓の記録を合わせて 2.5 MB ぶん積む。
+- [x] 6.1 `crates/collector-windows/examples/send_byte_limit_smoke.rs` を作る（引数は送り先の URL と合言葉）: 一時の置き場に PC の未送信を作り、本物の形の 340 KB 前後の「消えた」記録 7 件（1000 件ずつ。今の版が積んだ形）と、1 KB 前後の前景の窓の記録を合わせて 2.5 MB ぶん積む。
   `HttpTransport` と `Sender::ingest()` で、`GET /contract` の版を確かめてから、未送信が空になるまで（上限 100 回）送信を繰り返す。各要求の状態符号を数え、413 が 1 度でもあるか、空にならなければ rc=1。最後に積んだ件数を標準出力に 1 行で出す。
   `tools/smoke.d/202612051300_ch34-send-byte-limit.sh` を作る: `echo "== Scenario: 2.5 MB ぶん溜まった未送信が、本物の取り込み口に全部受け付けられる"` の後で、その道具を `"http://$BIND"` と `$API_TOKEN` で走らせ、
   `core.event` にその道具が使った端末識別子の行が積んだ件数だけあることを `psql` で確かめる（違えば `exit 1`）。
