@@ -43,14 +43,14 @@ class Ch34RetentionTest {
 
     private class Alerts : RetentionAlerts {
         val ongoing = mutableListOf<String>()
-        var alerts = 0
+        var alertCount = 0
 
         override fun ongoing(text: String) {
             ongoing += text
         }
 
         override fun alert(days: Int, contractHeadline: String?): Boolean {
-            alerts++
+            alertCount++
             return true
         }
 
@@ -69,7 +69,14 @@ class Ch34RetentionTest {
     )
 
     private fun sender(ledger: TooLargeLedger, reply: (String) -> Outcome, log: (String) -> Unit = {}) =
-        Sender(st.records, { body: String -> reply(body) }, IngestRequest.serializer(), dropPermanentlyRejected = true, heldLedger = ledger, log = log)
+        Sender(
+            st.records,
+            { body: String -> reply(body) },
+            IngestRequest.serializer(),
+            dropPermanentlyRejected = true,
+            heldLedger = ledger,
+            log = log
+        )
 
     private val tooLarge = Outcome.Responded(413, "")
     private fun accepted(body: String): Outcome =
@@ -80,7 +87,7 @@ class Ch34RetentionTest {
 
     private fun ids() = st.records.snapshot().map { it.id }
 
-    /** 1 件の束の 413 で送らない印が付く大きさの原文（束の下限 65,536 バイトを超える。下限以下には印を付けない。design D15（仮）） */
+    /** 1 件の束の 413 で送らない印が付く大きさの原文（束の下限 65,536 バイトを超える。下限以下には印を付けない。design D15） */
     private val bigRaw = "x".repeat(100_000)
 
     /** 送らない印を付けた記録 1 件を、1 件の束の 413 で台帳に載せる */
@@ -246,7 +253,7 @@ class Ch34RetentionTest {
 
         notifier(ledger, alerts).update()
 
-        assertEquals(0, alerts.alerts)
+        assertEquals(0, alerts.alertCount)
     }
 
     // Scenario: 携帯で送れない記録だけが古くても、常駐の通知の未送信の日数に数えない
@@ -277,13 +284,13 @@ class Ch34RetentionTest {
         val alerts = Alerts()
         val n = notifier(ledger, alerts)
         n.update()
-        assertEquals("82 日では鳴らない", 0, alerts.alerts)
+        assertEquals("82 日では鳴らない", 0, alerts.alertCount)
 
         st.clock.advance(1 * day)
         n.update()
         n.update()
 
-        assertEquals(1, alerts.alerts)
+        assertEquals(1, alerts.alertCount)
     }
 
     // Scenario: 携帯で送らない記録のログに、記録の中身が出ない
@@ -363,7 +370,10 @@ class Ch34RetentionTest {
 
         val n = st.records.dropHead(
             shouldDrop = { it.item.id.startsWith("d") || it.item.id == "s" },
-            commit = { gone -> committed += gone.map { it.item.id }; true },
+            commit = { gone ->
+                committed += gone.map { it.item.id }
+                true
+            },
             rollback = {},
             skip = setOf("s"),
         )

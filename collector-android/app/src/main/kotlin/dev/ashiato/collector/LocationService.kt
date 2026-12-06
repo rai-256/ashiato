@@ -837,6 +837,11 @@ open class LocationService : Service() {
         )
 
         openMediaStores(logW, logI)
+        openRetention(logI)
+    }
+
+    /** 保持の上限と常駐の通知を、送れない記録の台帳（CH34 / D10）と一緒に開く（[openStores] の続き）。 */
+    private fun openRetention(logI: (String) -> Unit) {
         tooLargeLedger = TooLargeLedger(store("too-large-held.json")) { Log.w(TAG, it) }
         retention = Retention(
             outbox,

@@ -252,7 +252,9 @@ class Sender<T : Outboxable>(
     private fun hold(item: T, bytes: Int, reason: String) {
         tooLarge += item.id
         heldLedger?.hold(item.id, reason, bytes)
-        log(Telemetry.line("send_too_large_held", source = item.logicalSource, count = 1, bytes = bytes, error = reason))
+        log(
+            Telemetry.line("send_too_large_held", source = item.logicalSource, count = 1, bytes = bytes, error = reason)
+        )
     }
 
     /** 送らない印の付いた行の数（試験と通知が読む） */
@@ -310,21 +312,23 @@ class Sender<T : Outboxable>(
         val byteLimit = minOf(byteCeiling, nextByteCap ?: Int.MAX_VALUE)
         val out = ArrayList<Prepared<T>>()
         var total = 2 // `[` と `]`
-        for (s in read) {
-            if (out.size >= countCap) break
+        var full = false
+        val rest = read.iterator()
+        while (!full && out.size < countCap && rest.hasNext()) {
+            val s = rest.next()
             val json = withUnknownFields(s.json, ingestJson.encodeToJsonElement(serializer, s.item)).toString()
             val bytes = json.encodeToByteArray().size
-            // 先頭の 1 件は束の上限（413 の次の半分を含む）を超えても単独で載せる（design D14（仮））
-            if (out.isEmpty()) {
-                if (2 + bytes > INGEST_BODY_LIMIT_BYTES) {
-                    hold(s.item, 2 + bytes, HELD_OVER_LIMIT)
-                    continue
+            val first = out.isEmpty()
+            when {
+                // 先頭の 1 件は束の上限（413 の次の半分を含む）を超えても単独で載せる（design D14）。
+                // 取り込み口の上限も超える行だけは送らない印を付けて除く
+                first && 2 + bytes > INGEST_BODY_LIMIT_BYTES -> hold(s.item, 2 + bytes, HELD_OVER_LIMIT)
+                !first && total + 1 + bytes > byteLimit -> full = true
+                else -> {
+                    total += bytes + if (first) 0 else 1
+                    out += Prepared(s, json, bytes)
                 }
-            } else if (total + 1 + bytes > byteLimit) {
-                break
             }
-            total += bytes + if (out.isEmpty()) 0 else 1
-            out += Prepared(s, json, bytes)
         }
         return out
     }
@@ -393,9 +397,9 @@ class Sender<T : Outboxable>(
             val stuck = toRemove.toSet()
             logEachSource("outbox_shrink_failed", batch.filter { it.id in stuck })
             removed = 0
-        } else if (heldLedger != null && toRemove.isNotEmpty()) {
+        } else if (toRemove.isNotEmpty()) {
             // 受け付けられて未送信から無くなった。台帳に載っていれば外す（起動し直した後の受理。D10）
-            heldLedger.release(toRemove)
+            heldLedger?.release(toRemove)
         }
         logEachSource("send", batch)
         // **受理が 0 件のソースも 1 行残す** —— 行が無いのと 0 件なのを読み手に区別させない
@@ -437,7 +441,7 @@ class Sender<T : Outboxable>(
      * 413 の束（n 件・b バイト）。**何も取り除かない**（CH34 / D5）。次の契機の束を半分以下にする。
      * 1 件だけの束なら、その行に送らない印を付けるだけで、次の束に半分の規則を当てない。
      * **束の下限以下の 1 件には印を付けない**（大きさのせいでない 413。どの要求にも 413 を返す送り先で半分を繰り返すと
-     * 1 件まで落ち、小さな記録が台帳に載って 90 日で捨てられなくなる。review/code.md R6・design D15（仮））。
+     * 1 件まで落ち、小さな記録が台帳に載って 90 日で捨てられなくなる。review/code.md R6・design D15）。
      * その記録は未送信に残り、次の契機は元の束の上限で送る。
      */
     private fun tooLargeVerdict(batch: List<T>, bodyBytes: Int): Verdict {

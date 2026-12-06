@@ -45,9 +45,16 @@ class Ch34SenderTest {
 
     private companion object {
         fun count(body: String) = (Json.parseToJsonElement(body) as JsonArray).size
-        fun ids(body: String) = (Json.parseToJsonElement(body) as JsonArray).map { it.jsonObject["id"]!!.jsonPrimitive.content }
+        fun ids(body: String) = (
+            Json.parseToJsonElement(
+                body
+            ) as JsonArray
+            ).map { it.jsonObject["id"]!!.jsonPrimitive.content }
         fun bytes(body: String) = body.encodeToByteArray().size
-        fun accepted(body: String) = Outcome.Responded(200, (1..count(body)).joinToString(",", "[", "]") { """{"accepted":true}""" })
+        fun accepted(body: String) = Outcome.Responded(
+            200,
+            (1..count(body)).joinToString(",", "[", "]") { """{"accepted":true}""" }
+        )
         val tooLarge = Outcome.Responded(413, "")
     }
 
@@ -142,8 +149,14 @@ class Ch34SenderTest {
         repeat(5) {
             dropOutbox.add(
                 DropReport(
-                    id = "d-$it", userId = "user-1", logicalSource = "c01-location", deviceId = "device-1",
-                    reason = "age", createdAt = "2026-05-01T00:00:00Z", count = 1, raw = huge,
+                    id = "d-$it",
+                    userId = "user-1",
+                    logicalSource = "c01-location",
+                    deviceId = "device-1",
+                    reason = "age",
+                    createdAt = "2026-05-01T00:00:00Z",
+                    count = 1,
+                    raw = huge,
                 ),
             )
         }
@@ -156,8 +169,13 @@ class Ch34SenderTest {
         repeat(5) {
             missOutbox.add(
                 MediaMissingReport(
-                    id = "m-$it", userId = "user-1", deviceId = "device-1", logicalSource = "c01-photo",
-                    sha256 = "0".repeat(64), reason = huge, noticedAt = "2026-05-01T00:00:00Z",
+                    id = "m-$it",
+                    userId = "user-1",
+                    deviceId = "device-1",
+                    logicalSource = "c01-photo",
+                    sha256 = "0".repeat(64),
+                    reason = huge,
+                    noticedAt = "2026-05-01T00:00:00Z",
                 ),
             )
         }
@@ -226,7 +244,7 @@ class Ch34SenderTest {
     }
 
     // Scenario: 携帯で 413 の次の束で、先頭の 1 件が断られた束の半分を超えるときは、その 1 件だけを送る
-    /** 413 の次の束で、先頭の 1 件だけで断られた束の半分を超えるときは、その 1 件だけを送る（design D14（仮）・R3） */
+    /** 413 の次の束で、先頭の 1 件だけで断られた束の半分を超えるときは、その 1 件だけを送る（design D14・R3） */
     @Test
     fun `413の次の束で先頭の1件が半分を超えるときはその1件だけを送り 断られたら後ろを送る`() {
         val outbox = testOutbox(tmp.newFolder())
@@ -246,7 +264,7 @@ class Ch34SenderTest {
     }
 
     // Scenario: 携帯で小さな記録 1 件だけの束が 413 になっても、送らない印を付けない
-    /** 束の下限以下の 1 件の束の 413 には、送らない印を付けない（大きさのせいでない 413。review/code.md R6・design D15（仮）） */
+    /** 束の下限以下の 1 件の束の 413 には、送らない印を付けない（大きさのせいでない 413。review/code.md R6・design D15） */
     @Test
     fun `どの要求にも413を返す送り先で 1件まで落ちても小さな記録に送らない印が付かず台帳にも載らない`() {
         val outbox = testOutbox(tmp.newFolder())
@@ -426,7 +444,11 @@ class Ch34SenderTest {
         val lines = mutableListOf<String>()
         sender(outbox, Fake { _, _ -> tooLarge }) { lines += it }.flush()
         val line = lines.single { it.startsWith("kind=send_too_large ") }
-        assertTrue(line, line.contains("count=3") && line.contains("bytes=") && line.contains("error=413") && line.contains("source="))
+        assertTrue(
+            line,
+            line.contains("count=3") && line.contains("bytes=") &&
+                line.contains("error=413") && line.contains("source=")
+        )
         assertTrue(line, !line.contains("35.68"))
     }
 

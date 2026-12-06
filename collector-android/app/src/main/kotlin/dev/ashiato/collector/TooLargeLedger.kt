@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 package dev.ashiato.collector
 
-import java.io.File
-import java.io.IOException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import java.io.File
+import java.io.IOException
 
 /**
  * 送れない記録の台帳（CH34 / design D10）。送らない印（`Sender.tooLarge`。メモリだけ）を付けた記録の識別子・
@@ -32,8 +32,14 @@ class TooLargeLedger(
     init {
         if (file.exists()) {
             try {
-                Json.decodeFromString(ListSerializer(Entry.serializer()), file.readText()).forEach { entries[it.id] = it }
-            } catch (e: Exception) {
+                Json.decodeFromString(
+                    ListSerializer(Entry.serializer()),
+                    file.readText()
+                ).forEach { entries[it.id] = it }
+            } catch (e: IOException) {
+                log(Telemetry.line("too_large_ledger_unreadable", source = null, error = e.javaClass.simpleName))
+            } catch (e: IllegalArgumentException) {
+                // 壊れた JSON（SerializationException は IllegalArgumentException の子）
                 log(Telemetry.line("too_large_ledger_unreadable", source = null, error = e.javaClass.simpleName))
             }
         }
