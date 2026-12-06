@@ -47,5 +47,36 @@
    "crates/server/src/lib.rs",
    "openspec/changes/ch29-create-default-dirs/**"
   ]
+ },
+ "diff": {
+  "ok": true,
+  "why": [],
+  "reason": "bug",
+  "base": "bdb471b19ed09eadcd5863d1476da47b5475e1e9",
+  "head": "dca98986831bf88688cba201eac70ca00d2c07c7",
+  "paths": [
+   "crates/server/src/media_tests.rs",
+   "crates/server/src/service.rs",
+   "crates/server/src/st55_tests.rs"
+  ],
+  "classes": [
+   "server",
+   "tests"
+  ],
+  "code": [
+   "crates/server/src/service.rs"
+  ],
+  "code_tasks": 1,
+  "seats": {
+   "task_review": "常に",
+   "code_review": "常に",
+   "merge_gate": "常に",
+   "code_verify": "本番のコードに触れる（crates/server/src/service.rs）"
+  },
+  "grounds": [
+   "直す前: 1.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch29_installed_media_default'` が FAIL（2026-12-05T09:47:18+00:00・本番のコードは base のまま）",
+   "直した後: 1.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch29_installed_media_default'` が PASS（2026-12-05T09:53:23+00:00）"
+  ],
+  "at": "2026-12-05T10:01:09+00:00"
  }
 }

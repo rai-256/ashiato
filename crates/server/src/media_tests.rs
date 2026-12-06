@@ -941,3 +941,73 @@ async fn st09_up_log_failures_show_kind_but_no_name_dir_or_hash() {
         assert!(!log.contains(secret), "ログに出た: {secret}\n{log}");
     }
 }
+
+// ------------------------------------------------------------------ CH29 インストールした形の既定の置き場
+
+const CH29_PLACE_KEYS: [&str; 4] = [
+    "ASHIATO_EXPORT_DIR",
+    "ASHIATO_MEDIA_DIR",
+    "ASHIATO_ARCHIVE_COPY_DIR",
+    "ASHIATO_SETTINGS_PATH",
+];
+
+/// インストールした形の準備（`prepare_service` → `from_env` → `prepare`）を、環境を整えて通し、設定を返す。
+/// 環境の準備から後片付けまでを `.await` の前に終える（鍵を持ったまま待たない）。
+fn ch29_installed_config(state: &Path, profile: &Path, server_json: &str) -> MediaConfig {
+    let _env = crate::st55_tests::env_lock();
+    // 落ちても（unwrap の panic でも）環境を元へ戻す（code.md R5）
+    let _restore = crate::st55_tests::EnvRestore::save(&crate::st55_tests::CH29_ENV_KEYS);
+    let settings_path = state.join("settings").join("server.json");
+    std::fs::create_dir_all(settings_path.parent().unwrap()).unwrap();
+    std::fs::write(&settings_path, server_json).unwrap();
+    std::env::set_var("LOCALAPPDATA", profile);
+    for key in &CH29_PLACE_KEYS[..3] {
+        std::env::remove_var(key);
+    }
+    crate::service::prepare_service(&settings_path).unwrap();
+    let config = MediaConfig::from_env(|k| std::env::var(k).ok()).unwrap();
+    config.prepare().unwrap();
+    config
+}
+
+/// Scenario: インストールした形では、設定が無ければ状態の置き場の media に置く
+#[tokio::test]
+async fn ch29_installed_media_default_is_created_and_original_is_placed() {
+    let state = tempfile::tempdir().unwrap();
+    let profile = tempfile::tempdir().unwrap();
+    let config = ch29_installed_config(state.path(), profile.path(), "{}");
+    let media_dir = state.path().join("media");
+    assert_eq!(config.dir().unwrap(), media_dir);
+    let app = App::for_test(testdb::pool().await, TOKEN).with_media(config);
+    let user = testdb::user();
+    let bytes = unique_bytes("ch29-installed");
+    let sha = photo(&app, user, &bytes, "a.jpg", TAKEN).await;
+    let (status, body) = put(&app, &sha, user, &bytes).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let files = placed(&media_dir);
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert!(files[0].starts_with("2026/10/"), "{files:?}");
+    // 利用者の置き場（LOCALAPPDATA）に倒れないことは `config.dir() == state/media` が見る。
+    // profile の中身の数は from_env が LOCALAPPDATA を読む前に返るので何も確かめない（code.md R6。消した）
+}
+
+/// Scenario: 設定した置き場が無ければ作らずに書けない失敗にする
+#[tokio::test]
+async fn ch29_installed_configured_media_dir_is_not_created() {
+    let state = tempfile::tempdir().unwrap();
+    let profile = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let missing = elsewhere.path().join("media");
+    let server_json = serde_json::json!({ "ASHIATO_MEDIA_DIR": missing }).to_string();
+    let config = ch29_installed_config(state.path(), profile.path(), &server_json);
+    assert_eq!(config.dir().unwrap(), missing);
+    let app = App::for_test(testdb::pool().await, TOKEN).with_media(config);
+    let user = testdb::user();
+    let bytes = unique_bytes("ch29-configured");
+    let sha = photo(&app, user, &bytes, "a.jpg", TAKEN).await;
+    let (status, body) = put(&app, &sha, user, &bytes).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(body.contains("storage_unavailable"), "{body}");
+    assert!(!missing.exists(), "設定された置き場を作った");
+    assert!(!state.path().join("media").exists());
+}

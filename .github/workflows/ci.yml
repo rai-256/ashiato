@@ -2,9 +2,10 @@ name: ci
 on:
   push: { branches: [main] }
   pull_request:
-# 二重トリガの抑止（同じ commit で push と pull_request が両方走らないよう concurrency で畳む）
+# 同時実行の組: push と pull_request は別の組に入る（push は ci-push-<sha>、PR は ci-<ref>）。同じ組の run だけが畳まれる
+# main への push は commit ごとの組で取り消さない（CH32）。PR は ref ごとの組で、後の push が来れば取り消す
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.event_name == 'push' && format('ci-push-{0}', github.sha) || format('ci-{0}', github.ref) }}
   cancel-in-progress: true
 permissions:
   contents: read          # 権限は最小に固定する
@@ -910,6 +911,7 @@ jobs:
       - run: ./tools/check-tmp-hygiene.sh
       - run: ./tools/check-version.sh --self-test
       - run: ./tools/check-version.sh
+      - run: ./tools/check-ci-ch32-concurrency.sh --self-test && ./tools/check-ci-ch32-concurrency.sh
       # ST52: 配る判定の台本の軽い自己試験（使い捨ての git の木・偽の gh。重い組み立ては持たない。D8 / final review R9）
       - run: ./tools/release/version.sh --self-test
       # ST62: 番号付けの台本（印・下書きへの置き場・配布元の下書きから配布物を消す prune）の自己試験（code.md R21）
