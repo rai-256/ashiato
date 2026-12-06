@@ -349,7 +349,10 @@ class Ch34Single413Test {
         val outbox = headAndTail(1_000)
         val ledger = newLedger()
         var reads = 0
-        val (s, sw) = marked(outbox, ledger, presentOf = { ids -> reads++; outbox.presentOf(ids) })
+        val (s, sw) = marked(outbox, ledger, presentOf = { ids ->
+            reads++
+            outbox.presentOf(ids)
+        })
         now += day
         val t = Script()
         sw.target = t
@@ -367,7 +370,10 @@ class Ch34Single413Test {
         val ledger = newLedger()
         var reads = 0
         var answer: Set<String>? = setOf("head")
-        val (s, _) = marked(outbox, ledger, presentOf = { reads++; answer })
+        val (s, _) = marked(outbox, ledger, presentOf = {
+            reads++
+            answer
+        })
         assertTrue(outbox.remove(listOf("head")))
         now += day
         repeat(3) { s.flush() }
@@ -378,5 +384,47 @@ class Ch34Single413Test {
         s.flush()
         assertEquals(2, reads)
         assertEquals(0, s.tooLargeCount)
+    }
+
+    /** 24 時間後の送り直しが 413 でも、直前の 2 件以上の束の 413 で立てた半分の規則は残る（PC と同じ。review/code.md R30） */
+    @Test
+    fun `2件以上の束の413の後に 24時間後の送り直しも413なら 次の束は半分のまま`() {
+        val outbox = headAndTail(1_000)
+        val ledger = newLedger()
+        val (s, sw) = marked(outbox, ledger)
+        (2..4).forEach { outbox.add(base("tail-$it")) }
+        val t = Script(refused, refused)
+        sw.target = t
+        now += day - 1
+        s.flush()
+        assertEquals(4, t.ids()[0].size)
+        now += 1
+        s.flush()
+        assertEquals(listOf("head"), t.ids()[1])
+        s.flush()
+
+        assertEquals("送り直しの 413 で半分の規則が消えた", 2, t.ids()[2].size)
+    }
+
+    /** 期限の来た印のうち最小の記録の版が A を超えても、ほかの期限の来た印を送り直す（PC と同じ。review/code.md R31） */
+    @Test
+    fun `期限の来た印の最小の記録の版がAを超えても ほかの期限の来た記録をその1件だけで送り直す`() {
+        var version = CONTRACT_VERSION + 1
+        val outbox = Outbox.inDir(tmp.newFolder(), IngestRequest.serializer(), contractVersion = { version }) {}
+        outbox.add(row("a", 1_000))
+        version = CONTRACT_VERSION
+        outbox.add(row("b", 1_000))
+        val ledger = newLedger()
+        val sw = Switch(Script(*refusals(20)))
+        val s = sender(outbox, sw, ledger)
+        repeat(20) { if (s.tooLargeCount < 2) s.flush(ContractAnswer.Version(CONTRACT_VERSION + 1)) }
+        assertEquals(2, s.tooLargeCount)
+        now += day
+        val ok = Script()
+        sw.target = ok
+        s.flush(ContractAnswer.Version(CONTRACT_VERSION))
+
+        assertEquals(listOf(listOf("b")), ok.ids())
+        assertEquals(listOf("a"), outbox.snapshot().map { it.id })
     }
 }

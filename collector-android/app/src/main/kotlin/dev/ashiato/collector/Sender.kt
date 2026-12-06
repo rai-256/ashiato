@@ -373,7 +373,7 @@ class Sender<T : Outboxable>(
     /**
      * その契機の要求を 1 件だけにする記録（CH34 / D15・D16（仮）・D17（仮））。1 件だけの束が 413 になって数えている途中の記録、
      * なければ 413 の印から 24 時間経った記録。ほかの束の規則（件数・バイト・半分・当たり直し）は当てない。
-     * 未送信から無くなっていれば数と印を外す。版が A を超えていれば、その契機は送らずいつもの束を組む。
+     * 未送信から無くなっていれば数と印を外す。選べる記録が無い（窓に無い・版が A を超える）契機は、いつもの束を組む。
      *
      * 窓（先頭の 1 回分）は**版で絞らずに**読む（版で外れた行を「窓に無い」と取り違えて、契機ごとに全区切りを読まない）。
      * 窓に無いときだけ全区切りを読んで確かめ、それも同じ記録について [PRESENCE_RECHECK_MS] に 1 回まで
@@ -381,32 +381,41 @@ class Sender<T : Outboxable>(
      */
     private fun forcedBatch(upTo: Int): Forced<T>? {
         val pinned = single413?.first
-        val id = pinned ?: dueRetry() ?: return null
-        val window = outbox.headStored(MAX_BATCH, skipSet(skipped) - id)
-        val stored = window.firstOrNull { it.item.id == id }
-        if (stored == null) {
-            val now = clock()
-            val last = presenceChecked?.takeIf { it.first == id }?.second
-            if (last == null || last + PRESENCE_RECHECK_MS <= now || last > now) {
-                presenceChecked = id to now
-                if (presentOf(setOf(id))?.contains(id) == false) {
-                    if (pinned != null) single413 = null else forgetTooLarge(listOf(id))
-                }
-            }
-            return null
+        // 送り直しの候補は「窓にあって版 ≤ A」に絞ってから最小を選ぶ（PC と同じ。窓に無い・版が A を超える 1 件が
+        // ほかの期限の来た印を塞がない。review/code.md R31）
+        val wanted = if (pinned != null) setOf(pinned) else dueRetries()
+        if (wanted.isEmpty()) return null
+        val inWindow = outbox.headStored(MAX_BATCH, skipSet(skipped) - wanted).filter { it.item.id in wanted }
+        val chosen = inWindow.filter { it.item.contractVersion <= upTo }.minByOrNull { it.item.id }
+        if (chosen == null) {
+            (wanted - inWindow.map { it.item.id }.toSet()).minOrNull()?.let { recheckPresence(it, pinned != null) }
         }
-        if (stored.item.contractVersion > upTo) return null
-        return Forced(prepare(stored), retry = pinned == null)
+        return chosen?.let { Forced(prepare(it), retry = pinned == null) }
+    }
+
+    /**
+     * 窓に無い [id] が未送信に残っているかを全区切りで確かめ、無ければ数（[pinned]）か印を外す。
+     * 同じ記録は [PRESENCE_RECHECK_MS] に 1 回まで（時計が戻っていたら確かめ直す）。読めない区切りがあれば何も外さない
+     */
+    private fun recheckPresence(id: String, pinned: Boolean) {
+        val now = clock()
+        val last = presenceChecked?.takeIf { it.first == id }?.second
+        val recent = last != null && last <= now && now < last + PRESENCE_RECHECK_MS
+        if (recent) return
+        presenceChecked = id to now
+        if (presentOf(setOf(id))?.contains(id) == false) {
+            if (pinned) single413 = null else forgetTooLarge(listOf(id))
+        }
     }
 
     /**
      * 413 の印から 24 時間経った記録。時計が印の時刻より前に戻っていたら経ったとみなす
      * （戻った幅だけ送り直しが遅れないように。1 件の要求が早まるだけで何も失わない。review/code.md R24）
      */
-    private fun dueRetry(): String? {
+    private fun dueRetries(): Set<String> {
         val now = clock()
         return heldAt.entries.filter { it.key in tooLarge && (it.value + RETRY_413_AFTER_MS <= now || it.value > now) }
-            .minOfOrNull { it.key }
+            .mapTo(HashSet()) { it.key }
     }
 
     /**
@@ -534,11 +543,13 @@ class Sender<T : Outboxable>(
     private fun tooLargeVerdict(batch: List<T>, bodyBytes: Int, retrying: String?): Verdict {
         logEachSource("send_too_large", batch, error = "413", bytes = bodyBytes)
         if (batch.size == 1) {
-            val id = batch[0].id
-            if (retrying == null) countSingle413(batch[0], bodyBytes)
-            nextCountCap = null
-            nextByteCap = null
-            if (id == retrying) heldAt[id] = clock()
+            // 24 時間後の送り直しは割った束とは別なので、数えず、半分の規則にも触れない（時刻は verdictOf が数え直した。
+            // PC と同じ。review/code.md R30・R33）
+            if (retrying == null) {
+                countSingle413(batch[0], bodyBytes)
+                nextCountCap = null
+                nextByteCap = null
+            }
         } else {
             nextCountCap = maxOf(1, batch.size / 2)
             nextByteCap = bodyBytes / 2

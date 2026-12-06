@@ -318,10 +318,13 @@ impl Sender {
         // その契機の要求がその 1 件だけになる記録（D15・D16（仮）・D17（仮））:
         // 1 件だけの束が 413 になって数えている途中の記録、なければ 413 の印から 24 時間経った記録
         let now = self.clock.now();
-        if let Some((id, _)) = self.single_413 {
-            if !eligible.iter().any(|i| i.id() == id) {
-                self.single_413 = None;
-            }
+        // 数を消すのは未送信から無くなったときだけ（版 A が一時的に下がって `eligible` から外れても保つ。携帯と同じ。
+        // review/code.md R32）
+        if self
+            .single_413
+            .is_some_and(|(id, _)| !pending_ids.contains(&id))
+        {
+            self.single_413 = None;
         }
         let counting = self
             .single_413
@@ -1998,6 +2001,20 @@ mod tests {
         s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
         assert!(is_only_head(&t.last()), "届かなかった後の契機");
         assert_eq!(s.too_large().count, 1);
+    }
+
+    /// 版 A が一時的に下がって数えている記録が送れない契機があっても、413 の数を保つ（携帯と同じ。review/code.md R32）
+    #[test]
+    fn ch34_single413_lower_contract_version_round_keeps_the_count() {
+        let (_tmp, mut o) = head_and_small(1_000);
+        let t = Scripted::new((0..4).map(|_| Step::Status(413)));
+        let mut s = Sender::ingest();
+        flush_n(&mut s, &mut o, &t, 3);
+        let f = s.flush(&mut o, &t, Some(0), &mut quiet()).unwrap();
+        assert_eq!(f.sent, 0, "版 A を超える行を送った");
+        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert!(is_only_head(&t.last()));
+        assert_eq!(s.too_large().count, 1, "版の下がった契機で数が消えた");
     }
 
     /// 1 件ごとの結果で断られたら、数は消える（今どおり飛ばす。D16（仮））。
