@@ -83,6 +83,18 @@ class Ch30VideoBackfillTest {
     }
 
     @Test
+    fun the_first_scan_after_the_upgrade_backfills_without_waiting_for_the_daily_reconcile() {
+        val h = OriginalHarness(tmp.newFolder())
+        h.video(1, "recorded only")
+        h.env.scan()
+        h.asLeftByOldVersion()
+
+        h.env.scan() // 時間を進めない
+        assertEquals(1, h.env.originals.all().size)
+        assertTrue(h.env.store.loadCursor().videoOriginalsBackfilled)
+    }
+
+    @Test
     fun a_photo_is_never_added_by_the_backfill() {
         val h = OriginalHarness(tmp.newFolder())
         h.photo(1, "a photo")

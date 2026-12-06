@@ -163,7 +163,10 @@ class MediaScanner(
         val full: Boolean = fullReconcileDue(
             cursor,
             at,
-            versionChanged = volumes.any { listing.version(it) != cursor.volumes[it]?.version },
+            // 流し込みが済んでいないうちは、版を上げた後の最初の走査で全部を読む（CH30 D3）。
+            // 全部を読めない権限では流し込めないので、毎回の全部読みにはしない
+            versionChanged = volumes.any { listing.version(it) != cursor.volumes[it]?.version } ||
+                (!cursor.videoOriginalsBackfilled && level == MediaAccess.FULL),
         )
         private val ledgers = HashMap<String, MutableMap<Long, LedgerEntry>>()
         private val heldVolumes = HashSet<String>()
