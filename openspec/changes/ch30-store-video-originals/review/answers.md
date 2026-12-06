@@ -1,18 +1,20 @@
-spec-digest: f8a6250eb5ec66d529fc0d6918cbe0e6c63c5fc7ec35d76ecfa843d09a987d4f
-- Q3: 写った
-- Q4: 写った
-答え以外の変更: あり（D9（仮）の通知チャネルの表示名を「保存の空き」から「自宅への保存」に変え、空きの通知のチャネルの条項を送れない大きい動画の通知と共有する形に直した・送れない大きい動画の通知の出し方の細部（件数が最後に鳴らした件数より増えたときだけ音・空きと同じチャネル storage に別の通知で出す・文面・起動し直しても同じ件数では鳴らない・出せなくても続ける）を D16（仮）として置き、data-durability の新しい Requirement の条項と Scenario 9 本・tasks 8.2 に写した・同じ Requirement を変える CH33 との順（requires に CH33）を D17（仮）として置いた（spec-review の観点 7・R15））
-答え以外の変更の決定: D9 D16 D17
+spec-digest: 7e8b45661ef32c9f3ed2061b22cfc370f7e3a60fd82fe0f0e9a8951ef8146087
+- Q5: 写った
+- Q6: 写った
+答え以外の変更: なし
 
-## 確かめた後の直し（spec-review の R1〜R4 への処置）
+## 確かめた範囲（2026-12-06、第 3 回の答え Q5・Q6。spec-review R16〜R21 の直しの後に取り直した）
 
-- R1（空きの通知の「他の通知とも別のチャネル」と D16（仮）の同じチャネルの食い違い）
-  - 処置: fixed specs/data-durability/spec.md（空きの通知の条項を「常駐・途切れ・写真の取得とは別の、自宅への保存のチャネル（送れない大きい動画の通知と共有）」に直し、新しい Requirement に同じチャネルで出す 1 文を足した。D9 D16）
-- R2（起動し直し・出せないときの Scenario が無い）
-  - 処置: fixed specs/data-durability/spec.md・tasks 8.2（Scenario「収集アプリを起動し直しても同じ件数では鳴らない」「送れない大きい動画の通知を出せなくても収集は止まらない」を足し、印と数えを 9 本以上に）
-- R3（1 つの Scenario に主張が 2 つ）
-  - 処置: fixed tasks 8.2（Scenario は既存の空きの通知と同じ形のまま残し、THEN の 2 つの主張をどちらも assert すると書いた）
-- R4（保存から 24 時間以上たって見つけた動画の Scenario が無い）
-  - 処置: fixed specs/device-collection/spec.md・tasks 6.1（Scenario「保存から 24 時間以上たって見つけた動画の原本はモバイル通信では送られない」を足し、数えを 13 本以上に）。Q3 の答え（過去ぶんは写真と同じく Wi-Fi のときだけ）の写し
-- R15（観点 7: CH33 が同じ Requirement を MODIFIED にしている）
-  - 処置: fixed D17 仮（docs/changes/CH30.md の requires に CH33 を足した。design D17（仮）・台帳）
+差分は `git diff HEAD -- openspec/changes/ch30-store-video-originals docs/changes/CH30.md`（未 commit の作業ツリー）。
+
+- Q5（送れないと分かった直後に件数を読み直してすぐ通知・6 時間ごとも続ける）
+  - design D16: 見出しと本文を答えに直し（仮）を外した。契機 2 つ（`too_large` の `c01-video` の欠けの報告が受け取られた送信の回の直後・6 時間ごと）、同じ決め方を通すこと、残る遅れ（届く間も次の送信の契機まで最長 5 分。R19）を書いた。前の反転条件（報告の直後にも読む）は本文に入ったので消えた
+  - specs: 「新しい問い合わせを足さない」を消し、直後に 1 回読む条項（同じ回の報告が何本でも 1 回。R20）と 6 時間ごとの条項を足した（data-durability spec.md:310-312）。Scenario 3 本を足した（受け取られると待たずに通知・届かない間はその契機では読まない（R16）・同じ回の 2 本でも 1 回（R20））。導出元に第 3 回 Q5
+  - tasks 8.2: 読む契機 2 つ・`Retention.kt` の送信の回での積み方・新しい Scenario 3 本の印・両方 assert する対象（R17）・数えを 12 本以上に直した。冒頭の数え（data-durability 56 本・通知 12）と「本人の決定」に Q5
+  - design の Risks、proposal の What Changes、`docs/changes/CH30.md` の完了の判定 5 も同じに直した
+- Q6（CH30 を先に入れる・requires から CH33 を外す）
+  - `docs/changes/CH30.md` の requires は `[CH29]`（HEAD で既に直っている）。`deps.json` に CH33 は無い
+  - design D17: 見出しと本文を答えに直し（仮）を外した。delta は正典の文のまま（device-collection spec.md:164-165）
+  - proposal の Impact に CH33 の行、tasks の「本人の決定」に Q6。review/spec.md R15 の処置と観点 7（独立）を答えに合わせた
+- 前の版で `あり` にした D16 の「空きのレベルも同じ応答で決め直す」は、R18 (b) で外れた。D16・tasks 8.2 は「直後の読みでは件数だけを決め、空きのレベルは決めない（空きの通知は D9（仮）の契機のまま）」で、合意済みの空きの通知の振る舞いを変えない。R16・R17・R19・R20 の直しは、どれも Q5 の写しの細部（契機の限り方・試験の assert・遅れの記述・読む単位）で、答えの外の振る舞いは足していない
+- R21 の直し（tasks 8.2 の「欠けの報告が受け取られると…」の試験に、偽の応答が `soon` を返しても空きの通知が出ず音も鳴らないことの assert を足した）は、D16 の「直後の読みでは空きのレベルを決めない」を試験で確かめるだけで、振る舞いを足していない

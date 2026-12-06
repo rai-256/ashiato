@@ -1,6 +1,6 @@
 # CH30 実装タスク — 動画の原本も自宅の原本の置き場に保存し、量を監視する
 
-読む順: `docs/changes/CH30.md`（依頼と完了の判定）→ `deep.md`（**本人の答え Q1〜Q4**）→ `defaults.md`（聞かない既定 C1〜C12）→ このファイル → `specs/device-collection/spec.md` → `specs/data-durability/spec.md` → `design.md` → `premises.md` → `CLAUDE.md`。
+読む順: `docs/changes/CH30.md`（依頼と完了の判定）→ `deep.md`（**本人の答え Q1〜Q6**）→ `defaults.md`（聞かない既定 C1〜C12）→ このファイル → `specs/device-collection/spec.md` → `specs/data-durability/spec.md` → `design.md` → `premises.md` → `CLAUDE.md`。
 
 **前提**: CH29（原本の既定の置き場を作る）は `requires`。原本の受け口の試験は一時の置き場を明示して渡すので、CH29 の実装が無くても走る。ST09（原本）・ST14（途切れの通知）・ST30（バックアップ）は archive 済みで main にある。
 
@@ -11,15 +11,15 @@
 
 - **テストには `Scenario: <名前>` の印を置く。** Rust / Kotlin / TypeScript はコメント（`// Scenario: 空きが下限を割ると、原本の本文を書かずに送り直せる失敗を返す`）、bash は `echo "== Scenario: …"` か `#`。
   `scripts/check_scenarios.py` が spec の全 Scenario と突き合わせる。印の名前は spec の `#### Scenario:` と**一字一句合わせる**
-- **この change が新しく印を置く Scenario**: `device-collection` の 26 本（動画の送り 11・空きの下限 11・「動画を撮ると、原本が D-02 に入る」・「動画の原本は受け取られ、撮影の年/月のフォルダに置かれる」・量の読み出しの 2）と `data-durability` の 53 本（空きの記録 5・見込みとレベル 12・`GET /media/storage` 7・画面 8・携帯の空きの通知 11・携帯の送れない大きい動画の通知 9・「大きいドライブでも余白は 20 GB」）。全部このファイルのどこかの Task が名指しする。
+- **この change が新しく印を置く Scenario**: `device-collection` の 26 本（動画の送り 11・空きの下限 11・「動画を撮ると、原本が D-02 に入る」・「動画の原本は受け取られ、撮影の年/月のフォルダに置かれる」・量の読み出しの 2）と `data-durability` の 56 本（空きの記録 5・見込みとレベル 12・`GET /media/storage` 7・画面 8・携帯の空きの通知 11・携帯の送れない大きい動画の通知 12・「大きいドライブでも余白は 20 GB」）。全部このファイルのどこかの Task が名指しする。
   名前を変えて ADDED に移した Requirement（「画像と動画の原本は…」「S-01 は写真と動画の原本を…」「取った後に 20 GB の余白が…」）の、名前も本文も同じ Scenario は、今の印のまま通す。**今の印を消さない**
 - **外した Scenario の印は、新しい Scenario に付け替える**（`check_scenarios.py` は正典に無い名前の印を落とす）:
   「動画の原本は受け取られない」（`crates/server/src/media_tests.rs`）→「動画の原本は受け取られ、撮影の年/月のフォルダに置かれる」（Task 1）、
   「動画を撮るとメタだけが入り原本は送られない」（`OriginalUploaderTest.kt`・`MediaCaptureInstrumentedTest.kt`・`tools/smoke.d/202610200900_st09-media-capture.sh`）→「動画を撮ると、原本が D-02 に入る」（Task 6・9・11）、
   「大きいドライブでは 10 % の余白が効く」（`crates/server/src/st30_tests.rs`）→「大きいドライブでも余白は 20 GB」（Task 3）
 - **本人の決定（下流は変えない）**: Q1 A —— 原本を受け取り続け、DB とサーバを守る下限でだけ断る。断っている間も記録は受け取る。断られた原本は携帯に残し、今の送り直しで届ける。収集停止とバックアップ停止の**十分前**に、画面を見に行かなくても気づける形（携帯の通知）で知らせる。しきい値の値は AI が決める。最新のバックアップの組は消さない。大規模なストレージ管理にしない /
-  Q2 減り方は実際の空きの直近 30 日（30 日たまるまでは原本の量から見積もる）。/ Q3 新しく撮った動画は写真と同じくどの通信でも送る（過去ぶんの動画は Wi-Fi のときだけ。モバイル通信が月 0.5 GB 前後増えてよい）。/ Q4 1 GiB を超える動画は欠けにして画面に一覧を出し、携帯にも「自宅に保存されていない動画がある」と知らせる（区切って送る仕組みは作らない）。依頼の決定済み: 動画の原本を全部保存する・容量の目安を理由に保存を制限しない。
-  聞かない既定・仮: design D1〜D16（（仮）は反転条件つき）
+  Q2 減り方は実際の空きの直近 30 日（30 日たまるまでは原本の量から見積もる）。/ Q3 新しく撮った動画は写真と同じくどの通信でも送る（過去ぶんの動画は Wi-Fi のときだけ。モバイル通信が月 0.5 GB 前後増えてよい）。/ Q4 1 GiB を超える動画は欠けにして画面に一覧を出し、携帯にも「自宅に保存されていない動画がある」と知らせる（区切って送る仕組みは作らない）。/ Q5 送れない大きい動画の通知は、送れないと分かった直後（欠けの報告が受け取られた直後）に件数を読み直してすぐ出し、6 時間ごとの問い合わせでも読む。/ Q6 CH30 が先に入る（requires に CH33 を持たない。同じ Requirement への CH33 の変更は CH33 の側で後から合わせる）。依頼の決定済み: 動画の原本を全部保存する・容量の目安を理由に保存を制限しない。
+  聞かない既定・仮: design D1〜D17（（仮）は反転条件つき。D16・D17 は第 3 回の本人の答え）
 - **名前は統一する**: サーバのモジュール `crates/server/src/storage_watch.rs`、試験 `crates/server/src/ch30_tests.rs`（名前の接頭辞 `ch30_`）、口 `GET /media/storage`、空き不足の語 `storage_low`、ログの `kind` `media_storage_low`、
   空きの記録 `<状態の置き場>\storage\free-history.json`（開発版 `free-history-dev.json`）、レベル `ok` / `soon` / `backup_stopped` / `refusing`、
   携帯 `StoragePoller.kt`・`StorageNotice.kt`・`StorageNotifier.kt`（通知チャネル `storage`）、携帯の試験の名前は `Ch30…Test`、画面 `web/src/MediaStoragePanel.tsx`・`web/src/mediaStorage.ts`、e2e `web/e2e/ch30-media-storage.spec.ts`、縦串 `tools/smoke.d/202612061200_ch30-video-originals.sh`、手順 `docs/storage.md`
@@ -102,10 +102,10 @@
 
 - [ ] 8.2 `collector-android` に `UnsavedVideoNotice.kt`（送れない大きい動画の件数と保存した状態（最後に音を鳴らした件数・出ているか）から、音つき・音なしの差し替え・黙って消す・変えないを決める純粋な関数と、`SharedPreferences` に保存する状態）を足し、
   `StorageNotifier.kt` に、同じチャネル `storage` で空きの通知とは別の id の通知（題「自宅に保存されていない動画が N 本あります」・本文「1 GiB を超えて送れませんでした。PC へ写すまで携帯から消さないでください。一覧は稼働状況の画面にあります」）を足す。
-  件数は 8.1 の `StoragePoller` が引いた同じ応答の `too_large_videos.count` から取る（問い合わせを足さない）。届かない・失敗のときは変えない。通知を出せなければログに残して続ける（design D4・D16（仮））。
-  試験（`app/src/test/.../Ch30UnsavedVideoNoticeTest.kt`。Robolectric・偽の問い合わせ）: `// Scenario: 送れない大きい動画が増えると音つきの通知が 1 通出る`・`// Scenario: 送れない大きい動画の件数が変わらない間は音を鳴らさずに通知が残る`・`// Scenario: 送れない大きい動画がさらに増えるとまた音が鳴る`・
-  `// Scenario: 送れない大きい動画が 0 本になると通知が黙って消える`・`// Scenario: サーバに届かない間は送れない大きい動画の通知が変わらない`・`// Scenario: 送れない大きい動画の通知に記録の値が載らない`・`// Scenario: 収集アプリを起動し直しても同じ件数では鳴らない`・`// Scenario: 送れない大きい動画の通知を出せなくても収集は止まらない`・`// Scenario: 送れない大きい動画の通知と空きの通知は別々に出る`（9 本以上。「0 本になると…」と「別々に出る」は、Scenario の THEN の 2 つの主張をどちらも assert する）
-  検証: `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch30UnsavedVideoNoticeTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch30UnsavedVideoNoticeTest*.xml | grep -c "<testcase ")" -ge 9'` rc=0 / `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch30StorageNoticeTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch30StorageNoticeTest*.xml | grep -c "<testcase ")" -ge 11'` rc=0
+  件数は 8.1 の `StoragePoller` が引いた応答の `too_large_videos.count` から取る。読む契機は 2 つ（design D16。深掘り第 3 回 Q5）: 8.1 の途切れの問い合わせの契機と、`c01-video` の欠け `too_large` の報告（`POST /media/missing`）が受け取られた送信の回の直後（`Retention.kt` の送信の回で `missing` の flush が受け取らせた報告に `too_large` の `c01-video` があれば、同じ単一スレッドの executor に `GET /media/storage` を 1 回積む。同じ回の報告が何本でも 1 回。報告が届かない間は読まない。この読みでは空きのレベルは決めない）。どちらの契機でも送れない大きい動画の通知は同じ決め方を通す。届かない・失敗のときは変えない。通知を出せなければログに残して続ける（design D4・D16）。
+  試験（`app/src/test/.../Ch30UnsavedVideoNoticeTest.kt`。Robolectric・偽の問い合わせ）: `// Scenario: 送れない大きい動画が増えると音つきの通知が 1 通出る`・`// Scenario: 送れない大きい動画の欠けの報告が受け取られると、途切れの問い合わせを待たずに通知が出る`・`// Scenario: 送れない大きい動画の欠けの報告が届かない間は読み直さない`・`// Scenario: 同じ送信の回で送れない大きい動画の欠けの報告が 2 本受け取られても、読み直しは 1 回`・`// Scenario: 送れない大きい動画の件数が変わらない間は音を鳴らさずに通知が残る`・`// Scenario: 送れない大きい動画がさらに増えるとまた音が鳴る`・
+  `// Scenario: 送れない大きい動画が 0 本になると通知が黙って消える`・`// Scenario: サーバに届かない間は送れない大きい動画の通知が変わらない`・`// Scenario: 送れない大きい動画の通知に記録の値が載らない`・`// Scenario: 収集アプリを起動し直しても同じ件数では鳴らない`・`// Scenario: 送れない大きい動画の通知を出せなくても収集は止まらない`・`// Scenario: 送れない大きい動画の通知と空きの通知は別々に出る`（12 本以上。「欠けの報告が受け取られると…」（GET が報告の受け取りの後に 1 回送られ、6 時間ごとの契機を起こしていないことと、音つきの通知）・「0 本になると…」・「別々に出る」は、Scenario の THEN の 2 つの主張をどちらも assert する。「欠けの報告が受け取られると…」の試験は、偽の応答がレベル `soon` を返しても空きの通知が出ず音も鳴らないことも assert する（直後の読みでは空きのレベルを決めない。design D16））
+  検証: `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch30UnsavedVideoNoticeTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch30UnsavedVideoNoticeTest*.xml | grep -c "<testcase ")" -ge 12'` rc=0 / `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch30StorageNoticeTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch30StorageNoticeTest*.xml | grep -c "<testcase ")" -ge 11'` rc=0
 
 ## Task 9: 携帯の計測テストの印を動画の原本に付け替える
 

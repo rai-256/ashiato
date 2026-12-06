@@ -116,7 +116,50 @@
 - 根拠: `python3 scripts/spec_overlap.py check . ch30-store-video-originals` rc=1。`git show origin/docs/ch33-upstream:openspec/changes/ch33-outbox-keep-until-storage-low/specs/device-collection/spec.md`:828 で、CH33 はこの Requirement を MODIFIED にしている。正典（origin/main）から変えたのは条項 2 つで、「記録の未送信の置き場（端末に積んでから 90 日かつ 2 GB）」は「（端末の空きが足りないときに古い順に捨てる）」に、「90 日・2 GB の上限で捨てない」は「端末に積んでからの経過でも、端末の空きが足りないときの破棄でも捨てない」になった。CH30 は同じ Requirement を REMOVED にし、名前を変えた ADDED の写し（spec.md:164-165）に main の古い 2 文をそのまま持っている。CH33 が先に入ると、CH30 の REMOVED は `spec_merge.py apply` の「REMOVED で正典が変わった」で rc=1 になり、ADDED の写しは CH33 が外した「90 日かつ 2 GB」を正典に戻す。CH30 が先に入ると、CH33 の MODIFIED は名前が正典から消えて openspec archive が not found で落ちる。docs/changes/CH30.md の `requires: [CH29]` に CH33 は無く、CH33.md も `requires: []`
 - kind: technical
 - 提案: CH30.md の requires に CH33 を足す（`requires: [CH29, CH33]`）。CH33 の archive の後に、ADDED「画像と動画の原本は写しを作らず…」の 164-165 行を CH33 の 2 文に合わせ、`spec_merge.py snapshot` の base を取り直す。逆の順（CH33 の requires に CH30 を足し、CH33 が改名後の名前へ MODIFIED を向け直す）でも解けるが、それは CH33 の側の判定になる
-- 処置: fixed D17 仮 —— docs/changes/CH30.md の requires に CH33 を足した。順の付け方で、要件は変わらない。ADDED の写しの 2 文を CH33 の文に合わせるのは CH33 の archive の後（正典に CH33 の文が入ってから）で、この段では変えない
+- 処置: fixed D17 —— 深掘り第 3 回 Q6 の本人の答え（2026-12-06）で、CH30 を先に入れる。docs/changes/CH30.md の requires は `[CH29]`（CH33 を外した）。CH33 は既に `requires: [CH30]` を持ち、CH30 の archive の後に MODIFIED の先を改名後の名前へ向け直す（CH33 の R18）。CH30 の ADDED の写しは正典の文のまま。（前の処置 `fixed D17 仮`（requires に CH33）は、CH33 の R18 と循環して別の席が否とした）
+
+## 第 3 回の答え（Q5・Q6）の後の検査（2026-12-06）
+
+- `openspec validate ch30-store-video-originals --strict` → valid
+- `python3 scripts/check_chain.py .` → `chain: OK (0 件 / 未回収 0 件 / warn 1 件)`（warn は FR-109 で CH30 と無関係）
+- `python3 scripts/check_scenarios.py . ch30-store-video-originals` → FAIL。担保なし 81 件（実装の前なので当然。新しい 2 本「送れない大きい動画の欠けの報告が受け取られると、途切れの問い合わせを待たずに通知が出る」「送れない大きい動画の欠けの報告が届かない間は読み直さない」を含む。tasks 8.2 が名指している）
+- `python3 scripts/review_triage.py . ch30-store-video-originals` → `triage: OK`（指摘 26 件 / 仮決め 7 件）
+- `python3 scripts/spec_overlap.py candidates . ch30-store-video-originals` → 1 件（ch33 / 画像の原本は写しを作らず…、自分 REMOVED / 相手 MODIFIED）。`spec_overlap.py check` は観点 7 を前提のまま走らせると「前提と判定したのに requires に無い: CH33」で落ちた。観点 7 の判定を独立に直した（下の節）
+- `python3 scripts/wording.py <change>/specs/data-durability/spec.md <change>/design.md` → 出力なし rc=0。新しい文を読んでも、言い換え・内部の呼び名は無い（観点 8: 該当なし）
+
+## R16. Scenario「送れない大きい動画の欠けの報告が届かない間は読み直さない」の THEN が「`GET /media/storage` は送られず」と言い切っていて、同じ間に来る 6 時間ごとの問い合わせと食い違う
+- 成果物: openspec/changes/ch30-store-video-originals/specs/data-durability/spec.md
+- 根拠: spec.md:336-339 の THEN は「`GET /media/storage` は送られず、送れない大きい動画の通知は変わらない」で、契機を限っていない。同じ Requirement の spec.md:312 は「途切れの問い合わせの契機でも同じ件数を読ませ」、空きの通知の Scenario（spec.md:298-301）は「位置の生存信号を送る契機に達する → `GET /media/storage` が 1 回だけ送られる」。報告が届かない間に 6 時間ごとの契機が来れば GET は送られる（届かなければ失敗するだけ）。文のとおりに試験を書くと、6 時間ごとの契機を含む試験とは両立しない
+- kind: technical
+- 提案: THEN を「その欠けの報告の契機では `GET /media/storage` は送られず、送れない大きい動画の通知は変わらない」のように、直後の読みの契機に限る
+- 処置: fixed 8.2 —— specs/data-durability/spec.md（THEN を「その欠けの報告の契機では…送られず」に限った）
+
+## R17. 新しい Scenario「…欠けの報告が受け取られると、途切れの問い合わせを待たずに通知が出る」の THEN が 2 つの主張（GET が 1 回送られる・音つきの通知が 1 通出る）を束ねていて、tasks 8.2 は両方を assert するとは書いていない
+- 成果物: openspec/changes/ch30-store-video-originals/tasks.md
+- 根拠: spec.md:330-334 の THEN。tasks.md 8.2 の括弧書きは「「0 本になると…」と「別々に出る」は、Scenario の THEN の 2 つの主張をどちらも assert する」で、この Scenario を挙げていない。通知だけを assert すると、6 時間ごとの契機を早めに回した偽の問い合わせでも緑になり、「途切れの問い合わせを待たずに」が確かめられない
+- kind: technical
+- 提案: 8.2 の括弧書きにこの Scenario を足し、GET が報告の受け取りの後に 1 回送られたこと（6 時間ごとの契機を起こしていないこと）と、音つきの通知の両方を assert すると書く
+- 処置: fixed 8.2 —— tasks（この Scenario を両方 assert する対象に足した）
+
+## R18. 直後の読みで空きのレベルも決め直すことが design D16 にだけあり、spec の空きの通知の Requirement も D9（仮）も、本人の答えも言っていない（観点 3・観点 6）
+- 成果物: openspec/changes/ch30-store-video-originals/design.md
+- 根拠: design.md:193「（空きのレベルも同じ応答で決め直す）」。空きの通知の Requirement（spec.md:238）は「途切れの判定を問い合わせる契機（…6 時間ごと。起動時の 1 回を含む）で、`GET /media/storage` を 1 回だけ問い合わせさせる」で、ほかの契機でレベルを決めることを言っていない。tasks 8.2 は 8.1 の `StoragePoller` で引くので、実装すると直後の読みで空きの通知が鳴り得る（観測できる振る舞い）。深掘り第 3 回 Q5 の答えは送れない大きい動画の件数の読み直しだけで、仮でない D16 の節に答えの外の振る舞いが入っているので、`review/answers.md` は `答え以外の変更: あり` で、決定の名指しを書けない（合意が引き継がれない）
+- kind: technical
+- 提案: どちらか。(a) この 1 句を D9（仮）の節に移し、空きの通知の Requirement に「送れない大きい動画の報告の直後の読みでも、同じ決め方でレベルを決める」の 1 文と Scenario を足す（answers.md は `答え以外の変更の決定: D9` で引き継げる）。(b) 直後の読みでは送れない大きい動画の件数だけを決め、空きのレベルは決めないと D16 に書く（空きの通知の振る舞いは今の spec のまま）
+- 処置: fixed D16 —— (b) を採った: 直後の読みでは件数だけを決め、空きのレベルは決めないと D16 と tasks 8.2 に書いた。空きの通知の振る舞いは今の spec のまま）
+
+## R19. 「送れないと分かった直後」は、実際には次の送信の契機（最長 5 分）の後で、design の「それでも残る遅れ」に書かれていない
+- 成果物: openspec/changes/ch30-store-video-originals/design.md
+- 根拠: `Retention.kt:283` で `missing` を flush した後、`Retention.kt:307` の `afterRecords` で原本の送り手を別の糸で起こす（`LocationService.kt:1177-1180`）。`settle(TOO_LARGE)`（`OriginalUploader.kt:293,304,351,320-323`）は `OriginalMissingReporter.report`（`OriginalLedger.kt:263-275`）で `media-missing` に積むだけで、送り手は flush しない。だから欠けの報告は次の `drainer.tick()`（`LocationService.kt:1194`、`SEND_INTERVAL_MS = 300_000`、`LocationFix.kt:17`）で初めて送られる。spec（spec.md:311「報告をサーバに受け取られる → その直後に」）とは矛盾しないが、design.md:200 の「それでも残る遅れ」は「欠けの報告がサーバに届くまで（届かない間）」だけを挙げ、届く間も最長 5 分待つことを書いていない。答え（Q5「送れないと分かった直後に…すぐ通知」）と CH30.md の完了の判定 5 を読む人には、この 5 分が見えない
+- kind: technical
+- 提案: design.md:200 に「届く間も、報告は次の送信の契機（5 分ごと）で送られるので、`too_large` が決まってから最長 5 分遅れる」を足す。縮めたいなら、`settle(TOO_LARGE)` の後に原本の送りの回の終わりで `missing` を 1 回 flush する、を D16 に足す（どちらも答えの範囲）
+- 処置: fixed D16 —— 「それでも残る遅れ」に、届く間も次の送信の契機（5 分ごと）まで最長 5 分遅れることを書いた。縮める仕組みは足さない
+
+## R20. 直後に読む「1 回」の単位（報告 1 本ごとか、送信の回ごとか）が spec と tasks で違う
+- 成果物: openspec/changes/ch30-store-video-originals/specs/data-durability/spec.md
+- 根拠: spec.md:311 は「欠けの報告をサーバに受け取られる」ことを WHEN にして「その直後に `GET /media/storage` を 1 回読ませ」で、報告ごとに読むとも読める。tasks.md 8.2 と design.md:193 は「受け取られた送信の回の直後」に 1 回（回の中に何本あっても 1 回）。過去ぶんの動画の流し込みでは 1 回の flush で `too_large` が何本も受け取られ得て、`Drainer.tick` の中で続けて送る回（`Retention.kt:264-290`）ごとに `missing` を flush する。Scenario は 1 本の場合しか無いので、どちらの実装でも緑になる
+- kind: technical
+- 提案: spec.md:311 を「1 回の送信の回で受け取られた報告が何本でも、その回の直後に 1 回」に直し、2 本の報告が同じ回で受け取られても GET が 1 回だけ送られる Scenario を 1 本足す（tasks 8.2 の印と数えも）
 
 観点 1（deep の決定が spec に写っているか）: Q1 の補足を 1 つずつ照らした結果は次のとおり。
 - 記録の継続を最優先: device-collection:66・Scenario「空きが下限を割っても、記録と生存信号は受け取られる」に写っている
@@ -139,10 +182,18 @@ D12（空ける余地は作らない）は、本人が挙げた 3 種（一時�
 観点 5（change）: 該当なし。確かめた範囲: CH30.md の完了の判定は空でなく、deep の決定と合っている。壊してはいけないもの 1〜3 は Scenario になっている（3 の「長く続いても」は R3）。4・5 は正典と既存の検査が持っている。chain は delta の更新の後に OK。依頼の範囲を越えたものは、通知（Q1 で決まった）と余白の変更（C9・review/deep.md R2）だけで、どちらも deep / defaults に決定がある。
 携帯のコードとの突き合わせ: `headStep` の `else → Retry(stop=true)`、`putResult` の `else → Retry`、`LedgerEntry` の欄、`OutagePoller` の単一スレッドの executor と、位置の生存信号の契機（`LocationService.kt:1241,1248`）での呼び出し、`authorize` が衛星を 403 で断ること（`lib.rs:1074`）は、design と premises の記述どおり。
 補足: 空き 10〜11 GiB の間は `HEAD` が通るので、携帯は 1 回目の読み（ハッシュの確かめ）で動画を全部読んでから `PUT` で断られる（`OriginalAndroid.kt:65,92` の固定長の流し送り。早く閉じられると `Unreachable` になって行は残る）。原本は失わないが、C6 の「端末はファイルを読まずに止まる」はこの間は成り立たない（R4 で境を決めるときに一緒に扱う）。
+- 処置: fixed 8.2 —— specs/data-durability/spec.md と tasks（条項を「送信の回の直後に 1 回（同じ回の報告が何本でも 1 回）」に直し、Scenario「同じ送信の回で送れない大きい動画の欠けの報告が 2 本受け取られても、読み直しは 1 回」を足した。数えを 12 本・56 本に）
+
+## R21. 「直後の読みでは空きのレベルは決めない」を確かめる Scenario も assert も無く、8.1 の `StoragePoller` をそのまま使う実装でも全部緑になる
+- 成果物: openspec/changes/ch30-store-video-originals/tasks.md
+- 根拠: R18 の処置で design.md:193 と tasks.md 8.2 に「この読みでは空きのレベルは決めない」が入った。一方 tasks.md 8.2 は「件数は 8.1 の `StoragePoller` が引いた応答…から取る」で、8.1 の `StoragePoller` は引いた応答でレベルも決める（tasks.md 8.1・design D9（仮））。spec は直後の読みの条項（spec.md:311）で「送れない大きい動画の通知を決めさせる」とだけ言い、空きの通知の Requirement（spec.md:238）は契機を途切れの問い合わせに置くが、直後の読みで空きの通知が変わらないことを言う Scenario は無い。8.2 の 12 本の印にも、空きの通知を見る assert は無い（「別々に出る」は 2 つの通知が別であることだけ）。直後の読みで空きの通知が鳴っても、どの試験も落ちない
+- kind: technical
+- 提案: 8.2 の「欠けの報告が受け取られると…」の試験に、偽の応答がレベル `soon` を返しても空きの通知が出ず音も鳴らないことの assert を足すと書く（Scenario の主張を増やさずに担保するなら tasks で。spec で持つなら「送れない大きい動画の報告の直後の読みでは、空きの通知は変わらない」の Scenario を 1 本足して数えを 13 本・57 本に）
+- 処置: fixed 8.2 —— tasks 8.2 の「欠けの報告が受け取られると…」の試験に、偽の応答が `soon` を返しても空きの通知が出ず音も鳴らないことの assert を足すと書いた（Scenario は足さない。数えは 12 本・56 本のまま）
 
 ## 観点 7: 走っている change との前提関係
 
-- ch33-outbox-keep-until-storage-low / 画像の原本は写しを作らず、送るときに端末から読んで D-02 へ送る: 前提（CH30 は REMOVED にして改名した ADDED の写しに条項 2 つ（未送信の置き場の決め方・送り待ちの印を捨てない条件）を持つが、CH33 がその 2 つを書き換える。CH33 の後に入れて写しを CH33 の文に合わせる。振る舞いの中身は直交していても、どちらの順でも archive が止まるので書き直しになる。R15）
+- ch33-outbox-keep-until-storage-low / 画像の原本は写しを作らず、送るときに端末から読んで D-02 へ送る: 独立（深掘り第 3 回 Q6 で CH30 が先に入る。CH30 の Scenario・設計は CH33 が足す / 変える振る舞い（空きが足りないときだけ捨てる）を当てにせず、写しの 2 文は正典の文のまま（device-collection spec.md:164-165）で、CH33 が変わっても CH30 は書き直しにならない。archive の順は CH33 の側の `requires: [CH30]`（`origin/docs/ch33-upstream` の docs/changes/CH33.md）が持ち、CH33 が自分の観点 7 で前提と判定して R18 で MODIFIED の先を改名後の名前へ向け直す。前の判定「前提」（R15）は CH33 の requires と循環した）
 
 参考として、candidates に出ない相手の delta を読んだ結果（どれも requires は要らない）:
 - `st31-offsite-encrypted-copy`（`origin/docs/st31-upstream`）の data-durability: ADDED だけで、CH30 が REMOVED にした「取った後に余白が残らないときは取らない」を名指していない。Scenario（:409）は「余白の分」と書いていて、余白の値に依らない。どちらの順で入っても意味は変わらない（独立）
