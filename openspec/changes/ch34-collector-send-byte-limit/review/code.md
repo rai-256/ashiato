@@ -67,6 +67,7 @@
   同じ型で、「…端末の空きを守る規則で捨てられると、常駐の通知から件数が消える」の試験（`Ch34RetentionTest.kt:218`）も、本番の `LocationService.onRecordsDropped` でなく試験の helper の `onDropped` を通っている（読んだだけで、壊していない）。足す試験の範囲に入れる。
 - 処置: fixed 8.2 —— 本物の `LocationService` を通す Robolectric の試験 `Ch34LocationServiceTest.kt` を足した（1 件の束の 413 で印 → 起動し直して 120 日 → 見回りの後も未送信に残り、常駐の文言に「送れない大きな記録 1 件」。2 GB の側で捨てると件数が消え、起動し直しても戻らない）。A1・A2・A7 はそれぞれ落ちる。`onRecordsDropped` の台帳外しは送り手の `forgetTooLarge` と二重の経路で、両方を外すと落ちる
 - 判定: ADDRESSED（re-review 1 @73deb221bd3a43225f3be028e13428e1b3d128f9）
+- 判定: ADDRESSED（re-review 2 @fd0c0972d141d4278c32ab88751263f5ea67ada2）
 
 ## R2. 413 の次の束を「件数を半分・バイトを半分」にする規則は、どちらを外しても試験が通る（PC・携帯）
 - 成果物: `crates/collector-windows/src/sender.rs` / `collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt` / 両方の 413 の試験
@@ -202,9 +203,11 @@
 - 根拠: collector-android/app/src/main/kotlin/dev/ashiato/collector/LocationService.kt:1195（re-review 1 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed 8.2 —— 本番の配線ごと通す試験 `Ch34LocationServiceTest` の `本番の配線で契約の版の通知の日数は 台帳に載った送れない記録を数えない` を足した（413 で台帳に載った `big` を 32 日、対照の `plain` を 2 日にし、契約の問い合わせを 404 にして送る契機 → 画面の写しの日数が 2）。`LocationService.kt` の `tooLargeLedger.ids()` の渡しを外すと `expected:<2> but was:<32>` で落ちることを確かめ、元に戻した。渡しの行に試験の名を注記した
+- 判定: ADDRESSED（re-review 2 @fd0c0972d141d4278c32ab88751263f5ea67ada2）
 
 ## R12. どの要求にも 413 を返す送り先では、1 件まで割って元の上限に戻る循環が続く（1 周 7 回前後）。D15 の「失うもの」に明記済みの仮の判断で、反転条件も書いてある。
 - 成果物: openspec/changes/ch34-collector-send-byte-limit/design.md D15
 - 根拠: openspec/changes/ch34-collector-send-byte-limit/design.md D15（re-review 1 の New Breakage。Minor）
 - kind: technical
 - 処置: rejected: 指摘の振る舞いは D15（仮）が「失うもの」として選んだ代償そのもので、新しく壊れたものではない。循環は送るたびに件数が増える方向へ戻るので有界（1 周 7 回前後・PC は 5 分ごと）で、記録は捨てず、同じ束を続けて送らない規則も保つ。止める側（同じ 1 件の連続した 413 で印を付ける）を取ると、小さな記録に印が付き携帯では 90 日で捨てられなくなる（R5・R6 が直した壊れ）。反転条件も D15 に書いてあり、確かめは provisional_review の席が持つ。D15 の文と既存の試験（PC `ch34_too_large_small_single_refusal_is_not_marked`、携帯 `どの要求にも413を返す送り先で 1件まで落ちても…`）は変えない
+- 判定: ADDRESSED（re-review 2 @fd0c0972d141d4278c32ab88751263f5ea67ada2）
