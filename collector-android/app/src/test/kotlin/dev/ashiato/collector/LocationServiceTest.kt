@@ -170,6 +170,14 @@ open class TestableLocationService(permissionDenied: Boolean = false) : Location
         outageReply
     }
 
+    /** 自宅への保存の問い合わせ（CH30）。打った問い合わせの文字列を覚え、答えは試験が決める（既定は届かない）。 */
+    val storageQueries = mutableListOf<String>()
+    var storageReply: Outcome = Outcome.Unreachable("test")
+    override fun newStorageGet(): (String) -> Outcome = { query ->
+        storageQueries += query
+        storageReply
+    }
+
     /** 問い合わせを呼んだ糸でそのまま回す（本番は専用の 1 本）。直列であることは `OutagePollerTest` が見る */
     override fun newOutageExecutor(): java.util.concurrent.ExecutorService = DirectExecutorService()
 

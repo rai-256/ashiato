@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
+package dev.ashiato.collector
+
+import android.app.Application
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowLog
+import java.time.Instant
+
+/** 携帯の送れない大きい動画の通知（CH30 / design D4・D16）。Robolectric の本物の NotificationManager を通す。 */
+@RunWith(RobolectricTestRunner::class)
+class Ch30UnsavedVideoNoticeTest {
+    private val app: Application get() = ApplicationProvider.getApplicationContext()
+    private val manager: NotificationManager get() = app.getSystemService(NotificationManager::class.java)
+    private val logs = mutableListOf<String>()
+    private val prefsName = "ch30_unsaved_${System.nanoTime()}"
+
+    private fun grant() = shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+
+    private fun unsaved(): Notification? =
+        shadowOf(manager).getNotification(StorageNotifier.UNSAVED_VIDEO_NOTIFICATION_ID)
+
+    private fun storage(): Notification? = shadowOf(manager).getNotification(StorageNotifier.STORAGE_NOTIFICATION_ID)
+
+    private fun text(n: Notification, key: String) = n.extras.getCharSequence(key)?.toString()
+
+    private fun silent(n: Notification) = n.groupAlertBehavior == Notification.GROUP_ALERT_SUMMARY
+
+    private fun reply(count: Int, level: String = "ok", items: String = ""): Outcome.Responded = Outcome.Responded(
+        200,
+        """{"level":"$level","drives":[{"name":"C:","roles":["original"],"free_bytes":12300000000,""" +
+            """"lines":[{"kind":"original","bytes":1,"days_left":20}]}],""" +
+            """"too_large_videos":{"count":$count,"items":[$items]}}""",
+    )
+
+    private fun poller(replies: MutableList<Outcome>, prefs: String = prefsName) = StoragePoller(
+        query = StorageQuery { if (replies.size > 1) replies.removeAt(0) else replies.first() },
+        storageNotice = StorageNotice(app.getSharedPreferences("n_$prefs", Context.MODE_PRIVATE)),
+        unsavedNotice = UnsavedVideoNotice(app.getSharedPreferences("u_$prefs", Context.MODE_PRIVATE)),
+        notifier = StorageNotifier(app) { logs += it },
+        log = { logs += it },
+        executor = DirectExecutorService(),
+    )
+
+    private fun missing(id: String, source: String = "c01-video", reason: String = "too_large") = MediaMissingReport(
+        id = id,
+        userId = "user-1",
+        deviceId = "device-1",
+        logicalSource = source,
+        sha256 = id.padEnd(64, '0'),
+        reason = reason,
+        noticedAt = "2026-12-06T02:00:00Z",
+    )
+
+    private fun start(): TestableLocationService =
+        Robolectric.buildService(TestableLocationService::class.java, Intent()).create().startCommand(0, 1).get()
+
+    /** 送信の本番配線（`Drainer` の 5 分ごとの契機）を立てるために要る、試験用の接続設定。 */
+    private fun configured(block: () -> Unit) {
+        Config.overrideForTest(baseUrl = "http://127.0.0.1:1", apiToken = "t", userId = "u")
+        try {
+            block()
+        } finally {
+            Config.clearOverrideForTest()
+        }
+    }
+
+    @Test
+    fun `送れない大きい動画が増えると音つきの通知が 1 通出る`() {
+        // Scenario: 送れない大きい動画が増えると音つきの通知が 1 通出る
+        grant()
+        poller(mutableListOf(reply(1))).poll()
+
+        assertEquals(1, shadowOf(manager).allNotifications.count { it.channelId == StorageNotifier.CHANNEL })
+        val n = unsaved()!!
+        assertFalse("音つき", silent(n))
+        assertEquals("自宅に保存されていない動画が 1 本あります", text(n, Notification.EXTRA_TITLE))
+    }
+
+    @Test
+    fun `送れない大きい動画の欠けの報告が受け取られると、途切れの問い合わせを待たずに通知が出る`() = configured {
+        // Scenario: 送れない大きい動画の欠けの報告が受け取られると、途切れの問い合わせを待たずに通知が出る
+        grant()
+        val service = start()
+        val storageBefore = service.storageQueries.size
+        val outageBefore = service.outageQueries.size
+        // 偽の応答はレベル soon も返す。直後の読みでは空きのレベルを決めない（design D16）
+        service.storageReply = reply(1, level = "soon")
+        service.mediaMissingOutboxForTest.add(missing("v1"))
+
+        service.scheduler.fire()
+
+        assertEquals("GET /media/storage が 1 回", storageBefore + 1, service.storageQueries.size)
+        assertEquals("途切れの問い合わせの契機は起きていない", outageBefore, service.outageQueries.size)
+        assertTrue("報告は POST /media/missing で送られた", service.posted.any { it.first == "/media/missing" })
+        val n = unsaved()!!
+        assertFalse("音つき", silent(n))
+        assertEquals("自宅に保存されていない動画が 1 本あります", text(n, Notification.EXTRA_TITLE))
+        assertNull("空きの通知は出ない", storage())
+    }
+
+    @Test
+    fun `送れない大きい動画の欠けの報告が届かない間は読み直さない`() = configured {
+        // Scenario: 送れない大きい動画の欠けの報告が届かない間は読み直さない
+        grant()
+        val service = start()
+        val storageBefore = service.storageQueries.size
+        service.storageReply = reply(1)
+        service.reply = { _, _ -> Outcome.Unreachable("test") }
+        service.mediaMissingOutboxForTest.add(missing("v1"))
+
+        service.scheduler.fire()
+
+        assertEquals("GET /media/storage は送られない", storageBefore, service.storageQueries.size)
+        assertNull("通知は変わらない", unsaved())
+    }
+
+    @Test
+    fun `同じ送信の回で送れない大きい動画の欠けの報告が 2 本受け取られても、読み直しは 1 回`() = configured {
+        // Scenario: 同じ送信の回で送れない大きい動画の欠けの報告が 2 本受け取られても、読み直しは 1 回
+        grant()
+        val service = start()
+        val storageBefore = service.storageQueries.size
+        service.storageReply = reply(2)
+        service.mediaMissingOutboxForTest.add(missing("v1"))
+        service.mediaMissingOutboxForTest.add(missing("v2"))
+
+        service.scheduler.fire()
+
+        assertEquals("その回の直後に 1 回だけ", storageBefore + 1, service.storageQueries.size)
+        assertEquals("自宅に保存されていない動画が 2 本あります", text(unsaved()!!, Notification.EXTRA_TITLE))
+    }
+
+    @Test
+    fun `送れない大きい動画の件数が変わらない間は音を鳴らさずに通知が残る`() {
+        // Scenario: 送れない大きい動画の件数が変わらない間は音を鳴らさずに通知が残る
+        grant()
+        val p = poller(mutableListOf(reply(1)))
+        p.poll()
+        assertFalse(silent(unsaved()!!))
+        p.poll()
+
+        assertNotNull(unsaved())
+        assertTrue("2 度目は音なし", silent(unsaved()!!))
+    }
+
+    @Test
+    fun `送れない大きい動画がさらに増えるとまた音が鳴る`() {
+        // Scenario: 送れない大きい動画がさらに増えるとまた音が鳴る
+        grant()
+        val p = poller(mutableListOf(reply(1), reply(2)))
+        p.poll()
+        p.poll()
+
+        val n = unsaved()!!
+        assertEquals("自宅に保存されていない動画が 2 本あります", text(n, Notification.EXTRA_TITLE))
+        assertFalse("音が鳴る", silent(n))
+    }
+
+    @Test
+    fun `送れない大きい動画が 0 本になると通知が黙って消える`() {
+        // Scenario: 送れない大きい動画が 0 本になると通知が黙って消える
+        grant()
+        val p = poller(mutableListOf(reply(1), reply(0), reply(1)))
+        p.poll()
+        p.poll()
+        assertNull("1 度目で通知は消える", unsaved())
+        assertEquals("音を鳴らす通知も出ていない", 0, shadowOf(manager).allNotifications.size)
+        p.poll()
+
+        assertFalse("2 度目で音つきの通知が出る", silent(unsaved()!!))
+    }
+
+    @Test
+    fun `サーバに届かない間は送れない大きい動画の通知が変わらない`() {
+        // Scenario: サーバに届かない間は送れない大きい動画の通知が変わらない
+        grant()
+        val p = poller(mutableListOf(reply(1), Outcome.Unreachable("test"), Outcome.Responded(500, ""), Outcome.Responded(200, "not json")))
+        p.poll()
+        val before = unsaved()!!
+        p.poll()
+        p.poll()
+        p.poll()
+
+        assertTrue("通知は差し替えられず出たまま", before === unsaved())
+        // 覚えも変わっていない: 次に同じ件数が来ても鳴らない
+        val after = poller(mutableListOf(reply(1)))
+        after.poll()
+        assertTrue(silent(unsaved()!!))
+    }
+
+    @Test
+    fun `送れない大きい動画の通知に記録の値が載らない`() {
+        // Scenario: 送れない大きい動画の通知に記録の値が載らない
+        grant()
+        val item = """{"captured_at":"2026-11-03T18:20:00+09:00","size_bytes":1503238553,"duration_ms":600000}"""
+        poller(mutableListOf(reply(1, items = item))).poll()
+
+        val n = unsaved()!!
+        assertEquals("自宅に保存されていない動画が 1 本あります", text(n, Notification.EXTRA_TITLE))
+        assertEquals(StorageNotifier.UNSAVED_BODY, text(n, Notification.EXTRA_TEXT))
+        val all = text(n, Notification.EXTRA_TITLE) + text(n, Notification.EXTRA_TEXT)
+        assertFalse("撮影日時が載らない", "2026" in all || "11-03" in all)
+        assertFalse("大きさが載らない", "1503238553" in all || "1.4" in all)
+    }
+
+    @Test
+    fun `収集アプリを起動し直しても同じ件数では鳴らない`() {
+        // Scenario: 収集アプリを起動し直しても同じ件数では鳴らない
+        grant()
+        poller(mutableListOf(reply(1))).poll()
+        // 起動し直し = 同じ SharedPreferences で作り直した問い合わせ
+        poller(mutableListOf(reply(1))).poll()
+
+        assertTrue("音を鳴らさずに出ている", silent(unsaved()!!))
+    }
+
+    @Test
+    fun `送れない大きい動画の通知を出せなくても収集は止まらない`() {
+        // Scenario: 送れない大きい動画の通知を出せなくても収集は止まらない
+        shadowOf(app).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val running = start()
+        running.storageReply = reply(1)
+        running.outboxForTest.add(
+            testFix(35.68, 139.76, 10f, Instant.parse("2026-09-08T02:00:00Z"))
+                .toIngestRequest("kept", "u", "d", java.time.ZoneId.of("Asia/Tokyo")),
+        )
+        val before = running.heartbeatOutboxForTest.snapshot().size
+        running.beatScheduler.fire()
+
+        assertNull("通知は出ない", unsaved())
+        val expected = Telemetry.line("unsaved_video_notice_skipped", source = null)
+        assertEquals("通知を諦めたことがログに 1 行", 1, ShadowLog.getLogs().count { it.msg == expected })
+        assertTrue("生存信号は積まれ続ける", running.heartbeatOutboxForTest.snapshot().size > before)
+        assertEquals(1, running.outboxForTest.snapshot().count { it.id == "kept" })
+    }
+
+    @Test
+    fun `送れない大きい動画の通知と空きの通知は別々に出る`() {
+        // Scenario: 送れない大きい動画の通知と空きの通知は別々に出る
+        grant()
+        val p = poller(mutableListOf(reply(1, level = "soon"), reply(1, level = "ok")))
+        p.poll()
+        assertNotNull("1 度目で空きの通知が出る", storage())
+        assertNotNull("1 度目で送れない大きい動画の通知が出る", unsaved())
+        assertEquals(StorageNotifier.CHANNEL, storage()!!.channelId)
+        assertEquals(StorageNotifier.CHANNEL, unsaved()!!.channelId)
+        p.poll()
+
+        assertNull("2 度目で空きの通知だけが消える", storage())
+        assertNotNull("送れない大きい動画の通知は残る", unsaved())
+    }
+}

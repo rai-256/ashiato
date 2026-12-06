@@ -150,6 +150,7 @@ open class LocationService : Service() {
     private lateinit var deviceId: String
 
     /** 途切れの問い合わせ（ST14）。**位置の生存信号の契機だけ**が呼ぶ。最初に使うまで作らない */
+    private val outageExecutor: ExecutorService by lazy { newOutageExecutor() }
     private val outagePoller: OutagePoller by lazy {
         OutagePoller(
             query = newOutageQuery(),
@@ -157,7 +158,24 @@ open class LocationService : Service() {
             notifier = OutageNotifier(this) { Log.w(TAG, it) },
             deviceId = { deviceId },
             log = { Log.w(TAG, it) },
-            executor = newOutageExecutor(),
+            executor = outageExecutor,
+            canQuery = { destinationGate.maySend },
+            onOutcome = setupNotifier::observe,
+        )
+    }
+
+    /**
+     * 自宅への保存の問い合わせ（CH30 / design D9（仮）・D16）。途切れの問い合わせと**同じ契機・同じ単一スレッドの executor**。
+     * もう 1 つの契機は、`too_large` の `c01-video` の欠けの報告が受け取られた送信の回の直後（[TooLargeVideoReportListener]）。
+     */
+    private val storagePoller: StoragePoller by lazy {
+        StoragePoller(
+            query = newStorageQuery(),
+            storageNotice = StorageNotice(getSharedPreferences(StorageNotice.PREFS, MODE_PRIVATE)),
+            unsavedNotice = UnsavedVideoNotice(getSharedPreferences(UnsavedVideoNotice.PREFS, MODE_PRIVATE)),
+            notifier = StorageNotifier(this) { Log.w(TAG, it) },
+            log = { Log.w(TAG, it) },
+            executor = outageExecutor,
             canQuery = { destinationGate.maySend },
             onOutcome = setupNotifier::observe,
         )
@@ -308,6 +326,16 @@ open class LocationService : Service() {
         val get = newOutageGet()
         return OutageQuery { id -> get(outageQueryString(id, Config.userId)) }
     }
+
+    /** 自宅への保存の問い合わせ（`GET /media/storage?user_id=`）。差し替えるのは [newStorageGet] だけ。 */
+    private fun newStorageQuery(): StorageQuery {
+        val get = newStorageGet()
+        return StorageQuery { get(storageQueryString(Config.userId)) }
+    }
+
+    /** `GET /media/storage` に問い合わせの文字列を付けて打つ口。**試験だけが差し替える**。 */
+    protected open fun newStorageGet(): (String) -> Outcome =
+        HttpTransport({ Config.baseUrl }, { Config.apiToken }, "/media/storage")::get
 
     /** `GET /outages` に問い合わせの文字列を付けて打つ口。**試験だけが差し替える**。 */
     protected open fun newOutageGet(): (String) -> Outcome =
@@ -1142,6 +1170,8 @@ open class LocationService : Service() {
             { Log.i(TAG, it) },
             setupNotifier::observe,
         )
+        // 送れない大きい動画の欠けの報告が受け取られた回の直後に、件数を 1 回読む（design D16）
+        missingSender.listener = TooLargeVideoReportListener { storagePoller.pollUnsaved() }
         val uploader = originalPipeline.uploader(
             newOriginalSource(),
             newOriginalTransport(),
@@ -1239,7 +1269,10 @@ open class LocationService : Service() {
             runCatching { emitter.emit() }.onFailure {
                 Log.w(TAG, Telemetry.line("heartbeat_crashed", source = null, error = it.javaClass.simpleName))
             }
-            if (isLocation) outagePoller.poll()
+            if (isLocation) {
+                outagePoller.poll()
+                storagePoller.poll()
+            }
             // **登録簿の想定間隔に合わせる**（tasks 7.1 / 本人の決定 C8）。ずらすと正常な運用が途絶に見える
             running.beater = newHeartbeatScheduler(running.cadence.logicalSource).also { scheduler ->
                 scheduler.every(running.cadence.heartbeatIntervalMs) {
@@ -1247,6 +1280,7 @@ open class LocationService : Service() {
                     if (isLocation) runCatching { updateChecker.check() }
                     if (isLocation) {
                         outagePoller.poll()
+                        storagePoller.poll()
                         // 健康データの権限の 6 時間ごとの見直し（ST11 / design D9）。生存信号は送らない。
                         // **生存信号の糸では回さない**（review/code.md R3）—— Health Connect の問い合わせが返らないと、
                         // 位置の生存信号と途切れの問い合わせが同じ糸で止まり、稼働状況に途絶として出る。
@@ -1350,6 +1384,7 @@ open class LocationService : Service() {
 
     override fun onDestroy() {
         outagePoller.shutdown()
+        storagePoller.shutdown()
         if (::mediaCapture.isInitialized) mediaCapture.close()
         if (::sources.isInitialized) {
             for (running in sources) {
