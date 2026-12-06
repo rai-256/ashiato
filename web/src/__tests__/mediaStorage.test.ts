@@ -29,6 +29,8 @@ describe("原本の置き場の文言", () => {
 
   it("欠けの理由は日本語・知らない理由はそのまま", () => {
     expect(missingReasonLabel("too_large")).toBe("大きすぎた");
+    // spec の Scenario の語のまま（code.md R33）
+    expect(missingReasonLabel("vanished")).toBe("端末から消えた");
     expect(missingReasonLabel("new_reason")).toBe("new_reason");
   });
 

@@ -483,4 +483,53 @@ class Ch30UnsavedVideoNoticeTest {
         assertEquals(1, notice.serverCount())
         assertEquals("自宅に保存されていない動画が 1 本あります", title())
     }
+
+    @Test
+    fun `受け取られた報告を手元の数えから外すのは、unread に足すのと同じ預け先の仕事の中で続けて行う`() {
+        // 印なし（code.md R27。間に数えると n 本少なく出て、通知が消えてから同じ件数で鳴り直す）
+        val notice = unsavedPrefs()
+        val local = mutableSetOf("v1")
+        val queued = QueuedExecutorService()
+        val p = StoragePoller(
+            query = StorageQuery { Outcome.Unreachable("test") },
+            storageNotice = StorageNotice(app.getSharedPreferences("n_$prefsName", Context.MODE_PRIVATE)),
+            unsavedNotice = notice,
+            notifier = StorageNotifier(app) { logs += it },
+            log = { logs += it },
+            executor = queued,
+            localCount = { local.size },
+        )
+        var unreadAtMove = -1
+
+        p.reportAccepted(1) {
+            unreadAtMove = notice.unread()
+            local.clear()
+        }
+
+        assertEquals("呼び手の側では手元の数えを変えない", setOf("v1"), local)
+        assertEquals("呼び手の側では unread も変えない", 0, notice.unread())
+        queued.drain()
+        assertEquals("外すときには unread に足してある", 1, unreadAtMove)
+        assertEquals(0, local.size)
+        assertEquals(1, notice.unread())
+    }
+}
+
+/** 預けた仕事を [drain] まで溜める預け先（単一の thread の預け先の順を保つ）。 */
+private class QueuedExecutorService : java.util.concurrent.AbstractExecutorService() {
+    private val tasks = ArrayDeque<Runnable>()
+
+    fun drain() {
+        while (tasks.isNotEmpty()) tasks.removeFirst().run()
+    }
+
+    override fun execute(command: Runnable) {
+        tasks.addLast(command)
+    }
+
+    override fun shutdown() = Unit
+    override fun shutdownNow(): MutableList<Runnable> = mutableListOf()
+    override fun isShutdown() = false
+    override fun isTerminated() = false
+    override fun awaitTermination(timeout: Long, unit: java.util.concurrent.TimeUnit) = true
 }

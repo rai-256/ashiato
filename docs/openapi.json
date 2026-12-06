@@ -1269,6 +1269,17 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "size_bytes",
+            "in": "query",
+            "description": "送ろうとしている本文の大きさ（端末の一覧の値）。示せば、空きからこれを引いた残りで断るかを決める",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
           }
         ],
         "responses": {
@@ -6692,6 +6703,7 @@
           "count": {
             "type": "integer",
             "format": "int64",
+            "description": "`since` から断った回数（受け取り済みかの問い合わせも数える。原本の本数ではない）",
             "minimum": 0
           },
           "since": {

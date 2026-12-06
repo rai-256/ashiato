@@ -76,8 +76,13 @@ pub fn record(history: &mut History, drive: &str, row: DayRow) -> bool {
     rows.retain(|r| r.day != row.day);
     rows.push(row);
     rows.sort_by_key(|r| r.day);
+    // 刈り込みは全部のドライブに効かせる。監視から外れたドライブ（置き場を移した前のドライブ）の行も残り続けない
+    // （空になったドライブは記録から消す。code.md R34）
     let oldest = row.day.checked_sub_days(Days::new(KEEP_DAYS - 1));
-    rows.retain(|r| oldest.is_none_or(|oldest| r.day >= oldest));
+    for rows in history.drives.values_mut() {
+        rows.retain(|r| oldest.is_none_or(|oldest| r.day >= oldest));
+    }
+    history.drives.retain(|_, rows| !rows.is_empty());
     true
 }
 
@@ -140,12 +145,27 @@ pub fn write_history(file: &Path, history: &History) -> io::Result<()> {
 
 /// 空きの記録のファイル。状態の置き場（`backups` の 1 つ上）の `storage` の下。
 pub fn history_file(config: &BackupConfig) -> Option<PathBuf> {
-    let root = config.state_dir.parent()?;
-    let name = match config.channel {
+    Some(history_file_in(config.state_dir.parent()?, config.channel))
+}
+
+/// 空きの記録のファイルを、設定の鍵から状態の置き場だけを読んで決める。バックアップのほかの設定の誤り
+/// （`ASHIATO_BACKUP_DIR` が相対など）では決まらなくならない（原本のドライブの監視を止めない。code.md R30）。
+pub fn history_file_for(
+    channel: Channel,
+    values: &std::collections::BTreeMap<String, String>,
+) -> anyhow::Result<PathBuf> {
+    Ok(history_file_in(
+        &crate::backup::run::state_root(values)?,
+        channel,
+    ))
+}
+
+fn history_file_in(root: &Path, channel: Channel) -> PathBuf {
+    let name = match channel {
         Channel::Official => "free-history.json",
         Channel::Dev => "free-history-dev.json",
     };
-    Some(root.join("storage").join(name))
+    root.join("storage").join(name)
 }
 
 // ---------------------------------------------------------------------------
@@ -544,6 +564,50 @@ pub fn config(
         );
         return None;
     };
+    Some(config_at(original_dir, history_file, backup, backup_off))
+}
+
+/// 起動の組み立て（`run_inner`）。記録の置き場は状態の置き場だけで決め、バックアップの設定を読めなくても
+/// 原本のドライブは測る（code.md R30）。状態の置き場が決まらなければ測らない。
+pub fn from_settings(
+    channel: Channel,
+    settings: &std::collections::BTreeMap<String, String>,
+    original_dir: Option<PathBuf>,
+    backup: &anyhow::Result<BackupConfig>,
+) -> Option<WatchConfig> {
+    let history_file = match history_file_for(channel, settings) {
+        Ok(file) => file,
+        // 誤りの本文は出さない（場所を含み得る。状態の置き場が無いか、絶対の場所でないかのどちらか）
+        Err(_) => {
+            tracing::warn!(
+                kind = "storage_watch_disabled",
+                "状態の置き場（ASHIATO_STATE_DIR など）が決まらないか絶対の場所でないので空きを測らない"
+            );
+            return None;
+        }
+    };
+    // 誤りの本文は接続先を含み得るので出さない（`backup::start` と同じ）
+    if backup.is_err() {
+        tracing::warn!(
+            kind = "storage_watch_partial",
+            "バックアップの設定を読めないので、バックアップの置き場の空きは測らない（原本の置き場は測る）"
+        );
+    }
+    Some(config_at(
+        original_dir,
+        history_file,
+        backup.as_ref().ok(),
+        settings.get("ASHIATO_BACKUP").is_some_and(|v| v == "off"),
+    ))
+}
+
+/// 空きの記録のファイルを決めてから組む。`backup` が無い（設定を読めない・切っている）ときは原本のドライブだけを測る（code.md R30）。
+pub fn config_at(
+    original_dir: Option<PathBuf>,
+    history_file: PathBuf,
+    backup: Option<&BackupConfig>,
+    backup_off: bool,
+) -> WatchConfig {
     type Dirs = Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync>;
     type Estimate = Arc<dyn Fn(u64) -> u64 + Send + Sync>;
     let (backup_dirs, next_backup): (Dirs, Estimate) = match backup {
@@ -578,13 +642,13 @@ pub fn config(
         }
         _ => (Arc::new(Vec::new), Arc::new(|db| db)),
     };
-    Some(WatchConfig {
+    WatchConfig {
         original_dir,
         backup_dirs,
         history_file,
         probe: default_probe(),
         next_backup,
-    })
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -627,6 +691,7 @@ pub struct DriveView {
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct RefusingView {
     pub since: DateTime<Utc>,
+    /// `since` から断った回数（受け取り済みかの問い合わせも数える。原本の本数ではない）
     pub count: u64,
 }
 
@@ -754,6 +819,8 @@ async fn too_large_videos(
 /// DB の大きさと、直近 30 日に撮って直近 30 日に置いた原本の量。
 /// 撮影日時が 30 日より前の原本（過去ぶんの一度きりの流し込み・溜まっていた送り待ち）は、これからの減り方ではないので数えない（code.md R12）。
 /// 撮影日時を見る記録は、消していない・原本を持つソースのものだけ（消した記録や別のソースの同じハッシュで数えない。code.md R22）。
+/// 呼び手の `user` で絞る。ドライブは全員で共有するが、本体の利用者は本人 1 人なので本番では全件と同じになる。
+/// 絞らないと、DB を共有して並べて走る試験がほかの試験の原本を数えて見込みが揺れる（code.md R34。task-5 F1）。
 async fn forecast_inputs(
     pool: &sqlx::PgPool,
     user: uuid::Uuid,

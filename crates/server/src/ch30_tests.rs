@@ -221,6 +221,92 @@ async fn ch30_floor_head_refuses_unreceived() {
     );
 }
 
+async fn head_sized(app: &App, sha: &str, user: uuid::Uuid, size: u64) -> StatusCode {
+    let req = Request::builder()
+        .method(Method::HEAD)
+        .uri(format!(
+            "/media/originals/{sha}?user_id={user}&size_bytes={size}"
+        ))
+        .header("authorization", format!("Bearer {TOKEN}"))
+        .body(Body::empty())
+        .unwrap();
+    router(app.clone()).oneshot(req).await.unwrap().status()
+}
+
+// 印なし（code.md R29。断っている間に、入らない動画を端末に読ませてから `PUT` で断らない）
+#[tokio::test]
+async fn ch30_floor_head_with_size_refuses_a_video_that_does_not_fit() {
+    let tmp = Tmp::new();
+    let app = floor_app(tmp.made(), &free_of(FREE_FLOOR + GIB / 2), &free_of(0)).await;
+    let user = testdb::user();
+    let bytes = unique_bytes("head-sized");
+    let sha = video(&app, user, &bytes, 10).await;
+    assert_eq!(
+        head_of(&app, &sha, user).await,
+        StatusCode::NOT_FOUND,
+        "大きさを示さなければ 0 として確かめる（前の端末）"
+    );
+    assert_eq!(
+        head_sized(&app, &sha, user, GIB).await,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    let low = app.media_storage_low();
+    assert_eq!((low.since, low.refused), (Some(t0()), 1));
+    assert_eq!(
+        head_sized(&app, &sha, user, 1 << 20).await,
+        StatusCode::NOT_FOUND,
+        "入る大きさの写真は断っている間も送らせる"
+    );
+    assert!(
+        app.media_storage_low().since.is_some(),
+        "写真の問い合わせでは断っている状態は終わらない"
+    );
+}
+
+// 印なし（code.md R29。問い合わせは本文を受けないので、使い回す空きから大きさを引かない）
+#[tokio::test]
+async fn ch30_floor_head_with_size_does_not_reserve_space() {
+    let tmp = Tmp::new();
+    let app = floor_app(tmp.made(), &free_of(FREE_FLOOR + GIB / 2), &free_of(0)).await;
+    let user = testdb::user();
+    let bytes = unique_bytes("head-noreserve");
+    let sha = video(&app, user, &bytes, 10).await;
+    for _ in 0..3 {
+        assert_eq!(
+            head_sized(&app, &sha, user, GIB / 3).await,
+            StatusCode::NOT_FOUND
+        );
+    }
+}
+
+// 印なし（code.md R34。ドライブを測る同期の呼び出しの間、空きの守りの錠を握らない）
+#[tokio::test]
+async fn ch30_floor_measures_the_drive_outside_the_lock() {
+    let tmp = Tmp::new();
+    let config: Arc<std::sync::OnceLock<MediaConfig>> = Arc::default();
+    let locked_while_probing: Arc<std::sync::Mutex<Vec<bool>>> = Arc::default();
+    let media = MediaConfig::with_dir(tmp.made()).with_free_probe({
+        let (config, seen) = (config.clone(), locked_while_probing.clone());
+        move |_| {
+            let locked = config.get().is_some_and(MediaConfig::floor_is_locked);
+            seen.lock().unwrap().push(locked);
+            Some(FREE_FLOOR + 30 * GIB)
+        }
+    });
+    config.set(media.clone()).ok().unwrap();
+    let app = App::for_test(testdb::pool().await, TOKEN)
+        .with_media(media)
+        .at(t0());
+    let user = testdb::user();
+    let bytes = unique_bytes("outside-lock");
+    let sha = video(&app, user, &bytes, 10).await;
+    assert_eq!(
+        head_sized(&app, &sha, user, GIB).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(*locked_while_probing.lock().unwrap(), vec![false]);
+}
+
 // Scenario: 空きが下限を割っても、受け取り済みの原本の問い合わせには済みと返す
 #[tokio::test]
 async fn ch30_floor_head_answers_received_even_when_low() {
@@ -446,6 +532,38 @@ async fn ch30_floor_reading_the_state_ends_refusing_once_space_is_back() {
         "原本も問い合わせも来ないまま、読むときに終わる"
     );
     assert_eq!(low.refused, 1, "断った回数は残る");
+}
+
+// 印なし（code.md R28。spec「断り始めた時刻と、それから断った回数」）
+#[tokio::test]
+async fn ch30_floor_refusing_again_counts_from_the_new_start() {
+    let tmp = Tmp::new();
+    let free = free_of(FREE_FLOOR + GIB / 2);
+    let app = floor_app(tmp.made(), &free, &free_of(0)).await;
+    let user = testdb::user();
+    let bytes = unique_bytes("refuse-again");
+    let sha = video(&app, user, &bytes, 10).await;
+    for _ in 0..2 {
+        let (code, _) = put_len(&app, &sha, user, &bytes, None).await;
+        assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
+    }
+    free.store(FREE_FLOOR + 30 * GIB, Ordering::SeqCst);
+    let back = later(&app, 120).media_storage_low();
+    assert_eq!(
+        (back.since, back.refused),
+        (None, 2),
+        "戻った後も前の回の数が読める"
+    );
+    free.store(FREE_FLOOR + GIB / 2, Ordering::SeqCst);
+    let again = later(&app, 300);
+    let (code, _) = put_len(&again, &sha, user, &bytes, None).await;
+    assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
+    let low = again.media_storage_low();
+    assert_eq!(low.since, Some(t0() + chrono::TimeDelta::seconds(300)));
+    assert_eq!(
+        low.refused, 1,
+        "前の回の 2 回は、新しく断り始めてからの数に入らない"
+    );
 }
 
 // 空きが戻っていても、断った本文を引くと下限を割るなら、読むときにも終えない（D5（仮）の「断っている」の定義のまま）
@@ -715,6 +833,23 @@ mod watch {
         );
         assert_eq!(history.drives["C:"].len(), 30);
         assert_eq!(history.drives["C:"].last().unwrap().free, 40 * GIB);
+    }
+
+    // 印なし（code.md R34。監視から外れたドライブの行も 60 日で落ち、空になったドライブは記録から消える）
+    #[test]
+    fn ch30_watch_prunes_drives_that_are_no_longer_watched() {
+        let mut history = History::default();
+        history.drives.insert(
+            "E:".to_owned(),
+            vec![row(ago(70), 50 * GIB), row(ago(59), 50 * GIB)],
+        );
+        history
+            .drives
+            .insert("F:".to_owned(), vec![row(ago(61), 50 * GIB)]);
+        assert!(record(&mut history, "C:", row(today(), 40 * GIB)));
+        assert_eq!(history.drives["E:"], vec![row(ago(59), 50 * GIB)]);
+        assert!(!history.drives.contains_key("F:"));
+        assert_eq!(history.drives["C:"].len(), 1);
     }
 
     // 時計が戻った日は記録を書き換えず、その日は測り直さない（code.md R4）
@@ -1675,6 +1810,54 @@ mod wiring {
     #[test]
     fn ch30_wiring_no_state_place_does_not_watch() {
         assert!(storage_watch::config(None, None, false).is_none());
+    }
+
+    // 印なし（code.md R30。バックアップの設定だけの誤りで原本のドライブの監視を止めない）
+    #[test]
+    fn ch30_wiring_a_bad_backup_setting_still_watches_the_media_drive() {
+        let tmp = tempfile::tempdir().unwrap();
+        let media = tmp.path().join("media");
+        let mut values = settings(tmp.path());
+        values.insert("ASHIATO_BACKUP_DIR".to_owned(), "relative/sets".to_owned());
+        let backup = BackupConfig::from_values(Channel::Official, &values);
+        assert!(backup.is_err(), "相対の置き場はバックアップの設定の誤り");
+        let watch =
+            storage_watch::from_settings(Channel::Official, &values, Some(media.clone()), &backup)
+                .unwrap();
+        assert_eq!(watch.original_dir, Some(media));
+        assert!((watch.backup_dirs)().is_empty());
+        assert_eq!(
+            watch.history_file,
+            tmp.path()
+                .join("state")
+                .join("storage")
+                .join("free-history.json")
+        );
+    }
+
+    #[test]
+    fn ch30_wiring_from_settings_matches_the_backup_place_when_it_reads() {
+        let tmp = tempfile::tempdir().unwrap();
+        let values = settings(tmp.path());
+        let backup = BackupConfig::from_values(Channel::Dev, &values);
+        let watch = storage_watch::from_settings(Channel::Dev, &values, None, &backup).unwrap();
+        assert_eq!(
+            Some(watch.history_file),
+            storage_watch::history_file(backup.as_ref().unwrap())
+        );
+        assert_eq!(
+            (watch.backup_dirs)(),
+            vec![backup.as_ref().unwrap().sets_dir.clone()]
+        );
+    }
+
+    #[test]
+    fn ch30_wiring_a_relative_state_place_does_not_watch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut values = settings(tmp.path());
+        values.insert("ASHIATO_STATE_DIR".to_owned(), "relative/state".to_owned());
+        let backup = BackupConfig::from_values(Channel::Official, &values);
+        assert!(storage_watch::from_settings(Channel::Official, &values, None, &backup).is_none());
     }
 
     // 選んだ置き場が読めれば、バックアップの役はそこだけに付く（既定の置き場のドライブには付けない。code.md R10）

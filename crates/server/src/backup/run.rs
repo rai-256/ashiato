@@ -174,6 +174,30 @@ impl std::fmt::Debug for BackupConfig {
     }
 }
 
+/// 状態の置き場の根（`backups` や `storage` の 1 つ上）。サービスは設定のファイルの 2 つ上。開発は指定か、利用者のデータの置き場。
+/// 絶対の場所でなければ誤り。バックアップのほかの設定（置き場・DB の接続先など）には依らない（空きの監視も使う。code.md R30）。
+pub fn state_root(values: &BTreeMap<String, String>) -> anyhow::Result<PathBuf> {
+    let get = |name: &str| values.get(name).filter(|v| !v.is_empty()).cloned();
+    let root = if get("ASHIATO_SERVICE_MODE").is_some() {
+        get("ASHIATO_SETTINGS_PATH")
+            .and_then(|p| Path::new(&p).parent()?.parent().map(Path::to_path_buf))
+    } else {
+        get("ASHIATO_STATE_DIR").map(PathBuf::from).or_else(|| {
+            get("LOCALAPPDATA")
+                .or_else(|| get("XDG_DATA_HOME"))
+                .map(PathBuf::from)
+                .or_else(|| get("HOME").map(|h| Path::new(&h).join(".local").join("share")))
+                .map(|base| base.join("ashiato"))
+        })
+    }
+    .context("状態の置き場が決まらない")?;
+    anyhow::ensure!(
+        root.is_absolute(),
+        "ASHIATO_STATE_DIR は絶対の場所で指定する"
+    );
+    Ok(root)
+}
+
 impl BackupConfig {
     /// プロセス環境を読む。
     pub fn from_env(channel: Channel) -> anyhow::Result<Self> {
@@ -191,23 +215,7 @@ impl BackupConfig {
             Ok(path)
         };
         let service = get("ASHIATO_SERVICE_MODE").is_some();
-        // 状態の置き場: サービスは設定のファイルの 2 つ上。開発は指定か、利用者のデータの置き場
-        let state_root = if service {
-            get("ASHIATO_SETTINGS_PATH")
-                .and_then(|p| Path::new(&p).parent()?.parent().map(Path::to_path_buf))
-        } else {
-            get("ASHIATO_STATE_DIR").map(PathBuf::from).or_else(|| {
-                get("LOCALAPPDATA")
-                    .or_else(|| get("XDG_DATA_HOME"))
-                    .map(PathBuf::from)
-                    .or_else(|| get("HOME").map(|h| Path::new(&h).join(".local").join("share")))
-                    .map(|base| base.join("ashiato"))
-            })
-        };
-        let state_root = absolute(
-            "ASHIATO_STATE_DIR",
-            state_root.context("状態の置き場が決まらない")?,
-        )?;
+        let state_root = state_root(values)?;
         let state_dir = state_root.join("backups");
         let sets_name = match channel {
             Channel::Official => "sets",
@@ -1446,7 +1454,7 @@ async fn ensure_room(
         unshared,
         previous_bytes,
     );
-    if has_room(drive.total, drive.free, estimate) {
+    if has_room(drive.free, estimate) {
         Ok(())
     } else {
         Err(FailureReason::NoSpace)

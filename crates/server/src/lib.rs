@@ -5146,13 +5146,10 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         std::sync::Arc::new(chrono::Utc::now),
     ));
     // 状態の口は切っていても読める。設定を読めないことは `backup::start` がログに残す
-    let backup_config = backup::run::BackupConfig::from_values(server_channel, &settings).ok();
+    let backup_config = backup::run::BackupConfig::from_values(server_channel, &settings);
     // 原本とバックアップの置き場のドライブの空きを、起動時と 1 日 1 回測って残す（CH30 D7（仮））
-    let watch = storage_watch::config(
-        media_dir,
-        backup_config.as_ref(),
-        settings.get("ASHIATO_BACKUP").is_some_and(|v| v == "off"),
-    );
+    let watch = storage_watch::from_settings(server_channel, &settings, media_dir, &backup_config);
+    let backup_config = backup_config.ok();
     if let Some(watch) = &watch {
         drop(storage_watch::spawn(
             watch.clone(),

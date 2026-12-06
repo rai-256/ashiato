@@ -315,6 +315,18 @@ class Ch30VideoOriginalTest {
         assertTrue(h.missingReports().isEmpty())
     }
 
+    // 印なし（code.md R29。S-01 が空きから引いて断れるように、問い合わせに一覧の大きさを付ける）
+    @Test
+    fun the_question_carries_the_listed_size_of_the_body() {
+        val h = OriginalHarness(tmp.newFolder())
+        h.video(1, "a video")
+        h.scan()
+        h.acceptRecords()
+        h.refuseForSpace()
+        h.uploader.run()
+        assertEquals(listOf(h.env.originals.all().single().size), h.transport.headSizes)
+    }
+
     // Scenario: 空き不足で 8 日断られ続けても、送り待ちの印は消えず欠けにもならない
     @Test
     fun eight_days_of_storage_low_never_drops_the_row_or_reports_it_missing() {

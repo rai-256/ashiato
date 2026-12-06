@@ -790,7 +790,7 @@ const ja = {
     levelUnknown: (level: string): string => `空きの状態: ${level}`,
     procedure: (doc: string): string => `手順は ${doc} にあります`,
     refusing: (since: string, count: number): string =>
-      `${since} から原本の受け取りを断っています（断った原本 ${count} 件）。記録は受け取り続けています。断った原本は携帯に残り、空きが戻ったあとの送り直しで届きます`,
+      `${since} から原本の受け取りを断っています（断った回数 ${count} 回。受け取り済みかの問い合わせと送り直しも数えます）。記録は受け取り続けています。断った原本は携帯に残り、空きが戻ったあとの送り直しで届きます`,
     noDrives: "監視しているドライブがありません",
     role: { original: "原本", backup: "バックアップ" } as Record<string, string>,
     roleSeparator: "・",
@@ -819,7 +819,7 @@ const ja = {
     stored: (count: number, bytes: string): string => `${count} 件 ${bytes}`,
     missingHeading: "欠け",
     missingReason: {
-      vanished: "消えた",
+      vanished: "端末から消えた",
       changed: "変わった",
       unreadable: "読めなかった",
       too_large: "大きすぎた",
@@ -828,7 +828,7 @@ const ja = {
       record_missing: "記録が無い",
     } as Record<string, string>,
     missingItem: (reason: string, count: number): string => `${reason} ${count} 件`,
-    tooLargeHeading: (count: number): string => `1 GiB を超えて送れない動画 ${count} 本（携帯の中にだけあります）`,
+    tooLargeHeading: (count: number): string => `1 GiB を超えて送れない動画 ${count} 件（携帯の中にだけあります）`,
     tooLargeNone: "1 GiB を超えて送れない動画はありません",
     tooLargeItem: (at: string, size: string, duration: string): string => `${at} 撮影 / ${size} / ${duration}`,
     unknownValue: "不明",

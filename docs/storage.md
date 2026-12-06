@@ -25,7 +25,7 @@
 | `ok` | 空きに余裕があります | なにもしません |
 | `soon` | 空きが少なくなってきました | 下限まで遠くありません。古い `media` の整理・ドライブの追加・§2 の置き場の移しを考えます。携帯にも通知が出ます |
 | `backup_stopped` | バックアップが止まる下限を割っています | 毎日のバックアップが止まっています。空きを作るか、§2・§3 で置き場を別のドライブへ移します |
-| `refusing` | 空き不足で原本の受け取りを断っています | 原本を断っています（§4）。断り始めた時刻と断った件数も出ます。空きが戻ると自動で受け取りに戻ります |
+| `refusing` | 空き不足で原本の受け取りを断っています | 原本を断っています（§4）。断り始めた時刻と、それから断った回数（送り直しと受け取り済みかの問い合わせも数えます。原本の本数ではありません）も出ます。空きが戻ると自動で受け取りに戻ります |
 
 ## 2. 原本の置き場を別のドライブへ移す
 
@@ -50,11 +50,13 @@
    robocopy "C:\ProgramData\ashiato\media" "E:\ashiato-media" /E /COPY:DAT /R:2 /W:2
    ```
 
-4. サービスのアカウントに、移し先の変更の権限を付けます。足りないと、原本が置けず `storage_unavailable` になります。サービスのアカウントの名前は `sc.exe qc ashiato-server` の `SERVICE_START_NAME` で見られます。
+4. 移し先の権限を閉じ、サービスのアカウントに変更の権限を付けます。原本は私的なデータです。`/inheritance:r` で `E:\` の根から受け継ぐ権限（多くの場合ほかの利用者にも読める）を外し、管理者（`*S-1-5-32-544`）と SYSTEM（`*S-1-5-18`）とサービスのアカウントだけに絞ります（既定の置き場 `C:\ProgramData\ashiato` をインストーラが閉じているのと同じ形です）。サービスのアカウントの権限が足りないと、原本が置けず `storage_unavailable` になります。サービスのアカウントの名前は `sc.exe qc ashiato-server` の `SERVICE_START_NAME` で見られます。
 
    ```powershell
-   icacls "E:\ashiato-media" /grant "<サービスのアカウント>:(OI)(CI)M" /T
+   icacls "E:\ashiato-media" /inheritance:r /grant:r *S-1-5-32-544:(OI)(CI)F *S-1-5-18:(OI)(CI)F "<サービスのアカウント>:(OI)(CI)M" /T
    ```
+
+   閉じたことは `icacls "E:\ashiato-media"` で確かめます。出てくるのが上の 3 つだけ（`Users` や `Authenticated Users` が無い）なら閉じています。
 
 5. `C:\ProgramData\ashiato\settings\server.json` に `ASHIATO_MEDIA_DIR` を書きます（ほかの鍵は変えません）。
 

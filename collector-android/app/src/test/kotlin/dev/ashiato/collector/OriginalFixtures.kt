@@ -55,6 +55,14 @@ class FakeOriginalTransport : OriginalTransport {
     var headStatus: Int? = null
     var headBody: String = ""
 
+    /** `HEAD` で示された本文の大きさ（示さなかった `HEAD` は数えない） */
+    val headSizes = ArrayList<Long>()
+
+    override fun head(sha256: String, contractVersion: Int, size: Long): Outcome {
+        headSizes += size
+        return head(sha256, contractVersion)
+    }
+
     override fun head(sha256: String): Outcome {
         heads += sha256
         if (unreachable) return Outcome.Unreachable("ConnectException")

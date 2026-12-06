@@ -41,6 +41,12 @@ interface OriginalTransport {
     /** 見出し `Ashiato-Contract-Version` に行の版を載せる `HEAD`（ST50 / D4）。見出しを付けられない偽物は [head] に落ちる */
     fun head(sha256: String, contractVersion: Int): Outcome = head(sha256)
 
+    /**
+     * 本文の大きさ [size]（一覧の値）も示す `HEAD`（`?size_bytes=`）。S-01 は空きからこれを引いた残りで断るかを決めるので、
+     * 空き不足で断っている間に、入らない動画を読んでから `PUT` で断られない（code.md R29）。示せない偽物は版つきの [head] に落ちる
+     */
+    fun head(sha256: String, contractVersion: Int, size: Long): Outcome = head(sha256, contractVersion)
+
     /** 見出しに行の版を載せる `PUT`（ST50 / D4） */
     fun put(sha256: String, length: Long, body: InputStream, contractVersion: Int): Outcome = put(sha256, length, body)
 }
@@ -316,7 +322,7 @@ private class OriginalExchange(
 
     /** `HEAD`。続けてよければ null。 */
     private fun headStep(row: OriginalEntry): Step? = when (
-        val outcome = transport.head(row.sha256, row.contractVersion)
+        val outcome = transport.head(row.sha256, row.contractVersion, row.size)
     ) {
         is Outcome.Unreachable -> Step.Retry("unreachable", stop = true)
         is Outcome.Responded -> outcome.also(onOutcome).let {

@@ -64,9 +64,20 @@ class StoragePoller(
     /**
      * `too_large` の `c01-video` の欠けの報告が [n] 本受け取られた。サーバの件数を読めるまで手元の数えに残し、直後に 1 回読む。
      * 1 回の送信の回で何本でも呼び手が 1 回にまとめる。
+     *
+     * [moveFromLocal] は、その報告を手元の数え（[localCount]）から外す。unread に足すのと同じ預け先の仕事の中で
+     * 続けて行うので、件数を数える仕事（[total]）はどちらか片方だけが済んだ途中を見ない（code.md R27。
+     * 間に数えると n 本少なく出て、通知が消えてから同じ件数で鳴り直す）。
      */
-    fun reportAccepted(n: Int) {
-        unsavedNotice.addUnread(n)
+    fun reportAccepted(n: Int, moveFromLocal: () -> Unit = {}) {
+        val move = {
+            unsavedNotice.addUnread(n)
+            moveFromLocal()
+        }
+        runCatching { executor.execute(move) }.onFailure {
+            // 止める途中の預け先は断る。そのときは数えの移しだけをここで続けて済ませる（数える仕事はもう走らない）
+            move()
+        }
         pollUnsaved()
     }
 

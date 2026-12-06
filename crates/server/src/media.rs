@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
-//! 写真の原本の受け口と D-02（ST09 / design D10 / D10a）。
+//! 画像と動画の原本の受け口と D-02（ST09 / design D10 / D10a）。
 //!
 //! `PUT /media/originals/{sha256}` は本文を流しながら `<置き場>/.incoming/<uuid>.part` に書いてハッシュを取り、
 //! 判定（ハッシュ → 記録 → 受け取り済み）を通ったものだけを `fsync` → 名前を変えて
@@ -125,7 +125,8 @@ type FreeProbe = Box<dyn Fn(&Path) -> Option<u64> + Send + Sync>;
 pub struct StorageLow {
     /// 断り始めた時刻（断っていなければ `None`）。
     pub since: Option<DateTime<Utc>>,
-    /// 起動してから断った回数。
+    /// 最後に断り始めてから断った回数（`HEAD` も数える）。断り始めるたびに数え直し、戻った後も次に断り始めるまで残る
+    /// （spec「断り始めた時刻と、それから断った回数」。code.md R28）。
     pub refused: u64,
 }
 
@@ -221,29 +222,52 @@ impl MediaConfig {
     /// 下限が残れば断っている状態を終える。空きが戻った後に携帯の送り直しが来るまで（試し直しの間隔は最大 1 時間）
     /// 画面と携帯が「断っている」と出し続けない（code.md R18）。
     pub fn storage_low_at(&self, now: DateTime<Utc>) -> StorageLow {
-        let Ok(mut state) = self.floor.state.lock() else {
-            return StorageLow::default();
-        };
-        if state.low.since.is_some() {
-            if let Some(free) = self.free_now(&mut state, now) {
-                self.end_refusing_if_room(&mut state, free, 0);
-            }
+        match self.floor.state.lock() {
+            Ok(state) if state.low.since.is_some() => {}
+            Ok(state) => return state.low,
+            Err(_) => return StorageLow::default(),
         }
-        state.low
+        if let Some((mut state, free)) = self.free_now(now) {
+            self.end_refusing_if_room(&mut state, free, 0);
+            return state.low;
+        }
+        self.floor
+            .state
+            .lock()
+            .map(|state| state.low)
+            .unwrap_or_default()
     }
 
-    /// 使い回せる空き（60 秒以内に測った値）か、測り直した空き。置き場が無い・測れなければ `None`。
-    fn free_now(&self, state: &mut FloorState, now: DateTime<Utc>) -> Option<u64> {
+    /// 使い回せる空き（60 秒以内に測った値）か、測り直した空きと、錠を握った状態。置き場が無い・測れない・錠が壊れていれば `None`。
+    /// 測りは錠の外で行う（ドライブを測る同期の呼び出しの間、ほかの要求を錠で待たせない。code.md R34）。
+    /// 測っている間にほかの要求が測っていれば、その値（受け取ると決めた分を引いた後の値）を使う。
+    fn free_now(&self, now: DateTime<Utc>) -> Option<(std::sync::MutexGuard<'_, FloorState>, u64)> {
         let dir = self.dir.as_deref()?;
-        let reuse = state
-            .measured
-            .filter(|(at, _)| now >= *at && (now - *at).num_seconds() < FREE_REUSE_SECS);
-        if let Some((_, free)) = reuse {
-            return Some(free);
+        let reusable = |state: &FloorState| {
+            state
+                .measured
+                .filter(|(at, _)| now >= *at && (now - *at).num_seconds() < FREE_REUSE_SECS)
+                .map(|(_, free)| free)
+        };
+        {
+            let state = self.floor.state.lock().ok()?;
+            if let Some(free) = reusable(&state) {
+                return Some((state, free));
+            }
         }
-        let free = (self.floor.probe)(dir)?;
-        state.measured = Some((now, free));
-        Some(free)
+        let probed = (self.floor.probe)(dir)?;
+        let mut state = self.floor.state.lock().ok()?;
+        let free = reusable(&state).unwrap_or_else(|| {
+            state.measured = Some((now, probed));
+            probed
+        });
+        Some((state, free))
+    }
+
+    /// 錠を握っているか（試験だけ。測りの間に錠を握っていないことを確かめる）。
+    #[cfg(test)]
+    pub(crate) fn floor_is_locked(&self) -> bool {
+        self.floor.state.try_lock().is_err()
     }
 
     /// 断っている状態を、断った本文のうち最も大きいもの（と今の本文）を引いても下限が残るなら終える。
@@ -266,16 +290,24 @@ impl MediaConfig {
     /// 断っている状態は、断った本文のうち最も大きいものを引いても下限が残る確かめを通ったときに終わる
     /// （小さい写真が通っただけでは終わらない。大きい動画と写真が交互に来ても断り始めと戻りを繰り返さない。D5（仮））。
     fn has_room_for(&self, incoming: u64, now: DateTime<Utc>) -> bool {
-        let Ok(mut state) = self.floor.state.lock() else {
-            return true;
-        };
-        let Some(free) = self.free_now(&mut state, now) else {
+        self.check_room(incoming, now, true)
+    }
+
+    /// 受け取り済みかの問い合わせ（`HEAD`）で、まだ受け取っていない原本を送らせてよいか。確かめ方は [`Self::has_room_for`] と
+    /// 同じだが、本文はまだ来ないので使い回す空きから引かない。端末が大きさを示せば（`size_bytes`）その大きさで確かめる。
+    /// 断っている間に、入らない大きさの動画を端末に読ませてから `PUT` で断ることを防ぐ（code.md R29）。
+    fn has_room_to_ask(&self, size: u64, now: DateTime<Utc>) -> bool {
+        self.check_room(size, now, false)
+    }
+
+    fn check_room(&self, incoming: u64, now: DateTime<Utc>, reserve: bool) -> bool {
+        let Some((mut state, free)) = self.free_now(now) else {
             return true;
         };
         if free.saturating_sub(incoming) < FREE_FLOOR {
-            state.low.refused += 1;
-            state.refused_need = state.refused_need.max(incoming);
             if state.low.since.is_none() {
+                // 前に断っていた回の数は「{since} から」の数に入れない（code.md R28）
+                state.low.refused = 0;
                 state.low.since = Some(now);
                 tracing::warn!(
                     kind = "media_storage_low",
@@ -283,13 +315,17 @@ impl MediaConfig {
                     "原本の置き場の空きが下限を割った（断り始め）"
                 );
             }
+            state.low.refused += 1;
+            state.refused_need = state.refused_need.max(incoming);
             false
         } else {
             self.end_refusing_if_room(&mut state, free, incoming);
             // 受け取ると決めた本文の分を、使い回す空きから引いておく。60 秒の間に続けて来る本文が同じ空きで
             // 確かめられて、合わせると下限を割ることを防ぐ（code.md R17）。受け取れずに終わった分は次に測るときに戻る
-            if let Some((at, measured)) = state.measured {
-                state.measured = Some((at, measured.saturating_sub(incoming)));
+            if reserve {
+                if let Some((at, measured)) = state.measured {
+                    state.measured = Some((at, measured.saturating_sub(incoming)));
+                }
             }
             true
         }
@@ -515,10 +551,12 @@ fn private_dir_builder(recursive: bool) -> tokio::fs::DirBuilder {
     b
 }
 
-/// `?user_id=<uuid>`。
+/// `?user_id=<uuid>`（`HEAD` は `&size_bytes=<n>` も。端末が一覧で知っている本文の大きさ。無ければ 0 として空きを確かめる）。
 #[derive(Debug, serde::Deserialize)]
 pub struct OriginalQuery {
     user_id: Option<uuid::Uuid>,
+    #[serde(default)]
+    size_bytes: Option<u64>,
 }
 
 fn parse_sha(sha: &str) -> Result<String, Failure> {
@@ -945,7 +983,8 @@ async fn file_sha256(path: &Path) -> std::io::Result<String> {
 /// 受け取り済みかを答える。受け取りの行があり、置いたファイルも残っていれば `200`、どちらかが無ければ `404`（本文は受けない）。
 #[utoipa::path(head, path = "/media/originals/{sha256}",
     params(("sha256" = String, Path, description = "原本の内容ハッシュ"),
-           ("user_id" = uuid::Uuid, Query, description = "利用者")),
+           ("user_id" = uuid::Uuid, Query, description = "利用者"),
+           ("size_bytes" = Option<u64>, Query, description = "送ろうとしている本文の大きさ（端末の一覧の値）。示せば、空きからこれを引いた残りで断るかを決める")),
     responses((status = 200), (status = 404), (status = 400), (status = 401), (status = 426), (status = 503)))]
 pub async fn head_original(
     State(app): State<App>,
@@ -962,8 +1001,12 @@ pub async fn head_original(
         if received_and_on_disk(&app, user_id, &sha256).await? {
             return Ok(true);
         }
-        // まだ受け取っていない原本の問い合わせは、空きが下限を割っていれば断る（端末は送らずに待つ。D5（仮））
-        if app.media.has_room_for(0, app.now()) {
+        // まだ受け取っていない原本の問い合わせは、空きから示された大きさを引いた残りが下限を割っていれば断る
+        // （端末は原本を読まずに待つ。D5（仮）・code.md R29）
+        if app
+            .media
+            .has_room_to_ask(q.size_bytes.unwrap_or(0), app.now())
+        {
             Ok(false)
         } else {
             Err(Failure::StorageLow)

@@ -110,7 +110,19 @@ export function App(): React.ReactElement {
       .then((v) => {
         // 形が違う応答は「読み出せなかった」にする（無かったことにも、空の欄にもしない）
         const b = v as Partial<MediaStorage> | null;
-        if (b === null || typeof b !== "object" || !Array.isArray(b.drives) || !Array.isArray(b.sources)) {
+        // パネルが読む欄は全部確かめる（版がずれて欠けた応答でパネルが落ち、App ごと出なくならない。code.md R32）
+        if (
+          b === null ||
+          typeof b !== "object" ||
+          !Array.isArray(b.drives) ||
+          !Array.isArray(b.sources) ||
+          !("refusing" in b) ||
+          (b.refusing !== null && typeof b.refusing !== "object") ||
+          typeof b.too_large_videos !== "object" ||
+          b.too_large_videos === null ||
+          typeof b.too_large_videos.count !== "number" ||
+          !Array.isArray(b.too_large_videos.items)
+        ) {
           throw new Error("shape");
         }
         setMediaStorage({ at: "ok", value: v as MediaStorage });

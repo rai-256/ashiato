@@ -373,10 +373,10 @@ open class LocationService : Service() {
     protected open fun newContractGet(): () -> Outcome =
         HttpTransport({ Config.baseUrl }, { Config.apiToken }, "/contract")::get
 
-    /** 問い合わせ → 決め方 → 通知 → 覚えを直列にする糸（1 本）。同上。 */
     /** 原本の送り手を回す糸（送る契機の糸とは別）。試験はその場で回す */
     protected open fun newOriginalExecutor(): ExecutorService = Executors.newSingleThreadExecutor()
 
+    /** 問い合わせ → 決め方 → 通知 → 覚えを直列にする糸（1 本）。**試験だけが差し替える**。 */
     protected open fun newOutageExecutor(): ExecutorService = Executors.newSingleThreadExecutor()
 
     /** 送信の刻み。同上。1 本の糸で回す —— 送信が重なると同じ記録を 2 回送る。 */
@@ -1205,8 +1205,7 @@ open class LocationService : Service() {
         )
         // 送れない大きい動画の欠けの報告が受け取られた回の直後に、件数を 1 回読む（design D16）
         missingSender.listener = TooLargeVideoReportListener { reports ->
-            localUnsavedVideos.markCounted(reports.map { it.id })
-            storagePoller.reportAccepted(reports.size)
+            storagePoller.reportAccepted(reports.size) { localUnsavedVideos.markCounted(reports.map { it.id }) }
         }
         val uploader = originalPipeline.uploader(
             newOriginalSource(),

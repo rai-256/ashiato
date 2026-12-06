@@ -653,7 +653,7 @@ pub fn estimate_bytes(
 }
 
 /// 見込みの分を写した後も、置き場のドライブに 20 GiB の余白が残るか。
-pub fn has_room(_drive_bytes: u64, free_bytes: u64, estimate: u64) -> bool {
+pub fn has_room(free_bytes: u64, estimate: u64) -> bool {
     free_bytes
         .checked_sub(estimate)
         .is_some_and(|left| left >= MARGIN_BYTES)
@@ -1219,36 +1219,26 @@ mod tests {
 
     // ---- 空き ----
 
+    // 余白はドライブの大きさに依らず 20 GiB（CH30。大きさは引数にも取らない）
     #[test]
-    fn st30_plan_small_drive_refuses_below_twenty_gigabytes() {
-        assert!(!has_room(100 * GIB, 24 * GIB, 5 * GIB));
+    fn st30_plan_refuses_below_twenty_gigabytes() {
+        assert!(!has_room(24 * GIB, 5 * GIB));
     }
 
     #[test]
-    fn st30_plan_small_drive_takes_above_twenty_gigabytes() {
-        assert!(has_room(100 * GIB, 26 * GIB, 5 * GIB));
-    }
-
-    #[test]
-    fn st30_plan_large_drive_refuses_below_twenty_gigabytes() {
-        // 931 GiB のドライブでも余白は 20 GiB のまま
-        assert!(!has_room(931 * GIB, 24 * GIB, 5 * GIB));
-    }
-
-    #[test]
-    fn st30_plan_large_drive_takes_above_twenty_gigabytes() {
-        assert!(has_room(931 * GIB, 26 * GIB, 5 * GIB));
+    fn st30_plan_takes_above_twenty_gigabytes() {
+        assert!(has_room(26 * GIB, 5 * GIB));
     }
 
     #[test]
     fn st30_plan_leaving_exactly_the_margin_is_enough() {
-        assert!(has_room(931 * GIB, 25 * GIB, 5 * GIB));
-        assert!(!has_room(931 * GIB, 25 * GIB - 1, 5 * GIB));
+        assert!(has_room(25 * GIB, 5 * GIB));
+        assert!(!has_room(25 * GIB - 1, 5 * GIB));
     }
 
     #[test]
     fn st30_plan_estimate_larger_than_free_space_is_refused() {
-        assert!(!has_room(100 * GIB, GIB, u64::MAX));
+        assert!(!has_room(GIB, u64::MAX));
     }
 
     #[test]

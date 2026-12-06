@@ -110,7 +110,7 @@ test("欠けの件数が理由ごとに出る", async ({ page }) => {
   await open(page, body());
   const missing = page.getByTestId("storage-missing-c01-video");
   await expect(missing).toContainText("大きすぎた 2 件");
-  await expect(missing).toContainText("消えた 3 件");
+  await expect(missing).toContainText("端末から消えた 3 件");
   await expect(page.getByTestId("storage-missing-c01-photo")).toHaveCount(0);
 });
 
@@ -120,7 +120,7 @@ test("断っている間は、断っていることと携帯に残ることが�
   const refusing = page.getByTestId("storage-refusing");
   await expect(refusing).toBeVisible();
   await expect(refusing).toContainText("2026-12-01 12:04 から原本の受け取りを断っています");
-  await expect(refusing).toContainText("断った原本 7 件");
+  await expect(refusing).toContainText("断った回数 7 回");
   await expect(refusing).toContainText("携帯に残り");
 });
 
@@ -139,7 +139,7 @@ test("1 GiB を超えて送れない動画が一覧に出る", async ({ page }) 
     }),
   );
   const box = page.getByTestId("storage-too-large");
-  await expect(box).toContainText("1 GiB を超えて送れない動画 2 本");
+  await expect(box).toContainText("1 GiB を超えて送れない動画 2 件");
   const items = box.getByTestId("storage-too-large-item");
   await expect(items).toHaveCount(2);
   await expect(items.nth(0)).toHaveText("2026-12-01 12:04 撮影 / 2.0 GB / 2 分 5 秒");
@@ -162,3 +162,17 @@ test("口が落ちても読み出せなかったと出て、格子は出る", as
   await expect(page.getByTestId("media-storage-failed")).toBeVisible();
   await expect(page.locator("[data-role=grid]").first()).toBeVisible();
 });
+
+// 印なし（code.md R32。版がずれて欄が欠けた応答でも、パネルが落ちて App ごと消えない）
+for (const missing of ["refusing", "too_large_videos"]) {
+  test(`応答に ${missing} が無ければ読み出せなかったと出て、格子は出る`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    const b = body();
+    delete b[missing];
+    await open(page, b);
+    await expect(page.getByTestId("media-storage-failed")).toBeVisible();
+    await expect(page.locator("[data-role=grid]").first()).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+}
