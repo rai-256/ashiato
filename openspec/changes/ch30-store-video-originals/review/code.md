@@ -253,3 +253,61 @@
 見ていない範囲: 動画の記録を消した後も置き場とバックアップの組に原本が残ること（design の範囲外 C10。前回と同じ）、Windows の実物（`sysinfo` のドライブ名・ACL）、携帯の通知の鍵の画面での見え方（文面は件数だけなので走らせていない）
 
 指摘なし
+
+## /code-review（62c1ce6..53cef50）
+
+見た: Claude Code の組み込みの `/code-review`（9 件）。写しは scripts/code_review_record.py
+
+## R17. The 10 GiB free-space floor can be overrun. `has_room_for` reuses the measured free space for 60 seconds and never subtracts the bytes it has just let through. Every PUT in that window is checked against the same old value. Fix: after accepting, subtract `incoming` from the cached `measured` free value, or drop the cache once a PUT is accepted.
+- 成果物: crates/server/src/media.rs:426
+- 根拠: Free space is 14 GiB. The phone uploads 1 GiB videos one after another over the LAN, about 10 s each, all inside one 60 s window. Each check does 14 − 1 ≥ 10 against the cached 14 GiB and passes. After six videos the drive has about 8 GiB free, below the floor that is meant to stop the DB and server running out of space.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R18. The refusing state (`low.since`) only clears inside `has_room_for`, which runs only when a PUT or HEAD arrives. `GET /media/storage` reports `refusing` from `low.since.is_some()` without measuring again. Also, after a large body has been refused, the state stays on until free − `refused_need` ≥ floor. Fix: re-check the current free space in `storage_get` (or `storage_low()`), and clear `since` or `refused_need` when the refused row no longer exists.
+- 成果物: crates/server/src/media.rs:452
+- 根拠: A 1 GiB video is refused. The user frees space so free is 10.5 GiB, which is enough for photos. Either nothing is sent while the row is backing off, or only small photos arrive, so `since` never clears. The web page and the phone notification keep showing 'refusing (originals not accepted)' even though originals are being accepted.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R19. `LocalUnsavedVideos.count()` can count the same video twice. It counts ledger rows over the size limit and also `too_large` reports in the missing outbox. `settle()` adds the report before it removes the ledger row, and it runs on the uploader thread, separate from `pollLocal` and the outage executor. Because `UnsavedVideoNotice` only plays a sound when the count is above `sounded`, an inflated count raises `sounded`. Fix: count by distinct sha256 across both sets.
+- 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/UnsavedVideoNotice.kt:104
+- 根拠: One large video is scanned and `pollLocal` runs while the uploader is between `reporter.report` and `ledger.removeAll`. The count is 2, the notification shows 2 with sound, and `sounded` = 2. Later a second real oversize video makes the true count 2, so the notification updates silently and the user gets no alert for the new video.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R20. Against a server older than CH30, the phone first finds out that videos are refused only after a full PUT of up to 1 GiB. The old server hashes the whole body before it answers `422 video_not_accepted`, and HEAD returns 404. Non-backlog videos are sent on any network, and the pause lives only in memory. So the phone can send up to 1 GiB over mobile data every 24 h, and again after each restart. Fix: probe with a cheap request before streaming (HEAD or contract version), or never send videos over metered data until a video PUT has succeeded once.
+- 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/OriginalUploader.kt:193
+- 根拠: A phone on mobile data with the new app talks to an old server. Every 24 h, and after every app restart, it uploads a whole video that the server throws away.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R21. `next_backup` calls `next_set_estimate` on every `GET /media/storage`. That walks the whole originals tree and stats every file (`unshared_bytes`), reads the backup set manifests, and probes the chosen backup place. The phone polls this endpoint on every location heartbeat and after each too-large report, and the web page calls it on load. Now that videos are stored too, the tree is large. Fix: cache the estimate (for example, compute it once a day in the daily measure) instead of per request.
+- 成果物: crates/server/src/storage_watch.rs:551
+- 根拠: With tens of thousands of originals on a slow or USB drive, each heartbeat poll from the phone walks the whole tree on the blocking pool. Disk I/O and latency rise for uploads and backups.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R22. The query for 'originals received in the last 30 days' joins `core.event` only on sha256 and kind. It does not filter `deleted_at IS NULL` or `logical_source`. A deleted event with a recent `event_time`, or a non-original media event with the same sha, makes the original count toward the estimated decline rate. Fix: add `e.deleted_at IS NULL` and `e.logical_source = ANY(ORIGINAL_SOURCES)`, as the other queries do.
+- 成果物: crates/server/src/storage_watch.rs:741
+- 根拠: The user deletes a recent video record, but its original row stays. `received_30d_bytes` still includes it, so the estimated days-left is too pessimistic until 30 days of history exist.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R23. The phone notification turns bytes into 'GB' with 1e9. The web page (`gbLabel`) and the server use GiB (1024³) and also label it 'GB' ('Windows の表示と同じ'). So the same free space shows different numbers on the phone and on the web. Fix: use 1024³ to match `mediaStorage.ts`.
+- 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/StorageNotifier.kt:691
+- 根拠: Free space is 12 GiB. The web page shows '12.0 GB' and the phone notification shows '空き 12.9 GB'.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R24. The `mediaStorage.sourceName` map has only `c01-photo` and `c01-video`. `/media/storage` returns all four original sources, so screenshots and other images show their raw IDs on screen. Fix: add `c01-screenshot` and `c01-image` labels.
+- 成果物: web/src/messages.ts:810
+- 根拠: The status page's 'ソースごとの原本' section shows 'c01-screenshot: 記録 3 件 …' instead of a Japanese name.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R25. `largeVideos` goes up whenever `queueOriginal` returns true. That includes the 'nothing changed / nothing queued' branches, which return true without queuing a row. So `onLargeVideoQueued` (`pollLocal`) can fire for a scan that queued nothing. Fix: count only when a row was actually queued (`request != null` or a re-pointed existing row).
+- 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/MediaScanner.kt:240
+- 根拠: A rescan sees an oversize video whose decision sends nothing (`request == null`, no `consumed`). `largeVideos` becomes 1 and `pollLocal` re-evaluates and redraws the notification for no reason.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
