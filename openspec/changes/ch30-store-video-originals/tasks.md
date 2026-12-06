@@ -115,7 +115,7 @@
 
 ## Task 10: 稼働状況の画面に「原本の置き場」の欄を出す
 
-- [ ] 10.1 `web/src/mediaStorage.ts`（`GET /media/storage` の型・レベルの文言・GB の書き方）と `web/src/MediaStoragePanel.tsx` を足し、`App.tsx` で最新の書庫の欄の下に、格子と別々に読み込んで出す（design D10（仮））。レベルが `ok` でないときは手順の文書の名前 `docs/storage.md` を出す。
+- [x] 10.1 `web/src/mediaStorage.ts`（`GET /media/storage` の型・レベルの文言・GB の書き方）と `web/src/MediaStoragePanel.tsx` を足し、`App.tsx` で最新の書庫の欄の下に、格子と別々に読み込んで出す（design D10（仮））。レベルが `ok` でないときは手順の文書の名前 `docs/storage.md` を出す。
   vitest（`web/src/__tests__/mediaStorage.test.ts`）で GB と日数の書き方・レベルの文言・見積もりの印を確かめる。
   e2e（`web/e2e/ch30-media-storage.spec.ts`。本物の Chromium。口の応答を差し替えて値を決める）: `// Scenario: 稼働状況の画面に原本の置き場の空きと残り日数が出る`・`// Scenario: 見積もりの残り日数は見積もりと示される`・`// Scenario: 原本の量がソースごとに出る`・`// Scenario: 原本の欠けの件数が理由ごとに出る`・`// Scenario: 断っている間は、断っていることと携帯に残ることが出る`・
   `// Scenario: 1 GiB を超えて送れない動画の一覧が出る`・`// Scenario: レベルが ok でなければ手順の文書の名前が出る`・`// Scenario: GET /media/storage が落ちても格子は出る`。アサートは文字と数値と可視だけ（スクリーンショットを比べない）
