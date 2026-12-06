@@ -323,7 +323,7 @@ impl Sender {
             if batch.is_empty() && bytes + len > byte_cap {
                 // 先頭の 1 件だけで束の上限を超える。その 1 件だけの束にする（当たり直しの行も載せない）。
                 // 413 の次の半分の規則の下でも同じ（先頭が断られた束の半分を超えても、その 1 件だけを送る。
-                // 飛ばすと半分に収まる行が無いときに半分の規則が解けない。design D14（仮））
+                // 飛ばすと半分に収まる行が無いときに半分の規則が解けない。design D14）
                 batch.push(c);
                 bytes = usize::MAX;
                 break;
@@ -396,7 +396,7 @@ impl Sender {
             if let [only] = batch.as_slice() {
                 // 1 件だけの束で断られた行は送らない印を付ける。上限は縮めず、半分の規則も当てない。
                 // **束の下限以下の 1 件には付けない**（大きさのせいでない 413。どの要求にも 413 を返す送り先で
-                // 半分を繰り返すと 1 件まで落ち、小さな行に印が付いてしまう。review/code.md R5・design D15（仮））。
+                // 半分を繰り返すと 1 件まで落ち、小さな行に印が付いてしまう。review/code.md R5・design D15）。
                 // その行は未送信に残り、次の契機は元の束の上限で送る（同じ束にならない）
                 if body.len() > BATCH_BODY_FLOOR_BYTES {
                     self.too_large
@@ -1459,7 +1459,7 @@ mod tests {
     }
 
     // Scenario: 413 の次の束で、先頭の 1 件が断られた束の半分を超えるときは、その 1 件だけを送る
-    /// 413 の次の束で、先頭の 1 件だけで断られた束の半分を超えるときは、その 1 件だけを送る（design D14（仮）・
+    /// 413 の次の束で、先頭の 1 件だけで断られた束の半分を超えるときは、その 1 件だけを送る（design D14・
     /// review/code.md R3）。その 1 件が断られれば送らない印が付き、次の契機で後ろが送られる
     #[test]
     fn ch34_too_large_halved_batch_sends_an_oversize_head_alone() {
@@ -1479,7 +1479,7 @@ mod tests {
 
     // Scenario: 小さな記録 1 件だけの束が 413 になっても、送らない印を付けない
     /// 束の下限以下の 1 件の束の 413 には、送らない印を付けない（大きさのせいでない 413。review/code.md R5・
-    /// design D15（仮））。どの要求にも 413 を返す送り先へ送り続けても、小さな行に印は付かず、未送信に残る
+    /// design D15）。どの要求にも 413 を返す送り先へ送り続けても、小さな行に印は付かず、未送信に残る
     #[test]
     fn ch34_too_large_small_single_refusal_is_not_marked() {
         let (_tmp, mut o) = outbox_of((0..3).map(|n| row_of(n, 1_000)));
