@@ -34,12 +34,12 @@ import org.junit.runner.RunWith
 
 /**
  * 録画専用（人間が後から動画で見る）。CH34「送信を本文のバイト数で切る」の、携帯に出る変化を 1 本の流れで撮る:
- * 1 件だけの束でも 413 で断られた大きな記録に送らない印が付き、送れない記録の台帳（[TooLargeLedger]）に載る →
+ * 同じ 1 件だけの束が続けて 3 回 413 で断られた記録に送らない印が付き、送れない記録の台帳（[TooLargeLedger]）に載る →
  * 常駐の通知の本文に「送れない大きな記録 1 件」が出る → その記録が受け付けられて未送信から無くなる → 台帳から外れ、文言から消える。
  *
  * **413 を返すサーバは撮らない。** 録画用のサーバの取り込み口は 2 MiB まで受けるので、ここで答えを作る ——
  * 未送信（アプリと同じ置き場 `files/outbox/records`）に 100,000 バイトの原文を持つ記録を 1 件積み、アプリと同じ [Sender] に
- * 「413」と答える送り口を渡して 1 回送る（束の下限 65,536 バイトを超える 1 件の束なので印が付き、台帳のファイルに書かれる）。
+ * 「413」と答える送り口を渡して 3 回送る（同じ 1 件だけの束が続けて 3 回 413 で断られるので、大きさに依らず印が付き、台帳のファイルに書かれる）。
  * 後半は送り手を作り直し（起動し直したのと同じ。印はメモリだけ）、「受け付けた」と答える送り口で 1 回送る → 未送信から取り除かれ、
  * 台帳から外れる。常駐の通知の本文はアプリ（[LocationService] → [RetentionNotifier]）が台帳のファイルを読んで組むものをそのまま見る。
  * 置き場と台帳を触る間はアプリを止めておき（同じファイルを 2 か所から書かない）、記録の置き場は空にしてから始める。束を半分にする・1 件で 2 MiB を超える行を送らない、
@@ -76,7 +76,7 @@ class Ch34RecordingTest {
         skipHealthPermissionStep(context)
         device.pressHome()
 
-        step("1. 大きな記録（原文 100,000 バイト）を 1 件積む。送り先は 1 件だけの束でも 413 で断る")
+        step("1. 大きな記録（原文 100,000 バイト）を 1 件積む。送り先は同じ 1 件だけの束を続けて 3 回 413 で断る")
         stopCollector()
         // 前の録画が残した未送信と台帳を空にして始める（残っていると束が 2 件以上になり、413 で半分にする側へ行く）
         File(outboxDir, "records").deleteRecursively()
@@ -85,8 +85,10 @@ class Ch34RecordingTest {
         val (outbox, ledger) = openStores()
         assertTrue("大きな記録を積めない", outbox.add(bigRecord(id)))
         val held = sender(outbox, ledger) { Outcome.Responded(413, "") }
+        repeat(2) { held.flush() }
+        assertEquals("2 回の 413 で送らない印が付いた", 0, held.tooLargeCount)
         held.flush()
-        assertEquals("1 件の束の 413 で送らない印が付かない", 1, held.tooLargeCount)
+        assertEquals("続けて 3 回の 413 で送らない印が付かない", 1, held.tooLargeCount)
         assertEquals("台帳に載らない", setOf(id), TooLargeLedger(ledgerFile).ids())
         assertTrue("送らない記録が未送信から消えた（捨てない・切り詰めない）", outbox.snapshot().any { it.id == id })
 
@@ -246,7 +248,7 @@ class Ch34RecordingTest {
         const val HELD_WORD = "送れない大きな記録"
         const val HELD_1 = "送れない大きな記録 1 件"
 
-        /** 束の下限（65,536 バイト）を超え、取り込み口の上限（2 MiB）より小さい原文。1 件の束の 413 で印が付く */
+        /** 取り込み口の上限（2 MiB）より小さい原文。同じ 1 件だけの束が続けて 3 回 413 で断られると印が付く */
         const val BIG_RAW_BYTES = 100_000
         const val CARD_CHANNEL = "recording-card"
         const val CARD_ID = 9_034

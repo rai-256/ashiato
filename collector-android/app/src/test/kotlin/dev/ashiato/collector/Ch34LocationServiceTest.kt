@@ -70,8 +70,8 @@ class Ch34LocationServiceTest {
             }
         }
         service.outboxForTest.add(fix("big", "x".repeat(1_500_000)))
-        service.scheduler.fire()
-        service.scheduler.fire()
+        // 1 件だけの束の 413 が続けて 3 回で印が付く（design D15）。最初の契機は送らない回があるので 1 回多く迎える
+        repeat(4) { service.scheduler.fire() }
         val sentBig = service.posted.any { it.first == "/ingest" && it.second.contains("\"big\"") }
         assertTrue("big を 1 件だけの束で送っていない", sentBig)
         service.maintainForTest()

@@ -252,33 +252,14 @@ class Ch34SenderTest {
         outbox.add(row("tail", 100_000))
         val t = Fake { _, _ -> tooLarge }
         val s = sender(outbox, t)
-        s.flush()
-        s.flush()
-        s.flush()
+        // 1 件だけの束の 413 は続けて 3 回で印になる（design D15）。その間は同じ 1 件だけを送り直す
+        repeat(5) { s.flush() }
 
         assertEquals(listOf("head", "tail"), t.ids()[0])
-        assertEquals(listOf("head"), t.ids()[1])
+        for (i in 1..3) assertEquals(listOf("head"), t.ids()[i])
         assertEquals(900_002, bytes(t.bodies[1]))
-        assertEquals(listOf("tail"), t.ids()[2])
+        assertEquals(listOf("tail"), t.ids()[4])
         assertEquals(2, outbox.size())
-    }
-
-    // Scenario: 携帯で小さな記録 1 件だけの束が 413 になっても、送らない印を付けない
-    /** 束の下限以下の 1 件の束の 413 には、送らない印を付けない（大きさのせいでない 413。review/code.md R6・design D15） */
-    @Test
-    fun `どの要求にも413を返す送り先で 1件まで落ちても小さな記録に送らない印が付かず台帳にも載らない`() {
-        val outbox = testOutbox(tmp.newFolder())
-        repeat(3) { outbox.add(row("r-$it", 1_000)) }
-        val ledger = TooLargeLedger(File(tmp.newFolder(), "too-large-held.json"))
-        val t = Fake { _, _ -> tooLarge }
-        val s = Sender(outbox, t, IngestRequest.serializer(), dropPermanentlyRejected = true, heldLedger = ledger)
-        repeat(6) { s.flush() }
-
-        assertTrue("1 件の束まで落ちていない: ${t.sizes()}", t.sizes().contains(1))
-        for (i in 1 until t.bodies.size) assertNotEquals("$i 回目が前と同じ束", t.bodies[i - 1], t.bodies[i])
-        assertEquals(0, s.tooLargeCount)
-        assertEquals(0, ledger.count())
-        assertEquals(3, outbox.size())
     }
 
     // Scenario: 携帯で契約の版で断られた記録に送らない印が付いても、更新の待ちは続く
@@ -293,14 +274,16 @@ class Ch34SenderTest {
         val s = sender(outbox, t)
         s.flush() // 版で断られて飛ばす
         assertTrue(s.lastContract.rejectedByVersion)
-        s.flush() // 当たり直しで 1 件だけの束が 413 → 送らない印
+        s.flush() // 当たり直しで 1 件だけの束が 413（1 回目）
         assertEquals(listOf("old"), t.ids()[1])
+        s.flush() // 同じ 1 件だけの束（2 回目）
+        s.flush() // 3 回目 → 送らない印
         assertEquals(1, s.tooLargeCount)
         s.flush()
         s.flush()
 
         assertTrue("未送信に残っている行で版の待ちを抜けた", s.lastContract.rejectedByVersion)
-        assertEquals(2, t.bodies.size)
+        assertEquals(4, t.bodies.size)
         assertEquals(1, outbox.size())
     }
 
@@ -348,15 +331,13 @@ class Ch34SenderTest {
         val outbox = testOutbox(tmp.newFolder())
         outbox.add(row("head", 1_500_000))
         repeat(3) { outbox.add(base("tail-$it")) }
-        val t = Fake { n, b -> if (n == 1) tooLarge else accepted(b) }
+        val t = Fake { n, b -> if (n <= 3) tooLarge else accepted(b) }
         val s = sender(outbox, t)
-        s.flush()
-        s.flush()
-        s.flush()
+        repeat(5) { s.flush() }
 
-        assertEquals(listOf("head"), t.ids()[0])
-        assertEquals(listOf("tail-0", "tail-1", "tail-2"), t.ids()[1])
-        assertEquals("後ろが送り切られた後は要求が出ない", 2, t.bodies.size)
+        assertEquals(List(3) { listOf("head") }, t.ids().take(3))
+        assertEquals(listOf("tail-0", "tail-1", "tail-2"), t.ids()[3])
+        assertEquals("後ろが送り切られた後は要求が出ない", 4, t.bodies.size)
         assertEquals(listOf("head"), outbox.snapshot().map { it.id })
     }
 
@@ -416,9 +397,8 @@ class Ch34SenderTest {
         outbox.add(row("head", 1_500_000))
         val first = Fake { _, _ -> tooLarge }
         val s = sender(outbox, first)
-        s.flush()
-        s.flush()
-        assertEquals(1, first.bodies.size)
+        repeat(4) { s.flush() }
+        assertEquals("3 回の 413 の後は要求が出ない", 3, first.bodies.size)
 
         val second = Fake { _, _ -> tooLarge }
         sender(outbox, second).flush()
@@ -431,7 +411,7 @@ class Ch34SenderTest {
         outbox.add(row("head", 1_500_000))
         val t = Fake { _, _ -> tooLarge }
         val s = sender(outbox, t)
-        s.flush()
+        repeat(3) { s.flush() }
         assertEquals(1, s.tooLargeCount)
         s.forgetTooLarge(listOf("head"))
         assertEquals(0, s.tooLargeCount)

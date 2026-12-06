@@ -90,9 +90,10 @@ class Ch34RetentionTest {
     /** 1 件の束の 413 で送らない印が付く大きさの原文（束の下限 65,536 バイトを超える。下限以下には印を付けない。design D15） */
     private val bigRaw = "x".repeat(100_000)
 
-    /** 送らない印を付けた記録 1 件を、1 件の束の 413 で台帳に載せる */
+    /** 送らない印を付けた記録 1 件を、1 件の束の 413 が続けて 3 回で台帳に載せる（design D15） */
     private fun holdBy413(ledger: TooLargeLedger, id: String) {
-        sender(ledger, { tooLarge }).flush()
+        val s = sender(ledger, { tooLarge })
+        repeat(3) { s.flush() }
         assertEquals(setOf(id), ledger.ids())
     }
 
@@ -172,7 +173,8 @@ class Ch34RetentionTest {
 
         val second = openLedger()
         val alerts = Alerts()
-        sender(second, { tooLarge }).flush() // 起動し直した送り手は印を持たず、1 件の束で再び送る
+        val reborn = sender(second, { tooLarge })
+        repeat(3) { reborn.flush() } // 起動し直した送り手は印も数も持たず、1 件の束が続けて 3 回 413 になって印が付き直す
         retention(second).enforce()
         notifier(second, alerts).update()
 
@@ -318,9 +320,10 @@ class Ch34RetentionTest {
         val first = openLedger()
         st.records.add(req("gone", raw = bigRaw))
         st.records.add(req("kept", raw = bigRaw))
-        // 2 件の束の 413 → 半分（1 件）の束で 1 件ずつ断られ、両方に印が付く
+        // 2 件の束の 413 → 半分（1 件）の束が続けて 3 回断られて 1 件ずつ印が付き、両方に印が付く
         val s = sender(first, { tooLarge })
-        repeat(3) { s.flush() }
+        var guard = 0
+        while (first.count() < 2 && guard++ < 20) s.flush()
         assertEquals(setOf("gone", "kept"), first.ids())
         // 台帳を通らない経路で未送信から無くなった（読めない行の退避・異常終了で失われた行に当たる）
         assertTrue(st.records.remove(listOf("gone")))

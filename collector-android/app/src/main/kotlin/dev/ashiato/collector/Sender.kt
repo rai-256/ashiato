@@ -76,6 +76,8 @@ class Sender<T : Outboxable>(
     private val currentVersion: () -> Int = { CONTRACT_VERSION },
     /** 送れない記録の台帳（記録の送り手だけが持つ。CH34 / D10）。送らない印を付けた行を書き、未送信から無くなったら外す */
     private val heldLedger: TooLargeLedger? = null,
+    /** いまの時刻（ミリ秒）。413 の印を付けてから 24 時間を数える（試験で進める。CH34 / D17（仮）） */
+    private val clock: () -> Long = System::currentTimeMillis,
     private val onOutcome: (Outcome) -> Unit = {},
     private val log: (String) -> Unit = {},
 ) {
@@ -165,6 +167,12 @@ class Sender<T : Outboxable>(
 
         /** 413 を受けても束のバイトの上限がこれより下がらない下限（64 KiB。CH34 / D5） */
         private const val MIN_BATCH_BYTES = 65_536
+
+        /** 1 件だけの束が同じ 1 件で続けて何回 413 になったら送らない印を付けるか（CH34 / D15） */
+        private const val SINGLE_413_LIMIT = 3
+
+        /** 413 の側の印を付けてから送り直すまで（24 時間。CH34 / D17（仮）） */
+        private const val RETRY_413_AFTER_MS = 24L * 60 * 60 * 1000
     }
 
     /**
@@ -233,8 +241,20 @@ class Sender<T : Outboxable>(
     /** 2 件以上の束の 413 で覚える束のバイトの上限。起動し直すまで（D5） */
     private var byteCeiling: Int = BATCH_BODY_LIMIT_BYTES
 
+    /**
+     * 1 件だけの束が 413 になった記録と、その通算の回数（D15・D16（仮））。印が付くか受理されるまで、次の契機も同じ 1 件だけを送る。
+     * 413 以外の応答・届かない回では変えず、1 件ごとの結果で断られたら消す。メモリだけ（起動し直したら 0 から）。
+     */
+    private var single413: Pair<String, Int>? = null
+
+    /** 413 の側の印を付けた（または 413 で送り直して印を残した）時刻。`over_limit` は載せない（送り直さない。D17（仮））。メモリだけ */
+    private val heldAt: MutableMap<String, Long> = ConcurrentHashMap()
+
     /** 送る 1 件ぶんの本文と、その UTF-8 のバイト数 */
     private class Prepared<T>(val stored: Stored<T>, val json: String, val bytes: Int)
+
+    /** その契機の要求がその 1 件だけになる記録（[retry] は 24 時間後の送り直し） */
+    private class Forced<T>(val prepared: Prepared<T>, val retry: Boolean)
 
     /** 断られて飛ばす印を捨てる（S-01 の更新を待つ状態を抜けた契機。ST50 / D14）。送らない印は消さない。 */
     fun clearSkipped() {
@@ -245,6 +265,7 @@ class Sender<T : Outboxable>(
     /** 保持の上限で捨てた行の送らない印を外す（常駐の通知の件数を残さない。CH34 / D9）。 */
     fun forgetTooLarge(ids: Collection<String>) {
         tooLarge.removeAll(ids.toSet())
+        heldAt.keys.removeAll(ids.toSet())
         heldLedger?.release(ids)
     }
 
@@ -316,8 +337,8 @@ class Sender<T : Outboxable>(
         val rest = read.iterator()
         while (!full && out.size < countCap && rest.hasNext()) {
             val s = rest.next()
-            val json = withUnknownFields(s.json, ingestJson.encodeToJsonElement(serializer, s.item)).toString()
-            val bytes = json.encodeToByteArray().size
+            val prepared = prepare(s)
+            val bytes = prepared.bytes
             val first = out.isEmpty()
             when {
                 // 先頭の 1 件は束の上限（413 の次の半分を含む）を超えても単独で載せる（design D14）。
@@ -326,11 +347,37 @@ class Sender<T : Outboxable>(
                 !first && total + 1 + bytes > byteLimit -> full = true
                 else -> {
                     total += bytes + if (first) 0 else 1
-                    out += Prepared(s, json, bytes)
+                    out += prepared
                 }
             }
         }
         return out
+    }
+
+    private fun prepare(s: Stored<T>): Prepared<T> {
+        val json = withUnknownFields(s.json, ingestJson.encodeToJsonElement(serializer, s.item)).toString()
+        return Prepared(s, json, json.encodeToByteArray().size)
+    }
+
+    /**
+     * その契機の要求を 1 件だけにする記録（CH34 / D15・D16（仮）・D17（仮））。1 件だけの束が 413 になって数えている途中の記録、
+     * なければ 413 の印から 24 時間経った記録。ほかの束の規則（件数・バイト・半分・当たり直し）は当てない。
+     * 未送信から無くなっていれば数と印を外す。窓（先頭の 1 回分）に無いだけなら何もせず、いつもの束を組む。
+     */
+    private fun forcedBatch(upTo: Int): Forced<T>? {
+        val pinned = single413?.first
+        val id = pinned ?: dueRetry() ?: return null
+        val stored = outbox.headStored(MAX_BATCH, skipSet(skipped) - id, upTo).firstOrNull { it.item.id == id }
+        if (stored == null && outbox.presentOf(setOf(id))?.contains(id) == false) {
+            if (pinned != null) single413 = null else forgetTooLarge(listOf(id))
+        }
+        return stored?.let { Forced(prepare(it), retry = pinned == null) }
+    }
+
+    private fun dueRetry(): String? {
+        val now = clock()
+        return heldAt.entries.filter { it.key in tooLarge && it.value + RETRY_413_AFTER_MS <= now }
+            .minOfOrNull { it.key }
     }
 
     /**
@@ -355,7 +402,9 @@ class Sender<T : Outboxable>(
         // 行の版は積んだ時のアプリの定数以下なので、A がいまの定数以上なら新しい行は無く、確かめなくてよい
         val ahead = limit != null && limit < currentVersion() && outbox.hasVersionAbove(limit)
         val upTo = limit ?: Int.MAX_VALUE
-        val prepared = nextBatch(upTo)
+        val forced = forcedBatch(upTo)
+        val prepared = forced?.let { listOf(it.prepared) } ?: nextBatch(upTo)
+        val retrying = forced?.takeIf { it.retry }?.prepared?.stored?.item?.id
         if (prepared.isEmpty()) return finish(Flushed(0, 0), ContractOutcome(ahead = ahead))
         val batch = prepared.map { it.stored.item }
 
@@ -381,7 +430,7 @@ class Sender<T : Outboxable>(
                         outcome.host
                     ),
                 )
-                verdictOf(batch, outcome, bodyBytes)
+                verdictOf(batch, outcome, bodyBytes, retrying)
             }
         }
         val responded = verdict.responded
@@ -389,18 +438,7 @@ class Sender<T : Outboxable>(
         // 結びつきを台帳に書けなかった記録は取り除かない（次の契機で再び受理・拒否され、書き直せる）
         val held = notifyListener(batch, verdict)
         val toRemove = verdict.remove.filter { it !in held }
-        var removed = toRemove.size
-        if (toRemove.isNotEmpty() && !outbox.remove(toRemove)) {
-            // 受け付けられたが置き場へ書けなかった。**次の契機で再送になる**（重複は入らない）。
-            // **取り除けたと数えない**（review R5）—— 数えると、溜まっている間は続けて送る判定が真のままになり、
-            // 同じ 200 件を 1 回の契機の中で送り続ける
-            val stuck = toRemove.toSet()
-            logEachSource("outbox_shrink_failed", batch.filter { it.id in stuck })
-            removed = 0
-        } else if (toRemove.isNotEmpty()) {
-            // 受け付けられて未送信から無くなった。台帳に載っていれば外す（起動し直した後の受理。D10）
-            heldLedger?.release(toRemove)
-        }
+        val removed = removeFromOutbox(batch, toRemove)
         logEachSource("send", batch)
         // **受理が 0 件のソースも 1 行残す** —— 行が無いのと 0 件なのを読み手に区別させない
         val ok = verdict.acceptedIds.toSet()
@@ -412,6 +450,27 @@ class Sender<T : Outboxable>(
             rejectedByVersion = verdict.rejectedByVersion,
         )
         return finish(Flushed(batch.size, verdict.accepted, removed, responded), contract)
+    }
+
+    /**
+     * 受理された（と恒久的に断られた）記録を未送信から取り除く。取り除けた件数を返す。
+     * 取り除いたら、台帳・送らない印・413 の数も外す（起動し直した後の受理や 24 時間後の送り直しの受理。D10・D17（仮））。
+     */
+    private fun removeFromOutbox(batch: List<T>, toRemove: List<String>): Int {
+        if (toRemove.isNotEmpty() && !outbox.remove(toRemove)) {
+            // 受け付けられたが置き場へ書けなかった。**次の契機で再送になる**（重複は入らない）。
+            // **取り除けたと数えない**（review R5）—— 数えると、溜まっている間は続けて送る判定が真のままになり、
+            // 同じ 200 件を 1 回の契機の中で送り続ける
+            val stuck = toRemove.toSet()
+            logEachSource("outbox_shrink_failed", batch.filter { it.id in stuck })
+            return 0
+        }
+        // 受け付けられて未送信から無くなった。台帳に載っていれば外す（起動し直した後の受理。D10）
+        heldLedger?.release(toRemove)
+        tooLarge.removeAll(toRemove.toSet())
+        heldAt.keys.removeAll(toRemove.toSet())
+        if (single413?.first in toRemove) single413 = null
+        return toRemove.size
     }
 
     /**
@@ -438,24 +497,37 @@ class Sender<T : Outboxable>(
     }
 
     /**
-     * 413 の束（n 件・b バイト）。**何も取り除かない**（CH34 / D5）。次の契機の束を半分以下にする。
-     * 1 件だけの束なら、その行に送らない印を付けるだけで、次の束に半分の規則を当てない。
-     * **束の下限以下の 1 件には印を付けない**（大きさのせいでない 413。どの要求にも 413 を返す送り先で半分を繰り返すと
-     * 1 件まで落ち、小さな記録が台帳に載って 90 日で捨てられなくなる。review/code.md R6・design D15）。
-     * その記録は未送信に残り、次の契機は元の束の上限で送る。
+     * 413 の束（n 件・b バイト）。**何も取り除かない**（CH34 / D5）。2 件以上の束なら次の束を半分以下にする。
+     * 1 件だけの束なら、上限は縮めず半分の規則も当てず、同じ 1 件の 413 を通算で数える。**続けて 3 回で、大きさに依らず**
+     * 送らない印を付ける（D15）。3 回に届くまでは印を付けず、次の契機も同じ 1 件だけを送る（D16（仮））。
+     * [retrying] の送り直しなら、印と台帳は残して時刻だけ数え直す（通知の件数も変えない。D17（仮））。
      */
-    private fun tooLargeVerdict(batch: List<T>, bodyBytes: Int): Verdict {
+    private fun tooLargeVerdict(batch: List<T>, bodyBytes: Int, retrying: String?): Verdict {
         logEachSource("send_too_large", batch, error = "413", bytes = bodyBytes)
         if (batch.size == 1) {
-            if (bodyBytes > MIN_BATCH_BYTES) hold(batch[0], bodyBytes, HELD_413)
+            val id = batch[0].id
+            if (retrying == null) countSingle413(batch[0], bodyBytes)
             nextCountCap = null
             nextByteCap = null
+            if (id == retrying) heldAt[id] = clock()
         } else {
             nextCountCap = maxOf(1, batch.size / 2)
             nextByteCap = bodyBytes / 2
             byteCeiling = maxOf(MIN_BATCH_BYTES, minOf(BATCH_BODY_LIMIT_BYTES, bodyBytes / 2))
         }
         return Verdict(emptyList(), emptyList())
+    }
+
+    private fun countSingle413(item: T, bodyBytes: Int) {
+        val before = single413
+        val n = if (before != null && before.first == item.id) before.second + 1 else 1
+        if (n >= SINGLE_413_LIMIT) {
+            hold(item, bodyBytes, HELD_413)
+            heldAt[item.id] = clock()
+            single413 = null
+        } else {
+            single413 = item.id to n
+        }
     }
 
     /**
@@ -468,11 +540,16 @@ class Sender<T : Outboxable>(
      * **一時的な失敗（到達できない・サーバ側の失敗・資格情報の不一致）では 1 件も取り除かない。**
      * 恒久的な拒否と違い、**再び送れば結果が変わる**。
      */
-    private fun verdictOf(batch: List<T>, res: Outcome.Responded, bodyBytes: Int): Verdict {
-        if (res.status == HTTP_PAYLOAD_TOO_LARGE) return tooLargeVerdict(batch, bodyBytes)
-        // 413 以外の応答が来たら、割った束の上限は役目を終える（次の束は元の大きさに戻る）
-        nextCountCap = null
-        nextByteCap = null
+    private fun verdictOf(batch: List<T>, res: Outcome.Responded, bodyBytes: Int, retrying: String?): Verdict {
+        // 24 時間後の送り直しに応答が来た: 受理なら後で取り除かれ、そうでなければ印を残して 24 時間を数え直す（D17（仮））
+        if (retrying != null) heldAt[retrying] = clock()
+        if (res.status == HTTP_PAYLOAD_TOO_LARGE) return tooLargeVerdict(batch, bodyBytes, retrying)
+        // 413 以外の応答が来たら、割った束の上限は役目を終える（次の束は元の大きさに戻る）。
+        // 24 時間後の送り直しは割った束とは別なので、その規則に触れない
+        if (retrying == null) {
+            nextCountCap = null
+            nextByteCap = null
+        }
         if (res.status == 401) {
             // 資格情報の不一致は**一時的**（合言葉を直せば通る）。捨てると記録が失われる
             logEachSource("send_failed", batch, error = "unauthorized")
@@ -539,7 +616,11 @@ class Sender<T : Outboxable>(
 
         // 恒久的でない拒否は覚えて、次の契機では先に飛ばす（ST02 の R18 / H-1 と同じ解き方）——
         // **捨てずに先頭を塞がない。**
-        batch.forEachIndexed { i, item -> if (!results[i].accepted && !isPermanent(i)) skipped += item.id }
+        batch.forEachIndexed { i, item ->
+            if (!results[i].accepted && !isPermanent(i)) skipped += item.id
+            // 1 件ごとの結果で断られたら、413 の数は消す（D16（仮））
+            if (!results[i].accepted && single413?.first == item.id) single413 = null
+        }
         // 版で断られた行を覚える。そのどれかが受け付けられた = S-01 が更新された。残りの印も外して次の契機で送る（R2）
         var released = false
         batch.forEachIndexed { i, item ->
