@@ -5104,6 +5104,45 @@ mod tests {
         );
     }
 
+    /// 見回りが、取得の契機で未送信の「消えた」記録を取得へ写す（CH34 D4）。
+    /// 取得の成功を書く前に止まった状態へ戻して取り直しても、未送信と同じ訪問の記録は 2 件目にならない。
+    ///
+    /// Scenario: 同じ取得をやり直すと、同じ区切りの「消えた」記録になる
+    #[test]
+    fn ch34_vanished_runtime_does_not_queue_a_visit_already_unsent() {
+        let (cfg, _tmp) = cfg();
+        let (transport, reference) = (AcceptAll::default(), FixedReference::new(t(0)));
+        let reader = FakeReader::new(vec![read_visit(1, "a"), read_visit(2, "b")]);
+        let mut rt = history_runtime(&cfg, &transport, &reference, reader.clone());
+        let mut src = FakeSource::new("editor");
+        rt.start_at(&src, t(0), t(0));
+        tick_until_read(&mut rt, &mut src, &reader, 0);
+        rt.send();
+        let day = Duration::hours(24).num_seconds();
+        let history_dir = cfg.state_dir.join("browser-history");
+        let ledger = history_dir.join("chrome/Default.ledger");
+        let before = history_dir.join("before.ledger");
+        let success = history_dir.join("last_success.json");
+        std::fs::copy(&ledger, &before).unwrap();
+        let saved_success = std::fs::read(&success).ok();
+        reader.visits.lock().unwrap().clear();
+        // 2 回目: 「消えた」記録が未送信の置き場に積まれる（送らない）
+        tick_until_read_again(&mut rt, &mut src, &reader, day);
+        tick_until_history_idle(&mut rt, &mut src, day);
+        // 取得の成功を書く前に止まった状態へ戻す
+        std::fs::copy(&before, &ledger).unwrap();
+        match saved_success {
+            Some(bytes) => std::fs::write(&success, bytes).unwrap(),
+            None => {
+                let _ = std::fs::remove_file(&success);
+            }
+        }
+        tick_until_read_again(&mut rt, &mut src, &reader, 2 * day);
+        tick_until_history_idle(&mut rt, &mut src, 2 * day);
+        rt.send();
+        assert_eq!(vanished_records(&transport).len(), 1);
+    }
+
     /// URL の行を失った訪問は、URL と題名を省いた `visit` として送られ、「消えた」に出ない
     /// （deep.md 第 4 回 Q8 / design D2 / D10。R57）。時刻・滞在時間・遷移の種類は残る。
     ///
