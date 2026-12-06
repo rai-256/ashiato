@@ -172,3 +172,67 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D7 — `measure_and_record` が測れたドライブの有無を返し（`io::Result<bool>`）、`review` は測れなかった見直しでは `last_measured` を進めず、60 秒後の次の見直しで測り直す（書けなかったときは今どおり次の日）。試験 `ch30_watch_unmeasurable_boot_measures_again_the_same_day`
+
+# CH30 コード検証 第 2 回（code_verify。2026-12-07・HEAD 76f36986a。settle の直し 8154598d2 と Task 14 の後）
+
+## 申告と実測（第 2 回）
+
+申告: 14/16 が `[x]`（1.1〜12.1・14.1。13.1・13.2 は人間の確認待ち）。検証コマンドはこの席で走らせ直した（DB は `tools/db.sh up -d --wait db` + `tools/db-roles.sh`）。始める前の `git status --porcelain` は空。
+
+| 項目 | 検証コマンド（tasks.md） | 実測 |
+|---|---|---|
+| 1.1 | `ch30_video_`（≥4）/ `media_`（≥20）/ `check-openapi.sh` | 4 本 / 112 本 / rc=0 一致 |
+| 2.1 | `ch30_floor_`（≥10）/ `check-log-private.sh` / `check-artifacts.sh --self-test` | 12 本 / rc=0 / rc=0 一致 |
+| 3.1 | `st30_keep_`（≥16）/ `--lib st30_plan_`（≥30）/ `! grep MARGIN_DRIVE_DIVISOR…` | 27 本 / 61 本 / rc=0 一致 |
+| 4.1 | `ch30_watch_`（≥19）/ `check-scheduled-clock.sh` | 29 本 / rc=0 一致 |
+| 5.1 | `ch30_storage_api_`（≥7）/ `check-openapi.sh` / `check-contract-version.sh` | 11 本 / rc=0 / rc=0 一致 |
+| 6.1 | gradle `*Ch30VideoOriginalTest*`（≥13）/ `*OriginalUploaderTest*`（≥1） | 14 本 / 30 本・fail 0 一致 |
+| 7.1 | gradle `*Ch30VideoBackfillTest*`（≥4） | 5 本 fail 0 一致 |
+| 8.1 | gradle `*Ch30StorageNoticeTest*`（≥11）/ `*Outage*`（≥1） | 11 本 / 28 本・fail 0 一致 |
+| 8.2 | gradle `*Ch30UnsavedVideoNoticeTest*`（≥12） | 18 本 fail 0 一致 |
+| 9.1 | `ONLY=…MediaCaptureInstrumentedTest tools/android-emulator.sh` / `:app:testDebugUnitTest` 全体 | `[quiet-run] emu: rc=0`（XML 2 本・failures 0・errors 0。`a_photo_and_a_video_each_send_their_record_and_original` を含む）/ 04:27 の回で rc=0・964 本・failure 0 一致 |
+| 10.1 | `tsc --noEmit` + vitest `mediaStorage.test.ts` / e2e `ch30-media-storage.spec.ts` / vitest 全体 | rc=0（7 本）/ `[quiet-run] e2e: rc=0`・8 passed / 551 passed 一致 |
+| 11.1 | `tools/smoke.sh` / `grep … docs/storage.md … docs/collector-contract.md` / `check-shared-appends.sh` | `[quiet-run] smoke` rc=0（ログに `== CH30.` が 3 行・「縦串 OK」1 行）/ rc=0 / rc=0 一致 |
+| 12.1 | `check_scenarios.py` / `cargo test -p ashiato-server` 全体 / clippy / 外した印の grep | 「scenarios: OK」rc=0 / rc=0（2635 passed・0 failed）/ rc=0 / rc=0 一致 |
+| 14.1 | gradle `*Ch30UnsavedVideoNoticeTest*`（≥18）/ `*Ch30VideoOriginalTest*`（≥14）/ 単体の全体 / `check_scenarios.py` | rc=0・18 本 / rc=0・14 本 / rc=0 / rc=0 一致 |
+
+**申告と実測は 14 項目とも一致した。** 下の指摘は、緑のまま残っている「壊しても落ちない」箇所。
+
+### 手ごとの結果（第 2 回）
+
+- **手 1（固定値の再計算）**: python で独立に計算した。Task 14 の試験の `2L shl 30` = 2147483648 > 上限 `1L shl 30` = 1073741824（携帯 `OriginalUploader.kt:31`・サーバ `media.rs:26` とも 1 GiB）。R11 の試験（`ch30_tests.rs:1371`）: 空き 10.5 GiB・30 日前 40.5 GiB → 1 GiB/日、下限まで 0.5 日 → 切り捨て 0 → `max(1)` で 1、バックアップの線は割っている 0。R1/R8 の試験（`ch30_tests.rs:1389`）: 空き 40 GiB・見込み ≥ 30 GiB + DB → 線 ≥ 50 GiB で `backup_stopped`。どれも試験の期待値と一致
+- **手 2（ガードを壊す）**: どれも作業ツリーで壊し、走らせてから `git checkout` で戻した。
+  - settle の直し: R7（`storage_get` で `screen` を常に真）→ `ch30_` 1 本 FAILED（`…collector_token_reads_counts_without_items_or_sources`）。R4（`record` の時計の戻りの確かめを外す）→ 2 本 FAILED。R10（`current_place` → `default_place`）→ 1 本。R11（`days.max(1)` を外す）→ 1 本。R14（測れなかった見直しで `last_measured` を進める）→ 1 本。R9（`refused_need` を見ない）→ 2 本。R12（撮影日時の絞りを外す）→ 1 本
+  - 縦串: `lib.rs` の `run_inner` で `storage_watch::spawn` を通らなくする（`watch.as_ref().filter(|_| false)`。`cargo check` のエラー 0）→ `tools/smoke.sh` rc=1、最後の行は `== CH30. 起動した本物のサーバが、状態の置き場の storage/free-history*.json に…`（前回 R3 の配線のガードは効いている）
+  - R1/R8 の直し（`next_set_estimate`）の 2 つの項は壊しても落ちない（**R16**）
+  - Task 14（携帯）: 走査の後の手元の契機を外す（M1）→ 5 本 FAILED、`localCount = { 0 }`（M2）→ 5 本、`settleServer` が控えでなく全部を引く（M3）→ 1 本（印なしの D19 の試験）、`send` の上限の確かめを `HEAD` の後に戻す（M4）→ 4 本、`markCounted` を何もしない（M6）→ 3 本。欠けの置き場の項を外す（M5）・流し込みの契機を外す（M7）は落ちない（**R15**）
+- **手 3（Scenario と試験）**: `python3 scripts/check_scenarios.py . ch30-store-video-originals` rc=0（scenarios: OK）。Task 14 で足した 6 本（`device-collection` の「1 GiB を超える動画は、受け取り済みかを問い合わせずに欠けにする」・`data-durability` の届かない間の 5 本）の印の先を読んだ。手元の契機の 5 本は `TestableLocationService` の組み立てを通り（`scanLargeVideo` が `MediaScanner.scan` を走らせる）、問い合わせの回数・文面・音を観測している。階層のずれは見つからなかった
+- **手 4（本人の決定が試験で固定されているか）**: 第 4 回 Q7「携帯が送り待ちの大きさから自分で数え、届かない間もすぐ知らせる」を、tasks 14.1 と design D16・D19（仮）の部品ごとに壊した（手 2 の M1〜M7）。和の 3 項のうち「未送信の欠けの置き場の報告」と、契機の「過去ぶんの流し込み」は、変えても全部通る（**R15**）。第 1 回の値は前回のとおり（今回は動かしていない）
+- **手 5（`[x]` と実体）**: 上の表のとおり。`cargo test` の対象はすべて lib の試験で、`--test <名前>` 型のターゲットは無い。14.1 の試験クラス 2 つは実在し、件数の下限を満たす
+- **手 6（隙間）**: Task 14 の経路で、送りの回の途中で圏外になったときに欠けの報告が携帯に残る場面を一時の試験で通した（**R15** の根拠）。本番のコードでは正しく 2 本・音つきになる。読んだだけで走らせていない経路（欠けの報告の受け取りを知らせた後に `outbox.remove` が書けない・`SharedPreferences.apply()` の書き終わる前にプロセスが落ちる）は指摘にしない（見ていない範囲に置く）
+- **手 7**: 該当なし（`python3 scripts/plan_fix.py pending openspec/changes/ch30-store-video-originals` → `[]`）。`correction-review.md` は書いていない
+
+## R15. 手元の件数のうち「未送信の欠けの置き場の報告」の項と、「過去ぶんの流し込み」の契機は、外しても携帯の単体の試験が全部通る（Q7 の決定の一部が試験で固定されていない）
+- 成果物: `collector-android/app/src/main/kotlin/dev/ashiato/collector/UnsavedVideoNotice.kt`（`LocalUnsavedVideos.count`）/ `collector-android/app/src/main/kotlin/dev/ashiato/collector/MediaScanner.kt`（`backfillVideos` の `largeVideos++`）/ `collector-android/app/src/test/kotlin/dev/ashiato/collector/Ch30UnsavedVideoNoticeTest.kt`
+- 根拠: (a) `LocalUnsavedVideos.count` の `return inLedger + reports.count { it.isTooLargeVideo() && it.id !in counted }` を `return inLedger` にし、(b) `backfillVideos` の `(item.row.sizeBytes ?: 0L) > ORIGINAL_BODY_LIMIT -> largeVideos++` を `else -> Unit` にした。両方を当てたまま `./collector-android/gradlew -p collector-android :app:testDebugUnitTest`（全体）→ rc=0・964 本・failure 0。
+  (a) の影響を一時の試験（走らせた後に消した）で確かめた: 走査で 1 GiB 超えの動画を 1 本積む（1 本・音つき）→ 記録は受理されるが `/media/missing` だけ届かない送りの回（欠けの置き場に 1 件残る）→ もう 1 本を走査で積む。本番のコードでは `自宅に保存されていない動画が 2 本あります`・音つき（rc=0）。(a) を当てると `1 本あります`・音なし（rc=1）。送りの回の途中で圏外になると、2 本目は鳴らずに文面も 1 本のまま —— 第 4 回 Q7 が防ぐ「届かない間に撮った分に気づけず消す」（uncaptured）がそのまま起きる。
+  (b) は tasks 14.1・design D16 が「新しく撮った動画も、D3（仮）の過去ぶんの流し込みも」と名指しする契機だが、どの試験も流し込みで 1 GiB 超えの動画を積んでいない（`Ch30VideoBackfillTest` 5 本も通る）
+- kind: technical
+- 提案: 上の場面（欠けの報告が置き場に残ったまま、届かない間に次の 1 本を撮る）を `Ch30UnsavedVideoNoticeTest` に 1 本足す。流し込みで 1 GiB 超えの動画を積んだ走査の後に、問い合わせなしで通知が出る試験を 1 本足す
+
+## R16. R1・R8 の直し（`next_set_estimate`）の 2 つの項 —— 前の完全の組にある原本を引くこと・増分の見込み（前の増分の 2 倍）—— は、外しても `ch30_` と `st30_` が全部通る
+- 成果物: `crates/server/src/backup/run.rs`（`next_set_estimate`）/ `crates/server/src/ch30_tests.rs`（`ch30_wiring_next_backup_counts_originals_not_yet_in_a_full_set`）
+- 根拠: (S1) `estimate_bytes(Full, …).max(estimate_bytes(Incremental, …, previous_incremental))` から増分の側を外す → `cargo test -p ashiato-server ch30_` 62 passed・`st30_` 257 passed（rc=0）。(S2) `unshared_bytes` に渡す前の完全の組の目録 `latest(SetKind::Full).map(|s| &s.manifest.files)` を `None` にする → 同じく 62 / 257 passed（rc=0）。
+  `grep -rn next_set_estimate crates/server/src` は `run.rs`（定義）・`storage_watch.rs`（配線）・`ch30_tests.rs`（2 か所）だけなので、ほかの試験はこの関数を見ていない。印の先の試験は組が 1 つも無い置き場（3000 バイトの原本 + DB 500 → 3500）だけで、API の試験（`ch30_tests.rs:1389`）は `next_backup` を `|db| db + 30 * GIB` に差し替えている。
+  どちらも前回 R1・R8 が指摘した「画面と携帯のレベルがバックアップ本体の判定と食い違う」の再発を許す。算術の例（走らせていない）: 完全の組の後に増分 1 つで動画 30 GiB を写した置き場（DB 2 GiB）で、完全の見込み 32 GiB・増分の見込み 64 GiB。S1 だとしきい値は 52 GiB、本体の判定は 84 GiB 要るので、空き 70 GiB では画面は `ok` のまま増分の回が `NoSpace` で止まる。S2 だと、前の完全の組に入っている原本も全部見込みに数えるので、組が取れているのに `backup_stopped` と携帯が鳴る
+- kind: technical
+- 提案: `ch30_wiring_` に、前の完全の組の目録がある置き場（目録に入っている原本は見込みに入らない）と、前の増分の組がある置き場（見込みが前の増分の 2 倍になる）の 2 本を足す
+
+## 作業ツリーの確認（第 2 回）
+
+壊したものはすべて `git checkout -- <file>` で戻し、戻すたびに `git status --porcelain` の md5 が壊す前と同じことを確かめた（携帯 8 か所・一時の試験 1 回、サーバ 9 か所、縦串 1 回）。縦串の 1 回目は壊し方が型の誤りでビルドが落ちた（rc=101）ので数えず、ビルドの通る壊し方でやり直した。`tools/smoke.sh` が止めた試験用の DB は `tools/db.sh up -d --wait db` と `tools/db-roles.sh` で上げ直した。終えた後に差があるのはこのファイルだけ。
+
+## code-verify の結論
+- 結論: 不一致（2 件。R15・R16）。申告した 14 項目の検証コマンドは、この席で走らせ直して全部一致した
+- 確かめた範囲: tasks の全検証コマンド（cargo 全体 2635 本・clippy・携帯の単体の全体 964 本・エミュレータの MediaCaptureInstrumentedTest・e2e・vitest 全体・smoke・検査 7 本と check_scenarios）、固定値の python での再計算、壊す試し（携帯 8 か所・サーバ 9 か所・縦串の起動の配線 1 か所）、一時の試験 1 本（R15）
+- 見ていない範囲: Windows の実物（`sysinfo` のドライブ名・`icacls`/`robocopy`）、本人の携帯と本番（13.1・13.2）、エミュレータは ONLY の 1 クラスだけ・e2e は ch30 の 1 ファイルだけ、欠けの報告の受け取りを知らせた後に `outbox.remove` が書けない場合と `SharedPreferences.apply()` が書き終わる前にプロセスが落ちる場合の手元の件数（読んだだけで走らせていない）、R16 の数値の例は算術だけで本体のバックアップは走らせていない
