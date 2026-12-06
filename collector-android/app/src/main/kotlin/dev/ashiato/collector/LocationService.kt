@@ -115,6 +115,10 @@ open class LocationService : Service() {
      */
     private lateinit var writeFailed: Map<String, WriteFailedLedger>
     private lateinit var retention: Retention<IngestRequest>
+
+    /** 記録の送り手。送らない印を外すために見回りが触る（CH34 / D9） */
+    @Volatile
+    private var recordsSender: Sender<IngestRequest>? = null
     private lateinit var notifier: RetentionNotifier
 
     /** 「S-01 の更新を待っている」状態（ST50 / D9）。7 日前の知らせと通知が同じ値を読む */
@@ -811,6 +815,8 @@ open class LocationService : Service() {
 
     /** 保持の上限で捨てた記録の宛先（ST09 の原本の送り待ち）。 */
     private fun onRecordsDropped(dropped: List<IngestRequest>) {
+        // 送らない印の付いた行が 2 GB の側で捨てられたら印を外す（CH34 / D9。Task 8 の台帳にも同じ識別子を渡す）
+        recordsSender?.forgetTooLarge(dropped.map { it.id })
         originalPipeline.link.dropped(dropped)
         // 健康データの権限の記録を捨てたら最後の状態を忘れ、次に観たとき作り直す（review/code.md R19 / design D15（仮））
         if (dropped.any { it.logicalSource == HEALTH_LOGICAL_SOURCE }) healthStore.forget()
@@ -1115,7 +1121,7 @@ open class LocationService : Service() {
         ) { Log.i(TAG, it) }.also {
             // 受理された画像の原本は送ってよくなり、断られた記録の原本は欠けになる（design D8）
             it.listener = originalPipeline.link
-        }
+        }.also { recordsSender = it }
         // **生存信号も同じ契機で送る**（specs「記録と同じ未送信の仕組みに乗せて再送する」）。
         // 別の刻みを立てると、送信の契機が 2 つになって電池と網の使い方が読めなくなる。
         val beatSender = Sender(
