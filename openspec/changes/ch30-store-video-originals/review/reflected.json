@@ -1,0 +1,19 @@
+[
+  {
+    "answers": "deep-answers-3.txt",
+    "ids": [
+      "Q3",
+      "Q4"
+    ],
+    "spec_digest": "f8a6250eb5ec66d529fc0d6918cbe0e6c63c5fc7ec35d76ecfa843d09a987d4f",
+    "other": "D9（仮）の通知チャネルの表示名を「保存の空き」から「自宅への保存」に変え、空きの通知のチャネルの条項を送れない大きい動画の通知と共有する形に直した・送れない大きい動画の通知の出し方の細部（件数が最後に鳴らした件数より増えたときだけ音・空きと同じチャネル storage に別の通知で出す・文面・起動し直しても同じ件数では鳴らない・出せなくても続ける）を D16（仮）として置き、data-durability の新しい Requirement の条項と Scenario 9 本・tasks 8.2 に写した・同じ Requirement を変える CH33 との順（requires に CH33）を D17（仮）として置いた（spec-review の観点 7・R15）",
+    "other_decisions": [
+      "D9",
+      "D16",
+      "D17"
+    ],
+    "reask": "",
+    "visual": [],
+    "at": "2026-12-06T10:45:36Z"
+  }
+]
