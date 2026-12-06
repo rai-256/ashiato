@@ -269,3 +269,32 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: rejected: 規則の読み違い。`docs(st45):` は Conventional Commits の型 `docs` に範囲 `(st45)` を添えた形で、CLAUDE.md の「`feat:` / `fix:` / `docs:` / `chore:` + 日本語 1 行」の型の語を守っている。この形はグラフが付ける題で、main の直近 400 件の題でも `docs(st24):` 72 件・`docs(st62):` 37 件・`fix(st38):` 20 件・`chore(ST62):` 16 件など、統合済みの Story がすべて同じ形を使う（`git log --format=%s origin/main -400`）。また履歴（commit の題）は書き換えない（settle の規則）ので、成果物（CLAUDE.md）を変えて直すものでもない
 - 判定: ADDRESSED（re-review 1 @ca6d23539d5de20cc6a015f207ff2ed9057e88b2）
+
+## final review（5fa4a84..b9ce96a）
+
+見た: whole-branch の package（`.superpowers/sdd/tasks/review-5fa4a8483..b9ce96afc.diff`、58 commit）を `requesting-code-review` の `code-reviewer.md` で。Task 1〜12 の findings の Minor と ⚠️ を全体で仕分けた。R1〜R14 の処置に誤りは見つからなかった（R10・R14 の rejected は根拠どおり）。申し送り（`docs/handoff/ST45.md`）は開始時から増えていない。
+Minor で merge を止めないもの（R にしない）: 台帳の量の道具の 1 行の大きさが行の頭 24 B を 2 回足す（安全な側。Task 11 F2 の後半）・`--kinds` の知らない名前が黙って落ちる（Task 11 F3）・`strip::remove_at` が配列の親で何もしないのに `removed` に載る（今の欄の表では届かない。Task 2 F1）・D26 の 2 つ目の機械の検査が無い（可視性で守られている。Task 3 F3）・設定画面の節の頭の文で「書かせる」が落ちた（確認バッチで本人が見る。Task 10 F1）・`satellite_read.rs:407` の別名 `s` の隠し（Task 4 F3）・試験の小さな穴（Task 1 F2〜F4・Task 4 F1/F2・Task 6 F3・Task 7 F2/F3/F5〜F7・Task 8 F1/F2）
+
+## R15. 消した滞在の判定のページの絞りが、ページより前の同じ組の全行 × ページの 1,000 件を突き合わせ、書庫の位置のような大きなソースでは 1 ページに数秒〜十数秒かかる（Task 6 F1 の残り）
+- 成果物: `crates/server/src/export/excluded.rs`（`page_event` の `EXISTS … p.event_time <= e.event_time`。:232-240）/ `openspec/changes/st45-satellite-read-gate/design.md`（D16（仮）。:155〜）
+- 根拠: `excluded.rs:232-240` の相関 `EXISTS` は `IS NOT DISTINCT FROM` と `<=` を鍵にできず Join Filter に落ちる。窓は上へ `max(end_at)` まで開いたままなので、組が同じでページより前の行（書庫の `c03-legacy-location`・`c03-timeline-*` の何十万行）を 1,000 件全部と比べる。同じ形を手で書いた代わりの照会を 60 万行の合成の表（ページは真ん中の 1,000 件）に当てて `Rows Removed by Join Filter: 100000000`・10.3 秒（final reviewer の使い捨て DB。`excluded_sql_scoped` が出す文字列そのものではない）。D21 の EXPLAIN（1〜2 ms）は本体の照会だけでこの枝を測っていない（Task 11 の ⚠️ の未検証の部分）。REPEATABLE READ のトランザクションもその間開いたまま。正しさは変わらない
+- kind: technical
+- 提案: ページを組ごとの `min(event_time)`・`max(event_time)` にまとめ、窓の events の枝をその組と `[組の min, 組の max]`（と組ごとに `event_time > max` の最初の 1 行を `LIMIT 1`）の範囲に絞って `event_by_source_time` の範囲引きにする。直したら書庫の規模で EXPLAIN ANALYZE を取り D16 に「計画:」として残す。後に回すなら D16 に反転条件として書き、13.1 で時間も測る
+
+## R16. 公開する契約の `SatelliteRefusal.error` の説明が版 1 の値を並べるのに、記録の読み出しの 4 つの断り（`invalid_query`・`field_only_kind`・`not_approved`・`invalid_cursor`）が無い（Task 9 F2 が未処置）
+- 成果物: `crates/server/src/satellite_api.rs`（:133-138 の doc コメント）/ `docs/satellite-api/v1/openapi.json`・`docs/satellite-api/v1/README.md`（ここから生成）
+- 根拠: `satellite_api.rs:133-138` は「版 1 の値は …」と数え上げ、`unknown_kind` も「宣言が名指しした種類を知らない」だけ。`records_get` の 400/403 の応答の説明には 4 つが出ているので契約の検査は通るが、スキーマの説明だけを読む衛星の作り手は 1.2 が返す値を取りこぼす
+- kind: technical
+- 提案: doc コメントに 4 つを足し、`unknown_kind` を「宣言か記録の読み出しが名指しした種類を知らない」にし、`satellite_api` の bin で契約とページを作り直す
+
+## R17. `records_get` が認証を引き直して `LookupFailed` になると、台帳の行を書かずに 500 を返す（spec は「ハンドラまで届いたリクエストの全部」を台帳に残す）
+- 成果物: `crates/server/src/satellite_api.rs`（:413-420）
+- 根拠: middleware（`access_log::satellite_request`）がもう `Caller::Satellite` を確かめた後で、ハンドラが `decided(&app, &headers)` をもう一度呼び、`Authn::LookupFailed` で `refusal(500, "internal")` を返す（:420）。この枝は `record_internal` を通らないので、台帳の `internal` の行が残らない（D8（仮）の「書けないときも 1 行」と食い違う）。起きるのは引き直しが一時的に落ちたときだけ
+- kind: technical
+- 提案: middleware が決めた `Caller` を拡張（`Extension`）でハンドラへ渡して引き直しをやめるか、`LookupFailed` の枝でも `record_internal` を通す
+
+## R18. 記録のバイト列化の失敗を `unwrap_or_default()` で空にし、空列とそのハッシュを本文と台帳に入れうる
+- 成果物: `crates/server/src/satellite_read.rs`（:489）
+- 根拠: `serde_json::to_vec(&record).unwrap_or_default()`。`Value` と文字列だけの構造体なので今は失敗しないが、失敗すれば空のバイト列が返す本文と `repr_sha256` に使われ、読めなかった記録が「返した」と台帳に残る。D8（仮）の向き（落ちたら `internal`）に沿わない
+- kind: technical
+- 提案: `?` 相当で誤りを返し、`internal` の経路に乗せる
