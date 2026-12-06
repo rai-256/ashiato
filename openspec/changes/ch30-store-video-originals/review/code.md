@@ -1,1 +1,93 @@
 <!-- 処置の判定: re-review -->
+# CH30 コード検証（code_verify。2026-12-07・HEAD c49a2b07b）
+
+## 申告と実測
+
+申告: 13/15 が `[x]`（1.1〜12.1。13.1・13.2 は人間の確認待ち）。検証コマンドはすべてこの席で走らせ直した（DB は `tools/db.sh up -d --wait db` + `tools/db-roles.sh`）。
+
+| 項目 | 検証コマンド（tasks.md） | 実測 |
+|---|---|---|
+| 1.1 | `cargo test ch30_video_`（≥4）/ `media_`（≥20）/ `check-openapi.sh` | rc=0・4 本 / 111 本 / 「API の契約 OK」 一致 |
+| 2.1 | `cargo test ch30_floor_`（≥10）/ `check-log-private.sh` / `check-artifacts.sh --self-test` | 11 本 rc=0 / rc=0 / rc=0 一致 |
+| 3.1 | `st30_keep_`（≥16）/ `--lib st30_plan_`（≥30）/ `! grep MARGIN_DRIVE_DIVISOR…` | 27 本 / 61 本 / rc=0 一致 |
+| 4.1 | `ch30_watch_`（≥19）/ `check-scheduled-clock.sh` | 26 本 rc=0 / rc=0 一致 |
+| 5.1 | `ch30_storage_api_`（≥7）/ `check-openapi.sh` / `check-contract-version.sh` | 7 本 / rc=0 / rc=0（版 1） 一致 |
+| 6.1 | gradle `*Ch30VideoOriginalTest*`（≥13）/ `*OriginalUploaderTest*`（≥1） | 13 本 fail 0 / rc=0 一致 |
+| 7.1 | gradle `*Ch30VideoBackfillTest*`（≥4） | 5 本 fail 0 一致 |
+| 8.1 | gradle `*Ch30StorageNoticeTest*`（≥11）/ `*Outage*` | 11 本 fail 0 / rc=0 一致 |
+| 8.2 | gradle `*Ch30UnsavedVideoNoticeTest*`（≥12） | 12 本 fail 0 一致 |
+| 9.1 | `ONLY=…MediaCaptureInstrumentedTest tools/android-emulator.sh` / `:app:testDebugUnitTest` 全体 | emu rc=0（XML 2 本 fail 0。`a_photo_and_a_video_each_send_their_record_and_original` を含む）/ rc=0 一致 |
+| 10.1 | `tsc --noEmit` + vitest `mediaStorage.test.ts` / e2e `ch30-media-storage.spec.ts` / vitest 全体 | rc=0（7 本）/ 8 passed / 551 passed 一致 |
+| 11.1 | `tools/smoke.sh` / `grep … docs/storage.md` / `check-shared-appends.sh` | rc=0（この席の回のログ `$TMPDIR/smoke.log` で `== CH30` が 2 行・「縦串 OK」が 1 行）/ rc=0 / rc=0 一致 |
+| 12.1 | `check_scenarios.py` / `cargo test -p ashiato-server` 全体 / clippy / 外した印の grep | 「scenarios: OK」rc=0 / rc=0（2621 passed・0 failed）/ rc=0 / rc=0 一致 |
+
+**申告と実測は 13 項目とも一致した。** 下の指摘は、検証コマンドが緑のまま残っている「主張とテストの階層のずれ」と、spec が想定していない経路。
+
+### 手ごとの結果
+
+- **手 1（固定値の再計算）**: python で独立に計算した。79→49 GiB／30 日 = 1.0 GiB/日、25 GiB まで 24 日・10 GiB まで 39 日、見積もり 3 GiB÷30×2 = 0.2、0.3×365 = 109.5、`2026-12-06T10:15:00+09:00` → `2026/12/20261206-101500_PXL_20261206_011500000.mp4`、`10<<30` = 10 GiB。試験の期待値（`ch30_tests.rs:744-751,767,946`・`media_tests.rs:389`）とすべて一致。
+- **手 2（ガードを壊す）**: どれも作業ツリーで壊し、走らせてから `git checkout` で戻した。
+  - 下限の判定を `if false && …`（`media.rs:241`）→ `ch30_floor_` 7 本 FAILED
+  - `has_room` を 10 % の余白に戻す（`plan.rs`）→ `st30_` 3 本 FAILED（`st30_keep_large_drive_still_needs_only_twenty_gigabytes` を含む）
+  - 送る順から動画の行を外す・欠けの報告の受け取りで `onAccepted()` を呼ばない・一度きりの流し込みを止める → それぞれ `the_queue_is_sent_new_photo_new_video_old_photo_old_video`・即時の読み直しの 2 本・流し込みの 3 本が FAILED
+  - 下限のログに `place = %dir.display()` を足す → `tools/check-log-private.sh` rc=1（「許可していないフィールド `place`」）
+  - `storage_get` の `authorize(...)` を消す → `ch30_` 48 本 pass。資格情報なし（401）と衛星（403）は router の層が先に断り、試験は router を通して観測しているので、Scenario は守られている（指摘にしない）
+  - 起動時の監視（`run_inner` の `storage_watch::spawn`）を止める・`config()` の `ASHIATO_BACKUP=off` を無視させる・記録のファイル名の正式版と開発版を入れ替える → `ch30_` 48 本 pass（**R3**）
+- **手 3（Scenario と試験）**: `check_scenarios.py` rc=0（CH30 の Scenario はすべて印あり）。印の先を 1 件ずつ読み、階層のずれを **R3・R5・R6** に書いた。
+- **手 4（本人の決定が試験で固定されているか）**: 値を 1 つずつ変えて走らせた。`FREE_FLOOR` 10→9 GiB（3 本 FAILED）・`FREE_REUSE_SECS` 60→30（1 本）・`UNSIZED_BODY` 1→0.5 GiB（2 本）・`KEEP_DAYS` 60→59（1 本）・`WINDOW_DAYS` 30→29（3 本。Q2）・`SOON_DAYS` 30→29（1 本）・`SOON_MARGIN_BYTES` 10→9 GiB（1 本）・`YEARLY_GUIDE_BYTES` 100→99 GiB（2 本）・`MARGIN_BYTES` 20→19 GiB（7 本）。
+  携帯側: Q3 前半（新しく撮った動画を従量制の通信で止める）→ `a_new_video_is_sent_over_a_metered_connection` FAILED、Q3 後半（過去ぶんの動画だけ従量制の絞りを外す）→ `a_backlog_video_is_not_sent_over_a_metered_connection` ほか 1 本 FAILED、Q1（HEAD の 503 で行を消して欠けにする）→ 8 日の試験を含む 3 本 FAILED、Q1（PUT の 503 で行を消して欠けにする）→ `OriginalUploaderTest.a_storage_failure_keeps_the_waiting_mark_and_is_retried` FAILED、Q4（携帯の `ORIGINAL_BODY_LIMIT` 1→2 GiB）→ `an_original_listed_over_the_body_limit_is_missing_without_being_opened_or_put` FAILED、Q5（6 時間ごとの契機の `storagePoller.poll()` だけ消す）→ 3 本 FAILED（「GET /media/storage は途切れの問い合わせの契機で 1 回」を含む）。
+  **壊した本人の決定（Q1・Q2・Q3・Q4・Q5）と design の数値は、どれも変えると落ちる試験があった。** 変えても全部通ったのは D13（仮）の 24 時間だけ（**R5**）。Q6（入れる順）はコードに無い
+- **手 5（`[x]` と実体）**: 上の表のとおり。`cargo test` の対象はすべて `crates/server/src` の lib の試験で、`--test <名前>` 型のターゲットは無い。旧要件の置き換えの行（`docs/requirements.md:164,167,1397,1414,1731`）と `docs/handoff/ST31.md:39-45` も実在する。
+- **手 6（隙間）**: **R1・R2・R4**。
+- **手 7**: 該当なし（`python3 scripts/plan_fix.py pending openspec/changes/ch30-store-video-originals` → `[]`）。`correction-review.md` は書いていない。
+
+## R1. バックアップが止まるしきい値を DB の大きさだけで見込むので、完全の組が空き不足で止まる日にレベルが `ok` のままになる
+- 成果物: `crates/server/src/storage_watch.rs` / `crates/server/src/backup/run.rs` / `crates/server/src/backup/files.rs`
+- 根拠: `GET /media/storage` は「次に取る組の見込み」に `pg_database_size` だけを渡している（`storage_watch.rs:720`・`743`・`762`）。バックアップ本体は完全の組を `estimate_bytes(Full, db, unshared, …)` で見込み、`unshared` は「前の完全の組に無い原本と書庫の写しの和」（`run.rs:1382-1388`・`files.rs:231-233`）。`grep -n estimate_bytes crates/server/src` で、これを呼ぶのは `run.rs` だけ。
+  一時の試験（走らせた後に消した）で、E: のバックアップ（空き 40 GiB・DB 0.33 GiB・前の完全の組に無い原本 30 GiB。置き場を移した直後や原本が増えた週）を同じ関数に通すと `PROBE level=Ok threshold_gib=20.33 backup_has_room=false` —— 画面と携帯は `ok`（通知なし）なのに、その回のバックアップは `NoSpace` で止まる。
+  API の試験はしきい値を `>= 20 GiB` でしか見ておらず（`ch30_tests.rs:1076`）、純粋な関数の試験は見込みを 5 GiB の固定値で渡している（`ch30_tests.rs:742`）ので、どちらもこの食い違いを観測しない。design D8 は「`plan.rs` の見込みの関数をそのまま使う」と書いている
+- kind: technical
+- 提案: `forecast_inputs` で、バックアップ本体と同じ見込み（次の回の種類と、前の完全の組の目録から出した `unshared_bytes`）を使う。少なくとも「DB + 前の完全の組に無い原本」を数える。完全の組の見込みが DB より大きい場面の試験を 1 本足す（Q1「バックアップ停止の十分前に知らせる」を守るため）
+
+## R2. 1 GiB を超える動画だと携帯は一覧の大きさから分かっているのに、サーバに届いて報告が受け取られるまで知らせない（圏外の間はずっと出ない）
+- 成果物: `collector-android/app/src/main/kotlin/dev/ashiato/collector/OriginalUploader.kt` / `StoragePoller.kt` / design D16
+- 根拠: 1 本の送りは `HEAD` → `hashFirst` → `PUT` の順（`OriginalUploader.kt:279-285`）。`hashFirst` はファイルを開かずに一覧の大きさ `row.size > bodyLimit` で `too_large` を決める（`OriginalUploader.kt:304-306`）が、その前の `HEAD` が `Unreachable` なら `Step.Retry("unreachable")` でその回を止める（`OriginalUploader.kt:291`）。だから圏外の間は `too_large` にもならない。
+  つながって欠けに決まった後も、通知はサーバの `too_large_videos.count` を読んだときにだけ決まる（`StoragePoller.kt` の `settleUnsaved(dto?.tooLargeVideos?.count)`。`TooLargeVideoReportListener` は報告が**受け取られた**ときだけ呼ぶ）。`Ch30UnsavedVideoNoticeTest`（この席で 12 本 pass）の「送れない大きい動画の欠けの報告が届かない間は読み直さない」は、届かない間は通知が出ないこと（`assertNull(unsaved())`）を固定している。
+  design D16 は「届かない間は…どの契機でも先に知らせる手段は無い」と書く。しかし、送り待ちの行の大きさ（`row.size`。動画を見つけたときの一覧の値）だけで、携帯は送れないことを自分で決められる。圏外や旅行中に 1 GiB を超える動画を撮って、空きのために携帯から消すと、原本は戻らない（`uncaptured`）。第 2 回 Q4・第 3 回 Q5 の目的（消す前に気づけるように）が、通信できない間は効かない
+- kind: premise
+- 提案: 携帯が送り待ちに 1 GiB を超える動画を見つけた時点で、手元の件数から同じ `storage` チャネルの通知を出す（サーバの件数は、届いた後に読む受け皿にする）か、届かない間は知らせないことを本人に確かめる。失う側があるので、本人に返す
+
+## R3. 「起動すると空きが 1 つ測られて残る」は関数の階層でしか観測されておらず、本番の組み立て（起動時の監視・`ASHIATO_BACKUP=off`・記録のファイル名）はどの試験も固定していない
+- 成果物: `crates/server/src/lib.rs`（`run_inner` の `storage_watch::config`・`spawn`）/ `crates/server/src/storage_watch.rs`（`config`・`history_file`）/ `crates/server/src/ch30_tests.rs`
+- 根拠: Scenario の WHEN は「S-01 を起動する」だが、印の先（`ch30_tests.rs:563-583`）は試験用の `WatchConfig`（`ch30_tests.rs:544-557`）を組んで `review()` を直に呼ぶ。作業ツリーで (a) `run_inner` の `spawn` を通らなくする、(b) `config()` の `ASHIATO_BACKUP=off` を無視させる、(c) `free-history.json` と `free-history-dev.json` を入れ替える、のどれでも `cargo test -p ashiato-server ch30_` は `48 passed; 0 failed`。
+  `grep -rln "storage_watch::config\|storage_watch::spawn" crates/server/src` の結果は `crates/server/src/lib.rs` の 1 つだけ（試験のファイルは呼んでいない）。`grep -rn free-history tools/ web/e2e | wc -l` は 0 で、縦串も空きの記録を見ていない。Q2（直近 30 日の減り方）は本番で記録が 1 日 1 行たまることが前提で、起動の配線が外れても全部緑のまま、画面はずっと見積もりになる
+- kind: technical
+- 提案: `storage_watch::config(...)` を本番と同じ引数で呼ぶ試験（`ASHIATO_BACKUP=off` でバックアップのドライブが外れる・チャネルごとのファイル名）を足す。縦串（`tools/smoke.d/202612061200_ch30-video-originals.sh`）で、起動後に状態の置き場の `storage/free-history*.json` に 1 行あることを見る
+
+## R4. 時計が過去へ戻ると、空きの記録のそれより新しい行が全部消える
+- 成果物: `crates/server/src/storage_watch.rs`（`record`）
+- 根拠: `record()` は `rows.retain(|r| r.day <= row.day && …)` で、記録する日より後の行を落とす（`storage_watch.rs:66-75`）。一時の試験（走らせた後に消した）で、30 日分（2026-11-08〜12-07）に 2000-01-01 の行を 1 つ記録すると `after_reset_to_2000=1`（30 行が 1 行になる）。1 日戻るだけでも、その日より後の行が 1 つ消える（`after_one_day_back=29`）。
+  PC の時計が電池切れで初期値に戻るなどで 1 回でも起きると、測った空きの記録は戻らず、減り方は 30 日のあいだ見積もりに戻る（D7 の反転条件は「ファイルが壊れた」だけを見ている）
+- kind: technical
+- 提案: 最後の行より前の日の値が来たら、記録を書かずに飛ばす（バックアップの `clock_skip` と同じ扱い）。時計が戻る場合の試験を 1 本足す
+
+## R5. 「動画を受け取らない前の S-01 には、24 時間送らずに待つ」の 24 時間が、試験では 1 時間と 25 時間の間でしか挟まれていない
+- 成果物: `collector-android/app/src/main/kotlin/dev/ashiato/collector/OriginalUploader.kt`（`VIDEO_NOT_ACCEPTED_WAIT`）/ `collector-android/app/src/test/kotlin/dev/ashiato/collector/Ch30VideoOriginalTest.kt`
+- 根拠: `VIDEO_NOT_ACCEPTED_WAIT` を `Duration.ofHours(24)` → `ofHours(2)` に変えて `:app:testDebugUnitTest --tests "*Ch30VideoOriginalTest*"` → rc=0（13 本・fail 0）。試験は「1 時間後は読まない・25 時間後に送る」だけを見ている（tasks 6.1）ので、2〜25 時間のどの値でも通る。design D13（仮）の値で本人の答えではないが、Scenario の名前は「24 時間」と言っている
+- kind: daily
+- 提案: 23 時間 59 分では飛ばし、24 時間で送る境の試験にする
+
+## R6. spec の「原本の量がソースごとに出る」の「0.79 GB」は、同じ Requirement の「小数 1 桁」では出せない。e2e は spec の値を使っていないので、この食い違いが見えていない
+- 成果物: `openspec/changes/ch30-store-video-originals/specs/data-durability/spec.md`（画面の Requirement）/ `web/src/mediaStorage.ts`（`gbLabel`）/ `web/e2e/ch30-media-storage.spec.ts`
+- 根拠: Requirement は「量を GB（1024 の 3 乗）で小数 1 桁」、Scenario の THEN は「動画 17 件・0.79 GB」。`node -e` で `gbLabel` と同じ式を走らせると `0.79 → "0.8 GB"`。e2e の印の先（`ch30-media-storage.spec.ts:92-97`）は写真 3.0 GB・動画 1.5 GB という別の値で確かめていて、spec の GIVEN（1,068 件・2.9 GB・17 件・0.79 GB・動画の待ち 2 件）を使っていない。ほかの画面の Scenario（C: 931 GiB・空き 49 GiB・24 日）も e2e は D: 1000 GB・400 GB・150 日で確かめている
+- kind: daily
+- 提案: Scenario の「0.79 GB」を「0.8 GB」に直す（spec の側）。e2e の値を spec の GIVEN に寄せると、文言と数値の主張をそのまま観測できる
+
+## 作業ツリーの確認
+
+壊したものはすべて `git checkout -- <file>` で戻した（Rust 14 回の走らせで 16 か所・Kotlin 4 回の走らせで 10 か所・一時の試験 1 回）。始める前の `git status --porcelain` は空、終えた後に差があるのはこのファイルだけ。`tools/smoke.sh` が試験用の DB を止めたので、`tools/db.sh up -d --wait db` と `tools/db-roles.sh` で上げ直した。
+
+## code-verify の結論
+- 結論: 不一致（6 件。R1・R2・R3・R4・R5・R6）。申告した 13 項目の検証コマンドは、この席で走らせ直して全部一致した
+- 確かめた範囲: tasks の全検証コマンド（cargo の全体 2621 本・clippy・携帯の単体の全体・エミュレータの MediaCaptureInstrumentedTest・e2e・vitest・smoke・検査 7 本（check-* 6 本と check_scenarios））、固定値の python での再計算、ガードと本人の決定の値を壊す試し（Rust 16 か所・Kotlin 10 か所）、一時の試験 2 本（R1・R4）、要件の置き換えと ST31 への申し送りの grep
+- 見ていない範囲: Windows の実物（`sysinfo` のドライブ名 `C:`・`icacls`/`robocopy` の手順）、配る組み立てに `ASHIATO_SERVER_TEST_FREE_BYTES` が入らないこと（`check-artifacts.sh --self-test` だけ。release は組んでいない）、エミュレータは ONLY の 1 クラスだけ、e2e は ch30 の 1 ファイルだけ、本人の携帯と本番（13.1・13.2）
