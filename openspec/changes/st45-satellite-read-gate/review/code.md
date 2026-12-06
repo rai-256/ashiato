@@ -296,6 +296,7 @@ Minor で merge を止めないもの（R にしない）: 台帳の量の道具
 - 処置: fixed D16 —— 再現した（70 万行の合成の表・ページは真ん中の 1,000 件で、直す前の形は `Rows Removed by Join Filter: 300499500`・31.5 秒）。窓のページの絞りを、ページの記録の組ごとの `[組の最小の時刻, 組の最大の時刻（消した時間の最後の終わりで頭を打つ）]` の範囲引きと、その後の組の最初の 1 行（`LATERAL … LIMIT 1`）に替えた（`page_groups`）。同じ表で 26 ms、ソースの最後のページでも 23 ms。計画（`event_by_source_time` の範囲引きと `Limit`）と、`OFFSET 0`・`IS TRUE` を外したときの計画を design D16（仮）に「計画:」として書いた。書き出し（`ExcludedScope::EXPORT`）の文字列は変わらない
 - 判定: ADDRESSED（re-review 2 @d0f4559ab7b3c3857ce6eab8cbfb69badc66f6c9）
 - 判定: ADDRESSED（re-review 3 @dfcb2b3bd70c7c8a9777c96e88b76a71fb43cfa3）
+- 判定: ADDRESSED（re-review 4 @d0d9987c929edfe2af9cbc77f2f91c53c9118166）
 
 ## R16. 公開する契約の `SatelliteRefusal.error` の説明が版 1 の値を並べるのに、記録の読み出しの 4 つの断り（`invalid_query`・`field_only_kind`・`not_approved`・`invalid_cursor`）が無い（Task 9 F2 が未処置）
 - 成果物: `crates/server/src/satellite_api.rs`（:133-138 の doc コメント）/ `docs/satellite-api/v1/openapi.json`・`docs/satellite-api/v1/README.md`（ここから生成）
@@ -444,3 +445,4 @@ Minor で merge を止めないもの（R にしない）: `satellite_read.rs:51
 - kind: technical
 - 提案: 「2 つ目の規則を当てない種類 `location`・`stay`・`place`（位置が中身の種類）」に直す。コードは変えない
 - 処置: fixed D29 —— `design.md` の D29 の「土台」の行を「2 つ目の規則を当てない種類 `location`・`stay`・`place`（位置が中身の種類）」に直した。`strip.rs:15`（`POSITION_KINDS`）と `second_rule`（:181 `!POSITION_KINDS.contains(..)`）で、この 3 つが 2 つ目の規則を当てない種類であることを確かめた。コードは変えていない
+- 判定: ADDRESSED（re-review 4 @d0d9987c929edfe2af9cbc77f2f91c53c9118166）
