@@ -90,3 +90,25 @@ Q1・Q2 の答えは、この change の spec の中で閉じる（要件の矛�
   - specs: 携帯の収集アプリが、1 GiB を超えて送れない動画を欠けにしたときに本人へ知らせる Scenario を足す（通知の文言・いつ・何回の細部は D（仮）で決めてよい。既にある空きのレベルの通知のチャネル（D（仮））と同じ経路を使うか分けるかも仮でよい）
   - tasks: 携帯の通知の Task に、送れない大きい動画の通知と、その試験（Robolectric）を足す
   - `docs/changes/CH30.md` の完了の判定 5 に、送れない大きい動画の通知を足す（spec の段）
+
+# 深掘り（第 3 回）
+
+> merge gate（2026-12-06、2 回目）: 仮で進めた design D16（送れない大きい動画の通知は 6 時間ごとの問い合わせでだけ件数を読む）と D17（CH33 の後に入る。requires に CH33）を、別の席が否とした（`provisional-review.md`）。
+> D16 は選んだ側で「通知が出るまで最長 6 時間の間に端末から消した 1 GiB 超えの動画の原本が戻らない」（`uncaptured`）を失い、失わない側が安いのに失う側を選んでいた。
+> D17 は失うものは無いが、CH33 が `requires: [CH30]` を選んだ（CH33 の `review/spec.md` R18）ので requires が循環し、どちらの順にするかが 2 つの change をまたぐ決めごとになった。
+> 台帳から外し（`provisional.py resolve`）、design の見出しの（仮）も外した。問いの一覧は `deep-questions-r3.json`（HTML は `docs/briefs/CH30-deep-r3.html`）。
+> 同じ gate の「依存: CH33（上流）の下流の PR が無い」は、この循環から来ている（Q6 の答えで解ける）。
+
+### Q5. 送れない大きい動画の通知を、いつ出すか（D16 を返した）
+
+- 出所: `provisional-review.md` D16（否）・design D16・第 2 回 Q4
+- 問い: 1 GiB を超えて送れない動画が出たとき、携帯の通知を、送れないと分かった直後に出すか、6 時間ごとの問い合わせのときに出すか
+- kind: irreversible / loss: uncaptured
+- 答え: (未回答)
+
+### Q6. CH30 と CH33 のどちらを先に入れるか（D17 を返した）
+
+- 出所: `provisional-review.md` D17（否）・design D17・CH33 の `review/spec.md` R18
+- 問い: 同じ Requirement（画像の原本は写しを作らず…）を両方が変えるので、どちらを先に archive するか。今は CH30 が `requires: [CH29, CH33]`、CH33 が `requires: [CH30]` で循環している
+- kind: daily（順の付け方だけで、どちらの順でも記録も振る舞いも失わない）
+- 答え: (未回答)
