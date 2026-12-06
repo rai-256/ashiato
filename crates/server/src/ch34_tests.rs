@@ -61,3 +61,15 @@ fn ch34_limit_constant_matches_shared_material() {
         INGEST_BODY_LIMIT_BYTES as u64
     );
 }
+
+/// 生成する API の契約に、`/ingest` の 413 が載っている（収集アプリは 413 を決まった応答として扱う。review/code.md R27）。
+#[test]
+fn ch34_openapi_lists_413_for_ingest() {
+    use utoipa::OpenApi as _;
+    let doc = serde_json::to_value(crate::ApiDoc::openapi()).unwrap();
+    assert!(
+        doc["paths"]["/ingest"]["post"]["responses"]["413"].is_object(),
+        "{}",
+        doc["paths"]["/ingest"]["post"]["responses"]
+    );
+}

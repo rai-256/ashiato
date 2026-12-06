@@ -2511,7 +2511,9 @@ static INGEST_FIELDS: contract_version::KnownFields =
 /// 正しい分は格納される —— 1 件の恒久的な失敗が後続を永久に止めないため。
 #[utoipa::path(post, path = "/ingest", request_body = Vec<IngestRequest>,
     responses((status = 200, body = Vec<IngestResult>), (status = 400, body = Vec<IngestResult>),
-              (status = 401), (status = 426)))]
+              (status = 401),
+              (status = 413, description = "本文が取り込み口の上限（2 MiB）を超える。何も格納しない（CH34）"),
+              (status = 426)))]
 pub async fn ingest(
     State(app): State<App>,
     headers: HeaderMap,

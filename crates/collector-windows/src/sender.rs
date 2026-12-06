@@ -335,7 +335,10 @@ impl Sender {
                 .filter(|i| {
                     matches!(
                         self.too_large.get(&i.id()),
-                        Some((HeldReason::Refused413(at), _)) if at.saturating_add(RETRY_413_AFTER_SEC) <= now
+                        // 時計が印の時刻より前に戻っていたら、経ったとみなす（戻った幅だけ送り直しが遅れないように。
+                        // 1 件の要求が早まるだけで何も失わない。review/code.md R24）
+                        Some((HeldReason::Refused413(at), _))
+                            if at.saturating_add(RETRY_413_AFTER_SEC) <= now || *at > now
                     )
                 })
                 .min_by_key(|i| i.id())
@@ -1905,7 +1908,8 @@ mod tests {
         now.fetch_add(sec, std::sync::atomic::Ordering::SeqCst);
     }
 
-    const DAY: u64 = RETRY_413_AFTER_SEC;
+    /// 24 時間（定数から写さず直書き。定数を変えたら試験が落ちる。review/code.md R23）
+    const DAY: u64 = 86_400;
 
     /// 先頭が `app-0-`、後ろに `app-1-` の小さな行がある溜まり。
     fn head_and_small(head_bytes: usize) -> (tempfile::TempDir, Outbox<IngestRequest>) {
@@ -2084,6 +2088,24 @@ mod tests {
         s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
         assert_eq!(t.count(), before + 1);
         assert!(is_only_head(&t.last()));
+    }
+
+    /// 印を付けた時に時計が進んでいて後で戻っても、送り直しは「戻った幅＋24 時間」遅れない
+    /// （時計が印の時刻より前にあれば、次の契機で送り直す。review/code.md R24）
+    #[test]
+    fn ch34_single413_clock_set_back_does_not_delay_the_resend() {
+        let (_tmp, mut o) = head_and_small(1_000);
+        let (mut s, now) = timed_sender();
+        let start = now.load(std::sync::atomic::Ordering::SeqCst);
+        advance(&now, 365 * DAY);
+        let _ = marked_head(&mut s, &mut o);
+        // 時計を戻す（印の 1 年前＋3 日）
+        now.store(start + 3 * DAY, std::sync::atomic::Ordering::SeqCst);
+        let ok = Scripted::new([]);
+        let f = s.flush(&mut o, &ok, Some(1), &mut quiet()).unwrap();
+        assert!(is_only_head(&ok.last()), "時計が戻った後に送り直さない");
+        assert_eq!((f.sent, f.accepted), (1, 1));
+        assert_eq!(s.too_large().count, 0);
     }
 
     // Scenario: 取り込み口の上限を超える記録は、24 時間経っても送り直さない

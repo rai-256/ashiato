@@ -10,6 +10,7 @@
 //! **収集は止めない**: 通知を出せない・覚えを読めない・書けない、のどれもログに種別だけ残して続ける。
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::Context as _;
@@ -149,6 +150,9 @@ pub struct TooLargeNotice {
     session: Mutex<BTreeSet<uuid::Uuid>>,
     /// 前の契機で出せなかった種別。同じ種別が続く間はログに出さない
     failing: Mutex<Option<&'static str>>,
+    /// 前の契機で、覚え（ファイルとメモリ）が空で送らない行も無かった。空のファイルを変えるのはこの係だけなので、
+    /// 送らない行が現れるまでファイルを読み直さない（送らない行の無い PC で毎回読まない。review/code.md R28）
+    quiet: std::sync::atomic::AtomicBool,
 }
 
 impl TooLargeNotice {
@@ -158,6 +162,7 @@ impl TooLargeNotice {
             store: NoticeStore::new(state_dir),
             session: Mutex::new(BTreeSet::new()),
             failing: Mutex::new(None),
+            quiet: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -173,6 +178,9 @@ impl TooLargeNotice {
             log(held_line(held));
         }
         let mut session = self.session.lock().unwrap_or_else(PoisonError::into_inner);
+        if held.count == 0 && session.is_empty() && self.quiet.load(Ordering::Relaxed) {
+            return;
+        }
         // ファイルに書いてある覚え（読めなければ None）。変わらない契機では書き直さない（review/code.md R10）
         let stored = match self.store.load() {
             Ok(state) => Some(state.notified),
@@ -188,7 +196,9 @@ impl TooLargeNotice {
         };
         let mut known = stored.clone().unwrap_or_default();
         known.extend(session.iter().copied());
-        if known.is_empty() && held.count == 0 {
+        let quiet = known.is_empty() && held.count == 0;
+        self.quiet.store(quiet, Ordering::Relaxed);
+        if quiet {
             return;
         }
         let pending = if known.is_empty() {
@@ -506,6 +516,35 @@ mod tests {
             .store(false, std::sync::atomic::Ordering::Relaxed);
         r.trigger(&[1], &[1]);
         assert_eq!(r.fake.shown("too-large").len(), 1);
+    }
+
+    /// 送らない行が無く覚えも空の間は、契機ごとに覚えのファイルを読まない（review/code.md R28）。
+    /// 読めないファイルを置いても「読めない」のログが出ないことで見る。送らない行が現れたら読む
+    #[test]
+    fn ch34_notice_nothing_held_does_not_read_the_memory_every_round() {
+        let mut r = Rig::new();
+        r.trigger(&[], &[]);
+        std::fs::write(r.dir.path().join("too-large-notice.json"), "{壊れた").unwrap();
+        r.trigger(&[], &[]);
+        r.trigger(&[], &[]);
+        let unreadable = |r: &Rig| {
+            r.logs
+                .iter()
+                .filter(|l| l.starts_with("kind=too_large_notice_state_unreadable "))
+                .count()
+        };
+        assert_eq!(unreadable(&r), 0, "送らない行が無いのに覚えを読んだ");
+        r.trigger(&[1], &[1]);
+        assert_eq!(unreadable(&r), 1);
+        assert_eq!(r.fake.shown("too-large").len(), 1);
+        // 知らせた行が未送信から無くなれば覚えは空に戻り、また読まなくなる
+        r.trigger(&[], &[]);
+        assert_eq!(r.remembered(), BTreeSet::new());
+        r.trigger(&[], &[]);
+        std::fs::write(r.dir.path().join("too-large-notice.json"), "{壊れた").unwrap();
+        r.trigger(&[], &[]);
+        r.trigger(&[], &[]);
+        assert_eq!(unreadable(&r), 1);
     }
 
     #[test]

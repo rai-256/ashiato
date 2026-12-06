@@ -71,6 +71,7 @@ class Ch34Single413Test {
         outbox: Outbox<IngestRequest>,
         t: Transport,
         ledger: TooLargeLedger,
+        presentOf: ((Set<String>) -> Set<String>?)? = null,
         log: (String) -> Unit = {},
     ) = Sender(
         outbox,
@@ -79,6 +80,7 @@ class Ch34Single413Test {
         dropPermanentlyRejected = true,
         heldLedger = ledger,
         clock = { now },
+        presentOf = presentOf ?: outbox::presentOf,
         log = log,
     )
 
@@ -199,9 +201,13 @@ class Ch34Single413Test {
     }
 
     /** 先頭が印を付けられた状態で、送り手と差し替えられる送り先を返す */
-    private fun marked(outbox: Outbox<IngestRequest>, ledger: TooLargeLedger): Pair<Sender<IngestRequest>, Switch> {
+    private fun marked(
+        outbox: Outbox<IngestRequest>,
+        ledger: TooLargeLedger,
+        presentOf: ((Set<String>) -> Set<String>?)? = null,
+    ): Pair<Sender<IngestRequest>, Switch> {
         val sw = Switch(Script(*refusals(4)))
-        val s = sender(outbox, sw, ledger)
+        val s = sender(outbox, sw, ledger, presentOf)
         s.flushTimes(4)
         assertEquals(1, s.tooLargeCount)
         assertEquals(1, ledger.count())
@@ -318,5 +324,59 @@ class Ch34Single413Test {
 
         assertEquals(0, second.tooLargeCount)
         assertEquals(0, ledger.count())
+    }
+
+    /** 印を付けた時に時計が進んでいて後で戻っても、送り直しは「戻った幅＋24 時間」遅れない（review/code.md R24） */
+    @Test
+    fun `印を付けた後に時計が戻ると 次の契機でその1件だけを送り直す`() {
+        val outbox = headAndTail(1_000)
+        val ledger = newLedger()
+        now += 365 * day
+        val (s, sw) = marked(outbox, ledger)
+        now -= 362 * day
+        val ok = Script()
+        sw.target = ok
+        s.flush()
+
+        assertEquals("時計が戻った後に送り直さない", listOf("head"), ok.ids().single())
+        assertEquals(0, s.tooLargeCount)
+        assertEquals(0, ledger.count())
+    }
+
+    /** 送り直しの記録の版が A を超えるとき、契機ごとに未送信の全区切りを読まない（review/code.md R26） */
+    @Test
+    fun `送り直しの記録の版がAを超えても 契機ごとに全区切りを読まず 要求も出さない`() {
+        val outbox = headAndTail(1_000)
+        val ledger = newLedger()
+        var reads = 0
+        val (s, sw) = marked(outbox, ledger, presentOf = { ids -> reads++; outbox.presentOf(ids) })
+        now += day
+        val t = Script()
+        sw.target = t
+        repeat(3) { s.flush(ContractAnswer.Version(CONTRACT_VERSION - 1)) }
+
+        assertEquals("送信の経路で全区切りを読んだ", 0, reads)
+        assertTrue(t.bodies.isEmpty())
+        assertEquals(1, s.tooLargeCount)
+    }
+
+    /** 窓に無い送り直しの記録は、全区切りでの確かめを 1 時間に 1 回までにし、無ければ印を外す（review/code.md R26） */
+    @Test
+    fun `窓に無い送り直しの記録は 全区切りを1時間に1回だけ読み 無ければ印を外す`() {
+        val outbox = headAndTail(1_000)
+        val ledger = newLedger()
+        var reads = 0
+        var answer: Set<String>? = setOf("head")
+        val (s, _) = marked(outbox, ledger, presentOf = { reads++; answer })
+        assertTrue(outbox.remove(listOf("head")))
+        now += day
+        repeat(3) { s.flush() }
+        assertEquals(1, reads)
+        assertEquals(1, s.tooLargeCount)
+        now += 60L * 60 * 1000
+        answer = emptySet()
+        s.flush()
+        assertEquals(2, reads)
+        assertEquals(0, s.tooLargeCount)
     }
 }

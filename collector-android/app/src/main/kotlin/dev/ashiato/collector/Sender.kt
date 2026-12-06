@@ -78,6 +78,11 @@ class Sender<T : Outboxable>(
     private val heldLedger: TooLargeLedger? = null,
     /** いまの時刻（ミリ秒）。413 の印を付けてから 24 時間を数える（試験で進める。CH34 / D17（仮）） */
     private val clock: () -> Long = System::currentTimeMillis,
+    /**
+     * 未送信に識別子が有るか（全区切りを読む。[Outbox.presentOf]）。試験だけが数えるために差し替える。
+     * 送信の経路では、窓で決まらないときだけ呼ぶ（[forcedBatch]。review/code.md R26）
+     */
+    private val presentOf: (Set<String>) -> Set<String>? = outbox::presentOf,
     private val onOutcome: (Outcome) -> Unit = {},
     private val log: (String) -> Unit = {},
 ) {
@@ -173,6 +178,9 @@ class Sender<T : Outboxable>(
 
         /** 413 の側の印を付けてから送り直すまで（24 時間。CH34 / D17（仮）） */
         private const val RETRY_413_AFTER_MS = 24L * 60 * 60 * 1000
+
+        /** 窓に無い送り直しの記録を、全区切りで確かめ直すまで（1 時間。review/code.md R26） */
+        private const val PRESENCE_RECHECK_MS = 60L * 60 * 1000
     }
 
     /**
@@ -249,6 +257,9 @@ class Sender<T : Outboxable>(
 
     /** 413 の側の印を付けた（または 413 で送り直して印を残した）時刻。`over_limit` は載せない（送り直さない。D17（仮））。メモリだけ */
     private val heldAt: MutableMap<String, Long> = ConcurrentHashMap()
+
+    /** [forcedBatch] が窓に無い記録を全区切りで確かめた識別子と時刻（同じ記録は [PRESENCE_RECHECK_MS] に 1 回まで） */
+    private var presenceChecked: Pair<String, Long>? = null
 
     /** 送る 1 件ぶんの本文と、その UTF-8 のバイト数 */
     private class Prepared<T>(val stored: Stored<T>, val json: String, val bytes: Int)
@@ -362,21 +373,39 @@ class Sender<T : Outboxable>(
     /**
      * その契機の要求を 1 件だけにする記録（CH34 / D15・D16（仮）・D17（仮））。1 件だけの束が 413 になって数えている途中の記録、
      * なければ 413 の印から 24 時間経った記録。ほかの束の規則（件数・バイト・半分・当たり直し）は当てない。
-     * 未送信から無くなっていれば数と印を外す。窓（先頭の 1 回分）に無いだけなら何もせず、いつもの束を組む。
+     * 未送信から無くなっていれば数と印を外す。版が A を超えていれば、その契機は送らずいつもの束を組む。
+     *
+     * 窓（先頭の 1 回分）は**版で絞らずに**読む（版で外れた行を「窓に無い」と取り違えて、契機ごとに全区切りを読まない）。
+     * 窓に無いときだけ全区切りを読んで確かめ、それも同じ記録について [PRESENCE_RECHECK_MS] に 1 回まで
+     * （`presentOf` は錠を持つので送信の経路で毎回は呼ばない。読めない区切りがあれば null で、印を外さない。review/code.md R26）。
      */
     private fun forcedBatch(upTo: Int): Forced<T>? {
         val pinned = single413?.first
         val id = pinned ?: dueRetry() ?: return null
-        val stored = outbox.headStored(MAX_BATCH, skipSet(skipped) - id, upTo).firstOrNull { it.item.id == id }
-        if (stored == null && outbox.presentOf(setOf(id))?.contains(id) == false) {
-            if (pinned != null) single413 = null else forgetTooLarge(listOf(id))
+        val window = outbox.headStored(MAX_BATCH, skipSet(skipped) - id)
+        val stored = window.firstOrNull { it.item.id == id }
+        if (stored == null) {
+            val now = clock()
+            val last = presenceChecked?.takeIf { it.first == id }?.second
+            if (last == null || last + PRESENCE_RECHECK_MS <= now || last > now) {
+                presenceChecked = id to now
+                if (presentOf(setOf(id))?.contains(id) == false) {
+                    if (pinned != null) single413 = null else forgetTooLarge(listOf(id))
+                }
+            }
+            return null
         }
-        return stored?.let { Forced(prepare(it), retry = pinned == null) }
+        if (stored.item.contractVersion > upTo) return null
+        return Forced(prepare(stored), retry = pinned == null)
     }
 
+    /**
+     * 413 の印から 24 時間経った記録。時計が印の時刻より前に戻っていたら経ったとみなす
+     * （戻った幅だけ送り直しが遅れないように。1 件の要求が早まるだけで何も失わない。review/code.md R24）
+     */
     private fun dueRetry(): String? {
         val now = clock()
-        return heldAt.entries.filter { it.key in tooLarge && it.value + RETRY_413_AFTER_MS <= now }
+        return heldAt.entries.filter { it.key in tooLarge && (it.value + RETRY_413_AFTER_MS <= now || it.value > now) }
             .minOfOrNull { it.key }
     }
 

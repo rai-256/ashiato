@@ -95,7 +95,7 @@
   携帯の `cutToBytes`（`Sender.kt:315`。先頭は `byteLimit` を見ずに載せる）も同じ形をしているが、携帯では走らせていない。
 - kind: conflict
 - 提案: どちらかに揃える。spec に「半分の規則の下でも、先頭の 1 件が半分を超えるときはその 1 件だけを送る」と例外を足すか、実装を変えてその行を飛ばし、後ろを半分以下で送るか。揃えた側を PC と携帯の両方の試験で固定する。
-- 処置: fixed D14 仮 —— spec 側に揃えた。PC と携帯の spec に「先頭の 1 件だけで断られた束の半分を超えるときは、その 1 件だけの束にする」と例外を足し、design D14（仮）と台帳に載せた。実装は今の形のまま（`sender.rs` と `Sender.kt` に注記）、PC と携帯の両方に試験（900,000 + 100,000 → 次は 900,000 の 1 件だけ → 断られたら次は後ろ）を足して固定した
+- 処置: escalated —— deep.md 第 3 回 Q4 で本人に返し、「その 1 件だけを送る（今の作り）」の答えを得た（仮の D14 は `provisional-review.md` で否となり、台帳から外した）。design D14 を本人の答えとして確定し、Task 11 で spec と試験を答えに合わせた。以下は仮で直したときの記録 —— spec 側に揃えた。PC と携帯の spec に「先頭の 1 件だけで断られた束の半分を超えるときは、その 1 件だけの束にする」と例外を足し、design D14（仮）と台帳に載せた。実装は今の形のまま（`sender.rs` と `Sender.kt` に注記）、PC と携帯の両方に試験（900,000 + 100,000 → 次は 900,000 の 1 件だけ → 断られたら次は後ろ）を足して固定した
 - 判定: ADDRESSED（re-review 1 @73deb221bd3a43225f3be028e13428e1b3d128f9）
 - 判定: ADDRESSED（re-review 3 @e0cf4af86c1a43e47e8fce167cb61b222e8e98bb）
 - 判定: ADDRESSED（re-review 5 @f6eaacdaf6d3a446f49c6fe0067b20dd6a50d4aa）
@@ -376,6 +376,7 @@ final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超�
   - Scenario は「24 時間後にその 1 件だけで送り直す」「24 時間に満たない間に…載せない」と値を名指ししている。PC の `DAY` を使う 5 本の試験（`ch34_single413_marked_row_is_resent_alone_after_24_hours` など）は、主張のうち「定数の時間が経てば送り直す」までしか観測していない（D17 は仮で、本人の答えではない）。
 - kind: technical
 - 提案: PC の試験の `DAY` を `86_400` の直書きにする（携帯と同じ形）。または `assert_eq!(RETRY_413_AFTER_SEC, 86_400)` を 1 本置く（`heartbeat.rs:336` の `HISTORY_EXPECTED_GAP_SEC` と同じ形）。
+- 処置: fixed 11.1 —— PC の試験の `DAY` を定数から写さず `86_400` の直書きにした（`sender.rs` の tests。携帯と同じ形）。`RETRY_413_AFTER_SEC` を `60 * 60` にすると `ch34_single413_resend_refused_again_waits_another_24_hours` が落ちる（`cargo test -p ashiato-collector-windows --lib ch34_single413_` → 12 passed / 1 failed）
 
 ## R24. 印を付けた時に時計が進んでいて後で戻ると、413 の印の記録の送り直しが「戻った幅＋24 時間」遅れる（PC・携帯。失いはしない）
 
@@ -389,6 +390,7 @@ final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超�
   - 記録は未送信に残る（PC は未送信、携帯は台帳）。数え直しは起動し直すと解ける（印と時刻はメモリだけ）。PC の収集アプリも携帯の常駐サービスも滅多に起動し直さないので、D17 が防ぎたい「送り先が直った後も届くのが無期限に遅れる」が、時計の戻りという spec の外の状態で戻ってくる。このプロジェクトは時計のずれを扱う Story（ST05）を持つ。
 - kind: technical
 - 提案: 24 時間の待ちを単調な時計で測る（PC は `std::time::Instant`、携帯は `SystemClock.elapsedRealtime`）。どちらもメモリだけの値なので、起動をまたがない今の持ち方と合う。または、`at > now`（時計が印の時刻より前にある）を「経った」とみなす分岐を足し、時計を戻す試験を 1 本置く。
+- 処置: fixed D17 仮 —— 印の時刻より時計が前に戻っていたら「24 時間経った」とみなす分岐を PC（`sender.rs` の送り直しの選び方 `|| *at > now`）と携帯（`Sender.kt` の `dueRetry` の `|| it.value > now`）に足した（提案の 2 つ目。注入した時計で試験できる側）。1 件の要求が早まるだけで何も失わない。design D17（仮）に 1 行足した。試験は根拠の並び（時計を 1 年進めて印 → 印の 1 年前＋3 日へ戻す → 受け付ける送り先）を PC `ch34_single413_clock_set_back_does_not_delay_the_resend`・携帯 `印を付けた後に時計が戻ると 次の契機でその1件だけを送り直す` に置き、分岐を外すとどちらも落ちる
 
 ## 手ごとの結果（2 回目）
 
@@ -477,21 +479,26 @@ final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超�
 - 根拠: A reverse proxy returns 413 once for a 1.5 MB row, then 502 for that body from then on. `single_413 = (id, 1)` never reaches 3, `forced` is always that row, and every later record (PC or phone) stays in the outbox indefinitely.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: rejected: 釘（`single_413`）を外しても、後ろの行は流れない。先頭の 1 件を含む本文に 502 を返す送り先では、釘が無くても次の束は同じ先頭から組まれる（未送信の順。1 MiB を超える行は単独の束、小さな行は後ろと同じ束）ので、どちらの作りでも要求はすべて先頭を含み、後ろは送られない。一時の試験で再現した（`sender.rs` の tests に足して走らせ、消した。未送信は先頭（1,500,000 バイト／1,000 バイト）＋1,000 バイトの行 2 件、送り先は 1 回目だけ 413・以後は先頭を含む本文に 502・含まない本文は受理、12 契機）: 今の作り `SCRATCH head=1500000 requests=12 with_head=12 tail_only=0 left=3`・`head=1000 … with_head=12 tail_only=0 left=3`、提案の直し（413 以外の応答で釘を外す一時の行を足した版）も同じ `with_head=12 tail_only=0 left=3`。後ろを止めているのは先頭の行に 502 を返す送り先で、釘ではない（D16（仮）の「413 以外の応答では数を変えない」は、413 と別の応答が交互に返る送り先で印が付かなくなるのを防ぐための形で、そのまま残す）。網の失敗・401・426 も同じで、釘の有無に依らずその契機は何も受理されない
 
 ## R26. `forcedBatch` calls `outbox.presentOf`, which reads every segment while holding the outbox lock, on the send path. Its own doc says not to use it there ('全区切りを読むので送信の経路では使わない'), and `add` waits while it runs. It runs whenever the pinned or due-for-retry row is missing from the 200-row head window. `dueRetry()` does not filter by contract version, but `headStored(..., upTo)` does. Fix: filter `dueRetry` by `contractVersion <= upTo` and use a cheap way to check that the row still exists, or skip the check when the window is short.
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt:371
 - 根拠: A 413-held row is due for its 24h retry while the server's accepted version A is below the row's version, or the row has fallen outside the window. Every flush then decodes the whole outbox under the lock (up to 2 GB), which stalls collection writes on each send.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 11.2 —— `forcedBatch`（`Sender.kt`）の窓を版で絞らずに読むようにした（版が A を超える行を「窓に無い」と取り違えて全区切りを読まない。版が A を超えれば送らず、いつもの束を組む）。窓に無いときの `presentOf` は、同じ記録について 1 時間に 1 回まで（読めない区切りがあれば null で印を外さない今の扱いは残す）。`presentOf` を Sender の引数にして試験で数える。試験 `送り直しの記録の版がAを超えても 契機ごとに全区切りを読まず 要求も出さない`（3 契機で 0 回）と `窓に無い送り直しの記録は 全区切りを1時間に1回だけ読み 無ければ印を外す`（3 契機で 1 回・1 時間後に 2 回目で印が外れる）を足した。窓を版で絞る形に戻すと前者が、1 時間の間引きを外すと後者が落ちる
 
 ## R27. `/ingest` now sets an explicit 2 MiB body limit and clients rely on a 413 reply. But the utoipa annotation that feeds the generated API contract (`src/bin/openapi.rs`) still lists only 200/400/401/426. Fix: add `(status = 413)` to the `responses(...)` of the `#[utoipa::path]` for `/ingest`.
 - 成果物: crates/server/src/lib.rs:2512
 - 根拠: Anyone writing a client from the generated OpenAPI contract never sees a 413 response, although `docs/collector-contract.md` and both collectors now treat it as a defined outcome.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 1.1 —— `/ingest` の `#[utoipa::path]` に `(status = 413, description = …)` を足し、`docs/openapi.json` を `cargo run -p ashiato-server --bin openapi` で作り直した。試験 `ch34_openapi_lists_413_for_ingest`（`ch34_tests.rs`。生成した契約の `/ingest` の応答に 413 がある）を足した
 
 ## R28. `after_send` reads `too-large-notice.json` from disk on every send, even when nothing is held and nothing has ever been notified. The module and runtime comments say this work happens only when needed. Fix: return early when `held.count == 0` and the in-memory `session` is empty and the file was already loaded once, or keep the loaded state in memory.
 - 成果物: crates/collector-windows/src/too_large_notice.rs:177
 - 根拠: A normal PC with no oversized rows still does a file read every 5 minutes for the whole session. If the state directory cannot be read, it also writes a `too_large_notice_state_unreadable` log line on every send.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 4.1 —— `TooLargeNotice` に「前の契機で覚え（ファイルとメモリ）が空で、送らない行も無かった」印を持たせ、その間は送らない行が現れるまでファイルを読まない（空のファイルを変えるのはこの係だけ）。試験 `ch34_notice_nothing_held_does_not_read_the_memory_every_round`（読めないファイルを置いても「読めない」のログが出ない・送らない行が現れたら読む・知らせた行が無くなって覚えが空に戻るとまた読まない）を足した。早く戻る行を外すと落ちる
+
