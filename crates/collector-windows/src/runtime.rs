@@ -19,7 +19,7 @@
 //! **1 回の書き込みの失敗で収集を終わらせない。** 終わると次のログオンまで戻らず、
 //! しかも次の起動の `powered-off` が「PC が止まっていた」を主張してしまう。
 //! 失敗はログに出して次の見回りでやり直し、記録は手元に抱えて積み直す。
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Utc};
@@ -43,6 +43,7 @@ use crate::outbox::Outbox;
 use crate::sender::{read_contract_answer, ContractAnswer, Sender, Transport};
 use crate::telemetry;
 use crate::time_sync::TimeSyncSource;
+use crate::too_large_notice::{self, TooLargeNotice};
 use ashiato_build_stamp::Channel;
 
 /// 見回りの間隔（design D5・**仮**）。題名だけの変化は OS からの通知が
@@ -116,6 +117,8 @@ pub struct Runtime<'a> {
     outage: Option<OutagePoller>,
     /// 「サーバを更新してください」の通知係（ST50 / design D5）。付けなければ通知は出ない
     contract_notice: Option<ContractNotice>,
+    /// 送らずに残している大きな記録の知らせ係（CH34 / design D7（仮））。付けなければ通知は出ない（ログは出る）
+    too_large_notice: Option<TooLargeNotice>,
     destination_toaster: Option<Arc<dyn destination_gate::DestinationToaster>>,
     /// 系統の違いの通知係（D12（仮））。契約の版の通知とは別の札を使う。
     channel_notice: Option<ChannelNotice>,
@@ -354,6 +357,7 @@ impl<'a> Runtime<'a> {
             clock_worker: None,
             outage: None,
             contract_notice: None,
+            too_large_notice: None,
             destination_toaster: None,
             channel_notice: None,
             update_checker: None,
@@ -398,6 +402,11 @@ impl<'a> Runtime<'a> {
     /// 「サーバを更新してください」の通知係を付ける。**付けなければ通知は出ない**（収集は続く）。
     pub fn set_contract_notice(&mut self, notice: ContractNotice) {
         self.contract_notice = Some(notice);
+    }
+
+    /// 送らずに残している大きな記録の知らせ係を付ける。**付けなければ通知は出ない**（ログと収集は続く）。
+    pub fn set_too_large_notice(&mut self, notice: TooLargeNotice) {
+        self.too_large_notice = Some(notice);
     }
 
     pub fn set_destination_toaster(
@@ -1118,10 +1127,13 @@ impl<'a> Runtime<'a> {
             // 出来事の時刻の最小で代えると日数が大きく出る（final review R10）
             // 通知を出す契機でだけ数える（未送信を全部なめるので。/code-review R25）
             let events = &self.events;
+            // 送らない印の行は数えない（入れると、送らない行が残る間は日数が増え続ける。CH34 D7）
+            let withheld: HashSet<uuid::Uuid> = self.ingest.too_large().ids.into_iter().collect();
             let oldest = || {
                 events
                     .snapshot()
                     .iter()
+                    .filter(|r| !withheld.contains(&r.id))
                     .filter_map(|r| {
                         events.enqueued_at(&r.id).or_else(|| {
                             DateTime::parse_from_rfc3339(&r.event_time)
@@ -1132,6 +1144,21 @@ impl<'a> Runtime<'a> {
                     .min()
             };
             notice.after_send(&mut self.contract_gate, now, oldest, &mut log);
+        }
+        // 送らない印の行を、ログで毎回・通知で新しい行のときだけ知らせる（CH34 D7・D8）。
+        // 通知係が無い構成でもログは出す
+        let held = self.ingest.too_large();
+        match &self.too_large_notice {
+            Some(notice) => {
+                let events = &self.events;
+                notice.after_send(
+                    &held,
+                    || events.snapshot().iter().map(|r| r.id).collect(),
+                    &mut log,
+                );
+            }
+            None if held.count > 0 => log(too_large_notice::held_line(&held)),
+            None => {}
         }
     }
 
@@ -2866,6 +2893,229 @@ mod tests {
             1,
             "測り直しでは問い合わせない"
         );
+    }
+
+    /// 札ごとに数える偽の通知の口（送らない行の通知と、契約の版の通知）。
+    #[derive(Debug, Default)]
+    struct Ch34Toasts {
+        too_large: std::sync::Mutex<Vec<String>>,
+        contract: std::sync::Mutex<Vec<String>>,
+    }
+    impl crate::too_large_notice::TooLargeToaster for Ch34Toasts {
+        fn show_too_large(&self, xml: &str) -> anyhow::Result<()> {
+            self.too_large.lock().unwrap().push(xml.into());
+            Ok(())
+        }
+    }
+    impl crate::contract_notice::ContractToaster for Ch34Toasts {
+        fn show_contract(&self, xml: &str) -> anyhow::Result<()> {
+            self.contract.lock().unwrap().push(xml.into());
+            Ok(())
+        }
+        fn dismiss_contract(&self) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// 版は合うが送りは通らない送り先（行が未送信に残る）。
+    #[derive(Debug)]
+    struct Ch34Stuck;
+    impl Transport for Ch34Stuck {
+        fn get(&self, _: &str) -> anyhow::Result<Reply> {
+            Ok(Reply {
+                status: 200,
+                body: format!(
+                    r#"{{"contract_version":{}}}"#,
+                    crate::contract::CONTRACT_VERSION
+                ),
+                headers: Default::default(),
+            })
+        }
+        fn post(&self, _: &str, _: &str, _: u32) -> anyhow::Result<Reply> {
+            anyhow::bail!("止まっている")
+        }
+    }
+
+    /// 1 件で取り込み口の上限を超える行（URL・題名・原文を持つ）。積めば送らない印が付く。
+    fn ch34_huge_row(base: &IngestRequest) -> IngestRequest {
+        let mut r = base.clone();
+        r.id = uuid::Uuid::new_v4();
+        r.payload["app_name"] =
+            serde_json::json!("x".repeat(crate::sender::INGEST_BODY_LIMIT_BYTES));
+        r.payload["url"] = serde_json::json!("https://secret.example/private");
+        r.payload["title"] = serde_json::json!("秘密の題名");
+        r.raw = r#"{"url":"https://secret.example/private","title":"秘密の題名"}"#.into();
+        r
+    }
+
+    /// 送らない行が積まれた実行時の組み立て（ログと通知。送る契機は `send_at`）。
+    fn ch34_rt_with_huge_row<'a>(
+        cfg: &Config,
+        transport: &'a Ch34Stuck,
+        toasts: &Arc<Ch34Toasts>,
+    ) -> (Runtime<'a>, uuid::Uuid) {
+        let mut rt = Runtime::new(
+            cfg,
+            zone(),
+            Engine::new(Exclusions::default()),
+            transport,
+            ClockInputs {
+                reference: Arc::new(FixedReference::new(t(0))),
+                time_sync: Arc::new(NoTimeSync),
+                uptime: Arc::new(FixedUptime),
+            },
+            t(0),
+            Channel::Official,
+        )
+        .unwrap();
+        rt.log = capture_log;
+        rt.set_too_large_notice(TooLargeNotice::new(toasts.clone(), &cfg.state_dir));
+        let mut src = FakeSource::new("editor");
+        rt.start_at(&src, t(0), t(0));
+        run(&mut rt, &mut src, 0, 400, 10);
+        let huge = ch34_huge_row(&rt.events.snapshot()[0]);
+        let id = huge.id;
+        rt.events.add_many(vec![huge]).unwrap();
+        (rt, id)
+    }
+
+    // Scenario: 送らない記録ができると、件数を示す通知が 1 回出る
+    // Scenario: 同じ記録だけに送らない印が付いている間は、通知を出し直さない
+    // Scenario: 送らない記録のログに、本文と URL と題名が出ない
+    // Scenario: 未送信から無くなった記録は、覚えから外れる
+    #[test]
+    fn ch34_notice_runtime_notifies_once_logs_without_content_and_forgets() {
+        let (cfg, _tmp) = cfg();
+        let transport = Ch34Stuck;
+        let toasts = Arc::new(Ch34Toasts::default());
+        let _ = take_captured_logs();
+        let (mut rt, id) = ch34_rt_with_huge_row(&cfg, &transport, &toasts);
+        rt.send_at(t(410));
+        rt.send_at(t(420));
+        let shown = toasts.too_large.lock().unwrap().clone();
+        assert_eq!(shown.len(), 1, "同じ 1 件のままの次の契機では出ない");
+        assert!(shown[0].contains("1 件の記録が大きすぎて送れません。PC に残しています。"));
+        let logs = take_captured_logs();
+        let held: Vec<&String> = logs
+            .iter()
+            .filter(|l| l.starts_with("kind=send_too_large_held "))
+            .collect();
+        assert_eq!(held.len(), 2, "契機ごとに 1 行");
+        assert!(held[0].contains("count=1") && held[0].contains("bytes="));
+        assert!(held[0].contains("error=over_limit"));
+        for l in &logs {
+            assert!(
+                !l.contains("secret.example") && !l.contains("秘密の題名"),
+                "{l}"
+            );
+        }
+        let memory = cfg.state_dir.join("too-large-notice.json");
+        assert!(std::fs::read_to_string(&memory)
+            .unwrap()
+            .contains(&id.to_string()));
+        // 未送信から無くなった後の契機で、覚えから外れる
+        rt.events.remove(&[id]).unwrap();
+        rt.send_at(t(430));
+        assert!(!std::fs::read_to_string(&memory)
+            .unwrap()
+            .contains(&id.to_string()));
+        assert_eq!(toasts.too_large.lock().unwrap().len(), 1);
+    }
+
+    // Scenario: 起動し直しても、同じ記録で通知を出し直さない
+    #[test]
+    fn ch34_notice_runtime_restart_does_not_notify_again() {
+        let (cfg, _tmp) = cfg();
+        let transport = Ch34Stuck;
+        let toasts = Arc::new(Ch34Toasts::default());
+        let (mut rt, _) = ch34_rt_with_huge_row(&cfg, &transport, &toasts);
+        rt.send_at(t(410));
+        assert_eq!(toasts.too_large.lock().unwrap().len(), 1);
+        // 起動し直し: 未送信の行と覚えのファイルは残り、印（メモリ）は消える。同じ行に印が付き直す
+        let mut rt2 = Runtime::new(
+            &cfg,
+            zone(),
+            Engine::new(Exclusions::default()),
+            &transport,
+            ClockInputs {
+                reference: Arc::new(FixedReference::new(t(0))),
+                time_sync: Arc::new(NoTimeSync),
+                uptime: Arc::new(FixedUptime),
+            },
+            t(0),
+            Channel::Official,
+        )
+        .unwrap();
+        rt2.set_too_large_notice(TooLargeNotice::new(toasts.clone(), &cfg.state_dir));
+        assert!(!rt2.events.is_empty(), "未送信の行は起動し直しても残る");
+        rt2.send_at(t(500));
+        rt2.send_at(t(510));
+        assert_eq!(toasts.too_large.lock().unwrap().len(), 1);
+    }
+
+    // Scenario: 送らない記録は、契約の版の通知の日数に数えない
+    #[test]
+    fn ch34_notice_contract_days_ignore_withheld_rows() {
+        #[derive(Debug)]
+        struct Old;
+        impl Transport for Old {
+            fn get(&self, _: &str) -> anyhow::Result<Reply> {
+                Ok(Reply {
+                    status: 200,
+                    body: r#"{"contract_version":1}"#.to_string(),
+                    headers: Default::default(),
+                })
+            }
+            fn post(&self, _: &str, _: &str, _: u32) -> anyhow::Result<Reply> {
+                anyhow::bail!("止まっている")
+            }
+        }
+        let (cfg, _tmp) = cfg();
+        let mut rt = Runtime::new(
+            &cfg,
+            zone(),
+            Engine::new(Exclusions::default()),
+            &Old,
+            ClockInputs {
+                reference: Arc::new(FixedReference::new(t(0))),
+                time_sync: Arc::new(NoTimeSync),
+                uptime: Arc::new(FixedUptime),
+            },
+            t(0),
+            Channel::Official,
+        )
+        .unwrap();
+        let toasts = Arc::new(Ch34Toasts::default());
+        rt.set_contract_notice(ContractNotice::new(toasts.clone()));
+        rt.set_too_large_notice(TooLargeNotice::new(toasts.clone(), &cfg.state_dir));
+        let mut src = FakeSource::new("editor");
+        rt.start_at(&src, t(0), t(0));
+        run(&mut rt, &mut src, 0, 400, 10);
+        // 版 2 で積んで残している行（2 日前）と、送らない印の付く行（30 日前）
+        let base = rt.events.snapshot()[0].clone();
+        let kept = IngestRequest {
+            id: uuid::Uuid::new_v4(),
+            ..base.clone()
+        };
+        let (kept_id, huge) = (kept.id, ch34_huge_row(&base));
+        let huge_id = huge.id;
+        let all: Vec<uuid::Uuid> = rt.events.snapshot().iter().map(|r| r.id).collect();
+        rt.events.add_many_at(vec![kept], 2).unwrap();
+        rt.events.add_many(vec![huge]).unwrap();
+        let now = t(1_000);
+        for id in all {
+            rt.events
+                .set_enqueued_at_for_test(id, now - Duration::days(2));
+        }
+        rt.events
+            .set_enqueued_at_for_test(kept_id, now - Duration::days(2));
+        rt.events
+            .set_enqueued_at_for_test(huge_id, now - Duration::days(30));
+        rt.send_at(now);
+        let shown = toasts.contract.lock().unwrap().clone();
+        assert_eq!(shown.len(), 1);
+        assert!(shown[0].contains("未送信 2 日分"), "{}", shown[0]);
+        assert_eq!(toasts.too_large.lock().unwrap().len(), 1);
     }
 
     /// Scenario: 契約の版で止まると PC に通知が 1 回出る

@@ -167,6 +167,8 @@ pub struct Withheld {
     pub count: usize,
     /// 送らない行を 1 件ずつ送るときの本文のバイト数の合計
     pub bytes: usize,
+    /// そのうち、1 件で `INGEST_BODY_LIMIT_BYTES` を超えるために送らない行の件数（残りは 413 で断られた行）
+    pub over_limit: usize,
     /// 送らない行の識別子（昇順）
     pub ids: Vec<uuid::Uuid>,
 }
@@ -210,6 +212,11 @@ impl Sender {
         Withheld {
             count: ids.len(),
             bytes: self.too_large.values().sum(),
+            over_limit: self
+                .too_large
+                .values()
+                .filter(|b| **b > INGEST_BODY_LIMIT_BYTES)
+                .count(),
             ids,
         }
     }
