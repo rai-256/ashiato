@@ -707,6 +707,7 @@ open class LocationService : Service() {
                         newId = newId,
                     ),
                     log = { Log.i(TAG, it) },
+                    missing = originalPipeline.reporter,
                 )
                 MediaScanDriver(scanner, newMediaTimer(), onOutcome = onOutcome)
             },

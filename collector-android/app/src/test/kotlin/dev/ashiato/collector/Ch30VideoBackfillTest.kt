@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
+package dev.ashiato.collector
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+/**
+ * CH30: 記録だけ送った動画を、一度だけ原本の送り待ちに足す（design D3（仮））。
+ * 「前の版が記録だけ送った」状態は、走査で台帳を作ってから送り待ちの行と済んだ印だけを消して作る。
+ */
+class Ch30VideoBackfillTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private fun OriginalHarness.video(id: Long, body: String) {
+        env.listing.dateAddedSec = env.wall.minusSeconds(3600).epochSecond
+        env.listing.putVideo(PRIMARY, id, "DCIM/Camera/", "VID_$id.mp4", body)
+    }
+
+    /** 前の版が記録だけを送った状態にする（台帳は残し、送り待ちの行と流し込みの済んだ印を消す） */
+    private fun OriginalHarness.asLeftByOldVersion() {
+        env.originals.removeAll(env.originals.all().map { it.sha256 })
+        env.store.saveCursor(env.store.loadCursor().copy(videoOriginalsBackfilled = false))
+    }
+
+    private fun OriginalHarness.reconcile() {
+        env.advanceHours(25)
+        env.scan()
+    }
+
+    // Scenario: 記録だけ送った動画は、一度だけ原本の送り待ちに足される
+    @Test
+    fun a_video_recorded_only_is_added_to_the_original_queue_once() {
+        val h = OriginalHarness(tmp.newFolder())
+        h.video(1, "recorded only")
+        h.env.scan()
+        val sha = h.env.originals.all().single().sha256
+        h.asLeftByOldVersion()
+        assertEquals(0, h.env.originals.all().size)
+
+        h.reconcile()
+        val row = h.env.originals.all().single()
+        assertEquals(sha, row.sha256)
+        assertEquals(MEDIA_VIDEO_SOURCE, row.source)
+        assertTrue(row.backlog)
+        assertEquals(ORIGINAL_READY, row.state)
+        assertEquals("", row.recordId)
+        assertEquals(1, row.contractVersion)
+        assertEquals(PRIMARY, row.volume)
+        assertEquals(1L, row.mediaId)
+        assertTrue(h.env.store.loadCursor().videoOriginalsBackfilled)
+        assertEquals("記録は送り直さない", 1, h.env.photos().size)
+
+        // 送り終えて行が無くなった後の 2 度目の突き合わせでは、足し直さない
+        h.env.originals.removeAll(listOf(sha))
+        h.reconcile()
+        assertEquals(0, h.env.originals.all().size)
+    }
+
+    // Scenario: 記録だけ送った動画が端末から消えていれば、送り待ちに足さず欠けにする
+    @Test
+    fun a_recorded_video_gone_from_the_device_is_reported_missing_not_queued() {
+        val h = OriginalHarness(tmp.newFolder())
+        h.video(1, "gone later")
+        h.env.scan()
+        val sha = h.env.originals.all().single().sha256
+        h.asLeftByOldVersion()
+        h.env.listing.remove(PRIMARY, 1)
+
+        h.reconcile()
+        assertEquals(0, h.env.originals.all().size)
+        val report = h.missing.snapshot().single()
+        assertEquals(sha, report.sha256)
+        assertEquals("vanished", report.reason)
+        assertEquals(MEDIA_VIDEO_SOURCE, report.logicalSource)
+
+        h.reconcile()
+        assertEquals("欠けは一度だけ", 1, h.missing.snapshot().size)
+    }
+
+    @Test
+    fun a_photo_is_never_added_by_the_backfill() {
+        val h = OriginalHarness(tmp.newFolder())
+        h.photo(1, "a photo")
+        h.env.scan()
+        h.asLeftByOldVersion()
+        h.reconcile()
+        assertEquals(0, h.env.originals.all().size)
+        assertEquals(0, h.missing.snapshot().size)
+    }
+
+    @Test
+    fun an_unreadable_cursor_does_not_break_the_ledger_rows() {
+        val dir = tmp.newFolder()
+        val h = OriginalHarness(dir)
+        h.video(1, "kept")
+        h.env.scan()
+        val before = h.env.originals.all().single()
+        File(dir, "media/$MEDIA_LEDGER_DIR/cursor.json").writeText("{ not json")
+        h.reconcile()
+        assertEquals(listOf(before), h.env.originals.all())
+        assertFalse(h.env.store.loadCursor().lastFullReconcile == null)
+    }
+}

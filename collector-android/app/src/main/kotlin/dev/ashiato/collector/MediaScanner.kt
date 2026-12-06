@@ -78,6 +78,8 @@ class MediaScanner(
     private val store: MediaLedgerStore,
     private val env: MediaScanEnvironment,
     private val log: (String) -> Unit = {},
+    /** 流し込みで端末から消えていた動画の原本の欠け `vanished` を報告する口（CH30 D3）。無ければ報告しない */
+    private val missing: OriginalMissingReporter? = null,
 ) {
     /**
      * 読み進めた印の保存や台帳の更新が重ならないよう 1 本ずつ。
@@ -172,6 +174,12 @@ class MediaScanner(
         private val seen = HashSet<Pair<String, Long>>()
         private val stale = ArrayList<Slot>()
 
+        /** この契機で一覧に見えた項目（流し込みが台帳の行から送り待ちの行を作る材料。CH30 D3） */
+        private val listed = HashMap<Pair<String, Long>, MediaListed>()
+
+        /** 一度きりの流し込みをこの契機でやり切った（カーソルに済んだ印を書いてよい） */
+        private var backfilled = false
+
         fun run() {
             for (volume in volumes) {
                 versions[volume] = listing.version(volume)
@@ -179,7 +187,11 @@ class MediaScanner(
                 openLedger(volume)
             }
             for (volume in volumes) scanVolume(volume)
-            if (full && level == MediaAccess.FULL && !held) judgeVanished()
+            if (full && level == MediaAccess.FULL && !held) {
+                if (!cursor.videoOriginalsBackfilled) backfillVideos()
+                judgeVanished()
+                backfilled = !cursor.videoOriginalsBackfilled && !held
+            }
             advanceCursor()
         }
 
@@ -251,6 +263,7 @@ class MediaScanner(
         private fun handle(volume: String, item: MediaListed) {
             val id = item.row.mediaId
             seen += volume to id
+            listed[volume to id] = item
             val entry = if (volume in untrusted) null else ledgers.getValue(volume)[id]
             if (entry != null && unchanged(entry, item)) return
             listedSources += sourceOf(item, entry)
@@ -342,6 +355,59 @@ class MediaScanner(
             }
         }
 
+        /**
+         * 一度きりの流し込み（CH30 D3）。記録だけ送って原本の送り待ちに無い動画を、一覧の項目から行を作って足す。
+         * 一覧に無い動画は足さず、原本の欠け `vanished` を報告する（消えた事実の記録は [judgeVanished] が出す）。
+         * 全部の突き合わせで、消えた事実の判定の前に走る（判定が台帳の行を外す前に読む）。
+         */
+        private fun backfillVideos() {
+            val originals = store.originals
+            val liveHashes = index.hashesWhere { !it.stale && (it.fresh || (it.volume to it.entry.mediaId) in seen) }
+            for (volume in volumes) {
+                for (entry in ledgers.getValue(volume).values.toList()) {
+                    if (entry.source != MEDIA_VIDEO_SOURCE || originals.get(entry.sha256) != null) continue
+                    val item = listed[volume to entry.mediaId]
+                    when {
+                        item == null -> if (entry.sha256 !in liveHashes) reportVanishedOriginal(entry)
+                        item.trashed || !unchanged(entry, item) -> Unit
+                        !originals.queue(backfillRow(item, entry)) -> {
+                            markHeld(volume)
+                            failedStages[entry.source] = MediaStage.LEDGER
+                        }
+                    }
+                }
+            }
+        }
+
+        private fun reportVanishedOriginal(entry: LedgerEntry) {
+            val row = OriginalEntry(
+                sha256 = entry.sha256,
+                volume = "",
+                mediaId = entry.mediaId,
+                source = entry.source,
+                size = entry.size,
+                backlog = true,
+                dateAdded = 0L,
+                queuedAt = at.toEpochMilli(),
+                state = ORIGINAL_READY,
+                recordId = "",
+            )
+            missing?.report(row, OriginalMissingReason.VANISHED)
+        }
+
+        private fun backfillRow(item: MediaListed, entry: LedgerEntry) = OriginalEntry(
+            sha256 = entry.sha256,
+            volume = item.row.volume,
+            mediaId = item.row.mediaId,
+            source = entry.source,
+            size = item.row.sizeBytes ?: 0L,
+            backlog = true,
+            dateAdded = item.row.dateAddedSec,
+            queuedAt = at.toEpochMilli(),
+            state = ORIGINAL_READY,
+            recordId = "",
+        )
+
         /** 全部の突き合わせでだけ、台帳にあって一覧に無い項目を消えた事実にする（D5）。 */
         private fun judgeVanished() {
             val unseen = volumes.flatMap { v ->
@@ -389,7 +455,7 @@ class MediaScanner(
                 next[volume] = VolumeCursor(generation, versions[volume])
             }
             val lastFull = if (full && !held) at.toString() else cursor.lastFullReconcile
-            if (!store.saveCursor(MediaCursor(next, lastFull))) {
+            if (!store.saveCursor(MediaCursor(next, lastFull, cursor.videoOriginalsBackfilled || backfilled))) {
                 held = true
                 listedSources.forEach { failedStages[it] = MediaStage.LEDGER }
             }

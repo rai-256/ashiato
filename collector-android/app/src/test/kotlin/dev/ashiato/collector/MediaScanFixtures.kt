@@ -225,6 +225,9 @@ class MediaScanEnv(
     var location = true
     private var ids = 0
 
+    /** 原本の欠けの報告の口（無ければ報告しない） */
+    var missing: OriginalMissingReporter? = null
+
     fun newScanner() = MediaScanner(
         listing = listing,
         files = files,
@@ -239,6 +242,7 @@ class MediaScanEnv(
             newId = { "r${ids++}" },
         ),
         log = { lines += it },
+        missing = missing,
     )
 
     var scanner: MediaScanner = newScanner()

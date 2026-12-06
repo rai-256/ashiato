@@ -107,7 +107,10 @@ class OriginalHarness(dir: File, val st: TestStores = TestStores(File(dir, "stor
         "device-1",
         { env.wall },
         st.log,
-    )
+    ).also {
+        env.missing = it
+        env.scanner = env.newScanner()
+    }
     val link = OriginalRecordLink(env.originals, reporter)
     val source = FakeOriginalSource(env.listing)
     val transport = FakeOriginalTransport()
