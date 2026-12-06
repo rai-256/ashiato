@@ -158,7 +158,7 @@
 
 ## Task 9: 送信の契約の文書と、完了の判定
 
-- [ ] 9.1 `docs/collector-contract.md` の送る形（「送る間隔」の節の近く）に、束の切り方（200 件まで、かつ本文が 1,048,576 バイト以下。測るのは UTF-8 のバイト数）・取り込み口の上限 2,097,152 バイトと共有の材料 `docs/contracts/ingest-limits.json`・
+- [x] 9.1 `docs/collector-contract.md` の送る形（「送る間隔」の節の近く）に、束の切り方（200 件まで、かつ本文が 1,048,576 バイト以下。測るのは UTF-8 のバイト数）・取り込み口の上限 2,097,152 バイトと共有の材料 `docs/contracts/ingest-limits.json`・
   413 の扱い（何も取り除かず次の契機で半分。1 件で断られる行と上限を超える行は送らない印で後ろを流す。PC は残し続け、携帯は送れない記録の台帳に載せて積んでからの日数では捨てず、端末の空きを守る規則だけを掛ける）を書く。`docs/changes/CH34.md` の「完了の判定」が tasks の番号と合っていることを確かめる。
   検証: `bash -c 'grep -Fq "ingest-limits.json" docs/collector-contract.md && grep -Fq "1,048,576" docs/collector-contract.md && grep -Fq "413" docs/collector-contract.md'` rc=0
   検証: `python3 scripts/check_scenarios.py . ch34-collector-send-byte-limit` rc=0
