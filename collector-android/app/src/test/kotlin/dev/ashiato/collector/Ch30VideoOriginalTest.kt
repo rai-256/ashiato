@@ -21,6 +21,25 @@ class Ch30VideoOriginalTest {
         env.listing.putVideo(PRIMARY, id, "DCIM/Camera/", "VID_$id.mp4", body)
     }
 
+    // 番号が振り直されただけの大きい動画は、行を付け替えるだけで新しく積まないので、手元の数えの契機にしない（code.md R25）
+    @Test
+    fun a_renumbered_large_video_does_not_trigger_the_local_count_again() {
+        val h = OriginalHarness(tmp.newFolder())
+        h.env.listing.dateAddedSec = h.env.wall.epochSecond
+        h.env.listing.putVideo(PRIMARY, 1, "DCIM/Camera/", "VID_1.mp4", "large clip", size = 2L shl 30)
+        h.scan()
+        assertEquals("積んだ走査の後に 1 回", 1, h.env.largeVideoCalls)
+        val sha = h.env.originals.all().single().sha256
+        h.acceptRecords()
+
+        h.env.listing.rebuild(PRIMARY, shift = 500)
+        h.advanceMs(3_600_000)
+        h.scan()
+
+        assertEquals("行は新しい番号に付け替わった", 501L, h.env.originals.get(sha)?.mediaId)
+        assertEquals("付け替えだけの走査では呼ばない", 1, h.env.largeVideoCalls)
+    }
+
     // Scenario: 動画を撮ると、原本が D-02 に入る
     @Test
     fun a_new_video_reaches_the_original_store_byte_for_byte() {
@@ -230,6 +249,50 @@ class Ch30VideoOriginalTest {
         assertEquals("起動し直した後に 1 回だけ試す", 2, h.transport.puts.size)
         restarted.run()
         assertEquals("その後はまた待つ", 2, h.transport.puts.size)
+    }
+
+    // Scenario: 動画を受け取らない前の S-01 には、動画の本文を送らずに待つ
+    @Test
+    fun an_old_server_found_by_the_probe_gets_no_video_body_at_all() {
+        val h = OriginalHarness(tmp.newFolder())
+        h.video(1, "a video")
+        h.photo(2, "a photo", hoursAgo = 0)
+        h.scan()
+        h.acceptRecords()
+        h.videosAccepted = false
+
+        assertEquals("写真だけ送る", 1, h.uploader.run())
+        assertEquals("動画の本文は送らない（PUT も HEAD も無い）", listOf(h.shaOf(2)), h.transport.puts)
+        assertTrue(h.shaOf(1) !in h.transport.heads)
+        assertEquals("問い合わせは 1 回", 1, h.videoProbes)
+        assertEquals("行は消えず、欠けにもならない", 1, h.env.originals.all().size)
+        assertTrue(h.missingReports().isEmpty())
+
+        // 24 時間に 1 分足りない間は、問い合わせも本文も送らない
+        h.advanceMs(Duration.ofHours(24).minusMinutes(1).toMillis())
+        assertEquals(0, h.uploader.run())
+        assertEquals(1, h.videoProbes)
+
+        // 24 時間後、S-01 が新しくなっていれば問い合わせの後に本文を送る
+        h.advanceMs(Duration.ofMinutes(1).toMillis())
+        h.videosAccepted = true
+        assertEquals(1, h.uploader.run())
+        assertTrue(h.shaOf(1) in h.transport.stored)
+        assertEquals(2, h.videoProbes)
+    }
+
+    // 受け取ると分かった後は問い合わせ直さない（同じ起動の間）
+    @Test
+    fun a_server_that_accepts_videos_is_probed_once() {
+        val h = OriginalHarness(tmp.newFolder())
+        h.video(1, "first video")
+        h.video(2, "second video")
+        h.scan()
+        h.acceptRecords()
+        h.videosAccepted = true
+
+        assertEquals(2, h.uploader.run())
+        assertEquals(1, h.videoProbes)
     }
 
     private fun OriginalHarness.refuseForSpace() {

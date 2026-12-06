@@ -343,6 +343,28 @@ open class LocationService : Service() {
     protected open fun newStorageGet(): (String) -> Outcome =
         HttpTransport({ Config.baseUrl }, { Config.apiToken }, "/media/storage")::get
 
+    /**
+     * S-01 が動画の原本を受け取るかの軽い問い合わせ（D13（仮）。code.md R20）。動画を受け取る S-01 だけが `GET /media/storage` を持つので、
+     * 2xx なら受け取る、404 なら受け取らない（この change より前の S-01）、それ以外は分からない
+     */
+    private fun newVideoProbe(): () -> Boolean? {
+        val get = newVideoProbeGet()
+        return {
+            when (val outcome = get(storageQueryString(Config.userId))) {
+                is Outcome.Responded -> when (outcome.status) {
+                    in java.net.HttpURLConnection.HTTP_OK until java.net.HttpURLConnection.HTTP_MULT_CHOICE -> true
+                    java.net.HttpURLConnection.HTTP_NOT_FOUND -> false
+                    else -> null
+                }
+                else -> null
+            }
+        }
+    }
+
+    /** 動画を受け取るかの問い合わせを打つ口（`GET /media/storage`。空きの通知の問い合わせとは別に数える）。**試験だけが差し替える**。 */
+    protected open fun newVideoProbeGet(): (String) -> Outcome =
+        HttpTransport({ Config.baseUrl }, { Config.apiToken }, "/media/storage")::get
+
     /** `GET /outages` に問い合わせの文字列を付けて打つ口。**試験だけが差し替える**。 */
     protected open fun newOutageGet(): (String) -> Outcome =
         HttpTransport({ Config.baseUrl }, { Config.apiToken }, "/outages")::get
@@ -1193,6 +1215,7 @@ open class LocationService : Service() {
                 access = { readMediaPermissions().forScanner() },
                 unmetered = ::readUnmetered,
                 now = { Instant.now() },
+                videosAccepted = newVideoProbe(),
             ),
             log = { Log.i(TAG, it) },
             canSend = { destinationGate.maySend },

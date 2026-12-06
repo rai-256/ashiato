@@ -219,6 +219,7 @@
   (b) は tasks 14.1・design D16 が「新しく撮った動画も、D3（仮）の過去ぶんの流し込みも」と名指しする契機だが、どの試験も流し込みで 1 GiB 超えの動画を積んでいない（`Ch30VideoBackfillTest` 5 本も通る）
 - kind: technical
 - 提案: 上の場面（欠けの報告が置き場に残ったまま、届かない間に次の 1 本を撮る）を `Ch30UnsavedVideoNoticeTest` に 1 本足す。流し込みで 1 GiB 超えの動画を積んだ走査の後に、問い合わせなしで通知が出る試験を 1 本足す
+- 処置: fixed D16 — 欠けの置き場の項と流し込みの契機を試験で固定した。`Ch30UnsavedVideoNoticeTest` に、根拠の場面（記録は受理されるが `/media/missing` だけ届かず報告が置き場に残る → 次の 1 本を撮る → 2 本・音つき）をそのまま 1 本（`欠けの報告が送れずに残ったまま、届かない間に撮った次の 1 本でも鳴る`）と、`LocalUnsavedVideos` を直に数える 1 本（台帳の大きい動画 1 + 置き場の too_large の動画の報告 1 = 2、写真の報告は数えない）を足した。`Ch30VideoBackfillTest` に、流し込みで 1 GiB 超えの動画を積んだ走査の後に手元の数えの契機（`onLargeVideoQueued`）が 1 回呼ばれる試験と、1 GiB 以下なら呼ばれない試験を足した（試験の足場 `MediaScanEnv` に呼ばれた回数を数える口を足した）。(a) を当てると前の 2 本、(b) を当てると流し込みの 1 本が落ちることを確かめた
 
 ## R16. R1・R8 の直し（`next_set_estimate`）の 2 つの項 —— 前の完全の組にある原本を引くこと・増分の見込み（前の増分の 2 倍）—— は、外しても `ch30_` と `st30_` が全部通る
 - 成果物: `crates/server/src/backup/run.rs`（`next_set_estimate`）/ `crates/server/src/ch30_tests.rs`（`ch30_wiring_next_backup_counts_originals_not_yet_in_a_full_set`）
@@ -227,6 +228,7 @@
   どちらも前回 R1・R8 が指摘した「画面と携帯のレベルがバックアップ本体の判定と食い違う」の再発を許す。算術の例（走らせていない）: 完全の組の後に増分 1 つで動画 30 GiB を写した置き場（DB 2 GiB）で、完全の見込み 32 GiB・増分の見込み 64 GiB。S1 だとしきい値は 52 GiB、本体の判定は 84 GiB 要るので、空き 70 GiB では画面は `ok` のまま増分の回が `NoSpace` で止まる。S2 だと、前の完全の組に入っている原本も全部見込みに数えるので、組が取れているのに `backup_stopped` と携帯が鳴る
 - kind: technical
 - 提案: `ch30_wiring_` に、前の完全の組の目録がある置き場（目録に入っている原本は見込みに入らない）と、前の増分の組がある置き場（見込みが前の増分の 2 倍になる）の 2 本を足す
+- 処置: fixed D8 — `ch30_wiring_` に 2 本足した。`…skips_originals_already_in_the_last_full_set`（前の完全の組の目録に a.mp4 3000 が載り、目録に無い b.mp4 1000 だけ見込みに入る: DB 500 → 1500）と `…uses_twice_the_previous_incremental`（前の増分の組の大きさの 2 倍が完全の見込みより大きければそれ）。どちらも `next_set_estimate` と本番の組み立て（`storage_watch::config` の `next_backup`）の両方を見る。S1（増分の側を外す）で後者、S2（目録を None）で前者が落ちることを確かめた
 
 ## 作業ツリーの確認（第 2 回）
 
@@ -263,51 +265,60 @@
 - 根拠: Free space is 14 GiB. The phone uploads 1 GiB videos one after another over the LAN, about 10 s each, all inside one 60 s window. Each check does 14 − 1 ≥ 10 against the cached 14 GiB and passes. After six videos the drive has about 8 GiB free, below the floor that is meant to stop the DB and server running out of space.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D5 — `has_room_for` が受け取ると決めた本文の大きさを、使い回す空き（`measured`）から引く。60 秒の間に続けて来る本文は前に受け取ると決めた分を引いた空きで確かめる（受け取れずに終わった分は次に測るときに戻る）。試験 `ch30_floor_reused_measurement_subtracts_bodies_already_accepted`（下限 + 2.5 本ぶんの空きで 3 本を 10 秒おきに送ると、1・2 本目は 201・3 本目は 503、測ったのは 1 回）。引く行を外すと落ちることを確かめた
 
 ## R18. The refusing state (`low.since`) only clears inside `has_room_for`, which runs only when a PUT or HEAD arrives. `GET /media/storage` reports `refusing` from `low.since.is_some()` without measuring again. Also, after a large body has been refused, the state stays on until free − `refused_need` ≥ floor. Fix: re-check the current free space in `storage_get` (or `storage_low()`), and clear `since` or `refused_need` when the refused row no longer exists.
 - 成果物: crates/server/src/media.rs:452
 - 根拠: A 1 GiB video is refused. The user frees space so free is 10.5 GiB, which is enough for photos. Either nothing is sent while the row is backing off, or only small photos arrive, so `since` never clears. The web page and the phone notification keep showing 'refusing (originals not accepted)' even though originals are being accepted.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D5 — 断っている間は、状態を読むとき（`App::media_storage_low` → `MediaConfig::storage_low_at`。`GET /media/storage` が使う）にも空きを確かめ（60 秒の使い回しは同じ）、断った本文のうち最も大きいものを引いても下限が残れば断っている状態を終える（ログの「戻った」も同じ 1 行）。携帯は 503 の行を最大 1 時間空けて試し直すので、空きを空けた後もその間「断っている」と出し続けていた。根拠の後半（10.5 GiB の空きで 1 GiB を断った後も `refusing` のまま）は spec と design D5（仮）が定める「断っている」の定義（`review/code.md` R9 の直し）どおりなので変えない（試験 `…keeps_refusing_while_the_refused_body_does_not_fit` で固定）。spec（device-collection）の定義に「断っているかを読み出すときに空きを確かめる」と Scenario「空きが戻れば、原本が来なくても状態を読むときに断っている状態が終わる」を足し、design D5（仮）に書いた。試験 `ch30_floor_reading_the_state_ends_refusing_once_space_is_back`（読むときの確かめを外すと落ちる）
 
 ## R19. `LocalUnsavedVideos.count()` can count the same video twice. It counts ledger rows over the size limit and also `too_large` reports in the missing outbox. `settle()` adds the report before it removes the ledger row, and it runs on the uploader thread, separate from `pollLocal` and the outage executor. Because `UnsavedVideoNotice` only plays a sound when the count is above `sounded`, an inflated count raises `sounded`. Fix: count by distinct sha256 across both sets.
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/UnsavedVideoNotice.kt:104
 - 根拠: One large video is scanned and `pollLocal` runs while the uploader is between `reporter.report` and `ledger.removeAll`. The count is 2, the notification shows 2 with sound, and `sounded` = 2. Later a second real oversize video makes the true count 2, so the notification updates silently and the user gets no alert for the new video.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D19 — `LocalUnsavedVideos.count` を内容ハッシュの集まりで数える: 台帳の上限超えの動画と、置き場の too_large の動画の報告（受け取られて unread に移っていないもの）の和集合から、unread に移った報告の動画を引く。送り手が報告を足してから台帳の行を外す間に数えても 1 本。試験 `同じ動画が台帳と置き場の両方にあっても 1 本に数える`（和集合をやめて足すと落ちる）
 
 ## R20. Against a server older than CH30, the phone first finds out that videos are refused only after a full PUT of up to 1 GiB. The old server hashes the whole body before it answers `422 video_not_accepted`, and HEAD returns 404. Non-backlog videos are sent on any network, and the pause lives only in memory. So the phone can send up to 1 GiB over mobile data every 24 h, and again after each restart. Fix: probe with a cheap request before streaming (HEAD or contract version), or never send videos over metered data until a video PUT has succeeded once.
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/OriginalUploader.kt:193
 - 根拠: A phone on mobile data with the new app talks to an old server. Every 24 h, and after every app restart, it uploads a whole video that the server throws away.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D13 — 携帯は動画の本文を送る前に、`GET /media/storage`（この change で足す口。前のサーバには無く 404）で S-01 が動画を受け取るかを確かめる（`OriginalEnvironment.videosAccepted`。2xx で受け取る・404 で受け取らない・それ以外は分からない）。受け取らないと分かれば本文も `HEAD` も送らず、今の `video_not_accepted` と同じ 24 時間の待ちに入る。受け取ると分かれば起動している間は問い合わせ直さない。分からなければ今までどおり本文を送る（422 の待ちは残る）。空きの通知の問い合わせとは別の口（`newVideoProbeGet`）で打つ。spec（device-collection）に条項と Scenario「動画を受け取らない前の S-01 には、動画の本文を送らずに待つ」、design D13（仮）と `docs/collector-contract.md` の 422 の行に書いた。試験 `an_old_server_found_by_the_probe_gets_no_video_body_at_all`・`a_server_that_accepts_videos_is_probed_once`（問い合わせを外すと 2 本とも落ちる）
 
 ## R21. `next_backup` calls `next_set_estimate` on every `GET /media/storage`. That walks the whole originals tree and stats every file (`unshared_bytes`), reads the backup set manifests, and probes the chosen backup place. The phone polls this endpoint on every location heartbeat and after each too-large report, and the web page calls it on load. Now that videos are stored too, the tree is large. Fix: cache the estimate (for example, compute it once a day in the daily measure) instead of per request.
 - 成果物: crates/server/src/storage_watch.rs:551
 - 根拠: With tens of thousands of originals on a slow or USB drive, each heartbeat poll from the phone walks the whole tree on the blocking pool. Disk I/O and latency rise for uploads and backups.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D8 — `backup::run::NextSetParts`（置き場を歩いて読む部分: 前の完全の組に無い原本の和と前の増分の大きさ）を分け、`storage_watch::config` の `next_backup` は同じ置き場なら `ESTIMATE_REUSE`（10 分）使い回し、DB の大きさだけ毎回足す。design D8（仮）に書いた。試験 `ch30_wiring_next_backup_reuses_the_walk_but_not_the_database_size`（使い回す間に原本を足しても見込みは変わらず、DB の大きさは今の値）。使い回しを外すと落ちることを確かめた
 
 ## R22. The query for 'originals received in the last 30 days' joins `core.event` only on sha256 and kind. It does not filter `deleted_at IS NULL` or `logical_source`. A deleted event with a recent `event_time`, or a non-original media event with the same sha, makes the original count toward the estimated decline rate. Fix: add `e.deleted_at IS NULL` and `e.logical_source = ANY(ORIGINAL_SOURCES)`, as the other queries do.
 - 成果物: crates/server/src/storage_watch.rs:741
 - 根拠: The user deletes a recent video record, but its original row stays. `received_30d_bytes` still includes it, so the estimated days-left is too pessimistic until 30 days of history exist.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D8 — 見積もりの SQL の `core.event` に `e.deleted_at IS NULL` と `e.logical_source = ANY(ORIGINAL_SOURCES)` を足した。design D8（仮）に書いた。試験 `ch30_storage_api_estimate_skips_backfilled_originals` に、新しく撮って原本を置いた後に記録を消した動画を足した（見積もりは新しく撮った 1 本だけのまま）。絞りを外すと落ちることを確かめた
 
 ## R23. The phone notification turns bytes into 'GB' with 1e9. The web page (`gbLabel`) and the server use GiB (1024³) and also label it 'GB' ('Windows の表示と同じ'). So the same free space shows different numbers on the phone and on the web. Fix: use 1024³ to match `mediaStorage.ts`.
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/StorageNotifier.kt:691
 - 根拠: Free space is 12 GiB. The web page shows '12.0 GB' and the phone notification shows '空き 12.9 GB'.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D9 — 携帯の通知の空きを 1024 の 3 乗で GB にした（画面の `gbLabel`・サーバと同じ）。`Ch30StorageNoticeTest` の空きを 1024 の 3 乗の値（12.3 × 1024³・5 × 1024³）に直した。1e9 に戻すと 2 本落ちることを確かめた
 
 ## R24. The `mediaStorage.sourceName` map has only `c01-photo` and `c01-video`. `/media/storage` returns all four original sources, so screenshots and other images show their raw IDs on screen. Fix: add `c01-screenshot` and `c01-image` labels.
 - 成果物: web/src/messages.ts:810
 - 根拠: The status page's 'ソースごとの原本' section shows 'c01-screenshot: 記録 3 件 …' instead of a Japanese name.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D10 — `mediaStorage.sourceName` に `c01-screenshot`（スクリーンショット）と `c01-image`（カメラ以外の画像）を足した（サーバの `ORIGINAL_SOURCES` の 4 つ）。vitest `原本を持つ 4 つのソースはどれも日本語の名前で出る`
 
 ## R25. `largeVideos` goes up whenever `queueOriginal` returns true. That includes the 'nothing changed / nothing queued' branches, which return true without queuing a row. So `onLargeVideoQueued` (`pollLocal`) can fire for a scan that queued nothing. Fix: count only when a row was actually queued (`request != null` or a re-pointed existing row).
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/MediaScanner.kt:240
 - 根拠: A rescan sees an oversize video whose decision sends nothing (`request == null`, no `consumed`). `largeVideos` becomes 1 and `pollLocal` re-evaluates and redraws the notification for no reason.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D16 — 走査が `largeVideos` を数えるのは新しく行を足したとき（`request != null`）だけにした（付け替えだけ・何も変わらない項目は前の走査で数えた行）。試験 `Ch30VideoOriginalTest.a_renumbered_large_video_does_not_trigger_the_local_count_again`（番号が振り直された 1 GiB 超えの動画の走査では契機を呼ばない）。`request != null` を外すと落ちることを確かめた

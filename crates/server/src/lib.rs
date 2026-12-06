@@ -741,8 +741,9 @@ impl App {
     }
 
     /// 原本の受け取りを空きの下限で断っている状態（断り始めた時刻と断った回数。実行中だけ。CH30 D5（仮））。
+    /// 断っている間は読むときにも空きを確かめ、戻っていれば断っている状態を終える（code.md R18）。
     pub fn media_storage_low(&self) -> media::StorageLow {
-        self.media.storage_low()
+        self.media.storage_low_at(self.now())
     }
 
     /// 状態の口が読むバックアップの設定を差し替えた複製（起動の環境変数と試験）。

@@ -1342,23 +1342,48 @@ fn latest_files_elsewhere(config: &BackupConfig, written: Place) -> Option<Files
 /// 引き継ぐ書きかけの組は数えない（見込みは大きい側に寄る）。原本の置き場を読めなければ DB の分だけで数える
 /// （その回のバックアップも原本を写せずに失敗し、状態の口に出る）。
 pub fn next_set_estimate(config: &BackupConfig, at: &PlaceAt, db_bytes: u64) -> u64 {
-    let sets = sets_in(at);
-    let latest = |kind| sets.iter().rfind(|s| s.manifest.kind == kind);
-    let unshared = unshared_bytes(
-        config.media_dir.as_deref(),
-        config.archive_copy_dir.as_deref(),
-        latest(SetKind::Full).map(|s| &s.manifest.files),
-        None,
-    )
-    .unwrap_or(0);
-    let previous_incremental =
-        latest(SetKind::Incremental).and_then(|s| tree_bytes(&at.dir.join(s.name.as_str())).ok());
-    estimate_bytes(SetKind::Full, db_bytes, unshared, None).max(estimate_bytes(
-        SetKind::Incremental,
-        db_bytes,
-        0,
-        previous_incremental,
-    ))
+    NextSetParts::measure(config, at).estimate(db_bytes)
+}
+
+/// 次に取る組の見込みのうち、置き場を歩いて読む部分（DB の大きさに依らない）。
+/// 読むのは重い（原本の置き場の全部のファイルの大きさと組の目録）ので、状態の口はこれを使い回す（code.md R21）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NextSetParts {
+    /// 前の完全の組に無い原本と書庫の写しの和。
+    pub unshared: u64,
+    /// 前の増分の組の大きさ（無ければ `None`）。
+    pub previous_incremental: Option<u64>,
+}
+
+impl NextSetParts {
+    /// 置き場 `at` の組と原本の置き場を読む。
+    pub fn measure(config: &BackupConfig, at: &PlaceAt) -> Self {
+        let sets = sets_in(at);
+        let latest = |kind| sets.iter().rfind(|s| s.manifest.kind == kind);
+        let unshared = unshared_bytes(
+            config.media_dir.as_deref(),
+            config.archive_copy_dir.as_deref(),
+            latest(SetKind::Full).map(|s| &s.manifest.files),
+            None,
+        )
+        .unwrap_or(0);
+        let previous_incremental = latest(SetKind::Incremental)
+            .and_then(|s| tree_bytes(&at.dir.join(s.name.as_str())).ok());
+        Self {
+            unshared,
+            previous_incremental,
+        }
+    }
+
+    /// 完全と増分の見込みの大きい方（[`ensure_room`] と同じ [`estimate_bytes`]）。
+    pub fn estimate(self, db_bytes: u64) -> u64 {
+        estimate_bytes(SetKind::Full, db_bytes, self.unshared, None).max(estimate_bytes(
+            SetKind::Incremental,
+            db_bytes,
+            0,
+            self.previous_incremental,
+        ))
+    }
 }
 
 /// 写す見込みの大きさ（D4）を足しても置き場のドライブに余白（D22（仮））が残るかを確かめる。

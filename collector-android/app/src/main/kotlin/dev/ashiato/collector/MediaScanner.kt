@@ -299,7 +299,8 @@ class MediaScanner(
             // 記録を積めなかったときも行は残す —— `Outbox.add` は書けなくてもメモリに持ち、後で送って受理されうる。
             // 印を進めないので、次の契機は同じ行を新しい記録の識別子に付け替えて積み直す
             val queued = queueOriginal(store.originals, Placed(volume, item, content, at), decision, request)
-            if (queued && decision.source == MEDIA_VIDEO_SOURCE && (item.row.sizeBytes ?: 0L) > ORIGINAL_BODY_LIMIT) largeVideos++
+            // 数えるのは新しく行を足したときだけ（付け替え・何も変わらない項目は前に数えた行。code.md R25）
+            if (queued && request != null && isLargeVideo(decision.source, item)) largeVideos++
             val added = queued && (request == null || outbox.add(request))
             if (!queued) {
                 // 原本の送り待ちを書けなかった。記録も積まず、印を進めず、次の契機に取り直す
@@ -561,6 +562,10 @@ private fun originalEntry(
     state = ORIGINAL_AWAITING_RECORD,
     recordId = request.id,
 )
+
+/** 一覧の大きさが [ORIGINAL_BODY_LIMIT] を超える動画か（送れない大きい動画。CH30 D16） */
+private fun isLargeVideo(source: String, item: MediaListed): Boolean =
+    source == MEDIA_VIDEO_SOURCE && (item.row.sizeBytes ?: 0L) > ORIGINAL_BODY_LIMIT
 
 private fun unchanged(entry: LedgerEntry, item: MediaListed): Boolean =
     entry.size == (item.row.sizeBytes ?: 0L) &&

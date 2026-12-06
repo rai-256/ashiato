@@ -807,7 +807,12 @@ const ja = {
     estimatedNote: "30 日ぶんの空きの記録がまだ無いので、置いた原本の量から見積もっています",
     growth: (yearly: string, guide: string): string => `年あたりの増え方 ${yearly}（目安: 年 ${guide}）`,
     sourcesHeading: "ソースごとの原本",
-    sourceName: { "c01-photo": "写真", "c01-video": "動画" } as Record<string, string>,
+    sourceName: {
+      "c01-photo": "写真",
+      "c01-screenshot": "スクリーンショット",
+      "c01-image": "カメラ以外の画像",
+      "c01-video": "動画",
+    } as Record<string, string>,
     source: (name: string, records: number, stored: string, waiting: number): string =>
       `${name}: 記録 ${records} 件 / 原本 ${stored} / 待ち ${waiting} 件`,
     sourceNoOriginal: (name: string, records: number): string => `${name}: 記録 ${records} 件`,

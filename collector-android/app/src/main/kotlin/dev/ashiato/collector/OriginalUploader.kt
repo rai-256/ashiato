@@ -75,6 +75,11 @@ class OriginalEnvironment(
     val now: () -> Instant,
     /** 送る本文の上限（[ORIGINAL_BODY_LIMIT]。試験だけが小さくする） */
     val bodyLimit: Long = ORIGINAL_BODY_LIMIT,
+    /**
+     * S-01 が動画の原本を受け取るかの軽い問い合わせ（D13（仮）。code.md R20）。真は受け取る、偽は受け取らない（この change より前の S-01）、
+     * null は分からない（届かない・問い合わせを持たない）。分からなければ今までどおり本文を送り、`422 video_not_accepted` で待つ
+     */
+    val videosAccepted: () -> Boolean? = { null },
 )
 
 /** 1 行の送りの結果。 */
@@ -101,7 +106,8 @@ private sealed interface First {
  *
  * - 順: 新しい画像 → 新しい動画 → 過去ぶんの画像 → 過去ぶんの動画（新しいものは `queued_at` の古い順、過去ぶんは `date_added` の新しい順）
  * - 通信: `backlog = false` はどの通信でも、`backlog = true` は従量制でない通信のときだけ（動画も同じ。CH30 D2）
- * - 動画を受け取らない前の S-01（`422 video_not_accepted`）には、24 時間は動画の行を飛ばす（画像は送る。D13（仮））
+ * - 動画を受け取らない前の S-01（`422 video_not_accepted`、または動画の本文の前の問い合わせ [OriginalEnvironment.videosAccepted] が偽）には、
+ *   24 時間は動画の行を飛ばす（画像は送る。D13（仮））
  * - 一覧の大きさが上限を超える行は、`HEAD` の前に欠け `too_large` にして消す
  * - 送る前に `HEAD` で問い合わせる。受け取り済みなら**ファイルを読まずに**行を消す
  * - 2 回読む: 1 回目でハッシュを確かめ（記録のハッシュと違えば `changed`）、合えば 2 回目で読みながら `PUT`
@@ -126,6 +132,9 @@ class OriginalUploader(
 
     /** この時刻（エポックミリ秒）まで動画の行を飛ばす。実行中だけ持つ（起動し直したら 1 回試し直す。D13（仮）） */
     private var videoPausedUntilMs = Long.MIN_VALUE
+
+    /** S-01 が動画を受け取ると問い合わせで分かったか（実行中だけ。分かるまでは動画の本文の前に問い合わせる。D13（仮）） */
+    private var videosConfirmed = false
 
     /** いま [run] が走っている（呼び手が重ねて起こさないための目安） */
     val busy: Boolean get() = running.get()
@@ -217,10 +226,27 @@ class OriginalUploader(
     }
 
     private fun attempt(row: OriginalEntry): Step = try {
-        exchange.send(row)
+        videoGate(row) ?: exchange.send(row)
     } catch (_: IOException) {
         // 読んでいる途中で切れた。待てば戻りうるので欠けにしない
         Step.Retry("read_failed", stop = false)
+    }
+
+    /**
+     * 動画の本文を送る前に、S-01 が動画を受け取るかを軽い問い合わせで確かめる（D13（仮）。code.md R20）。
+     * 前の S-01 は 1 GiB までの本文を全部読んでから `422` を返すので、本文で確かめるとモバイル通信で 1 本ぶんを捨てる。
+     * 受け取らないと分かれば本文を送らずに待ちに入る。上限を超える行は本文を送らないので問い合わせない
+     */
+    private fun videoGate(row: OriginalEntry): Step? {
+        if (!row.isVideo() || videosConfirmed || row.size > env.bodyLimit) return null
+        return when (env.videosAccepted()) {
+            true -> {
+                videosConfirmed = true
+                null
+            }
+            false -> Step.Retry(VIDEO_NOT_ACCEPTED, stop = false)
+            null -> null
+        }
     }
 
     private fun scheduleRetry(row: OriginalEntry) {

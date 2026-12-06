@@ -12,7 +12,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -27,6 +29,8 @@ class Ch30UnsavedVideoNoticeTest {
     private val manager: NotificationManager get() = app.getSystemService(NotificationManager::class.java)
     private val logs = mutableListOf<String>()
     private val prefsName = "ch30_unsaved_${System.nanoTime()}"
+
+    @get:Rule val tmp = TemporaryFolder()
 
     private fun grant() = shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
 
@@ -351,6 +355,76 @@ class Ch30UnsavedVideoNoticeTest {
 
         assertEquals("自宅に保存されていない動画が 2 本あります", title())
         assertFalse("音つき", silent(unsaved()!!))
+    }
+
+    // 欠けの報告が置き場に残ったまま（受け取られていない）届かなくなり、次の 1 本を撮る（code.md R15。第 4 回 Q7）
+    @Test
+    fun `欠けの報告が送れずに残ったまま、届かない間に撮った次の 1 本でも鳴る`() = configured {
+        grant()
+        val service = start()
+        service.reply = { path, n ->
+            if (path == "/media/missing") {
+                Outcome.Unreachable("test")
+            } else {
+                Outcome.Responded(200, (1..n).joinToString(",", "[", "]") { """{"accepted":true}""" })
+            }
+        }
+        service.scanLargeVideo(1)
+        service.sendRound()
+        assertTrue("報告は送ろうとした: ${service.posted.map { it.first }}", service.posted.any { it.first == "/media/missing" })
+        assertEquals("自宅に保存されていない動画が 1 本あります", title())
+
+        service.scanLargeVideo(2)
+
+        assertEquals("置き場に残った報告の 1 本と、次の 1 本", "自宅に保存されていない動画が 2 本あります", title())
+        assertFalse("音つき", silent(unsaved()!!))
+    }
+
+    private fun ledgerIn(dir: java.io.File) = OriginalLedger(java.io.File(dir, "originals.jsonl"))
+
+    private fun largeRow(sha: String) = OriginalEntry(
+        sha256 = sha,
+        volume = "external_primary",
+        mediaId = 1,
+        source = "c01-video",
+        size = gib2,
+        backlog = false,
+        dateAdded = 0,
+        queuedAt = 0,
+        state = ORIGINAL_READY,
+        recordId = "r1",
+    )
+
+    // 台帳の行と置き場の報告は足して数える（置き場に残った報告も 1 本。code.md R15）
+    @Test
+    fun `手元の件数は、台帳の大きい動画と置き場に残った欠けの報告を足す`() {
+        val dir = tmp.newFolder()
+        val ledger = ledgerIn(dir)
+        val outbox = Outbox.inDir(java.io.File(dir, "missing"), MediaMissingReport.serializer()) {}
+        val local = LocalUnsavedVideos(ledger, outbox)
+        assertTrue(ledger.queue(largeRow("b".padEnd(64, '0'))))
+        assertTrue(outbox.add(missing("a")))
+        assertTrue(outbox.add(missing("p", source = "c01-photo")))
+
+        assertEquals(2, local.count())
+    }
+
+    // 送り手は欠けの報告を足してから台帳の行を外すので、その間に数えても 1 本（code.md R19）
+    @Test
+    fun `同じ動画が台帳と置き場の両方にあっても 1 本に数える`() {
+        val dir = tmp.newFolder()
+        val ledger = ledgerIn(dir)
+        val outbox = Outbox.inDir(java.io.File(dir, "missing"), MediaMissingReport.serializer()) {}
+        val local = LocalUnsavedVideos(ledger, outbox)
+        val report = missing("a")
+        assertTrue(ledger.queue(largeRow(report.sha256)))
+        assertTrue(outbox.add(report))
+
+        assertEquals(1, local.count())
+
+        // 受け取られて unread に移った報告の動画は、台帳に残っていても手元では数えない
+        local.markCounted(listOf(report.id))
+        assertEquals(0, local.count())
     }
 
     @Test

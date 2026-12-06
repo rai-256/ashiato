@@ -117,12 +117,24 @@ class OriginalHarness(dir: File, val st: TestStores = TestStores(File(dir, "stor
     var unmetered = true
     var access = MediaAccess.FULL
     val lines = mutableListOf<String>()
+
+    /** 動画を受け取るかの問い合わせの答え（null は分からない。既定）と、問い合わせた回数（CH30 D13（仮）） */
+    var videosAccepted: Boolean? = null
+    var videoProbes = 0
     val uploader = OriginalUploader(
         env.originals,
         source,
         transport,
         reporter,
-        OriginalEnvironment(access = { access }, unmetered = { unmetered }, now = { env.wall }),
+        OriginalEnvironment(
+            access = { access },
+            unmetered = { unmetered },
+            now = { env.wall },
+            videosAccepted = {
+                videoProbes++
+                videosAccepted
+            },
+        ),
         log = { lines += it },
     )
 

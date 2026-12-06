@@ -82,7 +82,7 @@ class UnsavedVideoNotice(private val prefs: SharedPreferences) {
  * 手元で数える、サーバの件数にまだ入っていない送れない大きい動画の本数（CH30 D16・D19（仮））。
  * 原本の送り待ちの台帳にある一覧の大きさが上限を超える `c01-video` の行と、未送信の欠けの置き場にある
  * `too_large` の `c01-video` の報告。受け取られた報告は [UnsavedVideoNotice.unread] に移るので、置き場から消えるまでの間は
- * ここで数えない（[markCounted]。二重に数えない）。
+ * ここで数えない（[markCounted]。二重に数えない）。台帳と置き場の両方にある動画は内容ハッシュで 1 本に数える。
  */
 class LocalUnsavedVideos(
     private val originals: OriginalLedger,
@@ -99,10 +99,17 @@ class LocalUnsavedVideos(
 
     @Synchronized
     fun count(): Int {
-        val inLedger = originals.all().count { it.source == MEDIA_VIDEO_SOURCE && it.size > limit }
         val reports = missing.snapshot()
         counted.retainAll(reports.map { it.id }.toSet())
-        return inLedger + reports.count { it.isTooLargeVideo() && it.id !in counted }
+        val (read, unread) = reports.filter { it.isTooLargeVideo() }.partition { it.id in counted }
+        // 同じ動画を内容ハッシュで 1 本に数える。送り手は欠けの報告を足してから台帳の行を外すので、その間は両方にある
+        // （code.md R19）。受け取られて unread に移った報告の動画は、台帳に残っていてもここでは数えない
+        val shas = originals.all()
+            .filter { it.source == MEDIA_VIDEO_SOURCE && it.size > limit }
+            .mapTo(HashSet()) { it.sha256 }
+        shas += unread.map { it.sha256 }
+        shas -= read.map { it.sha256 }.toSet()
+        return shas.size
     }
 }
 

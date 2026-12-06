@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use sysinfo::{DiskRefreshKind, Disks};
 
 use crate::backup::plan::{japan_date, GIB, MARGIN_BYTES};
-use crate::backup::run::{BackupConfig, DriveSpace};
+use crate::backup::run::{BackupConfig, DriveSpace, NextSetParts};
 use crate::media::FREE_FLOOR;
 use crate::purge_compaction::{Clock, POLL};
 use crate::{authorize, internal_at, App};
@@ -40,6 +40,9 @@ pub const SOON_MARGIN_BYTES: u64 = 10 * GIB;
 pub const YEARLY_GUIDE_BYTES: u64 = 100 * GIB;
 /// 空きの記録を読む上限（これを超えたら壊れているとみなして空から始める）。
 const MAX_HISTORY_BYTES: u64 = 4 * 1024 * 1024;
+/// 次に取る組の見込みのうち置き場を歩いて読む部分を使い回す間（code.md R21）。
+/// バックアップは 1 日 1 回なので、見込みが 10 分遅れてもレベルの決め方は変わらない。
+pub const ESTIMATE_REUSE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 // ---------------------------------------------------------------------------
 // 空きの記録（D7（仮））
@@ -546,10 +549,30 @@ pub fn config(
     let (backup_dirs, next_backup): (Dirs, Estimate) = match backup {
         Some(config) if !backup_off => {
             let (dirs, estimate) = (config.clone(), config.clone());
+            // 置き場を歩いて読む部分は、同じ置き場なら ESTIMATE_REUSE の間使い回す。携帯は生存信号のたびにこの口を読むので、
+            // 読むたびに原本の置き場の全部のファイルを数えない（code.md R21）
+            let reused: std::sync::Mutex<Option<(std::time::Instant, PathBuf, NextSetParts)>> =
+                std::sync::Mutex::default();
             (
                 Arc::new(move || vec![dirs.current_place().dir]),
                 Arc::new(move |db| {
-                    crate::backup::run::next_set_estimate(&estimate, &estimate.current_place(), db)
+                    let at = estimate.current_place();
+                    let mut slot = reused
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let parts = match slot.as_ref() {
+                        Some((when, dir, parts))
+                            if *dir == at.dir && when.elapsed() < ESTIMATE_REUSE =>
+                        {
+                            *parts
+                        }
+                        _ => {
+                            let parts = NextSetParts::measure(&estimate, &at);
+                            *slot = Some((std::time::Instant::now(), at.dir.clone(), parts));
+                            parts
+                        }
+                    };
+                    parts.estimate(db)
                 }),
             )
         }
@@ -730,6 +753,7 @@ async fn too_large_videos(
 
 /// DB の大きさと、直近 30 日に撮って直近 30 日に置いた原本の量。
 /// 撮影日時が 30 日より前の原本（過去ぶんの一度きりの流し込み・溜まっていた送り待ち）は、これからの減り方ではないので数えない（code.md R12）。
+/// 撮影日時を見る記録は、消していない・原本を持つソースのものだけ（消した記録や別のソースの同じハッシュで数えない。code.md R22）。
 async fn forecast_inputs(
     pool: &sqlx::PgPool,
     user: uuid::Uuid,
@@ -740,10 +764,12 @@ async fn forecast_inputs(
           WHERE o.user_id = $1 AND o.received_at > $2
             AND EXISTS (SELECT 1 FROM core.event e
                          WHERE e.user_id = o.user_id AND e.event_time > $2
+                           AND e.deleted_at IS NULL AND e.logical_source = ANY($3)
                            AND e.payload->>'kind' = 'media' AND e.payload->>'sha256' = o.sha256)",
     )
     .bind(user)
     .bind(now - chrono::TimeDelta::days(i64::try_from(WINDOW_DAYS).unwrap_or(30)))
+    .bind(crate::media::ORIGINAL_SOURCES.to_vec())
     .fetch_one(pool)
     .await?;
     let database: i64 = sqlx::query_scalar("SELECT pg_database_size(current_database())")

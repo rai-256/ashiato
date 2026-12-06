@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 import { describe, expect, it } from "vitest";
-import { daysLeftLabel, durationLabel, gbLabel, levelLabel, missingReasonLabel, STORAGE_DOC, tooLargeLine } from "../mediaStorage";
+import { daysLeftLabel, durationLabel, gbLabel, levelLabel, missingReasonLabel, sourceLabel, STORAGE_DOC, tooLargeLine } from "../mediaStorage";
 
 describe("原本の置き場の文言", () => {
   it("量は 1024 の 3 乗の GB で小数 1 桁", () => {
@@ -30,6 +30,16 @@ describe("原本の置き場の文言", () => {
   it("欠けの理由は日本語・知らない理由はそのまま", () => {
     expect(missingReasonLabel("too_large")).toBe("大きすぎた");
     expect(missingReasonLabel("new_reason")).toBe("new_reason");
+  });
+
+  it("原本を持つ 4 つのソースはどれも日本語の名前で出る", () => {
+    // 返すソースはサーバの ORIGINAL_SOURCES（media.rs）と同じ 4 つ（code.md R24）
+    for (const s of ["c01-photo", "c01-screenshot", "c01-image", "c01-video"]) {
+      expect(sourceLabel(s)).not.toBe(s);
+    }
+    expect(sourceLabel("c01-screenshot")).toBe("スクリーンショット");
+    expect(sourceLabel("c01-image")).toBe("カメラ以外の画像");
+    expect(sourceLabel("zzz")).toBe("zzz");
   });
 
   it("動画の長さと送れない動画の行", () => {

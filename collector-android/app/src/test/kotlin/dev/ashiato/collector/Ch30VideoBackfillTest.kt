@@ -16,9 +16,9 @@ import java.io.File
 class Ch30VideoBackfillTest {
     @get:Rule val tmp = TemporaryFolder()
 
-    private fun OriginalHarness.video(id: Long, body: String) {
+    private fun OriginalHarness.video(id: Long, body: String, size: Long? = null) {
         env.listing.dateAddedSec = env.wall.minusSeconds(3600).epochSecond
-        env.listing.putVideo(PRIMARY, id, "DCIM/Camera/", "VID_$id.mp4", body)
+        env.listing.putVideo(PRIMARY, id, "DCIM/Camera/", "VID_$id.mp4", body, size = size)
     }
 
     /** 前の版が記録だけを送った状態にする（台帳は残し、送り待ちの行と流し込みの済んだ印を消す） */
@@ -92,6 +92,38 @@ class Ch30VideoBackfillTest {
         h.env.scan() // 時間を進めない
         assertEquals(1, h.env.originals.all().size)
         assertTrue(h.env.store.loadCursor().videoOriginalsBackfilled)
+    }
+
+    // 過去ぶんの流し込みで 1 GiB を超える動画を積んだ走査も、手元の数えの契機になる（design D16。code.md R15）
+    @Test
+    fun a_large_video_added_by_the_backfill_triggers_the_local_count() {
+        val h = OriginalHarness(tmp.newFolder())
+        h.video(1, "recorded only, too large", size = 2L shl 30)
+        h.env.scan()
+        h.asLeftByOldVersion()
+        h.env.largeVideoCalls = 0
+
+        h.reconcile()
+        assertEquals("流し込みで行を足した", 1, h.env.originals.all().size)
+        assertEquals("走査の後に 1 回", 1, h.env.largeVideoCalls)
+
+        // 足し直さない 2 度目の突き合わせでは呼ばない
+        h.reconcile()
+        assertEquals(1, h.env.largeVideoCalls)
+    }
+
+    // 1 GiB 以下の動画を流し込んでも、手元の数えの契機にしない
+    @Test
+    fun a_small_video_added_by_the_backfill_does_not_trigger_the_local_count() {
+        val h = OriginalHarness(tmp.newFolder())
+        h.video(1, "recorded only")
+        h.env.scan()
+        h.asLeftByOldVersion()
+        h.env.largeVideoCalls = 0
+
+        h.reconcile()
+        assertEquals(1, h.env.originals.all().size)
+        assertEquals(0, h.env.largeVideoCalls)
     }
 
     @Test

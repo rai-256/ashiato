@@ -424,6 +424,44 @@ async fn ch30_floor_head_not_yet_ends_refusing() {
     );
 }
 
+// Scenario: 空きが戻れば、原本が来なくても状態を読むときに断っている状態が終わる
+#[tokio::test]
+async fn ch30_floor_reading_the_state_ends_refusing_once_space_is_back() {
+    let tmp = Tmp::new();
+    let free = free_of(FREE_FLOOR + GIB / 2);
+    let app = floor_app(tmp.made(), &free, &free_of(0)).await;
+    let user = testdb::user();
+    let bytes = unique_bytes("read-ends");
+    let sha = video(&app, user, &bytes, 10).await;
+    let (code, _) = put_len(&app, &sha, user, &bytes, None).await;
+    assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
+    free.store(FREE_FLOOR + 30 * GIB, Ordering::SeqCst);
+    assert!(
+        later(&app, 30).media_storage_low().since.is_some(),
+        "60 秒の間は前に測った空きのまま"
+    );
+    let low = later(&app, 120).media_storage_low();
+    assert_eq!(
+        low.since, None,
+        "原本も問い合わせも来ないまま、読むときに終わる"
+    );
+    assert_eq!(low.refused, 1, "断った回数は残る");
+}
+
+// 空きが戻っていても、断った本文を引くと下限を割るなら、読むときにも終えない（D5（仮）の「断っている」の定義のまま）
+#[tokio::test]
+async fn ch30_floor_reading_the_state_keeps_refusing_while_the_refused_body_does_not_fit() {
+    let tmp = Tmp::new();
+    let free = free_of(FREE_FLOOR + GIB / 2);
+    let app = floor_app(tmp.made(), &free, &free_of(0)).await;
+    let user = testdb::user();
+    let bytes = unique_bytes("read-keeps");
+    let sha = video(&app, user, &bytes, 10).await;
+    let (code, _) = put_len(&app, &sha, user, &bytes, None).await;
+    assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(later(&app, 120).media_storage_low().since.is_some());
+}
+
 // Scenario: 大きい動画を断った後に小さい写真を受け取っても、断っている状態は終わらない
 #[tokio::test]
 async fn ch30_floor_small_photo_does_not_end_refusing_a_big_video() {
@@ -456,6 +494,37 @@ async fn ch30_floor_small_photo_does_not_end_refusing_a_big_video() {
         .filter(|l| l.contains("ch30_floor_small_photo") && l.contains("media_storage_low"))
         .count();
     assert_eq!(lines, 1, "断り始めの 1 行だけ: {log}");
+}
+
+/// 使い回す 60 秒の間に続けて来る本文は、前に受け取ると決めた分を引いた空きで確かめる（code.md R17）。
+#[tokio::test]
+async fn ch30_floor_reused_measurement_subtracts_bodies_already_accepted() {
+    let tmp = Tmp::new();
+    let root = tmp.made();
+    let user = testdb::user();
+    let bodies: Vec<Vec<u8>> = ["r1", "r2", "r3"].iter().map(|t| unique_bytes(t)).collect();
+    let n = bodies[0].len() as u64;
+    assert!(bodies.iter().all(|b| b.len() as u64 == n));
+    // 測った空きは下限 + 2.5 本ぶん。1 本目・2 本目は入り、3 本目を入れると下限を割る
+    let probes = free_of(0);
+    let app = floor_app(root.clone(), &free_of(FREE_FLOOR + 2 * n + n / 2), &probes).await;
+    let mut codes = Vec::new();
+    for (i, bytes) in bodies.iter().enumerate() {
+        let sha = video(&app, user, bytes, 10).await;
+        let at = later(&app, i64::try_from(i).unwrap() * 10);
+        codes.push(put_len(&at, &sha, user, bytes, Some(bytes.len())).await.0);
+    }
+    assert_eq!(probes.load(Ordering::SeqCst), 1, "60 秒の間は測り直さない");
+    assert_eq!(
+        codes,
+        [
+            StatusCode::CREATED,
+            StatusCode::CREATED,
+            StatusCode::SERVICE_UNAVAILABLE
+        ],
+        "受け取った 2 本を引いた空きでは 3 本目が下限を割る"
+    );
+    assert_eq!(placed(&root).len(), 2);
 }
 
 #[tokio::test]
@@ -1496,6 +1565,20 @@ mod storage_api {
         .await;
         let (code, _) = put_len(&app, &old_sha, user, &old, Some(old.len())).await;
         assert_eq!(code, StatusCode::CREATED);
+        // 新しく撮ったが記録を消した動画。原本は置き場に残るが、これからの減り方には数えない（code.md R22）
+        let erased = unique_bytes("erased-clip-with-a-body-that-is-longer-than-the-recent");
+        let erased_sha = video(&app, user, &erased, 10).await;
+        let (code, _) = put_len(&app, &erased_sha, user, &erased, Some(erased.len())).await;
+        assert_eq!(code, StatusCode::CREATED);
+        sqlx::query(
+            "UPDATE core.event SET deleted_at = now(), deleted_by = 'test'
+              WHERE user_id = $1 AND payload->>'sha256' = $2",
+        )
+        .bind(user)
+        .bind(&erased_sha)
+        .execute(&app.pool)
+        .await
+        .unwrap();
         let (code, body, text) = get(&app, user, Auth::Web).await;
         assert_eq!(code, StatusCode::OK, "{text}");
         let drive = &body["drives"][0];
@@ -1637,5 +1720,128 @@ mod wiring {
         );
         let watch = storage_watch::config(Some(media), Some(&config), false).unwrap();
         assert_eq!((watch.next_backup)(500), 3500);
+    }
+
+    /// 置き場 `sets` に目録だけの組を 1 つ置く（`media` は目録に載せる原本の相対の場所と大きさ）。
+    fn put_set(
+        sets: &Path,
+        name: &str,
+        kind: &str,
+        seq: u64,
+        media: &[(&str, u64)],
+    ) -> std::path::PathBuf {
+        let dir = sets.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let files: Vec<_> = media
+            .iter()
+            .map(|(path, size)| serde_json::json!({ "path": path, "size": size, "sha256": "00" }))
+            .collect();
+        let manifest = serde_json::json!({
+            "kind": kind,
+            "seq": seq,
+            "depends_on": null,
+            "taken_at": "2026-12-01T03:00:00Z",
+            "db_manifest_sha256": "00",
+            "place": "default",
+            "media": { "files": files, "added": [], "removed": [] },
+            "archive_copy": { "files": [], "added": [], "removed": [] },
+            "skipped_links": 0,
+        });
+        std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+        dir
+    }
+
+    fn media_with(root: &Path, files: &[(&str, usize)]) -> std::path::PathBuf {
+        let media = root.join("media");
+        for (path, size) in files {
+            let file = media.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, vec![0_u8; *size]).unwrap();
+        }
+        media
+    }
+
+    // 前の完全の組の目録に同じ場所と大きさで載っている原本は、次の組の見込みに入らない（バックアップ本体の
+    // `unshared_bytes` と同じ。code.md R16）
+    #[test]
+    fn ch30_wiring_next_backup_skips_originals_already_in_the_last_full_set() {
+        let tmp = tempfile::tempdir().unwrap();
+        let media = media_with(
+            tmp.path(),
+            &[("2026/12/a.mp4", 3000), ("2026/12/b.mp4", 1000)],
+        );
+        let config = backup(tmp.path(), Channel::Official, &[]);
+        put_set(
+            &config.current_place().dir,
+            "20261201T030000Z-full",
+            "full",
+            1,
+            &[("2026/12/a.mp4", 3000)],
+        );
+        assert_eq!(
+            next_set_estimate(&config, &config.current_place(), 500),
+            1500,
+            "DB 500 + 目録に無い b.mp4 の 1000"
+        );
+        let watch = storage_watch::config(Some(media), Some(&config), false).unwrap();
+        assert_eq!((watch.next_backup)(500), 1500);
+    }
+
+    // 前の増分の組があれば、増分の見込み（前の増分の 2 倍）が完全の見込みより大きいときはそれを使う（code.md R16）
+    #[test]
+    fn ch30_wiring_next_backup_uses_twice_the_previous_incremental() {
+        let tmp = tempfile::tempdir().unwrap();
+        let media = media_with(tmp.path(), &[("2026/12/a.mp4", 3000)]);
+        let config = backup(tmp.path(), Channel::Official, &[]);
+        let sets = config.current_place().dir;
+        put_set(
+            &sets,
+            "20261201T030000Z-full",
+            "full",
+            1,
+            &[("2026/12/a.mp4", 3000)],
+        );
+        let incr = put_set(
+            &sets,
+            "20261202T030000Z-incr",
+            "incremental",
+            2,
+            &[("2026/12/a.mp4", 3000)],
+        );
+        std::fs::create_dir_all(incr.join("media")).unwrap();
+        std::fs::write(incr.join("media").join("v.mp4"), vec![0_u8; 5000]).unwrap();
+        let incr_bytes = 5000 + std::fs::metadata(incr.join("manifest.json")).unwrap().len();
+        assert_eq!(
+            next_set_estimate(&config, &config.current_place(), 500),
+            2 * incr_bytes,
+            "完全の見込みは DB 500 だけ・増分は前の増分の 2 倍"
+        );
+        let watch = storage_watch::config(Some(media), Some(&config), false).unwrap();
+        assert_eq!((watch.next_backup)(500), 2 * incr_bytes);
+    }
+
+    // 置き場を歩いて読む部分は使い回し、DB の大きさだけは毎回の値で足す（code.md R21）
+    #[test]
+    fn ch30_wiring_next_backup_reuses_the_walk_but_not_the_database_size() {
+        let tmp = tempfile::tempdir().unwrap();
+        let media = media_with(tmp.path(), &[("2026/12/a.mp4", 3000)]);
+        let config = backup(tmp.path(), Channel::Official, &[]);
+        let watch = storage_watch::config(Some(media.clone()), Some(&config), false).unwrap();
+        assert_eq!((watch.next_backup)(500), 3500);
+        std::fs::write(
+            media.join("2026").join("12").join("b.mp4"),
+            vec![0_u8; 1000],
+        )
+        .unwrap();
+        assert_eq!(
+            (watch.next_backup)(600),
+            3600,
+            "使い回す間は置き場を歩き直さない（b.mp4 はまだ数えない）が、DB は今の大きさ"
+        );
+        assert_eq!(
+            next_set_estimate(&config, &config.current_place(), 600),
+            4600,
+            "歩き直せば b.mp4 も入る"
+        );
     }
 }

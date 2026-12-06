@@ -37,7 +37,8 @@ class Ch30StorageNoticeTest {
 
     private fun silent(n: Notification) = n.groupAlertBehavior == Notification.GROUP_ALERT_SUMMARY
 
-    private fun body(level: String, free: Long = 12_300_000_000, days: Long? = 20): Outcome.Responded {
+    /** 既定の空きは 12.3 × 1024³ バイト（画面と同じ GiB で 12.3 GB。code.md R23） */
+    private fun body(level: String, free: Long = 13_207_024_435, days: Long? = 20): Outcome.Responded {
         val daysJson = days?.toString() ?: "null"
         return Outcome.Responded(
             200,
@@ -167,7 +168,7 @@ class Ch30StorageNoticeTest {
         grant()
         val reply = Outcome.Responded(
             200,
-            """{"level":"backup_stopped","drives":[{"name":"C:\\secret","roles":["original"],"free_bytes":5000000000,""" +
+            """{"level":"backup_stopped","drives":[{"name":"C:\\secret","roles":["original"],"free_bytes":5368709120,""" +
                 """"lines":[{"kind":"backup","bytes":1,"days_left":3}]}],"too_large_videos":{"count":0,"items":[]},""" +
                 """"sources":[{"name":"IMG_0001.mp4"}]}""",
         )
@@ -176,6 +177,7 @@ class Ch30StorageNoticeTest {
         val n = posted()!!
         assertEquals("自宅のバックアップが空き不足で止まっています", text(n, Notification.EXTRA_TITLE))
         assertEquals("空き 5.0 GB・いちばん近い下限まで残り 3 日", text(n, Notification.EXTRA_TEXT))
+        // 5 × 1024³ バイト。1e9 で割ると 5.4 GB になり、画面（`gbLabel`）の 5.0 GB と食い違う（code.md R23）
         assertNull(n.contentIntent)
     }
 

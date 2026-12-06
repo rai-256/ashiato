@@ -84,6 +84,7 @@ class StorageNotifier(private val context: Context, private val log: (String) ->
             return parts.joinToString("・")
         }
 
-        private const val BYTES_PER_GB = 1_000_000_000.0
+        /** 1024 の 3 乗（画面の `gbLabel` とサーバと同じ。Windows の表示と同じ「GB」。code.md R23） */
+        private const val BYTES_PER_GB = 1_073_741_824.0
     }
 }

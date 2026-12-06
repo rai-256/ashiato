@@ -217,31 +217,60 @@ impl MediaConfig {
     }
 
     /// 空きの下限で断っている状態（断り始めた時刻と断った回数。実行中だけ）。
-    pub fn storage_low(&self) -> StorageLow {
-        self.floor.state.lock().map(|s| s.low).unwrap_or_default()
+    /// 断っている間は、読むときにも空きを確かめ（60 秒の使い回しは同じ）、断った本文のうち最も大きいものを引いても
+    /// 下限が残れば断っている状態を終える。空きが戻った後に携帯の送り直しが来るまで（試し直しの間隔は最大 1 時間）
+    /// 画面と携帯が「断っている」と出し続けない（code.md R18）。
+    pub fn storage_low_at(&self, now: DateTime<Utc>) -> StorageLow {
+        let Ok(mut state) = self.floor.state.lock() else {
+            return StorageLow::default();
+        };
+        if state.low.since.is_some() {
+            if let Some(free) = self.free_now(&mut state, now) {
+                self.end_refusing_if_room(&mut state, free, 0);
+            }
+        }
+        state.low
     }
 
-    /// 原本を受け取ってよいか。置き場のドライブの空きから `incoming` を引いた残りが下限を割れば `false`。
-    /// 空きは 60 秒使い回す。測れなければ断らない。断り始めと戻りをログに 1 行ずつ残す。
-    /// 断っている状態は、断った本文のうち最も大きいものを引いても下限が残る確かめを通ったときに終わる
-    /// （小さい写真が通っただけでは終わらない。大きい動画と写真が交互に来ても断り始めと戻りを繰り返さない。D5（仮））。
-    fn has_room_for(&self, incoming: u64, now: DateTime<Utc>) -> bool {
-        let Some(dir) = &self.dir else { return true };
-        let Ok(mut state) = self.floor.state.lock() else {
-            return true;
-        };
+    /// 使い回せる空き（60 秒以内に測った値）か、測り直した空き。置き場が無い・測れなければ `None`。
+    fn free_now(&self, state: &mut FloorState, now: DateTime<Utc>) -> Option<u64> {
+        let dir = self.dir.as_deref()?;
         let reuse = state
             .measured
             .filter(|(at, _)| now >= *at && (now - *at).num_seconds() < FREE_REUSE_SECS);
-        let free = match reuse {
-            Some((_, free)) => free,
-            None => {
-                let Some(free) = (self.floor.probe)(dir) else {
-                    return true;
-                };
-                state.measured = Some((now, free));
-                free
-            }
+        if let Some((_, free)) = reuse {
+            return Some(free);
+        }
+        let free = (self.floor.probe)(dir)?;
+        state.measured = Some((now, free));
+        Some(free)
+    }
+
+    /// 断っている状態を、断った本文のうち最も大きいもの（と今の本文）を引いても下限が残るなら終える。
+    fn end_refusing_if_room(&self, state: &mut FloorState, free: u64, incoming: u64) {
+        if state.low.since.is_some()
+            && free.saturating_sub(state.refused_need.max(incoming)) >= FREE_FLOOR
+        {
+            state.low.since = None;
+            state.refused_need = 0;
+            tracing::info!(
+                kind = "media_storage_low",
+                free_gib = gib(free),
+                "原本の置き場の空きが下限に戻った"
+            );
+        }
+    }
+
+    /// 原本を受け取ってよいか。置き場のドライブの空きから `incoming` を引いた残りが下限を割れば `false`。
+    /// 空きは 60 秒使い回す（受け取ると決めた本文の分は使い回す空きから引く）。測れなければ断らない。断り始めと戻りをログに 1 行ずつ残す。
+    /// 断っている状態は、断った本文のうち最も大きいものを引いても下限が残る確かめを通ったときに終わる
+    /// （小さい写真が通っただけでは終わらない。大きい動画と写真が交互に来ても断り始めと戻りを繰り返さない。D5（仮））。
+    fn has_room_for(&self, incoming: u64, now: DateTime<Utc>) -> bool {
+        let Ok(mut state) = self.floor.state.lock() else {
+            return true;
+        };
+        let Some(free) = self.free_now(&mut state, now) else {
+            return true;
         };
         if free.saturating_sub(incoming) < FREE_FLOOR {
             state.low.refused += 1;
@@ -256,16 +285,11 @@ impl MediaConfig {
             }
             false
         } else {
-            if state.low.since.is_some()
-                && free.saturating_sub(state.refused_need.max(incoming)) >= FREE_FLOOR
-            {
-                state.low.since = None;
-                state.refused_need = 0;
-                tracing::info!(
-                    kind = "media_storage_low",
-                    free_gib = gib(free),
-                    "原本の置き場の空きが下限に戻った"
-                );
+            self.end_refusing_if_room(&mut state, free, incoming);
+            // 受け取ると決めた本文の分を、使い回す空きから引いておく。60 秒の間に続けて来る本文が同じ空きで
+            // 確かめられて、合わせると下限を割ることを防ぐ（code.md R17）。受け取れずに終わった分は次に測るときに戻る
+            if let Some((at, measured)) = state.measured {
+                state.measured = Some((at, measured.saturating_sub(incoming)));
             }
             true
         }
