@@ -1,0 +1,26 @@
+{
+  "status": "accepted",
+  "digest": "aae4401f308cc298111763eb45624a3639257365d2a2b1bee1c986a34c37ef30",
+  "head": "c58ba33a7274cee988e232bac029dec7cf77bafa",
+  "answers": "deep-answers-2.txt",
+  "picked": "合意する",
+  "notes": [],
+  "at": "2026-12-06T01:16:42Z",
+  "minor_accepted": [
+    {
+      "id": "IMP-01",
+      "severity": "medium",
+      "title": "入れた後、C: の空きはバックアップの組の分も一緒に減り始める"
+    },
+    {
+      "id": "IMP-02",
+      "severity": "medium",
+      "title": "下限 10 GiB を守るのは原本の受け取りだけ"
+    },
+    {
+      "id": "IMP-03",
+      "severity": "low",
+      "title": "拠点外の写し（ST31）に動画の原本も載る"
+    }
+  ]
+}
