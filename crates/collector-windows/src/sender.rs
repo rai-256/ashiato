@@ -26,6 +26,36 @@ pub const BATCH_BODY_LIMIT_BYTES: usize = INGEST_BODY_LIMIT_BYTES / 2;
 /// 束のバイト数の上限の下限（CH34 D5）。どの要求にも 413 を返す送り先で、上限が 1 件ずつまで落ちないように。
 pub const BATCH_BODY_FLOOR_BYTES: usize = 65_536;
 
+/// 413 の側の送らない印を付けてから送り直すまでの秒数（24 時間。CH34 D17（仮））。
+pub const RETRY_413_AFTER_SEC: u64 = 24 * 60 * 60;
+
+/// 1 件だけの束の 413 が同じ 1 件で続けて何回になったら送らない印を付けるか（CH34 D15）。
+const SINGLE_413_LIMIT: u32 = 3;
+
+/// 時計（UNIX 秒）。試験が 24 時間を進められるように、`Sender` に注入できる（CH34 D17（仮））。
+#[derive(Clone)]
+struct Clock(std::sync::Arc<dyn Fn() -> u64 + Send + Sync>);
+
+impl Clock {
+    fn system() -> Self {
+        Self(std::sync::Arc::new(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs())
+        }))
+    }
+
+    fn now(&self) -> u64 {
+        (self.0)()
+    }
+}
+
+impl std::fmt::Debug for Clock {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Clock")
+    }
+}
+
 /// 取り込み口の応答。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reply {
@@ -153,6 +183,10 @@ pub struct Sender {
     /// 1 件だけの束で 413 になった行と、1 件で `INGEST_BODY_LIMIT_BYTES` を超える行。
     /// `retry_all` と `clear_skipped` では消さない。起動し直すと消える（前者は再び送る）
     too_large: HashMap<uuid::Uuid, (HeldReason, usize)>,
+    /// 1 件だけの束が 413 になった記録と、その通算の回数（D15・D16（仮））。印が付くか受理されるまで、
+    /// 次の契機も同じ 1 件だけを送る。413 以外の応答・届かない回では変えず、1 件ごとの結果で断られたら消す。メモリだけ
+    single_413: Option<(uuid::Uuid, u32)>,
+    clock: Clock,
     /// 直前の 413 で断られた束（件数・バイト数）。次の束を半分にするために、次の 1 回だけ使う（D5）
     refused: Option<(usize, usize)>,
     /// この送り手の束のバイトの上限。2 件以上の束が 413 になるたびに縮み、起動し直すまで戻らない（D5）
@@ -163,8 +197,9 @@ pub struct Sender {
 /// 送らない印を付けた理由（CH34 D6・D7）。携帯の `HELD_413` / `HELD_OVER_LIMIT` と同じ 2 種類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HeldReason {
-    /// 1 件だけの束で 413 になった（D6 の (a)）
-    Refused413,
+    /// 1 件だけの束で続けて 3 回 413 になった（D6 の (a)・D15）。値は印を付けた（または 413 で送り直して印を残した）時刻（UNIX 秒）。
+    /// 24 時間経ったら 1 件だけで送り直す（D17（仮））
+    Refused413(u64),
     /// 1 件で `INGEST_BODY_LIMIT_BYTES` を超えるので送らない（D6 の (b)）
     OverLimit,
 }
@@ -190,6 +225,8 @@ impl Sender {
             skipped: HashSet::new(),
             version_rejected: HashSet::new(),
             too_large: HashMap::new(),
+            single_413: None,
+            clock: Clock::system(),
             refused: None,
             byte_limit: BATCH_BODY_LIMIT_BYTES,
             last: SendOutcome::default(),
@@ -203,10 +240,19 @@ impl Sender {
             skipped: HashSet::new(),
             version_rejected: HashSet::new(),
             too_large: HashMap::new(),
+            single_413: None,
+            clock: Clock::system(),
             refused: None,
             byte_limit: BATCH_BODY_LIMIT_BYTES,
             last: SendOutcome::default(),
         }
+    }
+
+    /// 時計を差し替える（試験で 24 時間を進める。既定は今の時刻）。
+    #[must_use]
+    pub fn with_clock(mut self, now: impl Fn() -> u64 + Send + Sync + 'static) -> Self {
+        self.clock = Clock(std::sync::Arc::new(now));
+        self
     }
 
     /// 直前の `flush` が見た版の事情。
@@ -269,8 +315,34 @@ impl Sender {
             .copied()
             .filter(|i| !self.skipped.contains(&i.id()))
             .collect();
+        // その契機の要求がその 1 件だけになる記録（D15・D16（仮）・D17（仮））:
+        // 1 件だけの束が 413 になって数えている途中の記録、なければ 413 の印から 24 時間経った記録
+        let now = self.clock.now();
+        if let Some((id, _)) = self.single_413 {
+            if !eligible.iter().any(|i| i.id() == id) {
+                self.single_413 = None;
+            }
+        }
+        let counting = self
+            .single_413
+            .and_then(|(id, _)| eligible.iter().copied().find(|i| i.id() == id));
+        let retrying = if counting.is_some() {
+            None
+        } else {
+            pending
+                .iter()
+                .filter(|i| i.contract_version() <= a)
+                .filter(|i| {
+                    matches!(
+                        self.too_large.get(&i.id()),
+                        Some((HeldReason::Refused413(at), _)) if at.saturating_add(RETRY_413_AFTER_SEC) <= now
+                    )
+                })
+                .min_by_key(|i| i.id())
+        };
+        let forced: Option<&T> = counting.or(retrying);
         // 全部が「断られた分」なら、もう一度だけ当たり直す（サーバ側の一時的な事情かもしれない）
-        let retry_all = fresh.is_empty() && !eligible.is_empty();
+        let retry_all = forced.is_none() && fresh.is_empty() && !eligible.is_empty();
         if retry_all {
             self.skipped.clear();
         }
@@ -278,9 +350,9 @@ impl Sender {
         // 待ちを抜けないので、抜けた契機で印を捨てる（D14）だけでは S-01 を更新しても当たり直す契機が来ない
         // 束の上限に収まる最初の行を選ぶ（収まらない行で枠を塞がない。CH34 D2）
         // 直前に 413 で断られていたら、次の束は半分にする。当たり直しは足さない（足すと半分でなくなる。D5）
-        let halving = self.refused;
+        let halving = if forced.is_some() { None } else { self.refused };
         let mut probe: Option<(&T, usize)> = None;
-        if !retry_all && halving.is_none() {
+        if !retry_all && halving.is_none() && forced.is_none() {
             for i in eligible.iter().copied() {
                 if self.version_rejected.contains(&i.id()) && self.skipped.contains(&i.id()) {
                     let l = serde_json::to_string(i)?.len();
@@ -291,13 +363,18 @@ impl Sender {
                 }
             }
         }
-        let mut candidates: Vec<&T> = if retry_all { eligible } else { fresh };
+        let mut candidates: Vec<&T> = match forced {
+            Some(f) => vec![f],
+            None if retry_all => eligible,
+            None => fresh,
+        };
         // 後回しにするもの（履歴）は、そうでないものの後ろへ。どちらの中でも積んだ順のまま（R69）
         candidates.sort_by_key(|i| i.sends_late());
         // 件数（200）とバイト数（束の上限）の両方で、先頭から切る（CH34 D2）。
         // 1 件ずつ直列化した長さを足して決め、選んだ行だけで本文を 1 回組む（測った本文と送る本文を同じにする）
         let reserved = probe.map_or(0, |(_, l)| l + 1);
         let (count_cap, byte_cap) = match halving {
+            _ if forced.is_some() => (1, usize::MAX),
             Some((n, b)) => (MAX_BATCH.min((n / 2).max(1)), self.byte_limit.min(b / 2)),
             None => (MAX_BATCH, self.byte_limit),
         };
@@ -352,7 +429,14 @@ impl Sender {
             // 半分の規則は、応答が来た次の 1 回だけで役目を終える（413 ならこの後で立て直す）。
             // 網の失敗では消さない —— 消すと、断られた束と同じ大きさの束を次に送りうる（携帯と同じ。review/code.md R15）
             Ok(r) => {
-                self.refused = None;
+                if let Some(f) = retrying {
+                    // 送り直しに応答が来た: 受理なら後で取り除かれ、そうでなければ印を残して 24 時間を数え直す（D17（仮））
+                    if let Some((HeldReason::Refused413(at), _)) = self.too_large.get_mut(&f.id()) {
+                        *at = now;
+                    }
+                } else {
+                    self.refused = None;
+                }
                 r
             }
             Err(e) => {
@@ -394,13 +478,22 @@ impl Sender {
                 body.len()
             ));
             if let [only] = batch.as_slice() {
-                // 1 件だけの束で断られた行は送らない印を付ける。上限は縮めず、半分の規則も当てない。
-                // **束の下限以下の 1 件には付けない**（大きさのせいでない 413。どの要求にも 413 を返す送り先で
-                // 半分を繰り返すと 1 件まで落ち、小さな行に印が付いてしまう。review/code.md R5・design D15）。
-                // その行は未送信に残り、次の契機は元の束の上限で送る（同じ束にならない）
-                if body.len() > BATCH_BODY_FLOOR_BYTES {
-                    self.too_large
-                        .insert(only.id(), (HeldReason::Refused413, body.len()));
+                // 1 件だけの束の 413。上限は縮めず、半分の規則も当てない。送り直し（印の記録）なら、印は残して時刻だけ
+                // 数え直した（上）。そうでなければ、同じ 1 件の 413 を通算で数え、続けて 3 回で大きさに依らず送らない印を
+                // 付ける。3 回に届くまでは印を付けず、次の契機も同じ 1 件だけを送る（D15・D16（仮））
+                if retrying.is_none() {
+                    let id = only.id();
+                    let n = match self.single_413 {
+                        Some((c, n)) if c == id => n + 1,
+                        _ => 1,
+                    };
+                    if n >= SINGLE_413_LIMIT {
+                        self.too_large
+                            .insert(id, (HeldReason::Refused413(now), body.len()));
+                        self.single_413 = None;
+                    } else {
+                        self.single_413 = Some((id, n));
+                    }
                 }
             } else {
                 self.refused = Some((batch.len(), body.len()));
@@ -447,6 +540,10 @@ impl Sender {
                 // **捨てない。** 生存信号は「動いていた」の証拠で、記録は取り直せない。
                 // 先頭に居座らせないために飛ばすだけにする（ST02 の review R18 / H-1）
                 self.skipped.insert(item.id());
+                // 1 件ごとの結果で断られたら、413 の数は消す（D16（仮））
+                if self.single_413.is_some_and(|(id, _)| id == item.id()) {
+                    self.single_413 = None;
+                }
                 if matches!(
                     res.error.as_deref(),
                     Some("unknown_field" | "contract_unsupported")
@@ -470,6 +567,9 @@ impl Sender {
             outbox.snapshot().iter().map(|i| i.id()).collect();
         self.skipped.retain(|id| still.contains(id));
         self.too_large.retain(|id, _| still.contains(id));
+        if self.single_413.is_some_and(|(id, _)| !still.contains(&id)) {
+            self.single_413 = None;
+        }
         if released {
             for id in self.version_rejected.drain() {
                 self.skipped.remove(&id);
@@ -1380,6 +1480,13 @@ mod tests {
         |_: String| {}
     }
 
+    /// 同じ送り先へ `n` 回続けて送る（1 件だけの束が断られ続ける並びを作る）。
+    fn flush_n(s: &mut Sender, o: &mut Outbox<IngestRequest>, t: &dyn Transport, n: usize) {
+        for _ in 0..n {
+            s.flush(o, t, Some(1), &mut quiet()).unwrap();
+        }
+    }
+
     fn count_of(body: &str) -> usize {
         serde_json::from_str::<Vec<serde_json::Value>>(body)
             .unwrap()
@@ -1471,33 +1578,13 @@ mod tests {
         s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
         assert_eq!(sent_names(&t.last()).len(), 1);
         assert_eq!(t.last().len(), 900_000 + 2, "先頭の 1 件だけの束");
+        // 1 件だけの束の 413 は続けて 3 回で印になる（D15）。その間、同じ 1 件だけを送り直す
+        assert_eq!(s.too_large().count, 0);
+        flush_n(&mut s, &mut o, &t, 2);
         assert_eq!(s.too_large().count, 1);
         s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
         assert_eq!(t.last().len(), 100_000 + 2, "後ろの 1 件が送られる");
         assert_eq!(o.len(), 2);
-    }
-
-    // Scenario: 小さな記録 1 件だけの束が 413 になっても、送らない印を付けない
-    /// 束の下限以下の 1 件の束の 413 には、送らない印を付けない（大きさのせいでない 413。review/code.md R5・
-    /// design D15）。どの要求にも 413 を返す送り先へ送り続けても、小さな行に印は付かず、未送信に残る
-    #[test]
-    fn ch34_too_large_small_single_refusal_is_not_marked() {
-        let (_tmp, mut o) = outbox_of((0..3).map(|n| row_of(n, 1_000)));
-        let t = Gate::new(0);
-        let mut s = Sender::ingest();
-        for _ in 0..6 {
-            s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
-        }
-        let seen = t.seen.borrow();
-        assert!(
-            seen.iter().any(|b| count_of(b) == 1),
-            "1 件の束まで落ちていない"
-        );
-        for w in seen.windows(2) {
-            assert_ne!(w[0], w[1], "同じ束を続けて送った");
-        }
-        assert_eq!(s.too_large().count, 0, "小さな行に送らない印を付けた");
-        assert_eq!(o.len(), 3);
     }
 
     /// 413 の後の半分の束が網の失敗で終わっても、半分の規則は次の契機に残る（携帯と同じ。review/code.md R15）。
@@ -1598,7 +1685,7 @@ mod tests {
         }
         let t = Gate::new(1_000_000);
         let mut s = Sender::ingest();
-        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        flush_n(&mut s, &mut o, &t, 3);
         assert_eq!(count_of(&t.last()), 1, "先頭だけの束");
         assert_eq!(o.len(), 4);
         let head = o.snapshot()[0].id;
@@ -1686,7 +1773,7 @@ mod tests {
         let (_tmp, mut o) = outbox_of([sized_req(0, "x", 1_500_000)]);
         let t = Gate::new(1_000_000);
         let mut s = Sender::ingest();
-        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        flush_n(&mut s, &mut o, &t, 3);
         assert_eq!(s.too_large().count, 1);
         let again = Gate::new(usize::MAX);
         let f = Sender::ingest()
@@ -1705,7 +1792,7 @@ mod tests {
         }
         let t = Gate::new(1_000_000);
         let mut s = Sender::ingest();
-        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        flush_n(&mut s, &mut o, &t, 3);
         let f = s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
         assert_eq!((f.sent, f.accepted), (100, 100), "半分の規則を当てた");
         assert_eq!(s.byte_limit, BATCH_BODY_LIMIT_BYTES);
@@ -1745,6 +1832,325 @@ mod tests {
         assert!(lines[0].contains("count=3") && lines[0].contains("error=413"));
         assert!(lines[0].contains("bytes="));
         assert!(!lines[0].contains("app-"));
+    }
+
+    // ---- CH34 Task 11: 1 件だけの束の 413 は続けて 3 回で印にし、印の記録は 24 時間ごとに送り直す ----
+
+    /// 送り先の 1 回分の振る舞い。
+    #[derive(Debug)]
+    enum Step {
+        /// その状態符号で答える（413・500 など。本文は読まれない）
+        Status(u16),
+        /// 1 件ごとの結果で断る
+        Reject,
+        /// 届かない（網の失敗）
+        Down,
+    }
+
+    /// 台本どおりに答える送り先。台本が尽きたら全部受理する。
+    #[derive(Debug)]
+    struct Scripted {
+        script: RefCell<std::collections::VecDeque<Step>>,
+        seen: RefCell<Vec<String>>,
+    }
+
+    impl Scripted {
+        fn new(steps: impl IntoIterator<Item = Step>) -> Self {
+            Self {
+                script: RefCell::new(steps.into_iter().collect()),
+                seen: RefCell::new(Vec::new()),
+            }
+        }
+
+        fn last(&self) -> String {
+            self.seen.borrow().last().unwrap().clone()
+        }
+
+        fn count(&self) -> usize {
+            self.seen.borrow().len()
+        }
+    }
+
+    impl Transport for Scripted {
+        fn post(&self, _path: &str, body: &str, _version: u32) -> anyhow::Result<Reply> {
+            self.seen.borrow_mut().push(body.to_string());
+            let n = count_of(body);
+            match self.script.borrow_mut().pop_front() {
+                Some(Step::Status(status)) => Ok(Reply {
+                    status,
+                    body: String::new(),
+                    headers: Default::default(),
+                }),
+                Some(Step::Reject) => Ok(item_replies(&vec![Some("unknown_source"); n]).unwrap()),
+                Some(Step::Down) => anyhow::bail!("届かない"),
+                None => Ok(ok_reply(&vec![true; n]).unwrap()),
+            }
+        }
+
+        fn get(&self, _path: &str) -> anyhow::Result<Reply> {
+            anyhow::bail!("使わない")
+        }
+    }
+
+    /// 注入した時計で、24 時間を進められる送り手。
+    fn timed_sender() -> (Sender, std::sync::Arc<std::sync::atomic::AtomicU64>) {
+        let now = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1_000_000));
+        let reader = now.clone();
+        let s =
+            Sender::ingest().with_clock(move || reader.load(std::sync::atomic::Ordering::SeqCst));
+        (s, now)
+    }
+
+    fn advance(now: &std::sync::atomic::AtomicU64, sec: u64) {
+        now.fetch_add(sec, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    const DAY: u64 = RETRY_413_AFTER_SEC;
+
+    /// 先頭が `app-0-`、後ろに `app-1-` の小さな行がある溜まり。
+    fn head_and_small(head_bytes: usize) -> (tempfile::TempDir, Outbox<IngestRequest>) {
+        outbox_of([row_of(0, head_bytes), row_of(1, 1_000)])
+    }
+
+    fn is_only_head(body: &str) -> bool {
+        count_of(body) == 1 && body.contains("app-0-")
+    }
+
+    /// 先頭の 1 件が 3 回 413 になり、印が付いた状態にする（2 件の束の 413 のあと、その 1 件だけの束が続けて 3 回）。
+    fn marked_head(s: &mut Sender, o: &mut Outbox<IngestRequest>) -> Scripted {
+        let t = Scripted::new((0..4).map(|_| Step::Status(413)));
+        flush_n(s, o, &t, 4);
+        assert_eq!(s.too_large().count, 1);
+        t
+    }
+
+    // Scenario: 1 件だけの束の 413 が 2 回までなら、送らない印を付けずに同じ 1 件を送り直す
+    #[test]
+    fn ch34_single413_two_refusals_leave_no_mark_and_resend_the_same_one() {
+        // 100,000 バイト（65,536 を超える）の先頭。2 件の束 → 1 件の束の 1 回目 → 2 回目
+        let (_tmp, mut o) = head_and_small(100_000);
+        let t = Scripted::new((0..4).map(|_| Step::Status(413)));
+        let mut s = Sender::ingest();
+        flush_n(&mut s, &mut o, &t, 3);
+        assert_eq!(s.too_large().count, 0, "2 回の 413 で印を付けた");
+        assert_eq!(o.len(), 2);
+        let seen = t.seen.borrow();
+        assert!(is_only_head(&seen[1]) && is_only_head(&seen[2]), "{seen:?}");
+        drop(seen);
+        // 3 回目の契機の要求もその 1 件だけ
+        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert!(is_only_head(&t.last()));
+        assert_eq!(s.too_large().count, 1, "3 回目の 413 で印が付く");
+    }
+
+    // Scenario: 同じ 1 件だけの束が続けて 3 回 413 なら、大きさに依らず送らない印を付ける
+    #[test]
+    fn ch34_single413_three_in_a_row_mark_the_row_whatever_its_size() {
+        let (_tmp, mut o) = head_and_small(1_000);
+        let t = Scripted::new((0..4).map(|_| Step::Status(413)));
+        let mut s = Sender::ingest();
+        flush_n(&mut s, &mut o, &t, 4);
+        let head = o.snapshot()[0].id;
+        assert_eq!(s.too_large().ids, vec![head]);
+        let f = s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert_eq!((f.sent, f.accepted), (1, 1));
+        assert!(t.last().contains("app-1-") && !t.last().contains("app-0-"));
+        assert_eq!(o.len(), 1);
+        assert_eq!(
+            o.snapshot()[0].id,
+            head,
+            "印の付いた記録が未送信に残っていない"
+        );
+    }
+
+    // Scenario: 1 件だけの束の 413 の間に別の応答が返っても、413 の数を保つ
+    #[test]
+    fn ch34_single413_other_response_keeps_the_count() {
+        let (_tmp, mut o) = head_and_small(1_000);
+        let t = Scripted::new([413, 413, 413, 500, 413].map(Step::Status));
+        let mut s = Sender::ingest();
+        flush_n(&mut s, &mut o, &t, 4);
+        assert_eq!(s.too_large().count, 0);
+        assert!(is_only_head(&t.seen.borrow()[3]), "500 の回");
+        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert!(is_only_head(&t.last()), "500 の後の契機");
+        assert_eq!(s.too_large().count, 1, "最後の 413 で印が付く");
+    }
+
+    // Scenario: 1 件だけの束の要求が届かなかった回は、413 の数を変えない
+    #[test]
+    fn ch34_single413_unreachable_round_keeps_the_count() {
+        let (_tmp, mut o) = head_and_small(1_000);
+        let t = Scripted::new([
+            Step::Status(413),
+            Step::Status(413),
+            Step::Status(413),
+            Step::Down,
+            Step::Status(413),
+        ]);
+        let mut s = Sender::ingest();
+        flush_n(&mut s, &mut o, &t, 4);
+        assert_eq!(s.too_large().count, 0);
+        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert!(is_only_head(&t.last()), "届かなかった後の契機");
+        assert_eq!(s.too_large().count, 1);
+    }
+
+    /// 1 件ごとの結果で断られたら、数は消える（今どおり飛ばす。D16（仮））。
+    #[test]
+    fn ch34_single413_item_rejection_clears_the_count() {
+        let (_tmp, mut o) = outbox_of([row_of(0, 1_000)]);
+        let t = Scripted::new([
+            Step::Status(413),
+            Step::Status(413),
+            Step::Reject,
+            Step::Status(413),
+        ]);
+        let mut s = Sender::ingest();
+        flush_n(&mut s, &mut o, &t, 4);
+        assert_eq!(s.too_large().count, 0, "数を消さずに 3 回目になった");
+        assert_eq!(o.len(), 1);
+    }
+
+    // Scenario: どの要求にも 413 を返す送り先でも、記録は捨てずに残る
+    #[test]
+    fn ch34_single413_always_refusing_destination_keeps_every_row() {
+        let (_tmp, mut o) = outbox_of((0..3).map(|n| row_of(n, 1_000)));
+        let t = Gate::new(0);
+        let mut s = Sender::ingest();
+        for _ in 0..200 {
+            if s.too_large().count == 3 {
+                break;
+            }
+            s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        }
+        assert_eq!(s.too_large().count, 3, "3 件とも印が付かなかった");
+        assert_eq!(o.len(), 3);
+        let seen = t.seen.borrow();
+        for w in seen.windows(2) {
+            if count_of(&w[0]) >= 2 && count_of(&w[1]) >= 2 {
+                assert_ne!(w[0], w[1], "2 件以上の束を続けて同じに送った");
+            }
+        }
+    }
+
+    // Scenario: 413 で送らない印を付けた記録は、24 時間後にその 1 件だけで送り直す
+    #[test]
+    fn ch34_single413_marked_row_is_resent_alone_after_24_hours() {
+        let (_tmp, mut o) = head_and_small(1_000);
+        let (mut s, now) = timed_sender();
+        let _ = marked_head(&mut s, &mut o);
+        o.add(row_of(2, 1_000)).unwrap();
+        advance(&now, DAY);
+        let ok = Scripted::new([]);
+        let f = s.flush(&mut o, &ok, Some(1), &mut quiet()).unwrap();
+        assert_eq!((f.sent, f.accepted), (1, 1));
+        assert!(is_only_head(&ok.last()), "その契機の要求は 1 件だけ");
+        assert_eq!(s.too_large().count, 0);
+        assert!(!o.snapshot().iter().any(|r| r.payload["app_name"]
+            .as_str()
+            .unwrap()
+            .starts_with("app-0-")));
+        // 後ろの記録は次の契機で流れる
+        s.flush(&mut o, &ok, Some(1), &mut quiet()).unwrap();
+        assert!(ok.last().contains("app-2-"));
+    }
+
+    // Scenario: 24 時間後の送り直しも 413 なら、印を残してまた 24 時間待つ
+    #[test]
+    fn ch34_single413_resend_refused_again_waits_another_24_hours() {
+        let (_tmp, mut o) = head_and_small(1_000);
+        let (mut s, now) = timed_sender();
+        let _ = marked_head(&mut s, &mut o);
+        advance(&now, DAY);
+        let t = Scripted::new([Step::Status(413)]);
+        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert!(is_only_head(&t.last()));
+        // 24 時間に満たない契機は、その記録を載せない
+        advance(&now, DAY - 1);
+        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert!(
+            !t.last().contains("app-0-"),
+            "24 時間に満たないのに送り直した"
+        );
+        assert_eq!(s.too_large().count, 1);
+        assert!(o.snapshot().iter().any(|r| r.payload["app_name"]
+            .as_str()
+            .unwrap()
+            .starts_with("app-0-")));
+        // また 24 時間経てば送り直す。印を付け直しても 3 回を数え直さず、413 1 回で印は残る
+        advance(&now, 1);
+        let before = t.count();
+        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert_eq!(t.count(), before + 1);
+        assert!(is_only_head(&t.last()));
+    }
+
+    // Scenario: 取り込み口の上限を超える記録は、24 時間経っても送り直さない
+    #[test]
+    fn ch34_single413_over_limit_row_is_never_resent() {
+        let (_tmp, mut o) = outbox_of([sized_req(0, "x", INGEST_BODY_LIMIT_BYTES + 100)]);
+        let (mut s, now) = timed_sender();
+        let t = Scripted::new([]);
+        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert_eq!(s.too_large().over_limit, 1);
+        advance(&now, 3 * DAY);
+        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert_eq!(t.count(), 0, "上限を超える記録を載せた要求が出た");
+        assert!(!s.last_outcome().posted);
+        assert_eq!(o.len(), 1);
+    }
+
+    // Scenario: 24 時間後の送り直しが届かなければ、次の契機でもう一度その 1 件だけを送る
+    #[test]
+    fn ch34_single413_resend_that_did_not_arrive_is_tried_again_next_round() {
+        let (_tmp, mut o) = head_and_small(1_000);
+        let (mut s, now) = timed_sender();
+        let _ = marked_head(&mut s, &mut o);
+        advance(&now, DAY);
+        let t = Scripted::new([Step::Down]);
+        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert!(is_only_head(&t.last()));
+        let f = s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert!(is_only_head(&t.last()), "次の契機の要求");
+        assert_eq!((f.sent, f.accepted), (1, 1));
+    }
+
+    // Scenario: 24 時間後の送り直しに 413 と受理以外の応答が返っても、印を残す
+    #[test]
+    fn ch34_single413_resend_answered_otherwise_keeps_the_mark() {
+        let (_tmp, mut o) = head_and_small(1_000);
+        let (mut s, now) = timed_sender();
+        let _ = marked_head(&mut s, &mut o);
+        advance(&now, DAY);
+        let t = Scripted::new([Step::Status(500)]);
+        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert!(is_only_head(&t.last()));
+        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert!(
+            !t.last().contains("app-0-"),
+            "24 時間に満たないのに送り直した"
+        );
+        assert_eq!(s.too_large().count, 1);
+        assert!(o.snapshot().iter().any(|r| r.payload["app_name"]
+            .as_str()
+            .unwrap()
+            .starts_with("app-0-")));
+    }
+
+    // Scenario: 起動し直すと、1 件だけの束の 413 の数は 0 から数える
+    #[test]
+    fn ch34_single413_restart_counts_from_zero() {
+        let (_tmp, mut o) = outbox_of([row_of(0, 1_000)]);
+        let t = Scripted::new((0..3).map(|_| Step::Status(413)));
+        let mut s = Sender::ingest();
+        flush_n(&mut s, &mut o, &t, 2);
+        assert_eq!(s.too_large().count, 0);
+        // 起動し直し（新しい送り手）。同じ 1 件の束がまた 413 になっても印は付かない
+        let mut again = Sender::ingest();
+        again.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert_eq!(t.count(), 3);
+        assert_eq!(again.too_large().count, 0, "数が起動し直しを越えて残った");
     }
 
     /// 確かめの返事を読んで、その版で 1 回送る。
