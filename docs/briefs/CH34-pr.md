@@ -8,6 +8,7 @@ change: `openspec/changes/ch34-collector-send-byte-limit/`
 ## 深掘りで本人が決めること（A）
 
 - **Q1（本人の答え。推奨と違う）**: 携帯で 1 件だけで送れない記録は、未送信に残し、積んでからの日数では捨てない（保持の上限から外して、ずっと残す）。送れない記録の台帳（端末のファイル）に載せて起動し直しても守り、90 日の側は台帳の行を飛ばして後ろに今どおりかけ、上限が近い知らせと常駐の日数の数えから外す。端末の空きを守る規則（2 GB の側。CH33 が置き換えたらその規則）だけが掛かる（design D10）。要件 FR-8・FR-9・NFR-7 を ★ 2026-12-06 で改訂済み（整合の確認 `docs/audit/2026-12-06-ch34-fr8-consistency.md`）
+- **Q2（本人の答え。深掘り第 2 回）**: 携帯の送信にも PC と同じ規則（バイトでも切る・413 で次の契機に半分・1 件で送れない記録に送らない印を付けて後ろを流す）を、この change で入れる（design D9。仮で進めていたが別の席が否としたので本人に問い直した）。携帯の作りが PC の直しを遅らせると分かったら、携帯を別の change に分けて PC を先に出す（反転条件）
 
 ## 仮決め（B。design の（仮）。台帳 `provisional.jsonl`）
 
@@ -17,7 +18,6 @@ change: `openspec/changes/ch34-collector-send-byte-limit/`
 - D5（仮）. 413 は次の契機で件数とバイトを半分にした束を送る（同じ契機で送り直さない。見回りを止めない）。覚える束の上限の下限は 64 KiB
 - D6（仮）. PC で 1 件でも送れない行は、未送信に残して送らない印（メモリだけ）を付け、後ろを流す
 - D7（仮）. PC の知らせ: ログは契機ごと、通知はまだ知らせていない行に印が付いたときだけ 1 回。契約の版の通知の日数に数えない
-- D9（仮）. 携帯にも同じ規則。件数は常駐の通知の文言とログに出す
 - D13（仮）. 携帯の送れない記録の件数は、この change では常駐の通知とログで知らせ、毎日の音つきの知らせは CH33 の「サーバが受け取らない記録」の N に入れる（`docs/handoff/CH33.md`。CH33 のコードが先に入っていれば tasks 8.1 で手を止め、CH34 の上流で書き直して足す）
 
 聞かない既定: D1（範囲は CH 案 1 だけ）・D8（ログに私的な内容を出さない）・D11（今の詰まりは正式版を入れれば流れる）。
@@ -34,6 +34,6 @@ change: `openspec/changes/ch34-collector-send-byte-limit/`
 
 - deep-review（`review/deep.md`）: 8 件 —— escalated 2（Q1）・fixed 6（仮 4・premises / defaults 2）
 - spec-review（`review/spec.md`）: 25 件、すべて technical —— fixed 25（第 1 回の 16 件: 仮の決定 D3・D4・D5・D9・D10 の直し 6、specs の直し 7（正典の MODIFIED 4 つを含む）、tasks・review/deep.md・design の文の直し 3。Q1 を写した後の 9 件 R17〜R25: CH33 との archive の順・申し送りの担当・Scenario 2 本・tasks の並び・文）
-- 答えの写し（`review/answers.md`）: Q1 は写った
+- 答えの写し（`review/answers.md`）: Q1・Q2 は写った
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

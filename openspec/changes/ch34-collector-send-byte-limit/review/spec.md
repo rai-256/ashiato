@@ -105,7 +105,7 @@
   あわせて、全部が断られたときの読み直し（Sender.kt:238 `outbox.headStored(MAX_BATCH, maxVersion = upTo)`）は何も除かずに読むので、tasks.md:105 の「`retry` と `clearSkipped` で消さない」だけでは印の付いた記録がその読み直しに入る
 - kind: technical
 - 提案: 保持の上限で捨てた記録（と送れて取り除いた記録）の識別子を `tooLarge` から外す手順を design D9・tasks 7.1 に書き、Scenario「携帯で送らない記録が 90 日で捨てられると、常駐の通知の件数から消える」を足す（Q1 の答えが「すぐ捨てる」でも同じに要る）。読み直しでも `tooLarge` を除くと tasks 7.1 に書く。
-- 処置: fixed D9 仮 —— （未送信から無くなった印を契機の頭で外す・全部が断られたときの読み直しでも除く。Scenario「携帯で送らない記録が保持の上限で捨てられると、常駐の通知から件数が消える」と tasks 7.1・8.1）
+- 処置: fixed D9 —— （D9 は 2026-12-06 の深掘り第 2 回 Q2 の本人の答えで決定になった。未送信から無くなった印を契機の頭で外す・全部が断られたときの読み直しでも除く。Scenario「携帯で送らない記録が保持の上限で捨てられると、常駐の通知から件数が消える」と tasks 7.1・8.1）
 
 ## R11. Scenario に主張が 2 つ以上束ねてあるもの・WHEN の前提が足りないもの
 - 成果物: openspec/changes/ch34-collector-send-byte-limit/specs/desktop-collection/spec.md・specs/device-collection/spec.md
