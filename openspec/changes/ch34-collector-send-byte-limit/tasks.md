@@ -68,7 +68,7 @@
 
 ## Task 4: PC で送らない行を、ログと通知で知らせる（design D7・D8）
 
-- [ ] 4.1 送らない行があれば、送信の契機ごとにログ `send_too_large_held`（件数・合計のバイト数・理由の種別 `413` / `over_limit`）を 1 行出す（`telemetry::line` の形。本文・URL・題名・原文を載せない）。
+- [x] 4.1 送らない行があれば、送信の契機ごとにログ `send_too_large_held`（件数・合計のバイト数・理由の種別 `413` / `over_limit`）を 1 行出す（`telemetry::line` の形。本文・URL・題名・原文を載せない）。
   新しい `crates/collector-windows/src/too_large_notice.rs`（純粋な決め方と状態のファイル。ubuntu で走る）: 知らせた行の識別子を PC の置き場の `too-large-notice.json` に覚え（書き方は `outage_notice.rs` の覚えと同じ）、
   まだ知らせていない行に送らない印が付いたときだけ「通知を出す」と決め、もう未送信に無い行の識別子を忘れる。書けない・読めないときはログに種別だけ残して収集を止めない。
   `toast.rs` に札 `TOO_LARGE_TAG = "too-large"` を足し、`runtime.rs` の送信の後で決め方を呼んで、出すときだけトーストを出す（題「送れない大きな記録があります」、本文「n 件の記録が大きすぎて送れません。PC に残しています。」。件数だけ。ほかの札の通知を置き換えない）。
