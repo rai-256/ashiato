@@ -451,3 +451,25 @@
 - 提案: (a) 印を確かめている節へ移し、一時ファイルを `mktemp` に。(b) 刈り込みを全行に。(c) 測りを `spawn_blocking` に出すか錠の外で。(d) それぞれ消す・直す
 - 処置: fixed D5 — (a) 縦串の 2 つ目の印を外し（その節は口の形と場所を出さないことだけを見る。印なしと書いた）、本文の置き場を `$ARCHIVE_ROOT/smoke.storage.body`（mktemp の下・cleanup が消す）にした。(b) `storage_watch::record` の 60 日の刈り込みを全部のドライブに効かせ、空になったドライブを消す（試験 `ch30_watch_prunes_drives_that_are_no_longer_watched`。そのドライブだけに戻すと落ちる。design D7）。(c) `FloorGuard` の空きの測り（`free_now`）を錠の外に出した（使い回せなければ錠を放して測り、握り直して記録。間に誰かが測っていればその値）。試験 `ch30_floor_measures_the_drive_outside_the_lock`（測りの中で錠を握っていないこと）。(d) `backup::plan::has_room` の使わない `_drive_bytes` を消し、同じ中身になった大小のドライブの試験を 1 つに。`backup-install.sh` の「10 %」のコメントを 20 GiB に。`forecast_inputs` の `user_id` の絞りは、利用者が本人 1 人で本番は全件と同じこと・絞らないと DB を共有する並列の試験が揺れることを doc に書いた（絞りは残す）。`collector-contract.md` の見出しを「画像と動画の原本の受け口」に（`media.rs` の冒頭も）。`newOutageExecutor` の KDoc を本体の上へ移した
 - 判定: ADDRESSED（re-review 2 @1e477d8ccdd61c827100379acc1fe2bc37f15705）
+
+## final review（62c1ce6..770f985）
+
+見た: superpowers:requesting-code-review の code-reviewer（whole-branch の 2 回目。review package `.superpowers/sdd/tasks/review-62c1ce652..770f98542.diff`。settle の直し 8043d34..770f985 は全部読んだ）。R1〜R34 の処置は最終のコードで効いていると確かめた（R26〜R34 は差分を読んで確かめた。取り違えも、直しで入った退行も無い）。Critical / Important は無し（reviewer の判定: merge してよい）。残りは Minor の 3 件。`StoragePoller.reportAccepted` で手元の件数が一時的に n 本多く出る窓は、直す前からある性質（`review/spec.md` R26 で受け入れた設計）で、直しで広がったのは並ぶ分だけなので、指摘にしない。
+
+## R35. design D10 の見出しと本文が「最新の書庫の欄の下」のままで、実装（格子の後ろ）と食い違っている
+- 成果物: openspec/changes/ch30-store-video-originals/design.md:153
+- 根拠: `web/src/App.tsx:203-209` はパネルを格子の後ろに置いている（コメントに「D10 の置き場の仮を、予算の正典が上書きする」とある）。理由は task-10 の ledger の `Ruling:`（`.superpowers/sdd/ch30-task-10/progress.md:1`。one-scroll / archive-one-scroll の予算）にあり、PR 本文には写る。けれども design は直していないので、正典にしたときに design と画面が食い違う（final: Minor・安いので merge 前推奨）
+- kind: technical
+- 提案: D10 の見出しと本文を「格子の後ろ」にし、one-scroll の予算が理由であることを一文書く
+
+## R36. 一度きりの流し込みで足した動画が、記録の届く前に 409 を受け続けて 7 日で `record_missing` の欠けになる経路に試験が無い
+- 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/MediaScanner.kt:413（`backfillRow`）/ collector-android/app/src/main/kotlin/dev/ashiato/collector/OriginalUploader.kt
+- 根拠: `backfillRow` は `ORIGINAL_READY`・`recordId = ""` の行を作るので、新しく撮った動画のような記録の受理を待つ段（`ORIGINAL_AWAITING_RECORD`）を通らない。記録がまだ送り待ちにあれば PUT は 409 になり、それが 7 日続くと欠けになる。409 が続くのはサーバに届いている間だけで、その間は記録の送り待ちも流れるので、実害は小さいと読める。ただし、この経路を固定する試験が無い。task-7 の ⚠️ の持ち越し（1 回目の final でも残りとして名指しした）（final: Minor）
+- kind: technical
+- 提案: 流し込んだ行が 409 から 7 日後に `record_missing` で閉じる（その前に記録が届けば送れる）ことを単体の試験で固定する。持ち越すなら、理由を処置に書く
+
+## R37. `GET /media/storage` の応答時間（D11 の反転条件）が実測されていない
+- 成果物: crates/server/src/storage_watch.rs（`storage_get` / `forecast_inputs`）/ openspec/changes/ch30-store-video-originals/design.md（D11）
+- 根拠: R21 の直しで、次の組の見込みは使い回すようになった。けれども `pg_database_size`・直近 30 日の `core.event` の結合・送れない動画の問い合わせ・ドライブの測りは、呼ぶたびに走る。携帯は位置の生存信号のたびにこの口を呼ぶ。D11 の反転条件（遅ければ別の口にする）を確かめた証跡がどこにも無い。task-5 の ⚠️ の持ち越し（final: Minor。コードを直す必要は無い）
+- kind: technical
+- 提案: 縦串（`tools/smoke.d/202612061200_ch30-video-originals.sh`）か確認バッチで 1 回測り、反転条件の値の内側に収まる証跡を残す。持ち越すなら、理由を処置に書く
