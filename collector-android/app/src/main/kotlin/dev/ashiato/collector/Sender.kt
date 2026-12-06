@@ -74,6 +74,8 @@ class Sender<T : Outboxable>(
     private val responseDates: ResponseDateCache? = null,
     /** いまの送信契約の版（試験だけが差し替える。ST50 / D9） */
     private val currentVersion: () -> Int = { CONTRACT_VERSION },
+    /** 送れない記録の台帳（記録の送り手だけが持つ。CH34 / D10）。送らない印を付けた行を書き、未送信から無くなったら外す */
+    private val heldLedger: TooLargeLedger? = null,
     private val onOutcome: (Outcome) -> Unit = {},
     private val log: (String) -> Unit = {},
 ) {
@@ -157,6 +159,10 @@ class Sender<T : Outboxable>(
         private const val HTTP_UPGRADE_REQUIRED = 426
         private const val HTTP_PAYLOAD_TOO_LARGE = 413
 
+        /** 送らない印の理由の種別（台帳とログ。CH34 / D10） */
+        private const val HELD_413 = "413"
+        private const val HELD_OVER_LIMIT = "over_limit"
+
         /** 413 を受けても束のバイトの上限がこれより下がらない下限（64 KiB。CH34 / D5） */
         private const val MIN_BATCH_BYTES = 65_536
     }
@@ -239,6 +245,14 @@ class Sender<T : Outboxable>(
     /** 保持の上限で捨てた行の送らない印を外す（常駐の通知の件数を残さない。CH34 / D9）。 */
     fun forgetTooLarge(ids: Collection<String>) {
         tooLarge.removeAll(ids.toSet())
+        heldLedger?.release(ids)
+    }
+
+    /** 送らない印を付ける。台帳に書き（起動し直しても守る）、件数・バイト数・種別・論理ソースだけをログに出す（D8・D10） */
+    private fun hold(item: T, bytes: Int, reason: String) {
+        tooLarge += item.id
+        heldLedger?.hold(item.id, reason, bytes)
+        log(Telemetry.line("send_too_large_held", source = item.logicalSource, count = 1, bytes = bytes, error = reason))
     }
 
     /** 送らない印の付いた行の数（試験と通知が読む） */
@@ -300,16 +314,7 @@ class Sender<T : Outboxable>(
             val bytes = json.encodeToByteArray().size
             if (out.isEmpty()) {
                 if (2 + bytes > INGEST_BODY_LIMIT_BYTES) {
-                    tooLarge += s.item.id
-                    log(
-                        Telemetry.line(
-                            "send_too_large_held",
-                            source = s.item.logicalSource,
-                            count = 1,
-                            bytes = 2 + bytes,
-                            error = "over_ingest_limit",
-                        ),
-                    )
+                    hold(s.item, 2 + bytes, HELD_OVER_LIMIT)
                     continue
                 }
             } else if (total + 1 + bytes > byteLimit) {
@@ -385,6 +390,9 @@ class Sender<T : Outboxable>(
             val stuck = toRemove.toSet()
             logEachSource("outbox_shrink_failed", batch.filter { it.id in stuck })
             removed = 0
+        } else if (heldLedger != null && toRemove.isNotEmpty()) {
+            // 受け付けられて未送信から無くなった。台帳に載っていれば外す（起動し直した後の受理。D10）
+            heldLedger.release(toRemove)
         }
         logEachSource("send", batch)
         // **受理が 0 件のソースも 1 行残す** —— 行が無いのと 0 件なのを読み手に区別させない
@@ -429,7 +437,7 @@ class Sender<T : Outboxable>(
     private fun tooLargeVerdict(batch: List<T>, bodyBytes: Int): Verdict {
         logEachSource("send_too_large", batch, error = "413", bytes = bodyBytes)
         if (batch.size == 1) {
-            tooLarge += batch[0].id
+            hold(batch[0], bodyBytes, HELD_413)
             nextCountCap = null
             nextByteCap = null
         } else {

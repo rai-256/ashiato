@@ -181,13 +181,15 @@ class Outbox<T : Outboxable>(
     /**
      * 先頭から `shouldDrop` が真の間取り除く（90 日。design D2）。
      * **`commit` が証拠を書けたときだけ消す**。印を書けなければ `rollback`（`SegmentStore.dropHead`）。
+     * [skip] の識別子の行は捨てず、止まる理由にもしない（送れない記録の台帳。CH34 / D10）。
      */
     @Synchronized
     fun dropHead(
         shouldDrop: (Stored<T>) -> Boolean,
         commit: (List<Stored<T>>) -> Boolean,
         rollback: (List<Stored<T>>) -> Unit,
-    ): Int = store.dropHead(shouldDrop, commit, rollback)
+        skip: Set<String> = emptySet(),
+    ): Int = store.dropHead(shouldDrop, commit, rollback, skip)
 
     /** 置き場のバイトが `maxBytes` 以下になるまで先頭から取り除く（2 GB。design D3）。証拠の書き方は `dropHead` と同じ。 */
     @Synchronized

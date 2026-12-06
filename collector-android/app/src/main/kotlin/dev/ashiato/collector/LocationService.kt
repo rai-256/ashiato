@@ -116,6 +116,9 @@ open class LocationService : Service() {
     private lateinit var writeFailed: Map<String, WriteFailedLedger>
     private lateinit var retention: Retention<IngestRequest>
 
+    /** 送れない記録の台帳（CH34 / D10）。起動し直しても読み、90 日の側と知らせの数えが飛ばす */
+    private lateinit var tooLargeLedger: TooLargeLedger
+
     /** 記録の送り手。送らない印を外すために見回りが触る（CH34 / D9） */
     @Volatile
     private var recordsSender: Sender<IngestRequest>? = null
@@ -800,7 +803,15 @@ open class LocationService : Service() {
         )
 
         openMediaStores(logW, logI)
-        retention = Retention(outbox, ledger, ageClock::now, log = logI, onDropped = ::onRecordsDropped)
+        tooLargeLedger = TooLargeLedger(store("too-large-held.json")) { Log.w(TAG, it) }
+        retention = Retention(
+            outbox,
+            ledger,
+            ageClock::now,
+            log = logI,
+            onDropped = ::onRecordsDropped,
+            held = tooLargeLedger::ids,
+        )
         notifier = RetentionNotifier(
             outbox,
             ageClock::now,
@@ -810,13 +821,17 @@ open class LocationService : Service() {
             log = logI,
             // 再起動の後は理由がメモリに無い（decided が偽）。確かめるまでは画面の行と同じ写し（store.notice）に頼る
             contractHeadline = { contractHeadlineFor(contractGate, contractStore) },
+            held = tooLargeLedger::ids,
         )
     }
 
     /** 保持の上限で捨てた記録の宛先（ST09 の原本の送り待ち）。 */
     private fun onRecordsDropped(dropped: List<IngestRequest>) {
-        // 送らない印の付いた行が 2 GB の側で捨てられたら印を外す（CH34 / D9。Task 8 の台帳にも同じ識別子を渡す）
-        recordsSender?.forgetTooLarge(dropped.map { it.id })
+        // 送らない印の付いた行が 2 GB の側で捨てられたら印と台帳から外す（CH34 / D9・D10）。
+        // 送り手がまだ無い起動の見回りでも台帳は外す
+        val ids = dropped.map { it.id }
+        tooLargeLedger.release(ids)
+        recordsSender?.forgetTooLarge(ids)
         originalPipeline.link.dropped(dropped)
         // 健康データの権限の記録を捨てたら最後の状態を忘れ、次に観たとき作り直す（review/code.md R19 / design D15（仮））
         if (dropped.any { it.logicalSource == HEALTH_LOGICAL_SOURCE }) healthStore.forget()
@@ -1117,6 +1132,7 @@ open class LocationService : Service() {
             IngestRequest.serializer(),
             dropPermanentlyRejected = true,
             responseDates = responseDates,
+            heldLedger = tooLargeLedger,
             onOutcome = setupNotifier::observe,
         ) { Log.i(TAG, it) }.also {
             // 受理された画像の原本は送ってよくなり、断られた記録の原本は欠けになる（design D8）

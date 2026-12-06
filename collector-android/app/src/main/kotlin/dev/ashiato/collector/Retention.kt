@@ -54,6 +54,8 @@ class Retention<T : Retainable>(
     private val log: (String) -> Unit = {},
     /** 捨てた記録の宛先（ST09 / 原本の送り待ちが欠けになる。design D8）。**置き場から消えた後**に呼ぶ */
     private val onDropped: (List<T>) -> Unit = {},
+    /** 90 日の側が飛ばす識別子（送れない記録の台帳。CH34 / D10）。2 GB の側は見ない */
+    private val held: () -> Set<String> = { emptySet() },
 ) {
     /** 上限をかける。捨てた件数を返す。 */
     @Synchronized
@@ -62,7 +64,7 @@ class Retention<T : Retainable>(
         val now = age()
         // 90 日を先に見る（理由が違う破棄は別の報告になる。spec）
         val byAge = dropBy(DropReason.AGE) { commit, rollback ->
-            records.dropHead({ now - it.enqAgeMs > p.maxAgeMs }, commit, rollback)
+            records.dropHead({ now - it.enqAgeMs > p.maxAgeMs }, commit, rollback, held())
         }
         val byBytes = dropBy(DropReason.BYTES) { commit, rollback ->
             records.dropUntilBytes(p.maxBytes, commit, rollback)
@@ -152,6 +154,8 @@ class RetentionNotifier(
     private val log: (String) -> Unit = {},
     /** S-01 の更新を待っている間の案内（待っていなければ null。ST50 / D6・D24（仮）） */
     private val contractHeadline: () -> String? = { null },
+    /** 送れない記録の台帳の識別子。**最も古い未送信の数えから外す**（CH34 / D10 の K3） */
+    private val held: () -> Set<String> = { emptySet() },
 ) {
     private var lastText: String? = null
     private var blockedLogged = false
@@ -159,10 +163,16 @@ class RetentionNotifier(
     @Synchronized
     fun update() {
         val p = policy()
-        val oldest = records.oldest()
+        val heldIds = held()
+        // 台帳に載った記録は捨てないので、日数にも 83 日の知らせにも数えない（CH34 / D10）
+        val oldest = if (heldIds.isEmpty()) records.oldest() else records.headStored(1, skip = heldIds).firstOrNull()
         val elapsed = oldest?.let { age() - it.enqAgeMs }
         val days = elapsed?.let { (it / AgeClock.DAY_MS).toInt() } ?: 0
-        val text = if (elapsed != null && elapsed >= AgeClock.DAY_MS) "$baseText · 未送信 $days 日" else baseText
+        val text = buildString {
+            append(baseText)
+            if (elapsed != null && elapsed >= AgeClock.DAY_MS) append(" · 未送信 ").append(days).append(" 日")
+            if (heldIds.isNotEmpty()) append(" · 送れない大きな記録 ").append(heldIds.size).append(" 件")
+        }
         if (text != lastText) {
             alerts.ongoing(text)
             lastText = text
