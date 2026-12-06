@@ -1,0 +1,38 @@
+{
+  "status": "accepted",
+  "digest": "59a98632e765895b68b2a45af1bea35984b9a42b399611fc272123eba66d66ce",
+  "head": "f87bdb6dc1aac865feb1b8ff1351df6aa7e03785",
+  "answers": "deep-answers-1.txt",
+  "picked": "合意する",
+  "notes": [
+    "補足: 上の Q1 の答えに合わせて直すこと。"
+  ],
+  "at": "2026-12-06T01:16:41Z",
+  "minor_accepted": [
+    {
+      "id": "IMP-01",
+      "severity": "medium",
+      "title": "今の詰まりは、本番と同じ系統の正式版を入れるまで解けない"
+    },
+    {
+      "id": "IMP-02",
+      "severity": "medium",
+      "title": "携帯で一時的な 413 の記録が起動し直さないまま 90 日で捨てられうる"
+    },
+    {
+      "id": "IMP-03",
+      "severity": "low",
+      "title": "版をまたいだ特別な場合に、同じ消えた事実が 2 件サーバに入る"
+    },
+    {
+      "id": "IMP-05",
+      "severity": "low",
+      "title": "携帯で大きな記録が並ぶと、残りの 200 件以下は次の契機まで待つ"
+    },
+    {
+      "id": "IMP-04",
+      "severity": "low",
+      "title": "サーバの router の行が、走っている st45 と同じ場所で変わる"
+    }
+  ]
+}
