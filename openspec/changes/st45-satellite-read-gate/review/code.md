@@ -377,3 +377,21 @@ R1〜R18 の本文は書き換えない。この回の新しい指摘は無い�
 - 結論: 申告と実測が一致（新しい指摘 0 件。R1〜R18 は前回までの処置のまま）
 - 確かめた範囲: Task 14.1 の検証コマンド 2 本・12.1 の fmt・clippy・`cargo test --workspace`（3398 passed）・契約／移行／秘密／Scenario の検査の鎖・縦串・書き換え禁止を走らせ直した。複製で 5 か所を壊し（台帳の場所・キーの印・キーの候補・D29 の網・R15 の後の消した滞在の窓）、Q6・Q7・Q1 を守る試験が落ちることを見た。キーの座標の 6 つの形を、位置の承認なしと消した滞在の時間の 2 つの経路で実際に読ませ、応答にも台帳にも座標が写らないことを確かめた
 - 見ていない範囲: e2e（`37752e5` から `web/` の差分が無いので再検証 2 の 337 passed を採用）・`tsc/vitest/lint`。Q2〜Q4・C13・D8 は R7〜R18 の後に壊し直していない（workspace の緑だけ）。1.1〜11.1 の接頭辞ごとのコマンドは 1 本ずつは走らせていない。本人の DB に当てる台帳の量（13.1・realdata）。実機・外部の AI からの実際の読み出し
+
+## security review（daec580..0805713）
+
+見た経路:
+- `GET /satellite/v1/records` → `access_log::middleware` の `satellite_request`（`access_log.rs:229-238`。衛星の資格情報だけ `next.run`）→ `records_get` が `decided()` で `Caller::Satellite` 以外を 401/403（`satellite_api.rs:577-585`）。HEAD は 405（`lib.rs:4844-4849`）（4）
+- 種類・期間・カーソル → `read_page`（`satellite_read.rs`）。値は全部 bind で SQL に入り、`format!` に入るのは内部の SQL 片と定数 `$1::uuid[]` だけ（`satellite_read.rs` の 5 の照会・`excluded.rs:300-421`）。カーソルは署名なしだが `kind`・`from`・`to` に縛られ、ずらせるのは承認済みの種類・同じ期間の中の位置だけ（3）
+- 承認は衛星の有効な `read` の行をリクエストごとに引く。記録の照会は `e.user_id` で絞らないが、利用者は 1 人（FR-29。`satellite_read.rs:27`）なので他人の記録へは届かない（3）
+- 返す形: `raw`・端末の識別子・内容ハッシュは本文に載らない（`SatelliteRecord` の 10 欄）。`payload` は `strip::strip` → `residual` の網 → `blank` の順（`strip.rs`）（2）
+- 失敗の出口: `internal_at` は sqlstate だけをログに出し（`lib.rs:4684-4691`）、`records_get` の `tracing::error!` も中身を持たない。本文は `{"error":"internal"}` だけ（2）
+- 台帳 → 書き出し（`export.rs` の 2 つの `Class::Include`）: 載るのは識別子・内容ハッシュ・表現のハッシュ・除いた欄の場所と理由。キーで除いた欄はキーの名前を書かず親の場所にする（`strip.rs` の `ledger_path`）。書き出しは本人の手元へ出るだけで衛星にも記録の読み出しにも出ない（3）
+- 道具: `tools/st45-ledger-volume.sh` は件数と大きさだけを出し、URL は出さない。`check-immutable.d` の節は compose の開発用 DB だけを触る。新しい listen・外への送信先・依存の追加は無い（2）
+
+安全の決め手: 記録を読む口は middleware（`satellite_request`）とハンドラ（`records_get` の `decided()`）の 2 か所で `Caller::Satellite` 以外を断り、ハンドラの先でしか記録の表を読まない —— 確かさ 4。`scripts/quiet-run st45sec -- cargo test -p ashiato-server --lib -- st45_read_non_satellite st45_read_satellite_credential_cannot st45_read_head_is_refused st45_strip st45_read_unapproved` → `14 passed; 0 failed`（ログ `.superpowers/sdd/logs/20261206-202047-st45sec.log`）。収集アプリの token と画面の cookie は 403 `not_satellite`、資格情報なしは 401 `unauthorized`、承認の無い種類は 403 `not_approved`、HEAD は台帳に行を残さないことを、本物の router に要求を組んで確かめた
+見ていない範囲: 座標の判定そのもの（`export::coord_in_raw_sql` の正規表現の取りこぼし）は書き出しと同じ範囲という設計（D24（仮））に従い、書き出しを超える形（`x`/`y` のような名前の数値の組）は辿っていない。台帳の `removed` の場所に、座標でない中身のキー（地名を持つオブジェクトのキーなど）が祖先として載る形を持つソースが実在するかは確かめていない
+
+指摘なし
+
+範囲外: なし
