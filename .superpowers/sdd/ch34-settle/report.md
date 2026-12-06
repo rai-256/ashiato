@@ -115,3 +115,13 @@ Windows の実物は WSL から Windows 側の cargo（`C:\dev\ashiato2-rt` へ 
   錠を持つ間 `add` が待たされる代償（`span` と同じ型）、台帳が空なら呼ばれない（`TooLargeLedger.releaseMissing` の `held.isEmpty()`）ので
   待たされるのは 413 の行を覚えている起動だけ、錠を外すと読む間の `remove`・区切りの削除で行を「無い」と取り違えるので錠を残す、を書いた。振る舞いは変えない。
 - 走らせたもの: `scripts/quiet-run compile -- ./collector-android/gradlew -p collector-android :app:compileDebugKotlin` → `BUILD SUCCESSFUL in 28s`（KDoc のみの変更）
+
+## 回（R20・R21・R22。2026-12-07）
+
+- R20: `LocationService.reconcileHeldLedger` が外した件数 > 0 のとき `refreshOngoingNotice()`（`maintenanceLock` の中で `notifier.update()` だけ）を呼ぶ。試験 `Ch34LocationServiceTest`「本番の配線で見直しが起動の見回りより後に済んでも 外した直後に常駐の通知から件数が消える」を追加（主糸の外の仕事を預かる `ParkingLocationService` で、起動の見回りが先に走り前の件数「1 件」が出ることをまず確かめ、預かった仕事を回した後に件数が消えることを見る）。
+  - `scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests '*Ch34*'`: rc=0（Ch34LocationServiceTest 5 本・ほか 18・21 本、failures=0）
+  - 呼び出しを `Unit` に置き換えると、この試験だけ FAILED（rc=1）。戻して PASS
+  - `detekt`: 78 weighted issues（変更前と同じ。増えた違反 0）
+- R21: `ch34_too_large_halving_survives_a_network_failure` の最後を、`ok.last().len() > first.len() / 2`（規則が消えた）・`g.sent == 100 - f.sent`・`o.len() == 0` に置き換えた。
+  - `scripts/quiet-run unit -- cargo test -p ashiato-collector-windows ch34_too_large`: 17 passed。`cargo fmt --check` OK
+- R22: design D7 のログの行を「送り手まで進んだ送信の契機ごと」にし、出さない契機（送り先が無効・系統の不一致）と理由を書いた。`too_large_notice.rs` の頭の注記も揃えた（コメントだけ）。

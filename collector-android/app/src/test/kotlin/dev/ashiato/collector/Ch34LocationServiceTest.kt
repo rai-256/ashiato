@@ -128,6 +128,33 @@ class Ch34LocationServiceTest {
         assertFalse("未送信に無い記録の件数が残った: ${ongoing()}", ongoing()!!.contains("送れない大きな記録"))
     }
 
+    /** 主糸の外の仕事を預かるだけで回さない入口（起動の見回りが見直しより先に走る順を作る）。 */
+    class ParkingLocationService : TestableLocationService() {
+        val parked = mutableListOf<() -> Unit>()
+
+        override fun runCollection(task: () -> Unit) {
+            parked += task
+        }
+    }
+
+    /**
+     * 起動の見回りは台帳の見直し（主糸の外）を待たずに走るので、最初の常駐の通知は見直しの前の件数で出ることがある。
+     * 見直しで識別子を外したら、次の見回りを待たずに通知を出し直す（review/code.md R20）。
+     */
+    @Test
+    fun `本番の配線で見直しが起動の見回りより後に済んでも 外した直後に常駐の通知から件数が消える`() {
+        val service = holdBig()
+        assertTrue(service.outboxForTest.remove(listOf("big")))
+
+        val reborn = Robolectric.buildService(ParkingLocationService::class.java, Intent())
+            .create().startCommand(0, 1).get()
+        assertTrue("見直しの前の件数で通知が出ていない（順が作れていない）: ${ongoing()}", ongoing()!!.contains("送れない大きな記録 1 件"))
+
+        reborn.parked.toList().forEach { it() }
+
+        assertFalse("見直しの後も前の件数が残った: ${ongoing()}", ongoing()!!.contains("送れない大きな記録"))
+    }
+
     /**
      * 契約の版の通知の日数は、台帳に載った記録を数えない（review/code.md R7・R11）。
      * `oldestUnsentDays` の関数の層の試験（`Ch34RetentionTest`）だけでは、`LocationService` が台帳を渡し忘れても通った。

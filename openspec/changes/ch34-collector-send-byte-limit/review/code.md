@@ -292,15 +292,18 @@ final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超�
 - 根拠: collector-android/app/src/main/kotlin/dev/ashiato/collector/LocationService.kt:492-494。`reconcileHeldLedger()`（530 行）は `runCollection` で別の糸に預けられ、`maintain(force = true)` は onCreate の中で続けて走る。最初の通知の更新が見直しの前の台帳の件数で出ることがあり、次の見回りで直る（実害はほぼ無い。Minor）
 - kind: technical
 - 提案: 見直しで識別子を外したときに通知を 1 度更新する。直さないなら R19 と同じく注記に残す
+- 処置: fixed 8.2 —— 再現した: 主糸の外の仕事を預かるだけの入口（`ParkingLocationService`）で起動すると、起動の見回りが見直しより先に走り、未送信に無い 1 件が常駐の通知に「送れない大きな記録 1 件」と出た。`LocationService.reconcileHeldLedger` が `releaseMissing` で 1 件以上外したら `refreshOngoingNotice()`（見回りと同じ錠の中で `notifier.update()` だけ。保持の上限の見回りは走らせない）を呼ぶ。試験 `Ch34LocationServiceTest` の「見直しが起動の見回りより後に済んでも 外した直後に常駐の通知から件数が消える」を足した（呼び出しを外すと落ち、戻すと通る）
 
 ## R21. `ch34_too_large_halving_survives_a_network_failure` の `assert!(g.sent > 50)` は、括弧と区切りのぶんで半分の束が 49 件に収まるという数の偶然に頼っている
 - 成果物: crates/collector-windows/src/sender.rs
 - 根拠: crates/collector-windows/src/sender.rs:1526。行の長さや半分の計算が変わって半分の束が 50 件になると、正しい実装でも落ちる。意図は「規則が網の失敗の後に使い切られず、応答の後に消えたこと」（Minor）
 - kind: technical
 - 提案: `g.sent > halved`（半分にした束の件数より多い）か、未送信が空になったことで書く
+- 処置: fixed 3.1 —— `g.sent > halved` は半分の束がちょうど 50 件だと残りも 50 件で同じく落ちるので採らず、意図そのものを書いた: 応答の後の束の本文が断られた束の半分を超える（規則が残っていれば半分に収まる。残りの件数がどうであれ、半分の件数以上の行の束は括弧と区切りのぶん半分を超える）こと、残りが 1 つの束で送られて未送信が空になること。`cargo test -p ashiato-collector-windows ch34_too_large` 17 本 PASS
 
 ## R22. 送らない印のログ `send_too_large_held` が、送る要求を出さない契機（送り先が無効・系統の不一致で `send_at` が早く戻る経路）では出ないことが、design にも spec にも書かれていない（Task-4 の ⚠️ が未決着）
 - 成果物: openspec/changes/ch34-collector-send-byte-limit/design.md D7
 - 根拠: crates/collector-windows/src/runtime.rs の `send_at` の早く戻る経路と、design.md D7 の「送信の契機ごと」。何も送らない契機なので出さないのが自然な読みだが、明記が無い（Minor）
 - kind: technical
 - 提案: design D7 の「送信の契機ごと」を「送る要求を出した契機ごと」とする
+- 処置: fixed D7 —— `send_at` を読んで確かめた: 早く戻るのは送り先が無効（`send_held` の `destination`）と系統の不一致（`channel_mismatch`）の 2 つで、`/contract` の答えで送らずに残した契機（`send_held`）は送り手まで進み `send_too_large_held` も出る。「送る要求を出した契機」では後者を外してしまうので、design D7 を「送り手（記録の送信）まで進んだ送信の契機ごと」とし、出さない 2 つの契機とその理由（何も送ろうとせず印の行は変わらない。その契機自身のログだけを残す）、spec の「送信の契機ごと」がこの意味であることを書いた。`too_large_notice.rs` の頭の注記も同じに直した

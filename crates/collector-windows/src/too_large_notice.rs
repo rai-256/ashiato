@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 //! 送らずに残している大きな記録の知らせ方（CH34 / design D7（仮）・D8）。OS に依らない。
 //!
-//! 送信の契機ごとにログ `send_too_large_held` を 1 行（件数・合計のバイト数・理由の種別。記録の中身は載せない）。
+//! 送り手まで進んだ送信の契機ごとにログ `send_too_large_held` を 1 行（件数・合計のバイト数・理由の種別。記録の中身は載せない）。
+//! 送り先が無効・系統の不一致で送り手まで進まない契機では出さない（design D7（仮）・review/code.md R22）。
 //! 通知は、**まだ知らせていない行**に送らない印が付いたときだけ 1 回。送らない印はメモリだけなので、
 //! 知らせた行の識別子を状態のファイル `too-large-notice.json` に覚える（起動し直しても出し直さない）。
 //! もう未送信に無い行の識別子は忘れる。OS の口は `toast.rs`（札 `too-large`。ほかの札の通知を置き換えない）。

@@ -1521,10 +1521,17 @@ mod tests {
         let f = s.flush(&mut o, &ok, Some(1), &mut quiet()).unwrap();
         assert_eq!(f.sent, halved);
         assert!(ok.last().len() <= first.len() / 2);
-        // 応答が来たら規則は役目を終え、覚えた上限（下限 65,536）で送る
+        // 応答が来たら規則は役目を終え、覚えた上限（下限 65,536）で送る。規則が残っていれば束は断られた束の
+        // 半分に収まるので、半分を超えた束で規則が消えたことを見る（件数の境目に頼らない。review/code.md R21）
         let g = s.flush(&mut o, &ok, Some(1), &mut quiet()).unwrap();
-        assert!(g.sent > 50, "{}", g.sent);
-        assert_eq!(o.len(), 100 - f.sent - g.sent);
+        assert!(
+            ok.last().len() > first.len() / 2,
+            "{} <= {}",
+            ok.last().len(),
+            first.len() / 2
+        );
+        assert_eq!(g.sent, 100 - f.sent, "残りが 1 つの束で送られる");
+        assert_eq!(o.len(), 0);
     }
 
     // Scenario: 413 を返す送り先に、同じ束を 2 回続けて送らない

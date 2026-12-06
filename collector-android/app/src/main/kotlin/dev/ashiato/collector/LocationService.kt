@@ -526,10 +526,14 @@ open class LocationService : Service() {
     /**
      * 送れない記録の台帳から、もう未送信に無い識別子を外す（CH34 review/code.md R14）。台帳が空なら何も読まない。
      * **主糸の外**（未送信を全部読む。[reconcileDestination] と同じ糸）。
+     * 外したら常駐の通知を 1 度更新する —— 起動の見回り（`maintain(force = true)`）はこの糸を待たずに走るので、
+     * 見直しの前の件数で通知が出ていることがある（review/code.md R20）。
      */
     private fun reconcileHeldLedger() {
         runCollection {
-            runCatching { tooLargeLedger.releaseMissing(outbox::presentOf) }.onFailure {
+            runCatching {
+                if (tooLargeLedger.releaseMissing(outbox::presentOf) > 0) refreshOngoingNotice()
+            }.onFailure {
                 Log.w(
                     TAG,
                     Telemetry.line(
@@ -538,6 +542,16 @@ open class LocationService : Service() {
                         error = it.javaClass.simpleName,
                     ),
                 )
+            }
+        }
+    }
+
+    /** 常駐の通知だけを今の数えで出し直す（見回りと同じ錠の中で。保持の上限の見回りは走らせない）。 */
+    private fun refreshOngoingNotice() {
+        if (!::notifier.isInitialized) return
+        synchronized(maintenanceLock) {
+            runCatching { notifier.update() }.onFailure {
+                Log.w(TAG, Telemetry.line("notifier_crashed", source = null, error = it.javaClass.simpleName))
             }
         }
     }
