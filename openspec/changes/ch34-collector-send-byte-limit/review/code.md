@@ -282,3 +282,25 @@ final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超�
 - kind: technical
 - 処置: fixed 8.2 —— Outbox.presentOf の KDoc に代償と受け入れる理由を書いた: 読む間は錠を持つので未送信が大きいと add が待たされる（span と同じ型）。台帳が空なら TooLargeLedger.releaseMissing が呼ばないので、待たされるのは 413 で送れない行を覚えている起動だけ。錠を外して読むと、読む間の remove と区切りの片付け（SegmentStore の区切りの削除）で行を「無い」と取り違え、台帳から誤って外すので、錠は残す。振る舞いは変えない（指摘自身も許容範囲と判定）
 - 判定: ADDRESSED（re-review 4 @0a8b14f54ec556ef2791d230b7bc632fe1543472）
+
+## final review（ba0f8aa..5d840b9）
+
+2 回目の final reviewer の判定は「Yes」。R13〜R19 の処置はどれも差分で確かめられ、誤り・不足のある R は無い。PC と携帯の規則（半分の規則の持ち方・1 件の束の閾値・束の上限の下限・バイト数の定義）も揃っている。Critical・Important はなし。残りは Minor 3 件。
+
+## R20. 起動の直後、常駐の通知の「送れない大きな記録 N 件」が、台帳の見直しの前の件数で 1 回出ることがある
+- 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/LocationService.kt
+- 根拠: collector-android/app/src/main/kotlin/dev/ashiato/collector/LocationService.kt:492-494。`reconcileHeldLedger()`（530 行）は `runCollection` で別の糸に預けられ、`maintain(force = true)` は onCreate の中で続けて走る。最初の通知の更新が見直しの前の台帳の件数で出ることがあり、次の見回りで直る（実害はほぼ無い。Minor）
+- kind: technical
+- 提案: 見直しで識別子を外したときに通知を 1 度更新する。直さないなら R19 と同じく注記に残す
+
+## R21. `ch34_too_large_halving_survives_a_network_failure` の `assert!(g.sent > 50)` は、括弧と区切りのぶんで半分の束が 49 件に収まるという数の偶然に頼っている
+- 成果物: crates/collector-windows/src/sender.rs
+- 根拠: crates/collector-windows/src/sender.rs:1526。行の長さや半分の計算が変わって半分の束が 50 件になると、正しい実装でも落ちる。意図は「規則が網の失敗の後に使い切られず、応答の後に消えたこと」（Minor）
+- kind: technical
+- 提案: `g.sent > halved`（半分にした束の件数より多い）か、未送信が空になったことで書く
+
+## R22. 送らない印のログ `send_too_large_held` が、送る要求を出さない契機（送り先が無効・系統の不一致で `send_at` が早く戻る経路）では出ないことが、design にも spec にも書かれていない（Task-4 の ⚠️ が未決着）
+- 成果物: openspec/changes/ch34-collector-send-byte-limit/design.md D7
+- 根拠: crates/collector-windows/src/runtime.rs の `send_at` の早く戻る経路と、design.md D7 の「送信の契機ごと」。何も送らない契機なので出さないのが自然な読みだが、明記が無い（Minor）
+- kind: technical
+- 提案: design D7 の「送信の契機ごと」を「送る要求を出した契機ごと」とする
