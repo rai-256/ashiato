@@ -51,7 +51,7 @@
   テスト用の DB の件数は上限寄り（design の注記）だが、13.1 で本人の DB が超えたとき、D18（仮）の反転先では閾値の下に戻らない。持つもの（返した記録 1 件 1 行。C11・PERM-13）を変えないと閾値の下に入らない
 - kind: premise
 - 提案: 13.1 の前に、超えたときの次の手を決めておく。候補は、記録の行を種類と期間とページのハッシュに畳む（1 件ごとの表現のハッシュをやめる）か、NFR-9 の 1 割という閾値そのものを見直すか。どちらも spec（「返した記録 1 件ごとに 1 行」）か要件の側の判断になる
-- 処置: escalated —— `deep.md` 第 2 回 Q5（premise・loss: uncaptured）。問いは `deep-questions-r2.json` / `docs/briefs/ST45-deep-r2.html`。settle の席で道具を直した後も記録の行は 271 B（R6 の self-test が表に入れて測った値）で、R3 の数字は変わらない。PERM-13（どの記録（識別子）を読んだか）を保つ限り、持ち替えでは 1 割に戻らないので、spec か要件の側の判断になる
+- 処置: escalated —— `deep.md` 第 2 回 Q5（premise・loss: uncaptured）。問いは `deep-questions-r2.json` / `docs/briefs/ST45-deep-r2.html`。settle の席で道具を直した後も記録の行は 271 B（R6 の self-test が表に入れて測った値）で、R3 の数字は変わらない。PERM-13（どの記録（識別子）を読んだか）を保つ限り、持ち替えでは 1 割に戻らないので、spec か要件の側の判断になる。**答え（2026-12-06、`deep-answers-3.txt`）**: 1 件 1 行の形を保ち、量が 1 割を超えたら拠点外の保管の試算（ST30 / ST31）に入れて決め直す。答えは commit `e2711040b` で写した —— design D18（仮）の反転条件を「量では替えない。列の型の持ち替えは 1/2〜1/4 で閾値に効かない（この R の実測）」に、D19（仮）の「超えたままなら」を D18（仮）の持ち方を替えない形に直し、tasks 13.1・defaults を合わせ、`docs/handoff/ST31.md` に台帳の量（271 B・上限寄りで年 約 25 GB・本人の量は 13.1 で測る）を申し送った。コードと spec（1 件 1 行。PERM-13）は変わらない。premise は fixed にできないので処置は escalated のまま
 
 ## R4. `st45_ledger_migration_applies_twice` は、共有の回の DB で移行を当て直すので、台帳に書く試験と deadlock する（workspace 全体を赤にした）
 - 成果物: `crates/server/src/st45_ledger_tests.rs:112-129`（`testdb::pool()`＝回の共有 DB に `DROP TRIGGER`/`CREATE TRIGGER` を含む移行を 2 回当てる）/ 同じ回の DB で台帳に書く `st45_export_tests.rs`・`st45_ledger_rows_cannot_be_rewritten`・`app_role_tests.rs`・`export_file_tests.rs`
