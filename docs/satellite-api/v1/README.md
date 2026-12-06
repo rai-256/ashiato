@@ -182,7 +182,7 @@
 
 | 欄 | 型 | 必須 | 説明 |
 |---|---|---|---|
-| `error` | string | はい | 断りの種別。版 1 の値は `unauthorized`（401。資格情報が無いか認められない）・`not_satellite`（403。衛星の資格情報でない）・`unsupported_version`（404。受けていない版）・`not_found`（404。契約に無い道）・`method_not_allowed`（405。契約に無いメソッド）・`unknown_kind`（400。宣言が名指しした種類を知らない）・`invalid_origin`（400。書く宣言の分類が 3 つのどれでもない）・`invalid_body`（400。宣言の本文の形が合わない）・`builtin_satellite`（409。最初から登録されている AI は宣言できない）・`internal`（500。サーバの中の失敗。読み出しの記録に書けないときなど）。知らない値は状態の番号で扱う。 |
+| `error` | string | はい | 断りの種別。版 1 の値は `unauthorized`（401。資格情報が無いか認められない）・`not_satellite`（403。衛星の資格情報でない）・`unsupported_version`（404。受けていない版）・`not_found`（404。契約に無い道）・`method_not_allowed`（405。契約に無いメソッド）・`unknown_kind`（400。宣言か記録の読み出しが名指しした種類を知らない）・`invalid_origin`（400。書く宣言の分類が 3 つのどれでもない）・`invalid_body`（400。宣言の本文の形が合わない）・`builtin_satellite`（409。最初から登録されている AI は宣言できない）・`invalid_query`（400。記録の読み出しのパラメータが足りない・読めない・期間が逆）・`field_only_kind`（400。欄だけの種類は記録として読めない）・`not_approved`（403。読む承認の無い種類）・`invalid_cursor`（400。読めないか別のリクエストのカーソル）・`internal`（500。サーバの中の失敗。読み出しの記録に書けないときなど）。知らない値は状態の番号で扱う。 |
 
 ### `SatelliteUnsupportedVersion`
 
@@ -213,8 +213,12 @@
 | `unsupported_version` | 404 | 受けていない版。本文の `api_versions` が受ける版の一覧を示す |
 | `not_found` | 404 | 契約に無い道 |
 | `method_not_allowed` | 405 | 契約に無いメソッド |
-| `unknown_kind` | 400 | 宣言が名指しした種類を知らない（`unclassified` も名指しできない） |
+| `unknown_kind` | 400 | 宣言か記録の読み出しが名指しした種類を知らない（`unclassified` も名指しできない） |
 | `invalid_origin` | 400 | 書く宣言の分類が `collected`・`authored`・`derived` のどれでもない |
 | `invalid_body` | 400 | 宣言の本文の形が合わない |
 | `builtin_satellite` | 409 | 最初から登録されている AI の資格情報では宣言できない |
+| `invalid_query` | 400 | 記録の読み出しのパラメータが足りない・読めない・期間が逆 |
+| `field_only_kind` | 400 | 欄だけの種類は記録として読めない |
+| `not_approved` | 403 | 読む承認の無い種類 |
+| `invalid_cursor` | 400 | 読めないか別のリクエストのカーソル |
 | `internal` | 500 | サーバの中の失敗（読み出しの記録に書けないときなど） |

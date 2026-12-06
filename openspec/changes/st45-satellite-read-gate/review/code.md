@@ -280,21 +280,25 @@ Minor で merge を止めないもの（R にしない）: 台帳の量の道具
 - 根拠: `excluded.rs:232-240` の相関 `EXISTS` は `IS NOT DISTINCT FROM` と `<=` を鍵にできず Join Filter に落ちる。窓は上へ `max(end_at)` まで開いたままなので、組が同じでページより前の行（書庫の `c03-legacy-location`・`c03-timeline-*` の何十万行）を 1,000 件全部と比べる。同じ形を手で書いた代わりの照会を 60 万行の合成の表（ページは真ん中の 1,000 件）に当てて `Rows Removed by Join Filter: 100000000`・10.3 秒（final reviewer の使い捨て DB。`excluded_sql_scoped` が出す文字列そのものではない）。D21 の EXPLAIN（1〜2 ms）は本体の照会だけでこの枝を測っていない（Task 11 の ⚠️ の未検証の部分）。REPEATABLE READ のトランザクションもその間開いたまま。正しさは変わらない
 - kind: technical
 - 提案: ページを組ごとの `min(event_time)`・`max(event_time)` にまとめ、窓の events の枝をその組と `[組の min, 組の max]`（と組ごとに `event_time > max` の最初の 1 行を `LIMIT 1`）の範囲に絞って `event_by_source_time` の範囲引きにする。直したら書庫の規模で EXPLAIN ANALYZE を取り D16 に「計画:」として残す。後に回すなら D16 に反転条件として書き、13.1 で時間も測る
+- 処置: fixed D16 —— 再現した（70 万行の合成の表・ページは真ん中の 1,000 件で、直す前の形は `Rows Removed by Join Filter: 300499500`・31.5 秒）。窓のページの絞りを、ページの記録の組ごとの `[組の最小の時刻, 組の最大の時刻（消した時間の最後の終わりで頭を打つ）]` の範囲引きと、その後の組の最初の 1 行（`LATERAL … LIMIT 1`）に替えた（`page_groups`）。同じ表で 26 ms、ソースの最後のページでも 23 ms。計画（`event_by_source_time` の範囲引きと `Limit`）と、`OFFSET 0`・`IS TRUE` を外したときの計画を design D16（仮）に「計画:」として書いた。書き出し（`ExcludedScope::EXPORT`）の文字列は変わらない
 
 ## R16. 公開する契約の `SatelliteRefusal.error` の説明が版 1 の値を並べるのに、記録の読み出しの 4 つの断り（`invalid_query`・`field_only_kind`・`not_approved`・`invalid_cursor`）が無い（Task 9 F2 が未処置）
 - 成果物: `crates/server/src/satellite_api.rs`（:133-138 の doc コメント）/ `docs/satellite-api/v1/openapi.json`・`docs/satellite-api/v1/README.md`（ここから生成）
 - 根拠: `satellite_api.rs:133-138` は「版 1 の値は …」と数え上げ、`unknown_kind` も「宣言が名指しした種類を知らない」だけ。`records_get` の 400/403 の応答の説明には 4 つが出ているので契約の検査は通るが、スキーマの説明だけを読む衛星の作り手は 1.2 が返す値を取りこぼす
 - kind: technical
 - 提案: doc コメントに 4 つを足し、`unknown_kind` を「宣言か記録の読み出しが名指しした種類を知らない」にし、`satellite_api` の bin で契約とページを作り直す
+- 処置: fixed 9.1 —— `SatelliteRefusal.error` の doc コメントに `invalid_query`・`field_only_kind`・`not_approved`・`invalid_cursor` を状態の番号つきで足し、`unknown_kind` を「宣言か記録の読み出しが名指しした種類を知らない」にした。ページの断りの表（bin の `REFUSALS`）にも同じ 4 つを足し、`satellite_api` の bin で契約（`docs/satellite-api/v1/openapi.json`）とページ（`docs/satellite-api/v1/README.md`）を作り直した。説明と表の一致は `st42_page_refusals_match_contract_description` が見る
 
 ## R17. `records_get` が認証を引き直して `LookupFailed` になると、台帳の行を書かずに 500 を返す（spec は「ハンドラまで届いたリクエストの全部」を台帳に残す）
 - 成果物: `crates/server/src/satellite_api.rs`（:413-420）
 - 根拠: middleware（`access_log::satellite_request`）がもう `Caller::Satellite` を確かめた後で、ハンドラが `decided(&app, &headers)` をもう一度呼び、`Authn::LookupFailed` で `refusal(500, "internal")` を返す（:420）。この枝は `record_internal` を通らないので、台帳の `internal` の行が残らない（D8（仮）の「書けないときも 1 行」と食い違う）。起きるのは引き直しが一時的に落ちたときだけ
 - kind: technical
 - 提案: middleware が決めた `Caller` を拡張（`Extension`）でハンドラへ渡して引き直しをやめるか、`LookupFailed` の枝でも `record_internal` を通す
+- 処置: rejected: ハンドラの `decided` は middleware と同じ判定を読む。`router()` は全部の道に `web_session::refresh_cookie`（`lib.rs:4865-4868`）を外側の層として置き、そこで 1 回だけ下した判定を `crate::AUTHN.scope(authn, next.run(req))`（`web_session.rs:642-643`）で内側に渡す。`decided`（`lib.rs:1086-1090`）は `AUTHN` があればそれを返し、引き直さない。middleware（`access_log.rs:290-296`）は同じ値が `LookupFailed` ならハンドラを呼ばずに返し、`satellite_request`（`access_log.rs:229`）は `Caller::Satellite` のときだけ `next.run` する。したがって `records_get` に届いた求めでは `decided` は必ず `Decided(Some(Caller::Satellite{..}))` で、`satellite_api.rs:420` の `LookupFailed` の枝に入る道は無い（`records_get` を `router()` を通さずに呼ぶ所も無い: `grep -rn records_get crates/server/src` は `lib.rs:4846` の道の登録と `satellite_api.rs` の定義・契約の `paths` だけ）。「引き直しが一時的に落ちる」は起きない
 
 ## R18. 記録のバイト列化の失敗を `unwrap_or_default()` で空にし、空列とそのハッシュを本文と台帳に入れうる
 - 成果物: `crates/server/src/satellite_read.rs`（:489）
 - 根拠: `serde_json::to_vec(&record).unwrap_or_default()`。`Value` と文字列だけの構造体なので今は失敗しないが、失敗すれば空のバイト列が返す本文と `repr_sha256` に使われ、読めなかった記録が「返した」と台帳に残る。D8（仮）の向き（落ちたら `internal`）に沿わない
 - kind: technical
 - 提案: `?` 相当で誤りを返し、`internal` の経路に乗せる
+- 処置: fixed 3.1 —— `serde_json::to_vec(&record)` の失敗を `sqlx::Error::Encode` にして `?` で返す。`read_page` の誤りは `records_get` の `internal` の経路（トランザクションを捨て、`record_internal` で `internal` の行を書き直し、500）に乗り、空のバイト列とそのハッシュは本文にも台帳にも入らない

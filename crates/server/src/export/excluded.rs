@@ -226,21 +226,68 @@ pub fn excluded_sql_scoped(snapshot_at: &str, scope: &ExcludedScope) -> Excluded
                        FROM core.event_version_live v
                        JOIN core.event_live e ON e.id = v.event_id)";
     let overlap_event = overlap_sql(events, true, snapshot_at, scope);
-    // 衛星のページ（`event_ids` が `Some`）では、窓もページの記録の組（利用者・論理ソース・端末）と、
-    // ページの最小の時刻以上の記録だけに絞る（D16。書き出しの全件の窓をページごとに走らせない）。
-    // 前の版はページでは引かないので窓にも載せない。
-    let (page_event, page_version) = match scope.event_ids {
+    // 衛星のページ（`event_ids` が `Some`）では、窓をページの記録の組（利用者・論理ソース・端末）ごとに、
+    // 組のページの最小の時刻から最大の時刻までの記録と、その後の最初の記録 1 行（候補としてだけ。`id` は無い）に絞る
+    // （D16。書き出しの全件の窓をページごとに走らせない）。組ごとの範囲引きなので `event_by_source_time` で読め、
+    // ページより前の行もページより後の行も読まない（review/code.md R15。行ごとの相関 `EXISTS` はページの 1,000 件と
+    // 全行を突き合わせていた）。前の版はページでは引かないので窓にも載せない。
+    // 計画を決める書き方が 2 つある: 組の範囲の副問い合わせの `OFFSET 0` は、引き上げられて全件のハッシュ結合に
+    // なるのを止める。次の 1 行の `(e.user_id = g.user_id) IS TRUE` は、利用者の索引（`event_by_user_time_live`）で
+    // 別のソースの後の行を全部読むのを止め、`event_by_source_time` で 1 行目を引かせる（design D16（仮）の「計画:」）。
+    let (page_groups, event_rows, page_version) = match scope.event_ids {
         Some(ids) => (
             format!(
-                "AND EXISTS (SELECT 1 FROM core.event_live p
-                              WHERE p.id = ANY({ids})
-                                AND p.user_id = e.user_id AND p.logical_source = e.logical_source
-                                AND p.device_id IS NOT DISTINCT FROM e.device_id
-                                AND p.event_time <= e.event_time)"
+                "page_groups AS MATERIALIZED (
+           SELECT p.user_id, p.logical_source, p.device_id,
+                  min(p.event_time) AS lo,
+                  least(max(p.event_time), (SELECT max(end_at) FROM erased_spans)) AS hi
+             FROM core.event_live p
+            WHERE p.id = ANY({ids})
+              AND EXISTS (SELECT 1 FROM erased_spans)
+            GROUP BY p.user_id, p.logical_source, p.device_id
+         ),
+         "
             ),
+            "SELECT r.id, g.user_id, g.logical_source, g.device_id, r.event_time, true AS is_event
+                     FROM page_groups g
+                     CROSS JOIN LATERAL (
+                       SELECT e.id, e.event_time
+                         FROM core.event_live e
+                        WHERE e.logical_source = g.logical_source AND e.user_id = g.user_id
+                          AND e.device_id IS NOT DISTINCT FROM g.device_id
+                          AND e.event_time >= g.lo AND e.event_time <= g.hi
+                       OFFSET 0
+                     ) r
+                   UNION ALL
+                   SELECT NULL::uuid, g.user_id, g.logical_source, g.device_id, n.event_time, true
+                     FROM page_groups g
+                     CROSS JOIN LATERAL (
+                       SELECT e.event_time
+                         FROM core.event_live e
+                        WHERE e.logical_source = g.logical_source AND (e.user_id = g.user_id) IS TRUE
+                          AND e.device_id IS NOT DISTINCT FROM g.device_id
+                          AND e.event_time > g.hi
+                        ORDER BY e.event_time
+                        LIMIT 1
+                     ) n"
+                .to_string(),
             "AND false".to_string(),
         ),
-        None => (String::new(), String::new()),
+        None => (
+            String::new(),
+            "SELECT e.id, e.user_id, e.logical_source, e.device_id, e.event_time, true AS is_event
+                     FROM core.event_live e
+                    WHERE EXISTS (SELECT 1 FROM erased_spans)
+                      AND e.event_time <= (SELECT max(end_at) FROM erased_spans)
+                   UNION ALL
+                   SELECT NULL::uuid, e.user_id, e.logical_source, e.device_id, min(e.event_time), true
+                     FROM core.event_live e
+                    WHERE EXISTS (SELECT 1 FROM erased_spans)
+                      AND e.event_time > (SELECT max(end_at) FROM erased_spans)
+                    GROUP BY e.user_id, e.logical_source, e.device_id"
+                .to_string(),
+            String::new(),
+        ),
     };
     let overlap_version = overlap_sql(versions, false, snapshot_at, scope);
     // 窓に載せるのは鍵の列だけ（`payload` / `raw` は載せず、窓の後に `id` で戻す。D2）。
@@ -271,7 +318,7 @@ pub fn excluded_sql_scoped(snapshot_at: &str, scope: &ExcludedScope) -> Excluded
          erased_odd AS MATERIALIZED (
            SELECT s.start_at, s.end_at FROM erased_spans s WHERE s.start_at > s.end_at
          ),
-         span_next AS MATERIALIZED (
+         {page_groups}span_next AS MATERIALIZED (
            SELECT w.id, w.is_event, w.next_time
              FROM (
                SELECT q.id, q.is_event, q.event_time,
@@ -281,18 +328,7 @@ pub fn excluded_sql_scoped(snapshot_at: &str, scope: &ExcludedScope) -> Excluded
                         RANGE BETWEEN UNBOUNDED PRECEDING AND '1 microsecond' PRECEDING
                       ) AS next_time
                  FROM (
-                   SELECT e.id, e.user_id, e.logical_source, e.device_id, e.event_time, true AS is_event
-                     FROM core.event_live e
-                    WHERE EXISTS (SELECT 1 FROM erased_spans)
-                      AND e.event_time <= (SELECT max(end_at) FROM erased_spans)
-                      {page_event}
-                   UNION ALL
-                   SELECT NULL::uuid, e.user_id, e.logical_source, e.device_id, min(e.event_time), true
-                     FROM core.event_live e
-                    WHERE EXISTS (SELECT 1 FROM erased_spans)
-                      AND e.event_time > (SELECT max(end_at) FROM erased_spans)
-                      {page_event}
-                    GROUP BY e.user_id, e.logical_source, e.device_id
+                   {event_rows}
                    UNION ALL
                    SELECT v.id, e.user_id, e.logical_source, e.device_id, v.event_time, false
                      FROM core.event_version_live v

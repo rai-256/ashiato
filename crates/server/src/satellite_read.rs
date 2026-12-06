@@ -486,7 +486,8 @@ pub async fn read_page(
             payload: stripped.value,
         };
         // 1 回だけバイト列にし、そのバイト列を返す本文にも台帳のハッシュにも使う（D6）
-        let bytes = serde_json::to_vec(&record).unwrap_or_default();
+        // バイト列にできなければ空列で返さず、誤りとして `internal` の経路に乗せる（review/code.md R18）
+        let bytes = serde_json::to_vec(&record).map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
         let removed: Vec<Value> = stripped
             .removed
             .iter()
