@@ -91,7 +91,7 @@ pub fn drive_containing(
 }
 
 /// 実際のドライブを測る（D26（仮））。
-fn measure_drive(path: &Path) -> Option<DriveSpace> {
+pub(crate) fn measure_drive(path: &Path) -> Option<DriveSpace> {
     // unix はリンクの先のドライブで数える。Windows の canonicalize は `\\?\` の形になり、
     // マウントの場所（`C:\`）と比べられないのでそのまま比べる
     #[cfg(unix)]

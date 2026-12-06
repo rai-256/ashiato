@@ -727,6 +727,11 @@ impl App {
         Self { media, ..self }
     }
 
+    /// 原本の受け取りを空きの下限で断っている状態（断り始めた時刻と断った回数。実行中だけ。CH30 D5（仮））。
+    pub fn media_storage_low(&self) -> media::StorageLow {
+        self.media.storage_low()
+    }
+
     /// 状態の口が読むバックアップの設定を差し替えた複製（起動の環境変数と試験）。
     pub fn with_backup(self, backup: Option<backup::run::BackupConfig>) -> Self {
         Self { backup, ..self }

@@ -40,7 +40,9 @@ impl Tmp {
 }
 
 pub(crate) async fn app_with(root: PathBuf) -> App {
-    App::for_test(testdb::pool().await, TOKEN).with_media(MediaConfig::with_dir(root))
+    // 空きは差し込む（実機のドライブの空きで ST09 の試験が変わらないように。下限の試験は ch30_tests.rs）
+    App::for_test(testdb::pool().await, TOKEN)
+        .with_media(MediaConfig::with_dir(root).with_free_probe(|_| Some(1 << 40)))
 }
 
 pub(crate) fn sha_of(bytes: &[u8]) -> String {
