@@ -129,10 +129,10 @@
 
 ## Task 8: 携帯の送れない記録を台帳に載せ、積んでからの日数では捨てず、件数を常駐の通知とログに出す（Q1。design D9・D10・D13（仮））
 
-- [ ] 8.1 **8.2 に着手する前に、CH33 のコードが main に無いことを確かめる**（design D12）。CH33（`ch33-outbox-keep-until-storage-low`）の携帯のコードが先に入っていると（携帯の収集アプリのソースに CH33 の知らせの文言「サーバが受け取らない記録」がある）、
+- [x] 8.1 **8.2 に着手する前に、CH33 のコードが main に無いことを確かめる**（design D12）。CH33（`ch33-outbox-keep-until-storage-low`）の携帯のコードが先に入っていると（携帯の収集アプリのソースに CH33 の知らせの文言「サーバが受け取らない記録」がある）、
   90 日の側と 83 日の知らせはもう無く、8.2 の Scenario のうち 90 日・83 日・理由「2 GB を超えた」に依るものの試験が成り立たない。そのときは手を止めて ledger に書き、A で返す（この change の device-collection の 2 つの ADDED Requirement を CH33 の正典に合わせて上流で書き直し、CH33 の毎日の知らせの N に台帳の件数を足す項目をそこで置く）。CH33 のコードが無ければ、8.2 のとおり進める。
   検証: `bash -c '! grep -rqF "サーバが受け取らない記録" collector-android/app/src/main'` rc=0
-- [ ] 8.2 送らない印の付いた記録を未送信から取り除かない（`rejectedForGood` に回さない）。
+- [x] 8.2 送らない印の付いた記録を未送信から取り除かない（`rejectedForGood` に回さない）。
   **送れない記録の台帳**: 新しい `TooLargeLedger`（`collector-android/.../TooLargeLedger.kt`。端末のファイル `too-large-held.json` を `retention-alerted` と同じ置き場に置く）に、送らない印を付けた記録の識別子・理由の種別（`413` / `over_limit`）・バイト数を書き、起動し直しても読む。
   記録が受け付けられて未送信から取り除かれたとき（`Sender` の受理）と、2 GB の側で捨てたとき（Task 7.1 で渡す識別子）だけ台帳から外す。起動し直して (ii) を再び送るときは外さない。書けない・読めないときはログに種別だけ残し、メモリの写しで続ける。
   `Outbox.dropHead` と `SegmentStore.dropHead` に飛ばす識別子の集合（`skip`）を足す: 集合に入る行は捨てず、止まる理由にもせずに先へ進み、集合に無い行で条件が偽になったら今どおり止まる。`Retention.enforce` の 90 日の側は、この `skip` 引数に台帳の識別子を渡す。2 GB の側（`dropUntilBytes`）は台帳を見ない。
