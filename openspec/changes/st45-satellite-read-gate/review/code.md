@@ -432,3 +432,14 @@ R1〜R18 の本文は書き換えない。この回の新しい指摘は無い�
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: rejected: 置き換えの値ではなく、今の唯一の利用者の値である。利用者は 1 人で `Uuid::nil()` に固定され、承認の行もその値で入る —— `crates/server/src/approvals.rs:25`（`const USER_ID: Uuid = Uuid::nil()`、:644 で `satellite_approval` に bind）・`migrations/202612031200_satellite_kinds.sql:255-256`（最初の承認も `00000000-…` で入れる）。読み出しが使う `a.user_id`（`satellite_read.rs` の承認の引き）も同じ値になるので、承認の前の断りの行と後の行で `user_id` は食い違わない。`core.satellite` には利用者の列が無く（`migrations/202610241200_satellite_credentials.sql:7-15`）、衛星から利用者を引く先も無い。複数の利用者を持つときは承認と同じ所で引き方を変える（R9 で承認の行の利用者を使うようにした所）
 - 判定: ADDRESSED（re-review 3 @dfcb2b3bd70c7c8a9777c96e88b76a71fb43cfa3）
+
+## final review（daec580..d0df62b）
+
+見た: whole-branch の package（`.superpowers/sdd/tasks/review-daec5806b..d0df62b37.diff`、78 commit）を `requesting-code-review` の `code-reviewer.md` で。重点は 8360e7e 以後（深掘り第 3 回 Q6・Q7 を写した D27・D29、Task 14 `6e879941c`、R19〜R21 の処置 `dfcb2b3bd`）。8360e7e より前の面は前の 2 回の final review と code-verify の記録を引き継いだ。HEAD で `cargo test -p ashiato-server --lib -- st45_ access_log collector_scope contract_version`（170 passed）・`st45_read_`（27 passed）・`cargo fmt --check`・`cargo clippy --all-targets -D warnings` が緑（final reviewer が走らせた。`dfcb2b3bd` の後の走りは evidence.jsonl に無いので、これがその代わり）。R19 の切り上げ（`ceil_micros`。書かれたままの値で `from < to` を見てから切り上げ、半開が保たれ、R7 のカーソルの一致も崩れない）・R20 の `Tee` 3 つ（本物の口を包むのはこの 3 つだけ）・Task 14 のキーの印（`ledger_path` の `rsplit_once('/')`・一番外側の `""`）は spec と本人の答え Q6 に合う。R1〜R21 の処置に誤りは見つからなかった。申し送り（`docs/handoff/ST45.md`）は開始時から増えていない。
+Minor で merge を止めないもの（R にしない）: `satellite_read.rs:515-521` の `if r.key` と `ledger_path()` の分けが二重（Task 14 F1。`Removed::ledger_entry()` に寄せるとよい）・R19 の後、秒の小数 7 桁以上の `from`・`to` は台帳の `period_from`・`period_to`（`satellite_read.rs:362-365` の断りの行も）に切り上げた値で入ることが D4・D18 に書かれていない・Task 14 F2（台帳の path の途中にキーの名前が残る）は今の規則では届かない（座標のキーと子孫は同じ規則で一緒に除かれ外側へ畳まれる。欄の表の行は座標のキーより深くならない）が守りの `debug_assert` か単体の試験は無い・F3（RED の実測なし）と F4（ほかの Story の Scenario の印の warn）は記録だけ・前回の `page_groups` の差分の試験は後の change で
+
+## R22. design D29 の「土台」が、2 つ目の規則の範囲を逆に書いている（`location`・`stay`・`place` は 2 つ目の規則を当てない種類）
+- 成果物: `openspec/changes/st45-satellite-read-gate/design.md`（D29 の「土台」の行。:194）
+- 根拠: :194 は「2 つ目の規則が効く種類 `location`・`stay`・`place`」と書くが、`crates/server/src/satellite_read/strip.rs:15`（`POSITION_KINDS`）と :181（`!POSITION_KINDS.contains(&input.source_kind) && !input.approved.contains(LOCATION_KIND)`）では、この 3 つは 2 つ目の規則を**当てない**種類。同じ節の :189 は「位置が中身でない種類」と正しく書いていて、2 行が食い違う。249f70c54（Q6・Q7 を写した commit）で入った。D15（仮）を反転させるとき（`stay`・`place` を除く側に移す）に、読み手が範囲を逆に取る
+- kind: technical
+- 提案: 「2 つ目の規則を当てない種類 `location`・`stay`・`place`（位置が中身の種類）」に直す。コードは変えない
