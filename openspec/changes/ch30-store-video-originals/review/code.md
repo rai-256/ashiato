@@ -112,3 +112,49 @@
 - kind: technical
 - loss: exported
 - 提案: `authorize` が返す `Caller` を見て、`ApiToken` には `items` と `sources` を空にした応答を返す（携帯の DTO は `ignoreUnknownKeys` なので壊れない）。収集アプリの資格情報で `items` が空になる試験を 1 本足す。design D11（仮）の「携帯と画面の両方で同じものを読める」を直す
+
+## /code-review（62c1ce6..584d967）
+
+見た: Claude Code の組み込みの `/code-review`（7 件）。写しは scripts/code_review_record.py
+
+## R8. The backup threshold shown on the screen and used for the `backup_stopped` level is too low. `forecast_inputs` sets `next_backup_bytes` to `pg_database_size` only. The real check in `backup/run.rs` (`estimate_bytes`) adds the unshared media bytes for a full set, and uses twice the previous incremental for an incremental set. Now that video originals land in D-02, the media share is large. Fix: compute the estimate the same way as the backup run (set kind, unshared media bytes, previous incremental), or share that code.
+- 成果物: crates/server/src/storage_watch.rs:723
+- 根拠: DB is 2 GiB, 80 GiB of video originals not yet in a full set, 60 GiB free on the backup drive. The forecast threshold is 22 GiB, so the level is ok. The real full backup needs 20 + 82 GiB and is refused with NoSpace, but the screen and phone still say there is room.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R9. The refusing state turns on and off on every upload run, which spams the log and repeats the phone notification. `has_room_for` sets `since` when one large body (a video) does not fit above the floor. The next small image that does fit runs `since.take()` and logs "戻った". The uploader sends images before videos, so every run has an image accept followed by a video refusal. Fix: only clear `since` when the free space itself is above the floor plus a margin, or track a size-independent low state separately from per-request refusals.
+- 成果物: crates/server/src/media.rs:238
+- 根拠: 12 GiB free and a 2.5 GiB video queued with new photos. Each run logs "断り始め" then "戻った", and `GET /media/storage` alternates between `refusing` and `ok`. On Android, an `ok` poll resets `sounded` to OK and the next `refusing` poll sounds the notification again.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R10. The backup role is given to the default backup place's drive even when a chosen place is active and backups actually go there. `config` always watches `default_place().dir` plus `readable_chosen()`. If the system drive is low, the level becomes `backup_stopped` even though backups are written to the external drive with plenty of room. Fix: watch only the place `BackupConfig::destination` would write to (or the chosen place when it is set and readable).
+- 成果物: crates/server/src/storage_watch.rs:491
+- 根拠: A chosen external backup drive has 500 GiB free and C: has 15 GiB free. C: carries the backup line (20 GiB + DB), so it is below, the level is `backup_stopped`, the phone notifies "バックアップが空き不足で止まっています", and backups keep succeeding.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R11. `days_left: 0` is ambiguous. `Remaining::Passed` maps to `Some(0)`, but `Remaining::Days(0)` (less than one day left, not yet below the line) also maps to `Some(0)`. The web `daysLeftLabel` shows 0 as "already below" (`m.passed`), so the screen claims the line has been crossed when it has not. Fix: report 0 only for Passed and clamp Days to at least 1, or add an explicit `below` flag to `LineView`.
+- 成果物: crates/server/src/storage_watch.rs:637
+- 根拠: The drive is 3 GiB above the backup line and losing 5 GiB a day. `Days(0)` gives `days_left 0`, and the screen shows the line as already crossed while the backup still runs.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R12. The estimated drain rate is inflated by the one-time video backfill. With no history row 30 days old (true for the first 30 days after this change ships, since the history file is new), `rate_of` uses `received_30d_bytes / 30`. That sum includes every past video uploaded by the backfill burst, so the forecast reports a few days left and the level is `soon`, which sounds the notification. Fix: exclude backfilled or backlog originals from the estimate (e.g. count by event time, not `received_at`), or skip estimated rates when choosing the level.
+- 成果物: crates/server/src/storage_watch.rs:251
+- 根拠: After the update, the phone backfills 150 GiB of old videos within a week. The estimate is about 5 GiB/day, so a drive with 80 GiB above the floor shows about 14 days and `soon`, and the phone sounds "空きが減っています" while real growth is much lower.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R13. Each HEAD probe for an unreceived original runs `has_room_for(0, …)`, and every refusal increments `refused`. The count shown on the screen as "断った回数" therefore also counts HEAD queries, not only rejected originals. Fix: count refusals only on PUT, or count HEAD and PUT separately.
+- 成果物: crates/server/src/media.rs:932
+- 根拠: While the drive is low, the phone's uploader sends a HEAD each retry, and the panel's refusal count grows with HEAD polling frequency even though no original body was ever refused.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R14. `review` sets `last_measured = Some(today)` before measuring. If nothing can be measured yet (for example the backup sets dir does not exist yet and fails canonicalize on unix, with no media dir), `measure_and_record` returns Ok without writing, and nobody retries until the next day. Fix: set `last_measured` only after a successful write that recorded at least one drive.
+- 成果物: crates/server/src/storage_watch.rs:452
+- 根拠: The server starts before the backup dir is created. The startup measure records nothing, and the history misses that day even after the dir appears minutes later, which delays the 30-day measured rate.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
