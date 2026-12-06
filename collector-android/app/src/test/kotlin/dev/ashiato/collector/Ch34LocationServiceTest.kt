@@ -4,9 +4,11 @@ package dev.ashiato.collector
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
+import android.content.Context
 import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -108,5 +110,23 @@ class Ch34LocationServiceTest {
         RetentionPolicy.clearOverrideForTest()
         start().maintainForTest()
         assertFalse("起動し直した後に台帳から件数が戻った: ${ongoing()}", ongoing()!!.contains("送れない大きな記録"))
+    }
+
+    /**
+     * 契約の版の通知の日数は、台帳に載った記録を数えない（review/code.md R7・R11）。
+     * `oldestUnsentDays` の関数の層の試験（`Ch34RetentionTest`）だけでは、`LocationService` が台帳を渡し忘れても通った。
+     */
+    @Test
+    fun `本番の配線で契約の版の通知の日数は 台帳に載った送れない記録を数えない`() {
+        val service = holdBig()
+        service.clock.advance(30 * AgeClock.DAY_MS)
+        service.outboxForTest.add(fix("plain"))
+        service.clock.advance(2 * AgeClock.DAY_MS)
+
+        service.contractReply = Outcome.Responded(404, "")
+        service.scheduler.fire()
+
+        val notice = ContractWaitStore(app.getSharedPreferences(ContractWaitStore.PREFS, Context.MODE_PRIVATE)).notice
+        assertEquals("台帳の記録（32 日）を数えた: $notice", 2, notice?.days)
     }
 }

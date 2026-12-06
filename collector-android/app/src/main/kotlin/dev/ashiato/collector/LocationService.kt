@@ -1191,6 +1191,7 @@ open class LocationService : Service() {
             }, contractGate),
             onContract = {
                     reasons ->
+                // 台帳の記録は日数に数えない（CH34 R7）。渡し忘れは `Ch34LocationServiceTest` が落とす（R11）
                 contractNotifier.update(reasons, oldestUnsentDays(outbox, ageClock::now, tooLargeLedger.ids()))
                 setupNotifier.update()
             },

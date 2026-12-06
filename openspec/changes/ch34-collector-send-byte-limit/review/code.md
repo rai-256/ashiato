@@ -201,8 +201,10 @@
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/LocationService.kt
 - 根拠: collector-android/app/src/main/kotlin/dev/ashiato/collector/LocationService.kt:1195（re-review 1 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed 8.2 —— 本番の配線ごと通す試験 `Ch34LocationServiceTest` の `本番の配線で契約の版の通知の日数は 台帳に載った送れない記録を数えない` を足した（413 で台帳に載った `big` を 32 日、対照の `plain` を 2 日にし、契約の問い合わせを 404 にして送る契機 → 画面の写しの日数が 2）。`LocationService.kt` の `tooLargeLedger.ids()` の渡しを外すと `expected:<2> but was:<32>` で落ちることを確かめ、元に戻した。渡しの行に試験の名を注記した
 
 ## R12. どの要求にも 413 を返す送り先では、1 件まで割って元の上限に戻る循環が続く（1 周 7 回前後）。D15 の「失うもの」に明記済みの仮の判断で、反転条件も書いてある。
 - 成果物: openspec/changes/ch34-collector-send-byte-limit/design.md D15
 - 根拠: openspec/changes/ch34-collector-send-byte-limit/design.md D15（re-review 1 の New Breakage。Minor）
 - kind: technical
+- 処置: rejected: 指摘の振る舞いは D15（仮）が「失うもの」として選んだ代償そのもので、新しく壊れたものではない。循環は送るたびに件数が増える方向へ戻るので有界（1 周 7 回前後・PC は 5 分ごと）で、記録は捨てず、同じ束を続けて送らない規則も保つ。止める側（同じ 1 件の連続した 413 で印を付ける）を取ると、小さな記録に印が付き携帯では 90 日で捨てられなくなる（R5・R6 が直した壊れ）。反転条件も D15 に書いてあり、確かめは provisional_review の席が持つ。D15 の文と既存の試験（PC `ch34_too_large_small_single_refusal_is_not_marked`、携帯 `どの要求にも413を返す送り先で 1件まで落ちても…`）は変えない
