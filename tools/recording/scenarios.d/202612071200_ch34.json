@@ -1,0 +1,32 @@
+[
+  {
+    "id": "CH34-too-large-held",
+    "story": "CH34",
+    "platform": "android",
+    "spec": "tools/recording/ch34/Ch34RecordingTest.kt",
+    "test_class": "dev.ashiato.collector.Ch34RecordingTest",
+    "requires": [
+      "collector-android/app/src/main/kotlin/dev/ashiato/collector/TooLargeLedger.kt",
+      "collector-android/app/src/main/kotlin/dev/ashiato/collector/Retention.kt",
+      "collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt",
+      "collector-android/app/src/main/kotlin/dev/ashiato/collector/LocationService.kt",
+      "collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/HealthStepSkip.kt",
+      "collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/TestFix.kt"
+    ],
+    "note": "CH34（Android）: 未送信（アプリと同じ置き場）に原文 100,000 バイトの記録を 1 件積み、アプリと同じ Sender で送る → 1 件だけの束でも 413 で断られて送らない印が付き、送れない記録の台帳に載る（未送信には残る）→ 収集アプリを起こすと常駐の通知の本文に「送れない大きな記録 1 件」→ 起動し直した送り手がその記録を送って受け付けられ、未送信から無くなる → 台帳から外れ、起こし直した常駐の通知の本文から消える → 結果の札に前後の本文。**413 を返すサーバは撮らない**（録画用のサーバは 2 MiB まで受ける）—— 送り口の答え（413・受け付けた）をここで作り、置き場・台帳・常駐の通知はアプリのコードのまま。置き場と台帳を触る間はアプリを止める。束を半分にする・1 件で 2 MiB を超える行を送らない・90 日で捨てない、の判定は Ch34SenderTest / Ch34RetentionTest が持つ"
+  },
+  {
+    "id": "CH34-too-large-held-pc",
+    "story": "CH34",
+    "platform": "windows",
+    "desktop": "tools/recording/ch34/ch34-desktop.ps1",
+    "spec": "tools/recording/ch34/ch34-result.rec.ts",
+    "requires": [
+      "crates/collector-windows/src/too_large_notice.rs",
+      "crates/collector-windows/src/sender.rs",
+      "web/e2e/global-setup.ts",
+      "web/src/DayView.tsx"
+    ],
+    "note": "CH34（PC。`platform: windows`）: **前半**は Windows Sandbox の中で、収集アプリにフォルダ「メモ CH34」の記録を積ませてから止め、未送信の先頭に 1 件で取り込み口の上限（2 MiB）を超える記録（集めた 1 行の写しの原文を 2.2 MB にし、識別子を新しくしたもの）を置く → 起こし直した最初の送る契機で、その 1 件に送らない印を付けて PC に残し（捨てない・切り詰めない）、「送れない大きな記録があります」のトーストが 1 回 → 後ろの記録は送られて未送信から無くなる（置き場の too-large-notice.json・ログの send_too_large_held・送り先が受け取った本文でも確かめ、大きな 1 件が送り先へ出ていないことも見る）。送り先は Sandbox の中の偽のサーバ（網が切ってある。`/contract` は版 1、POST は全件を受け付ける）で、受け付けた記録は閉じる前に未送信へ戻し、after-windows が録画用のサーバへ渡す（大きな 1 件は戻さない）。**後半**は 1 日の画面で、大きな 1 件の後ろにあった「メモ CH34」が PC の記録として出るところ。**同じ行で 2 回目を出さない・起動し直しても出し直さないは撮らない**（送る契機が 5 分ごとで動画が長くなる。too_large_notice.rs と runtime.rs の試験が持つ）。413 で束を半分にするのも撮らない（Ch34 の sender.rs の試験が持つ）"
+  }
+]
