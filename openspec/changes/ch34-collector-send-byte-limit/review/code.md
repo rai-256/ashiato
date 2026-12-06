@@ -134,3 +134,43 @@
 見ていない範囲: Windows の実機での通知の表示（OS の通知の履歴に残る文言は件数だけと読んだのみ）・携帯の端末のバックアップの規則（差分の外）・携帯の台帳の id が未送信の外から消える経路（利用者の操作での削除）で外れるか
 
 指摘なし
+
+## /code-review（ba0f8aa..fe542be）
+
+見た: Claude Code の組み込みの `/code-review`（6 件）。写しは scripts/code_review_record.py
+
+## R5. A 413 that has nothing to do with row size (for example a proxy with a small limit, or a brief outage) ends up marking ordinary small rows as "too large to send". The 413 handler halves the row count with `(n / 2).max(1)`, which has no lower bound, so a run of 413s shrinks the batch to one row. That lone row then hits `if let [only]` and is marked too_large, and the user gets a "大きすぎて送れません" toast. Fix: only mark a single-row 413 when the row really is large (say, over BATCH_BODY_FLOOR_BYTES, or it was sent alone because of its size). Otherwise keep halving or keep the limit, and do the same on Android.
+- 成果物: crates/collector-windows/src/sender.rs:381
+- 根拠: A server or proxy sends 413 for every request. Batch sizes go 200→100→50→…→1. The single row (about 1 KB) gets a too_large mark and is not sent again until restart. The cycle then repeats with about 65 rows each time, so another innocent row gets marked about every 8 sends, and toasts keep appearing even after the proxy is fixed.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R6. Android has the same flaw as Windows: a 413 on a one-row batch is taken to mean the row is too large. The difference is that `hold` also writes the row to TooLargeLedger, which survives restarts and exempts the row from the 90-day retention drop. `nextCountCap = maxOf(1, batch.size / 2)` has no lower bound, so a 413 that keeps coming back for reasons unrelated to size records small rows in the persistent ledger. Fix: in `tooLargeVerdict`, only `hold` a one-row batch when the body is clearly large (for example, above MIN_BATCH_BYTES), or keep the count cap from falling below a minimum.
+- 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt:437
+- 根拠: A misconfigured reverse proxy sends 413 for everything. Halving reaches one row (about 900 bytes), which is written to too-large-held.json. The resident notice keeps showing "送れない大きな記録 N 件", and these rows are never dropped by the 90-day rule.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R7. On Android, the "未送信 N 日分" day count in the contract-version notice still includes rows held in the ledger. `oldestUnsentDays` uses `records.oldest()` as before. This change makes held rows immune to the 90-day drop, so they now stay at the head of the queue forever and the day count keeps rising past 90. RetentionNotifier skips them with `held`, and the PC side (D7) skips them too, but this path does not. Fix: like RetentionNotifier, compute the oldest row with `headStored(1, skip = tooLargeLedger.ids())`.
+- 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/ContractNotifier.kt:55
+- 根拠: A row held in the ledger was queued 120 days ago. While the app is waiting for a server update, the notice reads "未送信 120 日分", which does not match the real age of the oldest row that can actually be sent, and the number grows every day.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R8. A row that was refused on contract version and also carries a too-large mark gets dropped from versionRejected even though it is still in the outbox. `readCandidates` leaves the row out of `fresh` through `skipSet` (which now includes tooLarge), so `fresh.none { it.item.id == probe }` is true and the code wrongly treats the row as already removed. Fix: when deciding whether to drop the probe from versionRejected, ignore the tooLarge set (or check whether the row is in tooLarge first).
+- 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt:290
+- 根拠: A version-rejected row is re-tried by itself as the probe and gets a 413, so it is marked too large. On the next send, versionRejected.remove(probe) runs, the reason for the "waiting for server update" state is lost, and the state can be cleared even though the row is still waiting.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R9. Rows that the heartbeat sender (`Sender::heartbeat()`) marks as withheld are never logged or shown in a notice. The runtime only reads `self.ingest.too_large()`. Heartbeat rows that are over the limit or refused one at a time with 413 just sit in the heartbeat outbox with nobody told. Fix: also read the heartbeat sender's `too_large()` and pass it to `held_line` / the notice, or at least log it.
+- 成果物: crates/collector-windows/src/runtime.rs:1156
+- 根拠: A proxy sends 413 for heartbeats. After halving, a single heartbeat row is marked too_large and is not resent until restart. No send_too_large_held log line appears, so the cause cannot be traced.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R10. Once there is anything to remember, every send trigger rewrites too-large-notice.json with atomic_write, even when nothing changed. `after_send` calls `remember(&decision.next, …)` without comparing `next` to `known`, and it also scans the whole outbox snapshot each time. Fix: only call `remember` when `decision.next != known`.
+- 成果物: crates/collector-windows/src/too_large_notice.rs:212
+- 根拠: While one withheld row remains, the state file is written atomically on every send trigger (every few minutes) and the whole outbox is scanned each time, which means needless disk I/O and CPU.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
