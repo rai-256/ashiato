@@ -35,7 +35,9 @@ use crate::contract_notice::ContractNotice;
 use crate::destination_gate::{self, State as DestinationState};
 use crate::engine::{Engine, EngineState, IdleRead, Observation, UrlRead};
 use crate::heartbeat::{self, blocker, Capability, CounterStore, Counters};
-use crate::history::collect::{HistoryCollector, HistoryReader, ProfileHealth};
+use crate::history::collect::{
+    pending_vanished_of, HistoryCollector, HistoryReader, ProfileHealth,
+};
 use crate::history::contract::Visit;
 use crate::marker::{self, Marker, TOUCH_INTERVAL_SEC};
 use crate::outage_notice::OutagePoller;
@@ -873,6 +875,10 @@ impl<'a> Runtime<'a> {
         let Some(history) = self.history.as_mut() else {
             return;
         };
+        // 取得を始める時だけ、未送信の「消えた」記録に載っている訪問を渡す（版をまたぐやり直しで 2 件目を積まない。CH34 D4）
+        if history.starts_fetch(wall) {
+            history.set_pending_vanished(pending_vanished_of(self.events.snapshot()));
+        }
         let (user_id, device_id, zone, events, stamp) = (
             self.user_id,
             &self.device_id,

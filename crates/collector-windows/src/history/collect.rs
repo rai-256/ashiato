@@ -5,7 +5,7 @@
 //! **積むのは見回りの側**（`Runtime`）で 1 回 [`QUEUE_PER_TICK`] 件まで（deep.md 第 5 回 Q9）。
 //! 成功とみなすのは、未送信に積み終えて帳面を書いた**後**だけ。
 use std::cell::Cell;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -22,6 +22,38 @@ use crate::history::fetch::{
 use crate::history::ledger::LedgerStore;
 use crate::history::locate::{self, Browser};
 use crate::history::read::{self, ReadHistory};
+
+/// 未送信の「消えた」記録に既に載っている消えた訪問の識別子（ブラウザの名前・プロファイルのディレクトリ名ごと。
+/// CH34 design D4）。取得を始める時に見回りの側が写して渡し、`queue_vanished` が新しく積む分から除く。
+pub type PendingVanished = BTreeMap<(String, String), BTreeSet<String>>;
+
+/// 未送信の行から、「消えた」記録に載っている消えた訪問を写す（取得を始める時に見回りの側が呼ぶ）。
+pub fn pending_vanished_of(unsent: &[crate::contract::IngestRequest]) -> PendingVanished {
+    let mut pending = PendingVanished::new();
+    for req in unsent {
+        let p = &req.payload;
+        if req.logical_source != crate::history::contract::LOGICAL_SOURCE || p["kind"] != "vanished"
+        {
+            continue;
+        }
+        let (Some(browser), Some(dir), Some(items)) = (
+            p["browser"].as_str(),
+            p["profile_dir"].as_str(),
+            p["vanished"].as_array(),
+        ) else {
+            continue;
+        };
+        pending
+            .entry((browser.to_owned(), dir.to_owned()))
+            .or_default()
+            .extend(
+                items
+                    .iter()
+                    .filter_map(|i| i["external_id"].as_str().map(str::to_owned)),
+            );
+    }
+    pending
+}
 
 /// 1 プロファイルの読み結果。読めなかったときは `Err`（空の履歴と区別する）。
 #[derive(Debug)]
@@ -250,6 +282,8 @@ pub struct HistoryCollector {
     mark_remove_failed: usize,
     /// 終わっていない取得で、送った版の最大値が読めなかったか（[`FetchReport`] へ渡す）
     sent_version_unreadable: bool,
+    /// 次の取得で使う、未送信の「消えた」記録に載っている訪問（取得を始める時に見回りの側が渡す）
+    pending_vanished: PendingVanished,
 }
 
 impl std::fmt::Debug for HistoryCollector {
@@ -326,7 +360,19 @@ impl HistoryCollector {
             quarantined: 0,
             mark_remove_failed: 0,
             sent_version_unreadable: false,
+            pending_vanished: PendingVanished::new(),
         }
+    }
+
+    /// 次の `tick` が取得を始めるか（見回りが未送信を写すかどうかの判定。契機でないときは写さない）。
+    pub fn starts_fetch(&self, wall: DateTime<Utc>) -> bool {
+        matches!(self.stage, Stage::Idle) && self.schedule.due(wall)
+    }
+
+    /// 未送信の「消えた」記録に載っている訪問を渡す。次に始める取得の `queue_vanished` が、これらを新しく積む分から除く
+    /// （版をまたぐやり直しで同じ訪問を 2 件目に積まない。CH34 design D4）。
+    pub fn set_pending_vanished(&mut self, pending: PendingVanished) {
+        self.pending_vanished = pending;
     }
 
     /// 写しの置き場（design D2）。
@@ -475,6 +521,7 @@ impl HistoryCollector {
                 exclusions_path: self.exclusions_path.clone(),
                 quarantined: Cell::new(0),
                 sent_version_unreadable: Cell::new(false),
+                pending_vanished: std::mem::take(&mut self.pending_vanished),
             };
             self.stage = Stage::Reading(HistoryWorker::spawn(move || planner.fetch(wall)));
         }
@@ -567,6 +614,8 @@ struct Planner {
     exclusions_path: PathBuf,
     quarantined: Cell<usize>,
     sent_version_unreadable: Cell<bool>,
+    /// 未送信の「消えた」記録に既に載っている訪問（取得を始める時の写し）
+    pending_vanished: PendingVanished,
 }
 
 impl Planner {
@@ -647,6 +696,7 @@ impl Planner {
                 profile.browser,
                 &profile.directory,
                 &vanished,
+                self.pending_of(profile.browser, &profile.directory),
                 wall,
                 &mut items,
             )?;
@@ -741,7 +791,8 @@ impl Planner {
                 let store = self.ledger(stores, browser, &directory)?;
                 let vanished =
                     detect_vanished_if_readable(store.ledger(), &[], wall, None, None, true, true);
-                queue_vanished(store, browser, &directory, &vanished, wall, items)?;
+                let pending = self.pending_of(browser, &directory);
+                queue_vanished(store, browser, &directory, &vanished, pending, wall, items)?;
             }
         }
         Ok(())
@@ -774,6 +825,11 @@ impl Planner {
         Ok(())
     }
 
+    fn pending_of(&self, browser: Browser, directory: &str) -> Option<&BTreeSet<String>> {
+        self.pending_vanished
+            .get(&(browser.name().to_owned(), directory.to_owned()))
+    }
+
     /// 帳面を開く。**1 回の取得で同じ帳面は 1 度だけ開く** —— 書くのは積み終えた後なので、
     /// 開き直すと前の変更を持たない版で上書きする。
     fn ledger<'s>(
@@ -799,15 +855,27 @@ impl Planner {
 
 /// 消えた訪問を `vanished` にして積む分へ足し、帳面から外す（保存は積み終えた後）。
 /// 積んだ後・保存の前に落ちても、識別子が中身から決まるのでやり直しで畳まれる（D6）。
+///
+/// `pending` は未送信の「消えた」記録に既に載っている訪問（区切りの件数が違う版で積んだものを含む）。
+/// 同じ訪問を 2 件目に積まないよう新しく積む分から除く。帳面からは今どおり外す（CH34 design D4）。
 fn queue_vanished(
     store: &mut LedgerStore,
     browser: Browser,
     directory: &str,
     vanished: &[VanishedVisit],
+    pending: Option<&BTreeSet<String>>,
     wall: DateTime<Utc>,
     items: &mut Vec<Visit>,
 ) -> anyhow::Result<()> {
-    for chunk in vanished_chunks(vanished) {
+    let fresh: Vec<VanishedVisit> = match pending {
+        Some(p) => vanished
+            .iter()
+            .filter(|v| !p.contains(&v.external_id))
+            .cloned()
+            .collect(),
+        None => vanished.to_vec(),
+    };
+    for chunk in vanished_chunks(&fresh) {
         items.push(Visit::vanished(browser, directory, wall, chunk)?);
     }
     apply_vanished(store.ledger_mut(), vanished);
@@ -1132,5 +1200,234 @@ mod tests {
         assert!(collector
             .take_log_counts()
             .contains(&("history_ledger_quarantined", 1)));
+    }
+
+    // ---- CH34: 「消えた」記録の大きさと、版をまたぐやり直し（design D4） ----
+
+    fn ch34_rows(n: i64) -> String {
+        use std::fmt::Write as _;
+        let mut rows = String::new();
+        for i in 1..=n {
+            let _ = write!(
+                rows,
+                "INSERT INTO visits VALUES({i},1,{},0,1);",
+                13_402_627_200_000_000 + i
+            );
+        }
+        rows
+    }
+
+    fn ch34_delete_all_visits(fx: &Fixture) {
+        let history = fx
+            .root
+            .join("local/Google/Chrome/User Data/Default/History");
+        rusqlite::Connection::open(history)
+            .unwrap()
+            .execute_batch("DELETE FROM visits;")
+            .unwrap();
+    }
+
+    fn ch34_ledger(fx: &Fixture) -> PathBuf {
+        fx.state().join("browser-history/chrome/Default.ledger")
+    }
+
+    fn ch34_vanished(queued: Vec<Visit>) -> Vec<Visit> {
+        queued
+            .into_iter()
+            .filter(|v| v.payload.kind == "vanished")
+            .collect()
+    }
+
+    fn ch34_zone() -> crate::config::Zone {
+        crate::config::Zone {
+            id: "Asia/Tokyo".into(),
+            offset_min: 540,
+        }
+    }
+
+    /// 要求にした記録 1 件の本文のバイト数（送る行の直列化。`Sender` が測るのと同じ）。
+    fn ch34_body_bytes(v: &Visit) -> usize {
+        let mut req = crate::contract::IngestRequest::of_visit(
+            v,
+            uuid::Uuid::new_v4(),
+            "device",
+            Utc::now(),
+            &ch34_zone(),
+        )
+        .unwrap();
+        req.client_version = Some("ashiato-collector-windows/0.0.0".into());
+        serde_json::to_string(&req).unwrap().len()
+    }
+
+    /// 3000 件を取って送り、全部が消えた次の取得で積まれた「消えた」記録を返す。帳面は取得の前に控える。
+    fn ch34_vanish_3000(fx: &Fixture, at: DateTime<Utc>) -> Vec<Visit> {
+        let mut collector = fx.collector();
+        fetch(&mut collector, at).0.unwrap();
+        ch34_delete_all_visits(fx);
+        std::fs::copy(ch34_ledger(fx), fx.state().join("before.ledger")).unwrap();
+        let (result, queued) = fetch(&mut collector, at + chrono::Duration::hours(25));
+        result.unwrap();
+        ch34_vanished(queued)
+    }
+
+    fn ch34_ids(records: &[Visit]) -> Vec<String> {
+        let mut ids: Vec<String> = records.iter().map(|v| v.external_id.clone()).collect();
+        ids.sort();
+        ids
+    }
+
+    fn ch34_visit_ids(records: &[Visit]) -> Vec<String> {
+        let mut ids: Vec<String> = records
+            .iter()
+            .flat_map(|v| v.payload.vanished.iter().flatten())
+            .map(|i| i.external_id.clone())
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    /// 取得の成功を書く前に止まった状態へ戻す（帳面は前のまま・前回の成功も無い）。
+    fn ch34_rewind(fx: &Fixture) {
+        std::fs::copy(fx.state().join("before.ledger"), ch34_ledger(fx)).unwrap();
+        let _ = std::fs::remove_file(fx.state().join("browser-history/last_success.json"));
+    }
+
+    // Scenario: 3000 件の訪問が消えても、「消えた」記録はどれも 256 KiB 以下である
+    #[test]
+    fn ch34_vanished_3000_records_are_each_within_256_kib() {
+        let fx = Fixture::new(&ch34_rows(3000));
+        let records = ch34_vanish_3000(&fx, Utc::now());
+        assert!(records.len() > 1, "1 件にまとめている: {}", records.len());
+        for v in &records {
+            let n = ch34_body_bytes(v);
+            assert!(n <= 262_144, "{n} バイト");
+        }
+    }
+
+    // Scenario: 3000 件の消えた訪問は、どれもちょうど 1 つの「消えた」記録に載る
+    #[test]
+    fn ch34_vanished_3000_visits_are_each_on_exactly_one_record() {
+        let fx = Fixture::new(&ch34_rows(3000));
+        let records = ch34_vanish_3000(&fx, Utc::now());
+        let ids = ch34_visit_ids(&records);
+        assert_eq!(ids.len(), 3000);
+        let mut unique = ids.clone();
+        unique.dedup();
+        assert_eq!(unique, ids, "同じ訪問が 2 つの記録に載っている");
+    }
+
+    #[test]
+    fn ch34_vanished_per_record_count_at_the_largest_size_fits() {
+        let items: Vec<VanishedVisit> = (0..crate::history::fetch::VANISHED_PER_RECORD)
+            .map(|i| VanishedVisit {
+                external_id: format!("v1:visit:{i:064x}"),
+                age_days: i64::MAX,
+                foreign: true,
+                table_recreated: true,
+                profile_gone: true,
+            })
+            .collect();
+        let dir = "p".repeat(255);
+        let v = Visit::vanished(Browser::Chrome, &dir, Utc::now(), items).unwrap();
+        let n = ch34_body_bytes(&v);
+        assert!(n <= 262_144, "{n} バイト");
+        // 件数が多すぎないこと（余白が 2 倍を超えるなら定数が小さすぎる）
+        assert!(n * 2 > 262_144 / 2, "{n} バイトで余白が大きすぎる");
+    }
+
+    // Scenario: 同じ取得をやり直すと、同じ区切りの「消えた」記録になる
+    #[test]
+    fn ch34_vanished_retry_before_success_gives_the_same_ids() {
+        let fx = Fixture::new(&ch34_rows(3000));
+        let at = Utc::now();
+        let first = ch34_vanish_3000(&fx, at);
+        ch34_rewind(&fx);
+        let mut again = fx.collector();
+        let (result, queued) = fetch(&mut again, at + chrono::Duration::hours(27));
+        result.unwrap();
+        assert_eq!(ch34_ids(&ch34_vanished(queued)), ch34_ids(&first));
+    }
+
+    // Scenario: 同じ取得をやり直すと、同じ区切りの「消えた」記録になる
+    #[test]
+    fn ch34_vanished_retry_with_the_records_still_unsent_adds_none() {
+        let fx = Fixture::new(&ch34_rows(3000));
+        let first = ch34_vanish_3000(&fx, Utc::now());
+        ch34_rewind(&fx);
+        let unsent = ch34_requests(&first);
+        let mut again = fx.collector();
+        again.set_pending_vanished(pending_vanished_of(&unsent));
+        let (result, queued) = fetch(&mut again, Utc::now() + chrono::Duration::hours(27));
+        result.unwrap();
+        assert!(ch34_vanished(queued).is_empty(), "未送信と同じ訪問を積んだ");
+    }
+
+    fn ch34_requests(records: &[Visit]) -> Vec<crate::contract::IngestRequest> {
+        records
+            .iter()
+            .map(|v| {
+                crate::contract::IngestRequest::of_visit(
+                    v,
+                    uuid::Uuid::new_v4(),
+                    "device",
+                    Utc::now(),
+                    &ch34_zone(),
+                )
+                .unwrap()
+            })
+            .collect()
+    }
+
+    // Scenario: 区切りの件数が違う版で積んだ「消えた」記録があっても、同じ訪問を 2 件目に載せない
+    #[test]
+    fn ch34_vanished_visits_in_an_old_sized_unsent_record_are_not_queued_again() {
+        let fx = Fixture::new(&ch34_rows(3000));
+        let first = ch34_vanish_3000(&fx, Utc::now());
+        let all = ch34_visit_ids(&first);
+        // 前の版は 1000 件を 1 件にまとめた
+        let old_items: Vec<VanishedVisit> = first
+            .iter()
+            .flat_map(|v| v.payload.vanished.clone().into_iter().flatten())
+            .filter(|i| all[..1000].contains(&i.external_id))
+            .collect();
+        assert_eq!(old_items.len(), 1000);
+        let old = Visit::vanished(Browser::Chrome, "Default", Utc::now(), old_items).unwrap();
+        ch34_rewind(&fx);
+        let mut again = fx.collector();
+        again.set_pending_vanished(pending_vanished_of(&ch34_requests(&[old])));
+        let (result, queued) = fetch(&mut again, Utc::now() + chrono::Duration::hours(27));
+        result.unwrap();
+        let rest = ch34_visit_ids(&ch34_vanished(queued));
+        assert_eq!(rest, all[1000..].to_vec(), "未送信の記録の訪問が載った");
+    }
+
+    #[test]
+    fn ch34_vanished_pending_takes_only_vanished_records_by_browser_and_profile() {
+        let item = |id: &str| VanishedVisit {
+            external_id: id.into(),
+            age_days: 1,
+            foreign: false,
+            table_recreated: false,
+            profile_gone: false,
+        };
+        let at = Utc::now();
+        let mut reqs = ch34_requests(&[
+            Visit::vanished(Browser::Chrome, "Default", at, vec![item("a"), item("b")]).unwrap(),
+            Visit::vanished(Browser::Chrome, "Profile 1", at, vec![item("c")]).unwrap(),
+            Visit::vanished(Browser::Firefox, "Default", at, vec![item("d")]).unwrap(),
+            Visit::excluded(Browser::Chrome, "Default", at, &["e".to_string()]).unwrap(),
+        ]);
+        let mut other = reqs[0].clone();
+        other.logical_source = "c02-window".into();
+        reqs.push(other);
+        let pending = pending_vanished_of(&reqs);
+        let key = |b: &str, d: &str| (b.to_owned(), d.to_owned());
+        assert_eq!(pending.len(), 3);
+        assert_eq!(
+            pending[&key("chrome", "Default")],
+            ["a", "b"].map(String::from).into_iter().collect()
+        );
+        assert!(pending[&key("chrome", "Profile 1")].contains("c"));
+        assert!(pending[&key("firefox", "Default")].contains("d"));
     }
 }

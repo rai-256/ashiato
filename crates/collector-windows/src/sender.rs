@@ -1025,6 +1025,50 @@ mod tests {
         }
     }
 
+    // Scenario: 前の版が積んだ「消えた」記録は区切り直さない
+    #[test]
+    fn ch34_vanished_old_sized_unsent_record_is_sent_whole() {
+        use crate::history::{contract::Visit, fetch::VanishedVisit, locate::Browser};
+        let items: Vec<VanishedVisit> = (0..1000)
+            .map(|i| VanishedVisit {
+                external_id: format!("v1:visit:{i:064x}"),
+                age_days: 3,
+                foreign: false,
+                table_recreated: false,
+                profile_gone: false,
+            })
+            .collect();
+        let at = chrono::Utc::now();
+        let visit = Visit::vanished(Browser::Chrome, "Default", at, items).unwrap();
+        let old = IngestRequest::of_visit(
+            &visit,
+            uuid::Uuid::nil(),
+            "dev-1",
+            at,
+            &crate::config::Zone {
+                id: "Asia/Tokyo".into(),
+                offset_min: 540,
+            },
+        )
+        .unwrap();
+        let (_tmp, path) = tmp_path();
+        let mut o: Outbox<IngestRequest> = Outbox::open(path).unwrap();
+        o.add(old).unwrap();
+        let t = AcceptAll {
+            seen: RefCell::new(Vec::new()),
+        };
+        let steps = drain(&mut Sender::ingest(), &mut o, &t);
+        assert_eq!(steps, vec![(1, 1)]);
+        assert!(o.is_empty(), "受け付けられたのに未送信に残った");
+        let seen = t.seen.borrow();
+        let sent: Vec<serde_json::Value> = serde_json::from_str(&seen[0]).unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            sent[0]["payload"]["vanished"].as_array().unwrap().len(),
+            1000
+        );
+    }
+
     // Scenario: 多バイトの文字を含む記録は、文字数でなくバイト数で測る
     #[test]
     fn ch34_batch_multibyte_is_measured_in_bytes() {

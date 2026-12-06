@@ -210,11 +210,25 @@ pub fn apply_history_exclusions(
     (kept, newly_excluded)
 }
 
-/// 取り込み本文の上限を越えないよう、安定順の最大1000件で区切る。
+/// 「消えた」記録 1 件に載せる消えた訪問の最大の件数（CH34 design D4）。
+///
+/// 記録 1 件の本文を 262,144 バイト（256 KiB）以下にする件数。消えた訪問 1 つの最大の大きさ:
+/// 識別子 `v1:visit:` + 64 桁（73 字）・`age_days` は `i64` の最大の 19 桁・真偽 3 つが `true` のとき、
+/// `payload` 側は 181 バイト（区切りの `,` を含む）。`raw`（JSON を文字列として載せるので `"` が 12 個 `\"` になる）側は 193 バイト。
+/// 両方に載るので 1 つ 374 バイト。封筒の残りの欄（`profile_dir`・時刻・`device_id`・`client_version` など）は
+/// 最大でも 16 KiB に収まる。600 × 374 + 16,384 = 240,784 バイトで 262,144 を超えない。
+/// 件数で区切る（バイトでは区切らない）: `age_days` は取得の時刻で変わり、バイトで区切ると
+/// 同じ取得のやり直しで境目がずれて識別子が変わるため。
+pub const VANISHED_PER_RECORD: usize = 600;
+
+/// 取り込み本文の上限を越えないよう、識別子で整列してから [`VANISHED_PER_RECORD`] 件ずつで区切る。
 pub fn vanished_chunks(items: &[VanishedVisit]) -> Vec<Vec<VanishedVisit>> {
     let mut sorted = items.to_vec();
     sorted.sort_by(|a, b| a.external_id.cmp(&b.external_id));
-    sorted.chunks(1000).map(<[_]>::to_vec).collect()
+    sorted
+        .chunks(VANISHED_PER_RECORD)
+        .map(<[_]>::to_vec)
+        .collect()
 }
 
 impl HistorySchedule {
@@ -510,7 +524,7 @@ mod vanished_tests {
         assert!(!json.contains("deleted") && !json.contains("url") && !json.contains("title"));
     }
     #[test]
-    fn history_vanished_is_chunked_at_1000() {
+    fn history_vanished_is_chunked_at_the_per_record_count() {
         let mut l = Ledger::default();
         for i in 0..1001 {
             l.record_visit(&format!("v1:{i:04}"), "h", Utc::now(), false, false);
@@ -518,7 +532,7 @@ mod vanished_tests {
         let chunks = vanished_chunks(&detect_vanished(&l, &[], Utc::now(), None, None, false));
         assert_eq!(
             chunks.iter().map(Vec::len).collect::<Vec<_>>(),
-            vec![1000, 1]
+            vec![VANISHED_PER_RECORD, 1001 - VANISHED_PER_RECORD]
         );
     }
     #[test]
