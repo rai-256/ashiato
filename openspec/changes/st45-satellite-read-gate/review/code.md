@@ -45,6 +45,7 @@
 - 提案: `read_page` が落ちたときも、読めた `RequestRow` をハンドラへ返し（たとえば `Err` に添える）、`record_internal` がそれで書く。internal の行の Scenario の試験に、種類と期間の列を足す
 - 処置: fixed 7.1 —— 再現した（直す前は `internal` の行の `kind_id`・`period_from` が空）。`RequestRow` を呼び出し側（`satellite_api::records_get`）が持ち、`read_page` が読めたものを埋め、落ちたときは `record_internal(…, &row)` がその種類・期間・カーソルの位置で書く。`st45_audit_unwritable_ledger_leaves_one_internal_row` に種類と期間の列の確かめを足した。design D8（仮）に 1 文足した
 - 判定: ADDRESSED（re-review 1 @ca6d23539d5de20cc6a015f207ff2ed9057e88b2）
+- 判定: ADDRESSED（re-review 2 @d0f4559ab7b3c3857ce6eab8cbfb69badc66f6c9）
 
 ## R3. 台帳の量の反転条件は当たっていて、design が用意した持ち替え（ハッシュを bytea に・識別子を配列に）では閾値の下に戻らない
 - 成果物: `openspec/changes/st45-satellite-read-gate/design.md:192`（D18（仮）の反転条件）・`:198`（年の量 約 25 GB。1 割の約 1.2 GB を超えると本人が書いた）/ `tools/st45-ledger-volume.sh` / tasks.md 13.1
@@ -148,6 +149,7 @@
 - 提案: 書き出しと同じ範囲にするなら、`NO_COORD_SOURCES` の記録は欄ごとの判定の前に、記録の原文（または解析した値の全文）に `coord_in_raw_sql` を当て、当たったのに欄で拾えなければ値全体を `{}` にする（D24（仮）と同じ倒し方）。design:259 の前提の文を実測に合わせて直し、上の 3 形とキーの形を「どの論理ソースからも」の試験の材料に足す
 - 処置: fixed D29 仮 —— 欄ごとの除去の後の網（除いた後の残りに書き出しと同じ判定を当て、当たれば値全体を `{}`）で、混ざった配列・`null` を含む数値の配列・前置きの名前の 3 形を止めた。design:259 の Risks の前提の文（「書き出しも見落とす」）を実測に合わせて直し、3 形とキーの形と座標の無い対照（`[1.5, 2]`）を、位置の承認なし・消した滞在の時間の 2 つの試験の材料にした
 - 判定: ADDRESSED（re-review 1 @ca6d23539d5de20cc6a015f207ff2ed9057e88b2）
+- 判定: ADDRESSED（re-review 2 @d0f4559ab7b3c3857ce6eab8cbfb69badc66f6c9）
 
 ## R6. 台帳の量の道具の self-test は、本人が 13.1 で判断に使う「年のバイト」を固定していない
 - 成果物: `tools/st45-ledger-volume.sh:63-68`（1 行の大きさ `record_bytes`）/ `:119-120`（self-test はバイトが 1,000,000,000 を超えるかだけを見る）/ tasks.md 11.1・13.1
@@ -213,6 +215,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 3.1 —— 再現した（`st45_read_cursor_matches_from_and_to_with_more_than_six_fractional_digits` が直す前は 2 ページ目で 400）。`parse_time` が秒の小数をマイクロ秒で切る（DB の `timestamptz` とカーソルと同じ細かさ。SQL へ渡る値は前から切られていた）
 - 判定: ADDRESSED（re-review 1 @ca6d23539d5de20cc6a015f207ff2ed9057e88b2）
+- 判定: ADDRESSED（re-review 2 @d0f4559ab7b3c3857ce6eab8cbfb69badc66f6c9）
 
 ## R8. A HEAD request to `/satellite/v1/records` writes ledger rows saying records were returned, though none were sent. axum's `get()` also sends HEAD to `records_get`, which runs `read_page` and commits `satellite_read_request` (`ok`, returned=N) and N `satellite_read_record` rows; the body is then dropped. Fix: refuse HEAD with `method_not_allowed` (route only GET), or skip the ledger write for HEAD.
 - 成果物: crates/server/src/lib.rs:4845
@@ -229,6 +232,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 3.1 —— 台帳のリクエストの行と記録の行の `user_id` を、読んだ記録の持ち主（承認の行の `user_id`。`LocationScope::of_user` に渡すのと同じ値）にした。承認を引く前の断り（と、そこまでで落ちた `internal`）は 1 人の利用者の番号のまま。`st45_read_ledger_rows_carry_the_user_of_the_approval` を足し、design D18（仮）に 1 文足した
 - 判定: ADDRESSED（re-review 1 @ca6d23539d5de20cc6a015f207ff2ed9057e88b2）
+- 判定: ADDRESSED（re-review 2 @d0f4559ab7b3c3857ce6eab8cbfb69badc66f6c9）
 
 ## R10. The records query does not fold duplicates. Two live, unwithheld rows with the same `content_hash` (or the same browser visit from two PCs) both go to the satellite, while the screen shows them as one (`folded_by_hash_sql` / `folded_visit_sql` are only used to propagate the withhold mark). Fix: check whether the design wants folding. If so, keep only the representative row, as `day_records` does.
 - 成果物: crates/server/src/satellite_read.rs:393
@@ -237,6 +241,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: rejected: design D7（仮）が「同じ内容ハッシュの行・2 台の PC から届いた同じ訪問は、まとめずに行ごとに返す（識別子と時刻を行のまま保ち、カーソルの位置が 1 つに決まる）」と決めていて、spec satellite-platform の Scenario `印の無い重複の行は、まとめずにどちらも返る`（`specs/satellite-platform/spec.md:101`）がそのとおりの振る舞いを求め、`crates/server/src/st45_read_tests.rs:560` の試験が固定している。指摘の筋書き（2 台の PC の同じ訪問が 2 件返る）は仕様どおりの振る舞いで、まとめた形で読みたいときはパラメータを版 1 の中の追加として足す（D7（仮）の反転条件）
 - 判定: ADDRESSED（re-review 1 @ca6d23539d5de20cc6a015f207ff2ed9057e88b2）
+- 判定: ADDRESSED（re-review 2 @d0f4559ab7b3c3857ce6eab8cbfb69badc66f6c9）
 
 ## R11. A doc comment is now attached to the wrong constant. The new `SATELLITE_READ_REQUEST_COLUMNS` was inserted between ST38's comment "衛星の承認（ST38）…" and `SATELLITE_APPROVAL_COLUMNS`. That comment now documents the ledger columns, and the approval columns have no doc. Fix: move the comment back above `SATELLITE_APPROVAL_COLUMNS` and give the two ledger constants their own comments.
 - 成果物: crates/server/src/export.rs:528
@@ -253,6 +258,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 9.1 —— `records_get` の `from`・`to` の説明に「クエリ文字列では URL エンコードする（`+09:00` の `+` は `%2B09:00`。符号化しない `+` は空白と読まれ `invalid_query`。`Z` なら符号化は要らない）」を足し、`satellite_api` の bin で契約（`docs/satellite-api/v1/openapi.json`）とページ（`docs/satellite-api/v1/README.md`）を作り直した
 - 判定: ADDRESSED（re-review 1 @ca6d23539d5de20cc6a015f207ff2ed9057e88b2）
+- 判定: ADDRESSED（re-review 2 @d0f4559ab7b3c3857ce6eab8cbfb69badc66f6c9）
 
 ## R13. `record_in_tx` has a default implementation that writes straight to the DB. Test sinks that override only `record` (`FailingSink` in `st42_tests.rs` / `access_log_tests.rs`, `Tee`, `Recorder`) silently bypass the fake on `/satellite/v1/records`. A "failing" sink then succeeds, and a recording sink sees no entry. Fix: make `record_in_tx` a required method, or have the default call `record`, so every sink handles the records route on purpose.
 - 成果物: crates/server/src/access_log.rs:47
@@ -281,6 +287,7 @@ Minor で merge を止めないもの（R にしない）: 台帳の量の道具
 - kind: technical
 - 提案: ページを組ごとの `min(event_time)`・`max(event_time)` にまとめ、窓の events の枝をその組と `[組の min, 組の max]`（と組ごとに `event_time > max` の最初の 1 行を `LIMIT 1`）の範囲に絞って `event_by_source_time` の範囲引きにする。直したら書庫の規模で EXPLAIN ANALYZE を取り D16 に「計画:」として残す。後に回すなら D16 に反転条件として書き、13.1 で時間も測る
 - 処置: fixed D16 —— 再現した（70 万行の合成の表・ページは真ん中の 1,000 件で、直す前の形は `Rows Removed by Join Filter: 300499500`・31.5 秒）。窓のページの絞りを、ページの記録の組ごとの `[組の最小の時刻, 組の最大の時刻（消した時間の最後の終わりで頭を打つ）]` の範囲引きと、その後の組の最初の 1 行（`LATERAL … LIMIT 1`）に替えた（`page_groups`）。同じ表で 26 ms、ソースの最後のページでも 23 ms。計画（`event_by_source_time` の範囲引きと `Limit`）と、`OFFSET 0`・`IS TRUE` を外したときの計画を design D16（仮）に「計画:」として書いた。書き出し（`ExcludedScope::EXPORT`）の文字列は変わらない
+- 判定: ADDRESSED（re-review 2 @d0f4559ab7b3c3857ce6eab8cbfb69badc66f6c9）
 
 ## R16. 公開する契約の `SatelliteRefusal.error` の説明が版 1 の値を並べるのに、記録の読み出しの 4 つの断り（`invalid_query`・`field_only_kind`・`not_approved`・`invalid_cursor`）が無い（Task 9 F2 が未処置）
 - 成果物: `crates/server/src/satellite_api.rs`（:133-138 の doc コメント）/ `docs/satellite-api/v1/openapi.json`・`docs/satellite-api/v1/README.md`（ここから生成）
@@ -288,6 +295,7 @@ Minor で merge を止めないもの（R にしない）: 台帳の量の道具
 - kind: technical
 - 提案: doc コメントに 4 つを足し、`unknown_kind` を「宣言か記録の読み出しが名指しした種類を知らない」にし、`satellite_api` の bin で契約とページを作り直す
 - 処置: fixed 9.1 —— `SatelliteRefusal.error` の doc コメントに `invalid_query`・`field_only_kind`・`not_approved`・`invalid_cursor` を状態の番号つきで足し、`unknown_kind` を「宣言か記録の読み出しが名指しした種類を知らない」にした。ページの断りの表（bin の `REFUSALS`）にも同じ 4 つを足し、`satellite_api` の bin で契約（`docs/satellite-api/v1/openapi.json`）とページ（`docs/satellite-api/v1/README.md`）を作り直した。説明と表の一致は `st42_page_refusals_match_contract_description` が見る
+- 判定: ADDRESSED（re-review 2 @d0f4559ab7b3c3857ce6eab8cbfb69badc66f6c9）
 
 ## R17. `records_get` が認証を引き直して `LookupFailed` になると、台帳の行を書かずに 500 を返す（spec は「ハンドラまで届いたリクエストの全部」を台帳に残す）
 - 成果物: `crates/server/src/satellite_api.rs`（:413-420）
@@ -295,6 +303,7 @@ Minor で merge を止めないもの（R にしない）: 台帳の量の道具
 - kind: technical
 - 提案: middleware が決めた `Caller` を拡張（`Extension`）でハンドラへ渡して引き直しをやめるか、`LookupFailed` の枝でも `record_internal` を通す
 - 処置: rejected: ハンドラの `decided` は middleware と同じ判定を読む。`router()` は全部の道に `web_session::refresh_cookie`（`lib.rs:4865-4868`）を外側の層として置き、そこで 1 回だけ下した判定を `crate::AUTHN.scope(authn, next.run(req))`（`web_session.rs:642-643`）で内側に渡す。`decided`（`lib.rs:1086-1090`）は `AUTHN` があればそれを返し、引き直さない。middleware（`access_log.rs:290-296`）は同じ値が `LookupFailed` ならハンドラを呼ばずに返し、`satellite_request`（`access_log.rs:229`）は `Caller::Satellite` のときだけ `next.run` する。したがって `records_get` に届いた求めでは `decided` は必ず `Decided(Some(Caller::Satellite{..}))` で、`satellite_api.rs:420` の `LookupFailed` の枝に入る道は無い（`records_get` を `router()` を通さずに呼ぶ所も無い: `grep -rn records_get crates/server/src` は `lib.rs:4846` の道の登録と `satellite_api.rs` の定義・契約の `paths` だけ）。「引き直しが一時的に落ちる」は起きない
+- 判定: ADDRESSED（re-review 2 @d0f4559ab7b3c3857ce6eab8cbfb69badc66f6c9）
 
 ## R18. 記録のバイト列化の失敗を `unwrap_or_default()` で空にし、空列とそのハッシュを本文と台帳に入れうる
 - 成果物: `crates/server/src/satellite_read.rs`（:489）
@@ -302,3 +311,4 @@ Minor で merge を止めないもの（R にしない）: 台帳の量の道具
 - kind: technical
 - 提案: `?` 相当で誤りを返し、`internal` の経路に乗せる
 - 処置: fixed 3.1 —— `serde_json::to_vec(&record)` の失敗を `sqlx::Error::Encode` にして `?` で返す。`read_page` の誤りは `records_get` の `internal` の経路（トランザクションを捨て、`record_internal` で `internal` の行を書き直し、500）に乗り、空のバイト列とそのハッシュは本文にも台帳にも入らない
+- 判定: ADDRESSED（re-review 2 @d0f4559ab7b3c3857ce6eab8cbfb69badc66f6c9）
