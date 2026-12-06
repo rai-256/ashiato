@@ -443,3 +443,4 @@ Minor で merge を止めないもの（R にしない）: `satellite_read.rs:51
 - 根拠: :194 は「2 つ目の規則が効く種類 `location`・`stay`・`place`」と書くが、`crates/server/src/satellite_read/strip.rs:15`（`POSITION_KINDS`）と :181（`!POSITION_KINDS.contains(&input.source_kind) && !input.approved.contains(LOCATION_KIND)`）では、この 3 つは 2 つ目の規則を**当てない**種類。同じ節の :189 は「位置が中身でない種類」と正しく書いていて、2 行が食い違う。249f70c54（Q6・Q7 を写した commit）で入った。D15（仮）を反転させるとき（`stay`・`place` を除く側に移す）に、読み手が範囲を逆に取る
 - kind: technical
 - 提案: 「2 つ目の規則を当てない種類 `location`・`stay`・`place`（位置が中身の種類）」に直す。コードは変えない
+- 処置: fixed D29 —— `design.md` の D29 の「土台」の行を「2 つ目の規則を当てない種類 `location`・`stay`・`place`（位置が中身の種類）」に直した。`strip.rs:15`（`POSITION_KINDS`）と `second_rule`（:181 `!POSITION_KINDS.contains(..)`）で、この 3 つが 2 つ目の規則を当てない種類であることを確かめた。コードは変えていない
