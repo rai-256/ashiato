@@ -312,3 +312,8 @@ Minor で merge を止めないもの（R にしない）: 台帳の量の道具
 - 提案: `?` 相当で誤りを返し、`internal` の経路に乗せる
 - 処置: fixed 3.1 —— `serde_json::to_vec(&record)` の失敗を `sqlx::Error::Encode` にして `?` で返す。`read_page` の誤りは `records_get` の `internal` の経路（トランザクションを捨て、`record_internal` で `internal` の行を書き直し、500）に乗り、空のバイト列とそのハッシュは本文にも台帳にも入らない
 - 判定: ADDRESSED（re-review 2 @d0f4559ab7b3c3857ce6eab8cbfb69badc66f6c9）
+
+## final review（5fa4a84..8360e7e）: 指摘なし
+
+見た: whole-branch の package（`.superpowers/sdd/tasks/review-5fa4a8483..8360e7efe.diff`、61 commit）を `requesting-code-review` の `code-reviewer.md` で。d0f4559ab（R15〜R18 の処置）を中心に、ブランチ全体を読み直した。R15 の `page_groups`（`crates/server/src/export/excluded.rs`）は旧い形と同じ結果を返す（「次」の記録は (t, hi] の中か hi の後の最初の 1 行にあり、`overlap_sql` が見る行は全部 [lo, hi] に入る。lo > hi の組・NULL の扱い・`end_at` が全部 NULL のときも結果は同じ）。R16 の doc コメント・bin の `REFUSALS`・`docs/satellite-api/v1/openapi.json`・README は揃い、`tools/check-satellite-contract.sh` と `scripts/check_scenarios.py` は OK。R17 の rejected と R18 の直しは根拠どおり。Task の ⚠️ のうち前の回が触れていないもの（Task 4 の書き出しのバイトの揺れ・Task 5 の本文と台帳のハッシュの一致・Task 8 の台帳を読む所・Task 2 の候補の番号の振り分け）は確かめられた。申し送り（`docs/handoff/ST45.md`）は開始時から増えていない。
+Minor で merge を止めないもの（R にしない）: R15 の処置の「書き出しの文字列は変わらない」は、`event_rows` の `None` の枝で空白だけの 2 行が消えていて字面としては違う（照会の意味と計画は同じ）・`page_groups` の計画を決める書き方（`OFFSET 0`・`IS TRUE`）を守る「ページで絞った結果 = 全件の結果をページの id に絞ったもの」の差分の試験が無い（hi が `max(end_at)` で抑えられる組・lo > hi の組・1 ページに複数の組は直接見ていない。後の change で足すとよい）・`satellite_read.rs` の `encode_cursor` に `unwrap_or_default()` が残る（文字列だけの構造体で失敗しない）
