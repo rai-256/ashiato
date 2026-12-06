@@ -91,3 +91,24 @@
 - 結論: 不一致（6 件。R1・R2・R3・R4・R5・R6）。申告した 13 項目の検証コマンドは、この席で走らせ直して全部一致した
 - 確かめた範囲: tasks の全検証コマンド（cargo の全体 2621 本・clippy・携帯の単体の全体・エミュレータの MediaCaptureInstrumentedTest・e2e・vitest・smoke・検査 7 本（check-* 6 本と check_scenarios））、固定値の python での再計算、ガードと本人の決定の値を壊す試し（Rust 16 か所・Kotlin 10 か所）、一時の試験 2 本（R1・R4）、要件の置き換えと ST31 への申し送りの grep
 - 見ていない範囲: Windows の実物（`sysinfo` のドライブ名 `C:`・`icacls`/`robocopy` の手順）、配る組み立てに `ASHIATO_SERVER_TEST_FREE_BYTES` が入らないこと（`check-artifacts.sh --self-test` だけ。release は組んでいない）、エミュレータは ONLY の 1 クラスだけ、e2e は ch30 の 1 ファイルだけ、本人の携帯と本番（13.1・13.2）
+
+## security review（62c1ce6..f87fe13）
+
+見た経路:
+- `GET /media/storage` → `access_log::middleware`（`ApiToken` は `collector_allows` の表で通す。`access_log.rs:254`）→ `storage_get` の `authorize`（`storage_watch.rs:738`。衛星は 403）→ DB と `sysinfo` → JSON。本番の `run_inner` と試験は同じ `router(state)` を通る（4）
+- `GET /media/storage` の応答 → 収集アプリの資格情報の持ち主へ `too_large_videos.items`（撮影日時・大きさ・長さ）と `sources`（3。R7）
+- `PUT/HEAD /media/originals/{sha256}`（`c01-video` を足した）→ `has_room_for`（本文を読む前。ログは `free_gib` だけ）→ `find_record`（`deleted_at IS NULL`。`media.rs:732`）→ 置き場。消した記録の動画は 409 `record_missing` で置かれない（3）
+- `POST /media/missing` の `c01-video` → `validate` の `ORIGINAL_SOURCES`（`media_missing.rs:106`）→ 台帳。値は bind だけ（2）
+- 空きの記録 `free-history*.json` の読み → `MAX_HISTORY_BYTES` で頭打ち → `serde_json`。壊れていれば空から始め、ログは種類だけ（`storage_watch.rs:75-110`）（3）
+- 試験の差し込み `ASHIATO_SERVER_TEST_FREE_BYTES` → `cfg(ashiato_test_build)` の中だけ（`media.rs:191-197`・`storage_watch.rs:395`）。`build.rs:38` は `ASHIATO_RELEASE=1` のとき cfg を立てず、`tools/release/build.sh:89` が配る組み立てで 1 を渡す（3）
+- 携帯の `StoragePoller` → `HttpTransport({ Config.baseUrl }, { Config.apiToken }, "/media/storage")`（ほかの送りと同じ接続先と資格情報）→ 通知は件数と空きだけ。ログは `Telemetry.line` の種類と例外のクラス名だけ（3）
+- 画面の `MediaStoragePanel` → React の文字の差し込みだけ（`dangerouslySetInnerHTML` 無し）（2）
+安全の決め手: 新しい口 `GET /media/storage` は、本番と同じ `router()` の中で `access_log::middleware` と `authorize` を必ず通る —— 確かさ 4。`scripts/quiet-run sec -- cargo test -p ashiato-server -- ch30_storage_api collector_scope` → 28 passed / 0 failed（`ch30_storage_api_refuses_without_credentials`: 資格情報なしで 401・応答に `free_bytes` 無し、`ch30_storage_api_refuses_satellite_credentials`: 403、`st44_routes_without_credentials`・`st44_routes_api_token_outside_403` が全経路で通る）
+見ていない範囲: 動画の記録を消しても置き場とバックアップの組に原本が残ること（design の範囲外 C10 で決めたので指摘にしない）、Windows の実物の ACL（`icacls` の手順）、配る組み立てのバイナリに差し込みの文字列が無いことを実物で見ること（release を組んでいない）
+
+## R7. 収集アプリの資格情報で、携帯が使わない動画の撮影日時・長さ・大きさとソースごとの件数まで読める（PC の収集アプリも同じ資格情報）
+- 成果物: `crates/server/src/storage_watch.rs`（`storage_get`・`too_large_videos`）/ `crates/server/src/collector_scope.rs`
+- 根拠: `collector_scope.rs:17` が `GET /media/storage` を収集アプリの資格情報に開く → `storage_get` は呼び手を見ずに同じ応答を返す（`storage_watch.rs:738` は `authorize` の戻り値を捨てる）→ 応答の `too_large_videos.items[]` は `core.event` の `event_time`・`size_bytes`・`duration_ms`（`storage_watch.rs:672-698`）、`sources` は `/media/summary` と同じ欄（`storage_watch.rs:769`）。CH30 より前は、`/media/summary` が表に無いので、収集アプリの資格情報ではこれらを読めなかった。携帯が読むのは `level`・`drives[].free_bytes`・`lines[].days_left`・`too_large_videos.count` だけ（`StoragePoller.kt:19-36`）で、`items` と `sources` は使わない（画面だけが `MediaStoragePanel.tsx:107` で使う）。資格情報は 1 つ（`lib.rs:1032` の `secrets.api_token()`）なので、PC に置いた値でも同じものが読める。端末か PC から値を取った人は、動画をいつ撮ったか（行動の記録）を読める（確かさ 3。走らせて示してはいない）
+- kind: technical
+- loss: exported
+- 提案: `authorize` が返す `Caller` を見て、`ApiToken` には `items` と `sources` を空にした応答を返す（携帯の DTO は `ignoreUnknownKeys` なので壊れない）。収集アプリの資格情報で `items` が空になる試験を 1 本足す。design D11（仮）の「携帯と画面の両方で同じものを読める」を直す
