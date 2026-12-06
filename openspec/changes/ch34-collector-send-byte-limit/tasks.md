@@ -38,7 +38,7 @@
 
 ## Task 2: PC の束を、件数とバイト数の両方で切る（design D2・D3）
 
-- [ ] 2.1 `crates/collector-windows/src/sender.rs` に `INGEST_BODY_LIMIT_BYTES = 2_097_152` と `BATCH_BODY_LIMIT_BYTES = INGEST_BODY_LIMIT_BYTES / 2` を置き、`Sender::flush` の束を「候補を今どおり並べた後、先頭から 200 件まで、かつ直列化した本文（`[`・`]`・`,` を含む UTF-8 のバイト数）が束の上限以下」で切る。
+- [x] 2.1 `crates/collector-windows/src/sender.rs` に `INGEST_BODY_LIMIT_BYTES = 2_097_152` と `BATCH_BODY_LIMIT_BYTES = INGEST_BODY_LIMIT_BYTES / 2` を置き、`Sender::flush` の束を「候補を今どおり並べた後、先頭から 200 件まで、かつ直列化した本文（`[`・`]`・`,` を含む UTF-8 のバイト数）が束の上限以下」で切る。
   先頭の 1 件だけで束の上限を超え `INGEST_BODY_LIMIT_BYTES` 以下なら、その 1 件だけの束にする。`probe`（版で断られた行の当たり直し）を足すときも、足した後の本文が束の上限以下になるように切る。
   送るたびに本文を組み直さず、1 件ずつ直列化した長さを足して決めてから、選んだ行だけで本文を 1 回組む（送る本文と測った本文が同じになること）。
   試験（`sender.rs` の `#[cfg(test)]`。偽の送り先で送った本文を受け取る）: 340 KB の行 7 件 + 小さな行の未送信で、送信の契機ごとにどの本文も 1,048,576 バイト以下で、受理されたぶん未送信が減ること／
