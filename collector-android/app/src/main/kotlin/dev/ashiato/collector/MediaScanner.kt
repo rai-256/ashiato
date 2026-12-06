@@ -269,7 +269,7 @@ class MediaScanner(
             val decision = decide(volume, item, entry, content.sha256, digest)
             val request = if (decision.send) requestFor(decision, item, content, env) else null
             if (request != null) enqueued++
-            // 画像の記録は、**原本の送り待ちを先に足してから**積む（動画は足さない。D8）。
+            // 画像と動画の記録は、**原本の送り待ちを先に足してから**積む（D8・CH30 D1）。
             // 積んだ直後に送り手が受理すると、後から足した行は `ready` にならず `awaiting_record` のまま固まる（R1）。
             // 記録を積めなかったときも行は残す —— `Outbox.add` は書けなくてもメモリに持ち、後で送って受理されうる。
             // 印を進めないので、次の契機は同じ行を新しい記録の識別子に付け替えて積み直す
@@ -441,12 +441,11 @@ private fun requestFor(
     return record.toIngestRequest(env.newId(), env.userId(), env.deviceId, decision.source)
 }
 
-/** 画像の記録を積む前に足す、原本の送り待ちの 1 行（`awaiting_record`。D8）。動画には足さない（Q6）。 */
 /** 読めた項目 1 件と、その置き場・契機の時刻。 */
 private class Placed(val volume: String, val item: MediaListed, val content: MediaFileContent, val at: Instant)
 
 /**
- * 画像の原本の送り待ちを足す・付け替える。保存できたか（動画と、何も変わらない項目は真）。
+ * 原本（画像と動画）の送り待ちを足す・付け替える（`awaiting_record`。D8・CH30 D1）。保存できたか（何も変わらない項目は真）。
  * 記録を送り直さない動き（番号だけが変わった）でも、原本の行の読む場所は新しい項目に移す（review/code.md R20）
  */
 private fun queueOriginal(
@@ -457,7 +456,6 @@ private fun queueOriginal(
 ): Boolean {
     val (item, content) = placed.item to placed.content
     return when {
-        item.kind != MediaKind.IMAGE -> true
         request != null -> originals.queue(originalEntry(item, content, decision.source, request, placed.at))
         decision.consumed != null -> originals.get(content.sha256)
             ?.let { originals.queue(it.copy(volume = placed.volume, mediaId = item.row.mediaId)) } ?: true

@@ -51,9 +51,14 @@ class FakeOriginalTransport : OriginalTransport {
     var putBody: String = ""
     val lengths = ArrayList<Long>()
 
+    /** 決めた応答を返す（`HEAD`。空き不足の `503` など）。null なら実際の有無を返す */
+    var headStatus: Int? = null
+    var headBody: String = ""
+
     override fun head(sha256: String): Outcome {
         heads += sha256
         if (unreachable) return Outcome.Unreachable("ConnectException")
+        headStatus?.let { return Outcome.Responded(it, headBody) }
         return Outcome.Responded(if (sha256 in stored) 200 else 404, "")
     }
 

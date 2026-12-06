@@ -20,6 +20,9 @@ val UPLOAD_RETRY_MAX: Duration = Duration.ofHours(RETRY_MAX_HOURS)
 /** 最初の `409 record_missing` からこれだけ続いたら、原本の欠け `record_missing` にする（design D9（仮）/ R7）。 */
 val RECORD_MISSING_GIVE_UP: Duration = Duration.ofDays(GIVE_UP_DAYS)
 
+/** S-01 が動画の原本を受け取らないと答えたとき、動画の行を飛ばす時間（CH30 D13（仮）） */
+val VIDEO_NOT_ACCEPTED_WAIT: Duration = Duration.ofHours(24)
+
 /**
  * 原本の本文の上限（design D10（仮）。S-01 の `ORIGINAL_BODY_LIMIT` と同じ 1 GiB）。
  * 超える原本は送らずに欠け `too_large` にする —— S-01 は長さを見て本文を読む前に `413` で閉じ、固定長の流し送りは
@@ -96,11 +99,12 @@ private sealed interface First {
 /**
  * 原本の送り手（design D9）。**1 つずつ**、`ready` の行を送る。
  *
- * - 順: `backlog = false` を `queued_at` の古い順、次に `backlog = true` を `date_added` の新しい順
- * - 通信: `backlog = false` はどの通信でも、`backlog = true` は従量制でない通信のときだけ
+ * - 順: 新しい画像 → 新しい動画 → 過去ぶんの画像 → 過去ぶんの動画（新しいものは `queued_at` の古い順、過去ぶんは `date_added` の新しい順）
+ * - 通信: `backlog = false` はどの通信でも、`backlog = true` は従量制でない通信のときだけ（動画も同じ。CH30 D2）
+ * - 動画を受け取らない前の S-01（`422 video_not_accepted`）には、24 時間は動画の行を飛ばす（画像は送る。D13（仮））
  * - 送る前に `HEAD` で問い合わせる。受け取り済みなら**ファイルを読まずに**行を消す
  * - 2 回読む: 1 回目でハッシュを確かめ（記録のハッシュと違えば `changed`）、合えば 2 回目で読みながら `PUT`
- * - 応答ごとの扱いと試し直しの間隔は [put] と [headStep]。動画は行を持たないので送らない
+ * - 応答ごとの扱いと試し直しの間隔は [put] と [headStep]
  *
  * **写しは作らない**（Q4）。**位置の権限が無い間は何も開かない**（Q15）。
  * 1 回の [run] は送れるものが尽きるか、届かなくなるまで続く。同時に 2 本は走らない。
@@ -118,6 +122,9 @@ class OriginalUploader(
     private val exchange = OriginalExchange(ledger, source, transport, reporter, env.now, env.bodyLimit, onOutcome)
     private val running = AtomicBoolean(false)
     private val backoff = HashMap<String, Backoff>()
+
+    /** この時刻（エポックミリ秒）まで動画の行を飛ばす。実行中だけ持つ（起動し直したら 1 回試し直す。D13（仮）） */
+    private var videoPausedUntilMs = Long.MIN_VALUE
 
     /** いま [run] が走っている（呼び手が重ねて起こさないための目安） */
     val busy: Boolean get() = running.get()
@@ -185,6 +192,9 @@ class OriginalUploader(
                     Step.Settled -> Unit
                     is Step.Retry -> {
                         if (step.kind == CONTRACT_UNSUPPORTED) refused = true
+                        if (step.kind == VIDEO_NOT_ACCEPTED) {
+                            videoPausedUntilMs = env.now().toEpochMilli() + VIDEO_NOT_ACCEPTED_WAIT.toMillis()
+                        }
                         failures.merge(step.kind, 1, Int::plus)
                         scheduleRetry(row)
                         stopped = step.stop
@@ -221,12 +231,14 @@ class OriginalUploader(
     private fun next(tried: Set<String>, limit: Int): OriginalEntry? {
         val at = env.now().toEpochMilli()
         val metered = !env.unmetered()
+        val videoPaused = at < videoPausedUntilMs
         return ledger.ready()
             .asSequence()
             .filter { it.sha256 !in tried }
             // 記録を積んだ時の版が S-01 の答えより新しい行は送らない。**欠けにもしない**（D9）
             .filter { it.contractVersion <= limit }
             .filter { !(it.backlog && metered) }
+            .filter { !(videoPaused && it.isVideo()) }
             .filter { (backoff[it.sha256]?.nextAtMs ?: Long.MIN_VALUE) <= at }
             .minWithOrNull(ORDER)
     }
@@ -239,10 +251,11 @@ class OriginalUploader(
     private companion object {
         const val MAX_DOUBLINGS = 20
 
-        /** 新しいもの（`backlog = false`）を `queued_at` の古い順、次に過去ぶんを `date_added` の新しい順 */
+        /** 新しい画像 → 新しい動画 → 過去ぶんの画像 → 過去ぶんの動画。新しいものは `queued_at` の古い順、過去ぶんは `date_added` の新しい順 */
         val ORDER: Comparator<OriginalEntry> = Comparator { a, b ->
             when {
                 a.backlog != b.backlog -> if (a.backlog) 1 else -1
+                a.isVideo() != b.isVideo() -> if (a.isVideo()) 1 else -1
                 !a.backlog -> compareValuesBy(a, b, { it.queuedAt }, { it.sha256 })
                 else -> compareValues(b.dateAdded, a.dateAdded).takeIf { it != 0 } ?: a.sha256.compareTo(b.sha256)
             }
@@ -345,7 +358,11 @@ private class OriginalExchange(
         // 送っている途中で変わった（次の回の 1 回目で `changed` になる）か、S-01 が名前を決められなかった
         // （置き場の障害ではない）。どちらも欠けにせず行を残し、ほかの行は止めない
         HTTP_UNPROCESSABLE -> {
-            val kind = if (body.contains(NAME_REFUSED)) NAME_REFUSED else "hash_mismatch"
+            val kind = when {
+                body.contains(VIDEO_NOT_ACCEPTED) -> VIDEO_NOT_ACCEPTED
+                body.contains(NAME_REFUSED) -> NAME_REFUSED
+                else -> "hash_mismatch"
+            }
             Step.Retry(kind, stop = false)
         }
         HTTP_TOO_LARGE -> settle(row, OriginalMissingReason.TOO_LARGE)
@@ -377,6 +394,11 @@ private class OriginalExchange(
         const val NAME_REFUSED = "name_refused"
     }
 }
+
+/** 動画を受け取らない前の S-01 の `422` の本文の語（`crates/server` の `media.rs`）。行を消さず欠けにもしない */
+private const val VIDEO_NOT_ACCEPTED = "video_not_accepted"
+
+private fun OriginalEntry.isVideo(): Boolean = source == MEDIA_VIDEO_SOURCE
 
 /** 426 の試し直しの種別（ログと状態の理由に使う） */
 private const val CONTRACT_UNSUPPORTED = "contract_unsupported"
