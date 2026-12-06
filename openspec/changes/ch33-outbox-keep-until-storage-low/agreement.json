@@ -1,6 +1,6 @@
 {
   "status": "accepted",
-  "digest": "b1396de9a8944f34398f332b54a50fc0b1811ad58178267569bd071ce549a3cc",
+  "digest": "449d22e3f236c5d2830f4da16fde2f5f249375594558f4df5e0503e63abc92c8",
   "head": "91fde29188495170e3279623c9c2c11908a2f50f",
   "answers": "deep-answers-1.txt",
   "picked": "合意する",
@@ -36,6 +36,15 @@
       "id": "IMP-06",
       "severity": "low",
       "title": "再起動の直後は「受け取らない記録」の件数が 0 になる"
+    }
+  ],
+  "carried": [
+    {
+      "from": "b1396de9a8944f34398f332b54a50fc0b1811ad58178267569bd071ce549a3cc",
+      "because": [
+        "Q9"
+      ],
+      "at": "2026-12-06T10:43:19Z"
     }
   ]
 }
