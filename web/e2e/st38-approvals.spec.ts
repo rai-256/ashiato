@@ -415,11 +415,14 @@ test("Scenario 9.1: 違うパスワードで発行すると「合言葉が違い
   expect(page.url()).toContain("#/settings");
 });
 
-// Scenario: 節の頭に、承認してもまだ渡らないことが出る
-test("Scenario 9.1: 節の頭に、承認しても読み出しと書き込みの口ができるまで衛星へ渡らない旨が出る", async ({ page }) => {
+// Scenario: 節の頭に、承認した種類は衛星が読めて、書き込みはまだできないことが出る
+test("Scenario 9.1: 節の頭に、承認した種類は衛星が読めて、読んだ記録は戻らず、書き込みはまだできない旨が出る", async ({ page }) => {
   await seed();
   await openSettings(page);
-  await expect(page.getByTestId("satellites-lead")).toContainText("承認しても、読み出しと書き込みの口ができるまで衛星へは渡りません");
+  const lead = page.getByTestId("satellites-lead");
+  await expect(lead).toContainText("衛星は承認した種類の記録を読めます。読ませた記録は取り戻せません。記録を書くことは、まだできません。");
+  await expect(lead).not.toContainText("渡りません");
+  await expect(lead).not.toContainText("承認しても");
 });
 
 // ---------------------------------------------------------------- 小節を畳む

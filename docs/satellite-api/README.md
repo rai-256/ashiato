@@ -13,7 +13,7 @@
 
 | 版 | 外す日 | ページ | 契約 |
 |---|---|---|---|
-| 1.1 | 置いていない | [版 1 のページ](v1/README.md) | [openapi.json](v1/openapi.json) |
+| 1.2 | 置いていない | [版 1 のページ](v1/README.md) | [openapi.json](v1/openapi.json) |
 
 ## 版の規則
 
