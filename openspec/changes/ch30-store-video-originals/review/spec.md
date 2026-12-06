@@ -111,6 +111,13 @@
 - 提案: premises に 878 バイトの正体を 1 行書くか、D12 の文を「最新の 1 つしか残らず、DB の大きさ程度」に直す
 - 処置: rejected: D5 と D12 は食い違っていない。サーバは移行を当てるたびに状態の置き場の `backups/pre-migrate` へ全部を退避する（`crates/server/src/lib.rs:465` → `migrate_backup.rs:102`）。インストーラは更新が通った後に `retain_update_artifacts`（`crates/installer/src/main.rs:2550-2587`。呼び出しは `:1956`・`:2527`）で `retain_backups`（`update_plan.rs:187`）を当て、この回の取り終えた 1 つだけを残してサーバが直に置いた退避も消す。D5 が数えるのは次の更新で作る DB 程度の退避 1 つで、本番に今ある 878 バイトはその前の回の 1 つ。読み違えないよう D5・D12 の文をこの形に揃え、premises.md に 1 行足した（878 バイトの正体は推測で、確かめていない）
 
+## R15. CH33 が同じ Requirement「画像の原本は写しを作らず、送るときに端末から読んで D-02 へ送る」を MODIFIED にしていて、どちらを先に archive してももう片方の delta が止まる。CH30 の requires に CH33 が無い（観点 7）
+- 成果物: docs/changes/CH30.md（requires）・openspec/changes/ch30-store-video-originals/specs/device-collection/spec.md:164-165
+- 根拠: `python3 scripts/spec_overlap.py check . ch30-store-video-originals` rc=1。`git show origin/docs/ch33-upstream:openspec/changes/ch33-outbox-keep-until-storage-low/specs/device-collection/spec.md`:828 で、CH33 はこの Requirement を MODIFIED にしている。正典（origin/main）から変えたのは条項 2 つで、「記録の未送信の置き場（端末に積んでから 90 日かつ 2 GB）」は「（端末の空きが足りないときに古い順に捨てる）」に、「90 日・2 GB の上限で捨てない」は「端末に積んでからの経過でも、端末の空きが足りないときの破棄でも捨てない」になった。CH30 は同じ Requirement を REMOVED にし、名前を変えた ADDED の写し（spec.md:164-165）に main の古い 2 文をそのまま持っている。CH33 が先に入ると、CH30 の REMOVED は `spec_merge.py apply` の「REMOVED で正典が変わった」で rc=1 になり、ADDED の写しは CH33 が外した「90 日かつ 2 GB」を正典に戻す。CH30 が先に入ると、CH33 の MODIFIED は名前が正典から消えて openspec archive が not found で落ちる。docs/changes/CH30.md の `requires: [CH29]` に CH33 は無く、CH33.md も `requires: []`
+- kind: technical
+- 提案: CH30.md の requires に CH33 を足す（`requires: [CH29, CH33]`）。CH33 の archive の後に、ADDED「画像と動画の原本は写しを作らず…」の 164-165 行を CH33 の 2 文に合わせ、`spec_merge.py snapshot` の base を取り直す。逆の順（CH33 の requires に CH30 を足し、CH33 が改名後の名前へ MODIFIED を向け直す）でも解けるが、それは CH33 の側の判定になる
+- 処置: fixed D17 仮 —— docs/changes/CH30.md の requires に CH33 を足した。順の付け方で、要件は変わらない。ADDED の写しの 2 文を CH33 の文に合わせるのは CH33 の archive の後（正典に CH33 の文が入ってから）で、この段では変えない
+
 観点 1（deep の決定が spec に写っているか）: Q1 の補足を 1 つずつ照らした結果は次のとおり。
 - 記録の継続を最優先: device-collection:66・Scenario「空きが下限を割っても、記録と生存信号は受け取られる」に写っている
 - DB とサーバを守る下限だけ: 10 GiB が条項と Scenario に、根拠と反転条件が D5（仮）に写っている
@@ -135,9 +142,9 @@ D12（空ける余地は作らない）は、本人が挙げた 3 種（一時�
 
 ## 観点 7: 走っている change との前提関係
 
-観点 7: 該当なし（spec_overlap.py candidates が 0 件。`spec_overlap.py check` も `{"ok": true, "candidates": 0}` rc=0）。
+- ch33-outbox-keep-until-storage-low / 画像の原本は写しを作らず、送るときに端末から読んで D-02 へ送る: 前提（CH30 は REMOVED にして改名した ADDED の写しに条項 2 つ（未送信の置き場の決め方・送り待ちの印を捨てない条件）を持つが、CH33 がその 2 つを書き換える。CH33 の後に入れて写しを CH33 の文に合わせる。振る舞いの中身は直交していても、どちらの順でも archive が止まるので書き直しになる。R15）
 
-参考として、相手の delta を読んだ結果（どれも requires は要らない）:
+参考として、candidates に出ない相手の delta を読んだ結果（どれも requires は要らない）:
 - `st31-offsite-encrypted-copy`（`origin/docs/st31-upstream`）の data-durability: ADDED だけで、CH30 が REMOVED にした「取った後に余白が残らないときは取らない」を名指していない。Scenario（:409）は「余白の分」と書いていて、余白の値に依らない。どちらの順で入っても意味は変わらない（独立）
 - `st45-satellite-read-gate`（`origin/docs/st45-upstream`）: 「衛星の資格情報では、まだどの口も通らない」は router の全部の口を衛星で呼んで 403 を見る。CH30 の `GET /media/storage` は `authorize` で 403 を返すので、そのまま通る。内部の API の契約（`docs/openapi.json`）と経路の突き合わせ（:472）にも、CH30 は契約を作り直すことで合う（独立）
 - `ch21-trial-use-before-verify`: distribution・verify-environment だけで、重なりは無い

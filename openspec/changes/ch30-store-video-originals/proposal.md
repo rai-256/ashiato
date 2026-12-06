@@ -9,13 +9,13 @@
 
 ## What Changes
 
-- 携帯の収集アプリが動画の原本も送る。バイトのまま・Wi-Fi のときだけ・新しい写真 → 新しい動画 → 過去ぶんの写真 → 過去ぶんの動画の順（design D1・D2（仮））
+- 携帯の収集アプリが動画の原本も送る。バイトのまま・写真と同じ通信の規則（新しく撮ったものはどの通信でも、過去ぶんは Wi-Fi のときだけ）・新しい写真 → 新しい動画 → 過去ぶんの写真 → 過去ぶんの動画の順（design D1・D2。深掘り第 2 回 Q3）
 - これまでに記録だけ送った動画（実測 17 本）を、一度だけ原本の送り待ちに足す（D3）
-- サーバが動画の原本を受け取り、写真と同じ置き場の並びに置き、動画の原本の欠け（端末から消えた・1 GiB を超えた など）も受ける（D1・D4（仮））
+- サーバが動画の原本を受け取り、写真と同じ置き場の並びに置き、動画の原本の欠け（端末から消えた・1 GiB を超えた など）も受ける（D1・D4）
 - 原本の置き場のドライブの空きが 10 GiB を割る間は、原本の受け取りだけを「送り直せる失敗」で断る。記録・生存信号・欠けの報告の受け取りは止めない。断られた原本は携帯に残り、空きが戻れば今の送り直しの仕組みで届く（D5（仮））
 - 原本とバックアップの置き場のドライブの空きを 1 日 1 回測って 60 日残し、直近 30 日の減り方でしきい値（原本を断るしきい値・バックアップが止まるしきい値）に届く日を見込み、4 つのレベル（`ok` / `soon` / `backup_stopped` / `refusing`）に分ける（D7（仮）・D8（仮））
 - 読み出しのエンドポイント `GET /media/storage` を足す。稼働状況の画面に「原本の置き場」の欄を足し、空き・残り日数・年あたりの増え方と年 100 GB の目安・原本の量・送れない大きい動画の一覧を出す（D10（仮）・D11（仮））
-- 携帯の収集アプリが、途切れの問い合わせと同じ契機でレベルを読み、レベルが重くなったときに OS の通知で知らせる（D9（仮）。defaults.md C8 を覆した）
+- 携帯の収集アプリが、途切れの問い合わせと同じ契機でレベルを読み、レベルが重くなったときに OS の通知で知らせる（D9（仮）。defaults.md C8 を覆した）。同じ問い合わせで 1 GiB を超えて送れない動画の件数も読み、増えたら「自宅に保存されていない動画がある」と知らせる（D4・D16（仮）。深掘り第 2 回 Q4）
 - バックアップの余白を「ドライブの 10 % と 20 GB の大きい方」から 20 GB に下げる（D6（仮）。ST30 D22（仮）の反転条件）
 - 置き場を別のドライブへ移す手順と、バックアップの置き場を選ぶ手順を `docs/storage.md` に書く（D14）
 - 要件の FR-5（★ の動画はメタだけ）・FR-6・NFR-6 の動画の一文・§範囲外「動画の原本の保存」に、この change の spec で置き換えたことを示す 1 行を足す（D15）
@@ -38,7 +38,7 @@ capability の照合: 空きの監視は「原本とバックアップの置き�
 ## Impact
 
 - サーバ: `crates/server/src/media.rs`（動画の受け取り・空きの下限）・`media_missing.rs`・`media_summary.rs`・新しい `storage_watch.rs`（空きの記録・見込み・レベル・口）・`backup/plan.rs`（余白）・`lib.rs`（router と監視の起動）・`docs/openapi.json`
-- 携帯: `MediaScanner.kt`（動画を積む・一度きりの流し込み）・`OriginalLedger.kt`・`OriginalUploader.kt`（Wi-Fi・順・前のサーバの待ち）・新しい `StoragePoller.kt` / `StorageNotice.kt` / `StorageNotifier.kt`・`LocationService.kt`（途切れの問い合わせと同じタイミングで空きも読む）
+- 携帯: `MediaScanner.kt`（動画を積む・一度きりの流し込み）・`OriginalLedger.kt`・`OriginalUploader.kt`（順・前のサーバの待ち）・新しい `StoragePoller.kt` / `StorageNotice.kt` / `UnsavedVideoNotice.kt` / `StorageNotifier.kt`・`LocationService.kt`（途切れの問い合わせと同じタイミングで空きも読む）
 - 画面: `web/src/App.tsx`・新しい `MediaStoragePanel.tsx` / `mediaStorage.ts`・`web/e2e` の新しい spec
 - 文書: `docs/storage.md`（新）・`docs/requirements.md`（置き換えの 1 行）・`docs/handoff/ST10.md`・`docs/handoff/ST31.md`・`docs/changes/CH30.md`
 - 移行・表は足さない。送信の封筒・送信契約の版・記録の取り込み口は変えない。新しい依存は無い（空きの測り方は ST30 が入れた `sysinfo` の `disk` を使う）
