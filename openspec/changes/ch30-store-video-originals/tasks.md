@@ -51,7 +51,7 @@
 
 ## Task 3: バックアップの余白を 20 GiB の固定にする
 
-- [ ] 3.1 `crates/server/src/backup/plan.rs` の `has_room` から `MARGIN_DRIVE_DIVISOR` を外し、余白を `MIN_MARGIN_BYTES`（20 GiB）だけにする（design D6（仮））。`plan.rs` の `#[cfg(test)]` の「10 % と 20 GB のどちらが効くか」の試験を、931 GiB のドライブでも 20 GiB の余白で取れる形に直す。
+- [x] 3.1 `crates/server/src/backup/plan.rs` の `has_room` から `MARGIN_DRIVE_DIVISOR` を外し、余白を `MIN_MARGIN_BYTES`（20 GiB）だけにする（design D6（仮））。`plan.rs` の `#[cfg(test)]` の「10 % と 20 GB のどちらが効くか」の試験を、931 GiB のドライブでも 20 GiB の余白で取れる形に直す。
   `crates/server/src/st30_tests.rs` の `// Scenario: 大きいドライブでは 10 % の余白が効く` の試験を、`// Scenario: 大きいドライブでも余白は 20 GB`（ドライブ 931 GB・写す見込みを足した後の空き 25 GB → 組が取れる）に書き直す。`docs/backup-restore.md` に余白の数があれば直す
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st30_keep_ && test "$(cargo test -p ashiato-server st30_keep_ -- --list 2>/dev/null | grep -c ": test$")" -ge 16'` rc=0 / `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-server --lib st30_plan_ && test "$(cargo test -p ashiato-server --lib st30_plan_ -- --list 2>/dev/null | grep -c ": test$")" -ge 30'` rc=0 / `bash -c '! grep -rn "MARGIN_DRIVE_DIVISOR\|10 % の余白" crates/server/src docs/backup-restore.md'` rc=0
   絞った検証: `bash -c 'cargo test -p ashiato-server --lib st30_plan_'` rc=0
