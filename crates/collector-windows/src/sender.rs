@@ -6,7 +6,7 @@
 //!
 //! **一部の失敗で全部やり直さない** —— 1 件の恒久的な失敗が後続を永久に止めるため。
 //! 取り込み口は冪等なので、成功したものを再送しても行は増えない（FR-22）。
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::contract::Outboxable;
 use crate::outbox::Outbox;
@@ -22,6 +22,9 @@ pub const INGEST_BODY_LIMIT_BYTES: usize = 2_097_152;
 /// 1 回に載せる本文の上限（バイト）。サーバの上限の半分（CH34 D2）。
 /// 測るのは実際に送る本文（`[`・`]`・`,` を含む UTF-8 のバイト数）。
 pub const BATCH_BODY_LIMIT_BYTES: usize = INGEST_BODY_LIMIT_BYTES / 2;
+
+/// 束のバイト数の上限の下限（CH34 D5）。どの要求にも 413 を返す送り先で、上限が 1 件ずつまで落ちないように。
+pub const BATCH_BODY_FLOOR_BYTES: usize = 65_536;
 
 /// 取り込み口の応答。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,7 +149,26 @@ pub struct Sender {
     /// 契約の版で断られた（`unknown_field` / `contract_unsupported`）まま未送信に残っている行（final review R2）。
     /// `skipped` にも入る。止まっている間も 1 契機に 1 件だけ当たり直し、受け付けられたら全部の印を外す
     version_rejected: HashSet<uuid::Uuid>,
+    /// 送らない行（行の識別子 → 送る本文でのバイト数）。メモリだけに持ち、`skipped` とは別（CH34 D6）。
+    /// 1 件だけの束で 413 になった行と、1 件で `INGEST_BODY_LIMIT_BYTES` を超える行。
+    /// `retry_all` と `clear_skipped` では消さない。起動し直すと消える（前者は再び送る）
+    too_large: HashMap<uuid::Uuid, usize>,
+    /// 直前の 413 で断られた束（件数・バイト数）。次の束を半分にするために、次の 1 回だけ使う（D5）
+    refused: Option<(usize, usize)>,
+    /// この送り手の束のバイトの上限。2 件以上の束が 413 になるたびに縮み、起動し直すまで戻らない（D5）
+    byte_limit: usize,
     last: SendOutcome,
+}
+
+/// 送らない行の読み口（CH34 D6）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Withheld {
+    /// 送らない行の件数
+    pub count: usize,
+    /// 送らない行を 1 件ずつ送るときの本文のバイト数の合計
+    pub bytes: usize,
+    /// 送らない行の識別子（昇順）
+    pub ids: Vec<uuid::Uuid>,
 }
 
 impl Sender {
@@ -156,6 +178,9 @@ impl Sender {
             path: "/ingest",
             skipped: HashSet::new(),
             version_rejected: HashSet::new(),
+            too_large: HashMap::new(),
+            refused: None,
+            byte_limit: BATCH_BODY_LIMIT_BYTES,
             last: SendOutcome::default(),
         }
     }
@@ -166,6 +191,9 @@ impl Sender {
             path: "/heartbeat",
             skipped: HashSet::new(),
             version_rejected: HashSet::new(),
+            too_large: HashMap::new(),
+            refused: None,
+            byte_limit: BATCH_BODY_LIMIT_BYTES,
             last: SendOutcome::default(),
         }
     }
@@ -173,6 +201,17 @@ impl Sender {
     /// 直前の `flush` が見た版の事情。
     pub fn last_outcome(&self) -> SendOutcome {
         self.last
+    }
+
+    /// 送らない行の件数・バイト数・識別子（未送信に残っているものだけ）。
+    pub fn too_large(&self) -> Withheld {
+        let mut ids: Vec<uuid::Uuid> = self.too_large.keys().copied().collect();
+        ids.sort();
+        Withheld {
+            count: ids.len(),
+            bytes: self.too_large.values().sum(),
+            ids,
+        }
     }
 
     /// 「飛ばす」印を捨てる。止まった状態を抜けた契機で呼ぶ（design D14）。
@@ -196,6 +235,7 @@ impl Sender {
         // 版で断られた行のうち、もう未送信に無いもの（取り除いた・上限で手放した）は忘れる
         let pending_ids: HashSet<uuid::Uuid> = pending.iter().map(Outboxable::id).collect();
         self.version_rejected.retain(|id| pending_ids.contains(id));
+        self.too_large.retain(|id, _| pending_ids.contains(id));
         self.last.rejected_by_version = !self.version_rejected.is_empty();
         let Some(a) = accepted_version else {
             return Ok(Flushed {
@@ -206,7 +246,7 @@ impl Sender {
         self.last.ahead = pending.iter().any(|i| i.contract_version() > a);
         let eligible: Vec<&T> = pending
             .iter()
-            .filter(|i| i.contract_version() <= a)
+            .filter(|i| i.contract_version() <= a && !self.too_large.contains_key(&i.id()))
             .collect();
         let fresh: Vec<&T> = eligible
             .iter()
@@ -221,12 +261,14 @@ impl Sender {
         // 版で断られて飛ばしている行を、1 契機に 1 件だけ当たり直す（final review R2）。止まっている間は
         // 待ちを抜けないので、抜けた契機で印を捨てる（D14）だけでは S-01 を更新しても当たり直す契機が来ない
         // 束の上限に収まる最初の行を選ぶ（収まらない行で枠を塞がない。CH34 D2）
+        // 直前に 413 で断られていたら、次の束は半分にする。当たり直しは足さない（足すと半分でなくなる。D5）
+        let halving = self.refused;
         let mut probe: Option<(&T, usize)> = None;
-        if !retry_all {
+        if !retry_all && halving.is_none() {
             for i in eligible.iter().copied() {
                 if self.version_rejected.contains(&i.id()) && self.skipped.contains(&i.id()) {
                     let l = serde_json::to_string(i)?.len();
-                    if l + 2 <= BATCH_BODY_LIMIT_BYTES {
+                    if l + 2 <= self.byte_limit {
                         probe = Some((i, l));
                         break;
                     }
@@ -239,17 +281,29 @@ impl Sender {
         // 件数（200）とバイト数（束の上限）の両方で、先頭から切る（CH34 D2）。
         // 1 件ずつ直列化した長さを足して決め、選んだ行だけで本文を 1 回組む（測った本文と送る本文を同じにする）
         let reserved = probe.map_or(0, |(_, l)| l + 1);
-        let room = MAX_BATCH - usize::from(probe.is_some());
+        let (count_cap, byte_cap) = match halving {
+            Some((n, b)) => (MAX_BATCH.min((n / 2).max(1)), self.byte_limit.min(b / 2)),
+            None => (MAX_BATCH, self.byte_limit),
+        };
+        let room = count_cap - usize::from(probe.is_some());
         let mut batch: Vec<&T> = Vec::new();
         // `[` と `]` の 2 バイト、行どうしの `,` は 2 件目から
         let mut bytes = 2 + reserved;
-        for c in candidates.into_iter().take(room) {
-            let len = serde_json::to_string(c)?.len();
-            let add = len + usize::from(!batch.is_empty());
-            if !batch.is_empty() && bytes + add > BATCH_BODY_LIMIT_BYTES {
+        for c in candidates {
+            if batch.len() >= room {
                 break;
             }
-            if batch.is_empty() && bytes + len > BATCH_BODY_LIMIT_BYTES {
+            let len = serde_json::to_string(c)?.len();
+            if len + 2 > INGEST_BODY_LIMIT_BYTES {
+                // 1 件だけでも取り込み口の上限を超える。送らずに残す（捨てない・切り詰めない。D6）
+                self.too_large.insert(c.id(), len + 2);
+                continue;
+            }
+            let add = len + usize::from(!batch.is_empty());
+            if !batch.is_empty() && bytes + add > byte_cap {
+                break;
+            }
+            if batch.is_empty() && bytes + len > byte_cap {
                 // 先頭の 1 件だけで束の上限を超える。その 1 件だけの束にする（当たり直しの行も載せない）
                 batch.push(c);
                 bytes = usize::MAX;
@@ -267,6 +321,8 @@ impl Sender {
                 accepted: 0,
             });
         }
+        // 半分の規則は次の 1 回だけ
+        self.refused = None;
         let header_version = batch
             .iter()
             .map(|i| i.contract_version())
@@ -302,6 +358,27 @@ impl Sender {
                 None,
                 Some("426"),
             ));
+            return Ok(Flushed {
+                sent: batch.len(),
+                accepted: 0,
+            });
+        }
+
+        // **413 は何も取り除かず、その契機を終える**（要求は 1 つだけ。D5）。応答は読まない
+        if reply.status == 413 {
+            log(format!(
+                "{} bytes={}",
+                telemetry::line("send_too_large", Some(batch.len()), None, Some("413")),
+                body.len()
+            ));
+            if let [only] = batch.as_slice() {
+                // 1 件だけの束で断られた行は送らない印を付ける。上限は縮めず、半分の規則も当てない
+                self.too_large.insert(only.id(), body.len() - 2);
+            } else {
+                self.refused = Some((batch.len(), body.len()));
+                self.byte_limit =
+                    BATCH_BODY_FLOOR_BYTES.max(BATCH_BODY_LIMIT_BYTES.min(body.len() / 2));
+            }
             return Ok(Flushed {
                 sent: batch.len(),
                 accepted: 0,
@@ -364,6 +441,7 @@ impl Sender {
         let still: std::collections::HashSet<uuid::Uuid> =
             outbox.snapshot().iter().map(|i| i.id()).collect();
         self.skipped.retain(|id| still.contains(id));
+        self.too_large.retain(|id, _| still.contains(id));
         if released {
             for id in self.version_rejected.drain() {
                 self.skipped.remove(&id);
@@ -1160,6 +1238,318 @@ mod tests {
             o.snapshot()[0].event_time,
             req(MAX_BATCH as u32 - 1).event_time
         );
+    }
+
+    // ---- CH34 Task 3: 413 は割って次の契機で送り、1 件でも送れない行には送らない印を付ける ----
+
+    /// 本文が `max_body` を超える要求に 413 を返し、それ以外は全部受理する偽の送り先。
+    #[derive(Debug)]
+    struct Gate {
+        max_body: usize,
+        seen: RefCell<Vec<String>>,
+    }
+
+    impl Gate {
+        fn new(max_body: usize) -> Self {
+            Self {
+                max_body,
+                seen: RefCell::new(Vec::new()),
+            }
+        }
+
+        fn count(&self) -> usize {
+            self.seen.borrow().len()
+        }
+
+        fn last(&self) -> String {
+            self.seen.borrow().last().unwrap().clone()
+        }
+    }
+
+    impl Transport for Gate {
+        fn post(&self, _path: &str, body: &str, _version: u32) -> anyhow::Result<Reply> {
+            self.seen.borrow_mut().push(body.to_string());
+            if body.len() > self.max_body {
+                return Ok(Reply {
+                    status: 413,
+                    body: "<html>Request Entity Too Large</html>".into(),
+                    headers: Default::default(),
+                });
+            }
+            let n = serde_json::from_str::<Vec<serde_json::Value>>(body)?.len();
+            Ok(ok_reply(&vec![true; n]).unwrap())
+        }
+
+        fn get(&self, _path: &str) -> anyhow::Result<Reply> {
+            anyhow::bail!("使わない")
+        }
+    }
+
+    /// 本文でちょうど `target` バイトになる行（`app_name` を埋めて合わせる）。
+    fn row_of(n: u32, target: usize) -> IngestRequest {
+        let base = serde_json::to_string(&sized_req(n, "x", 0)).unwrap().len();
+        let r = sized_req(n, "x", target - base);
+        assert_eq!(serde_json::to_string(&r).unwrap().len(), target);
+        r
+    }
+
+    fn outbox_of(
+        rows: impl IntoIterator<Item = IngestRequest>,
+    ) -> (tempfile::TempDir, Outbox<IngestRequest>) {
+        let (tmp, path) = tmp_path();
+        let mut o: Outbox<IngestRequest> = Outbox::open(path).unwrap();
+        for r in rows {
+            o.add(r).unwrap();
+        }
+        (tmp, o)
+    }
+
+    fn quiet() -> impl FnMut(String) {
+        |_: String| {}
+    }
+
+    fn count_of(body: &str) -> usize {
+        serde_json::from_str::<Vec<serde_json::Value>>(body)
+            .unwrap()
+            .len()
+    }
+
+    // Scenario: 413 で断られた束は、次の契機で件数とバイト数を半分以下にして送る
+    // Scenario: 413 で断られた契機では、送り直さない
+    #[test]
+    fn ch34_too_large_halves_the_next_batch() {
+        // 200 件・本文 180,000 バイト（200 行 × 898 + 括弧とコンマ）
+        let (_tmp, mut o) = outbox_of((0..200).map(|n| row_of(n, 898)));
+        let t = Gate::new(0);
+        let mut s = Sender::ingest();
+        let f = s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert_eq!((f.sent, f.accepted), (200, 0));
+        assert_eq!(t.count(), 1, "413 の契機で要求が 2 つ出た");
+        assert_eq!(o.len(), 200, "413 で何かを取り除いた");
+        let first = t.last();
+        assert!(
+            (179_000..=181_000).contains(&first.len()),
+            "{}",
+            first.len()
+        );
+        assert!(s.too_large().ids.is_empty());
+        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert_eq!(t.count(), 2);
+        let second = t.last();
+        assert_ne!(first, second);
+        assert!(count_of(&second) <= 100, "{}", count_of(&second));
+        assert!(second.len() <= 90_000, "{}", second.len());
+        assert_eq!(o.len(), 200);
+    }
+
+    // Scenario: 413 を返す送り先に、同じ束を 2 回続けて送らない
+    #[test]
+    fn ch34_too_large_does_not_repeat_the_same_batch() {
+        let (_tmp, mut o) = outbox_of((0..200).map(|n| row_of(n, 1_000)));
+        let t = Gate::new(0);
+        let mut s = Sender::ingest();
+        for _ in 0..4 {
+            s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        }
+        let seen = t.seen.borrow();
+        assert_eq!(seen.len(), 4);
+        for w in seen.windows(2) {
+            assert_ne!(w[0], w[1], "同じ束を続けて送った");
+        }
+        assert_eq!(o.len(), 200);
+    }
+
+    // Scenario: 413 が続いても、束の上限は 65,536 バイトより下がらない
+    #[test]
+    fn ch34_too_large_byte_limit_stays_above_the_floor() {
+        let (_tmp, mut o) = outbox_of((0..2_000).map(|n| row_of(n, 1_000)));
+        let mut s = Sender::ingest();
+        let always = Gate::new(0);
+        for _ in 0..10 {
+            s.flush(&mut o, &always, Some(1), &mut quiet()).unwrap();
+        }
+        // 413 を返さなくなり、半分にした束が 1 回受け付けられた、その次の束
+        let ok = Gate::new(usize::MAX);
+        let f = s.flush(&mut o, &ok, Some(1), &mut quiet()).unwrap();
+        assert_eq!(f.sent, f.accepted);
+        let f = s.flush(&mut o, &ok, Some(1), &mut quiet()).unwrap();
+        assert_eq!(f.sent, f.accepted);
+        let body = ok.last();
+        assert!(f.accepted >= 50, "{}", f.accepted);
+        assert!(body.len() <= 65_536, "{}", body.len());
+    }
+
+    // Scenario: 契約の版で断られた行があっても、413 で割った束にはその当たり直しを足さない
+    #[test]
+    fn ch34_too_large_halved_batch_leaves_out_the_version_probe() {
+        let (_tmp, mut o) = outbox_of([row_of(0, 900)]);
+        let mut s = Sender::ingest();
+        reject_by_version(&mut s, &mut o, 1);
+        for n in 1..=8 {
+            o.add(row_of(n, 900)).unwrap();
+        }
+        let t = Gate::new(0);
+        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert_eq!(count_of(&t.last()), 9, "最初の束は当たり直しを載せる");
+        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        let names = sent_names(&t.last());
+        assert!(names.len() <= 4, "{names:?}");
+        assert!(!names.contains(&"app-0".to_string()), "{names:?}");
+    }
+
+    // Scenario: 1 件でも断られる記録は、後ろの記録を止めない
+    #[test]
+    fn ch34_too_large_single_refusal_does_not_stop_the_rest() {
+        let (_tmp, mut o) = outbox_of([sized_req(0, "x", 1_500_000)]);
+        for n in 1..4 {
+            o.add(row_of(n, 900)).unwrap();
+        }
+        let t = Gate::new(1_000_000);
+        let mut s = Sender::ingest();
+        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert_eq!(count_of(&t.last()), 1, "先頭だけの束");
+        assert_eq!(o.len(), 4);
+        let head = o.snapshot()[0].id;
+        assert_eq!(s.too_large().ids, vec![head]);
+        let f = s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert_eq!((f.sent, f.accepted), (3, 3));
+        assert!(!t.last().contains("app-0-"), "断られた行をまた載せた");
+        assert_eq!(o.len(), 1);
+        assert_eq!(o.snapshot()[0].id, head, "断られた行が未送信に残っていない");
+    }
+
+    // Scenario: 取り込み口の上限を超える 1 件は、送らずに残し、後ろを送る
+    // Scenario: 送らない記録だけが残っても、送り直さない
+    #[test]
+    fn ch34_too_large_row_over_the_ingest_limit_is_kept_and_not_sent() {
+        let (_tmp, mut o) = outbox_of([sized_req(0, "x", INGEST_BODY_LIMIT_BYTES + 100)]);
+        for n in 1..3 {
+            o.add(row_of(n, 900)).unwrap();
+        }
+        let head = o.snapshot()[0].id;
+        let t = AcceptAll {
+            seen: RefCell::new(Vec::new()),
+        };
+        let mut s = Sender::ingest();
+        let f = s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert_eq!((f.sent, f.accepted), (2, 2));
+        assert_eq!(t.seen.borrow().len(), 1);
+        assert!(!t.seen.borrow()[0].contains("app-0-"));
+        assert_eq!(o.len(), 1);
+        assert_eq!(o.snapshot()[0].id, head);
+        // 送らない行だけが残った: 要求を出さない
+        let f = s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert_eq!((f.sent, f.accepted), (0, 0));
+        assert_eq!(t.seen.borrow().len(), 1);
+        assert!(!s.last_outcome().posted);
+        assert_eq!(o.len(), 1);
+    }
+
+    // Scenario: 断られて飛ばしている記録の当たり直しにも、送らない記録を載せない
+    #[test]
+    fn ch34_too_large_probe_carries_only_the_skipped_row() {
+        let (_tmp, mut o) = outbox_of([row_of(0, 900)]);
+        let mut s = Sender::ingest();
+        reject_by_version(&mut s, &mut o, 1);
+        o.add(sized_req(1, "x", INGEST_BODY_LIMIT_BYTES + 100))
+            .unwrap();
+        let t = Gate::new(usize::MAX);
+        let f = s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert_eq!((f.sent, f.accepted), (1, 1));
+        assert_eq!(sent_names(&t.last()), ["app-0"]);
+        assert_eq!(o.len(), 1);
+        assert_eq!(s.too_large().count, 1);
+    }
+
+    // Scenario: 契約の版の待ちを抜けても、送らない印は消えない
+    #[test]
+    fn ch34_too_large_mark_survives_clear_skipped_and_retry_all() {
+        let (_tmp, mut o) = outbox_of([sized_req(0, "x", INGEST_BODY_LIMIT_BYTES + 100)]);
+        o.add(row_of(1, 900)).unwrap();
+        let t = Gate::new(usize::MAX);
+        let mut s = Sender::ingest();
+        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert_eq!(o.len(), 1);
+        s.clear_skipped();
+        let before = t.count();
+        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert_eq!(t.count(), before, "送らない行を載せた要求が出た");
+        assert_eq!(s.too_large().count, 1);
+        // 全部が飛ばされた読み直し（retry_all）でも、送らない行は載らない
+        o.add(row_of(2, 900)).unwrap();
+        let reject = FakeTransport::with(vec![item_replies(&[Some("unknown_source")])]);
+        s.flush(&mut o, &reject, Some(1), &mut quiet()).unwrap();
+        let retry = Gate::new(usize::MAX);
+        s.flush(&mut o, &retry, Some(1), &mut quiet()).unwrap();
+        assert_eq!(sent_names(&retry.last()), ["app-2"]);
+        assert_eq!(s.too_large().count, 1);
+    }
+
+    // Scenario: 起動し直すと、1 件で断られた記録をもう一度送る
+    #[test]
+    fn ch34_too_large_restart_sends_the_row_again() {
+        let (_tmp, mut o) = outbox_of([sized_req(0, "x", 1_500_000)]);
+        let t = Gate::new(1_000_000);
+        let mut s = Sender::ingest();
+        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert_eq!(s.too_large().count, 1);
+        let again = Gate::new(usize::MAX);
+        let f = Sender::ingest()
+            .flush(&mut o, &again, Some(1), &mut quiet())
+            .unwrap();
+        assert_eq!((f.sent, f.accepted), (1, 1));
+        assert!(o.is_empty());
+    }
+
+    /// 1 件だけの束の 413 は上限を縮めず、次の束に半分の規則も当てない（D5）。
+    #[test]
+    fn ch34_too_large_single_refusal_keeps_limit_and_count() {
+        let (_tmp, mut o) = outbox_of([sized_req(0, "x", 1_500_000)]);
+        for n in 1..=100 {
+            o.add(row_of(n, 1_000)).unwrap();
+        }
+        let t = Gate::new(1_000_000);
+        let mut s = Sender::ingest();
+        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        let f = s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert_eq!((f.sent, f.accepted), (100, 100), "半分の規則を当てた");
+        assert_eq!(s.byte_limit, BATCH_BODY_LIMIT_BYTES);
+    }
+
+    /// 送らない行の件数・バイト数・識別子を読める（Task 4 が使う）。
+    #[test]
+    fn ch34_too_large_reader_reports_count_bytes_and_ids() {
+        let big = sized_req(0, "x", INGEST_BODY_LIMIT_BYTES + 100);
+        let big_len = serde_json::to_string(&big).unwrap().len();
+        let (_tmp, mut o) = outbox_of([big]);
+        o.add(row_of(1, 900)).unwrap();
+        let head = o.snapshot()[0].id;
+        let mut s = Sender::ingest();
+        assert_eq!(s.too_large(), Withheld::default());
+        let t = Gate::new(usize::MAX);
+        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        let w = s.too_large();
+        assert_eq!((w.count, w.bytes, w.ids), (1, big_len + 2, vec![head]));
+        // 未送信から無くなった行の印は外れる
+        o.remove(&[head]).unwrap();
+        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert_eq!(s.too_large(), Withheld::default());
+    }
+
+    /// 413 のログは件数・バイト数・状態符号だけで、本文を載せない。
+    #[test]
+    fn ch34_too_large_log_has_counts_only() {
+        let (_tmp, mut o) = outbox_of((0..3).map(|n| row_of(n, 900)));
+        let t = Gate::new(0);
+        let mut lines = Vec::new();
+        Sender::ingest()
+            .flush(&mut o, &t, Some(1), &mut |l| lines.push(l))
+            .unwrap();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].starts_with("kind=send_too_large "), "{}", lines[0]);
+        assert!(lines[0].contains("count=3") && lines[0].contains("error=413"));
+        assert!(lines[0].contains("bytes="));
+        assert!(!lines[0].contains("app-"));
     }
 
     /// 確かめの返事を読んで、その版で 1 回送る。
