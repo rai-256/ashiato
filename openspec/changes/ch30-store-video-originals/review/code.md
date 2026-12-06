@@ -346,3 +346,61 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D16 — 走査が `largeVideos` を数えるのは新しく行を足したとき（`request != null`）だけにした（付け替えだけ・何も変わらない項目は前の走査で数えた行）。試験 `Ch30VideoOriginalTest.a_renumbered_large_video_does_not_trigger_the_local_count_again`（番号が振り直された 1 GiB 超えの動画の走査では契機を呼ばない）。`request != null` を外すと落ちることを確かめた
 - 判定: ADDRESSED（re-review 1 @5a4f4399efcfd70dd94288a207fa0a2657fe2df7）
+
+## final review（62c1ce6..8043d34）
+
+見た: superpowers:requesting-code-review の code-reviewer（whole-branch。review package `.superpowers/sdd/tasks/review-62c1ce652..8043d34e3.diff`）。R1〜R25 の処置は最終のコードで効いていると確かめた（誤りなし）。Task の ⚠️ のうち残るのは、記録を送っていない動画の流し込み（task-7。409 から 7 日後の `record_missing` で閉じると読めるが試験が無い）と `GET /media/storage` の応答時間の実測（task-5。D11 の反転条件）。重さは reviewer の判定（Important / Minor）を写した。
+
+## R26. 原本の置き場を移す手順（`docs/storage.md`）が ACL を閉じないので、移した私的な原本がほかの利用者から読める
+- 成果物: docs/storage.md:47-56
+- 根拠: 手順は `robocopy … /COPY:DAT`（ACL を写さない）と `icacls "E:\ashiato-media" /grant "<サービスのアカウント>:(OI)(CI)M" /T` だけで、移した原本は `E:\` の根の継承 ACL（新しい NTFS の根は多くの場合 Authenticated Users に変更・Users に読み取り）を受け継ぐ。既定の置き場 `C:\ProgramData\ashiato` はインストーラが `/inheritance:r` で閉じている（`crates/installer/src/lib.rs`）ので、移すと保護が落ちる。CH30 で動画が入り移す手順が現実的になり、画面もレベルが `ok` でないときにこの文書を案内する（`web/src/MediaStoragePanel.tsx` の `storage-procedure`）。task-11 F1 の持ち越し（final: Important）
+- kind: technical
+- 提案: `icacls "E:\ashiato-media" /inheritance:r /grant:r *S-1-5-32-544:(OI)(CI)F *S-1-5-18:(OI)(CI)F "<サービスのアカウント>:(OI)(CI)M" /T` の形にする（文書だけの直し）
+
+## R27. 携帯で `markCounted` が `reportAccepted` より先に呼ばれ、間に数えると送れない動画の件数が少なく出て通知が鳴り直す
+- 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/LocationService.kt:1208-1209
+- 根拠: `localUnsavedVideos.markCounted(...)` の後に `storagePoller.reportAccepted(...)`（`addUnread`）が走る。この間に `pollLocal` の `total()` が走ると n 本少なく出る。0 なら通知を黙って消して `sounded=0` に戻し、直後の `pollUnsaved` で同じ件数をもう一度鳴らす。task-14 F1 の持ち越し（final: Minor・安いので merge 前推奨）
+- kind: technical
+- 提案: 2 行の順を入れ替える（先に unread を足してから手元の数から外す）
+
+## R28. 画面の「断った原本 N 件」は、HEAD・試し直しも含む起動以来の要求の回数を「{since} から」の件数として出している
+- 成果物: web/src/messages.ts:792
+- 根拠: `StorageLow.refused` は起動してからの要求の回数で、HEAD と 1 時間ごとの試し直しも数える（R13 の却下の理由）。spec の語は「断った回数」。2 回目に断り始めたときも前の回の数を含むので、「{since} から … N 件」は事実と違う。R13 の却下と文言が整合していない（final: Minor・安いので merge 前推奨）
+- kind: technical
+- 提案: 文言を「断った回数 N 回」にし、`since` に結び付けない（または断り始めで数を 0 に戻す）
+
+## R29. 空きが「下限」と「下限 + 動画 1 本」の間で断っている間も HEAD が通り、携帯が 1 GiB の動画を読んでは PUT で断られるのを繰り返す
+- 成果物: crates/server/src/media.rs:966（`head_original` → `has_room_for(0, …)`）
+- 根拠: 1 GiB の動画を断った後、`refused_need` で断っている状態は続くが、HEAD は大きさ 0 で確かめるので通り 404（未受信）を返す。携帯は動画を 2 回読み（ハッシュと送信）、PUT を始めて 503 か接続断になる。行ごとの間隔（最大 1 時間）で繰り返し、新しい動画ならモバイル通信でも始まる。spec の「端末は原本を読まずに送り待ちを残す」の意図から外れる。流れるバイト数は未確認（final: Minor。spec の意図に関わる）
+- kind: technical
+- 提案: 携帯が HEAD に大きさを付けてサーバが `has_room_for(size)` で確かめる、または PUT の 503 `storage_low` の後は断っている間その動画の行を飛ばす。別 change に送るなら理由を処置に書く
+
+## R30. バックアップの設定だけの誤りで、原本のドライブの監視が丸ごと止まる（`drives: []`・`ok`）
+- 成果物: crates/server/src/storage_watch.rs（`config`）
+- 根拠: `ASHIATO_BACKUP_DIR` が相対の場所であるなどで `BackupConfig::from_values` が `Err` になると `history_file` が決まらず `None` になり、`GET /media/storage` は `drives: []`・`ok` を返す。携帯の事前の知らせが黙って効かず、ログの文言（「状態の置き場が決まらない」）も原因と違う。下限の守り（`media.rs`）は別に動くのでデータは失わない。task-4 F4 の持ち越し（final: Minor）
+- kind: technical
+- 提案: 状態の置き場をバックアップの設定の成否から切り離して決める（少なくとも原本のドライブは測る）、ログに実際の原因を出す
+
+## R31. 縦串が開発者の本物の状態の置き場（空きの記録）に書く
+- 成果物: tools/smoke.d/202612061200_ch30-video-originals.sh:44-45 / tools/smoke.sh
+- 根拠: `tools/smoke.sh` は `ASHIATO_STATE_DIR` を設定しないので、縦串のサーバは `~/.local/share/ashiato/storage/free-history-dev.json`（または `LOCALAPPDATA` / `XDG_DATA_HOME`）に書く。同じ機械の開発版のサーバと記録を共有し、試験の隔離から外れる（final: Minor）
+- kind: technical
+- 提案: CH30 の縦串（`smoke.d` の自分のファイル）か起動の箇所で `ASHIATO_STATE_DIR` を一時の場所に向ける（共有の台本の末尾に書き足さない）
+
+## R32. 画面の応答の形の検査が `drives` と `sources` しか見ず、`refusing` か `too_large_videos` が欠けた応答でパネルが TypeError で App ごと落ちる
+- 成果物: web/src/App.tsx:112
+- 根拠: 今のサーバは常に返すので、版がずれたときだけ起きる。task-10 F1 の持ち越し（final: Minor）
+- kind: technical
+- 提案: 形の検査に `refusing` と `too_large_videos` を足す
+
+## R33. 画面の文言が spec の Scenario と一字一句は合っていない（「消えた」／「端末から消えた」、単位「本」／「件」）
+- 成果物: web/src/messages.ts / openspec/changes/ch30-store-video-originals/specs/**/spec.md
+- 根拠: `vanished` の文言が「消えた」で spec は「端末から消えた」。送れない動画の単位が「本」で spec は「件」。e2e は部分一致なので試験に捕まらない。task-10 F2/F3 の持ち越し（final: Minor）
+- kind: technical
+- 提案: 文言を spec に合わせる（spec を直すなら処置にその理由）
+
+## R34. 細かい持ち越し（縦串の印の付け先・固定名の一時ファイル・空きの記録の刈り込み・Mutex の下の同期の測り・古いコメントと見出し）
+- 成果物: tools/smoke.d/202612061200_ch30-video-originals.sh:28 / crates/server/src/storage_watch.rs（`record`）/ crates/server/src/media.rs（`free_now`・`has_room` の `_drive_bytes`）/ tools/release/backup-install.sh:707 / docs/collector-contract.md:596 / collector-android/app/src/main/kotlin/dev/ashiato/collector/LocationService.kt（`newOutageExecutor` の KDoc）
+- 根拠: (a) 縦串の 2 つ目の `# Scenario: 動画を撮ると、原本が D-02 に入る` が `GET /media/storage` の節に付いていて、その節はこの Scenario を確かめていない。`/tmp/smoke.storage.body` が固定名（task-11 F2/F3）。(b) 60 日の刈り込みがその回に測ったドライブにしか効かず、監視から外れたドライブの行が残り続ける（task-4 F3）。(c) 非同期のハンドラの中で std の Mutex を握ったまま同期の `measure_drive` を呼ぶ（60 秒の使い回しで頻度は低い。task-2 F5）。(d) `has_room` の使わない `_drive_bytes` 引数・`backup-install.sh:707` の古い「10 %」のコメント（task-3 F1/F2）・`forecast_inputs` の `user_id` での絞り（task-5 F1）・`collector-contract.md:596` の見出しが「写真の原本の受け口」のまま（task-11 F5）・`newOutageExecutor` の KDoc が宙に浮いている（task-14 F2）（final: Minor。持ち越し可）
+- kind: technical
+- 提案: (a) 印を確かめている節へ移し、一時ファイルを `mktemp` に。(b) 刈り込みを全行に。(c) 測りを `spawn_blocking` に出すか錠の外で。(d) それぞれ消す・直す
