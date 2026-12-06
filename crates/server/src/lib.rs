@@ -246,6 +246,8 @@ mod satellite_form_tests;
 /// 衛星の登録簿・資格情報の移行（ST29 / design D7 / D9）。
 #[cfg(test)]
 mod satellite_migration_tests;
+/// 衛星が記録を読む門（ST45 / design D2）。
+pub mod satellite_read;
 /// 衛星の資格情報では、まだどの口も通らない（ST29 / design D8 / D14）。
 #[cfg(test)]
 mod satellite_routes_tests;
@@ -290,6 +292,30 @@ mod st38_registry_tests;
 /// 衛星向けの API の契約（ST42）。
 #[cfg(test)]
 mod st42_tests;
+/// 衛星の読み出しの台帳に残るもの・書けないときの 500（ST45 / design D8（仮）・D18（仮））。
+#[cfg(test)]
+mod st45_audit_tests;
+/// 消した滞在の時間に入る記録の座標を除く（ST45 / design D16（仮）・D17（仮）・D24（仮））。
+#[cfg(test)]
+mod st45_erased_tests;
+/// 衛星が読んだ台帳が全記録の書き出しに入る（ST45 / design D20）。
+#[cfg(test)]
+mod st45_export_tests;
+/// 衛星に渡す記録の欄の除去と形（ST45 / design D6・D7・D13・D15）。
+#[cfg(test)]
+mod st45_fields_tests;
+/// 衛星の読み出しの台帳の置き場・錠・付与（ST45 / design D18）。
+#[cfg(test)]
+mod st45_ledger_tests;
+/// 衛星が記録を読む口（ST45 / design D1〜D5・D8・D25・D26）。
+#[cfg(test)]
+mod st45_read_tests;
+/// 衛星に渡す欄の除去（ST45 / design D14・D15・D24）。
+#[cfg(test)]
+mod st45_strip_tests;
+/// 衛星に返さない記録（印・消した・書庫の印付けの隙間。ST45 / design D11・D12）。
+#[cfg(test)]
+mod st45_withhold_tests;
 #[cfg(test)]
 mod st52_web_tests;
 #[cfg(test)]
@@ -4812,6 +4838,13 @@ fn api_router(app: App) -> Router {
             "/satellite/v1/declaration",
             put(satellite_api::declaration_put)
                 .get(satellite_api::declaration_get)
+                .fallback(satellite_api::method_not_allowed),
+        )
+        .route(
+            "/satellite/v1/records",
+            // HEAD は GET のハンドラへ回さない（本文を送らないのに、返したとして台帳に残る。review/code.md R8）
+            get(satellite_api::records_get)
+                .head(satellite_api::method_not_allowed)
                 .fallback(satellite_api::method_not_allowed),
         )
         // 版の受け口（ST42 D11）。字面の道に当たらない衛星向けの求めを断る。契約の口ではない

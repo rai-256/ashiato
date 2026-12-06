@@ -1,0 +1,17 @@
+{
+  "scenarios": [
+    {
+      "id": "ST45-web-satellites-lead",
+      "story": "ST45",
+      "spec": "tools/recording/st45/st45-satellites-lead.rec.ts",
+      "requires": [
+        "web/e2e/st38-approvals.spec.ts",
+        "tools/recording/st45/st45-satellites-lead.rec.ts",
+        "web/e2e/global-setup.ts",
+        "web/src/SatellitesPanel.tsx",
+        "web/src/messages.ts"
+      ],
+      "note": "ST45（Web）: 設定を開き「衛星と資格情報」の節の頭に「衛星は承認した種類の記録を読めます。読ませた記録は取り戻せません。記録を書くことは、まだできません。」が出て、前の「承認しても…渡りません」は出ない。衛星が記録を読む口と台帳は画面を持たない（deep Q2）ので撮らない。アサーションは web/e2e/st38-approvals.spec.ts の Scenario 9.1 の写し。"
+    }
+  ]
+}

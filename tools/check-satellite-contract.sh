@@ -51,7 +51,7 @@ DIR=docs/satellite-api
 LIST=$DIR/versions.json
 LICENSE_TEXT=tools/licenses/texts/Apache-2.0.txt
 # 版のページが示す断りの種別（design D5）
-REFUSALS="unauthorized not_satellite unsupported_version not_found method_not_allowed internal"
+REFUSALS="unauthorized not_satellite unsupported_version not_found method_not_allowed internal invalid_query unknown_kind field_only_kind not_approved invalid_cursor"
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/satellite-contract.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
@@ -167,6 +167,7 @@ check_pages() {
     page_has "$page" "版 $version"
     page_has "$page" 'Apache-2.0'
     for refusal in $REFUSALS; do page_has "$page" "\`$refusal\`"; done
+    page_has "$page" '1,000'
     if [ -f "$contract" ]; then
       while IFS= read -r operation; do
         page_has "$page" "\`$operation\`"
@@ -680,6 +681,9 @@ JSON
 ## 断りの種別
 
 `unauthorized` `not_satellite` `unsupported_version` `not_found` `method_not_allowed` `internal`
+`invalid_query` `unknown_kind` `field_only_kind` `not_approved` `invalid_cursor`
+
+1 回に 1,000 件まで返す。
 
 [型](#型)
 MD

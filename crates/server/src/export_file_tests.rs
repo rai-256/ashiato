@@ -23,8 +23,8 @@ use crate::testdb;
 /// 書き出しに渡す合言葉（`export_tests::pass()` と同じ）。テストの中だけに置く。
 const PASS: &str = "pw-for-test-0123456789";
 
-/// D7 の 22 個の項目（ST38 で種類・欄・宣言・承認、ST29 で衛星の登録簿、ST51 で更新の履歴と収集アプリの版の変化が加わった）。
-const ENTRIES: [&str; 22] = [
+/// D7 の 24 個の項目（ST45 で読み出しの台帳 2 つ、ST38 で種類・欄・宣言・承認、ST29 で衛星の登録簿、ST51 で更新の履歴と収集アプリの版の変化が加わった）。
+const ENTRIES: [&str; 24] = [
     "events.jsonl",
     "event_versions.jsonl",
     "sources.jsonl",
@@ -43,6 +43,8 @@ const ENTRIES: [&str; 22] = [
     "kind_fields.jsonl",
     "satellite_declarations.jsonl",
     "satellite_approvals.jsonl",
+    "satellite_read_requests.jsonl",
+    "satellite_read_records.jsonl",
     "update_history.jsonl",
     "collector_version_changes.jsonl",
     "README.txt",
