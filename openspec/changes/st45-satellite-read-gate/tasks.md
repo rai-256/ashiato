@@ -141,7 +141,7 @@
 
 ## Task 14: 台帳の除いた欄に、キーの座標を書かない（D27・深掘り Q6）
 
-- [ ] 14.1 `crates/server/src/satellite_read/strip.rs` の除いた欄（`Removed`）に、オブジェクトのキーに座標を見つけて除いた欄の印を持たせ、`crates/server/src/satellite_read.rs` が台帳の記録の行の `removed` を書くとき、その欄は `{"path": <キーを持つオブジェクトの場所>, "key": true, "reason": …}` にする（一番外側のオブジェクトのキーなら `path` は空の文字列。キーの名前は書かない。同じオブジェクトの下で 2 つ以上のキーを除けばキーごとに 1 組。値の欄・値全体を空にした組の形は今のまま）。衛星へ渡す値から除く場所（キーの欄ごと除く）は変えない。
+- [x] 14.1 `crates/server/src/satellite_read/strip.rs` の除いた欄（`Removed`）に、オブジェクトのキーに座標を見つけて除いた欄の印を持たせ、`crates/server/src/satellite_read.rs` が台帳の記録の行の `removed` を書くとき、その欄は `{"path": <キーを持つオブジェクトの場所>, "key": true, "reason": …}` にする（一番外側のオブジェクトのキーなら `path` は空の文字列。キーの名前は書かない。同じオブジェクトの下で 2 つ以上のキーを除けばキーごとに 1 組。値の欄・値全体を空にした組の形は今のまま）。衛星へ渡す値から除く場所（キーの欄ごと除く）は変えない。
   既存の試験の期待を直す: `crates/server/src/st45_erased_tests.rs` の `removed[0]`（`/visits/35.6812,139.7671` → `{"path": "/visits", "key": true, "reason": "erased-stay"}`）と `crates/server/src/st45_fields_tests.rs` の同じ形の期待（`no-location`）。
   テスト（`crates/server/src/st45_audit_tests.rs`。名前は `st45_audit_` で始める）: `キーの中の座標で除いた欄は、台帳にキーの名前を残さない`（台帳の記録の行の全列を文字列にして `35.6812`・`34.7025` が無いことも見る）
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st45_audit_ && test "$(cargo test -p ashiato-server st45_audit_ -- --list 2>/dev/null | grep -c ": test$")" -ge 11 && scripts/quiet-run ct -- cargo test -p ashiato-server st45_erased_ && test "$(cargo test -p ashiato-server st45_erased_ -- --list 2>/dev/null | grep -c ": test$")" -ge 11 && scripts/quiet-run ct -- cargo test -p ashiato-server st45_fields_ && test "$(cargo test -p ashiato-server st45_fields_ -- --list 2>/dev/null | grep -c ": test$")" -ge 18'` rc=0 /
