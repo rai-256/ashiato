@@ -109,7 +109,7 @@
 
 ## Task 9: 携帯の計測テストの印を動画の原本に付け替える
 
-- [ ] 9.1 `collector-android/app/src/androidTest/.../MediaCaptureInstrumentedTest.kt` の `// Scenario: 動画を撮るとメタだけが入り原本は送られない` の試験を、`// Scenario: 動画を撮ると、原本が D-02 に入る` に書き直す（エミュレータの端末に動画を置き、偽の受け口に記録と原本のバイトが届き、送り待ちの印が消える）。
+- [x] 9.1 `collector-android/app/src/androidTest/.../MediaCaptureInstrumentedTest.kt` の `// Scenario: 動画を撮るとメタだけが入り原本は送られない` の試験を、`// Scenario: 動画を撮ると、原本が D-02 に入る` に書き直す（エミュレータの端末に動画を置き、偽の受け口に記録と原本のバイトが届き、送り待ちの印が消える）。
   携帯の単体の試験の全体が通ることも見る
   検証: `scripts/quiet-run emu -- env ONLY=dev.ashiato.collector.MediaCaptureInstrumentedTest tools/android-emulator.sh` rc=0（`/dev/kvm` が要る。Codex の sandbox の中では `BLOCKED_INFRA` になり、外での実行を申請する —— `AGENTS.md`）/ `scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest` rc=0
 
