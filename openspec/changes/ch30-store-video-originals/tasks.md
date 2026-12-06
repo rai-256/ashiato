@@ -132,7 +132,7 @@
 
 ## Task 12: 全体の確かめ
 
-- [ ] 12.1 この change の全 Scenario の印と、外した Scenario の印が残っていないことを確かめる。サーバの全体の試験と lint を通す
+- [x] 12.1 この change の全 Scenario の印と、外した Scenario の印が残っていないことを確かめる。サーバの全体の試験と lint を通す
   検証: `python3 scripts/check_scenarios.py . ch30-store-video-originals` rc=0 / `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server'` rc=0 / `cargo clippy -p ashiato-server --all-targets -- -D warnings` rc=0 / `bash -c '! grep -rn "動画の原本は受け取られない\|動画を撮るとメタだけが入り原本は送られない\|大きいドライブでは 10 % の余白が効く" crates collector-android/app/src tools web/src web/e2e'` rc=0
 
 ## 人間の確認待ち（確認バッチ）
