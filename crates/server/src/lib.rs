@@ -313,6 +313,10 @@ pub mod stay_store;
 /// 滞在の移行・作り直し・読み出し（ST16）。
 #[cfg(test)]
 mod stay_tests;
+/// 原本とバックアップの置き場のドライブの空きの記録・見込み・レベル（CH30 D7（仮）・D8（仮））。
+pub mod storage_watch;
+#[cfg(test)]
+mod storage_watch_tests;
 #[cfg(test)]
 pub mod testdb;
 /// 試験の足場の繋ぎ先（回の database）を本物の DB で見る（CH04）。
@@ -5082,6 +5086,7 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
             "原本の置き場を用意できない"
         );
     }
+    let media_dir = media.dir().map(std::path::Path::to_path_buf);
     let state = if service_mode {
         App::with_login(
             pool,
@@ -5130,8 +5135,15 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         std::sync::Arc::new(chrono::Utc::now),
     ));
     // 状態の口は切っていても読める。設定を読めないことは `backup::start` がログに残す
-    let state =
-        state.with_backup(backup::run::BackupConfig::from_values(server_channel, &settings).ok());
+    let backup_config = backup::run::BackupConfig::from_values(server_channel, &settings).ok();
+    // 原本とバックアップの置き場のドライブの空きを、起動時と 1 日 1 回測って残す（CH30 D7（仮））
+    drop(storage_watch::start(
+        media_dir,
+        backup_config.as_ref(),
+        settings.get("ASHIATO_BACKUP").is_some_and(|v| v == "off"),
+        std::sync::Arc::new(chrono::Utc::now),
+    ));
+    let state = state.with_backup(backup_config);
     let mut app = router(state);
 
     // 未捕捉の異常がログに出ることを確かめるための経路。

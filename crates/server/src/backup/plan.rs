@@ -29,7 +29,7 @@ const KEPT_JUMP_SPAN: TimeDelta = TimeDelta::days(1);
 /// 1 GB（Windows の表示と同じ 1024 の 3 乗）。
 pub const GIB: u64 = 1024 * 1024 * 1024;
 /// 余白。ドライブの大きさに依らない固定の 20 GiB（CH30 D6（仮））。
-const MIN_MARGIN_BYTES: u64 = 20 * GIB;
+pub const MARGIN_BYTES: u64 = 20 * GIB;
 /// 組の名前の時刻の形（UTC）。
 const STAMP_FORMAT: &str = "%Y%m%dT%H%M%SZ";
 /// 既定の置き場の組の目録に書く、置き場の印（D36（仮））。
@@ -656,7 +656,7 @@ pub fn estimate_bytes(
 pub fn has_room(_drive_bytes: u64, free_bytes: u64, estimate: u64) -> bool {
     free_bytes
         .checked_sub(estimate)
-        .is_some_and(|left| left >= MIN_MARGIN_BYTES)
+        .is_some_and(|left| left >= MARGIN_BYTES)
 }
 
 #[cfg(test)]

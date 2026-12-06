@@ -1,0 +1,541 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
+//! 原本とバックアップの置き場のドライブの空きを 1 日 1 回測って残し、減り方・しきい値・レベルを決める（CH30 D7（仮）・D8（仮））。
+//!
+//! 見込みとレベルを決める [`forecast`] は純粋な関数（壁時計も置き場も読まない）。
+//! 空きの記録（`<状態の置き場>\storage\free-history.json`。開発版は `free-history-dev.json`）の読み書きと、
+//! 起動時と 1 日 1 回測る監視は、バックアップの予定と同じ差し込んだ時計で動く。
+//! 記録にもログにも、記録の値・ファイルの名前・内容ハッシュ・置き場のフォルダの場所は書かない（ドライブの名前だけ）。
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, Read as _, Write as _};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use ashiato_build_stamp::Channel;
+use chrono::{DateTime, Days, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
+use sysinfo::{DiskRefreshKind, Disks};
+
+use crate::backup::plan::{japan_date, GIB, MARGIN_BYTES};
+use crate::backup::run::{BackupConfig, DriveSpace};
+use crate::media::FREE_FLOOR;
+use crate::purge_compaction::{Clock, POLL};
+
+/// 空きの記録に残す日数（今日を含む。D7（仮））。
+pub const KEEP_DAYS: u64 = 60;
+/// 減り方を決めるのに見る日数（30 日前かそれより古い日の行。D8（仮））。
+pub const WINDOW_DAYS: u64 = 30;
+/// しきい値までの残り日数がこれ以下なら `soon`（D8（仮））。
+pub const SOON_DAYS: f64 = 30.0;
+/// しきい値から上の空きがこれ以下なら `soon`（D8（仮））。
+pub const SOON_MARGIN_BYTES: u64 = 10 * GIB;
+/// 年あたりの増え方と並べる目安（年 100 GB。表示だけ）。
+pub const YEARLY_GUIDE_BYTES: u64 = 100 * GIB;
+/// 空きの記録を読む上限（これを超えたら壊れているとみなして空から始める）。
+const MAX_HISTORY_BYTES: u64 = 4 * 1024 * 1024;
+
+// ---------------------------------------------------------------------------
+// 空きの記録（D7（仮））
+// ---------------------------------------------------------------------------
+
+/// 1 日の空きの記録 1 行。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DayRow {
+    /// 測った日（日本時間）。
+    pub day: NaiveDate,
+    /// 測った時刻。
+    pub at: DateTime<Utc>,
+    pub total: u64,
+    pub free: u64,
+}
+
+/// 空きの記録のファイルの中身。ドライブの名前ごとに、日の昇順の行。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct History {
+    pub drives: BTreeMap<String, Vec<DayRow>>,
+}
+
+/// `drive` に `row` を足す。同じ日の行は後の値に置き換え、直近 60 日（今日を含む）の外の行は落とす。
+pub fn record(history: &mut History, drive: &str, row: DayRow) {
+    let rows = history.drives.entry(drive.to_owned()).or_default();
+    rows.retain(|r| r.day != row.day);
+    rows.push(row);
+    rows.sort_by_key(|r| r.day);
+    let oldest = row.day.checked_sub_days(Days::new(KEEP_DAYS - 1));
+    rows.retain(|r| r.day <= row.day && oldest.is_none_or(|oldest| r.day >= oldest));
+}
+
+/// 空きの記録を読む。無い・読めない・大きすぎる・JSON でないときは空（S-01 を止めない）。
+pub fn read_history(file: &Path) -> History {
+    let read = || -> io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        fs::File::open(file)?
+            .take(MAX_HISTORY_BYTES + 1)
+            .read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    match read() {
+        Ok(bytes) if bytes.len() as u64 <= MAX_HISTORY_BYTES => serde_json::from_slice(&bytes)
+            .unwrap_or_else(|_| {
+                tracing::warn!(
+                    kind = "storage_history_unreadable",
+                    "空きの記録を読めないので空から始める"
+                );
+                History::default()
+            }),
+        Ok(_) => {
+            tracing::warn!(
+                kind = "storage_history_unreadable",
+                "空きの記録を読めないので空から始める"
+            );
+            History::default()
+        }
+        // まだ無いのは普通（初回）
+        Err(e) if e.kind() == io::ErrorKind::NotFound => History::default(),
+        Err(_) => {
+            tracing::warn!(
+                kind = "storage_history_unreadable",
+                "空きの記録を読めないので空から始める"
+            );
+            History::default()
+        }
+    }
+}
+
+/// 空きの記録を書く。一時の名前に書いてから入れ替える（バックアップの状態と同じ）。
+pub fn write_history(file: &Path, history: &History) -> io::Result<()> {
+    if let Some(dir) = file.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let next = file.with_extension("json.tmp");
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut target = options.open(&next)?;
+    target.write_all(&serde_json::to_vec(history).map_err(io::Error::from)?)?;
+    target.sync_all()?;
+    drop(target);
+    fs::rename(next, file)
+}
+
+/// 空きの記録のファイル。状態の置き場（`backups` の 1 つ上）の `storage` の下。
+pub fn history_file(config: &BackupConfig) -> Option<PathBuf> {
+    let root = config.state_dir.parent()?;
+    let name = match config.channel {
+        Channel::Official => "free-history.json",
+        Channel::Dev => "free-history-dev.json",
+    };
+    Some(root.join("storage").join(name))
+}
+
+// ---------------------------------------------------------------------------
+// 見込みとレベル（D8（仮）。純粋な関数）
+// ---------------------------------------------------------------------------
+
+/// 監視するドライブ 1 つと、その記録。
+#[derive(Debug, Clone)]
+pub struct WatchedDrive {
+    pub name: String,
+    pub total: u64,
+    /// 今の空き。
+    pub free: u64,
+    /// 原本の置き場が載っている。
+    pub original: bool,
+    /// バックアップの組の置き場が載っている。
+    pub backup: bool,
+    /// このドライブの空きの記録（今日の行は無くてよい。今日の空きは `free`）。
+    pub rows: Vec<DayRow>,
+}
+
+/// 見込みの入力。
+#[derive(Debug, Clone)]
+pub struct Inputs<'a> {
+    /// 今日（日本時間）。
+    pub today: NaiveDate,
+    pub drives: &'a [WatchedDrive],
+    /// 次に取る組の見込みの大きさ（`plan.rs` の見込みの関数の値）。
+    pub next_backup_bytes: u64,
+    /// 直近 30 日に D-02 に置いた原本の大きさの合計（減り方の見積もりに使う）。
+    pub received_30d_bytes: u64,
+    /// 原本の受け取りを空き不足で断っている（`StorageLow`。大きい本文を断った後も含む）。
+    pub refusing: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Original,
+    Backup,
+}
+
+/// しきい値までの残り。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", content = "days", rename_all = "snake_case")]
+pub enum Remaining {
+    /// 減っていない（残り日数は出ない）。
+    NotDecreasing,
+    /// もう割っている。
+    Passed,
+    /// あと何日（切り捨て）。
+    Days(u64),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ThresholdReport {
+    pub role: Role,
+    pub threshold_bytes: u64,
+    pub remaining: Remaining,
+    /// しきい値を割っている。
+    pub below: bool,
+}
+
+/// 減り方。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Rate {
+    /// 1 日あたりのバイト。0 以下なら減っていない。
+    pub bytes_per_day: f64,
+    /// 30 日分の記録が無く、置いた原本の量から見積もった。
+    pub estimated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DriveReport {
+    pub name: String,
+    pub total: u64,
+    pub free: u64,
+    pub thresholds: Vec<ThresholdReport>,
+    pub rate: Rate,
+    /// 年あたりの増え方（減っていなければ 0）。
+    pub yearly_bytes: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Level {
+    Ok,
+    Soon,
+    BackupStopped,
+    Refusing,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Forecast {
+    pub drives: Vec<DriveReport>,
+    /// 年あたりの増え方と並べる目安。
+    pub yearly_guide_bytes: u64,
+    pub level: Level,
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn f(bytes: u64) -> f64 {
+    bytes as f64
+}
+
+/// 減り方（D8（仮））。30 日前かそれより古い日の行のうち最も新しいものと今の空きの差を、日の差で割る。
+/// 無ければ、直近 30 日に置いた原本の量を 30 で割った値で見積もる（原本と同じドライブにバックアップがあれば 2 倍）。
+fn rate_of(input: &Inputs<'_>, drive: &WatchedDrive) -> Rate {
+    let window = input.today.checked_sub_days(Days::new(WINDOW_DAYS));
+    let base = window.and_then(|window| {
+        drive
+            .rows
+            .iter()
+            .filter(|r| r.day <= window)
+            .max_by_key(|r| r.day)
+    });
+    if let Some(base) = base {
+        let days = (input.today - base.day).num_days().max(1);
+        #[allow(clippy::cast_precision_loss)]
+        let days = days as f64;
+        return Rate {
+            bytes_per_day: (f(base.free) - f(drive.free)) / days,
+            estimated: false,
+        };
+    }
+    let per_day = f(input.received_30d_bytes) / f(WINDOW_DAYS);
+    let factor = if drive.original && drive.backup {
+        2.0
+    } else {
+        1.0
+    };
+    Rate {
+        bytes_per_day: per_day * factor,
+        estimated: true,
+    }
+}
+
+fn threshold_report(role: Role, threshold: u64, free: u64, rate: Rate) -> (ThresholdReport, bool) {
+    let below = free < threshold;
+    let above = f(free.saturating_sub(threshold));
+    let decreasing = rate.bytes_per_day > 0.0;
+    let remaining = if below {
+        Remaining::Passed
+    } else if !decreasing {
+        Remaining::NotDecreasing
+    } else {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        Remaining::Days((above / rate.bytes_per_day).floor() as u64)
+    };
+    // soon: 30 日以下、または、しきい値から上 10 GiB 以下
+    let soon = !below
+        && ((decreasing && above <= SOON_DAYS * rate.bytes_per_day)
+            || free.saturating_sub(threshold) <= SOON_MARGIN_BYTES);
+    (
+        ThresholdReport {
+            role,
+            threshold_bytes: threshold,
+            remaining,
+            below,
+        },
+        soon,
+    )
+}
+
+/// ドライブごとのしきい値・残り日数・減り方・年あたりの増え方と、全体のレベルを決める。
+pub fn forecast(input: &Inputs<'_>) -> Forecast {
+    let backup_threshold = MARGIN_BYTES.saturating_add(input.next_backup_bytes);
+    let mut level = Level::Ok;
+    let mut refusing = input.refusing;
+    let mut backup_stopped = false;
+    let mut soon = false;
+    let mut drives = Vec::with_capacity(input.drives.len());
+    for drive in input.drives {
+        let rate = rate_of(input, drive);
+        let mut thresholds = Vec::new();
+        if drive.original {
+            let (report, near) = threshold_report(Role::Original, FREE_FLOOR, drive.free, rate);
+            refusing |= report.below;
+            soon |= near;
+            thresholds.push(report);
+        }
+        if drive.backup {
+            let (report, near) = threshold_report(Role::Backup, backup_threshold, drive.free, rate);
+            backup_stopped |= report.below;
+            soon |= near;
+            thresholds.push(report);
+        }
+        drives.push(DriveReport {
+            name: drive.name.clone(),
+            total: drive.total,
+            free: drive.free,
+            thresholds,
+            rate,
+            yearly_bytes: rate.bytes_per_day.max(0.0) * 365.0,
+        });
+    }
+    if soon {
+        level = Level::Soon;
+    }
+    if backup_stopped {
+        level = Level::BackupStopped;
+    }
+    if refusing {
+        level = Level::Refusing;
+    }
+    Forecast {
+        drives,
+        yearly_guide_bytes: YEARLY_GUIDE_BYTES,
+        level,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 測る監視（起動時と 1 日 1 回）
+// ---------------------------------------------------------------------------
+
+/// 場所の載るドライブの名前と大きさ・空きを測る。測れなければ `None`。
+pub type DriveProbe = Arc<dyn Fn(&Path) -> Option<(String, DriveSpace)> + Send + Sync>;
+
+/// マウントの場所をドライブの名前にする（Windows の `C:\` は `C:`。根の `/` はそのまま）。
+pub fn drive_name(mount: &Path) -> String {
+    let text = mount.to_string_lossy();
+    let trimmed = text.trim_end_matches(['/', '\\']);
+    if trimmed.is_empty() {
+        "/".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// 実際のドライブを測る。場所を含むマウントのうち、いちばん深いもの。
+pub fn measure_named(path: &Path) -> Option<(String, DriveSpace)> {
+    // unix はリンクの先のドライブで数える（Windows の canonicalize は `\\?\` の形になり比べられない）
+    #[cfg(unix)]
+    let path = &fs::canonicalize(path).ok()?;
+    let disks = Disks::new_with_refreshed_list_specifics(DiskRefreshKind::nothing().with_storage());
+    disks
+        .list()
+        .iter()
+        .filter(|disk| path.starts_with(disk.mount_point()))
+        .max_by_key(|disk| disk.mount_point().components().count())
+        .map(|disk| {
+            (
+                drive_name(disk.mount_point()),
+                DriveSpace {
+                    total: disk.total_space(),
+                    free: disk.available_space(),
+                },
+            )
+        })
+}
+
+/// 配る組み立てで使う測り方。試験の組み立てだけが `ASHIATO_SERVER_TEST_FREE_BYTES` を読み、
+/// ドライブ 1 つ（`test`）の空きとみなす。
+pub fn default_probe() -> DriveProbe {
+    #[cfg(ashiato_test_build)]
+    if let Some(free) = std::env::var("ASHIATO_SERVER_TEST_FREE_BYTES")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+    {
+        return Arc::new(move |_| Some(("test".to_owned(), DriveSpace { total: free, free })));
+    }
+    Arc::new(measure_named)
+}
+
+/// 監視の設定。
+#[derive(Clone)]
+pub struct WatchConfig {
+    /// 原本の置き場。
+    pub original_dir: Option<PathBuf>,
+    /// バックアップの組の置き場（見直しのたびに読む。切っていれば空）。
+    pub backup_dirs: Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync>,
+    pub history_file: PathBuf,
+    pub probe: DriveProbe,
+}
+
+impl std::fmt::Debug for WatchConfig {
+    /// 置き場の場所は出さない。
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WatchConfig")
+    }
+}
+
+/// 測れたドライブ 1 つ。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Measured {
+    pub name: String,
+    pub space: DriveSpace,
+    pub original: bool,
+    pub backup: bool,
+}
+
+/// 監視するドライブを測る。同じドライブは 1 つにまとめる。測れない置き場は飛ばす。
+pub fn measure_drives(config: &WatchConfig) -> Vec<Measured> {
+    let mut found: BTreeMap<String, Measured> = BTreeMap::new();
+    let originals = config.original_dir.iter().cloned().map(|d| (d, true));
+    let backups = (config.backup_dirs)().into_iter().map(|d| (d, false));
+    for (dir, original) in originals.chain(backups) {
+        let Some((name, space)) = (config.probe)(&dir) else {
+            continue;
+        };
+        let entry = found.entry(name.clone()).or_insert(Measured {
+            name,
+            space,
+            original: false,
+            backup: false,
+        });
+        if original {
+            entry.original = true;
+        } else {
+            entry.backup = true;
+        }
+    }
+    found.into_values().collect()
+}
+
+/// 測って記録に足して書く。測れたドライブが無ければ何も書かない。
+pub fn measure_and_record(config: &WatchConfig, now: DateTime<Utc>) -> io::Result<()> {
+    let measured = measure_drives(config);
+    if measured.is_empty() {
+        return Ok(());
+    }
+    let day = japan_date(now);
+    let mut history = read_history(&config.history_file);
+    for drive in &measured {
+        record(
+            &mut history,
+            &drive.name,
+            DayRow {
+                day,
+                at: now,
+                total: drive.space.total,
+                free: drive.space.free,
+            },
+        );
+    }
+    write_history(&config.history_file, &history)
+}
+
+/// 見直し 1 回。日本時間の今日をまだ測っていなければ測る。
+pub(crate) async fn review(
+    config: &WatchConfig,
+    clock: &Clock,
+    last_measured: &mut Option<NaiveDate>,
+) {
+    let now = clock();
+    let today = japan_date(now);
+    if *last_measured == Some(today) {
+        return;
+    }
+    *last_measured = Some(today);
+    let config = config.clone();
+    let wrote = tokio::task::spawn_blocking(move || measure_and_record(&config, now)).await;
+    if !matches!(wrote, Ok(Ok(()))) {
+        tracing::warn!(
+            kind = "storage_history_unwritten",
+            "空きの記録を書けなかった（次の日に測り直す）"
+        );
+    }
+}
+
+/// 起動時と 1 日 1 回測る仕事を起こす。バックアップの予定の見直しと同じ 60 秒ごとに日が変わったかを見る。
+pub fn spawn(config: WatchConfig, clock: Clock) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut last = None;
+        loop {
+            review(&config, &clock, &mut last).await;
+            tokio::time::sleep(POLL).await;
+        }
+    })
+}
+
+/// 設定から監視を起こす。バックアップの設定を読めなければ（状態の置き場が決まらず）起こさない。
+/// `backup_off`（`ASHIATO_BACKUP=off`）ならバックアップのドライブを外す。
+pub fn start(
+    original_dir: Option<PathBuf>,
+    backup: Option<&BackupConfig>,
+    backup_off: bool,
+    clock: Clock,
+) -> Option<tokio::task::JoinHandle<()>> {
+    let Some(history_file) = backup.and_then(history_file) else {
+        tracing::warn!(
+            kind = "storage_watch_disabled",
+            "状態の置き場が決まらないので空きを測らない"
+        );
+        return None;
+    };
+    let backup_dirs: Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync> = match backup {
+        Some(config) if !backup_off => {
+            let config = config.clone();
+            Arc::new(move || {
+                let mut dirs = vec![config.default_place().dir];
+                dirs.extend(config.readable_chosen().map(|chosen| chosen.dir));
+                dirs
+            })
+        }
+        _ => Arc::new(Vec::new),
+    };
+    Some(spawn(
+        WatchConfig {
+            original_dir,
+            backup_dirs,
+            history_file,
+            probe: default_probe(),
+        },
+        clock,
+    ))
+}
