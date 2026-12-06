@@ -321,3 +321,132 @@ final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超�
 - 提案: design D7 の「送信の契機ごと」を「送る要求を出した契機ごと」とする
 - 処置: fixed D7 —— `send_at` を読んで確かめた: 早く戻るのは送り先が無効（`send_held` の `destination`）と系統の不一致（`channel_mismatch`）の 2 つで、`/contract` の答えで送らずに残した契機（`send_held`）は送り手まで進み `send_too_large_held` も出る。「送る要求を出した契機」では後者を外してしまうので、design D7 を「送り手（記録の送信）まで進んだ送信の契機ごと」とし、出さない 2 つの契機とその理由（何も送ろうとせず印の行は変わらない。その契機自身のログだけを残す）、spec の「送信の契機ごと」がこの意味であることを書いた。`too_large_notice.rs` の頭の注記も同じに直した
 - 判定: ADDRESSED（re-review 5 @f6eaacdaf6d3a446f49c6fe0067b20dd6a50d4aa）
+
+## code-verify（2 回目。Task 11 の後。HEAD 1958c6004）
+
+深掘り第 3 回（Q3・Q4）で足した Task 11（11.1 PC・11.2 携帯）の後に、全 Task の検証を最初からやり直した。前回の R1〜R22 と処置は上のまま残し、新しい指摘は R23 から番号を続ける。
+
+### 申告と実測
+
+申告: tasks の `[x]` は 12/13（1.1〜9.1・11.1・11.2）。10.1 は人間の確認待ちで、物理 realdata のため未チェック。検証コマンドは 29 本。
+
+| # | 項目 | 検証コマンド（要点） | 申告 | 実測 |
+|---|---|---|---|---|
+| 1 | 1.1 | `cargo test -p ashiato-server ch34_` ＋ `--list` ≥3 | rc=0 | rc=0 |
+| 2 | 1.1 | `… -p ashiato-server st54_` | rc=0 | rc=0 |
+| 3 | 2.1 | `… -p ashiato-collector-windows ch34_batch_` ＋ ≥6 | rc=0 | rc=0 |
+| 4 | 2.1・3.1 | `… sender::`（2 項目で同じコマンド） | rc=0 | rc=0 |
+| 5 | 3.1・11.1 | `… ch34_too_large_` ＋ ≥11（2 項目で同じコマンド） | rc=0 | rc=0 |
+| 6 | 4.1 | `… ch34_notice_` ＋ ≥7 | rc=0 | rc=0 |
+| 7 | 4.1 | `… contract_notice` | rc=0 | rc=0 |
+| 8 | 5.1 | `… ch34_vanished_` ＋ ≥6 | rc=0 | rc=0 |
+| 9 | 5.1 | `… history::` | rc=0 | rc=0 |
+| 10 | 6.1 | `scripts/quiet-run smoke -- tools/smoke.sh` | rc=0 | rc=0（111 秒）。ログ 501 行目に `== Scenario: 2.5 MB ぶん…`、505 行目に `bytes=2500988 posted=2501029 rounds=3 statuses={200: 3} left=0` |
+| 11 | 6.1 | grep の印 ＋ `cargo build --example send_byte_limit_smoke` | rc=0 | rc=0 |
+| 12 | 7.1 | gradle `--tests "*Ch34SenderTest*"` ＋ XML ≥14 | rc=0 | rc=0（**代えて走らせた**: 全体の実行（#13）の後に XML を数えた。`tests="20" failures="0"`） |
+| 13 | 7.1・11.2 | gradle `:app:testDebugUnitTest`（全体。2 項目で同じコマンド） | rc=0 | rc=0（116 秒） |
+| 14 | 8.1 | `! grep -rqF "サーバが受け取らない記録" …/main` | rc=0 | rc=0 |
+| 15 | 8.2 | gradle `--tests "*Ch34RetentionTest*"` ＋ ≥14 | rc=0 | rc=0（**代えて走らせた**: #13 の XML で `tests="18" failures="0"`） |
+| 16 | 8.2 | gradle `--tests "*Retention*" "*SegmentStore*" "*Outbox*"` | rc=0 | rc=0（**代えて走らせた**: #13 の全体に含まれる） |
+| 17 | 9.1 | 契約の文書の grep 3 つ | rc=0 | rc=0 |
+| 18 | 9.1・11.2 | `python3 scripts/check_scenarios.py . ch34-collector-send-byte-limit` | rc=0 | rc=0（`scenarios: OK`。warn は CH34 の外の既存の印だけ） |
+| 19 | 11.1 | `… ch34_single413_` ＋ `--list` ≥11 | rc=0 | rc=0（12 passed。`--list` も 12） |
+| 20 | 11.1 | `cargo test -p ashiato-collector-windows`（全体） | rc=0 | rc=0（lib 502 passed / 1 ignored、st57 25、st58 16） |
+| 21 | 11.1 | 契約の文書の `! grep` 3 つ ＋ `grep` 2 つ | rc=0 | rc=0 |
+| 22 | 11.2 | gradle `--tests "*Ch34Single413Test*"` ＋ XML ≥11 | rc=0 | rc=0（**代えて走らせた**: #13 の XML で `tests="12" failures="0"`） |
+| 23 | 11.2 | gradle `detekt` | rc=0 | rc=0 |
+| 24 | 11.2 | 録画の 2 ファイルへの `! grep` | rc=0 | rc=0 |
+| 25 | 11.2 | `scripts/quiet-run rec -- scripts/record-run run HEAD --story CH34` | rc=0 | **走らせていない**（携帯はエミュレータ、PC は Windows Sandbox で撮り直す。実装側の evidence（b8042d6・719 秒・PASS）は実測として写さない。b8042d6..HEAD の差分は evidence.jsonl と tasks.md だけ） |
+
+29 本のうち、#4・#5・#13・#18 はそれぞれ 2 項目で同じコマンドなので、表は 25 行。
+
+**実測: 走らせた 28 本はどれも rc=0 で、申告と一致する（うち 4 本は全体の実行と XML の数えで代えた）。** 走らせていないのは録画の 1 本だけ。
+ずれは「コマンドが通るか」ではなく、通った試験が何を固定しているかに出た（R23）。もう 1 つは、spec が想定していない時計の戻りで、印の記録の送り直しが遅れること（R24）。
+
+壊す実験はどれも作業ツリーで一時的に行い、`git checkout --` で戻した。壊す前と後で `git status --porcelain` と `git diff` が同じ（どちらも空）であることを確かめた。
+途中で 1 回、走らせていた道具の時間切れで携帯の 1 行が壊れたまま残った。気づいてすぐ `git checkout --` で戻し、空に戻ったことを確かめた。
+
+## R23. PC の「24 時間後に送り直す」は、24 時間という値を変えても試験が全部通る（携帯は落ちる）
+
+- 成果物: crates/collector-windows/src/sender.rs
+- 根拠:
+  - `sender.rs:30` は `pub const RETRY_413_AFTER_SEC: u64 = 24 * 60 * 60;`。試験は `sender.rs:1908` で `const DAY: u64 = RETRY_413_AFTER_SEC;` とし、時計を `DAY` と `DAY - 1` で進めるだけなので、定数の倍数しか見ていない。
+  - 作業ツリーで `RETRY_413_AFTER_SEC` を `60 * 60`（1 時間）に書き換え、`cargo test -p ashiato-collector-windows`（全体）を走らせた → **rc=0（lib 502 passed / 0 failed）**。
+  - 携帯は試験が `private val day = 24L * 60 * 60 * 1000` を自分で持つ（`Ch34Single413Test.kt:26`）。`RETRY_413_AFTER_MS` を 1 時間にすると `24時間後の送り直しが413なら …` が落ちる（`91 tests completed, 1 failed`）。
+  - Scenario は「24 時間後にその 1 件だけで送り直す」「24 時間に満たない間に…載せない」と値を名指ししている。PC の `DAY` を使う 5 本の試験（`ch34_single413_marked_row_is_resent_alone_after_24_hours` など）は、主張のうち「定数の時間が経てば送り直す」までしか観測していない（D17 は仮で、本人の答えではない）。
+- kind: technical
+- 提案: PC の試験の `DAY` を `86_400` の直書きにする（携帯と同じ形）。または `assert_eq!(RETRY_413_AFTER_SEC, 86_400)` を 1 本置く（`heartbeat.rs:336` の `HISTORY_EXPECTED_GAP_SEC` と同じ形）。
+
+## R24. 印を付けた時に時計が進んでいて後で戻ると、413 の印の記録の送り直しが「戻った幅＋24 時間」遅れる（PC・携帯。失いはしない）
+
+- 成果物: crates/collector-windows/src/sender.rs / collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt
+- 根拠:
+  - PC は印の時刻を壁時計（`SystemTime::now`。`sender.rs` の `Clock::system`）で持ち、`at.saturating_add(RETRY_413_AFTER_SEC) <= now`（`sender.rs:338`）で比べる。携帯も `System::currentTimeMillis` で持ち、`it.value + RETRY_413_AFTER_MS <= now`（`Sender.kt` の `dueRetry`）で比べる。どちらも単調な時計ではない。
+  - PC の一時の試験（`sender.rs` の tests に足して実行後に消した）: 時計を 1 年進めた状態で先頭に印を付ける（`marked_head`）。時計を元（印の 1 年前＋3 日）に戻し、受け付ける送り先で 3 契機送る。
+    - assert を置かない版は rc=0 で通った（3 契機の間、印の記録を載せた要求が無い）。
+    - `assert!(resent)` を足した版は `cvtmp_clock_back_delays_resend ... FAILED`・rc=101。
+  - 携帯の一時の試験（`CvTmpClockBackTest.kt`。実行後に消した）: 同じ並びで `AssertionError: CVTMP 時計が戻った後 3 日経っても送り直さない`、gradle rc=1。
+  - 記録は未送信に残る（PC は未送信、携帯は台帳）。数え直しは起動し直すと解ける（印と時刻はメモリだけ）。PC の収集アプリも携帯の常駐サービスも滅多に起動し直さないので、D17 が防ぎたい「送り先が直った後も届くのが無期限に遅れる」が、時計の戻りという spec の外の状態で戻ってくる。このプロジェクトは時計のずれを扱う Story（ST05）を持つ。
+- kind: technical
+- 提案: 24 時間の待ちを単調な時計で測る（PC は `std::time::Instant`、携帯は `SystemClock.elapsedRealtime`）。どちらもメモリだけの値なので、起動をまたがない今の持ち方と合う。または、`at > now`（時計が印の時刻より前にある）を「経った」とみなす分岐を足し、時計を戻す試験を 1 本置く。
+
+## 手ごとの結果（2 回目）
+
+- 手 1: 上限の値を独立に計算して突き合わせた。python で `2*1024*1024 = 2097152`、`/2 = 1048576`、`256*1024 = 262144` を計算し、`docs/contracts/ingest-limits.json`・`crates/server/src/ingest.rs`・`sender.rs`・`LocationFix.kt:38-39` の値と一致した。
+  `VANISHED_PER_RECORD`（`fetch.rs:222`、600）は、前回の検証（a548ff777）から `fetch.rs` に差分が無い（`git diff --stat a548ff777 HEAD`）ので、前回の独立の計算（1 つ 374 バイト、計 240,784 バイト）をそのまま採る。今回 python で欄名を仮置きして測った値（151 / 163）は本物の欄でないので、根拠にしない。
+  Task 11 の試験には、実装の出力を写した固定値は無い。
+- 手 2: Task 11 が足した検査は grep の 2 本。
+  - 11.1 の契約の文書の検査を、Task 11 の前（8920052f6）の `docs/collector-contract.md` に当てると rc=1。
+  - 11.2 の録画の 2 ファイルの検査を、8920052f6 のファイルに当てると rc=1。
+  - どちらも、守る文を戻すと落ちる。
+  - 11.2 の detekt の緑は、免除を新しく足したからではない。`config/detekt-baseline.xml` の差分は `verdictOf` と `Sender` の作り口の引数の変更に合わせた署名の書き換えだけ（4 行。同じ ID の付け替え）。
+- 手 3: `check_scenarios.py` は rc=0。Task 11 の Scenario（PC 11 本・携帯 11 本）と試験を 1 本ずつ読み、spec の WHEN/THEN/AND を観測しているかを見た。
+  - PC: 印の名前と試験の本文が spec の場面（100,000 バイトの先頭で 2 回目・3 回目の要求がその 1 件だけ／1 KB で 3 回／413・413・500・413／413・413・届かない・413／3 件とも印／24 時間後の受理・413・500・届かない／上限超え／新しい `Sender`）に合う。
+  - ずれは R23 の 1 つ（24 時間の値を定数の倍数でしか見ていない）。
+  - 「上限を超える記録は 24 時間経っても送り直さない」を守っているのは、送り直しの選び方（`Refused413` だけ）と束の組み立ての上限の検査（`sender.rs:390` 付近の `len + 2 > INGEST_BODY_LIMIT_BYTES`）の 2 段。P7 の実験で、前の段を壊しても Scenario の試験 `ch34_single413_over_limit_row_is_never_resent` は緑のまま、別の試験 `ch34_too_large_mark_survives_clear_skipped_and_retry_all` が落ちた。後ろの段が残っているので振る舞いは守られており、指摘にはしない。
+  - 携帯: `device-collection/spec.md` の 11 本を抜き出し、THEN と AND の行を `Ch34Single413Test.kt` の assert と見比べた。spec が台帳を名指す行（2 回までは台帳に載らない／3 回で載る／500 を挟んでも最後の 413 で載る／3 件とも載る／24 時間後の受理で外れる／413 と 500 の後も載っている／起動し直しの後に載っていない）は、どれも `ledger.count()` か `ledger.ids()` で確かめている。台帳を assert していない 2 本（届かなかった回・24 時間後の送り直しが届かない）は、spec の AND が台帳を名指していない。ずれは無い。
+  - 起動し直しの Scenario は、新しい `Sender` を作って起動し直しの代わりにしている。数はメモリだけ（`Sender` の欄）で、PC の `runtime.rs:351`・携帯の `LocationService.startFlushing` が起動ごとに 1 回作ることを読んで確かめたので、階層のずれとはしない。
+- 手 4: 本人の決定と仮の決定を、値と分岐で壊した（作業ツリー。毎回戻した）。Q3 は PC・携帯とも落ちた。Q4 は PC で落ち、携帯では試験が終わらず緑にならなかった（A10）。等価な書き換えの P8 と、R23 の 24 時間（P3）を除けば、どれも落ちた。
+
+  **PC**（`cargo test -p ashiato-collector-windows ch34_`。P3 だけは全体を走らせた）
+
+  | 実験 | 壊したもの | rc | 落ちた試験 |
+  |---|---|---|---|
+  | P1 | Q3 の 3 回を 2 に | 101 | 11 本 |
+  | P2 | Q3 の 3 回を 4 に | 101 | 12 本 |
+  | P9 | Q3 の「大きさに依らず」を壊す（65,536 バイトの条件を戻す） | 101 | 8 本。`ch34_single413_three_in_a_row_mark_the_row_whatever_its_size` を含む |
+  | P10 | Q4 の「半分を超える先頭はその 1 件だけで送る」を、飛ばす形に | 101 | 11 本 |
+  | P4 | D16 の「413 以外の応答で数を保つ」を壊す | 101 | 1 本。`…other_response_keeps_the_count` |
+  | P5 | D16 の「届かない回で数を保つ」を壊す | 101 | 1 本。`…unreachable_round_keeps_the_count` |
+  | P6 | D17 の「応答で 24 時間を数え直す」を壊す | 101 | 2 本 |
+  | P8 | 送り直しのとき半分の規則を外す分岐を消す | 0 | 落ちない。`count_cap` の `_ if forced.is_some() => (1, usize::MAX)` と `probe` の `forced.is_none()` が同じ働きをするので、振る舞いは変わらない（等価）。指摘にしない |
+
+  **PC の P3**（24 時間を 1 時間に）は全体を走らせて rc=0・502 passed。R23 に書いた。
+
+  **携帯**（gradle `--tests "*Ch34*" "*Sender*"`。落ちたことは、gradle の出力の `<クラス> > <試験名> FAILED` の行と `N tests completed, M failed` の行で読んだ。本数の「以上」は、出力を 8 行で切って写したため）
+
+  | 実験 | 壊したもの | 結果 |
+  |---|---|---|
+  | A1 | 3 回を 2 に | 落ちた（`Ch34Single413Test` の 2 回までの試験ほか 8 本以上） |
+  | A2 | 3 回を 4 に | 落ちた（`Ch34SenderTest`・`Ch34Single413Test` の 8 本以上） |
+  | A3 | 24 時間を 1 時間に | 落ちた（1 本） |
+  | A4 | 送り直しの応答で時刻を数え直さない | 落ちた（1 本） |
+  | A5 | 受理で台帳から外さない | 落ちた（2 本） |
+  | A6 | 413 以外の応答で数を消す | 落ちた（1 本） |
+  | A7 | 届かない回で数を消す | 落ちた（1 本） |
+  | A8 | 上限超えも送り直す | 落ちた（3 本） |
+  | A9 | Q3 の「大きさに依らず」を壊す | 落ちた（8 本） |
+  | A10 | Q4 を飛ばす形に | 緑にならなかった（試験が終わらない）。1 回目は `--tests "*Ch34*" "*Sender*"` で、`Ch34RetentionTest.kt:326` の試験が 10 分以上止まった（jstack で確かめた）。試験の JVM を止め、gradle rc=1。2 回目は `--tests "*Ch34SenderTest*"` に絞り `timeout 400` で走らせたが、`:app:testDebugUnitTest` のまま 400 秒で打ち切られた。どの assert で落ちるかは見ていない |
+
+  Q1・Q2 の値と配線は Task 11 で変わっていない。前回の実験（A1〜A9・本番の配線の試験 `Ch34LocationServiceTest`）の結果に加え、今回の全体の実行で `Ch34LocationServiceTest` の 5 本と `Ch34RetentionTest` の 18 本が緑だった。今回と前回で壊した値のうち、書き換えても落ちないのは **PC の 24 時間（D17（仮）。R23）だけ**。
+- 手 5: `[x]` の 12 項目の検証コマンド 29 本はどれも実在する。録画の 1 本を除く 28 本を走らせ、rc=0 だった（表）。`cargo test --test <名前>` の形は無い。件数の下限は `-- --list` か XML で数えた（`ch34_single413_` は 12 本・`Ch34Single413Test` は 12 本で、下限 11 を超える）。Task 11 が書き換えた既存の試験は `ch34_` / `Ch34*` だけ（`sender.rs` の 4 本と `Ch34SenderTest`・`Ch34RetentionTest`・`Ch34LocationServiceTest`）で、tasks の許した範囲に収まる。Task 11 の 2 commit（`8920052f6..21990d2d3`）の中では、CH34 より前からの試験に差分が無い。
+- 手 6: 未送信から記録が消える経路は、前回から増えていない。携帯は `Sender.removeFromOutbox`（受理と恒久的な拒否）・`dropHead`・`dropUntilBytes`、PC は受理だけ。Task 11 の 413 の数と時刻はメモリだけで、消えても記録は残る（起動し直すと送り直す）。
+  時計が戻る場合を一時の試験で確かめた → R24（遅れるだけで、失いはしない）。
+  起動し直しで数が消え、3 回目の 413 の前に携帯の 90 日の側に当たりうる隙は、design D16（仮）が反転条件つきで受け入れている。
+  携帯の送り手が起動ごとに 1 回だけ作られること（`startFlushing`。作り直すのは設定の保存 `ACTION_SETUP_CHANGED` と `onDestroy` だけ）を読み、数が契機ごとに消えて 3 回に届かない経路が無いことを確かめた。
+- 手 7: 該当なし（`python3 scripts/plan_fix.py pending openspec/changes/ch34-collector-send-byte-limit` → `[]`。`correction-review.md` は作っていない）。
+
+## code-verify の結論
+- 結論: 申告と実測が不一致（2 件。R23・R24）—— 走らせた検証コマンド 28 本はどれも rc=0 で申告と一致し、本人の決定 Q3（3 回・大きさに依らず）は PC・携帯とも、Q4 は PC で、壊すと試験が落ちる（携帯の Q4 は壊すと試験が終わらず、緑にならない）。ただし、PC の 24 時間（D17（仮））は値を変えても全部の試験が通り（R23）、時計が戻ると 413 の印の記録の送り直しが PC・携帯とも遅れる（R24。失いはしない）
+- 確かめた範囲: tasks の検証コマンド 28 本（`tools/smoke.sh`・`cargo test` の全体・gradle の全体・detekt を含む。gradle の絞った 4 本は全体の実行と XML の数えで代えた）・`check_scenarios.py`・`plan_fix.py pending`。作業ツリーで一時的に壊した実験は PC 10・携帯 10（A10 は絞って 2 回）で、時計の戻りの一時の試験は PC 1・携帯 1。上限の値は python で独立に計算した。Task 11 の差分（`sender.rs`・`Sender.kt`・試験 4 ファイル・detekt の基準・契約の文書）を読み、Task 11 の前の文書と録画のファイルに検査の grep を当てた
+- 見ていない範囲: 録画の撮り直し（`record-run`。エミュレータと Windows Sandbox）、Windows の実機と runner での `tests/runtime_windows.rs`（本物のトースト）、携帯のエミュレータの計測テスト、本番の PC での流し切り（10.1・物理 realdata）、携帯の A10（Q4 を壊した版）がどの assert で落ちるか（試験が終わらず JVM を止めた）、`VANISHED_PER_RECORD` の今回の独立の再計算（前回の結果を採った）
