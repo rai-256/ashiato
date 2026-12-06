@@ -157,6 +157,9 @@ class Outbox<T : Outboxable>(
     /**
      * `ids` のうち、まだ未送信にあるもの。読み切れなかったら null（CH34 / 送れない記録の台帳の見直し。review/code.md R14）。
      * **全区切りを読む**ので送信の経路では使わない（起動の時点に 1 度だけ、主糸の外で）。
+     * 読む間は錠を持つので、未送信が大きいとその間 [add] が待たされる（[span] と同じ型。review/code.md R19）。
+     * 台帳が空なら呼ばれない（[TooLargeLedger.releaseMissing]）ので、待たされるのは 413 で送れない行を覚えている起動だけ。
+     * 錠を外して読むと、読む間の [remove] と区切りの片付けで行を「無い」と取り違えるので、この代償を受け入れる。
      */
     @Synchronized
     fun presentOf(ids: Set<String>): Set<String>? {
