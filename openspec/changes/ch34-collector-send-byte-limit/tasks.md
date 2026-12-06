@@ -84,7 +84,7 @@
 
 ## Task 5: 「消えた」記録 1 件を 256 KiB 以下にし、版をまたぐやり直しで同じ訪問を 2 件目に積まない（design D4）
 
-- [ ] 5.1 `crates/collector-windows/src/history/fetch.rs` の `vanished_chunks` の 1000 を、消えた訪問 1 つが記録の本文に占める最大のバイト数（識別子 `v1:visit:` + 64 桁・日数は `i64` の最大の桁・真偽 3 つ。`raw` と `payload` の両方に載る）と封筒の残りの欄の最大から、記録 1 件の本文が 262,144 バイト以下になる件数の定数 `VANISHED_PER_RECORD` に替える（計算の根拠をその定数の注記に書く）。
+- [x] 5.1 `crates/collector-windows/src/history/fetch.rs` の `vanished_chunks` の 1000 を、消えた訪問 1 つが記録の本文に占める最大のバイト数（識別子 `v1:visit:` + 64 桁・日数は `i64` の最大の桁・真偽 3 つ。`raw` と `payload` の両方に載る）と封筒の残りの欄の最大から、記録 1 件の本文が 262,144 バイト以下になる件数の定数 `VANISHED_PER_RECORD` に替える（計算の根拠をその定数の注記に書く）。
   整列してから件数で区切る形は変えない（バイトで区切らない）。
   版をまたぐやり直しの手当て（design D4）: 取得を始める時に、見回りの側（`runtime.rs` の `self.events`）で未送信の「消えた」記録（`c02-browser-history` の `kind: vanished`）に載っている消えた訪問の識別子を、ブラウザ・プロファイルごとの集合に写して `Planner` に渡す（`queue_vanished` は読みのスレッドで走り、未送信を持っていない）。
   `history/collect.rs` の `queue_vanished` は、その集合に入っている訪問を新しく積む分から除く（帳面からは今どおり外す）。写すのは取得の契機だけ。未送信にある記録は区切り直さない。
