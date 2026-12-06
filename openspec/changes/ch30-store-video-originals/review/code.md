@@ -461,15 +461,18 @@
 - 根拠: `web/src/App.tsx:203-209` はパネルを格子の後ろに置いている（コメントに「D10 の置き場の仮を、予算の正典が上書きする」とある）。理由は task-10 の ledger の `Ruling:`（`.superpowers/sdd/ch30-task-10/progress.md:1`。one-scroll / archive-one-scroll の予算）にあり、PR 本文には写る。けれども design は直していないので、正典にしたときに design と画面が食い違う（final: Minor・安いので merge 前推奨）
 - kind: technical
 - 提案: D10 の見出しと本文を「格子の後ろ」にし、one-scroll の予算が理由であることを一文書く
+- 処置: fixed D10 仮 — 見出しと本文を「ソースごとの格子の後ろ」にし、one-scroll / archive-one-scroll の予算が理由で仮が譲ったことを書いた。task-10 の Ruling と合わせた
 
 ## R36. 一度きりの流し込みで足した動画が、記録の届く前に 409 を受け続けて 7 日で `record_missing` の欠けになる経路に試験が無い
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/MediaScanner.kt:413（`backfillRow`）/ collector-android/app/src/main/kotlin/dev/ashiato/collector/OriginalUploader.kt
 - 根拠: `backfillRow` は `ORIGINAL_READY`・`recordId = ""` の行を作るので、新しく撮った動画のような記録の受理を待つ段（`ORIGINAL_AWAITING_RECORD`）を通らない。記録がまだ送り待ちにあれば PUT は 409 になり、それが 7 日続くと欠けになる。409 が続くのはサーバに届いている間だけで、その間は記録の送り待ちも流れるので、実害は小さいと読める。ただし、この経路を固定する試験が無い。task-7 の ⚠️ の持ち越し（1 回目の final でも残りとして名指しした）（final: Minor）
 - kind: technical
 - 提案: 流し込んだ行が 409 から 7 日後に `record_missing` で閉じる（その前に記録が届けば送れる）ことを単体の試験で固定する。持ち越すなら、理由を処置に書く
+- 処置: fixed D3 — `Ch30VideoBackfillTest` に 2 本: 流し込んだ動画が 409 を 7 日受け続けると `record_missing` の欠けで閉じる・7 日のうちに記録が届けば送れて欠けにしない。`backfillRow` に経路の KDoc。行を `awaiting_record` に壊すと 2 本とも落ちる
 
 ## R37. `GET /media/storage` の応答時間（D11 の反転条件）が実測されていない
 - 成果物: crates/server/src/storage_watch.rs（`storage_get` / `forecast_inputs`）/ openspec/changes/ch30-store-video-originals/design.md（D11）
 - 根拠: R21 の直しで、次の組の見込みは使い回すようになった。けれども `pg_database_size`・直近 30 日の `core.event` の結合・送れない動画の問い合わせ・ドライブの測りは、呼ぶたびに走る。携帯は位置の生存信号のたびにこの口を呼ぶ。D11 の反転条件（遅ければ別の口にする）を確かめた証跡がどこにも無い。task-5 の ⚠️ の持ち越し（final: Minor。コードを直す必要は無い）
 - kind: technical
 - 提案: 縦串（`tools/smoke.d/202612061200_ch30-video-originals.sh`）か確認バッチで 1 回測り、反転条件の値の内側に収まる証跡を残す。持ち越すなら、理由を処置に書く
+- 処置: fixed D11 仮 — 1 年分の量の DB で測った: 携帯 48 ms・画面 199 ms、反転条件 1 秒の内側。試験 `ch30_storage_volume_answers_within_a_second`（`#[ignore]`）と D11 に実測を書いた

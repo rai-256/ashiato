@@ -410,6 +410,12 @@ class MediaScanner(
             missing?.report(row, OriginalMissingReason.VANISHED)
         }
 
+        /**
+         * 一度きりの流し込みの行（design D3（仮））。記録は前の版が送り済みとみなして `ready`・`recordId` 空で作り、
+         * 記録の受理を待つ段（[ORIGINAL_AWAITING_RECORD]）を通さない。記録がまだ送り待ちなら `PUT` は
+         * `409 record_missing` になり、最初の 409 から 7 日続けば欠け `record_missing` で閉じる（その前に記録が届けば送れる。
+         * 試験 `Ch30VideoBackfillTest`。code.md R36）。
+         */
         private fun backfillRow(item: MediaListed, entry: LedgerEntry) = OriginalEntry(
             sha256 = entry.sha256,
             volume = item.row.volume,

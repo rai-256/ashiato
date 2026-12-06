@@ -1725,6 +1725,119 @@ mod storage_api {
             "{text}"
         );
     }
+
+    /// D11（仮）の反転条件（携帯の問い合わせが 1 秒を超えたら、携帯向けにレベルだけを返す口を分ける）を、
+    /// 1 年分の量を入れた DB で 1 回測る（code.md R37）。量は位置 60 秒ごと 1 年（525,600 行）・写真 1 日 30 枚と
+    /// 動画 1 日 3 本の 1 年分の記録と原本・大きすぎて送れない動画 50 本の欠け。呼び手（携帯の資格情報と画面）ごとに
+    /// 5 回ずつ呼んで最も遅い値を出す。行は書き換えも消しもできない表に入るので、回ごとの試験の DB を汚す ——
+    /// ふだんの試験とは走らせない。手で `cargo test -p ashiato-server ch30_storage_volume -- --ignored --nocapture`
+    #[tokio::test]
+    #[allow(clippy::print_stdout)] // 測った時間を出す口
+    #[ignore = "1 年分の量を入れて時間を測る（code.md R37）。手で --ignored で走らせる"]
+    async fn ch30_storage_volume_answers_within_a_second() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = watch(&tmp, "C:", 931 * GIB, 400 * GIB);
+        let app = app(&tmp, Some(config)).await;
+        let user = uuid::Uuid::new_v4();
+        let start = t0() - chrono::TimeDelta::days(365);
+        let inserted = std::time::Instant::now();
+        // 位置・写真・動画の記録（取り込みの口を通さず、記録の形だけ同じにして入れる）
+        sqlx::query(
+            "INSERT INTO core.event (id, user_id, logical_source, origin, event_time, tz_offset_min, tz_id,
+                                     schema_version, content_hash, raw, payload)
+             SELECT gen_random_uuid(), $1, 'c01-location', 'collected', $2 + i * interval '1 minute', 540,
+                    'Asia/Tokyo', 1, md5($1::text || 'loc' || i), '{\"lat\":35.68,\"lon\":139.76,\"acc_m\":8}',
+                    jsonb_build_object('lat', 35.68, 'lon', 139.76, 'acc_m', 8)
+               FROM generate_series(0, 525599) AS i",
+        )
+        .bind(user)
+        .bind(start)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        for (source, per_day, size) in [
+            ("c01-photo", 30_i64, 4_000_000_i64),
+            ("c01-video", 3, 300_000_000),
+        ] {
+            sqlx::query(
+                "INSERT INTO core.event (id, user_id, logical_source, external_id, device_id, origin, event_time,
+                                         tz_offset_min, tz_id, schema_version, content_hash, raw, payload)
+                 SELECT gen_random_uuid(), $1, $3, md5($1::text || $3 || i), 'phone-01', 'collected',
+                        $2 + i * (interval '1 day' / $4), 540, 'Asia/Tokyo', 1, md5($1::text || $3 || i),
+                        md5($1::text || $3 || i),
+                        jsonb_build_object('kind', 'media', 'sha256', md5($1::text || $3 || i), 'media_id', i,
+                                           'display_name', 'x', 'size_bytes', $5, 'duration_ms', 60000)
+                   FROM generate_series(0, 365 * $4 - 1) AS i",
+            )
+            .bind(user)
+            .bind(start)
+            .bind(source)
+            .bind(per_day)
+            .bind(size)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+            // 原本は撮って 1 時間後に届いた（動画の最後の 50 本は大きすぎて送れない）
+            sqlx::query(
+                "INSERT INTO core.media_original (user_id, sha256, logical_source, size_bytes, received_at)
+                 SELECT $1, md5($1::text || $3 || i), $3, $5, $2 + i * (interval '1 day' / $4) + interval '1 hour'
+                   FROM generate_series(0, 365 * $4 - 1 - CASE WHEN $3 = 'c01-video' THEN 50 ELSE 0 END) AS i",
+            )
+            .bind(user)
+            .bind(start)
+            .bind(source)
+            .bind(per_day)
+            .bind(size)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO core.media_missing (id, user_id, device_id, logical_source, sha256, reason, noticed_at)
+             SELECT gen_random_uuid(), $1, 'phone-01', 'c01-video', md5($1::text || 'c01-video' || i), 'too_large', $2
+               FROM generate_series(365 * 3 - 50, 365 * 3 - 1) AS i",
+        )
+        .bind(user)
+        .bind(t0())
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        sqlx::raw_sql(
+            "ANALYZE core.event; ANALYZE core.media_original; ANALYZE core.media_missing",
+        )
+        .execute(&app.pool)
+        .await
+        .unwrap();
+        println!("ch30_storage_volume: 入れた時間 {:?}", inserted.elapsed());
+
+        for (who, auth) in [("携帯", true), ("画面", false)] {
+            let mut slowest = std::time::Duration::ZERO;
+            for _ in 0..5 {
+                let began = std::time::Instant::now();
+                let (code, body, text) = get(
+                    &app,
+                    user,
+                    if auth {
+                        Auth::Bearer(TOKEN.to_owned())
+                    } else {
+                        Auth::Web
+                    },
+                )
+                .await;
+                let took = began.elapsed();
+                assert_eq!(code, StatusCode::OK, "{text}");
+                assert_eq!(body["too_large_videos"]["count"], 50, "{text}");
+                slowest = slowest.max(took);
+            }
+            println!(
+                "ch30_storage_volume: {who} の GET /media/storage 5 回の最も遅い値 {slowest:?}"
+            );
+            assert!(
+                slowest < std::time::Duration::from_secs(1),
+                "{who}の応答が D11（仮）の反転条件 1 秒を超えた: {slowest:?}"
+            );
+        }
+    }
 }
 
 #[allow(clippy::unwrap_used)]

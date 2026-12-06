@@ -126,6 +126,62 @@ class Ch30VideoBackfillTest {
         assertEquals(0, h.env.largeVideoCalls)
     }
 
+    // 流し込んだ行は記録の受理を待つ段を通らない（`recordId` が空の `ready`）。記録がまだ送り待ちなら PUT は
+    // `409 record_missing` になり、最初の 409 から 7 日続けば欠け `record_missing` で閉じる（design D3（仮）・D9（仮）。code.md R36）
+    @Test
+    fun a_backfilled_video_refused_for_a_missing_record_becomes_missing_after_seven_days() {
+        val h = OriginalHarness(tmp.newFolder())
+        h.video(1, "recorded only, record not there yet")
+        h.env.scan()
+        val sha = h.env.originals.all().single().sha256
+        h.asLeftByOldVersion()
+        h.reconcile()
+        assertEquals(ORIGINAL_READY, h.env.originals.all().single().state)
+
+        h.transport.putStatus = 409
+        h.transport.putBody = "{\"error\":\"record_missing\"}"
+        h.uploader.run()
+        assertEquals(listOf(sha), h.transport.puts)
+        assertTrue(h.env.originals.all().single().missingSince != null)
+
+        val minute = 60_000L
+        h.advanceMs(RECORD_MISSING_GIVE_UP.toMillis() - minute)
+        h.uploader.run()
+        assertTrue("7 日に届かないのに欠けにした", h.missingReports().isEmpty())
+        assertEquals(1, h.env.originals.all().size)
+
+        h.advanceMs(2 * minute)
+        h.uploader.run()
+        val report = h.missingReports().single()
+        assertEquals("record_missing", report.reason)
+        assertEquals(sha, report.sha256)
+        assertEquals(MEDIA_VIDEO_SOURCE, report.logicalSource)
+        assertEquals(0, h.env.originals.all().size)
+    }
+
+    // 同じ経路で、7 日のうちに記録が届けば原本は送られ、欠けにしない（code.md R36）
+    @Test
+    fun a_backfilled_video_is_sent_once_its_record_arrives_within_seven_days() {
+        val h = OriginalHarness(tmp.newFolder())
+        h.video(1, "recorded only, record arrives later")
+        h.env.scan()
+        val sha = h.env.originals.all().single().sha256
+        h.asLeftByOldVersion()
+        h.reconcile()
+
+        h.transport.putStatus = 409
+        h.transport.putBody = "{\"error\":\"record_missing\"}"
+        h.uploader.run()
+        assertEquals(1, h.env.originals.all().size)
+
+        h.transport.putStatus = null
+        h.advanceMs(RECORD_MISSING_GIVE_UP.toMillis() - 60_000L)
+        h.uploader.run()
+        assertTrue(sha in h.transport.stored)
+        assertEquals(0, h.env.originals.all().size)
+        assertTrue(h.missingReports().isEmpty())
+    }
+
     @Test
     fun a_photo_is_never_added_by_the_backfill() {
         val h = OriginalHarness(tmp.newFolder())
