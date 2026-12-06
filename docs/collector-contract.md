@@ -9,7 +9,7 @@
 
 ## API の合言葉で通る口（ST44）
 
-API の合言葉（`API_TOKEN`）で通る口は次の 9 つだけ。これ以外の口は 403 で断る（携帯は `server_403`、PC は `send_unauthorized` として扱う）。新しい口を収集アプリが使うときは、この一覧に足すまで断る。
+API の合言葉（`API_TOKEN`）で通る口は次の 10 個だけ。これ以外の口は 403 で断る（携帯は `server_403`、PC は `send_unauthorized` として扱う）。新しい口を収集アプリが使うときは、この一覧に足すまで断る。
 
 - `POST /ingest`
 - `POST /heartbeat`
@@ -20,6 +20,7 @@ API の合言葉（`API_TOKEN`）で通る口は次の 9 つだけ。これ以�
 - `HEAD /media/originals/{sha256}`
 - `GET /feelings/reminder`
 - `GET /outages`
+- `GET /media/storage`（原本の置き場の空きのレベルと、送れない大きい動画の件数を読む。CH30）
 
 ## 送る形
 

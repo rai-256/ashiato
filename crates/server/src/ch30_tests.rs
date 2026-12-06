@@ -947,3 +947,302 @@ mod watch {
         assert_eq!(report.yearly_guide_bytes, 100 * GIB);
     }
 }
+
+// ------------------------------------------------------------------ 空きの読み出し（Task 5）
+
+mod storage_api {
+    // `GET /media/storage`（CH30 D11（仮））。名前の接頭辞は `ch30_storage_api_`。
+
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use axum::body::Body;
+    use axum::http::{Method, Request, StatusCode};
+    use chrono::{Days, TimeZone, Utc};
+    use tower::ServiceExt as _;
+
+    use super::{free_of, put_len, t0, video, GIB, TOKEN};
+    use crate::backup::plan::japan_date;
+    use crate::backup::run::DriveSpace;
+    use crate::media::{MediaConfig, FREE_FLOOR};
+    use crate::media_tests::{app_with, sha_of, unique_bytes, Tmp};
+    use crate::satellite_authn_tests::{seed_credential, seed_satellite};
+    use crate::storage_watch::{write_history, DayRow, History, WatchConfig};
+    use crate::{router, testdb, App};
+
+    /// 置き場 `D:\ashiato-media`・バックアップ `D:\ashiato-backups` が同じドライブ `name` にある設定。
+    fn watch(tmp: &tempfile::TempDir, name: &'static str, total: u64, free: u64) -> WatchConfig {
+        WatchConfig {
+            original_dir: Some(r"D:\ashiato-media".into()),
+            backup_dirs: Arc::new(|| vec![r"D:\ashiato-backups".into()]),
+            history_file: tmp.path().join("storage").join("free-history.json"),
+            probe: Arc::new(move |_: &Path| Some((name.to_owned(), DriveSpace { total, free }))),
+        }
+    }
+
+    async fn app(tmp: &tempfile::TempDir, watch: Option<WatchConfig>) -> App {
+        let root = tmp.path().join("media");
+        std::fs::create_dir_all(&root).unwrap();
+        app_with(root).await.at(t0()).with_storage_watch(watch)
+    }
+
+    enum Auth {
+        None,
+        Web,
+        Bearer(String),
+    }
+
+    async fn get(
+        app: &App,
+        user: uuid::Uuid,
+        auth: Auth,
+    ) -> (StatusCode, serde_json::Value, String) {
+        let mut b = Request::builder()
+            .method(Method::GET)
+            .uri(format!("/media/storage?user_id={user}"));
+        match auth {
+            Auth::None => {}
+            Auth::Web => {
+                b = b.header(
+                    "cookie",
+                    testdb::web_cookie(app, app.web_password_for_test()).await,
+                );
+            }
+            Auth::Bearer(token) => b = b.header("authorization", format!("Bearer {token}")),
+        }
+        let res = router(app.clone())
+            .oneshot(b.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+            text,
+        )
+    }
+
+    /// 30 日前の行を足す（空きは今より `fell` 多かった）。
+    fn history_30_days_ago(config: &WatchConfig, name: &str, total: u64, free: u64) {
+        let day = japan_date(t0()).checked_sub_days(Days::new(30)).unwrap();
+        let mut history = History::default();
+        history.drives.insert(
+            name.to_owned(),
+            vec![DayRow {
+                day,
+                at: Utc.with_ymd_and_hms(2026, 11, 6, 0, 0, 0).unwrap(),
+                total,
+                free,
+            }],
+        );
+        write_history(&config.history_file, &history).unwrap();
+    }
+
+    fn missing(user: uuid::Uuid, sha: &str, reason: &str) -> serde_json::Value {
+        let mut r = crate::media_missing_tests::report(user, sha, reason);
+        r["logical_source"] = serde_json::json!("c01-video");
+        r
+    }
+
+    // Scenario: 監視するドライブごとに空きと見込みとレベルが読める
+    #[tokio::test]
+    async fn ch30_storage_api_reads_drive_free_forecast_and_level() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = watch(&tmp, "C:", 931 * GIB, 49 * GIB);
+        history_30_days_ago(&config, "C:", 931 * GIB, 79 * GIB);
+        let app = app(&tmp, Some(config)).await;
+        let (code, body, text) = get(&app, testdb::user(), Auth::Web).await;
+        assert_eq!(code, StatusCode::OK, "{text}");
+        let drives = body["drives"].as_array().unwrap();
+        assert_eq!(drives.len(), 1);
+        let c = &drives[0];
+        assert_eq!(c["name"], "C:");
+        assert_eq!(c["roles"], serde_json::json!(["original", "backup"]));
+        assert_eq!(c["total_bytes"], 931 * GIB);
+        assert_eq!(c["free_bytes"], 49 * GIB);
+        assert_eq!(c["estimated"], false);
+        assert!((c["daily_bytes"].as_f64().unwrap() - GIB as f64).abs() < 1.0);
+        let lines = c["lines"].as_array().unwrap();
+        assert_eq!(lines.len(), 2);
+        // 断る下限 10 GiB まで (49-10)/1 = 39 日。バックアップは 20 GiB と次の組の見込みの分だけ早い
+        assert_eq!(lines[0]["kind"], "original");
+        assert_eq!(lines[0]["bytes"], FREE_FLOOR);
+        assert_eq!(lines[0]["days_left"], 39);
+        assert_eq!(lines[1]["kind"], "backup");
+        assert!(lines[1]["bytes"].as_u64().unwrap() >= 20 * GIB);
+        assert_eq!(lines[1]["days_left"], 28);
+        assert_eq!(body["level"], "soon");
+        assert_eq!(body["yearly_guide_bytes"], 100 * GIB);
+        assert!(body["refusing"].is_null());
+        assert!(body["sources"].as_array().unwrap().len() >= 2);
+    }
+
+    // Scenario: 断っている間は、断り始めた時刻と回数が読める
+    #[tokio::test]
+    async fn ch30_storage_api_reads_when_and_how_often_refusing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = Tmp::new();
+        let user = testdb::user();
+        let bytes = unique_bytes("low");
+        let media = MediaConfig::with_dir(root.made()).with_free_probe({
+            let free = free_of(FREE_FLOOR - 1);
+            move |_| Some(free.load(std::sync::atomic::Ordering::SeqCst))
+        });
+        let app = App::for_test(testdb::pool().await, TOKEN)
+            .with_media(media)
+            .with_storage_watch(Some(watch(&tmp, "D:", 931 * GIB, 5 * GIB)))
+            .at(t0());
+        let sha = video(&app, user, &bytes, 10).await;
+        for _ in 0..2 {
+            let (code, _) = put_len(&app, &sha, user, &bytes, Some(bytes.len())).await;
+            assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
+        }
+        let (code, body, text) = get(&app, user, Auth::Web).await;
+        assert_eq!(code, StatusCode::OK, "{text}");
+        assert_eq!(body["refusing"]["count"], 2);
+        assert_eq!(body["refusing"]["since"], "2026-12-06T03:00:00Z");
+        assert_eq!(body["level"], "refusing");
+    }
+
+    // Scenario: 1 GiB を超えて送れない動画の一覧が読める
+    #[tokio::test]
+    async fn ch30_storage_api_lists_videos_too_large_to_send() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = app(&tmp, None).await;
+        let user = testdb::user();
+        let size = 1_503_238_554_i64; // 1.4 GiB
+        let sha = sha_of(&unique_bytes("big"));
+        crate::media_tests::store(
+            &app,
+            vec![crate::media_tests::record(
+                user,
+                "c01-video",
+                &sha,
+                "v.mp4",
+                "2026-11-03T18:20:00+09:00",
+                serde_json::json!({ "size_bytes": size, "duration_ms": 720_000 }),
+            )],
+        )
+        .await;
+        let (_, results) = crate::media_missing_tests::post(
+            &app,
+            serde_json::json!([missing(user, &sha, "too_large")]),
+            true,
+        )
+        .await;
+        assert!(results[0].accepted);
+        let (code, body, text) = get(&app, user, Auth::Web).await;
+        assert_eq!(code, StatusCode::OK, "{text}");
+        assert_eq!(body["too_large_videos"]["count"], 1);
+        let item = &body["too_large_videos"]["items"][0];
+        assert_eq!(item["captured_at"], "2026-11-03T09:20:00Z");
+        assert_eq!(item["size_bytes"], size);
+        assert_eq!(item["duration_ms"], 720_000);
+    }
+
+    // Scenario: 後で届いた大きい動画は、送れない一覧から外れる
+    #[tokio::test]
+    async fn ch30_storage_api_drops_a_large_video_that_arrived_later() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = app(&tmp, None).await;
+        let user = testdb::user();
+        let bytes = unique_bytes("later");
+        let sha = video(&app, user, &bytes, 2_000_000_000).await;
+        crate::media_missing_tests::post(
+            &app,
+            serde_json::json!([missing(user, &sha, "too_large")]),
+            true,
+        )
+        .await;
+        let (_, before, _) = get(&app, user, Auth::Web).await;
+        assert_eq!(before["too_large_videos"]["count"], 1);
+        let (code, _) = crate::media_tests::put(&app, &sha, user, &bytes).await;
+        assert_eq!(code, StatusCode::CREATED);
+        let (_, after, text) = get(&app, user, Auth::Web).await;
+        assert_eq!(after["too_large_videos"]["count"], 0, "{text}");
+        assert_eq!(after["too_large_videos"]["items"], serde_json::json!([]));
+    }
+
+    // Scenario: GET /media/storage に記録の値と置き場の場所が出ない
+    #[tokio::test]
+    async fn ch30_storage_api_does_not_leak_record_values_or_the_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = app(&tmp, Some(watch(&tmp, "D:", 931 * GIB, 400 * GIB))).await;
+        let user = testdb::user();
+        let sha = sha_of(&unique_bytes("secret"));
+        crate::media_tests::store(
+            &app,
+            vec![crate::media_tests::record(
+                user,
+                "c01-video",
+                &sha,
+                "secret-name.mp4",
+                "2026-11-03T18:20:00+09:00",
+                serde_json::json!({
+                    "size_bytes": 2_000_000_000_i64, "duration_ms": 1000,
+                    "lat": 35.6812, "lon": 139.7671, "uri": "content://media/secret-uri",
+                }),
+            )],
+        )
+        .await;
+        crate::media_missing_tests::post(
+            &app,
+            serde_json::json!([missing(user, &sha, "too_large")]),
+            true,
+        )
+        .await;
+        let (code, body, text) = get(&app, user, Auth::Web).await;
+        assert_eq!(code, StatusCode::OK, "{text}");
+        assert_eq!(body["too_large_videos"]["count"], 1);
+        for leak in [
+            "ashiato-media",
+            "ashiato-backups",
+            r"D:\\",
+            &sha,
+            "secret-name",
+            "secret-uri",
+            "35.68",
+            "139.76",
+            "lat",
+            "lon",
+        ] {
+            assert!(!text.contains(leak), "{leak} が応答に出た: {text}");
+        }
+        assert_eq!(body["drives"][0]["name"], "D:");
+    }
+
+    // Scenario: 資格情報の無い GET /media/storage は断られる
+    #[tokio::test]
+    async fn ch30_storage_api_refuses_without_credentials() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = app(&tmp, Some(watch(&tmp, "D:", 931 * GIB, 400 * GIB))).await;
+        let (code, body, text) = get(&app, testdb::user(), Auth::None).await;
+        assert_eq!(code, StatusCode::UNAUTHORIZED);
+        assert!(
+            body["drives"].is_null() && !text.contains("free_bytes"),
+            "{text}"
+        );
+        // 収集アプリの資格情報では読める
+        let (code, _, _) = get(&app, testdb::user(), Auth::Bearer(TOKEN.into())).await;
+        assert_eq!(code, StatusCode::OK);
+    }
+
+    // Scenario: 衛星の資格情報では空きを読めない
+    #[tokio::test]
+    async fn ch30_storage_api_refuses_satellite_credentials() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = app(&tmp, Some(watch(&tmp, "D:", 931 * GIB, 400 * GIB))).await;
+        let (satellite, identifier) = seed_satellite(&app.pool).await;
+        let (_, value) = seed_credential(&app.pool, satellite, &identifier, Utc::now()).await;
+        let (code, body, text) = get(&app, testdb::user(), Auth::Bearer(value)).await;
+        assert_eq!(code, StatusCode::FORBIDDEN);
+        assert!(
+            body["drives"].is_null() && !text.contains("free_bytes"),
+            "{text}"
+        );
+    }
+}

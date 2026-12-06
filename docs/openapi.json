@@ -1286,6 +1286,51 @@
           },
           "426": {
             "description": ""
+          },
+          "503": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/media/storage": {
+      "get": {
+        "tags": [
+          "storage_watch"
+        ],
+        "summary": "監視するドライブごとの空き・見込み・レベルと、送れない大きい動画と、ソースごとの量を返す。",
+        "operationId": "storage_get",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "query",
+            "description": "利用者",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaStorage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
           }
         }
       }
@@ -4091,6 +4136,62 @@
           }
         }
       },
+      "DriveView": {
+        "type": "object",
+        "description": "監視するドライブ 1 つ。**名前だけ**を載せる（置き場のフォルダの場所は載せない）。",
+        "required": [
+          "name",
+          "roles",
+          "total_bytes",
+          "free_bytes",
+          "lines",
+          "daily_bytes",
+          "estimated",
+          "yearly_bytes"
+        ],
+        "properties": {
+          "daily_bytes": {
+            "type": "number",
+            "format": "double",
+            "description": "1 日あたりの減り方（バイト。0 以下は減っていない）"
+          },
+          "estimated": {
+            "type": "boolean",
+            "description": "30 日分の記録が無く、置いた原本の量から見積もった"
+          },
+          "free_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineView"
+            }
+          },
+          "name": {
+            "type": "string"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`original` / `backup`"
+          },
+          "total_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "yearly_bytes": {
+            "type": "number",
+            "format": "double",
+            "description": "年あたりの増え方（バイト）"
+          }
+        }
+      },
       "DropError": {
         "type": "string",
         "description": "破棄の報告を断った理由。**受け取った値は載せない**（`HeartbeatError` と同じ向き）。",
@@ -5505,6 +5606,42 @@
           }
         }
       },
+      "Level": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "soon",
+          "backup_stopped",
+          "refusing"
+        ]
+      },
+      "LineView": {
+        "type": "object",
+        "description": "しきい値 1 つ（`original` は断る下限・`backup` はバックアップが止まる下限）。",
+        "required": [
+          "kind",
+          "bytes"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "days_left": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "そこまでの残り日数（減っていなければ `null`。もう割っていれば 0）",
+            "minimum": 0
+          },
+          "kind": {
+            "type": "string"
+          }
+        }
+      },
       "LoginRequest": {
         "type": "object",
         "description": "`POST /session` の本文。",
@@ -5679,6 +5816,52 @@
             "type": "integer",
             "format": "int64",
             "description": "生きている `kind = media` の記録の件数"
+          }
+        }
+      },
+      "MediaStorage": {
+        "type": "object",
+        "required": [
+          "drives",
+          "yearly_guide_bytes",
+          "level",
+          "too_large_videos",
+          "sources"
+        ],
+        "properties": {
+          "drives": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DriveView"
+            }
+          },
+          "level": {
+            "$ref": "#/components/schemas/Level"
+          },
+          "refusing": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RefusingView",
+                "description": "断っていなければ `null`"
+              }
+            ]
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MediaSourceSummary"
+            }
+          },
+          "too_large_videos": {
+            "$ref": "#/components/schemas/TooLargeVideos"
+          },
+          "yearly_guide_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },
@@ -6494,6 +6677,25 @@
           "took_ms": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "RefusingView": {
+        "type": "object",
+        "description": "原本の受け取りを空き不足で断っている状態（実行中だけ持つ）。",
+        "required": [
+          "since",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -7319,6 +7521,52 @@
           },
           "logical_source": {
             "type": "string"
+          }
+        }
+      },
+      "TooLargeVideo": {
+        "type": "object",
+        "description": "1 GiB を超えて送れない動画 1 本。",
+        "properties": {
+          "captured_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "duration_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "size_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "TooLargeVideos": {
+        "type": "object",
+        "required": [
+          "count",
+          "items"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TooLargeVideo"
+            }
           }
         }
       },

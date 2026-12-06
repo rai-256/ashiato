@@ -13,6 +13,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ashiato_build_stamp::Channel;
+use axum::{
+    extract::{Query, State},
+    http::{HeaderMap, StatusCode},
+    Json,
+};
 use chrono::{DateTime, Days, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use sysinfo::{DiskRefreshKind, Disks};
@@ -21,6 +26,7 @@ use crate::backup::plan::{japan_date, GIB, MARGIN_BYTES};
 use crate::backup::run::{BackupConfig, DriveSpace};
 use crate::media::FREE_FLOOR;
 use crate::purge_compaction::{Clock, POLL};
+use crate::{authorize, internal_at, App};
 
 /// 空きの記録に残す日数（今日を含む。D7（仮））。
 pub const KEEP_DAYS: u64 = 60;
@@ -214,7 +220,7 @@ pub struct DriveReport {
     pub yearly_bytes: f64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Level {
     Ok,
@@ -503,14 +509,13 @@ pub fn spawn(config: WatchConfig, clock: Clock) -> tokio::task::JoinHandle<()> {
     })
 }
 
-/// 設定から監視を起こす。バックアップの設定を読めなければ（状態の置き場が決まらず）起こさない。
+/// 設定から監視の設定を組む。バックアップの設定を読めなければ（状態の置き場が決まらず）`None`（測らない）。
 /// `backup_off`（`ASHIATO_BACKUP=off`）ならバックアップのドライブを外す。
-pub fn start(
+pub fn config(
     original_dir: Option<PathBuf>,
     backup: Option<&BackupConfig>,
     backup_off: bool,
-    clock: Clock,
-) -> Option<tokio::task::JoinHandle<()>> {
+) -> Option<WatchConfig> {
     let Some(history_file) = backup.and_then(history_file) else {
         tracing::warn!(
             kind = "storage_watch_disabled",
@@ -529,13 +534,253 @@ pub fn start(
         }
         _ => Arc::new(Vec::new),
     };
-    Some(spawn(
-        WatchConfig {
-            original_dir,
-            backup_dirs,
-            history_file,
-            probe: default_probe(),
-        },
-        clock,
+    Some(WatchConfig {
+        original_dir,
+        backup_dirs,
+        history_file,
+        probe: default_probe(),
+    })
+}
+
+// ---------------------------------------------------------------------------
+// 読み出し（`GET /media/storage`。D11（仮））
+// ---------------------------------------------------------------------------
+
+/// `?user_id=<uuid>`。
+#[derive(Debug, Deserialize)]
+pub struct StorageQuery {
+    user_id: Option<uuid::Uuid>,
+}
+
+/// しきい値 1 つ（`original` は断る下限・`backup` はバックアップが止まる下限）。
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct LineView {
+    pub kind: String,
+    pub bytes: u64,
+    /// そこまでの残り日数（減っていなければ `null`。もう割っていれば 0）
+    pub days_left: Option<u64>,
+}
+
+/// 監視するドライブ 1 つ。**名前だけ**を載せる（置き場のフォルダの場所は載せない）。
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct DriveView {
+    pub name: String,
+    /// `original` / `backup`
+    pub roles: Vec<String>,
+    pub total_bytes: u64,
+    pub free_bytes: u64,
+    pub lines: Vec<LineView>,
+    /// 1 日あたりの減り方（バイト。0 以下は減っていない）
+    pub daily_bytes: f64,
+    /// 30 日分の記録が無く、置いた原本の量から見積もった
+    pub estimated: bool,
+    /// 年あたりの増え方（バイト）
+    pub yearly_bytes: f64,
+}
+
+/// 原本の受け取りを空き不足で断っている状態（実行中だけ持つ）。
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct RefusingView {
+    pub since: DateTime<Utc>,
+    pub count: u64,
+}
+
+/// 1 GiB を超えて送れない動画 1 本。
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct TooLargeVideo {
+    pub captured_at: Option<DateTime<Utc>>,
+    pub size_bytes: Option<i64>,
+    pub duration_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct TooLargeVideos {
+    pub count: usize,
+    pub items: Vec<TooLargeVideo>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct MediaStorage {
+    pub drives: Vec<DriveView>,
+    pub yearly_guide_bytes: u64,
+    pub level: Level,
+    /// 断っていなければ `null`
+    pub refusing: Option<RefusingView>,
+    pub too_large_videos: TooLargeVideos,
+    pub sources: Vec<crate::media_summary::MediaSourceSummary>,
+}
+
+fn drive_view(report: &DriveReport, watched: &WatchedDrive) -> DriveView {
+    let mut roles = Vec::new();
+    if watched.original {
+        roles.push("original".to_owned());
+    }
+    if watched.backup {
+        roles.push("backup".to_owned());
+    }
+    DriveView {
+        name: report.name.clone(),
+        roles,
+        total_bytes: report.total,
+        free_bytes: report.free,
+        lines: report
+            .thresholds
+            .iter()
+            .map(|t| LineView {
+                kind: match t.role {
+                    Role::Original => "original",
+                    Role::Backup => "backup",
+                }
+                .to_owned(),
+                bytes: t.threshold_bytes,
+                days_left: match t.remaining {
+                    Remaining::NotDecreasing => None,
+                    Remaining::Passed => Some(0),
+                    Remaining::Days(days) => Some(days),
+                },
+            })
+            .collect(),
+        daily_bytes: report.rate.bytes_per_day,
+        estimated: report.rate.estimated,
+        yearly_bytes: report.yearly_bytes,
+    }
+}
+
+/// いま測ったドライブと、記録の行を合わせる。
+fn watched_drives(config: &WatchConfig) -> Vec<WatchedDrive> {
+    let history = read_history(&config.history_file);
+    measure_drives(config)
+        .into_iter()
+        .map(|m| WatchedDrive {
+            rows: history.drives.get(&m.name).cloned().unwrap_or_default(),
+            name: m.name,
+            total: m.space.total,
+            free: m.space.free,
+            original: m.original,
+            backup: m.backup,
+        })
+        .collect()
+}
+
+/// 理由「大きすぎた」の `c01-video` の欠けのうち、まだ原本が届いていないもの。撮影日時・大きさ・長さは記録から引く。
+async fn too_large_videos(
+    pool: &sqlx::PgPool,
+    user: uuid::Uuid,
+) -> Result<TooLargeVideos, sqlx::Error> {
+    type Row = (Option<DateTime<Utc>>, Option<i64>, Option<i64>);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT e.event_time,
+                CASE WHEN e.payload->>'size_bytes' ~ '^[0-9]{1,15}$'
+                     THEN (e.payload->>'size_bytes')::bigint END,
+                CASE WHEN e.payload->>'duration_ms' ~ '^[0-9]{1,15}$'
+                     THEN (e.payload->>'duration_ms')::bigint END
+           FROM (SELECT DISTINCT m.sha256 FROM core.media_missing m
+                  WHERE m.user_id = $1 AND m.reason = 'too_large'
+                    AND m.logical_source = 'c01-video'
+                    AND NOT EXISTS (SELECT 1 FROM core.media_original o
+                                     WHERE o.user_id = m.user_id AND o.sha256 = m.sha256)) m
+           LEFT JOIN LATERAL (
+                SELECT x.event_time, x.payload FROM core.event x
+                 WHERE x.user_id = $1 AND x.deleted_at IS NULL AND x.payload->>'kind' = 'media'
+                   AND x.logical_source = 'c01-video' AND x.payload->>'sha256' = m.sha256
+                 ORDER BY x.event_time LIMIT 1) e ON true
+          ORDER BY e.event_time NULLS LAST, m.sha256",
+    )
+    .bind(user)
+    .fetch_all(pool)
+    .await?;
+    let items: Vec<TooLargeVideo> = rows
+        .into_iter()
+        .map(|(captured_at, size_bytes, duration_ms)| TooLargeVideo {
+            captured_at,
+            size_bytes,
+            duration_ms,
+        })
+        .collect();
+    Ok(TooLargeVideos {
+        count: items.len(),
+        items,
+    })
+}
+
+/// 直近 30 日に置いた原本の量と、次のバックアップの見込み（DB の大きさ）。
+async fn forecast_inputs(
+    pool: &sqlx::PgPool,
+    user: uuid::Uuid,
+    now: DateTime<Utc>,
+) -> Result<(u64, u64), sqlx::Error> {
+    let received: i64 = sqlx::query_scalar(
+        "SELECT coalesce(sum(size_bytes), 0)::bigint FROM core.media_original
+          WHERE user_id = $1 AND received_at > $2",
+    )
+    .bind(user)
+    .bind(now - chrono::TimeDelta::days(i64::try_from(WINDOW_DAYS).unwrap_or(30)))
+    .fetch_one(pool)
+    .await?;
+    let database: i64 = sqlx::query_scalar("SELECT pg_database_size(current_database())")
+        .fetch_one(pool)
+        .await?;
+    Ok((
+        u64::try_from(database).unwrap_or(0),
+        u64::try_from(received).unwrap_or(0),
     ))
+}
+
+/// 監視するドライブごとの空き・見込み・レベルと、送れない大きい動画と、ソースごとの量を返す。
+#[utoipa::path(get, path = "/media/storage",
+    params(("user_id" = uuid::Uuid, Query, description = "利用者")),
+    responses((status = 200, body = MediaStorage), (status = 400), (status = 401), (status = 403)))]
+pub async fn storage_get(
+    State(app): State<App>,
+    Query(q): Query<StorageQuery>,
+    headers: HeaderMap,
+) -> Result<Json<MediaStorage>, (StatusCode, String)> {
+    authorize(&app, &headers).await?;
+    let user = q
+        .user_id
+        .ok_or((StatusCode::BAD_REQUEST, "user_id is required".to_string()))?;
+    let now = app.now();
+    let (next_backup_bytes, received_30d_bytes) = forecast_inputs(&app.pool, user, now)
+        .await
+        .map_err(|e| internal_at("media_storage.inputs", e))?;
+    let drives = match app.storage_watch.clone() {
+        Some(config) => tokio::task::spawn_blocking(move || watched_drives(&config))
+            .await
+            .map_err(|_| {
+                tracing::error!(kind = "media_storage_measure", "空きを測る仕事が落ちた");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal error".to_string(),
+                )
+            })?,
+        None => Vec::new(),
+    };
+    let low = app.media_storage_low();
+    let forecast = forecast(&Inputs {
+        today: japan_date(now),
+        drives: &drives,
+        next_backup_bytes,
+        received_30d_bytes,
+        refusing: low.since.is_some(),
+    });
+    let too_large = too_large_videos(&app.pool, user)
+        .await
+        .map_err(|e| internal_at("media_storage.too_large", e))?;
+    let sources = crate::media_summary::source_summaries(&app, user).await?;
+    Ok(Json(MediaStorage {
+        drives: forecast
+            .drives
+            .iter()
+            .zip(&drives)
+            .map(|(report, watched)| drive_view(report, watched))
+            .collect(),
+        yearly_guide_bytes: forecast.yearly_guide_bytes,
+        level: forecast.level,
+        refusing: low.since.map(|since| RefusingView {
+            since,
+            count: low.refused,
+        }),
+        too_large_videos: too_large,
+        sources,
+    }))
 }

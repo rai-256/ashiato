@@ -78,7 +78,21 @@ pub async fn summary_get(
     let user = q
         .user_id
         .ok_or((StatusCode::BAD_REQUEST, "user_id is required".to_string()))?;
+    let sources = source_summaries(&app, user).await?;
+    Ok(Json(MediaSummary {
+        sources,
+        last_storage_error: app.media.last_storage_error().map(|e| StorageErrorView {
+            kind: e.kind.to_string(),
+            at: e.at,
+        }),
+    }))
+}
 
+/// ソースごとの量（`GET /media/summary` と `GET /media/storage` が共有する計算）。
+pub(crate) async fn source_summaries(
+    app: &App,
+    user: uuid::Uuid,
+) -> Result<Vec<MediaSourceSummary>, (StatusCode, String)> {
     let records: Vec<(String, i64, i64)> = sqlx::query_as(
         "SELECT logical_source, count(*),
                 coalesce(sum(CASE WHEN payload->>'size_bytes' ~ '^[0-9]{1,15}$'
@@ -136,7 +150,7 @@ pub async fn summary_get(
     let stored: BTreeMap<_, _> = stored.into_iter().map(|(s, n, b)| (s, (n, b))).collect();
     let waiting: BTreeMap<_, _> = waiting.into_iter().collect();
 
-    let sources = all_sources()
+    Ok(all_sources()
         .into_iter()
         .map(|s| {
             let (n, b) = records.get(s).copied().unwrap_or((0, 0));
@@ -160,15 +174,7 @@ pub async fn summary_get(
                     .collect(),
             }
         })
-        .collect();
-
-    Ok(Json(MediaSummary {
-        sources,
-        last_storage_error: app.media.last_storage_error().map(|e| StorageErrorView {
-            kind: e.kind.to_string(),
-            at: e.at,
-        }),
-    }))
+        .collect())
 }
 
 fn all_sources() -> Vec<&'static str> {
