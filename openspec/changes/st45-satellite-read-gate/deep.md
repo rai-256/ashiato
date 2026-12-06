@@ -114,6 +114,9 @@ Q2 は要件の本文に効かない（PERM-13 は残すことだけを決めて
 > merge gate（2026-12-06）で、AI が仮で進めた D27・D29 を別の席が「失わない」を否とした（`provisional-review.md`）。
 > 仮のままにできないので台帳から外し（`provisional.py resolve`）、本人に返す。問いは `deep-questions-r3.json`・`docs/briefs/ST45-deep-r3.html`。
 > 実装はいまの D27・D29 のまま（どちらも渡さない側）で、答えを待つ。
+>
+> `deep-answers-4.txt`（2026-12-06）は第 2 回の 1 枚への答えで、`deep-answers-3.txt` と同じ中身（Q5: 1 件 1 行を保ち、拠点外の試算に入れて決め直す）。
+> Q5 の記録は変わらない。Q6・Q7 への答えは含まれていないので、どちらも `(未回答)` のまま残し、もう一度聞く（`docs/briefs/ST45-deep-r3.html`）。
 
 ### Q6. キーの中の座標と、台帳に残る場所（D27）
 
