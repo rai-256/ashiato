@@ -70,6 +70,7 @@
 - 処置: fixed D7 — 本番と同じ設定の形（`BackupConfig::from_values`）から `storage_watch::config` を組む試験 `ch30_tests::wiring` を 5 本足した（置き場とバックアップの置き場・`ASHIATO_BACKUP=off` で外れる・開発版のファイル名 `free-history-dev.json`・状態の置き場が無ければ測らない・選んだ置き場）。縦串 `tools/smoke.d/202612061200_ch30-video-originals.sh` に、起動した本物のサーバが `storage/free-history*.json` にそのサーバの起動より後の行を残していることを見る節を足した（`run_inner` の `spawn` の配線が外れると落ちる）
 - 判定: ADDRESSED（re-review 1 @5a4f4399efcfd70dd94288a207fa0a2657fe2df7）
 - 判定: ADDRESSED（re-review 2 @1e477d8ccdd61c827100379acc1fe2bc37f15705）
+- 判定: ADDRESSED（re-review 3 @057f46fb5f7412ca18d02108a3bbf946a4cc0f72）
 
 ## R4. 時計が過去へ戻ると、空きの記録のそれより新しい行が全部消える
 - 成果物: `crates/server/src/storage_watch.rs`（`record`）
@@ -248,6 +249,7 @@
 - 処置: fixed D16 — 欠けの置き場の項と流し込みの契機を試験で固定した。`Ch30UnsavedVideoNoticeTest` に、根拠の場面（記録は受理されるが `/media/missing` だけ届かず報告が置き場に残る → 次の 1 本を撮る → 2 本・音つき）をそのまま 1 本（`欠けの報告が送れずに残ったまま、届かない間に撮った次の 1 本でも鳴る`）と、`LocalUnsavedVideos` を直に数える 1 本（台帳の大きい動画 1 + 置き場の too_large の動画の報告 1 = 2、写真の報告は数えない）を足した。`Ch30VideoBackfillTest` に、流し込みで 1 GiB 超えの動画を積んだ走査の後に手元の数えの契機（`onLargeVideoQueued`）が 1 回呼ばれる試験と、1 GiB 以下なら呼ばれない試験を足した（試験の足場 `MediaScanEnv` に呼ばれた回数を数える口を足した）。(a) を当てると前の 2 本、(b) を当てると流し込みの 1 本が落ちることを確かめた
 - 判定: ADDRESSED（re-review 1 @5a4f4399efcfd70dd94288a207fa0a2657fe2df7）
 - 判定: ADDRESSED（re-review 2 @1e477d8ccdd61c827100379acc1fe2bc37f15705）
+- 判定: ADDRESSED（re-review 3 @057f46fb5f7412ca18d02108a3bbf946a4cc0f72）
 
 ## R16. R1・R8 の直し（`next_set_estimate`）の 2 つの項 —— 前の完全の組にある原本を引くこと・増分の見込み（前の増分の 2 倍）—— は、外しても `ch30_` と `st30_` が全部通る
 - 成果物: `crates/server/src/backup/run.rs`（`next_set_estimate`）/ `crates/server/src/ch30_tests.rs`（`ch30_wiring_next_backup_counts_originals_not_yet_in_a_full_set`）
@@ -259,6 +261,7 @@
 - 処置: fixed D8 — `ch30_wiring_` に 2 本足した。`…skips_originals_already_in_the_last_full_set`（前の完全の組の目録に a.mp4 3000 が載り、目録に無い b.mp4 1000 だけ見込みに入る: DB 500 → 1500）と `…uses_twice_the_previous_incremental`（前の増分の組の大きさの 2 倍が完全の見込みより大きければそれ）。どちらも `next_set_estimate` と本番の組み立て（`storage_watch::config` の `next_backup`）の両方を見る。S1（増分の側を外す）で後者、S2（目録を None）で前者が落ちることを確かめた
 - 判定: ADDRESSED（re-review 1 @5a4f4399efcfd70dd94288a207fa0a2657fe2df7）
 - 判定: ADDRESSED（re-review 2 @1e477d8ccdd61c827100379acc1fe2bc37f15705）
+- 判定: ADDRESSED（re-review 3 @057f46fb5f7412ca18d02108a3bbf946a4cc0f72）
 
 ## 作業ツリーの確認（第 2 回）
 
@@ -367,6 +370,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D16 — 走査が `largeVideos` を数えるのは新しく行を足したとき（`request != null`）だけにした（付け替えだけ・何も変わらない項目は前の走査で数えた行）。試験 `Ch30VideoOriginalTest.a_renumbered_large_video_does_not_trigger_the_local_count_again`（番号が振り直された 1 GiB 超えの動画の走査では契機を呼ばない）。`request != null` を外すと落ちることを確かめた
 - 判定: ADDRESSED（re-review 1 @5a4f4399efcfd70dd94288a207fa0a2657fe2df7）
+- 判定: ADDRESSED（re-review 3 @057f46fb5f7412ca18d02108a3bbf946a4cc0f72）
 
 ## final review（62c1ce6..8043d34）
 
@@ -462,6 +466,7 @@
 - kind: technical
 - 提案: D10 の見出しと本文を「格子の後ろ」にし、one-scroll の予算が理由であることを一文書く
 - 処置: fixed D10 仮 — 見出しと本文を「ソースごとの格子の後ろ」にし、one-scroll / archive-one-scroll の予算が理由で仮が譲ったことを書いた。task-10 の Ruling と合わせた
+- 判定: ADDRESSED（re-review 3 @057f46fb5f7412ca18d02108a3bbf946a4cc0f72）
 
 ## R36. 一度きりの流し込みで足した動画が、記録の届く前に 409 を受け続けて 7 日で `record_missing` の欠けになる経路に試験が無い
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/MediaScanner.kt:413（`backfillRow`）/ collector-android/app/src/main/kotlin/dev/ashiato/collector/OriginalUploader.kt
@@ -469,6 +474,7 @@
 - kind: technical
 - 提案: 流し込んだ行が 409 から 7 日後に `record_missing` で閉じる（その前に記録が届けば送れる）ことを単体の試験で固定する。持ち越すなら、理由を処置に書く
 - 処置: fixed D3 — `Ch30VideoBackfillTest` に 2 本: 流し込んだ動画が 409 を 7 日受け続けると `record_missing` の欠けで閉じる・7 日のうちに記録が届けば送れて欠けにしない。`backfillRow` に経路の KDoc。行を `awaiting_record` に壊すと 2 本とも落ちる
+- 判定: ADDRESSED（re-review 3 @057f46fb5f7412ca18d02108a3bbf946a4cc0f72）
 
 ## R37. `GET /media/storage` の応答時間（D11 の反転条件）が実測されていない
 - 成果物: crates/server/src/storage_watch.rs（`storage_get` / `forecast_inputs`）/ openspec/changes/ch30-store-video-originals/design.md（D11）
@@ -476,3 +482,4 @@
 - kind: technical
 - 提案: 縦串（`tools/smoke.d/202612061200_ch30-video-originals.sh`）か確認バッチで 1 回測り、反転条件の値の内側に収まる証跡を残す。持ち越すなら、理由を処置に書く
 - 処置: fixed D11 仮 — 1 年分の量の DB で測った: 携帯 48 ms・画面 199 ms、反転条件 1 秒の内側。試験 `ch30_storage_volume_answers_within_a_second`（`#[ignore]`）と D11 に実測を書いた
+- 判定: ADDRESSED（re-review 3 @057f46fb5f7412ca18d02108a3bbf946a4cc0f72）
