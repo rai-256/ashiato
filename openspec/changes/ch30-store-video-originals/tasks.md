@@ -146,7 +146,7 @@
 
 深掘り第 4 回 Q7（本人の答え 2026-12-07）と `review/code.md` R2 の直し。済んだ Task 6.1・8.2 の行は書き換えず、ここで足す。サーバと画面は変えない。
 
-- [ ] 14.1 `collector-android` の `OriginalUploader.kt`・`UnsavedVideoNotice.kt`・`StoragePoller.kt`・`MediaScanner.kt`（と組み立ての `LocationService.kt`）を直す（design D16・D19（仮））:
+- [x] 14.1 `collector-android` の `OriginalUploader.kt`・`UnsavedVideoNotice.kt`・`StoragePoller.kt`・`MediaScanner.kt`（と組み立ての `LocationService.kt`）を直す（design D16・D19（仮））:
   原本の送りの回（`OriginalExchange.send`）で、一覧の大きさ（`row.size`）が上限（`bodyLimit`）を超える行は `HEAD` の前に欠け `too_large` にして行を消す（`HEAD` も `PUT` も送らない。今の `hashFirst` の 1 行目の判定を `headStep` の前へ移す）。
   送れない大きい動画の件数を「サーバが最後に返した件数」＋「手元でまだサーバの件数で読めていない本数」（原本の送り待ちの台帳にある一覧の大きさが上限を超える `c01-video` の行の本数＋未送信の欠けの置き場 `media-missing` にある `too_large` の `c01-video` の報告の本数＋受け取られた後まだサーバの件数を読めていない同じ報告の本数）にする。サーバが最後に返した件数と、受け取られた後に読めていない本数は `UnsavedVideoNotice` の `SharedPreferences` に足して保存する。後者は `TooLargeVideoReportListener` が受け取られた `too_large` の `c01-video` の本数を足し、`GET /media/storage` が読めてサーバの件数を書き換えるときに、その問い合わせを送る時点で控えた本数だけを引く（送った後に受け取られた分は残す。`review/spec.md` R26）（届かない・失敗のときはどちらも書き換えず、通知も変えない）。
   決める契機に「手元」を足す: 収集アプリの写真と動画の一覧の走査（`MediaScanner.scan`）が一覧の大きさが上限を超える `c01-video` の行を原本の送り待ちに積んだら（新しく撮った動画も、Task 7.1 の過去ぶんの流し込みも）、走査の後に 1 回、`GET /media/storage` を引かずに手元の件数で `UnsavedVideoNotice.decide` を通す（`StoragePoller` と同じ単一スレッドの executor に積む。1 回の走査で何本積んでも 1 回）。読み出しの 2 つの契機（欠けの報告が受け取られた直後・6 時間ごと）も、件数は同じ和で決める。決め方（`decide`）・チャネル・文面・音の条件・通知を出せなければログに残して続けることは 8.2 のまま。
