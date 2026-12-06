@@ -293,6 +293,8 @@ mod st42_tests;
 #[cfg(test)]
 mod st52_web_tests;
 #[cfg(test)]
+mod ch34_tests;
+#[cfg(test)]
 mod st54_tests;
 #[cfg(test)]
 mod st55_tests;
@@ -4714,7 +4716,12 @@ fn api_router(app: App) -> Router {
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/contract", get(contract_version::contract_get))
-        .route("/ingest", post(ingest_route))
+        .route(
+            "/ingest",
+            post(ingest_route).layer(axum::extract::DefaultBodyLimit::max(
+                ingest::INGEST_BODY_LIMIT_BYTES,
+            )),
+        )
         .route("/heartbeat", post(heartbeat_post_route))
         .route("/drops", post(drops::drops_post_route))
         .route("/media/missing", post(media_missing::missing_post_route))
