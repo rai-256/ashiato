@@ -78,7 +78,7 @@
 
 ## Task 6: 携帯が動画の原本を写真と同じ通信の規則で、写真の後に送る
 
-- [ ] 6.1 `collector-android` の `MediaScanner.kt`（`queueOriginal` で動画も積む）・`OriginalLedger.kt`（`imageSha` を原本を持つ記録の内容ハッシュにし、動画も含める）・`OriginalUploader.kt`（design D1・D2・D13（仮））:
+- [x] 6.1 `collector-android` の `MediaScanner.kt`（`queueOriginal` で動画も積む）・`OriginalLedger.kt`（`imageSha` を原本を持つ記録の内容ハッシュにし、動画も含める）・`OriginalUploader.kt`（design D1・D2・D13（仮））:
   `next()` の通信の絞り込みは今の写真の規則のまま当てる（`backlog` の行だけ従量制の通信では送らない。動画だけの条件を足さない。新しく撮った動画はモバイル通信でも送る）、`ORDER` を「新しい画像 → 新しい動画 → 過去ぶんの画像 → 過去ぶんの動画」にする、`PUT` の 422 の本文に `video_not_accepted` があれば行を消さず欠けにもせず、24 時間は動画の行を飛ばす（画像は送る）。
   1 GiB を超える動画は今の `hashFirst` の処理で欠け `too_large` になる。`OriginalUploaderTest.kt` の `// Scenario: 動画を撮るとメタだけが入り原本は送られない` の試験を、`// Scenario: 動画を撮ると、原本が D-02 に入る`（偽の受け口に動画のバイトがそのまま届く）に書き直す。
   動画の行を台帳に触らせないことを前提にした `OriginalLedgerTest.kt` の動画の試験（`a_video_…_leave_the_ledger_alone`）を、動画も送り待ちに積む形に直す（`review/spec.md` R12）。
