@@ -92,16 +92,23 @@ async fn ch30_video_missing_then_arrived_is_not_counted_as_missing() {
     assert_eq!(missing_rows(&app, user).await, 1);
 }
 
-#[tokio::test]
-async fn ch30_video_missing_reports_are_accepted() {
+async fn accepts_video_missing(reason: &str) {
     let tmp = Tmp::new();
     let app = app_with(tmp.made()).await;
     let user = testdb::user();
-    for reason in ["vanished", "too_large"] {
-        let sha = video(&app, user, &unique_bytes(reason), 10).await;
-        let (code, res) = post(&app, missing_report(user, &sha, reason), true).await;
-        assert_eq!(code, StatusCode::OK, "{reason}");
-        assert!(res[0].accepted && !res[0].duplicate, "{reason}");
-    }
-    assert_eq!(missing_rows(&app, user).await, 2);
+    let sha = video(&app, user, &unique_bytes(reason), 10).await;
+    let (code, res) = post(&app, missing_report(user, &sha, reason), true).await;
+    assert_eq!(code, StatusCode::OK);
+    assert!(res[0].accepted && !res[0].duplicate);
+    assert_eq!(missing_rows(&app, user).await, 1);
+}
+
+#[tokio::test]
+async fn ch30_video_missing_vanished_is_accepted() {
+    accepts_video_missing("vanished").await;
+}
+
+#[tokio::test]
+async fn ch30_video_missing_too_large_is_accepted() {
+    accepts_video_missing("too_large").await;
 }
