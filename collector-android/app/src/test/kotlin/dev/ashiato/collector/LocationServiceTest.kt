@@ -181,6 +181,9 @@ open class TestableLocationService(permissionDenied: Boolean = false) : Location
     /** 問い合わせを呼んだ糸でそのまま回す（本番は専用の 1 本）。直列であることは `OutagePollerTest` が見る */
     override fun newOutageExecutor(): java.util.concurrent.ExecutorService = DirectExecutorService()
 
+    /** 原本の送り手をその場で回す（本番は専用の 1 本）。送りの回の中で原本の欠けの報告まで決まる */
+    override fun newOriginalExecutor(): java.util.concurrent.ExecutorService = DirectExecutorService()
+
     /** 時計を試験から進める（ST04）。 */
     val clock = FakeDeviceClock()
     override fun newDeviceClock(): DeviceClock = clock

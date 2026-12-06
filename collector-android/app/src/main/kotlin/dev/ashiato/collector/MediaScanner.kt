@@ -80,6 +80,11 @@ class MediaScanner(
     private val log: (String) -> Unit = {},
     /** 流し込みで端末から消えていた動画の原本の欠け `vanished` を報告する口（CH30 D3）。無ければ報告しない */
     private val missing: OriginalMissingReporter? = null,
+    /**
+     * 一覧の大きさが [ORIGINAL_BODY_LIMIT] を超える動画の行を原本の送り待ちに積んだ走査の後に、1 回呼ぶ
+     * （何本積んでも 1 回。通信をしない手元の数えの契機。CH30 D16）。
+     */
+    private val onLargeVideoQueued: () -> Unit = {},
 ) {
     /**
      * 読み進めた印の保存や台帳の更新が重ならないよう 1 本ずつ。
@@ -111,6 +116,7 @@ class MediaScanner(
         }
         log(Telemetry.line("media_scan", source = null, count = pass.enqueued))
         onOutcome(MediaScanOutcome(null, pass.failedStages))
+        if (pass.largeVideos > 0) runCatching { onLargeVideoQueued() }
         return if (pass.held || pass.unreadable.isNotEmpty()) {
             MediaScanResult.Held(pass.enqueued)
         } else {
@@ -150,6 +156,9 @@ class MediaScanner(
         val volumes: Set<String>,
     ) {
         var enqueued = 0
+
+        /** この走査で送り待ちに積んだ（積み直した）、大きさが上限を超える動画の行の数 */
+        var largeVideos = 0
 
         /** 積めなかった・書けなかった。消えた事実の判定も全部の突き合わせの印も止める */
         var held = false
@@ -290,6 +299,7 @@ class MediaScanner(
             // 記録を積めなかったときも行は残す —— `Outbox.add` は書けなくてもメモリに持ち、後で送って受理されうる。
             // 印を進めないので、次の契機は同じ行を新しい記録の識別子に付け替えて積み直す
             val queued = queueOriginal(store.originals, Placed(volume, item, content, at), decision, request)
+            if (queued && decision.source == MEDIA_VIDEO_SOURCE && (item.row.sizeBytes ?: 0L) > ORIGINAL_BODY_LIMIT) largeVideos++
             val added = queued && (request == null || outbox.add(request))
             if (!queued) {
                 // 原本の送り待ちを書けなかった。記録も積まず、印を進めず、次の契機に取り直す
@@ -377,6 +387,7 @@ class MediaScanner(
                             markHeld(volume)
                             failedStages[entry.source] = MediaStage.LEDGER
                         }
+                        (item.row.sizeBytes ?: 0L) > ORIGINAL_BODY_LIMIT -> largeVideos++
                     }
                 }
             }

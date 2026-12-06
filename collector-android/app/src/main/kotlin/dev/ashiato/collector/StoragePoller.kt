@@ -52,12 +52,39 @@ class StoragePoller(
     private val executor: ExecutorService = Executors.newSingleThreadExecutor(),
     private val canQuery: () -> Boolean = { true },
     private val onOutcome: (Outcome) -> Unit = {},
+    /** 手元で数えた、サーバの件数にまだ入っていない送れない大きい動画の本数（[LocalUnsavedVideos.count]） */
+    private val localCount: () -> Int = { 0 },
 ) {
     /** 途切れの問い合わせの契機ごとに 1 回。空きも送れない大きい動画も決める。 */
     fun poll() = enqueue(decideStorage = true)
 
     /** 送れない大きい動画の欠けの報告が受け取られた直後に 1 回。件数だけを決め、空きのレベルは決めない。 */
     fun pollUnsaved() = enqueue(decideStorage = false)
+
+    /**
+     * `too_large` の `c01-video` の欠けの報告が [n] 本受け取られた。サーバの件数を読めるまで手元の数えに残し、直後に 1 回読む。
+     * 1 回の送信の回で何本でも呼び手が 1 回にまとめる。
+     */
+    fun reportAccepted(n: Int) {
+        unsavedNotice.addUnread(n)
+        pollUnsaved()
+    }
+
+    /**
+     * 収集アプリの走査が、上限を超える動画を送り待ちに積んだ後に 1 回。**通信しない**。手元の件数でだけ決める
+     * （圏外の間も通知が出る。サーバの件数は最後に読めたものを使う）。
+     */
+    fun pollLocal() {
+        runCatching {
+            executor.execute {
+                runCatching { settleUnsaved(total()) }.onFailure {
+                    log(Telemetry.line("storage_poll_crashed", source = null, error = it.javaClass.simpleName))
+                }
+            }
+        }.onFailure {
+            log(Telemetry.line("storage_poll_crashed", source = null, error = it.javaClass.simpleName))
+        }
+    }
 
     fun shutdown() {
         executor.shutdownNow()
@@ -78,12 +105,20 @@ class StoragePoller(
 
     private fun pollOnce(decideStorage: Boolean) {
         if (!canQuery()) return
+        // 問い合わせを送る時点の控え。送った後に受け取られた報告は、応答の件数に入っていないかもしれないので残す
+        val unreadBefore = unsavedNotice.unread()
         val outcome = query.fetch()
         onOutcome(outcome)
         val dto = parse(outcome)
         if (decideStorage) settleStorage(dto)
-        settleUnsaved(dto?.tooLargeVideos?.count)
+        val server = dto?.tooLargeVideos?.count?.takeIf { it >= 0 }
+        if (server != null) unsavedNotice.settleServer(server, unreadBefore)
+        // 読めなかったときは件数を決めない（保存したサーバの件数も変えない）
+        settleUnsaved(server?.let { total() })
     }
+
+    /** サーバが最後に返した件数 + まだサーバの件数で読めていない手元の本数（D19（仮）） */
+    private fun total(): Int = unsavedNotice.serverCount() + unsavedNotice.unread() + localCount()
 
     private fun settleStorage(dto: StorageDto?) {
         val level = StorageLevel.parse(dto?.level)
@@ -126,17 +161,15 @@ class StoragePoller(
 
 /**
  * 原本の欠けの報告が受け取られたとき、`too_large` の `c01-video` が入っていれば 1 回だけ [onAccepted] を呼ぶ
- * （1 回の送りで何本でも 1 回。届かない間は呼ばれない）。
+ * （1 回の送りで何本でも 1 回。受け取られた報告を渡す。届かない間は呼ばれない）。
  */
-class TooLargeVideoReportListener(private val onAccepted: () -> Unit) : SendListener<MediaMissingReport> {
+class TooLargeVideoReportListener(private val onAccepted: (List<MediaMissingReport>) -> Unit) :
+    SendListener<MediaMissingReport> {
     override fun accepted(items: List<MediaMissingReport>): Boolean {
-        if (items.any { it.logicalSource == VIDEO_SOURCE && it.reason == OriginalMissingReason.TOO_LARGE.wire }) onAccepted()
+        val large = items.filter { it.isTooLargeVideo() }
+        if (large.isNotEmpty()) onAccepted(large)
         return true
     }
 
     override fun rejectedForGood(items: List<MediaMissingReport>): Boolean = true
-
-    private companion object {
-        const val VIDEO_SOURCE = "c01-video"
-    }
 }

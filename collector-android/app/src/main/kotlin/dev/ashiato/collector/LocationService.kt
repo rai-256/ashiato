@@ -103,7 +103,7 @@ open class LocationService : Service() {
     private lateinit var originalPipeline: OriginalPipeline
 
     /** 原本の送り手の糸。**記録の送信の糸とは別**（数 GB を送る間、生存信号と破棄の報告を止めない）。使われるまで作らない */
-    private val originalThread: ExecutorService by lazy { Executors.newSingleThreadExecutor() }
+    private val originalThread: ExecutorService by lazy { newOriginalExecutor() }
     private lateinit var ageClock: AgeClock
     private lateinit var ledger: DropLedger
     private var replacedStart = false
@@ -178,7 +178,13 @@ open class LocationService : Service() {
             executor = outageExecutor,
             canQuery = { destinationGate.maySend },
             onOutcome = setupNotifier::observe,
+            localCount = localUnsavedVideos::count,
         )
+    }
+
+    /** 手元で数える、サーバの件数にまだ入っていない送れない大きい動画（D16・D19（仮））。原本の置き場を開いた後に使う */
+    private val localUnsavedVideos: LocalUnsavedVideos by lazy {
+        LocalUnsavedVideos(mediaStore.originals, originalPipeline.missingOutbox)
     }
     private var flusher: FlushScheduler? = null
 
@@ -346,6 +352,9 @@ open class LocationService : Service() {
         HttpTransport({ Config.baseUrl }, { Config.apiToken }, "/contract")::get
 
     /** 問い合わせ → 決め方 → 通知 → 覚えを直列にする糸（1 本）。同上。 */
+    /** 原本の送り手を回す糸（送る契機の糸とは別）。試験はその場で回す */
+    protected open fun newOriginalExecutor(): ExecutorService = Executors.newSingleThreadExecutor()
+
     protected open fun newOutageExecutor(): ExecutorService = Executors.newSingleThreadExecutor()
 
     /** 送信の刻み。同上。1 本の糸で回す —— 送信が重なると同じ記録を 2 回送る。 */
@@ -736,6 +745,8 @@ open class LocationService : Service() {
                     ),
                     log = { Log.i(TAG, it) },
                     missing = originalPipeline.reporter,
+                    // 上限を超える動画を送り待ちに積んだら、通信せずに手元の件数で通知を決める（D16）
+                    onLargeVideoQueued = storagePoller::pollLocal,
                 )
                 MediaScanDriver(scanner, newMediaTimer(), onOutcome = onOutcome)
             },
@@ -1171,7 +1182,10 @@ open class LocationService : Service() {
             setupNotifier::observe,
         )
         // 送れない大きい動画の欠けの報告が受け取られた回の直後に、件数を 1 回読む（design D16）
-        missingSender.listener = TooLargeVideoReportListener { storagePoller.pollUnsaved() }
+        missingSender.listener = TooLargeVideoReportListener { reports ->
+            localUnsavedVideos.markCounted(reports.map { it.id })
+            storagePoller.reportAccepted(reports.size)
+        }
         val uploader = originalPipeline.uploader(
             newOriginalSource(),
             newOriginalTransport(),

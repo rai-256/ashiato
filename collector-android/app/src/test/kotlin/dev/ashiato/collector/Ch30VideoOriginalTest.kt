@@ -140,6 +140,32 @@ class Ch30VideoOriginalTest {
         assertEquals(0, h.env.originals.all().size)
     }
 
+    // Scenario: 1 GiB を超える動画は、受け取り済みかを問い合わせずに欠けにする
+    @Test
+    fun a_video_over_the_body_limit_is_reported_too_large_without_asking_the_server() {
+        for (unreachable in listOf(false, true)) {
+            val h = OriginalHarness(tmp.newFolder())
+            val limited = OriginalUploader(
+                h.env.originals,
+                h.source,
+                h.transport,
+                h.reporter,
+                OriginalEnvironment(access = { h.access }, unmetered = { true }, now = { h.env.wall }, bodyLimit = 8),
+            )
+            h.video(1, "a video longer than eight bytes")
+            h.scan()
+            h.acceptRecords()
+            h.transport.unreachable = unreachable
+            limited.run()
+            assertTrue("HEAD を送らない（届かない = $unreachable）", h.transport.heads.isEmpty())
+            assertTrue("PUT を送らない（届かない = $unreachable）", h.transport.puts.isEmpty())
+            val report = h.missingReports().single()
+            assertEquals("too_large", report.reason)
+            assertEquals(MEDIA_VIDEO_SOURCE, report.logicalSource)
+            assertEquals("送り待ちの行が無い", 0, h.env.originals.all().size)
+        }
+    }
+
     private fun OriginalHarness.refuseVideos() {
         transport.putStatus = 422
         transport.putBody = """{"error":"video_not_accepted"}"""

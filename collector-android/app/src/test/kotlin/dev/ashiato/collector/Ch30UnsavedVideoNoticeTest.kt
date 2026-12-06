@@ -263,4 +263,150 @@ class Ch30UnsavedVideoNoticeTest {
         assertNull("2 度目で空きの通知だけが消える", storage())
         assertNotNull("送れない大きい動画の通知は残る", unsaved())
     }
+
+    private val gib2 = 2L shl 30
+
+    private fun unsavedPrefs() = UnsavedVideoNotice(app.getSharedPreferences(UnsavedVideoNotice.PREFS, Context.MODE_PRIVATE))
+
+    /** 一覧の大きさが 1 GiB を超える動画を 1 本足し、収集アプリの走査（組み立てを通る）を 1 回走らせる。 */
+    private fun TestableLocationService.scanLargeVideo(id: Long) {
+        mediaListing.dateAddedSec = Instant.now().epochSecond
+        mediaListing.putVideo(PRIMARY, id, "DCIM/Camera/", "VID_$id.mp4", "body $id", size = gib2)
+        // 保存の知らせ（10 秒まとめる）と、起動直後の見直しの両方を進める
+        mediaListing.changed()
+        mediaTimer.advance(OBSERVER_DEBOUNCE_MS + 1)
+    }
+
+    /**
+     * 送信の回を 2 回起こす: 1 回目で記録が受理されて原本が送れる行になり、2 回目で原本の送りが（大きい動画は）欠けの報告を積み、
+     * 同じ回の中でその報告が送られて受け取られる。
+     */
+    private fun TestableLocationService.sendRound() {
+        scheduler.fire()
+        scheduler.fire()
+    }
+
+    private fun title() = text(unsaved()!!, Notification.EXTRA_TITLE)
+
+    @Test
+    fun `自宅のサーバに届かない間に 1 GiB を超える動画を撮ると、届くのを待たずに知らせる`() {
+        // Scenario: 自宅のサーバに届かない間に 1 GiB を超える動画を撮ると、届くのを待たずに知らせる
+        grant()
+        val service = start()
+        val before = service.storageQueries.size
+
+        service.scanLargeVideo(1)
+
+        assertEquals("GET /media/storage は引かない", before, service.storageQueries.size)
+        assertEquals("自宅に保存されていない動画が 1 本あります", title())
+        assertFalse("音つき", silent(unsaved()!!))
+    }
+
+    @Test
+    fun `サーバにすでに送れない動画がある端末でも、届かない間に撮った分で鳴る`() {
+        // Scenario: サーバにすでに送れない動画がある端末でも、届かない間に撮った分で鳴る
+        grant()
+        unsavedPrefs().apply {
+            settleServer(2, 0)
+            save(UnsavedVideoState(sounded = 2, shown = true))
+        }
+        val service = start()
+
+        service.scanLargeVideo(1)
+
+        assertEquals("自宅に保存されていない動画が 3 本あります", title())
+        assertFalse("音つき", silent(unsaved()!!))
+    }
+
+    @Test
+    fun `届かない間に手元で数えて鳴らした動画は、サーバの件数を読んでも二度鳴らない`() = configured {
+        // Scenario: 届かない間に手元で数えて鳴らした動画は、サーバの件数を読んでも二度鳴らない
+        grant()
+        val service = start()
+        service.scanLargeVideo(1)
+        assertFalse("手元で鳴った", silent(unsaved()!!))
+        val before = service.storageQueries.size
+        // 届いた後の送りの回: 欠けの報告が受け取られ、サーバが 1 本を返す
+        service.storageReply = reply(1)
+
+        service.sendRound()
+
+        assertEquals("サーバの件数を 1 回読んだ", before + 1, service.storageQueries.size)
+        assertEquals("自宅に保存されていない動画が 1 本あります", title())
+        assertTrue("二度鳴らない", silent(unsaved()!!))
+    }
+
+    @Test
+    fun `欠けの報告が受け取られた後にサーバの件数を読めないまま、届かない間に撮った分でも鳴る`() = configured {
+        // Scenario: 欠けの報告が受け取られた後にサーバの件数を読めないまま、届かない間に撮った分でも鳴る
+        grant()
+        val service = start()
+        service.scanLargeVideo(1)
+        service.storageReply = Outcome.Unreachable("test")
+        service.sendRound()
+        assertTrue("報告は受け取られた: ${service.posted.map { it.first }}", service.posted.any { it.first == "/media/missing" })
+        assertEquals("直後の読みは失敗し、通知は 1 本のまま", "自宅に保存されていない動画が 1 本あります", title())
+
+        service.scanLargeVideo(2)
+
+        assertEquals("自宅に保存されていない動画が 2 本あります", title())
+        assertFalse("音つき", silent(unsaved()!!))
+    }
+
+    @Test
+    fun `収集アプリを起動し直した後でも、届かない間に撮った分で鳴る`() {
+        // Scenario: 収集アプリを起動し直した後でも、届かない間に撮った分で鳴る
+        grant()
+        unsavedPrefs().apply {
+            settleServer(2, 0)
+            save(UnsavedVideoState(sounded = 2, shown = true))
+        }
+        start()
+        // 起動し直し = 保存した状態を残して、組み立てを作り直す
+        val reborn = start()
+
+        reborn.scanLargeVideo(1)
+
+        assertEquals("自宅に保存されていない動画が 3 本あります", title())
+        assertFalse("音つき", silent(unsaved()!!))
+    }
+
+    @Test
+    fun `応答を返す前に受け取られた報告は、応答がその件数を含まなくても数えから落ちない`() {
+        // 印なし（design D19（仮）。review/spec.md R26・R29）
+        grant()
+        val notice = unsavedPrefs()
+        val p = StoragePoller(
+            // 問い合わせを送った後・応答を返す前に、too_large の c01-video の報告が 1 本受け取られる
+            query = StorageQuery {
+                notice.addUnread(1)
+                reply(0)
+            },
+            storageNotice = StorageNotice(app.getSharedPreferences("n_$prefsName", Context.MODE_PRIVATE)),
+            unsavedNotice = notice,
+            notifier = StorageNotifier(app) { logs += it },
+            log = { logs += it },
+            executor = DirectExecutorService(),
+        )
+
+        p.poll()
+
+        assertEquals("受け取られた後に読めていない本数が残る", 1, notice.unread())
+        assertEquals(0, notice.serverCount())
+        assertEquals("自宅に保存されていない動画が 1 本あります", title())
+
+        // 次の読みが、受け取られた報告を含む件数を返すと、その本数は引かれて二重に数えない
+        val next = StoragePoller(
+            query = StorageQuery { reply(1) },
+            storageNotice = StorageNotice(app.getSharedPreferences("n_$prefsName", Context.MODE_PRIVATE)),
+            unsavedNotice = notice,
+            notifier = StorageNotifier(app) { logs += it },
+            log = { logs += it },
+            executor = DirectExecutorService(),
+        )
+        next.poll()
+        assertEquals(0, notice.unread())
+        assertEquals(1, notice.serverCount())
+        assertEquals("自宅に保存されていない動画が 1 本あります", title())
+    }
 }

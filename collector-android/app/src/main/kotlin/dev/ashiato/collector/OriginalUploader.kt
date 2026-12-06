@@ -102,6 +102,7 @@ private sealed interface First {
  * - 順: 新しい画像 → 新しい動画 → 過去ぶんの画像 → 過去ぶんの動画（新しいものは `queued_at` の古い順、過去ぶんは `date_added` の新しい順）
  * - 通信: `backlog = false` はどの通信でも、`backlog = true` は従量制でない通信のときだけ（動画も同じ。CH30 D2）
  * - 動画を受け取らない前の S-01（`422 video_not_accepted`）には、24 時間は動画の行を飛ばす（画像は送る。D13（仮））
+ * - 一覧の大きさが上限を超える行は、`HEAD` の前に欠け `too_large` にして消す
  * - 送る前に `HEAD` で問い合わせる。受け取り済みなら**ファイルを読まずに**行を消す
  * - 2 回読む: 1 回目でハッシュを確かめ（記録のハッシュと違えば `changed`）、合えば 2 回目で読みながら `PUT`
  * - 応答ごとの扱いと試し直しの間隔は [put] と [headStep]
@@ -277,6 +278,9 @@ private class OriginalExchange(
     private val onOutcome: (Outcome) -> Unit,
 ) {
     fun send(row: OriginalEntry): Step {
+        // 一覧の大きさが上限を超える行は、`HEAD` も `PUT` も送らず欠けにする（上限を超える本文はサーバが受け取れないので、
+        // 受け取り済みのことは無い。届かない間も欠けの報告が積まれ、携帯が手元で数えて知らせられる。CH30 D16）
+        if (row.size > bodyLimit) return settle(row, OriginalMissingReason.TOO_LARGE)
         headStep(row)?.let { return it }
         return when (val first = hashFirst(row)) {
             is First.Stop -> first.step
@@ -302,8 +306,6 @@ private class OriginalExchange(
 
     /** 1 回目の読み。ハッシュを確かめて、読んだバイト数を返す。上限を超えたらそこで読むのをやめる。 */
     private fun hashFirst(row: OriginalEntry): First {
-        // 一覧の大きさが上限を超えていれば開かない（読み直しても受け取られない）
-        if (row.size > bodyLimit) return First.Stop(settle(row, OriginalMissingReason.TOO_LARGE))
         return when (val opened = source.open(row)) {
             is OriginalOpen.Opened -> firstRead(row, opened)
             else -> First.Stop(unopened(row, opened))
