@@ -211,3 +211,46 @@
 - kind: technical
 - 処置: rejected: 指摘の振る舞いは D15（仮）が「失うもの」として選んだ代償そのもので、新しく壊れたものではない。循環は送るたびに件数が増える方向へ戻るので有界（1 周 7 回前後・PC は 5 分ごと）で、記録は捨てず、同じ束を続けて送らない規則も保つ。止める側（同じ 1 件の連続した 413 で印を付ける）を取ると、小さな記録に印が付き携帯では 90 日で捨てられなくなる（R5・R6 が直した壊れ）。反転条件も D15 に書いてあり、確かめは provisional_review の席が持つ。D15 の文と既存の試験（PC `ch34_too_large_small_single_refusal_is_not_marked`、携帯 `どの要求にも413を返す送り先で 1件まで落ちても…`）は変えない
 - 判定: ADDRESSED（re-review 2 @fd0c0972d141d4278c32ab88751263f5ea67ada2）
+
+## final review（ba0f8aa..086701b）
+
+final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超える束）を直す中身は PC と携帯の両方で正しく、R1〜R12 の処置は本物の経路で固定されていた。Critical はなし。直すべきなのは R13（Important）で、R14〜R18 は Minor。
+
+## R13. 契約の文書の「413 を受けたときの扱い」が、処置で変えた規則（D14・D15・64 KiB の下限）に追いついていない
+- 成果物: docs/collector-contract.md
+- 根拠: docs/collector-contract.md:263-269 は「1 件だけの束で断られた行は送らない印を付ける」と条件なしに書いている。実装と spec（openspec/changes/ch34-collector-send-byte-limit/specs/ の desktop・device）は R5・R6・design.md D15 で「本文が 65,536 バイト以下の 1 件の 413 には印を付けない」に変わった。D14（413 の次の束でも、先頭 1 件が半分を超えるときはその 1 件だけを送る）と、D5（2 件以上の束が 413 になると、起動し直すまで束の上限を下げる。下限 64 KiB）も文書に無い。この節はサーバ・PC・携帯の共有の正本と名乗っている（「値を変えるときはこのファイルを先に直す」）ので、小さな 1 件の 413 について実装と逆のことを言っていることになる
+- kind: technical
+- 提案: 「413 を受けたときの扱い」に次の 3 点を足す。65,536 バイトの境目（それ以下の 1 件の 413 には印を付けない）、先頭 1 件の例外（D14）、起動し直すまで下げたままの束の上限（下限 64 KiB）
+
+## R14. 携帯の送れない記録の台帳に、未送信に無い識別子が残り続けることがある（Task-8 F2 が未処置）
+- 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/TooLargeLedger.kt
+- 根拠: collector-android/app/src/main/kotlin/dev/ashiato/collector/TooLargeLedger.kt:31（init で未送信と突き合わせない）・collector-android/app/src/main/kotlin/dev/ashiato/collector/Retention.kt:166- 。台帳から外れる経路は受理と 2 GB の側だけ。印を付けた行がほかの経路で未送信から消えると、識別子が台帳に残る（例: 書けていない `unwritten` の行が異常終了で失われる、読めない行を退避先へ移す）。その後は常駐の通知の「送れない大きな記録 N 件」が下がらず、利用者が直す手段も無い。記録は失われず、起こることは稀（Minor）
+- kind: technical
+- 提案: 起動の見回りで、未送信に無い台帳の識別子を `release` する
+
+## R15. 413 の後の半分の規則の持ち方が PC と携帯で違う。PC は POST の前に消す（Task-3 F3 が未処置）
+- 成果物: crates/collector-windows/src/sender.rs
+- 根拠: crates/collector-windows/src/sender.rs:334 は POST の前に `refused = None` にする。そのため半分にした束が網の失敗で終わると、件数の半分の規則がそこで使い切られる。携帯（collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt:470）は応答が来るまで上限を持ち続ける。バイトの上限は `byte_limit` に残るので影響は小さい。ただし断られた束が 128 KiB 未満のときは、64 KiB の下限のせいで、網の失敗の次の契機に断られた束と同じ大きさの束を送りうる（「同じ束を 2 回続けて送らない」に触れうる。Minor）
+- kind: technical
+- 提案: PC も応答を受けてから `refused` を消す
+
+## R16. 送らない理由とバイト数の持ち方が PC と携帯で揃っていない（Task-3 F1、Task-4 F1・F2 が未処置）
+- 成果物: crates/collector-windows/src/sender.rs / crates/collector-windows/src/too_large_notice.rs
+- 根拠: crates/collector-windows/src/sender.rs:218 は理由を持たず、バイト数が `INGEST_BODY_LIMIT_BYTES` を超えるかで逆算している。記録するバイト数の定義も経路で違う（上限を超える行は sender.rs:306 の `len + 2`＝本文、413 の行は sender.rs:389 の `body.len() - 2`＝行の長さ）。携帯はどちらも本文のバイト数。ログの種別に design.md D8 に無い `mixed` がある（crates/collector-windows/src/too_large_notice.rs:120）。Minor
+- kind: technical
+- 提案: 理由を明示して持ち、バイト数は本文の長さに揃える。`mixed` を残すなら D8 に追記する
+
+## R17. Task の Minor のうち、試験の弱さが 3 つ残っている（Task-4 F3・Task-5 F2・Task-6 F1）
+- 成果物: crates/collector-windows/src/runtime.rs / crates/collector-windows/src/history/collect.rs / tools/smoke.d/202612051300_ch34-send-byte-limit.sh
+- 根拠:
+  - crates/collector-windows/src/runtime.rs の `ch34_notice_runtime_restart_does_not_notify_again` は、rt2 で同じ行に印が付き直したこと（`rt2.ingest.too_large().count == 1`）を見ていない。印が付かずに終わっても通る
+  - crates/collector-windows/src/history/collect.rs:1335 の `n * 2 > 262_144 / 2` は実質 n > 65,536 で、注記の意味も逆（「多すぎない」でなく「少なすぎない」）。定数を大きく下げても落ちない
+  - 縦串（tools/smoke.d/202612051300_ch34-send-byte-limit.sh とその道具）は、「消えた」記録 1 件が 340 KB 前後であることを見ていない。直列化が小さくなっても縦串は緑のままになる
+- kind: technical
+- 提案: 1 つ目は rt2 の印の件数を見る。2 つ目は 1 行のバイト数の上下を直接確かめ、注記を直す。3 つ目は送った束の本文のバイト数（2 MiB を超える分を積んだこと）を確かめる
+
+## R18. 起動し直すと送らない印（メモリ）が消え、印の行が普通の束に戻って再び 413 → 割り直しの間に束の上限が起動し直すまで下がる。この代償が design に書かれていない
+- 成果物: openspec/changes/ch34-collector-send-byte-limit/design.md
+- 根拠: openspec/changes/ch34-collector-send-byte-limit/design.md の D5・D6。D6 の「起動し直すと送り直す」の副作用で、PC・携帯とも同じ仕組み（crates/collector-windows/src/sender.rs・collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt）。許せる範囲だが、意図した代償なら明記がない（Minor）
+- kind: technical
+- 提案: D5 か D6 の「失うもの」に一行足す
