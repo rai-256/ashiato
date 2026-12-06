@@ -1,6 +1,6 @@
 # CH33 実装タスク — 携帯の未送信を期限では捨てず、端末の空きが本当に足りないときだけ捨てる
 
-読む順: `docs/changes/CH33.md`（依頼の逐語・壊してはいけないもの・完了の判定）→ `deep.md`（Q1〜Q8）→ このファイル → `specs/device-collection/spec.md` → `specs/collection-coverage/spec.md` → `design.md` → `premises.md` → `CLAUDE.md`。
+読む順: `docs/changes/CH33.md`（依頼の逐語・壊してはいけないもの・完了の判定）→ `deep.md`（Q1〜Q9）→ このファイル → `specs/device-collection/spec.md` → `specs/collection-coverage/spec.md` → `design.md` → `premises.md` → `CLAUDE.md`。
 
 検証は各タスクの本文に書いてある。「動いた」ではなくコマンドと終了コードで判定する。gradle の検証は、試験を走らせた後に結果の XML の `<testcase ` の数が下限以上かを同じコマンドの中で見る（0 本でも rc=0 になるため）。
 一時ファイルは `$TMPDIR` に書く（`/tmp` の固定名を使わない）。
@@ -8,44 +8,44 @@
 ## Global Constraints
 
 - **テストには `// Scenario: <名前>` の印を置く。** `scripts/check_scenarios.py` が spec の全 Scenario と突き合わせる。印の名前は spec の `#### Scenario:` と**一字一句合わせる**
-- **この change で新しく印を置く Scenario は 45 本**（`python3 scripts/check_scenarios.py . ch33-outbox-keep-until-storage-low` の「担保の無い Scenario」と同じ 45 本）。全部このファイルのどこかの Task が名指しする。
+- **この change で新しく印を置く Scenario は 47 本**（`python3 scripts/check_scenarios.py . ch33-outbox-keep-until-storage-low` の「担保の無い Scenario」と同じ 47 本）。全部このファイルのどこかの Task が名指しする。
   名前を変えずに ADDED・MODIFIED に移した Scenario（`生存信号は上限を超えても捨てられない`・`常駐の通知に未送信の日数が出る`・`上限で捨てると範囲と件数と理由の報告が積まれる`・`測定記録も保持の上限で捨てられ破棄として報告される`・
   `原本の欠けの報告は上限を超えても捨てられない`・`記録が未送信から破棄されると原本も欠けになる`・`原本の送り待ちは 90 日を過ぎても捨てない`・ST50 と ST56 の知らせ・送り先の保留の Scenario など）は、**名前を変えず印を残し**、確かめる中身を spec の今の文に合わせる
 - **印を消す Scenario（正典から消える）は 15 本**: `端末に積んでから 90 日を超えた記録は捨てられる`・`90 日に届かない記録は捨てられない`・`2 GB を超えると積んだ順の古いものから捨てられる`・`到達できても断られ続ける未送信にも上限がかかる`・`出来事の時刻が古くても積んだばかりの記録は捨てられない`・`時計が先へ飛んでも 90 日の側では捨てない`・`再起動をまたぐ長い空白は 90 日に数えない`・`再起動をまたぐ 30 日以内の空白は 90 日に数える`・`再起動をまたいで時計が戻っても経過は減らない`・`上限の 7 日前に音の鳴る通知が出る`・`83 日を過ぎても同じ通知は鳴り直さない`・`送り切った後の次の長い圏外ではまた鳴る`・`契約の版で止まっている間の 7 日前の知らせは更新を促す`・`読めない 200 の答えが続いて止まっている間の 7 日前の知らせは網の確認を添える`・`契約の版で残した記録も 90 日を超えると捨てられ、破棄として報告される`。
   `ElapsedClockTest.kt` の時計の 4 本は `AgeClock` の試験として残してよい（印だけを消す。時計の扱いは Task 4 の常駐の通知の 4 本が spec で固定する）
 - **本人の決定（下流は変えない）**: 90 日の期限では捨てない / 空きが本当に足りないときだけ古い順に捨てる / 届いていないことを早く・繰り返し知らせる / 破棄の報告（どの端末が・なぜ・1 時間ごとの件数）は残す（CH33 の依頼）。
-  深掘りの答え: Q1〜Q8 は `deep.md`（この版は推奨で先に書いた。答えが推奨と違えば上流が直す）。仮: D1〜D11・D14（反転条件は `design.md`）。仮の反転条件のうち spec を破るもの（D11 の「新しい記録を先に送る」）は人間に返す
+  深掘りの答え: Q1〜Q9 は `deep.md`（Q1〜Q8 は推奨のまま。Q9 は第 2 回の本人の答えで、空き容量は 2 つの読み方の大きい方＝D1。仮ではない）。仮: D2〜D11・D14（反転条件は `design.md`）。仮の反転条件のうち spec を破るもの（D11 の「新しい記録を先に送る」）は人間に返す
 - **値は `RetentionPolicy` にだけ置く**（D12）: 空きの下限の比率 0.02・近づいた線の倍率 2・届いていない判定 24 時間・時間帯 8 時〜21 時。90 日・2 GiB・83 日の値と、`LocationService.kt` の「あと N 日」の計算は消す
-- **空き容量は差し替えられる口の後ろに置く**（`FixSource` と同じ形）。単体の試験は本物の端末の空きに依らない。本物の読み方は D1（仮）と Task 1 の実測
+- **空き容量は差し替えられる口の後ろに置く**（`FixSource` と同じ形）。単体の試験は本物の端末の空きに依らない。本物の読み方は D1（2 つの読み方の大きい方。深掘り Q9 の本人の答えなので下流は変えない）と Task 1 の実測
 - **サーバ（`crates/`）・`migrations/`・`web/`・PC の収集アプリ（`crates/collector-windows`）に触れない**（Q1 の推奨）。破棄の報告の送る形（`docs/collector-contract.md` の §破棄の報告の欄と値）を変えない。理由の値は `bytes` を使い、`DropReason.AGE` は消さない（D4（仮））
 - **ログに位置の値・原文・空き容量の具体の値を出さない。** 出すのは件数・種別・理由の値だけ（製造準備 A-2）
 - **新しい依存を足さない。** 通知は `NotificationManager`、空きは `StorageManager` / `StatFs`（Android の標準）
 - **長いコマンドは `scripts/quiet-run`**（gradle・エミュレータ）。直している途中は `--tests '*<クラス>*'` に絞り、通ったら Task 10 の全体を走らせる
 - **各 Task の終わりに単体の試験の置き場全体が組み立てられること**（gradle は試験の置き場を丸ごと組み立てるので、後の Task が中身を直す試験も、欄を消した Task のうちに参照を直す）
 
-## Task 1: 空き容量の読み方をエミュレータで実測する（D1（仮）・D2（仮）。値を決める Task より前）
+## Task 1: 空き容量の読み方をエミュレータで実測する（D1・D2（仮）。値を決める Task より前）
 
 - [ ] 1.1 `collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/Ch33StorageSpaceInstrumentedTest.kt` を足す（印なし。測るだけの試験）。
   アプリの `cacheDir` に 200 MB のファイルを書いた前後と、`filesDir` に 500 MB のファイルを書いた前後で、`StorageManager.getAllocatableBytes(getUuidForPath(filesDir))`・`StatFs(filesDir).availableBytes`・`StatFs(filesDir).totalBytes` を読み、
-  値を `Log.i` に件数と同じ扱いで出す（試験の端末の値で、本人の値ではない）。確かめる: 500 MB を書くと 2 つの読み方の空きがどちらも 400 MB 以上減る / キャッシュを書いた後は `getAllocatableBytes` が `availableBytes` 以上 / 書いたファイルは試験の終わりに消す。
-  結果を `premises.md` の「`StatFs.availableBytes` は OS が消せるキャッシュを空きに数えない」の行に写し、確かさを 4 にし、D1（仮）の反転条件に当たるかを `design.md` の D1 の下に 1 行で書く
+  値を `Log.i` に件数と同じ扱いで出す（試験の端末の値で、本人の値ではない）。確かめる: 500 MB を書くと 2 つの読み方の空きがどちらも 400 MB 以上減る / キャッシュを書いた前後で `getAllocatableBytes` が `availableBytes` より小さく出たかを記録する（小さく出ても試験は落とさない。D1 は大きい方を取る）/ 書いたファイルは試験の終わりに消す。
+  結果を `premises.md` の「`StatFs.availableBytes` は OS が消せるキャッシュを空きに数えない」の行に写し、確かさを 4 にし、A が B より小さく出たかと、D1 の反転条件（大きい方が空きを示すのに書き込みが失敗する。当たれば人間に返す）に当たるかを `design.md` の D1 の下に 1 行で書く
   検証: `scripts/quiet-run emu -- env ONLY=dev.ashiato.collector.Ch33StorageSpaceInstrumentedTest tools/android-emulator.sh` rc=0 /
   `bash -c 'grep -E "getAllocatableBytes|availableBytes" openspec/changes/ch33-outbox-keep-until-storage-low/premises.md | grep -q "| 4 |"'` rc=0
 
-## Task 2: 期限で捨てず、空きが足りないときだけ要る分を捨てる（D1（仮）〜D3（仮）・D12）
+## Task 2: 期限で捨てず、空きが足りないときだけ要る分を捨てる（D1・D2（仮）・D3（仮）・D12）
 
-- [ ] 2.1 空き容量の口（例 `StorageSpace`: 空き容量と全容量を返す。読めなければ null）と、その Android の実装（D1（仮）の読み方）を足す。`RetentionPolicy` を D12 の値に替える（`maxAgeMs`・`maxBytes`・`alertAgeMs` を消す）。
+- [ ] 2.1 空き容量の口（例 `StorageSpace`: 2 つの読み方の空き容量と全容量を返す。読めなかった読み方は null）と、その Android の実装（D1: `getAllocatableBytes` と `StatFs.availableBytes`）を足す。空き容量は 2 つの大きい方、片方が null なら読めた方、両方 null なら読めない回とする（D1・深掘り Q9）。`RetentionPolicy` を D12 の値に替える（`maxAgeMs`・`maxBytes`・`alertAgeMs` を消す）。
   `Retention.enforce` を、期限で捨てず、空き < 下限 かつ 未送信の記録のバイト ≥ 不足分 のときだけ `dropUntilBytes(未送信のバイト − 不足分)` で捨てる形にする（D3（仮））。空きが読めない回は捨てずに、ログに種別を 1 回だけ残す。
   捨てた理由は `DropReason.BYTES`（D4（仮））。`Retention` の頭の注記と `RetentionPolicy` の注記を新しい規則に書き直す。
   **消した欄を使う箇所を同じ Task で直す**（試験の置き場が組み立てられるように）: main の `LocationService.kt` の「あと N 日」の計算と `Retention.kt` の `RetentionNotifier` の 83 日の判定は消すだけにする（新しい知らせは Task 4・6 で足す）。
   test の `DropReportTest.kt`・`UnreadableLineTest.kt`・`OriginalLedgerTest.kt`（`原本の送り待ちは 90 日を過ぎても捨てない`・`記録が未送信から破棄されると原本も欠けになる`・`原本の欠けの報告は上限を超えても捨てられない` の試験）・`RetentionNotifierTest.kt`・`St50ContractNoticeTest.kt` の欄の参照は、空き容量の口と新しい欄に替える（中身の直しは Task 3・4・6・7）
   テスト（`RetentionTest.kt` を書き直す。空き容量の口は偽物）: `端末に積んでから 90 日を超えた記録も捨てられない`・`断られ続ける未送信も期限では捨てられない`・`空きが下限を切り未送信が不足分以上あると、不足分だけ捨てられる`・
   `空きが足りずに捨てるときは、出来事の時刻でなく積んだ順の古いものから捨てられる`（出来事の時刻と積んだ順が逆の材料で）・`写真が空きの大半を占めていても、未送信を捨てれば下限に戻るなら不足分だけ捨てる`・
-  `未送信を全部捨てても空きが下限に戻らないときは 1 件も捨てない`・`空きが下限以上なら未送信が多くても捨てない`・`空き容量を読めない回は 1 件も捨てない`・`空きの下限は端末の全容量に比例する`・
+  `未送信を全部捨てても空きが下限に戻らないときは 1 件も捨てない`・`空きが下限以上なら未送信が多くても捨てない`・`空き容量の 2 つの読み方が食い違うときは、大きい方で判定する`・`空き容量の片方の読み方だけ読めないときは、読めた方で判定する`・`空き容量を読めない回は 1 件も捨てない`・`空きの下限は端末の全容量に比例する`・
   `写真の原本は未送信のバイトに数えない`・`空きが足りずに捨てた記録は理由「容量の上限で捨てた」で報告される`・`生存信号は上限を超えても捨てられない`・`破棄の報告は上限を超えても捨てられない`・`破棄の範囲は別のソースの記録で閉じない`（今の印のまま、空きが足りずに捨てる形に直す）。
   `St50SenderTest.kt` の `契約の版で残した記録も 90 日を超えると捨てられ、破棄として報告される` の試験を、`契約の版で残した記録も期限では捨てられない` と `契約の版で残した記録も、空きが足りないときは捨てられ破棄として報告される` の 2 本に替える。
   `LocationServiceTest.kt` の `到達できても断られ続ける未送信にも上限がかかる` の印と試験を消す（期限で捨てないことは RetentionTest が持つ）。消える印のうち `RetentionTest.kt` の 5 本も消す
-  検証: `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*RetentionTest*" --tests "*St50SenderTest*" --tests "*LocationServiceTest*" && test "$(grep -c "<testcase " collector-android/app/build/test-results/testDebugUnitTest/TEST-dev.ashiato.collector.RetentionTest.xml)" -ge 16 && test "$(grep -c "<testcase " collector-android/app/build/test-results/testDebugUnitTest/TEST-dev.ashiato.collector.St50SenderTest.xml)" -ge 23'` rc=0 /
+  検証: `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*RetentionTest*" --tests "*St50SenderTest*" --tests "*LocationServiceTest*" && test "$(grep -c "<testcase " collector-android/app/build/test-results/testDebugUnitTest/TEST-dev.ashiato.collector.RetentionTest.xml)" -ge 18 && test "$(grep -c "<testcase " collector-android/app/build/test-results/testDebugUnitTest/TEST-dev.ashiato.collector.St50SenderTest.xml)" -ge 23'` rc=0 /
   `bash -c '! grep -rnE "maxAgeMs|alertAgeMs" collector-android/app/src && ! grep -rnE "90 \* AgeClock" collector-android/app/src/main'` rc=0（試験は 90 日を超えて時計を進めてよい）
   絞った検証: `scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*RetentionTest*"` rc=0
 
@@ -123,7 +123,7 @@
 
 ## Task 10: 全体と壊してはいけないもの
 
-- [ ] 10.1 全体を走らせる。新しい印 45 本がそろうことを `check_scenarios.py` で、消える印 15 本が `collector-android` に残っていないことを grep で見る（`check_scenarios.py` は spec に無い名前の印を warn にしか出さない）
+- [ ] 10.1 全体を走らせる。新しい印 47 本がそろうことを `check_scenarios.py` で、消える印 15 本が `collector-android` に残っていないことを grep で見る（`check_scenarios.py` は spec に無い名前の印を warn にしか出さない）
   検証: `python3 scripts/check_scenarios.py . ch33-outbox-keep-until-storage-low` rc=0 /
   `bash -c '! grep -rnE "Scenario: (端末に積んでから 90 日を超えた記録は捨てられる|90 日に届かない記録は捨てられない|2 GB を超えると積んだ順の古いものから捨てられる|到達できても断られ続ける未送信にも上限がかかる|出来事の時刻が古くても積んだばかりの記録は捨てられない|時計が先へ飛んでも 90 日の側では捨てない|再起動をまたぐ長い空白は 90 日に数えない|再起動をまたぐ 30 日以内の空白は 90 日に数える|再起動をまたいで時計が戻っても経過は減らない|上限の 7 日前に音の鳴る通知が出る|83 日を過ぎても同じ通知は鳴り直さない|送り切った後の次の長い圏外ではまた鳴る|契約の版で止まっている間の 7 日前の知らせは更新を促す|読めない 200 の答えが続いて止まっている間の 7 日前の知らせは網の確認を添える|契約の版で残した記録も 90 日を超えると捨てられ、破棄として報告される)$" collector-android/app/src'` rc=0 /
   `scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android detekt :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest` rc=0 /

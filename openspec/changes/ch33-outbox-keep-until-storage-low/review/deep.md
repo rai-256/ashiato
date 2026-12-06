@@ -106,7 +106,8 @@ P の中で失う側が残るものは指摘する（P は失わない側が高�
 - kind: premise
 - loss: discarded
 - 提案: `StatFs.availableBytes` は OS が消せるキャッシュを空きに数えない（`StorageManager.getAllocatableBytes` は数える）ので、実際より空きが少なく見えて捨て始めうる。どの値を読むかを、エミュレータで空きを埋めて実測してから決める（確かさ 4 にする）。実測するまでは、捨てる規則を確かめが済んでいないと premises.md に書き、tasks に実測の項目を置く
-- 処置: fixed D1 仮
+- 処置: escalated
+- 経緯（2026-12-06）: 前は `fixed D1 仮`（getAllocatableBytes で読む仮の決定）。別の席（provisional-review.md）が否とし、台帳から外して深掘り第 2 回の Q9 で本人に問うた。答えは「2 つの読み方の大きい方を空きとする」で、design の D1（仮でない）に写した
 - 経緯（問いの段の処置。書式を直す前）: fixed: premises.md に getAllocatableBytes の行と、実測を tasks に置いて確かさ 4 にしてから値を決める旨を書いた。Q4 の context にも書いた
 
 ## R11. Q1 の「書き出しの説明が変わる」は、書き出しに破棄の理由の説明が無いので当たらない

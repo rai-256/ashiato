@@ -194,4 +194,27 @@ REMOVED 3 本で正典から消える Scenario はちょうど 14 本で、tasks
 - 観点 6: 該当なし（`spec --draft`。答えの写しの確かめではない）
 - 観点 8: R16
 
-観点 7: 該当なし（spec_overlap.py candidates が 0 件）
+## 観点 7: 走っている change との前提関係
+- ch30-store-video-originals / 画像の原本は写しを作らず、送るときに端末から読んで D-02 へ送る: 前提（この change はこの Requirement を MODIFIED で丸ごと書き直し（本文の「90 日かつ 2 GB」の 2 文を空きの規則に変える）、相手は同じ Requirement を REMOVED にして同じ 2 文を「端末に積んでから 90 日かつ 2 GB」のまま新しい名前の ADDED へ移す。相手が先なら MODIFIED の先が無く archive が落ち、こちらが先なら相手の REMOVED が書き直された塊に当たって `spec_merge.py` が止まり、どちらの順でも独立には入らない → R18）
+- ch34-collector-send-byte-limit / 到達できるとき未送信の記録をまとめて送る: 独立（この change はこの Requirement を delta に持たず、proposal:66 で Scenario の「保持の上限を超えていない状態で」を残すと書くだけ。相手が変えるのは「1 回の送信に載る件数」の定義・413 の扱い・★ の注記・Scenario の WHEN の 413 の除外で、その句（相手の delta:300）は変えない。ただし両者は別の Requirement で絡む → R19）
+
+## R18. CH30 が同じ Requirement を REMOVED にして 90 日・2 GB の文を新しい名前へ移すので、CH33 の MODIFIED がどちらの順でも archive で止まる（requires に CH30 が無い）（重大度: 中）
+- 成果物: openspec/changes/ch33-outbox-keep-until-storage-low/specs/device-collection/spec.md
+- 根拠: 自分 `specs/device-collection/spec.md:842-849`（MODIFIED。`:846` で置き場の説明を空きの規則に変え、`:849` の「動画の原本を送らない」と `:863` の Scenario「動画を撮るとメタだけが入り原本は送られない」を残す）。
+  相手 `git show origin/docs/ch30-upstream:openspec/changes/ch30-store-video-originals/specs/device-collection/spec.md` の `:389`（同じ名前を REMOVED）と `:149-154`（ADDED「画像と動画の原本は写しを作らず、…」に「端末に積んでから 90 日かつ 2 GB」「90 日・2 GB の上限で捨てない」をそのまま移す）。
+  `docs/changes/CH33.md:5` は `requires: []`。`scripts/spec_merge.py:21`（REMOVED で正典が変わった → rc=1）。`python3 scripts/spec_overlap.py check` はこの判定で落ちる
+- kind: technical
+- 提案: `docs/changes/CH33.md` の requires に CH30 を足す（CH30 は CH29 の後で先に走っている）。CH30 の archive の後に、この change の MODIFIED の先を「画像と動画の原本は写しを作らず、送るときに端末から読んで D-02 へ送る」に変え、
+  動画の条項と Scenario は CH30 の版に合わせ、`base/device-collection.md` の塊を取り直す。逆の順（CH30 の requires に CH33）を選ぶなら、CH30 の ADDED に 90 日・2 GB の文を移さないよう CH30 の側で直す
+- 処置: fixed deep.md （docs/changes/CH33.md の requires に CH30 を足し、deep.md の「走っている change との順」に記録した。順の付け方で要件は変わらない。MODIFIED の先の付け替えと base の取り直しは、CH30 の archive の後・この change の archive の前に、`spec_merge.py` が止めた所で直す）
+
+## R19. CH34 の ADDED 2 本が、この change が REMOVED にする 90 日の規則と 83 日の知らせを名指して足すのに、この change の proposal・design は CH34 に触れていない（`spec_overlap.py` の網に掛からない）（重大度: 中）
+- 成果物: openspec/changes/ch33-outbox-keep-until-storage-low/proposal.md
+- 根拠: 相手 `origin/docs/ch34-upstream` の delta `:99-148`（ADDED「携帯で 1 件だけで送れない記録は、未送信に残し、積んでからの日数では捨てない」。`:103` が Requirement「端末の未送信は、端末に積んでから 90 日かつ 2 GB を上限に保持する」を名指し、`:127` は「後ろの 90 日を超えた記録は捨てられる」）と `:150-196`（ADDED「…大きな記録の件数を知らせる」。`:186` は「83 日に達すると知らせが鳴る」）。
+  この change はその 2 本の土台を REMOVED にする（`specs/device-collection/spec.md:1077`・`:1082`）が、名前が違うので候補に出ない（`spec_overlap.py` は相手の ADDED / MODIFIED の名前を自分が含むときだけ拾う）。
+  相手の `docs/handoff/CH33.md`（`origin/docs/ch34-upstream`）は、この change に 4 つ（台帳を消さない・常駐の日数から台帳を外す・「サーバが受け取らない記録」の N に台帳の件数を入れる・CH34 が先に archive したら 2 本を MODIFIED で直す）を申し送っている。
+  この change の `proposal.md:67-68` の「走っている change との重なり」は ch21・ch29・st45 だけを挙げ、ch30・ch34 が無い
+- kind: technical
+- 提案: proposal の重なりに ch30・ch34 を足し、design に「CH34 が先に archive したら、archive の前に CH34 の ADDED 2 本を MODIFIED にして 90 日・83 日・理由「2 GB を超えた」に依る文と Scenario を空きの規則に合わせる」と、申し送りの 1〜3 を下流の Task に置くかを書く。
+  後から入る側が直す形を相手が既に取っているので、順を固めたいときだけ requires で並べる（固めないなら観点 7 の判定は独立のまま）
+- 処置: rejected: 指摘の中身（台帳を消さない・常駐の日数から外す・N に台帳の件数・CH34 が先に archive したら 2 本を MODIFIED で直す）は、CH34 が `docs/handoff/CH33.md` に「後から merge する側が合わせる」として既に申し送っており、CH34 の merge で main に入ればこの change の下流と archive に機械が届ける。合意済みの仕様（proposal・design）に同じことを写すと、本人の答えに依らない変更になって合意を聞き直すことになるので、ここでは写さない。順は固めない（観点 7 の判定は独立のまま）
