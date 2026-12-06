@@ -87,6 +87,7 @@
 - 判定: ADDRESSED（re-review 3 @e0cf4af86c1a43e47e8fce167cb61b222e8e98bb）
 - 判定: ADDRESSED（re-review 5 @f6eaacdaf6d3a446f49c6fe0067b20dd6a50d4aa）
 - 判定: ADDRESSED（re-review 6 @f240b0789e8a70374747bdb37a63e15063289076）
+- 判定: ADDRESSED（re-review 7 @ef99309a32f13532471e20e60de58330ffc8b96b）
 
 ## R3. 413 の次の束で、先頭の 1 件が断られた束の半分を超えると、その 1 件を単独で送り「バイト数の半分以下」を破る（PC で再現）
 - 成果物: `crates/collector-windows/src/sender.rs:313` / `specs/desktop-collection/spec.md`（Requirement「…束を小さくして後ろを流す」）
@@ -168,6 +169,7 @@
 - 判定: ADDRESSED（re-review 3 @e0cf4af86c1a43e47e8fce167cb61b222e8e98bb）
 - 判定: ADDRESSED（re-review 5 @f6eaacdaf6d3a446f49c6fe0067b20dd6a50d4aa）
 - 判定: ADDRESSED（re-review 6 @f240b0789e8a70374747bdb37a63e15063289076）
+- 判定: ADDRESSED（re-review 7 @ef99309a32f13532471e20e60de58330ffc8b96b）
 
 ## R6. Android has the same flaw as Windows: a 413 on a one-row batch is taken to mean the row is too large. The difference is that `hold` also writes the row to TooLargeLedger, which survives restarts and exempts the row from the 90-day retention drop. `nextCountCap = maxOf(1, batch.size / 2)` has no lower bound, so a 413 that keeps coming back for reasons unrelated to size records small rows in the persistent ledger. Fix: in `tooLargeVerdict`, only `hold` a one-row batch when the body is clearly large (for example, above MIN_BATCH_BYTES), or keep the count cap from falling below a minimum.
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt:437
@@ -177,6 +179,7 @@
 - 処置: fixed D15 仮 —— R5 と同じ規則を携帯の `tooLargeVerdict` に入れた（本文が `MIN_BATCH_BYTES` 以下の 1 件の束の 413 は `hold` しない＝台帳にも載らない）。1 件の束の 413 を小さな行で表していた `Ch34RetentionTest` の 4 本は、行を 100,000 バイトにした
 - 判定: ADDRESSED（re-review 1 @73deb221bd3a43225f3be028e13428e1b3d128f9）
 - 判定: ADDRESSED（re-review 6 @f240b0789e8a70374747bdb37a63e15063289076）
+- 判定: ADDRESSED（re-review 7 @ef99309a32f13532471e20e60de58330ffc8b96b）
 
 ## R7. On Android, the "未送信 N 日分" day count in the contract-version notice still includes rows held in the ledger. `oldestUnsentDays` uses `records.oldest()` as before. This change makes held rows immune to the 90-day drop, so they now stay at the head of the queue forever and the day count keeps rising past 90. RetentionNotifier skips them with `held`, and the PC side (D7) skips them too, but this path does not. Fix: like RetentionNotifier, compute the oldest row with `headStored(1, skip = tooLargeLedger.ids())`.
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/ContractNotifier.kt:55
@@ -194,6 +197,7 @@
 - 処置: fixed 7.1 —— 再現した（版で断られた行が当たり直しの 1 件の束で 413 → 次の契機で `rejectedByVersion` が偽になる）。当たり直しの行を `versionRejected.firstOrNull { it !in tooLarge }` で選び、送らない印の行を読めないことを「未送信に無い」と取り違えないようにした。spec に文と Scenario、`Ch34SenderTest.kt` に試験を足した
 - 判定: ADDRESSED（re-review 1 @73deb221bd3a43225f3be028e13428e1b3d128f9）
 - 判定: ADDRESSED（re-review 6 @f240b0789e8a70374747bdb37a63e15063289076）
+- 判定: ADDRESSED（re-review 7 @ef99309a32f13532471e20e60de58330ffc8b96b）
 
 ## R9. Rows that the heartbeat sender (`Sender::heartbeat()`) marks as withheld are never logged or shown in a notice. The runtime only reads `self.ingest.too_large()`. Heartbeat rows that are over the limit or refused one at a time with 413 just sit in the heartbeat outbox with nobody told. Fix: also read the heartbeat sender's `too_large()` and pass it to `held_line` / the notice, or at least log it.
 - 成果物: crates/collector-windows/src/runtime.rs:1156
@@ -267,6 +271,7 @@ final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超�
 - 判定: ADDRESSED（re-review 3 @e0cf4af86c1a43e47e8fce167cb61b222e8e98bb）
 - 判定: ADDRESSED（re-review 5 @f6eaacdaf6d3a446f49c6fe0067b20dd6a50d4aa）
 - 判定: ADDRESSED（re-review 6 @f240b0789e8a70374747bdb37a63e15063289076）
+- 判定: ADDRESSED（re-review 7 @ef99309a32f13532471e20e60de58330ffc8b96b）
 
 ## R16. 送らない理由とバイト数の持ち方が PC と携帯で揃っていない（Task-3 F1、Task-4 F1・F2 が未処置）
 - 成果物: crates/collector-windows/src/sender.rs / crates/collector-windows/src/too_large_notice.rs
@@ -277,6 +282,7 @@ final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超�
 - 判定: ADDRESSED（re-review 3 @e0cf4af86c1a43e47e8fce167cb61b222e8e98bb）
 - 判定: ADDRESSED（re-review 5 @f6eaacdaf6d3a446f49c6fe0067b20dd6a50d4aa）
 - 判定: ADDRESSED（re-review 6 @f240b0789e8a70374747bdb37a63e15063289076）
+- 判定: ADDRESSED（re-review 7 @ef99309a32f13532471e20e60de58330ffc8b96b）
 
 ## R17. Task の Minor のうち、試験の弱さが 3 つ残っている（Task-4 F3・Task-5 F2・Task-6 F1）
 - 成果物: crates/collector-windows/src/runtime.rs / crates/collector-windows/src/history/collect.rs / tools/smoke.d/202612051300_ch34-send-byte-limit.sh
@@ -329,6 +335,7 @@ final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超�
 - 処置: fixed 3.1 —— `g.sent > halved` は半分の束がちょうど 50 件だと残りも 50 件で同じく落ちるので採らず、意図そのものを書いた: 応答の後の束の本文が断られた束の半分を超える（規則が残っていれば半分に収まる。残りの件数がどうであれ、半分の件数以上の行の束は括弧と区切りのぶん半分を超える）こと、残りが 1 つの束で送られて未送信が空になること。`cargo test -p ashiato-collector-windows ch34_too_large` 17 本 PASS
 - 判定: ADDRESSED（re-review 5 @f6eaacdaf6d3a446f49c6fe0067b20dd6a50d4aa）
 - 判定: ADDRESSED（re-review 6 @f240b0789e8a70374747bdb37a63e15063289076）
+- 判定: ADDRESSED（re-review 7 @ef99309a32f13532471e20e60de58330ffc8b96b）
 
 ## R22. 送らない印のログ `send_too_large_held` が、送る要求を出さない契機（送り先が無効・系統の不一致で `send_at` が早く戻る経路）では出ないことが、design にも spec にも書かれていない（Task-4 の ⚠️ が未決着）
 - 成果物: openspec/changes/ch34-collector-send-byte-limit/design.md D7
@@ -395,6 +402,7 @@ final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超�
 - 提案: PC の試験の `DAY` を `86_400` の直書きにする（携帯と同じ形）。または `assert_eq!(RETRY_413_AFTER_SEC, 86_400)` を 1 本置く（`heartbeat.rs:336` の `HISTORY_EXPECTED_GAP_SEC` と同じ形）。
 - 処置: fixed 11.1 —— PC の試験の `DAY` を定数から写さず `86_400` の直書きにした（`sender.rs` の tests。携帯と同じ形）。`RETRY_413_AFTER_SEC` を `60 * 60` にすると `ch34_single413_resend_refused_again_waits_another_24_hours` が落ちる（`cargo test -p ashiato-collector-windows --lib ch34_single413_` → 12 passed / 1 failed）
 - 判定: ADDRESSED（re-review 6 @f240b0789e8a70374747bdb37a63e15063289076）
+- 判定: ADDRESSED（re-review 7 @ef99309a32f13532471e20e60de58330ffc8b96b）
 
 ## R24. 印を付けた時に時計が進んでいて後で戻ると、413 の印の記録の送り直しが「戻った幅＋24 時間」遅れる（PC・携帯。失いはしない）
 
@@ -410,6 +418,7 @@ final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超�
 - 提案: 24 時間の待ちを単調な時計で測る（PC は `std::time::Instant`、携帯は `SystemClock.elapsedRealtime`）。どちらもメモリだけの値なので、起動をまたがない今の持ち方と合う。または、`at > now`（時計が印の時刻より前にある）を「経った」とみなす分岐を足し、時計を戻す試験を 1 本置く。
 - 処置: fixed D17 仮 —— 印の時刻より時計が前に戻っていたら「24 時間経った」とみなす分岐を PC（`sender.rs` の送り直しの選び方 `|| *at > now`）と携帯（`Sender.kt` の `dueRetry` の `|| it.value > now`）に足した（提案の 2 つ目。注入した時計で試験できる側）。1 件の要求が早まるだけで何も失わない。design D17（仮）に 1 行足した。試験は根拠の並び（時計を 1 年進めて印 → 印の 1 年前＋3 日へ戻す → 受け付ける送り先）を PC `ch34_single413_clock_set_back_does_not_delay_the_resend`・携帯 `印を付けた後に時計が戻ると 次の契機でその1件だけを送り直す` に置き、分岐を外すとどちらも落ちる
 - 判定: ADDRESSED（re-review 6 @f240b0789e8a70374747bdb37a63e15063289076）
+- 判定: ADDRESSED（re-review 7 @ef99309a32f13532471e20e60de58330ffc8b96b）
 
 ## 手ごとの結果（2 回目）
 
@@ -500,6 +509,7 @@ final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超�
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: rejected: 釘（`single_413`）を外しても、後ろの行は流れない。先頭の 1 件を含む本文に 502 を返す送り先では、釘が無くても次の束は同じ先頭から組まれる（未送信の順。1 MiB を超える行は単独の束、小さな行は後ろと同じ束）ので、どちらの作りでも要求はすべて先頭を含み、後ろは送られない。一時の試験で再現した（`sender.rs` の tests に足して走らせ、消した。未送信は先頭（1,500,000 バイト／1,000 バイト）＋1,000 バイトの行 2 件、送り先は 1 回目だけ 413・以後は先頭を含む本文に 502・含まない本文は受理、12 契機）: 今の作り `SCRATCH head=1500000 requests=12 with_head=12 tail_only=0 left=3`・`head=1000 … with_head=12 tail_only=0 left=3`、提案の直し（413 以外の応答で釘を外す一時の行を足した版）も同じ `with_head=12 tail_only=0 left=3`。後ろを止めているのは先頭の行に 502 を返す送り先で、釘ではない（D16（仮）の「413 以外の応答では数を変えない」は、413 と別の応答が交互に返る送り先で印が付かなくなるのを防ぐための形で、そのまま残す）。網の失敗・401・426 も同じで、釘の有無に依らずその契機は何も受理されない
 - 判定: ADDRESSED（re-review 6 @f240b0789e8a70374747bdb37a63e15063289076）
+- 判定: ADDRESSED（re-review 7 @ef99309a32f13532471e20e60de58330ffc8b96b）
 
 ## R26. `forcedBatch` calls `outbox.presentOf`, which reads every segment while holding the outbox lock, on the send path. Its own doc says not to use it there ('全区切りを読むので送信の経路では使わない'), and `add` waits while it runs. It runs whenever the pinned or due-for-retry row is missing from the 200-row head window. `dueRetry()` does not filter by contract version, but `headStored(..., upTo)` does. Fix: filter `dueRetry` by `contractVersion <= upTo` and use a cheap way to check that the row still exists, or skip the check when the window is short.
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt:371
@@ -508,6 +518,7 @@ final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超�
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 11.2 —— `forcedBatch`（`Sender.kt`）の窓を版で絞らずに読むようにした（版が A を超える行を「窓に無い」と取り違えて全区切りを読まない。版が A を超えれば送らず、いつもの束を組む）。窓に無いときの `presentOf` は、同じ記録について 1 時間に 1 回まで（読めない区切りがあれば null で印を外さない今の扱いは残す）。`presentOf` を Sender の引数にして試験で数える。試験 `送り直しの記録の版がAを超えても 契機ごとに全区切りを読まず 要求も出さない`（3 契機で 0 回）と `窓に無い送り直しの記録は 全区切りを1時間に1回だけ読み 無ければ印を外す`（3 契機で 1 回・1 時間後に 2 回目で印が外れる）を足した。窓を版で絞る形に戻すと前者が、1 時間の間引きを外すと後者が落ちる
 - 判定: ADDRESSED（re-review 6 @f240b0789e8a70374747bdb37a63e15063289076）
+- 判定: ADDRESSED（re-review 7 @ef99309a32f13532471e20e60de58330ffc8b96b）
 
 ## R27. `/ingest` now sets an explicit 2 MiB body limit and clients rely on a 413 reply. But the utoipa annotation that feeds the generated API contract (`src/bin/openapi.rs`) still lists only 200/400/401/426. Fix: add `(status = 413)` to the `responses(...)` of the `#[utoipa::path]` for `/ingest`.
 - 成果物: crates/server/src/lib.rs:2512
@@ -536,6 +547,7 @@ final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超�
 - kind: technical
 - 提案: 試験の 2 か所は文を行に分ける。`forcedBatch` は窓に無いときの確かめ（presentOf の間引き）を小さな関数に切り出し、深さと return の数を下げる。作り口の LongParameterList は baseline の ID を新しい署名に付け替える（Task 11 と同じ形）。直した後に tasks 11.2 の detekt の検証コマンドを走らせ直す
 - 処置: fixed 11.2 —— 試験 `Ch34Single413Test.kt` の 2 か所の `;` で並べた文を行に分けた。`forcedBatch`（`Sender.kt`）は、窓に無い記録の確かめを `recheckPresence` に、期限の来た印を `dueRetries` に切り出し、return を 2 つにした（R31 と一緒）。作り口の LongParameterList は `collector-android/config/detekt-baseline.xml` の ID を `presentOf` を足した署名に付け替えた（Task 11 と同じ形）。tasks 11.2 の検証 `./collector-android/gradlew -p collector-android detekt` → BUILD SUCCESSFUL（rc=0）
+- 判定: ADDRESSED（re-review 7 @ef99309a32f13532471e20e60de58330ffc8b96b）
 
 
 ## R30. 携帯で、24 時間後の送り直しが 413 になると、直前の 413 で立てた半分の規則が消える（PC と逆。R15 と同じ型の不揃い）
@@ -544,6 +556,7 @@ final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超�
 - kind: technical
 - 提案: 539-540 を `if (retrying == null)` で囲み、送り直しの 413 の後も半分の規則が残ることを試験で固定する
 - 処置: fixed 11.2 —— `tooLargeVerdict`（`Sender.kt`）の 1 件の束の分岐で、`nextCountCap` / `nextByteCap` を消すのを `retrying == null` のときだけにした（PC の `sender.rs` と同じ。送り直しの 413 は半分の規則に触れない）。試験 `2件以上の束の413の後に 24時間後の送り直しも413なら 次の束は半分のまま` を足した。直す前の本体では `expected:<2> but was:<4>` で落ちる
+- 判定: ADDRESSED（re-review 7 @ef99309a32f13532471e20e60de58330ffc8b96b）
 
 
 ## R31. 携帯の `dueRetry` が窓に無い・版が A を超える印を選び続け、ほかに期限の来た印が送り直されない（Task-11 F2 が未処置。R26 の処置でも解けていない）
@@ -552,6 +565,7 @@ final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超�
 - kind: technical
 - 提案: 候補を「窓にあって版 ≤ A」の印に絞ってから最小を選ぶ（PC と同じ形）
 - 処置: fixed 11.2 —— `forcedBatch`（`Sender.kt`）は、期限の来た印の全部（`dueRetries`）を窓から探し、「窓にあって版 ≤ A」の印から識別子の最小を選ぶ（PC と同じ形）。どれも選べないときだけ、窓に無い印の最小を 1 時間に 1 回まで全区切りで確かめる（R26 の間引きは残す）。試験 `期限の来た印の最小の記録の版がAを超えても ほかの期限の来た記録をその1件だけで送り直す` を足した。直す前の本体では `expected:<[[b]]> but was:<[]>` で落ちる
+- 判定: ADDRESSED（re-review 7 @ef99309a32f13532471e20e60de58330ffc8b96b）
 
 
 ## R32. PC は、数えている記録が `eligible` から外れた契機で 1 件の 413 の数（`single_413`）を消す。携帯は保つ（Task-11 F1 が未処置）
@@ -560,6 +574,7 @@ final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超�
 - kind: technical
 - 提案: 消す条件を「`pending_ids` に無い」だけにする
 - 処置: fixed 11.1 —— `sender.rs` の `single_413` を消す条件を「`pending_ids` に無い」だけにした（携帯と同じ）。試験 `ch34_single413_lower_contract_version_round_keeps_the_count`（413 を 3 回 → 版 A=0 の契機は送らない → 版 A=1 の契機の 413 で印が付く）を足した。`eligible` で見る形に戻すと `版の下がった契機で数が消えた` で落ちる
+- 判定: ADDRESSED（re-review 7 @ef99309a32f13532471e20e60de58330ffc8b96b）
 
 
 ## R33. 携帯の送り直しの 413 で `heldAt[retrying] = clock()` を 2 度入れている（Task-11 F3 が未処置）
@@ -568,6 +583,7 @@ final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超�
 - kind: technical
 - 提案: :541 を消す（R30 と一緒に直せる）
 - 処置: fixed 11.2 —— `tooLargeVerdict`（`Sender.kt`）の `heldAt[id] = clock()` を消した（`verdictOf` の頭で入れる 1 回だけ）。R30 と同じ変更。24 時間の数え直しは既存の試験 `24時間後の送り直しが413なら 印と台帳を残し 24時間に満たない契機は載せず 通知の元の件数も増えない` が通ることで確かめた
+- 判定: ADDRESSED（re-review 7 @ef99309a32f13532471e20e60de58330ffc8b96b）
 
 
 ## R34. tasks.md の 11.1 の文書の項目が「413 以外の応答で数え直し」と書き、同じ節と D16（0 に戻さない）に矛盾する（Task-11 ⚠️1 が未処置。誤りは計画の側）
@@ -576,3 +592,4 @@ final reviewer の判定は「With fixes」。本番の止まり（2 MiB を超�
 - kind: technical
 - 提案: tasks.md:187 の文を D16 に合わせる（実装は変えない）
 - 処置: fixed 11.1 —— tasks.md 11.1 の文書の項目を「413 以外の応答でも届かない回でも数を 0 に戻さない（D16）」に直した。実装と `docs/collector-contract.md` は変えていない
+- 判定: ADDRESSED（re-review 7 @ef99309a32f13532471e20e60de58330ffc8b96b）
