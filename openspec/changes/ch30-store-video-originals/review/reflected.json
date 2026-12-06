@@ -15,5 +15,18 @@
     "reask": "",
     "visual": [],
     "at": "2026-12-06T10:45:36Z"
+  },
+  {
+    "answers": "deep-answers-5.txt",
+    "ids": [
+      "Q5",
+      "Q6"
+    ],
+    "spec_digest": "7e8b45661ef32c9f3ed2061b22cfc370f7e3a60fd82fe0f0e9a8951ef8146087",
+    "other": "",
+    "other_decisions": [],
+    "reask": "",
+    "visual": [],
+    "at": "2026-12-06T12:54:59Z"
   }
 ]
