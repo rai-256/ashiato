@@ -1,6 +1,6 @@
 {
   "status": "accepted",
-  "digest": "c05e06760ac840d089c406254026006ed4013f8a79f4d0be3fb15301540c7135",
+  "digest": "33b8320109e474946a5ee1be19aa5cddde3c5a0cc7a6f65c95bb9029097f6100",
   "head": "9105183c4b6546f3ef78752c3fb8dfc9ef25610f",
   "answers": "deep-answers-4.txt",
   "picked": "合意する",
@@ -23,6 +23,16 @@
       "id": "IMP-03",
       "severity": "low",
       "title": "拠点外の写し（ST31）に動画の原本も載る"
+    }
+  ],
+  "carried": [
+    {
+      "from": "c05e06760ac840d089c406254026006ed4013f8a79f4d0be3fb15301540c7135",
+      "because": [
+        "Q5",
+        "Q6"
+      ],
+      "at": "2026-12-06T12:56:15Z"
     }
   ]
 }
