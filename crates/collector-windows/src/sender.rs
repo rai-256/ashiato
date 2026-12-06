@@ -311,7 +311,9 @@ impl Sender {
                 break;
             }
             if batch.is_empty() && bytes + len > byte_cap {
-                // 先頭の 1 件だけで束の上限を超える。その 1 件だけの束にする（当たり直しの行も載せない）
+                // 先頭の 1 件だけで束の上限を超える。その 1 件だけの束にする（当たり直しの行も載せない）。
+                // 413 の次の半分の規則の下でも同じ（先頭が断られた束の半分を超えても、その 1 件だけを送る。
+                // 飛ばすと半分に収まる行が無いときに半分の規則が解けない。design D14（仮））
                 batch.push(c);
                 bytes = usize::MAX;
                 break;
@@ -379,8 +381,13 @@ impl Sender {
                 body.len()
             ));
             if let [only] = batch.as_slice() {
-                // 1 件だけの束で断られた行は送らない印を付ける。上限は縮めず、半分の規則も当てない
-                self.too_large.insert(only.id(), body.len() - 2);
+                // 1 件だけの束で断られた行は送らない印を付ける。上限は縮めず、半分の規則も当てない。
+                // **束の下限以下の 1 件には付けない**（大きさのせいでない 413。どの要求にも 413 を返す送り先で
+                // 半分を繰り返すと 1 件まで落ち、小さな行に印が付いてしまう。review/code.md R5・design D15（仮））。
+                // その行は未送信に残り、次の契機は元の束の上限で送る（同じ束にならない）
+                if body.len() > BATCH_BODY_FLOOR_BYTES {
+                    self.too_large.insert(only.id(), body.len() - 2);
+                }
             } else {
                 self.refused = Some((batch.len(), body.len()));
                 self.byte_limit =
@@ -1391,6 +1398,92 @@ mod tests {
         assert!(count_of(&second) <= 100, "{}", count_of(&second));
         assert!(second.len() <= 90_000, "{}", second.len());
         assert_eq!(o.len(), 200);
+    }
+
+    /// 413 の次の束の件数の半分が、バイトの上限より先に効く並び（小さい行が先・大きい行が後ろ。review/code.md R2 (a)）。
+    /// 件数の規則が無いと、覚えた上限（断られた本文の半分）までは小さい行が全部載り、100 件を超える
+    #[test]
+    fn ch34_too_large_next_batch_halves_the_count_on_its_own() {
+        let rows = (0..150)
+            .map(|n| row_of(n, 500))
+            .chain((150..200).map(|n| row_of(n, 5_000)));
+        let (_tmp, mut o) = outbox_of(rows);
+        let t = Gate::new(0);
+        let mut s = Sender::ingest();
+        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        let first = t.last();
+        assert_eq!(count_of(&first), 200);
+        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        let second = t.last();
+        assert!(count_of(&second) <= 100, "{}", count_of(&second));
+        assert!(second.len() <= first.len() / 2, "{}", second.len());
+    }
+
+    /// 413 の次の束のバイトの半分が、覚えた上限（下限 65,536）より先に効く並び（大きい行が先。review/code.md R2 (b)）。
+    /// バイトの規則が無いと、下限の 65,536 まで載り、断られた本文の半分を超える
+    #[test]
+    fn ch34_too_large_next_batch_halves_the_bytes_on_its_own() {
+        let rows = (0..2)
+            .map(|n| row_of(n, 20_000))
+            .chain((2..12).map(|n| row_of(n, 1_000)));
+        let (_tmp, mut o) = outbox_of(rows);
+        let t = Gate::new(0);
+        let mut s = Sender::ingest();
+        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        let first = t.last();
+        assert_eq!(count_of(&first), 12);
+        assert!(first.len() / 2 < BATCH_BODY_FLOOR_BYTES);
+        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        let second = t.last();
+        assert!(
+            second.len() <= first.len() / 2,
+            "{} > {}",
+            second.len(),
+            first.len() / 2
+        );
+        assert!(count_of(&second) <= 6, "{}", count_of(&second));
+    }
+
+    // Scenario: 413 の次の束で、先頭の 1 件が断られた束の半分を超えるときは、その 1 件だけを送る
+    /// 413 の次の束で、先頭の 1 件だけで断られた束の半分を超えるときは、その 1 件だけを送る（design D14（仮）・
+    /// review/code.md R3）。その 1 件が断られれば送らない印が付き、次の契機で後ろが送られる
+    #[test]
+    fn ch34_too_large_halved_batch_sends_an_oversize_head_alone() {
+        let (_tmp, mut o) = outbox_of([row_of(0, 900_000), row_of(1, 100_000)]);
+        let t = Gate::new(0);
+        let mut s = Sender::ingest();
+        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert_eq!(count_of(&t.last()), 2);
+        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert_eq!(sent_names(&t.last()).len(), 1);
+        assert_eq!(t.last().len(), 900_000 + 2, "先頭の 1 件だけの束");
+        assert_eq!(s.too_large().count, 1);
+        s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        assert_eq!(t.last().len(), 100_000 + 2, "後ろの 1 件が送られる");
+        assert_eq!(o.len(), 2);
+    }
+
+    // Scenario: 小さな記録 1 件だけの束が 413 になっても、送らない印を付けない
+    /// 束の下限以下の 1 件の束の 413 には、送らない印を付けない（大きさのせいでない 413。review/code.md R5・
+    /// design D15（仮））。どの要求にも 413 を返す送り先へ送り続けても、小さな行に印は付かず、未送信に残る
+    #[test]
+    fn ch34_too_large_small_single_refusal_is_not_marked() {
+        let (_tmp, mut o) = outbox_of((0..3).map(|n| row_of(n, 1_000)));
+        let t = Gate::new(0);
+        let mut s = Sender::ingest();
+        for _ in 0..6 {
+            s.flush(&mut o, &t, Some(1), &mut quiet()).unwrap();
+        }
+        let seen = t.seen.borrow();
+        assert!(
+            seen.iter().any(|b| count_of(b) == 1),
+            "1 件の束まで落ちていない"
+        );
+        for w in seen.windows(2) {
+            assert_ne!(w[0], w[1], "同じ束を続けて送った");
+        }
+        assert_eq!(s.too_large().count, 0, "小さな行に送らない印を付けた");
+        assert_eq!(o.len(), 3);
     }
 
     // Scenario: 413 を返す送り先に、同じ束を 2 回続けて送らない

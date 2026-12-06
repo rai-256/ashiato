@@ -123,14 +123,18 @@ fn reason_kind(held: &Withheld) -> &'static str {
 
 /// ログ `send_too_large_held` の 1 行（件数・合計のバイト数・理由の種別だけ。記録の中身は載せない）。
 pub fn held_line(held: &Withheld) -> String {
+    held_line_of("send_too_large_held", held)
+}
+
+/// 生存信号の送る係が送らない行のログの 1 行（review/code.md R9）。記録ではないので通知は出さず、ログだけに残す
+pub fn heartbeat_held_line(held: &Withheld) -> String {
+    held_line_of("heartbeat_too_large_held", held)
+}
+
+fn held_line_of(kind: &str, held: &Withheld) -> String {
     format!(
         "{} bytes={}",
-        telemetry::line(
-            "send_too_large_held",
-            Some(held.count),
-            None,
-            Some(reason_kind(held)),
-        ),
+        telemetry::line(kind, Some(held.count), None, Some(reason_kind(held)),),
         held.bytes
     )
 }
@@ -168,8 +172,9 @@ impl TooLargeNotice {
             log(held_line(held));
         }
         let mut session = self.session.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut known = match self.store.load() {
-            Ok(state) => state.notified,
+        // ファイルに書いてある覚え（読めなければ None）。変わらない契機では書き直さない（review/code.md R10）
+        let stored = match self.store.load() {
+            Ok(state) => Some(state.notified),
             Err(e) => {
                 log(telemetry::line(
                     "too_large_notice_state_unreadable",
@@ -177,9 +182,10 @@ impl TooLargeNotice {
                     None,
                     Some(telemetry::error_kind(&e)),
                 ));
-                BTreeSet::new()
+                None
             }
         };
+        let mut known = stored.clone().unwrap_or_default();
         known.extend(session.iter().copied());
         if known.is_empty() && held.count == 0 {
             return;
@@ -211,19 +217,24 @@ impl TooLargeNotice {
         if failure.is_some() {
             // 出せなかったときは覚えを進めない（出せるようになったら出す）。忘れる分だけ進める
             let kept: BTreeSet<_> = known.intersection(&decision.next).copied().collect();
-            self.remember(&kept, &mut session, log);
+            self.remember(&kept, stored.as_ref(), &mut session, log);
             return;
         }
-        self.remember(&decision.next, &mut session, log);
+        self.remember(&decision.next, stored.as_ref(), &mut session, log);
     }
 
+    /// 覚えを `next` にする。ファイルの中身（`stored`）が既に `next` と同じなら書かない
     fn remember(
         &self,
         next: &BTreeSet<uuid::Uuid>,
+        stored: Option<&BTreeSet<uuid::Uuid>>,
         session: &mut BTreeSet<uuid::Uuid>,
         log: &mut dyn FnMut(String),
     ) {
         session.clone_from(next);
+        if stored == Some(next) {
+            return;
+        }
         let state = NoticeState {
             notified: next.clone(),
         };
@@ -385,6 +396,29 @@ mod tests {
         // 同じ行にまた印が付いても出さない
         r.trigger(&[1], &[1]);
         assert_eq!(r.fake.shown("too-large").len(), 1);
+    }
+
+    /// 覚えが変わらない契機では、覚えのファイルを書き直さない（review/code.md R10）。
+    /// 同じ中身を別の書き方で置いておき、契機の後もその書き方のまま残ることで見る
+    #[test]
+    fn ch34_notice_unchanged_memory_is_not_rewritten() {
+        let mut r = Rig::new();
+        r.trigger(&[1], &[1]);
+        let path = r.dir.path().join("too-large-notice.json");
+        let written = std::fs::read_to_string(&path).unwrap();
+        let spaced = written.replace(':', " : ");
+        assert_ne!(spaced, written);
+        std::fs::write(&path, &spaced).unwrap();
+        r.trigger(&[1], &[1]);
+        r.trigger(&[1], &[1]);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            spaced,
+            "書き直した"
+        );
+        // 変われば書く
+        r.trigger(&[1, 2], &[1, 2]);
+        assert_eq!(r.remembered(), pending(&[1, 2]));
     }
 
     // Scenario: 送らない記録を知らせる通知は、ほかの通知を置き換えない

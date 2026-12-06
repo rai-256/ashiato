@@ -65,6 +65,7 @@
 - kind: technical
 - 提案: Robolectric で `LocationService` を通す試験を足す。送らない印の付いた記録を作り（1 件の束で 413）、時計を 120 日進め、サービスを作り直して `maintainForTest()` の後もその記録が未送信に残ること、常駐の文言に「送れない大きな記録 1 件」が出ることを見る。A1・A2・A7 のどれを外しても落ちる形にする。
   同じ型で、「…端末の空きを守る規則で捨てられると、常駐の通知から件数が消える」の試験（`Ch34RetentionTest.kt:218`）も、本番の `LocationService.onRecordsDropped` でなく試験の helper の `onDropped` を通っている（読んだだけで、壊していない）。足す試験の範囲に入れる。
+- 処置: fixed 8.2 —— 本物の `LocationService` を通す Robolectric の試験 `Ch34LocationServiceTest.kt` を足した（1 件の束の 413 で印 → 起動し直して 120 日 → 見回りの後も未送信に残り、常駐の文言に「送れない大きな記録 1 件」。2 GB の側で捨てると件数が消え、起動し直しても戻らない）。A1・A2・A7 はそれぞれ落ちる。`onRecordsDropped` の台帳外しは送り手の `forgetTooLarge` と二重の経路で、両方を外すと落ちる
 
 ## R2. 413 の次の束を「件数を半分・バイトを半分」にする規則は、どちらを外しても試験が通る（PC・携帯）
 - 成果物: `crates/collector-windows/src/sender.rs` / `collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt` / 両方の 413 の試験
@@ -76,6 +77,7 @@
   (b) バイト: `b/2 < 65,536` で、大きい行が先。例は 20,000 バイト × 2 件の後に 1,000 バイト × 10 件で、断られた束は 12 件・50,013 バイト。次の束は規則ありで 1 件・20,002 バイト、バイトの規則なしで 6 件・44,007 バイト（b/2 = 25,006 を超える）。
 - kind: technical
 - 提案: 上の (a)（次の要求が `n/2` 件以下）と (b)（次の要求の本文が `b/2` 以下）の試験を、PC と携帯の両方に足す。足した試験は、P5・A8（件数）と P4・A9（バイト）でそれぞれ落ちることを確かめる。
+- 処置: fixed 3.1 —— (a)（小さい行が先）と (b)（大きい行が先・b/2 < 65,536）の試験を PC（`sender.rs` の `ch34_too_large_next_batch_halves_the_count_on_its_own` / `…_bytes_on_its_own`）と携帯（`Ch34SenderTest.kt`）に足した。P5・A8 で件数の試験が、P4・A9 でバイトの試験が落ちる
 
 ## R3. 413 の次の束で、先頭の 1 件が断られた束の半分を超えると、その 1 件を単独で送り「バイト数の半分以下」を破る（PC で再現）
 - 成果物: `crates/collector-windows/src/sender.rs:313` / `specs/desktop-collection/spec.md`（Requirement「…束を小さくして後ろを流す」）
@@ -86,6 +88,7 @@
   携帯の `cutToBytes`（`Sender.kt:315`。先頭は `byteLimit` を見ずに載せる）も同じ形をしているが、携帯では走らせていない。
 - kind: conflict
 - 提案: どちらかに揃える。spec に「半分の規則の下でも、先頭の 1 件が半分を超えるときはその 1 件だけを送る」と例外を足すか、実装を変えてその行を飛ばし、後ろを半分以下で送るか。揃えた側を PC と携帯の両方の試験で固定する。
+- 処置: fixed D14 仮 —— spec 側に揃えた。PC と携帯の spec に「先頭の 1 件だけで断られた束の半分を超えるときは、その 1 件だけの束にする」と例外を足し、design D14（仮）と台帳に載せた。実装は今の形のまま（`sender.rs` と `Sender.kt` に注記）、PC と携帯の両方に試験（900,000 + 100,000 → 次は 900,000 の 1 件だけ → 断られたら次は後ろ）を足して固定した
 
 ## R4. Scenario「送らない記録を知らせる通知は、ほかの通知を置き換えない」の試験は、偽の口が自分で付けた札を見ているだけで、本物の札を観測していない
 - 成果物: `crates/collector-windows/src/toast.rs`（`show_too_large` → `show_tagged(xml, true, TOO_LARGE_TAG)`）/ `crates/collector-windows/src/too_large_notice.rs:390-398` / `crates/collector-windows/tests/runtime_windows.rs`
@@ -94,6 +97,7 @@
   前例の ST50 は同じ主張（「更新を促す通知は途切れの通知を置き換えない」）を、`runtime_windows.rs:1686` `st50_contract_toast_coexists_with_outage` で本物の通知の履歴の `Tag()` を読んで固定している。
 - kind: technical
 - 提案: `runtime_windows.rs` に、途切れの通知を出したあと `show_too_large` を出し、履歴の札が `[TAG, TOO_LARGE_TAG]` の 2 つになることを見る試験を足す（ST50 の試験と同じ形。Windows の runner で走る）。
+- 処置: fixed 4.1 —— `runtime_windows.rs` に `ch34_too_large_toast_coexists_with_outage` を足した（途切れの通知の後に本物の `WindowsToaster::show_too_large` を出し、履歴の札が `[outage, too-large]`。件数を変えて出し直しても 2 つのまま）。WSL から Windows 側の cargo で走らせて ok、`show_too_large` の札を `TAG` にすると落ちる
 
 ## 手ごとの結果
 
@@ -144,33 +148,39 @@
 - 根拠: A server or proxy sends 413 for every request. Batch sizes go 200→100→50→…→1. The single row (about 1 KB) gets a too_large mark and is not sent again until restart. The cycle then repeats with about 65 rows each time, so another innocent row gets marked about every 8 sends, and toasts keep appearing even after the proxy is fixed.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D15 仮 —— 再現した（PC: 1 KB × 3 件・どの要求にも 413 → 3 → 1 件まで落ちて、その 1 件に印が付いた）。1 件だけの束の 413 で印を付けるのは、本文が束の下限 65,536 バイトを超えるときだけにした（`sender.rs`）。以下なら印を付けず、上限も縮めず、次の契機は覚えた上限で送る。design D15（仮）・spec・台帳に載せた
 
 ## R6. Android has the same flaw as Windows: a 413 on a one-row batch is taken to mean the row is too large. The difference is that `hold` also writes the row to TooLargeLedger, which survives restarts and exempts the row from the 90-day retention drop. `nextCountCap = maxOf(1, batch.size / 2)` has no lower bound, so a 413 that keeps coming back for reasons unrelated to size records small rows in the persistent ledger. Fix: in `tooLargeVerdict`, only `hold` a one-row batch when the body is clearly large (for example, above MIN_BATCH_BYTES), or keep the count cap from falling below a minimum.
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt:437
 - 根拠: A misconfigured reverse proxy sends 413 for everything. Halving reaches one row (about 900 bytes), which is written to too-large-held.json. The resident notice keeps showing "送れない大きな記録 N 件", and these rows are never dropped by the 90-day rule.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D15 仮 —— R5 と同じ規則を携帯の `tooLargeVerdict` に入れた（本文が `MIN_BATCH_BYTES` 以下の 1 件の束の 413 は `hold` しない＝台帳にも載らない）。1 件の束の 413 を小さな行で表していた `Ch34RetentionTest` の 4 本は、行を 100,000 バイトにした
 
 ## R7. On Android, the "未送信 N 日分" day count in the contract-version notice still includes rows held in the ledger. `oldestUnsentDays` uses `records.oldest()` as before. This change makes held rows immune to the 90-day drop, so they now stay at the head of the queue forever and the day count keeps rising past 90. RetentionNotifier skips them with `held`, and the PC side (D7) skips them too, but this path does not. Fix: like RetentionNotifier, compute the oldest row with `headStored(1, skip = tooLargeLedger.ids())`.
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/ContractNotifier.kt:55
 - 根拠: A row held in the ledger was queued 120 days ago. While the app is waiting for a server update, the notice reads "未送信 120 日分", which does not match the real age of the oldest row that can actually be sent, and the number grows every day.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 8.2 —— `oldestUnsentDays` に台帳の識別子を渡せるようにし（`RetentionNotifier` と同じ `headStored(1, skip = held)`）、`LocationService` の契約の版の通知から `tooLargeLedger.ids()` を渡した。device-collection の spec の数えの文に「サーバの更新を促す知らせの未送信 N 日分」を足し、Scenario と試験を足した
 
 ## R8. A row that was refused on contract version and also carries a too-large mark gets dropped from versionRejected even though it is still in the outbox. `readCandidates` leaves the row out of `fresh` through `skipSet` (which now includes tooLarge), so `fresh.none { it.item.id == probe }` is true and the code wrongly treats the row as already removed. Fix: when deciding whether to drop the probe from versionRejected, ignore the tooLarge set (or check whether the row is in tooLarge first).
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt:290
 - 根拠: A version-rejected row is re-tried by itself as the probe and gets a 413, so it is marked too large. On the next send, versionRejected.remove(probe) runs, the reason for the "waiting for server update" state is lost, and the state can be cleared even though the row is still waiting.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 7.1 —— 再現した（版で断られた行が当たり直しの 1 件の束で 413 → 次の契機で `rejectedByVersion` が偽になる）。当たり直しの行を `versionRejected.firstOrNull { it !in tooLarge }` で選び、送らない印の行を読めないことを「未送信に無い」と取り違えないようにした。spec に文と Scenario、`Ch34SenderTest.kt` に試験を足した
 
 ## R9. Rows that the heartbeat sender (`Sender::heartbeat()`) marks as withheld are never logged or shown in a notice. The runtime only reads `self.ingest.too_large()`. Heartbeat rows that are over the limit or refused one at a time with 413 just sit in the heartbeat outbox with nobody told. Fix: also read the heartbeat sender's `too_large()` and pass it to `held_line` / the notice, or at least log it.
 - 成果物: crates/collector-windows/src/runtime.rs:1156
 - 根拠: A proxy sends 413 for heartbeats. After halving, a single heartbeat row is marked too_large and is not resent until restart. No send_too_large_held log line appears, so the cause cannot be traced.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 4.1 —— 生存信号の送る係の送らない行も、契機ごとに `kind=heartbeat_too_large_held`（件数・バイト数・種別だけ）でログに残すようにした（`runtime.rs`・`too_large_notice::heartbeat_held_line`）。生存信号は記録ではないので通知は出さない。`ch34_notice_runtime_logs_withheld_heartbeats` で固定した
 
 ## R10. Once there is anything to remember, every send trigger rewrites too-large-notice.json with atomic_write, even when nothing changed. `after_send` calls `remember(&decision.next, …)` without comparing `next` to `known`, and it also scans the whole outbox snapshot each time. Fix: only call `remember` when `decision.next != known`.
 - 成果物: crates/collector-windows/src/too_large_notice.rs:212
 - 根拠: While one withheld row remains, the state file is written atomically on every send trigger (every few minutes) and the whole outbox is scanned each time, which means needless disk I/O and CPU.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 4.1 —— 覚えをファイルから読んだ値と比べ、変わらない契機では書き直さないようにした（`too_large_notice.rs` の `remember`。読めなかったときは今どおり書く）。未送信をなめるのは覚えがある契機だけで、外れた行を覚えから外すのに要るので残した。`ch34_notice_unchanged_memory_is_not_rewritten` で固定した

@@ -1166,6 +1166,11 @@ impl<'a> Runtime<'a> {
             None if held.count > 0 => log(too_large_notice::held_line(&held)),
             None => {}
         }
+        // 生存信号の送る係が送らない行も、契機ごとにログに残す（残さないと原因を追えない。review/code.md R9）
+        let beats_held = self.beat_sender.too_large();
+        if beats_held.count > 0 {
+            log(too_large_notice::heartbeat_held_line(&beats_held));
+        }
     }
 
     fn save_destination_state(&mut self) {
@@ -3025,6 +3030,50 @@ mod tests {
         assert!(!std::fs::read_to_string(&memory)
             .unwrap()
             .contains(&id.to_string()));
+        assert_eq!(toasts.too_large.lock().unwrap().len(), 1);
+    }
+
+    /// 生存信号の送る係が送らない印を付けた行も、契機ごとにログに 1 行残る（中身は出ない。review/code.md R9）
+    #[test]
+    fn ch34_notice_runtime_logs_withheld_heartbeats() {
+        let (cfg, _tmp) = cfg();
+        let transport = Ch34Stuck;
+        let toasts = Arc::new(Ch34Toasts::default());
+        let (mut rt, _) = ch34_rt_with_huge_row(&cfg, &transport, &toasts);
+        let mut beat = HeartbeatRequest {
+            id: uuid::Uuid::new_v4(),
+            user_id: uuid::Uuid::new_v4(),
+            logical_source: "c02-foreground".into(),
+            device_id: "pc-1".into(),
+            emitted_at: "2026-05-01T00:00:00Z".into(),
+            capturable: false,
+            blockers: vec!["x".repeat(crate::sender::INGEST_BODY_LIMIT_BYTES)],
+            attempts: 1,
+            successes: 0,
+            raw: r#"{"secret":"秘密の題名"}"#.into(),
+            client_version: None,
+            contract_version: crate::contract::CONTRACT_VERSION,
+            unknown: Default::default(),
+        };
+        beat.blockers.push("secret.example".into());
+        rt.beats.add(beat).unwrap();
+        let _ = take_captured_logs();
+        rt.send_at(t(410));
+        rt.send_at(t(420));
+        let logs = take_captured_logs();
+        let beats: Vec<&String> = logs
+            .iter()
+            .filter(|l| l.starts_with("kind=heartbeat_too_large_held "))
+            .collect();
+        assert_eq!(beats.len(), 2, "契機ごとに 1 行: {logs:?}");
+        assert!(beats[0].contains("count=1") && beats[0].contains("error=over_limit"));
+        for l in &logs {
+            assert!(
+                !l.contains("secret.example") && !l.contains("秘密の題名"),
+                "{l}"
+            );
+        }
+        // 生存信号は記録でないので、通知は記録の 1 件の分だけ
         assert_eq!(toasts.too_large.lock().unwrap().len(), 1);
     }
 

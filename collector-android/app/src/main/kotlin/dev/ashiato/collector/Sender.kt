@@ -283,7 +283,9 @@ class Sender<T : Outboxable>(
         // 抜けた契機で印を捨てる（D14）だけでは S-01 を更新しても当たり直す契機が来ない。
         // **413 で割った束は当たり直しを足さない**（足すと半分にした束が半分でなくなる。CH34 / D5）
         val halving = nextCountCap != null || nextByteCap != null
-        val probe = if (halving) null else versionRejected.firstOrNull()
+        // 送らない印の付いた行は当たり直さない。その行は skipSet で読まれないので、読めないことを「もう未送信に無い」と
+        // 取り違えて待つ理由から外してしまう（review/code.md R8）
+        val probe = if (halving) null else versionRejected.firstOrNull { it !in tooLarge }
         val fresh = outbox.headStored(MAX_BATCH, skipSet(if (probe == null) skipped else skipped - probe), upTo)
         if (probe != null && fresh.size < MAX_BATCH && fresh.none { it.item.id == probe }) {
             // 飛ばさずに読んでも先頭の 1 回分に無く、読み切った = もう未送信に無い（上限で手放した）。待つ理由から外す
@@ -312,6 +314,7 @@ class Sender<T : Outboxable>(
             if (out.size >= countCap) break
             val json = withUnknownFields(s.json, ingestJson.encodeToJsonElement(serializer, s.item)).toString()
             val bytes = json.encodeToByteArray().size
+            // 先頭の 1 件は束の上限（413 の次の半分を含む）を超えても単独で載せる（design D14（仮））
             if (out.isEmpty()) {
                 if (2 + bytes > INGEST_BODY_LIMIT_BYTES) {
                     hold(s.item, 2 + bytes, HELD_OVER_LIMIT)
@@ -433,11 +436,14 @@ class Sender<T : Outboxable>(
     /**
      * 413 の束（n 件・b バイト）。**何も取り除かない**（CH34 / D5）。次の契機の束を半分以下にする。
      * 1 件だけの束なら、その行に送らない印を付けるだけで、次の束に半分の規則を当てない。
+     * **束の下限以下の 1 件には印を付けない**（大きさのせいでない 413。どの要求にも 413 を返す送り先で半分を繰り返すと
+     * 1 件まで落ち、小さな記録が台帳に載って 90 日で捨てられなくなる。review/code.md R6・design D15（仮））。
+     * その記録は未送信に残り、次の契機は元の束の上限で送る。
      */
     private fun tooLargeVerdict(batch: List<T>, bodyBytes: Int): Verdict {
         logEachSource("send_too_large", batch, error = "413", bytes = bodyBytes)
         if (batch.size == 1) {
-            hold(batch[0], bodyBytes, HELD_413)
+            if (bodyBytes > MIN_BATCH_BYTES) hold(batch[0], bodyBytes, HELD_413)
             nextCountCap = null
             nextByteCap = null
         } else {

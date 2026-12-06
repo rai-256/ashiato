@@ -1191,7 +1191,7 @@ open class LocationService : Service() {
             }, contractGate),
             onContract = {
                     reasons ->
-                contractNotifier.update(reasons, oldestUnsentDays(outbox, ageClock::now))
+                contractNotifier.update(reasons, oldestUnsentDays(outbox, ageClock::now, tooLargeLedger.ids()))
                 setupNotifier.update()
             },
             onChannelMismatch = { mismatch -> channelNotifier.update(mismatch) },

@@ -80,6 +80,9 @@ class Ch34RetentionTest {
 
     private fun ids() = st.records.snapshot().map { it.id }
 
+    /** 1 件の束の 413 で送らない印が付く大きさの原文（束の下限 65,536 バイトを超える。下限以下には印を付けない。design D15（仮）） */
+    private val bigRaw = "x".repeat(100_000)
+
     /** 送らない印を付けた記録 1 件を、1 件の束の 413 で台帳に載せる */
     private fun holdBy413(ledger: TooLargeLedger, id: String) {
         sender(ledger, { tooLarge }).flush()
@@ -90,7 +93,7 @@ class Ch34RetentionTest {
     @Test
     fun `送らない印の記録は120日経っても見回りの後に残り、90日の破棄に数えられない`() {
         val ledger = openLedger()
-        st.records.add(req("held"))
+        st.records.add(req("held", raw = bigRaw))
         holdBy413(ledger, "held")
         st.clock.advance(120 * day)
 
@@ -104,7 +107,7 @@ class Ch34RetentionTest {
     @Test
     fun `1件の束で413の記録が120日の状態で起動し直しても、起動の見回りの後に残る`() {
         val first = openLedger()
-        st.records.add(req("held"))
+        st.records.add(req("held", raw = bigRaw))
         holdBy413(first, "held")
         st.clock.advance(120 * day)
 
@@ -156,7 +159,7 @@ class Ch34RetentionTest {
     @Test
     fun `起動し直した後の送信で再び413になっても台帳に残り、通知の件数が出て、見回りの後も残る`() {
         val first = openLedger()
-        st.records.add(req("held"))
+        st.records.add(req("held", raw = bigRaw))
         holdBy413(first, "held")
         st.clock.advance(120 * day)
 
@@ -175,7 +178,7 @@ class Ch34RetentionTest {
     @Test
     fun `起動し直した後に受け付けられた送らない記録は台帳から外れて未送信からも消える`() {
         val first = openLedger()
-        st.records.add(req("held"))
+        st.records.add(req("held", raw = bigRaw))
         holdBy413(first, "held")
 
         val second = openLedger()
@@ -331,5 +334,22 @@ class Ch34RetentionTest {
         assertEquals(1, n)
         assertEquals(listOf("d1"), committed)
         assertEquals(listOf("s", "f", "d2"), ids())
+    }
+
+    // Scenario: 携帯で送れない記録だけが古くても、サーバの更新を促す知らせの日数に数えない
+    /** 契約の版の通知の「未送信 N 日分」も、台帳に載った記録を数えない（常駐の通知・PC と同じ。review/code.md R7） */
+    @Test
+    fun `契約の版の通知の日数は 台帳に載った記録を数えず 次に古い記録の日数になる`() {
+        val ledger = openLedger()
+        st.records.add(req("held"))
+        ledger.hold("held", "413", 100)
+        st.clock.advance(120 * day)
+        st.records.add(req("plain"))
+        st.clock.advance(3 * day)
+
+        assertEquals(3, oldestUnsentDays(st.records, st.age::now, ledger.ids()))
+        assertEquals("台帳を渡さなければ今どおり最も古い記録", 123, oldestUnsentDays(st.records, st.age::now))
+        st.records.remove(listOf("plain"))
+        assertEquals("台帳に載った記録だけなら 0", 0, oldestUnsentDays(st.records, st.age::now, ledger.ids()))
     }
 }

@@ -191,6 +191,101 @@ class Ch34SenderTest {
         assertNotEquals(t.bodies[0], t.bodies[1])
     }
 
+    /** 413 の次の束の件数の半分が、バイトの上限より先に効く並び（小さい行が先・大きい行が後ろ。review/code.md R2 (a)） */
+    @Test
+    fun `小さい行150件の後に大きい行50件の束の413の後 次の束は件数の半分以下`() {
+        val outbox = testOutbox(tmp.newFolder())
+        repeat(150) { outbox.add(row("s-$it", 600)) }
+        repeat(50) { outbox.add(row("b-$it", 5_000)) }
+        val t = Fake { _, _ -> tooLarge }
+        val s = sender(outbox, t)
+        s.flush()
+        s.flush()
+
+        assertEquals(200, t.sizes()[0])
+        assertTrue("件数 ${t.sizes()[1]}", t.sizes()[1] <= 100)
+        assertTrue("バイト ${bytes(t.bodies[1])}", bytes(t.bodies[1]) <= bytes(t.bodies[0]) / 2)
+    }
+
+    /** 413 の次の束のバイトの半分が、覚えた上限（下限 65,536）より先に効く並び（大きい行が先。review/code.md R2 (b)） */
+    @Test
+    fun `大きい行2件の後に小さい行10件の束の413の後 次の束はバイトの半分以下`() {
+        val outbox = testOutbox(tmp.newFolder())
+        repeat(2) { outbox.add(row("b-$it", 20_000)) }
+        repeat(10) { outbox.add(row("s-$it", 1_000)) }
+        val t = Fake { _, _ -> tooLarge }
+        val s = sender(outbox, t)
+        s.flush()
+        s.flush()
+
+        assertEquals(12, t.sizes()[0])
+        assertTrue(bytes(t.bodies[0]) / 2 < 65_536)
+        val half = bytes(t.bodies[0]) / 2
+        assertTrue("バイト ${bytes(t.bodies[1])} > $half", bytes(t.bodies[1]) <= half)
+        assertTrue("件数 ${t.sizes()[1]}", t.sizes()[1] <= 6)
+    }
+
+    // Scenario: 携帯で 413 の次の束で、先頭の 1 件が断られた束の半分を超えるときは、その 1 件だけを送る
+    /** 413 の次の束で、先頭の 1 件だけで断られた束の半分を超えるときは、その 1 件だけを送る（design D14（仮）・R3） */
+    @Test
+    fun `413の次の束で先頭の1件が半分を超えるときはその1件だけを送り 断られたら後ろを送る`() {
+        val outbox = testOutbox(tmp.newFolder())
+        outbox.add(row("head", 900_000))
+        outbox.add(row("tail", 100_000))
+        val t = Fake { _, _ -> tooLarge }
+        val s = sender(outbox, t)
+        s.flush()
+        s.flush()
+        s.flush()
+
+        assertEquals(listOf("head", "tail"), t.ids()[0])
+        assertEquals(listOf("head"), t.ids()[1])
+        assertEquals(900_002, bytes(t.bodies[1]))
+        assertEquals(listOf("tail"), t.ids()[2])
+        assertEquals(2, outbox.size())
+    }
+
+    // Scenario: 携帯で小さな記録 1 件だけの束が 413 になっても、送らない印を付けない
+    /** 束の下限以下の 1 件の束の 413 には、送らない印を付けない（大きさのせいでない 413。review/code.md R6・design D15（仮）） */
+    @Test
+    fun `どの要求にも413を返す送り先で 1件まで落ちても小さな記録に送らない印が付かず台帳にも載らない`() {
+        val outbox = testOutbox(tmp.newFolder())
+        repeat(3) { outbox.add(row("r-$it", 1_000)) }
+        val ledger = TooLargeLedger(File(tmp.newFolder(), "too-large-held.json"))
+        val t = Fake { _, _ -> tooLarge }
+        val s = Sender(outbox, t, IngestRequest.serializer(), dropPermanentlyRejected = true, heldLedger = ledger)
+        repeat(6) { s.flush() }
+
+        assertTrue("1 件の束まで落ちていない: ${t.sizes()}", t.sizes().contains(1))
+        for (i in 1 until t.bodies.size) assertNotEquals("$i 回目が前と同じ束", t.bodies[i - 1], t.bodies[i])
+        assertEquals(0, s.tooLargeCount)
+        assertEquals(0, ledger.count())
+        assertEquals(3, outbox.size())
+    }
+
+    // Scenario: 携帯で契約の版で断られた記録に送らない印が付いても、更新の待ちは続く
+    /** 契約の版で断られて飛ばしている行に送らない印が付いても、待つ理由から外さない（review/code.md R8） */
+    @Test
+    fun `版で断られた行が当たり直しで413になって送らない印が付いても 版の待ちは続く`() {
+        val outbox = testOutbox(tmp.newFolder())
+        outbox.add(row("old", 1_500_000))
+        val t = Fake { n, _ ->
+            if (n == 1) Outcome.Responded(200, """[{"accepted":false,"error":"unknown_field"}]""") else tooLarge
+        }
+        val s = sender(outbox, t)
+        s.flush() // 版で断られて飛ばす
+        assertTrue(s.lastContract.rejectedByVersion)
+        s.flush() // 当たり直しで 1 件だけの束が 413 → 送らない印
+        assertEquals(listOf("old"), t.ids()[1])
+        assertEquals(1, s.tooLargeCount)
+        s.flush()
+        s.flush()
+
+        assertTrue("未送信に残っている行で版の待ちを抜けた", s.lastContract.rejectedByVersion)
+        assertEquals(2, t.bodies.size)
+        assertEquals(1, outbox.size())
+    }
+
     // Scenario: 携帯で 413 を返す送り先に、同じ束を 2 回続けて送らない
     @Test
     fun `どの要求にも413を返す送り先で4契機続けて 続いた2回の束が同じでない`() {
