@@ -108,7 +108,7 @@
 
 ## Task 7: 携帯の束をバイト数でも切り、413 を割って次の契機で送る（design D2・D3・D5・D9）
 
-- [ ] 7.1 `collector-android/.../LocationFix.kt` の `MAX_BATCH` の隣に `INGEST_BODY_LIMIT_BYTES = 2_097_152` と `BATCH_BODY_LIMIT_BYTES = INGEST_BODY_LIMIT_BYTES / 2` を置く。
+- [x] 7.1 `collector-android/.../LocationFix.kt` の `MAX_BATCH` の隣に `INGEST_BODY_LIMIT_BYTES = 2_097_152` と `BATCH_BODY_LIMIT_BYTES = INGEST_BODY_LIMIT_BYTES / 2` を置く。
   `Sender.kt` の `nextBatch` で読んだ候補（今どおり先頭から最大 200 件）を、送る本文の UTF-8 のバイト数（`encodeToByteArray().size`。配列の括弧と区切りを含む）が束の上限以下になる件数で切る。先頭の 1 件だけで束の上限を超え取り込み口の上限以下なら、その 1 件だけにする。
   `verdictOf` で 413 を「一時的な失敗」の枝から外し、PC の Task 3 と同じに扱う: 何も取り除かず、次の契機の束を「件数 ≤ max(1, n/2)」かつ「バイト ≤ b/2」にして `probe` を足さない、2 件以上の束の 413 で以後の束のバイトの上限を `max(65_536, min(B, b/2))` として覚える（1 件だけの束の 413 では縮めず、次の束に半分の規則も当てない）、
   1 件の束の 413 と 1 件で取り込み口の上限を超える行に送らない印（`tooLarge`。`skipped` とは別。メモリだけ）。
