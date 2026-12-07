@@ -1,8 +1,8 @@
 # CH37 — 異常終了の後の PC の収集アプリの起動を断らない
 
 > 先読み（`spec --draft`）。深掘り第 1 回の Q1・Q2 は答え待ちで、推奨の答え（Q1: 窓を出さずに裏で動く／Q2: 10 分ごとに起動を試みる）で書いた。
-> 答えが推奨と違えば、Q1 に依る部分（desktop-collection の Requirement「…窓を持たないプロセスで収集し…」と MODIFIED の設定の窓・design D8・Task 5）と、
-> Q2 に依る部分（Requirement「…10 分ごとに起動を試みる」・design D10〜D13・Task 6）だけを差し替える。ほかは答えに依らない。
+> 答えが推奨と違えば、Q1 に依る部分と Q2 に依る部分だけを差し替える。どの Requirement・Scenario・D・Task が依るかは design の「答えに依る部分」の表にあり、
+> tasks では【Q1】【Q2】の印を付けた（置く段の読みの扱い・`stop` の「わざと止めた」印など、ほかの Requirement の中の 1 文も含む。review/spec.md R9）。引数 `--collect` は答えに依らずに使う。
 
 ## Why
 
@@ -21,12 +21,12 @@
 ## What Changes
 
 **答えに依らないもの**
-- 二重起動の検査を、置き場の中のファイル `collector.lock` の排他の鍵（std の `File::try_lock`）で決める。プロセスが終われば OS が鍵を外すので、死んだプロセスで断らない（C1・D1（仮））
-- 鍵が取れないときは生存印 `update-alive.json` が進むかを数秒見て、動いていれば断り、応答していなければ持ち主が終わるのを待つ。待っても取れなければ起こさずに知らせる（C2・D2（仮））。
-  鍵を持たない前の版が動いているときも断る（D9（仮））
+- 二重起動の検査を、置き場の中のファイル `collector.lock` の排他のロック（std の `File::try_lock`）で決める。プロセスが終われば OS がロックを外すので、死んだプロセスで断らない（C1・D1（仮））
+- ロックが取れないときは生存印 `update-alive.json` が進むかを数秒見て、動いていれば断り、応答していなければ持ち主が終わるのを待つ。待っても取れなければ起こさずに知らせる（C2・D2（仮））。
+  ロックを持たない前の版が動いているときも断る（D9（仮））
 - 手で起動して断ったとき・起動できなかったときは通知を 1 回出す。自動起動のスクリプト（引数 `--autostart` を足す）と定期起動（`--scheduled`）からは黙ってログに残す（C3・D3（仮））
 - わざと止める命令 `ashiato-collector-windows.exe stop` を足す。正しく止めた印を残し、止めた期間を落ちた期間と分けて記録する（C7・D7（仮））
-- 更新の入れ替えと戻し（ST58）で起こす版が断られる道を閉じ、更新の窓の「動いているか」も鍵で決める（C6・D6（仮））
+- 更新の入れ替えと戻し（ST58）で起こす版が断られる道を閉じ、更新の窓の「動いているか」もロックで決める（C6・D6（仮））
 - 置く段（`tools/release/soak-install.sh`）の「止めてから 150 秒より長く空けて起こし直す」を「止めた直後に起こし直しても動き続ける」に改める（C5・D5（仮））
 - 止まっていた期間の印 `last-seen.txt` と、止まっていた期間の記録は変えない（C4・D4（仮））
 
@@ -52,7 +52,7 @@ capability の前倒しは無い（`docs/stories/INDEX.md` の表で、PC の収
 
 ## Impact
 
-- **触れるパス**: `crates/collector-windows/src/`（`main.rs`・`marker.rs`・`autostart.rs`・`update_apply.rs`・`toast.rs`・`toast_names.rs`・新しい `launch.rs`（起動の判定と鍵）・`schedule.rs`（定期起動のタスク）・`stop.rs`（止める命令））・
+- **触れるパス**: `crates/collector-windows/src/`（`main.rs`・`marker.rs`・`autostart.rs`・`update_apply.rs`・`toast.rs`・`toast_names.rs`・新しい `launch.rs`（起動の判定とロック）・`schedule.rs`（定期起動のタスク）・`stop.rs`（止める命令））・
   `crates/collector-windows/tests/runtime_windows.rs`・`crates/collector-windows/tests/ch37_*.rs`（Linux の試験）・`crates/collector-windows/README.md`・
   `tools/release/soak-install.sh`・`tools/release/check-artifacts.sh`（試験の差し込みの名前）・`tools/check-no-time-server.sh`（`schtasks` を起こす形を 1 つ許す）・`.github/workflows/ci.yml`（実行時試験の本数の下限）・
   `docs/changes/CH37.md`・この change。
@@ -62,5 +62,6 @@ capability の前倒しは無い（`docs/stories/INDEX.md` の表で、PC の収
 - **外へ出るもの**: 増えない。定期起動のタスクは本人の PC の中だけ
 - **本人の PC に残るもの**: タスク スケジューラのタスク `ashiato-collector`（開発版は `ashiato-collector-dev`）。実行ファイルを消してもタスクは残り、10 分ごとに起動に失敗する（design Risks）
 - **走っている change との重なり**: `ch21-trial-use-before-verify`（`tools/tsukau/` の Sandbox で PC の収集アプリの zip を置く。Sandbox の中で定期起動のタスクが登録されるが、Sandbox は使い捨て）・
+  `ch32-keep-main-ci-runs`（archive の途中。`.github/workflows/ci.yml` を触るが、この change が触る `collector-windows-runtime` の本数の下限とは別の位置。ch21 の `ci.yml` の位置とも別）・
   `ch29-create-default-dirs`（サーバの `service.rs` だけ）・`st45-satellite-read-gate`（サーバと衛星の契約）は、この change の触るファイルに触れない（各 proposal の Impact で確かめた）。
   依頼が挙げる「CH 案 2」（記録が届かないことを本人に知らせる）はこの木の `docs/changes/`・`openspec/changes/` に無く、requires にしない
