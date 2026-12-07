@@ -78,7 +78,7 @@ export function sourceLabel(logicalSource: string): string {
 export function durationLabel(ms: number | null): string {
   if (ms === null) return msg("mediaStorage").unknownValue;
   const total = Math.round(ms / 1000);
-  return `${Math.floor(total / 60)} 分 ${total % 60} 秒`;
+  return msg("mediaStorage").duration(Math.floor(total / 60), total % 60);
 }
 
 /** 送れない大きい動画 1 本の行。 */

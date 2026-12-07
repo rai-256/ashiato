@@ -49,7 +49,7 @@ function SourceBlock({ s }: { s: StorageSource }): React.ReactElement {
       </p>
       {s.missing.length > 0 && (
         <p data-testid={`storage-missing-${s.logical_source}`} style={{ margin: 0 }}>
-          {m.missingHeading}: {s.missing.map((x) => m.missingItem(missingReasonLabel(x.reason), x.count)).join(" / ")}
+          {m.missingLine(s.missing.map((x) => m.missingItem(missingReasonLabel(x.reason), x.count)))}
         </p>
       )}
     </div>

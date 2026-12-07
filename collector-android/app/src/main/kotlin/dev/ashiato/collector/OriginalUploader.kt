@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 private const val RETRY_FIRST_MINUTES = 1L
 private const val RETRY_MAX_HOURS = 1L
 private const val GIVE_UP_DAYS = 7L
+private const val VIDEO_NOT_ACCEPTED_HOURS = 24L
 
 /** 試し直しの間隔の最初（design D9。倍にして [UPLOAD_RETRY_MAX] で止める）。 */
 val UPLOAD_RETRY_FIRST: Duration = Duration.ofMinutes(RETRY_FIRST_MINUTES)
@@ -21,7 +22,7 @@ val UPLOAD_RETRY_MAX: Duration = Duration.ofHours(RETRY_MAX_HOURS)
 val RECORD_MISSING_GIVE_UP: Duration = Duration.ofDays(GIVE_UP_DAYS)
 
 /** S-01 が動画の原本を受け取らないと答えたとき、動画の行を飛ばす時間（CH30 D13（仮）） */
-val VIDEO_NOT_ACCEPTED_WAIT: Duration = Duration.ofHours(24)
+val VIDEO_NOT_ACCEPTED_WAIT: Duration = Duration.ofHours(VIDEO_NOT_ACCEPTED_HOURS)
 
 /**
  * 原本の本文の上限（design D10（仮）。S-01 の `ORIGINAL_BODY_LIMIT` と同じ 1 GiB）。
@@ -309,16 +310,17 @@ private class OriginalExchange(
     private val bodyLimit: Long,
     private val onOutcome: (Outcome) -> Unit,
 ) {
-    fun send(row: OriginalEntry): Step {
+    fun send(row: OriginalEntry): Step =
         // 一覧の大きさが上限を超える行は、`HEAD` も `PUT` も送らず欠けにする（上限を超える本文はサーバが受け取れないので、
         // 受け取り済みのことは無い。届かない間も欠けの報告が積まれ、携帯が手元で数えて知らせられる。CH30 D16）
-        if (row.size > bodyLimit) return settle(row, OriginalMissingReason.TOO_LARGE)
-        headStep(row)?.let { return it }
-        return when (val first = hashFirst(row)) {
-            is First.Stop -> first.step
-            is First.Matched -> put(row, first.length)
+        if (row.size > bodyLimit) {
+            settle(row, OriginalMissingReason.TOO_LARGE)
+        } else {
+            headStep(row) ?: when (val first = hashFirst(row)) {
+                is First.Stop -> first.step
+                is First.Matched -> put(row, first.length)
+            }
         }
-    }
 
     /** `HEAD`。続けてよければ null。 */
     private fun headStep(row: OriginalEntry): Step? = when (

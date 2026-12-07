@@ -168,8 +168,7 @@ for (const missing of ["refusing", "too_large_videos"]) {
   test(`応答に ${missing} が無ければ読み出せなかったと出て、格子は出る`, async ({ page }) => {
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message));
-    const b = body();
-    delete b[missing];
+    const b = Object.fromEntries(Object.entries(body()).filter(([k]) => k !== missing));
     await open(page, b);
     await expect(page.getByTestId("media-storage-failed")).toBeVisible();
     await expect(page.locator("[data-role=grid]").first()).toBeVisible();

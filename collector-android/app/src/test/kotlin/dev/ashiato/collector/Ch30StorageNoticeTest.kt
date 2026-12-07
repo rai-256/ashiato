@@ -168,7 +168,8 @@ class Ch30StorageNoticeTest {
         grant()
         val reply = Outcome.Responded(
             200,
-            """{"level":"backup_stopped","drives":[{"name":"C:\\secret","roles":["original"],"free_bytes":5368709120,""" +
+            """{"level":"backup_stopped","drives":[{"name":"C:\\secret","roles":["original"],""" +
+                """"free_bytes":5368709120,""" +
                 """"lines":[{"kind":"backup","bytes":1,"days_left":3}]}],"too_large_videos":{"count":0,"items":[]},""" +
                 """"sources":[{"name":"IMG_0001.mp4"}]}""",
         )

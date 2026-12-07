@@ -43,6 +43,8 @@ private data class StorageDto(
  * 契機は 2 つ: 途切れの問い合わせの契機（[poll]）と、`too_large` の `c01-video` の欠けの報告が受け取られた送信の回の直後
  * （[pollUnsaved]。空きのレベルは決めない）。
  */
+// 問い合わせ・通知・覚え・executor・契機の可否は差し替え口（試験）。決め方と通知を 1 本の executor で直列にする（R27）
+@Suppress("LongParameterList", "TooManyFunctions")
 class StoragePoller(
     private val query: StorageQuery,
     private val storageNotice: StorageNotice,

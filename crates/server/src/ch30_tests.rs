@@ -1864,7 +1864,7 @@ mod wiring {
             ),
             (
                 "DATABASE_URL",
-                "postgres://ashiato_app:x@127.0.0.1:5432/ashiato".to_owned(),
+                "postgres://ashiato_app@127.0.0.1:5432/ashiato".to_owned(),
             ),
         ]
         .map(|(k, v)| (k.to_owned(), v))

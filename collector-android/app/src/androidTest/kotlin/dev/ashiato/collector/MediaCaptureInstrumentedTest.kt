@@ -294,7 +294,10 @@ class MediaCaptureInstrumentedTest {
                 // 動画の原本の PUT も届き、バイトが端末のファイルと一致する
                 val videoPut = receiver.requests
                     .singleOrNull { it.method == "PUT" && it.path.startsWith("/media/originals/$videoSha") }
-                    ?: error("動画の原本の PUT が届かない: ${receiver.requests.map { "${it.method} ${it.path.take(40)}" }} / $scanLog")
+                    ?: error(
+                        "動画の原本の PUT が届かない: " +
+                            "${receiver.requests.map { "${it.method} ${it.path.take(40)}" }} / $scanLog",
+                    )
                 assertArrayEquals("動画の原本のバイトが端末のファイルと違う", videoBytes, videoPut.body)
                 assertTrue(videoPut.path.contains("user_id=$user"))
                 // 送り終えたので、原本の送り待ちの印は消えている

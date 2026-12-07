@@ -192,7 +192,14 @@ class Ch30UnsavedVideoNoticeTest {
     fun `サーバに届かない間は送れない大きい動画の通知が変わらない`() {
         // Scenario: サーバに届かない間は送れない大きい動画の通知が変わらない
         grant()
-        val p = poller(mutableListOf(reply(1), Outcome.Unreachable("test"), Outcome.Responded(500, ""), Outcome.Responded(200, "not json")))
+        val p = poller(
+            mutableListOf(
+                reply(1),
+                Outcome.Unreachable("test"),
+                Outcome.Responded(500, ""),
+                Outcome.Responded(200, "not json"),
+            ),
+        )
         p.poll()
         val before = unsaved()!!
         p.poll()
@@ -270,7 +277,8 @@ class Ch30UnsavedVideoNoticeTest {
 
     private val gib2 = 2L shl 30
 
-    private fun unsavedPrefs() = UnsavedVideoNotice(app.getSharedPreferences(UnsavedVideoNotice.PREFS, Context.MODE_PRIVATE))
+    private fun unsavedPrefs() =
+        UnsavedVideoNotice(app.getSharedPreferences(UnsavedVideoNotice.PREFS, Context.MODE_PRIVATE))
 
     /** 一覧の大きさが 1 GiB を超える動画を 1 本足し、収集アプリの走査（組み立てを通る）を 1 回走らせる。 */
     private fun TestableLocationService.scanLargeVideo(id: Long) {

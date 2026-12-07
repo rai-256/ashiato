@@ -63,6 +63,7 @@ class FakeMediaListing : MediaListing {
         write(volume, id, Stored(path, name, body), bump = true)
 
     /** [size] を渡すと、一覧の大きさ（`_size`）だけをその値にする（本文は小さいまま。1 GiB 超えの動画を作らない） */
+    @Suppress("LongParameterList") // put と同じ並びに大きさだけ足す
     fun putVideo(volume: String, id: Long, path: String, name: String, body: String, size: Long? = null) =
         write(volume, id, Stored(path, name, body, MediaKind.VIDEO, size = size), bump = true)
 

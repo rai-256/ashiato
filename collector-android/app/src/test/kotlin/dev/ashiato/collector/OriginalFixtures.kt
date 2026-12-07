@@ -65,9 +65,12 @@ class FakeOriginalTransport : OriginalTransport {
 
     override fun head(sha256: String): Outcome {
         heads += sha256
-        if (unreachable) return Outcome.Unreachable("ConnectException")
-        headStatus?.let { return Outcome.Responded(it, headBody) }
-        return Outcome.Responded(if (sha256 in stored) 200 else 404, "")
+        val status = headStatus
+        return when {
+            unreachable -> Outcome.Unreachable("ConnectException")
+            status != null -> Outcome.Responded(status, headBody)
+            else -> Outcome.Responded(if (sha256 in stored) 200 else 404, "")
+        }
     }
 
     override fun put(sha256: String, length: Long, body: InputStream): Outcome {

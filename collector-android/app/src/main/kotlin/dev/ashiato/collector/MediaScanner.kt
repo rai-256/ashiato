@@ -71,6 +71,8 @@ class MediaScanEnvironment(
  * - 中身が変わったら `previous_sha256` を持つ新しい記録（Q7）
  * - **ファイルを開く前に位置の権限を見る**（Q15）。無ければ何も読まない
  */
+// 一覧・ファイル・未送信・台帳・環境は差し替え口（試験）。CH30 で原本の欠けの報告口と大きい動画の契機が足された
+@Suppress("LongParameterList")
 class MediaScanner(
     private val listing: MediaListing,
     private val files: MediaFileReader,
@@ -149,6 +151,8 @@ class MediaScanner(
         }
 
     /** 1 回の呼びの作業場。 */
+    // 1 回の走査の状態（読んだ項目・台帳・止めた段）を共有する段を 1 か所に置く。分けると状態を受け渡す口が増える
+    @Suppress("TooManyFunctions")
     private inner class Pass(
         val level: MediaAccess,
         val at: Instant,
@@ -378,19 +382,28 @@ class MediaScanner(
             val originals = store.originals
             val liveHashes = index.hashesWhere { !it.stale && (it.fresh || (it.volume to it.entry.mediaId) in seen) }
             for (volume in volumes) {
-                for (entry in ledgers.getValue(volume).values.toList()) {
-                    if (entry.source != MEDIA_VIDEO_SOURCE || originals.get(entry.sha256) != null) continue
-                    val item = listed[volume to entry.mediaId]
-                    when {
-                        item == null -> if (entry.sha256 !in liveHashes) reportVanishedOriginal(entry)
-                        item.trashed || !unchanged(entry, item) -> Unit
-                        !originals.queue(backfillRow(item, entry)) -> {
-                            markHeld(volume)
-                            failedStages[entry.source] = MediaStage.LEDGER
-                        }
-                        (item.row.sizeBytes ?: 0L) > ORIGINAL_BODY_LIMIT -> largeVideos++
-                    }
+                ledgers.getValue(volume).values.toList()
+                    .filter { it.source == MEDIA_VIDEO_SOURCE && originals.get(it.sha256) == null }
+                    .forEach { backfillVideo(volume, it, originals, liveHashes) }
+            }
+        }
+
+        /** 流し込みの 1 本。一覧に無ければ欠けを報告し、変わっていなければ原本の送り待ちに積む。 */
+        private fun backfillVideo(
+            volume: String,
+            entry: LedgerEntry,
+            originals: OriginalLedger,
+            liveHashes: Set<String>,
+        ) {
+            val item = listed[volume to entry.mediaId]
+            when {
+                item == null -> if (entry.sha256 !in liveHashes) reportVanishedOriginal(entry)
+                item.trashed || !unchanged(entry, item) -> Unit
+                !originals.queue(backfillRow(item, entry)) -> {
+                    markHeld(volume)
+                    failedStages[entry.source] = MediaStage.LEDGER
                 }
+                (item.row.sizeBytes ?: 0L) > ORIGINAL_BODY_LIMIT -> largeVideos++
             }
         }
 

@@ -817,7 +817,6 @@ const ja = {
       `${name}: 記録 ${records} 件 / 原本 ${stored} / 待ち ${waiting} 件`,
     sourceNoOriginal: (name: string, records: number): string => `${name}: 記録 ${records} 件`,
     stored: (count: number, bytes: string): string => `${count} 件 ${bytes}`,
-    missingHeading: "欠け",
     missingReason: {
       vanished: "端末から消えた",
       changed: "変わった",
@@ -828,6 +827,10 @@ const ja = {
       record_missing: "記録が無い",
     } as Record<string, string>,
     missingItem: (reason: string, count: number): string => `${reason} ${count} 件`,
+    /** 欠けの 1 行（見出しと、理由ごとの件数を「 / 」で並べたもの） */
+    missingLine: (items: string[]): string => `欠け: ${items.join(" / ")}`,
+    /** 動画の長さ（`m 分 s 秒`） */
+    duration: (min: number, sec: number): string => `${min} 分 ${sec} 秒`,
     tooLargeHeading: (count: number): string => `1 GiB を超えて送れない動画 ${count} 件（携帯の中にだけあります）`,
     tooLargeNone: "1 GiB を超えて送れない動画はありません",
     tooLargeItem: (at: string, size: string, duration: string): string => `${at} 撮影 / ${size} / ${duration}`,
