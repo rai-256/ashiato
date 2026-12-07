@@ -3,7 +3,7 @@
   "subtitle": "CH34 PC の収集アプリの送信を、サーバの本文の上限に収まる束で送る / ST45 承認した種類だけを衛星が読め、読んだ記録が残る",
   "note": [
     "選んだら一番下の「回答をコピー」を押して、セッションに貼り戻してください。通らなかったものは補足に「何が違ったか」を 1 行。",
-    "録画（AI が撮ったもの。合否はテストが決め、見やすさと承認は人間）: C:\\dev\\ashiato2-recordings\\20261207-090105-25e3e5c（全体 ok / 片付け ok）"
+    "録画（AI が撮ったもの。合否はテストが決め、見やすさと承認は人間）: C:\\dev\\ashiato2-recordings\\20261207-183337-e1cd184（全体 ok / 片付け ok） [▶ 操作盤で全部の動画を見る](/panel/rec/20261207-183337-e1cd184/)"
   ],
   "questions": [
     {
@@ -214,7 +214,7 @@
       "kind": "check",
       "question": "CH34「PC の収集アプリの送信を、サーバの本文の上限に収まる束で送る」の仕様書（下）と、触った画面と動きに、違和感は無かったか（あれば補足に「何が・どこで」）",
       "why": "正しさは機械のテストが持つ。人間にしか分からないのは「使ってみてどうか」と、merge する仕様が分かるかだけ",
-      "context": "合意したときから変わった仕様: design.md / proposal.md / specs/desktop-collection/spec.md / specs/device-collection/spec.md / tasks.md\n仕様書の要点がいまの仕様とずれている（15 件。例: GO の要点が決定を落としている —— 本人の答え（Q）・聞かずに決めた既定（C）・仮の決定（D（仮））は全部どこかの点（機能・未解決・AI に任せた細部）の refs に出す: Q3 Q4 D16 D17 D18）\n録画 ▶ CH34-too-large-held（AI の実行結果。人間の承認ではない）: 全体 ok / テスト passed / 録画 recorded / 再生 playable。動画: C:\\dev\\ashiato2-recordings\\20261207-090105-25e3e5c\\scenarios\\CH34-too-large-held\\video.mp4\n録画 ▶ CH34-too-large-held-pc（AI の実行結果。人間の承認ではない）: 全体 ok / テスト passed / 録画 recorded / 再生 playable。動画: C:\\dev\\ashiato2-recordings\\20261207-090105-25e3e5c\\scenarios\\CH34-too-large-held-pc\\video.webm",
+      "context": "合意したときから変わった仕様: design.md / proposal.md / specs/desktop-collection/spec.md / specs/device-collection/spec.md / tasks.md\n仕様書の要点がいまの仕様とずれている（15 件。例: GO の要点が決定を落としている —— 本人の答え（Q）・聞かずに決めた既定（C）・仮の決定（D（仮））は全部どこかの点（機能・未解決・AI に任せた細部）の refs に出す: Q3 Q4 D16 D17 D18）",
       "options": [
         {
           "label": "通った",
@@ -273,7 +273,7 @@
       "kind": "check",
       "question": "ST45「承認した種類だけを衛星が読め、読んだ記録が残る」の仕様書（下）と、触った画面と動きに、違和感は無かったか（あれば補足に「何が・どこで」）",
       "why": "正しさは機械のテストが持つ。人間にしか分からないのは「使ってみてどうか」と、merge する仕様が分かるかだけ",
-      "context": "合意したときから変わった仕様: design.md / specs/data-sensitivity/spec.md / tasks.md\n仕様書の要点がいまの仕様とずれている（14 件。例: 前に合意を聞いている（agreement.json がある）のに since_last が無い —— 前回から何が変わったか・違和感（deep.md の `## 仕様への違和感`）にどう対応したかを先頭に出す）\n録画 ▶ ST45-web-satellites-lead（AI の実行結果。人間の承認ではない）: 全体 ok / テスト passed / 録画 recorded / 再生 playable。動画: C:\\dev\\ashiato2-recordings\\20261207-090105-25e3e5c\\scenarios\\ST45-web-satellites-lead\\video.webm",
+      "context": "合意したときから変わった仕様: design.md / specs/data-sensitivity/spec.md / tasks.md\n仕様書の要点がいまの仕様とずれている（14 件。例: 前に合意を聞いている（agreement.json がある）のに since_last が無い —— 前回から何が変わったか・違和感（deep.md の `## 仕様への違和感`）にどう対応したかを先頭に出す）",
       "options": [
         {
           "label": "通った",

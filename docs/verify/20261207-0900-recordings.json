@@ -1,12 +1,12 @@
 {
   "tag": "20261207-0900",
-  "run_id": "20261207-090105-25e3e5c",
-  "commit": "25e3e5c6557ed74eec698714f819ca6a561d90c6",
+  "run_id": "20261207-183337-e1cd184",
+  "commit": "e1cd1843d0d8bcbc6a822c21847c1f74d17d5543",
   "overall": "ok",
   "cleanup": "ok",
   "failed_step": "",
-  "folder": "/mnt/c/dev/ashiato2-recordings/20261207-090105-25e3e5c",
-  "folder_windows": "C:\\dev\\ashiato2-recordings\\20261207-090105-25e3e5c",
+  "folder": "/mnt/c/dev/ashiato2-recordings/20261207-183337-e1cd184",
+  "folder_windows": "C:\\dev\\ashiato2-recordings\\20261207-183337-e1cd184",
   "note": "AI の実行結果（テストの合否・録画・再生できるか）。見やすさと人間の承認は含まない",
   "scenarios": [
     {
