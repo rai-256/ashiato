@@ -1,58 +1,78 @@
-# ST45 —— 承認した種類だけを衛星が読め、読んだ記録が残る（上流）
+# ST45 —— 承認した種類だけを衛星が読め、読んだ記録が残る
 
 change: `openspec/changes/st45-satellite-read-gate/`
 
-衛星が記録を読むエンドポイント `GET /satellite/v1/records` と、読み出しの認可の関数・読んだ台帳を、同じ Story の仕様として書いた。
-前提の ST38（承認と欄の表。gate 済み `aff8e8d`）と ST24（「出さない」の印。gate 済み `c78e62d`）は archive 前なので、その SHA の delta を読んで書いた（`deps.json`）。
+## deep.md に積んだ未決（A）
 
-## 深掘りで本人が決めたこと（1 巡・4 問）
+なし
 
-| 問い | 本人の答え（どれも推奨と同じ・補足なし） |
-|---|---|
-| Q1 消した滞在の時間に入る記録の座標 | 撮影位置と、文字列の中の座標の両方を除く（書き出しと同じ範囲） |
-| Q2 読んだ台帳を本人が確かめる手段 | 全記録の書き出しに入れる（画面は後の Story） |
-| Q3 期間の当て方 | 始まりの時刻が期間に入るものだけ返す |
-| Q4 PC の記録の中の座標と位置の承認 | 位置を承認していない衛星には除く（書庫の閲覧と同じに扱う） |
+## 仮決め（B）と Ruling
 
-## 仮決め（design の（仮））
-
-- D4（仮）. パラメータ（オフセット必須の RFC 3339・種類は 1 つ・知らないパラメータは無視）とエラーレスポンスの順
-- D5（仮）. 絞った後に 1,000 件で区切り、カーソルは署名しない不透明な文字列
-- D7（仮）. 重複の行はまとめずに返し、前の版・文字起こし・原本は返さない
-- D8（仮）. 台帳と読み出しの記録は同じトランザクションでレスポンスの前に書き、書けなければ 500 と `internal` の行
-- D11（仮）. 返さない記録は印・重複の行の印・消した・本文ごと消したで決める
-- D12（仮）. 書庫の印付けの隙間は、時間帯と消した滞在の時間に照らして閉じる
-- D13（仮）. 欄の表に PC と主観の行を足さず、読み出しの関数の規則で持つ
-- D14（仮）. 「欄ごと」は、その文字列を持つ一番近いオブジェクトのキー
-- D15（仮）. 位置が中身の種類は `location`・`stay`・`place`。欄の表が先に効く
-- D16（仮）. 消した滞在の時間は、書き出しの幅の計算を使い回して決める
+design の（仮）:
+- D4（仮）. パラメータとエラーレスポンスの順（C13）
+- D5（仮）. ページは絞った後に区切り、カーソルは不透明な文字列（C13）
+- D7（仮）. 重複の行はまとめずに行ごとに返し、前の版・文字起こし・原本は返さない（C10・review/spec.md R10）
+- D8（仮）. 台帳と読み出しの記録は同じトランザクションで、レスポンスの前に書く（C17）
+- D11（仮）. 返さない記録は印・重複の行の印・消した・本文ごと消したで決める（C4・C5）
+- D12（仮）. 書庫の印付けの隙間は、時間帯と消した時間に照らして閉じる（C6）
+- D13（仮）. 欄の表に PC と主観の行を足さず、読み出しの関数の規則で持つ（Q4・整合の確認 C5）
+- D14（仮）. 「欄ごと」は、その文字列を持つ一番近いオブジェクトのキー（C7・K2・review/spec.md R9）
+- D15（仮）. 位置が中身の種類は `location`・`stay`・`place`。欄の表が先に効く（C9）
+- D16（仮）. 消した滞在の時間は、書き出しの幅の計算を使い回して決める（Q1・整合の確認 C2）
+- D24（仮）. 消した滞在の時間では、緯度経度を持ちうる論理ソースの解析した値を全部除く（Q1・review/spec.md R2）
+- D28（仮）. 台帳の移行の当て直しの試験は、試験だけの database で走らせる（review/code.md R4）
 - D17（仮）. 作り直しで消えた滞在の時間では除かない
-- D18（仮）. 台帳の 2 つの表の形（除いた欄は JSON Pointer と理由）
-- D19（仮）. 台帳の量は数えるスクリプトを置き、確認バッチで本人の DB に当てる
-- D24（仮）. 消した滞在の時間では、緯度経度を持ちうる論理ソースの解析した値を全部除く（review/spec.md R2）
+- D18（仮）. 台帳の形（C11・C12・review/spec.md R6・R7・R19）
+- D19（仮）. 台帳の量は数えるスクリプトを置き、確認バッチで本人の DB に当てる（C18）
 
-仮でない決定: D25（期間は始まりの時刻。Q3）・D26（素の記録の表を読む経路の強制は DB の役割でなくテストで持つ）ほか。聞かない既定は C1〜C18（`defaults.md`）。
+全 Task の ledger の `Ruling:`（逐語）:
+- 全 Task の ledger に `Ruling:` の行は無い。
 
-## capability
+## Task
 
-`data-sensitivity`（ADDED 6・MODIFIED 1）と `satellite-platform`（ADDED 2・MODIFIED 9）。どちらも INDEX の割当てどおりで、**前倒しは無い**。
-- `data-sensitivity` の MODIFIED は正典「本システムは記録の写しを拠点外に置かない」に、承認した種類の記録を衛星が読むことを写しに数えない例外を足すもの（要件 NFR-15 ★ 2026-10-11 の写し）
-- 衛星向けの契約を `1.2` に上げるので、版の値を名指しする Requirement を MODIFIED に写して値だけを直した。satellite-platform の MODIFIED 9 つのうち 8 つは ST38 の delta の上に積む
-- `docs/stories/INDEX.md` に ★ 2026-12-05 の注記を足した（FR-103 の読む側の記録の形は ST45 が先に版 1 に凍らせる）
+13 Task のうち、埋めた Task は 13 本。
 
-## tasks
+残した項目:
+- 13.1（人間の確認待ち（確認バッチが持つ））: 13.1 本人の DB に `tools/st45-ledger-volume.sh` を当て、台帳の年の量が NFR-9 の拠点外の保管（年 12 GB 前後）の 1 割を超えないかを見る（超えたら 1 件 1 行の形は保ち、台帳の量を ST31 の拠点外の保管の試算に入れて決め直す。design D19（仮）・deep.md Q5）
 
-12 Task（と確認バッチの 1 項目: 本人の DB で台帳の年の量を見る）。この change で印を置く Scenario は 67 本で、全部どこかの Task が名指ししている。
+## 通した検証（`evidence.jsonl` の項目とコマンドごとの最新）
 
-## レビュー
+- 1.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st45_ledger_ && test "$(cargo test -p ashiato-server st45_ledger_ -- --list 2>/dev/null | grep -c ": test$")" -ge 2'` → rc=0（PASS・head 1e14720）
+- 1.1 `scripts/quiet-run immutable -- tools/check-immutable.sh` → rc=0（PASS・head 1e14720）
+- 1.1 `tools/check-migrations.sh` → rc=0（PASS・head 1e14720）
+- 2.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st45_strip_ && test "$(cargo test -p ashiato-server st45_strip_ -- --list 2>/dev/null | grep -c ": test$")" -ge 7'` → rc=0（PASS・head 1e14720）
+- 3.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st45_read_ && test "$(cargo test -p ashiato-server st45_read_ -- --list 2>/dev/null | grep -c ": test$")" -ge 21'` → rc=0（PASS・head 1e14720）
+- 3.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server satellite_ && test "$(cargo test -p ashiato-server satellite_ -- --list 2>/dev/null | grep -c ": test$")" -ge 40'` → rc=0（PASS・head 1e14720）
+- 4.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st45_withhold_ && test "$(cargo test -p ashiato-server st45_withhold_ -- --list 2>/dev/null | grep -c ": test$")" -ge 7 && scripts/quiet-run ct -- cargo test -p ashiato-server st24_ && test "$(cargo test -p ashiato-server st24_ -- --list 2>/dev/null | grep -c ": test$")" -ge 104'` → rc=0（PASS・head 1e14720）
+- 5.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st45_fields_ && test "$(cargo test -p ashiato-server st45_fields_ -- --list 2>/dev/null | grep -c ": test$")" -ge 17'` → rc=0（PASS・head 1e14720）
+- 6.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st45_erased_ && test "$(cargo test -p ashiato-server st45_erased_ -- --list 2>/dev/null | grep -c ": test$")" -ge 10 && scripts/quiet-run ct -- cargo test -p ashiato-server export_ && test "$(cargo test -p ashiato-server export_ -- --list 2>/dev/null | grep -c ": test$")" -ge 136'` → rc=0（PASS・head 1e14720）
+- 7.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st45_audit_ && test "$(cargo test -p ashiato-server st45_audit_ -- --list 2>/dev/null | grep -c ": test$")" -ge 10 && scripts/quiet-run ct -- cargo test -p ashiato-server access_ && test "$(cargo test -p ashiato-server access_ -- --list 2>/dev/null | grep -c ": test$")" -ge 10'` → rc=0（PASS・head 1e14720）
+- 8.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st45_export_ && test "$(cargo test -p ashiato-server st45_export_ -- --list 2>/dev/null | grep -c ": test$")" -ge 1 && scripts/quiet-run ct -- cargo test -p ashiato-server export_ && test "$(cargo test -p ashiato-server export_ -- --list 2>/dev/null | grep -c ": test$")" -ge 136'` → rc=0（PASS・head 1e14720）
+- 9.1 `scripts/quiet-run contract -- tools/check-satellite-contract.sh` → rc=0（PASS・head 1e14720）
+- 9.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st42_ && test "$(cargo test -p ashiato-server st42_ -- --list 2>/dev/null | grep -c ": test$")" -ge 36 && scripts/quiet-run ct -- cargo test -p ashiato-server st38_declare_ && test "$(cargo test -p ashiato-server st38_declare_ -- --list 2>/dev/null | grep -c ": test$")" -ge 10'` → rc=0（PASS・head 1e14720）
+- 9.1 `bash -c 'cargo run -q -p ashiato-server --bin satellite_api -- contract 1 | jq -e ".info.version == \"1.2\" and (.paths | has(\"/satellite/v1/records\"))" >/dev/null'` → rc=0（PASS・head 1e14720）
+- 9.1 `bash -c '! git grep -n "版は 1.1" -- crates web tools'` → rc=0（PASS・head 1e14720）
+- 10.1 `scripts/quiet-run e2e -- bash -c 'cd web && npm run test:e2e -- st38-approvals.spec.ts settings-satellites.spec.ts'` → rc=0（PASS・head 1e14720）
+- 10.1 `bash -c 'cd web && npx tsc --noEmit && npx vitest run && npm run lint'` → rc=0（PASS・head 1e14720）
+- 10.1 `bash -c '! git grep -n -e "承認しても、読み出しと書き込みの口ができるまで" -e "記録を読むことも書くこともできません" -- web tools'` → rc=0（PASS・head 1e14720）
+- 11.1 `tools/st45-ledger-volume.sh --self-test` → rc=0（PASS・head 1e14720）
+- 11.1 `tools/check-migrations.sh` → rc=0（PASS・head 1e14720）
+- 11.1 `bash -c 'grep -q "^- 年の量:" openspec/changes/st45-satellite-read-gate/design.md && grep -q "^- インデックス:" openspec/changes/st45-satellite-read-gate/design.md'` → rc=0（PASS・head 1e14720）
+- 12.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && scripts/quiet-run all -- cargo test --workspace'` → rc=0（PASS・head 1e14720）
+- 14.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st45_audit_ && test "$(cargo test -p ashiato-server st45_audit_ -- --list 2>/dev/null | grep -c ": test$")" -ge 11 && scripts/quiet-run ct -- cargo test -p ashiato-server st45_erased_ && test "$(cargo test -p ashiato-server st45_erased_ -- --list 2>/dev/null | grep -c ": test$")" -ge 11 && scripts/quiet-run ct -- cargo test -p ashiato-server st45_fields_ && test "$(cargo test -p ashiato-server st45_fields_ -- --list 2>/dev/null | grep -c ": test$")" -ge 18'` → rc=0（PASS・head e944839）
+- 14.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && python3 scripts/check_scenarios.py . st45-satellite-read-gate'` → rc=0（PASS・head e944839）
 
-- 深掘りのレビュー（`review/deep.md`）: 9 件
-- 仕様のレビュー（`review/spec.md`）: 22 件 —— すべて fixed（うち仮 6: D19・D24・D18 ×2・D14・D7）。rejected 0・escalated 0・deferred 0
-  - 主なもの: 消した滞在の時間の除き方を書き出しと同じ範囲に広げた（R2 → D24（仮））、正典の「写しを拠点外に置かない」との食い違いを MODIFIED で解いた（R4）、時刻の書き方・表現のハッシュのバイト列・「欄」の定義・台帳の理由の値を spec に移した（R6〜R9）、Scenario の無い主張と束ねた THEN を分けた（R12〜R14）、回帰の検証に本数の下限を付けた（R16）、用語を一般的な開発の語に揃えた（R22）
-- `review_triage.py`・`spec_overlap.py check`（ST31 と同じ Requirement の MODIFIED は独立と判定）・`openspec validate --strict`・`evidence.py lint`・`check_chain.py` は通る
+## レビュー（`review/code.md`）
 
-## 申し送り
+- 指摘 22 件（escalated 3・fixed 15・rejected 4）
+- 処置の re-review: 4 回。最後の判定が NOT ADDRESSED のもの: なし
 
-`docs/handoff/ST27.md`（MCP のツールは ST45 の読み出しの関数を通す）・`docs/handoff/ST39.md`（読む側の記録の形と書く側を揃える）
+## 未処置の申し送り
 
-🤖 Generated with [Claude Code](https://claude.com/claude-code)
+- docs/audit/2026-10-12-st17-consistency.md C2 — ST17 の主観の口（`/feelings` `/feelings/reminder`）を読み出しの門に通す（`docs/handoff/ST45.md`。review/code.md で触れていない）
+- docs/audit/2026-10-17-st09-consistency.md C2 — 消した滞在の時間の写真と画像の撮影位置を、衛星と AI に渡さない（`docs/handoff/ST45.md`。review/code.md で触れていない）
+- st09-media-capture R3 — 消した滞在の時間の動画の撮影位置も、衛星と AI に渡さない（`docs/handoff/ST45.md`。review/code.md で触れていない）
+- st29-satellite-credentials review/deep.md R1 — 衛星の読み出しの台帳の粒度（衛星か、資格情報の 1 本か）（`docs/handoff/ST45.md`。review/code.md で触れていない）
+- st38-satellite-kind-approvals C8 / Q2 — 欄の表（`core.kind_field`）を読み、種類をまたぐ欄を抜いて渡す（`docs/handoff/ST45.md`。review/code.md で触れていない）
+- st24-withhold-from-satellites（defaults.md C10 / design D10）— 読み出しで「出さない」の印を、束ねた形まで効かせる（`docs/handoff/ST45.md`。review/code.md で触れていない）
+- st24-withhold-from-satellites review/code.md R27 — `core.media_original_withheld` を論理ソースで絞り、索引を足す（`docs/handoff/ST45.md`。review/code.md で触れていない）

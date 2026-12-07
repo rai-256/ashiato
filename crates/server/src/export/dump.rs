@@ -89,6 +89,9 @@ fn order_sql(file: &str) -> &'static str {
         "sources.jsonl" => "t.logical_source",
         "drop_report_hours.jsonl" => "t.report_id, t.hour",
         UPDATE_HISTORY_FILE => "t.seq",
+        // 衛星の読み出しの台帳は `id` を持たない（リクエストの行は書いた順の番号、記録の行は番号と順で決まる）
+        "satellite_read_requests.jsonl" => "t.seq",
+        "satellite_read_records.jsonl" => "t.request_seq, t.ord",
         // 行の全部の列で並べる（同じ並びの行は中身も同じなので、書き出すたびに同じバイトになる）
         COLLECTOR_VERSION_CHANGES_FILE => {
             "t.user_id, t.component, t.device_id, t.emitted_at, t.received_at, \

@@ -194,6 +194,29 @@ impl ExcludedSql {
 /// ST33 D5 は「次の記録は行ごとに索引で引く」と決めたが、120 万行で 14 分かかったので覆した（CH02）。
 /// 次の記録は「同じ組（利用者・ソース・端末）で、時刻が厳密に後の最初の記録」で、同じ時刻の記録は飛ばす（CH02 Q1）。
 pub fn excluded_sql(snapshot_at: &str) -> ExcludedSql {
+    excluded_sql_scoped(snapshot_at, &ExcludedScope::EXPORT)
+}
+
+/// [`excluded_sql_scoped`] が重なりを引く行の範囲（ST45 / design D16（仮））。
+#[derive(Debug, Clone, Copy)]
+pub struct ExcludedScope<'a> {
+    /// 緯度経度を持つ行（[`has_coordinates_sql`]）だけを引くか。書き出しは `true`。
+    pub coordinates_only: bool,
+    /// 引く記録の `id` の `uuid[]` を返す SQL の式（例 `$1::uuid[]`）。`None` は全部。
+    /// 前の版の `id` は記録の `id` と別なので、`Some` では前の版の側は何も引かない。
+    pub event_ids: Option<&'a str>,
+}
+
+impl ExcludedScope<'_> {
+    /// 書き出しの範囲（緯度経度を持つ行を、全件）。
+    pub const EXPORT: ExcludedScope<'static> = ExcludedScope {
+        coordinates_only: true,
+        event_ids: None,
+    };
+}
+
+/// [`excluded_sql`] の、引く行の範囲を選べる形。`ExcludedScope::EXPORT` なら [`excluded_sql`] と同じ文字列を返す。
+pub fn excluded_sql_scoped(snapshot_at: &str, scope: &ExcludedScope) -> ExcludedSql {
     let user_deleted = format!(
         "(s.deleted_by IS NULL OR s.deleted_by NOT LIKE '{}%')",
         crate::stay_store::REBUILD_PREFIX
@@ -202,8 +225,71 @@ pub fn excluded_sql(snapshot_at: &str) -> ExcludedSql {
     let versions = "(SELECT v.id, e.logical_source, v.event_time, v.payload, v.raw, v.end_time
                        FROM core.event_version_live v
                        JOIN core.event_live e ON e.id = v.event_id)";
-    let overlap_event = overlap_sql(events, true, snapshot_at);
-    let overlap_version = overlap_sql(versions, false, snapshot_at);
+    let overlap_event = overlap_sql(events, true, snapshot_at, scope);
+    // 衛星のページ（`event_ids` が `Some`）では、窓をページの記録の組（利用者・論理ソース・端末）ごとに、
+    // 組のページの最小の時刻から最大の時刻までの記録と、その後の最初の記録 1 行（候補としてだけ。`id` は無い）に絞る
+    // （D16。書き出しの全件の窓をページごとに走らせない）。組ごとの範囲引きなので `event_by_source_time` で読め、
+    // ページより前の行もページより後の行も読まない（review/code.md R15。行ごとの相関 `EXISTS` はページの 1,000 件と
+    // 全行を突き合わせていた）。前の版はページでは引かないので窓にも載せない。
+    // 計画を決める書き方が 2 つある: 組の範囲の副問い合わせの `OFFSET 0` は、引き上げられて全件のハッシュ結合に
+    // なるのを止める。次の 1 行の `(e.user_id = g.user_id) IS TRUE` は、利用者の索引（`event_by_user_time_live`）で
+    // 別のソースの後の行を全部読むのを止め、`event_by_source_time` で 1 行目を引かせる（design D16（仮）の「計画:」）。
+    let (page_groups, event_rows, page_version) = match scope.event_ids {
+        Some(ids) => (
+            format!(
+                "page_groups AS MATERIALIZED (
+           SELECT p.user_id, p.logical_source, p.device_id,
+                  min(p.event_time) AS lo,
+                  least(max(p.event_time), (SELECT max(end_at) FROM erased_spans)) AS hi
+             FROM core.event_live p
+            WHERE p.id = ANY({ids})
+              AND EXISTS (SELECT 1 FROM erased_spans)
+            GROUP BY p.user_id, p.logical_source, p.device_id
+         ),
+         "
+            ),
+            "SELECT r.id, g.user_id, g.logical_source, g.device_id, r.event_time, true AS is_event
+                     FROM page_groups g
+                     CROSS JOIN LATERAL (
+                       SELECT e.id, e.event_time
+                         FROM core.event_live e
+                        WHERE e.logical_source = g.logical_source AND e.user_id = g.user_id
+                          AND e.device_id IS NOT DISTINCT FROM g.device_id
+                          AND e.event_time >= g.lo AND e.event_time <= g.hi
+                       OFFSET 0
+                     ) r
+                   UNION ALL
+                   SELECT NULL::uuid, g.user_id, g.logical_source, g.device_id, n.event_time, true
+                     FROM page_groups g
+                     CROSS JOIN LATERAL (
+                       SELECT e.event_time
+                         FROM core.event_live e
+                        WHERE e.logical_source = g.logical_source AND (e.user_id = g.user_id) IS TRUE
+                          AND e.device_id IS NOT DISTINCT FROM g.device_id
+                          AND e.event_time > g.hi
+                        ORDER BY e.event_time
+                        LIMIT 1
+                     ) n"
+                .to_string(),
+            "AND false".to_string(),
+        ),
+        None => (
+            String::new(),
+            "SELECT e.id, e.user_id, e.logical_source, e.device_id, e.event_time, true AS is_event
+                     FROM core.event_live e
+                    WHERE EXISTS (SELECT 1 FROM erased_spans)
+                      AND e.event_time <= (SELECT max(end_at) FROM erased_spans)
+                   UNION ALL
+                   SELECT NULL::uuid, e.user_id, e.logical_source, e.device_id, min(e.event_time), true
+                     FROM core.event_live e
+                    WHERE EXISTS (SELECT 1 FROM erased_spans)
+                      AND e.event_time > (SELECT max(end_at) FROM erased_spans)
+                    GROUP BY e.user_id, e.logical_source, e.device_id"
+                .to_string(),
+            String::new(),
+        ),
+    };
+    let overlap_version = overlap_sql(versions, false, snapshot_at, scope);
     // 窓に載せるのは鍵の列だけ（`payload` / `raw` は載せず、窓の後に `id` で戻す。D2）。
     // 消した滞在が 0 件なら、各枝の `WHERE EXISTS` が One-Time Filter になって表を読まない（D3）。
     // 窓には緯度経度で絞る前の全部を、時刻が `max(end_at)` 以下の行と、組ごとにそれより後の最初の記録 1 行（候補としてだけ。`id` は無い）で入れる。
@@ -232,7 +318,7 @@ pub fn excluded_sql(snapshot_at: &str) -> ExcludedSql {
          erased_odd AS MATERIALIZED (
            SELECT s.start_at, s.end_at FROM erased_spans s WHERE s.start_at > s.end_at
          ),
-         span_next AS MATERIALIZED (
+         {page_groups}span_next AS MATERIALIZED (
            SELECT w.id, w.is_event, w.next_time
              FROM (
                SELECT q.id, q.is_event, q.event_time,
@@ -242,22 +328,14 @@ pub fn excluded_sql(snapshot_at: &str) -> ExcludedSql {
                         RANGE BETWEEN UNBOUNDED PRECEDING AND '1 microsecond' PRECEDING
                       ) AS next_time
                  FROM (
-                   SELECT e.id, e.user_id, e.logical_source, e.device_id, e.event_time, true AS is_event
-                     FROM core.event_live e
-                    WHERE EXISTS (SELECT 1 FROM erased_spans)
-                      AND e.event_time <= (SELECT max(end_at) FROM erased_spans)
-                   UNION ALL
-                   SELECT NULL::uuid, e.user_id, e.logical_source, e.device_id, min(e.event_time), true
-                     FROM core.event_live e
-                    WHERE EXISTS (SELECT 1 FROM erased_spans)
-                      AND e.event_time > (SELECT max(end_at) FROM erased_spans)
-                    GROUP BY e.user_id, e.logical_source, e.device_id
+                   {event_rows}
                    UNION ALL
                    SELECT v.id, e.user_id, e.logical_source, e.device_id, v.event_time, false
                      FROM core.event_version_live v
                      JOIN core.event_live e ON e.id = v.event_id
                     WHERE EXISTS (SELECT 1 FROM erased_spans)
                       AND v.event_time <= (SELECT max(end_at) FROM erased_spans)
+                      {page_version}
                  ) q
              ) w
             WHERE w.id IS NOT NULL
@@ -302,7 +380,7 @@ pub(crate) const OVERLAP_CONDITION: &str = "(
 /// 消した時間より後に始まる行は先に落とす。
 /// `span_next` も消した滞在が 0 件の門と `max(end_at)` 以下の絞りを持つので、ここの 2 つの条件は結果を変えない。
 /// 門を重ねて置く（どちらか片方を外しても、消した滞在 0 件で記録の表を読まない。CH02 の code_verify の M1 / M1b）。
-fn overlap_sql(rows: &str, is_event: bool, snapshot_at: &str) -> String {
+fn overlap_sql(rows: &str, is_event: bool, snapshot_at: &str, scope: &ExcludedScope) -> String {
     // 列の終わりが先（D11）。始まりより前・同じ列の値は読めないもの（NULL）にして、内容の鍵へ進む（D4）。
     let end_keys: Vec<String> =
         std::iter::once("CASE WHEN r.end_time > r.event_time THEN r.end_time END".to_string())
@@ -318,7 +396,21 @@ fn overlap_sql(rows: &str, is_event: bool, snapshot_at: &str) -> String {
         .map(|(s, _)| format!("'{s}'"))
         .collect::<Vec<_>>()
         .join(", ");
-    let coord = has_coordinates_sql("r.logical_source", "r.payload", "r.raw");
+    let coord = if scope.coordinates_only {
+        has_coordinates_sql("r.logical_source", "r.payload", "r.raw")
+    } else {
+        "true".to_string()
+    };
+    let only_ids = scope
+        .event_ids
+        .map(|ids| {
+            if is_event {
+                format!("\n                AND r.id = ANY({ids})")
+            } else {
+                "\n                AND false".to_string()
+            }
+        })
+        .unwrap_or_default();
     // 幅の計算は行ごとに 1 回だけ。内側の副問い合わせは `OFFSET 0` で畳み込みを止める
     // （畳むと重なりの判定のたびに、消した時間の数だけ幅を計算し直す）。緯度経度を持たない行は幅を求めずに落とす。
     format!(
@@ -341,7 +433,7 @@ fn overlap_sql(rows: &str, is_event: bool, snapshot_at: &str) -> String {
               WHERE k.is_event = {is_event}
                 AND EXISTS (SELECT 1 FROM erased_spans)
                 AND r.event_time <= (SELECT max(end_at) FROM erased_spans)
-                AND {coord}
+                AND {coord}{only_ids}
              OFFSET 0
            ) w
           WHERE {OVERLAP_CONDITION}",
