@@ -1,0 +1,36 @@
+{
+  "tag": "20261208-0828",
+  "run_id": "20261208-083200-6b3f18c",
+  "commit": "6b3f18cc91f10cf722a34c89313c20a81828b47a",
+  "overall": "ok",
+  "cleanup": "ok",
+  "failed_step": "",
+  "folder": "/mnt/c/dev/ashiato2-recordings/20261208-083200-6b3f18c",
+  "folder_windows": "C:\\dev\\ashiato2-recordings\\20261208-083200-6b3f18c",
+  "note": "AI の実行結果（テストの合否・録画・再生できるか）。見やすさと人間の承認は含まない",
+  "scenarios": [
+    {
+      "id": "CH30-web-media-storage",
+      "story": "CH30",
+      "overall": "ok",
+      "test": "passed",
+      "test_note": "passed 1 / failed 0 / skipped 0 / interrupted 0 / Playwright rc=0",
+      "recording": "recorded",
+      "playable": "playable",
+      "video": "scenarios/CH30-web-media-storage/video.webm",
+      "trace": "scenarios/CH30-web-media-storage/trace.zip"
+    },
+    {
+      "id": "CH30-android-storage-notices",
+      "story": "CH30",
+      "overall": "ok",
+      "test": "passed",
+      "test_note": "passed 1 / 全 1",
+      "recording": "recorded",
+      "playable": "playable",
+      "video": "scenarios/CH30-android-storage-notices/video.mp4",
+      "trace": ""
+    }
+  ],
+  "uncovered_stories": []
+}
