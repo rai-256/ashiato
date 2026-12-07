@@ -6,6 +6,8 @@ import { type Achievement, type SourceCoverage } from "./coverage";
 import { archiveLastEventLabel, orderCoverageWithArchives } from "./archives";
 import { type ArchivesStatus } from "./archives";
 import { LatestArchive } from "./LatestArchive";
+import { MediaStoragePanel } from "./MediaStoragePanel";
+import { type MediaStorage } from "./mediaStorage";
 import { sourceNote, type SourcesResponse } from "./sources";
 import { msg } from "./messages";
 import { FOCUS_ATTR, useFocusRule, useScheme } from "./scheme";
@@ -58,6 +60,9 @@ export function archiveAnnotation(
   return archiveLastEventLabel(found.last_event_on, now);
 }
 
+/** 名乗りの無い読み出しの利用者（attributes.ts・places.ts と同じ既定）。 */
+const NIL_USER = "00000000-0000-0000-0000-000000000000";
+
 /** 読み出しの状態。**「読み込み中」と「データが無い」を分ける**（review/code.md の R19）。 */
 type Load<T> = { at: "loading" } | { at: "ok"; value: T } | { at: "failed"; why: string };
 
@@ -76,6 +81,7 @@ export function App(): React.ReactElement {
   const [sources, setSources] = useState<Load<SourceCoverage[]>>({ at: "loading" });
   const [achievement, setAchievement] = useState<Load<Achievement>>({ at: "loading" });
   const [archives, setArchives] = useState<Load<ArchivesStatus>>({ at: "loading" });
+  const [mediaStorage, setMediaStorage] = useState<Load<MediaStorage>>({ at: "loading" });
   // 取り方と間隔（ST13 / D10）。読めなくても格子は出す —— 失敗は「添えない」だけで、画面には出さない
   const [sourceList, setSourceList] = useState<SourcesResponse | null>(null);
 
@@ -100,6 +106,28 @@ export function App(): React.ReactElement {
     get("/api/archives/status")
       .then((v) => setArchives({ at: "ok", value: v as ArchivesStatus }))
       .catch((e: unknown) => setArchives({ at: "failed", why: why(e) }));
+    get(`/api/media/storage?user_id=${NIL_USER}`)
+      .then((v) => {
+        // 形が違う応答は「読み出せなかった」にする（無かったことにも、空の欄にもしない）
+        const b = v as Partial<MediaStorage> | null;
+        // パネルが読む欄は全部確かめる（版がずれて欠けた応答でパネルが落ち、App ごと出なくならない。code.md R32）
+        if (
+          b === null ||
+          typeof b !== "object" ||
+          !Array.isArray(b.drives) ||
+          !Array.isArray(b.sources) ||
+          !("refusing" in b) ||
+          (b.refusing !== null && typeof b.refusing !== "object") ||
+          typeof b.too_large_videos !== "object" ||
+          b.too_large_videos === null ||
+          typeof b.too_large_videos.count !== "number" ||
+          !Array.isArray(b.too_large_videos.items)
+        ) {
+          throw new Error("shape");
+        }
+        setMediaStorage({ at: "ok", value: v as MediaStorage });
+      })
+      .catch((e: unknown) => setMediaStorage({ at: "failed", why: why(e) }));
     get("/api/sources")
       .then((v) => setSourceList(Array.isArray((v as SourcesResponse).sources) ? (v as SourcesResponse) : null))
       .catch(() => setSourceList(null));
@@ -153,7 +181,6 @@ export function App(): React.ReactElement {
         status={archives.at === "ok" ? archives.value : null}
         failed={archives.at === "failed"}
       />
-
       {sources.at === "loading" && <p data-testid="coverage-loading">{common.loading}</p>}
       {sources.at === "failed" && (
         <p role="alert" data-testid="coverage-error">
@@ -173,6 +200,13 @@ export function App(): React.ReactElement {
             sourceNote={sourceNote(s.logical_source, sourceList)}
           />
         ))}
+      {/* **格子の後ろに置く**（CH30 / D10 の置き場の仮を、予算の正典が上書きする。Ruling は ledger）。
+          上に置くと Must の 5 本が押し下がり、ひとスクロールの予算（collection-coverage）を超える。
+          **格子と別々に受ける** —— 原本の置き場の読み出しが落ちても格子は消さない */}
+      <MediaStoragePanel
+        status={mediaStorage.at === "ok" ? mediaStorage.value : null}
+        failed={mediaStorage.at === "failed"}
+      />
     </main>
   );
 }

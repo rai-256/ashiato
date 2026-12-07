@@ -23,6 +23,9 @@ mkdir -p "$ASHIATO_INBOX_DIR" "$ASHIATO_DOWNLOADS_DIR" "$ASHIATO_ARCHIVE_COPY_DI
 # 写真の原本の置き場（D-02。ST09）。設定された置き場は作られないので、サーバを起動する前に作る
 export ASHIATO_MEDIA_DIR="$ARCHIVE_ROOT/media"
 mkdir -p "$ASHIATO_MEDIA_DIR"
+# 状態の置き場（空きの記録 storage/free-history*.json など。CH30）も一時の場所に向ける。
+# 向けないと、開発者の本物の置き場（~/.local/share/ashiato など）に書き、同じ機械の開発版のサーバと記録を共有する（code.md R31）
+export ASHIATO_STATE_DIR="$ARCHIVE_ROOT/state"
 AUTH=(-H "authorization: Bearer $API_TOKEN")
 
 # `archive-shape.sh` は差し替えずに呼ぶ —— 手元に `psql` が無ければ道具自身が開発用コンテナの

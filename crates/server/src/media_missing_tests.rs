@@ -33,7 +33,7 @@ pub(crate) fn report(user: uuid::Uuid, sha: &str, reason: &str) -> serde_json::V
     })
 }
 
-async fn post(
+pub(crate) async fn post(
     app: &App,
     body: serde_json::Value,
     auth: bool,
@@ -175,12 +175,12 @@ async fn st09_miss_bad_items_are_refused_one_by_one() {
     bad_reason["reason"] = serde_json::json!("gone");
     let mut bad_sha = report(user, "ABC", "vanished");
     bad_sha["sha256"] = serde_json::json!("ABC");
-    let mut video = report(user, &sha(), "vanished");
-    video["logical_source"] = serde_json::json!("c01-video");
+    let mut unknown = report(user, &sha(), "vanished");
+    unknown["logical_source"] = serde_json::json!("c01-audio");
     let good = report(user, &sha(), "unreadable");
     let (code, res) = post(
         &app,
-        serde_json::json!([bad_reason, bad_sha, video, good]),
+        serde_json::json!([bad_reason, bad_sha, unknown, good]),
         true,
     )
     .await;
