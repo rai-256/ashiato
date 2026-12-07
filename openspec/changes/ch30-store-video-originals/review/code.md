@@ -71,6 +71,7 @@
 - 判定: ADDRESSED（re-review 1 @5a4f4399efcfd70dd94288a207fa0a2657fe2df7）
 - 判定: ADDRESSED（re-review 2 @1e477d8ccdd61c827100379acc1fe2bc37f15705）
 - 判定: ADDRESSED（re-review 3 @057f46fb5f7412ca18d02108a3bbf946a4cc0f72）
+- 判定: ADDRESSED（re-review 4 @ac63bc9c85a770475932bfbbe7ffe420172720ab）
 
 ## R4. 時計が過去へ戻ると、空きの記録のそれより新しい行が全部消える
 - 成果物: `crates/server/src/storage_watch.rs`（`record`）
@@ -90,6 +91,7 @@
 - 処置: fixed D13 仮 — `Ch30VideoOriginalTest.an_old_server_that_refuses_videos_is_left_alone_for_a_day_while_photos_still_go` を、23 時間 59 分では送らず 24 時間ちょうどで送る境の試験にした。`VIDEO_NOT_ACCEPTED_WAIT` を 23 時間に壊すと FAILED、戻して 13 本 pass
 - 判定: ADDRESSED（re-review 1 @5a4f4399efcfd70dd94288a207fa0a2657fe2df7）
 - 判定: ADDRESSED（re-review 2 @1e477d8ccdd61c827100379acc1fe2bc37f15705）
+- 判定: ADDRESSED（re-review 4 @ac63bc9c85a770475932bfbbe7ffe420172720ab）
 
 ## R6. spec の「原本の量がソースごとに出る」の「0.79 GB」は、同じ Requirement の「小数 1 桁」では出せない。e2e は spec の値を使っていないので、この食い違いが見えていない
 - 成果物: `openspec/changes/ch30-store-video-originals/specs/data-durability/spec.md`（画面の Requirement）/ `web/src/mediaStorage.ts`（`gbLabel`）/ `web/e2e/ch30-media-storage.spec.ts`
@@ -99,6 +101,7 @@
 - 処置: fixed D10 仮 — spec の Scenario「原本の量がソースごとに出る」の THEN を「動画 17 件・0.8 GB（小数 1 桁）」に直し、GIVEN に 1024 の 3 乗の単位を書いた。e2e の印の先を spec の GIVEN の値（写真 1068 件 2.9 GB・動画 17 件 0.79 GiB・動画の待ち 2 件）にし、「原本 17 件 0.8 GB / 待ち 2 件」を確かめる
 - 判定: ADDRESSED（re-review 1 @5a4f4399efcfd70dd94288a207fa0a2657fe2df7）
 - 判定: ADDRESSED（re-review 2 @1e477d8ccdd61c827100379acc1fe2bc37f15705）
+- 判定: ADDRESSED（re-review 4 @ac63bc9c85a770475932bfbbe7ffe420172720ab）
 
 ## 作業ツリーの確認
 
@@ -250,6 +253,7 @@
 - 判定: ADDRESSED（re-review 1 @5a4f4399efcfd70dd94288a207fa0a2657fe2df7）
 - 判定: ADDRESSED（re-review 2 @1e477d8ccdd61c827100379acc1fe2bc37f15705）
 - 判定: ADDRESSED（re-review 3 @057f46fb5f7412ca18d02108a3bbf946a4cc0f72）
+- 判定: ADDRESSED（re-review 4 @ac63bc9c85a770475932bfbbe7ffe420172720ab）
 
 ## R16. R1・R8 の直し（`next_set_estimate`）の 2 つの項 —— 前の完全の組にある原本を引くこと・増分の見込み（前の増分の 2 倍）—— は、外しても `ch30_` と `st30_` が全部通る
 - 成果物: `crates/server/src/backup/run.rs`（`next_set_estimate`）/ `crates/server/src/ch30_tests.rs`（`ch30_wiring_next_backup_counts_originals_not_yet_in_a_full_set`）
@@ -262,6 +266,7 @@
 - 判定: ADDRESSED（re-review 1 @5a4f4399efcfd70dd94288a207fa0a2657fe2df7）
 - 判定: ADDRESSED（re-review 2 @1e477d8ccdd61c827100379acc1fe2bc37f15705）
 - 判定: ADDRESSED（re-review 3 @057f46fb5f7412ca18d02108a3bbf946a4cc0f72）
+- 判定: ADDRESSED（re-review 4 @ac63bc9c85a770475932bfbbe7ffe420172720ab）
 
 ## 作業ツリーの確認（第 2 回）
 
@@ -327,6 +332,7 @@
 - 処置: fixed D13 — 携帯は動画の本文を送る前に、`GET /media/storage`（この change で足す口。前のサーバには無く 404）で S-01 が動画を受け取るかを確かめる（`OriginalEnvironment.videosAccepted`。2xx で受け取る・404 で受け取らない・それ以外は分からない）。受け取らないと分かれば本文も `HEAD` も送らず、今の `video_not_accepted` と同じ 24 時間の待ちに入る。受け取ると分かれば起動している間は問い合わせ直さない。分からなければ今までどおり本文を送る（422 の待ちは残る）。空きの通知の問い合わせとは別の口（`newVideoProbeGet`）で打つ。spec（device-collection）に条項と Scenario「動画を受け取らない前の S-01 には、動画の本文を送らずに待つ」、design D13（仮）と `docs/collector-contract.md` の 422 の行に書いた。試験 `an_old_server_found_by_the_probe_gets_no_video_body_at_all`・`a_server_that_accepts_videos_is_probed_once`（問い合わせを外すと 2 本とも落ちる）
 - 判定: ADDRESSED（re-review 1 @5a4f4399efcfd70dd94288a207fa0a2657fe2df7）
 - 判定: ADDRESSED（re-review 2 @1e477d8ccdd61c827100379acc1fe2bc37f15705）
+- 判定: ADDRESSED（re-review 4 @ac63bc9c85a770475932bfbbe7ffe420172720ab）
 
 ## R21. `next_backup` calls `next_set_estimate` on every `GET /media/storage`. That walks the whole originals tree and stats every file (`unshared_bytes`), reads the backup set manifests, and probes the chosen backup place. The phone polls this endpoint on every location heartbeat and after each too-large report, and the web page calls it on load. Now that videos are stored too, the tree is large. Fix: cache the estimate (for example, compute it once a day in the daily measure) instead of per request.
 - 成果物: crates/server/src/storage_watch.rs:551
@@ -362,6 +368,7 @@
 - 処置: fixed D10 — `mediaStorage.sourceName` に `c01-screenshot`（スクリーンショット）と `c01-image`（カメラ以外の画像）を足した（サーバの `ORIGINAL_SOURCES` の 4 つ）。vitest `原本を持つ 4 つのソースはどれも日本語の名前で出る`
 - 判定: ADDRESSED（re-review 1 @5a4f4399efcfd70dd94288a207fa0a2657fe2df7）
 - 判定: ADDRESSED（re-review 2 @1e477d8ccdd61c827100379acc1fe2bc37f15705）
+- 判定: ADDRESSED（re-review 4 @ac63bc9c85a770475932bfbbe7ffe420172720ab）
 
 ## R25. `largeVideos` goes up whenever `queueOriginal` returns true. That includes the 'nothing changed / nothing queued' branches, which return true without queuing a row. So `onLargeVideoQueued` (`pollLocal`) can fire for a scan that queued nothing. Fix: count only when a row was actually queued (`request != null` or a re-pointed existing row).
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/MediaScanner.kt:240
@@ -371,6 +378,7 @@
 - 処置: fixed D16 — 走査が `largeVideos` を数えるのは新しく行を足したとき（`request != null`）だけにした（付け替えだけ・何も変わらない項目は前の走査で数えた行）。試験 `Ch30VideoOriginalTest.a_renumbered_large_video_does_not_trigger_the_local_count_again`（番号が振り直された 1 GiB 超えの動画の走査では契機を呼ばない）。`request != null` を外すと落ちることを確かめた
 - 判定: ADDRESSED（re-review 1 @5a4f4399efcfd70dd94288a207fa0a2657fe2df7）
 - 判定: ADDRESSED（re-review 3 @057f46fb5f7412ca18d02108a3bbf946a4cc0f72）
+- 判定: ADDRESSED（re-review 4 @ac63bc9c85a770475932bfbbe7ffe420172720ab）
 
 ## final review（62c1ce6..8043d34）
 
@@ -401,6 +409,7 @@
 - 提案: 文言を「断った回数 N 回」にし、`since` に結び付けない（または断り始めで数を 0 に戻す）
 - 処置: fixed D5 — サーバは断り始めるたびに断った回数を 0 から数え直す（spec の「断り始めた時刻と、それから断った回数」どおり。戻った後も次に断り始めるまで読める Scenario はそのまま）。画面の文言を「断った回数 N 回。受け取り済みかの問い合わせと送り直しも数えます」にし、原本の本数とは言わない（`docs/storage.md` の表も同じ）。e2e の期待を「断った回数 7 回」に。試験 `ch30_floor_refusing_again_counts_from_the_new_start`（数え直しを外すと落ちる）
 - 判定: ADDRESSED（re-review 2 @1e477d8ccdd61c827100379acc1fe2bc37f15705）
+- 判定: ADDRESSED（re-review 4 @ac63bc9c85a770475932bfbbe7ffe420172720ab）
 
 
 ## R29. 空きが「下限」と「下限 + 動画 1 本」の間で断っている間も HEAD が通り、携帯が 1 GiB の動画を読んでは PUT で断られるのを繰り返す
@@ -446,6 +455,7 @@
 - 提案: 文言を spec に合わせる（spec を直すなら処置にその理由）
 - 処置: fixed D10 — 文言を spec に合わせた: 欠けの理由 `vanished` を「端末から消えた」、送れない動画の見出しの単位を「件」。e2e の期待（「端末から消えた 3 件」「1 GiB を超えて送れない動画 2 件」）と vitest（`missingReasonLabel("vanished")`）を直した
 - 判定: ADDRESSED（re-review 2 @1e477d8ccdd61c827100379acc1fe2bc37f15705）
+- 判定: ADDRESSED（re-review 4 @ac63bc9c85a770475932bfbbe7ffe420172720ab）
 
 
 ## R34. 細かい持ち越し（縦串の印の付け先・固定名の一時ファイル・空きの記録の刈り込み・Mutex の下の同期の測り・古いコメントと見出し）
@@ -475,6 +485,7 @@
 - 提案: 流し込んだ行が 409 から 7 日後に `record_missing` で閉じる（その前に記録が届けば送れる）ことを単体の試験で固定する。持ち越すなら、理由を処置に書く
 - 処置: fixed D3 — `Ch30VideoBackfillTest` に 2 本: 流し込んだ動画が 409 を 7 日受け続けると `record_missing` の欠けで閉じる・7 日のうちに記録が届けば送れて欠けにしない。`backfillRow` に経路の KDoc。行を `awaiting_record` に壊すと 2 本とも落ちる
 - 判定: ADDRESSED（re-review 3 @057f46fb5f7412ca18d02108a3bbf946a4cc0f72）
+- 判定: ADDRESSED（re-review 4 @ac63bc9c85a770475932bfbbe7ffe420172720ab）
 
 ## R37. `GET /media/storage` の応答時間（D11 の反転条件）が実測されていない
 - 成果物: crates/server/src/storage_watch.rs（`storage_get` / `forecast_inputs`）/ openspec/changes/ch30-store-video-originals/design.md（D11）
