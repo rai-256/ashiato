@@ -1,0 +1,47 @@
+{
+  "tag": "20261207-0900",
+  "run_id": "20261207-090105-25e3e5c",
+  "commit": "25e3e5c6557ed74eec698714f819ca6a561d90c6",
+  "overall": "ok",
+  "cleanup": "ok",
+  "failed_step": "",
+  "folder": "/mnt/c/dev/ashiato2-recordings/20261207-090105-25e3e5c",
+  "folder_windows": "C:\\dev\\ashiato2-recordings\\20261207-090105-25e3e5c",
+  "note": "AI の実行結果（テストの合否・録画・再生できるか）。見やすさと人間の承認は含まない",
+  "scenarios": [
+    {
+      "id": "ST45-web-satellites-lead",
+      "story": "ST45",
+      "overall": "ok",
+      "test": "passed",
+      "test_note": "passed 1 / failed 0 / skipped 0 / interrupted 0 / Playwright rc=0",
+      "recording": "recorded",
+      "playable": "playable",
+      "video": "scenarios/ST45-web-satellites-lead/video.webm",
+      "trace": "scenarios/ST45-web-satellites-lead/trace.zip"
+    },
+    {
+      "id": "CH34-too-large-held",
+      "story": "CH34",
+      "overall": "ok",
+      "test": "passed",
+      "test_note": "passed 1 / 全 1",
+      "recording": "recorded",
+      "playable": "playable",
+      "video": "scenarios/CH34-too-large-held/video.mp4",
+      "trace": ""
+    },
+    {
+      "id": "CH34-too-large-held-pc",
+      "story": "CH34",
+      "overall": "ok",
+      "test": "passed",
+      "test_note": "前半（Sandbox の操作）passed。後半: passed 1 / failed 0 / skipped 0 / interrupted 0 / Playwright rc=0",
+      "recording": "recorded",
+      "playable": "playable",
+      "video": "scenarios/CH34-too-large-held-pc/video.webm",
+      "trace": "scenarios/CH34-too-large-held-pc/trace.zip"
+    }
+  ],
+  "uncovered_stories": []
+}
