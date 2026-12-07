@@ -55,6 +55,8 @@ mod authored_rule_tests;
 /// 拠点内の毎日と毎週のバックアップ（ST30）。
 pub mod backup;
 #[cfg(test)]
+mod ch34_tests;
+#[cfg(test)]
 mod clock_tests;
 pub mod collector_scope;
 #[cfg(test)]
@@ -2509,7 +2511,9 @@ static INGEST_FIELDS: contract_version::KnownFields =
 /// 正しい分は格納される —— 1 件の恒久的な失敗が後続を永久に止めないため。
 #[utoipa::path(post, path = "/ingest", request_body = Vec<IngestRequest>,
     responses((status = 200, body = Vec<IngestResult>), (status = 400, body = Vec<IngestResult>),
-              (status = 401), (status = 426)))]
+              (status = 401),
+              (status = 413, description = "本文が取り込み口の上限（2 MiB）を超える。何も格納しない（CH34）"),
+              (status = 426)))]
 pub async fn ingest(
     State(app): State<App>,
     headers: HeaderMap,
@@ -4714,7 +4718,12 @@ fn api_router(app: App) -> Router {
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/contract", get(contract_version::contract_get))
-        .route("/ingest", post(ingest_route))
+        .route(
+            "/ingest",
+            post(ingest_route).layer(axum::extract::DefaultBodyLimit::max(
+                ingest::INGEST_BODY_LIMIT_BYTES,
+            )),
+        )
         .route("/heartbeat", post(heartbeat_post_route))
         .route("/drops", post(drops::drops_post_route))
         .route("/media/missing", post(media_missing::missing_post_route))

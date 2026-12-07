@@ -253,6 +253,26 @@ class SegmentStore<T : Outboxable>(
         true
     }
 
+    /**
+     * 取り除かれていない行の識別子のうち、`ids` に入るもの。**全区切りを読み切れたときだけ**返し、
+     * 区切りの一覧を取れない・読めない区切りがあったときは null（読めなかった行を「無い」と取り違えない。CH34 review/code.md R14）。
+     * 1 件ずつ読んで溜めない。
+     */
+    fun presentOf(ids: Set<String>): Set<String>? {
+        if (!list()) return null
+        val found = HashSet<String>()
+        var complete = true
+        for (s in segments.values.toList()) {
+            val r = forEachLine(s) { _, _, entry ->
+                if (entry != null && entry.item.id in ids) found += entry.item.id
+                true
+            }
+            complete = r != Read.FAILED
+            if (!complete) break
+        }
+        return if (complete) found else null
+    }
+
     /** 全件（試験と診断のため。**送信の経路では使わない**）。 */
     fun readAll(): List<T> {
         val out = ArrayList<T>()
@@ -294,11 +314,15 @@ class SegmentStore<T : Outboxable>(
      *
      * **証拠を書いてから消す**（review R26）: 区切りごとに、取り除く行を `commit` に渡し、真が返ったときだけ印を付ける。
      * 印を書けなかったら `rollback` を呼ぶ。**区切りを読めなかったら、そこで止める**（新しい記録から捨てない。review R2）。
+     *
+     * [skip] の識別子の行は捨てず、止まる理由にもせずに先へ進む（送れない記録の台帳。CH34 / D10）。
+     * [skip] に無い行で `shouldDrop` が偽になったら今どおり止まる。
      */
     fun dropHead(
         shouldDrop: (Stored<T>) -> Boolean,
         commit: (List<Stored<T>>) -> Boolean,
         rollback: (List<Stored<T>>) -> Unit,
+        skip: Set<String> = emptySet(),
     ): Int {
         if (!list()) return 0
         var dropped = 0
@@ -308,6 +332,7 @@ class SegmentStore<T : Outboxable>(
             var stop = false
             val r = forEachLine(s) { lineNo, bytes, entry ->
                 if (entry == null) return@forEachLine true
+                if (entry.item.id in skip) return@forEachLine true
                 if (!shouldDrop(entry)) {
                     stop = true
                     return@forEachLine false

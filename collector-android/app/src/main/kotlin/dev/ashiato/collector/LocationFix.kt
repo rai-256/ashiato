@@ -31,6 +31,14 @@ const val SEND_INTERVAL_MS: Long = 300_000
 const val MAX_BATCH: Int = 200
 
 /**
+ * 取り込み口が受ける本文の上限（バイト）と、収集アプリが 1 回に送る本文の上限（CH34 / design D2・D3）。
+ * 値は共有の材料 `docs/contracts/ingest-limits.json` と同じ（試験が突き合わせる）。
+ * 束の上限は取り込み口の半分 —— 本文を書いている途中で接続が閉じると 413 でなく「届かない」に見えることがあるため。
+ */
+const val INGEST_BODY_LIMIT_BYTES: Int = 2_097_152
+const val BATCH_BODY_LIMIT_BYTES: Int = INGEST_BODY_LIMIT_BYTES / 2
+
+/**
  * 端末から受け取った 1 回ぶんの位置。**ここでふるい落としはしない** ——
  * 水平精度が悪くても捨てない（design D11）。捨てた記録は後から復元できない。
  */

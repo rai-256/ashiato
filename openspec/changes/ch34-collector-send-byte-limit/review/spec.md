@@ -288,3 +288,164 @@ review/answers.md を取り直した。判定は前回と同じ（Q1 は写っ�
 番号の入れ替えの食い違い: 該当なし（確かめた範囲: tasks.md の 8.1 が CH33 のコードの確かめ（検証 `! grep -rqF "サーバが受け取らない記録" collector-android/app/src/main`）で 8.2 より前、8.2 が実装で Scenario の印 13 本（spec の `#### Scenario:` と一字一句一致）と検証 2 行を持つ。8.1 の本文は「8.2 の Scenario」を指し、design.md:188「tasks 8.1 が機械で見る」・docs/handoff/CH33.md:13「CH34 tasks 8.1 で手を止め」・docs/changes/CH34.md:48 の完了の判定 6「tasks 7.1・8.2」・docs/briefs/CH34-pr.md:21・:31 は入れ替えた後の番号と合う。tasks.md:13 の 57 本は device-collection の ADDED 26 本（数え直した）と合う。`openspec validate --strict` valid、`review_triage.py` OK）。
 
 観点 6: review/answers.md を取り直した。判定は前回と同じ（Q1 は写った。答え以外の変更として名指したのは D13（仮）だけ）。
+
+---
+
+# spec-review（`spec --answers Q1,Q3,Q4`。2026-12-07）
+
+対象: `git diff HEAD -- openspec/changes/ch34-collector-send-byte-limit docs/changes/CH34.md` の作業木（design D6・D10・D14・D15 の書き直しと D16（仮）・D17（仮）・D18（仮）・Risks、specs の desktop-collection / device-collection の 413 の Requirement と Scenario 16 本の追加・2 本の削除・Q1 の Requirement の 3 か所、proposal、provisional.jsonl の 3 行、tasks の Global Constraints と Task 11、CH34.md の壊してはいけないもの・完了の判定 3・6）。
+材料: deep-answers-1.txt（Q1）・deep-answers-5.txt（Q3・Q4）・deep-questions-r3.json・deep.md「深掘り（第 3 回）」・docs/requirements.md の FR-8 ★ 2026-12-07・docs/audit/2026-12-07-ch34-fr8-q3-consistency.md。
+
+機械の検査:
+- `openspec validate ch34-collector-send-byte-limit --strict` → valid
+- `python3 scripts/check_chain.py .` → chain: OK（warn 1 件は FR-109。この change に関係しない）
+- `python3 scripts/check_scenarios.py . ch34-collector-send-byte-limit` → FAIL（担保なし 16 件。どれも今回足した Scenario で、Task 11 が未実装のため。想定どおり）。warn に消した Scenario 2 本の印（`sender.rs:1480`・`Ch34SenderTest.kt` の「小さな記録 1 件だけの束が 413 になっても…」）。Task 11 が試験ごと消す
+- `python3 scripts/review_triage.py . ch34-collector-send-byte-limit` → FAIL 16 件。code.md の (b)（判定の後の commit 6929a9b・6e84826 が成果物に触れた）15 件は前からのもの。**code.md R3「design.md の D14 に「仮」の印が無い」は今回の差分が起こした**（R34）
+- `python3 scripts/spec_overlap.py candidates . ch34-collector-send-byte-limit` → `[]`
+- `python3 scripts/provisional.py check` → FAIL（D16・D17・D18 に provisional-review.md の確かめが無い。グラフの provisional_review が書くので想定どおり）
+- 済んだ Task: `git diff HEAD -- tasks.md` は Global Constraints の 2 か所と Task 11 の追加だけで、`[x]` の行と証跡（evidence.jsonl）は変わっていない。`docs/briefs/CH34-pr.md`・`review/code.md` は `git status` に無い（触れていない）
+- 古い D15 の残り: `rg '65,536|65_536'` を specs / design / tasks に → 束の上限の下限（D5）・経緯（design.md:203）・済んだ Task 3.1 / 7.1 の本文・Task 11 の本文だけ。印の条件として残っている所は無い
+
+## R26. 「大きさに依らず」の大きい側（65,536 バイトを超える 1 件が、1 回の 413 では印を受けない）を言う Scenario が無い
+- 成果物: openspec/changes/ch34-collector-send-byte-limit/specs/desktop-collection/spec.md・specs/device-collection/spec.md
+- 根拠: 3 回の規則を言う Scenario は 60,000 バイト（desktop:132-136・device:105-109）と 1 KB（desktop:138-142・device:111-115）だけで、どちらも前の仮の D15 の閾値 65,536 以下。前の作り（`sender.rs:396-404`・`Sender.kt:449-450`）は 65,536 を超える 1 件に 1 回目の 413 で印を付ける。実装が「65,536 以下は 3 回まで数える・超えるものは今どおり 1 回で印」と残しても、16 本は全部緑になる。整合の確認 K1 の (b)「65,536 バイトを超える 1 件は 1 回目の 413 で印が付き台帳に載る（「3 回に届くまでは … 送り直す」に反する）」と、その機械の案「100,000 バイトの 1 件でも 1 回では付かない」。tasks 11.1（tasks.md:193）・11.2 は 100,000 バイトの試験を挙げるが、Scenario の名前を持たない（Global Constraints の「テストには Scenario の印を置く」から外れ、archive の後の正典に残らない）
+- kind: technical
+- 提案: PC と携帯に 1 本ずつ「1 件だけの束の 413 は、65,536 バイトを超える記録でも 1 回では印を付けない」（例: 100,000 バイトの記録の 1 件の束が 413 で 1 回断られ → 印が付かず、携帯は台帳に載らない）を足し、tasks 11.1・11.2 の 100,000 バイトの試験にその印を置く。
+- 処置: fixed specs/desktop-collection/spec.md —— （Scenario「1 件だけの束の 413 が 2 回までなら、…」の記録を 60,000 から 100,000 バイトにした（65,536 を超える 1 件が 1 回・2 回の 413 では印を受けない）。携帯の同じ Scenario も。tasks 11.1・11.2 の試験を合わせた）
+
+## R27. 「413 が 2 回までなら」の Scenario の「2 回目の 413」が、3 回目の 413 と読め、3 回の規則と食い違う
+- 成果物: openspec/changes/ch34-collector-send-byte-limit/specs/desktop-collection/spec.md・specs/device-collection/spec.md・tasks.md
+- 根拠: desktop:134-136「その記録 1 件だけの束が 413 で断られた後、送信の契機を 2 回迎える」→「2 回の契機の要求は、どちらもその記録 1 件だけを載せる」「**2 回目の 413 の後も**、その記録に送らない印は付かず」（device:105-109 も同じ）。送り先はその記録を載せた要求に 413 を返すので、413 は最初の 1 回と 2 つの契機で合わせて 3 回になり、2 つ目の契機の 413 の後には規則（desktop:58）どおり印が付く。「2 回目の 413」を通しの 2 回目と読めば真、「2 回目の契機の 413」と読めば偽。tasks.md:189 の試験の書き方「2 契機の要求がどちらもその 1 件だけで、**2 回目の後も印が無く**」は後の読みに寄っていて、正しい実装で落ちる試験か、3 回目で印を付けない実装を書かせる
+- kind: technical
+- 提案: WHEN を「その記録 1 件だけの束が続けて 2 回 413 で断られ、次の送信の契機が来る」、THEN を「その契機の要求はその記録 1 件だけを載せる」「その時点でその記録に送らない印は付いていない」のように、413 の回数を通しで数えて書く（主張も 1 つずつに分ける）。tasks 11.1・11.2 の試験の書き方を合わせる。
+- 処置: fixed specs/desktop-collection/spec.md —— （WHEN を「1 回目の 413 → 次の契機が 2 回目の 413 → その次の契機」、THEN を「2 回目と 3 回目の契機の要求がその 1 件だけ・2 回目の 413 の後も印なし」に書き直した。携帯も。tasks 11.1 の試験の書き方を合わせた）
+
+## R28. 1 件だけの束に 413 以外の応答が返った・届かなかった次の契機に何を送るかを spec が言わず、Scenario 2 本がそれに依る（届かない回の扱いは design D16 にだけある）
+- 成果物: openspec/changes/ch34-collector-send-byte-limit/specs/desktop-collection/spec.md・specs/device-collection/spec.md・design.md
+- 根拠: 「次の契機でその 1 件だけの束をもう一度送る」は 413 のときだけの文（desktop:57・device:48）。:59 / device:50 は数を 0 に戻す・変えないことだけを言い、次の束の中身を言わない。今の送信契約は半分の規則を「応答が来た次の 1 回だけに当て」る（docs/collector-contract.md:264）ので、500 の後は覚えた上限の 2 件以上の束に戻りうる。すると Scenario「1 件だけの束の 413 の間に別の応答が返ると、数え直す」（desktop:144-148・device:117-121）の「その後の 2 回の要求がまた 413」は 2 件以上の束になり、「続く 1 回の要求も 413 なら、送らない印が付く」は偽になる。届かない回は design.md:216「次の契機でも同じ 1 件だけの束を送る」が言うが、spec に無い（観測できる振る舞いが design にだけあり、archive で正典から落ちる）。Scenario「届かなかった回は、413 の数を変えない」（desktop:150-153・device:123-126）はこれに依る
+- kind: technical
+- 提案: 413 以外の応答の後と届かなかった後の次の契機の束を spec の SHALL に書く（例: 届かなければ同じ 1 件だけの束をもう一度送る。413 以外の応答なら今どおりの束に戻る / 同じ 1 件だけを送る、のどちらか）。その上で 2 本の Scenario の WHEN に「同じ 1 件だけの束の要求」と束の中身を明記する。
+- 処置: fixed specs/desktop-collection/spec.md —— （Requirement に「印が付くか受理されるまで、次の契機もその 1 件だけの束を送る」を足し、500・届かない の Scenario 2 本の THEN に「その後の契機の要求もその 1 件だけ」を置いた。携帯も）
+
+## R29. D16（仮）の「413 以外の応答で 0 に戻す」「起動し直しで 0 から」は、携帯で後ろの記録が 90 日の側に当たる道を残し、失わない側（数え直さない側）を取っていない。keeps の「90 日の側に当たる記録は増えない」も成り立たない
+- 成果物: openspec/changes/ch34-collector-send-byte-limit/design.md（D16）・provisional.jsonl:14
+- 根拠:
+  - design.md:220 の反転条件と provisional.jsonl:14 の cost「413 と別の応答が交互に返る送り先では印が付かず、後ろが流れない」。携帯では印の付いていない先頭と後ろの記録は台帳に載らず、積んでから 90 日で捨てられる（deep.md 第 3 回の前置き・Q3 の補足「1 件の詰まりで後ろの記録が携帯で 90 日を過ぎて捨てられるのを防ぎ」）。失う場合を「分かったら」の反転条件に回す形は、前の D15 が provisional-review で否とされた理由（provisional.jsonl:13「反転条件が失う場合を「見つかってから」に回している」）と同じ
+  - design.md:217「数え直しで 90 日の側に当たる記録は増えない」は、台帳に載った（3 回に届いた）記録の話で、数がメモリだけのため 3 回に届く前に起動し直すと、まだ台帳に無い先頭と後ろは守られない。起動し直すたびに束の上限も 1 MiB に戻るので、1 件だけの束に落ちてから 3 回までに 10 契機前後（5 分ごと。`LocationFix.kt:17` の `SEND_INTERVAL_MS = 300_000`）かかる
+  - 反対側（受理か未送信から無くなるまで 0 に戻さない＝通算）は、早めに印が付くだけで、印の記録は D17（仮）が 24 時間ごとに送り直し、捨てない（PC は未送信、携帯は台帳）。D17 がある今は、通算の側に失う場合が無い
+- kind: technical
+- 提案: D16 を失わない側（例: 同じ記録の 1 件だけの束の 413 を、受理されるか未送信から無くなるまで数え直さない。D17 で早まった印は 24 時間で送り直る）に替えるか、いまの側を残すなら失う道（交互の応答・3 回の前の起動し直し）を keeps / cost に正しく書いて、仮で進めず A として問う。D16 の Scenario（desktop:144-148・device:117-121）は選んだ側に合わせる。
+- 処置: fixed D16 仮 —— （D16 を通算の側に替えた: 印が付くか受理されるまで同じ 1 件だけを送り、その間の 413 を通算で数え、413 以外の応答・届かない回で 0 に戻さない。Scenario を「間に別の応答が返っても、413 の数を保つ」に替え、provisional.jsonl の D16 の行（chosen・keeps・cost・source）を直した。起動し直しで数が消える場合の扱いは design D16 に、後ろが 90 日に当たる条件（15 分以内の起動し直しが 90 日続く）と反転条件として書き直した）
+
+## R30. Requirement の本文だけが言っていて、Scenario が無いもの（D16・D17 の細部）
+- 成果物: openspec/changes/ch34-collector-send-byte-limit/specs/desktop-collection/spec.md・specs/device-collection/spec.md
+- 根拠: (a) desktop:59・device:50「数をメモリだけに持つ」（起動し直したら 0 から数える。design.md:217）—— 2 回 413 の後に起動し直し、1 回の 413 では印が付かないことを言う Scenario が無い。(b) desktop:60・device:51「応答が来なければ次の契機でもう一度その 1 件だけを送る」（24 時間後の送り直しが届かなかった回）—— Scenario が無い。(c) 同じ文の「413 **かそのほかの応答**なら印を残して 24 時間を数え直し」—— 413 の側（desktop:167-171）だけで、500 などの側が無い
+- kind: technical
+- 提案: (b) と (c) を 1 本ずつ足す（例: 24 時間後の送り直しが網の失敗で届かず、次の契機の要求がその記録 1 件だけを載せる／24 時間後の送り直しに 500 が返り、24 時間に満たない契機でその記録を載せない）。(a) は R29 で数え方を決めた後に、選んだ側を言う Scenario を 1 本足す。
+- 処置: fixed specs/desktop-collection/spec.md —— （Scenario を 3 本ずつ足した: 「24 時間後の送り直しが届かなければ、次の契機でもう一度その 1 件だけを送る」「24 時間後の送り直しに 413 と受理以外の応答が返っても、印を残す」「起動し直すと、1 件だけの束の 413 の数は 0 から数える」。携帯も。tasks 11.1・11.2 の試験・印・件数の下限（11 本）と Global Constraints の本数（83 本）を合わせた）
+
+## R31. 録画の直し（整合の確認 K2）の検証が grep だけで、録画を走らせもコンパイルもしない。`flush()` の行数 4 以上は正しい書き方を落としうる
+- 成果物: openspec/changes/ch34-collector-send-byte-limit/tasks.md（11.2）
+- 根拠: tasks.md:218 の検証は scenarios.d の note の文と `grep -c "flush()" tools/recording/ch34/Ch34RecordingTest.kt` ≥ 4（今は 2）だけ。`Ch34RecordingTest.kt` は unit 試験にも `compileDebugAndroidTestKotlin` にも入らず（整合の確認 K2「録画は確認バッチの前にしか走らないので、CI では捕まらない」）、:89 の `assertEquals(…, 1, held.tooLargeCount)` が 3 回の 413 の後に正しく直ったかを 11.2 のどの検証も確かめない。`repeat(3) { held.flush() }` と書けば行数は 3 で落ち、`flush()` を 2 行足すだけなら印の確かめを直さなくても通る。録画を足した commit fa7732d は `scripts/record-run run HEAD --story CH34` rc=0 で確かめている
+- kind: technical
+- 提案: 11.2 に `scripts/record-run run HEAD --story CH34`（エミュレータが要るなら `> 物理:` か「確認バッチの前の録画で走る」と明記）か、少なくとも録画の Kotlin をコンパイルする検証を足し、`flush()` の行数の検査は外すか「1 回の 413 の後に `tooLargeCount` を 1 と確かめる行が無い」の形にする。
+- 処置: fixed 11.2 —— （`flush()` の行数の検査を外し、録画の中の古い assert の文（「1 件の束の 413 で送らない印が付かない」）が残らないことの検査と、`scripts/quiet-run rec -- scripts/record-run run HEAD --story CH34` rc=0 の検証を足した）
+
+## R32. 送信契約（整合の確認 C2）の検証が :268 の 1 文だけを見て、:267「65,536 バイトを超えるもの」と :264 の限定の無い「同じ束を 2 回続けて送らない」の残りを落とさない
+- 成果物: openspec/changes/ch34-collector-send-byte-limit/tasks.md（11.1）
+- 根拠: tasks.md:202 `! grep -nF "65,536 バイト以下の 1 件" docs/collector-contract.md && grep -Fq "続けて 3 回" … && grep -Fq "24 時間" …`。docs/collector-contract.md:267「1 件だけの束で断られた行のうち、本文が 65,536 バイトを超えるもの」と :264「同じ束を 2 回続けて送らない」（1 件だけの束を除かない）は C2 が直す対象に名指すが、どちらも検証に掛からず、3 つの語を足すだけで通る。「24 時間」は契約の別の所（読めない 200 の 24 時間など）に既にあれば常に真
+- kind: technical
+- 提案: `! grep -nF "65,536 バイトを超えるもの" docs/collector-contract.md` を足し、「2 件以上の束」と「24 時間ごと」のように今回の文に固有の語で確かめる。
+- 処置: fixed 11.1 —— （契約の検証に「65,536 バイトを超えるもの」「同じ束を 2 回続けて送らない」が残らないことと、「24 時間ごとに 1 件だけで送り直す」があることを足した。本文の指示も「2 件以上の束は、断られた束と同じ束を続けて送らない」の字面にした）
+
+## R33. D18（仮）の土台に、携帯の常駐の文言（D10・D13）が無い
+- 成果物: openspec/changes/ch34-collector-send-byte-limit/provisional.jsonl:16
+- 根拠: D18 の題は「大きすぎて送れません」（PC の通知。D7）と「送れない大きな記録」（携帯の常駐の通知。design.md:152・:172 の D10、D13（仮））の 2 つだが、rests_on は `["D15", "D7"]`。第 3 回 Q4 の upstream_miss の再発防止「同じ回で足した仮の決定どうしは、互いの keeps が相手に乗っていないかを rests_on で突き合わせる」に当たる。D13 が仮のまま変われば D18 の「確かめた文言の試験・録画もそのまま」の keeps が崩れる
+- kind: technical
+- 提案: D18 の rests_on に D10 と D13 を足す。
+- 処置: fixed D18 仮 —— （provisional.jsonl の D18 の rests_on に D10・D13 を足した）
+
+## R34. D14・D15 が決定になったので、review/code.md の R3・R5・R6 の処置「D14 仮」「D15 仮」と PR 本文の仮決めの一覧が古く、review_triage が R3 で FAIL する
+- 成果物: openspec/changes/ch34-collector-send-byte-limit/review/code.md（この段では触れない）・docs/briefs/CH34-pr.md（同じ）
+- 根拠: `review_triage.py` → `[FAIL] code.md R3: design.md の D14 に「仮」の印が無い`（design.md:187 の D14 は「（Q4。本人の答え。…）」になった）。code.md:163・:173 の処置「fixed D15 仮 —— … 本文が束の下限 65,536 バイトを超えるときだけにした」も、決定と反対の振る舞いを指す。docs/briefs/CH34-pr.md:19-20 は「D14（仮）」「D15（仮）. … 65,536 バイトを超えるときだけ」のまま
+- kind: technical
+- 提案: 呼び出し元が code.md の R3・R5・R6 の処置を「D14（Q4）」「D15（Q3）。Task 11 で 3 回の規則に替える」に付け直し、PR 本文は Task 11 の後に `scripts/pr_body.py` で組み直す（仮決めの一覧から D14・D15 を外し D16〜D18 を足す）。
+- 処置: rejected: この段（下流で受けた答えを写す spec --answers）は review/code.md の処置と PR 本文に触れない決まり（.claude/skills/story-upstream/SKILL.md:477「処置（`fixed …` / `escalated …`）の書き直しも settle の仕事で、ここではしない」・:478「PR 本文（`docs/briefs/ST<NN>-pr.md`）は書かない（下流の最後の段の finish が組み直す）」）。D14・D15 の仮の印は本人の答え（Q3・Q4）で外れたのが正しく、design の見出しには戻さない。code.md R3・R5・R6 の処置と CH34-pr.md の仮決めの一覧は、Task 11 の後の settle と finish が付け直す
+
+## 観点 1: deep の決定が正典に写っているか
+R26 のほかは該当なし（確かめた範囲: Q3 の答え「同じ 1 件が続けて 3 回 413 なら、大きさに関わらず印」→ design D15（design.md:200-211。逐語の補足・覆した前の仮・FR-8 ★ 2026-12-07）、spec の SHALL（desktop:56-58・device:47-49）と Scenario（3 回で印・2 回までは印なし・どの要求にも 413 でも捨てない）、数値 3 は Scenario にある。「当初案を覆したもの」の前の D15 の Scenario「小さな記録 1 件だけの束が 413 になっても、送らない印を付けない」は 2 か所とも消え、SHALL にも 65,536 の印の条件は残らない。Q4 の答え「その 1 件だけを送る」→ design D14（:187-198。土台に D15（Q3）、反転条件は A で問い直す形）、spec desktop:54・device:45 の「ただし…その 1 件だけの束にする」と Scenario desktop:127-130・device:100-103 はそのまま。Q1 は review/answers.md のとおり崩れていない。要件へ戻すもの（FR-8 ★ 2026-12-07）は docs/requirements.md:199-200 に入っている）
+
+## 観点 3: 置き場の誤り
+R28 のほかは該当なし（確かめた範囲: D16・D17・D18 の観測できる振る舞い —— 413 以外の応答で 0・届かない回は数を変えない・メモリだけ・24 時間後に 1 件だけ・その契機の要求はそれだけ・受理で取り除く・413 / そのほかで 24 時間を数え直す・上限を超える側は送り直さない —— は spec の SHALL にある。届かない回の次の束だけが design にある（R28）。spec の新しい文に関数名・crate 名・列名は無い（`too_large` などは tasks と design だけ）。proposal の Capabilities と specs のディレクトリ、CH34.md の capability は変わらず一致）
+
+## 観点 4: tasks が検証を持つか
+R31・R32 のほかは該当なし（確かめた範囲: 11.1 は `ch34_single413_` の本数 9 以上（8 つの場面と 100,000 バイト）・`ch34_too_large_` の 11 以上（今 17 本。1 本消しても足りる）・全体の `cargo test`・契約の grep、11.2 は `Ch34Single413Test` の testcase 9 以上・全体の unit・detekt・`check_scenarios.py` rc=0。1 回の 413 で印を作る既存の CH34 の試験は、全体の試験が落ちるので直し忘れが残らない。Global Constraints の Scenario の数 77 本は ADDED desktop 37・device 37 と MODIFIED で足した 1・record-envelope 2 に合う。整合の確認の受け方: C1 は CH34.md の完了の判定 3・6 に入った。C2 は 11.1 が契約の :264・:267-268 を名指す（検証は R32）。C3 は D17（仮）・D18（仮）で受けた。C5 は spec・design・tasks の該当箇所が直り、go.json:177・:179 の Scenario 名は今もある Scenario で古くない。K1 は 11.1・11.2 が条件の除去・数・逆を固定した試験の削除を名指す（Scenario の隙は R26）。K2 は 11.2 が録画の 3 か所を名指す（検証は R31））
+
+## 観点 5: change の文書（docs/changes/CH34.md）
+該当なし（確かめた範囲: 完了の判定 3 は「2 件以上の束は同じ束を 2 回続けて送らない・1 件だけの束は続けて 3 回で（大きさに依らず）印・24 時間ごとに送り直す」になり、spec の SHALL と合う。判定 6 も携帯に同じ。依頼の逐語 :25 の「同じ束を 2 回続けて送らない」は書き換えていない。壊してはいけないものの携帯の行は FR-8 ★ 2026-12-07 の定義に揃った。D17 の 24 時間の送り直しは依頼の (c) を越えるが、deep.md 第 3 回 Q3 の読みが「印をいつ外して送り直すか」を spec の段に預けている）
+
+## 観点 6: 答えが写ったか
+結果は review/answers.md。Q1・Q3・Q4 は写った。答え以外の変更は D16（仮）・D17（仮）・D18（仮）で、どれも deep.md 第 3 回 Q3 の読みが spec の段に預けた範囲（「続けて」の数え方・印をいつ外して送り直すか・知らせの語）。P の条件は D17・D18 は満たし、D16 は R29（失わない側を取っていない）。
+
+観点 7: 該当なし（spec_overlap.py candidates が 0 件）
+
+## 観点 8: 文
+該当なし（確かめた範囲: `python3 scripts/wording.py` の当たりは desktop:295-355 の「の口」7 件で、どれも MODIFIED で写した既存の正典の文。今回書いた Requirement・Scenario・D14〜D18 の文に、日常語への言い換えやハーネスの内部の呼び名は無い。「網の失敗」は正典が使う語（`openspec/specs/` に「網」が 40 か所以上）に合わせている）
+
+
+---
+
+# spec-review（R26〜R34 の処置の後。2026-12-07）
+
+機械の検査（処置の後）: `openspec validate --strict` valid。`check_chain.py` OK（warn は FR-109）。`check_scenarios.py` FAIL 担保なし 22 件（Task 11 が未実装。前の 16 本と R30 で足した 3 本 × 2）。`review_triage.py` は前と同じ 16 件（code.md の (b) 15 件と R3。R34 は rejected）。`spec_overlap.py candidates` `[]`。`wording.py` の当たりは desktop:312-372 の MODIFIED の既存の文だけ。Global Constraints の 83 本は ADDED desktop 40・device 40・MODIFIED で足した 1・record-envelope 2 と合う。11.1・11.2 の下限 11 は 11 の場面（R26 の 100,000 バイトは「2 回までなら」の Scenario に入った）と合う。
+
+直しの確かめ:
+- R26: 「2 回までなら」の記録が 100,000 バイトになり、65,536 を超える側が 1 回・2 回で印を受けないことを言う。1 KB の「続けて 3 回で印」と合わせて閾値の両側がある。直った
+- R27: WHEN が 413 を通しで数える形（1 回目の 413 → 次の契機が 2 回目 → その次の契機）になり、THEN「2 回目の 413 の後も印なし」は規則と食い違わない。tasks 11.1 の書き方も同じ。直った
+- R28: SHALL（desktop:59・device:50）が「印が付くか受理されるまで、次の契機もその 1 件だけの束を送る」を言い、500・届かない の Scenario の THEN に「その後の契機の要求もその 1 件だけ」がある。直った
+- R29: D16 が通算の側になり、provisional.jsonl:14 の chosen・keeps・cost も同じ。失う道（交互の応答）は消えた。起動し直しの道は R36、土台は R37
+- R30: Scenario 3 本（24 時間後の送り直しが届かない・500・起動し直しで 0 から）が PC・携帯にあり、主張は 1 つか 2 つで観測できる。直った
+- R31: 11.2 の検証が古い assert の文の不在と `scripts/record-run run HEAD --story CH34` になった。直った
+- R32: 11.1 の検証が契約の :267・:264 の古い文の不在と「24 時間ごとに 1 件だけで送り直す」を見る。今の契約で 3 つの `! grep` はどれも当たる（直す前は落ちる）。直った
+- R33: D18 の rests_on が D15・D7・D10・D13。直った
+- R34: rejected の根拠（SKILL.md:477-478）を受ける。ただしその「- 処置:」の行は R34 の節でなく「## 観点 8」の後ろに置かれている（review/spec.md の前の節の末尾）。triage は今それで落ちていないが、R34 の節の中へ移すほうが読み違えない
+
+## R35. 印を付ける条件の文が「続けて 3 回」のままで、D16 の通算（413・413・500・413 で印）と字面で食い違う
+- 成果物: openspec/changes/ch34-collector-send-byte-limit/specs/desktop-collection/spec.md・specs/device-collection/spec.md
+- 根拠: 印を付ける IF は desktop:58「IF 同じ 1 件だけの束が**続けて 3 回** 413 で断られる THEN … 送らない印を付け」・device:49 も同じ・Q1 の Requirement の IF device:180「同じ 1 件だけの束が続けて 3 回 413 になったか」。一方 desktop:57 / device:48 は「その記録の 413 の**数**が 3 回に届いていない」、:59 / :50 は「その間の 413 を**通算**で数える」、Scenario「1 件だけの束の 413 の間に別の応答が返っても、413 の数を保つ」（desktop:144-148）は 413・413・500・413 で印が付くと言う。「続けて」を 413 が途切れずに 3 回と読むと、この Scenario は IF に当たらず印の根拠が無い。design D16 は「「続けて」= その 1 件だけの束の要求の並び」と定めるが（design.md:215）、spec にその定義は無い。FR-8 ★ 2026-12-07 の語も「続けて 3 回」で、読みが spec の段に預けたのは数え方なので、spec がその読みを言わないと正典が二通りに読める
+- kind: technical
+- 提案: IF（desktop:58・device:49・device:180）を「1 件だけの束の 413 の数が 3 回に届く（数え方は下の文）」の形にするか、:59 / :50 に「この Requirement の「続けて」は、印が付くか受理されるまで同じ 1 件だけの束を送る間の並びをいい、間の 413 以外の応答・届かない回では途切れない」を足す。
+- 処置: fixed specs/desktop-collection/spec.md —— （印を付ける IF を「1 件だけの束の 413 の数（上の通算）が 3 回に届く」にした。携帯の :49 と Q1 の Requirement の IF（「413 の数が通算で 3 回に届いたか」）も）
+
+## R36. D16 の「後ろが 90 日の側に当たるのは 15 分以内の起動し直しが 90 日続くときだけ」と反転条件の「15 分」は、起動し直した後に 1 件だけの束へ落ちるまでの契機を数えていない
+- 成果物: openspec/changes/ch34-collector-send-byte-limit/design.md（D16）
+- 根拠: design.md:222-223「後ろが 90 日の側に当たるのは、3 回目の 413 の前に起動し直すこと（5 分ごとの契機で 15 分以内）が 90 日続くときだけ」「反転条件: 起動し直しが 15 分より短い間隔で繰り返される端末が見つかったら」。起動し直すと束の上限は 1 MiB に戻り（desktop:55・device:46「起動し直すまで保つ」）、先頭はほかの行と同じ束に詰められるので、1 件だけの束になるまで 2 件以上の束の 413 と半分を数回くり返す（例: 先頭 60,000 バイト・後ろが 1 KB の行なら 約 260 KB → 130 KB → 65 KB で 3 契機、その後に 1 件だけの束で 3 契機、合わせて 6 契機 ≈ 30 分。design D15 も「半分を繰り返して 1 件に落ちるまで 7 回前後の要求」と書く）。15〜30 分ほどの間隔で起動し直す端末では印が付かず後ろが流れないのに、反転条件に掛からない
+- kind: technical
+- 提案: 条件を「1 件だけの束に落ちるまでの契機と 3 回の合計（数十分）より短い間隔の起動し直し」に直し、反転条件の 15 分も同じ値（例: 1 時間）にする。
+- 処置: fixed D16 仮 —— （起動し直しから 3 回目の 413 までを「半分を繰り返して 1 件の束に落ちるまで 7 回前後と 3 回で 10 契機前後・およそ 50 分」に直し、反転条件を「1 時間より短い間隔」にした。D15 の「1 件あたり 3 契機」も同じ勘定に直した）
+
+## R37. D16 の keeps が D17 に乗っているのに、rests_on に D17 が無い
+- 成果物: openspec/changes/ch34-collector-send-byte-limit/provisional.jsonl:14
+- 根拠: D16 の keeps「早めに付いた印は D17 で 24 時間後に送り直す」・design.md:221「通算の側は … D17（仮）で 24 時間後に送り直すので失うものは無い」。rests_on は `["D15", "Q3", "D10"]`。D17 が否とされると、通算で早めに付いた印は起動し直すまで送られず、D16 の「失わない側」の理由が崩れる（第 3 回 Q4 の upstream_miss と同じ形）
+- kind: technical
+- 提案: D16 の rests_on に D17 を足す。
+
+観点 6: review/answers.md を処置の後の spec-digest で取り直した。Q1・Q3・Q4 は写った。答え以外の変更は今も D16（仮）・D17（仮）・D18（仮）に依る（処置で足した文・Scenario・試験はどれもこの 3 つか Q3 の写し）。
+- 処置: fixed D16 仮 —— （provisional.jsonl の D16 の rests_on に D17 を足した）
+
+
+---
+
+# spec-review（R35〜R37 の処置の後。2026-12-07）
+
+機械の検査: `openspec validate --strict` valid・`check_chain.py` OK（warn は FR-109）・`check_scenarios.py` FAIL 担保なし 22 件（Task 11 が未実装。前と同じ）・`review_triage.py` 16 件（前と同じ。code.md の (b) 15 件と R3）・`spec_overlap.py candidates` `[]`。`docs/briefs/CH34-pr.md` と `review/code.md` は差分が無い。
+
+直しの確かめ:
+- R35: 印を付ける IF が desktop:58「1 件だけの束の 413 の数（上の通算）が 3 回に届く」・device:49 も同じ・Q1 の Requirement の IF device:180「413 の数が通算で 3 回に届いたか」になり、:59 / :50 の通算と Scenario「…別の応答が返っても、413 の数を保つ」に合う。残る「続けて 3 回」は Scenario の名前・WHEN（途切れない 3 回は通算 3 回の特別な場合で、食い違わない）・導出の段落・design D6 / D10 / D14 / D15（「続けて」は design D16 が定める）・proposal・CH34.md の要約で、どれも規則と反対のことを言わない。直った
+- R36: D16 の勘定が「半分を繰り返して 1 件の束に落ちるまで 7 回前後と 3 回で 10 契機前後・およそ 50 分」、反転条件が「1 時間より短い間隔」になった（design.md:222-223）。D15 の「1 件あたり」（design.md:211）も同じ勘定。直った
+- R37: provisional.jsonl の D16 の rests_on が D15・Q3・D10・D17。直った
+- R34 の「- 処置:」の行は R34 の節の中（review/spec.md:373）に移り、「## 観点 8」の後ろには残っていない
+
+新しい食い違い: 該当なし（確かめた範囲: R35〜R37 で変わった specs の 3 つの IF・design D15 / D16・provisional.jsonl:14 を、Scenario と tasks 11.1・11.2 の試験の書き方と突き合わせた）。
+
+観点 6: review/answers.md を処置の後の spec-digest で取り直した。判定は前と同じ（Q1・Q3・Q4 は写った。答え以外の変更の決定は D16 D17 D18。どれも design の見出しに（仮）がある）。

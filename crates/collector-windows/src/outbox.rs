@@ -156,6 +156,12 @@ impl<T: Outboxable> Outbox<T> {
         Ok(())
     }
 
+    /// 試験用: 積んだ時刻の控えをメモリで差し替える（古い行を作る）。
+    #[cfg(test)]
+    pub(crate) fn set_enqueued_at_for_test(&mut self, id: uuid::Uuid, at: DateTime<Utc>) {
+        self.enqueued.insert(id, at);
+    }
+
     /// 積んだ時刻を控えに追記する。**書けなくても積んだことは取り消さない**（控えは日数の表示だけに使い、
     /// 無い行は出来事の時刻で代える）。書けなかった分はメモリには持つ。
     fn note_enqueued(&mut self, items: &[T], at: DateTime<Utc>) {

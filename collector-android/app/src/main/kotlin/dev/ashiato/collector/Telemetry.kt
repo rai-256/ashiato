@@ -34,11 +34,13 @@ object Telemetry {
         error: String? = null,
         trigger: String? = null,
         availability: String? = null,
+        bytes: Int? = null,
     ): String =
         buildString {
             append("kind=").append(kind)
             source?.let { append(" source=").append(it) }
             count?.let { append(" count=").append(it) }
+            bytes?.let { append(" bytes=").append(it) }
             elapsedMs?.let { append(" elapsed_ms=").append(it) }
             error?.let { append(" error=").append(it) }
             trigger?.let { append(" trigger=").append(it) }

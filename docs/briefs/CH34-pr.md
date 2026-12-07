@@ -2,38 +2,71 @@
 
 change: `openspec/changes/ch34-collector-send-byte-limit/`
 
-2026-12-01 から本番の PC の収集アプリの送信が 413 で止まり、7,013 行（14.5 MB）が PC に溜まっている。件数（200 件）だけで束を切り、本文のバイト数で切っていないのが原因。
-束をバイトでも切り（サーバの上限 2 MiB の半分）、413 を受けても後ろを流すようにする。携帯の収集アプリにも同じ規則を入れる。
+## deep.md に積んだ未決（A）
 
-## 深掘りで本人が決めること（A）
+なし
 
-- **Q1（本人の答え。推奨と違う）**: 携帯で 1 件だけで送れない記録は、未送信に残し、積んでからの日数では捨てない（保持の上限から外して、ずっと残す）。送れない記録の台帳（端末のファイル）に載せて起動し直しても守り、90 日の側は台帳の行を飛ばして後ろに今どおりかけ、上限が近い知らせと常駐の日数の数えから外す。端末の空きを守る規則（2 GB の側。CH33 が置き換えたらその規則）だけが掛かる（design D10）。要件 FR-8・FR-9・NFR-7 を ★ 2026-12-06 で改訂済み（整合の確認 `docs/audit/2026-12-06-ch34-fr8-consistency.md`）
-- **Q2（本人の答え。深掘り第 2 回）**: 携帯の送信にも PC と同じ規則（バイトでも切る・413 で次の契機に半分・1 件で送れない記録に送らない印を付けて後ろを流す）を、この change で入れる（design D9。仮で進めていたが別の席が否としたので本人に問い直した）。携帯の作りが PC の直しを遅らせると分かったら、携帯を別の change に分けて PC を先に出す（反転条件）
+## 仮決め（B）と Ruling
 
-## 仮決め（B。design の（仮）。台帳 `provisional.jsonl`）
+design の（仮）:
+- D2（仮）. 束の上限は、サーバの上限の半分。送る本文をそのまま測る（C2）
+- D3（仮）. 上限の値は共有の材料で固定し、サーバはコードに明示する（R8）
+- D4（仮）. 「消えた」記録は件数で区切り、その件数を 1 件の最大の大きさから決める（C3）
+- D5（仮）. 413 は、割った束を次の契機で送る（C4）
+- D6（仮）. PC で 1 件でも送れない行は、未送信に残して送らない印を付ける（C5）
+- D7（仮）. PC の知らせ方: ログは毎回、通知は新しい行に印が付いたときだけ（C6）
+- D13（仮）. 携帯の送れない記録の件数は、この change では常駐の通知とログで知らせ、毎日の音つきの知らせは CH33 に申し送る
+- D16（仮）. 「続けて 3 回」の数え方: 印が付くか受理されるまで同じ 1 件だけを送り、その間の 413 を通算で数える（整合の確認 C3・deep.md 第 3 回 Q3 の読み・review/spec.md R28・R29）
+- D17（仮）. 413 の側の送らない印は、付けてから 24 時間経ったら、その 1 件だけでもう一度送る（整合の確認 C3）
+- D18（仮）. 知らせの語「大きすぎて送れません」「送れない大きな記録」は変えない（整合の確認 C3）
 
-- D2（仮）. 束の上限はサーバの上限の半分（1 MiB）。実際に送る本文の UTF-8 のバイト数で測る
-- D3（仮）. 上限の値は共有の材料 `docs/contracts/ingest-limits.json` と 3 つの試験で固定し、サーバは `/ingest` に上限を明示する（値は変えない）
-- D4（仮）. 「消えた」記録は件数で区切り、1 行 256 KiB 以下にする。版をまたいだやり直しで未送信にある記録の訪問を積まない（送り終えた後の隙は正典を MODIFIED で例外に）
-- D5（仮）. 413 は次の契機で件数とバイトを半分にした束を送る（同じ契機で送り直さない。見回りを止めない）。覚える束の上限の下限は 64 KiB
-- D6（仮）. PC で 1 件でも送れない行は、未送信に残して送らない印（メモリだけ）を付け、後ろを流す
-- D7（仮）. PC の知らせ: ログは契機ごと、通知はまだ知らせていない行に印が付いたときだけ 1 回。契約の版の通知の日数に数えない
-- D13（仮）. 携帯の送れない記録の件数は、この change では常駐の通知とログで知らせ、毎日の音つきの知らせは CH33 の「サーバが受け取らない記録」の N に入れる（`docs/handoff/CH33.md`。CH33 のコードが先に入っていれば tasks 8.1 で手を止め、CH34 の上流で書き直して足す）
+全 Task の ledger の `Ruling:`（逐語）:
+- 全 Task の ledger に `Ruling:` の行は無い。
 
-聞かない既定: D1（範囲は CH 案 1 だけ）・D8（ログに私的な内容を出さない）・D11（今の詰まりは正式版を入れれば流れる）。
+## Task
 
-## capability
+10 Task のうち、埋めた Task は 10 本。
 
-前倒しなし。触る capability は `desktop-collection`（ADDED 4・MODIFIED 3）・`device-collection`（ADDED 4・MODIFIED 1。ADDED は CH33 が REMOVED にする保持の上限の例外として書いた —— どちらが後に archive するかで直す側を design D12 に書いた）・`record-envelope`（ADDED 1）。
+残した項目:
+- 10.1（人間の確認待ち（確認バッチが持つ））: 10.1 **本番の PC に正式版を入れて、溜まった記録が流れる**（D11）: CH34 の入った main で組んだ PC の収集アプリの**正式版**（本番のサーバと同じ系統）を本番の PC に入れ、
 
-## tasks
+## 通した検証（`evidence.jsonl` の項目とコマンドごとの最新）
 
-9 Task（PC 1〜6 → 携帯 7・8 → 文書 9。8.1 は CH33 のコードが先に入っていないかを確かめ、在れば A で返す）と、確認バッチの 1 項目（本番の PC に正式版を入れて溜まった記録が流れる。`物理: realdata`）。新しく担保する Scenario は 57 本。
+- 1.1 `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-server ch34_ && test "$(cargo test -p ashiato-server ch34_ -- --list 2>/dev/null | grep -c ": test$")" -ge 3'` → rc=0（PASS・head a5dc40c）
+- 1.1 `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-server st54_'` → rc=0（PASS・head a5dc40c）
+- 2.1 `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-collector-windows ch34_batch_ && test "$(cargo test -p ashiato-collector-windows ch34_batch_ -- --list 2>/dev/null | grep -c ": test$")" -ge 6'` → rc=0（PASS・head 80e73a6）
+- 2.1 `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-collector-windows sender::'` → rc=0（PASS・head 80e73a6）
+- 3.1 `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-collector-windows ch34_too_large_ && test "$(cargo test -p ashiato-collector-windows ch34_too_large_ -- --list 2>/dev/null | grep -c ": test$")" -ge 11'` → rc=0（PASS・head 4c33e24）
+- 3.1 `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-collector-windows sender::'` → rc=0（PASS・head 4c33e24）
+- 4.1 `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-collector-windows ch34_notice_ && test "$(cargo test -p ashiato-collector-windows ch34_notice_ -- --list 2>/dev/null | grep -c ": test$")" -ge 7'` → rc=0（PASS・head 8043013）
+- 4.1 `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-collector-windows contract_notice'` → rc=0（PASS・head 8043013）
+- 5.1 `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-collector-windows ch34_vanished_ && test "$(cargo test -p ashiato-collector-windows ch34_vanished_ -- --list 2>/dev/null | grep -c ": test$")" -ge 6'` → rc=0（PASS・head b0dd857）
+- 5.1 `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-collector-windows history::'` → rc=0（PASS・head b0dd857）
+- 6.1 `scripts/quiet-run smoke -- tools/smoke.sh` → rc=0（PASS・head b85b6b0）
+- 6.1 `bash -c 'grep -Fq "== Scenario: 2.5 MB ぶん溜まった未送信が、本物の取り込み口に全部受け付けられる" tools/smoke.d/202612051300_ch34-send-byte-limit.sh && cargo build -q -p ashiato-collector-windows --example send_byte_limit_smoke'` → rc=0（PASS・head b85b6b0）
+- 7.1 `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch34SenderTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch34SenderTest*.xml | grep -c "<testcase ")" -ge 14'` → rc=0（PASS・head 6f53120）
+- 7.1 `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest'` → rc=0（PASS・head 6f53120）
+- 8.1 `bash -c '! grep -rqF "サーバが受け取らない記録" collector-android/app/src/main'` → rc=0（PASS・head 4151a8c）
+- 8.2 `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch34RetentionTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch34RetentionTest*.xml | grep -c "<testcase ")" -ge 14'` → rc=0（PASS・head 4151a8c）
+- 8.2 `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Retention*" --tests "*SegmentStore*" --tests "*Outbox*"'` → rc=0（PASS・head 4151a8c）
+- 9.1 `bash -c 'grep -Fq "ingest-limits.json" docs/collector-contract.md && grep -Fq "1,048,576" docs/collector-contract.md && grep -Fq "413" docs/collector-contract.md'` → rc=0（PASS・head 6a725bd）
+- 9.1 `python3 scripts/check_scenarios.py . ch34-collector-send-byte-limit` → rc=0（PASS・head 6a725bd）
+- 11.1 `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-collector-windows ch34_single413_ && test "$(cargo test -p ashiato-collector-windows ch34_single413_ -- --list 2>/dev/null | grep -c ": test$")" -ge 11'` → rc=0（PASS・head 21990d2）
+- 11.1 `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-collector-windows ch34_too_large_ && test "$(cargo test -p ashiato-collector-windows ch34_too_large_ -- --list 2>/dev/null | grep -c ": test$")" -ge 11'` → rc=0（PASS・head 21990d2）
+- 11.1 `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-collector-windows'` → rc=0（PASS・head 21990d2）
+- 11.1 `bash -c '! grep -nF "65,536 バイト以下の 1 件" docs/collector-contract.md && ! grep -nF "65,536 バイトを超えるもの" docs/collector-contract.md && ! grep -nF "同じ束を 2 回続けて送らない" docs/collector-contract.md && grep -Fq "続けて 3 回" docs/collector-contract.md && grep -Fq "24 時間ごとに 1 件だけで送り直す" docs/collector-contract.md'` → rc=0（PASS・head 21990d2）
+- 11.2 `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch34Single413Test*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch34Single413Test*.xml | grep -c "<testcase ")" -ge 11'` → rc=0（PASS・head b8042d6）
+- 11.2 `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest'` → rc=0（PASS・head b8042d6）
+- 11.2 `bash -c 'scripts/quiet-run lint -- ./collector-android/gradlew -p collector-android detekt'` → rc=0（PASS・head b8042d6）
+- 11.2 `bash -c '! grep -nF "1 件だけの束でも 413 で断られて送らない印が付き" tools/recording/scenarios.d/202612071200_ch34.json && ! grep -nF "1 件の束の 413 で送らない印が付かない" tools/recording/ch34/Ch34RecordingTest.kt'` → rc=0（PASS・head b8042d6）
+- 11.2 `bash -c 'scripts/quiet-run rec -- scripts/record-run run HEAD --story CH34'` → rc=0（PASS・head b8042d6）
+- 11.2 `python3 scripts/check_scenarios.py . ch34-collector-send-byte-limit` → rc=0（PASS・head b8042d6）
 
-## レビュー
+## レビュー（`review/code.md`）
 
-- deep-review（`review/deep.md`）: 8 件 —— escalated 2（Q1）・fixed 6（仮 4・premises / defaults 2）
-- spec-review（`review/spec.md`）: 25 件、すべて technical —— fixed 25（第 1 回の 16 件: 仮の決定 D3・D4・D5・D9・D10 の直し 6、specs の直し 7（正典の MODIFIED 4 つを含む）、tasks・review/deep.md・design の文の直し 3。Q1 を写した後の 9 件 R17〜R25: CH33 との archive の順・申し送りの担当・Scenario 2 本・tasks の並び・文）
-- 答えの写し（`review/answers.md`）: Q1・Q2 は写った
+- 指摘 34 件（escalated 1・fixed 31・rejected 2）
+- 処置の re-review: 7 回。最後の判定が NOT ADDRESSED のもの: なし
 
-🤖 Generated with [Claude Code](https://claude.com/claude-code)
+## 未処置の申し送り
+
+なし
