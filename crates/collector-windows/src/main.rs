@@ -228,6 +228,11 @@ fn run(mut cfg: c02::config::Config, channel: ashiato_build_stamp::Channel) -> a
             rt.set_destination_toaster(toaster.clone());
             // 「サーバを更新してください」の通知（ST50）。札は途切れの通知と別
             rt.set_contract_notice(c02::contract_notice::ContractNotice::new(toaster.clone()));
+            // 送らずに残している大きな記録の通知（CH34）。札は別
+            rt.set_too_large_notice(c02::too_large_notice::TooLargeNotice::new(
+                toaster.clone(),
+                &cfg.state_dir,
+            ));
             // 系統の違いの通知。契約の版の通知とは別の札・状態を持つ
             rt.set_channel_notice(c02::channel_notice::ChannelNotice::new(
                 toaster.clone(),

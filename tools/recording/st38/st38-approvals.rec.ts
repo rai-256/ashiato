@@ -77,7 +77,7 @@ test("ST38 録画: 衛星の承認の欄・承認待ちの帯・小節の畳み"
     await band.getByRole("link").click();
     await expect(page.getByTestId("satellites-section")).toBeInViewport();
     await expect(page.getByRole("heading", { level: 2, name: "衛星と資格情報" })).toBeVisible();
-    await expect(page.getByTestId("satellites-lead")).toContainText("承認しても、読み出しと書き込みの口ができるまで衛星へは渡りません");
+    await expect(page.getByTestId("satellites-lead")).toContainText("承認した種類の記録を読めます。読ませた記録は取り戻せません。記録を書くことは、まだできません。");
     await page.waitForTimeout(HOLD);
   });
 

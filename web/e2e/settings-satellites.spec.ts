@@ -116,12 +116,12 @@ const BOOKLOG = "dev.example.booklog";
 // ---------------------------------------------------------------- 節が出る
 
 // Scenario: 設定画面に衛星と資格情報の節が出る
-test("Scenario 9.2: 節の頭に今は読み書きできない旨があり、最初の 2 つに「最初から」があって「外す」が無い", async ({ page }) => {
+test("Scenario 9.2: 節の頭に承認した種類は衛星が読めて書き込みはまだできない旨があり、最初の 2 つに「最初から」があって「外す」が無い", async ({ page }) => {
   await seed();
   await openSettings(page);
   const section = page.getByTestId("satellites-section");
   await expect(section.getByRole("heading", { level: 2, name: "衛星と資格情報" })).toBeVisible();
-  await expect(page.getByTestId("satellites-lead")).toContainText("記録を読むことも書くこともできません");
+  await expect(page.getByTestId("satellites-lead")).toContainText("承認した種類の記録を読めます。読ませた記録は取り戻せません。記録を書くことは、まだできません。");
   for (const [identifier, name] of [
     ["ashiato.ai-external", "外部 AI"],
     ["ashiato.ai-local", "ローカル AI"],
