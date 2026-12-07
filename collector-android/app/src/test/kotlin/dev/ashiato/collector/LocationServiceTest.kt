@@ -170,8 +170,27 @@ open class TestableLocationService(permissionDenied: Boolean = false) : Location
         outageReply
     }
 
+    /** 動画を受け取るかの問い合わせ（CH30 D13（仮））。既定は届かない（分からないので今までどおり本文を送る）。 */
+    val videoProbes = mutableListOf<String>()
+    var videoProbeReply: Outcome = Outcome.Unreachable("test")
+    override fun newVideoProbeGet(): (String) -> Outcome = { query ->
+        videoProbes += query
+        videoProbeReply
+    }
+
+    /** 自宅への保存の問い合わせ（CH30）。打った問い合わせの文字列を覚え、答えは試験が決める（既定は届かない）。 */
+    val storageQueries = mutableListOf<String>()
+    var storageReply: Outcome = Outcome.Unreachable("test")
+    override fun newStorageGet(): (String) -> Outcome = { query ->
+        storageQueries += query
+        storageReply
+    }
+
     /** 問い合わせを呼んだ糸でそのまま回す（本番は専用の 1 本）。直列であることは `OutagePollerTest` が見る */
     override fun newOutageExecutor(): java.util.concurrent.ExecutorService = DirectExecutorService()
+
+    /** 原本の送り手をその場で回す（本番は専用の 1 本）。送りの回の中で原本の欠けの報告まで決まる */
+    override fun newOriginalExecutor(): java.util.concurrent.ExecutorService = DirectExecutorService()
 
     /** 時計を試験から進める（ST04）。 */
     val clock = FakeDeviceClock()

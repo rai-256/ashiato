@@ -40,7 +40,9 @@ impl Tmp {
 }
 
 pub(crate) async fn app_with(root: PathBuf) -> App {
-    App::for_test(testdb::pool().await, TOKEN).with_media(MediaConfig::with_dir(root))
+    // 空きは差し込む（実機のドライブの空きで ST09 の試験が変わらないように。下限の試験は ch30_tests.rs）
+    App::for_test(testdb::pool().await, TOKEN)
+        .with_media(MediaConfig::with_dir(root).with_free_probe(|_| Some(1 << 40)))
 }
 
 pub(crate) fn sha_of(bytes: &[u8]) -> String {
@@ -145,7 +147,7 @@ pub(crate) async fn head(app: &App, sha: &str, user: uuid::Uuid) -> StatusCode {
 }
 
 /// 置き場の下の通常のファイル全部（置き場からの相対。`.incoming/` は除く）。
-fn placed(root: &Path) -> Vec<String> {
+pub(crate) fn placed(root: &Path) -> Vec<String> {
     fn walk(dir: &Path, root: &Path, out: &mut Vec<String>) {
         let Ok(rd) = std::fs::read_dir(dir) else {
             return;
@@ -251,7 +253,8 @@ async fn st09_up_dir_setting_changes_the_place() {
     ]))
     .unwrap();
     assert_eq!(config.dir().unwrap(), other);
-    let app = App::for_test(testdb::pool().await, TOKEN).with_media(config);
+    let app = App::for_test(testdb::pool().await, TOKEN)
+        .with_media(config.with_free_probe(|_| Some(1 << 40)));
     let user = testdb::user();
     let bytes = unique_bytes("setting");
     let sha = photo(&app, user, &bytes, "a.jpg", TAKEN).await;
@@ -358,31 +361,33 @@ async fn st09_up_put_before_the_record_is_retriable() {
     assert_eq!(incoming_files(&root), 0);
 }
 
-/// Scenario: 動画の原本は受け取られない
+// Scenario: 動画の原本は受け取られ、撮影の年/月のフォルダに置かれる
 #[tokio::test]
-async fn st09_up_put_video_is_not_accepted() {
+async fn st09_up_put_video_is_stored_under_year_month() {
     let tmp = Tmp::new();
     let root = tmp.made();
     let app = app_with(root.clone()).await;
     let user = testdb::user();
     let bytes = unique_bytes("video");
     let sha = sha_of(&bytes);
+    // 2026-12-06T10:15:00+09:00
     store(
         &app,
         vec![record(
             user,
             "c01-video",
             &sha,
-            "v.mp4",
-            TAKEN,
+            "PXL_20261206_011500000.mp4",
+            "2026-12-06T01:15:00Z",
             serde_json::json!({}),
         )],
     )
     .await;
-    let (status, body) = put(&app, &sha, user, &bytes).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(body.contains("video_not_accepted"), "{body}");
-    assert!(placed(&root).is_empty());
+    assert_eq!(put(&app, &sha, user, &bytes).await.0, StatusCode::CREATED);
+    assert_eq!(
+        placed(&root),
+        ["2026/12/20261206-101500_PXL_20261206_011500000.mp4"]
+    );
 }
 
 /// Scenario: 同じ原本が 2 度届いても 1 つだけ置かれる
@@ -851,8 +856,11 @@ async fn st09_up_put_over_one_gib_is_too_large() {
     assert!(placed(&root).is_empty());
     assert_eq!(incoming_files(&root), 0);
     // 流している途中で超えたものも断り、書きかけを残さない（上限だけを小さくして確かめる）
-    let small = App::for_test(testdb::pool().await, TOKEN)
-        .with_media(MediaConfig::with_dir(root.clone()).with_body_limit(1024));
+    let small = App::for_test(testdb::pool().await, TOKEN).with_media(
+        MediaConfig::with_dir(root.clone())
+            .with_free_probe(|_| Some(1 << 40))
+            .with_body_limit(1024),
+    );
     let chunks = futures_util::stream::iter(
         (0..3).map(|_| Ok::<_, std::io::Error>(Bytes::from(vec![0_u8; 600]))),
     );
@@ -978,7 +986,8 @@ async fn ch29_installed_media_default_is_created_and_original_is_placed() {
     let config = ch29_installed_config(state.path(), profile.path(), "{}");
     let media_dir = state.path().join("media");
     assert_eq!(config.dir().unwrap(), media_dir);
-    let app = App::for_test(testdb::pool().await, TOKEN).with_media(config);
+    let app = App::for_test(testdb::pool().await, TOKEN)
+        .with_media(config.with_free_probe(|_| Some(1 << 40)));
     let user = testdb::user();
     let bytes = unique_bytes("ch29-installed");
     let sha = photo(&app, user, &bytes, "a.jpg", TAKEN).await;
@@ -1001,7 +1010,8 @@ async fn ch29_installed_configured_media_dir_is_not_created() {
     let server_json = serde_json::json!({ "ASHIATO_MEDIA_DIR": missing }).to_string();
     let config = ch29_installed_config(state.path(), profile.path(), &server_json);
     assert_eq!(config.dir().unwrap(), missing);
-    let app = App::for_test(testdb::pool().await, TOKEN).with_media(config);
+    let app = App::for_test(testdb::pool().await, TOKEN)
+        .with_media(config.with_free_probe(|_| Some(1 << 40)));
     let user = testdb::user();
     let bytes = unique_bytes("ch29-configured");
     let sha = photo(&app, user, &bytes, "a.jpg", TAKEN).await;

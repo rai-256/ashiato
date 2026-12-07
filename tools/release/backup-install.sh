@@ -704,7 +704,7 @@ service_test_environment() {
   printf '%s' 'ASHIATO_SERVER_TEST_BACKUP_NOW=1'
   [[ -z "${1:-}" ]] || printf '\\0ASHIATO_SERVER_TEST_BACKUP_SPACE=%s' "$1"
 }
-# CI の runner の C: は空きが余白（ドライブの 10 % と 20 GB の大きい方。D22（仮））に足りないことがある。
+# CI の runner の C: は空きが余白（20 GiB。CH30 で一律にした）に足りないことがある。
 # 既定の置き場（C:）に取らせる回だけ、200 GiB のドライブに 100 GiB 空いているとみなす。
 # 空きの守りそのものは単体の試験（st30_keep_・st30_place_）が見て、VHD の置き場に取らせる回は実際に測る
 ROOMY_DRIVE='214748364800:107374182400'
