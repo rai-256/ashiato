@@ -152,9 +152,9 @@ Windows の実行時テスト（`tests/runtime_windows.rs`）は Windows でし�
 
 `web/src/OutageBand.tsx`（新規）・`Root.tsx` の `Bands`・`messages.ts`。試験は `web/e2e/ch35-outage-band.spec.ts`（新規。本物のブラウザ）と `web/src/__tests__/outage-band.test.tsx`（形の守りと文面の組み立てだけ）。design D9（仮）。
 
-- [ ] 11.1 帯を書き、`Bands` の `UpdateBand` の次に置く。頁の読み込みで `/api/outages` を 1 回。`ready` で 1 件以上のときだけ出す。文面は D11。
+- [x] 11.1 帯を書き、`Bands` の `UpdateBand` の次に置く。頁の読み込みで `/api/outages` を 1 回。`ready` で 1 件以上のときだけ出す。文面は D11。
   検証: `bash -o pipefail -c 'cd web && npx vitest run src/__tests__/outage-band.test.tsx 2>&1 | tee "$TMPDIR/vt.log" && grep -Eq "Tests +[1-9][0-9]* passed" "$TMPDIR/vt.log"'` rc=0
-- [ ] 11.2 本物のブラウザで確かめる（サーバに途切れの状態を作る方法は既存の e2e の土台に合わせる。待ちの 30 分は `OUTAGE_WARMUP_SEC=0` の起動で外し、「判定を待っている間」の試験だけ既定の待ちの起動を使う）。アサートは帯の有無・文字・リンクの行き先（URL の遷移）と、台帳の行の数（DB を読む）。
+- [x] 11.2 本物のブラウザで確かめる（サーバに途切れの状態を作る方法は既存の e2e の土台に合わせる。待ちの 30 分は `OUTAGE_WARMUP_SEC=0` の起動で外し、「判定を待っている間」の試験だけ既定の待ちの起動を使う）。アサートは帯の有無・文字・リンクの行き先（URL の遷移）と、台帳の行の数（DB を読む）。
   Scenario: `途切れがあると 1 日の画面の上に帯が出る` / `途切れの帯は稼働状況の頁にも出る` / `途切れが無ければ帯は出ない` / `判定を待っている間は帯が出ない` / `画面の問い合わせは届けたことを台帳に残さない` / `途切れの問い合わせに失敗したら帯は出ない` / `帯は頁を開いたときに 1 回だけ問い合わせる` / `理由の欄の無い 1 件は帯に「途切れています」で出る` / `帯に記録の中身が出ない`。
   検証: `bash -o pipefail -c 'set -a; [ -f .env ] && . ./.env; set +a; cd web && npx playwright test e2e/ch35-outage-band.spec.ts 2>&1 | tee "$TMPDIR/et.log" && test "$(grep -Eo "[0-9]+ passed" "$TMPDIR/et.log" | tail -1 | cut -d" " -f1)" -ge 9'` rc=0（9 本以上）
 
