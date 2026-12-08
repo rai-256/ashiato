@@ -57,7 +57,8 @@ export default defineConfig({
     // 立てる —— 立っているものを使うと、DB を作り直さずに溜まった状態で測ってしまう
     reuseExistingServer: !process.env.CI && !process.env.HARNESS_VERIFY,
     // 書き出しの進み具合の Scenario が見えるよう、表ごとに 400 ms 待たせる（e2e だけ。確認バッチの run.sh には渡さない。ST33 R19）
-    env: { ASHIATO_EXPORT_SELFTEST_DELAY_MS: "400", ASHIATO_UPDATER_DIR: UPDATER_DIR },
+    // OUTAGE_WARMUP_SEC=0: 途切れの帯の e2e（CH35）が 30 分待たずに判定させる。「判定を待っている間」だけ、その試験が既定の待ちの別のサーバを起こす
+    env: { ASHIATO_EXPORT_SELFTEST_DELAY_MS: "400", ASHIATO_UPDATER_DIR: UPDATER_DIR, OUTAGE_WARMUP_SEC: "0" },
     timeout: 10 * 60 * 1000, // 初回は cargo build --release が入る
     stdout: "pipe",
     stderr: "pipe",
