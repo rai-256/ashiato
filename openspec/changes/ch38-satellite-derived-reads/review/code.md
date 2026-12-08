@@ -86,3 +86,20 @@ CH38 の移行は作成時の 1 commit（`02218d0ee`）しか変更が無いの�
 - 結論: 不一致（2 件。R1・R2）。`[x]` の 7 件は、検証コマンドが実在し、HEAD で rc=0・件数も下限以上で、申告と一致した。食い違いは、由来の絞り込み（R1）と台帳の `endpoint` の CHECK（R2）を壊しても、どのテストも落ちないこと。
 - 確かめた範囲: Task 1〜7 の検証コマンド全部と、実装 4 か所・移行 2 か所・契約の版を壊す試し、36 本の Scenario の WHEN・THEN と印の先の突き合わせ、Q1〜Q3・1,000 件・100 m・1.3 の固定の grep、`plan_fix.py pending`（`[]`）。
 - 見ていない範囲: 8.1（本人の DB での量と、全期間を 1 回で読む応答の時間）、由来が `derived` でない `s01-stay` が本番の取り込みで作られうるか（R1 の重さ）、`export.rs` の列の一覧を壊す試し、`ch38_calc_*` 8 本の断言の中身、M1 で `ch38_` 全体を作り直して走らせること、縦串での 2 つの口（`tools/smoke.d/` に CH38 の台本が無い）。
+
+## security review（1786b4d..b69a9e4）
+
+見た経路:
+- `GET /satellite/v1/stay-places`・`/place-periods`（`lib.rs:4873-4884`）→ `satellite_api::read_endpoint`（`satellite_api.rs:540-557`。`decided` で衛星の資格情報だけを通す）→ `approve_both`（`satellite_derived.rs:248-280`。`stay` と `place` の両方の有効な読む承認）→ 応答（4）
+- 2 つの口の材料（滞在・場所の記録）→ `satellite_read::gather`（`satellite_read.rs:569-620`。`withheld_at`・消した記録・消した滞在の時間・「出さない」の地域・欄の除去を、記録を読むエンドポイントと同じ SQL と `strip` で当てる）→ `derive` → 本文。計算に入るのは除去の後の `payload` だけ（`derived_stay` `stored_place_record`。`satellite_derived.rs:212-237`）（3）
+- 場所の名前・座標の記録が `{}`（印・除去）になったとき → `stored_record_from_payload` が `None` → 的にしない → 名前も `core.place` の識別子も出ない（`places.rs:1313-1333`、`ch38_audit_` の 3 本）（4）
+- 名前の無い所の `place_id`（まとまりに最初に入った滞在の識別子）→ 材料が `gather` を通った滞在だけなので、印の付いた・消した滞在の識別子にはならない（`satellite_derived.rs:142-152`、`ch38_audit_a_withheld_stay_is_not_in_the_calculation`）（4）
+- カーソル（`decode_cursor` の `kind` = `@stay-places`）→ 書き換えても動くのは承認した範囲の中の `after` だけ（`satellite_derived.rs:313-319`・`:333-344`）（3）
+- 失敗の経路 → `internal_at("satellite_api.read", e)` は sqlx のエラーだけを出し、記録の中身をログに書く行は `satellite_derived.rs` に無い（`grep tracing::` 0 件）（3）
+- 台帳の新しい列（`endpoint`・`kinds`・`role`）→ 書き出し（`export.rs:545-567`）は本人への書き出しで、外への新しい送信先ではない（2）
+- 依存・待ち受け: `Cargo.toml`・`Cargo.lock` の差分なし、新しい listen・外への送信なし（`git diff --stat` 0 件）（3）
+
+安全の決め手: 2 つの新しい口は `read_endpoint` の 1 つの入口だけを通り、衛星の資格情報 → `stay`・`place` の両方の承認 → `gather`（記録を読むエンドポイントと同じ除去）の順でしか材料に届かない —— 確かさ 4。一時の試験（`zz_ch38_sec_probe`。`/tmp/ch38sec/` に控え、走らせた後に消して `lib.rs` を戻した。`git status` は空）を本物の `router()` に当てた。2 つの口とも、資格情報なし・偽の `Bearer` → 401 `unauthorized`、収集の合言葉 → 403 `not_satellite`、片方だけの承認（stay のみ・place のみ）→ 403 `not_approved`、POST・HEAD・PUT → 405、承認した後に `place` を取り消し → 403、資格情報を取り消し → 401 で、どの本文にも場所の名前・場所の識別子・滞在の識別子が無かった（両方の承認では 200 で名前が出ることも同じ台本で確かめた）。`.superpowers/sdd/logs/20261208-195728-sec.log`「1 passed; 0 failed」。除去の側は `cargo test -p ashiato-server ch38_audit_` を走らせ「15 passed; 0 failed」（`.superpowers/sdd/logs/*-sec2.log`）。
+見ていない範囲: 画面のログインの cookie での呼び出し（`Caller` が衛星でなければ一律に `not_satellite` になる分岐（`satellite_api.rs:554`）を収集の合言葉で通しただけ）・「出さない」の地域（`LocationScope`）に入る場所の座標の記録を 2 つの口で直に置く試し（`gather` が同じ SQL であることを辿っただけ）・本番の量（8.1）。
+
+指摘なし
