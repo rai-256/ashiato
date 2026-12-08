@@ -2052,7 +2052,8 @@ fn ch35_watch_probe_headless_task_runs_without_a_visible_window() {
         String::from_utf8_lossy(&created.stdout)
     );
 
-    // 窓を数える側を先に立てる（ready を待つ）
+    // 窓を数える側を先に立てる（ready を待つ）。タスクの出力が出たら stop のファイルで止める
+    let stop = dir.path().join("counter.stop");
     let counter_script = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/support/visible_windows.ps1"
@@ -2065,8 +2066,10 @@ fn ch35_watch_probe_headless_task_runs_without_a_visible_window() {
             "-File",
             counter_script,
             "-Seconds",
-            "25",
+            "120",
+            "-StopFile",
         ])
+        .arg(&stop)
         .env("ASHIATO_PROBE_MARKER", &marker)
         .stdout(Stdio::piped())
         .spawn()
@@ -2095,9 +2098,21 @@ fn ch35_watch_probe_headless_task_runs_without_a_visible_window() {
         "タスクが走らなかった（conhost.exe --headless が使えない？ → design D8 の反転条件）"
     );
 
+    std::fs::write(&stop, b"stop").unwrap();
     let mut rest = String::new();
     lines.read_to_string(&mut rest).unwrap();
     let _ = counter.wait();
+    let procs: usize = rest
+        .lines()
+        .find_map(|l| l.strip_prefix("procs "))
+        .unwrap_or_else(|| panic!("見つけたプロセスの数が無い: {rest:?}"))
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(
+        procs >= 1,
+        "数え役が見張りのプロセスの木を一度も見つけていない（max 0 は中身が無い）:\n{rest}"
+    );
     let max: usize = rest
         .lines()
         .find_map(|l| l.strip_prefix("max "))
