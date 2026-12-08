@@ -267,7 +267,7 @@ mod tests {
     #[test]
     fn ch35_judge_over_18h_unsent_is_not_sending() {
         let s = unsent_window(Duration::hours(18) + Duration::minutes(1));
-        let o = judge(&[s.clone()], now());
+        let o = judge(std::slice::from_ref(&s), now());
         assert_eq!(o.len(), 1);
         assert_eq!(o[0].reason, Reason::NotSending);
         // 時刻の欄には最も古い未送信の時刻が入る（D5（仮））
