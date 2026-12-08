@@ -70,13 +70,13 @@ Windows の実行時テスト（`tests/runtime_windows.rs`）は Windows でし�
 
 `lib.rs` の `OutageItem`・OpenAPI（`docs/openapi.json`）・`crates/server/tests/fixtures/outages/`（新規）。試験は `crates/server/src/ch35_outage_api_tests.rs`（新規。`ch35_api_`）と既存の `outage_api_tests.rs`。design D5（仮）・D15。
 
-- [ ] 4.1 `OutageItem.reason`（`"stopped" | "not_sending"`。必須）を足し、`not_sending` の 1 件の `last_alive_at` に最も古い未送信の時刻を入れる。`tools/check-openapi.sh` の生成物を更新する。
+- [x] 4.1 `OutageItem.reason`（`"stopped" | "not_sending"`。必須）を足し、`not_sending` の 1 件の `last_alive_at` に最も古い未送信の時刻を入れる。`tools/check-openapi.sh` の生成物を更新する。
   既存の試験 `途切れたソースの表示名と最後に生きていた時刻が返る`（`outage_api_tests.rs`）に理由 `stopped` の assert を足す（印の名前は変えない）。
   Scenario: `送れていないソースは理由 not_sending と最も古い未送信の時刻で返る` / `理由の欄を足しても応答に記録の中身が含まれない` / `送れていない状態から止まっても同じ識別子が返る` / `送れるようになると戻りが台帳に残る` / `送れていないで始まった途切れの台帳の行は最も古い未送信の時刻を持つ`。
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch35_api_ && test "$(cargo test -p ashiato-server ch35_api_ -- --list 2>/dev/null | grep -c ": test$")" -ge 5'` rc=0（`-- --list` で 5 本以上） / `./tools/check-openapi.sh` rc=0
-- [ ] 4.2 組で確かめる材料を作る（D15）: 3 つの状態（PC のウィンドウの生存信号が古い未送信を持つ・PC の記録も生存信号も 18 時間を超えて来ない・携帯の位置の生存信号が古い未送信を持つ）で、携帯と PC の端末識別子を添えて問い合わせた応答を、`crates/server/tests/fixtures/outages/ch35-pc-not-sending.json`・`ch35-pc-stopped.json`・`ch35-phone-not-sending.json` に置き、サーバの試験（`ch35_api_fixture_`）が実際の応答と材料の形（鍵・理由・表示名。識別子と時刻は除く）が一致することを比べる。
+- [x] 4.2 組で確かめる材料を作る（D15）: 3 つの状態（PC のウィンドウの生存信号が古い未送信を持つ・PC の記録も生存信号も 18 時間を超えて来ない・携帯の位置の生存信号が古い未送信を持つ）で、携帯と PC の端末識別子を添えて問い合わせた応答を、`crates/server/tests/fixtures/outages/ch35-pc-not-sending.json`・`ch35-pc-stopped.json`・`ch35-phone-not-sending.json` に置き、サーバの試験（`ch35_api_fixture_`）が実際の応答と材料の形（鍵・理由・表示名。識別子と時刻は除く）が一致することを比べる。
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch35_api_fixture_ && test "$(cargo test -p ashiato-server ch35_api_fixture_ -- --list 2>/dev/null | grep -c ": test$")" -ge 3'` rc=0（`-- --list` で 3 本以上）
-- [ ] 4.3 ST14 の口と台帳の試験が変わらず通る。
+- [x] 4.3 ST14 の口と台帳の試験が変わらず通る。
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st14_api_ && test "$(cargo test -p ashiato-server st14_api_ -- --list 2>/dev/null | grep -c ": test$")" -ge 11'` rc=0（`-- --list` で 11 本以上） / `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st14_ledger_ && test "$(cargo test -p ashiato-server st14_ledger_ -- --list 2>/dev/null | grep -c ": test$")" -ge 9'` rc=0（`-- --list` で 9 本以上）
 
 ## Task 5: サーバのログ 2 つ
