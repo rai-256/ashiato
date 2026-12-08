@@ -11,6 +11,19 @@ Claude Code は `CLAUDE.md` の末尾の import でこのファイルを読み�
   （このファイルと `CLAUDE.md` だけ）。そのセッションで Story を進めない。main への commit とレビュー前の `feat/st*` の push は、
   どの経路でも `.githooks/` が止める
 
+## 製品の目的と判断の指針
+
+製品の目的・価値観・構成の方針・制約は `docs/brief.md`。深掘り・仕様・企画の席が、目的やトレードオフの判断に迷ったときに読む（下流の実装では読まなくてよい）。
+依頼（`docs/changes/CH<NN>.md`）に「本人の決定」「下ごしらえ（調べ済み）」があれば、それを前提として使い、同じことを調べ直さない。出所を引いて足りない所だけ確かめる。
+
+## 企画の材料（AI の企画 `/hanasu 企画` が読む）
+
+- 製品の目的と価値観: `docs/brief.md`
+- 本番の様子と利用の記録: `docs/observations/`（配布の後に AI が書く。`docs/release.md` §7.5）
+- 本人が残した違和感: ラベル `違和感` の開いた issue
+- 今あるものと予定しているもの: `docs/stories/INDEX.md` の capability 表。企画が触る capability に限り、正典 `openspec/specs/<cap>/spec.md` も読む（全部は読まない）
+- 後回しにした約束: `docs/handoff/`（後の Story へ申し送った宿題）
+
 ## 実装と計画の規約（上流の計画 agent・Task agent・reviewer に共通）
 
 上流が `tasks.md` に書く検証・置き場も、下流が実装する形も、これに合わせる。コードの置き場は `CLAUDE.md` の「構成」。

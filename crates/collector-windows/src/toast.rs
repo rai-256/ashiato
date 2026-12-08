@@ -30,6 +30,8 @@ pub const UNREACHABLE_TAG: &str = "unreachable";
 pub const DESTINATION_TAG: &str = "destination";
 /// 系統の違いの通知（契約の版の通知とは別）。
 pub const CHANNEL_TAG: &str = "channel";
+/// 送らずに PC に残している大きな記録の通知（ほかの札と分ける。CH34 / design D7（仮））。
+pub const TOO_LARGE_TAG: &str = "too-large";
 pub const UPDATE_TAG: &str = "update";
 pub const UPDATE_INTRO_TAG: &str = "update-intro";
 pub const UPDATE_STALE_TAG: &str = "update-stale";
@@ -252,6 +254,13 @@ impl ContractToaster for WindowsToaster {
 
     fn dismiss_contract(&self) -> anyhow::Result<()> {
         self.dismiss_tagged(CONTRACT_TAG)
+    }
+}
+
+/// 札 `too-large` の通知（途切れ・更新を促す通知の札には触れない）。
+impl crate::too_large_notice::TooLargeToaster for WindowsToaster {
+    fn show_too_large(&self, xml: &str) -> anyhow::Result<()> {
+        self.show_tagged(xml, true, TOO_LARGE_TAG)
     }
 }
 
