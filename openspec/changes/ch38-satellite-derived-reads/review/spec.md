@@ -121,3 +121,42 @@
 観点 6: 該当なし（spec --draft。`--answers` の呼び出しではないので answers.md は書かない）。
 
 観点 7: 該当なし（spec_overlap.py candidates が 0 件）。走っている ch21（distribution・verify-environment）・ch30（data-durability・device-collection）・ch33（collection-coverage・device-collection）は、この change の 2 つの capability と Requirement を持たず、名指しもしない。ch30 は `lib.rs` の router に内部のエンドポイント `GET /media/storage` を足し、衛星の資格情報を拒否する（ch30 delta data-durability :133・:172）。この change は衛星向けの契約に足すので、どちらの順で入っても意味は変わらない（独立）。この change が当てにする ST45 は archive 済みで main にある。requires が空のままで足りる。
+
+---
+
+（以下は `spec --answers Q3` の確かめで足した指摘。2026-12-08。観点 6 の結果は review/answers.md）
+
+## R13. Scenario「登録した場所に当たった滞在は、名前の無い所のまとまりに入らない」の GIVEN の距離が、三角形の不等式に反していて作れない（中）
+- 成果物: openspec/changes/ch38-satellite-derived-reads/specs/satellite-platform/spec.md
+- 根拠: spec.md:166「「カフェ」から 30 m の滞在 A、11-11 に「カフェ」から 150 m で A から 60 m の滞在 B」。カフェ→B の距離は カフェ→A ＋ A→B = 30 + 60 = 90 m 以下にしかならず、150 m は作れない。試験の材料が書けないか、書いた人が距離のどれかを黙って変えることになり、何を確かめるか（B が A の 100 m 以内にあるのに A のまとまりに入らない）が試験によって揺れる
+- kind: technical
+- 提案: 一直線に並べた作れる値にする。例: 「カフェ」（広さ 100 m）から 90 m の A（カフェに当たる）と、同じ向きに 160 m の B（A から 70 m。どの登録した場所にも当たらない）。THEN はそのまま（B の `place_id` は B の識別子）
+- 処置: fixed specs/satellite-platform/spec.md —— 提案どおり A を「カフェ」から 90 m、B を同じ向きに 160 m（A から 70 m）にした
+
+## R14. Scenario「同じ材料で、本体の場所の画面と同じ場所に当たる」の THEN が、名前の無い所の `place_id` を比べる対象に含むかどうか読めない（低）
+- 成果物: openspec/changes/ch38-satellite-derived-reads/specs/satellite-platform/spec.md
+- 根拠: spec.md:46-48。GIVEN に「どこにも当たらない滞在」があり、Q3 の写しで、その滞在は `place_kind` `unnamed` と自分の識別子の `place_id` を持つようになった（spec.md:30）。THEN の「場所ごとの、`place_id` がその場所の滞在の件数…は、場所の一覧のその場所の…と同じ」は、`unnamed` の `place_id` に当たる行が場所の一覧（`GET /places`）に無いので、全部の `place_id` で比べると偽、登録した場所だけで比べると真になる。どちらで試験を書いても spec と合う
+- kind: technical
+- 提案: THEN を「`place_kind` が `registered` の場所ごとの、…」に直す（名前の無い所の一致は Scenario「名前の無い所のまとまりは、本体の画面の名前の無いよく居た所と同じになる」が受け持つ）
+- 処置: fixed specs/satellite-platform/spec.md —— THEN を「`place_kind` が `registered` の場所ごとの、…」に限った
+
+## R15. Requirement と Scenario の名前が、Q3 の答えの前の意味（登録した場所だけ・当たらない滞在がある）のまま残っている（低）
+- 成果物: openspec/changes/ch38-satellite-derived-reads/specs/satellite-platform/spec.md、openspec/changes/ch38-satellite-derived-reads/specs/data-sensitivity/spec.md
+- 根拠: satellite-platform spec.md:3「衛星は滞在ごとに、どの登録した場所に当たるかを読める」・:86「衛星は登録した場所ごとに、最初と最後に居た日と合計の時間を読める」は、本文が名前の無い所も返す（:9・:91）。data-sensitivity spec.md:182 の Scenario「導いた結果の計算に使った記録は、当たらなかったものも含めて全部 used の行で残る」は、GIVEN の「どの場所にも当たらない滞在」（:184）が今は名前の無い所に当たるので、名前の「当たらなかったもの」が何を指すか読めない（材料の 5 行という THEN は変わらない）。どちらも ADDED / この change で足した Scenario なので、名前を直しても既存の印は壊れない
+- kind: technical
+- 提案: Requirement は「どの場所（登録した場所か名前の無い所）に当たるか」「場所ごとに」の形に、data-sensitivity の Scenario は「結果に名前や場所を出さなかったものも含めて」など、今の振る舞いで読める名前に直す。直したら tasks の名指し（4.1・5.1・6.1）も同じ字で直す
+- 処置: rejected: 2 つの Requirement の名前は、登録した場所について言っていることが今も正しく、名前の無い所は新しい Requirement「衛星は、登録した場所に当たらない滞在を、名前の無い所にまとめて読める」が 2 つのエンドポイントにまたがって受け持つ（openspec/changes/ch38-satellite-derived-reads/specs/satellite-platform/spec.md:9 が本文から引き、:144 が新しい Requirement）。名前を変えると、合意した GO 資料（go.json）の Q3 に関わらない点の refs まで書き換わり、答えに依らない変更になる。data-sensitivity の Scenario の「当たらなかったもの」は、登録した場所に当たらなかった滞在（THEN は材料の全部で、名前の無い所に入っても変わらない）として読める
+
+## R16. D14（仮）の材料の読み方（`from` より前から、ページの最後の滞在の時刻と識別子まで）を、Task 2 の読み出しの関数が持たない（低）
+- 成果物: openspec/changes/ch38-satellite-derived-reads/tasks.md
+- 根拠: tasks.md:43（2.1 の関数は「種類と期間を受けて」「ページで区切るか」を選ぶだけ）。tasks.md:62（4.1 は「Task 2 の関数で集めた `s01-stay`（始まりの時刻の順でそのページの最後の滞在までの全部。`from` より前を含む。D14（仮））」）。satellite-platform spec.md:10 は「始まりの時刻の順（同じ時刻は識別子の順）でそのページの最後の滞在までの全部」で、同じ始まりの時刻で識別子が後の滞在は材料に入らない —— 時刻の期間だけでは切れない。Task 2 の試験（ch38_gate_）にもこの切り方は無い。Task 3〜5 の見出しの D 番号にも D13（仮）・D14（仮）が無い（tasks.md:49・:59・:73）
+- kind: technical
+- 提案: 2.1 に「始まりの時刻と識別子の組を上限にして、最初から読む」呼び方を足し、ch38_gate_ に「同じ始まりの時刻で識別子が後の滞在は材料に入らない」を印なしで足して `-- --list` の下限を 3 に上げる。Task 3 の見出しに D13（仮）、Task 4 に D13（仮）・D14（仮）、Task 5 に D13（仮）を足す
+- 処置: fixed 2.1 —— 2.1 に「始まりの時刻と識別子の組を上限にして、最初から読む」呼び方と、上限と同じ始まりの時刻で識別子が後の滞在が入らない試験を足し、`ch38_gate_` の下限を 3 にした。Task 2〜5 の見出しに D13（仮）・D14（仮）を足した
+
+## R17. 名前の無い所の識別子が変わる原因に、滞在の作り直し（遅れて届いた位置・基準の変更）が挙がっておらず、「ほとんど変わらない」の見込みに根拠が無い（低）
+- 成果物: openspec/changes/ch38-satellite-derived-reads/design.md
+- 根拠: design.md:132（「lookback が毎週読み足す使い方では、ほとんど変わらない」）・:133 と :171（変わる原因は「消す・印を付ける・場所を登録する・座標や広さを変える・承認を変える」で、本人の操作だけ）。本体は滞在を作り直し、どの新しい滞在にも割り当てられなかった滞在に削除の印 `rebuild:absorbed` を付ける（crates/server/src/stay_store.rs:20-22）。正典 derived-records の Requirement「基準を変えて全期間の滞在を作り直せる」（openspec/specs/derived-records/spec.md:127）・Scenario（:234。1 件が 3 件に割れる）。まとまりに最初に入った滞在が作り直しで吸収・分割されると、本人が何もしなくても識別子が変わる。特に lookback の「初めての場所」は、その週に初めて行った所 —— まとまりの最初の滞在がその週にあり、遅れて届いた位置で作り直されやすい所 —— で識別子を使う。Q3 の案の代償「まとめ直しで識別子が変わるときの扱い」の一部が抜けている。spec の本文（spec.md:154「前に始まる滞在が増えた・消えた」）は作り直しも含む書き方なので、spec は落ちない
+- kind: technical
+- 提案: D13（仮）の識別子の節と Risks に「滞在の作り直し（遅れて届いた位置・基準の変更）でまとまりの最初の滞在が吸収・分割されたとき」を足し、「ほとんど変わらない」は測っていない見込みと書くか消す。tasks 4.1 の契約の説明の「前に始まる滞在や登録した場所が変わると」に「本体が滞在を作り直したとき」を足す
+- 処置: fixed design.md —— D13（仮）の識別子の節と Risks に、本体の作り直し（`rebuild:absorbed`・分割）で識別子が変わることを足し、「ほとんど変わらない」を「頻度は測っていない」に直した。tasks 4.1 の契約の説明にも足した
