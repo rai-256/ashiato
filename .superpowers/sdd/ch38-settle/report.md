@@ -44,3 +44,20 @@
 - `cargo fmt --check -p ashiato-server` rc=0、`cargo clippy -p ashiato-server --all-targets -- -D warnings` rc=0（`.superpowers/sdd/logs/20261208-204827-clippy.log`）
 - `cargo test -p ashiato-server -- st45_ export` → rc=0、298 passed（`.superpowers/sdd/logs/20261208-204853-st45.log`）
 - `python3 scripts/review_triage.py . ch38-satellite-derived-reads --no-verdict` → triage: OK
+
+## settle（R13〜R16 の成果物の commit）
+
+前の回は R13〜R16 の処置を code.md に書いて commit したが、成果物の直し（working tree の変更）を commit していなかった。
+直しの中身は前の回の処置のとおりで、この回は変えていない。検証し直して commit した。
+
+- R13（fixed 5.1）: `ch38_place_periods_tests.rs` の `ch38_place_periods_sort_breaks_a_tie_on_the_first_day_by_place_id`、`satellite_derived.rs` の `sort_periods` を `pub(crate)`
+- R14（fixed 6.1）: `satellite_derived.rs` の口の中の `row.endpoint = Some(...)` 2 か所を消し、`ch38_audit_tests.rs` の R10 の試験にコメント
+- R15（fixed 6.1）: `satellite_read.rs` の `RECORDS_ENDPOINT` を消し `crate::satellite_api::RECORDS_ROUTE` を使う。`RequestRow::endpoint` の doc
+- R16（fixed 6.1）: `export.rs` の `returned` 列の説明
+
+走らせたもの:
+- `cargo fmt --check -p ashiato-server` → rc=0
+- `scripts/quiet-run clippy -- cargo clippy -p ashiato-server --all-targets -- -D warnings` → rc=0（`.superpowers/sdd/logs/20261208-233112-clippy.log`）
+- `scripts/quiet-run ch38 -- cargo test -p ashiato-server ch38_` → rc=0、64 passed（`.superpowers/sdd/logs/20261208-233136-ch38.log`）
+- `scripts/quiet-run st45 -- cargo test -p ashiato-server -- st45_ export` → rc=0、298 passed（`.superpowers/sdd/logs/20261208-233440-st45.log`）
+- R13 を壊して確かめた: `sort_periods` を `first_day` だけの比較に → 新しい試験が FAILED（`.superpowers/sdd/logs/20261208-234038-mut.log`）。元に戻した

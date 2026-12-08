@@ -190,14 +190,11 @@ pub struct RequestRow {
     pub(crate) from: Option<DateTime<Utc>>,
     pub(crate) to: Option<DateTime<Utc>>,
     pub(crate) after: Option<(DateTime<Utc>, Uuid)>,
-    /// 読んだエンドポイントの道。`None` は記録を読むエンドポイント（CH38 D5（仮））。衛星の口は口に入る前に入れる（review/code.md R10）。
+    /// 読んだエンドポイントの道。`None` は記録を読むエンドポイント（CH38 D5（仮））。衛星の口は口に入る前に `satellite_api::request_row` が入れ、口の中では入れ直さない（review/code.md R10・R15）。
     pub(crate) endpoint: Option<&'static str>,
     /// リクエストが参照した種類の番号（計算に使ったかどうかに依らない）。`None` は `kind_id` から作る（記録を読むエンドポイント）。
     pub(crate) kinds: Option<Vec<i16>>,
 }
-
-/// 記録を読むエンドポイントの道（台帳の `endpoint` の既定値）。
-const RECORDS_ENDPOINT: &str = "/satellite/v1/records";
 
 /// 台帳のリクエストの行を足して、書いた順の番号を返す。
 pub(crate) async fn insert_request(
@@ -235,7 +232,8 @@ pub(crate) async fn insert_request(
             .clone()
             .unwrap_or_else(|| row.kind_id.map_or_else(Vec::new, |k| vec![k])),
     )
-    .bind(row.endpoint.unwrap_or(RECORDS_ENDPOINT))
+    // 既定は記録を読むエンドポイント。道の正本は `satellite_api::RECORDS_ROUTE` だけ（review/code.md R15）
+    .bind(row.endpoint.unwrap_or(crate::satellite_api::RECORDS_ROUTE))
     .fetch_one(conn)
     .await
 }

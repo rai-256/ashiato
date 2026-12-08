@@ -252,6 +252,50 @@ async fn ch38_place_periods_on_the_same_first_day_are_ordered_by_place_id() {
     );
 }
 
+// 上の試験の `place_id` は毎回の乱数なので、`sort_periods` を `first_day` だけの安定ソートに壊しても、乱数の順が
+// 入力の順と一致する回は通る（review/code.md R13）。決まった識別子で、入力の順を期待の順の逆にして固定する
+#[test]
+fn ch38_place_periods_sort_breaks_a_tie_on_the_first_day_by_place_id() {
+    use crate::satellite_derived::{sort_periods, PlaceKind, PlacePeriod, PlaceRef};
+
+    let id = |n: u128| Uuid::from_u128(n);
+    let period = |n: u128, kind: PlaceKind, first_day: &str| PlacePeriod {
+        place: PlaceRef {
+            kind,
+            id: id(n),
+            name: None,
+        },
+        first_day: first_day.to_owned(),
+        last_day: first_day.to_owned(),
+        minutes: 60,
+    };
+    // `derive` が出す順（登録した場所 → 名前の無い所）で、同じ日の中は識別子の大きい順に並べておく
+    let mut periods = vec![
+        period(3, PlaceKind::Registered, "2026-05-03"),
+        period(2, PlaceKind::Registered, "2026-05-03"),
+        period(9, PlaceKind::Registered, "2026-06-01"),
+        period(1, PlaceKind::Unnamed, "2026-05-03"),
+        period(5, PlaceKind::Unnamed, "2026-04-01"),
+    ];
+
+    sort_periods(&mut periods);
+
+    let got: Vec<(&str, Uuid)> = periods
+        .iter()
+        .map(|p| (p.first_day.as_str(), p.place.id))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("2026-04-01", id(5)),
+            ("2026-05-03", id(1)),
+            ("2026-05-03", id(2)),
+            ("2026-05-03", id(3)),
+            ("2026-06-01", id(9)),
+        ]
+    );
+}
+
 // Scenario: 名前の無い所のまとまりは、本体の画面の名前の無いよく居た所と同じになる
 #[tokio::test]
 async fn ch38_place_periods_unnamed_places_match_the_screen_candidates() {

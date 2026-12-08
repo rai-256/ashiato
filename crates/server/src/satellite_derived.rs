@@ -351,7 +351,6 @@ pub async fn read_stay_places(
     now: DateTime<Utc>,
     row: &mut RequestRow,
 ) -> Result<Answer, sqlx::Error> {
-    row.endpoint = Some(STAY_PLACES_ROUTE);
     let kinds = note_kinds(conn, row).await?;
 
     // 1. パラメータ（invalid_query）
@@ -478,7 +477,7 @@ struct PlacePeriodOut<'a> {
 }
 
 /// 並びは最初に居た日の古い順、同じなら `place_id` の順（D10（仮））。
-fn sort_periods(periods: &mut [PlacePeriod]) {
+pub(crate) fn sort_periods(periods: &mut [PlacePeriod]) {
     periods.sort_by(|a, b| {
         (a.first_day.as_str(), a.place.id).cmp(&(b.first_day.as_str(), b.place.id))
     });
@@ -515,7 +514,6 @@ pub async fn read_place_periods(
     now: DateTime<Utc>,
     row: &mut RequestRow,
 ) -> Result<Answer, sqlx::Error> {
-    row.endpoint = Some(PLACE_PERIODS_ROUTE);
     let kinds = note_kinds(conn, row).await?;
 
     let approved = match approve_both(conn, caller, now, row, kinds).await? {

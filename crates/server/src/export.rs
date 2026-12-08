@@ -540,7 +540,7 @@ const SATELLITE_READ_REQUEST_COLUMNS: &[(&str, &str)] = &[
         "result",
         "結果（ok・invalid_query・unknown_kind・field_only_kind・not_approved・invalid_cursor・internal）",
     ),
-    ("returned", "返した記録の件数"),
+    ("returned", "返した件数（記録を読むエンドポイントは記録の数、滞在の場所は滞在の数、場所ごとの期間は場所の数）"),
     ("server_version", "サーバの版"),
     (
         "endpoint",

@@ -590,6 +590,8 @@ async fn ch38_audit_internal_apis_still_refuse_a_satellite_credential() {
 // `serve` の `begin` で落ちたときの `internal` の行は、口に入る前の行のまま書かれる。その行の `endpoint` が
 // 既定の記録を読む口でなく、読んだ口になる（review/code.md R10）。`begin` そのものは試験で落とせないので、
 // `read_endpoint` が `begin` の前に作る行（`request_row`）を、落ちたときと同じ `record_internal` で書いて確かめる
+// `read_endpoint` が `request_row` を通ることは、口の中で `endpoint` を入れ直さなくなったので、導いた結果の口の行の
+// `endpoint` を見る試験（`ch38_audit_the_request_row_keeps_endpoint_and_used_kinds` など）が固定する（review/code.md R14）
 #[tokio::test]
 async fn ch38_audit_an_internal_row_before_the_endpoint_runs_keeps_the_route() {
     use crate::satellite_api::{request_row, Read};
