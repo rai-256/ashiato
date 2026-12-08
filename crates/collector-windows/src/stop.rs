@@ -55,6 +55,21 @@ pub fn acknowledge_stop(state_dir: &Path) -> Result<()> {
     crate::fsutil::atomic_write(&path(state_dir, REQUEST_ACK), br#"{}"#)
 }
 
+/// 収集のプロセスの受け手の 1 歩。頼みを受けたら `stop`（`rt.stop()`）を走らせ、**その後で**だけ止まった印を返す（D7）。
+/// 受けて止めたら `true`。頼みが無い・古いなら `stop` を呼ばずに `false`。
+pub fn serve_stop_request(
+    state_dir: &Path,
+    started_at: DateTime<Utc>,
+    stop: impl FnOnce(),
+) -> Result<bool> {
+    if !take_stop_request(state_dir, started_at)? {
+        return Ok(false);
+    }
+    stop();
+    acknowledge_stop(state_dir)?;
+    Ok(true)
+}
+
 /// 手での起動・`--autostart`・`--update` の起動が収集を始めたときに、わざと止めた印を消す。
 pub fn clear_stopped_by_user(state_dir: &Path) {
     let _ = std::fs::remove_file(path(state_dir, STOPPED_BY_USER));

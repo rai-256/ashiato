@@ -459,16 +459,21 @@ fn collect(
             break;
         }
         // わざと止める頼み（`stop`）。`rt.stop()` の後に止まった印を返す（CH37 D7）
-        let stop_requested = match c02::stop::take_stop_request(&cfg.state_dir, started_at) {
+        let stopped = std::cell::Cell::new(false);
+        let stop_requested = match c02::stop::serve_stop_request(&cfg.state_dir, started_at, || {
+            rt.stop();
+            stopped.set(true);
+        }) {
             Ok(value) => value,
             Err(error) => {
-                rt.stop();
+                // 止める前に落ちたときだけ、ここで止める（二重に flush しない）
+                if !stopped.get() {
+                    rt.stop();
+                }
                 return Err(error.into());
             }
         };
         if stop_requested {
-            rt.stop();
-            c02::stop::acknowledge_stop(&cfg.state_dir)?;
             handed_off = true;
             break;
         }

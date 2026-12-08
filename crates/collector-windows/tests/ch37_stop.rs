@@ -114,3 +114,31 @@ fn ch37_stop_that_gets_no_answer_removes_the_request_and_fails() {
     assert!(!dir.path().join(REQUEST).exists());
     assert!(!dir.path().join(STOPPED_BY_USER).exists());
 }
+
+#[test]
+fn ch37_serve_stop_request_acknowledges_only_after_stop_ran() {
+    let dir = tempfile::tempdir().unwrap();
+    let started = Utc::now() - Cd::seconds(1);
+    std::fs::write(
+        dir.path().join(REQUEST),
+        serde_json::json!({ "at": Utc::now() }).to_string(),
+    )
+    .unwrap();
+    let ack = dir.path().join("stop-request.ack.json");
+    let ran = std::cell::Cell::new(false);
+    let served = ashiato_collector_windows::stop::serve_stop_request(dir.path(), started, || {
+        assert!(!ack.exists(), "stop の前に止まった印を書いてはいけない");
+        ran.set(true);
+    })
+    .unwrap();
+    assert!(served && ran.get());
+    assert!(ack.exists());
+    assert!(!dir.path().join(REQUEST).exists());
+    // 頼みが無ければ stop は呼ばれず、印も書かれない
+    std::fs::remove_file(&ack).unwrap();
+    let again = ashiato_collector_windows::stop::serve_stop_request(dir.path(), started, || {
+        panic!("頼みが無いのに stop を呼んだ")
+    })
+    .unwrap();
+    assert!(!again && !ack.exists());
+}
