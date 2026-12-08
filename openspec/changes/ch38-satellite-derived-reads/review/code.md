@@ -199,3 +199,36 @@ CH38 の移行は作成時の 1 commit（`02218d0ee`）しか変更が無いの�
 - 提案: 同じ日に始まる登録した場所と名前の無い所を置き、`place_id` の順（`Uuid` の順）で並ぶことを断言する 1 本を足す
 - 処置: fixed 5.1 —— `ch38_place_periods_tests.rs` に `ch38_place_periods_on_the_same_first_day_are_ordered_by_place_id` を足した（同じ日に始まる登録した場所 2 つと名前の無い所 1 つが `place_id` の順）。`sort_periods` を `first_day` だけに壊すと落ちることを確かめた。`cargo test -p ashiato-server ch38_` は rc=0・63 passed（`.superpowers/sdd/logs/20261208-204253-ch38.log`）
 - 判定: ADDRESSED（re-review 2 @c1e061a0313487d2ee1d12e23262070153e5df6e）
+
+## final review（1786b4d..93ec990）
+
+見た: SDD の final reviewer（`requesting-code-review` の `code-reviewer.md`）が `.superpowers/sdd/tasks/review-1786b4dd3..93ec99016.diff` を読んだ（2 回目。R7〜R12 の直し e22f24707 と f28b1665d を中心に、ブランチ全体を見た）。HEAD で次を走らせ、どれも rc=0 だった。
+- `cargo test -p ashiato-server ch38_`: 63 passed（`.superpowers/sdd/logs/20261208-210043-t.log`）
+- `st45_ st42_ access_ export st38_declare_ places_tests`: 540 passed
+- `cargo fmt --check`・`clippy -D warnings`・`tools/check-log-private.sh`・`tools/check-satellite-contract.sh`
+
+判定は「With fixes」で、指摘はどれも Minor。最新の直しは新しい不具合を持ち込んでいない。Task の ⚠️ 11 件は全部確かめ、成り立つか実害なしだった。T3 の nonce の補完は、今は実害が無い。ただし `parse_place_record` の規則を厳しくすると、黙って `None` になる。申し送り（`docs/handoff/CH38.md`）は無い。
+
+## R13. R12 の試験は、`sort_periods` を壊しても 1/6 の回は通る
+- 成果物: crates/server/src/ch38_place_periods_tests.rs
+- 根拠: `crates/server/src/ch38_place_periods_tests.rs:221-253` の `ch38_place_periods_on_the_same_first_day_are_ordered_by_place_id`。`place_id` は毎回作り直す乱数（`register`・`stay_at`）。`sort_periods` を `first_day` だけの安定ソートに壊すと、並びは `derive` が出した順（station → cafe → unnamed）のまま残る。乱数の順がたまたまこれと一致すると、壊しても通る（3 つの並びのうち 1/6）。処置の「壊すと落ちることを確かめた」は 1 回の実行の結果にすぎない（確かさ 3）
+- kind: technical
+- 提案: 期待の順が `derive` の出す順と必ず違うように組む（同じ日の中で、後に作った場所ほど `place_id` が小さくなるまで作り直す、など）。または、壊した版の順と期待の順が違うことを試験の中で `assert_ne!` する
+
+## R14. R10 の試験は `read_endpoint` の呼び口を固定していない
+- 成果物: crates/server/src/ch38_audit_tests.rs
+- 根拠: `crates/server/src/ch38_audit_tests.rs:590-621` の `ch38_audit_an_internal_row_before_the_endpoint_runs_keeps_the_route` は、`request_row` を直に呼んで `record_internal` に渡すだけである。`crates/server/src/satellite_api.rs:592` の `let mut row = request_row(read);` を `RequestRow::default()` に戻しても、この試験は通る。通常の経路では `read_stay_places:354`・`read_place_periods:518`（`crates/server/src/satellite_derived.rs`）が `endpoint` を入れ直すので、ほかの試験でも捕まらない。`begin` を試験で落とせない制約は理解できる（確かさ 2）
+- kind: technical
+- 提案: `read_endpoint` が `request_row` を通ることを固定する。たとえば、行を組む所を `read_endpoint` から試験で呼べる 1 つの関数に寄せ、その関数を試験から呼ぶ。または、`begin` の前に落とせる差し込み口（試験の時だけ有効）を設ける。どちらも過剰なら、制約を処置に書いて却下する
+
+## R15. 台帳の行の `endpoint` の正本が 3 か所に分かれている
+- 成果物: crates/server/src/satellite_derived.rs
+- 根拠: `request_row`（`crates/server/src/satellite_api.rs`）を足した今は、`crates/server/src/satellite_derived.rs:354,518` の `row.endpoint = Some(...)` が重複している。さらに、`crates/server/src/satellite_read.rs:200` の `RECORDS_ENDPOINT` と `crates/server/src/satellite_api.rs:378` の `RECORDS_ROUTE` は、同じ文字列を持つ別の定数である。片方だけ変えると、台帳と読み出しの記録が食い違う（確かさ 3）
+- kind: technical
+- 提案: 定数を 1 つに寄せる（`satellite_read.rs` が `satellite_api::RECORDS_ROUTE` を使う、など）。口の中での再代入は消すか、「`request_row` と同じ値」とコメントする
+
+## R16. 書き出しの `returned` 列の説明「返した記録の件数」が、導いた結果の 2 つの口と合わない
+- 成果物: crates/server/src/export.rs
+- 根拠: `crates/server/src/export.rs:543` の `("returned", "返した記録の件数")`。導いた結果の口は、この列に返した滞在の数（`crates/server/src/satellite_derived.rs:455` の `stays.len()`）と場所の数（`:557` の `periods.len()`）を書く。どちらの口も記録は 1 件も返していない。R5・R11 と同じ種類の、本人が読む説明の食い違いである（確かさ 3）
+- kind: technical
+- 提案: 説明を「返した件数（記録を読む口は記録、滞在の場所は滞在、場所ごとの期間は場所の数）」のように直す
