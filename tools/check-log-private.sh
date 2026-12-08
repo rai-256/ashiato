@@ -35,8 +35,11 @@ ALLOWED = {
     # 種別・理由（自分で名付けた語。下位の文言を素通しさせない）
     "kind", "reason", "why", "failure", "error", "op", "sqlstate", "field",
     # 件数・所要時間・深さ
-    "count", "sent", "accepted", "read", "dropped", "successors", "versions", "took_ms", "depth",
+    "count", "sent", "accepted", "records", "heartbeats", "drops", "body_too_large", "read", "dropped", "successors", "versions", "took_ms", "depth",
     "days", "days_done", "stays_before", "stays_after",
+    # 本文の上限で断った要求（CH35 D10（仮））: route は `MatchedPath`（経路の型。`{sha256}` のまま値を含まない）、
+    # content_length は Content-Length を数として読めたときだけの値か "unknown"（本文は読まない）
+    "route", "content_length",
     # 原本の置き場のドライブの空き（GiB。小数 1 桁の数。場所も中身も出ない。CH30 / D5）
     "free_gib",
     # 書庫（ST12）: 読み直せない書庫の冊数・見分けた／飛ばした／読めなかったファイルの数（usize。名前も中身も出ない）

@@ -424,12 +424,9 @@ pub(crate) async fn drops_post_route(
         StatusCode::BAD_REQUEST
     };
     // **件数だけを出す**（製造準備 A-2）。範囲の時刻は位置の手がかりになりうるので出さない
-    tracing::info!(
-        kind = "drops",
-        sent = items.len(),
-        accepted = results.iter().filter(|r| r.accepted).count(),
-        "破棄の報告"
-    );
+    let accepted = results.iter().filter(|r| r.accepted).count();
+    app.tally.add_drops(accepted);
+    tracing::info!(kind = "drops", sent = items.len(), accepted, "破棄の報告");
     Ok((code, Json(results)))
 }
 
