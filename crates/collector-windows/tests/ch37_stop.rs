@@ -142,3 +142,50 @@ fn ch37_serve_stop_request_acknowledges_only_after_stop_ran() {
     .unwrap();
     assert!(!again && !ack.exists());
 }
+
+#[test]
+fn ch37_scheduled_start_keeps_the_stop_mark_and_does_not_start() {
+    // 起こした側が印を見た後、子がロックを取るまでに `stop` が印を書いても、定期起動はそれを消さない（review/code.md R9）
+    use ashiato_collector_windows::launch::LaunchKind;
+    use ashiato_collector_windows::stop::settle_stopped_by_user;
+    let dir = tempfile::tempdir().unwrap();
+    let mark = dir.path().join(STOPPED_BY_USER);
+    std::fs::write(&mark, "止めました").unwrap();
+    assert!(!settle_stopped_by_user(dir.path(), LaunchKind::Scheduled));
+    assert!(mark.exists(), "定期起動は印を消さない");
+    // 手での起動・自動起動・更新の起動は印を消して始める
+    assert!(settle_stopped_by_user(dir.path(), LaunchKind::Interactive));
+    assert!(!mark.exists());
+    std::fs::write(&mark, "止めました").unwrap();
+    assert!(settle_stopped_by_user(dir.path(), LaunchKind::Update));
+    assert!(!mark.exists());
+    // 印が無ければ定期起動も始める
+    assert!(settle_stopped_by_user(dir.path(), LaunchKind::Scheduled));
+}
+
+#[test]
+fn ch37_unreadable_stop_request_does_not_end_the_collector() {
+    // 頼みのファイルを一瞬読めないだけでは、収集を終わらせず次の見回りで読み直す（review/code.md R15）
+    let dir = tempfile::tempdir().unwrap();
+    // 読めない形（ファイルの名前の場所にフォルダ）
+    std::fs::create_dir(dir.path().join(REQUEST)).unwrap();
+    let served =
+        ashiato_collector_windows::stop::serve_stop_request(dir.path(), Utc::now(), || {
+            panic!("読めない頼みで stop を呼んだ")
+        })
+        .unwrap();
+    assert!(!served);
+    // 読めるようになれば受ける
+    std::fs::remove_dir(dir.path().join(REQUEST)).unwrap();
+    let started = Utc::now() - Cd::seconds(1);
+    std::fs::write(
+        dir.path().join(REQUEST),
+        serde_json::json!({ "at": Utc::now() }).to_string(),
+    )
+    .unwrap();
+    let ran = std::cell::Cell::new(false);
+    let served =
+        ashiato_collector_windows::stop::serve_stop_request(dir.path(), started, || ran.set(true))
+            .unwrap();
+    assert!(served && ran.get());
+}

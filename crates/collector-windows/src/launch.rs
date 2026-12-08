@@ -151,7 +151,11 @@ fn decide_with_lock(
     match alive {
         // 取れた時点で書き手は終わっている。待たずに始める。
         Some(a) if a.lock => Decision::Start(file),
-        Some(a) if within(now, a.at, PREVIOUS_ALIVE_FRESH) => Decision::MaybePreviousVersion,
+        // `--update` は更新の窓が前の版を止めた（止まった印を受けた）後に起こすので断らない。
+        // 前の版の見回りは止まる前に生存印を書き直すことがある（review/code.md R13）
+        Some(a) if within(now, a.at, PREVIOUS_ALIVE_FRESH) && input.kind != LaunchKind::Update => {
+            Decision::MaybePreviousVersion
+        }
         Some(_) => Decision::Start(file),
         None => {
             let recent = input

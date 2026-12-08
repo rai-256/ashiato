@@ -461,6 +461,22 @@ impl Sandbox {
         );
     }
 
+    /// タスクの今の状態（`Ready` / `Running` / `Disabled` など。表示の言語に依らない列挙の名前）。
+    pub fn task_state(&self) -> Option<String> {
+        let out = Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                &format!("(Get-ScheduledTask -TaskName '{}').State", self.task),
+            ])
+            .output()
+            .ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    }
+
     pub fn delete_task(&self) {
         let _ = Command::new(ashiato_collector_windows::schedule::schtasks_program())
             .args(["/Delete", "/F", "/TN", &self.task])
@@ -574,18 +590,8 @@ pub fn zip_of(entry: &str, bytes: &[u8]) -> Vec<u8> {
 
 // ---- 利用者の環境変数（タスクが起こしたプロセスへ渡す） -----------------------
 
-/// タスク スケジューラが起こすプロセスは試験の環境変数を持たない。**利用者の環境変数**（`HKCU\Environment`）に
-/// 使い捨ての置き場を書き、落ちても戻す。
-///
-/// 書いている間に**本物のタスク**が走ると、本物の実行ファイルが試験の置き場・偽の設定で収集を始めてしまう。
-/// なので、書く前に本物のタスクを無効にし、戻すときに（元が有効だったものだけ）有効へ戻す。
-/// 前の試験が落ちて残した値（置き場が `ch37-` の使い捨て）は、元の値として覚えず消す。
-pub struct UserEnv {
-    saved: Vec<(String, Option<String>)>,
-    disabled_tasks: Vec<&'static str>,
-}
-
-fn real_task_enabled(name: &str) -> Option<bool> {
+/// タスクが有効か。無い・読めなければ `None`。
+pub fn task_enabled(name: &str) -> Option<bool> {
     let out = Command::new(ashiato_collector_windows::schedule::schtasks_program())
         .args(["/Query", "/XML", "/TN", name])
         .output()
@@ -596,7 +602,7 @@ fn real_task_enabled(name: &str) -> Option<bool> {
     Some(!String::from_utf8_lossy(&out.stdout).contains("<Enabled>false</Enabled>"))
 }
 
-fn set_real_task_enabled(name: &str, enabled: bool) -> bool {
+fn set_task_enabled(name: &str, enabled: bool) -> bool {
     Command::new(ashiato_collector_windows::schedule::schtasks_program())
         .args([
             "/Change",
@@ -613,7 +619,7 @@ fn set_real_task_enabled(name: &str, enabled: bool) -> bool {
 const DISABLED_MARK_KEY: &str = r"Software\ashiato-ch37-test";
 const DISABLED_MARK_VALUE: &str = "DisabledTasks";
 
-fn read_disabled_mark() -> Vec<String> {
+pub fn read_disabled_mark() -> Vec<String> {
     use winreg::enums::HKEY_CURRENT_USER;
     use winreg::RegKey;
     RegKey::predef(HKEY_CURRENT_USER)
@@ -628,7 +634,7 @@ fn read_disabled_mark() -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn write_disabled_mark(names: &[&str]) {
+fn write_disabled_mark(names: &[String]) {
     use winreg::enums::HKEY_CURRENT_USER;
     use winreg::RegKey;
     if let Ok((k, _)) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(DISABLED_MARK_KEY) {
@@ -642,28 +648,65 @@ fn clear_disabled_mark() {
     let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(DISABLED_MARK_KEY);
 }
 
+/// 名前のタスクを、試験の間だけ無効にする。前の試験が落ちて印を残していれば、その試験が無効にしたタスクを先に有効へ戻す。
+/// 戻すのは `Drop`（と、落ちた後の次の試験の `new`）。元から無効だったものには触れない。
+pub struct TasksOff {
+    disabled: Vec<String>,
+}
+
+impl TasksOff {
+    pub fn new(names: &[&str]) -> Self {
+        for name in read_disabled_mark() {
+            set_task_enabled(&name, true);
+        }
+        clear_disabled_mark();
+        let mut disabled: Vec<String> = Vec::new();
+        for name in names {
+            if task_enabled(name) == Some(true) {
+                // 無効にする前に印を書く（間で落ちても、有効のものを有効へ戻すだけで害は無い）
+                let mut marked = disabled.clone();
+                marked.push((*name).to_owned());
+                write_disabled_mark(&marked);
+                if set_task_enabled(name, false) {
+                    disabled.push((*name).to_owned());
+                }
+            }
+        }
+        write_disabled_mark(&disabled);
+        Self { disabled }
+    }
+}
+
+impl Drop for TasksOff {
+    fn drop(&mut self) {
+        for name in &self.disabled {
+            set_task_enabled(name, true);
+        }
+        clear_disabled_mark();
+    }
+}
+
+/// タスク スケジューラが起こすプロセスは試験の環境変数を持たない。**利用者の環境変数**（`HKCU\Environment`）に
+/// 使い捨ての置き場を書き、落ちても戻す。書いておくのは、タスクが起こしたプロセスが環境を写し取るまでの
+/// 数秒だけにする（呼び手が写し取ったのを見てすぐ `drop` する。review/code.md R8）。
+///
+/// 書いている間に**本物のタスク**が走ると、本物の実行ファイルが試験の置き場・偽の設定で収集を始めてしまう。
+/// なので、書く前に本物のタスクを無効にし、戻すときに（元が有効だったものだけ）有効へ戻す。
+/// 前の試験が落ちて残した値（置き場が `ch37-` の使い捨て）は、元の値として覚えず消す。
+pub struct UserEnv {
+    saved: Vec<(String, Option<String>)>,
+    /// 値を戻した後で（フィールドの drop で）本物のタスクを有効へ戻す
+    _tasks: TasksOff,
+}
+
 impl UserEnv {
     pub fn set(vars: &[(&str, String)]) -> Self {
         use winreg::enums::{HKEY_CURRENT_USER, KEY_ALL_ACCESS};
         use winreg::RegKey;
-        // 前の試験が落ちて印が残っていれば、その試験が無効にしたタスクを先に有効へ戻す
-        for name in read_disabled_mark() {
-            set_real_task_enabled(&name, true);
-        }
-        clear_disabled_mark();
-        let mut disabled_tasks = Vec::new();
-        for channel in [Channel::Official, Channel::Dev] {
-            let name = ashiato_collector_windows::schedule::task_name(channel);
-            if real_task_enabled(name) == Some(true) {
-                // 無効にする前に印を書く（間で落ちても、有効のものを有効へ戻すだけで害は無い）
-                let mut names = disabled_tasks.clone();
-                names.push(name);
-                write_disabled_mark(&names);
-                if set_real_task_enabled(name, false) {
-                    disabled_tasks.push(name);
-                }
-            }
-        }
+        let tasks = TasksOff::new(&[
+            ashiato_collector_windows::schedule::task_name(Channel::Official),
+            ashiato_collector_windows::schedule::task_name(Channel::Dev),
+        ]);
         let key = RegKey::predef(HKEY_CURRENT_USER)
             .open_subkey_with_flags("Environment", KEY_ALL_ACCESS)
             .unwrap();
@@ -678,7 +721,7 @@ impl UserEnv {
         }
         Self {
             saved,
-            disabled_tasks,
+            _tasks: tasks,
         }
     }
 }
@@ -701,11 +744,6 @@ impl Drop for UserEnv {
                 }
             }
         }
-        // 値を戻した後で、本物のタスクを有効へ戻す
-        for name in &self.disabled_tasks {
-            set_real_task_enabled(name, true);
-        }
-        clear_disabled_mark();
     }
 }
 

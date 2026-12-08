@@ -80,7 +80,7 @@ fn main() -> anyhow::Result<()> {
             }
         }
     }
-    refresh_autostart_script(channel);
+    refresh_autostart_script(&cfg, channel);
     run(cfg, channel)
 }
 
@@ -130,7 +130,7 @@ fn launch_collector(
     launcher::remove_result(&cfg.state_dir, &id);
     let ok = match result {
         Some(LaunchResult::Started | LaunchResult::Refused { .. }) => true,
-        Some(LaunchResult::Failed { .. }) | None => false,
+        Some(LaunchResult::Starting | LaunchResult::Failed { .. }) | None => false,
     };
     // 結果に依らず回す（失敗・不明でも、設定が無いままにしない）
     if then_setup {
@@ -221,8 +221,11 @@ fn register_schedule(cfg: &c02::config::Config, channel: ashiato_build_stamp::Ch
 }
 
 /// 前の版が書いた自動起動の台本を `--autostart` を持つ形に直す（CH37 D3）。
-/// 直せなくても収集は止めない（ログに 1 行だけ残す）。
-fn refresh_autostart_script(channel: ashiato_build_stamp::Channel) {
+/// 直せなくても収集は止めない（ログに 1 行だけ残す）。開発と試験の起動は利用者の台本を書き換えない（review/code.md R11）。
+fn refresh_autostart_script(cfg: &c02::config::Config, channel: ashiato_build_stamp::Channel) {
+    if !c02::autostart::refreshes_autostart_script(cfg.config_from_env, cfg!(ashiato_test_build)) {
+        return;
+    }
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
@@ -420,6 +423,9 @@ fn run(cfg: c02::config::Config, channel: ashiato_build_stamp::Channel) -> anyho
         last_seen: marker.read().ok().flatten(),
         clean_stop: marker.has_clean_stop(),
     };
+    // 止める頼みを受ける起点は、ロックを取りに行く前の時刻にする。立ち上げの途中（ロックを持ってから
+    // 見回りに入るまで）に `stop` が書いた頼みを古いものとして捨てない（review/code.md R12）
+    let started_at = chrono::Utc::now();
     let decision = match decide(&cfg.state_dir, &input, Timing::from_env(), &SystemEnv) {
         Ok(decision) => decision,
         Err(error) => {
@@ -439,8 +445,35 @@ fn run(cfg: c02::config::Config, channel: ashiato_build_stamp::Channel) -> anyho
     };
     let lock = match decision {
         Decision::Start(file) => {
-            // 手で起こした・自動起動・更新の起動は、わざと止めた印を消して収集を始める（D11）
-            c02::stop::clear_stopped_by_user(&cfg.state_dir);
+            // 手で起こした・自動起動・更新の起動は、わざと止めた印を消して収集を始める。
+            // 定期起動は印を消さず、ロックを取った後に印があれば始めない（D11。review/code.md R9）
+            if !c02::stop::settle_stopped_by_user(&cfg.state_dir, input.kind) {
+                drop(file);
+                tracing::info!(
+                    "{}",
+                    c02::telemetry::line("stopped_by_user", Some(1), None, None)
+                );
+                if let Some(id) = launch_id.as_ref() {
+                    let result = c02::launcher::LaunchResult::Refused {
+                        reason: c02::launcher::Reason::StoppedByUser,
+                        notice_unavailable: false,
+                    };
+                    if let Err(error) = c02::launcher::write_result(&cfg.state_dir, id, &result) {
+                        tracing::warn!(error = %c02::telemetry::error_kind(&error), "起動の結果を書けない");
+                    }
+                }
+                return Ok(());
+            }
+            // 起こした側へ「ロックを取った。立ち上げ中」を返す（待ちを立ち上げの分だけ延ばす。D15（仮））
+            if let Some(id) = launch_id.as_ref() {
+                if let Err(error) = c02::launcher::write_result(
+                    &cfg.state_dir,
+                    id,
+                    &c02::launcher::LaunchResult::Starting,
+                ) {
+                    tracing::warn!(error = %c02::telemetry::error_kind(&error), "起動の結果を書けない");
+                }
+            }
             file
         }
         refused => {
@@ -457,7 +490,7 @@ fn run(cfg: c02::config::Config, channel: ashiato_build_stamp::Channel) -> anyho
         }
     };
     let state_dir = cfg.state_dir.clone();
-    match collect(cfg, channel, &lock, launch_id.as_ref()) {
+    match collect(cfg, channel, &lock, launch_id.as_ref(), started_at) {
         Ok(()) => Ok(()),
         Err(RunError::Start(failure, error)) => {
             tracing::error!(
@@ -483,6 +516,7 @@ fn collect(
     channel: ashiato_build_stamp::Channel,
     lock: &std::fs::File,
     launch_id: Option<&c02::launcher::LaunchId>,
+    started_at: chrono::DateTime<chrono::Utc>,
 ) -> Result<(), RunError> {
     use chrono::Utc;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -578,11 +612,12 @@ fn collect(
         let _ = ctrlc::set_handler(move || stop.store(true, Ordering::Relaxed));
     }
 
-    let started_at = Utc::now();
     rt.start(&source);
-    if let Err(error) =
-        c02::update_apply::write_alive(&cfg.state_dir, &c02::update_apply::own_version(), Some(lock))
-    {
+    if let Err(error) = c02::update_apply::write_alive(
+        &cfg.state_dir,
+        &c02::update_apply::own_version(),
+        Some(lock),
+    ) {
         rt.stop();
         return Err(error.into());
     }
@@ -599,9 +634,11 @@ fn collect(
     while !stop.load(Ordering::Relaxed) {
         // The update window uses this as a heartbeat before requesting a
         // handoff.  A stale marker means the old process is gone.
-        if let Err(error) =
-            c02::update_apply::write_alive(&cfg.state_dir, &c02::update_apply::own_version(), Some(lock))
-        {
+        if let Err(error) = c02::update_apply::write_alive(
+            &cfg.state_dir,
+            &c02::update_apply::own_version(),
+            Some(lock),
+        ) {
             tracing::warn!(error = %c02::telemetry::error_kind(&error), "更新の生存印を書き換えられない");
         }
         match cfg.reload_from_disk() {

@@ -37,16 +37,18 @@ fn path(state_dir: &Path, name: &str) -> PathBuf {
 /// 収集のプロセスが、見回りのたびに止める頼みを読む。
 /// `started_at` より前に書かれた頼みは受けずに消す（止まらなかった `stop` の頼みで次の起動が止まらない）。
 /// 受けたら頼みを消して `true`（応答は `rt.stop()` の後に `acknowledge_stop` で返す）。
+/// ファイルを読めない（ほかのプロセスが一瞬開いている）ときは `Err` を返す。呼び手は収集を止めず、次の見回りで読み直す。
+/// 消せなくても受けた頼みは受ける（次の起動は自分の `started_at` より前の頼みとして消す）。
 pub fn take_stop_request(state_dir: &Path, started_at: DateTime<Utc>) -> Result<bool> {
     let request = path(state_dir, REQUEST);
     let bytes = match std::fs::read(&request) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error.into()),
+        Err(error) => return Err(anyhow::Error::from(error).context("止める頼みを読めない")),
     };
-    // 読めない頼みは古いものと同じに扱って消す（残すと毎回の見回りで落ちる）
+    // 読めない頼みは古いものと同じに扱って消す（残すと毎回の見回りで読み直す）
     let accepted = serde_json::from_slice::<Request>(&bytes).is_ok_and(|r| r.at >= started_at);
-    std::fs::remove_file(&request).context("止める頼みを消せない")?;
+    let _ = std::fs::remove_file(&request);
     Ok(accepted)
 }
 
@@ -57,13 +59,22 @@ pub fn acknowledge_stop(state_dir: &Path) -> Result<()> {
 
 /// 収集のプロセスの受け手の 1 歩。頼みを受けたら `stop`（`rt.stop()`）を走らせ、**その後で**だけ止まった印を返す（D7）。
 /// 受けて止めたら `true`。頼みが無い・古いなら `stop` を呼ばずに `false`。
+/// 頼みのファイルを一瞬読めないだけなら収集を終わらせない（`false`。次の見回りで読み直す。review/code.md R15）。
 pub fn serve_stop_request(
     state_dir: &Path,
     started_at: DateTime<Utc>,
     stop: impl FnOnce(),
 ) -> Result<bool> {
-    if !take_stop_request(state_dir, started_at)? {
-        return Ok(false);
+    match take_stop_request(state_dir, started_at) {
+        Ok(true) => {}
+        Ok(false) => return Ok(false),
+        Err(_) => {
+            tracing::warn!(
+                "{}",
+                crate::telemetry::line("stop_request_unreadable", None, None, None)
+            );
+            return Ok(false);
+        }
     }
     stop();
     acknowledge_stop(state_dir)?;
@@ -73,6 +84,17 @@ pub fn serve_stop_request(
 /// 手での起動・`--autostart`・`--update` の起動が収集を始めたときに、わざと止めた印を消す。
 pub fn clear_stopped_by_user(state_dir: &Path) {
     let _ = std::fs::remove_file(path(state_dir, STOPPED_BY_USER));
+}
+
+/// ロックを取って収集を始めると決めた後の「わざと止めた」印の扱い（D3 の表・D11）。始めてよければ `true`。
+/// 定期起動は印を消さず、印があれば始めない —— 起こした側が印を見てから子がロックを取るまでの間に
+/// `stop` が印を書いても、利用者が止めたことを消さない（review/code.md R9）。ほかの起動は印を消して始める。
+pub fn settle_stopped_by_user(state_dir: &Path, kind: crate::launch::LaunchKind) -> bool {
+    if kind == crate::launch::LaunchKind::Scheduled {
+        return !is_stopped_by_user(state_dir);
+    }
+    clear_stopped_by_user(state_dir);
+    true
 }
 
 /// 定期起動が見る：わざと止めた印があるか。

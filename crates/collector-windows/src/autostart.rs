@@ -63,6 +63,13 @@ pub fn rewrite_for_autostart_arg(old: &str, exe: &std::path::Path) -> Option<Str
     lacks_autostart_arg(old).then(|| rewrite_for_setup(old, exe))
 }
 
+/// 収集を始めたときに利用者の台本を書き直してよいか。開発と試験の印（`--config-from-env`）を付けた起動と
+/// 試験の組み立ては書き直さない —— 走っている実行ファイルを指すよう書き換え、次のログオンで開発・試験の
+/// 実行ファイルが起きる（定期起動のタスクの登録 `schedule::task_to_register` と同じ分け方。review/code.md R11）。
+pub fn refreshes_autostart_script(config_from_env: bool, test_build: bool) -> bool {
+    !config_from_env && !test_build
+}
+
 /// 収集を始めたとき、自分の系統の台本が前の形なら書き直す。台本が無い・もう新しい形なら何もしない。
 pub fn refresh_existing_for_autostart_arg(
     exe: &std::path::Path,
@@ -275,6 +282,14 @@ mod tests {
     }
 
     // Scenario: 前の版が書いた自動起動の台本は、収集を始めると --autostart を持つ形に書き直される
+    #[test]
+    fn ch37_dev_and_test_starts_do_not_refresh_the_autostart_script() {
+        assert!(refreshes_autostart_script(false, false));
+        assert!(!refreshes_autostart_script(true, false));
+        assert!(!refreshes_autostart_script(false, true));
+        assert!(!refreshes_autostart_script(true, true));
+    }
+
     #[test]
     fn ch37_old_script_is_rewritten_with_autostart_arg() {
         let old = "@echo off\r\nrem x\r\nset \"ASHIATO_STATE_DIR=C:\\state\"\r\nset \"ASHIATO_DEVICE_ID=pc-01\"\r\nstart \"\" /min \"C:\\apps\\a.exe\"\r\n";

@@ -1,9 +1,9 @@
 #![allow(clippy::unwrap_used)]
 
+use ashiato_collector_windows::launch;
 use ashiato_collector_windows::update_apply::{
     is_newer_version, take_handoff, write_alive, UpdateLayout,
 };
-use ashiato_collector_windows::launch;
 use sha2::Digest as _;
 use std::io::{Read, Write};
 use std::net::TcpListener;

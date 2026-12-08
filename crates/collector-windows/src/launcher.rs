@@ -15,6 +15,9 @@ use crate::start_notice::{StartKind, StartOutcome};
 
 /// 起こした側が結果を待つ最長（D8。D2 の 3 + 60 秒より長い）。
 pub const RESULT_WAIT: Duration = Duration::from_secs(70);
+/// 収集のプロセスがロックを取った（[`LaunchResult::Starting`]）後に、収集を始めるまで待つ最長（D15（仮））。
+/// ロックの待ちに 60 秒かかった後の立ち上げで、収集が始まるのに「不明」と出さない（review/code.md R10）。
+pub const STARTUP_WAIT: Duration = Duration::from_secs(60);
 /// 「確かめています」を出すまで。
 pub const CHECKING_AFTER: Duration = Duration::from_secs(5);
 /// 待つ間の確かめの間隔。
@@ -27,6 +30,8 @@ pub const COLLECT_ARG: &str = "--collect";
 pub const STARTED_LINE: &str = "収集を始めました。この窓を閉じても止まりません";
 pub const CHECKING_LINE: &str = "収集アプリが動き出すのを確かめています…";
 const UNKNOWN_LINE: &str = "収集アプリを起動できませんでした（不明）";
+/// 定期起動の子が「わざと止めた」印を見て始めなかったとき（定期起動の窓は出ないので、ふつうは誰も読まない）。
+pub const STOPPED_BY_USER_LINE: &str = "止めてあるので、定期起動からは起こしません";
 
 /// 起こした側が次にすること。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,12 +94,16 @@ pub enum Reason {
     AlreadyRunning,
     MaybePreviousVersion,
     Unresponsive,
+    /// 定期起動の子がロックを取った後に「わざと止めた」印を見た（D11。review/code.md R9）。
+    StoppedByUser,
 }
 
 /// 収集のプロセスが書く結果。`notice_unavailable` は通知を出せなかったこと。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "result", rename_all = "snake_case")]
 pub enum LaunchResult {
+    /// ロックを取り、収集の立ち上げに入った（まだ始めていない。起こした側は待ち続ける。D15（仮））。
+    Starting,
     Started,
     Refused {
         reason: Reason,
@@ -132,11 +141,11 @@ pub fn window_line(result: Option<&LaunchResult>) -> String {
     match result {
         Some(LaunchResult::Started) => STARTED_LINE.to_owned(),
         Some(LaunchResult::Refused { reason, .. }) => match reason {
-            Reason::AlreadyRunning => StartOutcome::AlreadyRunning,
-            Reason::MaybePreviousVersion => StartOutcome::MaybePreviousVersion,
-            Reason::Unresponsive => StartOutcome::Unresponsive,
-        }
-        .message(),
+            Reason::AlreadyRunning => StartOutcome::AlreadyRunning.message(),
+            Reason::MaybePreviousVersion => StartOutcome::MaybePreviousVersion.message(),
+            Reason::Unresponsive => StartOutcome::Unresponsive.message(),
+            Reason::StoppedByUser => STOPPED_BY_USER_LINE.to_owned(),
+        },
         // 種別は置き場のファイルから読むので、名前の形でなければ出さない
         Some(LaunchResult::Failed { kind, .. })
             if !kind.is_empty()
@@ -146,7 +155,9 @@ pub fn window_line(result: Option<&LaunchResult>) -> String {
         {
             format!("収集アプリを起動できませんでした（{kind}）")
         }
-        Some(LaunchResult::Failed { .. }) | None => UNKNOWN_LINE.to_owned(),
+        Some(LaunchResult::Starting | LaunchResult::Failed { .. }) | None => {
+            UNKNOWN_LINE.to_owned()
+        }
     }
 }
 
@@ -213,6 +224,8 @@ pub enum Waited {
 
 /// 結果のファイルを待つ。`still_running` は収集のプロセスがまだ動いているか。
 /// `checking_after` を過ぎたら「確かめています」を窓に 1 行出す。
+/// 収集のプロセスが [`LaunchResult::Starting`] を書いたら、その時から [`STARTUP_WAIT`] まで待ち直す
+/// （`limit` は判定を終えるまでの最長。立ち上げの時間は含めない。D15（仮））。
 pub fn await_result(
     state_dir: &Path,
     id: &LaunchId,
@@ -223,16 +236,28 @@ pub fn await_result(
     checking_after: Duration,
 ) -> Waited {
     let mut waited = Duration::ZERO;
+    let mut deadline = limit;
+    let mut starting = false;
     let mut said = false;
     loop {
-        if let Some(result) = read_result(state_dir, id) {
-            return Waited::Result(result);
+        match read_result(state_dir, id) {
+            Some(LaunchResult::Starting) => {
+                if !starting {
+                    starting = true;
+                    deadline = waited + STARTUP_WAIT;
+                }
+            }
+            Some(result) => return Waited::Result(result),
+            None => {}
         }
         if !still_running() {
             // 終わる直前に書かれた結果を取りこぼさない
-            return read_result(state_dir, id).map_or(Waited::ChildGone, Waited::Result);
+            return match read_result(state_dir, id) {
+                Some(LaunchResult::Starting) | None => Waited::ChildGone,
+                Some(result) => Waited::Result(result),
+            };
         }
-        if waited >= limit {
+        if waited >= deadline {
             return Waited::TimedOut;
         }
         env.sleep(POLL);

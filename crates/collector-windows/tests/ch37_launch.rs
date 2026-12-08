@@ -396,3 +396,74 @@ mod notice {
         );
     }
 }
+
+#[test]
+fn ch37_update_start_is_not_refused_by_a_fresh_lockless_alive_marker() {
+    // 更新の窓は前の版を止めてから `--update` で起こす。前の版が止まる前に書き直した生存印で断らない（review/code.md R13）
+    let dir = tempfile::tempdir().unwrap();
+    write_alive(dir.path(), false, 2);
+    let d = decide(dir.path(), &input(LaunchKind::Update), timing(), &SystemEnv).unwrap();
+    assert!(matches!(d, Decision::Start(_)), "--update: {d:?}");
+    drop(d);
+    // 手での起動は同じ印で今どおり断る（D9 の 1 つ目）
+    let d = decide(
+        dir.path(),
+        &input(LaunchKind::Interactive),
+        timing(),
+        &SystemEnv,
+    )
+    .unwrap();
+    assert!(matches!(d, Decision::MaybePreviousVersion), "{d:?}");
+}
+
+#[test]
+fn ch37_previous_version_limits_refuse_just_inside_the_boundary() {
+    // D9 の 120 秒・150 秒は境界の内側でも断る（上側だけでなく下側も固定する。review/code.md R6）
+    let dir = tempfile::tempdir().unwrap();
+    write_alive(dir.path(), false, 119);
+    let d = decide(
+        dir.path(),
+        &input(LaunchKind::Interactive),
+        timing(),
+        &SystemEnv,
+    )
+    .unwrap();
+    assert!(
+        matches!(d, Decision::MaybePreviousVersion),
+        "生存印 119 秒前: {d:?}"
+    );
+    drop(d);
+    std::fs::remove_file(dir.path().join(ALIVE)).unwrap();
+    let d = legacy(dir.path(), 149, false, LaunchKind::Interactive);
+    assert!(
+        matches!(d, Decision::MaybePreviousVersion),
+        "印 149 秒前: {d:?}"
+    );
+}
+
+#[test]
+fn ch37_timing_constants_are_pinned() {
+    // 本人の決定 D2（見る 3 秒・待つ 60 秒）と、それに依る値・AI の仮の値を固定する（review/code.md R5・R6）
+    use ashiato_collector_windows::launch::{
+        ALIVE_WATCH, LAST_SEEN_FRESH, LOCK_WAIT, PREVIOUS_ALIVE_FRESH,
+    };
+    use ashiato_collector_windows::launcher::{CHECKING_AFTER, RESULT_WAIT, STARTUP_WAIT};
+    use ashiato_collector_windows::stop::STOP_WAIT;
+    assert_eq!(ALIVE_WATCH, Duration::from_secs(3));
+    assert_eq!(LOCK_WAIT, Duration::from_secs(60));
+    // 差し込みが無ければ、配る組み立てと同じ長さを返す
+    if std::env::var_os("ASHIATO_COLLECTOR_TEST_ALIVE_WATCH_MS").is_none()
+        && std::env::var_os("ASHIATO_COLLECTOR_TEST_LOCK_WAIT_MS").is_none()
+    {
+        let t = Timing::from_env();
+        assert_eq!((t.watch, t.wait), (ALIVE_WATCH, LOCK_WAIT));
+    }
+    // 起こした側の待ちは D2 の待ちより長い（D8）
+    assert!(RESULT_WAIT > ALIVE_WATCH + LOCK_WAIT);
+    assert_eq!(RESULT_WAIT, Duration::from_secs(70));
+    assert_eq!(STARTUP_WAIT, Duration::from_secs(60));
+    assert_eq!(CHECKING_AFTER, Duration::from_secs(5));
+    assert_eq!(PREVIOUS_ALIVE_FRESH, Duration::from_secs(120));
+    assert_eq!(LAST_SEEN_FRESH, Duration::from_secs(150));
+    assert_eq!(STOP_WAIT, Duration::from_secs(30));
+}

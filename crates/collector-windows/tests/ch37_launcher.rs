@@ -272,3 +272,83 @@ fn ch37_result_written_just_before_child_exit_is_not_lost() {
     );
     assert_eq!(waited, Waited::Result(LaunchResult::Started));
 }
+
+#[test]
+fn ch37_await_waits_for_start_up_after_the_child_took_the_lock() {
+    // ロックの待ちに 65 秒かかり、その後の立ち上げに 10 秒かかっても「不明」と出さない（review/code.md R10）
+    use ashiato_collector_windows::launcher::STARTUP_WAIT;
+    let tmp = tempfile::tempdir().unwrap();
+    let id = parse_launch_id("--launch-id=slow").unwrap();
+    let dir = tmp.path().to_path_buf();
+    let id2 = id.clone();
+    let env = FakeEnv::new(move |slept| {
+        if slept >= Duration::from_secs(75) {
+            write_result(&dir, &id2, &LaunchResult::Started).unwrap();
+        } else if slept >= Duration::from_secs(65) {
+            write_result(&dir, &id2, &LaunchResult::Starting).unwrap();
+        }
+    });
+    let mut window = Vec::new();
+    let waited = await_result(
+        tmp.path(),
+        &id,
+        &mut || true,
+        &env,
+        &mut window,
+        LIMIT,
+        NOTICE,
+    );
+    assert_eq!(waited, Waited::Result(LaunchResult::Started));
+    // 立ち上げに入った後も、待つのは STARTUP_WAIT まで
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_path_buf();
+    let id2 = id.clone();
+    let env = FakeEnv::new(move |slept| {
+        if slept >= Duration::from_secs(10) {
+            write_result(&dir, &id2, &LaunchResult::Starting).unwrap();
+        }
+    });
+    let mut window = Vec::new();
+    let waited = await_result(
+        tmp.path(),
+        &id,
+        &mut || true,
+        &env,
+        &mut window,
+        LIMIT,
+        NOTICE,
+    );
+    assert_eq!(waited, Waited::TimedOut);
+    let limit = Duration::from_secs(10) + STARTUP_WAIT;
+    assert!(env.slept.get() >= limit && env.slept.get() < limit + Duration::from_secs(1));
+    // 立ち上げに入ったまま子が終われば「不明」
+    let tmp = tempfile::tempdir().unwrap();
+    write_result(tmp.path(), &id, &LaunchResult::Starting).unwrap();
+    let env = FakeEnv::new(|_| {});
+    let mut window = Vec::new();
+    let waited = await_result(
+        tmp.path(),
+        &id,
+        &mut || false,
+        &env,
+        &mut window,
+        LIMIT,
+        NOTICE,
+    );
+    assert_eq!(waited, Waited::ChildGone);
+    assert_eq!(
+        window_line(Some(&LaunchResult::Starting)),
+        "収集アプリを起動できませんでした（不明）"
+    );
+}
+
+#[test]
+fn ch37_scheduled_child_that_saw_the_stop_mark_reports_it() {
+    assert_eq!(
+        window_line(Some(&LaunchResult::Refused {
+            reason: Reason::StoppedByUser,
+            notice_unavailable: false
+        })),
+        "止めてあるので、定期起動からは起こしません"
+    );
+}

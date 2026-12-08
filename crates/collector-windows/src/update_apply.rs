@@ -339,14 +339,25 @@ pub fn wait_for_alive(layout: &UpdateLayout, version: &str, timeout: Duration) -
 }
 
 /// `collector.lock` にロックを掛けてみて取れなければ、収集アプリは動いている（取れたらすぐ手放す。CH37 D6）。
-/// 生存印の時刻では決めない。
+/// ロックを持つ版の生存印（`lock: true`）の時刻では決めない。ロックを持たない前の版の生存印が
+/// 120 秒より新しければ、その版が動いているとみなして止まるよう頼む（起動の判定 D9 の 1 つ目と同じ。review/code.md R14）。
 fn collector_is_running(layout: &UpdateLayout) -> bool {
     let state_dir = layout.alive_path().parent().map(Path::to_path_buf);
     let Some(state_dir) = state_dir else {
         return false;
     };
     // 取れたファイルはここで手放す。置き場を開けないときは動いているとみなさない（頼む相手がいない）。
-    matches!(crate::launch::try_acquire_lock(&state_dir), Ok(None))
+    if matches!(crate::launch::try_acquire_lock(&state_dir), Ok(None)) {
+        return true;
+    }
+    read_alive(&state_dir).is_some_and(|a| {
+        !a.lock
+            && Utc::now()
+                .signed_duration_since(a.at)
+                .num_seconds()
+                .unsigned_abs()
+                < crate::launch::PREVIOUS_ALIVE_FRESH.as_secs()
+    })
 }
 
 #[allow(clippy::needless_borrow)]
@@ -577,15 +588,46 @@ mod tests {
     fn ch37_update_running_is_decided_by_the_lock_not_the_alive_marker() {
         let dir = tempfile::tempdir().unwrap();
         let layout = UpdateLayout::new(dir.path());
-        // 印が新しくても、ロックが取れれば動いていない
-        write_alive(dir.path(), "0.4.0", None).unwrap();
+        // ロックを持つ版の印は新しくても、ロックが取れれば動いていない（落ちた後の印）
+        let lock = crate::launch::try_acquire_lock(dir.path())
+            .unwrap()
+            .unwrap();
+        write_alive(dir.path(), "0.4.0", Some(&lock)).unwrap();
+        drop(lock);
         assert!(!collector_is_running(&layout));
         // 印が無くても、ロックを持つ者がいれば動いている
         std::fs::remove_file(layout.alive_path()).unwrap();
-        let held = crate::launch::try_acquire_lock(dir.path()).unwrap().unwrap();
+        let held = crate::launch::try_acquire_lock(dir.path())
+            .unwrap()
+            .unwrap();
         assert!(collector_is_running(&layout));
         drop(held);
         assert!(!collector_is_running(&layout));
+    }
+
+    #[test]
+    fn ch37_update_treats_a_fresh_lockless_alive_marker_as_running() {
+        // ロックを持たない前の版が動いていれば、ロックが取れても止まるよう頼む（review/code.md R14）
+        let dir = tempfile::tempdir().unwrap();
+        let layout = UpdateLayout::new(dir.path());
+        let write = |age: i64| {
+            std::fs::write(
+                layout.alive_path(),
+                serde_json::to_vec(&Alive {
+                    version: "0.4.0".into(),
+                    at: Utc::now() - chrono::Duration::seconds(age),
+                    lock: false,
+                })
+                .unwrap(),
+            )
+            .unwrap();
+        };
+        write(30);
+        assert!(collector_is_running(&layout), "30 秒前の前の版の印");
+        write(119);
+        assert!(collector_is_running(&layout), "119 秒前の前の版の印");
+        write(121);
+        assert!(!collector_is_running(&layout), "121 秒前の前の版の印");
     }
 
     #[test]
