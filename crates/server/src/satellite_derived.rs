@@ -232,6 +232,92 @@ fn stored_place_record(g: &Gathered) -> Option<StoredPlaceRecord> {
     )
 }
 
+/// `stay` と `place` の両方を承認した呼び出し元の、種類・利用者・承認の一覧。
+struct Approved {
+    stay_kind: i16,
+    place_kind: i16,
+    stay_user: Uuid,
+    place_user: Uuid,
+    approvals: satellite_read::Approvals,
+}
+
+/// 2 つの口が共有する承認の前置き。種類を台帳の行に記し、どちらかの承認が無ければ `not_approved` の答え（`Err`）を返す。
+async fn approve_both(
+    conn: &mut PgConnection,
+    caller: SatelliteCaller,
+    now: DateTime<Utc>,
+    row: &mut RequestRow,
+) -> Result<Result<Approved, Answer>, sqlx::Error> {
+    let (Some((stay_kind, _)), Some((place_kind, _))) = (
+        satellite_read::lookup_kind(conn, "stay").await?,
+        satellite_read::lookup_kind(conn, "place").await?,
+    ) else {
+        return Err(sqlx::Error::RowNotFound);
+    };
+    row.kinds = Some(vec![stay_kind, place_kind]);
+    let approvals = satellite_read::load_approvals(conn, caller).await?;
+    let (Some(stay_user), Some(place_user)) =
+        (approvals.user_of("stay"), approvals.user_of("place"))
+    else {
+        return Ok(Err(
+            satellite_read::refuse(conn, caller, now, row, Refusal::NotApproved).await?,
+        ));
+    };
+    row.user = Some(stay_user);
+    Ok(Ok(Approved {
+        stay_kind,
+        place_kind,
+        stay_user,
+        place_user,
+        approvals,
+    }))
+}
+
+/// 場所の材料。場所の記録（台帳の行になる）・`core.place` の id・保存した場所の記録。
+struct PlaceMaterials {
+    gathered: satellite_read::GatheredSet,
+    ids: Vec<Uuid>,
+    records: Vec<StoredPlaceRecord>,
+}
+
+/// 2 つの口が共有する、場所の材料の集め方（D13（仮）の識別子の一致はここで保つ）。
+async fn gather_places(
+    conn: &mut PgConnection,
+    approved: &Approved,
+) -> Result<PlaceMaterials, sqlx::Error> {
+    let gathered = satellite_read::gather(
+        conn,
+        &Reader {
+            kind_id: approved.place_kind,
+            kind_name: "place",
+            user: approved.place_user,
+            approved: &approved.approvals.kinds,
+        },
+        &Span::default(),
+        &Filter {
+            logical_source: Some(PLACE_SOURCE),
+            origin: None,
+        },
+        None,
+    )
+    .await?;
+    let ids: Vec<(Uuid,)> =
+        sqlx::query_as("SELECT id FROM core.place WHERE user_id = $1 ORDER BY seq")
+            .bind(approved.place_user)
+            .fetch_all(&mut *conn)
+            .await?;
+    let records = gathered
+        .items
+        .iter()
+        .filter_map(stored_place_record)
+        .collect();
+    Ok(PlaceMaterials {
+        gathered,
+        ids: ids.into_iter().map(|(id,)| id).collect(),
+        records,
+    })
+}
+
 /// 滞在の場所を 1 ページ返し、台帳のリクエストの行と、計算の材料にした記録の行（`used`）を足す（D4・D11（仮）・D12（仮）・D14（仮））。
 ///
 /// エラーの順は `invalid_query` → `not_approved` → `invalid_cursor`。`conn` は [`satellite_read::begin`] の
@@ -254,20 +340,16 @@ pub async fn read_stay_places(
     row.to = Some(to);
 
     // 2. 承認（not_approved）。`stay` と `place` の両方
-    let (Some((stay_kind, _)), Some((place_kind, _))) = (
-        satellite_read::lookup_kind(conn, "stay").await?,
-        satellite_read::lookup_kind(conn, "place").await?,
-    ) else {
-        return Err(sqlx::Error::RowNotFound);
+    let approved = match approve_both(conn, caller, now, row).await? {
+        Ok(approved) => approved,
+        Err(refused) => return Ok(refused),
     };
-    row.kinds = Some(vec![stay_kind, place_kind]);
-    let approvals = satellite_read::load_approvals(conn, caller).await?;
-    let (Some(stay_user), Some(place_user)) =
-        (approvals.user_of("stay"), approvals.user_of("place"))
-    else {
-        return satellite_read::refuse(conn, caller, now, row, Refusal::NotApproved).await;
-    };
-    row.user = Some(stay_user);
+    let Approved {
+        stay_kind,
+        stay_user,
+        ref approvals,
+        ..
+    } = approved;
 
     // 3. カーソル（invalid_cursor）
     if let Some(text) = &query.cursor {
@@ -329,38 +411,11 @@ pub async fn read_stay_places(
             None,
         )
         .await?;
-        let place_reader = Reader {
-            kind_id: place_kind,
-            kind_name: "place",
-            user: place_user,
-            approved: &approvals.kinds,
-        };
-        let place_records = satellite_read::gather(
-            conn,
-            &place_reader,
-            &Span::default(),
-            &Filter {
-                logical_source: Some(PLACE_SOURCE),
-                origin: None,
-            },
-            None,
-        )
-        .await?;
-        let ids: Vec<(Uuid,)> =
-            sqlx::query_as("SELECT id FROM core.place WHERE user_id = $1 ORDER BY seq")
-                .bind(place_user)
-                .fetch_all(&mut *conn)
-                .await?;
-        let place_ids: Vec<Uuid> = ids.into_iter().map(|(id,)| id).collect();
-        let records: Vec<StoredPlaceRecord> = place_records
-            .items
-            .iter()
-            .filter_map(stored_place_record)
-            .collect();
+        let places = gather_places(conn, &approved).await?;
         let derived_stays: Vec<DerivedStay> = materials.items.iter().map(derived_stay).collect();
         let derived = derive(
-            &place_ids,
-            &records,
+            &places.ids,
+            &places.records,
             &derived_stays,
             stay_store::jst_date(now),
         );
@@ -370,7 +425,7 @@ pub async fn read_stay_places(
             .filter(|s| page_ids.contains(&s.stay_id))
             .collect();
         ledger.extend(materials.items.into_iter().map(|g| g.ledger));
-        ledger.extend(place_records.items.into_iter().map(|g| g.ledger));
+        ledger.extend(places.gathered.items.into_iter().map(|g| g.ledger));
     }
 
     // 6. 台帳（リクエストの行と、使った記録の行）。返した件数は滞在の数
@@ -435,28 +490,17 @@ pub async fn read_place_periods(
 ) -> Result<Answer, sqlx::Error> {
     row.endpoint = Some(PLACE_PERIODS_ROUTE);
 
-    let (Some((stay_kind, _)), Some((place_kind, _))) = (
-        satellite_read::lookup_kind(conn, "stay").await?,
-        satellite_read::lookup_kind(conn, "place").await?,
-    ) else {
-        return Err(sqlx::Error::RowNotFound);
+    let approved = match approve_both(conn, caller, now, row).await? {
+        Ok(approved) => approved,
+        Err(refused) => return Ok(refused),
     };
-    row.kinds = Some(vec![stay_kind, place_kind]);
-    let approvals = satellite_read::load_approvals(conn, caller).await?;
-    let (Some(stay_user), Some(place_user)) =
-        (approvals.user_of("stay"), approvals.user_of("place"))
-    else {
-        return satellite_read::refuse(conn, caller, now, row, Refusal::NotApproved).await;
-    };
-    row.user = Some(stay_user);
-
     let stays = satellite_read::gather(
         conn,
         &Reader {
-            kind_id: stay_kind,
+            kind_id: approved.stay_kind,
             kind_name: "stay",
-            user: stay_user,
-            approved: &approvals.kinds,
+            user: approved.stay_user,
+            approved: &approved.approvals.kinds,
         },
         &Span::default(),
         &Filter {
@@ -466,39 +510,13 @@ pub async fn read_place_periods(
         None,
     )
     .await?;
-    let place_records = satellite_read::gather(
-        conn,
-        &Reader {
-            kind_id: place_kind,
-            kind_name: "place",
-            user: place_user,
-            approved: &approvals.kinds,
-        },
-        &Span::default(),
-        &Filter {
-            logical_source: Some(PLACE_SOURCE),
-            origin: None,
-        },
-        None,
-    )
-    .await?;
-    let ids: Vec<(Uuid,)> =
-        sqlx::query_as("SELECT id FROM core.place WHERE user_id = $1 ORDER BY seq")
-            .bind(place_user)
-            .fetch_all(&mut *conn)
-            .await?;
-    let place_ids: Vec<Uuid> = ids.into_iter().map(|(id,)| id).collect();
-    let records: Vec<StoredPlaceRecord> = place_records
-        .items
-        .iter()
-        .filter_map(stored_place_record)
-        .collect();
+    let places = gather_places(conn, &approved).await?;
     let derived_stays: Vec<DerivedStay> = stays.items.iter().map(derived_stay).collect();
     let points: Vec<&StayPoint> = derived_stays.iter().map(|s| &s.point).collect();
     let since = first_day(&points);
     let mut periods = derive(
-        &place_ids,
-        &records,
+        &places.ids,
+        &places.records,
         &derived_stays,
         stay_store::jst_date(now),
     )
@@ -507,9 +525,9 @@ pub async fn read_place_periods(
 
     let mut ledger: Vec<LedgerRecord> = Vec::new();
     ledger.extend(stays.items.into_iter().map(|g| g.ledger));
-    ledger.extend(place_records.items.into_iter().map(|g| g.ledger));
+    ledger.extend(places.gathered.items.into_iter().map(|g| g.ledger));
     let seq = satellite_read::insert_request(conn, caller, now, row, "ok", periods.len()).await?;
-    satellite_read::insert_records(conn, seq, stay_user, &ledger, ROLE_USED).await?;
+    satellite_read::insert_records(conn, seq, approved.stay_user, &ledger, ROLE_USED).await?;
 
     Ok(Answer::Json(place_periods_body(since.as_deref(), &periods)))
 }
