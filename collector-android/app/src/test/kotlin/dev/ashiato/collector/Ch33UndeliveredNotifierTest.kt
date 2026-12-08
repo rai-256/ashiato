@@ -642,6 +642,32 @@ class Ch33UndeliveredNotifierTest {
     }
 
     /**
+     * 前日の知らせを閉じずに残したまま、翌日の時間帯の中で種類が変わったら、その日 1 回目の音つきの出し直しだけで置き換える。
+     * 音なしの置き換えを先に重ねない（本文を 2 回作らない・ログを 2 行出さない。review/code.md R27）。
+     */
+    @Test
+    fun `前日の知らせが残ったまま翌日の時間帯の中で種類が変われば、音つきの出し直し 1 回だけで置き換える`() {
+        val d = Device()
+        d.add(3)
+        d.advance(30 * hour)
+        d.notifier.update()
+        assertEquals("サーバに届いていません（1 日・未送信 3 件）", textOf(shown()))
+
+        d.ingest = { rejectedAll(it) }
+        d.sender.flush()
+        d.mark.record(d.st.age.now()) // 別の記録が届いた
+        d.advanceTo(d.local.toLocalDate().plusDays(1).atTime(10, 0)) // 翌日の時間帯の中
+        d.notifier.update()
+        assertEquals("サーバが受け取らない記録が 3 件あります", textOf(shown()))
+        assertEquals("その日 1 回目の音つきの出し直しが無い", 2, d.posts())
+        assertEquals(
+            "音なしの置き換えも重ねた",
+            0,
+            d.st.lines.count { it.contains("kind=undelivered_notice_replaced") },
+        )
+    }
+
+    /**
      * 経過のファイルを失って 0 から数え直すと、その前に積んだ記録の積んだ経過もいまより後になる。数え直した時に積んだものとして
      * 数え、溜まりがあるまま何か月も黙らない（review/code.md R24）。
      */

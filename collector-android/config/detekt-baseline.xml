@@ -512,8 +512,6 @@
     <ID>ReturnCount:FakeUsageSource.kt$FakeUsageSource$override fun rollups(granularity: UsageGranularity, window: CollectionWindow): RollupsResult</ID>
     <ID>ReturnCount:OriginalUploader.kt$OriginalUploader$fun run(answer: ContractAnswer? = null): Int</ID>
     <ID>ReturnCount:Retention.kt$Retention$@Synchronized fun enforce(): Int</ID>
-    <ID>ReturnCount:SegmentStore.kt$SegmentStore$fun dropHead( shouldDrop: (Stored&lt;T&gt;) -&gt; Boolean, commit: (List&lt;Stored&lt;T&gt;&gt;) -&gt; Boolean, rollback: (List&lt;Stored&lt;T&gt;&gt;) -&gt; Unit, ): Int</ID>
-    <ID>ReturnCount:SegmentStore.kt$SegmentStore$fun dropHead( shouldDrop: (Stored&lt;T&gt;) -&gt; Boolean, commit: (List&lt;Stored&lt;T&gt;&gt;) -&gt; Boolean, rollback: (List&lt;Stored&lt;T&gt;&gt;) -&gt; Unit, skip: Set&lt;String&gt; = emptySet(), ): Int</ID>
     <ID>ReturnCount:SegmentStore.kt$SegmentStore$fun dropUntilBytes( maxBytes: Long, commit: (List&lt;Stored&lt;T&gt;&gt;) -&gt; Boolean, rollback: (List&lt;Stored&lt;T&gt;&gt;) -&gt; Unit, ): Int</ID>
     <ID>ReturnCount:SegmentStore.kt$SegmentStore$fun remove(ids: Collection&lt;String&gt;): Boolean</ID>
     <ID>ReturnCount:SegmentStore.kt$SegmentStore$private fun ack(s: Segment, keys: List&lt;Pair&lt;Int, Int&gt;&gt;): Boolean</ID>

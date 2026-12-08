@@ -126,3 +126,15 @@
 - `python3 scripts/check_scenarios.py . ch33-outbox-keep-until-storage-low` → scenarios: OK
 - `python3 scripts/check_agreed_tests.py . --change ch33-outbox-keep-until-storage-low` → OK（NOTE は前からの 3 件）
 - エミュレータの計測テストは走らせていない（変えたのは通知の文言・状態の欄・空きの勘定で、単体の試験の範囲）
+
+## settle（R27・R28）
+
+### R27
+- 変えたもの: `UndeliveredNotifier.update()` —— 時間帯と「今日出したか」を先に求め、`inWindow && !postedToday`（この契機で音つきの知らせを出す）なら `kindChanged` の音なしの置き換えをしない。本文は `val text by lazy { notice.text() }` で 1 回だけ作る
+- 試験を足した: `Ch33UndeliveredNotifierTest` の `前日の知らせが残ったまま翌日の時間帯の中で種類が変われば、音つきの出し直し 1 回だけで置き換える`
+  - 直す前: `scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests '*Ch33UndeliveredNotifierTest*'` → rc=1、30 本中 1 本落ち（Ch33UndeliveredNotifierTest.kt:663「音なしの置き換えも重ねた」）
+  - 直した後: `--tests '*Ch33UndeliveredNotifierTest*' --tests '*Ch33LocationServiceTest*' --tests '*St50ContractNoticeTest*'` → BUILD SUCCESSFUL
+
+### R28
+- 変えたもの: `collector-android/config/detekt-baseline.xml` から `ReturnCount:SegmentStore.kt$SegmentStore$fun dropHead(` の 2 行を消した
+- `scripts/quiet-run lint -- ./collector-android/gradlew -p collector-android detekt` → rc=0（BUILD SUCCESSFUL）

@@ -135,24 +135,28 @@ class UndeliveredNotifier(
             clear()
             return
         }
-        val text = notice.text
-        // 欄に出ている種類が変わった（届いた・届かなくなった）。古い文言を残さず、音を出さずに置き換える（R20）
-        if (kindChanged(notice.kind) && post(text(), quiet = true)) {
-            log(Telemetry.line("undelivered_notice_replaced", source = null))
-        }
+        // 本文は出すときに 1 回だけ作る（件数を数えると全区切りを読む）
+        val text by lazy { notice.text() }
         val local = clock.localNow()
         val today = local.toLocalDate()
         val postedToday = postedOn == today || readNotifiedOn() == today
-        if (!clock.inWindow(local)) return
+        val inWindow = clock.inWindow(local)
+        // 欄に出ている種類が変わった（届いた・届かなくなった）。古い文言を残さず、音を出さずに置き換える（R20）。
+        // この契機でその日 1 回目の音つきの知らせを出すなら、それが置き換えるので重ねない（R27）
+        val alertsNow = inWindow && !postedToday
+        if (!alertsNow && kindChanged(notice.kind) && post(text, quiet = true)) {
+            log(Telemetry.line("undelivered_notice_replaced", source = null))
+        }
+        if (!inWindow) return
         if (!postedToday) {
-            if (post(text(), quiet = false)) {
+            if (post(text, quiet = false)) {
                 postedOn = today
                 maybeShown = true
                 withdrawn = false
                 writeNotifiedOn(today)
                 log(Telemetry.line("undelivered_notice", source = null))
             }
-        } else if (withdrawn && post(text(), quiet = true)) {
+        } else if (withdrawn && post(text, quiet = true)) {
             // 同じ日に自分で消した知らせを戻す。音は出さない（1 日に 1 回の音は済んでいる。R17）
             maybeShown = true
             withdrawn = false

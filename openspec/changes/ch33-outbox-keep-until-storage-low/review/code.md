@@ -386,8 +386,10 @@ R2（プロセスの立て直し）・R3（読めない区切り → 戻らな�
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/UndeliveredNotifier.kt
 - 根拠: collector-android/app/src/main/kotlin/dev/ashiato/collector/UndeliveredNotifier.kt:838（re-review 4 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed D5 —— `update()` で時間帯と「今日出したか」を先に決め、この契機でその日 1 回目の音つきの知らせを出すときは、音なしの置き換えを重ねない（音つきの出し直しが置き換える）。本文は `by lazy` で 1 回だけ作る。試験 `前日の知らせが残ったまま翌日の時間帯の中で種類が変われば、音つきの出し直し 1 回だけで置き換える`（直す前の版で「音なしの置き換えも重ねた」で落ちることを確かめた）
 
 ## R28. 消した SegmentStore.dropHead の ID が baseline に残っている。detekt は通るが、使われない行が残る。
 - 成果物: collector-android/config/detekt-baseline.xml
 - 根拠: collector-android/config/detekt-baseline.xml:515（re-review 4 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed D3 —— baseline から `SegmentStore$fun dropHead(` の `ReturnCount` 2 行を消した。`gradlew detekt` は通る
