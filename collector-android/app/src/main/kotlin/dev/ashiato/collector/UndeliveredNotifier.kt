@@ -43,8 +43,13 @@ data class NamedCauses(
     val refused: () -> Boolean = { false },
     /** ST56: 設定から 24 時間、一度も答えが無い（「送り先に届きません」） */
     val neverResponded: () -> Boolean = { false },
+    /**
+     * ST54: 系統の違うサーバが答え、送らずにいる（「送り先が…のサーバです。送り先を確かめてください」を 24 時間ごとに出す）。
+     * 入れないと、同じ原因で 1 日に 2 回鳴る（review/code.md R23）
+     */
+    val channelMismatch: () -> Boolean = { false },
 ) {
-    fun any(): Boolean = contractWaiting() || refused() || neverResponded()
+    fun any(): Boolean = contractWaiting() || refused() || neverResponded() || channelMismatch()
 }
 
 /**
@@ -81,7 +86,8 @@ class UndeliveredSources(
  *
  * - 届いていない時間 = いまの経過 −（最後に届いた時と、最も古い未送信を積んだ時の遅い方）。**どちらも `AgeClock` の経過**なので、
  *   壁時計が飛んでも鳴らない・黙らない。24 時間（`RetentionPolicy.unreachableMs`）以上で「サーバに届いていません（N 日・未送信 M 件）」。
- *   最後に届いた時がいまの経過より後なら（経過のファイルを失って 0 から数え直した）その印は使わない（review/code.md R14）
+ *   最後に届いた時がいまの経過より後なら（経過のファイルを失って 0 から数え直した）その印は使わない（review/code.md R14）。
+ *   最も古い未送信を積んだ経過がいまの経過より後なら、数え直した時（経過 0）に積んだものとして数える（同じ理由。review/code.md R24）
  * - そうでなくても、S-01 が 1 件ごとの結果で受理しないまま 24 時間以上たった記録があれば「サーバが受け取らない記録が N 件あります」
  *   （数えるのは [UndeliveredSources.rejected] ＝ `Sender.rejectedCount`。まだ一度も送っていない記録は数えない）
  * - 送れない記録の台帳の記録は、最も古い未送信にも件数にも数えない（review/code.md R11）
@@ -92,6 +98,8 @@ class UndeliveredSources(
  *   プロセスの立て直しや読み直しで一時 0 に見える。review/code.md R2・R12）。その日に出した後に**この部品が消した**知らせは、
  *   同じ日に条件が戻れば音を出さない形（`setSilent`）で出し直す（立て直しの直後に消えたまま次の日まで戻らないのを防ぐ。R17）。
  *   消す時に欄に無かった（本人が閉じていた）知らせは出し直さない（R18）
+ * - 2 つの知らせは同じ番号で 1 通だけ。欄に出ている知らせの種類（届いていない／受け取らない）といまの種類が違えば、
+ *   時間帯に依らず、音を出さない形で同じ番号を置き換える（古い文言を翌日まで残さない。review/code.md R20）
  * - 通知の許可が無い・チャネルが切られているときは出したことにしない（日付を書かない）
  *
  * 常駐の通知の「未送信 N 日」は [RetentionNotifier] のまま。
@@ -122,10 +130,15 @@ class UndeliveredNotifier(
     /** 送信の契機ごとに 1 回呼ぶ。 */
     @Synchronized
     fun update() {
-        val text = if (causes.any()) null else noticeText()
-        if (text == null) {
+        val notice = if (causes.any()) null else noticeText()
+        if (notice == null) {
             clear()
             return
+        }
+        val text = notice.text
+        // 欄に出ている種類が変わった（届いた・届かなくなった）。古い文言を残さず、音を出さずに置き換える（R20）
+        if (kindChanged(notice.kind) && post(text(), quiet = true)) {
+            log(Telemetry.line("undelivered_notice_replaced", source = null))
         }
         val local = clock.localNow()
         val today = local.toLocalDate()
@@ -151,7 +164,7 @@ class UndeliveredNotifier(
      * 出す本文を作る関数。知らせる理由が無ければ null。
      * 件数を数える（全区切りを読む）のは本文を作るとき（出す直前の 1 日 1 回）だけ。
      */
-    private fun noticeText(): (() -> String)? {
+    private fun noticeText(): Notice? {
         val p = clock.policy()
         val held = sources.held()
         val records = sources.records
@@ -160,15 +173,36 @@ class UndeliveredNotifier(
         val nowAge = sources.age()
         // 経過のファイルを失って 0 から数え直すと、最後に届いた時がいまより後になる。その印は使わない（R14）
         val delivered = sources.delivery.read()?.takeIf { it <= nowAge } ?: Long.MIN_VALUE
-        val undeliveredMs = nowAge - maxOf(delivered, oldest.enqAgeMs)
+        // 同じ理由で、0 から数え直す前に積んだ記録もいまより後に見える。数え直した時（経過 0）に積んだものとして数える（R24）
+        val enqueued = oldest.enqAgeMs.takeIf { it <= nowAge } ?: 0L
+        val undeliveredMs = nowAge - maxOf(delivered, enqueued)
         return if (undeliveredMs >= p.unreachableMs) {
-            {
+            Notice(Kind.UNDELIVERED) {
                 val count = (records.size() - held.size).coerceAtLeast(1)
                 undeliveredText((undeliveredMs / AgeClock.DAY_MS).toInt(), count)
             }
         } else {
-            sources.rejected(p.unreachableMs).takeIf { it > 0 }?.let { n -> { rejectedText(n) } }
+            sources.rejected(p.unreachableMs).takeIf { it > 0 }?.let { n -> Notice(Kind.REJECTED) { rejectedText(n) } }
         }
+    }
+
+    /** 知らせの種類。2 つは同じ番号で 1 通だけ出る */
+    private enum class Kind { UNDELIVERED, REJECTED }
+
+    /** 出す知らせ。本文は出す直前にだけ作る（件数を数えると全区切りを読む） */
+    private class Notice(val kind: Kind, val text: () -> String)
+
+    /** 欄にいま出ている知らせの種類が [kind] と違うか。欄に出ていない（本人が閉じた・まだ出していない）なら偽 */
+    private fun kindChanged(kind: Kind): Boolean {
+        if (!maybeShown || withdrawn) return false
+        val text = manager.activeNotifications.firstOrNull { it.id == NOTIFICATION_ID }
+            ?.notification?.extras?.getCharSequence(NotificationCompat.EXTRA_TEXT)?.toString()
+        val shown = when {
+            text == null -> null
+            text.startsWith(REJECTED_PREFIX) -> Kind.REJECTED
+            else -> Kind.UNDELIVERED
+        }
+        return shown != null && shown != kind
     }
 
     /**
@@ -233,6 +267,8 @@ class UndeliveredNotifier(
 
         fun undeliveredText(days: Int, count: Int): String = "サーバに届いていません（$days 日・未送信 $count 件）"
 
-        fun rejectedText(count: Int): String = "サーバが受け取らない記録が $count 件あります"
+        private const val REJECTED_PREFIX = "サーバが受け取らない記録が"
+
+        fun rejectedText(count: Int): String = "$REJECTED_PREFIX $count 件あります"
     }
 }

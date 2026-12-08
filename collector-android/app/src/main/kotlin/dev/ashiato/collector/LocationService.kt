@@ -940,6 +940,8 @@ open class LocationService : Service() {
                 contractWaiting = { if (contractGate.decided) contractGate.reasons.waiting else contractStore.notice != null },
                 refused = setupNotifier::authRefused,
                 neverResponded = setupNotifier::neverResponded,
+                // 系統の違いは確かめの答えから写しに残る（再起動をまたぐ）。review/code.md R23
+                channelMismatch = { contractStore.channelMismatch },
             ),
             log = logI,
         )

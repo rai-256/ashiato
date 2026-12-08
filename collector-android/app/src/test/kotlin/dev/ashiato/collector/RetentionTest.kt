@@ -362,6 +362,26 @@ class RetentionTest {
         assertEquals(after, ids())
     }
 
+    /**
+     * 送信で受理された行の `.acked` は、送らない行が 1 行でも残る区切りでは消えずに残る。それを全部「空きに戻る分」に数えると、
+     * 空きが下限を切っても捨てない（review/code.md R19）。数えるのは保持の処理が途中まで捨てた先頭の区切りだけ。
+     */
+    @Test
+    fun `送らない行が残って消えない区切りの受理済みの分は、空きに戻る分に数えない`() {
+        load(400)
+        // 送信で 5 件に 4 件を受理した。残る 1 件（送らない行）があるので、どの区切りも消えない
+        val all = ids()
+        assertTrue("送信で取り除けない", st.records.remove(all.filterIndexed { i, _ -> i % 5 != 0 }))
+        assertTrue("区切りが 3 本に届かない（この試験の前提が崩れた）", st.recordStore.segmentCount() >= 3)
+        val live = st.records.bytes()
+        val before = ids()
+        // 不足分は区切り 2 本ぶん。先頭の区切りの受理済みの分を引いても、なお足りない
+        val dropped = retention(spaceToDropDownTo(live, live - 10_000)).enforce()
+
+        assertTrue("受理済みの分を戻るものと数えて、空きが下限を切っても捨てなかった", dropped > 0)
+        assertEquals("古い順に捨てていない", before.drop(dropped), ids())
+    }
+
     /** 捨てるには証拠と `.acked` を書く。捨てる前に OS に書く余地を空けさせる（review/code.md R15）。足りているときは頼まない。 */
     @Test
     fun `捨てる前に書く余地を空けるよう頼み、空きが足りているときは頼まない`() {

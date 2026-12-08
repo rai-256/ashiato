@@ -305,6 +305,7 @@ R2（プロセスの立て直し）・R3（読めない区切り → 戻らな�
   場面: アプリを先に更新して、あるソースの行だけが新しい版で送られずに残り、ほかは受理され続ける。どの区切りにも残る行があり、受理済みの数百 MB が pending に積み上がる。空きが下限を切っても `shortfall = floor − free − pending ≤ 0` で 1 件も捨てず、空きは下限を下回ったままになる。今の試験（`RetentionTest.kt:351` 付近）は先頭の区切りだけを見ている
 - kind: technical
 - 提案: 引くのを「Retention が途中まで取り除いた先頭の区切りの `ackedBytes`」だけにする（または前の契機で Retention が捨てた分をメモリで覚えて引く）。区切りの途中に送らない行が残る置き場で、空きが下限を切ったら捨てる試験を足す
+- 処置: fixed D3 —— 戻り待ちに数えるのを先頭の区切りの `.acked` だけにした（`SegmentStore.pendingFreeBytes`）。保持の処理は先頭から捨てるので途中で止まった区切りは先頭になり、ずれは区切り 1 本に収まる。試験 `送らない行が残って消えない区切りの受理済みの分は、空きに戻る分に数えない`（5 件に 4 件を受理した区切りが 3 本以上・不足分は区切り 2 本ぶん。直す前の版で落ちることを確かめた）
 
 ## R20. 届いていない知らせを出した日に記録が届いても、受け取らない記録がその時点であると、古い文言が欄に残る（逆向きも同じ）
 - 成果物: `collector-android/app/src/main/kotlin/dev/ashiato/collector/UndeliveredNotifier.kt:124-147` / `Ch33UndeliveredNotifierTest.kt`
@@ -312,39 +313,46 @@ R2（プロセスの立て直し）・R3（読めない区切り → 戻らな�
   場面: 1 件ごとに断られた記録が `rejectedEnq` にある状態でサーバが 2 日止まり、10 時に「届いていません」が出る。11 時にサーバが戻って受理されても、本人は「届いていません」を見続ける。記録は失われない。今の試験 `届けば知らせが消える` は受け取らない記録が無い場合だけを見ている
 - kind: technical
 - 提案: 出している文言の種類（届いていない／受け取らない）を覚え、種類が変わったら同じ番号で `setSilent(true)` で置き換える。1 日の中で種類が切り替わる試験を足す
+- 処置: fixed D5 —— 欄に出ている知らせの種類（`activeNotifications` の本文）といまの種類が違えば、時間帯に依らず同じ番号を音を出さない形（`setSilent`）で置き換える。鳴らした回には数えない。欄に無い（本人が閉じた）ときは置き換えない。試験は両向き 2 本（直す前の版で落ちることを確かめた）
 
 ## R21. 空きの知らせの文言が spec より短い
 - 成果物: `collector-android/app/src/main/kotlin/dev/ashiato/collector/SpaceNotifier.kt:173` / `Ch33StorageNoticeTest.kt:102,212` / `Ch33LocationServiceTest.kt:172`
 - 根拠: `NEAR_TEXT = "端末の空きが少なくなっています"`。spec（`specs/device-collection/spec.md:274`）は「端末の空きが少なくなっています。空きが足りなくなると、サーバに届いていない記録を古いものから捨てます」を出すと書く。後ろの文は、本人が空きを作る理由を伝える部分。Scenario（:289・:293・:299・:324）は前の文しか名指さないので、試験は短いままでも通る
 - kind: technical
 - 提案: 文言を spec の Requirement に合わせ、試験で文全体を固定する
+- 処置: fixed D9 —— `NEAR_TEXT` を spec の 2 文にし、`BigTextStyle` で畳んでも開けば全文が読めるようにした。試験 2 か所で文全体を固定した（直す前の版で落ちることを確かめた）
 
 ## R22. 正典 `distribution` に、出なくなった「上限の 7 日前の知らせ」の Scenario が残り、試験が使われていない文言で緑を保つ
 - 成果物: `openspec/specs/distribution/spec.md:812,933`（CH33 の delta に `distribution` が無い）/ `collector-android/app/src/test/kotlin/dev/ashiato/collector/ChannelGateTest.kt:199-204`
 - 根拠: CH33 は 7 日前の知らせと `contractHeadlineFor` を消した（`grep -rn "contractHeadlineFor\|7 日前" collector-android/app/src/main` → 0 件）。正典の Requirement（:812「携帯の上限の 7 日前の知らせにも同じ文を添える」）と Scenario（:933「携帯の上限の 7 日前の知らせに、系統の違いの案内を添える」）は残る。試験 `retention headline includes both messages` は `ContractNotice(false, 83, channelMismatch = true).line` を見るだけで、WHEN（上限の 7 日前の知らせが出る）は今のアプリでは起こりえない。archive の後も正典が存在しない振る舞いを主張し続ける（Task 6 の ⚠️ が R に入らないまま残った）
 - kind: conflict
 - 提案: `openspec/changes/ch33-…/specs/distribution/spec.md` の delta で、:812 の 1 文を MODIFIED、:933 の Scenario を REMOVED にし、試験の印を外す（試験は消すか、残すなら印なしの部品の試験にする）
+- 処置: fixed D16 仮 —— CH33 の delta に `specs/distribution/spec.md` を足し、`openspec archive` が MODIFIED で Scenario を落とすのを断るので、REMOVED と ADDED（名前「…だけ送り、系統が違えば知らせる」）で 7 日前の知らせの 1 文と Scenario を外した。`ChannelGateTest` の印を外し、部品の試験 `contract line includes both messages` として残した。`openspec validate --strict` は valid、`check_agreed_tests.py` は OK
 
 ## R23. 系統の違いの通知は名指しの原因に入らず、開発版を正式版のサーバへ向けた端末では同じ原因で毎日 2 回鳴る
 - 成果物: `collector-android/app/src/main/kotlin/dev/ashiato/collector/UndeliveredNotifier.kt`（`causes` / `NamedCauses`）/ `openspec/changes/ch33-outbox-keep-until-storage-low/specs/device-collection/spec.md`（「毎日の知らせ」の名指す 3 つの原因）/ `design.md` D8
 - 根拠: `ChannelMismatchNotifier`（24 時間ごとに音つき）は `NamedCauses` に入っていない。系統の違いでは送らないので、24 時間後に「サーバに届いていません」も出る。D8 の理由「同じ原因で 1 日に 2 回鳴らさない」に反する。spec が名指す原因に系統の違いが無いので、実装は spec のとおりで、spec と design の見落とし。記録は失われない（音が増えるだけ）
 - kind: conflict
 - 提案: 系統の違いを名指しの原因に入れるか（spec の 1 文と Scenario を足す）、入れないまま残すかを決める。入れないなら D8 にその旨と理由を書く
+- 処置: fixed D17 仮 —— `NamedCauses.channelMismatch` を足し、本番の配線で `ContractWaitStore.channelMismatch`（再起動をまたぐ写し）を渡す。spec の本文に系統の違いの知らせを足し、Scenario「系統の違いで送らずにいる間は「サーバに届いていません」を出さない」を `Ch33LocationServiceTest`（本番の配線）の試験で担保した（直す前の版で落ちることを確かめた）
 
 ## R24. 経過のファイルを失うと、最も古い未送信の積んだ経過もいまの経過より先になり、届いていない知らせが黙る（R14 の直しの残り）
 - 成果物: `collector-android/app/src/main/kotlin/dev/ashiato/collector/UndeliveredNotifier.kt:162-163` / `Ch33UndeliveredNotifierTest.kt:549`
 - 根拠: R14 の直しは「最後に届いた時」の印だけを外した。経過のファイルが 0 に戻る前に積んだ記録の `enqAgeMs` も大きいので、`maxOf(delivered, oldest.enqAgeMs) > nowAge` で `undeliveredMs` が負になり、溜まりがある間にファイルを失うと何か月も知らせが出ない。R14 の試験はリセットの後に積んだ記録で見ているので捉えない。書いてから差し替える保存なので、起きるのはまれ
 - kind: technical
 - 提案: `oldest.enqAgeMs > nowAge` のときは、その記録を「いま積んだ」扱い（0 から数える）にする。リセット前に積んだ記録が残る置き場で 25 時間後に知らせが出る試験を足す
+- 処置: fixed D5 —— 最も古い未送信を積んだ経過がいまの経過より後なら、数え直した時（経過 0）に積んだものとして数える。試験 `経過を 0 から数え直す前に積んだ記録が残っていても、届いていない知らせは黙らない`（200 日で積んだ記録が残るまま経過を 0 に戻し、23 時間で出ず 25 時間で出る。直す前の版で落ちることを確かめた）
 
 ## R25. 夜に捨てた分を朝に知らせた日に、昼にまた捨てると、その日に 2 回鳴る
 - 成果物: `collector-android/app/src/main/kotlin/dev/ashiato/collector/SpaceNotifier.kt:66-73,100-106` / `Ch33StorageNoticeTest.kt`
 - 根拠: 23 時に 200 件捨てると状態は `day=昨日, posted=false`。8:01 の `postDropped` で鳴り `day=昨日, posted=true, alerted=true`。10 時に 300 件捨てると `old.day != today && old.posted` で `alerted=false` から作り直され、また音つきで出る。spec の「音はその日の最初の 1 回だけ」に反する。記録は失われない
 - kind: technical
 - 提案: 出した時点で状態の `day` を出した日にするか、`alerted` を出した日の日付で持つ。夜に捨て → 朝に知らせ → 昼に捨てる流れの試験を足す
+- 処置: fixed D9 —— 捨てた知らせの状態の「音を鳴らしたか」を「音を鳴らした日付」（`alertedOn`）に替え、音はその日付が今日でないときだけ鳴らす（前の形の `1`・`0` も読む）。試験 `夜に捨てた分を朝に知らせた日に昼にまた捨てても、音はその日の 1 回だけ`（翌日の 1 回目は鳴る対照つき。直す前の版で落ちることを確かめた）
 
 ## R26. 期限で捨てなくなった後の、古い注釈と本番から呼ばれない関数
 - 成果物: `collector-android/app/src/main/kotlin/dev/ashiato/collector/AgeClock.kt:37,41,136` / `Outbox.kt:31,213,225,233` / `SegmentStore.kt:99,374,413` / `Retention.kt:184,220`
 - 根拠: 「90 日の側では捨てない」「2 GB の上限はこの時計と無関係に」「2 GB の勘定」「90 日まで止まらない」が残る。`Retention.kt:184` の「台帳に載った記録は…空きが足りないときも最後まで残る」は、新しい spec の「空きが足りないときだけほかと同じに捨てる」と逆。`Outbox.dropHead` / `SegmentStore.dropHead` は本番のコードから呼ばれなくなった（Minor）
 - kind: technical
 - 提案: 注釈を CH33 の規則に合わせる。`dropHead` は消すか、試験のための関数と明記する
+- 処置: fixed D3 —— `AgeClock`・`Outbox`・`SegmentStore`・`Retention`（`RetentionNotifier.update` と `Drainer` の注釈）の 90 日・2 GB の注釈を CH33 の規則に直した。本番から呼ばれない `Outbox.dropHead`・`SegmentStore.dropHead` は消し、それだけを見ていた試験 1 本（`Ch34RetentionTest`）を消し、`SegmentStoreTest` の 2 本は `dropUntilBytes` で同じ規律（読めない区切りで止まる・証拠を書けなければ消さない）を見る形にした

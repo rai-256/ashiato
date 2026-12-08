@@ -13,7 +13,7 @@ import java.time.LocalDate
 class SpaceNoticeFiles(
     /** 空きの知らせを出したことを持つファイル */
     val nearMark: File,
-    /** 捨てた知らせの状態（日付・合計・出したか・音を鳴らしたか）を持つファイル */
+    /** 捨てた知らせの状態（日付・合計・出したか・音を鳴らした日）を持つファイル */
     val dropState: File,
 )
 
@@ -26,7 +26,9 @@ class SpaceNoticeFiles(
  * - **捨てた知らせ**: [dropped] で渡された件数を、地方時の 1 日ごとに合計して同じ通知を置き換える。
  *   音はその日の最初の 1 回だけ。2 回目からは音を出さない形（`setSilent`）で出す —— `setOnlyAlertOnce` だけでは、本人が閉じた後の
  *   出し直しが新しい通知として鳴る（review/code.md R5）。出すのは時間帯の中だけで、時間外に捨てた分は
- *   [SpaceNoticeFiles.dropState] に残して次の契機（朝）に出す。日が替わっても出せていない分は新しい日へ繰り越す
+ *   [SpaceNoticeFiles.dropState] に残して次の契機（朝）に出す。日が替わっても出せていない分は新しい日へ繰り越す。
+ *   音を鳴らした日は、合計の日と別に持つ —— 夜に捨てた分を朝に出した日は、合計の日（昨日）と鳴らした日（今日）が違う。
+ *   合計の日で数えると、昼にまた捨てたときにその日 2 回目の音が鳴る（review/code.md R25）
  * - 状態のファイルを書けなかったときはメモリにも持つ（空きが少ないときは書き込みが落ちやすい。契機ごとに鳴らない。review/code.md R16）
  * - どちらも通知の許可が無い・チャネルが切られているときは出したことにしない（許可が戻れば出る）
  * - ログに空き容量の値を出さない（種別だけ）
@@ -48,8 +50,8 @@ class SpaceNotifier(
     /** このプロセスで書いた捨てた知らせの状態（ファイルを書けなかったときの控え。R16） */
     private var dropMemo: Dropped? = null
 
-    /** 捨てた日の合計。`posted` は合計を出し終えたか、`alerted` はその日に音を鳴らしたか */
-    private data class Dropped(val day: LocalDate, val total: Int, val posted: Boolean, val alerted: Boolean)
+    /** 捨てた日の合計。`posted` は合計を出し終えたか、`alertedOn` は最後に音を鳴らした地方時の日付（R25） */
+    private data class Dropped(val day: LocalDate, val total: Int, val posted: Boolean, val alertedOn: LocalDate?)
 
     /** 契機ごとに 1 回呼ぶ。空きを見て、出せていない捨てた知らせがあれば出す。 */
     @Synchronized
@@ -65,11 +67,11 @@ class SpaceNotifier(
         val today = clock.localNow().toLocalDate()
         val old = currentDropped()
         val next = when {
-            old == null -> Dropped(today, count, posted = false, alerted = false)
+            old == null -> Dropped(today, count, posted = false, alertedOn = null)
             old.day == today -> old.copy(total = old.total + count, posted = false)
             // 昨日以前の分を出せていなければ、今日の合計へ繰り越す（件数を失わない）
-            !old.posted -> Dropped(today, old.total + count, posted = false, alerted = false)
-            else -> Dropped(today, count, posted = false, alerted = false)
+            !old.posted -> Dropped(today, old.total + count, posted = false, alertedOn = old.alertedOn)
+            else -> Dropped(today, count, posted = false, alertedOn = old.alertedOn)
         }
         writeDropped(next)
         postDropped()
@@ -99,9 +101,11 @@ class SpaceNotifier(
 
     private fun postDropped() {
         val state = currentDropped() ?: return
-        if (state.posted || !clock.inWindow(clock.localNow())) return
-        if (post(DROPPED_NOTIFICATION_ID, droppedText(state.total), quiet = state.alerted)) {
-            writeDropped(state.copy(posted = true, alerted = true))
+        val local = clock.localNow()
+        if (state.posted || !clock.inWindow(local)) return
+        val today = local.toLocalDate()
+        if (post(DROPPED_NOTIFICATION_ID, droppedText(state.total), quiet = state.alertedOn == today)) {
+            writeDropped(state.copy(posted = true, alertedOn = today))
             log(Telemetry.line("dropped_notice", source = null, count = state.total))
         }
     }
@@ -125,6 +129,8 @@ class SpaceNotifier(
             NotificationCompat.Builder(context, UndeliveredNotifier.CHANNEL)
                 .setContentTitle(UndeliveredNotifier.TITLE)
                 .setContentText(text)
+                // 空きの知らせは 2 文あるので、畳んだ 1 行で切れても開けば全文が読める（review/code.md R21）
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setSmallIcon(android.R.drawable.stat_notify_error)
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(quiet)
@@ -143,14 +149,14 @@ class SpaceNotifier(
         val fields = files.dropState.readText().trim().split(",")
         require(fields.size == DROP_STATE_FIELDS)
         val (day, total, posted) = fields
-        Dropped(LocalDate.parse(day), total.toInt(), posted == "1", fields.last() == "1")
+        Dropped(LocalDate.parse(day), total.toInt(), posted == "1", alertedOnOf(fields.last(), LocalDate.parse(day)))
     }.getOrNull()
 
     private fun writeDropped(d: Dropped) {
         dropMemo = d
         writeText(
             files.dropState,
-            "${d.day},${d.total},${if (d.posted) 1 else 0},${if (d.alerted) 1 else 0}",
+            "${d.day},${d.total},${if (d.posted) 1 else 0},${d.alertedOn ?: NOT_ALERTED}",
             "dropped_notice_state_failed",
         )
     }
@@ -170,10 +176,22 @@ class SpaceNotifier(
         /** 空きの知らせ・捨てた知らせの通知の番号（同じ通知チャネル `undelivered`。D6（仮）） */
         const val NEAR_NOTIFICATION_ID = 16
         const val DROPPED_NOTIFICATION_ID = 17
-        const val NEAR_TEXT = "端末の空きが少なくなっています"
 
-        /** 捨てた知らせの状態の欄の数（日付・合計・出したか・音を鳴らしたか） */
+        /** spec の文言のまま。後ろの文は、本人が空きを作る理由を伝える（review/code.md R21） */
+        const val NEAR_TEXT = "端末の空きが少なくなっています。空きが足りなくなると、サーバに届いていない記録を古いものから捨てます"
+
+        /** 捨てた知らせの状態の欄の数（日付・合計・出したか・音を鳴らした日） */
         private const val DROP_STATE_FIELDS = 4
+
+        /** 音を鳴らした日の欄の「まだ鳴らしていない」 */
+        private const val NOT_ALERTED = "-"
+
+        /** 音を鳴らした日の欄を読む。前の形（`1` = 合計の日に鳴らした・`0` = 鳴らしていない）も読む */
+        private fun alertedOnOf(field: String, day: LocalDate): LocalDate? = when (field) {
+            "1" -> day
+            "0", NOT_ALERTED -> null
+            else -> LocalDate.parse(field)
+        }
 
         fun droppedText(count: Int): String = "空きが足りないため、サーバに届いていない記録を $count 件捨てました"
     }

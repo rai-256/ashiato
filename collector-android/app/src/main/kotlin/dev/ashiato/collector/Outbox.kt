@@ -28,7 +28,7 @@ interface WriteFailures<T> {
  */
 class Outbox<T : Outboxable>(
     private val store: SegmentStore<T>,
-    /** 積んだ時点の経過（`AgeClock.now`）。90 日の数えの起点（深掘り Q4） */
+    /** 積んだ時点の経過（`AgeClock.now`）。届いていない時間と常駐の通知の日数の起点（CH33 D5（仮）） */
     private val age: () -> Long,
     /** 書けなかった記録を数える口。**記録だけが持つ**（生存信号と破棄の報告は数えない） */
     private val writeFailures: WriteFailures<T>? = null,
@@ -209,20 +209,7 @@ class Outbox<T : Outboxable>(
         return store.remove(gone - sentFromMemory.mapTo(HashSet()) { it.item.id })
     }
 
-    /**
-     * 先頭から `shouldDrop` が真の間取り除く（90 日。design D2）。
-     * **`commit` が証拠を書けたときだけ消す**。印を書けなければ `rollback`（`SegmentStore.dropHead`）。
-     * [skip] の識別子の行は捨てず、止まる理由にもしない（送れない記録の台帳。CH34 / D10）。
-     */
-    @Synchronized
-    fun dropHead(
-        shouldDrop: (Stored<T>) -> Boolean,
-        commit: (List<Stored<T>>) -> Boolean,
-        rollback: (List<Stored<T>>) -> Unit,
-        skip: Set<String> = emptySet(),
-    ): Int = store.dropHead(shouldDrop, commit, rollback, skip)
-
-    /** 置き場のバイトが `maxBytes` 以下になるまで先頭から取り除く（2 GB。design D3）。証拠の書き方は `dropHead` と同じ。 */
+    /** 置き場のバイトが `maxBytes` 以下になるまで先頭から取り除く（空きが足りないとき。CH33 D3（仮））。証拠を書けたときだけ消す。 */
     @Synchronized
     fun dropUntilBytes(
         maxBytes: Long,
@@ -230,7 +217,7 @@ class Outbox<T : Outboxable>(
         rollback: (List<Stored<T>>) -> Unit,
     ): Int = store.dropUntilBytes(maxBytes, commit, rollback)
 
-    /** 置き場のバイト（2 GB の勘定）。 */
+    /** 置き場の取り除かれていない行のバイト（空きが足りないときに捨てる量の勘定。CH33 D3（仮））。 */
     @Synchronized
     fun bytes(): Long = store.liveBytes()
 

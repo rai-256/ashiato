@@ -181,7 +181,7 @@ class RetentionNotifier(
     @Synchronized
     fun update() {
         val heldIds = held()
-        // 台帳に載った記録は期限で捨てず、空きが足りないときも最後まで残るので、日数に数えない（CH34 / D10）
+        // 台帳に載った記録は送らないと決めた記録なので、日数に数えない（CH34 / D10。空きが足りないときはほかと同じに捨てる）
         val oldest = if (heldIds.isEmpty()) records.oldest() else records.headStored(1, skip = heldIds).firstOrNull()
         val elapsed = oldest?.let { age() - it.enqAgeMs }
         val days = elapsed?.let { (it / AgeClock.DAY_MS).toInt() } ?: 0
@@ -217,7 +217,7 @@ fun ongoingBaseText(sources: Int): String = "$sources 種類の記録を集め�
  * 古い順に並んでいるので**その間に生まれる新しい記録が NFR-1 の 1 時間を超える**。
  *
  * 続けるのは、記録の送信が 200 か 400 で答えられ、1 件以上を取り除けて、まだ 1 回に載る件数より多く残っているときだけ。
- * **1 件も取り除けなかったら止める** —— 断られ続ける記録だけが溜まっていると、90 日まで止まらない（spec R5）。
+ * **1 件も取り除けなかったら止める** —— 断られ続ける記録だけが溜まっていると、いつまでも止まらない（spec R5）。
  * 続けて送る 1 回ごとに、生存信号と破棄の報告も送る（記録の溜まりが待たせない）。
  */
 class Drainer(

@@ -108,3 +108,21 @@
 - 直した版で `--tests '*Ch33UndeliveredNotifierTest*'` → BUILD SUCCESSFUL（25 本）
 - `scripts/quiet-run full -- ./collector-android/gradlew -p collector-android detekt :app:testDebugUnitTest` → rc=0
 - design D5 に追記。計測テストは走らせていない
+
+## final review の処置（R19〜R26。2026-12-09）
+
+- **R19**（`SegmentStore.pendingFreeBytes`）: 先頭の区切りの `ackedBytes` だけを返す。試験 `RetentionTest` の `送らない行が残って消えない区切りの受理済みの分は、空きに戻る分に数えない` を足した。直す前の `SegmentStore.kt` に戻して走らせ、`受理済みの分を戻るものと数えて、空きが下限を切っても捨てなかった` で落ちることを確かめた。
+- **R20**（`UndeliveredNotifier`）: `Notice(kind, text)` にし、`kindChanged` が欄の本文の種類と比べ、違えば `post(quiet = true)` で置き換える（時間帯に依らない・鳴らした回に数えない・欄に無ければ置き換えない）。試験 2 本（届いていない → 受け取らない／受け取らない → 届いていない）。直す前の版で両方が「古い文言が残る」で落ちた。
+- **R21**（`SpaceNotifier.NEAR_TEXT`）: spec の 2 文に。`BigTextStyle` を足した。`Ch33StorageNoticeTest` の 2 か所の期待を文全体に。直す前の版で 2 本が落ちた。
+- **R22**: `openspec/changes/ch33-…/specs/distribution/spec.md` を新しく置いた（REMOVED「収集アプリは、自分と同じ系統のサーバにだけ送る」＋ ADDED「…だけ送り、系統が違えば知らせる」。MODIFIED は `openspec validate` が「Scenario を落とす」で断った）。`ChannelGateTest` の印を外し、名前を `contract line includes both messages` に。design D16（仮）。
+- **R23**: `NamedCauses.channelMismatch` を足し、`LocationService` で `contractStore.channelMismatch` を渡す。spec の本文と Scenario を足し、`Ch33LocationServiceTest` に本番の配線の試験（印つき・系統が合えば出る対照つき）、`Ch33UndeliveredNotifierTest` に部品の試験。直す前の `LocationService.kt`・`UndeliveredNotifier.kt` で本番の配線の試験が「系統の違いの間に届いていませんが出た」で落ちた。design D17（仮）・D8 に追記。
+- **R24**: 積んだ経過がいまの経過より後なら 0 として数える（最初は `coerceAtMost(nowAge)` と書いたが、それだと毎回いまに丸めて永久に 0 時間になるので 0 にした）。試験 1 本。直す前の版で `null` で落ちた。
+- **R25**: `Dropped.alerted` を `alertedOn: LocalDate?` に。状態のファイルの 4 つ目の欄は日付か `-`（前の `1`/`0` も読む）。試験 1 本（翌日の対照つき）。直す前の版で「朝に鳴らした日の 2 回目が音を出す形」で落ちた。
+- **R26**: 注釈を直し、`Outbox.dropHead`・`SegmentStore.dropHead` を消した。`Ch34RetentionTest` の dropHead だけの試験 1 本を消し、`SegmentStoreTest` の 2 本は `dropUntilBytes` で同じ規律を見る形に（印の無い試験）。`DropReport.kt` の注釈の参照も直した。
+
+走らせたもの:
+- `scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android detekt :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest` → BUILD SUCCESSFUL、testcase 1103 本・failure 0
+- `openspec validate ch33-outbox-keep-until-storage-low --strict` → valid
+- `python3 scripts/check_scenarios.py . ch33-outbox-keep-until-storage-low` → scenarios: OK
+- `python3 scripts/check_agreed_tests.py . --change ch33-outbox-keep-until-storage-low` → OK（NOTE は前からの 3 件）
+- エミュレータの計測テストは走らせていない（変えたのは通知の文言・状態の欄・空きの勘定で、単体の試験の範囲）

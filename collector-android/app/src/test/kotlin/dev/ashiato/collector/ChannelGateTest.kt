@@ -196,8 +196,11 @@ class ChannelGateTest {
         assertFalse(answer is ContractAnswer.ChannelMismatch)
     }
 
-    // Scenario: 携帯の上限の 7 日前の知らせに、系統の違いの案内を添える
-    @Test fun `retention headline includes both messages`() {
+    /**
+     * 契約の版の待ちと系統の違いが重なった行に、両方の文が載る（部品の試験。印は無い —— 上限の 7 日前の知らせは CH33 で無くなり、
+     * その Scenario は distribution から外した。review/code.md R22）
+     */
+    @Test fun `contract line includes both messages`() {
         val line = ContractNotice(false, 83, channelMismatch = true).line
         assertTrue(line.contains(CONTRACT_UPDATE_HEADLINE))
         assertTrue(line.contains("送り先を確かめてください"))

@@ -99,7 +99,7 @@ class Ch33StorageNoticeTest {
         d.notifier.update()
         val n = d.near()
         assertNotNull("3.9 GB で出ていない", n)
-        assertEquals("端末の空きが少なくなっています", textOf(n))
+        assertEquals("端末の空きが少なくなっています。空きが足りなくなると、サーバに届いていない記録を古いものから捨てます", textOf(n))
         assertEquals(UndeliveredNotifier.CHANNEL, n!!.channelId)
         assertEquals(
             NotificationManager.IMPORTANCE_DEFAULT,
@@ -209,7 +209,7 @@ class Ch33StorageNoticeTest {
         d.local = LocalDateTime.of(2026, 12, 10, 11, 0)
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         d.notifier.update()
-        assertEquals("端末の空きが少なくなっています", textOf(d.near()))
+        assertEquals("端末の空きが少なくなっています。空きが足りなくなると、サーバに届いていない記録を古いものから捨てます", textOf(d.near()))
         assertEquals(1, d.nearPosts())
     }
 
@@ -237,6 +237,37 @@ class Ch33StorageNoticeTest {
             Notification.GROUP_ALERT_SUMMARY,
             d.droppedNote()!!.groupAlertBehavior,
         )
+    }
+
+    /**
+     * 夜に捨てた分を朝に出した日に、昼にまた捨てても音は鳴らさない（音はその日の最初の 1 回だけ。review/code.md R25）。
+     * 合計の日（前の日）でなく、音を鳴らした日で数える。
+     */
+    @Test
+    fun `夜に捨てた分を朝に知らせた日に昼にまた捨てても、音はその日の 1 回だけ`() {
+        val d = Device(LocalDateTime.of(2026, 12, 10, 23, 0))
+        d.add(200)
+        d.dropAll()
+        d.local = LocalDateTime.of(2026, 12, 11, 8, 1)
+        d.notifier.update()
+        assertEquals(Notification.GROUP_ALERT_ALL, d.droppedNote()!!.groupAlertBehavior)
+        manager.cancel(SpaceNotifier.DROPPED_NOTIFICATION_ID) // 本人が閉じた
+
+        d.local = LocalDateTime.of(2026, 12, 11, 10, 0)
+        d.add(300)
+        d.dropAll()
+        assertEquals("空きが足りないため、サーバに届いていない記録を 300 件捨てました", textOf(d.droppedNote()))
+        assertEquals(
+            "朝に鳴らした日の 2 回目が音を出す形",
+            Notification.GROUP_ALERT_SUMMARY,
+            d.droppedNote()!!.groupAlertBehavior,
+        )
+
+        // 次の日の最初の 1 回は鳴る（対照）
+        d.local = LocalDateTime.of(2026, 12, 12, 10, 0)
+        d.add(100)
+        d.dropAll()
+        assertEquals(Notification.GROUP_ALERT_ALL, d.droppedNote()!!.groupAlertBehavior)
     }
 
     /** 空きが少ないときは書き込みが落ちやすい。印を書けなくても空きの知らせを契機ごとに鳴らさない（review/code.md R16）。 */

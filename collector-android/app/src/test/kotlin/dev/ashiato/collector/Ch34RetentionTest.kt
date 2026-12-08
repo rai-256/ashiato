@@ -305,26 +305,6 @@ class Ch34RetentionTest {
         assertTrue(lines.none { it.contains("\"a\"") })
     }
 
-    @Test
-    fun `SegmentStoreのdropHeadは集合の行を残して後ろの条件に合う行を捨て、集合に無い偽の行で止まる`() {
-        listOf("s", "d1", "f", "d2").forEach { st.records.add(req(it)) }
-        val committed = mutableListOf<String>()
-
-        val n = st.records.dropHead(
-            shouldDrop = { it.item.id.startsWith("d") || it.item.id == "s" },
-            commit = { gone ->
-                committed += gone.map { it.item.id }
-                true
-            },
-            rollback = {},
-            skip = setOf("s"),
-        )
-        // `s` は集合にあるので残して先へ進み、`d1` を捨て、集合に無い `f`（偽）で止まる
-        assertEquals(1, n)
-        assertEquals(listOf("d1"), committed)
-        assertEquals(listOf("s", "f", "d2"), ids())
-    }
-
     // Scenario: 携帯で送れない記録だけが古くても、サーバの更新を促す知らせの日数に数えない
     /** 契約の版の通知の「未送信 N 日分」も、台帳に載った記録を数えない（常駐の通知・PC と同じ。review/code.md R7） */
     @Test

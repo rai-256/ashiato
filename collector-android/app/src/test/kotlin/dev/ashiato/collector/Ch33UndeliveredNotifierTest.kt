@@ -599,4 +599,85 @@ class Ch33UndeliveredNotifierTest {
         d.sender.forgetDropped(gone)
         assertEquals(1, d.sender.rejectedCount(d.st.age.now(), day))
     }
+
+    /**
+     * 「届いていません」を出した日に記録が届いても、受け取らない記録がその時点であれば、欄の文言を受け取らない記録へ
+     * 音を出さずに置き換える（2 つを同時には出さない・古い文言を翌日まで残さない。review/code.md R20）。
+     */
+    @Test
+    fun `届いていない知らせを出した日に届いても受け取らない記録があれば、音を出さずに文言を置き換える`() {
+        val d = Device()
+        d.add(3)
+        d.advance(30 * hour)
+        d.notifier.update()
+        assertEquals("サーバに届いていません（1 日・未送信 3 件）", textOf(shown()))
+
+        d.ingest = { rejectedAll(it) }
+        d.sender.flush()
+        d.mark.record(d.st.age.now()) // 別の記録が届いた
+        d.advance(10 * minute)
+        d.notifier.update()
+        assertEquals("届いたのに古い文言が残る", "サーバが受け取らない記録が 3 件あります", textOf(shown()))
+        assertEquals("置き換えが音を出す形", Notification.GROUP_ALERT_SUMMARY, shown()!!.groupAlertBehavior)
+        assertEquals("置き換えを鳴らした回に数えた", 1, d.posts())
+    }
+
+    /** 逆向き: 受け取らない記録の知らせを出した日に届かなくなったら、「届いていません」へ音を出さずに置き換える（R20）。 */
+    @Test
+    fun `受け取らない記録の知らせを出した日に届かなくなれば、音を出さずに文言を置き換える`() {
+        val d = Device()
+        d.add(3)
+        d.advance(30 * hour)
+        d.mark.record(d.st.age.now() - 23 * hour) // 23 時間前に記録が届いた
+        d.ingest = { rejectedAll(it) }
+        d.sender.flush()
+        d.notifier.update()
+        assertEquals("サーバが受け取らない記録が 3 件あります", textOf(shown()))
+
+        d.advance(2 * hour) // 最後に届いてから 25 時間（同じ地方時の日）
+        d.notifier.update()
+        assertEquals("届かなくなったのに古い文言が残る", "サーバに届いていません（1 日・未送信 3 件）", textOf(shown()))
+        assertEquals("置き換えが音を出す形", Notification.GROUP_ALERT_SUMMARY, shown()!!.groupAlertBehavior)
+        assertEquals("置き換えを鳴らした回に数えた", 1, d.posts())
+    }
+
+    /**
+     * 経過のファイルを失って 0 から数え直すと、その前に積んだ記録の積んだ経過もいまより後になる。数え直した時に積んだものとして
+     * 数え、溜まりがあるまま何か月も黙らない（review/code.md R24）。
+     */
+    @Test
+    fun `経過を 0 から数え直す前に積んだ記録が残っていても、届いていない知らせは黙らない`() {
+        val d = Device()
+        d.advance(200 * day)
+        d.add() // 経過 200 日で積んだ
+        val reset = d.st.age.now() // ここで経過のファイルを失い、0 から数え直す
+        val notifier = UndeliveredNotifier(
+            app,
+            UndeliveredSources(d.st.records, { d.st.age.now() - reset }, d.mark, rejected = { 0 }),
+            File(d.st.dir, "undelivered-reset-on"),
+            clock = NoticeClock(localNow = { d.local }),
+            log = d.st.log,
+        )
+        d.advance(23 * hour)
+        notifier.update()
+        assertNull("数え直してから 23 時間で出た", shown())
+        d.advance(2 * hour)
+        notifier.update()
+        assertEquals("サーバに届いていません（1 日・未送信 1 件）", textOf(shown()))
+    }
+
+    /** 系統の違いで送らずにいる間は、その知らせが原因を名指すので「サーバに届いていません」を出さない（review/code.md R23）。 */
+    @Test
+    fun `系統の違いで送らずにいる間は「サーバに届いていません」を出さない`() {
+        var mismatch = true
+        val d = Device(causes = NamedCauses(channelMismatch = { mismatch }))
+        d.add()
+        d.advance(30 * hour)
+        d.notifier.update()
+        assertNull("系統の違いの知らせと一緒に出た", shown())
+
+        mismatch = false
+        d.notifier.update()
+        assertNotNull("系統が合ったのに出ない（対照）", shown())
+    }
 }

@@ -218,4 +218,22 @@ class Ch33LocationServiceTest {
         service.maintainForTest()
         assertNull("送れない記録だけで届いていませんが出た", textOf(UndeliveredNotifier.NOTIFICATION_ID))
     }
+
+    // Scenario: 系統の違いで送らずにいる間は「サーバに届いていません」を出さない
+    /** 本番の配線で、系統の違いは原因を名指す知らせに入る（同じ原因で 1 日に 2 回鳴らさない。review/code.md R23） */
+    @Test
+    fun `系統の違いで送らずにいる間は「サーバに届いていません」を出さない`() {
+        val store = ContractWaitStore(app.getSharedPreferences(ContractWaitStore.PREFS, 0))
+        store.channelMismatch = true
+        val service = start()
+        service.outboxForTest.add(fix("a"))
+        service.clock.advance(25 * hour)
+        service.maintainForTest()
+        assertNull("系統の違いの間に届いていませんが出た", textOf(UndeliveredNotifier.NOTIFICATION_ID))
+
+        // 対照: 系統が合えば出る
+        store.channelMismatch = false
+        service.maintainForTest()
+        assertNotNull("系統が合っても届いていませんが出ない", textOf(UndeliveredNotifier.NOTIFICATION_ID))
+    }
 }
