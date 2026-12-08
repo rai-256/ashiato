@@ -469,7 +469,7 @@ R2（プロセスの立て直し）・R3（読めない区切り → 戻らな�
 - 根拠: evidence.jsonl の最後は `c30a2567f` で取ったもの。settle の報告では R19〜R26 の後に全体（1103 本）を走らせ、R27・R28 の後は `Ch33UndeliveredNotifierTest`・`Ch33LocationServiceTest`・`St50ContractNoticeTest` と detekt だけ。`UndeliveredNotifier` はほかの試験からも通る
 - kind: technical
 - 提案: 直し終えた先頭で `scripts/verify-run` の 10.1（detekt・assemble・`testDebugUnitTest`）を取り直す
-- 処置: fixed 10.1 —— この回の直しを commit した後の先頭で `scripts/verify-run 10.1` を取り直し、evidence.jsonl に足した
+- 処置: fixed 10.1 —— 直しを commit した後の先頭 `a9fdb80d3` で `scripts/verify-run 10.1` を取り直し（5 本すべて PASS。detekt・assembleDebug・assembleDebugAndroidTest・testDebugUnitTest を含む）、evidence.jsonl に足して commit した（`2d02c5ca7` の回は detekt の行の長さで FAIL し、`a9fdb80d3` で直した）
 
 ## R36. 空きが足りないときに捨てる処理が、置き場の大きさに比例して重くなり、Outbox の錠を持ったまま続く（前からの形が、CH33 で上限が外れて重くなる）
 - 成果物: `collector-android/app/src/main/kotlin/dev/ashiato/collector/SegmentStore.kt:342`（`dropUntilBytes`）
