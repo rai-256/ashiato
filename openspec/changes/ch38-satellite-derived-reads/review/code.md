@@ -143,3 +143,43 @@ CH38 の移行は作成時の 1 commit（`02218d0ee`）しか変更が無いの�
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 7.1 —— `lib.rs` の doc コメントを付け直した。CH38 の台帳の説明を `ch38_calc_tests` から `ch38_ledger_tests` へ移し、ST45 の「衛星が記録を読む門」を `satellite_read` に戻し、`satellite_derived` に CH38 の説明（本体が導いた結果の計算と読み出し）を付けた。`cargo fmt --check`・`cargo clippy -p ashiato-server --all-targets -D warnings` は rc=0
 - 判定: ADDRESSED（re-review 1 @f28b1665d3cad705eecb876c72b22b1042f80af3）
+
+## final review（1786b4d..5db13d8）
+
+見た: SDD の final reviewer（`requesting-code-review` の `code-reviewer.md`）が `.superpowers/sdd/tasks/review-1786b4dd3..5db13d89f.diff` を読んだ。HEAD で `cargo test -p ashiato-server ch38_` を走らせて rc=0・60 passed（`.superpowers/sdd/logs/20261208-203552-ch38rev.log`）。判定は「With fixes」で、指摘はどれも Minor。Task の ⚠️ 12 件は全部確かめて、成り立つか実害なしだった。gather の `Filter`、`ROLE_USED`、除去の後の `payload` と `tz_offset_min`、D12 の `used` の試験、500 の経路、素の表と `raw` を読まないこと、access_log はどれも根拠つきで確かめた。申し送り（`docs/handoff/CH38.md`）は無い。
+
+## R7. 導いた結果の 2 つの口で `invalid_query` で断った行の `kinds` が空になり、R5 で直した書き出しの説明「導いた結果のエンドポイントは stay と place。断った行も同じ」と合わない。空の配列になる分岐を固定する試験も無い
+- 成果物: crates/server/src/satellite_derived.rs
+- 根拠: `crates/server/src/satellite_derived.rs:340-346`（`:499` も同じ）。`row.kinds` に種類が入るのは `approve_both`（`:258`）の中だけで、`read_period` が落ちると `kinds` を空のまま `refuse` する。説明は `crates/server/src/export.rs:551`。`ch38_ledger_tests.rs` の 4 本は空の配列の行を断言していない（T1 F1）。台帳は追記のみなので、説明と合わない行が残り続ける（確かさ 3）
+- kind: technical
+- 提案: `read_period` より前に 2 つの種類の番号を引いて `row.kinds` に入れる（断る順は変えない）か、説明に「パラメータの誤りで断った行は空」と書き足す。どちらにしても `invalid_query` の行の `kinds` を断言する試験を 1 本足す
+
+## R8. 導いた結果の本文を直列化できないと、空の本文のまま 200 を返す
+- 成果物: crates/server/src/satellite_derived.rs
+- 根拠: `crates/server/src/satellite_derived.rs:205-206`・`:485` の `serde_json::to_vec(..).unwrap_or_default()`。ST45 の R18 は「バイト列にできなければ空の列で返さず internal にする」と決めた（`crates/server/src/satellite_read.rs:671-673`）。今の型では失敗しないので実害は無いが、その前例と食い違う（T4 F4・T5 F5）（確かさ 3）
+- kind: technical
+- 提案: `map_err(|e| sqlx::Error::Encode(Box::new(e)))?` にして、失敗を internal に流す
+
+## R9. 書き直しの失敗のログの名前と文言が記録を読む口のままで、導いた結果の口で落ちても `satellite_api.records.ledger` と出る
+- 成果物: crates/server/src/satellite_api.rs
+- 根拠: `crates/server/src/satellite_api.rs:594` の `internal_at("satellite_api.records.ledger", e)`。`:604` の「記録を読む口の読み出しの記録を書き直せない」も同じ。この経路は `read_endpoint` が 3 つの口で共有している（T4 F5）（確かさ 3）
+- kind: technical
+- 提案: 名前を `satellite_api.read.ledger` のような口に依らない名前にし、文言も口に依らない形にする
+
+## R10. `serve` の `satellite_read::begin` で落ちたとき、internal の台帳の行の `endpoint` が既定の `/satellite/v1/records` になる
+- 成果物: crates/server/src/satellite_api.rs
+- 根拠: `row.endpoint` を入れるのは `read_stay_places`・`read_place_periods` の中（`crates/server/src/satellite_derived.rs:340,499`）で、その前の `begin`（`crates/server/src/satellite_read.rs:246-256`）で落ちると、`record_internal` は既定のままの `endpoint` で書く。読み出しの記録の行は `read.route()` を使うので正しく、2 つの記録が食い違う。2 本の「書けない」試験は落ちる位置がこれより後なので、この経路を捕まえない（確かさ 3）
+- kind: technical
+- 提案: `read_endpoint` で `row.endpoint = Some(read.route())` を先に入れる（records は `None` のままでよい）。begin で落ちる場合を断言する試験を足す
+
+## R11. 書き出しの記録の行の列の説明が「返した記録」のままで、`role = used`（返していない、計算に使った記録）の行と合わない
+- 成果物: crates/server/src/export.rs
+- 根拠: `crates/server/src/export.rs:553-561`。見出しの「返した記録 1 件につき 1 行」、`ord` の「レスポンスの中の順」、`event_id`・`content_hash`・`repr_sha256` の「返した」。CH38 で `role` の列を足したので、`used` の行もこの表に入る。本人が書き出しを読むときの説明である（確かさ 3）
+- kind: technical
+- 提案: 「返したか、計算に使った記録 1 件につき 1 行」のように直す。`ord` の意味も `used` の行に合わせて書く
+
+## R12. D10 の並びのうち「最初に居た日が同じなら `place_id` の順」（spec の SHALL の 1 文）を固定する試験が無い
+- 成果物: crates/server/src/ch38_place_periods_tests.rs
+- 根拠: `openspec/changes/ch38-satellite-derived-reads/specs/satellite-platform/spec.md:91`。`ch38_place_periods_are_ordered_by_first_day`（`crates/server/src/ch38_place_periods_tests.rs:199-220`）の 3 か所は、最初に居た日がどれも違う（T5 F4）（確かさ 3）
+- kind: technical
+- 提案: 同じ日に始まる登録した場所と名前の無い所を置き、`place_id` の順（`Uuid` の順）で並ぶことを断言する 1 本を足す
