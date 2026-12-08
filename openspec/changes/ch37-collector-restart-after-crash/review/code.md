@@ -412,63 +412,74 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 根拠: stop.rs:120-126 の `StopOutcome::message` は NotRunning で「動いていません」を返し、main.rs:40 はそれだけを窓に書く。長い文（stop.rs:26 `NOT_RUNNING_TEXT`）は `stopped-by-user.txt` の中身にしか書かれない。spec desktop-collection:228（Requirement の本文）と :267（Scenario「動いていないときに stop を走らせても、定期起動から起こさない」の THEN）は窓の文を長い文に決めている。runtime_windows.rs:2603-2607 は `contains(長い文) || contains("動いていません")` なので短い文でも通る。Linux の ch37_stop.rs:61-63 が見ているのはファイルの中身で、窓の文ではない。Task 8 の F5 は「冗長」として Minor にしていた（確かさ 4）
 - kind: technical
 - 提案: NotRunning のときは窓に長い文を出す（Stopped を揃えるかは spec の「止めました」に合わせて決める）。試験の `||` を外し、長い文の一致で固定する。Linux でも窓の文（標準出力）を固定する
+- 処置: fixed D7 —— StopOutcome::message の NotRunning を長い文（NOT_RUNNING_TEXT「動いていません。次に手で起動するまで、定期起動からは起こしません」）にした（main.rs は message() をそのまま窓に出す）。runtime_windows.rs の `||` を外して長い文の一致で固定し、Linux の ch37_stop_when_not_running_touches_no_marker で message() を長い文に固定した（前の stop.rs では落ちる）
 
 ## R31. HEAD の Windows 実行時試験（53 本）は一度も走っていない。premises P8（管理者でなくても登録できる）の根拠は R20 より前の `/SC MINUTE` の形のままで、`/XML` の登録が管理者でない利用者で通るかはどこでも確かめていない
 - 成果物: openspec/changes/ch37-collector-restart-after-crash/premises.md / openspec/changes/ch37-collector-restart-after-crash/tasks.md
 - 根拠: premises.md:17（P8）の結果は「昇格していない権限で `schtasks /Create` が通り」で、確かめたのは 2026-12-08 の `/SC MINUTE` の形。R20 で登録は `/XML`（schedule.rs の task_xml、UTF-16 の XML）に変わり、R27 は P14 だけを直した。evidence.jsonl の 8.1 は本数の grep で、runtime_windows を実行した記録は無い。Windows での最後の実行は 12-08 19:59（`/tmp/ch37-d.log`）で、その後に足した R20・R22（`--collect --update`）・R23・D16 の TasksOff・R7 の 90 秒待ちは Windows で走っていない。CI の runner は昇格した管理者で走る（Task 8 の ⚠️）ので、CI が緑でも管理者でない利用者の登録は確かめられない。登録に失敗してもログ `schedule_register_failed` が 1 行出るだけで収集は続くため、主機能（落ちた後に戻す）が黙って無いままになりうる（確かさ 4。害の見込みは 2）
 - kind: premise
 - 提案: P8 の結果を `/XML` の形で確かめ直すか「`/XML` では未確認」と書き直す。tasks.md 10.1（確認バッチ）に「管理者でない本物の PC で `schtasks /Query /TN ashiato-collector` にタスクがあり、collector.log に `schedule_register_failed` が無い」を足す。PR の CI の `collector-windows-runtime`・`install-windows` が緑になることを merge の条件にする（8.1・7.2 の終了の条件）
+- 処置: rejected: 再現して確かめた —— 2026-12-09 に昇格していない権限（whoami /groups: 整合性 Medium・Administrators は拒否のみ）から、schedule.rs の task_xml/task_xml_bytes が作る今の XML で使い捨ての名前に `schtasks /Create /F /TN ashiato-ch37-p8-check /XML <ファイル>` が rc=0（「正しく作成されました」）で通り、`/Query /XML` は LogonType=InteractiveToken・RunLevel なし・PT10M・conhost.exe --headless "<exe>" --scheduled（直後に /Delete）。/XML の登録が管理者の昇格なしで通らないという害は起きない。P8 の結果を /XML の形の実測に書き直し（管理者のグループに居ない利用者そのものは未確認と明記）、tasks.md 10.1 に「schtasks /Query にタスクがあり collector.log に schedule_register_failed が無い」を足した。HEAD の Windows 実行時試験は 8.1・7.2 の終了の条件（PR の CI の collector-windows-runtime・install-windows が緑）として流れの中で走る（この席の時点で PR が無いのは流れどおり）
 
 ## R32. 窓を持たない収集のプロセス（DETACHED_PROCESS）では、ctrlc の終了の合図の handler にログオフ・シャットダウンの合図が届かず、`rt.stop()`（engine.flush・`clean-stop.txt`）が走らないまま終わりうる。design にこの変化の検討が無い
 - 成果物: crates/collector-windows/src/main.rs / openspec/changes/ch37-collector-restart-after-crash/design.md
 - 根拠: main.rs:636-639 の `ctrlc::set_handler`。ctrlc（features `termination`）はコンソールにつながったプロセスにしか合図が届かない。CH37 で収集は `creation_flags(0x0000_0008 | 0x0000_0200)`（main.rs:130）で窓を持たないプロセスになった。記録は次の起動で `close_previous` が閉じるので失うのは最後の保存からの分だけだが、`clean_stop` の付き方が前の版と変わりうる。前の版（`start /min` の窓）で合図が実際に届いていたかは確かめていない（確かさ 2）
 - kind: technical
 - 提案: Windows でログオフ時の扱いを確かめるか、design に変化と受け入れる理由を 1 行書く
+- 処置: fixed D8 —— design D8 に、窓を持たない収集のプロセスには終了の合図が届かずログオフ・シャットダウンで rt.stop() が走らないことと、受け入れる理由（前の版も user32 を読むコンソールのプロセスにはログオフ・シャットダウンの合図が届かない見込み〔確かさ 2〕・失うのは最後の保存からの分・lock: true の生存印なら clean-stop.txt を見ずに始めるので断られない）と反転条件を書いた。main.rs の ctrlc の handler に同じ注釈
 
 ## R33. `stop` の 30 秒の締め切りで、最後に止まった印を見てから頼みを消すまでの間に収集が止まると、「止まりませんでした」・rc=1 になり、自分が書いた `stopped-by-user.txt` も消す（Task 4 F2 が未処置）
 - 成果物: crates/collector-windows/src/stop.rs
 - 根拠: stop.rs:186-191。締め切りの枝は頼みを消して `clear_stopped_by_user` して NotStopped を返し、その直前の確認と消すまでの間に収集が頼みを取って止まった場合を見直さない。結果、10 分以内に定期起動が起こし直す。間は 50ms ほどで稀（確かさ 3）
 - kind: technical
 - 提案: 頼みを消した後に、止まった印とロックをもう一度見て、止まっていれば Stopped にする
+- 処置: fixed D7 —— run_stop の締め切りの見回りで、頼みを**先に**消してから止まった印とロックを見るように並べ替えた（見てから消すまでの隙で止まっても「止めました」にし、印を消さない）。試験 ch37_stop_that_stops_right_at_the_deadline_reports_stopped（締め切りの直前にロックを手放す。前の並びでも通る —— 隙は 1 回の見回りの中にあり、試験で差し込めない）
 
 ## R34. `clear_stopped_by_user` は削除の失敗を `let _` で捨てる。NotFound 以外で消せないと印が残り、定期起動は黙って起こさないままになる（Task 4 F4 が未処置）
 - 成果物: crates/collector-windows/src/stop.rs
 - 根拠: stop.rs:86 `let _ = std::fs::remove_file(path(state_dir, STOPPED_BY_USER));`（確かさ 3）
 - kind: technical
 - 提案: NotFound 以外の失敗はログに 1 行残す
+- 処置: fixed D11 —— clear_stopped_by_user は印が無い・消せたら true、無いこと以外で消せなければログ stopped_by_user_clear_failed を 1 行残して false を返す。試験 ch37_clearing_the_stop_mark_reports_a_failure_other_than_absence（同じ名前のフォルダで消せない）
 
 ## R35. 起動できなかったとき、窓に 1 行でなく 2 行出る。spec は結果を窓に 1 行（Task 5 F2 が未処置）
 - 成果物: crates/collector-windows/src/main.rs
 - 根拠: main.rs:132 の spawn の失敗の `?` と、main.rs:185 付近の `window_line` の後の `bail!` で main が `Err` を返し、`Error: …` がもう 1 行出る（確かさ 4）
 - kind: technical
 - 提案: 窓に書いた後は終了コードだけで終える（`std::process::exit(1)` など）。2 行目が出ないことを試験で固定する
+- 処置: fixed D8 —— launch_collector は spawn（と current_exe）の失敗で窓に window_line(None) の 1 行だけ出して exit(1)、結果が始めた・断った以外のときも Err を返さず exit(1) で終える（`Error: …` の 2 行目を出さない）。runtime_windows の ch37_manual_start_failure_notifies_the_reason_kind に「起動できの文が 1 回・Error が無い」、R23 の試験に「Error が無い」を足した（Windows の CI が走らせる）
 
 ## R36. 判定の結果を受ける match が受け皿 `_ => StartOutcome::AlreadyRunning` のままで、`Decision` に変種が増えると黙って「もう動いています」になる（Task 2 F2 が未処置）
 - 成果物: crates/collector-windows/src/main.rs
 - 根拠: main.rs:512（確かさ 4）
 - kind: technical
 - 提案: 受け皿を外し、変種を全部書く
+- 処置: fixed D9 —— run の判定の match から受け皿を外し、Decision の 4 つの変種を全部書いた（Start は Ok、断る 3 つは対応する StartOutcome の Err）。変種が増えるとコンパイルが落ちる
 
 ## R37. `scheduled_is_idle` は台本の読みの失敗を `.ok().flatten()` で捨て、既定の置き場を見に行く。既定でない置き場の利用者では `NeverCollected` になり、ログも無いまま定期起動が効かない。関数の doc（読めないときは通常の起動へ進める）とも食い違う（Task 6 F1 が一部未処置）
 - 成果物: crates/collector-windows/src/main.rs
 - 根拠: main.rs:190-193（doc は :190、`read_startup_script(channel).ok().flatten()` は :193）。稀（確かさ 3）
 - kind: technical
 - 提案: 台本を読めないときは doc どおり通常の起動へ進めるか、少なくともログに 1 行残す
+- 処置: fixed D11 —— 判定を schedule::scheduled_idle に移し、自動起動の台本を読めないとき（と置き場・ロックを読めないとき）は何もしない側に倒さず None（通常の起動へ進み、Config::from_launch が理由を出す）にした。main の scheduled_is_idle はそれを呼ぶだけ。試験 ch37_scheduled_start_proceeds_when_the_autostart_script_cannot_be_read（台本が読めたら既定の置き場で NeverCollected、読めなければ None）
 
 ## R38. 文書が今の実装からずれている
 - 成果物: crates/collector-windows/README.md / openspec/changes/ch37-collector-restart-after-crash/premises.md / openspec/changes/ch37-collector-restart-after-crash/tasks.md
 - 根拠: (1) README:69 の「次に手で起動するまで」—— 印を消すのは手での起動・自動起動・更新の 3 つ（Task 9 F2 が未処置）。(2) premises P11 は本文に「試していない」と書きながら確かさ 4（Task 8 F3）。(3) premises P12 は前提（窓が一瞬出る）が当たっていたのに「外れた」と書く（Task 8 F2）。(4) tasks.md 6.1 が `/SC MINUTE /TR` の形のまま（R20 で `/XML`）。(5) tasks.md の Global Constraints の名前の一覧に `launcher.rs`・`start_notice.rs` とログの種別 `stopped_by_user`・`stop_request_unreadable`・`previous_updater_start`・`autostart_refresh_failed` が無い（Task 5 F4・Task 6 F4）（確かさ 4）
 - kind: technical
 - 提案: それぞれ今の実装に合わせて書き直す
+- 処置: fixed premises.md —— (1) README の「次に手で起動するまで」を「手で起動するか、ログオンの自動起動か更新で収集を始めるまで」に。(2) P11 の確かさを「2（前提そのものは試していない。選んだ形で窓が開くことは 4）」に。(3) P12 を「当たった（窓が作られた）ので conhost --headless を介する形へ替えた」に。(4) tasks.md 6.1 の文を /XML の登録の形に（検証の行は変えていない）。(5) Global Constraints の名前の一覧に launcher.rs・start_notice.rs とログの種別 stopped_by_user・stop_request_unreadable・previous_updater_start・autostart_refresh_failed（とこの回に足した stopped_by_user_clear_failed・update_lock_unreadable）を足した。8.2・8.3 の P12・P14 の grep は今も rc=0
 
 ## R39. Q4 の枝（`handoff_ack_is_after`）は R22 の後、本番の道では通らなくなった。試験は `Interactive` で判定を固定していて本番の道を見ていない。注釈「ただし止まった印が…」は `--update` の例外に読める（Task 11 F2 を含む）
 - 成果物: crates/collector-windows/src/launch.rs
 - 根拠: launch.rs:183-189。前の版の更新の窓が起こす新しい版は R22 で `StartKind::Update` になり、`handoff_ack_is_after` に来る前に Update の例外で始まる。試験 `ch37_handoff_ack_after_lockless_alive_marker_lets_the_new_one_start` は `Interactive`。本人の決定（新しい版は断らずに始める）は R22 の道で満たされているので害は無い（確かさ 3）
 - kind: technical
 - 提案: 注釈を分け、Q4 の決定を主に守っているのが R22 の道だと書く。R22 の道（`started_by_previous_updater` → Update）で Q4 の Scenario を固定する試験があるかを確かめ、無ければ足す
+- 処置: fixed D9 —— launch.rs の注釈を分け、Q4 の決定を本番で主に守っているのは R22 の道（started_by_previous_updater → 更新の起動の例外）で、handoff_ack_is_after は更新の起動に当たらない形で起こされたときの備えだと書いた。Scenario の試験 ch37_handoff_ack_after_lockless_alive_marker_lets_the_new_one_start に、同じ置き場の状態から started_by_previous_updater → start_kind → launch_kind が Update になり decide が Start を返す本番の道を足した
 
 ## R40. 更新の窓まわりの小さな残り（Task 7 F2・F3・F4 が未処置）
 - 成果物: crates/collector-windows/src/update_apply.rs
 - 根拠: update_apply.rs:357-361。(F2) `try_acquire_lock` の Err を記録せずに「動いていない」へ倒す。(F3) 「動いていないときは生存印を残す（D6）」を固定する試験が無い（R21 の前提）。(F4) `alive_path().parent()` の回り道が残る（確かさ 3）
 - kind: technical
 - 提案: Err はログに残す。D6 の挙動を試験で固定する。回り道は置き場の path を直接使う
+- 処置: fixed D6 —— (F2) collector_is_running は try_acquire_lock の Err をログ update_lock_unreadable に 1 行残す。(F3) 頼む部分を request_handoff_if_running に切り出し、試験 ch37_update_keeps_the_alive_marker_when_the_collector_is_not_running で「動いていなければ生存印を残し頼みを書かない・動いていれば消して頼む」を固定した。(F4) alive_path().parent() の回り道をやめ layout.state_dir を直接使う

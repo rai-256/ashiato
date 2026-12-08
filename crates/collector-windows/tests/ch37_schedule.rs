@@ -145,3 +145,27 @@ fn ch37_scheduled_gate_idles_in_three_cases_and_creates_nothing_first() {
     std::fs::write(dir.join("stopped-by-user.txt"), "").unwrap();
     assert_eq!(gate(&dir).unwrap(), Some(Idle::StoppedByUser));
 }
+
+#[test]
+fn ch37_scheduled_start_proceeds_when_the_autostart_script_cannot_be_read() {
+    // 台本を読めないときは、既定の置き場を見て「一度も収集していない」と黙って終わらず、通常の起動へ進める（review/code.md R37）
+    use ashiato_collector_windows::schedule::scheduled_idle;
+    let tmp = tempfile::tempdir().unwrap();
+    let local = tmp.path().display().to_string();
+    let get = |k: &str| (k == "LOCALAPPDATA").then(|| local.clone());
+    // 台本が無い（読めた）: 既定の置き場に last-seen が無いので何もしない
+    assert_eq!(
+        scheduled_idle(&[], get, Ok(None), Channel::Official),
+        Some((tmp.path().join("ashiato/collector"), Idle::NeverCollected))
+    );
+    // 台本を読めない: 進む
+    assert_eq!(
+        scheduled_idle(
+            &[],
+            get,
+            Err(anyhow::anyhow!("読めない")),
+            Channel::Official
+        ),
+        None
+    );
+}

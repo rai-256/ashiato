@@ -482,6 +482,28 @@ fn ch37_handoff_ack_after_lockless_alive_marker_lets_the_new_one_start() {
     let dir = tempfile::tempdir().unwrap();
     write_alive(dir.path(), false, 2);
     write_ack(dir.path(), 1);
+    // 本番の道（review/code.md R22・R39）: 前の版の更新の窓が版ごとの置き場の新しい版を引数なしで起こすと、
+    // 起動の種類は更新になり、この置き場の状態から断らずに始める（Q4 の決定を主に守っているのはこの道）
+    {
+        use ashiato_collector_windows::launcher::{start_kind, started_by_previous_updater};
+        let staged = dir
+            .path()
+            .join("versions/0.6.0/ashiato-collector-windows.exe");
+        let state_text = dir.path().display().to_string();
+        let env = |k: &str| match k {
+            "ASHIATO_STATE_DIR" => Some(state_text.clone()),
+            "ASHIATO_DEVICE_ID" => Some("pc-01".to_owned()),
+            _ => None,
+        };
+        let no_args = vec!["ashiato-collector-windows.exe".to_owned()];
+        let previous = started_by_previous_updater(&no_args, &staged, dir.path(), &env);
+        assert!(previous);
+        let kind = start_kind(&no_args, previous).launch_kind();
+        assert_eq!(kind, LaunchKind::Update);
+        let d = legacy(dir.path(), 2, true, kind);
+        assert!(matches!(d, Decision::Start(_)), "{d:?}");
+    }
+    // 引数を持つ起動（窓を持つ手での起動など）でも、止まった印が生存印より後なら始める（D9 の 1 つ目の例外）
     let d = legacy(dir.path(), 2, true, LaunchKind::Interactive);
     assert!(matches!(d, Decision::Start(_)), "{d:?}");
     drop(d);

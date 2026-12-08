@@ -82,8 +82,20 @@ pub fn serve_stop_request(
 }
 
 /// 手での起動・`--autostart`・`--update` の起動が収集を始めたときに、わざと止めた印を消す。
-pub fn clear_stopped_by_user(state_dir: &Path) {
-    let _ = std::fs::remove_file(path(state_dir, STOPPED_BY_USER));
+/// 印が無い・消せたら `true`。無いこと以外の理由で消せなければログに 1 行残して `false`
+/// （印が残ると定期起動は起こさないままになるので、黙らない。review/code.md R34）。
+pub fn clear_stopped_by_user(state_dir: &Path) -> bool {
+    match std::fs::remove_file(path(state_dir, STOPPED_BY_USER)) {
+        Ok(()) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        Err(_) => {
+            tracing::warn!(
+                "{}",
+                crate::telemetry::line("stopped_by_user_clear_failed", None, None, None)
+            );
+            false
+        }
+    }
 }
 
 /// ロックを取って収集を始めると決めた後の「わざと止めた」印の扱い（D3 の表・D11）。始めてよければ `true`。
@@ -93,7 +105,8 @@ pub fn settle_stopped_by_user(state_dir: &Path, kind: crate::launch::LaunchKind)
     if kind == crate::launch::LaunchKind::Scheduled {
         return !is_stopped_by_user(state_dir);
     }
-    clear_stopped_by_user(state_dir);
+    // 消せなくても始める（利用者が起動した。消せなかったことはログに残る）
+    let _ = clear_stopped_by_user(state_dir);
     true
 }
 
@@ -116,11 +129,11 @@ pub enum StopOutcome {
 }
 
 impl StopOutcome {
-    /// 窓に出す文。
+    /// 窓に出す文。動いていないときは、定期起動からも起こさないことまで出す（spec の `stop` の Requirement。review/code.md R30）。
     pub fn message(self) -> &'static str {
         match self {
             Self::Stopped => "止めました",
-            Self::NotRunning => "動いていません",
+            Self::NotRunning => NOT_RUNNING_TEXT,
             Self::NotStopped => "止まりませんでした",
         }
     }
@@ -159,7 +172,7 @@ pub fn run_stop(state_dir: &Path, wait: Duration, env: &dyn Env) -> Result<StopO
         .context("止める頼みを書けない");
     if let Err(error) = written {
         if !had_mark {
-            clear_stopped_by_user(state_dir);
+            let _ = clear_stopped_by_user(state_dir); // 消せなければログに残る
         }
         return Err(error);
     }
@@ -168,6 +181,12 @@ pub fn run_stop(state_dir: &Path, wait: Duration, env: &dyn Env) -> Result<StopO
         .max(Duration::from_millis(1));
     let mut waited = Duration::ZERO;
     loop {
+        // 締め切りでは頼みを**先に**消してから、止まったかを最後にもう一度見る。見てから消すまでの間に
+        // 収集が頼みを受けて止まっても「止まりませんでした」にせず、自分が書いた印も消さない（review/code.md R33）
+        let deadline = waited >= wait;
+        if deadline {
+            let _ = std::fs::remove_file(path(state_dir, REQUEST));
+        }
         let acknowledged = ack.exists();
         // 応答が無くても、ロックが取れれば収集のプロセスは終わっている（R24）
         let gone = !acknowledged
@@ -183,10 +202,9 @@ pub fn run_stop(state_dir: &Path, wait: Duration, env: &dyn Env) -> Result<StopO
             write_stopped_by_user(state_dir, STOPPED_TEXT)?;
             return Ok(StopOutcome::Stopped);
         }
-        if waited >= wait {
-            let _ = std::fs::remove_file(path(state_dir, REQUEST));
+        if deadline {
             if !had_mark {
-                clear_stopped_by_user(state_dir);
+                let _ = clear_stopped_by_user(state_dir); // 消せなければログに残る
             }
             return Ok(StopOutcome::NotStopped);
         }

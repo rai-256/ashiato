@@ -168,6 +168,22 @@ pub fn gate(state_dir: &Path) -> std::io::Result<Option<Idle>> {
     Ok(None)
 }
 
+/// 定期起動の入口の判定（`main` が設定を読む・ログを作る前に呼ぶ）。何もしないなら置き場と理由を返す。
+/// 自動起動の台本・置き場・ロックを読めないときは何もしない側に倒さず `None`（通常の起動へ進め、
+/// そちらが理由を出す）。台本を読めないまま既定の置き場を見ると、既定でない置き場の利用者では
+/// 「一度も収集していない」と読んで黙って起こさなくなる（review/code.md R37）。
+pub fn scheduled_idle(
+    args: &[String],
+    get: impl Fn(&str) -> Option<String>,
+    startup_script: anyhow::Result<Option<String>>,
+    channel: ashiato_build_stamp::Channel,
+) -> Option<(std::path::PathBuf, Idle)> {
+    let script = startup_script.ok()?;
+    let dir = crate::config::read_state_dir(args, get, script.as_deref(), channel).ok()?;
+    let idle = gate(&dir).ok()??;
+    Some((dir, idle))
+}
+
 /// タスクを登録する。失敗は呼び手がログ `schedule_register_failed` に残す。
 /// 中身は一時フォルダに書いたファイルで渡し、登録の後に消す。
 #[cfg(windows)]

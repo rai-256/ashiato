@@ -50,6 +50,11 @@ fn ch37_stop_when_not_running_touches_no_marker() {
 
     assert_eq!(outcome, StopOutcome::NotRunning);
     assert_eq!(outcome.exit_code(), 0);
+    // 窓の文（main.rs が `message()` をそのまま出す）も長い文に固定する（review/code.md R30）
+    assert_eq!(
+        outcome.message(),
+        "動いていません。次に手で起動するまで、定期起動からは起こしません"
+    );
     assert_eq!(
         std::fs::read(dir.path().join("last-seen.txt")).unwrap(),
         seen
@@ -265,4 +270,53 @@ fn ch37_unanswered_stop_keeps_an_earlier_mark() {
     let outcome = run_stop(dir.path(), Duration::from_millis(200), &SystemEnv).unwrap();
     assert_eq!(outcome, StopOutcome::NotStopped);
     assert!(dir.path().join(STOPPED_BY_USER).exists());
+}
+
+/// 待つ間の眠りを数え、最後の眠りで収集のプロセスの終わり（ロックを手放す）を起こす。
+struct ReleaseAtLastSleep {
+    lock: std::cell::RefCell<Option<std::fs::File>>,
+    sleeps_left: std::cell::Cell<u32>,
+}
+
+impl ashiato_collector_windows::launch::Env for ReleaseAtLastSleep {
+    fn now(&self) -> chrono::DateTime<Utc> {
+        Utc::now()
+    }
+    fn sleep(&self, _d: Duration) {
+        let left = self.sleeps_left.get().saturating_sub(1);
+        self.sleeps_left.set(left);
+        if left == 0 {
+            self.lock.borrow_mut().take();
+        }
+    }
+}
+
+#[test]
+fn ch37_stop_that_stops_right_at_the_deadline_reports_stopped() {
+    // 締め切りの見回りで止まっていれば「止めました」にし、書いた印を残す（review/code.md R33）
+    let dir = tempfile::tempdir().unwrap();
+    let env = ReleaseAtLastSleep {
+        lock: std::cell::RefCell::new(Some(try_acquire_lock(dir.path()).unwrap().unwrap())),
+        // 200ms を 50ms ごと: 4 回目の眠りの後が締め切り
+        sleeps_left: std::cell::Cell::new(4),
+    };
+    let outcome = run_stop(dir.path(), Duration::from_millis(200), &env).unwrap();
+    assert_eq!(outcome, StopOutcome::Stopped);
+    assert!(dir.path().join(STOPPED_BY_USER).exists());
+    // 締め切りでは頼みを消している
+    assert!(!dir.path().join(REQUEST).exists());
+}
+
+#[test]
+fn ch37_clearing_the_stop_mark_reports_a_failure_other_than_absence() {
+    // 無いのは失敗でない。消せないときは false（ログに 1 行。review/code.md R34）
+    use ashiato_collector_windows::stop::clear_stopped_by_user;
+    let dir = tempfile::tempdir().unwrap();
+    assert!(clear_stopped_by_user(dir.path()));
+    std::fs::write(dir.path().join(STOPPED_BY_USER), "印").unwrap();
+    assert!(clear_stopped_by_user(dir.path()));
+    assert!(!dir.path().join(STOPPED_BY_USER).exists());
+    // 同じ名前のフォルダは remove_file で消せない
+    std::fs::create_dir(dir.path().join(STOPPED_BY_USER)).unwrap();
+    assert!(!clear_stopped_by_user(dir.path()));
 }

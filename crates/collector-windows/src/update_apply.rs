@@ -192,17 +192,7 @@ fn run_update_inner<R: BufRead, W: Write>(
     // A collector that is not running cannot consume a handoff.  Its live
     // marker is refreshed while it runs, so a stale marker from a closed or
     // crashed process must not make an update wait for an acknowledgement.
-    let collector_was_running = collector_is_running(&layout);
-    let _ = std::fs::remove_file(layout.ack_path());
-    if collector_was_running {
-        // 動いている収集アプリに止まるよう頼むときだけ生存印を消す。落ちた後の印は残す（CH37 D6）
-        let _ = std::fs::remove_file(layout.alive_path());
-        crate::fsutil::atomic_write(
-            &layout.handoff_path(),
-            &serde_json::to_vec(&Handoff {
-                version: latest.to_owned(),
-            })?,
-        )?;
+    if request_handoff_if_running(&layout, latest)? {
         wait_for_ack(&layout, WAIT_FOR_ALIVE)?;
     }
     writeln!(output, "配布物を照らしています")?;
@@ -349,19 +339,40 @@ pub fn wait_for_alive(
     Ok(false)
 }
 
+/// 収集アプリが動いていれば、生存印を消して止まるよう頼む（頼んだら `true`）。動いていなければ生存印を残す ——
+/// 落ちた後の印を残し、新しい版を起こした後の生存印だけを数える（CH37 D6・review/code.md R21）。
+fn request_handoff_if_running(layout: &UpdateLayout, latest: &str) -> Result<bool> {
+    let running = collector_is_running(layout);
+    let _ = std::fs::remove_file(layout.ack_path());
+    if !running {
+        return Ok(false);
+    }
+    let _ = std::fs::remove_file(layout.alive_path());
+    crate::fsutil::atomic_write(
+        &layout.handoff_path(),
+        &serde_json::to_vec(&Handoff {
+            version: latest.to_owned(),
+        })?,
+    )?;
+    Ok(true)
+}
+
 /// `collector.lock` にロックを掛けてみて取れなければ、収集アプリは動いている（取れたらすぐ手放す。CH37 D6）。
 /// ロックを持つ版の生存印（`lock: true`）の時刻では決めない。ロックを持たない前の版の生存印が
 /// 120 秒より新しければ、その版が動いているとみなして止まるよう頼む（起動の判定 D9 の 1 つ目と同じ。review/code.md R14）。
 fn collector_is_running(layout: &UpdateLayout) -> bool {
-    let state_dir = layout.alive_path().parent().map(Path::to_path_buf);
-    let Some(state_dir) = state_dir else {
-        return false;
-    };
-    // 取れたファイルはここで手放す。置き場を開けないときは動いているとみなさない（頼む相手がいない）。
-    if matches!(crate::launch::try_acquire_lock(&state_dir), Ok(None)) {
-        return true;
+    let state_dir = &layout.state_dir;
+    // 取れたファイルはここで手放す。置き場を開けないときは動いているとみなさない（頼む相手がいない）が、
+    // 黙らずにログに 1 行残す（review/code.md R40）
+    match crate::launch::try_acquire_lock(state_dir) {
+        Ok(None) => return true,
+        Ok(Some(_released)) => {}
+        Err(_) => tracing::warn!(
+            "{}",
+            crate::telemetry::line("update_lock_unreadable", None, None, None)
+        ),
     }
-    read_alive(&state_dir).is_some_and(|a| {
+    read_alive(state_dir).is_some_and(|a| {
         !a.lock
             && Utc::now()
                 .signed_duration_since(a.at)
@@ -614,6 +625,28 @@ mod tests {
         assert!(collector_is_running(&layout));
         drop(held);
         assert!(!collector_is_running(&layout));
+    }
+
+    #[test]
+    fn ch37_update_keeps_the_alive_marker_when_the_collector_is_not_running() {
+        // 動いていないときは生存印を消さず、頼みも書かない。動いていれば消して頼む（D6・review/code.md R40）
+        let dir = tempfile::tempdir().unwrap();
+        let layout = UpdateLayout::new(dir.path());
+        let lock = crate::launch::try_acquire_lock(dir.path())
+            .unwrap()
+            .unwrap();
+        write_alive(dir.path(), "0.4.0", Some(&lock)).unwrap();
+        drop(lock);
+        assert!(!request_handoff_if_running(&layout, "0.5.0").unwrap());
+        assert!(layout.alive_path().exists());
+        assert!(!layout.handoff_path().exists());
+        let held = crate::launch::try_acquire_lock(dir.path())
+            .unwrap()
+            .unwrap();
+        assert!(request_handoff_if_running(&layout, "0.5.0").unwrap());
+        assert!(!layout.alive_path().exists());
+        assert!(layout.handoff_path().exists());
+        drop(held);
     }
 
     #[test]

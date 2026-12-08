@@ -2184,6 +2184,14 @@ fn ch37_manual_start_failure_notifies_the_reason_kind() {
     std::fs::write(sb.state_root().join("exclusions.json"), b"{broken").unwrap();
     let out = sb.run(&[]);
     assert!(out.code.is_some_and(|c| c != 0), "{out:?}");
+    // 窓の結果は 1 行だけ（`Error: …` の 2 行目が出ない。review/code.md R35）
+    assert_eq!(
+        out.text.matches("収集アプリを起動でき").count(),
+        1,
+        "{}",
+        out.text
+    );
+    assert!(!out.text.contains("Error"), "{}", out.text);
     let toasts = sb.toasts();
     assert_eq!(toasts.len(), 1, "{toasts:?}");
     assert!(
@@ -2210,6 +2218,7 @@ fn ch37_manual_start_that_cannot_write_the_alive_marker_notifies_the_failure() {
         "{}",
         out.text
     );
+    assert!(!out.text.contains("Error"), "{}", out.text);
     let toasts = sb.toasts();
     assert_eq!(toasts.len(), 1, "{toasts:?}");
     assert!(toasts[0].contains("state_dir_unavailable"), "{toasts:?}");
@@ -2602,8 +2611,7 @@ fn ch37_stop_while_not_running_keeps_the_scheduled_start_off() {
     assert_eq!(out.code, Some(0), "{}", out.text);
     assert!(
         out.text
-            .contains("動いていません。次に手で起動するまで、定期起動からは起こしません")
-            || out.text.contains("動いていません"),
+            .contains("動いていません。次に手で起動するまで、定期起動からは起こしません"),
         "{}",
         out.text
     );

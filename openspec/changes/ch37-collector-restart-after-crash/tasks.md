@@ -20,8 +20,9 @@
 - **Q1・Q2 に依る部分には【Q1】【Q2】の印を付けた**（design の「答えに依る部分」の表）。印の無い部分は答えに依らない
 - **名前は統一する**（design D3・D7・D8・D10・D14）: ロック `collector.lock`、生存印の欄 `lock`、止める頼み `stop-request.json`・`stop-request.ack.json`、わざと止めた印 `stopped-by-user.txt`、
   起動の結果 `launch-result-<番号>.json`、引数 `--collect`・`--update`・`--autostart`・`--scheduled`・副命令 `stop`、通知の札 `collector-start`、
-  ログの種別 `already_running`（今のまま）・`collector_unresponsive`・`start_notice_unavailable`・`schedule_register_failed`、
-  タスク `ashiato-collector`・`ashiato-collector-dev`、新しいモジュール `launch.rs`（起動の判定とロック）・`stop.rs`・`schedule.rs`、試験の名前の接頭辞 `ch37_`、
+  ログの種別 `already_running`（今のまま）・`collector_unresponsive`・`start_notice_unavailable`・`schedule_register_failed`
+  （実装で足したもの: `stopped_by_user`・`stop_request_unreadable`・`previous_updater_start`・`autostart_refresh_failed`・`stopped_by_user_clear_failed`・`update_lock_unreadable`。review/code.md R38）、
+  タスク `ashiato-collector`・`ashiato-collector-dev`、新しいモジュール `launch.rs`（起動の判定とロック）・`stop.rs`・`schedule.rs`（実装で足したもの: `launcher.rs`（起こした側）・`start_notice.rs`（起動の種類と通知の文））、試験の名前の接頭辞 `ch37_`、
   試験の差し込み `ASHIATO_COLLECTOR_TEST_ALIVE_WATCH_MS`・`ASHIATO_COLLECTOR_TEST_LOCK_WAIT_MS`・`ASHIATO_COLLECTOR_TEST_TASK_NAME`・`ASHIATO_COLLECTOR_TEST_TOAST_LOG`・`ASHIATO_COLLECTOR_TEST_VERSION`
 - **試験の差し込みは試験の組み立て（`cfg(ashiato_test_build)`）でだけ読む**。`tools/release/check-artifacts.sh` の「配る組み立てに無い」一覧に 5 つの名前を足す
 - **止まっていた期間の印 `last-seen.txt` の書き方・読み方と、止まっていた期間の記録の作り方を変えない**（design D4）。`marker.rs` の公開の関数の形を変えない
@@ -91,7 +92,8 @@
 
 ## Task 6: 【Q2】定期起動のタスク（`schedule.rs`）
 
-- [x] 6.1 収集のプロセスがロックを取って収集を始めた後に、`schtasks.exe /Create /F /SC MINUTE /MO 10 /TN <名前> /TR "\"<今の実行ファイル>\" --scheduled"` を走らせる（`/RU` なし。design D10（仮）・D13（仮））。
+- [x] 6.1 収集のプロセスがロックを取って収集を始めた後に、`schtasks.exe /Create /F /TN <名前> /XML <一時ファイル>` を走らせる（`/RU` なし。XML は 10 分ごと・`conhost.exe --headless "<今の実行ファイル>" --scheduled`・`InteractiveToken`。design D10（仮）・D13（仮）。
+  前は `/SC MINUTE /MO 10 /TR …` の形だった。review/code.md R20 で `/XML` に替えた・R38）。
   名前は正式版 `ashiato-collector`・開発版 `ashiato-collector-dev`。`--config-from-env` を付けたときは登録しない。試験の組み立ては `ASHIATO_COLLECTOR_TEST_TASK_NAME` があるときだけその名前で登録する。失敗はログ `schedule_register_failed` で、収集を続ける。
   `schtasks_program()` は `%SystemRoot%\System32\schtasks.exe` の固定のパスを返し、引数を組む関数は純粋な関数にする。
   `--scheduled` の起動は、`Config::from_launch` と `init_logging` より前に、書き込みを伴わない置き場の読み（環境 → 自動起動の台本の行 → `%LOCALAPPDATA%\ashiato\collector`）で D11 の 3 つの条件を見る（`config.rs` の置き場を決める処理を、読みと作る処理に分ける）。
@@ -158,7 +160,8 @@
 Scenario ではない —— 機械が全部の Scenario を見る。ここは本人の PC で、結果は確認バッチが `premises.md` に書く。
 
 - [ ] 10.1 **本人の PC で入れ替える**: 本人の PC に今入っている版から、この change の版へ更新の窓（`update`）で入れ替え、収集アプリが動き出すこと、自動起動の台本の起動の行に `--autostart` が付くこと、
-  【Q1】窓が出ないこと、【Q2】タスク スケジューラに `ashiato-collector` が今の実行ファイルを指して登録されていることを見る。
+  【Q1】窓が出ないこと、【Q2】タスク スケジューラに `ashiato-collector` が今の実行ファイルを指して登録されていること（`schtasks /Query /TN ashiato-collector`）と、
+  置き場の `collector.log` に `schedule_register_failed` が無いことを見る（`/XML` の登録が本人の権限で通ること。review/code.md R31）。
   前の版の更新の窓から上がる最初の 1 回は機械の試験では通らない（試験は両方がこの change の版。design D6（仮）の Risks）
   > 物理: realdata —— 本人の PC に入っている前の版の更新の窓は、試験の組み立てでは作れない
 - [ ] 10.2 **本人の操作で確かめる**: 手で起動すると「収集を始めました」が出て、もう一度起動すると「収集アプリはもう動いています」の通知が出ること。

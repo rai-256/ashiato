@@ -99,7 +99,7 @@ fn start_kind(args: &[String], cfg: &c02::config::Config) -> c02::start_notice::
     c02::launcher::start_kind(args, previous_updater)
 }
 
-/// 窓を持たない収集のプロセスを起こし、結果を窓に 1 行出して終わる（D8）。
+/// 窓を持たない収集のプロセスを起こし、結果を窓に 1 行出して終わる（D8）。起動できなければ終了コード 1 で終わる。
 /// `then_setup` なら、結果を出した後も終わらずに窓で設定の文字列を受け取る（収集のプロセスは標準入力を持たない）。
 #[cfg(windows)]
 fn launch_collector(
@@ -119,18 +119,25 @@ fn launch_collector(
         launcher::RESULT_KEEP,
     );
     let id = LaunchId::generate();
-    let mut child = std::process::Command::new(std::env::current_exe()?)
-        .args(args.iter().skip(1))
-        .arg(launcher::COLLECT_ARG)
-        .arg(id.as_arg())
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP（窓を閉じても止まらない）
-        .creation_flags(0x0000_0008 | 0x0000_0200)
-        .spawn()
-        .map_err(|_| anyhow::anyhow!("収集アプリを起動できませんでした（不明）"))?;
+    let child = std::env::current_exe().and_then(|exe| {
+        std::process::Command::new(exe)
+            .args(args.iter().skip(1))
+            .arg(launcher::COLLECT_ARG)
+            .arg(id.as_arg())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP（窓を閉じても止まらない）
+            .creation_flags(0x0000_0008 | 0x0000_0200)
+            .spawn()
+    });
     let mut stdout = std::io::stdout();
+    let Ok(mut child) = child else {
+        // 窓に 1 行だけ出して終わる（`Err` を返すと `Error: …` がもう 1 行出る。review/code.md R35）
+        use std::io::Write as _;
+        let _ = writeln!(stdout, "{}", launcher::window_line(None));
+        std::process::exit(1);
+    };
     let waited = launcher::await_result(
         &cfg.state_dir,
         &id,
@@ -179,31 +186,29 @@ fn launch_collector(
             }
         }
     }
-    if ok {
-        Ok(())
-    } else {
-        anyhow::bail!("収集アプリを起動できなかった")
+    if !ok {
+        // 結果の 1 行は上で出した。`Err` を返すと 2 行目が出るので終了コードだけで終える（R35）
+        std::process::exit(1);
     }
+    Ok(())
 }
 
 /// 定期起動が何もしない場合（D11）か。設定を読む・ログを作る前に、書き込みを伴わない読みで見る。
-/// 置き場を読めないときは何もしない側に倒さず、通常の起動へ進める（そちらが理由を出す）。
+/// 台本・置き場を読めないときは何もしない側に倒さず、通常の起動へ進める（そちらが理由を出す。R37）。
 fn scheduled_is_idle(args: &[String], channel: ashiato_build_stamp::Channel) -> bool {
-    use c02::schedule::{gate, Idle};
-    let script = c02::autostart::read_startup_script(channel).ok().flatten();
-    let Ok(dir) = c02::config::read_state_dir(
+    use c02::schedule::{scheduled_idle, Idle};
+    let Some((dir, idle)) = scheduled_idle(
         args,
         |key| std::env::var(key).ok(),
-        script.as_deref(),
+        c02::autostart::read_startup_script(channel),
         channel,
     ) else {
         return false;
     };
-    let line = match gate(&dir) {
-        Ok(None) | Err(_) => return false,
-        Ok(Some(Idle::NeverCollected)) => return true,
-        Ok(Some(Idle::StoppedByUser)) => "stopped_by_user",
-        Ok(Some(Idle::AlreadyRunning)) => "already_running",
+    let line = match idle {
+        Idle::NeverCollected => return true,
+        Idle::StoppedByUser => "stopped_by_user",
+        Idle::AlreadyRunning => "already_running",
     };
     init_logging(&dir);
     tracing::info!("{}", c02::telemetry::line(line, Some(1), None, None));
@@ -469,7 +474,9 @@ fn run(
             anyhow::bail!("収集アプリを起動できなかった");
         }
     };
-    let lock = match decision {
+    let log_kind = decision.log_kind();
+    // 変種を全部書く（受け皿を置くと、増えた変種が黙って「もう動いています」になる。review/code.md R36）
+    let started = match decision {
         Decision::Start(file) => {
             // 手で起こした・自動起動・更新の起動は、わざと止めた印を消して収集を始める。
             // 定期起動は印を消さず、ロックを取った後に印があれば始めない（D11。review/code.md R9）
@@ -500,17 +507,18 @@ fn run(
                     tracing::warn!(error = %c02::telemetry::error_kind(&error), "起動の結果を書けない");
                 }
             }
-            file
+            Ok(file)
         }
-        refused => {
-            if let Some(log_kind) = refused.log_kind() {
+        Decision::AlreadyRunning => Err(StartOutcome::AlreadyRunning),
+        Decision::MaybePreviousVersion => Err(StartOutcome::MaybePreviousVersion),
+        Decision::Unresponsive => Err(StartOutcome::Unresponsive),
+    };
+    let lock = match started {
+        Ok(file) => file,
+        Err(outcome) => {
+            if let Some(log_kind) = log_kind {
                 tracing::info!("{}", c02::telemetry::line(log_kind, Some(1), None, None));
             }
-            let outcome = match refused {
-                Decision::MaybePreviousVersion => StartOutcome::MaybePreviousVersion,
-                Decision::Unresponsive => StartOutcome::Unresponsive,
-                _ => StartOutcome::AlreadyRunning,
-            };
             refuse(kind, &outcome, channel, &cfg.state_dir, launch_id.as_ref());
             return Ok(());
         }
@@ -634,6 +642,8 @@ fn collect(
     let stop = std::sync::Arc::new(AtomicBool::new(false));
     let mut handed_off = false;
     {
+        // 窓のある起動（開発の手での `--collect`）の Ctrl+C 用。窓を持たない収集のプロセスには合図が来ない
+        // （ログオフ・シャットダウンで `rt.stop()` が走らないことは受け入れた。design D8・review/code.md R32）
         let stop = std::sync::Arc::clone(&stop);
         let _ = ctrlc::set_handler(move || stop.store(true, Ordering::Relaxed));
     }

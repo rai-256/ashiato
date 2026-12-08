@@ -180,9 +180,13 @@ fn decide_with_lock(
     match alive {
         // 取れた時点で書き手は終わっている。待たずに始める。
         Some(a) if a.lock => Decision::Start(file),
-        // `--update` は更新の窓が前の版を止めた（止まった印を受けた）後に起こすので断らない。
-        // 前の版の見回りは止まる前に生存印を書き直すことがある（review/code.md R13）
-        // ただし止まった印が生存印より後なら、前の版は更新の窓の頼みで止まったと読む（D9 の 1 つ目の例外）
+        // 更新の起動（`--update`）は更新の窓が前の版を止めた（止まった印を受けた）後に起こすので断らない。
+        // 前の版の見回りは止まる前に生存印を書き直すことがある（review/code.md R13）。
+        // 前の版の更新の窓が引数なしで起こした新しい版も更新の起動になる（launcher::started_by_previous_updater。R22）ので、
+        // 深掘り第 3 回 Q4 の決定（断らずに始める）を本番で主に守っているのはこの更新の例外（review/code.md R39）。
+        //
+        // 更新でない起動でも、止まった印が生存印より後なら前の版は更新の窓の頼みで止まったと読む
+        // （D9 の 1 つ目の例外。`handoff_ack_is_after`。更新の起動に当たらない形で起こされたときの備え）
         Some(a)
             if within(now, a.at, PREVIOUS_ALIVE_FRESH)
                 && input.kind != LaunchKind::Update
