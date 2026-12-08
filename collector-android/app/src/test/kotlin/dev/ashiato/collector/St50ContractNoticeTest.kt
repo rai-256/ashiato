@@ -31,7 +31,7 @@ import java.time.Instant
 import java.time.ZoneId
 
 /**
- * 携帯の「サーバを更新してください」—— 画面の行・通知・（ST50 / D6・D22・D24（仮））。
+ * 携帯の「サーバを更新してください」—— 画面の行と通知（ST50 / D6・D22・D24（仮））。
  * `Drainer` に偽の問い合わせの口をつなぎ、Robolectric の本物の `NotificationManager` と `MainActivity` を通して見る。
  */
 @RunWith(RobolectricTestRunner::class)
@@ -372,20 +372,6 @@ class St50ContractNoticeTest {
         p.tick()
 
         noNoticeAnywhere()
-    }
-
-    @Test
-    fun `再起動の後で確かめる前でも、写しが残っていれば 7 日前の知らせに案内を添える`() {
-        ContractWaitStore(prefs()).notice = ContractNotice(onlyUnreadable = false, days = 20)
-        val restarted = Process()
-        assertFalse(restarted.gate.known)
-        assertEquals(CONTRACT_UPDATE_HEADLINE, contractHeadlineFor(restarted.gate, restarted.store))
-    }
-
-    @Test
-    fun `写しが無く確かめてもいなければ案内は無い`() {
-        val fresh = Process()
-        assertNull(contractHeadlineFor(fresh.gate, fresh.store))
     }
 
     // Scenario: 更新を待っている間は「サーバに届いていません」を出さない

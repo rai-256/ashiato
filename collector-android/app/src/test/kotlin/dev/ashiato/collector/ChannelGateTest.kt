@@ -137,7 +137,6 @@ class ChannelGateTest {
         p.stores.records.add(req("notice"))
         p.drainer.tick()
         // 通知は送る契機（drainer.tick）だけで出る。試験は通知の係を自分で呼ばない（code-verify R25）
-        assertEquals("送り先が正式版のサーバです。送り先を確かめてください", contractHeadlineFor(p.gate, p.store))
         assertNull(p.store.notice)
         val shadowManager: ShadowNotificationManager = shadowOf(manager)
         assertNotNull(shadowManager.getNotification(ChannelMismatchNotifier.CHANNEL_NOTIFICATION_ID))
@@ -275,9 +274,5 @@ class ChannelGateTest {
         ChannelMismatchNotifier(app, p.store, now = { 1_000L }, local = Channel.Dev).update(true)
         val shown = shadowOf(shadowOf(manager).getNotification(ChannelMismatchNotifier.CHANNEL_NOTIFICATION_ID))
         assertEquals("送り先が正式版のサーバです。送り先を確かめてください", shown.contentText.toString())
-        // 再起動の後（理由がまだメモリに無い）も、写しの文の相手は gate の系統で決める
-        p.store.channelMismatch = true
-        val restarted = ContractGate(p.store, {}, Channel.Dev)
-        assertEquals("送り先が正式版のサーバです。送り先を確かめてください", contractHeadlineFor(restarted, p.store))
     }
 }

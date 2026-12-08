@@ -11,11 +11,14 @@ import java.time.Instant
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 
 /** 取得元の偽物。渡された間隔を覚える。 */
 class FakeFixSource(private val fail: Boolean) : FixSource {
@@ -661,6 +664,36 @@ class LocationServiceTest {
         start()
 
         assertFalse(mark.exists())
+    }
+
+    /**
+     * 本番の配線: サーバの更新を待っている間は「サーバに届いていません」を出さない（ST50）。
+     * 待ちの写し（再起動の後で、まだ確かめていない状態）を `LocationService` が読んで知らせの理由に渡していることを見る。
+     * 待っていないとき（対照）は同じ条件で出る。
+     */
+    @Test
+    fun `本番の配線で、更新待ちの写しがあると届いていませんは出ず、無ければ出る`() {
+        shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        RetentionPolicy.overrideForTest(RetentionPolicy(activeFromHour = 0, activeUntilHour = 24))
+        try {
+            val control = start()
+            control.outboxForTest.add(fix("a"))
+            control.clock.advance(2 * AgeClock.DAY_MS)
+            control.maintainForTest()
+            assertNotNull("対照: 待っていなければ出る", shadowOf(notifications).getNotification(UndeliveredNotifier.NOTIFICATION_ID))
+            notifications.cancel(UndeliveredNotifier.NOTIFICATION_ID)
+            File(app.filesDir, "outbox/undelivered-on").delete()
+            File(app.filesDir, "undelivered-on").delete()
+
+            ContractWaitStore(app.getSharedPreferences(ContractWaitStore.PREFS, android.content.Context.MODE_PRIVATE)).notice =
+                ContractNotice(onlyUnreadable = false, days = 2)
+            val waiting = start()
+            waiting.clock.advance(2 * AgeClock.DAY_MS)
+            waiting.maintainForTest()
+            assertNull("更新待ちの間は出ない", shadowOf(notifications).getNotification(UndeliveredNotifier.NOTIFICATION_ID))
+        } finally {
+            RetentionPolicy.clearOverrideForTest()
+        }
     }
 }
 
