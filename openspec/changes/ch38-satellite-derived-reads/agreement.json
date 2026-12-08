@@ -1,0 +1,31 @@
+{
+  "status": "accepted",
+  "digest": "b5be1814ee9f897de1e9b0b5ca5ba9cc6090d74889a448b618d88e6de0fe47f1",
+  "head": "4b2b1b96604badd99afb0a1b5a951b4121e156c6",
+  "answers": "deep-answers-1.txt",
+  "picked": "合意する",
+  "notes": [],
+  "at": "2026-12-08T04:55:18Z",
+  "minor_accepted": [
+    {
+      "id": "IMP-01",
+      "severity": "medium",
+      "title": "場所ごとの期間は呼ぶたびに全期間を読み、台帳の行も全期間ぶん増える"
+    },
+    {
+      "id": "IMP-02",
+      "severity": "medium",
+      "title": "滞在を消すと、最後に書いた場所が衛星の答えから消えることがある"
+    },
+    {
+      "id": "IMP-03",
+      "severity": "low",
+      "title": "収集の前から通っていた場所が「初めての場所」に出うる"
+    },
+    {
+      "id": "IMP-04",
+      "severity": "low",
+      "title": "版の値を 1.2 と決め打ちしている衛星は確かめていない"
+    }
+  ]
+}
