@@ -91,7 +91,7 @@
 
 ## Task 6: 【Q2】定期起動のタスク（`schedule.rs`）
 
-- [ ] 6.1 収集のプロセスがロックを取って収集を始めた後に、`schtasks.exe /Create /F /SC MINUTE /MO 10 /TN <名前> /TR "\"<今の実行ファイル>\" --scheduled"` を走らせる（`/RU` なし。design D10（仮）・D13（仮））。
+- [x] 6.1 収集のプロセスがロックを取って収集を始めた後に、`schtasks.exe /Create /F /SC MINUTE /MO 10 /TN <名前> /TR "\"<今の実行ファイル>\" --scheduled"` を走らせる（`/RU` なし。design D10（仮）・D13（仮））。
   名前は正式版 `ashiato-collector`・開発版 `ashiato-collector-dev`。`--config-from-env` を付けたときは登録しない。試験の組み立ては `ASHIATO_COLLECTOR_TEST_TASK_NAME` があるときだけその名前で登録する。失敗はログ `schedule_register_failed` で、収集を続ける。
   `schtasks_program()` は `%SystemRoot%\System32\schtasks.exe` の固定のパスを返し、引数を組む関数は純粋な関数にする。
   `--scheduled` の起動は、`Config::from_launch` と `init_logging` より前に、書き込みを伴わない置き場の読み（環境 → 自動起動の台本の行 → `%LOCALAPPDATA%\ashiato\collector`）で D11 の 3 つの条件を見る（`config.rs` の置き場を決める処理を、読みと作る処理に分ける）。
