@@ -1,0 +1,17 @@
+{
+ "tool": "yomiyasu",
+ "version": "2.4.0",
+ "source": "prose.final.md",
+ "fields": 121,
+ "applied": [
+  "walkthroughs[W2].scene",
+  "walkthroughs[W2].why",
+  "features[pc_unsent].tldr",
+  "features[signal].tldr",
+  "features[notify].tldr",
+  "impact.scope.preconditions[2].text"
+ ],
+ "kept": [],
+ "missing": [],
+ "unknown": []
+}
