@@ -71,3 +71,20 @@
 - R50: `fsutil::atomic_write_stamped` を足し、置き換える前の一時ファイルの時刻を返す。`run_stop_observing` は頼みの時刻をこれで得る（置き換えた後の metadata を読まない）。試験 `fsutil::tests::atomic_write_stamped_returns_the_written_file_time` を足した。収集が隙に頼みを受ける並びを決まって起こす試験は無い（申告どおり）。
 - R51: 収集の `take_stop_request` は受けた頼みを `stop-request.taken.json` へ移す（失敗したら消す）。`stop` の締め切りの accepted は「頼みが NotFound かつ `taken_since(at)`」。試験 `ch37_stop_clears_its_mark_when_another_stop_removed_the_request` を足し、`&& taken_since(state_dir, at)` を外すと FAILED（0 passed; 1 failed）になるのを確かめて戻した。R44 の試験は見回りで `take_stop_request` を呼ぶ形に変えた。古い頼みの試験に taken が残らないことの assert を足した。
 - 走らせたもの: `cargo test -p ashiato-collector-windows --test ch37_stop --lib -- stop atomic_write` → lib 14 passed・ch37_stop 17 passed。`cargo clippy -p ashiato-collector-windows --all-targets -- -D warnings` rc=0。`cargo fmt --check` OK。
+
+## settle（re-review 7 の後）: R52・R53
+
+### R52
+- 変えたもの: `crates/collector-windows/src/stop.rs` の `take_stop_request` を `take_stop_request_moving`（移す 1 歩を差し替えられる口。`#[doc(hidden)]`）に分けた。受けた頼みを `stop-request.taken.json` へ移せなければ、読んだ中身を `fsutil::atomic_write` で受けた頼みとして書いてから頼みを消す。書けなければ `stop_request_taken_unrecorded` をログに 1 行。design D7 に追記。
+- 試験: `crates/collector-windows/tests/ch37_stop.rs` に `ch37_stop_keeps_the_mark_when_the_collector_could_not_move_the_taken_request` を足した（移す 1 歩を常に失敗させ、締め切りで NotStopped・印が残る・受けた頼みがある）。
+- 壊して落ちるか: 書き直しを `if true {`（書かずにログだけ）に替えると `ch37_stop.rs:452`（印が残る）で FAILED。戻して PASS。
+
+### R53
+- 変えたもの: `stop::clear_taken_request` を足し、`main.rs` で `settle_stopped_by_user` が始めてよいと返した直後に呼ぶ（前の回に受けた頼みを消す。NotFound 以外の失敗はログに 1 行 `stop_request_taken_clear_failed` で始める）。design D7 に追記。
+- 試験: `ch37_collection_start_removes_the_previous_taken_request`（関数だけ。main.rs の呼び出しは試験から通せない）。
+
+### 走らせたもの
+- `scripts/quiet-run unit -- cargo test -p ashiato-collector-windows --test ch37_stop` → rc=0、19 passed
+- `scripts/quiet-run clippy -- cargo clippy -p ashiato-collector-windows --all-targets -- -D warnings` → rc=0
+- `scripts/quiet-run unit -- cargo test -p ashiato-collector-windows` → rc=0、全体で 613 passed / 0 failed
+- `python3 scripts/review_triage.py . ch37-collector-restart-after-crash --no-verdict` → triage: OK

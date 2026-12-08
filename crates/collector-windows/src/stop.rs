@@ -43,8 +43,22 @@ fn path(state_dir: &Path, name: &str) -> PathBuf {
 /// `started_at` より前に書かれた頼みは受けずに消す（止まらなかった `stop` の頼みで次の起動が止まらない）。
 /// 受けたら頼みを `stop-request.taken.json` へ移して `true`（応答は `rt.stop()` の後に `acknowledge_stop` で返す）。
 /// ファイルを読めない（ほかのプロセスが一瞬開いている）ときは `Err` を返す。呼び手は収集を止めず、次の見回りで読み直す。
-/// 移せなければ消す。消せなくても受けた頼みは受ける（次の起動は自分の `started_at` より前の頼みとして消す）。
+/// 移せなければ、読んだ中身を受けた頼みとして書いてから頼みを消す（review/code.md R52）。
+/// それも書けなければログに 1 行残し、受けた頼みは受ける（次の起動は自分の `started_at` より前の頼みとして消す）。
 pub fn take_stop_request(state_dir: &Path, started_at: DateTime<Utc>) -> Result<bool> {
+    take_stop_request_moving(state_dir, started_at, &mut |from, to| {
+        std::fs::rename(from, to)
+    })
+}
+
+/// `take_stop_request` の本体。頼みを受けた頼みへ移す 1 歩（`rename`）を差し替えられる: 試験が移せなかったときの
+/// 扱い（R52）を固定するための口。本番は `take_stop_request` だけを使う。
+#[doc(hidden)]
+pub fn take_stop_request_moving(
+    state_dir: &Path,
+    started_at: DateTime<Utc>,
+    rename: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>,
+) -> Result<bool> {
     let request = path(state_dir, REQUEST);
     let bytes = match std::fs::read(&request) {
         Ok(bytes) => bytes,
@@ -53,10 +67,36 @@ pub fn take_stop_request(state_dir: &Path, started_at: DateTime<Utc>) -> Result<
     };
     // 読めない頼みは古いものと同じに扱って消す（残すと毎回の見回りで読み直す）
     let accepted = serde_json::from_slice::<Request>(&bytes).is_ok_and(|r| r.at >= started_at);
-    if !(accepted && std::fs::rename(&request, path(state_dir, REQUEST_TAKEN)).is_ok()) {
-        let _ = std::fs::remove_file(&request);
+    if accepted {
+        let taken = path(state_dir, REQUEST_TAKEN);
+        if rename(&request, &taken).is_ok() {
+            return Ok(true);
+        }
+        // 移せなくても、頼みを消す**前に**受けた頼みを書く: 締め切りで頼みが無いとき、`stop` が
+        // 「ほかの `stop` が消しただけ」と読んで印を消さない（R44 の結末を戻さない。R52）
+        if crate::fsutil::atomic_write(&taken, &bytes).is_err() {
+            tracing::warn!(
+                "{}",
+                crate::telemetry::line("stop_request_taken_unrecorded", None, None, None)
+            );
+        }
     }
+    let _ = std::fs::remove_file(&request);
     Ok(accepted)
+}
+
+/// 収集を始めると決めたときに、前の回に受けた頼み `stop-request.taken.json` を消す（置き場に残し続けない。
+/// review/code.md R53）。前の回の収集はロックを外して終わっているので、その頼みを待つ `stop` は無い。
+/// 無いこと以外の理由で消せなくても始める（時刻で数えるので、残った古い頼みは「受けた」と読まない）。
+pub fn clear_taken_request(state_dir: &Path) {
+    match std::fs::remove_file(path(state_dir, REQUEST_TAKEN)) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => tracing::warn!(
+            "{}",
+            crate::telemetry::line("stop_request_taken_clear_failed", None, None, None)
+        ),
+    }
 }
 
 /// 止まったことを `stop` へ知らせる。`rt.stop()` が終わった後に呼ぶ。

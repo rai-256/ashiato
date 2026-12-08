@@ -665,8 +665,10 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 成果物: crates/collector-windows/src/stop.rs
 - 根拠: crates/collector-windows/src/stop.rs:56（re-review 7 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed D7 —— 収集が受けた頼みを `stop-request.taken.json` へ移せなかったときは、読んだ中身を受けた頼みとして書き（`fsutil::atomic_write`。名前を変えるのと違い新しいファイルを書くので、元の頼みを動かせないだけなら書ける）、**その後で**頼みを消すようにした（`take_stop_request_moving`）。締め切りに頼みが無いとき `taken_since` が受けた頼みを読めるので、印を消す側に倒れない。それも書けなければログに 1 行（`stop_request_taken_unrecorded`）残す。試験 ch37_stop_keeps_the_mark_when_the_collector_could_not_move_the_taken_request（移す 1 歩を差し替えて失敗させる）を足し、書き直しを外すと印の検査で落ちることを確かめた。design D7 に書いた
 
 ## R53. stop-request.taken.json を削除する場所が無く、置き場に残り続ける。時刻で数えるので古いものは効かず害は無いが、置き場に増えるファイルが 1 つ増える。
 - 成果物: crates/collector-windows/src/stop.rs
 - 根拠: crates/collector-windows/src/stop.rs:22（re-review 7 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed D7 —— 収集を始めると決めたとき（main.rs の `settle_stopped_by_user` が始めてよいと返した後）に、前の回に受けた頼みを消す `stop::clear_taken_request` を呼ぶようにした（前の回の収集はロックを外して終わっているので、それを待つ `stop` は無い。無いこと以外の理由で消せなければログに 1 行残して始める）。試験 ch37_collection_start_removes_the_previous_taken_request を足した（main.rs の呼び出しは試験から通せない）。design D7 に書いた

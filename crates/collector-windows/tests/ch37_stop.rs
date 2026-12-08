@@ -4,8 +4,8 @@
 use ashiato_collector_windows::launch::{try_acquire_lock, SystemEnv};
 use ashiato_collector_windows::marker::Marker;
 use ashiato_collector_windows::stop::{
-    acknowledge_stop, run_stop, run_stop_observing, take_stop_request, Observed, StopOutcome,
-    STOPPED_BY_USER,
+    acknowledge_stop, clear_taken_request, run_stop, run_stop_observing, take_stop_request,
+    take_stop_request_moving, Observed, StopOutcome, STOPPED_BY_USER,
 };
 use chrono::{Duration as Cd, Utc};
 use std::path::Path;
@@ -426,4 +426,40 @@ fn ch37_stop_clears_its_mark_when_another_stop_removed_the_request() {
     .unwrap();
     assert_eq!(outcome, StopOutcome::NotStopped);
     assert!(!dir.path().join(STOPPED_BY_USER).exists());
+}
+
+#[test]
+fn ch37_stop_keeps_the_mark_when_the_collector_could_not_move_the_taken_request() {
+    // 収集が受けた頼みを移せなかった（名前を変えられない）ときも、受けた頼みを書いてから頼みを消す:
+    // 締め切りに収集が止まる途中なら、わざと止めた印は消さない（R44 の結末を戻さない。review/code.md R52）
+    let dir = tempfile::tempdir().unwrap();
+    let _lock = try_acquire_lock(dir.path()).unwrap().unwrap();
+    let started_at = Utc::now() - Cd::seconds(5);
+    let mut observe = |dir: &Path| {
+        let mut cannot_move = |_: &Path, _: &Path| Err(std::io::Error::other("移せない（試験）"));
+        let _ = take_stop_request_moving(dir, started_at, &mut cannot_move).unwrap();
+        Observed::Running
+    };
+    let outcome = run_stop_observing(
+        dir.path(),
+        Duration::from_millis(200),
+        &SystemEnv,
+        &mut observe,
+    )
+    .unwrap();
+    assert_eq!(outcome, StopOutcome::NotStopped);
+    assert!(dir.path().join(STOPPED_BY_USER).exists());
+    assert!(!dir.path().join(REQUEST).exists());
+    assert!(dir.path().join("stop-request.taken.json").exists());
+}
+
+#[test]
+fn ch37_collection_start_removes_the_previous_taken_request() {
+    // 前の回に受けた頼みは、収集を始めるときに消す（置き場に残し続けない。review/code.md R53）
+    let dir = tempfile::tempdir().unwrap();
+    let taken = dir.path().join("stop-request.taken.json");
+    clear_taken_request(dir.path()); // 無くても何もしない
+    std::fs::write(&taken, format!(r#"{{"at":"{}"}}"#, Utc::now().to_rfc3339())).unwrap();
+    clear_taken_request(dir.path());
+    assert!(!taken.exists());
 }

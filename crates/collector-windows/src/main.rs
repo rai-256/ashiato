@@ -498,6 +498,8 @@ fn run(
                 }
                 return Ok(());
             }
+            // 前の回に受けた止める頼みを消す（review/code.md R53）
+            c02::stop::clear_taken_request(&cfg.state_dir);
             // 起こした側へ「ロックを取った。立ち上げ中」を返す（待ちを立ち上げの分だけ延ばす。D15（仮））
             if let Some(id) = launch_id.as_ref() {
                 if let Err(error) = c02::launcher::write_result(
