@@ -164,13 +164,15 @@ impl Page {
 #[derive(Debug)]
 pub enum Answer {
     Page(Page),
+    /// 組み終えた本文（導いた結果のエンドポイント。CH38）。
+    Json(Vec<u8>),
     Refused(Refusal),
 }
 
 impl Answer {
     pub fn status(&self) -> StatusCode {
         match self {
-            Self::Page(_) => StatusCode::OK,
+            Self::Page(_) | Self::Json(_) => StatusCode::OK,
             Self::Refused(r) => r.status(),
         }
     }
@@ -183,15 +185,22 @@ impl Answer {
 #[derive(Debug, Default, Clone)]
 pub struct RequestRow {
     /// 読んだ記録の持ち主（承認の行の利用者）。承認を引く前に断ったときは空で、行には [`USER_ID`] が入る（review/code.md R9）。
-    user: Option<Uuid>,
-    kind_id: Option<i16>,
-    from: Option<DateTime<Utc>>,
-    to: Option<DateTime<Utc>>,
-    after: Option<(DateTime<Utc>, Uuid)>,
+    pub(crate) user: Option<Uuid>,
+    pub(crate) kind_id: Option<i16>,
+    pub(crate) from: Option<DateTime<Utc>>,
+    pub(crate) to: Option<DateTime<Utc>>,
+    pub(crate) after: Option<(DateTime<Utc>, Uuid)>,
+    /// 導いた結果のエンドポイントの道。`None` は記録を読むエンドポイント（CH38 D5（仮））。
+    pub(crate) endpoint: Option<&'static str>,
+    /// リクエストが使った種類の番号。`None` は `kind_id` から作る（記録を読むエンドポイント）。
+    pub(crate) kinds: Option<Vec<i16>>,
 }
 
+/// 記録を読むエンドポイントの道（台帳の `endpoint` の既定値）。
+const RECORDS_ENDPOINT: &str = "/satellite/v1/records";
+
 /// 台帳のリクエストの行を足して、書いた順の番号を返す。
-async fn insert_request(
+pub(crate) async fn insert_request(
     conn: &mut PgConnection,
     caller: SatelliteCaller,
     now: DateTime<Utc>,
@@ -204,7 +213,7 @@ async fn insert_request(
            (user_id, at, satellite_id, credential_id, kind_id, period_from, period_to,
             after_time, after_id, result, returned, server_version, endpoint, kinds)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
-                 '/satellite/v1/records', $13)
+                 $14, $13)
          RETURNING seq",
     )
     .bind(row.user.unwrap_or(USER_ID))
@@ -220,7 +229,12 @@ async fn insert_request(
     .bind(i32::try_from(returned).unwrap_or(i32::MAX))
     .bind(SERVER_VERSION)
     // リクエストした種類の番号 1 つ。種類が読めなければ空の配列（NULL にしない: 新しく書く行は明示する）
-    .bind(row.kind_id.map_or_else(Vec::new, |k| vec![k]))
+    .bind(
+        row.kinds
+            .clone()
+            .unwrap_or_else(|| row.kind_id.map_or_else(Vec::new, |k| vec![k])),
+    )
+    .bind(row.endpoint.unwrap_or(RECORDS_ENDPOINT))
     .fetch_one(conn)
     .await
 }
@@ -287,7 +301,7 @@ struct CursorBody {
     after: (String, String),
 }
 
-fn encode_cursor(
+pub(crate) fn encode_cursor(
     kind: &str,
     from: DateTime<Utc>,
     to: DateTime<Utc>,
@@ -306,7 +320,7 @@ fn encode_cursor(
 }
 
 /// カーソルを読む。読めない・版が違う・`kind`・`from`・`to` がリクエストと違うものは `None`。
-fn decode_cursor(
+pub(crate) fn decode_cursor(
     text: &str,
     kind: &str,
     from: DateTime<Utc>,
@@ -327,7 +341,7 @@ fn decode_cursor(
 }
 
 /// 断りを台帳に書いて返す。
-async fn refuse(
+pub(crate) async fn refuse(
     conn: &mut PgConnection,
     caller: SatelliteCaller,
     now: DateTime<Utc>,
@@ -336,6 +350,26 @@ async fn refuse(
 ) -> Result<Answer, sqlx::Error> {
     insert_request(conn, caller, now, row, refusal.as_str(), 0).await?;
     Ok(Answer::Refused(refusal))
+}
+
+/// `from`・`to` を読む。どちらかが無い・読めない・`from` が `to` より前でないときは `None`。
+pub(crate) fn read_period(query: &RawQuery) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
+    if query.malformed {
+        return None;
+    }
+    // 順序は書かれたままの値で見る（同じマイクロ秒の中の from < to を断らない。review/code.md R19）
+    parse_exact(query.from.as_deref()?)
+        .zip(parse_exact(query.to.as_deref()?))
+        .filter(|(f, t)| f < t)
+        .and_then(|(f, t)| ceil_micros(f).zip(ceil_micros(t)))
+}
+
+/// 断る前に、読めた時刻だけをリクエストの行へ写す。
+pub(crate) fn note_times(query: &RawQuery, row: &mut RequestRow) {
+    if !query.malformed {
+        row.from = query.from.as_deref().and_then(parse_time);
+        row.to = query.to.as_deref().and_then(parse_time);
+    }
 }
 
 /// 承認・期間・ページ・欄の除去を通した記録を 1 ページ返し、台帳のリクエストの行と記録の行を足す（D2・D3・D5（仮））。
@@ -352,21 +386,12 @@ pub async fn read_page(
 ) -> Result<Answer, sqlx::Error> {
     // 1. パラメータ（invalid_query）
     let period = match (&query.kind, &query.from, &query.to) {
-        (Some(kind), Some(from), Some(to)) if !query.malformed && !kind.is_empty() => {
-            // 順序は書かれたままの値で見る（同じマイクロ秒の中の from < to を断らない。review/code.md R19）
-            parse_exact(from)
-                .zip(parse_exact(to))
-                .filter(|(f, t)| f < t)
-                .and_then(|(f, t)| ceil_micros(f).zip(ceil_micros(t)))
-        }
+        (Some(kind), Some(_), Some(_)) if !kind.is_empty() => read_period(query),
         _ => None,
     };
     let (Some(kind_name), Some((from, to))) = (query.kind.as_deref(), period) else {
         // 読めた時刻だけ台帳に残す
-        if !query.malformed {
-            row.from = query.from.as_deref().and_then(parse_time);
-            row.to = query.to.as_deref().and_then(parse_time);
-        }
+        note_times(query, row);
         return refuse(conn, caller, now, row, Refusal::InvalidQuery).await;
     };
     row.from = Some(from);
@@ -519,6 +544,8 @@ pub struct Filter<'a> {
 #[derive(Debug)]
 pub struct Gathered {
     pub event_time: DateTime<Utc>,
+    /// 本体に入った時刻（場所の記録の「書いた順」に使う）。
+    pub ingest_time: DateTime<Utc>,
     /// 承認していない欄を除いた後の記録（版 1 の形）。
     pub record: SatelliteRecord,
     /// `record` を 1 回だけバイト列にしたもの。
@@ -549,7 +576,7 @@ pub async fn gather(
     let fetch = limit.map(|n| i64::try_from(n + 1).unwrap_or(i64::MAX));
     let mut events: Vec<EventRow> = sqlx::query_as(&format!(
         "SELECT e.id, e.logical_source, e.origin, e.event_time, e.end_time, e.tz_offset_min,
-                e.tz_id, e.schema_version, e.content_hash, e.payload
+                e.tz_id, e.schema_version, e.content_hash, e.payload, e.ingest_time
            FROM core.event_live e JOIN core.source s ON s.logical_source = e.logical_source
           WHERE s.kind_id = $1
             AND e.raw <> '' AND e.withheld_at IS NULL
@@ -662,6 +689,7 @@ pub async fn gather(
         };
         items.push(Gathered {
             event_time: event.event_time,
+            ingest_time: event.ingest_time,
             record,
             bytes,
             ledger,
@@ -682,6 +710,7 @@ struct EventRow {
     schema_version: i32,
     content_hash: String,
     payload: Value,
+    ingest_time: DateTime<Utc>,
 }
 
 #[derive(Debug)]

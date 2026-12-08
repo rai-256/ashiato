@@ -168,6 +168,7 @@ check_pages() {
     page_has "$page" 'Apache-2.0'
     for refusal in $REFUSALS; do page_has "$page" "\`$refusal\`"; done
     page_has "$page" '1,000'
+    for operation in 'GET /satellite/v1/me' 'GET /satellite/v1/records' 'GET /satellite/v1/stay-places'; do page_has "$page" "\`$operation\`"; done
     if [ -f "$contract" ]; then
       while IFS= read -r operation; do
         page_has "$page" "\`$operation\`"

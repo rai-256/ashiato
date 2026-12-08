@@ -66,6 +66,8 @@ mod ch38_gate_tests;
 #[cfg(test)]
 mod ch38_ledger_tests;
 #[cfg(test)]
+mod ch38_stay_places_tests;
+#[cfg(test)]
 mod clock_tests;
 pub mod collector_scope;
 #[cfg(test)]
@@ -4883,6 +4885,12 @@ fn api_router(app: App) -> Router {
             "/satellite/v1/records",
             // HEAD は GET のハンドラへ回さない（本文を送らないのに、返したとして台帳に残る。review/code.md R8）
             get(satellite_api::records_get)
+                .head(satellite_api::method_not_allowed)
+                .fallback(satellite_api::method_not_allowed),
+        )
+        .route(
+            "/satellite/v1/stay-places",
+            get(satellite_api::stay_places_get)
                 .head(satellite_api::method_not_allowed)
                 .fallback(satellite_api::method_not_allowed),
         )

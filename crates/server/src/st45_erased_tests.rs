@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::st45_read_tests::{json_of, Sat, World};
 
 /// 滞在を 1 つ置き、`deleted_by` で消す。置いた滞在の識別子を返す。
-async fn stay(w: &World, start: &str, end: &str, deleted_by: &str) -> Uuid {
+pub(crate) async fn stay(w: &World, start: &str, end: &str, deleted_by: &str) -> Uuid {
     let id = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO core.event

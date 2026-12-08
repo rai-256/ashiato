@@ -84,7 +84,7 @@ pub type AccessFuture =
 pub type AccessTxFuture<'a> =
     std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), sqlx::Error>> + Send + 'a>>;
 
-/// 記録を返す口（`/satellite/v1/records`）のハンドラが、行を自分で書いたしるし。応答の拡張に付く。
+/// 記録を返す口（`/satellite/v1/records`・`/satellite/v1/stay-places`。CH38）のハンドラが、行を自分で書いたしるし。応答の拡張に付く。
 /// 付いた応答には middleware が行を足さない（ハンドラが記録の行と同じトランザクションで書く。ST45 D8（仮））。
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct WrittenByHandler;
@@ -220,7 +220,7 @@ fn warn_unauthorized(app: &App, headers: &HeaderMap) {
 ///
 /// 行は**ハンドラの後に**、返す状態で書く。書けなければ作った応答を捨てて 500。
 /// 記録を返さない口は DB を変えないので、後で書いても行の無い読み出しは生まれない。
-/// 記録を返す口（`/satellite/v1/records`）はハンドラが記録の行と同じトランザクションで書き（`WrittenByHandler`）、
+/// 記録を返す口（`/satellite/v1/records`・`/satellite/v1/stay-places`）はハンドラが記録の行と同じトランザクションで書き（`WrittenByHandler`）、
 /// ここでは足さない（ST45 D8（仮））。
 async fn satellite_request(
     app: App,

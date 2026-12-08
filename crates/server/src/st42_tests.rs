@@ -131,7 +131,7 @@ fn st42_contract_requires_satellite_credential_everywhere() {
 
 #[test]
 fn st42_contract_version_comes_from_the_version_list() {
-    assert_eq!(satellite_contract()["info"]["version"], "1.2");
+    assert_eq!(satellite_contract()["info"]["version"], "1.3");
 
     let versions = ApiVersions::parse(
         r#"{"versions": [{"major": 1, "version": "1.7", "sunset": null, "notice": null}]}"#,
@@ -539,7 +539,7 @@ async fn st42_me_returns_identity_and_served_versions() {
         answer.json(),
         json!({
             "satellite": {"id": "dev.example.booklog", "name": "読書ログ"},
-            "api_versions": [{"version": "1.2", "sunset": null}],
+            "api_versions": [{"version": "1.3", "sunset": null}],
         })
     );
 }
@@ -550,7 +550,7 @@ async fn st42_me_lists_the_versions_the_server_holds() {
     let booklog = Booklog::new().await;
     let versions = ApiVersions::parse(
         r#"{"versions": [
-            {"major": 1, "version": "1.3", "sunset": "2027-07-10", "notice": "偽の知らせ"},
+            {"major": 1, "version": "1.4", "sunset": "2027-07-10", "notice": "偽の知らせ"},
             {"major": 2, "version": "2.0", "sunset": null, "notice": null}
         ]}"#,
     )
@@ -562,7 +562,7 @@ async fn st42_me_lists_the_versions_the_server_holds() {
     assert_eq!(
         answer.json()["api_versions"],
         json!([
-            {"version": "1.3", "sunset": "2027-07-10"},
+            {"version": "1.4", "sunset": "2027-07-10"},
             {"version": "2.0", "sunset": null},
         ])
     );
@@ -728,7 +728,7 @@ async fn st42_me_unwritable_access_log_returns_500_without_satellite_info() {
     for bearer in [Some(booklog.credential.1.as_str()), Some(TOKEN), None] {
         let answer = me(&app, bearer).await;
         answer.assert_refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal");
-        for leaked in [IDENTIFIER, NAME, "api_versions", "1.2"] {
+        for leaked in [IDENTIFIER, NAME, "api_versions", "1.3"] {
             assert!(!answer.body.contains(leaked), "{leaked}: {}", answer.body);
         }
     }
@@ -791,9 +791,9 @@ fn st42_me_satellite_paths_exclude_the_admin_routes() {
     }
 }
 
-/// 今の版の一覧（版 `1.2`・外す日なし）が応答に載る形。
+/// 今の版の一覧（版 `1.3`・外す日なし）が応答に載る形。
 fn current_versions() -> Value {
-    json!([{"version": "1.2", "sunset": null}])
+    json!([{"version": "1.3", "sunset": null}])
 }
 
 const SUNSET: &str = "Sat, 10 Jul 2027 00:00:00 GMT";
@@ -1013,13 +1013,14 @@ async fn st42_version_unlisted_request_leaves_one_row_without_the_path() {
 fn st42_version_contract_describes_refusals_and_sunset() {
     let document = satellite_contract();
 
-    // 版 1.1 で宣言の口（ST38 D15）、版 1.2 で記録を読む口（ST45）が加わった
+    // 版 1.1 で宣言の口（ST38 D15）、版 1.2 で記録を読む口（ST45）、版 1.3 で滞在の場所の口（CH38）が加わった
     assert_eq!(
         paths(&document),
         vec![
             "/satellite/v1/declaration",
             "/satellite/v1/me",
-            "/satellite/v1/records"
+            "/satellite/v1/records",
+            "/satellite/v1/stay-places"
         ]
     );
     let responses = &document["paths"]["/satellite/v1/me"]["get"]["responses"];
