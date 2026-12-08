@@ -1,1 +1,164 @@
 <!-- 処置の判定: re-review -->
+
+# CH33 code-verify（2026-12-08）
+
+検証した木: `11eecb69b`（作業ツリーは clean。base = `origin/main` との merge-base `8c7580e18`）。
+壊す検査は、`collector-android` を `$TMPDIR/ch33-mut/` へ写した**複製**の中だけで行った（作業ツリーの `src` には触れていない。始める前の `git status --porcelain` は空、終えた後はこのファイル 1 行だけ）。
+
+## 申告と実測
+
+申告: `[x]` 12/13（11.1 は人間の確認待ちで `[ ]`）・CI 相当の全体は Task 10。
+
+| 項目 | 検証コマンド（tasks.md のもの。2.1〜7.1 の gradle は、10.1 の全体の実行 1 回で代え、結果の XML の本数を tasks の下限と比べた） | 実測 | 一致 |
+|---|---|---|---|
+| 1.1 | `scripts/quiet-run emu -- env ONLY=…Ch33StorageSpaceInstrumentedTest tools/android-emulator.sh` | rc=0（139 秒） | 一致 |
+| 1.1 | `grep … premises.md \| grep -q "\| 4 \|"` | rc=0 | 一致 |
+| 2.1 | `gradlew … --tests *RetentionTest* *St50SenderTest* *LocationServiceTest*` ＋ 本数 ≥18・≥23 | 全体の実行に含めて rc=0。RetentionTest 20 本・St50SenderTest 23 本 | 一致 |
+| 2.1 | `! grep -rnE "maxAgeMs\|alertAgeMs" … && ! grep "90 \* AgeClock" main` | rc=0 | 一致 |
+| 3.1 | `--tests *DropReport* …` ＋ DropReport の本数 ≥25 / `*DropReportContractTest*` | 全体の実行に含めて rc=0。DropReport* 25 本 | 一致 |
+| 4.1 | `--tests *Ch33UndeliveredNotifierTest* …` ＋ ≥15・≥11 | 全体の実行に含めて rc=0。17 本・11 本 | 一致 |
+| 5.1 | `--tests *Ch33StorageNoticeTest*` ＋ ≥8 | 全体の実行に含めて rc=0。8 本 | 一致 |
+| 6.1 | `--tests *St50ContractNoticeTest* …` ＋ ≥15 ＋ 印の grep / `! grep "あと .* 日で…\|RETENTION_CHANNEL" main` | rc=0（15 本）/ rc=0 / rc=0 | 一致 |
+| 7.1 | `--tests *OriginalUploaderTest* *OriginalLedgerTest*` ＋ ≥32 | 全体の実行に含めて rc=0。32 本 | 一致 |
+| 8.1 | `collector-contract.md` と `network.md` の grep | rc=0 | 一致 |
+| 8.2 | `grep -c "^→ CH33（2026-12-05）で" = 4 && check_chain.py .` | rc=0（chain: OK、warn は FR-109 の 1 件で CH33 と無関係） | 一致 |
+| 9.1 | `scripts/quiet-run emu -- env ONLY=…Ch33LargeBacklogInstrumentedTest …` / premises の grep | rc=0（1433 秒）/ rc=0 | 一致 |
+| 10.1 | `check_scenarios.py . ch33-…` | rc=0（scenarios: OK、担保あり 4013/4014、wait 1 件は CH33 の外） | 一致 |
+| 10.1 | 消える印 15 本の grep | rc=0（残っていない） | 一致 |
+| 10.1 | `gradlew detekt :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest` | rc=0（163 秒、testcase 1074 本・failure 0） | 一致 |
+| 10.1 | `! git diff --name-only <base> -- crates migrations web \| grep -q .` | rc=0 | 一致 |
+| 10.1 | `cargo test -p ashiato-server drops` ＋ `--list` ≥15 | rc=0（53 passed）、`--list` は 53 本 | 一致 |
+| 10.2 | `scripts/quiet-run emu -- env ONLY=…RetentionInstrumentedTest …` | rc=0（1418 秒。結果の XML は tests=3 failures=0） | 一致 |
+| 追加 | `openspec validate ch33-… --strict` | rc=0（valid） | — |
+| 追加 | `python3 scripts/check_agreed_tests.py . --change ch33-…` | rc=0（NOTE 5 件は agreed-test-changes.md のとおり） | — |
+
+`[x]` のコマンドはどれも実在し、rc=0。ただし、テストの階層が主張の階層に届いていないところで、実装と spec の間に不一致が出た（R1〜R8）。
+
+---
+
+## R1. 本番の配線を 5 本外しても全単体 1074 本が通る。外すと原本を失う配線（D10）も含まれる
+- 成果物: `collector-android/app/src/main/kotlin/dev/ashiato/collector/LocationService.kt` / `LocationServiceTest.kt` / `OriginalUploaderTest.kt` / `Ch33UndeliveredNotifierTest.kt` / `Ch33StorageNoticeTest.kt`
+- 根拠: 複製の `LocationService.kt` から 1 行ずつ外して `gradlew :app:testDebugUnitTest`（全体）を走らせた結果（各回 testcase 1074 本）:
+  - `unsentMediaHashes = { unsentMediaHashes(outbox) },`（:1324）を外す → **rc=0・failure 0**。既定の `{ emptySet() }` に戻り、記録が未送信に残っていても最初の 409 から 7 日で原本の送り待ちを打ち切る（CH33 より前の振る舞い。Requirement「記録が未送信に残っている間は、原本の送り待ちを打ち切らない」が本番で効かなくなる。打ち切った送り待ちは戻らない）
+  - `onDelivered = { deliveryMark.record(ageClock.now()) },`（:1361）を外す → rc=0。「最後に届いた時」が書かれず、Q6 の「最後に届いた時より前は数えない」が本番で効かない
+  - `rejectedCountOf = { … sender.rejectedCount(…) }`（:1286）を外す → rc=0。「サーバが受け取らない記録が N 件あります」が本番で一度も出ない
+  - `onDroppedCount = spaceNotifier::dropped`（:935）を外す → rc=0。「N 件捨てました」が本番で一度も出ない
+  - `maintain` の `spaceNotifier.update()`（:1003）を `Unit` にする → rc=0。「端末の空きが少なくなっています」が本番で一度も出ない
+  - 対照: `undeliveredNotifier.update()` を外す・`contractWaiting` を `{ false }` にする・`retention-alerted` の削除を外す → どれも rc=1（`LocationServiceTest` の 2 本が落ちた）。この 3 本は配線まで固定されている
+  - 部品の試験は口を差し替えて渡すので通る。`OriginalUploaderTest.kt:519` は本物の `unsentMediaHashes(st.records)` を自分で組み立てて渡している（関数の中身を壊すと rc=1 で落ちた。D10-hashkey）が、`LocationService` が同じ口を渡しているかは単体のどのテストも見ていない。計測テスト（`src/androidTest`）も `grep -rln "last-delivered\|unsentMediaHashes\|サーバに届いていません\|record_missing" collector-android/app/src/androidTest` → 0 件で、この配線に触れていない（計測テストを壊して走らせてはいない）
+- kind: technical
+- 提案: `LocationServiceTest` に本番の配線を通す試験を足す（`start()` の後に、未送信に写真の記録がある間の 409 で欠けにならない / 記録の受理で `last-delivered` が書かれる / 1 件ごとの断りが「受け取らない記録」の知らせになる / 空きを差し替えて「近づいた」「N 件捨てた」が出る）。`newStorageSpace()` はすでに差し替えられる
+
+## R2. 収集アプリのプロセスが立て直されると、「サーバが受け取らない記録」の知らせが消え、同じ日に音つきでもう一度出る
+- 成果物: `UndeliveredNotifier.kt` / `Sender.kt` / `Ch33UndeliveredNotifierTest.kt`
+- 根拠: 複製に使い捨ての試験 `Ch33ProbeTest` を置いて走らせた（`gradlew --tests *Ch33ProbeTest*` → **rc=1**）。手順: 断られ続ける 3 件（積んでから 30 時間・1 時間前に別の記録が届いた）→ `sender.flush()` → `notifier.update()` で 1 回出る → 送り手を作り直す（プロセスの立て直しの代わり）→ 同じ日の契機で送る前に `update()` → `flush()` → `update()`。
+  出力: `PROBE posts1=1 afterRestartShown=false notifiedOnKept=false posts2=2` /「同じ日に 2 回出た expected:<1> but was:<2>」。
+  原因: 件数の元 `rejectedEnq` がメモリだけ（`Sender.kt:208`）で、立て直しの直後は 0 になる（走らせて確かめた経路）。全部が断られて読み直す回（`Sender.kt:346-348` で `rejectedEnq.clear()`）の後に送信が届かなかった契機でも 0 になるように読めるが、こちらは**読んだだけで走らせていない**。0 だと `clear()`（`UndeliveredNotifier.kt:112-117`）が出ている知らせを消し、**出した日付のファイルまで消す**ので、次に断られた契機で同じ日に音つきで出直す。
+  spec の「この 2 つの知らせを…2 つを合わせて地方時の 1 日に 1 回とする」に反する。Android はサービスのプロセスをよく立て直すので、断られ続ける記録がある端末では毎日の回数が読めなくなる（Q2 の代償「本人が通知ごと切る」に近づく）。記録は失われない
+- kind: technical
+- 提案: `clear()` で出した日付を消すのは「記録が届いた」「未送信が無くなった」ときだけにする（件数が分からないだけのときは消さない）か、受理されなかった記録の印をファイルに持つ。再起動をまたぐ試験を 1 本足す
+
+## R3. 未送信を読めない区切りがあると、写真の記録の集合から黙って欠け、原本の 7 日の打ち切りが始まる
+- 成果物: `OriginalLedger.kt:454`（`unsentMediaHashes`）/ `SegmentStore.kt:410-418`（`scan`）/ `OriginalUploader.kt`（`recordMissing`）
+- 根拠: 複製に使い捨ての試験 `Ch33Probe2Test` を置いて走らせた（rc=1）。写真の記録を 1 件積み、その区切りの `.acked` を読めない状態（ディレクトリ）にして置き場を開き直した。
+  出力: `PROBE2 before=true after=false presentOf=null`。同じ状態で、CH34 の `presentOf` は「読み切れなかった」を null で返す（CH34 review/code.md R14 の「読めなかった行を『無い』と取り違えない」）。`unsentMediaHashes` は `scan` を使っていて、`Read.FAILED` の区切りを飛ばして先へ進む（`SegmentStore.kt:416` は STOPPED だけで止まる）ので、欠けた集合を「全部読んだ」として返す。
+  その写真の 409 は「記録が未送信に無い」と扱われ、`missingSince` が付き、読めない状態が 7 日続くと原本の送り待ちを打ち切って欠けにする（打ち切りの先は既存の試験 `record_missing_is_retried_and_becomes_a_missing_original_after_seven_days` のとおり、送り待ちの行が消える）。打ち切った送り待ちは戻らない。読めない状態が 7 日続くのはまれ
+- kind: technical
+- 提案: `unsentMediaHashes` を `presentOf` と同じく「読み切れなかったら null」にし、null の巡では 409 を数えない（`missingSince` を付けない）
+
+## R4. 原本の打ち切りの「7 日」を 3 日に変えても、OriginalUploaderTest の 32 本が全部通る
+- 成果物: `OriginalUploader.kt:13`（`GIVE_UP_DAYS = 7L`）/ `OriginalUploaderTest.kt:499,560`
+- 根拠: 複製で `GIVE_UP_DAYS = 3L` にして `--tests *OriginalUploaderTest*` → **rc=0**（32 本、failure 0）。試験は `RECORD_MISSING_GIVE_UP.toMillis() - minute` のように定数から相対で進めるので、値が何でも通る。
+  CH33 の ADDED Requirement（spec.md:327-328）と Scenario「記録が届いた後に 409 が続く原本は今のとおり欠けになる」は「7 日」を主張している。7 日の値そのものは ST09 の D9（仮）で CH33 は変えていないが、CH33 の Scenario が名指している
+- kind: technical
+- 提案: `RECORD_MISSING_GIVE_UP == Duration.ofDays(7)` を 1 本で固定する（`RetentionTest` の「本番の値は…」と同じ形）
+
+## R5. 「捨てた知らせの音はその日の最初の 1 回だけ」を、試験は通知の旗でしか見ていない。閉じた後の出し直しは見ていない
+- 成果物: `SpaceNotifier.kt:118-119` / `Ch33StorageNoticeTest.kt:165-183`
+- 根拠: 試験は 14 時の知らせの `FLAG_ONLY_ALERT_ONCE` の有無だけを見る（`.setOnlyAlertOnce(quiet)` を `false` にすると rc=1 で落ちたので、旗は固定されている）。
+  一方、知らせは `setAutoCancel(true)` で、タップや閉じる操作で欄から消える。Android の `setOnlyAlertOnce` は「その通知が**まだ出ている**とき」だけ音を抑える旗（API の説明）。10 時の知らせを本人が閉じた後の 14 時の出し直しは新しい通知として鳴る見込み。
+  ここは Robolectric では観測できず、実機でも確かめていない（「見ていない範囲」）。主張（音の回数）と試験（旗）の階層が違う
+- kind: technical
+- 提案: その日にすでに鳴らした（`alerted`）ときは `setSilent(true)`（または音なしの出し方）で出す。11.1 の確認バッチで、閉じた後の 2 回目が鳴らないことも見る
+
+## R6. 共有の時計 `AgeClock` の意味が変わったのに、spec は「前と同じ」と書いている。試験の期待値の書き換えは合意の記録に載らない
+- 成果物: `AgeClock.kt:79,89` / `specs/device-collection/spec.md:139` / `ElapsedClockTest.kt:43,115` / `agreed-test-changes.md`
+- 根拠: CH33 は、再起動をまたぐ 30 日を超える空白を「30 日まで数える（頭打ち）」から「**丸ごと数えない**」へ変えた。複製で `AgeClock` を前の式（`coerceIn(0, maxGapMs)`）に戻すと rc=1。落ちたのは `RetentionNotifierTest.再起動をまたぐ 30 日を超える空白は常駐の通知の日数に数えない` と `ElapsedClockTest` の 3 本で、新しい Scenario（40 日の空白で日数は 2 日）が求める変更ではある。
+  ただし:
+  (1) spec.md:139 は「（前の『90 日』の数え方と同じ）」と書くが、前の正典は「再起動をまたぐ時計の前進を、**30 日までは** 90 日の経過に数え、30 日を超える分は数えない」（`openspec/specs/device-collection/spec.md:320`）で、同じではない
+  (2) `AgeClock` は未送信の全部の置き場の積んだ時刻（`LocationService.kt:440,483`）と、アプリ利用の窓の「数えなかった前進」（`:741-742`、`discardedMs` は 60 日の空白で 30 日 → 60 日）も使う。後者の試験 `UsageWindowClockTest` は通る
+  (3) `ElapsedClockTest` の期待値（`10*day+30*day` → `10*day`、`30*day` → `60*day`、`5*day+30*day` → `5*day`）の書き換えは、Scenario の印を同じ commit で外したので、`check_agreed_tests.py`（rc=0）にも `agreed-test-changes.md` にも出ない
+- kind: conflict
+- 提案: spec.md:139 の括弧を「前の 90 日の数え方と違い、30 日を超える空白は丸ごと数えない」に直すか、前の頭打ちに戻すかを決める。`ElapsedClockTest` の期待値の変更を `agreed-test-changes.md` に 1 行足す
+
+## R7. detekt の緑は、CH33 が足した違反を baseline に入れて得ている
+- 成果物: `collector-android/config/detekt-baseline.xml` / `UndeliveredNotifier.kt` / `SpaceNotifier.kt` / `TestStorage.kt` / `Ch33UndeliveredNotifierTest.kt`
+- 根拠: `git diff <base> HEAD -- collector-android/config/detekt-baseline.xml | grep '^+ *<ID>'` → 足した ID 46 件（消した ID 209 件）。そのうち CH33 が新しく作ったファイルの ID が 10 件
+  （`LongParameterList:UndeliveredNotifier.kt$UndeliveredNotifier$(…)`・`LongParameterList:SpaceNotifier.kt$SpaceNotifier$(…)`・`MagicNumber:SpaceNotifier.kt$SpaceNotifier$3`・`MatchingDeclarationName:TestStorage.kt$FakeSpace : StorageSpace`・`MaxLineLength:Ch33UndeliveredNotifierTest.kt…` など）。
+  10.1 の `detekt` rc=0 は、この 10 件を検査の外へ出したうえでの緑。記録は失われない
+- kind: technical
+- 提案: 新しいファイルの違反は baseline に入れずに直す（引数を組にまとめる・`f[3]` を名前のある定数か分解宣言にする・`FakeSpace` のファイル名を合わせる）
+
+## R8. 申し送りの 3.（「受け取らない記録」の N に送れない記録の台帳を入れる）は、受け持つ change も Story も無い
+- 成果物: `docs/handoff/CH33.md` の 3.
+- 根拠: `grep -rln "受け取らない記録" docs/changes docs/stories docs/handoff` → `docs/changes/CH33.md` と `docs/handoff/CH33.md` だけ。申し送りは「未実施・持ち越し。人間が決めるまで開いたまま」と書くが、受け取る先が無い。
+  その間、413 で断られ続ける記録は期限で捨てられなくなった（CH33）うえに、毎日の音つきの知らせにも数えられない（常駐の通知の「送れない大きな記録 n 件」だけが数える）。記録は失われない
+- kind: defer
+- 提案: `hx change` で「入れる / 入れない」を問う change を立てるか、確認バッチで人間に返す
+
+---
+
+## 手ごとの記録
+
+### 手 1: 固定値を独立に再計算する
+該当なし（確かめた範囲: 実装の出力を写したハッシュなどの期待値は無い。設計の数値を python で再計算して一致: 90 日ぶん 129,600 件・180 日ぶん 259,200 件・1 年で約 381 MB・2 % の下限は 128 GB で 2.56 GB / 64 GB で 1.28 GB で比 2.0）。
+
+### 手 2: ガードを壊す（複製の中。`gradlew :app:testDebugUnitTest --continue` を絞って）
+| 壊したもの | 落ちたか（落ちた試験） |
+|---|---|
+| 空き = 2 つの**小さい方**（`maxOrNull`→`minOrNull`） | 落ちた（RetentionTest「2 つの読み方が食い違うときは、大きい方」） |
+| 片方が null なら空きを null にする | 落ちた（「片方の読み方だけ読めないときは、読めた方」） |
+| 両方読めない回に空き 0 として捨てる | 落ちた（「空き容量を読めない回は 1 件も捨てず…」） |
+| `if (live < shortfall) return 0` を消す（Q4） | 落ちた（「未送信を全部捨てても…」「写真の原本は未送信のバイトに数えない」） |
+| D10 の分岐を `false &&` で殺す | 落ちた（OriginalUploaderTest「10 日未送信に残った写真の原本は…」） |
+| `unsentMediaHashes` が読む鍵を `sha256X` に | 落ちた（同上） |
+| 通知チャネルの重要度を `IMPORTANCE_LOW` に（3 か所それぞれ） | 3 つとも落ちた |
+| 捨てた知らせの `setOnlyAlertOnce(false)` | 落ちた |
+| `LocationService` の配線 8 本を 1 本ずつ外す | 3 本は落ちた・**5 本は落ちなかった（R1）** |
+
+### 手 3: Scenario と test
+`check_scenarios.py` は rc=0。印の先を開いて読んだのは `RetentionTest`（全部）・`Ch33UndeliveredNotifierTest`（全部）・`Ch33StorageNoticeTest` の 165〜190 行・`OriginalUploaderTest` の 490〜570 行・`LocationServiceTest` の 657〜700 行。読んだ範囲で主張の階層とずれたものは R1（部品は見るが本番の配線を見ない）・R4（7 日を相対で進める）・R5（音の回数を旗で見る）。
+`写真の原本は未送信のバイトに数えない` は原本の送り待ち 5 件を実際に置き（`OriginalHarness` の写真 5 枚）、捨てないことと送り待ちが 5 件のまま残ることを見ている。
+読んでいないもの（`Ch33StorageNoticeTest` の残り・`RetentionNotifierTest` の時計の 4 本・中身を直した MODIFIED の試験 `DropReportTest`・`UnreadableLineTest`・`OriginalLedgerTest`・`St50*`）は、手 2・手 4 で壊したときに落ちたかどうかだけで見た。
+`空きが足りずに捨てるときは、出来事の時刻でなく積んだ順…` は写真の記録でなく位置の記録で組んでいるが、捨てる順は種類を見ないので主張は観測できている。
+
+### 手 4: 本人の決定・仮の値が test で固定されているか（複製で値を変えて走らせた）
+| 値 | 変えた値 | 振る舞いの試験で落ちたか |
+|---|---|---|
+| 時間帯の始まり 8 時（Q5） | 7 | 落ちた（「夜に 24 時間を超えたら次の朝 8 時に出る」「夜に捨てた件数は次の朝に知らせる」） |
+| 時間帯の終わり 21 時（Q5） | 22 | 落ちた（「21 時を過ぎて…次の朝に回る」） |
+| 届いていない 24 時間（D5） | 48 時間 | 落ちた（13 本） |
+| 近づいた線 2 倍（D9） | 3 倍 | 落ちた（「下限の 2 倍を下回ると 1 回知らせる」ほか） |
+| 下限 2 %（D2） | 3 % | 落ちた（「写真が空きの大半を…」） |
+| 空き = 大きい方（Q9） | 小さい方 | 落ちた |
+| 原本の打ち切り 7 日（CH33 の Scenario が名指す） | 3 日 | **落ちなかった（R4）** |
+| 再起動をまたぐ 30 日（spec.md:139） | 前の頭打ちの式 | 落ちた（R6 の意味の変更は固定されている） |
+上の「落ちた」には `RetentionTest.本番の値は…`（定数の写し）も毎回落ちたが、それとは別に振る舞いの試験が落ちたものだけを「落ちた」と書いた。
+
+### 手 5: `[x]` と実体
+冒頭の表のとおり、12 項目の検証コマンドはどれも実在し rc=0。名指したテストのファイル（`Ch33UndeliveredNotifierTest.kt`・`Ch33StorageNoticeTest.kt`・`Ch33StorageSpaceInstrumentedTest.kt`・`Ch33LargeBacklogInstrumentedTest.kt` ほか）は実在し、本数の下限を満たす。
+
+### 手 6: 隙間
+R2（プロセスの立て直し）・R3（読めない区切り → 戻らない打ち切り）・R8（defer）。
+ほかに見たもの: 要件の置き換えの 1 行 4 つは、どれも FR-8（187 行）・FR-9（205 行）・FR-125（1160 行）・NFR-7（1416 行）の箇条の直前に空行で挟んで置かれている（`grep -n -B1 -A3 '^→ CH33' docs/requirements.md`）・「最後に届いた時」を書けないときは「届いていない」の側に倒れる（`DeliveryMark.record`）・CH34 の台帳の記録は空きの規則では捨てる（spec のとおり）・通知の番号 2・16・17 はほかの知らせ（1・3〜15・1701）と被らない・前の版へ戻すと 90 日で捨て直す（design D13 に記載済み）。
+
+### 手 7: 機械が承認した検証コマンドの訂正
+該当なし（確かめた範囲: `python3 scripts/plan_fix.py pending openspec/changes/ch33-outbox-keep-until-storage-low` → `[]`、rc=0）。
+
+### 10.2 の結果
+`scripts/quiet-run emu-RetentionInstrumentedTest -- env ONLY=dev.ashiato.collector.RetentionInstrumentedTest tools/android-emulator.sh` → rc=0（1418 秒、tests=3 failures=0）。1 時間の圏外・90 日ぶんの溜まり・1.9 GB で起動の 3 本は、期限で捨てない形でも通る。
+
+## code-verify の結論
+- 結論: 不一致（8 件。R1〜R8）。`[x]` 12 項目の検証コマンドはどれも実在し rc=0 だが、テストが主張の階層まで届かず、本番の配線 5 本が無防備（R1）・同じ日に 2 回鳴る（R2）・読めない区切りで原本の送り待ちを打ち切りうる（R3）。失うと戻らないものに当たるのは R1（D10 の配線）と R3
+- 確かめた範囲: Task 1〜10 の検証コマンド（全単体 1074 本・detekt・組み立て・サーバの drops 53 本・エミュレータの 1.1・9.1・10.2 はどれも rc=0）・`openspec validate --strict`・`check_agreed_tests`・detekt の baseline の差分。手 2・手 4 では複製で守りと値を 25 通り壊して走らせ、使い捨ての試験 2 本で R2・R3 を再現した。手 7 は pending が空
+- 見ていない範囲: 実機での通知の音（R5 の「閉じた後の 2 回目」と 11.1）・カメラやほかのアプリが書き込みに失敗し始める空き（design D1 の注記のとおり未測）・180 日ぶんを超える溜まり・R2 の「読み直しの後に届かない契機」の経路（読んだだけ）・計測テストを壊して走らせること・`Ch33StorageNoticeTest` の残りと MODIFIED の試験の本文（壊して落ちるかだけで見た）
