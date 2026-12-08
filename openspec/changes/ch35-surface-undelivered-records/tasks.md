@@ -31,7 +31,7 @@ Windows の実行時テスト（`tests/runtime_windows.rs`）は Windows でし�
 
 `crates/collector-windows/src/watch_task.rs`（新規。タスクの命令を組む純粋な関数）と `tests/runtime_windows.rs`。design D8（仮）。**ほかの Task より先に終える**（結果で D8 の窓の出し方が変わる）。
 
-- [ ] 1.1 タスクの命令を組む純粋な関数を書く: `register_command(exe, channel) -> (program, args)` が `schtasks.exe /Create /F /SC HOURLY /TN ashiato-collector-watch[-dev] /TR "conhost.exe --headless \"<exe>\" watch"` を返し、`/RU`・`/RP`・`/RL` を含まない。`delete_command(channel)` も置く（確認バッチの手順書が使う）。
+- [x] 1.1 タスクの命令を組む純粋な関数を書く: `register_command(exe, channel) -> (program, args)` が `schtasks.exe /Create /F /SC HOURLY /TN ashiato-collector-watch[-dev] /TR "conhost.exe --headless \"<exe>\" watch"` を返し、`/RU`・`/RP`・`/RL` を含まない。`delete_command(channel)` も置く（確認バッチの手順書が使う）。
   試験（`watch_task.rs` の `#[cfg(test)]`。`ch35_watch_cmd_`）: 正式版と開発版の名前・命令の字面・資格情報の値や `ASHIATO_API_TOKEN` を含まないこと・`/RU` `/RL` を含まないこと。
   Scenario: `開発版の見張りのタスクは正式版と別の名前` / `見張りのタスクに資格情報が書かれない`（命令の字面の側。定義を読む側は 9.3）。
   検証: `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch35_watch_cmd_ && test "$(cargo test -p ashiato-collector-windows --lib ch35_watch_cmd_ -- --list 2>/dev/null | grep -c ": test$")" -ge 4'` rc=0（`-- --list` で 4 本以上）
