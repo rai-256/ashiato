@@ -29,6 +29,7 @@
   (d) これと反対のことを design が書いている: design.md:102「生存印は書かれるので入れ替えは通る」、design.md:193「前の版が動いているときの更新（ふつうの場面）は通る」。前の版の実行ファイルそのものは走らせていない（判定は CH37 のコードを、前の版が残す置き場の状態で走らせた）。`ch37_update_*` の試験は両方が CH37 の版で、この道を通らない（design D6 の Risks）
 - kind: premise
 - 提案: 確認バッチ 10.1 より前に人間へ返す。直す向きの例: (1) `update-handoff.ack` が生存印より新しければ「前の版は止まった」と読む、(2) 生存印の `version` が自分より古く、引き継ぎの印があれば始める。どちらにしても、前の版の置き場の状態（生存印は lock なし・ack あり）から始めることを Linux の試験で固定する
+- 処置: escalated —— deep.md 第 3 回 Q4。前提「前の版が動いているときの更新は通る」が崩れた premise。直す向き〔止まった印を生存印より後と読むか・直さないか・インストーラで上げるか〕を本人に返す。docs/briefs/CH37-deep-r3.html
 
 ## R2. Windows の実行時試験 2 本は、残っている実行の記録では最後まで FAILED。それなのに premises P5・P13 はこの 2 本を名指しして「確かめた」確かさ 4 にしている
 - 成果物: crates/collector-windows/tests/runtime_windows.rs / openspec/changes/ch37-collector-restart-after-crash/premises.md
@@ -40,18 +41,21 @@
   Scenario「起動した窓を閉じても、収集は止まらない」の THEN は「前景の窓の記録が未送信に積まれる」（spec desktop-collection:194）で、これがちょうど通っていない段。窓を持たない `--collect` のプロセスが前景を読めていないのか、試験の前景の切り替えが利用者のデスクトップで効いていないのかは、この席では切り分けていない（利用者の前景を奪うので Windows では走らせ直していない）
 - kind: technical
 - 提案: この 2 本を Windows で走らせ直し、前景の窓の記録が積まれることを確かめる。落ちるなら窓を持たないプロセスでの前景の読みを調べる。通った記録が残るまで、P5・P13 の確かさは「前景の記録までは未確認」と書き直す
+- 処置: fixed 8.1 —— premises.md の P5・P13 の確かさを「窓を閉じても動き続ける／ロックが外れることまで。前景の記録は未確認」に書き直し、FAILED のままの段を名指しした。Windows での走らせ直しは利用者の前景と環境変数を使うのでこの席ではしていない。PR の CI の collector-windows-runtime〔8.1 の終了の条件〕が確かめる
 
 ## R3. HEAD の試験の支え `ch37_proc.rs`（本物のタスクを無効にして戻す処理・レジストリの印）は、どこでも一度も実行されていない
 - 成果物: crates/collector-windows/tests/support/ch37_proc.rs
 - 根拠: 製品のコード（`src/` の 13 ファイル）と `runtime_windows.rs` は Windows 側の作業コピーと `cmp` で同じ。`tests/support/ch37_proc.rs` だけが違う（`diff`: 本物のタスク `ashiato-collector(-dev)` を `schtasks /Change /DISABLE` する処理、`HKCU\Software\ashiato-ch37-test` の印、`ASHIATO_STATE_DIR` の残りの扱い。commit fac4ba808・fe75b0dcb・80ce119e1、19:59〜20:05）。Windows の記録はどれもそれより前（最後は 19:59 の d.log）。PR も CI の run も無い（`gh pr list --head …` = `[]`、`gh run list --branch …` = `[]`）。この処理は利用者の本物のタスクを無効にし、落ちたら次の回で有効へ戻すもので、利用者の PC で走らせたときの戻り方は確かめられていない。なお、この PC には今 `ashiato-collector` のタスクも `HKCU\Environment` の `ASHIATO*` も `HKCU\Software\ashiato-ch37-test` も無い（`schtasks /Query`・`reg query` で確かめた。残り物は無い）
 - kind: technical
 - 提案: HEAD の `ch37_proc.rs` で runtime_windows を 1 回通す。本物のタスクがある状態（無効→有効へ戻る）を含めて確かめる
+- 処置: fixed D16 —— 本物のタスクを無効にして戻す処理を TasksOff に分け、使い捨てのタスクで「ふつうに終わる／Drop が走らず落ちる／元から無効」の 3 通りを走らせる試験 ch37_test_support_restores_real_tasks_even_after_a_crash を runtime_windows.rs に足した。CI の Windows で走る
 
 ## R4. CI の実行時試験の本数の下限 36 は、実体（51 本）より 15 本少ない。15 本までは消えても緑のまま
 - 成果物: .github/workflows/ci.yml
 - 根拠: ci.yml:366 `-lt 36`。Windows の記録 `/tmp/ch37-d.log` は `1 passed; … 50 filtered out` で、runtime_windows は 51 本。tasks 8.1 の「下限を 19 から 36 に」と「関数は 17 本以上」は 19 + 17 と読めるが、実際の `^fn ch37_` は 25 本（grep -c）
 - kind: technical
 - 提案: 下限を 51 にする（tasks 8.1 の検証の grep も `-lt 51` に合わせる）
+- 処置: fixed 8.1 —— ci.yml の下限を 52〔試験を 1 本足した後の実体〕に上げ、下限と runtime_windows.rs の #[test] の本数を突き合わせる tools/check-runtime-windows-floor.sh〔--self-test つき〕を CI に足した。tasks 8.1 の検証の grep は plan_fix の機械の承認でこの台本に替えた〔plan-corrections.md〕
 
 ## R5. 本人の決定 D2 の「見る 3 秒・待つ 60 秒」は、値を変えても Linux の試験が全部通り、Windows の試験は差し込みで別の値を使う
 - 成果物: crates/collector-windows/src/launch.rs / crates/collector-windows/tests/ch37_launch.rs
@@ -60,6 +64,7 @@
   D2 は deep.md 第 2 回の注記で本人の合意から書いた決定（design.md:44「最長 60 秒待つ」）。design.md:119 の「起こした側が待つ 70 秒は D2 の待ち（3 + 60 秒）より長くとる」の大小も固定されていない（`RESULT_WAIT` を 70→7 秒にしても rc=0。`ch37_launcher.rs:61` は自前の `LIMIT = 70` を使う。Windows の試験に `RESULT_WAIT`・`CHECKING`・`確かめています` の参照は無い）
 - kind: technical
 - 提案: `Timing::from_env()`（差し込みなし）が 3 秒・60 秒を返すこと、`RESULT_WAIT > ALIVE_WATCH + LOCK_WAIT` であることを固定する試験を 1 本足す
+- 処置: fixed 1.1 —— ch37_timing_constants_are_pinned を足し、ALIVE_WATCH=3 秒・LOCK_WAIT=60 秒・差し込みの無い Timing::from_env がそれを返すこと・RESULT_WAIT > ALIVE_WATCH + LOCK_WAIT を固定した
 
 ## R6. AI の仮の値（D9 の 120 秒・150 秒の下側、`stop` の 30 秒、「確かめています」の 5 秒）も、変えて落ちる試験が無い（Linux で変えて実行、Windows の試験は grep で参照なし）
 - 成果物: crates/collector-windows/src/launch.rs / crates/collector-windows/src/stop.rs / crates/collector-windows/src/launcher.rs
@@ -67,12 +72,14 @@
   一方 `INTERVAL_MINUTES` "10"→"15"（本人の決定 Q2）は `ch37_schedule_arguments_are_pinned` が落ち、`gate` の 2 条件と `Scheduled` で待たない分岐を潰すと、それぞれ `ch37_scheduled_gate_idles_in_three_cases_and_creates_nothing_first`・`ch37_scheduled_launch_does_not_wait_when_the_lock_is_held` が落ちた。`clear_stopped_by_user` を何もしない形にしても Linux では rc=0（Windows の `ch37_manual_start_after_stop_brings_the_scheduled_start_back` runtime_windows.rs:2447 が持つが、未実測）
 - kind: technical
 - 提案: 120 秒・150 秒は境界の内側（119 秒・149 秒で断る）も試験に足し、30 秒・5 秒は定数の値を固定する
+- 処置: fixed 1.1 —— 同じ試験で PREVIOUS_ALIVE_FRESH=120・LAST_SEEN_FRESH=150・STOP_WAIT=30・CHECKING_AFTER=5・RESULT_WAIT=70・STARTUP_WAIT=60 を固定し、ch37_previous_version_limits_refuse_just_inside_the_boundary で 119 秒・149 秒でも断ることを固定した。clear_stopped_by_user の分岐は R9 の settle_stopped_by_user の試験が Linux で持つ
 
 ## R7. Scenario「定期起動のタスクから戻した収集は、タスクが終わった後も動き続ける」の THEN のうち、タスクの形と「タスクが終わった」を試験が観測していない
 - 成果物: crates/collector-windows/tests/runtime_windows.rs
 - 根拠: spec desktop-collection:236 の THEN は「タスクが起こしたプロセスが終わった後も…`schtasks /Query /XML` で読むタスクは、収集を実行時間の上限で終わらせない形（起こしたプロセスがすぐ終わるか、`ExecutionTimeLimit` が `PT0S`）」と「90 秒待つ」。試験（runtime_windows.rs:2320-2362）は XML を読んで `let _ = xml;`（2360）で捨てる。待つのは `--scheduled` を持つ ashiato のプロセスの終わりと、その後の 20 秒だけ（2349-2353）。8.2 の後、タスクが直に起こすのは `conhost.exe --headless`（schedule.rs の `create_args`）で、conhost のプロセスやタスクの状態（実行中か）を見る assert は無い（`grep -n "conhost\|ExecutionTimeLimit\|PT0S" runtime_windows.rs ch37_proc.rs` で当たるのは 2313-2316 の `eprintln!` だけ。ch37_proc.rs の `schtasks` の呼び出しは `task_xml`（`/Query /XML`、442-450）・`run_task`（`/Run`、452-462。rc だけを見る）・本物のタスクの有効/無効の 3 つで、タスクの状態を読むものは無い）。P14 の「72 時間の上限で終わらされない」は、タスクの実行が終わっていることでしか言えない
 - kind: technical
 - 提案: `--scheduled` の後に `schtasks /Query /TN <名前> /FO LIST` の状態が実行中でない（タスクの実行が終わった）ことを assert する。待ちを spec の 90 秒に揃えるか、spec を 20 秒に直す
+- 処置: fixed 8.1 —— ch37_scheduled_task_restarts_collecting_and_survives_the_task で、走らせてから spec どおり 90 秒待ち、Get-ScheduledTask の State が Running でない〔か ExecutionTimeLimit が PT0S〕ことを assert し、読んだ XML を捨てずに使う
 
 ## 手ごとの記録
 
@@ -109,6 +116,7 @@
 - 根拠: `UserEnv::set`（ch37_proc.rs:646〜677）が `ASHIATO_CONFIG_FROM_ENV=1`・`ASHIATO_BASE_URL=http://127.0.0.1:9`・`ASHIATO_STATE_DIR=%TEMP%\ch37-…\state` を本物の利用者の環境変数へ書き、本物のタスクを無効にする。戻すのは `Drop`（:686）だけで、unwind しない終わり方（タイムアウトでの kill・abort）では戻らない（次の試験の `stale` の検出 :672 と `read_disabled_mark` :616 で初めて戻る）。設定は印があれば環境変数を先に読む（config.rs:193〜201 `read_state_dir`、`from_launch` :168）ので、その間のログオンで自動起動の台本が起こす本物の収集アプリは、記録を一時フォルダの置き場へ書き、送り先の無い 127.0.0.1:9 へ送ろうとし続け、定期起動のタスクも無効のまま。ログオン時に explorer が `HKCU\Environment` を読むのは Windows の振る舞いで、ここでは実行していない（確かさ 2）。本人は WSL から Windows 側で実行時の試験を回す運用
 - kind: daily
 - 提案: `HKCU\Environment` を使わず、試験のタスクの `/TR` に試験の置き場を引数で渡す形にする。環境変数を使い続けるなら、戻す処理を `Drop` だけに頼らず、殺されても走る所（試験を回す台本の前後）にも置く
+- 処置: fixed D16 仮 —— 利用者の環境変数を書いておく間を、タスクが起こした --scheduled のプロセスが起きるまでの数秒に縮めて、その時点で戻す。引数で置き場を渡す形は選ばず、反転条件〔残った例が 1 度でも出たら引数の形へ〕を design D16（仮）に書いた
 
 ## /code-review（8c98940..9731583）
 
@@ -119,45 +127,53 @@
 - 根拠: The collector is not running. The 10-minute task fires and the parent's `gate` passes. The user runs `stop`, which takes the lock, writes `stopped-by-user.txt` and prints 動いていません. The scheduled child then gets the lock, deletes the marker and collects. The user's stop is silently undone, and later scheduled runs keep restarting the collector.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D11 —— stop::settle_stopped_by_user を足し、定期起動は印を消さずロックを取った後に印を見直して、あれば始めない〔結果 Refused StoppedByUser〕。ほかの起動は今どおり消す。試験 ch37_scheduled_start_keeps_the_stop_mark_and_does_not_start
 
 ## R10. The launcher window can report 不明 (unknown) and exit 1 even though collection starts. `RESULT_WAIT` (70 s) only covers the child's `decide` (up to 3 + 60 s) plus about 7 s. The child writes `Started` only after `collect()` finishes Zone, engine load, `Runtime` build, `rt.start` and the first `write_alive`. Fix: start the 70 s clock after the child reports it has the lock, or make `RESULT_WAIT` cover the lock wait plus a realistic start-up bound.
 - 成果物: crates/collector-windows/src/launcher.rs:17
 - 根拠: The user starts the collector while the old process is still exiting, so the lock wait takes about 60 s. Start-up then takes about 10 s (history reader, outbox). The parent's `await_result` times out and prints 収集アプリを起動できませんでした（不明）, and the process exits with an error. The collector is actually running, so the user is misled and may launch it again.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D15 —— 収集のプロセスがロックを取ったら結果のファイルに starting を書き、起こした側はそこから STARTUP_WAIT〔60 秒。D15（仮）〕まで待ち直す。試験 ch37_await_waits_for_start_up_after_the_child_took_the_lock
 
 ## R11. Any collector start can rewrite the user's real autostart script to point at whatever executable is running. `refresh_autostart_script` runs unconditionally, while `register_schedule` deliberately skips `config_from_env` and test builds. When the real script is in the old format, any `--collect` run under the real `APPDATA` rewrites it with `current_exe()`. The tests already needed `StartupScriptGuard` to undo exactly this. Fix: apply the same gating as `task_to_register`: skip when `cfg.config_from_env`, and in test builds unless the test opts in.
 - 成果物: crates/collector-windows/src/main.rs:83
 - 根拠: A developer or test run uses `--config-from-env` with the real `APPDATA`, and the installed autostart script has no `--autostart`. The script is rewritten to start `target\debug\ashiato-collector-windows.exe`. At the next logon, autostart starts the dev or test binary instead of the installed collector.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D3 —— autostart::refreshes_autostart_script を足し、--config-from-env と試験の組み立てでは台本を書き直さない。タスクの登録と同じ分け方。試験 ch37_dev_and_test_starts_do_not_refresh_the_autostart_script
 
 ## R12. A `stop` sent while the collector is still starting up is dropped, and the collector keeps running. The collector sets `started_at` only after the lock is taken and all of start-up is done (main.rs:581). `take_stop_request` throws away any request older than that. `run_stop` sees the lock held, writes a request with an earlier time, and waits its full 30 s. Fix: set `started_at` before `decide` takes the lock, or take the lock before the timestamp, so any request written while the lock is held is accepted.
 - 成果物: crates/collector-windows/src/stop.rs:48
 - 根拠: The collector has taken `collector.lock` and is still building the runtime (several seconds). The user runs `stop` at T, while `started_at` is later than T. The first loop pass deletes the request without acting on it. `stop` prints 止まりませんでした and exits 1, the collector keeps running, and no `stopped-by-user.txt` is written.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D7 —— started_at をロックを取りに行く前の時刻にし、collect へ渡す。立ち上げの途中に書かれた頼みは started_at 以後なので受ける
 
 ## R13. Update starts can now be refused as 'previous version running', which makes the update roll back. In `decide_with_lock`, the arm for a fresh lock-less alive marker returns `MaybePreviousVersion` for every kind, including `LaunchKind::Update`; the `alive None` branch exempts Update but this arm does not. Before this change the update window always deleted the alive marker, so this case could not happen. Now D6 keeps the marker when the collector is not running. Fix: exempt `LaunchKind::Update` here too, as the `None` branch does, or explain why updates should be refused.
 - 成果物: crates/collector-windows/src/launch.rs:154
 - 根拠: A collector that writes alive without `lock` (pre-CH37, e.g. still running after an installer upgrade) crashes. Within 120 s the user runs `update`. `collector_is_running` is false, so the alive marker is kept. The staged collector starts with `--update` and is refused as `MaybePreviousVersion`. `wait_for_alive` times out, and the update is rolled back with a 更新を戻しました toast.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D6 —— decide_with_lock の「ロックを持たない前の版の新しい生存印」の枝で --update を断らない。試験 ch37_update_start_is_not_refused_by_a_fresh_lockless_alive_marker
 
 ## R14. The update window now decides whether a collector is running only from `collector.lock`, so a running collector that does not take the lock (an earlier version) counts as not running. No handoff is requested, and the new version is started while the old one still runs. The old check based on alive freshness is gone with nothing to replace it for lock-less writers. Fix: also treat a fresh alive marker with `lock: false` as running (send the handoff), matching D9 in launch.rs.
 - 成果物: crates/collector-windows/src/update_apply.rs:343
 - 根拠: A collector without lock support is running with fresh alive, and the installed exe has been upgraded to CH37. `update` sees the lock as free, sends no handoff, and starts the staged collector. The staged collector is refused (`MaybePreviousVersion`), so the update rolls back. Each retry fails the same way until the old process is killed.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D6 —— collector_is_running は、ロックが取れなくても、ロックを持たない前の版の生存印が 120 秒より新しければ動いているとみなして止まるよう頼む。試験 ch37_update_treats_a_fresh_lockless_alive_marker_as_running。R13 と合わせて、頼んだ後の --update の起動は断られない
 
 ## R15. A brief file error while reading a `stop` request ends the collector with an error, not a clean stop. `take_stop_request` returns an error when the read fails (other than NotFound) or `remove_file` fails, and `serve_stop_request` passes it up so `collect` exits with `Err`. No ack is sent and `stopped-by-user.txt` is never written. Fix: on I/O errors, log them and retry on the next loop pass instead of returning `Err`; do not end the collector because the request file was briefly locked.
 - 成果物: crates/collector-windows/src/stop.rs:49
 - 根拠: `stop` writes `stop-request.json` atomically (rename). At the same moment the collector's read hits a sharing violation, or antivirus holds the file open during `remove_file`. The collector exits with an error, `stop` times out and prints 止まりませんでした, and the scheduled task restarts the collector within 10 minutes, against the user's intent.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D7 —— serve_stop_request は頼みを読めないとき収集を終わらせずログ stop_request_unreadable を 1 行残して次の見回りで読み直す。消せなくても受けた頼みは受ける。試験 ch37_unreadable_stop_request_does_not_end_the_collector
 
 ## R16. The README gives the wrong maximum wait for the launcher window. It says 最長 63 秒 (at most 63 s), but the code waits up to `RESULT_WAIT = 70` s (launcher.rs:17, design D8). Fix: change the README to 70 s, or explain that 63 s is the child's decision time and 70 s is the window's limit.
 - 成果物: crates/collector-windows/README.md:56
 - 根拠: A user or tester expects the window to close within 63 s, sees it stay open until 70 s, and reports a hang or a mismatch with the documentation.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D8 —— README を「子が判定を終えるのは最長 63 秒で、窓が判定を待つのは最長 70 秒。立ち上げに入ったらさらに最長 60 秒」に直した

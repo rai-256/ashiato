@@ -363,7 +363,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $out = Get-Content runtime.log -Raw
           if ($out -notmatch 'test result: ok\. (\d+) passed') { Write-Error "結果の行が無い"; exit 1 }
-          if ([int]$Matches[1] -lt 52) { Write-Error "実行時テストが $($Matches[1]) 本しか走っていない（52 本のはず。tools/check-runtime-windows-floor.sh が runtime_windows.rs の本数と突き合わせる）"; exit 1 }
+          if ([int]$Matches[1] -lt 52) { Write-Error "実行時テストが $($Matches[1]) 本しか走っていない（52 本のはず。tests/ch37_runtime_floor.rs が runtime_windows.rs の本数と突き合わせる）"; exit 1 }
 
   web:
     needs: changes
@@ -912,8 +912,6 @@ jobs:
       - run: ./tools/check-version.sh --self-test
       - run: ./tools/check-version.sh
       - run: ./tools/check-ci-ch32-concurrency.sh --self-test && ./tools/check-ci-ch32-concurrency.sh
-      # CH37: collector-windows-runtime の本数の下限が runtime_windows.rs の試験の本数と同じ（review/code.md R4）
-      - run: ./tools/check-runtime-windows-floor.sh --self-test && ./tools/check-runtime-windows-floor.sh
       # ST52: 配る判定の台本の軽い自己試験（使い捨ての git の木・偽の gh。重い組み立ては持たない。D8 / final review R9）
       - run: ./tools/release/version.sh --self-test
       # ST62: 番号付けの台本（印・下書きへの置き場・配布元の下書きから配布物を消す prune）の自己試験（code.md R21）
