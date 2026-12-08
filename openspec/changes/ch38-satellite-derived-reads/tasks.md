@@ -58,7 +58,7 @@
 
 ## Task 4: 滞在の場所のエンドポイントと、衛星向けの契約を 1.3 に上げる（D1・D4・D9・D11（仮）・D12（仮）・D13（仮）・D14（仮））
 
-- [ ] 4.1 `satellite_api.rs` に `GET /satellite/v1/stay-places` のハンドラを足し、`lib.rs` の router に固定の文字列の `.route(` で足す（メソッド違いは既存の `method_not_allowed`）。パラメータの読み方とエラーの順（`invalid_query` → `not_approved` → `invalid_cursor`）、期間（始まりの時刻が `from` 以上 `to` 未満）・並び・1,000 件のページ・カーソル（`kind` の欄に `@stay-places`。D11（仮））は spec のとおり。
+- [x] 4.1 `satellite_api.rs` に `GET /satellite/v1/stay-places` のハンドラを足し、`lib.rs` の router に固定の文字列の `.route(` で足す（メソッド違いは既存の `method_not_allowed`）。パラメータの読み方とエラーの順（`invalid_query` → `not_approved` → `invalid_cursor`）、期間（始まりの時刻が `from` 以上 `to` 未満）・並び・1,000 件のページ・カーソル（`kind` の欄に `@stay-places`。D11（仮））は spec のとおり。
   材料は Task 2 の関数で集めた `s01-stay`（始まりの時刻の順でそのページの最後の滞在までの全部。`from` より前を含む。D14（仮））と `s01-place`（全期間の全部）、計算は Task 3。材料にした記録を全部、役割 `used` で台帳に書く（D12（仮）・D14（仮））。リクエストの行は `endpoint = '/satellite/v1/stay-places'`・`kinds` に `stay` と `place`・返した件数は滞在の数。
   `access_log::middleware` が行を書かずハンドラが同じトランザクションで書くエンドポイントの一覧に、このエンドポイントを足す。
   経路を足すのと同じ Task で衛星向けの契約に載せる（経路と契約の一致の試験を赤のままにしない）: `docs/satellite-api/versions.json` の版 1 を `1.3` にし、`SatelliteApiDoc` にこのエンドポイント（パラメータ・本文の型・エラーの種別。説明に「登録した場所に当たらない滞在は名前の無い所（`place_kind` `unnamed`。識別子はまとまりに最初に入った滞在の識別子で、前に始まる滞在や登録した場所が変わったとき・本体が滞在を作り直したときに変わりうる）」「日は日本時間」「カーソルは不透明な文字列」）を載せ、`docs/satellite-api/v1/openapi.json` と `README.md` を bin で生成し直す。
