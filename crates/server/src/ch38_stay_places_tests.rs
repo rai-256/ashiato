@@ -37,7 +37,7 @@ pub(crate) async fn both(w: &World) -> Sat {
 }
 
 /// 場所の器を作る。作った順が「先に登録した場所」の順。
-async fn new_place(w: &World) -> Uuid {
+pub(crate) async fn new_place(w: &World) -> Uuid {
     let id = Uuid::new_v4();
     sqlx::query("INSERT INTO core.place (id, user_id) VALUES ($1, $2)")
         .bind(id)
@@ -49,7 +49,13 @@ async fn new_place(w: &World) -> Uuid {
 }
 
 /// 場所の記録を 1 件置く。`at` は書いた日時、`ingested` は取り込みの順（秒）。
-async fn place_record(w: &World, place: Uuid, extra: Value, at: &str, ingested: i64) -> Uuid {
+pub(crate) async fn place_record(
+    w: &World,
+    place: Uuid,
+    extra: Value,
+    at: &str,
+    ingested: i64,
+) -> Uuid {
     let id = Uuid::new_v4();
     let mut raw = json!({ "record": id, "place": place, "nonce": NONCE });
     for (k, v) in extra.as_object().unwrap() {

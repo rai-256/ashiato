@@ -259,9 +259,14 @@ async fn approve_both(
     let (Some(stay_user), Some(place_user)) =
         (approvals.user_of("stay"), approvals.user_of("place"))
     else {
-        return Ok(Err(
-            satellite_read::refuse(conn, caller, now, row, Refusal::NotApproved).await?,
-        ));
+        return Ok(Err(satellite_read::refuse(
+            conn,
+            caller,
+            now,
+            row,
+            Refusal::NotApproved,
+        )
+        .await?));
     };
     row.user = Some(stay_user);
     Ok(Ok(Approved {

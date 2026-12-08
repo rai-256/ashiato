@@ -147,7 +147,7 @@ async fn st45_audit_read_leaves_time_satellite_credential_kind_and_period() {
 }
 
 /// レスポンスの本文のバイト列から `records` の n 件目の値に当たる部分を切り出す。
-fn nth_record_bytes(body: &[u8], n: usize) -> &[u8] {
+pub(crate) fn nth_record_bytes(body: &[u8], n: usize) -> &[u8] {
     let mut at = br#"{"records":["#.len();
     for i in 0.. {
         let mut stream =

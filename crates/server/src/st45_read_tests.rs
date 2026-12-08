@@ -16,7 +16,7 @@ use crate::satellite_authn_tests::{
 use crate::satellite_routes_tests::request;
 use crate::{router, testdb, web_session, App};
 
-const TOKEN: &str = "test-token-0123456789abcdef";
+pub(crate) const TOKEN: &str = "test-token-0123456789abcdef";
 const JST: &str = "%2B09:00";
 
 /// 衛星 1 つと、その資格情報（番号, 値）。
@@ -80,7 +80,7 @@ impl World {
         .unwrap();
     }
 
-    async fn revoke(&self, sat: &Sat, kind: &str) {
+    pub(crate) async fn revoke(&self, sat: &Sat, kind: &str) {
         let n = sqlx::query(
             "UPDATE core.satellite_approval a SET revoked_at = now(), revoked_reason = 'person'
                FROM core.data_kind k
@@ -178,7 +178,12 @@ impl World {
         self.get_with(&self.app, bearer, uri).await
     }
 
-    async fn get_with(&self, app: &App, bearer: Option<&str>, uri: &str) -> (StatusCode, String) {
+    pub(crate) async fn get_with(
+        &self,
+        app: &App,
+        bearer: Option<&str>,
+        uri: &str,
+    ) -> (StatusCode, String) {
         let res = router(app.clone())
             .oneshot(request(&Method::GET, uri, bearer))
             .await
