@@ -58,6 +58,9 @@ pub mod backup;
 mod ch30_tests;
 #[cfg(test)]
 mod ch34_tests;
+/// 生存信号の原文から未送信を読んで行に残す（CH35 / design D2・D3（仮））。
+#[cfg(test)]
+mod ch35_heartbeat_tests;
 #[cfg(test)]
 mod ch38_audit_tests;
 #[cfg(test)]
@@ -3818,6 +3821,7 @@ async fn heartbeat_one(
     }
 
     let hash = heartbeat::content_hash(&req);
+    let unsent = heartbeat::unsent_from_raw(&req.raw);
     // 記録側と同じく**1 トランザクション**（R2）。信号だけ入って収集開始日が動かないと、
     // その日が⑦「導入前」のまま残り、NFR-13 の分母からも落ちる。
     let mut tx = app
@@ -3830,8 +3834,8 @@ async fn heartbeat_one(
         "INSERT INTO core.heartbeat
            (id, user_id, logical_source, device_id, emitted_at,
             capturable, blockers, attempts, successes, content_hash, raw, network,
-            collector_version)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+            collector_version, unsent_records, unsent_oldest_enqueued_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
          ON CONFLICT (user_id, logical_source, content_hash) DO NOTHING
          RETURNING id",
     )
@@ -3848,6 +3852,8 @@ async fn heartbeat_one(
     .bind(&req.raw)
     .bind(req.network)
     .bind(req.component_version())
+    .bind(unsent.0)
+    .bind(unsent.1)
     .fetch_optional(&mut *tx)
     .await
     .map_err(|e| internal_at("heartbeat.insert", e))?;
