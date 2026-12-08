@@ -54,12 +54,12 @@ Q5 の本文は「生存信号に欄を足すので送信契約の版を上げ�
 
 ## Impact
 
-- サーバ（`crates/server`）: `heartbeat.rs` と `lib.rs` の生存信号の受け取り（原文から読む）・移行 1 本（`core.heartbeat` に 2 列）・`outage.rs` の `judge`・`outage_store.rs` の材料・`/outages` の応答と OpenAPI・ログ 2 つ（1 時間ごとの件数、本文の上限で断った要求）
+- サーバ（`crates/server`）: `heartbeat.rs` と `lib.rs` の生存信号の受け取り（原文から読む）・移行 1 本（`core.heartbeat` に 2 列）・全記録の書き出しの生存信号の列（`export.rs` の `HEARTBEAT_COLUMNS` に 2 列を説明つきで足す）・`outage.rs` の `judge`・`outage_store.rs` の材料・`/outages` の応答と OpenAPI・ログ 2 つ（1 時間ごとの件数、本文の上限で断った要求）
 - PC（`crates/collector-windows`）: `heartbeat.rs`（原文に未送信）・`runtime.rs` の送る周期（送れない通知）・`toast.rs`（新しい札）・`outage_notice.rs`（理由の文面・自分のソースの除外）・`main.rs` と `autostart.rs`（見張りの引数と登録）・`tests/runtime_windows.rs`
 - 携帯（`collector-android`）: `Heartbeat.kt`（原文に未送信）・`OutagePoller.kt` / `OutageNotice.kt` / `OutageNotifier.kt`（理由の文面）
 - 画面（`web/src`）: 帯の部品を `Root.tsx` の `Bands` に足す・`web/e2e` の新しい spec
-- 試験の台本: `tools/smoke.d/` に CH35 の新しいファイル（共有の台本の末尾に書き足さない）
+- 縦串のスクリプト: `tools/smoke.d/` に CH35 の新しいファイル（共有のスクリプトの末尾に書き足さない）
 - **要件**: FR-35 の本文（「通知は携帯と PC の両方の収集アプリが」「最後の記録または最後の生存信号から」）を変えることになる。答えを受けた `record` が ★ で改訂する（要件へ戻すもの: FR-35。見張りを通知元に足す・送れていないソースを途切れに含める）
 - **走っている change との重なり**: CH33（`docs/ch33-upstream`。携帯の未送信の保持と通知。spec はまだ無い）。同じ携帯の収集アプリを触るが、CH35 が触るのは生存信号の原文と途切れの通知だけで、未送信の保持と CH33 の通知には触れない。
-  **測り方の食い違い**: CH33 の深掘り Q6 の推奨は「最後にサーバに届いてから 24 時間」で、CH35 の Q2 が本人に示した「CH33 と同じ『最も古い未送信を積んでから』」と合わない。差し戻さず、`docs/handoff/CH33.md` に書く（CH35 は生存信号に載せる値を「最も古い未送信を積んだ時刻」で固定する。これは書き換えを拒む表に残るので、CH33 の答えに合わせて変えない）
+  **測り方の食い違い**: CH33 の深掘り Q6 の推奨は「最後にサーバに届いてから 24 時間」で、CH35 の Q2 が本人に示した「CH33 と同じ『最も古い未送信を積んでから』」と合わない。差し戻さず、`docs/handoff/CH33.md` に書いた（この上流の段で置いた）（CH35 は生存信号に載せる値を「最も古い未送信を積んだ時刻」で固定する。これは書き換えを拒む表に残るので、CH33 の答えに合わせて変えない）
 - 正典の ST14 の決定 C5（`/outages` は識別子・表示名・論理ソース名・時刻だけを返す、通知の文面は表示名と日時だけ）を、理由の種類を足す形で変える。理由の種類は記録の中身を含まない
