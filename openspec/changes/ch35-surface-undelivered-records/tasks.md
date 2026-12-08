@@ -1,6 +1,6 @@
 # CH35 実装タスク — 記録が届かない状態を本人に知らせる（生存信号で隠さない）
 
-読む順: `deep.md`（Q1〜Q5。第 1 回は答え待ちで、推奨で書いた）→ このファイル → `specs/collection-coverage/spec.md` → `specs/desktop-collection/spec.md` → `specs/device-collection/spec.md` → `design.md` → `premises.md` → `review/spec.md` → `docs/changes/CH35.md` → `docs/handoff/CH33.md` → `CLAUDE.md`。
+読む順: `deep.md`（Q1〜Q6。第 1 回は推奨で書き、全問が推奨と同じ。Q6 は第 2 回）→ このファイル → `specs/collection-coverage/spec.md` → `specs/desktop-collection/spec.md` → `specs/device-collection/spec.md` → `design.md` → `premises.md` → `review/spec.md` → `docs/changes/CH35.md` → `docs/handoff/CH33.md` → `CLAUDE.md`。
 
 検証は各タスクの本文に書いてある。「動いた」ではなくコマンドと終了コードで判定する。DB を使う検査は `.env` の接続先が前提（`docs/testing.md`）。
 件数つきの検証は、テストを走らせた後に `-- --list` の本数が下限以上かを同じコマンドの中で見る（0 本でも rc=0 になるため）。一時ファイルは `$TMPDIR` に書く（`/tmp` の固定名を使わない）。
@@ -9,14 +9,14 @@ Windows の実行時テスト（`tests/runtime_windows.rs`）は Windows でし�
 ## Global Constraints
 
 - **テストには `Scenario: <名前>` の印を置く。** Rust / Kotlin / TypeScript はコメント（`// Scenario: …`）、bash は `echo "== Scenario: …"`。`scripts/check_scenarios.py` が spec の全 Scenario と突き合わせる。印の名前は spec の `#### Scenario:` と**一字一句合わせる**
-- **新しく印を置く Scenario は 91 本**（collection-coverage の ADDED 36 本と MODIFIED に足した 10 本、desktop-collection 38 本、device-collection 7 本）。全部このファイルのどこかの Task が名指しする。
+- **新しく印を置く Scenario は 101 本**（collection-coverage の ADDED 36 本と MODIFIED に足した 10 本、desktop-collection 46 本、device-collection 9 本）。全部このファイルのどこかの Task が名指しする。
   MODIFIED の 3 つの Requirement（「途切れは最後に生きていた時刻から想定間隔の 3 倍で判定する」「途切れの判定は問い合わせの口から読める」「携帯と PC の収集アプリが途切れを OS の通知で知らせる」）に元からある 45 本の印は ST14 の試験が持っている。**名前を変えない・印を消さない**。
   `取得できる状態の生存信号があれば記録が無くても途切れにならない` は WHEN に「未送信の値を持たない」が足されただけで、ST14 の試験の材料（未送信の値を持たない生存信号）のままで成り立つ（review/spec.md R4）
   `途切れたソースの表示名と最後に生きていた時刻が返る` だけは THEN に理由 `stopped` が足されたので、その試験に理由の assert を足す（Task 4）
-- **本人の決定（第 1 回は答え待ち。推奨で書いた。答えが違えば spec の段が直す）**: Q1 PC に見張りを置き、画面にも帯を出す / Q2 最も古い未送信を積んでから 6 時間 / Q3 同じ一覧に理由を付けて返す / Q4 PC は自分の「送れていない」を外す・携帯は外さない（CH33 の後） / Q5 問いの範囲。
+- **本人の決定（第 1 回は本人の答えが全問推奨と同じ。Q6 は第 2 回の本人の答え）**: Q1 PC に見張りを置き、画面にも帯を出す / Q2 最も古い未送信を積んでから 6 時間 / Q3 同じ一覧に理由を付けて返す / Q4 PC は自分の「送れていない」を外す・携帯は外さない（CH33 の後） / Q5 問いの範囲 / Q6（第 2 回）送らない印の付いた記録（携帯は送れない記録の台帳の記録）は最も古い未送信の時刻から外し、件数には数える（D16）。
   依頼の本人の決定（2026-12-05）: 記録を失わない（指針）・止まったら本人に届く形で知らせる・携帯の未送信の知らせは CH33 が持つので重ねずに揃える
 - **本人の決定の値は定数にして試験が名指しで固定する**（`docs/testing.md` §3）: PC の `UNSENT_NOTICE_AFTER = 6 時間`・見張りの `WATCH_ALIVE_WITHIN = 10 分`・`WATCH_UNREACHABLE_AFTER = 24 時間`・サーバの `ALERT_GAP_FACTOR = 3`（既存）
-- **仮の決定**: D2〜D11（反転条件は design）。D2 は台帳（`provisional.py`）にも載る
+- **仮の決定**: D2〜D11・D17（反転条件は design）。D2 は台帳（`provisional.py`）にも載る
 - **送信契約の版を上げない・生存信号の最上位の欄を足さない**（D3（仮））。未送信の値は生存信号の原文の中の鍵 `unsent_records` / `unsent_oldest_enqueued_at`（D2（仮））。`tools/check-contract-version.sh` が変わらず通ること
 - **移行は 1 対だけ**（`migrations/<YYYYMMDDHHMM>_heartbeat_unsent.sql` と `.down.sql`。名前は作成時刻）。`migrations/ORDER` の末尾へ 1 行
 - **台帳 `core.outage_ledger` の表と、`judge_and_record` の錠・始まり・戻りの書き方を変えない**（D1）
@@ -92,22 +92,22 @@ Windows の実行時テスト（`tests/runtime_windows.rs`）は Windows でし�
 
 ## Task 6: PC の生存信号に未送信を載せる
 
-`crates/collector-windows/src/outbox.rs`（`oldest_enqueued`）・`heartbeat.rs`（`signal` の原文）・`runtime.rs`（`maybe_beat` が値を渡す）。試験は各モジュールの `#[cfg(test)]`（`ch35_pc_hb_`）。design D2（仮）・D7（仮）。
+`crates/collector-windows/src/outbox.rs`（`oldest_enqueued`）・`heartbeat.rs`（`signal` の原文）・`runtime.rs`（`maybe_beat` が値を渡す）。試験は各モジュールの `#[cfg(test)]`（`ch35_pc_hb_`）。design D2（仮）・D7（仮）・D16・D17（仮）。
 
-- [ ] 6.1 `Outbox::oldest_enqueued(source)` を足し（件数と、控えのある行の最も古い積んだ時刻。控えがいまより後ならいま）、`heartbeat::signal` が原文に `unsent_records` と `unsent_oldest_enqueued_at`（控えが無ければ置かない）を載せる。既存の試験 `heartbeat_raw_has_no_private_content` の鍵の一覧を直す。
-  Scenario: `PC の生存信号の原文にソースごとの未送信が載る` / `控えの無い行しか無ければ件数だけを載せる` / `PC の生存信号の最上位の欄は変わらない` / `積んだ時刻がいまより後の行は生存信号にいまの時刻で載る`。
-  検証: `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch35_pc_hb_ && test "$(cargo test -p ashiato-collector-windows --lib ch35_pc_hb_ -- --list 2>/dev/null | grep -c ": test$")" -ge 4'` rc=0（`-- --list` で 4 本以上） / `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib heartbeat && test "$(cargo test -p ashiato-collector-windows --lib heartbeat -- --list 2>/dev/null | grep -c ": test$")" -ge 29'` rc=0（`-- --list` で 29 本以上）
+- [ ] 6.1 `Outbox::oldest_enqueued(source, withheld)` を足し（件数と、控えのある行のうち `withheld` に無いものの最も古い積んだ時刻。控えがいまより後ならいま。`withheld` の行も件数に数える）、`withheld` を送る係の送らない印と `too-large-notice.json` の覚えの和にして渡し（D17（仮）。覚えが読めなければ印だけ）、`heartbeat::signal` が原文に `unsent_records` と `unsent_oldest_enqueued_at`（控えが無ければ置かない）を載せる。既存の試験 `heartbeat_raw_has_no_private_content` の鍵の一覧を直す。
+  Scenario: `PC の生存信号の原文にソースごとの未送信が載る` / `控えの無い行しか無ければ件数だけを載せる` / `PC の生存信号の最上位の欄は変わらない` / `積んだ時刻がいまより後の行は生存信号にいまの時刻で載る` / `送らない印の付いた記録は PC の生存信号の時刻に入らず件数に入る` / `送らない印の付いた記録だけなら PC の生存信号は件数だけを載せる` / `起動し直した後も、大きすぎて送れないと知らせた記録は PC の生存信号の時刻に入らない`。
+  検証: `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch35_pc_hb_ && test "$(cargo test -p ashiato-collector-windows --lib ch35_pc_hb_ -- --list 2>/dev/null | grep -c ": test$")" -ge 7'` rc=0（`-- --list` で 7 本以上） / `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib heartbeat && test "$(cargo test -p ashiato-collector-windows --lib heartbeat -- --list 2>/dev/null | grep -c ": test$")" -ge 29'` rc=0（`-- --list` で 29 本以上）
 
 ## Task 7: PC の送れない通知（札 `unsent`）
 
-`crates/collector-windows/src/unsent_notice.rs`（新規。純粋な `decide` と覚えの読み書き）・`runtime.rs`（送る周期の最後で決める・直近の失敗の答えを覚える）・`toast.rs`（札 `unsent`）・`sender.rs`（失敗の答えの種類を返す）。試験は `unsent_notice.rs` と `runtime.rs` の `#[cfg(test)]`（`ch35_unsent_`。偽の送り先は既存の `st56_runtime` の試験の土台と同じ形）。design D6（仮）・D7（仮）・D11（仮）。
+`crates/collector-windows/src/unsent_notice.rs`（新規。純粋な `decide` と覚えの読み書き）・`runtime.rs`（送る周期の最後で決める・直近の失敗の答えを覚える）・`toast.rs`（札 `unsent`）・`sender.rs`（失敗の答えの種類を返す）。試験は `unsent_notice.rs` と `runtime.rs` の `#[cfg(test)]`（`ch35_unsent_`。偽の送り先は既存の `st56_runtime` の試験の土台と同じ形）。design D6（仮）・D7（仮）・D11（仮）・D16・D17（仮）。
 
 - [ ] 7.1 `decide` と覚えを書き、D6 の表を純粋な試験で固定する（`UNSENT_NOTICE_AFTER` を名指し）。
   Scenario: `送れない状態が続くと 24 時間ごとに出し直す` / `送れると通知が黙って消える` / `送り先の確認待ちの間は送れない通知を出さない` / `契約の版で手元に残している間は送れない通知を出さない` / `401 で断られている間は送れない通知を出さない` / `出し直しの数えは再起動をまたいで続く` / `送れない通知に記録の中身が載らない`。
   検証: `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch35_unsent_decide_ && test "$(cargo test -p ashiato-collector-windows --lib ch35_unsent_decide_ -- --list 2>/dev/null | grep -c ": test$")" -ge 7'` rc=0（`-- --list` で 7 本以上）
-- [ ] 7.2 送る周期に組み込み、偽の送り先で通しで確かめる（記録の送信に 413・生存信号に 200 を返す送り先、接続を拒む送り先、400 を返す送り先、200 件だけ受け付ける送り先）。
-  Scenario: `413 が続き生存信号は届く送り先で、6 時間を超えると通知が 1 回出る` / `届かない送り先では理由が「サーバに届きません」になる` / `1 件ごとに断られ続けると理由が「サーバに断られています」になる` / `1 束だけ通っても先頭が詰まったままなら数えを戻さない` / `積んだ時刻の控えの無い行は古さに数えない` / `起こした直後は送りを試してから数える` / `送り先の確認待ちに入ると出ていた送れない通知が消える` / `積んだ時刻がいまより後の行はいまの時刻として数える`。
-  検証: `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch35_unsent_runtime_ && test "$(cargo test -p ashiato-collector-windows --lib ch35_unsent_runtime_ -- --list 2>/dev/null | grep -c ": test$")" -ge 8'` rc=0（`-- --list` で 8 本以上）
+- [ ] 7.2 送る周期に組み込み、偽の送り先で通しで確かめる（記録の送信に 413・生存信号に 200 を返す送り先、接続を拒む送り先、400 を返す送り先、200 件だけ受け付ける送り先）。最も古い未送信は 6.1 と同じ `oldest_enqueued`（送らない印と知らせた覚えを外す）で決め、送らない印の付いた記録 1 件だけを送り直した要求の答えを理由に使わず「試した」にも数えない（D17（仮））。
+  Scenario: `413 が続き生存信号は届く送り先で、6 時間を超えると通知が 1 回出る` / `届かない送り先では理由が「サーバに届きません」になる` / `1 件ごとに断られ続けると理由が「サーバに断られています」になる` / `1 束だけ通っても先頭が詰まったままなら数えを戻さない` / `積んだ時刻の控えの無い行は古さに数えない` / `起こした直後は送りを試してから数える` / `送り先の確認待ちに入ると出ていた送れない通知が消える` / `積んだ時刻がいまより後の行はいまの時刻として数える` / `送らない印の付いた記録だけが古くても、送れない通知は出ない` / `送らない印の付いた記録があっても、ほかの記録が送れなければ送れない通知が出る` / `起動し直した後も、大きすぎて送れないと知らせた記録は古さに数えない` / `送らない印の付いた記録だけを送り直した答えは、送れない通知の理由にならない` / `長く眠った後に印の記録だけを送り直しても、送りを試したことにしない`。
+  検証: `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch35_unsent_runtime_ && test "$(cargo test -p ashiato-collector-windows --lib ch35_unsent_runtime_ -- --list 2>/dev/null | grep -c ": test$")" -ge 13'` rc=0（`-- --list` で 13 本以上）
 - [ ] 7.3 既にある通知が変わらない（設定直後の「届かない」・401・送り先の確認待ち・契約待ち）。
   検証: `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib st56_gate_ && test "$(cargo test -p ashiato-collector-windows --lib st56_gate_ -- --list 2>/dev/null | grep -c ": test$")" -ge 16'` rc=0（`-- --list` で 16 本以上） / `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib st50_ && test "$(cargo test -p ashiato-collector-windows --lib st50_ -- --list 2>/dev/null | grep -c ": test$")" -ge 36'` rc=0（`-- --list` で 36 本以上）
 
@@ -135,11 +135,11 @@ Windows の実行時テスト（`tests/runtime_windows.rs`）は Windows でし�
 
 ## Task 10: 携帯の生存信号に未送信を載せ、途切れの通知に理由を出す
 
-`collector-android/app/src/main/kotlin/dev/ashiato/collector/Heartbeat.kt`（`HeartbeatEmitter.buildAndStore` の原文）・`OutagePoller.kt`（`OutageItemDto.reason`。無ければ `stopped`）・`OutageNotice.kt` / `OutageNotifier.kt`（文面）。試験は `app/src/test/.../Ch35HeartbeatUnsentTest.kt` と `Ch35OutageReasonTest.kt`（新規。Robolectric）。design D12・D14。
+`collector-android/app/src/main/kotlin/dev/ashiato/collector/Heartbeat.kt`（`HeartbeatEmitter.buildAndStore` の原文）・`OutagePoller.kt`（`OutageItemDto.reason`。無ければ `stopped`）・`OutageNotice.kt` / `OutageNotifier.kt`（文面）。試験は `app/src/test/.../Ch35HeartbeatUnsentTest.kt` と `Ch35OutageReasonTest.kt`（新規。Robolectric）。design D12・D14・D16。
 
-- [ ] 10.1 原文に `unsent_records` と `unsent_oldest_enqueued_at`（`emitted_at - max(0, AgeClock.now() - enqAgeMs)`。0 件なら置かない）を載せる。数えるのはそのソースの記録の未送信だけ（原本・原本の欠けの報告・生存信号・破棄の報告は数えない）。`AgeClock` の 30 日の頭打ちはそのまま（30 日より古いものは 30 日前として載る）。
-  Scenario: `携帯の生存信号の原文に未送信が載る` / `携帯の未送信が 0 件なら件数だけを載せる` / `送らずに残している原本は未送信の件数に入らない` / `携帯の生存信号の最上位の欄は変わらない` / `30 日より古い携帯の未送信は 30 日前として載る` / `原本の欠けの報告は未送信の件数に入らない` / `積んでからの経過が負なら作った時刻で載る`。
-  検証: `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch35HeartbeatUnsentTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch35HeartbeatUnsentTest*.xml | grep -c "<testcase ")" -ge 7'` rc=0（7 本以上）
+- [ ] 10.1 原文に `unsent_records` と `unsent_oldest_enqueued_at`（`emitted_at - max(0, AgeClock.now() - enqAgeMs)`。0 件なら置かない）を載せる。数えるのはそのソースの記録の未送信だけ（原本・原本の欠けの報告・生存信号・破棄の報告は数えない）。送れない記録の台帳（`TooLargeLedger`）に載っている記録は、最も古いものを探すときに飛ばし、件数には数える（D16。台帳の記録だけなら時刻を置かない）。`AgeClock` の 30 日の頭打ちはそのまま（30 日より古いものは 30 日前として載る）。
+  Scenario: `携帯の生存信号の原文に未送信が載る` / `携帯の未送信が 0 件なら件数だけを載せる` / `送らずに残している原本は未送信の件数に入らない` / `携帯の生存信号の最上位の欄は変わらない` / `30 日より古い携帯の未送信は 30 日前として載る` / `原本の欠けの報告は未送信の件数に入らない` / `積んでからの経過が負なら作った時刻で載る` / `送れない記録の台帳の記録は携帯の生存信号の時刻に入らず件数に入る` / `送れない記録の台帳の記録だけなら携帯の生存信号は件数だけを載せる`。
+  検証: `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch35HeartbeatUnsentTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch35HeartbeatUnsentTest*.xml | grep -c "<testcase ")" -ge 9'` rc=0（9 本以上）
 - [ ] 10.2 応答の理由を読み、文面を分ける。自分のソースの `not_sending` も除かない（D12）。Task 4.2 の材料（`ch35-pc-not-sending.json`・`ch35-pc-stopped.json`・`ch35-phone-not-sending.json`）を試験の資源として読む（写さずに repo の材料を読む。置き方は既存の材料を読む試験に合わせる）。
   Scenario: `送れていない途切れは「送れていません」の文言で出る` / `携帯は自分のソースの送れていない途切れも通知に出す` / `止まった PC の途切れを携帯が知らせる`。
   検証: `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch35OutageReasonTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch35OutageReasonTest*.xml | grep -c "<testcase ")" -ge 3'` rc=0（3 本以上） / `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*OutageNotice*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*OutageNotice*.xml | grep -c "<testcase ")" -ge 5'` rc=0（5 本以上）
