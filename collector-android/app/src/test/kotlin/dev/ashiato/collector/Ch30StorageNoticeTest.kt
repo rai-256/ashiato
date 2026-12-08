@@ -192,6 +192,7 @@ class Ch30StorageNoticeTest {
         assertEquals("storage", n.channelId)
         assertNotEquals(LocationService.CHANNEL, n.channelId)
         assertNotEquals(OutageNotifier.CHANNEL, n.channelId)
+        assertNotEquals("retention", n.channelId)
         assertNotEquals(UndeliveredNotifier.CHANNEL, n.channelId)
         assertNotEquals(MediaNotifier.MEDIA_CHANNEL, n.channelId)
         assertEquals("自宅への保存", manager.getNotificationChannel("storage").name.toString())
