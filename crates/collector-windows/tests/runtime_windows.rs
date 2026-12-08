@@ -1995,3 +1995,118 @@ fn browser_history_firefox() {
     let exe = exe.to_str().expect("Firefox のパスが UTF-8 でない");
     history_roundtrip(|urls| HistoryBrowser::firefox(exe, urls), "firefox");
 }
+
+// ===== CH35: 見張りのタスクの前提（design D8（仮）・Task 1）=====
+
+/// 後始末: 落ちても登録したタスクを消す。
+struct ProbeTask(String);
+
+impl Drop for ProbeTask {
+    fn drop(&mut self) {
+        let _ = Command::new("schtasks.exe")
+            .args(["/Delete", "/F", "/TN", &self.0])
+            .output();
+    }
+}
+
+#[test]
+fn ch35_watch_probe_headless_task_runs_without_a_visible_window() {
+    // 見張りのタスクの形（`watch_task::create_args` + `headless_run`）で、小さな命令を
+    // `conhost.exe --headless` 越しに走らせ、(1) ファイルが書かれる (2) 見えるウィンドウを作らない、を確かめる。
+    // 結果が「窓が出る」「--headless が使えない」なら design D8 の反転条件（窓を持たない 2 つ目の実行ファイル）。
+    let _desk = desktop();
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("probe.ps1");
+    let out = dir.path().join("written.txt");
+    std::fs::write(
+        &script,
+        format!(
+            "Start-Sleep -Seconds 6\r\nSet-Content -LiteralPath '{}' -Value ok\r\n",
+            out.display()
+        ),
+    )
+    .unwrap();
+    // 命令行に一時フォルダの名前が入る → 窓を数える側がこの名前で木を探す
+    let marker = dir
+        .path()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    let name = format!("ashiato-collector-watch-probe-{marker}");
+    let run = ashiato_collector_windows::watch_task::headless_run(&format!(
+        "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{}\"",
+        script.display()
+    ));
+    let created = Command::new("schtasks.exe")
+        .args(ashiato_collector_windows::watch_task::create_args(
+            &name, &run,
+        ))
+        .output()
+        .unwrap();
+    let _cleanup = ProbeTask(name.clone());
+    assert!(
+        created.status.success(),
+        "schtasks /Create が失敗: {}",
+        String::from_utf8_lossy(&created.stdout)
+    );
+
+    // 窓を数える側を先に立てる（ready を待つ）
+    let counter_script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/support/visible_windows.ps1"
+    );
+    let mut counter = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            counter_script,
+            "-Seconds",
+            "25",
+        ])
+        .env("ASHIATO_PROBE_MARKER", &marker)
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("powershell.exe が起動しない");
+    let mut lines = BufReader::new(counter.stdout.take().unwrap());
+    let mut first = String::new();
+    lines.read_line(&mut first).unwrap();
+    assert_eq!(first.trim(), "ready", "窓を数える側が立たない: {first:?}");
+
+    let ran = Command::new("schtasks.exe")
+        .args(["/Run", "/TN", &name])
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "schtasks /Run が失敗: {}",
+        String::from_utf8_lossy(&ran.stdout)
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !out.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    assert!(
+        out.exists(),
+        "タスクが走らなかった（conhost.exe --headless が使えない？ → design D8 の反転条件）"
+    );
+
+    let mut rest = String::new();
+    lines.read_to_string(&mut rest).unwrap();
+    let _ = counter.wait();
+    let max: usize = rest
+        .lines()
+        .find_map(|l| l.strip_prefix("max "))
+        .unwrap_or_else(|| panic!("窓の数えの結果が無い: {rest:?}"))
+        .trim()
+        .parse()
+        .unwrap();
+    assert_eq!(
+        max, 0,
+        "見張りのプロセスの木が見えるウィンドウを作った（design D8 の反転条件）:\n{rest}"
+    );
+}
