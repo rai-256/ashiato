@@ -251,18 +251,40 @@ async fn ch35_api_opened_row_carries_oldest_unsent() {
 
 // ---- 組で確かめる材料（D15） ----
 
-/// 識別子・時刻・論理ソース名は試験ごとに変わるので置き換え、鍵・理由・表示名を残した形にする。
-fn shape(body: &serde_json::Value, source: &str) -> serde_json::Value {
-    let mut o = item_of(body, source).expect("途切れが返らない");
-    let m = o.as_object_mut().unwrap();
-    m.insert("episode_id".into(), "<episode_id>".into());
-    m.insert("last_alive_at".into(), "<last_alive_at>".into());
-    m.insert("logical_source".into(), "<logical_source>".into());
-    serde_json::json!({ "status": body["status"], "outages": [o] })
+/// 比べるとき、試験ごとに変わる識別子・時刻・論理ソース名を同じ値に置き換える（鍵・理由・表示名は残す）。
+fn strip(mut body: serde_json::Value) -> serde_json::Value {
+    body["judged_at"] = "<judged_at>".into();
+    for o in body["outages"].as_array_mut().unwrap() {
+        let m = o.as_object_mut().unwrap();
+        m.insert("episode_id".into(), "<episode_id>".into());
+        m.insert("last_alive_at".into(), "<last_alive_at>".into());
+        m.insert("logical_source".into(), "<logical_source>".into());
+    }
+    body
 }
 
+/// 実際の応答のうち、この試験のソースの 1 件だけを残す（他の試験のソースを含まない）。
+fn only(body: &serde_json::Value, source: &str) -> serde_json::Value {
+    let o = item_of(body, source).expect("途切れが返らない");
+    serde_json::json!({ "status": body["status"], "judged_at": body["judged_at"], "outages": [o] })
+}
+
+/// 材料は応答そのものの形（数値の識別子・RFC3339 の時刻・judged_at・実際の論理ソース名）で、受け取る側の型で読める。
 fn fixture(text: &str) -> serde_json::Value {
-    serde_json::from_str(text).unwrap()
+    let v: serde_json::Value = serde_json::from_str(text).unwrap();
+    assert!(v["judged_at"]
+        .as_str()
+        .unwrap()
+        .parse::<DateTime<Utc>>()
+        .is_ok());
+    let o = &v["outages"][0];
+    assert!(o["episode_id"].is_i64());
+    assert!(o["last_alive_at"]
+        .as_str()
+        .unwrap()
+        .parse::<DateTime<Utc>>()
+        .is_ok());
+    v
 }
 
 /// 携帯と PC の端末識別子を添えて問い合わせる（収集アプリは必ず付ける）。
@@ -274,7 +296,7 @@ async fn both_devices(
     let app = app_at(now).await;
     let phone = get(&app, &uri(user, "ch35-phone")).await;
     let pc = get(&app, &uri(user, "ch35-pc")).await;
-    (shape(&phone, source), shape(&pc, source))
+    (strip(only(&phone, source)), strip(only(&pc, source)))
 }
 
 // 材料（D15）: 同じ形を PC と携帯の試験が読む
@@ -283,9 +305,9 @@ async fn ch35_api_fixture_pc_not_sending() {
     let (now, pool, user) = (Utc::now(), testdb::pool().await, testdb::user());
     let name = not_sending(&pool, user, now, "PC のウィンドウ").await;
     let (phone, pc) = both_devices(now, user, &name).await;
-    let want = fixture(include_str!(
+    let want = strip(fixture(include_str!(
         "../tests/fixtures/outages/ch35-pc-not-sending.json"
-    ));
+    )));
     assert_eq!(phone, want);
     assert_eq!(pc, want);
 }
@@ -297,9 +319,9 @@ async fn ch35_api_fixture_pc_stopped() {
     // 記録も生存信号も 18 時間を超えて来ない
     let name = source(&pool, user, now, "PC のウィンドウ", Duration::days(2)).await;
     let (phone, pc) = both_devices(now, user, &name).await;
-    let want = fixture(include_str!(
+    let want = strip(fixture(include_str!(
         "../tests/fixtures/outages/ch35-pc-stopped.json"
-    ));
+    )));
     assert_eq!(phone, want);
     assert_eq!(pc, want);
 }
@@ -310,9 +332,9 @@ async fn ch35_api_fixture_phone_not_sending() {
     let (now, pool, user) = (Utc::now(), testdb::pool().await, testdb::user());
     let name = not_sending(&pool, user, now, "携帯端末の位置").await;
     let (phone, pc) = both_devices(now, user, &name).await;
-    let want = fixture(include_str!(
+    let want = strip(fixture(include_str!(
         "../tests/fixtures/outages/ch35-phone-not-sending.json"
-    ));
+    )));
     assert_eq!(phone, want);
     assert_eq!(pc, want);
 }

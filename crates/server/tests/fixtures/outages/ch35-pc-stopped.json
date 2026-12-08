@@ -1,11 +1,12 @@
 {
   "status": "ready",
+  "judged_at": "2026-12-08T03:00:00Z",
   "outages": [
     {
+      "episode_id": 1,
+      "logical_source": "c02-window",
       "display_name": "PC のウィンドウ",
-      "episode_id": "<episode_id>",
-      "last_alive_at": "<last_alive_at>",
-      "logical_source": "<logical_source>",
+      "last_alive_at": "2026-12-06T03:00:00Z",
       "reason": "stopped"
     }
   ]
