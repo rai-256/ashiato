@@ -542,6 +542,14 @@ const SATELLITE_READ_REQUEST_COLUMNS: &[(&str, &str)] = &[
     ),
     ("returned", "返した記録の件数"),
     ("server_version", "サーバの版"),
+    (
+        "endpoint",
+        "読んだエンドポイント（/satellite/v1/records・/satellite/v1/stay-places・/satellite/v1/place-periods）",
+    ),
+    (
+        "kinds",
+        "計算に使った種類の番号の一覧（空なら使った種類なし。記録を読むエンドポイントの古い行は値なしで、kind_id と同じ）",
+    ),
 ];
 
 /// 衛星が読んだ記録の台帳の記録の行（ST45 / design D18（仮）・D20）。追記のみで、返した記録 1 件につき 1 行。
@@ -553,6 +561,10 @@ const SATELLITE_READ_RECORD_COLUMNS: &[(&str, &str)] = &[
     ("content_hash", "返した記録の内容ハッシュ"),
     ("repr_sha256", "返した表現のバイト列の SHA-256（16 進）"),
     ("removed", "除いた欄の一覧（場所と理由）"),
+    (
+        "role",
+        "役割（returned: 返した記録 / used: 計算に使った記録）",
+    ),
 ];
 
 /// 衛星の承認（ST38）。追記のみで、行は消えない。生きた承認は `revoked_at` が空の行。

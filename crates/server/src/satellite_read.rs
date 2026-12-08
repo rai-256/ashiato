@@ -202,8 +202,9 @@ async fn insert_request(
     sqlx::query_scalar(
         "INSERT INTO core.satellite_read_request
            (user_id, at, satellite_id, credential_id, kind_id, period_from, period_to,
-            after_time, after_id, result, returned, server_version)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+            after_time, after_id, result, returned, server_version, endpoint, kinds)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+                 '/satellite/v1/records', $13)
          RETURNING seq",
     )
     .bind(row.user.unwrap_or(USER_ID))
@@ -218,6 +219,8 @@ async fn insert_request(
     .bind(result)
     .bind(i32::try_from(returned).unwrap_or(i32::MAX))
     .bind(SERVER_VERSION)
+    // リクエストした種類の番号 1 つ。種類が読めなければ空の配列（NULL にしない: 新しく書く行は明示する）
+    .bind(row.kind_id.map_or_else(Vec::new, |k| vec![k]))
     .fetch_one(conn)
     .await
 }
@@ -683,8 +686,8 @@ async fn insert_records(
     let removed: Vec<&str> = ledger.iter().map(|r| r.removed.as_str()).collect();
     sqlx::query(
         "INSERT INTO core.satellite_read_record
-           (request_seq, user_id, ord, event_id, content_hash, repr_sha256, removed)
-         SELECT $1, $2, t.ord, t.event_id, t.content_hash, t.repr_sha256, t.removed::jsonb
+           (request_seq, user_id, ord, event_id, content_hash, repr_sha256, removed, role)
+         SELECT $1, $2, t.ord, t.event_id, t.content_hash, t.repr_sha256, t.removed::jsonb, 'returned'
            FROM unnest($3::int[], $4::uuid[], $5::text[], $6::text[], $7::text[])
                 AS t(ord, event_id, content_hash, repr_sha256, removed)",
     )
