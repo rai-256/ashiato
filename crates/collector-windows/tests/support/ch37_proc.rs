@@ -564,23 +564,65 @@ pub fn zip_of(entry: &str, bytes: &[u8]) -> Vec<u8> {
 
 /// タスク スケジューラが起こすプロセスは試験の環境変数を持たない。**利用者の環境変数**（`HKCU\Environment`）に
 /// 使い捨ての置き場を書き、落ちても戻す。
+///
+/// 書いている間に**本物のタスク**が走ると、本物の実行ファイルが試験の置き場・偽の設定で収集を始めてしまう。
+/// なので、書く前に本物のタスクを無効にし、戻すときに（元が有効だったものだけ）有効へ戻す。
+/// 前の試験が落ちて残した値（置き場が `ch37-` の使い捨て）は、元の値として覚えず消す。
 pub struct UserEnv {
     saved: Vec<(String, Option<String>)>,
+    disabled_tasks: Vec<&'static str>,
+}
+
+fn real_task_enabled(name: &str) -> Option<bool> {
+    let out = Command::new(ashiato_collector_windows::schedule::schtasks_program())
+        .args(["/Query", "/XML", "/TN", name])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(!String::from_utf8_lossy(&out.stdout).contains("<Enabled>false</Enabled>"))
+}
+
+fn set_real_task_enabled(name: &str, enabled: bool) -> bool {
+    Command::new(ashiato_collector_windows::schedule::schtasks_program())
+        .args([
+            "/Change",
+            "/TN",
+            name,
+            if enabled { "/ENABLE" } else { "/DISABLE" },
+        ])
+        .output()
+        .is_ok_and(|o| o.status.success())
 }
 
 impl UserEnv {
     pub fn set(vars: &[(&str, String)]) -> Self {
         use winreg::enums::{HKEY_CURRENT_USER, KEY_ALL_ACCESS};
         use winreg::RegKey;
+        let mut disabled_tasks = Vec::new();
+        for channel in [Channel::Official, Channel::Dev] {
+            let name = ashiato_collector_windows::schedule::task_name(channel);
+            if real_task_enabled(name) == Some(true) && set_real_task_enabled(name, false) {
+                disabled_tasks.push(name);
+            }
+        }
         let key = RegKey::predef(HKEY_CURRENT_USER)
             .open_subkey_with_flags("Environment", KEY_ALL_ACCESS)
             .unwrap();
+        let stale = key
+            .get_value::<String, _>("ASHIATO_STATE_DIR")
+            .is_ok_and(|v| v.contains(r"\ch37-"));
         let mut saved = Vec::new();
         for (name, value) in vars {
-            saved.push(((*name).to_owned(), key.get_value::<String, _>(name).ok()));
+            let old = key.get_value::<String, _>(name).ok();
+            saved.push(((*name).to_owned(), if stale { None } else { old }));
             key.set_value(name, value).unwrap();
         }
-        Self { saved }
+        Self {
+            saved,
+            disabled_tasks,
+        }
     }
 }
 
@@ -588,20 +630,23 @@ impl Drop for UserEnv {
     fn drop(&mut self) {
         use winreg::enums::{HKEY_CURRENT_USER, KEY_ALL_ACCESS};
         use winreg::RegKey;
-        let Ok(key) =
+        if let Ok(key) =
             RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags("Environment", KEY_ALL_ACCESS)
-        else {
-            return;
-        };
-        for (name, old) in &self.saved {
-            match old {
-                Some(value) => {
-                    let _ = key.set_value(name, value);
-                }
-                None => {
-                    let _ = key.delete_value(name);
+        {
+            for (name, old) in &self.saved {
+                match old {
+                    Some(value) => {
+                        let _ = key.set_value(name, value);
+                    }
+                    None => {
+                        let _ = key.delete_value(name);
+                    }
                 }
             }
+        }
+        // 値を戻した後で、本物のタスクを有効へ戻す
+        for name in &self.disabled_tasks {
+            set_real_task_enabled(name, true);
         }
     }
 }
