@@ -1,0 +1,12 @@
+{
+  "status": "ready",
+  "outages": [
+    {
+      "display_name": "PC のウィンドウ",
+      "episode_id": "<episode_id>",
+      "last_alive_at": "<last_alive_at>",
+      "logical_source": "<logical_source>",
+      "reason": "stopped"
+    }
+  ]
+}

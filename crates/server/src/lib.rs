@@ -61,6 +61,9 @@ mod ch34_tests;
 /// 生存信号の原文から未送信を読んで行に残す（CH35 / design D2・D3（仮））。
 #[cfg(test)]
 mod ch35_heartbeat_tests;
+/// `GET /outages` の理由の欄と、PC・携帯の試験が読む材料との一致（CH35 Task 4 / design D5（仮）・D15）。
+#[cfg(test)]
+mod ch35_outage_api_tests;
 /// 送れていないソースの判定の材料の SQL を本物の DB で見る（CH35 Task 3 / design D4（仮））。
 #[cfg(test)]
 mod ch35_outage_tests;
@@ -4233,7 +4236,28 @@ pub struct OutageItem {
     pub episode_id: i64,
     pub logical_source: String,
     pub display_name: String,
+    /// 最後に生きていた時刻。`reason = not_sending` のときは最も古い未送信を積んだ時刻（D5（仮））
     pub last_alive_at: chrono::DateTime<chrono::Utc>,
+    /// 途切れの理由（CH35 / D5（仮））。`stopped`（収集が止まっている）か `not_sending`（生きているが送れていない）。
+    /// 読む側は欄が無ければ `stopped` と読む
+    pub reason: OutageReason,
+}
+
+/// 途切れの理由。`outage::Reason` の応答の形。
+#[derive(Debug, Clone, Copy, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OutageReason {
+    Stopped,
+    NotSending,
+}
+
+impl From<outage::Reason> for OutageReason {
+    fn from(r: outage::Reason) -> Self {
+        match r {
+            outage::Reason::Stopped => Self::Stopped,
+            outage::Reason::NotSending => Self::NotSending,
+        }
+    }
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -4278,6 +4302,7 @@ pub async fn outages_get(
                     logical_source: e.outage.logical_source,
                     display_name: e.outage.display_name,
                     last_alive_at: e.outage.last_alive_at,
+                    reason: e.outage.reason.into(),
                 })
                 .collect(),
         ),
@@ -5393,6 +5418,7 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         sources::DeviceNotice,
         OutagesStatus,
         OutageItem,
+        OutageReason,
         ArchivesStatus,
         ArchiveSourceStatus,
         LatestArchiveStatus,
