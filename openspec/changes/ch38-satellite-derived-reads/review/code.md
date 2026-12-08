@@ -78,6 +78,7 @@ CH38 の移行は作成時の 1 commit（`02218d0ee`）しか変更が無いの�
 - 処置: fixed 4.1 —— 2 つの口の試験に、由来 `collected` の `s01-stay` を期間の前と中に置く 1 本ずつを足した（`ch38_stay_places_tests.rs` の `ch38_stay_places_a_stay_of_another_origin_is_not_in_the_calculation`・`ch38_place_periods_tests.rs` の `ch38_place_periods_a_stay_of_another_origin_is_not_in_the_calculation`。`stays`・名前の無い所の識別子・`since`・`first_day`・`minutes`・台帳の `used` の行を断言）。`satellite_derived.rs` の 2 か所を `origin: None` にした複製で 2 本とも落ちた（`.superpowers/sdd/logs/20261208-200923-ct.log`）。5.1 の口も同じ直し
 - 判定: ADDRESSED（re-review 1 @f28b1665d3cad705eecb876c72b22b1042f80af3）
 - 判定: ADDRESSED（re-review 2 @c1e061a0313487d2ee1d12e23262070153e5df6e）
+- 判定: ADDRESSED（re-review 3 @de7b1307b83111cfdc81285344cabf6d85d5880a）
 
 ## R2. 台帳の `endpoint` 列の CHECK を移行から消しても、`ch38_ledger_` と移行の 2 つの検査が通る
 - 成果物: `migrations/202612081000_satellite_read_ledger_endpoint.sql:6-9` / `crates/server/src/ch38_ledger_tests.rs:132-176`
@@ -121,6 +122,7 @@ CH38 の移行は作成時の 1 commit（`02218d0ee`）しか変更が無いの�
 - 処置: fixed 6.1 —— 再現: 承認の口は利用者を固定の `USER_ID` でしか書かない（`approvals.rs:637-645`）ので今の木では起きないが、承認の表は利用者の列を持ち（`migrations/202612031200_satellite_kinds.sql:176-178`）、`stay` と `place` を別の利用者で置くと `approve_both` は通していた。`satellite_derived.rs` の `approve_both` で 2 つの承認の利用者が違えば `not_approved` で断るようにし、2 つの口に `…_approvals_from_different_users_are_refused`（403 `not_approved`・記録の行 0）を足した。一致の検査を外した複製で 2 本とも落ちた（`.superpowers/sdd/logs/20261208-200923-ct.log`）
 - 判定: ADDRESSED（re-review 1 @f28b1665d3cad705eecb876c72b22b1042f80af3）
 - 判定: ADDRESSED（re-review 2 @c1e061a0313487d2ee1d12e23262070153e5df6e）
+- 判定: ADDRESSED（re-review 3 @de7b1307b83111cfdc81285344cabf6d85d5880a）
 
 ## R4. Each stay-places page redoes all earlier work, so read cost and ledger size grow quadratically. For every page, read_stay_places gathers every stay from the start of history up to the page's last stay, plus every place record, with no limit. It runs the full strip and coordinate-check pipeline on all of them and writes every one as a 'used' row in core.satellite_read_record. Paging through a long history with cursors re-reads and re-records the early stays on every page, and the ledger is append-only. Fix: write 'used' rows only for the stays this page newly needs, or carry incremental state, or bound the materials. At minimum, document and test the growth.
 - 成果物: crates/server/src/satellite_derived.rs:400
@@ -130,6 +132,7 @@ CH38 の移行は作成時の 1 commit（`02218d0ee`）しか変更が無いの�
 - 処置: rejected: 指摘の増え方（ページごとに最後の滞在までの全部を読み、全部を `used` で残す）は欠陥でなく、仕様と設計が決めた振る舞い。spec `specs/satellite-platform/spec.md:10` が材料を「そのページの最後の滞在までの全部（`from` より前を含む）と場所の記録の全部」とし、台帳の `used` の行は「この材料の全部」と書く。`specs/data-sensitivity/spec.md:88` は材料にした記録 1 件ごとに `used` の行を残すと書き、これは本人の答え（`deep.md` Q2「計算に使った記録を全部残す」）である。design `design.md:141-146`（D14（仮））は帰結（1 ページあたりの `used` の行は前の滞在の数＋場所の記録の数）・採らなかった代わりの案・反転条件（8.1 の量の確かめで許せないと分かったとき）を書き、`design.md:172` の Risks にも同じ増え方がある。量は `tasks.md:104` の 8.1（realdata）が数える。増え方の試験は `ch38_stay_places_tests.rs` の `ch38_stay_places_stays_before_the_period_are_kept_in_the_ledger_as_used`（期間より前の滞在が `used` で残る）と、code-verify の B2（ページの滞在だけに絞ると 2 本落ちる）が固定している。指摘の直し（新しく要る滞在だけを `used` にする・材料を絞る）は Q2 と D14（仮）を覆すので、settle で直さない。反転条件は 8.1 が持つ
 - 判定: ADDRESSED（re-review 1 @f28b1665d3cad705eecb876c72b22b1042f80af3）
 - 判定: ADDRESSED（re-review 2 @c1e061a0313487d2ee1d12e23262070153e5df6e）
+- 判定: ADDRESSED（re-review 3 @de7b1307b83111cfdc81285344cabf6d85d5880a）
 
 ## R5. The comments describing `kinds` contradict each other and the code. The bind comment says 'リクエストした種類の番号 1 つ', but the derived endpoints write two kinds. The export column description (export.rs:551) says '計算に使った種類の番号の一覧', but records-endpoint rows store the requested kind. Refused derived requests (invalid_cursor or not_approved after approve_both) also store [stay, place] even though nothing was used. Fix: reword both descriptions, for example to 'the kinds this request referred to', and fix the bind comment.
 - 成果物: crates/server/src/satellite_read.rs:228
@@ -139,6 +142,7 @@ CH38 の移行は作成時の 1 commit（`02218d0ee`）しか変更が無いの�
 - 処置: fixed 6.1 —— 説明を「このリクエストが参照した種類」に揃えた。`satellite_read.rs` の bind のコメント（記録を読むエンドポイントは 1 つ・導いた結果の 2 つの口は `stay` と `place`・断った行も同じ）と `RequestRow::kinds` の doc、`export.rs` の `kinds` 列の説明（断った行も同じで、使ったかは記録の行の `role` で見る）。`cargo test -p ashiato-server -- ch38_ export st45_ access_` は 380 passed（`.superpowers/sdd/logs/20261208-201711-ct.log`）
 - 判定: ADDRESSED（re-review 1 @f28b1665d3cad705eecb876c72b22b1042f80af3）
 - 判定: ADDRESSED（re-review 2 @c1e061a0313487d2ee1d12e23262070153e5df6e）
+- 判定: ADDRESSED（re-review 3 @de7b1307b83111cfdc81285344cabf6d85d5880a）
 
 ## R6. Doc comments in lib.rs are attached to the wrong modules. '/// CH38: 台帳の列（エンドポイント・使った種類・役割）の移行と書き込み' sits on `mod ch38_calc_tests`, but it describes ch38_ledger_tests. The '/// 衛星が記録を読む門（ST45 / design D2）。' comment was moved onto `pub mod satellite_derived`, which leaves satellite_read without a doc comment and gives satellite_derived the wrong description. Fix: move the CH38 comment onto ch38_ledger_tests, restore the ST45 comment on satellite_read, and give satellite_derived its own CH38 description.
 - 成果物: crates/server/src/lib.rs:61
@@ -159,6 +163,7 @@ CH38 の移行は作成時の 1 commit（`02218d0ee`）しか変更が無いの�
 - 提案: `read_period` より前に 2 つの種類の番号を引いて `row.kinds` に入れる（断る順は変えない）か、説明に「パラメータの誤りで断った行は空」と書き足す。どちらにしても `invalid_query` の行の `kinds` を断言する試験を 1 本足す
 - 処置: fixed 6.1 —— `satellite_derived.rs` に `note_kinds` を足し、2 つの口の始め（`read_period` より前、断る順は変えない）で `stay` と `place` の番号を `row.kinds` に入れるようにした（`approve_both` は番号を受け取る）。`ch38_audit_tests.rs` に `ch38_audit_a_derived_request_refused_for_its_query_still_notes_both_kinds`（`from=x&to=y` で断った行の `kinds` が `[stay, place]`）を足した。`row.kinds = None` に壊すと落ちることを確かめた。`cargo test -p ashiato-server ch38_` は rc=0・63 passed（`.superpowers/sdd/logs/20261208-204253-ch38.log`）
 - 判定: ADDRESSED（re-review 2 @c1e061a0313487d2ee1d12e23262070153e5df6e）
+- 判定: ADDRESSED（re-review 3 @de7b1307b83111cfdc81285344cabf6d85d5880a）
 
 ## R8. 導いた結果の本文を直列化できないと、空の本文のまま 200 を返す
 - 成果物: crates/server/src/satellite_derived.rs
@@ -167,6 +172,7 @@ CH38 の移行は作成時の 1 commit（`02218d0ee`）しか変更が無いの�
 - 提案: `map_err(|e| sqlx::Error::Encode(Box::new(e)))?` にして、失敗を internal に流す
 - 処置: fixed 4.1 —— `stay_places_body`・`place_periods_body` を `Result<Vec<u8>, sqlx::Error>` にし、`unwrap_or_default()` を `map_err(|e| sqlx::Error::Encode(Box::new(e)))` に替えた（ST45 R18 と同じ。失敗は `serve` から internal の経路に乗り、トランザクションは commit されない）。今の型では失敗しないので試験は足していない。`cargo test -p ashiato-server ch38_` は rc=0・63 passed（`.superpowers/sdd/logs/20261208-204253-ch38.log`）
 - 判定: ADDRESSED（re-review 2 @c1e061a0313487d2ee1d12e23262070153e5df6e）
+- 判定: ADDRESSED（re-review 3 @de7b1307b83111cfdc81285344cabf6d85d5880a）
 
 ## R9. 書き直しの失敗のログの名前と文言が記録を読む口のままで、導いた結果の口で落ちても `satellite_api.records.ledger` と出る
 - 成果物: crates/server/src/satellite_api.rs
@@ -191,6 +197,7 @@ CH38 の移行は作成時の 1 commit（`02218d0ee`）しか変更が無いの�
 - 提案: 「返したか、計算に使った記録 1 件につき 1 行」のように直す。`ord` の意味も `used` の行に合わせて書く
 - 処置: fixed 6.1 —— `export.rs` の `SATELLITE_READ_RECORD_COLUMNS` の見出しを「返したか計算に使った記録 1 件につき 1 行」に、`ord`（returned はレスポンスの中の順・used は集めた順）・`event_id`・`content_hash`・`repr_sha256`（used は同じ形でバイト列にしたもの）を `used` の行に合う説明に直した。`cargo test -p ashiato-server ch38_` は rc=0・63 passed（`.superpowers/sdd/logs/20261208-204253-ch38.log`）
 - 判定: ADDRESSED（re-review 2 @c1e061a0313487d2ee1d12e23262070153e5df6e）
+- 判定: ADDRESSED（re-review 3 @de7b1307b83111cfdc81285344cabf6d85d5880a）
 
 ## R12. D10 の並びのうち「最初に居た日が同じなら `place_id` の順」（spec の SHALL の 1 文）を固定する試験が無い
 - 成果物: crates/server/src/ch38_place_periods_tests.rs
@@ -199,6 +206,7 @@ CH38 の移行は作成時の 1 commit（`02218d0ee`）しか変更が無いの�
 - 提案: 同じ日に始まる登録した場所と名前の無い所を置き、`place_id` の順（`Uuid` の順）で並ぶことを断言する 1 本を足す
 - 処置: fixed 5.1 —— `ch38_place_periods_tests.rs` に `ch38_place_periods_on_the_same_first_day_are_ordered_by_place_id` を足した（同じ日に始まる登録した場所 2 つと名前の無い所 1 つが `place_id` の順）。`sort_periods` を `first_day` だけに壊すと落ちることを確かめた。`cargo test -p ashiato-server ch38_` は rc=0・63 passed（`.superpowers/sdd/logs/20261208-204253-ch38.log`）
 - 判定: ADDRESSED（re-review 2 @c1e061a0313487d2ee1d12e23262070153e5df6e）
+- 判定: ADDRESSED（re-review 3 @de7b1307b83111cfdc81285344cabf6d85d5880a）
 
 ## final review（1786b4d..93ec990）
 
@@ -215,6 +223,7 @@ CH38 の移行は作成時の 1 commit（`02218d0ee`）しか変更が無いの�
 - kind: technical
 - 提案: 期待の順が `derive` の出す順と必ず違うように組む（同じ日の中で、後に作った場所ほど `place_id` が小さくなるまで作り直す、など）。または、壊した版の順と期待の順が違うことを試験の中で `assert_ne!` する
 - 処置: fixed 5.1 —— `sort_periods` を `pub(crate)` にし、`ch38_place_periods_tests.rs` に純粋な試験 `ch38_place_periods_sort_breaks_a_tie_on_the_first_day_by_place_id` を足した。決まった識別子（`Uuid::from_u128`）で、同じ日の中を識別子の大きい順・登録した場所 → 名前の無い所の順に入れ、期待の順と必ず違う入力にした。乱数に依らず、`first_day` だけの安定ソートに壊すと毎回落ちる（`.superpowers/sdd/logs/` の `*-ch38mut.log` で FAILED を確かめ、元に戻した）。`cargo test -p ashiato-server ch38_` は rc=0・64 passed（`.superpowers/sdd/logs/20261208-211538-ch38.log`）
+- 判定: ADDRESSED（re-review 3 @de7b1307b83111cfdc81285344cabf6d85d5880a）
 
 ## R14. R10 の試験は `read_endpoint` の呼び口を固定していない
 - 成果物: crates/server/src/ch38_audit_tests.rs
@@ -222,6 +231,7 @@ CH38 の移行は作成時の 1 commit（`02218d0ee`）しか変更が無いの�
 - kind: technical
 - 提案: `read_endpoint` が `request_row` を通ることを固定する。たとえば、行を組む所を `read_endpoint` から試験で呼べる 1 つの関数に寄せ、その関数を試験から呼ぶ。または、`begin` の前に落とせる差し込み口（試験の時だけ有効）を設ける。どちらも過剰なら、制約を処置に書いて却下する
 - 処置: fixed 6.1 —— R15 と合わせて、`satellite_derived.rs` の `read_stay_places`・`read_place_periods` の `row.endpoint = Some(...)` を消した。台帳の行の `endpoint` は `read_endpoint` の `request_row(read)` だけが入れるので、それを `RequestRow::default()` に戻すと、導いた結果の口の通常の行が既定の記録を読む口になり、`ch38_audit_the_request_row_keeps_endpoint_and_used_kinds` など 6 本が落ちる（壊して確かめ、元に戻した）。R10 の試験のコメントにこのことを書き足した。`cargo test -p ashiato-server ch38_` は rc=0・64 passed（`.superpowers/sdd/logs/20261208-211538-ch38.log`）
+- 判定: ADDRESSED（re-review 3 @de7b1307b83111cfdc81285344cabf6d85d5880a）
 
 ## R15. 台帳の行の `endpoint` の正本が 3 か所に分かれている
 - 成果物: crates/server/src/satellite_derived.rs
@@ -229,6 +239,7 @@ CH38 の移行は作成時の 1 commit（`02218d0ee`）しか変更が無いの�
 - kind: technical
 - 提案: 定数を 1 つに寄せる（`satellite_read.rs` が `satellite_api::RECORDS_ROUTE` を使う、など）。口の中での再代入は消すか、「`request_row` と同じ値」とコメントする
 - 処置: fixed 6.1 —— `satellite_read.rs` の `RECORDS_ENDPOINT` を消し、既定の道を `crate::satellite_api::RECORDS_ROUTE` から取る。`satellite_derived.rs` の口の中での `endpoint` の入れ直し 2 か所を消し、道の正本を `request_row`（`Read::route`）だけにした。`RequestRow::endpoint` の doc も合わせた。`cargo clippy -p ashiato-server --all-targets -- -D warnings` rc=0。`cargo test -p ashiato-server ch38_` は rc=0・64 passed（`.superpowers/sdd/logs/20261208-211538-ch38.log`）
+- 判定: ADDRESSED（re-review 3 @de7b1307b83111cfdc81285344cabf6d85d5880a）
 
 ## R16. 書き出しの `returned` 列の説明「返した記録の件数」が、導いた結果の 2 つの口と合わない
 - 成果物: crates/server/src/export.rs
@@ -236,3 +247,4 @@ CH38 の移行は作成時の 1 commit（`02218d0ee`）しか変更が無いの�
 - kind: technical
 - 提案: 説明を「返した件数（記録を読む口は記録、滞在の場所は滞在、場所ごとの期間は場所の数）」のように直す
 - 処置: fixed 6.1 —— `export.rs` の `returned` の説明を「返した件数（記録を読むエンドポイントは記録の数、滞在の場所は滞在の数、場所ごとの期間は場所の数）」に直した（変更の spec の data-sensitivity の文言「返した件数（記録の数、滞在の場所では滞在の数、場所ごとの期間では場所の数）」に合わせた）。`cargo test -p ashiato-server -- st45_ export` は rc=0・298 passed（`.superpowers/sdd/logs/20261208-212202-st45.log`）
+- 判定: ADDRESSED（re-review 3 @de7b1307b83111cfdc81285344cabf6d85d5880a）
