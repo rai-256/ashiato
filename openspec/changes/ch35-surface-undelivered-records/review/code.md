@@ -177,3 +177,67 @@
 - kind: technical
 - 提案: 足した名前を値の意味が付く名前に変える（例: `matched_route`・`records_accepted`・`body_content_length`）か、
   ALLOWED を「この名前はこのファイルだけ」の対に狭める。検査の `--self-test` に `route = %req.uri()` が落ちる断片を足す
+
+## /code-review（a485101..4e89943）
+
+見た: Claude Code の組み込みの `/code-review`（10 件）。写しは scripts/code_review_record.py
+
+## R7. The 'サーバに届いていません' toast can stay on screen after the collector starts running again. When the watch sees the collector alive, it resets watch-state.json to default without calling dismiss_unreachable, so it forgets that the toast is showing and never removes it later. Fix: if state.notified is set, call toaster.dismiss_unreachable() before clearing the state in the collector-alive branch, and keep notified=true when the dismiss fails.
+- 成果物: crates/collector-windows/src/watch.rs:131
+- 根拠: The collector stops and the server is unreachable for more than 24h, so the watch shows the toast (notified=true). The user then restarts the collector. The next hourly watch sees the marker as alive, saves WatchState::default() and returns CollectorAlive. notified is now false, so no later run tries to dismiss, and the stale 'unreachable' toast stays in Action Center indefinitely.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R8. The hourly watch task is registered but nothing in production ever removes it. watch_task::delete_command is called only from tests/runtime_windows.rs. Deleting the startup script (which docs and the script itself describe as the way to stop autostart) leaves `schtasks` running `<exe> watch` every hour. Fix: unregister the task on every path that removes or disables autostart, or make the watch check that the startup script exists and stay Idle when it does not.
+- 成果物: crates/collector-windows/src/autostart.rs:152
+- 根拠: The user deletes the Startup .cmd to stop collecting. Every hour the task runs `ashiato-collector-windows.exe watch`, finds no fresh marker, queries /outages, and shows a sounded outage toast for c02-window, plus 'サーバに届いていません' after 24h. If the exe is later deleted, the task keeps failing every hour.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R9. Each service instance creates a new single-thread executor, startupBeatThread, and onDestroy never shuts it down (collectorThread and originalThread are shut down at about lines 1517-1518). The thread leaks on every service recreation, and a queued startup beat can run emit() against an outbox that is already closed. Fix: call startupBeatThread.shutdownNow() in onDestroy next to the other executors.
+- 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/LocationService.kt:317
+- 根拠: Under START_STICKY the OS kills and recreates LocationService repeatedly. Each instance leaves one non-daemon thread alive. If onDestroy runs while the startup beat is still scanning the records outbox, emit() runs after teardown and either writes a heartbeat after shutdown or logs heartbeat_crashed.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R10. A source can stay marked not_sending after its records have arrived. NotSending is judged only from the newest heartbeat's snapshot (latest_unsent_oldest_at), and nothing checks whether records reached the server after that heartbeat was emitted. Fix: ignore the unsent snapshot when the source's last record ingest_time is later than that heartbeat's emitted_at, or check whether the backlog has drained.
+- 成果物: crates/server/src/outage.rs:187
+- 根拠: The phone's location heartbeat, emitted every 6h, reports a 20h-old oldest unsent record. Ten minutes later the backlog drains. Until the next heartbeat about 6h later, /outages, the web band and phone notifications all keep saying '… から送れていません'. For c02-browser-history, whose heartbeat is daily, this lasts up to 24h.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R11. The 'unsent' toast can give a long-past failure as the current reason. observe() only overwrites self.failure when a new failure arrives, and only woke() clears it, so the reason never resets after sends start succeeding. Fix: record when each failure happened and drop or age out a failure once a later post succeeds, or show the toast only when the failure is newer than the oldest unsent record.
+- 成果物: crates/collector-windows/src/unsent_notice.rs:247
+- 根拠: The PC is offline for days, so failure=Unreachable and the toast is shown. The network returns and the large backlog drains successfully one batch per cycle, but the oldest row is still more than 6h old after 24h. RENOTIFY then shows 'サーバに届きません' again, even though every request in the last day succeeded.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R12. When the server's channel differs from the PC's, send_at returns early, before observe and before unsent_check. Any 'unsent' toast already showing is then never re-evaluated or dismissed while the mismatch lasts, unlike the destination-hold path, which explicitly dismisses. Fix: call self.unsent_check(now, true, &mut log) before that return, the same way the destination-hold branch does.
+- 成果物: crates/collector-windows/src/runtime.rs:1095
+- 根拠: The unsent toast is showing. The server is then switched to the dev channel, so every cycle hits the channel-mismatch return. The channel notice appears alongside the stale '記録を送れていません … サーバに届きません' toast, which stays until the channels match again.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R13. One unparseable time value can crash every page. parseOutages checks only that last_alive_at is a string, and tokyoMinute then calls Intl.DateTimeFormat.formatToParts(new Date(iso)), which throws RangeError for an invalid date during render. OutageBand is mounted in Bands on every page, so the throw takes the whole page down. Fix: in parseOutages, reject or skip items where Number.isNaN(Date.parse(...)) is true.
+- 成果物: web/src/OutageBand.tsx:31
+- 根拠: A proxy, an older server, or a malformed response sends last_alive_at: "" or another non-ISO string. Rendering the band throws 'RangeError: Invalid time value', and with no error boundary every page goes blank.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R14. If any single item in the outages array is malformed, parseOutages returns null and the band shows none of the valid outages. Fix: skip invalid items and continue, and return null only when no valid item is left.
+- 成果物: web/src/OutageBand.tsx:21
+- 根拠: A response with one valid not_sending item and one item missing display_name shows no band at all, so the user is not told that a source has stopped sending.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R15. When dismiss_unreachable fails, the watch logs the error kind as the literal string "unreachable" instead of the real error, so a failed dismiss looks like a network problem in the logs. Fix: keep the Err from dismiss_unreachable and log telemetry::error_kind(&e), as the show branch does.
+- 成果物: crates/collector-windows/src/watch.rs:167
+- 根拠: Windows refuses the toast dismiss because notifications are disabled. The log reads 'watch_unreachable_notice_skipped error=unreachable', which sends whoever is debugging toward network problems.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R16. OUTAGE_WARMUP_SEC=0 is set for the shared e2e server, so every spec now gets live /outages judgments, and the new OutageBand (role=status, on every page) can appear above the header in specs unrelated to CH35. Fix: set warmup 0 only for the CH35 spec's own server, or confirm that seeded data in other specs never produces an outage.
+- 成果物: web/playwright.config.ts:61
+- 根拠: A spec seeds a source whose last record is older than 3× its expected gap. The band now appears at the top of every page, which shifts the layout and adds another role=status element. Any test that relies on position, or on a page-level getByRole("status"), becomes flaky or hits Playwright's strict-mode error for multiple matches.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
