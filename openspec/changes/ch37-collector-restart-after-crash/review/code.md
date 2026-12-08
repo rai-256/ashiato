@@ -90,6 +90,7 @@
 - 判定: ADDRESSED（re-review 5 @3e2a5579369416c815a8cb22e0bf09c6993a4122）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
 - 判定: ADDRESSED（re-review 7 @20e70409fa594954c174f55d1cac6b786ff99afc）
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 
 ## R7. Scenario「定期起動のタスクから戻した収集は、タスクが終わった後も動き続ける」の THEN のうち、タスクの形と「タスクが終わった」を試験が観測していない
 - 成果物: crates/collector-windows/tests/runtime_windows.rs
@@ -153,6 +154,7 @@
 - 判定: ADDRESSED（re-review 2 @8f568334a425008fb6490741397d90acec4a9d88）
 - 判定: ADDRESSED（re-review 4 @05c4651e6b3151c17c676ed427c121d33fdf7777）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 
 ## R10. The launcher window can report 不明 (unknown) and exit 1 even though collection starts. `RESULT_WAIT` (70 s) only covers the child's `decide` (up to 3 + 60 s) plus about 7 s. The child writes `Started` only after `collect()` finishes Zone, engine load, `Runtime` build, `rt.start` and the first `write_alive`. Fix: start the 70 s clock after the child reports it has the lock, or make `RESULT_WAIT` cover the lock wait plus a realistic start-up bound.
 - 成果物: crates/collector-windows/src/launcher.rs:17
@@ -174,6 +176,7 @@
 - 判定: ADDRESSED（re-review 2 @8f568334a425008fb6490741397d90acec4a9d88）
 - 判定: ADDRESSED（re-review 4 @05c4651e6b3151c17c676ed427c121d33fdf7777）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 
 ## R12. A `stop` sent while the collector is still starting up is dropped, and the collector keeps running. The collector sets `started_at` only after the lock is taken and all of start-up is done (main.rs:581). `take_stop_request` throws away any request older than that. `run_stop` sees the lock held, writes a request with an earlier time, and waits its full 30 s. Fix: set `started_at` before `decide` takes the lock, or take the lock before the timestamp, so any request written while the lock is held is accepted.
 - 成果物: crates/collector-windows/src/stop.rs:48
@@ -187,6 +190,7 @@
 - 判定: ADDRESSED（re-review 5 @3e2a5579369416c815a8cb22e0bf09c6993a4122）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
 - 判定: ADDRESSED（re-review 7 @20e70409fa594954c174f55d1cac6b786ff99afc）
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 
 ## R13. Update starts can now be refused as 'previous version running', which makes the update roll back. In `decide_with_lock`, the arm for a fresh lock-less alive marker returns `MaybePreviousVersion` for every kind, including `LaunchKind::Update`; the `alive None` branch exempts Update but this arm does not. Before this change the update window always deleted the alive marker, so this case could not happen. Now D6 keeps the marker when the collector is not running. Fix: exempt `LaunchKind::Update` here too, as the `None` branch does, or explain why updates should be refused.
 - 成果物: crates/collector-windows/src/launch.rs:154
@@ -220,6 +224,7 @@
 - 判定: ADDRESSED（re-review 5 @3e2a5579369416c815a8cb22e0bf09c6993a4122）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
 - 判定: ADDRESSED（re-review 7 @20e70409fa594954c174f55d1cac6b786ff99afc）
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 
 ## R16. The README gives the wrong maximum wait for the launcher window. It says 最長 63 秒 (at most 63 s), but the code waits up to `RESULT_WAIT = 70` s (launcher.rs:17, design D8). Fix: change the README to 70 s, or explain that 63 s is the child's decision time and 70 s is the window's limit.
 - 成果物: crates/collector-windows/README.md:56
@@ -243,6 +248,7 @@
 - 判定: ADDRESSED（re-review 5 @3e2a5579369416c815a8cb22e0bf09c6993a4122）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
 - 判定: ADDRESSED（re-review 7 @20e70409fa594954c174f55d1cac6b786ff99afc）
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 
 ## R18. R12 の起点を decide の前へ移したため、ロックの待ち（最長 60 秒）の間に書かれた stop の頼みも新しい収集が受ける。前の収集が頼みを取る前に落ちた場合だけ新しい収集が止まる。止めたい意図とは合うので害は小さい。
 - 成果物: crates/collector-windows/src/main.rs（run の started_at）
@@ -252,6 +258,7 @@
 - 判定: ADDRESSED（re-review 2 @8f568334a425008fb6490741397d90acec4a9d88）
 - 判定: ADDRESSED（re-review 4 @05c4651e6b3151c17c676ed427c121d33fdf7777）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 
 # CH37 code-verify 2 回目（HEAD d4b15c77a。2026-12-09。Task 11〔深掘り第 3 回 Q4〕の後）
 
@@ -353,6 +360,7 @@
 - 判定: ADDRESSED（re-review 5 @3e2a5579369416c815a8cb22e0bf09c6993a4122）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
 - 判定: ADDRESSED（re-review 7 @20e70409fa594954c174f55d1cac6b786ff99afc）
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 
 ## R20. The scheduled task is created with plain `schtasks /Create /SC MINUTE` and keeps Task Scheduler's defaults: DisallowStartIfOnBatteries=true and StopIfGoingOnBatteries=true. On a laptop running on battery, the restart after a crash never fires. Fix: register through `/XML` with `DisallowStartIfOnBatteries`/`StopIfGoingOnBatteries` set to false, or change those settings after registering (e.g. PowerShell `New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries`).
 - 成果物: crates/collector-windows/src/schedule.rs:37
@@ -383,6 +391,7 @@
 - 判定: ADDRESSED（re-review 2 @8f568334a425008fb6490741397d90acec4a9d88）
 - 判定: ADDRESSED（re-review 4 @05c4651e6b3151c17c676ed427c121d33fdf7777）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 
 ## R23. When the first `write_alive` fails, the error becomes `RunError::Other` through `.into()`. No launch result and no notice are produced. The process holds the lock and has written `Starting`, but exits without a result, so the launcher shows "起動できませんでした（不明）" and a manual start gets no failure notice. Fix: map it to `RunError::Start(error_kind(&e), e)` like the other startup failures.
 - 成果物: crates/collector-windows/src/main.rs:620
@@ -393,6 +402,7 @@
 - 判定: ADDRESSED（re-review 2 @8f568334a425008fb6490741397d90acec4a9d88）
 - 判定: ADDRESSED（re-review 4 @05c4651e6b3151c17c676ed427c121d33fdf7777）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 
 ## R24. If `acknowledge_stop` fails after `rt.stop()`, the collector has already stopped, but `stop` keeps waiting for the ack. After 30 seconds it prints "止まりませんでした", exits with code 1, and never writes `stopped-by-user.txt`. Fix: when the ack cannot be written, write the stop mark from the collector side, or treat "lock can be taken" as stopped in run_stop's wait loop.
 - 成果物: crates/collector-windows/src/stop.rs:87
@@ -405,6 +415,7 @@
 - 判定: ADDRESSED（re-review 5 @3e2a5579369416c815a8cb22e0bf09c6993a4122）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
 - 判定: ADDRESSED（re-review 7 @20e70409fa594954c174f55d1cac6b786ff99afc）
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 
 ## R25. When the launcher times out, it calls `remove_result` and exits. If the child writes `Started` afterwards, `launch-result-<id>.json` stays in the state folder, and files pile up with each launch. Fix: have the collector delete its result file after a set time, or delete old `launch-result-*.json` files at startup.
 - 成果物: crates/collector-windows/src/main.rs:128
@@ -415,6 +426,7 @@
 - 判定: ADDRESSED（re-review 2 @8f568334a425008fb6490741397d90acec4a9d88）
 - 判定: ADDRESSED（re-review 4 @05c4651e6b3151c17c676ed427c121d33fdf7777）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 
 ## R26. The scheduled-start gate (`gate`) calls `try_acquire_lock`, which creates `collector.lock` (and the folder) with `create(true)`. This goes against the spec rule that a scheduled start must check the idle conditions "before writing any file to the state folder". Its momentary lock also briefly blocks an Interactive start, or a `--scheduled` child that skips the wait. Fix: open the file without creating it (no `create(true)`); if it does not exist, treat it as not running.
 - 成果物: crates/collector-windows/src/schedule.rs:102
@@ -467,6 +479,7 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 判定: ADDRESSED（re-review 5 @3e2a5579369416c815a8cb22e0bf09c6993a4122）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
 - 判定: ADDRESSED（re-review 7 @20e70409fa594954c174f55d1cac6b786ff99afc）
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 
 ## R31. HEAD の Windows 実行時試験（53 本）は一度も走っていない。premises P8（管理者でなくても登録できる）の根拠は R20 より前の `/SC MINUTE` の形のままで、`/XML` の登録が管理者でない利用者で通るかはどこでも確かめていない
 - 成果物: openspec/changes/ch37-collector-restart-after-crash/premises.md / openspec/changes/ch37-collector-restart-after-crash/tasks.md
@@ -486,6 +499,7 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 判定: ADDRESSED（re-review 5 @3e2a5579369416c815a8cb22e0bf09c6993a4122）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
 - 判定: ADDRESSED（re-review 7 @20e70409fa594954c174f55d1cac6b786ff99afc）
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 
 ## R33. `stop` の 30 秒の締め切りで、最後に止まった印を見てから頼みを消すまでの間に収集が止まると、「止まりませんでした」・rc=1 になり、自分が書いた `stopped-by-user.txt` も消す（Task 4 F2 が未処置）
 - 成果物: crates/collector-windows/src/stop.rs
@@ -497,6 +511,7 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 判定: ADDRESSED（re-review 5 @3e2a5579369416c815a8cb22e0bf09c6993a4122）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
 - 判定: ADDRESSED（re-review 7 @20e70409fa594954c174f55d1cac6b786ff99afc）
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 
 ## R34. `clear_stopped_by_user` は削除の失敗を `let _` で捨てる。NotFound 以外で消せないと印が残り、定期起動は黙って起こさないままになる（Task 4 F4 が未処置）
 - 成果物: crates/collector-windows/src/stop.rs
@@ -508,6 +523,7 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 判定: ADDRESSED（re-review 5 @3e2a5579369416c815a8cb22e0bf09c6993a4122）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
 - 判定: ADDRESSED（re-review 7 @20e70409fa594954c174f55d1cac6b786ff99afc）
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 
 ## R35. 起動できなかったとき、窓に 1 行でなく 2 行出る。spec は結果を窓に 1 行（Task 5 F2 が未処置）
 - 成果物: crates/collector-windows/src/main.rs
@@ -517,6 +533,7 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 処置: fixed D8 —— launch_collector は spawn（と current_exe）の失敗で窓に window_line(None) の 1 行だけ出して exit(1)、結果が始めた・断った以外のときも Err を返さず exit(1) で終える（`Error: …` の 2 行目を出さない）。runtime_windows の ch37_manual_start_failure_notifies_the_reason_kind に「起動できの文が 1 回・Error が無い」、R23 の試験に「Error が無い」を足した（Windows の CI が走らせる）
 - 判定: ADDRESSED（re-review 4 @05c4651e6b3151c17c676ed427c121d33fdf7777）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 
 ## R36. 判定の結果を受ける match が受け皿 `_ => StartOutcome::AlreadyRunning` のままで、`Decision` に変種が増えると黙って「もう動いています」になる（Task 2 F2 が未処置）
 - 成果物: crates/collector-windows/src/main.rs
@@ -526,6 +543,7 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 処置: fixed D9 —— run の判定の match から受け皿を外し、Decision の 4 つの変種を全部書いた（Start は Ok、断る 3 つは対応する StartOutcome の Err）。変種が増えるとコンパイルが落ちる
 - 判定: ADDRESSED（re-review 4 @05c4651e6b3151c17c676ed427c121d33fdf7777）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 
 ## R37. `scheduled_is_idle` は台本の読みの失敗を `.ok().flatten()` で捨て、既定の置き場を見に行く。既定でない置き場の利用者では `NeverCollected` になり、ログも無いまま定期起動が効かない。関数の doc（読めないときは通常の起動へ進める）とも食い違う（Task 6 F1 が一部未処置）
 - 成果物: crates/collector-windows/src/main.rs
@@ -535,6 +553,7 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 処置: fixed D11 —— 判定を schedule::scheduled_idle に移し、自動起動の台本を読めないとき（と置き場・ロックを読めないとき）は何もしない側に倒さず None（通常の起動へ進み、Config::from_launch が理由を出す）にした。main の scheduled_is_idle はそれを呼ぶだけ。試験 ch37_scheduled_start_proceeds_when_the_autostart_script_cannot_be_read（台本が読めたら既定の置き場で NeverCollected、読めなければ None）
 - 判定: ADDRESSED（re-review 4 @05c4651e6b3151c17c676ed427c121d33fdf7777）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 
 ## R38. 文書が今の実装からずれている
 - 成果物: crates/collector-windows/README.md / openspec/changes/ch37-collector-restart-after-crash/premises.md / openspec/changes/ch37-collector-restart-after-crash/tasks.md
@@ -570,6 +589,7 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 判定: ADDRESSED（re-review 5 @3e2a5579369416c815a8cb22e0bf09c6993a4122）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
 - 判定: ADDRESSED（re-review 7 @20e70409fa594954c174f55d1cac6b786ff99afc）
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 
 ## R42. 収集が stop と無関係に落ちたとき、頼みの応答が無くてもロックが取れれば「止めました」にして印を残す。「止まった」と「落ちていた」を区別しない。利用者が止めたかったという意図には合うので害は小さい。
 - 成果物: crates/collector-windows/src/stop.rs
@@ -579,6 +599,7 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 判定: ADDRESSED（re-review 5 @3e2a5579369416c815a8cb22e0bf09c6993a4122）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
 - 判定: ADDRESSED（re-review 7 @20e70409fa594954c174f55d1cac6b786ff99afc）
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 
 ## R43. R7・R20・R23・R30・R35 の Windows 専用の assert はどれも未実行で、PR の CI の collector-windows-runtime が最初の実行になる。
 - 成果物: crates/collector-windows/tests/runtime_windows.rs
@@ -599,6 +620,7 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 処置: fixed D7 —— 締め切りの見回りで頼みを消すとき、既に無かった（NotFound。収集が頼みを受けて止まる途中）なら、窓は spec の「30 秒のうちに止まらなければ…止まりませんでした」どおり NotStopped・終了コード 1 のまま、わざと止めた印は消さないようにした（stop.rs の `accepted`）。待ちを 30 秒より延ばす案は spec の「最長 30 秒」と食い違うので採らない。印を残すのは spec の「動いているかに依らず stop は印を残す」とも合う。試験 ch37_stop_keeps_the_mark_when_the_collector_took_the_request_but_is_still_stopping を足し、`!accepted` を外すと落ちることを確かめた。design D7 に書いた
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
 - 判定: ADDRESSED（re-review 7 @20e70409fa594954c174f55d1cac6b786ff99afc）
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 
 ## R45. R42 の直しは、spec に無い利用者向けの結果（`EndedWithoutStopping`。窓の文「収集アプリは止める前に終わっていました（正しく止めた印がありません）…」と終了コード 0）を足した。この振る舞いは design D7（仮）にしか書かれていない
 - 成果物: crates/collector-windows/src/stop.rs / openspec/changes/ch37-collector-restart-after-crash/specs/desktop-collection/spec.md / openspec/changes/ch37-collector-restart-after-crash/design.md
@@ -608,6 +630,7 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 処置: fixed D7 —— spec の stop の Requirement に IF の 1 文（応答が無いままロックが外れ、頼みより後の正しく止めた印も無ければ、窓の文・終了コード 0・印を残す）と Scenario「stop の前に終わっていた収集アプリは、止めたと出さない」を足し、試験 ch37_stop_tells_apart_a_collector_that_had_ended_without_stopping に Scenario の印を付けて窓の文を逐語で固定した。導出元に R42・R45 を足した
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
 - 判定: ADDRESSED（re-review 7 @20e70409fa594954c174f55d1cac6b786ff99afc）
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 
 ## R46. R37 の直しの注釈「（台本を読めないときは）通常の起動へ進み、そちらが理由を出す」は、定期起動では当たらない
 - 成果物: crates/collector-windows/src/schedule.rs / crates/collector-windows/src/main.rs
@@ -616,6 +639,7 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 提案: 注釈を実際に合わせて直す。または、定期起動の枝で読めなかったことをログに 1 行残す
 - 処置: fixed D11 —— schedule.rs の `scheduled_idle` と main.rs の `scheduled_is_idle` の注釈を実際に合わせた（台本を読めないときは設定の読みも同じ理由で落ちてログを作る前に終わり、理由は stderr だけに出て定期起動では見えない。どの起動でも収集できない場面で、振る舞いは変わらない）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 
 ## R47. Task 7 F1 が未処置のまま、R にも載っていない。@restart の後、起こした側の窓の中で新しい番号が現れても `restart_used` が 1 にならないので、窓の後に予期しない番号の入れ替わりが 1 回起きても数えられない
 - 成果物: tools/release/soak-install.sh
@@ -633,6 +657,7 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 処置: fixed D7 —— stop.rs の注釈を「締め切りの回を除き、ロックが外れただけのときは頼みを残す」に直した
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
 - 判定: ADDRESSED（re-review 7 @20e70409fa594954c174f55d1cac6b786ff99afc）
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 
 ## R49. `EndedWithoutStopping` を判定する `has_clean_stop` が、前の回の `clean-stop.txt` を今回の印と読むことがある
 - 成果物: crates/collector-windows/src/stop.rs
@@ -642,6 +667,7 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 処置: fixed D7 —— 頼みを書いた直後に頼みのファイルの時刻を読み、正しく止めた印 `clean-stop.txt` がその時刻以後に書かれたときだけ今の回の印と読むようにした（`clean_stop_written_since`・marker.rs の `clean_stop_modified`。頼みの時刻を読めないときは前どおり印があるかだけを見る）。試験 ch37_stop_does_not_read_an_earlier_clean_stop_mark_as_this_one（1 時間前の時刻の印を置いて頼みを受けずに落ちる）を足し、時刻を見ない形に戻すと落ちることを確かめた。design D7 に書いた
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
 - 判定: ADDRESSED（re-review 7 @20e70409fa594954c174f55d1cac6b786ff99afc）
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 
 ## settle_review（re-review 6 @480d885）: 処置の直しが新しく壊したもの
 
@@ -651,6 +677,7 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - kind: technical
 - 処置: fixed D7 —— 頼みの時刻を、置き換えた後の `stop-request.json` からでなく、置き換える前の一時ファイルから読むようにした（fsutil.rs の `atomic_write_stamped`。名前を変えてもファイルの時刻は変わらない）。置き換えた直後に収集が頼みを受けて移しても時刻は読めているので、印があるかだけの判定へ戻らない。試験 atomic_write_stamped_returns_the_written_file_time（返す時刻が置き換えた後のファイルの時刻と同じ）を足した。収集が頼みを受ける隙を決まった並びで起こす試験は置けていない（窓は書き込みと読みの間の数マイクロ秒）。design D7 に書いた
 - 判定: ADDRESSED（re-review 7 @20e70409fa594954c174f55d1cac6b786ff99afc）
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 
 ## R51. 頼みの削除が NotFound になる理由を区別しない。収集が受けた以外に別の stop が消した場合も accepted になり、この stop が書いた印を消さずに残す。印を残す側に倒れるだけで害は小さい。
 - 成果物: crates/collector-windows/src/stop.rs（締め切りの accepted）
@@ -658,6 +685,7 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - kind: technical
 - 処置: fixed D7 —— 収集は受けた頼みを消さずに `stop-request.taken.json` へ移し（移せなければ前どおり消す）、`stop` は締め切りで頼みが無いとき、受けた頼みがこの頼みの時刻以後のものかを見て（`taken_since`）からだけ「受けた」と読むようにした。ほかの `stop` が消しただけなら印を消す。前の回に受けた頼みは時刻で数えない。試験 ch37_stop_clears_its_mark_when_another_stop_removed_the_request（古い受けた頼みを置き、見回りで頼みを消すだけ）を足し、`taken_since` を外すと落ちることを確かめた。R44 の試験は収集の受け方を本物の `take_stop_request` に変えた。design D7 に書いた
 - 判定: ADDRESSED（re-review 7 @20e70409fa594954c174f55d1cac6b786ff99afc）
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 
 ## settle_review（re-review 7 @20e7040）: 処置の直しが新しく壊したもの
 
@@ -666,9 +694,11 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 根拠: crates/collector-windows/src/stop.rs:56（re-review 7 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed D7 —— 収集が受けた頼みを `stop-request.taken.json` へ移せなかったときは、読んだ中身を受けた頼みとして書き（`fsutil::atomic_write`。名前を変えるのと違い新しいファイルを書くので、元の頼みを動かせないだけなら書ける）、**その後で**頼みを消すようにした（`take_stop_request_moving`）。締め切りに頼みが無いとき `taken_since` が受けた頼みを読めるので、印を消す側に倒れない。それも書けなければログに 1 行（`stop_request_taken_unrecorded`）残す。試験 ch37_stop_keeps_the_mark_when_the_collector_could_not_move_the_taken_request（移す 1 歩を差し替えて失敗させる）を足し、書き直しを外すと印の検査で落ちることを確かめた。design D7 に書いた
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 
 ## R53. stop-request.taken.json を削除する場所が無く、置き場に残り続ける。時刻で数えるので古いものは効かず害は無いが、置き場に増えるファイルが 1 つ増える。
 - 成果物: crates/collector-windows/src/stop.rs
 - 根拠: crates/collector-windows/src/stop.rs:22（re-review 7 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed D7 —— 収集を始めると決めたとき（main.rs の `settle_stopped_by_user` が始めてよいと返した後）に、前の回に受けた頼みを消す `stop::clear_taken_request` を呼ぶようにした（前の回の収集はロックを外して終わっているので、それを待つ `stop` は無い。無いこと以外の理由で消せなければログに 1 行残して始める）。試験 ch37_collection_start_removes_the_previous_taken_request を足した（main.rs の呼び出しは試験から通せない）。design D7 に書いた
+- 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
