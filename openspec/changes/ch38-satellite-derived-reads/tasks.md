@@ -31,7 +31,7 @@
 
 ## Task 1: 台帳の表にエンドポイント・使った種類・役割の列を足す（D5（仮））
 
-- [ ] 1.1 移行 1 対を足し `migrations/ORDER` の末尾に 1 行。`core.satellite_read_request` に `endpoint text NOT NULL DEFAULT '/satellite/v1/records'`（3 つのエンドポイントの名前の CHECK）と `kinds smallint[] NULL` を、`core.satellite_read_record` に `role text NOT NULL DEFAULT 'returned'`（`returned`・`used` の CHECK）を足す（`ADD COLUMN IF NOT EXISTS`。当て直せる形）。down は 3 つの列を落とす。
+- [x] 1.1 移行 1 対を足し `migrations/ORDER` の末尾に 1 行。`core.satellite_read_request` に `endpoint text NOT NULL DEFAULT '/satellite/v1/records'`（3 つのエンドポイントの名前の CHECK）と `kinds smallint[] NULL` を、`core.satellite_read_record` に `role text NOT NULL DEFAULT 'returned'`（`returned`・`used` の CHECK）を足す（`ADD COLUMN IF NOT EXISTS`。当て直せる形）。down は 3 つの列を落とす。
   `satellite_read.rs` の台帳の書き込みが、記録を読むエンドポイントの行にも `endpoint`・`kinds`（リクエストした種類の番号 1 つ。種類が読めなければ空の配列）・`role = 'returned'` を明示して書くようにする。`export.rs` の 2 つの列の一覧に新しい列を足す。
   テスト（`crates/server/src/ch38_ledger_tests.rs`。名前は `ch38_ledger_` で始める）: `記録を読むエンドポイントの記録の行は returned で残る`・`エンドポイントの列を持つ前に書いた台帳の行は、記録を読むエンドポイントの行として読める`（列を足す前の移行までを当てた DB に行を書いてから、この移行を当てる）・移行を 2 回当てても表と制約が同じ（印なし）
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch38_ledger_ && test "$(cargo test -p ashiato-server ch38_ledger_ -- --list 2>/dev/null | grep -c ": test$")" -ge 3'` rc=0 /
