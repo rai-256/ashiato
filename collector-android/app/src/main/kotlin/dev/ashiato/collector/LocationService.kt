@@ -922,8 +922,7 @@ open class LocationService : Service() {
             ageClock::now,
             deliveryMark,
             store("undelivered-on"),
-            // 送れない記録の台帳の件数も「サーバが受け取らない記録」に数える（CH34 の 413 は 1 件ごとの結果に出ない。docs/handoff/CH33.md の 3.）
-            rejected = { rejectedCount(it) + tooLargeLedger.ids().size },
+            rejected = { rejectedCount(it) },
             causes = NamedCauses(
                 // 再起動の後は理由がメモリに無い（decided が偽）。確かめるまでは画面の行と同じ写しに頼る
                 contractWaiting = { if (contractGate.decided) contractGate.reasons.waiting else contractStore.notice != null },
