@@ -214,21 +214,25 @@ CH38 の移行は作成時の 1 commit（`02218d0ee`）しか変更が無いの�
 - 根拠: `crates/server/src/ch38_place_periods_tests.rs:221-253` の `ch38_place_periods_on_the_same_first_day_are_ordered_by_place_id`。`place_id` は毎回作り直す乱数（`register`・`stay_at`）。`sort_periods` を `first_day` だけの安定ソートに壊すと、並びは `derive` が出した順（station → cafe → unnamed）のまま残る。乱数の順がたまたまこれと一致すると、壊しても通る（3 つの並びのうち 1/6）。処置の「壊すと落ちることを確かめた」は 1 回の実行の結果にすぎない（確かさ 3）
 - kind: technical
 - 提案: 期待の順が `derive` の出す順と必ず違うように組む（同じ日の中で、後に作った場所ほど `place_id` が小さくなるまで作り直す、など）。または、壊した版の順と期待の順が違うことを試験の中で `assert_ne!` する
+- 処置: fixed 5.1 —— `sort_periods` を `pub(crate)` にし、`ch38_place_periods_tests.rs` に純粋な試験 `ch38_place_periods_sort_breaks_a_tie_on_the_first_day_by_place_id` を足した。決まった識別子（`Uuid::from_u128`）で、同じ日の中を識別子の大きい順・登録した場所 → 名前の無い所の順に入れ、期待の順と必ず違う入力にした。乱数に依らず、`first_day` だけの安定ソートに壊すと毎回落ちる（`.superpowers/sdd/logs/` の `*-ch38mut.log` で FAILED を確かめ、元に戻した）。`cargo test -p ashiato-server ch38_` は rc=0・64 passed（`.superpowers/sdd/logs/20261208-211538-ch38.log`）
 
 ## R14. R10 の試験は `read_endpoint` の呼び口を固定していない
 - 成果物: crates/server/src/ch38_audit_tests.rs
 - 根拠: `crates/server/src/ch38_audit_tests.rs:590-621` の `ch38_audit_an_internal_row_before_the_endpoint_runs_keeps_the_route` は、`request_row` を直に呼んで `record_internal` に渡すだけである。`crates/server/src/satellite_api.rs:592` の `let mut row = request_row(read);` を `RequestRow::default()` に戻しても、この試験は通る。通常の経路では `read_stay_places:354`・`read_place_periods:518`（`crates/server/src/satellite_derived.rs`）が `endpoint` を入れ直すので、ほかの試験でも捕まらない。`begin` を試験で落とせない制約は理解できる（確かさ 2）
 - kind: technical
 - 提案: `read_endpoint` が `request_row` を通ることを固定する。たとえば、行を組む所を `read_endpoint` から試験で呼べる 1 つの関数に寄せ、その関数を試験から呼ぶ。または、`begin` の前に落とせる差し込み口（試験の時だけ有効）を設ける。どちらも過剰なら、制約を処置に書いて却下する
+- 処置: fixed 6.1 —— R15 と合わせて、`satellite_derived.rs` の `read_stay_places`・`read_place_periods` の `row.endpoint = Some(...)` を消した。台帳の行の `endpoint` は `read_endpoint` の `request_row(read)` だけが入れるので、それを `RequestRow::default()` に戻すと、導いた結果の口の通常の行が既定の記録を読む口になり、`ch38_audit_the_request_row_keeps_endpoint_and_used_kinds` など 6 本が落ちる（壊して確かめ、元に戻した）。R10 の試験のコメントにこのことを書き足した。`cargo test -p ashiato-server ch38_` は rc=0・64 passed（`.superpowers/sdd/logs/20261208-211538-ch38.log`）
 
 ## R15. 台帳の行の `endpoint` の正本が 3 か所に分かれている
 - 成果物: crates/server/src/satellite_derived.rs
 - 根拠: `request_row`（`crates/server/src/satellite_api.rs`）を足した今は、`crates/server/src/satellite_derived.rs:354,518` の `row.endpoint = Some(...)` が重複している。さらに、`crates/server/src/satellite_read.rs:200` の `RECORDS_ENDPOINT` と `crates/server/src/satellite_api.rs:378` の `RECORDS_ROUTE` は、同じ文字列を持つ別の定数である。片方だけ変えると、台帳と読み出しの記録が食い違う（確かさ 3）
 - kind: technical
 - 提案: 定数を 1 つに寄せる（`satellite_read.rs` が `satellite_api::RECORDS_ROUTE` を使う、など）。口の中での再代入は消すか、「`request_row` と同じ値」とコメントする
+- 処置: fixed 6.1 —— `satellite_read.rs` の `RECORDS_ENDPOINT` を消し、既定の道を `crate::satellite_api::RECORDS_ROUTE` から取る。`satellite_derived.rs` の口の中での `endpoint` の入れ直し 2 か所を消し、道の正本を `request_row`（`Read::route`）だけにした。`RequestRow::endpoint` の doc も合わせた。`cargo clippy -p ashiato-server --all-targets -- -D warnings` rc=0。`cargo test -p ashiato-server ch38_` は rc=0・64 passed（`.superpowers/sdd/logs/20261208-211538-ch38.log`）
 
 ## R16. 書き出しの `returned` 列の説明「返した記録の件数」が、導いた結果の 2 つの口と合わない
 - 成果物: crates/server/src/export.rs
 - 根拠: `crates/server/src/export.rs:543` の `("returned", "返した記録の件数")`。導いた結果の口は、この列に返した滞在の数（`crates/server/src/satellite_derived.rs:455` の `stays.len()`）と場所の数（`:557` の `periods.len()`）を書く。どちらの口も記録は 1 件も返していない。R5・R11 と同じ種類の、本人が読む説明の食い違いである（確かさ 3）
 - kind: technical
 - 提案: 説明を「返した件数（記録を読む口は記録、滞在の場所は滞在、場所ごとの期間は場所の数）」のように直す
+- 処置: fixed 6.1 —— `export.rs` の `returned` の説明を「返した件数（記録を読むエンドポイントは記録の数、滞在の場所は滞在の数、場所ごとの期間は場所の数）」に直した（変更の spec の data-sensitivity の文言「返した件数（記録の数、滞在の場所では滞在の数、場所ごとの期間では場所の数）」に合わせた）。`cargo test -p ashiato-server -- st45_ export` は rc=0・298 passed（`.superpowers/sdd/logs/20261208-212202-st45.log`）
