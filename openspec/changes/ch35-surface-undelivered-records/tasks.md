@@ -43,12 +43,12 @@ Windows の実行時テスト（`tests/runtime_windows.rs`）は Windows でし�
 
 `migrations/<YYYYMMDDHHMM>_heartbeat_unsent.sql`（新規）と `.down.sql`・`migrations/ORDER`・`crates/server/src/heartbeat.rs`・`lib.rs` の生存信号の格納。試験は `crates/server/src/ch35_heartbeat_tests.rs`（新規）。design D2・D3（仮）。
 
-- [ ] 2.1 移行を書く: `core.heartbeat` に `unsent_records integer NULL CHECK (unsent_records >= 0)` と `unsent_oldest_enqueued_at timestamptz NULL`。`.down.sql` は 2 列を落とす。書き換えを拒むトリガは変えない。
+- [x] 2.1 移行を書く: `core.heartbeat` に `unsent_records integer NULL CHECK (unsent_records >= 0)` と `unsent_oldest_enqueued_at timestamptz NULL`。`.down.sql` は 2 列を落とす。書き換えを拒むトリガは変えない。
   `heartbeat.rs` に原文から 2 つの値を読む純粋な関数 `unsent_from_raw(&str) -> (Option<i32>, Option<DateTime<Utc>>)` を足し（D2 の規則: 件数と時刻を別々に読み、JSON でない・オブジェクトでない・負・型違い・時刻が読めない値だけを分からないにする。件数 0 → 時刻は無い）、格納の `INSERT` で 2 列に入れる。冪等キーと受け口の欄（`HeartbeatRequest`）は変えない。
   Scenario: `原文に載った未送信の件数と時刻が生存信号の行に残る` / `未送信を持たない原文の生存信号は「分からない」で残る` / `読めない未送信の値でも生存信号は断られない` / `JSON でない原文の生存信号も断られない` / `未送信が 0 件なら最も古い時刻は無い` / `未送信の値を最上位の欄に置いた生存信号は断られる` / `件数が読めて時刻が読めなければ件数だけが残る` / `原文の未送信だけが違う 2 件の生存信号は 2 行になる`。
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch35_hb_ && test "$(cargo test -p ashiato-server ch35_hb_ -- --list 2>/dev/null | grep -c ": test$")" -ge 8'` rc=0（`-- --list` で 8 本以上） / `tools/check-migrations.sh` rc=0 / `scripts/quiet-run immutable -- tools/check-immutable.sh` rc=0 / `tools/check-contract-version.sh` rc=0
 
-- [ ] 2.2 全記録の書き出しの生存信号に 2 列を足す: `crates/server/src/export.rs` の `HEARTBEAT_COLUMNS` に `unsent_records`・`unsent_oldest_enqueued_at` を説明つきで足す（足さないと分類の無い列として書き出しが止まる。review/spec.md R5。前例は ST51 の `collector_version`）。試験は `crates/server/src/ch35_heartbeat_tests.rs`（`ch35_export_`）。
+- [x] 2.2 全記録の書き出しの生存信号に 2 列を足す: `crates/server/src/export.rs` の `HEARTBEAT_COLUMNS` に `unsent_records`・`unsent_oldest_enqueued_at` を説明つきで足す（足さないと分類の無い列として書き出しが止まる。review/spec.md R5。前例は ST51 の `collector_version`）。試験は `crates/server/src/ch35_heartbeat_tests.rs`（`ch35_export_`）。
   Scenario: `書き出しの生存信号は未送信の 2 つの列を説明つきで持つ`。
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch35_export_ && test "$(cargo test -p ashiato-server ch35_export_ -- --list 2>/dev/null | grep -c ": test$")" -ge 1'` rc=0（`-- --list` で 1 本以上） / `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server export_view_columns_ && test "$(cargo test -p ashiato-server export_view_columns_ -- --list 2>/dev/null | grep -c ": test$")" -ge 2'` rc=0（`export_view_columns_` が `-- --list` で 2 本以上）
 
