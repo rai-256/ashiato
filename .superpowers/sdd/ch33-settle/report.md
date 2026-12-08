@@ -98,3 +98,13 @@
 - 直す前の `UndeliveredNotifier.kt`（HEAD）に戻して走らせると新しい試験が FAILED（rc=1）、戻すと rc=0
 - `scripts/quiet-run full -- ./collector-android/gradlew -p collector-android detekt :app:testDebugUnitTest` → rc=0
 - design D5 に追記。計測テストは走らせていない
+
+## settle（2026-12-08・R18）
+
+- 再現: 直す前の `UndeliveredNotifier.kt`（HEAD）で、知らせを出す → 本人が閉じる（`manager.cancel`）→ 送り手の立て直しで件数が 0 に見える（`clear()` が `withdrawn=true`）→ 同じ記録が断られ直す、で閉じた知らせが音なしで戻った
+  （新しい試験が `本人が閉じた知らせが同じ日に戻った expected null` で FAILED。25 本中 1 本）
+- 直し: `clear()` で消す前に `manager.activeNotifications` に `NOTIFICATION_ID` があるかを見て、あったときだけ `withdrawn` を立てる（minSdk 30 なので呼べる）。R17 の場合（部品が消す時に欄に出ている）は変わらない
+- 試験 `Ch33UndeliveredNotifierTest`「本人が閉じた後に件数が一時 0 件に見えても、閉じた知らせは同じ日に戻らない」（次の日には出ることも見る）
+- 直した版で `--tests '*Ch33UndeliveredNotifierTest*'` → BUILD SUCCESSFUL（25 本）
+- `scripts/quiet-run full -- ./collector-android/gradlew -p collector-android detekt :app:testDebugUnitTest` → rc=0
+- design D5 に追記。計測テストは走らせていない

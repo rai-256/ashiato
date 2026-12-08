@@ -498,6 +498,32 @@ class Ch33UndeliveredNotifierTest {
         assertNull("本人が閉じたのに同じ日に戻った", shown())
     }
 
+    /**
+     * 本人が閉じた後に条件が一時なくなって部品が消しにいっても、閉じた知らせは同じ日に戻さない（review/code.md R18）。
+     * 消す時に欄に無かった知らせは「部品が消した」に数えない。
+     */
+    @Test
+    fun `本人が閉じた後に件数が一時 0 件に見えても、閉じた知らせは同じ日に戻らない`() {
+        val d = Device()
+        d.rejectedThree()
+        d.notifier.update()
+        assertNotNull(shown())
+
+        manager.cancel(UndeliveredNotifier.NOTIFICATION_ID) // 本人が閉じた
+        d.sender = d.newSender() // 立て直し（件数が一時 0 に見える）
+        d.notifier.update()
+        d.sender.flush() // 同じ記録がまた断られる
+        d.notifier.update()
+        assertNull("本人が閉じた知らせが同じ日に戻った", shown())
+        assertEquals(1, d.posts())
+        assertFalse("音なしで出し直した", d.st.lines.any { "undelivered_notice_reshown" in it })
+
+        d.advanceTo(LocalDateTime.of(2026, 12, 12, 8, 5))
+        d.sender.flush()
+        d.notifier.update()
+        assertNotNull("次の日に出ていない", shown())
+    }
+
     /** 立て直した後の部品（同じ日付のファイルを読む）も、同じ日には出し直さない（R2）。 */
     @Test
     fun `作り直した知らせの部品も、同じ日に出した日付を読んで出し直さない`() {

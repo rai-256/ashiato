@@ -285,3 +285,4 @@ R2（プロセスの立て直し）・R3（読めない区切り → 戻らな�
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/UndeliveredNotifier.kt
 - 根拠: collector-android/app/src/main/kotlin/dev/ashiato/collector/UndeliveredNotifier.kt:211（re-review 2 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed D5 —— `clear()` が出し直しの印（`withdrawn`）を立てるのは、消す時に `NotificationManager.activeNotifications` に知らせが本当に出ていたときだけにした（本人が閉じた後なら立てない）。試験 `本人が閉じた後に件数が一時 0 件に見えても、閉じた知らせは同じ日に戻らない`（直す前の版で落ちることを確かめた）

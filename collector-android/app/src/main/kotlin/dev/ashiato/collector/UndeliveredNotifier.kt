@@ -90,7 +90,8 @@ class UndeliveredSources(
  * - [causes] のどれかが続いている間は出さず、出ていれば消す。届けば（または未送信が無くなれば）消す。
  *   **消しても出した日付は忘れない** —— 同じ日に条件が戻っても 2 回目は鳴らさない（「受け取らない記録」の件数はメモリだけなので、
  *   プロセスの立て直しや読み直しで一時 0 に見える。review/code.md R2・R12）。その日に出した後に**この部品が消した**知らせは、
- *   同じ日に条件が戻れば音を出さない形（`setSilent`）で出し直す（立て直しの直後に消えたまま次の日まで戻らないのを防ぐ。R17）
+ *   同じ日に条件が戻れば音を出さない形（`setSilent`）で出し直す（立て直しの直後に消えたまま次の日まで戻らないのを防ぐ。R17）。
+ *   消す時に欄に無かった（本人が閉じていた）知らせは出し直さない（R18）
  * - 通知の許可が無い・チャネルが切られているときは出したことにしない（日付を書かない）
  *
  * 常駐の通知の「未送信 N 日」は [RetentionNotifier] のまま。
@@ -170,12 +171,17 @@ class UndeliveredNotifier(
         }
     }
 
-    /** 知らせる理由が無くなった。出ていれば消す。**出した日付は忘れない**（同じ日に 2 回鳴らさない。R2・R12）。 */
+    /**
+     * 知らせる理由が無くなった。出ていれば消す。**出した日付は忘れない**（同じ日に 2 回鳴らさない。R2・R12）。
+     * 出し直しの印（[withdrawn]）を立てるのは、消す時に欄に**本当に出ていた**ときだけ —— 本人が閉じた後なら
+     * 欄に無いので立てず、同じ日に条件が戻っても閉じた知らせを出し直さない（review/code.md R18）。
+     */
     private fun clear() {
         if (!maybeShown) return
+        val showing = manager.activeNotifications.any { it.id == NOTIFICATION_ID }
         manager.cancel(NOTIFICATION_ID)
         maybeShown = false
-        withdrawn = true
+        withdrawn = showing
     }
 
     private fun post(text: String, quiet: Boolean): Boolean {
