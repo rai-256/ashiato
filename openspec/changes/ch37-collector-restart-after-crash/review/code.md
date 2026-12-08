@@ -87,6 +87,7 @@
 - 判定: ADDRESSED（re-review 2 @8f568334a425008fb6490741397d90acec4a9d88）
 - 判定: ADDRESSED（re-review 3 @240b8a1006a85a27589b3e79a3220ad8224b2c67）
 - 判定: ADDRESSED（re-review 4 @05c4651e6b3151c17c676ed427c121d33fdf7777）
+- 判定: ADDRESSED（re-review 5 @3e2a5579369416c815a8cb22e0bf09c6993a4122）
 
 ## R7. Scenario「定期起動のタスクから戻した収集は、タスクが終わった後も動き続ける」の THEN のうち、タスクの形と「タスクが終わった」を試験が観測していない
 - 成果物: crates/collector-windows/tests/runtime_windows.rs
@@ -179,6 +180,7 @@
 - 判定: ADDRESSED（re-review 1 @af4ee491317a4f6ba3b009b5f57c91e2a9b8283b）
 - 判定: ADDRESSED（re-review 2 @8f568334a425008fb6490741397d90acec4a9d88）
 - 判定: ADDRESSED（re-review 4 @05c4651e6b3151c17c676ed427c121d33fdf7777）
+- 判定: ADDRESSED（re-review 5 @3e2a5579369416c815a8cb22e0bf09c6993a4122）
 
 ## R13. Update starts can now be refused as 'previous version running', which makes the update roll back. In `decide_with_lock`, the arm for a fresh lock-less alive marker returns `MaybePreviousVersion` for every kind, including `LaunchKind::Update`; the `alive None` branch exempts Update but this arm does not. Before this change the update window always deleted the alive marker, so this case could not happen. Now D6 keeps the marker when the collector is not running. Fix: exempt `LaunchKind::Update` here too, as the `None` branch does, or explain why updates should be refused.
 - 成果物: crates/collector-windows/src/launch.rs:154
@@ -209,6 +211,7 @@
 - 判定: ADDRESSED（re-review 1 @af4ee491317a4f6ba3b009b5f57c91e2a9b8283b）
 - 判定: ADDRESSED（re-review 2 @8f568334a425008fb6490741397d90acec4a9d88）
 - 判定: ADDRESSED（re-review 4 @05c4651e6b3151c17c676ed427c121d33fdf7777）
+- 判定: ADDRESSED（re-review 5 @3e2a5579369416c815a8cb22e0bf09c6993a4122）
 
 ## R16. The README gives the wrong maximum wait for the launcher window. It says 最長 63 秒 (at most 63 s), but the code waits up to `RESULT_WAIT = 70` s (launcher.rs:17, design D8). Fix: change the README to 70 s, or explain that 63 s is the child's decision time and 70 s is the window's limit.
 - 成果物: crates/collector-windows/README.md:56
@@ -229,6 +232,7 @@
 - 判定: ADDRESSED（re-review 2 @8f568334a425008fb6490741397d90acec4a9d88）
 - 判定: ADDRESSED（re-review 3 @240b8a1006a85a27589b3e79a3220ad8224b2c67）
 - 判定: ADDRESSED（re-review 4 @05c4651e6b3151c17c676ed427c121d33fdf7777）
+- 判定: ADDRESSED（re-review 5 @3e2a5579369416c815a8cb22e0bf09c6993a4122）
 
 ## R18. R12 の起点を decide の前へ移したため、ロックの待ち（最長 60 秒）の間に書かれた stop の頼みも新しい収集が受ける。前の収集が頼みを取る前に落ちた場合だけ新しい収集が止まる。止めたい意図とは合うので害は小さい。
 - 成果物: crates/collector-windows/src/main.rs（run の started_at）
@@ -335,6 +339,7 @@
 - 処置: fixed D7 —— run_stop の「動いていない」枝はロックを `if let Some(_lock)` で枝の終わりまで持って印を書く。動いているときは頼みより先に印を書き、止まったのを見た後にもう一度書き、止まらなかったら自分が書いた印だけを消す。試験 ch37_stop_writes_the_mark_before_the_collector_stops（前の stop.rs では落ちる）・ch37_stop_not_running_holds_the_lock_while_writing_the_mark・ch37_unanswered_stop_keeps_an_earlier_mark
 - 判定: ADDRESSED（re-review 2 @8f568334a425008fb6490741397d90acec4a9d88）
 - 判定: ADDRESSED（re-review 4 @05c4651e6b3151c17c676ed427c121d33fdf7777）
+- 判定: ADDRESSED（re-review 5 @3e2a5579369416c815a8cb22e0bf09c6993a4122）
 
 ## R20. The scheduled task is created with plain `schtasks /Create /SC MINUTE` and keeps Task Scheduler's defaults: DisallowStartIfOnBatteries=true and StopIfGoingOnBatteries=true. On a laptop running on battery, the restart after a crash never fires. Fix: register through `/XML` with `DisallowStartIfOnBatteries`/`StopIfGoingOnBatteries` set to false, or change those settings after registering (e.g. PowerShell `New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries`).
 - 成果物: crates/collector-windows/src/schedule.rs:37
@@ -381,6 +386,7 @@
 - 処置: fixed D7 —— run_stop の待ちの間にロックが取れるようになれば、止まった印が来なくても収集のプロセスは終わったと読み「止めました」にして、わざと止めた印を残す。試験 ch37_stop_treats_a_released_lock_as_stopped_without_an_answer（前の stop.rs では 10 秒待って落ちる）
 - 判定: ADDRESSED（re-review 2 @8f568334a425008fb6490741397d90acec4a9d88）
 - 判定: ADDRESSED（re-review 4 @05c4651e6b3151c17c676ed427c121d33fdf7777）
+- 判定: ADDRESSED（re-review 5 @3e2a5579369416c815a8cb22e0bf09c6993a4122）
 
 ## R25. When the launcher times out, it calls `remove_result` and exits. If the child writes `Started` afterwards, `launch-result-<id>.json` stays in the state folder, and files pile up with each launch. Fix: have the collector delete its result file after a set time, or delete old `launch-result-*.json` files at startup.
 - 成果物: crates/collector-windows/src/main.rs:128
@@ -437,6 +443,7 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 提案: NotRunning のときは窓に長い文を出す（Stopped を揃えるかは spec の「止めました」に合わせて決める）。試験の `||` を外し、長い文の一致で固定する。Linux でも窓の文（標準出力）を固定する
 - 処置: fixed D7 —— StopOutcome::message の NotRunning を長い文（NOT_RUNNING_TEXT「動いていません。次に手で起動するまで、定期起動からは起こしません」）にした（main.rs は message() をそのまま窓に出す）。runtime_windows.rs の `||` を外して長い文の一致で固定し、Linux の ch37_stop_when_not_running_touches_no_marker で message() を長い文に固定した（前の stop.rs では落ちる）
 - 判定: ADDRESSED（re-review 4 @05c4651e6b3151c17c676ed427c121d33fdf7777）
+- 判定: ADDRESSED（re-review 5 @3e2a5579369416c815a8cb22e0bf09c6993a4122）
 
 ## R31. HEAD の Windows 実行時試験（53 本）は一度も走っていない。premises P8（管理者でなくても登録できる）の根拠は R20 より前の `/SC MINUTE` の形のままで、`/XML` の登録が管理者でない利用者で通るかはどこでも確かめていない
 - 成果物: openspec/changes/ch37-collector-restart-after-crash/premises.md / openspec/changes/ch37-collector-restart-after-crash/tasks.md
@@ -453,6 +460,7 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 提案: Windows でログオフ時の扱いを確かめるか、design に変化と受け入れる理由を 1 行書く
 - 処置: fixed D8 —— design D8 に、窓を持たない収集のプロセスには終了の合図が届かずログオフ・シャットダウンで rt.stop() が走らないことと、受け入れる理由（前の版も user32 を読むコンソールのプロセスにはログオフ・シャットダウンの合図が届かない見込み〔確かさ 2〕・失うのは最後の保存からの分・lock: true の生存印なら clean-stop.txt を見ずに始めるので断られない）と反転条件を書いた。main.rs の ctrlc の handler に同じ注釈
 - 判定: ADDRESSED（re-review 4 @05c4651e6b3151c17c676ed427c121d33fdf7777）
+- 判定: ADDRESSED（re-review 5 @3e2a5579369416c815a8cb22e0bf09c6993a4122）
 
 ## R33. `stop` の 30 秒の締め切りで、最後に止まった印を見てから頼みを消すまでの間に収集が止まると、「止まりませんでした」・rc=1 になり、自分が書いた `stopped-by-user.txt` も消す（Task 4 F2 が未処置）
 - 成果物: crates/collector-windows/src/stop.rs
@@ -461,6 +469,7 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 提案: 頼みを消した後に、止まった印とロックをもう一度見て、止まっていれば Stopped にする
 - 処置: fixed D7 —— run_stop の締め切りの見回りで、頼みを**先に**消してから止まった印とロックを見るように並べ替えた（見てから消すまでの隙で止まっても「止めました」にし、印を消さない）。試験 ch37_stop_that_stops_right_at_the_deadline_reports_stopped（締め切りの直前にロックを手放す。前の並びでも通る —— 隙は 1 回の見回りの中にあり、試験で差し込めない）
 - 判定: ADDRESSED（re-review 4 @05c4651e6b3151c17c676ed427c121d33fdf7777）
+- 判定: ADDRESSED（re-review 5 @3e2a5579369416c815a8cb22e0bf09c6993a4122）
 
 ## R34. `clear_stopped_by_user` は削除の失敗を `let _` で捨てる。NotFound 以外で消せないと印が残り、定期起動は黙って起こさないままになる（Task 4 F4 が未処置）
 - 成果物: crates/collector-windows/src/stop.rs
@@ -469,6 +478,7 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 提案: NotFound 以外の失敗はログに 1 行残す
 - 処置: fixed D11 —— clear_stopped_by_user は印が無い・消せたら true、無いこと以外で消せなければログ stopped_by_user_clear_failed を 1 行残して false を返す。試験 ch37_clearing_the_stop_mark_reports_a_failure_other_than_absence（同じ名前のフォルダで消せない）
 - 判定: ADDRESSED（re-review 4 @05c4651e6b3151c17c676ed427c121d33fdf7777）
+- 判定: ADDRESSED（re-review 5 @3e2a5579369416c815a8cb22e0bf09c6993a4122）
 
 ## R35. 起動できなかったとき、窓に 1 行でなく 2 行出る。spec は結果を窓に 1 行（Task 5 F2 が未処置）
 - 成果物: crates/collector-windows/src/main.rs
@@ -525,15 +535,18 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 根拠: crates/collector-windows/tests/ch37_stop.rs:1905（re-review 4 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed D7 —— run_stop の見回り 1 回（応答があるか・ロックが取れるか）を `observe` として差し替えられる `run_stop_observing` に分け（本番の `run_stop` は既定の見回りを渡すだけ）、試験 ch37_stop_that_stops_right_at_the_deadline_reports_stopped を「頼みが消えた後に見れば止まっている」収集で書き直した。締め切りの見回りを前の並び（見てから頼みを消す）に戻すと `left: NotStopped right: Stopped` で落ちることを確かめた
+- 判定: ADDRESSED（re-review 5 @3e2a5579369416c815a8cb22e0bf09c6993a4122）
 
 ## R42. 収集が stop と無関係に落ちたとき、頼みの応答が無くてもロックが取れれば「止めました」にして印を残す。「止まった」と「落ちていた」を区別しない。利用者が止めたかったという意図には合うので害は小さい。
 - 成果物: crates/collector-windows/src/stop.rs
 - 根拠: crates/collector-windows/src/stop.rs:run_stop（gone 判定）（re-review 4 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed D7 —— 応答が無いままロックが外れたとき、正しく止めた印 `clean-stop.txt` があれば（rt.stop() の後に応答だけ書けなかった。R24）「止めました」、無ければ新しい結果 `EndedWithoutStopping`（窓に「収集アプリは止める前に終わっていました（正しく止めた印がありません）。次に手で起動するまで、定期起動からは起こしません」、終了コード 0、わざと止めた印は残す）にした。収集のプロセスは起動のたびに clean-stop.txt を読んで消す（runtime.rs:463）ので、あれば今の回の印。試験 ch37_stop_tells_apart_a_collector_that_had_ended_without_stopping を足し、R24 の試験は rt.stop() の代わりに印を書いてから手放す形にした
+- 判定: ADDRESSED（re-review 5 @3e2a5579369416c815a8cb22e0bf09c6993a4122）
 
 ## R43. R7・R20・R23・R30・R35 の Windows 専用の assert はどれも未実行で、PR の CI の collector-windows-runtime が最初の実行になる。
 - 成果物: crates/collector-windows/tests/runtime_windows.rs
 - 根拠: crates/collector-windows/tests/runtime_windows.rs:2456（re-review 4 の New Breakage。Minor）
 - kind: technical
 - 処置: rejected: 欠陥でなく、未実行のまま merge されることも無い。ci.yml:102 の windows の判定は `^crates/` の変更で true になり、collector-windows-runtime（ci.yml:327・362 で runtime_windows を直列に走らせる）がこの PR で必ず走る。merge gate（.harness2/scripts/merge_gate.sh:101 の ci_wait.py）は head の全 workflow の run を待ち、赤なら通さない。runtime_windows.rs を変えて「実行済み」にはできない。この席で利用者の PC の Windows 側で走らせると本物の前景の窓・入力・タスクスケジューラを触る（R31 の根拠のとおり本物のタスクを無効にして戻す処理を含む）ので、人間のいないこの段では走らせず、CI の windows-latest を最初の実行にする
+- 判定: ADDRESSED（re-review 5 @3e2a5579369416c815a8cb22e0bf09c6993a4122）
