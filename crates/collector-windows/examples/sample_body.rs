@@ -34,6 +34,7 @@ fn main() -> anyhow::Result<()> {
                 300,
                 120,
                 env!("ASHIATO_BUILD_STAMP"),
+                heartbeat::Unsent::default(),
             )?])?
         }
         Some("clock") => {
