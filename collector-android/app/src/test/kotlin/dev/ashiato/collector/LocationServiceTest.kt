@@ -6,9 +6,6 @@ import android.app.Service
 import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
 import com.google.android.gms.location.LocationCallback
-import java.io.File
-import java.time.Instant
-import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -19,6 +16,9 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import java.io.File
+import java.time.Instant
+import java.time.ZoneId
 
 /** 取得元の偽物。渡された間隔を覚える。 */
 class FakeFixSource(private val fail: Boolean) : FixSource {
@@ -119,7 +119,9 @@ open class TestableLocationService(permissionDenied: Boolean = false) : Location
     /** 真なら「空きが足りない端末」: 保持の処理がそのときの未送信を全部捨てる。偽なら空きは十分（CH33 D1） */
     var shortOfSpace = false
     override fun newStorageSpace(): StorageSpace = StorageSpace {
-        if (shortOfSpace) spaceToDropAll(outboxForTest.bytes()).read() else FakeSpace.withFloor(floor = 1_000, free = 1L shl 40).read()
+        if (shortOfSpace) spaceToDropAll(
+            outboxForTest.bytes()
+        ).read() else FakeSpace.withFloor(floor = 1_000, free = 1L shl 40).read()
     }
 
     override fun newFixSource(): FixSource = source
@@ -263,7 +265,10 @@ class LocationServiceTest {
         val reborn = start()
 
         // 測定記録（c01-clock）も同じ置き場に積まれる（ST05）ので、位置の記録だけを見る
-        assertEquals(listOf("survivor"), reborn.outboxForTest.snapshot().filter { it.logicalSource == LOGICAL_SOURCE }.map { it.id })
+        assertEquals(
+            listOf("survivor"),
+            reborn.outboxForTest.snapshot().filter { it.logicalSource == LOGICAL_SOURCE }.map { it.id }
+        )
     }
 
     @Test
@@ -348,9 +353,15 @@ class LocationServiceTest {
      */
     @Test
     fun `起動すると既存の outbox jsonl を取り込んで元を消す`() {
-        File(app.filesDir, "outbox.jsonl").writeText(ingestJson.encodeToString(IngestRequest.serializer(), fix("legacy")) + "\n")
+        File(
+            app.filesDir,
+            "outbox.jsonl"
+        ).writeText(ingestJson.encodeToString(IngestRequest.serializer(), fix("legacy")) + "\n")
         val service = start()
-        assertEquals(listOf("legacy"), service.outboxForTest.snapshot().filter { it.logicalSource == LOGICAL_SOURCE }.map { it.id })
+        assertEquals(
+            listOf("legacy"),
+            service.outboxForTest.snapshot().filter { it.logicalSource == LOGICAL_SOURCE }.map { it.id }
+        )
         assertFalse(File(app.filesDir, "outbox.jsonl").exists())
     }
 
@@ -573,7 +584,11 @@ class LocationServiceTest {
         service.shortOfSpace = true
         service.scheduler.fire()
         assertTrue("/drops に送っていない", service.posted.any { it.first == "/drops" })
-        assertEquals("断られた破棄の報告が取り除かれた", 1, service.dropsOutboxForTest.snapshot().count { it.logicalSource == LOGICAL_SOURCE })
+        assertEquals(
+            "断られた破棄の報告が取り除かれた",
+            1,
+            service.dropsOutboxForTest.snapshot().count { it.logicalSource == LOGICAL_SOURCE }
+        )
         service.scheduler.fire()
         assertEquals(2, service.posted.count { it.first == "/drops" })
         assertEquals(1, service.dropsOutboxForTest.snapshot().count { it.logicalSource == LOGICAL_SOURCE })
@@ -608,7 +623,7 @@ class LocationServiceTest {
         first.outboxForTest.add(fix("a"))
         val seg = File(app.filesDir, "outbox/records").listFiles { f -> f.name.endsWith(".jsonl") }!!.single()
         seg.appendText("壊れ1\n壊れ2\n")
-        first.outboxForTest.snapshot()   // 読み戻しで退避される（この時点では報告に足していない）
+        first.outboxForTest.snapshot() // 読み戻しで退避される（この時点では報告に足していない）
         // 見回りの前に立て直された
         val reborn = start()
         reborn.maintainForTest()
@@ -680,7 +695,10 @@ class LocationServiceTest {
             control.outboxForTest.add(fix("a"))
             control.clock.advance(2 * AgeClock.DAY_MS)
             control.maintainForTest()
-            assertNotNull("対照: 待っていなければ出る", shadowOf(notifications).getNotification(UndeliveredNotifier.NOTIFICATION_ID))
+            assertNotNull(
+                "対照: 待っていなければ出る",
+                shadowOf(notifications).getNotification(UndeliveredNotifier.NOTIFICATION_ID)
+            )
             notifications.cancel(UndeliveredNotifier.NOTIFICATION_ID)
             File(app.filesDir, "outbox/undelivered-on").delete()
             File(app.filesDir, "undelivered-on").delete()

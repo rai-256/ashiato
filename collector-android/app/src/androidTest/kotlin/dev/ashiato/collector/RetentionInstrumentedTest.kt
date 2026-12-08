@@ -7,8 +7,6 @@ import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
-import java.io.File
-import java.time.Instant
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -16,6 +14,8 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
+import java.time.Instant
 
 /**
  * ST04 の完了の判定を**端末の上で**確かめる（tasks 10.1 / 10.2 / 10.2b / design D15）。
@@ -70,14 +70,29 @@ class RetentionInstrumentedTest {
         val age = AgeClock(clock, File(dir, "age-clock.txt"), {})
         val unreadable = File(dir, "unreadable.jsonl")
         val records = Outbox(SegmentStore(File(dir, "records"), IngestRequest.serializer(), unreadable, {}), age::now)
-        val beats = Outbox(SegmentStore(File(dir, "heartbeats"), HeartbeatRequest.serializer(), unreadable, {}), age::now)
+        val beats =
+            Outbox(SegmentStore(File(dir, "heartbeats"), HeartbeatRequest.serializer(), unreadable, {}), age::now)
         val drops = Outbox(SegmentStore(File(dir, "drops"), DropReport.serializer(), unreadable, {}), age::now)
-        val ledger = DropLedger(File(dir, "drops-open.json"), drops, { "user-1" }, "device-1", { Instant.now() }, { java.util.UUID.randomUUID().toString() }, {}, LOGICAL_SOURCE)
+        val ledger =
+            DropLedger(
+                File(dir, "drops-open.json"),
+                drops,
+                { "user-1" },
+                "device-1",
+                { Instant.now() },
+                { java.util.UUID.randomUUID().toString() },
+                {},
+                LOGICAL_SOURCE
+            )
         val retention = Retention(records, ledger, AndroidStorageSpace(context))
 
         var reachable = false
         fun transport(path: String) = Transport { body ->
-            if (reachable) HttpTransport("http://127.0.0.1:${fake.port}", "t", path).post(body) else Outcome.Unreachable("ConnectException")
+            if (reachable) HttpTransport(
+                "http://127.0.0.1:${fake.port}",
+                "t",
+                path
+            ).post(body) else Outcome.Unreachable("ConnectException")
         }
         val drainer = Drainer(
             records = Sender(records, transport("/ingest"), IngestRequest.serializer(), dropPermanentlyRejected = true),
@@ -114,7 +129,11 @@ class RetentionInstrumentedTest {
         val total = 129_600
         placeBacklogRecords(outboxDir, total, 90)
         val fake = FakeIngestServer().also { server = it }
-        Config.overrideForTest("http://127.0.0.1:${fake.port}", "test-token-0123456789abcdef", "00000000-0000-0000-0000-000000000000")
+        Config.overrideForTest(
+            "http://127.0.0.1:${fake.port}",
+            "test-token-0123456789abcdef",
+            "00000000-0000-0000-0000-000000000000"
+        )
 
         skipHealthPermissionStep(context) // 健康データの権限の段はこの試験の関心の外（ST11）
         launchMainSkippingSetup().close()
@@ -160,10 +179,15 @@ class RetentionInstrumentedTest {
     /** 同じ形の行で `bytes` ぶんの区切りを置く（起動と取得だけを見るので、中身の違いは要らない）。 */
     private fun placeBytes(bytes: Long) {
         val dir = File(outboxDir, "records").apply { mkdirs() }
-        val line = "{\"enq\":0,\"item\":${ingestJson.encodeToString(IngestRequest.serializer(), testIngestFix("bulk", Instant.now().minusSeconds(3600)))}}\n"
+        val line = "{\"enq\":0,\"item\":${ingestJson.encodeToString(
+            IngestRequest.serializer(),
+            testIngestFix("bulk", Instant.now().minusSeconds(3600))
+        )}}\n"
             .toByteArray(Charsets.UTF_8)
         val perSegment = (SegmentStore.SEGMENT_BYTES / line.size).toInt()
-        val block = ByteArray(perSegment * line.size).also { b -> for (k in 0 until perSegment) line.copyInto(b, k * line.size) }
+        val block = ByteArray(
+            perSegment * line.size
+        ).also { b -> for (k in 0 until perSegment) line.copyInto(b, k * line.size) }
         val segments = bytes / block.size
         for (s in 0 until segments) File(dir, "%012d.jsonl".format(s)).writeBytes(block)
     }

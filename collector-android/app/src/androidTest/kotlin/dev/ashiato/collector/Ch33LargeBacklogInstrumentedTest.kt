@@ -7,13 +7,13 @@ import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
-import java.io.File
 import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 
 /**
  * CH33 の D11（仮）の実測。上限が外れると溜まりは 90 日ぶんを超えうる。180 日ぶん（259,200 件）を未送信に置き、
@@ -58,7 +58,11 @@ class Ch33LargeBacklogInstrumentedTest {
     fun aNewRecordArrivesWithinAnHourBehindAHundredEightyDayBacklog() {
         placeBacklogRecords(outboxDir, 259_200, 180)
         val fake = FakeIngestServer(keepIds = false).also { server = it }
-        Config.overrideForTest("http://127.0.0.1:${fake.port}", "test-token-0123456789abcdef", "00000000-0000-0000-0000-000000000000")
+        Config.overrideForTest(
+            "http://127.0.0.1:${fake.port}",
+            "test-token-0123456789abcdef",
+            "00000000-0000-0000-0000-000000000000"
+        )
 
         skipHealthPermissionStep(context)
         launchMainSkippingSetup().close()

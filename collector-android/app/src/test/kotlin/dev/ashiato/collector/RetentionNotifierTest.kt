@@ -125,14 +125,22 @@ class RetentionNotifierTest {
     fun `未送信の記録が無く生存信号だけが 30 日を超えていても鳴らず日数も出ない`() {
         val n = notifier()
         val undelivered = UndeliveredNotifier(
-            app, st.records, st.age::now, DeliveryMark(File(st.dir, "last-delivered")),
-            File(st.dir, "undelivered-on"), rejected = { 0 }, localNow = { LocalDateTime.of(2026, 12, 10, 10, 30) },
+            app,
+            st.records,
+            st.age::now,
+            DeliveryMark(File(st.dir, "last-delivered")),
+            File(st.dir, "undelivered-on"),
+            rejected = { 0 },
+            localNow = { LocalDateTime.of(2026, 12, 10, 10, 30) },
         )
-        st.beats.add(HeartbeatRequest("h1", "user-1", LOGICAL_SOURCE, "device-1", "2026-06-01T00:00:00Z", true, emptyList(), 1, 1, "{}"))
+        st.beats.add(
+            HeartbeatRequest("h1", "user-1", LOGICAL_SOURCE, "device-1", "2026-06-01T00:00:00Z", true, emptyList(), 1, 1, "{}")
+        )
         st.ledger.dropped(LOGICAL_SOURCE, DropReason.AGE, Instant.parse("2026-03-01T00:00:00Z"))
         st.ledger.freeze()
         st.clock.advance(100 * day)
-        n.update(); countAlert()
+        n.update();
+        countAlert()
         undelivered.update()
         assertEquals(0, alertsPosted)
         assertNull("「サーバに届いていません」が出ている", shadowOf(manager).getNotification(UndeliveredNotifier.NOTIFICATION_ID))
@@ -206,15 +214,23 @@ class RetentionNotifierTest {
     fun `サーバに届いていませんの知らせは常駐の通知の本文を変えない`() {
         val n = notifierWith(st.age::now)
         val undelivered = UndeliveredNotifier(
-            app, st.records, st.age::now, DeliveryMark(File(st.dir, "last-delivered")),
-            File(st.dir, "undelivered-on"), rejected = { 0 }, localNow = { LocalDateTime.of(2026, 12, 10, 10, 30) },
+            app,
+            st.records,
+            st.age::now,
+            DeliveryMark(File(st.dir, "last-delivered")),
+            File(st.dir, "undelivered-on"),
+            rejected = { 0 },
+            localNow = { LocalDateTime.of(2026, 12, 10, 10, 30) },
         )
         st.records.add(req("a"))
         st.clock.advance(2 * day)
         n.update()
         undelivered.update()
-        assertEquals("サーバに届いていません（2 日・未送信 1 件）", shadowOf(manager).getNotification(UndeliveredNotifier.NOTIFICATION_ID)
-            .extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString())
+        assertEquals(
+            "サーバに届いていません（2 日・未送信 1 件）",
+            shadowOf(manager).getNotification(UndeliveredNotifier.NOTIFICATION_ID)
+                .extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString()
+        )
         assertEquals("$base · 未送信 2 日", ongoingText())
     }
 }

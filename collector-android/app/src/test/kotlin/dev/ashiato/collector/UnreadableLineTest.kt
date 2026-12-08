@@ -56,7 +56,9 @@ class UnreadableLineTest {
     fun `読めない行の件数が範囲を持たない破棄の報告になる`() {
         plantTwoBrokenLines()
         var seen = 0
-        Outbox(SegmentStore(st.recordsDir, IngestRequest.serializer(), st.unreadable, st.log) { seen += it }, st.age::now).head(10)
+        Outbox(SegmentStore(st.recordsDir, IngestRequest.serializer(), st.unreadable, st.log) {
+            seen += it
+        }, st.age::now).head(10)
         assertEquals(2, seen)
 
         st.ledger.unreadable(LOGICAL_SOURCE, seen)
@@ -88,7 +90,16 @@ class UnreadableLineTest {
         val files = tmp.newFolder()
         val aside = File(files, "outbox.jsonl.unreadable.1757000000000").apply { writeText("壊れ1\n壊れ2\n\n壊れ3\n") }
         val got = migrateLegacyOutbox(
-            File(files, "outbox.jsonl"), st.records, IngestRequest.serializer(), st.unreadable, File(st.dir, "salvaged"), { st.ledger.unreadable(LOGICAL_SOURCE, it) }, 0L, st.log,
+            File(files, "outbox.jsonl"),
+            st.records,
+            IngestRequest.serializer(),
+            st.unreadable,
+            File(st.dir, "salvaged"),
+            {
+                st.ledger.unreadable(LOGICAL_SOURCE, it)
+            },
+            0L,
+            st.log,
         )
         assertEquals(3, got.unreadable)
         val moved = File(st.dir, "salvaged/${aside.name}")
@@ -96,7 +107,16 @@ class UnreadableLineTest {
         assertEquals("壊れ1\n壊れ2\n\n壊れ3\n", moved.readText())
         // 2 回目の起動では数えない
         val again = migrateLegacyOutbox(
-            File(files, "outbox.jsonl"), st.records, IngestRequest.serializer(), st.unreadable, File(st.dir, "salvaged"), { st.ledger.unreadable(LOGICAL_SOURCE, it) }, 0L, st.log,
+            File(files, "outbox.jsonl"),
+            st.records,
+            IngestRequest.serializer(),
+            st.unreadable,
+            File(st.dir, "salvaged"),
+            {
+                st.ledger.unreadable(LOGICAL_SOURCE, it)
+            },
+            0L,
+            st.log,
         )
         assertEquals(0, again.unreadable)
     }
@@ -109,7 +129,7 @@ class UnreadableLineTest {
     fun `UTF-8 として不正なバイト列の行も 1 バイトも変えずに退避する`() {
         st.records.add(req(0))
         val seg = File(st.recordsDir, "000000000000.jsonl")
-        val broken = byteArrayOf(0x7b, 0x22, 0xe3.toByte(), 0x81.toByte(), 0x0d)   // `{"` + 途中で切れた「あ」 + CR
+        val broken = byteArrayOf(0x7b, 0x22, 0xe3.toByte(), 0x81.toByte(), 0x0d) // `{"` + 途中で切れた「あ」 + CR
         seg.appendBytes(broken + byteArrayOf(0x0a))
         st.records.add(req(1))
         Outbox(SegmentStore(st.recordsDir, IngestRequest.serializer(), st.unreadable, st.log), st.age::now).head(10)

@@ -282,8 +282,14 @@ class Ch33UndeliveredNotifierTest {
         d.local = d.local.plusMinutes(1)
         val age = AgeClock(d.st.clock, File(d.st.dir, "age-clock.txt"), d.st.log)
         val restarted = UndeliveredNotifier(
-            app, d.st.records, age::now, DeliveryMark(File(d.st.dir, "last-delivered")),
-            File(d.st.dir, "undelivered-on"), rejected = { 0 }, localNow = { d.local }, log = d.st.log,
+            app,
+            d.st.records,
+            age::now,
+            DeliveryMark(File(d.st.dir, "last-delivered")),
+            File(d.st.dir, "undelivered-on"),
+            rejected = { 0 },
+            localNow = { d.local },
+            log = d.st.log,
         )
         d.st.clock.advance(3 * hour - minute) // 最後に届いてから 23 時間
         d.local = d.local.plus(Duration.ofMillis(3 * hour - minute))
@@ -402,7 +408,9 @@ class Ch33UndeliveredNotifierTest {
     @Test
     fun `最後に届いた時を書くのは記録が受理されたときだけで、生存信号や断りでは書かない`() {
         val d = Device()
-        d.st.beats.add(HeartbeatRequest("h1", "user-1", LOGICAL_SOURCE, "device-1", "2026-06-01T00:00:00Z", true, emptyList(), 1, 1, "{}"))
+        d.st.beats.add(
+            HeartbeatRequest("h1", "user-1", LOGICAL_SOURCE, "device-1", "2026-06-01T00:00:00Z", true, emptyList(), 1, 1, "{}")
+        )
         d.add()
         d.ingest = { rejectedAll(it) }
         d.drainer().tick()

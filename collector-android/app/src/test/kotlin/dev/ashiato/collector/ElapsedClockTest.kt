@@ -110,7 +110,7 @@ class ElapsedClockTest {
 
         // 60 日の空白は 30 日を超えるので数えない —— 落ちた 60 日がここに出る
         device.reboot(wallGapMs = 60 * day)
-        val next = clock()            // プロセスが立て直された（ファイルから読み直す）
+        val next = clock() // プロセスが立て直された（ファイルから読み直す）
         next.now()
         assertEquals(60 * day, next.discardedMs())
         // 立て直しただけでは増えない（ファイルから読み直しても同じ値）

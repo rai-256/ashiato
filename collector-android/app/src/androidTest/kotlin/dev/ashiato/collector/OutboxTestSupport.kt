@@ -21,7 +21,12 @@ import java.util.concurrent.atomic.AtomicLong
 /** 溜まりの試験（`RetentionInstrumentedTest` / `Ch33LargeBacklogInstrumentedTest`）が共有する足場。 */
 
 fun testIngestFix(id: String, at: Instant) =
-    testFix(35.681236, 139.767125, 10f, at).toIngestRequest(id, "00000000-0000-0000-0000-000000000000", "device-1", ZoneId.of("Asia/Tokyo"))
+    testFix(
+        35.681236,
+        139.767125,
+        10f,
+        at
+    ).toIngestRequest(id, "00000000-0000-0000-0000-000000000000", "device-1", ZoneId.of("Asia/Tokyo"))
 
 /**
  * 区切りを直に置く（1 本 1 MB。本番の `SegmentStore` と同じ行の形）。積んでからの経過は 0（捨てない）。
@@ -34,7 +39,10 @@ fun placeBacklogRecords(outboxDir: File, n: Int, days: Long) {
     var written = 0L
     var out = File(dir, "%012d.jsonl".format(seq)).bufferedWriter()
     for (i in 0 until n) {
-        val line = "{\"enq\":0,\"item\":${ingestJson.encodeToString(IngestRequest.serializer(), testIngestFix("backlog-$i", start.plusSeconds(60L * i)))}}\n"
+        val line = "{\"enq\":0,\"item\":${ingestJson.encodeToString(
+            IngestRequest.serializer(),
+            testIngestFix("backlog-$i", start.plusSeconds(60L * i))
+        )}}\n"
         if (written + line.length > SegmentStore.SEGMENT_BYTES) {
             out.close()
             seq++
@@ -49,7 +57,9 @@ fun placeBacklogRecords(outboxDir: File, n: Int, days: Long) {
 
 /** 最も新しい区切りに `needle` があるか（**全件を読まない**）。 */
 fun outboxTailContains(outboxDir: File, needle: String): Boolean {
-    val last = File(outboxDir, "records").listFiles { f -> f.name.endsWith(".jsonl") }?.maxByOrNull { it.name } ?: return false
+    val last = File(outboxDir, "records").listFiles { f -> f.name.endsWith(".jsonl") }?.maxByOrNull {
+        it.name
+    } ?: return false
     return last.readText().contains(needle)
 }
 
@@ -132,9 +142,15 @@ class FakeIngestServer(private val keepIds: Boolean = true) : AutoCloseable {
         Thread {
             while (!socket.isClosed) {
                 val s = runCatching { socket.accept() }.getOrNull() ?: break
-                Thread { handle(s) }.apply { isDaemon = true; start() }
+                Thread { handle(s) }.apply {
+                    isDaemon = true
+                    start()
+                }
             }
-        }.apply { isDaemon = true; start() }
+        }.apply {
+            isDaemon = true
+            start()
+        }
     }
 
     /** `after` 以降に生まれた記録が最初に届いた時刻。`after` はサーバを開いた後でなければならない。 */
@@ -172,7 +188,9 @@ class FakeIngestServer(private val keepIds: Boolean = true) : AutoCloseable {
         val reply = replyFor(path, idCount).toByteArray(Charsets.UTF_8)
         try {
             s.getOutputStream().apply {
-                write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${reply.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                write(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${reply.size}\r\nConnection: close\r\n\r\n".toByteArray()
+                )
                 write(reply)
                 flush()
             }
@@ -187,7 +205,11 @@ class FakeIngestServer(private val keepIds: Boolean = true) : AutoCloseable {
         if (path.startsWith("/contract")) {
             """{"contract_version":$CONTRACT_VERSION}"""
         } else {
-            (0 until idCount).joinToString(",", "[", "]") { """{"id":null,"duplicate":false,"accepted":true,"error":null}""" }
+            (0 until idCount).joinToString(
+                ",",
+                "[",
+                "]"
+            ) { """{"id":null,"duplicate":false,"accepted":true,"error":null}""" }
         }
 
     private fun readExactly(reader: BufferedReader, len: Int): String {

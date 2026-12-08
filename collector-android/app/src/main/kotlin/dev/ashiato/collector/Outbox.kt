@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 package dev.ashiato.collector
 
-import java.io.File
 import kotlinx.serialization.KSerializer
+import java.io.File
 
 /**
  * 置き場に書けなかった記録の行き先（ST04 / 深掘り C5 / design D5）。

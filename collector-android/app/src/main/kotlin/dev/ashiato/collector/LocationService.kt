@@ -911,7 +911,9 @@ open class LocationService : Service() {
                     NotificationManager.IMPORTANCE_DEFAULT,
                 ),
             )
-        }.onFailure { log(Telemetry.line("retention_migration_failed", source = null, error = it.javaClass.simpleName)) }
+        }.onFailure { log(
+            Telemetry.line("retention_migration_failed", source = null, error = it.javaClass.simpleName)
+        ) }
     }
 
     /** 保持の上限で捨てた記録の宛先（ST09 の原本の送り待ち）。 */
@@ -952,7 +954,10 @@ open class LocationService : Service() {
                 Log.w(TAG, Telemetry.line("space_notifier_crashed", source = null, error = it.javaClass.simpleName))
             }
             runCatching { undeliveredNotifier.update() }.onFailure {
-                Log.w(TAG, Telemetry.line("undelivered_notifier_crashed", source = null, error = it.javaClass.simpleName))
+                Log.w(
+                    TAG,
+                    Telemetry.line("undelivered_notifier_crashed", source = null, error = it.javaClass.simpleName)
+                )
             }
             // 未設定の知らせは 24 時間ごと。積む契機（60 秒）に相乗りして見る（review/code.md R7）
             runCatching { refreshSetupNotice() }.onFailure {

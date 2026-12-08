@@ -143,7 +143,9 @@ class ChannelGateTest {
         assertNull(shadowManager.getNotification(ContractNotifier.CONTRACT_NOTIFICATION_ID))
         assertEquals(
             "送り先が正式版のサーバです。送り先を確かめてください",
-            shadowOf(shadowManager.getNotification(ChannelMismatchNotifier.CHANNEL_NOTIFICATION_ID)).contentText.toString(),
+            shadowOf(
+                shadowManager.getNotification(ChannelMismatchNotifier.CHANNEL_NOTIFICATION_ID)
+            ).contentText.toString(),
         )
         assertTrue(
             ShadowLog.getLogs().any {

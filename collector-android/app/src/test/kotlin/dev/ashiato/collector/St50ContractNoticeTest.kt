@@ -5,7 +5,6 @@ import android.Manifest
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
-import android.content.Intent
 import android.content.SharedPreferences
 import android.view.View
 import android.view.ViewGroup
@@ -380,7 +379,11 @@ class St50ContractNoticeTest {
         leaveAheadRow()
         val p = Process().apply { probe = notFound }
         val undelivered = UndeliveredNotifier(
-            app, st.records, st.age::now, DeliveryMark(File(st.dir, "last-delivered")), File(st.dir, "undelivered-on"),
+            app,
+            st.records,
+            st.age::now,
+            DeliveryMark(File(st.dir, "last-delivered")),
+            File(st.dir, "undelivered-on"),
             rejected = { 0 },
             causes = NamedCauses(contractWaiting = { p.gate.reasons.waiting }),
             localNow = { java.time.LocalDateTime.of(2026, 10, 2, 10, 30) },

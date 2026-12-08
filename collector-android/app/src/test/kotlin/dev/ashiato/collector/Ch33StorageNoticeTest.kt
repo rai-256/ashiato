@@ -56,8 +56,13 @@ class Ch33StorageNoticeTest {
         var local: LocalDateTime = start
         val space = FakeSpace.withFloor(floor = 2 * gb, free = 10 * gb)
         val notifier = SpaceNotifier(
-            app, st.records, space, File(st.dir, "space-notified"), File(st.dir, "dropped-notice"),
-            localNow = { local }, log = st.log,
+            app,
+            st.records,
+            space,
+            File(st.dir, "space-notified"),
+            File(st.dir, "dropped-notice"),
+            localNow = { local },
+            log = st.log,
         )
         private var nextId = 0
 

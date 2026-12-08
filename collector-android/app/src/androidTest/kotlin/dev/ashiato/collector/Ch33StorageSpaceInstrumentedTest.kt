@@ -7,10 +7,10 @@ import android.os.storage.StorageManager
 import android.util.Log
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import java.io.File
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 
 /**
  * CH33 D1・D2（仮）: 空き容量の 2 つの読み方を、端末の上で実測する（印なし。測るだけの試験）。

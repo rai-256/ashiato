@@ -31,8 +31,11 @@ class SenderTest {
     /** 受理と、**恒久的な**断り（`malformed`）を並べた応答。 */
     private fun okFor(vararg accepted: Boolean) = { _: String ->
         val results = accepted.joinToString(",") {
-            if (it) """{"id":null,"duplicate":false,"accepted":true,"error":null}"""
-            else """{"id":null,"duplicate":false,"accepted":false,"error":"malformed"}"""
+            if (it) {
+                """{"id":null,"duplicate":false,"accepted":true,"error":null}"""
+            } else {
+                """{"id":null,"duplicate":false,"accepted":false,"error":"malformed"}"""
+            }
         }
         Outcome.Responded(200, "[$results]")
     }
@@ -40,8 +43,11 @@ class SenderTest {
     /** 理由の種別を 1 件ずつ指定した応答。 */
     private fun resultsFor(vararg errors: String?) = { _: String ->
         val results = errors.joinToString(",") { e ->
-            if (e == null) """{"accepted":true}"""
-            else """{"accepted":false,"error":"$e"}"""
+            if (e == null) {
+                """{"accepted":true}"""
+            } else {
+                """{"accepted":false,"error":"$e"}"""
+            }
         }
         Outcome.Responded(200, "[$results]")
     }
@@ -64,7 +70,7 @@ class SenderTest {
 
         val flushed = sender(outbox, transport).flush()
 
-        assertEquals(1, transport.bodies.size)                       // **1 回にまとまる**
+        assertEquals(1, transport.bodies.size) // **1 回にまとまる**
         assertEquals(5, Json.parseToJsonElement(transport.bodies[0]).let { (it as JsonArray).size })
         assertEquals(Sender.Flushed(sent = 5, accepted = 5, removed = 5, responded = true), flushed)
         assertEquals(0, outbox.size())
@@ -276,8 +282,10 @@ class SenderTest {
 
         sender(outbox, transport).flush()
 
-        assertEquals(listOf("id-$MAX_BATCH", "id-${MAX_BATCH + 1}", "id-${MAX_BATCH + 2}"),
-            outbox.snapshot().map { it.id })
+        assertEquals(
+            listOf("id-$MAX_BATCH", "id-${MAX_BATCH + 1}", "id-${MAX_BATCH + 2}"),
+            outbox.snapshot().map { it.id }
+        )
     }
 
     @Test

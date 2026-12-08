@@ -114,7 +114,9 @@ class AgeClock(
         } else {
             val p = file.readText().trim().split(" ")
             Seen(
-                p[0].toLong(), p[1].toLong(), p[2].toLong(),
+                p[0].toLong(),
+                p[1].toLong(),
+                p[2].toLong(),
                 p.getOrNull(3)?.takeIf { it != "-" }?.toInt(),
                 // ST06 より前に書かれたファイルには「数えなかった分」が無い（0 から数え直す）
                 p.getOrNull(4)?.toLong() ?: 0,

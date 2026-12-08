@@ -137,7 +137,12 @@ class OriginalLedgerTest {
             h.st.log,
             LOGICAL_SOURCE,
         )
-        val dropped = Retention(h.st.records, ledger, spaceToDropAll(h.st.records.bytes()), onDropped = h.link::dropped).enforce()
+        val dropped = Retention(
+            h.st.records,
+            ledger,
+            spaceToDropAll(h.st.records.bytes()),
+            onDropped = h.link::dropped
+        ).enforce()
         assertTrue("1 本目の区切りは捨てられる: $dropped", dropped in 1..3)
         assertEquals(4 - dropped, h.st.records.size())
         assertEquals(dropped, h.missingReports().count { it.reason == "record_dropped" })

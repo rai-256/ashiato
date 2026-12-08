@@ -37,7 +37,12 @@ class RetentionTest {
         Retention(st.records, st.ledger, space, log = log)
 
     /** [n] 件を積み、1 件ごとのバイト数（積んだ順）を返す。出来事の時刻は 1 件ごとに [stepSec] 秒ずつ進める。 */
-    private fun load(n: Int, prefix: String = "r", at: String = "2026-06-01T01:00:00Z", stepSec: Long = 60): List<Long> =
+    private fun load(
+        n: Int,
+        prefix: String = "r",
+        at: String = "2026-06-01T01:00:00Z",
+        stepSec: Long = 60
+    ): List<Long> =
         (0 until n).map {
             val before = st.records.bytes()
             st.records.add(req("$prefix$it", Instant.parse(at).plusSeconds(stepSec * it).toString()))
@@ -329,7 +334,9 @@ class RetentionTest {
     @Test
     fun `破棄の報告の下書きを保存できなければ記録を捨てない`() {
         val blocked = File(st.dir, "no-space").apply { writeText("x") }
-        val ledger = DropLedger(File(blocked, "drops-open.json"), st.drops, { "user-1" }, "device-1", { st.now }, { "n" }, st.log, LOGICAL_SOURCE)
+        val ledger = DropLedger(File(blocked, "drops-open.json"), st.drops, {
+            "user-1"
+        }, "device-1", { st.now }, { "n" }, st.log, LOGICAL_SOURCE)
         repeat(3) { st.records.add(req("r$it")) }
         assertEquals(0, Retention(st.records, ledger, spaceToDropAll(st.records.bytes())).enforce())
         assertEquals("証拠を書けないのに捨てた", 3, st.records.size())

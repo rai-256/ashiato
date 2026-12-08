@@ -39,10 +39,12 @@ class UsageWindowClockTest {
     // Scenario: 時計の食い違いが10日を超えても解消しないときは自動で取得を再開する
     @Test
     fun `10日を超える停止は再起動後も下限から再開して諦めた期間をgapに残す`() {
-        val source = FakeUsageSource(storedEvents = listOf(
-            usageEvent("2026-05-20T10:00:00Z"),
-            usageEvent("2026-05-21T12:00:00Z"),
-        ))
+        val source = FakeUsageSource(
+            storedEvents = listOf(
+                usageEvent("2026-05-20T10:00:00Z"),
+                usageEvent("2026-05-21T12:00:00Z"),
+            )
+        )
         val env = UsageTestEnv(tmp.newFolder(), source)
         env.collect()
         env.jumpWall(2 * 60 * 60 * 1000L)
@@ -60,8 +62,10 @@ class UsageWindowClockTest {
         // **理由は「取得元に無かった」ではない**（code-verify R26）——
         // この期間は 1 度も問い合わせていない。取得元にはまだイベントが残っていた
         assertEquals(USAGE_GAP_REASON_CLOCK_SKEW_ABANDONED, gap.rawText("reason"))
-        assertEquals(listOf("2026-05-21T12:00:00Z"),
-            env.records().filter { it.rawText("kind") != USAGE_GAP_KIND }.map { it.eventTime })
+        assertEquals(
+            listOf("2026-05-21T12:00:00Z"),
+            env.records().filter { it.rawText("kind") != USAGE_GAP_KIND }.map { it.eventTime }
+        )
         env.advance(USAGE_INTERVAL_MS)
         assertTrue(env.collect() is CollectionResult.Collected)
     }
@@ -159,8 +163,8 @@ class UsageWindowClockTest {
         env.collect()
         assertEquals(t0, env.savedEnd())
 
-        env.clock.reboot(wallGapMs = 60 * AgeClock.DAY_MS)   // 60 日ぶりに電源が入った
-        env.restart()                                        // プロセスも作り直される
+        env.clock.reboot(wallGapMs = 60 * AgeClock.DAY_MS) // 60 日ぶりに電源が入った
+        env.restart() // プロセスも作り直される
         val result = env.collect()
 
         assertTrue("放置から起動しただけなのに $result", result is CollectionResult.Collected)
@@ -246,16 +250,16 @@ class UsageWindowClockTest {
     fun `閾値の内側で時計が50分戻っても戻る前後のイベントを取る`() {
         val source = FakeUsageSource(
             storedEvents = listOf(
-                usageEvent("2026-05-20T09:10:00Z"),   // 戻る前に起きた 1 件
-                usageEvent("2026-05-20T09:25:00Z"),   // 戻った後に起きた 1 件（ずらされた後は 08:35）
+                usageEvent("2026-05-20T09:10:00Z"), // 戻る前に起きた 1 件
+                usageEvent("2026-05-20T09:25:00Z"), // 戻った後に起きた 1 件（ずらされた後は 08:35）
             ),
         )
         val env = UsageTestEnv(tmp.newFolder(), source)
-        env.collect()                          // 09:00 を保存（この時点ではまだ 1 件も無い）
-        env.advance(20 * 60 * 1000L)           // 09:20
-        source.shiftMs = -50 * 60 * 1000L      // 取得元も統計を 50 分ずらす
-        env.jumpWall(-50 * 60 * 1000L)         // 端末の時計が 08:30 へ戻った
-        env.advance(10 * 60 * 1000L)           // 08:40 の契機
+        env.collect() // 09:00 を保存（この時点ではまだ 1 件も無い）
+        env.advance(20 * 60 * 1000L) // 09:20
+        source.shiftMs = -50 * 60 * 1000L // 取得元も統計を 50 分ずらす
+        env.jumpWall(-50 * 60 * 1000L) // 端末の時計が 08:30 へ戻った
+        env.advance(10 * 60 * 1000L) // 08:40 の契機
 
         val result = env.collect()
 
@@ -276,12 +280,12 @@ class UsageWindowClockTest {
     fun `閾値の内側で時計が50分進んでも同じイベントが2行にならない`() {
         val source = FakeUsageSource(storedEvents = listOf(usageEvent("2026-05-20T08:50:00Z")))
         val env = UsageTestEnv(tmp.newFolder(), source)
-        env.collect()                          // 初回の窓で 08:50 の 1 件を取る
+        env.collect() // 初回の窓で 08:50 の 1 件を取る
         assertEquals(listOf("2026-05-20T08:50:00Z"), env.records().map { it.eventTime })
-        env.advance(20 * 60 * 1000L)           // 09:20
-        source.shiftMs = 50 * 60 * 1000L       // 取得元も統計を 50 分ずらす
-        env.jumpWall(50 * 60 * 1000L)          // 端末の時計が 10:10 へ進んだ
-        env.advance(10 * 60 * 1000L)           // 10:20 の契機
+        env.advance(20 * 60 * 1000L) // 09:20
+        source.shiftMs = 50 * 60 * 1000L // 取得元も統計を 50 分ずらす
+        env.jumpWall(50 * 60 * 1000L) // 端末の時計が 10:10 へ進んだ
+        env.advance(10 * 60 * 1000L) // 10:20 の契機
 
         env.collect()
 
@@ -331,11 +335,11 @@ class UsageWindowClockTest {
     fun `経過の置き場が作り直されても次の契機で取れる`() {
         val env = env()
         env.collect()
-        env.advance(AgeClock.DAY_MS)          // 1 日ぶん動いた端末（時計は飛んでいない）
+        env.advance(AgeClock.DAY_MS) // 1 日ぶん動いた端末（時計は飛んでいない）
         assertTrue(env.collect() is CollectionResult.Collected)
         val saved = env.savedEnd()
 
-        env.resetAgeClock()                   // 置き場が読めなくなり、経過が 0 から数え直しになる
+        env.resetAgeClock() // 置き場が読めなくなり、経過が 0 から数え直しになる
         env.advance(USAGE_INTERVAL_MS)
         val result = env.collect()
 
@@ -356,8 +360,8 @@ class UsageWindowClockTest {
         env.collect()
         env.advance(USAGE_INTERVAL_MS)
         env.jumpWall(2 * 60 * 60 * 1000L)
-        env.collect()                        // 飛んでいる間は取らない
-        env.jumpWall(-2 * 60 * 60 * 1000L)   // 時刻が直った
+        env.collect() // 飛んでいる間は取らない
+        env.jumpWall(-2 * 60 * 60 * 1000L) // 時刻が直った
         env.advance(USAGE_INTERVAL_MS)
         val result = env.collect()
         assertTrue("直ったのに $result", result is CollectionResult.Collected)
