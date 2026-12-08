@@ -180,3 +180,55 @@ R2（プロセスの立て直し）・R3（読めない区切り → 戻らな�
 指摘なし
 
 範囲外: `filesDir/outbox`（記録の未送信。平文の JSONL）は `health_data_extraction_rules.xml`・`health_full_backup_content.xml` で除外されておらず、クラウドのバックアップ・端末の移行に乗る（既存。CH33 で 90 日・2 GB の上限が外れたので、端末の移行で写る量の上限も無くなる）
+
+## /code-review（8c7580e..d22adc5）
+
+見た: Claude Code の組み込みの `/code-review`（8 件）。写しは scripts/code_review_record.py
+
+## R9. When space runs low, Retention can drop far more records than the shortfall. Dropping only appends `.acked` marks, so disk space comes back only once a whole 1 MB segment is acked and deleted. The next `enforce()` reads `free` again, which does not yet include the partly-acked segment, so it finds the same shortfall and drops another slice. Fix: count bytes already dropped but not yet freed (`.acked` bytes in segments that still exist) against the shortfall, or measure the shortfall against `liveBytes` instead of re-reading free space each time.
+- 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/Retention.kt:83
+- 根拠: Free space is 100 KB under the floor and the head segment is 1 MB of about 300 B location rows. Tick 1 acks 100 KB but deletes nothing, so free space does not change. Tick 2 drops another 100 KB, and this repeats until the whole segment is acked and deleted. About 1 MB (around 3,000 records) is lost instead of 100 KB.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R10. "サーバが受け取らない記録が N 件あります" keeps counting records that Retention has already dropped for low space. `onRecordsDropped` calls `forgetTooLarge` but never removes the dropped ids from `Sender.rejectedEnq` (or `skipped`). Those entries leave only through the version-probe path, `clearSkipped`, or the all-rejected retry. Fix: add a Sender method that removes the dropped ids from `rejectedEnq` and `skipped`, and call it from `onRecordsDropped`.
+- 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/LocationService.kt:965
+- 根拠: 5 records are rejected per item (not permanently) and stay in `rejectedEnq`. Space runs low and Retention drops them. New records keep arriving and being accepted, so the all-rejected retry never runs. The daily notice keeps saying 5 records are not accepted, even though they are gone from the device.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R11. "サーバに届いていません" can fire for a record the app will never send. `update()` uses `records.oldest()` and `records.size()`, and both include records in the too-large ledger (`tooLargeLedger`). `RetentionNotifier` leaves those records out of its oldest-record count, but this notifier does not. Fix: pass `held = tooLargeLedger::ids` and use `headStored(1, skip = held)` for the oldest record, then subtract held records from the count, or leave them out of the undelivered check.
+- 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/UndeliveredNotifier.kt:88
+- 根拠: Only one 413-held record is left in the outbox (everything else was delivered), and collection is paused, so the delivery mark is not refreshed. After 24 h a sounding notice says "サーバに届いていません（N 日・未送信 1 件）" every day. Yet the server is reachable and nothing sendable is waiting.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R12. The "受け取らない記録" notice can sound more than once a day. `rejectedEnq` is memory-only and is cleared whenever the all-rejected retry runs (`Sender.readCandidates`) or the process restarts. In that window the count is 0, so `clear()` cancels the notice and deletes `notifiedOn`, and the next rejection posts it again on the same day. Fix: have `clear()` keep the `notifiedOn` date and only cancel the notification, or persist or debounce the rejected count.
+- 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/UndeliveredNotifier.kt:93
+- 根拠: The outbox holds only rejected records. The retry clears `rejectedEnq`, and the resend fails transiently, or the service restarts. The next `maintain` sees 0, cancels the notice, and deletes the date file. The next tick gets item rejections again and posts the notice with sound, so the user is alerted several times in one day.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R13. Every original-upload pass that hits a 409 reads the whole records outbox while holding the Outbox lock. It goes through `unsentMediaHashes` → `Outbox.forEachItem`, which is `@Synchronized`. Now that the 2 GB cap is gone the backlog has no size limit, and while it drains, each pass blocks `Outbox.add` (location collection) and the Sender for the whole decode. Fix: scan without holding the lock (snapshot the segment list), cache the set across passes, or record delivery in the original ledger (the design's fallback).
+- 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/OriginalUploader.kt:156
+- 根拠: After weeks offline (several GB queued), the server comes back. Photos get 409 because their records have not arrived yet. On every tick the uploader decodes the full outbox under the lock, and location `add` and the record sender stall for seconds at a time throughout the drain.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R14. If the AgeClock file is lost or unreadable, the undelivered notice goes silent for a long time. AgeClock starts again from 0, but `DeliveryMark` still holds the old, larger age. `since = max(delivery, oldest.enqAgeMs)` is then greater than `nowAge`, so `undeliveredMs` is negative. Fix: when `delivery.read()` is greater than `age()`, treat the mark as invalid (ignore it or rewrite it).
+- 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/UndeliveredNotifier.kt:90
+- 根拠: The device has run for 200 days, and `age-clock.txt` gets corrupted and resets to 0. The server then becomes unreachable. The notice cannot fire until the age counter passes 200 days again, so the user gets no warning for months.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R15. Low-space dropping can fail exactly when it is needed most. Dropping has to write to disk (the `DropLedger` draft, then the `.acked` append), and it now starts only when space is already low. `freeBytes` takes the larger of `allocatable` and `available`, so real `available` can be near 0 even when the floor check passes. Then the ledger or ack write fails, the drop rolls back, and nothing is freed. Fix: check before choosing the allocatable reading whether the drop path can write with `available` near 0. Also consider keeping a small reserve or dropping whole segments without the ack write.
+- 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/Retention.kt:87
+- 根拠: `available` is 0 and `allocatable` is just under the floor (or cache cannot be reclaimed). `enforce` computes a shortfall, the ledger save or `.acked` append throws IOException, and the drop rolls back. Every tick repeats this, and new records pile up in `unwritten` until `MAX_UNWRITTEN` and are lost.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R16. If writing the "空きが少ない" mark file fails, the near-space notice sounds on every maintenance tick. `writeText` only logs the failure, and the next `checkNear` sees `nearMark` missing and posts again. The same gap affects `UndeliveredNotifier`: if `writeNotifiedOn` fails, it re-posts every tick, and `clear()` never cancels a notice whose date file was never written. Fix: keep an in-memory "posted" flag as a fallback when the mark file cannot be written.
+- 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/SpaceNotifier.kt:125
+- 根拠: Space is low, which is when file writes are most likely to fail. The rename of the mark file fails, so a sounding notification is posted about once a minute.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
