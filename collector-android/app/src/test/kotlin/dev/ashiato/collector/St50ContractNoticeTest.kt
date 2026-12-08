@@ -394,4 +394,31 @@ class St50ContractNoticeTest {
         assertNotNull("更新の通知が消えた", posted())
         assertNull("届いていませんが出た", shadowOf(manager).getNotification(UndeliveredNotifier.NOTIFICATION_ID))
     }
+
+    // Scenario: S-01 を更新すると通知と画面の行が消える
+    @Test
+    fun `S-01 が更新されて待ちを抜けると、更新待ちの印が下りて「届いていません」を出してよい状態に戻る`() {
+        leaveAheadRow()
+        val p = Process().apply { probe = notFound }
+        p.tick()
+        assertTrue("待ちに入っていない", p.gate.reasons.waiting)
+
+        p.probe = Outcome.Responded(200, """{"contract_version":2}""")
+        advance(5 * 60 * 1000L)
+        p.tick()
+
+        assertFalse("待ちが残っている", p.gate.reasons.waiting)
+    }
+
+    // Scenario: 契約の版で止まると画面と通知に出る
+    @Test
+    fun `更新の通知は前の版の「上限が近い」知らせの通知チャネルを作らずに出る`() {
+        leaveAheadRow()
+        val p = Process().apply { probe = notFound }
+
+        p.tick()
+
+        assertNotNull(posted())
+        assertNull("前の版の通知チャネルが作られた", manager.getNotificationChannel("retention"))
+    }
 }
