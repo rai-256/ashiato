@@ -2331,6 +2331,7 @@ fn ch37_scheduled_task_restarts_collecting_and_survives_the_task() {
     });
     // タスクが起こすプロセスは試験の環境変数を持たないので、利用者の環境変数に使い捨ての置き場を書く
     let vars = sb.config_env();
+    let _script = ch37_proc::StartupScriptGuard::new();
     let _env = ch37_proc::UserEnv::set(&vars);
     let windows_before = ch37_proc::console_windows();
     let baseline = Utc::now();

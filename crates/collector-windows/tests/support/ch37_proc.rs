@@ -606,6 +606,37 @@ impl Drop for UserEnv {
     }
 }
 
+/// 利用者の本物の自動起動の台本を、試験の間だけ守る。タスクが起こす収集アプリは試験の `APPDATA` を持たず、
+/// 前の形の台本があれば自分の実行ファイルを指すよう書き直してしまう。終わりに元の中身へ戻す（無ければ消す）。
+pub struct StartupScriptGuard {
+    path: PathBuf,
+    saved: Option<Vec<u8>>,
+}
+
+impl StartupScriptGuard {
+    pub fn new() -> Self {
+        let appdata = std::env::var("APPDATA").unwrap_or_default();
+        let path = PathBuf::from(appdata)
+            .join(r"Microsoft\Windows\Start Menu\Programs\Startup")
+            .join(ashiato_collector_windows::autostart::entry_name(channel()));
+        let saved = std::fs::read(&path).ok();
+        Self { path, saved }
+    }
+}
+
+impl Drop for StartupScriptGuard {
+    fn drop(&mut self) {
+        match &self.saved {
+            Some(bytes) => {
+                let _ = std::fs::write(&self.path, bytes);
+            }
+            None => {
+                let _ = std::fs::remove_file(&self.path);
+            }
+        }
+    }
+}
+
 // ---- コンソールの窓 -------------------------------------------------------
 
 /// いま見えているコンソールの窓（クラスが `ConsoleWindowClass` か `CASCADIA_HOSTING_WINDOW_CLASS`）の HWND。
