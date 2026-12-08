@@ -289,3 +289,55 @@
 見ていない範囲: Windows での `runtime_windows.rs`・`ch37_proc.rs`（`TasksOff` が殺されたときに本物のタスクを無効のまま残す間と、R8 の `HKCU\Environment` の残り）は走らせていない。前の版の実行ファイルからの実際の更新も見ていない
 
 指摘なし
+
+## /code-review（8c98940..b9f1750）
+
+見た: Claude Code の組み込みの `/code-review`（8 件）。写しは scripts/code_review_record.py
+
+## R19. `stop` can report "stopped" or "not running" while a collector the scheduled task just started keeps running. In the NotRunning branch, the lock from `try_acquire_lock` is a temporary in the `if` condition, so it is released before `stopped-by-user.txt` is written. In the Stopped branch, the mark is written only after the collector's ack. Fix: write `stopped-by-user.txt` while holding the lock (bind it to a variable and keep it until the write ends). For Stopped, write the mark before writing the request, and remove it on NotStopped.
+- 成果物: crates/collector-windows/src/stop.rs:135
+- 根拠: No collector is running and the user runs `stop`. stop takes the lock and releases it. Before the mark is written, the 10-minute scheduled task fires: gate sees no mark, the child takes the lock, `settle_stopped_by_user` finds no mark and collection starts. stop then writes the mark and prints "動いていません", but a collector is running. The same thing can happen in the Stopped path, between the ack and the mark write. This is the R9 race fixed on the child side, reintroduced on the stop side.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R20. The scheduled task is created with plain `schtasks /Create /SC MINUTE` and keeps Task Scheduler's defaults: DisallowStartIfOnBatteries=true and StopIfGoingOnBatteries=true. On a laptop running on battery, the restart after a crash never fires. Fix: register through `/XML` with `DisallowStartIfOnBatteries`/`StopIfGoingOnBatteries` set to false, or change those settings after registering (e.g. PowerShell `New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries`).
+- 成果物: crates/collector-windows/src/schedule.rs:37
+- 根拠: On a laptop on battery the collector is killed abnormally. The `--scheduled` task does not start while on battery, so collection stays stopped until AC power is connected or the user logs on again. The CH37 goal of "restart after a crash" fails on battery.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R21. The alive marker is no longer deleted when the collector is not running, so `wait_for_alive` can be satisfied by an old alive marker. `wait_for_alive` only checks `version == latest` and that the marker is less than 60 seconds old. If an alive marker for the same version from before the spawn is still there, the update is judged successful even if the new version never started. Fix: record the time just before the spawn and make `wait_for_alive` accept only `alive.at` after it. Alternatively, move the alive marker aside before the spawn, after the start decision has read it.
+- 成果物: crates/collector-windows/src/update_apply.rs:197
+- 根拠: The new version from an earlier attempt writes alive (version=latest) and crashes within 60 seconds. The user retries the update: `collector_is_running` is false, so the alive marker is kept. The new spawn fails immediately (e.g. `exclusions_invalid`), but `wait_for_alive` sees the old marker and returns true. The autostart script is rewritten to the new version, old versions are deleted, and no rollback happens.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R22. A pre-CH37 updater starts the staged new version without `--collect`. The new version then acts as the launcher and starts a DETACHED collector child. If the update times out, the old updater's `child.kill()` kills only the launcher; the detached collector keeps running, and `spawn_previous_collector` starts the previous version too. In addition, the staged child runs `refresh_autostart_script` before the start decision, so the autostart script already points at the unconfirmed staged exe. Fix: when the parent is an updater (or `ASHIATO_STATE_DIR`/`ASHIATO_DEVICE_ID` is set without arguments), collect in this process. Also do not refresh the autostart script when running from the versions folder, or refresh it only after a successful start.
+- 成果物: crates/collector-windows/src/main.rs:82
+- 根拠: During the first update from an old version to the CH37 version, the new version's startup takes longer than 60 seconds. The old updater kills the launcher only and starts the old version. The new version's collector and the old lockless version then collect together (records rewritten or lost), and the autostart script points at the staged exe it is meant to roll back from.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R23. When the first `write_alive` fails, the error becomes `RunError::Other` through `.into()`. No launch result and no notice are produced. The process holds the lock and has written `Starting`, but exits without a result, so the launcher shows "起動できませんでした（不明）" and a manual start gets no failure notice. Fix: map it to `RunError::Start(error_kind(&e), e)` like the other startup failures.
+- 成果物: crates/collector-windows/src/main.rs:620
+- 根拠: Writing `update-alive.json` in the state folder fails (permissions, or another process has it open). A manual start shows neither the spec's "起動できませんでした（理由）" notice nor a reason; the window only shows "不明".（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R24. If `acknowledge_stop` fails after `rt.stop()`, the collector has already stopped, but `stop` keeps waiting for the ack. After 30 seconds it prints "止まりませんでした", exits with code 1, and never writes `stopped-by-user.txt`. Fix: when the ack cannot be written, write the stop mark from the collector side, or treat "lock can be taken" as stopped in run_stop's wait loop.
+- 成果物: crates/collector-windows/src/stop.rs:87
+- 根拠: Writing `stop-request.ack.json` fails. The collector stops collecting and exits, but `stop` reports a failure and leaves no mark, so the scheduled task restarts the collector within 10 minutes even though the user stopped it on purpose.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R25. When the launcher times out, it calls `remove_result` and exits. If the child writes `Started` afterwards, `launch-result-<id>.json` stays in the state folder, and files pile up with each launch. Fix: have the collector delete its result file after a set time, or delete old `launch-result-*.json` files at startup.
+- 成果物: crates/collector-windows/src/main.rs:128
+- 根拠: Every time startup is slow (TimedOut), a leftover `launch-result-*.json` builds up in the state folder.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R26. The scheduled-start gate (`gate`) calls `try_acquire_lock`, which creates `collector.lock` (and the folder) with `create(true)`. This goes against the spec rule that a scheduled start must check the idle conditions "before writing any file to the state folder". Its momentary lock also briefly blocks an Interactive start, or a `--scheduled` child that skips the wait. Fix: open the file without creating it (no `create(true)`); if it does not exist, treat it as not running.
+- 成果物: crates/collector-windows/src/schedule.rs:102
+- 根拠: In a state folder made by a version before CH37, the scheduled-start check alone creates `collector.lock`. A `--scheduled` child that sees the lock held by gate or `stop` at the same moment wrongly concludes `already_running` and exits.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
