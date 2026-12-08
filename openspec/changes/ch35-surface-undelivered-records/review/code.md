@@ -148,3 +148,32 @@
 - 結論: 不一致（5 件。R1〜R5）。`[x]` 26 項の検証コマンド 49 本は全部 rc=0（DB を止める検査の後の 12 本は、起こし直して rc=0）で、ずれは検証の外側にある（R1 本番の配線が試験の外 / R2 書き換え禁止の検査が新しい 2 列を見ない / R3 控えが書けないと無言で知らせが出ない / R4 見張りの通しが未実行 / R5 413 の Scenario が本番の間隔で成り立たない）
 - 確かめた範囲: tasks の `[x]` の検証 49 本の実行、携帯の固定値 4 つの python での再計算、HEAD の複製で本人の決定の値と振る舞いを 16 通り壊した試験（PC・サーバ・携帯）、本番の配線 2 か所を外した試験、`check-immutable.sh` をトリガを狭めた移行で走らせた実行と使い捨ての DB での確かめ、控えが書けないときと 5 分ごとの 413 の一時的な probe、`check_scenarios.py` と偽物を通る試験 2 本の読み、手 7 の pending（`[]`）
 - 見ていない範囲: 本物の Windows（`ch35_watch_probe_`・`ch35_watch_win_`。本人の PC にタスクを登録するので手元の Windows では走らせなかった）・携帯の計測テスト（エミュレータ）・確認バッチ 13.1〜13.3（実機）・電源断で同期していない控えの追記が消える経路（R3 は書き込みの失敗だけを再現した）・R5 で CH34 の通知が実際に出るか・壊していない検査（`check-contract-version.sh`・`check-scheduled-clock.sh`・`check-openapi.sh`・`check-log-private.sh` は rc=0 を見ただけ）
+
+## security review（a485101..0dbfa5f）
+
+見た経路:
+- 携帯・PC の生存信号の原文 `unsent_records`・`unsent_oldest_enqueued_at` → `POST /heartbeat`（既存の token）→ `heartbeat::unsent_from_raw`（JSON の値として読み、i32・非負・RFC 3339 だけ。SQL はバインド）→ `core.heartbeat` の 2 列（`crates/server/src/heartbeat.rs:111-129`・`lib.rs:3829-3851`）（3）
+- `core.heartbeat` の 2 列 → `outage_store::inputs` の副問い合わせ（同じ `user_id` の行だけ・発信時刻で切る）→ `GET /outages` の `reason`（既存の口。足したのは列挙の 2 値だけ）（3）
+- 本文の上限で断った要求 → `ingest_tally::log_body_too_large`（`route_layer`。`MatchedPath` と数として読めた `Content-Length` だけ）→ ログ（`ingest_tally.rs:106-137`）（3）
+- 認証なし・誤った token の `POST /heartbeat`・`GET /outages`・上限超えの `POST /ingest` → 401、件数の箱は 0、行は入らない（4）
+- 画面 `OutageBand` → `fetch("/api/outages")`（端末識別子なし）→ `display_name` を React の文字列として描く（`dangerouslySetInnerHTML` なし。`web/src/OutageBand.tsx:46-82`）（3）
+- PC の `--install-autostart` → `schtasks.exe /Create /F /SC HOURLY /TN <固定名> /TR "conhost.exe --headless \"<current_exe>\" watch"`（`/RU`・`/RP`・`/RL` なし、命令に資格情報なし。`watch_task.rs:38-41`・`autostart.rs:126-145`）（3）
+- PC の `watch` → `GET /outages` だけ（既存の `HttpOutageQuery`）→ トースト（文面は `escape_xml` を通る。`outage_notice.rs:245-256`・`unsent_notice.rs:175-190`）、覚えは `watch-state.json`（時刻と真偽だけ）（3）
+- ログの私的データの検査 `tools/check-log-private.sh` の ALLOWED に足した 6 つの名前 → 検査の抽出部分を本物のまま呼んだ（4）
+
+安全の決め手: CH35 はサーバに新しい経路を足していない（`git diff` の `lib.rs` に `.route(` が無い）。触った 4 つの口（`/heartbeat`・`/ingest`・`/drops`・`/outages`）は既存の認証の内側のままで、新しい層 `log_body_too_large` は答えを変えない —— 確かさ 4。
+一時的な試験（`crates/server/src/ch35_secprobe_tests.rs`。走らせた後に消し、`lib.rs` も戻した。`git status --porcelain` は空）を `cargo test -p ashiato-server ch35_secprobe` で走らせた:
+`POST /heartbeat auth=None -> 401` / `GET /outages auth=None -> 401` / `POST /ingest oversize auth=None -> 401 tally=Snapshot { records: 0, heartbeats: 0, drops: 0, body_too_large: 0 }`、誤った token でも同じ 3 つが 401、`stored heartbeats = 0`（1 passed）
+見ていない範囲: 本物の Windows での `schtasks` の登録とタスクの ACL（ほかの利用者がタスクを書き換えられるか）、携帯の通知のロック画面での見え方（文面は理由の語と表示名だけで、可視性の設定は差分の外）、依存の追加は無し（Cargo.toml・package.json・gradle に差分なし）
+
+## R6. ログの検査の許可名に一般的な `route`・`records` を足したので、URI 全体や記録の中身を `%` で出しても検査が通る
+- 成果物: `tools/check-log-private.sh:38-42`
+- 根拠: ALLOWED は名前だけで判定し、全 crate（`crates/*/src`）に効く（`check-log-private.sh:160-166`）。値の式は見ず、`%`（Display）は止めない。
+  検査の Python を本物のまま読み込み（`self_test` より前の定義だけを `exec`）、`check_rust` に次の断片を渡した:
+  `tracing::info!(kind = "x", route = %req.uri(), "a");` / `tracing::info!(kind = "x", records = %serde_json::to_string(items).unwrap(), "b");` / `tracing::info!(kind = "x", content_length = %req.uri(), "c");`
+  → `violations: []`。比べた: 同じ形の `url = %u` は `許可していないフィールド url` で落ちる。
+  `req.uri()` は問い合わせの文字列（日付・端末識別子・`/v1/...` の経路の値）を含み、`records` は記録の配列を指すのに自然な名前である。
+  いまのコードに漏れる呼び出しは無い（`ingest_tally.rs` は `MatchedPath` と数だけ）。CH35 の前は `route`・`records` のどちらの名前も落ちていた（確かさ 4）
+- kind: technical
+- 提案: 足した名前を値の意味が付く名前に変える（例: `matched_route`・`records_accepted`・`body_content_length`）か、
+  ALLOWED を「この名前はこのファイルだけ」の対に狭める。検査の `--self-test` に `route = %req.uri()` が落ちる断片を足す
