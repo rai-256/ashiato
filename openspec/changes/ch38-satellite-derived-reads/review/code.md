@@ -76,6 +76,7 @@ CH38 の移行は作成時の 1 commit（`02218d0ee`）しか変更が無いの�
 - kind: technical
 - 提案: 2 つの口の試験に、由来の違う `s01-stay` を 1 件置く（`ch38_gate_tests.rs` の `put(&w, "s01-stay", "collected", …)` と同じ材料）。そのうえで、滞在の場所の `stays`、場所ごとの期間の `since`・`first_day`・`minutes`、台帳の `used` の行のどれにもその滞在が効かないことを断言する。
 - 処置: fixed 4.1 —— 2 つの口の試験に、由来 `collected` の `s01-stay` を期間の前と中に置く 1 本ずつを足した（`ch38_stay_places_tests.rs` の `ch38_stay_places_a_stay_of_another_origin_is_not_in_the_calculation`・`ch38_place_periods_tests.rs` の `ch38_place_periods_a_stay_of_another_origin_is_not_in_the_calculation`。`stays`・名前の無い所の識別子・`since`・`first_day`・`minutes`・台帳の `used` の行を断言）。`satellite_derived.rs` の 2 か所を `origin: None` にした複製で 2 本とも落ちた（`.superpowers/sdd/logs/20261208-200923-ct.log`）。5.1 の口も同じ直し
+- 判定: ADDRESSED（re-review 1 @f28b1665d3cad705eecb876c72b22b1042f80af3）
 
 ## R2. 台帳の `endpoint` 列の CHECK を移行から消しても、`ch38_ledger_` と移行の 2 つの検査が通る
 - 成果物: `migrations/202612081000_satellite_read_ledger_endpoint.sql:6-9` / `crates/server/src/ch38_ledger_tests.rs:132-176`
@@ -83,6 +84,7 @@ CH38 の移行は作成時の 1 commit（`02218d0ee`）しか変更が無いの�
 - kind: technical
 - 提案: `ch38_ledger_` に、`endpoint` に 3 つの道のほかの値を入れた INSERT と、`role` に `returned`・`used` のほかの値を入れた INSERT が、どちらも拒まれることを断言する 1 本を足す。
 - 処置: fixed 1.1 —— `ch38_ledger_tests.rs` に `ch38_ledger_endpoint_and_role_accept_only_the_known_values` を足した（書いた行を写して `endpoint` を 3 つの道のほか・`role` を `returned`/`used` のほかにした INSERT が、それぞれ `satellite_read_request_endpoint_check`・`satellite_read_record_role_check` で拒まれ、正しい値は通る）。移行の `endpoint` の CHECK を消して `cargo clean -p ashiato-server` で作り直した複製で、この 1 本が `left: None / right: Some("satellite_read_request_endpoint_check")` で落ちた（`.superpowers/sdd/logs/20261208-201232-ct.log`）
+- 判定: ADDRESSED（re-review 1 @f28b1665d3cad705eecb876c72b22b1042f80af3）
 
 ## code-verify の結論
 - 結論: 不一致（2 件。R1・R2）。`[x]` の 7 件は、検証コマンドが実在し、HEAD で rc=0・件数も下限以上で、申告と一致した。食い違いは、由来の絞り込み（R1）と台帳の `endpoint` の CHECK（R2）を壊しても、どのテストも落ちないこと。
@@ -116,6 +118,7 @@ CH38 の移行は作成時の 1 commit（`02218d0ee`）しか変更が無いの�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 6.1 —— 再現: 承認の口は利用者を固定の `USER_ID` でしか書かない（`approvals.rs:637-645`）ので今の木では起きないが、承認の表は利用者の列を持ち（`migrations/202612031200_satellite_kinds.sql:176-178`）、`stay` と `place` を別の利用者で置くと `approve_both` は通していた。`satellite_derived.rs` の `approve_both` で 2 つの承認の利用者が違えば `not_approved` で断るようにし、2 つの口に `…_approvals_from_different_users_are_refused`（403 `not_approved`・記録の行 0）を足した。一致の検査を外した複製で 2 本とも落ちた（`.superpowers/sdd/logs/20261208-200923-ct.log`）
+- 判定: ADDRESSED（re-review 1 @f28b1665d3cad705eecb876c72b22b1042f80af3）
 
 ## R4. Each stay-places page redoes all earlier work, so read cost and ledger size grow quadratically. For every page, read_stay_places gathers every stay from the start of history up to the page's last stay, plus every place record, with no limit. It runs the full strip and coordinate-check pipeline on all of them and writes every one as a 'used' row in core.satellite_read_record. Paging through a long history with cursors re-reads and re-records the early stays on every page, and the ledger is append-only. Fix: write 'used' rows only for the stays this page newly needs, or carry incremental state, or bound the materials. At minimum, document and test the growth.
 - 成果物: crates/server/src/satellite_derived.rs:400
@@ -123,6 +126,7 @@ CH38 の移行は作成時の 1 commit（`02218d0ee`）しか変更が無いの�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: rejected: 指摘の増え方（ページごとに最後の滞在までの全部を読み、全部を `used` で残す）は欠陥でなく、仕様と設計が決めた振る舞い。spec `specs/satellite-platform/spec.md:10` が材料を「そのページの最後の滞在までの全部（`from` より前を含む）と場所の記録の全部」とし、台帳の `used` の行は「この材料の全部」と書く。`specs/data-sensitivity/spec.md:88` は材料にした記録 1 件ごとに `used` の行を残すと書き、これは本人の答え（`deep.md` Q2「計算に使った記録を全部残す」）である。design `design.md:141-146`（D14（仮））は帰結（1 ページあたりの `used` の行は前の滞在の数＋場所の記録の数）・採らなかった代わりの案・反転条件（8.1 の量の確かめで許せないと分かったとき）を書き、`design.md:172` の Risks にも同じ増え方がある。量は `tasks.md:104` の 8.1（realdata）が数える。増え方の試験は `ch38_stay_places_tests.rs` の `ch38_stay_places_stays_before_the_period_are_kept_in_the_ledger_as_used`（期間より前の滞在が `used` で残る）と、code-verify の B2（ページの滞在だけに絞ると 2 本落ちる）が固定している。指摘の直し（新しく要る滞在だけを `used` にする・材料を絞る）は Q2 と D14（仮）を覆すので、settle で直さない。反転条件は 8.1 が持つ
+- 判定: ADDRESSED（re-review 1 @f28b1665d3cad705eecb876c72b22b1042f80af3）
 
 ## R5. The comments describing `kinds` contradict each other and the code. The bind comment says 'リクエストした種類の番号 1 つ', but the derived endpoints write two kinds. The export column description (export.rs:551) says '計算に使った種類の番号の一覧', but records-endpoint rows store the requested kind. Refused derived requests (invalid_cursor or not_approved after approve_both) also store [stay, place] even though nothing was used. Fix: reword both descriptions, for example to 'the kinds this request referred to', and fix the bind comment.
 - 成果物: crates/server/src/satellite_read.rs:228
@@ -130,6 +134,7 @@ CH38 の移行は作成時の 1 commit（`02218d0ee`）しか変更が無いの�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 6.1 —— 説明を「このリクエストが参照した種類」に揃えた。`satellite_read.rs` の bind のコメント（記録を読むエンドポイントは 1 つ・導いた結果の 2 つの口は `stay` と `place`・断った行も同じ）と `RequestRow::kinds` の doc、`export.rs` の `kinds` 列の説明（断った行も同じで、使ったかは記録の行の `role` で見る）。`cargo test -p ashiato-server -- ch38_ export st45_ access_` は 380 passed（`.superpowers/sdd/logs/20261208-201711-ct.log`）
+- 判定: ADDRESSED（re-review 1 @f28b1665d3cad705eecb876c72b22b1042f80af3）
 
 ## R6. Doc comments in lib.rs are attached to the wrong modules. '/// CH38: 台帳の列（エンドポイント・使った種類・役割）の移行と書き込み' sits on `mod ch38_calc_tests`, but it describes ch38_ledger_tests. The '/// 衛星が記録を読む門（ST45 / design D2）。' comment was moved onto `pub mod satellite_derived`, which leaves satellite_read without a doc comment and gives satellite_derived the wrong description. Fix: move the CH38 comment onto ch38_ledger_tests, restore the ST45 comment on satellite_read, and give satellite_derived its own CH38 description.
 - 成果物: crates/server/src/lib.rs:61
@@ -137,3 +142,4 @@ CH38 の移行は作成時の 1 commit（`02218d0ee`）しか変更が無いの�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 7.1 —— `lib.rs` の doc コメントを付け直した。CH38 の台帳の説明を `ch38_calc_tests` から `ch38_ledger_tests` へ移し、ST45 の「衛星が記録を読む門」を `satellite_read` に戻し、`satellite_derived` に CH38 の説明（本体が導いた結果の計算と読み出し）を付けた。`cargo fmt --check`・`cargo clippy -p ashiato-server --all-targets -D warnings` は rc=0
+- 判定: ADDRESSED（re-review 1 @f28b1665d3cad705eecb876c72b22b1042f80af3）
