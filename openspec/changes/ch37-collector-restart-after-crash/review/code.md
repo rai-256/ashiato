@@ -250,6 +250,7 @@
 - 判定: ADDRESSED（re-review 7 @20e70409fa594954c174f55d1cac6b786ff99afc）
 - 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
 - 判定: NOT ADDRESSED（re-review 9 @3327daef93e8c73acc32c14c4f0434dc0408cb59）: .superpowers/sdd/ch37-settle/report.md:1 は見出し 1 行だけ（wc -l = 1）。commit 3327dae が report.md から 90 行を削除しており、試験の名前・コマンド・出力は今の HEAD には無い。処置に書かれた「R ごとに試験名と出力を書いた」状態は成り立たない。
+- 判定: ADDRESSED（re-review 10 @9a537b03037455719edc48f84b5366e4cdd6b7d4）
 
 ## R18. R12 の起点を decide の前へ移したため、ロックの待ち（最長 60 秒）の間に書かれた stop の頼みも新しい収集が受ける。前の収集が頼みを取る前に落ちた場合だけ新しい収集が止まる。止めたい意図とは合うので害は小さい。
 - 成果物: crates/collector-windows/src/main.rs（run の started_at）
@@ -711,3 +712,4 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 根拠: .superpowers/sdd/ch37-settle/report.md:1（re-review 9 の New Breakage。Important）
 - kind: technical
 - 処置: fixed D16 —— `git show 3327daef9^:.superpowers/sdd/ch37-settle/report.md` の 90 行をそのまま戻した（`diff` で差なし）。その後に re-review 9 の後の節を追記。消したのは判定を確かめる席の commit なので、次の回にまた消えうることを report に申し送った
+- 判定: ADDRESSED（re-review 10 @9a537b03037455719edc48f84b5366e4cdd6b7d4）
