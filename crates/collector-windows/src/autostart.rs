@@ -68,13 +68,27 @@ pub fn refresh_existing_for_autostart_arg(
     exe: &std::path::Path,
     channel: ashiato_build_stamp::Channel,
 ) -> anyhow::Result<bool> {
-    let Some(old) = read_startup_script(channel)? else {
+    let Ok(appdata) = std::env::var("APPDATA") else {
         return Ok(false);
     };
-    if !lacks_autostart_arg(&old) {
+    let path = std::path::PathBuf::from(appdata)
+        .join(r"Microsoft\Windows\Start Menu\Programs\Startup")
+        .join(entry_name(channel));
+    refresh_script_at(&path, exe)
+}
+
+/// `path` の台本が前の形なら `--autostart` を持つ形に置き換える（途中で落ちても半分にならない）。
+/// 書き直したときだけ `true`。
+pub fn refresh_script_at(path: &std::path::Path, exe: &std::path::Path) -> anyhow::Result<bool> {
+    let old = match std::fs::read_to_string(path) {
+        Ok(old) => old,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    let Some(new) = rewrite_for_autostart_arg(&old, exe) else {
         return Ok(false);
-    }
-    rewrite_existing_for_setup(exe, channel)?;
+    };
+    crate::fsutil::atomic_write(path, new.as_bytes())?;
     Ok(true)
 }
 
@@ -281,5 +295,37 @@ mod tests {
             None,
             "起動の行が無ければ触らない"
         );
+    }
+
+    // Scenario: 前の版が書いた自動起動の台本は、収集を始めると --autostart を持つ形に書き直される
+    #[test]
+    fn ch37_refresh_script_at_rewrites_only_old_script() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = tmp.path().join("ashiato-collector.cmd");
+        let exe = Path::new(r"C:\apps\a.exe");
+        assert!(!refresh_script_at(&path, exe).expect("無ければ何もしない"));
+        assert!(!path.exists());
+
+        let old = "@echo off\r\nset \"ASHIATO_STATE_DIR=C:\\state\"\r\nstart \"\" /min \"C:\\apps\\a.exe\"\r\n";
+        std::fs::write(&path, old).expect("io");
+        assert!(refresh_script_at(&path, exe).expect("書き直す"));
+        let new = std::fs::read_to_string(&path).expect("io");
+        assert!(!lacks_autostart_arg(&new));
+        assert!(new.contains(r#"set "ASHIATO_STATE_DIR=C:\state""#));
+
+        // もう新しい形なら書き込まない（内容も時刻も変えない）
+        let before = std::fs::metadata(&path)
+            .expect("io")
+            .modified()
+            .expect("io");
+        assert!(!refresh_script_at(&path, exe).expect("そのまま"));
+        assert_eq!(
+            std::fs::metadata(&path)
+                .expect("io")
+                .modified()
+                .expect("io"),
+            before
+        );
+        assert_eq!(std::fs::read_to_string(&path).expect("io"), new);
     }
 }

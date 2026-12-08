@@ -39,7 +39,27 @@ fn main() -> anyhow::Result<()> {
     if args.iter().any(|a| a == "--install-autostart") {
         return install_autostart(&cfg, channel);
     }
+    refresh_autostart_script(channel);
     run(cfg, channel)
+}
+
+/// 前の版が書いた自動起動の台本を `--autostart` を持つ形に直す（CH37 D3）。
+/// 直せなくても収集は止めない（ログに 1 行だけ残す）。
+fn refresh_autostart_script(channel: ashiato_build_stamp::Channel) {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    if let Err(error) = c02::autostart::refresh_existing_for_autostart_arg(&exe, channel) {
+        tracing::warn!(
+            "{}",
+            c02::telemetry::line(
+                "autostart_refresh_failed",
+                None,
+                None,
+                Some(c02::telemetry::error_kind(&error))
+            )
+        );
+    }
 }
 
 #[cfg(any(windows, test))]
