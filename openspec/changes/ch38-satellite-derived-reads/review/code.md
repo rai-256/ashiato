@@ -153,33 +153,39 @@ CH38 の移行は作成時の 1 commit（`02218d0ee`）しか変更が無いの�
 - 根拠: `crates/server/src/satellite_derived.rs:340-346`（`:499` も同じ）。`row.kinds` に種類が入るのは `approve_both`（`:258`）の中だけで、`read_period` が落ちると `kinds` を空のまま `refuse` する。説明は `crates/server/src/export.rs:551`。`ch38_ledger_tests.rs` の 4 本は空の配列の行を断言していない（T1 F1）。台帳は追記のみなので、説明と合わない行が残り続ける（確かさ 3）
 - kind: technical
 - 提案: `read_period` より前に 2 つの種類の番号を引いて `row.kinds` に入れる（断る順は変えない）か、説明に「パラメータの誤りで断った行は空」と書き足す。どちらにしても `invalid_query` の行の `kinds` を断言する試験を 1 本足す
+- 処置: fixed 6.1 —— `satellite_derived.rs` に `note_kinds` を足し、2 つの口の始め（`read_period` より前、断る順は変えない）で `stay` と `place` の番号を `row.kinds` に入れるようにした（`approve_both` は番号を受け取る）。`ch38_audit_tests.rs` に `ch38_audit_a_derived_request_refused_for_its_query_still_notes_both_kinds`（`from=x&to=y` で断った行の `kinds` が `[stay, place]`）を足した。`row.kinds = None` に壊すと落ちることを確かめた。`cargo test -p ashiato-server ch38_` は rc=0・63 passed（`.superpowers/sdd/logs/20261208-204253-ch38.log`）
 
 ## R8. 導いた結果の本文を直列化できないと、空の本文のまま 200 を返す
 - 成果物: crates/server/src/satellite_derived.rs
 - 根拠: `crates/server/src/satellite_derived.rs:205-206`・`:485` の `serde_json::to_vec(..).unwrap_or_default()`。ST45 の R18 は「バイト列にできなければ空の列で返さず internal にする」と決めた（`crates/server/src/satellite_read.rs:671-673`）。今の型では失敗しないので実害は無いが、その前例と食い違う（T4 F4・T5 F5）（確かさ 3）
 - kind: technical
 - 提案: `map_err(|e| sqlx::Error::Encode(Box::new(e)))?` にして、失敗を internal に流す
+- 処置: fixed 4.1 —— `stay_places_body`・`place_periods_body` を `Result<Vec<u8>, sqlx::Error>` にし、`unwrap_or_default()` を `map_err(|e| sqlx::Error::Encode(Box::new(e)))` に替えた（ST45 R18 と同じ。失敗は `serve` から internal の経路に乗り、トランザクションは commit されない）。今の型では失敗しないので試験は足していない。`cargo test -p ashiato-server ch38_` は rc=0・63 passed（`.superpowers/sdd/logs/20261208-204253-ch38.log`）
 
 ## R9. 書き直しの失敗のログの名前と文言が記録を読む口のままで、導いた結果の口で落ちても `satellite_api.records.ledger` と出る
 - 成果物: crates/server/src/satellite_api.rs
 - 根拠: `crates/server/src/satellite_api.rs:594` の `internal_at("satellite_api.records.ledger", e)`。`:604` の「記録を読む口の読み出しの記録を書き直せない」も同じ。この経路は `read_endpoint` が 3 つの口で共有している（T4 F5）（確かさ 3）
 - kind: technical
 - 提案: 名前を `satellite_api.read.ledger` のような口に依らない名前にし、文言も口に依らない形にする
+- 処置: fixed 6.1 —— `satellite_api.rs` の書き直しの失敗のログを `satellite_api.read.ledger` に、読み出しの記録の文言を「衛星が読む口の読み出しの記録を書き直せない」に替えた（3 つの口で共有の経路）。`cargo test -p ashiato-server ch38_` は rc=0・63 passed（`.superpowers/sdd/logs/20261208-204253-ch38.log`）
 
 ## R10. `serve` の `satellite_read::begin` で落ちたとき、internal の台帳の行の `endpoint` が既定の `/satellite/v1/records` になる
 - 成果物: crates/server/src/satellite_api.rs
 - 根拠: `row.endpoint` を入れるのは `read_stay_places`・`read_place_periods` の中（`crates/server/src/satellite_derived.rs:340,499`）で、その前の `begin`（`crates/server/src/satellite_read.rs:246-256`）で落ちると、`record_internal` は既定のままの `endpoint` で書く。読み出しの記録の行は `read.route()` を使うので正しく、2 つの記録が食い違う。2 本の「書けない」試験は落ちる位置がこれより後なので、この経路を捕まえない（確かさ 3）
 - kind: technical
 - 提案: `read_endpoint` で `row.endpoint = Some(read.route())` を先に入れる（records は `None` のままでよい）。begin で落ちる場合を断言する試験を足す
+- 処置: fixed 6.1 —— `satellite_api.rs` に `request_row(read)` を足し、`read_endpoint` が `serve`（`begin`）より前に `endpoint: Some(read.route())` の行を作るようにした。`begin` は試験で落とせないので、`ch38_audit_tests.rs` の `ch38_audit_an_internal_row_before_the_endpoint_runs_keeps_the_route` で、`request_row` の行を落ちたときと同じ `record_internal` で書き、3 つの口の `endpoint` がそれぞれの道になることを断言した。`request_row` を既定の行に戻すと落ちることを確かめた。`cargo test -p ashiato-server ch38_` は rc=0・63 passed（`.superpowers/sdd/logs/20261208-204253-ch38.log`）
 
 ## R11. 書き出しの記録の行の列の説明が「返した記録」のままで、`role = used`（返していない、計算に使った記録）の行と合わない
 - 成果物: crates/server/src/export.rs
 - 根拠: `crates/server/src/export.rs:553-561`。見出しの「返した記録 1 件につき 1 行」、`ord` の「レスポンスの中の順」、`event_id`・`content_hash`・`repr_sha256` の「返した」。CH38 で `role` の列を足したので、`used` の行もこの表に入る。本人が書き出しを読むときの説明である（確かさ 3）
 - kind: technical
 - 提案: 「返したか、計算に使った記録 1 件につき 1 行」のように直す。`ord` の意味も `used` の行に合わせて書く
+- 処置: fixed 6.1 —— `export.rs` の `SATELLITE_READ_RECORD_COLUMNS` の見出しを「返したか計算に使った記録 1 件につき 1 行」に、`ord`（returned はレスポンスの中の順・used は集めた順）・`event_id`・`content_hash`・`repr_sha256`（used は同じ形でバイト列にしたもの）を `used` の行に合う説明に直した。`cargo test -p ashiato-server ch38_` は rc=0・63 passed（`.superpowers/sdd/logs/20261208-204253-ch38.log`）
 
 ## R12. D10 の並びのうち「最初に居た日が同じなら `place_id` の順」（spec の SHALL の 1 文）を固定する試験が無い
 - 成果物: crates/server/src/ch38_place_periods_tests.rs
 - 根拠: `openspec/changes/ch38-satellite-derived-reads/specs/satellite-platform/spec.md:91`。`ch38_place_periods_are_ordered_by_first_day`（`crates/server/src/ch38_place_periods_tests.rs:199-220`）の 3 か所は、最初に居た日がどれも違う（T5 F4）（確かさ 3）
 - kind: technical
 - 提案: 同じ日に始まる登録した場所と名前の無い所を置き、`place_id` の順（`Uuid` の順）で並ぶことを断言する 1 本を足す
+- 処置: fixed 5.1 —— `ch38_place_periods_tests.rs` に `ch38_place_periods_on_the_same_first_day_are_ordered_by_place_id` を足した（同じ日に始まる登録した場所 2 つと名前の無い所 1 つが `place_id` の順）。`sort_periods` を `first_day` だけに壊すと落ちることを確かめた。`cargo test -p ashiato-server ch38_` は rc=0・63 passed（`.superpowers/sdd/logs/20261208-204253-ch38.log`）
