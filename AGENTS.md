@@ -21,6 +21,8 @@ Claude Code は `CLAUDE.md` の末尾の import でこのファイルを読み�
 - 製品の目的と価値観: `docs/brief.md`
 - 本番の様子と利用の記録: `docs/observations/`（配布の後に AI が書く。`docs/release.md` §7.5）
 - 本人が残した違和感: ラベル `違和感` の開いた issue
+- 今あるものと予定しているもの: `docs/stories/INDEX.md` の capability 表。企画が触る capability に限り、正典 `openspec/specs/<cap>/spec.md` も読む（全部は読まない）
+- 後回しにした約束: `docs/handoff/`（後の Story へ申し送った宿題）
 
 ## 実装と計画の規約（上流の計画 agent・Task agent・reviewer に共通）
 
