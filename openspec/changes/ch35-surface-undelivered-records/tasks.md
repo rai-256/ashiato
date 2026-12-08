@@ -16,8 +16,8 @@ Windows の実行時テスト（`tests/runtime_windows.rs`）は Windows でし�
 - **本人の決定（第 1 回は本人の答えが全問推奨と同じ。Q6 は第 2 回の本人の答え）**: Q1 PC に見張りを置き、画面にも帯を出す / Q2 最も古い未送信を積んでから 6 時間 / Q3 同じ一覧に理由を付けて返す / Q4 PC は自分の「送れていない」を外す・携帯は外さない（CH33 の後） / Q5 問いの範囲 / Q6（第 2 回）送らない印の付いた記録（携帯は送れない記録の台帳の記録）は最も古い未送信の時刻から外し、件数には数える（D16）。
   依頼の本人の決定（2026-12-05）: 記録を失わない（指針）・止まったら本人に届く形で知らせる・携帯の未送信の知らせは CH33 が持つので重ねずに揃える
 - **本人の決定の値は定数にして試験が名指しで固定する**（`docs/testing.md` §3）: PC の `UNSENT_NOTICE_AFTER = 6 時間`・見張りの `WATCH_ALIVE_WITHIN = 10 分`・`WATCH_UNREACHABLE_AFTER = 24 時間`・サーバの `ALERT_GAP_FACTOR = 3`（既存）
-- **仮の決定**: D2〜D11・D17（反転条件は design）。D2 は台帳（`provisional.py`）にも載る
-- **送信契約の版を上げない・生存信号の最上位の欄を足さない**（D3（仮））。未送信の値は生存信号の原文の中の鍵 `unsent_records` / `unsent_oldest_enqueued_at`（D2（仮））。`tools/check-contract-version.sh` が変わらず通ること
+- **仮の決定**: D3〜D11（反転条件は design）。D2・D17 は別の席の否を受けて、本人の答え Q6 から仮でない決定にした（design の出所）
+- **送信契約の版を上げない・生存信号の最上位の欄を足さない**（D3（仮））。未送信の値は生存信号の原文の中の鍵 `unsent_records` / `unsent_oldest_enqueued_at`（D2）。`tools/check-contract-version.sh` が変わらず通ること
 - **移行は 1 対だけ**（`migrations/<YYYYMMDDHHMM>_heartbeat_unsent.sql` と `.down.sql`。名前は作成時刻）。`migrations/ORDER` の末尾へ 1 行
 - **台帳 `core.outage_ledger` の表と、`judge_and_record` の錠・始まり・戻りの書き方を変えない**（D1）
 - **壊してはいけないもの**（`docs/changes/CH35.md`）: ST14 の途切れの判定・通知・台帳（`st14_` の試験が全部通る）/ 設定直後の「送り先に届きません」と 401 の「サーバに断られています」（`st56_gate_` が通る）/ 契約待ちの通知（`st50_` が通る）/ 自動起動のスクリプト（`autostart` の既存の試験）/ 本文の上限の値と 413
@@ -41,7 +41,7 @@ Windows の実行時テスト（`tests/runtime_windows.rs`）は Windows でし�
 
 ## Task 2: 生存信号の原文から未送信を読んで行に残す（サーバ）
 
-`migrations/<YYYYMMDDHHMM>_heartbeat_unsent.sql`（新規）と `.down.sql`・`migrations/ORDER`・`crates/server/src/heartbeat.rs`・`lib.rs` の生存信号の格納。試験は `crates/server/src/ch35_heartbeat_tests.rs`（新規）。design D2（仮）・D3（仮）。
+`migrations/<YYYYMMDDHHMM>_heartbeat_unsent.sql`（新規）と `.down.sql`・`migrations/ORDER`・`crates/server/src/heartbeat.rs`・`lib.rs` の生存信号の格納。試験は `crates/server/src/ch35_heartbeat_tests.rs`（新規）。design D2・D3（仮）。
 
 - [ ] 2.1 移行を書く: `core.heartbeat` に `unsent_records integer NULL CHECK (unsent_records >= 0)` と `unsent_oldest_enqueued_at timestamptz NULL`。`.down.sql` は 2 列を落とす。書き換えを拒むトリガは変えない。
   `heartbeat.rs` に原文から 2 つの値を読む純粋な関数 `unsent_from_raw(&str) -> (Option<i32>, Option<DateTime<Utc>>)` を足し（D2 の規則: 件数と時刻を別々に読み、JSON でない・オブジェクトでない・負・型違い・時刻が読めない値だけを分からないにする。件数 0 → 時刻は無い）、格納の `INSERT` で 2 列に入れる。冪等キーと受け口の欄（`HeartbeatRequest`）は変えない。
@@ -92,20 +92,20 @@ Windows の実行時テスト（`tests/runtime_windows.rs`）は Windows でし�
 
 ## Task 6: PC の生存信号に未送信を載せる
 
-`crates/collector-windows/src/outbox.rs`（`oldest_enqueued`）・`heartbeat.rs`（`signal` の原文）・`runtime.rs`（`maybe_beat` が値を渡す）。試験は各モジュールの `#[cfg(test)]`（`ch35_pc_hb_`）。design D2（仮）・D7（仮）・D16・D17（仮）。
+`crates/collector-windows/src/outbox.rs`（`oldest_enqueued`）・`heartbeat.rs`（`signal` の原文）・`runtime.rs`（`maybe_beat` が値を渡す）。試験は各モジュールの `#[cfg(test)]`（`ch35_pc_hb_`）。design D2・D7（仮）・D16・D17。
 
-- [ ] 6.1 `Outbox::oldest_enqueued(source, withheld)` を足し（件数と、控えのある行のうち `withheld` に無いものの最も古い積んだ時刻。控えがいまより後ならいま。`withheld` の行も件数に数える）、`withheld` を送る係の送らない印と `too-large-notice.json` の覚えの和にして渡し（D17（仮）。覚えが読めなければ印だけ）、`heartbeat::signal` が原文に `unsent_records` と `unsent_oldest_enqueued_at`（控えが無ければ置かない）を載せる。既存の試験 `heartbeat_raw_has_no_private_content` の鍵の一覧を直す。
-  Scenario: `PC の生存信号の原文にソースごとの未送信が載る` / `控えの無い行しか無ければ件数だけを載せる` / `PC の生存信号の最上位の欄は変わらない` / `積んだ時刻がいまより後の行は生存信号にいまの時刻で載る` / `送らない印の付いた記録は PC の生存信号の時刻に入らず件数に入る` / `送らない印の付いた記録だけなら PC の生存信号は件数だけを載せる` / `起動し直した後も、大きすぎて送れないと知らせた記録は PC の生存信号の時刻に入らない`。
+- [ ] 6.1 `Outbox::oldest_enqueued(source, withheld)` を足し（件数と、控えのある行のうち `withheld` に無いものの最も古い積んだ時刻。控えがいまより後ならいま。`withheld` の行も件数に数える）、`withheld` を送る係の送らない印と外す記録の覚え `withheld.json` の和にして渡し（D17。覚えは送る周期の最後で（覚え ∩ 未送信）∪ いまの印に更新し、通知を出せたかに依らず書く。読めない・書けなければ印だけ・メモリだけでログ `withheld_state_unwritable`）、`heartbeat::signal` が原文に `unsent_records` と `unsent_oldest_enqueued_at`（控えが無ければ置かない）を載せる。既存の試験 `heartbeat_raw_has_no_private_content` の鍵の一覧を直す。
+  Scenario: `PC の生存信号の原文にソースごとの未送信が載る` / `控えの無い行しか無ければ件数だけを載せる` / `PC の生存信号の最上位の欄は変わらない` / `積んだ時刻がいまより後の行は生存信号にいまの時刻で載る` / `送らない印の付いた記録は PC の生存信号の時刻に入らず件数に入る` / `送らない印の付いた記録だけなら PC の生存信号は件数だけを載せる` / `起動し直した後も、通知を出せなかった送らない印の記録は PC の生存信号の時刻に入らない`。
   検証: `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch35_pc_hb_ && test "$(cargo test -p ashiato-collector-windows --lib ch35_pc_hb_ -- --list 2>/dev/null | grep -c ": test$")" -ge 7'` rc=0（`-- --list` で 7 本以上） / `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib heartbeat && test "$(cargo test -p ashiato-collector-windows --lib heartbeat -- --list 2>/dev/null | grep -c ": test$")" -ge 29'` rc=0（`-- --list` で 29 本以上）
 
 ## Task 7: PC の送れない通知（札 `unsent`）
 
-`crates/collector-windows/src/unsent_notice.rs`（新規。純粋な `decide` と覚えの読み書き）・`runtime.rs`（送る周期の最後で決める・直近の失敗の答えを覚える）・`toast.rs`（札 `unsent`）・`sender.rs`（失敗の答えの種類を返す）。試験は `unsent_notice.rs` と `runtime.rs` の `#[cfg(test)]`（`ch35_unsent_`。偽の送り先は既存の `st56_runtime` の試験の土台と同じ形）。design D6（仮）・D7（仮）・D11（仮）・D16・D17（仮）。
+`crates/collector-windows/src/unsent_notice.rs`（新規。純粋な `decide` と覚えの読み書き）・`runtime.rs`（送る周期の最後で決める・直近の失敗の答えを覚える）・`toast.rs`（札 `unsent`）・`sender.rs`（失敗の答えの種類を返す）。試験は `unsent_notice.rs` と `runtime.rs` の `#[cfg(test)]`（`ch35_unsent_`。偽の送り先は既存の `st56_runtime` の試験の土台と同じ形）。design D6（仮）・D7（仮）・D11（仮）・D16・D17。
 
 - [ ] 7.1 `decide` と覚えを書き、D6 の表を純粋な試験で固定する（`UNSENT_NOTICE_AFTER` を名指し）。
   Scenario: `送れない状態が続くと 24 時間ごとに出し直す` / `送れると通知が黙って消える` / `送り先の確認待ちの間は送れない通知を出さない` / `契約の版で手元に残している間は送れない通知を出さない` / `401 で断られている間は送れない通知を出さない` / `出し直しの数えは再起動をまたいで続く` / `送れない通知に記録の中身が載らない`。
   検証: `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch35_unsent_decide_ && test "$(cargo test -p ashiato-collector-windows --lib ch35_unsent_decide_ -- --list 2>/dev/null | grep -c ": test$")" -ge 7'` rc=0（`-- --list` で 7 本以上）
-- [ ] 7.2 送る周期に組み込み、偽の送り先で通しで確かめる（記録の送信に 413・生存信号に 200 を返す送り先、接続を拒む送り先、400 を返す送り先、200 件だけ受け付ける送り先）。最も古い未送信は 6.1 と同じ `oldest_enqueued`（送らない印と知らせた覚えを外す）で決め、送らない印の付いた記録 1 件だけを送り直した要求の答えを理由に使わず「試した」にも数えない（D17（仮））。
+- [ ] 7.2 送る周期に組み込み、偽の送り先で通しで確かめる（記録の送信に 413・生存信号に 200 を返す送り先、接続を拒む送り先、400 を返す送り先、200 件だけ受け付ける送り先）。最も古い未送信は 6.1 と同じ `oldest_enqueued`（送らない印と外す記録の覚えを外す）で決め、送らない印の付いた記録 1 件だけを送り直した要求の答えを理由に使わず「試した」にも数えない（D6（仮）・D17）。
   Scenario: `413 が続き生存信号は届く送り先で、6 時間を超えると通知が 1 回出る` / `届かない送り先では理由が「サーバに届きません」になる` / `1 件ごとに断られ続けると理由が「サーバに断られています」になる` / `1 束だけ通っても先頭が詰まったままなら数えを戻さない` / `積んだ時刻の控えの無い行は古さに数えない` / `起こした直後は送りを試してから数える` / `送り先の確認待ちに入ると出ていた送れない通知が消える` / `積んだ時刻がいまより後の行はいまの時刻として数える` / `送らない印の付いた記録だけが古くても、送れない通知は出ない` / `送らない印の付いた記録があっても、ほかの記録が送れなければ送れない通知が出る` / `起動し直した後も、大きすぎて送れないと知らせた記録は古さに数えない` / `送らない印の付いた記録だけを送り直した答えは、送れない通知の理由にならない` / `長く眠った後に印の記録だけを送り直しても、送りを試したことにしない`。
   検証: `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch35_unsent_runtime_ && test "$(cargo test -p ashiato-collector-windows --lib ch35_unsent_runtime_ -- --list 2>/dev/null | grep -c ": test$")" -ge 13'` rc=0（`-- --list` で 13 本以上）
 - [ ] 7.3 既にある通知が変わらない（設定直後の「届かない」・401・送り先の確認待ち・契約待ち）。
