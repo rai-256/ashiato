@@ -61,6 +61,9 @@ mod ch34_tests;
 /// 生存信号の原文から未送信を読んで行に残す（CH35 / design D2・D3（仮））。
 #[cfg(test)]
 mod ch35_heartbeat_tests;
+/// 送れていないソースの判定の材料の SQL を本物の DB で見る（CH35 Task 3 / design D4（仮））。
+#[cfg(test)]
+mod ch35_outage_tests;
 #[cfg(test)]
 mod ch38_audit_tests;
 #[cfg(test)]
