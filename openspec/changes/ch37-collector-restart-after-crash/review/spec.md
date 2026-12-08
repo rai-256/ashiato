@@ -320,3 +320,33 @@ $ python3 scripts/wording.py <change>/specs/*/spec.md <change>/design.md
 （補足）走っている change で distribution に delta を持つのは ch21-trial-use-before-verify（MODIFIED「更新を確かめる問い合わせは、版の一覧を取る決まった形だけを配布元へ送る」）と ch32-keep-main-ci-runs（ADDED「main への push の CI は、後の push で取り消されない」）だけで、どちらもこの change と同じ Requirement を持たない。`spec_overlap.py check` は ok（candidates 0）。ファイルの重なりは R21。
 
 観点 8: R19（ほかは正典から写した文）
+
+---
+
+# 観点 6 の確かめ（`spec --answers Q3,Q4`。2026-12-08）
+
+機械の検査（このときの出力）:
+
+```
+$ openspec validate ch37-collector-restart-after-crash --strict
+Change 'ch37-collector-restart-after-crash' is valid                         rc=0
+$ python3 scripts/check_chain.py .
+chain: OK (0 件 / 未回収 0 件 / warn 1 件)   ※ warn は FR-109（この change と無関係）
+$ python3 scripts/check_scenarios.py . ch37-collector-restart-after-crash
+scenarios: FAIL (担保なし 2 件)  ※ 2 件は Q4 で足した Scenario 2 本。Task 11.1（未完）が名指しするので指摘にしない
+$ python3 scripts/review_triage.py . ch37-collector-restart-after-crash
+triage: FAIL (2 件)  ※ review/code.md R18 の処置が無い（この段の対象外。下流の答えを写す段なので code.md に触れない）
+$ python3 scripts/spec_overlap.py candidates . ch37-collector-restart-after-crash
+[]
+```
+
+結果は `review/answers.md`（Q3・Q4 とも写った。答え以外の変更は design D9（仮）の反転条件の追記 1 件）。
+済んだ Task（`[x]`）の行は変わっていない（`git diff HEAD -- tasks.md` は Global Constraints の Scenario の本数と新しい `## Task 11` だけ）。
+desktop-collection の ADDED の Scenario は数えて 38 本で、tasks の Global Constraints の「38 本」と合う。`tests/ch37_launch.rs` の今の試験は `-- --list` で 17 本で、Task 11.1 の下限 19 は 2 本を足した数と合う。
+
+## R22. tasks の「本人の決定（下流は変えない）」が Q1・Q2 を「答え待ち」のまま書き、第 2 回 Q3・第 3 回 Q4 の決定を挙げていない
+- 成果物: openspec/changes/ch37-collector-restart-after-crash/tasks.md
+- 根拠: tasks.md:18「本人の決定（下流は変えない）: Q1・Q2 は第 1 回の答え待ち（推奨: …）。答えが推奨と違えば上流が写してから下流へ渡す」。一方 docs/changes/CH37.md:16 は「2026-12-08 本人の答え: Q1 窓を出さずに裏で動く・Q2 10 分ごとに起動を試みる … 第 2 回 Q3 … 第 3 回 Q4 … 推奨と同じ」、deep.md:73 は Q4 を本人の選択として記録している。tasks.md:3 の読む順も「`deep.md`（Q1・Q2 と聞かずに決めたもの C1〜C7）」で Q3・Q4 に触れない。この段の差分（`git diff HEAD -- tasks.md`）はこの行を変えていない（前からの古さ）
+- kind: technical
+- 提案: Global Constraints の「本人の決定」を「Q1・Q2（第 1 回）・Q3（第 2 回）・Q4（第 3 回。design D9（仮）の 1 つ目の例外・Task 11）は本人が決めた（どれも推奨と同じ）」に直し、読む順の括弧にも Q3・Q4 を足す。済んだ Task の行は触らない
+- 処置: fixed tasks.md —— Global Constraints の「本人の決定」を Q1〜Q4 の本人の答えに直し、読む順の括弧に第 2 回 Q3・第 3 回 Q4 を足した。済んだ Task の行は変えていない

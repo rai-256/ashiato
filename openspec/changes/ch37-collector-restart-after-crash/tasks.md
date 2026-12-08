@@ -1,6 +1,6 @@
 # CH37 実装タスク — 異常終了の後の PC の収集アプリの起動を断らない
 
-読む順: `deep.md`（Q1・Q2 と聞かずに決めたもの C1〜C7）→ `premises.md` → このファイル → `specs/desktop-collection/spec.md` → `specs/distribution/spec.md` → `design.md` → `CLAUDE.md`。
+読む順: `deep.md`（Q1・Q2・第 2 回 Q3・第 3 回 Q4 と聞かずに決めたもの C1〜C7）→ `premises.md` → このファイル → `specs/desktop-collection/spec.md` → `specs/distribution/spec.md` → `design.md` → `CLAUDE.md`。
 
 検証は各タスクの本文に書いてある。「動いた」ではなくコマンドと終了コードで判定する。件数つきの検証は `-- --list` の本数が下限以上かを同じコマンドの中で見る（0 本でも rc=0 になるため）。一時ファイルは `$TMPDIR` に書く。
 
@@ -12,10 +12,10 @@
 
 - **テストには `Scenario: <名前>` の印を置く。** Rust はコメント（`// Scenario: 動いている収集アプリがいれば、2 つ目は収集を始めない`）、bash は `echo "== Scenario: …"` か `# Scenario: …`。
   印の名前は spec の `#### Scenario:` と**一字一句合わせる**（`scripts/check_scenarios.py` が突き合わせる）
-- **この change の Scenario**: desktop-collection の ADDED 36 本と MODIFIED で文を変えた 2 本（`自動起動の台本は実行ファイルの場所だけを持つ`・`前の形の台本は、設定を保存すると書き換わる`）、
+- **この change の Scenario**: desktop-collection の ADDED 38 本（深掘り第 3 回 Q4 の 2 本を含む）と MODIFIED で文を変えた 2 本（`自動起動の台本は実行ファイルの場所だけを持つ`・`前の形の台本は、設定を保存すると書き換わる`）、
   distribution の ADDED 9 本。全部このファイルのどこかの Task が名指しする。REMOVED した置く段の Requirement の Scenario のうち、置き換えの Requirement に同じ名前で無いもの
   （`止めてから起こし直すまでが二重起動の防ぎの秒数以下なら落ちる`・`配る形の PC の収集アプリは、設定せずに置くと配布元に問い合わせず、起こし直しても動き続ける`）は印を消す（Task 7.2）
-- **本人の決定（下流は変えない）**: Q1・Q2 は第 1 回の答え待ち（推奨: Q1 窓を出さずに裏で動く／Q2 10 分ごとに起動を試みる）。答えが推奨と違えば上流が写してから下流へ渡す。
+- **本人の決定（下流は変えない）**: Q1 窓を出さずに裏で動く／Q2 10 分ごとに起動を試みる（第 1 回）・Q3 定期起動から戻した収集が終わらされると分かったら定期起動のプロセスが自分で収集する（第 2 回。Task 8.3）・Q4 止まった印が生存印より新しければ前の版は止まったと読んで始める（第 3 回。design D9（仮）の 1 つ目の例外・Task 11）。どれも 2026-12-08 の本人の答えで、推奨と同じ。
   聞かずに決めたもの C1〜C7 は design の D1〜D7（仮）。仮の決定 D1〜D14 の反転条件は design
 - **Q1・Q2 に依る部分には【Q1】【Q2】の印を付けた**（design の「答えに依る部分」の表）。印の無い部分は答えに依らない
 - **名前は統一する**（design D3・D7・D8・D10・D14）: ロック `collector.lock`、生存印の欄 `lock`、止める頼み `stop-request.json`・`stop-request.ack.json`、わざと止めた印 `stopped-by-user.txt`、
@@ -164,3 +164,14 @@ Scenario ではない —— 機械が全部の Scenario を見る。ここは�
 - [ ] 10.2 **本人の操作で確かめる**: 手で起動すると「収集を始めました」が出て、もう一度起動すると「収集アプリはもう動いています」の通知が出ること。
   【Q1】ログオンの後、タスクバーに収集アプリの窓が出ないこと。【Q2】`stop` で止めて 10 分以上起きないこと
   > 物理: device —— 本人の PC のログオン・タスクバー・通知の見え方は CI の runner では見られない
+
+## Task 11: 前の版の更新の窓から上がるとき、止まった印が生存印より後なら始める（深掘り第 3 回 Q4。design D9（仮）の 1 つ目の例外・D6（仮）の Risks）
+
+- [ ] 11.1 `crates/collector-windows/src/launch.rs` の `decide_with_lock` で、生存印が `lock: true` を持たず 120 秒より新しいとき（`MaybePreviousVersion` の枝）に、止まった印 `update-handoff.ack.json`（`update_apply.rs` の `HANDOFF_ACK`）の
+  ファイルの更新時刻が生存印の `at` より後なら `Decision::Start` にする（design D9（仮）の 1 つ目の例外。止まった印が無い・更新時刻が取れないときは今どおり断る）。止まった印の名前と置き場は `update_apply.rs` の `UpdateLayout` から取り、名前を写し書きしない。
+  ほかの枝（`lock: true`・生存印なしの 150 秒・`--update`）と、止まっていた期間の印 `last-seen.txt` の書き方・読み方は変えない。
+  試験（Linux。`crates/collector-windows/tests/ch37_launch.rs` に足す。前の版が残す置き場を作る —— ロックは誰も持たず、`lock` の欄の無い生存印、止まった印のファイルの更新時刻を `File::set_modified` で決める）:
+  `// Scenario: 前の版の更新の窓から上がると、前の版が止まる直前に書いた生存印では断らない`（生存印 2 秒前・止まった印 1 秒前・止まっていた期間の印 2 秒前・正しく止めた印あり・`LaunchKind::Interactive` で判定が `Start`。同じ置き場で止まった印を消すと `MaybePreviousVersion` になることも同じ試験で見る）・
+  `// Scenario: 古い止まった印が残っていても、ロックを持たない前の版が動いていれば収集を始めない`（止まった印 10 分前・生存印 2 秒前で `MaybePreviousVersion`、判定の後にロックが外れている）
+  検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-collector-windows --test ch37_launch && test "$(cargo test -p ashiato-collector-windows --test ch37_launch -- --list 2>/dev/null | grep -c ": test$")" -ge 19'` rc=0 / `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-collector-windows'` rc=0（既存の試験が通る）/ `cargo clippy -p ashiato-collector-windows --all-targets --target x86_64-pc-windows-gnu -- -D warnings` rc=0 / `python3 scripts/check_scenarios.py . ch37-collector-restart-after-crash` rc=0
+  絞った検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-collector-windows --test ch37_launch'` rc=0
