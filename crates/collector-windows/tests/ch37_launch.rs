@@ -260,3 +260,139 @@ fn ch37_lock_is_exclusive_for_the_same_state_dir() {
     drop(first);
     assert!(try_acquire_lock(dir.path()).unwrap().is_some());
 }
+
+// ---- Task 2: 断るとき・起動できないときの知らせ ----
+
+mod notice {
+    use ashiato_collector_windows::start_notice::{report, StartKind, StartOutcome, StartToaster};
+
+    struct Failing;
+    impl StartToaster for Failing {
+        fn show_start(&self, _message: &str) -> anyhow::Result<()> {
+            anyhow::bail!("toast show failed")
+        }
+    }
+
+    #[derive(Default)]
+    struct Recording(std::sync::Mutex<Vec<String>>);
+    impl StartToaster for Recording {
+        fn show_start(&self, message: &str) -> anyhow::Result<()> {
+            self.0.lock().unwrap().push(message.to_owned());
+            Ok(())
+        }
+    }
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn ch37_unavailable_toast_falls_back_to_the_window_and_the_log() {
+        // Scenario: 通知を出せないときは、起動した窓に 1 行出す
+        let mut window = Vec::new();
+        let mut log = Vec::new();
+        report(
+            StartKind::Manual,
+            &StartOutcome::AlreadyRunning,
+            Some(&Failing),
+            Some(&mut window),
+            &mut |line| log.push(line.to_owned()),
+        );
+        assert_eq!(
+            String::from_utf8(window).unwrap(),
+            "収集アプリはもう動いています\n"
+        );
+        assert_eq!(log.len(), 1);
+        assert!(log[0].contains("start_notice_unavailable"), "{log:?}");
+
+        // 差出人を登録できない（口が無い）ときも同じ
+        let mut window = Vec::new();
+        let mut log = Vec::new();
+        report(
+            StartKind::Manual,
+            &StartOutcome::AlreadyRunning,
+            None,
+            Some(&mut window),
+            &mut |line| log.push(line.to_owned()),
+        );
+        assert_eq!(
+            String::from_utf8(window).unwrap(),
+            "収集アプリはもう動いています\n"
+        );
+        assert_eq!(log.len(), 1);
+    }
+
+    #[test]
+    fn ch37_only_a_manual_launch_notifies_for_each_kind_and_outcome() {
+        let outcomes = [
+            StartOutcome::AlreadyRunning,
+            StartOutcome::MaybePreviousVersion,
+            StartOutcome::Unresponsive,
+            StartOutcome::Failed("exclusions_invalid"),
+        ];
+        for (kind, notifies) in [
+            (StartKind::Manual, true),
+            (StartKind::Autostart, false),
+            (StartKind::Update, false),
+        ] {
+            for outcome in &outcomes {
+                let toaster = Recording::default();
+                let mut window = Vec::new();
+                let mut log = Vec::new();
+                report(
+                    kind,
+                    outcome,
+                    Some(&toaster),
+                    Some(&mut window),
+                    &mut |line| log.push(line.to_owned()),
+                );
+                let shown = toaster.0.lock().unwrap();
+                assert_eq!(shown.len(), usize::from(notifies), "{kind:?} {outcome:?}");
+                assert!(window.is_empty(), "通知できたら窓には出さない");
+                assert!(log.is_empty(), "出せたのでログに足さない");
+            }
+        }
+    }
+
+    #[test]
+    fn ch37_messages_are_fixed_and_carry_only_the_kind() {
+        let toaster = Recording::default();
+        for outcome in [
+            StartOutcome::AlreadyRunning,
+            StartOutcome::MaybePreviousVersion,
+            StartOutcome::Unresponsive,
+            StartOutcome::Failed("exclusions_invalid"),
+        ] {
+            report(
+                StartKind::Manual,
+                &outcome,
+                Some(&toaster),
+                None,
+                &mut |_| {},
+            );
+        }
+        assert_eq!(
+            *toaster.0.lock().unwrap(),
+            vec![
+                "収集アプリはもう動いています".to_owned(),
+                "前の版の収集アプリが動いているかもしれません。3 分ほど待ってから起動してください"
+                    .to_owned(),
+                "収集アプリが応答していません。PC を再起動してから起動してください".to_owned(),
+                "収集アプリを起動できませんでした（exclusions_invalid）".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn ch37_launch_kind_is_read_from_the_arguments() {
+        assert_eq!(StartKind::from_args(&args(&["x"])), StartKind::Manual);
+        assert_eq!(
+            StartKind::from_args(&args(&["x", "--autostart"])),
+            StartKind::Autostart
+        );
+        assert_eq!(
+            StartKind::from_args(&args(&["x", "--collect", "--update"])),
+            StartKind::Update
+        );
+    }
+}

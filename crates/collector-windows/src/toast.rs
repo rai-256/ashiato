@@ -32,6 +32,8 @@ pub const DESTINATION_TAG: &str = "destination";
 pub const CHANNEL_TAG: &str = "channel";
 /// 送らずに PC に残している大きな記録の通知（ほかの札と分ける。CH34 / design D7（仮））。
 pub const TOO_LARGE_TAG: &str = "too-large";
+/// 手での起動を断ったとき・起動できなかったときの通知（CH37）。
+pub use crate::toast_names::START_TAG;
 pub const UPDATE_TAG: &str = "update";
 pub const UPDATE_INTRO_TAG: &str = "update-intro";
 pub const UPDATE_STALE_TAG: &str = "update-stale";
@@ -280,5 +282,15 @@ impl ChannelToaster for WindowsToaster {
 
     fn dismiss_channel(&self) -> anyhow::Result<()> {
         self.dismiss_tagged(CHANNEL_TAG)
+    }
+}
+
+/// 札 `collector-start` の通知。文は固定の文言と種別だけ（私的な内容は入らない）。
+impl crate::start_notice::StartToaster for WindowsToaster {
+    fn show_start(&self, message: &str) -> anyhow::Result<()> {
+        let xml = format!(
+            r#"<toast><visual><binding template="ToastGeneric"><text>ashiato</text><text>{message}</text></binding></visual></toast>"#
+        );
+        self.show_tagged(&xml, true, START_TAG)
     }
 }

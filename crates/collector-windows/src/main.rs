@@ -134,29 +134,130 @@ fn install_autostart(
     anyhow::bail!("自動起動を仕込めるのは Windows だけ")
 }
 
+/// 収集を始められずに終わる理由。`Start` は種別を通知に出す（私的な内容を含まない名前）。
+#[cfg(windows)]
+enum RunError {
+    Start(&'static str, anyhow::Error),
+    Other(anyhow::Error),
+}
+
+#[cfg(windows)]
+impl From<anyhow::Error> for RunError {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Other(error)
+    }
+}
+
+/// 手での起動の知らせの口。試験の組み立てだけ、通知の代わりにファイルへ書ける。
+#[cfg(windows)]
+fn start_toaster(
+    channel: ashiato_build_stamp::Channel,
+) -> Option<Box<dyn c02::start_notice::StartToaster>> {
+    #[cfg(ashiato_test_build)]
+    if let Some(toaster) = c02::start_notice::TestLogToaster::from_env() {
+        return Some(Box::new(toaster));
+    }
+    c02::toast::WindowsToaster::register(channel)
+        .ok()
+        .map(|t| Box::new(t) as Box<dyn c02::start_notice::StartToaster>)
+}
+
+/// 断ったとき・起動できなかったときに知らせる。通知は手での起動だけ。ほかはログに 1 行だけ。
+#[cfg(windows)]
+fn report_not_started(
+    kind: c02::start_notice::StartKind,
+    outcome: &c02::start_notice::StartOutcome,
+    channel: ashiato_build_stamp::Channel,
+) {
+    use std::io::IsTerminal as _;
+    let toaster = if kind.notifies() {
+        start_toaster(channel)
+    } else {
+        None
+    };
+    let mut stdout = std::io::stdout();
+    let window: Option<&mut dyn std::io::Write> = if stdout.is_terminal() {
+        Some(&mut stdout)
+    } else {
+        None
+    };
+    c02::start_notice::report(kind, outcome, toaster.as_deref(), window, &mut |line| {
+        // log-ok: 渡されるのは telemetry::line の行だけ（種別しか持たない）
+        tracing::warn!("{line}")
+    });
+}
+
 /// 収集を回す。**止まるのは終了の合図を受けたときだけ**（design D7 / D22）。
 #[cfg(windows)]
-fn run(mut cfg: c02::config::Config, channel: ashiato_build_stamp::Channel) -> anyhow::Result<()> {
+fn run(cfg: c02::config::Config, channel: ashiato_build_stamp::Channel) -> anyhow::Result<()> {
+    use c02::launch::{decide, Decision, LaunchInput, SystemEnv, Timing};
+    use c02::start_notice::{StartKind, StartOutcome};
+
+    let kind = StartKind::from_args(&std::env::args().collect::<Vec<_>>());
+    // **二重に起動しない**（R32）。置き場の `collector.lock` の排他ロックで決める（CH37 D1）。
+    // 取れたロックは終わりまで持つ。2 つが同じ未送信を書き直し合うと記録が消える
+    let marker = c02::marker::Marker::new(&cfg.state_dir);
+    let input = LaunchInput {
+        kind: kind.launch_kind(),
+        last_seen: marker.read().ok().flatten(),
+        clean_stop: marker.has_clean_stop(),
+    };
+    let decision = match decide(&cfg.state_dir, &input, Timing::from_env(), &SystemEnv) {
+        Ok(decision) => decision,
+        Err(error) => {
+            let outcome = StartOutcome::Failed("state_dir_unavailable");
+            tracing::error!(
+                "{}",
+                c02::telemetry::line(
+                    "start_failed",
+                    None,
+                    None,
+                    Some(c02::telemetry::error_kind(&error.into()))
+                )
+            );
+            report_not_started(kind, &outcome, channel);
+            anyhow::bail!("収集アプリを起動できなかった");
+        }
+    };
+    let lock = match decision {
+        Decision::Start(file) => file,
+        refused => {
+            if let Some(log_kind) = refused.log_kind() {
+                tracing::info!("{}", c02::telemetry::line(log_kind, Some(1), None, None));
+            }
+            let outcome = match refused {
+                Decision::MaybePreviousVersion => StartOutcome::MaybePreviousVersion,
+                Decision::Unresponsive => StartOutcome::Unresponsive,
+                _ => StartOutcome::AlreadyRunning,
+            };
+            report_not_started(kind, &outcome, channel);
+            return Ok(());
+        }
+    };
+    match collect(cfg, channel, &lock) {
+        Ok(()) => Ok(()),
+        Err(RunError::Start(failure, error)) => {
+            tracing::error!(
+                "{}",
+                c02::telemetry::line("start_failed", None, None, Some(failure))
+            );
+            report_not_started(kind, &StartOutcome::Failed(failure), channel);
+            Err(error)
+        }
+        Err(RunError::Other(error)) => Err(error),
+    }
+}
+
+#[cfg(windows)]
+fn collect(
+    mut cfg: c02::config::Config,
+    channel: ashiato_build_stamp::Channel,
+    lock: &std::fs::File,
+) -> Result<(), RunError> {
     use chrono::Utc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    // **二重に起動しない**（R32）。動いている収集は 1 分ごとに印を書くので、
-    // 印が新しければもう 1 つが動いている —— 2 つが同じ未送信を書き直し合うと記録が消える
-    let marker = c02::marker::Marker::new(&cfg.state_dir);
-    if let Ok(Some(last)) = marker.read() {
-        let age = Utc::now() - last;
-        if age >= chrono::Duration::zero()
-            && age < chrono::Duration::seconds(c02::marker::TOUCH_INTERVAL_SEC * 2 + 30)
-        {
-            tracing::info!(
-                "{}",
-                c02::telemetry::line("already_running", Some(1), None, None)
-            );
-            return Ok(());
-        }
-    }
-
-    let zone = c02::config::Zone::current()?;
+    let zone = c02::config::Zone::current().map_err(|e| RunError::Start("zone_unavailable", e))?;
     if cfg.needs_setup() && std::io::IsTerminal::is_terminal(&std::io::stdin()) {
         // `setup` 副命令と同じ流れ（保存と確かめ → 結果の文 → y/N → 承認か保留）を窓で回す（D14。review/code.md R2）。
         // 読めなければ貼り直させる。収集は待たずに続ける
@@ -187,7 +288,8 @@ fn run(mut cfg: c02::config::Config, channel: ashiato_build_stamp::Channel) -> a
             });
     }
     // 除外の登録が壊れていたら**止まる**（空に倒すと除外が黙って外れる）。理由はログに残る
-    let engine = load_engine(&cfg.exclusions_path)?;
+    let engine =
+        load_engine(&cfg.exclusions_path).map_err(|e| RunError::Start("exclusions_invalid", e))?;
     let transport = c02::sender::HttpTransport::new(&cfg.base_url, &cfg.api_token);
     let uptime = std::sync::Arc::new(c02::clock::SystemUptime);
     // 時計合わせと途切れの問い合わせも、設定を読み直したら新しい送り先へ向ける（D11。review/code.md R9）
@@ -214,7 +316,8 @@ fn run(mut cfg: c02::config::Config, channel: ashiato_build_stamp::Channel) -> a
         },
         Utc::now(),
         channel,
-    )?;
+    )
+    .map_err(|e| RunError::Start(c02::telemetry::error_kind(&e), e))?;
     let rt = match c02::history::collect::FsHistoryReader::from_env() {
         Some(reader) => rt.with_history(std::sync::Arc::new(reader)),
         None => rt,
@@ -276,17 +379,17 @@ fn run(mut cfg: c02::config::Config, channel: ashiato_build_stamp::Channel) -> a
 
     rt.start(&source);
     if let Err(error) =
-        c02::update_apply::write_alive(&cfg.state_dir, env!("ASHIATO_VERSION"), None)
+        c02::update_apply::write_alive(&cfg.state_dir, env!("ASHIATO_VERSION"), Some(lock))
     {
         rt.stop();
-        return Err(error);
+        return Err(error.into());
     }
     tracing::info!("{}", c02::telemetry::line("started", None, None, None));
     while !stop.load(Ordering::Relaxed) {
         // The update window uses this as a heartbeat before requesting a
         // handoff.  A stale marker means the old process is gone.
         if let Err(error) =
-            c02::update_apply::write_alive(&cfg.state_dir, env!("ASHIATO_VERSION"), None)
+            c02::update_apply::write_alive(&cfg.state_dir, env!("ASHIATO_VERSION"), Some(lock))
         {
             tracing::warn!(error = %c02::telemetry::error_kind(&error), "更新の生存印を書き換えられない");
         }
@@ -309,7 +412,7 @@ fn run(mut cfg: c02::config::Config, channel: ashiato_build_stamp::Channel) -> a
             Ok(value) => value,
             Err(error) => {
                 rt.stop();
-                return Err(error);
+                return Err(error.into());
             }
         };
         if handoff {

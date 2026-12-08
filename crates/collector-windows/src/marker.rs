@@ -75,6 +75,11 @@ impl Marker {
         crate::fsutil::atomic_write(&self.clean_path(), b"1").context("停止の印を書けない")
     }
 
+    /// 前回が自分で止まった印があるか。**消さない**（起動の判定が見るだけ。消すのは `take_clean_stop`）。
+    pub fn has_clean_stop(&self) -> bool {
+        self.clean_path().exists()
+    }
+
     /// 前回が自分で止まったかを読み、**読んだら消す**（次の起動に持ち越さない）。
     pub fn take_clean_stop(&self) -> bool {
         let p = self.clean_path();
