@@ -249,6 +249,7 @@
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
 - 判定: ADDRESSED（re-review 7 @20e70409fa594954c174f55d1cac6b786ff99afc）
 - 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
+- 判定: NOT ADDRESSED（re-review 9 @3327daef93e8c73acc32c14c4f0434dc0408cb59）: .superpowers/sdd/ch37-settle/report.md:1 は見出し 1 行だけ（wc -l = 1）。commit 3327dae が report.md から 90 行を削除しており、試験の名前・コマンド・出力は今の HEAD には無い。処置に書かれた「R ごとに試験名と出力を書いた」状態は成り立たない。
 
 ## R18. R12 の起点を decide の前へ移したため、ロックの待ち（最長 60 秒）の間に書かれた stop の頼みも新しい収集が受ける。前の収集が頼みを取る前に落ちた場合だけ新しい収集が止まる。止めたい意図とは合うので害は小さい。
 - 成果物: crates/collector-windows/src/main.rs（run の started_at）
@@ -702,3 +703,10 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - kind: technical
 - 処置: fixed D7 —— 収集を始めると決めたとき（main.rs の `settle_stopped_by_user` が始めてよいと返した後）に、前の回に受けた頼みを消す `stop::clear_taken_request` を呼ぶようにした（前の回の収集はロックを外して終わっているので、それを待つ `stop` は無い。無いこと以外の理由で消せなければログに 1 行残して始める）。試験 ch37_collection_start_removes_the_previous_taken_request を足した（main.rs の呼び出しは試験から通せない）。design D7 に書いた
 - 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
+
+## settle_review（re-review 9 @3327dae）: 処置の直しが新しく壊したもの
+
+## R54. commit 3327dae が fix report の本文（90 行）を削除して見出し 1 行に戻した。R17 の直しを打ち消し、ほかの R の証跡も失っている。
+- 成果物: .superpowers/sdd/ch37-settle/report.md
+- 根拠: .superpowers/sdd/ch37-settle/report.md:1（re-review 9 の New Breakage。Important）
+- kind: technical
