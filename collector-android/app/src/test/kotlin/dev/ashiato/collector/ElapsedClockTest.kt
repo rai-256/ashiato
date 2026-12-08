@@ -23,7 +23,6 @@ class ElapsedClockTest {
 
     private fun clock() = AgeClock(device, File(dir, "age-clock.txt"), {})
 
-    // Scenario: 時計が先へ飛んでも 90 日の側では捨てない
     @Test
     fun `同じ起動のあいだに壁時計が 120 日飛んでも経過は単調時計の 1 日`() {
         val c = clock()
@@ -33,20 +32,18 @@ class ElapsedClockTest {
         assertEquals(1 * day, c.now() - enq)
     }
 
-    // Scenario: 再起動をまたぐ長い空白は 90 日に数えない
     @Test
-    fun `再起動をまたいで時計が 100 日進んでも 30 日までしか数えない`() {
+    fun `再起動をまたいで時計が 100 日進んでも 30 日を超える空白は数えない`() {
         val c = clock()
         val enq = c.now()
         device.advance(10 * day)
         c.now()
         device.reboot(wallGapMs = 100 * day)
         val elapsed = clock().now() - enq
-        assertEquals(10 * day + 30 * day, elapsed)
+        assertEquals(10 * day, elapsed)
         assertTrue("90 日を超えたとして数えている", elapsed <= 90 * day)
     }
 
-    // Scenario: 再起動をまたぐ 30 日以内の空白は 90 日に数える
     @Test
     fun `再起動をまたいで時計が 20 日進んだら 20 日を数える`() {
         val c = clock()
@@ -59,7 +56,6 @@ class ElapsedClockTest {
         assertTrue(elapsed > 90 * day)
     }
 
-    // Scenario: 再起動をまたいで時計が戻っても経過は減らない
     @Test
     fun `再起動をまたいで時計が 10 日戻ったら 0 として数える`() {
         val c = clock()
@@ -92,13 +88,13 @@ class ElapsedClockTest {
 
     /**
      * **数えなかった前進**（ST06 / tasks 3.3 / 独立レビュー Important 1）。
-     * 30 日の頭打ちで落ちた分だけが積もり、ファイルに残る。
+     * 30 日を超える空白で落ちた分だけが積もり、ファイルに残る。
      *
      * 立て直しで 0 に戻ると、読む側（アプリ利用の窓）が長い電源断を
      * 「時計が飛んだ」と読み、取得が永久に止まる。
      */
     @Test
-    fun `数えなかった前進は頭打ちのぶんだけ積もり立て直しをまたいで残る`() {
+    fun `数えなかった前進は 30 日を超える空白のぶんだけ積もり立て直しをまたいで残る`() {
         val c = clock()
         c.now()
         assertEquals(0, c.discardedMs())
@@ -112,15 +108,15 @@ class ElapsedClockTest {
         kept.now()
         assertEquals(0, kept.discardedMs())
 
-        // 60 日の空白は 30 日で頭打ち —— 落ちた 30 日がここに出る
+        // 60 日の空白は 30 日を超えるので数えない —— 落ちた 60 日がここに出る
         device.reboot(wallGapMs = 60 * day)
-        val next = clock()            // プロセスが立て直された（ファイルから読み直す）
+        val next = clock() // プロセスが立て直された（ファイルから読み直す）
         next.now()
-        assertEquals(30 * day, next.discardedMs())
+        assertEquals(60 * day, next.discardedMs())
         // 立て直しただけでは増えない（ファイルから読み直しても同じ値）
         val again = clock()
         again.now()
-        assertEquals(30 * day, again.discardedMs())
+        assertEquals(60 * day, again.discardedMs())
     }
 
     /** 時計が**戻った**跨ぎでは何も落ちない（負の食い違いは飛びの証拠として残す側）。 */
@@ -147,6 +143,6 @@ class ElapsedClockTest {
         device.boot = device.boot!! + 1
         device.mono += 1_000
         device.wall += 100 * day
-        assertEquals(5 * day + 30 * day, clock().now() - enq)
+        assertEquals(5 * day, clock().now() - enq)
     }
 }

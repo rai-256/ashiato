@@ -25,7 +25,7 @@
 
 ## Task 1: 空き容量の読み方をエミュレータで実測する（D1・D2（仮）。値を決める Task より前）
 
-- [ ] 1.1 `collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/Ch33StorageSpaceInstrumentedTest.kt` を足す（印なし。測るだけの試験）。
+- [x] 1.1 `collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/Ch33StorageSpaceInstrumentedTest.kt` を足す（印なし。測るだけの試験）。
   アプリの `cacheDir` に 200 MB のファイルを書いた前後と、`filesDir` に 500 MB のファイルを書いた前後で、`StorageManager.getAllocatableBytes(getUuidForPath(filesDir))`・`StatFs(filesDir).availableBytes`・`StatFs(filesDir).totalBytes` を読み、
   値を `Log.i` に件数と同じ扱いで出す（試験の端末の値で、本人の値ではない）。確かめる: 500 MB を書くと 2 つの読み方の空きがどちらも 400 MB 以上減る / キャッシュを書いた前後で `getAllocatableBytes` が `availableBytes` より小さく出たかを記録する（小さく出ても試験は落とさない。D1 は大きい方を取る）/ 書いたファイルは試験の終わりに消す。
   結果を `premises.md` の「`StatFs.availableBytes` は OS が消せるキャッシュを空きに数えない」の行に写し、確かさを 4 にし、A が B より小さく出たかと、D1 の反転条件（大きい方が空きを示すのに書き込みが失敗する。当たれば人間に返す）に当たるかを `design.md` の D1 の下に 1 行で書く
@@ -34,7 +34,7 @@
 
 ## Task 2: 期限で捨てず、空きが足りないときだけ要る分を捨てる（D1・D2（仮）・D3（仮）・D12）
 
-- [ ] 2.1 空き容量の口（例 `StorageSpace`: 2 つの読み方の空き容量と全容量を返す。読めなかった読み方は null）と、その Android の実装（D1: `getAllocatableBytes` と `StatFs.availableBytes`）を足す。空き容量は 2 つの大きい方、片方が null なら読めた方、両方 null なら読めない回とする（D1・深掘り Q9）。`RetentionPolicy` を D12 の値に替える（`maxAgeMs`・`maxBytes`・`alertAgeMs` を消す）。
+- [x] 2.1 空き容量の口（例 `StorageSpace`: 2 つの読み方の空き容量と全容量を返す。読めなかった読み方は null）と、その Android の実装（D1: `getAllocatableBytes` と `StatFs.availableBytes`）を足す。空き容量は 2 つの大きい方、片方が null なら読めた方、両方 null なら読めない回とする（D1・深掘り Q9）。`RetentionPolicy` を D12 の値に替える（`maxAgeMs`・`maxBytes`・`alertAgeMs` を消す）。
   `Retention.enforce` を、期限で捨てず、空き < 下限 かつ 未送信の記録のバイト ≥ 不足分 のときだけ `dropUntilBytes(未送信のバイト − 不足分)` で捨てる形にする（D3（仮））。空きが読めない回は捨てずに、ログに種別を 1 回だけ残す。
   捨てた理由は `DropReason.BYTES`（D4（仮））。`Retention` の頭の注記と `RetentionPolicy` の注記を新しい規則に書き直す。
   **消した欄を使う箇所を同じ Task で直す**（試験の置き場が組み立てられるように）: main の `LocationService.kt` の「あと N 日」の計算と `Retention.kt` の `RetentionNotifier` の 83 日の判定は消すだけにする（新しい知らせは Task 4・6 で足す）。
@@ -51,7 +51,7 @@
 
 ## Task 3: 破棄の報告の理由と、言い直した Scenario（MODIFIED）
 
-- [ ] 3.1 破棄の報告・読めない行・時計のずれの測定記録の試験を、空きが足りずに捨てる形に直す（送る形は変えない）。
+- [x] 3.1 破棄の報告・読めない行・時計のずれの測定記録の試験を、空きが足りずに捨てる形に直す（送る形は変えない）。
   テスト（今の印のまま中身を直す）: `DropReportTest.kt` の `上限で捨てると範囲と件数と理由の報告が積まれる`（理由 `bytes`）・`理由が違う破棄は別の報告になる`（空きで捨てた `bytes` と置き場に書けなかった `write_failed` の 2 本）、
   `UnreadableLineTest.kt` の `退避した行は上限を超えても消されない`、`LocationServiceClockTest.kt` の `測定記録も保持の上限で捨てられ破棄として報告される`。
   新しい印: `更新の前に積んだ理由 age の破棄の報告は、更新の後もそのまま送られる`（`DropReportSendTest.kt`。D4（仮）・D13）
@@ -62,7 +62,7 @@
 
 ## Task 4: 最後に届いた時と「サーバに届いていません」の知らせ（D5（仮）・D7（仮）・D8（仮））
 
-- [ ] 4.1 `Drainer` の記録の送信が 200 で 1 件以上を取り除いたときに、`AgeClock` の経過を小さなファイルに書く（D5（仮））。
+- [x] 4.1 `Drainer` の記録の送信が 200 で 1 件以上を取り除いたときに、`AgeClock` の経過を小さなファイルに書く（D5（仮））。
   知らせを決める部品（例 `UndeliveredNotifier`。`RetentionNotifier` を置き換えるか分けるかは下流が決める）を足し、spec「サーバに届いていないことを、1 日を過ぎたら毎日知らせる」のとおりに、
   「サーバに届いていません（N 日・未送信 M 件）」と「サーバが受け取らない記録が N 件あります」を出し分ける。「受け取らない記録」は S-01 が 1 件ごとの結果で受理しなかった記録だけを数える（今の「飛ばす」扱いの記録。D5（仮））。
   時間帯と 1 日 1 回は地方時（D7（仮）。地方時と今の時刻は差し替えられる口から読む）、出した日付と最後に届いた時はファイルに持つ（再起動をまたぐ）。ST50 の更新を待っている状態・ST56 の断られている状態・届かない状態のどれかが続いている間は出さず、出ていれば消す（D8（仮）。それぞれの今の状態を読む口を渡す）。
@@ -79,7 +79,7 @@
 
 ## Task 5: 空きの知らせと捨てた知らせ（D9（仮））
 
-- [ ] 5.1 空きが下限の 2 倍を下回り未送信の記録があるときに 1 回出す知らせと、捨てた件数を地方時の 1 日ごとに合計して出す知らせを足す（D9（仮）。出したことはファイルに記録する。時間帯は Task 4 と同じ口）。
+- [x] 5.1 空きが下限の 2 倍を下回り未送信の記録があるときに 1 回出す知らせと、捨てた件数を地方時の 1 日ごとに合計して出す知らせを足す（D9（仮）。出したことはファイルに記録する。時間帯は Task 4 と同じ口）。
   `Retention.enforce` が捨てた件数を知らせへ渡す（置き場から消えた後）。通知の許可が無い・通知チャネルが切られているときは出したことにしない
   テスト（新しいファイル `Ch33StorageNoticeTest.kt`）: `空きが下限の 2 倍を下回ると 1 回知らせる`・`空きが戻った後にまた近づくと再び知らせる`・`未送信の記録が無ければ空きが近づいても知らせない`・`空きが足りずに捨てると件数を知らせる`・
   `同じ日に続けて捨てると件数が合計される`・`同じ日に続けて捨てても音は最初の 1 回だけ鳴る`・`夜に捨てた件数は次の朝に知らせる`・`通知の許可が無い間は空きの知らせを出したことにしない`
@@ -87,7 +87,7 @@
 
 ## Task 6: 通知チャネル・組み立て・前の版からの移り方（D6（仮）・D13）と、契約の版の知らせの直し
 
-- [ ] 6.1 `LocationService.kt` の知らせの出し先を、新しい通知チャネル「サーバに届いていない記録」（`IMPORTANCE_DEFAULT`）1 つと通知の番号 3 つにする（D6（仮））。起動時に前の `retention` の通知チャネルと 83 日の知らせを出したことを記録したファイルを消す（D13）。
+- [x] 6.1 `LocationService.kt` の知らせの出し先を、新しい通知チャネル「サーバに届いていない記録」（`IMPORTANCE_DEFAULT`）1 つと通知の番号 3 つにする（D6（仮））。起動時に前の `retention` の通知チャネルと 83 日の知らせを出したことを記録したファイルを消す（D13）。
   「あと N 日で古いものから捨てます」の文と計算を消す。Task 4・5 の部品を組み立てに繋ぐ（送信の契機ごとに、送る前に保持の処理をする今の `maintenance` の場所）。`ContractNotifier` の 7 日前の知らせに添えていた文の口を消す
   テスト: `St50ContractNoticeTest.kt` の消える印 2 本と試験を消し、`更新を待っている間は「サーバに届いていません」を出さない` を足す。
   `更新すると前の版の「上限が近い」知らせの通知チャネルが無くなる`（`LocationServiceTest.kt` か新しいファイル。通知チャネルの重要度が `IMPORTANCE_DEFAULT` であることも見る）を足す。起動すると 83 日の知らせのファイルが無くなる試験を 1 本（印なし）
@@ -96,7 +96,7 @@
 
 ## Task 7: 記録が未送信に残っている間は原本の送り待ちを打ち切らない（D10（仮））
 
-- [ ] 7.1 `OriginalUploader` の `409 record_missing` で、その巡で 1 度だけ未送信の記録を流し読みして写真の記録の内容ハッシュの集合を作り（全件をメモリに載せない。`Outbox` の今の読み方）、
+- [x] 7.1 `OriginalUploader` の `409 record_missing` で、その巡で 1 度だけ未送信の記録を流し読みして写真の記録の内容ハッシュの集合を作り（全件をメモリに載せない。`Outbox` の今の読み方）、
   原本の内容ハッシュが集合にあれば `missingSince` を消して試し直す。無ければ今のとおり最初の 409 から 7 日を数える（D10（仮））。`ORIGINAL` の注記（`RECORD_MISSING_GIVE_UP`）を新しい規則に書き直す
   テスト（`OriginalUploaderTest.kt`）: `記録が 10 日未送信に残った写真の原本は、記録が届いた後に送られる`・`記録が届いた後に 409 が続く原本は今のとおり欠けになる`。
   `OriginalLedgerTest.kt` の `原本の送り待ちは 90 日を過ぎても捨てない`・`原本の欠けの報告は上限を超えても捨てられない`・`記録が未送信から破棄されると原本も欠けになる` を、空きが足りずに捨てる形に直す（印のまま）
@@ -104,18 +104,18 @@
 
 ## Task 8: 文書と要件の置き換えの 1 行（D14（仮））
 
-- [ ] 8.1 `docs/collector-contract.md` を直す: 原本の受け口の `409` の表（612 行。「最初の `409` から 7 日続いたら」→ 記録が端末の未送信に無いまま最初の `409` から 7 日続いたら）、
+- [x] 8.1 `docs/collector-contract.md` を直す: 原本の受け口の `409` の表（612 行。「最初の `409` から 7 日続いたら」→ 記録が端末の未送信に無いまま最初の `409` から 7 日続いたら）、
   原本の欠けの理由の表の `record_dropped`（「90 日・2 GB の上限で捨てられた」→ 端末の空きが足りずに捨てられた）と `record_missing`（「記録が 7 日届かなかった」→ 記録が端末の未送信に無いまま 7 日届かなかった）、
   原本の欠けの報告を「90 日・2 GB の上限で捨てない」→ 空きが足りないときの破棄で捨てない、破棄の報告の理由の表の `age`（CH33 より前の版の収集アプリだけが送る）と `bytes`（容量の上限で捨てた。CH33 より前は 2 GB）。受け付ける値と欄は変えない。
   `docs/network.md` 43 行の「90 日・2 GB を越えた分は捨てる」を「端末の空きが足りなくなれば古い分から捨てる」に直す
   検証: `bash -c 'f=docs/collector-contract.md; ! grep -nE "90 日・2 GB|記録が 7 日届かなかった|（2 GB）|積んでから 90 日）|最初の .409. から 7 日続いたら原本" "$f" && grep -q "容量の上限で捨てた" "$f" && grep -qE "\`age\`.*CH33" "$f" && ! grep -n "90 日・2 GB" docs/network.md'` rc=0
-- [ ] 8.2 `docs/requirements.md` の FR-8・FR-9・NFR-7・FR-125 の箇条（`- **FR-8**: …` の行）の直前に、前後を空行で挟んで字下げしない 1 行「→ CH33（2026-12-05）で <ID> の保持の上限（90 日・2 GB）と 7 日前の知らせは `openspec/specs/device-collection/spec.md` に置き換え。以後は spec を正とする。」を足す（★ は付けない。D14（仮））。
+- [x] 8.2 `docs/requirements.md` の FR-8・FR-9・NFR-7・FR-125 の箇条（`- **FR-8**: …` の行）の直前に、前後を空行で挟んで字下げしない 1 行「→ CH33（2026-12-05）で <ID> の保持の上限（90 日・2 GB）と 7 日前の知らせは `openspec/specs/device-collection/spec.md` に置き換え。以後は spec を正とする。」を足す（★ は付けない。D14（仮））。
   要件の本文と Story の逐語は変わらない（`scripts/reqparse.py` は箇条の外の行を読まない）
   検証: `bash -c 'test "$(grep -c "^→ CH33（2026-12-05）で" docs/requirements.md)" -eq 4 && python3 scripts/check_chain.py .'` rc=0
 
 ## Task 9: 180 日ぶんの溜まりで新しい記録が 1 時間以内に届くかを測る（D11（仮））
 
-- [ ] 9.1 `collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/Ch33LargeBacklogInstrumentedTest.kt` を足す（印なし。測るだけ）。`RetentionInstrumentedTest` の 90 日ぶんの試験と同じ形で、位置の記録 259,200 件（180 日ぶん）を未送信に置き、
+- [x] 9.1 `collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/Ch33LargeBacklogInstrumentedTest.kt` を足す（印なし。測るだけ）。`RetentionInstrumentedTest` の 90 日ぶんの試験と同じ形で、位置の記録 259,200 件（180 日ぶん）を未送信に置き、
   送り始めた直後に生まれた記録が届くまでの時間を測り、1 時間未満を確かめる。結果を `premises.md` の「溜まりが 90 日分（129,600 件・約 94 MB）を超えても、新しい記録は 1 時間以内に届く」の行に写して確かさを 4 にする。
   1 時間を超えたら試験を落とし、D11（仮）の反転条件として人間に返す（spec を破るので下流で直さない）
   検証: `scripts/quiet-run emu -- env ONLY=dev.ashiato.collector.Ch33LargeBacklogInstrumentedTest tools/android-emulator.sh` rc=0 /
@@ -123,13 +123,13 @@
 
 ## Task 10: 全体と壊してはいけないもの
 
-- [ ] 10.1 全体を走らせる。新しい印 47 本がそろうことを `check_scenarios.py` で、消える印 15 本が `collector-android` に残っていないことを grep で見る（`check_scenarios.py` は spec に無い名前の印を warn にしか出さない）
+- [x] 10.1 全体を走らせる。新しい印 47 本がそろうことを `check_scenarios.py` で、消える印 15 本が `collector-android` に残っていないことを grep で見る（`check_scenarios.py` は spec に無い名前の印を warn にしか出さない）
   検証: `python3 scripts/check_scenarios.py . ch33-outbox-keep-until-storage-low` rc=0 /
   `bash -c '! grep -rnE "Scenario: (端末に積んでから 90 日を超えた記録は捨てられる|90 日に届かない記録は捨てられない|2 GB を超えると積んだ順の古いものから捨てられる|到達できても断られ続ける未送信にも上限がかかる|出来事の時刻が古くても積んだばかりの記録は捨てられない|時計が先へ飛んでも 90 日の側では捨てない|再起動をまたぐ長い空白は 90 日に数えない|再起動をまたぐ 30 日以内の空白は 90 日に数える|再起動をまたいで時計が戻っても経過は減らない|上限の 7 日前に音の鳴る通知が出る|83 日を過ぎても同じ通知は鳴り直さない|送り切った後の次の長い圏外ではまた鳴る|契約の版で止まっている間の 7 日前の知らせは更新を促す|読めない 200 の答えが続いて止まっている間の 7 日前の知らせは網の確認を添える|契約の版で残した記録も 90 日を超えると捨てられ、破棄として報告される)$" collector-android/app/src'` rc=0 /
   `scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android detekt :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest` rc=0 /
   `bash -c '! git diff --name-only "$(git merge-base HEAD origin/main)" -- crates migrations web | grep -q .'` rc=0（サーバ・移行・画面に差分が無い）/
   `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run drops -- cargo test -p ashiato-server drops && test "$(cargo test -p ashiato-server drops -- --list 2>/dev/null | grep -c ": test$")" -ge 15'` rc=0（サーバの破棄の受け口の試験が今のまま通る）
-- [ ] 10.2 エミュレータで保持の計測テストを走らせる（1 時間の圏外・90 日ぶんの溜まり・1.9 GB で起動。期限で捨てない形でも今のまま通ること）
+- [x] 10.2 エミュレータで保持の計測テストを走らせる（1 時間の圏外・90 日ぶんの溜まり・1.9 GB で起動。期限で捨てない形でも今のまま通ること）
   検証: `scripts/quiet-run emu -- env ONLY=dev.ashiato.collector.RetentionInstrumentedTest tools/android-emulator.sh` rc=0
 
 ## 人間の確認待ち

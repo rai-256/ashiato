@@ -5,7 +5,6 @@ import android.Manifest
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
-import android.content.Intent
 import android.content.SharedPreferences
 import android.view.View
 import android.view.ViewGroup
@@ -31,7 +30,7 @@ import java.time.Instant
 import java.time.ZoneId
 
 /**
- * 携帯の「サーバを更新してください」—— 画面の行・通知・上限の 7 日前の知らせ（ST50 / D6・D22・D24（仮））。
+ * 携帯の「サーバを更新してください」—— 画面の行と通知（ST50 / D6・D22・D24（仮））。
  * `Drainer` に偽の問い合わせの口をつなぎ、Robolectric の本物の `NotificationManager` と `MainActivity` を通して見る。
  */
 @RunWith(RobolectricTestRunner::class)
@@ -374,69 +373,52 @@ class St50ContractNoticeTest {
         noNoticeAnywhere()
     }
 
-    private fun retentionAlerts(): Pair<RetentionNotifier, ContractGate> {
-        val service = Robolectric.buildService(TestableLocationService::class.java, Intent()).create().get()
-        val alerts = AndroidRetentionAlerts(service) { Notification.Builder(service, LocationService.CHANNEL).build() }
-        val gate = ContractGate(ContractWaitStore(prefs()))
-        val notifier = RetentionNotifier(
-            st.records,
-            st.age::now,
-            alerts,
-            File(tmp.root, "retention-alerted"),
-            baseText = "base",
-            contractHeadline = { gate.reasons.headline },
+    // Scenario: 更新を待っている間は「サーバに届いていません」を出さない
+    @Test
+    fun `契約の版で止まったまま 30 時間たった 10 時台の契機で、更新の通知は残り、届いていませんは出ない`() {
+        leaveAheadRow()
+        val p = Process().apply { probe = notFound }
+        val undelivered = UndeliveredNotifier(
+            app,
+            UndeliveredSources(st.records, st.age::now, DeliveryMark(File(st.dir, "last-delivered")), rejected = { 0 }),
+            File(st.dir, "undelivered-on"),
+            causes = NamedCauses(contractWaiting = { p.gate.reasons.waiting }),
+            clock = NoticeClock(localNow = { java.time.LocalDateTime.of(2026, 10, 2, 10, 30) }),
         )
-        return notifier to gate
+        p.tick()
+
+        advance(30 * hour)
+        p.tick()
+        undelivered.update()
+
+        assertNotNull("更新の通知が消えた", posted())
+        assertNull("届いていませんが出た", shadowOf(manager).getNotification(UndeliveredNotifier.NOTIFICATION_ID))
     }
 
-    private fun retentionText(): String? =
-        shadowOf(manager).getNotification(LocationService.RETENTION_NOTIFICATION_ID)
-            ?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
-
-    // Scenario: 契約の版で止まっている間の 7 日前の知らせは更新を促す
+    // Scenario: S-01 を更新すると通知と画面の行が消える
     @Test
-    fun `契約の版で止まったまま 83 日に達すると、音の鳴る通知に更新の案内が含まれる`() {
-        val (notifier, gate) = retentionAlerts()
-        st.records.add(req("a"))
-        gate.observe(ContractAnswer.NoEndpoint, Instant.ofEpochMilli(nowMs), emptyList())
-        st.clock.advance(83 * day)
+    fun `S-01 が更新されて待ちを抜けると、更新待ちの印が下りて「届いていません」を出してよい状態に戻る`() {
+        leaveAheadRow()
+        val p = Process().apply { probe = notFound }
+        p.tick()
+        assertTrue("待ちに入っていない", p.gate.reasons.waiting)
 
-        notifier.update()
+        p.probe = Outcome.Responded(200, """{"contract_version":2}""")
+        advance(5 * 60 * 1000L)
+        p.tick()
 
-        val text = retentionText()
-        assertNotNull("7 日前の知らせが出ていない", text)
-        assertTrue(text!!, text.contains(CONTRACT_UPDATE_HEADLINE))
-        assertFalse(text, text.contains(CONTRACT_NETWORK_HEADLINE))
+        assertFalse("待ちが残っている", p.gate.reasons.waiting)
     }
 
-    // Scenario: 読めない 200 の答えが続いて止まっている間の 7 日前の知らせは網の確認を添える
+    // Scenario: 契約の版で止まると画面と通知に出る
     @Test
-    fun `読めない 200 で更新を待つまま 83 日に達すると、通知に網の確認を添えた案内が含まれる`() {
-        val (notifier, gate) = retentionAlerts()
-        st.records.add(req("a"))
-        gate.observe(ContractAnswer.Unreadable, Instant.ofEpochMilli(nowMs), emptyList())
-        advance(24 * hour)
-        gate.observe(ContractAnswer.Unreadable, Instant.ofEpochMilli(nowMs), emptyList())
-        st.clock.advance(83 * day)
+    fun `更新の通知は前の版の「上限が近い」知らせの通知チャネルを作らずに出る`() {
+        leaveAheadRow()
+        val p = Process().apply { probe = notFound }
 
-        notifier.update()
+        p.tick()
 
-        val text = retentionText()
-        assertNotNull("7 日前の知らせが出ていない", text)
-        assertTrue(text!!, text.contains(CONTRACT_NETWORK_HEADLINE))
-    }
-
-    @Test
-    fun `再起動の後で確かめる前でも、写しが残っていれば 7 日前の知らせに案内を添える`() {
-        ContractWaitStore(prefs()).notice = ContractNotice(onlyUnreadable = false, days = 20)
-        val restarted = Process()
-        assertFalse(restarted.gate.known)
-        assertEquals(CONTRACT_UPDATE_HEADLINE, contractHeadlineFor(restarted.gate, restarted.store))
-    }
-
-    @Test
-    fun `写しが無く確かめてもいなければ案内は無い`() {
-        val fresh = Process()
-        assertNull(contractHeadlineFor(fresh.gate, fresh.store))
+        assertNotNull(posted())
+        assertNull("前の版の通知チャネルが作られた", manager.getNotificationChannel("retention"))
     }
 }

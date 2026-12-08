@@ -44,7 +44,8 @@ class OutageNotifierTest {
         val n = posted()!!
         assertEquals("outage", n.channelId)
         assertNotEquals(LocationService.CHANNEL, n.channelId)
-        assertNotEquals(LocationService.RETENTION_CHANNEL, n.channelId)
+        assertNotEquals(UndeliveredNotifier.CHANNEL, n.channelId)
+        assertNotEquals("retention", n.channelId)
         assertEquals(NotificationManager.IMPORTANCE_DEFAULT, manager.getNotificationChannel("outage").importance)
         assertEquals(3, OutageNotifier.OUTAGE_NOTIFICATION_ID)
     }

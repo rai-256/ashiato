@@ -6,16 +6,19 @@ import android.app.Service
 import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
 import com.google.android.gms.location.LocationCallback
-import java.io.File
-import java.time.Instant
-import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import java.io.File
+import java.time.Instant
+import java.time.ZoneId
 
 /** 取得元の偽物。渡された間隔を覚える。 */
 class FakeFixSource(private val fail: Boolean) : FixSource {
@@ -112,6 +115,20 @@ open class TestableLocationService(permissionDenied: Boolean = false) : Location
      * 本番が主糸で回していないことは `CollectionThreadTest` が見る。
      */
     override fun runCollection(task: () -> Unit) = task()
+
+    /** 真なら「空きが足りない端末」: 保持の処理がそのときの未送信を全部捨てる。偽なら空きは十分（CH33 D1） */
+    var shortOfSpace = false
+
+    /** 空きの読み取りを試験が決める（null なら [shortOfSpace] に従う。CH33 の配線の試験） */
+    var spaceReading: (() -> SpaceReading)? = null
+    override fun newStorageSpace(): StorageSpace = StorageSpace {
+        // 取り除いて区切りの消え待ちのバイトも足りない側に入れる（保持の処理はそれを戻り待ちとして引く。CH33 R9）
+        spaceReading?.invoke() ?: if (shortOfSpace) {
+            spaceToDropAll(outboxForTest.bytes() + outboxForTest.pendingFreeBytes()).read()
+        } else {
+            FakeSpace.withFloor(floor = 1_000, free = 1L shl 40).read()
+        }
+    }
 
     override fun newFixSource(): FixSource = source
     override fun newUsageSource(): UsageSource = usage
@@ -254,7 +271,10 @@ class LocationServiceTest {
         val reborn = start()
 
         // 測定記録（c01-clock）も同じ置き場に積まれる（ST05）ので、位置の記録だけを見る
-        assertEquals(listOf("survivor"), reborn.outboxForTest.snapshot().filter { it.logicalSource == LOGICAL_SOURCE }.map { it.id })
+        assertEquals(
+            listOf("survivor"),
+            reborn.outboxForTest.snapshot().filter { it.logicalSource == LOGICAL_SOURCE }.map { it.id }
+        )
     }
 
     @Test
@@ -339,9 +359,15 @@ class LocationServiceTest {
      */
     @Test
     fun `起動すると既存の outbox jsonl を取り込んで元を消す`() {
-        File(app.filesDir, "outbox.jsonl").writeText(ingestJson.encodeToString(IngestRequest.serializer(), fix("legacy")) + "\n")
+        File(
+            app.filesDir,
+            "outbox.jsonl"
+        ).writeText(ingestJson.encodeToString(IngestRequest.serializer(), fix("legacy")) + "\n")
         val service = start()
-        assertEquals(listOf("legacy"), service.outboxForTest.snapshot().filter { it.logicalSource == LOGICAL_SOURCE }.map { it.id })
+        assertEquals(
+            listOf("legacy"),
+            service.outboxForTest.snapshot().filter { it.logicalSource == LOGICAL_SOURCE }.map { it.id }
+        )
         assertFalse(File(app.filesDir, "outbox.jsonl").exists())
     }
 
@@ -350,19 +376,19 @@ class LocationServiceTest {
      * 破棄の報告は `/drops`、上限の見回りは送る前に走る。
      */
     @Test
-    fun `送信の契機で 90 日を超えた記録を捨て、破棄の報告を drops へ送る`() {
+    fun `送信の契機で空きが足りなければ記録を捨て、破棄の報告を drops へ送る`() {
         Config.overrideForTest(baseUrl = "http://127.0.0.1:1", apiToken = "t", userId = "u")
         try {
             val service = start()
             service.outboxForTest.add(fix("old"))
-            service.clock.advance(90 * AgeClock.DAY_MS + 60_000)
+            service.shortOfSpace = true
             service.scheduler.fire()
 
             assertEquals(0, service.outboxForTest.size())
             val drops = service.posted.filter { it.first == "/drops" }
             assertEquals("破棄の報告が /drops へ送られていない", 1, drops.size)
-            assertTrue(drops.single().second.contains("\"reason\":\"age\""))
-            assertFalse("90 日を超えた記録を送っている", service.posted.any { it.first == "/ingest" && it.second.contains("\"old\"") })
+            assertTrue(drops.single().second.contains("\"reason\":\"bytes\""))
+            assertFalse("捨てた記録を送っている", service.posted.any { it.first == "/ingest" && it.second.contains("\"old\"") })
             assertTrue(service.posted.any { it.first == "/heartbeat" })
             assertEquals(0, service.dropsOutboxForTest.size())
         } finally {
@@ -371,12 +397,12 @@ class LocationServiceTest {
     }
 
     @Test
-    fun `設定が揃っていなくても積む契機で上限をかける`() {
-        // 送れない理由を問わず上限はかかる（本人の決定 Q1）
+    fun `設定が揃っていなくても積む契機で空きが足りなければ捨てる`() {
+        // 送れない理由を問わず保持の処理はかかる（本人の決定 Q1）
         assertFalse(Config.isComplete)
         val service = start()
         service.outboxForTest.add(fix("old"))
-        service.clock.advance(91 * AgeClock.DAY_MS)
+        service.shortOfSpace = true
         service.maintainForTest()
         assertEquals(0, service.outboxForTest.size())
         assertEquals(1, service.ledgerForTest.drafts().single { it.source == LOGICAL_SOURCE }.count)
@@ -561,10 +587,14 @@ class LocationServiceTest {
             }
         }
         service.outboxForTest.add(fix("old"))
-        service.clock.advance(90 * AgeClock.DAY_MS + 60_000)
+        service.shortOfSpace = true
         service.scheduler.fire()
         assertTrue("/drops に送っていない", service.posted.any { it.first == "/drops" })
-        assertEquals("断られた破棄の報告が取り除かれた", 1, service.dropsOutboxForTest.snapshot().count { it.logicalSource == LOGICAL_SOURCE })
+        assertEquals(
+            "断られた破棄の報告が取り除かれた",
+            1,
+            service.dropsOutboxForTest.snapshot().count { it.logicalSource == LOGICAL_SOURCE }
+        )
         service.scheduler.fire()
         assertEquals(2, service.posted.count { it.first == "/drops" })
         assertEquals(1, service.dropsOutboxForTest.snapshot().count { it.logicalSource == LOGICAL_SOURCE })
@@ -599,7 +629,7 @@ class LocationServiceTest {
         first.outboxForTest.add(fix("a"))
         val seg = File(app.filesDir, "outbox/records").listFiles { f -> f.name.endsWith(".jsonl") }!!.single()
         seg.appendText("壊れ1\n壊れ2\n")
-        first.outboxForTest.snapshot()   // 読み戻しで退避される（この時点では報告に足していない）
+        first.outboxForTest.snapshot() // 読み戻しで退避される（この時点では報告に足していない）
         // 見回りの前に立て直された
         val reborn = start()
         reborn.maintainForTest()
@@ -627,27 +657,67 @@ class LocationServiceTest {
         assertEquals("${ongoingBaseText(SourceCadence.entries.size)} · 未送信 12 日", text)
     }
 
+    private val notifications: android.app.NotificationManager
+        get() = app.getSystemService(android.app.NotificationManager::class.java)
+
+    // Scenario: 更新すると前の版の「上限が近い」知らせの通知チャネルが無くなる
+    @Test
+    fun `前の版の retention の通知チャネルは起動すると消え、サーバに届いていない記録の通知チャネルが音つきで出来る`() {
+        notifications.createNotificationChannel(
+            android.app.NotificationChannel("retention", "未送信の保持", android.app.NotificationManager.IMPORTANCE_DEFAULT),
+        )
+        assertTrue(notifications.notificationChannels.any { it.id == "retention" })
+
+        start()
+
+        assertFalse(notifications.notificationChannels.any { it.id == "retention" })
+        val channel = notifications.getNotificationChannel(UndeliveredNotifier.CHANNEL)
+        assertEquals("サーバに届いていない記録", channel.name.toString())
+        assertEquals(android.app.NotificationManager.IMPORTANCE_DEFAULT, channel.importance)
+    }
+
+    @Test
+    fun `起動すると 83 日の知らせを出したことを記録したファイルが無くなる`() {
+        val mark = File(app.filesDir, "outbox/retention-alerted")
+        mark.parentFile!!.mkdirs()
+        mark.writeText("83")
+
+        start()
+
+        assertFalse(mark.exists())
+    }
+
     /**
-     * **設定が揃っていない端末でも、積む契機から上限がかかる**（本人の決定 Q1 / review 試験 C2）。
-     * 送信の刻みが立たないので、見回りは積む契機（1 分に 1 度まで）だけが持つ。間引かない口は使わない。
-     *
-     * Scenario: 到達できても断られ続ける未送信にも上限がかかる
+     * 本番の配線: サーバの更新を待っている間は「サーバに届いていません」を出さない（ST50）。
+     * 待ちの写し（再起動の後で、まだ確かめていない状態）を `LocationService` が読んで知らせの理由に渡していることを見る。
+     * 待っていないとき（対照）は同じ条件で出る。
      */
     @Test
-    fun `設定が無い端末でも積む契機の見回りで 90 日を超えた記録を捨て、生存信号は捨てない`() {
-        assertFalse(Config.isComplete)
-        val service = start()
-        service.outboxForTest.add(fix("old"))
-        val beatsBefore = service.heartbeatOutboxForTest.size()
-        service.clock.advance(91 * AgeClock.DAY_MS)
-        // 間引きの内側（前の見回りから 1 分未満）では捨てない
-        service.outboxForTest.add(fix("new-1"))
-        assertTrue("間引かずに毎回見回っている", service.outboxForTest.snapshot().any { it.id == "old" })
-        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(61))
-        service.outboxForTest.add(fix("new-2"))
-        assertEquals(listOf("new-1", "new-2"), service.outboxForTest.snapshot().filter { it.logicalSource == LOGICAL_SOURCE }.map { it.id })
-        assertEquals(1, service.ledgerForTest.drafts().single { it.source == LOGICAL_SOURCE }.count)
-        assertEquals("生存信号を捨てた", beatsBefore, service.heartbeatOutboxForTest.size())
+    fun `本番の配線で、更新待ちの写しがあると届いていませんは出ず、無ければ出る`() {
+        shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        RetentionPolicy.overrideForTest(RetentionPolicy(activeFromHour = 0, activeUntilHour = 24))
+        try {
+            val control = start()
+            control.outboxForTest.add(fix("a"))
+            control.clock.advance(2 * AgeClock.DAY_MS)
+            control.maintainForTest()
+            assertNotNull(
+                "対照: 待っていなければ出る",
+                shadowOf(notifications).getNotification(UndeliveredNotifier.NOTIFICATION_ID)
+            )
+            notifications.cancel(UndeliveredNotifier.NOTIFICATION_ID)
+            File(app.filesDir, "outbox/undelivered-on").delete()
+            File(app.filesDir, "undelivered-on").delete()
+
+            ContractWaitStore(app.getSharedPreferences(ContractWaitStore.PREFS, android.content.Context.MODE_PRIVATE)).notice =
+                ContractNotice(onlyUnreadable = false, days = 2)
+            val waiting = start()
+            waiting.clock.advance(2 * AgeClock.DAY_MS)
+            waiting.maintainForTest()
+            assertNull("更新待ちの間は出ない", shadowOf(notifications).getNotification(UndeliveredNotifier.NOTIFICATION_ID))
+        } finally {
+            RetentionPolicy.clearOverrideForTest()
+        }
     }
 }
 
