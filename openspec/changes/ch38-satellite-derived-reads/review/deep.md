@@ -32,7 +32,7 @@
 - 根拠: crates/server/src/export/excluded.rs:64-78（`s01-place` は幅を「次の記録まで」で読む）・:189（次の記録が無ければ、読んだ時点まで続く）・:128-136（`s01-place` は緯度経度を持つ側なので、解析した値の全部を空にする）。正典 data-sensitivity spec.md:2057-2058 と Scenario spec.md:2088（消した滞在の時間に作った場所の記録の `payload` は `{}`）。places.rs:799-812（:809。名前の記録が無い場所は `place_out` が `None`。座標が無ければ版も無い）
 - kind: daily
 - 提案: C7 か C15 に、帰結を 1 行で書く。帰結は「最後に書いた場所の記録の幅は今まで続くので、その後に本人が滞在を 1 件でも消すと、その記録（名前・座標・広さのどれか）が衛星から読めなくなる。場所は C14 で場所として扱われず、当たっていた滞在は `null`（初めての場所の判定にも効く）」。premises に `s01-place` の幅の規則の行を足す。この代償が lookback の使い道に対して大きすぎると判断するなら、「名前は座標ではないので使う」側との A の問いにする（そちらの loss は exported）。正典の Scenario がこれを「除き過ぎの側」として受け入れていることも context に引く
-- 処置: fixed D1 仮 —— defaults.md C7 に帰結を書き、premises.md P9 を足した。spec の段が design D1（仮）に写す（反転条件: lookback の試作で、最後に書いた場所が消える頻度が使い道を損なうと分かったとき、場所の記録の幅の読み方を正典ごと見直す）。A にはしない: 緩める側は正典（ST45 Q1・消した滞在の時間の除去）を変え、影響は最後に書いた場所の記録 1 件に限られ、次に場所の記録を書けば戻る
+- 処置: fixed D2 仮 —— defaults.md C7 に帰結を書き、premises.md P9 を足した。spec の段が design D2（仮）に写した（反転条件: lookback の試作で、最後に書いた場所が消える頻度が使い道を損なうと分かったとき、場所の記録の幅の読み方を正典ごと見直す）。A にはしない: 緩める側は正典（ST45 Q1・消した滞在の時間の除去）を変え、影響は最後に書いた場所の記録 1 件に限られ、次に場所の記録を書けば戻る
 
 ## R3. 追記のみの台帳に、導いた結果を読んだリクエストの行をどの形で残すかが問われていない。今の形では、どの口で読んだかが残らない
 - 成果物: openspec/changes/ch38-satellite-derived-reads/deep-questions.json
@@ -68,14 +68,14 @@
 - 根拠: lookback docs/requirements.md:115（FR-19「その週より前の、読める全期間の滞在と比べる」）・:117（FR-20「何週ぶんと比べたかを添える」）。正典 data-sensitivity の論理ソースの表（`stay` = `s01-stay`・`c03-timeline-visit`・`c03-legacy-visit`）。premises.md の P1（本体は書庫の訪問を当てない）。defaults.md の C5・C13
 - kind: conflict
 - 提案: C5 に反転の条件を添え、`D<n>（仮）` に写す。条件は「最初に居た日は本体が導いた滞在だけから計算する。そのため、書庫で過去の訪問が分かっている場所でも、収集を始めた後の最初の滞在の日になる」。この意味は版 1 の契約に凍る（後から書庫を足すと意味が変わるので、新しい版が要る）ので、C の表の「失わない理由」もそう書き直す。FR-20 の「比べた期間の長さ」をこの口が返すか（返さなければ lookback は全期間の滞在を読む）も、同じ既定に書く
-- 処置: fixed D2 仮 —— defaults.md C18（本体が導いた滞在だけ・契約に凍る意味・反転条件）と C13（比べた期間の始まりを返す。FR-20）。spec の段が design D2（仮）に写す
+- 処置: fixed D8 仮 —— defaults.md C18（本体が導いた滞在だけ・契約に凍る意味・反転条件）と C13（比べた期間の始まりを返す。FR-20）。spec の段が design D8（仮）に写した
 
 ## R8. 正典 data-sensitivity「衛星が記録を読む経路を 1 つにする」は、この change で書き換わる。defaults にも問いにも無い
 - 成果物: openspec/changes/ch38-satellite-derived-reads/defaults.md
 - 根拠: 正典 data-sensitivity spec.md:1872（「衛星が記録を読む経路を、衛星向けの記録を読むエンドポイントの 1 つにする」）・:1877（「承認・印・欄の除去・台帳は、サーバの中の 1 つの関数で当てる」）。正典 satellite-platform spec.md:765（台帳と同じトランザクションで書く規則は `/satellite/v1/records` を名指す）
 - kind: conflict
 - 提案: 依頼の本人の決定（賭け 1 を今始める）から出る書き換えとして、C の表に 1 行足す（出所は依頼と spec.md:1872）。内容は「経路を記録の口と導いた結果の口に広げ、どちらも同じゲートを通す」と「読み出しの記録の行を返す前に同じトランザクションで書く規則を、導いた結果の口にも当てる」。spec の段で MODIFIED にする Requirement を名指す
-- 処置: fixed D3 仮 —— defaults.md C17。spec の段が design D3（仮）に写し、正典の 2 つの Requirement を MODIFIED にする（反転条件: 導いた結果を別のゲートで扱うと決めたとき）
+- 処置: fixed D3 仮 —— defaults.md C17。spec の段が design D3（仮）に写し、正典の 3 つの Requirement を MODIFIED にした（反転条件: 導いた結果を別のゲートで扱うと決めたとき）
 
 ## R9. Q1 の推奨の代償と図に、資料と合わない事実がある
 - 成果物: openspec/changes/ch38-satellite-derived-reads/deep-questions.json
