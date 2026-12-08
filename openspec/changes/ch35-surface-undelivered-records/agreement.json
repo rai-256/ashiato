@@ -1,6 +1,6 @@
 {
   "status": "accepted",
-  "digest": "a4450a26be82e7d7525660f8c8a76dda8208965cd174f18e6bef96b14566e5a3",
+  "digest": "f125a237e8317b66be8db093fa86a318ad7213861c2d27c67e1df0b66b576af5",
   "head": "3b7a0b20858a3ec4e1b00dacd9af2b09cb0899e6",
   "answers": "deep-answers-1.txt",
   "picked": "合意する",
@@ -41,6 +41,18 @@
       "id": "IMP-05",
       "severity": "low",
       "title": "サーバを前の版へ戻すと 2 列の値が消える"
+    }
+  ],
+  "carried": [
+    {
+      "from": "a4450a26be82e7d7525660f8c8a76dda8208965cd174f18e6bef96b14566e5a3",
+      "because": [
+        "D17",
+        "D6",
+        "D7",
+        "Q6"
+      ],
+      "at": "2026-12-08T06:28:28Z"
     }
   ]
 }
