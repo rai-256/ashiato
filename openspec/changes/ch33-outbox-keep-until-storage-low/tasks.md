@@ -34,7 +34,7 @@
 
 ## Task 2: 期限で捨てず、空きが足りないときだけ要る分を捨てる（D1・D2（仮）・D3（仮）・D12）
 
-- [ ] 2.1 空き容量の口（例 `StorageSpace`: 2 つの読み方の空き容量と全容量を返す。読めなかった読み方は null）と、その Android の実装（D1: `getAllocatableBytes` と `StatFs.availableBytes`）を足す。空き容量は 2 つの大きい方、片方が null なら読めた方、両方 null なら読めない回とする（D1・深掘り Q9）。`RetentionPolicy` を D12 の値に替える（`maxAgeMs`・`maxBytes`・`alertAgeMs` を消す）。
+- [x] 2.1 空き容量の口（例 `StorageSpace`: 2 つの読み方の空き容量と全容量を返す。読めなかった読み方は null）と、その Android の実装（D1: `getAllocatableBytes` と `StatFs.availableBytes`）を足す。空き容量は 2 つの大きい方、片方が null なら読めた方、両方 null なら読めない回とする（D1・深掘り Q9）。`RetentionPolicy` を D12 の値に替える（`maxAgeMs`・`maxBytes`・`alertAgeMs` を消す）。
   `Retention.enforce` を、期限で捨てず、空き < 下限 かつ 未送信の記録のバイト ≥ 不足分 のときだけ `dropUntilBytes(未送信のバイト − 不足分)` で捨てる形にする（D3（仮））。空きが読めない回は捨てずに、ログに種別を 1 回だけ残す。
   捨てた理由は `DropReason.BYTES`（D4（仮））。`Retention` の頭の注記と `RetentionPolicy` の注記を新しい規則に書き直す。
   **消した欄を使う箇所を同じ Task で直す**（試験の置き場が組み立てられるように）: main の `LocationService.kt` の「あと N 日」の計算と `Retention.kt` の `RetentionNotifier` の 83 日の判定は消すだけにする（新しい知らせは Task 4・6 で足す）。
