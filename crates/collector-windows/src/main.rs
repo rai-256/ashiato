@@ -26,6 +26,18 @@ fn main() -> anyhow::Result<()> {
             &mut std::io::stdout().lock(),
         );
     }
+    if args.iter().any(|a| a == "stop") {
+        let outcome = c02::stop::run_stop(
+            &cfg.state_dir,
+            c02::stop::STOP_WAIT,
+            &c02::launch::SystemEnv,
+        )?;
+        {
+            use std::io::Write as _;
+            let _ = writeln!(std::io::stdout(), "{}", outcome.message());
+        }
+        std::process::exit(outcome.exit_code());
+    }
     if let Some(command) = args.iter().position(|a| a == "update-check") {
         let value = args.get(command + 1).map(String::as_str);
         let enabled = match value {
@@ -240,7 +252,11 @@ fn run(cfg: c02::config::Config, channel: ashiato_build_stamp::Channel) -> anyho
         }
     };
     let lock = match decision {
-        Decision::Start(file) => file,
+        Decision::Start(file) => {
+            // 手で起こした・自動起動・更新の起動は、わざと止めた印を消して収集を始める（D11）
+            c02::stop::clear_stopped_by_user(&cfg.state_dir);
+            file
+        }
         refused => {
             if let Some(log_kind) = refused.log_kind() {
                 tracing::info!("{}", c02::telemetry::line(log_kind, Some(1), None, None));
@@ -397,6 +413,7 @@ fn collect(
         let _ = ctrlc::set_handler(move || stop.store(true, Ordering::Relaxed));
     }
 
+    let started_at = Utc::now();
     rt.start(&source);
     if let Err(error) =
         c02::update_apply::write_alive(&cfg.state_dir, env!("ASHIATO_VERSION"), Some(lock))
@@ -438,6 +455,20 @@ fn collect(
         if handoff {
             rt.stop();
             c02::update_apply::acknowledge_handoff(&cfg.state_dir)?;
+            handed_off = true;
+            break;
+        }
+        // わざと止める頼み（`stop`）。`rt.stop()` の後に止まった印を返す（CH37 D7）
+        let stop_requested = match c02::stop::take_stop_request(&cfg.state_dir, started_at) {
+            Ok(value) => value,
+            Err(error) => {
+                rt.stop();
+                return Err(error.into());
+            }
+        };
+        if stop_requested {
+            rt.stop();
+            c02::stop::acknowledge_stop(&cfg.state_dir)?;
             handed_off = true;
             break;
         }

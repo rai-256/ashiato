@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
+//! わざと止める命令 `stop`（CH37 design D7（仮）・D11（仮））。
+//!
+//! `stop` は置き場に書いた時刻を持つ `stop-request.json` を書き、収集のプロセスが返す
+//! `stop-request.ack.json` を待つ。収集のプロセスは見回りのたびに頼みを読み
+//! （更新の `take_handoff` と同じ形）、自分が収集を始めた時刻より前の頼みは受けずに消す。
+//! 止まったのを見たとき・動いていないときは、定期起動が起こし直さないよう
+//! `stopped-by-user.txt` を書く。
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context as _, Result};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::launch::Env;
+
+const REQUEST: &str = "stop-request.json";
+const REQUEST_ACK: &str = "stop-request.ack.json";
+/// わざと止めた印（D11）。定期起動はこれがあれば何もしない。
+pub const STOPPED_BY_USER: &str = "stopped-by-user.txt";
+/// `stop` が止まるのを待つ最長（D7）。
+pub const STOP_WAIT: Duration = Duration::from_secs(30);
+
+const STOPPED_TEXT: &str = "止めました。次に手で起動するまで、定期起動からは起こしません";
+const NOT_RUNNING_TEXT: &str = "動いていません。次に手で起動するまで、定期起動からは起こしません";
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Request {
+    at: DateTime<Utc>,
+}
+
+fn path(state_dir: &Path, name: &str) -> PathBuf {
+    state_dir.join(name)
+}
+
+/// 収集のプロセスが、見回りのたびに止める頼みを読む。
+/// `started_at` より前に書かれた頼みは受けずに消す（止まらなかった `stop` の頼みで次の起動が止まらない）。
+/// 受けたら頼みを消して `true`（応答は `rt.stop()` の後に `acknowledge_stop` で返す）。
+pub fn take_stop_request(state_dir: &Path, started_at: DateTime<Utc>) -> Result<bool> {
+    let request = path(state_dir, REQUEST);
+    let bytes = match std::fs::read(&request) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    // 読めない頼みは古いものと同じに扱って消す（残すと毎回の見回りで落ちる）
+    let accepted = serde_json::from_slice::<Request>(&bytes).is_ok_and(|r| r.at >= started_at);
+    std::fs::remove_file(&request).context("止める頼みを消せない")?;
+    Ok(accepted)
+}
+
+/// 止まったことを `stop` へ知らせる。`rt.stop()` が終わった後に呼ぶ。
+pub fn acknowledge_stop(state_dir: &Path) -> Result<()> {
+    crate::fsutil::atomic_write(&path(state_dir, REQUEST_ACK), br#"{}"#)
+}
+
+/// 手での起動・`--autostart`・`--update` の起動が収集を始めたときに、わざと止めた印を消す。
+pub fn clear_stopped_by_user(state_dir: &Path) {
+    let _ = std::fs::remove_file(path(state_dir, STOPPED_BY_USER));
+}
+
+/// 定期起動が見る：わざと止めた印があるか。
+pub fn is_stopped_by_user(state_dir: &Path) -> bool {
+    path(state_dir, STOPPED_BY_USER).exists()
+}
+
+fn write_stopped_by_user(state_dir: &Path, text: &str) -> Result<()> {
+    crate::fsutil::atomic_write(&path(state_dir, STOPPED_BY_USER), text.as_bytes())
+        .context("わざと止めた印を書けない")
+}
+
+/// `stop` の結果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopOutcome {
+    Stopped,
+    NotRunning,
+    NotStopped,
+}
+
+impl StopOutcome {
+    /// 窓に出す文。
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Stopped => "止めました",
+            Self::NotRunning => "動いていません",
+            Self::NotStopped => "止まりませんでした",
+        }
+    }
+
+    pub fn exit_code(self) -> i32 {
+        match self {
+            Self::Stopped | Self::NotRunning => 0,
+            Self::NotStopped => 1,
+        }
+    }
+}
+
+/// `stop` の本体。ロックが取れる（動いていない）なら、止まっていた期間の印と
+/// 正しく止めた印に触れずに終わる。
+pub fn run_stop(state_dir: &Path, wait: Duration, env: &dyn Env) -> Result<StopOutcome> {
+    if crate::launch::try_acquire_lock(state_dir)
+        .context("収集アプリが動いているか確かめられない")?
+        .is_some()
+    {
+        write_stopped_by_user(state_dir, NOT_RUNNING_TEXT)?;
+        return Ok(StopOutcome::NotRunning);
+    }
+    let ack = path(state_dir, REQUEST_ACK);
+    // 前の頼みの応答が残っていても、止まったとは読まない
+    let _ = std::fs::remove_file(&ack);
+    crate::fsutil::atomic_write(
+        &path(state_dir, REQUEST),
+        &serde_json::to_vec(&Request { at: env.now() })?,
+    )
+    .context("止める頼みを書けない")?;
+    let poll = Duration::from_millis(50)
+        .min(wait / 4)
+        .max(Duration::from_millis(1));
+    let mut waited = Duration::ZERO;
+    loop {
+        if ack.exists() {
+            let _ = std::fs::remove_file(&ack);
+            write_stopped_by_user(state_dir, STOPPED_TEXT)?;
+            return Ok(StopOutcome::Stopped);
+        }
+        if waited >= wait {
+            let _ = std::fs::remove_file(path(state_dir, REQUEST));
+            return Ok(StopOutcome::NotStopped);
+        }
+        env.sleep(poll);
+        waited += poll;
+    }
+}

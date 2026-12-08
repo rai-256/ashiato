@@ -46,6 +46,7 @@ pub mod sender;
 pub mod setup;
 pub mod setup_string;
 pub mod start_notice;
+pub mod stop;
 pub mod telemetry;
 pub mod time_sync;
 pub mod tls;
