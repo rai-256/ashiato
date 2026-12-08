@@ -100,13 +100,6 @@
   `// Scenario: 試験の印を付けて起動したときは、本物のタスクを登録しない`（`--config-from-env` の設定と、試験の組み立てで名前の差し込みが無いときに、登録する判定が「しない」）・
   書き込みを伴わない置き場の読みが、置き場を作らず・端末の識別子を書かないこと
   検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-collector-windows --test ch37_schedule && test "$(cargo test -p ashiato-collector-windows --test ch37_schedule -- --list 2>/dev/null | grep -c ": test$")" -ge 4'` rc=0 / `tools/check-no-time-server.sh` rc=0 / `tools/check-no-time-server.sh --self-test` rc=0 / `cargo clippy -p ashiato-collector-windows --all-targets --target x86_64-pc-windows-gnu -- -D warnings` rc=0
-- [ ] 6.2 Task 8 の実行時試験で、定期起動がコンソールの窓を作ると分かったら（P12）、`/TR` を `conhost.exe --headless "<exe>" --scheduled` に替え、`ch37_schedule_arguments_are_pinned` の固定の形を合わせる（design D12（仮））。
-  `conhost.exe --headless` でも窓が出るなら人間に返す。窓を作らなければ何も替えず、結果を `premises.md` の P12 に書く
-  検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-collector-windows --test ch37_schedule'` rc=0 / `bash -c 'grep -q "^| P12 .*| 4 |$\|^| P12 .*| 5 |$" openspec/changes/ch37-collector-restart-after-crash/premises.md'` rc=0
-- [ ] 6.3 【Q2】Task 8 の実行時試験で、定期起動のタスクの終わりか実行時間の上限で収集のプロセスが終わらされると分かったら（P14）、深掘り第 2 回 Q3 の本人の答えの形に替える（design D10（仮）の反転条件）:
-  タスクを `/XML` で `ExecutionTimeLimit` を `PT0S` にして登録し（XML は純粋な関数で組み、`ch37_schedule_arguments_are_pinned` の固定の形を合わせる）、`--scheduled` の起動は D11 の 3 つの条件に当たらなければ収集のプロセスを起こさずに自分で収集する（窓は D12 の `conhost.exe --headless` で出さない）。
-  この形でも終わらされるなら人間に返す。終わらされなければ何も替えず、結果を `premises.md` の P14 に書く
-  検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-collector-windows --test ch37_schedule'` rc=0 / `bash -c 'grep -q "^| P14 .*| 4 |$\|^| P14 .*| 5 |$" openspec/changes/ch37-collector-restart-after-crash/premises.md'` rc=0
 
 ## Task 7: 更新の入れ替えと戻し（`update_apply.rs`）と置く段（`soak-install.sh`）
 
@@ -137,13 +130,20 @@
   `// Scenario: stop で止めると、正しく止めた印を残して終わる`・`// Scenario: stop で止めた期間は、落ちた期間と区別できる`・`// Scenario: 止まらなかった stop の後に起動した収集アプリは止まらない`・
   【Q1】`// Scenario: 手で起動すると、窓を持たないプロセスが収集し、起動した窓は結果を出して閉じる`・`// Scenario: 起動した窓を閉じても、収集は止まらない`（起動した窓のプロセスを閉じる合図で終わらせる。P5・P11）・
   `// Scenario: 窓を持たないプロセスが収集している間も、setup の窓は開く`（P11）・`// Scenario: 起動した側は、窓を持たないプロセスの断った理由を窓に出す`・
-  【Q2】`// Scenario: 収集を始めると、今の実行ファイルを指す定期起動のタスクを登録する`（管理者でない利用者で `schtasks /Query /XML` を読む。P8。`ExecutionTimeLimit` を読む。P14。タスクを 1 回走らせ、コンソールの窓が作られるかを見る。P12・Task 6.2）・
-  `// Scenario: 落ちた後、定期起動から収集を始める`・`// Scenario: 定期起動のタスクから戻した収集は、タスクが終わった後も動き続ける`（`schtasks /Run` でタスクを 1 回走らせる。P14。外れたら Task 6.3）・`// Scenario: 定期起動から断るときは、通知を出さない`・`// Scenario: stop で止めた後は、定期起動から起こさない`・
+  【Q2】`// Scenario: 収集を始めると、今の実行ファイルを指す定期起動のタスクを登録する`（管理者でない利用者で `schtasks /Query /XML` を読む。P8。`ExecutionTimeLimit` を読む。P14。タスクを 1 回走らせ、コンソールの窓が作られるかを見る。P12・Task 8.2）・
+  `// Scenario: 落ちた後、定期起動から収集を始める`・`// Scenario: 定期起動のタスクから戻した収集は、タスクが終わった後も動き続ける`（`schtasks /Run` でタスクを 1 回走らせる。P14。外れたら Task 8.3）・`// Scenario: 定期起動から断るときは、通知を出さない`・`// Scenario: stop で止めた後は、定期起動から起こさない`・
   `// Scenario: 動いていないときに stop を走らせても、定期起動から起こさない`・`// Scenario: stop で止めた後も、手で起動すれば収集を始め、定期起動も戻る`・
   `// Scenario: stop の後に更新で入れ替えると、「わざと止めた」印が消える`・`// Scenario: 一度も収集していない置き場では、定期起動は何もしない`（実行ファイルを起こし、置き場のファイルの一覧が前後で同じ）・
   `// Scenario: 動いている収集アプリを更新で入れ替えると、新しい版が動き出す`・`// Scenario: 新しい版が動き出さずに戻すと、前の版が動き出す`・`// Scenario: 落ちた直後に更新しても、止まるのを待って失敗しない`。関数は 17 本以上。
   `.github/workflows/ci.yml` の `collector-windows-runtime` の本数の下限を 19 から 36 に上げる（ch21・ch32 が触る `ci.yml` の位置とは別）
   検証: `cargo clippy -p ashiato-collector-windows --tests --target x86_64-pc-windows-gnu -- -D warnings` rc=0 / `bash -c 'grep -q "\-lt 36" .github/workflows/ci.yml'` rc=0 / `bash -c 'test "$(grep -c "^fn ch37_" crates/collector-windows/tests/runtime_windows.rs)" -ge 17'` rc=0 / 終了の条件: PR の CI の `collector-windows-runtime` が緑（下流の手元では走らない）
+- [ ] 8.2 Task 8.1 の実行時試験で、定期起動がコンソールの窓を作ると分かったら（P12）、`/TR` を `conhost.exe --headless "<exe>" --scheduled` に替え、`ch37_schedule_arguments_are_pinned` の固定の形を合わせる（design D12（仮））。
+  `conhost.exe --headless` でも窓が出るなら人間に返す。窓を作らなければ何も替えず、結果を `premises.md` の P12 に書く
+  検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-collector-windows --test ch37_schedule'` rc=0 / `bash -c 'grep -q "^| P12 .*| 4 |$\|^| P12 .*| 5 |$" openspec/changes/ch37-collector-restart-after-crash/premises.md'` rc=0
+- [ ] 8.3 【Q2】Task 8.1 の実行時試験で、定期起動のタスクの終わりか実行時間の上限で収集のプロセスが終わらされると分かったら（P14）、深掘り第 2 回 Q3 の本人の答えの形に替える（design D10（仮）の反転条件）:
+  タスクを `/XML` で `ExecutionTimeLimit` を `PT0S` にして登録し（XML は純粋な関数で組み、`ch37_schedule_arguments_are_pinned` の固定の形を合わせる）、`--scheduled` の起動は D11 の 3 つの条件に当たらなければ収集のプロセスを起こさずに自分で収集する（窓は D12 の `conhost.exe --headless` で出さない）。
+  この形でも終わらされるなら人間に返す。終わらされなければ何も替えず、結果を `premises.md` の P14 に書く
+  検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-collector-windows --test ch37_schedule'` rc=0 / `bash -c 'grep -q "^| P14 .*| 4 |$\|^| P14 .*| 5 |$" openspec/changes/ch37-collector-restart-after-crash/premises.md'` rc=0
 
 ## Task 9: 説明と範囲の確かめ
 
