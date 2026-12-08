@@ -104,12 +104,12 @@
 
 ## Task 8: 文書と要件の置き換えの 1 行（D14（仮））
 
-- [ ] 8.1 `docs/collector-contract.md` を直す: 原本の受け口の `409` の表（612 行。「最初の `409` から 7 日続いたら」→ 記録が端末の未送信に無いまま最初の `409` から 7 日続いたら）、
+- [x] 8.1 `docs/collector-contract.md` を直す: 原本の受け口の `409` の表（612 行。「最初の `409` から 7 日続いたら」→ 記録が端末の未送信に無いまま最初の `409` から 7 日続いたら）、
   原本の欠けの理由の表の `record_dropped`（「90 日・2 GB の上限で捨てられた」→ 端末の空きが足りずに捨てられた）と `record_missing`（「記録が 7 日届かなかった」→ 記録が端末の未送信に無いまま 7 日届かなかった）、
   原本の欠けの報告を「90 日・2 GB の上限で捨てない」→ 空きが足りないときの破棄で捨てない、破棄の報告の理由の表の `age`（CH33 より前の版の収集アプリだけが送る）と `bytes`（容量の上限で捨てた。CH33 より前は 2 GB）。受け付ける値と欄は変えない。
   `docs/network.md` 43 行の「90 日・2 GB を越えた分は捨てる」を「端末の空きが足りなくなれば古い分から捨てる」に直す
   検証: `bash -c 'f=docs/collector-contract.md; ! grep -nE "90 日・2 GB|記録が 7 日届かなかった|（2 GB）|積んでから 90 日）|最初の .409. から 7 日続いたら原本" "$f" && grep -q "容量の上限で捨てた" "$f" && grep -qE "\`age\`.*CH33" "$f" && ! grep -n "90 日・2 GB" docs/network.md'` rc=0
-- [ ] 8.2 `docs/requirements.md` の FR-8・FR-9・NFR-7・FR-125 の箇条（`- **FR-8**: …` の行）の直前に、前後を空行で挟んで字下げしない 1 行「→ CH33（2026-12-05）で <ID> の保持の上限（90 日・2 GB）と 7 日前の知らせは `openspec/specs/device-collection/spec.md` に置き換え。以後は spec を正とする。」を足す（★ は付けない。D14（仮））。
+- [x] 8.2 `docs/requirements.md` の FR-8・FR-9・NFR-7・FR-125 の箇条（`- **FR-8**: …` の行）の直前に、前後を空行で挟んで字下げしない 1 行「→ CH33（2026-12-05）で <ID> の保持の上限（90 日・2 GB）と 7 日前の知らせは `openspec/specs/device-collection/spec.md` に置き換え。以後は spec を正とする。」を足す（★ は付けない。D14（仮））。
   要件の本文と Story の逐語は変わらない（`scripts/reqparse.py` は箇条の外の行を読まない）
   検証: `bash -c 'test "$(grep -c "^→ CH33（2026-12-05）で" docs/requirements.md)" -eq 4 && python3 scripts/check_chain.py .'` rc=0
 
