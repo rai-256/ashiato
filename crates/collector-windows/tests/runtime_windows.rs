@@ -134,7 +134,7 @@ fn st58_update_handoff_prevents_two_collectors_from_writing_at_once() {
 fn st58_update_alive_survives_closing_the_update_window() {
     // Scenario: PC は窓を閉じた後も、入れ替えた新しい版が動き続ける
     let dir = tempfile::tempdir().unwrap();
-    ashiato_collector_windows::update_apply::write_alive(dir.path(), "0.5.0").unwrap();
+    ashiato_collector_windows::update_apply::write_alive(dir.path(), "0.5.0", None).unwrap();
     let alive = std::fs::read_to_string(dir.path().join("update-alive.json")).unwrap();
     let parsed: serde_json::Value = serde_json::from_str(&alive).unwrap();
     assert_eq!(parsed["version"], "0.5.0");

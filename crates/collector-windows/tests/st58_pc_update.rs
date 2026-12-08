@@ -236,7 +236,7 @@ fn st58_pc_update_rejects_wrong_digest() {
 #[test]
 fn st58_pc_update_alive_is_written_for_the_started_version() {
     let dir = tempfile::tempdir().unwrap();
-    write_alive(dir.path(), "0.5.0").unwrap();
+    write_alive(dir.path(), "0.5.0", None).unwrap();
     assert!(dir.path().join("update-alive.json").exists());
 }
 
@@ -306,7 +306,7 @@ fn st58_pc_update_runs_against_loopback_with_a_real_staged_program() {
     .unwrap();
     std::fs::write(dir.path().join("update-checks.jsonl"), "before\n").unwrap();
     std::fs::write(dir.path().join("outbox.jsonl"), "record\n").unwrap();
-    write_alive(dir.path(), env!("ASHIATO_VERSION")).unwrap();
+    write_alive(dir.path(), env!("ASHIATO_VERSION"), None).unwrap();
 
     let handoff_dir = dir.path().to_owned();
     let handoff = std::thread::spawn(move || {
@@ -411,7 +411,7 @@ fn st58_pc_update_replaces_twice_and_keeps_only_the_two_latest_versions() {
             format!(r#"{{"latest":"{version}"}}"#),
         )
         .unwrap();
-        write_alive(dir.path(), env!("ASHIATO_VERSION")).unwrap();
+        write_alive(dir.path(), env!("ASHIATO_VERSION"), None).unwrap();
         let handoff_dir = dir.path().to_owned();
         let handoff = std::thread::spawn(move || {
             for _ in 0..200 {

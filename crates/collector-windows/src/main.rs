@@ -275,7 +275,9 @@ fn run(mut cfg: c02::config::Config, channel: ashiato_build_stamp::Channel) -> a
     }
 
     rt.start(&source);
-    if let Err(error) = c02::update_apply::write_alive(&cfg.state_dir, env!("ASHIATO_VERSION")) {
+    if let Err(error) =
+        c02::update_apply::write_alive(&cfg.state_dir, env!("ASHIATO_VERSION"), None)
+    {
         rt.stop();
         return Err(error);
     }
@@ -283,7 +285,8 @@ fn run(mut cfg: c02::config::Config, channel: ashiato_build_stamp::Channel) -> a
     while !stop.load(Ordering::Relaxed) {
         // The update window uses this as a heartbeat before requesting a
         // handoff.  A stale marker means the old process is gone.
-        if let Err(error) = c02::update_apply::write_alive(&cfg.state_dir, env!("ASHIATO_VERSION"))
+        if let Err(error) =
+            c02::update_apply::write_alive(&cfg.state_dir, env!("ASHIATO_VERSION"), None)
         {
             tracing::warn!(error = %c02::telemetry::error_kind(&error), "更新の生存印を書き換えられない");
         }

@@ -52,17 +52,27 @@ struct Handoff {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-struct Alive {
-    version: String,
-    at: chrono::DateTime<Utc>,
+pub(crate) struct Alive {
+    pub(crate) version: String,
+    pub(crate) at: chrono::DateTime<Utc>,
+    /// `collector.lock` を持つプロセスが書いたか（CH37 D1）。前の版の印には無いので `false` に読む。
+    #[serde(default)]
+    pub(crate) lock: bool,
 }
 
 pub fn is_newer_version(candidate: &str, installed: &str) -> bool {
     ashiato_update_check::update_available(installed, Some(candidate)).unwrap_or(false)
 }
 
+/// 生存印を読む。無い・壊れていれば `None`（起動の判定が使う。CH37 D9）。
+pub(crate) fn read_alive(state_dir: &Path) -> Option<Alive> {
+    let bytes = std::fs::read(UpdateLayout::new(state_dir).alive_path()).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
 /// 新しいプロセスが収集の初期化を終えた後に呼び出す生存信号。
-pub fn write_alive(state_dir: &Path, version: &str) -> Result<()> {
+/// `lock` に `collector.lock` を持つ `File` を渡すと欄 `lock: true` で書く（CH37 D1）。
+pub fn write_alive(state_dir: &Path, version: &str, lock: Option<&std::fs::File>) -> Result<()> {
     #[cfg(ashiato_test_build)]
     if std::env::var_os("ASHIATO_COLLECTOR_TEST_UPDATE_NO_ALIVE").is_some() {
         return Ok(());
@@ -73,6 +83,7 @@ pub fn write_alive(state_dir: &Path, version: &str) -> Result<()> {
         &serde_json::to_vec(&Alive {
             version: version.to_owned(),
             at: Utc::now(),
+            lock: lock.is_some(),
         })?,
     )?;
     Ok(())
@@ -535,6 +546,7 @@ mod tests {
             serde_json::to_vec(&Alive {
                 version: "0.4.0".into(),
                 at: Utc::now() - chrono::Duration::minutes(3),
+                lock: false,
             })
             .unwrap(),
         )
