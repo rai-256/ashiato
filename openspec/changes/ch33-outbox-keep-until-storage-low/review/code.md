@@ -406,3 +406,66 @@ R2（プロセスの立て直し）・R3（読めない区切り → 戻らな�
 - kind: technical
 - 処置: fixed D3 —— baseline から `SegmentStore$fun dropHead(` の `ReturnCount` 2 行を消した。`gradlew detekt` は通る
 - 判定: ADDRESSED（re-review 5 @4c7788052ae28b8f037a8ecfec04786545a24197）
+
+## final review（a485101..fd4e94e）
+
+見た: 2 回目の final review。SDD の final reviewer（`requesting-code-review/code-reviewer.md`）が `cefe6e1..fd4e94e` を全部と、ブランチ全体の Task の Minor・⚠️ の残りを読んだ（gradle・エミュレータは走らせていない）。R19〜R28 の直しに新しく壊したものは見つからなかった。この席で開いて確かめたのは R29（progress.md と provisional.jsonl の grep）・R31（`Sender.rejectedCount`・`RetentionNotifier.update`）・R32（注釈 5 か所の grep）。ほかは reviewer の読みのまま。申し送りの CH35 D12・D2 は 1 回目と同じ理由で R にしない。
+
+## R29. 仮の決定 D16・D17 が台帳（`Ruling:` の行）に載っておらず、PR 本文と確認バッチで本人の目に触れない
+- 成果物: `.superpowers/sdd/ch33-task-10/progress.md` / `openspec/changes/ch33-outbox-keep-until-storage-low/design.md`（D16・D17）
+- 根拠: D15（仮）は progress.md:2 に `Ruling:` で載る。D16（distribution の Requirement を REMOVED＋ADDED で書き換え、7 日前の知らせの 1 文と Scenario を外した。R22）と D17（系統の違いを名指しの原因に足し、device-collection に本文 1 文と Scenario を足した。R23）は spec を変えた仮の決定なのに、progress.md にも `provisional.jsonl` にも 0 件。PR 本文は `Ruling:` の行から組まれる（`scripts/pr_body.py`）ので、本人が反転条件を判断する機会が無い
+- kind: technical
+- 提案: progress.md に D16・D17 の `Ruling:` を 1 行ずつ足す（決定・理由・間違っていたときの戻し方）
+
+## R30. 系統の違いの写しが残ったまま送り先に届かずプロセスが立て直されると、系統の違いの知らせも「サーバに届いていません」も出ない（R23 の直しの残り）
+- 成果物: `collector-android/app/src/main/kotlin/dev/ashiato/collector/LocationService.kt:944` / `Retention.kt:313-316` / `design.md` D17
+- 根拠: `channelMismatch = { contractStore.channelMismatch }` は再起動をまたぐ写しを読む。写しを消すのは `Version` の答えだけ（`ContractGate.kt:279`）、`ChannelMismatchNotifier.update` は `gate.decided` が真のときだけ呼ばれる。場面: 系統の違いの状態で送り先のサーバが落ち、プロセスが立て直されると、`Transient` しか返らず `decided` は偽のまま。系統の違いの 24 時間ごとの知らせは出ず、名指しの原因に入っているので「サーバに届いていません」も抑えられ、何日たっても何も出ない（R23 の前は後者が出ていた）。送り先を変えた場合は `neverResponded` が拾うので、黙るのは送り先を変えていないときだけ。`contractWaiting` にも同じ型があるので Minor
+- kind: technical
+- 提案: 名指しの原因に入れるのを `gate.decided && store.channelMismatch` に限るか、D17 に「decided でない間も抑える」とその理由を書く
+
+## R31. 経過を 0 から数え直した後の扱いが、受け取らない記録の件数と常駐の通知の日数には入っていない（R24 の直しの残り）
+- 成果物: `collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt:211` / `Retention.kt:185-189`
+- 根拠: `rejectedCount` は `ageNow - it >= olderThanMs` で、数え直す前に断られた記録（積んだ経過が大きい）は、いまの経過がそれを越えるまで数えられない。ほかの記録が届いていると「受け取らない記録」の知らせが何か月も黙る。`RetentionNotifier.update` の `elapsed = age() - it.enqAgeMs` も負になり、常駐の通知の「未送信 N 日」が消える。起きるのは経過のファイルを失ったときだけでまれ
+- kind: technical
+- 提案: R24 と同じく、積んだ経過がいまの経過より後なら 0 に積んだものとして数える式を 2 か所にそろえる。数え直す前に積んだ記録が残る置き場の試験を足す
+
+## R32. 期限・2 GB で捨てていた頃の注釈が 5 か所残っている（R26 の残り。Task 10 F2 も同じ）
+- 成果物: `collector-android/app/src/main/kotlin/dev/ashiato/collector/ContractGate.kt:302` / `ContractNotifier.kt:52` / `LocationService.kt:119,410,980`
+- 根拠: 「促されないまま 90 日で捨てる」「90 日で捨てないので」「90 日の側と知らせの数えが飛ばす」「90 日の数え。design D2」「2 GB の側で捨てられたら」。CH33 の後は 90 日でも 2 GB でも捨てない（空きが足りないときだけ古い順）
+- kind: technical
+- 提案: CH33 の規則に合わせて言い直す
+
+## R33. 正典 `collection-coverage` の理由の文が、無くなった「上限の 7 日前の知らせ」を前提にしている
+- 成果物: `openspec/specs/collection-coverage/spec.md:1305` / `openspec/changes/ch33-outbox-keep-until-storage-low/proposal.md`（直さない説明の一覧）
+- 根拠: 「破棄の報告で鳴らさないのは、端末が上限の 7 日前に自分で知らせるから」。7 日前の知らせは CH33 で消えた（R22）。結論（端末が「N 件捨てました」で自分で知らせる）は今も成り立つが根拠が古く、proposal の直さない説明の一覧にもこの行は無い
+- kind: conflict
+- 提案: collection-coverage の delta で理由を言い直すか、proposal の一覧に足して理由を書く
+
+## R34. Task ごとの Minor でまだ残っているもの（R1〜R33 と重ならないもの）
+- 成果物: `openspec/changes/ch33-outbox-keep-until-storage-low/premises.md:8,14` / `collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/RetentionInstrumentedTest.kt:87` / `collector-android/app/src/test/kotlin/dev/ashiato/collector/RetentionTest.kt:133` / `St50SenderTest.kt:373-386` / `Ch33StorageNoticeTest.kt` / `collector-android/app/src/main/kotlin/dev/ashiato/collector/SpaceNotifier.kt`（`readDropped`）/ `OriginalLedger.kt:386,459-460` / `collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/Ch33LargeBacklogInstrumentedTest.kt:71`
+- 根拠（`.superpowers/sdd/ch33-task-*/task-*-findings.md` の Minor）:
+  - Task 1 F1: premises.md:8・:14 に「未実測」が残り、同じ行の確かさ 4 と食い違う
+  - Task 2 F1: `RetentionInstrumentedTest` が本物の `AndroidStorageSpace` を使い、エミュレータの空きが 2 % を切ると「破棄の報告は出ない」が落ちる
+  - Task 2 F3: `assertEquals(first.size, 10)` が何も確かめていない
+  - Task 2 F4: `St50SenderTest` が件数だけを見て、古い順に捨てたか（残るのが後ろの記録か）を見ていない
+  - Task 2 F5: `allocatable` が読めて `available` が null の側の試験が無い
+  - Task 2 F6: `afterAdd → maintain(force=false)` の間引きの試験が無い
+  - Task 5 F1: `SpaceNotifier.dropped` の繰り越しの枝（`!old.posted`。夜に捨て、朝 8 時前にまた捨てる）を通る試験が無い
+  - Task 5 F2: 捨てた知らせの側の「許可が無ければ出したことにしない」試験が無い
+  - Task 5 F3: `readDropped` が読めない状態のファイルを `getOrNull()` で黙って捨て、出せていない合計を失う。ログも出ない
+  - Task 7 F2: 内容ハッシュの取り出しが `unsentMediaHashes` と private の `imageSha` に 2 重に書かれている
+  - Task 9 F4: 「送り始めの前から」の注釈は事実と違う（`injectedAt` は `launchMain` の後に取る）
+- kind: technical
+- 提案: 試験の穴（F3〜F6・Task 5 F1/F2）を埋め、F3 にログを足し、注釈と premises を直す。Task 2 F1 は空きを差し替えるか前提を確かめる
+
+## R35. 枝の先頭（HEAD）で全体の検証の証跡が無い
+- 成果物: `openspec/changes/ch33-outbox-keep-until-storage-low/evidence.jsonl` / `tasks.md` 10.1
+- 根拠: evidence.jsonl の最後は `c30a2567f` で取ったもの。settle の報告では R19〜R26 の後に全体（1103 本）を走らせ、R27・R28 の後は `Ch33UndeliveredNotifierTest`・`Ch33LocationServiceTest`・`St50ContractNoticeTest` と detekt だけ。`UndeliveredNotifier` はほかの試験からも通る
+- kind: technical
+- 提案: 直し終えた先頭で `scripts/verify-run` の 10.1（detekt・assemble・`testDebugUnitTest`）を取り直す
+
+## R36. 空きが足りないときに捨てる処理が、置き場の大きさに比例して重くなり、Outbox の錠を持ったまま続く（前からの形が、CH33 で上限が外れて重くなる）
+- 成果物: `collector-android/app/src/main/kotlin/dev/ashiato/collector/SegmentStore.kt:342`（`dropUntilBytes`）
+- 根拠: 1 行ごとに `liveBytes()` を呼び、`liveBytes()` は全区切りの `File.length()` を足す。区切り 1 本（約 3,000 行）を捨てるだけで「区切りの本数 × 3,000」回の stat が走る。2 GB の上限が外れたので、溜まりが年単位になると、空きが足りない場面で位置の収集（`Outbox.add`）を秒の単位で待たせうる
+- kind: technical
+- 提案: `liveBytes()` を始めに 1 回だけ読み、捨てた行のバイトを差し引いて数える
