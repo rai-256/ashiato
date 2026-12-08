@@ -154,6 +154,13 @@ class Outbox<T : Outboxable>(
         return DestinationBacklog(count, oldest, newest)
     }
 
+    /** 先頭から 1 件ずつ流し読みする（書き込み済みの区切り → メモリだけの分）。全件をメモリに載せない。 */
+    @Synchronized
+    fun forEachItem(visit: (T) -> Unit) {
+        store.forEachItem(visit)
+        unwritten.forEach { visit(it.item) }
+    }
+
     /** いま溜まっているもの全部。**試験と診断のため** —— 送信は `head` を使う。 */
     @Synchronized
     fun snapshot(): List<T> = store.readAll() + unwritten.map { it.item }

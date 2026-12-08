@@ -449,19 +449,13 @@ class OriginalPipeline(
 
 /**
  * 端末の未送信に残っている、原本を持つ記録（画像・動画）の内容ハッシュの集合（CH33 D10（仮））。
- * 先頭から 1 回に [MAX_BATCH] 件ずつ流し読みし、**全件をメモリに載せない**（持つのは識別子と内容ハッシュだけ）。
+ * 1 回の線形な流し読み（`Outbox.forEachItem`）で、**全件をメモリに載せない**（持つのは内容ハッシュだけ）。
  */
 fun unsentMediaHashes(records: Outbox<IngestRequest>): Set<String> {
-    val seen = HashSet<String>()
     val hashes = HashSet<String>()
-    while (true) {
-        val page = records.head(MAX_BATCH, seen)
-        if (page.isEmpty()) break
-        for (item in page) {
-            seen += item.id
-            if (item.payload["kind"]?.jsonPrimitive?.content == "media") {
-                item.payload["sha256"]?.jsonPrimitive?.content?.let(hashes::add)
-            }
+    records.forEachItem { item ->
+        if (item.payload["kind"]?.jsonPrimitive?.content == "media") {
+            item.payload["sha256"]?.jsonPrimitive?.content?.let(hashes::add)
         }
     }
     return hashes
