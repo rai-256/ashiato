@@ -138,3 +138,10 @@
 ### R28
 - 変えたもの: `collector-android/config/detekt-baseline.xml` から `ReturnCount:SegmentStore.kt$SegmentStore$fun dropHead(` の 2 行を消した
 - `scripts/quiet-run lint -- ./collector-android/gradlew -p collector-android detekt` → rc=0（BUILD SUCCESSFUL）
+
+## settle（R35 の成果物の commit）
+
+- 前の回で `scripts/verify-run 10.1` を先頭 `a9fdb80d3` で取り直していたが、evidence.jsonl の追記を commit していなかった（merge gate の「成果物に触れる commit が無い」）
+- evidence.jsonl の `a9fdb80d3` の 5 行はすべて `status: PASS`（exit_code 0）。`:app:detekt :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest` は BUILD SUCCESSFUL in 2m 14s
+- `2d02c5ca7` の回の FAIL（detekt の ArgumentListWrapping）は `a9fdb80d3` で直したもので、その後にコードの変更は無い（`git status` は evidence.jsonl だけ）
+- 変えたもの: evidence.jsonl の追記を commit・code.md の R35 の処置の文に先頭の commit と結果を書いた
