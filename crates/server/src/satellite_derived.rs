@@ -382,3 +382,134 @@ pub async fn read_stay_places(
         next_cursor.as_deref(),
     )))
 }
+
+// ------------------------------------------------------------------ 場所ごとの期間のエンドポイント
+
+/// 場所ごとの期間のエンドポイントの道（台帳の `endpoint`）。
+pub const PLACE_PERIODS_ROUTE: &str = "/satellite/v1/place-periods";
+
+/// 場所ごとの期間の本文の場所 1 件。
+#[derive(Debug, Serialize)]
+struct PlacePeriodOut<'a> {
+    place_kind: &'static str,
+    place_id: Uuid,
+    place_name: Option<&'a str>,
+    first_day: &'a str,
+    last_day: &'a str,
+    minutes: i64,
+}
+
+/// 並びは最初に居た日の古い順、同じなら `place_id` の順（D10（仮））。
+fn sort_periods(periods: &mut [PlacePeriod]) {
+    periods.sort_by(|a, b| {
+        (a.first_day.as_str(), a.place.id).cmp(&(b.first_day.as_str(), b.place.id))
+    });
+}
+
+/// 場所ごとの期間のレスポンスの本文を組む。
+fn place_periods_body(since: Option<&str>, periods: &[PlacePeriod]) -> Vec<u8> {
+    let out: Vec<PlacePeriodOut<'_>> = periods
+        .iter()
+        .map(|p| PlacePeriodOut {
+            place_kind: p.place.kind.as_str(),
+            place_id: p.place.id,
+            place_name: p.place.name.as_deref(),
+            first_day: &p.first_day,
+            last_day: &p.last_day,
+            minutes: p.minutes,
+        })
+        .collect();
+    serde_json::to_vec(&serde_json::json!({ "since": since, "places": out })).unwrap_or_default()
+}
+
+/// 場所ごとの期間を全期間ぶん 1 回で返し、台帳のリクエストの行と、計算の材料にした記録の行（`used`）を足す
+/// （D1・D4・D8（仮）・D10（仮）・D13（仮））。
+///
+/// 承認は `stay` と `place` の両方（どちらかが無ければ `not_approved`）。パラメータは取らない。
+/// `conn` は [`satellite_read::begin`] のトランザクションで、読み出しの記録の行と commit は呼び出し側が行う。
+pub async fn read_place_periods(
+    conn: &mut PgConnection,
+    caller: SatelliteCaller,
+    now: DateTime<Utc>,
+    row: &mut RequestRow,
+) -> Result<Answer, sqlx::Error> {
+    row.endpoint = Some(PLACE_PERIODS_ROUTE);
+
+    let (Some((stay_kind, _)), Some((place_kind, _))) = (
+        satellite_read::lookup_kind(conn, "stay").await?,
+        satellite_read::lookup_kind(conn, "place").await?,
+    ) else {
+        return Err(sqlx::Error::RowNotFound);
+    };
+    row.kinds = Some(vec![stay_kind, place_kind]);
+    let approvals = satellite_read::load_approvals(conn, caller).await?;
+    let (Some(stay_user), Some(place_user)) =
+        (approvals.user_of("stay"), approvals.user_of("place"))
+    else {
+        return satellite_read::refuse(conn, caller, now, row, Refusal::NotApproved).await;
+    };
+    row.user = Some(stay_user);
+
+    let stays = satellite_read::gather(
+        conn,
+        &Reader {
+            kind_id: stay_kind,
+            kind_name: "stay",
+            user: stay_user,
+            approved: &approvals.kinds,
+        },
+        &Span::default(),
+        &Filter {
+            logical_source: Some(STAY_SOURCE),
+            origin: Some("derived"),
+        },
+        None,
+    )
+    .await?;
+    let place_records = satellite_read::gather(
+        conn,
+        &Reader {
+            kind_id: place_kind,
+            kind_name: "place",
+            user: place_user,
+            approved: &approvals.kinds,
+        },
+        &Span::default(),
+        &Filter {
+            logical_source: Some(PLACE_SOURCE),
+            origin: None,
+        },
+        None,
+    )
+    .await?;
+    let ids: Vec<(Uuid,)> =
+        sqlx::query_as("SELECT id FROM core.place WHERE user_id = $1 ORDER BY seq")
+            .bind(place_user)
+            .fetch_all(&mut *conn)
+            .await?;
+    let place_ids: Vec<Uuid> = ids.into_iter().map(|(id,)| id).collect();
+    let records: Vec<StoredPlaceRecord> = place_records
+        .items
+        .iter()
+        .filter_map(stored_place_record)
+        .collect();
+    let derived_stays: Vec<DerivedStay> = stays.items.iter().map(derived_stay).collect();
+    let points: Vec<&StayPoint> = derived_stays.iter().map(|s| &s.point).collect();
+    let since = first_day(&points);
+    let mut periods = derive(
+        &place_ids,
+        &records,
+        &derived_stays,
+        stay_store::jst_date(now),
+    )
+    .periods;
+    sort_periods(&mut periods);
+
+    let mut ledger: Vec<LedgerRecord> = Vec::new();
+    ledger.extend(stays.items.into_iter().map(|g| g.ledger));
+    ledger.extend(place_records.items.into_iter().map(|g| g.ledger));
+    let seq = satellite_read::insert_request(conn, caller, now, row, "ok", periods.len()).await?;
+    satellite_read::insert_records(conn, seq, stay_user, &ledger, ROLE_USED).await?;
+
+    Ok(Answer::Json(place_periods_body(since.as_deref(), &periods)))
+}

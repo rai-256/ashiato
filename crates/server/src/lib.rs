@@ -66,6 +66,8 @@ mod ch38_gate_tests;
 #[cfg(test)]
 mod ch38_ledger_tests;
 #[cfg(test)]
+mod ch38_place_periods_tests;
+#[cfg(test)]
 mod ch38_stay_places_tests;
 #[cfg(test)]
 mod clock_tests;
@@ -4891,6 +4893,12 @@ fn api_router(app: App) -> Router {
         .route(
             "/satellite/v1/stay-places",
             get(satellite_api::stay_places_get)
+                .head(satellite_api::method_not_allowed)
+                .fallback(satellite_api::method_not_allowed),
+        )
+        .route(
+            "/satellite/v1/place-periods",
+            get(satellite_api::place_periods_get)
                 .head(satellite_api::method_not_allowed)
                 .fallback(satellite_api::method_not_allowed),
         )

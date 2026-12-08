@@ -70,6 +70,25 @@
 | 405 | 契約に無いメソッド（`method_not_allowed`） | `application/json` の [`SatelliteRefusal`](#satelliterefusal) |
 | 500 | サーバの中の失敗（`internal`。読み出しの記録に書けないときなど） | `application/json` の [`SatelliteRefusal`](#satelliterefusal) |
 
+### `GET /satellite/v1/place-periods`
+
+場所ごとの期間のエンドポイント。承認した（`stay` と `place` の両方）衛星に、全期間の場所ごとの最初と最後に居た日と合計の分を返す。
+場所ごとの期間はページで区切らない（パラメータも取らない）。最初に居た日に書庫の訪問を数えない。
+名前の無い所も `place_kind` `unnamed` で入る（識別子は滞在の場所と同じで、変わりうる）。使った記録は台帳に残る。
+
+資格情報: `satellite_credential`
+
+求め: 引数も本文も無い。
+
+| 状態 | 説明 | 応答の型 |
+|---|---|---|
+| 200 | 場所ごとの期間（最初に居た日の古い順、同じなら `place_id` の順）と、材料の滞在の一番早い始まりの日 | `application/json` の [`PlacePeriodsBody`](#placeperiodsbody) |
+| 401 | 資格情報が無いか認められない（`unauthorized`） | `application/json` の [`SatelliteRefusal`](#satelliterefusal) |
+| 403 | 衛星の資格情報でない（`not_satellite`）か、`stay` と `place` のどちらかの読む承認が無い（`not_approved`） | `application/json` の [`SatelliteRefusal`](#satelliterefusal) |
+| 404 | この版を受けていない（`unsupported_version`） | `application/json` の [`SatelliteUnsupportedVersion`](#satelliteunsupportedversion) |
+| 405 | 契約に無いメソッド（`method_not_allowed`） | `application/json` の [`SatelliteRefusal`](#satelliterefusal) |
+| 500 | サーバの中の失敗（`internal`。台帳か読み出しの記録に書けないときなど）。場所も滞在も返さない | `application/json` の [`SatelliteRefusal`](#satelliterefusal) |
+
 ### `GET /satellite/v1/records`
 
 記録を読む口。承認した種類の記録を、出来事の時刻が `from` 以上 `to` 未満の期間で、1 回に 1,000 件まで返す。
@@ -156,6 +175,28 @@
 | `direction` | string | はい | `read`（読む）か `write`（書く）。 |
 | `kind` | string | はい | 種類の名前（`GET /kinds` の名前）。 |
 | `state` | string | はい | `approved`（承認済み）・`pending`（承認待ち）・`dismissed`（本人が見送った）。 |
+
+### `PlacePeriodItem`
+
+場所 1 件の期間。
+
+| 欄 | 型 | 必須 | 説明 |
+|---|---|---|---|
+| `first_day` | string | はい | 最初に居た日。滞在の始まりの日（日本時間の `YYYY-MM-DD`）。書庫の訪問は数えない |
+| `last_day` | string | はい | 最後に居た日。滞在の終わりの日（日本時間の `YYYY-MM-DD`） |
+| `minutes` | integer（int64） | はい | 合計の分 |
+| `place_id` | string（uuid） | はい | 場所の識別子。`unnamed` ではまとまりに最初に入った滞在の識別子 |
+| `place_kind` | string | はい | `registered`（登録した場所）・`unnamed`（名前の無い所） |
+| `place_name` | string または null | はい | 登録した場所の名前。名前の無い所は `null` |
+
+### `PlacePeriodsBody`
+
+場所ごとの期間のエンドポイントの 200 の本文。
+
+| 欄 | 型 | 必須 | 説明 |
+|---|---|---|---|
+| `places` | [`PlacePeriodItem`](#placeperioditem) の配列 | はい | 最初に居た日の古い順、同じなら `place_id` の順。ページで区切らない |
+| `since` | string または null | はい | 材料の滞在の一番早い始まりの日（日本時間の `YYYY-MM-DD`）。滞在が無ければ `null` |
 
 ### `RecordsPage`
 

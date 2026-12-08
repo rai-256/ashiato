@@ -471,11 +471,61 @@ pub(crate) async fn stay_places_get(
     read_endpoint(&app, method, uri, &headers, Read::StayPlaces).await
 }
 
+/// 場所ごとの期間のエンドポイントの 200 の本文。
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct PlacePeriodsBody {
+    /// 材料の滞在の一番早い始まりの日（日本時間の `YYYY-MM-DD`）。滞在が無ければ `null`
+    #[schema(required = true)]
+    pub since: Option<String>,
+    /// 最初に居た日の古い順、同じなら `place_id` の順。ページで区切らない
+    pub places: Vec<PlacePeriodItem>,
+}
+
+/// 場所 1 件の期間。
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct PlacePeriodItem {
+    /// `registered`（登録した場所）・`unnamed`（名前の無い所）
+    pub place_kind: String,
+    /// 場所の識別子。`unnamed` ではまとまりに最初に入った滞在の識別子
+    pub place_id: uuid::Uuid,
+    /// 登録した場所の名前。名前の無い所は `null`
+    #[schema(required = true)]
+    pub place_name: Option<String>,
+    /// 最初に居た日。滞在の始まりの日（日本時間の `YYYY-MM-DD`）。書庫の訪問は数えない
+    pub first_day: String,
+    /// 最後に居た日。滞在の終わりの日（日本時間の `YYYY-MM-DD`）
+    pub last_day: String,
+    /// 合計の分
+    pub minutes: i64,
+}
+
+/// 場所ごとの期間のエンドポイント。承認した（`stay` と `place` の両方）衛星に、全期間の場所ごとの最初と最後に居た日と合計の分を返す。
+/// 場所ごとの期間はページで区切らない（パラメータも取らない）。最初に居た日に書庫の訪問を数えない。
+/// 名前の無い所も `place_kind` `unnamed` で入る（識別子は滞在の場所と同じで、変わりうる）。使った記録は台帳に残る。
+#[utoipa::path(get, path = "/satellite/v1/place-periods",
+    responses(
+        (status = 200, description = "場所ごとの期間（最初に居た日の古い順、同じなら `place_id` の順）と、材料の滞在の一番早い始まりの日", body = PlacePeriodsBody),
+        (status = 401, description = "資格情報が無いか認められない（`unauthorized`）", body = SatelliteRefusal),
+        (status = 403, description = "衛星の資格情報でない（`not_satellite`）か、`stay` と `place` のどちらかの読む承認が無い（`not_approved`）", body = SatelliteRefusal),
+        (status = 404, description = "この版を受けていない（`unsupported_version`）", body = SatelliteUnsupportedVersion),
+        (status = 405, description = "契約に無いメソッド（`method_not_allowed`）", body = SatelliteRefusal),
+        (status = 500, description = "サーバの中の失敗（`internal`。台帳か読み出しの記録に書けないときなど）。場所も滞在も返さない", body = SatelliteRefusal),
+    ))]
+pub(crate) async fn place_periods_get(
+    State(app): State<App>,
+    method: axum::http::Method,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    read_endpoint(&app, method, uri, &headers, Read::PlacePeriods).await
+}
+
 /// 読み出しのエンドポイントの種類。
 #[derive(Debug, Clone, Copy)]
 enum Read {
     Records,
     StayPlaces,
+    PlacePeriods,
 }
 
 impl Read {
@@ -483,6 +533,7 @@ impl Read {
         match self {
             Self::Records => RECORDS_ROUTE,
             Self::StayPlaces => crate::satellite_derived::STAY_PLACES_ROUTE,
+            Self::PlacePeriods => crate::satellite_derived::PLACE_PERIODS_ROUTE,
         }
     }
 }
@@ -576,6 +627,9 @@ async fn serve(
             crate::satellite_derived::read_stay_places(&mut tx, caller, query, app.now(), row)
                 .await?
         }
+        Read::PlacePeriods => {
+            crate::satellite_derived::read_place_periods(&mut tx, caller, app.now(), row).await?
+        }
     };
     app.access
         .write_in_tx(&mut tx, entry(answer.status()))
@@ -622,7 +676,7 @@ impl Modify for CredentialScheme {
 /// `info.version` はここでは決めない。[`contract`] が版の一覧から入れる。
 #[derive(Debug, utoipa::OpenApi)]
 #[openapi(
-    paths(me_get, declaration_put, declaration_get, records_get, stay_places_get),
+    paths(me_get, declaration_put, declaration_get, records_get, stay_places_get, place_periods_get),
     components(schemas(
         SatelliteRefusal,
         SatelliteUnsupportedVersion,
@@ -636,7 +690,9 @@ impl Modify for CredentialScheme {
         RecordsPage,
         SatelliteRecord,
         StayPlacesPage,
-        StayPlaceItem
+        StayPlaceItem,
+        PlacePeriodsBody,
+        PlacePeriodItem
     )),
     modifiers(&CredentialScheme),
     security(("satellite_credential" = [])),

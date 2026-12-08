@@ -245,6 +245,75 @@
         }
       }
     },
+    "/satellite/v1/place-periods": {
+      "get": {
+        "tags": [],
+        "summary": "場所ごとの期間のエンドポイント。承認した（`stay` と `place` の両方）衛星に、全期間の場所ごとの最初と最後に居た日と合計の分を返す。\n場所ごとの期間はページで区切らない（パラメータも取らない）。最初に居た日に書庫の訪問を数えない。\n名前の無い所も `place_kind` `unnamed` で入る（識別子は滞在の場所と同じで、変わりうる）。使った記録は台帳に残る。",
+        "operationId": "place_periods_get",
+        "responses": {
+          "200": {
+            "description": "場所ごとの期間（最初に居た日の古い順、同じなら `place_id` の順）と、材料の滞在の一番早い始まりの日",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlacePeriodsBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "資格情報が無いか認められない（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "衛星の資格情報でない（`not_satellite`）か、`stay` と `place` のどちらかの読む承認が無い（`not_approved`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "この版を受けていない（`unsupported_version`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteUnsupportedVersion"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "契約に無いメソッド（`method_not_allowed`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "サーバの中の失敗（`internal`。台帳か読み出しの記録に書けないときなど）。場所も滞在も返さない",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/satellite/v1/records": {
       "get": {
         "tags": [],
@@ -551,6 +620,73 @@
           "state": {
             "type": "string",
             "description": "`approved`（承認済み）・`pending`（承認待ち）・`dismissed`（本人が見送った）。"
+          }
+        }
+      },
+      "PlacePeriodItem": {
+        "type": "object",
+        "description": "場所 1 件の期間。",
+        "required": [
+          "place_kind",
+          "place_id",
+          "place_name",
+          "first_day",
+          "last_day",
+          "minutes"
+        ],
+        "properties": {
+          "first_day": {
+            "type": "string",
+            "description": "最初に居た日。滞在の始まりの日（日本時間の `YYYY-MM-DD`）。書庫の訪問は数えない"
+          },
+          "last_day": {
+            "type": "string",
+            "description": "最後に居た日。滞在の終わりの日（日本時間の `YYYY-MM-DD`）"
+          },
+          "minutes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "合計の分"
+          },
+          "place_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "場所の識別子。`unnamed` ではまとまりに最初に入った滞在の識別子"
+          },
+          "place_kind": {
+            "type": "string",
+            "description": "`registered`（登録した場所）・`unnamed`（名前の無い所）"
+          },
+          "place_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "登録した場所の名前。名前の無い所は `null`"
+          }
+        }
+      },
+      "PlacePeriodsBody": {
+        "type": "object",
+        "description": "場所ごとの期間のエンドポイントの 200 の本文。",
+        "required": [
+          "since",
+          "places"
+        ],
+        "properties": {
+          "places": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlacePeriodItem"
+            },
+            "description": "最初に居た日の古い順、同じなら `place_id` の順。ページで区切らない"
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "材料の滞在の一番早い始まりの日（日本時間の `YYYY-MM-DD`）。滞在が無ければ `null`"
           }
         }
       },

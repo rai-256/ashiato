@@ -13,18 +13,18 @@ use crate::places::parse_place_record;
 use crate::st45_erased_tests::stay as erased_stay;
 use crate::st45_read_tests::{json_of, Sat, World};
 
-const NONCE: &str = "abcdefghijklmnopqrstuv";
-const LAT: f64 = 35.681236;
-const LON: f64 = 139.767125;
+pub(crate) const NONCE: &str = "abcdefghijklmnopqrstuv";
+pub(crate) const LAT: f64 = 35.681236;
+pub(crate) const LON: f64 = 139.767125;
 /// 北へ 1 m ぶんの緯度（`places_tests` と同じ近似）
-const DEG_PER_M: f64 = 1.0 / 111_320.0;
-const JST: &str = "%2B09:00";
+pub(crate) const DEG_PER_M: f64 = 1.0 / 111_320.0;
+pub(crate) const JST: &str = "%2B09:00";
 
-fn north(m: f64) -> f64 {
+pub(crate) fn north(m: f64) -> f64 {
     LAT + m * DEG_PER_M
 }
 
-async fn approved(w: &World, kinds: &[&str]) -> Sat {
+pub(crate) async fn approved(w: &World, kinds: &[&str]) -> Sat {
     let sat = w.satellite().await;
     for kind in kinds {
         w.approve(&sat, kind).await;
@@ -32,7 +32,7 @@ async fn approved(w: &World, kinds: &[&str]) -> Sat {
     sat
 }
 
-async fn both(w: &World) -> Sat {
+pub(crate) async fn both(w: &World) -> Sat {
     approved(w, &["stay", "place"]).await
 }
 
@@ -77,7 +77,7 @@ async fn place_record(w: &World, place: Uuid, extra: Value, at: &str, ingested: 
 }
 
 /// 名前と座標を持つ登録した場所を作る。
-async fn register(w: &World, name: &str, lat: f64, lon: f64) -> Uuid {
+pub(crate) async fn register(w: &World, name: &str, lat: f64, lon: f64) -> Uuid {
     let place = new_place(w).await;
     place_record(
         w,
@@ -111,13 +111,18 @@ async fn radius(w: &World, place: Uuid, m: i64) {
 }
 
 /// 本体が導いた滞在を 1 件置く（`end` は 1 時間後）。代表点は `at` の緯度経度。
-async fn stay_at(w: &World, start: &str, point: Option<(f64, f64)>) -> Uuid {
+pub(crate) async fn stay_at(w: &World, start: &str, point: Option<(f64, f64)>) -> Uuid {
     let end = (chrono::DateTime::parse_from_rfc3339(start).unwrap() + chrono::Duration::hours(1))
         .to_rfc3339();
     stay_span(w, start, &end, point).await
 }
 
-async fn stay_span(w: &World, start: &str, end: &str, point: Option<(f64, f64)>) -> Uuid {
+pub(crate) async fn stay_span(
+    w: &World,
+    start: &str,
+    end: &str,
+    point: Option<(f64, f64)>,
+) -> Uuid {
     let mut payload = json!({ "end": end });
     if let Some((lat, lon)) = point {
         payload["lat"] = json!(lat);
@@ -143,7 +148,7 @@ async fn stay_span(w: &World, start: &str, end: &str, point: Option<(f64, f64)>)
     id
 }
 
-async fn stay_north(w: &World, start: &str, m: f64) -> Uuid {
+pub(crate) async fn stay_north(w: &World, start: &str, m: f64) -> Uuid {
     stay_at(w, start, Some((north(m), LON))).await
 }
 
@@ -156,17 +161,17 @@ async fn read(w: &World, sat: &Sat, uri: &str) -> (StatusCode, Value) {
     (status, json_of(&body))
 }
 
-async fn ok(w: &World, sat: &Sat, uri: &str) -> Value {
+pub(crate) async fn ok(w: &World, sat: &Sat, uri: &str) -> Value {
     let (status, body) = read(w, sat, uri).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     body
 }
 
-fn stays_of(body: &Value) -> &Vec<Value> {
+pub(crate) fn stays_of(body: &Value) -> &Vec<Value> {
     body["stays"].as_array().unwrap()
 }
 
-fn keys(v: &Value) -> Vec<&str> {
+pub(crate) fn keys(v: &Value) -> Vec<&str> {
     let mut k: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
     k.sort_unstable();
     k
@@ -457,7 +462,7 @@ async fn ch38_stay_places_a_stay_across_midnight_belongs_to_the_day_it_started()
 }
 
 /// 滞在を `count` 件、30 秒おきに置く。
-async fn bulk_stays(w: &World, start: &str, count: i32) {
+pub(crate) async fn bulk_stays(w: &World, start: &str, count: i32) {
     sqlx::query(
         "INSERT INTO core.event
            (id, user_id, logical_source, device_id, origin, event_time, tz_offset_min, tz_id,
