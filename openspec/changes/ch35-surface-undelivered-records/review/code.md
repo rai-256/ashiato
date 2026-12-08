@@ -322,21 +322,25 @@ R17〜R20 の直し（184a4fd..86ffd86）は正しく、呼び手の取り残し
 - 根拠: 届いた側の枝（watch.rs:218-223）は消す口が失敗すると `WatchState { unreachable_since: None, notified: true }` を残す。次の不達の期間で `unreachable_since` が新しく入っても `!state.notified` が偽なので、24 時間を超えても `show_unreachable` を呼ばない。前の札が残っていれば古い日時の本文のまま。Task 9 の F2 の後半（`.superpowers/sdd/ch35-task-9/task-9-findings.md`）で、R15 の処置はログの種別だけを扱った。消す口だけが失敗し出す口は通る状況は稀（確かさ 2）
 - kind: technical
 - 提案: 不達の期間を新しく始める（`unreachable_since` を入れる）ときに、`notified` が立っていれば消し直しを 1 回試してから下ろす。その筋を試験で固定する
+- 処置: fixed 9.1 —— `run_once` の届かない側の枝で、不達の期間を新しく始めるとき（`unreachable_since` が無い）に `notified` が立っていれば、消し直しを 1 回試して（失敗はログの `watch_unreachable_dismiss_failed`）成否に依らず覚えを下ろす。消せずに残った札は、知らせるときに同じ札 `watch-unreachable` を出し直して置き換わる。試験 `ch35_watch_run_failed_dismiss_does_not_silence_next_unreachable_period` が、届いた回に消せず覚えが残った後の 2 回目の期間で、23 時間後は出ず・24 時間を超えたら新しい日時（12/12 00:00）で知らせ直すことを固定する（直しを外すと FAILED）
 
 ## R22. Scenario「件数があって時刻の無い生存信号は今までどおりに判定する」の試験が、隣の試験と一字一句同じで、件数 7・時刻 NULL の入力を一度も作らない
 - 成果物: crates/server/src/outage.rs:298
 - 根拠: `ch35_judge_count_without_time_judges_as_before`（outage.rs:298-308）は `ch35_judge_empty_unsent_trusts_heartbeat`（:285-295）と中身が同じ。挙動は材料の SQL の `CASE WHEN … IS NOT NULL` で守られているが、DB の試験の `put_hb` は時刻 NULL なら件数 0 にするので、「件数あり・時刻 NULL」の行はどの試験にも現れず、SQL の分岐を消しても落ちない。Task 3 の F1（`.superpowers/sdd/ch35-task-3/task-3-findings.md`）が未処置（確かさ 3）
 - kind: technical
 - 提案: DB の試験で件数 7・`unsent_oldest_enqueued_at` NULL の生存信号を入れ、`/outages`（または材料の読み出し）が今までどおりの判定になることを見る。Scenario の印をその試験へ移す
+- 処置: fixed 3.2 —— outage.rs の重複していた純粋な試験 `ch35_judge_count_without_time_judges_as_before` を消し（`ch35_judge_` は 7 本で 3.1 の下限を満たす）、Scenario の印を DB の試験 `ch35_inputs_count_without_time_judges_as_before`（ch35_outage_tests.rs）へ移した。件数 7・時刻 NULL・19 時間前の生存信号を INSERT で置き（`put_hb_counted`。生存信号は書き換え不可なので UPDATE でなく）、材料の `latest_unsent_oldest_at` が None・判定が途切れなしであることを見る。材料の SQL の `CASE WHEN … IS NOT NULL` を外すと FAILED
 
 ## R23. `/drops` の件数をログに足す経路を見る試験が無い
 - 成果物: crates/server/src/drops.rs:271
 - 根拠: drops.rs:271 付近の `add_drops` の呼び出しを消しても、どの試験も落ちない。Task 5 の F2（`.superpowers/sdd/ch35-task-5/task-5-findings.md`）。Scenario が求める範囲の外（確かさ 2）
 - kind: technical
 - 提案: 既存の drops の試験に、報告の後でログに件数が載ることの assert を 1 つ足す
+- 処置: fixed 5.1 —— `ch35_log_hourly_row_shows_accepted_counts` で `/drops` に受け付ける 1 件と断る 1 件（登録簿に無いソース）を送り、1 時間の行に `drops_accepted=1`・次の行で 0 に戻ることを見る。drops.rs の `add_drops` の呼び出しに、この試験が見ていることを注記した。`add_drops` の呼び出しを外すと FAILED
 
 ## R24. R17〜R20 の直しの後、HEAD で verify-run の証跡を取り直していない
 - 成果物: openspec/changes/ch35-surface-undelivered-records/evidence.jsonl
 - 根拠: evidence.jsonl の最後の行は d91b3fb50 のもので、86ccea1bd の直しの後は quiet-run のログだけ。そのうち unit は `-- watch outbox` に絞った実行で、AGENTS.md「長いコマンド」は絞った実行を完了の証跡にしないと決めている。直しが触れた項目は 9.1（watch.rs）・6.1（outbox.rs）・11.2（e2e）・12.1（smoke）（確かさ 3）
 - kind: technical
 - 提案: HEAD のまま `scripts/verify-run` で 6.1・9.1・11.2・12.1 を取り直す
+- 処置: fixed 12.1 —— 562ead646（R21〜R23 の直しを含む HEAD）で `scripts/verify-run` を 3.1・3.2・5.1・6.1・9.1・11.2・12.1 の全体の検証で走らせ、すべて PASS を evidence.jsonl に記録した（3.2 は先に `--focused` を通してから全体）
