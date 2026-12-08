@@ -35,6 +35,10 @@ pub struct Outbox<T> {
     /// **行そのものには書かない** —— 行は送る形のままで、知らない欄は S-01 に送り返される（ST49 D3（仮））ので
     /// 欄を足すと `unknown_field` で断られる。控えに無い行（控えを書く前に積んだ・控えを書けなかった）は持たない
     enqueued: HashMap<uuid::Uuid, DateTime<Utc>>,
+    /// 控えの追記が失敗している間 true（成功すると戻る）
+    enq_failing: bool,
+    /// 控えの追記が書けていた状態から書けなくなった（[`Self::take_enqueued_failure`] が 1 回だけ返す）
+    enq_newly_failed: bool,
 }
 
 impl<T: Outboxable> Outbox<T> {
@@ -94,6 +98,8 @@ impl<T: Outboxable> Outbox<T> {
             pending,
             broken: broken.len(),
             enqueued,
+            enq_failing: false,
+            enq_newly_failed: false,
         };
         if out.broken > 0 {
             out.rewrite()?;
@@ -200,8 +206,17 @@ impl<T: Outboxable> Outbox<T> {
         self.enqueued.insert(id, at);
     }
 
-    /// 積んだ時刻を控えに追記する。**書けなくても積んだことは取り消さない**（控えは日数の表示だけに使い、
-    /// 無い行は出来事の時刻で代える）。書けなかった分はメモリには持つ。
+    /// 控えの追記が書けていた状態から書けなくなったら、1 回だけ true を返す（呼び手がログに残す）。
+    /// CH35 で控えは送れない通知とサーバの not_sending のただ 1 つの根拠になった（D7（仮））ので、
+    /// 書けないことを黙らない（review/code.md R3。D7 の反転条件「控えの無い行が多い」に気づくため）。
+    pub fn take_enqueued_failure(&mut self) -> bool {
+        std::mem::take(&mut self.enq_newly_failed)
+    }
+
+    /// 積んだ時刻を控えに追記する。**書けなくても積んだことは取り消さない**（控えの無い行は、更新を促す通知では
+    /// 出来事の時刻で代え、送れない通知と生存信号の最も古い未送信の時刻には入らない。CH35 D7（仮））。
+    /// 書けなかった分はメモリには持ち、書けなくなったことは [`Self::take_enqueued_failure`] で呼び手に渡す。
+    /// 行と同じく同期する（電源断で控えだけが消え、行が時刻を失わないように。review/code.md R3）。
     fn note_enqueued(&mut self, items: &[T], at: DateTime<Utc>) {
         let mut text = String::new();
         for item in items {
@@ -212,11 +227,22 @@ impl<T: Outboxable> Outbox<T> {
             }
         }
         use std::io::Write as _;
-        let _best_effort = std::fs::OpenOptions::new()
+        let written = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(enq_path(&self.path))
-            .and_then(|mut f| f.write_all(text.as_bytes()));
+            .and_then(|mut f| {
+                f.write_all(text.as_bytes())?;
+                f.sync_data()
+            });
+        match written {
+            Ok(()) => self.enq_failing = false,
+            Err(_) if !self.enq_failing => {
+                self.enq_failing = true;
+                self.enq_newly_failed = true;
+            }
+            Err(_) => {}
+        }
     }
 
     /// 控えを今の行の分だけに書き直す（書けなくても行は残す。次に書き直すまで古い控えが残るだけ）。

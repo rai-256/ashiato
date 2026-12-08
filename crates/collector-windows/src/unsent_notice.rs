@@ -123,6 +123,9 @@ pub struct Input {
     pub hold: bool,
     /// この起動（か起こした後）に記録の送信を試した
     pub tried: bool,
+    /// 最後に出した後（出していなければこの起動か起こした後）に、失敗した答えがあった。
+    /// 出し直すのはこのときだけ（送れている間に古い理由で鳴り直さない。review/code.md R11）
+    pub failed_since_notice: bool,
 }
 
 /// 通知に対してやること。
@@ -158,6 +161,8 @@ pub fn decide(notified_at: Option<DateTime<Utc>>, input: &Input, now: DateTime<U
     };
     match notified_at {
         Some(at) if now - at <= RENOTIFY_AFTER => Action::Nothing,
+        // 出した後は送れていた（詰まりを流している途中）。前の理由で鳴り直さない
+        Some(_) if !input.failed_since_notice => Action::Nothing,
         _ => Action::Show(failure),
     }
 }
@@ -203,6 +208,8 @@ pub struct UnsentNotice {
     notified_at: Option<DateTime<Utc>>,
     failure: Option<Failure>,
     tried: bool,
+    /// 最後に出した後に失敗した答えがあった（[`Input::failed_since_notice`]）
+    failed_since_notice: bool,
     /// 前の契機で出せなかった・消せなかった・書けなかった種別。同じ種別が続く間はログに出さない
     failing: Option<&'static str>,
 }
@@ -220,6 +227,7 @@ impl UnsentNotice {
             notified_at,
             failure: None,
             tried: false,
+            failed_since_notice: false,
             failing: None,
         }
     }
@@ -229,6 +237,7 @@ impl UnsentNotice {
         self.tried |= answer.tried;
         if answer.failure.is_some() {
             self.failure = answer.failure;
+            self.failed_since_notice = true;
         }
     }
 
@@ -236,6 +245,7 @@ impl UnsentNotice {
     pub fn woke(&mut self) {
         self.tried = false;
         self.failure = None;
+        self.failed_since_notice = false;
     }
 
     /// 送る契機の最後に呼ぶ。`unsent` は（件数, 送らない印の記録を除く最も古い積んだ時刻）で、
@@ -260,6 +270,7 @@ impl UnsentNotice {
             failure: self.failure,
             hold,
             tried: self.tried,
+            failed_since_notice: self.failed_since_notice,
         };
         let (result, next) = match (decide(self.notified_at, &input, now), oldest) {
             (Action::Show(failure), Some(oldest)) => {
@@ -272,6 +283,10 @@ impl UnsentNotice {
         let mut kind = result.as_ref().err().map(telemetry::error_kind);
         // 出せなかった・消せなかったときは覚えを進めない（次の契機でやり直す）
         if result.is_ok() {
+            if next.is_some() {
+                // 出した。次に出し直すのは、この後にまた失敗したときだけ
+                self.failed_since_notice = false;
+            }
             self.notified_at = next;
             let written = serde_json::to_vec(&Stored { notified_at: next })
                 .map_err(anyhow::Error::from)
@@ -313,6 +328,7 @@ mod tests {
             failure,
             hold: false,
             tried: true,
+            failed_since_notice: true,
         }
     }
 
@@ -358,6 +374,53 @@ mod tests {
             Some(Failure::TooLarge),
         );
         assert_eq!(decide(None, &over, t0()), Action::Show(Failure::TooLarge));
+    }
+
+    /// 出した後に失敗の答えが無い（詰まりを流している途中）なら、24 時間を超えても前の理由で出し直さない
+    /// （review/code.md R11）。まだ出していなければ、前の失敗の理由で出す（1 束だけ通った回の後も。D6（仮））。
+    #[test]
+    fn ch35_unsent_decide_does_not_renotify_without_a_failure_since_the_notice() {
+        let mut i = input(Some(Duration::hours(30)), Some(Failure::Unreachable));
+        i.failed_since_notice = false;
+        let at = Some(t0() - Duration::hours(25));
+        assert_eq!(decide(at, &i, t0()), Action::Nothing);
+        assert_eq!(decide(None, &i, t0()), Action::Show(Failure::Unreachable));
+    }
+
+    /// 届かずに出した後、送れるようになって詰まりを流している間は（先頭はまだ 6 時間より古い）、
+    /// 24 時間を超えても「サーバに届きません」で出し直さない。また失敗したら出し直す（review/code.md R11）。
+    #[test]
+    fn ch35_unsent_decide_notice_does_not_repeat_a_past_failure_while_sends_succeed() {
+        let d = tempfile::tempdir().unwrap();
+        let toaster = Arc::new(Fake::default());
+        let mut n = UnsentNotice::new(toaster.clone(), d.path());
+        let old = || (500, Some(t0() - Duration::hours(30)));
+        n.observe(Answer {
+            tried: true,
+            failure: Some(Failure::Unreachable),
+        });
+        n.after_send(false, old, 540, t0(), &mut |_| {});
+        assert_eq!(toaster.shown.lock().unwrap().len(), 1);
+        for h in 1..=25 {
+            n.observe(Answer {
+                tried: true,
+                failure: None,
+            });
+            n.after_send(false, old, 540, t0() + Duration::hours(h), &mut |_| {});
+        }
+        assert_eq!(
+            toaster.shown.lock().unwrap().len(),
+            1,
+            "送れている間は鳴り直さない"
+        );
+        n.observe(Answer {
+            tried: true,
+            failure: Some(Failure::TooLarge),
+        });
+        n.after_send(false, old, 540, t0() + Duration::hours(26), &mut |_| {});
+        let shown = toaster.shown.lock().unwrap().clone();
+        assert_eq!(shown.len(), 2, "また失敗したら出し直す");
+        assert!(shown[1].contains("本文が大きすぎて"), "{}", shown[1]);
     }
 
     // Scenario: 送れると通知が黙って消える

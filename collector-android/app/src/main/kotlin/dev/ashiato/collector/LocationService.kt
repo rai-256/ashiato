@@ -256,6 +256,9 @@ open class LocationService : Service() {
     /** 生存信号の未送信を試験から覗く口。同上。 */
     internal val heartbeatOutboxForTest: Outbox<HeartbeatRequest> get() = heartbeatOutbox
 
+    /** 起動時の生存信号の糸を試験から覗く口（畳んだかを見る。review/code.md R9）。同上。 */
+    internal val startupBeatExecutorForTest: ExecutorService get() = startupBeatThread
+
     /** 破棄の報告の未送信を試験から覗く口。同上。 */
     internal val dropsOutboxForTest: Outbox<DropReport> get() = dropsOutbox
 
@@ -1581,6 +1584,9 @@ open class LocationService : Service() {
         timeReceiver = null
         collectorThread.shutdownNow()
         originalThread.shutdownNow()
+        // 起動時の生存信号の糸も畳む（review/code.md R9）。残すと立て直しのたびに糸が 1 本ずつ残り、
+        // 待っていた 1 発が畳んだ後の置き場へ積みにいく
+        startupBeatThread.shutdownNow()
         super.onDestroy()
     }
 

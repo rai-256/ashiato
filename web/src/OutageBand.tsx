@@ -9,7 +9,9 @@ export type OutageLine = { displayName: string; at: string; reason: "stopped" | 
 
 /**
  * `GET /outages` の応答から、帯に出す件を取り出す（CH35 / design D9（仮））。
- * `ready` で 1 件以上のときだけ値を返す。判定を待っている間・形が違う応答は `null`。
+ * `ready` で読める件が 1 件以上のときだけ値を返す。判定を待っている間・形が違う応答は `null`。
+ * 読めない 1 件（表示名か時刻が無い・時刻が日時として読めない）は飛ばし、残りの件は出す
+ * （1 件のために全部を隠さない・読めない時刻で頁ごと落とさない。review/code.md R13・R14）。
  * 理由の欄が無い（古いサーバ）1 件は `stopped` と読む。
  */
 export function parseOutages(body: unknown): OutageLine[] | null {
@@ -18,9 +20,10 @@ export function parseOutages(body: unknown): OutageLine[] | null {
   if (b.status !== "ready" || !Array.isArray(b.outages)) return null;
   const lines: OutageLine[] = [];
   for (const o of b.outages as unknown[]) {
-    if (typeof o !== "object" || o === null) return null;
+    if (typeof o !== "object" || o === null) continue;
     const r = o as { display_name?: unknown; last_alive_at?: unknown; reason?: unknown };
-    if (typeof r.display_name !== "string" || typeof r.last_alive_at !== "string") return null;
+    if (typeof r.display_name !== "string" || typeof r.last_alive_at !== "string") continue;
+    if (Number.isNaN(Date.parse(r.last_alive_at))) continue;
     lines.push({ displayName: r.display_name, at: r.last_alive_at, reason: r.reason === "not_sending" ? "not_sending" : "stopped" });
   }
   return lines.length === 0 ? null : lines;

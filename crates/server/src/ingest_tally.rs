@@ -87,9 +87,9 @@ pub(crate) fn spawn_hourly(tally: IngestTally) -> HourlyJob {
             let s = tally.take();
             tracing::info!(
                 kind = "ingest_hourly",
-                records = s.records,
-                heartbeats = s.heartbeats,
-                drops = s.drops,
+                records_accepted = s.records,
+                heartbeats_accepted = s.heartbeats,
+                drops_accepted = s.drops,
                 body_too_large = s.body_too_large,
                 "1 時間に受け付けた件数"
             );
@@ -121,14 +121,14 @@ pub(crate) async fn log_body_too_large(
         match length {
             Some(n) => tracing::info!(
                 kind = "body_too_large",
-                route = route,
-                content_length = n,
+                matched_route = route,
+                body_content_length = n,
                 "本文の上限で断った"
             ),
             None => tracing::info!(
                 kind = "body_too_large",
-                route = route,
-                content_length = "unknown",
+                matched_route = route,
+                body_content_length = "unknown",
                 "本文の上限で断った"
             ),
         }

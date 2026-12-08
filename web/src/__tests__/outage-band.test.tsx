@@ -26,8 +26,20 @@ describe("途切れの帯の読み取り", () => {
     expect(parseOutages(ready([item({})]))?.[0]?.reason).toBe("stopped");
   });
 
-  it("形の違う行があれば帯を出さない", () => {
+  it("読める行が無ければ帯を出さない", () => {
     expect(parseOutages(ready([{ display_name: 1 }]))).toBeNull();
+    expect(parseOutages(ready([item({ last_alive_at: "" })]))).toBeNull();
+  });
+
+  it("読めない行は飛ばし、読める行は出す（review/code.md R14）", () => {
+    const lines = parseOutages(ready([{ display_name: 1 }, null, item({ reason: "not_sending" })]));
+    expect(lines).toEqual([{ displayName: "位置", at: "2026-12-08T15:05:00Z", reason: "not_sending" }]);
+  });
+
+  it("日時として読めない時刻の行は飛ばす（頁ごと落とさない。review/code.md R13）", () => {
+    const lines = parseOutages(ready([item({ display_name: "ウィンドウ", last_alive_at: "not-a-date" }), item({})]));
+    expect(lines?.map((l) => l.displayName)).toEqual(["位置"]);
+    expect(() => lines?.map(outageText)).not.toThrow();
   });
 });
 

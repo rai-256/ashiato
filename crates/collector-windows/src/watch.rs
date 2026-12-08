@@ -114,14 +114,46 @@ fn collector_alive(state_dir: &std::path::Path, now: DateTime<Utc>) -> bool {
     }
 }
 
+/// 出していた札 `watch-unreachable` を黙って消す。出していなければ何もしない。消せた（か出していなかった）ら true。
+/// 消せなければ、消す口の本当の失敗の種別をログに残す（届かないことと取り違えない。review/code.md R15）。
+fn dismiss_unreachable(
+    state: &WatchState,
+    toaster: &dyn WatchToaster,
+    log: &mut dyn FnMut(String),
+) -> bool {
+    if !state.notified {
+        return true;
+    }
+    match toaster.dismiss_unreachable() {
+        Ok(()) => true,
+        Err(_) => {
+            log(telemetry::line(
+                "watch_unreachable_dismiss_failed",
+                None,
+                None,
+                // `telemetry::error_kind` は時間切れ以外を全部 `unreachable` と呼ぶので使わない（通知の口の失敗）
+                Some("toast"),
+            ));
+            false
+        }
+    }
+}
+
 /// 1 回の見張り。問い合わせ・通知・時刻を差し替えられる（試験は Linux で走る）。
+///
+/// `autostart_present` は自動起動のスクリプトがいまあるか。**無ければ何もしない** —— 本人がスクリプトを消して
+/// 自動起動を止めた後も、残ったタスクが毎時途切れを鳴らし続けないため（review/code.md R8。design D8（仮））。
 pub fn run_once(
     cfg: &Config,
+    autostart_present: bool,
     query: &dyn OutageQuery,
     toaster: &dyn WatchToaster,
     now: DateTime<Utc>,
     log: &mut dyn FnMut(String),
 ) -> Outcome {
+    if !autostart_present {
+        return Outcome::Idle;
+    }
     let dest_store = destination_gate::Store::new(&cfg.state_dir);
     let dest_state = dest_store.load().unwrap_or_default();
     let pending = destination_gate::pending_in(&cfg.state_dir);
@@ -130,7 +162,13 @@ pub fn run_once(
     }
     let watch_store = WatchStore::new(&cfg.state_dir);
     if collector_alive(&cfg.state_dir, now) {
-        if let Err(e) = watch_store.save(&WatchState::default()) {
+        // 数えはやめる。出していた札も黙って消す（覚えを消すと、後で誰も消さなくなる。review/code.md R7）。
+        // 消せなければ出した覚えだけを残し、次の回に消し直す
+        let state = WatchState {
+            unreachable_since: None,
+            notified: !dismiss_unreachable(&watch_store.load(), toaster, log),
+        };
+        if let Err(e) = watch_store.save(&state) {
             log(telemetry::line(
                 "watch_state_unwritable",
                 None,
@@ -167,19 +205,10 @@ pub fn run_once(
         }
     } else {
         // 届いた。出していた札は黙って消す（消せなければ出した覚えを残して次に消し直す）
-        let dismissed = !state.notified || toaster.dismiss_unreachable().is_ok();
         state = WatchState {
             unreachable_since: None,
-            notified: !dismissed,
+            notified: !dismiss_unreachable(&state, toaster, log),
         };
-        if !dismissed {
-            log(telemetry::line(
-                "watch_unreachable_notice_skipped",
-                None,
-                None,
-                Some("unreachable"),
-            ));
-        }
         let decision = decide_for_watch(&NoticeStore::new(&cfg.state_dir).load(), &result);
         apply_decision(&decision, toaster, &NoticeStore::new(&cfg.state_dir), log);
     }
@@ -239,6 +268,8 @@ mod tests {
     #[derive(Debug, Default)]
     struct FakeToaster {
         events: Mutex<Vec<String>>,
+        /// 札 `watch-unreachable` を消す口を失敗させる（通知を切った Windows の代わり）
+        fail_dismiss: std::sync::atomic::AtomicBool,
     }
 
     impl FakeToaster {
@@ -268,6 +299,9 @@ mod tests {
             Ok(())
         }
         fn dismiss_unreachable(&self) -> anyhow::Result<()> {
+            if self.fail_dismiss.load(std::sync::atomic::Ordering::Relaxed) {
+                anyhow::bail!("toast remove failed");
+            }
             self.events
                 .lock()
                 .unwrap()
@@ -332,7 +366,7 @@ mod tests {
         toaster: &FakeToaster,
         at_time: DateTime<Utc>,
     ) -> Outcome {
-        run_once(cfg, query, toaster, at_time, &mut |_| {})
+        run_once(cfg, true, query, toaster, at_time, &mut |_| {})
     }
 
     #[test]
@@ -501,6 +535,23 @@ mod tests {
     }
 
     #[test]
+    fn ch35_watch_run_without_autostart_script_does_nothing() {
+        // Scenario: 自動起動を外した PC では見張りは何もしない
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config(dir.path());
+        touched(dir.path(), Duration::hours(3));
+        let query = FakeQuery::replying(vec![ready(vec![location()])]);
+        let toaster = FakeToaster::default();
+        let outcome = run_once(&cfg, false, &query, &toaster, now(), &mut |_| {});
+        assert_eq!(outcome, Outcome::Idle);
+        assert!(query.asked().is_empty(), "問い合わせない");
+        assert!(toaster.events().is_empty(), "通知を出さない");
+        // 同じ PC でスクリプトがあれば問い合わせて鳴らす（試験の材料が効いていることの対照）
+        assert_eq!(watch(&cfg, &query, &toaster, now()), Outcome::Queried);
+        assert!(!toaster.events().is_empty());
+    }
+
+    #[test]
     fn ch35_watch_run_waiting_for_destination_answer_does_nothing() {
         // Scenario: 送り先の確認待ちの PC では見張りは何もしない
         let dir = tempfile::tempdir().unwrap();
@@ -547,6 +598,85 @@ mod tests {
             restart + Duration::hours(24) + Duration::minutes(1),
         );
         assert_eq!(toaster.events(), vec!["show_unreachable".to_string()]);
+    }
+
+    /// 出していた届かない通知は、収集アプリが動いているのを見たときも黙って消す（review/code.md R7。
+    /// 覚えだけ消すと、後で誰も消さず通知の一覧に残り続ける）。
+    #[test]
+    fn ch35_watch_run_collector_alive_dismisses_unreachable_notice() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config(dir.path());
+        let query = FakeQuery::replying(vec![OutageResult::Unreachable]);
+        let toaster = FakeToaster::default();
+        let first = now();
+        watch(&cfg, &query, &toaster, first);
+        watch(&cfg, &query, &toaster, first + Duration::hours(25));
+        assert_eq!(toaster.events(), vec!["show_unreachable".to_string()]);
+        let alive = first + Duration::hours(26);
+        Marker::new(dir.path())
+            .touch(alive - Duration::minutes(2))
+            .unwrap();
+        assert_eq!(
+            watch(&cfg, &query, &toaster, alive),
+            Outcome::CollectorAlive
+        );
+        assert_eq!(
+            toaster.events(),
+            vec![
+                "show_unreachable".to_string(),
+                "dismiss_unreachable".to_string()
+            ]
+        );
+        assert_eq!(WatchStore::new(dir.path()).load(), WatchState::default());
+    }
+
+    /// 消せなかったら出した覚えを残して次に消し直し、ログには消す口の失敗として残す（届かないことと取り違えない。
+    /// review/code.md R7・R15）。
+    #[test]
+    fn ch35_watch_run_failed_dismiss_keeps_notified_and_logs_dismiss_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config(dir.path());
+        let toaster = FakeToaster::default();
+        let down = FakeQuery::replying(vec![OutageResult::Unreachable]);
+        let first = now();
+        watch(&cfg, &down, &toaster, first);
+        watch(&cfg, &down, &toaster, first + Duration::hours(25));
+        toaster
+            .fail_dismiss
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        let up = FakeQuery::replying(vec![ready(vec![])]);
+        let mut logs = Vec::new();
+        run_once(
+            &cfg,
+            true,
+            &up,
+            &toaster,
+            first + Duration::hours(26),
+            &mut |l| logs.push(l),
+        );
+        assert!(WatchStore::new(dir.path()).load().notified, "覚えを残す");
+        let line = logs
+            .iter()
+            .find(|l| l.starts_with("kind=watch_unreachable_dismiss_failed "))
+            .unwrap_or_else(|| panic!("{logs:?}"));
+        assert!(line.contains("error=toast"), "{line}");
+        assert!(
+            !logs.iter().any(|l| l.contains("error=unreachable")),
+            "{logs:?}"
+        );
+        // 収集アプリが動いているのを見た回でも、消せなければ覚えを残す
+        let alive = first + Duration::hours(27);
+        Marker::new(dir.path())
+            .touch(alive - Duration::minutes(2))
+            .unwrap();
+        watch(&cfg, &up, &toaster, alive);
+        assert!(WatchStore::new(dir.path()).load().notified);
+        toaster
+            .fail_dismiss
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        watch(&cfg, &up, &toaster, alive + Duration::minutes(1));
+        assert!(!WatchStore::new(dir.path()).load().notified, "次に消し直す");
+        assert_eq!(toaster.events().last().unwrap(), "dismiss_unreachable");
     }
 
     #[test]

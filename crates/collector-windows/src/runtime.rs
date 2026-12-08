@@ -424,6 +424,47 @@ impl<'a> Runtime<'a> {
         self.unsent_notice = Some(notice);
     }
 
+    /// 通知の係を 1 つの差出人でまとめて付ける（本番の `main` の組み立て）。
+    ///
+    /// `main.rs` は `#[cfg(windows)]` の中で Linux の試験が通らないので、配線をここへ置いて試験から同じ経路を通す
+    /// （review/code.md R1: `main` から送れない通知の 1 行を消しても試験が通っていた）。
+    pub fn attach_notices<T>(
+        &mut self,
+        toaster: Arc<T>,
+        outage_query: Arc<dyn crate::outage_notice::OutageQuery>,
+        log: fn(String),
+    ) where
+        T: destination_gate::DestinationToaster
+            + crate::contract_notice::ContractToaster
+            + too_large_notice::TooLargeToaster
+            + unsent_notice::UnsentToaster
+            + crate::channel_notice::ChannelToaster
+            + crate::update_check::Toaster
+            + crate::outage_notice::Toaster
+            + 'static,
+    {
+        let state_dir = self.state_dir.clone();
+        // 未設定の知らせは収集の見回りが 24 時間ごとに出し、設定したら消す（R7）
+        self.set_destination_toaster(toaster.clone());
+        // 「サーバを更新してください」の通知（ST50）。札は途切れの通知と別
+        self.set_contract_notice(ContractNotice::new(toaster.clone()));
+        // 送らずに残している大きな記録の通知（CH34）。札は別
+        self.set_too_large_notice(TooLargeNotice::new(toaster.clone(), &state_dir));
+        // 送れない通知（CH35）。札は別
+        self.set_unsent_notice(UnsentNotice::new(toaster.clone(), &state_dir));
+        // 系統の違いの通知。契約の版の通知とは別の札・状態を持つ
+        self.set_channel_notice(ChannelNotice::new(toaster.clone(), &state_dir));
+        self.set_update_checker(
+            crate::update_check::UpdateChecker::new(&state_dir).with_toaster(toaster.clone()),
+        );
+        self.set_outage_poller(OutagePoller::new(
+            outage_query,
+            toaster,
+            crate::outage_notice::NoticeStore::new(&state_dir),
+            log,
+        ));
+    }
+
     pub fn set_destination_toaster(
         &mut self,
         toaster: Arc<dyn destination_gate::DestinationToaster>,
@@ -1054,6 +1095,15 @@ impl<'a> Runtime<'a> {
     fn send_at(&mut self, now: DateTime<Utc>) {
         let log = self.log;
         let mut log = |line: String| log(line);
+        // 積んだ時刻の控えが書けなくなったら 1 回だけ残す（控えの無い行は送れない通知の時刻に入らない。review/code.md R3）
+        if self.events.take_enqueued_failure() {
+            log(telemetry::line(
+                "enqueued_ledger_unwritable",
+                None,
+                None,
+                Some("io"),
+            ));
+        }
         let pending = self.pending_count();
         if !self.destination_enabled {
             log(telemetry::line(
@@ -1077,6 +1127,8 @@ impl<'a> Runtime<'a> {
         let answer = read_contract_answer(&contract_reply);
         if let Some(server) = channel {
             if server != self.channel {
+                // 記録を送らない間も、出ていた送れない通知は残さない（送り先の確認待ちと同じく消す。review/code.md R12）
+                self.unsent_check(now, true, &mut log);
                 if self.channel_mismatch_logged != Some(server) {
                     log(telemetry::line(
                         "channel_mismatch",
@@ -1688,6 +1740,8 @@ mod tests {
     struct Ch35Server {
         handler: RefCell<Ch35Handler>,
         down: std::cell::Cell<bool>,
+        /// `/contract` の答えに載せる系統（`None` なら載せない）
+        channel: std::cell::Cell<Option<Channel>>,
         /// 記録の送信で受け取った識別子（束ごと）
         seen: RefCell<Vec<Vec<String>>>,
     }
@@ -1703,6 +1757,7 @@ mod tests {
             Self {
                 handler: RefCell::new(Box::new(handler)),
                 down: std::cell::Cell::new(false),
+                channel: std::cell::Cell::new(None),
                 seen: RefCell::default(),
             }
         }
@@ -1720,7 +1775,11 @@ mod tests {
                     r#"{{"contract_version":{}}}"#,
                     crate::contract::CONTRACT_VERSION
                 ),
-                headers: Default::default(),
+                headers: self
+                    .channel
+                    .get()
+                    .map(|c| [("Ashiato-Channel".to_string(), c.as_str().to_string())].into())
+                    .unwrap_or_default(),
             })
         }
         fn post(&self, path: &str, body: &str, _version: u32) -> anyhow::Result<Reply> {
@@ -1786,6 +1845,163 @@ mod tests {
 
     fn ch35_attach(rt: &mut Runtime, cfg: &Config, toasts: &Arc<Ch35Unsent>) {
         rt.set_unsent_notice(UnsentNotice::new(toasts.clone(), &cfg.state_dir));
+    }
+
+    /// 本番の組み立て（`attach_notices`）に渡す、全部の札を受ける偽の差出人。札ごとに出した文面を覚える。
+    #[derive(Debug, Default)]
+    struct Ch35AllToaster {
+        shown: std::sync::Mutex<Vec<(&'static str, String)>>,
+    }
+
+    impl Ch35AllToaster {
+        fn push(&self, tag: &'static str, xml: &str) -> anyhow::Result<()> {
+            self.shown.lock().unwrap().push((tag, xml.to_string()));
+            Ok(())
+        }
+        fn of(&self, tag: &str) -> Vec<String> {
+            self.shown
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(t, _)| *t == tag)
+                .map(|(_, x)| x.clone())
+                .collect()
+        }
+    }
+
+    impl destination_gate::DestinationToaster for Ch35AllToaster {
+        fn show_destination(
+            &self,
+            _: destination_gate::NoticeKind,
+            message: &str,
+        ) -> anyhow::Result<()> {
+            self.push("destination", message)
+        }
+        fn show_destination_hold(&self, message: &str) -> anyhow::Result<()> {
+            self.push("destination-hold", message)
+        }
+        fn show_setup(&self) -> anyhow::Result<()> {
+            self.push("setup", "")
+        }
+        fn dismiss_setup(&self) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+    impl crate::contract_notice::ContractToaster for Ch35AllToaster {
+        fn show_contract(&self, xml: &str) -> anyhow::Result<()> {
+            self.push("contract", xml)
+        }
+        fn dismiss_contract(&self) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+    impl too_large_notice::TooLargeToaster for Ch35AllToaster {
+        fn show_too_large(&self, xml: &str) -> anyhow::Result<()> {
+            self.push("too-large", xml)
+        }
+    }
+    impl unsent_notice::UnsentToaster for Ch35AllToaster {
+        fn show_unsent(&self, xml: &str) -> anyhow::Result<()> {
+            self.push("unsent", xml)
+        }
+        fn dismiss_unsent(&self) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+    impl crate::channel_notice::ChannelToaster for Ch35AllToaster {
+        fn show_channel(&self, xml: &str) -> anyhow::Result<()> {
+            self.push("channel", xml)
+        }
+        fn dismiss_channel(&self) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+    impl crate::update_check::Toaster for Ch35AllToaster {
+        fn show_update(&self, xml: &str, _: &str) -> anyhow::Result<()> {
+            self.push("update", xml)
+        }
+    }
+    impl crate::outage_notice::Toaster for Ch35AllToaster {
+        fn show(&self, xml: &str, _: bool) -> anyhow::Result<()> {
+            self.push("outage", xml)
+        }
+        fn dismiss(&self) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// 途切れの無いサーバ（本番の組み立ての途切れの問い合わせ係に渡す）。
+    #[derive(Debug)]
+    struct Ch35NoOutage;
+    impl crate::outage_notice::OutageQuery for Ch35NoOutage {
+        fn fetch(&self, _: &str) -> crate::outage_notice::OutageResult {
+            crate::outage_notice::OutageResult::Ready(Vec::new())
+        }
+    }
+
+    fn ch35_attach_production(rt: &mut Runtime, toasts: &Arc<Ch35AllToaster>) {
+        rt.attach_notices(toasts.clone(), Arc::new(Ch35NoOutage), |_| {});
+    }
+
+    /// 本番の組み立て（`main` が呼ぶ `attach_notices`）で、送れない通知（札 `unsent`）が出る
+    /// （review/code.md R1。組み立てから送れない通知の係を外すとここが落ちる）。
+    // Scenario: 届かない送り先では理由が「サーバに届きません」になる
+    #[test]
+    fn ch35_unsent_runtime_production_wiring_shows_unsent() {
+        let (cfg, _tmp) = cfg();
+        let at = ch35_base();
+        ch35_seed_rows(&cfg, &[(CH35_SRC, Some(at))]);
+        let server = Ch35Server::new(|_| Ok(ch35_status(503)));
+        let reference = FixedReference::new(t(0));
+        let toasts = Arc::new(Ch35AllToaster::default());
+        let mut rt = ch35_rt(&cfg, &server, &reference);
+        ch35_attach_production(&mut rt, &toasts);
+        rt.send_at(at + Duration::minutes(1)); // 一度は答えをもらう
+        server.down.set(true);
+        rt.send_at(at + Duration::hours(6) + Duration::minutes(1));
+        let shown = toasts.of("unsent");
+        assert_eq!(shown.len(), 1, "{:?}", toasts.shown.lock().unwrap());
+        assert!(shown[0].contains("サーバに届きません"), "{}", shown[0]);
+    }
+
+    /// 本番の送る間隔（5 分ごと）で、どの要求にも 413 を返す送り先に少ない記録が詰まったとき、知らせるのは
+    /// CH34 の送らない記録の通知（札 `too-large`）で、札 `unsent` は出ない（本人の答え Q6 で印の行は時刻から外れる）。
+    /// review/code.md R5・design D6（仮）・D16。
+    #[test]
+    fn ch35_unsent_runtime_few_413_rows_at_production_interval_tell_by_too_large() {
+        let (cfg, _tmp) = cfg();
+        let at = ch35_base();
+        ch35_seed_rows(
+            &cfg,
+            &[
+                (CH35_SRC, Some(at)),
+                (CH35_SRC, Some(at)),
+                (CH35_SRC, Some(at)),
+            ],
+        );
+        let server = Ch35Server::new(ch35_413);
+        let reference = FixedReference::new(t(0));
+        let toasts = Arc::new(Ch35AllToaster::default());
+        let mut rt = ch35_rt(&cfg, &server, &reference);
+        let clock = ch35_clock(&mut rt, at.timestamp() as u64);
+        ch35_attach_production(&mut rt, &toasts);
+        let step = Duration::seconds(SEND_INTERVAL_SEC);
+        let mut now = at;
+        while now <= at + Duration::hours(7) {
+            clock.store(now.timestamp() as u64, std::sync::atomic::Ordering::Relaxed);
+            rt.send_at(now);
+            now += step;
+        }
+        assert_eq!(
+            toasts.of("unsent").len(),
+            0,
+            "印の付いた行は最も古い未送信の時刻から外れる（Q6）"
+        );
+        let too_large = toasts.of("too-large");
+        // 印が付くたびに件数を出し直す（CH34 の決め方）。最後は 3 件
+        assert!(!too_large.is_empty(), "{:?}", toasts.shown.lock().unwrap());
+        let last = too_large.last().unwrap();
+        assert!(last.contains("3 件の記録が大きすぎて送れません"), "{last}");
     }
 
     fn ch35_rt<'a>(
@@ -1867,6 +2083,27 @@ mod tests {
         rt.send_at(at + Duration::hours(7));
         assert_eq!(toasts.count(), 1, "7 時間後には新しく出ない");
         assert_eq!(toasts.dismissed(), 0);
+    }
+
+    /// 送れない通知が出た後、サーバの系統が PC と違って記録を送らない間は、通知を残さず黙って消す
+    /// （送り先の確認待ちと同じ。review/code.md R12）。
+    #[test]
+    fn ch35_unsent_runtime_channel_mismatch_dismisses_the_notice() {
+        let (cfg, _tmp) = cfg();
+        let at = ch35_base();
+        ch35_seed_rows(&cfg, &[(CH35_SRC, Some(at))]);
+        let server = Ch35Server::new(ch35_413);
+        let reference = FixedReference::new(t(0));
+        let toasts = Arc::new(Ch35Unsent::default());
+        let mut rt = ch35_rt(&cfg, &server, &reference);
+        ch35_attach(&mut rt, &cfg, &toasts);
+        rt.send_at(at + Duration::hours(6) + Duration::minutes(1));
+        assert_eq!(toasts.count(), 1);
+        assert_eq!(toasts.dismissed(), 0);
+        server.channel.set(Some(Channel::Dev));
+        rt.send_at(at + Duration::hours(7));
+        assert_eq!(toasts.dismissed(), 1, "系統が違う間は出ていた通知を消す");
+        assert_eq!(toasts.count(), 1, "新しく出さない");
     }
 
     // Scenario: 届かない送り先では理由が「サーバに届きません」になる
@@ -1962,6 +2199,33 @@ mod tests {
         ch35_attach(&mut rt, &cfg, &toasts);
         rt.send_at(now);
         assert_eq!(toasts.count(), 0);
+    }
+
+    /// 積んだ時刻の控えが書けないと、送る契機のログに 1 回だけ残る（review/code.md R3。黙って知らせが出なくならない）。
+    #[test]
+    fn ch35_unsent_runtime_unwritable_enqueued_ledger_is_logged_once() {
+        let (cfg, _tmp) = cfg();
+        let at = ch35_base();
+        ch35_seed_rows(&cfg, &[(CH35_SRC, Some(at))]);
+        let server = Ch35Server::new(ch35_413);
+        let reference = FixedReference::new(t(0));
+        let mut rt = ch35_rt(&cfg, &server, &reference);
+        // 控えの置き場を directory にして追記を失敗させる（権限の拒否・ディスクの失敗の代わり）
+        let enq = cfg.state_dir.join("outbox.enq.jsonl");
+        std::fs::remove_file(&enq).unwrap();
+        std::fs::create_dir(&enq).unwrap();
+        let _ = take_captured_logs();
+        ch35_add_rows(&mut rt, 2, at);
+        rt.send_at(at + Duration::minutes(1));
+        ch35_add_rows(&mut rt, 1, at);
+        rt.send_at(at + Duration::minutes(6));
+        let logs = take_captured_logs();
+        let hits: Vec<&String> = logs
+            .iter()
+            .filter(|l| l.starts_with("kind=enqueued_ledger_unwritable "))
+            .collect();
+        assert_eq!(hits.len(), 1, "書けない間は 1 回だけ: {logs:?}");
+        assert!(hits[0].contains("error=io"), "{}", hits[0]);
     }
 
     // Scenario: 起こした直後は送りを試してから数える

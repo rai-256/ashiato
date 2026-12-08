@@ -89,7 +89,12 @@ async fn ch35_log_hourly_row_is_written_even_without_requests() {
     one_hour_passes().await;
     let rows = captured.lines_of("ingest_hourly");
     assert_eq!(rows.len(), 1, "{rows:?}");
-    for f in ["records=0", "heartbeats=0", "drops=0", "body_too_large=0"] {
+    for f in [
+        "records_accepted=0",
+        "heartbeats_accepted=0",
+        "drops_accepted=0",
+        "body_too_large=0",
+    ] {
         assert!(rows[0].contains(f), "{f} が無い: {}", rows[0]);
     }
 }
@@ -137,7 +142,11 @@ async fn ch35_log_hourly_row_shows_accepted_counts() {
     one_hour_passes().await;
     let rows = captured.lines_of("ingest_hourly");
     assert_eq!(rows.len(), 1, "{rows:?}");
-    for f in ["records=3", "heartbeats=2", "drops=0"] {
+    for f in [
+        "records_accepted=3",
+        "heartbeats_accepted=2",
+        "drops_accepted=0",
+    ] {
         assert!(rows[0].contains(f), "{f} が無い: {}", rows[0]);
     }
 
@@ -145,7 +154,7 @@ async fn ch35_log_hourly_row_shows_accepted_counts() {
     one_hour_passes().await;
     let rows = captured.lines_of("ingest_hourly");
     assert_eq!(rows.len(), 2);
-    assert!(rows[1].contains("records=0") && rows[1].contains("heartbeats=0"));
+    assert!(rows[1].contains("records_accepted=0") && rows[1].contains("heartbeats_accepted=0"));
 }
 
 const THREE_MB: usize = 3 * 1024 * 1024;
@@ -188,9 +197,9 @@ async fn ch35_log_body_refusal_is_logged_with_route_and_size() {
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
     let rows = captured.lines_of("body_too_large");
     assert_eq!(rows.len(), 1, "{rows:?}");
-    assert!(rows[0].contains("route=\"/ingest\""), "{}", rows[0]);
+    assert!(rows[0].contains("matched_route=\"/ingest\""), "{}", rows[0]);
     assert!(
-        rows[0].contains(&format!("content_length={len}")),
+        rows[0].contains(&format!("body_content_length={len}")),
         "{}",
         rows[0]
     );

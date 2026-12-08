@@ -33,7 +33,11 @@ class Ch35HeartbeatUnsentTest {
             .toIngestRequest(id, "user-1", "device-1", ZoneId.of("Asia/Tokyo"))
             .copy(logicalSource = source)
 
-    private fun beat(source: String = LOGICAL_SOURCE, held: Set<String> = emptySet(), withUnsent: Boolean = true): HeartbeatRequest {
+    private fun beat(
+        source: String = LOGICAL_SOURCE,
+        held: Set<String> = emptySet(),
+        withUnsent: Boolean = true,
+    ): HeartbeatRequest {
         val beats = testHeartbeatOutbox(tmp.newFolder())
         val counters = AttemptCounters(now = { emittedAt }, intervalMs = FIX_INTERVAL_MS)
         HeartbeatEmitter(
@@ -94,8 +98,9 @@ class Ch35HeartbeatUnsentTest {
         val before = beat(withUnsent = false)
         val after = beat()
 
+        val json = Json { encodeDefaults = true }
         fun keys(r: HeartbeatRequest) =
-            Json.parseToJsonElement(Json { encodeDefaults = true }.encodeToString(HeartbeatRequest.serializer(), r)).jsonObject.keys.toList()
+            Json.parseToJsonElement(json.encodeToString(HeartbeatRequest.serializer(), r)).jsonObject.keys.toList()
         assertEquals(keys(before), keys(after))
         assertEquals(1, after.contractVersion)
         assertEquals(1, CONTRACT_VERSION)
@@ -126,7 +131,17 @@ class Ch35HeartbeatUnsentTest {
             SegmentStore(File(st.dir, "missing"), MediaMissingReport.serializer(), st.unreadable, st.log),
             st.age::now,
         )
-        missing.add(MediaMissingReport("m1", "user-1", "device-1", "c01-photo", "a".repeat(64), "file_gone", "2026-12-02T12:00:00Z"))
+        missing.add(
+            MediaMissingReport(
+                "m1",
+                "user-1",
+                "device-1",
+                "c01-photo",
+                "a".repeat(64),
+                "file_gone",
+                "2026-12-02T12:00:00Z",
+            ),
+        )
         st.clock.advance(3 * day)
 
         val raw = raw(beat(source = "c01-photo"))
