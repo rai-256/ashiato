@@ -89,6 +89,7 @@
   PC は、`runtime_windows.rs` で本物の組み立て（`main` の経路）が札 `unsent` を出すことを 1 本見る。または組み立てを `main.rs` から試験できる関数へ移し、Linux で見る
 - 処置: fixed 7.2 —— PC: 通知の係の配線を `main.rs` から `Runtime::attach_notices`（`runtime.rs`）へ移し、`main` はそれを呼ぶだけにした。試験 `ch35_unsent_runtime_production_wiring_shows_unsent` が全部の札を受ける偽の差出人で同じ経路を通る（`attach_notices` から送れない通知の 1 行を外すと落ちることを確かめた）。携帯: `Ch35LocationServiceUnsentTest` が本物の `LocationService` を起こし、位置の生存信号の原文に `unsent_records`・`unsent_oldest_enqueued_at` があることを見る（`LocationService.kt` の配線を `unsent = null` にすると落ちることを確かめた）
 - 判定: ADDRESSED（re-review 1 @eac0995d67f4e4fd79ee4ceaacc466a5fb8cf2b7）
+- 判定: ADDRESSED（re-review 2 @86ccea1bd7495b5af714a80dc6f23b44f33e8bc7）
 
 ## R2. 書き換え禁止の検査は、新しい 2 列（`unsent_records`・`unsent_oldest_enqueued_at`）を見ていない
 - 成果物: `tools/check-immutable.sh:178` / `migrations/202612081200_heartbeat_unsent.sql`
@@ -116,6 +117,7 @@
 - 提案: 追記の失敗を `telemetry::line("enqueued_ledger_unwritable", …)` で 1 回ログに残す。控えの追記も、行と同じく `sync_data` する
 - 処置: fixed D7 —— 控えの追記を行と同じく `sync_data` し、書けなくなったら `Outbox::take_enqueued_failure` が 1 回だけ知らせ、送る契機が `kind=enqueued_ledger_unwritable error=io` をログに出す（`outbox.rs`・`runtime.rs`）。design D7（仮）に書き、反転条件の気づき方にこのログを足した。試験 `ch35_unsent_runtime_unwritable_enqueued_ledger_is_logged_once`（控えの置き場を directory にして、2 回の契機で 1 行だけ）
 - 判定: ADDRESSED（re-review 1 @eac0995d67f4e4fd79ee4ceaacc466a5fb8cf2b7）
+- 判定: ADDRESSED（re-review 2 @86ccea1bd7495b5af714a80dc6f23b44f33e8bc7）
 
 ## R4. 見張りの通しの試験（9.3）は一度も走っておらず、4 本の Scenario の印の先はその試験だけ
 - 成果物: `crates/collector-windows/tests/runtime_windows.rs:2017`（`ch35_watch_probe_`）・`:2454-2612`（`ch35_watch_win_`）/ tasks.md 1.2・9.3 / design D8（仮）
@@ -201,6 +203,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D8 —— 見張りが収集アプリが動いているのを見た回も、出していた札 `watch-unreachable` を黙って消す（消せなければ `notified` を残して次の回に消し直す）。`watch.rs` の `dismiss_unreachable` に寄せた。試験 `ch35_watch_run_collector_alive_dismisses_unreachable_notice`・`ch35_watch_run_failed_dismiss_keeps_notified_and_logs_dismiss_failure`。design D8・D13 の表と spec の見張りの Requirement（「収集アプリが動いているのを見たときも…その通知を音を鳴らさずに消す」）を合わせた
 - 判定: ADDRESSED（re-review 1 @eac0995d67f4e4fd79ee4ceaacc466a5fb8cf2b7）
+- 判定: ADDRESSED（re-review 2 @86ccea1bd7495b5af714a80dc6f23b44f33e8bc7）
 
 ## R8. The hourly watch task is registered but nothing in production ever removes it. watch_task::delete_command is called only from tests/runtime_windows.rs. Deleting the startup script (which docs and the script itself describe as the way to stop autostart) leaves `schtasks` running `<exe> watch` every hour. Fix: unregister the task on every path that removes or disables autostart, or make the watch check that the startup script exists and stay Idle when it does not.
 - 成果物: crates/collector-windows/src/autostart.rs:152
@@ -265,6 +268,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 9.1 —— 消す口の失敗は別の種別 `kind=watch_unreachable_dismiss_failed error=toast` で出す（`telemetry::error_kind` は時間切れ以外を全部 `unreachable` と呼ぶので、提案のとおりに使うと同じ取り違えが残る）。試験 `ch35_watch_run_failed_dismiss_keeps_notified_and_logs_dismiss_failure` が `error=unreachable` の行が無いことも見る
 - 判定: ADDRESSED（re-review 1 @eac0995d67f4e4fd79ee4ceaacc466a5fb8cf2b7）
+- 判定: ADDRESSED（re-review 2 @86ccea1bd7495b5af714a80dc6f23b44f33e8bc7）
 
 ## R16. OUTAGE_WARMUP_SEC=0 is set for the shared e2e server, so every spec now gets live /outages judgments, and the new OutageBand (role=status, on every page) can appear above the header in specs unrelated to CH35. Fix: set warmup 0 only for the CH35 spec's own server, or confirm that seeded data in other specs never produces an outage.
 - 成果物: web/playwright.config.ts:61
@@ -273,6 +277,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 11.2 —— 共有の e2e サーバ（`playwright.config.ts`）から `OUTAGE_WARMUP_SEC=0` を外し、判定の待ちを既定に戻した。`ch35-outage-band.spec.ts` は待ち 0 の自分のサーバ（同じ DB・`tools/settings-server.sh`）を describe の beforeAll で起こし、そこへログインして確かめる。既定の対象の位置は共有の DB で途切れに当たる（この spec の「途切れの帯は稼働状況の頁にも出る」が何も足さずに位置の帯を出す）ので、待ち 0 のままだとほかの spec の全頁に帯が出うる
 - 判定: ADDRESSED（re-review 1 @eac0995d67f4e4fd79ee4ceaacc466a5fb8cf2b7）
+- 判定: ADDRESSED（re-review 2 @86ccea1bd7495b5af714a80dc6f23b44f33e8bc7）
 
 ## final review（a485101..184a4fd）
 
@@ -282,6 +287,7 @@
 - kind: technical
 - 提案: `unreachable_xml(since, offset_min)` にして `state.unreachable_since` を端末の時刻帯の `MM/DD HH:mm` で入れる（`unsent_notice::message` と同じ書き方）。題を「サーバに届きません」にする。Scenario「見張りはサーバに 24 時間届かないと 1 回知らせる」（watch.rs:447）の試験で、出た XML の題と本文の字面（日時を含む）を固定する
 - 処置: fixed 9.1 —— 題を「サーバに届きません」に、本文を `unreachable_body(since, offset_min)`（「<最初に届かなかった日時> から届いていません。記録が止まっていないか確かめてください」。日時は端末の時刻帯の `MM/DD HH:mm`、`unsent_notice::message` と同じ書き方）にした。`run_once` が端末の時刻帯の差（分）を受け取り、`main.rs` が `chrono::Local` から渡す。Scenario「見張りはサーバに 24 時間届かないと 1 回知らせる」の試験 `ch35_watch_run_unreachable_for_24_hours_notifies_once` が、出た XML の題と本文の字面（最初に届かなかった時刻を含む）を固定する
+- 判定: ADDRESSED（re-review 2 @86ccea1bd7495b5af714a80dc6f23b44f33e8bc7）
 
 ## R18. 呼び出し元の無い公開関数 `Outbox::oldest_enqueued`（中で `Utc::now()` を呼ぶ版）が残っている
 - 成果物: crates/collector-windows/src/outbox.rs:123
@@ -289,6 +295,7 @@
 - kind: technical
 - 提案: 消すか `#[cfg(test)]` にする
 - 処置: fixed 6.1 —— `Outbox::oldest_enqueued`（中で `Utc::now()` を呼ぶ版）を消し、説明を `oldest_enqueued_at` に移した。呼び出し元は試験を含めて 0 件だった
+- 判定: ADDRESSED（re-review 2 @86ccea1bd7495b5af714a80dc6f23b44f33e8bc7）
 
 ## R19. CH35 の縦串の 1 段目が `c02-window` に絞っておらず、冒頭の注釈が実際（サーバを起こし直す）と違う
 - 成果物: tools/smoke.d/202612091200_ch35-unsent.sh:27
@@ -296,6 +303,7 @@
 - kind: technical
 - 提案: 1 段目を `select(.reason == "not_sending" and .logical_source == "c02-window")`（返る欄の名に合わせる）に絞る。:3 の注釈を「待ち 0 で起こし直したサーバに送る」に直す
 - 処置: fixed 12.1 —— 1 段目と 2 段目の jq を `select(.reason == "not_sending" and .logical_source == "c02-window")` に絞り（応答の欄は `OutageItem.logical_source`）、冒頭の注釈を「判定の待ちを 0 にして起こし直したサーバに」に直した
+- 判定: ADDRESSED（re-review 2 @86ccea1bd7495b5af714a80dc6f23b44f33e8bc7）
 
 ## R20. 共有の e2e サーバは判定の待ち（既定 30 分）に戻ったが、e2e 全体が待ちを超えると後半の spec の全頁に途切れの帯が出うる
 - 成果物: web/e2e/ch35-outage-band.spec.ts
@@ -303,3 +311,4 @@
 - kind: technical
 - 提案: CI の e2e 全体の所要時間が待ちより十分短いことを確かめ、足りなければ共有のサーバの待ちを長く取る。または spec の注釈にこの前提を書く
 - 処置: fixed 11.2 —— 共有の e2e サーバの判定の待ちを 1 日（`OUTAGE_WARMUP_SEC=86400`）にして、e2e の間は判定させない。手元の e2e 全体は 356 本で 10.1 分（既定の 30 分には収まるが、CI の混み具合で伸びる余地を残さない）。`ch35-outage-band.spec.ts` は判定させる試験を待ち 0 の自分のサーバで、「判定を待っている間」を既定の待ちの別のサーバで確かめるので影響しない。両ファイルの注釈に前提を書いた
+- 判定: ADDRESSED（re-review 2 @86ccea1bd7495b5af714a80dc6f23b44f33e8bc7）
