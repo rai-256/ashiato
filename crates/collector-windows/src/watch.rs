@@ -34,9 +34,8 @@ pub const WATCH_ALIVE_WITHIN: Duration = Duration::minutes(10);
 /// サーバにこれを超えて届かなければ知らせる（本人の決定の値）。
 pub const WATCH_UNREACHABLE_AFTER: Duration = Duration::hours(24);
 
-const UNREACHABLE_TITLE: &str = "サーバに届いていません";
-const UNREACHABLE_BODY: &str =
-    "収集アプリが止まっていて、24 時間以上サーバにも届いていません。送り先とネットワークを確かめてください";
+/// 題と本文は spec の SHALL と design D11（仮）の表のとおり（review/code.md R17）。
+const UNREACHABLE_TITLE: &str = "サーバに届きません";
 
 /// 見張りの通知の口。途切れの通知（札 `outage`）に加えて、札 `watch-unreachable` を出し・消す。
 pub trait WatchToaster: Toaster {
@@ -44,10 +43,21 @@ pub trait WatchToaster: Toaster {
     fn dismiss_unreachable(&self) -> anyhow::Result<()>;
 }
 
-/// 札 `watch-unreachable` のトーストの XML。**押しても画面を開かない**。
-pub fn unreachable_xml() -> String {
+/// 札 `watch-unreachable` の本文。`since` は最初に届かなかった時刻で、端末の時刻帯の `MM/DD HH:mm` で書く
+/// （`unsent_notice::message` と同じ書き方）。
+pub fn unreachable_body(since: DateTime<Utc>, offset_min: i32) -> String {
+    let local = since + Duration::minutes(i64::from(offset_min));
     format!(
-        r#"<toast><visual><binding template="ToastGeneric"><text>{UNREACHABLE_TITLE}</text><text>{UNREACHABLE_BODY}</text></binding></visual></toast>"#
+        "{} から届いていません。記録が止まっていないか確かめてください",
+        local.format("%m/%d %H:%M")
+    )
+}
+
+/// 札 `watch-unreachable` のトーストの XML。**押しても画面を開かない**。
+pub fn unreachable_xml(since: DateTime<Utc>, offset_min: i32) -> String {
+    let body = unreachable_body(since, offset_min);
+    format!(
+        r#"<toast><visual><binding template="ToastGeneric"><text>{UNREACHABLE_TITLE}</text><text>{body}</text></binding></visual></toast>"#
     )
 }
 
@@ -140,6 +150,7 @@ fn dismiss_unreachable(
 }
 
 /// 1 回の見張り。問い合わせ・通知・時刻を差し替えられる（試験は Linux で走る）。
+/// `offset_min` は端末の時刻帯の UTC との差（分）。届かない通知の日時に使う。
 ///
 /// `autostart_present` は自動起動のスクリプトがいまあるか。**無ければ何もしない** —— 本人がスクリプトを消して
 /// 自動起動を止めた後も、残ったタスクが毎時途切れを鳴らし続けないため（review/code.md R8。design D8（仮））。
@@ -149,6 +160,7 @@ pub fn run_once(
     query: &dyn OutageQuery,
     toaster: &dyn WatchToaster,
     now: DateTime<Utc>,
+    offset_min: i32,
     log: &mut dyn FnMut(String),
 ) -> Outcome {
     if !autostart_present {
@@ -185,7 +197,7 @@ pub fn run_once(
     if result == OutageResult::Unreachable {
         let since = *state.unreachable_since.get_or_insert(now);
         if !state.notified && now - since > WATCH_UNREACHABLE_AFTER {
-            match toaster.show_unreachable(&unreachable_xml()) {
+            match toaster.show_unreachable(&unreachable_xml(since, offset_min)) {
                 Ok(()) => {
                     state.notified = true;
                     log(telemetry::line(
@@ -270,11 +282,16 @@ mod tests {
         events: Mutex<Vec<String>>,
         /// 札 `watch-unreachable` を消す口を失敗させる（通知を切った Windows の代わり）
         fail_dismiss: std::sync::atomic::AtomicBool,
+        /// 札 `watch-unreachable` に渡された XML
+        unreachable_xml: Mutex<Vec<String>>,
     }
 
     impl FakeToaster {
         fn events(&self) -> Vec<String> {
             self.events.lock().unwrap().clone()
+        }
+        fn unreachable_xml(&self) -> Vec<String> {
+            self.unreachable_xml.lock().unwrap().clone()
         }
     }
 
@@ -294,8 +311,9 @@ mod tests {
     }
 
     impl WatchToaster for FakeToaster {
-        fn show_unreachable(&self, _xml: &str) -> anyhow::Result<()> {
+        fn show_unreachable(&self, xml: &str) -> anyhow::Result<()> {
             self.events.lock().unwrap().push("show_unreachable".into());
+            self.unreachable_xml.lock().unwrap().push(xml.to_string());
             Ok(())
         }
         fn dismiss_unreachable(&self) -> anyhow::Result<()> {
@@ -366,7 +384,7 @@ mod tests {
         toaster: &FakeToaster,
         at_time: DateTime<Utc>,
     ) -> Outcome {
-        run_once(cfg, true, query, toaster, at_time, &mut |_| {})
+        run_once(cfg, true, query, toaster, at_time, 540, &mut |_| {})
     }
 
     #[test]
@@ -461,6 +479,17 @@ mod tests {
             first + Duration::hours(24) + Duration::minutes(1),
         );
         assert_eq!(toaster.events(), vec!["show_unreachable".to_string()]);
+        // 題と本文の字面（spec の SHALL）。日時は最初に届かなかった時刻（2026-12-10T12:00Z）を端末の時刻帯（+9 時間）で
+        assert_eq!(
+            toaster.unreachable_xml(),
+            vec![concat!(
+                r#"<toast><visual><binding template="ToastGeneric">"#,
+                "<text>サーバに届きません</text>",
+                "<text>12/10 21:00 から届いていません。記録が止まっていないか確かめてください</text>",
+                "</binding></visual></toast>"
+            )
+            .to_string()]
+        );
         watch(&cfg, &query, &toaster, first + Duration::hours(25));
         assert_eq!(toaster.events().len(), 1, "出し直さない");
     }
@@ -542,7 +571,7 @@ mod tests {
         touched(dir.path(), Duration::hours(3));
         let query = FakeQuery::replying(vec![ready(vec![location()])]);
         let toaster = FakeToaster::default();
-        let outcome = run_once(&cfg, false, &query, &toaster, now(), &mut |_| {});
+        let outcome = run_once(&cfg, false, &query, &toaster, now(), 540, &mut |_| {});
         assert_eq!(outcome, Outcome::Idle);
         assert!(query.asked().is_empty(), "問い合わせない");
         assert!(toaster.events().is_empty(), "通知を出さない");
@@ -652,6 +681,7 @@ mod tests {
             &up,
             &toaster,
             first + Duration::hours(26),
+            540,
             &mut |l| logs.push(l),
         );
         assert!(WatchStore::new(dir.path()).load().notified, "覚えを残す");
@@ -743,7 +773,7 @@ mod tests {
 
     #[test]
     fn ch35_watch_run_unreachable_xml_has_no_secrets() {
-        let xml = unreachable_xml();
+        let xml = unreachable_xml(now(), 540);
         assert!(xml.contains(UNREACHABLE_TITLE));
         assert!(!xml.contains("launch="), "押しても画面を開かない");
     }

@@ -9,8 +9,9 @@ import { expect, test, type Page } from "@playwright/test";
  * 途切れの状態は DB で作る: 判定の対象の印（`outage_target`）を試験ごとに絞り、PC のウィンドウに「いま生きていて、
  * 古い未送信を持つ」生存信号を足す（生存信号は消せない行なので、毎回別の内容にして足す）。
  * 途切れを判定させる試験は、`OUTAGE_WARMUP_SEC=0` で起こした**この spec だけのサーバ**（同じ DB）を使う。
- * 共有のサーバ（playwright.config.ts）は既定の待ちのままにする —— 0 にすると、既定の対象の位置が途切れに当たり、
- * ほかの spec の全頁に帯が出る（review/code.md R16）。「判定を待っている間」は既定の待ちで起こした別のサーバを使う。
+ * 共有のサーバ（playwright.config.ts）は待ちを 1 日にして e2e の間は判定させない —— 判定させると、既定の対象の位置が
+ * 途切れに当たり、ほかの spec の全頁に帯が出る（review/code.md R16・R20。既定の 30 分でも e2e 全体がそれを超えれば出る）。
+ * 「判定を待っている間」は既定の待ちで起こした別のサーバを使う。
  */
 
 declare const process: { env: Record<string, string | undefined> };

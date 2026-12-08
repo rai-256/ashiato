@@ -153,6 +153,8 @@ fn run_watch(
         &query,
         &toaster,
         chrono::Utc::now(),
+        // 端末の時刻帯（届かない通知の日時に使う）
+        chrono::Local::now().offset().local_minus_utc() / 60,
         &mut |line| {
             // log-ok: 渡されるのは telemetry::line の行だけ（件数・種別しか受け取らない組み立て）
             tracing::info!("{line}")

@@ -57,9 +57,15 @@ export default defineConfig({
     // 立てる —— 立っているものを使うと、DB を作り直さずに溜まった状態で測ってしまう
     reuseExistingServer: !process.env.CI && !process.env.HARNESS_VERIFY,
     // 書き出しの進み具合の Scenario が見えるよう、表ごとに 400 ms 待たせる（e2e だけ。確認バッチの run.sh には渡さない。ST33 R19）
-    // 途切れの判定の待ち（OUTAGE_WARMUP_SEC）は既定のまま。0 にすると既定の対象の位置が途切れに当たり、ほかの spec の全頁に
-    // 途切れの帯が出る（review/code.md R16）。途切れの帯の e2e（CH35）は、待ち 0 の自分のサーバを同じ DB で起こす
-    env: { ASHIATO_EXPORT_SELFTEST_DELAY_MS: "400", ASHIATO_UPDATER_DIR: UPDATER_DIR },
+    // 途切れの判定の待ち（OUTAGE_WARMUP_SEC）は 1 日にして、共有のサーバには e2e の間ずっと判定させない。既定の対象の位置は
+    // 共有の DB で途切れに当たるので、判定させるとほかの spec の全頁に途切れの帯が出る（review/code.md R16）。既定（30 分）の
+    // ままでも、e2e 全体が 30 分を超えれば後半の spec で同じことが起きる（R20）。途切れの帯の e2e（CH35）は、待ち 0 の
+    // 自分のサーバを同じ DB で起こす
+    env: {
+      ASHIATO_EXPORT_SELFTEST_DELAY_MS: "400",
+      ASHIATO_UPDATER_DIR: UPDATER_DIR,
+      OUTAGE_WARMUP_SEC: String(24 * 60 * 60),
+    },
     timeout: 10 * 60 * 1000, // 初回は cargo build --release が入る
     stdout: "pipe",
     stderr: "pipe",

@@ -1,6 +1,6 @@
 # smoke.sh の change の節（tools/smoke.d/ の決まりは README.md）。CH35 の縦串。
 # ================================================================ 届かない記録を生存信号で隠さない（CH35 / tasks 12.1）
-# 前の節（ST14）が起こしたサーバ（OUTAGE_WARMUP_SEC=0）に、PC の形のウィンドウの生存信号を送る。
+# 判定の待ちを 0 にして起こし直したサーバ（OUTAGE_WARMUP_SEC=0）に、PC の形のウィンドウの生存信号を送る。
 # 生きている（直近の生存信号がある）のに、最も古い未送信を 4 日前に積んだまま = 送れていない。
 
 echo "== CH35: 生存信号の原文の最も古い未送信から、一覧に理由 not_sending で出る（design D2・D4）"
@@ -24,7 +24,7 @@ ch35_body=$(ch35_beat 1 "$(jq -nc --arg t "$ch35_old" '{alive:true, unsent_recor
 [ "$(hbpost "$ch35_body")" = "200" ] || { echo "未送信つきの生存信号が通らない"; exit 1; }
 out=$(curl -fsS "${AUTH[@]}" "http://$BIND/outages?device_id=c01-smoke")
 printf '%s' "$out" | jq -e '.status == "ready"
-    and ([.outages[] | select(.reason == "not_sending")] | length) >= 1' >/dev/null \
+    and ([.outages[] | select(.reason == "not_sending" and .logical_source == "c02-window")] | length) >= 1' >/dev/null \
   || { echo "送れていないウィンドウが not_sending で返らない: $out"; exit 1; }
 echo "OK not_sending で返った"
 
@@ -32,6 +32,6 @@ echo "== CH35: 未送信 0 件の生存信号で、一覧から消える"
 ch35_body=$(ch35_beat 2 '{"alive":true,"unsent_records":0}')
 [ "$(hbpost "$ch35_body")" = "200" ] || { echo "未送信 0 件の生存信号が通らない"; exit 1; }
 out=$(curl -fsS "${AUTH[@]}" "http://$BIND/outages?device_id=c01-smoke")
-printf '%s' "$out" | jq -e '[.outages[] | select(.reason == "not_sending")] | length == 0' >/dev/null \
+printf '%s' "$out" | jq -e '[.outages[] | select(.reason == "not_sending" and .logical_source == "c02-window")] | length == 0' >/dev/null \
   || { echo "未送信 0 件でも not_sending が残る: $out"; exit 1; }
 echo "OK 一覧から消えた"
