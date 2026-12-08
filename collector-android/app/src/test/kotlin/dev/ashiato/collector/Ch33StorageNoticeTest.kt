@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
+package dev.ashiato.collector
+
+import android.Manifest
+import android.app.Application
+import android.app.Notification
+import android.app.NotificationManager
+import androidx.test.core.app.ApplicationProvider
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import java.io.File
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+
+/**
+ * 端末の空きの知らせと、空きが足りずに捨てた件数の知らせ（CH33 / D9（仮））。
+ * **Robolectric の本物の NotificationManager** を通して、通知の中身と回数と音を数える。
+ * 空き容量・地方時は試験が差し替える。
+ */
+@RunWith(RobolectricTestRunner::class)
+class Ch33StorageNoticeTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val app: Application get() = ApplicationProvider.getApplicationContext()
+    private val manager: NotificationManager get() = app.getSystemService(NotificationManager::class.java)
+    private val gb = 1_000_000_000L
+
+    @Before
+    fun setUp() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        manager.cancelAll()
+    }
+
+    @After
+    fun tearDown() {
+        manager.cancelAll()
+    }
+
+    private fun req(id: String) =
+        testFix(35.68, 139.76, 10f, Instant.parse("2026-06-01T00:00:00Z"))
+            .toIngestRequest(id, "user-1", "device-1", ZoneId.of("Asia/Tokyo"))
+
+    private inner class Device(start: LocalDateTime = LocalDateTime.of(2026, 12, 10, 10, 5)) {
+        val st = TestStores(tmp.newFolder())
+        var local: LocalDateTime = start
+        val space = FakeSpace.withFloor(floor = 2 * gb, free = 10 * gb)
+        val notifier = SpaceNotifier(
+            app, st.records, space, File(st.dir, "space-notified"), File(st.dir, "dropped-notice"),
+            localNow = { local }, log = st.log,
+        )
+        private var nextId = 0
+
+        fun add(n: Int = 1) = repeat(n) { st.records.add(req("r${nextId++}")) }
+
+        fun free(bytes: Long) {
+            space.allocatable = bytes
+            space.available = bytes
+        }
+
+        /** 空きが足りずに、いまの未送信を全部捨てる（`Retention` が件数を知らせへ渡す）。 */
+        fun dropAll(): Int =
+            Retention(st.records, st.ledger, spaceToDropAll(st.records.bytes()), onDroppedCount = notifier::dropped)
+                .enforce()
+
+        fun near(): Notification? = shadowOf(manager).getNotification(SpaceNotifier.NEAR_NOTIFICATION_ID)
+        fun droppedNote(): Notification? = shadowOf(manager).getNotification(SpaceNotifier.DROPPED_NOTIFICATION_ID)
+
+        /** 出した回数（出せたときだけログに 1 行残る） */
+        fun nearPosts(): Int = st.lines.count { Regex("^kind=space_notice\\b(?!_)").containsMatchIn(it) }
+    }
+
+    private fun textOf(n: Notification?): String? = n?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+
+    // Scenario: 空きが下限の 2 倍を下回ると 1 回知らせる
+    @Test
+    fun `空きが下限の 2 倍を下回ると 1 回知らせる`() {
+        val d = Device()
+        d.add()
+        d.free(4_100_000_000L)
+        d.notifier.update()
+        assertNull(d.near())
+
+        d.free(3_900_000_000L)
+        d.notifier.update()
+        val n = d.near()
+        assertNotNull("3.9 GB で出ていない", n)
+        assertEquals("端末の空きが少なくなっています", textOf(n))
+        assertEquals(UndeliveredNotifier.CHANNEL, n!!.channelId)
+        assertEquals(
+            NotificationManager.IMPORTANCE_DEFAULT,
+            manager.getNotificationChannel(UndeliveredNotifier.CHANNEL).importance,
+        )
+
+        d.free(3_800_000_000L)
+        d.notifier.update()
+        assertEquals("3.8 GB で鳴り直した", 1, d.nearPosts())
+    }
+
+    // Scenario: 空きが戻った後にまた近づくと再び知らせる
+    @Test
+    fun `空きが戻った後にまた近づくと再び知らせる`() {
+        val d = Device()
+        d.add()
+        d.free(3_900_000_000L)
+        d.notifier.update()
+        assertEquals(1, d.nearPosts())
+
+        d.free(4_000_000_000L)
+        d.notifier.update()
+        d.free(3_900_000_000L)
+        d.notifier.update()
+        assertEquals(2, d.nearPosts())
+    }
+
+    // Scenario: 未送信の記録が無ければ空きが近づいても知らせない
+    @Test
+    fun `未送信の記録が無ければ空きが近づいても知らせない`() {
+        val d = Device()
+        d.free(1 * gb)
+        d.notifier.update()
+        assertNull(d.near())
+        assertEquals(0, d.nearPosts())
+    }
+
+    // Scenario: 空きが足りずに捨てると件数を知らせる
+    @Test
+    fun `空きが足りずに捨てると件数を知らせる`() {
+        val d = Device()
+        d.add(500)
+        assertEquals(500, d.dropAll())
+        assertEquals("空きが足りないため、サーバに届いていない記録を 500 件捨てました", textOf(d.droppedNote()))
+        assertEquals(UndeliveredNotifier.CHANNEL, d.droppedNote()!!.channelId)
+    }
+
+    // Scenario: 同じ日に続けて捨てると件数が合計される
+    @Test
+    fun `同じ日に続けて捨てると件数が合計される`() {
+        val d = Device(LocalDateTime.of(2026, 12, 10, 10, 0))
+        d.add(500)
+        d.dropAll()
+        d.local = LocalDateTime.of(2026, 12, 10, 14, 0)
+        d.add(300)
+        d.dropAll()
+        val all = shadowOf(manager).allNotifications.filter { it.channelId == UndeliveredNotifier.CHANNEL }
+        assertEquals("欄に残る捨てた知らせは 1 通", 1, all.size)
+        assertEquals("空きが足りないため、サーバに届いていない記録を 800 件捨てました", textOf(all.single()))
+    }
+
+    // Scenario: 同じ日に続けて捨てても音は最初の 1 回だけ鳴る
+    @Test
+    fun `同じ日に続けて捨てても音は最初の 1 回だけ鳴る`() {
+        val d = Device(LocalDateTime.of(2026, 12, 10, 10, 0))
+        d.add(500)
+        d.dropAll()
+        assertEquals(
+            "10 時の知らせは音が鳴る",
+            0,
+            d.droppedNote()!!.flags and Notification.FLAG_ONLY_ALERT_ONCE,
+        )
+        d.local = LocalDateTime.of(2026, 12, 10, 14, 0)
+        d.add(300)
+        d.dropAll()
+        assertTrue(
+            "14 時の知らせは音を鳴らさない",
+            d.droppedNote()!!.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0,
+        )
+    }
+
+    // Scenario: 夜に捨てた件数は次の朝に知らせる
+    @Test
+    fun `夜に捨てた件数は次の朝に知らせる`() {
+        val d = Device(LocalDateTime.of(2026, 12, 10, 23, 0))
+        d.add(200)
+        d.dropAll()
+        d.local = LocalDateTime.of(2026, 12, 11, 7, 59)
+        d.notifier.update()
+        assertNull("7 時 59 分に出ている", d.droppedNote())
+
+        d.local = LocalDateTime.of(2026, 12, 11, 8, 1)
+        d.notifier.update()
+        assertEquals("空きが足りないため、サーバに届いていない記録を 200 件捨てました", textOf(d.droppedNote()))
+    }
+
+    // Scenario: 通知の許可が無い間は空きの知らせを出したことにしない
+    @Test
+    fun `通知の許可が無い間は空きの知らせを出したことにしない`() {
+        val d = Device(LocalDateTime.of(2026, 12, 10, 10, 0))
+        shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        d.add()
+        d.free(3_900_000_000L)
+        d.notifier.update()
+        assertNull("許可が無いのに出ている", d.near())
+
+        d.local = LocalDateTime.of(2026, 12, 10, 11, 0)
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        d.notifier.update()
+        assertEquals("端末の空きが少なくなっています", textOf(d.near()))
+        assertEquals(1, d.nearPosts())
+    }
+}

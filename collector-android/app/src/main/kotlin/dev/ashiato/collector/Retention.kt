@@ -61,6 +61,8 @@ class Retention<T : Retainable>(
     private val log: (String) -> Unit = {},
     /** 捨てた記録の宛先（ST09 / 原本の送り待ちが欠けになる。design D8）。**置き場から消えた後**に呼ぶ */
     private val onDropped: (List<T>) -> Unit = {},
+    /** 捨てた件数の宛先（CH33 / D9（仮）の「捨てた知らせ」）。**置き場から消えた後**に呼ぶ */
+    private val onDroppedCount: (Int) -> Unit = {},
 ) {
     private var unreadableLogged = false
 
@@ -119,6 +121,9 @@ class Retention<T : Retainable>(
         confirmed += pending
         if (n > 0) {
             runCatching { onDropped(confirmed.map { it.item }) }.onFailure {
+                log(Telemetry.line("retention_hook_crashed", source = null, error = it.javaClass.simpleName))
+            }
+            runCatching { onDroppedCount(n) }.onFailure {
                 log(Telemetry.line("retention_hook_crashed", source = null, error = it.javaClass.simpleName))
             }
             for (source in touched) {
