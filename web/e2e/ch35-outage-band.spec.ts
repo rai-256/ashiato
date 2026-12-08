@@ -84,8 +84,13 @@ test("途切れの帯は稼働状況の頁にも出る", async ({ page }) => {
 // Scenario: 途切れが無ければ帯は出ない
 test("途切れが無ければ帯は出ない", async ({ page }) => {
   only([]);
+  const answered = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/outages");
   await page.goto("/#/day/");
   await expect(page.locator("h1")).toBeVisible();
+  // 応答が届いた後で不在を言う（届く前に 0 件で合格しない）。応答は ready で、途切れが 0 件
+  const body = (await (await answered).json()) as { status: string; outages: unknown[] };
+  expect(body.status).toBe("ready");
+  expect(body.outages).toHaveLength(0);
   await expect(page.getByTestId("outage-band")).toHaveCount(0);
 });
 
@@ -138,7 +143,8 @@ test("理由の欄の無い 1 件は帯に「途切れています」で出る",
 
 // Scenario: 帯に記録の中身が出ない
 test("帯に記録の中身が出ない", async ({ page }) => {
-  only([LOCATION, BROWSER]);
+  only([LOCATION, WINDOW, BROWSER]);
+  windowNotSending();
   const title = sql(`SELECT payload->>'title' FROM core.event WHERE logical_source = '${BROWSER}' AND payload ? 'title' ORDER BY event_time DESC LIMIT 1`);
   const url = sql(`SELECT payload->>'url' FROM core.event WHERE logical_source = '${BROWSER}' AND payload ? 'url' ORDER BY event_time DESC LIMIT 1`);
   const lat = sql(`SELECT payload->>'lat' FROM core.event WHERE logical_source = '${LOCATION}' AND payload ? 'lat' ORDER BY event_time DESC LIMIT 1`);
@@ -146,6 +152,7 @@ test("帯に記録の中身が出ない", async ({ page }) => {
   await page.goto("/#/day/");
   const band = page.getByTestId("outage-band");
   await expect(band).toContainText("携帯端末の位置");
+  await expect(band).toContainText("PC のウィンドウ");
   await expect(band).toContainText("PC のブラウザ履歴");
   const text = (await band.innerText()) + (await band.innerHTML());
   for (const secret of [title, url, lat]) expect(text).not.toContain(secret);
