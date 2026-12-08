@@ -61,7 +61,7 @@
 
 ## Task 3: 自動起動の台本に `--autostart` を足す（`autostart.rs`）
 
-- [ ] 3.1 `startup_script` の起動の行を `start "" /min "<exe>" --autostart` にする（`--install-autostart` と、`setup` の前の形の台本の書き換え・更新の後の書き換え（`rewrite_existing_for_setup`）のどれも同じ関数を通る）（design D3（仮）・正典 desktop-collection の MODIFIED）。
+- [x] 3.1 `startup_script` の起動の行を `start "" /min "<exe>" --autostart` にする（`--install-autostart` と、`setup` の前の形の台本の書き換え・更新の後の書き換え（`rewrite_existing_for_setup`）のどれも同じ関数を通る）（design D3（仮）・正典 desktop-collection の MODIFIED）。
   収集を始めたとき、自分の系統の台本があり起動の行に `--autostart` が無ければ書き直す（前の版の更新の窓で上がった版。置き場と端末の識別子の行は残す）。
   既にある `autostart.rs` の試験 `// Scenario: 自動起動の台本は実行ファイルの場所だけを持つ`・`// Scenario: 前の形の台本は、設定を保存すると書き換わる` に、起動の行が `--autostart` を持つことの確かめを足す（印は消さない）。
   `// Scenario: 前の版が書いた自動起動の台本は、収集を始めると --autostart を持つ形に書き直される` を `autostart.rs` の試験に足す（書き直す判定と中身を作る関数）。
