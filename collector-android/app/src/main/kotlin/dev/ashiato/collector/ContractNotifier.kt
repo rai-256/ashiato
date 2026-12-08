@@ -11,7 +11,7 @@ import androidx.core.app.NotificationCompat
 import java.time.Duration
 
 /**
- * 「S-01 の更新を待っている」ときの案内（ST50 / design D6・D22・D24（仮））。画面の行・通知・上限の 7 日前の知らせが同じ文言を使う。
+ * 「S-01 の更新を待っている」ときの案内（ST50 / design D6・D22・D24（仮））。画面の行・通知が同じ文言を使う。
  * 理由が 200 の読めない答え（e）だけのときは、公衆の Wi-Fi の入口でも誤りにならない文言にする。
  */
 data class ContractNotice(

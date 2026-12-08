@@ -31,7 +31,7 @@ import java.time.Instant
 import java.time.ZoneId
 
 /**
- * 携帯の「サーバを更新してください」—— 画面の行・通知・上限の 7 日前の知らせ（ST50 / D6・D22・D24（仮））。
+ * 携帯の「サーバを更新してください」—— 画面の行・通知・（ST50 / D6・D22・D24（仮））。
  * `Drainer` に偽の問い合わせの口をつなぎ、Robolectric の本物の `NotificationManager` と `MainActivity` を通して見る。
  */
 @RunWith(RobolectricTestRunner::class)
@@ -386,5 +386,26 @@ class St50ContractNoticeTest {
     fun `写しが無く確かめてもいなければ案内は無い`() {
         val fresh = Process()
         assertNull(contractHeadlineFor(fresh.gate, fresh.store))
+    }
+
+    // Scenario: 更新を待っている間は「サーバに届いていません」を出さない
+    @Test
+    fun `契約の版で止まったまま 30 時間たった 10 時台の契機で、更新の通知は残り、届いていませんは出ない`() {
+        leaveAheadRow()
+        val p = Process().apply { probe = notFound }
+        val undelivered = UndeliveredNotifier(
+            app, st.records, st.age::now, DeliveryMark(File(st.dir, "last-delivered")), File(st.dir, "undelivered-on"),
+            rejected = { 0 },
+            causes = NamedCauses(contractWaiting = { p.gate.reasons.waiting }),
+            localNow = { java.time.LocalDateTime.of(2026, 10, 2, 10, 30) },
+        )
+        p.tick()
+
+        advance(30 * hour)
+        p.tick()
+        undelivered.update()
+
+        assertNotNull("更新の通知が消えた", posted())
+        assertNull("届いていませんが出た", shadowOf(manager).getNotification(UndeliveredNotifier.NOTIFICATION_ID))
     }
 }

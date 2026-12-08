@@ -632,6 +632,36 @@ class LocationServiceTest {
         // **本文はソースの数に従う**（ST06 / tasks 5.4）。ST04 の「未送信の日数」はそのまま後ろに付く
         assertEquals("${ongoingBaseText(SourceCadence.entries.size)} · 未送信 12 日", text)
     }
+
+    private val notifications: android.app.NotificationManager
+        get() = app.getSystemService(android.app.NotificationManager::class.java)
+
+    // Scenario: 更新すると前の版の「上限が近い」知らせの通知チャネルが無くなる
+    @Test
+    fun `前の版の retention の通知チャネルは起動すると消え、サーバに届いていない記録の通知チャネルが音つきで出来る`() {
+        notifications.createNotificationChannel(
+            android.app.NotificationChannel("retention", "未送信の保持", android.app.NotificationManager.IMPORTANCE_DEFAULT),
+        )
+        assertTrue(notifications.notificationChannels.any { it.id == "retention" })
+
+        start()
+
+        assertFalse(notifications.notificationChannels.any { it.id == "retention" })
+        val channel = notifications.getNotificationChannel(UndeliveredNotifier.CHANNEL)
+        assertEquals("サーバに届いていない記録", channel.name.toString())
+        assertEquals(android.app.NotificationManager.IMPORTANCE_DEFAULT, channel.importance)
+    }
+
+    @Test
+    fun `起動すると 83 日の知らせを出したことを記録したファイルが無くなる`() {
+        val mark = File(app.filesDir, "outbox/retention-alerted")
+        mark.parentFile!!.mkdirs()
+        mark.writeText("83")
+
+        start()
+
+        assertFalse(mark.exists())
+    }
 }
 
 /** その場で回す executor。試験だけが使う。 */

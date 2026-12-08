@@ -54,7 +54,7 @@ class RetentionNotifierTest {
             android.app.Notification.Builder(service, LocationService.CHANNEL)
                 .setContentText(text).setSmallIcon(android.R.drawable.ic_menu_mylocation).build()
         }
-        return RetentionNotifier(st.records, age, alerts, File(st.dir, "retention-alerted"), base)
+        return RetentionNotifier(st.records, age, alerts, base)
     }
 
     private fun ongoingText(): String? =

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 package dev.ashiato.collector
 
-import java.io.File
 import java.time.Instant
 import java.time.format.DateTimeParseException
 
@@ -147,34 +146,24 @@ class Retention<T : Retainable>(
 interface RetentionAlerts {
     /** 常駐の通知の本文を差し替える */
     fun ongoing(text: String)
-
-    /**
-     * 音の鳴る通知を 1 回出す。出せなかったら（権限が無い）false。
-     * [contractHeadline] は S-01 の更新を待っているときの案内（ST50 / D6・D24（仮））。本文へ添える
-     */
-    fun alert(days: Int, contractHeadline: String? = null): Boolean
 }
 
 /**
- * 上限が近づいたことを端末で知らせる（ST04 / 深掘り Q5 / design D11（仮））。
+ * 常駐の通知の本文に、未送信の日数を出す（ST04 / 深掘り Q5）。
  *
  * - 数えるのは**保持の上限の対象になる記録だけ**（生存信号と破棄の報告は数えない。spec R9）
  * - 最も古い未送信が積んでから 1 日以上なら、常駐の通知の本文に日数を出す
- * - 期限で捨てなくなったので、83 日で鳴らす通知は無い（CH33 D12。届いていない・空きが近づいた知らせは別の Task で足す）
+ * - 音の鳴る知らせはここでは出さない（[UndeliveredNotifier]・[SpaceNotifier]。CH33 D6（仮））
  */
 class RetentionNotifier(
     private val records: Outbox<*>,
     private val age: () -> Long,
     private val alerts: RetentionAlerts,
-    private val mark: File,
     /**
      * 常駐の通知の本文（tasks 5.4 / 独立レビュー R10）。**既定を置かない** ——
      * 置くと「位置を記録しています」の決め打ちが名乗り忘れの形で戻る。組み立ては [ongoingBaseText]。
      */
     private val baseText: String,
-    private val log: (String) -> Unit = {},
-    /** S-01 の更新を待っている間の案内（待っていなければ null。ST50 / D6・D24（仮）） */
-    private val contractHeadline: () -> String? = { null },
 ) {
     private var lastText: String? = null
 
