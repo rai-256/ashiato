@@ -44,6 +44,7 @@
 - 処置: fixed 8.1 —— premises.md の P5・P13 の確かさを「窓を閉じても動き続ける／ロックが外れることまで。前景の記録は未確認」に書き直し、FAILED のままの段を名指しした。Windows での走らせ直しは利用者の前景と環境変数を使うのでこの席ではしていない。PR の CI の collector-windows-runtime〔8.1 の終了の条件〕が確かめる
 - 判定: ADDRESSED（re-review 1 @af4ee491317a4f6ba3b009b5f57c91e2a9b8283b）
 - 判定: ADDRESSED（re-review 2 @8f568334a425008fb6490741397d90acec4a9d88）
+- 判定: ADDRESSED（re-review 3 @240b8a1006a85a27589b3e79a3220ad8224b2c67）
 
 ## R3. HEAD の試験の支え `ch37_proc.rs`（本物のタスクを無効にして戻す処理・レジストリの印）は、どこでも一度も実行されていない
 - 成果物: crates/collector-windows/tests/support/ch37_proc.rs
@@ -82,6 +83,7 @@
 - 処置: fixed 1.1 —— 同じ試験で PREVIOUS_ALIVE_FRESH=120・LAST_SEEN_FRESH=150・STOP_WAIT=30・CHECKING_AFTER=5・RESULT_WAIT=70・STARTUP_WAIT=60 を固定し、ch37_previous_version_limits_refuse_just_inside_the_boundary で 119 秒・149 秒でも断ることを固定した。clear_stopped_by_user の分岐は R9 の settle_stopped_by_user の試験が Linux で持つ
 - 判定: ADDRESSED（re-review 1 @af4ee491317a4f6ba3b009b5f57c91e2a9b8283b）
 - 判定: ADDRESSED（re-review 2 @8f568334a425008fb6490741397d90acec4a9d88）
+- 判定: ADDRESSED（re-review 3 @240b8a1006a85a27589b3e79a3220ad8224b2c67）
 
 ## R7. Scenario「定期起動のタスクから戻した収集は、タスクが終わった後も動き続ける」の THEN のうち、タスクの形と「タスクが終わった」を試験が観測していない
 - 成果物: crates/collector-windows/tests/runtime_windows.rs
@@ -151,6 +153,7 @@
 - 処置: fixed D15 —— 収集のプロセスがロックを取ったら結果のファイルに starting を書き、起こした側はそこから STARTUP_WAIT〔60 秒。D15（仮）〕まで待ち直す。試験 ch37_await_waits_for_start_up_after_the_child_took_the_lock
 - 判定: ADDRESSED（re-review 1 @af4ee491317a4f6ba3b009b5f57c91e2a9b8283b）
 - 判定: ADDRESSED（re-review 2 @8f568334a425008fb6490741397d90acec4a9d88）
+- 判定: ADDRESSED（re-review 3 @240b8a1006a85a27589b3e79a3220ad8224b2c67）
 
 ## R11. Any collector start can rewrite the user's real autostart script to point at whatever executable is running. `refresh_autostart_script` runs unconditionally, while `register_schedule` deliberately skips `config_from_env` and test builds. When the real script is in the old format, any `--collect` run under the real `APPDATA` rewrites it with `current_exe()`. The tests already needed `StartupScriptGuard` to undo exactly this. Fix: apply the same gating as `task_to_register`: skip when `cfg.config_from_env`, and in test builds unless the test opts in.
 - 成果物: crates/collector-windows/src/main.rs:83
@@ -213,6 +216,7 @@
 - kind: technical
 - 処置: fixed D16 —— この回の fix report（.superpowers/sdd/ch37-settle/report.md）に、R ごとに直したもの・足した試験の名前・走らせたコマンドと出力（rc・本数）を書き、強制で追跡に入れた（.superpowers/sdd/.gitignore が全体を外すので、ほかの change の settle の report と同じく git add -f）。前の回（re-review 1）の分の個々の試験の名前は code.md の R5〜R16 の処置に書いてある
 - 判定: ADDRESSED（re-review 2 @8f568334a425008fb6490741397d90acec4a9d88）
+- 判定: ADDRESSED（re-review 3 @240b8a1006a85a27589b3e79a3220ad8224b2c67）
 
 ## R18. R12 の起点を decide の前へ移したため、ロックの待ち（最長 60 秒）の間に書かれた stop の頼みも新しい収集が受ける。前の収集が頼みを取る前に落ちた場合だけ新しい収集が止まる。止めたい意図とは合うので害は小さい。
 - 成果物: crates/collector-windows/src/main.rs（run の started_at）
@@ -325,6 +329,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D10 —— タスクを `schtasks /Create /F /TN <名前> /XML <一時ファイル>` で登録し、中身（schedule::task_xml）は今の形〔10 分ごと・conhost.exe --headless・利用者を書かない〕に DisallowStartIfOnBatteries=false・StopIfGoingOnBatteries=false を足した。試験 ch37_scheduled_task_runs_on_battery_every_ten_minutes（Linux）と、ch37_collecting_registers_the_scheduled_task に登録したタスクの 2 つの設定の assert を足した（Windows。CI の collector-windows-runtime が確かめる。この席では Windows で試しのタスクを作る操作が許されず走らせていない）
 - 判定: ADDRESSED（re-review 2 @8f568334a425008fb6490741397d90acec4a9d88）
+- 判定: ADDRESSED（re-review 3 @240b8a1006a85a27589b3e79a3220ad8224b2c67）
 
 ## R21. The alive marker is no longer deleted when the collector is not running, so `wait_for_alive` can be satisfied by an old alive marker. `wait_for_alive` only checks `version == latest` and that the marker is less than 60 seconds old. If an alive marker for the same version from before the spawn is still there, the update is judged successful even if the new version never started. Fix: record the time just before the spawn and make `wait_for_alive` accept only `alive.at` after it. Alternatively, move the alive marker aside before the spawn, after the start decision has read it.
 - 成果物: crates/collector-windows/src/update_apply.rs:197
@@ -373,6 +378,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D11 —— launch::lock_is_held を足し、定期起動の gate は collector.lock を作らずに見る（ファイルが無ければ誰も持っていない）。試験 ch37_scheduled_gate_idles_in_three_cases_and_creates_nothing_first に「進むときもロックのファイルを作らない」を足した（前の schedule.rs では落ちる）
 - 判定: ADDRESSED（re-review 2 @8f568334a425008fb6490741397d90acec4a9d88）
+- 判定: ADDRESSED（re-review 3 @240b8a1006a85a27589b3e79a3220ad8224b2c67）
 
 ## settle_review（re-review 2 @8f56833）: 処置の直しが新しく壊したもの
 
@@ -381,15 +387,18 @@
 - 根拠: openspec/changes/ch37-collector-restart-after-crash/premises.md:23（re-review 2 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed premises.md —— premises.md の P14 の結果を「確かめた当時の登録（`/SC MINUTE`）の XML に ExecutionTimeLimit は無く既定の 72 時間で、今の登録（`/XML`。R20）は同じ値 PT72H を明記する」に直した（確かさ 4 の grep は今も一致）
+- 判定: ADDRESSED（re-review 3 @240b8a1006a85a27589b3e79a3220ad8224b2c67）
 
 ## R28. 判定は「引数が 1 つ以下・環境変数が 2 つ・exe が versions 内」だけ。CH37 より前の形の自動起動の台本（--autostart なし。環境変数を set して versions 内の exe を起こす）も、1 回目の起動に限り更新の起動と読まれる。D9 の前の版の断りを通り、止まった印も消す。台本は最初の生存印の後に書き直されるので 1 回限りで、害は小さい。
 - 成果物: crates/collector-windows/src/launcher.rs (started_by_previous_updater)
 - 根拠: crates/collector-windows/src/launcher.rs (started_by_previous_updater)（re-review 2 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed D3 —— 再現した: 前の版の更新の窓は新しい版の生存印を見てから台本を前の形（`--autostart` なし・versions 内の exe）で書き直すので、新しい版の書き直しと競ると次のログオンの起動が判定に当たる。前の版の更新の窓は起こす直前に生存印を必ず消し、前の版が止まる前に書き直す印は `lock` を持たないので、started_by_previous_updater に「`lock: true` の生存印が無い」を足した（ロックを持つ版が収集した後の台本からの起動は当たらない）。試験 ch37_previous_form_autostart_script_after_a_locking_version_is_not_an_update_start を足した（直しを外すと落ちる）
+- 判定: ADDRESSED（re-review 3 @240b8a1006a85a27589b3e79a3220ad8224b2c67）
 
 ## R29. 登録するタスクの XML は ExecutionTimeLimit=PT72H を明記する。R7 の Scenario は「起こしたプロセスがすぐ終わるか PT0S」を求めるので、PT72H のままタスクが走り続ける形になると試験は落ちる。今の conhost 経由の形ではすぐ終わるので問題は出ないが、P14 の記述と合わせて意図を書いておくとよい。
 - 成果物: crates/collector-windows/src/schedule.rs
 - 根拠: crates/collector-windows/src/schedule.rs:97（re-review 2 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed D10 —— schedule.rs の task_xml の doc に、PT72H をわざと書く理由（`--scheduled` の起動はすぐ終わるので上限で収集は終わらされない。P14）と、定期起動のプロセスが自分で収集する形（D10（仮）の反転条件・Task 8.3）に替えるときは PT0S にすることを書いた
+- 判定: ADDRESSED（re-review 3 @240b8a1006a85a27589b3e79a3220ad8224b2c67）
