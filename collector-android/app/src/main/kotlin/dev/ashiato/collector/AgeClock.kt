@@ -149,5 +149,12 @@ class AgeClock(
         const val MAX_REBOOT_GAP_MS: Long = 30 * DAY_MS
 
         private const val CLOCK_JUMP_LOG_MS: Long = 60 * 60 * 1000L
+
+        /**
+         * 経過 [enqAgeMs] に積んだ記録の、経過 [nowAge] までの時間。経過のファイルを失って 0 から数え直すと、
+         * 数え直す前に積んだ記録はいまより後に見える。そのときは数え直した時（経過 0）に積んだものとして数える
+         * （review/code.md R24・R31。届いていない時間・受け取らない記録の件数・常駐の通知の日数で同じ式を使う）
+         */
+        fun sinceEnqueued(nowAge: Long, enqAgeMs: Long): Long = nowAge - (enqAgeMs.takeIf { it <= nowAge } ?: 0L)
     }
 }

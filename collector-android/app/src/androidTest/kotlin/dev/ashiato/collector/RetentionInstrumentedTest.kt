@@ -84,7 +84,11 @@ class RetentionInstrumentedTest {
                 {},
                 LOGICAL_SOURCE
             )
-        val retention = Retention(records, ledger, AndroidStorageSpace(context))
+        // 空きは十分にあるものとして差し替える。本物の空きを読むと、エミュレータの空きが下限（全容量の 2 %）を切った日に
+        // 「破棄の報告は作られない」が試験の端末の都合で落ちる（Task 2 F1。review/code.md R34）。本物の読み方は
+        // Ch33StorageSpaceInstrumentedTest が見る
+        val ample = 1L shl 40
+        val retention = Retention(records, ledger, StorageSpace { SpaceReading(ample, ample, ample) })
 
         var reachable = false
         fun transport(path: String) = Transport { body ->

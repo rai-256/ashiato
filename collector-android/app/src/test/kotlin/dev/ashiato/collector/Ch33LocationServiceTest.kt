@@ -223,17 +223,70 @@ class Ch33LocationServiceTest {
     /** 本番の配線で、系統の違いは原因を名指す知らせに入る（同じ原因で 1 日に 2 回鳴らさない。review/code.md R23） */
     @Test
     fun `系統の違いで送らずにいる間は「サーバに届いていません」を出さない`() {
-        val store = ContractWaitStore(app.getSharedPreferences(ContractWaitStore.PREFS, 0))
-        store.channelMismatch = true
         val service = start()
+        service.contractReply = contractAnswer(otherChannel)
         service.outboxForTest.add(fix("a"))
+        service.scheduler.fire() // 系統の違う答えを得る（送らない）
         service.clock.advance(25 * hour)
         service.maintainForTest()
         assertNull("系統の違いの間に届いていませんが出た", textOf(UndeliveredNotifier.NOTIFICATION_ID))
 
-        // 対照: 系統が合えば出る
-        store.channelMismatch = false
+        // 対照: 系統が合えば出る（記録は送らないまま残す）
+        service.contractReply = contractAnswer(BuildConfig.CHANNEL)
+        service.reply = { _, _ -> Outcome.Unreachable("test") }
+        service.scheduler.fire()
         service.maintainForTest()
         assertNotNull("系統が合っても届いていませんが出ない", textOf(UndeliveredNotifier.NOTIFICATION_ID))
     }
+
+    /**
+     * 系統の違いの写しが残ったまま送り先に届かずに立て直されると、系統の違いの知らせは出ない（読める答えを得ていない）。
+     * そのときは「サーバに届いていません」を抑えない（両方とも黙らない。review/code.md R30）
+     */
+    @Test
+    fun `系統の違いの写しだけが残り送り先に届かないときは「サーバに届いていません」を出す`() {
+        ContractWaitStore(app.getSharedPreferences(ContractWaitStore.PREFS, 0)).channelMismatch = true
+        val service = start()
+        service.contractReply = Outcome.Unreachable("test")
+        service.reply = { _, _ -> Outcome.Unreachable("test") }
+        service.outboxForTest.add(fix("a"))
+        service.scheduler.fire()
+        service.clock.advance(25 * hour)
+        service.maintainForTest()
+        assertNotNull("写しだけで届いていませんを抑えた", textOf(UndeliveredNotifier.NOTIFICATION_ID))
+    }
+
+    /**
+     * 積む契機の見回り（`afterAdd → maintain(force = false)`）は 1 分に 1 度まで。毎回空きを読んで捨てる処理を走らせない
+     * （Task 2 F6。review/code.md R34）
+     */
+    @Test
+    fun `積む契機の見回りは 1 分に 1 度に間引く`() {
+        val service = start() // 起動の見回り（force）が走った直後
+        var reads = 0
+        service.spaceReading = {
+            reads++
+            FakeSpace.withFloor(floor = 1_000, free = 1L shl 40).read()
+        }
+        service.outboxForTest.add(fix("a"))
+        assertEquals("起動の見回りから 1 分以内に積む契機で見回った", 0, reads)
+
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(61))
+        service.outboxForTest.add(fix("b"))
+        assertTrue("1 分を過ぎた積む契機で見回らない", reads > 0)
+
+        val after = reads
+        service.outboxForTest.add(fix("c"))
+        assertEquals("続けて積んだ契機でまた見回った", after, reads)
+    }
+
+    private val otherChannel: String get() = if (BuildConfig.CHANNEL == "dev") "official" else "dev"
+
+    /** 版の答え。[channel] が `dev` なら `Ashiato-Channel: dev` を付ける */
+    private fun contractAnswer(channel: String): Outcome =
+        Outcome.Responded(
+            200,
+            """{"contract_version":$CONTRACT_VERSION}""",
+            headers = if (channel == "dev") mapOf("Ashiato-Channel" to "dev") else emptyMap(),
+        )
 }

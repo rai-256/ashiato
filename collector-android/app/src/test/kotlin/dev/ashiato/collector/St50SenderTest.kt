@@ -378,7 +378,8 @@ class St50SenderTest {
         val dropped = Retention(v.outbox, st.ledger, space).enforce()
 
         assertTrue(dropped in 1..19)
-        assertEquals(20 - dropped, v.outbox.size())
+        // 古い順に捨てる —— 残るのは後から積んだ記録（Task 2 F4。review/code.md R34）
+        assertEquals((dropped until 20).map { "ahead-$it" }, v.outbox.snapshot().map { it.id })
         val draft = st.ledger.drafts().single()
         assertEquals("bytes", draft.reason)
         assertEquals(dropped, draft.count)

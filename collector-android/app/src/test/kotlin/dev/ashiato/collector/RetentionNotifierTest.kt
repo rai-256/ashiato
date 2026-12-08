@@ -193,6 +193,21 @@ class RetentionNotifierTest {
         assertEquals("$base · 未送信 5 日", ongoingText())
     }
 
+    /**
+     * 経過のファイルを失って 0 から数え直しても、その前に積んだ記録の日数は消えない。数え直した時に積んだものとして数える
+     * （review/code.md R31。届いていない知らせの R24 と同じ式）
+     */
+    @Test
+    fun `経過を 0 から数え直す前に積んだ記録が残っていても常駐の通知の日数は消えない`() {
+        st.clock.advance(200 * day)
+        st.records.add(req("a")) // 経過 200 日で積んだ
+        val reset = st.age.now() // ここで経過のファイルを失い、0 から数え直す
+        val n = notifierWith { st.age.now() - reset }
+        st.clock.advance(3 * day)
+        n.update()
+        assertEquals("$base · 未送信 3 日", ongoingText())
+    }
+
     /** 常駐の通知の日数は未送信に従う —— 送り切って未送信が無くなれば日数は消える。 */
     @Test
     fun `未送信が無くなると常駐の通知の日数は消える`() {

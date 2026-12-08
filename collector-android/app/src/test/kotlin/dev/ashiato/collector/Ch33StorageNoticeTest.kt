@@ -295,4 +295,49 @@ class Ch33StorageNoticeTest {
         repeat(5) { d.notifier.update() }
         assertEquals(1, d.st.lines.count { Regex("^kind=dropped_notice\\b(?!_)").containsMatchIn(it) })
     }
+
+    /** 夜に捨てて朝 8 時前にまた捨てると、前の日の出せていない分を今日の合計へ繰り越す（件数を失わない。Task 5 F1。R34） */
+    @Test
+    fun `夜に捨て、朝 8 時前にまた捨てると、2 回の合計を朝に知らせる`() {
+        val d = Device(LocalDateTime.of(2026, 12, 10, 23, 0))
+        d.add(200)
+        d.dropAll()
+        d.local = LocalDateTime.of(2026, 12, 11, 7, 0)
+        d.add(300)
+        d.dropAll()
+        assertNull("7 時に出ている", d.droppedNote())
+
+        d.local = LocalDateTime.of(2026, 12, 11, 8, 1)
+        d.notifier.update()
+        assertEquals("空きが足りないため、サーバに届いていない記録を 500 件捨てました", textOf(d.droppedNote()))
+        assertEquals(Notification.GROUP_ALERT_ALL, d.droppedNote()!!.groupAlertBehavior)
+    }
+
+    /** 通知の許可が無い間は捨てた知らせも出したことにしない。許可が戻れば合計を出す（Task 5 F2。R34） */
+    @Test
+    fun `通知の許可が無い間は捨てた知らせを出したことにしない`() {
+        val d = Device(LocalDateTime.of(2026, 12, 10, 10, 0))
+        shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        d.add(5)
+        d.dropAll()
+        d.notifier.update()
+        assertNull("許可が無いのに出ている", d.droppedNote())
+
+        d.local = LocalDateTime.of(2026, 12, 10, 11, 0)
+        d.add(3)
+        d.dropAll() // 許可が無い間の分も合計に入る
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        d.notifier.update()
+        assertEquals("空きが足りないため、サーバに届いていない記録を 8 件捨てました", textOf(d.droppedNote()))
+    }
+
+    /** 捨てた知らせの状態のファイルが読めないときは、黙って失わずログに 1 回だけ残す（Task 5 F3。R34） */
+    @Test
+    fun `捨てた知らせの状態が読めなければログに 1 回だけ残す`() {
+        val d = Device(LocalDateTime.of(2026, 12, 10, 10, 0))
+        File(d.st.dir, "dropped-notice").writeText("壊れた中身")
+        repeat(3) { d.notifier.update() }
+        assertEquals(1, d.st.lines.count { it.contains("dropped_notice_state_unreadable") })
+        assertNull(d.droppedNote())
+    }
 }

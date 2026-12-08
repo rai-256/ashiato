@@ -692,6 +692,19 @@ class Ch33UndeliveredNotifierTest {
         assertEquals("サーバに届いていません（1 日・未送信 1 件）", textOf(shown()))
     }
 
+    /**
+     * 経過を 0 から数え直す前に断られた記録は、数え直した時に積んだものとして数える（review/code.md R31。R24 と同じ式）。
+     * 数え直してから 1 日たてば「受け取らない記録」の件数に入る（いまの経過を越えるまで黙らない）。
+     */
+    @Test
+    fun `経過を 0 から数え直す前に断られた記録も、数え直してから 1 日で受け取らない記録に数える`() {
+        val d = Device()
+        d.advance(200 * day)
+        d.rejectedThree() // 経過 200 日で積んで断られた
+        assertEquals("数え直した直後に数えた", 0, d.sender.rejectedCount(hour, day))
+        assertEquals("数え直してから 1 日で数えない", 3, d.sender.rejectedCount(day, day))
+    }
+
     /** 系統の違いで送らずにいる間は、その知らせが原因を名指すので「サーバに届いていません」を出さない（review/code.md R23）。 */
     @Test
     fun `系統の違いで送らずにいる間は「サーバに届いていません」を出さない`() {

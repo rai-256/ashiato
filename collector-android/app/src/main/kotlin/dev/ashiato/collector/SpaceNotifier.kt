@@ -144,13 +144,27 @@ class SpaceNotifier(
     /** このプロセスで書いた状態があればそれを、無ければファイルを読む（立て直しの後はファイル）。 */
     private fun currentDropped(): Dropped? = dropMemo ?: readDropped()
 
-    private fun readDropped(): Dropped? = runCatching {
-        if (!files.dropState.exists()) return@runCatching null
-        val fields = files.dropState.readText().trim().split(",")
-        require(fields.size == DROP_STATE_FIELDS)
-        val (day, total, posted) = fields
-        Dropped(LocalDate.parse(day), total.toInt(), posted == "1", alertedOnOf(fields.last(), LocalDate.parse(day)))
-    }.getOrNull()
+    /**
+     * 読めない状態のファイルは無いものとして扱う（出せていない合計は失う。件数を推し量る元が無い）。
+     * 黙って失わないよう、このプロセスで 1 回だけログに残す（Task 5 F3。review/code.md R34）
+     */
+    private fun readDropped(): Dropped? {
+        if (!files.dropState.exists()) return null
+        return runCatching {
+            val fields = files.dropState.readText().trim().split(",")
+            require(fields.size == DROP_STATE_FIELDS)
+            val (day, total, posted) = fields
+            Dropped(LocalDate.parse(day), total.toInt(), posted == "1", alertedOnOf(fields.last(), LocalDate.parse(day)))
+        }.onFailure {
+            if (!stateUnreadableLogged) {
+                log(Telemetry.line("dropped_notice_state_unreadable", source = null, error = it.javaClass.simpleName))
+                stateUnreadableLogged = true
+            }
+        }.getOrNull()
+    }
+
+    /** 読めない状態のファイルをこのプロセスでログに出したか（契機ごとに出さない） */
+    private var stateUnreadableLogged = false
 
     private fun writeDropped(d: Dropped) {
         dropMemo = d

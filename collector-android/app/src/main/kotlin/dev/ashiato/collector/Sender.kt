@@ -207,8 +207,12 @@ class Sender<T : Outboxable>(
      */
     private val rejectedEnq = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
-    /** 受理されないまま、積んでから [olderThanMs] 以上たった記録の件数（[ageNow] は `AgeClock.now`）。 */
-    fun rejectedCount(ageNow: Long, olderThanMs: Long): Int = rejectedEnq.values.count { ageNow - it >= olderThanMs }
+    /**
+     * 受理されないまま、積んでから [olderThanMs] 以上たった記録の件数（[ageNow] は `AgeClock.now`）。
+     * 0 から数え直す前に積んだ記録は、数え直した時に積んだものとして数える（review/code.md R31）
+     */
+    fun rejectedCount(ageNow: Long, olderThanMs: Long): Int =
+        rejectedEnq.values.count { AgeClock.sinceEnqueued(ageNow, it) >= olderThanMs }
 
     /**
      * ひと組の中の**ソースごとに 1 行**書く（tasks 1.2 / 独立レビュー R10 / code-verify R27）。

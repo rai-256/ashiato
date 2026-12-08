@@ -49,7 +49,7 @@ fun contractHeadline(onlyUnreadable: Boolean): String =
 
 /**
  * 手元に残している最も古い記録を積んでからの日数（切り捨て。無ければ 0。D6）。
- * **送れない記録の台帳に載った記録（[held]）は数えない**（90 日で捨てないので、数えると日数が増え続ける。
+ * **送れない記録の台帳に載った記録（[held]）は数えない**（送らないと決めた記録で、空きが足りなくなるまで残るので、数えると日数が増え続ける。
  * 常駐の通知・PC の契約の版の通知と同じ。CH34 / review/code.md R7）
  */
 fun oldestUnsentDays(records: Outbox<*>, age: () -> Long, held: Set<String> = emptySet()): Int {

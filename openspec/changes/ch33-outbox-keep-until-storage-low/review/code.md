@@ -416,30 +416,35 @@ R2（プロセスの立て直し）・R3（読めない区切り → 戻らな�
 - 根拠: D15（仮）は progress.md:2 に `Ruling:` で載る。D16（distribution の Requirement を REMOVED＋ADDED で書き換え、7 日前の知らせの 1 文と Scenario を外した。R22）と D17（系統の違いを名指しの原因に足し、device-collection に本文 1 文と Scenario を足した。R23）は spec を変えた仮の決定なのに、progress.md にも `provisional.jsonl` にも 0 件。PR 本文は `Ruling:` の行から組まれる（`scripts/pr_body.py`）ので、本人が反転条件を判断する機会が無い
 - kind: technical
 - 提案: progress.md に D16・D17 の `Ruling:` を 1 行ずつ足す（決定・理由・間違っていたときの戻し方）
+- 処置: fixed D16 —— Task 10 の ledger（`.superpowers/sdd/ch33-task-10/progress.md`）に D16・D17・D18 の `Ruling:` を 1 行ずつ足した（決定・理由・間違っていたときの戻し方）。ledger は gitignore なので、design D16 に「台帳: D16・D17・D18 は Task 10 の ledger の `Ruling:` に載せ、PR 本文に写す」を足した
 
 ## R30. 系統の違いの写しが残ったまま送り先に届かずプロセスが立て直されると、系統の違いの知らせも「サーバに届いていません」も出ない（R23 の直しの残り）
 - 成果物: `collector-android/app/src/main/kotlin/dev/ashiato/collector/LocationService.kt:944` / `Retention.kt:313-316` / `design.md` D17
 - 根拠: `channelMismatch = { contractStore.channelMismatch }` は再起動をまたぐ写しを読む。写しを消すのは `Version` の答えだけ（`ContractGate.kt:279`）、`ChannelMismatchNotifier.update` は `gate.decided` が真のときだけ呼ばれる。場面: 系統の違いの状態で送り先のサーバが落ち、プロセスが立て直されると、`Transient` しか返らず `decided` は偽のまま。系統の違いの 24 時間ごとの知らせは出ず、名指しの原因に入っているので「サーバに届いていません」も抑えられ、何日たっても何も出ない（R23 の前は後者が出ていた）。送り先を変えた場合は `neverResponded` が拾うので、黙るのは送り先を変えていないときだけ。`contractWaiting` にも同じ型があるので Minor
 - kind: technical
 - 提案: 名指しの原因に入れるのを `gate.decided && store.channelMismatch` に限るか、D17 に「decided でない間も抑える」とその理由を書く
+- 処置: fixed D17 —— 名指しの原因に入れるのを `contractGate.decided && contractStore.channelMismatch` に限った（系統の違いの知らせが出るのと同じ条件）。写しだけが残り送り先に届かないまま立て直されたときは抑えず「サーバに届いていません」を出す。D17 にその旨と理由を足した。試験 `系統の違いの写しだけが残り送り先に届かないときは「サーバに届いていません」を出す`（直す前の版で落ちることを確かめた）。R23 の Scenario の試験は、写しを直に立てる形から、系統の違う版の答えを実際に受ける形（decided になる）に直した
 
 ## R31. 経過を 0 から数え直した後の扱いが、受け取らない記録の件数と常駐の通知の日数には入っていない（R24 の直しの残り）
 - 成果物: `collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt:211` / `Retention.kt:185-189`
 - 根拠: `rejectedCount` は `ageNow - it >= olderThanMs` で、数え直す前に断られた記録（積んだ経過が大きい）は、いまの経過がそれを越えるまで数えられない。ほかの記録が届いていると「受け取らない記録」の知らせが何か月も黙る。`RetentionNotifier.update` の `elapsed = age() - it.enqAgeMs` も負になり、常駐の通知の「未送信 N 日」が消える。起きるのは経過のファイルを失ったときだけでまれ
 - kind: technical
 - 提案: R24 と同じく、積んだ経過がいまの経過より後なら 0 に積んだものとして数える式を 2 か所にそろえる。数え直す前に積んだ記録が残る置き場の試験を足す
+- 処置: fixed D5 —— R24 の式を `AgeClock.sinceEnqueued(nowAge, enqAgeMs)` に出し、届いていない時間・`Sender.rejectedCount`・`RetentionNotifier.update` の 3 か所で使う。試験 2 本（`経過を 0 から数え直す前に断られた記録も、数え直してから 1 日で受け取らない記録に数える`・`経過を 0 から数え直す前に積んだ記録が残っていても常駐の通知の日数は消えない`。どちらも直す前の版で落ちることを確かめた）
 
 ## R32. 期限・2 GB で捨てていた頃の注釈が 5 か所残っている（R26 の残り。Task 10 F2 も同じ）
 - 成果物: `collector-android/app/src/main/kotlin/dev/ashiato/collector/ContractGate.kt:302` / `ContractNotifier.kt:52` / `LocationService.kt:119,410,980`
 - 根拠: 「促されないまま 90 日で捨てる」「90 日で捨てないので」「90 日の側と知らせの数えが飛ばす」「90 日の数え。design D2」「2 GB の側で捨てられたら」。CH33 の後は 90 日でも 2 GB でも捨てない（空きが足りないときだけ古い順）
 - kind: technical
 - 提案: CH33 の規則に合わせて言い直す
+- 処置: fixed D3 —— 5 か所を CH33 の規則に言い直した。同じ型の注釈が `TooLargeLedger`（4 か所）・`CollectionSource`・`OriginalLedger`（2 か所）・`LocationService.onRecordsDropped` にも残っていたので合わせて直した
 
 ## R33. 正典 `collection-coverage` の理由の文が、無くなった「上限の 7 日前の知らせ」を前提にしている
 - 成果物: `openspec/specs/collection-coverage/spec.md:1305` / `openspec/changes/ch33-outbox-keep-until-storage-low/proposal.md`（直さない説明の一覧）
 - 根拠: 「破棄の報告で鳴らさないのは、端末が上限の 7 日前に自分で知らせるから」。7 日前の知らせは CH33 で消えた（R22）。結論（端末が「N 件捨てました」で自分で知らせる）は今も成り立つが根拠が古く、proposal の直さない説明の一覧にもこの行は無い
 - kind: conflict
 - 提案: collection-coverage の delta で理由を言い直すか、proposal の一覧に足して理由を書く
+- 処置: fixed D18 仮 —— proposal の「直さない説明」に collection-coverage の理由の文を足し、結論が今も成り立つ理由（端末は捨てたときに自分で「…N 件捨てました」を出す）を書いた。design D18（仮）に反転条件（本人が直すと選べば delta に MODIFIED で足す）
 
 ## R34. Task ごとの Minor でまだ残っているもの（R1〜R33 と重ならないもの）
 - 成果物: `openspec/changes/ch33-outbox-keep-until-storage-low/premises.md:8,14` / `collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/RetentionInstrumentedTest.kt:87` / `collector-android/app/src/test/kotlin/dev/ashiato/collector/RetentionTest.kt:133` / `St50SenderTest.kt:373-386` / `Ch33StorageNoticeTest.kt` / `collector-android/app/src/main/kotlin/dev/ashiato/collector/SpaceNotifier.kt`（`readDropped`）/ `OriginalLedger.kt:386,459-460` / `collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/Ch33LargeBacklogInstrumentedTest.kt:71`
@@ -457,15 +462,18 @@ R2（プロセスの立て直し）・R3（読めない区切り → 戻らな�
   - Task 9 F4: 「送り始めの前から」の注釈は事実と違う（`injectedAt` は `launchMain` の後に取る）
 - kind: technical
 - 提案: 試験の穴（F3〜F6・Task 5 F1/F2）を埋め、F3 にログを足し、注釈と premises を直す。Task 2 F1 は空きを差し替えるか前提を確かめる
+- 処置: fixed D3 —— Task 1 F1: premises の「未実測」を実測の行を指す形に。Task 2 F1: `RetentionInstrumentedTest` の空きを十分な値に差し替えた（本物の読み方は `Ch33StorageSpaceInstrumentedTest`）。F3: 意味の無い assert を消した。F4: 残るのが後ろの記録であることを見る。F5: `キャッシュを数える方だけ読めるときも、読めた方で判定する`。F6: `積む契機の見回りは 1 分に 1 度に間引く`。Task 5 F1: `夜に捨て、朝 8 時前にまた捨てると、2 回の合計を朝に知らせる`。F2: `通知の許可が無い間は捨てた知らせを出したことにしない`。F3: `readDropped` が読めない状態をプロセスで 1 回ログに出す（`dropped_notice_state_unreadable`）＋試験。Task 7 F2: 取り出しを `mediaSha` 1 つにした。Task 9 F4: 注釈を事実（画面を開いた後に入れ始めた時刻から測る）に直した
 
 ## R35. 枝の先頭（HEAD）で全体の検証の証跡が無い
 - 成果物: `openspec/changes/ch33-outbox-keep-until-storage-low/evidence.jsonl` / `tasks.md` 10.1
 - 根拠: evidence.jsonl の最後は `c30a2567f` で取ったもの。settle の報告では R19〜R26 の後に全体（1103 本）を走らせ、R27・R28 の後は `Ch33UndeliveredNotifierTest`・`Ch33LocationServiceTest`・`St50ContractNoticeTest` と detekt だけ。`UndeliveredNotifier` はほかの試験からも通る
 - kind: technical
 - 提案: 直し終えた先頭で `scripts/verify-run` の 10.1（detekt・assemble・`testDebugUnitTest`）を取り直す
+- 処置: fixed 10.1 —— この回の直しを commit した後の先頭で `scripts/verify-run 10.1` を取り直し、evidence.jsonl に足した
 
 ## R36. 空きが足りないときに捨てる処理が、置き場の大きさに比例して重くなり、Outbox の錠を持ったまま続く（前からの形が、CH33 で上限が外れて重くなる）
 - 成果物: `collector-android/app/src/main/kotlin/dev/ashiato/collector/SegmentStore.kt:342`（`dropUntilBytes`）
 - 根拠: 1 行ごとに `liveBytes()` を呼び、`liveBytes()` は全区切りの `File.length()` を足す。区切り 1 本（約 3,000 行）を捨てるだけで「区切りの本数 × 3,000」回の stat が走る。2 GB の上限が外れたので、溜まりが年単位になると、空きが足りない場面で位置の収集（`Outbox.add`）を秒の単位で待たせうる
 - kind: technical
 - 提案: `liveBytes()` を始めに 1 回だけ読み、捨てた行のバイトを差し引いて数える
+- 処置: fixed D3 —— `dropUntilBytes` は始めに `liveBytes()` を 1 回だけ読み、区切りを捨てるごとに捨てた行のバイトを引く（stat は区切りの本数 1 回ぶん）。振る舞いは既存の `RetentionTest`・`SegmentStoreTest`（全件）で確かめた

@@ -183,7 +183,8 @@ class RetentionNotifier(
         val heldIds = held()
         // 台帳に載った記録は送らないと決めた記録なので、日数に数えない（CH34 / D10。空きが足りないときはほかと同じに捨てる）
         val oldest = if (heldIds.isEmpty()) records.oldest() else records.headStored(1, skip = heldIds).firstOrNull()
-        val elapsed = oldest?.let { age() - it.enqAgeMs }
+        // 0 から数え直す前に積んだ記録は、数え直した時に積んだものとして数える（review/code.md R31）
+        val elapsed = oldest?.let { AgeClock.sinceEnqueued(age(), it.enqAgeMs) }
         val days = elapsed?.let { (it / AgeClock.DAY_MS).toInt() } ?: 0
         val text = buildString {
             append(baseText)

@@ -178,7 +178,7 @@ class UndeliveredNotifier(
         // 経過のファイルを失って 0 から数え直すと、最後に届いた時がいまより後になる。その印は使わない（R14）
         val delivered = sources.delivery.read()?.takeIf { it <= nowAge } ?: Long.MIN_VALUE
         // 同じ理由で、0 から数え直す前に積んだ記録もいまより後に見える。数え直した時（経過 0）に積んだものとして数える（R24）
-        val enqueued = oldest.enqAgeMs.takeIf { it <= nowAge } ?: 0L
+        val enqueued = nowAge - AgeClock.sinceEnqueued(nowAge, oldest.enqAgeMs)
         val undeliveredMs = nowAge - maxOf(delivered, enqueued)
         return if (undeliveredMs >= p.unreachableMs) {
             Notice(Kind.UNDELIVERED) {

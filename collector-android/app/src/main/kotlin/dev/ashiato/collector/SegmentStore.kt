@@ -333,15 +333,18 @@ class SegmentStore<T : Outboxable>(
     ): Int {
         if (!list()) return 0
         var dropped = 0
+        // 全区切りの大きさは始めに 1 回だけ読み、捨てた行のバイトを引いて数える。1 行ごとに [liveBytes] を読むと、
+        // 区切りの本数 × 行数の stat が Outbox の錠を持ったまま走り、溜まりが年単位だと収集を待たせる（review/code.md R36）
+        var live = liveBytes()
         for (s in segments.values.toList()) {
-            if (liveBytes() <= maxBytes) break
+            if (live <= maxBytes) break
             val found = ArrayList<Pair<Int, Int>>()
             val gone = ArrayList<Stored<T>>()
             // 区切りの途中で上限を下回ることがあるので、まだ `.acked` に書いていない分も引いて 1 行ごとに勘定する
             var pending = 0L
             val r = forEachLine(s) { lineNo, bytes, entry ->
                 if (entry == null) return@forEachLine true
-                if (liveBytes() - pending <= maxBytes) return@forEachLine false
+                if (live - pending <= maxBytes) return@forEachLine false
                 found += lineNo to bytes
                 pending += bytes
                 gone += entry
@@ -357,6 +360,7 @@ class SegmentStore<T : Outboxable>(
                 rollback(gone)
                 return dropped
             }
+            live -= pending
             dropped += gone.size
         }
         return dropped

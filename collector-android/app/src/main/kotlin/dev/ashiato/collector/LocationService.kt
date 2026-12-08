@@ -116,7 +116,7 @@ open class LocationService : Service() {
     private lateinit var writeFailed: Map<String, WriteFailedLedger>
     private lateinit var retention: Retention<IngestRequest>
 
-    /** 送れない記録の台帳（CH34 / D10）。起動し直しても読み、90 日の側と知らせの数えが飛ばす */
+    /** 送れない記録の台帳（CH34 / D10）。起動し直しても読み、日数と知らせの数えが飛ばす（空きが足りないときはほかと同じに古い順に捨てる。CH33） */
     private lateinit var tooLargeLedger: TooLargeLedger
 
     /** 記録の送り手。送らない印を外すために見回りが触る（CH34 / D9） */
@@ -407,7 +407,7 @@ open class LocationService : Service() {
     /** 未送信の置き場の根。**端末の保存領域**（深掘り 第 2 回 / ST04 design D1）。 */
     protected open fun outboxDir(): File = File(filesDir, OUTBOX_DIR)
 
-    /** 端末の時計。**試験だけが差し替える**（90 日の数え。design D2）。 */
+    /** 端末の時計。**試験だけが差し替える**（届いていない時間・常駐の通知の日数の数え。design D2）。 */
     protected open fun newDeviceClock(): DeviceClock = AndroidDeviceClock(this)
 
     /** 知らせの出し先。**試験では Robolectric の本物の NotificationManager** を通す。 */
@@ -940,8 +940,10 @@ open class LocationService : Service() {
                 contractWaiting = { if (contractGate.decided) contractGate.reasons.waiting else contractStore.notice != null },
                 refused = setupNotifier::authRefused,
                 neverResponded = setupNotifier::neverResponded,
-                // 系統の違いは確かめの答えから写しに残る（再起動をまたぐ）。review/code.md R23
-                channelMismatch = { contractStore.channelMismatch },
+                // 系統の違いは確かめの答えから写しに残る（再起動をまたぐ）。review/code.md R23。
+                // 系統の違いの知らせは起動してから読める答えを得た後（decided）にしか出ないので、抑えるのもその間だけ。
+                // 写しだけで抑えると、送り先に届かないまま立て直されたとき両方とも黙る（review/code.md R30）
+                channelMismatch = { contractGate.decided && contractStore.channelMismatch },
             ),
             log = logI,
         )
@@ -975,9 +977,9 @@ open class LocationService : Service() {
         ) }
     }
 
-    /** 保持の上限で捨てた記録の宛先（ST09 の原本の送り待ち）。 */
+    /** 空きが足りずに捨てた記録の宛先（ST09 の原本の送り待ち）。 */
     private fun onRecordsDropped(dropped: List<IngestRequest>) {
-        // 送らない印の付いた行が 2 GB の側で捨てられたら印と台帳から外す（CH34 / D9・D10）。
+        // 送らない印の付いた行が空きの不足で捨てられたら印と台帳から外す（CH34 / D9・D10）。
         // 送り手がまだ無い起動の見回りでも台帳は外す
         val ids = dropped.map { it.id }
         tooLargeLedger.release(ids)

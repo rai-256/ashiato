@@ -120,7 +120,7 @@ class RetentionTest {
     @Test
     fun `空きが足りずに捨てるときは、出来事の時刻でなく積んだ順の古いものから捨てられる`() {
         // 先に積んだ 10 件は出来事が昨日、後から積んだ 10 件は出来事が 3 年前
-        val first = load(10, "new-", at = "2026-06-01T01:00:00Z")
+        load(10, "new-", at = "2026-06-01T01:00:00Z")
         load(10, "photo-", at = "2023-06-01T01:00:00Z")
         val live = st.records.bytes()
 
@@ -130,7 +130,6 @@ class RetentionTest {
         val kept = ids()
         assertTrue("先に積んだ記録から取り除かれていない", kept.take(10 - dropped) == (dropped until 10).map { "new-$it" })
         assertTrue("出来事が 3 年前の記録が取り除かれた", (0 until 10).all { "photo-$it" in kept })
-        assertEquals(first.size, 10)
     }
 
     // Scenario: 写真が空きの大半を占めていても、未送信を捨てれば下限に戻るなら不足分だけ捨てる
@@ -193,6 +192,19 @@ class RetentionTest {
         val g = live / 3
         // 下限 2G・未送信 3G・キャッシュを数える方は読めず、数えない方 1.5G
         val space = FakeSpace(allocatable = null, available = g * 3 / 2, total = FakeSpace.totalForFloor(2 * g))
+
+        val dropped = retention(space).enforce()
+
+        assertDroppedJustEnough(sizes, keep = live - (2 * g - g * 3 / 2), dropped = dropped)
+    }
+
+    /** 逆向き: キャッシュを数える方だけ読めて、数えない方が読めないときも読めた方で判定する（Task 2 F5。R34） */
+    @Test
+    fun `キャッシュを数える方だけ読めるときも、読めた方で判定する`() {
+        val sizes = load(60)
+        val live = st.records.bytes()
+        val g = live / 3
+        val space = FakeSpace(allocatable = g * 3 / 2, available = null, total = FakeSpace.totalForFloor(2 * g))
 
         val dropped = retention(space).enforce()
 

@@ -68,7 +68,8 @@ class Ch33LargeBacklogInstrumentedTest {
         launchMainSkippingSetup().close()
         val client = enableMockLocations(context)
 
-        // 送り始めの前から取得を続け、最初に積まれた記録の生まれた時刻から、届くまでを測る
+        // 画面を開いて送り始めた後に位置を入れ始め、入れ始めた時刻（その後に生まれた最初の記録の時刻の下限）から、
+        // 新しい記録が最初に届くまでを測る（Task 9 F4。review/code.md R34）
         val injectedAt = System.currentTimeMillis()
         val arrived = waitUntilTrue(61 * 60_000L) {
             client.inject(35.2, 139.2)
