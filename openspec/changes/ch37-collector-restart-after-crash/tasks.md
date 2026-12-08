@@ -120,7 +120,7 @@
 
 ## Task 8: Windows の実行時試験（本物のプロセス・ロック・通知・タスク）
 
-- [ ] 8.1 `crates/collector-windows/tests/runtime_windows.rs` に `ch37_` の関数を足す（試験の組み立ての実行ファイルを使い捨ての置き場で起こす。通知は `ASHIATO_COLLECTOR_TEST_TOAST_LOG`、タスクは `ASHIATO_COLLECTOR_TEST_TASK_NAME` の使い捨ての名前で、終わりに `schtasks /Delete` で消す。
+- [x] 8.1 `crates/collector-windows/tests/runtime_windows.rs` に `ch37_` の関数を足す（試験の組み立ての実行ファイルを使い捨ての置き場で起こす。通知は `ASHIATO_COLLECTOR_TEST_TOAST_LOG`、タスクは `ASHIATO_COLLECTOR_TEST_TASK_NAME` の使い捨ての名前で、終わりに `schtasks /Delete` で消す。
   更新の 3 本は同じ実行ファイルを `ASHIATO_COLLECTOR_TEST_VERSION` で `0.4.0` と `0.5.0` に焼き分け、ST58 の `st58_update_*` と同じ手元の受け手と差し込み `ASHIATO_COLLECTOR_TEST_UPDATE_NO_ALIVE` を使う）。
   確かさ 1〜2 の前提（P5・P8・P11・P12・P13・P14）をここで走らせて確かさ 4 にし、結果を `premises.md` に書く（外れたら design の反転条件の向きで人間に返す）:
   `// Scenario: 前のプロセスが印を書いたまま終わっていれば、すぐ収集を始める`（`taskkill /F` で終わらせる。P13）・`// Scenario: 正しく止めた直後に起こし直しても収集を始める`・
@@ -137,10 +137,10 @@
   `// Scenario: 動いている収集アプリを更新で入れ替えると、新しい版が動き出す`・`// Scenario: 新しい版が動き出さずに戻すと、前の版が動き出す`・`// Scenario: 落ちた直後に更新しても、止まるのを待って失敗しない`。関数は 17 本以上。
   `.github/workflows/ci.yml` の `collector-windows-runtime` の本数の下限を 19 から 36 に上げる（ch21・ch32 が触る `ci.yml` の位置とは別）
   検証: `cargo clippy -p ashiato-collector-windows --tests --target x86_64-pc-windows-gnu -- -D warnings` rc=0 / `bash -c 'grep -q "\-lt 36" .github/workflows/ci.yml'` rc=0 / `bash -c 'test "$(grep -c "^fn ch37_" crates/collector-windows/tests/runtime_windows.rs)" -ge 17'` rc=0 / 終了の条件: PR の CI の `collector-windows-runtime` が緑（下流の手元では走らない）
-- [ ] 8.2 Task 8.1 の実行時試験で、定期起動がコンソールの窓を作ると分かったら（P12）、`/TR` を `conhost.exe --headless "<exe>" --scheduled` に替え、`ch37_schedule_arguments_are_pinned` の固定の形を合わせる（design D12（仮））。
+- [x] 8.2 Task 8.1 の実行時試験で、定期起動がコンソールの窓を作ると分かったら（P12）、`/TR` を `conhost.exe --headless "<exe>" --scheduled` に替え、`ch37_schedule_arguments_are_pinned` の固定の形を合わせる（design D12（仮））。
   `conhost.exe --headless` でも窓が出るなら人間に返す。窓を作らなければ何も替えず、結果を `premises.md` の P12 に書く
   検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-collector-windows --test ch37_schedule'` rc=0 / `bash -c 'grep -q "^| P12 .*| 4 |$\|^| P12 .*| 5 |$" openspec/changes/ch37-collector-restart-after-crash/premises.md'` rc=0
-- [ ] 8.3 【Q2】Task 8.1 の実行時試験で、定期起動のタスクの終わりか実行時間の上限で収集のプロセスが終わらされると分かったら（P14）、深掘り第 2 回 Q3 の本人の答えの形に替える（design D10（仮）の反転条件）:
+- [x] 8.3 【Q2】Task 8.1 の実行時試験で、定期起動のタスクの終わりか実行時間の上限で収集のプロセスが終わらされると分かったら（P14）、深掘り第 2 回 Q3 の本人の答えの形に替える（design D10（仮）の反転条件）:
   タスクを `/XML` で `ExecutionTimeLimit` を `PT0S` にして登録し（XML は純粋な関数で組み、`ch37_schedule_arguments_are_pinned` の固定の形を合わせる）、`--scheduled` の起動は D11 の 3 つの条件に当たらなければ収集のプロセスを起こさずに自分で収集する（窓は D12 の `conhost.exe --headless` で出さない）。
   この形でも終わらされるなら人間に返す。終わらされなければ何も替えず、結果を `premises.md` の P14 に書く
   検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-collector-windows --test ch37_schedule'` rc=0 / `bash -c 'grep -q "^| P14 .*| 4 |$\|^| P14 .*| 5 |$" openspec/changes/ch37-collector-restart-after-crash/premises.md'` rc=0
