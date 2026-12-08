@@ -233,6 +233,11 @@ fn run(mut cfg: c02::config::Config, channel: ashiato_build_stamp::Channel) -> a
                 toaster.clone(),
                 &cfg.state_dir,
             ));
+            // 送れない通知（CH35）。札は別
+            rt.set_unsent_notice(c02::unsent_notice::UnsentNotice::new(
+                toaster.clone(),
+                &cfg.state_dir,
+            ));
             // 系統の違いの通知。契約の版の通知とは別の札・状態を持つ
             rt.set_channel_notice(c02::channel_notice::ChannelNotice::new(
                 toaster.clone(),

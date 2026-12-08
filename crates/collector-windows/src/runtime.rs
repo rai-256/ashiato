@@ -46,6 +46,7 @@ use crate::sender::{read_contract_answer, ContractAnswer, Sender, Transport};
 use crate::telemetry;
 use crate::time_sync::TimeSyncSource;
 use crate::too_large_notice::{self, TooLargeNotice};
+use crate::unsent_notice::{self, UnsentNotice};
 use crate::withheld::WithheldMemory;
 use ashiato_build_stamp::Channel;
 
@@ -122,6 +123,8 @@ pub struct Runtime<'a> {
     contract_notice: Option<ContractNotice>,
     /// 送らずに残している大きな記録の知らせ係（CH34 / design D7（仮））。付けなければ通知は出ない（ログは出る）
     too_large_notice: Option<TooLargeNotice>,
+    /// 記録を送れていない状態の知らせ係（CH35 / design D6（仮））。付けなければ通知は出ない
+    unsent_notice: Option<UnsentNotice>,
     /// 生存信号の時刻から外す記録の覚え（CH35 D17）
     withheld: WithheldMemory,
     destination_toaster: Option<Arc<dyn destination_gate::DestinationToaster>>,
@@ -363,6 +366,7 @@ impl<'a> Runtime<'a> {
             outage: None,
             contract_notice: None,
             too_large_notice: None,
+            unsent_notice: None,
             withheld: WithheldMemory::open(&cfg.state_dir, &mut |line| info(line)),
             destination_toaster: None,
             channel_notice: None,
@@ -413,6 +417,11 @@ impl<'a> Runtime<'a> {
     /// 送らずに残している大きな記録の知らせ係を付ける。**付けなければ通知は出ない**（ログと収集は続く）。
     pub fn set_too_large_notice(&mut self, notice: TooLargeNotice) {
         self.too_large_notice = Some(notice);
+    }
+
+    /// 記録を送れていない状態の知らせ係を付ける。**付けなければ通知は出ない**（収集は続く）。
+    pub fn set_unsent_notice(&mut self, notice: UnsentNotice) {
+        self.unsent_notice = Some(notice);
     }
 
     pub fn set_destination_toaster(
@@ -511,6 +520,10 @@ impl<'a> Runtime<'a> {
                 for p in self.engine.report_suspend(last_wall, wall, Some(mono_gap)) {
                     self.push(p);
                 }
+                // 起こした後は、送りを試し直すまで送れない通知を数えない（CH35 D6）
+                if let Some(notice) = self.unsent_notice.as_mut() {
+                    notice.woke();
+                }
             }
             if (wall_gap - mono_gap).num_seconds().abs() >= CLOCK_JUMP_SEC {
                 // **壁時計が飛んだ**。破れた直後こそ測る（扉 #5 / R17）
@@ -590,6 +603,8 @@ impl<'a> Runtime<'a> {
         } else {
             let mut log = self.log;
             self.emit_destination_notice(wall, &mut log);
+            // 送り先の確認待ちの間は送る契機が回らない。出ていた送れない通知はここで消す（CH35 D6）
+            self.unsent_check(wall, true, &mut log);
         }
     }
 
@@ -1047,6 +1062,8 @@ impl<'a> Runtime<'a> {
                 None,
                 Some("destination"),
             ));
+            // 送り先の確認待ちに入ったら、出ていた送れない通知を消す
+            self.unsent_check(now, true, &mut log);
             return;
         }
         let contract_reply = self.transport.get("/contract");
@@ -1136,6 +1153,10 @@ impl<'a> Runtime<'a> {
             );
         }
         self.save_destination_state();
+        if let Some(notice) = self.unsent_notice.as_mut() {
+            let status = contract_reply.as_ref().ok().map(|reply| reply.status);
+            notice.observe(unsent_notice::read_answer(ingest_outcome, status));
+        }
         self.emit_destination_notice(now, &mut log);
         let outcomes = [self.ingest.last_outcome(), self.beat_sender.last_outcome()];
         if self.contract_gate.observe(answer, now, &outcomes, &mut log) {
@@ -1186,11 +1207,30 @@ impl<'a> Runtime<'a> {
         let marks = self.ingest.too_large().ids;
         let pending: HashSet<uuid::Uuid> = self.events.snapshot().iter().map(|r| r.id).collect();
         self.withheld.update(&marks, &pending, &mut log);
+        // 送れない通知は送る周期の最後で決める（契約の通知・覚えの更新の後。CH35 D6）
+        let hold = self.contract_gate.waiting();
+        self.unsent_check(now, hold, &mut log);
         // 生存信号の送る係が送らない行も、契機ごとにログに残す（残さないと原因を追えない。review/code.md R9）
         let beats_held = self.beat_sender.too_large();
         if beats_held.count > 0 {
             log(too_large_notice::heartbeat_held_line(&beats_held));
         }
+    }
+
+    /// 送れない通知を決める。最も古い未送信は生存信号と同じ `oldest_enqueued_at`（送らない印と外す記録の覚えを外す）。
+    fn unsent_check(&mut self, now: DateTime<Utc>, hold: bool, log: &mut dyn FnMut(String)) {
+        let Some(notice) = self.unsent_notice.as_mut() else {
+            return;
+        };
+        let withheld = self.withheld.withheld(&self.ingest.too_large().ids);
+        let events = &self.events;
+        notice.after_send(
+            hold,
+            || events.oldest_enqueued_at(None, &withheld, now),
+            self.zone.offset_min,
+            now,
+            log,
+        );
     }
 
     fn save_destination_state(&mut self) {
@@ -1610,6 +1650,605 @@ mod tests {
         for sec in (from..=to).step_by(step) {
             rt.tick_at(src, t(sec), t(sec));
         }
+    }
+
+    // ---- CH35 Task 7: 記録を送れていない状態の通知（札 `unsent`） ----
+
+    /// 札 `unsent` の通知を覚える偽の口。
+    #[derive(Debug, Default)]
+    struct Ch35Unsent {
+        shown: std::sync::Mutex<Vec<String>>,
+        dismissed: std::sync::atomic::AtomicUsize,
+    }
+
+    impl crate::unsent_notice::UnsentToaster for Ch35Unsent {
+        fn show_unsent(&self, xml: &str) -> anyhow::Result<()> {
+            self.shown.lock().unwrap().push(xml.into());
+            Ok(())
+        }
+        fn dismiss_unsent(&self) -> anyhow::Result<()> {
+            self.dismissed
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(())
+        }
+    }
+
+    impl Ch35Unsent {
+        fn count(&self) -> usize {
+            self.shown.lock().unwrap().len()
+        }
+        fn dismissed(&self) -> usize {
+            self.dismissed.load(std::sync::atomic::Ordering::Relaxed)
+        }
+    }
+
+    type Ch35Handler = Box<dyn Fn(&[serde_json::Value]) -> anyhow::Result<Reply>>;
+
+    /// 記録の送信の答えを試験が決める偽の送り先。生存信号は常に受け付ける。`down` なら接続できない。
+    struct Ch35Server {
+        handler: RefCell<Ch35Handler>,
+        down: std::cell::Cell<bool>,
+        /// 記録の送信で受け取った識別子（束ごと）
+        seen: RefCell<Vec<Vec<String>>>,
+    }
+
+    impl std::fmt::Debug for Ch35Server {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("Ch35Server")
+        }
+    }
+
+    impl Ch35Server {
+        fn new(handler: impl Fn(&[serde_json::Value]) -> anyhow::Result<Reply> + 'static) -> Self {
+            Self {
+                handler: RefCell::new(Box::new(handler)),
+                down: std::cell::Cell::new(false),
+                seen: RefCell::default(),
+            }
+        }
+        fn ids_seen(&self) -> Vec<String> {
+            self.seen.borrow().iter().flatten().cloned().collect()
+        }
+    }
+
+    impl Transport for Ch35Server {
+        fn get(&self, _path: &str) -> anyhow::Result<Reply> {
+            anyhow::ensure!(!self.down.get(), "接続できない");
+            Ok(Reply {
+                status: 200,
+                body: format!(
+                    r#"{{"contract_version":{}}}"#,
+                    crate::contract::CONTRACT_VERSION
+                ),
+                headers: Default::default(),
+            })
+        }
+        fn post(&self, path: &str, body: &str, _version: u32) -> anyhow::Result<Reply> {
+            anyhow::ensure!(!self.down.get(), "接続できない");
+            let items: Vec<serde_json::Value> = serde_json::from_str(body).unwrap();
+            if path == "/heartbeat" {
+                return Ok(ch35_items(&vec![true; items.len()]));
+            }
+            self.seen.borrow_mut().push(
+                items
+                    .iter()
+                    .map(|i| i["id"].as_str().unwrap().to_string())
+                    .collect(),
+            );
+            (self.handler.borrow())(&items)
+        }
+    }
+
+    fn ch35_items(accepted: &[bool]) -> Reply {
+        let items: Vec<serde_json::Value> = accepted
+            .iter()
+            .map(|a| {
+                serde_json::json!({"id": null, "duplicate": false, "accepted": a,
+                    "error": if *a { serde_json::Value::Null } else { "invalid".into() }})
+            })
+            .collect();
+        Reply {
+            status: 200,
+            body: serde_json::to_string(&items).unwrap(),
+            headers: Default::default(),
+        }
+    }
+
+    fn ch35_status(status: u16) -> Reply {
+        Reply {
+            status,
+            body: String::new(),
+            headers: Default::default(),
+        }
+    }
+
+    fn ch35_413(_: &[serde_json::Value]) -> anyhow::Result<Reply> {
+        Ok(ch35_status(413))
+    }
+
+    fn ch35_accept_all(items: &[serde_json::Value]) -> anyhow::Result<Reply> {
+        Ok(ch35_items(&vec![true; items.len()]))
+    }
+
+    /// 送る係の時計を差し替える（印の記録の 24 時間後の送り直しを試験が進める）。
+    fn ch35_clock(rt: &mut Runtime, at: u64) -> Arc<std::sync::atomic::AtomicU64> {
+        let clock = Arc::new(std::sync::atomic::AtomicU64::new(at));
+        let c = clock.clone();
+        rt.ingest =
+            Sender::ingest().with_clock(move || c.load(std::sync::atomic::Ordering::Relaxed));
+        clock
+    }
+
+    /// 試験の「いま」の基準（行の出来事の時刻 `t(n)` はこの 80 日前）。
+    fn ch35_base() -> DateTime<Utc> {
+        t(0) + Duration::days(80)
+    }
+
+    fn ch35_attach(rt: &mut Runtime, cfg: &Config, toasts: &Arc<Ch35Unsent>) {
+        rt.set_unsent_notice(UnsentNotice::new(toasts.clone(), &cfg.state_dir));
+    }
+
+    fn ch35_rt<'a>(
+        cfg: &Config,
+        server: &'a Ch35Server,
+        reference: &'a FixedReference,
+    ) -> Runtime<'a> {
+        let mut rt = runtime(cfg, Engine::new(Exclusions::default()), server, reference);
+        rt.log = capture_log;
+        rt
+    }
+
+    /// 取り込み口の上限を超える大きな行にする（積めば送らない印が付く）。
+    fn ch35_enlarge(cfg: &Config, id: uuid::Uuid) {
+        let path = cfg.state_dir.join("outbox.jsonl");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut out = String::new();
+        for line in text.lines() {
+            let mut v: serde_json::Value = serde_json::from_str(line).unwrap();
+            if v["id"] == id.to_string() {
+                v["payload"]["app_name"] =
+                    serde_json::json!("x".repeat(crate::sender::INGEST_BODY_LIMIT_BYTES));
+            }
+            out.push_str(&format!("{v}\n"));
+        }
+        std::fs::write(&path, out).unwrap();
+    }
+
+    /// 積んだ行の複製（別の識別子）を積んで、積んだ時刻を決める。
+    fn ch35_add_rows(rt: &mut Runtime, n: usize, enq: DateTime<Utc>) -> Vec<uuid::Uuid> {
+        let base = rt.events.snapshot()[0].clone();
+        let rows: Vec<IngestRequest> = (0..n)
+            .map(|_| {
+                let mut r = base.clone();
+                r.id = uuid::Uuid::new_v4();
+                r
+            })
+            .collect();
+        let ids: Vec<uuid::Uuid> = rows.iter().map(|r| r.id).collect();
+        rt.events.add_many(rows).unwrap();
+        for id in &ids {
+            rt.events.set_enqueued_at_for_test(*id, enq);
+        }
+        ids
+    }
+
+    const CH35_SRC: &str = crate::LOGICAL_SOURCE;
+
+    // Scenario: 413 が続き生存信号は届く送り先で、6 時間を超えると通知が 1 回出る
+    #[test]
+    fn ch35_unsent_runtime_413_notifies_once_after_six_hours() {
+        let (cfg, _tmp) = cfg();
+        let at = ch35_base();
+        ch35_seed_rows(
+            &cfg,
+            &[
+                (CH35_SRC, Some(at)),
+                (CH35_SRC, Some(at)),
+                (CH35_SRC, Some(at)),
+            ],
+        );
+        let server = Ch35Server::new(ch35_413);
+        let reference = FixedReference::new(t(0));
+        let toasts = Arc::new(Ch35Unsent::default());
+        let mut rt = ch35_rt(&cfg, &server, &reference);
+        ch35_attach(&mut rt, &cfg, &toasts);
+        rt.maybe_beat(at, at);
+        rt.send_at(at + Duration::hours(5) + Duration::minutes(59));
+        assert_eq!(toasts.count(), 0, "5 時間 59 分後");
+        rt.send_at(at + Duration::hours(6) + Duration::minutes(1));
+        assert_eq!(toasts.count(), 1, "6 時間 1 分後");
+        let xml = toasts.shown.lock().unwrap()[0].clone();
+        assert!(xml.contains("記録を送れていません"), "{xml}");
+        assert!(
+            xml.contains("本文が大きすぎてサーバに断られています"),
+            "{xml}"
+        );
+        assert!(xml.contains("3 件が PC に残っています"), "{xml}");
+        rt.send_at(at + Duration::hours(7));
+        assert_eq!(toasts.count(), 1, "7 時間後には新しく出ない");
+        assert_eq!(toasts.dismissed(), 0);
+    }
+
+    // Scenario: 届かない送り先では理由が「サーバに届きません」になる
+    #[test]
+    fn ch35_unsent_runtime_unreachable_reason() {
+        let (cfg, _tmp) = cfg();
+        let at = ch35_base();
+        ch35_seed_rows(&cfg, &[(CH35_SRC, Some(at))]);
+        let server = Ch35Server::new(|_| Ok(ch35_status(503)));
+        let reference = FixedReference::new(t(0));
+        let toasts = Arc::new(Ch35Unsent::default());
+        let mut rt = ch35_rt(&cfg, &server, &reference);
+        ch35_attach(&mut rt, &cfg, &toasts);
+        rt.send_at(at + Duration::minutes(1)); // 一度は答えをもらう
+        server.down.set(true);
+        rt.send_at(at + Duration::hours(6) + Duration::minutes(1));
+        let shown = toasts.shown.lock().unwrap().clone();
+        assert_eq!(shown.len(), 1);
+        assert!(shown[0].contains("サーバに届きません"), "{}", shown[0]);
+    }
+
+    // Scenario: 1 件ごとに断られ続けると理由が「サーバに断られています」になる
+    #[test]
+    fn ch35_unsent_runtime_rejected_reason() {
+        let (cfg, _tmp) = cfg();
+        let at = ch35_base();
+        ch35_seed_rows(&cfg, &[(CH35_SRC, Some(at)), (CH35_SRC, Some(at))]);
+        let server = Ch35Server::new(|_| Ok(ch35_status(400)));
+        let reference = FixedReference::new(t(0));
+        let toasts = Arc::new(Ch35Unsent::default());
+        let mut rt = ch35_rt(&cfg, &server, &reference);
+        ch35_attach(&mut rt, &cfg, &toasts);
+        rt.send_at(at + Duration::hours(6) + Duration::minutes(1));
+        let shown = toasts.shown.lock().unwrap().clone();
+        assert_eq!(shown.len(), 1);
+        assert!(shown[0].contains("サーバに断られています"), "{}", shown[0]);
+        assert!(!shown[0].contains("大きすぎて"), "{}", shown[0]);
+    }
+
+    // Scenario: 1 束だけ通っても先頭が詰まったままなら数えを戻さない
+    #[test]
+    fn ch35_unsent_runtime_one_batch_through_keeps_the_notice() {
+        let (cfg, _tmp) = cfg();
+        let base = ch35_base();
+        let rows: Vec<(&str, Option<DateTime<Utc>>)> = (0..400)
+            .map(|n| {
+                (
+                    CH35_SRC,
+                    Some(if n < 200 {
+                        base
+                    } else {
+                        base + Duration::hours(6)
+                    }),
+                )
+            })
+            .collect();
+        let ids = ch35_seed_rows(&cfg, &rows);
+        let newer: std::collections::HashSet<String> =
+            ids[200..].iter().map(ToString::to_string).collect();
+        let server = Ch35Server::new(move |items| {
+            let all_new = items
+                .iter()
+                .all(|i| newer.contains(i["id"].as_str().unwrap()));
+            Ok(ch35_items(&vec![all_new; items.len()]))
+        });
+        let reference = FixedReference::new(t(0));
+        let toasts = Arc::new(Ch35Unsent::default());
+        let mut rt = ch35_rt(&cfg, &server, &reference);
+        ch35_attach(&mut rt, &cfg, &toasts);
+        let now = base + Duration::hours(7);
+        rt.send_at(now); // 古い 200 件が断られる
+        assert_eq!(toasts.count(), 1);
+        rt.send_at(now + Duration::minutes(5)); // 新しい 200 件だけが受け付けられる
+        assert_eq!(rt.events.len(), 200, "新しい束だけが通った");
+        assert_eq!(toasts.count(), 1, "出し直さない");
+        assert_eq!(toasts.dismissed(), 0, "数えを戻さない（消さない）");
+    }
+
+    // Scenario: 積んだ時刻の控えの無い行は古さに数えない
+    #[test]
+    fn ch35_unsent_runtime_rows_without_a_record_do_not_count() {
+        let (cfg, _tmp) = cfg();
+        let now = ch35_base();
+        // 出来事の時刻は 80 日前（`t(n)`）。控えの無い行と、1 時間前に積んだ行
+        ch35_seed_rows(
+            &cfg,
+            &[(CH35_SRC, None), (CH35_SRC, Some(now - Duration::hours(1)))],
+        );
+        let server = Ch35Server::new(ch35_413);
+        let reference = FixedReference::new(t(0));
+        let toasts = Arc::new(Ch35Unsent::default());
+        let mut rt = ch35_rt(&cfg, &server, &reference);
+        ch35_attach(&mut rt, &cfg, &toasts);
+        rt.send_at(now);
+        assert_eq!(toasts.count(), 0);
+    }
+
+    // Scenario: 起こした直後は送りを試してから数える
+    #[test]
+    fn ch35_unsent_runtime_tries_sending_before_counting_after_start() {
+        let (cfg, _tmp) = cfg();
+        let now = ch35_base();
+        let ids = ch35_seed_rows(
+            &cfg,
+            &[
+                (CH35_SRC, Some(now - Duration::hours(10))),
+                (CH35_SRC, Some(now - Duration::hours(10))),
+            ],
+        );
+        let server = Ch35Server::new(ch35_accept_all);
+        let reference = FixedReference::new(t(0));
+        let toasts = Arc::new(Ch35Unsent::default());
+        let mut rt = ch35_rt(&cfg, &server, &reference);
+        ch35_attach(&mut rt, &cfg, &toasts);
+        rt.send_at(now);
+        let seen = server.ids_seen();
+        assert!(
+            ids.iter().all(|id| seen.contains(&id.to_string())),
+            "送られた"
+        );
+        assert_eq!(toasts.count(), 0);
+    }
+
+    // Scenario: 送り先の確認待ちに入ると出ていた送れない通知が消える
+    // Scenario: 送り先の確認待ちの間は送れない通知を出さない
+    #[test]
+    fn ch35_unsent_runtime_destination_hold_dismisses_and_stays_quiet() {
+        let (mut cfg, _tmp) = cfg();
+        let at = ch35_base();
+        ch35_seed_rows(&cfg, &[(CH35_SRC, Some(at))]);
+        let server = Ch35Server::new(ch35_413);
+        let reference = FixedReference::new(t(0));
+        let toasts = Arc::new(Ch35Unsent::default());
+        let dest = Arc::new(RecordingToaster::default());
+        let mut rt = ch35_rt(&cfg, &server, &reference);
+        ch35_attach(&mut rt, &cfg, &toasts);
+        rt.set_destination_toaster(dest.clone());
+        let late = at + Duration::hours(7);
+        rt.send_at(late);
+        assert_eq!(toasts.count(), 1, "出ている");
+        // 別の送り先を保存し、「この送り先へ送りますか」に n と答えた（保留）
+        destination_gate::Store::new(&cfg.state_dir)
+            .save(&destination_gate::State {
+                approved_url: Some("https://a.example".into()),
+                destination_notified_at: Some(late),
+                setup_saved_at: Some(late),
+                ..Default::default()
+            })
+            .unwrap();
+        cfg.base_url = "https://b.example".into();
+        rt.reload_config(&cfg).unwrap();
+        let mut src = FakeSource::new("editor");
+        rt.tick_at(
+            &mut src,
+            late + Duration::minutes(5),
+            late + Duration::minutes(5),
+        );
+        assert_eq!(toasts.dismissed(), 1, "送れない通知は消える");
+        assert!(
+            dest.shown
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|m| m.contains(destination_gate::HOLD_TEXT)),
+            "札 destination の通知が出ている"
+        );
+        let later = late + Duration::hours(30);
+        rt.tick_at(&mut src, later, later);
+        assert_eq!(toasts.count(), 1, "保留の間は出し直さない");
+    }
+
+    // Scenario: 積んだ時刻がいまより後の行はいまの時刻として数える
+    #[test]
+    fn ch35_unsent_runtime_future_enqueue_counts_as_now() {
+        let (cfg, _tmp) = cfg();
+        let now = ch35_base();
+        ch35_seed_rows(&cfg, &[(CH35_SRC, Some(now + Duration::days(2)))]);
+        let server = Ch35Server::new(ch35_413);
+        let reference = FixedReference::new(t(0));
+        let toasts = Arc::new(Ch35Unsent::default());
+        let mut rt = ch35_rt(&cfg, &server, &reference);
+        ch35_attach(&mut rt, &cfg, &toasts);
+        for k in 0..=84 {
+            rt.send_at(now + Duration::minutes(5 * k));
+        }
+        assert_eq!(toasts.count(), 0, "7 時間の間、出ない");
+    }
+
+    // Scenario: 送らない印の付いた記録だけが古くても、送れない通知は出ない
+    #[test]
+    fn ch35_unsent_runtime_withheld_only_old_does_not_notify() {
+        let (cfg, _tmp) = cfg();
+        let now = ch35_base();
+        let ids = ch35_seed_rows(
+            &cfg,
+            &[
+                (CH35_SRC, Some(now - Duration::days(2))),
+                (CH35_SRC, Some(now - Duration::hours(1))),
+            ],
+        );
+        ch35_enlarge(&cfg, ids[0]);
+        let server = Ch35Server::new(ch35_accept_all);
+        let reference = FixedReference::new(t(0));
+        let toasts = Arc::new(Ch35Unsent::default());
+        let mut rt = ch35_rt(&cfg, &server, &reference);
+        ch35_attach(&mut rt, &cfg, &toasts);
+        rt.send_at(now);
+        assert_eq!(rt.events.len(), 1, "1 時間前の記録が受け付けられた");
+        rt.send_at(now + Duration::minutes(5));
+        assert_eq!(toasts.count(), 0);
+    }
+
+    // Scenario: 送らない印の付いた記録があっても、ほかの記録が送れなければ送れない通知が出る
+    #[test]
+    fn ch35_unsent_runtime_withheld_does_not_hide_other_stuck_records() {
+        let (cfg, _tmp) = cfg();
+        let now = ch35_base();
+        let seven = now - Duration::hours(7);
+        let ids = ch35_seed_rows(
+            &cfg,
+            &[
+                (CH35_SRC, Some(now - Duration::days(2))),
+                (CH35_SRC, Some(seven)),
+                (CH35_SRC, Some(seven)),
+            ],
+        );
+        ch35_enlarge(&cfg, ids[0]);
+        let server = Ch35Server::new(|_| Ok(ch35_status(503)));
+        let reference = FixedReference::new(t(0));
+        let toasts = Arc::new(Ch35Unsent::default());
+        let mut rt = ch35_rt(&cfg, &server, &reference);
+        rt.send_at(now - Duration::minutes(5)); // 一度は答えをもらう（送らない印が付き、覚えに残る）
+        ch35_attach(&mut rt, &cfg, &toasts);
+        server.down.set(true);
+        rt.send_at(now);
+        let shown = toasts.shown.lock().unwrap().clone();
+        assert_eq!(shown.len(), 1);
+        assert!(shown[0].contains("サーバに届きません"), "{}", shown[0]);
+        let local = (seven + Duration::minutes(i64::from(zone().offset_min))).format("%m/%d %H:%M");
+        assert!(
+            shown[0].contains(&format!("{local} からの 3 件")),
+            "{}",
+            shown[0]
+        );
+    }
+
+    // Scenario: 起動し直した後も、大きすぎて送れないと知らせた記録は古さに数えない
+    #[test]
+    fn ch35_unsent_runtime_marked_413_record_stays_out_after_restart() {
+        let (cfg, _tmp) = cfg();
+        let now = ch35_base();
+        ch35_seed_rows(&cfg, &[(CH35_SRC, Some(now - Duration::days(2)))]);
+        let server = Ch35Server::new(ch35_413);
+        let reference = FixedReference::new(t(0));
+        {
+            // 3 回の 413 で送らない印が付き、覚えに残る
+            let mut rt = ch35_rt(&cfg, &server, &reference);
+            for k in 0..3 {
+                rt.send_at(now + Duration::minutes(5 * k));
+            }
+            assert!(std::fs::read_to_string(cfg.state_dir.join("withheld.json"))
+                .unwrap()
+                .contains("ids"));
+        }
+        let toasts = Arc::new(Ch35Unsent::default());
+        let mut rt = ch35_rt(&cfg, &server, &reference); // 起動し直した（印は消えている）
+        ch35_attach(&mut rt, &cfg, &toasts);
+        for k in 0..3 {
+            rt.send_at(now + Duration::hours(1) + Duration::minutes(5 * k));
+        }
+        assert_eq!(toasts.count(), 0);
+    }
+
+    /// 記録 `r` だけの束を 413 にし、ほかの束はすべて断る送り先。
+    fn ch35_413_for(r: uuid::Uuid) -> Ch35Server {
+        Ch35Server::new(move |items| {
+            if items.iter().any(|i| i["id"] == r.to_string()) {
+                Ok(ch35_status(413))
+            } else {
+                Ok(ch35_items(&vec![false; items.len()]))
+            }
+        })
+    }
+
+    /// 1 件だけの記録 `r` が 3 回 413 で断られ、送らない印（24 時間後に送り直す印）が付くまで回す。
+    fn ch35_mark_413(
+        rt: &mut Runtime,
+        clock: &std::sync::atomic::AtomicU64,
+        at: u64,
+        now: DateTime<Utc>,
+    ) {
+        clock.store(at, std::sync::atomic::Ordering::Relaxed);
+        for k in 0..3 {
+            rt.send_at(now + Duration::minutes(k));
+        }
+        assert_eq!(rt.ingest.too_large().count, 1, "印が付いた");
+    }
+
+    // Scenario: 送らない印の付いた記録だけを送り直した答えは、送れない通知の理由にならない
+    #[test]
+    fn ch35_unsent_runtime_held_retry_answer_is_not_the_reason() {
+        let (cfg, _tmp) = cfg();
+        let now = ch35_base();
+        let ids = ch35_seed_rows(&cfg, &[(CH35_SRC, Some(now - Duration::days(2)))]);
+        let server = ch35_413_for(ids[0]);
+        let reference = FixedReference::new(t(0));
+        let toasts = Arc::new(Ch35Unsent::default());
+        let mut rt = ch35_rt(&cfg, &server, &reference);
+        let clock = ch35_clock(&mut rt, 1_000_000);
+        ch35_mark_413(&mut rt, &clock, 1_000_000, now);
+        ch35_attach(&mut rt, &cfg, &toasts);
+        // 5 時間 58 分前に積んだ記録 2 件（1 件ごとに断られる）
+        let enq = now + Duration::hours(1);
+        ch35_add_rows(&mut rt, 2, enq);
+        clock.store(1_000_600, std::sync::atomic::Ordering::Relaxed);
+        rt.send_at(enq + Duration::hours(5) + Duration::minutes(58));
+        assert_eq!(toasts.count(), 0);
+        // 6 時間を超えた契機で、印の記録 1 件だけを送り直して 413 が返る
+        clock.store(
+            1_000_000 + 24 * 3600 + 1,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        let before = server.seen.borrow().len();
+        rt.send_at(enq + Duration::hours(6) + Duration::minutes(1));
+        let last = server.seen.borrow().last().unwrap().clone();
+        assert!(
+            server.seen.borrow().len() > before && last == vec![ids[0].to_string()],
+            "印の記録だけを送り直した"
+        );
+        let shown = toasts.shown.lock().unwrap().clone();
+        assert_eq!(shown.len(), 1);
+        assert!(shown[0].contains("サーバに断られています"), "{}", shown[0]);
+        assert!(!shown[0].contains("大きすぎて"), "{}", shown[0]);
+    }
+
+    // Scenario: 長く眠った後に印の記録だけを送り直しても、送りを試したことにしない
+    #[test]
+    fn ch35_unsent_runtime_held_retry_after_sleep_does_not_count_as_a_try() {
+        let (cfg, _tmp) = cfg();
+        let now = ch35_base();
+        let ids = ch35_seed_rows(&cfg, &[(CH35_SRC, Some(now - Duration::days(2)))]);
+        let r = ids[0];
+        let server = Ch35Server::new(move |items| {
+            if items.iter().any(|i| i["id"] == r.to_string()) {
+                Ok(ch35_status(413))
+            } else {
+                Ok(ch35_items(&vec![true; items.len()]))
+            }
+        });
+        let reference = FixedReference::new(t(0));
+        let toasts = Arc::new(Ch35Unsent::default());
+        let mut rt = ch35_rt(&cfg, &server, &reference);
+        let clock = ch35_clock(&mut rt, 1_000_000);
+        ch35_mark_413(&mut rt, &clock, 1_000_000, now);
+        ch35_attach(&mut rt, &cfg, &toasts);
+        let mut src = FakeSource::new("editor");
+        // 眠る前: 接続できずに送れなかった（積んでから 1 時間）
+        let sleep_at = now + Duration::hours(1);
+        let two = ch35_add_rows(&mut rt, 2, sleep_at - Duration::hours(1));
+        server.down.set(true);
+        rt.tick_at(&mut src, sleep_at, sleep_at);
+        assert_eq!(toasts.count(), 0);
+        // 30 時間眠って起きる
+        server.down.set(false);
+        let wake = sleep_at + Duration::hours(30);
+        clock.store(1_000_000 + 30 * 3600, std::sync::atomic::Ordering::Relaxed);
+        rt.tick_at(&mut src, wake, wake);
+        assert_eq!(
+            server.seen.borrow().last().unwrap(),
+            &vec![r.to_string()],
+            "印の記録だけを送り直した"
+        );
+        assert_eq!(toasts.count(), 0, "1 回目の契機の後");
+        let next = wake + Duration::minutes(5);
+        rt.tick_at(&mut src, next, next);
+        assert_eq!(toasts.count(), 0, "2 回目の契機の後");
+        let seen = server.ids_seen();
+        assert!(
+            two.iter().all(|id| seen.contains(&id.to_string())),
+            "2 件は受け付けられる"
+        );
+        assert!(rt.events.snapshot().iter().all(|e| !two.contains(&e.id)));
     }
 
     // ---- CH35 Task 6: 生存信号に未送信を載せる ----
