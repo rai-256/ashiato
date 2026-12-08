@@ -33,7 +33,7 @@
 
 ## Task 1: 起動の判定とロック（`launch.rs`）
 
-- [ ] 1.1 `crates/collector-windows/src/launch.rs` を足す（design D1（仮）・D2・D9（仮））: 置き場の `collector.lock` を `File::try_lock` で取る関数（取れた `File` を返し、持ち主が持ち続ける）と、
+- [x] 1.1 `crates/collector-windows/src/launch.rs` を足す（design D1（仮）・D2・D9（仮））: 置き場の `collector.lock` を `File::try_lock` で取る関数（取れた `File` を返し、持ち主が持ち続ける）と、
   起動の判定（ロックの取れ方・生存印 `update-alive.json` を見続けた結果（欄 `lock` を含む）・止まっていた期間の印・正しく止めた印・起動の種類から「始める／断る（動いている）／断る（前の版かもしれない）／断る（応答していない）」を返す）。
   `update_apply.rs` の `Alive` に `#[serde(default)] lock: bool` を足し、`write_alive` はロックを持つプロセスから `lock: true` で書く。
   時刻と待ちは差し込める形にし（試験は時計を進める）、見る長さ 3 秒・待つ長さ 60 秒・前の版の生存印の 120 秒・印の 150 秒を定数に置く。試験の組み立てだけ `ASHIATO_COLLECTOR_TEST_ALIVE_WATCH_MS`・`ASHIATO_COLLECTOR_TEST_LOCK_WAIT_MS` で縮める。
