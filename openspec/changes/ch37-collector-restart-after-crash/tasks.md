@@ -167,7 +167,7 @@ Scenario ではない —— 機械が全部の Scenario を見る。ここは�
 
 ## Task 11: 前の版の更新の窓から上がるとき、止まった印が生存印より後なら始める（深掘り第 3 回 Q4。design D9（仮）の 1 つ目の例外・D6（仮）の Risks）
 
-- [ ] 11.1 `crates/collector-windows/src/launch.rs` の `decide_with_lock` で、生存印が `lock: true` を持たず 120 秒より新しいとき（`MaybePreviousVersion` の枝）に、止まった印 `update-handoff.ack.json`（`update_apply.rs` の `HANDOFF_ACK`）の
+- [x] 11.1 `crates/collector-windows/src/launch.rs` の `decide_with_lock` で、生存印が `lock: true` を持たず 120 秒より新しいとき（`MaybePreviousVersion` の枝）に、止まった印 `update-handoff.ack.json`（`update_apply.rs` の `HANDOFF_ACK`）の
   ファイルの更新時刻が生存印の `at` より後なら `Decision::Start` にする（design D9（仮）の 1 つ目の例外。止まった印が無い・更新時刻が取れないときは今どおり断る）。止まった印の名前と置き場は `update_apply.rs` の `UpdateLayout` から取り、名前を写し書きしない。
   ほかの枝（`lock: true`・生存印なしの 150 秒・`--update`）と、止まっていた期間の印 `last-seen.txt` の書き方・読み方は変えない。
   試験（Linux。`crates/collector-windows/tests/ch37_launch.rs` に足す。前の版が残す置き場を作る —— ロックは誰も持たず、`lock` の欄の無い生存印、止まった印のファイルの更新時刻を `File::set_modified` で決める）:
