@@ -55,7 +55,7 @@
 - 根拠: ci.yml:366 `-lt 36`。Windows の記録 `/tmp/ch37-d.log` は `1 passed; … 50 filtered out` で、runtime_windows は 51 本。tasks 8.1 の「下限を 19 から 36 に」と「関数は 17 本以上」は 19 + 17 と読めるが、実際の `^fn ch37_` は 25 本（grep -c）
 - kind: technical
 - 提案: 下限を 51 にする（tasks 8.1 の検証の grep も `-lt 51` に合わせる）
-- 処置: fixed 8.1 —— ci.yml の下限を 52〔試験を 1 本足した後の実体〕に上げ、下限と runtime_windows.rs の #[test] の本数を突き合わせる tools/check-runtime-windows-floor.sh〔--self-test つき〕を CI に足した。tasks 8.1 の検証の grep は plan_fix の機械の承認でこの台本に替えた〔plan-corrections.md〕
+- 処置: fixed 8.1 —— ci.yml の下限を 52〔試験を 1 本足した後の実体〕に上げ、下限と runtime_windows.rs の #[test]〔#[ignore] を除く〕の本数を突き合わせる tests/ch37_runtime_floor.rs〔下限を減らした ci.yml と試験を足した本体を落とす自己試験つき。Linux の cargo test で走る〕を足した。tasks 8.1 の検証の grep は plan_fix の機械の承認で入口 ./crates/collector-windows/tests/ch37-runtime-floor.sh に替えた〔plan-corrections.md〕
 
 ## R5. 本人の決定 D2 の「見る 3 秒・待つ 60 秒」は、値を変えても Linux の試験が全部通り、Windows の試験は差し込みで別の値を使う
 - 成果物: crates/collector-windows/src/launch.rs / crates/collector-windows/tests/ch37_launch.rs
