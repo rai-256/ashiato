@@ -47,9 +47,15 @@ fun channelMismatchHeadline(local: Channel): String =
 fun contractHeadline(onlyUnreadable: Boolean): String =
     if (onlyUnreadable) CONTRACT_NETWORK_HEADLINE else CONTRACT_UPDATE_HEADLINE
 
-/** 手元に残している最も古い記録を積んでからの日数（切り捨て。無ければ 0。D6） */
-fun oldestUnsentDays(records: Outbox<*>, age: () -> Long): Int =
-    records.oldest()?.let { ((age() - it.enqAgeMs) / AgeClock.DAY_MS).toInt() }?.coerceAtLeast(0) ?: 0
+/**
+ * 手元に残している最も古い記録を積んでからの日数（切り捨て。無ければ 0。D6）。
+ * **送れない記録の台帳に載った記録（[held]）は数えない**（90 日で捨てないので、数えると日数が増え続ける。
+ * 常駐の通知・PC の契約の版の通知と同じ。CH34 / review/code.md R7）
+ */
+fun oldestUnsentDays(records: Outbox<*>, age: () -> Long, held: Set<String> = emptySet()): Int {
+    val oldest = if (held.isEmpty()) records.oldest() else records.headStored(1, skip = held).firstOrNull()
+    return oldest?.let { ((age() - it.enqAgeMs) / AgeClock.DAY_MS).toInt() }?.coerceAtLeast(0) ?: 0
+}
 
 /**
  * 画面の 1 行の元（ST50 の待ちと ST54 の系統の違い）。どちらも無ければ null。

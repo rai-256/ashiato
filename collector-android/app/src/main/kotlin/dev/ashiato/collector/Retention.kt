@@ -164,15 +164,23 @@ class RetentionNotifier(
      * 置くと「位置を記録しています」の決め打ちが名乗り忘れの形で戻る。組み立ては [ongoingBaseText]。
      */
     private val baseText: String,
+    /** 送れない記録の台帳の識別子。**最も古い未送信の数えから外す**（CH34 / D10 の K3。docs/handoff/CH33.md の 2.） */
+    private val held: () -> Set<String> = { emptySet() },
 ) {
     private var lastText: String? = null
 
     @Synchronized
     fun update() {
-        val oldest = records.oldest()
+        val heldIds = held()
+        // 台帳に載った記録は期限で捨てず、空きが足りないときも最後まで残るので、日数に数えない（CH34 / D10）
+        val oldest = if (heldIds.isEmpty()) records.oldest() else records.headStored(1, skip = heldIds).firstOrNull()
         val elapsed = oldest?.let { age() - it.enqAgeMs }
         val days = elapsed?.let { (it / AgeClock.DAY_MS).toInt() } ?: 0
-        val text = if (elapsed != null && elapsed >= AgeClock.DAY_MS) "$baseText · 未送信 $days 日" else baseText
+        val text = buildString {
+            append(baseText)
+            if (elapsed != null && elapsed >= AgeClock.DAY_MS) append(" · 未送信 ").append(days).append(" 日")
+            if (heldIds.isNotEmpty()) append(" · 送れない大きな記録 ").append(heldIds.size).append(" 件")
+        }
         if (text != lastText) {
             alerts.ongoing(text)
             lastText = text

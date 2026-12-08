@@ -161,6 +161,19 @@ class Outbox<T : Outboxable>(
         unwritten.forEach { visit(it.item) }
     }
 
+    /**
+     * `ids` のうち、まだ未送信にあるもの。読み切れなかったら null（CH34 / 送れない記録の台帳の見直し。review/code.md R14）。
+     * **全区切りを読む**ので送信の経路では使わない（起動の時点に 1 度だけ、主糸の外で）。
+     * 読む間は錠を持つので、未送信が大きいとその間 [add] が待たされる（[span] と同じ型。review/code.md R19）。
+     * 台帳が空なら呼ばれない（[TooLargeLedger.releaseMissing]）ので、待たされるのは 413 で送れない行を覚えている起動だけ。
+     * 錠を外して読むと、読む間の [remove] と区切りの片付けで行を「無い」と取り違えるので、この代償を受け入れる。
+     */
+    @Synchronized
+    fun presentOf(ids: Set<String>): Set<String>? {
+        if (ids.isEmpty()) return emptySet()
+        return store.presentOf(ids)?.let { found -> found + unwritten.map { it.item.id }.filter { it in ids } }
+    }
+
     /** いま溜まっているもの全部。**試験と診断のため** —— 送信は `head` を使う。 */
     @Synchronized
     fun snapshot(): List<T> = store.readAll() + unwritten.map { it.item }
@@ -188,13 +201,15 @@ class Outbox<T : Outboxable>(
     /**
      * 先頭から `shouldDrop` が真の間取り除く（90 日。design D2）。
      * **`commit` が証拠を書けたときだけ消す**。印を書けなければ `rollback`（`SegmentStore.dropHead`）。
+     * [skip] の識別子の行は捨てず、止まる理由にもしない（送れない記録の台帳。CH34 / D10）。
      */
     @Synchronized
     fun dropHead(
         shouldDrop: (Stored<T>) -> Boolean,
         commit: (List<Stored<T>>) -> Boolean,
         rollback: (List<Stored<T>>) -> Unit,
-    ): Int = store.dropHead(shouldDrop, commit, rollback)
+        skip: Set<String> = emptySet(),
+    ): Int = store.dropHead(shouldDrop, commit, rollback, skip)
 
     /** 置き場のバイトが `maxBytes` 以下になるまで先頭から取り除く（2 GB。design D3）。証拠の書き方は `dropHead` と同じ。 */
     @Synchronized

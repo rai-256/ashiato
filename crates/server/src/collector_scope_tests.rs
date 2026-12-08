@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
-use crate::access_log::{AccessEntry, AccessFuture, AccessSink, PgAccessSink};
+use crate::access_log::{AccessEntry, AccessFuture, AccessSink, AccessTxFuture, PgAccessSink};
 use crate::collector_scope::COLLECTOR_ALLOWED;
 use crate::satellite_api::SatelliteApiDoc;
 use crate::satellite_routes_tests::{is_exempt as satellite_is_exempt, log_name, operations_of};
@@ -22,6 +22,16 @@ impl AccessSink for Tee {
     fn record(&self, e: AccessEntry) -> AccessFuture {
         self.seen.lock().unwrap().push(e.clone());
         self.real.record(e)
+    }
+
+    fn record_in_tx<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        entry: AccessEntry,
+    ) -> AccessTxFuture<'a> {
+        // 本物の口のトランザクションへ回す（既定の `record` へ回すと台帳の外で commit する。review/code.md R20）
+        self.seen.lock().unwrap().push(entry.clone());
+        self.real.record_in_tx(conn, entry)
     }
 }
 async fn app() -> (App, Arc<Mutex<Vec<AccessEntry>>>) {

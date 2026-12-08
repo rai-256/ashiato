@@ -115,6 +115,13 @@ open class LocationService : Service() {
      */
     private lateinit var writeFailed: Map<String, WriteFailedLedger>
     private lateinit var retention: Retention<IngestRequest>
+
+    /** 送れない記録の台帳（CH34 / D10）。起動し直しても読み、90 日の側と知らせの数えが飛ばす */
+    private lateinit var tooLargeLedger: TooLargeLedger
+
+    /** 記録の送り手。送らない印を外すために見回りが触る（CH34 / D9） */
+    @Volatile
+    private var recordsSender: Sender<IngestRequest>? = null
     private lateinit var notifier: RetentionNotifier
     private lateinit var spaceNotifier: SpaceNotifier
     private lateinit var undeliveredNotifier: UndeliveredNotifier
@@ -552,6 +559,7 @@ open class LocationService : Service() {
         )
         sources = buildSources()
         reconcileDestination()
+        reconcileHeldLedger()
         // 起動の時点で 1 度見回る（設定が揃っていなくても上限はかかる。深掘り Q1）
         maintain(force = true)
         watchTimeChange()
@@ -581,6 +589,39 @@ open class LocationService : Service() {
                     TAG,
                     Telemetry.line("destination_reconcile_crashed", source = null, error = it.javaClass.simpleName)
                 )
+            }
+        }
+    }
+
+    /**
+     * 送れない記録の台帳から、もう未送信に無い識別子を外す（CH34 review/code.md R14）。台帳が空なら何も読まない。
+     * **主糸の外**（未送信を全部読む。[reconcileDestination] と同じ糸）。
+     * 外したら常駐の通知を 1 度更新する —— 起動の見回り（`maintain(force = true)`）はこの糸を待たずに走るので、
+     * 見直しの前の件数で通知が出ていることがある（review/code.md R20）。
+     */
+    private fun reconcileHeldLedger() {
+        runCollection {
+            runCatching {
+                if (tooLargeLedger.releaseMissing(outbox::presentOf) > 0) refreshOngoingNotice()
+            }.onFailure {
+                Log.w(
+                    TAG,
+                    Telemetry.line(
+                        "too_large_ledger_reconcile_crashed",
+                        source = null,
+                        error = it.javaClass.simpleName,
+                    ),
+                )
+            }
+        }
+    }
+
+    /** 常駐の通知だけを今の数えで出し直す（見回りと同じ錠の中で。保持の上限の見回りは走らせない）。 */
+    private fun refreshOngoingNotice() {
+        if (!::notifier.isInitialized) return
+        synchronized(maintenanceLock) {
+            runCatching { notifier.update() }.onFailure {
+                Log.w(TAG, Telemetry.line("notifier_crashed", source = null, error = it.javaClass.simpleName))
             }
         }
     }
@@ -870,6 +911,8 @@ open class LocationService : Service() {
 
         openMediaStores(logW, logI)
         val storage = newStorageSpace()
+        // 送れない記録の台帳（CH34 / D10）。空きの見回りより先に開く（常駐の通知と届いていない知らせが数える）
+        tooLargeLedger = TooLargeLedger(store("too-large-held.json")) { Log.w(TAG, it) }
         spaceNotifier = SpaceNotifier(
             this, outbox, storage, store("space-near-notified"), store("space-dropped-state"), log = logI,
         )
@@ -879,7 +922,8 @@ open class LocationService : Service() {
             ageClock::now,
             deliveryMark,
             store("undelivered-on"),
-            rejected = { rejectedCount(it) },
+            // 送れない記録の台帳の件数も「サーバが受け取らない記録」に数える（CH34 の 413 は 1 件ごとの結果に出ない。docs/handoff/CH33.md の 3.）
+            rejected = { rejectedCount(it) + tooLargeLedger.ids().size },
             causes = NamedCauses(
                 // 再起動の後は理由がメモリに無い（decided が偽）。確かめるまでは画面の行と同じ写しに頼る
                 contractWaiting = { if (contractGate.decided) contractGate.reasons.waiting else contractStore.notice != null },
@@ -891,7 +935,9 @@ open class LocationService : Service() {
         retention = Retention(
             outbox, ledger, storage, log = logI, onDropped = ::onRecordsDropped, onDroppedCount = spaceNotifier::dropped,
         )
-        notifier = RetentionNotifier(outbox, ageClock::now, newRetentionAlerts(), baseText = ongoingText())
+        notifier = RetentionNotifier(
+            outbox, ageClock::now, newRetentionAlerts(), baseText = ongoingText(), held = tooLargeLedger::ids,
+        )
         migrateFromRetentionNotice(logI)
     }
 
@@ -918,6 +964,11 @@ open class LocationService : Service() {
 
     /** 保持の上限で捨てた記録の宛先（ST09 の原本の送り待ち）。 */
     private fun onRecordsDropped(dropped: List<IngestRequest>) {
+        // 送らない印の付いた行が 2 GB の側で捨てられたら印と台帳から外す（CH34 / D9・D10）。
+        // 送り手がまだ無い起動の見回りでも台帳は外す
+        val ids = dropped.map { it.id }
+        tooLargeLedger.release(ids)
+        recordsSender?.forgetTooLarge(ids)
         originalPipeline.link.dropped(dropped)
         // 健康データの権限の記録を捨てたら最後の状態を忘れ、次に観たとき作り直す（review/code.md R19 / design D15（仮））
         if (dropped.any { it.logicalSource == HEALTH_LOGICAL_SOURCE }) healthStore.forget()
@@ -1227,11 +1278,12 @@ open class LocationService : Service() {
             IngestRequest.serializer(),
             dropPermanentlyRejected = true,
             responseDates = responseDates,
+            heldLedger = tooLargeLedger,
             onOutcome = setupNotifier::observe,
         ) { Log.i(TAG, it) }.also {
             // 受理された画像の原本は送ってよくなり、断られた記録の原本は欠けになる（design D8）
             it.listener = originalPipeline.link
-        }
+        }.also { recordsSender = it }
         rejectedCountOf = { olderThanMs -> sender.rejectedCount(ageClock.now(), olderThanMs) }
         // **生存信号も同じ契機で送る**（specs「記録と同じ未送信の仕組みに乗せて再送する」）。
         // 別の刻みを立てると、送信の契機が 2 つになって電池と網の使い方が読めなくなる。
@@ -1292,7 +1344,8 @@ open class LocationService : Service() {
             }, contractGate),
             onContract = {
                     reasons ->
-                contractNotifier.update(reasons, oldestUnsentDays(outbox, ageClock::now))
+                // 台帳の記録は日数に数えない（CH34 R7）。渡し忘れは `Ch34LocationServiceTest` が落とす（R11）
+                contractNotifier.update(reasons, oldestUnsentDays(outbox, ageClock::now, tooLargeLedger.ids()))
                 setupNotifier.update()
             },
             onChannelMismatch = { mismatch -> channelNotifier.update(mismatch) },
