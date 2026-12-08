@@ -109,3 +109,55 @@
 - 根拠: `UserEnv::set`（ch37_proc.rs:646〜677）が `ASHIATO_CONFIG_FROM_ENV=1`・`ASHIATO_BASE_URL=http://127.0.0.1:9`・`ASHIATO_STATE_DIR=%TEMP%\ch37-…\state` を本物の利用者の環境変数へ書き、本物のタスクを無効にする。戻すのは `Drop`（:686）だけで、unwind しない終わり方（タイムアウトでの kill・abort）では戻らない（次の試験の `stale` の検出 :672 と `read_disabled_mark` :616 で初めて戻る）。設定は印があれば環境変数を先に読む（config.rs:193〜201 `read_state_dir`、`from_launch` :168）ので、その間のログオンで自動起動の台本が起こす本物の収集アプリは、記録を一時フォルダの置き場へ書き、送り先の無い 127.0.0.1:9 へ送ろうとし続け、定期起動のタスクも無効のまま。ログオン時に explorer が `HKCU\Environment` を読むのは Windows の振る舞いで、ここでは実行していない（確かさ 2）。本人は WSL から Windows 側で実行時の試験を回す運用
 - kind: daily
 - 提案: `HKCU\Environment` を使わず、試験のタスクの `/TR` に試験の置き場を引数で渡す形にする。環境変数を使い続けるなら、戻す処理を `Drop` だけに頼らず、殺されても走る所（試験を回す台本の前後）にも置く
+
+## /code-review（8c98940..9731583）
+
+見た: Claude Code の組み込みの `/code-review`（8 件）。写しは scripts/code_review_record.py
+
+## R9. A scheduled (`--scheduled`) start can wipe the user's deliberate stop. In `run`, every `Decision::Start` calls `clear_stopped_by_user`, whatever the kind, but the comment says only manual, autostart and update starts should. `gate` checks `stopped-by-user.txt` in the parent before the child is spawned, so a `stop` that lands between that check and the child's `decide` is lost. Fix: call `clear_stopped_by_user` only when `kind != StartKind::Scheduled`, and have the scheduled child check `is_stopped_by_user` again after it takes the lock.
+- 成果物: crates/collector-windows/src/main.rs:443
+- 根拠: The collector is not running. The 10-minute task fires and the parent's `gate` passes. The user runs `stop`, which takes the lock, writes `stopped-by-user.txt` and prints 動いていません. The scheduled child then gets the lock, deletes the marker and collects. The user's stop is silently undone, and later scheduled runs keep restarting the collector.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R10. The launcher window can report 不明 (unknown) and exit 1 even though collection starts. `RESULT_WAIT` (70 s) only covers the child's `decide` (up to 3 + 60 s) plus about 7 s. The child writes `Started` only after `collect()` finishes Zone, engine load, `Runtime` build, `rt.start` and the first `write_alive`. Fix: start the 70 s clock after the child reports it has the lock, or make `RESULT_WAIT` cover the lock wait plus a realistic start-up bound.
+- 成果物: crates/collector-windows/src/launcher.rs:17
+- 根拠: The user starts the collector while the old process is still exiting, so the lock wait takes about 60 s. Start-up then takes about 10 s (history reader, outbox). The parent's `await_result` times out and prints 収集アプリを起動できませんでした（不明）, and the process exits with an error. The collector is actually running, so the user is misled and may launch it again.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R11. Any collector start can rewrite the user's real autostart script to point at whatever executable is running. `refresh_autostart_script` runs unconditionally, while `register_schedule` deliberately skips `config_from_env` and test builds. When the real script is in the old format, any `--collect` run under the real `APPDATA` rewrites it with `current_exe()`. The tests already needed `StartupScriptGuard` to undo exactly this. Fix: apply the same gating as `task_to_register`: skip when `cfg.config_from_env`, and in test builds unless the test opts in.
+- 成果物: crates/collector-windows/src/main.rs:83
+- 根拠: A developer or test run uses `--config-from-env` with the real `APPDATA`, and the installed autostart script has no `--autostart`. The script is rewritten to start `target\debug\ashiato-collector-windows.exe`. At the next logon, autostart starts the dev or test binary instead of the installed collector.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R12. A `stop` sent while the collector is still starting up is dropped, and the collector keeps running. The collector sets `started_at` only after the lock is taken and all of start-up is done (main.rs:581). `take_stop_request` throws away any request older than that. `run_stop` sees the lock held, writes a request with an earlier time, and waits its full 30 s. Fix: set `started_at` before `decide` takes the lock, or take the lock before the timestamp, so any request written while the lock is held is accepted.
+- 成果物: crates/collector-windows/src/stop.rs:48
+- 根拠: The collector has taken `collector.lock` and is still building the runtime (several seconds). The user runs `stop` at T, while `started_at` is later than T. The first loop pass deletes the request without acting on it. `stop` prints 止まりませんでした and exits 1, the collector keeps running, and no `stopped-by-user.txt` is written.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R13. Update starts can now be refused as 'previous version running', which makes the update roll back. In `decide_with_lock`, the arm for a fresh lock-less alive marker returns `MaybePreviousVersion` for every kind, including `LaunchKind::Update`; the `alive None` branch exempts Update but this arm does not. Before this change the update window always deleted the alive marker, so this case could not happen. Now D6 keeps the marker when the collector is not running. Fix: exempt `LaunchKind::Update` here too, as the `None` branch does, or explain why updates should be refused.
+- 成果物: crates/collector-windows/src/launch.rs:154
+- 根拠: A collector that writes alive without `lock` (pre-CH37, e.g. still running after an installer upgrade) crashes. Within 120 s the user runs `update`. `collector_is_running` is false, so the alive marker is kept. The staged collector starts with `--update` and is refused as `MaybePreviousVersion`. `wait_for_alive` times out, and the update is rolled back with a 更新を戻しました toast.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R14. The update window now decides whether a collector is running only from `collector.lock`, so a running collector that does not take the lock (an earlier version) counts as not running. No handoff is requested, and the new version is started while the old one still runs. The old check based on alive freshness is gone with nothing to replace it for lock-less writers. Fix: also treat a fresh alive marker with `lock: false` as running (send the handoff), matching D9 in launch.rs.
+- 成果物: crates/collector-windows/src/update_apply.rs:343
+- 根拠: A collector without lock support is running with fresh alive, and the installed exe has been upgraded to CH37. `update` sees the lock as free, sends no handoff, and starts the staged collector. The staged collector is refused (`MaybePreviousVersion`), so the update rolls back. Each retry fails the same way until the old process is killed.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R15. A brief file error while reading a `stop` request ends the collector with an error, not a clean stop. `take_stop_request` returns an error when the read fails (other than NotFound) or `remove_file` fails, and `serve_stop_request` passes it up so `collect` exits with `Err`. No ack is sent and `stopped-by-user.txt` is never written. Fix: on I/O errors, log them and retry on the next loop pass instead of returning `Err`; do not end the collector because the request file was briefly locked.
+- 成果物: crates/collector-windows/src/stop.rs:49
+- 根拠: `stop` writes `stop-request.json` atomically (rename). At the same moment the collector's read hits a sharing violation, or antivirus holds the file open during `remove_file`. The collector exits with an error, `stop` times out and prints 止まりませんでした, and the scheduled task restarts the collector within 10 minutes, against the user's intent.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R16. The README gives the wrong maximum wait for the launcher window. It says 最長 63 秒 (at most 63 s), but the code waits up to `RESULT_WAIT = 70` s (launcher.rs:17, design D8). Fix: change the README to 70 s, or explain that 63 s is the child's decision time and 70 s is the window's limit.
+- 成果物: crates/collector-windows/README.md:56
+- 根拠: A user or tester expects the window to close within 63 s, sees it stay open until 70 s, and reports a hang or a mismatch with the documentation.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
