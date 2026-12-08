@@ -103,3 +103,31 @@ CH38 の移行は作成時の 1 commit（`02218d0ee`）しか変更が無いの�
 見ていない範囲: 画面のログインの cookie での呼び出し（`Caller` が衛星でなければ一律に `not_satellite` になる分岐（`satellite_api.rs:554`）を収集の合言葉で通しただけ）・「出さない」の地域（`LocationScope`）に入る場所の座標の記録を 2 つの口で直に置く試し（`gather` が同じ SQL であることを辿っただけ）・本番の量（8.1）。
 
 指摘なし
+
+## /code-review（1786b4d..9be5f64）
+
+見た: Claude Code の組み込みの `/code-review`（4 件）。写しは scripts/code_review_record.py
+
+## R3. The derived endpoints can mix stays from one user with place records from another. approve_both reads stay_user and place_user separately but never checks that they match. Places are then gathered and core.place is queried for place_user, while derive() matches them against stay_user's stays. Every ledger row, including the place records' rows, is written under stay_user (insert_records(conn, seq, stay_user, ...) at lines 425 and 536). Fix: refuse with not_approved, or return an error, when stay_user != place_user, or write the place rows under place_user.
+- 成果物: crates/server/src/satellite_derived.rs:253
+- 根拠: A satellite holds a 'stay' read approval from user A and a 'place' read approval from user B. GET /satellite/v1/place-periods matches A's stays against B's registered places and returns B's place names, attached to A's movements. The ledger then records B's place records as used under user_id A.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R4. Each stay-places page redoes all earlier work, so read cost and ledger size grow quadratically. For every page, read_stay_places gathers every stay from the start of history up to the page's last stay, plus every place record, with no limit. It runs the full strip and coordinate-check pipeline on all of them and writes every one as a 'used' row in core.satellite_read_record. Paging through a long history with cursors re-reads and re-records the early stays on every page, and the ledger is append-only. Fix: write 'used' rows only for the stays this page newly needs, or carry incremental state, or bound the materials. At minimum, document and test the growth.
+- 成果物: crates/server/src/satellite_derived.rs:400
+- 根拠: A user has 10,000 derived stays and the satellite pages through them (10 pages). The server re-strips about 55,000 stay records in total and inserts about 55,000 'used' ledger rows plus 10 copies of every place record. These rows can never be removed because of the immutable triggers.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R5. The comments describing `kinds` contradict each other and the code. The bind comment says 'リクエストした種類の番号 1 つ', but the derived endpoints write two kinds. The export column description (export.rs:551) says '計算に使った種類の番号の一覧', but records-endpoint rows store the requested kind. Refused derived requests (invalid_cursor or not_approved after approve_both) also store [stay, place] even though nothing was used. Fix: reword both descriptions, for example to 'the kinds this request referred to', and fix the bind comment.
+- 成果物: crates/server/src/satellite_read.rs:228
+- 根拠: Someone auditing the exported satellite_read_requests.jsonl sees kinds=[stay,place] on a not_approved or invalid_cursor row. Because the column description says 計算に使った種類, they conclude that data was used in a computation when none was.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R6. Doc comments in lib.rs are attached to the wrong modules. '/// CH38: 台帳の列（エンドポイント・使った種類・役割）の移行と書き込み' sits on `mod ch38_calc_tests`, but it describes ch38_ledger_tests. The '/// 衛星が記録を読む門（ST45 / design D2）。' comment was moved onto `pub mod satellite_derived`, which leaves satellite_read without a doc comment and gives satellite_derived the wrong description. Fix: move the CH38 comment onto ch38_ledger_tests, restore the ST45 comment on satellite_read, and give satellite_derived its own CH38 description.
+- 成果物: crates/server/src/lib.rs:61
+- 根拠: rustdoc and code navigation say that satellite_derived is the ST45 records gate, and that ch38_calc_tests covers the ledger migration. This sends readers to the wrong module.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
