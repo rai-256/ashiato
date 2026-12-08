@@ -233,7 +233,7 @@ async fn ch38_audit_an_unreadable_name_record_is_not_passed_on() {
         .clone();
     assert_eq!(record["payload"], json!({}));
 
-    let periods = get_json(&w, &sat, PLACE_PERIODS).await.1;
+    let periods = ok(&w, &sat, PLACE_PERIODS).await.to_string();
     let stays = ok(&w, &sat, &span("2026-11-10", "2026-11-11")).await;
 
     assert!(!periods.contains(&place.to_string()), "{periods}");
@@ -254,7 +254,7 @@ async fn ch38_audit_a_withheld_name_record_does_not_name_the_place() {
     let stay = stay_at(&w, "2026-11-10T09:00:00+09:00", Some((LAT, LON))).await;
 
     let stays = ok(&w, &sat, &span("2026-11-10", "2026-11-11")).await;
-    let periods = get_json(&w, &sat, PLACE_PERIODS).await.1;
+    let periods = ok(&w, &sat, PLACE_PERIODS).await.to_string();
 
     assert_eq!(stays_of(&stays).len(), 1);
     assert_eq!(stays_of(&stays)[0]["place_kind"], "unnamed");
