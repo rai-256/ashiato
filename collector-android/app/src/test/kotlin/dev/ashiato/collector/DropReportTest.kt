@@ -33,16 +33,15 @@ class DropReportTest {
 
     // Scenario: 上限で捨てると範囲と件数と理由の報告が積まれる
     @Test
-    fun `90 日を超えた位置の記録 180 件を捨てると、端末・理由・範囲・件数 180 の報告が積まれる`() {
+    fun `空きが足りずに位置の記録 180 件を捨てると、端末・理由・範囲・件数 180 の報告が積まれる`() {
         repeat(180) { st.records.add(req("r$it", at("2026-06-01T01:00:00Z").plusSeconds(60L * it).toString())) }
-        st.clock.advance(91 * day)
-        assertEquals(180, Retention(st.records, st.ledger, st.age::now).enforce())
+        assertEquals(180, Retention(st.records, st.ledger, spaceToDropAll(st.records.bytes())).enforce())
 
         val r = report()
         assertEquals(LOGICAL_SOURCE, r.logicalSource)
         assertEquals("device-1", r.deviceId)
         assertEquals("user-1", r.userId)
-        assertEquals("age", r.reason)
+        assertEquals("bytes", r.reason)
         assertEquals(180, r.count)
         assertEquals("2026-06-01T01:00:00Z", r.rangeStart)
         // 残った記録が無いので、最後に捨てた記録（03:59）の直後
@@ -77,16 +76,15 @@ class DropReportTest {
     @Test
     fun `送ろうとした後に次に古い記録を捨てると、2 本目の始まりは 1 本目の終わりと同じ`() {
         repeat(3) { st.records.add(req("r$it", at("2026-06-01T10:00:00Z").plusSeconds(60L * it).toString())) }
-        st.clock.advance(1 * day)
+        val before = st.records.bytes()
         st.records.add(req("r3", "2026-06-01T10:03:00Z"))
-        st.clock.advance(89 * day + 1)
-        // 90 日を超えたのは先の 3 件だけ。残った最も古い記録は 10:03
-        Retention(st.records, st.ledger, st.age::now).enforce()
+        val last = st.records.bytes() - before
+        // 先の 3 件だけを捨てる（残るのは最後の 1 件の分）。残った最も古い記録は 10:03
+        Retention(st.records, st.ledger, spaceToDropDownTo(st.records.bytes(), last)).enforce()
         val first = report()
         assertEquals("2026-06-01T10:03:00Z", first.rangeEnd)
 
-        st.clock.advance(1 * day)
-        Retention(st.records, st.ledger, st.age::now).enforce()
+        Retention(st.records, st.ledger, spaceToDropAll(st.records.bytes())).enforce()
         val second = report()
         assertEquals(first.rangeEnd, second.rangeStart)
     }
@@ -108,8 +106,7 @@ class DropReportTest {
     @Test
     fun `報告に緯度・経度・原文の中身が含まれない`() {
         st.records.add(req("r0", "2026-06-01T10:00:00Z"))
-        st.clock.advance(91 * day)
-        Retention(st.records, st.ledger, st.age::now).enforce()
+        Retention(st.records, st.ledger, spaceToDropAll(st.records.bytes())).enforce()
         val r = report()
         val body = ingestJson.encodeToString(DropReport.serializer(), r)
         for (secret in listOf("35.681236", "139.767125", "lat", "lon", "acc_m", req("r0", "2026-06-01T10:00:00Z").raw)) {
@@ -119,11 +116,12 @@ class DropReportTest {
 
     // Scenario: 理由が違う破棄は別の報告になる
     @Test
-    fun `90 日と 2 GB で続けて捨てると理由ごとに 2 本`() {
-        repeat(30) { st.records.add(req("r$it", at("2026-06-01T10:00:00Z").plusSeconds(60L * it).toString())) }
-        st.clock.advance(91 * day)
+    fun `更新の前に残っていた age と容量の bytes で続けて捨てると理由ごとに 2 本`() {
+        // 更新の前の版が作った理由 age の下書きが残っている（`DropReason.AGE` は消さない。D4（仮））
+        st.ledger.dropped(LOGICAL_SOURCE, DropReason.AGE, at("2026-06-01T10:00:00Z"))
+        st.ledger.endBatch(LOGICAL_SOURCE, DropReason.AGE, null)
         repeat(30) { st.records.add(req("n$it", at("2026-09-01T10:00:00Z").plusSeconds(60L * it).toString())) }
-        Retention(st.records, st.ledger, st.age::now, policy = { RetentionPolicy(maxBytes = st.records.bytes() / 4) }).enforce()
+        Retention(st.records, st.ledger, spaceToDropDownTo(st.records.bytes(), st.records.bytes() / 4)).enforce()
         st.ledger.freeze()
         assertEquals(setOf("age", "bytes"), st.drops.snapshot().map { it.reason }.toSet())
         assertEquals(2, st.drops.snapshot().size)

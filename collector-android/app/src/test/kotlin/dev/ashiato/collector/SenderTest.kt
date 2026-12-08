@@ -194,7 +194,7 @@ class SenderTest {
             // **保持の上限を超えていない状態で**（ST04 で WHEN が変わった）。上限による破棄は送信の結果と独立に働くので、
             // 上限の見回りも同じ契機で走らせ、それでも 1 件も取り除かれないことを見る
             val st = TestStores(tmp.newFolder())
-            val retention = Retention(st.records, st.ledger, st.age::now)
+            val retention = Retention(st.records, st.ledger, FakeSpace.withFloor(floor = 10_000, free = 20_000))
             listOf("a", "b").forEach { st.records.add(req(it)) }
             st.clock.advance(89 * AgeClock.DAY_MS)
             sender(st.records, FakeTransport { outcome }).flush()

@@ -2,23 +2,30 @@
 package dev.ashiato.collector
 
 import java.io.File
-import java.io.IOException
 import java.time.Instant
 import java.time.format.DateTimeParseException
 
 /**
- * 端末の保持の上限（ST04 / FR-8 / FR-9 / NFR-7 / design D15）。**値はここにだけ置く。**
+ * 端末の保持の値（ST04 / FR-8 / FR-9 / NFR-7 / CH33 D12）。**値はここにだけ置く。**
  *
- * 試験だけが差し替える（`Config.overrideForTest` と同じ形）。**本番では常に 90 日 / 2 GB / 83 日。**
+ * 試験だけが差し替える（`Config.overrideForTest` と同じ形）。**期限（日数）と未送信の総量の上限は持たない** ——
+ * 未送信は、端末の空きが足りないときだけ要る分を古い順に捨てる（CH33 の本人の決定）。
  */
 data class RetentionPolicy(
-    /** 積んでから、この経過を**超えた**記録を捨てる（深掘り Q4） */
-    val maxAgeMs: Long = 90 * AgeClock.DAY_MS,
-    /** 記録の未送信のバイトがこれを超えたら、積んだ順の古いものから捨てる（C4） */
-    val maxBytes: Long = 2L * 1024 * 1024 * 1024,
-    /** 最も古い未送信がこの経過に達したら 1 回鳴らす（上限の 7 日前。深掘り Q5） */
-    val alertAgeMs: Long = 83 * AgeClock.DAY_MS,
+    /** 空きの下限 = 端末の全容量 × この比率（D2（仮）） */
+    val lowSpaceRatio: Double = 0.02,
+    /** 「空きが近づいた」の線 = 下限 × この倍率（D9（仮）） */
+    val nearFactor: Int = 2,
+    /** 「届いていない」と判定する、最後に届いてからの経過（D5（仮）） */
+    val unreachableMs: Long = AgeClock.DAY_MS,
+    /** 届いていない知らせを出してよい時間帯の始まり（時。端末の現地時刻） */
+    val activeFromHour: Int = 8,
+    /** 同じ時間帯の終わり（時。この時刻の前まで） */
+    val activeUntilHour: Int = 21,
 ) {
+    /** 全容量に比例した空きの下限（バイト） */
+    fun lowSpaceFloorBytes(totalBytes: Long): Long = Math.round(totalBytes * lowSpaceRatio)
+
     companion object {
         val DEFAULT = RetentionPolicy()
 
@@ -38,36 +45,48 @@ data class RetentionPolicy(
 }
 
 /**
- * 保持の上限をかける（ST04 / 深掘り Q1 / Q4 / C1 / C4 / C10 / design D2 / D3 / D13）。
+ * 保持の処理（ST04 / CH33 D1・D3（仮）・D4（仮））。
  *
- * - **送れない理由を見ない**（本人の決定 Q1）—— 到達できない・断られ続ける・設定が揃っていない、のどれでも同じ
- * - 90 日は**積んでから**、時計の飛びに影響されない経過で数える（`AgeClock`）
- * - 2 GB は記録の置き場のバイトで数え、積んだ順の古いものから行単位で捨てる
- * - **記録の置き場だけにかける** —— 生存信号と破棄の報告は別の置き場で、ここは触らない（C1 / C2）
- * - 捨てた記録はその場で破棄の報告に数える（`DropLedger`）
+ * - **期限では捨てない。** 端末の空き（2 つの読み方の大きい方）が下限を切り、未送信の記録のバイトが不足分以上あるときだけ、
+ *   「未送信のバイト − 不足分」まで積んだ順の古いものから行単位で捨てる。捨てる途中で空きを読み直さない
+ * - 空きが読めない回は 1 件も捨てず、ログに種別だけを残す（続く間は 1 回）
+ * - **記録の置き場だけにかける** —— 生存信号・破棄の報告・原本の置き場は触らない
+ * - 捨てた記録はその場で破棄の報告に数える（`DropLedger`。理由は `bytes`）
  */
 class Retention<T : Retainable>(
     private val records: Outbox<T>,
     private val ledger: DropLedger,
-    private val age: () -> Long,
+    private val space: StorageSpace,
     private val policy: () -> RetentionPolicy = { RetentionPolicy.current },
     private val log: (String) -> Unit = {},
     /** 捨てた記録の宛先（ST09 / 原本の送り待ちが欠けになる。design D8）。**置き場から消えた後**に呼ぶ */
     private val onDropped: (List<T>) -> Unit = {},
 ) {
-    /** 上限をかける。捨てた件数を返す。 */
+    private var unreadableLogged = false
+
+    /** 保持の処理を 1 回かける。捨てた件数を返す。 */
     @Synchronized
     fun enforce(): Int {
         val p = policy()
-        val now = age()
-        // 90 日を先に見る（理由が違う破棄は別の報告になる。spec）
-        val byAge = dropBy(DropReason.AGE) { commit, rollback ->
-            records.dropHead({ now - it.enqAgeMs > p.maxAgeMs }, commit, rollback)
+        val reading = runCatching { space.read() }.getOrDefault(SpaceReading(null, null, null))
+        val free = reading.freeBytes
+        val total = reading.totalBytes
+        if (free == null || total == null) {
+            if (!unreadableLogged) {
+                log(Telemetry.line("retention_space_unreadable", source = null))
+                unreadableLogged = true
+            }
+            return 0
         }
-        val byBytes = dropBy(DropReason.BYTES) { commit, rollback ->
-            records.dropUntilBytes(p.maxBytes, commit, rollback)
+        unreadableLogged = false
+        val shortfall = p.lowSpaceFloorBytes(total) - free
+        if (shortfall <= 0) return 0
+        val live = records.bytes()
+        // 未送信を全部捨てても下限に戻らないなら、1 件も捨てない
+        if (live < shortfall) return 0
+        return dropBy(DropReason.BYTES) { commit, rollback ->
+            records.dropUntilBytes(live - shortfall, commit, rollback)
         }
-        return byAge + byBytes
     }
 
     private fun dropBy(
@@ -136,7 +155,7 @@ interface RetentionAlerts {
  *
  * - 数えるのは**保持の上限の対象になる記録だけ**（生存信号と破棄の報告は数えない。spec R9）
  * - 最も古い未送信が積んでから 1 日以上なら、常駐の通知の本文に日数を出す
- * - 83 日に達したら音の鳴る通知を 1 回。**鳴らした印を小さなファイルに書き**、83 日を下回ったら印を消す
+ * - 期限で捨てなくなったので、83 日で鳴らす通知は無い（CH33 D12。届いていない・空きが近づいた知らせは別の Task で足す）
  */
 class RetentionNotifier(
     private val records: Outbox<*>,
@@ -148,17 +167,14 @@ class RetentionNotifier(
      * 置くと「位置を記録しています」の決め打ちが名乗り忘れの形で戻る。組み立ては [ongoingBaseText]。
      */
     private val baseText: String,
-    private val policy: () -> RetentionPolicy = { RetentionPolicy.current },
     private val log: (String) -> Unit = {},
     /** S-01 の更新を待っている間の案内（待っていなければ null。ST50 / D6・D24（仮）） */
     private val contractHeadline: () -> String? = { null },
 ) {
     private var lastText: String? = null
-    private var blockedLogged = false
 
     @Synchronized
     fun update() {
-        val p = policy()
         val oldest = records.oldest()
         val elapsed = oldest?.let { age() - it.enqAgeMs }
         val days = elapsed?.let { (it / AgeClock.DAY_MS).toInt() } ?: 0
@@ -166,27 +182,6 @@ class RetentionNotifier(
         if (text != lastText) {
             alerts.ongoing(text)
             lastText = text
-        }
-        if (elapsed != null && elapsed >= p.alertAgeMs) {
-            if (!mark.exists()) {
-                if (alerts.alert(days, contractHeadline())) {
-                    try {
-                        mark.parentFile?.mkdirs()
-                        mark.writeText(days.toString())
-                    } catch (e: IOException) {
-                        log(Telemetry.line("retention_mark_failed", source = null, error = e.javaClass.simpleName))
-                    }
-                } else if (!blockedLogged) {
-                    // **出せなかったら印を付けない**（review R39）。付けると、権限を戻しても 83 日を下回るまで鳴らない。
-                    // ログは 1 度だけ（5 分ごとに積み上げない）
-                    log(Telemetry.line("retention_alert_blocked", source = null, count = days))
-                    blockedLogged = true
-                }
-            }
-        } else if (mark.exists()) {
-            // 送れて古い分が無くなった。次の長い圏外ではまた鳴る
-            if (!mark.delete()) log(Telemetry.line("retention_mark_delete_failed", source = null))
-            blockedLogged = false
         }
     }
 }

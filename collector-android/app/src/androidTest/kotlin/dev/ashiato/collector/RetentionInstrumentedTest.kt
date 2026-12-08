@@ -92,7 +92,7 @@ class RetentionInstrumentedTest {
         val beats = Outbox(SegmentStore(File(dir, "heartbeats"), HeartbeatRequest.serializer(), unreadable, {}), age::now)
         val drops = Outbox(SegmentStore(File(dir, "drops"), DropReport.serializer(), unreadable, {}), age::now)
         val ledger = DropLedger(File(dir, "drops-open.json"), drops, { "user-1" }, "device-1", { Instant.now() }, { java.util.UUID.randomUUID().toString() }, {}, LOGICAL_SOURCE)
-        val retention = Retention(records, ledger, age::now)
+        val retention = Retention(records, ledger, AndroidStorageSpace(context))
 
         var reachable = false
         fun transport(path: String) = Transport { body ->

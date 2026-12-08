@@ -374,58 +374,6 @@ class St50ContractNoticeTest {
         noNoticeAnywhere()
     }
 
-    private fun retentionAlerts(): Pair<RetentionNotifier, ContractGate> {
-        val service = Robolectric.buildService(TestableLocationService::class.java, Intent()).create().get()
-        val alerts = AndroidRetentionAlerts(service) { Notification.Builder(service, LocationService.CHANNEL).build() }
-        val gate = ContractGate(ContractWaitStore(prefs()))
-        val notifier = RetentionNotifier(
-            st.records,
-            st.age::now,
-            alerts,
-            File(tmp.root, "retention-alerted"),
-            baseText = "base",
-            contractHeadline = { gate.reasons.headline },
-        )
-        return notifier to gate
-    }
-
-    private fun retentionText(): String? =
-        shadowOf(manager).getNotification(LocationService.RETENTION_NOTIFICATION_ID)
-            ?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
-
-    // Scenario: 契約の版で止まっている間の 7 日前の知らせは更新を促す
-    @Test
-    fun `契約の版で止まったまま 83 日に達すると、音の鳴る通知に更新の案内が含まれる`() {
-        val (notifier, gate) = retentionAlerts()
-        st.records.add(req("a"))
-        gate.observe(ContractAnswer.NoEndpoint, Instant.ofEpochMilli(nowMs), emptyList())
-        st.clock.advance(83 * day)
-
-        notifier.update()
-
-        val text = retentionText()
-        assertNotNull("7 日前の知らせが出ていない", text)
-        assertTrue(text!!, text.contains(CONTRACT_UPDATE_HEADLINE))
-        assertFalse(text, text.contains(CONTRACT_NETWORK_HEADLINE))
-    }
-
-    // Scenario: 読めない 200 の答えが続いて止まっている間の 7 日前の知らせは網の確認を添える
-    @Test
-    fun `読めない 200 で更新を待つまま 83 日に達すると、通知に網の確認を添えた案内が含まれる`() {
-        val (notifier, gate) = retentionAlerts()
-        st.records.add(req("a"))
-        gate.observe(ContractAnswer.Unreadable, Instant.ofEpochMilli(nowMs), emptyList())
-        advance(24 * hour)
-        gate.observe(ContractAnswer.Unreadable, Instant.ofEpochMilli(nowMs), emptyList())
-        st.clock.advance(83 * day)
-
-        notifier.update()
-
-        val text = retentionText()
-        assertNotNull("7 日前の知らせが出ていない", text)
-        assertTrue(text!!, text.contains(CONTRACT_NETWORK_HEADLINE))
-    }
-
     @Test
     fun `再起動の後で確かめる前でも、写しが残っていれば 7 日前の知らせに案内を添える`() {
         ContractWaitStore(prefs()).notice = ContractNotice(onlyUnreadable = false, days = 20)

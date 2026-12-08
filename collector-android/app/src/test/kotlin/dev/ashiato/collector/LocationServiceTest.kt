@@ -113,6 +113,12 @@ open class TestableLocationService(permissionDenied: Boolean = false) : Location
      */
     override fun runCollection(task: () -> Unit) = task()
 
+    /** 真なら「空きが足りない端末」: 保持の処理がそのときの未送信を全部捨てる。偽なら空きは十分（CH33 D1） */
+    var shortOfSpace = false
+    override fun newStorageSpace(): StorageSpace = StorageSpace {
+        if (shortOfSpace) spaceToDropAll(outboxForTest.bytes()).read() else FakeSpace.withFloor(floor = 1_000, free = 1L shl 40).read()
+    }
+
     override fun newFixSource(): FixSource = source
     override fun newUsageSource(): UsageSource = usage
     override fun newAppLabels(): AppLabels = AppLabels { "例のアプリ" }
@@ -350,19 +356,19 @@ class LocationServiceTest {
      * 破棄の報告は `/drops`、上限の見回りは送る前に走る。
      */
     @Test
-    fun `送信の契機で 90 日を超えた記録を捨て、破棄の報告を drops へ送る`() {
+    fun `送信の契機で空きが足りなければ記録を捨て、破棄の報告を drops へ送る`() {
         Config.overrideForTest(baseUrl = "http://127.0.0.1:1", apiToken = "t", userId = "u")
         try {
             val service = start()
             service.outboxForTest.add(fix("old"))
-            service.clock.advance(90 * AgeClock.DAY_MS + 60_000)
+            service.shortOfSpace = true
             service.scheduler.fire()
 
             assertEquals(0, service.outboxForTest.size())
             val drops = service.posted.filter { it.first == "/drops" }
             assertEquals("破棄の報告が /drops へ送られていない", 1, drops.size)
-            assertTrue(drops.single().second.contains("\"reason\":\"age\""))
-            assertFalse("90 日を超えた記録を送っている", service.posted.any { it.first == "/ingest" && it.second.contains("\"old\"") })
+            assertTrue(drops.single().second.contains("\"reason\":\"bytes\""))
+            assertFalse("捨てた記録を送っている", service.posted.any { it.first == "/ingest" && it.second.contains("\"old\"") })
             assertTrue(service.posted.any { it.first == "/heartbeat" })
             assertEquals(0, service.dropsOutboxForTest.size())
         } finally {
@@ -371,12 +377,12 @@ class LocationServiceTest {
     }
 
     @Test
-    fun `設定が揃っていなくても積む契機で上限をかける`() {
-        // 送れない理由を問わず上限はかかる（本人の決定 Q1）
+    fun `設定が揃っていなくても積む契機で空きが足りなければ捨てる`() {
+        // 送れない理由を問わず保持の処理はかかる（本人の決定 Q1）
         assertFalse(Config.isComplete)
         val service = start()
         service.outboxForTest.add(fix("old"))
-        service.clock.advance(91 * AgeClock.DAY_MS)
+        service.shortOfSpace = true
         service.maintainForTest()
         assertEquals(0, service.outboxForTest.size())
         assertEquals(1, service.ledgerForTest.drafts().single { it.source == LOGICAL_SOURCE }.count)
@@ -561,7 +567,7 @@ class LocationServiceTest {
             }
         }
         service.outboxForTest.add(fix("old"))
-        service.clock.advance(90 * AgeClock.DAY_MS + 60_000)
+        service.shortOfSpace = true
         service.scheduler.fire()
         assertTrue("/drops に送っていない", service.posted.any { it.first == "/drops" })
         assertEquals("断られた破棄の報告が取り除かれた", 1, service.dropsOutboxForTest.snapshot().count { it.logicalSource == LOGICAL_SOURCE })
@@ -625,29 +631,6 @@ class LocationServiceTest {
             ?.extras?.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString()
         // **本文はソースの数に従う**（ST06 / tasks 5.4）。ST04 の「未送信の日数」はそのまま後ろに付く
         assertEquals("${ongoingBaseText(SourceCadence.entries.size)} · 未送信 12 日", text)
-    }
-
-    /**
-     * **設定が揃っていない端末でも、積む契機から上限がかかる**（本人の決定 Q1 / review 試験 C2）。
-     * 送信の刻みが立たないので、見回りは積む契機（1 分に 1 度まで）だけが持つ。間引かない口は使わない。
-     *
-     * Scenario: 到達できても断られ続ける未送信にも上限がかかる
-     */
-    @Test
-    fun `設定が無い端末でも積む契機の見回りで 90 日を超えた記録を捨て、生存信号は捨てない`() {
-        assertFalse(Config.isComplete)
-        val service = start()
-        service.outboxForTest.add(fix("old"))
-        val beatsBefore = service.heartbeatOutboxForTest.size()
-        service.clock.advance(91 * AgeClock.DAY_MS)
-        // 間引きの内側（前の見回りから 1 分未満）では捨てない
-        service.outboxForTest.add(fix("new-1"))
-        assertTrue("間引かずに毎回見回っている", service.outboxForTest.snapshot().any { it.id == "old" })
-        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(61))
-        service.outboxForTest.add(fix("new-2"))
-        assertEquals(listOf("new-1", "new-2"), service.outboxForTest.snapshot().filter { it.logicalSource == LOGICAL_SOURCE }.map { it.id })
-        assertEquals(1, service.ledgerForTest.drafts().single { it.source == LOGICAL_SOURCE }.count)
-        assertEquals("生存信号を捨てた", beatsBefore, service.heartbeatOutboxForTest.size())
     }
 }
 

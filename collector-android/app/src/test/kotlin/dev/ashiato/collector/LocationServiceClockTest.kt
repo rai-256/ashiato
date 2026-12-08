@@ -150,11 +150,11 @@ class LocationServiceClockTest {
 
     // Scenario: 測定記録も保持の上限で捨てられ破棄として報告される
     @Test
-    fun `90 日を超えた測定記録は捨てられ、破棄の報告に測定記録の論理ソースの件数が載る`() {
+    fun `空きが足りないと測定記録も捨てられ、破棄の報告に測定記録の論理ソースの件数が載る`() {
         val (_, s) = create()
         assertEquals(1, clockRecords(s).size)
 
-        s.clock.advance(90 * AgeClock.DAY_MS + 60_000)
+        s.shortOfSpace = true
         s.maintainForTest()
 
         assertEquals(0, clockRecords(s).size)
@@ -195,7 +195,7 @@ class LocationServiceClockTest {
             val date = "Wed, 30 Sep 2026 04:05:06 GMT"
             val (_, s) = create()
             s.reply = onlyRespondsOn("/drops", date)
-            s.clock.advance(90 * AgeClock.DAY_MS + 60_000) // 測定記録を 1 件捨てさせ、破棄の報告を作る
+            s.shortOfSpace = true // 測定記録を 1 件捨てさせ、破棄の報告を作る
             s.scheduler.fire()
             assertTrue("破棄の報告が送られていない", s.posted.any { it.first == "/drops" })
 

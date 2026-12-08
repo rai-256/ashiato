@@ -253,6 +253,9 @@ open class LocationService : Service() {
     /** 上限の見回りを試験から呼ぶ口（間引かない）。 */
     internal fun maintainForTest() = maintain(force = true)
 
+    /** 端末の空き容量の読み取り。**試験だけが差し替える**（CH33 D1）。 */
+    protected open fun newStorageSpace(): StorageSpace = AndroidStorageSpace(this)
+
     /** 取得元。**試験だけが差し替える**（review R1）。本番は Play Services（design D7）。 */
     protected open fun newFixSource(): FixSource = FusedFixSource(this)
 
@@ -858,7 +861,7 @@ open class LocationService : Service() {
         )
 
         openMediaStores(logW, logI)
-        retention = Retention(outbox, ledger, ageClock::now, log = logI, onDropped = ::onRecordsDropped)
+        retention = Retention(outbox, ledger, newStorageSpace(), log = logI, onDropped = ::onRecordsDropped)
         notifier = RetentionNotifier(
             outbox,
             ageClock::now,
@@ -1698,13 +1701,12 @@ class AndroidRetentionAlerts(
         manager.createNotificationChannel(
             NotificationChannel(LocationService.RETENTION_CHANNEL, "未送信の保持", NotificationManager.IMPORTANCE_DEFAULT),
         )
-        val left = ((RetentionPolicy.current.maxAgeMs / AgeClock.DAY_MS) - days).coerceAtLeast(0)
         manager.notify(
             LocationService.RETENTION_NOTIFICATION_ID,
             Notification.Builder(service, LocationService.RETENTION_CHANNEL)
                 .setContentTitle("あしあと。未送信が $days 日たまっています")
                 .setContentText(
-                    "自宅 PC に届いていません。あと $left 日で古いものから捨てます" +
+                    "自宅 PC に届いていません" +
                         (contractHeadline?.let { "。$it" } ?: ""),
                 )
                 .setSmallIcon(android.R.drawable.stat_notify_error)

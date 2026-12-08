@@ -71,13 +71,13 @@ class UnreadableLineTest {
 
     // Scenario: 退避した行は上限を超えても消されない
     @Test
-    fun `退避した行は 2 GB を超えて捨てても消えない`() {
+    fun `退避した行は空きが足りずに捨てても消えない`() {
         plantTwoBrokenLines()
         st.records.head(10)
         val before = st.unreadable.readBytes()
         repeat(40) { st.records.add(req(10 + it)) }
 
-        val retention = Retention(st.records, st.ledger, st.age::now, policy = { RetentionPolicy(maxBytes = 3_000) })
+        val retention = Retention(st.records, st.ledger, spaceToDropDownTo(st.records.bytes(), 3_000))
         assertTrue("捨てていない（試験になっていない）", retention.enforce() > 0)
         assertTrue(st.records.bytes() <= 3_000)
         assertTrue("退避先が消えた・変わった", before.contentEquals(st.unreadable.readBytes()))

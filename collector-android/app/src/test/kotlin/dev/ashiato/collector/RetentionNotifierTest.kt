@@ -116,27 +116,6 @@ class RetentionNotifierTest {
         assertEquals(base, ongoingText())
     }
 
-    // Scenario: 上限の 7 日前に音の鳴る通知が出る
-    // Scenario: 83 日を過ぎても同じ通知は鳴り直さない
-    @Test
-    fun `83 日で 1 回だけ鳴り、84 日・85 日では鳴り直さない`() {
-        val n = notifier()
-        st.records.add(req("a"))
-        st.clock.advance(82 * day)
-        n.update(); countAlert()
-        assertEquals("82 日で鳴っている", 0, alertsPosted)
-        st.clock.advance(1 * day)
-        n.update(); countAlert()
-        assertEquals(1, alertsPosted)
-        val channel = manager.getNotificationChannel(LocationService.RETENTION_CHANNEL)
-        assertEquals("音の鳴るチャネルでない", NotificationManager.IMPORTANCE_DEFAULT, channel.importance)
-        st.clock.advance(1 * day)
-        n.update(); countAlert()
-        st.clock.advance(1 * day)
-        n.update(); countAlert()
-        assertEquals("鳴り直している", 1, alertsPosted)
-    }
-
     // Scenario: 生存信号だけが古くても鳴らない
     @Test
     fun `未送信の記録が無く生存信号だけが 83 日を超えていても鳴らず日数も出ない`() {
@@ -148,74 +127,5 @@ class RetentionNotifierTest {
         n.update(); countAlert()
         assertEquals(0, alertsPosted)
         assertEquals(base, ongoingText())
-    }
-
-    // Scenario: 送り切った後の次の長い圏外ではまた鳴る
-    @Test
-    fun `送り切った後の次の長い圏外ではまた 1 回鳴る`() {
-        val n = notifier()
-        st.records.add(req("a"))
-        st.clock.advance(83 * day)
-        n.update(); countAlert()
-        st.records.remove(listOf("a"))
-        n.update(); countAlert()
-        assertEquals("日数が消えていない", base, ongoingText())
-        st.records.add(req("b"))
-        st.clock.advance(83 * day)
-        n.update(); countAlert()
-        assertEquals(2, alertsPosted)
-    }
-
-    @Test
-    fun `通知の権限が無ければ出さずにログへ残す`() {
-        val n = notifier()
-        shadowOf(app).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
-        val lines = mutableListOf<String>()
-        val blocked = RetentionNotifier(
-            st.records, st.age::now,
-            AndroidRetentionAlerts(service) { android.app.Notification.Builder(service, LocationService.CHANNEL).build() },
-            File(st.dir, "blocked-mark"), base, log = { lines += it },
-        )
-        st.records.add(req("a"))
-        st.clock.advance(83 * day)
-        blocked.update(); countAlert()
-        assertEquals(0, alertsPosted)
-        assertTrue(lines.any { it.contains("kind=retention_alert_blocked") })
-        assertFalse(lines.any { it.contains("35.68") })
-        n.hashCode()
-    }
-
-    /**
-     * 権限が無くて出せなかったときは印を付けない。**権限を戻したら鳴る**（review R39）。
-     */
-    @Test
-    fun `出せなかった知らせは権限を戻した後に鳴る`() {
-        val n = notifier()
-        shadowOf(app).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
-        st.records.add(req("a"))
-        st.clock.advance(83 * day)
-        n.update(); countAlert()
-        assertEquals(0, alertsPosted)
-        shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
-        n.update(); countAlert()
-        assertEquals("権限を戻しても鳴らない", 1, alertsPosted)
-    }
-
-    /**
-     * 鳴らした印は**立て直しをまたいで残る**（START_STICKY で新しいインスタンスになっても鳴り直さない）。
-     *
-     * Scenario: 83 日を過ぎても同じ通知は鳴り直さない
-     */
-    @Test
-    fun `鳴らした印は立て直しをまたいで残る`() {
-        notifier().also {
-            st.records.add(req("a"))
-            st.clock.advance(83 * day)
-            it.update(); countAlert()
-        }
-        assertEquals(1, alertsPosted)
-        st.clock.advance(1 * day)
-        notifier().update(); countAlert()
-        assertEquals("立て直しで鳴り直した", 1, alertsPosted)
     }
 }
