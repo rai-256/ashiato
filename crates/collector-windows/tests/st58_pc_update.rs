@@ -3,6 +3,7 @@
 use ashiato_collector_windows::update_apply::{
     is_newer_version, take_handoff, write_alive, UpdateLayout,
 };
+use ashiato_collector_windows::launch;
 use sha2::Digest as _;
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -307,12 +308,15 @@ fn st58_pc_update_runs_against_loopback_with_a_real_staged_program() {
     std::fs::write(dir.path().join("update-checks.jsonl"), "before\n").unwrap();
     std::fs::write(dir.path().join("outbox.jsonl"), "record\n").unwrap();
     write_alive(dir.path(), env!("ASHIATO_VERSION"), None).unwrap();
+    // 動いている収集アプリの代わり: `collector.lock` を持つ（生存印の時刻では動いているとみなさない。CH37 D6）
+    let running = launch::try_acquire_lock(dir.path()).unwrap().unwrap();
 
     let handoff_dir = dir.path().to_owned();
     let handoff = std::thread::spawn(move || {
         for _ in 0..200 {
             if take_handoff(&handoff_dir).unwrap() {
                 ashiato_collector_windows::update_apply::acknowledge_handoff(&handoff_dir).unwrap();
+                drop(running); // 止まる返事の後にロックを手放す
                 return;
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -412,12 +416,15 @@ fn st58_pc_update_replaces_twice_and_keeps_only_the_two_latest_versions() {
         )
         .unwrap();
         write_alive(dir.path(), env!("ASHIATO_VERSION"), None).unwrap();
+        // 動いている収集アプリの代わり: `collector.lock` を持つ（CH37 D6）
+        let running = launch::try_acquire_lock(dir.path()).unwrap().unwrap();
         let handoff_dir = dir.path().to_owned();
         let handoff = std::thread::spawn(move || {
             for _ in 0..200 {
                 if take_handoff(&handoff_dir).unwrap() {
                     ashiato_collector_windows::update_apply::acknowledge_handoff(&handoff_dir)
                         .unwrap();
+                    drop(running);
                     return;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(5));

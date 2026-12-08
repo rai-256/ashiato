@@ -581,7 +581,7 @@ fn collect(
     let started_at = Utc::now();
     rt.start(&source);
     if let Err(error) =
-        c02::update_apply::write_alive(&cfg.state_dir, env!("ASHIATO_VERSION"), Some(lock))
+        c02::update_apply::write_alive(&cfg.state_dir, &c02::update_apply::own_version(), Some(lock))
     {
         rt.stop();
         return Err(error.into());
@@ -600,7 +600,7 @@ fn collect(
         // The update window uses this as a heartbeat before requesting a
         // handoff.  A stale marker means the old process is gone.
         if let Err(error) =
-            c02::update_apply::write_alive(&cfg.state_dir, env!("ASHIATO_VERSION"), Some(lock))
+            c02::update_apply::write_alive(&cfg.state_dir, &c02::update_apply::own_version(), Some(lock))
         {
             tracing::warn!(error = %c02::telemetry::error_kind(&error), "更新の生存印を書き換えられない");
         }
