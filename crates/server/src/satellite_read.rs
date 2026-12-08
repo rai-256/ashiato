@@ -190,7 +190,7 @@ pub struct RequestRow {
     pub(crate) from: Option<DateTime<Utc>>,
     pub(crate) to: Option<DateTime<Utc>>,
     pub(crate) after: Option<(DateTime<Utc>, Uuid)>,
-    /// 導いた結果のエンドポイントの道。`None` は記録を読むエンドポイント（CH38 D5（仮））。
+    /// 読んだエンドポイントの道。`None` は記録を読むエンドポイント（CH38 D5（仮））。衛星の口は口に入る前に入れる（review/code.md R10）。
     pub(crate) endpoint: Option<&'static str>,
     /// リクエストが参照した種類の番号（計算に使ったかどうかに依らない）。`None` は `kind_id` から作る（記録を読むエンドポイント）。
     pub(crate) kinds: Option<Vec<i16>>,

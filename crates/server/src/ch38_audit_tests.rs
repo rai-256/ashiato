@@ -586,3 +586,72 @@ async fn ch38_audit_internal_apis_still_refuse_a_satellite_credential() {
         assert_eq!(body, "forbidden", "{u}");
     }
 }
+
+// `serve` の `begin` で落ちたときの `internal` の行は、口に入る前の行のまま書かれる。その行の `endpoint` が
+// 既定の記録を読む口でなく、読んだ口になる（review/code.md R10）。`begin` そのものは試験で落とせないので、
+// `read_endpoint` が `begin` の前に作る行（`request_row`）を、落ちたときと同じ `record_internal` で書いて確かめる
+#[tokio::test]
+async fn ch38_audit_an_internal_row_before_the_endpoint_runs_keeps_the_route() {
+    use crate::satellite_api::{request_row, Read};
+    use crate::satellite_read::{record_internal, SatelliteCaller};
+
+    let w = World::new().await;
+    let sat = both(&w).await;
+    let caller = SatelliteCaller {
+        satellite: sat.id,
+        credential: sat.credential,
+    };
+    for read in [Read::StayPlaces, Read::PlacePeriods, Read::Records] {
+        record_internal(&w.db.app, caller, chrono::Utc::now(), &request_row(read))
+            .await
+            .unwrap();
+    }
+    let rows: Vec<(String, String)> = requests(&w, &sat)
+        .await
+        .into_iter()
+        .map(|r| (r.endpoint, r.result))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (STAY_PLACES.to_owned(), "internal".to_owned()),
+            (PLACE_PERIODS.to_owned(), "internal".to_owned()),
+            ("/satellite/v1/records".to_owned(), "internal".to_owned()),
+        ]
+    );
+}
+
+// 導いた結果の口で期間の誤り（`invalid_query`）で断った行も、参照した種類は stay と place の 2 つ（review/code.md R7）。
+// 書き出しの説明「導いた結果のエンドポイントは stay と place。断った行も同じ」と同じ形で残る
+#[tokio::test]
+async fn ch38_audit_a_derived_request_refused_for_its_query_still_notes_both_kinds() {
+    let w = World::new().await;
+    let sat = both(&w).await;
+    let (s, b) = get_json(&w, &sat, &format!("{STAY_PLACES}?from=x&to=y")).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert_eq!(b, r#"{"error":"invalid_query"}"#);
+
+    let mut kinds: Vec<i16> = Vec::new();
+    for name in ["stay", "place"] {
+        kinds.push(
+            sqlx::query_scalar("SELECT id FROM core.data_kind WHERE name = $1")
+                .bind(name)
+                .fetch_one(&w.db.owner)
+                .await
+                .unwrap(),
+        );
+    }
+    let rows: Vec<(String, Option<Vec<i16>>, String)> = requests(&w, &sat)
+        .await
+        .into_iter()
+        .map(|r| (r.endpoint, r.kinds, r.result))
+        .collect();
+    assert_eq!(
+        rows,
+        [(
+            STAY_PLACES.to_owned(),
+            Some(kinds),
+            "invalid_query".to_owned()
+        )]
+    );
+}

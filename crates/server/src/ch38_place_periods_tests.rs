@@ -218,6 +218,40 @@ async fn ch38_place_periods_are_ordered_by_first_day() {
     assert_eq!(ids, [cafe, station, books].map(|u| u.to_string()));
 }
 
+// 最初に居た日が同じなら `place_id` の順（D10（仮）の 2 つ目の鍵。review/code.md R12）。
+// 登録した場所 2 つと名前の無い所 1 つが、どれも同じ日に始まる
+#[tokio::test]
+async fn ch38_place_periods_on_the_same_first_day_are_ordered_by_place_id() {
+    let w = World::new().await;
+    let sat = both(&w).await;
+    let station = register(&w, "駅", LAT, LON).await;
+    let cafe = register(&w, "カフェ", north(1000.0), LON).await;
+    stay_at(&w, "2026-05-03T09:00:00+09:00", Some((LAT, LON))).await;
+    stay_at(&w, "2026-05-03T13:00:00+09:00", Some((north(1000.0), LON))).await;
+    let unnamed = stay_at(&w, "2026-05-03T18:00:00+09:00", Some((north(5000.0), LON))).await;
+
+    let body = ok(&w, &sat, URI).await;
+
+    let got: Vec<(&str, &str)> = places_of(&body)
+        .iter()
+        .map(|p| {
+            (
+                p["first_day"].as_str().unwrap(),
+                p["place_id"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    let mut ids = [station, cafe, unnamed];
+    ids.sort();
+    let want: Vec<String> = ids.iter().map(Uuid::to_string).collect();
+    assert_eq!(
+        got,
+        want.iter()
+            .map(|id| ("2026-05-03", id.as_str()))
+            .collect::<Vec<_>>()
+    );
+}
+
 // Scenario: 名前の無い所のまとまりは、本体の画面の名前の無いよく居た所と同じになる
 #[tokio::test]
 async fn ch38_place_periods_unnamed_places_match_the_screen_candidates() {

@@ -522,7 +522,7 @@ pub(crate) async fn place_periods_get(
 
 /// 読み出しのエンドポイントの種類。
 #[derive(Debug, Clone, Copy)]
-enum Read {
+pub(crate) enum Read {
     Records,
     StayPlaces,
     PlacePeriods,
@@ -535,6 +535,15 @@ impl Read {
             Self::StayPlaces => crate::satellite_derived::STAY_PLACES_ROUTE,
             Self::PlacePeriods => crate::satellite_derived::PLACE_PERIODS_ROUTE,
         }
+    }
+}
+
+/// 口に入る前の台帳のリクエストの行。`endpoint` は始めから読んだ口にする —— `serve` の `begin` で落ちても、
+/// `internal` の行が既定の記録を読む口にならない（review/code.md R10）。
+pub(crate) fn request_row(read: Read) -> RequestRow {
+    RequestRow {
+        endpoint: Some(read.route()),
+        ..RequestRow::default()
     }
 }
 
@@ -580,7 +589,7 @@ async fn read_endpoint(
     };
 
     // 台帳・読み出しの記録・commit のどれかが落ちたら、トランザクションを捨てて記録を返さない
-    let mut row = RequestRow::default();
+    let mut row = request_row(read);
     let mut response = match serve(&app, caller, read, &query, &entry, &mut row).await {
         Ok(response) => response,
         Err(e) => {
@@ -590,7 +599,7 @@ async fn read_endpoint(
             if let Err(e) =
                 satellite_read::record_internal(&app.pool, caller, app.now(), &row).await
             {
-                internal_at("satellite_api.records.ledger", e);
+                internal_at("satellite_api.read.ledger", e);
             }
             if app
                 .access
@@ -600,7 +609,7 @@ async fn read_endpoint(
             {
                 tracing::error!(
                     kind = "access_log",
-                    "記録を読む口の読み出しの記録を書き直せない"
+                    "衛星が読む口の読み出しの記録を書き直せない"
                 );
             }
             refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal")

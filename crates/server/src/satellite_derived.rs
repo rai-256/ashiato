@@ -192,7 +192,11 @@ struct StayPlaceOut<'a> {
 }
 
 /// 滞在の場所のレスポンスの本文を組む。`next_cursor` が無ければ `null`。
-fn stay_places_body(stays: &[StayPlace], next_cursor: Option<&str>) -> Vec<u8> {
+/// バイト列にできなければ空の本文で返さず、誤りとして `internal` の経路に乗せる（ST45 の R18 と同じ。review/code.md R8）。
+fn stay_places_body(
+    stays: &[StayPlace],
+    next_cursor: Option<&str>,
+) -> Result<Vec<u8>, sqlx::Error> {
     let out: Vec<StayPlaceOut<'_>> = stays
         .iter()
         .map(|s| StayPlaceOut {
@@ -203,7 +207,7 @@ fn stay_places_body(stays: &[StayPlace], next_cursor: Option<&str>) -> Vec<u8> {
         })
         .collect();
     serde_json::to_vec(&serde_json::json!({ "stays": out, "next_cursor": next_cursor }))
-        .unwrap_or_default()
+        .map_err(|e| sqlx::Error::Encode(Box::new(e)))
 }
 
 /// 集めた滞在の記録から、計算に渡す滞在を作る。
@@ -241,14 +245,12 @@ struct Approved {
     approvals: satellite_read::Approvals,
 }
 
-/// 2 つの口が共有する承認の前置き。種類を台帳の行に記し、どちらかの承認が無いか、2 つの承認の利用者が違えば
-/// `not_approved` の答え（`Err`）を返す（ある利用者の滞在を別の利用者の場所に当てない。review/code.md R3）。
-async fn approve_both(
+/// 2 つの口が参照する種類（`stay` と `place`）の番号を引き、台帳の行に記す。どの答え（断った行も）より先に呼ぶので、
+/// 導いた結果の口の行の `kinds` はいつも 2 つになる（review/code.md R7）。
+async fn note_kinds(
     conn: &mut PgConnection,
-    caller: SatelliteCaller,
-    now: DateTime<Utc>,
     row: &mut RequestRow,
-) -> Result<Result<Approved, Answer>, sqlx::Error> {
+) -> Result<(i16, i16), sqlx::Error> {
     let (Some((stay_kind, _)), Some((place_kind, _))) = (
         satellite_read::lookup_kind(conn, "stay").await?,
         satellite_read::lookup_kind(conn, "place").await?,
@@ -256,6 +258,18 @@ async fn approve_both(
         return Err(sqlx::Error::RowNotFound);
     };
     row.kinds = Some(vec![stay_kind, place_kind]);
+    Ok((stay_kind, place_kind))
+}
+
+/// 2 つの口が共有する承認の前置き。どちらかの承認が無いか、2 つの承認の利用者が違えば
+/// `not_approved` の答え（`Err`）を返す（ある利用者の滞在を別の利用者の場所に当てない。review/code.md R3）。
+async fn approve_both(
+    conn: &mut PgConnection,
+    caller: SatelliteCaller,
+    now: DateTime<Utc>,
+    row: &mut RequestRow,
+    (stay_kind, place_kind): (i16, i16),
+) -> Result<Result<Approved, Answer>, sqlx::Error> {
     let approvals = satellite_read::load_approvals(conn, caller).await?;
     let Some((stay_user, place_user)) = approvals
         .user_of("stay")
@@ -338,6 +352,7 @@ pub async fn read_stay_places(
     row: &mut RequestRow,
 ) -> Result<Answer, sqlx::Error> {
     row.endpoint = Some(STAY_PLACES_ROUTE);
+    let kinds = note_kinds(conn, row).await?;
 
     // 1. パラメータ（invalid_query）
     let Some((from, to)) = satellite_read::read_period(query) else {
@@ -348,7 +363,7 @@ pub async fn read_stay_places(
     row.to = Some(to);
 
     // 2. 承認（not_approved）。`stay` と `place` の両方
-    let approved = match approve_both(conn, caller, now, row).await? {
+    let approved = match approve_both(conn, caller, now, row, kinds).await? {
         Ok(approved) => approved,
         Err(refused) => return Ok(refused),
     };
@@ -443,7 +458,7 @@ pub async fn read_stay_places(
     Ok(Answer::Json(stay_places_body(
         &stays,
         next_cursor.as_deref(),
-    )))
+    )?))
 }
 
 // ------------------------------------------------------------------ 場所ごとの期間のエンドポイント
@@ -469,8 +484,11 @@ fn sort_periods(periods: &mut [PlacePeriod]) {
     });
 }
 
-/// 場所ごとの期間のレスポンスの本文を組む。
-fn place_periods_body(since: Option<&str>, periods: &[PlacePeriod]) -> Vec<u8> {
+/// 場所ごとの期間のレスポンスの本文を組む。バイト列にできなければ `internal` の経路に乗せる（review/code.md R8）。
+fn place_periods_body(
+    since: Option<&str>,
+    periods: &[PlacePeriod],
+) -> Result<Vec<u8>, sqlx::Error> {
     let out: Vec<PlacePeriodOut<'_>> = periods
         .iter()
         .map(|p| PlacePeriodOut {
@@ -482,7 +500,8 @@ fn place_periods_body(since: Option<&str>, periods: &[PlacePeriod]) -> Vec<u8> {
             minutes: p.minutes,
         })
         .collect();
-    serde_json::to_vec(&serde_json::json!({ "since": since, "places": out })).unwrap_or_default()
+    serde_json::to_vec(&serde_json::json!({ "since": since, "places": out }))
+        .map_err(|e| sqlx::Error::Encode(Box::new(e)))
 }
 
 /// 場所ごとの期間を全期間ぶん 1 回で返し、台帳のリクエストの行と、計算の材料にした記録の行（`used`）を足す
@@ -497,8 +516,9 @@ pub async fn read_place_periods(
     row: &mut RequestRow,
 ) -> Result<Answer, sqlx::Error> {
     row.endpoint = Some(PLACE_PERIODS_ROUTE);
+    let kinds = note_kinds(conn, row).await?;
 
-    let approved = match approve_both(conn, caller, now, row).await? {
+    let approved = match approve_both(conn, caller, now, row, kinds).await? {
         Ok(approved) => approved,
         Err(refused) => return Ok(refused),
     };
@@ -537,5 +557,8 @@ pub async fn read_place_periods(
     let seq = satellite_read::insert_request(conn, caller, now, row, "ok", periods.len()).await?;
     satellite_read::insert_records(conn, seq, approved.stay_user, &ledger, ROLE_USED).await?;
 
-    Ok(Answer::Json(place_periods_body(since.as_deref(), &periods)))
+    Ok(Answer::Json(place_periods_body(
+        since.as_deref(),
+        &periods,
+    )?))
 }
