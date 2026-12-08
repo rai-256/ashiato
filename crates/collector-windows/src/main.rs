@@ -146,9 +146,7 @@ fn run_watch(
     let toaster = c02::toast::WindowsToaster::register(channel)?;
     let query = c02::sender::HttpOutageQuery::new(&cfg.base_url, &cfg.api_token, cfg.user_id);
     // 自動起動のスクリプトを本人が消していたら何もしない（review/code.md R8）。フォルダが分からなければあるとみなす
-    let autostart_present = c02::autostart::startup_dir()
-        .map(|dir| dir.join(c02::autostart::entry_name(channel)).exists())
-        .unwrap_or(true);
+    let autostart_present = c02::autostart::script_present(channel);
     c02::watch::run_once(
         cfg,
         autostart_present,

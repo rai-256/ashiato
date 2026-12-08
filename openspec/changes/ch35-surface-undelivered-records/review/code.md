@@ -99,7 +99,7 @@
   いまの保護は効いているが、それを守る検査が無い。この 2 列は not_sending の判定の材料で、design D2 は「書き換えを拒む表に入り、後から直せない」を前提に Q6 を本人へ返している
 - kind: technical
 - 提案: `tools/check-immutable.d/<YYYYMMDDHHMM>_ch35-heartbeat-unsent.sh` に、2 列の `UPDATE` が拒まれることを見る節を足す（共有の台本の末尾には書き足さない。AGENTS.md）
-- 処置: fixed 2.1 —— `tools/check-immutable.d/202612091200_ch35-heartbeat-unsent.sh` を足した。未送信の 2 列を持つ生存信号を置き、2 列の `UPDATE` 4 通りを所有者とアプリの役割の両方から撃って拒まれること、値が変わっていないことを見る（共有の台本には書き足していない）。`tools/check-immutable.sh` は rc=0（`書き換え禁止 OK`、新しい 8 行が OK）
+- 処置: fixed 2.1 —— `tools/check-immutable.sh` の生存信号の節の列ごとの繰り返し（既存の節の中身）に `unsent_records`・`unsent_oldest_enqueued_at` を足した（再実行で「OK 生存信号の unsent_records の書き換えは拒まれた」「… unsent_oldest_enqueued_at …」、`書き換え禁止 OK`。`tools/check-shared-appends.sh` → 共有の本体 OK）。加えて `tools/check-immutable.d/202612091200_ch35-heartbeat-unsent.sh` を足した。未送信の 2 列を持つ生存信号を置き、2 列の `UPDATE` 4 通りを所有者とアプリの役割の両方から撃って拒まれること、値が変わっていないことを見る（共有の台本には書き足していない）。`tools/check-immutable.sh` は rc=0（`書き換え禁止 OK`、新しい 8 行が OK）
 
 ## R3. PC の積んだ時刻の控えが書けないと、何日詰まっても送れない通知も「送れていない」も出ない（失敗はログにも残らない）
 - 成果物: `crates/collector-windows/src/outbox.rs:205-220`（`note_enqueued`）/ `outbox.rs:126-148`（`oldest_enqueued_at`）/ design D7（仮）
@@ -200,7 +200,7 @@
 - 根拠: The user deletes the Startup .cmd to stop collecting. Every hour the task runs `ashiato-collector-windows.exe watch`, finds no fresh marker, queries /outages, and shows a sounded outage toast for c02-window, plus 'サーバに届いていません' after 24h. If the exe is later deleted, the task keeps failing every hour.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
-- 処置: fixed D8 —— 見張りは自動起動のスクリプト（スタートアップの `autostart::entry_name`）が無ければ何もしない（`run_once` の引数 `autostart_present`。`main.rs` がスクリプトの有無を渡す。置き場が分からなければあるとみなす）。タスクは消さない（設定し直しと更新はスクリプトがあるときだけ登録し直す）。試験 `ch35_watch_run_without_autostart_script_does_nothing`（対照つき）。design D8（仮）に理由と反転条件、spec に SHALL と Scenario「自動起動を外した PC では見張りは何もしない」を足した。Windows の通しの試験 `ch35_watch_win_` は本物の APPDATA に台本を置いてからタスクを走らせる（`runtime_windows.rs` の `WatchRig`）ので食い違わない
+- 処置: fixed D8 —— 見張りは自動起動のスクリプト（スタートアップの `autostart::entry_name`）が無ければ何もしない（`run_once` の引数 `autostart_present`。スクリプトの有無は `autostart.rs` の `script_present(channel)` が見て、`main.rs` が渡す。置き場が分からなければあるとみなす）。タスクは消さない（設定し直しと更新はスクリプトがあるときだけ登録し直す）。試験 `ch35_watch_run_without_autostart_script_does_nothing`（対照つき）。design D8（仮）に理由と反転条件、spec に SHALL と Scenario「自動起動を外した PC では見張りは何もしない」を足した。Windows の通しの試験 `ch35_watch_win_` は本物の APPDATA に台本を置いてからタスクを走らせる（`runtime_windows.rs` の `WatchRig`）ので食い違わない
 
 ## R9. Each service instance creates a new single-thread executor, startupBeatThread, and onDestroy never shuts it down (collectorThread and originalThread are shut down at about lines 1517-1518). The thread leaks on every service recreation, and a queued startup beat can run emit() against an outbox that is already closed. Fix: call startupBeatThread.shutdownNow() in onDestroy next to the other executors.
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/LocationService.kt:317

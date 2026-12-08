@@ -191,6 +191,15 @@ pub fn install_in(
     Ok(path)
 }
 
+/// 自動起動のスクリプトがいまスタートアップにあるか（見張りが、本人が自動起動を外した PC で黙るのに使う。
+/// review/code.md R8・design D8（仮））。スタートアップの置き場が分からない（`APPDATA` が無い）ときはあるとみなす。
+#[cfg(windows)]
+pub fn script_present(channel: ashiato_build_stamp::Channel) -> bool {
+    startup_dir()
+        .map(|dir| dir.join(entry_name(channel)).exists())
+        .unwrap_or(true)
+}
+
 /// スタートアップフォルダ（Windows）。
 #[cfg(windows)]
 pub fn startup_dir() -> anyhow::Result<std::path::PathBuf> {
