@@ -1,1 +1,88 @@
 <!-- 処置の判定: re-review -->
+# CH38 code-verify（ch38-satellite-derived-reads）
+
+検証の対象は HEAD `2be2cef14`。
+
+## 申告と実測
+
+申告: 7/8。`[x]` は 1.1〜7.1 の 7 件。8.1 は人間の確認待ち（realdata）で `[ ]`。
+
+| 項目 | 検証コマンド（要点） | 申告 | 実測 |
+|---|---|---|---|
+| 1.1 | `cargo test -p ashiato-server ch38_ledger_`（≥3）/ `st45_`（≥78）/ `tools/check-migrations.sh` / `tools/check-immutable.sh` | PASS | 一致。rc=0・3 本 / rc=0・88 本 / rc=0 / rc=0。試験は lib の中の `ch38_ledger_tests.rs` にあり、実在する |
+| 2.1 | `ch38_gate_`（≥3）/ `st45_`（≥78） | PASS | 一致。rc=0・3 本 / rc=0・88 本 |
+| 3.1 | `ch38_calc_`（≥8）と `places_tests::`（≥150） | PASS | 一致。rc=0・8 本 / rc=0・173 本 |
+| 4.1 | `ch38_stay_places_`（≥14）/ `tools/check-satellite-contract.sh` / `st42_`（≥36）と `st38_declare_`（≥10） | PASS | 一致。rc=0・15 本 / rc=0 / rc=0・36 本 / rc=0・10 本 |
+| 5.1 | `ch38_place_periods_`（≥9）/ 契約の検査 / `st42_` / `satellite_api contract 1` を jq で版 `1.3` と 2 つの道 | PASS | 一致。rc=0・11 本 / rc=0 / rc=0 / rc=0 |
+| 6.1 | `ch38_audit_`（≥15）と `access_`（≥10） | PASS | 一致。rc=0・15 本 / rc=0・26 本 |
+| 7.1 | `cargo fmt --check` / `clippy -D warnings` / `cargo test --workspace` / `ch38_` / `check-openapi`・`check-satellite-contract`・`check-migrations`・`check-log-private`・`check-secrets`・`check_scenarios.py` / `tools/smoke.sh` | PASS | 一致。どれも rc=0。workspace は passed=3522・failed=0（790 s）。`ch38_` は 55 本 |
+| 8.1 | 本人の DB で量を数える（realdata） | `[ ]` | 走らせていない（物理） |
+
+注記が 4 つある。
+
+- 開始したとき、作業ツリーに未コミットの差分があった。`crates/server/src/satellite_derived.rs:371,513` の `origin: Some("derived")` → `origin: None` の 2 行で、mtime は 16:40（最後の commit の 16:26 より後）。前の検証の席が壊したまま戻さずに落ちた残骸と見て、`.superpowers/sdd/tmp/a/ch38cv/stray.patch` に控え、`git checkout` で HEAD に戻してから検証した。終えたときの `git status --porcelain` は `review/code.md` だけ。この差分は手 2 で「わざと壊す」1 つとして当て直した（R1）。
+- `scripts/plan_fix.py pending` は `[]` だった。機械が承認した訂正は無い。
+- 証跡（evidence.jsonl）の 7.1 の PASS は `7c45527` で取られており、その後に clippy の直しの commit `8021261` がある。HEAD で走らせ直して rc=0 だったので、不一致にはしない。
+- `tools/check-immutable.sh` と `tools/smoke.sh` は、終わりにこの worktree の DB を `docker compose down -v` で落とす（`check-immutable.sh:10,16`・`smoke.sh:32,39`）。DB を使う試験を続けるときは、`tools/db.sh up -d --wait db` と `tools/db-roles.sh` をやり直す必要がある。落ちたまま走らせた試験は、どれも「Connection refused」で一律に落ちる。そうした回は結果に数えず、DB を上げ直して取り直した。
+
+## 手ごとの記録
+
+- **手 1: 固定値の独立な再計算**
+  - `ch38_*` のテストに、期待値を直書きしたハッシュは無い（`grep -E '"[0-9a-f]{32,}"'` で 0 件）。
+  - `used` の行の表現のハッシュ（D6）の試験（`ch38_audit_tests.rs:347-412`）は、`GET /satellite/v1/records` のレスポンスから切り出したバイト列を `sha2` で計算し直し、台帳の値と比べている。実装の出力を写した値ではない。
+  - 版 `1.3` は `st42_tests.rs:134` が固定している。`versions.json` を `1.2` に戻した複製で、`tools/check-satellite-contract.sh` が rc=1 になった（「衛星向けの契約の検査 NG」）。
+- **手 2: ガードを壊す**。下の表のとおり。
+- **手 3: Scenario と test の突き合わせ**
+  - `check_scenarios.py` は rc=0。新しい 36 本の印は、ch38 の 4 つのファイルに 2・11・9・14 本ある。
+  - 36 本すべてについて、WHEN が名指す口とテストが呼ぶ口が同じことを確かめた。「画面の経路」の WHEN は、`GET /places`・`GET /places/candidates` のハンドラ（`lib.rs:4392,4407`）がそのまま呼ぶ `places_view`・`candidates_of` と比べている。
+  - 36 本すべてについて、印の先の本文を spec の THEN（`specs/satellite-platform/spec.md:26-192`・`specs/data-sensitivity/spec.md:48-210,294-298`）と突き合わせた。THEN が名指す欄（`stays` の 4 欄と `next_cursor`・`since`・`first_day`/`last_day`/`minutes`・本文の鍵の一覧・500 と 403 の本文・台帳と読み出しの記録の行）は、どれも断言されていた。
+  - 「本体の画面と同じ」の 3 本は、`places_view`・`candidates_of`（原文を読む DB の経路）と比べており、同じ純粋な関数を 2 回呼んでいるだけではない（`ch38_stay_places_tests.rs:306-338`・`ch38_place_periods_tests.rs:159-172,246-275`）。
+  - 「同じ距離なら先に登録した場所」の 1 本は、経度を ±2^-10 度で対称に置き、距離を本当に等しくしている（`ch38_stay_places_tests.rs:222-246`）。
+  - Task 3 の 8 本（`ch38_calc_*`）は、名前の 1 対 1 で tasks.md 3.1 の 8 つの主張と対応している。中身は名前と主張の照合までで、断言の一つひとつは読んでいない。
+  - 主張と試験の階層のずれは R1 の 1 件。
+- **手 4: 本人の決定がテストで固定されているか**
+  - Q1（日ごとの稼働は作らない）は、`st42_tests.rs:1016-1025` が衛星の契約の道の一覧を 5 本ちょうどで固定している。
+  - Q2（使った記録を全部残す）は、B2 で 2 本が落ちた。`ch38_audit_tests.rs:551` の `[(1003,), (1203,)]` と、`ch38_stay_places_tests.rs:685` の `stays_before_the_period_are_kept_in_the_ledger_as_used` である。
+  - Q3（名前の無い所も出す）は、`place_kind` の `unnamed` を直に比べる試験が 2 つの口にある（`ch38_stay_places_tests.rs:213`・`ch38_place_periods_tests.rs:66-76`）。
+  - 1,000 件は上の 1003/1203 の断言と `ch38_stay_places_tests.rs:498` で固定されている。100 m は `places_tests.rs:3366` で固定されている。
+- **手 5: tasks の `[x]` と実体**。上の表のとおり、7 件全部が実在し、rc=0 で、件数も下限以上だった。
+- **手 6: 隙間**。下の 3 件を確かめ、どれも CH38 で新しく増えた経路は無かった。
+  - 台帳に書けないときに結果が返る経路は無い。ハンドラは 1 つのトランザクションで読み出し・台帳・読み出しの記録を書き、commit が通ってから応答を組む（`satellite_api.rs:615-652`）。試験でも、記録の表に書けないときと読み出しの記録に書けないときの両方で 500・記録の行 0 を確かめた（`ch38_audit_` rc=0）。
+  - `internal` の書き直し自体が落ちたときは、ログに残すだけになる（`satellite_api.rs:586-603`）。これは ST45 と同じ作りである。
+  - 量（全期間の滞在と、ページごとの `used` の行）は、8.1（確認バッチ・realdata）が持っている。
+- **手 7**: 該当なし。確かめた範囲は `python3 scripts/plan_fix.py pending openspec/changes/ch38-satellite-derived-reads` → `[]`。
+
+### 壊したものと結果
+
+B1〜B4 は `crates/server/src/satellite_derived.rs` を壊し、`scripts/quiet-run ct -- cargo test -p ashiato-server ch38_`（`-- --list` で 55 本）を走らせた。B1 の回は全文ログに `Compiling ashiato-server` があり、壊した版で作り直したバイナリで走った。M1・M2 は `migrations/202612081000_satellite_read_ledger_endpoint.sql` を壊し、`cargo clean -p ashiato-server` で作り直してから `ch38_ledger_` と `tools/check-migrations.sh` を走らせた。さらに M1 と M2 を同時に当てた複製で `tools/check-immutable.sh` を走らせた（この検査は `.sql` を `psql` で直に当てる。`check-immutable.sh:22-26`）。M1・M2 では、壊した文字列がテストのバイナリに入ったことを `grep -a` で確かめた（M2 は `DEFAULT 'used'` が 39 件、M1 は `endpoint_check` が 0 件、戻した後は 39 件）。戻しは全部、壊す前と後で `git status --porcelain` と `git diff` が同じだった。
+
+| # | 壊したもの | rc | 落ちた試験 |
+|---|---|---|---|
+| B1 | `:371`・`:513` の `origin: Some("derived")` を `None` にした（開始時の迷子の差分そのもの） | **0** | なし。全文ログ `.superpowers/sdd/logs/20261208-185819-ct.log` は「test result: ok. 55 passed; 0 failed」 |
+| B2 | 滞在の場所の `used` を、そのページの滞在だけに絞った（`:432` に `filter(page_ids)`） | 101 | 2 本 |
+| B3 | カーソルの `kind` の欄を `@stay-places` → `stay`（`:181`） | 101 | `ch38_stay_places_bad_parameters_and_bad_cursors_are_refused` |
+| B4 | 承認の `user_of("place")` を `user_of("stay")` にした（`:260`。場所の承認を見ない） | 101 | 5 本（片方だけの承認・拒否で記録の行なし・カーソルの前の取り消し ほか） |
+| M2 | `role` の既定値を `'returned'` → `'used'` にした | 101 | `ch38_ledger_rows_before_the_endpoint_column_read_as_records_endpoint`（`["used","used"]` ≠ `["returned","returned"]`）。`check-migrations.sh` は rc=0 |
+| M1+M2 | 上の 2 つを同時に当てた | 0（`check-immutable.sh`） | なし。`.superpowers/sdd/logs/20261208-195109-immutable.log` |
+| M1 | `satellite_read_request_endpoint_check`（`endpoint` の CHECK）を消した | **0** | なし。`ch38_ledger_` は「3 passed; 0 failed」、`check-migrations.sh` も rc=0（R2） |
+
+**範囲外の観察（CH38 の指摘ではない）**: 既存の移行の `.sql` の中身を変えても、`cargo test` は lib を作り直さなかった（`--message-format=json` で `fresh: true`、バイナリに変更後の文字列が 0 件）。`migrations/ORDER` に touch しても同じだった。`crates/server/build.rs` は `include_str!` で取り込んでおり、原因は確かめていない。
+
+CH38 の移行は作成時の 1 commit（`02218d0ee`）しか変更が無いので、CH38 の証跡には効かない。移行は書き換えないのが規約で、ふだんはこの経路に入らない。
+
+## R1. 2 つの口の「由来 `derived` の滞在だけ」の絞り込みを外しても、`ch38_` の 55 本が全部通る
+- 成果物: `crates/server/src/satellite_derived.rs:369-372` / `crates/server/src/satellite_derived.rs:510-514` / `crates/server/src/ch38_stay_places_tests.rs` / `crates/server/src/ch38_place_periods_tests.rs` / `crates/server/src/ch38_gate_tests.rs`
+- 根拠: 2 か所を `origin: None` にした複製で、`scripts/quiet-run ct -- cargo test -p ashiato-server ch38_` が rc=0・「55 passed; 0 failed」（`.superpowers/sdd/logs/20261208-185819-ct.log`。同じログに `Compiling ashiato-server` があり、壊した版で作り直して走った）。spec は 2 つの口とも材料を「論理ソース `s01-stay`・由来 `derived`」と書き（`specs/satellite-platform/spec.md:5,88,146`）、tasks の Global Constraint も同じことを言う。ところが由来の違う `s01-stay` を置いて観測しているのは、門の関数に `Filter` を直に渡す `ch38_gate_tests.rs:174-235` の 1 本だけである。口の試験の滞在はどれも `origin='derived'` で置かれ（`ch38_stay_places_tests.rs:139-143`）、書庫の訪問の Scenario は論理ソースの違う `c03-timeline-visit` で確かめているので（`:361-386`、`ch38_place_periods_tests.rs:176-197`）、論理ソースの絞り込みだけで落ちる。主張は口の階層、試験は門の関数の階層にあり、呼び出し側が渡す値を変えても何も落ちない。
+- kind: technical
+- 提案: 2 つの口の試験に、由来の違う `s01-stay` を 1 件置く（`ch38_gate_tests.rs` の `put(&w, "s01-stay", "collected", …)` と同じ材料）。そのうえで、滞在の場所の `stays`、場所ごとの期間の `since`・`first_day`・`minutes`、台帳の `used` の行のどれにもその滞在が効かないことを断言する。
+
+## R2. 台帳の `endpoint` 列の CHECK を移行から消しても、`ch38_ledger_` と移行の 2 つの検査が通る
+- 成果物: `migrations/202612081000_satellite_read_ledger_endpoint.sql:6-9` / `crates/server/src/ch38_ledger_tests.rs:132-176`
+- 根拠: `CONSTRAINT satellite_read_request_endpoint_check CHECK (endpoint IN (…))` を消し、`cargo clean -p ashiato-server` で作り直した。バイナリの `endpoint_check` が 0 件になったことを確かめたうえで、`cargo test -p ashiato-server ch38_ledger_` が rc=0・「3 passed; 0 failed」（`.superpowers/sdd/logs/20261208-194259-ct.log`）、`tools/check-migrations.sh` も rc=0 だった。M1 と M2 を同時に当てた複製で `tools/check-immutable.sh` も rc=0 で、Task 1.1 の 4 つ目の検証は CH38 の移行の中身を見ていない。冪等の試験は、2 回当てて形が同じことと、`role` の CHECK の名前があることしか見ていない（`ch38_ledger_tests.rs:156-176`）。どの試験も、3 つの道のほかの値を `endpoint` に入れて拒まれることを確かめていない。tasks 1.1 は「3 つのエンドポイントの名前の CHECK」を作ると名指ししている。台帳は追記のみで、誤った値の行は後から直せない。
+- kind: technical
+- 提案: `ch38_ledger_` に、`endpoint` に 3 つの道のほかの値を入れた INSERT と、`role` に `returned`・`used` のほかの値を入れた INSERT が、どちらも拒まれることを断言する 1 本を足す。
+
+## code-verify の結論
+- 結論: 不一致（2 件。R1・R2）。`[x]` の 7 件は、検証コマンドが実在し、HEAD で rc=0・件数も下限以上で、申告と一致した。食い違いは、由来の絞り込み（R1）と台帳の `endpoint` の CHECK（R2）を壊しても、どのテストも落ちないこと。
+- 確かめた範囲: Task 1〜7 の検証コマンド全部と、実装 4 か所・移行 2 か所・契約の版を壊す試し、36 本の Scenario の WHEN・THEN と印の先の突き合わせ、Q1〜Q3・1,000 件・100 m・1.3 の固定の grep、`plan_fix.py pending`（`[]`）。
+- 見ていない範囲: 8.1（本人の DB での量と、全期間を 1 回で読む応答の時間）、由来が `derived` でない `s01-stay` が本番の取り込みで作られうるか（R1 の重さ）、`export.rs` の列の一覧を壊す試し、`ch38_calc_*` 8 本の断言の中身、M1 で `ch38_` 全体を作り直して走らせること、縦串での 2 つの口（`tools/smoke.d/` に CH38 の台本が無い）。
