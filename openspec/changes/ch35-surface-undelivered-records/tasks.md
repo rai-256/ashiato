@@ -83,10 +83,10 @@ Windows の実行時テスト（`tests/runtime_windows.rs`）は Windows でし�
 
 `crates/server/src/ingest_tally.rs`（新規）・`lib.rs`（受け口の件数・router の middleware・起動の仕事）。試験は `crates/server/src/ch35_log_tests.rs`（新規。`ch35_log_`）。design D10（仮）。
 
-- [ ] 5.1 件数の箱と 1 時間ごとの仕事を足す（`tokio::time::interval`。試験は `tokio::time::pause` で時刻を進める。`tools/check-scheduled-clock.sh` が通る書き方）。受け口（記録・生存信号・破棄の報告）が受け付けた件数を足す。行は `kind="ingest_hourly"` と 4 つの件数だけ。
+- [x] 5.1 件数の箱と 1 時間ごとの仕事を足す（`tokio::time::interval`。試験は `tokio::time::pause` で時刻を進める。`tools/check-scheduled-clock.sh` が通る書き方）。受け口（記録・生存信号・破棄の報告）が受け付けた件数を足す。行は `kind="ingest_hourly"` と 4 つの件数だけ。
   Scenario: `要求が無い 1 時間も件数の行が書かれる` / `受け付けた件数が 1 時間の行に出る`。
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch35_log_hourly_ && test "$(cargo test -p ashiato-server ch35_log_hourly_ -- --list 2>/dev/null | grep -c ": test$")" -ge 2'` rc=0（`-- --list` で 2 本以上） / `tools/check-scheduled-clock.sh` rc=0 / `tools/check-log-private.sh` rc=0
-- [ ] 5.2 413 を書く middleware を足す（`MatchedPath` と `Content-Length` だけ）。上限の値と答えが変わらないことも見る。原本の口の上限（1 GiB）は既存の `st09_up_put_` の試験（`st09_up_put_over_one_gib_is_too_large`・`st09_up_put_three_mb_body_passes_the_default_two_mb_limit`）が変わらず通ることで固定する（review/spec.md R18）。
+- [x] 5.2 413 を書く middleware を足す（`MatchedPath` と `Content-Length` だけ）。上限の値と答えが変わらないことも見る。原本の口の上限（1 GiB）は既存の `st09_up_put_` の試験（`st09_up_put_over_one_gib_is_too_large`・`st09_up_put_three_mb_body_passes_the_default_two_mb_limit`）が変わらず通ることで固定する（review/spec.md R18）。
   Scenario: `本文の上限で断った要求が経路と大きさで残る` / `本文の上限で断った要求のログに本文も資格情報も含まれない` / `本文の上限を超えた記録の要求は今までどおり 413 で断られる`。
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch35_log_body_ && test "$(cargo test -p ashiato-server ch35_log_body_ -- --list 2>/dev/null | grep -c ": test$")" -ge 3'` rc=0（`-- --list` で 3 本以上） / `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st09_up_put_ && test "$(cargo test -p ashiato-server st09_up_put_ -- --list 2>/dev/null | grep -c ": test$")" -ge 24'` rc=0（`-- --list` で 24 本以上） / `tools/check-log-private.sh` rc=0
 
