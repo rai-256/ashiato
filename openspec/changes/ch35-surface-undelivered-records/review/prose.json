@@ -2,16 +2,29 @@
  "tool": "yomiyasu",
  "version": "2.4.0",
  "source": "prose.final.md",
- "fields": 121,
+ "fields": 126,
  "applied": [
-  "walkthroughs[W2].scene",
-  "walkthroughs[W2].why",
-  "features[pc_unsent].tldr",
-  "features[signal].tldr",
-  "features[notify].tldr",
-  "impact.scope.preconditions[2].text"
+  "points[pc_unsent.3].text",
+  "points[notify.5].text"
  ],
- "kept": [],
+ "kept": [
+  {
+   "field": "points[notify.4].text",
+   "why": [
+    "否定の言い方の数が変わった（3 → 2）"
+   ],
+   "old": "同じ途切れで理由が not_sending から stopped に変わると、端末ごとにもう 1 回だけ音を鳴らす。逆の向きでは鳴らさず、鳴らし直した後は理由が行き来しても鳴らない。止まっているで始まった途切れも、送れていないを挟んで止まっているに戻ると 1 回鳴る",
+   "new": "同じ途切れで理由が not_sending から stopped に変わると、端末ごとにもう 1 回だけ音を鳴らす。逆の向きでは鳴らさず、鳴らし直した後は理由が行き来しても鳴らない。理由が stopped で始まった途切れも、not_sending を挟んで stopped に戻ると 1 回鳴る"
+  },
+  {
+   "field": "points[watch.2].text",
+   "why": [
+    "否定の言い方の数が変わった（3 → 2）"
+   ],
+   "old": "収集アプリが止まっていれば、収集アプリと同じ端末識別子と覚えで途切れを問い合わせ、同じ決め方で通知する（送れていないから止まっているに変わったときの鳴らし直しも同じ）。自分のソースの not_sending も外さない。収集アプリが外した途切れでも、見張りが鳴らした覚えは消えない",
+   "new": "収集アプリが止まっていれば、収集アプリと同じ端末識別子と覚えで途切れを問い合わせ、同じ決め方で通知する（理由が not_sending から stopped に変わったときの鳴らし直しも同じ）。自分のソースの not_sending も外さない。収集アプリが外した途切れでも、見張りが鳴らした覚えは消えない"
+  }
+ ],
  "missing": [],
  "unknown": []
 }
