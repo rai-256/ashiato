@@ -42,3 +42,10 @@
 - R39（launch.rs・ch37_launch.rs）: 注釈を分け、Scenario の試験に本番の道（`started_by_previous_updater` → `start_kind(..).launch_kind()` = Update → `decide` = Start）を足した。
 - R40（update_apply.rs）: Err をログ `update_lock_unreadable` に、`request_handoff_if_running` を切り出して試験 `ch37_update_keeps_the_alive_marker_when_the_collector_is_not_running`、`layout.state_dir` を直接使う。
 - 走らせた: `scripts/quiet-run ct -- cargo test -p ashiato-collector-windows` rc=0（lib 512・main 1・ch37_launch 19・ch37_launcher 12・ch37_runtime_floor 2・ch37_schedule 6・ch37_stop 13・st57 25・st58 16。runtime_windows は Linux で 0 本。.superpowers/sdd/logs/20261209-052600-ct.log）、`cargo clippy -p ashiato-collector-windows --all-targets --target x86_64-pc-windows-gnu -- -D warnings` rc=0、同 Linux rc=0、`tests/ch37-runtime-floor.sh` rc=0、`scripts/check_scenarios.py` OK、`review_triage.py --no-verdict` OK。
+
+## settle（final review の後 2 回目: R41〜R43）
+
+- R41: `stop.rs` の見回り 1 回を `Observed`（Running / Answered / Gone）を返す `observe` に分け、`run_stop_observing(state_dir, wait, env, observe)` を足した（`run_stop` は既定の `observe_collector` を渡すだけ）。試験 `ch37_stop_that_stops_right_at_the_deadline_reports_stopped` を「頼みが消えた後に見れば止まっている」observe で書き直した。変異: 締め切りの枝を「見てから頼みを消す」並びに戻して `cargo test -p ashiato-collector-windows --test ch37_stop right_at_the_deadline` → rc=101（`left: NotStopped right: Stopped`、ch37_stop.rs:295）。戻して rc=0
+- R42: 応答が無くロックが外れたとき、`Marker::has_clean_stop()` が無ければ `StopOutcome::EndedWithoutStopping`（文「収集アプリは止める前に終わっていました（正しく止めた印がありません）。次に手で起動するまで、定期起動からは起こしません」・rc 0・印は残す）。試験 `ch37_stop_tells_apart_a_collector_that_had_ended_without_stopping` を足し、R24 の試験 `ch37_stop_treats_a_released_lock_as_stopped_without_an_answer` は手放す前に clean-stop を書く形にした。design D7 に 1 文
+- R43: rejected（CI の collector-windows-runtime が PR で必ず走り、merge gate が待つ。この段で利用者の PC の Windows 側では走らせない）。変更なし
+- 走らせたもの: `scripts/quiet-run unit -- cargo test -p ashiato-collector-windows --test ch37_stop` rc=0（14 passed）／`cargo test -p ashiato-collector-windows` rc=0（合計 607 passed・FAILED 0）／`cargo clippy -p ashiato-collector-windows --all-targets -- -D warnings` rc=0／同 `--target x86_64-pc-windows-gnu` rc=0／`review_triage.py --no-verdict` rc=0

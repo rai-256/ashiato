@@ -524,13 +524,16 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 成果物: crates/collector-windows/tests/ch37_stop.rs
 - 根拠: crates/collector-windows/tests/ch37_stop.rs:1905（re-review 4 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed D7 —— run_stop の見回り 1 回（応答があるか・ロックが取れるか）を `observe` として差し替えられる `run_stop_observing` に分け（本番の `run_stop` は既定の見回りを渡すだけ）、試験 ch37_stop_that_stops_right_at_the_deadline_reports_stopped を「頼みが消えた後に見れば止まっている」収集で書き直した。締め切りの見回りを前の並び（見てから頼みを消す）に戻すと `left: NotStopped right: Stopped` で落ちることを確かめた
 
 ## R42. 収集が stop と無関係に落ちたとき、頼みの応答が無くてもロックが取れれば「止めました」にして印を残す。「止まった」と「落ちていた」を区別しない。利用者が止めたかったという意図には合うので害は小さい。
 - 成果物: crates/collector-windows/src/stop.rs
 - 根拠: crates/collector-windows/src/stop.rs:run_stop（gone 判定）（re-review 4 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed D7 —— 応答が無いままロックが外れたとき、正しく止めた印 `clean-stop.txt` があれば（rt.stop() の後に応答だけ書けなかった。R24）「止めました」、無ければ新しい結果 `EndedWithoutStopping`（窓に「収集アプリは止める前に終わっていました（正しく止めた印がありません）。次に手で起動するまで、定期起動からは起こしません」、終了コード 0、わざと止めた印は残す）にした。収集のプロセスは起動のたびに clean-stop.txt を読んで消す（runtime.rs:463）ので、あれば今の回の印。試験 ch37_stop_tells_apart_a_collector_that_had_ended_without_stopping を足し、R24 の試験は rt.stop() の代わりに印を書いてから手放す形にした
 
 ## R43. R7・R20・R23・R30・R35 の Windows 専用の assert はどれも未実行で、PR の CI の collector-windows-runtime が最初の実行になる。
 - 成果物: crates/collector-windows/tests/runtime_windows.rs
 - 根拠: crates/collector-windows/tests/runtime_windows.rs:2456（re-review 4 の New Breakage。Minor）
 - kind: technical
+- 処置: rejected: 欠陥でなく、未実行のまま merge されることも無い。ci.yml:102 の windows の判定は `^crates/` の変更で true になり、collector-windows-runtime（ci.yml:327・362 で runtime_windows を直列に走らせる）がこの PR で必ず走る。merge gate（.harness2/scripts/merge_gate.sh:101 の ci_wait.py）は head の全 workflow の run を待ち、赤なら通さない。runtime_windows.rs を変えて「実行済み」にはできない。この席で利用者の PC の Windows 側で走らせると本物の前景の窓・入力・タスクスケジューラを触る（R31 の根拠のとおり本物のタスクを無効にして戻す処理を含む）ので、人間のいないこの段では走らせず、CI の windows-latest を最初の実行にする

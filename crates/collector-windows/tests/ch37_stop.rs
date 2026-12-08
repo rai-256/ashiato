@@ -4,7 +4,8 @@
 use ashiato_collector_windows::launch::{try_acquire_lock, SystemEnv};
 use ashiato_collector_windows::marker::Marker;
 use ashiato_collector_windows::stop::{
-    acknowledge_stop, run_stop, take_stop_request, StopOutcome, STOPPED_BY_USER,
+    acknowledge_stop, run_stop, run_stop_observing, take_stop_request, Observed, StopOutcome,
+    STOPPED_BY_USER,
 };
 use chrono::{Duration as Cd, Utc};
 use std::path::Path;
@@ -241,7 +242,8 @@ fn ch37_stop_treats_a_released_lock_as_stopped_without_an_answer() {
         let dir = dir.path().to_owned();
         std::thread::spawn(move || loop {
             if take_stop_request(&dir, Utc::now() - Cd::seconds(5)).unwrap() {
-                // rt.stop() の後、応答を書けずに終わる
+                // rt.stop()（正しく止めた印を書く）の後、応答を書けずに終わる
+                Marker::new(&dir).mark_clean_stop().unwrap();
                 drop(lock);
                 return;
             }
@@ -272,39 +274,61 @@ fn ch37_unanswered_stop_keeps_an_earlier_mark() {
     assert!(dir.path().join(STOPPED_BY_USER).exists());
 }
 
-/// 待つ間の眠りを数え、最後の眠りで収集のプロセスの終わり（ロックを手放す）を起こす。
-struct ReleaseAtLastSleep {
-    lock: std::cell::RefCell<Option<std::fs::File>>,
-    sleeps_left: std::cell::Cell<u32>,
-}
-
-impl ashiato_collector_windows::launch::Env for ReleaseAtLastSleep {
-    fn now(&self) -> chrono::DateTime<Utc> {
-        Utc::now()
-    }
-    fn sleep(&self, _d: Duration) {
-        let left = self.sleeps_left.get().saturating_sub(1);
-        self.sleeps_left.set(left);
-        if left == 0 {
-            self.lock.borrow_mut().take();
+#[test]
+fn ch37_stop_that_stops_right_at_the_deadline_reports_stopped() {
+    // 締め切りの見回りでは頼みを**先に**消してから止まったかを見る（review/code.md R33・R41）。
+    // 見る口を差し替え、「頼みが消えた後に見れば止まっている」収集を置く: 頼みを受けて止まるのが、
+    // 見てから消すまでの隙に当たった場面。見てから消す並びに戻すと NotStopped になり、印も消える
+    let dir = tempfile::tempdir().unwrap();
+    let _lock = try_acquire_lock(dir.path()).unwrap().unwrap();
+    let request = dir.path().join(REQUEST);
+    let mut observe = |_: &Path| {
+        if request.exists() {
+            Observed::Running
+        } else {
+            Observed::Answered
         }
-    }
+    };
+    let outcome = run_stop_observing(
+        dir.path(),
+        Duration::from_millis(200),
+        &SystemEnv,
+        &mut observe,
+    )
+    .unwrap();
+    assert_eq!(outcome, StopOutcome::Stopped);
+    assert!(dir.path().join(STOPPED_BY_USER).exists());
+    assert!(!request.exists());
 }
 
 #[test]
-fn ch37_stop_that_stops_right_at_the_deadline_reports_stopped() {
-    // 締め切りの見回りで止まっていれば「止めました」にし、書いた印を残す（review/code.md R33）
+fn ch37_stop_tells_apart_a_collector_that_had_ended_without_stopping() {
+    // 応答が無いままロックが外れ、正しく止めた印も無い: 頼みと無関係に落ちていた（review/code.md R42）。
+    // 止めたかった意図には合うので印は残して 0 で終わるが、窓には「止めました」と出さない
     let dir = tempfile::tempdir().unwrap();
-    let env = ReleaseAtLastSleep {
-        lock: std::cell::RefCell::new(Some(try_acquire_lock(dir.path()).unwrap().unwrap())),
-        // 200ms を 50ms ごと: 4 回目の眠りの後が締め切り
-        sleeps_left: std::cell::Cell::new(4),
+    let lock = try_acquire_lock(dir.path()).unwrap().unwrap();
+    let t = {
+        let dir = dir.path().to_owned();
+        std::thread::spawn(move || loop {
+            if dir.join(REQUEST).exists() {
+                // 頼みを受けずに落ちる（rt.stop() も応答も無い）
+                drop(lock);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        })
     };
-    let outcome = run_stop(dir.path(), Duration::from_millis(200), &env).unwrap();
-    assert_eq!(outcome, StopOutcome::Stopped);
+    let outcome = run_stop(dir.path(), Duration::from_secs(10), &SystemEnv).unwrap();
+    t.join().unwrap();
+    assert_eq!(outcome, StopOutcome::EndedWithoutStopping);
+    assert_eq!(outcome.exit_code(), 0);
+    assert!(
+        !outcome.message().starts_with("止めました"),
+        "{}",
+        outcome.message()
+    );
+    assert!(outcome.message().contains("定期起動からは起こしません"));
     assert!(dir.path().join(STOPPED_BY_USER).exists());
-    // 締め切りでは頼みを消している
-    assert!(!dir.path().join(REQUEST).exists());
 }
 
 #[test]

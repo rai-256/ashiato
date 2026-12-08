@@ -24,6 +24,8 @@ pub const STOP_WAIT: Duration = Duration::from_secs(30);
 
 const STOPPED_TEXT: &str = "止めました。次に手で起動するまで、定期起動からは起こしません";
 const NOT_RUNNING_TEXT: &str = "動いていません。次に手で起動するまで、定期起動からは起こしません";
+const ENDED_TEXT: &str =
+    "収集アプリは止める前に終わっていました（正しく止めた印がありません）。次に手で起動するまで、定期起動からは起こしません";
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Request {
@@ -126,6 +128,9 @@ pub enum StopOutcome {
     Stopped,
     NotRunning,
     NotStopped,
+    /// 応答が無いままロックが外れ、正しく止めた印 `clean-stop.txt` も無い: 収集は頼みと無関係に
+    /// 終わっていた（落ちていた）。止めたかった意図には合うので印は残し、終了コードは 0（review/code.md R42）。
+    EndedWithoutStopping,
 }
 
 impl StopOutcome {
@@ -135,12 +140,13 @@ impl StopOutcome {
             Self::Stopped => "止めました",
             Self::NotRunning => NOT_RUNNING_TEXT,
             Self::NotStopped => "止まりませんでした",
+            Self::EndedWithoutStopping => ENDED_TEXT,
         }
     }
 
     pub fn exit_code(self) -> i32 {
         match self {
-            Self::Stopped | Self::NotRunning => 0,
+            Self::Stopped | Self::NotRunning | Self::EndedWithoutStopping => 0,
             Self::NotStopped => 1,
         }
     }
@@ -154,6 +160,42 @@ impl StopOutcome {
 /// （止まらなかったら、自分が書いた印だけを消す）。
 /// 収集のプロセスが止まったのに応答を書けなかったときも、ロックが取れるようになれば止まったと読む（R24）。
 pub fn run_stop(state_dir: &Path, wait: Duration, env: &dyn Env) -> Result<StopOutcome> {
+    run_stop_observing(state_dir, wait, env, &mut observe_collector)
+}
+
+/// 収集のプロセスが止まったかを 1 回見る。止まった印（応答）があれば `Answered`、応答が無くても
+/// ロックが取れれば `Gone`（収集のプロセスは終わっている。R24）。
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Observed {
+    Running,
+    Answered,
+    Gone,
+}
+
+fn observe_collector(state_dir: &Path) -> Observed {
+    if path(state_dir, REQUEST_ACK).exists() {
+        Observed::Answered
+    } else if crate::launch::try_acquire_lock(state_dir)
+        .ok()
+        .flatten()
+        .is_some()
+    {
+        Observed::Gone
+    } else {
+        Observed::Running
+    }
+}
+
+/// `run_stop` の本体。見回りの 1 回（`observe`）を差し替えられる: 試験が締め切りの見回りの中の順
+/// （頼みを消してから見る。R33）を固定するための口（review/code.md R41）。本番は `run_stop` だけを使う。
+#[doc(hidden)]
+pub fn run_stop_observing(
+    state_dir: &Path,
+    wait: Duration,
+    env: &dyn Env,
+    observe: &mut dyn FnMut(&Path) -> Observed,
+) -> Result<StopOutcome> {
     if let Some(_lock) = crate::launch::try_acquire_lock(state_dir)
         .context("収集アプリが動いているか確かめられない")?
     {
@@ -187,19 +229,19 @@ pub fn run_stop(state_dir: &Path, wait: Duration, env: &dyn Env) -> Result<StopO
         if deadline {
             let _ = std::fs::remove_file(path(state_dir, REQUEST));
         }
-        let acknowledged = ack.exists();
-        // 応答が無くても、ロックが取れれば収集のプロセスは終わっている（R24）
-        let gone = !acknowledged
-            && crate::launch::try_acquire_lock(state_dir)
-                .ok()
-                .flatten()
-                .is_some();
-        if acknowledged || gone {
+        let observed = observe(state_dir);
+        if observed != Observed::Running {
             let _ = std::fs::remove_file(&ack);
             // ロックが外れただけのときは頼みを残す: ロックを待っていた起動（頼みより前に起動した）が
             // 立ち上げの後に受けて止まる。後から起動したものは自分より前の頼みとして消す
             // 待つ間に手での起動が印を消していても、止めたことを残す
             write_stopped_by_user(state_dir, STOPPED_TEXT)?;
+            // 応答が無く、正しく止めた印も無ければ、頼みで止まったのでなく落ちていた（R42）。
+            // 収集のプロセスは起動のたびに `clean-stop.txt` を読んで消すので、あれば今の回が止まって書いた印
+            if observed == Observed::Gone && !crate::marker::Marker::new(state_dir).has_clean_stop()
+            {
+                return Ok(StopOutcome::EndedWithoutStopping);
+            }
             return Ok(StopOutcome::Stopped);
         }
         if deadline {
