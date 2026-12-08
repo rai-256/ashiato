@@ -44,9 +44,13 @@
 ### Q6. 送らずに残す大きな記録（D2・D6・D7）
 
 - 問い: 送らない印の付いた記録を、最も古い未送信の時刻に入れるか、件数だけに入れるか
-- 答え: (未回答)
+- 答え: 時刻からは外し、件数には数える（本人の選択。推奨と同じ。補足なし。`deep-answers-2.txt` 2026-12-08）
 - kind: irreversible（loss: uncaptured。生存信号に載せた時刻は書き換えを拒む表に入り、印の記録を混ぜたか外したかを後から直せない）
 - 出所: main の正典 `openspec/specs/desktop-collection/spec.md`（「PC の収集アプリは、送らずに残している大きな記録を知らせる」と、1 件だけで本文の上限を超える・3 回 413 の記録を未送信に残す文）・`openspec/specs/device-collection/spec.md`・`collector-android/.../TooLargeLedger.kt`・`docs/handoff/CH33.md`（CH34 の 2.）・design D2（仮）の反転条件
 - 推奨: 時刻からは外し、件数には数える
 - 族「未送信に意図して残し続ける記録」: CH34 の送らない印 → 未決 Q6／契約の版で手元に残す記録 → D6（仮）／従量制の網で送らない原本 → spec（数えない。R10）／1 件ごとに断られて飛ばしている記録 → spec（数える）／控えの無い行 → D2（仮）・D7（仮）（件数にだけ）
 - **効く先**: 推奨なら design に D16 を足し（PC はメモリの印・携帯は台帳の記録を `unsent_oldest_enqueued_at` と PC の送れない通知の「最も古い未送信」から外し、件数には数える）、desktop-collection の 2 つの Requirement と device-collection の Requirement に文と Scenario（「送らない印の付いた記録だけが古くても、送れない通知は出ない」「送らない印の付いた記録は PC の生存信号の時刻に入らず件数に入る」「送れない記録の台帳の記録は携帯の生存信号の時刻に入らず件数に入る」など）を足し、tasks 6.1・7.2・10.1 に写す。2 つ目ならいまの仕様のまま（印の記録が 1 件でも、そのソースは「送れていない」が続く）
+
+## 要件へ戻すもの（第 2 回）
+
+- なし。FR-35 の「最も古い未送信が想定間隔の 3 倍より古いソース」は、送らない印の記録を時刻から外しても文のまま成り立つ（外すのは送る対象でない記録で、件数には残る）。仕様（design D16・desktop-collection / device-collection の Requirement と Scenario・tasks 6.1・7.2・10.1）への写しは次の `spec --answers Q6` が行う
