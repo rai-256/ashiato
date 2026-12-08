@@ -204,3 +204,67 @@
 - 成果物: crates/collector-windows/src/main.rs（run の started_at）
 - 根拠: crates/collector-windows/src/main.rs（run の started_at）（re-review 1 の New Breakage。Minor）
 - kind: technical
+
+# CH37 code-verify 2 回目（HEAD d4b15c77a。2026-12-09。Task 11〔深掘り第 3 回 Q4〕の後）
+
+前回（HEAD eb5ef0f53）の R1〜R18 は上に残す。この回は新しい指摘なし（指摘を書くなら R19 から振る）。
+
+## 申告と実測
+
+申告: tasks 13/15 を `[x]`（残る 10.1・10.2 は人間の確認待ち）。検証コマンドは evidence.jsonl では全部 PASS。
+
+この席では tasks.md の `[x]` の項目の検証コマンド（同じものをまとめて 24 本）を HEAD d4b15c77a でそのまま走らせた。結果は全部 rc=0。
+
+| 項目 | 検証コマンド（要点） | 申告 | 実測（この席で走らせた結果） |
+|---|---|---|---|
+| 1.1 | `--test ch37_launch`（本数 ≥10）/ clippy windows-gnu `--all-targets` | PASS | 一致。19 passed、`--list` 19 本。clippy rc=0 |
+| 2.1 | ch37_launch ≥12 / `cargo test -p ashiato-collector-windows` / `check-artifacts.sh --self-test` | PASS | 一致。全体 rc=0（11 ターゲット、合わせて 593 passed・0 failed。runtime_windows は Linux では 0 本）。self-test rc=0 |
+| 3.1 | `cargo test autostart`（≥4） | PASS | 一致。`--list` 8 本 |
+| 4.1 | `--test ch37_stop`（≥4） | PASS | 一致。7 本 |
+| 5.1 | `--test ch37_launcher`（≥4）/ `check-no-time-server.sh` | PASS | 一致。9 本、rc=0 |
+| 6.1 | `--test ch37_schedule`（≥4）/ `check-no-time-server.sh`（`--self-test` も） | PASS | 一致。4 本、rc=0 ×2 |
+| 7.1 | `--test st58_pc_update`（≥12） | PASS | 一致。16 本 |
+| 7.2 | `soak-install.sh --self-test` / grep 2 本 / 終了の条件: PR の CI の `install-windows` | PASS | コマンドは一致（rc=0 ×3）。**終了の条件は未実測**（`gh pr list --head feat/ch37-collector-restart-after-crash --state all` = `[]`、`gh run list --branch …` = `[]`） |
+| 8.1 | clippy `--tests` / `ch37-runtime-floor.sh`（訂正後の入口）/ `^fn ch37_` ≥17 / 終了の条件: CI の `collector-windows-runtime` | PASS | コマンドは一致（rc=0。floor は 2 passed、`^fn ch37_` は 25 本）。**終了の条件は未実測**（PR も run も無い） |
+| 8.2 | `--test ch37_schedule` / premises P12 の grep | PASS | 一致（rc=0 ×2） |
+| 8.3 | 同上 / premises P14 の grep | PASS | 一致（rc=0 ×2） |
+| 9.1 | 触ったパスの検査 / `check_scenarios.py` | PASS | 一致（rc=0 ×2。`scenarios: OK`） |
+| 11.1 | ch37_launch ≥19 / 全体 / clippy / `check_scenarios.py` | PASS | 一致（rc=0 ×4。ch37_launch はちょうど 19 本） |
+
+前回の処置（R5〜R16）で名前が挙がった試験 10 本は、どれも実在する。8 本は全体の実行のログ（`.superpowers/sdd/logs/20261208-235717-ct.log`）で `... ok` だった。残る 2 本（`ch37_test_support_restores_real_tasks_even_after_a_crash`・`ch37_scheduled_task_restarts_collecting_and_survives_the_task`）は `runtime_windows.rs` に `fn` として在るが、Windows でしか走らないので未実行。
+
+## 手ごとの記録（2 回目）
+
+- 手 1（固定値の独立の再計算）: CI の下限 52（ci.yml:366）を python の `re` で数え直した。`runtime_windows.rs` の属性の塊ごとに `fn` を拾うと、`#[test]` は 52 本で `#[ignore]` は 0 本。`tests/ch37_runtime_floor.rs` の行頭の数え方の結果と一致した（`#![cfg(windows)]` はファイル全体に掛かる 1 つだけで、試験ごとの `#[cfg]` は無い）。ハッシュのような計算で出す期待値はこの差分にも無い
+- 手 2（ガードを壊す）: Task 11 の分岐を 3 通りに壊して `cargo test --test ch37_launch` を走らせた。
+  - (a) `&& !handoff_ack_is_after(..)` を消す → `ch37_handoff_ack_after_lockless_alive_marker_lets_the_new_one_start` が落ちた（rc=101）
+  - (b) 時刻を見ずに「止まった印があれば始める」にする → `ch37_stale_handoff_ack_does_not_hide_a_running_previous_version` が落ちた（rc=101）
+  - (c) `>` を `<` に変える → 2 本とも落ちた（rc=101）
+  - どれも、戻した後の `git status`/`git diff` は壊す前と同じ
+  - この回の差分（`git show --stat 73e62111f`）は launch.rs・update_apply.rs（`ack_path` を `pub` に）・ch37_launch.rs の 3 つだけ。前回壊して確かめたガード（配る組み立ての差し込みの検査・`soak-install.sh` の自己試験）には触れていない。どちらの self-test も rc=0
+- 手 3（Scenario と試験）: `check_scenarios.py` は `scenarios: OK`（rc=0）。Q4 の 2 本は `ch37_launch.rs` の 2 本が持つ。Linux の試験が観測しているのは**判定（`decide` の結果）まで**。
+  - GIVEN の生存印・止まった印・止まっていた期間の印・正しく止めた印は、Scenario の時刻どおりに置いている。2 本目は「判定の後にロックが外れている」も assert している
+  - THEN の「ログに `already_running` の行が無い／1 行足される」と、WHEN の「引数なしで起動する」（引数なし → `Interactive` の対応）は、この 2 本では見ていない。`log_kind` を assert するのは別の試験（ch37_launch.rs:85・148）だけ
+  - tasks 11.1 が「Linux で判定を固定する」とこの階層を指定しているので、指摘にはしない。プロセスとして起動したときの観測は 10.1 と `runtime_windows` の側に残る
+- 手 4（本人の決定）:
+  - Q4: 手 2 の (a)〜(c) で固定されていることを確かめた
+  - Q2 の 10 分（`schedule.rs` の `INTERVAL_MINUTES` を "15" に）: 変えると `ch37_schedule_arguments_are_pinned` が落ちた（rc=101）
+  - D2 の 3 秒（`ALIVE_WATCH` を 30 秒に）・60 秒（`LOCK_WAIT` を 6 秒に）: 変えるとどちらも `ch37_timing_constants_are_pinned` が落ちた（rc=101。前回の R5 の直しが効いている）
+  - Q1・Q3: Linux の試験が固定しているのは `/TR` の文字列だけ（ch37_schedule.rs:32）。窓を持たない起こし方の旗（`DETACHED_PROCESS`。main.rs:108-109）と「タスクが終わっても動き続ける」は、Windows の `runtime_windows.rs` だけが見ている（未実測。見ていない範囲に残す）
+- 手 5（`[x]` と実体）: 13 項目の検証コマンドは全部実在し、rc=0 を再現した。`--test` のターゲット `ch37_launch`・`ch37_stop`・`ch37_launcher`・`ch37_schedule`・`st58_pc_update`・`ch37_runtime_floor`（`ch37-runtime-floor.sh` が呼ぶ）は、どれも `tests/*.rs` に実在する。本数はどれも下限以上（11.1 は下限 19 と実体 19 が同じ）。CI に依る終了の条件（7.2・8.1）は PR が無いので未実測
+- 手 6（隙間）: 指摘なし。辿ったものは次の 3 つ。
+  - **止まった印と生存印の時刻の出所の違い**: `handoff_ack_is_after` は、止まった印の**ファイルの更新時刻**と、生存印の中の**時刻 `at`**（前の版が `Utc::now()` で取ったもの）を比べる。
+    - Linux（WSL）: 一時の試験 `tests/zz_probe_q4.rs` で、前の版の形の生存印を書いた直後に `acknowledge_handoff` で止まった印を書いた。間が 0〜2 ms だと、更新時刻が `at` より最大 5.9 ms 前に丸められ、40 回中 39〜40 回 `MaybePreviousVersion` になった。間が 10 ms 以上なら 0 回
+    - Windows（本人の PC の NTFS、`%TEMP%`）: 同じ順序（`sync_all` と rename を含む）を `cargo.exe run --release` の一時のプログラムで測った。間 0〜50 ms の 7 通り × 40 回の全部で、止まった印の更新時刻は `at` より後だった（`ack_mtime<=at 0/40`）
+    - 製品は Windows でだけ動くので、記録を失う道にはならない。一時の試験と一時のプログラムはどちらも消した（作業ツリーの `git status`/`git diff` は前と同じ、`%TEMP%` に残り無し）
+  - **戻しの後の古い止まった印**: 新しい版が動き出さずに戻したとき、止まった印は残る。それでも戻した前の版が見回りのたびに生存印を書き直すので、生存印のほうが新しくなり、今どおり断る（Scenario 2 と同じ形。二重には収集しない）
+  - **時計が戻った場合**: 止まった印が残ったまま時計が大きく戻ると、動いている前の版の生存印が止まった印より古く見えうる。ただ、これには「前の版を戻した後」「時計が大きく戻る」「手で新しい版を起こす」の 3 つが重なる必要があり、試していない。実行していないので指摘にはしない
+- 手 7（機械が承認した訂正）: 8.1（at 2026-12-08T12:26:07+00:00）を確かめ、`correction-review.md` に書いた。
+  - ci.yml の下限を 52 から 36 に戻すと、新しい入口 `./crates/collector-windows/tests/ch37-runtime-floor.sh` は rc=1 で落ちた（`left: [36] right: [52]`、2 本とも FAILED）
+  - もう 1 通り、`runtime_windows.rs` の `#[test]` を 1 つ外した場合も rc=1 だった
+  - どちらも戻した後の `git status`/`git diff` は壊す前と同じ。結果は「落ちた」。`plan_fix.py check` も rc=0
+
+## code-verify の結論
+- 結論: 申告と実測が一致（新しい指摘 0 件。tasks の `[x]` 13 項目の検証コマンドは全部 rc=0 を再現した。8.1 の訂正は壊すと落ちる）
+- 確かめた範囲: HEAD d4b15c77a で検証コマンド 24 本を全部走らせた（Linux の `cargo test` 593 本・clippy windows-gnu・自己試験）。Task 11 の分岐を 3 通り壊し、Q2・D2 の値も変えて落ちるのを確かめた。ほかに、止まった印の更新時刻の粗さを Linux と Windows（NTFS）で測る一時の試験、CI の下限の python での数え直し、8.1 の訂正を壊す試し（ci.yml の下限・試験の本数）、前回の処置で名前が挙がった試験 10 本の実在を見た
+- 見ていない範囲: 前回の直しの commit（27d58c8aa〜af4ee4913）は、検証コマンドの再実行・値の変異・試験名の実在まで（中身を読み直して壊すことはしていない）。Windows での `runtime_windows.rs` の実行（Q1 の起こし方・Q3 のタスク）、前の版の実行ファイルそのものからの更新、PR の CI（`collector-windows-runtime`・`install-windows`。PR は未作成）、タスクの 72 時間の上限、本人の PC での見え方（10.1・10.2）も見ていない
