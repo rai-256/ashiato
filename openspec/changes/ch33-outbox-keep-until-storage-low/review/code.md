@@ -162,3 +162,21 @@ R2（プロセスの立て直し）・R3（読めない区切り → 戻らな�
 - 結論: 不一致（8 件。R1〜R8）。`[x]` 12 項目の検証コマンドはどれも実在し rc=0 だが、テストが主張の階層まで届かず、本番の配線 5 本が無防備（R1）・同じ日に 2 回鳴る（R2）・読めない区切りで原本の送り待ちを打ち切りうる（R3）。失うと戻らないものに当たるのは R1（D10 の配線）と R3
 - 確かめた範囲: Task 1〜10 の検証コマンド（全単体 1074 本・detekt・組み立て・サーバの drops 53 本・エミュレータの 1.1・9.1・10.2 はどれも rc=0）・`openspec validate --strict`・`check_agreed_tests`・detekt の baseline の差分。手 2・手 4 では複製で守りと値を 25 通り壊して走らせ、使い捨ての試験 2 本で R2・R3 を再現した。手 7 は pending が空
 - 見ていない範囲: 実機での通知の音（R5 の「閉じた後の 2 回目」と 11.1）・カメラやほかのアプリが書き込みに失敗し始める空き（design D1 の注記のとおり未測）・180 日ぶんを超える溜まり・R2 の「読み直しの後に届かない契機」の経路（読んだだけ）・計測テストを壊して走らせること・`Ch33StorageNoticeTest` の残りと MODIFIED の試験の本文（壊して落ちるかだけで見た）
+
+## security review（8c7580e..ac31328）
+
+見た経路:
+- 空き容量の読み取り `AndroidStorageSpace.read`（`StorageSpace.kt:31-41`）→ `Retention.enforce`（`Retention.kt:70-91`）→ 未送信の置き場から古い順に削除 → 破棄の報告（理由 `bytes`、件数と 1 時間ごとの数だけ）。外への新しい送信は無い（3）
+- 送信の結果 `Drainer.tick` → `onDelivered` → `DeliveryMark.record`（`filesDir/outbox/last-delivered` に経過のミリ秒の数だけ）（3）
+- `UndeliveredNotifier.update` / `SpaceNotifier.update`・`dropped` → 通知（チャネル `undelivered`）。本文は `undeliveredText(days,count)`・`rejectedText(count)`・`NEAR_TEXT`・`droppedText(count)` の 4 つの決め打ち＋数だけ。状態のファイル（`undelivered-on`・`space-near-notified`・`space-dropped-state`）は日付と数だけ（4）
+- `Sender.rejectedEnq`（識別子 → 積んだ経過。メモリだけ）→ `rejectedCount` は件数だけを返す（`Sender.kt:208-211`）（3）
+- `unsentMediaHashes(outbox)`（`OriginalLedger.kt:452-462`）→ 未送信を流し読みして内容ハッシュの集合をメモリに持つだけ → `OriginalExchange.recordMissing` の判定に使う。ログ・送信には出ない（3）
+- 新しいログの行（`git diff 8c7580e..ac31328 -- collector-android/app/src/main | grep '^+.*\(Log\.\|log(\)'`）は全部 `Telemetry.line`（種別・件数・例外のクラス名の型付きの欄だけ。`Telemetry.kt:29-38`）を通る。空き容量の値もログに出さない（3）
+- 古くなった記録の送り直し → サーバの取り込み: 期限で捨てなくなり、削除した後に端末から遅れて届く記録が増える。削除済みの内容は `event_dedup_hash` が削除済みの行も含めて弾き、外部識別子で畳む記録は `needs_deleted_check`（`crates/server/src/ingest.rs:105-111`）が塞ぐ —— 削除した記録が戻らない（2。サーバは差分で触れていない）
+- 依存・権限・待ち受け: `build.gradle.kts`・`AndroidManifest.xml`・gradle の版・サーバ・web は差分に無い（`git diff --stat`）。新しい接続先・listen・依存は無い（3）
+安全の決め手: この差分が新しく外へ出す値（通知の本文・ログ・状態のファイル）は**件数・日数・日付・種別だけで、記録の item（位置・題名・URL・本文）を 1 つも通さない** —— 確かさ 4。`scripts/quiet-run ch33sec -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests '*Ch33UndeliveredNotifierTest*' --tests '*Ch33StorageNoticeTest*'` → rc=0（17 本 + 8 本、failures=0）。通知の本文を `assertEquals` で文字列ごと固定している（`Ch33UndeliveredNotifierTest.kt:128,326`・`Ch33StorageNoticeTest.kt:103,147,162,197,213`）。ログの側は `Telemetry.line` の型で 3
+見ていない範囲: 実機のロック画面での通知の見え方（件数・日数だけなので中身は出ないが、可視性は設定していない）・計測テスト（`Ch33*InstrumentedTest`）は走らせていない
+
+指摘なし
+
+範囲外: `filesDir/outbox`（記録の未送信。平文の JSONL）は `health_data_extraction_rules.xml`・`health_full_backup_content.xml` で除外されておらず、クラウドのバックアップ・端末の移行に乗る（既存。CH33 で 90 日・2 GB の上限が外れたので、端末の移行で写る量の上限も無くなる）
