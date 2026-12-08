@@ -129,7 +129,8 @@ fn launch_collector(
         Some(LaunchResult::Started | LaunchResult::Refused { .. }) => true,
         Some(LaunchResult::Failed { .. }) | None => false,
     };
-    if ok && then_setup {
+    // 結果に依らず回す（失敗・不明でも、設定が無いままにしない）
+    if then_setup {
         // `setup` 副命令と同じ流れ（保存と確かめ → 結果の文 → y/N → 承認か保留）を窓で回す（D14）。
         // 読めなければ貼り直させる
         loop {
