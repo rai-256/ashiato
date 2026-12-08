@@ -5,3 +5,4 @@
 - Scenario: 空きの通知は専用のチャネルで出る — CH30 の試験は CH33 で消した定数 RETENTION_CHANNEL を指していた。main の取り込みで、同じ「前の版の retention チャネルに出ない」期待を文字列 "retention" で書き直し（途切れの通知の試験と同じ形）、新しい届いていない知らせのチャネルにも出ないことを足した（期待は同じ）
 - Scenario: 再起動をまたぐ長い空白は 90 日に数えない — CH33（D15（仮）・review/code.md R6）。共有の時計 `AgeClock` は、再起動をまたぐ 30 日を超える空白を「30 日まで数える」から「丸ごと数えない」に変わった（新しい Scenario「40 日の空白で日数は 2 日」が求める）。ElapsedClockTest の期待値を `10*day+30*day` → `10*day`・`5*day+30*day` → `5*day` に書き換え、90 日の Scenario が REMOVED になったので印も外した（期待が変わった）
 - Scenario: 再起動をまたぐ 30 日以内の空白は 90 日に数える — 同上（D15（仮）・R6）。30 日以内の空白は今までどおり数える。アプリ利用の窓の「数えなかった前進」（60 日の空白）は 30 日 → 60 日に変わり、ElapsedClockTest の期待値を `30*day` → `60*day` に書き換えた（期待が変わった）
+- Scenario: 携帯の上限の 7 日前の知らせに、系統の違いの案内を添える — CH33（D16（仮）・review/code.md R22）。7 日前の知らせが無くなり、この Scenario は起こりえない振る舞いになったので、正典 distribution の delta で REMOVED（名前を変えた Requirement へ置き換え、この Scenario だけを外した）。ChannelGateTest の試験は契約の版の待ちと系統の違いが重なった行の部品の試験として残し、印だけを外した（Scenario ごと無くなった）

@@ -1,0 +1,18 @@
+[
+  {
+    "id": "CH33-android-undelivered-and-space-notices",
+    "story": "CH33",
+    "platform": "android",
+    "spec": "tools/recording/ch33/Ch33RecordingTest.kt",
+    "test_class": "dev.ashiato.collector.Ch33RecordingTest",
+    "requires": [
+      "collector-android/app/src/main/kotlin/dev/ashiato/collector/UndeliveredNotifier.kt",
+      "collector-android/app/src/main/kotlin/dev/ashiato/collector/SpaceNotifier.kt",
+      "collector-android/app/src/main/kotlin/dev/ashiato/collector/StorageSpace.kt",
+      "collector-android/app/src/main/kotlin/dev/ashiato/collector/Outbox.kt",
+      "collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/TestFix.kt",
+      "tools/recording/ch33/Ch33RecordingTest.kt"
+    ],
+    "note": "CH33（Android）: 携帯の知らせを通知欄で見せる。積んでから 2 日届いていない →「サーバに届いていません（2 日・未送信 3 件）」→ 届いたがサーバが受け取らない記録が 4 件 → 同じ番号を音なしで「サーバが受け取らない記録が 4 件あります」に置き換え → 無くなると消える → 端末の空きが下限の 2 倍を下回り「端末の空きが少なくなっています…」→ 空きが足りずに 5 件捨て「…記録を 5 件捨てました」。1 日待てないので経過（AgeClock の値）と地方時（10:30）だけを、本物の端末の空きは下限の 2 倍未満にできないので StorageSpace の答えだけを差し替え、置き場（Outbox / SegmentStore）・決め方・通知は本物を通す。置き場は録画専用の一時フォルダでアプリの未送信には触らない。1 日 1 回・時間帯・名指す原因の間は出さない・捨てる量は Ch33UndeliveredNotifierTest / Ch33StorageNoticeTest / RetentionTest が持つ"
+  }
+]
