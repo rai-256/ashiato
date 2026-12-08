@@ -1,1 +1,90 @@
 <!-- 処置の判定: re-review -->
+
+# CH37 code-verify（HEAD eb5ef0f53。2026-12-08）
+
+## 申告と実測
+
+申告: tasks 12/14 を `[x]`（残る 10.1・10.2 は人間の確認待ち）。検証コマンドは evidence.jsonl に全部 PASS。
+
+| 項目 | 検証コマンド（要点） | 申告 | 実測（この席で走らせた結果） |
+|---|---|---|---|
+| 1.1 | `cargo test --test ch37_launch`（本数 ≥10）/ clippy windows-gnu | PASS | 一致。14 passed、`--list` 14 本、clippy rc=0 |
+| 2.1 | ch37_launch ≥12 / `cargo test -p ashiato-collector-windows` / `check-artifacts.sh --self-test` | PASS | 一致。全体 rc=0（lib 508・ch37_launch 14・launcher 7・schedule 4・stop 5・st57 25・st58 16。runtime_windows は Linux で 0 本）、self-test rc=0 |
+| 3.1 | `cargo test autostart`（≥4） | PASS | 一致。`--list` 7 本 |
+| 4.1 | `--test ch37_stop`（≥4） | PASS | 一致。5 本 |
+| 5.1 | `--test ch37_launcher`（≥4）/ `check-no-time-server.sh` | PASS | 一致。7 本、rc=0 |
+| 6.1 | `--test ch37_schedule`（≥4）/ `check-no-time-server.sh --self-test` | PASS | 一致。4 本、rc=0 |
+| 7.1 | `--test st58_pc_update`（≥12） | PASS | 一致。16 本 |
+| 7.2 | `soak-install.sh --self-test` / grep 2 本 / 終了の条件: PR の CI の `install-windows` が緑 | PASS | コマンドは一致（rc=0 ×3）。**終了の条件は未実測**（PR も CI の run も無い。`gh pr list --head feat/ch37-…` = `[]`、`gh run list` = `[]`。PR は finish が作るので、この席の時点では流れどおり） |
+| 8.1 | clippy `--tests` / `-lt 36` の grep / `^fn ch37_` ≥17 / 終了の条件: CI の `collector-windows-runtime` が緑 | PASS | コマンドは一致（rc=0、`^fn ch37_` = 25）。**終了の条件は未実測**。Windows での実行の記録は 2 本が FAILED のまま → R2・R3。下限 36 は実体より 15 本少ない → R4 |
+| 8.2 | `--test ch37_schedule` / premises P12 の grep | PASS | 一致（rc=0 ×2） |
+| 8.3 | 同上 / premises P14 の grep | PASS | 一致（rc=0 ×2） |
+| 9.1 | 触ったパスの検査 / `check_scenarios.py` | PASS | 一致（rc=0 ×2。`scenarios: OK`） |
+
+## R1. 前の版の更新の窓で CH37 の版へ上げると、前の版が動いている「ふつうの場面」で新しい版は断り、戻した前の版も断って、収集が止まったまま残る
+- 成果物: crates/collector-windows/src/launch.rs / openspec/changes/ch37-collector-restart-after-crash/design.md
+- 根拠: (a) 前の版（base 8c989405f）の動き: `update_apply.rs:173-184` は生存印を消して（175）から handoff を書く（177）。前の版の収集の見回りは `main.rs:286` で生存印（`lock` の欄なし）を書き、その後 `main.rs:305` で handoff を読み、`313-314` で止まって ack を返す。見回りは handoff を読んだ後に最長 1 秒待つ（`wait_for_change`）ので、その待ちの間に窓が「消す → handoff を書く」を済ませる大半の場合、handoff の直後の置き場には前の版が数秒前に書いた `lock` の無い生存印が残る（生存印を書いてから handoff を読むまでの短い間に窓が済ませたときだけ、生存印は残らず下の Start の側になる）。そのうえで前の版の窓は `spawn_staged_collector` で新しい版を**引数なし**で起こす（base `update_apply.rs:332-346`）→ 新しい版は `StartKind::Manual` → `LaunchKind::Interactive` になる。
+  (b) この入力で `launch::decide` を一時のテストとして実行した（`tests/zz_probe_old_update.rs`。走らせた後に消し、`git status`/`git diff` は前と同じ）。生存印 `{"version":"0.4.0","at":<2 秒前>}`（lock なし）・`last_seen` 2 秒前・`clean_stop: true`・`Interactive` → `decision=MaybePreviousVersion log_kind=Some("already_running")`。生存印だけを消した同じ入力では `decision=Start(..)`。結果を決めているのは生存印の有無（`launch.rs` の `decide_with_lock` で `Some(a) if within(now, a.at, PREVIOUS_ALIVE_FRESH)`）。
+  (c) その後は前の版の窓の `wait_for_alive` が 60 秒で切れて戻しに入る。戻した前の版は印の時刻（150 秒）で断る（premises P3。前の版の `rt.stop` が印を書き直す）。CH37 の版は一度も収集を始めていないので、定期起動のタスクも登録されない。収集は次のログオン（自動起動の台本は前の版を指したまま）まで止まり、その間の足跡は作られない。
+  (d) これと反対のことを design が書いている: design.md:102「生存印は書かれるので入れ替えは通る」、design.md:193「前の版が動いているときの更新（ふつうの場面）は通る」。前の版の実行ファイルそのものは走らせていない（判定は CH37 のコードを、前の版が残す置き場の状態で走らせた）。`ch37_update_*` の試験は両方が CH37 の版で、この道を通らない（design D6 の Risks）
+- kind: premise
+- 提案: 確認バッチ 10.1 より前に人間へ返す。直す向きの例: (1) `update-handoff.ack` が生存印より新しければ「前の版は止まった」と読む、(2) 生存印の `version` が自分より古く、引き継ぎの印があれば始める。どちらにしても、前の版の置き場の状態（生存印は lock なし・ack あり）から始めることを Linux の試験で固定する
+
+## R2. Windows の実行時試験 2 本は、残っている実行の記録では最後まで FAILED。それなのに premises P5・P13 はこの 2 本を名指しして「確かめた」確かさ 4 にしている
+- 成果物: crates/collector-windows/tests/runtime_windows.rs / openspec/changes/ch37-collector-restart-after-crash/premises.md
+- 根拠: Windows 側の作業コピー `C:\dev\ashiato2-rt-ch37` の実行の記録（`/tmp/ch37-*.log`）:
+  `/tmp/ch37-all.log`（19:49）は `test result: FAILED. 18 passed; 7 failed`。落ちたのは `ch37_closing_the_launch_window_keeps_collecting`・`ch37_killed_process_does_not_block_restart_and_gap_is_kept`（どちらも `30s のうちに「前景の窓の記録が未送信に積まれる」にならない`。ch37_proc.rs:381）ほか 5 本。
+  その後の再実行で通ったのは `/tmp/ch37-b.log`（19:52、6 本）と `/tmp/ch37-d.log`（19:59、1 本）だけで、この 2 本は入っていない。`/tmp/ch37-c.log`（19:55）では `ch37_killed_process_…` が同じ理由で `FAILED`（`rc=101`。未送信に積まれていたのは `idle`・`powered-off`・`clock-skew` だけで、前景の窓の記録は 0 件）。`ch37_closing_the_launch_window_…` は再実行の記録が無い。Windows 側の複製の `runtime_windows.rs` の更新時刻は 19:58:16 で、最後の FAILED（19:55）の後に書き換わっているが、その後にこの 2 本を走らせた記録は無い（git では b12ea9162 の 1 commit にまとまっていて、その後は fac4ba808 の 1 行だけ）。
+  落ちる段は両方とも最後の `switch_foreground_and_expect_a_record`（runtime_windows.rs:2017。この 2 本だけが使う）。ロックが外れる・生存印が進む、の assert は通っている。
+  premises.md:14（P5）は `ch37_closing_the_launch_window_keeps_collecting`、premises.md:22（P13）は `ch37_killed_process_…` を挙げて、どちらも確かさ 4。
+  Scenario「起動した窓を閉じても、収集は止まらない」の THEN は「前景の窓の記録が未送信に積まれる」（spec desktop-collection:194）で、これがちょうど通っていない段。窓を持たない `--collect` のプロセスが前景を読めていないのか、試験の前景の切り替えが利用者のデスクトップで効いていないのかは、この席では切り分けていない（利用者の前景を奪うので Windows では走らせ直していない）
+- kind: technical
+- 提案: この 2 本を Windows で走らせ直し、前景の窓の記録が積まれることを確かめる。落ちるなら窓を持たないプロセスでの前景の読みを調べる。通った記録が残るまで、P5・P13 の確かさは「前景の記録までは未確認」と書き直す
+
+## R3. HEAD の試験の支え `ch37_proc.rs`（本物のタスクを無効にして戻す処理・レジストリの印）は、どこでも一度も実行されていない
+- 成果物: crates/collector-windows/tests/support/ch37_proc.rs
+- 根拠: 製品のコード（`src/` の 13 ファイル）と `runtime_windows.rs` は Windows 側の作業コピーと `cmp` で同じ。`tests/support/ch37_proc.rs` だけが違う（`diff`: 本物のタスク `ashiato-collector(-dev)` を `schtasks /Change /DISABLE` する処理、`HKCU\Software\ashiato-ch37-test` の印、`ASHIATO_STATE_DIR` の残りの扱い。commit fac4ba808・fe75b0dcb・80ce119e1、19:59〜20:05）。Windows の記録はどれもそれより前（最後は 19:59 の d.log）。PR も CI の run も無い（`gh pr list --head …` = `[]`、`gh run list --branch …` = `[]`）。この処理は利用者の本物のタスクを無効にし、落ちたら次の回で有効へ戻すもので、利用者の PC で走らせたときの戻り方は確かめられていない。なお、この PC には今 `ashiato-collector` のタスクも `HKCU\Environment` の `ASHIATO*` も `HKCU\Software\ashiato-ch37-test` も無い（`schtasks /Query`・`reg query` で確かめた。残り物は無い）
+- kind: technical
+- 提案: HEAD の `ch37_proc.rs` で runtime_windows を 1 回通す。本物のタスクがある状態（無効→有効へ戻る）を含めて確かめる
+
+## R4. CI の実行時試験の本数の下限 36 は、実体（51 本）より 15 本少ない。15 本までは消えても緑のまま
+- 成果物: .github/workflows/ci.yml
+- 根拠: ci.yml:366 `-lt 36`。Windows の記録 `/tmp/ch37-d.log` は `1 passed; … 50 filtered out` で、runtime_windows は 51 本。tasks 8.1 の「下限を 19 から 36 に」と「関数は 17 本以上」は 19 + 17 と読めるが、実際の `^fn ch37_` は 25 本（grep -c）
+- kind: technical
+- 提案: 下限を 51 にする（tasks 8.1 の検証の grep も `-lt 51` に合わせる）
+
+## R5. 本人の決定 D2 の「見る 3 秒・待つ 60 秒」は、値を変えても Linux の試験が全部通り、Windows の試験は差し込みで別の値を使う
+- 成果物: crates/collector-windows/src/launch.rs / crates/collector-windows/tests/ch37_launch.rs
+- 根拠: launch.rs の `ALIVE_WATCH` を 3→30 秒、`LOCK_WAIT` を 60→6 秒に 1 つずつ書き換え、`cargo test -p ashiato-collector-windows --lib --test ch37_launch --test ch37_stop --test ch37_launcher --test ch37_schedule` を走らせた → どちらも rc=0（落ちた試験 0 本）。元に戻し、`git status`/`git diff` は前と同じ。
+  `ch37_launch.rs:16-21` は自前の `Timing { watch: 200ms, wait: 1500ms }` を渡し、`Timing::from_env` と 2 つの定数をどの試験も参照しない（grep 0 件）。Windows の試験も `ASHIATO_COLLECTOR_TEST_ALIVE_WATCH_MS`/`LOCK_WAIT_MS` = 2500 を渡す（ch37_proc.rs:140-141・159-160）ので、配る組み立ての長さはどこからも見られていない。
+  D2 は deep.md 第 2 回の注記で本人の合意から書いた決定（design.md:44「最長 60 秒待つ」）。design.md:119 の「起こした側が待つ 70 秒は D2 の待ち（3 + 60 秒）より長くとる」の大小も固定されていない（`RESULT_WAIT` を 70→7 秒にしても rc=0。`ch37_launcher.rs:61` は自前の `LIMIT = 70` を使う。Windows の試験に `RESULT_WAIT`・`CHECKING`・`確かめています` の参照は無い）
+- kind: technical
+- 提案: `Timing::from_env()`（差し込みなし）が 3 秒・60 秒を返すこと、`RESULT_WAIT > ALIVE_WATCH + LOCK_WAIT` であることを固定する試験を 1 本足す
+
+## R6. AI の仮の値（D9 の 120 秒・150 秒の下側、`stop` の 30 秒、「確かめています」の 5 秒）も、変えて落ちる試験が無い（Linux で変えて実行、Windows の試験は grep で参照なし）
+- 成果物: crates/collector-windows/src/launch.rs / crates/collector-windows/src/stop.rs / crates/collector-windows/src/launcher.rs
+- 根拠: 同じ変異の実行で、`PREVIOUS_ALIVE_FRESH` 120→60 は rc=0（120→200 は `ch37_previous_version_without_lock_refuses_and_releases_the_lock` が落ちる）、`LAST_SEEN_FRESH` 150→100 は rc=0（150→200 は `ch37_legacy_without_alive_marker_is_respected_for_150_seconds` が落ちる）、`STOP_WAIT` 30→3 は rc=0、`CHECKING_AFTER` 5→50 は rc=0。Windows の試験（runtime_windows.rs・ch37_proc.rs）に `STOP_WAIT`・`RESULT_WAIT`・`CHECKING`・`確かめています` の参照は無い（grep 0 件）。試験は 30 秒前・121 秒前・151 秒前の生存印・印で、上側だけを見ている（ch37_launch.rs:136・152・180）。
+  一方 `INTERVAL_MINUTES` "10"→"15"（本人の決定 Q2）は `ch37_schedule_arguments_are_pinned` が落ち、`gate` の 2 条件と `Scheduled` で待たない分岐を潰すと、それぞれ `ch37_scheduled_gate_idles_in_three_cases_and_creates_nothing_first`・`ch37_scheduled_launch_does_not_wait_when_the_lock_is_held` が落ちた。`clear_stopped_by_user` を何もしない形にしても Linux では rc=0（Windows の `ch37_manual_start_after_stop_brings_the_scheduled_start_back` runtime_windows.rs:2447 が持つが、未実測）
+- kind: technical
+- 提案: 120 秒・150 秒は境界の内側（119 秒・149 秒で断る）も試験に足し、30 秒・5 秒は定数の値を固定する
+
+## R7. Scenario「定期起動のタスクから戻した収集は、タスクが終わった後も動き続ける」の THEN のうち、タスクの形と「タスクが終わった」を試験が観測していない
+- 成果物: crates/collector-windows/tests/runtime_windows.rs
+- 根拠: spec desktop-collection:236 の THEN は「タスクが起こしたプロセスが終わった後も…`schtasks /Query /XML` で読むタスクは、収集を実行時間の上限で終わらせない形（起こしたプロセスがすぐ終わるか、`ExecutionTimeLimit` が `PT0S`）」と「90 秒待つ」。試験（runtime_windows.rs:2320-2362）は XML を読んで `let _ = xml;`（2360）で捨てる。待つのは `--scheduled` を持つ ashiato のプロセスの終わりと、その後の 20 秒だけ（2349-2353）。8.2 の後、タスクが直に起こすのは `conhost.exe --headless`（schedule.rs の `create_args`）で、conhost のプロセスやタスクの状態（実行中か）を見る assert は無い（`grep -n "conhost\|ExecutionTimeLimit\|PT0S" runtime_windows.rs ch37_proc.rs` で当たるのは 2313-2316 の `eprintln!` だけ。ch37_proc.rs の `schtasks` の呼び出しは `task_xml`（`/Query /XML`、442-450）・`run_task`（`/Run`、452-462。rc だけを見る）・本物のタスクの有効/無効の 3 つで、タスクの状態を読むものは無い）。P14 の「72 時間の上限で終わらされない」は、タスクの実行が終わっていることでしか言えない
+- kind: technical
+- 提案: `--scheduled` の後に `schtasks /Query /TN <名前> /FO LIST` の状態が実行中でない（タスクの実行が終わった）ことを assert する。待ちを spec の 90 秒に揃えるか、spec を 20 秒に直す
+
+## 手ごとの記録
+
+- 手 1（固定値の独立の再計算）: 該当なし（確かめた範囲: 直書きの期待値は `ch37_schedule_arguments_are_pinned` の引数の並びだけで、ハッシュのような計算で出す値は無い。並びは design D12・D13 の文と同じで、Windows の記録 `/tmp/ch37-b.log` では、登録したタスクを読んだ試験 `ch37_collecting_registers_the_scheduled_task`（`<Interval>PT10M</Interval>` を assert）が通っている）
+- 手 2（ガードを壊す）: 指摘なし。`ASHIATO_RELEASE=1 cargo build --release --target x86_64-pc-windows-gnu` で配る組み立てを作り、`strings` で 7 つの差し込みの名前が 0 件。`main.rs` の `register_schedule` の `#[cfg(ashiato_test_build)]` を外した組み立て（名前が 1 件入る）を `check_collector_windows_contents` に通すと `DIE: 配る PC の収集アプリに試験差し込みがある` で rc=1、元の組み立ては rc=0（戻した後の `git status`/`git diff` は前と同じ）。`check-no-time-server.sh --self-test` は `Command::new(program)` の植え付けを落とす形を持ち rc=0。`soak-install.sh --self-test` rc=0。569 行の `schtasks.exe /Delete /TN ashiato-collector /F` を消した複製で `--self-test` は rc=1（689 行の検査が落とす）。戻した後の `git status` は前と同じ
+- 手 3（Scenario と試験）: `check_scenarios.py` は `scenarios: OK`（rc=0）。desktop-collection 45 本・distribution 9 本の印はどれもファイルに当たる。うち 29 本（desktop-collection 26・distribution 3）は `runtime_windows.rs`（Windows でだけ走る）が持つ。中身まで読んで指摘にしたのは R2・R7
+- 手 4（本人の決定）: Q2 の 10 分は固定されている（変えると落ちる）。D2 の 3 秒・60 秒は固定されていない → R5
+- 手 5（`[x]` と実体）: 12 項目の検証コマンドは全部実在し、rc=0 を再現した（`--test` のターゲット `ch37_launch`・`ch37_stop`・`ch37_launcher`・`ch37_schedule`・`st58_pc_update` は `tests/*.rs` に実在）。CI に依る終了の条件（7.2・8.1）は PR がまだ無いので未実測（見ていない範囲に残す）
+- 手 6（隙間）: R1（更新で前の版から上がる最初の 1 回に収集が止まる）。ほかに辿ったもの: `stop` が 30 秒で返らない（頼みを消して rc=1。記録には触れない）・時計が戻る（`decide` の「生存印が進む」は `c > b` なので、戻ると進まないと読んで「応答していない」と知らせる。動いている収集はそのまま）・定期起動の判定が置き場を読めない（通常の起動へ進んで理由を出す。main.rs `scheduled_is_idle`）。どれも記録は失わないので指摘にしていない
+- 手 7（機械が承認した訂正）: 該当なし（`python3 scripts/plan_fix.py pending openspec/changes/ch37-collector-restart-after-crash` → `[]`）
+
+## code-verify の結論
+- 結論: 不一致（7 件。R1 前の版からの最初の更新で収集が止まる〔premise〕・R2 Windows の 2 本が FAILED のまま確かさ 4・R3 HEAD の試験の支えが一度も実行されていない・R4 CI の本数の下限・R5 D2 の 3 秒/60 秒が固定されていない・R6 仮の値の下側が固定されていない・R7 定期起動の Scenario の THEN の一部が未観測）
+- 確かめた範囲: Linux の `cargo test -p ashiato-collector-windows` 全体と ch37 の 4 ターゲットの本数、clippy（windows-gnu、`--all-targets`/`--tests`）、tasks 1.1〜9.1 の検証コマンド全部、`check_scenarios.py`、配る組み立ての差し込みの名前の有無とガードの変異、14 通りの定数・分岐の変異、前の版の置き場の状態での `decide` の一時の試験、Windows 側の作業コピーとの `cmp`/`diff` と残っている実行の記録、この PC の本物のタスク・環境変数の残り物の有無
+- 見ていない範囲: HEAD の `runtime_windows.rs` の Windows での実行（利用者の前景と `HKCU\Environment` を使うので走らせていない）、PR の CI（`collector-windows-runtime`・`install-windows`）、前の版の実行ファイルそのものからの更新、タスクの 72 時間の上限、本人の PC での見え方（10.1・10.2）
