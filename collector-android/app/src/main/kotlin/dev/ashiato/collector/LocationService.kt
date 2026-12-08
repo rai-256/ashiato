@@ -1265,6 +1265,7 @@ open class LocationService : Service() {
                 unmetered = ::readUnmetered,
                 now = { Instant.now() },
                 videosAccepted = newVideoProbe(),
+                unsentMediaHashes = { unsentMediaHashes(outbox) },
             ),
             log = { Log.i(TAG, it) },
             canSend = { destinationGate.maySend },

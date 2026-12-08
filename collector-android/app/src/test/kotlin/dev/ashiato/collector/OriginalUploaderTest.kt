@@ -506,6 +506,66 @@ class OriginalUploaderTest {
         assertEquals(0, h.env.originals.all().size)
     }
 
+    /** 未送信の記録を本番と同じ流し読みで見る送り手（CH33 D10（仮）） */
+    private fun OriginalHarness.uploaderSeeingUnsent() = OriginalUploader(
+        env.originals,
+        source,
+        transport,
+        reporter,
+        OriginalEnvironment(
+            access = { access },
+            unmetered = { unmetered },
+            now = { env.wall },
+            unsentMediaHashes = { unsentMediaHashes(st.records) },
+        ),
+    )
+
+    // Scenario: 記録が 10 日未送信に残った写真の原本は、記録が届いた後に送られる
+    @Test
+    fun an_original_whose_record_stays_unsent_for_ten_days_is_sent_after_the_record_arrives() {
+        val h = OriginalHarness(tmp.newFolder())
+        h.photo(1, "its record cannot reach the server")
+        h.scan()
+        val sha = h.shaOf(1)
+        // 記録は未送信に残ったまま、原本の送り待ちは送ってよい状態（409 が返り続ける）
+        assertTrue(h.env.originals.markReady(listOf(sha)))
+        val uploader = h.uploaderSeeingUnsent()
+        h.transport.putStatus = 409
+        repeat(10) {
+            uploader.run()
+            h.advanceMs(Duration.ofDays(1).toMillis())
+        }
+        assertTrue("記録が未送信にあるのに欠けにした", h.missingReports().isEmpty())
+        assertNull("記録が未送信にある間は数え始めない", h.env.originals.get(sha)?.missingSince)
+        // 記録が受理され、次に原本を送る
+        h.transport.putStatus = null
+        h.acceptRecords()
+        assertEquals(1, uploader.run())
+        assertTrue(h.missingReports().isEmpty())
+        assertEquals(sha, h.transport.stored.keys.single())
+        assertNull(h.env.originals.get(sha))
+    }
+
+    // Scenario: 記録が届いた後に 409 が続く原本は今のとおり欠けになる
+    @Test
+    fun an_original_still_refused_with_409_after_its_record_arrived_becomes_missing_after_seven_days() {
+        val h = OriginalHarness(tmp.newFolder())
+        h.photo(1, "record arrived but the server forgot it")
+        h.scan()
+        h.acceptRecords()
+        val uploader = h.uploaderSeeingUnsent()
+        h.transport.putStatus = 409
+        uploader.run()
+        assertNotNull(h.env.originals.all().single().missingSince)
+        h.advanceMs(RECORD_MISSING_GIVE_UP.toMillis() - minute)
+        uploader.run()
+        assertTrue("7 日に届かないのに欠けにした", h.missingReports().isEmpty())
+        h.advanceMs(2 * minute)
+        uploader.run()
+        assertEquals(listOf("record_missing"), h.missingReports().map { it.reason })
+        assertEquals(0, h.env.originals.all().size)
+    }
+
     @Test
     fun nothing_is_opened_while_the_location_permission_is_missing() {
         val h = OriginalHarness(tmp.newFolder())

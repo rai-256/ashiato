@@ -45,7 +45,7 @@ class OriginalLedgerTest {
         h.photo(1, "waiting a long time")
         h.scan()
         h.acceptRecords()
-        // 到達できないまま 91 日。ほかの記録は上限で捨てられる
+        // 到達できないまま 91 日。端末の空きが足りず、ほかの記録は捨てられる（期限では捨てない）
         h.env.listing.dateAddedSec = h.now().epochSecond
         h.photo(2, "recorded later")
         h.scan()
@@ -186,12 +186,12 @@ class OriginalLedgerTest {
         h.acceptRecords()
         h.uploader.run()
         val report = h.missingReports().single()
-        // 到達できないまま 91 日、未送信は上限を超える
+        // 到達できないまま 91 日、端末の空きが足りず未送信の記録を捨てる
         repeat(20) { h.photo(100L + it, "filler $it") }
         h.scan()
         h.st.clock.advance(91 * day)
         h.retention().enforce()
-        // 上限で捨てた記録の原本の欠け（record_dropped）が増えても、最初の報告は残っている
+        // 空きが足りず捨てた記録の原本の欠け（record_dropped）が増えても、最初の報告は残っている
         assertTrue(report.id in h.missingReports().map { it.id })
         // 到達できるようになると送られる
         val sent = mutableListOf<String>()

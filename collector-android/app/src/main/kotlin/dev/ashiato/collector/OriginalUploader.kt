@@ -18,7 +18,11 @@ val UPLOAD_RETRY_FIRST: Duration = Duration.ofMinutes(RETRY_FIRST_MINUTES)
 
 val UPLOAD_RETRY_MAX: Duration = Duration.ofHours(RETRY_MAX_HOURS)
 
-/** 最初の `409 record_missing` からこれだけ続いたら、原本の欠け `record_missing` にする（design D9（仮）/ R7）。 */
+/**
+ * 最初の `409 record_missing` からこれだけ続いたら、原本の欠け `record_missing` にする（design D9（仮）/ R7）。
+ * ただし**その写真の記録が端末の未送信に残っている間は数えない**（CH33 D10（仮））—— 記録が S-01 に届かないうちの 409 は
+ * 欠けではなく待ちなので、`missingSince` を消して試し直す。記録が未送信に無いのに 409 が続くときだけ、最初の 409 から 7 日を数える。
+ */
 val RECORD_MISSING_GIVE_UP: Duration = Duration.ofDays(GIVE_UP_DAYS)
 
 /** S-01 が動画の原本を受け取らないと答えたとき、動画の行を飛ばす時間（CH30 D13（仮）） */
@@ -87,6 +91,11 @@ class OriginalEnvironment(
      * null は分からない（届かない・問い合わせを持たない）。分からなければ今までどおり本文を送り、`422 video_not_accepted` で待つ
      */
     val videosAccepted: () -> Boolean? = { null },
+    /**
+     * 端末の未送信に残っている写真・動画の記録の内容ハッシュの集合（CH33 D10（仮））。`409 record_missing` が返った巡で 1 度だけ読む。
+     * 既定は空（記録が未送信に無いものとして今までどおり 7 日を数える）
+     */
+    val unsentMediaHashes: () -> Set<String> = { emptySet() },
 )
 
 /** 1 行の送りの結果。 */
@@ -133,7 +142,18 @@ class OriginalUploader(
     private val canSend: () -> Boolean = { true },
     private val onOutcome: (Outcome) -> Unit = {},
 ) {
-    private val exchange = OriginalExchange(ledger, source, transport, reporter, env.now, env.bodyLimit, onOutcome)
+    /** この巡で `409` を受けたときに 1 度だけ読む、未送信の記録の内容ハッシュ（巡の頭で捨てる。D10（仮）） */
+    private var unsentThisPass: Set<String>? = null
+
+    private val exchange = OriginalExchange(
+        ledger,
+        source,
+        transport,
+        reporter,
+        env.now,
+        env.bodyLimit,
+        onOutcome,
+    ) { sha -> (unsentThisPass ?: env.unsentMediaHashes().also { unsentThisPass = it }).contains(sha) }
     private val running = AtomicBoolean(false)
     private val backoff = HashMap<String, Backoff>()
 
@@ -190,6 +210,7 @@ class OriginalUploader(
     }
 
     private fun pass(limit: Int): Int {
+        unsentThisPass = null
         var sent = 0
         var refused = false
         var posted = false
@@ -309,6 +330,8 @@ private class OriginalExchange(
     private val now: () -> Instant,
     private val bodyLimit: Long,
     private val onOutcome: (Outcome) -> Unit,
+    /** その内容ハッシュの記録が端末の未送信に残っているか（巡ごとに 1 度だけ読んだ集合で答える。D10（仮）） */
+    private val recordStillUnsent: (String) -> Boolean,
 ) {
     fun send(row: OriginalEntry): Step =
         // 一覧の大きさが上限を超える行は、`HEAD` も `PUT` も送らず欠けにする（上限を超える本文はサーバが受け取れないので、
@@ -406,8 +429,15 @@ private class OriginalExchange(
         else -> Step.Retry("server_$status", stop = true)
     }
 
-    /** `409 record_missing`: 同じ間隔で試し直し、最初の 409 から 7 日続いたら欠けにする。 */
+    /**
+     * `409 record_missing`: 同じ間隔で試し直し、最初の 409 から 7 日続いたら欠けにする。
+     * 記録が未送信に残っている間は待ちで、数え始めた `missingSince` も消す（記録が届いた後の 409 だけを 7 日数える。D10（仮））。
+     */
     private fun recordMissing(row: OriginalEntry): Step {
+        if (recordStillUnsent(row.sha256)) {
+            if (row.missingSince != null) ledger.clearMissingSince(row.sha256)
+            return Step.Retry("record_missing", stop = false)
+        }
         val at = now().toEpochMilli()
         val since = row.missingSince ?: at.also { ledger.markMissingSince(row.sha256, it) }
         return if (at - since >= RECORD_MISSING_GIVE_UP.toMillis()) {

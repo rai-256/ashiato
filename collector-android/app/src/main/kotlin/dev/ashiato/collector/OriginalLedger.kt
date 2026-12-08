@@ -166,6 +166,12 @@ class OriginalLedger(
         rows[sha256]?.takeIf { it.missingSince == null }?.let { rows[sha256] = it.copy(missingSince = atMs) }
     }
 
+    /** 最初の 409 の時刻を消す（記録が未送信に残っていて、数え直すとき。D10（仮））。 */
+    @Synchronized
+    fun clearMissingSince(sha256: String): Boolean = change {
+        rows[sha256]?.takeIf { it.missingSince != null }?.let { rows[sha256] = it.copy(missingSince = null) }
+    }
+
     /** 行を消す。消せたか（行が無ければ真）。 */
     @Synchronized
     fun removeAll(shas: Collection<String>): Boolean = change { shas.forEach { rows.remove(it) } }
@@ -439,4 +445,24 @@ class OriginalPipeline(
         canSend = canSend,
         onOutcome = onOutcome,
     )
+}
+
+/**
+ * 端末の未送信に残っている、原本を持つ記録（画像・動画）の内容ハッシュの集合（CH33 D10（仮））。
+ * 先頭から 1 回に [MAX_BATCH] 件ずつ流し読みし、**全件をメモリに載せない**（持つのは識別子と内容ハッシュだけ）。
+ */
+fun unsentMediaHashes(records: Outbox<IngestRequest>): Set<String> {
+    val seen = HashSet<String>()
+    val hashes = HashSet<String>()
+    while (true) {
+        val page = records.head(MAX_BATCH, seen)
+        if (page.isEmpty()) break
+        for (item in page) {
+            seen += item.id
+            if (item.payload["kind"]?.jsonPrimitive?.content == "media") {
+                item.payload["sha256"]?.jsonPrimitive?.content?.let(hashes::add)
+            }
+        }
+    }
+    return hashes
 }
