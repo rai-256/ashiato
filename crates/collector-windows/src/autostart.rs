@@ -36,8 +36,46 @@ pub fn startup_script(exe: &std::path::Path, vars: &[(&str, String)]) -> String 
             s.push_str(&format!("set \"{k}={v}\"\r\n"));
         }
     }
-    s.push_str(&format!("start \"\" /min \"{}\"\r\n", exe.display()));
+    s.push_str(&format!(
+        "start \"\" /min \"{}\" {AUTOSTART_ARG}\r\n",
+        exe.display()
+    ));
     s
+}
+
+/// 自動起動の台本が起動の行に付ける引数（design D3）。手での起動と分けて、断られても通知しない。
+pub const AUTOSTART_ARG: &str = "--autostart";
+
+/// 前の版が書いた台本（起動の行に `--autostart` が無い）か。
+/// 起動の行（`start ` で始まる行）があって、どれも `--autostart` を持たないときだけ真。
+pub fn lacks_autostart_arg(script: &str) -> bool {
+    let mut starts = script
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("start "))
+        .peekable();
+    starts.peek().is_some() && starts.all(|l| !l.split_whitespace().any(|w| w == AUTOSTART_ARG))
+}
+
+/// 前の版が書いた台本を `--autostart` を持つ形に書き直した中身。直す必要が無ければ `None`。
+/// 置き場と端末識別子の行は残す。
+pub fn rewrite_for_autostart_arg(old: &str, exe: &std::path::Path) -> Option<String> {
+    lacks_autostart_arg(old).then(|| rewrite_for_setup(old, exe))
+}
+
+/// 収集を始めたとき、自分の系統の台本が前の形なら書き直す。台本が無い・もう新しい形なら何もしない。
+pub fn refresh_existing_for_autostart_arg(
+    exe: &std::path::Path,
+    channel: ashiato_build_stamp::Channel,
+) -> anyhow::Result<bool> {
+    let Some(old) = read_startup_script(channel)? else {
+        return Ok(false);
+    };
+    if !lacks_autostart_arg(&old) {
+        return Ok(false);
+    }
+    rewrite_existing_for_setup(exe, channel)?;
+    Ok(true)
 }
 
 /// 新しい設定の自動起動台本。秘密と接続先はファイルへ移し、互換のため
@@ -189,7 +227,7 @@ mod tests {
                 ("ASHIATO_DEVICE_ID", "pc-01".into()),
             ],
         );
-        assert!(s.contains(r#"start "" /min "C:\apps\ashiato-collector-windows.exe""#));
+        assert!(s.contains(r#"start "" /min "C:\apps\ashiato-collector-windows.exe" --autostart"#));
         assert!(!s.contains("ASHIATO_BASE_URL"));
         assert!(!s.contains("ASHIATO_API_TOKEN"));
         assert!(!s.contains("ASHIATO_USER_ID"));
@@ -212,9 +250,36 @@ mod tests {
             rewrite_for_setup(&old, Path::new(r"C:\apps\ashiato-collector-windows.exe"));
         assert!(rewritten.contains(r#"ASHIATO_STATE_DIR=C:\state"#));
         assert!(rewritten.contains(r#"ASHIATO_DEVICE_ID=pc-01"#));
+        assert!(
+            rewritten.contains(r#"" --autostart"#),
+            "起動の行が --autostart を持つ"
+        );
         assert!(!rewritten.contains("old-token"));
         assert!(!rewritten.contains("ASHIATO_BASE_URL"));
         assert!(!rewritten.contains("ASHIATO_API_TOKEN"));
         assert!(!rewritten.contains("ASHIATO_USER_ID"));
+    }
+
+    // Scenario: 前の版が書いた自動起動の台本は、収集を始めると --autostart を持つ形に書き直される
+    #[test]
+    fn ch37_old_script_is_rewritten_with_autostart_arg() {
+        let old = "@echo off\r\nrem x\r\nset \"ASHIATO_STATE_DIR=C:\\state\"\r\nset \"ASHIATO_DEVICE_ID=pc-01\"\r\nstart \"\" /min \"C:\\apps\\a.exe\"\r\n";
+        assert!(lacks_autostart_arg(old));
+        let exe = Path::new(r"C:\apps\a.exe");
+        let new = rewrite_for_autostart_arg(old, exe).expect("書き直す");
+        assert!(new.contains(r#"start "" /min "C:\apps\a.exe" --autostart"#));
+        assert!(new.contains(r#"set "ASHIATO_STATE_DIR=C:\state""#));
+        assert!(new.contains(r#"set "ASHIATO_DEVICE_ID=pc-01""#));
+        assert!(!lacks_autostart_arg(&new));
+        assert_eq!(
+            rewrite_for_autostart_arg(&new, exe),
+            None,
+            "新しい形は直さない"
+        );
+        assert_eq!(
+            rewrite_for_autostart_arg("@echo off\r\n", exe),
+            None,
+            "起動の行が無ければ触らない"
+        );
     }
 }
