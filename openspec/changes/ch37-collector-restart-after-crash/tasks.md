@@ -49,7 +49,7 @@
 
 ## Task 2: 起動を判定に通し、断るときと起動できないときに知らせる（`main.rs`・`toast.rs`）
 
-- [ ] 2.1 `main.rs` の `run` の頭の印の時刻の検査（`main.rs:144-156`）を Task 1 の判定に置き換え、取れたロックを `run` の終わりまで持つ（design D1（仮）・D3（仮））。
+- [x] 2.1 `main.rs` の `run` の頭の印の時刻の検査（`main.rs:144-156`）を Task 1 の判定に置き換え、取れたロックを `run` の終わりまで持つ（design D1（仮）・D3（仮））。
   引数 `--autostart`・`--update`・なし（手で）（【Q2】`--scheduled` は Task 6）を起動の種類として読む。断るとき・`load_engine`・`Zone::current`・`Runtime::new` で起動できずに終わるときに、手での起動なら札 `collector-start` の通知を 1 回出し
   （文は design D3（仮）の 4 つ。種別は `telemetry::error_kind` と同じ名前）、出せなければ標準出力が端末なら同じ文を 1 行出してログに `start_notice_unavailable` を残す。ほかの起動はログに 1 行だけ。
   札を `toast_names.rs` に足す。試験の組み立てだけ `ASHIATO_COLLECTOR_TEST_TOAST_LOG` があれば通知の代わりにそのファイルへ 1 行書く（`fail` なら出せなかったとみなす）。
