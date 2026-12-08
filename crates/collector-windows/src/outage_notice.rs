@@ -682,10 +682,6 @@ mod tests {
 
     // ---- CH35 Task 8: 理由の文面・自分のソースの除外・理由の変わり目の音（D5・D11・D13・D18） ----
 
-    fn ns(o: Outage) -> Outage {
-        with_reason(o, Reason::NotSending)
-    }
-
     fn window(id: i64, reason: Reason) -> Outage {
         with_reason(
             outage(id, "c02-window", "ウィンドウ", "2026-12-04T03:00:00Z"),
