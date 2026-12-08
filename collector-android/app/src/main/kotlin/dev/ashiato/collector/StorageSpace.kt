@@ -24,6 +24,12 @@ data class SpaceReading(
 /** 空き容量の口。`FixSource` と同じく差し替えられる（単体の試験は本物の端末の空きに依らない）。 */
 fun interface StorageSpace {
     fun read(): SpaceReading
+
+    /**
+     * [bytes] を書けるよう、OS に消せるキャッシュを消させる（`StorageManager.allocateBytes`）。できなくても投げない。
+     * 捨てる前に呼ぶ（CH33 / D3（仮）。review/code.md R15）。偽物は何もしない
+     */
+    fun reserve(bytes: Long) {}
 }
 
 /** アプリの置き場（`filesDir`）のある記憶域を読む本物。読み方ごとに失敗を握って null にする。 */
@@ -38,5 +44,12 @@ class AndroidStorageSpace(private val context: Context) : StorageSpace {
         val available = stat?.let { runCatching { it.availableBytes }.getOrNull() }
         val total = stat?.let { runCatching { it.totalBytes }.getOrNull() }
         return SpaceReading(allocatable, available, total)
+    }
+
+    override fun reserve(bytes: Long) {
+        runCatching {
+            val sm = context.getSystemService(StorageManager::class.java)
+            sm.allocateBytes(sm.getUuidForPath(context.filesDir), bytes)
+        }
     }
 }

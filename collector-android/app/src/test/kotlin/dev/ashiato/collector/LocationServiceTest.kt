@@ -118,10 +118,16 @@ open class TestableLocationService(permissionDenied: Boolean = false) : Location
 
     /** 真なら「空きが足りない端末」: 保持の処理がそのときの未送信を全部捨てる。偽なら空きは十分（CH33 D1） */
     var shortOfSpace = false
+
+    /** 空きの読み取りを試験が決める（null なら [shortOfSpace] に従う。CH33 の配線の試験） */
+    var spaceReading: (() -> SpaceReading)? = null
     override fun newStorageSpace(): StorageSpace = StorageSpace {
-        if (shortOfSpace) spaceToDropAll(
-            outboxForTest.bytes()
-        ).read() else FakeSpace.withFloor(floor = 1_000, free = 1L shl 40).read()
+        // 取り除いて区切りの消え待ちのバイトも足りない側に入れる（保持の処理はそれを戻り待ちとして引く。CH33 R9）
+        spaceReading?.invoke() ?: if (shortOfSpace) {
+            spaceToDropAll(outboxForTest.bytes() + outboxForTest.pendingFreeBytes()).read()
+        } else {
+            FakeSpace.withFloor(floor = 1_000, free = 1L shl 40).read()
+        }
     }
 
     override fun newFixSource(): FixSource = source

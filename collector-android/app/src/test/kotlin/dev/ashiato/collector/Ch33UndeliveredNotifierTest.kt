@@ -70,17 +70,28 @@ class Ch33UndeliveredNotifierTest {
         val mark = DeliveryMark(File(st.dir, "last-delivered"))
         private var nextId = 0
         var ingest: (Int) -> Outcome = { ok(it) }
-        val sender = Sender(
+
+        /** 送り手を作る（作り直すとメモリだけの印は消える。プロセスの立て直しの代わり） */
+        fun newSender() = Sender(
             st.records,
             { body -> ingest(body.split("\"id\":").size - 1) },
             IngestRequest.serializer(),
             dropPermanentlyRejected = true,
         )
+        var sender = newSender()
+        var held: Set<String> = emptySet()
         val notifier = UndeliveredNotifier(
-            app, st.records, st.age::now, mark, File(st.dir, "undelivered-on"),
-            rejected = { sender.rejectedCount(st.age.now(), it) },
+            app,
+            UndeliveredSources(
+                st.records,
+                st.age::now,
+                mark,
+                rejected = { sender.rejectedCount(st.age.now(), it) },
+                held = { held },
+            ),
+            File(st.dir, "undelivered-on"),
             causes = causes,
-            localNow = { local },
+            clock = NoticeClock(localNow = { local }),
             log = st.log,
         )
 
@@ -283,12 +294,14 @@ class Ch33UndeliveredNotifierTest {
         val age = AgeClock(d.st.clock, File(d.st.dir, "age-clock.txt"), d.st.log)
         val restarted = UndeliveredNotifier(
             app,
-            d.st.records,
-            age::now,
-            DeliveryMark(File(d.st.dir, "last-delivered")),
+            UndeliveredSources(
+                d.st.records,
+                age::now,
+                DeliveryMark(File(d.st.dir, "last-delivered")),
+                rejected = { 0 },
+            ),
             File(d.st.dir, "undelivered-on"),
-            rejected = { 0 },
-            localNow = { d.local },
+            clock = NoticeClock(localNow = { d.local }),
             log = d.st.log,
         )
         d.st.clock.advance(3 * hour - minute) // 最後に届いてから 23 時間
@@ -409,7 +422,9 @@ class Ch33UndeliveredNotifierTest {
     fun `最後に届いた時を書くのは記録が受理されたときだけで、生存信号や断りでは書かない`() {
         val d = Device()
         d.st.beats.add(
-            HeartbeatRequest("h1", "user-1", LOGICAL_SOURCE, "device-1", "2026-06-01T00:00:00Z", true, emptyList(), 1, 1, "{}")
+            HeartbeatRequest(
+                "h1", "user-1", LOGICAL_SOURCE, "device-1", "2026-06-01T00:00:00Z", true, emptyList(), 1, 1, "{}",
+            )
         )
         d.add()
         d.ingest = { rejectedAll(it) }
@@ -420,5 +435,115 @@ class Ch33UndeliveredNotifierTest {
         d.ingest = { ok(it) }
         d.drainer().tick()
         assertEquals(d.st.age.now(), d.mark.read())
+    }
+
+    /** 断られ続ける 3 件を積み、1 時間前に別の記録が届いた端末（「受け取らない記録」の条件）。 */
+    private fun Device.rejectedThree() {
+        add(3)
+        advance(30 * hour)
+        mark.record(st.age.now() - hour)
+        ingest = { rejectedAll(it) }
+        sender.flush()
+    }
+
+    /**
+     * 件数の元（`Sender.rejectedEnq`）はメモリだけなので、プロセスの立て直しで一時 0 に見える。そのとき知らせは消えても、
+     * 出した日付は忘れず、同じ日に音つきで出し直さない（review/code.md R2・R12）。次の日には出る。
+     */
+    @Test
+    fun `プロセスを立て直して受け取らない記録が一時 0 件に見えても、同じ日に 2 回鳴らない`() {
+        val d = Device()
+        d.rejectedThree()
+        d.notifier.update()
+        assertEquals(1, d.posts())
+
+        d.sender = d.newSender() // 立て直し
+        d.notifier.update()
+        d.sender.flush()
+        d.notifier.update()
+        assertEquals("同じ日に 2 回出た", 1, d.posts())
+        assertTrue("出した日付を忘れた", File(d.st.dir, "undelivered-on").exists())
+
+        d.advanceTo(LocalDateTime.of(2026, 12, 12, 8, 5))
+        d.mark.record(d.st.age.now() - hour)
+        d.sender.flush()
+        d.notifier.update()
+        assertEquals("次の日に出ていない", 2, d.posts())
+    }
+
+    /** 立て直した後の部品（同じ日付のファイルを読む）も、同じ日には出し直さない（R2）。 */
+    @Test
+    fun `作り直した知らせの部品も、同じ日に出した日付を読んで出し直さない`() {
+        val d = Device()
+        d.rejectedThree()
+        d.notifier.update()
+        assertEquals(1, d.posts())
+        d.notifier.update()
+
+        val reborn = UndeliveredNotifier(
+            app,
+            UndeliveredSources(d.st.records, d.st.age::now, d.mark, rejected = { 3 }),
+            File(d.st.dir, "undelivered-on"),
+            clock = NoticeClock(localNow = { d.local }),
+            log = d.st.log,
+        )
+        reborn.update()
+        assertEquals("作り直した部品が同じ日に出し直した", 1, d.posts())
+    }
+
+    /** 経過のファイルを失って 0 から数え直すと、最後に届いた時がいまより後になる。その印は使わない（review/code.md R14）。 */
+    @Test
+    fun `最後に届いた時がいまの経過より後でも、届いていない知らせは黙らない`() {
+        val d = Device()
+        d.mark.record(d.st.age.now() + 200 * day)
+        d.add()
+        d.advance(25 * hour)
+        d.notifier.update()
+        assertEquals("サーバに届いていません（1 日・未送信 1 件）", textOf(shown()))
+    }
+
+    /** 送れない記録の台帳の記録は届かない理由にしない（CH34 / D10。review/code.md R11）。 */
+    @Test
+    fun `送れない記録だけが残っていても「サーバに届いていません」は出ず、件数にも数えない`() {
+        val d = Device()
+        d.add()
+        d.held = setOf("r0")
+        d.advance(3 * day)
+        d.notifier.update()
+        assertNull("送れない記録だけで出た", shown())
+
+        d.add()
+        d.advance(25 * hour)
+        d.notifier.update()
+        assertEquals("サーバに届いていません（1 日・未送信 1 件）", textOf(shown()))
+    }
+
+    /** 空きが少ないときは書き込みが落ちやすい。出した日付を書けなくても、契機ごとに鳴らさない（review/code.md R16）。 */
+    @Test
+    fun `出した日付を書けなくても、同じ日の契機ごとに鳴らない`() {
+        val d = Device()
+        // 日付のファイルの場所を、中身のあるディレクトリで塞ぐ（書き換えが落ちる）
+        File(d.st.dir, "undelivered-on").mkdirs()
+        File(d.st.dir, "undelivered-on/x").writeText("x")
+        d.add()
+        d.advance(25 * hour)
+        repeat(5) {
+            d.advance(5 * minute)
+            d.notifier.update()
+        }
+        assertEquals(1, d.posts())
+        assertTrue(d.st.lines.any { it.contains("undelivered_notice_mark_failed") })
+    }
+
+    /** 空きが足りずに捨てた記録は、もう端末に無いので「受け取らない記録」に数えない（review/code.md R10）。 */
+    @Test
+    fun `空きが足りずに捨てた記録は「受け取らない記録」の件数から外れる`() {
+        val d = Device()
+        d.rejectedThree()
+        assertEquals(3, d.sender.rejectedCount(d.st.age.now(), day))
+
+        val gone = d.st.records.snapshot().take(2).map { it.id }
+        d.sender.forgetDropped(gone)
+        assertEquals(1, d.sender.rejectedCount(d.st.age.now(), day))
     }
 }

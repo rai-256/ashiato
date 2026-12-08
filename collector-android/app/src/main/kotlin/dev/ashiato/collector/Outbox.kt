@@ -162,6 +162,17 @@ class Outbox<T : Outboxable>(
     }
 
     /**
+     * [forEachItem] と同じ流し読みで、**全部を読み切れたか**を返す（読めない区切りがあれば偽。CH33 review/code.md R3）。
+     * 読む間は錠を持つ（[presentOf] と同じ代償）ので、呼び手は回数を絞る。
+     */
+    @Synchronized
+    fun forEachItemComplete(visit: (T) -> Unit): Boolean {
+        val complete = store.forEachItemComplete(visit)
+        unwritten.forEach { visit(it.item) }
+        return complete
+    }
+
+    /**
      * `ids` のうち、まだ未送信にあるもの。読み切れなかったら null（CH34 / 送れない記録の台帳の見直し。review/code.md R14）。
      * **全区切りを読む**ので送信の経路では使わない（起動の時点に 1 度だけ、主糸の外で）。
      * 読む間は錠を持つので、未送信が大きいとその間 [add] が待たされる（[span] と同じ型。review/code.md R19）。
@@ -222,6 +233,10 @@ class Outbox<T : Outboxable>(
     /** 置き場のバイト（2 GB の勘定）。 */
     @Synchronized
     fun bytes(): Long = store.liveBytes()
+
+    /** 取り除いたが、区切りがまだ消えていないので空きに戻っていないバイト（CH33 / D3（仮）。review/code.md R9）。 */
+    @Synchronized
+    fun pendingFreeBytes(): Long = store.pendingFreeBytes()
 
     companion object {
         /** 書けなかった記録をメモリに持つ上限（位置で約 1 週間ぶん）。超えた分は `lost` で報告する */

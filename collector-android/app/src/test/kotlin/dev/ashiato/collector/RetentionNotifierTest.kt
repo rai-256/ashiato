@@ -126,12 +126,9 @@ class RetentionNotifierTest {
         val n = notifier()
         val undelivered = UndeliveredNotifier(
             app,
-            st.records,
-            st.age::now,
-            DeliveryMark(File(st.dir, "last-delivered")),
+            UndeliveredSources(st.records, st.age::now, DeliveryMark(File(st.dir, "last-delivered")), rejected = { 0 }),
             File(st.dir, "undelivered-on"),
-            rejected = { 0 },
-            localNow = { LocalDateTime.of(2026, 12, 10, 10, 30) },
+            clock = NoticeClock(localNow = { LocalDateTime.of(2026, 12, 10, 10, 30) }),
         )
         st.beats.add(
             HeartbeatRequest("h1", "user-1", LOGICAL_SOURCE, "device-1", "2026-06-01T00:00:00Z", true, emptyList(), 1, 1, "{}")
@@ -215,12 +212,9 @@ class RetentionNotifierTest {
         val n = notifierWith(st.age::now)
         val undelivered = UndeliveredNotifier(
             app,
-            st.records,
-            st.age::now,
-            DeliveryMark(File(st.dir, "last-delivered")),
+            UndeliveredSources(st.records, st.age::now, DeliveryMark(File(st.dir, "last-delivered")), rejected = { 0 }),
             File(st.dir, "undelivered-on"),
-            rejected = { 0 },
-            localNow = { LocalDateTime.of(2026, 12, 10, 10, 30) },
+            clock = NoticeClock(localNow = { LocalDateTime.of(2026, 12, 10, 10, 30) }),
         )
         st.records.add(req("a"))
         st.clock.advance(2 * day)

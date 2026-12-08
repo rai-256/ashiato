@@ -449,14 +449,16 @@ class OriginalPipeline(
 
 /**
  * 端末の未送信に残っている、原本を持つ記録（画像・動画）の内容ハッシュの集合（CH33 D10（仮））。
- * 1 回の線形な流し読み（`Outbox.forEachItem`）で、**全件をメモリに載せない**（持つのは内容ハッシュだけ）。
+ * 1 回の線形な流し読み（`Outbox.forEachItemComplete`）で、**全件をメモリに載せない**（持つのは内容ハッシュだけ）。
+ * **読めない区切りがあって読み切れなかったら null**（欠けた集合を「全部」として返すと、読めない区切りの写真の記録を
+ * 「未送信に無い」と取り違え、原本の送り待ちの 7 日の打ち切りが始まる。review/code.md R3）。
  */
-fun unsentMediaHashes(records: Outbox<IngestRequest>): Set<String> {
+fun unsentMediaHashes(records: Outbox<IngestRequest>): Set<String>? {
     val hashes = HashSet<String>()
-    records.forEachItem { item ->
+    val complete = records.forEachItemComplete { item ->
         if (item.payload["kind"]?.jsonPrimitive?.content == "media") {
             item.payload["sha256"]?.jsonPrimitive?.content?.let(hashes::add)
         }
     }
-    return hashes
+    return if (complete) hashes else null
 }

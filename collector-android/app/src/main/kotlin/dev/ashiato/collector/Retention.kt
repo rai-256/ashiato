@@ -44,6 +44,12 @@ data class RetentionPolicy(
 }
 
 /**
+ * 捨てる前に OS に空けさせる書く余地（証拠の下書きと `.acked` の追記の分。CH33 / D3（仮）。review/code.md R15）。
+ * 空きを 2 つの読み方の大きい方で読むので、消せるキャッシュを数えた空きはあっても、キャッシュを数えない空きは 0 に近いことがある。
+ */
+const val DROP_RESERVE_BYTES: Long = 1L shl 20
+
+/**
  * 保持の処理（ST04 / CH33 D1・D3（仮）・D4（仮））。
  *
  * - **期限では捨てない。** 端末の空き（2 つの読み方の大きい方）が下限を切り、未送信の記録のバイトが不足分以上あるときだけ、
@@ -80,11 +86,14 @@ class Retention<T : Retainable>(
             return 0
         }
         unreadableLogged = false
-        val shortfall = p.lowSpaceFloorBytes(total) - free
-        if (shortfall <= 0) return 0
+        // 取り除いたが区切りごと消えるまで空きに戻らないバイトは、戻るものとして数える（前の契機で捨てた分を、
+        // 空きが戻っていないからと捨て直さない。review/code.md R9）
+        val shortfall = p.lowSpaceFloorBytes(total) - free - records.pendingFreeBytes()
         val live = records.bytes()
-        // 未送信を全部捨てても下限に戻らないなら、1 件も捨てない
-        if (live < shortfall) return 0
+        // 足りている・未送信を全部捨てても下限に戻らないなら、1 件も捨てない
+        if (shortfall <= 0 || live < shortfall) return 0
+        // 捨てるには証拠と `.acked` を書く。消せるキャッシュがあるなら先に書く余地を空けさせる（review/code.md R15）
+        runCatching { space.reserve(DROP_RESERVE_BYTES) }
         return dropBy(DropReason.BYTES) { commit, rollback ->
             records.dropUntilBytes(live - shortfall, commit, rollback)
         }

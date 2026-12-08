@@ -273,6 +273,18 @@ class SegmentStore<T : Outboxable>(
         return if (complete) found else null
     }
 
+    /**
+     * 取り除かれていない行を 1 件ずつ渡し、**全区切りを読み切れたか**を返す。区切りの一覧を取れない・読めない区切りが
+     * あったときは偽（読めなかった行を「無い」と取り違えない。[presentOf] と同じ。CH33 review/code.md R3）。
+     */
+    fun forEachItemComplete(visit: (T) -> Unit): Boolean = list() && segments.values.toList().all { s ->
+        val r = forEachLine(s) { _, _, entry ->
+            if (entry != null) visit(entry.item)
+            true
+        }
+        r != Read.FAILED
+    }
+
     /** 全件（試験と診断のため。**送信の経路では使わない**）。 */
     fun readAll(): List<T> {
         val out = ArrayList<T>()
@@ -400,6 +412,12 @@ class SegmentStore<T : Outboxable>(
 
     /** 取り除かれていない行のバイト数（2 GB の勘定。`.acked` は数えない。design D3）。 */
     fun liveBytes(): Long = segments.values.sumOf { it.file.length() - it.ackedBytes }
+
+    /**
+     * 取り除いた（`.acked` に印を付けた）が、区切りのファイルがまだ残っているので端末の空きに戻っていないバイト。
+     * 区切りの全行が取り除かれて消えたときに空きへ戻る（CH33 / D3（仮）。review/code.md R9）。
+     */
+    fun pendingFreeBytes(): Long = segments.values.sumOf { it.ackedBytes }
 
     /** 区切りの数（試験のため）。 */
     fun segmentCount(): Int = segments.size

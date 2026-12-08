@@ -25,6 +25,12 @@ val UPLOAD_RETRY_MAX: Duration = Duration.ofHours(RETRY_MAX_HOURS)
  */
 val RECORD_MISSING_GIVE_UP: Duration = Duration.ofDays(GIVE_UP_DAYS)
 
+/**
+ * `409` のときに読んだ未送信の内容ハッシュを使い回す時間（CH33 D10（仮）。review/code.md R13）。古い集合で答えても、
+ * 記録が届いた後の数え始めが最大これだけ遅れるか、数え始めた `missingSince` が次に読んだときに消えるだけで、7 日より十分短い。
+ */
+val UNSENT_MEDIA_REUSE: Duration = Duration.ofHours(1)
+
 /** S-01 が動画の原本を受け取らないと答えたとき、動画の行を飛ばす時間（CH30 D13（仮）） */
 val VIDEO_NOT_ACCEPTED_WAIT: Duration = Duration.ofHours(VIDEO_NOT_ACCEPTED_HOURS)
 
@@ -92,10 +98,11 @@ class OriginalEnvironment(
      */
     val videosAccepted: () -> Boolean? = { null },
     /**
-     * 端末の未送信に残っている写真・動画の記録の内容ハッシュの集合（CH33 D10（仮））。`409 record_missing` が返った巡で 1 度だけ読む。
+     * 端末の未送信に残っている写真・動画の記録の内容ハッシュの集合（CH33 D10（仮））。`409 record_missing` が返ったときに読み、
+     * [UNSENT_MEDIA_REUSE] の間は読み直さない。読み切れなかったら null（その間の 409 は数えも消しもしない。review/code.md R3）。
      * 既定は空（記録が未送信に無いものとして今までどおり 7 日を数える）
      */
-    val unsentMediaHashes: () -> Set<String> = { emptySet() },
+    val unsentMediaHashes: () -> Set<String>? = { emptySet() },
 )
 
 /** 1 行の送りの結果。 */
@@ -142,8 +149,20 @@ class OriginalUploader(
     private val canSend: () -> Boolean = { true },
     private val onOutcome: (Outcome) -> Unit = {},
 ) {
-    /** この巡で `409` を受けたときに 1 度だけ読む、未送信の記録の内容ハッシュ（巡の頭で捨てる。D10（仮）） */
-    private var unsentThisPass: Set<String>? = null
+    /**
+     * `409` を受けたときに読んだ、未送信の記録の内容ハッシュと読んだ時刻（エポックミリ秒）。[UNSENT_MEDIA_REUSE] の間は使い回す
+     * （D10（仮）。読む間は未送信の錠を持つので、溜まりを送っている間に巡ごとに全部を読むと収集と送信を待たせる。review/code.md R13）。
+     * 集合が null なのは読み切れなかったとき
+     */
+    private var unsentRead: Pair<Long, Set<String>?>? = null
+
+    /** その内容ハッシュの記録が端末の未送信に残っているか。分からない（読み切れなかった）ときは null */
+    private fun recordStillUnsent(sha: String): Boolean? {
+        val at = env.now().toEpochMilli()
+        val read = unsentRead?.takeIf { (readAt, _) -> at - readAt in 0 until UNSENT_MEDIA_REUSE.toMillis() }
+            ?: (at to env.unsentMediaHashes()).also { unsentRead = it }
+        return read.second?.contains(sha)
+    }
 
     private val exchange = OriginalExchange(
         ledger,
@@ -153,7 +172,8 @@ class OriginalUploader(
         env.now,
         env.bodyLimit,
         onOutcome,
-    ) { sha -> (unsentThisPass ?: env.unsentMediaHashes().also { unsentThisPass = it }).contains(sha) }
+        ::recordStillUnsent,
+    )
     private val running = AtomicBoolean(false)
     private val backoff = HashMap<String, Backoff>()
 
@@ -210,7 +230,6 @@ class OriginalUploader(
     }
 
     private fun pass(limit: Int): Int {
-        unsentThisPass = null
         var sent = 0
         var refused = false
         var posted = false
@@ -330,8 +349,8 @@ private class OriginalExchange(
     private val now: () -> Instant,
     private val bodyLimit: Long,
     private val onOutcome: (Outcome) -> Unit,
-    /** その内容ハッシュの記録が端末の未送信に残っているか（巡ごとに 1 度だけ読んだ集合で答える。D10（仮）） */
-    private val recordStillUnsent: (String) -> Boolean,
+    /** その内容ハッシュの記録が端末の未送信に残っているか（読んだ集合で答える。D10（仮））。分からなければ null */
+    private val recordStillUnsent: (String) -> Boolean?,
 ) {
     fun send(row: OriginalEntry): Step =
         // 一覧の大きさが上限を超える行は、`HEAD` も `PUT` も送らず欠けにする（上限を超える本文はサーバが受け取れないので、
@@ -434,10 +453,10 @@ private class OriginalExchange(
      * 記録が未送信に残っている間は待ちで、数え始めた `missingSince` も消す（記録が届いた後の 409 だけを 7 日数える。D10（仮））。
      */
     private fun recordMissing(row: OriginalEntry): Step {
-        if (recordStillUnsent(row.sha256)) {
-            if (row.missingSince != null) ledger.clearMissingSince(row.sha256)
-            return Step.Retry("record_missing", stop = false)
-        }
+        val unsent = recordStillUnsent(row.sha256)
+        if (unsent == true && row.missingSince != null) ledger.clearMissingSince(row.sha256)
+        // 未送信にある（待ち）か、読み切れず分からない（数え始めも打ち切りもしない。R3）なら試し直すだけ
+        if (unsent != false) return Step.Retry("record_missing", stop = false)
         val at = now().toEpochMilli()
         val since = row.missingSince ?: at.also { ledger.markMissingSince(row.sha256, it) }
         return if (at - since >= RECORD_MISSING_GIVE_UP.toMillis()) {

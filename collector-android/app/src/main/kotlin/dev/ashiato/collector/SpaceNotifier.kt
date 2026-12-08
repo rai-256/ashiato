@@ -8,17 +8,26 @@ import androidx.core.app.NotificationCompat
 import java.io.File
 import java.io.IOException
 import java.time.LocalDate
-import java.time.LocalDateTime
+
+/** 空きの知らせと捨てた知らせの状態を持つファイル（CH33 / D9（仮））。 */
+class SpaceNoticeFiles(
+    /** 空きの知らせを出したことを持つファイル */
+    val nearMark: File,
+    /** 捨てた知らせの状態（日付・合計・出したか・音を鳴らしたか）を持つファイル */
+    val dropState: File,
+)
 
 /**
  * 端末の空きの知らせと、空きが足りずに捨てた件数の知らせ（CH33 / D9（仮）。時間帯は D7（仮））。
  *
  * - **空きの知らせ**: 空きが下限の [RetentionPolicy.nearFactor] 倍を下回り、未送信の記録があるとき 1 回出す。
- *   出したことを [nearMark] に残し、空きが戻ったら消す（また近づけば再び出る）。空きは [StorageSpace] の
+ *   出したことを [SpaceNoticeFiles.nearMark] に残し、空きが戻ったら消す（また近づけば再び出る）。空きは [StorageSpace] の
  *   2 つの読み方の大きい方（`Retention` と同じ）
  * - **捨てた知らせ**: [dropped] で渡された件数を、地方時の 1 日ごとに合計して同じ通知を置き換える。
- *   音はその日の最初の 1 回だけ（2 回目からは `setOnlyAlertOnce`）。出すのは時間帯の中だけで、時間外に捨てた分は
- *   [dropState] に残して次の契機（朝）に出す。日が替わっても出せていない分は新しい日へ繰り越す
+ *   音はその日の最初の 1 回だけ。2 回目からは音を出さない形（`setSilent`）で出す —— `setOnlyAlertOnce` だけでは、本人が閉じた後の
+ *   出し直しが新しい通知として鳴る（review/code.md R5）。出すのは時間帯の中だけで、時間外に捨てた分は
+ *   [SpaceNoticeFiles.dropState] に残して次の契機（朝）に出す。日が替わっても出せていない分は新しい日へ繰り越す
+ * - 状態のファイルを書けなかったときはメモリにも持つ（空きが少ないときは書き込みが落ちやすい。契機ごとに鳴らない。review/code.md R16）
  * - どちらも通知の許可が無い・チャネルが切られているときは出したことにしない（許可が戻れば出る）
  * - ログに空き容量の値を出さない（種別だけ）
  */
@@ -26,17 +35,18 @@ class SpaceNotifier(
     private val context: Context,
     private val records: Outbox<*>,
     private val space: StorageSpace,
-    /** 空きの知らせを出したことを持つファイル */
-    private val nearMark: File,
-    /** 捨てた知らせの状態（日付・合計・出したか・音を鳴らしたか）を持つファイル */
-    private val dropState: File,
-    /** 端末の地方時（試験が差し替える） */
-    private val localNow: () -> LocalDateTime = { LocalDateTime.now() },
-    private val policy: () -> RetentionPolicy = { RetentionPolicy.current },
+    private val files: SpaceNoticeFiles,
+    private val clock: NoticeClock = NoticeClock(),
     private val log: (String) -> Unit = {},
 ) {
     private val manager: NotificationManager get() = context.getSystemService(NotificationManager::class.java)
     private var skipping = false
+
+    /** このプロセスで空きの知らせを出したか（印のファイルを書けなかったときの控え。R16） */
+    private var nearPosted = false
+
+    /** このプロセスで書いた捨てた知らせの状態（ファイルを書けなかったときの控え。R16） */
+    private var dropMemo: Dropped? = null
 
     /** 捨てた日の合計。`posted` は合計を出し終えたか、`alerted` はその日に音を鳴らしたか */
     private data class Dropped(val day: LocalDate, val total: Int, val posted: Boolean, val alerted: Boolean)
@@ -52,8 +62,8 @@ class SpaceNotifier(
     @Synchronized
     fun dropped(count: Int) {
         if (count <= 0) return
-        val today = localNow().toLocalDate()
-        val old = readDropped()
+        val today = clock.localNow().toLocalDate()
+        val old = currentDropped()
         val next = when {
             old == null -> Dropped(today, count, posted = false, alerted = false)
             old.day == today -> old.copy(total = old.total + count, posted = false)
@@ -65,30 +75,31 @@ class SpaceNotifier(
         postDropped()
     }
 
-    private fun inWindow(local: LocalDateTime, p: RetentionPolicy) =
-        local.hour >= p.activeFromHour && local.hour < p.activeUntilHour
-
     private fun checkNear() {
-        val p = policy()
+        val p = clock.policy()
         val reading = runCatching { space.read() }.getOrDefault(SpaceReading(null, null, null))
-        val free = reading.freeBytes
-        val total = reading.totalBytes
-        if (free == null || total == null) return
-        if (free >= p.lowSpaceFloorBytes(total) * p.nearFactor) {
-            if (nearMark.exists()) nearMark.delete()
-            return
-        }
-        if (records.oldest() == null || nearMark.exists()) return
-        if (!inWindow(localNow(), p)) return
-        if (post(NEAR_NOTIFICATION_ID, NEAR_TEXT, quiet = false)) {
-            writeText(nearMark, localNow().toLocalDate().toString(), "space_notice_mark_failed")
+        val free = reading.freeBytes ?: return
+        val total = reading.totalBytes ?: return
+        val near = free < p.lowSpaceFloorBytes(total) * p.nearFactor
+        if (!near) {
+            nearPosted = false
+            if (files.nearMark.exists()) files.nearMark.delete()
+        } else if (shouldPostNear(p) && post(NEAR_NOTIFICATION_ID, NEAR_TEXT, quiet = false)) {
+            nearPosted = true
+            writeText(files.nearMark, clock.localNow().toLocalDate().toString(), "space_notice_mark_failed")
             log(Telemetry.line("space_notice", source = null))
         }
     }
 
+    /** 空きの知らせをまだ出しておらず、未送信の記録があり、時間帯の中か */
+    private fun shouldPostNear(p: RetentionPolicy): Boolean {
+        val posted = nearPosted || files.nearMark.exists()
+        return !posted && records.oldest() != null && clock.inWindow(clock.localNow(), p)
+    }
+
     private fun postDropped() {
-        val state = readDropped() ?: return
-        if (state.posted || !inWindow(localNow(), policy())) return
+        val state = currentDropped() ?: return
+        if (state.posted || !clock.inWindow(clock.localNow())) return
         if (post(DROPPED_NOTIFICATION_ID, droppedText(state.total), quiet = state.alerted)) {
             writeDropped(state.copy(posted = true, alerted = true))
             log(Telemetry.line("dropped_notice", source = null, count = state.total))
@@ -117,22 +128,32 @@ class SpaceNotifier(
                 .setSmallIcon(android.R.drawable.stat_notify_error)
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(quiet)
+                // 閉じた後の出し直しは新しい通知になるので、旗だけでは鳴る。その日 2 回目からは音を出さない（R5）
+                .setSilent(quiet)
                 .build(),
         )
         return true
     }
 
+    /** このプロセスで書いた状態があればそれを、無ければファイルを読む（立て直しの後はファイル）。 */
+    private fun currentDropped(): Dropped? = dropMemo ?: readDropped()
+
     private fun readDropped(): Dropped? = runCatching {
-        if (!dropState.exists()) return@runCatching null
-        val f = dropState.readText().trim().split(",")
-        Dropped(LocalDate.parse(f[0]), f[1].toInt(), f[2] == "1", f[3] == "1")
+        if (!files.dropState.exists()) return@runCatching null
+        val fields = files.dropState.readText().trim().split(",")
+        require(fields.size == DROP_STATE_FIELDS)
+        val (day, total, posted) = fields
+        Dropped(LocalDate.parse(day), total.toInt(), posted == "1", fields.last() == "1")
     }.getOrNull()
 
-    private fun writeDropped(d: Dropped) = writeText(
-        dropState,
-        "${d.day},${d.total},${if (d.posted) 1 else 0},${if (d.alerted) 1 else 0}",
-        "dropped_notice_state_failed",
-    )
+    private fun writeDropped(d: Dropped) {
+        dropMemo = d
+        writeText(
+            files.dropState,
+            "${d.day},${d.total},${if (d.posted) 1 else 0},${if (d.alerted) 1 else 0}",
+            "dropped_notice_state_failed",
+        )
+    }
 
     private fun writeText(file: File, text: String, failKind: String) {
         try {
@@ -150,6 +171,9 @@ class SpaceNotifier(
         const val NEAR_NOTIFICATION_ID = 16
         const val DROPPED_NOTIFICATION_ID = 17
         const val NEAR_TEXT = "端末の空きが少なくなっています"
+
+        /** 捨てた知らせの状態の欄の数（日付・合計・出したか・音を鳴らしたか） */
+        private const val DROP_STATE_FIELDS = 4
 
         fun droppedText(count: Int): String = "空きが足りないため、サーバに届いていない記録を $count 件捨てました"
     }

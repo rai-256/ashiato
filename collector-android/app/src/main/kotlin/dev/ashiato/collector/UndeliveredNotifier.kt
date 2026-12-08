@@ -48,31 +48,59 @@ data class NamedCauses(
 }
 
 /**
+ * 知らせを出してよい時間帯と「1 日」を決める地方時と値（CH33 / D7（仮））。試験が差し替える。
+ * 届いていない知らせと空きの知らせが共有する。
+ */
+class NoticeClock(
+    /** 端末の地方時 */
+    val localNow: () -> LocalDateTime = { LocalDateTime.now() },
+    val policy: () -> RetentionPolicy = { RetentionPolicy.current },
+) {
+    /** 地方時の [local] が、知らせを出してよい時間帯（8 時以上 21 時未満）の中か */
+    fun inWindow(local: LocalDateTime, p: RetentionPolicy = policy()): Boolean =
+        local.hour >= p.activeFromHour && local.hour < p.activeUntilHour
+}
+
+/** 届いていない知らせが読む未送信の状態（CH33 / D5（仮））。 */
+class UndeliveredSources(
+    val records: Outbox<*>,
+    /** `AgeClock.now` */
+    val age: () -> Long,
+    val delivery: DeliveryMark,
+    /** 受理されないまま積んでから `olderThanMs` 以上たった記録の件数（`Sender.rejectedCount`） */
+    val rejected: (olderThanMs: Long) -> Int,
+    /**
+     * 送れない記録の台帳の識別子（CH34 / D10）。送らないと決めた記録なので、最も古い未送信と件数から外す
+     * （残すと、届く記録が無いのに「サーバに届いていません」が毎日鳴る。review/code.md R11）
+     */
+    val held: () -> Set<String> = { emptySet() },
+)
+
+/**
  * サーバに届いていないことを、1 日を過ぎたら毎日知らせる（CH33 / D5（仮）・D7（仮）・D8（仮）。FR-9 (3) の置き換え）。
  *
  * - 届いていない時間 = いまの経過 −（最後に届いた時と、最も古い未送信を積んだ時の遅い方）。**どちらも `AgeClock` の経過**なので、
- *   壁時計が飛んでも鳴らない・黙らない。24 時間（`RetentionPolicy.unreachableMs`）以上で「サーバに届いていません（N 日・未送信 M 件）」
+ *   壁時計が飛んでも鳴らない・黙らない。24 時間（`RetentionPolicy.unreachableMs`）以上で「サーバに届いていません（N 日・未送信 M 件）」。
+ *   最後に届いた時がいまの経過より後なら（経過のファイルを失って 0 から数え直した）その印は使わない（review/code.md R14）
  * - そうでなくても、S-01 が 1 件ごとの結果で受理しないまま 24 時間以上たった記録があれば「サーバが受け取らない記録が N 件あります」
- *   （数えるのは [rejected] ＝ `Sender.rejectedCount`。まだ一度も送っていない記録は数えない）
- * - 出してよいのは**地方時**の 8 時以上 21 時未満。1 日 1 回（前に出した地方時の日付と違う契機で出す）。出した日付はファイルに持つ
- * - [causes] のどれかが続いている間は出さず、出ていれば消す。届けば（または未送信が無くなれば）消す
+ *   （数えるのは [UndeliveredSources.rejected] ＝ `Sender.rejectedCount`。まだ一度も送っていない記録は数えない）
+ * - 送れない記録の台帳の記録は、最も古い未送信にも件数にも数えない（review/code.md R11）
+ * - 出してよいのは**地方時**の 8 時以上 21 時未満。1 日 1 回（前に出した地方時の日付と違う契機で出す）。出した日付はファイルに持ち、
+ *   書けなかったときはメモリにも持つ（契機ごとに鳴らない。review/code.md R16）
+ * - [causes] のどれかが続いている間は出さず、出ていれば消す。届けば（または未送信が無くなれば）消す。
+ *   **消しても出した日付は忘れない** —— 同じ日に条件が戻っても 2 回目は鳴らさない（「受け取らない記録」の件数はメモリだけなので、
+ *   プロセスの立て直しや読み直しで一時 0 に見える。review/code.md R2・R12）
  * - 通知の許可が無い・チャネルが切られているときは出したことにしない（日付を書かない）
  *
  * 常駐の通知の「未送信 N 日」は [RetentionNotifier] のまま。
  */
 class UndeliveredNotifier(
     private val context: Context,
-    private val records: Outbox<*>,
-    private val age: () -> Long,
-    private val delivery: DeliveryMark,
+    private val sources: UndeliveredSources,
     /** 出した地方時の日付を持つファイル */
     private val notifiedOn: File,
-    /** 受理されないまま積んでから [olderThanMs] 以上たった記録の件数（`Sender.rejectedCount`） */
-    private val rejected: (olderThanMs: Long) -> Int,
     private val causes: NamedCauses = NamedCauses(),
-    /** 端末の地方時（試験が差し替える） */
-    private val localNow: () -> LocalDateTime = { LocalDateTime.now() },
-    private val policy: () -> RetentionPolicy = { RetentionPolicy.current },
+    private val clock: NoticeClock = NoticeClock(),
     private val log: (String) -> Unit = {},
 ) {
     private val manager: NotificationManager get() = context.getSystemService(NotificationManager::class.java)
@@ -80,40 +108,60 @@ class UndeliveredNotifier(
     /** 前の契機で出せなかったか（出せない間は契機ごとにログを出さない） */
     private var skipping = false
 
+    /** このプロセスで出した日付（ファイルに書けなかったときの控え。review/code.md R16） */
+    private var postedOn: LocalDate? = null
+
+    /** 出ているかもしれない（起動の直後は分からないので真。消した後は偽） */
+    private var maybeShown = true
+
     /** 送信の契機ごとに 1 回呼ぶ。 */
     @Synchronized
     fun update() {
-        val p = policy()
-        val oldest = records.oldest()
-        if (oldest == null || causes.any()) return clear()
-        val nowAge = age()
-        val since = maxOf(delivery.read() ?: Long.MIN_VALUE, oldest.enqAgeMs)
-        val undeliveredMs = nowAge - since
-        val rejectedCount = if (undeliveredMs >= p.unreachableMs) 0 else rejected(p.unreachableMs)
-        if (undeliveredMs < p.unreachableMs && rejectedCount <= 0) return clear()
-
-        val local = localNow()
-        if (local.hour < p.activeFromHour || local.hour >= p.activeUntilHour) return
-        val today = local.toLocalDate()
-        if (readNotifiedOn() == today) return
-        // 件数を数える（全区切りを読む）のは出す直前の 1 日 1 回だけ
-        val text = if (undeliveredMs >= p.unreachableMs) {
-            undeliveredText((undeliveredMs / AgeClock.DAY_MS).toInt(), records.size())
-        } else {
-            rejectedText(rejectedCount)
+        val text = if (causes.any()) null else noticeText()
+        if (text == null) {
+            clear()
+            return
         }
-        if (post(text)) {
+        val local = clock.localNow()
+        val today = local.toLocalDate()
+        val postedToday = postedOn == today || readNotifiedOn() == today
+        if (clock.inWindow(local) && !postedToday && post(text())) {
+            postedOn = today
+            maybeShown = true
             writeNotifiedOn(today)
             log(Telemetry.line("undelivered_notice", source = null))
         }
     }
 
-    /** 知らせる理由が無くなった。出ていれば消し、出した日付も忘れる。 */
-    private fun clear() {
-        if (notifiedOn.exists()) {
-            manager.cancel(NOTIFICATION_ID)
-            notifiedOn.delete()
+    /**
+     * 出す本文を作る関数。知らせる理由が無ければ null。
+     * 件数を数える（全区切りを読む）のは本文を作るとき（出す直前の 1 日 1 回）だけ。
+     */
+    private fun noticeText(): (() -> String)? {
+        val p = clock.policy()
+        val held = sources.held()
+        val records = sources.records
+        val oldest = (if (held.isEmpty()) records.oldest() else records.headStored(1, skip = held).firstOrNull())
+            ?: return null
+        val nowAge = sources.age()
+        // 経過のファイルを失って 0 から数え直すと、最後に届いた時がいまより後になる。その印は使わない（R14）
+        val delivered = sources.delivery.read()?.takeIf { it <= nowAge } ?: Long.MIN_VALUE
+        val undeliveredMs = nowAge - maxOf(delivered, oldest.enqAgeMs)
+        return if (undeliveredMs >= p.unreachableMs) {
+            {
+                val count = (records.size() - held.size).coerceAtLeast(1)
+                undeliveredText((undeliveredMs / AgeClock.DAY_MS).toInt(), count)
+            }
+        } else {
+            sources.rejected(p.unreachableMs).takeIf { it > 0 }?.let { n -> { rejectedText(n) } }
         }
+    }
+
+    /** 知らせる理由が無くなった。出ていれば消す。**出した日付は忘れない**（同じ日に 2 回鳴らさない。R2・R12）。 */
+    private fun clear() {
+        if (!maybeShown) return
+        manager.cancel(NOTIFICATION_ID)
+        maybeShown = false
     }
 
     private fun post(text: String): Boolean {

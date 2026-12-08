@@ -291,6 +291,16 @@ class Sender<T : Outboxable>(
         heldLedger?.release(ids)
     }
 
+    /**
+     * 保持の処理が未送信から捨てた記録を忘れる（CH33）。送らない印と台帳に加えて、「受け取らない記録」の件数の元
+     * [rejectedEnq] からも外す —— 外さないと、もう端末に無い記録を毎日の知らせが数え続ける（review/code.md R10）。
+     * 飛ばす印（`skipped`）は送信の糸だけが触るので、ここでは触らない（無い行を飛ばしても害は無い）。
+     */
+    fun forgetDropped(ids: Collection<String>) {
+        forgetTooLarge(ids)
+        rejectedEnq.keys.removeAll(ids.toSet())
+    }
+
     /** 送らない印を付ける。台帳に書き（起動し直しても守る）、件数・バイト数・種別・論理ソースだけをログに出す（D8・D10） */
     private fun hold(item: T, bytes: Int, reason: String) {
         tooLarge += item.id

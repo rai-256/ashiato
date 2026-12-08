@@ -59,9 +59,8 @@ class Ch33StorageNoticeTest {
             app,
             st.records,
             space,
-            File(st.dir, "space-notified"),
-            File(st.dir, "dropped-notice"),
-            localNow = { local },
+            SpaceNoticeFiles(File(st.dir, "space-notified"), File(st.dir, "dropped-notice")),
+            clock = NoticeClock(localNow = { local }),
             log = st.log,
         )
         private var nextId = 0
@@ -212,5 +211,57 @@ class Ch33StorageNoticeTest {
         d.notifier.update()
         assertEquals("端末の空きが少なくなっています", textOf(d.near()))
         assertEquals(1, d.nearPosts())
+    }
+
+    /**
+     * その日 2 回目からの捨てた知らせは、本人が 1 回目を閉じた後でも音を鳴らさない（review/code.md R5）。
+     * `setOnlyAlertOnce` は出ている通知を置き換えるときだけ効くので、閉じた後は音を出さない形（`setSilent`）で出す。
+     */
+    @Test
+    fun `閉じた後の同じ日の捨てた知らせは音を出さない形で出る`() {
+        val d = Device(LocalDateTime.of(2026, 12, 10, 10, 0))
+        d.add(500)
+        d.dropAll()
+        assertEquals(
+            "10 時の知らせは音を出さない形になっている",
+            Notification.GROUP_ALERT_ALL,
+            d.droppedNote()!!.groupAlertBehavior,
+        )
+        manager.cancel(SpaceNotifier.DROPPED_NOTIFICATION_ID) // 本人が閉じた
+
+        d.local = LocalDateTime.of(2026, 12, 10, 14, 0)
+        d.add(300)
+        d.dropAll()
+        assertEquals(
+            "閉じた後の 14 時の知らせが音を出す形",
+            Notification.GROUP_ALERT_SUMMARY,
+            d.droppedNote()!!.groupAlertBehavior,
+        )
+    }
+
+    /** 空きが少ないときは書き込みが落ちやすい。印を書けなくても空きの知らせを契機ごとに鳴らさない（review/code.md R16）。 */
+    @Test
+    fun `空きの知らせの印を書けなくても、契機ごとに鳴らない`() {
+        val d = Device()
+        // 書きかけのファイルの場所を中身のあるディレクトリで塞ぐ（書き込みが落ち、印のファイルはできない）
+        File(d.st.dir, "space-notified.tmp").mkdirs()
+        File(d.st.dir, "space-notified.tmp/x").writeText("x")
+        d.add()
+        d.free(3_900_000_000L)
+        repeat(5) { d.notifier.update() }
+        assertEquals(1, d.nearPosts())
+        assertTrue(d.st.lines.any { it.contains("space_notice_mark_failed") })
+    }
+
+    /** 捨てた知らせの状態を書けなくても、出し終えた合計を契機ごとに出し直さない（R16）。 */
+    @Test
+    fun `捨てた知らせの状態を書けなくても、契機ごとに出し直さない`() {
+        val d = Device(LocalDateTime.of(2026, 12, 10, 10, 0))
+        File(d.st.dir, "dropped-notice").mkdirs()
+        File(d.st.dir, "dropped-notice/x").writeText("x")
+        d.add(5)
+        d.dropAll()
+        repeat(5) { d.notifier.update() }
+        assertEquals(1, d.st.lines.count { Regex("^kind=dropped_notice\\b(?!_)").containsMatchIn(it) })
     }
 }

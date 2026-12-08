@@ -380,13 +380,10 @@ class St50ContractNoticeTest {
         val p = Process().apply { probe = notFound }
         val undelivered = UndeliveredNotifier(
             app,
-            st.records,
-            st.age::now,
-            DeliveryMark(File(st.dir, "last-delivered")),
+            UndeliveredSources(st.records, st.age::now, DeliveryMark(File(st.dir, "last-delivered")), rejected = { 0 }),
             File(st.dir, "undelivered-on"),
-            rejected = { 0 },
             causes = NamedCauses(contractWaiting = { p.gate.reasons.waiting }),
-            localNow = { java.time.LocalDateTime.of(2026, 10, 2, 10, 30) },
+            clock = NoticeClock(localNow = { java.time.LocalDateTime.of(2026, 10, 2, 10, 30) }),
         )
         p.tick()
 

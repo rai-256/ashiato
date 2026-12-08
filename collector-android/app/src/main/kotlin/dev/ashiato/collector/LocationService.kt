@@ -268,6 +268,10 @@ open class LocationService : Service() {
     /** 上限の見回りを試験から呼ぶ口（間引かない）。 */
     internal fun maintainForTest() = maintain(force = true)
 
+    /** 原本の送り手に渡した環境（CH33 / D10（仮）の配線を試験が見る。review/code.md R1）。送信を組む前は null */
+    internal var originalEnvironmentForTest: OriginalEnvironment? = null
+        private set
+
     /** 端末の空き容量の読み取り。**試験だけが差し替える**（CH33 D1）。 */
     protected open fun newStorageSpace(): StorageSpace = AndroidStorageSpace(this)
 
@@ -914,15 +918,23 @@ open class LocationService : Service() {
         // 送れない記録の台帳（CH34 / D10）。空きの見回りより先に開く（常駐の通知と届いていない知らせが数える）
         tooLargeLedger = TooLargeLedger(store("too-large-held.json")) { Log.w(TAG, it) }
         spaceNotifier = SpaceNotifier(
-            this, outbox, storage, store("space-near-notified"), store("space-dropped-state"), log = logI,
+            this,
+            outbox,
+            storage,
+            SpaceNoticeFiles(store("space-near-notified"), store("space-dropped-state")),
+            log = logI,
         )
         undeliveredNotifier = UndeliveredNotifier(
             this,
-            outbox,
-            ageClock::now,
-            deliveryMark,
+            UndeliveredSources(
+                outbox,
+                ageClock::now,
+                deliveryMark,
+                rejected = { rejectedCount(it) },
+                // 送れない記録は届かない理由にしない（review/code.md R11）
+                held = tooLargeLedger::ids,
+            ),
             store("undelivered-on"),
-            rejected = { rejectedCount(it) },
             causes = NamedCauses(
                 // 再起動の後は理由がメモリに無い（decided が偽）。確かめるまでは画面の行と同じ写しに頼る
                 contractWaiting = { if (contractGate.decided) contractGate.reasons.waiting else contractStore.notice != null },
@@ -967,7 +979,8 @@ open class LocationService : Service() {
         // 送り手がまだ無い起動の見回りでも台帳は外す
         val ids = dropped.map { it.id }
         tooLargeLedger.release(ids)
-        recordsSender?.forgetTooLarge(ids)
+        // 「受け取らない記録」の件数からも外す（もう端末に無い。review/code.md R10）
+        recordsSender?.forgetDropped(ids)
         originalPipeline.link.dropped(dropped)
         // 健康データの権限の記録を捨てたら最後の状態を忘れ、次に観たとき作り直す（review/code.md R19 / design D15（仮））
         if (dropped.any { it.logicalSource == HEALTH_LOGICAL_SOURCE }) healthStore.forget()
@@ -1313,16 +1326,17 @@ open class LocationService : Service() {
         missingSender.listener = TooLargeVideoReportListener { reports ->
             storagePoller.reportAccepted(reports.size) { localUnsavedVideos.markCounted(reports.map { it.id }) }
         }
+        val originalEnv = OriginalEnvironment(
+            access = { readMediaPermissions().forScanner() },
+            unmetered = ::readUnmetered,
+            now = { Instant.now() },
+            videosAccepted = newVideoProbe(),
+            unsentMediaHashes = { unsentMediaHashes(outbox) },
+        ).also { originalEnvironmentForTest = it }
         val uploader = originalPipeline.uploader(
             newOriginalSource(),
             newOriginalTransport(),
-            OriginalEnvironment(
-                access = { readMediaPermissions().forScanner() },
-                unmetered = ::readUnmetered,
-                now = { Instant.now() },
-                videosAccepted = newVideoProbe(),
-                unsentMediaHashes = { unsentMediaHashes(outbox) },
-            ),
+            originalEnv,
             log = { Log.i(TAG, it) },
             canSend = { destinationGate.maySend },
             onOutcome = setupNotifier::observe,

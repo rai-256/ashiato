@@ -88,7 +88,12 @@ class DropReportTest {
         val first = report()
         assertEquals("2026-06-01T10:03:00Z", first.rangeEnd)
 
-        Retention(st.records, st.ledger, spaceToDropAll(st.records.bytes())).enforce()
+        // 先の 3 件は取り除いたが区切りが残り、空きに戻っていない。その分も足りない空き（R9 で保持の処理が戻り待ちとして引く）
+        Retention(
+            st.records,
+            st.ledger,
+            spaceToDropAll(st.records.bytes() + st.records.pendingFreeBytes()),
+        ).enforce()
         val second = report()
         assertEquals(first.rangeEnd, second.rangeStart)
     }

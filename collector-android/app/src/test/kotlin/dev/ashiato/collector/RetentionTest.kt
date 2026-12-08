@@ -342,4 +342,43 @@ class RetentionTest {
         assertEquals("証拠を書けないのに捨てた", 3, st.records.size())
         assertTrue(ledger.drafts().isEmpty())
     }
+
+    /**
+     * 捨てた行の区切りは全行が取り除かれるまで消えないので、次の契機でも空きは戻っていない。そのとき同じ不足分で捨て直すと、
+     * 不足分を何倍も超えて捨てる（review/code.md R9）。取り除いて戻るのを待っているバイトは、戻るものとして数える。
+     */
+    @Test
+    fun `捨てた区切りがまだ消えず空きが戻らない次の契機では、同じ不足分で捨て直さない`() {
+        load(100)
+        val live = st.records.bytes()
+        // 不足分 1,000 バイト（区切り 5,000 バイトの途中で止まる）。偽の空きは捨てても変わらない
+        val r = retention(spaceToDropDownTo(live, live - 1_000))
+        val first = r.enforce()
+        assertTrue("1 件も捨てていない", first > 0)
+        assertTrue("区切りが消えた（この試験の前提が崩れた）", st.records.pendingFreeBytes() > 0)
+        val after = ids()
+
+        repeat(3) { assertEquals("空きが戻るのを待たずに捨て直した", 0, r.enforce()) }
+        assertEquals(after, ids())
+    }
+
+    /** 捨てるには証拠と `.acked` を書く。捨てる前に OS に書く余地を空けさせる（review/code.md R15）。足りているときは頼まない。 */
+    @Test
+    fun `捨てる前に書く余地を空けるよう頼み、空きが足りているときは頼まない`() {
+        load(50)
+        val live = st.records.bytes()
+        val reserved = mutableListOf<Pair<Long, Int>>()
+        fun spaceOf(base: FakeSpace) = object : StorageSpace {
+            override fun read() = base.read()
+            override fun reserve(bytes: Long) {
+                reserved += bytes to st.records.size()
+            }
+        }
+        assertEquals(0, retention(spaceOf(FakeSpace.withFloor(floor = 1_000, free = 10_000))).enforce())
+        assertTrue("足りているのに頼んだ", reserved.isEmpty())
+
+        val dropped = retention(spaceOf(spaceToDropDownTo(live, live / 2))).enforce()
+        assertTrue(dropped > 0)
+        assertEquals("捨てる前に 1 回だけ頼んでいない", listOf(DROP_RESERVE_BYTES to 50), reserved)
+    }
 }

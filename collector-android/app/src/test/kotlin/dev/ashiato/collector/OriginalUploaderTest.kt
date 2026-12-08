@@ -566,6 +566,91 @@ class OriginalUploaderTest {
         assertEquals(0, h.env.originals.all().size)
     }
 
+    /** CH33 の Scenario「記録が届いた後に 409 が続く原本は今のとおり欠けになる」が名指す 7 日（review/code.md R4） */
+    @Test
+    fun the_record_missing_give_up_is_seven_days() {
+        assertEquals(Duration.ofDays(7), RECORD_MISSING_GIVE_UP)
+    }
+
+    /**
+     * 未送信に読めない区切りがあって読み切れない間は、`409` を数え始めず、打ち切りもしない（review/code.md R3）。
+     * 欠けた集合を「全部」として扱うと、読めない区切りにある写真の記録を「未送信に無い」と取り違えて 7 日で打ち切る。
+     */
+    @Test
+    fun a_409_is_not_counted_while_the_unsent_records_cannot_be_read_completely() {
+        val h = OriginalHarness(tmp.newFolder())
+        h.photo(1, "its record sits in an unreadable segment")
+        h.scan()
+        val sha = h.shaOf(1)
+        assertTrue(h.env.originals.markReady(listOf(sha)))
+        // 写真の記録の区切りの `.acked` を読めなくして、置き場を開き直す
+        val seg = h.st.recordsDir.listFiles { f -> f.name.endsWith(".jsonl") }!!.single()
+        java.io.File(seg.parentFile, seg.name.removeSuffix(".jsonl") + ".acked").mkdirs()
+        val reopened = Outbox(
+            SegmentStore(h.st.recordsDir, IngestRequest.serializer(), h.st.unreadable, h.st.log),
+            h.st.age::now,
+        )
+        assertNull("読み切れないのに集合を返した", unsentMediaHashes(reopened))
+        val uploader = OriginalUploader(
+            h.env.originals,
+            h.source,
+            h.transport,
+            h.reporter,
+            OriginalEnvironment(
+                access = { h.access },
+                unmetered = { h.unmetered },
+                now = { h.env.wall },
+                unsentMediaHashes = { unsentMediaHashes(reopened) },
+            ),
+        )
+        h.transport.putStatus = 409
+        repeat(8) {
+            uploader.run()
+            h.advanceMs(Duration.ofDays(1).toMillis())
+        }
+        assertTrue("読めない間に欠けにした", h.missingReports().isEmpty())
+        assertNull("読めない間に数え始めた", h.env.originals.get(sha)?.missingSince)
+        assertNotNull(h.env.originals.get(sha))
+    }
+
+    /**
+     * 未送信の流し読みは錠を持つので、`409` のたびに読まず 1 時間は使い回す（review/code.md R13）。1 時間を過ぎたら読み直す。
+     */
+    @Test
+    fun the_unsent_hashes_are_read_at_most_once_an_hour() {
+        val h = OriginalHarness(tmp.newFolder())
+        h.photo(1, "its record cannot reach the server")
+        h.scan()
+        assertTrue(h.env.originals.markReady(listOf(h.shaOf(1))))
+        var reads = 0
+        val uploader = OriginalUploader(
+            h.env.originals,
+            h.source,
+            h.transport,
+            h.reporter,
+            OriginalEnvironment(
+                access = { h.access },
+                unmetered = { h.unmetered },
+                now = { h.env.wall },
+                unsentMediaHashes = {
+                    reads++
+                    unsentMediaHashes(h.st.records)
+                },
+            ),
+        )
+        h.transport.putStatus = 409
+        // 試し直しの間隔（最大 1 時間）を越えるよう 10 分ずつ進めて、409 を何度も受ける
+        repeat(5) {
+            uploader.run()
+            h.advanceMs(10 * minute)
+        }
+        assertTrue("409 を 2 回以上受けていない", h.transport.heads.size >= 2)
+        assertEquals("1 時間のうちに読み直した", 1, reads)
+        h.advanceMs(UNSENT_MEDIA_REUSE.toMillis())
+        uploader.run()
+        assertEquals("1 時間を過ぎても読み直さない", 2, reads)
+    }
+
     @Test
     fun nothing_is_opened_while_the_location_permission_is_missing() {
         val h = OriginalHarness(tmp.newFolder())

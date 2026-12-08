@@ -93,7 +93,7 @@ fun enableMockLocations(context: Context): MockLocationClient {
     val c = MockLocationClient(context)
     // 許可が反映されるまで少し掛かることがあるので、断られたら数回だけ当たり直す
     var lastError: Throwable? = null
-    for (attempt in 1..5) {
+    repeat(5) {
         val ok = runCatching { Tasks.await(c.client.setMockMode(true), 30, TimeUnit.SECONDS) }
             .onFailure { lastError = it }.isSuccess
         if (ok) return c
@@ -162,42 +162,51 @@ class FakeIngestServer(private val keepIds: Boolean = true) : AutoCloseable {
     private fun handle(s: Socket): Unit = s.use {
         val reader = s.getInputStream().bufferedReader(Charsets.UTF_8)
         val requestLine = reader.readLine() ?: return@use
-        var len = 0
-        while (true) {
-            val line = reader.readLine() ?: break
-            if (line.isEmpty()) break
-            val parts = line.split(":", limit = 2)
-            if (parts[0].trim().equals("content-length", ignoreCase = true)) len = parts[1].trim().toInt()
-        }
-        val body = readExactly(reader, len)
+        val body = readExactly(reader, readContentLength(reader))
         val path = requestLine.split(" ").getOrElse(1) { "" }
         val idCount = idPattern.findAll(body).count()
         when (path) {
-            "/ingest" -> {
-                val now = System.currentTimeMillis()
-                deliveredCount.addAndGet(idCount)
-                if (keepIds) ingestIds += idPattern.findAll(body).map { m -> m.groupValues[1] }
-                for (m in eventPattern.findAll(body)) {
-                    val t = Instant.parse(m.groupValues[1]).toEpochMilli()
-                    newestEventMs.accumulateAndGet(t) { a, b -> maxOf(a, b) }
-                    if (t >= openedAt) newArrivals += t to now
-                }
-            }
+            "/ingest" -> recordIngest(body, idCount)
             "/drops" -> dropCount.addAndGet(idCount)
         }
-        val reply = replyFor(path, idCount).toByteArray(Charsets.UTF_8)
+        writeReply(s, replyFor(path, idCount).toByteArray(Charsets.UTF_8))
+    }
+
+    /** 見出しを空行まで読み、`Content-Length` を返す（無ければ 0） */
+    private fun readContentLength(reader: BufferedReader): Int {
+        var len = 0
+        var line = reader.readLine()
+        while (!line.isNullOrEmpty()) {
+            val parts = line.split(":", limit = 2)
+            if (parts[0].trim().equals("content-length", ignoreCase = true)) len = parts[1].trim().toInt()
+            line = reader.readLine()
+        }
+        return len
+    }
+
+    private fun recordIngest(body: String, idCount: Int) {
+        val now = System.currentTimeMillis()
+        deliveredCount.addAndGet(idCount)
+        if (keepIds) ingestIds += idPattern.findAll(body).map { m -> m.groupValues[1] }
+        for (m in eventPattern.findAll(body)) {
+            val t = Instant.parse(m.groupValues[1]).toEpochMilli()
+            newestEventMs.accumulateAndGet(t) { a, b -> maxOf(a, b) }
+            if (t >= openedAt) newArrivals += t to now
+        }
+    }
+
+    private fun writeReply(s: Socket, reply: ByteArray) {
+        val head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" +
+            "Content-Length: ${reply.size}\r\nConnection: close\r\n\r\n"
         try {
             s.getOutputStream().apply {
-                write(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${reply.size}\r\nConnection: close\r\n\r\n".toByteArray()
-                )
+                write(head.toByteArray())
                 write(reply)
                 flush()
             }
         } catch (_: java.net.SocketException) {
             // 大量送信中に client が timeout で閉じても、偽サーバの handler から試験プロセスを落とさない。
         }
-        Unit
     }
 
     private fun replyFor(path: String, idCount: Int): String =
