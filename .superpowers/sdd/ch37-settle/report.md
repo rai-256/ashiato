@@ -65,3 +65,9 @@
 - `tools/release/soak-install.sh --self-test` → `OK: soak-install self-test`
 - `python3 scripts/check_scenarios.py . ch37-collector-restart-after-crash` → `scenarios: OK`
 - `python3 scripts/review_triage.py . ch37-collector-restart-after-crash --no-verdict` → `triage: OK`
+
+## settle（R50・R51）
+
+- R50: `fsutil::atomic_write_stamped` を足し、置き換える前の一時ファイルの時刻を返す。`run_stop_observing` は頼みの時刻をこれで得る（置き換えた後の metadata を読まない）。試験 `fsutil::tests::atomic_write_stamped_returns_the_written_file_time` を足した。収集が隙に頼みを受ける並びを決まって起こす試験は無い（申告どおり）。
+- R51: 収集の `take_stop_request` は受けた頼みを `stop-request.taken.json` へ移す（失敗したら消す）。`stop` の締め切りの accepted は「頼みが NotFound かつ `taken_since(at)`」。試験 `ch37_stop_clears_its_mark_when_another_stop_removed_the_request` を足し、`&& taken_since(state_dir, at)` を外すと FAILED（0 passed; 1 failed）になるのを確かめて戻した。R44 の試験は見回りで `take_stop_request` を呼ぶ形に変えた。古い頼みの試験に taken が残らないことの assert を足した。
+- 走らせたもの: `cargo test -p ashiato-collector-windows --test ch37_stop --lib -- stop atomic_write` → lib 14 passed・ch37_stop 17 passed。`cargo clippy -p ashiato-collector-windows --all-targets -- -D warnings` rc=0。`cargo fmt --check` OK。

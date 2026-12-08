@@ -17,6 +17,9 @@ use crate::launch::Env;
 
 const REQUEST: &str = "stop-request.json";
 const REQUEST_ACK: &str = "stop-request.ack.json";
+/// 収集が受けた頼み。受けた頼みは消さずにこの名前へ移す: 締め切りで頼みが無いとき、`stop` は
+/// 収集が受けたのか、ほかの `stop` が消したのかをこれで見分ける（review/code.md R51）。
+const REQUEST_TAKEN: &str = "stop-request.taken.json";
 /// わざと止めた印（D11）。定期起動はこれがあれば何もしない。
 pub const STOPPED_BY_USER: &str = "stopped-by-user.txt";
 /// `stop` が止まるのを待つ最長（D7）。
@@ -38,9 +41,9 @@ fn path(state_dir: &Path, name: &str) -> PathBuf {
 
 /// 収集のプロセスが、見回りのたびに止める頼みを読む。
 /// `started_at` より前に書かれた頼みは受けずに消す（止まらなかった `stop` の頼みで次の起動が止まらない）。
-/// 受けたら頼みを消して `true`（応答は `rt.stop()` の後に `acknowledge_stop` で返す）。
+/// 受けたら頼みを `stop-request.taken.json` へ移して `true`（応答は `rt.stop()` の後に `acknowledge_stop` で返す）。
 /// ファイルを読めない（ほかのプロセスが一瞬開いている）ときは `Err` を返す。呼び手は収集を止めず、次の見回りで読み直す。
-/// 消せなくても受けた頼みは受ける（次の起動は自分の `started_at` より前の頼みとして消す）。
+/// 移せなければ消す。消せなくても受けた頼みは受ける（次の起動は自分の `started_at` より前の頼みとして消す）。
 pub fn take_stop_request(state_dir: &Path, started_at: DateTime<Utc>) -> Result<bool> {
     let request = path(state_dir, REQUEST);
     let bytes = match std::fs::read(&request) {
@@ -50,7 +53,9 @@ pub fn take_stop_request(state_dir: &Path, started_at: DateTime<Utc>) -> Result<
     };
     // 読めない頼みは古いものと同じに扱って消す（残すと毎回の見回りで読み直す）
     let accepted = serde_json::from_slice::<Request>(&bytes).is_ok_and(|r| r.at >= started_at);
-    let _ = std::fs::remove_file(&request);
+    if !(accepted && std::fs::rename(&request, path(state_dir, REQUEST_TAKEN)).is_ok()) {
+        let _ = std::fs::remove_file(&request);
+    }
     Ok(accepted)
 }
 
@@ -208,21 +213,23 @@ pub fn run_stop_observing(
     let ack = path(state_dir, REQUEST_ACK);
     // 前の頼みの応答が残っていても、止まったとは読まない
     let _ = std::fs::remove_file(&ack);
-    let written = serde_json::to_vec(&Request { at: env.now() })
-        .map_err(anyhow::Error::from)
-        .and_then(|bytes| crate::fsutil::atomic_write(&path(state_dir, REQUEST), &bytes))
-        .context("止める頼みを書けない");
-    if let Err(error) = written {
-        if !had_mark {
-            let _ = clear_stopped_by_user(state_dir); // 消せなければログに残る
-        }
-        return Err(error);
-    }
+    let at = env.now();
     // 頼みを書いた時刻（ファイルの時刻）。正しく止めた印がこれより後に書かれていれば、今の回が止まって書いた印
-    // （収集はロックを取ってから立ち上げの終わりまで前の回の印を残しているので、あるだけでは今の回と言えない。R49）
-    let requested_at = std::fs::metadata(path(state_dir, REQUEST))
-        .and_then(|m| m.modified())
-        .ok();
+    // （収集はロックを取ってから立ち上げの終わりまで前の回の印を残しているので、あるだけでは今の回と言えない。R49）。
+    // 置き換える前の一時ファイルから読む: 置き換えた直後に収集が頼みを受けて移しても読める（R50）
+    let written = serde_json::to_vec(&Request { at })
+        .map_err(anyhow::Error::from)
+        .and_then(|bytes| crate::fsutil::atomic_write_stamped(&path(state_dir, REQUEST), &bytes))
+        .context("止める頼みを書けない");
+    let requested_at = match written {
+        Ok(requested_at) => requested_at,
+        Err(error) => {
+            if !had_mark {
+                let _ = clear_stopped_by_user(state_dir); // 消せなければログに残る
+            }
+            return Err(error);
+        }
+    };
     let poll = Duration::from_millis(50)
         .min(wait / 4)
         .max(Duration::from_millis(1));
@@ -231,12 +238,15 @@ pub fn run_stop_observing(
         // 締め切りでは頼みを**先に**消してから、止まったかを最後にもう一度見る。見てから消すまでの間に
         // 収集が頼みを受けて止まっても「止まりませんでした」にせず、自分が書いた印も消さない（review/code.md R33）
         let deadline = waited >= wait;
-        // 締め切りで頼みが既に無ければ、収集は頼みを受けて止まる途中（`rt.stop()` の中の送信は最長およそ 30 秒。R44）
+        // 締め切りで頼みが既に無く、収集が受けた頼み（この頼みか、後から来たほかの `stop` の頼み）があれば、
+        // 収集は頼みを受けて止まる途中（`rt.stop()` の中の送信は最長およそ 30 秒。R44）。
+        // 頼みが無くても受けた頼みが無ければ、ほかの `stop` が消しただけで収集は止まらない（R51）
         let accepted = deadline
             && matches!(
                 std::fs::remove_file(path(state_dir, REQUEST)),
                 Err(ref e) if e.kind() == std::io::ErrorKind::NotFound
-            );
+            )
+            && taken_since(state_dir, at);
         let observed = observe(state_dir);
         if observed != Observed::Running {
             let _ = std::fs::remove_file(&ack);
@@ -261,6 +271,14 @@ pub fn run_stop_observing(
         env.sleep(poll);
         waited += poll;
     }
+}
+
+/// 収集が、`at` 以後に書かれた頼みを受けたか（`stop-request.taken.json` の時刻で見る。前の回に受けた頼みは数えない）。
+fn taken_since(state_dir: &Path, at: DateTime<Utc>) -> bool {
+    std::fs::read(path(state_dir, REQUEST_TAKEN))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Request>(&bytes).ok())
+        .is_some_and(|taken| taken.at >= at)
 }
 
 /// 正しく止めた印 `clean-stop.txt` が、頼みを書いた時刻より後（同時を含む）に書かれたか。

@@ -100,6 +100,8 @@ fn ch37_stop_request_older_than_the_start_is_removed_unaccepted() {
 
     assert!(!accepted);
     assert!(!dir.path().join(REQUEST).exists());
+    // 受けなかった頼みは受けた頼みとして残さない（review/code.md R51）
+    assert!(!dir.path().join("stop-request.taken.json").exists());
     assert!(!dir.path().join("stop-request.ack.json").exists());
     // 読めない頼みも受けずに消す
     std::fs::write(dir.path().join(REQUEST), b"{").unwrap();
@@ -350,10 +352,10 @@ fn ch37_stop_keeps_the_mark_when_the_collector_took_the_request_but_is_still_sto
     // わざと止めた印は消さない。収集はこの後に止まり、印が無いと定期起動が起こし直す（review/code.md R44）
     let dir = tempfile::tempdir().unwrap();
     let _lock = try_acquire_lock(dir.path()).unwrap().unwrap();
-    let request = dir.path().join(REQUEST);
-    let mut observe = |_: &Path| {
-        // 収集が頼みを受けて消したが、まだ止まっていない
-        let _ = std::fs::remove_file(&request);
+    let started_at = Utc::now() - Cd::seconds(5);
+    let mut observe = |dir: &Path| {
+        // 収集が頼みを受けたが、まだ止まっていない
+        let _ = take_stop_request(dir, started_at).unwrap();
         Observed::Running
     };
     let outcome = run_stop_observing(
@@ -396,4 +398,32 @@ fn ch37_stop_does_not_read_an_earlier_clean_stop_mark_as_this_one() {
     t.join().unwrap();
     assert_eq!(outcome, StopOutcome::EndedWithoutStopping);
     assert!(dir.path().join(STOPPED_BY_USER).exists());
+}
+
+#[test]
+fn ch37_stop_clears_its_mark_when_another_stop_removed_the_request() {
+    // 締め切りに頼みが無くても、収集が受けたのでなく、ほかの `stop` が消しただけなら収集は止まらない:
+    // この `stop` が書いた印を消す（review/code.md R51）。前の回に受けた頼みが残っていても数えない
+    let dir = tempfile::tempdir().unwrap();
+    let _lock = try_acquire_lock(dir.path()).unwrap().unwrap();
+    let old = (Utc::now() - Cd::hours(1)).to_rfc3339();
+    std::fs::write(
+        dir.path().join("stop-request.taken.json"),
+        format!(r#"{{"at":"{old}"}}"#),
+    )
+    .unwrap();
+    let request = dir.path().join(REQUEST);
+    let mut observe = |_: &Path| {
+        let _ = std::fs::remove_file(&request); // ほかの `stop` の締め切り
+        Observed::Running
+    };
+    let outcome = run_stop_observing(
+        dir.path(),
+        Duration::from_millis(200),
+        &SystemEnv,
+        &mut observe,
+    )
+    .unwrap();
+    assert_eq!(outcome, StopOutcome::NotStopped);
+    assert!(!dir.path().join(STOPPED_BY_USER).exists());
 }

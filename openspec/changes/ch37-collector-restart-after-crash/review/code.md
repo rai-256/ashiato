@@ -633,8 +633,10 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 成果物: crates/collector-windows/src/stop.rs（requested_at の読み）
 - 根拠: crates/collector-windows/src/stop.rs（requested_at の読み）（re-review 6 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed D7 —— 頼みの時刻を、置き換えた後の `stop-request.json` からでなく、置き換える前の一時ファイルから読むようにした（fsutil.rs の `atomic_write_stamped`。名前を変えてもファイルの時刻は変わらない）。置き換えた直後に収集が頼みを受けて移しても時刻は読めているので、印があるかだけの判定へ戻らない。試験 atomic_write_stamped_returns_the_written_file_time（返す時刻が置き換えた後のファイルの時刻と同じ）を足した。収集が頼みを受ける隙を決まった並びで起こす試験は置けていない（窓は書き込みと読みの間の数マイクロ秒）。design D7 に書いた
 
 ## R51. 頼みの削除が NotFound になる理由を区別しない。収集が受けた以外に別の stop が消した場合も accepted になり、この stop が書いた印を消さずに残す。印を残す側に倒れるだけで害は小さい。
 - 成果物: crates/collector-windows/src/stop.rs（締め切りの accepted）
 - 根拠: crates/collector-windows/src/stop.rs（締め切りの accepted）（re-review 6 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed D7 —— 収集は受けた頼みを消さずに `stop-request.taken.json` へ移し（移せなければ前どおり消す）、`stop` は締め切りで頼みが無いとき、受けた頼みがこの頼みの時刻以後のものかを見て（`taken_since`）からだけ「受けた」と読むようにした。ほかの `stop` が消しただけなら印を消す。前の回に受けた頼みは時刻で数えない。試験 ch37_stop_clears_its_mark_when_another_stop_removed_the_request（古い受けた頼みを置き、見回りで頼みを消すだけ）を足し、`taken_since` を外すと落ちることを確かめた。R44 の試験は収集の受け方を本物の `take_stop_request` に変えた。design D7 に書いた
