@@ -86,8 +86,10 @@ struct RequestRow {
     returned: i32,
 }
 
+type RequestTuple = (String, Option<i16>, Option<Vec<i16>>, String, i32);
+
 async fn requests(w: &World, sat: &Sat) -> Vec<RequestRow> {
-    let rows: Vec<(String, Option<i16>, Option<Vec<i16>>, String, i32)> = sqlx::query_as(
+    let rows: Vec<RequestTuple> = sqlx::query_as(
         "SELECT endpoint, kind_id, kinds, result, returned FROM core.satellite_read_request
           WHERE satellite_id = $1 ORDER BY seq",
     )
@@ -394,10 +396,14 @@ async fn ch38_audit_every_used_record_is_kept_with_the_hash_of_the_records_endpo
             .map(|r| r["id"].as_str().unwrap().parse().unwrap())
             .collect();
         for (n, id) in ids.iter().enumerate() {
-            let hex = Sha256::digest(nth_record_bytes(&body, n))
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect::<String>();
+            let hex = Sha256::digest(nth_record_bytes(&body, n)).iter().fold(
+                String::new(),
+                |mut acc, b| {
+                    use std::fmt::Write as _;
+                    let _ = write!(acc, "{b:02x}");
+                    acc
+                },
+            );
             want.insert(*id, hex);
         }
     }
