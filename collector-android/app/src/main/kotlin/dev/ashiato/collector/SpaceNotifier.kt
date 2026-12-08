@@ -154,7 +154,8 @@ class SpaceNotifier(
             val fields = files.dropState.readText().trim().split(",")
             require(fields.size == DROP_STATE_FIELDS)
             val (day, total, posted) = fields
-            Dropped(LocalDate.parse(day), total.toInt(), posted == "1", alertedOnOf(fields.last(), LocalDate.parse(day)))
+            val date = LocalDate.parse(day)
+            Dropped(date, total.toInt(), posted == "1", alertedOnOf(fields.last(), date))
         }.onFailure {
             if (!stateUnreadableLogged) {
                 log(Telemetry.line("dropped_notice_state_unreadable", source = null, error = it.javaClass.simpleName))
