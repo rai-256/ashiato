@@ -118,6 +118,7 @@
 - 判定: ADDRESSED（re-review 1 @e5296e789c0c58028328c6aa02010c1b10725ef3）
 - 判定: ADDRESSED（re-review 4 @6cb8e4a686c2d5fbe6a212b961e45ea66c7a6187）
 - 判定: ADDRESSED（re-review 6 @967717d9e0b8aee30d83511ef8bf0687d6a6a014）
+- 判定: ADDRESSED（re-review 7 @eb33188033b50c1a63b0074b60f889647a9de16f）
 
 ## R7. detekt の緑は、CH33 が足した違反を baseline に入れて得ている
 - 成果物: `collector-android/config/detekt-baseline.xml` / `UndeliveredNotifier.kt` / `SpaceNotifier.kt` / `TestStorage.kt` / `Ch33UndeliveredNotifierTest.kt`
