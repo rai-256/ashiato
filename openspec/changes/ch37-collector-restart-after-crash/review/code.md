@@ -268,3 +268,24 @@
 - 結論: 申告と実測が一致（新しい指摘 0 件。tasks の `[x]` 13 項目の検証コマンドは全部 rc=0 を再現した。8.1 の訂正は壊すと落ちる）
 - 確かめた範囲: HEAD d4b15c77a で検証コマンド 24 本を全部走らせた（Linux の `cargo test` 593 本・clippy windows-gnu・自己試験）。Task 11 の分岐を 3 通り壊し、Q2・D2 の値も変えて落ちるのを確かめた。ほかに、止まった印の更新時刻の粗さを Linux と Windows（NTFS）で測る一時の試験、CI の下限の python での数え直し、8.1 の訂正を壊す試し（ci.yml の下限・試験の本数）、前回の処置で名前が挙がった試験 10 本の実在を見た
 - 見ていない範囲: 前回の直しの commit（27d58c8aa〜af4ee4913）は、検証コマンドの再実行・値の変異・試験名の実在まで（中身を読み直して壊すことはしていない）。Windows での `runtime_windows.rs` の実行（Q1 の起こし方・Q3 のタスク）、前の版の実行ファイルそのものからの更新、PR の CI（`collector-windows-runtime`・`install-windows`。PR は未作成）、タスクの 72 時間の上限、本人の PC での見え方（10.1・10.2）も見ていない
+
+## security review（8c98940..18bf737）
+
+前回の security review（8c98940..4301c26）の後に入った分（4301c26..18bf737：R9〜R15 の直し・Task 11・CI の下限の検査）を見た。前回の経路はそのまま残っているので繰り返さない。
+
+見た経路:
+- 起動の判定 → `handoff_ack_is_after`（launch.rs:144）→ 置き場の止まった印の**更新時刻**だけを読み、中身は読まない → 判定が `Start` / `MaybePreviousVersion` に分かれるだけで、外へは出ない（4: `ch37_handoff_ack_after_lockless_alive_marker_lets_the_new_one_start`・`ch37_stale_handoff_ack_does_not_hide_a_running_previous_version` ok）
+- 更新の窓 → `collector_is_running`（update_apply.rs:344）→ 置き場の生存印の JSON を `read_alive` で読み、`lock`・`at` だけで真偽を返す（3）
+- 子 → `launch-result-<id>.json` に `Starting` / `Refused{StoppedByUser}` → 親の `window_line`（launcher.rs:140）→ 窓に 1 行。どちらも固定の文言。理由に道（`C:\Users\me\x`）を入れた JSON・余分な欄を持つ `starting` は窓で「不明」になり道は出ない（4: 一時の試験 `zz_sec_probe` を走らせて消した）。id の形の検査（`parse_launch_id`）は前回のまま（4: `ch37_result_file_roundtrip_and_launch_id_is_a_plain_name` ok）
+- `Starting` を見た親 → `await_result` の締め切りを `STARTUP_WAIT`（60 秒）だけ延ばす。延ばすのは 1 回だけ（`starting` の旗。launcher.rs:244〜249）なので、同じ利用者が置き場に `Starting` を書き続けても待ちは 70+60 秒で終わる（3）
+- `stop` の頼みを読めない → `serve_stop_request`（stop.rs:68）→ ログは `telemetry::line("stop_request_unreadable", None, None, None)` で種別だけ。`anyhow` の context（道を含みうる io エラー）は捨てる（3。4: `ch37_unreadable_stop_request_does_not_end_the_collector` ok）
+- 定期起動で止めた印あり → `settle_stopped_by_user`（stop.rs:92）→ ログは `kind=stopped_by_user count=1` の固定の行（main.rs:451〜454）（3）
+- 自動起動の台本の書き直し → `refreshes_autostart_script(config_from_env, test_build)`（autostart.rs:69）→ 開発・試験の起動では利用者の台本を書き換えなくなった（入口が狭まる向き）（4: `ch37_dev_and_test_starts_do_not_refresh_the_autostart_script` を含む `cargo test autostart` は前回の code-verify で ok）
+- 試験の支え → `TasksOff` / `UserEnv`（tests/support/ch37_proc.rs:654〜748）。前回の R8 の値（`HKCU\Environment` の試験の送り先・置き場）の書き込みは残り、本物のタスクの無効化を `TasksOff` に分けただけ。`task_state` の powershell の `-Command` に入るのは試験が作ったタスク名だけ（2）
+- CI の下限の検査 → `ch37_runtime_floor.rs` は `include_str!` でリポジトリの 2 ファイルを読むだけ（3）
+- 依存・待ち受け・外への送信先: この範囲の差分に Cargo.toml / Cargo.lock・listen・新しい URL は無い（`git diff --stat 4301c26..HEAD`）（3）
+
+安全の決め手: 新しく足した読み書き（止まった印の更新時刻・生存印の `lock`・`Starting` / `StoppedByUser` の結果・読めない頼み）は、どれも**同じ利用者の置き場のファイル**からしか来ず、外（窓・ログ）へ出るのは固定の文言と自分で名付けた種別だけで、置き場の中身や io エラーの文は出ない —— 確かさ 4。`cargo test -p ashiato-collector-windows --test ch37_launch --test ch37_stop --test ch37_launcher --test ch37_schedule` が 19+7+9+4 本 ok。一時の試験 `zz_sec_probe` で、道を混ぜた結果の JSON 2 通りが窓で「不明」になり `Users` を含まないことを確かめた（実行後に消した。`git status` は前と同じ）
+見ていない範囲: Windows での `runtime_windows.rs`・`ch37_proc.rs`（`TasksOff` が殺されたときに本物のタスクを無効のまま残す間と、R8 の `HKCU\Environment` の残り）は走らせていない。前の版の実行ファイルからの実際の更新も見ていない
+
+指摘なし
