@@ -550,3 +550,43 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - kind: technical
 - 処置: rejected: 欠陥でなく、未実行のまま merge されることも無い。ci.yml:102 の windows の判定は `^crates/` の変更で true になり、collector-windows-runtime（ci.yml:327・362 で runtime_windows を直列に走らせる）がこの PR で必ず走る。merge gate（.harness2/scripts/merge_gate.sh:101 の ci_wait.py）は head の全 workflow の run を待ち、赤なら通さない。runtime_windows.rs を変えて「実行済み」にはできない。この席で利用者の PC の Windows 側で走らせると本物の前景の窓・入力・タスクスケジューラを触る（R31 の根拠のとおり本物のタスクを無効にして戻す処理を含む）ので、人間のいないこの段では走らせず、CI の windows-latest を最初の実行にする
 - 判定: ADDRESSED（re-review 5 @3e2a5579369416c815a8cb22e0bf09c6993a4122）
+
+## final review（8c98940..1a7c84b）
+
+2 回目の final review。final reviewer（superpowers:requesting-code-review の code-reviewer.md）の指摘。709b4ca..HEAD の差分は全部読み、ブランチ全体は 3 回に分けて読んだ。HEAD で `cargo test -p ashiato-collector-windows` は rc=0（lib 512・ch37_launch 19・ch37_launcher 12・ch37_runtime_floor 2・ch37_schedule 6・ch37_stop 14・st57 25・st58 16。runtime_windows は Linux なので 0 本）。`cargo clippy --target x86_64-pc-windows-gnu --all-targets -D warnings` も rc=0。Windows の実行時試験（53 本）は今も一度も走っていない（R43 のとおり CI が最初の実行になる）。判定は With fixes（R44・R45 を直し、`collector-windows-runtime`・`install-windows` が緑になることが条件）。
+
+## R44. R33 の直しは隙の一部しか塞いでいない。`stop` の締め切りの時点で、収集が頼みを受け取って止まる途中（`rt.stop()` の中の `send()`）なら「止まりませんでした」・rc=1 を出し、わざと止めた印を消す。収集はその後に止まり、10 分以内に定期起動が起こし直す
+- 成果物: crates/collector-windows/src/stop.rs
+- 根拠: stop.rs:229-252（締め切りの枝）。収集は頼みを受けた時点で `take_stop_request` が `stop-request.json` を消し、`rt.stop()` を終えてから応答を書く。runtime.rs:631-655 の `stop_at` は `mark_clean_stop` の後に `send()`（`GET /contract`。接続 10 秒・要求 30 秒の時間切れ）を呼ぶので、送り先が返事をしないと最長およそ 30 秒かかる。締め切りに収集が `send()` の中にいると、`remove_file(REQUEST)` は NotFound で無視され、見回りは「ロックあり・応答なし」で Running と読み、NotStopped と `clear_stopped_by_user` になる。R33 の「50ms の隙」とは別物で、隙の長さは `send()` の長さそのもの。design D7 の反転条件「30 秒で止まらない例が出たら延ばす」は待ちの長さの話で、印を消して起こし直される結末には触れていない（確かさ 3）
+- kind: technical
+- 提案: 締め切りで頼みのファイルが既に無かった（`remove_file` が NotFound、または前の見回りで既に消えていた）なら、収集が頼みを受けて止まる途中と読む。印を消さずに `send` の最長ぶん追加で待つか、印を残したまま別の結果にする。頼みが残っていたときだけ、今どおり NotStopped にして印を消す。この分岐を `run_stop_observing` の試験で固定する
+
+## R45. R42 の直しは、spec に無い利用者向けの結果（`EndedWithoutStopping`。窓の文「収集アプリは止める前に終わっていました（正しく止めた印がありません）…」と終了コード 0）を足した。この振る舞いは design D7（仮）にしか書かれていない
+- 成果物: crates/collector-windows/src/stop.rs / openspec/changes/ch37-collector-restart-after-crash/specs/desktop-collection/spec.md / openspec/changes/ch37-collector-restart-after-crash/design.md
+- 根拠: stop.rs:27-28,131-152,240-245、design.md:122。spec desktop-collection の stop の Requirement（spec.md:156）が決めているのは「止まったのを最長 30 秒待って『止めました』・終了コード 0」と「止まらなければ『止まりませんでした』」の 2 つだけ。3 つ目の窓の文とその終了コードは、spec の Requirement・Scenario にも docs/changes/CH37.md にも無い（grep 0 件）。観測できる振る舞いが design にだけあると、archive したときに正典の spec に残らない（確かさ 4）
+- kind: technical
+- 提案: spec の stop の Requirement に 1 文と Scenario を足す（「応答が無いままロックが外れ、正しく止めた印も無ければ、窓に…と出して終了コード 0。わざと止めた印は残す」）。またはこの結果をやめて spec どおり「止めました」に戻し、R42 は害が小さいとして rejected にする
+
+## R46. R37 の直しの注釈「（台本を読めないときは）通常の起動へ進み、そちらが理由を出す」は、定期起動では当たらない
+- 成果物: crates/collector-windows/src/schedule.rs / crates/collector-windows/src/main.rs
+- 根拠: schedule.rs:171-174、main.rs:196-197。`scheduled_idle` が None を返した後、`Config::from_launch` は同じ `read_startup_script` で Err になり、`init_logging` より前に `?` で終わる。理由は窓を持たない conhost（`--headless`）の stderr にしか出ず、ログに残らない。どの起動でも収集できない場面なので、振る舞いは直す前と同じで害は無い（確かさ 4）
+- kind: technical
+- 提案: 注釈を実際に合わせて直す。または、定期起動の枝で読めなかったことをログに 1 行残す
+
+## R47. Task 7 F1 が未処置のまま、R にも載っていない。@restart の後、起こした側の窓の中で新しい番号が現れても `restart_used` が 1 にならないので、窓の後に予期しない番号の入れ替わりが 1 回起きても数えられない
+- 成果物: tools/release/soak-install.sh
+- 根拠: soak-install.sh:262-285。置き終わりの検査は、実地では自己試験より 1 回ぶん緩い（確かさ 4）
+- kind: technical
+- 提案: 窓の中で新しい番号が現れたら `restart_used=1` にし、窓の後の入れ替わりを数えるようにする。自己試験に「窓の後の入れ替わり 1 回で落ちる」場合を足す
+
+## R48. stop.rs:233 の注釈「ロックが外れただけのときは頼みを残す」は、締め切りの回では成り立たない
+- 成果物: crates/collector-windows/src/stop.rs
+- 根拠: stop.rs:233-235。R33 の並べ替えで、締め切りの回は先に頼みを消す。実害は無い（確かさ 4）
+- kind: technical
+- 提案: 注釈を「締め切りの回を除き」と条件付きに直す
+
+## R49. `EndedWithoutStopping` を判定する `has_clean_stop` が、前の回の `clean-stop.txt` を今回の印と読むことがある
+- 成果物: crates/collector-windows/src/stop.rs
+- 根拠: stop.rs:242。収集はロックを取ってから `start_at` で `clean-stop.txt` を消すまで（Zone・除外・Runtime の組み立て）、前の回の印を残している。その間に `stop` の頼みが来て立ち上げに失敗して終わると、前の回の印のせいで「止めました」と出る。誤るのは窓の文だけで、印と終了コードは同じ（確かさ 2）
+- kind: technical
+- 提案: R45 で結果を残す場合だけ扱う。収集がロックを取った直後に前の回の印を消すか、`clean-stop.txt` に回の番号を書いて照合する
