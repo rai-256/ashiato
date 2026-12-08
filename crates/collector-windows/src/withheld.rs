@@ -87,3 +87,50 @@ impl WithheldMemory {
 fn unwritable_line() -> String {
     telemetry::line("withheld_state_unwritable", None, None, None)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dir() -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .prefix("ashiato-withheld-")
+            .tempdir()
+            .unwrap()
+    }
+
+    fn open(d: &std::path::Path) -> (WithheldMemory, Vec<String>) {
+        let mut logs = Vec::new();
+        let m = WithheldMemory::open(d, &mut |l| logs.push(l));
+        (m, logs)
+    }
+
+    #[test]
+    fn ch35_pc_hb_update_writes_marks_and_drops_sent_records() {
+        let d = dir();
+        let (mut m, _) = open(d.path());
+        let (a, b) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        let mut log = |_: String| {};
+        m.update(&[a, b], &HashSet::from([a, b]), &mut log);
+        let (m2, _) = open(d.path());
+        assert_eq!(m2.withheld(&[]), HashSet::from([a, b]));
+        // b は送れて未送信から無くなり、印も外れた → 覚えから消える
+        m.update(&[a], &HashSet::from([a]), &mut log);
+        let (m3, _) = open(d.path());
+        assert_eq!(m3.withheld(&[]), HashSet::from([a]));
+    }
+
+    #[test]
+    fn ch35_pc_hb_update_logs_when_unwritable_and_keeps_in_memory() {
+        let d = dir();
+        // 置き換え先が空でないフォルダだと書けない
+        let blocked = d.path().join("withheld.json");
+        std::fs::create_dir_all(blocked.join("x")).unwrap();
+        let (mut m, _) = open(d.path());
+        let a = uuid::Uuid::new_v4();
+        let mut logs = Vec::new();
+        m.update(&[a], &HashSet::from([a]), &mut |l| logs.push(l));
+        assert!(logs.iter().any(|l| l.contains("withheld_state_unwritable")));
+        assert_eq!(m.withheld(&[]), HashSet::from([a]));
+    }
+}

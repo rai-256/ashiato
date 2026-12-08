@@ -3308,6 +3308,27 @@ mod tests {
         assert_eq!(toasts.too_large.lock().unwrap().len(), 1);
     }
 
+    // Scenario: 起動し直した後も、通知を出せなかった送らない印の記録は PC の生存信号の時刻に入らない
+    #[test]
+    fn ch35_pc_hb_send_cycle_writes_withheld_memory_without_notice() {
+        let (cfg, _tmp) = cfg();
+        let transport = Ch34Stuck;
+        let toasts = Arc::new(Ch34Toasts::default());
+        let (mut rt, id) = ch34_rt_with_huge_row(&cfg, &transport, &toasts);
+        rt.too_large_notice = None; // 知らせ係なし
+        rt.send_at(t(410));
+        let path = cfg.state_dir.join("withheld.json");
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains(&id.to_string()));
+        // 未送信から無くなった後の周期で、覚えから外れる
+        rt.events.remove(&[id]).unwrap();
+        rt.send_at(t(420));
+        assert!(!std::fs::read_to_string(&path)
+            .unwrap()
+            .contains(&id.to_string()));
+    }
+
     /// 生存信号の送る係が送らない印を付けた行も、契機ごとにログに 1 行残る（中身は出ない。review/code.md R9）
     #[test]
     fn ch34_notice_runtime_logs_withheld_heartbeats() {
