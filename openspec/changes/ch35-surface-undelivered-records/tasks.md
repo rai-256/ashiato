@@ -102,13 +102,13 @@ Windows の実行時テスト（`tests/runtime_windows.rs`）は Windows でし�
 
 `crates/collector-windows/src/unsent_notice.rs`（新規。純粋な `decide` と覚えの読み書き）・`runtime.rs`（送る周期の最後で決める・直近の失敗の答えを覚える）・`toast.rs`（札 `unsent`）・`sender.rs`（失敗の答えの種類を返す）。試験は `unsent_notice.rs` と `runtime.rs` の `#[cfg(test)]`（`ch35_unsent_`。偽の送り先は既存の `st56_runtime` の試験の土台と同じ形）。design D6（仮）・D7（仮）・D11（仮）・D16・D17。
 
-- [ ] 7.1 `decide` と覚えを書き、D6 の表を純粋な試験で固定する（`UNSENT_NOTICE_AFTER` を名指し）。
+- [x] 7.1 `decide` と覚えを書き、D6 の表を純粋な試験で固定する（`UNSENT_NOTICE_AFTER` を名指し）。
   Scenario: `送れない状態が続くと 24 時間ごとに出し直す` / `送れると通知が黙って消える` / `送り先の確認待ちの間は送れない通知を出さない` / `契約の版で手元に残している間は送れない通知を出さない` / `401 で断られている間は送れない通知を出さない` / `出し直しの数えは再起動をまたいで続く` / `送れない通知に記録の中身が載らない`。
   検証: `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch35_unsent_decide_ && test "$(cargo test -p ashiato-collector-windows --lib ch35_unsent_decide_ -- --list 2>/dev/null | grep -c ": test$")" -ge 7'` rc=0（`-- --list` で 7 本以上）
-- [ ] 7.2 送る周期に組み込み、偽の送り先で通しで確かめる（記録の送信に 413・生存信号に 200 を返す送り先、接続を拒む送り先、400 を返す送り先、200 件だけ受け付ける送り先）。最も古い未送信は 6.1 と同じ `oldest_enqueued`（送らない印と外す記録の覚えを外す）で決め、送らない印の付いた記録 1 件だけを送り直した要求の答えを理由に使わず「試した」にも数えない（D6（仮）・D17）。
+- [x] 7.2 送る周期に組み込み、偽の送り先で通しで確かめる（記録の送信に 413・生存信号に 200 を返す送り先、接続を拒む送り先、400 を返す送り先、200 件だけ受け付ける送り先）。最も古い未送信は 6.1 と同じ `oldest_enqueued`（送らない印と外す記録の覚えを外す）で決め、送らない印の付いた記録 1 件だけを送り直した要求の答えを理由に使わず「試した」にも数えない（D6（仮）・D17）。
   Scenario: `413 が続き生存信号は届く送り先で、6 時間を超えると通知が 1 回出る` / `届かない送り先では理由が「サーバに届きません」になる` / `1 件ごとに断られ続けると理由が「サーバに断られています」になる` / `1 束だけ通っても先頭が詰まったままなら数えを戻さない` / `積んだ時刻の控えの無い行は古さに数えない` / `起こした直後は送りを試してから数える` / `送り先の確認待ちに入ると出ていた送れない通知が消える` / `積んだ時刻がいまより後の行はいまの時刻として数える` / `送らない印の付いた記録だけが古くても、送れない通知は出ない` / `送らない印の付いた記録があっても、ほかの記録が送れなければ送れない通知が出る` / `起動し直した後も、大きすぎて送れないと知らせた記録は古さに数えない` / `送らない印の付いた記録だけを送り直した答えは、送れない通知の理由にならない` / `長く眠った後に印の記録だけを送り直しても、送りを試したことにしない`。
   検証: `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch35_unsent_runtime_ && test "$(cargo test -p ashiato-collector-windows --lib ch35_unsent_runtime_ -- --list 2>/dev/null | grep -c ": test$")" -ge 13'` rc=0（`-- --list` で 13 本以上）
-- [ ] 7.3 既にある通知が変わらない（設定直後の「届かない」・401・送り先の確認待ち・契約待ち）。
+- [x] 7.3 既にある通知が変わらない（設定直後の「届かない」・401・送り先の確認待ち・契約待ち）。
   検証: `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib st56_gate_ && test "$(cargo test -p ashiato-collector-windows --lib st56_gate_ -- --list 2>/dev/null | grep -c ": test$")" -ge 16'` rc=0（`-- --list` で 16 本以上） / `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib st50_ && test "$(cargo test -p ashiato-collector-windows --lib st50_ -- --list 2>/dev/null | grep -c ": test$")" -ge 36'` rc=0（`-- --list` で 36 本以上）
 
 ## Task 8: PC の途切れの通知の理由の文面と、自分のソースの除外
