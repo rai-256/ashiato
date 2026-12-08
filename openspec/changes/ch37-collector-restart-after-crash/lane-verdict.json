@@ -1,0 +1,62 @@
+{
+ "lane": "normal",
+ "reason": "none",
+ "declared": {
+  "reason": "none",
+  "paths": [
+   "crates/collector-windows/src/main.rs",
+   "crates/collector-windows/src/marker.rs",
+   "crates/collector-windows/src/**",
+   "crates/collector-windows/tests/runtime_windows.rs",
+   "crates/collector-windows/Cargo.toml",
+   "Cargo.lock",
+   "crates/installer/**",
+   "tools/release/**",
+   "openspec/specs/distribution/spec.md"
+  ],
+  "why": "振る舞いを変える。正典 distribution は二重起動の防ぎを『印が 150 秒より新しければ何もせずに終わる』と定めており（Requirement「置く段は、PC の収集アプリを設定せずに置き…」とその Scenario）、いまの動きは仕様どおりで不具合ではない。依頼は検査の基準をプロセスの生死へ変え、断るときの通知・コンソールの窓を出さない形・止まった後に戻す道（タスクスケジューラか通知）を足すもので、正典の MODIFIED と、窓の出し方・戻す道の選び方という決めることがある。インストーラや配布の台本にも触れうる"
+ },
+ "at": "2026-12-05T10:49:07+00:00",
+ "config": "tools/lanes.json",
+ "entry": {
+  "ok": false,
+  "why": [
+   "申告が「当たらない」（振る舞いを変える。正典 distribution は二重起動の防ぎを『印が 150 秒より新しければ何もせずに終わる』と定めており（Requirement「置く段は、PC の収集アプリを設定せずに置き…」とその Scenario）、いまの動きは仕様どおりで不具合ではない。依頼は検査の基準をプロセスの生死へ変え、断るときの通知・コンソールの窓を出さない形・止まった後に戻す道（タスクスケジューラか通知）を足すもので、正典の MODIFIED と、窓の出し方・戻す道の選び方という決めることがある。インストーラや配布の台本にも触れうる）"
+  ],
+  "paths": [
+   "crates/collector-windows/src/main.rs",
+   "crates/collector-windows/src/marker.rs",
+   "crates/collector-windows/src/**",
+   "crates/collector-windows/tests/runtime_windows.rs",
+   "crates/collector-windows/Cargo.toml",
+   "Cargo.lock",
+   "crates/installer/**",
+   "tools/release/**",
+   "openspec/specs/distribution/spec.md"
+  ],
+  "classes": [
+   "collector",
+   "deps",
+   "risky",
+   "server",
+   "tests"
+  ],
+  "code": [
+   "crates/collector-windows/src/main.rs",
+   "crates/collector-windows/src/marker.rs",
+   "crates/collector-windows/src/**",
+   "crates/collector-windows/Cargo.toml",
+   "Cargo.lock",
+   "crates/installer/**",
+   "tools/release/**",
+   "openspec/specs/distribution/spec.md"
+  ]
+ },
+ "promoted": {
+  "stage": "entry",
+  "why": [
+   "申告が「当たらない」（振る舞いを変える。正典 distribution は二重起動の防ぎを『印が 150 秒より新しければ何もせずに終わる』と定めており（Requirement「置く段は、PC の収集アプリを設定せずに置き…」とその Scenario）、いまの動きは仕様どおりで不具合ではない。依頼は検査の基準をプロセスの生死へ変え、断るときの通知・コンソールの窓を出さない形・止まった後に戻す道（タスクスケジューラか通知）を足すもので、正典の MODIFIED と、窓の出し方・戻す道の選び方という決めることがある。インストーラや配布の台本にも触れうる）"
+  ],
+  "at": "2026-12-05T10:49:07+00:00"
+ }
+}

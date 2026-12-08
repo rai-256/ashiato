@@ -365,7 +365,7 @@ async fn st50_header_original_426() {
     std::fs::create_dir_all(&root).unwrap();
     let app = App::for_test(testdb::pool().await, TOKEN)
         .with_contract_version(2)
-        .with_media(MediaConfig::with_dir(root.clone()));
+        .with_media(MediaConfig::with_dir(root.clone()).with_free_probe(|_| Some(1 << 40)));
     let bytes = unique_bytes("st50-original");
     let sha = sha_of(&bytes);
     let uri = format!("/media/originals/{sha}?user_id={}", testdb::user());
@@ -397,7 +397,7 @@ async fn st50_header_original_head_426() {
     std::fs::create_dir_all(&root).unwrap();
     let app = App::for_test(testdb::pool().await, TOKEN)
         .with_contract_version(2)
-        .with_media(MediaConfig::with_dir(root));
+        .with_media(MediaConfig::with_dir(root).with_free_probe(|_| Some(1 << 40)));
     let sha = sha_of(&unique_bytes("st50-head"));
     let uri = format!("/media/originals/{sha}?user_id={}", testdb::user());
     let (status, body) = send(&app, Method::HEAD, &uri, Some("3"), None, None).await;

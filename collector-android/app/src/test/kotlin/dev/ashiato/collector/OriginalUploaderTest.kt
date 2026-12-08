@@ -36,19 +36,19 @@ class OriginalUploaderTest {
         assertEquals(listOf(onDevice.size.toLong()), h.transport.lengths)
     }
 
-    // Scenario: 動画を撮るとメタだけが入り原本は送られない
+    // Scenario: 動画を撮ると、原本が D-02 に入る
     @Test
-    fun a_video_leaves_only_its_record_and_the_original_is_never_sent() {
+    fun a_video_reaches_the_original_store_byte_for_byte() {
         val h = OriginalHarness(tmp.newFolder())
         h.env.listing.putVideo(PRIMARY, 1, "DCIM/Camera/", "VID_1.mp4", "moving pictures")
         h.scan()
         assertEquals(1, h.env.photos().size)
-        assertEquals(0, h.env.originals.all().size)
+        assertEquals(MEDIA_VIDEO_SOURCE, h.env.originals.all().single().source)
         h.acceptRecords()
-        h.uploader.run()
-        assertTrue(h.transport.heads.isEmpty())
-        assertTrue(h.transport.puts.isEmpty())
-        assertEquals(0, h.source.opens)
+        assertEquals(1, h.uploader.run())
+        val onDevice = h.env.listing.contents.getValue(PRIMARY to 1L)
+        assertArrayEquals(onDevice, h.transport.stored.getValue(sha256Of(onDevice)))
+        assertEquals(0, h.env.originals.all().size)
     }
 
     // Scenario: 原本は形式を変えずに送られる

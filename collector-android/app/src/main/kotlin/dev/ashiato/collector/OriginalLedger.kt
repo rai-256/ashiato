@@ -64,7 +64,7 @@ data class OriginalEntry(
 /**
  * 原本の送り待ちの台帳（`media/originals.jsonl`。design D8）。
  *
- * - 画像の記録を未送信に積む前に `awaiting_record`、送信の結果で受理（重複を含む）と分かったら `ready`
+ * - 画像・動画の記録を未送信に積む前に `awaiting_record`、送信の結果で受理（重複を含む）と分かったら `ready`
  * - **`Retention` の対象にしない** —— 記録の置き場とは別のファイルで、保持の上限をかけるコードがここを見ない
  * - **足す（[queue]）は 1 行の追記**、それ以外（`ready`・消す・409 の時刻）は全体を書いてから差し替える
  *   （途中で落ちても前の版が残る）。書けなければメモリの変更を戻す。読み込みは後の行が勝つので、
@@ -321,7 +321,7 @@ interface SendListener<T> {
  * - 記録が未送信の上限で破棄された（`Retention`）→ 行を消して `record_dropped`
  * - 記録が恒久的に断られた（`Sender`）→ 行を消して `record_rejected`
  *
- * 動画と、画像でも記録の種類が違うもの（消えた事実）は行を持たないので何もしない。
+ * 画像でも記録の種類が違うもの（消えた事実）は行を持たないので何もしない。
  * 破棄・拒否は**行がその記録に付いているとき**だけ（記録だけを送り直した新しい版が生きていれば、行はそちらに付け替わっている）。
  */
 class OriginalRecordLink(
@@ -376,11 +376,10 @@ class OriginalRecordLink(
         return rows.isEmpty() || ledger.removeAll(rows.map { it.sha256 })
     }
 
-    /** 画像の記録の内容ハッシュ。動画・消えた事実など、原本を持たない記録は null */
+    /** 原本を持つ記録（画像・動画）の内容ハッシュ。消えた事実など、原本を持たない記録は null */
     private fun imageSha(item: IngestRequest): String? {
         val isMedia = item.payload["kind"]?.jsonPrimitive?.content == "media"
-        val isImageRecord = isMedia && item.logicalSource != MEDIA_VIDEO_SOURCE
-        return if (isImageRecord) item.payload["sha256"]?.jsonPrimitive?.content else null
+        return if (isMedia) item.payload["sha256"]?.jsonPrimitive?.content else null
     }
 }
 

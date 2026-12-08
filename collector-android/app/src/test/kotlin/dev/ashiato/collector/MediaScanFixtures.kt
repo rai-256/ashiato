@@ -62,8 +62,10 @@ class FakeMediaListing : MediaListing {
     fun put(volume: String, id: Long, path: String, name: String, body: String) =
         write(volume, id, Stored(path, name, body), bump = true)
 
-    fun putVideo(volume: String, id: Long, path: String, name: String, body: String) =
-        write(volume, id, Stored(path, name, body, MediaKind.VIDEO), bump = true)
+    /** [size] を渡すと、一覧の大きさ（`_size`）だけをその値にする（本文は小さいまま。1 GiB 超えの動画を作らない） */
+    @Suppress("LongParameterList") // put と同じ並びに大きさだけ足す
+    fun putVideo(volume: String, id: Long, path: String, name: String, body: String, size: Long? = null) =
+        write(volume, id, Stored(path, name, body, MediaKind.VIDEO, size = size), bump = true)
 
     private class Stored(
         val path: String,
@@ -71,6 +73,7 @@ class FakeMediaListing : MediaListing {
         val body: String,
         val kind: MediaKind = MediaKind.IMAGE,
         val trashed: Boolean = false,
+        val size: Long? = null,
     )
 
     private fun write(volume: String, id: Long, stored: Stored, bump: Boolean) {
@@ -81,7 +84,7 @@ class FakeMediaListing : MediaListing {
             "_id" to id.toString(),
             "relative_path" to stored.path,
             "_display_name" to stored.name,
-            "_size" to stored.body.length.toString(),
+            "_size" to (stored.size ?: stored.body.length.toLong()).toString(),
             "is_trashed" to if (stored.trashed) "1" else "0",
             "date_modified" to gen.toString(),
             "generation_modified" to gen.toString(),
@@ -92,7 +95,7 @@ class FakeMediaListing : MediaListing {
             dateTakenMs = null,
             dateAddedSec = dateAddedSec,
             mimeType = if (stored.kind == MediaKind.VIDEO) "video/mp4" else "image/jpeg",
-            sizeBytes = stored.body.length.toLong(),
+            sizeBytes = stored.size ?: stored.body.length.toLong(),
             width = 10,
             height = 10,
             relativePath = stored.path,
@@ -225,6 +228,12 @@ class MediaScanEnv(
     var location = true
     private var ids = 0
 
+    /** 原本の欠けの報告の口（無ければ報告しない） */
+    var missing: OriginalMissingReporter? = null
+
+    /** 1 GiB を超える動画の行を積んだ走査の後に呼ばれた回数（CH30 D16 の手元の契機） */
+    var largeVideoCalls = 0
+
     fun newScanner() = MediaScanner(
         listing = listing,
         files = files,
@@ -239,6 +248,8 @@ class MediaScanEnv(
             newId = { "r${ids++}" },
         ),
         log = { lines += it },
+        missing = missing,
+        onLargeVideoQueued = { largeVideoCalls++ },
     )
 
     var scanner: MediaScanner = newScanner()

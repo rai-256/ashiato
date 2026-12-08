@@ -55,6 +55,8 @@ mod authored_rule_tests;
 /// 拠点内の毎日と毎週のバックアップ（ST30）。
 pub mod backup;
 #[cfg(test)]
+mod ch30_tests;
+#[cfg(test)]
 mod ch34_tests;
 #[cfg(test)]
 mod clock_tests;
@@ -339,6 +341,8 @@ pub mod stay_store;
 /// 滞在の移行・作り直し・読み出し（ST16）。
 #[cfg(test)]
 mod stay_tests;
+/// 原本とバックアップの置き場のドライブの空きの記録・見込み・レベル（CH30 D7（仮）・D8（仮））。
+pub mod storage_watch;
 #[cfg(test)]
 pub mod testdb;
 /// 試験の足場の繋ぎ先（回の database）を本物の DB で見る（CH04）。
@@ -652,6 +656,8 @@ pub struct App {
     exports: export::ExportJobs,
     /// 原本の置き場 D-02 の設定（ST09 / design D10）。
     media: media::MediaConfig,
+    /// 原本とバックアップのドライブの空きの監視の設定（CH30 D7（仮））。測らない設定なら `None`。
+    storage_watch: Option<storage_watch::WatchConfig>,
     /// 状態の口が読むバックアップの置き場の設定（ST30 / design D28（仮））。設定を読めなければ `None`。
     backup: Option<backup::run::BackupConfig>,
     /// S-01 が受け付ける契約の版（ST50 / design D4）。本番は定数のまま。設定や環境変数では変えられない。
@@ -710,6 +716,7 @@ impl App {
             export: export::ExportConfig::from_env(),
             exports: export::ExportJobs::default(),
             media: media::MediaConfig::none(),
+            storage_watch: None,
             backup: None,
             contract_version: contract_version::CONTRACT_VERSION,
             satellite_versions: satellite_api::ApiVersions::embedded(),
@@ -751,6 +758,20 @@ impl App {
     /// 原本の置き場を差し替えた複製（起動の環境変数と試験）。
     pub fn with_media(self, media: media::MediaConfig) -> Self {
         Self { media, ..self }
+    }
+
+    /// 空きの監視の設定を差し替えた複製（`GET /media/storage` が測る先と記録の場所。起動の環境変数と試験）。
+    pub fn with_storage_watch(self, storage_watch: Option<storage_watch::WatchConfig>) -> Self {
+        Self {
+            storage_watch,
+            ..self
+        }
+    }
+
+    /// 原本の受け取りを空きの下限で断っている状態（断り始めた時刻と断った回数。実行中だけ。CH30 D5（仮））。
+    /// 断っている間は読むときにも空きを確かめ、戻っていれば断っている状態を終える（code.md R18）。
+    pub fn media_storage_low(&self) -> media::StorageLow {
+        self.media.storage_low_at(self.now())
     }
 
     /// 状態の口が読むバックアップの設定を差し替えた複製（起動の環境変数と試験）。
@@ -4754,6 +4775,7 @@ fn api_router(app: App) -> Router {
         .route("/drops", post(drops::drops_post_route))
         .route("/media/missing", post(media_missing::missing_post_route))
         .route("/media/summary", get(media_summary::summary_get))
+        .route("/media/storage", get(storage_watch::storage_get))
         // この経路だけ本文の上限が 1 GiB（ほかの経路の 2 MB は変えない。design D10）
         .route(
             "/media/originals/{sha256}",
@@ -5117,6 +5139,7 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
             "原本の置き場を用意できない"
         );
     }
+    let media_dir = media.dir().map(std::path::Path::to_path_buf);
     let state = if service_mode {
         App::with_login(
             pool,
@@ -5165,8 +5188,17 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         std::sync::Arc::new(chrono::Utc::now),
     ));
     // 状態の口は切っていても読める。設定を読めないことは `backup::start` がログに残す
-    let state =
-        state.with_backup(backup::run::BackupConfig::from_values(server_channel, &settings).ok());
+    let backup_config = backup::run::BackupConfig::from_values(server_channel, &settings);
+    // 原本とバックアップの置き場のドライブの空きを、起動時と 1 日 1 回測って残す（CH30 D7（仮））
+    let watch = storage_watch::from_settings(server_channel, &settings, media_dir, &backup_config);
+    let backup_config = backup_config.ok();
+    if let Some(watch) = &watch {
+        drop(storage_watch::spawn(
+            watch.clone(),
+            std::sync::Arc::new(chrono::Utc::now),
+        ));
+    }
+    let state = state.with_backup(backup_config).with_storage_watch(watch);
     let mut app = router(state);
 
     // 未捕捉の異常がログに出ることを確かめるための経路。
@@ -5233,6 +5265,7 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         media::head_original,
         media_missing::missing_post,
         media_summary::summary_get,
+        storage_watch::storage_get,
         events,
         coverage_get,
         achievement_get,
@@ -5302,6 +5335,13 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         media_summary::CountBytes,
         media_summary::MissingByReason,
         media_summary::StorageErrorView,
+        storage_watch::MediaStorage,
+        storage_watch::DriveView,
+        storage_watch::LineView,
+        storage_watch::RefusingView,
+        storage_watch::TooLargeVideos,
+        storage_watch::TooLargeVideo,
+        storage_watch::Level,
         coverage::SourceCoverage,
         coverage::DayCell,
         coverage::Interval,

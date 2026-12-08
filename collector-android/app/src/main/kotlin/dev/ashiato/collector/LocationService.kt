@@ -103,7 +103,7 @@ open class LocationService : Service() {
     private lateinit var originalPipeline: OriginalPipeline
 
     /** 原本の送り手の糸。**記録の送信の糸とは別**（数 GB を送る間、生存信号と破棄の報告を止めない）。使われるまで作らない */
-    private val originalThread: ExecutorService by lazy { Executors.newSingleThreadExecutor() }
+    private val originalThread: ExecutorService by lazy { newOriginalExecutor() }
     private lateinit var ageClock: AgeClock
     private lateinit var ledger: DropLedger
     private var replacedStart = false
@@ -157,6 +157,7 @@ open class LocationService : Service() {
     private lateinit var deviceId: String
 
     /** 途切れの問い合わせ（ST14）。**位置の生存信号の契機だけ**が呼ぶ。最初に使うまで作らない */
+    private val outageExecutor: ExecutorService by lazy { newOutageExecutor() }
     private val outagePoller: OutagePoller by lazy {
         OutagePoller(
             query = newOutageQuery(),
@@ -164,10 +165,33 @@ open class LocationService : Service() {
             notifier = OutageNotifier(this) { Log.w(TAG, it) },
             deviceId = { deviceId },
             log = { Log.w(TAG, it) },
-            executor = newOutageExecutor(),
+            executor = outageExecutor,
             canQuery = { destinationGate.maySend },
             onOutcome = setupNotifier::observe,
         )
+    }
+
+    /**
+     * 自宅への保存の問い合わせ（CH30 / design D9（仮）・D16）。途切れの問い合わせと**同じ契機・同じ単一スレッドの executor**。
+     * もう 1 つの契機は、`too_large` の `c01-video` の欠けの報告が受け取られた送信の回の直後（[TooLargeVideoReportListener]）。
+     */
+    private val storagePoller: StoragePoller by lazy {
+        StoragePoller(
+            query = newStorageQuery(),
+            storageNotice = StorageNotice(getSharedPreferences(StorageNotice.PREFS, MODE_PRIVATE)),
+            unsavedNotice = UnsavedVideoNotice(getSharedPreferences(UnsavedVideoNotice.PREFS, MODE_PRIVATE)),
+            notifier = StorageNotifier(this) { Log.w(TAG, it) },
+            log = { Log.w(TAG, it) },
+            executor = outageExecutor,
+            canQuery = { destinationGate.maySend },
+            onOutcome = setupNotifier::observe,
+            localCount = localUnsavedVideos::count,
+        )
+    }
+
+    /** 手元で数える、サーバの件数にまだ入っていない送れない大きい動画（D16・D19（仮））。原本の置き場を開いた後に使う */
+    private val localUnsavedVideos: LocalUnsavedVideos by lazy {
+        LocalUnsavedVideos(mediaStore.originals, originalPipeline.missingOutbox)
     }
     private var flusher: FlushScheduler? = null
 
@@ -316,6 +340,38 @@ open class LocationService : Service() {
         return OutageQuery { id -> get(outageQueryString(id, Config.userId)) }
     }
 
+    /** 自宅への保存の問い合わせ（`GET /media/storage?user_id=`）。差し替えるのは [newStorageGet] だけ。 */
+    private fun newStorageQuery(): StorageQuery {
+        val get = newStorageGet()
+        return StorageQuery { get(storageQueryString(Config.userId)) }
+    }
+
+    /** `GET /media/storage` に問い合わせの文字列を付けて打つ口。**試験だけが差し替える**。 */
+    protected open fun newStorageGet(): (String) -> Outcome =
+        HttpTransport({ Config.baseUrl }, { Config.apiToken }, "/media/storage")::get
+
+    /**
+     * S-01 が動画の原本を受け取るかの軽い問い合わせ（D13（仮）。code.md R20）。動画を受け取る S-01 だけが `GET /media/storage` を持つので、
+     * 2xx なら受け取る、404 なら受け取らない（この change より前の S-01）、それ以外は分からない
+     */
+    private fun newVideoProbe(): () -> Boolean? {
+        val get = newVideoProbeGet()
+        return {
+            when (val outcome = get(storageQueryString(Config.userId))) {
+                is Outcome.Responded -> when (outcome.status) {
+                    in java.net.HttpURLConnection.HTTP_OK until java.net.HttpURLConnection.HTTP_MULT_CHOICE -> true
+                    java.net.HttpURLConnection.HTTP_NOT_FOUND -> false
+                    else -> null
+                }
+                else -> null
+            }
+        }
+    }
+
+    /** 動画を受け取るかの問い合わせを打つ口（`GET /media/storage`。空きの通知の問い合わせとは別に数える）。**試験だけが差し替える**。 */
+    protected open fun newVideoProbeGet(): (String) -> Outcome =
+        HttpTransport({ Config.baseUrl }, { Config.apiToken }, "/media/storage")::get
+
     /** `GET /outages` に問い合わせの文字列を付けて打つ口。**試験だけが差し替える**。 */
     protected open fun newOutageGet(): (String) -> Outcome =
         HttpTransport({ Config.baseUrl }, { Config.apiToken }, "/outages")::get
@@ -324,7 +380,10 @@ open class LocationService : Service() {
     protected open fun newContractGet(): () -> Outcome =
         HttpTransport({ Config.baseUrl }, { Config.apiToken }, "/contract")::get
 
-    /** 問い合わせ → 決め方 → 通知 → 覚えを直列にする糸（1 本）。同上。 */
+    /** 原本の送り手を回す糸（送る契機の糸とは別）。試験はその場で回す */
+    protected open fun newOriginalExecutor(): ExecutorService = Executors.newSingleThreadExecutor()
+
+    /** 問い合わせ → 決め方 → 通知 → 覚えを直列にする糸（1 本）。**試験だけが差し替える**。 */
     protected open fun newOutageExecutor(): ExecutorService = Executors.newSingleThreadExecutor()
 
     /** 送信の刻み。同上。1 本の糸で回す —— 送信が重なると同じ記録を 2 回送る。 */
@@ -748,6 +807,9 @@ open class LocationService : Service() {
                         newId = newId,
                     ),
                     log = { Log.i(TAG, it) },
+                    missing = originalPipeline.reporter,
+                    // 上限を超える動画を送り待ちに積んだら、通信せずに手元の件数で通知を決める（D16）
+                    onLargeVideoQueued = storagePoller::pollLocal,
                 )
                 MediaScanDriver(scanner, newMediaTimer(), onOutcome = onOutcome)
             },
@@ -1202,6 +1264,10 @@ open class LocationService : Service() {
             { Log.i(TAG, it) },
             setupNotifier::observe,
         )
+        // 送れない大きい動画の欠けの報告が受け取られた回の直後に、件数を 1 回読む（design D16）
+        missingSender.listener = TooLargeVideoReportListener { reports ->
+            storagePoller.reportAccepted(reports.size) { localUnsavedVideos.markCounted(reports.map { it.id }) }
+        }
         val uploader = originalPipeline.uploader(
             newOriginalSource(),
             newOriginalTransport(),
@@ -1209,6 +1275,7 @@ open class LocationService : Service() {
                 access = { readMediaPermissions().forScanner() },
                 unmetered = ::readUnmetered,
                 now = { Instant.now() },
+                videosAccepted = newVideoProbe(),
             ),
             log = { Log.i(TAG, it) },
             canSend = { destinationGate.maySend },
@@ -1300,7 +1367,10 @@ open class LocationService : Service() {
             runCatching { emitter.emit() }.onFailure {
                 Log.w(TAG, Telemetry.line("heartbeat_crashed", source = null, error = it.javaClass.simpleName))
             }
-            if (isLocation) outagePoller.poll()
+            if (isLocation) {
+                outagePoller.poll()
+                storagePoller.poll()
+            }
             // **登録簿の想定間隔に合わせる**（tasks 7.1 / 本人の決定 C8）。ずらすと正常な運用が途絶に見える
             running.beater = newHeartbeatScheduler(running.cadence.logicalSource).also { scheduler ->
                 scheduler.every(running.cadence.heartbeatIntervalMs) {
@@ -1308,6 +1378,7 @@ open class LocationService : Service() {
                     if (isLocation) runCatching { updateChecker.check() }
                     if (isLocation) {
                         outagePoller.poll()
+                        storagePoller.poll()
                         // 健康データの権限の 6 時間ごとの見直し（ST11 / design D9）。生存信号は送らない。
                         // **生存信号の糸では回さない**（review/code.md R3）—— Health Connect の問い合わせが返らないと、
                         // 位置の生存信号と途切れの問い合わせが同じ糸で止まり、稼働状況に途絶として出る。
@@ -1411,6 +1482,7 @@ open class LocationService : Service() {
 
     override fun onDestroy() {
         outagePoller.shutdown()
+        storagePoller.shutdown()
         if (::mediaCapture.isInitialized) mediaCapture.close()
         if (::sources.isInitialized) {
             for (running in sources) {

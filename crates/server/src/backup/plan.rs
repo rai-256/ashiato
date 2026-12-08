@@ -28,10 +28,8 @@ const CLOCK_AHEAD_LIMIT: TimeDelta = TimeDelta::days(2);
 const KEPT_JUMP_SPAN: TimeDelta = TimeDelta::days(1);
 /// 1 GB（Windows の表示と同じ 1024 の 3 乗）。
 pub const GIB: u64 = 1024 * 1024 * 1024;
-/// 余白の下限（D22（仮））。
-const MIN_MARGIN_BYTES: u64 = 20 * GIB;
-/// 余白はドライブの大きさのこの分の 1 と、下限の大きい方（D22（仮））。
-const MARGIN_DRIVE_DIVISOR: u64 = 10;
+/// 余白。ドライブの大きさに依らない固定の 20 GiB（CH30 D6（仮））。
+pub const MARGIN_BYTES: u64 = 20 * GIB;
 /// 組の名前の時刻の形（UTC）。
 const STAMP_FORMAT: &str = "%Y%m%dT%H%M%SZ";
 /// 既定の置き場の組の目録に書く、置き場の印（D36（仮））。
@@ -654,12 +652,11 @@ pub fn estimate_bytes(
     }
 }
 
-/// 見込みの分を写した後も、置き場のドライブに余白（大きさの 10 % と 20 GB の大きい方）が残るか。
-pub fn has_room(drive_bytes: u64, free_bytes: u64, estimate: u64) -> bool {
-    let margin = (drive_bytes / MARGIN_DRIVE_DIVISOR).max(MIN_MARGIN_BYTES);
+/// 見込みの分を写した後も、置き場のドライブに 20 GiB の余白が残るか。
+pub fn has_room(free_bytes: u64, estimate: u64) -> bool {
     free_bytes
         .checked_sub(estimate)
-        .is_some_and(|left| left >= margin)
+        .is_some_and(|left| left >= MARGIN_BYTES)
 }
 
 #[cfg(test)]
@@ -1222,37 +1219,26 @@ mod tests {
 
     // ---- 空き ----
 
+    // 余白はドライブの大きさに依らず 20 GiB（CH30。大きさは引数にも取らない）
     #[test]
-    fn st30_plan_small_drive_refuses_below_twenty_gigabytes() {
-        // 100 GB: 10 % は 10 GB なので 20 GB が効く
-        assert!(!has_room(100 * GIB, 24 * GIB, 5 * GIB));
+    fn st30_plan_refuses_below_twenty_gigabytes() {
+        assert!(!has_room(24 * GIB, 5 * GIB));
     }
 
     #[test]
-    fn st30_plan_small_drive_takes_above_twenty_gigabytes() {
-        assert!(has_room(100 * GIB, 26 * GIB, 5 * GIB));
-    }
-
-    #[test]
-    fn st30_plan_large_drive_refuses_below_ten_percent() {
-        // 500 GB: 10 % の 50 GB が効く
-        assert!(!has_room(500 * GIB, 45 * GIB, 5 * GIB));
-    }
-
-    #[test]
-    fn st30_plan_large_drive_takes_above_ten_percent() {
-        assert!(has_room(500 * GIB, 56 * GIB, 5 * GIB));
+    fn st30_plan_takes_above_twenty_gigabytes() {
+        assert!(has_room(26 * GIB, 5 * GIB));
     }
 
     #[test]
     fn st30_plan_leaving_exactly_the_margin_is_enough() {
-        assert!(has_room(500 * GIB, 55 * GIB, 5 * GIB));
-        assert!(!has_room(500 * GIB, 55 * GIB - 1, 5 * GIB));
+        assert!(has_room(25 * GIB, 5 * GIB));
+        assert!(!has_room(25 * GIB - 1, 5 * GIB));
     }
 
     #[test]
     fn st30_plan_estimate_larger_than_free_space_is_refused() {
-        assert!(!has_room(100 * GIB, GIB, u64::MAX));
+        assert!(!has_room(GIB, u64::MAX));
     }
 
     #[test]
