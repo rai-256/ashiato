@@ -1013,12 +1013,13 @@ async fn st42_version_unlisted_request_leaves_one_row_without_the_path() {
 fn st42_version_contract_describes_refusals_and_sunset() {
     let document = satellite_contract();
 
-    // 版 1.1 で宣言の口（ST38 D15）、版 1.2 で記録を読む口（ST45）、版 1.3 で滞在の場所の口（CH38）が加わった
+    // 版 1.1 で宣言の口（ST38 D15）、版 1.2 で記録を読む口（ST45）、版 1.3 で滞在の場所の口と場所ごとの期間の口（CH38）が加わった
     assert_eq!(
         paths(&document),
         vec![
             "/satellite/v1/declaration",
             "/satellite/v1/me",
+            "/satellite/v1/place-periods",
             "/satellite/v1/records",
             "/satellite/v1/stay-places"
         ]
