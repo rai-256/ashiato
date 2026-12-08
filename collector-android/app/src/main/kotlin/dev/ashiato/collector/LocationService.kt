@@ -1421,6 +1421,7 @@ open class LocationService : Service() {
                 network = running.stages?.let { { hasNetwork(this) } },
                 onStored = { running.stages?.reset() },
                 version = BuildConfig.COMPONENT_VERSION,
+                unsent = UnsentSource(outbox, tooLargeLedger::ids, ageClock::now),
             )
             // **起動時の 1 発も守る**（review/code.md の R36 / I7）。
             // `readCapability()`（端末を読む）も `outbox.add()`（filesDir への追記）も投げうる。

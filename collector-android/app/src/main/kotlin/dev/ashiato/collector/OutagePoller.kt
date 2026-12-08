@@ -27,6 +27,8 @@ private data class OutageItemDto(
     @SerialName("logical_source") val logicalSource: String,
     @SerialName("display_name") val displayName: String,
     @SerialName("last_alive_at") val lastAliveAt: String,
+    /** 無ければ `stopped`（前の版のサーバ。CH35 / D5） */
+    val reason: String? = null,
 )
 
 @Serializable
@@ -91,6 +93,7 @@ class OutagePoller(
         logicalSource = it.logicalSource,
         displayName = it.displayName,
         lastAliveAt = OffsetDateTime.parse(it.lastAliveAt).toInstant(),
+        reason = if (it.reason == "not_sending") OutageReason.NotSending else OutageReason.Stopped,
     )
 
     private companion object {
