@@ -1,6 +1,6 @@
 {
   "status": "accepted",
-  "digest": "b5be1814ee9f897de1e9b0b5ca5ba9cc6090d74889a448b618d88e6de0fe47f1",
+  "digest": "2a5182432d74a194854277a9e0914ab47129e73a3271e7aa6e1038890ab38071",
   "head": "4b2b1b96604badd99afb0a1b5a951b4121e156c6",
   "answers": "deep-answers-1.txt",
   "picked": "合意する",
@@ -26,6 +26,15 @@
       "id": "IMP-04",
       "severity": "low",
       "title": "版の値を 1.2 と決め打ちしている衛星は確かめていない"
+    }
+  ],
+  "carried": [
+    {
+      "from": "b5be1814ee9f897de1e9b0b5ca5ba9cc6090d74889a448b618d88e6de0fe47f1",
+      "because": [
+        "Q3"
+      ],
+      "at": "2026-12-08T05:09:44Z"
     }
   ]
 }
