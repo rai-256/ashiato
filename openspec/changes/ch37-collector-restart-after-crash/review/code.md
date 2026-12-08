@@ -241,7 +241,7 @@
 - 成果物: .superpowers/sdd/ch37-settle/report.md
 - 根拠: .superpowers/sdd/ch37-settle/report.md:1（re-review 1 の New Breakage。Minor）
 - kind: technical
-- 処置: fixed D16 —— この回の fix report（.superpowers/sdd/ch37-settle/report.md）に、R ごとに直したもの・足した試験の名前・走らせたコマンドと出力（rc・本数）を書き、強制で追跡に入れた（.superpowers/sdd/.gitignore が全体を外すので、ほかの change の settle の report と同じく git add -f）。前の回（re-review 1）の分の個々の試験の名前は code.md の R5〜R16 の処置に書いてある
+- 処置: fixed D16 —— commit 3327dae が消した fix report の本文（90 行）を 3327dae^ の版から戻し、re-review 9 の後の節を追記した（今は 95 行。R17〜R53 の節ごとに試験の名前・コマンド・rc と本数がある）。もとの処置: この回の fix report（.superpowers/sdd/ch37-settle/report.md）に、R ごとに直したもの・足した試験の名前・走らせたコマンドと出力（rc・本数）を書き、強制で追跡に入れた（.superpowers/sdd/.gitignore が全体を外すので、ほかの change の settle の report と同じく git add -f）。前の回（re-review 1）の分の個々の試験の名前は code.md の R5〜R16 の処置に書いてある
 - 判定: ADDRESSED（re-review 2 @8f568334a425008fb6490741397d90acec4a9d88）
 - 判定: ADDRESSED（re-review 3 @240b8a1006a85a27589b3e79a3220ad8224b2c67）
 - 判定: ADDRESSED（re-review 4 @05c4651e6b3151c17c676ed427c121d33fdf7777）
@@ -710,3 +710,4 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 成果物: .superpowers/sdd/ch37-settle/report.md
 - 根拠: .superpowers/sdd/ch37-settle/report.md:1（re-review 9 の New Breakage。Important）
 - kind: technical
+- 処置: fixed D16 —— `git show 3327daef9^:.superpowers/sdd/ch37-settle/report.md` の 90 行をそのまま戻した（`diff` で差なし）。その後に re-review 9 の後の節を追記。消したのは判定を確かめる席の commit なので、次の回にまた消えうることを report に申し送った
