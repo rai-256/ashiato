@@ -25,7 +25,7 @@
 
 ## Task 1: 空き容量の読み方をエミュレータで実測する（D1・D2（仮）。値を決める Task より前）
 
-- [ ] 1.1 `collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/Ch33StorageSpaceInstrumentedTest.kt` を足す（印なし。測るだけの試験）。
+- [x] 1.1 `collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/Ch33StorageSpaceInstrumentedTest.kt` を足す（印なし。測るだけの試験）。
   アプリの `cacheDir` に 200 MB のファイルを書いた前後と、`filesDir` に 500 MB のファイルを書いた前後で、`StorageManager.getAllocatableBytes(getUuidForPath(filesDir))`・`StatFs(filesDir).availableBytes`・`StatFs(filesDir).totalBytes` を読み、
   値を `Log.i` に件数と同じ扱いで出す（試験の端末の値で、本人の値ではない）。確かめる: 500 MB を書くと 2 つの読み方の空きがどちらも 400 MB 以上減る / キャッシュを書いた前後で `getAllocatableBytes` が `availableBytes` より小さく出たかを記録する（小さく出ても試験は落とさない。D1 は大きい方を取る）/ 書いたファイルは試験の終わりに消す。
   結果を `premises.md` の「`StatFs.availableBytes` は OS が消せるキャッシュを空きに数えない」の行に写し、確かさを 4 にし、A が B より小さく出たかと、D1 の反転条件（大きい方が空きを示すのに書き込みが失敗する。当たれば人間に返す）に当たるかを `design.md` の D1 の下に 1 行で書く
