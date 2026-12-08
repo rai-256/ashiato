@@ -88,6 +88,7 @@
 - 提案: 携帯は、計測テストか Robolectric で、`LocationService` が積む生存信号の原文に `unsent_records` があることを 1 本見る。
   PC は、`runtime_windows.rs` で本物の組み立て（`main` の経路）が札 `unsent` を出すことを 1 本見る。または組み立てを `main.rs` から試験できる関数へ移し、Linux で見る
 - 処置: fixed 7.2 —— PC: 通知の係の配線を `main.rs` から `Runtime::attach_notices`（`runtime.rs`）へ移し、`main` はそれを呼ぶだけにした。試験 `ch35_unsent_runtime_production_wiring_shows_unsent` が全部の札を受ける偽の差出人で同じ経路を通る（`attach_notices` から送れない通知の 1 行を外すと落ちることを確かめた）。携帯: `Ch35LocationServiceUnsentTest` が本物の `LocationService` を起こし、位置の生存信号の原文に `unsent_records`・`unsent_oldest_enqueued_at` があることを見る（`LocationService.kt` の配線を `unsent = null` にすると落ちることを確かめた）
+- 判定: ADDRESSED（re-review 1 @eac0995d67f4e4fd79ee4ceaacc466a5fb8cf2b7）
 
 ## R2. 書き換え禁止の検査は、新しい 2 列（`unsent_records`・`unsent_oldest_enqueued_at`）を見ていない
 - 成果物: `tools/check-immutable.sh:178` / `migrations/202612081200_heartbeat_unsent.sql`
@@ -100,6 +101,7 @@
 - kind: technical
 - 提案: `tools/check-immutable.d/<YYYYMMDDHHMM>_ch35-heartbeat-unsent.sh` に、2 列の `UPDATE` が拒まれることを見る節を足す（共有の台本の末尾には書き足さない。AGENTS.md）
 - 処置: fixed 2.1 —— `tools/check-immutable.sh` の生存信号の節の列ごとの繰り返し（既存の節の中身）に `unsent_records`・`unsent_oldest_enqueued_at` を足した（再実行で「OK 生存信号の unsent_records の書き換えは拒まれた」「… unsent_oldest_enqueued_at …」、`書き換え禁止 OK`。`tools/check-shared-appends.sh` → 共有の本体 OK）。加えて `tools/check-immutable.d/202612091200_ch35-heartbeat-unsent.sh` を足した。未送信の 2 列を持つ生存信号を置き、2 列の `UPDATE` 4 通りを所有者とアプリの役割の両方から撃って拒まれること、値が変わっていないことを見る（共有の台本には書き足していない）。`tools/check-immutable.sh` は rc=0（`書き換え禁止 OK`、新しい 8 行が OK）
+- 判定: ADDRESSED（re-review 1 @eac0995d67f4e4fd79ee4ceaacc466a5fb8cf2b7）
 
 ## R3. PC の積んだ時刻の控えが書けないと、何日詰まっても送れない通知も「送れていない」も出ない（失敗はログにも残らない）
 - 成果物: `crates/collector-windows/src/outbox.rs:205-220`（`note_enqueued`）/ `outbox.rs:126-148`（`oldest_enqueued_at`）/ design D7（仮）
@@ -113,6 +115,7 @@
 - kind: technical
 - 提案: 追記の失敗を `telemetry::line("enqueued_ledger_unwritable", …)` で 1 回ログに残す。控えの追記も、行と同じく `sync_data` する
 - 処置: fixed D7 —— 控えの追記を行と同じく `sync_data` し、書けなくなったら `Outbox::take_enqueued_failure` が 1 回だけ知らせ、送る契機が `kind=enqueued_ledger_unwritable error=io` をログに出す（`outbox.rs`・`runtime.rs`）。design D7（仮）に書き、反転条件の気づき方にこのログを足した。試験 `ch35_unsent_runtime_unwritable_enqueued_ledger_is_logged_once`（控えの置き場を directory にして、2 回の契機で 1 行だけ）
+- 判定: ADDRESSED（re-review 1 @eac0995d67f4e4fd79ee4ceaacc466a5fb8cf2b7）
 
 ## R4. 見張りの通しの試験（9.3）は一度も走っておらず、4 本の Scenario の印の先はその試験だけ
 - 成果物: `crates/collector-windows/tests/runtime_windows.rs:2017`（`ch35_watch_probe_`）・`:2454-2612`（`ch35_watch_win_`）/ tasks.md 1.2・9.3 / design D8（仮）
@@ -133,6 +136,7 @@
 - 提案: PR の CI（windows-latest）で `ch35_watch_probe_`・`ch35_watch_win_` が rc=0 になるまで、1.2・9.3 を開けたままにし、merge の前に結果を見る。
   落ちたら tasks.md 1.2 の指示どおり、`escalated` で本人に返す
 - 処置: rejected: 指摘の事実（1.2・9.3 は CI の Windows の job でしか走っておらず、まだ走っていない）はそのとおりだが、成果物に直す所が無く、提案の「CI で通るまで 1.2・9.3 を開けたままにし、merge の前に結果を見る」は既に仕組みが持っている。`python3 scripts/tasks_phase.py openspec/changes/ch35-surface-undelivered-records/tasks.md` → `CI の担当 済 0 / 未 2 未: 1.2 9.3`、`--unwaited` → `1.2` `9.3`。`scripts/merge_gate.sh:129-135` はこの `--unwaited` が空でなければ merge を止める（`archive.sh:131-137` も同じ）。1.2・9.3 は `[ ]` のまま開いていて、CI の run の結果を見ずに `[x]` にする経路は無い。落ちたときの扱い（D8 の反転条件に当たれば本人へ）は tasks.md 1.2 に書いてある
+- 判定: ADDRESSED（re-review 1 @eac0995d67f4e4fd79ee4ceaacc466a5fb8cf2b7）
 
 ## R5. 依頼の主な Scenario（413 が続くと 6 時間で札 `unsent`）は、本番の送る間隔では詰まりが小さいと成り立たない
 - 成果物: `openspec/changes/ch35-surface-undelivered-records/specs/desktop-collection/spec.md:27-31` / `crates/collector-windows/src/runtime.rs:1838-1870`（`ch35_unsent_runtime_413_notifies_once_after_six_hours`）/ `sender.rs:33`（`SINGLE_413_LIMIT = 3`）/ `runtime.rs:58`（`SEND_INTERVAL_SEC = 300`）/ `docs/changes/CH35.md:44`（完了の判定の「依頼の試験」）
@@ -148,6 +152,7 @@
 - 提案: 本番の間隔（5 分ごと）で回したときにどの通知が出るか（札 `unsent` か、CH34 の通知か）を固定する試験を 1 本足す。
   CH35.md の完了の判定の「依頼の試験」に、少ない詰まりでは CH34 の通知が知らせることを書き足すかを、本人に確かめる
 - 処置: fixed D6 仮 —— 本番の間隔（5 分ごと）で 7 時間回す試験 `ch35_unsent_runtime_few_413_rows_at_production_interval_tell_by_too_large` を足した（本番の組み立て `attach_notices` で、少ない詰まりの 413 では札 `unsent` は 0 回・CH34 の札 `too-large` が出て最後は「3 件」）。spec の desktop-collection 11 行目（印の記録は最も古い未送信に数えず CH34 の通知が知らせる）と本人の答え Q6 のとおりの結果で、新しい決定ではない。design D6（仮）に、少ない詰まりは CH34 の通知が知らせることと、依頼の試験が成り立つ条件（印の付く前に 6 時間を超える詰まり）と、反転条件（本人が CH34 の通知だけでは気づけないと返したら本人に返す。Q6 と逆向きなので仮では変えない）を書いた
+- 判定: ADDRESSED（re-review 1 @eac0995d67f4e4fd79ee4ceaacc466a5fb8cf2b7）
 
 ## code-verify の結論
 - 結論: 不一致（5 件。R1〜R5）。`[x]` 26 項の検証コマンド 49 本は全部 rc=0（DB を止める検査の後の 12 本は、起こし直して rc=0）で、ずれは検証の外側にある（R1 本番の配線が試験の外 / R2 書き換え禁止の検査が新しい 2 列を見ない / R3 控えが書けないと無言で知らせが出ない / R4 見張りの通しが未実行 / R5 413 の Scenario が本番の間隔で成り立たない）
@@ -183,6 +188,7 @@
 - 提案: 足した名前を値の意味が付く名前に変える（例: `matched_route`・`records_accepted`・`body_content_length`）か、
   ALLOWED を「この名前はこのファイルだけ」の対に狭める。検査の `--self-test` に `route = %req.uri()` が落ちる断片を足す
 - 処置: fixed D10 —— 欄の名前を値の意味が付くもの（`records_accepted`・`heartbeats_accepted`・`drops_accepted`・`matched_route`・`body_content_length`）に変え、`tools/check-log-private.sh` の ALLOWED から一般の名前 `route`・`records`・`content_length`（と `heartbeats`・`drops`）を外した。`--self-test` に `route = %req.uri()`・`records = %…`・`content_length = %req.uri()` が落ちる 3 本を足した（self-test: OK・本体 OK）。`ch35_log_tests.rs` の期待と design D10（仮）も合わせた
+- 判定: ADDRESSED（re-review 1 @eac0995d67f4e4fd79ee4ceaacc466a5fb8cf2b7）
 
 ## /code-review（a485101..4e89943）
 
@@ -194,6 +200,7 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D8 —— 見張りが収集アプリが動いているのを見た回も、出していた札 `watch-unreachable` を黙って消す（消せなければ `notified` を残して次の回に消し直す）。`watch.rs` の `dismiss_unreachable` に寄せた。試験 `ch35_watch_run_collector_alive_dismisses_unreachable_notice`・`ch35_watch_run_failed_dismiss_keeps_notified_and_logs_dismiss_failure`。design D8・D13 の表と spec の見張りの Requirement（「収集アプリが動いているのを見たときも…その通知を音を鳴らさずに消す」）を合わせた
+- 判定: ADDRESSED（re-review 1 @eac0995d67f4e4fd79ee4ceaacc466a5fb8cf2b7）
 
 ## R8. The hourly watch task is registered but nothing in production ever removes it. watch_task::delete_command is called only from tests/runtime_windows.rs. Deleting the startup script (which docs and the script itself describe as the way to stop autostart) leaves `schtasks` running `<exe> watch` every hour. Fix: unregister the task on every path that removes or disables autostart, or make the watch check that the startup script exists and stay Idle when it does not.
 - 成果物: crates/collector-windows/src/autostart.rs:152
@@ -201,6 +208,7 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D8 —— 見張りは自動起動のスクリプト（スタートアップの `autostart::entry_name`）が無ければ何もしない（`run_once` の引数 `autostart_present`。スクリプトの有無は `autostart.rs` の `script_present(channel)` が見て、`main.rs` が渡す。置き場が分からなければあるとみなす）。タスクは消さない（設定し直しと更新はスクリプトがあるときだけ登録し直す）。試験 `ch35_watch_run_without_autostart_script_does_nothing`（対照つき）。design D8（仮）に理由と反転条件、spec に SHALL と Scenario「自動起動を外した PC では見張りは何もしない」を足した。Windows の通しの試験 `ch35_watch_win_` は本物の APPDATA に台本を置いてからタスクを走らせる（`runtime_windows.rs` の `WatchRig`）ので食い違わない
+- 判定: ADDRESSED（re-review 1 @eac0995d67f4e4fd79ee4ceaacc466a5fb8cf2b7）
 
 ## R9. Each service instance creates a new single-thread executor, startupBeatThread, and onDestroy never shuts it down (collectorThread and originalThread are shut down at about lines 1517-1518). The thread leaks on every service recreation, and a queued startup beat can run emit() against an outbox that is already closed. Fix: call startupBeatThread.shutdownNow() in onDestroy next to the other executors.
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/LocationService.kt:317
@@ -208,6 +216,7 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 10.1 —— `onDestroy` で `startupBeatThread.shutdownNow()` を呼ぶ。試験 `Ch35LocationServiceUnsentTest` の「サービスを畳むと起動時の生存信号の糸も畳まれる」（外すと落ちることを確かめた）
+- 判定: ADDRESSED（re-review 1 @eac0995d67f4e4fd79ee4ceaacc466a5fb8cf2b7）
 
 ## R10. A source can stay marked not_sending after its records have arrived. NotSending is judged only from the newest heartbeat's snapshot (latest_unsent_oldest_at), and nothing checks whether records reached the server after that heartbeat was emitted. Fix: ignore the unsent snapshot when the source's last record ingest_time is later than that heartbeat's emitted_at, or check whether the backlog has drained.
 - 成果物: crates/server/src/outage.rs:187
@@ -215,6 +224,7 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: rejected: 指摘の筋書き（詰まりが解けても、次の生存信号まで「送れていない」が残る）は design D4（仮）の「代償」に書いた振る舞いそのもので、反転条件（戻りの遅れで本人が困ると分かったら）も D4 が持つ。提案の「そのソースの最後の記録の受信時刻が生存信号の発信時刻より新しければ外す」は、本当の詰まりを隠す: PC は本文が大きすぎて断られると束を小さくして後ろを流す（正典 desktop-collection「…束を小さくして後ろを流す」、`sender.rs` の `SINGLE_413_LIMIT = 3` まで先頭は送らない印が付かず未送信の先頭に残る）ので、先頭が詰まったまま後ろの記録が届く。その記録の受信時刻で外すと、詰まっている間「送れていない」が消える。この change の目的は「生存信号で隠さない」で、遅れて消える側（音は鳴らない）は失わず、早く消える側は知らせを失う。D4 の反転条件は本人の確認（確認バッチ）で見る
+- 判定: ADDRESSED（re-review 1 @eac0995d67f4e4fd79ee4ceaacc466a5fb8cf2b7）
 
 ## R11. The 'unsent' toast can give a long-past failure as the current reason. observe() only overwrites self.failure when a new failure arrives, and only woke() clears it, so the reason never resets after sends start succeeding. Fix: record when each failure happened and drop or age out a failure once a later post succeeds, or show the toast only when the failure is newer than the oldest unsent record.
 - 成果物: crates/collector-windows/src/unsent_notice.rs:247
@@ -222,6 +232,7 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D6 —— 出し直しは、最後に出した後に記録の送信が失敗した答えがあったときだけにした（`unsent_notice.rs` の `Input::failed_since_notice`。`observe` で失敗を受けると立ち、出せたら戻り、起こした後は戻る）。まだ出していないときは今のまま前の失敗の理由で出す。試験 `ch35_unsent_decide_does_not_renotify_without_a_failure_since_the_notice`・`ch35_unsent_decide_notice_does_not_repeat_a_past_failure_while_sends_succeed`（届かずに出した後 25 時間送れ続けても出し直さず、また失敗したら出し直す。条件を外すと 2 本とも落ちることを確かめた）。design D6（仮）の表と spec の「24 時間ごとに出し直す」に条件を足した
+- 判定: ADDRESSED（re-review 1 @eac0995d67f4e4fd79ee4ceaacc466a5fb8cf2b7）
 
 ## R12. When the server's channel differs from the PC's, send_at returns early, before observe and before unsent_check. Any 'unsent' toast already showing is then never re-evaluated or dismissed while the mismatch lasts, unlike the destination-hold path, which explicitly dismisses. Fix: call self.unsent_check(now, true, &mut log) before that return, the same way the destination-hold branch does.
 - 成果物: crates/collector-windows/src/runtime.rs:1095
@@ -229,6 +240,7 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D6 —— 系統が違って早く戻る前に `unsent_check(now, true, …)` を呼び、出ていた札 `unsent` を黙って消す（送り先の確認待ちと同じ）。試験 `ch35_unsent_runtime_channel_mismatch_dismisses_the_notice`（試験の送り先に `Ashiato-Channel` を載せられるようにした。直しを外すと落ちることを確かめた）。design D6（仮）・D13 と spec の「出さず、出ていれば消す」状態の並びに系統の違いを足した
+- 判定: ADDRESSED（re-review 1 @eac0995d67f4e4fd79ee4ceaacc466a5fb8cf2b7）
 
 ## R13. One unparseable time value can crash every page. parseOutages checks only that last_alive_at is a string, and tokyoMinute then calls Intl.DateTimeFormat.formatToParts(new Date(iso)), which throws RangeError for an invalid date during render. OutageBand is mounted in Bands on every page, so the throw takes the whole page down. Fix: in parseOutages, reject or skip items where Number.isNaN(Date.parse(...)) is true.
 - 成果物: web/src/OutageBand.tsx:31
@@ -236,6 +248,7 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 11.1 —— `parseOutages` が `Date.parse` で読めない時刻の 1 件を飛ばす（頁ごと落とさない）。vitest「日時として読めない時刻の行は飛ばす」
+- 判定: ADDRESSED（re-review 1 @eac0995d67f4e4fd79ee4ceaacc466a5fb8cf2b7）
 
 ## R14. If any single item in the outages array is malformed, parseOutages returns null and the band shows none of the valid outages. Fix: skip invalid items and continue, and return null only when no valid item is left.
 - 成果物: web/src/OutageBand.tsx:21
@@ -243,6 +256,7 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 11.1 —— `parseOutages` は読めない 1 件を飛ばして残りを返し、読める件が 0 のときだけ `null`。vitest「読めない行は飛ばし、読める行は出す」と「読める行が無ければ帯を出さない」
+- 判定: ADDRESSED（re-review 1 @eac0995d67f4e4fd79ee4ceaacc466a5fb8cf2b7）
 
 ## R15. When dismiss_unreachable fails, the watch logs the error kind as the literal string "unreachable" instead of the real error, so a failed dismiss looks like a network problem in the logs. Fix: keep the Err from dismiss_unreachable and log telemetry::error_kind(&e), as the show branch does.
 - 成果物: crates/collector-windows/src/watch.rs:167
@@ -250,6 +264,7 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 9.1 —— 消す口の失敗は別の種別 `kind=watch_unreachable_dismiss_failed error=toast` で出す（`telemetry::error_kind` は時間切れ以外を全部 `unreachable` と呼ぶので、提案のとおりに使うと同じ取り違えが残る）。試験 `ch35_watch_run_failed_dismiss_keeps_notified_and_logs_dismiss_failure` が `error=unreachable` の行が無いことも見る
+- 判定: ADDRESSED（re-review 1 @eac0995d67f4e4fd79ee4ceaacc466a5fb8cf2b7）
 
 ## R16. OUTAGE_WARMUP_SEC=0 is set for the shared e2e server, so every spec now gets live /outages judgments, and the new OutageBand (role=status, on every page) can appear above the header in specs unrelated to CH35. Fix: set warmup 0 only for the CH35 spec's own server, or confirm that seeded data in other specs never produces an outage.
 - 成果物: web/playwright.config.ts:61
@@ -257,3 +272,4 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 11.2 —— 共有の e2e サーバ（`playwright.config.ts`）から `OUTAGE_WARMUP_SEC=0` を外し、判定の待ちを既定に戻した。`ch35-outage-band.spec.ts` は待ち 0 の自分のサーバ（同じ DB・`tools/settings-server.sh`）を describe の beforeAll で起こし、そこへログインして確かめる。既定の対象の位置は共有の DB で途切れに当たる（この spec の「途切れの帯は稼働状況の頁にも出る」が何も足さずに位置の帯を出す）ので、待ち 0 のままだとほかの spec の全頁に帯が出うる
+- 判定: ADDRESSED（re-review 1 @eac0995d67f4e4fd79ee4ceaacc466a5fb8cf2b7）
