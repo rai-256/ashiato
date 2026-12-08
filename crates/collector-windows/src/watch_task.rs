@@ -53,6 +53,8 @@ pub fn delete_command(channel: Channel) -> (String, Vec<String>) {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
 
     const EXE: &str = r"C:\Users\x\AppData\Local\ashiato\ashiato-collector-windows.exe";

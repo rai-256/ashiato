@@ -90,6 +90,8 @@ fn unwritable_line() -> String {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
 
     fn dir() -> tempfile::TempDir {

@@ -59,6 +59,7 @@ impl From<(usize, Option<DateTime<Utc>>)> for Unsent {
 }
 
 /// 履歴用の一日ごとの生存信号を別ソースとして組む。
+#[allow(clippy::too_many_arguments)]
 pub fn history_signal(
     user_id: uuid::Uuid,
     device_id: &str,
@@ -271,6 +272,7 @@ impl Default for Schedule {
 ///
 /// **原文に私的な内容を入れない**（載るのは稼働・取得可否・回数・組み立ての印だけ）。
 /// 印は欄と原文の両方に入れる（ST51 / design D12）。
+#[allow(clippy::too_many_arguments)]
 pub fn signal(
     user_id: uuid::Uuid,
     device_id: &str,
