@@ -162,11 +162,11 @@ Windows の実行時テスト（`tests/runtime_windows.rs`）は Windows でし�
 
 `tools/smoke.d/<YYYYMMDDHHMM>_ch35-unsent.sh`（新規）・`docs/collector-contract.md`（生存信号の原文の鍵）・`docs/handoff/CH33.md`（新規か追記）・`docs/changes/CH35.md`。
 
-- [ ] 12.1 縦串のスクリプトを足す: `OUTAGE_WARMUP_SEC=0` で起こしたサーバに、PC の形のウィンドウの生存信号（原文に 4 日前の `unsent_oldest_enqueued_at`）を送り、携帯の端末識別子で `/outages` を問い合わせて、ウィンドウが `reason == "not_sending"` で返ることを `jq` で見る。続けて未送信 0 件の生存信号を送り、一覧から消えることを見る。
+- [x] 12.1 縦串のスクリプトを足す: `OUTAGE_WARMUP_SEC=0` で起こしたサーバに、PC の形のウィンドウの生存信号（原文に 4 日前の `unsent_oldest_enqueued_at`）を送り、携帯の端末識別子で `/outages` を問い合わせて、ウィンドウが `reason == "not_sending"` で返ることを `jq` で見る。続けて未送信 0 件の生存信号を送り、一覧から消えることを見る。
   検証: `scripts/quiet-run smoke -- tools/smoke.sh` rc=0
-- [ ] 12.2 文書を書く: `docs/collector-contract.md` に生存信号の原文の 2 つの鍵（D2 の表。版は上げないこと・前の版のサーバは読まないだけで断らないこと）。`docs/handoff/CH33.md`（上流の段で置いた。実装と食い違えば直す）の D12 の申し送り（携帯の未送信の通知が入ったら自分のソースの `not_sending` を途切れの通知から外す・CH35 が載せる値は最も古い未送信を積んだ時刻で固定・CH33 の深掘り Q6 の推奨「最後に届いてから」と CH35 の測り方の違い）。
+- [x] 12.2 文書を書く: `docs/collector-contract.md` に生存信号の原文の 2 つの鍵（D2 の表。版は上げないこと・前の版のサーバは読まないだけで断らないこと）。`docs/handoff/CH33.md`（上流の段で置いた。実装と食い違えば直す）の D12 の申し送り（携帯の未送信の通知が入ったら自分のソースの `not_sending` を途切れの通知から外す・CH35 が載せる値は最も古い未送信を積んだ時刻で固定・CH33 の深掘り Q6 の推奨「最後に届いてから」と CH35 の測り方の違い）。
   検証: `bash -c 'grep -q "unsent_oldest_enqueued_at" docs/collector-contract.md && grep -q "not_sending" docs/handoff/CH33.md'` rc=0
-- [ ] 12.3 全体を走らせる: Scenario の印・lint・契約・ST14 と ST56 の回帰。
+- [x] 12.3 全体を走らせる: Scenario の印・lint・契約・ST14 と ST56 の回帰。
   検証: `python3 scripts/check_scenarios.py . ch35-surface-undelivered-records` rc=0 /
   `scripts/quiet-run clippy -- cargo clippy --workspace --all-targets -- -D warnings` rc=0 /
   `tools/check-contract-version.sh` rc=0 / `./tools/check-openapi.sh` rc=0 / `tools/check-log-private.sh` rc=0 /
