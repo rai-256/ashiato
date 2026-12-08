@@ -5560,4 +5560,3 @@ mod tests {
         assert!(token_matches("", ""));
     }
 }
-// self-test dirty
