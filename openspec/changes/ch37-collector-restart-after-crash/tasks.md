@@ -103,12 +103,12 @@
 
 ## Task 7: 更新の入れ替えと戻し（`update_apply.rs`）と置く段（`soak-install.sh`）
 
-- [ ] 7.1 `update_apply.rs` の `collector_is_running` を、`collector.lock` にロックを掛けてみて取れなければ動いているとする形にする（取れたらすぐ手放す）。生存印を消すのを `collector_was_running` のときだけにする。
+- [x] 7.1 `update_apply.rs` の `collector_is_running` を、`collector.lock` にロックを掛けてみて取れなければ動いているとする形にする（取れたらすぐ手放す）。生存印を消すのを `collector_was_running` のときだけにする。
   `spawn_staged_collector` と `spawn_previous_collector` に引数 `--collect --update` を足す（design D6（仮））。試験の組み立てだけ `ASHIATO_COLLECTOR_TEST_VERSION` で自分の版を差し替える（D14）。
   `tests/st58_pc_update.rs` の既存の試験のうち、動いている収集アプリの代わりを生存印だけで作っているもの（`st58_pc_update_runs_against_loopback_with_a_real_staged_program`・`st58_pc_update_replaces_twice_and_keeps_only_the_two_latest_versions`）は、
   代わりにロックを持たせる形に直す（印と assert の期待値は消さない・変えない）
   検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-collector-windows --test st58_pc_update && test "$(cargo test -p ashiato-collector-windows --test st58_pc_update -- --list 2>/dev/null | grep -c ": test$")" -ge 12'` rc=0 / `tools/check-no-time-server.sh` rc=0 / `cargo clippy -p ashiato-collector-windows --all-targets --target x86_64-pc-windows-gnu -- -D warnings` rc=0
-- [ ] 7.2 `tools/release/soak-install.sh` を正典 distribution の ADDED「置く段は、…止めた直後に 1 回起こし直しても動き続けることを確かめる」に合わせる（design D5（仮））: `SOAK_COLLECTOR_RESTART_GAP_SECONDS=5`、
+- [x] 7.2 `tools/release/soak-install.sh` を正典 distribution の ADDED「置く段は、…止めた直後に 1 回起こし直しても動き続けることを確かめる」に合わせる（design D5（仮））: `SOAK_COLLECTOR_RESTART_GAP_SECONDS=5`、
   `SOAK_COLLECTOR_GUARD_SECONDS` と `soak_collector_restart_gap` の 150 秒の判定と、自己試験の `main.rs` の式の grep と `起こし直しの間が二重起動の防ぎより長くない` の確かめを外す（間は 1 行出し続ける）。冒頭の 150 秒の説明のコメントを直す。
   【Q1】`soak_collector_pid` の読みを、起こしてから台本が起こしたプロセスが終わるまで（最長 70 秒）の番号の移りを数えない形にする（`collector-launch-<n>.status` が書かれた時刻を起こした側の終わりとする）。
   【Q2】同じ名前のプロセスが 2 つある読みでは前の読みの番号を選ぶ（`soak_record_sample` は全部の番号を 1 行に書く）。置き終わりに `schtasks.exe /Delete /TN ashiato-collector /F` を走らせる。
