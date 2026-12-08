@@ -12,7 +12,7 @@
 
 - **テストには `Scenario: <名前>` の印を置く。** Rust はコメント（`// Scenario: 動いている収集アプリがいれば、2 つ目は収集を始めない`）、bash は `echo "== Scenario: …"` か `# Scenario: …`。
   印の名前は spec の `#### Scenario:` と**一字一句合わせる**（`scripts/check_scenarios.py` が突き合わせる）
-- **この change の Scenario**: desktop-collection の ADDED 35 本と MODIFIED で文を変えた 2 本（`自動起動の台本は実行ファイルの場所だけを持つ`・`前の形の台本は、設定を保存すると書き換わる`）、
+- **この change の Scenario**: desktop-collection の ADDED 36 本と MODIFIED で文を変えた 2 本（`自動起動の台本は実行ファイルの場所だけを持つ`・`前の形の台本は、設定を保存すると書き換わる`）、
   distribution の ADDED 9 本。全部このファイルのどこかの Task が名指しする。REMOVED した置く段の Requirement の Scenario のうち、置き換えの Requirement に同じ名前で無いもの
   （`止めてから起こし直すまでが二重起動の防ぎの秒数以下なら落ちる`・`配る形の PC の収集アプリは、設定せずに置くと配布元に問い合わせず、起こし直しても動き続ける`）は印を消す（Task 7.2）
 - **本人の決定（下流は変えない）**: Q1・Q2 は第 1 回の答え待ち（推奨: Q1 窓を出さずに裏で動く／Q2 10 分ごとに起動を試みる）。答えが推奨と違えば上流が写してから下流へ渡す。
@@ -103,6 +103,10 @@
 - [ ] 6.2 Task 8 の実行時試験で、定期起動がコンソールの窓を作ると分かったら（P12）、`/TR` を `conhost.exe --headless "<exe>" --scheduled` に替え、`ch37_schedule_arguments_are_pinned` の固定の形を合わせる（design D12（仮））。
   `conhost.exe --headless` でも窓が出るなら人間に返す。窓を作らなければ何も替えず、結果を `premises.md` の P12 に書く
   検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-collector-windows --test ch37_schedule'` rc=0 / `bash -c 'grep -q "^| P12 .*| 4 |$\|^| P12 .*| 5 |$" openspec/changes/ch37-collector-restart-after-crash/premises.md'` rc=0
+- [ ] 6.3 【Q2】Task 8 の実行時試験で、定期起動のタスクの終わりか実行時間の上限で収集のプロセスが終わらされると分かったら（P14）、深掘り第 2 回 Q3 の本人の答えの形に替える（design D10（仮）の反転条件）:
+  タスクを `/XML` で `ExecutionTimeLimit` を `PT0S` にして登録し（XML は純粋な関数で組み、`ch37_schedule_arguments_are_pinned` の固定の形を合わせる）、`--scheduled` の起動は D11 の 3 つの条件に当たらなければ収集のプロセスを起こさずに自分で収集する（窓は D12 の `conhost.exe --headless` で出さない）。
+  この形でも終わらされるなら人間に返す。終わらされなければ何も替えず、結果を `premises.md` の P14 に書く
+  検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-collector-windows --test ch37_schedule'` rc=0 / `bash -c 'grep -q "^| P14 .*| 4 |$\|^| P14 .*| 5 |$" openspec/changes/ch37-collector-restart-after-crash/premises.md'` rc=0
 
 ## Task 7: 更新の入れ替えと戻し（`update_apply.rs`）と置く段（`soak-install.sh`）
 
@@ -134,12 +138,12 @@
   【Q1】`// Scenario: 手で起動すると、窓を持たないプロセスが収集し、起動した窓は結果を出して閉じる`・`// Scenario: 起動した窓を閉じても、収集は止まらない`（起動した窓のプロセスを閉じる合図で終わらせる。P5・P11）・
   `// Scenario: 窓を持たないプロセスが収集している間も、setup の窓は開く`（P11）・`// Scenario: 起動した側は、窓を持たないプロセスの断った理由を窓に出す`・
   【Q2】`// Scenario: 収集を始めると、今の実行ファイルを指す定期起動のタスクを登録する`（管理者でない利用者で `schtasks /Query /XML` を読む。P8。`ExecutionTimeLimit` を読む。P14。タスクを 1 回走らせ、コンソールの窓が作られるかを見る。P12・Task 6.2）・
-  `// Scenario: 落ちた後、定期起動から収集を始める`・`// Scenario: 定期起動から断るときは、通知を出さない`・`// Scenario: stop で止めた後は、定期起動から起こさない`・
+  `// Scenario: 落ちた後、定期起動から収集を始める`・`// Scenario: 定期起動のタスクから戻した収集は、タスクが終わった後も動き続ける`（`schtasks /Run` でタスクを 1 回走らせる。P14。外れたら Task 6.3）・`// Scenario: 定期起動から断るときは、通知を出さない`・`// Scenario: stop で止めた後は、定期起動から起こさない`・
   `// Scenario: 動いていないときに stop を走らせても、定期起動から起こさない`・`// Scenario: stop で止めた後も、手で起動すれば収集を始め、定期起動も戻る`・
   `// Scenario: stop の後に更新で入れ替えると、「わざと止めた」印が消える`・`// Scenario: 一度も収集していない置き場では、定期起動は何もしない`（実行ファイルを起こし、置き場のファイルの一覧が前後で同じ）・
-  `// Scenario: 動いている収集アプリを更新で入れ替えると、新しい版が動き出す`・`// Scenario: 新しい版が動き出さずに戻すと、前の版が動き出す`・`// Scenario: 落ちた直後に更新しても、止まるのを待って失敗しない`。関数は 16 本以上。
-  `.github/workflows/ci.yml` の `collector-windows-runtime` の本数の下限を 19 から 35 に上げる（ch21・ch32 が触る `ci.yml` の位置とは別）
-  検証: `cargo clippy -p ashiato-collector-windows --tests --target x86_64-pc-windows-gnu -- -D warnings` rc=0 / `bash -c 'grep -q "\-lt 35" .github/workflows/ci.yml'` rc=0 / `bash -c 'test "$(grep -c "^fn ch37_" crates/collector-windows/tests/runtime_windows.rs)" -ge 16'` rc=0 / 終了の条件: PR の CI の `collector-windows-runtime` が緑（下流の手元では走らない）
+  `// Scenario: 動いている収集アプリを更新で入れ替えると、新しい版が動き出す`・`// Scenario: 新しい版が動き出さずに戻すと、前の版が動き出す`・`// Scenario: 落ちた直後に更新しても、止まるのを待って失敗しない`。関数は 17 本以上。
+  `.github/workflows/ci.yml` の `collector-windows-runtime` の本数の下限を 19 から 36 に上げる（ch21・ch32 が触る `ci.yml` の位置とは別）
+  検証: `cargo clippy -p ashiato-collector-windows --tests --target x86_64-pc-windows-gnu -- -D warnings` rc=0 / `bash -c 'grep -q "\-lt 36" .github/workflows/ci.yml'` rc=0 / `bash -c 'test "$(grep -c "^fn ch37_" crates/collector-windows/tests/runtime_windows.rs)" -ge 17'` rc=0 / 終了の条件: PR の CI の `collector-windows-runtime` が緑（下流の手元では走らない）
 
 ## Task 9: 説明と範囲の確かめ
 
