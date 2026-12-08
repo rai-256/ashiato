@@ -9,11 +9,11 @@ Windows の実行時テスト（`tests/runtime_windows.rs`）は Windows でし�
 ## Global Constraints
 
 - **テストには `Scenario: <名前>` の印を置く。** Rust / Kotlin / TypeScript はコメント（`// Scenario: …`）、bash は `echo "== Scenario: …"`。`scripts/check_scenarios.py` が spec の全 Scenario と突き合わせる。印の名前は spec の `#### Scenario:` と**一字一句合わせる**
-- **新しく印を置く Scenario は 101 本**（collection-coverage の ADDED 36 本と MODIFIED に足した 10 本、desktop-collection 46 本、device-collection 9 本）。全部このファイルのどこかの Task が名指しする。
+- **新しく印を置く Scenario は 112 本**（collection-coverage の ADDED 36 本と MODIFIED に足した 18 本、desktop-collection 48 本、device-collection 10 本）。全部このファイルのどこかの Task が名指しする。
   MODIFIED の 3 つの Requirement（「途切れは最後に生きていた時刻から想定間隔の 3 倍で判定する」「途切れの判定は問い合わせの口から読める」「携帯と PC の収集アプリが途切れを OS の通知で知らせる」）に元からある 45 本の印は ST14 の試験が持っている。**名前を変えない・印を消さない**。
   `取得できる状態の生存信号があれば記録が無くても途切れにならない` は WHEN に「未送信の値を持たない」が足されただけで、ST14 の試験の材料（未送信の値を持たない生存信号）のままで成り立つ（review/spec.md R4）
   `途切れたソースの表示名と最後に生きていた時刻が返る` だけは THEN に理由 `stopped` が足されたので、その試験に理由の assert を足す（Task 4）
-- **本人の決定（第 1 回は本人の答えが全問推奨と同じ。Q6 は第 2 回の本人の答え）**: Q1 PC に見張りを置き、画面にも帯を出す / Q2 最も古い未送信を積んでから 6 時間 / Q3 同じ一覧に理由を付けて返す / Q4 PC は自分の「送れていない」を外す・携帯は外さない（CH33 の後） / Q5 問いの範囲 / Q6（第 2 回）送らない印の付いた記録（携帯は送れない記録の台帳の記録）は最も古い未送信の時刻から外し、件数には数える（D16）。
+- **本人の決定（第 1 回は本人の答えが全問推奨と同じ。Q6 は第 2 回の本人の答え）**: Q1 PC に見張りを置き、画面にも帯を出す / Q2 最も古い未送信を積んでから 6 時間 / Q3 同じ一覧に理由を付けて返す / Q4 PC は自分の「送れていない」を外す・携帯は外さない（CH33 の後） / Q5 問いの範囲 / Q6（第 2 回）送らない印の付いた記録（携帯は送れない記録の台帳の記録）は最も古い未送信の時刻から外し、件数には数える（D16） / Q7（第 3 回）理由が「送れていない」から「止まっている」に変わったら、端末ごとにもう 1 回だけ音を鳴らす（D18）。
   依頼の本人の決定（2026-12-05）: 記録を失わない（指針）・止まったら本人に届く形で知らせる・携帯の未送信の知らせは CH33 が持つので重ねずに揃える
 - **本人の決定の値は定数にして試験が名指しで固定する**（`docs/testing.md` §3）: PC の `UNSENT_NOTICE_AFTER = 6 時間`・見張りの `WATCH_ALIVE_WITHIN = 10 分`・`WATCH_UNREACHABLE_AFTER = 24 時間`・サーバの `ALERT_GAP_FACTOR = 3`（既存）
 - **仮の決定**: D3〜D11（反転条件は design）。D2・D17 は別の席の否を受けて、本人の答え Q6 から仮でない決定にした（design の出所）
@@ -113,19 +113,22 @@ Windows の実行時テスト（`tests/runtime_windows.rs`）は Windows でし�
 
 ## Task 8: PC の途切れの通知の理由の文面と、自分のソースの除外
 
-`crates/collector-windows/src/outage_notice.rs`（`parse_reply`・`Outage`・`decide`・文面）。試験は `outage_notice.rs` の `#[cfg(test)]`（`ch35_notice_`。Task 4.2 の材料を `include_str!` で読む）。design D5（仮）・D11（仮）・D13。
+`crates/collector-windows/src/outage_notice.rs`（`parse_reply`・`Outage`・`decide`・文面）。試験は `outage_notice.rs` の `#[cfg(test)]`（`ch35_notice_`。Task 4.2 の材料を `include_str!` で読む）。design D5（仮）・D11（仮）・D13・D18。
 
 - [ ] 8.1 応答の `reason` を読み（無ければ `stopped`）、文面を理由で分け、収集アプリの決め方の入口で自分のソース（`c02-window`・`c02-browser-history`）の `not_sending` を除く（除いた後が空なら「一覧が空」と同じ）。見張りの入口（Task 9）は除かない形で同じ `decide` を呼べるようにする。
   Scenario: `止まっている途切れは「途切れています」の文言で出る` / `PC は自分のソースの送れていない途切れを通知に出さない` / `PC は自分のソースの送れていない途切れだけなら通知を出さない` / `理由の欄の無い応答は止まっている途切れとして出る` / `送れていない携帯の途切れを PC が知らせる`（最後の 1 本は `ch35-phone-not-sending.json` を読む）。
   検証: `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch35_notice_ && test "$(cargo test -p ashiato-collector-windows --lib ch35_notice_ -- --list 2>/dev/null | grep -c ": test$")" -ge 5'` rc=0（`-- --list` で 5 本以上） / `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib outage_ && test "$(cargo test -p ashiato-collector-windows --lib outage_ -- --list 2>/dev/null | grep -c ": test$")" -ge 20'` rc=0（`-- --list` で 20 本以上）
+- [ ] 8.2 覚え `NoticeState` に `seen_not_sending`（理由 `not_sending` を受けた途切れ）と `resounded`（`not_sending` → `stopped` の変わり目で鳴らした途切れ）を足し、`decide` を D18 の決め方にする（`sounded` に無いか、`stopped` で `seen_not_sending` にあり `resounded` に無い途切れがあれば音つき）。`decide` に除く前の一覧と除いた後の一覧の両方を渡し、覚えは除く前の一覧で保つ（収集アプリが外した自分のソースの覚えを消さない）。2 つの鍵の無い前の版の `outage-notice.json` は空の集合として読む。試験は収集アプリの入口（自分のソースの `not_sending` を除く関数を通す）で書き、`decide` を直に呼ぶだけの試験にしない。
+  Scenario: `送れていないから止まっているに変わると音がもう 1 回鳴る` / `止まっているから送れていないに変わっても音は鳴らない` / `止まっているで始まった途切れも送れていないを挟んで止まっているに戻ると 1 回鳴る` / `止まっているで鳴らし直した後は理由が行き来しても鳴らない` / `起動し直した後も止まっているで鳴らした途切れでは鳴らない`（`NoticeStore` に書いて読み直す） / `理由を覚える前の版の覚えで鳴らした途切れは更新後に鳴らない`・`前の版で鳴らした送れていない途切れは止まっているに変わると鳴る`（`{"sounded":[…],"shown":true}` の JSON を読む） / `PC の自分のソースが送れていないから止まっているに変わると鳴る`。
+  検証: `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch35_notice_ && test "$(cargo test -p ashiato-collector-windows --lib ch35_notice_ -- --list 2>/dev/null | grep -c ": test$")" -ge 13'` rc=0（`-- --list` で 13 本以上。8.1 の 5 本と 8.2 の 8 本） / `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib outage_ && test "$(cargo test -p ashiato-collector-windows --lib outage_ -- --list 2>/dev/null | grep -c ": test$")" -ge 20'` rc=0（`-- --list` で 20 本以上）
 
 ## Task 9: PC の見張り（引数 `watch` と登録）
 
-`crates/collector-windows/src/main.rs`（引数の振り分け）・`src/watch.rs`（新規。1 回の見張り）・`autostart.rs`（`install` と `rewrite_existing_for_setup` から登録）・`watch_task.rs`（Task 1）・`toast.rs`（札 `watch-unreachable`）。試験は `watch.rs` の `#[cfg(test)]`（`ch35_watch_run_`）と `tests/runtime_windows.rs`（`ch35_watch_win_`）。design D8（仮）・D13。
+`crates/collector-windows/src/main.rs`（引数の振り分け）・`src/watch.rs`（新規。1 回の見張り）・`autostart.rs`（`install` と `rewrite_existing_for_setup` から登録）・`watch_task.rs`（Task 1）・`toast.rs`（札 `watch-unreachable`）。試験は `watch.rs` の `#[cfg(test)]`（`ch35_watch_run_`）と `tests/runtime_windows.rs`（`ch35_watch_win_`）。design D8（仮）・D13・D18。
 
 - [ ] 9.1 1 回の見張りを書く（印のファイルの時刻で動いているかを見る・設定が無い／送り先の確認待ちなら何もしない・`HttpOutageQuery` で 1 回問い合わせ・除かない `decide`・同じ `outage-notice.json`・`watch-state.json` で 24 時間届かないを数え、収集アプリが動いているのを見たら数えを消す・記録を送らない）。問い合わせと通知を差し替えられる形にして Linux で試験する。
-  Scenario: `収集アプリが動いていれば見張りは問い合わせない` / `収集アプリが止まっていれば見張りが途切れを知らせる` / `見張りは自分のソースの送れていない途切れも知らせる` / `見張りが鳴らした途切れで収集アプリは鳴り直さない` / `見張りはサーバに 24 時間届かないと 1 回知らせる` / `見張りは記録を送らない` / `設定の無い PC では見張りは何もしない` / `印のファイルが 10 分以内なら動いているとする` / `届くようになると見張りの届かない通知は消える` / `送り先の確認待ちの PC では見張りは何もしない` / `収集アプリが動いていた間を挟むと届かない数えは数え直す`。
-  検証: `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch35_watch_run_ && test "$(cargo test -p ashiato-collector-windows --lib ch35_watch_run_ -- --list 2>/dev/null | grep -c ": test$")" -ge 11'` rc=0（`-- --list` で 11 本以上）
+  Scenario: `収集アプリが動いていれば見張りは問い合わせない` / `収集アプリが止まっていれば見張りが途切れを知らせる` / `見張りは自分のソースの送れていない途切れも知らせる` / `見張りが鳴らした途切れで収集アプリは鳴り直さない` / `見張りはサーバに 24 時間届かないと 1 回知らせる` / `見張りは記録を送らない` / `設定の無い PC では見張りは何もしない` / `印のファイルが 10 分以内なら動いているとする` / `届くようになると見張りの届かない通知は消える` / `送り先の確認待ちの PC では見張りは何もしない` / `収集アプリが動いていた間を挟むと届かない数えは数え直す` / `見張りは送れていないから止まっているに変わった途切れでもう 1 回鳴らす` / `収集アプリが外した後も見張りは鳴らした自分のソースの途切れで鳴り直さない`（最後の 1 本は見張りの入口と収集アプリの入口を同じ `outage-notice.json` で交互に通す）。
+  検証: `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch35_watch_run_ && test "$(cargo test -p ashiato-collector-windows --lib ch35_watch_run_ -- --list 2>/dev/null | grep -c ": test$")" -ge 13'` rc=0（`-- --list` で 13 本以上）
 - [ ] 9.2 `install` と `rewrite_existing_for_setup` からタスクを登録する（失敗しても続け、`kind="watch_register_failed"` と終了コードだけを出す）。登録を差し替えられる形にして、Linux で「スクリプトがあるときだけ登録を呼ぶ」「失敗してもスクリプトは書かれる」を試験する。
   Scenario: `見張りのタスクを登録できなくても自動起動は仕込まれる`。
   検証: `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch35_watch_install_ && test "$(cargo test -p ashiato-collector-windows --lib ch35_watch_install_ -- --list 2>/dev/null | grep -c ": test$")" -ge 2'` rc=0（`-- --list` で 2 本以上）
@@ -135,14 +138,15 @@ Windows の実行時テスト（`tests/runtime_windows.rs`）は Windows でし�
 
 ## Task 10: 携帯の生存信号に未送信を載せ、途切れの通知に理由を出す
 
-`collector-android/app/src/main/kotlin/dev/ashiato/collector/Heartbeat.kt`（`HeartbeatEmitter.buildAndStore` の原文）・`OutagePoller.kt`（`OutageItemDto.reason`。無ければ `stopped`）・`OutageNotice.kt` / `OutageNotifier.kt`（文面）。試験は `app/src/test/.../Ch35HeartbeatUnsentTest.kt` と `Ch35OutageReasonTest.kt`（新規。Robolectric）。design D12・D14・D16。
+`collector-android/app/src/main/kotlin/dev/ashiato/collector/Heartbeat.kt`（`HeartbeatEmitter.buildAndStore` の原文）・`OutagePoller.kt`（`OutageItemDto.reason`。無ければ `stopped`）・`OutageNotice.kt` / `OutageNotifier.kt`（文面）。試験は `app/src/test/.../Ch35HeartbeatUnsentTest.kt` と `Ch35OutageReasonTest.kt`（新規。Robolectric）。design D12・D14・D16・D18。
 
-- [ ] 10.1 原文に `unsent_records` と `unsent_oldest_enqueued_at`（`emitted_at - max(0, AgeClock.now() - enqAgeMs)`。0 件なら置かない）を載せる。数えるのはそのソースの記録の未送信だけ（原本・原本の欠けの報告・生存信号・破棄の報告は数えない）。送れない記録の台帳（`TooLargeLedger`）に載っている記録は、最も古いものを探すときに飛ばし、件数には数える（D16。台帳の記録だけなら時刻を置かない）。`AgeClock` の 30 日の頭打ちはそのまま（30 日より古いものは 30 日前として載る）。
-  Scenario: `携帯の生存信号の原文に未送信が載る` / `携帯の未送信が 0 件なら件数だけを載せる` / `送らずに残している原本は未送信の件数に入らない` / `携帯の生存信号の最上位の欄は変わらない` / `30 日より古い携帯の未送信は 30 日前として載る` / `原本の欠けの報告は未送信の件数に入らない` / `積んでからの経過が負なら作った時刻で載る` / `送れない記録の台帳の記録は携帯の生存信号の時刻に入らず件数に入る` / `送れない記録の台帳の記録だけなら携帯の生存信号は件数だけを載せる`。
-  検証: `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch35HeartbeatUnsentTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch35HeartbeatUnsentTest*.xml | grep -c "<testcase ")" -ge 9'` rc=0（9 本以上）
+- [ ] 10.1 原文に `unsent_records` と `unsent_oldest_enqueued_at`（`emitted_at - max(0, AgeClock.now() - enqAgeMs)`。0 件なら置かない）を載せる。数えるのはそのソースの記録の未送信だけ（原本・原本の欠けの報告・生存信号・破棄の報告は数えない）。送れない記録の台帳（`TooLargeLedger`）に載っている記録は、最も古いものを探すときに飛ばし、件数には数える（D16。台帳の記録だけなら時刻を置かない）。`AgeClock` はそのまま使う（電源を切っていた 1 回の間だけを 30 日まで数え、経過の合計に上限は無い。D14）。
+  Scenario: `携帯の生存信号の原文に未送信が載る` / `携帯の未送信が 0 件なら件数だけを載せる` / `送らずに残している原本は未送信の件数に入らない` / `携帯の生存信号の最上位の欄は変わらない` / `40 日続けて動いた携帯の未送信は 40 日前として載る` / `電源を切っていた 40 日は 30 日として数えて載る` / `原本の欠けの報告は未送信の件数に入らない` / `積んでからの経過が負なら作った時刻で載る` / `送れない記録の台帳の記録は携帯の生存信号の時刻に入らず件数に入る` / `送れない記録の台帳の記録だけなら携帯の生存信号は件数だけを載せる`。
+  検証: `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch35HeartbeatUnsentTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch35HeartbeatUnsentTest*.xml | grep -c "<testcase ")" -ge 10'` rc=0（10 本以上）
 - [ ] 10.2 応答の理由を読み、文面を分ける。自分のソースの `not_sending` も除かない（D12）。Task 4.2 の材料（`ch35-pc-not-sending.json`・`ch35-pc-stopped.json`・`ch35-phone-not-sending.json`）を試験の資源として読む（写さずに repo の材料を読む。置き方は既存の材料を読む試験に合わせる）。
-  Scenario: `送れていない途切れは「送れていません」の文言で出る` / `携帯は自分のソースの送れていない途切れも通知に出す` / `止まった PC の途切れを携帯が知らせる`。
-  検証: `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch35OutageReasonTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch35OutageReasonTest*.xml | grep -c "<testcase ")" -ge 3'` rc=0（3 本以上） / `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*OutageNotice*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*OutageNotice*.xml | grep -c "<testcase ")" -ge 5'` rc=0（5 本以上）
+  覚え `NoticeState` に `seen_not_sending` と `resounded`（SharedPreferences の新しい鍵 2 つ）を足し、`OutageNotice.decide` を D18 の決め方にする（PC の 8.2 と同じ規則。携帯は何も除かない。鍵の無い前の版の覚えは空の集合として読む）。
+  Scenario: `送れていない途切れは「送れていません」の文言で出る` / `携帯は自分のソースの送れていない途切れも通知に出す` / `止まった PC の途切れを携帯が知らせる` / `送れていないから止まっているに変わると音がもう 1 回鳴る` / `止まっているから送れていないに変わっても音は鳴らない` / `止まっているで鳴らし直した後は理由が行き来しても鳴らない` / `止まっているで始まった途切れも送れていないを挟んで止まっているに戻ると 1 回鳴る` / `起動し直した後も止まっているで鳴らした途切れでは鳴らない`（同じ SharedPreferences で `OutageNotice` を作り直す） / `理由を覚える前の版の覚えで鳴らした途切れは更新後に鳴らない`・`前の版で鳴らした送れていない途切れは止まっているに変わると鳴る`（新しい鍵の無い SharedPreferences を読む）。
+  検証: `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch35OutageReasonTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch35OutageReasonTest*.xml | grep -c "<testcase ")" -ge 10'` rc=0（10 本以上） / `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*OutageNotice*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*OutageNotice*.xml | grep -c "<testcase ")" -ge 5'` rc=0（5 本以上）
 
 ## Task 11: 画面の途切れの帯
 

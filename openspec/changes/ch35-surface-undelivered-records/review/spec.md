@@ -206,3 +206,179 @@ MODIFIED の 2 つの Requirement（「途切れの判定は問い合わせの�
 観点 6: 該当なし（`spec --draft`。`--answers` ではないので answers.md は書かない）。
 
 観点 7: 該当なし（spec_overlap.py candidates が 0 件）。
+
+---
+
+# 第 3 回の答えの写しの確かめ（`spec --answers Q6,Q7`。2026-12-08）
+
+書いた者の意図を知らずに、未 commit の差分（Q7 の写し）と commit 38cfd2319（D2・D17 の仮を外した）の後の仕様を、FR-35 の改訂後の本文・正典・コードと突き合わせた。
+
+## 機械の検査（先に写す）
+
+| コマンド | 結果 |
+|---|---|
+| `openspec validate ch35-surface-undelivered-records --strict` | valid（rc=0） |
+| `python3 scripts/check_chain.py .` | chain: OK（warn 1 件: FR-109 の SHALL が 2 つ。CH35 とは関係しない） |
+| `python3 scripts/check_scenarios.py . ch35-surface-undelivered-records` | FAIL（担保なし 106 件＋人間の確認待ち 1 件＝107 件）。tasks.md:12 の「107 本」と合う。実装前なので想定どおり |
+| `python3 scripts/review_triage.py . ch35-surface-undelivered-records` | triage: OK（指摘 39 件 / 仮決め 9 件 / 要件へ戻すもの 1 件） |
+| `python3 scripts/spec_overlap.py candidates . ch35-surface-undelivered-records` | `[]`（0 件） |
+| `python3 scripts/wording.py <change>/specs/**/spec.md <change>/design.md` | 4 件。この段で新しく書いた文に当たるのは design.md:226 の「断り」だけ（R31）。「の口」3 件は正典から引き継いだ文 |
+
+## R25. 「止まっている」で始まった途切れが「送れていない」を挟んでまた「止まっている」に変わっても鳴らず、FR-35 の改訂後の本文の字面と食い違う
+- 成果物: openspec/changes/ch35-surface-undelivered-records/specs/collection-coverage/spec.md
+- 根拠: docs/requirements.md:470「同じ途切れの中で理由が『送れていない』から『止まっている』に変わったときは、もう 1 回だけ音を鳴らす」は、途切れが何から始まったかを限っていない。一方 spec.md:452 の WHEN は「理由『止まっている』ではまだ音を鳴らしていない途切れ」に限り、design.md:231 の次の覚え（`sounded_stopped` = いまの `stopped` ∪（前の `sounded_stopped` ∩ いまの識別子））では、止まっている（鳴る）→ 送れていない → 止まっている の途切れは最初の `stopped` で `sounded_stopped` に入ったまま残り、鳴り直さない。design.md:231 の「止まっている → 送れていない → 止まっている と行き来しても、鳴らし直すのは 1 回だけ」は、この順では鳴らし直しが 0 回になる。止まった PC の収集アプリを起こし直し、1 件ずつ断られた記録で「送れていない」が続くうちにもう一度止まる場合で、Q7 が避けた害（慣れた後に本当に止まっても鳴らない。deep.md 第 3 回 Q7 の kind）と同じことが起きる。これを決める Scenario は無い（spec.md:584 は「送れていない」で始まる順だけ）
+- kind: technical
+- 提案: どちらかに揃える。(a) FR-35 の字面に合わせ、覚えを「途切れごとに、送れていない → 止まっている で鳴らし直したか」にして、始まりの理由に依らず 1 回鳴らし直す。止まっている → 送れていない → 止まっている の Scenario を 1 本足す。(b) いまの決め方を残すなら、FR-35 の例外の文を「その途切れで『止まっている』の音をまだ鳴らしていなければ」に直す（要件の文が変わるので本人に返す）
+- 処置: fixed D18 —— kind を conflict から technical に直した: 決め方は FR-35 の改訂後の本文（requirements.md:470。本人の Q7 の答え）が既に決めていて、仕様をその字面に合わせるだけで要件は変えない。覚えを `seen_not_sending`・`resounded` にし、始まりの理由に依らず `not_sending` → `stopped` で 1 回鳴らし直す。Scenario「止まっているで始まった途切れも送れていないを挟んで止まっているに戻ると 1 回鳴る」を足した
+
+## R26. PC の収集アプリが自分のソースの「送れていない」を外すと覚えも消え、同じ途切れで見張りが何度も鳴らす
+- 成果物: openspec/changes/ch35-surface-undelivered-records/design.md
+- 根拠: 今の `decide`（crates/collector-windows/src/outage_notice.rs:80-99）は、一覧が空なら覚えを既定値に戻し、空でなければ `sounded` をいまの一覧の識別子に置き換える。spec.md:457 と D13 は外した後の一覧で決めるので、外した自分のソースの識別子は覚えから落ちる。D18（design.md:234）は「そのソースが `stopped` に変わると `sounded` に無い途切れとして鳴る（新しい決め方を足さなくても成り立つ）」と最初の 1 回だけを見ている。PC の収集アプリが落ちる → 見張りがウィンドウ `not_sending` で鳴らす → `stopped` で鳴らし直す（Q7）→ 収集アプリが戻る（生存信号は新しく、未送信は古いまま `not_sending`。外して覚えが消える）→ また落ちる → 見張りが同じ識別子で `not_sending` を鳴らし、`stopped` でまた鳴らす。同じ途切れの識別子（spec.md:73）で、落ちるたびに 2 回ずつ鳴る。FR-35（requirements.md:469-470「途切れ 1 回につき音は 1 回」「もう 1 回だけ」）、desktop-collection の spec.md:268「同じ端末識別子と覚えを使うので、収集アプリが戻っても鳴らした途切れで鳴り直さない」、collection-coverage の spec.md:584 の Scenario と食い違う。携帯は外さないので鳴らない（R25 の決め方のまま）。2 台で振る舞いが分かれる
+- kind: technical
+- 提案: 収集アプリの入口で、外した識別子のうち前の覚えにあったものは覚えに残す（次の `sounded` = 外した後の識別子 ∪（前の `sounded` ∩ 外した識別子）。`sounded_stopped` も同じ）。外した後が空で通知を消すときも、外した識別子の覚えは消さない。「見張りが鳴らした自分のソースの途切れは、収集アプリが外した後に見張りがまた受けても鳴らない」の Scenario を足し、8.2 で名指す。R25 の決め方を変えるならそれに合わせる
+- 処置: fixed D18 —— 覚えは除く前の一覧で保ち、外した自分のソースの覚えを消さない。collection-coverage の覚えの文と、desktop-collection の Scenario「収集アプリが外した後も見張りは鳴らした自分のソースの途切れで鳴り直さない」・tasks 8.2・9.1
+
+## R27. Q7 の Scenario は「端末」とウィンドウで書かれ、PC の収集アプリでは前提が作れないか THEN が偽になる。試験が `decide` を直に呼べば、実際の PC と違っても通る
+- 成果物: openspec/changes/ch35-surface-undelivered-records/specs/collection-coverage/spec.md
+- 根拠: spec.md:574・579・584・589 は「ウィンドウの途切れを理由 `not_sending` で受けて音を鳴らした端末」など、ウィンドウ（PC の自分のソース）で書かれている。PC の収集アプリは自分のソースの `not_sending` を外す（spec.md:457。Scenario「PC は自分のソースの送れていない途切れだけなら通知を出さない」）ので、PC の収集アプリの入口では「`not_sending` で鳴らした」が起きず、spec.md:579 の THEN「『送れていません』の文言に差し替わり」は、PC の収集アプリでは偽（ウィンドウは外され、一覧が空なら通知は消える）。tasks.md の 8.2 はこの 4 本を PC の `ch35_notice_` の試験に名指し、決め方を「収集アプリの入口と見張りの入口で同じ `decide`」と書くので、入口を通さずに `decide` を直に呼ぶ試験でも緑になる。一方、Q7 の元の場合（PC の収集アプリが本当に止まる）で PC 自身が鳴らし直すのは見張りの入口だけだが、見張りの側の Scenario（desktop-collection spec.md:258 からの Requirement）にも tasks の Task 9 にも、送れていない → 止まっている の Scenario は無い
+- kind: technical
+- 提案: 4 本の Scenario のソースを位置（どの端末も外さない）にするか、主語を「携帯の収集アプリ」「見張り」と書く。見張りがウィンドウを `not_sending` で鳴らし、`stopped` で鳴らし直す Scenario を desktop-collection の見張りの Requirement に 1 本足し、Task 9 で見張りの入口を通して名指す
+- 処置: fixed 8.2 —— specs/collection-coverage/spec.md の Q7 の Scenario のソースを位置に。見張りの Scenario「見張りは送れていないから止まっているに変わった途切れでもう 1 回鳴らす」を desktop-collection に足し 9.1 で名指し。8.2 は収集アプリの入口を通す試験にした
+
+## R28. 「前の版の途切れはどれも理由『止まっている』」は、Migration Plan の入れる順では成り立たない
+- 成果物: openspec/changes/ch35-surface-undelivered-records/specs/collection-coverage/spec.md
+- 根拠: spec.md:463 と design.md:233 は、`sounded_stopped` の無い覚えを `sounded` の写しとして読む理由を「前の版の途切れはどれも理由『止まっている』」とする。ところが design.md:264 はサーバを先に入れ、収集アプリは後から入れ替える。サーバと PC の収集アプリ（未送信の値を送る）が新しく、携帯がまだ前の版の間は、サーバが PC のウィンドウを `not_sending` で返し、前の版の携帯はそれを音つきで出して覚える。後から携帯を新しくすると、その途切れは「止まっている」で鳴らしたと読まれ、PC が本当に止まっても携帯は鳴らし直さない。CH35 の元の出来事（PC の記録が 413 で届かない。依頼の【確認】）が続いたまま入れ替えると、まさにこの順になる
+- kind: technical
+- 提案: 鍵の無い覚えを初めて読むときは、最初に受けた一覧で `sounded` のうちいま理由 `stopped` の識別子だけを `sounded_stopped` にする（いま `not_sending` のものは、後で `stopped` に変われば鳴らし直す）。この形にするなら Scenario「理由を覚える前の版の覚えで鳴らした途切れは更新後に鳴らない」に、`not_sending` で受けた場合の 1 本を足す。いまの読み方のままにするなら、spec.md:463 の括弧の理由を外し、D18 の代償に入れ替えの間の取りこぼしを書く
+- 処置: fixed D18 —— 前の版の覚えは 2 つの集合を空として読む。Scenario「前の版で鳴らした送れていない途切れは止まっているに変わると鳴る」を足し、更新時点で既に止まっていた途切れの取りこぼしを D18 の代償に書いた
+
+## R29. docs/changes/CH35.md の「完了の判定」が Q7 の後の本数と中身に合っていない
+- 成果物: docs/changes/CH35.md
+- 根拠: docs/changes/CH35.md:47「`check_scenarios.py` が 101 本の新しい印を見つける」。tasks.md:12 は 107 本で、`check_scenarios.py` も担保なし 106＋人間の確認待ち 1＝107 件を返す。「完了の判定」には Q6 の行（CH35.md:42）はあるが Q7（理由が変わったときの鳴らし直し。tasks 8.2・10.2）の行が無い。この段では「壊してはいけないもの」の音の行だけを直している
+- kind: technical
+- 提案: 101 を 107 に直し、「理由が『送れていない』から『止まっている』に変わると、携帯・PC・見張りでもう 1 回だけ音が鳴り、逆の向きと 2 回目以降は鳴らない（tasks 8.2・10.2。第 3 回の深掘り Q7）」の行を足す
+- 処置: fixed tasks.md —— docs/changes/CH35.md の本数を 112 に、Q7 の完了の判定の行を足した
+
+## R30. 携帯の「30 日で頭打ち」の文と Scenario が、38cfd2319 で直した D2・D14 と `AgeClock` に合わない
+- 成果物: openspec/changes/ch35-surface-undelivered-records/specs/device-collection/spec.md
+- 根拠: device-collection spec.md:6「経過の時計は 30 日で頭打ちになるので、30 日より古い未送信は 30 日前に積んだものとして載る」、Scenario spec.md:38「積んでから 40 日経った」→ THEN「2026-11-05T12:00:00Z（30 日前）」、tasks.md:142「`AgeClock` の 30 日の頭打ちはそのまま（30 日より古いものは 30 日前として載る）」。commit 38cfd2319 は design D14（design.md:187）を「起動をまたぐ 1 回の止まっていた間を 30 日まで数え…（経過の合計に上限は無い）」に、D2（design.md:55）を同じ向きに直したが、spec と tasks は直していない。`AgeClock.kt:86-87` も頭打ちにするのは起動をまたぐ 1 回の空白だけで、40 日続けて動いた携帯は 40 日前を載せる。このままだと Scenario を通すために経過を 30 日で切る実装になりうる。それは積んだ時刻でない値を書き換えを拒む表に入れることになり、仮でない D2 の「寄せるのは決まった規則の 2 つだけ」と食い違う（provisional-review.md:8 の指摘が spec に届いていない）
+- kind: technical
+- 提案: spec.md:6 の文を D14 と同じ中身（起動をまたぐ 1 回の空白を 30 日まで数える。合計には上限が無い）に直し、Scenario を「電源を切っていた 40 日を挟んだ携帯では、積んだ時刻が 30 日ぶん新しく載る」と「40 日続けて動いた携帯では 40 日前で載る」の形に分け、tasks 10.1 の括弧を合わせる
+- 処置: fixed 10.1 —— specs/device-collection/spec.md の文を D14 に合わせ、Scenario を「40 日続けて動いた携帯の未送信は 40 日前として載る」「40 日止まっていた間は 30 日として数えて載る」に分け、tasks 10.1 を合わせた
+
+## R31. design の新しい文に「断り」がある
+- 成果物: openspec/changes/ch35-surface-undelivered-records/design.md
+- 根拠: design.md:226「（`sender.rs` の 1 件ごとの断り）」（`python3 scripts/wording.py` が「断り」→ エラーレスポンス / 拒否 と挙げる。この段で足した D18 の文）
+- kind: technical
+- 提案: 「1 件ごとの拒否（4xx）」にする
+- 処置: fixed D18 —— 「1 件ごとに拒否（4xx）された」に直した
+
+---
+
+観点 1: Q6（第 2 回）は、38cfd2319 の後も desktop-collection の 2 つの Requirement（spec.md:11・:149）と device-collection（spec.md:7）が「時刻に数えず、件数にだけ数える」と言い、Scenario（desktop :111・:137・:178・:184・:190、device :56・:62）が tasks 6.1・7.2・10.1 に名指されている。起動し直した後も通知の成否に依らず外す形（D17 の `withheld.json`）は、Q6 の答えを起動をまたいで守る側で、答えの外へは出ていない。Q7（第 3 回）は、Requirement の WHEN（collection-coverage spec.md:452-453）・覚えの文（:462-463）・Scenario 6 本（:574-602）・D18・D13 の表・tasks 8.2・10.2 にある。FR-35 は requirements.md:470 と :513-516 に ★ 2026-12-08 追加（理由の変わり目の音）で入っている。覆した D5 の「音は鳴り直さない」は、design・specs・tasks・CH35.md のどこにも残っていない（`grep 鳴り直` で確かめた）。Q7 に数値は無い。食い違いは、始まりの理由が違う順（R25）と PC の外し方（R26）。
+
+観点 2: R27（主語とソースで真偽が変わる Scenario）・R30（いまの `AgeClock` では偽の THEN）。新しい 6 本の Scenario は、いずれも 1 本に 1 つの主張を持つ。
+
+観点 3: 該当なし（確かめた範囲: この段で足した specs の文に関数名・crate 名・列名は無い。`sounded_stopped`・`NoticeState`・`outage-notice.json` は design の D18 にだけある。proposal・CH35.md・specs の capability は 3 つで一致）。
+
+観点 4: 該当なし（確かめた範囲: 8.2・10.2 は `-- --list` / `<testcase ` の本数で 11 本・8 本の下限を持ち、8.1・10.2 の前の本数（5・3）に新しい本数（6・5）を足した数になっている。新しい 6 本の Scenario 名は tasks に一字一句ある。8.2 は Task 9（見張り）より前で、見張りが同じ `decide` を使う依存の順になっている。ただし 8.2 の試験の入口は R27）。
+
+観点 5（change）: R29。「壊してはいけないもの」の音の行は Q7 の例外を書き、tasks の Global Constraints の本人の決定にも Q7 がある。依頼の範囲を越える変更は無い（Q7 は整合の確認 C1 から deep で本人に問うた）。
+
+観点 6: answers.md に書いた。答え以外の変更として数えたのは D5（仮）の新しい反転条件だけ。D18 の「前の版の覚えの読み方」は、Q7 の効く先（deep.md 第 3 回「携帯・PC・見張りの通知の決め方（覚えに理由を持つ）」）を、FR-35 の「途切れ 1 回につき音は 1 回」を破らずに入れるのに要る写しとして数えた（中身の誤りは R28）。commit 38cfd2319 の D2・D17 の書き直しは、この段の差分ではないので answers.md の数えに入れていない（Q6 の写しとしては上の観点 1 のとおり答えの内にある。ただし D7（仮）の反転条件の差し替えと D2・D14 の `AgeClock` の書き直しは答えに無い中身で、後者は R30）。
+
+観点 7: 該当なし（spec_overlap.py candidates が 0 件）。
+
+観点 8: R31。
+
+観点 9: 該当なし（`explain.md` が無い）。
+
+---
+
+# R25〜R31 の直しの確かめ（2026-12-08）
+
+未 commit の差分（D18 の作り直し・collection-coverage / desktop-collection / device-collection・tasks 8.2・9.1・10.1・10.2・CH35.md）を見た。
+
+## 機械の検査（先に写す）
+
+| コマンド | 結果 |
+|---|---|
+| `openspec validate ch35-surface-undelivered-records --strict` | valid（rc=0） |
+| `python3 scripts/check_chain.py .` | chain: OK（warn 1 件: FR-109。CH35 とは関係しない） |
+| `python3 scripts/check_scenarios.py . ch35-surface-undelivered-records` | FAIL（担保なし 111 件＋人間の確認待ち 1 件＝112 件）。tasks.md:12 と CH35.md の「112 本」と合う。実装前なので想定どおり。この段で足した 12 本の Scenario 名は、どれも tasks に一字一句ある |
+| `python3 scripts/review_triage.py . ch35-surface-undelivered-records` | triage: OK（指摘 46 件 / 仮決め 9 件 / 要件へ戻すもの 1 件） |
+| `python3 scripts/spec_overlap.py candidates . ch35-surface-undelivered-records` | `[]`（0 件） |
+| `python3 scripts/wording.py <change>/specs/**/spec.md <change>/design.md` | 3 件（「の口」。正典から引き継いだ文）。R31 の「断り」は消えた |
+
+R25〜R31 の直しは、それぞれの指摘を閉じている。D18 の新しい覚え（`sounded` / `seen_not_sending` / `resounded`。除く前の一覧で保つ）を、次の順で追って確かめた: 送れていない→止まっている（1 回鳴らし直す）、止まっている→送れていない→止まっている（1 回鳴らし直す。R25）、その後の行き来（鳴らない）、見張りが鳴らし直した後に収集アプリが外し、また落ちる（鳴らない。R26）、外した自分のソースが止まっているに変わる（`sounded` に無いので 1 回鳴り、`resounded` に入る）、前の版の覚え（止まっているのまま続けば鳴らず、送れていないを受けてから止まっているに変われば鳴る。R28）。どれも FR-35（requirements.md:469-470）の「途切れ 1 回につき 1 回、送れていない→止まっていたときにもう 1 回だけ」と合う。R25 の kind を technical に直したことに異論は無い（決め方は FR-35 の改訂後の本文が既に決めていて、仕様をその字面に合わせただけ）。
+
+## R32. 携帯の経過の時計の文と Scenario が、30 日まで数える条件を「収集アプリが止まっていた間」と書くが、`AgeClock` が 30 日で切るのは端末の再起動をまたぐ間だけ
+- 成果物: openspec/changes/ch35-surface-undelivered-records/specs/device-collection/spec.md
+- 根拠: spec.md:6「経過の時計は、収集アプリが止まっていた 1 回の間（起動をまたぐ間）を 30 日まで数え、動いている間はそのまま数える」と、Scenario spec.md:44「40 日止まっていた間は 30 日として数えて載る」の GIVEN「積んだ直後に止まり、40 日後に起動し直した携帯の収集アプリ」。`AgeClock.kt` は、単調時計（`SystemClock.elapsedRealtime()`。AgeClock.kt:25）が戻らず起動の回数（`Settings.Global.BOOT_COUNT`。:28）が同じなら同じ起動として単調時計の差をそのまま数え（:74-83）、30 日で切るのは端末を起動し直した（起動の回数が変わった・単調時計が戻った）ときだけ（:84-87）。端末の電源は入ったまま収集アプリだけが 40 日止まっていた（OS に止められた・本人が止めた）なら 40 日と数えるので、この Scenario の THEN（30 日前の 2026-11-05T12:00:00Z）は偽になる。読み方で真偽が変わる Scenario で、試験の材料（起動の回数を変えるか）も決まらない
+- kind: technical
+- 提案: spec.md:6 を「端末を起動し直したとき（電源を切っていた間）を 1 回につき 30 日まで数え、同じ起動の間は収集アプリが止まっていても全部数える」に、Scenario の GIVEN を「積んだ直後に端末の電源を切り、40 日後に端末を起動した」に直す。同じ起動の間に収集アプリだけが止まっていた場合の Scenario（40 日前で載る）を足すかは任意。design D14 の「起動をまたぐ 1 回の止まっていた間」も同じ向きに直す
+- 処置: fixed 10.1 —— device-collection の文と Scenario（名前を「電源を切っていた 40 日は 30 日として数えて載る」に）と GIVEN を端末の電源を切っていた間に直し、design D2・D14 の書き方と tasks 10.1 を合わせた
+
+## R33. Task 8.1 の検証の行が消え、8.1 にコマンドと終了条件が無い
+- 成果物: openspec/changes/ch35-surface-undelivered-records/tasks.md
+- 根拠: tasks.md:118 の 8.1 は Scenario の行だけで、`検証:` の行が無い。HEAD の tasks.md では 8.1 が `cargo test … ch35_notice_ … -ge 5` と `outage_ … -ge 20` の検証を持っていたが、8.2 を足した差分（`git diff HEAD -- tasks.md` の Task 8 の節）がその行を消し、8.2 の検証（`-ge 13`）に置き換えた。8.1 は 8.2 より前に完了の印を付けるので、そのときに走らせるコマンドが無い（ST14 の回帰を見る `outage_ … -ge 20` も 8.2 にしか無い）
+- kind: technical
+- 提案: 8.1 に前の検証の行（`ch35_notice_` 5 本以上・`outage_` 20 本以上）を戻す。8.2 の検証はそのまま
+- 処置: fixed 8.1 —— 8.1 の検証（`ch35_notice_` 5 本以上・`outage_` 20 本以上）を戻した
+
+## R34. D13 の表の出す条件が、作り直す前の D18 の決め方のまま
+- 成果物: openspec/changes/ch35-surface-undelivered-records/design.md
+- 根拠: design.md:175（PC）と :180（携帯）の出す条件は「…鳴らしていない途切れか、`stopped` で鳴らしていない途切れ（D18）」。作り直した D18（design.md の D18 の「鳴らす条件」）は「`stopped` で `seen_not_sending` にあり `resounded` に無い」で、`stopped` で始まった途切れは `stopped` で鳴らしていても、送れていないを挟めば鳴らし直す。表の字面は前の `sounded_stopped` の決め方を指す
+- kind: technical
+- 提案: 2 行の出す条件を「…鳴らしていない途切れか、送れていない→止まっているの変わり目でまだ鳴らし直していない途切れ（D18）」にする
+- 処置: fixed D13 —— 表の出す条件を D18 の決め方（`not_sending` を受けた後に `stopped` に変わってまだ鳴らし直していない）に揃えた
+
+---
+
+観点 1: Q6・Q7 とも写っている（answers.md）。Q7 の答えは、作り直した D18 と collection-coverage の WHEN 2 文・覚えの文 3 つ・Scenario 8 本・desktop-collection の見張りの Scenario 2 本・tasks 8.2・9.1・10.2 にあり、FR-35 の字面（始まりの理由を限らない）と合う。
+
+観点 2: R32。
+
+観点 3: R34（design の中の食い違い）。specs の新しい文に関数名・crate 名・列名は無い。
+
+観点 4: R33。8.2・9.1・10.1・10.2 の下限（13・13・10・10）は、前の本数にこの段で足した Scenario の本数を足した数と合う。8.2 は「収集アプリの入口を通す」と試験の入口を決めている（R27 の直し）。
+
+観点 5（change）: CH35.md の「完了の判定」は 112 本と Q7 の行を持つ（R29 の直し）。
+
+観点 6: answers.md を書き直した。答え以外の変更は D5（仮）の反転条件と、R30 の device-collection の直し（D14・D2 に依る。仮でない）の 2 つ。後者に仮でない決定を含むので、`答え以外の変更の決定:` の行は書いていない。R26 の「覚えを除く前の一覧で保つ」は、Q7 の鳴らし直しを PC の自分のソースでも FR-35 の「もう 1 回だけ」に収めるのに要る写しとして、答えの内に数えた。
+
+観点 7: 該当なし（spec_overlap.py candidates が 0 件）。
+
+観点 8: 該当なし（確かめた範囲: wording.py の 3 件は正典から引き継いだ文。この段で足した文を読んだ）。
+
+観点 9: 該当なし（`explain.md` が無い）。
+
+---
+
+# R32〜R34 の直しの確かめ（2026-12-08）
+
+## 機械の検査（先に写す）
+
+| コマンド | 結果 |
+|---|---|
+| `openspec validate ch35-surface-undelivered-records --strict` | valid（rc=0） |
+| `python3 scripts/check_chain.py .` | chain: OK（warn 1 件: FR-109。CH35 とは関係しない） |
+| `python3 scripts/check_scenarios.py . ch35-surface-undelivered-records` | FAIL（担保なし 111 件＋人間の確認待ち 1 件＝112 件。実装前なので想定どおり）。名を変えた Scenario「電源を切っていた 40 日は 30 日として数えて載る」は tasks 10.1 に一字一句ある |
+| `python3 scripts/review_triage.py . ch35-surface-undelivered-records` | triage: OK |
+| `python3 scripts/spec_overlap.py candidates . ch35-surface-undelivered-records` | `[]`（0 件） |
+| `python3 scripts/wording.py <change>/specs/**/spec.md <change>/design.md` | 3 件（「の口」。正典から引き継いだ文） |
+
+R32 は閉じている: device-collection spec.md:6 と 2 本の Scenario の GIVEN は「端末の電源を切っていた間」と「電源を切らずに」で分かれ、`AgeClock.kt:74-87`（同じ起動なら単調時計の差をそのまま、起動をまたいだときだけ 30 日で切る）と合う。design D2（:55）・D14（:187）・tasks 10.1 も同じ書き方になった。
+R33 は閉じている: tasks 8.1 に `ch35_notice_` 5 本以上・`outage_` 20 本以上の検証が戻った。
+R34 は閉じている: design.md:175・:180 の出す条件が作り直した D18 の決め方（`not_sending` を受けた後に `stopped` に変わり、まだ鳴らし直していない）と合う。
+
+## R35. design の「今の形」の節に、`AgeClock` を「30 日で頭打ち」とする前の書き方が残っている
+- 成果物: openspec/changes/ch35-surface-undelivered-records/design.md
+- 根拠: design.md:11「古さは `AgeClock`（再起動をまたぐ経過の時計。30 日で頭打ち）で測る」。R30・R32 の直しで D2（:55）・D14（:187）・device-collection spec.md:6 は「端末の起動をまたぐ 1 回の間を 30 日まで数え、合計には上限が無い」になったが、この行だけが合計が 30 日で止まるとも読める前の書き方のまま（`grep -rn "30 日で頭打ち"` で残るのはこの 1 か所）
+- kind: technical
+- 提案: 「再起動をまたぐ経過の時計。電源を切っていた 1 回の間だけを 30 日まで数える」にする
+
+---
+
+観点 1: 変わらない（Q6・Q7 とも写っている）。観点 2: 該当なし（確かめた範囲: 直した device-collection の 2 本の Scenario は、どちらの読み方でも真偽が一つに決まる）。観点 3: R35。観点 4: 該当なし（確かめた範囲: 8.1 の検証が戻り、10.1 の下限 10 は Scenario 10 本と合う）。観点 5: 該当なし（確かめた範囲: CH35.md の 112 本と Q7 の行はそのまま）。観点 6: answers.md を書き直した。R32 の直しは R30 と同じく D14・D2（仮でない）に依る答え以外の変更として数え、`答え以外の変更の決定:` の行は書いていない。観点 7: 該当なし（spec_overlap.py candidates が 0 件）。観点 8: 該当なし（確かめた範囲: この段で直した文）。観点 9: 該当なし（`explain.md` が無い）。
+- 処置: fixed D14 —— design.md の「今の形」の `AgeClock` の説明を「電源を切っていた 1 回の間だけを 30 日まで数える」に直した
