@@ -321,6 +321,16 @@ open class LocationService : Service() {
         collectorThread.execute(task)
     }
 
+    /**
+     * 起動時の生存信号の 1 発を回す。**主糸で回さない**（未送信の要約が記録の置き場を全部読むため）。
+     * [runCollection] の糸は初回の取り込みで塞がるので、生存信号は別の糸に置く。**試験だけが差し替える**（その場で回す）。
+     */
+    protected open fun runStartupBeat(task: () -> Unit) {
+        runCatching { startupBeatThread.execute(task) }
+    }
+
+    private val startupBeatThread: ExecutorService = Executors.newSingleThreadExecutor()
+
     /** 起動の契機の取得を回す糸（1 本）。**使われるまで糸は作られない。** */
     private val collectorThread: ExecutorService = Executors.newSingleThreadExecutor()
 
@@ -1430,8 +1440,11 @@ open class LocationService : Service() {
             // このファイル自身が権限拒否のところで立てた規律（**落とさずに何もしない**）と食い違う。
             // 途切れの問い合わせは**位置のスケジューラにだけ**足す（ソースごとに呼ぶと 1 契機で複数回出る。ST14 / D12）
             val isLocation = running.cadence == SourceCadence.LOCATION
-            runCatching { emitter.emit() }.onFailure {
-                Log.w(TAG, Telemetry.line("heartbeat_crashed", source = null, error = it.javaClass.simpleName))
+            // 未送信の要約は記録の置き場を全部読み、その間置き場の錠を持つ。**主糸で回さない**（review R: ANR）
+            runStartupBeat {
+                runCatching { emitter.emit() }.onFailure {
+                    Log.w(TAG, Telemetry.line("heartbeat_crashed", source = null, error = it.javaClass.simpleName))
+                }
             }
             if (isLocation) {
                 outagePoller.poll()
