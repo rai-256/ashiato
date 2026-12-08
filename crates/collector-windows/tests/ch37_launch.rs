@@ -467,3 +467,47 @@ fn ch37_timing_constants_are_pinned() {
     assert_eq!(LAST_SEEN_FRESH, Duration::from_secs(150));
     assert_eq!(STOP_WAIT, Duration::from_secs(30));
 }
+
+fn write_ack(dir: &Path, age_sec: u64) {
+    let path = ashiato_collector_windows::update_apply::UpdateLayout::new(dir).ack_path();
+    std::fs::write(&path, "{}").unwrap();
+    let f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    f.set_modified(std::time::SystemTime::now() - Duration::from_secs(age_sec))
+        .unwrap();
+}
+
+#[test]
+fn ch37_handoff_ack_after_lockless_alive_marker_lets_the_new_one_start() {
+    // Scenario: 前の版の更新の窓から上がると、前の版が止まる直前に書いた生存印では断らない
+    let dir = tempfile::tempdir().unwrap();
+    write_alive(dir.path(), false, 2);
+    write_ack(dir.path(), 1);
+    let d = legacy(dir.path(), 2, true, LaunchKind::Interactive);
+    assert!(matches!(d, Decision::Start(_)), "{d:?}");
+    drop(d);
+    // 止まった印が無ければ今どおり断る。
+    std::fs::remove_file(
+        ashiato_collector_windows::update_apply::UpdateLayout::new(dir.path()).ack_path(),
+    )
+    .unwrap();
+    let d = legacy(dir.path(), 2, true, LaunchKind::Interactive);
+    assert!(matches!(d, Decision::MaybePreviousVersion), "{d:?}");
+}
+
+#[test]
+fn ch37_stale_handoff_ack_does_not_hide_a_running_previous_version() {
+    // Scenario: 古い止まった印が残っていても、ロックを持たない前の版が動いていれば収集を始めない
+    let dir = tempfile::tempdir().unwrap();
+    write_alive(dir.path(), false, 2);
+    write_ack(dir.path(), 600);
+    let d = decide(
+        dir.path(),
+        &input(LaunchKind::Interactive),
+        timing(),
+        &SystemEnv,
+    )
+    .unwrap();
+    assert!(matches!(d, Decision::MaybePreviousVersion), "{d:?}");
+    drop(d);
+    assert!(lock_free(dir.path()), "断った後にロックが外れている");
+}

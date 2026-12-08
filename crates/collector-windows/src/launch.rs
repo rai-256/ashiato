@@ -140,6 +140,15 @@ fn within(now: DateTime<Utc>, at: DateTime<Utc>, limit: Duration) -> bool {
     now.signed_duration_since(at).num_seconds().unsigned_abs() < limit.as_secs()
 }
 
+/// 止まった印の更新時刻が `at` より後か。印が無い・時刻が取れないときは `false`（断る側）。
+fn handoff_ack_is_after(state_dir: &Path, at: DateTime<Utc>) -> bool {
+    let layout = crate::update_apply::UpdateLayout::new(state_dir);
+    std::fs::metadata(layout.ack_path())
+        .and_then(|m| m.modified())
+        .map(DateTime::<Utc>::from)
+        .is_ok_and(|modified| modified > at)
+}
+
 /// ロックが取れたときの判定（D9）。断るときは `file` を手放す。
 fn decide_with_lock(
     state_dir: &Path,
@@ -153,7 +162,12 @@ fn decide_with_lock(
         Some(a) if a.lock => Decision::Start(file),
         // `--update` は更新の窓が前の版を止めた（止まった印を受けた）後に起こすので断らない。
         // 前の版の見回りは止まる前に生存印を書き直すことがある（review/code.md R13）
-        Some(a) if within(now, a.at, PREVIOUS_ALIVE_FRESH) && input.kind != LaunchKind::Update => {
+        // ただし止まった印が生存印より後なら、前の版は更新の窓の頼みで止まったと読む（D9 の 1 つ目の例外）
+        Some(a)
+            if within(now, a.at, PREVIOUS_ALIVE_FRESH)
+                && input.kind != LaunchKind::Update
+                && !handoff_ack_is_after(state_dir, a.at) =>
+        {
             Decision::MaybePreviousVersion
         }
         Some(_) => Decision::Start(file),

@@ -38,7 +38,7 @@ impl UpdateLayout {
     fn handoff_path(&self) -> PathBuf {
         self.state_dir.join(HANDOFF)
     }
-    fn ack_path(&self) -> PathBuf {
+    pub fn ack_path(&self) -> PathBuf {
         self.state_dir.join(HANDOFF_ACK)
     }
     fn alive_path(&self) -> PathBuf {
