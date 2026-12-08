@@ -72,7 +72,7 @@
 
 ## Task 5: 場所ごとの期間のエンドポイント（D1・D4・D8（仮）・D10（仮）・D13（仮））
 
-- [ ] 5.1 `satellite_api.rs` に `GET /satellite/v1/place-periods` のハンドラを足し、router に足す。材料は Task 2 の関数で集めた全期間の `s01-stay` と `s01-place`、計算は Task 3。名前の無い所（D13（仮））も同じ形で `places` に入れる。並びは登録した場所と名前の無い所を混ぜて最初に居た日の古い順、同じなら `place_id` の順で、ページで区切らない。`since` は材料の滞在の一番早い始まりの日（無ければ `null`）。
+- [x] 5.1 `satellite_api.rs` に `GET /satellite/v1/place-periods` のハンドラを足し、router に足す。材料は Task 2 の関数で集めた全期間の `s01-stay` と `s01-place`、計算は Task 3。名前の無い所（D13（仮））も同じ形で `places` に入れる。並びは登録した場所と名前の無い所を混ぜて最初に居た日の古い順、同じなら `place_id` の順で、ページで区切らない。`since` は材料の滞在の一番早い始まりの日（無ければ `null`）。
   材料にした記録を全部、役割 `used` で台帳に書く。リクエストの行は `endpoint = '/satellite/v1/place-periods'`・`kinds` に `stay` と `place`・期間とカーソルは空・返した件数は場所の数。middleware のエンドポイントの一覧にも足す。
   同じ Task で `SatelliteApiDoc` に載せ（説明に「場所ごとの期間はページで区切らない」「最初に居た日に書庫の訪問を数えない」「名前の無い所も `place_kind` `unnamed` で入る」）、契約とページを生成し直す（版は Task 4 の `1.3` のまま）。契約のページの Scenario の確かめに `GET /satellite/v1/place-periods` を足す
   テスト（`crates/server/src/ch38_place_periods_tests.rs`。名前は `ch38_place_periods_` で始める）: `場所ごとに、最初と最後に居た日と合計の分が返る`・`日をまたぐ滞在は、始まりの日を最初に居た日に、終わりの日を最後に居た日に数える`・`当たった滞在の無い場所は返らない`・`滞在が無ければ since は null で places は空`・`最後に居た日と合計の分は、本体の場所の画面と同じ値になる`・
