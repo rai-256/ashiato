@@ -1,6 +1,6 @@
 {
   "status": "accepted",
-  "digest": "f7d3ea1f91df597c47fd44fe44e22c11e33179ac45af2577ab9d50ee71d6df98",
+  "digest": "0d108a00dc0a3eee776e57e727e0668c58678e469da09a99252d64d770e22be6",
   "head": "dbd7be09af8cea10af45e9e9e2b271d95a05949f",
   "answers": "deep-answers-1.txt",
   "picked": "合意する",
@@ -31,6 +31,15 @@
       "id": "IMP-04",
       "severity": "low",
       "title": "/tsukau の Sandbox の中でも定期起動のタスクが登録される"
+    }
+  ],
+  "carried": [
+    {
+      "from": "f7d3ea1f91df597c47fd44fe44e22c11e33179ac45af2577ab9d50ee71d6df98",
+      "because": [
+        "Q3"
+      ],
+      "at": "2026-12-08T06:10:57Z"
     }
   ]
 }
