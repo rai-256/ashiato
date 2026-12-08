@@ -49,6 +49,7 @@
 - kind: technical
 - 提案: `LocationServiceTest` に本番の配線を通す試験を足す（`start()` の後に、未送信に写真の記録がある間の 409 で欠けにならない / 記録の受理で `last-delivered` が書かれる / 1 件ごとの断りが「受け取らない記録」の知らせになる / 空きを差し替えて「近づいた」「N 件捨てた」が出る）。`newStorageSpace()` はすでに差し替えられる
 - 処置: fixed 10.1 —— 本物の `LocationService` を通す Robolectric の試験 `Ch33LocationServiceTest.kt`（7 本）を足した。指摘の 5 本の配線（`unsentMediaHashes`・`onDelivered`・`rejectedCountOf`・`onDroppedCount`・`spaceNotifier.update`）と、R10 の `forgetDropped`・R11 の `held` を 1 本ずつ外すと、どれも落ちる（report の M1〜M7）。D10 の配線は `originalEnvironmentForTest`（送り手に渡した環境）が未送信の写真の記録の内容ハッシュを返すことで見る
+- 判定: ADDRESSED（re-review 1 @e5296e789c0c58028328c6aa02010c1b10725ef3）
 
 ## R2. 収集アプリのプロセスが立て直されると、「サーバが受け取らない記録」の知らせが消え、同じ日に音つきでもう一度出る
 - 成果物: `UndeliveredNotifier.kt` / `Sender.kt` / `Ch33UndeliveredNotifierTest.kt`
@@ -59,6 +60,7 @@
 - kind: technical
 - 提案: `clear()` で出した日付を消すのは「記録が届いた」「未送信が無くなった」ときだけにする（件数が分からないだけのときは消さない）か、受理されなかった記録の印をファイルに持つ。再起動をまたぐ試験を 1 本足す
 - 処置: fixed D5 —— `UndeliveredNotifier.clear()` は知らせを消しても出した日付を忘れない（同じ日に 2 回鳴らさない。次の日は出る）。送り手を作り直す（立て直し）試験と、知らせの部品を作り直す試験を足した
+- 判定: ADDRESSED（re-review 1 @e5296e789c0c58028328c6aa02010c1b10725ef3）
 
 ## R3. 未送信を読めない区切りがあると、写真の記録の集合から黙って欠け、原本の 7 日の打ち切りが始まる
 - 成果物: `OriginalLedger.kt:454`（`unsentMediaHashes`）/ `SegmentStore.kt:410-418`（`scan`）/ `OriginalUploader.kt`（`recordMissing`）
@@ -68,6 +70,7 @@
 - kind: technical
 - 提案: `unsentMediaHashes` を `presentOf` と同じく「読み切れなかったら null」にし、null の巡では 409 を数えない（`missingSince` を付けない）
 - 処置: fixed D10 —— `unsentMediaHashes` は読めない区切りがあると null を返す（`Outbox`/`SegmentStore.forEachItemComplete`）。null の間の 409 は数え始めも打ち切りも `missingSince` の消去もしない。`.acked` を読めなくした置き場で 8 日 409 を受けても欠けにならない試験を足した
+- 判定: ADDRESSED（re-review 1 @e5296e789c0c58028328c6aa02010c1b10725ef3）
 
 ## R4. 原本の打ち切りの「7 日」を 3 日に変えても、OriginalUploaderTest の 32 本が全部通る
 - 成果物: `OriginalUploader.kt:13`（`GIVE_UP_DAYS = 7L`）/ `OriginalUploaderTest.kt:499,560`
@@ -76,6 +79,7 @@
 - kind: technical
 - 提案: `RECORD_MISSING_GIVE_UP == Duration.ofDays(7)` を 1 本で固定する（`RetentionTest` の「本番の値は…」と同じ形）
 - 処置: fixed 7.1 —— `RECORD_MISSING_GIVE_UP == Duration.ofDays(7)` を固定する試験 `the_record_missing_give_up_is_seven_days` を足した
+- 判定: ADDRESSED（re-review 1 @e5296e789c0c58028328c6aa02010c1b10725ef3）
 
 ## R5. 「捨てた知らせの音はその日の最初の 1 回だけ」を、試験は通知の旗でしか見ていない。閉じた後の出し直しは見ていない
 - 成果物: `SpaceNotifier.kt:118-119` / `Ch33StorageNoticeTest.kt:165-183`
@@ -85,6 +89,7 @@
 - kind: technical
 - 提案: その日にすでに鳴らした（`alerted`）ときは `setSilent(true)`（または音なしの出し方）で出す。11.1 の確認バッチで、閉じた後の 2 回目が鳴らないことも見る
 - 処置: fixed D9 —— その日 2 回目からの捨てた知らせを `setSilent(true)` でも出す（閉じた後の出し直しも音を出さない形）。1 回目を閉じた後の 2 回目が `GROUP_ALERT_SUMMARY`（音を出さない形）になる試験を足した。実機の音は 11.1 の確認で見る
+- 判定: ADDRESSED（re-review 1 @e5296e789c0c58028328c6aa02010c1b10725ef3）
 
 ## R6. 共有の時計 `AgeClock` の意味が変わったのに、spec は「前と同じ」と書いている。試験の期待値の書き換えは合意の記録に載らない
 - 成果物: `AgeClock.kt:79,89` / `specs/device-collection/spec.md:139` / `ElapsedClockTest.kt:43,115` / `agreed-test-changes.md`
@@ -96,6 +101,7 @@
 - kind: conflict
 - 提案: spec.md:139 の括弧を「前の 90 日の数え方と違い、30 日を超える空白は丸ごと数えない」に直すか、前の頭打ちに戻すかを決める。`ElapsedClockTest` の期待値の変更を `agreed-test-changes.md` に 1 行足す
 - 処置: fixed D15 仮 —— 振る舞い（30 日を超える空白は丸ごと数えない）は新しい Scenario が求めるので残し、spec.md の括弧を「前の 90 日の数え方と違い…丸ごと数えない」に直した。D15（仮）に反転条件、`ElapsedClockTest` の期待値の書き換えを `agreed-test-changes.md` に 2 行足した
+- 判定: ADDRESSED（re-review 1 @e5296e789c0c58028328c6aa02010c1b10725ef3）
 
 ## R7. detekt の緑は、CH33 が足した違反を baseline に入れて得ている
 - 成果物: `collector-android/config/detekt-baseline.xml` / `UndeliveredNotifier.kt` / `SpaceNotifier.kt` / `TestStorage.kt` / `Ch33UndeliveredNotifierTest.kt`
@@ -105,6 +111,7 @@
 - kind: technical
 - 提案: 新しいファイルの違反は baseline に入れずに直す（引数を組にまとめる・`f[3]` を名前のある定数か分解宣言にする・`FakeSpace` のファイル名を合わせる）
 - 処置: fixed 10.1 —— CH33 が新しく作ったファイル（`UndeliveredNotifier.kt`・`SpaceNotifier.kt`・`TestStorage.kt`→`FakeSpace.kt`・`Ch33UndeliveredNotifierTest.kt`・androidTest の `OutboxTestSupport.kt`）の baseline の 15 件を外し、違反を直した（引数を `UndeliveredSources`・`SpaceNoticeFiles`・`NoticeClock` にまとめる・`f[3]` を欄の数の定数と分解に・ファイル名を `FakeSpace.kt` に・長い行を折る・偽サーバの `handle` を分ける・使わない `attempt` を `repeat` に）。`detekt` rc=0。既存のファイルの ID は、型の変わった `OriginalExchange` の 1 件だけ書き換えた
+- 判定: ADDRESSED（re-review 1 @e5296e789c0c58028328c6aa02010c1b10725ef3）
 
 ## R8. 申し送りの 3.（「受け取らない記録」の N に送れない記録の台帳を入れる）は、受け持つ change も Story も無い
 - 成果物: `docs/handoff/CH33.md` の 3.
@@ -199,6 +206,7 @@ R2（プロセスの立て直し）・R3（読めない区切り → 戻らな�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D3 —— 不足分から、取り除いたが区切りが消えず空きに戻っていないバイト（`Outbox.pendingFreeBytes`）を引く。空きが戻らない次の契機で捨て直さない試験を足した
+- 判定: ADDRESSED（re-review 1 @e5296e789c0c58028328c6aa02010c1b10725ef3）
 
 ## R10. "サーバが受け取らない記録が N 件あります" keeps counting records that Retention has already dropped for low space. `onRecordsDropped` calls `forgetTooLarge` but never removes the dropped ids from `Sender.rejectedEnq` (or `skipped`). Those entries leave only through the version-probe path, `clearSkipped`, or the all-rejected retry. Fix: add a Sender method that removes the dropped ids from `rejectedEnq` and `skipped`, and call it from `onRecordsDropped`.
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/LocationService.kt:965
@@ -206,6 +214,7 @@ R2（プロセスの立て直し）・R3（読めない区切り → 戻らな�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D5 —— `Sender.forgetDropped`（送らない印・台帳に加えて `rejectedEnq` から外す）を足し、`onRecordsDropped` から呼ぶ。部品の試験と、本番の配線で bad 1 件だけを捨てると「受け取らない記録」が出ない試験を足した
+- 判定: ADDRESSED（re-review 1 @e5296e789c0c58028328c6aa02010c1b10725ef3）
 
 ## R11. "サーバに届いていません" can fire for a record the app will never send. `update()` uses `records.oldest()` and `records.size()`, and both include records in the too-large ledger (`tooLargeLedger`). `RetentionNotifier` leaves those records out of its oldest-record count, but this notifier does not. Fix: pass `held = tooLargeLedger::ids` and use `headStored(1, skip = held)` for the oldest record, then subtract held records from the count, or leave them out of the undelivered check.
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/UndeliveredNotifier.kt:88
@@ -213,6 +222,7 @@ R2（プロセスの立て直し）・R3（読めない区切り → 戻らな�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D5 —— `UndeliveredSources.held`（`tooLargeLedger::ids`）を渡し、最も古い未送信は台帳の識別子を飛ばして読み、件数から台帳の件数を引く（`RetentionNotifier` と同じ形）。台帳の記録だけが残っても出ず、件数にも数えない試験を足した
+- 判定: ADDRESSED（re-review 1 @e5296e789c0c58028328c6aa02010c1b10725ef3）
 
 ## R12. The "受け取らない記録" notice can sound more than once a day. `rejectedEnq` is memory-only and is cleared whenever the all-rejected retry runs (`Sender.readCandidates`) or the process restarts. In that window the count is 0, so `clear()` cancels the notice and deletes `notifiedOn`, and the next rejection posts it again on the same day. Fix: have `clear()` keep the `notifiedOn` date and only cancel the notification, or persist or debounce the rejected count.
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/UndeliveredNotifier.kt:93
@@ -220,6 +230,7 @@ R2（プロセスの立て直し）・R3（読めない区切り → 戻らな�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D5 —— R2 と同じ直し（`clear()` は出した日付を消さない）。全部が断られて読み直す回も、プロセスの立て直しも、件数が一時 0 に見えるだけで同じ日に鳴り直さない
+- 判定: ADDRESSED（re-review 1 @e5296e789c0c58028328c6aa02010c1b10725ef3）
 
 ## R13. Every original-upload pass that hits a 409 reads the whole records outbox while holding the Outbox lock. It goes through `unsentMediaHashes` → `Outbox.forEachItem`, which is `@Synchronized`. Now that the 2 GB cap is gone the backlog has no size limit, and while it drains, each pass blocks `Outbox.add` (location collection) and the Sender for the whole decode. Fix: scan without holding the lock (snapshot the segment list), cache the set across passes, or record delivery in the original ledger (the design's fallback).
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/OriginalUploader.kt:156
@@ -227,6 +238,7 @@ R2（プロセスの立て直し）・R3（読めない区切り → 戻らな�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D10 —— 読んだ集合を 1 時間（`UNSENT_MEDIA_REUSE`）使い回し、409 のたびに錠を持って全部を読まない。古い集合のずれは数え始めが最大 1 時間遅れるか、`missingSince` が次に読んだときに消えるだけ（7 日より十分短い）。1 時間に 1 回だけ読む試験を足した
+- 判定: ADDRESSED（re-review 1 @e5296e789c0c58028328c6aa02010c1b10725ef3）
 
 ## R14. If the AgeClock file is lost or unreadable, the undelivered notice goes silent for a long time. AgeClock starts again from 0, but `DeliveryMark` still holds the old, larger age. `since = max(delivery, oldest.enqAgeMs)` is then greater than `nowAge`, so `undeliveredMs` is negative. Fix: when `delivery.read()` is greater than `age()`, treat the mark as invalid (ignore it or rewrite it).
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/UndeliveredNotifier.kt:90
@@ -234,6 +246,7 @@ R2（プロセスの立て直し）・R3（読めない区切り → 戻らな�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D5 —— 最後に届いた時がいまの経過より後なら、その印を使わない（一度も届いていない扱い）。印を 200 日先にしても 25 時間で知らせが出る試験を足した
+- 判定: ADDRESSED（re-review 1 @e5296e789c0c58028328c6aa02010c1b10725ef3）
 
 ## R15. Low-space dropping can fail exactly when it is needed most. Dropping has to write to disk (the `DropLedger` draft, then the `.acked` append), and it now starts only when space is already low. `freeBytes` takes the larger of `allocatable` and `available`, so real `available` can be near 0 even when the floor check passes. Then the ledger or ack write fails, the drop rolls back, and nothing is freed. Fix: check before choosing the allocatable reading whether the drop path can write with `available` near 0. Also consider keeping a small reserve or dropping whole segments without the ack write.
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/Retention.kt:87
@@ -241,6 +254,7 @@ R2（プロセスの立て直し）・R3（読めない区切り → 戻らな�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D3 —— 捨てる前に `StorageSpace.reserve(DROP_RESERVE_BYTES)`（本物は `StorageManager.allocateBytes` で消せるキャッシュを消させる。できなくても進む）を呼ぶ。空きの読み方（大きい方。本人の決定 Q9）は変えない。捨てる前に 1 回だけ頼み、足りているときは頼まない試験を足した。実機での効き目は未確認（report に書いた）
+- 判定: ADDRESSED（re-review 1 @e5296e789c0c58028328c6aa02010c1b10725ef3）
 
 ## R16. If writing the "空きが少ない" mark file fails, the near-space notice sounds on every maintenance tick. `writeText` only logs the failure, and the next `checkNear` sees `nearMark` missing and posts again. The same gap affects `UndeliveredNotifier`: if `writeNotifiedOn` fails, it re-posts every tick, and `clear()` never cancels a notice whose date file was never written. Fix: keep an in-memory "posted" flag as a fallback when the mark file cannot be written.
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/SpaceNotifier.kt:125
@@ -248,4 +262,11 @@ R2（プロセスの立て直し）・R3（読めない区切り → 戻らな�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D9 —— 空きの知らせの印と捨てた知らせの状態はメモリにも持ち（`nearPosted`・`dropMemo`）、届いていない知らせの日付もメモリに持つ（`postedOn`）。それぞれ書き込みを塞いで契機を 5 回迎えても 1 回しか出ない試験を足した
+- 判定: ADDRESSED（re-review 1 @e5296e789c0c58028328c6aa02010c1b10725ef3）
 
+## settle_review（re-review 1 @e5296e7）: 処置の直しが新しく壊したもの
+
+## R17. 「受け取らない記録」の件数がメモリだけにあるため、プロセスの立て直し直後はその知らせが消える。次の日に条件が続けば出る。鳴り直さないことを優先した許容できる副作用で、report にも明記されている。
+- 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/UndeliveredNotifier.kt
+- 根拠: collector-android/app/src/main/kotlin/dev/ashiato/collector/UndeliveredNotifier.kt:112（re-review 1 の New Breakage。Minor）
+- kind: technical
