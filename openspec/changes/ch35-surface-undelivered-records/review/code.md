@@ -204,6 +204,7 @@
 - 処置: fixed D8 —— 見張りが収集アプリが動いているのを見た回も、出していた札 `watch-unreachable` を黙って消す（消せなければ `notified` を残して次の回に消し直す）。`watch.rs` の `dismiss_unreachable` に寄せた。試験 `ch35_watch_run_collector_alive_dismisses_unreachable_notice`・`ch35_watch_run_failed_dismiss_keeps_notified_and_logs_dismiss_failure`。design D8・D13 の表と spec の見張りの Requirement（「収集アプリが動いているのを見たときも…その通知を音を鳴らさずに消す」）を合わせた
 - 判定: ADDRESSED（re-review 1 @eac0995d67f4e4fd79ee4ceaacc466a5fb8cf2b7）
 - 判定: ADDRESSED（re-review 2 @86ccea1bd7495b5af714a80dc6f23b44f33e8bc7）
+- 判定: ADDRESSED（re-review 3 @09989ceec5f32d7f47be9f06a01544a774f77361）
 
 ## R8. The hourly watch task is registered but nothing in production ever removes it. watch_task::delete_command is called only from tests/runtime_windows.rs. Deleting the startup script (which docs and the script itself describe as the way to stop autostart) leaves `schtasks` running `<exe> watch` every hour. Fix: unregister the task on every path that removes or disables autostart, or make the watch check that the startup script exists and stay Idle when it does not.
 - 成果物: crates/collector-windows/src/autostart.rs:152
@@ -228,6 +229,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: rejected: 指摘の筋書き（詰まりが解けても、次の生存信号まで「送れていない」が残る）は design D4（仮）の「代償」に書いた振る舞いそのもので、反転条件（戻りの遅れで本人が困ると分かったら）も D4 が持つ。提案の「そのソースの最後の記録の受信時刻が生存信号の発信時刻より新しければ外す」は、本当の詰まりを隠す: PC は本文が大きすぎて断られると束を小さくして後ろを流す（正典 desktop-collection「…束を小さくして後ろを流す」、`sender.rs` の `SINGLE_413_LIMIT = 3` まで先頭は送らない印が付かず未送信の先頭に残る）ので、先頭が詰まったまま後ろの記録が届く。その記録の受信時刻で外すと、詰まっている間「送れていない」が消える。この change の目的は「生存信号で隠さない」で、遅れて消える側（音は鳴らない）は失わず、早く消える側は知らせを失う。D4 の反転条件は本人の確認（確認バッチ）で見る
 - 判定: ADDRESSED（re-review 1 @eac0995d67f4e4fd79ee4ceaacc466a5fb8cf2b7）
+- 判定: ADDRESSED（re-review 3 @09989ceec5f32d7f47be9f06a01544a774f77361）
 
 ## R11. The 'unsent' toast can give a long-past failure as the current reason. observe() only overwrites self.failure when a new failure arrives, and only woke() clears it, so the reason never resets after sends start succeeding. Fix: record when each failure happened and drop or age out a failure once a later post succeeds, or show the toast only when the failure is newer than the oldest unsent record.
 - 成果物: crates/collector-windows/src/unsent_notice.rs:247
@@ -269,6 +271,7 @@
 - 処置: fixed 9.1 —— 消す口の失敗は別の種別 `kind=watch_unreachable_dismiss_failed error=toast` で出す（`telemetry::error_kind` は時間切れ以外を全部 `unreachable` と呼ぶので、提案のとおりに使うと同じ取り違えが残る）。試験 `ch35_watch_run_failed_dismiss_keeps_notified_and_logs_dismiss_failure` が `error=unreachable` の行が無いことも見る
 - 判定: ADDRESSED（re-review 1 @eac0995d67f4e4fd79ee4ceaacc466a5fb8cf2b7）
 - 判定: ADDRESSED（re-review 2 @86ccea1bd7495b5af714a80dc6f23b44f33e8bc7）
+- 判定: ADDRESSED（re-review 3 @09989ceec5f32d7f47be9f06a01544a774f77361）
 
 ## R16. OUTAGE_WARMUP_SEC=0 is set for the shared e2e server, so every spec now gets live /outages judgments, and the new OutageBand (role=status, on every page) can appear above the header in specs unrelated to CH35. Fix: set warmup 0 only for the CH35 spec's own server, or confirm that seeded data in other specs never produces an outage.
 - 成果物: web/playwright.config.ts:61
@@ -288,6 +291,7 @@
 - 提案: `unreachable_xml(since, offset_min)` にして `state.unreachable_since` を端末の時刻帯の `MM/DD HH:mm` で入れる（`unsent_notice::message` と同じ書き方）。題を「サーバに届きません」にする。Scenario「見張りはサーバに 24 時間届かないと 1 回知らせる」（watch.rs:447）の試験で、出た XML の題と本文の字面（日時を含む）を固定する
 - 処置: fixed 9.1 —— 題を「サーバに届きません」に、本文を `unreachable_body(since, offset_min)`（「<最初に届かなかった日時> から届いていません。記録が止まっていないか確かめてください」。日時は端末の時刻帯の `MM/DD HH:mm`、`unsent_notice::message` と同じ書き方）にした。`run_once` が端末の時刻帯の差（分）を受け取り、`main.rs` が `chrono::Local` から渡す。Scenario「見張りはサーバに 24 時間届かないと 1 回知らせる」の試験 `ch35_watch_run_unreachable_for_24_hours_notifies_once` が、出た XML の題と本文の字面（最初に届かなかった時刻を含む）を固定する
 - 判定: ADDRESSED（re-review 2 @86ccea1bd7495b5af714a80dc6f23b44f33e8bc7）
+- 判定: ADDRESSED（re-review 3 @09989ceec5f32d7f47be9f06a01544a774f77361）
 
 ## R18. 呼び出し元の無い公開関数 `Outbox::oldest_enqueued`（中で `Utc::now()` を呼ぶ版）が残っている
 - 成果物: crates/collector-windows/src/outbox.rs:123
@@ -323,6 +327,7 @@ R17〜R20 の直し（184a4fd..86ffd86）は正しく、呼び手の取り残し
 - kind: technical
 - 提案: 不達の期間を新しく始める（`unreachable_since` を入れる）ときに、`notified` が立っていれば消し直しを 1 回試してから下ろす。その筋を試験で固定する
 - 処置: fixed 9.1 —— `run_once` の届かない側の枝で、不達の期間を新しく始めるとき（`unreachable_since` が無い）に `notified` が立っていれば、消し直しを 1 回試して（失敗はログの `watch_unreachable_dismiss_failed`）成否に依らず覚えを下ろす。消せずに残った札は、知らせるときに同じ札 `watch-unreachable` を出し直して置き換わる。試験 `ch35_watch_run_failed_dismiss_does_not_silence_next_unreachable_period` が、届いた回に消せず覚えが残った後の 2 回目の期間で、23 時間後は出ず・24 時間を超えたら新しい日時（12/12 00:00）で知らせ直すことを固定する（直しを外すと FAILED）
+- 判定: ADDRESSED（re-review 3 @09989ceec5f32d7f47be9f06a01544a774f77361）
 
 ## R22. Scenario「件数があって時刻の無い生存信号は今までどおりに判定する」の試験が、隣の試験と一字一句同じで、件数 7・時刻 NULL の入力を一度も作らない
 - 成果物: crates/server/src/outage.rs:298
@@ -330,6 +335,7 @@ R17〜R20 の直し（184a4fd..86ffd86）は正しく、呼び手の取り残し
 - kind: technical
 - 提案: DB の試験で件数 7・`unsent_oldest_enqueued_at` NULL の生存信号を入れ、`/outages`（または材料の読み出し）が今までどおりの判定になることを見る。Scenario の印をその試験へ移す
 - 処置: fixed 3.2 —— outage.rs の重複していた純粋な試験 `ch35_judge_count_without_time_judges_as_before` を消し（`ch35_judge_` は 7 本で 3.1 の下限を満たす）、Scenario の印を DB の試験 `ch35_inputs_count_without_time_judges_as_before`（ch35_outage_tests.rs）へ移した。件数 7・時刻 NULL・19 時間前の生存信号を INSERT で置き（`put_hb_counted`。生存信号は書き換え不可なので UPDATE でなく）、材料の `latest_unsent_oldest_at` が None・判定が途切れなしであることを見る。材料の SQL の `CASE WHEN … IS NOT NULL` を外すと FAILED
+- 判定: ADDRESSED（re-review 3 @09989ceec5f32d7f47be9f06a01544a774f77361）
 
 ## R23. `/drops` の件数をログに足す経路を見る試験が無い
 - 成果物: crates/server/src/drops.rs:271
@@ -337,6 +343,7 @@ R17〜R20 の直し（184a4fd..86ffd86）は正しく、呼び手の取り残し
 - kind: technical
 - 提案: 既存の drops の試験に、報告の後でログに件数が載ることの assert を 1 つ足す
 - 処置: fixed 5.1 —— `ch35_log_hourly_row_shows_accepted_counts` で `/drops` に受け付ける 1 件と断る 1 件（登録簿に無いソース）を送り、1 時間の行に `drops_accepted=1`・次の行で 0 に戻ることを見る。drops.rs の `add_drops` の呼び出しに、この試験が見ていることを注記した。`add_drops` の呼び出しを外すと FAILED
+- 判定: ADDRESSED（re-review 3 @09989ceec5f32d7f47be9f06a01544a774f77361）
 
 ## R24. R17〜R20 の直しの後、HEAD で verify-run の証跡を取り直していない
 - 成果物: openspec/changes/ch35-surface-undelivered-records/evidence.jsonl
@@ -344,3 +351,4 @@ R17〜R20 の直し（184a4fd..86ffd86）は正しく、呼び手の取り残し
 - kind: technical
 - 提案: HEAD のまま `scripts/verify-run` で 6.1・9.1・11.2・12.1 を取り直す
 - 処置: fixed 12.1 —— 562ead646（R21〜R23 の直しを含む HEAD）で `scripts/verify-run` を 3.1・3.2・5.1・6.1・9.1・11.2・12.1 の全体の検証で走らせ、すべて PASS を evidence.jsonl に記録した（3.2 は先に `--focused` を通してから全体）
+- 判定: ADDRESSED（re-review 3 @09989ceec5f32d7f47be9f06a01544a774f77361）
