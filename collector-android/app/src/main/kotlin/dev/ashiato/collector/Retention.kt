@@ -237,6 +237,8 @@ class Drainer(
     private val onDestination: (DestinationBacklog) -> Unit = {},
     /** 続けて送る回数の上限（止まらない不具合から端末を守るだけ。90 日ぶんは 648 回） */
     private val maxRounds: Int = 100_000,
+    /** 記録の送信が 1 件以上を受理され、未送信から取り除いたときに呼ぶ（「最後に届いた時」を書く。CH33 D5（仮）） */
+    private val onDelivered: () -> Unit = {},
 ) {
     /** 1 回の契機。記録を送った回数を返す。 */
     fun tick(): Int {
@@ -262,6 +264,11 @@ class Drainer(
             val flushed = runCatching { records.flush(answer) }.onFailure {
                 log(Telemetry.line("flush_crashed", source = null, error = it.javaClass.simpleName))
             }.getOrNull()
+            if (flushed != null && flushed.accepted > 0 && flushed.removed > 0) {
+                runCatching { onDelivered() }.onFailure {
+                    log(Telemetry.line("delivered_mark_crashed", source = null, error = it.javaClass.simpleName))
+                }
+            }
             if (held()) break
             runCatching { beats.flush(answer) }.onFailure {
                 log(Telemetry.line("heartbeat_flush_crashed", source = null, error = it.javaClass.simpleName))

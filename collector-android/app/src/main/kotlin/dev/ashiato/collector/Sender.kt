@@ -175,6 +175,16 @@ class Sender<T : Outboxable>(
     private val versionRejected = LinkedHashSet<String>()
 
     /**
+     * S-01 が 1 件ごとの結果で受理しなかった記録（今の「飛ばす」扱い）と、積んだ時の経過（CH33 / D5（仮））。
+     * 「サーバが受け取らない記録」の件数の元。まだ一度も送っていない記録と、要求ごと断られた・届かなかった記録は入らない。
+     * 受理された・恒久的に断られて取り除かれた・飛ばす印を捨てたときに外す。
+     */
+    private val rejectedEnq = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** 受理されないまま、積んでから [olderThanMs] 以上たった記録の件数（[ageNow] は `AgeClock.now`）。 */
+    fun rejectedCount(ageNow: Long, olderThanMs: Long): Int = rejectedEnq.values.count { ageNow - it >= olderThanMs }
+
+    /**
      * ひと組の中の**ソースごとに 1 行**書く（tasks 1.2 / 独立レビュー R10 / code-verify R27）。
      *
      * 記録の置き場は**全ソースで 1 本**（既定 C11）なので、ひと組に 2 本以上のソースが混ざる ——
@@ -212,6 +222,7 @@ class Sender<T : Outboxable>(
     fun clearSkipped() {
         skipped.clear()
         versionRejected.clear()
+        rejectedEnq.clear()
     }
 
     /**
@@ -230,13 +241,17 @@ class Sender<T : Outboxable>(
             // 飛ばさずに読んでも先頭の 1 回分に無く、読み切った = もう未送信に無い（上限で手放した）。待つ理由から外す
             versionRejected.remove(probe)
             skipped.remove(probe)
+            rejectedEnq.remove(probe)
         }
         // 飛ばす印が無ければ同じ読み方になるので読み直さない（版 > A の行だけが残る間は、読み直すと未送信を毎契機 2 回
         // 全部復号していた。final review R9）
         if (fresh.isNotEmpty() || skipped.isEmpty()) return fresh
         // 全部が断られたものなら、もう一度だけ当たり直す（サーバ側の一時的な事情かもしれない）
         val retry = outbox.headStored(MAX_BATCH, maxVersion = upTo)
-        if (retry.isNotEmpty()) skipped.clear()
+        if (retry.isNotEmpty()) {
+            skipped.clear()
+            rejectedEnq.clear()
+        }
         return retry
     }
 
@@ -289,7 +304,7 @@ class Sender<T : Outboxable>(
                         outcome.host
                     ),
                 )
-                verdictOf(batch, outcome)
+                verdictOf(batch, outcome, stored.associate { it.item.id to it.enqAgeMs })
             }
         }
         val responded = verdict.responded
@@ -352,7 +367,7 @@ class Sender<T : Outboxable>(
      * **一時的な失敗（到達できない・サーバ側の失敗・資格情報の不一致）では 1 件も取り除かない。**
      * 恒久的な拒否と違い、**再び送れば結果が変わる**。
      */
-    private fun verdictOf(batch: List<T>, res: Outcome.Responded): Verdict {
+    private fun verdictOf(batch: List<T>, res: Outcome.Responded, enqById: Map<String, Long>): Verdict {
         if (res.status == 401) {
             // 資格情報の不一致は**一時的**（合言葉を直せば通る）。捨てると記録が失われる
             logEachSource("send_failed", batch, error = "unauthorized")
@@ -419,7 +434,14 @@ class Sender<T : Outboxable>(
 
         // 恒久的でない拒否は覚えて、次の契機では先に飛ばす（ST02 の R18 / H-1 と同じ解き方）——
         // **捨てずに先頭を塞がない。**
-        batch.forEachIndexed { i, item -> if (!results[i].accepted && !isPermanent(i)) skipped += item.id }
+        batch.forEachIndexed { i, item ->
+            if (!results[i].accepted && !isPermanent(i)) {
+                skipped += item.id
+                enqById[item.id]?.let { rejectedEnq[item.id] = it }
+            } else {
+                rejectedEnq.remove(item.id)
+            }
+        }
         // 版で断られた行を覚える。そのどれかが受け付けられた = S-01 が更新された。残りの印も外して次の契機で送る（R2）
         var released = false
         batch.forEachIndexed { i, item ->
@@ -431,6 +453,7 @@ class Sender<T : Outboxable>(
         }
         if (released) {
             skipped.removeAll(versionRejected)
+            rejectedEnq.keys.removeAll(versionRejected)
             versionRejected.clear()
         }
         return Verdict(

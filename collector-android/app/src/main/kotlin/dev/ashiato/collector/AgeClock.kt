@@ -35,7 +35,7 @@ class AndroidDeviceClock(private val context: Context) : DeviceClock {
  * 1 件の「積んでからの経過」は `now() - 積んだときの now()`。
  *
  * - **同じ起動のあいだは単調時計の差で進む** —— 壁時計が 120 日先へ飛んでも 90 日の側では捨てない（C10）
- * - **起動をまたぐときは、止まっていた間の壁時計の差で進む**。ただし **30 日まで**（30 日の値は仮。design D2）、
+ * - **起動をまたぐときは、止まっていた間の壁時計の差で進む**。ただし **30 日を超える空白は数えず**（30 日の値は仮。design D2）、
  *   **負（時計が戻った）なら 0**。単調時計は起動をまたいで比べられないので、長い空白は時計の飛びとして扱う
  *
  * 2 GB の上限はこの時計と無関係にかかるので、時計がどう狂っても端末の空きは守られる。
@@ -52,7 +52,7 @@ class AgeClock(
 ) {
     /**
      * 最後に見た時計。[discardedMs] は**数えなかった前進の累計**（[MAX_REBOOT_GAP_MS] を
-     * 超えたぶん）—— 呼び出し側が「壁時計は進んだのにこの時計が数えなかった分」を
+     * 超えた空白）—— 呼び出し側が「壁時計は進んだのにこの時計が数えなかった分」を
      * 差し引けるようにするために持つ。
      */
     private data class Seen(
@@ -73,8 +73,10 @@ class AgeClock(
         val wall = device.wallMs()
         val boot = device.bootCount()
         val sameBoot = mono >= last.monoMs && (boot == null || last.boot == null || boot == last.boot)
-        // **頭打ちで数えなかった前進**（下の `coerceIn` の上側で落ちる分）。式そのものは変えない
-        val discarded = if (sameBoot) 0 else (wall - last.wallMs - maxGapMs).coerceAtLeast(0)
+        // 起動をまたいで止まっていた間の壁時計の差
+        val gap = wall - last.wallMs
+        // **数えなかった前進**: 上限（30 日）を超える空白は丸ごと数えない（CH33 の spec「再起動をまたぐ 30 日を超える空白」）
+        val discarded = if (sameBoot || gap <= maxGapMs) 0 else gap
         val advance = if (sameBoot) {
             val monoDelta = mono - last.monoMs
             // 同じ起動のあいだに壁時計と単調時計が 1 時間を超えて食い違ったら、時計の飛びを残す（件数だけ）
@@ -83,8 +85,8 @@ class AgeClock(
             }
             monoDelta
         } else {
-            // 起動をまたいだ。**止まっていた間の壁時計の差を 30 日まで数え、戻っていたら 0**
-            (wall - last.wallMs).coerceIn(0, maxGapMs)
+            // 起動をまたいだ。**止まっていた間の壁時計の差を、30 日以内なら数え、30 日を超えたら数えず、戻っていたら 0**
+            if (gap in 0..maxGapMs) gap else 0
         }
         last = Seen(last.ageMs + advance, mono, wall, boot, last.discardedMs + discarded)
         save(last)
@@ -96,8 +98,8 @@ class AgeClock(
      * 独立レビュー Important 1）。端末のファイルに残る（プロセスの立て直しで 0 に戻らない）。
      *
      * 起動をまたぐ前進は単調時計で測れないので壁時計の差から数えているが、
-     * [MAX_REBOOT_GAP_MS]（30 日）で頭打ちにしている —— **60 日放置した端末では
-     * 30 日ぶんがここに落ちる。** その分を差し引けば、
+     * [MAX_REBOOT_GAP_MS]（30 日）を超える空白は数えない —— **60 日放置した端末では
+     * 60 日ぶんがここに落ちる。** その分を差し引けば、
      * 「壁時計と経過の食い違い」から**長い放置の見かけだけ**が消え、
      * **本物の時計の飛びは残る**（跨ぎの前後で時刻が動けば、その分はここに落ちない）。
      *
