@@ -116,14 +116,15 @@ class DropReportTest {
 
     // Scenario: 理由が違う破棄は別の報告になる
     @Test
-    fun `更新の前に残っていた age と容量の bytes で続けて捨てると理由ごとに 2 本`() {
-        // 更新の前の版が作った理由 age の下書きが残っている（`DropReason.AGE` は消さない。D4（仮））
-        st.ledger.dropped(LOGICAL_SOURCE, DropReason.AGE, at("2026-06-01T10:00:00Z"))
-        st.ledger.endBatch(LOGICAL_SOURCE, DropReason.AGE, null)
+    fun `置き場に書けなかった write_failed と空きで捨てた bytes が続くと理由ごとに 2 本`() {
+        // 置き場に書けなかった記録の破棄（理由 write_failed）
+        st.ledger.dropped(LOGICAL_SOURCE, DropReason.WRITE_FAILED, at("2026-09-01T09:00:00Z"))
+        st.ledger.endBatch(LOGICAL_SOURCE, DropReason.WRITE_FAILED, null)
+        // 続けて、空きが足りずに要る分を捨てる（理由 bytes）
         repeat(30) { st.records.add(req("n$it", at("2026-09-01T10:00:00Z").plusSeconds(60L * it).toString())) }
         Retention(st.records, st.ledger, spaceToDropDownTo(st.records.bytes(), st.records.bytes() / 4)).enforce()
         st.ledger.freeze()
-        assertEquals(setOf("age", "bytes"), st.drops.snapshot().map { it.reason }.toSet())
+        assertEquals(setOf("write_failed", "bytes"), st.drops.snapshot().map { it.reason }.toSet())
         assertEquals(2, st.drops.snapshot().size)
     }
 
