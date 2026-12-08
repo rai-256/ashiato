@@ -5,39 +5,66 @@ use ashiato_build_stamp::Channel;
 use ashiato_collector_windows::config::read_state_dir;
 use ashiato_collector_windows::launch::try_acquire_lock;
 use ashiato_collector_windows::schedule::{
-    create_args, gate, schtasks_program, task_name, task_to_register, Idle,
+    create_args, gate, schtasks_program, task_name, task_to_register, task_xml, task_xml_bytes,
+    Idle,
 };
 use std::path::Path;
 
 #[test]
 fn ch37_schedule_arguments_are_pinned() {
-    let exe = Path::new(r"C:\Apps\ashiato\collector.exe");
+    let xml_file = Path::new(r"C:\Temp\ashiato-task-1.xml");
     for (name, channel) in [
         ("ashiato-collector", Channel::Official),
         ("ashiato-collector-dev", Channel::Dev),
     ] {
         assert_eq!(task_name(channel), name);
         assert_eq!(
-            create_args(name, exe),
+            create_args(name, xml_file),
             [
                 "/Create",
                 "/F",
-                "/SC",
-                "MINUTE",
-                "/MO",
-                "10",
                 "/TN",
                 name,
-                "/TR",
-                r#"conhost.exe --headless "C:\Apps\ashiato\collector.exe" --scheduled"#,
+                "/XML",
+                r"C:\Temp\ashiato-task-1.xml"
             ]
         );
     }
-    assert!(!create_args("x", exe).iter().any(|a| a == "/RU"));
+    assert!(!create_args("x", xml_file).iter().any(|a| a == "/RU"));
     assert!(
         schtasks_program().ends_with("System32/schtasks.exe")
             || schtasks_program().ends_with(r"System32\schtasks.exe")
     );
+}
+
+#[test]
+fn ch37_scheduled_task_runs_on_battery_every_ten_minutes() {
+    // 10 分ごと（D13）・窓を作らない起こし方（D12）・利用者の権限（P8）に、
+    // 電池で動いている間も起こし、電池に切り替わっても止めない設定を足す（review/code.md R20）
+    let exe = Path::new(r"C:\Apps\a&b\collector.exe");
+    let start = chrono::NaiveDate::from_ymd_opt(2026, 12, 9)
+        .unwrap()
+        .and_hms_opt(1, 2, 3)
+        .unwrap();
+    let xml = task_xml(exe, start);
+    for part in [
+        "<Interval>PT10M</Interval>",
+        "<StartBoundary>2026-12-09T01:02:03</StartBoundary>",
+        "<LogonType>InteractiveToken</LogonType>",
+        "<RunLevel>LeastPrivilege</RunLevel>",
+        "<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>",
+        "<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>",
+        "<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>",
+        "<Command>conhost.exe</Command>",
+        r"<Arguments>--headless &quot;C:\Apps\a&amp;b\collector.exe&quot; --scheduled</Arguments>",
+    ] {
+        assert!(xml.contains(part), "{part}: {xml}");
+    }
+    assert!(!xml.contains("<UserId>"), "利用者を書かない: {xml}");
+    assert!(!xml.contains("HighestAvailable"), "{xml}");
+    // schtasks /XML が読む UTF-16 LE（BOM 付き）
+    let bytes = task_xml_bytes("<a/>");
+    assert_eq!(bytes, [0xFF, 0xFE, b'<', 0, b'a', 0, b'/', 0, b'>', 0]);
 }
 
 #[test]
@@ -107,6 +134,9 @@ fn ch37_scheduled_gate_idles_in_three_cases_and_creates_nothing_first() {
     // 収集したことがあれば進む
     std::fs::write(dir.join("last-seen.txt"), "2026-12-08T00:00:00Z").unwrap();
     assert_eq!(gate(&dir).unwrap(), None);
+    // 進むときも、ロックのファイルを作らない（CH37 より前の版の置き場。review/code.md R26）
+    assert!(!dir.join("collector.lock").exists());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
     // ロックを持つ収集がいる
     let held = try_acquire_lock(&dir).unwrap().unwrap();
     assert_eq!(gate(&dir).unwrap(), Some(Idle::AlreadyRunning));

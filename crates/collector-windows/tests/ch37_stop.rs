@@ -189,3 +189,80 @@ fn ch37_unreadable_stop_request_does_not_end_the_collector() {
             .unwrap();
     assert!(served && ran.get());
 }
+
+#[test]
+fn ch37_stop_writes_the_mark_before_the_collector_stops() {
+    // 収集が止まってから印を書くまでの間に、定期起動が起こし直さない（review/code.md R19）
+    let dir = tempfile::tempdir().unwrap();
+    let lock = try_acquire_lock(dir.path()).unwrap().unwrap();
+    let mark = dir.path().join(STOPPED_BY_USER);
+    let seen_mark = {
+        let dir = dir.path().to_owned();
+        let mark = mark.clone();
+        std::thread::spawn(move || loop {
+            if take_stop_request(&dir, Utc::now() - Cd::seconds(5)).unwrap() {
+                // 頼みを受けた時点で、印はもう書かれている
+                let seen = mark.exists();
+                acknowledge_stop(&dir).unwrap();
+                drop(lock);
+                return seen;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        })
+    };
+    let outcome = run_stop(dir.path(), Duration::from_secs(10), &SystemEnv).unwrap();
+    assert!(seen_mark.join().unwrap(), "頼みより先に印を書く");
+    assert_eq!(outcome, StopOutcome::Stopped);
+    assert!(mark.exists());
+}
+
+#[test]
+fn ch37_stop_not_running_holds_the_lock_while_writing_the_mark() {
+    // 動いていないときは、ロックを持ったまま印を書く（その間に定期起動の子がロックを取らない。R19）
+    let dir = tempfile::tempdir().unwrap();
+    let outcome = run_stop(dir.path(), Duration::from_secs(1), &SystemEnv).unwrap();
+    assert_eq!(outcome, StopOutcome::NotRunning);
+    // 終わった後はロックを手放している
+    assert!(try_acquire_lock(dir.path()).unwrap().is_some());
+    assert!(dir.path().join(STOPPED_BY_USER).exists());
+}
+
+#[test]
+fn ch37_stop_treats_a_released_lock_as_stopped_without_an_answer() {
+    // 収集が止まったのに応答を書けなかったときも、ロックが外れれば止めたと読み、印を残す（review/code.md R24）
+    let dir = tempfile::tempdir().unwrap();
+    let lock = try_acquire_lock(dir.path()).unwrap().unwrap();
+    let t = {
+        let dir = dir.path().to_owned();
+        std::thread::spawn(move || loop {
+            if take_stop_request(&dir, Utc::now() - Cd::seconds(5)).unwrap() {
+                // rt.stop() の後、応答を書けずに終わる
+                drop(lock);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        })
+    };
+    let started = std::time::Instant::now();
+    let outcome = run_stop(dir.path(), Duration::from_secs(10), &SystemEnv).unwrap();
+    t.join().unwrap();
+    assert_eq!(outcome, StopOutcome::Stopped);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "待ちの上限まで待たない"
+    );
+    assert!(dir.path().join(STOPPED_BY_USER).exists());
+    // 頼みはこの収集のプロセスが受けて消した
+    assert!(!dir.path().join(REQUEST).exists());
+}
+
+#[test]
+fn ch37_unanswered_stop_keeps_an_earlier_mark() {
+    // 止まらなかったときに消すのは、この stop が書いた印だけ
+    let dir = tempfile::tempdir().unwrap();
+    let _lock = try_acquire_lock(dir.path()).unwrap().unwrap();
+    std::fs::write(dir.path().join(STOPPED_BY_USER), "前の印").unwrap();
+    let outcome = run_stop(dir.path(), Duration::from_millis(200), &SystemEnv).unwrap();
+    assert_eq!(outcome, StopOutcome::NotStopped);
+    assert!(dir.path().join(STOPPED_BY_USER).exists());
+}

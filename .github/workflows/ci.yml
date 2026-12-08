@@ -363,7 +363,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $out = Get-Content runtime.log -Raw
           if ($out -notmatch 'test result: ok\. (\d+) passed') { Write-Error "結果の行が無い"; exit 1 }
-          if ([int]$Matches[1] -lt 52) { Write-Error "実行時テストが $($Matches[1]) 本しか走っていない（52 本のはず。tests/ch37_runtime_floor.rs が runtime_windows.rs の本数と突き合わせる）"; exit 1 }
+          if ([int]$Matches[1] -lt 53) { Write-Error "実行時テストが $($Matches[1]) 本しか走っていない（53 本のはず。tests/ch37_runtime_floor.rs が runtime_windows.rs の本数と突き合わせる）"; exit 1 }
 
   web:
     needs: changes

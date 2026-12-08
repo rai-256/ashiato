@@ -4,8 +4,8 @@
 //! `stop` は置き場に書いた時刻を持つ `stop-request.json` を書き、収集のプロセスが返す
 //! `stop-request.ack.json` を待つ。収集のプロセスは見回りのたびに頼みを読み
 //! （更新の `take_handoff` と同じ形）、自分が収集を始めた時刻より前の頼みは受けずに消す。
-//! 止まったのを見たとき・動いていないときは、定期起動が起こし直さないよう
-//! `stopped-by-user.txt` を書く。
+//! 定期起動が起こし直さないよう `stopped-by-user.txt` を書く（動いていないときはロックを持ったまま、
+//! 動いているときは頼みより先に。止まらなかったら自分が書いた印を消す）。
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -135,34 +135,59 @@ impl StopOutcome {
 
 /// `stop` の本体。ロックが取れる（動いていない）なら、止まっていた期間の印と
 /// 正しく止めた印に触れずに終わる。
+///
+/// わざと止めた印は、定期起動が起こし直す隙を作らない順で書く（review/code.md R19）:
+/// 動いていないときはロックを持ったまま書き、動いているときは止める頼みより**先に**書く
+/// （止まらなかったら、自分が書いた印だけを消す）。
+/// 収集のプロセスが止まったのに応答を書けなかったときも、ロックが取れるようになれば止まったと読む（R24）。
 pub fn run_stop(state_dir: &Path, wait: Duration, env: &dyn Env) -> Result<StopOutcome> {
-    if crate::launch::try_acquire_lock(state_dir)
+    if let Some(_lock) = crate::launch::try_acquire_lock(state_dir)
         .context("収集アプリが動いているか確かめられない")?
-        .is_some()
     {
+        // `_lock` はこの枝の終わりまで持つ（印を書く前に定期起動の子がロックを取らない）
         write_stopped_by_user(state_dir, NOT_RUNNING_TEXT)?;
         return Ok(StopOutcome::NotRunning);
     }
+    let had_mark = is_stopped_by_user(state_dir);
+    write_stopped_by_user(state_dir, STOPPED_TEXT)?;
     let ack = path(state_dir, REQUEST_ACK);
     // 前の頼みの応答が残っていても、止まったとは読まない
     let _ = std::fs::remove_file(&ack);
-    crate::fsutil::atomic_write(
-        &path(state_dir, REQUEST),
-        &serde_json::to_vec(&Request { at: env.now() })?,
-    )
-    .context("止める頼みを書けない")?;
+    let written = serde_json::to_vec(&Request { at: env.now() })
+        .map_err(anyhow::Error::from)
+        .and_then(|bytes| crate::fsutil::atomic_write(&path(state_dir, REQUEST), &bytes))
+        .context("止める頼みを書けない");
+    if let Err(error) = written {
+        if !had_mark {
+            clear_stopped_by_user(state_dir);
+        }
+        return Err(error);
+    }
     let poll = Duration::from_millis(50)
         .min(wait / 4)
         .max(Duration::from_millis(1));
     let mut waited = Duration::ZERO;
     loop {
-        if ack.exists() {
+        let acknowledged = ack.exists();
+        // 応答が無くても、ロックが取れれば収集のプロセスは終わっている（R24）
+        let gone = !acknowledged
+            && crate::launch::try_acquire_lock(state_dir)
+                .ok()
+                .flatten()
+                .is_some();
+        if acknowledged || gone {
             let _ = std::fs::remove_file(&ack);
+            // ロックが外れただけのときは頼みを残す: ロックを待っていた起動（頼みより前に起動した）が
+            // 立ち上げの後に受けて止まる。後から起動したものは自分より前の頼みとして消す
+            // 待つ間に手での起動が印を消していても、止めたことを残す
             write_stopped_by_user(state_dir, STOPPED_TEXT)?;
             return Ok(StopOutcome::Stopped);
         }
         if waited >= wait {
             let _ = std::fs::remove_file(path(state_dir, REQUEST));
+            if !had_mark {
+                clear_stopped_by_user(state_dir);
+            }
             return Ok(StopOutcome::NotStopped);
         }
         env.sleep(poll);

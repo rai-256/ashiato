@@ -54,11 +54,11 @@ fn main() -> anyhow::Result<()> {
     if args.iter().any(|a| a == "--install-autostart") {
         return install_autostart(&cfg, channel);
     }
+    let kind = start_kind(&args, &cfg);
     #[cfg(windows)]
     {
         use c02::launcher::{plan, LaunchFacts, LaunchPlan, ScheduledCheck, COLLECT_ARG};
         use std::io::IsTerminal as _;
-        let kind = c02::start_notice::StartKind::from_args(&args);
         let is_collector = args.iter().any(|a| a == COLLECT_ARG);
         // 定期起動の「何もしない」条件（D11）は、上の `scheduled_is_idle` が設定を読む前に見た
         match plan(LaunchFacts {
@@ -80,8 +80,23 @@ fn main() -> anyhow::Result<()> {
             }
         }
     }
-    refresh_autostart_script(&cfg, channel);
-    run(cfg, channel)
+    run(cfg, channel, kind)
+}
+
+/// 起動の種類。CH37 より前の版の更新の窓が引数なしで起こした新しい版は、更新の起動として扱う（review/code.md R22）。
+fn start_kind(args: &[String], cfg: &c02::config::Config) -> c02::start_notice::StartKind {
+    let previous_updater = std::env::current_exe().is_ok_and(|exe| {
+        c02::launcher::started_by_previous_updater(args, &exe, &cfg.state_dir, &|key| {
+            std::env::var(key).ok()
+        })
+    });
+    if previous_updater {
+        tracing::info!(
+            "{}",
+            c02::telemetry::line("previous_updater_start", None, None, None)
+        );
+    }
+    c02::launcher::start_kind(args, previous_updater)
 }
 
 /// 窓を持たない収集のプロセスを起こし、結果を窓に 1 行出して終わる（D8）。
@@ -97,6 +112,12 @@ fn launch_collector(
     use std::os::windows::process::CommandExt as _;
     use std::process::Stdio;
 
+    // 前の窓が待ちを諦めた後に書かれ、誰も読まなかった結果を片付ける（review/code.md R25）
+    launcher::remove_stale_results(
+        &cfg.state_dir,
+        std::time::SystemTime::now(),
+        launcher::RESULT_KEEP,
+    );
     let id = LaunchId::generate();
     let mut child = std::process::Command::new(std::env::current_exe()?)
         .args(args.iter().skip(1))
@@ -222,6 +243,8 @@ fn register_schedule(cfg: &c02::config::Config, channel: ashiato_build_stamp::Ch
 
 /// 前の版が書いた自動起動の台本を `--autostart` を持つ形に直す（CH37 D3）。
 /// 直せなくても収集は止めない（ログに 1 行だけ残す）。開発と試験の起動は利用者の台本を書き換えない（review/code.md R11）。
+/// 収集を始めた後（最初の生存印を書けた後）にだけ呼ぶ。始まるか分からない版（更新の途中の新しい版）を台本に指させない（R22）。
+#[cfg(windows)]
 fn refresh_autostart_script(cfg: &c02::config::Config, channel: ashiato_build_stamp::Channel) {
     if !c02::autostart::refreshes_autostart_script(cfg.config_from_env, cfg!(ashiato_test_build)) {
         return;
@@ -408,12 +431,15 @@ fn refuse(
 
 /// 収集を回す。**止まるのは終了の合図を受けたときだけ**（design D7 / D22）。
 #[cfg(windows)]
-fn run(cfg: c02::config::Config, channel: ashiato_build_stamp::Channel) -> anyhow::Result<()> {
+fn run(
+    cfg: c02::config::Config,
+    channel: ashiato_build_stamp::Channel,
+    kind: c02::start_notice::StartKind,
+) -> anyhow::Result<()> {
     use c02::launch::{decide, Decision, LaunchInput, SystemEnv, Timing};
-    use c02::start_notice::{StartKind, StartOutcome};
+    use c02::start_notice::StartOutcome;
 
     let all_args = std::env::args().collect::<Vec<_>>();
-    let kind = StartKind::from_args(&all_args);
     let launch_id = c02::launcher::launch_id_from_args(&all_args);
     // **二重に起動しない**（R32）。置き場の `collector.lock` の排他ロックで決める（CH37 D1）。
     // 取れたロックは終わりまで持つ。2 つが同じ未送信を書き直し合うと記録が消える
@@ -619,9 +645,12 @@ fn collect(
         Some(lock),
     ) {
         rt.stop();
-        return Err(error.into());
+        // 起動の失敗として結果と知らせを出す（ほかの立ち上げの失敗と同じ。review/code.md R23）
+        // 置き場に書けない（判定でロックを開けないときと同じ種別）
+        return Err(RunError::Start("state_dir_unavailable", error));
     }
     tracing::info!("{}", c02::telemetry::line("started", None, None, None));
+    refresh_autostart_script(&cfg, channel);
     register_schedule(&cfg, channel);
     // 起こした側へ「始めた」を返す（収集のプロセスは窓を持たない。D8）
     if let Some(id) = launch_id {
@@ -718,7 +747,11 @@ fn wait_for_change(source: &c02::platform::WindowsSource, stop: &std::sync::atom
 /// Windows 以外では動かない。**黙って何もしないのではなく落とす** ——
 /// 動いているつもりで 1 件も入らない状態が、いちばん見つかりにくい。
 #[cfg(not(windows))]
-fn run(_cfg: c02::config::Config, _channel: ashiato_build_stamp::Channel) -> anyhow::Result<()> {
+fn run(
+    _cfg: c02::config::Config,
+    _channel: ashiato_build_stamp::Channel,
+    _kind: c02::start_notice::StartKind,
+) -> anyhow::Result<()> {
     anyhow::bail!("C-02 は Windows の上でだけ動く（前景・入力・UI Automation を読む）")
 }
 

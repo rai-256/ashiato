@@ -315,7 +315,7 @@
 - 根拠: The new version from an earlier attempt writes alive (version=latest) and crashes within 60 seconds. The user retries the update: `collector_is_running` is false, so the alive marker is kept. The new spawn fails immediately (e.g. `exclusions_invalid`), but `wait_for_alive` sees the old marker and returns true. The autostart script is rewritten to the new version, old versions are deleted, and no rollback happens.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
-- 処置: fixed D6 —— wait_for_alive に since〔新しい版を起こす直前の時刻〕を足し、それより前に書かれた生存印を数えない。試験 update_apply::tests::ch37_update_does_not_count_an_alive_marker_written_before_the_spawn
+- 処置: fixed D6 —— wait_for_alive に since〔新しい版を起こす直前の時刻〕を足し、それより前に書かれた生存印を数えない。試験 update_apply::tests::ch37_update_does_not_count_an_alive_marker_written_before_the_spawn。比べるのは秒まで（時刻を秒までしか書かない書き手が起こした同じ秒に書いた印を落とさない。秒で切らないと st58_pc_update_replaces_twice_and_keeps_only_the_two_latest_versions が落ちた）
 
 ## R22. A pre-CH37 updater starts the staged new version without `--collect`. The new version then acts as the launcher and starts a DETACHED collector child. If the update times out, the old updater's `child.kill()` kills only the launcher; the detached collector keeps running, and `spawn_previous_collector` starts the previous version too. In addition, the staged child runs `refresh_autostart_script` before the start decision, so the autostart script already points at the unconfirmed staged exe. Fix: when the parent is an updater (or `ASHIATO_STATE_DIR`/`ASHIATO_DEVICE_ID` is set without arguments), collect in this process. Also do not refresh the autostart script when running from the versions folder, or refresh it only after a successful start.
 - 成果物: crates/collector-windows/src/main.rs:82

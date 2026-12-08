@@ -352,3 +352,104 @@ fn ch37_scheduled_child_that_saw_the_stop_mark_reports_it() {
         "止めてあるので、定期起動からは起こしません"
     );
 }
+
+#[test]
+fn ch37_stale_launch_results_are_removed_before_the_next_launch() {
+    // 窓が待ちを諦めた後に書かれた結果は、次の起動で片付ける。待っている最中の結果とほかのファイルは残す（review/code.md R25）
+    use ashiato_collector_windows::launcher::{
+        remove_stale_results, RESULT_KEEP, RESULT_WAIT, STARTUP_WAIT,
+    };
+    assert!(RESULT_KEEP > RESULT_WAIT + STARTUP_WAIT);
+    let dir = tempfile::tempdir().unwrap();
+    let old = parse_launch_id("--launch-id=old1").unwrap();
+    let fresh = parse_launch_id("--launch-id=fresh1").unwrap();
+    write_result(dir.path(), &old, &LaunchResult::Started).unwrap();
+    write_result(dir.path(), &fresh, &LaunchResult::Starting).unwrap();
+    std::fs::write(dir.path().join("update-alive.json"), "{}").unwrap();
+    let now = std::time::SystemTime::now();
+    let long_ago = now - RESULT_KEEP - Duration::from_secs(60);
+    let age = |path: std::path::PathBuf| {
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+    };
+    age(dir.path().join("update-alive.json"));
+    age(result_path(dir.path(), &old));
+
+    remove_stale_results(dir.path(), now, RESULT_KEEP);
+
+    assert!(!result_path(dir.path(), &old).exists(), "古い結果は消す");
+    assert!(
+        result_path(dir.path(), &fresh).exists(),
+        "待っている最中の結果は残す"
+    );
+    assert!(
+        dir.path().join("update-alive.json").exists(),
+        "結果でないファイルは消さない"
+    );
+}
+
+#[test]
+fn ch37_new_version_started_by_a_previous_updater_collects_here_as_an_update() {
+    // CH37 より前の版の更新の窓は、版ごとの置き場の新しい版を引数なしで起こす。
+    // 窓を持たない孫を起こさず、このプロセスで更新の起動として収集する（review/code.md R22）
+    use ashiato_collector_windows::launcher::{start_kind, started_by_previous_updater};
+    use std::path::Path;
+    let state = Path::new("/state/ashiato");
+    let staged = Path::new("/state/ashiato/versions/0.6.0/ashiato-collector-windows.exe");
+    let env_both = |k: &str| match k {
+        "ASHIATO_STATE_DIR" => Some("/state/ashiato".to_owned()),
+        "ASHIATO_DEVICE_ID" => Some("pc-01".to_owned()),
+        _ => None,
+    };
+    let no_args = vec!["ashiato-collector-windows.exe".to_owned()];
+    assert!(started_by_previous_updater(
+        &no_args, staged, state, &env_both
+    ));
+    let kind = start_kind(&no_args, true);
+    assert_eq!(kind, StartKind::Update);
+    assert_eq!(
+        plan(facts(false, kind, false, false, false)),
+        LaunchPlan::CollectHere
+    );
+    // 大文字と小文字の違う道（Windows）も同じ置き場
+    let upper = Path::new("/STATE/Ashiato/Versions/0.6.0/ashiato-collector-windows.exe");
+    assert!(started_by_previous_updater(
+        &no_args, upper, state, &env_both
+    ));
+
+    // 当たらない: 引数がある（CH37 の窓の `--collect --update`・手での `--collect`・自動起動）
+    let with_args = vec![
+        "ashiato-collector-windows.exe".to_owned(),
+        "--collect".to_owned(),
+    ];
+    assert!(!started_by_previous_updater(
+        &with_args, staged, state, &env_both
+    ));
+    // 当たらない: 置き場の外の実行ファイル（入れた場所から手で起こした）
+    let installed = Path::new("/apps/ashiato/ashiato-collector-windows.exe");
+    assert!(!started_by_previous_updater(
+        &no_args, installed, state, &env_both
+    ));
+    // 当たらない: 環境変数で置き場と端末を渡されていない（エクスプローラから版の置き場の実行ファイルを開いた）
+    assert!(!started_by_previous_updater(
+        &no_args,
+        staged,
+        state,
+        &|_| None
+    ));
+    let only_dir = |k: &str| (k == "ASHIATO_STATE_DIR").then(|| "/state/ashiato".to_owned());
+    assert!(!started_by_previous_updater(
+        &no_args, staged, state, &only_dir
+    ));
+    // 当たらなければ今どおり引数で決める（引数なしは手での起動 → 窓を持たないプロセスを起こす）
+    let manual = start_kind(&no_args, false);
+    assert_eq!(manual, StartKind::Manual);
+    assert_eq!(
+        plan(facts(false, manual, false, false, true)),
+        LaunchPlan::Spawn
+    );
+}

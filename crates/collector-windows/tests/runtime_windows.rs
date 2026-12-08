@@ -114,7 +114,8 @@ fn st58_update_missing_alive_means_rollback_is_needed() {
     assert!(!ashiato_collector_windows::update_apply::wait_for_alive(
         &layout,
         "0.5.0",
-        Duration::ZERO
+        Duration::ZERO,
+        chrono::Utc::now()
     )
     .unwrap());
 }
@@ -2194,6 +2195,30 @@ fn ch37_manual_start_failure_notifies_the_reason_kind() {
 }
 
 #[test]
+fn ch37_manual_start_that_cannot_write_the_alive_marker_notifies_the_failure() {
+    // Scenario: 手で起動して起動できなければ、理由の種別を通知する
+    // 最初の生存印を書けないときも「起動できなかった」として知らせ、窓に「不明」を出さない（review/code.md R23）
+    let _g = desktop();
+    let sb = Sandbox::new();
+    // 生存印の名前の場所にフォルダを置く（置き換えの書き込みが落ちる）
+    std::fs::create_dir_all(sb.state_dir().join("update-alive.json")).unwrap();
+    let out = sb.run(&[]);
+    assert!(out.code.is_some_and(|c| c != 0), "{out:?}");
+    assert!(
+        out.text
+            .contains("収集アプリを起動できませんでした（state_dir_unavailable）"),
+        "{}",
+        out.text
+    );
+    let toasts = sb.toasts();
+    assert_eq!(toasts.len(), 1, "{toasts:?}");
+    assert!(toasts[0].contains("state_dir_unavailable"), "{toasts:?}");
+    sb.wait("収集のプロセスが終わる", secs(30), || {
+        sb.collectors().is_empty()
+    });
+}
+
+#[test]
 fn ch37_stop_leaves_the_clean_stop_mark() {
     // Scenario: stop で止めると、正しく止めた印を残して終わる
     let _g = desktop();
@@ -2349,6 +2374,15 @@ fn ch37_collecting_registers_the_scheduled_task() {
     );
     // 既定の `LeastPrivilege` は XML に書かれない。管理者の権限を求めていないことを見る
     assert!(!xml.contains("HighestAvailable"), "{xml}");
+    // 電池で動いている間も起こし、電池に切り替わっても止めない（review/code.md R20）
+    assert!(
+        xml.contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"),
+        "{xml}"
+    );
+    assert!(
+        xml.contains("<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>"),
+        "{xml}"
+    );
     assert!(
         xml.to_lowercase()
             .contains(&sb.exe.display().to_string().to_lowercase()),

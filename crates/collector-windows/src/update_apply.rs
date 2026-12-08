@@ -3,7 +3,7 @@
 use anyhow::{Context as _, Result};
 use ashiato_build_stamp::Channel;
 use ashiato_update_check::{select_asset, Component};
-use chrono::Utc;
+use chrono::{DateTime, SubsecRound as _, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, Write};
@@ -208,8 +208,9 @@ fn run_update_inner<R: BufRead, W: Write>(
     writeln!(output, "配布物を照らしています")?;
     writeln!(output, "新しい版の起動を待っています")?;
     output.flush()?;
+    let spawned_at = Utc::now();
     let mut child = spawn_staged_collector(&staged, cfg, channel)?;
-    if wait_for_alive(&layout, latest, alive_timeout())? {
+    if wait_for_alive(&layout, latest, alive_timeout(), spawned_at)? {
         crate::autostart::rewrite_existing_for_setup(&executable, channel)?;
         remove_old_versions(&layout, latest)?;
         writeln!(output, "{latest} に入れ替えました")?;
@@ -317,12 +318,22 @@ fn wait_for_ack(layout: &UpdateLayout, timeout: Duration) -> Result<()> {
     anyhow::bail!("前の版が停止しない")
 }
 
-pub fn wait_for_alive(layout: &UpdateLayout, version: &str, timeout: Duration) -> Result<bool> {
+/// 新しい版の生存印を待つ。`since`（新しい版を起こす直前の時刻）より前に書かれた生存印は数えない ——
+/// 落ちた収集の生存印を残すようになった（D6）ので、前に試した同じ版の古い印で「動き出した」と読まない（review/code.md R21）。
+/// 比べるのは秒まで（生存印の時刻を秒までしか書かない書き手が、起こした同じ秒のうちに書いた印を落とさない）。
+pub fn wait_for_alive(
+    layout: &UpdateLayout,
+    version: &str,
+    timeout: Duration,
+    since: DateTime<Utc>,
+) -> Result<bool> {
+    let since = since.trunc_subsecs(0);
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         if let Ok(bytes) = std::fs::read(layout.alive_path()) {
             if let Ok(alive) = serde_json::from_slice::<Alive>(&bytes) {
                 if alive.version == version
+                    && alive.at >= since
                     && Utc::now()
                         .signed_duration_since(alive.at)
                         .num_seconds()
@@ -643,5 +654,27 @@ mod tests {
             update_executable(dir.path(), Channel::Dev).unwrap(),
             dir.path().join(DEV_EXECUTABLE_NAME)
         );
+    }
+
+    #[test]
+    fn ch37_update_does_not_count_an_alive_marker_written_before_the_spawn() {
+        // 前に試した同じ版の生存印が残っていても、起こした後に書かれた印でなければ動き出したと読まない（review/code.md R21）
+        let dir = tempfile::tempdir().unwrap();
+        let layout = UpdateLayout::new(dir.path());
+        let spawned_at = Utc::now();
+        let before = spawned_at - chrono::Duration::seconds(20);
+        std::fs::write(
+            layout.alive_path(),
+            serde_json::json!({ "version": "0.5.0", "at": before, "lock": true }).to_string(),
+        )
+        .unwrap();
+        assert!(!wait_for_alive(&layout, "0.5.0", Duration::from_millis(250), spawned_at).unwrap());
+        // 起こした後に書かれた印は数える
+        std::fs::write(
+            layout.alive_path(),
+            serde_json::json!({ "version": "0.5.0", "at": Utc::now(), "lock": true }).to_string(),
+        )
+        .unwrap();
+        assert!(wait_for_alive(&layout, "0.5.0", Duration::from_secs(2), spawned_at).unwrap());
     }
 }

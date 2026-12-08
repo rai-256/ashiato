@@ -136,6 +136,26 @@ pub fn try_acquire_lock(state_dir: &Path) -> std::io::Result<Option<File>> {
     }
 }
 
+/// `collector.lock` を**作らずに**、ほかのプロセスが持っているかだけを見る（定期起動の判定。D11）。
+/// ファイルも置き場も無ければ誰も持っていない（`false`）。置き場にファイルを書かない（review/code.md R26）。
+/// 見る間だけロックを掛けて、すぐ手放す。
+pub fn lock_is_held(state_dir: &Path) -> std::io::Result<bool> {
+    let file = match OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(state_dir.join(LOCK_FILE))
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    match file.try_lock() {
+        Ok(()) => Ok(false),
+        Err(TryLockError::WouldBlock) => Ok(true),
+        Err(TryLockError::Error(error)) => Err(error),
+    }
+}
+
 fn within(now: DateTime<Utc>, at: DateTime<Utc>, limit: Duration) -> bool {
     now.signed_duration_since(at).num_seconds().unsigned_abs() < limit.as_secs()
 }

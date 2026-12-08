@@ -68,6 +68,47 @@ pub struct LaunchFacts {
     pub stdin_is_terminal: bool,
 }
 
+/// CH37 より前の版の更新の窓が、版ごとの置き場（`<置き場>/versions/`）に置いた新しい版を
+/// **引数なし**で起こしたか（前の版の窓は `--collect --update` を付けず、置き場と端末の識別子を環境変数で渡す）。
+/// そうなら、このプロセスで更新の起動として収集する —— 窓を持たない収集のプロセスを別に起こすと、
+/// 前の版の窓が待ちを諦めて起こした子を止めても、その孫が動き続けて前の版と 2 つで収集する（review/code.md R22）。
+/// 窓のプロセスの起こし方（`--collect` などの引数を持つ）・置き場の外の実行ファイルは当たらない。
+pub fn started_by_previous_updater(
+    args: &[String],
+    exe: &Path,
+    state_dir: &Path,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> bool {
+    let has_env = |key: &str| env(key).is_some_and(|v| !v.trim().is_empty());
+    args.len() <= 1
+        && has_env("ASHIATO_STATE_DIR")
+        && has_env("ASHIATO_DEVICE_ID")
+        && is_inside(
+            exe,
+            &crate::update_apply::UpdateLayout::new(state_dir).versions_dir(),
+        )
+}
+
+/// `path` が `dir` の中か（Windows の道は大文字と小文字を区別しない）。
+fn is_inside(path: &Path, dir: &Path) -> bool {
+    let fold = |p: &Path| -> Vec<String> {
+        p.components()
+            .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+            .collect()
+    };
+    let (path, dir) = (fold(path), fold(dir));
+    !dir.is_empty() && path.len() > dir.len() && path.starts_with(&dir)
+}
+
+/// 起動の種類。前の版の更新の窓が起こした版は、引数が無くても更新の起動（[`started_by_previous_updater`]）。
+pub fn start_kind(args: &[String], started_by_previous_updater: bool) -> StartKind {
+    if started_by_previous_updater {
+        StartKind::Update
+    } else {
+        StartKind::from_args(args)
+    }
+}
+
 /// 起こした側の判定（純粋）。
 pub fn plan(facts: LaunchFacts) -> LaunchPlan {
     if facts.is_collector || facts.kind == StartKind::Update {
@@ -210,6 +251,36 @@ fn read_result(state_dir: &Path, id: &LaunchId) -> Option<LaunchResult> {
 /// 読み終えた結果のファイルを消す。
 pub fn remove_result(state_dir: &Path, id: &LaunchId) {
     let _ = std::fs::remove_file(result_path(state_dir, id));
+}
+
+/// 誰も読まなくなった結果のファイルを残す長さ。起こした側が待つ最長（[`RESULT_WAIT`] + [`STARTUP_WAIT`]）より十分長い。
+pub const RESULT_KEEP: Duration = Duration::from_secs(10 * 60);
+
+/// 起こした側が待ちを諦めた後に収集のプロセスが書いた結果のファイル（`launch-result-*.json`）のうち、
+/// `keep` より古いものを消す。起こした側が起こす前に呼ぶ（起動のたびにたまらない。review/code.md R25）。
+/// 待っている最中のほかの窓の結果は `keep` より新しいので消さない。
+pub fn remove_stale_results(state_dir: &Path, now: std::time::SystemTime, keep: Duration) {
+    let Ok(entries) = std::fs::read_dir(state_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !(name.starts_with("launch-result-") && name.ends_with(".json")) {
+            continue;
+        }
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|age| age > keep);
+        if old {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// 待った結果。
