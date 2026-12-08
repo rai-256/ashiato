@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
-//! 写真の原本の受け口と D-02（ST09 / design D10 / D10a）。
+//! 画像と動画の原本の受け口と D-02（ST09 / design D10 / D10a）。
 //!
 //! `PUT /media/originals/{sha256}` は本文を流しながら `<置き場>/.incoming/<uuid>.part` に書いてハッシュを取り、
 //! 判定（ハッシュ → 記録 → 受け取り済み）を通ったものだけを `fsync` → 名前を変えて
@@ -33,6 +33,13 @@ pub const NAME_MAX_BYTES: usize = 170;
 /// 同じ名前の別の中身に足す内容ハッシュの頭の文字数（Q12）。
 pub const HASH_SUFFIX_CHARS: usize = 8;
 
+/// 原本の置き場のドライブの空きの下限（10 GiB。CH30 design D5（仮））。DB とサーバが空き不足で止まらないためだけの値で、設定にしない。
+pub const FREE_FLOOR: u64 = 10 << 30;
+/// `Content-Length` が無い本文を、空きを確かめるときに何バイトとみなすか（1 GiB。D5）。
+const UNSIZED_BODY: u64 = 1 << 30;
+/// 測った空きを使い回す秒数（D5）。
+const FREE_REUSE_SECS: i64 = 60;
+
 /// 置き場の設定の名前。
 pub const DIR_SETTING: &str = "ASHIATO_MEDIA_DIR";
 const INCOMING: &str = ".incoming";
@@ -43,8 +50,9 @@ const PRIVATE_DIR_MODE: u32 = 0o700;
 #[cfg(unix)]
 const PRIVATE_FILE_MODE: u32 = 0o600;
 const PART_EXT: &str = "part";
-pub(crate) const IMAGE_SOURCES: [&str; 3] = ["c01-photo", "c01-screenshot", "c01-image"];
-pub(crate) const VIDEO_SOURCE: &str = "c01-video";
+/// 原本を持つソース（画像の 3 つと動画。design D1）。
+pub(crate) const ORIGINAL_SOURCES: [&str; 4] =
+    ["c01-photo", "c01-screenshot", "c01-image", "c01-video"];
 
 // ---------------------------------------------------------------------------
 // 置き場の設定
@@ -105,6 +113,57 @@ pub struct MediaConfig {
     /// 名前を決めて置く区間を 1 本にする（同じ名前を二人が取らない・同じ原本の二重の行を作らない）。
     place: Arc<tokio::sync::Mutex<()>>,
     last_error: Arc<Mutex<Option<StorageError>>>,
+    /// 空きの下限の守り（CH30 D5（仮））。
+    floor: Arc<FloorGuard>,
+}
+
+/// 置き場の載るドライブの空き（バイト）を測る。測れなければ `None`（断らない）。
+type FreeProbe = Box<dyn Fn(&Path) -> Option<u64> + Send + Sync>;
+
+/// 空きの下限で断っている間の状態（実行中だけ持つ。`last_error` と同じ扱い）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StorageLow {
+    /// 断り始めた時刻（断っていなければ `None`）。
+    pub since: Option<DateTime<Utc>>,
+    /// 最後に断り始めてから断った回数（`HEAD` も数える）。断り始めるたびに数え直し、戻った後も次に断り始めるまで残る
+    /// （spec「断り始めた時刻と、それから断った回数」。code.md R28）。
+    pub refused: u64,
+}
+
+#[derive(Default)]
+struct FloorState {
+    measured: Option<(DateTime<Utc>, u64)>,
+    low: StorageLow,
+    /// 断っている間に断った本文の大きさのうち最も大きいもの（問い合わせは 0）。
+    /// 空きからこれを引いても下限が残る確かめを通るまで、断っている状態を終えない（code.md R9）。
+    refused_need: u64,
+}
+
+struct FloorGuard {
+    probe: FreeProbe,
+    state: Mutex<FloorState>,
+}
+
+impl std::fmt::Debug for FloorGuard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FloorGuard")
+    }
+}
+
+impl Default for FloorGuard {
+    fn default() -> Self {
+        Self {
+            probe: Box::new(|dir| crate::backup::run::measure_drive(dir).map(|space| space.free)),
+            state: Mutex::default(),
+        }
+    }
+}
+
+fn gib(bytes: u64) -> f64 {
+    // 表示のための丸め。ログに出すのは空きの GiB だけ
+    #[allow(clippy::cast_precision_loss)]
+    let g = bytes as f64 / f64::from(1_u32 << 30);
+    (g * 10.0).round() / 10.0
 }
 
 impl MediaConfig {
@@ -116,22 +175,160 @@ impl MediaConfig {
             body_limit: ORIGINAL_BODY_LIMIT,
             place: Arc::default(),
             last_error: Arc::default(),
+            floor: Arc::default(),
         }
     }
 
     /// 環境から組む。置き場の設定が相対の場所なら `Err`。
     pub fn from_env(env: impl Fn(&str) -> Option<String>) -> Result<Self, RelativeDir> {
-        let Some((dir, setting)) = media_dir(env) else {
+        let Some((dir, setting)) = media_dir(&env) else {
             return Ok(Self::none());
         };
         if !dir.is_absolute() {
             return Err(RelativeDir { setting });
         }
-        Ok(Self {
+        let config = Self {
             dir: Some(dir),
             is_default: setting != DIR_SETTING,
             ..Self::none()
-        })
+        };
+        // 試験の組み立てだけが読む差し込み: 置き場のドライブを測らず、この空き（バイト）とみなす
+        #[cfg(ashiato_test_build)]
+        if let Some(free) =
+            env("ASHIATO_SERVER_TEST_FREE_BYTES").and_then(|v| v.parse::<u64>().ok())
+        {
+            return Ok(config.with_free_probe(move |_| Some(free)));
+        }
+        Ok(config)
+    }
+
+    /// 空きを測る口を差し替えた複製（試験の差し込み）。
+    #[cfg(any(test, ashiato_test_build))]
+    pub(crate) fn with_free_probe(
+        self,
+        probe: impl Fn(&Path) -> Option<u64> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            floor: Arc::new(FloorGuard {
+                probe: Box::new(probe),
+                state: Mutex::default(),
+            }),
+            ..self
+        }
+    }
+
+    /// 空きの下限で断っている状態（断り始めた時刻と断った回数。実行中だけ）。
+    /// 断っている間は、読むときにも空きを確かめ（60 秒の使い回しは同じ）、断った本文のうち最も大きいものを引いても
+    /// 下限が残れば断っている状態を終える。空きが戻った後に携帯の送り直しが来るまで（試し直しの間隔は最大 1 時間）
+    /// 画面と携帯が「断っている」と出し続けない（code.md R18）。
+    pub fn storage_low_at(&self, now: DateTime<Utc>) -> StorageLow {
+        match self.floor.state.lock() {
+            Ok(state) if state.low.since.is_some() => {}
+            Ok(state) => return state.low,
+            Err(_) => return StorageLow::default(),
+        }
+        if let Some((mut state, free)) = self.free_now(now) {
+            self.end_refusing_if_room(&mut state, free, 0);
+            return state.low;
+        }
+        self.floor
+            .state
+            .lock()
+            .map(|state| state.low)
+            .unwrap_or_default()
+    }
+
+    /// 使い回せる空き（60 秒以内に測った値）か、測り直した空きと、錠を握った状態。置き場が無い・測れない・錠が壊れていれば `None`。
+    /// 測りは錠の外で行う（ドライブを測る同期の呼び出しの間、ほかの要求を錠で待たせない。code.md R34）。
+    /// 測っている間にほかの要求が測っていれば、その値（受け取ると決めた分を引いた後の値）を使う。
+    fn free_now(&self, now: DateTime<Utc>) -> Option<(std::sync::MutexGuard<'_, FloorState>, u64)> {
+        let dir = self.dir.as_deref()?;
+        let reusable = |state: &FloorState| {
+            state
+                .measured
+                .filter(|(at, _)| now >= *at && (now - *at).num_seconds() < FREE_REUSE_SECS)
+                .map(|(_, free)| free)
+        };
+        {
+            let state = self.floor.state.lock().ok()?;
+            if let Some(free) = reusable(&state) {
+                return Some((state, free));
+            }
+        }
+        let probed = (self.floor.probe)(dir)?;
+        let mut state = self.floor.state.lock().ok()?;
+        let free = reusable(&state).unwrap_or_else(|| {
+            state.measured = Some((now, probed));
+            probed
+        });
+        Some((state, free))
+    }
+
+    /// 錠を握っているか（試験だけ。測りの間に錠を握っていないことを確かめる）。
+    #[cfg(test)]
+    pub(crate) fn floor_is_locked(&self) -> bool {
+        self.floor.state.try_lock().is_err()
+    }
+
+    /// 断っている状態を、断った本文のうち最も大きいもの（と今の本文）を引いても下限が残るなら終える。
+    fn end_refusing_if_room(&self, state: &mut FloorState, free: u64, incoming: u64) {
+        if state.low.since.is_some()
+            && free.saturating_sub(state.refused_need.max(incoming)) >= FREE_FLOOR
+        {
+            state.low.since = None;
+            state.refused_need = 0;
+            tracing::info!(
+                kind = "media_storage_low",
+                free_gib = gib(free),
+                "原本の置き場の空きが下限に戻った"
+            );
+        }
+    }
+
+    /// 原本を受け取ってよいか。置き場のドライブの空きから `incoming` を引いた残りが下限を割れば `false`。
+    /// 空きは 60 秒使い回す（受け取ると決めた本文の分は使い回す空きから引く）。測れなければ断らない。断り始めと戻りをログに 1 行ずつ残す。
+    /// 断っている状態は、断った本文のうち最も大きいものを引いても下限が残る確かめを通ったときに終わる
+    /// （小さい写真が通っただけでは終わらない。大きい動画と写真が交互に来ても断り始めと戻りを繰り返さない。D5（仮））。
+    fn has_room_for(&self, incoming: u64, now: DateTime<Utc>) -> bool {
+        self.check_room(incoming, now, true)
+    }
+
+    /// 受け取り済みかの問い合わせ（`HEAD`）で、まだ受け取っていない原本を送らせてよいか。確かめ方は [`Self::has_room_for`] と
+    /// 同じだが、本文はまだ来ないので使い回す空きから引かない。端末が大きさを示せば（`size_bytes`）その大きさで確かめる。
+    /// 断っている間に、入らない大きさの動画を端末に読ませてから `PUT` で断ることを防ぐ（code.md R29）。
+    fn has_room_to_ask(&self, size: u64, now: DateTime<Utc>) -> bool {
+        self.check_room(size, now, false)
+    }
+
+    fn check_room(&self, incoming: u64, now: DateTime<Utc>, reserve: bool) -> bool {
+        let Some((mut state, free)) = self.free_now(now) else {
+            return true;
+        };
+        if free.saturating_sub(incoming) < FREE_FLOOR {
+            if state.low.since.is_none() {
+                // 前に断っていた回の数は「{since} から」の数に入れない（code.md R28）
+                state.low.refused = 0;
+                state.low.since = Some(now);
+                tracing::warn!(
+                    kind = "media_storage_low",
+                    free_gib = gib(free),
+                    "原本の置き場の空きが下限を割った（断り始め）"
+                );
+            }
+            state.low.refused += 1;
+            state.refused_need = state.refused_need.max(incoming);
+            false
+        } else {
+            self.end_refusing_if_room(&mut state, free, incoming);
+            // 受け取ると決めた本文の分を、使い回す空きから引いておく。60 秒の間に続けて来る本文が同じ空きで
+            // 確かめられて、合わせると下限を割ることを防ぐ（code.md R17）。受け取れずに終わった分は次に測るときに戻る
+            if reserve {
+                if let Some((at, measured)) = state.measured {
+                    state.measured = Some((at, measured.saturating_sub(incoming)));
+                }
+            }
+            true
+        }
     }
 
     /// 設定された置き場を指す（試験・差し替え）。作らない。
@@ -305,9 +502,10 @@ enum Failure {
     Contract(crate::contract_version::Unsupported),
     Malformed,
     TooLarge,
+    /// 置き場のドライブの空きが下限を割っている（送り直せる失敗。CH30 D5（仮））
+    StorageLow,
     Interrupted,
     HashMismatch,
-    VideoNotAccepted,
     RecordMissing,
     /// 名前を決められない（置き場の外を指す・名前に区切りが残る・どの名前も別の中身が取っている）。
     /// 行ごとの欠陥で置き場の障害ではないので `503` にせず、直近の失敗にも残さない（design Risks）。
@@ -323,9 +521,9 @@ impl IntoResponse for Failure {
             Self::Contract(u) => return u.into_response(),
             Self::Malformed => (StatusCode::BAD_REQUEST, "malformed"),
             Self::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
+            Self::StorageLow => (StatusCode::SERVICE_UNAVAILABLE, "storage_low"),
             Self::Interrupted => (StatusCode::BAD_REQUEST, "interrupted"),
             Self::HashMismatch => (StatusCode::UNPROCESSABLE_ENTITY, "hash_mismatch"),
-            Self::VideoNotAccepted => (StatusCode::UNPROCESSABLE_ENTITY, "video_not_accepted"),
             Self::RecordMissing => (StatusCode::CONFLICT, "record_missing"),
             Self::NameRefused(_) => (StatusCode::UNPROCESSABLE_ENTITY, "name_refused"),
             Self::Storage(_) => (StatusCode::SERVICE_UNAVAILABLE, "storage_unavailable"),
@@ -353,10 +551,12 @@ fn private_dir_builder(recursive: bool) -> tokio::fs::DirBuilder {
     b
 }
 
-/// `?user_id=<uuid>`。
+/// `?user_id=<uuid>`（`HEAD` は `&size_bytes=<n>` も。端末が一覧で知っている本文の大きさ。無ければ 0 として空きを確かめる）。
 #[derive(Debug, serde::Deserialize)]
 pub struct OriginalQuery {
     user_id: Option<uuid::Uuid>,
+    #[serde(default)]
+    size_bytes: Option<u64>,
 }
 
 fn parse_sha(sha: &str) -> Result<String, Failure> {
@@ -426,7 +626,11 @@ pub async fn put_original(
                         "原本を置けなかった"
                     );
                 }
-                Failure::Auth(_) | Failure::Contract(_) | Failure::Internal(_) => {}
+                // 断り始めと戻りは `has_room_for` が 1 行ずつ出す
+                Failure::Auth(_)
+                | Failure::Contract(_)
+                | Failure::Internal(_)
+                | Failure::StorageLow => {}
                 other => {
                     tracing::warn!(
                         kind = "original_refused",
@@ -446,9 +650,9 @@ impl Failure {
         match self {
             Self::Malformed => "malformed",
             Self::TooLarge => "too_large",
+            Self::StorageLow => "storage_low",
             Self::Interrupted => "interrupted",
             Self::HashMismatch => "hash_mismatch",
-            Self::VideoNotAccepted => "video_not_accepted",
             Self::RecordMissing => "record_missing",
             Self::NameRefused(kind) | Self::Storage(kind) => kind,
             Self::Auth(_) | Self::Contract(_) | Self::Internal(_) => "other",
@@ -500,6 +704,14 @@ async fn put_inner(
         Failure::Storage(kind)
     };
 
+    // 空きが下限を割るなら、何も書かずに断る（`.incoming` も作らない。D5（仮））
+    if !app
+        .media
+        .has_room_for(declared.unwrap_or(UNSIZED_BODY), app.now())
+    {
+        return Err(Failure::StorageLow);
+    }
+
     // 置き場の直下にだけ `.incoming/` を作る。**置き場そのものは作らない**（無ければここで落ちる）
     let incoming = root.join(INCOMING);
     match private_dir_builder(false).create(&incoming).await {
@@ -537,22 +749,7 @@ async fn put_inner(
 
     let record = find_record(app, user_id, &sha256).await?;
     let Some(record) = record else {
-        let video = sqlx::query_scalar::<_, i32>(
-            "SELECT 1 FROM core.event
-              WHERE user_id = $1 AND external_id = $2 AND logical_source = $3 AND deleted_at IS NULL
-                AND payload->>'sha256' = $2 LIMIT 1",
-        )
-        .bind(user_id)
-        .bind(&sha256)
-        .bind(VIDEO_SOURCE)
-        .fetch_optional(&app.pool)
-        .await
-        .map_err(|e| Failure::Internal(internal_at("media.video", e)))?;
-        return Err(if video.is_some() {
-            Failure::VideoNotAccepted
-        } else {
-            Failure::RecordMissing
-        });
+        return Err(Failure::RecordMissing);
     };
 
     let _placing = app.media.place.lock().await;
@@ -610,7 +807,7 @@ async fn find_record(
     )
     .bind(user_id)
     .bind(sha256)
-    .bind(&IMAGE_SOURCES[..])
+    .bind(&ORIGINAL_SOURCES[..])
     .fetch_optional(&app.pool)
     .await
     .map_err(|e| Failure::Internal(internal_at("media.record", e)))?;
@@ -661,7 +858,7 @@ async fn on_disk(
     )
     .bind(user_id)
     .bind(sha256)
-    .bind(&IMAGE_SOURCES[..])
+    .bind(&ORIGINAL_SOURCES[..])
     .fetch_all(&app.pool)
     .await
     .map_err(|e| Failure::Internal(internal_at("media.versions", e)))?;
@@ -786,8 +983,9 @@ async fn file_sha256(path: &Path) -> std::io::Result<String> {
 /// 受け取り済みかを答える。受け取りの行があり、置いたファイルも残っていれば `200`、どちらかが無ければ `404`（本文は受けない）。
 #[utoipa::path(head, path = "/media/originals/{sha256}",
     params(("sha256" = String, Path, description = "原本の内容ハッシュ"),
-           ("user_id" = uuid::Uuid, Query, description = "利用者")),
-    responses((status = 200), (status = 404), (status = 400), (status = 401), (status = 426)))]
+           ("user_id" = uuid::Uuid, Query, description = "利用者"),
+           ("size_bytes" = Option<u64>, Query, description = "送ろうとしている本文の大きさ（端末の一覧の値）。示せば、空きからこれを引いた残りで断るかを決める")),
+    responses((status = 200), (status = 404), (status = 400), (status = 401), (status = 426), (status = 503)))]
 pub async fn head_original(
     State(app): State<App>,
     UrlPath(sha256): UrlPath<String>,
@@ -800,7 +998,19 @@ pub async fn head_original(
             .map_err(Failure::Contract)?;
         let sha256 = parse_sha(&sha256)?;
         let user_id = q.user_id.ok_or(Failure::Malformed)?;
-        received_and_on_disk(&app, user_id, &sha256).await
+        if received_and_on_disk(&app, user_id, &sha256).await? {
+            return Ok(true);
+        }
+        // まだ受け取っていない原本の問い合わせは、空きから示された大きさを引いた残りが下限を割っていれば断る
+        // （端末は原本を読まずに待つ。D5（仮）・code.md R29）
+        if app
+            .media
+            .has_room_to_ask(q.size_bytes.unwrap_or(0), app.now())
+        {
+            Ok(false)
+        } else {
+            Err(Failure::StorageLow)
+        }
     }
     .await;
     match result {

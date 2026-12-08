@@ -228,13 +228,14 @@ class OriginalLedgerTest {
     }
 
     @Test
-    fun a_video_and_a_refused_record_of_a_resent_image_leave_the_ledger_alone() {
+    fun a_video_is_queued_and_a_refused_video_record_reports_its_original_missing() {
         val h = OriginalHarness(tmp.newFolder())
         h.env.listing.putVideo(PRIMARY, 1, "DCIM/Camera/", "VID_1.mp4", "a video")
         h.scan()
-        assertEquals(0, h.env.originals.all().size)
+        assertEquals(MEDIA_VIDEO_SOURCE, h.env.originals.all().single().source)
         h.recordSender(rejectEverything).flush()
-        assertTrue(h.missingReports().isEmpty())
+        assertEquals(0, h.env.originals.all().size)
+        assertEquals(listOf("record_rejected"), h.missingReports().map { it.reason })
     }
 
     @Test

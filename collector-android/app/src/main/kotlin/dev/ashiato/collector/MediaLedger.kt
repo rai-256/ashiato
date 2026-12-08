@@ -52,6 +52,8 @@ data class MediaCursor(
     val volumes: Map<String, VolumeCursor> = emptyMap(),
     /** 前回の全部の突き合わせの時刻（ISO）。無ければまだ 1 度も行っていない */
     @SerialName("last_full_reconcile") val lastFullReconcile: String? = null,
+    /** 記録だけ送った動画を原本の送り待ちへ足す一度きりの流し込みが済んだか（CH30 design D3）。無ければまだ */
+    @SerialName("video_originals_backfilled") val videoOriginalsBackfilled: Boolean = false,
 )
 
 /**

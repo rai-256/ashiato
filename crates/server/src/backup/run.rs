@@ -91,7 +91,7 @@ pub fn drive_containing(
 }
 
 /// 実際のドライブを測る（D26（仮））。
-fn measure_drive(path: &Path) -> Option<DriveSpace> {
+pub(crate) fn measure_drive(path: &Path) -> Option<DriveSpace> {
     // unix はリンクの先のドライブで数える。Windows の canonicalize は `\\?\` の形になり、
     // マウントの場所（`C:\`）と比べられないのでそのまま比べる
     #[cfg(unix)]
@@ -174,6 +174,30 @@ impl std::fmt::Debug for BackupConfig {
     }
 }
 
+/// 状態の置き場の根（`backups` や `storage` の 1 つ上）。サービスは設定のファイルの 2 つ上。開発は指定か、利用者のデータの置き場。
+/// 絶対の場所でなければ誤り。バックアップのほかの設定（置き場・DB の接続先など）には依らない（空きの監視も使う。code.md R30）。
+pub fn state_root(values: &BTreeMap<String, String>) -> anyhow::Result<PathBuf> {
+    let get = |name: &str| values.get(name).filter(|v| !v.is_empty()).cloned();
+    let root = if get("ASHIATO_SERVICE_MODE").is_some() {
+        get("ASHIATO_SETTINGS_PATH")
+            .and_then(|p| Path::new(&p).parent()?.parent().map(Path::to_path_buf))
+    } else {
+        get("ASHIATO_STATE_DIR").map(PathBuf::from).or_else(|| {
+            get("LOCALAPPDATA")
+                .or_else(|| get("XDG_DATA_HOME"))
+                .map(PathBuf::from)
+                .or_else(|| get("HOME").map(|h| Path::new(&h).join(".local").join("share")))
+                .map(|base| base.join("ashiato"))
+        })
+    }
+    .context("状態の置き場が決まらない")?;
+    anyhow::ensure!(
+        root.is_absolute(),
+        "ASHIATO_STATE_DIR は絶対の場所で指定する"
+    );
+    Ok(root)
+}
+
 impl BackupConfig {
     /// プロセス環境を読む。
     pub fn from_env(channel: Channel) -> anyhow::Result<Self> {
@@ -191,23 +215,7 @@ impl BackupConfig {
             Ok(path)
         };
         let service = get("ASHIATO_SERVICE_MODE").is_some();
-        // 状態の置き場: サービスは設定のファイルの 2 つ上。開発は指定か、利用者のデータの置き場
-        let state_root = if service {
-            get("ASHIATO_SETTINGS_PATH")
-                .and_then(|p| Path::new(&p).parent()?.parent().map(Path::to_path_buf))
-        } else {
-            get("ASHIATO_STATE_DIR").map(PathBuf::from).or_else(|| {
-                get("LOCALAPPDATA")
-                    .or_else(|| get("XDG_DATA_HOME"))
-                    .map(PathBuf::from)
-                    .or_else(|| get("HOME").map(|h| Path::new(&h).join(".local").join("share")))
-                    .map(|base| base.join("ashiato"))
-            })
-        };
-        let state_root = absolute(
-            "ASHIATO_STATE_DIR",
-            state_root.context("状態の置き場が決まらない")?,
-        )?;
+        let state_root = state_root(values)?;
         let state_dir = state_root.join("backups");
         let sets_name = match channel {
             Channel::Official => "sets",
@@ -307,6 +315,16 @@ impl BackupConfig {
             Some(chosen) => probe_chosen(chosen, write_test, |probe| destination(Some(probe))),
             None => destination(None),
         }
+    }
+
+    /// いま組を書く置き場の場所（`destination(false)` と同じ決め方。何も書かない）。
+    /// 空きの監視（CH30 D7（仮））が、バックアップの役を持つドライブをこれ 1 つに決める。
+    pub fn current_place(&self) -> PlaceAt {
+        match self.destination(false).place {
+            Place::Chosen => self.chosen_place(),
+            Place::Default => None,
+        }
+        .unwrap_or_else(|| self.default_place())
     }
 
     fn per_channel(&self, official: &str, dev: &str) -> PathBuf {
@@ -1325,6 +1343,57 @@ fn latest_files_elsewhere(config: &BackupConfig, written: Place) -> Option<Files
     sets_in(&other).pop().map(|set| set.manifest.files)
 }
 
+/// 次の回に `at` へ書く組の見込みの大きさ（D4。空きの見込み CH30 D8（仮）が読む）。中身は読まない。
+///
+/// 回の種類は回の始めまで決まらない（日曜・鎖・前の回の結果）ので、[`ensure_room`] と同じ見込みの関数で
+/// 完全（DB + 前の完全の組に無い原本と書庫の写し）と増分（前の増分の 2 倍、無ければ DB）を出し、大きい方を返す。
+/// 引き継ぐ書きかけの組は数えない（見込みは大きい側に寄る）。原本の置き場を読めなければ DB の分だけで数える
+/// （その回のバックアップも原本を写せずに失敗し、状態の口に出る）。
+pub fn next_set_estimate(config: &BackupConfig, at: &PlaceAt, db_bytes: u64) -> u64 {
+    NextSetParts::measure(config, at).estimate(db_bytes)
+}
+
+/// 次に取る組の見込みのうち、置き場を歩いて読む部分（DB の大きさに依らない）。
+/// 読むのは重い（原本の置き場の全部のファイルの大きさと組の目録）ので、状態の口はこれを使い回す（code.md R21）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NextSetParts {
+    /// 前の完全の組に無い原本と書庫の写しの和。
+    pub unshared: u64,
+    /// 前の増分の組の大きさ（無ければ `None`）。
+    pub previous_incremental: Option<u64>,
+}
+
+impl NextSetParts {
+    /// 置き場 `at` の組と原本の置き場を読む。
+    pub fn measure(config: &BackupConfig, at: &PlaceAt) -> Self {
+        let sets = sets_in(at);
+        let latest = |kind| sets.iter().rfind(|s| s.manifest.kind == kind);
+        let unshared = unshared_bytes(
+            config.media_dir.as_deref(),
+            config.archive_copy_dir.as_deref(),
+            latest(SetKind::Full).map(|s| &s.manifest.files),
+            None,
+        )
+        .unwrap_or(0);
+        let previous_incremental = latest(SetKind::Incremental)
+            .and_then(|s| tree_bytes(&at.dir.join(s.name.as_str())).ok());
+        Self {
+            unshared,
+            previous_incremental,
+        }
+    }
+
+    /// 完全と増分の見込みの大きい方（[`ensure_room`] と同じ [`estimate_bytes`]）。
+    pub fn estimate(self, db_bytes: u64) -> u64 {
+        estimate_bytes(SetKind::Full, db_bytes, self.unshared, None).max(estimate_bytes(
+            SetKind::Incremental,
+            db_bytes,
+            0,
+            self.previous_incremental,
+        ))
+    }
+}
+
 /// 写す見込みの大きさ（D4）を足しても置き場のドライブに余白（D22（仮））が残るかを確かめる。
 /// 空きを測れないときも取らない。
 async fn ensure_room(
@@ -1385,7 +1454,7 @@ async fn ensure_room(
         unshared,
         previous_bytes,
     );
-    if has_room(drive.total, drive.free, estimate) {
+    if has_room(drive.free, estimate) {
         Ok(())
     } else {
         Err(FailureReason::NoSpace)
