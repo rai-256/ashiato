@@ -110,6 +110,44 @@ impl<T: Outboxable> Outbox<T> {
         self.enqueued.get(id).copied()
     }
 
+    /// 未送信の件数と、最も古い積んだ時刻（CH35 D2・D7（仮）・D16）。
+    /// `source` を指定するとそのソースの行だけ、`None` なら全部。件数には `withheld` の行も数え、
+    /// 時刻は控えのある行のうち `withheld` に無いものだけから取る（控えの無い行・送らない印の行は時刻に混ぜない）。
+    /// 控えがいまより後なら、いまの時刻に寄せる（時計の狂った値を捨てるだけ）。
+    pub fn oldest_enqueued(
+        &self,
+        source: Option<&str>,
+        withheld: &std::collections::HashSet<uuid::Uuid>,
+    ) -> (usize, Option<DateTime<Utc>>) {
+        self.oldest_enqueued_at(source, withheld, Utc::now())
+    }
+
+    /// [`Self::oldest_enqueued`] を、いまの時刻を渡して呼ぶ（生存信号は作った時刻で寄せる）。
+    pub fn oldest_enqueued_at(
+        &self,
+        source: Option<&str>,
+        withheld: &std::collections::HashSet<uuid::Uuid>,
+        now: DateTime<Utc>,
+    ) -> (usize, Option<DateTime<Utc>>) {
+        let rows = self
+            .pending
+            .iter()
+            .filter(|r| source.is_none_or(|s| r.logical_source() == s));
+        let mut count = 0;
+        let mut oldest: Option<DateTime<Utc>> = None;
+        for r in rows {
+            count += 1;
+            if withheld.contains(&r.id()) {
+                continue;
+            }
+            if let Some(at) = self.enqueued.get(&r.id()) {
+                let at = (*at).min(now);
+                oldest = Some(oldest.map_or(at, |o| o.min(at)));
+            }
+        }
+        (count, oldest)
+    }
+
     /// 開いたときに退避した壊れた行の数（**ログに出す**。黙って退避しない）。
     pub fn broken_lines(&self) -> usize {
         self.broken
@@ -381,6 +419,7 @@ mod tests {
                 1,
                 1,
                 "0.1.0",
+                crate::heartbeat::Unsent::default(),
             )
             .unwrap()
         };

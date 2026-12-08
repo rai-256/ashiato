@@ -46,6 +46,7 @@ use crate::sender::{read_contract_answer, ContractAnswer, Sender, Transport};
 use crate::telemetry;
 use crate::time_sync::TimeSyncSource;
 use crate::too_large_notice::{self, TooLargeNotice};
+use crate::withheld::WithheldMemory;
 use ashiato_build_stamp::Channel;
 
 /// 見回りの間隔（design D5・**仮**）。題名だけの変化は OS からの通知が
@@ -121,6 +122,8 @@ pub struct Runtime<'a> {
     contract_notice: Option<ContractNotice>,
     /// 送らずに残している大きな記録の知らせ係（CH34 / design D7（仮））。付けなければ通知は出ない（ログは出る）
     too_large_notice: Option<TooLargeNotice>,
+    /// 生存信号の時刻から外す記録の覚え（CH35 D17）
+    withheld: WithheldMemory,
     destination_toaster: Option<Arc<dyn destination_gate::DestinationToaster>>,
     /// 系統の違いの通知係（D12（仮））。契約の版の通知とは別の札を使う。
     channel_notice: Option<ChannelNotice>,
@@ -360,6 +363,7 @@ impl<'a> Runtime<'a> {
             outage: None,
             contract_notice: None,
             too_large_notice: None,
+            withheld: WithheldMemory::open(&cfg.state_dir, &mut |line| info(line)),
             destination_toaster: None,
             channel_notice: None,
             update_checker: None,
@@ -834,6 +838,14 @@ impl<'a> Runtime<'a> {
         }
     }
 
+    /// そのソースの未送信（件数と、送らない印の記録を除く最も古い積んだ時刻）。生存信号の原文に載せる（CH35 D2）。
+    fn unsent_of(&self, source: &str, wall: DateTime<Utc>) -> heartbeat::Unsent {
+        let withheld = self.withheld.withheld(&self.ingest.too_large().ids);
+        self.events
+            .oldest_enqueued_at(Some(source), &withheld, wall)
+            .into()
+    }
+
     fn maybe_beat(&mut self, wall: DateTime<Utc>, mono: DateTime<Utc>) {
         if !self.beat_schedule.due(mono) {
             return;
@@ -849,6 +861,7 @@ impl<'a> Runtime<'a> {
         }
         let cap = Capability::from_blockers(&self.interval_blockers);
         self.interval_blockers.clear();
+        let unsent = self.unsent_of(crate::LOGICAL_SOURCE, wall);
         match heartbeat::signal(
             self.user_id,
             &self.device_id,
@@ -857,6 +870,7 @@ impl<'a> Runtime<'a> {
             attempts,
             successes,
             &self.build_stamp,
+            unsent,
         )
         .and_then(|sig| self.beats.add(sig))
         {
@@ -959,6 +973,7 @@ impl<'a> Runtime<'a> {
         beat.blockers.clear();
         beat.read_seen = false;
         self.save_history_counters();
+        let unsent = self.unsent_of(heartbeat::HISTORY_LOGICAL_SOURCE, wall);
         match heartbeat::history_signal(
             self.user_id,
             &self.device_id,
@@ -967,6 +982,7 @@ impl<'a> Runtime<'a> {
             attempts,
             successes,
             &self.build_stamp,
+            unsent,
         )
         .and_then(|sig| self.beats.add(sig))
         {
@@ -1166,6 +1182,10 @@ impl<'a> Runtime<'a> {
             None if held.count > 0 => log(too_large_notice::held_line(&held)),
             None => {}
         }
+        // 時刻から外す記録の覚えを、通知の有無に依らず更新する（CH35 D17）
+        let marks = self.ingest.too_large().ids;
+        let pending: HashSet<uuid::Uuid> = self.events.snapshot().iter().map(|r| r.id).collect();
+        self.withheld.update(&marks, &pending, &mut log);
         // 生存信号の送る係が送らない行も、契機ごとにログに残す（残さないと原因を追えない。review/code.md R9）
         let beats_held = self.beat_sender.too_large();
         if beats_held.count > 0 {
@@ -1590,6 +1610,261 @@ mod tests {
         for sec in (from..=to).step_by(step) {
             rt.tick_at(src, t(sec), t(sec));
         }
+    }
+
+    // ---- CH35 Task 6: 生存信号に未送信を載せる ----
+
+    /// 置き場（`outbox.jsonl` と積んだ時刻の控え）に、ソースごとの行を書いておく。
+    /// `enq` が `None` の行は控えを書かない。返すのは識別子。
+    fn ch35_seed_rows(cfg: &Config, rows: &[(&str, Option<DateTime<Utc>>)]) -> Vec<uuid::Uuid> {
+        std::fs::create_dir_all(&cfg.state_dir).unwrap();
+        let mut ids = Vec::new();
+        let (mut outbox, mut enq) = (String::new(), String::new());
+        for (n, (source, at)) in rows.iter().enumerate() {
+            let mut p = WindowPayload::new(crate::contract::RecordKind::Foreground, t(n as i64));
+            p.app_name = Some(format!("app-{n}"));
+            let mut req =
+                IngestRequest::of(&p, uuid::Uuid::nil(), "dev-1", t(n as i64), &zone()).unwrap();
+            req.logical_source = (*source).to_string();
+            outbox.push_str(&format!("{}\n", serde_json::to_string(&req).unwrap()));
+            if let Some(at) = at {
+                enq.push_str(&format!(
+                    "{}\n",
+                    serde_json::json!({"id": req.id, "at": at.to_rfc3339()})
+                ));
+            }
+            ids.push(req.id);
+        }
+        std::fs::write(cfg.state_dir.join("outbox.jsonl"), outbox).unwrap();
+        std::fs::write(cfg.state_dir.join("outbox.enq.jsonl"), enq).unwrap();
+        ids
+    }
+
+    /// 起動して窓と履歴の生存信号の原文を 1 件ずつ作って返す。
+    fn ch35_beat_raws(cfg: &Config, wall: DateTime<Utc>) -> (serde_json::Value, serde_json::Value) {
+        let transport = AcceptAll::default();
+        let reference = FixedReference::new(wall);
+        let mut rt = runtime(
+            cfg,
+            Engine::new(Exclusions::default()),
+            &transport,
+            &reference,
+        );
+        rt.maybe_beat(wall, wall);
+        rt.emit_history_beat(wall, wall);
+        let raw = |source: &str| -> serde_json::Value {
+            let beat = rt
+                .beats
+                .snapshot()
+                .iter()
+                .find(|b| b.logical_source == source)
+                .unwrap_or_else(|| panic!("{source} の生存信号が無い"))
+                .clone();
+            serde_json::from_str(&beat.raw).unwrap()
+        };
+        (
+            raw(crate::LOGICAL_SOURCE),
+            raw(heartbeat::HISTORY_LOGICAL_SOURCE),
+        )
+    }
+
+    fn ch35_ts(s: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+    }
+
+    // Scenario: PC の生存信号の原文にソースごとの未送信が載る
+    #[test]
+    fn ch35_pc_hb_raw_carries_unsent_per_source() {
+        let (cfg, _tmp) = cfg();
+        let old = ch35_ts("2026-12-01T03:00:00Z");
+        ch35_seed_rows(
+            &cfg,
+            &[
+                (crate::LOGICAL_SOURCE, Some(old)),
+                (crate::LOGICAL_SOURCE, Some(old + Duration::hours(1))),
+                (crate::LOGICAL_SOURCE, Some(old + Duration::hours(2))),
+            ],
+        );
+        let (window, history) = ch35_beat_raws(&cfg, ch35_ts("2026-12-02T00:00:00Z"));
+        assert_eq!(window["unsent_records"], 3);
+        assert_eq!(
+            window["unsent_oldest_enqueued_at"],
+            "2026-12-01T03:00:00.000Z"
+        );
+        assert_eq!(history["unsent_records"], 0);
+        assert!(history.get("unsent_oldest_enqueued_at").is_none());
+    }
+
+    // Scenario: 控えの無い行しか無ければ件数だけを載せる
+    #[test]
+    fn ch35_pc_hb_rows_without_enqueued_time_carry_count_only() {
+        let (cfg, _tmp) = cfg();
+        ch35_seed_rows(
+            &cfg,
+            &[(crate::LOGICAL_SOURCE, None), (crate::LOGICAL_SOURCE, None)],
+        );
+        let (window, _) = ch35_beat_raws(&cfg, ch35_ts("2026-12-02T00:00:00Z"));
+        assert_eq!(window["unsent_records"], 2);
+        assert!(window.get("unsent_oldest_enqueued_at").is_none());
+    }
+
+    // Scenario: 積んだ時刻がいまより後の行は生存信号にいまの時刻で載る
+    #[test]
+    fn ch35_pc_hb_future_enqueued_time_is_clamped_to_now() {
+        let (cfg, _tmp) = cfg();
+        let now = ch35_ts("2026-12-02T00:00:00Z");
+        ch35_seed_rows(
+            &cfg,
+            &[(crate::LOGICAL_SOURCE, Some(now + Duration::days(2)))],
+        );
+        let (window, _) = ch35_beat_raws(&cfg, now);
+        assert_eq!(window["unsent_records"], 1);
+        assert_eq!(
+            window["unsent_oldest_enqueued_at"],
+            "2026-12-02T00:00:00.000Z"
+        );
+    }
+
+    // Scenario: PC の生存信号の最上位の欄は変わらない
+    #[test]
+    fn ch35_pc_hb_top_level_fields_are_unchanged() {
+        let (cfg, _tmp) = cfg();
+        ch35_seed_rows(
+            &cfg,
+            &[(crate::LOGICAL_SOURCE, Some(ch35_ts("2026-12-01T03:00:00Z")))],
+        );
+        let wall = ch35_ts("2026-12-02T00:00:00Z");
+        let transport = AcceptAll::default();
+        let reference = FixedReference::new(wall);
+        let mut rt = runtime(
+            &cfg,
+            Engine::new(Exclusions::default()),
+            &transport,
+            &reference,
+        );
+        rt.maybe_beat(wall, wall);
+        let beat = rt.beats.snapshot()[0].clone();
+        let json = serde_json::to_value(&beat).unwrap();
+        let mut keys: Vec<&str> = json
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "attempts",
+                "blockers",
+                "capturable",
+                "client_version",
+                "contract_version",
+                "device_id",
+                "emitted_at",
+                "id",
+                "logical_source",
+                "raw",
+                "successes",
+                "user_id"
+            ]
+        );
+        assert_eq!(crate::contract::CONTRACT_VERSION, 1);
+    }
+
+    // Scenario: 送らない印の付いた記録は PC の生存信号の時刻に入らず件数に入る
+    #[test]
+    fn ch35_pc_hb_withheld_record_counts_but_not_in_time() {
+        let (cfg, _tmp) = cfg();
+        let ids = ch35_seed_rows(
+            &cfg,
+            &[
+                (crate::LOGICAL_SOURCE, Some(ch35_ts("2026-11-28T00:00:00Z"))),
+                (crate::LOGICAL_SOURCE, Some(ch35_ts("2026-12-01T03:00:00Z"))),
+                (crate::LOGICAL_SOURCE, Some(ch35_ts("2026-12-01T04:00:00Z"))),
+            ],
+        );
+        let withheld = HashSet::from([ids[0]]);
+        let outbox: Outbox<IngestRequest> =
+            Outbox::open(cfg.state_dir.join("outbox.jsonl")).unwrap();
+        let wall = ch35_ts("2026-12-02T00:00:00Z");
+        let unsent: heartbeat::Unsent = outbox
+            .oldest_enqueued_at(Some(crate::LOGICAL_SOURCE), &withheld, wall)
+            .into();
+        let sig = heartbeat::signal(
+            uuid::Uuid::nil(),
+            "dev-1",
+            wall,
+            &Capability::of(true, true),
+            1,
+            1,
+            "0.1.0",
+            unsent,
+        )
+        .unwrap();
+        let raw: serde_json::Value = serde_json::from_str(&sig.raw).unwrap();
+        assert_eq!(raw["unsent_records"], 3);
+        assert_eq!(raw["unsent_oldest_enqueued_at"], "2026-12-01T03:00:00.000Z");
+    }
+
+    // Scenario: 送らない印の付いた記録だけなら PC の生存信号は件数だけを載せる
+    #[test]
+    fn ch35_pc_hb_only_withheld_record_carries_count_only() {
+        let (cfg, _tmp) = cfg();
+        let ids = ch35_seed_rows(
+            &cfg,
+            &[(crate::LOGICAL_SOURCE, Some(ch35_ts("2026-11-28T00:00:00Z")))],
+        );
+        let withheld = HashSet::from([ids[0]]);
+        let outbox: Outbox<IngestRequest> =
+            Outbox::open(cfg.state_dir.join("outbox.jsonl")).unwrap();
+        let unsent: heartbeat::Unsent = outbox
+            .oldest_enqueued_at(
+                Some(crate::LOGICAL_SOURCE),
+                &withheld,
+                ch35_ts("2026-12-02T00:00:00Z"),
+            )
+            .into();
+        let sig = heartbeat::signal(
+            uuid::Uuid::nil(),
+            "dev-1",
+            ch35_ts("2026-12-02T00:00:00Z"),
+            &Capability::of(true, true),
+            1,
+            1,
+            "0.1.0",
+            unsent,
+        )
+        .unwrap();
+        let raw: serde_json::Value = serde_json::from_str(&sig.raw).unwrap();
+        assert_eq!(raw["unsent_records"], 1);
+        assert!(raw.get("unsent_oldest_enqueued_at").is_none());
+    }
+
+    // Scenario: 起動し直した後も、通知を出せなかった送らない印の記録は PC の生存信号の時刻に入らない
+    #[test]
+    fn ch35_pc_hb_withheld_memory_survives_restart_without_notice() {
+        let (cfg, _tmp) = cfg();
+        let ids = ch35_seed_rows(
+            &cfg,
+            &[
+                (crate::LOGICAL_SOURCE, Some(ch35_ts("2026-11-28T00:00:00Z"))),
+                (crate::LOGICAL_SOURCE, Some(ch35_ts("2026-12-01T03:00:00Z"))),
+                (crate::LOGICAL_SOURCE, Some(ch35_ts("2026-12-01T04:00:00Z"))),
+            ],
+        );
+        // 前の起動で覚えた（通知は出せなかった）。いまの起動では送る係の印はまだ空
+        std::fs::write(
+            cfg.state_dir.join("withheld.json"),
+            serde_json::json!({"ids": [ids[0]]}).to_string(),
+        )
+        .unwrap();
+        let (window, _) = ch35_beat_raws(&cfg, ch35_ts("2026-12-02T00:00:00Z"));
+        assert_eq!(window["unsent_records"], 3);
+        assert_eq!(
+            window["unsent_oldest_enqueued_at"],
+            "2026-12-01T03:00:00.000Z"
+        );
     }
 
     #[test]

@@ -55,6 +55,7 @@ pub mod update_apply;
 pub mod update_check;
 pub mod watch_task;
 pub mod winrules;
+pub mod withheld;
 
 /// 登録簿（`core.source`）にある論理ソース名。**ここにしか書かない。**
 pub const LOGICAL_SOURCE: &str = "c02-window";
