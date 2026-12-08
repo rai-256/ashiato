@@ -13,8 +13,11 @@ use ashiato_collector_windows as c02;
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let channel = ashiato_build_stamp::channel(env!("ASHIATO_VERSION"));
+    if args.iter().any(|a| a == "--scheduled") && scheduled_is_idle(&args, channel) {
+        return Ok(());
+    }
     let cfg = c02::config::Config::from_launch(&args, channel)?;
-    init_logging(&cfg);
+    init_logging(&cfg.state_dir);
     if args.iter().any(|a| a == c02::SETUP_ARGUMENT) {
         return run_setup(&cfg, channel);
     }
@@ -57,7 +60,7 @@ fn main() -> anyhow::Result<()> {
         use std::io::IsTerminal as _;
         let kind = c02::start_notice::StartKind::from_args(&args);
         let is_collector = args.iter().any(|a| a == COLLECT_ARG);
-        // 定期起動の「何もしない」条件（D11）は Task 6 が足す
+        // 定期起動の「何もしない」条件（D11）は、上の `scheduled_is_idle` が設定を読む前に見た
         match plan(LaunchFacts {
             is_collector,
             kind,
@@ -162,6 +165,61 @@ fn launch_collector(
     }
 }
 
+/// 定期起動が何もしない場合（D11）か。設定を読む・ログを作る前に、書き込みを伴わない読みで見る。
+/// 置き場を読めないときは何もしない側に倒さず、通常の起動へ進める（そちらが理由を出す）。
+fn scheduled_is_idle(args: &[String], channel: ashiato_build_stamp::Channel) -> bool {
+    use c02::schedule::{gate, Idle};
+    let script = c02::autostart::read_startup_script(channel).ok().flatten();
+    let Ok(dir) = c02::config::read_state_dir(
+        args,
+        |key| std::env::var(key).ok(),
+        script.as_deref(),
+        channel,
+    ) else {
+        return false;
+    };
+    let line = match gate(&dir) {
+        Ok(None) | Err(_) => return false,
+        Ok(Some(Idle::NeverCollected)) => return true,
+        Ok(Some(Idle::StoppedByUser)) => "stopped_by_user",
+        Ok(Some(Idle::AlreadyRunning)) => "already_running",
+    };
+    init_logging(&dir);
+    tracing::info!("{}", c02::telemetry::line(line, Some(1), None, None));
+    true
+}
+
+/// 収集を始めたら、定期起動のタスクを登録し直す（D10）。失敗しても収集は続ける。
+#[cfg(windows)]
+fn register_schedule(cfg: &c02::config::Config, channel: ashiato_build_stamp::Channel) {
+    #[cfg(ashiato_test_build)]
+    let test_name = std::env::var("ASHIATO_COLLECTOR_TEST_TASK_NAME").ok();
+    #[cfg(not(ashiato_test_build))]
+    let test_name: Option<String> = None;
+    let Some(name) = c02::schedule::task_to_register(
+        channel,
+        cfg.config_from_env,
+        cfg!(ashiato_test_build),
+        test_name.as_deref(),
+    ) else {
+        return;
+    };
+    let result = std::env::current_exe()
+        .map_err(anyhow::Error::from)
+        .and_then(|exe| c02::schedule::register(&name, &exe));
+    if let Err(error) = result {
+        tracing::warn!(
+            "{}",
+            c02::telemetry::line(
+                "schedule_register_failed",
+                None,
+                None,
+                Some(c02::telemetry::error_kind(&error))
+            )
+        );
+    }
+}
+
 /// 前の版が書いた自動起動の台本を `--autostart` を持つ形に直す（CH37 D3）。
 /// 直せなくても収集は止めない（ログに 1 行だけ残す）。
 fn refresh_autostart_script(channel: ashiato_build_stamp::Channel) {
@@ -234,14 +292,14 @@ fn rewrite_autostart(channel: ashiato_build_stamp::Channel) -> anyhow::Result<()
 
 /// ログは tracing に一本化する（製造準備 A-2）。**置き場のファイルにも書く** ——
 /// 自動起動は最小化した窓で動くので、窓だけに出すと落ちた理由がどこにも残らない（R16）。
-fn init_logging(cfg: &c02::config::Config) {
+fn init_logging(state_dir: &std::path::Path) {
     let filter =
         tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
-    let _ = std::fs::create_dir_all(&cfg.state_dir);
+    let _ = std::fs::create_dir_all(state_dir);
     let file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(cfg.state_dir.join("collector.log"));
+        .open(state_dir.join("collector.log"));
     match file {
         Ok(f) => tracing_subscriber::fmt()
             .with_env_filter(filter)
@@ -529,6 +587,7 @@ fn collect(
         return Err(error.into());
     }
     tracing::info!("{}", c02::telemetry::line("started", None, None, None));
+    register_schedule(&cfg, channel);
     // 起こした側へ「始めた」を返す（収集のプロセスは窓を持たない。D8）
     if let Some(id) = launch_id {
         if let Err(error) =

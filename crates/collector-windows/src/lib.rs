@@ -42,6 +42,7 @@ pub mod outbox;
 #[cfg(windows)]
 pub mod platform;
 pub mod runtime;
+pub mod schedule;
 pub mod secret;
 pub mod sender;
 pub mod setup;
