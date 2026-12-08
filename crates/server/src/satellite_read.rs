@@ -192,7 +192,7 @@ pub struct RequestRow {
     pub(crate) after: Option<(DateTime<Utc>, Uuid)>,
     /// 導いた結果のエンドポイントの道。`None` は記録を読むエンドポイント（CH38 D5（仮））。
     pub(crate) endpoint: Option<&'static str>,
-    /// リクエストが使った種類の番号。`None` は `kind_id` から作る（記録を読むエンドポイント）。
+    /// リクエストが参照した種類の番号（計算に使ったかどうかに依らない）。`None` は `kind_id` から作る（記録を読むエンドポイント）。
     pub(crate) kinds: Option<Vec<i16>>,
 }
 
@@ -228,7 +228,8 @@ pub(crate) async fn insert_request(
     .bind(result)
     .bind(i32::try_from(returned).unwrap_or(i32::MAX))
     .bind(SERVER_VERSION)
-    // リクエストした種類の番号 1 つ。種類が読めなければ空の配列（NULL にしない: 新しく書く行は明示する）
+    // このリクエストが参照した種類の番号（記録を読むエンドポイントはリクエストした種類 1 つ、導いた結果の 2 つの口は
+    // `stay` と `place` の 2 つ。断った行でも同じ）。種類が読めなければ空の配列（NULL にしない: 新しく書く行は明示する）
     .bind(
         row.kinds
             .clone()

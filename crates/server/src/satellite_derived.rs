@@ -241,7 +241,8 @@ struct Approved {
     approvals: satellite_read::Approvals,
 }
 
-/// 2 つの口が共有する承認の前置き。種類を台帳の行に記し、どちらかの承認が無ければ `not_approved` の答え（`Err`）を返す。
+/// 2 つの口が共有する承認の前置き。種類を台帳の行に記し、どちらかの承認が無いか、2 つの承認の利用者が違えば
+/// `not_approved` の答え（`Err`）を返す（ある利用者の滞在を別の利用者の場所に当てない。review/code.md R3）。
 async fn approve_both(
     conn: &mut PgConnection,
     caller: SatelliteCaller,
@@ -256,8 +257,10 @@ async fn approve_both(
     };
     row.kinds = Some(vec![stay_kind, place_kind]);
     let approvals = satellite_read::load_approvals(conn, caller).await?;
-    let (Some(stay_user), Some(place_user)) =
-        (approvals.user_of("stay"), approvals.user_of("place"))
+    let Some((stay_user, place_user)) = approvals
+        .user_of("stay")
+        .zip(approvals.user_of("place"))
+        .filter(|(stay, place)| stay == place)
     else {
         return Ok(Err(satellite_read::refuse(
             conn,

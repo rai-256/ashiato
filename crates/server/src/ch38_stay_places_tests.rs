@@ -129,6 +129,17 @@ pub(crate) async fn stay_span(
     end: &str,
     point: Option<(f64, f64)>,
 ) -> Uuid {
+    stay_span_from(w, "derived", start, end, point).await
+}
+
+/// 論理ソース `s01-stay` の滞在を、由来 `origin` で置く（由来が `derived` でない滞在は 2 つの口の材料に入らない）。
+pub(crate) async fn stay_span_from(
+    w: &World,
+    origin: &str,
+    start: &str,
+    end: &str,
+    point: Option<(f64, f64)>,
+) -> Uuid {
     let mut payload = json!({ "end": end });
     if let Some((lat, lon)) = point {
         payload["lat"] = json!(lat);
@@ -139,7 +150,7 @@ pub(crate) async fn stay_span(
         "INSERT INTO core.event
            (id, user_id, logical_source, device_id, origin, event_time, end_time, tz_offset_min,
             tz_id, end_tz_offset_min, end_tz_id, schema_version, content_hash, raw, payload)
-         VALUES ($1, $2, 's01-stay', 'server', 'derived', $3::timestamptz, $4::timestamptz, 540,
+         VALUES ($1, $2, 's01-stay', 'server', $7, $3::timestamptz, $4::timestamptz, 540,
                  'Asia/Tokyo', 540, 'Asia/Tokyo', 1, $5, '{}', $6)",
     )
     .bind(id)
@@ -148,6 +159,7 @@ pub(crate) async fn stay_span(
     .bind(end)
     .bind(Uuid::new_v4().to_string())
     .bind(payload)
+    .bind(origin)
     .execute(&w.db.owner)
     .await
     .unwrap();
@@ -694,4 +706,86 @@ async fn ch38_stay_places_stays_before_the_period_are_kept_in_the_ledger_as_used
         (endpoint.as_str(), returned, kinds.len()),
         ("/satellite/v1/stay-places", 1, 2)
     );
+}
+
+/// 衛星 `sat` のリクエストの、台帳の記録の行の記録の識別子と役割（書いた順）。
+pub(crate) async fn ledger_rows(w: &World, sat: &Sat) -> Vec<(Uuid, String)> {
+    sqlx::query_as(
+        "SELECT r.event_id, r.role FROM core.satellite_read_record r
+           JOIN core.satellite_read_request q ON q.seq = r.request_seq
+          WHERE q.satellite_id = $1 ORDER BY r.request_seq, r.ord",
+    )
+    .bind(sat.id)
+    .fetch_all(&w.db.owner)
+    .await
+    .unwrap()
+}
+
+// 由来が `derived` でない `s01-stay` は、口の計算にも台帳にも入らない（review/code.md R1）。
+// 入っていれば、期間の中の 1 件が `stays` に出て、期間より前の 1 件が b の名前の無い所の識別子になる
+#[tokio::test]
+async fn ch38_stay_places_a_stay_of_another_origin_is_not_in_the_calculation() {
+    let w = World::new().await;
+    let sat = both(&w).await;
+    let earlier = stay_span_from(
+        &w,
+        "collected",
+        "2026-11-01T09:00:00+09:00",
+        "2026-11-01T10:00:00+09:00",
+        Some((north(0.0), LON)),
+    )
+    .await;
+    let inside = stay_span_from(
+        &w,
+        "collected",
+        "2026-11-10T08:00:00+09:00",
+        "2026-11-10T08:30:00+09:00",
+        Some((north(10.0), LON)),
+    )
+    .await;
+    let b = stay_north(&w, "2026-11-10T09:00:00+09:00", 20.0).await;
+
+    let body = ok(&w, &sat, &day_uri()).await;
+
+    let stays = stays_of(&body);
+    assert_eq!(stays.len(), 1, "{body}");
+    assert_eq!(stays[0]["stay_id"], b.to_string());
+    assert_eq!(stays[0]["place_kind"], "unnamed");
+    assert_eq!(stays[0]["place_id"], b.to_string());
+    let rows = ledger_rows(&w, &sat).await;
+    assert_eq!(rows, [(b, "used".to_owned())]);
+    let ids: HashSet<Uuid> = rows.iter().map(|(id, _)| *id).collect();
+    assert!(!ids.contains(&earlier) && !ids.contains(&inside));
+}
+
+// stay と place の承認の利用者が違う衛星には、ある利用者の滞在を別の利用者の場所に当てずに断る（review/code.md R3）
+#[tokio::test]
+async fn ch38_stay_places_approvals_from_different_users_are_refused() {
+    let w = World::new().await;
+    let sat = approved(&w, &["stay"]).await;
+    approve_as(&w, &sat, "place", Uuid::new_v4()).await;
+    register(&w, "カフェ", LAT, LON).await;
+    stay_north(&w, "2026-11-10T09:00:00+09:00", 0.0).await;
+
+    let (s, b) = read(&w, &sat, &day_uri()).await;
+
+    assert_eq!(
+        (s, b),
+        (StatusCode::FORBIDDEN, json!({"error": "not_approved"}))
+    );
+    assert!(ledger_rows(&w, &sat).await.is_empty());
+}
+
+/// 読む承認を、利用者 `user` の承認として置く（承認の口は 1 人の利用者でしか書かない）。
+pub(crate) async fn approve_as(w: &World, sat: &Sat, kind: &str, user: Uuid) {
+    sqlx::query(
+        "INSERT INTO core.satellite_approval (id, user_id, satellite_id, kind_id, direction, granted_at)
+         SELECT gen_random_uuid(), $1, $2, k.id, 'read', now() FROM core.data_kind k WHERE k.name = $3",
+    )
+    .bind(user)
+    .bind(sat.id)
+    .bind(kind)
+    .execute(&w.db.owner)
+    .await
+    .unwrap();
 }

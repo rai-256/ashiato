@@ -60,11 +60,11 @@ mod ch30_tests;
 mod ch34_tests;
 #[cfg(test)]
 mod ch38_audit_tests;
-/// CH38: 台帳の列（エンドポイント・使った種類・役割）の移行と書き込み（design D5（仮））。
 #[cfg(test)]
 mod ch38_calc_tests;
 #[cfg(test)]
 mod ch38_gate_tests;
+/// CH38: 台帳の列（エンドポイント・参照した種類・役割）の移行と書き込み（design D5（仮））。
 #[cfg(test)]
 mod ch38_ledger_tests;
 #[cfg(test)]
@@ -257,7 +257,7 @@ pub mod satellite_api;
 /// 衛星の資格情報の判定（ST29 / design D8 / D18 / D19）。
 #[cfg(test)]
 mod satellite_authn_tests;
-/// 衛星が記録を読む門（ST45 / design D2）。
+/// 衛星に渡す、本体が導いた結果（滞在の場所・場所ごとの期間）の計算と読み出し（CH38）。
 pub mod satellite_derived;
 /// 形の正本と移行・登録簿の突き合わせ（ST29 / design D5）。
 #[cfg(test)]
@@ -265,6 +265,7 @@ mod satellite_form_tests;
 /// 衛星の登録簿・資格情報の移行（ST29 / design D7 / D9）。
 #[cfg(test)]
 mod satellite_migration_tests;
+/// 衛星が記録を読む門（ST45 / design D2）。
 pub mod satellite_read;
 /// 衛星の資格情報では、まだどの口も通らない（ST29 / design D8 / D14）。
 #[cfg(test)]

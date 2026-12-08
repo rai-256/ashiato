@@ -8,8 +8,8 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::ch38_stay_places_tests::{
-    approved, both, bulk_stays, keys, north, ok, register, stay_at, stay_north, stay_span,
-    stays_of, LAT, LON,
+    approve_as, approved, both, bulk_stays, keys, ledger_rows, north, ok, register, stay_at,
+    stay_north, stay_span, stay_span_from, stays_of, LAT, LON,
 };
 use crate::st45_read_tests::{json_of, World};
 
@@ -362,4 +362,61 @@ async fn ch38_place_periods_need_both_approvals() {
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(json_of(&body), json!({"error": "not_approved"}));
     }
+}
+
+// 由来が `derived` でない `s01-stay` は、最初に居た日・合計の分・`since`・台帳のどれにも効かない（review/code.md R1）。
+// 入っていれば、`since` とカフェの最初に居た日が 3 月 1 日になり、合計の分が 120 になる
+#[tokio::test]
+async fn ch38_place_periods_a_stay_of_another_origin_is_not_in_the_calculation() {
+    let w = World::new().await;
+    let sat = both(&w).await;
+    let cafe = register(&w, "カフェ", LAT, LON).await;
+    let other = stay_span_from(
+        &w,
+        "collected",
+        "2026-03-01T10:00:00+09:00",
+        "2026-03-01T11:00:00+09:00",
+        Some((LAT, LON)),
+    )
+    .await;
+    let mine = stay_span(
+        &w,
+        "2026-04-01T10:00:00+09:00",
+        "2026-04-01T11:00:00+09:00",
+        Some((LAT, LON)),
+    )
+    .await;
+
+    let body = ok(&w, &sat, URI).await;
+
+    assert_eq!(
+        body,
+        json!({"since": "2026-04-01", "places": [
+            {"place_kind": "registered", "place_id": cafe, "place_name": "カフェ",
+             "first_day": "2026-04-01", "last_day": "2026-04-01", "minutes": 60},
+        ]})
+    );
+    let stays_used: Vec<Uuid> = ledger_rows(&w, &sat)
+        .await
+        .into_iter()
+        .map(|(id, _)| id)
+        .filter(|id| *id == mine || *id == other)
+        .collect();
+    assert_eq!(stays_used, [mine]);
+}
+
+// stay と place の承認の利用者が違う衛星には断る（review/code.md R3）
+#[tokio::test]
+async fn ch38_place_periods_approvals_from_different_users_are_refused() {
+    let w = World::new().await;
+    let sat = approved(&w, &["stay"]).await;
+    approve_as(&w, &sat, "place", Uuid::new_v4()).await;
+    register(&w, "カフェ", LAT, LON).await;
+    stay_north(&w, "2026-04-01T10:00:00+09:00", 0.0).await;
+
+    let (status, body) = w.get(Some(&sat.bearer), URI).await;
+
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(json_of(&body), json!({"error": "not_approved"}));
+    assert!(ledger_rows(&w, &sat).await.is_empty());
 }

@@ -175,3 +175,84 @@ async fn ch38_ledger_migration_is_idempotent() {
         .iter()
         .any(|c| c.contains("satellite_read_record_role_check")));
 }
+
+/// 拒んだ文の制約の名前。通ったら `None`。
+async fn violated(pool: &sqlx::PgPool, sql: &str, sat: uuid::Uuid, value: &str) -> Option<String> {
+    match sqlx::query(sql).bind(sat).bind(value).execute(pool).await {
+        Ok(_) => None,
+        Err(e) => Some(
+            e.as_database_error()
+                .and_then(|d| d.constraint())
+                .unwrap_or("（制約でない誤り）")
+                .to_owned(),
+        ),
+    }
+}
+
+// エンドポイントは 3 つの道だけ、役割は returned・used だけを台帳に書ける（追記のみの台帳に誤った値を残さない。review/code.md R2）
+#[tokio::test]
+async fn ch38_ledger_endpoint_and_role_accept_only_the_known_values() {
+    let w = World::new().await;
+    let sat = w.satellite().await;
+    w.approve(&sat, "location").await;
+    let source = w.source("location").await;
+    w.event(&source, "2026-11-10T08:00:00+09:00", json!({"lat": 35.0}))
+        .await;
+    let (status, body) = w.day(&sat, "location").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // 書いた行を写し、エンドポイントだけを変えて足す
+    let copy_request = "INSERT INTO core.satellite_read_request
+           (user_id, at, satellite_id, credential_id, kind_id, period_from, period_to,
+            after_time, after_id, result, returned, server_version, endpoint, kinds)
+         SELECT user_id, at, satellite_id, credential_id, kind_id, period_from, period_to,
+                after_time, after_id, result, returned, server_version, $2, kinds
+           FROM core.satellite_read_request WHERE satellite_id = $1 ORDER BY seq LIMIT 1";
+    for ok in [
+        "/satellite/v1/records",
+        "/satellite/v1/stay-places",
+        "/satellite/v1/place-periods",
+    ] {
+        assert_eq!(
+            violated(&w.db.owner, copy_request, sat.id, ok).await,
+            None,
+            "{ok}"
+        );
+    }
+    for bad in ["/satellite/v1/other", "", "/satellite/v1/records/"] {
+        assert_eq!(
+            violated(&w.db.owner, copy_request, sat.id, bad)
+                .await
+                .as_deref(),
+            Some("satellite_read_request_endpoint_check"),
+            "{bad}"
+        );
+    }
+
+    // 記録の行を写し、役割だけを変えて足す（順はそのリクエストの最後の次）
+    let copy_record = "INSERT INTO core.satellite_read_record
+           (request_seq, user_id, ord, event_id, content_hash, repr_sha256, removed, role)
+         SELECT r.request_seq, r.user_id,
+                (SELECT max(x.ord) + 1 FROM core.satellite_read_record x
+                  WHERE x.request_seq = r.request_seq), r.event_id,
+                r.content_hash, r.repr_sha256, r.removed, $2
+           FROM core.satellite_read_record r
+           JOIN core.satellite_read_request q ON q.seq = r.request_seq
+          WHERE q.satellite_id = $1 ORDER BY r.request_seq, r.ord LIMIT 1";
+    for ok in ["returned", "used"] {
+        assert_eq!(
+            violated(&w.db.owner, copy_record, sat.id, ok).await,
+            None,
+            "{ok}"
+        );
+    }
+    for bad in ["other", "", "USED"] {
+        assert_eq!(
+            violated(&w.db.owner, copy_record, sat.id, bad)
+                .await
+                .as_deref(),
+            Some("satellite_read_record_role_check"),
+            "{bad}"
+        );
+    }
+}
