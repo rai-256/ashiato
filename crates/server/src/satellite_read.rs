@@ -373,12 +373,7 @@ pub async fn read_page(
     row.to = Some(to);
 
     // 2. 種類の名前（unknown_kind・field_only_kind。承認より先）
-    let kind: Option<(i16, bool)> =
-        sqlx::query_as("SELECT id, field_only FROM core.data_kind WHERE name = $1")
-            .bind(kind_name)
-            .fetch_optional(&mut *conn)
-            .await?;
-    let Some((kind_id, field_only)) = kind else {
+    let Some((kind_id, field_only)) = lookup_kind(conn, kind_name).await? else {
         return refuse(conn, caller, now, row, Refusal::UnknownKind).await;
     };
     row.kind_id = Some(kind_id);
@@ -387,20 +382,8 @@ pub async fn read_page(
     }
 
     // 3. 承認（not_approved）。有効な読む承認の行で決める（D3）
-    let approvals: Vec<(String, Uuid)> = sqlx::query_as(
-        "SELECT k.name, a.user_id
-           FROM core.satellite_approval a JOIN core.data_kind k ON k.id = a.kind_id
-          WHERE a.satellite_id = $1 AND a.direction = 'read' AND a.revoked_at IS NULL",
-    )
-    .bind(caller.satellite)
-    .fetch_all(&mut *conn)
-    .await?;
-    let user = approvals
-        .iter()
-        .find(|(name, _)| name == kind_name)
-        .map(|(_, user)| *user);
-    let approved: HashSet<String> = approvals.into_iter().map(|(name, _)| name).collect();
-    let Some(user) = user else {
+    let approvals = load_approvals(conn, caller).await?;
+    let Some(user) = approvals.user_of(kind_name) else {
         return refuse(conn, caller, now, row, Refusal::NotApproved).await;
     };
     row.user = Some(user);
@@ -413,9 +396,157 @@ pub async fn read_page(
         row.after = Some(after);
     }
 
-    // 5. 記録（出来事の時刻が from 以上 to 未満。並びは event_time, id。1 件多く取って次のページの有無を知る）
+    // 5・6. 記録を集める（ページで区切る。1 件多く取って次のページの有無を知る）
+    let reader = Reader {
+        kind_id,
+        kind_name,
+        user,
+        approved: &approvals.kinds,
+    };
+    let span = Span {
+        from: Some(from),
+        to: Some(to),
+        after: row.after,
+        ..Span::default()
+    };
+    let gathered = gather(conn, &reader, &span, &Filter::default(), Some(PAGE_SIZE)).await?;
+    let next_cursor = match (gathered.has_next, gathered.items.last()) {
+        (true, Some(last)) => Some(encode_cursor(
+            kind_name,
+            from,
+            to,
+            (last.event_time, last.ledger.event_id),
+        )),
+        _ => None,
+    };
+    let (records, ledger): (Vec<Vec<u8>>, Vec<LedgerRecord>) = gathered
+        .items
+        .into_iter()
+        .map(|g| (g.bytes, g.ledger))
+        .unzip();
+
+    // 7. 台帳（リクエストの行と記録の行）
+    let seq = insert_request(conn, caller, now, row, "ok", records.len()).await?;
+    insert_records(conn, seq, user, &ledger, ROLE_RETURNED).await?;
+
+    Ok(Answer::Page(Page {
+        records,
+        next_cursor,
+    }))
+}
+
+/// 台帳の記録の行の役割: 衛星に返した記録。
+pub const ROLE_RETURNED: &str = "returned";
+/// 台帳の記録の行の役割: 返さず、導いた結果の計算の材料にした記録（CH38 D3（仮））。
+pub const ROLE_USED: &str = "used";
+
+/// 種類の名前から（番号, 欄だけの種類か）を引く。
+pub async fn lookup_kind(
+    conn: &mut PgConnection,
+    name: &str,
+) -> Result<Option<(i16, bool)>, sqlx::Error> {
+    sqlx::query_as("SELECT id, field_only FROM core.data_kind WHERE name = $1")
+        .bind(name)
+        .fetch_optional(conn)
+        .await
+}
+
+/// 衛星の有効な読む承認。
+#[derive(Debug)]
+pub struct Approvals {
+    /// （種類の名前, 承認した利用者）。
+    rows: Vec<(String, Uuid)>,
+    /// 承認した種類の名前（欄の除去に渡す）。
+    pub kinds: HashSet<String>,
+}
+
+impl Approvals {
+    /// 種類 `kind` を承認した利用者。承認が無ければ `None`。
+    pub fn user_of(&self, kind: &str) -> Option<Uuid> {
+        self.rows
+            .iter()
+            .find(|(name, _)| name == kind)
+            .map(|(_, user)| *user)
+    }
+}
+
+/// 有効な読む承認の行を引く（承認の照会はここだけ。D3）。
+pub async fn load_approvals(
+    conn: &mut PgConnection,
+    caller: SatelliteCaller,
+) -> Result<Approvals, sqlx::Error> {
+    let rows: Vec<(String, Uuid)> = sqlx::query_as(
+        "SELECT k.name, a.user_id
+           FROM core.satellite_approval a JOIN core.data_kind k ON k.id = a.kind_id
+          WHERE a.satellite_id = $1 AND a.direction = 'read' AND a.revoked_at IS NULL",
+    )
+    .bind(caller.satellite)
+    .fetch_all(conn)
+    .await?;
+    let kinds = rows.iter().map(|(name, _)| name.clone()).collect();
+    Ok(Approvals { rows, kinds })
+}
+
+/// [`gather`] が読む種類。承認の後に作る。
+#[derive(Debug)]
+pub struct Reader<'a> {
+    pub kind_id: i16,
+    pub kind_name: &'a str,
+    pub user: Uuid,
+    pub approved: &'a HashSet<String>,
+}
+
+/// 集める範囲。`None` は縛らない。
+///
+/// - 記録を読むエンドポイント: `from`・`to` と、ページの続き `after`（含まない）
+/// - 滞在の場所の材料（D14（仮））: `from`・`to` を縛らず、`upto`（始まりの時刻と識別子の組。含む）までを最初から
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Span {
+    pub from: Option<DateTime<Utc>>,
+    pub to: Option<DateTime<Utc>>,
+    pub after: Option<(DateTime<Utc>, Uuid)>,
+    pub upto: Option<(DateTime<Utc>, Uuid)>,
+}
+
+/// 論理ソースと由来の絞り込み。`None` は絞らない（滞在は `s01-stay`・`derived`、場所は `s01-place`）。
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Filter<'a> {
+    pub logical_source: Option<&'a str>,
+    pub origin: Option<&'a str>,
+}
+
+/// 集めた記録 1 件。バイト列は記録を読むエンドポイントが返すものと同じ（D6（仮））。
+#[derive(Debug)]
+pub struct Gathered {
+    pub event_time: DateTime<Utc>,
+    /// 承認していない欄を除いた後の記録（版 1 の形）。
+    pub record: SatelliteRecord,
+    /// `record` を 1 回だけバイト列にしたもの。
+    pub bytes: Vec<u8>,
+    pub ledger: LedgerRecord,
+}
+
+/// [`gather`] の答え。
+#[derive(Debug)]
+pub struct GatheredSet {
+    pub items: Vec<Gathered>,
+    /// `limit` を超える記録が残っていたか。
+    pub has_next: bool,
+}
+
+/// 承認・印・消した記録・消した滞在の時間・欄の除去を当てた後の記録を、`event_time, id` の順に集める。
+/// 衛星に記録とその導いた結果の材料を渡す経路はここだけ（D3（仮））。台帳は書かない（呼び出し側が役割を決めて書く）。
+/// `limit` があれば 1 件多く取って `has_next` を決め、`limit` 件に切る。
+pub async fn gather(
+    conn: &mut PgConnection,
+    reader: &Reader<'_>,
+    span: &Span,
+    filter: &Filter<'_>,
+    limit: Option<usize>,
+) -> Result<GatheredSet, sqlx::Error> {
     // 返さない記録は、ページで区切る前に除く（D11（仮）・D12（仮））。
-    let scope = LocationScope::of_user(&mut *conn, user).await?;
+    let scope = LocationScope::of_user(&mut *conn, reader.user).await?;
+    let fetch = limit.map(|n| i64::try_from(n + 1).unwrap_or(i64::MAX));
     let mut events: Vec<EventRow> = sqlx::query_as(&format!(
         "SELECT e.id, e.logical_source, e.origin, e.event_time, e.end_time, e.tz_offset_min,
                 e.tz_id, e.schema_version, e.content_hash, e.payload
@@ -430,8 +561,12 @@ pub async fn read_page(
                      AND {item_located} AND {in_withheld})
             AND NOT EXISTS (SELECT 1 FROM core.stay_erased s
                              WHERE s.user_id = e.user_id AND {erased} AND {within})
-            AND e.event_time >= $2 AND e.event_time < $3
+            AND ($2::timestamptz IS NULL OR e.event_time >= $2)
+            AND ($3::timestamptz IS NULL OR e.event_time < $3)
             AND ($4::timestamptz IS NULL OR (e.event_time, e.id) > ($4::timestamptz, $5::uuid))
+            AND ($10::timestamptz IS NULL OR (e.event_time, e.id) <= ($10::timestamptz, $11::uuid))
+            AND ($12::text IS NULL OR e.logical_source = $12)
+            AND ($13::text IS NULL OR e.origin = $13)
           ORDER BY e.event_time, e.id
           LIMIT $6",
         same_hash = withhold::folded_by_hash_sql("e", "o"),
@@ -441,30 +576,27 @@ pub async fn read_page(
         erased = stay_store::user_erased_stay_sql("s", 9),
         within = LocationScope::within_sql("e", "$7", "$8", "s.start_at", "s.end_at"),
     ))
-    .bind(kind_id)
-    .bind(from)
-    .bind(to)
-    .bind(row.after.map(|(t, _)| t))
-    .bind(row.after.map(|(_, id)| id))
-    .bind(i64::try_from(PAGE_SIZE + 1).unwrap_or(i64::MAX))
+    .bind(reader.kind_id)
+    .bind(span.from)
+    .bind(span.to)
+    .bind(span.after.map(|(t, _)| t))
+    .bind(span.after.map(|(_, id)| id))
+    .bind(fetch)
     .bind(&scope.points)
     .bind(&scope.intervals)
     .bind(format!("{}%", stay_store::REBUILD_PREFIX))
+    .bind(span.upto.map(|(t, _)| t))
+    .bind(span.upto.map(|(_, id)| id))
+    .bind(filter.logical_source)
+    .bind(filter.origin)
     .fetch_all(&mut *conn)
     .await?;
-    let has_next = events.len() > PAGE_SIZE;
-    events.truncate(PAGE_SIZE);
-    let next_cursor = match (has_next, events.last()) {
-        (true, Some(last)) => Some(encode_cursor(
-            kind_name,
-            from,
-            to,
-            (last.event_time, last.id),
-        )),
-        _ => None,
-    };
+    let has_next = limit.is_some_and(|n| events.len() > n);
+    if let Some(n) = limit {
+        events.truncate(n);
+    }
 
-    // 6. 欄の除去（座標の形は SQL の 1 回の照会で当てる。D14（仮））。
+    // 欄の除去（座標の形は SQL の 1 回の照会で当てる。D14（仮））。
     // 除いた後の残りに書き出しと同じ判定をもう一度当て、当たった記録は値全体を `{}` にする（D29（仮））
     let field_rows = load_field_rows(conn).await?;
     let hits = coord_hits(conn, &events).await?;
@@ -479,8 +611,8 @@ pub async fn read_page(
             .collect();
         let input = StripInput {
             logical_source: &event.logical_source,
-            source_kind: kind_name,
-            approved: &approved,
+            source_kind: reader.kind_name,
+            approved: reader.approved,
             field_rows: &rows,
             erased_stay: in_erased_stay.contains(&event.id),
         };
@@ -494,13 +626,12 @@ pub async fn read_page(
         let (stripped, erased) = &mut stripped_all[i];
         *stripped = strip::blank(*erased);
     }
-    let mut records = Vec::with_capacity(events.len());
-    let mut ledger = Vec::with_capacity(events.len());
+    let mut items = Vec::with_capacity(events.len());
     for (event, (stripped, _)) in events.into_iter().zip(stripped_all) {
         let record = SatelliteRecord {
             id: event.id,
             logical_source: event.logical_source,
-            kind: kind_name.to_owned(),
+            kind: reader.kind_name.to_owned(),
             event_time: micros(event.event_time),
             end_time: event.end_time.map(micros),
             tz_offset_min: event.tz_offset_min,
@@ -523,23 +654,20 @@ pub async fn read_page(
                 }
             })
             .collect();
-        ledger.push(LedgerRecord {
+        let ledger = LedgerRecord {
             event_id: record.id,
             content_hash: event.content_hash,
             repr_sha256: hex(&Sha256::digest(&bytes)),
             removed: Value::Array(removed).to_string(),
+        };
+        items.push(Gathered {
+            event_time: event.event_time,
+            record,
+            bytes,
+            ledger,
         });
-        records.push(bytes);
     }
-
-    // 7. 台帳（リクエストの行と記録の行）
-    let seq = insert_request(conn, caller, now, row, "ok", records.len()).await?;
-    insert_records(conn, seq, user, &ledger).await?;
-
-    Ok(Answer::Page(Page {
-        records,
-        next_cursor,
-    }))
+    Ok(GatheredSet { items, has_next })
 }
 
 #[derive(sqlx::FromRow)]
@@ -556,12 +684,13 @@ struct EventRow {
     payload: Value,
 }
 
-struct LedgerRecord {
-    event_id: Uuid,
-    content_hash: String,
-    repr_sha256: String,
+#[derive(Debug)]
+pub struct LedgerRecord {
+    pub event_id: Uuid,
+    pub content_hash: String,
+    pub repr_sha256: String,
     /// `[{"path": …, "reason": …}]` の JSON 文字列。
-    removed: String,
+    pub removed: String,
 }
 
 /// 欄の表の、解析した値の行（`source_pattern` と、欄の属する種類の名前つき）。
@@ -668,11 +797,13 @@ async fn residual_hits(
         .collect())
 }
 
-async fn insert_records(
+/// 台帳の記録の行を足す。`role` は [`ROLE_RETURNED`] か [`ROLE_USED`]。`ord` は `ledger` の並びの通し番号。
+pub async fn insert_records(
     conn: &mut PgConnection,
     seq: i64,
     user: Uuid,
     ledger: &[LedgerRecord],
+    role: &str,
 ) -> Result<(), sqlx::Error> {
     if ledger.is_empty() {
         return Ok(());
@@ -687,7 +818,7 @@ async fn insert_records(
     sqlx::query(
         "INSERT INTO core.satellite_read_record
            (request_seq, user_id, ord, event_id, content_hash, repr_sha256, removed, role)
-         SELECT $1, $2, t.ord, t.event_id, t.content_hash, t.repr_sha256, t.removed::jsonb, 'returned'
+         SELECT $1, $2, t.ord, t.event_id, t.content_hash, t.repr_sha256, t.removed::jsonb, $8
            FROM unnest($3::int[], $4::uuid[], $5::text[], $6::text[], $7::text[])
                 AS t(ord, event_id, content_hash, repr_sha256, removed)",
     )
@@ -698,6 +829,7 @@ async fn insert_records(
     .bind(&hashes)
     .bind(&reprs)
     .bind(&removed)
+    .bind(role)
     .execute(conn)
     .await
     .map(|_| ())

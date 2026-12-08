@@ -60,6 +60,8 @@ mod ch30_tests;
 mod ch34_tests;
 /// CH38: 台帳の列（エンドポイント・使った種類・役割）の移行と書き込み（design D5（仮））。
 #[cfg(test)]
+mod ch38_gate_tests;
+#[cfg(test)]
 mod ch38_ledger_tests;
 #[cfg(test)]
 mod clock_tests;
