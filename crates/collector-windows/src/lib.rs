@@ -35,6 +35,7 @@ pub mod heartbeat;
 /// ブラウザ履歴の発見・読取り・契約・帳面・取得（ST08）。
 pub mod history;
 pub mod launch;
+pub mod launcher;
 pub mod marker;
 pub mod outage_notice;
 pub mod outbox;

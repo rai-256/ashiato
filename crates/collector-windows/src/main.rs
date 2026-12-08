@@ -51,8 +51,114 @@ fn main() -> anyhow::Result<()> {
     if args.iter().any(|a| a == "--install-autostart") {
         return install_autostart(&cfg, channel);
     }
+    #[cfg(windows)]
+    {
+        use c02::launcher::{plan, LaunchFacts, LaunchPlan, ScheduledCheck, COLLECT_ARG};
+        use std::io::IsTerminal as _;
+        let kind = c02::start_notice::StartKind::from_args(&args);
+        let is_collector = args.iter().any(|a| a == COLLECT_ARG);
+        // 定期起動の「何もしない」条件（D11）は Task 6 が足す
+        match plan(LaunchFacts {
+            is_collector,
+            kind,
+            scheduled: ScheduledCheck::Due,
+            needs_setup: cfg.needs_setup(),
+            stdin_is_terminal: std::io::stdin().is_terminal(),
+        }) {
+            LaunchPlan::CollectHere => {}
+            LaunchPlan::Nothing => return Ok(()),
+            launch @ (LaunchPlan::Spawn | LaunchPlan::SpawnThenSetup) => {
+                return launch_collector(
+                    &cfg,
+                    &args,
+                    channel,
+                    launch == LaunchPlan::SpawnThenSetup,
+                );
+            }
+        }
+    }
     refresh_autostart_script(channel);
     run(cfg, channel)
+}
+
+/// 窓を持たない収集のプロセスを起こし、結果を窓に 1 行出して終わる（D8）。
+/// `then_setup` なら、結果を出した後も終わらずに窓で設定の文字列を受け取る（収集のプロセスは標準入力を持たない）。
+#[cfg(windows)]
+fn launch_collector(
+    cfg: &c02::config::Config,
+    args: &[String],
+    channel: ashiato_build_stamp::Channel,
+    then_setup: bool,
+) -> anyhow::Result<()> {
+    use c02::launcher::{self, LaunchId, LaunchResult, Waited};
+    use std::os::windows::process::CommandExt as _;
+    use std::process::Stdio;
+
+    let id = LaunchId::generate();
+    let mut child = std::process::Command::new(std::env::current_exe()?)
+        .args(args.iter().skip(1))
+        .arg(launcher::COLLECT_ARG)
+        .arg(id.as_arg())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP（窓を閉じても止まらない）
+        .creation_flags(0x0000_0008 | 0x0000_0200)
+        .spawn()
+        .map_err(|_| anyhow::anyhow!("収集アプリを起動できませんでした（不明）"))?;
+    let mut stdout = std::io::stdout();
+    let waited = launcher::await_result(
+        &cfg.state_dir,
+        &id,
+        &mut || matches!(child.try_wait(), Ok(None)),
+        &c02::launch::SystemEnv,
+        &mut stdout,
+        launcher::RESULT_WAIT,
+        launcher::CHECKING_AFTER,
+    );
+    let result = match waited {
+        Waited::Result(result) => Some(result),
+        Waited::ChildGone | Waited::TimedOut => None,
+    };
+    {
+        use std::io::Write as _;
+        let _ = writeln!(stdout, "{}", launcher::window_line(result.as_ref()));
+    }
+    launcher::remove_result(&cfg.state_dir, &id);
+    let ok = match result {
+        Some(LaunchResult::Started | LaunchResult::Refused { .. }) => true,
+        Some(LaunchResult::Failed { .. }) | None => false,
+    };
+    if ok && then_setup {
+        // `setup` 副命令と同じ流れ（保存と確かめ → 結果の文 → y/N → 承認か保留）を窓で回す（D14）。
+        // 読めなければ貼り直させる
+        loop {
+            match c02::setup::run_setup_flow(
+                cfg,
+                &mut std::io::stdin().lock(),
+                &mut std::io::stdout().lock(),
+                &connect,
+            ) {
+                Ok(c02::setup::SetupOutcome::Unreadable) => {}
+                Ok(c02::setup::SetupOutcome::Saved) => {
+                    if let Err(error) = rewrite_autostart(channel) {
+                        tracing::warn!(target: "setup", error = %c02::telemetry::error_kind(&error), "自動起動の台本を書き換えられない");
+                    }
+                    break;
+                }
+                Ok(c02::setup::SetupOutcome::Closed) => break,
+                Err(error) => {
+                    tracing::warn!(target: "setup", error = %c02::telemetry::error_kind(&error), "設定の文字列を保存できない");
+                    break;
+                }
+            }
+        }
+    }
+    if ok {
+        Ok(())
+    } else {
+        anyhow::bail!("収集アプリを起動できなかった")
+    }
 }
 
 /// 前の版が書いた自動起動の台本を `--autostart` を持つ形に直す（CH37 D3）。
@@ -195,12 +301,13 @@ fn start_toaster(
 }
 
 /// 断ったとき・起動できなかったときに知らせる。通知は手での起動だけ。ほかはログに 1 行だけ。
+/// 通知を出せなかったら `true`。
 #[cfg(windows)]
 fn report_not_started(
     kind: c02::start_notice::StartKind,
     outcome: &c02::start_notice::StartOutcome,
     channel: ashiato_build_stamp::Channel,
-) {
+) -> bool {
     use std::io::IsTerminal as _;
     let toaster = if kind.notifies() {
         start_toaster(channel)
@@ -216,7 +323,25 @@ fn report_not_started(
     c02::start_notice::report(kind, outcome, toaster.as_deref(), window, &mut |line| {
         // log-ok: 渡されるのは telemetry::line の行だけ（種別しか持たない）
         tracing::warn!("{line}")
-    });
+    })
+}
+
+/// 断った・起動できなかったことを知らせ、起こした側がいれば結果のファイルに書く（D8）。
+#[cfg(windows)]
+fn refuse(
+    kind: c02::start_notice::StartKind,
+    outcome: &c02::start_notice::StartOutcome,
+    channel: ashiato_build_stamp::Channel,
+    state_dir: &std::path::Path,
+    launch_id: Option<&c02::launcher::LaunchId>,
+) {
+    let notice_unavailable = report_not_started(kind, outcome, channel);
+    if let Some(id) = launch_id {
+        let result = c02::launcher::LaunchResult::from_outcome(outcome, notice_unavailable);
+        if let Err(error) = c02::launcher::write_result(state_dir, id, &result) {
+            tracing::warn!(error = %c02::telemetry::error_kind(&error), "起動の結果を書けない");
+        }
+    }
 }
 
 /// 収集を回す。**止まるのは終了の合図を受けたときだけ**（design D7 / D22）。
@@ -225,7 +350,9 @@ fn run(cfg: c02::config::Config, channel: ashiato_build_stamp::Channel) -> anyho
     use c02::launch::{decide, Decision, LaunchInput, SystemEnv, Timing};
     use c02::start_notice::{StartKind, StartOutcome};
 
-    let kind = StartKind::from_args(&std::env::args().collect::<Vec<_>>());
+    let all_args = std::env::args().collect::<Vec<_>>();
+    let kind = StartKind::from_args(&all_args);
+    let launch_id = c02::launcher::launch_id_from_args(&all_args);
     // **二重に起動しない**（R32）。置き場の `collector.lock` の排他ロックで決める（CH37 D1）。
     // 取れたロックは終わりまで持つ。2 つが同じ未送信を書き直し合うと記録が消える
     let marker = c02::marker::Marker::new(&cfg.state_dir);
@@ -247,7 +374,7 @@ fn run(cfg: c02::config::Config, channel: ashiato_build_stamp::Channel) -> anyho
                     Some(c02::telemetry::error_kind(&error.into()))
                 )
             );
-            report_not_started(kind, &outcome, channel);
+            refuse(kind, &outcome, channel, &cfg.state_dir, launch_id.as_ref());
             anyhow::bail!("収集アプリを起動できなかった");
         }
     };
@@ -266,18 +393,25 @@ fn run(cfg: c02::config::Config, channel: ashiato_build_stamp::Channel) -> anyho
                 Decision::Unresponsive => StartOutcome::Unresponsive,
                 _ => StartOutcome::AlreadyRunning,
             };
-            report_not_started(kind, &outcome, channel);
+            refuse(kind, &outcome, channel, &cfg.state_dir, launch_id.as_ref());
             return Ok(());
         }
     };
-    match collect(cfg, channel, &lock) {
+    let state_dir = cfg.state_dir.clone();
+    match collect(cfg, channel, &lock, launch_id.as_ref()) {
         Ok(()) => Ok(()),
         Err(RunError::Start(failure, error)) => {
             tracing::error!(
                 "{}",
                 c02::telemetry::line("start_failed", None, None, Some(failure))
             );
-            report_not_started(kind, &StartOutcome::Failed(failure), channel);
+            refuse(
+                kind,
+                &StartOutcome::Failed(failure),
+                channel,
+                &state_dir,
+                launch_id.as_ref(),
+            );
             Err(error)
         }
         Err(RunError::Other(error)) => Err(error),
@@ -289,40 +423,12 @@ fn collect(
     mut cfg: c02::config::Config,
     channel: ashiato_build_stamp::Channel,
     lock: &std::fs::File,
+    launch_id: Option<&c02::launcher::LaunchId>,
 ) -> Result<(), RunError> {
     use chrono::Utc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     let zone = c02::config::Zone::current().map_err(|e| RunError::Start("zone_unavailable", e))?;
-    if cfg.needs_setup() && std::io::IsTerminal::is_terminal(&std::io::stdin()) {
-        // `setup` 副命令と同じ流れ（保存と確かめ → 結果の文 → y/N → 承認か保留）を窓で回す（D14。review/code.md R2）。
-        // 読めなければ貼り直させる。収集は待たずに続ける
-        let setup_cfg = cfg.clone();
-        let _ = std::thread::Builder::new()
-            .name("collector-setup-input".into())
-            .spawn(move || loop {
-                match c02::setup::run_setup_flow(
-                    &setup_cfg,
-                    &mut std::io::stdin().lock(),
-                    &mut std::io::stdout().lock(),
-                    &connect,
-                ) {
-                    // 読めなければ貼り直させる
-                    Ok(c02::setup::SetupOutcome::Unreadable) => {}
-                    Ok(c02::setup::SetupOutcome::Saved) => {
-                        if let Err(error) = rewrite_autostart(channel) {
-                            tracing::warn!(target: "setup", error = %c02::telemetry::error_kind(&error), "自動起動の台本を書き換えられない");
-                        }
-                        break;
-                    }
-                    Ok(c02::setup::SetupOutcome::Closed) => break,
-                    Err(error) => {
-                        tracing::warn!(target: "setup", error = %c02::telemetry::error_kind(&error), "設定の文字列を保存できない");
-                        break;
-                    }
-                }
-            });
-    }
     // 除外の登録が壊れていたら**止まる**（空に倒すと除外が黙って外れる）。理由はログに残る
     let engine =
         load_engine(&cfg.exclusions_path).map_err(|e| RunError::Start("exclusions_invalid", e))?;
@@ -422,6 +528,14 @@ fn collect(
         return Err(error.into());
     }
     tracing::info!("{}", c02::telemetry::line("started", None, None, None));
+    // 起こした側へ「始めた」を返す（収集のプロセスは窓を持たない。D8）
+    if let Some(id) = launch_id {
+        if let Err(error) =
+            c02::launcher::write_result(&cfg.state_dir, id, &c02::launcher::LaunchResult::Started)
+        {
+            tracing::warn!(error = %c02::telemetry::error_kind(&error), "起動の結果を書けない");
+        }
+    }
     while !stop.load(Ordering::Relaxed) {
         // The update window uses this as a heartbeat before requesting a
         // handoff.  A stale marker means the old process is gone.

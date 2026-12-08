@@ -1,0 +1,274 @@
+#![allow(clippy::unwrap_used)]
+//! CH37 Task 5: 起こした側（窓のプロセス）の判定と、結果のファイルの読み（design D8）。
+
+use ashiato_collector_windows::launch::Env;
+use ashiato_collector_windows::launcher::{
+    await_result, parse_launch_id, plan, result_path, window_line, write_result, LaunchFacts,
+    LaunchPlan, LaunchResult, Reason, ScheduledCheck, Waited, CHECKING_LINE,
+};
+use ashiato_collector_windows::start_notice::StartKind;
+use chrono::{DateTime, Utc};
+use std::cell::{Cell, RefCell};
+use std::time::Duration;
+
+/// 時計を進めるだけの環境（待たない）。
+struct FakeEnv {
+    slept: Cell<Duration>,
+    /// この長さを待った後で呼ぶ
+    on_sleep: RefCell<Box<dyn FnMut(Duration)>>,
+}
+
+impl FakeEnv {
+    fn new(on_sleep: impl FnMut(Duration) + 'static) -> Self {
+        Self {
+            slept: Cell::new(Duration::ZERO),
+            on_sleep: RefCell::new(Box::new(on_sleep)),
+        }
+    }
+}
+
+impl Env for FakeEnv {
+    fn now(&self) -> DateTime<Utc> {
+        Utc::now()
+    }
+    fn sleep(&self, d: Duration) {
+        self.slept.set(self.slept.get() + d);
+        (self.on_sleep.borrow_mut())(self.slept.get());
+    }
+}
+
+#[allow(clippy::fn_params_excessive_bools)]
+fn facts(
+    is_collector: bool,
+    kind: StartKind,
+    scheduled_idle: bool,
+    needs_setup: bool,
+    stdin_is_terminal: bool,
+) -> LaunchFacts {
+    LaunchFacts {
+        is_collector,
+        kind,
+        scheduled: if scheduled_idle {
+            ScheduledCheck::Idle
+        } else {
+            ScheduledCheck::Due
+        },
+        needs_setup,
+        stdin_is_terminal,
+    }
+}
+
+const LIMIT: Duration = Duration::from_secs(70);
+const NOTICE: Duration = Duration::from_secs(5);
+
+#[test]
+fn ch37_plan_covers_collect_setup_terminal_combinations() {
+    for kind in [StartKind::Manual, StartKind::Autostart] {
+        for needs_setup in [false, true] {
+            for terminal in [false, true] {
+                // --collect あり: 起こし直さず、そのプロセスで収集する
+                assert_eq!(
+                    plan(facts(true, kind, false, needs_setup, terminal)),
+                    LaunchPlan::CollectHere
+                );
+                // --collect なし: 設定が無く端末のときだけ設定を受け取る
+                let expected = if needs_setup && terminal {
+                    LaunchPlan::SpawnThenSetup
+                } else {
+                    LaunchPlan::Spawn
+                };
+                assert_eq!(
+                    plan(facts(false, kind, false, needs_setup, terminal)),
+                    expected
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn ch37_plan_scheduled_never_asks_for_setup_and_idles_when_told() {
+    for needs_setup in [false, true] {
+        for terminal in [false, true] {
+            assert_eq!(
+                plan(facts(
+                    false,
+                    StartKind::Scheduled,
+                    false,
+                    needs_setup,
+                    terminal
+                )),
+                LaunchPlan::Spawn
+            );
+            assert_eq!(
+                plan(facts(
+                    false,
+                    StartKind::Scheduled,
+                    true,
+                    needs_setup,
+                    terminal
+                )),
+                LaunchPlan::Nothing
+            );
+        }
+    }
+    // 更新の起動は常に収集のプロセス
+    assert_eq!(
+        plan(facts(false, StartKind::Update, false, true, true)),
+        LaunchPlan::CollectHere
+    );
+}
+
+#[test]
+fn ch37_window_line_for_each_result() {
+    assert_eq!(
+        window_line(Some(&LaunchResult::Started)),
+        "収集を始めました。この窓を閉じても止まりません"
+    );
+    let refused = |reason, notice_unavailable| {
+        window_line(Some(&LaunchResult::Refused {
+            reason,
+            notice_unavailable,
+        }))
+    };
+    assert_eq!(
+        refused(Reason::AlreadyRunning, false),
+        "収集アプリはもう動いています"
+    );
+    // 通知を出せなかったときも、窓には同じ文が出る
+    assert_eq!(
+        refused(Reason::AlreadyRunning, true),
+        "収集アプリはもう動いています"
+    );
+    assert!(refused(Reason::MaybePreviousVersion, false).contains("前の版"));
+    assert!(refused(Reason::Unresponsive, false).contains("応答していません"));
+    assert_eq!(
+        window_line(Some(&LaunchResult::Failed {
+            kind: "exclusions_invalid".into(),
+            notice_unavailable: false
+        })),
+        "収集アプリを起動できませんでした（exclusions_invalid）"
+    );
+    // 結果が来ない・読めない種別は「不明」
+    assert_eq!(
+        window_line(None),
+        "収集アプリを起動できませんでした（不明）"
+    );
+    assert_eq!(
+        window_line(Some(&LaunchResult::Failed {
+            kind: "C:\\Users\\me".into(),
+            notice_unavailable: false
+        })),
+        "収集アプリを起動できませんでした（不明）"
+    );
+}
+
+#[test]
+fn ch37_result_file_roundtrip_and_launch_id_is_a_plain_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let id = parse_launch_id("--launch-id=abc-123").unwrap();
+    write_result(tmp.path(), &id, &LaunchResult::Started).unwrap();
+    assert!(result_path(tmp.path(), &id).ends_with("launch-result-abc-123.json"));
+    let env = FakeEnv::new(|_| {});
+    let mut window = Vec::new();
+    let waited = await_result(
+        tmp.path(),
+        &id,
+        &mut || true,
+        &env,
+        &mut window,
+        LIMIT,
+        NOTICE,
+    );
+    assert_eq!(waited, Waited::Result(LaunchResult::Started));
+    assert!(window.is_empty(), "すぐ来たら「確かめています」を出さない");
+    // 番号は置き場の外を指せない
+    assert!(parse_launch_id("--launch-id=../x").is_none());
+    assert!(parse_launch_id("--launch-id=").is_none());
+    assert!(parse_launch_id("--other=1").is_none());
+}
+
+#[test]
+fn ch37_await_says_checking_after_five_seconds_then_shows_result() {
+    let tmp = tempfile::tempdir().unwrap();
+    let id = parse_launch_id("--launch-id=late").unwrap();
+    let dir = tmp.path().to_path_buf();
+    let id2 = id.clone();
+    let env = FakeEnv::new(move |slept| {
+        if slept >= Duration::from_secs(8) {
+            write_result(&dir, &id2, &LaunchResult::Started).unwrap();
+        }
+    });
+    let mut window = Vec::new();
+    let waited = await_result(
+        tmp.path(),
+        &id,
+        &mut || true,
+        &env,
+        &mut window,
+        LIMIT,
+        NOTICE,
+    );
+    assert_eq!(waited, Waited::Result(LaunchResult::Started));
+    assert_eq!(
+        String::from_utf8(window).unwrap(),
+        format!("{CHECKING_LINE}\n")
+    );
+}
+
+#[test]
+fn ch37_await_gives_up_when_child_ends_without_result_or_limit_passes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let id = parse_launch_id("--launch-id=none").unwrap();
+    let env = FakeEnv::new(|_| {});
+    let mut window = Vec::new();
+    // 来ずに収集のプロセスが終わった
+    let waited = await_result(
+        tmp.path(),
+        &id,
+        &mut || false,
+        &env,
+        &mut window,
+        LIMIT,
+        NOTICE,
+    );
+    assert_eq!(waited, Waited::ChildGone);
+    // 終わらないまま 70 秒を過ぎた
+    let mut window = Vec::new();
+    let env = FakeEnv::new(|_| {});
+    let waited = await_result(
+        tmp.path(),
+        &id,
+        &mut || true,
+        &env,
+        &mut window,
+        LIMIT,
+        NOTICE,
+    );
+    assert_eq!(waited, Waited::TimedOut);
+    assert!(env.slept.get() >= LIMIT && env.slept.get() < LIMIT + Duration::from_secs(1));
+}
+
+#[test]
+fn ch37_result_written_just_before_child_exit_is_not_lost() {
+    let tmp = tempfile::tempdir().unwrap();
+    let id = parse_launch_id("--launch-id=race").unwrap();
+    let dir = tmp.path().to_path_buf();
+    let id2 = id.clone();
+    let env = FakeEnv::new(|_| {});
+    let mut window = Vec::new();
+    // 終わったと分かる瞬間に結果が書かれている
+    let waited = await_result(
+        tmp.path(),
+        &id,
+        &mut || {
+            write_result(&dir, &id2, &LaunchResult::Started).unwrap();
+            false
+        },
+        &env,
+        &mut window,
+        LIMIT,
+        NOTICE,
+    );
+    assert_eq!(waited, Waited::Result(LaunchResult::Started));
+}

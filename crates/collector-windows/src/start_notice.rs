@@ -18,12 +18,16 @@ pub enum StartKind {
     Autostart,
     /// `--update`（更新の窓が起こす新しい版）。
     Update,
+    /// `--scheduled`（定期起動のタスク）。
+    Scheduled,
 }
 
 impl StartKind {
     pub fn from_args(args: &[String]) -> Self {
         if args.iter().any(|a| a == "--update") {
             Self::Update
+        } else if args.iter().any(|a| a == "--scheduled") {
+            Self::Scheduled
         } else if args.iter().any(|a| a == "--autostart") {
             Self::Autostart
         } else {
@@ -36,6 +40,7 @@ impl StartKind {
         match self {
             Self::Manual | Self::Autostart => LaunchKind::Interactive,
             Self::Update => LaunchKind::Update,
+            Self::Scheduled => LaunchKind::Scheduled,
         }
     }
 
@@ -77,20 +82,20 @@ pub trait StartToaster {
 }
 
 /// 知らせる。`toaster` が `None` は差出人を登録できなかったとき。
-/// 手での起動でなければ何もしない（ログは呼び出し側）。
+/// 手での起動でなければ何もしない（ログは呼び出し側）。通知を出せなかったら `true`（結果のファイルに書く）。
 pub fn report(
     kind: StartKind,
     outcome: &StartOutcome,
     toaster: Option<&dyn StartToaster>,
     window: Option<&mut dyn Write>,
     log: &mut dyn FnMut(&str),
-) {
+) -> bool {
     if !kind.notifies() {
-        return;
+        return false;
     }
     let message = outcome.message();
     if toaster.is_some_and(|t| t.show_start(&message).is_ok()) {
-        return;
+        return false;
     }
     if let Some(window) = window {
         let _ = writeln!(window, "{message}");
@@ -101,6 +106,7 @@ pub fn report(
         None,
         None,
     ));
+    true
 }
 
 /// 試験の組み立てだけ、通知の代わりにファイルへ 1 行書く（`fail` は出せなかったとみなす）。
