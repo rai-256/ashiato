@@ -147,7 +147,7 @@
 
 ## Task 9: 説明と範囲の確かめ
 
-- [ ] 9.1 `crates/collector-windows/README.md` に、起動の種類（手で・自動起動・更新・【Q2】定期起動）・`stop` の使い方・【Q2】定期起動のタスクの名前と消し方（`schtasks /Delete /TN ashiato-collector /F`）・
+- [x] 9.1 `crates/collector-windows/README.md` に、起動の種類（手で・自動起動・更新・【Q2】定期起動）・`stop` の使い方・【Q2】定期起動のタスクの名前と消し方（`schtasks /Delete /TN ashiato-collector /F`）・
   【Q1】窓を閉じても止まらないことを書く。`docs/changes/CH37.md` の完了の判定の各項目が、どの Task の検証で確かめられたかを PR 本文に並べる（下流の最後の段の finish が組む）。
   この change が触ったファイルが proposal の Impact の「触れるパス」とこの change の中だけであることを見る
   検証: `bash -c 'base=$(git merge-base origin/main HEAD); git diff --name-only "$base"..HEAD | grep -vE "^(crates/collector-windows/(src|tests)/|crates/collector-windows/(README\.md|Cargo\.toml)$|Cargo\.lock$|tools/release/(soak-install|check-artifacts)\.sh$|tools/check-no-time-server\.sh$|\.github/workflows/ci\.yml$|docs/changes/CH37\.md$|docs/briefs/CH37|openspec/changes/ch37-collector-restart-after-crash/|\.superpowers/)" && exit 1 || exit 0'` rc=0 / `python3 scripts/check_scenarios.py . ch37-collector-restart-after-crash` rc=0
