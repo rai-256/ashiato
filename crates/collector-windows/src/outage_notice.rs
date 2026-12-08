@@ -22,6 +22,15 @@ use crate::telemetry;
 /// 通知の題（D14（仮））。
 pub const TITLE: &str = "収集が途切れています";
 
+/// 途切れの理由（design D5（仮））。応答に欄が無い・知らない値は `Stopped`（前の版のサーバと同じ読み方）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reason {
+    /// 生存信号が止まっている
+    Stopped,
+    /// 生きているが、記録が長い間サーバに届いていない
+    NotSending,
+}
+
 /// 途切れているソース 1 つ。**記録の中身は持たない。**
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outage {
@@ -29,6 +38,7 @@ pub struct Outage {
     pub logical_source: String,
     pub display_name: String,
     pub last_alive_at: DateTime<Utc>,
+    pub reason: Reason,
 }
 
 /// `GET /outages` の結果。
@@ -42,10 +52,17 @@ pub enum OutageResult {
 }
 
 /// 通知について覚えていること。`sounded` は音を鳴らした途切れの識別子、`shown` は通知が出ているか。
+///
+/// `seen_not_sending`（理由 `not_sending` を受けた途切れ）と `resounded`（`not_sending` → `stopped` の
+/// 変わり目で鳴らした途切れ）は D18。前の版の覚えには鍵が無く、空の集合として読む。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NoticeState {
     pub sounded: BTreeSet<i64>,
     pub shown: bool,
+    #[serde(default)]
+    pub seen_not_sending: BTreeSet<i64>,
+    #[serde(default)]
+    pub resounded: BTreeSet<i64>,
 }
 
 /// 通知に対してやること。
@@ -67,57 +84,145 @@ pub struct NoticeDecision {
     pub next: NoticeState,
 }
 
-/// 通知の決め方（design D13 の表）。
-///
-/// 次の `sounded` を「いまの一覧の識別子」にするので、戻った途切れの識別子は消え、
-/// 戻った後にまた途切れると新しい識別子になってまた鳴る。
-pub fn decide(state: &NoticeState, result: &OutageResult) -> NoticeDecision {
+/// PC の収集アプリが自分で送っているソース。これらの `not_sending` は収集アプリ自身が
+/// 画面の帯と「送れていない」通知（`unsent`）で知らせるので、途切れの通知からは除く（D13）。
+const OWN_SOURCES: [&str; 2] = [
+    crate::LOGICAL_SOURCE,
+    crate::heartbeat::HISTORY_LOGICAL_SOURCE,
+];
+
+/// 収集アプリの入口で、自分のソースの `not_sending` を除く。
+pub fn without_own_not_sending(outages: &[Outage]) -> Vec<Outage> {
+    outages
+        .iter()
+        .filter(|o| {
+            !(o.reason == Reason::NotSending && OWN_SOURCES.contains(&o.logical_source.as_str()))
+        })
+        .cloned()
+        .collect()
+}
+
+/// 収集アプリの入口の決め方。自分のソースの `not_sending` を除いて `decide` を呼ぶ。
+pub fn decide_for_collector(state: &NoticeState, result: &OutageResult) -> NoticeDecision {
     match result {
-        OutageResult::Unreachable | OutageResult::WarmingUp => NoticeDecision {
-            action: NoticeAction::Nothing,
-            next: state.clone(),
-        },
-        OutageResult::Ready(outages) if outages.is_empty() => NoticeDecision {
+        OutageResult::Ready(all) => decide(state, result, &without_own_not_sending(all)),
+        _ => decide(state, result, &[]),
+    }
+}
+
+/// 見張りの入口の決め方（Task 9）。何も除かない。
+pub fn decide_for_watch(state: &NoticeState, result: &OutageResult) -> NoticeDecision {
+    match result {
+        OutageResult::Ready(all) => decide(state, result, all),
+        _ => decide(state, result, &[]),
+    }
+}
+
+/// 通知の決め方（design D13 の表・D18）。
+///
+/// `result` は除く前の一覧、`shown` は除いた後の（通知に出す）一覧。除いた後が空なら「一覧が空」と同じ。
+/// **覚えは除く前の一覧で保つ**: 次の覚えは「前の覚え ∩ 除く前の一覧の識別子」に今回の分を足したもの。
+/// 戻った途切れの識別子は消え、戻った後にまた途切れると新しい識別子になってまた鳴る。
+/// 音は、鳴らしていない途切れがあるとき、または理由 `stopped` の途切れで `not_sending` を受けた後に
+/// まだ鳴らし直していないものがあるとき。
+pub fn decide(state: &NoticeState, result: &OutageResult, shown: &[Outage]) -> NoticeDecision {
+    let all = match result {
+        OutageResult::Unreachable | OutageResult::WarmingUp => {
+            return NoticeDecision {
+                action: NoticeAction::Nothing,
+                next: state.clone(),
+            }
+        }
+        OutageResult::Ready(all) if all.is_empty() => {
+            return NoticeDecision {
+                action: if state.shown {
+                    NoticeAction::Dismiss
+                } else {
+                    NoticeAction::Nothing
+                },
+                next: NoticeState::default(),
+            }
+        }
+        OutageResult::Ready(all) => all,
+    };
+    let all_ids: BTreeSet<i64> = all.iter().map(|o| o.episode_id).collect();
+    let shown_ids: BTreeSet<i64> = shown.iter().map(|o| o.episode_id).collect();
+    let keep =
+        |set: &BTreeSet<i64>| -> BTreeSet<i64> { set.intersection(&all_ids).copied().collect() };
+
+    let mut next = NoticeState {
+        sounded: keep(&state.sounded),
+        shown: !shown.is_empty(),
+        seen_not_sending: keep(&state.seen_not_sending),
+        resounded: keep(&state.resounded),
+    };
+    next.sounded.extend(shown_ids.iter().copied());
+    next.seen_not_sending.extend(
+        all.iter()
+            .filter(|o| o.reason == Reason::NotSending)
+            .map(|o| o.episode_id),
+    );
+
+    if shown.is_empty() {
+        return NoticeDecision {
             action: if state.shown {
                 NoticeAction::Dismiss
             } else {
                 NoticeAction::Nothing
             },
-            next: NoticeState::default(),
+            next,
+        };
+    }
+    let switched: BTreeSet<i64> = shown
+        .iter()
+        .filter(|o| {
+            o.reason == Reason::Stopped
+                && state.seen_not_sending.contains(&o.episode_id)
+                && !state.resounded.contains(&o.episode_id)
+        })
+        .map(|o| o.episode_id)
+        .collect();
+    let sound = shown_ids.iter().any(|id| !state.sounded.contains(id)) || !switched.is_empty();
+    if sound {
+        next.resounded.extend(
+            shown
+                .iter()
+                .filter(|o| {
+                    o.reason == Reason::Stopped && state.seen_not_sending.contains(&o.episode_id)
+                })
+                .map(|o| o.episode_id),
+        );
+    }
+    NoticeDecision {
+        action: NoticeAction::Show {
+            outages: shown.to_vec(),
+            sound,
         },
-        OutageResult::Ready(outages) => {
-            let ids: BTreeSet<i64> = outages.iter().map(|o| o.episode_id).collect();
-            let sound = ids.iter().any(|id| !state.sounded.contains(id));
-            NoticeDecision {
-                action: NoticeAction::Show {
-                    outages: outages.clone(),
-                    sound,
-                },
-                next: NoticeState {
-                    sounded: ids,
-                    shown: true,
-                },
-            }
-        }
+        next,
     }
 }
 
 /// `Asia/Tokyo`（`DAY_TZ`）は夏時間が無く、UTC+9 の固定でよい。
 const DAY_TZ_OFFSET_HOURS: i64 = 9;
 
-/// 本文: `位置（最後 10/12 08:15）、写真（最後 10/11 22:00）`（D14（仮））。
+/// 本文（D11（仮））: 1 件ごとに 1 行。
+/// `位置: 10/12 08:15 から途切れています` / `位置: 10/12 08:15 から送れていません`。
 pub fn body(outages: &[Outage]) -> String {
     outages
         .iter()
         .map(|o| {
+            let ending = match o.reason {
+                Reason::Stopped => "から途切れています",
+                Reason::NotSending => "から送れていません",
+            };
             format!(
-                "{}（最後 {}）",
+                "{}: {} {ending}",
                 o.display_name,
                 (o.last_alive_at + Duration::hours(DAY_TZ_OFFSET_HOURS)).format("%m/%d %H:%M")
             )
         })
         .collect::<Vec<_>>()
-        .join("、")
+        .join("\n")
 }
 
 fn escape_xml(s: &str) -> String {
@@ -163,6 +268,8 @@ struct OutageDto {
     logical_source: String,
     display_name: String,
     last_alive_at: DateTime<Utc>,
+    #[serde(default)]
+    reason: Option<String>,
 }
 
 /// 応答を結果にする。2xx 以外・読めない本文・知らない状態は `Unreachable`。
@@ -183,6 +290,10 @@ pub fn parse_reply(reply: &Reply) -> OutageResult {
                     logical_source: o.logical_source,
                     display_name: o.display_name,
                     last_alive_at: o.last_alive_at,
+                    reason: match o.reason.as_deref() {
+                        Some("not_sending") => Reason::NotSending,
+                        _ => Reason::Stopped,
+                    },
                 })
                 .collect(),
         ),
@@ -241,7 +352,7 @@ struct Inner {
 impl Inner {
     /// 問い合わせ → 決め方 → 通知 → 覚えの書き込み。**失敗はログに種別だけ残して返る。**
     fn poll_once(&self, device_id: &str) {
-        let decision = decide(&self.store.load(), &self.query.fetch(device_id));
+        let decision = decide_for_collector(&self.store.load(), &self.query.fetch(device_id));
         let shown = match &decision.action {
             NoticeAction::Nothing => Ok(()),
             NoticeAction::Dismiss => self.toaster.dismiss(),
@@ -352,7 +463,13 @@ mod tests {
             logical_source: source.into(),
             display_name: name.into(),
             last_alive_at: at(alive),
+            reason: Reason::Stopped,
         }
+    }
+
+    fn with_reason(mut o: Outage, reason: Reason) -> Outage {
+        o.reason = reason;
+        o
     }
 
     fn location() -> Outage {
@@ -367,6 +484,7 @@ mod tests {
         NoticeState {
             sounded: ids.iter().copied().collect(),
             shown: true,
+            ..Default::default()
         }
     }
 
@@ -389,7 +507,7 @@ mod tests {
     // Scenario: 新しい途切れで音つきの通知が 1 通出る
     #[test]
     fn outage_notice_new_outage_shows_one_with_sound() {
-        let d = decide(
+        let d = decide_for_collector(
             &NoticeState::default(),
             &OutageResult::Ready(vec![location()]),
         );
@@ -400,7 +518,7 @@ mod tests {
     // Scenario: 続く途切れでは音を鳴らさずに通知が残る
     #[test]
     fn outage_notice_continuing_outage_stays_silent() {
-        let d = decide(&sounded(&[1]), &OutageResult::Ready(vec![location()]));
+        let d = decide_for_collector(&sounded(&[1]), &OutageResult::Ready(vec![location()]));
         assert_eq!(names(&d.action), vec!["位置"]);
         assert_eq!(sound_of(&d.action), Some(false));
     }
@@ -408,7 +526,7 @@ mod tests {
     // Scenario: 同時に途切れたソースは 1 通にまとまる
     #[test]
     fn outage_notice_simultaneous_outages_are_one_notice() {
-        let d = decide(
+        let d = decide_for_collector(
             &NoticeState::default(),
             &OutageResult::Ready(vec![location(), photo()]),
         );
@@ -420,7 +538,7 @@ mod tests {
     // Scenario: 新しく途切れたソースが増えたときだけまた鳴る
     #[test]
     fn outage_notice_sounds_again_only_when_a_source_is_added() {
-        let d = decide(
+        let d = decide_for_collector(
             &sounded(&[1]),
             &OutageResult::Ready(vec![location(), photo()]),
         );
@@ -431,7 +549,7 @@ mod tests {
     // Scenario: 途切れたソースが減ると音を鳴らさずに差し替わる
     #[test]
     fn outage_notice_fewer_sources_replace_silently() {
-        let d = decide(&sounded(&[1, 2]), &OutageResult::Ready(vec![photo()]));
+        let d = decide_for_collector(&sounded(&[1, 2]), &OutageResult::Ready(vec![photo()]));
         assert_eq!(names(&d.action), vec!["写真"]);
         assert_eq!(sound_of(&d.action), Some(false));
         assert_eq!(d.next.sounded, BTreeSet::from([2]));
@@ -440,11 +558,11 @@ mod tests {
     // Scenario: 戻ると通知が黙って消える
     #[test]
     fn outage_notice_recovery_dismisses_silently() {
-        let d = decide(&sounded(&[1]), &OutageResult::Ready(vec![]));
+        let d = decide_for_collector(&sounded(&[1]), &OutageResult::Ready(vec![]));
         assert_eq!(d.action, NoticeAction::Dismiss);
         assert_eq!(d.next, NoticeState::default());
         // 出ていないなら何もしない
-        let d = decide(&NoticeState::default(), &OutageResult::Ready(vec![]));
+        let d = decide_for_collector(&NoticeState::default(), &OutageResult::Ready(vec![]));
         assert_eq!(d.action, NoticeAction::Nothing);
     }
 
@@ -452,7 +570,7 @@ mod tests {
     #[test]
     fn outage_notice_unreachable_changes_nothing() {
         let s = sounded(&[1]);
-        let d = decide(&s, &OutageResult::Unreachable);
+        let d = decide_for_collector(&s, &OutageResult::Unreachable);
         assert_eq!(d.action, NoticeAction::Nothing);
         assert_eq!(d.next, s);
     }
@@ -461,7 +579,7 @@ mod tests {
     #[test]
     fn outage_notice_warming_up_changes_nothing() {
         let s = sounded(&[1]);
-        let d = decide(&s, &OutageResult::WarmingUp);
+        let d = decide_for_collector(&s, &OutageResult::WarmingUp);
         assert_eq!(d.action, NoticeAction::Nothing);
         assert_eq!(d.next, s);
     }
@@ -473,11 +591,20 @@ mod tests {
         let phone = NoticeState::default();
         let pc = NoticeState::default();
         let result = OutageResult::Ready(vec![location()]);
-        assert_eq!(sound_of(&decide(&phone, &result).action), Some(true));
-        assert_eq!(sound_of(&decide(&pc, &result).action), Some(true));
+        assert_eq!(
+            sound_of(&decide_for_collector(&phone, &result).action),
+            Some(true)
+        );
+        assert_eq!(
+            sound_of(&decide_for_collector(&pc, &result).action),
+            Some(true)
+        );
         // 2 回目は PC だけ鳴らない
-        let pc = decide(&pc, &result).next;
-        assert_eq!(sound_of(&decide(&pc, &result).action), Some(false));
+        let pc = decide_for_collector(&pc, &result).next;
+        assert_eq!(
+            sound_of(&decide_for_collector(&pc, &result).action),
+            Some(false)
+        );
     }
 
     // Scenario: 途切れの通知に記録の中身が載らない
@@ -487,7 +614,7 @@ mod tests {
         assert_eq!(
             xml,
             "<toast><visual><binding template=\"ToastGeneric\"><text>収集が途切れています</text>\
-             <text>位置（最後 10/12 08:15）、写真（最後 10/11 22:00）</text></binding></visual></toast>"
+             <text>位置: 10/12 08:15 から途切れています\n写真: 10/11 22:00 から途切れています</text></binding></visual></toast>"
         );
         assert!(!xml.contains("launch"), "押しても画面を開かない");
         // 音なしは audio silent
@@ -507,11 +634,11 @@ mod tests {
             .unwrap();
         let dir = tmp.path().to_path_buf();
         let result = OutageResult::Ready(vec![location()]);
-        let first = decide(&NoticeStore::new(&dir).load(), &result);
+        let first = decide_for_collector(&NoticeStore::new(&dir).load(), &result);
         assert_eq!(sound_of(&first.action), Some(true));
         NoticeStore::new(&dir).save(&first.next).unwrap();
         // 起動し直し = 新しい NoticeStore が書いたものを読み直す
-        let again = decide(&NoticeStore::new(&dir).load(), &result);
+        let again = decide_for_collector(&NoticeStore::new(&dir).load(), &result);
         assert_eq!(sound_of(&again.action), Some(false));
     }
 
@@ -551,6 +678,213 @@ mod tests {
             parse_reply(&reply(200, r#"{"status":"???"}"#)),
             OutageResult::Unreachable
         );
+    }
+
+    // ---- CH35 Task 8: 理由の文面・自分のソースの除外・理由の変わり目の音（D5・D11・D13・D18） ----
+
+    fn ns(o: Outage) -> Outage {
+        with_reason(o, Reason::NotSending)
+    }
+
+    fn window(id: i64, reason: Reason) -> Outage {
+        with_reason(
+            outage(id, "c02-window", "ウィンドウ", "2026-12-04T03:00:00Z"),
+            reason,
+        )
+    }
+
+    /// 収集アプリの入口を 1 回通す。
+    fn step(state: &NoticeState, outages: Vec<Outage>) -> NoticeDecision {
+        decide_for_collector(state, &OutageResult::Ready(outages))
+    }
+
+    fn loc(reason: Reason) -> Outage {
+        with_reason(location(), reason)
+    }
+
+    fn body_of(d: &NoticeDecision) -> String {
+        match &d.action {
+            NoticeAction::Show { outages, .. } => body(outages),
+            other => panic!("通知が出るはず: {other:?}"),
+        }
+    }
+
+    // Scenario: 止まっている途切れは「途切れています」の文言で出る
+    #[test]
+    fn ch35_notice_stopped_outage_reads_as_interrupted() {
+        let d = step(&NoticeState::default(), vec![loc(Reason::Stopped)]);
+        assert_eq!(body_of(&d), "位置: 10/12 08:15 から途切れています");
+        assert_eq!(sound_of(&d.action), Some(true));
+    }
+
+    // Scenario: PC は自分のソースの送れていない途切れを通知に出さない
+    #[test]
+    fn ch35_notice_own_not_sending_is_left_out_of_the_notice() {
+        let d = step(
+            &NoticeState::default(),
+            vec![
+                window(1, Reason::NotSending),
+                with_reason(
+                    outage(2, "c01-location", "位置", "2026-10-11T23:15:00Z"),
+                    Reason::Stopped,
+                ),
+            ],
+        );
+        assert_eq!(names(&d.action), vec!["位置"]);
+    }
+
+    // Scenario: PC は自分のソースの送れていない途切れだけなら通知を出さない
+    #[test]
+    fn ch35_notice_only_own_not_sending_shows_nothing_and_stays_silent() {
+        let d = step(
+            &NoticeState::default(),
+            vec![
+                window(1, Reason::NotSending),
+                with_reason(
+                    outage(2, "c02-browser-history", "ブラウザ", "2026-12-04T03:00:00Z"),
+                    Reason::NotSending,
+                ),
+            ],
+        );
+        assert_eq!(d.action, NoticeAction::Nothing);
+        assert!(!d.next.shown);
+        // 通知が出ていれば黙って消す
+        let d = step(&sounded(&[1]), vec![window(1, Reason::NotSending)]);
+        assert_eq!(d.action, NoticeAction::Dismiss);
+    }
+
+    // Scenario: 理由の欄の無い応答は止まっている途切れとして出る
+    #[test]
+    fn ch35_notice_reply_without_reason_reads_as_stopped() {
+        let reply = Reply {
+            status: 200,
+            body: r#"{"status":"ready","judged_at":"2026-10-12T00:00:00Z","outages":[{"episode_id":1,"logical_source":"c01-location","display_name":"位置","last_alive_at":"2026-10-11T23:15:00Z"}]}"#.into(),
+            headers: Default::default(),
+        };
+        let d = decide_for_collector(&NoticeState::default(), &parse_reply(&reply));
+        assert_eq!(body_of(&d), "位置: 10/12 08:15 から途切れています");
+    }
+
+    // Scenario: 送れていない携帯の途切れを PC が知らせる
+    #[test]
+    fn ch35_notice_phone_not_sending_is_announced_by_the_pc() {
+        let reply = Reply {
+            status: 200,
+            body: include_str!("../../server/tests/fixtures/outages/ch35-phone-not-sending.json")
+                .into(),
+            headers: Default::default(),
+        };
+        let d = decide_for_collector(&NoticeState::default(), &parse_reply(&reply));
+        assert_eq!(
+            body_of(&d),
+            "携帯端末の位置: 12/04 12:00 から送れていません"
+        );
+        assert_eq!(sound_of(&d.action), Some(true));
+    }
+
+    // Scenario: 送れていないから止まっているに変わると音がもう 1 回鳴る
+    #[test]
+    fn ch35_notice_not_sending_then_stopped_sounds_once_more() {
+        let first = step(&NoticeState::default(), vec![loc(Reason::NotSending)]);
+        assert_eq!(sound_of(&first.action), Some(true));
+        let d = step(&first.next, vec![loc(Reason::Stopped)]);
+        assert_eq!(body_of(&d), "位置: 10/12 08:15 から途切れています");
+        assert_eq!(sound_of(&d.action), Some(true));
+    }
+
+    // Scenario: 止まっているから送れていないに変わっても音は鳴らない
+    #[test]
+    fn ch35_notice_stopped_then_not_sending_stays_silent() {
+        let first = step(&NoticeState::default(), vec![loc(Reason::Stopped)]);
+        let d = step(&first.next, vec![loc(Reason::NotSending)]);
+        assert_eq!(body_of(&d), "位置: 10/12 08:15 から送れていません");
+        assert_eq!(sound_of(&d.action), Some(false));
+    }
+
+    // Scenario: 止まっているで始まった途切れも送れていないを挟んで止まっているに戻ると 1 回鳴る
+    #[test]
+    fn ch35_notice_stopped_start_rings_again_after_not_sending() {
+        let first = step(&NoticeState::default(), vec![loc(Reason::Stopped)]);
+        let mid = step(&first.next, vec![loc(Reason::NotSending)]);
+        assert_eq!(sound_of(&mid.action), Some(false));
+        let back = step(&mid.next, vec![loc(Reason::Stopped)]);
+        assert_eq!(sound_of(&back.action), Some(true));
+    }
+
+    // Scenario: 止まっているで鳴らし直した後は理由が行き来しても鳴らない
+    #[test]
+    fn ch35_notice_after_the_resound_reasons_can_flip_silently() {
+        let a = step(&NoticeState::default(), vec![loc(Reason::NotSending)]);
+        let b = step(&a.next, vec![loc(Reason::Stopped)]);
+        assert_eq!(sound_of(&b.action), Some(true));
+        let c = step(&b.next, vec![loc(Reason::NotSending)]);
+        assert_eq!(sound_of(&c.action), Some(false));
+        let d = step(&c.next, vec![loc(Reason::Stopped)]);
+        assert_eq!(sound_of(&d.action), Some(false));
+    }
+
+    // Scenario: 起動し直した後も止まっているで鳴らした途切れでは鳴らない
+    #[test]
+    fn ch35_notice_restart_keeps_the_resounded_set() {
+        let tmp = tempfile::Builder::new()
+            .prefix("ashiato-on-")
+            .tempdir()
+            .unwrap();
+        let dir = tmp.path().to_path_buf();
+        let mut state = NoticeState::default();
+        for reason in [Reason::NotSending, Reason::Stopped] {
+            let d = step(&NoticeStore::new(&dir).load(), vec![loc(reason)]);
+            NoticeStore::new(&dir).save(&d.next).unwrap();
+            state = d.next;
+        }
+        assert_eq!(NoticeStore::new(&dir).load(), state);
+        let again = step(&NoticeStore::new(&dir).load(), vec![loc(Reason::Stopped)]);
+        assert_eq!(sound_of(&again.action), Some(false));
+    }
+
+    fn old_state(ids: &str) -> NoticeState {
+        let tmp = tempfile::Builder::new()
+            .prefix("ashiato-on-")
+            .tempdir()
+            .unwrap();
+        std::fs::write(
+            tmp.path().join("outage-notice.json"),
+            format!(r#"{{"sounded":[{ids}],"shown":true}}"#),
+        )
+        .unwrap();
+        NoticeStore::new(tmp.path()).load()
+    }
+
+    // Scenario: 理由を覚える前の版の覚えで鳴らした途切れは更新後に鳴らない
+    #[test]
+    fn ch35_notice_old_state_file_does_not_ring_for_a_continuing_stopped_outage() {
+        let state = old_state("1");
+        assert!(state.seen_not_sending.is_empty() && state.resounded.is_empty());
+        let d = step(&state, vec![loc(Reason::Stopped)]);
+        assert_eq!(sound_of(&d.action), Some(false));
+    }
+
+    // Scenario: 前の版で鳴らした送れていない途切れは止まっているに変わると鳴る
+    #[test]
+    fn ch35_notice_old_state_file_rings_when_not_sending_turns_stopped() {
+        let a = step(&old_state("1"), vec![loc(Reason::NotSending)]);
+        assert_eq!(sound_of(&a.action), Some(false));
+        let b = step(&a.next, vec![loc(Reason::Stopped)]);
+        assert_eq!(sound_of(&b.action), Some(true));
+    }
+
+    // Scenario: PC の自分のソースが送れていないから止まっているに変わると鳴る
+    #[test]
+    fn ch35_notice_own_source_not_sending_then_stopped_rings() {
+        let a = step(&NoticeState::default(), vec![window(1, Reason::NotSending)]);
+        assert_eq!(a.action, NoticeAction::Nothing);
+        // 外したソースの覚えは消えない
+        assert!(a.next.seen_not_sending.contains(&1));
+        let b = step(&a.next, vec![window(1, Reason::Stopped)]);
+        assert_eq!(names(&b.action), vec!["ウィンドウ"]);
+        assert_eq!(body_of(&b), "ウィンドウ: 12/04 12:00 から途切れています");
+        assert_eq!(sound_of(&b.action), Some(true));
+        assert!(b.next.resounded.contains(&1));
     }
 
     /// 偽の問い合わせ。呼ばれた端末識別子を覚える。

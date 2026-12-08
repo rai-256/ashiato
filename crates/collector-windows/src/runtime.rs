@@ -3725,6 +3725,7 @@ mod tests {
                 logical_source: "c01-location".into(),
                 display_name: "位置".into(),
                 last_alive_at: t(0),
+                reason: crate::outage_notice::Reason::Stopped,
             }])
         }
     }

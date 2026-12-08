@@ -1523,7 +1523,7 @@ mod outage_toast {
 
     use ashiato_collector_windows::outage_notice::{toast_xml, Toaster};
     use ashiato_collector_windows::outage_notice::{
-        NoticeStore, Outage, OutagePoller, OutageQuery, OutageResult,
+        NoticeStore, Outage, OutagePoller, OutageQuery, OutageResult, Reason,
     };
     use ashiato_collector_windows::toast::{build_toast, WindowsToaster, GROUP, TAG};
     use chrono::Utc;
@@ -1566,6 +1566,7 @@ mod outage_toast {
             logical_source: "c01-location".into(),
             display_name: "位置".into(),
             last_alive_at: Utc::now(),
+            reason: Reason::Stopped,
         }])
     }
 
