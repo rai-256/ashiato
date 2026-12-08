@@ -115,7 +115,7 @@
 
 ## Task 9: 180 日ぶんの溜まりで新しい記録が 1 時間以内に届くかを測る（D11（仮））
 
-- [ ] 9.1 `collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/Ch33LargeBacklogInstrumentedTest.kt` を足す（印なし。測るだけ）。`RetentionInstrumentedTest` の 90 日ぶんの試験と同じ形で、位置の記録 259,200 件（180 日ぶん）を未送信に置き、
+- [x] 9.1 `collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/Ch33LargeBacklogInstrumentedTest.kt` を足す（印なし。測るだけ）。`RetentionInstrumentedTest` の 90 日ぶんの試験と同じ形で、位置の記録 259,200 件（180 日ぶん）を未送信に置き、
   送り始めた直後に生まれた記録が届くまでの時間を測り、1 時間未満を確かめる。結果を `premises.md` の「溜まりが 90 日分（129,600 件・約 94 MB）を超えても、新しい記録は 1 時間以内に届く」の行に写して確かさを 4 にする。
   1 時間を超えたら試験を落とし、D11（仮）の反転条件として人間に返す（spec を破るので下流で直さない）
   検証: `scripts/quiet-run emu -- env ONLY=dev.ashiato.collector.Ch33LargeBacklogInstrumentedTest tools/android-emulator.sh` rc=0 /
