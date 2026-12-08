@@ -88,3 +88,24 @@
 - 結論: 不一致（7 件。R1 前の版からの最初の更新で収集が止まる〔premise〕・R2 Windows の 2 本が FAILED のまま確かさ 4・R3 HEAD の試験の支えが一度も実行されていない・R4 CI の本数の下限・R5 D2 の 3 秒/60 秒が固定されていない・R6 仮の値の下側が固定されていない・R7 定期起動の Scenario の THEN の一部が未観測）
 - 確かめた範囲: Linux の `cargo test -p ashiato-collector-windows` 全体と ch37 の 4 ターゲットの本数、clippy（windows-gnu、`--all-targets`/`--tests`）、tasks 1.1〜9.1 の検証コマンド全部、`check_scenarios.py`、配る組み立ての差し込みの名前の有無とガードの変異、14 通りの定数・分岐の変異、前の版の置き場の状態での `decide` の一時の試験、Windows 側の作業コピーとの `cmp`/`diff` と残っている実行の記録、この PC の本物のタスク・環境変数の残り物の有無
 - 見ていない範囲: HEAD の `runtime_windows.rs` の Windows での実行（利用者の前景と `HKCU\Environment` を使うので走らせていない）、PR の CI（`collector-windows-runtime`・`install-windows`）、前の版の実行ファイルそのものからの更新、タスクの 72 時間の上限、本人の PC での見え方（10.1・10.2）
+
+## security review（8c98940..4301c26）
+
+見た経路:
+- 手での起動 → `launch_collector`（main.rs:90）→ 自分自身を `--collect --launch-id=<uuid>` で起こす → 子が置き場の `launch-result-<id>.json` を書く → 親が `window_line` で窓に 1 行。id は英数と `-` の 64 字までで `../` を通さない（launcher.rs `parse_launch_id`）、種別は小文字・数字・`_` 以外なら「不明」（4: `ch37_result_file_roundtrip_and_launch_id_is_a_plain_name`・`ch37_window_line_for_each_result`）
+- 断った・起動できない → `start_notice::report` → トーストの XML（toast.rs:290）。文は固定の文言と `&'static str` の種別だけ（main.rs:426・469、`telemetry::error_kind` は "timeout"/"unreachable" の 2 つ）（3）
+- `stop` → 置き場に `stop-request.json` → 収集のプロセスが見回りで読む（stop.rs `take_stop_request`）→ ack。届くのは同じ利用者の置き場に書ける者だけで、できることは「止める」（プロセスを殺すのと同じ）（3。試験 5 本 ok で 4）
+- 定期起動 → `schtasks.exe` を `%SystemRoot%\System32` の固定パスで、引数は固定の並び（schedule.rs:35、`/RU` 無し＝同じ利用者の権限）（4: `ch37_schedule_arguments_are_pinned`）
+- `--scheduled` → `scheduled_is_idle`（main.rs:170）→ 置き場を書かずに読む → 何もしない／収集へ（4: `ch37_readonly_state_dir_read_creates_nothing`）
+- 試験の差し込み（`ASHIATO_COLLECTOR_TEST_ALIVE_WATCH_MS` / `_LOCK_WAIT_MS` / `_TASK_NAME` / `_TOAST_LOG` / `_VERSION`）→ `#[cfg(ashiato_test_build)]` の中だけ。`ASHIATO_RELEASE=1` で lib を組み、`strings` で前 4 つは 0 件、`_VERSION` は doc コメントの 1 件だけ（4）。配る zip は `tools/release/check-artifacts.sh` が 5 つとも見る（2）
+- 新しい listen・外への送信先: 差分の本体に無い（試験の `ReleaseServer` は `127.0.0.1:0`）（3）
+- 依存: Cargo.toml / Cargo.lock の変更なし（`git diff --stat` に無い）（3）
+
+安全の決め手: この差分の新しい入口（`stop`・`--collect`・`--scheduled`・`launch-result`・`stop-request`・`collector.lock`）は、どれも**同じ利用者の置き場のファイルと同じ利用者の権限のプロセス**にしか届かず、外（窓・通知・ログ）へ出るのは固定の文言と自分で名付けた種別だけ —— 確かさ 4。`cargo test -p ashiato-collector-windows --test ch37_launcher --test ch37_stop --test ch37_schedule` で 16 本 ok（`../x` の id を拒む、置き場の道 `C:\Users\me` を種別に入れても窓は「不明」、タスクの引数の固定、読みで置き場を作らない）。release の組み立てで試験の差し込みが消えることも `strings` で確かめた
+見ていない範囲: Windows 側の実行時の試験（`runtime_windows.rs`）は走らせていない。タスクの `/TR` の `conhost.exe` がパス無しで、タスク スケジューラがどこから探すかは確かめていない（同じ利用者の権限の中なので権限の境は越えない）
+
+## R8. 実行時の試験が利用者の本物の `HKCU\Environment` に試験の送り先・置き場を書き、プロセスごと殺されると次のログオンで本物の収集アプリがそれを読む
+- 成果物: crates/collector-windows/tests/support/ch37_proc.rs
+- 根拠: `UserEnv::set`（ch37_proc.rs:646〜677）が `ASHIATO_CONFIG_FROM_ENV=1`・`ASHIATO_BASE_URL=http://127.0.0.1:9`・`ASHIATO_STATE_DIR=%TEMP%\ch37-…\state` を本物の利用者の環境変数へ書き、本物のタスクを無効にする。戻すのは `Drop`（:686）だけで、unwind しない終わり方（タイムアウトでの kill・abort）では戻らない（次の試験の `stale` の検出 :672 と `read_disabled_mark` :616 で初めて戻る）。設定は印があれば環境変数を先に読む（config.rs:193〜201 `read_state_dir`、`from_launch` :168）ので、その間のログオンで自動起動の台本が起こす本物の収集アプリは、記録を一時フォルダの置き場へ書き、送り先の無い 127.0.0.1:9 へ送ろうとし続け、定期起動のタスクも無効のまま。ログオン時に explorer が `HKCU\Environment` を読むのは Windows の振る舞いで、ここでは実行していない（確かさ 2）。本人は WSL から Windows 側で実行時の試験を回す運用
+- kind: daily
+- 提案: `HKCU\Environment` を使わず、試験のタスクの `/TR` に試験の置き場を引数で渡す形にする。環境変数を使い続けるなら、戻す処理を `Drop` だけに頼らず、殺されても走る所（試験を回す台本の前後）にも置く
