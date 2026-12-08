@@ -259,7 +259,11 @@ impl Sandbox {
             .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
             .map(|row| {
                 let p = &row["payload"];
-                format!("{}:{}", p["kind"].as_str().unwrap_or("?"), p["title"].as_str().unwrap_or(""))
+                format!(
+                    "{}:{}",
+                    p["kind"].as_str().unwrap_or("?"),
+                    p["title"].as_str().unwrap_or("")
+                )
             })
             .collect()
     }
@@ -347,7 +351,11 @@ impl Sandbox {
                 exe.to_lowercase().starts_with(&root).then(|| Proc {
                     pid: p.pid().as_u32(),
                     exe,
-                    cmd: p.cmd().iter().map(|a| a.to_string_lossy().into_owned()).collect(),
+                    cmd: p
+                        .cmd()
+                        .iter()
+                        .map(|a| a.to_string_lossy().into_owned())
+                        .collect(),
                 })
             })
             .collect()
@@ -382,9 +390,11 @@ impl Sandbox {
         for p in self.collectors() {
             self.kill(p.pid);
         }
-        self.wait("収集のプロセスが終わる", Duration::from_secs(20), || {
-            self.collectors().is_empty() && !self.lock_held()
-        });
+        self.wait(
+            "収集のプロセスが終わる",
+            Duration::from_secs(20),
+            || self.collectors().is_empty() && !self.lock_held(),
+        );
     }
 
     /// 条件が成り立つまで待つ。過ぎたら `what` を言って落とす。
@@ -404,9 +414,11 @@ impl Sandbox {
 
     /// 生存印が `since` より後の時刻で、ロックを持つ版が書いたものになるまで待つ。
     pub fn wait_alive_after(&self, since: DateTime<Utc>, timeout: Duration) -> Alive {
-        self.wait("生存印が新しい時刻で書かれる", timeout, || {
-            self.alive().is_some_and(|a| a.at > since && a.lock)
-        });
+        self.wait(
+            "生存印が新しい時刻で書かれる",
+            timeout,
+            || self.alive().is_some_and(|a| a.at > since && a.lock),
+        );
         self.alive().unwrap()
     }
 
@@ -596,15 +608,60 @@ fn set_real_task_enabled(name: &str, enabled: bool) -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
+/// 試験が無効にした本物のタスクの名前を残す場所。プロセスごと落ちて `Drop` が走らなかったとき、
+/// 次の試験が「元から無効」と見て有効へ戻さず、利用者の自動起動が止まったままになるのを防ぐ。
+const DISABLED_MARK_KEY: &str = r"Software\ashiato-ch37-test";
+const DISABLED_MARK_VALUE: &str = "DisabledTasks";
+
+fn read_disabled_mark() -> Vec<String> {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+    RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(DISABLED_MARK_KEY)
+        .and_then(|k| k.get_value::<String, _>(DISABLED_MARK_VALUE))
+        .map(|v| {
+            v.split('|')
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn write_disabled_mark(names: &[&str]) {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+    if let Ok((k, _)) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(DISABLED_MARK_KEY) {
+        let _ = k.set_value(DISABLED_MARK_VALUE, &names.join("|"));
+    }
+}
+
+fn clear_disabled_mark() {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+    let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(DISABLED_MARK_KEY);
+}
+
 impl UserEnv {
     pub fn set(vars: &[(&str, String)]) -> Self {
         use winreg::enums::{HKEY_CURRENT_USER, KEY_ALL_ACCESS};
         use winreg::RegKey;
+        // 前の試験が落ちて印が残っていれば、その試験が無効にしたタスクを先に有効へ戻す
+        for name in read_disabled_mark() {
+            set_real_task_enabled(&name, true);
+        }
+        clear_disabled_mark();
         let mut disabled_tasks = Vec::new();
         for channel in [Channel::Official, Channel::Dev] {
             let name = ashiato_collector_windows::schedule::task_name(channel);
-            if real_task_enabled(name) == Some(true) && set_real_task_enabled(name, false) {
-                disabled_tasks.push(name);
+            if real_task_enabled(name) == Some(true) {
+                // 無効にする前に印を書く（間で落ちても、有効のものを有効へ戻すだけで害は無い）
+                let mut names = disabled_tasks.clone();
+                names.push(name);
+                write_disabled_mark(&names);
+                if set_real_task_enabled(name, false) {
+                    disabled_tasks.push(name);
+                }
             }
         }
         let key = RegKey::predef(HKEY_CURRENT_USER)
@@ -648,6 +705,7 @@ impl Drop for UserEnv {
         for name in &self.disabled_tasks {
             set_real_task_enabled(name, true);
         }
+        clear_disabled_mark();
     }
 }
 
@@ -696,9 +754,9 @@ pub fn console_windows() -> std::collections::HashSet<isize> {
     };
     let mut cur = walker.get_first_child(&root).ok();
     while let Some(w) = cur {
-        if w.get_classname().is_ok_and(|c| {
-            c == "ConsoleWindowClass" || c == "CASCADIA_HOSTING_WINDOW_CLASS"
-        }) {
+        if w.get_classname()
+            .is_ok_and(|c| c == "ConsoleWindowClass" || c == "CASCADIA_HOSTING_WINDOW_CLASS")
+        {
             if let Ok(handle) = w.get_native_window_handle() {
                 found.insert(handle.into());
             }
