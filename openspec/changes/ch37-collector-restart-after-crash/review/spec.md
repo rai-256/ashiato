@@ -234,7 +234,7 @@ $ python3 scripts/wording.py <change>/specs/*/spec.md <change>/design.md
   - `schtasks /Create` で作るタスクには既定で実行時間の上限（3 日）が付く、というのが知識（確かめていない）。当たれば、定期起動から戻った収集アプリが 3 日で終わらされる
   - D8 の推奨の形でも、窓を持たない子のプロセスがタスクの終わりに巻き込まれないかが、premises の P8・P12 に無い
 - kind: premise
-- 処置: fixed premises.md （premises.md P14・D10 の反転条件（上限で終わらされるなら `/XML` で `PT0S`）・tasks 8.1（`ExecutionTimeLimit` を読む））
+- 処置: escalated —— premise は人間に返すもの（merge gate 2026-12-08）。deep.md の第 2 回 Q3（R17）として本人に問う（`deep-questions-r2.json`・`docs/briefs/CH37-deep-r2.html`）。それまでは premises.md P14・D10（仮）の反転条件（上限で終わらされるなら `/XML` で `PT0S`）・tasks 8.1（`ExecutionTimeLimit` を読む）のまま
 - 提案: premises に「定期起動のタスクの実行時間の上限と、起こした子のプロセスがタスクの終わりで終わらされるか」を足し、Task 8.1 で `schtasks /Query /XML` の `ExecutionTimeLimit` を読んで確かめる。
   上限が付くなら `/XML` で `PT0S` にするか、Q1 の反転条件の側に書く
 

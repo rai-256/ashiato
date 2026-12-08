@@ -33,7 +33,7 @@
 
 ## Task 1: 起動の判定とロック（`launch.rs`）
 
-- [ ] 1.1 `crates/collector-windows/src/launch.rs` を足す（design D1（仮）・D2（仮）・D9（仮））: 置き場の `collector.lock` を `File::try_lock` で取る関数（取れた `File` を返し、持ち主が持ち続ける）と、
+- [ ] 1.1 `crates/collector-windows/src/launch.rs` を足す（design D1（仮）・D2・D9（仮））: 置き場の `collector.lock` を `File::try_lock` で取る関数（取れた `File` を返し、持ち主が持ち続ける）と、
   起動の判定（ロックの取れ方・生存印 `update-alive.json` を見続けた結果（欄 `lock` を含む）・止まっていた期間の印・正しく止めた印・起動の種類から「始める／断る（動いている）／断る（前の版かもしれない）／断る（応答していない）」を返す）。
   `update_apply.rs` の `Alive` に `#[serde(default)] lock: bool` を足し、`write_alive` はロックを持つプロセスから `lock: true` で書く。
   時刻と待ちは差し込める形にし（試験は時計を進める）、見る長さ 3 秒・待つ長さ 60 秒・前の版の生存印の 120 秒・印の 150 秒を定数に置く。試験の組み立てだけ `ASHIATO_COLLECTOR_TEST_ALIVE_WATCH_MS`・`ASHIATO_COLLECTOR_TEST_LOCK_WAIT_MS` で縮める。
@@ -81,7 +81,7 @@
 ## Task 5: 【Q1】窓を持たない収集のプロセスへ移す
 
 - [ ] 5.1 引数 `--collect` の無い起動（手で・`--autostart`・`--scheduled`）は、同じ実行ファイルを `--collect` と起こした側の種類と番号を付けて `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP` で起こし（`Command::new(std::env::current_exe()?)`）、
-  収集のプロセスが書く `launch-result-<番号>.json` を最長 70 秒待ち（5 秒を過ぎたら「確かめています」を 1 行）、結果を窓に 1 行出してファイルを消して終わる（design D8（仮））。来ずに収集のプロセスが終わったら「収集アプリを起動できませんでした（不明）」。
+  収集のプロセスが書く `launch-result-<番号>.json` を最長 70 秒待ち（5 秒を過ぎたら「確かめています」を 1 行）、結果を窓に 1 行出してファイルを消して終わる（design D8）。来ずに収集のプロセスが終わったら「収集アプリを起動できませんでした（不明）」。
   設定が無く標準入力が端末なら、結果を出した後も終わらずに `run_setup_flow` を起こした側で回す（`main.rs:159-189` の流れを移す。収集のプロセスは設定の流れを始めない）。
   起こした側の判定（引数・設定の有無・端末の有無から「起こす／起こして設定を受け取る／何もしない」を返す）を純粋な関数にする。実行ファイルのサブシステムは変えない（`setup`・`update` の窓は今どおり）。
   `runtime.rs` の既にある `// Scenario: 設定の無い起動は窓で貼らせ、待つ間も収集する` の試験が通ることを確かめる（印は消さない）。
