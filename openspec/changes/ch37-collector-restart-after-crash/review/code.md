@@ -380,13 +380,16 @@
 - 成果物: openspec/changes/ch37-collector-restart-after-crash/premises.md
 - 根拠: openspec/changes/ch37-collector-restart-after-crash/premises.md:23（re-review 2 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed premises.md —— premises.md の P14 の結果を「確かめた当時の登録（`/SC MINUTE`）の XML に ExecutionTimeLimit は無く既定の 72 時間で、今の登録（`/XML`。R20）は同じ値 PT72H を明記する」に直した（確かさ 4 の grep は今も一致）
 
 ## R28. 判定は「引数が 1 つ以下・環境変数が 2 つ・exe が versions 内」だけ。CH37 より前の形の自動起動の台本（--autostart なし。環境変数を set して versions 内の exe を起こす）も、1 回目の起動に限り更新の起動と読まれる。D9 の前の版の断りを通り、止まった印も消す。台本は最初の生存印の後に書き直されるので 1 回限りで、害は小さい。
 - 成果物: crates/collector-windows/src/launcher.rs (started_by_previous_updater)
 - 根拠: crates/collector-windows/src/launcher.rs (started_by_previous_updater)（re-review 2 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed D3 —— 再現した: 前の版の更新の窓は新しい版の生存印を見てから台本を前の形（`--autostart` なし・versions 内の exe）で書き直すので、新しい版の書き直しと競ると次のログオンの起動が判定に当たる。前の版の更新の窓は起こす直前に生存印を必ず消し、前の版が止まる前に書き直す印は `lock` を持たないので、started_by_previous_updater に「`lock: true` の生存印が無い」を足した（ロックを持つ版が収集した後の台本からの起動は当たらない）。試験 ch37_previous_form_autostart_script_after_a_locking_version_is_not_an_update_start を足した（直しを外すと落ちる）
 
 ## R29. 登録するタスクの XML は ExecutionTimeLimit=PT72H を明記する。R7 の Scenario は「起こしたプロセスがすぐ終わるか PT0S」を求めるので、PT72H のままタスクが走り続ける形になると試験は落ちる。今の conhost 経由の形ではすぐ終わるので問題は出ないが、P14 の記述と合わせて意図を書いておくとよい。
 - 成果物: crates/collector-windows/src/schedule.rs
 - 根拠: crates/collector-windows/src/schedule.rs:97（re-review 2 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed D10 —— schedule.rs の task_xml の doc に、PT72H をわざと書く理由（`--scheduled` の起動はすぐ終わるので上限で収集は終わらされない。P14）と、定期起動のプロセスが自分で収集する形（D10（仮）の反転条件・Task 8.3）に替えるときは PT0S にすることを書いた

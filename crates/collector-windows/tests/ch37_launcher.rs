@@ -453,3 +453,45 @@ fn ch37_new_version_started_by_a_previous_updater_collects_here_as_an_update() {
         LaunchPlan::Spawn
     );
 }
+
+#[test]
+fn ch37_previous_form_autostart_script_after_a_locking_version_is_not_an_update_start() {
+    // 前の版の更新の窓は新しい版を起こす直前に生存印を消す。前の形の自動起動の台本
+    // （`--autostart` なし・同じ環境変数・置き場の中の実行ファイル）が残るのはロックを持つ版が収集した後だけで、
+    // その版の生存印（`lock: true`）が残っている。これは更新の起動と読まない（review/code.md R28）
+    use ashiato_collector_windows::launcher::started_by_previous_updater;
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path();
+    let staged = state.join("versions/0.6.0/ashiato-collector-windows.exe");
+    let state_text = state.display().to_string();
+    let env_both = |k: &str| match k {
+        "ASHIATO_STATE_DIR" => Some(state_text.clone()),
+        "ASHIATO_DEVICE_ID" => Some("pc-01".to_owned()),
+        _ => None,
+    };
+    let no_args = vec!["ashiato-collector-windows.exe".to_owned()];
+    let alive = state.join("update-alive.json");
+
+    // 生存印が無い（前の版の更新の窓が消した直後）: 更新の起動
+    assert!(started_by_previous_updater(
+        &no_args, &staged, state, &env_both
+    ));
+    // 前の版が止まる前に書き直した生存印（欄 `lock` なし）: 更新の起動
+    std::fs::write(
+        &alive,
+        br#"{"version":"0.5.0","at":"2026-12-08T00:00:00Z"}"#,
+    )
+    .unwrap();
+    assert!(started_by_previous_updater(
+        &no_args, &staged, state, &env_both
+    ));
+    // ロックを持つ版の生存印が残っている（前の形の自動起動の台本からのログオン時の起動）: 更新の起動でない
+    std::fs::write(
+        &alive,
+        br#"{"version":"0.6.0","at":"2026-12-08T00:00:00Z","lock":true}"#,
+    )
+    .unwrap();
+    assert!(!started_by_previous_updater(
+        &no_args, &staged, state, &env_both
+    ));
+}

@@ -57,6 +57,11 @@ fn escape_xml(text: &str) -> String {
 ///
 /// コンソールの実行ファイルをタスクが直に起こすと窓が一瞬出る（P12。Windows の実行時試験で確かめた）ので、
 /// 窓を作らない `conhost.exe --headless` を介して起こす（D12）。
+///
+/// `ExecutionTimeLimit` は `schtasks /Create /SC MINUTE` の既定と同じ `PT72H` をわざと書く。タスクが起こすのは
+/// `--scheduled` の起動だけで、それは収集のプロセスを別に起こしてすぐ終わる（D8）ので、上限に当たる前にタスクの
+/// 実行は終わり、収集のプロセスは上限で終わらされない（P14。Windows の実行時試験で確かめた）。定期起動のプロセスが
+/// 自分で収集する形（D10（仮）の反転条件。Task 8.3）に替えるときは、ここを `PT0S` にする（review/code.md R29）。
 pub fn task_xml(exe: &Path, start: chrono::NaiveDateTime) -> String {
     let arguments = escape_xml(&format!("--headless \"{}\" --scheduled", exe.display()));
     let start = start.format("%Y-%m-%dT%H:%M:%S");

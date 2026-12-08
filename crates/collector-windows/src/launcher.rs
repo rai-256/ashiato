@@ -73,6 +73,11 @@ pub struct LaunchFacts {
 /// そうなら、このプロセスで更新の起動として収集する —— 窓を持たない収集のプロセスを別に起こすと、
 /// 前の版の窓が待ちを諦めて起こした子を止めても、その孫が動き続けて前の版と 2 つで収集する（review/code.md R22）。
 /// 窓のプロセスの起こし方（`--collect` などの引数を持つ）・置き場の外の実行ファイルは当たらない。
+///
+/// 前の版の自動起動の台本（`--autostart` なし・同じ環境変数・置き場の中の実行ファイル）とは、生存印で分ける。
+/// 前の版の更新の窓は新しい版を起こす直前に生存印を消し、前の版が止まる前に書き直す生存印は欄 `lock` を持たない。
+/// 自動起動の台本が前の形のまま残るのは、ロックを持つ版（CH37 以後）が収集した後だけで、その生存印は `lock: true`
+/// のまま残る。だから `lock: true` の生存印があれば、更新の起動とみなさない（review/code.md R28）。
 pub fn started_by_previous_updater(
     args: &[String],
     exe: &Path,
@@ -87,6 +92,7 @@ pub fn started_by_previous_updater(
             exe,
             &crate::update_apply::UpdateLayout::new(state_dir).versions_dir(),
         )
+        && !crate::update_apply::read_alive(state_dir).is_some_and(|alive| alive.lock)
 }
 
 /// `path` が `dir` の中か（Windows の道は大文字と小文字を区別しない）。

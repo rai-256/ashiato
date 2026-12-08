@@ -20,3 +20,10 @@
 - `tools/check-no-time-server.sh` rc=0 / `./crates/collector-windows/tests/ch37-runtime-floor.sh` rc=0 / `python3 scripts/check_scenarios.py .` scenarios: OK
 - `python3 scripts/review_triage.py . ch37-collector-restart-after-crash --no-verdict` triage: OK
 - 走らせていない: Windows での runtime_windows.rs（R20 の登録したタスクの設定・R23 の試験）
+
+## settle（re-review 2 の New Breakage: R27〜R29）
+
+- R27（premises.md）: P14 の結果の文を「確かめた当時の登録（`/SC MINUTE`）は ExecutionTimeLimit 無し＝既定 72 時間、今の `/XML` の登録は同じ値 PT72H を明記（R20）」に直した。tasks 8.3 の grep（`^| P14 .*| 4 |$`）は今も一致。
+- R28（launcher.rs `started_by_previous_updater`）: 再現 —— main の update_apply は新しい版の生存印を見てから `rewrite_existing_for_setup` で前の形の台本（`--autostart` なし・versions 内の exe）を書くので、CH37 の版の `refresh_autostart_script` と競ると、次のログオンの起動が判定に当たる。前の版の更新の窓は新しい版を起こす直前に `update-alive.json` を必ず消し（main の update_apply.rs:173-174）、前の版が止まる前に書く印は `lock` 欄を持たない。そこで「`lock: true` の生存印が無い」を条件に足した。試験 `ch37_previous_form_autostart_script_after_a_locking_version_is_not_an_update_start`（tests/ch37_launcher.rs）を足し、条件を外すと落ちる（rc=101、ch37_launcher.rs:494）ことを確かめてから戻した。
+- R29（schedule.rs `task_xml`）: doc に PT72H をわざと書く理由（`--scheduled` の起動はすぐ終わる。P14）と、Task 8.3 の形に替えるときは PT0S にすることを書いた。
+- 走らせた: `cargo test -p ashiato-collector-windows` rc=0（602 passed / 0 failed。.superpowers/sdd/logs/20261209-045155-ct.log）、`cargo test --test ch37_launcher` 12 passed（追加前）→ 13 本目を含め緑、`cargo clippy -p ashiato-collector-windows --all-targets -- -D warnings` rc=0。
