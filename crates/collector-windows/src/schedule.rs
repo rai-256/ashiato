@@ -43,7 +43,9 @@ pub fn create_args(name: &str, exe: &Path) -> Vec<String> {
         "/TN".into(),
         name.into(),
         "/TR".into(),
-        format!("\"{}\" --scheduled", exe.display()),
+        // コンソールの実行ファイルをタスクが直に起こすと窓が一瞬出る（P12。Windows の実行時試験で確かめた）ので、
+        // 窓を作らない `conhost.exe --headless` を介して起こす（D12）
+        format!("conhost.exe --headless \"{}\" --scheduled", exe.display()),
     ]
 }
 

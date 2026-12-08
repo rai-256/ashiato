@@ -29,7 +29,7 @@ fn ch37_schedule_arguments_are_pinned() {
                 "/TN",
                 name,
                 "/TR",
-                r#""C:\Apps\ashiato\collector.exe" --scheduled"#,
+                r#"conhost.exe --headless "C:\Apps\ashiato\collector.exe" --scheduled"#,
             ]
         );
     }

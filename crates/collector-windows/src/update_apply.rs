@@ -360,6 +360,13 @@ fn spawn_staged_collector(
         .args(["--collect", "--update"])
         .env("ASHIATO_STATE_DIR", &cfg.launch_state_dir)
         .env("ASHIATO_DEVICE_ID", &cfg.launch_device_id);
+    // 試験の組み立てだけ: 同じ試験の実行ファイルを入れ替え先の版として起こすので、その版を名乗らせる（D14）
+    #[cfg(ashiato_test_build)]
+    if std::env::var_os("ASHIATO_COLLECTOR_TEST_VERSION").is_some() {
+        if let Some(version) = staged.file_name() {
+            command.env("ASHIATO_COLLECTOR_TEST_VERSION", version);
+        }
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
