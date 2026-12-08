@@ -123,13 +123,13 @@
 
 ## Task 10: 全体と壊してはいけないもの
 
-- [ ] 10.1 全体を走らせる。新しい印 47 本がそろうことを `check_scenarios.py` で、消える印 15 本が `collector-android` に残っていないことを grep で見る（`check_scenarios.py` は spec に無い名前の印を warn にしか出さない）
+- [x] 10.1 全体を走らせる。新しい印 47 本がそろうことを `check_scenarios.py` で、消える印 15 本が `collector-android` に残っていないことを grep で見る（`check_scenarios.py` は spec に無い名前の印を warn にしか出さない）
   検証: `python3 scripts/check_scenarios.py . ch33-outbox-keep-until-storage-low` rc=0 /
   `bash -c '! grep -rnE "Scenario: (端末に積んでから 90 日を超えた記録は捨てられる|90 日に届かない記録は捨てられない|2 GB を超えると積んだ順の古いものから捨てられる|到達できても断られ続ける未送信にも上限がかかる|出来事の時刻が古くても積んだばかりの記録は捨てられない|時計が先へ飛んでも 90 日の側では捨てない|再起動をまたぐ長い空白は 90 日に数えない|再起動をまたぐ 30 日以内の空白は 90 日に数える|再起動をまたいで時計が戻っても経過は減らない|上限の 7 日前に音の鳴る通知が出る|83 日を過ぎても同じ通知は鳴り直さない|送り切った後の次の長い圏外ではまた鳴る|契約の版で止まっている間の 7 日前の知らせは更新を促す|読めない 200 の答えが続いて止まっている間の 7 日前の知らせは網の確認を添える|契約の版で残した記録も 90 日を超えると捨てられ、破棄として報告される)$" collector-android/app/src'` rc=0 /
   `scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android detekt :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest` rc=0 /
   `bash -c '! git diff --name-only "$(git merge-base HEAD origin/main)" -- crates migrations web | grep -q .'` rc=0（サーバ・移行・画面に差分が無い）/
   `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run drops -- cargo test -p ashiato-server drops && test "$(cargo test -p ashiato-server drops -- --list 2>/dev/null | grep -c ": test$")" -ge 15'` rc=0（サーバの破棄の受け口の試験が今のまま通る）
-- [ ] 10.2 エミュレータで保持の計測テストを走らせる（1 時間の圏外・90 日ぶんの溜まり・1.9 GB で起動。期限で捨てない形でも今のまま通ること）
+- [x] 10.2 エミュレータで保持の計測テストを走らせる（1 時間の圏外・90 日ぶんの溜まり・1.9 GB で起動。期限で捨てない形でも今のまま通ること）
   検証: `scripts/quiet-run emu -- env ONLY=dev.ashiato.collector.RetentionInstrumentedTest tools/android-emulator.sh` rc=0
 
 ## 人間の確認待ち
