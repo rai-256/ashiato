@@ -9,6 +9,7 @@ use tower::ServiceExt as _;
 
 use super::*;
 use crate::api_tests::{ev, hb};
+use crate::drops_tests::report;
 use crate::ingest_tally::{spawn_hourly, IngestTally, TALLY_PERIOD};
 use crate::testdb;
 
@@ -134,6 +135,12 @@ async fn ch35_log_hourly_row_shows_accepted_counts() {
         hb(&source, user, "2026-03-01T01:05:00Z"),
     ]);
     assert_eq!(send(&app, "/heartbeat", beats).await, StatusCode::OK);
+    // 破棄の報告は受け付けた 1 件だけを数える（登録簿に無いソースは断る。review/code.md R23）
+    let drops = serde_json::json!([
+        report(&source, user, "2026-03-01", &[(1, 60)]),
+        report("no-such-source", user, "2026-03-01", &[(1, 60)]),
+    ]);
+    assert_eq!(send(&app, "/drops", drops).await, StatusCode::OK);
 
     // DB を使う要求のあとで時計を止める（止めた時計では接続の待ちが進んでしまう）
     let (captured, _guard) = capture();
@@ -145,7 +152,7 @@ async fn ch35_log_hourly_row_shows_accepted_counts() {
     for f in [
         "records_accepted=3",
         "heartbeats_accepted=2",
-        "drops_accepted=0",
+        "drops_accepted=1",
     ] {
         assert!(rows[0].contains(f), "{f} が無い: {}", rows[0]);
     }
@@ -154,7 +161,11 @@ async fn ch35_log_hourly_row_shows_accepted_counts() {
     one_hour_passes().await;
     let rows = captured.lines_of("ingest_hourly");
     assert_eq!(rows.len(), 2);
-    assert!(rows[1].contains("records_accepted=0") && rows[1].contains("heartbeats_accepted=0"));
+    assert!(
+        rows[1].contains("records_accepted=0")
+            && rows[1].contains("heartbeats_accepted=0")
+            && rows[1].contains("drops_accepted=0")
+    );
 }
 
 const THREE_MB: usize = 3 * 1024 * 1024;

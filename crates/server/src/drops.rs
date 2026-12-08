@@ -425,6 +425,8 @@ pub(crate) async fn drops_post_route(
     };
     // **件数だけを出す**（製造準備 A-2）。範囲の時刻は位置の手がかりになりうるので出さない
     let accepted = results.iter().filter(|r| r.accepted).count();
+    // 1 時間ごとの件数の行（`drops_accepted`）へ。受け付けた分だけを数えることは
+    // `ch35_log_tests::ch35_log_hourly_row_shows_accepted_counts` が見る（review/code.md R23）
     app.tally.add_drops(accepted);
     tracing::info!(kind = "drops", sent = items.len(), accepted, "破棄の報告");
     Ok((code, Json(results)))

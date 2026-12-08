@@ -195,6 +195,13 @@ pub fn run_once(
     let mut state = watch_store.load();
     let before = state.clone();
     if result == OutageResult::Unreachable {
+        if state.unreachable_since.is_none() && state.notified {
+            // 前の期間の札を消せないまま残った覚え（review/code.md R21）。新しい期間を始める前に消し直しを
+            // 1 回試し、成否に依らず覚えを下ろす —— 残すと、この期間が 24 時間を超えても知らせない。
+            // 消せずに残った札は、知らせるときに同じ札 `watch-unreachable` を出し直して置き換わる
+            dismiss_unreachable(&state, toaster, log);
+            state.notified = false;
+        }
         let since = *state.unreachable_since.get_or_insert(now);
         if !state.notified && now - since > WATCH_UNREACHABLE_AFTER {
             match toaster.show_unreachable(&unreachable_xml(since, offset_min)) {
@@ -707,6 +714,58 @@ mod tests {
         watch(&cfg, &up, &toaster, alive + Duration::minutes(1));
         assert!(!WatchStore::new(dir.path()).load().notified, "次に消し直す");
         assert_eq!(toaster.events().last().unwrap(), "dismiss_unreachable");
+    }
+
+    /// 届いた回に札を消せず覚えが残っても、次の不達の期間が 24 時間を超えたら新しい日時で知らせ直す
+    /// （review/code.md R21）。期間を始めるときに消し直しを 1 回試し、覚えを下ろす。
+    #[test]
+    fn ch35_watch_run_failed_dismiss_does_not_silence_next_unreachable_period() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config(dir.path());
+        let toaster = FakeToaster::default();
+        let down = FakeQuery::replying(vec![OutageResult::Unreachable]);
+        let up = FakeQuery::replying(vec![ready(vec![])]);
+        let first = now();
+        watch(&cfg, &down, &toaster, first);
+        watch(&cfg, &down, &toaster, first + Duration::hours(25));
+        toaster
+            .fail_dismiss
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        watch(&cfg, &up, &toaster, first + Duration::hours(26));
+        assert!(
+            WatchStore::new(dir.path()).load().notified,
+            "前提: 覚えが残る"
+        );
+
+        // 2 回目の不達の期間（2026-12-11T15:00Z = 端末の 12/12 00:00）
+        let second = first + Duration::hours(27);
+        let mut logs = Vec::new();
+        run_once(&cfg, true, &down, &toaster, second, 540, &mut |l| {
+            logs.push(l)
+        });
+        let state = WatchStore::new(dir.path()).load();
+        assert_eq!(state.unreachable_since, Some(second));
+        assert!(!state.notified, "新しい期間を始めたら覚えを下ろす");
+        assert!(
+            logs.iter()
+                .any(|l| l.starts_with("kind=watch_unreachable_dismiss_failed ")),
+            "期間を始めるときに消し直しを 1 回試す: {logs:?}"
+        );
+        watch(&cfg, &down, &toaster, second + Duration::hours(23));
+        assert_eq!(toaster.unreachable_xml().len(), 1, "23 時間後は出ない");
+        watch(
+            &cfg,
+            &down,
+            &toaster,
+            second + Duration::hours(24) + Duration::minutes(1),
+        );
+        let xml = toaster.unreachable_xml();
+        assert_eq!(xml.len(), 2, "24 時間を超えたら知らせ直す: {xml:?}");
+        assert!(
+            xml[1].contains("12/12 00:00 から届いていません"),
+            "{}",
+            xml[1]
+        );
     }
 
     #[test]

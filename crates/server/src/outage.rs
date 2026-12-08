@@ -293,20 +293,6 @@ mod tests {
         assert_eq!(reason_of(s), None);
     }
 
-    // Scenario: 件数があって時刻の無い生存信号は今までどおりに判定する
-    #[test]
-    fn ch35_judge_count_without_time_judges_as_before() {
-        // 件数は材料に入らない（時刻が無ければ `latest_unsent_oldest_at = None`）
-        let s = SourceInput {
-            logical_source: "c01-photo".into(),
-            last_record_at: ago(Duration::days(10)),
-            last_capturable_heartbeat_at: ago(Duration::hours(1)),
-            latest_unsent_oldest_at: None,
-            ..base()
-        };
-        assert_eq!(reason_of(s), None);
-    }
-
     // Scenario: 積んだ時刻が発信時刻より後なら発信時刻で数える
     #[test]
     fn ch35_judge_clamped_to_emitted_counts_as_emitted() {

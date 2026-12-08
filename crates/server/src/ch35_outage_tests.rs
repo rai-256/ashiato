@@ -24,6 +24,25 @@ async fn put_hb(
     capturable: bool,
     unsent: Option<&str>,
 ) {
+    let count = if unsent.is_some() { 5 } else { 0 };
+    put_hb_counted(
+        pool, user, source, emitted, received, capturable, count, unsent,
+    )
+    .await;
+}
+
+/// `put_hb` の件数を指定する版。件数と時刻を別々に置ける（件数あり・時刻 NULL の行。review/code.md R22）。
+#[allow(clippy::too_many_arguments)]
+async fn put_hb_counted(
+    pool: &sqlx::PgPool,
+    user: uuid::Uuid,
+    source: &str,
+    emitted: &str,
+    received: &str,
+    capturable: bool,
+    count: i32,
+    unsent: Option<&str>,
+) {
     let blockers: Vec<String> = if capturable {
         vec![]
     } else {
@@ -34,7 +53,7 @@ async fn put_hb(
            (id, user_id, logical_source, device_id, emitted_at, received_at, capturable, blockers,
             attempts, successes, content_hash, raw, unsent_records, unsent_oldest_enqueued_at)
          VALUES ($1,$2,$3,'test',$4::timestamptz,$5::timestamptz,$6,$7,1,1,$8,'{}',
-                 CASE WHEN $9::timestamptz IS NULL THEN 0 ELSE 5 END,$9::timestamptz)",
+                 $10,$9::timestamptz)",
     )
     .bind(uuid::Uuid::new_v4())
     .bind(user)
@@ -45,6 +64,7 @@ async fn put_hb(
     .bind(&blockers)
     .bind(uuid::Uuid::new_v4().to_string())
     .bind(unsent)
+    .bind(count)
     .execute(pool)
     .await
     .unwrap();
@@ -201,4 +221,34 @@ async fn ch35_inputs_enqueued_after_emitted_is_clamped() {
         verdict(&pool, u, now, &name).await,
         Some(Reason::NotSending)
     );
+}
+
+// Scenario: 件数があって時刻の無い生存信号は今までどおりに判定する
+// 件数 7・最も古い未送信の時刻 NULL の生存信号（19 時間前）を置く。材料の SQL が時刻 NULL を発信時刻で埋めると
+// `not_sending` になる（review/code.md R22）。記録は 1 時間前なので、今までどおりなら途切れでない
+#[tokio::test]
+async fn ch35_inputs_count_without_time_judges_as_before() {
+    let pool = testdb::pool().await;
+    let (u, now) = (testdb::user(), Utc::now());
+    let name = location(&pool, u, now, Duration::hours(1)).await;
+    let hb = rfc(now, Duration::hours(19));
+    put_hb_counted(&pool, u, &name, &hb, &hb, true, 7, None).await;
+    let stored: i32 = sqlx::query_scalar(
+        "SELECT unsent_records FROM core.heartbeat
+          WHERE user_id = $1 AND logical_source = $2 AND unsent_oldest_enqueued_at IS NULL",
+    )
+    .bind(u)
+    .bind(&name)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, 7, "前提: 件数あり・時刻 NULL の行");
+    let s = inputs(&pool, u, now)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|s| s.logical_source == name)
+        .unwrap();
+    assert_eq!(s.latest_unsent_oldest_at, None);
+    assert_eq!(verdict(&pool, u, now, &name).await, None);
 }
