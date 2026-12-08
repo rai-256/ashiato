@@ -459,6 +459,7 @@ class Ch33UndeliveredNotifierTest {
 
         d.sender = d.newSender() // 立て直し
         d.notifier.update()
+        assertNull("件数が 0 に見える間も出ている", shown())
         d.sender.flush()
         d.notifier.update()
         assertEquals("同じ日に 2 回出た", 1, d.posts())
@@ -469,6 +470,32 @@ class Ch33UndeliveredNotifierTest {
         d.sender.flush()
         d.notifier.update()
         assertEquals("次の日に出ていない", 2, d.posts())
+    }
+
+    /**
+     * 立て直しの直後に件数が一時 0 に見えて部品が消した知らせは、同じ日に断られ直せば音を出さない形で戻る
+     * （次の日まで消えたままにしない。review/code.md R17）。本人が閉じた知らせは同じ日には戻さない。
+     */
+    @Test
+    fun `立て直しで消えた受け取らない記録の知らせは、同じ日に音を出さない形で戻る`() {
+        val d = Device()
+        d.rejectedThree()
+        d.notifier.update()
+        assertEquals(Notification.GROUP_ALERT_ALL, shown()!!.groupAlertBehavior)
+
+        d.sender = d.newSender() // 立て直し
+        d.notifier.update()
+        assertNull(shown())
+        d.sender.flush() // 同じ記録がまた断られる
+        d.notifier.update()
+        assertEquals("サーバが受け取らない記録が 3 件あります", textOf(shown()))
+        assertEquals("戻した知らせが音を出す形", Notification.GROUP_ALERT_SUMMARY, shown()!!.groupAlertBehavior)
+        assertEquals("戻したのを鳴らした回に数えた", 1, d.posts())
+
+        manager.cancel(UndeliveredNotifier.NOTIFICATION_ID) // 本人が閉じた
+        d.advance(10 * minute)
+        d.notifier.update()
+        assertNull("本人が閉じたのに同じ日に戻った", shown())
     }
 
     /** 立て直した後の部品（同じ日付のファイルを読む）も、同じ日には出し直さない（R2）。 */

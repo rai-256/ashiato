@@ -270,3 +270,4 @@ R2（プロセスの立て直し）・R3（読めない区切り → 戻らな�
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/UndeliveredNotifier.kt
 - 根拠: collector-android/app/src/main/kotlin/dev/ashiato/collector/UndeliveredNotifier.kt:112（re-review 1 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed D5 —— 部品が自分で消した知らせ（`withdrawn`）は、同じ日に条件が戻れば `setSilent` で音を出さずに出し直す。本人が閉じた知らせは戻さない。試験 `立て直しで消えた受け取らない記録の知らせは、同じ日に音を出さない形で戻る`（直す前の版で落ちることを確かめた）

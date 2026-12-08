@@ -89,7 +89,8 @@ class UndeliveredSources(
  *   書けなかったときはメモリにも持つ（契機ごとに鳴らない。review/code.md R16）
  * - [causes] のどれかが続いている間は出さず、出ていれば消す。届けば（または未送信が無くなれば）消す。
  *   **消しても出した日付は忘れない** —— 同じ日に条件が戻っても 2 回目は鳴らさない（「受け取らない記録」の件数はメモリだけなので、
- *   プロセスの立て直しや読み直しで一時 0 に見える。review/code.md R2・R12）
+ *   プロセスの立て直しや読み直しで一時 0 に見える。review/code.md R2・R12）。その日に出した後に**この部品が消した**知らせは、
+ *   同じ日に条件が戻れば音を出さない形（`setSilent`）で出し直す（立て直しの直後に消えたまま次の日まで戻らないのを防ぐ。R17）
  * - 通知の許可が無い・チャネルが切られているときは出したことにしない（日付を書かない）
  *
  * 常駐の通知の「未送信 N 日」は [RetentionNotifier] のまま。
@@ -114,6 +115,9 @@ class UndeliveredNotifier(
     /** 出ているかもしれない（起動の直後は分からないので真。消した後は偽） */
     private var maybeShown = true
 
+    /** この部品が知らせを消した（本人が閉じたのとは違う）。同じ日に条件が戻れば音なしで出し直す（review/code.md R17） */
+    private var withdrawn = false
+
     /** 送信の契機ごとに 1 回呼ぶ。 */
     @Synchronized
     fun update() {
@@ -125,11 +129,20 @@ class UndeliveredNotifier(
         val local = clock.localNow()
         val today = local.toLocalDate()
         val postedToday = postedOn == today || readNotifiedOn() == today
-        if (clock.inWindow(local) && !postedToday && post(text())) {
-            postedOn = today
+        if (!clock.inWindow(local)) return
+        if (!postedToday) {
+            if (post(text(), quiet = false)) {
+                postedOn = today
+                maybeShown = true
+                withdrawn = false
+                writeNotifiedOn(today)
+                log(Telemetry.line("undelivered_notice", source = null))
+            }
+        } else if (withdrawn && post(text(), quiet = true)) {
+            // 同じ日に自分で消した知らせを戻す。音は出さない（1 日に 1 回の音は済んでいる。R17）
             maybeShown = true
-            writeNotifiedOn(today)
-            log(Telemetry.line("undelivered_notice", source = null))
+            withdrawn = false
+            log(Telemetry.line("undelivered_notice_reshown", source = null))
         }
     }
 
@@ -162,9 +175,10 @@ class UndeliveredNotifier(
         if (!maybeShown) return
         manager.cancel(NOTIFICATION_ID)
         maybeShown = false
+        withdrawn = true
     }
 
-    private fun post(text: String): Boolean {
+    private fun post(text: String, quiet: Boolean): Boolean {
         if (!UpdateCheck.canPost(context, manager, CHANNEL)) {
             if (!skipping) log(Telemetry.line("undelivered_notice_skipped", source = null))
             skipping = true
@@ -181,6 +195,8 @@ class UndeliveredNotifier(
                 .setContentText(text)
                 .setSmallIcon(android.R.drawable.stat_notify_error)
                 .setAutoCancel(true)
+                .setOnlyAlertOnce(quiet)
+                .setSilent(quiet)
                 .build(),
         )
         return true
