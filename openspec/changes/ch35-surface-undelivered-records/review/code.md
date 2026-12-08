@@ -273,3 +273,29 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 11.2 —— 共有の e2e サーバ（`playwright.config.ts`）から `OUTAGE_WARMUP_SEC=0` を外し、判定の待ちを既定に戻した。`ch35-outage-band.spec.ts` は待ち 0 の自分のサーバ（同じ DB・`tools/settings-server.sh`）を describe の beforeAll で起こし、そこへログインして確かめる。既定の対象の位置は共有の DB で途切れに当たる（この spec の「途切れの帯は稼働状況の頁にも出る」が何も足さずに位置の帯を出す）ので、待ち 0 のままだとほかの spec の全頁に帯が出うる
 - 判定: ADDRESSED（re-review 1 @eac0995d67f4e4fd79ee4ceaacc466a5fb8cf2b7）
+
+## final review（a485101..184a4fd）
+
+## R17. 見張りの「届かない」通知（札 `watch-unreachable`）の題と本文が spec の SHALL と違い、最初に届かなかった日時が本文に無い
+- 成果物: crates/collector-windows/src/watch.rs:37
+- 根拠: `specs/desktop-collection/spec.md:262` と design D11 の表（design.md:169）は題「サーバに届きません」・本文「<最初に届かなかった日時> から届いていません。記録が止まっていないか確かめてください」を求める。実装は `UNREACHABLE_TITLE = "サーバに届いていません"`・`UNREACHABLE_BODY = "収集アプリが止まっていて、24 時間以上サーバにも届いていません。送り先とネットワークを確かめてください"` で、`unreachable_xml()`（:48）は日時を受け取らない。文面を変える決定は spec・design に無い。文面を見る試験 `ch35_watch_run_unreachable_xml_has_no_secrets` は定数を含むことしか見ないので、ずれに気づけない。本人が見る通知が合意した仕様と違い、確認バッチで食い違いとして出る（確かさ 3）
+- kind: technical
+- 提案: `unreachable_xml(since, offset_min)` にして `state.unreachable_since` を端末の時刻帯の `MM/DD HH:mm` で入れる（`unsent_notice::message` と同じ書き方）。題を「サーバに届きません」にする。Scenario「見張りはサーバに 24 時間届かないと 1 回知らせる」（watch.rs:447）の試験で、出た XML の題と本文の字面（日時を含む）を固定する
+
+## R18. 呼び出し元の無い公開関数 `Outbox::oldest_enqueued`（中で `Utc::now()` を呼ぶ版）が残っている
+- 成果物: crates/collector-windows/src/outbox.rs:123
+- 根拠: `crates/` に `oldest_enqueued(` の呼び出しは 0 件で、本番はすべて `oldest_enqueued_at` を使う。時刻を差し替えられない入口が残ると、後で誰かが使って試験で時刻を固定できなくなる（Task 6 の ⚠️ の後半。確かさ 3）
+- kind: technical
+- 提案: 消すか `#[cfg(test)]` にする
+
+## R19. CH35 の縦串の 1 段目が `c02-window` に絞っておらず、冒頭の注釈が実際（サーバを起こし直す）と違う
+- 成果物: tools/smoke.d/202612091200_ch35-unsent.sh:27
+- 根拠: :27 の jq は `not_sending` が 1 件以上あることしか見ないので、他の節が残した別のソースの `not_sending` でも通る。:3 の注釈は「前の節（ST14）が起こしたサーバに送る」と書くが、:7-9 で待ち 0 のサーバを起こし直している（Task 12 の F1・F2 が今も残る。確かさ 3）
+- kind: technical
+- 提案: 1 段目を `select(.reason == "not_sending" and .logical_source == "c02-window")`（返る欄の名に合わせる）に絞る。:3 の注釈を「待ち 0 で起こし直したサーバに送る」に直す
+
+## R20. 共有の e2e サーバは判定の待ち（既定 30 分）に戻ったが、e2e 全体が待ちを超えると後半の spec の全頁に途切れの帯が出うる
+- 成果物: web/e2e/ch35-outage-band.spec.ts
+- 根拠: R16 の処置で共有のサーバは既定の待ちに戻った。ただし待ちはサーバの起動から数え、既定の対象の位置は共有の DB で途切れに当たり、この spec は書き換えられない `c02-window` の生存信号（未送信 2 日前）を共有の DB に残す。いまは他の spec の `getByRole("status")` がすべて section の中に絞られているのですぐには壊れない（確かさ 1）
+- kind: technical
+- 提案: CI の e2e 全体の所要時間が待ちより十分短いことを確かめ、足りなければ共有のサーバの待ちを長く取る。または spec の注釈にこの前提を書く
