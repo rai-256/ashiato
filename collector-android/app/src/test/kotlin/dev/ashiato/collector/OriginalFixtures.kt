@@ -51,10 +51,26 @@ class FakeOriginalTransport : OriginalTransport {
     var putBody: String = ""
     val lengths = ArrayList<Long>()
 
+    /** 決めた応答を返す（`HEAD`。空き不足の `503` など）。null なら実際の有無を返す */
+    var headStatus: Int? = null
+    var headBody: String = ""
+
+    /** `HEAD` で示された本文の大きさ（示さなかった `HEAD` は数えない） */
+    val headSizes = ArrayList<Long>()
+
+    override fun head(sha256: String, contractVersion: Int, size: Long): Outcome {
+        headSizes += size
+        return head(sha256, contractVersion)
+    }
+
     override fun head(sha256: String): Outcome {
         heads += sha256
-        if (unreachable) return Outcome.Unreachable("ConnectException")
-        return Outcome.Responded(if (sha256 in stored) 200 else 404, "")
+        val status = headStatus
+        return when {
+            unreachable -> Outcome.Unreachable("ConnectException")
+            status != null -> Outcome.Responded(status, headBody)
+            else -> Outcome.Responded(if (sha256 in stored) 200 else 404, "")
+        }
     }
 
     override fun put(sha256: String, length: Long, body: InputStream): Outcome {
@@ -102,19 +118,34 @@ class OriginalHarness(dir: File, val st: TestStores = TestStores(File(dir, "stor
         "device-1",
         { env.wall },
         st.log,
-    )
+    ).also {
+        env.missing = it
+        env.scanner = env.newScanner()
+    }
     val link = OriginalRecordLink(env.originals, reporter)
     val source = FakeOriginalSource(env.listing)
     val transport = FakeOriginalTransport()
     var unmetered = true
     var access = MediaAccess.FULL
     val lines = mutableListOf<String>()
+
+    /** 動画を受け取るかの問い合わせの答え（null は分からない。既定）と、問い合わせた回数（CH30 D13（仮）） */
+    var videosAccepted: Boolean? = null
+    var videoProbes = 0
     val uploader = OriginalUploader(
         env.originals,
         source,
         transport,
         reporter,
-        OriginalEnvironment(access = { access }, unmetered = { unmetered }, now = { env.wall }),
+        OriginalEnvironment(
+            access = { access },
+            unmetered = { unmetered },
+            now = { env.wall },
+            videosAccepted = {
+                videoProbes++
+                videosAccepted
+            },
+        ),
         log = { lines += it },
     )
 

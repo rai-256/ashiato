@@ -2194,12 +2194,14 @@ mod keep {
         assert_refused(&site, result);
     }
 
-    // Scenario: 大きいドライブでは 10 % の余白が効く
+    // Scenario: 大きいドライブでも余白は 20 GB
     #[tokio::test]
-    async fn st30_keep_large_drive_needs_ten_percent() {
-        let (site, result) = round_leaving(500 * GIB, 40 * GIB).await;
+    async fn st30_keep_large_drive_still_needs_only_twenty_gigabytes() {
+        let (site, result) = round_leaving(931 * GIB, 25 * GIB).await;
 
-        assert_refused(&site, result);
+        let set = result.unwrap();
+        assert_eq!(set.manifest.kind, SetKind::Incremental);
+        assert!(site.sets_dir().join(set.name.as_str()).is_dir());
     }
 
     // Scenario: 余白が残る回は取る

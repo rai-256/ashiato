@@ -1,0 +1,172 @@
+{
+  "title": "確認バッチ 20261208-1018",
+  "subtitle": "CH30 動画の原本も自宅の原本の置き場に保存し、量を見張る",
+  "note": [
+    "選んだら一番下の「回答をコピー」を押して、セッションに貼り戻してください。通らなかったものは補足に「何が違ったか」を 1 行。",
+    "起動: `./dist/verify-20261208-1018/run.sh` —— DB → サーバ（release、ビルド済み）→ 画面（build 済み）→ 偽データ（SEED=normal|max|empty）。Ctrl-C で全部止まる。",
+    "画面 `http://127.0.0.1:5180`（`WEB_PORT` で変えられる）/ API は `.env` の BIND（既定 `127.0.0.1:18787`）。port が使用中なら run.sh がその場で止まる。どの画面がどの URL かは `docs/screens.md`。",
+    "画面を開くと合言葉のログインが出る（`.env` の `WEB_PASSWORD`。`API_TOKEN` とは別の値）。読む・作り直すのは画面の合言葉でログインして（`tools/web-login.sh`）。API の合言葉は送るだけ。",
+    "スマホ・端末から届かせるなら `https://<手元の網のホスト名>:<port>`（`tailscale serve` の HTTPS。手順は `docs/network.md`）（`.env` の `ALLOWED_HOSTS`） ——  **IP ではなくホスト名**（`tailscale serve` はホスト名で振り分けるので、IP 宛は tailscale 自身が 404 を返す。実測 2026-09-16: 収集アプリが `error=server_404` を出し続けた）。",
+    "確認に使う 1 行（手順書の問いが「手順書の…を叩く」と書いているもの）—— 作り直し: `cookie=\"$(tools/web-login.sh http://127.0.0.1:18787)\"; curl -sS -H \"$cookie\" -H 'content-type: application/json' -X POST http://127.0.0.1:18787/stays/rebuild -d '{\"radius_m\":30}'`（戻すときは `100`。範囲外の値は 400 で、基準も滞在も変わらない）。 位置が変わっていないこと: `COMPOSE_PROJECT_NAME=ashiato-verify-20261208-1018 docker compose exec -T db psql -U ashiato -d ashiato -tAc \"select count(*), md5(string_agg(content_hash, ',' order by content_hash)) from core.event where logical_source='c01-location'\"`（作り直しの前後で同じ値）。",
+    "Android: `dist/verify-20261208-1018/app-debug.apk` を作った。エミュレータ emulator-5554 に入れた。接続先は `~/.gradle/gradle.properties` の `ashiato.baseUrl`（`collector-android/README.md`）。",
+    "時計のずれの測り直し（`c01-clock`）: DB 1 個（ashiato2-verify）の直近 7 日の合計は `retry` = 0 件 / `hourly` = 0 件。hourly が 0 件なので比は出ない（数えた DB に本物の端末の測定が届いていない。偽データの DB では判定できない）",
+    "この回の DB（project `ashiato-verify-20261208-1018`）は、確認を終えても消えずに残る（次の回は別の DB に立つ。本体で消した記録も、この DB からは消えない）。消すなら: `COMPOSE_PROJECT_NAME=ashiato-verify-20261208-1018 docker compose down -v`（この回に電話が送った記録も消える）。design D13・deep.md Q6。",
+    "成果物: `dist/verify-20261208-1018/`（ashiato-server / web / app-debug.apk / run.sh）。ソースは verify ブランチの head。",
+    "録画（AI が撮ったもの。合否はテストが決め、見やすさと承認は人間）: C:\\dev\\ashiato2-recordings\\20261208-102016-6015f04（全体 ok / 片付け ok） [▶ 操作盤で全部の動画を見る](/panel/rec/20261208-102016-6015f04/)"
+  ],
+  "questions": [
+    {
+      "id": "CH30-T13.1",
+      "topic": "CH30 13.1",
+      "kind": "check",
+      "question": "本番に入れた後、本人の携帯で撮った動画の原本が、モバイル通信のときも自宅の原本の置き場（撮影の年/月のフォルダ）に届き、端末のファイルと大きさが同じ。記録だけ送っていた過去の動画（実測 17 本）も Wi-Fi のときに届いている。稼働状況の画面の「原本の置き場」の欄に C: の空き・残り日数・動画の量が出る（依頼の完了のレベル「提供完了まで」。design の Migration Plan）",
+      "why": "CH30 の tasks.md「人間の確認待ち」。機械で代われない",
+      "context": "画面: S-1 稼働状況: `/#/coverage`（アドレスに `#/coverage` を足す。1 日の画面の上の「稼働状況」からも行ける）\n物理: device（本人の携帯と、本番の PC のサーバの間で、本物の動画とモバイル通信・Wi-Fi の切り替わりを通す。エミュレータの動画と偽の受け口では、本人の端末の置き場と本番の空きを再現できない）",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "手順どおりに確かめて、成り立った"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "成り立たなかった。補足に何が違ったかを書く"
+        },
+        {
+          "label": "確認できない（まだ）",
+          "detail": "実データや期日が要る。持ち越しの一覧に残る（見られるようになったら操作盤で「次の確認に入れる」）"
+        }
+      ]
+    },
+    {
+      "id": "CH30-T13.2",
+      "topic": "CH30 13.2",
+      "kind": "check",
+      "question": "入れてから 1 か月後に、稼働状況の画面の減り方（測った値）と年あたりの増え方を読み、年 100 GB の目安と比べる。本人が携帯から動画を消しても、自宅の置き場に原本が残っている（依頼の「価値の確認」）",
+      "why": "CH30 の tasks.md「人間の確認待ち」。機械で代われない",
+      "context": "画面: S-1 稼働状況: `/#/coverage`（アドレスに `#/coverage` を足す。1 日の画面の上の「稼働状況」からも行ける）\n物理: realdata（本人の 1 か月分の撮影と本番のドライブの空きの実測で、試験の材料では作れない）",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "手順どおりに確かめて、成り立った"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "成り立たなかった。補足に何が違ったかを書く"
+        },
+        {
+          "label": "確認できない（まだ）",
+          "detail": "実データや期日が要る。持ち越しの一覧に残る（見られるようになったら操作盤で「次の確認に入れる」）"
+        }
+      ]
+    },
+    {
+      "id": "CH30-PD5",
+      "topic": "CH30 仮D5",
+      "kind": "check",
+      "question": "CH30 の仮の決定 D5: 原本の置き場の空きが下限を割る間、拒否した原本を携帯がどう扱うか →「503 storage_low で拒否し、携帯は何日続いても送り待ちの印を消さず、原本の欠けにもしない（409 record_missing の 7 日で諦める扱いに乗せない）」のままでよいか",
+      "why": "深掘りで止めずに、失わない側を仮に選んで進めた決定。覆すならここで",
+      "context": "画面: S-1 稼働状況: `/#/coverage`（アドレスに `#/coverage` を足す。1 日の画面の上の「稼働状況」からも行ける）\n失わない理由: 空きが戻れば今の送り直しの仕組みで原本が届く。記録・生存信号の受け取りは止めない（失わない側の費用: 拒否している間に本人が携帯から消した原本は戻らない（uncaptured）。断った回数と断り始めた時刻は読み出しとログに残る）\n乗っている決定: D1\n出所: review/spec.md#R3",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "仮のままでいい"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "変える。補足にどう変えるかを書く"
+        }
+      ]
+    },
+    {
+      "id": "CH30-PD18",
+      "topic": "CH30 仮D18",
+      "kind": "check",
+      "question": "CH30 の仮の決定 D18: 収集アプリの資格情報に、送れない動画の撮影日時・大きさ・長さの一覧とソースごとの量を返すか →「収集アプリの資格情報には一覧とソースごとの量を返さない（件数・レベル・空き・残り日数は返す）。画面のログインには全部返す」のままでよいか",
+      "why": "深掘りで止めずに、失わない側を仮に選んで進めた決定。覆すならここで",
+      "context": "画面: S-1 稼働状況: `/#/coverage`（アドレスに `#/coverage` を足す。1 日の画面の上の「稼働状況」からも行ける）\n失わない理由: 携帯が読む欄（レベル・空き・残り日数・件数）は変えないので通知は同じ。画面は今どおり全部読める。絞る側は何も外へ出さない（失わない側の費用: 携帯がのちに一覧を出したくなったら、その欄だけを開き直す（サーバの 1 か所））\n乗っている決定: D11\n出所: review/code.md#R7",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "仮のままでいい"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "変える。補足にどう変えるかを書く"
+        }
+      ]
+    },
+    {
+      "id": "CH30-PD19",
+      "topic": "CH30 仮D19",
+      "kind": "check",
+      "question": "CH30 の仮の決定 D19: 送れない大きい動画の件数を、サーバの件数と手元の本数からどう決めるか（第 4 回 Q7 の「サーバの件数が読めたら合わせる」の数え方） →「サーバが最後に返した件数に、まだサーバの件数で読めていない手元の本数（送り待ちの 1 GiB 超えの動画の行・未送信の too_large の動画の欠けの報告・受け取られた後まだサーバの件数を読めていない報告）を足す」のままでよいか",
+      "why": "深掘りで止めずに、失わない側を仮に選んで進めた決定。覆すならここで",
+      "context": "画面: S-1 稼働状況: `/#/coverage`（アドレスに `#/coverage` を足す。1 日の画面の上の「稼働状況」からも行ける）\n前の本人の答え Q7 と同じ向き\n乗っている決定: D16\n出所: deep.md#Q7",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "仮のままでいい"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "変える。補足にどう変えるかを書く"
+        }
+      ]
+    },
+    {
+      "id": "CH30-AQ5",
+      "topic": "CH30 答えで直した Q5",
+      "kind": "check",
+      "question": "CH30 の Q5「送れない大きい動画の通知を、いつ出すか（D16 を返した）」を推奨と違う答えにした。直した後の振る舞いでよいか",
+      "why": "GO 資料は推奨で書いた形で読んだ。違う答えに合わせて AI が直した仕様は、GO 資料では読み直していない",
+      "context": "画面: S-1 稼働状況: `/#/coverage`（アドレスに `#/coverage` を足す。1 日の画面の上の「稼働状況」からも行ける）\n出所: ch30-store-video-originals/deep.md の Q5・review/answers.md",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "直した形でいい"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "変える。補足にどう変えるかを書く"
+        }
+      ]
+    },
+    {
+      "id": "CH30-AQ6",
+      "topic": "CH30 答えで直した Q6",
+      "kind": "check",
+      "question": "CH30 の Q6「CH30 と CH33 のどちらを先に入れるか（D17 を返した）」を推奨と違う答えにした。直した後の振る舞いでよいか",
+      "why": "GO 資料は推奨で書いた形で読んだ。違う答えに合わせて AI が直した仕様は、GO 資料では読み直していない",
+      "context": "画面: S-1 稼働状況: `/#/coverage`（アドレスに `#/coverage` を足す。1 日の画面の上の「稼働状況」からも行ける）\n出所: ch30-store-video-originals/deep.md の Q6・review/answers.md",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "直した形でいい"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "変える。補足にどう変えるかを書く"
+        }
+      ]
+    },
+    {
+      "id": "CH30-F",
+      "topic": "CH30 違和感",
+      "kind": "check",
+      "question": "CH30「動画の原本も自宅の原本の置き場に保存し、量を見張る」の仕様書（下）と、触った画面と動きに、違和感は無かったか（あれば補足に「何が・どこで」）",
+      "why": "正しさは機械のテストが持つ。人間にしか分からないのは「使ってみてどうか」と、merge する仕様が分かるかだけ",
+      "context": "画面: S-1 稼働状況: `/#/coverage`（アドレスに `#/coverage` を足す。1 日の画面の上の「稼働状況」からも行ける）\n合意したときから変わった仕様: design.md / go.json / proposal.md / specs/data-durability/spec.md / specs/device-collection/spec.md / tasks.md\n仕様書の要点がいまの仕様とずれている（11 件。例: GO の要点が決定を落としている —— 本人の答え（Q）・聞かずに決めた既定（C）・仮の決定（D（仮））は全部どこかの点（機能・未解決・AI に任せた細部）の refs に出す: Q7 D18 D19）\n録画 ▶ CH30-web-media-storage（AI の実行結果。人間の承認ではない）: 全体 ok / テスト passed / 録画 recorded / 再生 playable。動画: [▶ 動画を開く](/panel/rec/20261208-102016-6015f04/CH30-web-media-storage/video.webm)（C:\\dev\\ashiato2-recordings\\20261208-102016-6015f04\\scenarios\\CH30-web-media-storage\\video.webm）\n録画 ▶ CH30-android-storage-notices（AI の実行結果。人間の承認ではない）: 全体 ok / テスト passed / 録画 recorded / 再生 playable。動画: [▶ 動画を開く](/panel/rec/20261208-102016-6015f04/CH30-android-storage-notices/video.mp4)（C:\\dev\\ashiato2-recordings\\20261208-102016-6015f04\\scenarios\\CH30-android-storage-notices\\video.mp4）",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "違和感なし"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "違和感あり。補足に何が・どこで"
+        }
+      ],
+      "doc": "docs/briefs/verify-20261208-1018/CH30-spec.html"
+    }
+  ]
+}

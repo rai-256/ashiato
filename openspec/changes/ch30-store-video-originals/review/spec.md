@@ -199,3 +199,89 @@ D12（空ける余地は作らない）は、本人が挙げた 3 種（一時�
 - `st31-offsite-encrypted-copy`（`origin/docs/st31-upstream`）の data-durability: ADDED だけで、CH30 が REMOVED にした「取った後に余白が残らないときは取らない」を名指していない。Scenario（:409）は「余白の分」と書いていて、余白の値に依らない。どちらの順で入っても意味は変わらない（独立）
 - `st45-satellite-read-gate`（`origin/docs/st45-upstream`）: 「衛星の資格情報では、まだどの口も通らない」は router の全部の口を衛星で呼んで 403 を見る。CH30 の `GET /media/storage` は `authorize` で 403 を返すので、そのまま通る。内部の API の契約（`docs/openapi.json`）と経路の突き合わせ（:472）にも、CH30 は契約を作り直すことで合う（独立）
 - `ch21-trial-use-before-verify`: distribution・verify-environment だけで、重なりは無い
+
+## 第 4 回の答え（Q7）の後の検査（2026-12-07）
+
+- `openspec validate ch30-store-video-originals --strict` → valid
+- `python3 scripts/check_chain.py .` → `chain: OK (0 件 / 未回収 0 件 / warn 1 件)`（warn は FR-109 で CH30 と無関係）
+- `python3 scripts/check_scenarios.py . ch30-store-video-originals` → FAIL。担保なし 4 件。どれも Q7 で足した Scenario（device-collection 1・data-durability 3）で、Task 14.1 が名指している（未実装なので当然）
+- `python3 scripts/review_triage.py . ch30-store-video-originals` → FAIL 13 件。どれも code.md の処置に re-review の判定が無いもの（settle_review が書く。spec の写しとは無関係）
+- `python3 scripts/spec_overlap.py candidates . ch30-store-video-originals` → 1 件（ch33 / 画像の原本は写しを作らず…）。前回の観点 7 の判定（独立）から変わる差分は無い（Q7 の差分は動画の送りの Requirement と通知の Requirement で、その Requirement を触っていない）
+- `python3 scripts/provisional.py check openspec/changes/ch30-store-video-originals` → D18・D19 に provisional-review が無い（グラフの後の段が書く）
+- `python3 scripts/wording.py <change>/specs/*/spec.md <change>/design.md` → 出力なし（R25 は読んで拾った）
+- 本人の補足「サーバと画面は変えない」: `git diff HEAD --stat` は文書 7 ファイルだけ。`GET /media/storage` と画面の Requirement・Scenario は変わっていない
+
+## R22. D19（仮）の和は、報告が受け取られた後にサーバの件数を読めないまま圏外に戻ると、圏外で撮った次の動画で鳴らない。D19 の「失うものが無い」は成り立たない
+- 成果物: openspec/changes/ch30-store-video-originals/design.md
+- 根拠: design.md:241-243・data-durability spec.md:326 と :333（届かない・失敗のときは保存したサーバの件数を変えない）。次の順で失う: (1) 圏外で動画 A（1 GiB 超え）を撮り、手元の 1 本で鳴る（最後に鳴らした件数 1、保存したサーバの件数 0）。(2) 届いて A の欠けの報告が受け取られ、手元の本数から外れる。直後の読みが失敗する（つながってすぐ切れた）。保存したサーバの件数は 0 のまま。(3) また圏外で動画 B を撮る。手元の契機で和 = 0 + 1 = 1 で、最後に鳴らした件数 1 を超えないので音は鳴らず、文面も「1 本」のまま（実際は 2 本）。圏外の間は読み出しが無いので、B は Q7 が防ごうとした「圏外の間に気づけず消すと戻らない」（uncaptured）に入る。D19 は一時的な少なさを「直後の読みで戻る」としているが、その読みが失敗したときの受け皿の 6 時間ごとの読みも圏外では走らない
+- kind: technical
+- 提案: 失わない側は安く範囲内（反転条件に書いた「受け取られた報告の本数を、次にサーバの件数を読むまで手元に残して数える」。`SharedPreferences` の数 1 つ）なので、反転条件を待たずに本文にする。D19 の「失わない側」の文を直し、data-durability に Scenario「欠けの報告が受け取られた後にサーバの件数を読めないまま、届かない間に撮った分でも鳴る」を足し、Task 14.1 の試験と数えの下限（15 → 16）に入れる
+- 処置: fixed D19 仮 —— 受け取られた後まだサーバの件数を読めていない報告の本数を手元の本数に足して保存し、読めたら 0 に戻す形を本文にした（反転条件は入れ直しの直後の多めの数えに替えた）。data-durability に Scenario「欠けの報告が受け取られた後にサーバの件数を読めないまま、届かない間に撮った分でも鳴る」を足し、Task 14.1 の試験と数えの下限（17）に入れた
+
+## R23. 「サーバが返した件数を起動し直しても保存する」が本文にしか無く、Scenario が無い。記憶にだけ持つ実装でも全部緑になり、起動し直した後の圏外の分で鳴らない
+- 成果物: openspec/changes/ch30-store-video-originals/specs/data-durability/spec.md
+- 根拠: spec.md:326 の「サーバが返した件数を収集アプリを起動し直しても保存させる」。起動し直しの Scenario（「収集アプリを起動し直しても同じ件数では鳴らない」）は最後に鳴らした件数だけを見る。Task 14.1 の「サーバにすでに送れない動画がある端末でも…」の試験は「保存したサーバの件数 2・最後に鳴らした件数 2」から始めると書くだけで、起動し直しを通さない。サーバの件数を記憶にだけ持つと、サーバに 2 本ある端末（最後に鳴らした件数 2 は保存されている）が起動し直した後に圏外で 1 本撮ると、和 = 0 + 1 = 1 で鳴らない（携帯の再起動は圏外の旅行中にも起きる）
+- kind: technical
+- 提案: Scenario「収集アプリを起動し直した後でも、届かない間に撮った分で鳴る」（GIVEN サーバが最後に返した件数 2 で 2 本鳴らした端末を起動し直し、届かない / WHEN 1 GiB 超えの動画を 1 本積む / THEN 3 本の文面で音が鳴る）を足し、Task 14.1 に印と数えの下限を足す
+- 処置: fixed 14.1 —— Scenario「収集アプリを起動し直した後でも、届かない間に撮った分で鳴る」を足し、条項に受け取られた後に読めていない本数の保存も書いた。Task 14.1 に印と下限（17 本）を足した
+
+## R24. 手元の契機（走査の直後）の試験が `Ch30UnsavedVideoNoticeTest` の偽の問い合わせの上にだけあり、携帯の読み手の走査から決め方までのつなぎ（`MediaScanner`・`LocationService` の組み立て）を通さない
+- 成果物: openspec/changes/ch30-store-video-originals/tasks.md
+- 根拠: tasks.md 14.1 の試験の項は、Scenario「自宅のサーバに届かない間に 1 GiB を超える動画を撮ると…」「サーバにすでに送れない動画がある端末でも…」を `Ch30UnsavedVideoNoticeTest.kt`（Robolectric・偽の問い合わせ）に置き、assert は「偽の問い合わせが 0 回で、音つきの通知が 1 通」。両 Scenario の WHEN は「携帯の読み手がそれを原本の送り待ちに積む」だが、試験が手元の件数で `decide` を直に呼ぶだけでも緑になる。直す対象に `MediaScanner.kt` と `LocationService.kt`（組み立て）があるのに、走査から通知までを通す試験の名指しが無い。Q7 の発端の code.md R2 も、個々の部品は正しく順と契機のつなぎが欠けていたもの
+- kind: technical
+- 提案: 14.1 の 2 本の試験は、1 GiB 超えの動画の行を返す偽の一覧で `MediaScanner.scan` を走らせ（既存の `MediaScannerTest.kt` の形）、組み立てと同じ契機で通知が決まることを assert すると書く。または組み立てを通す試験を 1 本名指す
+- 処置: fixed 14.1 —— 手元の契機の試験は偽の一覧で `MediaScanner.scan` を走らせ、`LocationService` と同じつなぎ方を通って通知が決まることを assert し、`decide` を直に呼ぶだけの試験にしないと書いた
+
+## R25. 新しく書いた Scenario と design の「携帯の読み手」は、ふつうの言い方でない（観点 8）
+- 成果物: openspec/changes/ch30-store-video-originals/specs/data-durability/spec.md
+- 根拠: data-durability spec.md:342-352 の Scenario 2 本の WHEN「携帯の読み手がそれを原本の送り待ちに積む」、design.md:76・D16「携帯の読み手（`MediaScanner`）」。正典の device-collection には「読み手」も `MediaScanner` の呼び名も無く（`grep 読み手 openspec/specs/device-collection/spec.md` が 0 件）、この change の HEAD にも無かった。正典の他の「読み手」は「JSON の読み手」「設定の秘密の読み手」のような読む道具で、写真・動画の一覧を走査する部品と読める根拠が無い
+- kind: technical
+- 提案: 「収集アプリが写真と動画の一覧を走査し、その動画を原本の送り待ちに積む」のように、何をする部品かで書く（低）
+- 処置: fixed specs/data-durability/spec.md —— 「携帯の読み手」を「収集アプリが写真と動画の一覧を走査し」に直した（design D16・tasks 14.1 も）
+
+## R22〜R25 の直しの確かめ（2026-12-07）
+
+- R22: 解けた。D19 の手元の本数に「受け取られた後まだサーバの件数を読めていない報告」が入り（design.md:240）、条項（data-durability の和の条項）と Scenario「欠けの報告が受け取られた後にサーバの件数を読めないまま、届かない間に撮った分でも鳴る」、Task 14.1 の試験がある。R22 の順（1 本鳴らす → 報告が受け取られ直後の読みが失敗 → 圏外で 1 本）は 0 + 1 + 1 = 2 > 1 で鳴る。ただし 0 に戻す時の取り違えが残る（R26）
+- R23: 解けた。条項が両方の数の保存を言い、Scenario「収集アプリを起動し直した後でも…」と 14.1 の試験（保存した状態を残して組み立てを作り直す）がある
+- R24: 解けた。14.1 が `MediaScanner.scan` から組み立てを通すことを assert し、`decide` を直に呼ぶだけの試験にしないと書いた。`TooLargeVideoReportListener` は実在する（StoragePoller.kt:131）
+- R25: spec・tasks では解けた。design に 1 か所残る（R28）
+- 数え: data-durability の通知の Scenario は 17 本（spec と tasks.md:14 が合う）。14.1 の下限 17 は 8.2 の 12 + 新しい 5
+
+## R26. 「受け取られた後に読めていない本数」を、読めたときに 0 に戻すと、受け取りより前に送った読みで、受け取った報告を数えから落とす
+- 成果物: openspec/changes/ch30-store-video-originals/design.md
+- 根拠: design.md:240「`GET /media/storage` が読めたとき（サーバの件数を書き換えるとき）に 0 に戻す」・tasks.md 14.1 同じ。報告の受け取りは送信の側（`TooLargeVideoReportListener.accepted`。StoragePoller.kt:131。LocationService.kt:1174 で `missingSender.listener`）で数え、読みは `StoragePoller` の executor で走る別の流れなので、6 時間ごとの読みが受け取りより前にサーバで答えられ、受け取りの後に戻ってきて 0 に戻すことがある。そのときサーバの件数はその報告を含まないので、和は 1 本少ない。続く直後の読み（同じ executor で後に積まれる）が通れば戻るが、それも失敗したまま圏外に戻ると R22 と同じ順で次の動画が鳴らない。狭い窓だが、失わない側は安い
+- kind: technical
+- 提案: 読みを送る時点の本数を控え、読めたらその控えの分だけ引く（0 に戻さない）と D19 と 14.1 に書く。試験は「読みの途中で報告が受け取られても、読めた後の件数が減らない」を 14.1 に足す（Scenario にするなら数えも直す）
+- 処置: fixed D19 仮 —— 読めたときは問い合わせを送る時点で控えた本数だけを引く形に直した（design D19・tasks 14.1 に、送った後・応答の前に受け取られた報告が落ちないことの assert を足した）
+
+## R27. D19 の反転条件「入れ直しの後の最初のサーバの読みまで手元の行を数えない」は失う側で、そのことが書かれていない
+- 成果物: openspec/changes/ch30-store-video-originals/design.md
+- 根拠: design.md の D19 の反転条件。入れ直しの後に自宅のサーバに届かないまま（旅行中の入れ直しなど）1 GiB 超えの動画を撮ると、最初のサーバの読みまで数えないので鳴らず、Q7 が防いだ「圏外の間に気づけず消すと戻らない」（uncaptured）に戻る。D19 の「失わない側」の項は今の選択についてだけ書き、反転した先の代償を書いていない。確認バッチで本人が「多めに出る」を違和感と言えば、失う側へ黙って移る
+- kind: technical
+- 提案: 反転条件に代償（入れ直しの後に届かない間に撮った分は、最初の読みまで鳴らない）を書き足す。または失わない形の反転（入れ直しの後の最初の読みまでは、サーバの件数を 0 とみなしたまま手元を数え、読めたら和を取り直す。今の形と同じで、多めに出る分は文面の差し替えで戻る）に替える
+- 処置: fixed D19 仮 —— 反転条件を失わない形（数え方は変えずに、多めに出うることを文面に添える）に替え、手元の行を数えない形を取らない理由を書いた
+
+## R28. design D16 の「それでも残る遅れ」に「今の読み手の契機」が残っている（R25 の残り。観点 8）
+- 成果物: openspec/changes/ch30-store-video-originals/design.md
+- 根拠: design.md:215「今の読み手の契機のまま」。R25 の処置で spec・tasks・D16 の他の箇所は「収集アプリの走査」に直ったが、ここだけ残っている（`grep -n 読み手` が 1 件）
+- kind: technical
+- 提案: 「今の走査の契機のまま」に直す（低）
+- 処置: fixed D16 —— 「今の読み手の契機のまま」を「今の走査の契機のまま」に直した
+
+## R26〜R28 の直しの確かめ（2026-12-07）
+
+- R26: 解けた。design.md:240 と tasks.md 14.1 が「問い合わせを送る時点で控えた本数だけを引く（送った後に受け取られた分は残す）」になった。送った後・応答の前に受け取られた報告は残るので落ちない（サーバの応答が既にそれを含んでいた場合は 1 本多めに出るが、次の読みで戻り、記録は失わない）。spec の条項は「受け取られた後にまだサーバの件数を読めていない同じ報告」で、控えの仕方は実装の細部として design に置いてよい
+- R27: 解けた。反転条件は数え方を変えずに文面に添える形になり、手元の行を数えない形を取らない理由（入れ直しの後に届かないまま撮った分で鳴らない）が書かれた
+- R28: 解けた。`grep -n 読み手` は change の specs・design・tasks で 0 件
+
+## R29. R26 の「送った後・応答の前に受け取られた報告が数えから落ちない」の assert が、どの試験に置くかも数えも決まっておらず、無くても 14.1 の検証が全部通る
+- 成果物: openspec/changes/ch30-store-video-originals/tasks.md
+- 根拠: tasks.md:151 の括弧書き「試験: 問い合わせを送った後・応答の前に報告が受け取られても、その本数が数えから落ちないことを assert する」。置くファイルも、どの `// Scenario:` の試験に足すかも名指しが無く、14.1 の検証の下限（`Ch30UnsavedVideoNoticeTest` の 17 本）は Scenario 5 本 + 8.2 の 12 本で埋まる。0 に戻す実装（R26 の前の形）のままでも、検証コマンドは全部 rc=0 になる
+- kind: technical
+- 提案: assert を `Ch30UnsavedVideoNoticeTest.kt` の `// Scenario: 欠けの報告が受け取られた後にサーバの件数を読めないまま、届かない間に撮った分でも鳴る` の試験に足すと名指すか、別の試験として下限を 18 に上げる（低）
+- 処置: fixed 14.1 —— 送った後・応答の前に受け取られた報告が数えから落ちないことを、印を持たない別の試験として名指し、Ch30UnsavedVideoNoticeTest の下限を 18 本に上げた
+
+## R29 の直しの確かめ（2026-12-07）
+
+- R29: 解けた。tasks.md 14.1 が `Ch30UnsavedVideoNoticeTest` に印を持たない試験を 1 本名指し（偽の問い合わせを送った後・応答の前に報告が受け取られ、応答がそれを含まないとき、受け取られた後に読めていない本数が 1 のまま残ることを assert）、下限を 18（8.2 の 12 + Scenario 5 + この 1）に上げた。0 に戻す実装ではこの試験が落ちる
+- 新しい指摘: なし
