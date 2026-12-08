@@ -194,7 +194,8 @@ fn launch_collector(
 }
 
 /// 定期起動が何もしない場合（D11）か。設定を読む・ログを作る前に、書き込みを伴わない読みで見る。
-/// 台本・置き場を読めないときは何もしない側に倒さず、通常の起動へ進める（そちらが理由を出す。R37）。
+/// 台本・置き場を読めないときは何もしない側に倒さず、通常の起動へ進める（R37）。台本を読めないときは
+/// 設定の読みが同じ理由で落ちてログを作る前に終わり、理由は stderr だけに出る（定期起動では見えない。R46）。
 fn scheduled_is_idle(args: &[String], channel: ashiato_build_stamp::Channel) -> bool {
     use c02::schedule::{scheduled_idle, Idle};
     let Some((dir, idle)) = scheduled_idle(

@@ -264,7 +264,8 @@ soak_collector_pid() {
       # 起こした側が終わるまでの移りと消えは数えない
       window_ids="$ids"
       if [[ -n "$pid" ]]; then
-        (( phase == 2 )) && after_restart=1
+        # 起こし直しの窓の中で番号が現れたら、@restart の入れ替わりはそこで使った（窓の後の入れ替わりは数える。review/code.md R47）
+        (( phase == 2 )) && { after_restart=1; restart_used=1; }
         gone=0
         previous="$pid"
       fi
@@ -918,6 +919,9 @@ soak_self_test() {
   cp -Rp "$work/collector-launcher" "$work/collector-launcher-2"; printf '2\n' >"$work/collector-launcher-2/collector-launch-2.status"; touch -d '2026-11-20T00:03:08.000Z' "$work/collector-launcher-2/collector-launch-2.status"
   printf '%s\n' '2026-11-20T00:00:15.000Z|99' '2026-11-20T00:00:20.000Z|@stop' '2026-11-20T00:00:25.000Z|' '2026-11-20T00:03:00.000Z|@restart' '2026-11-20T00:03:05.000Z|100' '2026-11-20T00:03:06.000Z|100 102' '2026-11-20T00:03:07.000Z|102' '2026-11-20T00:03:50.000Z|102' >"$work/collector-launcher-2/collector.pid"
   expect_pass "$work/collector-launcher-2" "collector pid changes=0"
+  # 窓の中で現れた番号が、窓の後に 1 回入れ替わるのは数える（@restart の入れ替わりは窓の中で使った。review/code.md R47）
+  cp -Rp "$work/collector-launcher-2" "$work/collector-launcher-2-swap"; printf '2026-11-20T00:03:55.000Z|103\n' >>"$work/collector-launcher-2-swap/collector.pid"
+  expect_fail "$work/collector-launcher-2-swap" "PID が消えた"
   # Scenario: 定期起動からすぐ終わるプロセスが読みに混ざっても、終わったと数えない
   cp -R "$base" "$work/collector-scheduled"
   printf '%s\n' '2026-11-20T00:00:15.000Z|99' '2026-11-20T00:00:20.000Z|@stop' '2026-11-20T00:00:25.000Z|' '2026-11-20T00:03:00.000Z|@restart' '2026-11-20T00:03:05.000Z|100' '2026-11-20T00:03:20.000Z|200 100' '2026-11-20T00:03:25.000Z|100 300' '2026-11-20T00:03:35.000Z|100' '2026-11-20T00:03:50.000Z|100' >"$work/collector-scheduled/collector.pid"

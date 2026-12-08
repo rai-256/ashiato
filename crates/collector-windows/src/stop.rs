@@ -218,6 +218,11 @@ pub fn run_stop_observing(
         }
         return Err(error);
     }
+    // 頼みを書いた時刻（ファイルの時刻）。正しく止めた印がこれより後に書かれていれば、今の回が止まって書いた印
+    // （収集はロックを取ってから立ち上げの終わりまで前の回の印を残しているので、あるだけでは今の回と言えない。R49）
+    let requested_at = std::fs::metadata(path(state_dir, REQUEST))
+        .and_then(|m| m.modified())
+        .ok();
     let poll = Duration::from_millis(50)
         .min(wait / 4)
         .max(Duration::from_millis(1));
@@ -226,26 +231,29 @@ pub fn run_stop_observing(
         // 締め切りでは頼みを**先に**消してから、止まったかを最後にもう一度見る。見てから消すまでの間に
         // 収集が頼みを受けて止まっても「止まりませんでした」にせず、自分が書いた印も消さない（review/code.md R33）
         let deadline = waited >= wait;
-        if deadline {
-            let _ = std::fs::remove_file(path(state_dir, REQUEST));
-        }
+        // 締め切りで頼みが既に無ければ、収集は頼みを受けて止まる途中（`rt.stop()` の中の送信は最長およそ 30 秒。R44）
+        let accepted = deadline
+            && matches!(
+                std::fs::remove_file(path(state_dir, REQUEST)),
+                Err(ref e) if e.kind() == std::io::ErrorKind::NotFound
+            );
         let observed = observe(state_dir);
         if observed != Observed::Running {
             let _ = std::fs::remove_file(&ack);
-            // ロックが外れただけのときは頼みを残す: ロックを待っていた起動（頼みより前に起動した）が
-            // 立ち上げの後に受けて止まる。後から起動したものは自分より前の頼みとして消す
+            // 締め切りの回を除き、ロックが外れただけのときは頼みを残す: ロックを待っていた起動（頼みより前に
+            // 起動した）が立ち上げの後に受けて止まる。後から起動したものは自分より前の頼みとして消す（R48）
             // 待つ間に手での起動が印を消していても、止めたことを残す
             write_stopped_by_user(state_dir, STOPPED_TEXT)?;
-            // 応答が無く、正しく止めた印も無ければ、頼みで止まったのでなく落ちていた（R42）。
-            // 収集のプロセスは起動のたびに `clean-stop.txt` を読んで消すので、あれば今の回が止まって書いた印
-            if observed == Observed::Gone && !crate::marker::Marker::new(state_dir).has_clean_stop()
-            {
+            // 応答が無く、頼みより後に書かれた正しく止めた印も無ければ、頼みで止まったのでなく落ちていた（R42・R49）
+            if observed == Observed::Gone && !clean_stop_written_since(state_dir, requested_at) {
                 return Ok(StopOutcome::EndedWithoutStopping);
             }
             return Ok(StopOutcome::Stopped);
         }
         if deadline {
-            if !had_mark {
+            // 収集が頼みを受けて止まる途中なら、わざと止めた印は消さない: 収集はこの後に止まり、
+            // 印が無いと定期起動が 10 分以内に起こし直す（R44）。窓の文と終了コードは spec どおり「止まりませんでした」
+            if !had_mark && !accepted {
                 let _ = clear_stopped_by_user(state_dir); // 消せなければログに残る
             }
             return Ok(StopOutcome::NotStopped);
@@ -253,4 +261,16 @@ pub fn run_stop_observing(
         env.sleep(poll);
         waited += poll;
     }
+}
+
+/// 正しく止めた印 `clean-stop.txt` が、頼みを書いた時刻より後（同時を含む）に書かれたか。
+/// 頼みの時刻を読めなかったときは、印があるかだけを見る。
+fn clean_stop_written_since(state_dir: &Path, requested_at: Option<std::time::SystemTime>) -> bool {
+    let marker = crate::marker::Marker::new(state_dir);
+    let Some(requested_at) = requested_at else {
+        return marker.has_clean_stop();
+    };
+    marker
+        .clean_stop_modified()
+        .is_some_and(|written| written >= requested_at)
 }

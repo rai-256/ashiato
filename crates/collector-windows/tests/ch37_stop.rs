@@ -303,6 +303,7 @@ fn ch37_stop_that_stops_right_at_the_deadline_reports_stopped() {
 
 #[test]
 fn ch37_stop_tells_apart_a_collector_that_had_ended_without_stopping() {
+    // Scenario: stop の前に終わっていた収集アプリは、止めたと出さない
     // 応答が無いままロックが外れ、正しく止めた印も無い: 頼みと無関係に落ちていた（review/code.md R42）。
     // 止めたかった意図には合うので印は残して 0 で終わるが、窓には「止めました」と出さない
     let dir = tempfile::tempdir().unwrap();
@@ -322,12 +323,10 @@ fn ch37_stop_tells_apart_a_collector_that_had_ended_without_stopping() {
     t.join().unwrap();
     assert_eq!(outcome, StopOutcome::EndedWithoutStopping);
     assert_eq!(outcome.exit_code(), 0);
-    assert!(
-        !outcome.message().starts_with("止めました"),
-        "{}",
-        outcome.message()
+    assert_eq!(
+        outcome.message(),
+        "収集アプリは止める前に終わっていました（正しく止めた印がありません）。次に手で起動するまで、定期起動からは起こしません"
     );
-    assert!(outcome.message().contains("定期起動からは起こしません"));
     assert!(dir.path().join(STOPPED_BY_USER).exists());
 }
 
@@ -343,4 +342,58 @@ fn ch37_clearing_the_stop_mark_reports_a_failure_other_than_absence() {
     // 同じ名前のフォルダは remove_file で消せない
     std::fs::create_dir(dir.path().join(STOPPED_BY_USER)).unwrap();
     assert!(!clear_stopped_by_user(dir.path()));
+}
+
+#[test]
+fn ch37_stop_keeps_the_mark_when_the_collector_took_the_request_but_is_still_stopping() {
+    // 締め切りに収集が頼みを受けて止まる途中（`rt.stop()` の中の送信）なら、窓は spec どおり「止まりませんでした」・1 だが、
+    // わざと止めた印は消さない。収集はこの後に止まり、印が無いと定期起動が起こし直す（review/code.md R44）
+    let dir = tempfile::tempdir().unwrap();
+    let _lock = try_acquire_lock(dir.path()).unwrap().unwrap();
+    let request = dir.path().join(REQUEST);
+    let mut observe = |_: &Path| {
+        // 収集が頼みを受けて消したが、まだ止まっていない
+        let _ = std::fs::remove_file(&request);
+        Observed::Running
+    };
+    let outcome = run_stop_observing(
+        dir.path(),
+        Duration::from_millis(200),
+        &SystemEnv,
+        &mut observe,
+    )
+    .unwrap();
+    assert_eq!(outcome, StopOutcome::NotStopped);
+    assert_eq!(outcome.exit_code(), 1);
+    assert!(dir.path().join(STOPPED_BY_USER).exists());
+    assert!(!dir.path().join(REQUEST).exists());
+}
+
+#[test]
+fn ch37_stop_does_not_read_an_earlier_clean_stop_mark_as_this_one() {
+    // 前の回の正しく止めた印が残ったまま、収集が頼みを受けずに落ちた: 今の回の印と読まない（review/code.md R49）
+    let dir = tempfile::tempdir().unwrap();
+    Marker::new(dir.path()).mark_clean_stop().unwrap();
+    let earlier = std::time::SystemTime::now() - Duration::from_secs(3600);
+    std::fs::File::options()
+        .write(true)
+        .open(dir.path().join("clean-stop.txt"))
+        .unwrap()
+        .set_modified(earlier)
+        .unwrap();
+    let lock = try_acquire_lock(dir.path()).unwrap().unwrap();
+    let t = {
+        let dir = dir.path().to_owned();
+        std::thread::spawn(move || loop {
+            if dir.join(REQUEST).exists() {
+                drop(lock); // 頼みを受けずに落ちる
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        })
+    };
+    let outcome = run_stop(dir.path(), Duration::from_secs(10), &SystemEnv).unwrap();
+    t.join().unwrap();
+    assert_eq!(outcome, StopOutcome::EndedWithoutStopping);
+    assert!(dir.path().join(STOPPED_BY_USER).exists());
 }

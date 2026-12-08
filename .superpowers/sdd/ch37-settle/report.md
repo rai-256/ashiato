@@ -49,3 +49,19 @@
 - R42: 応答が無くロックが外れたとき、`Marker::has_clean_stop()` が無ければ `StopOutcome::EndedWithoutStopping`（文「収集アプリは止める前に終わっていました（正しく止めた印がありません）。次に手で起動するまで、定期起動からは起こしません」・rc 0・印は残す）。試験 `ch37_stop_tells_apart_a_collector_that_had_ended_without_stopping` を足し、R24 の試験 `ch37_stop_treats_a_released_lock_as_stopped_without_an_answer` は手放す前に clean-stop を書く形にした。design D7 に 1 文
 - R43: rejected（CI の collector-windows-runtime が PR で必ず走り、merge gate が待つ。この段で利用者の PC の Windows 側では走らせない）。変更なし
 - 走らせたもの: `scripts/quiet-run unit -- cargo test -p ashiato-collector-windows --test ch37_stop` rc=0（14 passed）／`cargo test -p ashiato-collector-windows` rc=0（合計 607 passed・FAILED 0）／`cargo clippy -p ashiato-collector-windows --all-targets -- -D warnings` rc=0／同 `--target x86_64-pc-windows-gnu` rc=0／`review_triage.py --no-verdict` rc=0
+
+## settle（final review 2 回目の R44〜R49）
+
+- R44（stop.rs）: 締め切りで頼みが既に無い（収集が受けて止まる途中）なら NotStopped・1 のまま、わざと止めた印は消さない。spec の「最長 30 秒」を守るため待ちは延ばさない。試験 `ch37_stop_keeps_the_mark_when_the_collector_took_the_request_but_is_still_stopping` を足した。`!accepted` を外すと FAILED を確認
+- R45（spec.md・design.md・ch37_stop.rs）: spec の stop の Requirement に IF の 1 文と Scenario「stop の前に終わっていた収集アプリは、止めたと出さない」を足し、試験に Scenario の印と窓の文の逐語の assert を付けた
+- R46（schedule.rs・main.rs）: 注釈だけ。台本を読めないときは設定の読みも落ち、理由は stderr だけ（定期起動では見えない）と書いた
+- R47（soak-install.sh）: 起こし直しの窓の中で番号が現れたら restart_used=1。自己試験 collector-launcher-2-swap を足した。直しを外すと `NG: self-test: fail case unexpectedly passed: …/collector-launcher-2-swap` を確認
+- R48（stop.rs）: 注釈を「締め切りの回を除き」に直した
+- R49（stop.rs・marker.rs）: clean-stop.txt の時刻が頼みのファイルの時刻以後のときだけ今の回の印と読む。試験 `ch37_stop_does_not_read_an_earlier_clean_stop_mark_as_this_one` を足した。時刻を見ない形に戻すと FAILED を確認
+
+走らせたもの:
+- `scripts/quiet-run cwtest -- cargo test -p ashiato-collector-windows` rc=0（lib 512・main 1・ch37_launch 19・ch37_launcher 12・ch37_runtime_floor 2・ch37_schedule 6・ch37_stop 16・st57 25・st58 16。runtime_windows は Linux で 0 本）
+- `cargo clippy -p ashiato-collector-windows --target x86_64-pc-windows-gnu --all-targets -- -D warnings` rc=0、`cargo fmt --check` 差分なし
+- `tools/release/soak-install.sh --self-test` → `OK: soak-install self-test`
+- `python3 scripts/check_scenarios.py . ch37-collector-restart-after-crash` → `scenarios: OK`
+- `python3 scripts/review_triage.py . ch37-collector-restart-after-crash --no-verdict` → `triage: OK`
