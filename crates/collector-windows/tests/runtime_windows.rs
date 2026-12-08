@@ -148,6 +148,8 @@ const IDLE_THRESHOLD: chrono::Duration = chrono::Duration::seconds(2);
 fn st54_side_by_side_autostart_and_aumid() {
     // Scenario: 同じ PC に並べると、正式版と開発版の自動起動の項目と差出人が両方残る
     let _g = desktop();
+    // `install` は見張りのタスクも登録する（CH35）。この試験の実行ファイルを指すものを残さない
+    let _tasks = WatchTasksCleanup::both();
     let tmp = tempfile::Builder::new()
         .prefix("ashiato-side-by-side-")
         .tempdir()
@@ -332,6 +334,7 @@ fn st56_dpapi_setup_has_no_plaintext_and_can_send() {
 #[test]
 fn st56_install_autostart_script_has_no_credentials() {
     let _desktop = desktop(); // 環境変数を書き換えるので、ほかの試験と重ねない
+    let _tasks = WatchTasksCleanup::both();
     let appdata = tempfile::tempdir().expect("appdata");
     let startup = appdata
         .path()
@@ -2125,4 +2128,454 @@ fn ch35_watch_probe_headless_task_runs_without_a_visible_window() {
         max, 0,
         "見張りのプロセスの木が見えるウィンドウを作った（design D8 の反転条件）:\n{rest}"
     );
+}
+
+/// 見張りのタスクを（正式版・開発版の両方）消す後始末。落ちても消す。
+struct WatchTasksCleanup(Vec<ashiato_build_stamp::Channel>);
+
+impl WatchTasksCleanup {
+    fn both() -> Self {
+        Self(vec![
+            ashiato_build_stamp::Channel::Official,
+            ashiato_build_stamp::Channel::Dev,
+        ])
+    }
+}
+
+impl Drop for WatchTasksCleanup {
+    fn drop(&mut self) {
+        for channel in &self.0 {
+            let (program, args) = ashiato_collector_windows::watch_task::delete_command(*channel);
+            let _ = Command::new(program).args(args).output();
+        }
+    }
+}
+
+// ===== CH35: 見張りのタスクと見張り（design D8（仮）・Task 9）=====
+
+const WATCH_DEVICE: &str = "pc-watch-win";
+const WATCH_TOKEN: &str = "token-for-test-0123456789";
+
+/// 試験用の設定の文字列（base64url・詰め物なし）。
+fn watch_setup_string(url: &str, token: &str) -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let json = serde_json::json!({ "url": url, "token": token }).to_string();
+    let mut out = String::new();
+    for chunk in json.as_bytes().chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |acc, (i, b)| acc | (u32::from(*b) << (16 - 8 * i)));
+        for i in 0..=chunk.len() {
+            out.push(char::from(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize]));
+        }
+    }
+    format!("ashiato-collector:1:{out}")
+}
+
+/// 見張りの試験の舞台。**本物のスタートアップの置き場**（タスクが走らせる見張りは試験の環境変数を継がず、
+/// 自動起動のスクリプトから置き場と端末識別子を読む）に台本を書くので、前の台本を控えて、終わりに戻す。
+/// 実行ファイルは一時フォルダに複製する（命令行に一時フォルダの名前が入り、窓を数える側が木を探せる。
+/// 実行ファイルを移す試験も同じ複製を使う）。
+struct WatchRig {
+    _desk: std::sync::MutexGuard<'static, ()>,
+    root: tempfile::TempDir,
+    exe: std::path::PathBuf,
+    channel: ashiato_build_stamp::Channel,
+    cfg: Config,
+    script: std::path::PathBuf,
+    previous_script: Option<Vec<u8>>,
+}
+
+impl WatchRig {
+    fn new() -> Self {
+        let desk = desktop();
+        let root = tempfile::Builder::new()
+            .prefix("ashiato-watch-win-")
+            .tempdir()
+            .unwrap();
+        let channel = ashiato_build_stamp::channel(env!("ASHIATO_VERSION"));
+        let exe = root
+            .path()
+            .join("bin")
+            .join("ashiato-collector-windows.exe");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::copy(env!("CARGO_BIN_EXE_ashiato-collector-windows"), &exe).unwrap();
+        let state = root.path().join("state");
+        let state_for_env = state.display().to_string();
+        let cfg = Config::from_sources(
+            &[],
+            |key| match key {
+                "ASHIATO_STATE_DIR" => Some(state_for_env.clone()),
+                "ASHIATO_DEVICE_ID" => Some(WATCH_DEVICE.to_string()),
+                _ => None,
+            },
+            None,
+            channel,
+        )
+        .unwrap();
+        let script = std::path::PathBuf::from(std::env::var("APPDATA").unwrap())
+            .join(r"Microsoft\Windows\Start Menu\Programs\Startup")
+            .join(autostart::entry_name(channel));
+        let previous_script = std::fs::read(&script).ok();
+        Self {
+            _desk: desk,
+            root,
+            exe,
+            channel,
+            cfg,
+            script,
+            previous_script,
+        }
+    }
+
+    fn task_name(&self) -> &'static str {
+        ashiato_collector_windows::watch_task::task_name(self.channel)
+    }
+
+    /// 複製した実行ファイルを `--install-autostart` で走らせる（`install` は `current_exe` を登録する）。
+    fn install_autostart(&self) {
+        let out = Command::new(&self.exe)
+            .arg("--install-autostart")
+            .env("ASHIATO_STATE_DIR", self.root.path().join("state"))
+            .env("ASHIATO_DEVICE_ID", WATCH_DEVICE)
+            .env_remove("ASHIATO_CONFIG_FROM_ENV")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "--install-autostart が失敗: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    fn configure(&self, url: &str) {
+        self.cfg
+            .save_setup_string(&watch_setup_string(url, WATCH_TOKEN))
+            .unwrap();
+    }
+
+    /// 印のファイルを 3 時間前にする（収集アプリは止まっている）。
+    fn stop_collector(&self) {
+        Marker::new(&self.cfg.state_dir)
+            .touch(Utc::now() - chrono::Duration::hours(3))
+            .unwrap();
+    }
+
+    fn query_xml(&self) -> String {
+        schtasks_xml(self.task_name())
+    }
+
+    fn run_task(&self) {
+        let ran = Command::new("schtasks.exe")
+            .args(["/Run", "/TN", self.task_name()])
+            .output()
+            .unwrap();
+        assert!(
+            ran.status.success(),
+            "schtasks /Run が失敗: {}",
+            String::from_utf8_lossy(&ran.stdout)
+        );
+    }
+}
+
+impl Drop for WatchRig {
+    fn drop(&mut self) {
+        let (program, args) = ashiato_collector_windows::watch_task::delete_command(self.channel);
+        let _ = Command::new(program).args(args).output();
+        match &self.previous_script {
+            Some(bytes) => {
+                let _ = std::fs::write(&self.script, bytes);
+            }
+            None => {
+                let _ = std::fs::remove_file(&self.script);
+            }
+        }
+        let _ = Command::new("powershell.exe")
+            .args(["-NoProfile", "-Command", &toast_history_command("Clear")])
+            .output();
+    }
+}
+
+fn schtasks_xml(name: &str) -> String {
+    let out = Command::new("schtasks.exe")
+        .args(["/Query", "/TN", name, "/XML"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "タスク {name} が無い: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    // `schtasks /Query /XML` は UTF-16 か OEM のことがある。NUL を除いて読む
+    let bytes: Vec<u8> = out.stdout.into_iter().filter(|b| *b != 0).collect();
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn watch_task_count(name: &str) -> usize {
+    let out = Command::new("schtasks.exe")
+        .args(["/Query", "/FO", "CSV", "/NH"])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|line| {
+            line.trim_start_matches('"')
+                .split('"')
+                .next()
+                .is_some_and(|task| task.trim_start_matches('\\') == name)
+        })
+        .count()
+}
+
+/// 通知の履歴（この差出人）の件数を数える / 消す命令。
+fn toast_history_command(op: &str) -> String {
+    let aumid = ashiato_collector_windows::toast::aumid(ashiato_build_stamp::channel(env!(
+        "ASHIATO_VERSION"
+    )));
+    let history = "[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]::History";
+    match op {
+        "Clear" => format!("{history}.Clear('{aumid}')"),
+        _ => format!("{history}.GetHistory('{aumid}').Count"),
+    }
+}
+
+fn toast_history_count() -> usize {
+    let out = Command::new("powershell.exe")
+        .args(["-NoProfile", "-Command", &toast_history_command("Count")])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .parse()
+        .unwrap_or_else(|_| {
+            panic!(
+                "通知の履歴を数えられない: {}",
+                String::from_utf8_lossy(&out.stderr)
+            )
+        })
+}
+
+/// `GET /outages` に答える試験のサーバ。受けた要求の先頭（要求行と見出し）を返す。`hold` の間は答えを待たせる。
+fn outage_server(hold: Duration) -> (String, std::sync::mpsc::Receiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    listener.set_nonblocking(true).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while Instant::now() < deadline {
+            let Ok((mut stream, _)) = listener.accept() else {
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            };
+            stream.set_nonblocking(false).unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut request = String::new();
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+                    break;
+                }
+                request.push_str(&line);
+            }
+            let _ = tx.send(request);
+            std::thread::sleep(hold);
+            let body = r#"{"status":"ready","outages":[{"episode_id":1,"logical_source":"c01-location","display_name":"位置","last_alive_at":"2026-12-01T00:00:00Z","reason":"stopped"}]}"#;
+            let _ = stream.write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            );
+            return;
+        }
+    });
+    (url, rx)
+}
+
+#[test]
+fn ch35_watch_win_install_registers_an_hourly_task_for_watch() {
+    // Scenario: 自動起動を仕込むと見張りのタスクが登録される
+    let rig = WatchRig::new();
+    rig.install_autostart();
+    let xml = rig.query_xml();
+    assert!(xml.contains("PT1H"), "1 時間ごと:\n{xml}");
+    assert!(xml.contains("conhost.exe"), "{xml}");
+    assert!(xml.contains("--headless"), "{xml}");
+    assert!(xml.contains(&rig.exe.display().to_string()), "{xml}");
+    assert!(xml.contains("watch"), "{xml}");
+    assert!(rig.script.exists(), "自動起動の台本も書かれる");
+}
+
+#[test]
+fn ch35_watch_win_task_uses_the_scripts_state_dir_and_device_id() {
+    // Scenario: 見張りは自動起動のスクリプトと同じ置き場と端末識別子を使う
+    let rig = WatchRig::new();
+    rig.install_autostart();
+    let (url, requests) = outage_server(Duration::ZERO);
+    rig.configure(&url);
+    rig.stop_collector();
+    rig.run_task();
+    let request = requests
+        .recv_timeout(Duration::from_secs(90))
+        .expect("見張りが問い合わせない（置き場を読めていない？）");
+    assert!(request.starts_with("GET /outages"), "{request}");
+    assert!(
+        request.contains(&format!("device_id={}", rig.cfg.device_id)),
+        "端末識別子が台本のものと違う: {request}"
+    );
+    // 置き場: 見張りが書いたログは台本の置き場にある
+    let log = rig.cfg.state_dir.join("collector.log");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !log.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    assert!(log.exists(), "台本の置き場に見張りのログが無い");
+}
+
+#[test]
+fn ch35_watch_win_setup_replaces_the_task_with_the_moved_executable() {
+    // Scenario: 設定し直すと見張りのタスクが置き換わる
+    let rig = WatchRig::new();
+    rig.install_autostart();
+    assert_eq!(watch_task_count(rig.task_name()), 1);
+    let moved = rig
+        .root
+        .path()
+        .join("moved")
+        .join("ashiato-collector-windows.exe");
+    std::fs::create_dir_all(moved.parent().unwrap()).unwrap();
+    std::fs::copy(&rig.exe, &moved).unwrap();
+    // `setup` が設定を保存した後に呼ぶ関数（移した実行ファイルで呼ぶ）
+    autostart::rewrite_existing_for_setup(&moved, rig.channel).unwrap();
+    assert_eq!(watch_task_count(rig.task_name()), 1, "タスクは 1 つだけ");
+    let xml = rig.query_xml();
+    assert!(xml.contains(&moved.display().to_string()), "{xml}");
+    assert!(!xml.contains(&rig.exe.display().to_string()), "{xml}");
+}
+
+#[test]
+fn ch35_watch_win_dev_and_official_tasks_have_different_names() {
+    // Scenario: 開発版の見張りのタスクは正式版と別の名前
+    let _desk = desktop();
+    let _tasks = WatchTasksCleanup::both();
+    let exe = std::path::PathBuf::from(env!("CARGO_BIN_EXE_ashiato-collector-windows"));
+    for channel in [
+        ashiato_build_stamp::Channel::Official,
+        ashiato_build_stamp::Channel::Dev,
+    ] {
+        autostart::register_watch_task(&exe, channel).expect("タスクを登録できない");
+    }
+    let official =
+        ashiato_collector_windows::watch_task::task_name(ashiato_build_stamp::Channel::Official);
+    let dev = ashiato_collector_windows::watch_task::task_name(ashiato_build_stamp::Channel::Dev);
+    assert_ne!(official, dev);
+    assert_eq!(watch_task_count(official), 1);
+    assert_eq!(watch_task_count(dev), 1);
+}
+
+#[test]
+fn ch35_watch_win_task_creates_no_visible_window() {
+    // Scenario: 見張りは窓を出さずに走る
+    let rig = WatchRig::new();
+    rig.install_autostart();
+    // 問い合わせの答えを少し待たせ、見張りのプロセスが窓を数える側から見える間だけ生きるようにする
+    let (url, requests) = outage_server(Duration::from_secs(6));
+    rig.configure(&url);
+    rig.stop_collector();
+    let marker = rig
+        .root
+        .path()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    let stop = rig.root.path().join("counter.stop");
+    let mut counter = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/support/visible_windows.ps1"
+            ),
+            "-Seconds",
+            "120",
+            "-StopFile",
+        ])
+        .arg(&stop)
+        .env("ASHIATO_PROBE_MARKER", &marker)
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("powershell.exe が起動しない");
+    let mut lines = BufReader::new(counter.stdout.take().unwrap());
+    let mut first = String::new();
+    lines.read_line(&mut first).unwrap();
+    assert_eq!(first.trim(), "ready", "窓を数える側が立たない: {first:?}");
+    rig.run_task();
+    requests
+        .recv_timeout(Duration::from_secs(90))
+        .expect("見張りが問い合わせない");
+    std::thread::sleep(Duration::from_secs(8));
+    std::fs::write(&stop, b"stop").unwrap();
+    let mut rest = String::new();
+    lines.read_to_string(&mut rest).unwrap();
+    let _ = counter.wait();
+    let number = |key: &str| -> usize {
+        rest.lines()
+            .find_map(|l| l.strip_prefix(key))
+            .unwrap_or_else(|| panic!("{key} の結果が無い: {rest:?}"))
+            .trim()
+            .parse()
+            .unwrap()
+    };
+    assert!(
+        number("procs ") >= 1,
+        "数え役が見張りのプロセスの木を一度も見つけていない:\n{rest}"
+    );
+    assert_eq!(number("max "), 0, "見張りが窓を作った:\n{rest}");
+}
+
+#[test]
+fn ch35_watch_win_task_definition_has_no_credentials() {
+    // Scenario: 見張りのタスクに資格情報が書かれない
+    let rig = WatchRig::new();
+    rig.configure("http://127.0.0.1:18799");
+    rig.install_autostart();
+    let xml = rig.query_xml();
+    assert!(!xml.contains(WATCH_TOKEN), "{xml}");
+    assert!(!xml.to_lowercase().contains("token"), "{xml}");
+    assert!(!xml.contains("18799"), "{xml}");
+}
+
+#[test]
+fn ch35_watch_win_task_shows_one_notification_for_an_outage() {
+    // 実行ファイルを試験から直接起こさず、登録したタスクから通知が出る（premises.md の前提 (1)）
+    let rig = WatchRig::new();
+    rig.install_autostart();
+    let (url, requests) = outage_server(Duration::ZERO);
+    rig.configure(&url);
+    rig.stop_collector();
+    let _ = Command::new("powershell.exe")
+        .args(["-NoProfile", "-Command", &toast_history_command("Clear")])
+        .output();
+    rig.run_task();
+    requests
+        .recv_timeout(Duration::from_secs(90))
+        .expect("見張りが問い合わせない");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut count = 0;
+    while Instant::now() < deadline {
+        count = toast_history_count();
+        if count >= 1 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    assert_eq!(count, 1, "通知の履歴に途切れの通知が 1 件ある");
 }

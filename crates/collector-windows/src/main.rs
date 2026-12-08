@@ -36,6 +36,9 @@ fn main() -> anyhow::Result<()> {
         c02::update_check::UpdateChecker::new(&cfg.state_dir).set_enabled(enabled)?;
         return Ok(());
     }
+    if args.iter().skip(1).any(|a| a == c02::WATCH_ARGUMENT) {
+        return run_watch(&cfg, channel);
+    }
     if args.iter().any(|a| a == "--install-autostart") {
         return install_autostart(&cfg, channel);
     }
@@ -132,6 +135,29 @@ fn install_autostart(
     _channel: ashiato_build_stamp::Channel,
 ) -> anyhow::Result<()> {
     anyhow::bail!("自動起動を仕込めるのは Windows だけ")
+}
+
+/// 見張りを 1 回走らせて終わる（design D8（仮））。窓も常駐も持たない。
+#[cfg(windows)]
+fn run_watch(
+    cfg: &c02::config::Config,
+    channel: ashiato_build_stamp::Channel,
+) -> anyhow::Result<()> {
+    let toaster = c02::toast::WindowsToaster::register(channel)?;
+    let query = c02::sender::HttpOutageQuery::new(&cfg.base_url, &cfg.api_token, cfg.user_id);
+    c02::watch::run_once(cfg, &query, &toaster, chrono::Utc::now(), &mut |line| {
+        // log-ok: 渡されるのは telemetry::line の行だけ（件数・種別しか受け取らない組み立て）
+        tracing::info!("{line}")
+    });
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn run_watch(
+    _cfg: &c02::config::Config,
+    _channel: ashiato_build_stamp::Channel,
+) -> anyhow::Result<()> {
+    anyhow::bail!("見張りが動くのは Windows だけ")
 }
 
 /// 収集を回す。**止まるのは終了の合図を受けたときだけ**（design D7 / D22）。

@@ -1,0 +1,620 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
+//! PC の見張り（引数 `watch`。CH35 / design D8（仮）・D13・D18）。
+//!
+//! 1 時間ごとにタスクが起こす。収集アプリが動いていれば何もせず、止まっていれば途切れを 1 回問い合わせて
+//! 知らせる（常駐しない）。収集アプリが落ちていても動くよう、収集の部品（送り手・未送信の置き場）は使わない。
+//!
+//! - 動いているか: 印のファイル（`marker.rs`。収集アプリが約 1 分ごとに書き直す）の最後の時刻が
+//!   [`WATCH_ALIVE_WITHIN`] 以内
+//! - 設定が無い・送り先の確認待ちなら何もしない（収集アプリと同じ門 `runtime::destination_open`）
+//! - 途切れの決め方と覚えは収集アプリと同じ `outage_notice::decide`・`outage-notice.json`。見張りは何も除かない
+//! - サーバに [`WATCH_UNREACHABLE_AFTER`] を超えて届かなければ札 `watch-unreachable` を 1 回出す。
+//!   届いたら黙って消す。収集アプリが動いているのを見たときも数えを消す（動いている間は収集アプリ自身の
+//!   「送れていません」が知らせ、止まった後の 1 回目で古い時刻から 24 時間と数えないため。review/spec.md R12）
+//! - **記録・生存信号・破棄の報告を送らない**（問い合わせは `GET /outages` だけ）
+//!
+//! **失敗は種別だけをログに残して続ける**。記録の中身は載せない。
+use std::path::PathBuf;
+
+use chrono::{DateTime, Duration, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::config::Config;
+use crate::destination_gate;
+use crate::fsutil;
+use crate::marker::Marker;
+use crate::outage_notice::{
+    apply_decision, decide_for_watch, NoticeStore, OutageQuery, OutageResult, Toaster,
+};
+use crate::runtime::destination_open;
+use crate::telemetry;
+
+/// 印のファイルの最後の時刻がこれ以内なら、収集アプリは動いている（本人の決定の値。試験が名指しで固定する）。
+pub const WATCH_ALIVE_WITHIN: Duration = Duration::minutes(10);
+/// サーバにこれを超えて届かなければ知らせる（本人の決定の値）。
+pub const WATCH_UNREACHABLE_AFTER: Duration = Duration::hours(24);
+
+const UNREACHABLE_TITLE: &str = "サーバに届いていません";
+const UNREACHABLE_BODY: &str =
+    "収集アプリが止まっていて、24 時間以上サーバにも届いていません。送り先とネットワークを確かめてください";
+
+/// 見張りの通知の口。途切れの通知（札 `outage`）に加えて、札 `watch-unreachable` を出し・消す。
+pub trait WatchToaster: Toaster {
+    fn show_unreachable(&self, xml: &str) -> anyhow::Result<()>;
+    fn dismiss_unreachable(&self) -> anyhow::Result<()>;
+}
+
+/// 札 `watch-unreachable` のトーストの XML。**押しても画面を開かない**。
+pub fn unreachable_xml() -> String {
+    format!(
+        r#"<toast><visual><binding template="ToastGeneric"><text>{UNREACHABLE_TITLE}</text><text>{UNREACHABLE_BODY}</text></binding></visual></toast>"#
+    )
+}
+
+/// 見張りの覚え（`watch-state.json`）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WatchState {
+    /// 最初に届かなかった時刻（届いた・収集アプリが動いているのを見たら消える）
+    pub unreachable_since: Option<DateTime<Utc>>,
+    /// 札 `watch-unreachable` を出したか
+    #[serde(default)]
+    pub notified: bool,
+}
+
+#[derive(Debug, Clone)]
+struct WatchStore {
+    path: PathBuf,
+}
+
+impl WatchStore {
+    fn new(state_dir: &std::path::Path) -> Self {
+        Self {
+            path: state_dir.join("watch-state.json"),
+        }
+    }
+
+    /// 無い・読めないときは空（数え始めからやり直す）。
+    fn load(&self) -> WatchState {
+        std::fs::read_to_string(&self.path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    fn save(&self, state: &WatchState) -> anyhow::Result<()> {
+        if *state == WatchState::default() {
+            return match std::fs::remove_file(&self.path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+                _ => Ok(()),
+            };
+        }
+        fsutil::atomic_write(&self.path, &serde_json::to_vec(state)?)
+    }
+}
+
+/// 1 回の見張りで何が起きたか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// 設定が無い・送り先の確認待ち。要求も通知も出さない
+    Idle,
+    /// 収集アプリが動いている。要求も通知も出さない
+    CollectorAlive,
+    /// 途切れを 1 回問い合わせた
+    Queried,
+}
+
+fn collector_alive(state_dir: &std::path::Path, now: DateTime<Utc>) -> bool {
+    match Marker::new(state_dir).read() {
+        Ok(Some(last)) => {
+            let age = now - last;
+            // 未来を指す印（時計が戻った）は動いているとは見ない（収集アプリの二重起動の見方と同じ）
+            age >= Duration::zero() && age <= WATCH_ALIVE_WITHIN
+        }
+        _ => false,
+    }
+}
+
+/// 1 回の見張り。問い合わせ・通知・時刻を差し替えられる（試験は Linux で走る）。
+pub fn run_once(
+    cfg: &Config,
+    query: &dyn OutageQuery,
+    toaster: &dyn WatchToaster,
+    now: DateTime<Utc>,
+    log: &mut dyn FnMut(String),
+) -> Outcome {
+    let dest_store = destination_gate::Store::new(&cfg.state_dir);
+    let dest_state = dest_store.load().unwrap_or_default();
+    let pending = destination_gate::pending_in(&cfg.state_dir);
+    if !destination_open(cfg, &dest_store, &dest_state, pending) {
+        return Outcome::Idle;
+    }
+    let watch_store = WatchStore::new(&cfg.state_dir);
+    if collector_alive(&cfg.state_dir, now) {
+        if let Err(e) = watch_store.save(&WatchState::default()) {
+            log(telemetry::line(
+                "watch_state_unwritable",
+                None,
+                None,
+                Some(telemetry::error_kind(&e)),
+            ));
+        }
+        return Outcome::CollectorAlive;
+    }
+
+    let result = query.fetch(&cfg.device_id);
+    let mut state = watch_store.load();
+    let before = state.clone();
+    if result == OutageResult::Unreachable {
+        let since = *state.unreachable_since.get_or_insert(now);
+        if !state.notified && now - since > WATCH_UNREACHABLE_AFTER {
+            match toaster.show_unreachable(&unreachable_xml()) {
+                Ok(()) => {
+                    state.notified = true;
+                    log(telemetry::line(
+                        "watch_unreachable_notified",
+                        None,
+                        None,
+                        None,
+                    ));
+                }
+                Err(e) => log(telemetry::line(
+                    "watch_unreachable_notice_skipped",
+                    None,
+                    None,
+                    Some(telemetry::error_kind(&e)),
+                )),
+            }
+        }
+    } else {
+        // 届いた。出していた札は黙って消す（消せなければ出した覚えを残して次に消し直す）
+        let dismissed = !state.notified || toaster.dismiss_unreachable().is_ok();
+        state = WatchState {
+            unreachable_since: None,
+            notified: !dismissed,
+        };
+        if !dismissed {
+            log(telemetry::line(
+                "watch_unreachable_notice_skipped",
+                None,
+                None,
+                Some("unreachable"),
+            ));
+        }
+        let decision = decide_for_watch(&NoticeStore::new(&cfg.state_dir).load(), &result);
+        apply_decision(&decision, toaster, &NoticeStore::new(&cfg.state_dir), log);
+    }
+    if state != before {
+        if let Err(e) = watch_store.save(&state) {
+            log(telemetry::line(
+                "watch_state_unwritable",
+                None,
+                None,
+                Some(telemetry::error_kind(&e)),
+            ));
+        }
+    }
+    Outcome::Queried
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+    use crate::outage_notice::{
+        decide_for_collector, NoticeAction, NoticeState, Outage, OutageResult, Reason,
+    };
+    use std::sync::Mutex;
+
+    #[derive(Debug, Default)]
+    struct FakeQuery {
+        replies: Mutex<Vec<OutageResult>>,
+        asked: Mutex<Vec<String>>,
+    }
+
+    impl FakeQuery {
+        fn replying(replies: Vec<OutageResult>) -> Self {
+            Self {
+                replies: Mutex::new(replies),
+                asked: Mutex::default(),
+            }
+        }
+        fn asked(&self) -> Vec<String> {
+            self.asked.lock().unwrap().clone()
+        }
+    }
+
+    impl OutageQuery for FakeQuery {
+        fn fetch(&self, device_id: &str) -> OutageResult {
+            self.asked.lock().unwrap().push(device_id.to_string());
+            let mut r = self.replies.lock().unwrap();
+            if r.len() > 1 {
+                r.remove(0)
+            } else {
+                r.first().cloned().unwrap_or(OutageResult::Unreachable)
+            }
+        }
+    }
+
+    #[derive(Debug, Default)]
+    struct FakeToaster {
+        events: Mutex<Vec<String>>,
+    }
+
+    impl FakeToaster {
+        fn events(&self) -> Vec<String> {
+            self.events.lock().unwrap().clone()
+        }
+    }
+
+    impl Toaster for FakeToaster {
+        fn show(&self, xml: &str, sound: bool) -> anyhow::Result<()> {
+            let kind = if sound { "sound" } else { "silent" };
+            self.events
+                .lock()
+                .unwrap()
+                .push(format!("show:{kind}:{xml}"));
+            Ok(())
+        }
+        fn dismiss(&self) -> anyhow::Result<()> {
+            self.events.lock().unwrap().push("dismiss".into());
+            Ok(())
+        }
+    }
+
+    impl WatchToaster for FakeToaster {
+        fn show_unreachable(&self, _xml: &str) -> anyhow::Result<()> {
+            self.events.lock().unwrap().push("show_unreachable".into());
+            Ok(())
+        }
+        fn dismiss_unreachable(&self) -> anyhow::Result<()> {
+            self.events
+                .lock()
+                .unwrap()
+                .push("dismiss_unreachable".into());
+            Ok(())
+        }
+    }
+
+    fn at(s: &str) -> DateTime<Utc> {
+        s.parse().unwrap()
+    }
+
+    fn now() -> DateTime<Utc> {
+        at("2026-12-10T12:00:00Z")
+    }
+
+    fn config(dir: &std::path::Path) -> Config {
+        Config {
+            base_url: "http://127.0.0.1:1".into(),
+            api_token: "token-for-test-0123456789".into(),
+            user_id: uuid::Uuid::nil(),
+            device_id: "pc-watch-01".into(),
+            state_dir: dir.to_path_buf(),
+            settings_mtime: None,
+            credential_mtime: None,
+            config_from_env: true,
+            exclusions_path: dir.join("exclusions.json"),
+            launch_state_dir: dir.to_path_buf(),
+            launch_device_id: "pc-watch-01".into(),
+        }
+    }
+
+    fn touched(dir: &std::path::Path, ago: Duration) {
+        Marker::new(dir).touch(now() - ago).unwrap();
+    }
+
+    fn outage(id: i64, source: &str, name: &str, reason: Reason) -> Outage {
+        Outage {
+            episode_id: id,
+            logical_source: source.into(),
+            display_name: name.into(),
+            last_alive_at: at("2026-12-10T08:00:00Z"),
+            reason,
+        }
+    }
+
+    fn location() -> Outage {
+        outage(1, "c01-location", "位置", Reason::Stopped)
+    }
+
+    fn window(reason: Reason) -> Outage {
+        outage(7, crate::LOGICAL_SOURCE, "ウィンドウ", reason)
+    }
+
+    fn ready(o: Vec<Outage>) -> OutageResult {
+        OutageResult::Ready(o)
+    }
+
+    fn watch(
+        cfg: &Config,
+        query: &FakeQuery,
+        toaster: &FakeToaster,
+        at_time: DateTime<Utc>,
+    ) -> Outcome {
+        run_once(cfg, query, toaster, at_time, &mut |_| {})
+    }
+
+    #[test]
+    fn ch35_watch_run_constants_are_pinned() {
+        assert_eq!(WATCH_ALIVE_WITHIN, Duration::minutes(10));
+        assert_eq!(WATCH_UNREACHABLE_AFTER, Duration::hours(24));
+    }
+
+    #[test]
+    fn ch35_watch_run_alive_collector_is_not_queried() {
+        // Scenario: 収集アプリが動いていれば見張りは問い合わせない
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config(dir.path());
+        touched(dir.path(), Duration::minutes(2));
+        let query = FakeQuery::replying(vec![ready(vec![location()])]);
+        let toaster = FakeToaster::default();
+        assert_eq!(
+            watch(&cfg, &query, &toaster, now()),
+            Outcome::CollectorAlive
+        );
+        assert!(query.asked().is_empty());
+        assert!(toaster.events().is_empty());
+    }
+
+    #[test]
+    fn ch35_watch_run_stopped_collector_is_announced_with_sound() {
+        // Scenario: 収集アプリが止まっていれば見張りが途切れを知らせる
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config(dir.path());
+        touched(dir.path(), Duration::hours(3));
+        let query = FakeQuery::replying(vec![ready(vec![location()])]);
+        let toaster = FakeToaster::default();
+        assert_eq!(watch(&cfg, &query, &toaster, now()), Outcome::Queried);
+        assert_eq!(query.asked(), vec!["pc-watch-01".to_string()]);
+        let events = toaster.events();
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert!(events[0].starts_with("show:sound:"), "{events:?}");
+        assert!(events[0].contains("位置"), "{events:?}");
+    }
+
+    #[test]
+    fn ch35_watch_run_announces_own_source_not_sending() {
+        // Scenario: 見張りは自分のソースの送れていない途切れも知らせる
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config(dir.path());
+        touched(dir.path(), Duration::hours(3));
+        let query = FakeQuery::replying(vec![ready(vec![window(Reason::NotSending)])]);
+        let toaster = FakeToaster::default();
+        watch(&cfg, &query, &toaster, now());
+        let events = toaster.events();
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert!(events[0].contains("ウィンドウ"), "{events:?}");
+        assert!(events[0].contains("送れていません"), "{events:?}");
+    }
+
+    #[test]
+    fn ch35_watch_run_collector_does_not_ring_again_for_a_watch_outage() {
+        // Scenario: 見張りが鳴らした途切れで収集アプリは鳴り直さない
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config(dir.path());
+        touched(dir.path(), Duration::hours(3));
+        let query = FakeQuery::replying(vec![ready(vec![location()])]);
+        let toaster = FakeToaster::default();
+        watch(&cfg, &query, &toaster, now());
+        let state = NoticeStore::new(dir.path()).load();
+        let decision = decide_for_collector(&state, &ready(vec![location()]));
+        match decision.action {
+            NoticeAction::Show { sound, outages } => {
+                assert!(!sound, "音は鳴らない");
+                assert_eq!(outages.len(), 1);
+            }
+            other => panic!("通知は出たまま: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn ch35_watch_run_unreachable_for_24_hours_notifies_once() {
+        // Scenario: 見張りはサーバに 24 時間届かないと 1 回知らせる
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config(dir.path());
+        let query = FakeQuery::replying(vec![OutageResult::Unreachable]);
+        let toaster = FakeToaster::default();
+        let first = now();
+        watch(&cfg, &query, &toaster, first);
+        assert!(toaster.events().is_empty());
+        watch(&cfg, &query, &toaster, first + Duration::hours(23));
+        assert!(toaster.events().is_empty(), "23 時間後は出ない");
+        watch(
+            &cfg,
+            &query,
+            &toaster,
+            first + Duration::hours(24) + Duration::minutes(1),
+        );
+        assert_eq!(toaster.events(), vec!["show_unreachable".to_string()]);
+        watch(&cfg, &query, &toaster, first + Duration::hours(25));
+        assert_eq!(toaster.events().len(), 1, "出し直さない");
+    }
+
+    #[test]
+    fn ch35_watch_run_never_sends_records() {
+        // Scenario: 見張りは記録を送らない
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config(dir.path());
+        touched(dir.path(), Duration::hours(3));
+        let outbox = dir.path().join("outbox.jsonl");
+        std::fs::write(&outbox, "{\"a\":1}\n".repeat(5)).unwrap();
+        let query = FakeQuery::replying(vec![ready(vec![])]);
+        let toaster = FakeToaster::default();
+        watch(&cfg, &query, &toaster, now());
+        // 見張りの口は問い合わせだけ。未送信は 5 件のまま
+        assert_eq!(query.asked().len(), 1);
+        assert_eq!(std::fs::read_to_string(&outbox).unwrap().lines().count(), 5);
+    }
+
+    #[test]
+    fn ch35_watch_run_without_settings_does_nothing() {
+        // Scenario: 設定の無い PC では見張りは何もしない
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = config(dir.path());
+        cfg.base_url = String::new();
+        cfg.api_token = String::new();
+        touched(dir.path(), Duration::hours(3));
+        let query = FakeQuery::replying(vec![ready(vec![location()])]);
+        let toaster = FakeToaster::default();
+        assert_eq!(watch(&cfg, &query, &toaster, now()), Outcome::Idle);
+        assert!(query.asked().is_empty());
+        assert!(toaster.events().is_empty());
+    }
+
+    #[test]
+    fn ch35_watch_run_alive_window_is_ten_minutes() {
+        // Scenario: 印のファイルが 10 分以内なら動いているとする
+        let nine = tempfile::tempdir().unwrap();
+        let eleven = tempfile::tempdir().unwrap();
+        touched(nine.path(), Duration::minutes(9));
+        touched(eleven.path(), Duration::minutes(11));
+        let query = FakeQuery::replying(vec![ready(vec![])]);
+        let toaster = FakeToaster::default();
+        watch(&config(nine.path()), &query, &toaster, now());
+        assert!(query.asked().is_empty());
+        watch(&config(eleven.path()), &query, &toaster, now());
+        assert_eq!(query.asked().len(), 1);
+    }
+
+    #[test]
+    fn ch35_watch_run_reachable_again_dismisses_unreachable_notice() {
+        // Scenario: 届くようになると見張りの届かない通知は消える
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config(dir.path());
+        let toaster = FakeToaster::default();
+        let down = FakeQuery::replying(vec![OutageResult::Unreachable]);
+        let first = now();
+        watch(&cfg, &down, &toaster, first);
+        watch(&cfg, &down, &toaster, first + Duration::hours(25));
+        assert_eq!(toaster.events(), vec!["show_unreachable".to_string()]);
+        let up = FakeQuery::replying(vec![ready(vec![])]);
+        watch(&cfg, &up, &toaster, first + Duration::hours(26));
+        let events = toaster.events();
+        assert_eq!(events.len(), 2, "{events:?}");
+        assert_eq!(events[1], "dismiss_unreachable");
+        assert!(
+            !events.iter().any(|e| e.starts_with("show:sound")),
+            "音は鳴らない"
+        );
+        assert!(!dir.path().join("watch-state.json").exists());
+    }
+
+    #[test]
+    fn ch35_watch_run_waiting_for_destination_answer_does_nothing() {
+        // Scenario: 送り先の確認待ちの PC では見張りは何もしない
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = config(dir.path());
+        cfg.config_from_env = false;
+        destination_gate::Store::new(dir.path())
+            .save(&destination_gate::State {
+                destination_notified_at: Some(now()),
+                ..Default::default()
+            })
+            .unwrap();
+        std::fs::write(dir.path().join("outbox.jsonl"), "{\"a\":1}\n").unwrap();
+        touched(dir.path(), Duration::hours(3));
+        let query = FakeQuery::replying(vec![ready(vec![location()])]);
+        let toaster = FakeToaster::default();
+        assert_eq!(watch(&cfg, &query, &toaster, now()), Outcome::Idle);
+        assert!(query.asked().is_empty());
+        assert!(toaster.events().is_empty());
+    }
+
+    #[test]
+    fn ch35_watch_run_collector_alive_in_between_resets_the_count() {
+        // Scenario: 収集アプリが動いていた間を挟むと届かない数えは数え直す
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config(dir.path());
+        let query = FakeQuery::replying(vec![OutageResult::Unreachable]);
+        let toaster = FakeToaster::default();
+        let first = now();
+        watch(&cfg, &query, &toaster, first);
+        // 20 時間後、印のファイルは 2 分前
+        let later = first + Duration::hours(20);
+        Marker::new(dir.path())
+            .touch(later - Duration::minutes(2))
+            .unwrap();
+        watch(&cfg, &query, &toaster, later);
+        // 印が古くなり、25 時間後（数え直しの最初の失敗）
+        let restart = first + Duration::hours(25);
+        watch(&cfg, &query, &toaster, restart);
+        assert!(toaster.events().is_empty(), "25 時間後には出ない");
+        watch(
+            &cfg,
+            &query,
+            &toaster,
+            restart + Duration::hours(24) + Duration::minutes(1),
+        );
+        assert_eq!(toaster.events(), vec!["show_unreachable".to_string()]);
+    }
+
+    #[test]
+    fn ch35_watch_run_rings_again_when_not_sending_turns_into_stopped() {
+        // Scenario: 見張りは送れていないから止まっているに変わった途切れでもう 1 回鳴らす
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config(dir.path());
+        touched(dir.path(), Duration::hours(3));
+        let query = FakeQuery::replying(vec![
+            ready(vec![window(Reason::NotSending)]),
+            ready(vec![window(Reason::Stopped)]),
+        ]);
+        let toaster = FakeToaster::default();
+        watch(&cfg, &query, &toaster, now());
+        watch(&cfg, &query, &toaster, now() + Duration::hours(1));
+        let events = toaster.events();
+        assert_eq!(events.len(), 2, "{events:?}");
+        assert!(events[1].starts_with("show:sound:"), "{events:?}");
+        assert!(events[1].contains("ウィンドウ"), "{events:?}");
+        assert!(events[1].contains("途切れています"), "{events:?}");
+    }
+
+    #[test]
+    fn ch35_watch_run_does_not_ring_again_after_collector_dropped_its_own_not_sending() {
+        // Scenario: 収集アプリが外した後も見張りは鳴らした自分のソースの途切れで鳴り直さない
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config(dir.path());
+        touched(dir.path(), Duration::hours(3));
+        let toaster = FakeToaster::default();
+        let watch_with = |reply: OutageResult, t: DateTime<Utc>| {
+            watch(&cfg, &FakeQuery::replying(vec![reply]), &toaster, t);
+        };
+        // 見張り: not_sending で鳴らし、stopped で鳴らし直す
+        watch_with(ready(vec![window(Reason::NotSending)]), now());
+        watch_with(
+            ready(vec![window(Reason::Stopped)]),
+            now() + Duration::hours(1),
+        );
+        assert_eq!(toaster.events().len(), 2);
+        // 収集アプリの入口: 同じ識別子の not_sending を受けて外す（同じ覚えのファイルを通す）
+        let store = NoticeStore::new(dir.path());
+        let collector =
+            decide_for_collector(&store.load(), &ready(vec![window(Reason::NotSending)]));
+        assert_eq!(collector.action, NoticeAction::Dismiss);
+        store.save(&collector.next).unwrap();
+        // 収集アプリが止まり、見張りが同じ識別子で not_sending → stopped
+        watch_with(
+            ready(vec![window(Reason::NotSending)]),
+            now() + Duration::hours(2),
+        );
+        watch_with(
+            ready(vec![window(Reason::Stopped)]),
+            now() + Duration::hours(3),
+        );
+        let loud = toaster
+            .events()
+            .iter()
+            .filter(|e| e.starts_with("show:sound:"))
+            .count();
+        assert_eq!(loud, 2, "見張りの後の 2 回では音を鳴らさない");
+        let state: NoticeState = store.load();
+        assert!(state.resounded.contains(&7));
+    }
+
+    #[test]
+    fn ch35_watch_run_unreachable_xml_has_no_secrets() {
+        let xml = unreachable_xml();
+        assert!(xml.contains(UNREACHABLE_TITLE));
+        assert!(!xml.contains("launch="), "押しても画面を開かない");
+    }
+}

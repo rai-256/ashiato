@@ -36,7 +36,7 @@ pub fn create_args(name: &str, run: &str) -> Vec<String> {
 
 /// 見張りのタスクを登録する命令（プログラム, 引数）。
 pub fn register_command(exe: &str, channel: Channel) -> (String, Vec<String>) {
-    let run = headless_run(&format!("\"{exe}\" watch"));
+    let run = headless_run(&format!("\"{exe}\" {}", crate::WATCH_ARGUMENT));
     (SCHTASKS.to_string(), create_args(task_name(channel), &run))
 }
 

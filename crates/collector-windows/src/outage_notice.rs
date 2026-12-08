@@ -349,35 +349,45 @@ struct Inner {
     log: fn(String),
 }
 
+/// 決めたことを通知にし、通知が出せたら覚えを書く。**失敗はログに種別だけ残して返る**（収集も見張りも止めない）。
+/// 出せなかったときは覚えを進めない（出せるようになったら鳴る）。
+pub fn apply_decision(
+    decision: &NoticeDecision,
+    toaster: &dyn Toaster,
+    store: &NoticeStore,
+    log: &mut dyn FnMut(String),
+) {
+    let shown = match &decision.action {
+        NoticeAction::Nothing => Ok(()),
+        NoticeAction::Dismiss => toaster.dismiss(),
+        NoticeAction::Show { outages, sound } => toaster.show(&toast_xml(outages, *sound), *sound),
+    };
+    if let Err(e) = shown {
+        log(telemetry::line(
+            "outage_notice_skipped",
+            None,
+            None,
+            Some(telemetry::error_kind(&e)),
+        ));
+        return;
+    }
+    if let Err(e) = store.save(&decision.next) {
+        log(telemetry::line(
+            "outage_notice_state_unwritable",
+            None,
+            None,
+            Some(telemetry::error_kind(&e)),
+        ));
+    }
+}
+
 impl Inner {
     /// 問い合わせ → 決め方 → 通知 → 覚えの書き込み。**失敗はログに種別だけ残して返る。**
     fn poll_once(&self, device_id: &str) {
         let decision = decide_for_collector(&self.store.load(), &self.query.fetch(device_id));
-        let shown = match &decision.action {
-            NoticeAction::Nothing => Ok(()),
-            NoticeAction::Dismiss => self.toaster.dismiss(),
-            NoticeAction::Show { outages, sound } => {
-                self.toaster.show(&toast_xml(outages, *sound), *sound)
-            }
-        };
-        if let Err(e) = shown {
-            // 出せなかったときは覚えを進めない（出せるようになったら鳴る）
-            (self.log)(telemetry::line(
-                "outage_notice_skipped",
-                None,
-                None,
-                Some(telemetry::error_kind(&e)),
-            ));
-            return;
-        }
-        if let Err(e) = self.store.save(&decision.next) {
-            (self.log)(telemetry::line(
-                "outage_notice_state_unwritable",
-                None,
-                None,
-                Some(telemetry::error_kind(&e)),
-            ));
-        }
+        apply_decision(&decision, &*self.toaster, &self.store, &mut |line| {
+            (self.log)(line)
+        });
     }
 }
 

@@ -259,7 +259,7 @@ impl SetupNotice {
 }
 
 /// 送ってよいか。印で渡した送り先は承認したものとして扱う（D13。review/code.md R11）。
-fn destination_open(
+pub(crate) fn destination_open(
     cfg: &Config,
     store: &destination_gate::Store,
     state: &DestinationState,

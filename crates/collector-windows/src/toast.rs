@@ -34,6 +34,8 @@ pub const CHANNEL_TAG: &str = "channel";
 pub const TOO_LARGE_TAG: &str = "too-large";
 /// PC の送れない通知の札（CH35 / design D6（仮））。
 pub const UNSENT_TAG: &str = "unsent";
+/// 見張り（`watch`）が 24 時間サーバに届かないときの札。
+pub const WATCH_UNREACHABLE_TAG: &str = "watch-unreachable";
 pub const UPDATE_TAG: &str = "update";
 pub const UPDATE_INTRO_TAG: &str = "update-intro";
 pub const UPDATE_STALE_TAG: &str = "update-stale";
@@ -274,6 +276,17 @@ impl crate::unsent_notice::UnsentToaster for WindowsToaster {
 
     fn dismiss_unsent(&self) -> anyhow::Result<()> {
         self.dismiss_tagged(UNSENT_TAG)
+    }
+}
+
+/// 札 `watch-unreachable` の通知（途切れの通知の札 `outage` には触らない）。
+impl crate::watch::WatchToaster for WindowsToaster {
+    fn show_unreachable(&self, xml: &str) -> anyhow::Result<()> {
+        self.show_tagged(xml, true, WATCH_UNREACHABLE_TAG)
+    }
+
+    fn dismiss_unreachable(&self) -> anyhow::Result<()> {
+        self.dismiss_tagged(WATCH_UNREACHABLE_TAG)
     }
 }
 
