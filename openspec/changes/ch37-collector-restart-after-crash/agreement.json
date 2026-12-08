@@ -1,0 +1,36 @@
+{
+  "status": "accepted",
+  "digest": "f7d3ea1f91df597c47fd44fe44e22c11e33179ac45af2577ab9d50ee71d6df98",
+  "head": "dbd7be09af8cea10af45e9e9e2b271d95a05949f",
+  "answers": "deep-answers-1.txt",
+  "picked": "合意する",
+  "notes": [],
+  "at": "2026-12-08T04:48:49Z",
+  "minor_accepted": [
+    {
+      "id": "IMP-01",
+      "severity": "medium",
+      "title": "前の版から上がる最初の更新で、前の版が落ちた直後だと断られうる"
+    },
+    {
+      "id": "IMP-02",
+      "severity": "medium",
+      "title": "固まったままロックを持つ収集アプリは、定期起動でも戻らない"
+    },
+    {
+      "id": "IMP-03",
+      "severity": "low",
+      "title": "前の版が落ちた直後に新しい版を手で起動すると「もう動いています」と出る"
+    },
+    {
+      "id": "IMP-05",
+      "severity": "medium",
+      "title": "録画のスクリプト 3 本が、Q1 推奨で収集のプロセスを掴めなくなる"
+    },
+    {
+      "id": "IMP-04",
+      "severity": "low",
+      "title": "/tsukau の Sandbox の中でも定期起動のタスクが登録される"
+    }
+  ]
+}
