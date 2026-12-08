@@ -2130,23 +2130,74 @@ fn ch35_watch_probe_headless_task_runs_without_a_visible_window() {
     );
 }
 
-/// 見張りのタスクを（正式版・開発版の両方）消す後始末。落ちても消す。
-struct WatchTasksCleanup(Vec<ashiato_build_stamp::Channel>);
+/// 見張りのタスクの後始末。**本物の利用者のタスクを壊さない**: 試験の前に登録済みのタスクの定義を控え、
+/// 終わり（落ちても）に、試験が登録したものを消してから控えを戻す。
+struct WatchTasksCleanup {
+    saved: Vec<(ashiato_build_stamp::Channel, Option<String>)>,
+    dir: tempfile::TempDir,
+}
 
 impl WatchTasksCleanup {
     fn both() -> Self {
-        Self(vec![
+        Self::of(&[
             ashiato_build_stamp::Channel::Official,
             ashiato_build_stamp::Channel::Dev,
         ])
+    }
+
+    fn of(channels: &[ashiato_build_stamp::Channel]) -> Self {
+        let saved = channels
+            .iter()
+            .map(|channel| {
+                let name = ashiato_collector_windows::watch_task::task_name(*channel);
+                let out = Command::new("powershell.exe")
+                    .args([
+                        "-NoProfile",
+                        "-Command",
+                        &format!(
+                            "[Console]::OutputEncoding=[Text.Encoding]::UTF8; \
+                             Export-ScheduledTask -TaskName '{name}' -ErrorAction Stop"
+                        ),
+                    ])
+                    .output()
+                    .unwrap();
+                let xml = out
+                    .status
+                    .success()
+                    .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+                    .filter(|xml| !xml.trim().is_empty());
+                (*channel, xml)
+            })
+            .collect();
+        Self {
+            saved,
+            dir: tempfile::tempdir().unwrap(),
+        }
     }
 }
 
 impl Drop for WatchTasksCleanup {
     fn drop(&mut self) {
-        for channel in &self.0 {
+        for (channel, xml) in &self.saved {
             let (program, args) = ashiato_collector_windows::watch_task::delete_command(*channel);
             let _ = Command::new(program).args(args).output();
+            let Some(xml) = xml else { continue };
+            let name = ashiato_collector_windows::watch_task::task_name(*channel);
+            let file = self.dir.path().join(format!("{name}.xml"));
+            if std::fs::write(&file, xml).is_err() {
+                continue;
+            }
+            let _ = Command::new("powershell.exe")
+                .args([
+                    "-NoProfile",
+                    "-Command",
+                    &format!(
+                        "Register-ScheduledTask -TaskName '{name}' -Force \
+                         -Xml (Get-Content -Raw -Encoding UTF8 -LiteralPath '{}')",
+                        file.display()
+                    ),
+                ])
+                .output();
         }
     }
 }
@@ -2185,11 +2236,14 @@ struct WatchRig {
     cfg: Config,
     script: std::path::PathBuf,
     previous_script: Option<Vec<u8>>,
+    /// 本物の見張りのタスクを控えて戻す（`Drop` の後に落ちるよう、最後の欄に置く）
+    _tasks: WatchTasksCleanup,
 }
 
 impl WatchRig {
     fn new() -> Self {
         let desk = desktop();
+        let tasks = WatchTasksCleanup::both();
         let root = tempfile::Builder::new()
             .prefix("ashiato-watch-win-")
             .tempdir()
@@ -2226,6 +2280,7 @@ impl WatchRig {
             cfg,
             script,
             previous_script,
+            _tasks: tasks,
         }
     }
 
