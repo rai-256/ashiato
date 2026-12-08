@@ -225,6 +225,12 @@ gh api --method DELETE repos/rai-256/ashiato/actions/artifacts/<artifact-id>
 
 入れること自体は本人の承認が要る（本番の変更）。前後の確かめは AI が読み取りだけで行い、本人に確かめさせない。
 
+**この版で変わったこと**（入れる前に。2026-12-08）: 前の版の commit から今の版の commit までに archive された change と Story の
+人間向けの説明（`openspec/changes/archive/*/explain.md`、無ければ `go.json` の目的と前後）から、本人向けの 1 ページを書く。
+change ごとに 1〜3 行（使っていて何が変わるか・うまくいかないときどうなるか）と、「確かめていないこと」を残す。
+値は**その版の説明と正典から**写し、並行の change や後の決定の値を混ぜない。置き場は `docs/observations/<日付>-<版>.md` の
+「この版で変わったこと」の節と、リリースの本文。本人は入れる前に読めるが、読むことも返事も必須ではない（使って驚いたら違和感）。
+
 **入れる前**: 本番の DB の手動の写しを取り、別の物理ドライブ（D:）に写してハッシュを突き合わせる（`docs/backup-restore.md`）。
 携帯と PC の未送信の件数を見ておく（PC は `%LOCALAPPDATA%` の outbox、携帯は画面の稼働状況）。戻し方（`ashiato-setup.exe rollback`）を本人に示す。
 
