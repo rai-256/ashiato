@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CH35 画面の途切れの帯</title>
+<!--
+  CH35 の proto。画面のどの頁でも見出しの上に乗る「途切れの帯」だけを描く（頁の中身は灰色の帯で代える）。
+  - 既定（PROTO_VIEW 無指定）: 相談の view。この change は深掘りで画面の構造を問わなかった（Q1 で「画面にも帯を出す」を本人が選び、
+    形は design D9（仮））ので、GO view と同じ形に状態の切り替えだけを出す
+  - GO view（window.PROTO_VIEW = "go"、または #view=go）: reading の段が足す。左に状態の一覧、目録 id="proto-go"
+  #state=<id> でその状態を開く。日時と表示名は説明用（12-01 からの PC の実例に寄せた値）。文言は D9（仮）・D11（仮）。
+  色は意味の担い手にしない（文言で読める）。
+-->
+<style>
+  :root{--bg:#f6f5f2;--panel:#fffefb;--ink:#2b2d31;--ink2:#5d6168;--line:#d9d6cf;--warn:#8a5a14;--warnbg:#f6ecd9;--info:#3f5f8a;--infobg:#e4ebf4;--pick:#3f5f8a}
+  @media (prefers-color-scheme:dark){:root{--bg:#16181c;--panel:#1e2126;--ink:#e3e6eb;--ink2:#a2a8b3;--line:#343944;--warn:#e0b878;--warnbg:#3a3022;--info:#9db8dd;--infobg:#1f2a38;--pick:#9db8dd}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI","Noto Sans JP",sans-serif;font-size:15px;line-height:1.6}
+  .wrap{display:grid;grid-template-columns:260px 1fr;min-height:100vh}
+  @media (max-width:820px){.wrap{grid-template-columns:1fr}}
+  nav{background:var(--panel);border-right:1px solid var(--line);padding:14px}
+  @media (max-width:820px){nav{border-right:none;border-bottom:1px solid var(--line)}}
+  nav h1{font-size:15px;margin:0 0 4px}
+  nav p{font-size:12px;color:var(--ink2);margin:0 0 12px}
+  nav button{display:block;width:100%;min-height:44px;text-align:left;margin:0 0 6px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:transparent;color:inherit;font:inherit;font-size:13px;cursor:pointer}
+  nav button.on{border-color:var(--pick);outline:2px solid var(--pick)}
+  nav button small{display:block;color:var(--ink2);font-size:11.5px}
+  main{padding:16px;max-width:760px}
+  .band{border-left:4px solid var(--warn);background:var(--warnbg);padding:8px 12px;margin:0 0 8px;border-radius:4px;font-size:14px}
+  .band ul{margin:0;padding:0 0 0 1.1em}
+  .band a{color:var(--info);min-height:24px;display:inline-block}
+  .upd{border-left:4px solid var(--info);background:var(--infobg);padding:8px 12px;margin:0 0 8px;border-radius:4px;font-size:14px}
+  h2.page{font-size:20px;margin:8px 0 6px}
+  .body{height:220px;border-radius:8px;background:repeating-linear-gradient(0deg,var(--line) 0 18px,transparent 18px 26px);opacity:.55}
+  .cap{font-size:12px;color:var(--ink2);margin:0 0 6px}
+  .log{font-size:12.5px;color:var(--ink2);border-top:1px dashed var(--line);margin-top:14px;padding-top:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav aria-label="状態の一覧">
+    <h1>画面の途切れの帯</h1>
+    <p id="chosen"></p>
+    <div id="states"></div>
+  </nav>
+  <main>
+    <div id="bands"></div>
+    <h2 class="page" id="title"></h2>
+    <div class="cap" id="cap"></div>
+    <div class="body" aria-hidden="true"></div>
+    <div class="log" id="log"></div>
+  </main>
+</div>
+
+<script type="application/json" id="proto-go">
+{
+  "chosen": "画面のどの頁でも、見出しの上の帯の並び（更新の帯の次）に途切れの帯を 1 本出す。1 件ごとに「<表示名>: <日時> から途切れています／送れていません」を並べ、末尾に稼働状況の頁へのリンク「稼働状況を見る」を置く。頁を開いたときに 1 回だけ問い合わせ、途切れが無い・判定を待っている・問い合わせに失敗したときは帯を出さない。",
+  "requirements": ["画面はどの頁でも、見出しの上の帯に途切れと送れていないソースを出す"],
+  "states": [
+    {"id": "both", "name": "送れていない PC と止まった携帯（1 日の頁）", "hint": "ウィンドウが not_sending、位置が stopped。更新の帯の次に途切れの帯。記録の題名・URL・座標は帯に出ない",
+     "scenarios": ["途切れがあると 1 日の画面の上に帯が出る", "帯に記録の中身が出ない"]},
+    {"id": "coverage", "name": "稼働状況の頁", "hint": "位置が stopped。稼働状況の頁でも同じ帯が乗る",
+     "scenarios": ["途切れの帯は稼働状況の頁にも出る"]},
+    {"id": "old_server", "name": "理由の欄の無い応答（前の版のサーバ）", "hint": "理由の欄が無い 1 件は「途切れています」",
+     "scenarios": ["理由の欄の無い 1 件は帯に「途切れています」で出る"]},
+    {"id": "none", "name": "途切れが無い", "hint": "帯は出ない",
+     "scenarios": ["途切れが無ければ帯は出ない"]},
+    {"id": "pending", "name": "判定を待っている（サーバの起動から 30 分）", "hint": "帯は出ない",
+     "scenarios": ["判定を待っている間は帯が出ない"]},
+    {"id": "failed", "name": "問い合わせに失敗した", "hint": "帯は出ず、頁のほかの中身は出る",
+     "scenarios": ["途切れの問い合わせに失敗したら帯は出ない"]}
+  ],
+  "always": ["帯は頁を開いたときに 1 回だけ問い合わせる", "画面の問い合わせは届けたことを台帳に残さない"]
+}
+</script>
+
+<script>
+const GO = window.PROTO_VIEW === "go" || /(^|[#&])view=go/.test(location.hash);
+const MAN = JSON.parse(document.getElementById("proto-go").textContent);
+const TEXT = {stopped: "途切れています", not_sending: "送れていません"};
+const DATA = {
+  both: {page: "12月8日（月）", update: true, status: "ready", outages: [
+    {name: "ウィンドウ（PC）", reason: "not_sending", at: "12/1 09:00"},
+    {name: "位置（携帯）", reason: "stopped", at: "12/7 22:40"}]},
+  coverage: {page: "稼働状況", status: "ready", outages: [{name: "位置（携帯）", reason: "stopped", at: "12/7 22:40"}]},
+  old_server: {page: "12月8日（月）", status: "ready", outages: [{name: "位置（携帯）", at: "12/7 22:40"}]},
+  none: {page: "12月8日（月）", status: "ready", outages: []},
+  pending: {page: "12月8日（月）", status: "pending", outages: []},
+  failed: {page: "12月8日（月）", failed: true}
+};
+function render(id) {
+  const d = DATA[id];
+  const upd = d.update ? `<div class="upd" role="status">新しい版 0.9.0 があります（更新の帯。説明用）</div>` : "";
+  const show = !d.failed && d.status === "ready" && d.outages.length > 0;
+  const band = show ? `<div class="band" role="status"><ul>${d.outages.map((o) =>
+      `<li>${o.name}: ${o.at} から${TEXT[o.reason] || TEXT.stopped}</li>`).join("")}</ul>
+      <a href="#/coverage">稼働状況を見る</a></div>` : "";
+  document.getElementById("bands").innerHTML = upd + band;
+  document.getElementById("title").textContent = d.page;
+  document.getElementById("cap").textContent = d.page === "稼働状況"
+    ? "↓ 稼働状況の格子（この proto では灰色の帯で代える）"
+    : "↓ 1 日の頁の中身（記録の題名・地図など。この proto では灰色の帯で代える）";
+  document.getElementById("log").textContent = d.failed
+    ? "GET /api/outages: 失敗（1 回）。帯は出さず、頁の中身はそのまま出る"
+    : `GET /api/outages: 頁を開いたときに 1 回（端末識別子なし。台帳に届けた行は増えない）。応答の状態 ${d.status}・途切れ ${d.outages.length} 件`;
+}
+function show(id) {
+  if (!DATA[id]) id = "both";
+  document.querySelectorAll("#states button").forEach((b) => b.classList.toggle("on", b.dataset.id === id));
+  render(id);
+}
+document.getElementById("chosen").textContent = GO ? MAN.chosen : "状態を選ぶと、帯の見え方が変わります。";
+document.getElementById("states").innerHTML = MAN.states.map((s) =>
+  `<button type="button" data-id="${s.id}">${s.name}${GO ? `<small>${s.hint}</small>` : ""}</button>`).join("");
+document.querySelectorAll("#states button").forEach((b) => b.addEventListener("click", () => {
+  show(b.dataset.id);
+  history.replaceState(null, "", (GO ? "#view=go&" : "#") + "state=" + b.dataset.id);
+}));
+const m = location.hash.match(/state=([\w-]+)/);
+show(m ? m[1] : "both");
+</script>
+</body>
+</html>
