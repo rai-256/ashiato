@@ -56,14 +56,14 @@ Windows の実行時テスト（`tests/runtime_windows.rs`）は Windows でし�
 
 `crates/server/src/outage.rs`（`SourceInput`・`Outage`・`judge`）と `outage_store.rs`（`inputs` の SQL）。試験は `outage.rs` の `#[cfg(test)]`（`ch35_judge_`）と `crates/server/src/ch35_outage_tests.rs`（新規。`ch35_inputs_`）。design D1・D4（仮）・D5（仮）。
 
-- [ ] 3.1 `SourceInput.latest_unsent_oldest_at` と `Outage.reason`（`Stopped` / `NotSending`）を足し、`judge` を D1 のとおりに直す（止まっているが先・対象外は除く・書庫とサーバのソースには当てない・積んだ時刻が発信時刻より後なら発信時刻）。純粋な試験で境界を固定する。
+- [x] 3.1 `SourceInput.latest_unsent_oldest_at` と `Outage.reason`（`Stopped` / `NotSending`）を足し、`judge` を D1 のとおりに直す（止まっているが先・対象外は除く・書庫とサーバのソースには当てない・積んだ時刻が発信時刻より後なら発信時刻）。純粋な試験で境界を固定する。
   Scenario: `生存信号が新しくても記録が 18 時間を超えて送れていなければ途切れになる` / `最も古い未送信が 18 時間ちょうどでは途切れにならない` / `未送信が空なら生存信号だけで生きているとする` / `件数があって時刻の無い生存信号は今までどおりに判定する` / `積んだ時刻が発信時刻より後なら発信時刻で数える` / `止まっていて送れてもいないソースの理由は stopped` / `対象外のソースは送れていなくても途切れにならない`。
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch35_judge_ && test "$(cargo test -p ashiato-server ch35_judge_ -- --list 2>/dev/null | grep -c ": test$")" -ge 7'` rc=0（`-- --list` で 7 本以上）
-- [ ] 3.2 `inputs` の SQL に、ソースごとの発信時刻が最も新しい生存信号（いまより後の発信時刻は受け取った時刻で並べる）の `unsent_oldest_enqueued_at`（発信時刻で上を切る）を 1 列足す。DB を使う試験で、取れない状態の生存信号の値も使うこと・最新の 1 件だけを使うことを固定する。
+- [x] 3.2 `inputs` の SQL に、ソースごとの発信時刻が最も新しい生存信号（いまより後の発信時刻は受け取った時刻で並べる）の `unsent_oldest_enqueued_at`（発信時刻で上を切る）を 1 列足す。DB を使う試験で、取れない状態の生存信号の値も使うこと・最新の 1 件だけを使うことを固定する。
   Scenario: `判定に使うのは最も新しい生存信号の未送信` / `取れない状態の生存信号の未送信も判定に使う` / `発信時刻がいまより後の生存信号は受け取った時刻で並べる`。
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch35_inputs_ && test "$(cargo test -p ashiato-server ch35_inputs_ -- --list 2>/dev/null | grep -c ": test$")" -ge 3'` rc=0（`-- --list` で 3 本以上）
   絞った検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch35_inputs_'` rc=0
-- [ ] 3.3 ST14 の判定と材料の試験が変わらず通る（`st14_judge_`・`st14_inputs_`）。
+- [x] 3.3 ST14 の判定と材料の試験が変わらず通る（`st14_judge_`・`st14_inputs_`）。
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st14_judge_ && test "$(cargo test -p ashiato-server st14_judge_ -- --list 2>/dev/null | grep -c ": test$")" -ge 24'` rc=0（`-- --list` で 24 本以上） / `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st14_inputs_ && test "$(cargo test -p ashiato-server st14_inputs_ -- --list 2>/dev/null | grep -c ": test$")" -ge 24'` rc=0（`-- --list` で 24 本以上）
 
 ## Task 4: `GET /outages` の理由の欄と、組で確かめる材料（サーバ）
