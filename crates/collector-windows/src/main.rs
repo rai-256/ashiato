@@ -119,8 +119,9 @@ fn launch_collector(
         launcher::RESULT_KEEP,
     );
     let id = LaunchId::generate();
-    let child = std::env::current_exe().and_then(|exe| {
-        std::process::Command::new(exe)
+    // 子の相手は `Command::new(std::env::current_exe()?)` の形で書く（tools/check-no-time-server.sh が許す形）
+    let spawn_collector = || -> std::io::Result<std::process::Child> {
+        std::process::Command::new(std::env::current_exe()?)
             .args(args.iter().skip(1))
             .arg(launcher::COLLECT_ARG)
             .arg(id.as_arg())
@@ -130,7 +131,8 @@ fn launch_collector(
             // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP（窓を閉じても止まらない）
             .creation_flags(0x0000_0008 | 0x0000_0200)
             .spawn()
-    });
+    };
+    let child = spawn_collector();
     let mut stdout = std::io::stdout();
     let Ok(mut child) = child else {
         // 窓に 1 行だけ出して終わる（`Err` を返すと `Error: …` がもう 1 行出る。review/code.md R35）
