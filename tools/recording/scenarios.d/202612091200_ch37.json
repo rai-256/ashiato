@@ -1,0 +1,20 @@
+[
+  {
+    "id": "CH37-restart-after-crash-pc",
+    "story": "CH37",
+    "platform": "windows",
+    "desktop": "tools/recording/ch37/ch37-desktop.ps1",
+    "spec": "tools/recording/ch37/ch37-result.rec.ts",
+    "requires": [
+      "crates/collector-windows/src/launcher.rs",
+      "crates/collector-windows/src/launch.rs",
+      "crates/collector-windows/src/stop.rs",
+      "crates/collector-windows/src/start_notice.rs",
+      "tools/recording/ch37/ch37-desktop.ps1",
+      "tools/recording/ch37/ch37-result.rec.ts",
+      "web/e2e/global-setup.ts",
+      "web/src/DayView.tsx"
+    ],
+    "note": "CH37（PC。`platform: windows`）: **前半**は Windows Sandbox の中で、見える窓から収集アプリを手で起動する →「収集を始めました。この窓を閉じても止まりません」が出て、窓を持たない別のプロセスが収集する → 起動した窓を閉じても止まらない（フォルダ「CH37 落ちる前」の記録が積まれる）→ もう一度起動すると 2 つ目は収集せず「収集アプリはもう動いています」（窓と通知）→ 収集のプロセスを強制終了する（動いている印 last-seen.txt は残る）→ すぐに起動し直すと 15 秒以内に収集を始める（前の版は印が 150 秒より新しいうちは黙って断っていた）→ フォルダ「CH37 起こし直した後」→ `stop` で「止めました」と正しく止めた印。**後半**は 1 日の画面で、落ちる前と起こし直した後の 2 つの記録が PC の記録として並ぶところ。**定期起動のタスクの登録・定期起動から戻る・`stop` の後は戻らない・前の版の更新の窓からの入れ替えは撮らない**（録画の収集アプリは設定を環境変数から読むのでタスクを登録しない。網の切れた Sandbox には前の版を持ち込めない）。それらは tests/runtime_windows.rs・ch37_schedule.rs（CI の collector-windows-runtime）と tools/release/update-apply-install.sh（CI の install-windows）が見る"
+  }
+]

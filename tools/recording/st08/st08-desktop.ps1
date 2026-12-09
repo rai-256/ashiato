@@ -47,7 +47,8 @@ if (-not (Test-Path $hist)) { throw "Edge の履歴の DB が無い（$hist）" 
 
 Show-RecCaption '5. PC の収集アプリを起こす（初回の取得で、全プロファイルの履歴を読む）'
 $exe = Join-Path $env:REC_PAYLOAD 'ashiato-collector-windows.exe'
-$collector = Start-Process $exe -PassThru -WindowStyle Hidden
+# 収集のプロセスをこの台本から直に起こす（CH37 から、引数なしの起動は窓を持たない別のプロセスを起こしてすぐ終わる。止めるのに PID が要る）
+$collector = Start-Process $exe -ArgumentList '--collect' -PassThru -WindowStyle Hidden
 $outbox = Join-Path $state 'outbox.jsonl'
 $want = @('page-a.html', 'page-b.html', 'page-c.html')
 $text = ''
