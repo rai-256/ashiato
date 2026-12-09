@@ -140,6 +140,7 @@
 - 処置: rejected: 指摘の事実（1.2・9.3 は CI の Windows の job でしか走っておらず、まだ走っていない）はそのとおりだが、成果物に直す所が無く、提案の「CI で通るまで 1.2・9.3 を開けたままにし、merge の前に結果を見る」は既に仕組みが持っている。`python3 scripts/tasks_phase.py openspec/changes/ch35-surface-undelivered-records/tasks.md` → `CI の担当 済 0 / 未 2 未: 1.2 9.3`、`--unwaited` → `1.2` `9.3`。`scripts/merge_gate.sh:129-135` はこの `--unwaited` が空でなければ merge を止める（`archive.sh:131-137` も同じ）。1.2・9.3 は `[ ]` のまま開いていて、CI の run の結果を見ずに `[x]` にする経路は無い。落ちたときの扱い（D8 の反転条件に当たれば本人へ）は tasks.md 1.2 に書いてある
 - 判定: ADDRESSED（re-review 1 @eac0995d67f4e4fd79ee4ceaacc466a5fb8cf2b7）
 - 判定: ADDRESSED（re-review 4 @38ab72ad27e0d7fb6ef62243b3d311f9fbac3e67）
+- 判定: ADDRESSED（re-review 6 @a26283c880a7708adf0c78fe47419308071abe49）
 
 ## R5. 依頼の主な Scenario（413 が続くと 6 時間で札 `unsent`）は、本番の送る間隔では詰まりが小さいと成り立たない
 - 成果物: `openspec/changes/ch35-surface-undelivered-records/specs/desktop-collection/spec.md:27-31` / `crates/collector-windows/src/runtime.rs:1838-1870`（`ch35_unsent_runtime_413_notifies_once_after_six_hours`）/ `sender.rs:33`（`SINGLE_413_LIMIT = 3`）/ `runtime.rs:58`（`SEND_INTERVAL_SEC = 300`）/ `docs/changes/CH35.md:44`（完了の判定の「依頼の試験」）
