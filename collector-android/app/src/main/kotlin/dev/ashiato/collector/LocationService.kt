@@ -116,15 +116,23 @@ open class LocationService : Service() {
     private lateinit var writeFailed: Map<String, WriteFailedLedger>
     private lateinit var retention: Retention<IngestRequest>
 
-    /** 送れない記録の台帳（CH34 / D10）。起動し直しても読み、90 日の側と知らせの数えが飛ばす */
+    /** 送れない記録の台帳（CH34 / D10）。起動し直しても読み、日数と知らせの数えが飛ばす（空きが足りないときはほかと同じに古い順に捨てる。CH33） */
     private lateinit var tooLargeLedger: TooLargeLedger
 
     /** 記録の送り手。送らない印を外すために見回りが触る（CH34 / D9） */
     @Volatile
     private var recordsSender: Sender<IngestRequest>? = null
     private lateinit var notifier: RetentionNotifier
+    private lateinit var spaceNotifier: SpaceNotifier
+    private lateinit var undeliveredNotifier: UndeliveredNotifier
+    private val deliveryMark by lazy { DeliveryMark(store("last-delivered")) { Log.i(TAG, it) } }
 
-    /** 「S-01 の更新を待っている」状態（ST50 / D9）。7 日前の知らせと通知が同じ値を読む */
+    /** 記録の送り手が受理せずに持っている行の数を引く口（送り手を立てるまでは 0） */
+    @Volatile
+    private var rejectedCountOf: (Long) -> Int = { 0 }
+    private fun rejectedCount(olderThanMs: Long): Int = rejectedCountOf(olderThanMs)
+
+    /** 「S-01 の更新を待っている」状態（ST50 / D9）。画面の行と通知が同じ値を読む */
     private val contractStore by lazy { ContractWaitStore(getSharedPreferences(ContractWaitStore.PREFS, MODE_PRIVATE)) }
     private val contractGate by lazy { ContractGate(contractStore, { Log.i(TAG, it) }) }
     private val contractNotifier by lazy { ContractNotifier(this, contractStore) { Log.i(TAG, it) } }
@@ -260,6 +268,13 @@ open class LocationService : Service() {
     /** 上限の見回りを試験から呼ぶ口（間引かない）。 */
     internal fun maintainForTest() = maintain(force = true)
 
+    /** 原本の送り手に渡した環境（CH33 / D10（仮）の配線を試験が見る。review/code.md R1）。送信を組む前は null */
+    internal var originalEnvironmentForTest: OriginalEnvironment? = null
+        private set
+
+    /** 端末の空き容量の読み取り。**試験だけが差し替える**（CH33 D1）。 */
+    protected open fun newStorageSpace(): StorageSpace = AndroidStorageSpace(this)
+
     /** 取得元。**試験だけが差し替える**（review R1）。本番は Play Services（design D7）。 */
     protected open fun newFixSource(): FixSource = FusedFixSource(this)
 
@@ -392,7 +407,7 @@ open class LocationService : Service() {
     /** 未送信の置き場の根。**端末の保存領域**（深掘り 第 2 回 / ST04 design D1）。 */
     protected open fun outboxDir(): File = File(filesDir, OUTBOX_DIR)
 
-    /** 端末の時計。**試験だけが差し替える**（90 日の数え。design D2）。 */
+    /** 端末の時計。**試験だけが差し替える**（届いていない時間・常駐の通知の日数の数え。design D2）。 */
     protected open fun newDeviceClock(): DeviceClock = AndroidDeviceClock(this)
 
     /** 知らせの出し先。**試験では Robolectric の本物の NotificationManager** を通す。 */
@@ -899,40 +914,77 @@ open class LocationService : Service() {
         )
 
         openMediaStores(logW, logI)
-        openRetention(logI)
-    }
-
-    /** 保持の上限と常駐の通知を、送れない記録の台帳（CH34 / D10）と一緒に開く（[openStores] の続き）。 */
-    private fun openRetention(logI: (String) -> Unit) {
+        val storage = newStorageSpace()
+        // 送れない記録の台帳（CH34 / D10）。空きの見回りより先に開く（常駐の通知と届いていない知らせが数える）
         tooLargeLedger = TooLargeLedger(store("too-large-held.json")) { Log.w(TAG, it) }
-        retention = Retention(
+        spaceNotifier = SpaceNotifier(
+            this,
             outbox,
-            ledger,
-            ageClock::now,
+            storage,
+            SpaceNoticeFiles(store("space-near-notified"), store("space-dropped-state")),
             log = logI,
-            onDropped = ::onRecordsDropped,
-            held = tooLargeLedger::ids,
+        )
+        undeliveredNotifier = UndeliveredNotifier(
+            this,
+            UndeliveredSources(
+                outbox,
+                ageClock::now,
+                deliveryMark,
+                rejected = { rejectedCount(it) },
+                // 送れない記録は届かない理由にしない（review/code.md R11）
+                held = tooLargeLedger::ids,
+            ),
+            store("undelivered-on"),
+            causes = NamedCauses(
+                // 再起動の後は理由がメモリに無い（decided が偽）。確かめるまでは画面の行と同じ写しに頼る
+                contractWaiting = { if (contractGate.decided) contractGate.reasons.waiting else contractStore.notice != null },
+                refused = setupNotifier::authRefused,
+                neverResponded = setupNotifier::neverResponded,
+                // 系統の違いは確かめの答えから写しに残る（再起動をまたぐ）。review/code.md R23。
+                // 系統の違いの知らせは起動してから読める答えを得た後（decided）にしか出ないので、抑えるのもその間だけ。
+                // 写しだけで抑えると、送り先に届かないまま立て直されたとき両方とも黙る（review/code.md R30）
+                channelMismatch = { contractGate.decided && contractStore.channelMismatch },
+            ),
+            log = logI,
+        )
+        retention = Retention(
+            outbox, ledger, storage, log = logI, onDropped = ::onRecordsDropped, onDroppedCount = spaceNotifier::dropped,
         )
         notifier = RetentionNotifier(
-            outbox,
-            ageClock::now,
-            newRetentionAlerts(),
-            store("retention-alerted"),
-            baseText = ongoingText(),
-            log = logI,
-            // 再起動の後は理由がメモリに無い（decided が偽）。確かめるまでは画面の行と同じ写し（store.notice）に頼る
-            contractHeadline = { contractHeadlineFor(contractGate, contractStore) },
-            held = tooLargeLedger::ids,
+            outbox, ageClock::now, newRetentionAlerts(), baseText = ongoingText(), held = tooLargeLedger::ids,
         )
+        migrateFromRetentionNotice(logI)
     }
 
-    /** 保持の上限で捨てた記録の宛先（ST09 の原本の送り待ち）。 */
+    /**
+     * 前の版の「上限が近い」知らせを片付け、新しい通知チャネルを作る（CH33 D6（仮）・D13）。
+     * 83 日の知らせを出したことを記録したファイルと、前の `retention` の通知チャネルを消す。
+     */
+    private fun migrateFromRetentionNotice(log: (String) -> Unit) {
+        runCatching {
+            store("retention-alerted").delete()
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.deleteNotificationChannel(PREVIOUS_VERSION_CHANNEL)
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    UndeliveredNotifier.CHANNEL,
+                    UndeliveredNotifier.CHANNEL_NAME,
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                ),
+            )
+        }.onFailure { log(
+            Telemetry.line("retention_migration_failed", source = null, error = it.javaClass.simpleName)
+        ) }
+    }
+
+    /** 空きが足りずに捨てた記録の宛先（ST09 の原本の送り待ち）。 */
     private fun onRecordsDropped(dropped: List<IngestRequest>) {
-        // 送らない印の付いた行が 2 GB の側で捨てられたら印と台帳から外す（CH34 / D9・D10）。
+        // 送らない印の付いた行が空きの不足で捨てられたら印と台帳から外す（CH34 / D9・D10）。
         // 送り手がまだ無い起動の見回りでも台帳は外す
         val ids = dropped.map { it.id }
         tooLargeLedger.release(ids)
-        recordsSender?.forgetTooLarge(ids)
+        // 「受け取らない記録」の件数からも外す（もう端末に無い。review/code.md R10）
+        recordsSender?.forgetDropped(ids)
         originalPipeline.link.dropped(dropped)
         // 健康データの権限の記録を捨てたら最後の状態を忘れ、次に観たとき作り直す（review/code.md R19 / design D15（仮））
         if (dropped.any { it.logicalSource == HEALTH_LOGICAL_SOURCE }) healthStore.forget()
@@ -964,6 +1016,15 @@ open class LocationService : Service() {
             }
             runCatching { notifier.update() }.onFailure {
                 Log.w(TAG, Telemetry.line("notifier_crashed", source = null, error = it.javaClass.simpleName))
+            }
+            runCatching { spaceNotifier.update() }.onFailure {
+                Log.w(TAG, Telemetry.line("space_notifier_crashed", source = null, error = it.javaClass.simpleName))
+            }
+            runCatching { undeliveredNotifier.update() }.onFailure {
+                Log.w(
+                    TAG,
+                    Telemetry.line("undelivered_notifier_crashed", source = null, error = it.javaClass.simpleName)
+                )
             }
             // 未設定の知らせは 24 時間ごと。積む契機（60 秒）に相乗りして見る（review/code.md R7）
             runCatching { refreshSetupNotice() }.onFailure {
@@ -1239,6 +1300,7 @@ open class LocationService : Service() {
             // 受理された画像の原本は送ってよくなり、断られた記録の原本は欠けになる（design D8）
             it.listener = originalPipeline.link
         }.also { recordsSender = it }
+        rejectedCountOf = { olderThanMs -> sender.rejectedCount(ageClock.now(), olderThanMs) }
         // **生存信号も同じ契機で送る**（specs「記録と同じ未送信の仕組みに乗せて再送する」）。
         // 別の刻みを立てると、送信の契機が 2 つになって電池と網の使い方が読めなくなる。
         val beatSender = Sender(
@@ -1268,15 +1330,17 @@ open class LocationService : Service() {
         missingSender.listener = TooLargeVideoReportListener { reports ->
             storagePoller.reportAccepted(reports.size) { localUnsavedVideos.markCounted(reports.map { it.id }) }
         }
+        val originalEnv = OriginalEnvironment(
+            access = { readMediaPermissions().forScanner() },
+            unmetered = ::readUnmetered,
+            now = { Instant.now() },
+            videosAccepted = newVideoProbe(),
+            unsentMediaHashes = { unsentMediaHashes(outbox) },
+        ).also { originalEnvironmentForTest = it }
         val uploader = originalPipeline.uploader(
             newOriginalSource(),
             newOriginalTransport(),
-            OriginalEnvironment(
-                access = { readMediaPermissions().forScanner() },
-                unmetered = ::readUnmetered,
-                now = { Instant.now() },
-                videosAccepted = newVideoProbe(),
-            ),
+            originalEnv,
             log = { Log.i(TAG, it) },
             canSend = { destinationGate.maySend },
             onOutcome = setupNotifier::observe,
@@ -1312,6 +1376,7 @@ open class LocationService : Service() {
                 }
             },
             maintenance = { maintain(force = true) },
+            onDelivered = { deliveryMark.record(ageClock.now()) },
             log = { Log.i(TAG, it) },
             destination = destinationGate,
             onDestination = { showDestinationNotice(it) },
@@ -1698,9 +1763,8 @@ open class LocationService : Service() {
         /** Health Connect の読みを待つ上限（review/code.md R3）。IPC 1 回ぶんには十分に長い。 */
         const val HEALTH_READ_TIMEOUT_MS = 30_000L
 
-        /** 上限の 7 日前の知らせのチャネル（音が鳴る。design D11） */
-        const val RETENTION_CHANNEL = "retention"
-        const val RETENTION_NOTIFICATION_ID = 2
+        /** 前の版の「上限が近い」知らせの通知チャネル。起動時に消す（CH33 D6（仮）・D13） */
+        const val PREVIOUS_VERSION_CHANNEL = "retention"
 
         /** 未送信の置き場の根（`filesDir` の下） */
         const val OUTBOX_DIR = "outbox"
@@ -1738,8 +1802,7 @@ open class LocationService : Service() {
 /**
  * 知らせを端末の通知に出す（ST04 / 深掘り Q5 / design D11（仮））。
  *
- * 常駐の通知は本文を差し替えるだけ。上限の 7 日前の知らせは**別のチャネル（音が鳴る）**で 1 回。
- * 通知の権限（`POST_NOTIFICATIONS`）が無い端末では出せないので false を返す（呼び出し側がログに 1 行残す）。
+ * 常駐の通知は本文を差し替えるだけ。音の鳴る知らせは [UndeliveredNotifier]・[SpaceNotifier] が出す。
  */
 class AndroidRetentionAlerts(
     private val service: Service,
@@ -1751,29 +1814,6 @@ class AndroidRetentionAlerts(
 
     override fun ongoing(text: String) {
         synchronized(ongoingLock) { manager.notify(LocationService.NOTIFICATION_ID, ongoingNotification(text)) }
-    }
-
-    override fun alert(days: Int, contractHeadline: String?): Boolean {
-        val permitted = Build.VERSION.SDK_INT < 33 ||
-            service.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        if (!permitted || !manager.areNotificationsEnabled()) return false
-        manager.createNotificationChannel(
-            NotificationChannel(LocationService.RETENTION_CHANNEL, "未送信の保持", NotificationManager.IMPORTANCE_DEFAULT),
-        )
-        val left = ((RetentionPolicy.current.maxAgeMs / AgeClock.DAY_MS) - days).coerceAtLeast(0)
-        manager.notify(
-            LocationService.RETENTION_NOTIFICATION_ID,
-            Notification.Builder(service, LocationService.RETENTION_CHANNEL)
-                .setContentTitle("あしあと。未送信が $days 日たまっています")
-                .setContentText(
-                    "自宅 PC に届いていません。あと $left 日で古いものから捨てます" +
-                        (contractHeadline?.let { "。$it" } ?: ""),
-                )
-                .setSmallIcon(android.R.drawable.stat_notify_error)
-                .setAutoCancel(true)
-                .build(),
-        )
-        return true
     }
 }
 

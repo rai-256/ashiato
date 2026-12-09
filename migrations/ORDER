@@ -81,3 +81,5 @@
 202612031300_source_export_view
 # ST45: 衛星が読んだ記録の台帳（design D18（仮））
 202611201000_satellite_read_ledger
+# CH38: 衛星の台帳にエンドポイント・使った種類・役割の列を足す（design D5（仮））
+202612081000_satellite_read_ledger_endpoint

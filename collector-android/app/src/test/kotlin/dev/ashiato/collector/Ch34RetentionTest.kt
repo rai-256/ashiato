@@ -32,26 +32,21 @@ class Ch34RetentionTest {
     private fun openLedger(log: (String) -> Unit = {}) = TooLargeLedger(ledgerFile, log)
 
     /** 本番の配線と同じ: 捨てた記録は台帳から外す（`LocationService.onRecordsDropped`） */
-    private fun retention(ledger: TooLargeLedger, policy: RetentionPolicy = RetentionPolicy.DEFAULT) = Retention(
+    /** 空きが下限を切っていない端末（CH33 の保持の規則では何も捨てない） */
+    private val ample = FakeSpace.withFloor(floor = 1_000, free = 1_000_000)
+
+    private fun retention(ledger: TooLargeLedger, space: StorageSpace = ample) = Retention(
         st.records,
         st.ledger,
-        st.age::now,
-        policy = { policy },
+        space,
         onDropped = { dropped -> ledger.release(dropped.map { it.id }) },
-        held = ledger::ids,
     )
 
     private class Alerts : RetentionAlerts {
         val ongoing = mutableListOf<String>()
-        var alertCount = 0
 
         override fun ongoing(text: String) {
             ongoing += text
-        }
-
-        override fun alert(days: Int, contractHeadline: String?): Boolean {
-            alertCount++
-            return true
         }
 
         val text: String? get() = ongoing.lastOrNull()
@@ -63,7 +58,6 @@ class Ch34RetentionTest {
         st.records,
         st.age::now,
         alerts,
-        File(st.dir, "retention-alerted"),
         base,
         held = ledger::ids,
     )
@@ -108,7 +102,7 @@ class Ch34RetentionTest {
         assertEquals(0, retention(ledger).enforce())
 
         assertEquals(listOf("held"), ids())
-        assertTrue(st.ledger.drafts().none { it.reason == "age" })
+        assertTrue(st.ledger.drafts().isEmpty())
     }
 
     // Scenario: 携帯で起動し直しても、送れない記録は積んでからの日数で捨てられない
@@ -127,34 +121,16 @@ class Ch34RetentionTest {
         assertEquals(listOf("held"), ids())
     }
 
-    // Scenario: 携帯で送れない記録が前にあっても、後ろの 90 日を超えた記録は捨てられる
-    @Test
-    fun `先頭の送らない記録を飛ばして、後ろの91日の記録だけが90日を超えたとして捨てられる`() {
-        val ledger = openLedger()
-        st.records.add(req("held"))
-        ledger.hold("held", "413", 100)
-        st.clock.advance(1 * day)
-        st.records.add(req("late"))
-        st.clock.advance(91 * day)
-
-        assertEquals(1, retention(ledger).enforce())
-
-        assertEquals(listOf("held"), ids())
-        val d = st.ledger.drafts().single()
-        assertEquals("age", d.reason)
-        assertEquals(1, d.count)
-    }
-
     // Scenario: 携帯で送れない記録も、端末の空きを守る規則では古い順に捨てられる
     @Test
-    fun `合計が上限を超え最も古いのが送らない記録なら、2GBの側で捨てられ台帳から外れる`() {
+    fun `空きが下限を切り最も古いのが送らない記録なら、不足分として捨てられ台帳から外れる`() {
         val ledger = openLedger()
         st.records.add(req("held"))
         ledger.hold("held", "413", 100)
         repeat(5) { st.records.add(req("n-$it")) }
-        val limit = st.records.bytes() - 10
+        val live = st.records.bytes()
 
-        val dropped = retention(ledger, RetentionPolicy(maxBytes = limit)).enforce()
+        val dropped = retention(ledger, spaceToDropDownTo(live, live - 10)).enforce()
 
         assertTrue(dropped >= 1)
         assertFalse("held" in ids())
@@ -227,7 +203,7 @@ class Ch34RetentionTest {
 
     // Scenario: 携帯で送らない記録が端末の空きを守る規則で捨てられると、常駐の通知から件数が消える
     @Test
-    fun `送らない記録が2GBの側で捨てられた後の契機で、常駐の通知に件数が出ない`() {
+    fun `送らない記録が空きの不足で捨てられた後の契機で、常駐の通知に件数が出ない`() {
         val ledger = openLedger()
         st.records.add(req("held"))
         ledger.hold("held", "413", 100)
@@ -236,26 +212,10 @@ class Ch34RetentionTest {
         n.update()
         assertTrue(alerts.text!!.contains("送れない大きな記録 1 件"))
 
-        retention(ledger, RetentionPolicy(maxBytes = 0)).enforce()
+        retention(ledger, spaceToDropAll(st.records.bytes())).enforce()
         n.update()
 
         assertEquals(base, alerts.text)
-    }
-
-    // Scenario: 携帯で送れない記録だけが古くても、上限が近い知らせは鳴らない
-    @Test
-    fun `84日の送らない記録と2日の記録だけのとき、音の鳴る知らせが出ない`() {
-        val ledger = openLedger()
-        st.records.add(req("held"))
-        ledger.hold("held", "413", 100)
-        st.clock.advance(82 * day)
-        st.records.add(req("fresh"))
-        st.clock.advance(2 * day)
-        val alerts = Alerts()
-
-        notifier(ledger, alerts).update()
-
-        assertEquals(0, alerts.alertCount)
     }
 
     // Scenario: 携帯で送れない記録だけが古くても、常駐の通知の未送信の日数に数えない
@@ -272,27 +232,6 @@ class Ch34RetentionTest {
         notifier(ledger, alerts).update()
 
         assertEquals("$base · 未送信 2 日 · 送れない大きな記録 1 件", alerts.text)
-    }
-
-    // Scenario: 携帯で送れない記録が残っていても、ほかの記録が 83 日に達すると知らせが鳴る
-    @Test
-    fun `100日の送らない記録が残ったまま、ほかの記録が83日に達すると1回鳴る`() {
-        val ledger = openLedger()
-        st.records.add(req("held"))
-        ledger.hold("held", "413", 100)
-        st.clock.advance(17 * day)
-        st.records.add(req("other"))
-        st.clock.advance(82 * day)
-        val alerts = Alerts()
-        val n = notifier(ledger, alerts)
-        n.update()
-        assertEquals("82 日では鳴らない", 0, alerts.alertCount)
-
-        st.clock.advance(1 * day)
-        n.update()
-        n.update()
-
-        assertEquals(1, alerts.alertCount)
     }
 
     // Scenario: 携帯で送らない記録のログに、記録の中身が出ない
@@ -364,26 +303,6 @@ class Ch34RetentionTest {
         assertEquals(setOf("a"), ledger.ids())
         assertTrue(lines.any { it.startsWith("kind=too_large_ledger_write_failed ") })
         assertTrue(lines.none { it.contains("\"a\"") })
-    }
-
-    @Test
-    fun `SegmentStoreのdropHeadは集合の行を残して後ろの条件に合う行を捨て、集合に無い偽の行で止まる`() {
-        listOf("s", "d1", "f", "d2").forEach { st.records.add(req(it)) }
-        val committed = mutableListOf<String>()
-
-        val n = st.records.dropHead(
-            shouldDrop = { it.item.id.startsWith("d") || it.item.id == "s" },
-            commit = { gone ->
-                committed += gone.map { it.item.id }
-                true
-            },
-            rollback = {},
-            skip = setOf("s"),
-        )
-        // `s` は集合にあるので残して先へ進み、`d1` を捨て、集合に無い `f`（偽）で止まる
-        assertEquals(1, n)
-        assertEquals(listOf("d1"), committed)
-        assertEquals(listOf("s", "f", "d2"), ids())
     }
 
     // Scenario: 携帯で送れない記録だけが古くても、サーバの更新を促す知らせの日数に数えない

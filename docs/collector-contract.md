@@ -635,7 +635,7 @@ ST08 deep.md 第 8 回 Q13）**。どれを載せた信号も `capturable=false`
 | `201` | — | 置いて、受け取りの行を積んだ | 送り待ちの行を消す |
 | `200` | — | 受け取りの行がすでにあり、置いたファイルも残っている | 同上 |
 | `400` | `malformed` / `interrupted` | ハッシュや `user_id` の形が不正 / 本文が途中で切れた | 試し直す |
-| `409` | `record_missing` | 記録がまだ無い（原本が記録より先に届いた） | 試し直す。最初の `409` から 7 日続いたら原本の欠け `record_missing` |
+| `409` | `record_missing` | 記録がまだ無い（原本が記録より先に届いた） | 試し直す。記録が端末の未送信に無いまま最初の `409` から 7 日続くと、原本の欠け `record_missing` |
 | `413` | `too_large` | 1 GiB を超えた | 原本の欠け `too_large` |
 | `426` | `contract_unsupported` | 見出し `Ashiato-Contract-Version` が S-01 の版より大きいか読めない（`HEAD` は本文なしの `426` だけ） | 送らずに残す。`409` と違い欠けにしない。更新を待つ |
 | `422` | `hash_mismatch` | 本文のハッシュが指したものと違う（送っている間に端末のファイルが変わった） | 試し直す（次の回の 1 回目の読みで `changed` と分かる） |
@@ -658,11 +658,11 @@ ST08 deep.md 第 8 回 Q13）**。どれを載せた信号も `capturable=false`
 | `user_id` / `device_id` | 利用者と端末 |
 | `logical_source` | 原本を持つソース（`c01-photo` / `c01-screenshot` / `c01-image` / `c01-video`）。1 GiB を超える動画は `too_large` の欠けになる |
 | `sha256` | 原本の内容ハッシュ |
-| `reason` | `vanished`（端末から消えた）/ `changed`（送る前に中身が変わった）/ `unreadable`（開けない）/ `too_large`（受け口が 413）/ `record_dropped`（記録が 90 日・2 GB の上限で捨てられた）/ `record_rejected`（記録が恒久的に断られた）/ `record_missing`（記録が 7 日届かなかった） |
+| `reason` | `vanished`（端末から消えた）/ `changed`（送る前に中身が変わった）/ `unreadable`（開けない）/ `too_large`（受け口が 413）/ `record_dropped`（端末の空きが足りずに記録が捨てられた）/ `record_rejected`（記録が恒久的に断られた）/ `record_missing`（記録が端末の未送信に無いまま 7 日届かなかった） |
 | `noticed_at` | 端末が欠けに気づいた時刻 |
 | `client_version` | 任意。欠けを作った収集アプリの組み立ての印（ST49。形は検査しない・空は不明）。API の合言葉のときだけ `collector_version` に入り、冪等の判定には使わない。S-01 の版は S-01 が入れる |
 
-位置・ファイル名は載せない。端末は断られても取り除かず、**生存信号・破棄の報告と同じく 90 日・2 GB の上限で捨てない**（R6）。
+位置・ファイル名は載せない。端末は断られても取り除かず、**生存信号・破棄の報告と同じく、空きが足りないときの破棄で捨てない**（R6）。
 断りの理由は `malformed` / `unknown_source` / `invalid_sha256` / `invalid_reason` / `missing_device` / `id_reused`。
 
 ### 生存信号の語彙（メディアの 4 つのソース。design D6 / D7）
@@ -831,7 +831,7 @@ ST01 の Outbox は部分失敗の後で送り直すので、**重複の到着�
 | 欄 | 何を | 断られる条件 |
 |---|---|---|
 | `device_id` | どの端末が捨てたか | 無い・空（`missing_device`） |
-| `reason` | `age`（積んでから 90 日）/ `bytes`（2 GB）/ `write_failed`（置き場に書けなかった）/ `unreadable`（置き場の行が読めなかった） | 無い・4 つのどれでもない（`invalid_reason`） |
+| `reason` | `age`（CH33 より前の版の収集アプリだけが送る）/ `bytes`（容量の上限で捨てた。CH33 より前は 2 GB）/ `write_failed`（置き場に書けなかった）/ `unreadable`（置き場の行が読めなかった） | 無い・4 つのどれでもない（`invalid_reason`） |
 | `created_at` | 端末が報告を作った時刻 | 形が解釈できない（`malformed`） |
 | `range_start` / `range_end` | 捨てた記録の**出来事の時刻**の範囲。**始まりを含み終わりを含まない** | 終わりが始まりより後でない・片側だけ・`age` / `bytes` で欠く（`invalid_range`） |
 | `count` | 捨てた件数 | 0 以下（`invalid_count`） |

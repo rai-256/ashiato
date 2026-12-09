@@ -1,0 +1,27 @@
+{
+  "tag": "20261209-1008",
+  "run_id": "20261209-100949-a0bbc23",
+  "commit": "a0bbc238e45561dcb353ccfa3df842285b15b62f",
+  "overall": "ok",
+  "cleanup": "ok",
+  "failed_step": "",
+  "folder": "/mnt/c/dev/ashiato2-recordings/20261209-100949-a0bbc23",
+  "folder_windows": "C:\\dev\\ashiato2-recordings\\20261209-100949-a0bbc23",
+  "note": "AI の実行結果（テストの合否・録画・再生できるか）。見やすさと人間の承認は含まない",
+  "scenarios": [
+    {
+      "id": "CH33-android-undelivered-and-space-notices",
+      "story": "CH33",
+      "overall": "ok",
+      "test": "passed",
+      "test_note": "passed 1 / 全 1",
+      "recording": "recorded",
+      "playable": "playable",
+      "video": "scenarios/CH33-android-undelivered-and-space-notices/video.mp4",
+      "trace": ""
+    }
+  ],
+  "uncovered_stories": [
+    "CH38"
+  ]
+}

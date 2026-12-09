@@ -1,43 +1,59 @@
-## CH38 上流: 衛星が本体の導いた結果（滞在の場所・場所ごとの期間）を読めるようにする
+# CH38 —— 衛星が本体の導いた結果（滞在の場所・場所ごとの期間・日ごとの稼働）を読めるようにする
 
-衛星向けの API（ST45）に、本体の場所の画面と同じ当て方で計算した結果を返すエンドポイントを 2 つ足す仕様。
-衛星 lookback の週の振り返り（居た場所・初めての場所）が、全期間の滞在を毎回読んで場所の当て方を写さずに済むようにする。
+change: `openspec/changes/ch38-satellite-derived-reads/`
 
-### 深掘り（第 1 回・3 問。本人の答え 2026-12-08）
+## deep.md に積んだ未決（A）
 
-| # | 決めること | 答え | 段 |
-|---|---|---|---|
-| Q1 | 今作るエンドポイント | 滞在の場所（`GET /satellite/v1/stay-places`）と場所ごとの期間（`GET /satellite/v1/place-periods`）を作り、日ごとの稼働は延期（推奨と同じ） | A（exported） |
-| Q2 | 読んだ台帳に残すもの | 計算に使った記録を全部（役割 `used` の行。推奨と同じ） | A（uncaptured） |
-| Q3 | 名前の無い所を場所として数えるか | **名前の無い所も出す**（推奨「登録した場所だけ」と違う。`spec --answers Q3` で写した） | B |
+なし
 
-Q3 は、登録した場所に当たらない滞在を本体の画面と同じ規則（100 m・始まりの時刻の順）でまとめ、まとまりに最初に入った滞在の識別子を `place_kind` `unnamed` で返す形に写した（D13（仮）・D14（仮））。聞かずに決めた既定は `defaults.md` の C1〜C18（本人の決定・依頼・正典から決めたものと、AI の既定）。
+## 仮決め（B）と Ruling
 
-### 仮決め（design の（仮）。反転条件は design）
+design の（仮）:
+- D2（仮）. 材料は承認・印・欄の除去を当てた後の値で、読めない記録は使わない
+- D3（仮）. 読み出しの関数を 2 つの呼び方に分け、導いた結果のエンドポイントも同じ関数を通す
+- D5（仮）. 台帳の表に列を足す（エンドポイント・使った種類・記録の行の役割）
+- D6（仮）. `used` の行の表現のハッシュは、記録を読むエンドポイントで返したときのバイト列から作る
+- D7（仮）. 当て方は `places.rs` の純粋な関数を使い、材料の組み方だけを足す
+- D8（仮）. 最初に居た日と比べた期間の始まりは、本体が導いた滞在だけから計算する
+- D10（仮）. 場所ごとの期間はページで区切らず、最初に居た日の順に並べる
+- D11（仮）. 滞在の場所のカーソルはエンドポイントを持ち、記録を読むエンドポイントのカーソルと混ぜない
+- D12（仮）. 滞在の場所の 1 ページの場所の材料は、読める場所の記録の全部
+- D13（仮）. 名前の無い所は本体の画面と同じまとめ方で作り、まとまりに最初に入った滞在の識別子で呼ぶ
+- D14（仮）. 滞在の場所の 1 ページの計算には、そのページの最後の滞在までに始まる滞在を全部使う
 
-- D2（仮）材料は承認・印・欄の除去を当てた後の値。最後の記録が読めなければ読める中で最後の記録に戻る
-- D3（仮）読み出しの関数を 2 つの呼び方に分け、導いた結果も同じ関数を通す
-- D5（仮）台帳の表に `endpoint`・`kinds`・`role` の列を足す（新しい表は作らない）
-- D6（仮）`used` の行の表現のハッシュは、記録を読むエンドポイントで返したときのバイト列から作る
-- D7（仮）当て方は `places.rs` の純粋な関数を使い、材料の組み方だけ足す
-- D8（仮）最初に居た日は本体が導いた滞在だけ（書庫の訪問を数えない。版 1 に凍る）
-- D10（仮）場所ごとの期間はページで区切らず、登録した場所と名前の無い所を混ぜて最初に居た日の順
-- D11（仮）滞在の場所のカーソルは記録を読むエンドポイントと混ぜない（両方向で `invalid_cursor`）
-- D12（仮）滞在の場所の場所の材料は、読める場所の記録の全部
-- D13（仮）名前の無い所は本体の画面と同じまとめ方で作り、まとまりに最初に入った滞在の識別子で呼ぶ（保存しない。前の滞在の変化・本体の作り直し・場所の登録で変わりうる）
-- D14（仮）滞在の場所の 1 ページの計算には、そのページの最後の滞在までに始まる滞在を全部使う（`from` より前を含み、全部 `used` で残す）
+全 Task の ledger に `Ruling:` の行は無い。
 
-### 仕様
+## Task
 
-- `satellite-platform`: ADDED 3（2 つのエンドポイントと名前の無い所）・MODIFIED 8（契約に載るエンドポイントと経路・読み出しの記録・版の値 `1.2` → `1.3` の 6 つ）
-- `data-sensitivity`: MODIFIED 2（経路と承認の規則・台帳の列と `used` の行）
-- capability の前倒し: なし
-- tasks: 7 Task（＋確認バッチ 1 件: 本人の DB で台帳の量を数える。物理: realdata）。新しく印を置く Scenario は 36 本
-- 契約: 衛星向けの API 契約の版 1 を `1.3` に上げる（足すだけ。BREAKING なし）。Scenario「衛星向けの契約は宣言の口を載せ、版は 1.2」は OpenSpec が改名を受けないので名前のまま値だけ `1.3`（design D9）
+7 Task のうち、埋めた Task は 7 本。
 
-### レビュー
+残した項目:
+- 8.1（人間の確認待ち（確認バッチが持つ））: 8.1 本人の DB で、本体が導いた滞在（`s01-stay`・`origin='derived'`・消していないもの）の全期間の件数と、本体の場所の記録（`s01-place`）の件数を数え、`GET /satellite/v1/place-periods` 1 回あたりの台帳の `used` の行の数（滞在の数＋場所の記録の数）と、`GET /satellite/v1/stay-places` で直近の 1 週を読む 1 ページあたりの `used` の行の数（そのページの最後の滞在までに始まる滞在の数＋場所の記録の数。D14（仮））と、場所ごとの期間の `places` の件数（登録した場所と名前の無い所の合計。D10（仮））とバイト（1 行 271 B で見積もる）を design の「Risks」に「1 回の量:」で始まる行として書く。lookback が週に 1 回ずつ呼ぶとしたときの年の量が ST45 の年 約 48 GB の 1 割を超えるなら、D5（仮）の形は保ち、`docs/handoff/ST31.md` に申し送る（design D5（仮）・D10（仮）・D12（仮）・D14（仮））
 
-`review/spec.md` の指摘 17 件: R1〜R12 は fixed 11 / escalated 1（R3: Q2 の代償の見積もりを第 1 回の問いの context で直して本人に見せた）。Q3 の写しへの指摘 R13〜R17 は fixed 4（Scenario の距離・比べる対象・tasks 2.1 の読み方・識別子が変わる原因に本体の作り直し）/ rejected 1（R15: Requirement の名前は変えない。名前の無い所は新しい Requirement が受け持つ）。`review/answers.md`: Q3 写った。
-`review/deep.md`（問いの独立検査）は 10 件で、処置済み。
+## 通した検証（`evidence.jsonl` の項目とコマンドごとの最新）
 
-🤖 Generated with [Claude Code](https://claude.com/claude-code)
+- 1.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch38_ledger_ && test "$(cargo test -p ashiato-server ch38_ledger_ -- --list 2>/dev/null | grep -c ": test$")" -ge 3'` → rc=0（PASS・head 1786b4d）
+- 1.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st45_ && test "$(cargo test -p ashiato-server st45_ -- --list 2>/dev/null | grep -c ": test$")" -ge 78'` → rc=0（PASS・head 1786b4d）
+- 1.1 `tools/check-migrations.sh` → rc=0（PASS・head 1786b4d）
+- 1.1 `scripts/quiet-run immutable -- tools/check-immutable.sh` → rc=0（PASS・head 1786b4d）
+- 2.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch38_gate_ && test "$(cargo test -p ashiato-server ch38_gate_ -- --list 2>/dev/null | grep -c ": test$")" -ge 3'` → rc=0（PASS・head 120e70d）
+- 2.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st45_ && test "$(cargo test -p ashiato-server st45_ -- --list 2>/dev/null | grep -c ": test$")" -ge 78'` → rc=0（PASS・head 120e70d）
+- 3.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch38_calc_ && test "$(cargo test -p ashiato-server ch38_calc_ -- --list 2>/dev/null | grep -c ": test$")" -ge 8 && scripts/quiet-run ct -- cargo test -p ashiato-server places_tests:: && test "$(cargo test -p ashiato-server places_tests:: -- --list 2>/dev/null | grep -c ": test$")" -ge 150'` → rc=0（PASS・head f000a43）
+- 4.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch38_stay_places_ && test "$(cargo test -p ashiato-server ch38_stay_places_ -- --list 2>/dev/null | grep -c ": test$")" -ge 14'` → rc=0（PASS・head ce673f8）
+- 4.1 `scripts/quiet-run contract -- tools/check-satellite-contract.sh` → rc=0（PASS・head ce673f8）
+- 4.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st42_ && test "$(cargo test -p ashiato-server st42_ -- --list 2>/dev/null | grep -c ": test$")" -ge 36 && scripts/quiet-run ct -- cargo test -p ashiato-server st38_declare_ && test "$(cargo test -p ashiato-server st38_declare_ -- --list 2>/dev/null | grep -c ": test$")" -ge 10'` → rc=0（PASS・head ce673f8）
+- 5.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch38_place_periods_ && test "$(cargo test -p ashiato-server ch38_place_periods_ -- --list 2>/dev/null | grep -c ": test$")" -ge 9'` → rc=0（PASS・head 1779c0c）
+- 5.1 `scripts/quiet-run contract -- tools/check-satellite-contract.sh` → rc=0（PASS・head 1779c0c）
+- 5.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st42_ && test "$(cargo test -p ashiato-server st42_ -- --list 2>/dev/null | grep -c ": test$")" -ge 36'` → rc=0（PASS・head 1779c0c）
+- 5.1 `bash -c 'cargo run -q -p ashiato-server --bin satellite_api -- contract 1 | jq -e ".info.version == \"1.3\" and (.paths | has(\"/satellite/v1/stay-places\")) and (.paths | has(\"/satellite/v1/place-periods\"))" >/dev/null'` → rc=0（PASS・head 1779c0c）
+- 6.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch38_audit_ && test "$(cargo test -p ashiato-server ch38_audit_ -- --list 2>/dev/null | grep -c ": test$")" -ge 15 && scripts/quiet-run ct -- cargo test -p ashiato-server access_ && test "$(cargo test -p ashiato-server access_ -- --list 2>/dev/null | grep -c ": test$")" -ge 10'` → rc=0（PASS・head cf7e747）
+- 7.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && scripts/quiet-run all -- cargo test --workspace'` → rc=0（PASS・head 7c45527）
+
+## レビュー（`review/code.md`）
+
+- 指摘 16 件（fixed 15・rejected 1）
+- 処置の re-review: 3 回。最後の判定が NOT ADDRESSED のもの: なし
+
+## 未処置の申し送り
+
+なし

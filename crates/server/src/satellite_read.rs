@@ -164,13 +164,15 @@ impl Page {
 #[derive(Debug)]
 pub enum Answer {
     Page(Page),
+    /// 組み終えた本文（導いた結果のエンドポイント。CH38）。
+    Json(Vec<u8>),
     Refused(Refusal),
 }
 
 impl Answer {
     pub fn status(&self) -> StatusCode {
         match self {
-            Self::Page(_) => StatusCode::OK,
+            Self::Page(_) | Self::Json(_) => StatusCode::OK,
             Self::Refused(r) => r.status(),
         }
     }
@@ -183,15 +185,19 @@ impl Answer {
 #[derive(Debug, Default, Clone)]
 pub struct RequestRow {
     /// 読んだ記録の持ち主（承認の行の利用者）。承認を引く前に断ったときは空で、行には [`USER_ID`] が入る（review/code.md R9）。
-    user: Option<Uuid>,
-    kind_id: Option<i16>,
-    from: Option<DateTime<Utc>>,
-    to: Option<DateTime<Utc>>,
-    after: Option<(DateTime<Utc>, Uuid)>,
+    pub(crate) user: Option<Uuid>,
+    pub(crate) kind_id: Option<i16>,
+    pub(crate) from: Option<DateTime<Utc>>,
+    pub(crate) to: Option<DateTime<Utc>>,
+    pub(crate) after: Option<(DateTime<Utc>, Uuid)>,
+    /// 読んだエンドポイントの道。`None` は記録を読むエンドポイント（CH38 D5（仮））。衛星の口は口に入る前に `satellite_api::request_row` が入れ、口の中では入れ直さない（review/code.md R10・R15）。
+    pub(crate) endpoint: Option<&'static str>,
+    /// リクエストが参照した種類の番号（計算に使ったかどうかに依らない）。`None` は `kind_id` から作る（記録を読むエンドポイント）。
+    pub(crate) kinds: Option<Vec<i16>>,
 }
 
 /// 台帳のリクエストの行を足して、書いた順の番号を返す。
-async fn insert_request(
+pub(crate) async fn insert_request(
     conn: &mut PgConnection,
     caller: SatelliteCaller,
     now: DateTime<Utc>,
@@ -202,8 +208,9 @@ async fn insert_request(
     sqlx::query_scalar(
         "INSERT INTO core.satellite_read_request
            (user_id, at, satellite_id, credential_id, kind_id, period_from, period_to,
-            after_time, after_id, result, returned, server_version)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+            after_time, after_id, result, returned, server_version, endpoint, kinds)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+                 $14, $13)
          RETURNING seq",
     )
     .bind(row.user.unwrap_or(USER_ID))
@@ -218,6 +225,15 @@ async fn insert_request(
     .bind(result)
     .bind(i32::try_from(returned).unwrap_or(i32::MAX))
     .bind(SERVER_VERSION)
+    // このリクエストが参照した種類の番号（記録を読むエンドポイントはリクエストした種類 1 つ、導いた結果の 2 つの口は
+    // `stay` と `place` の 2 つ。断った行でも同じ）。種類が読めなければ空の配列（NULL にしない: 新しく書く行は明示する）
+    .bind(
+        row.kinds
+            .clone()
+            .unwrap_or_else(|| row.kind_id.map_or_else(Vec::new, |k| vec![k])),
+    )
+    // 既定は記録を読むエンドポイント。道の正本は `satellite_api::RECORDS_ROUTE` だけ（review/code.md R15）
+    .bind(row.endpoint.unwrap_or(crate::satellite_api::RECORDS_ROUTE))
     .fetch_one(conn)
     .await
 }
@@ -284,7 +300,7 @@ struct CursorBody {
     after: (String, String),
 }
 
-fn encode_cursor(
+pub(crate) fn encode_cursor(
     kind: &str,
     from: DateTime<Utc>,
     to: DateTime<Utc>,
@@ -303,7 +319,7 @@ fn encode_cursor(
 }
 
 /// カーソルを読む。読めない・版が違う・`kind`・`from`・`to` がリクエストと違うものは `None`。
-fn decode_cursor(
+pub(crate) fn decode_cursor(
     text: &str,
     kind: &str,
     from: DateTime<Utc>,
@@ -324,7 +340,7 @@ fn decode_cursor(
 }
 
 /// 断りを台帳に書いて返す。
-async fn refuse(
+pub(crate) async fn refuse(
     conn: &mut PgConnection,
     caller: SatelliteCaller,
     now: DateTime<Utc>,
@@ -333,6 +349,26 @@ async fn refuse(
 ) -> Result<Answer, sqlx::Error> {
     insert_request(conn, caller, now, row, refusal.as_str(), 0).await?;
     Ok(Answer::Refused(refusal))
+}
+
+/// `from`・`to` を読む。どちらかが無い・読めない・`from` が `to` より前でないときは `None`。
+pub(crate) fn read_period(query: &RawQuery) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
+    if query.malformed {
+        return None;
+    }
+    // 順序は書かれたままの値で見る（同じマイクロ秒の中の from < to を断らない。review/code.md R19）
+    parse_exact(query.from.as_deref()?)
+        .zip(parse_exact(query.to.as_deref()?))
+        .filter(|(f, t)| f < t)
+        .and_then(|(f, t)| ceil_micros(f).zip(ceil_micros(t)))
+}
+
+/// 断る前に、読めた時刻だけをリクエストの行へ写す。
+pub(crate) fn note_times(query: &RawQuery, row: &mut RequestRow) {
+    if !query.malformed {
+        row.from = query.from.as_deref().and_then(parse_time);
+        row.to = query.to.as_deref().and_then(parse_time);
+    }
 }
 
 /// 承認・期間・ページ・欄の除去を通した記録を 1 ページ返し、台帳のリクエストの行と記録の行を足す（D2・D3・D5（仮））。
@@ -349,33 +385,19 @@ pub async fn read_page(
 ) -> Result<Answer, sqlx::Error> {
     // 1. パラメータ（invalid_query）
     let period = match (&query.kind, &query.from, &query.to) {
-        (Some(kind), Some(from), Some(to)) if !query.malformed && !kind.is_empty() => {
-            // 順序は書かれたままの値で見る（同じマイクロ秒の中の from < to を断らない。review/code.md R19）
-            parse_exact(from)
-                .zip(parse_exact(to))
-                .filter(|(f, t)| f < t)
-                .and_then(|(f, t)| ceil_micros(f).zip(ceil_micros(t)))
-        }
+        (Some(kind), Some(_), Some(_)) if !kind.is_empty() => read_period(query),
         _ => None,
     };
     let (Some(kind_name), Some((from, to))) = (query.kind.as_deref(), period) else {
         // 読めた時刻だけ台帳に残す
-        if !query.malformed {
-            row.from = query.from.as_deref().and_then(parse_time);
-            row.to = query.to.as_deref().and_then(parse_time);
-        }
+        note_times(query, row);
         return refuse(conn, caller, now, row, Refusal::InvalidQuery).await;
     };
     row.from = Some(from);
     row.to = Some(to);
 
     // 2. 種類の名前（unknown_kind・field_only_kind。承認より先）
-    let kind: Option<(i16, bool)> =
-        sqlx::query_as("SELECT id, field_only FROM core.data_kind WHERE name = $1")
-            .bind(kind_name)
-            .fetch_optional(&mut *conn)
-            .await?;
-    let Some((kind_id, field_only)) = kind else {
+    let Some((kind_id, field_only)) = lookup_kind(conn, kind_name).await? else {
         return refuse(conn, caller, now, row, Refusal::UnknownKind).await;
     };
     row.kind_id = Some(kind_id);
@@ -384,20 +406,8 @@ pub async fn read_page(
     }
 
     // 3. 承認（not_approved）。有効な読む承認の行で決める（D3）
-    let approvals: Vec<(String, Uuid)> = sqlx::query_as(
-        "SELECT k.name, a.user_id
-           FROM core.satellite_approval a JOIN core.data_kind k ON k.id = a.kind_id
-          WHERE a.satellite_id = $1 AND a.direction = 'read' AND a.revoked_at IS NULL",
-    )
-    .bind(caller.satellite)
-    .fetch_all(&mut *conn)
-    .await?;
-    let user = approvals
-        .iter()
-        .find(|(name, _)| name == kind_name)
-        .map(|(_, user)| *user);
-    let approved: HashSet<String> = approvals.into_iter().map(|(name, _)| name).collect();
-    let Some(user) = user else {
+    let approvals = load_approvals(conn, caller).await?;
+    let Some(user) = approvals.user_of(kind_name) else {
         return refuse(conn, caller, now, row, Refusal::NotApproved).await;
     };
     row.user = Some(user);
@@ -410,12 +420,162 @@ pub async fn read_page(
         row.after = Some(after);
     }
 
-    // 5. 記録（出来事の時刻が from 以上 to 未満。並びは event_time, id。1 件多く取って次のページの有無を知る）
+    // 5・6. 記録を集める（ページで区切る。1 件多く取って次のページの有無を知る）
+    let reader = Reader {
+        kind_id,
+        kind_name,
+        user,
+        approved: &approvals.kinds,
+    };
+    let span = Span {
+        from: Some(from),
+        to: Some(to),
+        after: row.after,
+        ..Span::default()
+    };
+    let gathered = gather(conn, &reader, &span, &Filter::default(), Some(PAGE_SIZE)).await?;
+    let next_cursor = match (gathered.has_next, gathered.items.last()) {
+        (true, Some(last)) => Some(encode_cursor(
+            kind_name,
+            from,
+            to,
+            (last.event_time, last.ledger.event_id),
+        )),
+        _ => None,
+    };
+    let (records, ledger): (Vec<Vec<u8>>, Vec<LedgerRecord>) = gathered
+        .items
+        .into_iter()
+        .map(|g| (g.bytes, g.ledger))
+        .unzip();
+
+    // 7. 台帳（リクエストの行と記録の行）
+    let seq = insert_request(conn, caller, now, row, "ok", records.len()).await?;
+    insert_records(conn, seq, user, &ledger, ROLE_RETURNED).await?;
+
+    Ok(Answer::Page(Page {
+        records,
+        next_cursor,
+    }))
+}
+
+/// 台帳の記録の行の役割: 衛星に返した記録。
+pub const ROLE_RETURNED: &str = "returned";
+/// 台帳の記録の行の役割: 返さず、導いた結果の計算の材料にした記録（CH38 D3（仮））。
+pub const ROLE_USED: &str = "used";
+
+/// 種類の名前から（番号, 欄だけの種類か）を引く。
+pub async fn lookup_kind(
+    conn: &mut PgConnection,
+    name: &str,
+) -> Result<Option<(i16, bool)>, sqlx::Error> {
+    sqlx::query_as("SELECT id, field_only FROM core.data_kind WHERE name = $1")
+        .bind(name)
+        .fetch_optional(conn)
+        .await
+}
+
+/// 衛星の有効な読む承認。
+#[derive(Debug)]
+pub struct Approvals {
+    /// （種類の名前, 承認した利用者）。
+    rows: Vec<(String, Uuid)>,
+    /// 承認した種類の名前（欄の除去に渡す）。
+    pub kinds: HashSet<String>,
+}
+
+impl Approvals {
+    /// 種類 `kind` を承認した利用者。承認が無ければ `None`。
+    pub fn user_of(&self, kind: &str) -> Option<Uuid> {
+        self.rows
+            .iter()
+            .find(|(name, _)| name == kind)
+            .map(|(_, user)| *user)
+    }
+}
+
+/// 有効な読む承認の行を引く（承認の照会はここだけ。D3）。
+pub async fn load_approvals(
+    conn: &mut PgConnection,
+    caller: SatelliteCaller,
+) -> Result<Approvals, sqlx::Error> {
+    let rows: Vec<(String, Uuid)> = sqlx::query_as(
+        "SELECT k.name, a.user_id
+           FROM core.satellite_approval a JOIN core.data_kind k ON k.id = a.kind_id
+          WHERE a.satellite_id = $1 AND a.direction = 'read' AND a.revoked_at IS NULL",
+    )
+    .bind(caller.satellite)
+    .fetch_all(conn)
+    .await?;
+    let kinds = rows.iter().map(|(name, _)| name.clone()).collect();
+    Ok(Approvals { rows, kinds })
+}
+
+/// [`gather`] が読む種類。承認の後に作る。
+#[derive(Debug)]
+pub struct Reader<'a> {
+    pub kind_id: i16,
+    pub kind_name: &'a str,
+    pub user: Uuid,
+    pub approved: &'a HashSet<String>,
+}
+
+/// 集める範囲。`None` は縛らない。
+///
+/// - 記録を読むエンドポイント: `from`・`to` と、ページの続き `after`（含まない）
+/// - 滞在の場所の材料（D14（仮））: `from`・`to` を縛らず、`upto`（始まりの時刻と識別子の組。含む）までを最初から
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Span {
+    pub from: Option<DateTime<Utc>>,
+    pub to: Option<DateTime<Utc>>,
+    pub after: Option<(DateTime<Utc>, Uuid)>,
+    pub upto: Option<(DateTime<Utc>, Uuid)>,
+}
+
+/// 論理ソースと由来の絞り込み。`None` は絞らない（滞在は `s01-stay`・`derived`、場所は `s01-place`）。
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Filter<'a> {
+    pub logical_source: Option<&'a str>,
+    pub origin: Option<&'a str>,
+}
+
+/// 集めた記録 1 件。バイト列は記録を読むエンドポイントが返すものと同じ（D6（仮））。
+#[derive(Debug)]
+pub struct Gathered {
+    pub event_time: DateTime<Utc>,
+    /// 本体に入った時刻（場所の記録の「書いた順」に使う）。
+    pub ingest_time: DateTime<Utc>,
+    /// 承認していない欄を除いた後の記録（版 1 の形）。
+    pub record: SatelliteRecord,
+    /// `record` を 1 回だけバイト列にしたもの。
+    pub bytes: Vec<u8>,
+    pub ledger: LedgerRecord,
+}
+
+/// [`gather`] の答え。
+#[derive(Debug)]
+pub struct GatheredSet {
+    pub items: Vec<Gathered>,
+    /// `limit` を超える記録が残っていたか。
+    pub has_next: bool,
+}
+
+/// 承認・印・消した記録・消した滞在の時間・欄の除去を当てた後の記録を、`event_time, id` の順に集める。
+/// 衛星に記録とその導いた結果の材料を渡す経路はここだけ（D3（仮））。台帳は書かない（呼び出し側が役割を決めて書く）。
+/// `limit` があれば 1 件多く取って `has_next` を決め、`limit` 件に切る。
+pub async fn gather(
+    conn: &mut PgConnection,
+    reader: &Reader<'_>,
+    span: &Span,
+    filter: &Filter<'_>,
+    limit: Option<usize>,
+) -> Result<GatheredSet, sqlx::Error> {
     // 返さない記録は、ページで区切る前に除く（D11（仮）・D12（仮））。
-    let scope = LocationScope::of_user(&mut *conn, user).await?;
+    let scope = LocationScope::of_user(&mut *conn, reader.user).await?;
+    let fetch = limit.map(|n| i64::try_from(n + 1).unwrap_or(i64::MAX));
     let mut events: Vec<EventRow> = sqlx::query_as(&format!(
         "SELECT e.id, e.logical_source, e.origin, e.event_time, e.end_time, e.tz_offset_min,
-                e.tz_id, e.schema_version, e.content_hash, e.payload
+                e.tz_id, e.schema_version, e.content_hash, e.payload, e.ingest_time
            FROM core.event_live e JOIN core.source s ON s.logical_source = e.logical_source
           WHERE s.kind_id = $1
             AND e.raw <> '' AND e.withheld_at IS NULL
@@ -427,8 +587,12 @@ pub async fn read_page(
                      AND {item_located} AND {in_withheld})
             AND NOT EXISTS (SELECT 1 FROM core.stay_erased s
                              WHERE s.user_id = e.user_id AND {erased} AND {within})
-            AND e.event_time >= $2 AND e.event_time < $3
+            AND ($2::timestamptz IS NULL OR e.event_time >= $2)
+            AND ($3::timestamptz IS NULL OR e.event_time < $3)
             AND ($4::timestamptz IS NULL OR (e.event_time, e.id) > ($4::timestamptz, $5::uuid))
+            AND ($10::timestamptz IS NULL OR (e.event_time, e.id) <= ($10::timestamptz, $11::uuid))
+            AND ($12::text IS NULL OR e.logical_source = $12)
+            AND ($13::text IS NULL OR e.origin = $13)
           ORDER BY e.event_time, e.id
           LIMIT $6",
         same_hash = withhold::folded_by_hash_sql("e", "o"),
@@ -438,30 +602,27 @@ pub async fn read_page(
         erased = stay_store::user_erased_stay_sql("s", 9),
         within = LocationScope::within_sql("e", "$7", "$8", "s.start_at", "s.end_at"),
     ))
-    .bind(kind_id)
-    .bind(from)
-    .bind(to)
-    .bind(row.after.map(|(t, _)| t))
-    .bind(row.after.map(|(_, id)| id))
-    .bind(i64::try_from(PAGE_SIZE + 1).unwrap_or(i64::MAX))
+    .bind(reader.kind_id)
+    .bind(span.from)
+    .bind(span.to)
+    .bind(span.after.map(|(t, _)| t))
+    .bind(span.after.map(|(_, id)| id))
+    .bind(fetch)
     .bind(&scope.points)
     .bind(&scope.intervals)
     .bind(format!("{}%", stay_store::REBUILD_PREFIX))
+    .bind(span.upto.map(|(t, _)| t))
+    .bind(span.upto.map(|(_, id)| id))
+    .bind(filter.logical_source)
+    .bind(filter.origin)
     .fetch_all(&mut *conn)
     .await?;
-    let has_next = events.len() > PAGE_SIZE;
-    events.truncate(PAGE_SIZE);
-    let next_cursor = match (has_next, events.last()) {
-        (true, Some(last)) => Some(encode_cursor(
-            kind_name,
-            from,
-            to,
-            (last.event_time, last.id),
-        )),
-        _ => None,
-    };
+    let has_next = limit.is_some_and(|n| events.len() > n);
+    if let Some(n) = limit {
+        events.truncate(n);
+    }
 
-    // 6. 欄の除去（座標の形は SQL の 1 回の照会で当てる。D14（仮））。
+    // 欄の除去（座標の形は SQL の 1 回の照会で当てる。D14（仮））。
     // 除いた後の残りに書き出しと同じ判定をもう一度当て、当たった記録は値全体を `{}` にする（D29（仮））
     let field_rows = load_field_rows(conn).await?;
     let hits = coord_hits(conn, &events).await?;
@@ -476,8 +637,8 @@ pub async fn read_page(
             .collect();
         let input = StripInput {
             logical_source: &event.logical_source,
-            source_kind: kind_name,
-            approved: &approved,
+            source_kind: reader.kind_name,
+            approved: reader.approved,
             field_rows: &rows,
             erased_stay: in_erased_stay.contains(&event.id),
         };
@@ -491,13 +652,12 @@ pub async fn read_page(
         let (stripped, erased) = &mut stripped_all[i];
         *stripped = strip::blank(*erased);
     }
-    let mut records = Vec::with_capacity(events.len());
-    let mut ledger = Vec::with_capacity(events.len());
+    let mut items = Vec::with_capacity(events.len());
     for (event, (stripped, _)) in events.into_iter().zip(stripped_all) {
         let record = SatelliteRecord {
             id: event.id,
             logical_source: event.logical_source,
-            kind: kind_name.to_owned(),
+            kind: reader.kind_name.to_owned(),
             event_time: micros(event.event_time),
             end_time: event.end_time.map(micros),
             tz_offset_min: event.tz_offset_min,
@@ -520,23 +680,21 @@ pub async fn read_page(
                 }
             })
             .collect();
-        ledger.push(LedgerRecord {
+        let ledger = LedgerRecord {
             event_id: record.id,
             content_hash: event.content_hash,
             repr_sha256: hex(&Sha256::digest(&bytes)),
             removed: Value::Array(removed).to_string(),
+        };
+        items.push(Gathered {
+            event_time: event.event_time,
+            ingest_time: event.ingest_time,
+            record,
+            bytes,
+            ledger,
         });
-        records.push(bytes);
     }
-
-    // 7. 台帳（リクエストの行と記録の行）
-    let seq = insert_request(conn, caller, now, row, "ok", records.len()).await?;
-    insert_records(conn, seq, user, &ledger).await?;
-
-    Ok(Answer::Page(Page {
-        records,
-        next_cursor,
-    }))
+    Ok(GatheredSet { items, has_next })
 }
 
 #[derive(sqlx::FromRow)]
@@ -551,14 +709,16 @@ struct EventRow {
     schema_version: i32,
     content_hash: String,
     payload: Value,
+    ingest_time: DateTime<Utc>,
 }
 
-struct LedgerRecord {
-    event_id: Uuid,
-    content_hash: String,
-    repr_sha256: String,
+#[derive(Debug)]
+pub struct LedgerRecord {
+    pub event_id: Uuid,
+    pub content_hash: String,
+    pub repr_sha256: String,
     /// `[{"path": …, "reason": …}]` の JSON 文字列。
-    removed: String,
+    pub removed: String,
 }
 
 /// 欄の表の、解析した値の行（`source_pattern` と、欄の属する種類の名前つき）。
@@ -665,11 +825,13 @@ async fn residual_hits(
         .collect())
 }
 
-async fn insert_records(
+/// 台帳の記録の行を足す。`role` は [`ROLE_RETURNED`] か [`ROLE_USED`]。`ord` は `ledger` の並びの通し番号。
+pub async fn insert_records(
     conn: &mut PgConnection,
     seq: i64,
     user: Uuid,
     ledger: &[LedgerRecord],
+    role: &str,
 ) -> Result<(), sqlx::Error> {
     if ledger.is_empty() {
         return Ok(());
@@ -683,8 +845,8 @@ async fn insert_records(
     let removed: Vec<&str> = ledger.iter().map(|r| r.removed.as_str()).collect();
     sqlx::query(
         "INSERT INTO core.satellite_read_record
-           (request_seq, user_id, ord, event_id, content_hash, repr_sha256, removed)
-         SELECT $1, $2, t.ord, t.event_id, t.content_hash, t.repr_sha256, t.removed::jsonb
+           (request_seq, user_id, ord, event_id, content_hash, repr_sha256, removed, role)
+         SELECT $1, $2, t.ord, t.event_id, t.content_hash, t.repr_sha256, t.removed::jsonb, $8
            FROM unnest($3::int[], $4::uuid[], $5::text[], $6::text[], $7::text[])
                 AS t(ord, event_id, content_hash, repr_sha256, removed)",
     )
@@ -695,6 +857,7 @@ async fn insert_records(
     .bind(&hashes)
     .bind(&reprs)
     .bind(&removed)
+    .bind(role)
     .execute(conn)
     .await
     .map(|_| ())

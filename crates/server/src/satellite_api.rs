@@ -413,6 +413,149 @@ pub(crate) async fn records_get(
     uri: Uri,
     headers: HeaderMap,
 ) -> Response {
+    read_endpoint(&app, method, uri, &headers, Read::Records).await
+}
+
+/// 滞在の場所のエンドポイントの 200 の本文。
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct StayPlacesPage {
+    /// 始まりの時刻と識別子の順。1 回に 1,000 件まで。
+    pub stays: Vec<StayPlaceItem>,
+    /// 次のページがあるときの不透明な文字列。同じ `from`・`to` に添えて次を読む。無ければ `null`。
+    #[schema(required = true)]
+    pub next_cursor: Option<String>,
+}
+
+/// 滞在 1 件が当たった場所。
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct StayPlaceItem {
+    /// 滞在の記録の識別子（`GET /satellite/v1/records?kind=stay` の `id`）
+    pub stay_id: uuid::Uuid,
+    /// `registered`（登録した場所）・`unnamed`（名前の無い所）。代表点を持たない滞在は `null`
+    #[schema(required = true)]
+    pub place_kind: Option<String>,
+    /// 場所の識別子。`unnamed` ではまとまりに最初に入った滞在の識別子
+    #[schema(required = true)]
+    pub place_id: Option<uuid::Uuid>,
+    /// 登録した場所の名前。名前の無い所と代表点を持たない滞在は `null`
+    #[schema(required = true)]
+    pub place_name: Option<String>,
+}
+
+/// 滞在の場所のエンドポイント。承認した（`stay` と `place` の両方）衛星に、期間の滞在ごとに、当たった登録した場所か名前の無い所を返す。
+/// 登録した場所に当たらない滞在は名前の無い所（`place_kind` `unnamed`。識別子はまとまりに最初に入った滞在の識別子で、
+/// 前に始まる滞在や登録した場所が変わったとき・本体が滞在を作り直したときに変わりうる）。
+/// 日は日本時間。カーソルは不透明な文字列。使った記録は台帳に残る。
+#[utoipa::path(get, path = "/satellite/v1/stay-places",
+    params(
+        ("from" = String, Query, description = "期間の始まり（含む）。オフセットを持つ RFC 3339。\
+クエリ文字列では URL エンコードする（`+09:00` の `+` は `%2B09:00`。符号化しない `+` は空白と読まれ `invalid_query` になる。`Z` なら符号化は要らない）"),
+        ("to" = String, Query, description = "期間の終わり（含まない）。オフセットを持つ RFC 3339。`from` と同じく URL エンコードする"),
+        ("cursor" = Option<String>, Query, description = "前のレスポンスの `next_cursor`（不透明な文字列）。このエンドポイントのものだけ"),
+    ),
+    responses(
+        (status = 200, description = "滞在ごとの場所（始まりの時刻と識別子の順）と次のページのカーソル", body = StayPlacesPage),
+        (status = 400, description = "パラメータが足りない・読めない・期間が逆（`invalid_query`）、読めないか別のリクエストのカーソル（`invalid_cursor`）", body = SatelliteRefusal),
+        (status = 401, description = "資格情報が無いか認められない（`unauthorized`）", body = SatelliteRefusal),
+        (status = 403, description = "衛星の資格情報でない（`not_satellite`）か、`stay` と `place` のどちらかの読む承認が無い（`not_approved`）", body = SatelliteRefusal),
+        (status = 404, description = "この版を受けていない（`unsupported_version`）", body = SatelliteUnsupportedVersion),
+        (status = 405, description = "契約に無いメソッド（`method_not_allowed`）", body = SatelliteRefusal),
+        (status = 500, description = "サーバの中の失敗（`internal`。台帳か読み出しの記録に書けないときなど）。場所も滞在も返さない", body = SatelliteRefusal),
+    ))]
+pub(crate) async fn stay_places_get(
+    State(app): State<App>,
+    method: axum::http::Method,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    read_endpoint(&app, method, uri, &headers, Read::StayPlaces).await
+}
+
+/// 場所ごとの期間のエンドポイントの 200 の本文。
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct PlacePeriodsBody {
+    /// 材料の滞在の一番早い始まりの日（日本時間の `YYYY-MM-DD`）。滞在が無ければ `null`
+    #[schema(required = true)]
+    pub since: Option<String>,
+    /// 最初に居た日の古い順、同じなら `place_id` の順。ページで区切らない
+    pub places: Vec<PlacePeriodItem>,
+}
+
+/// 場所 1 件の期間。
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct PlacePeriodItem {
+    /// `registered`（登録した場所）・`unnamed`（名前の無い所）
+    pub place_kind: String,
+    /// 場所の識別子。`unnamed` ではまとまりに最初に入った滞在の識別子
+    pub place_id: uuid::Uuid,
+    /// 登録した場所の名前。名前の無い所は `null`
+    #[schema(required = true)]
+    pub place_name: Option<String>,
+    /// 最初に居た日。滞在の始まりの日（日本時間の `YYYY-MM-DD`）。書庫の訪問は数えない
+    pub first_day: String,
+    /// 最後に居た日。滞在の終わりの日（日本時間の `YYYY-MM-DD`）
+    pub last_day: String,
+    /// 合計の分
+    pub minutes: i64,
+}
+
+/// 場所ごとの期間のエンドポイント。承認した（`stay` と `place` の両方）衛星に、全期間の場所ごとの最初と最後に居た日と合計の分を返す。
+/// 場所ごとの期間はページで区切らない（パラメータも取らない）。最初に居た日に書庫の訪問を数えない。
+/// 名前の無い所も `place_kind` `unnamed` で入る（識別子は滞在の場所と同じで、変わりうる）。使った記録は台帳に残る。
+#[utoipa::path(get, path = "/satellite/v1/place-periods",
+    responses(
+        (status = 200, description = "場所ごとの期間（最初に居た日の古い順、同じなら `place_id` の順）と、材料の滞在の一番早い始まりの日", body = PlacePeriodsBody),
+        (status = 401, description = "資格情報が無いか認められない（`unauthorized`）", body = SatelliteRefusal),
+        (status = 403, description = "衛星の資格情報でない（`not_satellite`）か、`stay` と `place` のどちらかの読む承認が無い（`not_approved`）", body = SatelliteRefusal),
+        (status = 404, description = "この版を受けていない（`unsupported_version`）", body = SatelliteUnsupportedVersion),
+        (status = 405, description = "契約に無いメソッド（`method_not_allowed`）", body = SatelliteRefusal),
+        (status = 500, description = "サーバの中の失敗（`internal`。台帳か読み出しの記録に書けないときなど）。場所も滞在も返さない", body = SatelliteRefusal),
+    ))]
+pub(crate) async fn place_periods_get(
+    State(app): State<App>,
+    method: axum::http::Method,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    read_endpoint(&app, method, uri, &headers, Read::PlacePeriods).await
+}
+
+/// 読み出しのエンドポイントの種類。
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Read {
+    Records,
+    StayPlaces,
+    PlacePeriods,
+}
+
+impl Read {
+    fn route(self) -> &'static str {
+        match self {
+            Self::Records => RECORDS_ROUTE,
+            Self::StayPlaces => crate::satellite_derived::STAY_PLACES_ROUTE,
+            Self::PlacePeriods => crate::satellite_derived::PLACE_PERIODS_ROUTE,
+        }
+    }
+}
+
+/// 口に入る前の台帳のリクエストの行。`endpoint` は始めから読んだ口にする —— `serve` の `begin` で落ちても、
+/// `internal` の行が既定の記録を読む口にならない（review/code.md R10）。
+pub(crate) fn request_row(read: Read) -> RequestRow {
+    RequestRow {
+        endpoint: Some(read.route()),
+        ..RequestRow::default()
+    }
+}
+
+async fn read_endpoint(
+    app: &App,
+    method: axum::http::Method,
+    uri: Uri,
+    headers: &HeaderMap,
+    read: Read,
+) -> Response {
+    let app = app.clone();
+    let headers = headers.clone();
     let (satellite, credential) = match decided(&app, &headers).await {
         Authn::Decided(Some(Caller::Satellite {
             satellite,
@@ -438,7 +581,7 @@ pub(crate) async fn records_get(
                 credential,
             }),
             via_of(&headers),
-            RECORDS_ROUTE.to_owned(),
+            read.route().to_owned(),
             method.as_str().to_owned(),
             crate::access_log::satellite_outcome(status),
             status.as_u16(),
@@ -446,17 +589,17 @@ pub(crate) async fn records_get(
     };
 
     // 台帳・読み出しの記録・commit のどれかが落ちたら、トランザクションを捨てて記録を返さない
-    let mut row = RequestRow::default();
-    let mut response = match serve(&app, caller, &query, &entry, &mut row).await {
+    let mut row = request_row(read);
+    let mut response = match serve(&app, caller, read, &query, &entry, &mut row).await {
         Ok(response) => response,
         Err(e) => {
-            internal_at("satellite_api.records", e);
+            internal_at("satellite_api.read", e);
             // リクエストの行と読み出しの記録の行は、それぞれ別のトランザクションで書き直す。書けなくても返す。
             // リクエストの行には、落ちるまでに読めた種類・期間・カーソルの位置を残す（review/code.md R2）
             if let Err(e) =
                 satellite_read::record_internal(&app.pool, caller, app.now(), &row).await
             {
-                internal_at("satellite_api.records.ledger", e);
+                internal_at("satellite_api.read.ledger", e);
             }
             if app
                 .access
@@ -466,7 +609,7 @@ pub(crate) async fn records_get(
             {
                 tracing::error!(
                     kind = "access_log",
-                    "記録を読む口の読み出しの記録を書き直せない"
+                    "衛星が読む口の読み出しの記録を書き直せない"
                 );
             }
             refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal")
@@ -481,12 +624,22 @@ pub(crate) async fn records_get(
 async fn serve(
     app: &App,
     caller: SatelliteCaller,
+    read: Read,
     query: &RawQuery,
     entry: &(dyn Fn(StatusCode) -> AccessEntry + Sync),
     row: &mut RequestRow,
 ) -> Result<Response, sqlx::Error> {
     let mut tx = satellite_read::begin(&app.pool).await?;
-    let answer = satellite_read::read_page(&mut tx, caller, query, app.now(), row).await?;
+    let answer = match read {
+        Read::Records => satellite_read::read_page(&mut tx, caller, query, app.now(), row).await?,
+        Read::StayPlaces => {
+            crate::satellite_derived::read_stay_places(&mut tx, caller, query, app.now(), row)
+                .await?
+        }
+        Read::PlacePeriods => {
+            crate::satellite_derived::read_place_periods(&mut tx, caller, app.now(), row).await?
+        }
+    };
     app.access
         .write_in_tx(&mut tx, entry(answer.status()))
         .await?;
@@ -496,6 +649,12 @@ async fn serve(
             StatusCode::OK,
             [(axum::http::header::CONTENT_TYPE, "application/json")],
             page.body(),
+        )
+            .into_response(),
+        Answer::Json(body) => (
+            StatusCode::OK,
+            [(axum::http::header::CONTENT_TYPE, "application/json")],
+            body,
         )
             .into_response(),
         Answer::Refused(r) => refusal(r.status(), r.as_str()),
@@ -526,7 +685,7 @@ impl Modify for CredentialScheme {
 /// `info.version` はここでは決めない。[`contract`] が版の一覧から入れる。
 #[derive(Debug, utoipa::OpenApi)]
 #[openapi(
-    paths(me_get, declaration_put, declaration_get, records_get),
+    paths(me_get, declaration_put, declaration_get, records_get, stay_places_get, place_periods_get),
     components(schemas(
         SatelliteRefusal,
         SatelliteUnsupportedVersion,
@@ -538,7 +697,11 @@ impl Modify for CredentialScheme {
         DeclaredWrite,
         KindState,
         RecordsPage,
-        SatelliteRecord
+        SatelliteRecord,
+        StayPlacesPage,
+        StayPlaceItem,
+        PlacePeriodsBody,
+        PlacePeriodItem
     )),
     modifiers(&CredentialScheme),
     security(("satellite_credential" = [])),

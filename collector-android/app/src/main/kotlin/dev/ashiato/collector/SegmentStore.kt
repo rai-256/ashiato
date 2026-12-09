@@ -96,7 +96,7 @@ class SegmentStore<T : Outboxable>(
                 f.name.endsWith(".acked") && !File(dir, name(seq, "jsonl")).exists() -> f.delete()
             }
         }
-        // **取り除いた分のバイトは先に数える**（2 GB の勘定。design D3）。`.acked` は先頭の数本にしか無い
+        // **取り除いた分のバイトは先に数える**（捨てる量と空きに戻る分の勘定。CH33 D3（仮））。`.acked` は先頭の数本にしか無い
         for (s in segments.values) if (s.ackFile.exists()) loadAcked(s)
         listed = true
         return true
@@ -273,6 +273,18 @@ class SegmentStore<T : Outboxable>(
         return if (complete) found else null
     }
 
+    /**
+     * 取り除かれていない行を 1 件ずつ渡し、**全区切りを読み切れたか**を返す。区切りの一覧を取れない・読めない区切りが
+     * あったときは偽（読めなかった行を「無い」と取り違えない。[presentOf] と同じ。CH33 review/code.md R3）。
+     */
+    fun forEachItemComplete(visit: (T) -> Unit): Boolean = list() && segments.values.toList().all { s ->
+        val r = forEachLine(s) { _, _, entry ->
+            if (entry != null) visit(entry.item)
+            true
+        }
+        r != Read.FAILED
+    }
+
     /** 全件（試験と診断のため。**送信の経路では使わない**）。 */
     fun readAll(): List<T> {
         val out = ArrayList<T>()
@@ -309,58 +321,10 @@ class SegmentStore<T : Outboxable>(
     }
 
     /**
-     * 先頭から、`shouldDrop` が真の行を続けて取り除く（保持の上限。design D2 / D3）。
-     * **最初に偽になった行で止まる** —— 積んだ順に並んでいるので、その先はもっと新しい。
+     * 取り除かれていない行のバイト数が `maxBytes` 以下になるまで、先頭から行単位で取り除く（空きが足りないとき。CH33 D3（仮））。
      *
      * **証拠を書いてから消す**（review R26）: 区切りごとに、取り除く行を `commit` に渡し、真が返ったときだけ印を付ける。
      * 印を書けなかったら `rollback` を呼ぶ。**区切りを読めなかったら、そこで止める**（新しい記録から捨てない。review R2）。
-     *
-     * [skip] の識別子の行は捨てず、止まる理由にもせずに先へ進む（送れない記録の台帳。CH34 / D10）。
-     * [skip] に無い行で `shouldDrop` が偽になったら今どおり止まる。
-     */
-    fun dropHead(
-        shouldDrop: (Stored<T>) -> Boolean,
-        commit: (List<Stored<T>>) -> Boolean,
-        rollback: (List<Stored<T>>) -> Unit,
-        skip: Set<String> = emptySet(),
-    ): Int {
-        if (!list()) return 0
-        var dropped = 0
-        for (s in segments.values.toList()) {
-            val found = ArrayList<Pair<Int, Int>>()
-            val gone = ArrayList<Stored<T>>()
-            var stop = false
-            val r = forEachLine(s) { lineNo, bytes, entry ->
-                if (entry == null) return@forEachLine true
-                if (entry.item.id in skip) return@forEachLine true
-                if (!shouldDrop(entry)) {
-                    stop = true
-                    return@forEachLine false
-                }
-                found += lineNo to bytes
-                gone += entry
-                true
-            }
-            if (r == Read.FAILED) {
-                log(Telemetry.line("retention_paused", source = null, error = "segment_unreadable"))
-                return dropped
-            }
-            if (gone.isNotEmpty()) {
-                if (!commit(gone)) return dropped
-                if (!ack(s, found)) {
-                    rollback(gone)
-                    return dropped
-                }
-                dropped += gone.size
-            }
-            if (stop) break
-        }
-        return dropped
-    }
-
-    /**
-     * 取り除かれていない行のバイト数が `maxBytes` 以下になるまで、先頭から行単位で取り除く（2 GB の上限。design D3）。
-     * 証拠の書き方と、読めない区切りで止まるのは `dropHead` と同じ。
      */
     fun dropUntilBytes(
         maxBytes: Long,
@@ -369,15 +333,18 @@ class SegmentStore<T : Outboxable>(
     ): Int {
         if (!list()) return 0
         var dropped = 0
+        // 全区切りの大きさは始めに 1 回だけ読み、捨てた行のバイトを引いて数える。1 行ごとに [liveBytes] を読むと、
+        // 区切りの本数 × 行数の stat が Outbox の錠を持ったまま走り、溜まりが年単位だと収集を待たせる（review/code.md R36）
+        var live = liveBytes()
         for (s in segments.values.toList()) {
-            if (liveBytes() <= maxBytes) break
+            if (live <= maxBytes) break
             val found = ArrayList<Pair<Int, Int>>()
             val gone = ArrayList<Stored<T>>()
             // 区切りの途中で上限を下回ることがあるので、まだ `.acked` に書いていない分も引いて 1 行ごとに勘定する
             var pending = 0L
             val r = forEachLine(s) { lineNo, bytes, entry ->
                 if (entry == null) return@forEachLine true
-                if (liveBytes() - pending <= maxBytes) return@forEachLine false
+                if (live - pending <= maxBytes) return@forEachLine false
                 found += lineNo to bytes
                 pending += bytes
                 gone += entry
@@ -393,13 +360,24 @@ class SegmentStore<T : Outboxable>(
                 rollback(gone)
                 return dropped
             }
+            live -= pending
             dropped += gone.size
         }
         return dropped
     }
 
-    /** 取り除かれていない行のバイト数（2 GB の勘定。`.acked` は数えない。design D3）。 */
+    /** 取り除かれていない行のバイト数（`.acked` は数えない。空きが足りないときに捨てる量の勘定。CH33 D3（仮））。 */
     fun liveBytes(): Long = segments.values.sumOf { it.file.length() - it.ackedBytes }
+
+    /**
+     * 先頭の区切りで取り除いた（`.acked` に印を付けた）が、区切りのファイルがまだ残っているので端末の空きに戻っていないバイト。
+     * 区切りの全行が取り除かれて消えたときに空きへ戻る（CH33 / D3（仮）。review/code.md R9）。
+     *
+     * **数えるのは先頭の区切りだけ。** 保持の処理は先頭から捨てるので、途中で止まった区切りは捨てた後の先頭になる。
+     * 2 本目から先の区切りの `.acked` は送信の受理の分で、送らない行（1 件ごとに断られた行・送れない記録の台帳の行・
+     * 契約の版が先の行）が 1 行でも残る区切りは消えないので、全部を足すと戻らないバイトが上限なく積み上がる（review/code.md R19）。
+     */
+    fun pendingFreeBytes(): Long = segments.firstEntry()?.value?.ackedBytes ?: 0
 
     /** 区切りの数（試験のため）。 */
     fun segmentCount(): Int = segments.size

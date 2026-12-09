@@ -87,11 +87,10 @@ class Ch34LocationServiceTest {
 
         // 起動し直し（送り手の印はメモリだけなので消える。台帳は残る）
         val reborn = start()
-        reborn.outboxForTest.add(fix("plain")) // 対照: 台帳に載っていない記録は 90 日で捨てられる
         reborn.clock.advance(120 * AgeClock.DAY_MS)
         reborn.maintainForTest()
 
-        assertFalse("90 日の見回りが走っていない", ids(reborn).contains("plain"))
+        // CH33 で期限の破棄は無い（空きが十分な端末）。送れない記録も 120 日で捨てられない
         assertTrue("送れない記録を 90 日で捨てた: ${ids(reborn)}", ids(reborn).contains("big"))
         assertTrue("起動し直した後の常駐の通知に件数が出ない: ${ongoing()}", ongoing()!!.contains("送れない大きな記録 1 件"))
     }
@@ -101,13 +100,12 @@ class Ch34LocationServiceTest {
     fun `本番の配線で送れない記録が空きを守る規則で捨てられると 常駐の通知から件数が消え 起動し直しても出ない`() {
         val service = holdBig()
 
-        RetentionPolicy.overrideForTest(RetentionPolicy(maxBytes = 0))
+        service.shortOfSpace = true // 空きが下限を切り、未送信を全部捨てて戻る端末（CH33 の保持の規則）
         service.maintainForTest()
 
         assertFalse(ids(service).contains("big"))
         assertFalse("捨てた後も件数が出ている: ${ongoing()}", ongoing()!!.contains("送れない大きな記録"))
 
-        RetentionPolicy.clearOverrideForTest()
         start().maintainForTest()
         assertFalse("起動し直した後に台帳から件数が戻った: ${ongoing()}", ongoing()!!.contains("送れない大きな記録"))
     }

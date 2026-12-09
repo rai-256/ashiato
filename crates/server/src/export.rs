@@ -540,19 +540,37 @@ const SATELLITE_READ_REQUEST_COLUMNS: &[(&str, &str)] = &[
         "result",
         "結果（ok・invalid_query・unknown_kind・field_only_kind・not_approved・invalid_cursor・internal）",
     ),
-    ("returned", "返した記録の件数"),
+    ("returned", "返した件数（記録を読むエンドポイントは記録の数、滞在の場所は滞在の数、場所ごとの期間は場所の数）"),
     ("server_version", "サーバの版"),
+    (
+        "endpoint",
+        "読んだエンドポイント（/satellite/v1/records・/satellite/v1/stay-places・/satellite/v1/place-periods）",
+    ),
+    (
+        "kinds",
+        "このリクエストが参照した種類の番号の一覧（記録を読むエンドポイントはリクエストした種類、導いた結果のエンドポイントは stay と place。断った行も同じで、記録を使ったかは記録の行の role で見る。空なら種類が読めなかった。記録を読むエンドポイントの古い行は値なしで、kind_id と同じ）",
+    ),
 ];
 
-/// 衛星が読んだ記録の台帳の記録の行（ST45 / design D18（仮）・D20）。追記のみで、返した記録 1 件につき 1 行。
+/// 衛星が読んだ記録の台帳の記録の行（ST45 / design D18（仮）・D20、CH38 の role）。追記のみで、返したか計算に使った記録 1 件につき 1 行。
 const SATELLITE_READ_RECORD_COLUMNS: &[(&str, &str)] = &[
     ("request_seq", "リクエストの行の番号"),
     ("user_id", "利用者の識別子"),
-    ("ord", "レスポンスの中の順"),
-    ("event_id", "返した記録の識別子"),
-    ("content_hash", "返した記録の内容ハッシュ"),
-    ("repr_sha256", "返した表現のバイト列の SHA-256（16 進）"),
+    (
+        "ord",
+        "リクエストの中の順（returned の行はレスポンスの中の順、used の行は計算に使った記録を集めた順）",
+    ),
+    ("event_id", "返したか計算に使った記録の識別子"),
+    ("content_hash", "返したか計算に使った記録の内容ハッシュ"),
+    (
+        "repr_sha256",
+        "記録の表現のバイト列の SHA-256（16 進。returned の行は返したバイト列、used の行は計算に使った記録を同じ形でバイト列にしたもの）",
+    ),
     ("removed", "除いた欄の一覧（場所と理由）"),
+    (
+        "role",
+        "役割（returned: 返した記録 / used: 計算に使った記録）",
+    ),
 ];
 
 /// 衛星の承認（ST38）。追記のみで、行は消えない。生きた承認は `revoked_at` が空の行。
