@@ -5,7 +5,7 @@
 #   ./tools/check-no-time-server.sh --self-test  → 経路を 1 種ずつ植えた一時ディレクトリで、どれも見つかることを確かめる
 #
 # 見るのは 5 種類: 時刻のプロトコルの送信（部品の名前も）/ 時刻サーバの宛先 / 同期を起こす・設定する・
-# 外へ問い合わせる `w32tm` の指示 / **PC の子プロセスは `w32tm` と `wevtutil` の照会、見張りのタスクの登録（`schtasks`。CH35）、または自分自身の起動だけ**（`Command::new` の相手は
+# 外へ問い合わせる `w32tm` の指示 / **PC の子プロセスは `w32tm` と `wevtutil` の照会、`schtasks` でのタスクの登録（見張りのタスク: CH35・定期起動のタスク: CH37 D10）、または自分自身の起動だけ**（`Command::new` の相手は
 # `Command::new(w32tm_program())` / `Command::new(wevtutil_program())` / `Command::new(schtasks_program())`（System32 に固定） / `Command::new(std::env::current_exe()?)` / `Command::new(update_executable(&staged)?)` / `Command::new(previous_executable()?)`（戻しで前の版＝自分自身を起こし直す。試験の組み立てだけ差し替えられる）の 6 つの形だけを許す。exe 名を引数に取る口を許すと
 # System32 のどの exe でも通る —— review の I-3。自分自身の起動は ST56 の setup 窓だけ。引数の固定は `time_sync_*arguments_are_pinned_to_the_query` の試験が持つ。
 # `sc start w32time` のような同期させる操作もここで止まる）/ 端末の子プロセス。
@@ -116,9 +116,15 @@ if [ "${1:-}" = "--self-test" ]; then
   printf 'fn s() { let c = Command::new(previous_executable()?); }\n' > "$tmp/allowed/a.rs"
   out="$(scan "$tmp/allowed")" || fail "戻しで前の版を起こす子プロセスで検査が落ちた"
   [ -z "$out" ] || fail "戻しで前の版を起こす子プロセスを止めた: $out"
+  printf 'fn s() { let c = Command::new(schtasks_program()); }\n' > "$tmp/allowed/a.rs"
+  out="$(scan "$tmp/allowed")" || fail "タスクの登録の子プロセスで検査が落ちた"
+  [ -z "$out" ] || fail "タスクの登録の子プロセスを止めた: $out"
   printf 'fn s(name: &str) { let c = Command::new(name); }\n' > "$tmp/allowed/a.rs"
   out="$(scan "$tmp/allowed")" || fail "名前を引数に取る植え付けで検査が落ちた"
   [ -n "$out" ] || fail "名前を引数に取る子プロセスを許した"
+  printf 'fn s(program: &std::path::Path) { let c = Command::new(program); }\n' > "$tmp/allowed/a.rs"
+  out="$(scan "$tmp/allowed")" || fail "プログラムを引数に取る植え付けで検査が落ちた"
+  [ -n "$out" ] || fail "プログラムを引数に取る子プロセスを許した"
   echo "自己検査 OK（経路の無い場所と照会の子プロセスは通り、植えた経路は 23 種とも止まり、読めないものは落ちる）"
   exit 0
 fi

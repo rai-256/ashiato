@@ -103,6 +103,15 @@ pub fn service_state_code(output: &str) -> Option<u32> {
 }
 
 pub const SERVICE_RUNNING: u32 = 4;
+pub const SERVICE_START_PENDING: u32 = 2;
+
+/// `sc.exe start` を打つ要るか。動いている・起動の途中（START_PENDING）なら打たない。
+/// 起動の途中に打つと `StartService FAILED 1056`（既に動いている）で落ちる。PostgreSQL は
+/// SCM が RUNNING にする前から接続を受け付けるので、DB を起こした直後の確かめ直しで当たる
+/// （run 48260030520 の install-windows）。
+pub fn service_start_needed(state: Option<u32>) -> bool {
+    !matches!(state, Some(SERVICE_RUNNING | SERVICE_START_PENDING))
+}
 
 pub fn fixed_ports_are_outside_development_ranges() -> bool {
     [55400, 18700, 55401, 18701].iter().all(|port| {

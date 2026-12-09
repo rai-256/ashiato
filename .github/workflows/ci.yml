@@ -328,8 +328,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.windows == 'true'
     runs-on: windows-latest
-    # 相手役の窓が固まると既定の 360 分を 2 倍で数える（review/code-r2.md R7）
-    timeout-minutes: 25
+    # 相手役の窓が固まると既定の 360 分を 2 倍で数える（review/code-r2.md R7）。
+    # 25 分では足りない（実測 2026-12-09 CH37: --lib が 17〜22 分、実行時 53 本が約 6 分。
+    # runner が遅い回は実行時の試験が進んでいる途中で打ち切られた）。固まりを止める上限として 45 分
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: { persist-credentials: false }
@@ -363,7 +365,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $out = Get-Content runtime.log -Raw
           if ($out -notmatch 'test result: ok\. (\d+) passed') { Write-Error "結果の行が無い"; exit 1 }
-          if ([int]$Matches[1] -lt 19) { Write-Error "実行時テストが $($Matches[1]) 本しか走っていない（19 本のはず）"; exit 1 }
+          if ([int]$Matches[1] -lt 53) { Write-Error "実行時テストが $($Matches[1]) 本しか走っていない（53 本のはず。tests/ch37_runtime_floor.rs が runtime_windows.rs の本数と突き合わせる）"; exit 1 }
 
   web:
     needs: changes
