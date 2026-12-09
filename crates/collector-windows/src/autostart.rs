@@ -86,7 +86,10 @@ pub fn rewrite_existing_for_setup(
     exe: &std::path::Path,
     channel: ashiato_build_stamp::Channel,
 ) -> anyhow::Result<()> {
-    let appdata = std::env::var("APPDATA").map_err(|_| anyhow::anyhow!("APPDATA が無い"))?;
+    // スタートアップの置き場が無い（`APPDATA` が無い）なら書き換える台本も無い（read_startup_script と同じ扱い）
+    let Ok(appdata) = std::env::var("APPDATA") else {
+        return Ok(());
+    };
     let dir =
         std::path::PathBuf::from(appdata).join(r"Microsoft\Windows\Start Menu\Programs\Startup");
     rewrite_existing_in(

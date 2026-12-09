@@ -2604,7 +2604,14 @@ fn ch35_watch_win_task_definition_has_no_credentials() {
     rig.install_autostart();
     let xml = rig.query_xml();
     assert!(!xml.contains(WATCH_TOKEN), "{xml}");
-    assert!(!xml.to_lowercase().contains("token"), "{xml}");
+    // 「token」の語は探さない: パスワードを持たない利用者のタスクは Windows が必ず
+    // `<LogonType>InteractiveToken</LogonType>` と書く（CI の Windows で実測）。資格情報の値が無いことは、
+    // 合言葉の値・保存したパスワードの欄が無いこと・ログオンの型がパスワードを持たない型であることで見る
+    assert!(!xml.contains("<Password"), "{xml}");
+    assert!(
+        xml.contains("<LogonType>InteractiveToken</LogonType>"),
+        "{xml}"
+    );
     assert!(!xml.contains("18799"), "{xml}");
 }
 
