@@ -83,3 +83,5 @@
 202611201000_satellite_read_ledger
 # CH38: 衛星の台帳にエンドポイント・使った種類・役割の列を足す（design D5（仮））
 202612081000_satellite_read_ledger_endpoint
+# CH35: 生存信号の未送信の件数と最も古い積んだ時刻（design D2・D3（仮））
+202612081200_heartbeat_unsent

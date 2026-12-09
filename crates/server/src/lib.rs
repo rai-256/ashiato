@@ -58,6 +58,18 @@ pub mod backup;
 mod ch30_tests;
 #[cfg(test)]
 mod ch34_tests;
+/// 生存信号の原文から未送信を読んで行に残す（CH35 / design D2・D3（仮））。
+#[cfg(test)]
+mod ch35_heartbeat_tests;
+/// 1 時間ごとの件数の行と、本文の上限で断った要求の行（CH35 Task 5 / design D10（仮））。
+#[cfg(test)]
+mod ch35_log_tests;
+/// `GET /outages` の理由の欄と、PC・携帯の試験が読む材料との一致（CH35 Task 4 / design D5（仮）・D15）。
+#[cfg(test)]
+mod ch35_outage_api_tests;
+/// 送れていないソースの判定の材料の SQL を本物の DB で見る（CH35 Task 3 / design D4（仮））。
+#[cfg(test)]
+mod ch35_outage_tests;
 #[cfg(test)]
 mod ch38_audit_tests;
 #[cfg(test)]
@@ -159,6 +171,7 @@ mod feelings_tests;
 mod health_permission_tests;
 pub mod heartbeat;
 pub mod ingest;
+mod ingest_tally;
 /// 打ち切られた回の残りを消すことを台本が確かめるための探り（CH05）。
 #[cfg(test)]
 mod killed_probe_tests;
@@ -675,6 +688,8 @@ pub struct App {
     storage_watch: Option<storage_watch::WatchConfig>,
     /// 状態の口が読むバックアップの置き場の設定（ST30 / design D28（仮））。設定を読めなければ `None`。
     backup: Option<backup::run::BackupConfig>,
+    /// 受け口が受け付けた件数の箱（1 時間ごとのログ。CH35 / design D10（仮））。
+    tally: ingest_tally::IngestTally,
     /// S-01 が受け付ける契約の版（ST50 / design D4）。本番は定数のまま。設定や環境変数では変えられない。
     contract_version: u32,
     /// 受ける衛星向けの API の版の一覧（ST42 / design D8）。本番は埋め込んだ一覧のまま。
@@ -733,6 +748,7 @@ impl App {
             media: media::MediaConfig::none(),
             storage_watch: None,
             backup: None,
+            tally: ingest_tally::IngestTally::default(),
             contract_version: contract_version::CONTRACT_VERSION,
             satellite_versions: satellite_api::ApiVersions::embedded(),
         }
@@ -2635,12 +2651,9 @@ pub(crate) async fn ingest_route(
     } else {
         StatusCode::BAD_REQUEST
     };
-    tracing::info!(
-        kind = "ingest",
-        sent = items.len(),
-        accepted = results.iter().filter(|r| r.accepted).count(),
-        "取り込み"
-    );
+    let accepted = results.iter().filter(|r| r.accepted).count();
+    app.tally.add_records(accepted);
+    tracing::info!(kind = "ingest", sent = items.len(), accepted, "取り込み");
     Ok((code, Json(results)))
 }
 
@@ -3818,6 +3831,7 @@ async fn heartbeat_one(
     }
 
     let hash = heartbeat::content_hash(&req);
+    let unsent = heartbeat::unsent_from_raw(&req.raw);
     // 記録側と同じく**1 トランザクション**（R2）。信号だけ入って収集開始日が動かないと、
     // その日が⑦「導入前」のまま残り、NFR-13 の分母からも落ちる。
     let mut tx = app
@@ -3830,8 +3844,8 @@ async fn heartbeat_one(
         "INSERT INTO core.heartbeat
            (id, user_id, logical_source, device_id, emitted_at,
             capturable, blockers, attempts, successes, content_hash, raw, network,
-            collector_version)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+            collector_version, unsent_records, unsent_oldest_enqueued_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
          ON CONFLICT (user_id, logical_source, content_hash) DO NOTHING
          RETURNING id",
     )
@@ -3848,6 +3862,8 @@ async fn heartbeat_one(
     .bind(&req.raw)
     .bind(req.network)
     .bind(req.component_version())
+    .bind(unsent.0)
+    .bind(unsent.1)
     .fetch_optional(&mut *tx)
     .await
     .map_err(|e| internal_at("heartbeat.insert", e))?;
@@ -3965,12 +3981,9 @@ pub(crate) async fn heartbeat_post_route(
     } else {
         StatusCode::BAD_REQUEST
     };
-    tracing::info!(
-        kind = "heartbeat",
-        sent = items.len(),
-        accepted = results.iter().filter(|r| r.accepted).count(),
-        "生存信号"
-    );
+    let accepted = results.iter().filter(|r| r.accepted).count();
+    app.tally.add_heartbeats(accepted);
+    tracing::info!(kind = "heartbeat", sent = items.len(), accepted, "生存信号");
     Ok((code, Json(results)))
 }
 
@@ -4224,7 +4237,28 @@ pub struct OutageItem {
     pub episode_id: i64,
     pub logical_source: String,
     pub display_name: String,
+    /// 最後に生きていた時刻。`reason = not_sending` のときは最も古い未送信を積んだ時刻（D5（仮））
     pub last_alive_at: chrono::DateTime<chrono::Utc>,
+    /// 途切れの理由（CH35 / D5（仮））。`stopped`（収集が止まっている）か `not_sending`（生きているが送れていない）。
+    /// 読む側は欄が無ければ `stopped` と読む
+    pub reason: OutageReason,
+}
+
+/// 途切れの理由。`outage::Reason` の応答の形。
+#[derive(Debug, Clone, Copy, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OutageReason {
+    Stopped,
+    NotSending,
+}
+
+impl From<outage::Reason> for OutageReason {
+    fn from(r: outage::Reason) -> Self {
+        match r {
+            outage::Reason::Stopped => Self::Stopped,
+            outage::Reason::NotSending => Self::NotSending,
+        }
+    }
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -4269,6 +4303,7 @@ pub async fn outages_get(
                     logical_source: e.outage.logical_source,
                     display_name: e.outage.display_name,
                     last_alive_at: e.outage.last_alive_at,
+                    reason: e.outage.reason.into(),
                 })
                 .collect(),
         ),
@@ -4914,6 +4949,11 @@ fn api_router(app: App) -> Router {
             app.clone(),
             access_log::middleware,
         ))
+        // 本文の上限で断った要求を経路と大きさだけ残す（CH35 D10（仮）。上限の値と答えは変えない）
+        .route_layer(axum::middleware::from_fn_with_state(
+            app.tally.clone(),
+            ingest_tally::log_body_too_large,
+        ))
         // 上の断りと 500 にも `Sunset` を付けるので、読み出しの記録より外側（ST42 D11）
         .layer(axum::middleware::from_fn_with_state(
             app.clone(),
@@ -5226,6 +5266,8 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         ));
     }
     let state = state.with_backup(backup_config).with_storage_watch(watch);
+    // 1 時間ごとの受け付けた件数の行（要求が無い時間も書く。CH35 D10（仮））。`run` が終わると止まる
+    let _tally_job = ingest_tally::spawn_hourly(state.tally.clone());
     let mut app = router(state);
 
     // 未捕捉の異常がログに出ることを確かめるための経路。
@@ -5384,6 +5426,7 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         sources::DeviceNotice,
         OutagesStatus,
         OutageItem,
+        OutageReason,
         ArchivesStatus,
         ArchiveSourceStatus,
         LatestArchiveStatus,

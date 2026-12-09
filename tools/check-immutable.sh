@@ -175,12 +175,14 @@ psql -c "INSERT INTO core.heartbeat
                  '{\"alive\":true}');" >/dev/null
 
 # Scenario: 格納された生存信号は書き換えられない
-for col in raw content_hash received_at emitted_at capturable blockers attempts successes device_id user_id id; do
+# CH35: 未送信の 2 列（unsent_records・unsent_oldest_enqueued_at）も not_sending の判定の材料で、後から直せないことが前提（review/code.md R2）
+for col in raw content_hash received_at emitted_at capturable blockers attempts successes device_id user_id id \
+           unsent_records unsent_oldest_enqueued_at; do
   case "$col" in
-    received_at|emitted_at) val="'2000-01-01T00:00:00Z'" ;;
+    received_at|emitted_at|unsent_oldest_enqueued_at) val="'2000-01-01T00:00:00Z'" ;;
     capturable)             val="false" ;;
     blockers)               val="ARRAY['forged']" ;;
-    attempts|successes)     val="0" ;;
+    attempts|successes|unsent_records) val="0" ;;
     user_id)                val="'11111111-1111-4111-8111-111111111111'" ;;
     id)                     val="'55555555-5555-4555-8555-555555555555'" ;;
     *)                      val="'forged'" ;;

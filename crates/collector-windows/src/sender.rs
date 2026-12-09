@@ -148,6 +148,10 @@ pub struct SendOutcome {
     pub rejected_by_version: bool,
     /// HTTP 応答の状態符号。接続できなかった場合は `None`。
     pub response_status: Option<u16>,
+    /// 応答を読んだうえで受け付けられなかった（1 件ごとに断られた・読めない応答）。送れない通知の理由「サーバに断られています」の元（CH35 D6）
+    pub rejected: bool,
+    /// 送らない印の付いた記録 1 件だけを 24 時間後に送り直した要求だった。ほかの記録が送れるかを示さない（CH35 D6・D17）
+    pub held_retry_only: bool,
 }
 
 /// 1 件ごとの結果（送った順に並ぶ。**位置で対応づける**）。
@@ -431,6 +435,7 @@ impl Sender {
 
         let body = serde_json::to_string(&batch)?;
         self.last.posted = true;
+        self.last.held_retry_only = retrying.is_some();
         let reply = match transport.post(self.path, &body, header_version) {
             // 半分の規則は、応答が来た次の 1 回だけで役目を終える（413 ならこの後で立て直す）。
             // 網の失敗では消さない —— 消すと、断られた束と同じ大きさの束を次に送りうる（携帯と同じ。review/code.md R15）
@@ -518,6 +523,7 @@ impl Sender {
             Ok(r) if r.len() == batch.len() => r,
             _ => {
                 // 契約から外れた応答。**何も取り除かない**（取り除くと消える）
+                self.last.rejected = true;
                 let kind = match reply.status {
                     401 | 403 => "send_unauthorized",
                     _ => "send_reply_unreadable",
@@ -546,6 +552,7 @@ impl Sender {
                 // **捨てない。** 生存信号は「動いていた」の証拠で、記録は取り直せない。
                 // 先頭に居座らせないために飛ばすだけにする（ST02 の review R18 / H-1）
                 self.skipped.insert(item.id());
+                self.last.rejected = true;
                 // 1 件ごとの結果で断られたら、413 の数は消す（D16（仮））
                 if self.single_413.is_some_and(|(id, _)| id == item.id()) {
                     self.single_413 = None;

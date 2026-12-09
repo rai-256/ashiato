@@ -256,6 +256,9 @@ open class LocationService : Service() {
     /** 生存信号の未送信を試験から覗く口。同上。 */
     internal val heartbeatOutboxForTest: Outbox<HeartbeatRequest> get() = heartbeatOutbox
 
+    /** 起動時の生存信号の糸を試験から覗く口（畳んだかを見る。review/code.md R9）。同上。 */
+    internal val startupBeatExecutorForTest: ExecutorService get() = startupBeatThread
+
     /** 破棄の報告の未送信を試験から覗く口。同上。 */
     internal val dropsOutboxForTest: Outbox<DropReport> get() = dropsOutbox
 
@@ -320,6 +323,16 @@ open class LocationService : Service() {
     protected open fun runCollection(task: () -> Unit) {
         collectorThread.execute(task)
     }
+
+    /**
+     * 起動時の生存信号の 1 発を回す。**主糸で回さない**（未送信の要約が記録の置き場を全部読むため）。
+     * [runCollection] の糸は初回の取り込みで塞がるので、生存信号は別の糸に置く。**試験だけが差し替える**（その場で回す）。
+     */
+    protected open fun runStartupBeat(task: () -> Unit) {
+        runCatching { startupBeatThread.execute(task) }
+    }
+
+    private val startupBeatThread: ExecutorService = Executors.newSingleThreadExecutor()
 
     /** 起動の契機の取得を回す糸（1 本）。**使われるまで糸は作られない。** */
     private val collectorThread: ExecutorService = Executors.newSingleThreadExecutor()
@@ -1421,6 +1434,7 @@ open class LocationService : Service() {
                 network = running.stages?.let { { hasNetwork(this) } },
                 onStored = { running.stages?.reset() },
                 version = BuildConfig.COMPONENT_VERSION,
+                unsent = UnsentSource(outbox, tooLargeLedger::ids, ageClock::now),
             )
             // **起動時の 1 発も守る**（review/code.md の R36 / I7）。
             // `readCapability()`（端末を読む）も `outbox.add()`（filesDir への追記）も投げうる。
@@ -1429,8 +1443,11 @@ open class LocationService : Service() {
             // このファイル自身が権限拒否のところで立てた規律（**落とさずに何もしない**）と食い違う。
             // 途切れの問い合わせは**位置のスケジューラにだけ**足す（ソースごとに呼ぶと 1 契機で複数回出る。ST14 / D12）
             val isLocation = running.cadence == SourceCadence.LOCATION
-            runCatching { emitter.emit() }.onFailure {
-                Log.w(TAG, Telemetry.line("heartbeat_crashed", source = null, error = it.javaClass.simpleName))
+            // 未送信の要約は記録の置き場を全部読み、その間置き場の錠を持つ。**主糸で回さない**（review R: ANR）
+            runStartupBeat {
+                runCatching { emitter.emit() }.onFailure {
+                    Log.w(TAG, Telemetry.line("heartbeat_crashed", source = null, error = it.javaClass.simpleName))
+                }
             }
             if (isLocation) {
                 outagePoller.poll()
@@ -1567,6 +1584,9 @@ open class LocationService : Service() {
         timeReceiver = null
         collectorThread.shutdownNow()
         originalThread.shutdownNow()
+        // 起動時の生存信号の糸も畳む（review/code.md R9）。残すと立て直しのたびに糸が 1 本ずつ残り、
+        // 待っていた 1 発が畳んだ後の置き場へ積みにいく
+        startupBeatThread.shutdownNow()
         super.onDestroy()
     }
 

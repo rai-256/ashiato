@@ -127,6 +127,25 @@ class Outbox<T : Outboxable>(
     fun oldest(logicalSource: String): Stored<T>? =
         store.oldest(logicalSource) ?: unwritten.firstOrNull { it.item.logicalSource == logicalSource }
 
+    /**
+     * 指定したソースの未送信の件数と、[skip] を除いた最も古いものの積んだときの経過（CH35 / D14・D16）。
+     * [skip]（送れない記録の台帳）の記録は件数には数え、最も古いものを探すときは飛ばす。**1 件ずつ読んで溜めない。**
+     */
+    @Synchronized
+    fun unsentOf(logicalSource: String, skip: Set<String> = emptySet()): UnsentSummary {
+        var count = 0
+        var oldest: Long? = null
+        val visit: (Stored<T>) -> Unit = { s ->
+            if (s.item.logicalSource == logicalSource) {
+                count++
+                if (s.item.id !in skip && (oldest == null || s.enqAgeMs < oldest!!)) oldest = s.enqAgeMs
+            }
+        }
+        store.forEachStored(visit)
+        unwritten.forEach(visit)
+        return UnsentSummary(count, oldest)
+    }
+
     /** 未送信が `n` 件より多いか（溜まっている間は続けて送る。design D12）。 */
     @Synchronized
     fun hasMoreThan(n: Int): Boolean =
@@ -250,6 +269,9 @@ class Outbox<T : Outboxable>(
         }
     }
 }
+
+/** 1 ソースの未送信の件数と、台帳の記録を除いた最も古いものの積んだときの経過（無ければ null。CH35 / D16）。 */
+data class UnsentSummary(val count: Int, val oldestEnqAgeMs: Long?)
 
 /** JVM の時計（試験と、端末の時計を使わない組み立てのため）。起動回数は持たない。 */
 object JvmDeviceClock : DeviceClock {
