@@ -51,14 +51,20 @@ pub mod tls;
 pub mod toast;
 pub mod toast_names;
 pub mod too_large_notice;
+pub mod unsent_notice;
 pub mod update_apply;
 pub mod update_check;
+pub mod watch;
+pub mod watch_task;
 pub mod winrules;
+pub mod withheld;
 
 /// 登録簿（`core.source`）にある論理ソース名。**ここにしか書かない。**
 pub const LOGICAL_SOURCE: &str = "c02-window";
 /// 未設定通知を押したときに新しい setup 窓へ渡す起動引数。
 pub const SETUP_ARGUMENT: &str = "setup";
+/// 1 時間ごとの見張りのタスクが渡す起動引数（`watch_task` が組む命令と、`main` の振り分けが同じ値を使う）。
+pub const WATCH_ARGUMENT: &str = "watch";
 /// 設定のない起動時に、コンソールで貼り付けを促す文。
 pub const SETUP_PROMPT: &str = "画面の設定の『収集アプリの設定』で出した文字列を貼ってください";
 

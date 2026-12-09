@@ -5983,7 +5983,8 @@
           "episode_id",
           "logical_source",
           "display_name",
-          "last_alive_at"
+          "last_alive_at",
+          "reason"
         ],
         "properties": {
           "display_name": {
@@ -5996,12 +5997,25 @@
           },
           "last_alive_at": {
             "type": "string",
-            "format": "date-time"
+            "format": "date-time",
+            "description": "最後に生きていた時刻。`reason = not_sending` のときは最も古い未送信を積んだ時刻（D5（仮））"
           },
           "logical_source": {
             "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/OutageReason",
+            "description": "途切れの理由（CH35 / D5（仮））。`stopped`（収集が止まっている）か `not_sending`（生きているが送れていない）。\n読む側は欄が無ければ `stopped` と読む"
           }
         }
+      },
+      "OutageReason": {
+        "type": "string",
+        "description": "途切れの理由。`outage::Reason` の応答の形。",
+        "enum": [
+          "stopped",
+          "not_sending"
+        ]
       },
       "OutagesResponse": {
         "type": "object",

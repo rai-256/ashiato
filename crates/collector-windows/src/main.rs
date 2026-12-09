@@ -36,6 +36,9 @@ fn main() -> anyhow::Result<()> {
         c02::update_check::UpdateChecker::new(&cfg.state_dir).set_enabled(enabled)?;
         return Ok(());
     }
+    if args.iter().skip(1).any(|a| a == c02::WATCH_ARGUMENT) {
+        return run_watch(&cfg, channel);
+    }
     if args.iter().any(|a| a == "--install-autostart") {
         return install_autostart(&cfg, channel);
     }
@@ -134,6 +137,40 @@ fn install_autostart(
     anyhow::bail!("自動起動を仕込めるのは Windows だけ")
 }
 
+/// 見張りを 1 回走らせて終わる（design D8（仮））。窓も常駐も持たない。
+#[cfg(windows)]
+fn run_watch(
+    cfg: &c02::config::Config,
+    channel: ashiato_build_stamp::Channel,
+) -> anyhow::Result<()> {
+    let toaster = c02::toast::WindowsToaster::register(channel)?;
+    let query = c02::sender::HttpOutageQuery::new(&cfg.base_url, &cfg.api_token, cfg.user_id);
+    // 自動起動のスクリプトを本人が消していたら何もしない（review/code.md R8）。フォルダが分からなければあるとみなす
+    let autostart_present = c02::autostart::script_present(channel);
+    c02::watch::run_once(
+        cfg,
+        autostart_present,
+        &query,
+        &toaster,
+        chrono::Utc::now(),
+        // 端末の時刻帯（届かない通知の日時に使う）
+        chrono::Local::now().offset().local_minus_utc() / 60,
+        &mut |line| {
+            // log-ok: 渡されるのは telemetry::line の行だけ（件数・種別しか受け取らない組み立て）
+            tracing::info!("{line}")
+        },
+    );
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn run_watch(
+    _cfg: &c02::config::Config,
+    _channel: ashiato_build_stamp::Channel,
+) -> anyhow::Result<()> {
+    anyhow::bail!("見張りが動くのは Windows だけ")
+}
+
 /// 収集を回す。**止まるのは終了の合図を受けたときだけ**（design D7 / D22）。
 #[cfg(windows)]
 fn run(mut cfg: c02::config::Config, channel: ashiato_build_stamp::Channel) -> anyhow::Result<()> {
@@ -223,31 +260,13 @@ fn run(mut cfg: c02::config::Config, channel: ashiato_build_stamp::Channel) -> a
     // 途切れの通知（ST14）。差出人を登録できなければ警告だけで通知を諦め、収集は止めない
     match c02::toast::WindowsToaster::register(channel) {
         Ok(toaster) => {
-            let toaster = std::sync::Arc::new(toaster);
-            // 未設定の知らせは収集の見回りが 24 時間ごとに出し、設定したら消す（R7）
-            rt.set_destination_toaster(toaster.clone());
-            // 「サーバを更新してください」の通知（ST50）。札は途切れの通知と別
-            rt.set_contract_notice(c02::contract_notice::ContractNotice::new(toaster.clone()));
-            // 送らずに残している大きな記録の通知（CH34）。札は別
-            rt.set_too_large_notice(c02::too_large_notice::TooLargeNotice::new(
-                toaster.clone(),
-                &cfg.state_dir,
-            ));
-            // 系統の違いの通知。契約の版の通知とは別の札・状態を持つ
-            rt.set_channel_notice(c02::channel_notice::ChannelNotice::new(
-                toaster.clone(),
-                &cfg.state_dir,
-            ));
-            rt.set_update_checker(
-                c02::update_check::UpdateChecker::new(&cfg.state_dir).with_toaster(toaster.clone()),
-            );
-            rt.set_outage_poller(c02::outage_notice::OutagePoller::new(
+            // 通知の係は runtime の 1 か所でまとめて付ける（試験も同じ経路を通る。review/code.md R1）
+            rt.attach_notices(
+                std::sync::Arc::new(toaster),
                 outage_query.clone(),
-                toaster,
-                c02::outage_notice::NoticeStore::new(&cfg.state_dir),
                 // log-ok: 渡されるのは telemetry::line の行だけ（件数・種別しか受け取らない組み立て）
                 |line| tracing::warn!("{line}"),
-            ));
+            );
         }
         Err(e) => tracing::warn!(
             "{}",

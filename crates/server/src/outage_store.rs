@@ -43,6 +43,7 @@ type Row = (
     Option<DateTime<Utc>>,
     Option<DateTime<Utc>>,
     Option<DateTime<Utc>>,
+    Option<DateTime<Utc>>,
 );
 
 /// 登録簿の全ソースの材料を引く（端末・書庫・取り込み器。種類は `SourceKind::of`）。
@@ -50,6 +51,8 @@ type Row = (
 /// - 最後の記録: 出来事の時刻の新しい順に後ろから読み、観測ではない種類を飛ばす。
 ///   **未来の時刻**（`event_time > now`）の記録は受け取った時刻（`ingest_time`）で数える
 /// - 生存信号: 取得できる状態のものだけ。未来の `emitted_at` は `received_at`
+/// - 最も古い未送信（CH35 / D4（仮））: ソースごとに発信時刻が最も新しい生存信号（取得できる状態かを問わない。
+///   未来の `emitted_at` は `received_at` で並べる）の `unsent_oldest_enqueued_at`。発信時刻より後なら発信時刻で切る
 /// - 収集開始日: 引き継ぎの鎖の根から継ぐ（鎖は `UNION` で重複を落として、輪になっても止まる）
 /// - 引き継いだソースは、行ができた時刻を最後に生きていた時刻の下限にする
 /// - 書庫（日数を持つソース）: 読み終えた台帳で、そのソースを運んだ最後の書庫の作られた時刻（無ければ置き場で見つけた時刻）。
@@ -109,7 +112,14 @@ pub async fn inputs<'e>(
                       AND h.capturable AND h.emitted_at > $2)
                 ) AS last_capturable_heartbeat_at,
                 {last_archive} AS last_archive_at,
-                CASE WHEN s.succeeds IS NOT NULL THEN s.registered_at END AS alive_floor
+                CASE WHEN s.succeeds IS NOT NULL THEN s.registered_at END AS alive_floor,
+                (SELECT CASE WHEN h.unsent_oldest_enqueued_at IS NOT NULL
+                               THEN least(h.unsent_oldest_enqueued_at, h.emitted_at) END
+                   FROM core.heartbeat h
+                  WHERE h.user_id = $1 AND h.logical_source = s.logical_source
+                  ORDER BY (CASE WHEN h.emitted_at > $2 THEN h.received_at ELSE h.emitted_at END) DESC,
+                           h.received_at DESC
+                  LIMIT 1) AS latest_unsent_oldest_at
            FROM core.source s
            JOIN started st ON st.name = s.logical_source
           ORDER BY s.logical_source"
@@ -138,6 +148,7 @@ pub async fn inputs<'e>(
                 last_capturable_heartbeat_at,
                 last_archive_at,
                 alive_floor,
+                latest_unsent_oldest_at,
             )| SourceInput {
                 kind: SourceKind::of(&logical_source, alert_after_days),
                 logical_source,
@@ -155,6 +166,7 @@ pub async fn inputs<'e>(
                 last_capturable_heartbeat_at,
                 last_archive_at,
                 alive_floor,
+                latest_unsent_oldest_at,
             },
         )
         .collect())

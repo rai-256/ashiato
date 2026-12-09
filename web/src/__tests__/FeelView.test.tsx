@@ -74,6 +74,7 @@ beforeEach(() => {
           return r;
         });
       }
+      if (url === "/api/outages") return Promise.resolve(json(200, { status: "warming_up", judged_at: "2026-10-08T03:00:00Z" }));
       if (url === "/api/update-status") return Promise.resolve(json(200, { state: "not_running", installed: "0.1.0", latest: null, found_at: null, checked_at: null, last_ok_at: null, reason: "not_running" }));
       if (url === "/api/satellites") return Promise.resolve(json(200, { pending_total: 0, satellites: [] }));
       if (url.startsWith("/api/stays")) return Promise.resolve(json(200, { date: "", criteria: [], entries: stayEntries }));

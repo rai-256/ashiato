@@ -115,6 +115,7 @@ open class TestableLocationService(permissionDenied: Boolean = false) : Location
      * 本番が主糸で回していないことは `CollectionThreadTest` が見る。
      */
     override fun runCollection(task: () -> Unit) = task()
+    override fun runStartupBeat(task: () -> Unit) = task()
 
     /** 真なら「空きが足りない端末」: 保持の処理がそのときの未送信を全部捨てる。偽なら空きは十分（CH33 D1） */
     var shortOfSpace = false

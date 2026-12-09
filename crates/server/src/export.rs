@@ -380,6 +380,14 @@ const HEARTBEAT_COLUMNS: &[(&str, &str)] = &[
         "collector_version",
         "信号を積んだ時に動いていた収集アプリの申告（空なら申告なし）",
     ),
+    (
+        "unsent_records",
+        "そのソースの未送信の記録の件数（空なら分からない。0 は未送信なし）",
+    ),
+    (
+        "unsent_oldest_enqueued_at",
+        "未送信の記録のうち積んだ時刻が分かるものの最も古い積んだ時刻（UTC。空なら無い、または分からない）",
+    ),
 ];
 
 const UPDATE_HISTORY_COLUMNS: &[(&str, &str)] = &[

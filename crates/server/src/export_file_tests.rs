@@ -728,7 +728,10 @@ async fn export_file_rows_heartbeat_has_no_attempt_counts_or_raw() {
                 // ST09 D7: 接続の有無は出す列（回数と原文は今までどおり出ない）
                 "network",
                 // ST51 D11: 収集アプリの申告の版は出す列
-                "collector_version"
+                "collector_version",
+                // CH35 D2: 未送信の件数と最も古い積んだ時刻は出す列（Task 2.2）
+                "unsent_records",
+                "unsent_oldest_enqueued_at"
             ]
             .map(String::from)
         )
