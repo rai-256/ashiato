@@ -155,6 +155,7 @@
 - 判定: ADDRESSED（re-review 4 @05c4651e6b3151c17c676ed427c121d33fdf7777）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
 - 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
+- 判定: ADDRESSED（re-review 11 @057b65f029bb1a3548e6702f0c6be25e63e06804）
 
 ## R10. The launcher window can report 不明 (unknown) and exit 1 even though collection starts. `RESULT_WAIT` (70 s) only covers the child's `decide` (up to 3 + 60 s) plus about 7 s. The child writes `Started` only after `collect()` finishes Zone, engine load, `Runtime` build, `rt.start` and the first `write_alive`. Fix: start the 70 s clock after the child reports it has the lock, or make `RESULT_WAIT` cover the lock wait plus a realistic start-up bound.
 - 成果物: crates/collector-windows/src/launcher.rs:17
@@ -177,6 +178,7 @@
 - 判定: ADDRESSED（re-review 4 @05c4651e6b3151c17c676ed427c121d33fdf7777）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
 - 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
+- 判定: ADDRESSED（re-review 11 @057b65f029bb1a3548e6702f0c6be25e63e06804）
 
 ## R12. A `stop` sent while the collector is still starting up is dropped, and the collector keeps running. The collector sets `started_at` only after the lock is taken and all of start-up is done (main.rs:581). `take_stop_request` throws away any request older than that. `run_stop` sees the lock held, writes a request with an earlier time, and waits its full 30 s. Fix: set `started_at` before `decide` takes the lock, or take the lock before the timestamp, so any request written while the lock is held is accepted.
 - 成果物: crates/collector-windows/src/stop.rs:48
@@ -261,6 +263,7 @@
 - 判定: ADDRESSED（re-review 4 @05c4651e6b3151c17c676ed427c121d33fdf7777）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
 - 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
+- 判定: ADDRESSED（re-review 11 @057b65f029bb1a3548e6702f0c6be25e63e06804）
 
 # CH37 code-verify 2 回目（HEAD d4b15c77a。2026-12-09。Task 11〔深掘り第 3 回 Q4〕の後）
 
@@ -394,6 +397,7 @@
 - 判定: ADDRESSED（re-review 4 @05c4651e6b3151c17c676ed427c121d33fdf7777）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
 - 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
+- 判定: ADDRESSED（re-review 11 @057b65f029bb1a3548e6702f0c6be25e63e06804）
 
 ## R23. When the first `write_alive` fails, the error becomes `RunError::Other` through `.into()`. No launch result and no notice are produced. The process holds the lock and has written `Starting`, but exits without a result, so the launcher shows "起動できませんでした（不明）" and a manual start gets no failure notice. Fix: map it to `RunError::Start(error_kind(&e), e)` like the other startup failures.
 - 成果物: crates/collector-windows/src/main.rs:620
@@ -405,6 +409,7 @@
 - 判定: ADDRESSED（re-review 4 @05c4651e6b3151c17c676ed427c121d33fdf7777）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
 - 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
+- 判定: ADDRESSED（re-review 11 @057b65f029bb1a3548e6702f0c6be25e63e06804）
 
 ## R24. If `acknowledge_stop` fails after `rt.stop()`, the collector has already stopped, but `stop` keeps waiting for the ack. After 30 seconds it prints "止まりませんでした", exits with code 1, and never writes `stopped-by-user.txt`. Fix: when the ack cannot be written, write the stop mark from the collector side, or treat "lock can be taken" as stopped in run_stop's wait loop.
 - 成果物: crates/collector-windows/src/stop.rs:87
@@ -429,6 +434,7 @@
 - 判定: ADDRESSED（re-review 4 @05c4651e6b3151c17c676ed427c121d33fdf7777）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
 - 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
+- 判定: ADDRESSED（re-review 11 @057b65f029bb1a3548e6702f0c6be25e63e06804）
 
 ## R26. The scheduled-start gate (`gate`) calls `try_acquire_lock`, which creates `collector.lock` (and the folder) with `create(true)`. This goes against the spec rule that a scheduled start must check the idle conditions "before writing any file to the state folder". Its momentary lock also briefly blocks an Interactive start, or a `--scheduled` child that skips the wait. Fix: open the file without creating it (no `create(true)`); if it does not exist, treat it as not running.
 - 成果物: crates/collector-windows/src/schedule.rs:102
@@ -482,6 +488,7 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
 - 判定: ADDRESSED（re-review 7 @20e70409fa594954c174f55d1cac6b786ff99afc）
 - 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
+- 判定: ADDRESSED（re-review 11 @057b65f029bb1a3548e6702f0c6be25e63e06804）
 
 ## R31. HEAD の Windows 実行時試験（53 本）は一度も走っていない。premises P8（管理者でなくても登録できる）の根拠は R20 より前の `/SC MINUTE` の形のままで、`/XML` の登録が管理者でない利用者で通るかはどこでも確かめていない
 - 成果物: openspec/changes/ch37-collector-restart-after-crash/premises.md / openspec/changes/ch37-collector-restart-after-crash/tasks.md
@@ -502,6 +509,7 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
 - 判定: ADDRESSED（re-review 7 @20e70409fa594954c174f55d1cac6b786ff99afc）
 - 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
+- 判定: ADDRESSED（re-review 11 @057b65f029bb1a3548e6702f0c6be25e63e06804）
 
 ## R33. `stop` の 30 秒の締め切りで、最後に止まった印を見てから頼みを消すまでの間に収集が止まると、「止まりませんでした」・rc=1 になり、自分が書いた `stopped-by-user.txt` も消す（Task 4 F2 が未処置）
 - 成果物: crates/collector-windows/src/stop.rs
@@ -536,6 +544,7 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 判定: ADDRESSED（re-review 4 @05c4651e6b3151c17c676ed427c121d33fdf7777）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
 - 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
+- 判定: ADDRESSED（re-review 11 @057b65f029bb1a3548e6702f0c6be25e63e06804）
 
 ## R36. 判定の結果を受ける match が受け皿 `_ => StartOutcome::AlreadyRunning` のままで、`Decision` に変種が増えると黙って「もう動いています」になる（Task 2 F2 が未処置）
 - 成果物: crates/collector-windows/src/main.rs
@@ -546,6 +555,7 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 判定: ADDRESSED（re-review 4 @05c4651e6b3151c17c676ed427c121d33fdf7777）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
 - 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
+- 判定: ADDRESSED（re-review 11 @057b65f029bb1a3548e6702f0c6be25e63e06804）
 
 ## R37. `scheduled_is_idle` は台本の読みの失敗を `.ok().flatten()` で捨て、既定の置き場を見に行く。既定でない置き場の利用者では `NeverCollected` になり、ログも無いまま定期起動が効かない。関数の doc（読めないときは通常の起動へ進める）とも食い違う（Task 6 F1 が一部未処置）
 - 成果物: crates/collector-windows/src/main.rs
@@ -556,6 +566,7 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 判定: ADDRESSED（re-review 4 @05c4651e6b3151c17c676ed427c121d33fdf7777）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
 - 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
+- 判定: ADDRESSED（re-review 11 @057b65f029bb1a3548e6702f0c6be25e63e06804）
 
 ## R38. 文書が今の実装からずれている
 - 成果物: crates/collector-windows/README.md / openspec/changes/ch37-collector-restart-after-crash/premises.md / openspec/changes/ch37-collector-restart-after-crash/tasks.md
@@ -642,6 +653,7 @@ final reviewer（superpowers:requesting-code-review の code-reviewer.md）の�
 - 処置: fixed D11 —— schedule.rs の `scheduled_idle` と main.rs の `scheduled_is_idle` の注釈を実際に合わせた（台本を読めないときは設定の読みも同じ理由で落ちてログを作る前に終わり、理由は stderr だけに出て定期起動では見えない。どの起動でも収集できない場面で、振る舞いは変わらない）
 - 判定: ADDRESSED（re-review 6 @480d885cbe4c93db6408fe2151eaec29cb90aad0）
 - 判定: ADDRESSED（re-review 8 @29a051234490251d20dc0a54392af915dfb9d9d7）
+- 判定: ADDRESSED（re-review 11 @057b65f029bb1a3548e6702f0c6be25e63e06804）
 
 ## R47. Task 7 F1 が未処置のまま、R にも載っていない。@restart の後、起こした側の窓の中で新しい番号が現れても `restart_used` が 1 にならないので、窓の後に予期しない番号の入れ替わりが 1 回起きても数えられない
 - 成果物: tools/release/soak-install.sh
