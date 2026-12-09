@@ -14,6 +14,7 @@ Claude Code は `CLAUDE.md` の末尾の import でこのファイルを読み�
 ## 製品の目的と判断の指針
 
 製品の目的・価値観・構成の方針・制約は `docs/brief.md`。深掘り・仕様・企画の席が、目的やトレードオフの判断に迷ったときに読む（下流の実装では読まなくてよい）。
+旧要件 `docs/requirements.md` は 2026-12-09 に凍結した。新しい要求・仕様は change で正典（`openspec/specs/`）へ足し、旧要件には置き換えの印だけを置く。印の無い項目は引き続き有効。文書がぶつかったときの優先は `docs/brief.md` の「ぶつかったとき」、NFR の数字の重さは旧要件の冒頭の「数字の区分」。
 依頼（`docs/changes/CH<NN>.md`）に「本人の決定」「下ごしらえ（調べ済み）」があれば、それを前提として使い、同じことを調べ直さない。出所を引いて足りない所だけ確かめる。
 
 ## 企画の材料（AI の企画 `/hanasu 企画` が読む）
@@ -21,6 +22,8 @@ Claude Code は `CLAUDE.md` の末尾の import でこのファイルを読み�
 - 製品の目的と価値観: `docs/brief.md`
 - 本番の様子と利用の記録: `docs/observations/`（配布の後に AI が書く。`docs/release.md` §7.5）
 - 本人が残した違和感: ラベル `違和感` の開いた issue
+- AI の試用（`/tsukau`）の結果と違和感の候補: `~/.local/state/harness2/tsukau/ashiato2/`（実行ごとのフォルダ）
+- 成功の基準と、それをどこで見るか: `docs/brief.md` の「成功の基準」
 - 今あるものと予定しているもの: `docs/stories/INDEX.md` の capability 表。企画が触る capability に限り、正典 `openspec/specs/<cap>/spec.md` も読む（全部は読まない）
 - 後回しにした約束: `docs/handoff/`（後の Story へ申し送った宿題）
 
