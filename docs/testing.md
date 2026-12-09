@@ -180,6 +180,15 @@ deep.md の「本人の答え」にある数値・列挙・する/しないは�
 - 前景にするのはテスト側の UI Automation `SetFocus`。相手役はメッセージポンプを止めない（stdin を同期で待つと固まる）
 - 走らせ方: Windows の上で `cargo test -p ashiato-collector-windows --test runtime_windows -- --test-threads=1`。**触らない**
 - 手元は `C:\dev\ashiato2-rt` のような Windows 側の clone で（`\\wsl$` 越しのビルドは遅い）
+- WSL から回すとき（2026-09-14 実測）: 作業の worktree を `rsync -a --delete --exclude target --exclude .git <worktree>/ /mnt/c/dev/ashiato2-rt/` で写し、
+  `cmd.exe` は**フルパス**で呼ぶ（バックグラウンドの bash の PATH に無い）:
+  `/mnt/c/Windows/System32/cmd.exe /c "cd /d C:\dev\ashiato2-rt && set PATH=%USERPROFILE%\.cargo\bin;%PATH% && cargo test -p ashiato-collector-windows --test runtime_windows -- --test-threads=1"`。
+  `tail` などは cmd の中で使えないので WSL 側でパイプする。Windows PowerShell 5.1 に渡す `.ps1` は **UTF-8 の BOM 付き**で書く（無いと日本語のコメントが化けて構文エラー）
+- Windows Sandbox の `wsb` は **Windows 側のフォルダから**呼ぶ（`cd /mnt/c/Windows` など）。WSL のフォルダ（`\\wsl.localhost\…`）から呼ぶと
+  Sandbox のサーバが約 14 分後にスタックあふれで落ち、それまで応えない（2026-12-02 実測）。`wsb list` は失敗しても rc=0 なので出力の `Status(` を見る
+- 手元の Windows で動いている本番のサーバと収集アプリは WSL から読める（読むだけ）: サーバのログ `/mnt/c/ProgramData/ashiato/logs/server/`（時刻は UTC）、
+  PC の収集アプリ `/mnt/c/Users/<user>/AppData/Local/ashiato/collector/`（`collector.log`・`outbox.jsonl`）。DB は `/mnt/c/Program Files/ashiato/pgsql/bin/psql.exe` に
+  `/mnt/c/ProgramData/ashiato/settings/server.json` の `DATABASE_URL` を渡す（URL は出力・記録に写さない）
 
 **Android**（`collector-android/app/src/androidTest`）
 
