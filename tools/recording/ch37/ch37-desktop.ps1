@@ -45,10 +45,12 @@ function Count-Log([string]$Kind) {
 
 # 本人が手で起動する形: 見える窓（PowerShell）で引数なしに収集アプリを起こす。窓は閉じずに残し、出た 1 行を見せる
 function Open-LaunchWindow([string]$Title, [string]$Arguments = '') {
-  $cmd = "`$Host.UI.RawUI.WindowTitle = '$Title'; & '$exe' $Arguments; Write-Host ''; Write-Host '（終了コード ' `$LASTEXITCODE '）'"
+  # 先頭の空行は、上端に重なる見出しの帯の下へ出力をずらすため
+  $cmd = "`$Host.UI.RawUI.WindowTitle = '$Title'; 1..5 | ForEach-Object { Write-Host '' }; & '$exe' $Arguments; Write-Host ''; Write-Host '（終了コード ' `$LASTEXITCODE '）'"
   $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($cmd))
   $p = Start-Process powershell.exe -PassThru -ArgumentList @('-NoProfile', '-NoExit', '-EncodedCommand', $encoded)
-  Wait-Until { $sh.AppActivate($Title) } "「$Title」の窓が出ない"
+  # 窓が出たかは題名で見る（AppActivate は起こした窓が自分で前景を取った後だと false を返すことがある。2026-12-09 実測）
+  Wait-Until { $p.Refresh(); ($p.MainWindowTitle -eq $Title) -or $sh.AppActivate($Title) } "「$Title」の窓が出ない"
   return $p
 }
 
