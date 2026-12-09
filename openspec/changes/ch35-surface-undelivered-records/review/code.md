@@ -215,6 +215,7 @@
 - 処置: fixed D8 —— 見張りは自動起動のスクリプト（スタートアップの `autostart::entry_name`）が無ければ何もしない（`run_once` の引数 `autostart_present`。スクリプトの有無は `autostart.rs` の `script_present(channel)` が見て、`main.rs` が渡す。置き場が分からなければあるとみなす）。タスクは消さない（設定し直しと更新はスクリプトがあるときだけ登録し直す）。試験 `ch35_watch_run_without_autostart_script_does_nothing`（対照つき）。design D8（仮）に理由と反転条件、spec に SHALL と Scenario「自動起動を外した PC では見張りは何もしない」を足した。Windows の通しの試験 `ch35_watch_win_` は本物の APPDATA に台本を置いてからタスクを走らせる（`runtime_windows.rs` の `WatchRig`）ので食い違わない
 - 判定: ADDRESSED（re-review 1 @eac0995d67f4e4fd79ee4ceaacc466a5fb8cf2b7）
 - 判定: ADDRESSED（re-review 4 @38ab72ad27e0d7fb6ef62243b3d311f9fbac3e67）
+- 判定: ADDRESSED（re-review 5 @1a5c8fa2342bf54db5b9b2e02c849fd3eca9226a）
 
 ## R9. Each service instance creates a new single-thread executor, startupBeatThread, and onDestroy never shuts it down (collectorThread and originalThread are shut down at about lines 1517-1518). The thread leaks on every service recreation, and a queued startup beat can run emit() against an outbox that is already closed. Fix: call startupBeatThread.shutdownNow() in onDestroy next to the other executors.
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/LocationService.kt:317
@@ -362,3 +363,4 @@ R17〜R20 の直し（184a4fd..86ffd86）は正しく、呼び手の取り残し
 - 根拠: crates/collector-windows/src/autostart.rs (tests mod, diff 99-109)（re-review 4 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed 1.1 —— `use std::path::Path;` を試験 mod の先頭の `use super::*;` の直後へ移し、試験関数の間に挟まった並びを戻した（crates/collector-windows/src/autostart.rs）
+- 判定: ADDRESSED（re-review 5 @1a5c8fa2342bf54db5b9b2e02c849fd3eca9226a）
