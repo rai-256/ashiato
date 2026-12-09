@@ -139,6 +139,7 @@
   落ちたら tasks.md 1.2 の指示どおり、`escalated` で本人に返す
 - 処置: rejected: 指摘の事実（1.2・9.3 は CI の Windows の job でしか走っておらず、まだ走っていない）はそのとおりだが、成果物に直す所が無く、提案の「CI で通るまで 1.2・9.3 を開けたままにし、merge の前に結果を見る」は既に仕組みが持っている。`python3 scripts/tasks_phase.py openspec/changes/ch35-surface-undelivered-records/tasks.md` → `CI の担当 済 0 / 未 2 未: 1.2 9.3`、`--unwaited` → `1.2` `9.3`。`scripts/merge_gate.sh:129-135` はこの `--unwaited` が空でなければ merge を止める（`archive.sh:131-137` も同じ）。1.2・9.3 は `[ ]` のまま開いていて、CI の run の結果を見ずに `[x]` にする経路は無い。落ちたときの扱い（D8 の反転条件に当たれば本人へ）は tasks.md 1.2 に書いてある
 - 判定: ADDRESSED（re-review 1 @eac0995d67f4e4fd79ee4ceaacc466a5fb8cf2b7）
+- 判定: ADDRESSED（re-review 4 @38ab72ad27e0d7fb6ef62243b3d311f9fbac3e67）
 
 ## R5. 依頼の主な Scenario（413 が続くと 6 時間で札 `unsent`）は、本番の送る間隔では詰まりが小さいと成り立たない
 - 成果物: `openspec/changes/ch35-surface-undelivered-records/specs/desktop-collection/spec.md:27-31` / `crates/collector-windows/src/runtime.rs:1838-1870`（`ch35_unsent_runtime_413_notifies_once_after_six_hours`）/ `sender.rs:33`（`SINGLE_413_LIMIT = 3`）/ `runtime.rs:58`（`SEND_INTERVAL_SEC = 300`）/ `docs/changes/CH35.md:44`（完了の判定の「依頼の試験」）
@@ -213,6 +214,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D8 —— 見張りは自動起動のスクリプト（スタートアップの `autostart::entry_name`）が無ければ何もしない（`run_once` の引数 `autostart_present`。スクリプトの有無は `autostart.rs` の `script_present(channel)` が見て、`main.rs` が渡す。置き場が分からなければあるとみなす）。タスクは消さない（設定し直しと更新はスクリプトがあるときだけ登録し直す）。試験 `ch35_watch_run_without_autostart_script_does_nothing`（対照つき）。design D8（仮）に理由と反転条件、spec に SHALL と Scenario「自動起動を外した PC では見張りは何もしない」を足した。Windows の通しの試験 `ch35_watch_win_` は本物の APPDATA に台本を置いてからタスクを走らせる（`runtime_windows.rs` の `WatchRig`）ので食い違わない
 - 判定: ADDRESSED（re-review 1 @eac0995d67f4e4fd79ee4ceaacc466a5fb8cf2b7）
+- 判定: ADDRESSED（re-review 4 @38ab72ad27e0d7fb6ef62243b3d311f9fbac3e67）
 
 ## R9. Each service instance creates a new single-thread executor, startupBeatThread, and onDestroy never shuts it down (collectorThread and originalThread are shut down at about lines 1517-1518). The thread leaks on every service recreation, and a queued startup beat can run emit() against an outbox that is already closed. Fix: call startupBeatThread.shutdownNow() in onDestroy next to the other executors.
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/LocationService.kt:317
@@ -352,3 +354,10 @@ R17〜R20 の直し（184a4fd..86ffd86）は正しく、呼び手の取り残し
 - 提案: HEAD のまま `scripts/verify-run` で 6.1・9.1・11.2・12.1 を取り直す
 - 処置: fixed 12.1 —— 562ead646（R21〜R23 の直しを含む HEAD）で `scripts/verify-run` を 3.1・3.2・5.1・6.1・9.1・11.2・12.1 の全体の検証で走らせ、すべて PASS を evidence.jsonl に記録した（3.2 は先に `--focused` を通してから全体）
 - 判定: ADDRESSED（re-review 3 @09989ceec5f32d7f47be9f06a01544a774f77361）
+
+## settle_review（re-review 4 @38ab72a）: 処置の直しが新しく壊したもの
+
+## R25. 新しい試験 schtasks_is_pinned_to_system32_not_searched_on_path が `use std::path::Path;` の手前に挟まっている（並びの乱れ）。動作に影響しない。
+- 成果物: crates/collector-windows/src/autostart.rs (tests mod, diff 99-109)
+- 根拠: crates/collector-windows/src/autostart.rs (tests mod, diff 99-109)（re-review 4 の New Breakage。Minor）
+- kind: technical
