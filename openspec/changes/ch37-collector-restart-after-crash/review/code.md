@@ -63,6 +63,7 @@
 - 処置: fixed 8.1 —— ci.yml の下限を 52〔試験を 1 本足した後の実体〕に上げ、下限と runtime_windows.rs の #[test]〔#[ignore] を除く〕の本数を突き合わせる tests/ch37_runtime_floor.rs〔下限を減らした ci.yml と試験を足した本体を落とす自己試験つき。Linux の cargo test で走る〕を足した。tasks 8.1 の検証の grep は plan_fix の機械の承認で入口 ./crates/collector-windows/tests/ch37-runtime-floor.sh に替えた〔plan-corrections.md〕
 - 判定: ADDRESSED（re-review 1 @af4ee491317a4f6ba3b009b5f57c91e2a9b8283b）
 - 判定: ADDRESSED（re-review 2 @8f568334a425008fb6490741397d90acec4a9d88）
+- 判定: ADDRESSED（re-review 12 @aabb4f27c8438ab767dff6d5a33da4aaa6e08646）
 
 ## R5. 本人の決定 D2 の「見る 3 秒・待つ 60 秒」は、値を変えても Linux の試験が全部通り、Windows の試験は差し込みで別の値を使う
 - 成果物: crates/collector-windows/src/launch.rs / crates/collector-windows/tests/ch37_launch.rs
