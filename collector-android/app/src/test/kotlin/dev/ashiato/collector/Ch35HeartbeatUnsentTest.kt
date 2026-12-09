@@ -116,12 +116,12 @@ class Ch35HeartbeatUnsentTest {
     }
 
     @Test
-    fun `電源を切っていた 40 日は 30 日として数えて載る`() {
-        // Scenario: 電源を切っていた 40 日は 30 日として数えて載る
+    fun `電源を切っていた 30 日を超える間は数えずに載る`() {
+        // Scenario: 電源を切っていた 30 日を超える間は数えずに載る
         st.records.add(record("r1"))
         st.clock.reboot(wallGapMs = 40 * day)
 
-        assertEquals("2026-11-05T12:00:00Z", raw(beat()).getValue("unsent_oldest_enqueued_at").jsonPrimitive.content)
+        assertEquals("2026-12-05T12:00:00Z", raw(beat()).getValue("unsent_oldest_enqueued_at").jsonPrimitive.content)
     }
 
     @Test
