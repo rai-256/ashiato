@@ -128,8 +128,9 @@ pub fn register_watch_task(
     exe: &std::path::Path,
     channel: ashiato_build_stamp::Channel,
 ) -> Result<(), Option<i32>> {
-    let (program, args) = crate::watch_task::register_command(&exe.display().to_string(), channel);
-    let mut command = std::process::Command::new(program);
+    // 命令の名前（`schtasks.exe`）は使わず、System32 に固定した置き場所で起こす
+    let (_, args) = crate::watch_task::register_command(&exe.display().to_string(), channel);
+    let mut command = std::process::Command::new(schtasks_program());
     command
         .args(args)
         .stdin(std::process::Stdio::null())
@@ -145,6 +146,19 @@ pub fn register_watch_task(
         Ok(status) => Err(status.code()),
         Err(_) => Err(None),
     }
+}
+
+/// `%SystemRoot%\System32\schtasks.exe`。**PATH や exe の置き場所からは探さない** ——
+/// 探すと PATH の先に置かれた別の `schtasks.exe` を掴む（`time_sync` の `w32tm_program` と同じ穴。review R13）。
+/// `tools/check-no-time-server.sh` はこの名前の口だけを子プロセスとして許す。`SystemRoot` が無いときは Windows の既定の置き場所。
+fn schtasks_program() -> std::ffi::OsString {
+    schtasks_program_in(std::env::var_os("SystemRoot"))
+}
+
+fn schtasks_program_in(system_root: Option<std::ffi::OsString>) -> std::ffi::OsString {
+    let mut p = system_root.unwrap_or_else(|| r"C:\Windows".into());
+    p.push(r"\System32\schtasks.exe");
+    p
 }
 
 /// 登録を試し、失敗しても続ける（失敗は `report` へ）。
@@ -241,6 +255,18 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    #[test]
+    fn schtasks_is_pinned_to_system32_not_searched_on_path() {
+        assert_eq!(
+            schtasks_program_in(Some(r"D:\WinNT".into())),
+            std::ffi::OsString::from(r"D:\WinNT\System32\schtasks.exe")
+        );
+        assert_eq!(
+            schtasks_program_in(None),
+            std::ffi::OsString::from(r"C:\Windows\System32\schtasks.exe")
+        );
+    }
     use std::path::Path;
 
     #[test]

@@ -35,7 +35,8 @@ Windows の実行時テスト（`tests/runtime_windows.rs`）は Windows でし�
   試験（`watch_task.rs` の `#[cfg(test)]`。`ch35_watch_cmd_`）: 正式版と開発版の名前・命令の字面・資格情報の値や `ASHIATO_API_TOKEN` を含まないこと・`/RU` `/RL` を含まないこと。
   Scenario: `開発版の見張りのタスクは正式版と別の名前` / `見張りのタスクに資格情報が書かれない`（命令の字面の側。定義を読む側は 9.3）。
   検証: `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch35_watch_cmd_ && test "$(cargo test -p ashiato-collector-windows --lib ch35_watch_cmd_ -- --list 2>/dev/null | grep -c ": test$")" -ge 4'` rc=0（`-- --list` で 4 本以上）
-- [ ] 1.2 本物の Windows で前提を確かめる試験を `tests/runtime_windows.rs` に足す（`ch35_watch_probe_`）: 1.1 の命令の形で、`conhost.exe --headless` から一時フォルダにファイルを書く小さな命令を走らせるタスクを登録し、`schtasks /Run` で走らせて、ファイルが書かれること・走っている間にそのプロセスの木が見えるウィンドウ（`EnumWindows` で `IsWindowVisible`）を 1 つも作らないことを見て、タスクを消す。
+- [x] 1.2 本物の Windows で前提を確かめる試験を `tests/runtime_windows.rs` に足す（`ch35_watch_probe_`）: 1.1 の命令の形で、`conhost.exe --headless` から一時フォルダにファイルを書く小さな命令を走らせるタスクを登録し、`schtasks /Run` で走らせて、ファイルが書かれること・走っている間にそのプロセスの木が見えるウィンドウ（`EnumWindows` で `IsWindowVisible`）を 1 つも作らないことを見て、タスクを消す。
+  記録: 2026-12-09 の CI run 48192739160（head 7043e8c）の collector-windows-runtime で `ch35_watch_probe_headless_task_runs_without_a_visible_window ... ok`。ST54・ST56 の前例どおり CI の Windows の結果で閉じる（人間が gate_help で決めた）
   結果が「窓が出る」「`--headless` が使えない」なら、D8 の反転条件（窓を持たない 2 つ目の実行ファイル）に当たる。そのときは実装を止め、`escalated` として本人に返す（配る zip と更新の範囲が広がる）。
   検証: Windows で `bash -c 'cargo test -p ashiato-collector-windows --test runtime_windows ch35_watch_probe_ -- --test-threads=1 && test "$(cargo test -p ashiato-collector-windows --test runtime_windows ch35_watch_probe_ -- --list 2>/dev/null | grep -c ": test$")" -ge 1'` rc=0（CI の Windows の job。`-- --list` で 1 本以上）
 
@@ -132,7 +133,8 @@ Windows の実行時テスト（`tests/runtime_windows.rs`）は Windows でし�
 - [x] 9.2 `install` と `rewrite_existing_for_setup` からタスクを登録する（失敗しても続け、`kind="watch_register_failed"` と終了コードだけを出す）。登録を差し替えられる形にして、Linux で「スクリプトがあるときだけ登録を呼ぶ」「失敗してもスクリプトは書かれる」を試験する。
   Scenario: `見張りのタスクを登録できなくても自動起動は仕込まれる`。
   検証: `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch35_watch_install_ && test "$(cargo test -p ashiato-collector-windows --lib ch35_watch_install_ -- --list 2>/dev/null | grep -c ": test$")" -ge 2'` rc=0（`-- --list` で 2 本以上）
-- [ ] 9.3 本物の Windows で通しを確かめる（`tests/runtime_windows.rs` の `ch35_watch_win_`）: `--install-autostart` で見張りのタスクが登録され、登録したタスクを `schtasks /Run` で走らせた見張りが自動起動のスクリプトと同じ置き場と端末識別子を使う／実行ファイルを移して `setup` を保存するとタスクが 1 つだけで移した先を指す／開発版と正式版で 2 つのタスク／見張りのプロセスが見えるウィンドウを作らない／タスクの定義（`schtasks /Query /XML`）に資格情報の値が無い／印のファイルを古くして、途切れを返す試験のサーバに対して、登録したタスクを `schtasks /Run` で走らせると（実行ファイルを試験から直接起こさない。タスクから通知が出ることが premises.md の前提 (1)）Windows の通知の履歴に 1 件ある。終わりにタスクを消す。
+- [x] 9.3 本物の Windows で通しを確かめる（`tests/runtime_windows.rs` の `ch35_watch_win_`）: `--install-autostart` で見張りのタスクが登録され、登録したタスクを `schtasks /Run` で走らせた見張りが自動起動のスクリプトと同じ置き場と端末識別子を使う／実行ファイルを移して `setup` を保存するとタスクが 1 つだけで移した先を指す／開発版と正式版で 2 つのタスク／見張りのプロセスが見えるウィンドウを作らない／タスクの定義（`schtasks /Query /XML`）に資格情報の値が無い／印のファイルを古くして、途切れを返す試験のサーバに対して、登録したタスクを `schtasks /Run` で走らせると（実行ファイルを試験から直接起こさない。タスクから通知が出ることが premises.md の前提 (1)）Windows の通知の履歴に 1 件ある。終わりにタスクを消す。
+  記録: 2026-12-09 の CI run 48192739160（head 7043e8c）の collector-windows-runtime で `ch35_watch_win_` の 7 本が全部 ok。ST54・ST56 の前例どおり CI の Windows の結果で閉じる（人間が gate_help で決めた）
   Scenario: `自動起動を仕込むと見張りのタスクが登録される` / `見張りは自動起動のスクリプトと同じ置き場と端末識別子を使う` / `設定し直すと見張りのタスクが置き換わる` / `開発版の見張りのタスクは正式版と別の名前` / `見張りは窓を出さずに走る` / `見張りのタスクに資格情報が書かれない`。
   検証: Windows で `bash -c 'cargo test -p ashiato-collector-windows --test runtime_windows ch35_watch_win_ -- --test-threads=1 && test "$(cargo test -p ashiato-collector-windows --test runtime_windows ch35_watch_win_ -- --list 2>/dev/null | grep -c ": test$")" -ge 6'` rc=0（CI の Windows の job。`-- --list` で 6 本以上）
 
