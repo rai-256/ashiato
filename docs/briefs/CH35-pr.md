@@ -19,15 +19,14 @@ design の（仮）:
 - D10（仮）. サーバのログ 2 つ
 - D11（仮）. 通知の文面
 
-全 Task の ledger に `Ruling:` の行は無い。
+全 Task の ledger の `Ruling:`（逐語）:
+- 全 Task の ledger に `Ruling:` の行は無い。
 
 ## Task
 
-12 Task のうち、埋めた Task は 10 本（Task 2, Task 3, Task 4, Task 5, Task 6, Task 7, Task 8, Task 10, Task 11, Task 12）。
+12 Task のうち、埋めた Task は 12 本。
 
 残した項目:
-- Task 1 の 1.2（CI の担当（この host では走らせられない検証））: 1.2 本物の Windows で前提を確かめる試験を `tests/runtime_windows.rs` に足す（`ch35_watch_probe_`）: 1.1 の命令の形で、`conhost.exe --headless` から一時フォルダにファイルを書く小さな命令を走らせるタスクを登録し、`schtasks /Run` で走らせて、ファイルが書かれること・走っている間にそのプロセスの木が見えるウィンドウ（`EnumWindows` で `IsWindowVisible`）を 1 つも作らないことを見て、タスクを消す。
-- Task 9 の 9.3（CI の担当（この host では走らせられない検証））: 9.3 本物の Windows で通しを確かめる（`tests/runtime_windows.rs` の `ch35_watch_win_`）: `--install-autostart` で見張りのタスクが登録され、登録したタスクを `schtasks /Run` で走らせた見張りが自動起動のスクリプトと同じ置き場と端末識別子を使う／実行ファイルを移して `setup` を保存するとタスクが 1 つだけで移した先を指す／開発版と正式版で 2 つのタスク／見張りのプロセスが見えるウィンドウを作らない／タスクの定義（`schtasks /Query /XML`）に資格情報の値が無い／印のファイルを古くして、途切れを返す試験のサーバに対して、登録したタスクを `schtasks /Run` で走らせると（実行ファイルを試験から直接起こさない。タスクから通知が出ることが premises.md の前提 (1)）Windows の通知の履歴に 1 件ある。終わりにタスクを消す。
 - 13.1（人間の確認待ち（確認バッチが持つ））: 13.1 本人の PC で（この change を含む組み立ての PC の収集アプリで `setup` を走らせ直した後）: 管理者に昇格していない本人の利用者で、昇格の確認が出ずに見張りのタスクが登録されている（タスクスケジューラの一覧に `ashiato-collector-watch`）。PC の収集アプリを止めて 1 時間以上待つと、見張りが走り、窓が出ない。PC を再起動した後も、ログオン中に見張りが走る（タスクの最後の実行時刻が進む）。
 - 13.2（人間の確認待ち（確認バッチが持つ））: 13.2 本人の携帯と PC で: PC の収集アプリを止めて（見張りのタスクも無効にして）18 時間以上置くと、携帯に音つきの途切れの通知が出て、ロック画面に出る文面が表示名・日時・「途切れています」だけである。
 - 13.3（人間の確認待ち（確認バッチが持つ））: 13.3 戻す手順の確かめ: 確認バッチの手順書に、PC の収集アプリを前の版へ戻す前に `schtasks /Delete /TN ashiato-collector-watch /F` を走らせる手順を書き、本人の PC で走らせてタスクが消えることを見る（design の Migration Plan の 4）。
@@ -85,8 +84,8 @@ design の（仮）:
 
 ## レビュー（`review/code.md`）
 
-- 指摘 24 件（fixed 22・rejected 2）
-- 処置の re-review: 3 回。最後の判定が NOT ADDRESSED のもの: なし
+- 指摘 25 件（fixed 23・rejected 2）
+- 処置の re-review: 5 回。最後の判定が NOT ADDRESSED のもの: なし
 
 ## 未処置の申し送り
 
