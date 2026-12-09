@@ -1,4 +1,4 @@
-# ashiato 衛星向け API 版 1.2
+# ashiato 衛星向け API 版 1.3
 
 <!-- 機械が作るページ。手で書き換えない（cargo run -p ashiato-server --bin satellite_api -- page 1） -->
 
@@ -70,6 +70,25 @@
 | 405 | 契約に無いメソッド（`method_not_allowed`） | `application/json` の [`SatelliteRefusal`](#satelliterefusal) |
 | 500 | サーバの中の失敗（`internal`。読み出しの記録に書けないときなど） | `application/json` の [`SatelliteRefusal`](#satelliterefusal) |
 
+### `GET /satellite/v1/place-periods`
+
+場所ごとの期間のエンドポイント。承認した（`stay` と `place` の両方）衛星に、全期間の場所ごとの最初と最後に居た日と合計の分を返す。
+場所ごとの期間はページで区切らない（パラメータも取らない）。最初に居た日に書庫の訪問を数えない。
+名前の無い所も `place_kind` `unnamed` で入る（識別子は滞在の場所と同じで、変わりうる）。使った記録は台帳に残る。
+
+資格情報: `satellite_credential`
+
+求め: 引数も本文も無い。
+
+| 状態 | 説明 | 応答の型 |
+|---|---|---|
+| 200 | 場所ごとの期間（最初に居た日の古い順、同じなら `place_id` の順）と、材料の滞在の一番早い始まりの日 | `application/json` の [`PlacePeriodsBody`](#placeperiodsbody) |
+| 401 | 資格情報が無いか認められない（`unauthorized`） | `application/json` の [`SatelliteRefusal`](#satelliterefusal) |
+| 403 | 衛星の資格情報でない（`not_satellite`）か、`stay` と `place` のどちらかの読む承認が無い（`not_approved`） | `application/json` の [`SatelliteRefusal`](#satelliterefusal) |
+| 404 | この版を受けていない（`unsupported_version`） | `application/json` の [`SatelliteUnsupportedVersion`](#satelliteunsupportedversion) |
+| 405 | 契約に無いメソッド（`method_not_allowed`） | `application/json` の [`SatelliteRefusal`](#satelliterefusal) |
+| 500 | サーバの中の失敗（`internal`。台帳か読み出しの記録に書けないときなど）。場所も滞在も返さない | `application/json` の [`SatelliteRefusal`](#satelliterefusal) |
+
 ### `GET /satellite/v1/records`
 
 記録を読む口。承認した種類の記録を、出来事の時刻が `from` 以上 `to` 未満の期間で、1 回に 1,000 件まで返す。
@@ -93,6 +112,31 @@
 | 404 | この版を受けていない（`unsupported_version`） | `application/json` の [`SatelliteUnsupportedVersion`](#satelliteunsupportedversion) |
 | 405 | 契約に無いメソッド（`method_not_allowed`） | `application/json` の [`SatelliteRefusal`](#satelliterefusal) |
 | 500 | サーバの中の失敗（`internal`。台帳か読み出しの記録に書けないときなど）。記録は返さない | `application/json` の [`SatelliteRefusal`](#satelliterefusal) |
+
+### `GET /satellite/v1/stay-places`
+
+滞在の場所のエンドポイント。承認した（`stay` と `place` の両方）衛星に、期間の滞在ごとに、当たった登録した場所か名前の無い所を返す。
+登録した場所に当たらない滞在は名前の無い所（`place_kind` `unnamed`。識別子はまとまりに最初に入った滞在の識別子で、
+前に始まる滞在や登録した場所が変わったとき・本体が滞在を作り直したときに変わりうる）。
+日は日本時間。カーソルは不透明な文字列。使った記録は台帳に残る。
+
+資格情報: `satellite_credential`
+
+| 引数 | 場所 | 型 | 必須 | 説明 |
+|---|---|---|---|---|
+| `from` | query | string | はい | 期間の始まり（含む）。オフセットを持つ RFC 3339。クエリ文字列では URL エンコードする（`+09:00` の `+` は `%2B09:00`。符号化しない `+` は空白と読まれ `invalid_query` になる。`Z` なら符号化は要らない） |
+| `to` | query | string | はい | 期間の終わり（含まない）。オフセットを持つ RFC 3339。`from` と同じく URL エンコードする |
+| `cursor` | query | string | いいえ | 前のレスポンスの `next_cursor`（不透明な文字列）。このエンドポイントのものだけ |
+
+| 状態 | 説明 | 応答の型 |
+|---|---|---|
+| 200 | 滞在ごとの場所（始まりの時刻と識別子の順）と次のページのカーソル | `application/json` の [`StayPlacesPage`](#stayplacespage) |
+| 400 | パラメータが足りない・読めない・期間が逆（`invalid_query`）、読めないか別のリクエストのカーソル（`invalid_cursor`） | `application/json` の [`SatelliteRefusal`](#satelliterefusal) |
+| 401 | 資格情報が無いか認められない（`unauthorized`） | `application/json` の [`SatelliteRefusal`](#satelliterefusal) |
+| 403 | 衛星の資格情報でない（`not_satellite`）か、`stay` と `place` のどちらかの読む承認が無い（`not_approved`） | `application/json` の [`SatelliteRefusal`](#satelliterefusal) |
+| 404 | この版を受けていない（`unsupported_version`） | `application/json` の [`SatelliteUnsupportedVersion`](#satelliteunsupportedversion) |
+| 405 | 契約に無いメソッド（`method_not_allowed`） | `application/json` の [`SatelliteRefusal`](#satelliterefusal) |
+| 500 | サーバの中の失敗（`internal`。台帳か読み出しの記録に書けないときなど）。場所も滞在も返さない | `application/json` の [`SatelliteRefusal`](#satelliterefusal) |
 
 ## 型
 
@@ -131,6 +175,28 @@
 | `direction` | string | はい | `read`（読む）か `write`（書く）。 |
 | `kind` | string | はい | 種類の名前（`GET /kinds` の名前）。 |
 | `state` | string | はい | `approved`（承認済み）・`pending`（承認待ち）・`dismissed`（本人が見送った）。 |
+
+### `PlacePeriodItem`
+
+場所 1 件の期間。
+
+| 欄 | 型 | 必須 | 説明 |
+|---|---|---|---|
+| `first_day` | string | はい | 最初に居た日。滞在の始まりの日（日本時間の `YYYY-MM-DD`）。書庫の訪問は数えない |
+| `last_day` | string | はい | 最後に居た日。滞在の終わりの日（日本時間の `YYYY-MM-DD`） |
+| `minutes` | integer（int64） | はい | 合計の分 |
+| `place_id` | string（uuid） | はい | 場所の識別子。`unnamed` ではまとまりに最初に入った滞在の識別子 |
+| `place_kind` | string | はい | `registered`（登録した場所）・`unnamed`（名前の無い所） |
+| `place_name` | string または null | はい | 登録した場所の名前。名前の無い所は `null` |
+
+### `PlacePeriodsBody`
+
+場所ごとの期間のエンドポイントの 200 の本文。
+
+| 欄 | 型 | 必須 | 説明 |
+|---|---|---|---|
+| `places` | [`PlacePeriodItem`](#placeperioditem) の配列 | はい | 最初に居た日の古い順、同じなら `place_id` の順。ページで区切らない |
+| `since` | string または null | はい | 材料の滞在の一番早い始まりの日（日本時間の `YYYY-MM-DD`）。滞在が無ければ `null` |
 
 ### `RecordsPage`
 
@@ -201,6 +267,26 @@
 |---|---|---|---|
 | `sunset` | string（date） または null | はい | 外す日（`YYYY-MM-DD`）。置いていなければ `null`。 |
 | `version` | string | はい | `<大きい版>.<小さい版>`。 |
+
+### `StayPlaceItem`
+
+滞在 1 件が当たった場所。
+
+| 欄 | 型 | 必須 | 説明 |
+|---|---|---|---|
+| `place_id` | string（uuid） または null | はい | 場所の識別子。`unnamed` ではまとまりに最初に入った滞在の識別子 |
+| `place_kind` | string または null | はい | `registered`（登録した場所）・`unnamed`（名前の無い所）。代表点を持たない滞在は `null` |
+| `place_name` | string または null | はい | 登録した場所の名前。名前の無い所と代表点を持たない滞在は `null` |
+| `stay_id` | string（uuid） | はい | 滞在の記録の識別子（`GET /satellite/v1/records?kind=stay` の `id`） |
+
+### `StayPlacesPage`
+
+滞在の場所のエンドポイントの 200 の本文。
+
+| 欄 | 型 | 必須 | 説明 |
+|---|---|---|---|
+| `next_cursor` | string または null | はい | 次のページがあるときの不透明な文字列。同じ `from`・`to` に添えて次を読む。無ければ `null`。 |
+| `stays` | [`StayPlaceItem`](#stayplaceitem) の配列 | はい | 始まりの時刻と識別子の順。1 回に 1,000 件まで。 |
 
 ## 断りの種別
 

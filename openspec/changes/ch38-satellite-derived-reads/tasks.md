@@ -31,7 +31,7 @@
 
 ## Task 1: 台帳の表にエンドポイント・使った種類・役割の列を足す（D5（仮））
 
-- [ ] 1.1 移行 1 対を足し `migrations/ORDER` の末尾に 1 行。`core.satellite_read_request` に `endpoint text NOT NULL DEFAULT '/satellite/v1/records'`（3 つのエンドポイントの名前の CHECK）と `kinds smallint[] NULL` を、`core.satellite_read_record` に `role text NOT NULL DEFAULT 'returned'`（`returned`・`used` の CHECK）を足す（`ADD COLUMN IF NOT EXISTS`。当て直せる形）。down は 3 つの列を落とす。
+- [x] 1.1 移行 1 対を足し `migrations/ORDER` の末尾に 1 行。`core.satellite_read_request` に `endpoint text NOT NULL DEFAULT '/satellite/v1/records'`（3 つのエンドポイントの名前の CHECK）と `kinds smallint[] NULL` を、`core.satellite_read_record` に `role text NOT NULL DEFAULT 'returned'`（`returned`・`used` の CHECK）を足す（`ADD COLUMN IF NOT EXISTS`。当て直せる形）。down は 3 つの列を落とす。
   `satellite_read.rs` の台帳の書き込みが、記録を読むエンドポイントの行にも `endpoint`・`kinds`（リクエストした種類の番号 1 つ。種類が読めなければ空の配列）・`role = 'returned'` を明示して書くようにする。`export.rs` の 2 つの列の一覧に新しい列を足す。
   テスト（`crates/server/src/ch38_ledger_tests.rs`。名前は `ch38_ledger_` で始める）: `記録を読むエンドポイントの記録の行は returned で残る`・`エンドポイントの列を持つ前に書いた台帳の行は、記録を読むエンドポイントの行として読める`（列を足す前の移行までを当てた DB に行を書いてから、この移行を当てる）・移行を 2 回当てても表と制約が同じ（印なし）
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch38_ledger_ && test "$(cargo test -p ashiato-server ch38_ledger_ -- --list 2>/dev/null | grep -c ": test$")" -ge 3'` rc=0 /
@@ -40,7 +40,7 @@
 
 ## Task 2: 読み出しの関数を 2 つの呼び方に分ける（D3（仮）・D6（仮）・D14（仮））
 
-- [ ] 2.1 `satellite_read.rs` の `read_page` から、種類と期間を受けて承認・印・消した記録・欄の除去を当てた後の記録（記録ごとのバイト列・表現のハッシュ・内容ハッシュ・除いた欄の一覧）を集める関数を切り出す。ページで区切るか（1,001 件取って 1,000 件を返す今の形）と、「始まりの時刻と識別子の組を上限にして、最初から読む」呼び方（滞在の場所の材料。D14（仮））と、論理ソースと由来の絞り込み（導いた結果は滞在が `s01-stay`・`origin='derived'`、場所が `s01-place`）を引数で選べるようにする。承認・印・消した記録・消した滞在の時間・欄の除去の照会は 1 か所のまま（複製しない）。
+- [x] 2.1 `satellite_read.rs` の `read_page` から、種類と期間を受けて承認・印・消した記録・欄の除去を当てた後の記録（記録ごとのバイト列・表現のハッシュ・内容ハッシュ・除いた欄の一覧）を集める関数を切り出す。ページで区切るか（1,001 件取って 1,000 件を返す今の形）と、「始まりの時刻と識別子の組を上限にして、最初から読む」呼び方（滞在の場所の材料。D14（仮））と、論理ソースと由来の絞り込み（導いた結果は滞在が `s01-stay`・`origin='derived'`、場所が `s01-place`）を引数で選べるようにする。承認・印・消した記録・消した滞在の時間・欄の除去の照会は 1 か所のまま（複製しない）。
   `read_page` はこれを呼ぶ形にし、振る舞いは変えない。台帳の記録の行を書く関数に役割（`returned`・`used`）を渡せるようにする。
   テスト（`crates/server/src/ch38_gate_tests.rs`。名前は `ch38_gate_` で始める。印なし）: 同じ種類と期間で、ページで区切らずに集めた記録のバイト列が、記録を読むエンドポイントのレスポンスから切り出したバイト列と 1 件ずつ一致する（`stay` と `place`。「出さない」の印のある滞在・消した滞在の時間の場所の記録を含む材料で）/ 論理ソースと由来の絞り込みで書庫の訪問とほかの論理ソースの `place` の記録が落ちる / 始まりの時刻と識別子の組を上限にした呼び方で、上限と同じ始まりの時刻で識別子が後の滞在は材料に入らない
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch38_gate_ && test "$(cargo test -p ashiato-server ch38_gate_ -- --list 2>/dev/null | grep -c ": test$")" -ge 3'` rc=0 /
@@ -48,7 +48,7 @@
 
 ## Task 3: 解析した値から場所の記録を組み、最初に居た日と名前の無い所を計算する（D7（仮）・D8（仮）・D13（仮））
 
-- [ ] 3.1 `places.rs` に、承認・印・欄の除去を当てた後の解析した値（と出来事の時刻・地域・取り込みの時刻）から `StoredPlaceRecord` を組む関数（`parse_place_record` を解析した値の JSON の文字列に当てる。`{}` は読めずに落ちる）と、当たった滞在の一番早い始まりの日本時間の日を出す関数を足す。
+- [x] 3.1 `places.rs` に、承認・印・欄の除去を当てた後の解析した値（と出来事の時刻・地域・取り込みの時刻）から `StoredPlaceRecord` を組む関数（`parse_place_record` を解析した値の JSON の文字列に当てる。`{}` は読めずに落ちる）と、当たった滞在の一番早い始まりの日本時間の日を出す関数を足す。
   `satellite_derived.rs` に、場所の記録と滞在（`StayPoint`。解析した値の `lat`・`lon` と `stay_store::span_of`）と場所の作った順（`core.place` の `seq`）から、滞在ごとの場所と、場所ごとの最初・最後に居た日と合計の分を出す純粋な関数を置く（`places_and_targets` の名前・広さ・座標の版の決め方と `assign`・`summarize` の丸めを使う。複製しない）。名前か座標の記録が 1 件も無い場所は的にしない（C14）。
   名前の無い所（D13（仮））: `places.rs` の `candidates` を、滞在ごとのまとまりの番号とまとまりに最初に入った滞在を返す関数と、それを `Candidate` に組む部分に分け、`candidates` の答えは変えない。`satellite_derived.rs` の計算は、登録した場所に当たらなかった代表点のある滞在をその関数でまとめ、滞在ごとの `place_kind` `unnamed` と識別子（最初に入った滞在の記録の識別子）、まとまりごとの最初・最後に居た日と合計の分を出す。
   `places_view` と `candidates_of` は変えない。
@@ -58,7 +58,7 @@
 
 ## Task 4: 滞在の場所のエンドポイントと、衛星向けの契約を 1.3 に上げる（D1・D4・D9・D11（仮）・D12（仮）・D13（仮）・D14（仮））
 
-- [ ] 4.1 `satellite_api.rs` に `GET /satellite/v1/stay-places` のハンドラを足し、`lib.rs` の router に固定の文字列の `.route(` で足す（メソッド違いは既存の `method_not_allowed`）。パラメータの読み方とエラーの順（`invalid_query` → `not_approved` → `invalid_cursor`）、期間（始まりの時刻が `from` 以上 `to` 未満）・並び・1,000 件のページ・カーソル（`kind` の欄に `@stay-places`。D11（仮））は spec のとおり。
+- [x] 4.1 `satellite_api.rs` に `GET /satellite/v1/stay-places` のハンドラを足し、`lib.rs` の router に固定の文字列の `.route(` で足す（メソッド違いは既存の `method_not_allowed`）。パラメータの読み方とエラーの順（`invalid_query` → `not_approved` → `invalid_cursor`）、期間（始まりの時刻が `from` 以上 `to` 未満）・並び・1,000 件のページ・カーソル（`kind` の欄に `@stay-places`。D11（仮））は spec のとおり。
   材料は Task 2 の関数で集めた `s01-stay`（始まりの時刻の順でそのページの最後の滞在までの全部。`from` より前を含む。D14（仮））と `s01-place`（全期間の全部）、計算は Task 3。材料にした記録を全部、役割 `used` で台帳に書く（D12（仮）・D14（仮））。リクエストの行は `endpoint = '/satellite/v1/stay-places'`・`kinds` に `stay` と `place`・返した件数は滞在の数。
   `access_log::middleware` が行を書かずハンドラが同じトランザクションで書くエンドポイントの一覧に、このエンドポイントを足す。
   経路を足すのと同じ Task で衛星向けの契約に載せる（経路と契約の一致の試験を赤のままにしない）: `docs/satellite-api/versions.json` の版 1 を `1.3` にし、`SatelliteApiDoc` にこのエンドポイント（パラメータ・本文の型・エラーの種別。説明に「登録した場所に当たらない滞在は名前の無い所（`place_kind` `unnamed`。識別子はまとまりに最初に入った滞在の識別子で、前に始まる滞在や登録した場所が変わったとき・本体が滞在を作り直したときに変わりうる）」「日は日本時間」「カーソルは不透明な文字列」）を載せ、`docs/satellite-api/v1/openapi.json` と `README.md` を bin で生成し直す。
@@ -72,7 +72,7 @@
 
 ## Task 5: 場所ごとの期間のエンドポイント（D1・D4・D8（仮）・D10（仮）・D13（仮））
 
-- [ ] 5.1 `satellite_api.rs` に `GET /satellite/v1/place-periods` のハンドラを足し、router に足す。材料は Task 2 の関数で集めた全期間の `s01-stay` と `s01-place`、計算は Task 3。名前の無い所（D13（仮））も同じ形で `places` に入れる。並びは登録した場所と名前の無い所を混ぜて最初に居た日の古い順、同じなら `place_id` の順で、ページで区切らない。`since` は材料の滞在の一番早い始まりの日（無ければ `null`）。
+- [x] 5.1 `satellite_api.rs` に `GET /satellite/v1/place-periods` のハンドラを足し、router に足す。材料は Task 2 の関数で集めた全期間の `s01-stay` と `s01-place`、計算は Task 3。名前の無い所（D13（仮））も同じ形で `places` に入れる。並びは登録した場所と名前の無い所を混ぜて最初に居た日の古い順、同じなら `place_id` の順で、ページで区切らない。`since` は材料の滞在の一番早い始まりの日（無ければ `null`）。
   材料にした記録を全部、役割 `used` で台帳に書く。リクエストの行は `endpoint = '/satellite/v1/place-periods'`・`kinds` に `stay` と `place`・期間とカーソルは空・返した件数は場所の数。middleware のエンドポイントの一覧にも足す。
   同じ Task で `SatelliteApiDoc` に載せ（説明に「場所ごとの期間はページで区切らない」「最初に居た日に書庫の訪問を数えない」「名前の無い所も `place_kind` `unnamed` で入る」）、契約とページを生成し直す（版は Task 4 の `1.3` のまま）。契約のページの Scenario の確かめに `GET /satellite/v1/place-periods` を足す
   テスト（`crates/server/src/ch38_place_periods_tests.rs`。名前は `ch38_place_periods_` で始める）: `場所ごとに、最初と最後に居た日と合計の分が返る`・`日をまたぐ滞在は、始まりの日を最初に居た日に、終わりの日を最後に居た日に数える`・`当たった滞在の無い場所は返らない`・`滞在が無ければ since は null で places は空`・`最後に居た日と合計の分は、本体の場所の画面と同じ値になる`・
@@ -84,7 +84,7 @@
 
 ## Task 6: 承認・印・経路と台帳と読み出しの記録（D2（仮）・D3（仮）・D4・D5（仮））
 
-- [ ] 6.1 2 つのエンドポイントについて、承認の片方だけ・「出さない」の印（滞在と場所の名前の記録）・本人が消した滞在・消した滞在の時間で中身が空になった場所の記録・衛星でない資格情報の扱いと、台帳の行（エンドポイント・使った種類・`used` の行・拒否したときは記録の行なし）と読み出しの記録の行が spec のとおりになることを確かめ、足りないところを直す。
+- [x] 6.1 2 つのエンドポイントについて、承認の片方だけ・「出さない」の印（滞在と場所の名前の記録）・本人が消した滞在・消した滞在の時間で中身が空になった場所の記録・衛星でない資格情報の扱いと、台帳の行（エンドポイント・使った種類・`used` の行・拒否したときは記録の行なし）と読み出しの記録の行が spec のとおりになることを確かめ、足りないところを直す。
   台帳か読み出しの記録に書けないときは 500 `{"error": "internal"}` で場所も滞在も返さず、別のトランザクションで結果 `internal` のリクエストの行を書き直す（ST45 の作り方に合わせる）
   テスト（`crates/server/src/ch38_audit_tests.rs`。名前は `ch38_audit_` で始める。表現のハッシュは同じときに `kind=stay`・`kind=place` で読んだレスポンスから切り出したバイト列で計算する）: `導いた結果は、材料の種類の片方だけの承認では返らない`・`「出さない」の印のある滞在は、導いた結果の計算に入らない`・`原文には名前があっても、衛星に中身を返さない場所の記録の名前は渡らない`・`名前の記録に「出さない」の印がある場所は、その名前で返らない`・`本人が消した滞在は、導いた結果の計算に入らない`・`導いた結果のエンドポイントは、衛星でない資格情報では通らない`・
   `導いた結果のリクエストは、エンドポイントと使った種類つきで台帳に残る`・`導いた結果の計算に使った記録は、当たらなかったものも含めて全部 used の行で残る`・`導いた結果のリクエストを拒否したときは、記録の行を残さない`・`導いた結果のリクエストで台帳に書けないときは、場所も滞在も返さず internal の 1 行だけが残る`・`導いた結果のエンドポイントへのリクエストも、口の名前つきで 1 リクエスト 1 行残る`。
@@ -93,7 +93,7 @@
 
 ## Task 7: 全体
 
-- [ ] 7.1 `cargo fmt --all -- --check`・`cargo clippy --workspace --all-targets -- -D warnings`・`cargo test --workspace`・契約の検査・移行の検査・Scenario の突き合わせ・縦串
+- [x] 7.1 `cargo fmt --all -- --check`・`cargo clippy --workspace --all-targets -- -D warnings`・`cargo test --workspace`・契約の検査・移行の検査・Scenario の突き合わせ・縦串
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && scripts/quiet-run all -- cargo test --workspace'` rc=0 /
   絞った検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch38_'` rc=0 /
   `bash -c 'tools/check-openapi.sh && tools/check-satellite-contract.sh && tools/check-migrations.sh && tools/check-log-private.sh && tools/check-secrets.sh && python3 scripts/check_scenarios.py . ch38-satellite-derived-reads'` rc=0 /
