@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 package dev.ashiato.collector
 
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -12,18 +11,16 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 
 /**
- * 原本の送り待ちの台帳（tasks 5.1。design D8）。保持の上限の側は `RetentionPolicy.overrideForTest` で 90 日と 2 GB を縮める。
+ * 原本の送り待ちの台帳（tasks 5.1。design D8）。保持の処理の側は、空き容量の偽物（`spaceToDropAll`）で「空きが足りない」を作る。
  */
 class OriginalLedgerTest {
     @get:Rule val tmp = TemporaryFolder()
 
     private val day = AgeClock.DAY_MS
 
-    @After
-    fun resetPolicy() = RetentionPolicy.clearOverrideForTest()
-
+    /** いまの未送信を全部捨てさせる（空きが足りない端末）保持の処理 */
     private fun OriginalHarness.retention() =
-        Retention(st.records, st.ledger, st.age::now, onDropped = link::dropped)
+        Retention(st.records, st.ledger, spaceToDropAll(st.records.bytes()), onDropped = link::dropped)
 
     // Scenario: 原本は未送信の置き場の大きさを増やさない
     @Test
@@ -44,12 +41,11 @@ class OriginalLedgerTest {
     // Scenario: 原本の送り待ちは 90 日を過ぎても捨てない
     @Test
     fun a_waiting_mark_survives_91_days_and_the_original_is_sent_when_reachable() {
-        RetentionPolicy.overrideForTest(RetentionPolicy(maxAgeMs = 90 * day, maxBytes = 1_000))
         val h = OriginalHarness(tmp.newFolder())
         h.photo(1, "waiting a long time")
         h.scan()
         h.acceptRecords()
-        // 到達できないまま 91 日。ほかの記録は上限で捨てられる
+        // 到達できないまま 91 日。端末の空きが足りず、ほかの記録は捨てられる（期限では捨てない）
         h.env.listing.dateAddedSec = h.now().epochSecond
         h.photo(2, "recorded later")
         h.scan()
@@ -68,7 +64,6 @@ class OriginalLedgerTest {
     // Scenario: 記録が未送信から破棄されると原本も欠けになる
     @Test
     fun a_dropped_record_turns_its_original_into_a_missing_original() {
-        RetentionPolicy.overrideForTest(RetentionPolicy(maxAgeMs = 90 * day))
         val h = OriginalHarness(tmp.newFolder())
         h.photo(1, "its record will be dropped")
         h.scan()
@@ -103,7 +98,6 @@ class OriginalLedgerTest {
     // Scenario: 記録が未送信から破棄されると原本も欠けになる
     @Test
     fun records_dropped_across_several_segments_all_turn_their_originals_into_missing_originals() {
-        RetentionPolicy.overrideForTest(RetentionPolicy(maxAgeMs = 90 * day))
         val h = OriginalHarness(tmp.newFolder(), TestStores(tmp.newFolder(), segmentBytes = 300))
         repeat(4) { h.photo(it + 1L, "dropped across segments $it") }
         h.scan()
@@ -118,7 +112,6 @@ class OriginalLedgerTest {
     // Scenario: 記録が未送信から破棄されると原本も欠けになる
     @Test
     fun a_segment_the_drop_ledger_refused_keeps_its_record_and_its_original() {
-        RetentionPolicy.overrideForTest(RetentionPolicy(maxAgeMs = 90 * day))
         val h = OriginalHarness(tmp.newFolder(), TestStores(tmp.newFolder(), segmentBytes = 300))
         repeat(4) { h.photo(it + 1L, "second segment is refused $it") }
         h.scan()
@@ -144,7 +137,12 @@ class OriginalLedgerTest {
             h.st.log,
             LOGICAL_SOURCE,
         )
-        val dropped = Retention(h.st.records, ledger, h.st.age::now, onDropped = h.link::dropped).enforce()
+        val dropped = Retention(
+            h.st.records,
+            ledger,
+            spaceToDropAll(h.st.records.bytes()),
+            onDropped = h.link::dropped
+        ).enforce()
         assertTrue("1 本目の区切りは捨てられる: $dropped", dropped in 1..3)
         assertEquals(4 - dropped, h.st.records.size())
         assertEquals(dropped, h.missingReports().count { it.reason == "record_dropped" })
@@ -186,7 +184,6 @@ class OriginalLedgerTest {
     // Scenario: 原本の欠けの報告は上限を超えても捨てられない
     @Test
     fun a_missing_original_report_is_never_dropped_by_the_limits() {
-        RetentionPolicy.overrideForTest(RetentionPolicy(maxAgeMs = 90 * day, maxBytes = 1_000))
         val h = OriginalHarness(tmp.newFolder())
         h.photo(1, "vanishes")
         h.scan()
@@ -194,12 +191,12 @@ class OriginalLedgerTest {
         h.acceptRecords()
         h.uploader.run()
         val report = h.missingReports().single()
-        // 到達できないまま 91 日、未送信は上限を超える
+        // 到達できないまま 91 日、端末の空きが足りず未送信の記録を捨てる
         repeat(20) { h.photo(100L + it, "filler $it") }
         h.scan()
         h.st.clock.advance(91 * day)
         h.retention().enforce()
-        // 上限で捨てた記録の原本の欠け（record_dropped）が増えても、最初の報告は残っている
+        // 空きが足りず捨てた記録の原本の欠け（record_dropped）が増えても、最初の報告は残っている
         assertTrue(report.id in h.missingReports().map { it.id })
         // 到達できるようになると送られる
         val sent = mutableListOf<String>()

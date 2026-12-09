@@ -137,11 +137,16 @@ class ChannelGateTest {
         p.stores.records.add(req("notice"))
         p.drainer.tick()
         // 通知は送る契機（drainer.tick）だけで出る。試験は通知の係を自分で呼ばない（code-verify R25）
-        assertEquals("送り先が正式版のサーバです。送り先を確かめてください", contractHeadlineFor(p.gate, p.store))
         assertNull(p.store.notice)
         val shadowManager: ShadowNotificationManager = shadowOf(manager)
         assertNotNull(shadowManager.getNotification(ChannelMismatchNotifier.CHANNEL_NOTIFICATION_ID))
         assertNull(shadowManager.getNotification(ContractNotifier.CONTRACT_NOTIFICATION_ID))
+        assertEquals(
+            "送り先が正式版のサーバです。送り先を確かめてください",
+            shadowOf(
+                shadowManager.getNotification(ChannelMismatchNotifier.CHANNEL_NOTIFICATION_ID)
+            ).contentText.toString(),
+        )
         assertTrue(
             ShadowLog.getLogs().any {
                 it.msg.contains("kind=channel_mismatch") &&
@@ -191,8 +196,11 @@ class ChannelGateTest {
         assertFalse(answer is ContractAnswer.ChannelMismatch)
     }
 
-    // Scenario: 携帯の上限の 7 日前の知らせに、系統の違いの案内を添える
-    @Test fun `retention headline includes both messages`() {
+    /**
+     * 契約の版の待ちと系統の違いが重なった行に、両方の文が載る（部品の試験。印は無い —— 上限の 7 日前の知らせは CH33 で無くなり、
+     * その Scenario は distribution から外した。review/code.md R22）
+     */
+    @Test fun `contract line includes both messages`() {
         val line = ContractNotice(false, 83, channelMismatch = true).line
         assertTrue(line.contains(CONTRACT_UPDATE_HEADLINE))
         assertTrue(line.contains("送り先を確かめてください"))
@@ -275,9 +283,5 @@ class ChannelGateTest {
         ChannelMismatchNotifier(app, p.store, now = { 1_000L }, local = Channel.Dev).update(true)
         val shown = shadowOf(shadowOf(manager).getNotification(ChannelMismatchNotifier.CHANNEL_NOTIFICATION_ID))
         assertEquals("送り先が正式版のサーバです。送り先を確かめてください", shown.contentText.toString())
-        // 再起動の後（理由がまだメモリに無い）も、写しの文の相手は gate の系統で決める
-        p.store.channelMismatch = true
-        val restarted = ContractGate(p.store, {}, Channel.Dev)
-        assertEquals("送り先が正式版のサーバです。送り先を確かめてください", contractHeadlineFor(restarted, p.store))
     }
 }

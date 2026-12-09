@@ -221,7 +221,7 @@ class DropLedger(
 
     /**
      * 捨てた記録をまとめて足し、**保存できたときだけ真**（保存できなければ足す前に戻す）。
-     * 置き場から消すのはこれが真を返した後（`SegmentStore.dropHead`）。戻すための控えを返す。
+     * 置き場から消すのはこれが真を返した後（`SegmentStore.dropUntilBytes`）。戻すための控えを返す。
      */
     @Synchronized
     fun record(reason: DropReason, dropped: List<Pair<String, Instant?>>): List<DropDraft>? {

@@ -201,6 +201,20 @@ class Sender<T : Outboxable>(
     private val versionRejected = LinkedHashSet<String>()
 
     /**
+     * S-01 が 1 件ごとの結果で受理しなかった記録（今の「飛ばす」扱い）と、積んだ時の経過（CH33 / D5（仮））。
+     * 「サーバが受け取らない記録」の件数の元。まだ一度も送っていない記録と、要求ごと断られた・届かなかった記録は入らない。
+     * 受理された・恒久的に断られて取り除かれた・飛ばす印を捨てたときに外す。
+     */
+    private val rejectedEnq = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /**
+     * 受理されないまま、積んでから [olderThanMs] 以上たった記録の件数（[ageNow] は `AgeClock.now`）。
+     * 0 から数え直す前に積んだ記録は、数え直した時に積んだものとして数える（review/code.md R31）
+     */
+    fun rejectedCount(ageNow: Long, olderThanMs: Long): Int =
+        rejectedEnq.values.count { AgeClock.sinceEnqueued(ageNow, it) >= olderThanMs }
+
+    /**
      * ひと組の中の**ソースごとに 1 行**書く（tasks 1.2 / 独立レビュー R10 / code-verify R27）。
      *
      * 記録の置き場は**全ソースで 1 本**（既定 C11）なので、ひと組に 2 本以上のソースが混ざる ——
@@ -271,6 +285,7 @@ class Sender<T : Outboxable>(
     fun clearSkipped() {
         skipped.clear()
         versionRejected.clear()
+        rejectedEnq.clear()
     }
 
     /** 保持の上限で捨てた行の送らない印を外す（常駐の通知の件数を残さない。CH34 / D9）。 */
@@ -278,6 +293,16 @@ class Sender<T : Outboxable>(
         tooLarge.removeAll(ids.toSet())
         heldAt.keys.removeAll(ids.toSet())
         heldLedger?.release(ids)
+    }
+
+    /**
+     * 保持の処理が未送信から捨てた記録を忘れる（CH33）。送らない印と台帳に加えて、「受け取らない記録」の件数の元
+     * [rejectedEnq] からも外す —— 外さないと、もう端末に無い記録を毎日の知らせが数え続ける（review/code.md R10）。
+     * 飛ばす印（`skipped`）は送信の糸だけが触るので、ここでは触らない（無い行を飛ばしても害は無い）。
+     */
+    fun forgetDropped(ids: Collection<String>) {
+        forgetTooLarge(ids)
+        rejectedEnq.keys.removeAll(ids.toSet())
     }
 
     /** 送らない印を付ける。台帳に書き（起動し直しても守る）、件数・バイト数・種別・論理ソースだけをログに出す（D8・D10） */
@@ -325,13 +350,17 @@ class Sender<T : Outboxable>(
             // 飛ばさずに読んでも先頭の 1 回分に無く、読み切った = もう未送信に無い（上限で手放した）。待つ理由から外す
             versionRejected.remove(probe)
             skipped.remove(probe)
+            rejectedEnq.remove(probe)
         }
         // 飛ばす印が無ければ同じ読み方になるので読み直さない（版 > A の行だけが残る間は、読み直すと未送信を毎契機 2 回
         // 全部復号していた。final review R9）
         if (fresh.isNotEmpty() || skipped.isEmpty()) return fresh
         // 全部が断られたものなら、もう一度だけ当たり直す（サーバ側の一時的な事情かもしれない）。**送らない印の行は載せない**
         val retry = outbox.headStored(MAX_BATCH, skipSet(emptySet()), upTo)
-        if (retry.isNotEmpty()) skipped.clear()
+        if (retry.isNotEmpty()) {
+            skipped.clear()
+            rejectedEnq.clear()
+        }
         return retry
     }
 
@@ -468,7 +497,13 @@ class Sender<T : Outboxable>(
                         outcome.host
                     ),
                 )
-                verdictOf(batch, outcome, bodyBytes, retrying)
+                verdictOf(
+                    batch,
+                    outcome,
+                    bodyBytes,
+                    retrying,
+                    prepared.associate { it.stored.item.id to it.stored.enqAgeMs },
+                )
             }
         }
         val responded = verdict.responded
@@ -580,7 +615,13 @@ class Sender<T : Outboxable>(
      * **一時的な失敗（到達できない・サーバ側の失敗・資格情報の不一致）では 1 件も取り除かない。**
      * 恒久的な拒否と違い、**再び送れば結果が変わる**。
      */
-    private fun verdictOf(batch: List<T>, res: Outcome.Responded, bodyBytes: Int, retrying: String?): Verdict {
+    private fun verdictOf(
+        batch: List<T>,
+        res: Outcome.Responded,
+        bodyBytes: Int,
+        retrying: String?,
+        enqById: Map<String, Long>,
+    ): Verdict {
         // 24 時間後の送り直しに応答が来た: 受理なら後で取り除かれ、そうでなければ印を残して 24 時間を数え直す（D17（仮））
         if (retrying != null) heldAt[retrying] = clock()
         if (res.status == HTTP_PAYLOAD_TOO_LARGE) return tooLargeVerdict(batch, bodyBytes, retrying)
@@ -657,7 +698,12 @@ class Sender<T : Outboxable>(
         // 恒久的でない拒否は覚えて、次の契機では先に飛ばす（ST02 の R18 / H-1 と同じ解き方）——
         // **捨てずに先頭を塞がない。**
         batch.forEachIndexed { i, item ->
-            if (!results[i].accepted && !isPermanent(i)) skipped += item.id
+            if (!results[i].accepted && !isPermanent(i)) {
+                skipped += item.id
+                enqById[item.id]?.let { rejectedEnq[item.id] = it }
+            } else {
+                rejectedEnq.remove(item.id)
+            }
             // 1 件ごとの結果で断られたら、413 の数は消す（D16（仮））
             if (!results[i].accepted && single413?.first == item.id) single413 = null
         }
@@ -672,6 +718,7 @@ class Sender<T : Outboxable>(
         }
         if (released) {
             skipped.removeAll(versionRejected)
+            rejectedEnq.keys.removeAll(versionRejected)
             versionRejected.clear()
         }
         return Verdict(

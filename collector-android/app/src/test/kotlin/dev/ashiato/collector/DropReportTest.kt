@@ -33,16 +33,15 @@ class DropReportTest {
 
     // Scenario: 上限で捨てると範囲と件数と理由の報告が積まれる
     @Test
-    fun `90 日を超えた位置の記録 180 件を捨てると、端末・理由・範囲・件数 180 の報告が積まれる`() {
+    fun `空きが足りずに位置の記録 180 件を捨てると、端末・理由・範囲・件数 180 の報告が積まれる`() {
         repeat(180) { st.records.add(req("r$it", at("2026-06-01T01:00:00Z").plusSeconds(60L * it).toString())) }
-        st.clock.advance(91 * day)
-        assertEquals(180, Retention(st.records, st.ledger, st.age::now).enforce())
+        assertEquals(180, Retention(st.records, st.ledger, spaceToDropAll(st.records.bytes())).enforce())
 
         val r = report()
         assertEquals(LOGICAL_SOURCE, r.logicalSource)
         assertEquals("device-1", r.deviceId)
         assertEquals("user-1", r.userId)
-        assertEquals("age", r.reason)
+        assertEquals("bytes", r.reason)
         assertEquals(180, r.count)
         assertEquals("2026-06-01T01:00:00Z", r.rangeStart)
         // 残った記録が無いので、最後に捨てた記録（03:59）の直後
@@ -52,8 +51,12 @@ class DropReportTest {
     // Scenario: 件数は出来事の時刻の 1 時間ごとに数えられる
     @Test
     fun `10 時台 50 件と 11 時台 30 件は時間ごとに分かれる`() {
-        repeat(50) { st.ledger.dropped(LOGICAL_SOURCE, DropReason.AGE, at("2026-06-01T10:00:00Z").plusSeconds(60L * it)) }
-        repeat(30) { st.ledger.dropped(LOGICAL_SOURCE, DropReason.AGE, at("2026-06-01T11:00:00Z").plusSeconds(60L * it)) }
+        repeat(
+            50
+        ) { st.ledger.dropped(LOGICAL_SOURCE, DropReason.AGE, at("2026-06-01T10:00:00Z").plusSeconds(60L * it)) }
+        repeat(
+            30
+        ) { st.ledger.dropped(LOGICAL_SOURCE, DropReason.AGE, at("2026-06-01T11:00:00Z").plusSeconds(60L * it)) }
         st.ledger.endBatch(LOGICAL_SOURCE, DropReason.AGE, null)
         val r = report()
         assertEquals(
@@ -77,16 +80,20 @@ class DropReportTest {
     @Test
     fun `送ろうとした後に次に古い記録を捨てると、2 本目の始まりは 1 本目の終わりと同じ`() {
         repeat(3) { st.records.add(req("r$it", at("2026-06-01T10:00:00Z").plusSeconds(60L * it).toString())) }
-        st.clock.advance(1 * day)
+        val before = st.records.bytes()
         st.records.add(req("r3", "2026-06-01T10:03:00Z"))
-        st.clock.advance(89 * day + 1)
-        // 90 日を超えたのは先の 3 件だけ。残った最も古い記録は 10:03
-        Retention(st.records, st.ledger, st.age::now).enforce()
+        val last = st.records.bytes() - before
+        // 先の 3 件だけを捨てる（残るのは最後の 1 件の分）。残った最も古い記録は 10:03
+        Retention(st.records, st.ledger, spaceToDropDownTo(st.records.bytes(), last)).enforce()
         val first = report()
         assertEquals("2026-06-01T10:03:00Z", first.rangeEnd)
 
-        st.clock.advance(1 * day)
-        Retention(st.records, st.ledger, st.age::now).enforce()
+        // 先の 3 件は取り除いたが区切りが残り、空きに戻っていない。その分も足りない空き（R9 で保持の処理が戻り待ちとして引く）
+        Retention(
+            st.records,
+            st.ledger,
+            spaceToDropAll(st.records.bytes() + st.records.pendingFreeBytes()),
+        ).enforce()
         val second = report()
         assertEquals(first.rangeEnd, second.rangeStart)
     }
@@ -108,24 +115,32 @@ class DropReportTest {
     @Test
     fun `報告に緯度・経度・原文の中身が含まれない`() {
         st.records.add(req("r0", "2026-06-01T10:00:00Z"))
-        st.clock.advance(91 * day)
-        Retention(st.records, st.ledger, st.age::now).enforce()
+        Retention(st.records, st.ledger, spaceToDropAll(st.records.bytes())).enforce()
         val r = report()
         val body = ingestJson.encodeToString(DropReport.serializer(), r)
-        for (secret in listOf("35.681236", "139.767125", "lat", "lon", "acc_m", req("r0", "2026-06-01T10:00:00Z").raw)) {
+        for (secret in listOf(
+            "35.681236",
+            "139.767125",
+            "lat",
+            "lon",
+            "acc_m",
+            req("r0", "2026-06-01T10:00:00Z").raw
+        )) {
             assertFalse("報告に $secret が入っている", body.contains(secret))
         }
     }
 
     // Scenario: 理由が違う破棄は別の報告になる
     @Test
-    fun `90 日と 2 GB で続けて捨てると理由ごとに 2 本`() {
-        repeat(30) { st.records.add(req("r$it", at("2026-06-01T10:00:00Z").plusSeconds(60L * it).toString())) }
-        st.clock.advance(91 * day)
+    fun `置き場に書けなかった write_failed と空きで捨てた bytes が続くと理由ごとに 2 本`() {
+        // 置き場に書けなかった記録の破棄（理由 write_failed）
+        st.ledger.dropped(LOGICAL_SOURCE, DropReason.WRITE_FAILED, at("2026-09-01T09:00:00Z"))
+        st.ledger.endBatch(LOGICAL_SOURCE, DropReason.WRITE_FAILED, null)
+        // 続けて、空きが足りずに要る分を捨てる（理由 bytes）
         repeat(30) { st.records.add(req("n$it", at("2026-09-01T10:00:00Z").plusSeconds(60L * it).toString())) }
-        Retention(st.records, st.ledger, st.age::now, policy = { RetentionPolicy(maxBytes = st.records.bytes() / 4) }).enforce()
+        Retention(st.records, st.ledger, spaceToDropDownTo(st.records.bytes(), st.records.bytes() / 4)).enforce()
         st.ledger.freeze()
-        assertEquals(setOf("age", "bytes"), st.drops.snapshot().map { it.reason }.toSet())
+        assertEquals(setOf("write_failed", "bytes"), st.drops.snapshot().map { it.reason }.toSet())
         assertEquals(2, st.drops.snapshot().size)
     }
 
@@ -173,7 +188,8 @@ class DropReportTest {
     // Scenario: 時間ごとの件数は範囲の内側にある
     @Test
     fun `時間ごとの件数が置かれた時間はどれも範囲と重なる`() {
-        val times = listOf("2026-06-01T09:59:59Z", "2026-06-01T10:00:00Z", "2026-06-01T10:45:00Z", "2026-06-01T11:30:00Z")
+        val times =
+            listOf("2026-06-01T09:59:59Z", "2026-06-01T10:00:00Z", "2026-06-01T10:45:00Z", "2026-06-01T11:30:00Z")
         for (s in times) st.ledger.dropped(LOGICAL_SOURCE, DropReason.AGE, at(s))
         st.ledger.endBatch(LOGICAL_SOURCE, DropReason.AGE, at("2026-06-01T12:10:00Z"))
         val r = report()
@@ -181,7 +197,10 @@ class DropReportTest {
         val end = at(r.rangeEnd!!)
         for (h in r.hourly) {
             val hs = at(h.hour)
-            assertTrue("${h.hour} が範囲 [${r.rangeStart}, ${r.rangeEnd}) と重ならない", hs.isBefore(end) && hs.plusSeconds(3600).isAfter(start))
+            assertTrue(
+                "${h.hour} が範囲 [${r.rangeStart}, ${r.rangeEnd}) と重ならない",
+                hs.isBefore(end) && hs.plusSeconds(3600).isAfter(start)
+            )
             assertEquals("正時でない", 0, hs.epochSecond % 3600)
         }
         assertEquals(r.count, r.hourly.sumOf { it.count })
@@ -195,7 +214,10 @@ class DropReportTest {
         val b = d.toReport("user-1", "device-1")
         assertEquals(a.raw, b.raw)
         val raw = Json.parseToJsonElement(a.raw).jsonObject
-        assertEquals(setOf("id", "user_id", "logical_source", "device_id", "reason", "created_at", "range_start", "range_end", "count", "hourly"), raw.keys)
+        assertEquals(
+            setOf("id", "user_id", "logical_source", "device_id", "reason", "created_at", "range_start", "range_end", "count", "hourly"),
+            raw.keys
+        )
     }
 
     /** 「1 時間以内」の境界（review R9）: ちょうど 1 時間ならその時刻、1 時間 + 1 ms なら最後の直後。 */
@@ -226,7 +248,9 @@ class DropReportTest {
     @Test
     fun `利用者識別子が空のうちは凍結せず、決まってから凍結する`() {
         var user = ""
-        val ledger = DropLedger(java.io.File(st.dir, "blank-user.json"), st.drops, { user }, "device-1", { st.now }, { "b" }, st.log, LOGICAL_SOURCE)
+        val ledger = DropLedger(java.io.File(st.dir, "blank-user.json"), st.drops, {
+            user
+        }, "device-1", { st.now }, { "b" }, st.log, LOGICAL_SOURCE)
         ledger.dropped(LOGICAL_SOURCE, DropReason.AGE, at("2026-06-01T10:00:00Z"))
         ledger.dropped(LOGICAL_SOURCE, DropReason.AGE, at("2026-06-01T13:00:00Z")) // 離れて閉じた 1 本も含む
         assertFalse(ledger.freeze())
@@ -242,9 +266,14 @@ class DropReportTest {
     @Test
     fun `凍結で積めなかった下書きは残り、次の凍結で同じ原文を積む`() {
         val blocked = java.io.File(st.dir, "blocked-drops").apply { writeText("x") }
-        val failing = Outbox(SegmentStore(java.io.File(blocked, "drops"), DropReport.serializer(), st.unreadable, st.log), st.age::now)
+        val failing =
+            Outbox(
+                SegmentStore(java.io.File(blocked, "drops"), DropReport.serializer(), st.unreadable, st.log),
+                st.age::now
+            )
         val openFile = java.io.File(st.dir, "retry.json")
-        val ledger = DropLedger(openFile, failing, { "user-1" }, "device-1", { st.now }, { "k" }, st.log, LOGICAL_SOURCE)
+        val ledger =
+            DropLedger(openFile, failing, { "user-1" }, "device-1", { st.now }, { "k" }, st.log, LOGICAL_SOURCE)
         ledger.dropped(LOGICAL_SOURCE, DropReason.AGE, at("2026-06-01T10:00:00Z"))
         ledger.endBatch(LOGICAL_SOURCE, DropReason.AGE, null)
         assertFalse(ledger.freeze())
@@ -255,7 +284,8 @@ class DropReportTest {
         ledger.dropped(LOGICAL_SOURCE, DropReason.AGE, at("2026-06-01T10:01:00Z"))
         assertEquals(kept, ledger.drafts().first())
         // 立て直しても同じ下書きが戻り、積める置き場へ凍結すると同じ原文になる
-        val reborn = DropLedger(openFile, st.drops, { "user-1" }, "device-1", { st.now }, { "z" }, st.log, LOGICAL_SOURCE)
+        val reborn =
+            DropLedger(openFile, st.drops, { "user-1" }, "device-1", { st.now }, { "z" }, st.log, LOGICAL_SOURCE)
         assertTrue(reborn.drafts().contains(kept))
         reborn.freeze()
         assertTrue(st.drops.snapshot().any { it.raw == kept.toReport("user-1", "device-1").raw })
@@ -265,7 +295,8 @@ class DropReportTest {
     @Test
     fun `読めない下書きのファイルは上書きせずに退避する`() {
         val openFile = java.io.File(st.dir, "broken-open.json").apply { writeText("[{\"id\":\"x\",\"count\":180") }
-        val ledger = DropLedger(openFile, st.drops, { "user-1" }, "device-1", { st.now }, { "u" }, st.log, LOGICAL_SOURCE)
+        val ledger =
+            DropLedger(openFile, st.drops, { "user-1" }, "device-1", { st.now }, { "u" }, st.log, LOGICAL_SOURCE)
         val aside = st.dir.listFiles { f -> f.name.startsWith("broken-open.json.unreadable.") }.orEmpty()
         assertEquals(1, aside.size)
         assertEquals("[{\"id\":\"x\",\"count\":180", aside.single().readText())

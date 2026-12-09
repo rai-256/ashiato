@@ -32,7 +32,7 @@ const val ORIGINAL_AWAITING_RECORD: String = "awaiting_record"
 const val ORIGINAL_READY: String = "ready"
 
 /**
- * 原本の送り待ちの 1 行（design D8）。1 行は数百バイトで、**未送信の置き場にも 90 日・2 GB にも入らない**（Q4）。
+ * 原本の送り待ちの 1 行（design D8）。1 行は数百バイトで、**未送信の置き場に入らず、空きが足りないときに捨てる対象にもならない**（Q4）。
  *
  * D8 の列に [recordId]（送った記録の識別子）・[dateAdded]・[missingSince] を足してある。
  * 記録が破棄された・断られたときに「どの行か」を引くのと、過去ぶんを保存の新しい順に並べるのと、
@@ -166,6 +166,12 @@ class OriginalLedger(
         rows[sha256]?.takeIf { it.missingSince == null }?.let { rows[sha256] = it.copy(missingSince = atMs) }
     }
 
+    /** 最初の 409 の時刻を消す（記録が未送信に残っていて、数え直すとき。D10（仮））。 */
+    @Synchronized
+    fun clearMissingSince(sha256: String): Boolean = change {
+        rows[sha256]?.takeIf { it.missingSince != null }?.let { rows[sha256] = it.copy(missingSince = null) }
+    }
+
     /** 行を消す。消せたか（行が無ければ真）。 */
     @Synchronized
     fun removeAll(shas: Collection<String>): Boolean = change { shas.forEach { rows.remove(it) } }
@@ -223,7 +229,7 @@ enum class OriginalMissingReason(val wire: String) {
 
 /**
  * 原本の欠けの報告 1 件（design D11）。**`DropReport` と同じく未送信の置き場に乗せて送る**が、
- * 90 日・2 GB の保持の対象になる記録の置き場とは別の置き場に置く（R6。生存信号・破棄の報告と同じ扱い）。
+ * 空きが足りないときに捨てる対象になる記録の置き場とは別の置き場に置く（R6。生存信号・破棄の報告と同じ扱い）。
  * 位置・ファイル名・原文を持たない（内容ハッシュと理由だけ）。
  */
 @Serializable
@@ -376,11 +382,16 @@ class OriginalRecordLink(
         return rows.isEmpty() || ledger.removeAll(rows.map { it.sha256 })
     }
 
-    /** 原本を持つ記録（画像・動画）の内容ハッシュ。消えた事実など、原本を持たない記録は null */
-    private fun imageSha(item: IngestRequest): String? {
-        val isMedia = item.payload["kind"]?.jsonPrimitive?.content == "media"
-        return if (isMedia) item.payload["sha256"]?.jsonPrimitive?.content else null
-    }
+    private fun imageSha(item: IngestRequest): String? = mediaSha(item)
+}
+
+/**
+ * 原本を持つ記録（画像・動画）の内容ハッシュ。消えた事実など、原本を持たない記録は null。
+ * 原本の送り待ちと [unsentMediaHashes] が同じ取り出しを使う（Task 7 F2。review/code.md R34）
+ */
+internal fun mediaSha(item: IngestRequest): String? {
+    val isMedia = item.payload["kind"]?.jsonPrimitive?.content == "media"
+    return if (isMedia) item.payload["sha256"]?.jsonPrimitive?.content else null
 }
 
 /**
@@ -439,4 +450,16 @@ class OriginalPipeline(
         canSend = canSend,
         onOutcome = onOutcome,
     )
+}
+
+/**
+ * 端末の未送信に残っている、原本を持つ記録（画像・動画）の内容ハッシュの集合（CH33 D10（仮））。
+ * 1 回の線形な流し読み（`Outbox.forEachItemComplete`）で、**全件をメモリに載せない**（持つのは内容ハッシュだけ）。
+ * **読めない区切りがあって読み切れなかったら null**（欠けた集合を「全部」として返すと、読めない区切りの写真の記録を
+ * 「未送信に無い」と取り違え、原本の送り待ちの 7 日の打ち切りが始まる。review/code.md R3）。
+ */
+fun unsentMediaHashes(records: Outbox<IngestRequest>): Set<String>? {
+    val hashes = HashSet<String>()
+    val complete = records.forEachItemComplete { item -> mediaSha(item)?.let(hashes::add) }
+    return if (complete) hashes else null
 }
