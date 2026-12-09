@@ -32,10 +32,10 @@ function Wait-Until([scriptblock]$Check, [string]$Message, [int]$Tries = 60) {
   throw $Message
 }
 
-# 収集のプロセス（窓を持たない。起こした側が `--collect` を付けて起こす）
+# 収集のプロセス（窓を持たない）。起こした側（窓の中の 1 つ目）は結果を出すとすぐ終わるので、
+# 落ち着いた後に同じ名前で動いているのは収集のプロセスだけ（Sandbox では Win32_Process の CommandLine で選べなかった。2026-12-09 実測）
 function Get-Collectors {
-  return @(Get-CimInstance Win32_Process -Filter "Name = 'ashiato-collector-windows.exe'" |
-    Where-Object { $_.CommandLine -like '*--collect*' })
+  return @(Get-Process -Name 'ashiato-collector-windows' -ErrorAction SilentlyContinue)
 }
 
 function Count-Log([string]$Kind) {
@@ -79,7 +79,7 @@ New-Item -ItemType Directory -Path $state -Force | Out-Null
 Show-RecCaption '1. 収集アプリを手で起動する（窓に結果が 1 行出る。収集するのは窓を持たない別のプロセス）'
 $w1 = Open-LaunchWindow 'CH37 1 回目の起動'
 Wait-Until { (Count-Log 'started') -ge 1 } "収集を始めない（$log）"
-Wait-Until { (Get-Collectors).Count -eq 1 } '窓を持たない収集のプロセスが 1 つ動いていない'
+Wait-Until { (Get-Collectors).Count -eq 1 } "窓を持たない収集のプロセスが 1 つでない（$((Get-Collectors).Count) つ）"
 Start-Sleep -Seconds $hold
 
 Show-RecCaption '2. 起動した窓を閉じても、収集は止まらない'
@@ -98,7 +98,7 @@ Close-Window $w2
 
 Show-RecCaption '4. 収集のプロセスを強制終了する（落ちた。動いている印 last-seen.txt は残る）'
 $dead = (Get-Collectors)[0]
-Stop-Process -Id $dead.ProcessId -Force
+Stop-Process -Id $dead.Id -Force
 Wait-Until { (Get-Collectors).Count -eq 0 } '収集のプロセスが止まらない'
 if (-not (Test-Path $lastSeen)) { throw "動いている印が無い（$lastSeen）。落ちた直後の形になっていない" }
 $age = ((Get-Date) - (Get-Item $lastSeen).LastWriteTime).TotalSeconds
@@ -112,7 +112,7 @@ $w3 = Open-LaunchWindow 'CH37 落ちた直後の起動'
 Wait-Until { (Count-Log 'started') -gt $started } "落ちた直後の起動で収集を始めない（$log）" 30
 $took = ((Get-Date) - $t0).TotalSeconds
 if ($took -gt 15) { throw ("落ちた直後の起動で収集を始めるまで {0:N1} 秒（15 秒以内のはず）" -f $took) }
-if ((Get-Collectors).Count -ne 1) { throw '起こし直した後の収集のプロセスが 1 つでない' }
+Wait-Until { (Get-Collectors).Count -eq 1 } "起こし直した後の収集のプロセスが 1 つでない（$((Get-Collectors).Count) つ）"
 Show-RecCaption ("5. {0:N1} 秒で収集を始めた" -f $took)
 Start-Sleep -Seconds $hold
 Close-Window $w3
