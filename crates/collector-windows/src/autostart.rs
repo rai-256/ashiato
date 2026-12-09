@@ -255,6 +255,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+    use std::path::Path;
 
     #[test]
     fn schtasks_is_pinned_to_system32_not_searched_on_path() {
@@ -267,7 +268,6 @@ mod tests {
             std::ffi::OsString::from(r"C:\Windows\System32\schtasks.exe")
         );
     }
-    use std::path::Path;
 
     #[test]
     fn st54_entry_name_uses_channel() {

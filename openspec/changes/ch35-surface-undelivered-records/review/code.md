@@ -361,3 +361,4 @@ R17〜R20 の直し（184a4fd..86ffd86）は正しく、呼び手の取り残し
 - 成果物: crates/collector-windows/src/autostart.rs (tests mod, diff 99-109)
 - 根拠: crates/collector-windows/src/autostart.rs (tests mod, diff 99-109)（re-review 4 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed 1.1 —— `use std::path::Path;` を試験 mod の先頭の `use super::*;` の直後へ移し、試験関数の間に挟まった並びを戻した（crates/collector-windows/src/autostart.rs）
