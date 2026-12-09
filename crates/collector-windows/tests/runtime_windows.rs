@@ -47,6 +47,10 @@ fn desktop() -> std::sync::MutexGuard<'static, ()> {
     DESKTOP.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// CH37 の実行時試験の道具（本物のプロセス・ロック・通知・タスク）。
+#[path = "support/ch37_proc.rs"]
+mod ch37_proc;
+
 #[test]
 fn st58_update_notice_opens_the_update_window() {
     // Scenario: PC は新しい版の通知を押すと、入れ替えの窓を開く
@@ -110,7 +114,8 @@ fn st58_update_missing_alive_means_rollback_is_needed() {
     assert!(!ashiato_collector_windows::update_apply::wait_for_alive(
         &layout,
         "0.5.0",
-        Duration::ZERO
+        Duration::ZERO,
+        chrono::Utc::now()
     )
     .unwrap());
 }
@@ -134,7 +139,7 @@ fn st58_update_handoff_prevents_two_collectors_from_writing_at_once() {
 fn st58_update_alive_survives_closing_the_update_window() {
     // Scenario: PC は窓を閉じた後も、入れ替えた新しい版が動き続ける
     let dir = tempfile::tempdir().unwrap();
-    ashiato_collector_windows::update_apply::write_alive(dir.path(), "0.5.0").unwrap();
+    ashiato_collector_windows::update_apply::write_alive(dir.path(), "0.5.0", None).unwrap();
     let alive = std::fs::read_to_string(dir.path().join("update-alive.json")).unwrap();
     let parsed: serde_json::Value = serde_json::from_str(&alive).unwrap();
     assert_eq!(parsed["version"], "0.5.0");
@@ -2640,4 +2645,789 @@ fn ch35_watch_win_task_shows_one_notification_for_an_outage() {
         std::thread::sleep(Duration::from_millis(500));
     }
     assert_eq!(count, 1, "通知の履歴に途切れの通知が 1 件ある");
+}
+
+// ---------------------------------------------------------------------------
+// CH37: 異常終了の後の起動を断らない（本物のプロセス・ロック・通知・タスク）
+//
+// 試験の組み立ての実行ファイルを使い捨ての置き場へ写して起こし、置き場・自動起動の台本の場所・
+// 通知の記録・タスクの名前を全部使い捨てにする（`tests/support/ch37_proc.rs`）。
+// 終わりに、置き場の中のプロセスを全部終わらせ、使い捨てのタスクを消す。
+
+use ch37_proc::Sandbox;
+
+fn secs(n: u64) -> Duration {
+    Duration::from_secs(n)
+}
+
+/// 前景の窓を 1 回切り替え、前の窓の記録が未送信に積まれるまで待つ（本物の前景を読む収集のプロセスが相手）。
+fn switch_foreground_and_expect_a_record(sb: &Sandbox) {
+    let title_a = format!("ch37-a-{}", sb.task);
+    let title_b = format!("ch37-b-{}", sb.task);
+    let mut a = HelperWindow::open(&title_a);
+    let mut b = HelperWindow::open(&title_b);
+    a.focus();
+    // 最後の入力を今にする（入力が無いまま 5 分たつと離席で、前景は記録されない）
+    a.input();
+    // 最小の滞留（5 秒）を超えてから切り替える
+    // timing-ok: 前景が 5 秒以上続いた記録だけが残る規則を満たす待ちで、ほかの完了の条件はない。
+    std::thread::sleep(secs(7));
+    b.focus();
+    b.input();
+    sb.wait(
+        "前景の窓の記録が未送信に積まれる",
+        secs(30),
+        || sb.outbox().contains(&title_a),
+    );
+}
+
+#[test]
+fn ch37_killed_process_does_not_block_restart_and_gap_is_kept() {
+    // Scenario: 前のプロセスが印を書いたまま終わっていれば、すぐ収集を始める
+    // Scenario: 死んだプロセスの後に起動すると、止まっていた期間が今どおり 1 件残る
+    let _g = desktop();
+    let sb = Sandbox::new();
+    sb.start_collecting();
+    sb.assert_one_collector();
+    let seen_before_kill = sb.last_seen_text().expect("止まっていた期間の印");
+    sb.kill(sb.collectors()[0].pid);
+    sb.wait("ロックが外れる", secs(20), || {
+        sb.collectors().is_empty() && !sb.lock_held()
+    });
+    assert_eq!(
+        sb.last_seen_text().as_deref(),
+        Some(seen_before_kill.as_str())
+    );
+    assert!(sb.records("powered-off").is_empty());
+
+    let before = Utc::now();
+    sb.run(&[]);
+    sb.wait_alive_after(before, secs(15));
+    sb.assert_one_collector();
+    assert_eq!(sb.log_count("already_running"), 0, "{}", sb.log());
+    let gaps = sb.records("powered-off");
+    assert_eq!(gaps.len(), 1, "止まっていた期間が 1 件: {gaps:?}");
+    assert_eq!(
+        gaps[0]["at"].as_str().map(|at| &at[..16]),
+        Some(&seen_before_kill[..16]),
+        "範囲の始まりは終わる前に書いた時刻: {gaps:?}"
+    );
+    assert!(
+        gaps[0]["clean_stop"].is_null(),
+        "落ちた期間に意図して止めた印は付かない: {gaps:?}"
+    );
+    switch_foreground_and_expect_a_record(&sb);
+}
+
+#[test]
+fn ch37_clean_stop_then_restart_collects_and_marks_the_gap() {
+    // Scenario: 正しく止めた直後に起こし直しても収集を始める
+    // Scenario: stop で止めた期間は、落ちた期間と区別できる
+    let _g = desktop();
+    let sb = Sandbox::new();
+    sb.start_collecting();
+    let out = sb.run(&["stop"]);
+    assert_eq!(out.code, Some(0), "{}", out.text);
+    sb.wait("収集のプロセスが終わる", secs(20), || {
+        sb.collectors().is_empty()
+    });
+    // timing-ok: 正しく止めた「5 秒後」に起こし直す（止めた直後の 150 秒の断りが無いことを見る）。
+    std::thread::sleep(secs(5));
+    let before = Utc::now();
+    sb.run(&[]);
+    sb.wait_alive_after(before, secs(15));
+    sb.assert_one_collector();
+    let gaps = sb.records("powered-off");
+    assert_eq!(gaps.len(), 1, "{gaps:?}");
+    assert_eq!(
+        gaps[0]["clean_stop"], true,
+        "意図して止めた期間の印が付く: {gaps:?}"
+    );
+}
+
+#[test]
+fn ch37_second_start_is_refused_and_noticed_once() {
+    // Scenario: 動いている収集アプリがいれば、2 つ目は収集を始めない
+    // Scenario: 手で起動して断ると、通知が 1 回出る
+    let _g = desktop();
+    let sb = Sandbox::new();
+    sb.start_collecting();
+    let refused_before = sb.log_count("already_running");
+    let out = sb.run(&[]);
+    assert_eq!(out.code, Some(0), "{}", out.text);
+    assert!(
+        out.text.contains("収集アプリはもう動いています"),
+        "{}",
+        out.text
+    );
+    assert_eq!(sb.toasts(), ["収集アプリはもう動いています"]);
+    sb.assert_one_collector();
+    assert_eq!(sb.log_count("already_running"), refused_before + 1);
+    // 2 つ目が収集を始めていれば、止まっていた期間の記録を未送信へ積む
+    assert!(sb.records("powered-off").is_empty());
+}
+
+#[test]
+fn ch37_other_spelling_of_the_same_directory_is_refused() {
+    // Scenario: 書き方の違う同じ置き場で起動しても、2 つ目は収集を始めない
+    let _g = desktop();
+    let sb = Sandbox::new();
+    sb.start_collecting();
+    let spelled = sb
+        .state_root()
+        .display()
+        .to_string()
+        .to_uppercase()
+        .replace('\\', "/");
+    assert_ne!(spelled, sb.state_root().display().to_string());
+    let mut cmd = sb.command(&[]);
+    cmd.env("ASHIATO_STATE_DIR", &spelled);
+    let out = sb.run_with(cmd, None, secs(120));
+    assert_eq!(out.code, Some(0), "{}", out.text);
+    assert!(
+        out.text.contains("収集アプリはもう動いています"),
+        "{}",
+        out.text
+    );
+    sb.assert_one_collector();
+}
+
+#[test]
+fn ch37_running_collector_rewrites_the_last_seen_mark() {
+    // Scenario: 動いている収集アプリは、止まっていた期間の印を今どおり書き直す
+    let _g = desktop();
+    let sb = Sandbox::new();
+    sb.start_collecting();
+    let first = sb.last_seen_text().unwrap();
+    sb.wait(
+        "止まっていた期間の印が書き直される",
+        secs(80),
+        || sb.last_seen_text().is_some_and(|t| t != first),
+    );
+    let at: DateTime<Utc> = sb.last_seen_text().unwrap().trim().parse().unwrap();
+    assert!(Utc::now() - at < chrono::Duration::seconds(150));
+}
+
+#[test]
+fn ch37_autostart_refusal_posts_no_notice() {
+    // Scenario: 自動起動から断るときは、通知を出さない
+    let _g = desktop();
+    let sb = Sandbox::new();
+    sb.start_collecting();
+    let refused_before = sb.log_count("already_running");
+    let out = sb.run(&["--autostart"]);
+    assert_eq!(out.code, Some(0), "{}", out.text);
+    assert!(sb.toasts().is_empty(), "{:?}", sb.toasts());
+    sb.assert_one_collector();
+    assert_eq!(sb.log_count("already_running"), refused_before + 1);
+}
+
+#[test]
+fn ch37_manual_start_failure_notifies_the_reason_kind() {
+    // Scenario: 手で起動して起動できなければ、理由の種別を通知する
+    let _g = desktop();
+    let sb = Sandbox::new();
+    std::fs::write(sb.state_root().join("exclusions.json"), b"{broken").unwrap();
+    let out = sb.run(&[]);
+    assert!(out.code.is_some_and(|c| c != 0), "{out:?}");
+    // 窓の結果は 1 行だけ（`Error: …` の 2 行目が出ない。review/code.md R35）
+    assert_eq!(
+        out.text.matches("収集アプリを起動でき").count(),
+        1,
+        "{}",
+        out.text
+    );
+    assert!(!out.text.contains("Error"), "{}", out.text);
+    let toasts = sb.toasts();
+    assert_eq!(toasts.len(), 1, "{toasts:?}");
+    assert!(
+        toasts[0].contains("収集アプリを起動できませんでした"),
+        "{toasts:?}"
+    );
+    assert!(toasts[0].contains("exclusions_invalid"), "{toasts:?}");
+    assert!(sb.collectors().is_empty());
+}
+
+#[test]
+fn ch37_manual_start_that_cannot_write_the_alive_marker_notifies_the_failure() {
+    // Scenario: 手で起動して起動できなければ、理由の種別を通知する
+    // 最初の生存印を書けないときも「起動できなかった」として知らせ、窓に「不明」を出さない（review/code.md R23）
+    let _g = desktop();
+    let sb = Sandbox::new();
+    // 生存印の名前の場所にフォルダを置く（置き換えの書き込みが落ちる）
+    std::fs::create_dir_all(sb.state_dir().join("update-alive.json")).unwrap();
+    let out = sb.run(&[]);
+    assert!(out.code.is_some_and(|c| c != 0), "{out:?}");
+    assert!(
+        out.text
+            .contains("収集アプリを起動できませんでした（state_dir_unavailable）"),
+        "{}",
+        out.text
+    );
+    assert!(!out.text.contains("Error"), "{}", out.text);
+    let toasts = sb.toasts();
+    assert_eq!(toasts.len(), 1, "{toasts:?}");
+    assert!(toasts[0].contains("state_dir_unavailable"), "{toasts:?}");
+    sb.wait("収集のプロセスが終わる", secs(30), || {
+        sb.collectors().is_empty()
+    });
+}
+
+#[test]
+fn ch37_stop_leaves_the_clean_stop_mark() {
+    // Scenario: stop で止めると、正しく止めた印を残して終わる
+    let _g = desktop();
+    let sb = Sandbox::new();
+    sb.start_collecting();
+    let out = sb.run(&["stop"]);
+    assert_eq!(out.code, Some(0), "{}", out.text);
+    assert!(out.text.contains("止めました"), "{}", out.text);
+    sb.wait("収集のプロセスが終わる", secs(20), || {
+        sb.collectors().is_empty()
+    });
+    assert!(sb.state_dir().join("clean-stop.txt").exists());
+    assert!(sb.state_dir().join("stopped-by-user.txt").exists());
+}
+
+#[test]
+fn ch37_unanswered_stop_does_not_stop_the_next_start() {
+    // Scenario: 止まらなかった stop の後に起動した収集アプリは止まらない
+    let _g = desktop();
+    let sb = Sandbox::new();
+    // 止める頼みを受けないプロセスの代わり: ロックだけを持つ
+    let held = ashiato_collector_windows::launch::try_acquire_lock(&sb.state_dir())
+        .unwrap()
+        .expect("ロックを取れる");
+    let out = sb.run_with(sb.command(&["stop"]), None, secs(120));
+    assert_eq!(out.code, Some(1), "{}", out.text);
+    assert!(out.text.contains("止まりませんでした"), "{}", out.text);
+    drop(held);
+    let before = Utc::now();
+    sb.run(&[]);
+    sb.wait_alive_after(before, secs(15));
+    // 3 回見回りが回るまで待つ
+    let alive_at = sb.alive().unwrap().at;
+    sb.wait("見回りが 3 回回る", secs(20), || {
+        sb.alive()
+            .is_some_and(|a| a.at - alive_at >= chrono::Duration::seconds(3))
+    });
+    assert!(!sb.state_dir().join("stop-request.json").exists());
+    sb.assert_one_collector();
+}
+
+#[test]
+fn ch37_manual_start_collects_in_a_windowless_process() {
+    // Scenario: 手で起動すると、窓を持たないプロセスが収集し、起動した窓は結果を出して閉じる
+    let _g = desktop();
+    let sb = Sandbox::new();
+    let before = Utc::now();
+    let out = sb.run(&[]);
+    assert_eq!(out.code, Some(0), "{}", out.text);
+    assert!(
+        out.text
+            .contains(ashiato_collector_windows::launcher::STARTED_LINE),
+        "{}",
+        out.text
+    );
+    sb.wait_alive_after(before, secs(15));
+    sb.assert_one_collector();
+    assert!(
+        sb.starters().is_empty(),
+        "起動した側は終わっている: {:?}",
+        sb.starters()
+    );
+}
+
+#[test]
+fn ch37_closing_the_launch_window_keeps_collecting() {
+    // Scenario: 起動した窓を閉じても、収集は止まらない
+    let _g = desktop();
+    let sb = Sandbox::new();
+    let title = format!("ch37-win-{}", sb.task);
+    // 設定の無い置き場で、窓（コンソール）を持って起動する。窓は設定の文字列を待つ
+    // 題名は引用符で包む（無いと `start` が題名でなく起こす物として読む）
+    let mut start = sb.bare_command("cmd.exe");
+    {
+        use std::os::windows::process::CommandExt as _;
+        start.raw_arg(format!("/c start \"{title}\" \"{}\"", sb.exe.display()));
+    }
+    let status = start.status().unwrap();
+    assert!(status.success());
+    sb.wait(
+        "窓を持たない収集のプロセスが動く",
+        secs(60),
+        || !sb.collectors().is_empty() && sb.alive().is_some_and(|a| a.lock),
+    );
+    sb.wait(
+        "起動した窓のプロセスが設定を待つ",
+        secs(30),
+        || !sb.starters().is_empty(),
+    );
+    ch37_proc::close_window_titled(&title, secs(30));
+    sb.wait(
+        "起動した窓のプロセスが終わる",
+        secs(30),
+        || sb.starters().is_empty(),
+    );
+    let alive_at = sb.alive().unwrap().at;
+    sb.wait("収集は止まらず生存印が進む", secs(30), || {
+        sb.alive().is_some_and(|a| a.at > alive_at)
+    });
+    sb.assert_one_collector();
+    switch_foreground_and_expect_a_record(&sb);
+}
+
+#[test]
+fn ch37_setup_window_opens_while_the_collector_runs() {
+    // Scenario: 窓を持たないプロセスが収集している間も、setup の窓は開く
+    let _g = desktop();
+    let sb = Sandbox::new();
+    sb.start_collecting();
+    let out = sb.run_with(sb.command(&["setup"]), Some(""), secs(60));
+    assert!(
+        out.text.contains(ashiato_collector_windows::SETUP_PROMPT),
+        "{}",
+        out.text
+    );
+    sb.assert_one_collector();
+}
+
+#[test]
+fn ch37_launch_window_shows_the_refusal_reason() {
+    // Scenario: 起動した側は、窓を持たないプロセスの断った理由を窓に出す
+    let _g = desktop();
+    let mut sb = Sandbox::new();
+    // 通知の差出人を登録できない状態（試験の組み立ての通知の記録に `fail` を渡す）
+    sb.set_env("ASHIATO_COLLECTOR_TEST_TOAST_LOG", "fail");
+    sb.start_collecting();
+    let out = sb.run(&[]);
+    assert_eq!(out.code, Some(0), "{}", out.text);
+    assert!(
+        out.text.contains("収集アプリはもう動いています"),
+        "{}",
+        out.text
+    );
+    sb.assert_one_collector();
+    assert_eq!(sb.log_count("start_notice_unavailable"), 1, "{}", sb.log());
+}
+
+#[test]
+fn ch37_collecting_registers_the_scheduled_task() {
+    // Scenario: 収集を始めると、今の実行ファイルを指す定期起動のタスクを登録する
+    let _g = desktop();
+    let mut sb = Sandbox::new();
+    sb.set_env("ASHIATO_COLLECTOR_TEST_TASK_NAME", sb.task.clone());
+    sb.start_collecting();
+    sb.wait("タスクが登録される", secs(30), || {
+        sb.task_xml().is_some()
+    });
+    let xml = sb.task_xml().unwrap();
+    assert!(xml.contains("<Interval>PT10M</Interval>"), "{xml}");
+    assert!(
+        xml.contains("<LogonType>InteractiveToken</LogonType>"),
+        "{xml}"
+    );
+    // 既定の `LeastPrivilege` は XML に書かれない。管理者の権限を求めていないことを見る
+    assert!(!xml.contains("HighestAvailable"), "{xml}");
+    // 電池で動いている間も起こし、電池に切り替わっても止めない（review/code.md R20）
+    assert!(
+        xml.contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"),
+        "{xml}"
+    );
+    assert!(
+        xml.contains("<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>"),
+        "{xml}"
+    );
+    assert!(
+        xml.to_lowercase()
+            .contains(&sb.exe.display().to_string().to_lowercase()),
+        "今の実行ファイルを指す: {xml}"
+    );
+    assert!(xml.contains("--scheduled"), "{xml}");
+    // 結果を P14 の確かめに残す（実行時間の上限の既定）
+    let limit = xml
+        .split("<ExecutionTimeLimit>")
+        .nth(1)
+        .and_then(|rest| rest.split("</ExecutionTimeLimit>").next());
+    eprintln!("CH37 P14 ExecutionTimeLimit = {limit:?}");
+}
+
+#[test]
+fn ch37_scheduled_task_restarts_collecting_and_survives_the_task() {
+    // Scenario: 定期起動のタスクから戻した収集は、タスクが終わった後も動き続ける
+    let _g = desktop();
+    let mut sb = Sandbox::new();
+    sb.set_env("ASHIATO_COLLECTOR_TEST_TASK_NAME", sb.task.clone());
+    sb.start_collecting();
+    sb.wait("タスクが登録される", secs(30), || {
+        sb.task_xml().is_some()
+    });
+    let xml = sb.task_xml().unwrap();
+    sb.kill(sb.collectors()[0].pid);
+    sb.wait("ロックが外れる", secs(20), || {
+        sb.collectors().is_empty() && !sb.lock_held()
+    });
+    // タスクが起こすプロセスは試験の環境変数を持たないので、利用者の環境変数に使い捨ての置き場を書く
+    let vars = sb.config_env();
+    let _script = ch37_proc::StartupScriptGuard::new();
+    let env = ch37_proc::UserEnv::set(&vars);
+    let windows_before = ch37_proc::console_windows();
+    let baseline = Utc::now();
+    let ran_at = std::time::Instant::now();
+    sb.run_task();
+    let mut window_seen = false;
+    let mut see_window = || {
+        window_seen |= ch37_proc::console_windows()
+            .difference(&windows_before)
+            .next()
+            .is_some();
+    };
+    // タスクが起こしたプロセスは起きたときに環境を写し取る。写し取ったら利用者の環境変数をすぐ戻す
+    // （試験が途中で殺されても、本物の収集アプリが次のログオンで試験の置き場を読む間を短くする。review/code.md R8）
+    sb.wait("定期起動のプロセスが起きる", secs(60), || {
+        see_window();
+        sb.starters().iter().any(|p| p.has_arg("--scheduled"))
+            || sb.alive().is_some_and(|a| a.at > baseline && a.lock)
+    });
+    drop(env);
+    sb.wait("定期起動から収集が始まる", secs(60), || {
+        see_window();
+        sb.alive().is_some_and(|a| a.at > baseline && a.lock)
+    });
+    eprintln!("CH37 P12 console window created = {window_seen}");
+    // タスクが起こしたプロセス（`--scheduled`）が終わるのを待つ
+    sb.wait("定期起動のプロセスが終わる", secs(60), || {
+        !sb.starters().iter().any(|p| p.has_arg("--scheduled"))
+    });
+    // Scenario の「90 秒待つ」: 走らせてから 90 秒たつまで待つ
+    // timing-ok: タスクが終わった後も収集が続くかを見るための経過の時間で、ほかの完了の条件はない。
+    std::thread::sleep(secs(90).saturating_sub(ran_at.elapsed()));
+    // タスクの実行は終わっている（実行時間の上限で収集が終わらされる形でない。review/code.md R7）。
+    // 起こしたプロセスがすぐ終わる形でなければ、`ExecutionTimeLimit` が `PT0S` であること
+    let state = sb.task_state();
+    assert!(
+        state.as_deref() != Some("Running")
+            || xml.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"),
+        "タスクが走ったままで、実行時間の上限が無制限でない: state={state:?}\n{xml}"
+    );
+    assert!(state.is_some(), "タスクの状態を読めない");
+    let a1 = sb.alive().unwrap().at;
+    sb.wait("生存印が進み続ける", secs(20), || {
+        sb.alive().is_some_and(|a| a.at > a1)
+    });
+    sb.assert_one_collector();
+    assert!(sb.toasts().is_empty(), "{:?}", sb.toasts());
+    assert!(!window_seen, "定期起動がコンソールの窓を作った");
+}
+
+#[test]
+fn ch37_test_support_restores_real_tasks_even_after_a_crash() {
+    // 試験の支えが本物のタスクを無効にして戻す処理を、使い捨てのタスクで走らせる（review/code.md R3）。
+    // 本物のタスクの名前には触れない
+    let _g = desktop();
+    let sb = Sandbox::new();
+    let name = format!("{}-real", sb.task);
+    let created =
+        std::process::Command::new(ashiato_collector_windows::schedule::schtasks_program())
+            .args([
+                "/Create",
+                "/F",
+                "/SC",
+                "DAILY",
+                "/ST",
+                "03:00",
+                "/TN",
+                &name,
+                "/TR",
+                "cmd.exe /c exit 0",
+            ])
+            .output()
+            .unwrap();
+    assert!(
+        created.status.success(),
+        "{}",
+        String::from_utf8_lossy(&created.stdout)
+    );
+    let cleanup = scopeguard_delete(&name);
+    assert_eq!(ch37_proc::task_enabled(&name), Some(true));
+    // ふつうに終われば Drop で有効へ戻り、印は消える
+    {
+        let _off = ch37_proc::TasksOff::new(&[name.as_str()]);
+        assert_eq!(ch37_proc::task_enabled(&name), Some(false));
+        assert_eq!(ch37_proc::read_disabled_mark(), vec![name.clone()]);
+    }
+    assert_eq!(ch37_proc::task_enabled(&name), Some(true));
+    assert!(ch37_proc::read_disabled_mark().is_empty());
+    // プロセスごと落ちた（Drop が走らない）ときは、印が残り、次の試験の始めに有効へ戻る
+    std::mem::forget(ch37_proc::TasksOff::new(&[name.as_str()]));
+    assert_eq!(ch37_proc::task_enabled(&name), Some(false));
+    assert_eq!(ch37_proc::read_disabled_mark(), vec![name.clone()]);
+    drop(ch37_proc::TasksOff::new(&[]));
+    assert_eq!(ch37_proc::task_enabled(&name), Some(true));
+    assert!(ch37_proc::read_disabled_mark().is_empty());
+    // 元から無効のものは、試験の後も無効のまま
+    assert!(
+        std::process::Command::new(ashiato_collector_windows::schedule::schtasks_program())
+            .args(["/Change", "/TN", &name, "/DISABLE"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    drop(ch37_proc::TasksOff::new(&[name.as_str()]));
+    assert_eq!(ch37_proc::task_enabled(&name), Some(false));
+    drop(cleanup);
+}
+
+/// 使い捨てのタスクを、落ちても消す。
+fn scopeguard_delete(name: &str) -> impl Drop + '_ {
+    struct Delete<'a>(&'a str);
+    impl Drop for Delete<'_> {
+        fn drop(&mut self) {
+            let _ =
+                std::process::Command::new(ashiato_collector_windows::schedule::schtasks_program())
+                    .args(["/Delete", "/F", "/TN", self.0])
+                    .output();
+        }
+    }
+    Delete(name)
+}
+
+#[test]
+fn ch37_scheduled_start_after_a_crash_collects_without_notice() {
+    // Scenario: 落ちた後、定期起動から収集を始める
+    let _g = desktop();
+    let sb = Sandbox::new();
+    sb.start_collecting();
+    sb.kill(sb.collectors()[0].pid);
+    sb.wait("ロックが外れる", secs(20), || {
+        sb.collectors().is_empty() && !sb.lock_held()
+    });
+    let before = Utc::now();
+    let out = sb.run(&["--scheduled"]);
+    assert_eq!(out.code, Some(0), "{}", out.text);
+    sb.wait_alive_after(before, secs(15));
+    sb.assert_one_collector();
+    assert!(sb.toasts().is_empty(), "{:?}", sb.toasts());
+}
+
+#[test]
+fn ch37_scheduled_refusal_posts_no_notice() {
+    // Scenario: 定期起動から断るときは、通知を出さない
+    let _g = desktop();
+    let sb = Sandbox::new();
+    sb.start_collecting();
+    let refused_before = sb.log_count("already_running");
+    let out = sb.run(&["--scheduled"]);
+    assert_eq!(out.code, Some(0), "{}", out.text);
+    assert!(sb.toasts().is_empty(), "{:?}", sb.toasts());
+    sb.assert_one_collector();
+    assert_eq!(sb.log_count("already_running"), refused_before + 1);
+}
+
+#[test]
+fn ch37_scheduled_start_is_skipped_after_stop() {
+    // Scenario: stop で止めた後は、定期起動から起こさない
+    let _g = desktop();
+    let sb = Sandbox::new();
+    sb.start_collecting();
+    sb.run(&["stop"]);
+    sb.wait("収集のプロセスが終わる", secs(20), || {
+        sb.collectors().is_empty()
+    });
+    let out = sb.run(&["--scheduled"]);
+    assert_eq!(out.code, Some(0), "{}", out.text);
+    assert!(sb.collectors().is_empty());
+    assert!(!sb.lock_held());
+    assert!(sb.toasts().is_empty());
+    assert!(sb.state_dir().join("stopped-by-user.txt").exists());
+}
+
+#[test]
+fn ch37_stop_while_not_running_keeps_the_scheduled_start_off() {
+    // Scenario: 動いていないときに stop を走らせても、定期起動から起こさない
+    let _g = desktop();
+    let sb = Sandbox::new();
+    sb.start_collecting();
+    sb.kill(sb.collectors()[0].pid);
+    sb.wait("ロックが外れる", secs(20), || {
+        sb.collectors().is_empty() && !sb.lock_held()
+    });
+    let out = sb.run(&["stop"]);
+    assert_eq!(out.code, Some(0), "{}", out.text);
+    assert!(
+        out.text
+            .contains("動いていません。次に手で起動するまで、定期起動からは起こしません"),
+        "{}",
+        out.text
+    );
+    assert!(sb.state_dir().join("stopped-by-user.txt").exists());
+    sb.run(&["--scheduled"]);
+    assert!(sb.collectors().is_empty());
+    assert!(!sb.lock_held());
+}
+
+#[test]
+fn ch37_manual_start_after_stop_brings_the_scheduled_start_back() {
+    // Scenario: stop で止めた後も、手で起動すれば収集を始め、定期起動も戻る
+    let _g = desktop();
+    let sb = Sandbox::new();
+    sb.start_collecting();
+    sb.run(&["stop"]);
+    sb.wait("収集のプロセスが終わる", secs(20), || {
+        sb.collectors().is_empty()
+    });
+    assert!(sb.state_dir().join("stopped-by-user.txt").exists());
+    sb.start_collecting();
+    assert!(!sb.state_dir().join("stopped-by-user.txt").exists());
+    sb.kill(sb.collectors()[0].pid);
+    sb.wait("ロックが外れる", secs(20), || {
+        sb.collectors().is_empty() && !sb.lock_held()
+    });
+    let before = Utc::now();
+    sb.run(&["--scheduled"]);
+    sb.wait_alive_after(before, secs(15));
+    sb.assert_one_collector();
+}
+
+#[test]
+fn ch37_scheduled_start_on_a_never_used_directory_writes_nothing() {
+    // Scenario: 一度も収集していない置き場では、定期起動は何もしない
+    let _g = desktop();
+    let sb = Sandbox::new();
+    let before = (
+        sb.tree(sb.root()),
+        std::fs::read_to_string(sb.toast_log()).ok(),
+    );
+    let out = sb.run(&["--scheduled"]);
+    assert_eq!(out.code, Some(0), "{}", out.text);
+    assert!(sb.collectors().is_empty());
+    assert!(sb.toasts().is_empty());
+    let after = (
+        sb.tree(sb.root()),
+        std::fs::read_to_string(sb.toast_log()).ok(),
+    );
+    // 起動の出力のファイルだけが増える（置き場・設定・端末の識別子・ログは作らない）
+    let created: Vec<_> = after
+        .0
+        .iter()
+        .filter(|f| !before.0.contains(f))
+        .filter(|f| !f.starts_with("run-"))
+        .collect();
+    assert!(created.is_empty(), "新しく作られたもの: {created:?}");
+    assert_eq!(before.1, after.1);
+}
+
+/// 試験の実行ファイルを入れた配布物（圧縮に時間が掛かるので 1 回だけ作る）。
+fn test_exe_archive(entry: &str) -> &'static Vec<u8> {
+    static ARCHIVE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    ARCHIVE.get_or_init(|| ch37_proc::zip_of(entry, &std::fs::read(ch37_proc::TEST_EXE).unwrap()))
+}
+
+/// 更新の試験の準備: 版 `0.4.0` で収集し、手元の受け手が版 `0.5.0` の配布物を返す。
+/// `staged` は配布物の中の実行ファイルの中身（`None` は試験の実行ファイルそのもの）。
+fn update_setup(sb: &mut Sandbox, staged: Option<&[u8]>) -> ch37_proc::ReleaseServer {
+    sb.set_env("ASHIATO_COLLECTOR_TEST_VERSION", "0.4.0");
+    sb.write_settings();
+    std::fs::write(
+        sb.state_dir().join("update-check.json"),
+        br#"{"latest":"0.5.0"}"#,
+    )
+    .unwrap();
+    let entry = sb.exe.file_name().unwrap().to_string_lossy().into_owned();
+    let archive = match staged {
+        Some(bytes) => ch37_proc::zip_of(&entry, bytes),
+        None => test_exe_archive(&entry).clone(),
+    };
+    ch37_proc::ReleaseServer::start("0.5.0", archive)
+}
+
+fn update_command(sb: &Sandbox, server: &ch37_proc::ReleaseServer) -> std::process::Command {
+    let mut cmd = sb.command(&["update"]);
+    cmd.env("ASHIATO_COLLECTOR_TEST_UPDATE_URL", &server.url)
+        .env("ASHIATO_COLLECTOR_TEST_UPDATE_ALIVE_WAIT_MS", "8000");
+    cmd
+}
+
+#[test]
+fn ch37_update_replaces_the_running_version() {
+    // Scenario: 動いている収集アプリを更新で入れ替えると、新しい版が動き出す
+    let _g = desktop();
+    let mut sb = Sandbox::new();
+    let server = update_setup(&mut sb, None);
+    sb.start_collecting();
+    assert_eq!(sb.alive().unwrap().version, "0.4.0");
+    let out = sb.run_with(update_command(&sb, &server), Some("y\n\n"), secs(150));
+    assert!(out.text.contains("0.5.0 に入れ替えました"), "{}", out.text);
+    sb.wait("版 0.5.0 の生存印", secs(30), || {
+        sb.alive().is_some_and(|a| a.version == "0.5.0")
+    });
+    let collectors = sb.collectors();
+    assert_eq!(collectors.len(), 1, "{collectors:?}");
+    assert!(collectors[0].exe.contains("0.5.0"), "{collectors:?}");
+    assert_eq!(sb.log_count("already_running"), 0, "{}", sb.log());
+}
+
+#[test]
+fn ch37_update_rolls_back_when_the_new_version_does_not_start() {
+    // Scenario: 新しい版が動き出さずに戻すと、前の版が動き出す
+    let _g = desktop();
+    let mut sb = Sandbox::new();
+    // 生存印を書かない版の代わり: すぐ終わる別の実行ファイル
+    let silent = std::fs::read(r"C:\Windows\System32\hostname.exe").unwrap();
+    let server = update_setup(&mut sb, Some(&silent));
+    sb.start_collecting();
+    let out = sb.run_with(update_command(&sb, &server), Some("y\n\n"), secs(150));
+    assert!(
+        out.text
+            .contains("新しい版 0.5.0 が動き出さなかったので、0.4.0 に戻しました"),
+        "{}",
+        out.text
+    );
+    sb.wait("前の版の生存印", secs(30), || {
+        sb.alive().is_some_and(|a| a.version == "0.4.0" && a.lock)
+    });
+    let collectors = sb.collectors();
+    assert_eq!(collectors.len(), 1, "{collectors:?}");
+    assert_eq!(collectors[0].exe, sb.exe.display().to_string());
+}
+
+#[test]
+fn ch37_update_right_after_a_crash_does_not_wait_for_the_dead() {
+    // Scenario: 落ちた直後に更新しても、止まるのを待って失敗しない
+    let _g = desktop();
+    let mut sb = Sandbox::new();
+    let server = update_setup(&mut sb, None);
+    sb.start_collecting();
+    sb.kill(sb.collectors()[0].pid);
+    sb.wait("ロックが外れる", secs(20), || {
+        sb.collectors().is_empty() && !sb.lock_held()
+    });
+    let out = sb.run_with(update_command(&sb, &server), Some("y\n\n"), secs(150));
+    assert!(!out.text.contains("前の版が停止しない"), "{}", out.text);
+    assert!(out.text.contains("0.5.0 に入れ替えました"), "{}", out.text);
+    sb.wait("版 0.5.0 の生存印", secs(30), || {
+        sb.alive().is_some_and(|a| a.version == "0.5.0")
+    });
+    sb.assert_one_collector();
+}
+
+#[test]
+fn ch37_update_after_stop_clears_the_stopped_by_user_mark() {
+    // Scenario: stop の後に更新で入れ替えると、「わざと止めた」印が消える
+    let _g = desktop();
+    let mut sb = Sandbox::new();
+    let server = update_setup(&mut sb, None);
+    sb.start_collecting();
+    sb.run(&["stop"]);
+    sb.wait("収集のプロセスが終わる", secs(20), || {
+        sb.collectors().is_empty()
+    });
+    assert!(sb.state_dir().join("stopped-by-user.txt").exists());
+    let out = sb.run_with(update_command(&sb, &server), Some("y\n\n"), secs(150));
+    assert!(out.text.contains("0.5.0 に入れ替えました"), "{}", out.text);
+    sb.wait("版 0.5.0 の生存印", secs(30), || {
+        sb.alive().is_some_and(|a| a.version == "0.5.0")
+    });
+    assert!(!sb.state_dir().join("stopped-by-user.txt").exists());
 }

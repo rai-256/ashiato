@@ -1061,6 +1061,15 @@ mod tests {
         assert_eq!(commands::service_state_code("FAILED 1060"), None);
     }
 
+    #[test]
+    fn service_start_is_skipped_while_running_or_starting() {
+        assert!(!commands::service_start_needed(Some(4)));
+        assert!(!commands::service_start_needed(Some(2)));
+        assert!(commands::service_start_needed(Some(1)));
+        assert!(commands::service_start_needed(Some(3)));
+        assert!(commands::service_start_needed(None));
+    }
+
     // Scenario: インストーラは状態の置き場を選ぶ口を持たない
     #[test]
     fn st55_layout_args_reject_state_directory() {

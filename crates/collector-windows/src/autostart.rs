@@ -36,8 +36,67 @@ pub fn startup_script(exe: &std::path::Path, vars: &[(&str, String)]) -> String 
             s.push_str(&format!("set \"{k}={v}\"\r\n"));
         }
     }
-    s.push_str(&format!("start \"\" /min \"{}\"\r\n", exe.display()));
+    s.push_str(&format!(
+        "start \"\" /min \"{}\" {AUTOSTART_ARG}\r\n",
+        exe.display()
+    ));
     s
+}
+
+/// 自動起動の台本が起動の行に付ける引数（design D3）。手での起動と分けて、断られても通知しない。
+pub const AUTOSTART_ARG: &str = "--autostart";
+
+/// 前の版が書いた台本（起動の行に `--autostart` が無い）か。
+/// 起動の行（`start ` で始まる行）があって、どれも `--autostart` を持たないときだけ真。
+pub fn lacks_autostart_arg(script: &str) -> bool {
+    let mut starts = script
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("start "))
+        .peekable();
+    starts.peek().is_some() && starts.all(|l| !l.split_whitespace().any(|w| w == AUTOSTART_ARG))
+}
+
+/// 前の版が書いた台本を `--autostart` を持つ形に書き直した中身。直す必要が無ければ `None`。
+/// 置き場と端末識別子の行は残す。
+pub fn rewrite_for_autostart_arg(old: &str, exe: &std::path::Path) -> Option<String> {
+    lacks_autostart_arg(old).then(|| rewrite_for_setup(old, exe))
+}
+
+/// 収集を始めたときに利用者の台本を書き直してよいか。開発と試験の印（`--config-from-env`）を付けた起動と
+/// 試験の組み立ては書き直さない —— 走っている実行ファイルを指すよう書き換え、次のログオンで開発・試験の
+/// 実行ファイルが起きる（定期起動のタスクの登録 `schedule::task_to_register` と同じ分け方。review/code.md R11）。
+pub fn refreshes_autostart_script(config_from_env: bool, test_build: bool) -> bool {
+    !config_from_env && !test_build
+}
+
+/// 収集を始めたとき、自分の系統の台本が前の形なら書き直す。台本が無い・もう新しい形なら何もしない。
+pub fn refresh_existing_for_autostart_arg(
+    exe: &std::path::Path,
+    channel: ashiato_build_stamp::Channel,
+) -> anyhow::Result<bool> {
+    let Ok(appdata) = std::env::var("APPDATA") else {
+        return Ok(false);
+    };
+    let path = std::path::PathBuf::from(appdata)
+        .join(r"Microsoft\Windows\Start Menu\Programs\Startup")
+        .join(entry_name(channel));
+    refresh_script_at(&path, exe)
+}
+
+/// `path` の台本が前の形なら `--autostart` を持つ形に置き換える（途中で落ちても半分にならない）。
+/// 書き直したときだけ `true`。
+pub fn refresh_script_at(path: &std::path::Path, exe: &std::path::Path) -> anyhow::Result<bool> {
+    let old = match std::fs::read_to_string(path) {
+        Ok(old) => old,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    let Some(new) = rewrite_for_autostart_arg(&old, exe) else {
+        return Ok(false);
+    };
+    crate::fsutil::atomic_write(path, new.as_bytes())?;
+    Ok(true)
 }
 
 /// 新しい設定の自動起動台本。秘密と接続先はファイルへ移し、互換のため
@@ -328,7 +387,7 @@ mod tests {
                 ("ASHIATO_DEVICE_ID", "pc-01".into()),
             ],
         );
-        assert!(s.contains(r#"start "" /min "C:\apps\ashiato-collector-windows.exe""#));
+        assert!(s.contains(r#"start "" /min "C:\apps\ashiato-collector-windows.exe" --autostart"#));
         assert!(!s.contains("ASHIATO_BASE_URL"));
         assert!(!s.contains("ASHIATO_API_TOKEN"));
         assert!(!s.contains("ASHIATO_USER_ID"));
@@ -351,6 +410,10 @@ mod tests {
             rewrite_for_setup(&old, Path::new(r"C:\apps\ashiato-collector-windows.exe"));
         assert!(rewritten.contains(r#"ASHIATO_STATE_DIR=C:\state"#));
         assert!(rewritten.contains(r#"ASHIATO_DEVICE_ID=pc-01"#));
+        assert!(
+            rewritten.contains(r#"" --autostart"#),
+            "起動の行が --autostart を持つ"
+        );
         assert!(!rewritten.contains("old-token"));
         assert!(!rewritten.contains("ASHIATO_BASE_URL"));
         assert!(!rewritten.contains("ASHIATO_API_TOKEN"));
@@ -468,5 +531,68 @@ mod tests {
             std::fs::read_to_string(dir.path().join(entry_name(Channel::Official))).unwrap();
         assert!(script.contains(EXE));
         assert_eq!(reported, vec![watch_failure_line(None)]);
+    }
+
+    // Scenario: 前の版が書いた自動起動の台本は、収集を始めると --autostart を持つ形に書き直される
+    #[test]
+    fn ch37_dev_and_test_starts_do_not_refresh_the_autostart_script() {
+        assert!(refreshes_autostart_script(false, false));
+        assert!(!refreshes_autostart_script(true, false));
+        assert!(!refreshes_autostart_script(false, true));
+        assert!(!refreshes_autostart_script(true, true));
+    }
+
+    #[test]
+    fn ch37_old_script_is_rewritten_with_autostart_arg() {
+        let old = "@echo off\r\nrem x\r\nset \"ASHIATO_STATE_DIR=C:\\state\"\r\nset \"ASHIATO_DEVICE_ID=pc-01\"\r\nstart \"\" /min \"C:\\apps\\a.exe\"\r\n";
+        assert!(lacks_autostart_arg(old));
+        let exe = Path::new(r"C:\apps\a.exe");
+        let new = rewrite_for_autostart_arg(old, exe).expect("書き直す");
+        assert!(new.contains(r#"start "" /min "C:\apps\a.exe" --autostart"#));
+        assert!(new.contains(r#"set "ASHIATO_STATE_DIR=C:\state""#));
+        assert!(new.contains(r#"set "ASHIATO_DEVICE_ID=pc-01""#));
+        assert!(!lacks_autostart_arg(&new));
+        assert_eq!(
+            rewrite_for_autostart_arg(&new, exe),
+            None,
+            "新しい形は直さない"
+        );
+        assert_eq!(
+            rewrite_for_autostart_arg("@echo off\r\n", exe),
+            None,
+            "起動の行が無ければ触らない"
+        );
+    }
+
+    // Scenario: 前の版が書いた自動起動の台本は、収集を始めると --autostart を持つ形に書き直される
+    #[test]
+    fn ch37_refresh_script_at_rewrites_only_old_script() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = tmp.path().join("ashiato-collector.cmd");
+        let exe = Path::new(r"C:\apps\a.exe");
+        assert!(!refresh_script_at(&path, exe).expect("無ければ何もしない"));
+        assert!(!path.exists());
+
+        let old = "@echo off\r\nset \"ASHIATO_STATE_DIR=C:\\state\"\r\nstart \"\" /min \"C:\\apps\\a.exe\"\r\n";
+        std::fs::write(&path, old).expect("io");
+        assert!(refresh_script_at(&path, exe).expect("書き直す"));
+        let new = std::fs::read_to_string(&path).expect("io");
+        assert!(!lacks_autostart_arg(&new));
+        assert!(new.contains(r#"set "ASHIATO_STATE_DIR=C:\state""#));
+
+        // もう新しい形なら書き込まない（内容も時刻も変えない）
+        let before = std::fs::metadata(&path)
+            .expect("io")
+            .modified()
+            .expect("io");
+        assert!(!refresh_script_at(&path, exe).expect("そのまま"));
+        assert_eq!(
+            std::fs::metadata(&path)
+                .expect("io")
+                .modified()
+                .expect("io"),
+            before
+        );
+        assert_eq!(std::fs::read_to_string(&path).expect("io"), new);
     }
 }
