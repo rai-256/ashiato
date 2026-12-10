@@ -325,7 +325,7 @@ function Entries({ view, scheme, future, feelings, markOfFeeling, setFeelingMark
     <>
       {main !== undefined && (
         <p data-testid="criteria" style={{ color: tone(c.muted), margin: "0 0 8px" }}>
-          {m.criteria(criteriaLabel(main))}
+          {m.criteria(main.radius_m, main.min_minutes)}
           {view.criteria.length > 1 && m.criteriaOthers(view.criteria.slice(1).map(criteriaLabel))}
         </p>
       )}

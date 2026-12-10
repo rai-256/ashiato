@@ -456,15 +456,16 @@ const ja = {
     failed: (why: string): string =>
       `1 日の並びの読み出しに失敗しました（${why}）。滞在や記録が無いのではありません。`,
     actionFailed: "操作に失敗しました。もう一度お試しください。",
-    criteria: (label: string): string => `この一覧は ${label} で作った`,
-    criteriaOthers: (labels: string[]): string => `（一部の滞在は ${labels.join("、")} で作った）`,
+    criteria: (radiusM: number, minMinutes: number): string =>
+      `滞在は、半径 ${radiusM} m の中に ${minMinutes} 分以上とどまった時間です`,
+    criteriaOthers: (labels: string[]): string => `（一部の滞在は ${labels.join("、")}）`,
     future: "まだ来ていない日です。",
     empty: "この日の滞在はありません。",
     listLabel: "1 日の並び",
     range: (start: string, end: string): string => `${start} – ${end}`,
     lengthAndRange: (long: string, range: string): string => `${long} ・ ${range}`,
     alsoRange: (range: string): string => ` ・ ${range}`,
-    rowCriteria: (label: string): string => `${label} で作った`,
+    rowCriteria: (label: string): string => label,
     erased: (range: string): string => `消した ${range}`,
     restore: "戻す",
     /** 本文ごと消した区間の行（ST23 / design D12）。戻す操作も本文ごと消す操作も持たない */
@@ -533,8 +534,8 @@ const ja = {
     /** 長さ（`3 時間 34 分` / `42 分`） */
     minutes: (m: number): string => `${m} 分`,
     hoursMinutes: (h: number, m: number): string => `${h} 時間 ${m} 分`,
-    /** 基準（`半径 100 m / 10 分`） */
-    criteriaLabel: (radiusM: number, minMinutes: number): string => `半径 ${radiusM} m / ${minMinutes} 分`,
+    /** 基準（`半径 100 m・10 分`） */
+    criteriaLabel: (radiusM: number, minMinutes: number): string => `半径 ${radiusM} m・${minMinutes} 分`,
     /** 日付（`2026 年 9 月 12 日`） */
     dateLabel: (y: number, mo: number, d: number): string => `${y} 年 ${mo} 月 ${d} 日`,
   },
