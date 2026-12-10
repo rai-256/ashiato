@@ -233,6 +233,7 @@ test.describe("判定を待っている間", () => {
   test("判定を待っている間は帯が出ない", async ({ page }) => {
     only([LOCATION]);
     await open(page, "/#/day/");
+    await expect(page.getByTestId("login")).toHaveCount(0);
     const body = await page.evaluate(async () => (await fetch("/api/outages")).json() as Promise<{ status: string }>);
     expect(body.status).toBe("warming_up");
     await expect(page.getByTestId("outage-band")).toHaveCount(0);
