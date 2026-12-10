@@ -104,6 +104,7 @@ test("CH31 録画: 画面をまたぐ枠を携帯と PC で順に見る", async 
 
     await test.step(`${viewportName} 8. 気分を書く画面と書きかけの確かめ`, async () => {
       await open(page, "#/feel/2026-10-08");
+      await waitForScreen(page, "feel-view");
       const valence = page.getByTestId("valence-1");
       if (await valence.count() === 0) {
         await page.screenshot({ fullPage: true });
@@ -124,6 +125,10 @@ test("CH31 録画: 画面をまたぐ枠を携帯と PC で順に見る", async 
       await page.getByTestId("feel-leave-stay").click();
       await expect(page).toHaveURL(/#\/feel\/2026-10-08$/);
       await expect(page.getByTestId("feel-note")).toHaveValue("まだ送っていない");
+      await page.getByTestId("feel-note").fill("");
+      await back.click();
+      await expect(page).toHaveURL(/#\/day\/2026-10-08$/);
+      await expect(page.getByTestId("day-view")).toBeVisible();
       await hold(page, 2);
     });
 
