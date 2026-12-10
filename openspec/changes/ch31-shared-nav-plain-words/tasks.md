@@ -87,7 +87,7 @@
 
 ## Task 5: 1 日の画面の基準の文を利用者の言葉にする
 
-- [ ] 5.1 `messages.ts` の `day.criteria`・`day.criteriaOthers`・`day.rowCriteria`・`day.criteriaLabel` を design D10 の形にする（一覧の上「滞在は、半径 R m の中に M 分以上とどまった時間です」、混ざる日はその後に「（一部の滞在は 半径 R2 m・M2 分）」、行「半径 R2 m・M2 分」）。出す場所と出す条件は変えない。
+- [x] 5.1 `messages.ts` の `day.criteria`・`day.criteriaOthers`・`day.rowCriteria`・`day.criteriaLabel` を design D10 の形にする（一覧の上「滞在は、半径 R m の中に M 分以上とどまった時間です」、混ざる日はその後に「（一部の滞在は 半径 R2 m・M2 分）」、行「半径 R2 m・M2 分」）。出す場所と出す条件は変えない。
   `web/src/__tests__/DayView.test.tsx` の Scenario: 基準を変えて作り直すと一覧の基準の表示が変わる・Scenario: 基準の違う滞在が混ざると行に基準が添えられる の文字の期待を直す。
   `web/e2e/ch31-day-criteria.spec.ts` を作り、同じ 2 本を本物のブラウザで確かめる（1 日の並びの応答を `page.route` で、基準が 半径 50 m / 10 分 だけの日と、100 m と 50 m が混ざる日に差し替える。混ざる日の一覧の上の文は specs の字面「滞在は、半径 100 m の中に 10 分以上とどまった時間です（一部の滞在は 半径 50 m・10 分）」で見る。「で作った」の文字が無いことも見る）。
   サーバの `crates/server/src/stay_tests.rs` の同名の Scenario は API の値を見ているので触らない。
