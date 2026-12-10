@@ -5,6 +5,7 @@ import { FOCUS_ATTR, useScheme } from "./scheme";
 import { linkStyle } from "./surface";
 import { font, SCHEMES, TYPE } from "./tokens";
 import "./site-nav.css";
+import { useLeave } from "./leave";
 
 type Destination = "day" | "coverage" | "master" | "settings";
 
@@ -33,6 +34,7 @@ export function SiteNav({ hash, today }: { hash: string; today: string }): React
   const c = SCHEMES[scheme];
   const m = msg("nav");
   const current = currentDestination(hash, today);
+  const { requestLeave } = useLeave();
 
   useEffect(() => {
     document.body.classList.add("site-nav-visible");
@@ -52,7 +54,10 @@ export function SiteNav({ hash, today }: { hash: string; today: string }): React
             {m[key]}
           </span>
         ) : (
-          <a key={key} href={href} data-testid={`to-${key}`} className="site-nav-link" {...{ [FOCUS_ATTR]: "" }} style={linkStyle(c)}>
+          <a key={key} href={href} data-testid={`to-${key}`} className="site-nav-link" {...{ [FOCUS_ATTR]: "" }} style={linkStyle(c)} onClick={(event) => {
+            event.preventDefault();
+            requestLeave(() => { window.location.hash = href; });
+          }}>
             {m[key]}
           </a>
         ),

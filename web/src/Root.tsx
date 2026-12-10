@@ -15,6 +15,7 @@ import { ApprovalBand } from "./ApprovalBand";
 import { UpdateBand } from "./UpdateBand";
 import { OutageBand } from "./OutageBand";
 import { SiteNav } from "./SiteNav";
+import { LeaveProvider } from "./leave";
 
 const m = msg("root");
 
@@ -36,6 +37,10 @@ function Bands(): React.ReactElement {
  * 解釈できないアドレスも今日の 1 日の画面。
  */
 export function Root(): React.ReactElement {
+  return <LeaveProvider><RootContent /></LeaveProvider>;
+}
+
+function RootContent(): React.ReactElement {
   const [hash, setHash] = useState(() => window.location.hash);
   const scheme = useScheme();
   const c = SCHEMES[scheme];

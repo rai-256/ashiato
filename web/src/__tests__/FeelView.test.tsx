@@ -199,6 +199,25 @@ describe("押した瞬間に保存する", () => {
   });
 });
 
+describe("離れる前の確認", () => {
+  // Scenario: 快–不快を押す前に書いたひとことがあると、移る前に確かめる
+  it("快–不快を押す前のひとことがあると、戻る前に画面内の確認を出す", async () => {
+    await open();
+    typeNote("まだ送っていない");
+    fireEvent.click(screen.getByRole("link", { name: /一覧へ戻る/ }));
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    expect(screen.getByText("送っていない入力があります。移ると、この画面から消えます。捨てて移りますか")).toBeTruthy();
+  });
+
+  // Scenario: 送っていない入力が無ければ、すぐ移る
+  it("送っていない入力が無ければ、確認を出さずに移る", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("link", { name: /一覧へ戻る/ }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(window.location.hash).toBe("#/day/2026-10-08");
+  });
+});
+
 describe("5 つのボタン・ひとこと・元気さ", () => {
   // Scenario: 快不快のボタンは数値と言葉を持つ
   it("5 つのボタンが -2・-1・0・+1・+2 の数値と言葉を持つ", async () => {

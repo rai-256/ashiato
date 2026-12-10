@@ -3,10 +3,12 @@ import { bannerItems, isUpdateStatus, type UpdateStatus } from "./update";
 import { msg } from "./messages";
 import { useScheme } from "./scheme";
 import { font, SCHEMES, SPACE, tone, TYPE } from "./tokens";
+import { useLeave } from "./leave";
 
 export function UpdateBand(): React.ReactElement | null {
   const scheme = useScheme();
   const c = SCHEMES[scheme];
+  const { requestLeave } = useLeave();
   const m = msg("settings").update;
   const [status, setStatus] = useState<UpdateStatus | null>(null);
   const [procedure, setProcedure] = useState(false);
@@ -33,7 +35,7 @@ export function UpdateBand(): React.ReactElement | null {
       <p style={{ margin: "0 0 4px" }}>{status.latest}</p>
       <ol style={{ margin: "0 0 4px", paddingLeft: 22 }}>{m.procedureSteps.map((step) => <li key={step}>{step}</li>)}</ol>
       <p style={{ margin: "0 0 4px" }}>{m.rollbackNote}</p>
-      <a href={`https://github.com/rai-256/ashiato/releases/tag/${release}`} target="_blank" rel="noreferrer">{m.releaseLink(status.latest!)}</a>
+      <a href={`https://github.com/rai-256/ashiato/releases/tag/${release}`} target="_blank" rel="noreferrer" onClick={(event) => { event.preventDefault(); requestLeave(() => { window.location.href = event.currentTarget.href; }); }}>{m.releaseLink(status.latest!)}</a>
     </section>}
   </div>;
 }

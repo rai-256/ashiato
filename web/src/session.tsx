@@ -4,6 +4,7 @@ import { msg } from "./messages";
 import { FOCUS_ATTR, useFocusRule, useScheme } from "./scheme";
 import { inputStyle, primaryStyle } from "./surface";
 import { font, MIN_TARGET_PX, SCHEMES, TYPE, tone, type SchemeColors } from "./tokens";
+import { useLeave } from "./leave";
 
 const m = msg("session");
 
@@ -39,6 +40,7 @@ function watchUnauthorized(onUnauthorized: () => void): () => void {
 export function Gate({ children }: { children: React.ReactNode }): React.ReactElement {
   const [state, setState] = useState<State>("checking");
   const [logoutFailed, setLogoutFailed] = useState(false);
+  const { requestLeave } = useLeave();
   const c = SCHEMES[useScheme()];
   const ground = groundStyle(c);
 
@@ -73,13 +75,13 @@ export function Gate({ children }: { children: React.ReactNode }): React.ReactEl
             borderRadius: 4,
             cursor: "pointer",
           }}
-          onClick={() => {
+          onClick={() => requestLeave(() => {
             // 失敗（届かない・5xx）をログアウトしたように見せない —— 印はまだ生きている
             setLogoutFailed(false);
             fetch("/api/session", { method: "DELETE" })
               .then((res) => (res.ok ? setState("out") : setLogoutFailed(true)))
               .catch(() => setLogoutFailed(true));
-          }}
+          })}
         >
           {m.logout}
         </button>
