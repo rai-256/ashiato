@@ -20,7 +20,8 @@
 ## Task 1: 共通の行き先の並びを作り、どの画面にも同じ位置に置く
 
 - [ ] 1.1 `web/src/SiteNav.tsx` を作り、`Root.tsx` が上の帯（`Bands`）のすぐ後・各画面の前に描く（design D1）。中身は「今日」（`#/day/`）・「稼働状況」（`#/coverage`）・「マスタ管理」（`#/master`）・「設定」（`#/settings`）をこの順で 1 行。
-  今いる画面は `Root` がアドレスから決めて渡し（design D3 の表。気分を書く画面と暦に無い日付ではどれでもない —— D4）、`<span aria-current="page">` に太字（600）と下線で出す。リンクは 24×24 px 以上・フォーカスの輪郭（`FOCUS_ATTR`）・360 px で 1 行・行の高さ 48 px 以下（design D2）。
+  今いる画面は `Root` がアドレスから決めて渡し（design D3 の表。気分を書く画面と暦に無い日付ではどれでもない —— D4）、`<span aria-current="page">` に太字（600）と下線で出す。リンクは 24×24 px 以上・フォーカスの輪郭（`FOCUS_ATTR`）・360 px で 1 行・高さ 48 px 以下（design D2）。
+  幅 768 px 未満では `@media (max-width: 767.98px)` で並びを画面の下端に固定し（リンクの高さ 44 px・4 つで幅を等分）、`body` に並びの高さぶんの `padding-bottom` と `scroll-padding-bottom` を置く（design D15。DOM の順は帯の後のまま）。
   `DayView.tsx`・`App.tsx`・`MasterView.tsx`・`SettingsView.tsx` の自前の行き先と、`Root.tsx` の暦に無い日付の画面の「今日へ」のリンクを外し、`App.tsx` の「設定への入口（仮 —— 入口を決め直すのは ST25）」のコメントを入口ごと消す。`Root.tsx` の「入口を決め直すのは ST25」のコメントも今の形に直す。`messages.ts` の使わなくなった鍵（`coverage.toDay` など）を消し、並びの文言を `nav` の鍵に置く。
   今いる画面の決め方を `web/src/__tests__/site-nav.test.tsx` で表のとおりに確かめ（今日の日付は `todayInTz` を固定して渡す）、外した行き先を見ていた `app.test.tsx`・`st25-routes.test.tsx`・`DayView.test.tsx`・`master-view.test.tsx`・`SettingsView.test.tsx` を並びの行き先に合わせて直す。
   検証: `bash -c 'cd web && npx tsc --noEmit && npx vitest run'` rc=0
@@ -28,14 +29,18 @@
   絞った検証: `bash -c 'cd web && npx vitest run src/__tests__/site-nav.test.tsx src/__tests__/st25-routes.test.tsx src/__tests__/app.test.tsx'` rc=0
 - [ ] 1.2 `web/e2e/ch31-nav.spec.ts` を作る。並びの Scenario を本物のブラウザで確かめる（どの画面も、ログインした状態で `#/day/`・`#/day/2026-09-12`・`#/day/2026-13-45`・`#/coverage`・`#/master`・`#/master/places`・`#/settings`・`#/settings/satellites`・`#/feel`・暦に無い日付の `#/feel/…` を開く）:
   Scenario: どの画面にも同じ 4 つの行き先が同じ順で並ぶ（並びの外に `href` がちょうど `#/day/`・`#/coverage`・`#/master`・`#/settings` のリンクが無いことも見る。上の帯のリンク・前後の日・日付つきのリンクは数えない）・
-  Scenario: 並びは帯の下・見出しの上の同じ位置にある（360 と 1,280 の両方。`boundingBox` の上端の大小と、並びの左端の x が画面の間で同じ。見出しの無い画面は本体の最初の要素と比べる）・
+  Scenario: PC の幅では、並びは帯の下・見出しの上の同じ位置にある（1,280。`boundingBox` の上端の大小と、並びの左端の x が画面の間で同じ。見出しの無い画面は本体の最初の要素と比べる）・
+  Scenario: 携帯の幅では、並びは画面の下に固定され、スクロールしても動かない（360 × 640。頁の最後までスクロールする前と後で、並びの下端が画面の下端から 1 px 以内・左端 0・幅が画面の幅・リンクの高さ 44 以上・4 つのリンクの幅の差 1 px 以内）・
+  Scenario: 並びの位置は幅 768 px を境に切り替わる（稼働状況を 767 × 640 と 768 × 640 で開き、頁の最後までスクロールする前と後で並びの下端を測る。767 は前後とも画面の下端から 1 px 以内、768 はスクロールの前に帯の下・見出しの上で、後には下端に無い）・
+  Scenario: Tab の順は、どの幅でも帯・並び・本文（360 と 1,280 で 1 日の画面の先頭から Tab を押し、`document.activeElement` の順を見る）・
+  Scenario: 携帯の幅で、下の並びは中身を隠さない（360 × 640。頁の最後までスクロールして本文の最後の要素の下端 < 並びの上端。設定の画面では本文の最後のフォーカスできる要素まで Tab で移り、その中心で `document.elementFromPoint` がその要素自身かその子孫を返す。気分を書く画面では、ひとことの欄・送り直しのボタン（送りを `page.route` で落として送り直しを待たせる）・離れる前の確かめの 2 つのボタンへ Tab でフォーカスを移し、それぞれの中心で `document.elementFromPoint` がその要素自身かその子孫を返す）・
   Scenario: 並びのリンクは 24 px を下回らず、横に揺れない（輪郭は既存の `FOCUS_ATTR` の e2e と同じ測り方）・Scenario: 並びから各画面へ移れる・Scenario: ログインしていない画面には並びが無い・
   Scenario: 今いる画面はリンクでなく、太字と下線で出る・Scenario: 過去の日を見ているときは「今日」で今日へ戻れる・Scenario: 場所のタブと衛星の節でも今いる画面が分かる・Scenario: 暦に無い日付と気分を書く画面では 4 つともリンク・
   Scenario: 稼働状況から 1 日の画面へ移れる・Scenario: 1 日の画面から設定へ移れる・Scenario: 共通の行き先の並びの行は 48 px を超えない（360 と 1,280 の両方で、並びの `boundingBox` の高さが 48 以下で、4 つのリンクの上端の差が 2 px 以内 = 1 行）。
   `web/e2e/day-timeline.spec.ts` の Scenario: 1 日の画面から稼働状況へ移れる・Scenario: 1 日の画面からマスタ管理へ移れる・Scenario: 開く操作と行き先は 24 px を下回らない は、並びの中のリンクを指すように直す（照らす先だけを直し、測る値は変えない）。
   検証: `scripts/quiet-run e2e -- bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cd web && npm run test:e2e -- ch31-nav.spec.ts day-timeline.spec.ts surface.spec.ts st38-approvals.spec.ts st59-change-secrets.spec.ts'` rc=0
   絞った検証: `scripts/quiet-run e2e -- bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cd web && npm run test:e2e -- ch31-nav.spec.ts'` rc=0
-  検証: `bash -c 'for s in "どの画面にも同じ 4 つの行き先が同じ順で並ぶ" "並びは帯の下・見出しの上の同じ位置にある" "並びのリンクは 24 px を下回らず、横に揺れない" "並びから各画面へ移れる" "ログインしていない画面には並びが無い" "今いる画面はリンクでなく、太字と下線で出る" "過去の日を見ているときは「今日」で今日へ戻れる" "場所のタブと衛星の節でも今いる画面が分かる" "暦に無い日付と気分を書く画面では 4 つともリンク" "稼働状況から 1 日の画面へ移れる" "1 日の画面から設定へ移れる" "共通の行き先の並びの行は 48 px を超えない"; do grep -qF "// Scenario: $s" web/e2e/ch31-nav.spec.ts || { echo "無い: $s"; exit 1; }; done'` rc=0
+  検証: `bash -c 'for s in "どの画面にも同じ 4 つの行き先が同じ順で並ぶ" "PC の幅では、並びは帯の下・見出しの上の同じ位置にある" "携帯の幅では、並びは画面の下に固定され、スクロールしても動かない" "並びの位置は幅 768 px を境に切り替わる" "携帯の幅で、下の並びは中身を隠さない" "Tab の順は、どの幅でも帯・並び・本文" "並びのリンクは 24 px を下回らず、横に揺れない" "並びから各画面へ移れる" "ログインしていない画面には並びが無い" "今いる画面はリンクでなく、太字と下線で出る" "過去の日を見ているときは「今日」で今日へ戻れる" "場所のタブと衛星の節でも今いる画面が分かる" "暦に無い日付と気分を書く画面では 4 つともリンク" "稼働状況から 1 日の画面へ移れる" "1 日の画面から設定へ移れる" "共通の行き先の並びの行は 48 px を超えない"; do grep -qF "// Scenario: $s" web/e2e/ch31-nav.spec.ts || { echo "無い: $s"; exit 1; }; done'` rc=0
 
 ## Task 2: 気分を書く画面の戻る道と、離れる前の確かめ
 
@@ -58,8 +63,8 @@
 
 - [ ] 3.1 `AchievementPanel.tsx` と `messages.ts` の `achievement` を直す: 見出し「ソース」「動いていた日」「対象の日」「必要な日（95 %）」、必要な日は API の `threshold` を `Math.ceil` で切り上げた整数（design D7。対象の日から計算し直さない）、収集を開始していないソースは「未開始」、開始していて対象の日が 0 のソースは「—」、
   合否の文「5 本すべてが対象の日の 95 % 以上」「対象の日の 95 % に届かないソースがある」、読み上げの名前「収集が動いていた日数」。`web/src/__tests__/achievement-panel.test.tsx` の文字の期待を直し、切り上げ（線 90.25 → 91、線 19 → 19）と「—」の場合を足す。
-  ひとスクロールの勘定の試験（`one-scroll.test.tsx`・`archive-one-scroll.test.tsx`）は `App` だけを描いて数える形のまま通ることを確かめる（並びは `Root` にあるので勘定の外。design D1）。勘定の試験の頭の説明に「並びの行の高さ（上限 48 px）は除く。jsdom では並びを描かないので、除いた後の値をそのまま数えている」を 1 行足す。
-  `web/e2e/archive-layout.spec.ts` の 800 px の試験は頁の上端から測っているので、並びの行の高さ（`min(実寸, 48)`）を引いて測るように直す（`test.fail` は外さない。design D1）。
+  ひとスクロールの勘定の試験（`one-scroll.test.tsx`・`archive-one-scroll.test.tsx`）は `App` だけを描いて数える形のまま通ることを確かめる（並びは `Root` にあるので勘定の外。design D1）。勘定の試験の頭の説明に「幅 360 では並びは画面の下に固定されて中身を押し下げないので、並びのぶんは何も引かない（並びが覆う下 48 px までは予算から差し引かない）。jsdom では並びを描かないので、そのまま数えている」を 1 行足す。
+  `web/e2e/archive-layout.spec.ts` の 800 px の試験（幅 360）は、並びが`position: fixed` で通常のフローから外れて中身を押し下げないので、測り方を変えない（`test.fail` も外さない。design D1）。
   検証: `bash -c 'cd web && npx tsc --noEmit && npx vitest run'` rc=0
   絞った検証: `bash -c 'cd web && npx vitest run src/__tests__/achievement-panel.test.tsx src/__tests__/one-scroll.test.tsx src/__tests__/archive-one-scroll.test.tsx'` rc=0
 - [ ] 3.2 `web/e2e/ch31-coverage-words.spec.ts` を作る（達成の値は `page.route` で `/api/coverage/achievement` を差し替える。前例 `archive-layout.spec.ts` の `page.route`）:
@@ -117,7 +122,7 @@
 ## Task 8: `docs/ui-direction.md` に「画面をまたぐ枠」の節を足し、録画のシナリオを置く
 
 - [ ] 8.1 `docs/ui-direction.md` の末尾に節「## ★ 2026-12-05 画面をまたぐ枠（CH31）」を足す（design D13）。頭に「この節は、2026-10-12 の逐語のうち導線の置き場を、2026-12-05 の本人の依頼（CH31）で置き換える。骨格と表面は変えない」と書き、
-  共通の行き先の並び（中身・順・位置・今いる画面の示し方）・戻り方（気分を書く画面の「一覧へ戻る」と書きかけの確かめ）・画面に出してよい言葉の規則（D11 の 5 つと例外）を短く書く。既存の節の文（2026-10-12 の prompt 出力の逐語を含む）は 1 文字も変えない。
+  共通の行き先の並び（中身・順・位置 —— 携帯の幅（768 px 未満）では画面の下に固定、PC の幅では帯の下・見出しの上 —— ・今いる画面の示し方）・戻り方（気分を書く画面の「一覧へ戻る」と書きかけの確かめ）・画面に出してよい言葉の規則（D11 の 5 つと例外）を短く書く。既存の節の文（2026-10-12 の prompt 出力の逐語を含む）は 1 文字も変えない。
   検証: `bash -c 'grep -qF "## ★ 2026-12-05 画面をまたぐ枠（CH31）" docs/ui-direction.md && base=$(git merge-base origin/main HEAD) && git diff "$base" -- docs/ui-direction.md | grep -E "^-[^-]" | wc -l | grep -qx 0'` rc=0
 - [ ] 8.2 確認バッチで前後の画面を見せる録画のシナリオを置く: `tools/recording/scenarios.d/<YYYYMMDDHHMM>_ch31.json`（`id: CH31-screens`・`story: CH31`）と `tools/recording/ch31/ch31-screens.rec.ts`。
   中身は、ログイン画面 → 1 日の画面 → 稼働状況 → マスタ管理の 2 つのタブ → 設定 → 気分を書く画面を、360 × 640 と 1,280 × 800 の両方で順に開いて各画面で `page.screenshot` を残し、並びの「今日」で戻る・気分を書く画面の「一覧へ戻る」・書きかけの確かめを 1 回ずつ操作する。

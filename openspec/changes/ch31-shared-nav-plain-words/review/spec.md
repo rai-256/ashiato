@@ -178,3 +178,201 @@ MODIFIED にしていない正典の Scenario が、この change が変える�
 - 提案: 要素は「リンク」（例:「並びのリンクを 24×24 CSS px 以上に」「「← M 月 D 日の一覧へ戻る」のリンク」）、先の画面は「行き先」と書き分ける。重大度は低
 - 処置: fixed proposal.md —— specs と proposal で、押す要素は「リンク」、先の画面は「行き先」と書き分け、「戻る道」「設定への道」を「戻るリンク」「設定へのリンク」に直した（依頼の逐語の引用は残す）
 
+
+---
+
+# 第 1 回の答え（Q1）を写した版の確かめ（spec --answers Q1・2026-12-10）
+
+対象: 直前の commit（`492536cc0`）からの作業ツリーの差分（`git diff HEAD -- openspec/changes/ch31-shared-nav-plain-words`）。
+本人の答えは `deep-answers-1.txt` の Q1 と補足 4 行（逐語）。推奨と違うのは並びの置き場所（携帯の幅は画面の下に固定、PC の幅は上の行）だけ。
+
+## 機械の検査（先に写す）
+
+| コマンド | 結果 |
+|---|---|
+| `openspec validate ch31-shared-nav-plain-words --strict` | `Change 'ch31-shared-nav-plain-words' is valid` |
+| `python3 scripts/check_chain.py .` | `chain: OK (0 件 / 未回収 0 件 / warn 1 件)`（warn は FR-109。この change と関係なし。change なので観点 8 は無い） |
+| `python3 scripts/check_scenarios.py . ch31-shared-nav-plain-words` | `FAIL (担保なし 39 件 / 名無しの確認待ち 0 件)`。39 件の名前を `tasks.md` の `Scenario: <名前>` と照らすと **39/39 がどこかの Task に割り当て済み**（新しい 3 本「携帯の幅では、並びは画面の下に固定され、スクロールしても動かない」「並びの位置は幅 768 px を境に切り替わる」「携帯の幅で、下の並びは中身を隠さない」と、名前を変えた「PC の幅では、並びは帯の下・見出しの上の同じ位置にある」は Task 1.2 の本文と grep の検証の両方にある）。指摘にしない |
+| `python3 scripts/review_triage.py . ch31-shared-nav-plain-words` | `triage: OK`（指摘 33 件 / 仮決め 0 件 / 要件へ戻すもの 0 件） |
+| `python3 scripts/spec_overlap.py candidates . ch31-shared-nav-plain-words` | `[]`（0 件） |
+| `python3 scripts/wording.py <change>/specs/*/spec.md <change>/design.md` | 「合言葉」3 件・「断り」2 件。どれも今回の差分の外（前のレビューで扱い済み）。網に掛からない言い換えは R24 |
+| `python3 scripts/deep_draft.py status <change>` | `state: diverged`・`diverged: ["Q1"]`・`visual: ["Q1"]`（写し終えた印は `review/answers.md` が置く） |
+
+## 観点 6: 答えが写ったか（Q1）
+
+確かめた範囲: 補足 4 行のそれぞれと、deep.md Q1 の「仕様に効くこと」の 4 項目を、specs・design・tasks・proposal で 1 つずつ照らした。
+
+- 置き場所（携帯は下に固定・PC は上の行）: browsing-views/spec.md:6（幅 768 未満は下端に固定、以上は帯の下・見出しの上）、Scenario :23・:28・:33、★ の文 :166、proposal.md:15、tasks 1.1（`@media`）・1.2（e2e の 4 本と grep の検証）・8.1（ui-direction の節）。写っている
+- 今いる画面の示し方（推奨のまま）・気分を書く画面の戻り方（推奨のまま）・ログイン画面（推奨のまま）: 差分で触っていない（browsing-views の「今いる画面は…」・ログイン画面の Requirement、subjective-log は無変更）。推奨のまま残っている
+- 下の並びが本文の最後の行・送るボタンを隠さない: browsing-views/spec.md:7 と Scenario :38、tasks 1.2（`elementFromPoint`）。写っている
+- 予算から除く高さ（携帯では下の固定の並び）: collection-coverage/spec.md:30・:48 と Scenario 3 本、tasks 3.1。写っているが、言い方が 2 通りに読める（R17）・引用の出所が違う（R18）
+- 本人が選んだ proto の形（`docs/briefs/CH31-proto.html:70-71`: 下のバーは `left:0;right:0;bottom:0`、リンクは `min-height:44px; flex:1`）: 左端 0・画面の幅・リンク 44 px・4 つで等分として browsing-views/spec.md:10・:31 に写っている
+
+答え以外の変更（答えに無く、AI が決めた値・仕組み）は 3 つで、どれも（仮）の決定の中身として design に書かれている:
+境の幅 768 CSS px（D15（仮）。spec :6・Scenario :33・tasks 1.1 / 1.2）、下の並びにも高さ 48 px の上限を掛けてリンク 44 px と組み合わせること（D2（仮）。spec :11・Scenario :48）、
+中身を隠さないための頁の下の余白と `scroll-padding-bottom`（D15（仮）。tasks 1.1）。
+DOM の順（帯 → 並び → 本文）は合意の版から変えていない（D1 は「置いたまま」と書くだけ）ので、答え以外の変更に数えない（ただし R23）。
+勘定の扱い（下の並びは中身を押し下げず、覆うぶんを予算から差し引かない）は、Q1 の context（「携帯の下に固定する形は…画面の下 44 px を常に使う」「上の行に置くと格子がさらに 1 行ぶん下がる」）を本人が読んで選んだ帰結で、答えの写しに数えた。
+premises.md の 1 行と Risks の 3 行は digest の外か説明だけで、振る舞いを変えない。
+
+## R17. 稼働状況の勘定で、同じ並びに「除いて数える」と「差し引かない」が掛かり、Scenario の「覆う高さを除いて数えると」が 640 と 688 の 2 通りに読める
+- 成果物: openspec/changes/ch31-shared-nav-plain-words/specs/collection-coverage/spec.md
+- 根拠: collection-coverage/spec.md:30（「共通の行き先の並びの高さ（48 CSS px を上限として）を除いて数える」の直後に「その覆う高さを予算から差し引かない（中身の位置は…画面の上端から数える）」）/ :167・:172・:177（THEN「画面の下に固定した共通の行き先の並びが覆う高さを除いて数えると（中身の位置は画面の上端から測る）」）。「除いて数える」を合意の版と同じく「中身の位置から並びの高さを引く」と読むと、幅 360 では並びが中身を押し下げないので、2 ソースの下端は 640 + 48 = 688 まで通る。design D1（design.md:34）と tasks 3.1（tasks.md:66。`archive-layout.spec.ts` の測り方を変えない）は「頁の上端からの位置をそのまま 640 / 800 / 1,280 と比べる」方で、こちらが Q1 の context と合う。Scenario の文だけでは、試験を書く者がどちらで測るかを決められない
+- kind: technical
+- 提案: 幅 360 の THEN を数で書く（例:「2 本目の Must のソースの直近 4 週の下端の、頁の上端からの位置（箱の高さを除き、並びのぶんは引かない）が 640 CSS px 以下」）。Requirement の :30 は「幅 360 では並びは中身を押し下げないので、並びのぶんは何も除かない」と言い切り、「除いて数える」は PC の幅の文だけに残す
+- 処置: fixed specs/collection-coverage/spec.md —— Requirement を 2 文に分け、幅 360 では並びのぶんを位置から何も引かず、覆うぶんも予算から差し引かないと言い切った。勘定の Scenario 3 本の THEN を「頁の上端からの位置から箱の高さを引くと…640 / 1,280 CSS px 以下」の数で書き直した。design D1 も同じ測り方を書いた
+
+## R18. 「本人の答えの補足『予算から除く高さ（携帯では下の固定の並び）』」は本人の逐語ではない
+- 成果物: openspec/changes/ch31-shared-nav-plain-words/specs/collection-coverage/spec.md
+- 根拠: deep-answers-1.txt:3-6（補足は 4 行で、置き場所・今いる画面・戻り方・ログイン画面だけ。予算の語は無い）/ deep.md:16（この句は「仕様に効くこと（次の `spec --answers Q1` で直す）」の項目で、記録の席が書いた要約）/ 引いている箇所: collection-coverage/spec.md:48、design.md:34。正典に入る注記が、本人の決めていない言い方を本人の言葉として残す。中身（覆うぶんを差し引かない）は Q1 の context を本人が読んで選んだ帰結として説明できるので、出所の書き方の誤り
+- kind: technical
+- 提案: 出所を「深掘り Q1 の本人の答え（携帯は下に固定）と、Q1 の context『携帯の下に固定する形は…画面の下 44 px を常に使う』」に直す。「本人の答えの補足」の引用符を外す
+- 処置: fixed specs/collection-coverage/spec.md —— 注記と design D1 の出所を「深掘り Q1 の本人の答え（携帯は下に固定）と、本人が読んだ Q1 の context『画面の下 44 px を常に使う』」に直し、「本人の答えの補足」の引用を外した
+
+## R19. Requirement の本文だけが言っていて、Scenario が無い主張が 3 つある
+- 成果物: openspec/changes/ch31-shared-nav-plain-words/specs/browsing-views/spec.md, openspec/changes/ch31-shared-nav-plain-words/specs/collection-coverage/spec.md
+- 根拠: (1) collection-coverage/spec.md:30「PC の幅では並びは見出しの上の行にあり、その行の高さを除く」—— 勘定の Scenario（:164-187）はどれも 360 × 640 で、PC の幅の勘定を測るものが無い / (2) browsing-views/spec.md:10「4 つで幅を等分する」—— Scenario :31 は高さ 44 と並び全体の幅だけを見て、リンクごとの幅を見ない / (3) browsing-views/spec.md:7「キーボードでフォーカスを移した要素…が並びの下に隠れない」は全画面に掛かるが、Scenario :38 がフォーカスで測るのは気分を書く画面の 4 つの要素だけ（他の画面は最後の要素の下端だけ）。`scroll-padding-bottom` がフォーカスの移動で効くかはブラウザに依る（design D15 は仕組みを書くだけで確かめていない）
+- kind: technical
+- 提案: (1) は PC の幅の勘定を決まりにしないなら文を消す（予算の基準は 360 × 640 だけ）。(2) は Scenario :31 の THEN に「4 つのリンクの幅の差は 1 CSS px 以内」を足すか、本文から「等分」を外す。(3) は Scenario :38 の WHEN に「設定の画面で最後のボタンまで Tab で移る」など 1 画面を足すか、本文を気分を書く画面の 4 つに絞る
+- 処置: fixed specs/browsing-views/spec.md —— (1) PC の幅の勘定の文は消した（予算の基準は 360 × 640 だけ）。(2) 「4 つのリンクの幅の差は 1 CSS px 以内」を本文と Scenario「携帯の幅では、並びは画面の下に固定され…」の THEN に足した。(3) Scenario「携帯の幅で、下の並びは中身を隠さない」の WHEN に、設定の画面で本文の最後のフォーカスできる要素まで Tab で移ることを足した。tasks 1.2 に同じ測り方を写した
+
+## R20. design D2 の下の並びの組み立て（リンク 44 px＋上下 2 px の余白＋上の境界線）は 49 px で、自分の上限 48 px を超える
+- 成果物: openspec/changes/ch31-shared-nav-plain-words/design.md
+- 根拠: design.md:40（「リンクの高さ 44 px…と上下 2 px の余白と上の境界線で、どちらも 48 px に収める」—— 44 + 2 + 2 + 境界線 1 = 49）/ browsing-views/spec.md:10（リンクの高さ 44 以上）と :11（並びの高さ 48 以下）/ 本人が選んだ proto は `docs/briefs/CH31-proto.html:70-71`（`padding:4px 6px`・`border-top:1px`・`min-height:44px` で 53 px）。spec の 2 つの値は余白と境界線を合わせて 4 px 以下にすれば両立するが、D2 の書いた組み立てでは 1.1 の実装が Scenario :48 で落ちる
+- kind: technical
+- 提案: D2 を「上下の余白を合わせて 4 px 以下、境界線は余白の内側（または `box-shadow`）」に直すか、反転条件に沿って下の並びの上限を見直す。proto の 53 px との差（本人が見た形より余白が狭い）も D2 に 1 行書く
+- 処置: fixed D2 仮 —— 下の並びはリンク 44 px と、境界線を含めた上下の余白を合わせて 4 px 以下にして 48 px に収めると直し、proto の 53 px から余白を 5 px 詰めることを書いた
+
+## R21. 「並びの位置は幅 768 px を境に切り替わる」の THEN が、「画面の下に固定され」を何で測るかを書いていない
+- 成果物: openspec/changes/ch31-shared-nav-plain-words/specs/browsing-views/spec.md
+- 根拠: browsing-views/spec.md:35-36（WHEN に高さが無く、THEN は「767 では並びが画面の下に固定され、768 では並びが帯の下・見出しの上にある」）/ tasks.md:34（「稼働状況を 767 と 768 で開く」だけで測る値が無い）。同じ節の :31 は「下端が画面の下端から 1 CSS px 以内（スクロールの前と後）」と測り方を持つ
+- kind: technical
+- 提案: THEN を「767 × 640 では :31 と同じ測り方（スクロールの前と後で下端が画面の下端から 1 px 以内）を満たし、768 × 640 では :26 と同じ上下の関係を満たす」と書き、tasks 1.2 の括弧に同じ測り方を写す
+- 処置: fixed specs/browsing-views/spec.md —— WHEN を 767 × 640・768 × 640 にして頁の最後までスクロールさせ、THEN を下端の位置（767 は前後とも画面の下端から 1 px 以内、768 はスクロールの前に帯の下・見出しの上で、後には下端に無い）で書いた。tasks 1.2 に同じ測り方を写した
+
+## R22. GO 資料（`go.json`）が、置き場所の古い文と、名前を変えた Scenario を指したまま
+- 成果物: openspec/changes/ch31-shared-nav-plain-words/go.json
+- 根拠: go.json `.features[0].points[0]`（「ログアウトの行と帯の下・見出しの上に 4 つの行き先を 1 行で並べる。携帯の幅でも PC の幅でも同じ位置」、refs の Scenario「並びは帯の下・見出しの上の同じ位置にある」は spec から消えた。いまは「PC の幅では、…」）/ `.features[3].points[2]`・`.impact.findings[0]`（IMP-01「実際の画面では格子が最大 48 px 下がる」・derived「並びは見出しの上に 1 行足すので…（Q1 の推奨の置き場所から）」）/ `.impact.scope.residual[2]` / `.model`。deep.md:16 が「GO 資料の IMP-01 の前提が携帯では変わる」と書いたが、差分に go.json が無い。go.json は digest の対象（scripts/agreement.py:50）で、確認バッチと PR の説明に古い置き場所が出る。携帯の幅では代わりに「画面の下 48 px を並びが常に覆う」（design.md Risks）が帰結になる
+- kind: technical
+- 提案: go.json の上の 4 か所を Q1 の答えに合わせて直し、IMP-01 を「携帯の幅では下 48 px を並びが覆う／PC の幅では 1 行下がる」に書き直す（refs は Q1・D2・D15 のまま）。proto.html（GO view）の並びの位置も同じに揃える
+- 処置: fixed go.json —— 並びの点（nav.1）・稼働状況の注意（cov.3）・IMP-01（題・本文・導き・選択肢・確かめ方。重大度は medium のまま）・残るリスク・mixed の can / cannot・D5 の affects・R5 の決まり・全体の説明・図の文を Q1 の答え（携帯は下に固定・PC は上の行）に直し、消えた Scenario 名を新しい名前に置き換えた。proto.html の GO view を携帯は下の並びで描くようにし、新しい Scenario を状態の目録に置いた。`go_brief.py check` に残る FAIL は since_last が無いことだけで、HEAD でも同じ（合意の後の reading の段が書くもの）
+
+## 観点 3: 置き場の誤り
+
+## R23. キーボードと読み上げの順（帯 → 並び → 本文）が design D1 にだけあり、携帯の幅では見た目の順（並びが最後）と食い違う
+- 成果物: openspec/changes/ch31-shared-nav-plain-words/design.md
+- 根拠: design.md:32（「DOM の上では帯のすぐ後に置いたまま（読み上げとキーボードの順は幅に依らず「帯 → 並び → 本文」）、携帯の幅では…画面の下端に置く」）/ browsing-views/spec.md の並びの Requirement（:3-12）と Scenario に順の言及が無い。幅 768 未満では、Tab の最初の 4 回が画面の下端のリンクへ飛んでから本文の上へ戻る。観測できる振る舞いで、`openspec archive` は design を正典へ写さない
+- kind: technical
+- 提案: browsing-views の並びの Requirement に順を 1 文で書き（「どの幅でも、Tab の順は帯・並び・本文」）、Scenario を 1 本（360 × 640 で帯の後の Tab が並びの「今日」に止まる）足す。見た目の順に合わせる（並びを本文の後にする）方を採るなら D1 を直す
+- 処置: fixed D15 仮 —— Tab と読み上げの順は幅に依らず「帯 → 並び → 本文」とする文を browsing-views の並びの Requirement に足し、Scenario「Tab の順は、どの幅でも帯・並び・本文」と tasks 1.2 の検証を置いた。理由と反転条件（携帯で順が見た目と違って迷うなら、携帯の幅だけ本文の後に回す）は D15 に書いた
+
+## 観点 8: 文
+
+## R24. 「流れの外」は CSS の通常フロー（normal flow）の言い換え
+- 成果物: openspec/changes/ch31-shared-nav-plain-words/design.md
+- 根拠: design.md:36（「並びが流れの外にあるので測り方を変えない」）/ tasks.md:66（「画面の下に固定されて流れの外にあるので」）。`wording.py` の網には掛からない
+- kind: technical
+- 提案: 「`position: fixed` で通常のフローから外れ、中身を押し下げないので」と書く。重大度は低
+- 処置: fixed design.md —— design D1 と tasks 3.1 の「流れの外」を「`position: fixed` で通常のフローから外れて中身を押し下げない」に直した
+
+## 観点 7: 走っている change との前提関係
+
+観点 7: 該当なし（spec_overlap.py candidates が 0 件）
+
+## 観点 9: 人間向けの説明
+
+観点 9: 該当なし（確かめた範囲: `openspec/changes/ch31-shared-nav-plain-words/explain.md` が無い）
+
+## 観点 1・2・4・5 の残り
+
+- 観点 1: 該当なし（確かめた範囲: Q1 の答えの 4 行と、Q1 の数値 —— 境 768・下端 1 px・リンク 44 px・並び 48 px —— が Scenario にあること。要件へ戻すものは deep.md の「なし」のまま）
+- 観点 2: R17・R19・R21 のほかは該当なし（確かめた範囲: 差分で足した・直した Scenario 7 本）
+- 観点 4: 該当なし（確かめた範囲: 差分の tasks 1.1・1.2・3.1・8.1。どれもコマンドと rc=0 の終了条件を持ち、1.2 の grep の検証に新しい Scenario 名が 4 本とも入っている。ソフトウェアキーボードの重なりは premises.md の「確かめていない」に置かれ、spec の Scenario には載っていない）
+- 観点 5: 該当なし（確かめた範囲: docs/changes/CH31.md:19 は Q1 の答え（携帯は下に固定・PC は上の行）と同じ、:63 の完了の判定 1 は「並びの位置と行の高さ…は 360 px と PC の幅の両方で測る」で、Scenario :23（1,280）・:28（360）・:48（両方）と合う）
+
+---
+
+# R17〜R24 の直しの確かめ（2026-12-10）
+
+対象: 呼び出し元が R17〜R24 を直した後の作業ツリー（`git diff HEAD -- openspec/changes/ch31-shared-nav-plain-words`。specs/browsing-views・specs/collection-coverage・design・tasks・go.json・proto.html）。
+
+## 機械の検査（直しの後）
+
+| コマンド | 結果 |
+|---|---|
+| `openspec validate ch31-shared-nav-plain-words --strict` | valid |
+| `python3 scripts/check_scenarios.py . ch31-shared-nav-plain-words` | `FAIL (担保なし 40 件)`。1 件増えたのは新しい「Tab の順は、どの幅でも帯・並び・本文」。40 件とも `tasks.md` の `Scenario: <名前>` に割り当て済み（照らして 0 件の漏れ）。指摘にしない |
+| `python3 scripts/review_triage.py . ch31-shared-nav-plain-words` | `triage: OK` |
+| `python3 scripts/spec_overlap.py candidates . ch31-shared-nav-plain-words` | `[]` |
+| `python3 scripts/wording.py …` | 今回の差分の外の「合言葉」「断り」だけ |
+| `python3 scripts/go_brief.py check openspec/changes/ch31-shared-nav-plain-words` | `[FAIL] … since_last が無い` の 1 件だけ（呼び出し元の言うとおり。HEAD でも同じ） |
+
+## 各処置の確かめ
+
+- R17: 一部だけ解けた。collection-coverage の Requirement（:30・:31）と勘定の Scenario 3 本（:168・:173・:178）は「箱の高さだけを引き、並びのぶんは何も引かない」の 1 通りに読めるようになった。go.json の cov.3・R5 も同じ。一方、同じ勘定を「並びの高さを除いて数える」と言う古い文が、ほかの成果物に 5 か所残っている → R25
+- R18: 解けた。「本人の答えの補足」の引用は collection-coverage・design から消え（grep で 0 件）、出所が Q1 の答えと context に直った
+- R19: 解けた。(1) collection-coverage から PC の幅の勘定の文が消えた（基準の画面 360 × 640 は同じ spec の :72 にある）。(2) 等分は browsing-views :11 の本文と Scenario :32 の THEN に「幅の差 1 CSS px 以内」で入った。(3) Scenario :41 の WHEN に設定の画面の最後の要素まで Tab で移ることが入り、tasks 1.2 に `elementFromPoint` の測り方が写った
+- R20: 解けた。D2 は境界線を含めた上下の余白を合わせて 4 px 以下にし（44 + 4 = 48）、proto の 53 px から詰めることも書いた
+- R21: 解けた。Scenario :36-37 は 767 × 640・768 × 640 で、スクロールの前と後の下端で測る。tasks 1.2 に同じ測り方がある
+- R22: 一部だけ解けた。並びの点（nav.1）・cov.3・IMP-01・R5・`.model`・proto.html の GO view と状態の目録は直り、消えた Scenario 名への参照も 0 件になった（spec と正典の Scenario 名で照らした）。機能の見出しの文と、影響の分析の 1 か所は古いまま → R26
+- R23: 解けた（順の文と Scenario が specs に入り、理由と反転条件は D15（仮）にある）。ただし Requirement の文と Scenario の始点が食い違う → R27
+- R24: 解けた（design D1・tasks 3.1 から「流れの外」が消えた）
+
+## R25. 「並びの高さを除いて数える」という古い勘定の文が、browsing-views・proposal・design D1 / D2・tasks 3.1 に残り、直した collection-coverage と食い違う
+- 成果物: openspec/changes/ch31-shared-nav-plain-words/specs/browsing-views/spec.md
+- 根拠: 直した collection-coverage/spec.md:31「並びのぶんは位置から何も引かず」に対して、残る文は次の 5 か所:
+  browsing-views/spec.md:12「（稼働状況のひとスクロールの勘定は、この高さを除いて数える。`collection-coverage`…）」/
+  proposal.md:32「ひとスクロールの勘定で並びの高さ（上限 48 px。携帯の幅では下に固定した並びが覆う高さ）を除く」/
+  design.md:34 の先頭の文「書庫の箱と同じく並びの高さ（48 px を上限）を除く」（同じ段の後ろの文は「箱の高さだけを引いて」で、段の中で食い違う）/
+  design.md:40「ひとスクロールの勘定は、画面の上端から数えて、書庫の箱と同じくこの高さ（上限 48 px）を除く（`collection-coverage` の MODIFIED）」と :43 の反転条件「勘定から除く量を黙って増やさない」/
+  tasks.md:66（勘定の試験の頭に足す説明「並びの高さ（上限 48 px。幅 360 では画面の下に固定した並びが覆う高さ）は除く。…除いた後の値をそのまま数えている」）。
+  browsing-views:12 は正典に入る文で、archive の後は 2 つの capability が逆のことを言う。tasks 3.1 の説明は試験のコードに書き写される
+- kind: technical
+- 提案: 5 か所を collection-coverage :31 に揃える（例: browsing-views:12 は「並びは稼働状況のひとスクロールの勘定に入れない —— 幅 360 では下に固定されて中身を押し下げず、覆うぶんも予算から差し引かない」、tasks 3.1 の説明は「並びは中身を押し下げないので勘定に入らない。jsdom では並びを描かない」）。D2 の反転条件は「上限 48 px を黙って上げない」に直す
+- 処置: fixed specs/browsing-views/spec.md —— 並びの Requirement の勘定の括弧を「基準の画面（360 px）では並びのぶんは何も引かない」に直し、proposal.md の capability の行・design D1 の段の先頭（箱の高さだけを除く）・D2 の勘定の文と反転条件（上限を黙って上げない）・tasks 3.1 の試験の頭の説明を同じ言い方に揃えた
+
+## R26. go.json の機能の見出しと影響の分析の 1 か所が、まだ合意の前の置き場所と勘定を言っている
+- 成果物: openspec/changes/ch31-shared-nav-plain-words/go.json
+- 根拠: `.features[id=nav].summary`「どの画面も帯の下・見出しの上に同じ 4 つの行き先が並ぶ」（携帯の幅は下に固定に変わった。同じ機能の nav.1 は直っている）/ `.features[id=cov].summary`「並びの行は勘定から除く」・`.features[id=cov].gist[1]`「ひとスクロールの勘定は、並びの行の高さ（上限 48 px）を除いて数える。」（同じ機能の cov.3 は「差し引かない」に直っている）/ 影響の分析の T4（`"name": "稼働状況のひとスクロールの勘定"`）の `"change": "並びの行の高さ（上限 48 px）を除いて数える"`。go.json は digest の対象で、確認バッチと PR の説明に出る。機能の見出しは GO 資料の一覧で最初に読まれる
+- kind: technical
+- 提案: nav の summary を「どの画面にも同じ 4 つの行き先。携帯の幅は画面の下に固定、PC の幅は帯の下・見出しの上」、cov の summary と gist、T4 の change を cov.3 と同じ言い方（並びのぶんは引かず、覆うぶんも予算から差し引かない）に直す
+- 処置: fixed go.json —— 前後の比較の行き先の after・nav の summary・cov の summary と gist[1]・影響の分析 T4 の change を、携帯は下に固定・勘定は前と同じ位置で数え、覆うぶんは差し引かない言い方に直した
+
+## R27. Tab の順の Requirement は「上の帯のリンク → 並び → 本文」で、Scenario と実際の頁の先頭（ログアウトの行）と食い違う
+- 成果物: openspec/changes/ch31-shared-nav-plain-words/specs/browsing-views/spec.md
+- 根拠: browsing-views/spec.md:7（「Tab を押して移る順を、どの幅でも「上の帯のリンク → 並び → 本文」にする」）/ Scenario :52（「ログアウトの行と上の帯のリンクの後に、並びの…」）/ web/src/session.tsx:39・:84（`Gate` が全画面の先頭にログアウトのボタンを置き、`Root` の帯と並びはその後）/ design D15（design.md:50）・D1（:32）も「帯 → 並び → 本文」。Requirement の字面どおりなら、ログアウトのボタンが並びより先に来る今の順は Requirement に合わない
+- kind: technical
+- 提案: Requirement を「ログアウトの行と上の帯のリンク → 並び → 本文」に直し、Scenario :49 の名前と D1・D15 の言い方も揃える（名前を変えるなら tasks 1.2 の grep の検証と proto.html の `always` も一緒に）
+- 処置: fixed specs/browsing-views/spec.md —— Tab の順を「ログアウトの行と上の帯のリンク → 並び → 本文」にして Scenario と今の頁（`session.tsx` の `Gate` がログアウトを先に置く）に揃えた。design D1・D15 の言い方も同じに直した
+
+## R28. collection-coverage の勘定の起点「中身の頁の上端」が、本体の上端（ログアウトの行と帯の下）とも読める
+- 成果物: openspec/changes/ch31-shared-nav-plain-words/specs/collection-coverage/spec.md
+- 根拠: collection-coverage/spec.md:30（「この 2 つの高さを、中身の頁の上端からの位置で…数える」）/ 同じ節の注記 :49「ログアウトの行と上の帯は今までどおり勘定に入る」・Scenario :168「頁の上端からの位置」・:178「画面の上端から 800 CSS px」/ 正典 openspec/specs/collection-coverage/spec.md:972（「画面の上端から」）。「中身の」が付くと、R1（起点を本体の上端にしてログアウトの行と帯を勘定から外した）と同じ読み方ができる。Scenario は「頁の上端」なので試験は揺れないが、正典に入る Requirement の字面が起点を 2 通りにする
+- kind: technical
+- 提案: :30 の「中身の頁の上端」を、Scenario と同じ「頁の上端（ログアウトの行と上の帯を含む）」にする。重大度は低
+- 処置: fixed specs/collection-coverage/spec.md —— 起点を「頁の上端（ログアウトの行と上の帯を含む画面の一番上）」と書き、Scenario の「頁の上端」と揃えた
+
+## 観点 6: 答え以外の変更と決定（直しの後の差分）
+
+`git diff HEAD` で、Q1 の答え（携帯は下に固定・PC は上の行。補足の残り 3 つは推奨のまま）に無い変更を数え直した:
+- 境の幅 768 CSS px と、767 / 768 での測り方（D15（仮）。spec :6・Scenario :34-37・tasks 1.1 / 1.2）
+- 下の並びの高さの上限 48 px とリンク 44 px の組み合わせ・余白 4 px 以下（D2（仮）。spec :12・Scenario :54-57・design :40）
+- 中身を隠さないための頁の下の余白と `scroll-padding-bottom`（D15（仮）。tasks 1.1）
+- Tab と読み上げの順を、どの幅でも並びを本文より先にすること（D15（仮）に理由と反転条件がある。spec :7・Scenario :49-52・tasks 1.2・proto.html の `always`）。これは今回の直しで新しく足された変更
+数えなかったもの: 等分（幅の差 1 px 以内）は本人が選んだ proto の `flex:1`（`docs/briefs/CH31-proto.html:71`）。勘定の言い方の直しと PC の幅の文を消したことは、R17〜R19 の検証の直し（基準の画面は 360 × 640 だけ）で、振る舞いを足していない。設定の画面で Tab の最後まで確かめることは、Q1 から来た「中身を隠さない」の検証を広げたもの。go.json・proto.html の直しは spec に合わせただけ。
+どの変更も D2・D15（どちらも（仮））の中身として design に書かれている。R25〜R28 は文の食い違いで、振る舞いの決定を足さない。
+
+---
+
+# R25〜R28 の直しの確かめ（2026-12-10）
+
+機械の検査（直しの後）: `openspec validate --strict` は valid / `check_scenarios.py` は `FAIL (担保なし 40 件)` で、40 件とも tasks に割り当て済み（漏れ 0 件）/ `review_triage.py` は `triage: OK` / `spec_overlap.py candidates` は `[]` / `go_brief.py check` の FAIL は since_last が無いことの 1 件だけ。
+
+- R25: 解けた。browsing-views/spec.md:12・proposal.md:32・design.md:34（段の先頭も「箱の高さ（160 px を上限）だけを除く」）・design.md:40 と :43（反転条件は「上限を黙って上げない」）・tasks.md:66 が、collection-coverage :31 と同じ「並びのぶんは何も引かず、覆う下 48 px までは予算から差し引かない」になった。change の中で「並びの…を除いて数える」と言う文は、`base/`（書いた時点の正典の写し）・deep.md と deep-questions.json の推奨の文・proto.html の選択肢「上の行（推奨）」の説明（本人が見た選択肢の記録）にだけ残り、どれも今の振る舞いの文ではない
+- R26: 解けた。go.json の nav の summary・cov の summary と gist[1]・影響の分析 T4 の change・前後の比較の after が Q1 の答えと直した勘定に揃った。仮決めの一覧の D15 の行（「境 768 px と、Tab の順（どの幅でもログアウトの行と帯 → 並び → 本文）」、refs は D15）は design D15 と合う
+- R27: 解けた。browsing-views/spec.md:7 は「ログアウトの行と上の帯のリンク → 並び → 本文」で、Scenario :52 と `web/src/session.tsx:84`（`Gate` がログアウトを先に置く）に合う。design D1（:32）・D15（:50）も同じ言い方。Scenario の名前（:49「Tab の順は、どの幅でも帯・並び・本文」）は変えていないので、tasks 1.2 の grep と proto.html の `always` とも食い違わない
+- R28: 解けた。collection-coverage/spec.md:30 の起点は「頁の上端（ログアウトの行と上の帯を含む画面の一番上）」で、Scenario :168・:173 の「頁の上端」と、注記の「ログアウトの行と上の帯は今までどおり勘定に入る」と合う
+
+新しい食い違い: 該当なし（確かめた範囲: 直した 6 文書の差分を読み、「除いて数え」「除く（」「中身の頁」「勘定から除く」「帯 → 並び」を change 全体で grep した）。
+
+観点 6: 今回の直しは文の言い方を揃えただけで、振る舞いを足していない。答え以外の変更とその決定（D2 D15）は前の確かめのまま。`review/answers.md` は digest だけを取り直した。
