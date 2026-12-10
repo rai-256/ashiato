@@ -77,7 +77,7 @@ function CandidatesNote({ state, shown }: { state: Load<Candidate[]>; shown: num
   if (state.at === "loading") return <p data-testid="candidates-loading">{common.loading}</p>;
   if (state.at === "failed") {
     return (
-      <div role="alert" data-testid="candidates-failed">
+      <div data-testid="candidates-failed">
         <FailureDetails message={t.candidatesFailed} why={state.why} />
       </div>
     );
@@ -203,7 +203,7 @@ export function AddPanel({
     <div data-testid="place-add-panel" style={{ marginBottom: SPACE.underTools }}>
       <CandidatesNote state={state} shown={list.length} />
       {shown.map((cand) => (
-        <div key={`${cand.lat},${cand.lon}`} data-testid="place-candidate" data-user-content style={{ background: tone(c.surface1), borderRadius: RADIUS.section, padding: SECTION_PAD_PX, marginBottom: SPACE.underTools }}>
+        <div key={`${cand.lat},${cand.lon}`} data-testid="place-candidate" style={{ background: tone(c.surface1), borderRadius: RADIUS.section, padding: SECTION_PAD_PX, marginBottom: SPACE.underTools }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: SPACE.targetGap }}>
             <span data-testid="candidate-total">{durationLabel(cand.stays.minutes)}</span>
             <span data-testid="candidate-coord" style={{ fontSize: TYPE.caption, color: tone(c.muted) }}>

@@ -20,6 +20,36 @@ const SCREENS = [
   "#/feel/2026-09-12",
 ];
 
+async function routeCoverageMaterials(page: Page): Promise<void> {
+  await page.route("**/api/coverage/achievement", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as Record<string, unknown>;
+    body.confirmed = false;
+    body.days_until_confirmed = 12;
+    await route.fulfill({ response, json: body });
+  });
+  await page.route("**/api/coverage?*", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as Record<string, unknown>[];
+    if (body.length > 0) body[0] = { ...body[0], days: [] };
+    await route.fulfill({ response, json: body });
+  });
+  await page.route("**/api/archives/status", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as Record<string, unknown>;
+    body.pending_shape = { archives: 1, files: 1 };
+    await route.fulfill({ response, json: body });
+  });
+  await page.route("**/api/sources", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { sources: Record<string, unknown>[] };
+    const sources = body.sources.some((source) => source.logical_source === "c01-photo")
+      ? body.sources.map((source) => source.logical_source === "c01-photo" ? { ...source, display_name: "写真" } : source)
+      : [...body.sources, { logical_source: "c01-photo", display_name: "写真", retired_on: null }];
+    await route.fulfill({ response, json: { ...body, sources } });
+  });
+}
+
 async function visibleWords(page: Page): Promise<string> {
   return page.evaluate(() => {
     const clone = document.body.cloneNode(true) as HTMLElement;
@@ -46,20 +76,34 @@ async function open(page: Page, hash: string): Promise<void> {
 
 // Scenario: どの画面の見える文字にも作り手の言葉が出ない
 test("全画面の見える文字を検査する", async ({ page }) => {
+  await routeCoverageMaterials(page);
+  const loginPage = await page.context().newPage();
+  await loginPage.route("**/api/session", (route) => route.fulfill({ status: 401, body: "" }));
+  await open(loginPage, "#/coverage");
+  await expect(loginPage.getByTestId("login")).toBeVisible();
+  await assertPlain(loginPage, "ログイン");
+  await loginPage.close();
   for (const hash of SCREENS) {
     await open(page, hash);
     await assertPlain(page, hash);
   }
+  await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
 // Scenario: 読み出しに失敗しても、エラーの名前は開くまで出ない
 test("読み出し失敗の原因は詳しく開いたときだけ見える", async ({ page }) => {
-  for (const path of ["**/api/day*", "**/api/coverage*", "**/api/attributes", "**/api/places"]) {
+  for (const path of ["**/api/day?*", "**/api/coverage?*", "**/api/coverage/achievement", "**/api/attributes", "**/api/places"]) {
     await page.route(path, (route) => route.fulfill({ status: 500, body: "unavailable" }));
   }
-  for (const hash of ["#/day/2026-09-12", "#/coverage", "#/master", "#/master/places"]) {
+  const cases = [
+    ["#/day/2026-09-12", "1 日の並びの読み出しに失敗しました。滞在や記録が無いのではありません。"],
+    ["#/master", "個人属性を読み出せませんでした。個人属性は失われていません。"],
+    ["#/master/places", "場所を読み出せませんでした。場所は失われていません。"],
+  ] as const;
+  for (const [hash, message] of cases) {
     await open(page, hash);
     await expect(page.getByRole("alert").first()).toBeVisible();
+    await expect(page.getByRole("alert").first()).toContainText(message);
     await assertPlain(page, hash);
     const details = page.locator("details").first();
     await expect(details).toBeVisible();
@@ -67,12 +111,19 @@ test("読み出し失敗の原因は詳しく開いたときだけ見える", as
     await details.locator("summary").click();
     await expect(details).toContainText("status_500");
   }
+  await open(page, "#/coverage");
+  await expect(page.getByTestId("achievement-error")).toContainText("達成の読み出しに失敗しました。達成日数が 0 なのではありません。");
+  await expect(page.getByTestId("coverage-error")).toContainText("稼働状況の読み出しに失敗しました。収集が止まったのではありません。");
+  await assertPlain(page, "#/coverage");
+  const coverageDetails = page.locator("details").first();
+  await coverageDetails.locator("summary").click();
+  await expect(coverageDetails).toContainText("status_500");
 });
 
 // Scenario: 操作に失敗しても、エラーの名前は開くまで出ない
 test("操作失敗の原因は詳しく開いたときだけ見える", async ({ page }) => {
   await page.route("**/api/stays/purge/preview*", (route) => route.fulfill({ status: 500, body: "unavailable" }));
-  await page.route("**/api/day*", async (route) => {
+  await page.route("**/api/day?*", async (route) => {
     const response = await route.fetch();
     const body = (await response.json()) as { entries: Record<string, unknown>[]; [key: string]: unknown };
     const first = body.entries[0];
@@ -92,7 +143,7 @@ test("操作失敗の原因は詳しく開いたときだけ見える", async ({
 
 // Scenario: 引き継いだソースは表示名で出る
 test("引き継ぎの添え書きは表示名で出る", async ({ page }) => {
-  await page.route("**/api/coverage*", async (route) => {
+  await page.route("**/api/coverage?*", async (route) => {
     const response = await route.fetch();
     const body = (await response.json()) as Record<string, unknown>[];
     if (body.length > 0) body[0] = { ...body[0], named_source: "c01-photo" };
@@ -112,13 +163,7 @@ test("引き継ぎの添え書きは表示名で出る", async ({ page }) => {
 
 // Scenario: 引き継いだ元の表示名が分からなければ「前のソース」
 test("引き継ぎ元が不明なら前のソースと出る", async ({ page }) => {
-  await page.route("**/api/coverage*", async (route) => {
-    const response = await route.fetch();
-    const body = (await response.json()) as Record<string, unknown>[];
-    if (body.length > 0) body[0] = { ...body[0], named_source: "c01-photo" };
-    await route.fulfill({ response, json: body });
-  });
-  await page.route("**/api/coverage*", async (route) => {
+  await page.route("**/api/coverage?*", async (route) => {
     const response = await route.fetch();
     const body = (await response.json()) as Record<string, unknown>[];
     if (body.length > 0) body[0] = { ...body[0], named_source: "c01-photo" };

@@ -144,7 +144,7 @@ export function MasterView({ tab = "attributes" }: { tab?: MasterTab } = {}): Re
         混ぜると、サーバが落ちている間ずっと「属性が 1 つも無い」と読める。
       */}
       {tab === "attributes" && data.at === "failed" && (
-        <div role="alert" data-testid="master-failed">
+        <div data-testid="master-failed">
           <FailureDetails message={m.failed} why={data.why} />
         </div>
       )}
@@ -211,7 +211,6 @@ function KindCard({
   return (
     <section
       data-testid="kind-card"
-      data-user-content
       data-kind={kind.id}
       style={sectionStyle(c, c.surface1)}
     >
@@ -242,7 +241,7 @@ function KindCard({
           onClick={() => setRenaming(true)}
           style={{ ...control(scheme), background: "transparent", border: "none", font: font(TYPE.h2, 600, 1.3), padding: 0 }}
         >
-          {kind.name}
+          <span data-user-content>{kind.name}</span>
         </button>
       )}
 

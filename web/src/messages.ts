@@ -322,6 +322,7 @@ const ja = {
     achievementFailed: "達成の読み出しに失敗しました。達成日数が 0 なのではありません。",
     coverageFailed: "稼働状況の読み出しに失敗しました。収集が止まったのではありません。",
     empty: "ソースが 1 本も返りませんでした。収集の状態は分かりません。",
+    previousSource: "前のソース",
   },
 
   /** 成功条件 1 の達成（AchievementPanel.tsx） */

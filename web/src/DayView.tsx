@@ -201,7 +201,7 @@ export function DayView({ date }: { date: string }): React.ReactElement {
 
       {data.at === "loading" && <p data-testid="day-loading">{common.loading}</p>}
       {data.at === "failed" && (
-        <div role="alert" data-testid="day-error">
+        <div data-testid="day-error">
           <FailureDetails message={m.failed} why={data.why} />
         </div>
       )}
@@ -449,7 +449,6 @@ function Row({
           type="button"
           aria-expanded={open}
           {...{ [FOCUS_ATTR]: "" }}
-          data-user-content
           onClick={onOpen}
           style={{ display: "block", width: "100%", minHeight: MIN_TARGET_PX, padding: 0, textAlign: "left", color: "inherit", font: "inherit", background: "transparent", border: 0 }}
         >

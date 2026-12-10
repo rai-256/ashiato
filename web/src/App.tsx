@@ -144,7 +144,7 @@ export function App(): React.ReactElement {
       </header>
       {achievement.at === "loading" && <p data-testid="achievement-loading">{common.loading}</p>}
       {achievement.at === "failed" && (
-        <div role="alert" data-testid="achievement-error">
+        <div data-testid="achievement-error">
           <FailureDetails message={m.achievementFailed} why={achievement.why} />
         </div>
       )}
@@ -156,7 +156,7 @@ export function App(): React.ReactElement {
       />
       {sources.at === "loading" && <p data-testid="coverage-loading">{common.loading}</p>}
       {sources.at === "failed" && (
-        <div role="alert" data-testid="coverage-error">
+        <div data-testid="coverage-error">
           <FailureDetails message={m.coverageFailed} why={sources.why} />
         </div>
       )}
@@ -174,7 +174,7 @@ export function App(): React.ReactElement {
             succeededSourceName={
               s.named_source === s.logical_source
                 ? undefined
-                : sourceList?.sources.find((row) => row.logical_source === s.named_source)?.display_name ?? "前のソース"
+                : sourceList?.sources.find((row) => row.logical_source === s.named_source)?.display_name ?? m.previousSource
             }
           />
         ))}
