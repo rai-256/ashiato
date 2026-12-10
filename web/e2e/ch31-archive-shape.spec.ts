@@ -58,6 +58,7 @@ test("形の確認を待つ知らせはコマンド名を隠す", async ({ page 
   const box = page.getByTestId("latest-archive");
   await expect(box).toContainText("形の確認を待っている書庫が 2 冊あります");
   await expect(box).not.toContainText("tools/archive-shape.sh");
+  await expect(page.getByRole("button", { name: "どうすれば？" })).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByTestId("archive-shape-help")).toHaveCount(0);
 });
 
@@ -71,10 +72,16 @@ test("どうすればを押すと、箱の下に直し方が開閉する", async
   const foldedToggle = (await toggle.boundingBox())!;
   expect(foldedToggle.width).toBeGreaterThanOrEqual(24);
   expect(foldedToggle.height).toBeGreaterThanOrEqual(24);
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
 
   await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
   const openBox = (await box.boundingBox())!;
   const help = page.getByTestId("archive-shape-help");
+  await expect(help).toContainText("tools/archive-shape.sh");
+  expect(await help.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(
+    await help.evaluate((element) => element.clientWidth),
+  );
   const helpBox = (await help.boundingBox())!;
   expect(openBox.height).toBeLessThanOrEqual(BOX_MAX_PX);
   expect(helpBox.y).toBeGreaterThanOrEqual(openBox.y + openBox.height);
@@ -84,6 +91,7 @@ test("どうすればを押すと、箱の下に直し方が開閉する", async
   expect(openToggle.height).toBeGreaterThanOrEqual(24);
 
   await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
   const closedBox = (await box.boundingBox())!;
   expect(closedBox.height).toBeLessThanOrEqual(BOX_MAX_PX);
   await expect(help).toHaveCount(0);
@@ -93,6 +101,7 @@ test("どうすればを押すと、箱の下に直し方が開閉する", async
 test("直し方を開いても、読めなかった書庫の知らせを残す", async ({ page }) => {
   await openWithPendingShape(page, true);
   const box = page.getByTestId("latest-archive");
+  await expect(box).toContainText("読めなかった書庫です");
   await page.getByRole("button", { name: "どうすれば？" }).click();
   await expect(box).toContainText("読めなかった書庫です");
   await expect(box.getByTestId("archive-row-latest")).toBeVisible();

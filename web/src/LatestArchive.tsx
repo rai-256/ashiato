@@ -235,7 +235,11 @@ export function LatestArchive({
         )}
       </section>
       {hasPendingShape && shapeHelpOpen && (
-        <p id="archive-shape-help" data-testid="archive-shape-help" style={{ ...ONE_LINE, margin: 0 }}>
+        <p
+          id="archive-shape-help"
+          data-testid="archive-shape-help"
+          style={{ margin: 0, whiteSpace: "normal", overflowWrap: "anywhere" }}
+        >
           {m.pendingShapeHelp}
         </p>
       )}
