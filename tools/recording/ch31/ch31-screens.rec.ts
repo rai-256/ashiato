@@ -105,6 +105,9 @@ test("CH31 録画: 画面をまたぐ枠を携帯と PC で順に見る", async 
     await test.step(`${viewportName} 8. 気分を書く画面と書きかけの確かめ`, async () => {
       await open(page, "#/feel/2026-10-08");
       await waitForScreen(page, "feel-view");
+      await expect(page.getByTestId("feel-view")).toHaveAttribute("data-ready", "true", {
+        timeout: 15_000,
+      });
       const valence = page.getByTestId("valence-1");
       if (await valence.count() === 0) {
         await page.screenshot({ fullPage: true });
