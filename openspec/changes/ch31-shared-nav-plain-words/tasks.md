@@ -121,10 +121,10 @@
 
 ## Task 8: `docs/ui-direction.md` に「画面をまたぐ枠」の節を足し、録画のシナリオを置く
 
-- [ ] 8.1 `docs/ui-direction.md` の末尾に節「## ★ 2026-12-05 画面をまたぐ枠（CH31）」を足す（design D13）。頭に「この節は、2026-10-12 の逐語のうち導線の置き場を、2026-12-05 の本人の依頼（CH31）で置き換える。骨格と表面は変えない」と書き、
+- [x] 8.1 `docs/ui-direction.md` の末尾に節「## ★ 2026-12-05 画面をまたぐ枠（CH31）」を足す（design D13）。頭に「この節は、2026-10-12 の逐語のうち導線の置き場を、2026-12-05 の本人の依頼（CH31）で置き換える。骨格と表面は変えない」と書き、
   共通の行き先の並び（中身・順・位置 —— 携帯の幅（768 px 未満）では画面の下に固定、PC の幅では帯の下・見出しの上 —— ・今いる画面の示し方）・戻り方（気分を書く画面の「一覧へ戻る」と書きかけの確かめ）・画面に出してよい言葉の規則（D11 の 5 つと例外）を短く書く。既存の節の文（2026-10-12 の prompt 出力の逐語を含む）は 1 文字も変えない。
   検証: `bash -c 'grep -qF "## ★ 2026-12-05 画面をまたぐ枠（CH31）" docs/ui-direction.md && base=$(git merge-base origin/main HEAD) && git diff "$base" -- docs/ui-direction.md | grep -E "^-[^-]" | wc -l | grep -qx 0'` rc=0
-- [ ] 8.2 確認バッチで前後の画面を見せる録画のシナリオを置く: `tools/recording/scenarios.d/<YYYYMMDDHHMM>_ch31.json`（`id: CH31-screens`・`story: CH31`）と `tools/recording/ch31/ch31-screens.rec.ts`。
+- [x] 8.2 確認バッチで前後の画面を見せる録画のシナリオを置く: `tools/recording/scenarios.d/<YYYYMMDDHHMM>_ch31.json`（`id: CH31-screens`・`story: CH31`）と `tools/recording/ch31/ch31-screens.rec.ts`。
   中身は、ログイン画面 → 1 日の画面 → 稼働状況 → マスタ管理の 2 つのタブ → 設定 → 気分を書く画面を、360 × 640 と 1,280 × 800 の両方で順に開いて各画面で `page.screenshot` を残し、並びの「今日」で戻る・気分を書く画面の「一覧へ戻る」・書きかけの確かめを 1 回ずつ操作する。
   アサーションは `ch31-nav.spec.ts`・`ch31-feel-leave.spec.ts` から写して弱めない。画面を開く工程はアドレスだけで進め、CH31 の部品が無くても開ける形にする（base の commit でも `scripts/record-run run <base>` で同じ画面を撮れるように。CH31 の部品を操作する工程は、部品が無ければ飛ばす）。
   検証: `python3 -c 'import glob,json;f=glob.glob("tools/recording/scenarios.d/*_ch31.json");assert len(f)==1,f;d=json.load(open(f[0],encoding="utf-8"));assert d[0]["id"]=="CH31-screens" and d[0]["story"]=="CH31";import os;assert os.path.exists(d[0]["spec"]),d[0]["spec"]'` rc=0
