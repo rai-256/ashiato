@@ -247,6 +247,12 @@ class SegmentStore<T : Outboxable>(
         return n
     }
 
+    /** [forEachItem] の、積んだときの経過つき（溜めない。CH35 の生存信号が使う）。 */
+    fun forEachStored(visit: (Stored<T>) -> Unit) = scan {
+        visit(it)
+        true
+    }
+
     /** 取り除かれていない行を 1 件ずつ渡す（溜めない。未送信が 1.9 GB でもメモリに載せない）。 */
     fun forEachItem(visit: (T) -> Unit) = scan {
         visit(it.item)

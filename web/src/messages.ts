@@ -42,6 +42,14 @@ const ja = {
     toToday: "今日の一覧へ",
   },
 
+  /** 見出しの上の途切れの帯（OutageBand.tsx。CH35 / design D9（仮）・D11（仮）） */
+  outage: {
+    stopped: "途切れています",
+    notSending: "送れていません",
+    line: (name: string, at: string, reason: string): string => `${name}: ${at} から${reason}`,
+    toCoverage: "稼働状況を見る",
+  },
+
   /** S-7 設定（SettingsView.tsx。ST33 / design D13）。文面は仮（D13 の反転条件） */
   settings: {
     title: "設定",

@@ -99,6 +99,35 @@ pub fn content_hash(req: &HeartbeatRequest) -> String {
     format!("{:x}", h.finalize())
 }
 
+/// 原文の鍵: 未送信の記録の件数（CH35 / design D2）
+const UNSENT_COUNT_KEY: &str = "unsent_records";
+/// 原文の鍵: 最も古い未送信を積んだ時刻（RFC 3339）
+const UNSENT_OLDEST_KEY: &str = "unsent_oldest_enqueued_at";
+
+/// 原文から未送信の件数と最も古い積んだ時刻を読む（CH35 / design D2）。
+///
+/// 件数と時刻は**別々に**読み、読めない値（JSON でない・オブジェクトでない・型違い・負・
+/// 時刻が読めない）だけを `None`（分からない）にする。生存信号は断らない。件数 0 なら時刻は無い。
+pub fn unsent_from_raw(raw: &str) -> (Option<i32>, Option<chrono::DateTime<chrono::Utc>>) {
+    let Ok(serde_json::Value::Object(obj)) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return (None, None);
+    };
+    let count = obj
+        .get(UNSENT_COUNT_KEY)
+        .and_then(serde_json::Value::as_i64)
+        .and_then(|n| i32::try_from(n).ok())
+        .filter(|n| *n >= 0);
+    if count == Some(0) {
+        return (count, None);
+    }
+    let oldest = obj
+        .get(UNSENT_OLDEST_KEY)
+        .and_then(serde_json::Value::as_str)
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        .map(|t| t.to_utc());
+    (count, oldest)
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]

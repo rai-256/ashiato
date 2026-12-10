@@ -32,6 +32,12 @@ pub const DESTINATION_TAG: &str = "destination";
 pub const CHANNEL_TAG: &str = "channel";
 /// 送らずに PC に残している大きな記録の通知（ほかの札と分ける。CH34 / design D7（仮））。
 pub const TOO_LARGE_TAG: &str = "too-large";
+/// PC の送れない通知の札（CH35 / design D6（仮））。
+pub const UNSENT_TAG: &str = "unsent";
+/// 見張り（`watch`）が 24 時間サーバに届かないときの札。
+pub const WATCH_UNREACHABLE_TAG: &str = "watch-unreachable";
+/// 手での起動を断ったとき・起動できなかったときの通知（CH37）。
+pub use crate::toast_names::START_TAG;
 pub const UPDATE_TAG: &str = "update";
 pub const UPDATE_INTRO_TAG: &str = "update-intro";
 pub const UPDATE_STALE_TAG: &str = "update-stale";
@@ -264,6 +270,28 @@ impl crate::too_large_notice::TooLargeToaster for WindowsToaster {
     }
 }
 
+/// 札 `unsent` の通知（ほかの札には触れない）。
+impl crate::unsent_notice::UnsentToaster for WindowsToaster {
+    fn show_unsent(&self, xml: &str) -> anyhow::Result<()> {
+        self.show_tagged(xml, true, UNSENT_TAG)
+    }
+
+    fn dismiss_unsent(&self) -> anyhow::Result<()> {
+        self.dismiss_tagged(UNSENT_TAG)
+    }
+}
+
+/// 札 `watch-unreachable` の通知（途切れの通知の札 `outage` には触らない）。
+impl crate::watch::WatchToaster for WindowsToaster {
+    fn show_unreachable(&self, xml: &str) -> anyhow::Result<()> {
+        self.show_tagged(xml, true, WATCH_UNREACHABLE_TAG)
+    }
+
+    fn dismiss_unreachable(&self) -> anyhow::Result<()> {
+        self.dismiss_tagged(WATCH_UNREACHABLE_TAG)
+    }
+}
+
 impl crate::update_check::Toaster for WindowsToaster {
     fn show_update(&self, xml: &str, tag: &str) -> anyhow::Result<()> {
         if tag == UPDATE_TAG {
@@ -280,5 +308,15 @@ impl ChannelToaster for WindowsToaster {
 
     fn dismiss_channel(&self) -> anyhow::Result<()> {
         self.dismiss_tagged(CHANNEL_TAG)
+    }
+}
+
+/// 札 `collector-start` の通知。文は固定の文言と種別だけ（私的な内容は入らない）。
+impl crate::start_notice::StartToaster for WindowsToaster {
+    fn show_start(&self, message: &str) -> anyhow::Result<()> {
+        let xml = format!(
+            r#"<toast><visual><binding template="ToastGeneric"><text>ashiato</text><text>{message}</text></binding></visual></toast>"#
+        );
+        self.show_tagged(&xml, true, START_TAG)
     }
 }

@@ -202,10 +202,17 @@ fn service_running(service: &str) -> bool {
 }
 
 fn ensure_running(service: &str, trace: bool) -> Result<(), String> {
-    if service_running(service) {
+    if !commands::service_start_needed(service_state(service)) {
         return Ok(());
     }
-    run(&commands::start_service_command(service), trace)
+    run(&commands::start_service_command(service), trace).or_else(|error| {
+        // 確かめてから打つまでの間に別の起こし手（SCM の回復など）が起こした回は、失敗に数えない
+        if commands::service_start_needed(service_state(service)) {
+            Err(error)
+        } else {
+            Ok(())
+        }
+    })
 }
 
 fn persist_update_check(

@@ -53,7 +53,8 @@ foreach ($file in $textFiles) {
 Start-Sleep -Seconds 4
 
 Show-RecCaption '3. 設定済みの収集を起こし、フォルダ「ST56 の設定」を前景にする'
-$collector = Start-Process $exe -PassThru -WindowStyle Hidden
+# 収集のプロセスをこの台本から直に起こす（CH37 から、引数なしの起動は窓を持たない別のプロセスを起こしてすぐ終わる。止めるのに PID が要る）
+$collector = Start-Process $exe -ArgumentList '--collect' -PassThru -WindowStyle Hidden
 Start-Sleep -Seconds 4
 if ($collector.HasExited) { throw "収集アプリがすぐ終わった（rc=$($collector.ExitCode)）" }
 $memo = Join-Path $work 'ST56 の設定'
