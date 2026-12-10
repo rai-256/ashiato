@@ -1,1 +1,93 @@
 <!-- 処置の判定: re-review -->
+# CH31 code-verify（ch31-shared-nav-plain-words）
+
+検証した木: `243ef9109`（base `5a99e38`）。壊した版はすべて元に戻し、`web/src` と `web/e2e` の `git status --porcelain` と `git diff` が壊す前と同じ（空）であることを `cmp` で確かめた（この席が書いた `review/code.md` を除く）。`web/dist`（gitignore）は元のソースで `npm run build` し直した。
+壊した版で走らせた e2e は、どのログも 6 行目に `[WebServer] == 画面を build（web/dist が無いか、ソースより古い）` があり、壊した版を build して配ったうえで測っている（`.superpowers/sdd/logs/20261211-0832…` ほか、各 R に記す）。
+
+## 申告: 16/16（`- [x]` 16 件）・検証コマンド一覧と実測
+
+| 項目 | 検証コマンド（要点） | 実測 |
+|---|---|---|
+| 1.1 / 2.1 / 3.1 / 4.1 / 6.1 | `cd web && npx tsc --noEmit && npx vitest run` | 一致（rc=0、65 files / 581 tests passed） |
+| 1.1 | `! grep -rn "入口を決め直すのは ST25" web/src` | 一致（rc=0） |
+| 1.2 / 2.2 / 3.2 / 4.2 / 5.1 / 6.2 / 7.1 | Scenario の印の grep（`for s in …; do grep -qF "// Scenario: $s" …`）7 本 | 一致（7 本とも rc=0） |
+| 8.1 | `grep -qF "## ★ 2026-12-05 画面をまたぐ枠（CH31）" … && git diff … \| grep -E "^-[^-]" \| wc -l = 0` | 一致（rc=0） |
+| 8.2 | シナリオ JSON の python 検査・`前の画面の録画:` の grep | 一致（2 本とも rc=0） |
+| 1.2 / 2.2 / 3.2 / 4.2 / 5.1 / 6.2 / 7.1 の e2e | 各項目が挙げた spec の和集合 23 本を 1 回で（`scripts/quiet-run e2e -- … npm run test:e2e -- ch31-nav … login-cookie.spec.ts`） | 一致（rc=0、210 passed、4.5m） |
+| 8.2 | `scripts/record-run run HEAD / <base> --story CH31` | 走らせていない。evidence.jsonl に PASS（`cfdf3500e`）。`git diff --stat 056ed90c1 HEAD -- web tools` は空（Task 9 の証跡の後に画面と道具は変わっていない） |
+| 9.1 | `tsc && vitest && npm run build` | 一致（rc=0） |
+| 9.1 | 全 e2e（`npm run test:e2e`） | 全体は走らせていない。evidence.jsonl に 401 passed（`056ed90c1`）。その後 `web` `tools` の差分は空（上と同じ） |
+| 9.2 | 触ったパスの検査 | 一致（rc=0） |
+
+tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git diff 5a99e38 -- …/tasks.md` の `^[-+]- \[` 以外の行 0 件）。検証コマンドの手での書き換えは無い。
+
+**申告どおりコマンドは全部通る。ただし検証コマンドが緑のままでも振る舞いを壊せる箇所が 5 つ（R1〜R4・R6）、spec と既存の途切れの帯がぶつかる箇所が 1 つある（R5）。** 捏造・空テストは無い。ずれは、Scenario が名指しした操作・画面・字面の範囲と、テストが実際に操作・測定した範囲の差から出ている。
+
+---
+
+## R1. 気分を書く画面で、共通の並びのリンクから離れるときの確かめは、どのテストも守っていない（壊しても全部緑）
+- 成果物: `web/src/SiteNav.tsx:57-60` / `web/e2e/ch31-feel-leave.spec.ts` / `web/src/__tests__/FeelView.test.tsx`
+- 根拠: `SiteNav.tsx:59` の `requestLeave(() => { window.location.hash = href; })` を `void requestLeave; window.location.hash = href;`（確かめを経ずに移る）に書き換え、`tsc --noEmit` rc=0 のうえで
+  `npx vitest run` → 581 passed、`npm run test:e2e -- ch31-feel-leave.spec.ts ch31-nav.spec.ts` → **29 passed**（`.superpowers/sdd/logs/20261211-083227-e2e.log`。6 行目で壊した版を build）。
+  spec（subjective-log）の Scenario のうち 4 本は操作を並びで名指ししている —「快–不快を押す前…」は並びの「稼働状況」、「上限を超えた…」は「今日」、「送っている途中…」は「マスタ管理」、「すぐ移る」は「稼働状況」。テストは 4 本とも「← 一覧へ戻る」（`feel-back-to-day`。`FeelView` の中の `askBeforeLeave` を通る）だけを押している（`ch31-feel-leave.spec.ts:53,85,128,138`）。`LeaveProvider` を通る経路で確かめているのはログアウト（同 :96）だけ。帯のリンク（`ApprovalBand.tsx`・`OutageBand.tsx` の `requestLeave`）を押すテストも無い（`grep -n "approval-band\|outage-band" web/e2e/ch31-feel-leave.spec.ts` → 出力なし、rc=1）。
+  並びのリンクは CH31 で増えた「離れる操作」の中心で、ここが戻ると送っていないひとことと送り直し待ちの値が黙って消え、取り戻せない（deep Q6・loss: discarded）
+- kind: technical
+- 提案: 上の 4 本の Scenario を spec の字面どおり並びのリンク（「稼働状況」「今日」「マスタ管理」）で操作し、アドレスが変わらないことと欄の値が残っていることを見る。帯のリンクを押して確かめが出る 1 本も足す（帯は `page.route` で出す）。
+
+## R2. 送っていない入力が無いときに `beforeunload` を出さないことを、どのテストも見ていない
+- 成果物: `web/src/FeelView.tsx:164-173` / `web/e2e/ch31-feel-leave.spec.ts:109-119`
+- 根拠: `FeelView.tsx:166` の `if (!dirty) return;` を消し（入力が無くても常に `beforeunload` を登録する）、R1 と同じ実行で vitest 581 passed・e2e 29 passed（同じログ）。
+  spec「送っていない入力があると、タブを閉じる前にブラウザが確かめる」の THEN は「送っていない入力が無いときは出ない」を含むが、テストは入力がある場合だけを、合成した `Event("beforeunload")` の `defaultPrevented` で見ている（tasks 2.2 が書いた `page.on("dialog")` は使っていない）。常に出る退行では、本人が何もしていないのに毎回ブラウザの確かめが出る
+- kind: technical
+- 提案: 同じテストに「入力が無い状態で `defaultPrevented` が false」を足す。できれば `page.on("dialog")` で `dialog.type() === "beforeunload"` を、ある・無いの両方で見る。
+
+## R3. 並びの位置・大きさ・隠さないの Scenario は「上の各画面」なのに、テストは 1〜4 画面しか測らない（マスタ管理で並びが下に固定されなくても緑）
+- 成果物: `web/e2e/ch31-nav.spec.ts:42-76,104-145,175-188` / `web/src/Root.tsx`
+- 根拠: `Root.tsx` の `#/master` の行だけ `{nav}` を `<div style={{ transform: "translateZ(0)" }}>` で包み（`position: fixed` が画面でなくその箱に付く）、`npm run test:e2e -- ch31-nav.spec.ts …` → ch31-nav **16 本すべて passed**（`.superpowers/sdd/logs/20261211-083437-e2e.log`）。同じ実行の一時的な測定で、360×640 の `#/master` を最後までスクロールした後の並びの下端は **-1828.75**（画面の下端 640 にあるはずが、画面の外）。
+  spec は「携帯の幅では…固定」「PC の幅では…同じ位置」「隠さない」「24 px を下回らず」の WHEN をどれも「上の各画面」（9 種）と書いているが、テストは携帯の固定・24 px・48 px を `#/day/2026-09-12` だけ（:61,178,261）、PC の位置を 4 画面（:45。気分を書く画面・場所のタブ・暦に無い日付を含まない）で測る。
+  「隠さない」の気分を書く画面は、spec が挙げた「離れる前の確かめの 2 つのボタン」の代わりに `feel-keep-note`（ひとことを残す）を見ている（:136。`grep -c "feel-leave-stay\|feel-leave-discard" web/e2e/ch31-nav.spec.ts` → 0）。「24 px…」の THEN の「横のスクロールは 0」「輪郭が出る」も測っていない（:175-188 は大きさと、フォーカスの前後で箱が動かないことだけ）
+- kind: technical
+- 提案: 携帯の固定・24 px・48 px の測定を `SCREENS`（:10-21）の全画面の loop にし、PC の位置の loop にも気分を書く画面・場所のタブ・暦に無い日付を足す。「隠さない」に確かめの 2 つのボタンを足し、24 px の Scenario に `scrollWidth` と輪郭の測定（既存の `FOCUS_ATTR` の e2e と同じ測り方）を足す。
+
+## R4. 引き継ぎの添え書きに内部の名前（`c01-photo`）が出ても、作り手の言葉の検査も引き継ぎの 2 本も通る
+- 成果物: `web/src/CoverageGrid.tsx:87` / `web/e2e/ch31-plain-words.spec.ts:23-51,145-179`
+- 根拠: `CoverageGrid.tsx:87` の添え書きの後ろに `（{source.named_source}）` を足し、`npm run test:e2e -- ch31-plain-words.spec.ts` → **6 本すべて passed**（全画面の検査・「引き継いだソースは表示名で出る」・「…分からなければ「前のソース」」を含む。`.superpowers/sdd/logs/20261211-083659-e2e.log`）。同じ実行の一時的な測定で、`named_source: "c01-photo"` にした稼働状況の `innerText` に `c01-photo` が出ていることを確かめた（`true`）。
+  理由は 2 つ: (a) 全画面の検査の稼働状況の材料（:23-51）は `/api/sources` に `c01-photo` を足すだけで、`/api/coverage` の `named_source` を差し替えていない —— spec の WHEN「引き継いだソースがある」と tasks 6.2「`c01-photo` を引き継いだソースを入れる」の状態を作っていない。(b) 引き継ぎの 2 本は表示名が出ること（`getByText("写真 を引き継ぎ")`、`/前のソース.*を引き継ぎ/`）だけを見て、spec の THEN「`c01-photo` は出ない」「内部の名前は出ない」を見ていない。
+  deep Q5 の決定「規則で全画面を洗い、試験で守る」が、依頼が名指しした F3 の `c01-photo` の箇所で効いていない
+- kind: technical
+- 提案: 全画面の検査の材料に `/api/coverage` の `named_source: "c01-photo"` の差し替えを足す。引き継ぎの 2 本に `expect(await visibleWords(page)).not.toContain("c01-photo")` を足す。
+
+## R5. 途切れの帯のリンク（`href="#/coverage"`）は「並びの外に同じ行き先のリンクを置かない」に当たり、帯が出ている間は spec の字面に反する（今の e2e は帯を出さないので緑）
+- 成果物: `web/src/OutageBand.tsx:80`（CH35。CH31 は `onClick` だけ足した）/ `openspec/changes/ch31-shared-nav-plain-words/specs/browsing-views/spec.md`（「並びの外に、`href` が…ちょうどのリンクを重ねて置かない」）/ `design.md:8,27` / `web/e2e/ch31-nav.spec.ts:36`
+- 根拠: 一時的な測定の spec で `/api/outages` を `{status:"ready", outages:[1 件]}` に差し替え、`#/day/2026-09-12`・`#/feel/2026-09-12`・`#/settings` を開いて、並びの外の `a[href="#/coverage"]` を数えた → どの画面でも `["#/coverage|outage-band"]`（1 件）（`.superpowers/sdd/logs/20261211-083853-e2e.log`）。
+  spec の例外は「上の帯のリンク（衛星の承認待ちから `#/settings/satellites` へ）」だけを挙げ、design も帯を「`UpdateBand`・`ApprovalBand`」（:8）、例外を「承認待ち → 衛星の節」（:27）とだけ書く。途切れの帯（CH35）は design・premises・review のどこにも出てこない（`grep -n "途切れ\|OutageBand\|outage\|CH35" design.md premises.md proposal.md review/*.md` → この席の code.md のほか 0 件）。`ch31-nav.spec.ts:36` は帯のリンクを除かずに数えるので、帯が出る状態では「どの画面にも同じ 4 つの行き先が同じ順で並ぶ」が落ちる。今緑なのは、e2e のサーバが途切れの判定を止めている（`playwright.config.ts:60-67` の `OUTAGE_WARMUP_SEC`）から
+- kind: conflict
+- 提案: 途切れの帯のリンクを残すなら、spec の例外を「上の帯のリンク（衛星の承認待ち・途切れ）」に直し、テストは `[data-testid$='-band']` の中を数えないことを明示する。並びと重ねないなら、帯のリンクを外す。どちらにするかは CH35 の帯の決定と合わせて決める。
+
+## R6. 確かめのボタンの文言「捨てて移る」「このまま残る」と、戻るリンクの日付は、変えても全部通る
+- 成果物: `web/src/messages.ts:709-713`（`backToDay`・`leaveDiscard`・`leaveStay`）/ `web/e2e/ch31-feel-leave.spec.ts` / `web/src/__tests__/FeelView.test.tsx:207`
+- 根拠: `leaveDiscard` を「移る」、`leaveStay` を「戻る」、`backToDay` を `← ${month + 1} 月 ${day} 日の一覧へ戻る`（月を 1 つずらす。10 月 8 日の画面に「11 月 8 日の一覧へ戻る」と出る）に書き換え、`tsc` rc=0 のうえで vitest **581 passed**、`npm run test:e2e -- ch31-feel-leave.spec.ts ch31-nav.spec.ts` → **29 passed**（`.superpowers/sdd/logs/20261211-085112-e2e.log`）。
+  e2e は確かめのボタンを `data-testid`（`feel-leave-stay`・`feel-leave-discard`）で押し、戻るリンクも `feel-back-to-day` で押して行き先のアドレスだけを見る。vitest は戻るリンクを `/一覧へ戻る/` の部分一致で探す（:207）だけで日付を見ない。
+  比べに、同じ 3 つに加えて `leaveTitle` を「移りますか」、戻るリンクを「戻る」にした版では vitest が 4 本落ちた（`/一覧へ戻る/` が見つからない。見出しの文は `FeelView.test.tsx:209` が見ている）—— 見ていないのはボタンの 2 つと日付の部分だけ。
+  spec は「捨てて移る」「このまま残る」をこの字面で選ばせ（subjective-log の Requirement と Scenario「「このまま残る」と Escape では…」「「捨てて移る」を選ぶと移る」）、戻るリンクを「← 12 月 4 日の一覧へ戻る」（書いている日）と決めている（deep Q1「気分を書く画面からの戻り方: 共通の並び ＋「この日の一覧へ戻る」」・Q6）。どこへ戻るかを示す日付が誤っても、捨てる側のボタンの名前が変わっても落ちない
+- kind: technical
+- 提案: `ch31-feel-leave.spec.ts` で確かめのボタンを `getByRole("button", { name: "捨てて移る" })` / `{ name: "このまま残る" }` で押し、戻るリンクの名前を `← 10 月 8 日の一覧へ戻る`（開いた日から組んだ字面）で `toHaveText` する。
+
+---
+
+## 手ごとの記録
+
+- **手 1**: 必要な日の切り上げを Python で独立に計算した。`math.ceil(95*0.95)=91`・`math.ceil(20*0.95)=19`（テストの固定値と一致）。サーバの判定（`coverage.rs:1320-1321`、`threshold = denominator as f64 * 0.95`・`achieved as f64 >= threshold`）に対し、対象の日 1〜366 のすべてで「表示の `ceil(threshold)`」＝「判定が通る最小の日数」＝「厳密な `ceil(95n/100)`」が一致（食い違い 0 件）。作り手の言葉の検査の 7 つの正規表現を Python（`re.A`）で base の文言に当て、`tools/archive-shape.sh`・`c01-photo`・`status_500`・`unexpected_shape`・`90.25`・`0.00`・`分母`・`登録簿` が当たり、版 `1.2.34` と座標 `35.68123` は当たらない —— spec (1)〜(5) の定義と一致。
+- **手 2**: 作り手の言葉の検査は、同じファイルの中で禁止語を差し込んだ頁で落ちることを自分で確かめている（`ch31-plain-words.spec.ts:182-190`、走らせて passed）。検査の外側を探した結果が R4（引き継ぎの材料が無い）と R5（途切れの帯が出ない環境でだけ数えている）。
+- **手 3**: `python3 scripts/check_scenarios.py . ch31-shared-nav-plain-words` → `scenarios: OK` rc=0。change の delta spec の Scenario 75 本はすべて印あり（grep で 1 本ずつ）。印の先を読んだのは ch31-*.spec.ts の 7 本（nav・feel-leave・plain-words・coverage-words・archive-shape・login・day-criteria）と、既存テストの base からの差分。主張を観測していないものが R1〜R4・R6。collection-coverage の delta spec の既存 Scenario（格子・ひとスクロールの勘定など、印の先が CH31 で変わっていないもの）は 1 本ずつは読んでいない。
+  既存テストの書き換え（`day-timeline`・`settings-export`・`surface`・`ch35-outage-band` の e2e と `__tests__` の 6 本）は、照らす先を並びの中のリンクへ移したものと、変えた文言の期待の差し替えで、測る値を緩めたものは無い（`ch35-outage-band.spec.ts` の +1 行はログインの完了を待つ行）。
+- **手 4**: deep の本人の答え Q1〜Q6 の値と言葉について、値を変えたら落ちるテストを grep と壊して走らせることで見た。768 px の境（767 / 768 を測る `ch31-nav.spec.ts:79-101`）・太字 600 と下線（:216-217）・「あしあと。」（`ch31-login.spec.ts`）・基準の文「滞在は、半径 …」（`ch31-day-criteria.spec.ts:25,42`）・「必要な日（95 %）」と整数（`ch31-coverage-words.spec.ts`）・「どうすれば？」（`ch31-archive-shape.spec.ts`）・確かめの見出しの文（`FeelView.test.tsx:209`）は、字面を照らすテストがある（grep。壊しては走らせていない）。
+  **値を変えても全部通る**（壊して走らせた）: Q6 の並びから離れる操作で確かめる ＝ R1、Q6 のボタンの字面「捨てて移る」「このまま残る」と Q1 の戻るリンクの日付 ＝ R6、Q1 の「携帯は下に固定」を 1 日の画面と稼働状況以外で外したとき ＝ R3、Q5 の「規則で全画面を守る」の引き継ぎの箇所 ＝ R4。
+- **手 5**: 上の表のとおり。tasks の `[x]` が挙げたテスト名・ファイルはすべて実在し、走らせたものは rc=0。
+- **手 6**: 記録が失われる経路として、気分を書く画面を離れる操作を見た。並びのリンクの退行が無言で入力を捨てる経路になることが R1。ブラウザの戻る・進むで送っていない入力が消えるのは spec が明示して受けている（subjective-log「ブラウザの戻る・進むの操作には確かめを掛けない」・deep Q6）ので指摘にしない。サーバ・API・記録の形には触れていない（9.2 の検査 rc=0、`git diff --stat 5a99e38` に `crates/`・`migrations/` が無い）。
+- **手 7**: 該当なし（`python3 scripts/plan_fix.py pending openspec/changes/ch31-shared-nav-plain-words` → `[]`）。
+
+## code-verify の結論
+- 結論: 不一致（6 件。R1・R2・R3・R4・R5・R6）—— 申告の 16/16 の検証コマンドは走らせた分すべて rc=0 で一致するが、検証が緑のまま振る舞いを壊せる箇所が 5 件（R1〜R4・R6）、spec と既存の途切れの帯がぶつかる箇所が 1 件（R5）
+- 確かめた範囲: tsc・vitest 全体（581）・`npm run build`・tasks の grep と python の検証 11 本と 9.2・tasks が挙げた e2e 23 spec（210 本）を実行し、手 1 の切り上げと正規表現を Python で独立に計算し、コードを 6 通り壊して（並びの確かめの迂回・`beforeunload` の常時登録・マスタ管理の並びの固定外し・引き継ぎに内部名・確かめのボタンと戻るリンクの字面・見出しと戻るリンクの文）ch31 の e2e と vitest を走らせ、途切れの帯を出した状態を一時的な spec で測り、既存テストの書き換えと tasks.md の差分を読んだ（壊したもの・一時ファイルはすべて戻した）
+- 見ていない範囲: 全 e2e（9.1 の 401 本。evidence の PASS と、その後 `web` `tools` に差分が無いことだけ確かめた）・録画（8.2 の `record-run` と録画の中身）・collection-coverage の delta spec の既存 Scenario の印の先の 1 本ずつの読み・実機の携帯ブラウザ（タブを閉じるときのブラウザの本物の確かめ、指での操作）
