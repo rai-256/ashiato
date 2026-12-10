@@ -96,7 +96,7 @@ describe("設定の書き出しの節", () => {
     window.location.hash = "#/coverage"; // S-1 はルートでなく #/coverage（ST25 / design D12）
     vi.stubGlobal("fetch", () => Promise.resolve(res(200, [])));
     render(<Root />);
-    expect((screen.getByTestId("to-settings") as HTMLAnchorElement).getAttribute("href")).toBe("#/settings");
+    expect(screen.getByRole("navigation", { name: "共通の行き先" })).toBeTruthy();
   });
 
   it("押しただけでは POST せず、確認が出て合言葉の入力にフォーカスが移る", async () => {

@@ -288,6 +288,6 @@ describe("独立レビューで足したもの（review/code.md）", () => {
     render(<Root />);
     expect(screen.getByTestId("day-invalid")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "前の日" })).toBeNull();
-    expect(screen.getByRole("link", { name: "今日の一覧へ" }).getAttribute("href")).toBe("#/day/");
+    expect(screen.getByRole("navigation", { name: "共通の行き先" }).querySelector("a[href='#/day/']")).not.toBeNull();
   });
 });

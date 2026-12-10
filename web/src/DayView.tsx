@@ -40,7 +40,7 @@ import { MarkControl } from "./MarkControl";
 import { msg } from "./messages";
 import { FoldMarkControl, FoldTag, RecordMarkSlot, useRecordMarks, type RecordMarks } from "./RecordMarks";
 import { FOCUS_ATTR, useFocusRule, useScheme } from "./scheme";
-import { controlStyle as control, destructiveStyle, inputStyle, linkStyle, markStyle, pageStyle, titleStyle } from "./surface";
+import { controlStyle as control, destructiveStyle, inputStyle, markStyle, pageStyle, titleStyle } from "./surface";
 import { font, MARK_PX, MIN_TARGET_PX, RADIUS, SCHEMES, SPACE, TYPE, tone, type Scheme, type SchemeColors } from "./tokens";
 
 // 明暗とフォーカスの輪郭は `scheme.ts` に移した（S-1 も使う）。ここから引いていた部品とテストのために同じ名前で出す
@@ -174,14 +174,6 @@ export function DayView({ date }: { date: string }): React.ReactElement {
       data-scheme={scheme}
       style={pageStyle(c)}
     >
-      <nav style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: SPACE.targetGap, marginBottom: round1(SPACE.gap * 0.3) }}>
-        <a href="#/coverage" {...{ [FOCUS_ATTR]: "" }} style={linkStyle(c)}>
-          {m.toCoverage}
-        </a>
-        <a href="#/master" {...{ [FOCUS_ATTR]: "" }} style={linkStyle(c)}>
-          {m.toMaster}
-        </a>
-      </nav>
       <h1 data-testid="day-title" style={titleStyle(c)}>
         {m.title(dateLabel(date))}
       </h1>
@@ -720,9 +712,6 @@ function FoldedRow({ run, viewing, open, onToggle, marks, scheme, c }: { run: Fo
   );
 }
 
-function round1(n: number): number {
-  return Math.round(n * 10) / 10;
-}
 
 /** 件数の題。**位置の記録は「場所」**（D23（仮））—— ソースの表示名（`携帯端末の位置`）は出さない。 */
 function countTitle(count: StayDetailCount): string {

@@ -26,7 +26,7 @@ import {
 import { control, primary } from "./controls";
 import { msg } from "./messages";
 import { PlacesView } from "./PlacesView";
-import { inputStyle, linkStyle, pageStyle, sectionStyle, titleStyle } from "./surface";
+import { inputStyle, pageStyle, sectionStyle, titleStyle } from "./surface";
 import { font, MIN_TARGET_PX, RADIUS, SCHEMES, SECTION_GAP_PX, SPACE, TYPE, tone, type Scheme } from "./tokens";
 
 const m = msg("master");
@@ -96,11 +96,6 @@ export function MasterView({ tab = "attributes" }: { tab?: MasterTab } = {}): Re
       data-scheme={scheme}
       style={pageStyle(c)}
     >
-      <nav style={{ display: "flex", gap: SPACE.targetGap, marginBottom: 8 }}>
-        <a href="#/coverage" {...{ [FOCUS_ATTR]: "" }} style={linkStyle(c)}>
-          {common.toCoverage}
-        </a>
-      </nav>
       <h1 style={titleStyle(c)}>{m.title}</h1>
 
       {/*

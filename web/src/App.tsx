@@ -10,8 +10,8 @@ import { MediaStoragePanel } from "./MediaStoragePanel";
 import { type MediaStorage } from "./mediaStorage";
 import { sourceNote, type SourcesResponse } from "./sources";
 import { msg } from "./messages";
-import { FOCUS_ATTR, useFocusRule, useScheme } from "./scheme";
-import { linkStyle, pageStyle, titleStyle } from "./surface";
+import { useFocusRule, useScheme } from "./scheme";
+import { pageStyle, titleStyle } from "./surface";
 import { DAY_TZ, SCHEMES, SPACE, YEAR_WEEKS } from "./tokens";
 
 /**
@@ -136,38 +136,10 @@ export function App(): React.ReactElement {
   return (
     // **横スクロールを出さない**（NFR-19 / 完了の判定）。縦長の格子は幅いっぱいに収まる
     <main data-testid="coverage-view" data-scheme={scheme} style={pageStyle(c)}>
-      {/* **1 日の一覧への行き先は見出しと同じ行に置く**（ST16 / design D8）。行を増やすと、
-          ひとスクロールの勘定（one-scroll.test.tsx）に効く */}
       <header style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: SPACE.targetGap, marginBottom: SPACE.underTools }}>
         <h1 style={{ ...titleStyle(c), margin: 0, marginRight: "auto" }}>
           {m.title}
         </h1>
-        <a
-          href="#/day/"
-          data-testid="to-day"
-          {...{ [FOCUS_ATTR]: "" }}
-          style={linkStyle(c)}
-        >
-          {m.toDay}
-        </a>
-        {/* **マスタ管理への入口**（ST19 / design D9。ST25 でも残す） */}
-        <a
-          href="#/master"
-          data-testid="to-master"
-          {...{ [FOCUS_ATTR]: "" }}
-          style={linkStyle(c)}
-        >
-          {m.toMaster}
-        </a>
-        {/* **設定への入口**（ST33 / design D13。仮 —— 入口を決め直すのは ST25） */}
-        <a
-          href="#/settings"
-          data-testid="to-settings"
-          {...{ [FOCUS_ATTR]: "" }}
-          style={linkStyle(c)}
-        >
-          {m.toSettings}
-        </a>
       </header>
       {achievement.at === "loading" && <p data-testid="achievement-loading">{common.loading}</p>}
       {achievement.at === "failed" && (

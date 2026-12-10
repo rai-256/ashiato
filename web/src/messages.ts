@@ -19,7 +19,6 @@ const ja = {
   /** 共通の部品 */
   common: {
     loading: "読み込み中…",
-    toCoverage: "稼働状況へ",
     cancel: "やめる",
   },
 
@@ -39,7 +38,15 @@ const ja = {
   /** 画面の行き先（Root.tsx） */
   root: {
     invalidDate: (day: string): string => `アドレスの日付（${day}）を日付として読めません。`,
-    toToday: "今日の一覧へ",
+  },
+
+  /** 共通の行き先（SiteNav.tsx。CH31 / design D1） */
+  nav: {
+    label: "共通の行き先",
+    day: "今日",
+    coverage: "稼働状況",
+    master: "マスタ管理",
+    settings: "設定",
   },
 
   /** 見出しの上の途切れの帯（OutageBand.tsx。CH35 / design D9（仮）・D11（仮）） */
@@ -311,9 +318,6 @@ const ja = {
   /** S-1 稼働状況（App.tsx） */
   coverage: {
     title: "収集が動いていたか",
-    toDay: "1 日の画面へ",
-    toMaster: "マスタ管理へ",
-    toSettings: "設定",
     achievementFailed: (why: string): string =>
       `達成の読み出しに失敗しました（${why}）。達成日数が 0 なのではありません。`,
     coverageFailed: (why: string): string =>
@@ -442,8 +446,6 @@ const ja = {
   day: {
     /** 題は日付だけ（ST25。滞在だけの一覧ではなくなった） */
     title: (dateLabel: string): string => dateLabel,
-    toCoverage: "稼働状況",
-    toMaster: "マスタ管理",
     prev: "前の日",
     next: "次の日",
     pickDate: "日付を指定",
