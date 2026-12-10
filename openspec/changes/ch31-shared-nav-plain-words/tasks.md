@@ -19,7 +19,7 @@
 
 ## Task 1: 共通の行き先の並びを作り、どの画面にも同じ位置に置く
 
-- [ ] 1.1 `web/src/SiteNav.tsx` を作り、`Root.tsx` が上の帯（`Bands`）のすぐ後・各画面の前に描く（design D1）。中身は「今日」（`#/day/`）・「稼働状況」（`#/coverage`）・「マスタ管理」（`#/master`）・「設定」（`#/settings`）をこの順で 1 行。
+- [x] 1.1 `web/src/SiteNav.tsx` を作り、`Root.tsx` が上の帯（`Bands`）のすぐ後・各画面の前に描く（design D1）。中身は「今日」（`#/day/`）・「稼働状況」（`#/coverage`）・「マスタ管理」（`#/master`）・「設定」（`#/settings`）をこの順で 1 行。
   今いる画面は `Root` がアドレスから決めて渡し（design D3 の表。気分を書く画面と暦に無い日付ではどれでもない —— D4）、`<span aria-current="page">` に太字（600）と下線で出す。リンクは 24×24 px 以上・フォーカスの輪郭（`FOCUS_ATTR`）・360 px で 1 行・高さ 48 px 以下（design D2）。
   幅 768 px 未満では `@media (max-width: 767.98px)` で並びを画面の下端に固定し（リンクの高さ 44 px・4 つで幅を等分）、`body` に並びの高さぶんの `padding-bottom` と `scroll-padding-bottom` を置く（design D15。DOM の順は帯の後のまま）。
   `DayView.tsx`・`App.tsx`・`MasterView.tsx`・`SettingsView.tsx` の自前の行き先と、`Root.tsx` の暦に無い日付の画面の「今日へ」のリンクを外し、`App.tsx` の「設定への入口（仮 —— 入口を決め直すのは ST25）」のコメントを入口ごと消す。`Root.tsx` の「入口を決め直すのは ST25」のコメントも今の形に直す。`messages.ts` の使わなくなった鍵（`coverage.toDay` など）を消し、並びの文言を `nav` の鍵に置く。
@@ -27,7 +27,7 @@
   検証: `bash -c 'cd web && npx tsc --noEmit && npx vitest run'` rc=0
   検証: `bash -c '! grep -rn "入口を決め直すのは ST25" web/src'` rc=0
   絞った検証: `bash -c 'cd web && npx vitest run src/__tests__/site-nav.test.tsx src/__tests__/st25-routes.test.tsx src/__tests__/app.test.tsx'` rc=0
-- [ ] 1.2 `web/e2e/ch31-nav.spec.ts` を作る。並びの Scenario を本物のブラウザで確かめる（どの画面も、ログインした状態で `#/day/`・`#/day/2026-09-12`・`#/day/2026-13-45`・`#/coverage`・`#/master`・`#/master/places`・`#/settings`・`#/settings/satellites`・`#/feel`・暦に無い日付の `#/feel/…` を開く）:
+- [x] 1.2 `web/e2e/ch31-nav.spec.ts` を作る。並びの Scenario を本物のブラウザで確かめる（どの画面も、ログインした状態で `#/day/`・`#/day/2026-09-12`・`#/day/2026-13-45`・`#/coverage`・`#/master`・`#/master/places`・`#/settings`・`#/settings/satellites`・`#/feel`・暦に無い日付の `#/feel/…` を開く）:
   Scenario: どの画面にも同じ 4 つの行き先が同じ順で並ぶ（並びの外に `href` がちょうど `#/day/`・`#/coverage`・`#/master`・`#/settings` のリンクが無いことも見る。上の帯のリンク・前後の日・日付つきのリンクは数えない）・
   Scenario: PC の幅では、並びは帯の下・見出しの上の同じ位置にある（1,280。`boundingBox` の上端の大小と、並びの左端の x が画面の間で同じ。見出しの無い画面は本体の最初の要素と比べる）・
   Scenario: 携帯の幅では、並びは画面の下に固定され、スクロールしても動かない（360 × 640。頁の最後までスクロールする前と後で、並びの下端が画面の下端から 1 px 以内・左端 0・幅が画面の幅・リンクの高さ 44 以上・4 つのリンクの幅の差 1 px 以内）・
