@@ -97,14 +97,14 @@
 
 ## Task 6: 画面から作り手の言葉を除き、全画面を検査で守る
 
-- [ ] 6.1 読み出しと操作の失敗の文を design D8 の形にする: `messages.ts` の `failed(why)`・`…Failed(why)` の形の文すべて（稼働状況・達成・1 日の並び・記録・詳細・消える件数・個人属性・場所・居た所・気分 ほか。`grep -n "(why" web/src/messages.ts` で全部を挙げる）から括弧の中のエラーの名前を外し、
+- [x] 6.1 読み出しと操作の失敗の文を design D8 の形にする: `messages.ts` の `failed(why)`・`…Failed(why)` の形の文すべて（稼働状況・達成・1 日の並び・記録・詳細・消える件数・個人属性・場所・居た所・気分 ほか。`grep -n "(why" web/src/messages.ts` で全部を挙げる）から括弧の中のエラーの名前を外し、
   何ができなかったかと何は失われていないかを残し、名前は文に添えた `<details>`（「詳しく」）の中に出す（共通の部品を 1 つ作り、各画面はそれを使う）。衛星の節の文は変えない（Global Constraints）。
   本人の記録の中身・本人が入れた値・取り込んだファイルの名前を出す要素に `data-user-content` を付ける（design D11。規則の外）。
   引き継ぎの添え書き（`grid.succeeded`）を、`/api/sources` から引いた表示名（引けなければ「前のソース」）にする（design D14）。稼働状況の空の文の「登録簿を確認してください」など、specs の (1)〜(5) に当たる文言をほかの画面からも探して直す。
   失敗の文・引き継ぎの添え書きを照らす既存の試験（`src/__tests__/` と `web/e2e/`。`grep -rln "status_\|を引き継ぎ\|登録簿" web/src/__tests__ web/e2e` で挙げる）を直す。
   検証: `bash -c 'cd web && npx tsc --noEmit && npx vitest run'` rc=0
   絞った検証: `bash -c 'cd web && npx vitest run src/__tests__/app.test.tsx src/__tests__/DayView.test.tsx src/__tests__/master-view.test.tsx'` rc=0
-- [ ] 6.2 `web/e2e/ch31-plain-words.spec.ts` を作る（design D11）。各画面を幅 360 px で開き、`document.body.innerText` から設定の衛星の節（`data-testid="satellites-section"`）と場所の候補の座標（`data-testid` を付けて囲む）を除いた文字に、D11 の表の正規表現のどれも当たらないことを見る。
+- [x] 6.2 `web/e2e/ch31-plain-words.spec.ts` を作る（design D11）。各画面を幅 360 px で開き、`document.body.innerText` から設定の衛星の節（`data-testid="satellites-section"`）と場所の候補の座標（`data-testid` を付けて囲む）を除いた文字に、D11 の表の正規表現のどれも当たらないことを見る。
   `data-user-content` の要素の文字も除く。画面: ログイン画面・1 日の画面（滞在と記録のある日）・暦に無い日付・稼働状況（`page.route` で、暫定の達成・対象の日 0 のソース・形の確認待ちの書庫・`c01-photo` を引き継いだソースを入れる）・マスタ管理の 2 つのタブ・設定・気分を書く画面。
   当たったときは、どの画面のどの文字が当たったかを失敗の文に出す。検査そのものが働くことを、当たる文字（`status_500`・`tools/x.sh`・`c01-photo`・`90.25`・`分母`）を差し込んだ頁で落ちることで同じファイルの中で確かめる。
   Scenario: どの画面の見える文字にも作り手の言葉が出ない・Scenario: 読み出しに失敗しても、エラーの名前は開くまで出ない（1 日の並び・稼働状況・達成・個人属性・場所の読み出しを `page.route` で 500 にし、出る文を specs の字面で見て、「詳しく」を開くと `status_500` が出る）・Scenario: 操作に失敗しても、エラーの名前は開くまで出ない（消える件数の数えを 500 に）・Scenario: 引き継いだソースは表示名で出る・Scenario: 引き継いだ元の表示名が分からなければ「前のソース」。
