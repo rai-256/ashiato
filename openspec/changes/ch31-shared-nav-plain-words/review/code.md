@@ -111,3 +111,55 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - 根拠: `session.tsx:78` でログアウトが `requestLeave` を通るようになり、`FeelView.tsx:143-150` の guard が書きかけ（`dirtyRef`）を見て確かめを出す。初めのフォーカスは「このまま残る」（`FeelView.tsx:151-153`）で、Escape でも閉じる（`:154-164`）。一時的な e2e（`web/e2e/zz-tmp-secreview.spec.ts`。走らせた後に消した）で、360×640 で `#/feel/2026-10-08` を開き、ひとことを書く → ログアウトを押す → Escape を押す、とした。結果は `SECREVIEW deletes=0 session=200 stays=200 dialogY=395 login=0`（`DELETE /api/session` は 0 回、印は有効、記録も読める、ログインの画面は出ない）。既存の `ch31-feel-leave.spec.ts:90`（ログアウトでも確かめが出る）も緑だった（確かさ 4）
 - kind: premise
 - 提案: spec（`subjective-log` の確かめの Requirement。ログアウトを「離れる操作」に含める）どおりの振る舞いだが、design D6 は「失わない側」として決めていて、共用の端末で「ログアウトを押して立ち去る」と印が残って、次に端末を使う人が記録を読める点を量っていない。ログアウトは確かめずに通し（書きかけは失う）、確かめるのは画面を移る操作だけにする。ログアウトでも確かめるなら、本人の決定として deep に残す
+
+## /code-review（5a99e38..8c10773）
+
+見た: Claude Code の組み込みの `/code-review`（8 件）。写しは scripts/code_review_record.py
+
+## R8. On the feel screen, if you write a note and then choose a destination, the leave dialog never closes on its own, even after the note arrives. It then reads "送れていないもの: 。" and still asks you to discard input that is already sent. Leaving the note field (blur) calls keepNote(true), which sets noteBlurFlightRef=true. The guard (lines 135/144) then computes waitingForFlightRef = inFlight>0 && !noteBlurFlightRef, which is false, so the auto-continue effect never fires. This is the reverse of design D5 / spec (3), which says the send that starts when you leave the note field counts as in-flight and the dialog closes and moves on once it arrives. noteBlurFlightRef is also only reset when a dialog opens, so after a blur send with no navigation, a later in-flight value send has its auto-continue turned off too. Fix: remove the noteBlurFlightRef exception so waiting = inFlight>0, or clear the flag when that send finishes. Also add an e2e for the spec scenario as written ("快–不快を押した後にひとことを書き … 並びの「マスタ管理」を選ぶ"); the current test only presses valence-1, so it misses this case.
+- 成果物: web/src/FeelView.tsx:144
+- 根拠: Press valence-1, type a note, and click "マスタ管理" in the nav while the server is slow. Blur sends the note and the dialog appears. The note arrives (inFlight=0, noteDirty=false), but the dialog stays with "送れていないもの: 。" and you never reach the master screen unless you press "捨てて移る".（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R9. Ctrl/Cmd/Shift-clicking a nav link no longer opens it in a new tab or window. The current tab just navigates instead. The new onClick handlers always call event.preventDefault() and then set window.location.hash, and they ignore modifier keys. The same pattern is in ApprovalBand.tsx (#/settings/satellites), OutageBand.tsx (#/coverage), and FeelView's feel-back-to-day link. Before this change these were plain <a> links. Fix: when event.ctrlKey/metaKey/shiftKey/altKey is set or event.button !== 0, return without calling preventDefault and leave it to the browser.
+- 成果物: web/src/SiteNav.tsx:57
+- 根拠: On the day screen, Ctrl+click "稼働状況" to open it in a separate tab. No new tab opens, and the current tab moves to #/coverage.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R10. When only the note is still in flight, the leave dialog's list of unsent items wrongly includes "快–不快と元気さの値". valueDirty includes inFlight>0 without checking what is being sent, so a note-only send also shows up in the value item. Fix: count note sends and value sends separately, or keep note sends out of valueDirty.
+- 成果物: web/src/FeelView.tsx:125
+- 根拠: Valence is already saved, you add only a note, and you choose a destination while the note is in flight. The dialog shows "送れていないもの: ひとこと、快–不快と元気さの値。", even though the values were already saved.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R11. The leave dialog is declared role="alertdialog" aria-modal="true", but it does nothing to make the page behind it inert, and it is not a modal. Focus can Tab out to the nav, the note field and the buttons, and the page stays usable. Screen readers are told it is modal, but it behaves otherwise. Fix: trap focus (or mark the rest of the page inert), or drop aria-modal.
+- 成果物: web/src/FeelView.tsx:552
+- 根拠: With the dialog open, Tab leaves it and reaches the nav links and calendar behind it. A screen reader user cannot tell that the page behind is still active.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R12. The criteria line on the day screen ends in an unfinished phrase. criteria became a full sentence and the "で作った" ending was dropped from criteriaOthers, so a day with several criteria reads "…とどまった時間です（一部の滞在は 半径 50 m・5 分）". Fix: finish the sentence, for example "（一部の滞在は 半径 50 m・5 分で数えた）".
+- 成果物: web/src/messages.ts:461
+- 根拠: Open a day where view.criteria.length>1. The criteria line ends in a parenthesis with no verb.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R13. The internal cause is meant to show only when the details are opened, but because role="alert" is on the outer div, the summary "詳しく" (and, in some screen readers, the code inside the closed details) gets read out with the message. Fix: put role="alert" only on the element holding the message text, and keep the details outside it.
+- 成果物: web/src/FailureDetails.tsx:345
+- 根拠: The day screen fails to load. The screen reader reads "…失敗しました。… 詳しく status_500", which also reads out the internal cause you were not supposed to see.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R14. aria-controls="archive-shape-help" points to an element that only exists while the help is open. When it is closed, it refers to an id that is not there. Fix: keep the help element rendered at all times and switch it with hidden, or set aria-controls only while open.
+- 成果物: web/src/LatestArchive.tsx:668
+- 根拠: While the help is closed, accessibility checks report a missing aria-controls target, and assistive tech cannot follow the link from the button to what it controls.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R15. 18 commits on this branch put a scope in the subject, such as "docs(ch31): …" and "chore(CH31): …". CLAUDE.md /home/yosis/dev/ashiato2-ch31/CLAUDE.md, under git, says: "コミットは `feat:` / `fix:` / `docs:` / `chore:` + 日本語 1 行". Fix: use subjects with no scope, such as "docs: …".
+- 成果物: docs/changes/CH31.md:1
+- 根拠: This breaks the commit-format rule in CLAUDE.md, for example "docs(ch31): security-review の指摘を記録する" and "chore(CH31): Task 9 を完了にする".（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
