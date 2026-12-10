@@ -52,7 +52,7 @@ export function SiteNav({ hash, today }: { hash: string; today: string }): React
             {m[key]}
           </span>
         ) : (
-          <a key={key} href={href} className="site-nav-link" {...{ [FOCUS_ATTR]: "" }} style={linkStyle(c)}>
+          <a key={key} href={href} data-testid={`to-${key}`} className="site-nav-link" {...{ [FOCUS_ATTR]: "" }} style={linkStyle(c)}>
             {m[key]}
           </a>
         ),

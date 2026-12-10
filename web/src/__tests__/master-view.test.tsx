@@ -208,7 +208,8 @@ describe("個人属性の画面", () => {
     });
     window.location.hash = "#/coverage";
     render(<Root />);
-    expect(await screen.findByRole("navigation", { name: "共通の行き先" })).toBeTruthy();
+    const to = await screen.findByTestId("to-master");
+    expect(to.getAttribute("href")).toBe("#/master");
 
     // hashchange は jsdom が自動では撃たないので、行き先を変えて撃つ
     window.location.hash = "#/master";

@@ -52,3 +52,9 @@
 
 - `verify-run` はNode/Playwrightのキャッシュ等について一時フォルダ残留の注意を出したが、検証自体はPASSした。アプリのテストコードが手動一時ディレクトリを残したものではない。
 - `npm ci --ignore-scripts` 実行時に既存依存の監査警告（10 vulnerabilities）が表示されたが、依存定義は変更していない。
+
+## Fix report
+
+- Review指摘「Scenario: 稼働状況の画面からマスタ管理へ行ける」の期待行を復元した。共通ナビの `マスタ管理` リンクに既存の `data-testid="to-master"` を引き継ぎ、期待値 `href="#/master"` を変更していない。
+- `python3 scripts/check_agreed_tests.py .`: 指摘なし。
+- 変更後の `scripts/verify-run 1.1` と `scripts/verify-run 1.2` を実行し直す。
