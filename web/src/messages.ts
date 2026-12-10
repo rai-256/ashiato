@@ -329,8 +329,8 @@ const ja = {
   achievement: {
     label: "成功条件 1 の達成",
     title: "収集が動いていた日数",
-    met: "5 本すべてが分母の 95 % 以上",
-    notMet: "分母の 95 % に届かないソースがある",
+    met: "5 本すべてが対象の日の 95 % 以上",
+    notMet: "対象の日の 95 % に届かないソースがある",
     separator: " — ",
     confirmed: "確定",
     provisional: "暫定",
@@ -338,10 +338,11 @@ const ja = {
       `確定する日はまだ決まらない（収集を開始していないソースがある: ${notStarted.join("、")}）`,
     daysLeft: (days: number): string => `確定まであと ${days} 日`,
     colSource: "ソース",
-    colAchieved: "達成日数",
-    colDenominator: "分母",
-    colThreshold: "線",
+    colAchieved: "動いていた日",
+    colDenominator: "対象の日",
+    colThreshold: "必要な日（95 %）",
     notStarted: "未開始",
+    noTargetDays: "—",
   },
 
   /** 直近に置いた書庫の箱と、書庫のソースの最終日（LatestArchive.tsx / archives.ts。ST12） */
