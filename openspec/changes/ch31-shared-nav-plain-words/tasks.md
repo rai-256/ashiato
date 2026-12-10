@@ -61,13 +61,13 @@
 
 ## Task 3: 稼働状況の達成の表を利用者の言葉と整数にする
 
-- [ ] 3.1 `AchievementPanel.tsx` と `messages.ts` の `achievement` を直す: 見出し「ソース」「動いていた日」「対象の日」「必要な日（95 %）」、必要な日は API の `threshold` を `Math.ceil` で切り上げた整数（design D7。対象の日から計算し直さない）、収集を開始していないソースは「未開始」、開始していて対象の日が 0 のソースは「—」、
+- [x] 3.1 `AchievementPanel.tsx` と `messages.ts` の `achievement` を直す: 見出し「ソース」「動いていた日」「対象の日」「必要な日（95 %）」、必要な日は API の `threshold` を `Math.ceil` で切り上げた整数（design D7。対象の日から計算し直さない）、収集を開始していないソースは「未開始」、開始していて対象の日が 0 のソースは「—」、
   合否の文「5 本すべてが対象の日の 95 % 以上」「対象の日の 95 % に届かないソースがある」、読み上げの名前「収集が動いていた日数」。`web/src/__tests__/achievement-panel.test.tsx` の文字の期待を直し、切り上げ（線 90.25 → 91、線 19 → 19）と「—」の場合を足す。
   ひとスクロールの勘定の試験（`one-scroll.test.tsx`・`archive-one-scroll.test.tsx`）は `App` だけを描いて数える形のまま通ることを確かめる（並びは `Root` にあるので勘定の外。design D1）。勘定の試験の頭の説明に「幅 360 では並びは画面の下に固定されて中身を押し下げないので、並びのぶんは何も引かない（並びが覆う下 48 px までは予算から差し引かない）。jsdom では並びを描かないので、そのまま数えている」を 1 行足す。
   `web/e2e/archive-layout.spec.ts` の 800 px の試験（幅 360）は、並びが`position: fixed` で通常のフローから外れて中身を押し下げないので、測り方を変えない（`test.fail` も外さない。design D1）。
   検証: `bash -c 'cd web && npx tsc --noEmit && npx vitest run'` rc=0
   絞った検証: `bash -c 'cd web && npx vitest run src/__tests__/achievement-panel.test.tsx src/__tests__/one-scroll.test.tsx src/__tests__/archive-one-scroll.test.tsx'` rc=0
-- [ ] 3.2 `web/e2e/ch31-coverage-words.spec.ts` を作る（達成の値は `page.route` で `/api/coverage/achievement` を差し替える。前例 `archive-layout.spec.ts` の `page.route`）:
+- [x] 3.2 `web/e2e/ch31-coverage-words.spec.ts` を作る（達成の値は `page.route` で `/api/coverage/achievement` を差し替える。前例 `archive-layout.spec.ts` の `page.route`）:
   Scenario: 5 本の達成日数と合否が出る（表の読み上げの名前 `aria-label` が「収集が動いていた日数」であることも見る）・Scenario: 必要な日は線を切り上げた整数で出る（対象の日 95・線 90.25 → 「91」、対象の日 20・線 19 → 「19」）・Scenario: 対象の日が 0 のソースの必要な日は「—」（「0.00」が無いことも見る）。
   検証: `scripts/quiet-run e2e -- bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cd web && npm run test:e2e -- ch31-coverage-words.spec.ts coverage-sources.spec.ts coverage-year.spec.ts archive-layout.spec.ts'` rc=0
   絞った検証: `scripts/quiet-run e2e -- bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cd web && npm run test:e2e -- ch31-coverage-words.spec.ts'` rc=0
