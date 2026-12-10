@@ -259,11 +259,12 @@ test("共通の行き先の行は48px以下で1行", async ({ page }) => {
   for (const width of [360, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     await open(page, "#/day/2026-09-12");
+    const navBox = await nav(page).boundingBox();
     const boxes = await nav(page).locator("a, span").evaluateAll((els) => els.map((el) => {
       const b = el.getBoundingClientRect();
       return { y: b.y, height: b.height };
     }));
-    expect(Math.max(...boxes.map(({ height }) => height))).toBeLessThanOrEqual(48);
+    expect(navBox?.height ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(48);
     expect(Math.max(...boxes.map(({ y }) => y)) - Math.min(...boxes.map(({ y }) => y))).toBeLessThanOrEqual(2);
   }
 });

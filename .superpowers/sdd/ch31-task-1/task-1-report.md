@@ -67,3 +67,11 @@
 - RED: 初回の `scripts/verify-run 1.1` は `DayView-limits.test.tsx` が `minHeight` の inline style を失って失敗したため、既存期待を保つ CSS 上書きへ修正した。初回の `scripts/verify-run 1.2` は focused 実行を先に求める BLOCKED だったため、focused を PASS させてから全体を実行した。
 - GREEN: `scripts/verify-run 1.1` は 64 files / 572 tests PASS、`scripts/verify-run 1.2` は対象 e2e 79件 PASS。`ch31-nav.spec.ts` は 16件 PASS。
 - 検証ログ: `.superpowers/sdd/logs/20261211-034055-evidence-1.1-0-f02972-v6zrn7y7k.log`、`.superpowers/sdd/logs/20261211-034329-evidence-1.2-0-7e12d2-v7pr9nmtn.log`。
+
+## Fix report（review 1 F6）
+
+- `web/e2e/ch31-nav.spec.ts` の「共通の行き先の行は48px以下で1行」で、各リンクの高さではなく `nav(page).boundingBox().height` を測り、360px と 1280px の両方で 48px 以下を検証するよう修正した。リンク上端の差による1行確認は維持した。
+- RED: レビュー指摘の再現として、修正前のアサートがリンク高さの最大値しか測っていないことを差分で確認した。nav の実寸を測定していなかったため、D2 の上限違反を検出できない状態だった。
+- GREEN: `scripts/quiet-run e2e-fix-f6 -- bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cd web && npm run test:e2e -- ch31-nav.spec.ts'` は 16/16 passing。`scripts/verify-run 1.2 --focused` は 16/16 passing、全体の `scripts/verify-run 1.2` は対象 79件 passing。
+- 検証ログ: `.superpowers/sdd/logs/20261211-034954-e2e-fix-f6.log`、`.superpowers/sdd/logs/20261211-035039-evidence-1.2-0-366eab-vw834n_g4.log`、`.superpowers/sdd/logs/20261211-035144-evidence-1.2-0-7e12d2-v_w5nkq31.log`。
+- Self-review: 変更は F6 の測定対象に限定し、Scenario 名・期待値・既存のリンク上端確認は変更していない。
