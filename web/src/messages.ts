@@ -703,7 +703,7 @@ const ja = {
     title: (dateLabel: string): string => dateLabel,
     backToDay: (month: number, day: number): string => `← ${month} 月 ${day} 日の一覧へ戻る`,
     leaveTitle: "送っていない入力があります。移ると、この画面から消えます。捨てて移りますか",
-    leaveDetail: "ひとこと・快–不快と元気さの値・送り直しを待つ記録を確認してください。",
+    leaveDetail: (parts: string[]): string => `送れていないもの: ${parts.join("、")}。`,
     leaveDiscard: "捨てて移る",
     leaveStay: "このまま残る",
     prevMark: "‹",

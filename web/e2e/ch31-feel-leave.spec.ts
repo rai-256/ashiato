@@ -59,11 +59,13 @@ test("残ると Escape は画面に留まり、入力を保つ", async ({ page }
   await open(page);
   await page.getByTestId("feel-note").fill("残す");
   await page.getByTestId("feel-back-to-day").click();
-  await page.getByTestId("feel-leave-stay").click();
+  await page.keyboard.press("Escape");
   await expect(page).toHaveURL(/#\/feel\/2026-10-08$/);
   await expect(page.getByTestId("feel-note")).toHaveValue("残す");
+  await page.getByTestId("feel-note").fill("残す2");
   await page.getByTestId("feel-back-to-day").click();
-  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("feel-leave-stay")).toBeVisible();
+  await page.getByTestId("feel-leave-stay").click();
   await expect(page).toHaveURL(/#\/feel\/2026-10-08$/);
 });
 
@@ -87,11 +89,21 @@ test("上限超過のひとことも移る前に確認する", async ({ page }) 
 // Scenario: 送り直しを待つ記録があると、移る前に確かめる
 test("送り直しを待つ記録も移る前に確認する", async ({ page }) => {
   await page.route("**/api/ingest", (route) => route.abort("failed"));
-  await open(page);
-  await page.getByTestId("valence-1").click();
-  await expect(page.getByTestId("feel-resend")).toBeVisible();
-  await page.getByTestId("feel-back-to-day").click();
-  await expect(page.getByRole("alertdialog")).toBeVisible();
+  const leaveActions = [
+    () => page.getByTestId("feel-prev").click(),
+    () => page.getByTestId("feel-next").click(),
+    () => page.getByTestId("cal-2026-10-07").click(),
+    () => page.getByRole("button", { name: "ログアウト" }).click(),
+  ];
+  for (const leave of leaveActions) {
+    await open(page);
+    await page.getByTestId("valence-1").click();
+    await expect(page.getByTestId("feel-resend")).toBeVisible();
+    await leave();
+    await expect(page.getByRole("alertdialog")).toBeVisible();
+    await expect(page.getByRole("alertdialog")).toContainText("送り直しを待つ記録");
+    await page.getByTestId("feel-leave-stay").click();
+  }
 });
 
 // Scenario: 送っていない入力があると、タブを閉じる前にブラウザが確かめる
@@ -108,15 +120,16 @@ test("送っていない入力では beforeunload の確かめを登録する", 
 
 // Scenario: 送っている途中の記録が届けば、確かめを閉じて移る
 test("送信中の記録が届くと確認を閉じて移る", async ({ page }) => {
+  const day = new Date(Date.UTC(2100, 0, 1) + Math.floor(Math.random() * 3000) * 86_400_000).toISOString().slice(0, 10);
   let release!: () => void;
   await page.route("**/api/ingest", (route) => new Promise<void>((resolve) => { release = () => { void route.continue().then(resolve); }; }));
-  await open(page);
+  await open(page, `#/feel/${day}`);
   await page.getByTestId("valence-1").click();
   await page.getByTestId("feel-back-to-day").click();
   await expect(page.getByRole("alertdialog")).toBeVisible();
   release();
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
-  await expect(page).toHaveURL(/#\/day\/2026-10-08$/);
+  await expect(page).toHaveURL(new RegExp(`#/day/${day}$`));
 });
 
 // Scenario: 送っていない入力が無ければ、すぐ移る
@@ -128,15 +141,20 @@ test("入力が無ければすぐ一覧へ移る", async ({ page }) => {
 
 // Scenario: 確かめの操作の大きさとフォーカス
 test("確認の操作は捨てる 44 px・残る 24 px 以上で残るへフォーカスする", async ({ page }) => {
-  await open(page, "#/feel/2300-01-31");
-  await page.getByTestId("feel-note").fill("確認");
-  await page.getByTestId("feel-back-to-day").click();
-  await expect(page.locator("#feel-leave-title")).toBeVisible();
-  const discard = await page.getByTestId("feel-leave-discard").boundingBox();
-  const stay = await page.getByTestId("feel-leave-stay").boundingBox();
-  expect(discard?.width).toBeGreaterThanOrEqual(44);
-  expect(discard?.height).toBeGreaterThanOrEqual(44);
-  expect(stay?.width).toBeGreaterThanOrEqual(24);
-  expect(stay?.height).toBeGreaterThanOrEqual(24);
-  await expect(page.getByTestId("feel-leave-stay")).toBeFocused();
+  for (const width of [360, 1280]) {
+    await page.setViewportSize({ width, height: width === 360 ? 740 : 800 });
+    await open(page, "#/feel/2300-01-31");
+    await page.getByTestId("feel-note").fill("確認");
+    await page.getByTestId("feel-back-to-day").click();
+    await expect(page.locator("#feel-leave-title")).toBeVisible();
+    const discard = await page.getByTestId("feel-leave-discard").boundingBox();
+    const stay = await page.getByTestId("feel-leave-stay").boundingBox();
+    expect(discard?.width).toBeGreaterThanOrEqual(44);
+    expect(discard?.height).toBeGreaterThanOrEqual(44);
+    expect(stay?.width).toBeGreaterThanOrEqual(24);
+    expect(stay?.height).toBeGreaterThanOrEqual(24);
+    await expect(page.getByTestId("feel-leave-stay")).toBeFocused();
+    expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe("feel-leave-stay");
+    await page.getByTestId("feel-leave-stay").click();
+  }
 });

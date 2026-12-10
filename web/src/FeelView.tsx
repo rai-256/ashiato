@@ -108,6 +108,7 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
   const leaveCancelRef = useRef<HTMLButtonElement>(null);
   const dirtyRef = useRef(false);
   const waitingForFlightRef = useRef(false);
+  const noteBlurFlightRef = useRef(false);
   const { registerLeaveGuard } = useLeave();
   /** 滞在の行で押した値（読み出した最新より優先する） */
   const [stayPicks, setStayPicks] = useState<Record<string, number>>({});
@@ -119,19 +120,33 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
    * 返ってきた 1 件がまだ最後に押したものかで、印・送り直し・ひとことの控えを動かすかを決める（review/code.md R10・R17・R18・R21）
    */
   const lastSent = useRef<Record<string, Pending>>({});
-  dirtyRef.current = inFlight > 0 || Object.keys(pending).length > 0 || (draft !== null && norm(draft) !== norm(sentNote.current ?? "")) || (pick?.v === null && pick?.e !== null);
+  const noteDirty = draft !== null && norm(draft) !== norm(sentNote.current ?? "");
+  const pendingKeys = Object.keys(pending);
+  const valueDirty = inFlight > 0 || (pick?.v === null && pick?.e !== null);
+  const dirty = valueDirty || pendingKeys.length > 0 || noteDirty;
+  dirtyRef.current = dirty;
+  const leaveParts = [
+    noteDirty ? "ひとこと" : null,
+    valueDirty || pendingKeys.length > 0 ? "快–不快と元気さの値" : null,
+    pendingKeys.length > 0 ? "送り直しを待つ記録" : null,
+  ].filter((part): part is string => part !== null);
   const askBeforeLeave = (action: LeaveAction): void => {
     if (dirtyRef.current) {
-      waitingForFlightRef.current = inFlight > 0;
+      waitingForFlightRef.current = inFlight > 0 && !noteBlurFlightRef.current;
+      noteBlurFlightRef.current = false;
       setLeaveAction(() => action);
     }
     else action();
   };
 
   useEffect(() => registerLeaveGuard((action) => {
-    if (dirtyRef.current) setLeaveAction(() => action);
+    if (dirtyRef.current) {
+      waitingForFlightRef.current = inFlight > 0 && !noteBlurFlightRef.current;
+      noteBlurFlightRef.current = false;
+      setLeaveAction(() => action);
+    }
     else action();
-  }), [registerLeaveGuard]);
+  }), [inFlight, registerLeaveGuard]);
   useEffect(() => {
     if (leaveAction !== null) leaveCancelRef.current?.focus();
   }, [leaveAction]);
@@ -147,7 +162,6 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [leaveAction]);
   useEffect(() => {
-    const dirty = inFlight > 0 || Object.keys(pending).length > 0 || (draft !== null && norm(draft) !== norm(sentNote.current ?? "")) || (pick?.v === null && pick?.e !== null);
     dirtyRef.current = dirty;
     if (!dirty) return;
     const onBeforeUnload = (event: BeforeUnloadEvent): void => {
@@ -403,11 +417,12 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
     submit(curV, e);
   };
   /** 欄を離れたとき・「ひとことを残す」を押したとき。最後に送ったひとことと違うときだけ送る。 */
-  const keepNote = (): void => {
+  const keepNote = (fromBlur = false): void => {
     if (norm(note) === norm(lastNote)) return;
     if (over) return hold(curV, curE);
     // 快–不快を押していなければ送らずに持っておき、押したときに一緒に送る
     if (curV === null) return;
+    noteBlurFlightRef.current = fromBlur;
     submit(curV, curE);
   };
 
@@ -471,7 +486,7 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
           {...{ [FOCUS_ATTR]: "" }}
           style={{ ...inputStyle(c), display: "block", width: "100%", margin: 0, resize: "vertical" }}
           onChange={(e) => setDraft(e.target.value)}
-          onBlur={keepNote}
+          onBlur={() => keepNote(true)}
         />
         {over && (
           <p
@@ -490,7 +505,7 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
             {...{ [FOCUS_ATTR]: "" }}
             style={controlStyle(c)}
             onMouseDown={keepFocus}
-            onClick={keepNote}
+            onClick={() => keepNote()}
           >
             {m.keepNote}
           </button>
@@ -541,7 +556,7 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
           style={{ marginTop: 16, padding: 12, border: `2px solid ${tone(c.muted)}`, borderRadius: 8, background: tone(c.surface2) }}
         >
           <p id="feel-leave-title" style={{ margin: "0 0 8px", fontWeight: 600 }}>{m.leaveTitle}</p>
-          <p style={{ margin: "0 0 12px" }}>{m.leaveDetail}</p>
+          <p style={{ margin: "0 0 12px" }}>{m.leaveDetail(leaveParts)}</p>
           <div style={{ display: "flex", flexWrap: "wrap", gap: SPACE.targetGap }}>
             <button
               type="button"

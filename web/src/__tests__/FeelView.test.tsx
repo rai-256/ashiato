@@ -216,6 +216,26 @@ describe("離れる前の確認", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(window.location.hash).toBe("#/day/2026-10-08");
   });
+
+  // Scenario: 上限を超えたひとことがあると、移る前に確かめる
+  it("上限を超えたひとことがあると、移る前に確認を出す", async () => {
+    await open();
+    typeNote("あ".repeat(2001));
+    fireEvent.click(screen.getByRole("link", { name: /一覧へ戻る/ }));
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    expect(screen.getByRole("alertdialog").textContent).toContain("ひとこと");
+  });
+
+  // Scenario: 送り直しを待つ記録があると、移る前に確かめる
+  it("送り直しを待つ記録があると、移る前に確認を出す", async () => {
+    ingest = () => Promise.reject(new TypeError("network"));
+    await open();
+    press("valence-1");
+    await screen.findByTestId("feel-resend");
+    fireEvent.click(screen.getByRole("link", { name: /一覧へ戻る/ }));
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    expect(screen.getByRole("alertdialog").textContent).toContain("送り直しを待つ記録");
+  });
 });
 
 describe("5 つのボタン・ひとこと・元気さ", () => {

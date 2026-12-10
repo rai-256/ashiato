@@ -19,7 +19,8 @@ export function LeaveProvider({ children }: { children: React.ReactNode }): Reac
     };
   }, []);
   const requestLeave = useCallback((action: LeaveAction): void => {
-    guard.current?.(action) ?? action();
+    if (guard.current === null) action();
+    else guard.current(action);
   }, []);
   return <LeaveContext.Provider value={{ requestLeave, registerLeaveGuard }}>{children}</LeaveContext.Provider>;
 }
