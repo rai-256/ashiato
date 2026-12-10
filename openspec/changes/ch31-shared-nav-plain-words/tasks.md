@@ -75,11 +75,11 @@
 
 ## Task 4: 形の確認を待つ知らせからコマンド名を外し、直し方を押したときだけ出す
 
-- [ ] 4.1 `LatestArchive.tsx` と `messages.ts` の `archive.pendingShape` を直す: 箱の文は「形の確認を待っている書庫が N 冊あります」と「どうすれば？」（`<button aria-expanded>`。24×24 px 以上）。押したときだけ、**箱のすぐ下（箱の外）**に直し方（design D9 の文。道具の名前を含む）を出し、もう一度押すと畳む。
+- [x] 4.1 `LatestArchive.tsx` と `messages.ts` の `archive.pendingShape` を直す: 箱の文は「形の確認を待っている書庫が N 冊あります」と「どうすれば？」（`<button aria-expanded>`。24×24 px 以上）。押したときだけ、**箱のすぐ下（箱の外）**に直し方（design D9 の文。道具の名前を含む）を出し、もう一度押すと畳む。
   箱の高さの上限（160 px）と、読めなかったこと・格納に失敗していることを省かない決まりは変えない。`web/src/__tests__/archive-heading.test.tsx` ほか箱の文字を照らす試験を直し、開いた・畳んだの両方で箱の宣言の高さが 160 以下であることを足す。
   検証: `bash -c 'cd web && npx tsc --noEmit && npx vitest run'` rc=0
   絞った検証: `bash -c 'cd web && npx vitest run src/__tests__/archive-heading.test.tsx src/__tests__/archive-one-scroll.test.tsx'` rc=0
-- [ ] 4.2 `web/e2e/ch31-archive-shape.spec.ts` を作る（`/api/archives/status` を `page.route` で形の確認待ち 2 冊に差し替える）:
+- [x] 4.2 `web/e2e/ch31-archive-shape.spec.ts` を作る（`/api/archives/status` を `page.route` で形の確認待ち 2 冊に差し替える）:
   Scenario: 形の確認を待つ知らせにコマンドの名前が出ない・Scenario: 「どうすれば？」を押すと直し方が箱の下に出る（直し方の上端が箱の下端以上にあること・箱の `boundingBox` の高さが 160 以下であること・「どうすれば？」が 24×24 以上であることを、開いた・畳んだの両方で測る）・Scenario: 直し方を開いても、読めなかった書庫の知らせは省かれない。
   検証: `scripts/quiet-run e2e -- bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cd web && npm run test:e2e -- ch31-archive-shape.spec.ts latest-archive.spec.ts archive-layout.spec.ts'` rc=0
   絞った検証: `scripts/quiet-run e2e -- bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cd web && npm run test:e2e -- ch31-archive-shape.spec.ts'` rc=0
