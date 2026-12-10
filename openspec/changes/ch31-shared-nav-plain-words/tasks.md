@@ -113,7 +113,7 @@
 
 ## Task 7: ログイン画面を中央に置く
 
-- [ ] 7.1 `session.tsx` の `LoginForm` を design D12 の形にする（画面いっぱいの高さで縦横の中央・幅は最大 360 px・フォームの上に見出し「あしあと。」（`h1`）・`INPUT_FLOOR`（44 px）と配色は変えない）。
+- [x] 7.1 `session.tsx` の `LoginForm` を design D12 の形にする（画面いっぱいの高さで縦横の中央・幅は最大 360 px・フォームの上に見出し「あしあと。」（`h1`）・`INPUT_FLOOR`（44 px）と配色は変えない）。
   `web/e2e/ch31-login.spec.ts` を作る: Scenario: ログイン画面は携帯の幅でも PC の幅でも中央にある（360 × 640 と 1,280 × 800 で、開いた直後のログインの枠（見出しを含む）の `boundingBox` の中心と画面の中心の差が縦横とも 2 px 以内・幅 360 以下・`scrollWidth` が画面の幅以下）・
   Scenario: ログイン画面に見出しがあり、入力欄とボタンは 44 px を下回らない（入力欄とボタンの `background-color` と `border-radius` を、ログインした後の設定の画面の合言葉の欄と主ボタンの値と比べる）。既存の `login.spec.ts`・`login-cookie.spec.ts` も通ることを確かめる。
   検証: `scripts/quiet-run e2e -- bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cd web && npm run test:e2e -- ch31-login.spec.ts login.spec.ts login-cookie.spec.ts'` rc=0
