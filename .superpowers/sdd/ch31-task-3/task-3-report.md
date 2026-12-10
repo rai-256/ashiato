@@ -41,3 +41,20 @@
 
 要求された表示変更と検証範囲に限定されており、サーバの判定計算や API 契約は変更していない。懸念なし。
 
+## Fix report (review 1)
+
+### F1
+
+対象日 0 の 1 本目に加え、2 本目を `collection_started_on: null` に設定し、「未開始」と表全体に `0.00` が無いことを e2e で確認するようにした。
+
+### F2
+
+5 行すべての達成日数・対象日・切り上げ後の必要な日、4 つの列見出し、旧語「分母」「線」の不在、確定表示を e2e で確認するようにした。
+
+### 検証
+
+- `scripts/quiet-run e2e -- bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cd web && npm run test:e2e -- ch31-coverage-words.spec.ts'` — PASS（3 passed）
+- `scripts/verify-run 3.2 --focused` — PASS（新規 e2e 3 passed、Scenario 印の検査 PASS）
+- `scripts/verify-run 3.2` — PASS（指定 e2e 27 passed）
+
+検証時に `verify-run` が一時フォルダ 3 件の残留を注意として報告したが、いずれも検証ハーネスが生成したフォルダで、テストコードの変更は行っていない。
