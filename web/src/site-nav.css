@@ -13,6 +13,7 @@
   justify-content: center;
   white-space: nowrap;
   box-sizing: border-box;
+  min-height: 24px;
 }
 
 @media (max-width: 767.98px) {
@@ -34,6 +35,6 @@
   }
 
   .site-nav-link {
-    min-height: 44px;
+    min-height: 44px !important;
   }
 }

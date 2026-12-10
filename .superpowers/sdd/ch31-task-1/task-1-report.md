@@ -58,3 +58,12 @@
 - Review指摘「Scenario: 稼働状況の画面からマスタ管理へ行ける」の期待行を復元した。共通ナビの `マスタ管理` リンクに既存の `data-testid="to-master"` を引き継ぎ、期待値 `href="#/master"` を変更していない。
 - `python3 scripts/check_agreed_tests.py .`: 指摘なし。
 - 変更後の `scripts/verify-run 1.1` と `scripts/verify-run 1.2` を実行し直す。
+
+## Fix report（review 1）
+
+- `web/e2e/ch31-nav.spec.ts` の F1〜F9 を修正し、固定ナビの実寸・境界前後のスクロール・帯→ナビ→本文の Tab 順・本文末尾の被覆確認・気分画面の入力/送り直し/保存操作・クリックによる遷移を実ブラウザで検証するようにした。
+- F3 の測定で、携帯幅のリンクが inline style の `min-height: 24px` により44pxになっていない実装不備を発見したため、`web/src/site-nav.css` の携帯幅指定を `!important` で適用した。既存の inline style の単体テスト期待は変更していない。
+- F10 の `SettingsView.test.tsx` は `#/settings` href の期待を復元した。
+- RED: 初回の `scripts/verify-run 1.1` は `DayView-limits.test.tsx` が `minHeight` の inline style を失って失敗したため、既存期待を保つ CSS 上書きへ修正した。初回の `scripts/verify-run 1.2` は focused 実行を先に求める BLOCKED だったため、focused を PASS させてから全体を実行した。
+- GREEN: `scripts/verify-run 1.1` は 64 files / 572 tests PASS、`scripts/verify-run 1.2` は対象 e2e 79件 PASS。`ch31-nav.spec.ts` は 16件 PASS。
+- 検証ログ: `.superpowers/sdd/logs/20261211-034055-evidence-1.1-0-f02972-v6zrn7y7k.log`、`.superpowers/sdd/logs/20261211-034329-evidence-1.2-0-7e12d2-v7pr9nmtn.log`。

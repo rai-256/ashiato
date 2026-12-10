@@ -33,7 +33,7 @@ test("ログイン済みの全画面で4つの行き先が同じ順に出る", a
   for (const hash of SCREENS) {
     await open(page, hash);
     await expect(nav(page).locator("a, span")).toHaveText(DESTINATIONS.map(([label]) => label));
-    const outside = await page.locator(`a[href="#/day/"]`).evaluateAll((els) => els.filter((el) => el.closest("nav[aria-label='共通の行き先']") === null).length);
+    const outside = await page.locator(`a[href="#/day/"], a[href="#/coverage"], a[href="#/master"], a[href="#/settings"]`).evaluateAll((els) => els.filter((el) => el.closest("nav[aria-label='共通の行き先']") === null).length);
     expect(outside).toBe(0);
   }
 });
@@ -47,6 +47,10 @@ test("PCの並びは帯の下で画面ごとに同じ横位置にある", async 
     const box = await nav(page).boundingBox();
     expect(box).not.toBeNull();
     lefts.push(box?.x ?? -1);
+    const bandBottom = Math.max(...(await page.locator("[data-testid$='-band']").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().bottom))));
+    const headingTop = await page.locator("main h1, main > :first-child").first().boundingBox();
+    expect(box?.y ?? 0).toBeGreaterThanOrEqual(bandBottom);
+    expect(box?.y ?? 0).toBeLessThan(headingTop?.y ?? Number.POSITIVE_INFINITY);
   }
   expect(Math.max(...lefts) - Math.min(...lefts)).toBe(0);
 });
@@ -54,7 +58,7 @@ test("PCの並びは帯の下で画面ごとに同じ横位置にある", async 
 // Scenario: 携帯の幅では、並びは画面の下に固定され、スクロールしても動かない
 test("携帯の並びは下端に固定される", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 640 });
-  await open(page, "#/settings");
+  await open(page, "#/day/2026-09-12");
   const before = await nav(page).boundingBox();
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   const after = await nav(page).boundingBox();
@@ -62,7 +66,13 @@ test("携帯の並びは下端に固定される", async ({ page }) => {
   expect(before?.width).toBe(360);
   expect(Math.abs((before?.y ?? 0) + (before?.height ?? 0) - 640)).toBeLessThanOrEqual(1);
   expect(Math.abs((after?.y ?? 0) + (after?.height ?? 0) - 640)).toBeLessThanOrEqual(1);
-  expect(await nav(page).locator("a, span").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height))).toEqual(expect.arrayContaining([expect.any(Number)]));
+  const links = await nav(page).locator("a, span").evaluateAll((els) => els.map((el) => {
+    const b = el.getBoundingClientRect();
+    return { width: b.width, height: b.height };
+  }));
+  expect(links).toHaveLength(4);
+  expect(links.every(({ height }) => height >= 44)).toBe(true);
+  expect(Math.max(...links.map(({ width }) => width)) - Math.min(...links.map(({ width }) => width))).toBeLessThanOrEqual(1);
 });
 
 // Scenario: 並びの位置は幅 768 px を境に切り替わる
@@ -72,8 +82,21 @@ test("767pxは下、768pxは上に置く", async ({ page }) => {
     await open(page, "#/coverage");
     const box = await nav(page).boundingBox();
     expect(box).not.toBeNull();
-    if (width === 767) expect(Math.abs((box?.y ?? 0) + (box?.height ?? 0) - 640)).toBeLessThanOrEqual(1);
-    else expect((box?.y ?? 0)).toBeLessThan(640 - (box?.height ?? 0));
+    const before = box;
+    const bandBottom = Math.max(...(await page.locator("[data-testid$='-band']").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().bottom))));
+    const headingTop = await page.locator("main h1, main > :first-child").first().boundingBox();
+    if (width === 768) {
+      expect(before?.y ?? 0).toBeGreaterThanOrEqual(bandBottom);
+      expect(before?.y ?? 0).toBeLessThan(headingTop?.y ?? Number.POSITIVE_INFINITY);
+    }
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    const after = await nav(page).boundingBox();
+    if (width === 767) {
+      expect(Math.abs((before?.y ?? 0) + (before?.height ?? 0) - 640)).toBeLessThanOrEqual(1);
+      expect(Math.abs((after?.y ?? 0) + (after?.height ?? 0) - 640)).toBeLessThanOrEqual(1);
+    } else {
+      expect(Math.abs((after?.y ?? 0) + (after?.height ?? 0) - 640)).toBeGreaterThan(1);
+    }
   }
 });
 
@@ -89,6 +112,36 @@ test("携帯では本文末尾を下の並びが隠さない", async ({ page }) 
     return { navTop: n?.top ?? 0, lastBottom: last?.bottom ?? 0 };
   });
   expect(result.lastBottom).toBeLessThan(result.navTop);
+
+  await expect(page.getByTestId("export-start")).toBeEnabled();
+  const focusable = page.locator("main button:not([disabled]), main a[href], main input, main textarea, main select");
+  const last = focusable.last();
+  await nav(page).getByRole("link").first().focus();
+  for (let i = 0; i < 300 && !(await last.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press("Tab");
+  await expect(last).toBeFocused();
+  const settingsCovered = await last.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return at === el || at?.closest("main button, main a[href], main input, main textarea, main select") === el;
+  });
+  expect(settingsCovered).toBe(true);
+
+  await open(page, "#/feel/2026-09-12");
+  await page.route("**/api/ingest", (route) => route.fulfill({ status: 503, body: "unavailable" }));
+  await page.getByTestId("valence-1").click();
+  await expect(page.getByTestId("feel-resend")).toBeVisible();
+  await page.getByTestId("feel-note").fill("確認");
+  await page.getByTestId("feel-keep-note").click();
+  await expect(page.getByTestId("feel-resend")).toBeVisible();
+  for (const locator of [page.getByTestId("feel-note"), page.getByTestId("feel-resend"), page.getByTestId("feel-keep-note")]) {
+    await locator.focus();
+    const covered = await locator.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return at === el || at?.contains(el) || el.contains(at);
+    });
+    expect(covered).toBe(true);
+  }
 });
 
 // Scenario: Tab の順は、どの幅でも帯・並び・本文
@@ -96,30 +149,52 @@ test("並びは本文より先にTabで到達する", async ({ page }) => {
   for (const width of [360, 1280]) {
     await page.setViewportSize({ width, height: 640 });
     await open(page, "#/day/2026-09-12");
-    await page.keyboard.press("Tab");
-    await page.keyboard.press("Tab");
-    expect(await page.evaluate(() => document.activeElement?.closest("nav")?.getAttribute("aria-label"))).toBe("共通の行き先");
+    const order: string[] = [];
+    for (let i = 0; i < 80 && !order.includes("main"); i++) {
+      await page.keyboard.press("Tab");
+      const kind = await page.evaluate(() => {
+        const el = document.activeElement;
+        if (!el || el === document.body) return null;
+        if (el.closest("nav[aria-label='共通の行き先']")) return "nav";
+        if (el.closest("[data-testid$='-band']")) return "band";
+        if (el.closest("main")) return "main";
+        return null;
+      });
+      if (kind !== null && order.at(-1) !== kind) order.push(kind);
+    }
+    const band = order.indexOf("band");
+    const siteNav = order.indexOf("nav");
+    const main = order.indexOf("main");
+    expect(siteNav).toBeGreaterThanOrEqual(0);
+    if (band >= 0) expect(siteNav).toBeGreaterThan(band);
+    expect(main).toBeGreaterThan(siteNav);
   }
 });
 
 // Scenario: 並びのリンクは 24 px を下回らず、横に揺れない
 test("並びのリンクは24px以上で横揺れしない", async ({ page }) => {
-  await page.setViewportSize({ width: 360, height: 640 });
-  await open(page, "#/day/2026-09-12");
-  const sizes = await nav(page).locator("a, span").evaluateAll((els) => els.map((el) => {
-    const b = el.getBoundingClientRect();
-    return { width: b.width, height: b.height };
-  }));
-  expect(sizes.every(({ width, height }) => width >= 24 && height >= 24)).toBe(true);
-  expect(Math.max(...sizes.map(({ width }) => width)) - Math.min(...sizes.map(({ width }) => width))).toBeLessThanOrEqual(1);
+  for (const width of [360, 1280]) {
+    await page.setViewportSize({ width, height: 640 });
+    await open(page, "#/day/2026-09-12");
+    for (const link of await nav(page).getByRole("link").all()) {
+      const before = await link.boundingBox();
+      await link.focus();
+      const after = await link.boundingBox();
+      expect(before?.width ?? 0).toBeGreaterThanOrEqual(24);
+      expect(before?.height ?? 0).toBeGreaterThanOrEqual(24);
+      expect(after).toEqual(before);
+    }
+  }
 });
 
 // Scenario: 並びから各画面へ移れる
 test("4つの行き先から各画面へ移れる", async ({ page }) => {
   await open(page, "#/day/2026-09-12");
-  for (const [, href] of DESTINATIONS.slice(1)) {
-    await page.goto(`/${href}`);
+  for (const [label, href] of DESTINATIONS) {
+    await nav(page).getByRole("link", { name: label }).click();
+    await expect(page).toHaveURL(new RegExp(`${href.replace("#", "\\#")}$`));
     await expect(nav(page)).toBeVisible();
+    await open(page, "#/day/2026-09-12");
   }
 });
 
