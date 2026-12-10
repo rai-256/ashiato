@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { msg } from "./messages";
 import { FOCUS_ATTR, useFocusRule, useScheme } from "./scheme";
-import { inputStyle, primaryStyle } from "./surface";
+import { inputStyle, primaryStyle, titleStyle } from "./surface";
 import { font, MIN_TARGET_PX, SCHEMES, TYPE, tone, type SchemeColors } from "./tokens";
 import { useLeave } from "./leave";
 
@@ -130,8 +130,9 @@ function LoginForm({ onDone }: { onDone: () => void }): React.ReactElement {
   };
 
   return (
-    <main data-testid="login" data-scheme={scheme} style={{ ...groundStyle(c), padding: 12, font: font(TYPE.body) }}>
-      <form onSubmit={(e) => void submit(e)} style={{ display: "grid", gap: 12, maxWidth: 360 }}>
+    <main data-testid="login" data-scheme={scheme} style={{ ...groundStyle(c), minHeight: "100dvh", margin: -8, padding: 12, font: font(TYPE.body), display: "flex", alignItems: "center", justifyContent: "center", boxSizing: "border-box" }}>
+      <form onSubmit={(e) => void submit(e)} style={{ display: "grid", gap: 12, width: "100%", maxWidth: 360 }}>
+        <h1 style={titleStyle(c)}>{m.title}</h1>
         <label htmlFor="web-password">{m.password}</label>
         <input
           id="web-password"

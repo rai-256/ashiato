@@ -25,6 +25,7 @@ const ja = {
 
   /** ログイン（session.tsx） */
   session: {
+    title: "あしあと。",
     logout: "ログアウト",
     logoutFailed: "ログアウトできなかった。もう一度押してください。",
     password: "合言葉",
