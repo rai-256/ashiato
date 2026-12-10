@@ -66,11 +66,12 @@ THE SYSTEM SHALL 鍵を、設定のファイル・ログ・命令の引数・組
 
 WHEN 本人が `ashiato-setup.exe offsite-dest <rest-server の URL>` を開く THE SYSTEM SHALL 管理者の確認を 1 回出し、rest-server の URLの形（`rest:http://<名前>:<番号>/<利用者>/` か `rest:https://…`）を確かめ、rest-server の利用者のパスワードを打ち込ませ、場所とパスワードを設定（`settings\server.json`）に書いて、サーバのサービスを起こし直す。設定のほかの値は変えない。
 IF rest-server の URLの形が違う THEN THE SYSTEM SHALL 設定を変えずに、理由を示して rc≠0 で止まる。
+WHEN 本人が `offsite-dest` で、サーバの状態（`offsite\state.json`）に控えた保管庫の URL と違う URL を設定する THE SYSTEM SHALL 設定を書いた後に、控えた URL（元の保管庫の場所）と、「元の保管庫へは送らず、12 か月より古い写しも外さない。要らなければ機器で手で消す」ことを示す。控えた保管庫が無い・控えた URL と同じ URL を設定し直すときは、この案内を示さない。
 WHEN 本人が `ashiato-setup.exe offsite-dest off` を開く THE SYSTEM SHALL 設定から保管先を外してサーバを起こし直し、保管庫の場所と「保管庫は消さない。要らなければ機器で手で消す」ことを示す。
 THE SYSTEM SHALL 保管先を設定する口・外す口で、rest-server へ繋がず、保管庫を作りも消しもしない（保管庫を作るのはサーバの最初の送り）。
 WHEN 保管先を設定し終える THE SYSTEM SHALL 紙に書く rest-server の URLと、rest-server を本人の機器で起こす手順の場所（`docs/install.md`）を示す。
 
-導出元: FR-68（★ 2026-11-30）・PERM-7。deep.md Q2（本人の選択: 自分の別の場所の機器）・Q8。defaults.md C2・C12・C14。premises P12。design D1・D15・D17。
+導出元: FR-68（★ 2026-11-30）・FR-70（★ 2026-12-10。保管先の URL を替えるときは元の保管庫の場所と手で消す案内を示し、本人が手で消すまで元の保管庫の 12 か月より古い写しが残ることを受け入れる）・PERM-7。deep.md Q2（本人の選択: 自分の別の場所の機器）・Q8・Q16（本人の選択: URL を替えるとき、元の保管庫の場所と手で消す案内を示す）。defaults.md C2・C12・C14。premises P12。design D1・D15・D17・D24。
 rest-server（rest-server）は本人が機器で起こす。パスワードと `--private-repos` の付け方は `docs/install.md` に書く（D1）。
 
 #### Scenario: 保管先を設定すると、設定に場所とパスワードが入り、サーバが起き直す
@@ -89,6 +90,30 @@ rest-server（rest-server）は本人が機器で起こす。パスワードと 
 - **WHEN** `ashiato-setup.exe offsite-dest off` を走らせる
 - **THEN** `settings\server.json` に保管先の項目は無く、出力に保管庫の場所と手で消す案内があり、rest-server の保管庫のスナップショットの数は前と同じである
 
+#### Scenario: 保管先の URL を替えると、元の保管庫の場所と手で消す案内が示される
+
+- **GIVEN** サーバの状態に、`rest:http://keep-node:8000/ashiato/` と組で控えた保管庫の id がある
+- **WHEN** `ashiato-setup.exe offsite-dest rest:http://keep-node2:8000/ashiato/` を走らせ、パスワードを打ち込む
+- **THEN** rc=0 で `settings\server.json` の保管先は新しい URL になり、出力に `rest:http://keep-node:8000/ashiato/` と、元の保管庫へは送らず手で消す案内がある
+
+#### Scenario: 控えた URL と同じ場所を設定し直すと、元の保管庫の案内は出ない
+
+- **GIVEN** サーバの状態に、`rest:http://keep-node:8000/ashiato/` と組で控えた保管庫の id がある
+- **WHEN** `ashiato-setup.exe offsite-dest rest:http://keep-node:8000/ashiato/` を走らせ、パスワードを打ち込む
+- **THEN** rc=0 で、出力に元の保管庫へは送らない旨と手で消す案内が無い
+
+#### Scenario: 保管先を外した後に別の URL を設定しても、元の保管庫の場所と手で消す案内が示される
+
+- **GIVEN** `offsite-dest off` の後で `settings\server.json` に保管先の項目が無く、サーバの状態に `rest:http://keep-node:8000/ashiato/` と組で控えた保管庫の id がある
+- **WHEN** `ashiato-setup.exe offsite-dest rest:http://keep-node2:8000/ashiato/` を走らせ、パスワードを打ち込む
+- **THEN** rc=0 で、出力に `rest:http://keep-node:8000/ashiato/` と、元の保管庫へは送らず手で消す案内がある
+
+#### Scenario: 控えた保管庫が無ければ、保管先を設定しても元の保管庫の案内は出ない
+
+- **GIVEN** `settings\server.json` に `rest:http://keep-node:8000/ashiato/` の保管先があり、サーバの状態に控えた保管庫の id が無い
+- **WHEN** `ashiato-setup.exe offsite-dest rest:http://keep-node2:8000/ashiato/` を走らせ、パスワードを打ち込む
+- **THEN** rc=0 で、出力に元の保管庫へは送らない旨と手で消す案内が無い
+
 #### Scenario: 保管先を設定する口は rest-server へ繋がない
 
 - **WHEN** rest-server が止まっている状態で `offsite-dest rest:http://keep-node:8000/ashiato/` を走らせる
@@ -101,19 +126,19 @@ rest-server（rest-server）は本人が機器で起こす。パスワードと 
 
 ### Requirement: 本人はインストーラのサブコマンドで、控えた拠点外の保管庫を外し、新しい保管庫へ送らせられる
 
-WHEN 本人が `ashiato-setup.exe offsite-repo new` を開く THE SYSTEM SHALL 管理者の確認を 1 回出し、引き継ぎのファイル（`settings\offsite-repo-new.request`。サーバのサービスのアカウントと管理者だけが読め書ける）を置いてサーバのサービスを起こし直し、サーバが控えた保管庫の id を外して引き継ぎのファイルを消したことを確かめてから、外す前に控えていた保管庫の場所と、「元の保管庫が後で見つかったら、送られないまま残る。要らなければ 12 か月の後に機器で手で消す」ことを示して終える。
+WHEN 本人が `ashiato-setup.exe offsite-repo new` を開く THE SYSTEM SHALL 管理者の確認を 1 回出し、引き継ぎのファイル（`settings\offsite-repo-new.request`。サーバのサービスのアカウントと管理者だけが読め書ける）を置いてサーバのサービスを起こし直し、サーバが控えた保管庫の id を外して引き継ぎのファイルを消したことを確かめてから、外す前に控えていた保管庫の場所と、「元の保管庫が後で見えるようになったら（ディスクが一時に外れていただけだったなど）、送りは `repo_mismatch` で止まる。そのときはもう一度 `offsite-repo new` を走らせると、元の保管庫へ送る。元の保管庫が要らなければ、機器で手で消す。走らせ直したときは、元の保管庫が見えなかった間に新しく作った保管庫（ディスクが外れていたなら、マウント先の下のディレクトリ）が送られないまま残る。その保管庫はディスクが戻ると隠れるので、要らなければディスクを外したときに機器で手で消す」ことを示して終える。
 WHEN サーバが起動のときに `settings\offsite-repo-new.request` を見つける THE SYSTEM SHALL 控えた保管庫の id を外し、外した id と保管先の URL をログに 1 行残し、引き継ぎのファイルを消す（次の送りは初めて繋ぐ回と同じに扱う）。
 THE SYSTEM SHALL `offsite-repo new` で rest-server へ繋がず、保管庫を作りも消しもしない（保管庫を作るのはサーバの次の送り）。
 IF サーバに控えた保管庫の id が無い THEN THE SYSTEM SHALL `offsite-repo new` で設定も状態も変えず、「控えた保管庫は無い」と示して rc=0 で終える。
 
-導出元: FR-68（★ 2026-11-30）・FR-70（★ 2026-11-30）。deep.md Q12（本人の選択: 止めて、本人の確かめを待つ。機器を入れ替えた・初期化した後は、本人がインストーラで作り直すと選ぶまで送らない）。defaults.md C14。premises P15。design D3・D24（仮）。
+導出元: FR-68（★ 2026-11-30）・FR-70（★ 2026-11-30・★ 2026-12-10）。deep.md Q12（本人の選択: 止めて、本人の確かめを待つ。機器を入れ替えた・初期化した後は、本人がインストーラで作り直すと選ぶまで送らない）・Q16（元の保管庫の場所と手で消す案内を示す）。defaults.md C14。premises P15。design D3・D24。
 サーバは、保管庫が一時に見えないのか本当に無いのかを見分けられないので、控えた id があるのに保管庫が無いときは送りを止め（`repo_missing`）、本人がこのサブコマンドで確かめを返すまで待つ。
 
 #### Scenario: 控えた保管庫を外すと、サーバの控えが無くなり、前の保管庫の場所が示される
 
 - **GIVEN** サーバに控えた保管庫の id があり、状態の拠点外の最後の失敗が `repo_missing` である
 - **WHEN** `ashiato-setup.exe offsite-repo new` を走らせる
-- **THEN** rc=0 で、サーバの状態に控えた id は無く、`settings\offsite-repo-new.request` は残っておらず、出力に前の保管庫の場所と、前の保管庫は手で消すことがあり、rest-server には何も作られていない
+- **THEN** rc=0 で、サーバの状態に控えた id は無く、`settings\offsite-repo-new.request` は残っておらず、出力に前の保管庫の場所と、前の保管庫が見えるようになったら `repo_mismatch` で止まり `offsite-repo new` を走らせ直すと元の保管庫へ送ること、走らせ直したときは見えなかった間に新しく作った保管庫が残り、要らなければディスクを外したときに手で消すこと、元の保管庫も要らなければ手で消すことがあり、rest-server には何も作られていない
 
 #### Scenario: 控えた保管庫が無ければ、何も変えない
 
