@@ -208,6 +208,7 @@ export function LatestArchive({
         {shown.map((row) => (
           <p
             key={row.key}
+            data-user-content={row.key === "latest" ? "" : undefined}
             data-testid={`archive-row-${row.key}`}
             title={row.text}
             style={row.key === "pending-shape" ? { ...ONE_LINE, display: "flex", alignItems: "center" } : ONE_LINE}

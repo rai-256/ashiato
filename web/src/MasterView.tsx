@@ -25,6 +25,7 @@ import {
 } from "./attributes";
 import { control, primary } from "./controls";
 import { msg } from "./messages";
+import { FailureDetails } from "./FailureDetails";
 import { PlacesView } from "./PlacesView";
 import { inputStyle, pageStyle, sectionStyle, titleStyle } from "./surface";
 import { font, MIN_TARGET_PX, RADIUS, SCHEMES, SECTION_GAP_PX, SPACE, TYPE, tone, type Scheme } from "./tokens";
@@ -143,9 +144,9 @@ export function MasterView({ tab = "attributes" }: { tab?: MasterTab } = {}): Re
         混ぜると、サーバが落ちている間ずっと「属性が 1 つも無い」と読める。
       */}
       {tab === "attributes" && data.at === "failed" && (
-        <p role="alert" data-testid="master-failed">
-          {m.failed(data.why)}
-        </p>
+        <div role="alert" data-testid="master-failed">
+          <FailureDetails message={m.failed} why={data.why} />
+        </div>
       )}
       {tab === "attributes" && data.at === "ok" && (
         <>
@@ -210,6 +211,7 @@ function KindCard({
   return (
     <section
       data-testid="kind-card"
+      data-user-content
       data-kind={kind.id}
       style={sectionStyle(c, c.surface1)}
     >

@@ -38,6 +38,7 @@ import {
 import { DayFeeling, dayFeelingMark, stayFeelingMark, stayFeelingText, useDayFeelings, type DayFeelingLoad, type FeelingMark } from "./DayFeeling";
 import { MarkControl } from "./MarkControl";
 import { msg } from "./messages";
+import { FailureDetails } from "./FailureDetails";
 import { FoldMarkControl, FoldTag, RecordMarkSlot, useRecordMarks, type RecordMarks } from "./RecordMarks";
 import { FOCUS_ATTR, useFocusRule, useScheme } from "./scheme";
 import { controlStyle as control, destructiveStyle, inputStyle, markStyle, pageStyle, titleStyle } from "./surface";
@@ -72,7 +73,7 @@ function SummaryView({ summary, role, scheme, under }: { summary: Summary | unde
   return (
     // 要約と事情は添える文字の大きさ（閉じた行を 240 px 以下・開いてすぐ 6 行に収める。spec の 1 日の画面の下限）
     // しるしの欄の下まで広げる（`under` = しるしとその右の間。幅 360 px で折り返しを減らす。design D24（仮））
-    <div data-testid="summary" style={{ marginLeft: -under, font: font(TYPE.caption, 400, SUMMARY_LINE), ...paint(SCHEMES[scheme], role) }}>
+    <div data-testid="summary" data-user-content style={{ marginLeft: -under, font: font(TYPE.caption, 400, SUMMARY_LINE), ...paint(SCHEMES[scheme], role) }}>
       {lines.map((l) => (
         <p key={l.key} data-testid={`summary-${l.key.split("-")[0]}`} style={{ margin: 0 }}>
           {l.text}
@@ -200,9 +201,9 @@ export function DayView({ date }: { date: string }): React.ReactElement {
 
       {data.at === "loading" && <p data-testid="day-loading">{common.loading}</p>}
       {data.at === "failed" && (
-        <p role="alert" data-testid="day-error">
-          {m.failed(data.why)}
-        </p>
+        <div role="alert" data-testid="day-error">
+          <FailureDetails message={m.failed} why={data.why} />
+        </div>
       )}
       {data.at === "ok" && <Entries view={data.value} scheme={scheme} future={date > todayInTz(new Date())} feelings={feelings} markOfFeeling={markOfFeeling} setFeelingMark={setFeelingMark} reload={() => setReload((n) => n + 1)} />}
     </main>
@@ -448,6 +449,7 @@ function Row({
           type="button"
           aria-expanded={open}
           {...{ [FOCUS_ATTR]: "" }}
+          data-user-content
           onClick={onOpen}
           style={{ display: "block", width: "100%", minHeight: MIN_TARGET_PX, padding: 0, textAlign: "left", color: "inherit", font: "inherit", background: "transparent", border: 0 }}
         >
@@ -547,7 +549,7 @@ function rowKey(entry: DayEntry): string {
 type PurgeState =
   | { at: "idle" }
   | { at: "loading" }
-  | { at: "failed"; message: string }
+  | { at: "failed"; message: string; why: string }
   | { at: "confirm"; preview: PurgePreview; changed: boolean };
 
 /** 読み出して JSON にする。応答の形の検査は呼び出し側（失敗は `status_<n>`）。 */
@@ -578,7 +580,7 @@ function PurgeControl({ stayId, viewing, scheme, onPurged }: { stayId: string; v
         if (!isPurgePreview(body)) throw new Error("unexpected_shape");
         setState({ at: "confirm", preview: body, changed: false });
       })
-      .catch((e: unknown) => setState({ at: "failed", message: m.purgeFailed(e instanceof Error ? e.message : "unknown") }));
+      .catch((e: unknown) => setState({ at: "failed", message: m.purgeFailed, why: e instanceof Error ? e.message : "unknown" }));
   };
 
   const commit = (preview: PurgePreview): void => {
@@ -600,7 +602,7 @@ function PurgeControl({ stayId, viewing, scheme, onPurged }: { stayId: string; v
         }
         throw new Error(`status_${res.status}`);
       })
-      .catch(() => setState({ at: "failed", message: m.purgeRefused }));
+      .catch((e: unknown) => setState({ at: "failed", message: m.purgeRefused, why: e instanceof Error ? e.message : "unknown" }));
   };
 
   return (
@@ -609,7 +611,7 @@ function PurgeControl({ stayId, viewing, scheme, onPurged }: { stayId: string; v
         {m.purge}
       </button>
       {state.at === "loading" && <p style={{ width: "100%", margin: 0 }}>{m.purgeLoading}</p>}
-      {state.at === "failed" && <p role="alert" data-testid="purge-failed" style={{ width: "100%", margin: 0 }}>{state.message}</p>}
+      {state.at === "failed" && <div data-testid="purge-failed" style={{ width: "100%", margin: 0 }}><FailureDetails message={state.message} why={state.why} /></div>}
       {state.at === "confirm" && (
         <div
           ref={dialog}
@@ -652,7 +654,7 @@ function recordLine(r: DayRecord, viewing: string): string {
 function RecordItem({ record, text, marks, scheme }: { record: DayRecord; text: string; marks: RecordMarks; scheme: Scheme }): React.ReactElement {
   return (
     <li style={{ margin: 0, display: "flex", flexWrap: "wrap", alignItems: "center", gap: SPACE.targetGap }}>
-      <span style={{ flex: 1, minWidth: 0 }}>{text}</span>
+      <span data-user-content style={{ flex: 1, minWidth: 0 }}>{text}</span>
       <RecordMarkSlot record={record} marks={marks} scheme={scheme} />
     </li>
   );
@@ -664,7 +666,7 @@ function RecordsView({ load, viewing, scheme, refresh }: { load: Load<DayRecord[
   const marks = useRecordMarks(refresh, load);
   if (load === null) return null;
   if (load.at === "loading") return <p>{m.recordsLoading}</p>;
-  if (load.at === "failed") return <p role="alert">{m.recordsFailed(load.why)}</p>;
+  if (load.at === "failed") return <FailureDetails message={m.recordsFailed} why={load.why} />;
   const c = SCHEMES[scheme];
   return (
     <ol
@@ -740,7 +742,7 @@ function StayDetailView({ entry, viewing, detail, records, refreshRecords, onAct
     <div data-testid="stay-detail" style={{ marginTop: 8, padding: `${SPACE.rowY}px ${SPACE.rowX}px`, background: tone(c.surface2), borderRadius: RADIUS.row }}>
       <RecordsView load={records} viewing={viewing} scheme={scheme} refresh={refreshRecords} />
       {detail?.at === "loading" && <p>{m.detailLoading}</p>}
-      {detail?.at === "failed" && <p role="alert">{m.detailFailed(detail.why)}</p>}
+      {detail?.at === "failed" && <FailureDetails message={m.detailFailed} why={detail.why} />}
       {detail?.at === "ok" && <div>{counts.map((count) => <p key={count.logical_source} style={{ margin: 0 }}>{m.detailCount(countTitle(count), count.count)}</p>)}</div>}
       {/* 滞在の気分（気分を書いた滞在だけ。滞在そのものの印とは別。D30（仮）） */}
       {detail?.at === "ok" && feelingMark !== null && (

@@ -199,7 +199,7 @@ export function SettingsView(): React.ReactElement {
         {sum !== null && (
           <ul data-testid="export-sources" style={{ margin: "0 0 8px", paddingLeft: 20 }}>
             {sum.sources.map((s) => (
-              <li key={s.logical_source}>{m.sourceRow(s.display_name, num(s.count), dayLabel(s.first), dayLabel(s.last))}</li>
+              <li key={s.logical_source} data-user-content>{m.sourceRow(s.display_name, num(s.count), dayLabel(s.first), dayLabel(s.last))}</li>
             ))}
           </ul>
         )}

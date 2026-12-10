@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { control } from "./controls";
 import { msg } from "./messages";
+import { FailureDetails } from "./FailureDetails";
 import { Band } from "./PlaceBand";
 import { AddPanel, ChangeForm, useChangeOpen, type ChangeKind } from "./PlaceForms";
 import {
@@ -68,9 +69,9 @@ export function PlacesView({ scheme }: { scheme: Scheme }): React.ReactElement {
       {data.at === "loading" && <p data-testid="places-loading">{common.loading}</p>}
       {/* **読み出しの失敗と「場所がまだ無い」を混ぜない**（spec）。混ぜるとサーバが落ちている間ずっと「場所が無い」と読める */}
       {data.at === "failed" && (
-        <p role="alert" data-testid="places-failed">
-          {m.failed(data.why)}
-        </p>
+        <div role="alert" data-testid="places-failed">
+          <FailureDetails message={m.failed} why={data.why} />
+        </div>
       )}
       {data.at === "ok" && data.value.places.length === 0 && <p data-testid="places-empty">{m.empty}</p>}
       {data.at === "ok" &&
@@ -107,7 +108,7 @@ function PlaceCard({
   const previousCount = place.previous_names.length + place.previous_coords.length;
   const { stays } = place;
   return (
-    <article
+    <article data-user-content
       data-testid="place-card"
       style={sectionStyle(c, c.surface1)}
     >

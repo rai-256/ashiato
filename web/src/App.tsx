@@ -10,6 +10,7 @@ import { MediaStoragePanel } from "./MediaStoragePanel";
 import { type MediaStorage } from "./mediaStorage";
 import { sourceNote, type SourcesResponse } from "./sources";
 import { msg } from "./messages";
+import { FailureDetails } from "./FailureDetails";
 import { useFocusRule, useScheme } from "./scheme";
 import { pageStyle, titleStyle } from "./surface";
 import { DAY_TZ, SCHEMES, SPACE, YEAR_WEEKS } from "./tokens";
@@ -143,9 +144,9 @@ export function App(): React.ReactElement {
       </header>
       {achievement.at === "loading" && <p data-testid="achievement-loading">{common.loading}</p>}
       {achievement.at === "failed" && (
-        <p role="alert" data-testid="achievement-error">
-          {m.achievementFailed(achievement.why)}
-        </p>
+        <div role="alert" data-testid="achievement-error">
+          <FailureDetails message={m.achievementFailed} why={achievement.why} />
+        </div>
       )}
       {achievement.at === "ok" && <AchievementPanel data={achievement.value} />}
       {/* **格子と別々に受ける**（D12）—— 書庫の読み出しが落ちても格子は消さない */}
@@ -155,9 +156,9 @@ export function App(): React.ReactElement {
       />
       {sources.at === "loading" && <p data-testid="coverage-loading">{common.loading}</p>}
       {sources.at === "failed" && (
-        <p role="alert" data-testid="coverage-error">
-          {m.coverageFailed(sources.why)}
-        </p>
+        <div role="alert" data-testid="coverage-error">
+          <FailureDetails message={m.coverageFailed} why={sources.why} />
+        </div>
       )}
       {sources.at === "ok" && sources.value.length === 0 && (
         <p data-testid="coverage-empty">{m.empty}</p>
@@ -170,6 +171,11 @@ export function App(): React.ReactElement {
             source={s}
             annotation={archiveAnnotation(s.logical_source, archives, new Date())}
             sourceNote={sourceNote(s.logical_source, sourceList)}
+            succeededSourceName={
+              s.named_source === s.logical_source
+                ? undefined
+                : sourceList?.sources.find((row) => row.logical_source === s.named_source)?.display_name ?? "前のソース"
+            }
           />
         ))}
       {/* **格子の後ろに置く**（CH30 / D10 の置き場の仮を、予算の正典が上書きする。Ruling は ledger）。

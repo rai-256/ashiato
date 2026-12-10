@@ -32,11 +32,13 @@ export function CoverageGrid({
   source,
   annotation,
   sourceNote,
+  succeededSourceName,
 }: {
   source: SourceCoverage;
   annotation?: string;
   /** 取り方と取得の間隔（ST13 / design D10。`sources.ts`）。読むだけ。無ければ出さない */
   sourceNote?: string;
+  succeededSourceName?: string;
 }): React.ReactElement {
   // **OS の明暗に追従する**（NFR-17。2026-10-12 まで S-1 はダークしか無かった）
   const scheme = useScheme();
@@ -81,7 +83,7 @@ export function CoverageGrid({
             「c02-window が消えて知らない名前が増えた」ようにしか見えない */}
         {source.named_source !== source.logical_source && (
           <span data-testid={`succeeded-${source.named_source}`} style={{ color: tone(c.muted), font: font(TYPE.caption, 400, 1.3) }}>
-            {m.succeeded(source.named_source)}
+            {m.succeeded(succeededSourceName ?? "前のソース")}
           </span>
         )}
         {retired && (

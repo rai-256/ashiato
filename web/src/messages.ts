@@ -20,6 +20,7 @@ const ja = {
   common: {
     loading: "読み込み中…",
     cancel: "やめる",
+    details: "詳しく",
   },
 
   /** ログイン（session.tsx） */
@@ -318,11 +319,9 @@ const ja = {
   /** S-1 稼働状況（App.tsx） */
   coverage: {
     title: "収集が動いていたか",
-    achievementFailed: (why: string): string =>
-      `達成の読み出しに失敗しました（${why}）。達成日数が 0 なのではありません。`,
-    coverageFailed: (why: string): string =>
-      `稼働状況の読み出しに失敗しました（${why}）。収集が止まったのではありません。`,
-    empty: "ソースが 1 本も返りませんでした（登録簿を確認してください）。",
+    achievementFailed: "達成の読み出しに失敗しました。達成日数が 0 なのではありません。",
+    coverageFailed: "稼働状況の読み出しに失敗しました。収集が止まったのではありません。",
+    empty: "ソースが 1 本も返りませんでした。収集の状態は分かりません。",
   },
 
   /** 成功条件 1 の達成（AchievementPanel.tsx） */
@@ -453,8 +452,7 @@ const ja = {
     prev: "前の日",
     next: "次の日",
     pickDate: "日付を指定",
-    failed: (why: string): string =>
-      `1 日の並びの読み出しに失敗しました（${why}）。滞在や記録が無いのではありません。`,
+    failed: "1 日の並びの読み出しに失敗しました。滞在や記録が無いのではありません。",
     actionFailed: "操作に失敗しました。もう一度お試しください。",
     criteria: (radiusM: number, minMinutes: number): string =>
       `滞在は、半径 ${radiusM} m の中に ${minMinutes} 分以上とどまった時間です`,
@@ -477,7 +475,7 @@ const ja = {
     purgeVisible: (n: number): string => `一覧に出ている重なる滞在 ${n} 件は残ります。後で作り直しで隠れたら、その本文も消えます`,
     purge: "本文ごと消す",
     purgeLoading: "消える件数を数えています…",
-    purgeFailed: (why: string): string => `消える件数を数えられませんでした（${why}）。何も消していません。`,
+    purgeFailed: "消える件数を数えられませんでした。何も消していません。",
     purgeRefused: "消せませんでした。何も消していません。もう一度お試しください。",
     purgeChanged: "件数が変わりました。数え直した件数です。",
     purgeLabel: "本文ごと消す確認",
@@ -501,12 +499,12 @@ const ja = {
     /** ブラウザ履歴がまだ届いていない（ST25 / D10） */
     browserPending: (through: string): string => `ブラウザ 最後に届いたのは ${through}。それより後の訪問はまだ届いていない`,
     recordsLoading: "記録を読み込み中…",
-    recordsFailed: (why: string): string => `記録の読み出しに失敗しました（${why}）。`,
+    recordsFailed: "記録の読み出しに失敗しました。記録は失われていません。",
     recordsLabel: "開いた行の記録",
     /** 位置の記録の題（ST25 / D23（仮））。ソースの表示名（`携帯端末の位置`）ではなく「場所」と出す */
     locationTitle: "場所",
     detailLoading: "詳細を読み込み中…",
-    detailFailed: (why: string): string => `詳細の読み出しに失敗しました（${why}）。`,
+    detailFailed: "詳細の読み出しに失敗しました。滞在や記録は失われていません。",
     detailCount: (name: string, count: number): string => `${name} ${count} 件`,
     erase: "この滞在を消す",
     eraseConfirm: (count: number): string => `この滞在と一緒に消える位置の記録 ${count} 件です。消しますか？`,
@@ -583,7 +581,7 @@ const ja = {
     title: "マスタ管理",
     tabAttributes: "個人属性",
     tabPlaces: "場所",
-    failed: (why: string): string => `個人属性を読み出せませんでした（${why}）。`,
+    failed: "個人属性を読み出せませんでした。個人属性は失われていません。",
     addKind: "種類を足す",
     rename: (name: string): string => `「${name}」の名前を変える`,
     stored: (name: string): string => `「${name}」に主張を積みました。`,
@@ -637,7 +635,7 @@ const ja = {
     places: {
       section: "場所",
       add: "場所を足す",
-      failed: (why: string): string => `場所を読み出せませんでした（${why}）。`,
+      failed: "場所を読み出せませんでした。場所は失われていません。",
       empty: "場所がまだありません。",
       changeName: "名前を変える",
       changeRadius: "広さを変える",
@@ -650,7 +648,7 @@ const ja = {
       previous: (n: number, open: boolean): string => `前の名前・座標 ${n} ${open ? "▾" : "▸"}`,
       previousName: (name: string): string => `前の名前: ${name}`,
       band: "24 区分の帯（0 時台から 23 時台）",
-      candidatesFailed: (why: string): string => `居た所を読み出せませんでした（${why}）。`,
+      candidatesFailed: "居た所を読み出せませんでした。居た所は失われていません。",
       candidatesEmpty: "居た所がまだありません。",
       rest: (n: number): string => `残り ${n} か所`,
       radiusLegend: "広さ",
