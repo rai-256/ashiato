@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
+import { useState } from "react";
 import {
   daysAgo,
   INBOX_STALE_DAYS,
@@ -176,46 +177,68 @@ export function LatestArchive({
 }): React.ReactElement {
   // **OS の明暗に追従する**（NFR-17）
   const c = SCHEMES[useScheme()];
+  const [shapeHelpOpen, setShapeHelpOpen] = useState(false);
   const { shown, hidden } = fitRows(archiveBoxRows(status, now, failed));
+  const hasPendingShape = shown.some((row) => row.key === "pending-shape");
   return (
-    <section
-      data-testid="latest-archive"
-      style={{
-        font: FONT,
-        // 上限は枠と内側の余白を含めた外寸（R64。既定の content-box だと 178 px になっていた）
-        boxSizing: "border-box",
-        maxHeight: ARCHIVE_BOX_MAX_PX,
-        overflow: "hidden",
-        borderStyle: "solid",
-        color: tone(c.text),
-        borderColor: tone(c.muted),
-        borderTopWidth: BORDER_PX,
-        borderBottomWidth: BORDER_PX,
-        borderLeftWidth: BORDER_PX,
-        borderRightWidth: BORDER_PX,
-        paddingTop: PAD_PX,
-        paddingBottom: PAD_PX,
-        paddingLeft: PAD_PX,
-        paddingRight: PAD_PX,
-        marginBottom: MARGIN_BOTTOM_PX,
-      }}
-    >
-      <strong style={{ ...ONE_LINE, display: "block" }}>{m.title}</strong>
-      {shown.map((row) => (
-        <p
-          key={row.key}
-          data-testid={`archive-row-${row.key}`}
-          title={row.text}
-          style={ONE_LINE}
-        >
-          {row.text}
-        </p>
-      ))}
-      {hidden > 0 && (
-        <p data-testid="archive-row-more" style={ONE_LINE}>
-          {m.more(hidden)}
+    <>
+      <section
+        data-testid="latest-archive"
+        style={{
+          font: FONT,
+          // 上限は枠と内側の余白を含めた外寸（R64。既定の content-box だと 178 px になっていた）
+          boxSizing: "border-box",
+          maxHeight: ARCHIVE_BOX_MAX_PX,
+          overflow: "hidden",
+          borderStyle: "solid",
+          color: tone(c.text),
+          borderColor: tone(c.muted),
+          borderTopWidth: BORDER_PX,
+          borderBottomWidth: BORDER_PX,
+          borderLeftWidth: BORDER_PX,
+          borderRightWidth: BORDER_PX,
+          paddingTop: PAD_PX,
+          paddingBottom: PAD_PX,
+          paddingLeft: PAD_PX,
+          paddingRight: PAD_PX,
+          marginBottom: MARGIN_BOTTOM_PX,
+        }}
+      >
+        <strong style={{ ...ONE_LINE, display: "block" }}>{m.title}</strong>
+        {shown.map((row) => (
+          <p
+            key={row.key}
+            data-testid={`archive-row-${row.key}`}
+            title={row.text}
+            style={row.key === "pending-shape" ? { ...ONE_LINE, display: "flex", alignItems: "center" } : ONE_LINE}
+          >
+            {row.key === "pending-shape" ? (
+              <>
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{row.text}</span>
+                <button
+                  type="button"
+                  aria-expanded={shapeHelpOpen}
+                  aria-controls="archive-shape-help"
+                  onClick={() => setShapeHelpOpen((open) => !open)}
+                  style={{ flexShrink: 0, minWidth: 24, minHeight: 24, padding: 0, font: "inherit" }}
+                >
+                  {m.pendingShapeHelpToggle}
+                </button>
+              </>
+            ) : row.text}
+          </p>
+        ))}
+        {hidden > 0 && (
+          <p data-testid="archive-row-more" style={ONE_LINE}>
+            {m.more(hidden)}
+          </p>
+        )}
+      </section>
+      {hasPendingShape && shapeHelpOpen && (
+        <p id="archive-shape-help" data-testid="archive-shape-help" style={{ ...ONE_LINE, margin: 0 }}>
+          {m.pendingShapeHelp}
         </p>
       )}
-    </section>
+    </>
   );
 }

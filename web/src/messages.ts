@@ -362,7 +362,10 @@ const ja = {
     inboxNever: "取り込み器はまだ一度も動いていません",
     inboxStale: (days: number): string => `取り込み器の最後の確認: ${days} 日前`,
     pendingShape: (archives: number): string =>
-      `形の確認を待っている書庫が ${archives} 冊あります（tools/archive-shape.sh で形を見て印を置く）`,
+      `形の確認を待っている書庫が ${archives} 冊あります`,
+    pendingShapeHelpToggle: "どうすれば？",
+    pendingShapeHelp:
+      "新しい種類の書庫は、中身の形を本人が確かめるまで取り込みません。サーバの PC で tools/archive-shape.sh を走らせて形を見て、よければ tools/archive-shape.sh --confirm で印を置きます。",
     empty: "まだ書庫が置かれていません",
     unnamed: "名前の分からない書庫",
     unreadable: (name: string, seen: string, why: string): string => `${name}（${seen}）— 読めなかった書庫です（${why}）`,
