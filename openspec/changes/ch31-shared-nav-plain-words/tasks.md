@@ -135,10 +135,10 @@
 
 ## Task 9: 全体を走らせ、触ったのが予定のパスだけであることを確かめる
 
-- [ ] 9.1 文言と行き先を変えたので、画面の試験を全部走らせる（ほかの Story の e2e が、外した行き先や変えた文字を照らしていないか）。落ちたら、Global Constraints の「振る舞いの期待を緩めない」の範囲で照らす先だけを直す。
+- [x] 9.1 文言と行き先を変えたので、画面の試験を全部走らせる（ほかの Story の e2e が、外した行き先や変えた文字を照らしていないか）。落ちたら、Global Constraints の「振る舞いの期待を緩めない」の範囲で照らす先だけを直す。
   検証: `bash -c 'cd web && npx tsc --noEmit && npx vitest run && npm run build'` rc=0
   検証: `scripts/quiet-run e2e -- bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cd web && npm run test:e2e'` rc=0
-- [ ] 9.2 この change が触ったファイルが予定のパスの中だけであることを確かめる（作業ツリーの変更と未追跡のファイルも見る）。
+- [x] 9.2 この change が触ったファイルが予定のパスの中だけであることを確かめる（作業ツリーの変更と未追跡のファイルも見る）。
   検証: `bash -c 'set -o pipefail; base=$(git merge-base origin/main HEAD) || exit 1; files=$( { git diff --name-only "$base" -- . && git ls-files -o --exclude-standard; } ) || exit 1; ! printf "%s\n" "$files" | grep -vE "^(web/src/|web/e2e/|docs/ui-direction\.md|docs/changes/CH31\.md|tools/recording/scenarios\.d/[0-9]{12}_ch31\.json|tools/recording/ch31/|openspec/changes/ch31-shared-nav-plain-words/|docs/briefs/CH31|\.superpowers/|$)"'` rc=0
 
 ## 人間の確認待ち
