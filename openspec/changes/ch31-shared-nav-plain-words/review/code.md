@@ -91,3 +91,23 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - 結論: 不一致（6 件。R1・R2・R3・R4・R5・R6）—— 申告の 16/16 の検証コマンドは走らせた分すべて rc=0 で一致するが、検証が緑のまま振る舞いを壊せる箇所が 5 件（R1〜R4・R6）、spec と既存の途切れの帯がぶつかる箇所が 1 件（R5）
 - 確かめた範囲: tsc・vitest 全体（581）・`npm run build`・tasks の grep と python の検証 11 本と 9.2・tasks が挙げた e2e 23 spec（210 本）を実行し、手 1 の切り上げと正規表現を Python で独立に計算し、コードを 6 通り壊して（並びの確かめの迂回・`beforeunload` の常時登録・マスタ管理の並びの固定外し・引き継ぎに内部名・確かめのボタンと戻るリンクの字面・見出しと戻るリンクの文）ch31 の e2e と vitest を走らせ、途切れの帯を出した状態を一時的な spec で測り、既存テストの書き換えと tasks.md の差分を読んだ（壊したもの・一時ファイルはすべて戻した）
 - 見ていない範囲: 全 e2e（9.1 の 401 本。evidence の PASS と、その後 `web` `tools` に差分が無いことだけ確かめた）・録画（8.2 の `record-run` と録画の中身）・collection-coverage の delta spec の既存 Scenario の印の先の 1 本ずつの読み・実機の携帯ブラウザ（タブを閉じるときのブラウザの本物の確かめ、指での操作）
+
+## security review（5a99e38..7ea1070）
+
+見た経路: 
+- 差分は `web/src`・`web/e2e`・録画の台本・文書だけ。サーバ・移行・依存（`package.json` / `Cargo.*` / gradle）に変更は無い。API の新しい入口・新しい listen・新しい送信先も無い（`git diff --stat`）（2）
+- 共通の並び（`web/src/SiteNav.tsx:16-21`）→ 固定の 4 つの `href` だけを `window.location.hash` に入れる。アドレスから来た値は比べるだけで、書き出しには使わない（3）
+- `Root.tsx:39-74` → 並びを含めたすべての画面は `main.tsx:14` で `<LeaveProvider><Gate><Root/></Gate></LeaveProvider>` に包まれ、`Gate` の外には何も描かない。ログイン前に並びや画面の中身は出ない（3）
+- ログアウトのボタン（`session.tsx:78`）→ `requestLeave` → 気分を書く画面が書きかけを持っていれば、確かめ（`FeelView.tsx:551-583`）。「このまま残る」か Escape を選ぶと `DELETE /api/session` を送らない（4。下の R7）
+- 気分を書く画面の戻るリンク（`FeelView.tsx:243-251`）→ `target`（アドレスから読んで暦の日付だと確かめた値）を `#/day/<target>` に入れるだけ（3）
+- 失敗の詳細（`FailureDetails.tsx`）→ `why` を `<code>` に React のテキストとして出す。中身は `e.message`（`status_<n>`・`unexpected_shape`・fetch の失敗）。今までも `m.*Failed(why)` で画面に出していたもので、新しく出るのは `purgeRefused` の状態コードだけ。記録の中身は入らない（3）
+- `succeededSourceName`（`App.tsx:174-178`）→ ソース一覧の `display_name` を React のテキストとして出すだけ。`dangerouslySetInnerHTML`・`innerHTML`・`eval` が差分に無いことは grep で確かめた（3）
+- 録画（`tools/recording/ch31/ch31-screens.rec.ts:31-37`）と e2e のログイン → 合言葉は `process.env.WEB_PASSWORD` から読み、固定値は無い。撮るのは e2e と同じ偽データの DB（2）
+安全の決め手: 差分は画面だけで、すべての描画は `Gate` の内側にあり、表示する値は React のテキストとして出す（新しい API・HTML への差し込み・依存は無い）—— 確かさ 3（入口の `main.tsx:14` から辿った）。ログアウトを止める新しい経路は、一時的な e2e を作って 4 まで確かめた（R7）
+見ていない範囲: CSS（`site-nav.css`）と文言の表（`messages.ts`）の文字列の中身。録画の環境（`tools/record-env.sh`）が本番の DB を指さないこと（差分の外）
+
+## R7. 気分を書く画面に書きかけがあると、ログアウトを押しても Escape か「このまま残る」で取り消され、印（session）は生きたまま残る
+- 成果物: web/src/session.tsx, web/src/FeelView.tsx, web/src/leave.tsx
+- 根拠: `session.tsx:78` でログアウトが `requestLeave` を通るようになり、`FeelView.tsx:143-150` の guard が書きかけ（`dirtyRef`）を見て確かめを出す。初めのフォーカスは「このまま残る」（`FeelView.tsx:151-153`）で、Escape でも閉じる（`:154-164`）。一時的な e2e（`web/e2e/zz-tmp-secreview.spec.ts`。走らせた後に消した）で、360×640 で `#/feel/2026-10-08` を開き、ひとことを書く → ログアウトを押す → Escape を押す、とした。結果は `SECREVIEW deletes=0 session=200 stays=200 dialogY=395 login=0`（`DELETE /api/session` は 0 回、印は有効、記録も読める、ログインの画面は出ない）。既存の `ch31-feel-leave.spec.ts:90`（ログアウトでも確かめが出る）も緑だった（確かさ 4）
+- kind: premise
+- 提案: spec（`subjective-log` の確かめの Requirement。ログアウトを「離れる操作」に含める）どおりの振る舞いだが、design D6 は「失わない側」として決めていて、共用の端末で「ログアウトを押して立ち去る」と印が残って、次に端末を使う人が記録を読める点を量っていない。ログアウトは確かめずに通し（書きかけは失う）、確かめるのは画面を移る操作だけにする。ログアウトでも確かめるなら、本人の決定として deep に残す
