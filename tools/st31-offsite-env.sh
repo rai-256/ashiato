@@ -20,7 +20,10 @@ write_env() {
     printf 'export ASHIATO_TEST_RESTIC=%q\n' "$restic"
     printf 'export ASHIATO_TEST_REST_URL=%q\n' "$url"
     printf 'export ASHIATO_TEST_REST_DATA=%q\n' "$data_dir"
+    printf 'export ASHIATO_TEST_REST_USERNAME=%q\n' 'ashiato'
+    printf 'export ASHIATO_TEST_REST_PASSWORD=%q\n' "$password"
   } >"$env_file"
+  chmod 600 "$env_file"
 }
 
 up() {

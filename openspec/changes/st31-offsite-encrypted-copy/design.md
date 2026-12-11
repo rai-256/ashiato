@@ -150,11 +150,10 @@ restic の `--keep-within` は保管庫の最新の写しと今の時計から�
 - 退けた案: 一覧の実行ファイルの名前を、`Command::new` の引数の文字で照らす（`Command::new(&cfg.pg_dump)` のように変数で渡す所を読めない）
 - 反転条件: ST30 の実装が別の形で子プロセスを起こしていて、`spawn.rs` へ寄せると ST30 の試験を書き直すことになると分かったら、検査の除外に ST30 の部品を足す（ST30 の Scenario は変えない）
 
-### D14（仮）. restic は別の lock で固定し、許諾と脆弱性の検査に載せる
+### D14. restic は別の lock で固定し、許諾と脆弱性の検査に載せる
 
-`tools/release/restic.lock`（`version=0.18.1`・GitHub の release の Windows と Linux の `url_windows=`・`url_linux=`・`sha256_windows=`・`sha256_linux=`）と `tools/release/restic.sh`（`fetch` で指紋を比べる・`--self-test`）。配布物の `restic\restic.exe` に置く。許諾（BSD 2 条項）は `tools/licenses/` の表と全文に足す。脆弱性は、OSV の問い合わせ（Go の module `github.com/restic/restic` の版）を `tools/check-vulns.sh` に足す。PostgreSQL の lock（`ch26-nightly-vulns-cleanup` が触る）とは重ねない。
+`tools/release/restic.lock`（`version=0.18.1`・GitHub の release の Windows と Linux の `url_windows=`・`url_linux=`・`sha256_windows=`・`sha256_linux=`）と `tools/release/restic.sh`（`fetch` で指紋を比べる・`--self-test`）。配布物の `restic\restic.exe` に置く。許諾（BSD 2 条項）は `tools/licenses/` の表と全文に足す。脆弱性は、OSV が `github.com/restic/restic` を版付きで収録しておらず空の答えを返すため、restic の GitHub release 頁の版と lock の版を比べる検査を `tools/check-vulns.sh` に置く。PostgreSQL の lock（`ch26-nightly-vulns-cleanup` が触る）とは重ねない。
 
-- 反転条件: OSV に restic の版の答えが無いと分かったら、restic の release の頁の版を比べる検査（PostgreSQL の `check-pg-minor.sh` と同じ形）に替える
 
 ### D15. インストーラのサブコマンド
 

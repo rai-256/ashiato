@@ -26,30 +26,30 @@ readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly ROOT="${CHECK_VULNS_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 
 check_restic_vulnerabilities() {
-  local version="0.18.1" response endpoint="${CHECK_VULNS_RESTIC_OSV_URL:-https://api.osv.dev/v1/query}" rc
-  if [[ -n "${CHECK_VULNS_RESTIC_OSV_RESPONSE:-}" ]]; then
-    response="$(cat "$CHECK_VULNS_RESTIC_OSV_RESPONSE")" || { echo 'error: 検査できなかった（restic の OSV 応答）' >&2; return 2; }
-  else
-    response="$(curl --fail --location --silent --show-error --max-time 30 --retry 2 --retry-all-errors \
-      -H 'content-type: application/json' -d '{"package":{"ecosystem":"Go","name":"github.com/restic/restic"},"version":"0.18.1"}' "$endpoint")" || {
-      echo 'error: 検査できなかった（restic の OSV 問い合わせ）' >&2
-      return 2
-    }
-  fi
-  python3 - "$response" "$version" <<'PY'
-import json
+  local lock_file="${CHECK_VULNS_RESTIC_LOCK:-$ROOT/tools/release/restic.lock}" version page latest endpoint
+  [[ -f "$lock_file" ]] || { echo 'error: 検査できなかった（restic.lock が無い）' >&2; return 2; }
+  version="$(sed -n 's/^version=//p' "$lock_file" | head -n 1)"
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+    echo 'error: 検査できなかった（restic.lock の版を読めない）' >&2; return 2;
+  }
+  endpoint="${CHECK_VULNS_RESTIC_RELEASE_URL:-https://github.com/restic/restic/releases/latest}"
+  page="$(curl --fail --location --silent --show-error --max-time 30 --retry 2 --retry-all-errors "$endpoint")" || {
+    echo 'error: 検査できなかった（restic の release 頁）' >&2
+    return 2
+  }
+  latest="$(python3 - "$page" <<'PY'
+import re
 import sys
-try:
-    data = json.loads(sys.argv[1])
-except json.JSONDecodeError:
-    print("error: 検査できなかった（restic の OSV 応答が JSON でない）", file=sys.stderr)
-    raise SystemExit(2)
-vulns = data.get("vulns", [])
-if vulns:
-    ids = ", ".join(str(row.get("id", "unknown")) for row in vulns)
-    print(f"error: 脆弱性がある（github.com/restic/restic {sys.argv[2]}: {ids})", file=sys.stderr)
+match = re.search(r'restic/restic/releases/tag/v([0-9]+\.[0-9]+\.[0-9]+)', sys.argv[1])
+if not match:
     raise SystemExit(1)
+print(match.group(1))
 PY
+  )" || { echo 'error: 検査できなかった（restic の release 頁の版を読めない）' >&2; return 2; }
+  if [[ "$latest" != "$version" ]]; then
+    echo "error: 脆弱性の検査が必要（github.com/restic/restic $version、release 頁は $latest）" >&2
+    return 1
+  fi
 }
 
 scanner_path() {
@@ -159,9 +159,13 @@ self_test() {
   mkdir -p "$tmp/root/web" "$tmp/root/collector-android"
   git -C "$tmp/root" init -q
   cp "$ROOT/osv-scanner.toml" "$tmp/root/osv-scanner.toml"
-  local common=(env CHECK_VULNS_ROOT="$tmp/root" OSV_SCANNER_BIN="$scanner" XDG_CACHE_HOME="$tmp/cache")
-  printf '{"vulns":[]}' >"$tmp/restic-osv-safe.json"
-  common+=(CHECK_VULNS_RESTIC_OSV_RESPONSE="$tmp/restic-osv-safe.json")
+  mkdir -p "$tmp/root/tools/release"
+  cp "$ROOT/tools/release/restic.lock" "$tmp/root/tools/release/restic.lock"
+  printf '<meta property="og:url" content="https://github.com/restic/restic/releases/tag/v0.18.1">' >"$tmp/restic-release-safe.html"
+  export CHECK_VULNS_ROOT="$tmp/root"
+  export CHECK_VULNS_RESTIC_LOCK="$tmp/root/tools/release/restic.lock"
+  export CHECK_VULNS_RESTIC_RELEASE_URL="file://$tmp/restic-release-safe.html"
+  local common=(env CHECK_VULNS_ROOT="$tmp/root" CHECK_VULNS_RESTIC_RELEASE_URL="file://$tmp/restic-release-safe.html" OSV_SCANNER_BIN="$scanner" XDG_CACHE_HOME="$tmp/cache")
   safe_tree() {
     mkdir -p "$tmp/root/web" "$tmp/root/collector-android"
     printf 'version = 3\n[[package]]\nname = "ashiato-self-test-safe"\nversion = "1.0.0"\n' > "$tmp/root/Cargo.lock"
@@ -347,9 +351,9 @@ PY
   grep -Eq 'sha256' "$tmp/actual" || return 1
   [[ ! -e "$mark" ]] || return 1
   echo "== Scenario: 脆弱性の検査が restic の版を見る"
-  printf '{"vulns":[{"id":"GO-SELF-TEST"}]}' >"$tmp/restic-osv-vulnerable.json"
+  printf '<meta property="og:url" content="https://github.com/restic/restic/releases/tag/v0.18.2">' >"$tmp/restic-release-vulnerable.html"
   local restic_vuln_output
-  if restic_vuln_output=$(env CHECK_VULNS_ROOT="$tmp/root" OSV_SCANNER_BIN="$scanner" CHECK_VULNS_RESTIC_OSV_RESPONSE="$tmp/restic-osv-vulnerable.json" "$SCRIPT_DIR/check-vulns.sh" 2>&1); then
+  if restic_vuln_output=$(env CHECK_VULNS_ROOT="$tmp/root" OSV_SCANNER_BIN="$scanner" CHECK_VULNS_RESTIC_RELEASE_URL="file://$tmp/restic-release-vulnerable.html" "$SCRIPT_DIR/check-vulns.sh" 2>&1); then
     echo 'self-test NG: restic の脆弱性を通した' >&2
     return 1
   fi
