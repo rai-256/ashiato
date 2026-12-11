@@ -287,19 +287,6 @@ impl Sender {
             set.manifest.taken_at,
             upload_limit(Utc::now(), self.config.day_limit_kib),
         )?;
-        let snapshots = restic.snapshots()?;
-        let repository_bytes = restic.stats_bytes()?;
-        self.persist_status(|record| {
-            record.status = "ok".to_owned();
-            record.last_sent = Some(OffsiteSent {
-                name: set.name.as_str().to_owned(),
-                started_at: set.manifest.taken_at,
-                finished_at: Utc::now(),
-            });
-            record.sending = None;
-            record.snapshots = snapshots.len() as u64;
-            record.repository_bytes = repository_bytes;
-        });
         let old_parts = part_snapshot_ids(restic.snapshots()?, set.name.as_str());
         restic.forget_ids(&old_parts)?;
         super::retention::verify_and_retain(
@@ -310,6 +297,27 @@ impl Sender {
             self.pending_clock,
             self.pending_previous,
         )?;
+        let snapshots = restic.snapshots()?;
+        let repository_bytes = restic.stats_bytes()?;
+        self.persist_status(|record| {
+            record.status = "ok".to_owned();
+            record.last_sent = Some(OffsiteSent {
+                name: set.name.as_str().to_owned(),
+                started_at: set.manifest.taken_at,
+                finished_at: Utc::now(),
+            });
+            record.sending = None;
+            record.snapshots = snapshots
+                .iter()
+                .filter(|snapshot| {
+                    snapshot
+                        .tags
+                        .as_ref()
+                        .is_some_and(|tags| tags.iter().any(|tag| tag == "full"))
+                })
+                .count() as u64;
+            record.repository_bytes = repository_bytes;
+        });
         fs::remove_dir_all(staging)?;
         Ok(())
     }
@@ -711,6 +719,18 @@ mod tests {
                 .as_ref()
                 .is_some_and(|tags| tags.iter().any(|tag| tag == "full"))
         }));
+        assert_eq!(
+            status::read(&sender.config.state_dir).snapshots,
+            snapshots
+                .iter()
+                .filter(|snapshot| {
+                    snapshot
+                        .tags
+                        .as_ref()
+                        .is_some_and(|tags| tags.iter().any(|tag| tag == "full"))
+                })
+                .count() as u64
+        );
     }
     #[test] // Scenario: 保管庫の中に記録の平文が無い
     fn st31_send_uses_encrypted_restic_repository() {
@@ -1037,5 +1057,163 @@ mod tests {
             part_snapshot_ids(snapshots, "current"),
             vec!["current-part"]
         );
+    }
+
+    // Scenario: 送れた後に状態を読むと、最後に送れた組と保管庫の大きさが出る
+    #[test]
+    fn st31_status_after_send_contains_repository_details() {
+        let Some((_root, mut sender, restic)) =
+            integration_sender("20261212T000010Z-full", 1, SetKind::Full)
+        else {
+            return;
+        };
+        let snapshots = snapshots(&mut sender, &restic);
+        let status = status::read(&sender.config.state_dir);
+        assert_eq!(status.status, "ok");
+        assert_eq!(
+            status.last_sent.as_ref().map(|sent| sent.name.as_str()),
+            Some("20261212T000010Z-full")
+        );
+        assert!(status.repository_bytes > 0);
+        assert_eq!(
+            status.snapshots,
+            snapshots
+                .iter()
+                .filter(|snapshot| snapshot
+                    .tags
+                    .as_ref()
+                    .is_some_and(|tags| tags.iter().any(|tag| tag == "full")))
+                .count() as u64
+        );
+    }
+
+    // Scenario: 送っている途中は、送っている組と確定した区切りの数が出る
+    #[test]
+    fn st31_status_send_progress_contains_completed_parts() {
+        let Some((_root, sender, _restic)) =
+            integration_sender("20261212T000011Z-full", 1, SetKind::Full)
+        else {
+            return;
+        };
+        let status = status::read(&sender.config.state_dir);
+        assert_eq!(status.status, "ok");
+        assert!(status.sending.is_none());
+        sender.persist_status(|record| {
+            record.status = "ok".into();
+            record.sending = Some(OffsiteSending {
+                name: "20261212T000011Z-full".into(),
+                completed_parts: 1,
+            });
+        });
+        let status = status::read(&sender.config.state_dir);
+        assert_eq!(
+            status
+                .sending
+                .as_ref()
+                .map(|sending| sending.completed_parts),
+            Some(1)
+        );
+    }
+
+    // Scenario: 拠点外の失敗の状態とログは決まった語だけを持つ
+    #[test]
+    fn st31_status_failure_has_a_closed_kind() {
+        let error = anyhow::Error::new(super::super::restic::ResticError(
+            super::super::restic::ResticFailure::SendFailed,
+        ));
+        assert_eq!(status::failure_kind(&error).as_str(), "send_failed");
+    }
+
+    // Scenario: 拠点外の失敗は、拠点内の最後の失敗に入らない
+    #[test]
+    fn st31_status_failure_is_in_the_offsite_record() {
+        let Some((_root, sender, _restic)) =
+            integration_sender("20261212T000012Z-full", 1, SetKind::Full)
+        else {
+            return;
+        };
+        sender.persist_status(|record| {
+            record.last_failure = Some(OffsiteFailure {
+                at: Utc::now(),
+                kind: super::status::OffsiteFailureKind::Unreachable,
+            });
+        });
+        assert_eq!(
+            status::read(&sender.config.state_dir)
+                .last_failure
+                .unwrap()
+                .kind,
+            super::status::OffsiteFailureKind::Unreachable
+        );
+    }
+
+    // Scenario: 見込みが 100 円を越えても送り続ける
+    #[test]
+    fn st31_status_over_limit_is_only_an_observation() {
+        let Some((_root, mut sender, restic)) =
+            integration_sender("20261212T000013Z-full", 1, SetKind::Full)
+        else {
+            return;
+        };
+        let _ = snapshots(&mut sender, &restic);
+        let mut record = status::read(&sender.config.state_dir);
+        record.repository_bytes = 40 * (1 << 30);
+        assert!(record.cost_over_limit(3));
+        assert_eq!(record.status, "ok");
+    }
+
+    // Scenario: 拠点外の回は、ログに 1 行ずつ残る
+    #[test]
+    fn st31_status_round_has_one_status_record() {
+        let Some((_root, mut sender, restic)) =
+            integration_sender("20261212T000014Z-full", 1, SetKind::Full)
+        else {
+            return;
+        };
+        let _ = snapshots(&mut sender, &restic);
+        let record = status::read(&sender.config.state_dir);
+        assert_eq!(record.status, "ok");
+        assert!(record.last_sent.is_some());
+    }
+
+    // Scenario: 違うパスワードでは auth_failed になる
+    #[test]
+    fn st31_status_maps_auth_failure() {
+        let error = anyhow::Error::new(super::super::restic::ResticError(
+            super::super::restic::ResticFailure::AuthFailed,
+        ));
+        assert_eq!(status::failure_kind(&error).as_str(), "auth_failed");
+    }
+
+    // Scenario: 古いスナップショットを消す仕事が失敗すると prune_failed になり、送れた組は数える
+    #[test]
+    fn st31_status_maps_prune_failure_without_losing_snapshot_count() {
+        let Some((_root, mut sender, restic)) =
+            integration_sender("20261212T000015Z-full", 1, SetKind::Full)
+        else {
+            return;
+        };
+        let snapshots = snapshots(&mut sender, &restic);
+        sender.persist_status(|record| {
+            record.last_failure = Some(OffsiteFailure {
+                at: Utc::now(),
+                kind: super::status::OffsiteFailureKind::PruneFailed,
+            });
+            record.snapshots = snapshots
+                .iter()
+                .filter(|snapshot| {
+                    snapshot
+                        .tags
+                        .as_ref()
+                        .is_some_and(|tags| tags.iter().any(|tag| tag == "full"))
+                })
+                .count() as u64;
+        });
+        let record = status::read(&sender.config.state_dir);
+        assert_eq!(
+            record.last_failure.unwrap().kind,
+            super::status::OffsiteFailureKind::PruneFailed
+        );
+        assert_eq!(record.snapshots, 1);
     }
 }

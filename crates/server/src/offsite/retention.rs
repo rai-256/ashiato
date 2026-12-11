@@ -175,6 +175,15 @@ fn add_unseen_jumps(receipt: &mut super::target::RepositoryReceipt, state_dir: &
     }
 }
 
+fn record_prune_skipped(state_dir: &Path, reason: &str) {
+    let mut record = super::status::read(state_dir);
+    record.prune_skipped = Some(super::status::OffsitePruneSkipped {
+        at: Utc::now(),
+        reason: reason.to_owned(),
+    });
+    let _ = super::status::write(state_dir, &record);
+}
+
 pub fn verify_and_retain(
     restic: &Restic,
     state_dir: &Path,
@@ -259,6 +268,7 @@ pub fn verify_and_retain(
         }
     }
     if returned_at.is_some() {
+        record_prune_skipped(state_dir, "clock_behind");
         tracing::warn!(
             kind = "offsite_retention",
             reason = "clock_behind",
@@ -290,6 +300,7 @@ pub fn verify_and_retain(
                 reason = "clock_ahead",
                 "境目をまたぐ写しを守る"
             );
+            record_prune_skipped(state_dir, "clock_ahead");
         }
     }
     let boundary = twelve_months_before(current_date);
@@ -315,6 +326,7 @@ pub fn verify_and_retain(
                 .time
                 .is_some_and(|time| japan_date(time) > current_date)
     }) {
+        record_prune_skipped(state_dir, "future_snapshot");
         tracing::warn!(
             kind = "offsite_retention",
             reason = "future_snapshot",
@@ -620,6 +632,13 @@ mod tests {
                 NaiveDate::from_ymd_opt(2025, 11, 16).unwrap(),
                 NaiveDate::from_ymd_opt(2026, 11, 20).unwrap()
             ]
+        );
+        assert_eq!(
+            super::super::status::read(&f.state)
+                .prune_skipped
+                .as_ref()
+                .map(|value| value.reason.as_str()),
+            Some("clock_ahead")
         );
     }
     #[test] // Scenario: 時計が 1 年先へ進んだ回でも、12 か月分の写しはまとめて外れない
