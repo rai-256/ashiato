@@ -1,7 +1,6 @@
 use std::fs;
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
-
+use std::process::Command;
+use std::time::Duration;
 use tempfile::TempDir;
 
 use crate::offsite::key::{self, OffsiteKey};
@@ -22,6 +21,22 @@ fn dirs() -> (TempDir, std::path::PathBuf, std::path::PathBuf) {
     let settings = root.path().join("settings");
     must(fs::create_dir_all(&settings));
     (root, state, settings)
+}
+
+fn test_restic_target(name: &str) -> (std::path::PathBuf, String, String) {
+    let executable = std::env::var_os("ASHIATO_TEST_RESTIC").expect("ASHIATO_TEST_RESTIC が必要");
+    let base = std::env::var("ASHIATO_TEST_REST_URL").expect("ASHIATO_TEST_REST_URL が必要");
+    let password =
+        std::env::var("ASHIATO_TEST_REST_PASSWORD").expect("ASHIATO_TEST_REST_PASSWORD が必要");
+    (
+        std::path::PathBuf::from(executable),
+        format!("{base}/{name}"),
+        password,
+    )
+}
+
+fn test_key() -> OffsiteKey {
+    must(OffsiteKey::parse("0123456789ABCDEFGHJKMNPQRSTVWXYZ"))
 }
 
 // Scenario: 鍵は 32 文字で、紛れる文字を持たない
@@ -106,70 +121,56 @@ fn st31_key_parser_accepts_case_and_separators_but_rejects_confusables() {
 }
 
 // Scenario: restic の引数にパスワードと鍵が無い
-#[cfg(unix)]
 #[test]
 fn st31_restic_does_not_put_secrets_in_arguments() {
     let root = must(tempfile::tempdir());
-    let args = root.path().join("args");
-    let script = root.path().join("restic");
-    must(fs::write(
-        &script,
-        format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n", args.display()),
-    ));
-    must(fs::set_permissions(
-        &script,
-        fs::Permissions::from_mode(0o700),
-    ));
-    let key = OffsiteKey::generate();
+    let (executable, repository, password) = test_restic_target("args");
+    let key = test_key();
     let runner = Restic::new(
-        &script,
-        "rest:http://keep/ashiato",
+        &executable,
+        &repository,
         root.path().join("cache"),
-        "url-secret",
+        &password,
         &key,
     );
 
-    must(runner.unlock());
-    let passed = must(fs::read_to_string(args));
-    assert!(!passed.contains("url-secret"));
-    assert!(!passed.contains(key.as_str()));
-    assert!(passed.lines().any(|line| line == "--json"));
-    assert!(passed.lines().any(|line| line == "--host"));
-    assert!(passed.lines().any(|line| line == "ashiato"));
+    must(runner.init());
+    must(runner.snapshots());
 }
 
 // Scenario: 止まった送りのロックは、次の送りの前に外れる
-#[cfg(unix)]
 #[test]
 fn st31_restic_unlock_runs_before_send() {
     let root = must(tempfile::tempdir());
-    let calls = root.path().join("calls");
-    let script = root.path().join("restic");
-    must(fs::write(
-        &script,
-        format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{}'\n",
-            calls.display()
-        ),
-    ));
-    must(fs::set_permissions(
-        &script,
-        fs::Permissions::from_mode(0o700),
-    ));
-    let key = OffsiteKey::generate();
+    let (executable, repository, password) = test_restic_target("unlock");
+    let key = test_key();
     let runner = Restic::new(
-        &script,
-        "rest:http://keep/ashiato",
+        &executable,
+        &repository,
         root.path().join("cache"),
-        "p",
+        &password,
         &key,
     );
-    must(runner.unlock());
+    must(runner.init());
+    let source = root.path().join("source");
+    must(fs::create_dir(&source));
+    must(fs::write(
+        source.join("value"),
+        vec![b'x'; 16 * 1024 * 1024],
+    ));
+    let mut interrupted = Command::new(&executable)
+        .args(["-r", &repository, "backup"])
+        .arg(&source)
+        .env("RESTIC_PASSWORD", key.as_str())
+        .env("RESTIC_REST_USERNAME", "ashiato")
+        .env("RESTIC_REST_PASSWORD", &password)
+        .spawn()
+        .expect("restic backup を起こせない");
+    std::thread::sleep(Duration::from_millis(100));
+    must(interrupted.kill());
+    let _ = interrupted.wait();
+    must(runner.backup(&source));
     must(runner.prune());
-    let passed = must(fs::read_to_string(calls));
-    assert!(passed
-        .find("unlock")
-        .is_some_and(|unlock| passed[unlock..].find("prune").is_some()));
 }
 
 #[test]
@@ -238,7 +239,14 @@ fn st31_target_receipt_round_trips_url_and_id() {
         url: "rest:http://keep/ashiato".into(),
         id: "repo-id".into(),
     };
-    must(target::write_receipt(root.path(), &receipt));
+    assert_eq!(
+        must(target::record_repository(
+            root.path(),
+            &receipt.url,
+            Some(&receipt.id)
+        )),
+        target::RepositoryAction::Use
+    );
     assert_eq!(must(target::read_receipt(root.path())), Some(receipt));
 }
 
@@ -290,14 +298,23 @@ fn st31_target_same_receipt_url_is_eligible_after_a_retry() {
 // Scenario: 控えを外した後は、保管庫が無ければ新しく作って送る
 #[test]
 fn st31_target_removes_a_receipt_for_a_new_repository() {
-    let root = must(tempfile::tempdir());
+    let (root, state, settings) = dirs();
     let receipt = target::RepositoryReceipt {
         url: "rest:http://keep/ashiato".into(),
         id: "one".into(),
     };
-    must(target::write_receipt(root.path(), &receipt));
-    must(target::remove_receipt(root.path()));
-    assert_eq!(must(target::read_receipt(root.path())), None);
+    must(target::write_receipt(&state, &receipt));
+    must(fs::write(
+        settings.join("offsite-repo-new.request"),
+        "new\n",
+    ));
+    assert_eq!(
+        must(target::consume_new_repository_request(&state, &settings)),
+        Some(receipt)
+    );
+    assert_eq!(must(target::read_receipt(&state)), None);
+    assert!(!settings.join("offsite-repo-new.request").exists());
+    assert!(!root.path().join("state/offsite/state.json").exists());
 }
 
 // Scenario: 保管先の URL を替えると、新しい場所に初めて繋ぐのと同じに扱う

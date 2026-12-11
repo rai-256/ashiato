@@ -12,6 +12,10 @@ use super::key::OffsiteKey;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResticFailure {
+    Unreachable,
+    AuthFailed,
+    RepoMismatch,
+    NoSpace,
     RepoMissing,
     SourceUnreadable,
     SendFailed,
@@ -38,6 +42,28 @@ impl ResticFailure {
             _ => Self::SendFailed,
         }
     }
+
+    fn from_output(code: i32, output: &[u8]) -> Self {
+        let text = String::from_utf8_lossy(output).to_ascii_lowercase();
+        if text.contains("401") || text.contains("unauthorized") || text.contains("authentication")
+        {
+            Self::AuthFailed
+        } else if text.contains("507") || text.contains("no space") || text.contains("quota") {
+            Self::NoSpace
+        } else if text.contains("connection")
+            || text.contains("connect")
+            || text.contains("network")
+        {
+            Self::Unreachable
+        } else if text.contains("wrong password")
+            || text.contains("wrong key")
+            || text.contains("repository id")
+        {
+            Self::RepoMismatch
+        } else {
+            Self::from_exit_code(code)
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,13 +80,24 @@ struct ResticLine {
     snapshots: Option<u64>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Restic {
     executable: PathBuf,
     repository: String,
     cache_dir: PathBuf,
     rest_password: String,
     key: OffsiteKey,
+}
+
+impl fmt::Debug for Restic {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Restic")
+            .field("executable", &self.executable)
+            .field("repository", &self.repository)
+            .field("cache_dir", &self.cache_dir)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Restic {
@@ -103,7 +140,12 @@ impl Restic {
 
     /// 指定した写しを保管庫へ送る。
     pub fn backup(&self, source: &Path) -> Result<Vec<ResticJson>> {
-        self.run_with_paths(["backup"], [source.as_os_str()], ResticFailure::SendFailed)
+        self.unlock()?;
+        self.run_with_paths(
+            ["backup", "--host", "ashiato"],
+            [source.as_os_str()],
+            ResticFailure::SendFailed,
+        )
     }
 
     /// restic の JSON の決まった欄だけを返す。
@@ -133,48 +175,60 @@ impl Restic {
             .arg("--cache-dir")
             .arg(&self.cache_dir)
             .arg("--json")
-            .arg("--host")
-            .arg("ashiato")
             .args(operation)
             .args(paths)
             .env("RESTIC_PASSWORD", self.key.as_str())
             .env("RESTIC_REST_USERNAME", "ashiato")
             .env("RESTIC_REST_PASSWORD", &self.rest_password)
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        let output = command.output().context("restic を起こせない")?;
+            .stderr(Stdio::piped());
+        let output = command.output().map_err(|error| {
+            anyhow::Error::new(ResticError(
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    ResticFailure::Unreachable
+                } else {
+                    ResticFailure::SendFailed
+                },
+            ))
+            .context("restic を起こせない")
+        })?;
         if !output.status.success() {
             let code = output.status.code().unwrap_or(1);
-            let mapped = if matches!(failure, ResticFailure::PruneFailed) {
+            let mapped = if matches!(failure, ResticFailure::PruneFailed) && code != 10 {
                 ResticFailure::PruneFailed
             } else {
-                ResticFailure::from_exit_code(code)
+                ResticFailure::from_output(
+                    code,
+                    &[output.stdout.as_slice(), output.stderr.as_slice()].concat(),
+                )
             };
             return Err(anyhow::Error::new(ResticError(mapped)));
         }
-        let mut lines = Vec::new();
-        for line in output.stdout.split(|byte| *byte == b'\n') {
-            if line.is_empty() {
-                continue;
-            }
-            let parsed: ResticLine =
-                serde_json::from_slice(line).unwrap_or_else(|_| ResticLine::empty());
-            lines.push(ResticJson {
+        let json = output.stdout.trim_ascii_start();
+        if json.iter().all(u8::is_ascii_whitespace) {
+            return Ok(Vec::new());
+        }
+        let lines = if operation.first() == Some(&"snapshots") || json[0] == b'[' {
+            let parsed: Vec<ResticLine> =
+                serde_json::from_slice(json).context("restic の snapshots の JSON が読めない")?;
+            parsed
+        } else if operation.first() == Some(&"prune") {
+            Vec::new()
+        } else {
+            json.split(|byte| *byte == b'\n')
+                .filter(|line| !line.is_empty())
+                .map(|line| serde_json::from_slice::<ResticLine>(line))
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .context("restic の JSON が読めない")?
+        };
+        let lines = lines
+            .into_iter()
+            .map(|parsed| ResticJson {
                 message_type: parsed.message_type,
                 id: parsed.id,
                 snapshots: parsed.snapshots,
-            });
-        }
+            })
+            .collect();
         Ok(lines)
-    }
-}
-
-impl ResticLine {
-    fn empty() -> Self {
-        Self {
-            message_type: None,
-            id: None,
-            snapshots: None,
-        }
     }
 }

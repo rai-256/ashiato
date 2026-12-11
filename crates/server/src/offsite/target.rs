@@ -60,7 +60,13 @@ pub fn all_addresses_are_private<R: Resolver>(
     port: u16,
 ) -> io::Result<bool> {
     let addresses = resolver.resolve(host, port)?;
-    Ok(!addresses.is_empty() && addresses.into_iter().all(nets::contains_default))
+    let allowed = allowed_networks();
+    Ok(!addresses.is_empty()
+        && addresses.into_iter().all(|address| {
+            allowed
+                .iter()
+                .any(|(network, prefix)| contains_cidr(address, *network, *prefix))
+        }))
 }
 
 pub fn receipt_matches(receipt: Option<&RepositoryReceipt>, url: &str) -> bool {
@@ -94,6 +100,25 @@ pub fn write_receipt(state_dir: &Path, receipt: &RepositoryReceipt) -> io::Resul
     fs::rename(temporary, path)
 }
 
+/// restic が返した id を、新しい保管庫の控えとして保存する。
+pub fn record_repository(
+    state_dir: &Path,
+    url: &str,
+    observed_id: Option<&str>,
+) -> io::Result<RepositoryAction> {
+    let Some(id) = observed_id.filter(|id| !id.is_empty()) else {
+        return Ok(RepositoryAction::Create);
+    };
+    write_receipt(
+        state_dir,
+        &RepositoryReceipt {
+            url: url.to_owned(),
+            id: id.to_owned(),
+        },
+    )?;
+    Ok(RepositoryAction::Use)
+}
+
 pub fn remove_receipt(state_dir: &Path) -> io::Result<()> {
     match fs::remove_file(state_dir.join("offsite/state.json")) {
         Ok(()) => Ok(()),
@@ -103,5 +128,74 @@ pub fn remove_receipt(state_dir: &Path) -> io::Result<()> {
 }
 
 pub fn is_ip_allowed(address: IpAddr) -> bool {
-    nets::contains_default(address)
+    allowed_networks()
+        .iter()
+        .any(|(network, prefix)| contains_cidr(address, *network, *prefix))
+}
+
+fn allowed_networks() -> Vec<(IpAddr, u8)> {
+    std::env::var("ASHIATO_OFFSITE_ALLOWED_NETS")
+        .ok()
+        .map(|value| {
+            value
+                .split(',')
+                .filter_map(|entry| parse_cidr(entry.trim()))
+                .collect()
+        })
+        .filter(|networks: &Vec<_>| !networks.is_empty())
+        .unwrap_or_else(|| {
+            vec![
+                (IpAddr::V4(nets::DEFAULT_IPV4.0), nets::DEFAULT_IPV4.1),
+                (IpAddr::V6(nets::DEFAULT_IPV6.0), nets::DEFAULT_IPV6.1),
+            ]
+        })
+}
+
+fn parse_cidr(value: &str) -> Option<(IpAddr, u8)> {
+    let (address, prefix) = value.split_once('/')?;
+    let address = address.parse().ok()?;
+    let prefix = prefix.parse().ok()?;
+    match address {
+        IpAddr::V4(_) if prefix <= 32 => Some((address, prefix)),
+        IpAddr::V6(_) if prefix <= 128 => Some((address, prefix)),
+        _ => None,
+    }
+}
+
+fn contains_cidr(address: IpAddr, network: IpAddr, prefix: u8) -> bool {
+    match (address, network) {
+        (IpAddr::V4(value), IpAddr::V4(network)) => {
+            let mask = if prefix == 0 {
+                0
+            } else {
+                u32::MAX << (32 - prefix)
+            };
+            (u32::from_be_bytes(value.octets()) & mask)
+                == (u32::from_be_bytes(network.octets()) & mask)
+        }
+        (IpAddr::V6(value), IpAddr::V6(network)) => {
+            let full = usize::from(prefix / 8);
+            let remainder = prefix % 8;
+            value.octets()[..full] == network.octets()[..full]
+                && (remainder == 0
+                    || (value.octets()[full] >> (8 - remainder))
+                        == (network.octets()[full] >> (8 - remainder)))
+        }
+        _ => false,
+    }
+}
+
+/// 起動時の `offsite-repo new` 引き継ぎを消費し、控えを外す。
+pub fn consume_new_repository_request(
+    state_dir: &Path,
+    settings_dir: &Path,
+) -> io::Result<Option<RepositoryReceipt>> {
+    let request = settings_dir.join("offsite-repo-new.request");
+    if !request.exists() {
+        return Ok(None);
+    }
+    let receipt = read_receipt(state_dir)?;
+    remove_receipt(state_dir)?;
+    fs::remove_file(request)?;
+    Ok(receipt)
 }

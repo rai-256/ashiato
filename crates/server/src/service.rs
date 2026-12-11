@@ -837,6 +837,18 @@ pub async fn run_service() -> anyhow::Result<()> {
         if crate::offsite::key::load_or_import(state_root, settings_dir).is_err() {
             tracing::error!(kind = "key_store", "拠点外の鍵を読み出せない");
         }
+        match crate::offsite::target::consume_new_repository_request(state_root, settings_dir) {
+            Ok(Some(_)) => tracing::info!(
+                kind = "offsite_repository_receipt_removed",
+                "拠点外の保管庫の控えを外した"
+            ),
+            Ok(None) => {}
+            Err(error) => tracing::error!(
+                kind = "offsite_repository_request",
+                error = %error,
+                "拠点外の保管庫の控えを外せない"
+            ),
+        }
     }
     let Ok(url) = std::env::var("DATABASE_URL") else {
         log_startup_refusal("database_url_missing");
