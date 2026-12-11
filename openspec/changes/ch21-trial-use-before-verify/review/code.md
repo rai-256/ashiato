@@ -137,6 +137,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 根拠: `verify-batch.sh:380` は、前の回で試したものについて ID と tag だけを書き、件数も題も書かない。自己試験の期待（`verify-batch.sh:1265`。rc=0 なので実際の出力と同じ）は「画面: 回さなかった（この回に新しく入った画面のものが無い）。前の回で試した: ST12（t1）」。harness2 の `verify_batch.sh:58` は作り直すたびに tag を新しくする（`date +%Y%m%d-%H%M`）。`:313` は前の PR を `gh pr close` で閉じる。Story が gate を通るたびに作り直すので（`verify_batch.sh:13`）、本人が開くいちばん新しい手順書に、前の回の候補の件数も題も無い。処置は 12/11 に人間の手に戻ったので（R3）、候補は閉じた PR か手元の目録（`earlier` の `run`）を辿らなければ見えない。手元の結果は残るので、戻せないわけではない
 - kind: daily
 - 提案: 前の回で試したものについて、その回の止まり方・件数・伏せた題を目録の `earlier` から引いて、段落に写す（呼び直さずに写すだけ）。または、確かめ直しや処置を人間が手でするまでは、作り直しても前の回の段落を持ち越す
+- 処置: fixed D37 仮（`earlier` の実行結果から候補の件数と ID を読み、自由文は常に「（題は手元の結果に）」として段落に残す）
 
 
 ## R7. 「席が終わらなくても上限で打ち切る」の試験は、準備の `timeout` を外しても通る
@@ -144,6 +145,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 根拠: 複製で `tools/verify-prep.sh:154` の `timeout -k 60 "${TSUKAU_TEST_PREP_LIMIT_S:-9360}" tools/tsukau/verify-batch.sh` を `env TSUKAU_X="…" tools/tsukau/verify-batch.sh`（打ち切りなし）に替え、`verify-batch.sh --self-test` を走らせた → **rc=0・1056 秒**（壊す前は約 60 秒。M9）。Scenario「席の呼び出しが終わらなくても、上限で打ち切って準備を続ける」の試験（`verify-batch.sh:1356-1359`）は、偽の台本を `exec sleep 1000`、上限を 2 秒にして、rc=0 と「呼べなかった」の段落だけを見る。打ち切りが無くても、1000 秒後に偽の台本が何も出さずに終わって同じ段落になるので、打ち切ったことを観測していない。CI の `rust` の job（`.github/workflows/ci.yml:136`）には `timeout-minutes` が無い（GitHub の既定は 360 分）ので、17 分ほど延びるだけで緑のまま。いまの `verify-prep.sh:154` には `timeout` があり、振る舞いの欠陥ではない。打ち切りが外れても試験が気づかない、という試験の欠陥
 - kind: technical
 - 提案: 偽の台本を終わらない形（`exec sleep infinity` など）にするか、`run_part` の経過秒を測って上限＋猶予（2+60 秒）より短いことを確かめる
+- 処置: fixed 5.1 —— 無限待ちする偽台本が timeout の TERM を受けた印を検査する
 
 ## code-verify の結論
 - 結論: 申告と実測が不一致（7 件。R1〜R7。tasks の `[x]` 17 件のうち、この回に走らせた検証コマンドは全部 rc=0。ずれは、公開に出す題の形（R1）、12/11 に Task 12 を外したときの文書と番号の追随（R2〜R4）、外へ通す範囲の判定と試験（R5）、作り直した回に前の回の候補が出ないこと（R6）、準備の打ち切りを観測しない試験（R7）。R1〜R6 は前回の指摘で、コードは変わっておらず、この回に全部再現した）
@@ -176,18 +178,21 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 根拠: snap runs before every target. With wsb on PATH, it calls `wsb list` from the WSL cwd before the web target, so WindowsSandboxServer stops responding and the next pc target hits UNAVAILABLE (or the server crashes later). With wsb only at the WindowsApps path, a Sandbox left behind after the pc seat timed out never gets into `before`/`after`, `leftover` stays 0, and the paragraph does not say 「片付けに残りがある」.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D36 —— `snap` を Windows 側の cwd から実行し、`env-hook.sh` と同じ `wsb.exe` の fallback を使う
 
 ## R9. The ready loop waits until both the web screen and the API `/healthz` respond. The check after the loop only looks at the web screen. If the API never becomes healthy within READY_WAIT_S, ready is still written and the seat starts. Fix: after the loop, also require `curl -sf http://127.0.0.1:$api/healthz`, and fail (stop_stack; exit 1) if it does not answer.
 - 成果物: tools/tsukau/env-hook.sh:154
 - 根拠: The vite preview starts but the server stays unhealthy for 600 s (for example a migration hangs or DB auth keeps failing). The loop runs out without break, the web-only check passes, GUIDE is placed, and the AI seat spends its 10 minutes on an environment whose API does not work. The run is recorded as 'done' with misleading candidates and no env_failed.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D7 —— ready を置く前に web と API `/healthz` の両方を再確認し、API 不健康の自己試験を追加する
 
 ## R10. This script disables only 'Container: allow outbound' and then sets DefaultOutboundAction Block. Windows' built-in outbound Allow rules (Core Networking DNS/IPHTTPS/DHCP etc., any remote address) stay enabled. In Windows Firewall an explicit Allow rule beats the default action, so 'all' mode does not block all outbound traffic, and 'allow-external' allows more than GitHub. Fix: disable or remove every enabled outbound Allow rule that is not in the tsukau group, then check that none is left (as already done for the Container rule).
 - 成果物: tools/tsukau/pc/block.ps1:13
 - 根拠: The probe tests only TCP to the temporary listener ports, so it reports blocked/timeout. Traffic that matches a built-in rule (for example svchost DNS to any address on port 53, or IPHTTPS) still leaves the Sandbox to the tailnet or the LAN, while the guide says the private and local networks are blocked (「私設網と手元の網は塞いである」).（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D6 —— tsukau 以外の有効な外向き Allow 規則を全て無効化し、残存時は失敗する
 
 ## R11. The outer prep limit (9360 s) is exactly the sum of the inner limits (build 2400 + 3×2220 + 300). The worktree add, init.py, snap, gitleaks in public-title.sh and npm ci in env-hook are not included in that sum. When the outer timeout sends TERM, verify-batch's `trap 'exit 143'` is deferred while bash waits on the foreground inner `timeout` (in its own process group). The `-k 60` KILL then ends verify-batch without running batch_cleanup. Fix: leave real headroom in the outer limit, or have verify-batch track its own deadline instead of relying on a deferred trap.
 - 成果物: tools/verify-prep.sh:154

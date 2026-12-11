@@ -14,6 +14,7 @@
 set -euo pipefail
 
 PURPOSE_MAX=120
+WIN_CWD="${TSUKAU_TEST_WIN_CWD:-/mnt/c}"
 
 # $1=tag。確認バッチ <tag> に入れる merge を古い順に「<merge> TAB <head の枝名>」で出す
 batch_merges() {
@@ -187,14 +188,14 @@ seat_tools_found() {
 # 立てたものの一覧（Sandbox・専用 AVD のエミュレータ・compose project）。増えたかを呼ぶ前後の差で見る（D8・D22（仮））
 wsb_bin() {
   if [[ -n "${TSUKAU_TEST_WSB:-}" ]]; then echo "$TSUKAU_TEST_WSB"; return 0; fi
-  command -v wsb 2>/dev/null || command -v wsb.exe 2>/dev/null || true
+  command -v wsb 2>/dev/null || command -v wsb.exe 2>/dev/null || ls /mnt/c/Users/*/AppData/Local/Microsoft/WindowsApps/wsb.exe 2>/dev/null | head -n 1 || true
 }
 snap() {
   local wsb
   wsb="$(wsb_bin)"
   {
     if [[ -n "$wsb" ]]; then
-      timeout 20 "$wsb" list 2>/dev/null | grep -Eo '[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}' | sed 's/^/wsb:/' || true
+      (cd "$WIN_CWD" && timeout 20 "$wsb" list 2>/dev/null) | grep -Eo '[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}' | sed 's/^/wsb:/' || true
     fi
     "${TSUKAU_TEST_PS:-ps}" -eo pid,args 2>/dev/null \
       | awk -v avd="$TSUKAU_AVD" '{ pid=$1; $1=""; if ($0 ~ ("(^|[ \t])-avd[ \t]+" avd "([ \t]|$)")) print "avd:" pid }' || true
@@ -269,7 +270,17 @@ def cmd_filter_tried(a):
         if hit is None:
             kept.append("\t".join((id_, head, text)))
         else:
-            earlier.append({"id": id_, "tag": hit.get("tag"), "run": hit.get("run")})
+            # 過去の実行結果の自由文は公開の段落へ再掲しない。候補の
+            # 件数と ID だけなら、安全に「伏せた題」として示せる。
+            cands = []
+            try:
+                res = rd(os.path.join(hit.get("run") or "", "result.json"), {})
+                for c in res.get("candidates", []) if isinstance(res, dict) else []:
+                    if isinstance(c, dict) and isinstance(c.get("id"), str):
+                        cands.append({"id": c["id"]})
+            except (OSError, TypeError):
+                pass
+            earlier.append({"id": id_, "tag": hit.get("tag"), "run": hit.get("run"), "cands": cands})
     open(a.keep, "w", encoding="utf-8").write("".join(k + "\n" for k in kept))
     json.dump(earlier, open(a.earlier, "w", encoding="utf-8"), ensure_ascii=False)
 
@@ -377,7 +388,16 @@ def cmd_render(a):
         if st.get("recheck") and kind == "called":
             text += "。直した候補を確かめ直した"
         if st.get("earlier"):
-            text += "。前の回で試した: " + "、".join("%s（%s）" % (e["id"], e["tag"]) for e in st["earlier"])
+            shown = []
+            for e in st["earlier"]:
+                cands = e.get("cands") if isinstance(e.get("cands"), list) else []
+                titles = "／".join("%s %s" % (c["id"], HIDDEN_TITLE_FALLBACK)
+                                  for c in cands if isinstance(c, dict) and isinstance(c.get("id"), str))
+                detail = "候補 %d 件" % len(cands)
+                if titles:
+                    detail += "（%s）" % titles
+                shown.append("%s（%s、%s）" % (e["id"], e["tag"], detail))
+            text += "。前の回で試した: " + "、".join(shown)
         if kind == "called" and last is not None and (last.get("count") or 0) > 0:
             text += "。候補の本文は手元の目録から確認し、直す・本人に聞く・違和感の issue にする"
         paras.append("%s: %s" % (w, text))
@@ -889,6 +909,7 @@ echo "4243 /x/qemu-system-x86_64 -avd ashiato-api35 -port 5554"
 SHF
   cat >"$fk/wsb" <<'SHF'
 #!/usr/bin/env bash
+if [[ -n "${FAKE_WSB_CWD_LOG:-}" ]]; then pwd -P >>"$FAKE_WSB_CWD_LOG"; fi
 exit 0
 SHF
   cat >"$fk/bin/gh" <<'SHF'
@@ -909,7 +930,7 @@ mk_sdk() {
 
 reset_case() { # 偽の台本のつまみを初期値に戻し、この場面の置き場を新しくする
   unset FAKE_STOP FAKE_MODE FAKE_RC FAKE_CLEANUP FAKE_TITLES FAKE_EVIDENCE FAKE_SCRIBBLE FAKE_INIT_RC FAKE_BUILD_RC \
-    FAKE_LEAVE_DOCKER FAKE_LEAVE_PS FAKE_TERM_MARK VB_PATH VB_ANDROID_HOME VB_SDK_ROOT VB_RECHECK VB_TERM VB_KILL
+    FAKE_LEAVE_DOCKER FAKE_LEAVE_PS FAKE_TERM_MARK FAKE_WSB_CWD_LOG VB_PATH VB_ANDROID_HOME VB_SDK_ROOT VB_RECHECK VB_TERM VB_KILL VB_WIN_CWD
   CASE_N=$((CASE_N + 1))
   OUTR="$T/home/someone/.local/state/ashiato2/tsukau-$CASE_N"
   FAKE_LOG="$T/calls-$CASE_N.jsonl"
@@ -925,8 +946,9 @@ vb() {
     "PATH=${VB_PATH:-$FAKEBIN:/usr/bin:/bin}" "TMPDIR=$T/tmp"
     "TSUKAU_TEST_TSUKAU_PY=$FK/tsukau.py" "TSUKAU_TEST_INIT_PY=$FK/init.py" "TSUKAU_TEST_BUILD_PC=$FK/build-pc.sh"
     "TSUKAU_TEST_WSB=$FK/wsb" "TSUKAU_TEST_DOCKER=$FK/docker" "TSUKAU_TEST_PS=$FK/ps"
-    "TSUKAU_TEST_OUT_ROOT=$OUTR" "FAKE_OUT_ROOT=$OUTR"
+    "TSUKAU_TEST_OUT_ROOT=$OUTR" "FAKE_OUT_ROOT=$OUTR" "FAKE_WSB_CWD_LOG=${FAKE_WSB_CWD_LOG:-}"
     "TSUKAU_TEST_TERM_S=${VB_TERM:-30}" "TSUKAU_TEST_KILL_S=${VB_KILL:-5}")
+  [[ -n "${VB_WIN_CWD:-}" ]] && e+=("TSUKAU_TEST_WIN_CWD=$VB_WIN_CWD")
   [[ -n "${VB_ANDROID_HOME:-}" ]] && e+=("ANDROID_HOME=$VB_ANDROID_HOME")
   [[ -n "${VB_SDK_ROOT:-}" ]] && e+=("ANDROID_SDK_ROOT=$VB_SDK_ROOT")
   [[ -n "${VB_RECHECK:-}" ]] && e+=("TSUKAU_RECHECK=$VB_RECHECK")
@@ -1245,6 +1267,8 @@ test_seat() {
 
   # --- 前の回で試したものを外す（design D10・D21） ---
   reset_case; d="$T/s27"; mk_case "$d" t1 "feat/st12-day-view:11:web/src/DayView.tsx"
+  export FAKE_TITLES='["前の回の候補"]'
+  FAKE_WSB_CWD_LOG="$T/wsb-cwd"; VB_WIN_CWD="$T/win"; mkdir -p "$VB_WIN_CWD"
   mk_branch "$d" feat/st13-b web/src/B.tsx
   vb "$d" t1
   run1="$(tj "$d" t1 'd["targets"][0]["run"]')"
@@ -1254,7 +1278,9 @@ test_seat() {
   # Scenario: 前の回で試したものは外し、新しく入ったものだけを範囲にする
   check "席の台本は web で 1 回" "1 web" "$(ncalls) $(jarg 0 --target)"
   check "--scope は ST13 だけ（ST12 は無い）" "1 0" "$(jarg 0 --scope | grep -c '^ST13' || true) $(jarg 0 --scope | grep -c 'ST12' || true)"
-  check "画面の段落に前の回で試した" "1" "$(para 画面 | grep -c '前の回で試した: ST12（t1）' || true)"
+  check "画面の段落に前の回で試した" "1" "$(para 画面 | grep -c '前の回で試した: ST12（t1、' || true)"
+  check "前の回の候補の件数と伏せた題を手順書に残す" "1" "$(para 画面 | grep -c 'ST12（t1、候補 1 件（C1 （題は手元の結果に）））' || true)"
+  check "Sandbox の残りを調べる wsb は Windows 側のフォルダで呼ぶ" "0" "$(grep -vcxF "$(cd "$VB_WIN_CWD" && pwd -P)" "$FAKE_WSB_CWD_LOG" || true)"
   check "目録の earlier" "ST12 t1" "$(tj "$d" t2 'd["targets"][0]["earlier"][0]["id"]+" "+d["targets"][0]["earlier"][0]["tag"]')"
   # Scenario: 目録の earlier の run は、前の回で席を呼んだ実行のフォルダである
   check "earlier の run は t1 の目録の run と同じ" "$run1" "$(tj "$d" t2 'd["targets"][0]["earlier"][0]["run"]')"
@@ -1264,7 +1290,7 @@ test_seat() {
   vb "$d" t2n
   check "席の台本は呼ばれない" "0" "$(ncalls)"
   check "回さなかったで始まり、前の回で試したがある" "1 1" \
-    "$(para 画面 | grep -c '^画面: 回さなかった（この回に新しく入った画面のものが無い）' || true) $(para 画面 | grep -c '前の回で試した: ST12（t1）' || true)"
+    "$(para 画面 | grep -c '^画面: 回さなかった（この回に新しく入った画面のものが無い）' || true) $(para 画面 | grep -c '前の回で試した: ST12（t1、' || true)"
   check "目録は skipped で earlier に t1" "skipped t1" "$(tj "$d" t2n 'd["targets"][0]["state"]+" "+d["targets"][0]["earlier"][0]["tag"]')"
   no_leak "新しく入ったものが無い"
   # Scenario: main が進んだだけでは、呼び直さない
@@ -1356,9 +1382,10 @@ test_prep() {
   check "既存の段落は先頭に残る" "既存の段落" "$(head -1 "$d/dist/verify-t/manifest.md")"
   d="$T/prep2"
   # Scenario: 席の呼び出しが終わらなくても、上限で打ち切って準備を続ける
-  run_part "$d" 'exec sleep 1000' 2
+  run_part "$d" 'trap "echo terminated > terminated; exit 0" TERM; while :; do sleep 1; done' 2
   check "rc=0（上限で打ち切った）" "0" "$PREP_RC"
   check "打ち切ったので呼べなかった段落" "1" "$(grep -c '^使ってみる席: 呼べなかった' "$d/dist/verify-t/manifest.md" || true)"
+  check "上限で子の台本へ TERM が届く" "terminated" "$(cat "$d/terminated" 2>/dev/null || true)"
   d="$T/prep3"
   run_part "$d" 'echo "画面: 試した（件数 1）"' ""
   check "席の段落が空行を挟んで足される" $'既存の段落\n\n画面: 試した（件数 1）' "$(cat "$d/dist/verify-t/manifest.md")"

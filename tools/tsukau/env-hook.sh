@@ -152,6 +152,7 @@ EOF2
     sleep 1
   done
   curl -sf -o /dev/null "http://127.0.0.1:$web/" || { echo "error: 画面が ${READY_WAIT_S} 秒で立たない" >&2; stop_stack; exit 1; }
+  curl -sf -o /dev/null "http://127.0.0.1:$api/healthz" || { echo "error: API が ${READY_WAIT_S} 秒で立たない" >&2; stop_stack; exit 1; }
   sleep 2   # stack.sh の網の外への口の検査を待つ。落ちていれば stack.sh が止まる
   kill -0 "$stack" 2>/dev/null || { echo "error: tools/stack.sh up が止まった（網の外への口の検査？）" >&2; exit 1; }
   SHA="$sha"; TREE="$tree"; PROJECT="$project"; DB_PORT="$db"; API_PORT="$api"; WEB_PORT="$web"; PW="$pw"; STACK="$stack"
@@ -471,14 +472,14 @@ up_pc() {
   if [ "${#ranges[@]}" -gt 0 ]; then
     out="$(pcrun System block.ps1 allow-external)" || unavailable "Sandbox の中のファイアウォールを塞げない: $(tail -n 2 <<<"$out" | tr '\n' ' ')"
     [ "$(probe_val mode "$out")" = allow-external ] || unavailable "ファイアウォールを塞いだ印（mode=allow-external）が無い"
-    [ "$(probe_val container "$out")" = off ] || unavailable "既定の何でも通す規則（Container: allow outbound）を切れた印（container=off）が無い"
+    [ "$(probe_val outbound-allow "$out")" = off ] || unavailable "tsukau 以外の外向き Allow 規則を切れた印（outbound-allow=off）が無い"
     probe_all post; out="$PROBE_OUT"
   fi
   if [ "${#ranges[@]}" = 0 ] || reached_any "$out"; then
     # 塞げていない（か、外の範囲が無い）: 網を切る側に倒す。外を通す規則も置かず、全部塞いで確かめ直す
     out="$(pcrun System block.ps1 all)" || unavailable "外向きを全部塞ぐ台本が落ちた"
     [ "$(probe_val mode "$out")" = all ] || unavailable "全部塞いだ印（mode=all）が無い"
-    [ "$(probe_val container "$out")" = off ] || unavailable "既定の何でも通す規則（Container: allow outbound）を切れた印（container=off）が無い"
+    [ "$(probe_val outbound-allow "$out")" = off ] || unavailable "tsukau 以外の外向き Allow 規則を切れた印（outbound-allow=off）が無い"
     probe_all full; out="$PROBE_OUT"
     if reached_any "$out"; then unavailable "外向きを全部塞いでも私設網か手元の網の口に届く。何も入れない"; fi
     if [ "${#ranges[@]}" = 0 ]; then net="外に届かない"; else net="全部塞いだ"; fi
@@ -895,7 +896,7 @@ cp .env "$rec.env"
 d="$(mktemp -d "${TMPDIR:-/tmp}/ch21-tsukau.XXXXXX")"
 echo ok >"$d/healthz"; echo ok >"$d/index.html"
 python3 -m http.server "$WEB_PORT" --bind 127.0.0.1 -d "$d" >/dev/null 2>&1 &
-python3 -m http.server "${BIND##*:}" --bind 127.0.0.1 -d "$d" >/dev/null 2>&1 &
+[ -n "${TSUKAU_TEST_NO_API:-}" ] || python3 -m http.server "${BIND##*:}" --bind 127.0.0.1 -d "$d" >/dev/null 2>&1 &
 trap 'kill $(jobs -p) 2>/dev/null; rm -rf "${d:?}"; exit 0' TERM INT
 wait
 EOF2
@@ -1011,6 +1012,12 @@ PY'
   chk "ready に UNAVAILABLE= があり、起動の台本は呼ばれない" \
     'grep -q "^UNAVAILABLE=" "$t/up2/ready" && [ ! -e "$t/up2.rec" ]'
 
+  # Scenario: API が起動待ちの上限まで応えなければ、画面だけが応えても ready を置かない
+  start_up up-api-unhealthy "$stack_env" ASHIATO_TSUKAU_SERVER_BIN="$t/srv/s" ASHIATO_TSUKAU_WEB_DIST="$t/dist" TSUKAU_TEST_NO_API=1 TSUKAU_TEST_READY_WAIT=1 || true
+  wait "$(cat "$t/up-api-unhealthy.pid")" 2>/dev/null || true
+  chk "API が応えなければ ready を置かず、起動の台本を止める" \
+    '[ ! -e "$t/up-api-unhealthy/ready" ] && grep -q "API が 1 秒で立たない" "$t/up-api-unhealthy.out" && ! kill -0 "$(cat "$t/up-api-unhealthy.pid")" 2>/dev/null'
+
   # Scenario: 手で呼んだときは、置き場が渡されなければ別の木で組む
   : >"$t/build.log"
   start_up up3 "$stack_env" || ng "手で呼んだ画面の相手が立たなかった: $(cat "$t/up3.out")"
@@ -1059,7 +1066,7 @@ case "$cmd" in
       route6.ps1) if [ "$1" = add ]; then touch "$d/route6"; echo route6=added >"$out"; else rm -f "$d/route6"; echo route6=removed >"$out"; fi ;;
       install-server.ps1) cp "$share/in/pw.txt" "$d/pw-seen"; rm -f "$share/in/pw.txt"; echo server=ok >"$out" ;;
       start-collector.ps1) echo "ready_exists=$([ -e "${FAKE_STATE:-/nonexistent}/ready" ] && echo 1 || echo 0)" >>"$log"; echo collector=running >"$out" ;;
-      block.ps1) echo "mode=$1" >"$out"; [ -n "${FAKE_BLOCK_NO_CONTAINER:-}" ] || echo container=off >>"$out"
+      block.ps1) echo "mode=$1" >"$out"; [ -n "${FAKE_BLOCK_NO_ALLOW:-}" ] || echo outbound-allow=off >>"$out"
         [ "$1" != allow-external ] || cp "$share/in/ranges.txt" "$d/ranges-seen" 2>/dev/null ;;
       collect-logs.ps1) mkdir -p "$share/logs"; echo events >"$share/logs/system-events.txt"; echo ok >"$out" ;;
       cmd-*.ps1) echo hello >"$out" ;;
@@ -1187,10 +1194,14 @@ PY'
   chk "rc=0 のまま Status(…) を出す偽の wsb では、ready に UNAVAILABLE= があり、理由に「応えない」があり、wsb start は呼ばれない" \
     'grep "^UNAVAILABLE=" "$pb/pc13/ready" | grep -q "応えない" && ! grep -qx start "$(pclog pc13)" 2>/dev/null'
 
-  # Scenario: 塞ぐ台本が既定の何でも通す規則を切れた印を返さなければ、何も入れずに断る
-  pc_up pc14 FAKE_BLOCK_NO_CONTAINER=1
-  chk "ready に UNAVAILABLE= があり、理由に Container: allow outbound があり、サーバのインストールも connect も呼ばれない" \
-    'grep "^UNAVAILABLE=" "$pb/pc14/ready" | grep -q "Container: allow outbound" && ! grep -q "install-server.ps1\|^connect" "$(pclog pc14)"'
+  # Scenario: 外向き Allow 規則を切れた印が無ければ、何も入れずに断る
+  pc_up pc14 FAKE_BLOCK_NO_ALLOW=1
+  chk "外向き Allow 規則を切れた印が無ければ、ready に UNAVAILABLE= があり、サーバのインストールも connect も呼ばれない" \
+    'grep "^UNAVAILABLE=" "$pb/pc14/ready" | grep -q "外向き Allow" && ! grep -q "install-server.ps1\|^connect" "$(pclog pc14)"'
+
+  # Scenario: Sandbox が持ち込むものを含め、tsukau 以外の外向き Allow 規則を切ってから既定を Block にする
+  chk "block.ps1 は tsukau 以外の有効な外向き Allow 規則を切り、残れば失敗する" \
+    'grep -q "Action -eq '\''Allow'\'' -and \$_.Group -ne '\''tsukau'\''" "$HOOK_DIR/pc/block.ps1" && grep -q "Disable-NetFirewallRule" "$HOOK_DIR/pc/block.ps1" && grep -q "outbound-allow=off" "$HOOK_DIR/pc/block.ps1"'
 
   # Scenario: 私設網の IPv6 に道が無ければ、Sandbox の中に一時の道を足して塞ぎを確かめ、入れる前に外す
   local v6pre="tail4=connected tail6=unreachable lan=connected ll=connected ext=reach"
