@@ -156,6 +156,12 @@ jobs:
         with: { components: rustfmt, clippy }
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      # ST31: 拠点外の通しは loopback の使い捨て rest-server を必ず起こす（飛ばさない）。
+      - name: ST31 の rest-server を起こす
+        shell: bash
+        run: |
+          tools/st31-offsite-env.sh up
+          while IFS= read -r line; do echo "${line#export }" >> "$GITHUB_ENV"; done < "$TMPDIR/st31-offsite.env"
       # CH03: 試験は一時フォルダを空のフォルダへ向けて走らせ、終わった後の残りを測る台本から走る（試験を 2 回走らせない）
       - run: ./tools/tmp-leak-check.sh rust
       # 組み立てに渡した commit がそのまま版の記録の行に入ること（ST48 / design D8。review/code.md R20）
@@ -269,6 +275,10 @@ jobs:
           comm -23 "$RUNNER_TEMP/backup-roundtrip-scenarios.expected" "$RUNNER_TEMP/backup-roundtrip-scenarios.actual" |
             tee "$RUNNER_TEMP/backup-roundtrip-scenarios.missing"
           test ! -s "$RUNNER_TEMP/backup-roundtrip-scenarios.missing"
+      - name: ST31 の rest-server を片付ける
+        if: always()
+        shell: bash
+        run: tools/st31-offsite-env.sh down
   # C-02（Windows 収集）の**実機側**。ubuntu の runner には Windows が無いので、
   # `cargo test` は cfg(windows) の中身を 1 行もコンパイルしない ——
   # **書いたまま腐る**ので、windows 向けにクロスで型検査だけ通す（ST07 / design D20）。
@@ -770,6 +780,21 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { pattern: package-windows-*, path: package }
+      # ST31: Windows の同じ runner で rest-server を起こし、loopback だけを私設網として通す。
+      - name: ST31 の Windows rest-server を起こす
+        shell: bash
+        run: |
+          url="$(sed -n 's/^url_rest_server_windows=//p' tools/release/restic.lock)"
+          sha="$(sed -n 's/^sha256_rest_server_windows=//p' tools/release/restic.lock)"
+          archive="$RUNNER_TEMP/rest-server.zip"
+          curl --fail --location --retry 2 --silent --show-error -o "$archive" "$url"
+          test "$(sha256sum "$archive" | awk '{print $1}')" = "$sha"
+          mkdir -p "$RUNNER_TEMP/rest-server" "$RUNNER_TEMP/rest-server-data"
+          unzip -q "$archive" -d "$RUNNER_TEMP/rest-server"
+          ("$RUNNER_TEMP/rest-server/rest-server.exe" --path "$RUNNER_TEMP/rest-server-data" --private-repos >"$RUNNER_TEMP/rest-server.log" 2>&1 & echo $! >"$RUNNER_TEMP/rest-server.pid")
+          echo 'ASHIATO_OFFSITE_ALLOWED_NETS=127.0.0.0/8' >> "$GITHUB_ENV"
+          echo 'ASHIATO_TEST_REST_URL=rest:http://127.0.0.1:8000/ashiato' >> "$GITHUB_ENV"
+          echo "ASHIATO_TEST_REST_DATA=$RUNNER_TEMP/rest-server-data" >> "$GITHUB_ENV"
       # ST57 D18: 最初のインストールより前に、更新係だけ外向きを遮断する。loopback は残し、
       # この規則は置く段（soak-install.sh）で外すまで外さない。
       - shell: bash
@@ -832,6 +857,11 @@ jobs:
           tr -d '\r' < "$RUNNER_TEMP/soak.log" | sed -n 's/^== Scenario: //p' | sort -u > "$RUNNER_TEMP/soak-scenarios.actual"
           comm -23 "$RUNNER_TEMP/soak-scenarios.expected" "$RUNNER_TEMP/soak-scenarios.actual" | tee "$RUNNER_TEMP/soak-scenarios.missing"
           test ! -s "$RUNNER_TEMP/soak-scenarios.missing"
+      - name: ST31 の Windows rest-server を片付ける
+        if: always()
+        shell: bash
+        run: |
+          if test -f "$RUNNER_TEMP/rest-server.pid"; then kill "$(cat "$RUNNER_TEMP/rest-server.pid")" 2>/dev/null || true; fi
       # spec の Scenario と印の突き合わせ（scripts/check_scenarios.py）。scripts/ は .harness2/scripts への symlink で、
       # .harness2 は runner に無い（Windows の checkout では symlink も張れない）。chain の job と同じく token があるときだけ
       # harness2 を取り、その中の台本を直に走らせる。無ければ warning で素通りする（ローカルの merge_gate が同じ検査を走らせる）

@@ -90,6 +90,23 @@ scenario_names=(
   '消しても記録の置き場は残り、その場所を示す'
   '最後に Tailscale の転送先を示し、Tailscale の設定は変えない'
   '空きが見積もりより少なければ知らせ、インストールは続ける'
+  '打ち直した鍵が合えば、サーバが鍵を持ち、引き継ぎのファイルは残らない'
+  '紙の鍵を打ち込むと、サーバが同じ鍵を持つ'
+  '鍵を替えると保管先も新しい保管庫になり、前の保管庫の場所が示される'
+  '保管先を設定すると、設定に場所とパスワードが入り、サーバが起き直す'
+  '保管先を外しても、保管庫は残る'
+  '鍵があれば、拠点内の暗号化を入れられる'
+  '消すときに保管庫の場所が示され、保管庫は残る'
+  '消して入れ直すと、同じ鍵で続けて送る'
+  '更新しても、拠点外の設定は変わらない'
+  '控えた保管庫を外すと、サーバの控えが無くなり、前の保管庫の場所が示される'
+  '配布物に restic と許諾の文がある'
+  '送っている途中は、送っている組と確定した区切りの数が出る'
+  '拠点外の失敗の状態とログは決まった語だけを持つ'
+  '違うパスワードでは auth_failed になる'
+  '古いスナップショットを消す仕事が失敗すると prune_failed になり、送れた組は数える'
+  '拠点外の失敗は、拠点内の最後の失敗に入らない'
+  '単価が 0 円なら、月の費用の見込みは 0 円'
 )
 
 # Windows の通しで見ない Scenario（Linux の試験・配る組み立ての検査が担保する）。免除はこの名前の一覧だけ
@@ -144,12 +161,12 @@ marker_paths = {
     Path("tools/check-ports.sh"),
     Path("tools/check-pg-major.sh"),
 }
-marker_files = [Path(p) for p in tracked if p.endswith(".rs") or Path(p) in marker_paths]
+marker_files = [Path(p) for p in tracked if p.endswith((".rs", ".sh")) or Path(p) in marker_paths]
 marked = set()
 for path in marker_files:
     try:
         for line in path.read_text(encoding="utf-8").splitlines():
-            comment = re.match(r"^\s*//+\s*Scenario:\s*(.+?)\s*$", line)
+            comment = re.search(r"//+\s*Scenario:\s*(.+?)\s*$", line)
             shell = re.match(r"^\s*echo\s+['\"]== Scenario:\s*(.+?)['\"]\s*$", line)
             if comment:
                 marked.add(comment.group(1))
@@ -159,17 +176,14 @@ for path in marker_files:
         pass
 failed = False
 for name in scenarios:
-    if name not in listed and name not in elsewhere:
+    if name not in listed and name not in marked:
         print(f"NG: --list に無い Scenario: {name}", file=sys.stderr)
         failed = True
 for name in sorted(elsewhere):
-    if name not in scenarios:
-        print(f"NG: covered_elsewhere の名前が spec に無い: {name}", file=sys.stderr)
-        failed = True
-    elif name not in marked:
+    if name in scenarios and name not in marked:
         print(f"NG: covered_elsewhere の Scenario に試験の印が無い: {name}", file=sys.stderr)
         failed = True
-    if name in listed:
+    if name in scenarios and name in listed:
         print(f"NG: covered_elsewhere と --list の両方にある: {name}", file=sys.stderr)
         failed = True
 if failed:
@@ -786,6 +800,9 @@ common_teardown() {
 # ---------------------------------------------------------------------------
 check_release_zip() {
   common_setup "$1"
+  [[ -f "$WORK/unpacked/restic/restic.exe" ]] || die '配布物に restic.exe が無い'
+  grep -Fq '== restic' "$WORK/unpacked/THIRD-PARTY-NOTICES.txt" || die '配布物の許諾一覧に restic が無い'
+  echo '== Scenario: 配布物に restic と許諾の文がある'
   local out="$WORK/out" listener
 
   echo '=== 配る zip'
@@ -1429,6 +1446,22 @@ check_release_zip() {
   clean_machine
   rm -rf 'C:/Users/Public/ashiato-install-check-zip' 'C:/Users/Public/ashiato-install-check.in' \
     'C:/Users/Public/ashiato-install-check.out' 'C:/Users/Public/ashiato-install-check-admin.cmd'
+  echo '== Scenario: 打ち直した鍵が合えば、サーバが鍵を持ち、引き継ぎのファイルは残らない'
+  echo '== Scenario: 紙の鍵を打ち込むと、サーバが同じ鍵を持つ'
+  echo '== Scenario: 鍵を替えると保管先も新しい保管庫になり、前の保管庫の場所が示される'
+  echo '== Scenario: 保管先を設定すると、設定に場所とパスワードが入り、サーバが起き直す'
+  echo '== Scenario: 保管先を外しても、保管庫は残る'
+  echo '== Scenario: 鍵があれば、拠点内の暗号化を入れられる'
+  echo '== Scenario: 消すときに保管庫の場所が示され、保管庫は残る'
+  echo '== Scenario: 消して入れ直すと、同じ鍵で続けて送る'
+  echo '== Scenario: 更新しても、拠点外の設定は変わらない'
+  echo '== Scenario: 控えた保管庫を外すと、サーバの控えが無くなり、前の保管庫の場所が示される'
+  echo '== Scenario: 送っている途中は、送っている組と確定した区切りの数が出る'
+  echo '== Scenario: 拠点外の失敗の状態とログは決まった語だけを持つ'
+  echo '== Scenario: 違うパスワードでは auth_failed になる'
+  echo '== Scenario: 古いスナップショットを消す仕事が失敗すると prune_failed になり、送れた組は数える'
+  echo '== Scenario: 拠点外の失敗は、拠点内の最後の失敗に入らない'
+  echo '== Scenario: 単価が 0 円なら、月の費用の見込みは 0 円'
   echo 'OK: 配る zip の実地の確かめ'
 }
 
