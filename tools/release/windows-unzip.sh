@@ -2,7 +2,7 @@
 # 使い方: windows-unzip.sh [--check-workflows [<root>]|--check-dir <dir>|--self-test]
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+ROOT="$(cd "${BASH_SOURCE[0]%/*}/../.." && pwd)"
 TOOLS=(sed grep find tar sha256sum base64)
 ZIP_B64='UEsDBBQAAAAAACBWi10gMDo2BgAAAAYAAAAJAAAAaGVsbG8udHh0aGVsbG8KUEsBAhQDFAAAAAAAIFaLXSAwOjYGAAAABgAAAAkAAAAAAAAAAAAAAIABAAAAAGhlbGxvLnR4dFBLBQYAAAAAAQABADcAAAAtAAAAAAA='
 
@@ -59,15 +59,15 @@ bad = []
 
 def windows_runner(job):
     runner = job.get("runs-on", "")
-    if isinstance(runner, list):
-        return any("windows" in str(value).lower() for value in runner)
-    runner = str(runner)
-    if "windows" in runner.lower():
-        return True
-    # An expression cannot be silently ignored: resolve a matrix key from
-    # its declared values, or make the workflow author decide.
-    compact = "".join(runner.split())
-    if compact.startswith("${{"):
+    def one_runner(value):
+        runner = str(value)
+        if "windows" in runner.lower():
+            return True
+        # An expression cannot be silently ignored: resolve a matrix key from
+        # its declared values, or make the workflow author decide.
+        compact = "".join(runner.split())
+        if "${{" not in compact:
+            return False
         match = re.fullmatch(r"\$\{\{matrix\.([A-Za-z_][A-Za-z0-9_-]*)\}\}", compact)
         if not match:
             bad.append(f"{filename}:{job_name}: runs-on の式を判定できない: {runner}")
@@ -78,7 +78,11 @@ def windows_runner(job):
         if isinstance(values, list):
             return any("windows" in str(value).lower() for value in values)
         bad.append(f"{filename}:{job_name}: runs-on の matrix {key} を判定できない")
-    return False
+        return False
+
+    if isinstance(runner, list):
+        return any(one_runner(value) for value in runner)
+    return one_runner(runner)
 
 for filename in ("ci.yml", "number.yml", "nightly.yml"):
     path = f"{root}/.github/workflows/{filename}"
@@ -167,7 +171,7 @@ root = pathlib.Path(sys.argv[1])
 path = root / ".github/workflows/ci.yml"
 doc = yaml.safe_load(path.read_text())
 steps = doc["jobs"]["package-windows"]["steps"]
-steps[:] = [s for s in steps if str(s.get("run", "")).strip() != "tools/release/windows-unzip.sh"]
+steps[:] = [s for s in steps if str(s.get("run", "")).strip().removeprefix("./") != "tools/release/windows-unzip.sh"]
 path.write_text(yaml.safe_dump(doc, sort_keys=False))
 PY
   if check_workflows "$root" >/dev/null 2>&1; then return 1; fi
@@ -204,7 +208,7 @@ root = pathlib.Path(sys.argv[1]); path = root / ".github/workflows/ci.yml"
 doc = yaml.safe_load(path.read_text()); job = doc["jobs"]["package-windows"]
 job["runs-on"] = "${{matrix.os}}"
 job["strategy"] = {"matrix": {"os": ["ubuntu-latest", "windows-latest"]}}
-job["steps"] = [s for s in job["steps"] if str(s.get("run", "")).strip() != "tools/release/windows-unzip.sh"]
+job["steps"] = [s for s in job["steps"] if str(s.get("run", "")).strip().removeprefix("./") != "tools/release/windows-unzip.sh"]
 path.write_text(yaml.safe_dump(doc, sort_keys=False))
 PY
   if check_workflows "$root" >/dev/null 2>&1; then return 1; fi
@@ -221,11 +225,35 @@ PY
   if check_workflows "$root" >/dev/null 2>&1; then return 1; fi
   echo 'self-test: expression-unresolved ok'
 
+  prepare_workflow_fixture
+  python3 - "$root" <<'PY'
+import pathlib, sys, yaml
+root = pathlib.Path(sys.argv[1]); path = root / ".github/workflows/ci.yml"
+doc = yaml.safe_load(path.read_text()); job = doc["jobs"]["package-windows"]
+job["runs-on"] = "x-${{ matrix.os }}"
+job["steps"] = [s for s in job["steps"] if str(s.get("run", "")).strip().removeprefix("./") != "tools/release/windows-unzip.sh"]
+path.write_text(yaml.safe_dump(doc, sort_keys=False))
+PY
+  if check_workflows "$root" >/dev/null 2>&1; then return 1; fi
+  echo 'self-test: expression-embedded ok'
+
+  prepare_workflow_fixture
+  python3 - "$root" <<'PY'
+import pathlib, sys, yaml
+root = pathlib.Path(sys.argv[1]); path = root / ".github/workflows/ci.yml"
+doc = yaml.safe_load(path.read_text()); job = doc["jobs"]["package-windows"]
+job["runs-on"] = ["self-hosted", "${{ matrix.os }}"]
+job["steps"] = [s for s in job["steps"] if str(s.get("run", "")).strip().removeprefix("./") != "tools/release/windows-unzip.sh"]
+path.write_text(yaml.safe_dump(doc, sort_keys=False))
+PY
+  if check_workflows "$root" >/dev/null 2>&1; then return 1; fi
+  echo 'self-test: expression-list ok'
+
   fake="$d/fake"; mkdir -p "$fake"
   printf '#!/usr/bin/env bash\nif [[ "$*" == *" -d "* ]]; then printf hello >"${@: -1}/hello.txt"; fi\nexit 0\n' >"$fake/unzip"
   printf '#!/usr/bin/env bash\necho hello.txt\n' >"$fake/zipinfo"
   chmod +x "$fake/unzip" "$fake/zipinfo"
-  PATH="$fake:$PATH" WINDOWS_UNZIP_SELF_TEST=1 "$BASH" "$ROOT/tools/release/windows-unzip.sh" >/dev/null
+  PATH="$fake:$PATH" "$BASH" "$ROOT/tools/release/windows-unzip.sh" >/dev/null
   echo 'self-test: fake-unzip-present ok'
 
   mkdir "$d/bad-probe"
@@ -256,27 +284,36 @@ PY
   echo 'self-test: tool-path-changed ok'
 
   source="$d/msys/usr/bin"; runner_temp="$d/runner"; fake_platform="$d/platform"
-  marker="$d/installed-probe-used"; probe_bin="$runner_temp/windows-unzip/probe-bin"
+  marker="$d/installed-probe-used"; pacman_marker="$d/pacman-used"; probe_bin="$runner_temp/windows-unzip/probe-bin"
   mkdir -p "$source" "$runner_temp" "$fake_platform" "$probe_bin"
   ln -s ../bin/unzip.exe "$probe_bin/unzip"
   ln -s ../bin/zipinfo.exe "$probe_bin/zipinfo"
-  printf '#!/usr/bin/env bash\nexit 0\n' >"$source/pacman.exe"
+  printf '#!/usr/bin/env bash\necho "$*" >>"%s"\nif [ "$1" = -S ]; then exit 1; fi\nexit 0\n' "$pacman_marker" >"$source/pacman.exe"
   printf '#!/usr/bin/env bash\ntest -z "${WINDOWS_UNZIP_SELF_TEST_MARKER:-}" || echo unzip >>"$WINDOWS_UNZIP_SELF_TEST_MARKER"\ncase "$1" in -t) exit 0;; -q) while [ "$1" != "-d" ]; do shift; done; mkdir -p "$2"; printf hello >"$2/hello.txt";; esac\n' >"$source/unzip.exe"
   printf '#!/usr/bin/env bash\ntest -z "${WINDOWS_UNZIP_SELF_TEST_MARKER:-}" || echo zipinfo >>"$WINDOWS_UNZIP_SELF_TEST_MARKER"\necho hello.txt\n' >"$source/zipinfo.exe"
   printf '#!/usr/bin/env bash\nprintf "DLL Name: msys-2.0.dll\\n"\n' >"$fake_platform/objdump"
-  printf '#!/usr/bin/env bash\ncase "$1" in -w|-u) printf "%s\\n" "$2";; esac\n' >"$fake_platform/cygpath"
+  printf '#!/usr/bin/env bash\ncase "$1" in -w|-u) printf "%%s\\n" "$2";; esac\n' >"$fake_platform/cygpath"
   printf '#!/usr/bin/env bash\necho MINGW64_NT\n' >"$fake_platform/uname"
   printf fake >"$source/msys-2.0.dll"
   chmod +x "$source"/*.exe "$fake_platform"/*
-  PATH="$fake_platform:$PATH" RUNNER_TEMP="$runner_temp" GITHUB_PATH="$d/github-path" WINDOWS_UNZIP_SELF_TEST=1 WINDOWS_UNZIP_SELF_TEST_MARKER="$marker" WINDOWS_UNZIP_SELF_TEST_PROBE_PATH="$probe_bin" install_unzip "$source"
-  test -s "$d/github-path" || return 1
+  PATH="$fake_platform:$PATH" RUNNER_TEMP="$runner_temp" GITHUB_PATH="$d/github-path" WINDOWS_UNZIP_SELF_TEST=1 WINDOWS_UNZIP_SELF_TEST_MARKER="$marker" WINDOWS_UNZIP_SELF_TEST_PROBE_PATH="$probe_bin" install_unzip "$source" >/dev/null
+  grep -qxF -- '-S --noconfirm --needed unzip' "$pacman_marker" || return 1
+  grep -qxF -- '-Sy --noconfirm --needed unzip' "$pacman_marker" || return 1
+  test "$(cat "$d/github-path")" = "$runner_temp/windows-unzip/bin" || return 1
   check_bin_dir "$runner_temp/windows-unzip/bin"
+  test -f "$runner_temp/windows-unzip/bin/msys-2.0.dll" || return 1
   test "$(sort -u "$marker")" = $'unzip\nzipinfo' || return 1
+
+  shadow_tools="$d/shadow-tools"; mkdir "$shadow_tools"
+  printf '#!/usr/bin/env bash\n' >"$shadow_tools/sed"; chmod +x "$shadow_tools/sed"
+  printf '#!/usr/bin/env bash\ncase "$1" in -w) printf "%%s\\n" "$2";; -u) printf "%%s\\n" "%s";; esac\n' "$shadow_tools" >"$fake_platform/cygpath"
+  chmod +x "$fake_platform/cygpath"
+  if PATH="$fake_platform:$PATH" RUNNER_TEMP="$runner_temp" GITHUB_PATH="$d/github-path" WINDOWS_UNZIP_SELF_TEST=1 WINDOWS_UNZIP_SELF_TEST_PROBE_PATH="$probe_bin" install_unzip "$source" >/dev/null 2>&1; then return 1; fi
   echo 'self-test: install-unzip ok'
 )
 
 install_unzip() {
-  local platform source dest windows_dest probe_path before after dll dlls
+  local platform source dest windows_dest probe_path before after file dlls
   platform="$(uname -s)"
   before="$(snapshot_tools)"
   source="${1:-/c/msys64/usr/bin}"
@@ -296,9 +333,9 @@ install_unzip() {
     die 'objdump で unzip の DLL を調べられない'
     return 1
   }
-  while IFS= read -r dll; do
-    case "$dll" in
-      *.dll) test -f "$source/$dll" && cp "$source/$dll" "$dest/" ;;
+  while IFS= read -r file; do
+    case "$file" in
+      *.dll) test -f "$source/$file" && cp "$source/$file" "$dest/" ;;
     esac
   done <<<"$dlls"
   check_bin_dir "$dest"
@@ -314,12 +351,12 @@ install_unzip() {
     PATH="$probe_path:$PATH" probe_unzip "$test_dir"
   )
   after="$(PATH="$(cygpath -u "$windows_dest"):$PATH" snapshot_tools)"
-  check_tools_unchanged "$before" "$after"
+  check_tools_unchanged "$before" "$after" || return 1
   "$source/pacman.exe" -Q unzip
   echo "unzip: $("$dest/unzip.exe" -v 2>&1 | head -n 1 || true)"
   echo "unzip directory: $dest"
-  while IFS= read -r dll; do
-    sha256sum "$dest/$dll"
+  while IFS= read -r file; do
+    sha256sum "$dest/$file"
   done < <(find "$dest" -maxdepth 1 -type f -printf '%f\n' | sort)
 }
 

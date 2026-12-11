@@ -350,6 +350,8 @@ Task の残りは次のように判定した。
   - (b) probe が通ったか（根の食い違いが無いか）
   - (c) 置いたフォルダの DLL の一覧（間接の依存が欠けていないか）
   あわせて、`objdump` が無いときに `ldd` へ落とす道を用意してもよい（必須ではない）。
+- 処置: fixed D2
+- 詳細: D2 に、3 job の成功と `objdump`・probe・DLL 一覧のログ確認が揃うまで merge しない条件を記録した。実 runner の結果と D2 の反転判断は、PR 作成後の 3.1 で run 番号とともに確定する。
 
 ## R25. install-unzip の自己試験は、pacman の呼び出し・DLL を写す処理・道具の場所の比べを外しても緑のまま（R19・R20・R1/R7 の処置の詳細が実態より強い）
 - 成果物: tools/release/windows-unzip.sh:254-256,288-290,301,316-317
@@ -369,6 +371,8 @@ Task の残りは次のように判定した。
   - `github-path` の中身が置き先と一致するかを見る。
   - 偽の `cygpath -u` が `sed` を含むフォルダを返すと「道具の場所が変わった」で落ちる場合を足す。
   - 守れない部分が残るなら、R19・R20 の詳細を実態に合わせて書き直す。
+- 処置: fixed D2
+- 詳細: 隔離した install-unzip の自己試験で、最初の `pacman -S` の失敗と `-Sy` の再試行、配置先への `msys-2.0.dll` の写し、`GITHUB_PATH` の正確な中身、配置済みの `unzip`・`zipinfo` による probe を確認する。偽の `cygpath -u` が `sed` を含むパスを返す場合は、道具の場所の比較が失敗することも確認する。
 
 ## R26. 式で書いた `runs-on` の判定は `${{` で始まる形しか見ず、式を途中に含む書き方は黙って Windows でないとみなす（R21 の残り）
 - 成果物: tools/release/windows-unzip.sh:62-63,70
@@ -378,6 +382,8 @@ Task の残りは次のように判定した。
   R21 の提案は「`${{` を含み」だった。今の workflow にこの形は無いので、実害はまだ無い（Minor）。
 - kind: technical
 - 提案: `"${{" in compact` で判定し、list の各要素にも同じ判定を当てる。どちらも自己試験の場合を足す。
+- 処置: fixed D5
+- 詳細: `runs-on` の文字列と list の各要素で `${{` を含む形を未解決の式として止め、完全な matrix 式だけを解く。`x-${{ matrix.os }}` と `[self-hosted, "${{ matrix.os }}"]` の自己試験を足した。
 
 ## R27. design.md がこのブランチで 1 行も変わっておらず、処置の「fixed D2/D3/D5」が design に写っていない
 - 成果物: openspec/changes/ch40-windows-ci-unzip/design.md D2・D3・D5
@@ -389,6 +395,8 @@ Task の残りは次のように判定した。
   R6 の提案「SigLevel を CI で確かめて D2 に書き足す」も未着手（Minor）。
 - kind: technical
 - 提案: 上の 4 つを D2・D3・D5 に書き足す。SigLevel の確認は、3.1 の run の番号を D2 に書くときにあわせて行う。
+- 処置: fixed D2
+- 詳細: D2 に包みの版・SHA-256 と 3.1 の確認条件、隔離した install-unzip 自己試験の観測範囲を記録した。D3 に使えない既存 unzip から用意へ移る条件を、D5 に式の runner を黙って外さない条件と 15 場合の自己試験を記録した。SigLevel は実 runner の run 番号とともに 3.1 で確認する。
 
 ## R28. 小さな残り（R2・R22・Task 1 F7 の残りと、出力・名前・commit の件名）
 - 成果物: tools/release/windows-unzip.sh:5,170,207,228,321-323
@@ -408,3 +416,5 @@ Task の残りは次のように判定した。
   - `install-unzip` の場合の出力を `>/dev/null` に流す。
   - 変数名を `f` などに改める。
   - commit の件名は書き換えない（履歴は書き換えない）。以後の commit で守る。
+- 処置: fixed D5
+- 詳細: `fake-unzip-present` から不要な自己試験の印を外し、`ROOT` は `${BASH_SOURCE[0]%/*}` で組む。workflow の step を外す自己試験は `./` を外して比較し、配置先のファイルを回す変数名は `file` に改めた。install-unzip の自己試験中の出力は捨て、既存 commit の件名は履歴を書き換えず残す。
