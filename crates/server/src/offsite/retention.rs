@@ -63,14 +63,37 @@ fn snapshot_seq(snapshot: &ResticJson) -> Option<u64> {
         .iter()
         .find_map(|tag| tag.strip_prefix("seq=")?.parse().ok())
 }
-fn serial_return(snapshots: &[ResticJson], set: &str) -> bool {
+fn serial_return(snapshots: &[ResticJson], set: &str) -> Option<DateTime<Utc>> {
     let mut ordered = snapshots
         .iter()
         .filter(|snapshot| tagged(snapshot, set, "full") || tagged(snapshot, set, "part"))
         .filter_map(|snapshot| Some((snapshot.time?, snapshot_seq(snapshot)?)))
         .collect::<Vec<_>>();
     ordered.sort_by_key(|(time, _)| *time);
-    ordered.windows(2).any(|pair| pair[1].1 < pair[0].1)
+    ordered
+        .windows(2)
+        .find(|pair| pair[1].1 < pair[0].1)
+        .map(|pair| pair[1].0)
+}
+
+fn inferred_return(
+    snapshots: &[ResticJson],
+    set: &str,
+    current_date: NaiveDate,
+    jumps: &[ClockAhead],
+) -> Option<DateTime<Utc>> {
+    if jumps.is_empty() {
+        return None;
+    }
+    let future = snapshots
+        .iter()
+        .filter(|snapshot| tagged(snapshot, set, "full") || tagged(snapshot, set, "part"))
+        .filter_map(|snapshot| snapshot.time.map(|time| (time, japan_date(time))))
+        .filter(|(_, date)| *date > current_date)
+        .filter(|(_, date)| jumps.iter().any(|jump| *date >= jump.current))
+        .max_by_key(|(time, _)| *time)
+        .map(|(time, _)| time);
+    future.or_else(|| serial_return(snapshots, set))
 }
 fn should_keep(
     date: NaiveDate,
@@ -198,6 +221,12 @@ pub fn verify_and_retain(
         .filter_map(|snapshot| snapshot.time.map(japan_date))
         .filter(|date| *date > current_date)
         .max();
+    let inferred = inferred_return(
+        &snapshots,
+        set,
+        current_date,
+        &receipt.retention.clock_ahead,
+    );
     let returned_at = prior
         .filter(|previous| taken_at < *previous)
         .or_else(|| {
@@ -205,9 +234,7 @@ pub fn verify_and_retain(
                 .then(|| future_date.map(|date| date.and_hms_opt(0, 0, 0).unwrap().and_utc()))
                 .flatten()
         })
-        .or_else(|| {
-            (clock == ClockDecision::Behind && serial_return(&snapshots, set)).then_some(taken_at)
-        });
+        .or(inferred);
     if clock == ClockDecision::Behind || returned_at.is_some() {
         if let Some(previous) = returned_at.or(previous_at) {
             let reduced = (japan_date(previous) - current_date).num_days().max(0);
@@ -257,7 +284,6 @@ pub fn verify_and_retain(
         }
     }
     let boundary = twelve_months_before(current_date);
-    let mut future = false;
     let ids = snapshots
         .iter()
         .filter(|snapshot| tagged(snapshot, set, "full"))
@@ -265,7 +291,6 @@ pub fn verify_and_retain(
         .filter_map(|snapshot| {
             let date = japan_date(snapshot.time?);
             if date > current_date {
-                future = true;
                 return None;
             }
             should_keep(date, boundary, current_date, &receipt.retention.clock_ahead)
@@ -273,7 +298,10 @@ pub fn verify_and_retain(
                 .unwrap_or_else(|| snapshot.id.clone())
         })
         .collect::<Vec<_>>();
-    if future {
+    if snapshots.iter().any(|snapshot| {
+        (tagged(snapshot, set, "full") || tagged(snapshot, set, "part"))
+            && snapshot.time.is_some_and(|time| japan_date(time) > current_date)
+    }) {
         tracing::warn!(
             kind = "offsite_retention",
             reason = "future_snapshot",
@@ -284,8 +312,9 @@ pub fn verify_and_retain(
     restic.prune()?;
     receipt.retention.last_sent_snapshot = Some(current_id);
     receipt.retention.last_sent_at = Some(taken_at);
+    let remaining = restic.snapshots()?;
     receipt.retention.clock_ahead.retain(|jump| {
-        snapshots.iter().any(|snapshot| {
+        remaining.iter().any(|snapshot| {
             snapshot.time.is_some_and(|time| {
                 let date = japan_date(time);
                 date >= twelve_months_before(jump.previous)
@@ -591,6 +620,45 @@ mod tests {
             None,
         );
         assert_eq!(snapshot_dates(&f), vec![NaiveDate::from_ymd_opt(2026, 12, 12).unwrap(), NaiveDate::from_ymd_opt(2027, 1, 1).unwrap()]);
+    }
+
+    #[test]
+    fn st31_retention_infers_return_without_behind_notice() {
+        let set = "return-inference";
+        let snapshots = vec![
+            ResticJson {
+                message_type: Some("snapshot".to_owned()),
+                id: Some("future".to_owned()),
+                snapshots: None,
+                tags: Some(vec![format!("set={set}"), "full".to_owned(), "seq=7".to_owned()]),
+                time: Some(at("2027-01-01")),
+            },
+            ResticJson {
+                message_type: Some("snapshot".to_owned()),
+                id: Some("current".to_owned()),
+                snapshots: None,
+                tags: Some(vec![format!("set={set}"), "full".to_owned(), "seq=8".to_owned()]),
+                time: Some(at("2026-12-12")),
+            },
+        ];
+        let jumps = vec![ClockAhead {
+            previous: NaiveDate::from_ymd_opt(2026, 11, 20).unwrap(),
+            current: NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+            extra_days: 10,
+            last_seq: BTreeMap::new(),
+            reduced: Vec::new(),
+        }];
+
+        assert_eq!(
+            inferred_return(
+                &snapshots,
+                set,
+                NaiveDate::from_ymd_opt(2026, 12, 12).unwrap(),
+                &jumps,
+            )
+            .map(japan_date),
+            Some(NaiveDate::from_ymd_opt(2027, 1, 1).unwrap())
+        );
     }
     #[test] // Scenario: 保管庫の外のファイルは消さない
     fn st31_retention_scope_is_snapshot_ids() {
