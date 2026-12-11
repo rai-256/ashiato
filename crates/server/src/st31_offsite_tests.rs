@@ -53,15 +53,43 @@ fn st31_key_handoff_is_imported_and_removed_after_matching_readback() {
 }
 
 #[test]
-fn st31_key_handoff_stays_when_readback_does_not_match() {
+fn st31_key_handoff_replaces_an_existing_key_after_matching_readback() {
     let (_root, state, settings) = dirs();
     let handoff = settings.join("offsite-key.handoff");
     let key = OffsiteKey::generate();
     must(fs::write(&handoff, key.as_str()));
 
     must(key::write_stored_for_test(&state, &OffsiteKey::generate()));
-    assert_eq!(must(key::load_or_import(&state, &settings)), None);
-    assert!(handoff.exists());
+    assert_eq!(must(key::load_or_import(&state, &settings)), Some(key));
+    assert!(!handoff.exists());
+    assert!(state.join("offsite/key.json").exists());
+}
+
+#[test]
+fn st31_key_import_rejects_a_real_readback_mismatch() {
+    let expected = OffsiteKey::generate();
+    let readback = OffsiteKey::generate();
+    let written = std::cell::Cell::new(false);
+    let imported = key::import_handoff_with_for_test(
+        &expected,
+        || Ok(Some(readback.clone())),
+        |_| {
+            written.set(true);
+            Ok(())
+        },
+    );
+    assert!(!must(imported));
+    assert!(written.get());
+}
+
+#[test]
+fn st31_key_import_error_removes_an_old_fingerprint() {
+    let (_root, state, settings) = dirs();
+    must(fs::create_dir_all(state.join("offsite")));
+    must(fs::write(state.join("offsite/key.json"), "old"));
+    must(fs::create_dir(settings.join("offsite-key.handoff")));
+
+    assert!(key::load_or_import(&state, &settings).is_err());
     assert!(!state.join("offsite/key.json").exists());
 }
 

@@ -42,3 +42,24 @@
 ## Self-review
 
 Task 3 の鍵生成、形式検証、保管、handoff 成功・不一致、指紋更新、起動経路、Windows 資格情報ストア境界を確認した。全体テストの既存 1 件の失敗は変更範囲外として残っている。
+
+## Fix round 1 report
+
+### 修正内容
+
+- F1: 鍵の生成・解析・指紋を網依存なしの `crates/offsite-key` に移し、server と installer の双方から共有するようにした。
+- F2: handoff は既存鍵があっても引き継ぎ鍵で置換し、書き込み後の読み戻し一致でだけ handoff を削除するようにした。不一致を注入する回帰テストを追加した。
+- F3: Windows 資格情報ストアの `unsafe` を `crates/winsvc` に隔離する判断を D4 の直下へ記録した。
+- F4: handoff の読み取り・書き込み・削除のioエラーでも古い指紋を削除するようにし、その回帰テストを追加した。
+
+### Fix round の検証
+
+- RED: `scripts/quiet-run red -- cargo test -p ashiato-server st31_key_handoff_stays_when_readback_does_not_match` — 既存鍵を上書きしない旧実装が `None` を返し、期待した引き継ぎ鍵と不一致で失敗。
+- GREEN: `scripts/verify-run 3.1` — Task指定の鍵テスト（5本以上の存在確認を含む）PASS、Windows target clippy PASS。
+- focused: `scripts/quiet-run focused -- cargo test -p ashiato-server st31_key_` — 5本PASS。
+- 全体: `scripts/quiet-run full-server -- cargo test -p ashiato-server` — rc=0。
+- `cargo fmt --all`、`git diff --check` — PASS。
+
+### Self-review（fix round）
+
+変更はF1〜F4に限定した。Windows実機の資格情報ストア動作はレビュー記録どおりTask 10のinstall-windowsで確認する範囲であり、このTaskでは検証していない。

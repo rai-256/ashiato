@@ -2072,3 +2072,4 @@ mod tests {
         assert!(!script.contains("icacls.exe"));
     }
 }
+pub use ashiato_offsite_key::OffsiteKey;

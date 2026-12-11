@@ -8,6 +8,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+ashiato-offsite-key = { path = "../offsite-key" }
 ashiato-build-stamp = { path = "../build-stamp" }
 ashiato-update-check = { path = "../update-check" }
 rand = "0.8"

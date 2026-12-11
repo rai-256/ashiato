@@ -133,12 +133,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ashiato-offsite-key"
+version = "0.0.1"
+dependencies = [
+ "rand",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "ashiato-server"
 version = "0.0.1"
 dependencies = [
  "anyhow",
  "argon2",
  "ashiato-build-stamp",
+ "ashiato-offsite-key",
  "ashiato-update-check",
  "ashiato-winsvc",
  "axum",
@@ -174,6 +183,7 @@ version = "0.0.1"
 dependencies = [
  "argon2",
  "ashiato-build-stamp",
+ "ashiato-offsite-key",
  "ashiato-update-check",
  "base64 0.22.1",
  "chrono",
