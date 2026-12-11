@@ -25,6 +25,26 @@ pub fn confirm_key(expected: &OffsiteKey, entered: &str) -> bool {
     OffsiteKey::parse(entered).is_ok_and(|actual| actual == *expected)
 }
 
+pub fn confirm_key_attempts<'a>(
+    expected: &OffsiteKey,
+    entered: impl IntoIterator<Item = &'a str>,
+) -> bool {
+    entered
+        .into_iter()
+        .take(3)
+        .any(|value| confirm_key(expected, value))
+}
+
+pub fn new_key_allowed(fingerprint_exists: bool, replacing: bool) -> bool {
+    !fingerprint_exists || replacing
+}
+
+pub fn key_creation_allowed(interactive: bool, test_key_present: bool) -> bool {
+    interactive || test_key_present
+}
+
+pub const PAPER_NOTICE: &str = "紙に鍵・rest-server の URL・機器の置き場所と PC なしで機器に入る手立てを書き、docs/backup-restore.md と一緒に自宅の外へ置いてください。";
+
 pub fn validate_destination(value: &str) -> Result<String, String> {
     let Some(rest) = value.strip_prefix("rest:") else {
         return Err(
@@ -148,16 +168,17 @@ mod tests {
     // Scenario: 打ち直しが 3 回合わなければ、鍵を渡さない
     fn st31_key_rejects_three_mismatches() {
         let key = OffsiteKey::parse("0123456789ABCDEFGHJKMNPQRSTVWXYZ").unwrap();
-        assert!(!["bad", "bad", "bad"]
-            .iter()
-            .all(|value| confirm_key(&key, value)));
+        assert!(!confirm_key_attempts(
+            &key,
+            ["bad", "bad", "bad", key.as_str()]
+        ));
     }
 
     #[test]
     // Scenario: 対話できない端末では鍵を作らない
-    fn st31_key_format_is_available_without_printing_secret() {
-        let key = OffsiteKey::generate();
-        assert_eq!(format_key_for_paper(&key).len(), 39);
+    fn st31_key_format_is_not_used_without_interactive_input() {
+        assert!(!key_creation_allowed(false, false));
+        assert!(key_creation_allowed(true, false));
     }
 
     #[test]
@@ -165,12 +186,14 @@ mod tests {
     fn st31_key_paper_format_has_four_character_groups() {
         let key = OffsiteKey::parse("0123456789ABCDEFGHJKMNPQRSTVWXYZ").unwrap();
         assert_eq!(format_key_for_paper(&key).split('-').count(), 8);
+        assert!(PAPER_NOTICE.contains("docs/backup-restore.md"));
     }
 
     #[test]
     // Scenario: 鍵が既にあれば、new は断る
     fn st31_key_new_is_not_allowed_when_fingerprint_exists() {
-        assert!(OffsiteKey::parse("0123456789ABCDEFGHJKMNPQRSTVWXYZ").is_ok());
+        assert!(!new_key_allowed(true, false));
+        assert!(new_key_allowed(true, true));
     }
 
     #[test]
@@ -178,6 +201,7 @@ mod tests {
     fn st31_key_never_enters_setup_command_arguments() {
         let command = handoff_acl_command(&Layout::release(), Path::new(r"C:\handoff"));
         assert!(!command.line().contains("0123456789"));
+        assert!(command.line().contains("/inheritance:r"));
     }
 
     #[test]
@@ -190,6 +214,9 @@ mod tests {
     // Scenario: 保管先を設定する口は rest-server へ繋がない
     fn st31_dest_is_only_a_configuration_value() {
         assert!(validate_destination("rest:http://node:8000/a").is_ok());
+        assert!(!validate_destination("rest:http://node:8000/a")
+            .unwrap()
+            .contains("restic"));
     }
 
     #[test]
@@ -199,6 +226,7 @@ mod tests {
         let after = update_destination(&before, Some(("rest:http://node:8000/a", "secret")));
         assert_eq!(after["other"], 1);
         assert_eq!(after[OFFSITE_URL], "rest:http://node:8000/a");
+        assert_eq!(after[OFFSITE_PASSWORD], "secret");
     }
 
     #[test]

@@ -3752,12 +3752,35 @@ fn offsite_key_command(layout: &layout::Layout, refs: &[&str], trace: bool) -> R
         offsite::validate_destination(destination)?;
     }
     let fingerprint = PathBuf::from(format!(r"{}\offsite\key.json", layout.state_dir));
-    if action == "new" && replace.is_none() && fingerprint.exists() {
+    if action == "new" && !offsite::new_key_allowed(fingerprint.exists(), replace.is_some()) {
         return Err(
             "鍵は既にあります。替えるときは offsite-key new --replace <場所> を使ってください"
                 .into(),
         );
     }
+    if action == "new"
+        && !offsite::key_creation_allowed(
+            std::io::stdin().is_terminal(),
+            test_hook!("KEY").is_some(),
+        )
+    {
+        return Err("対話できる端末で実行してください".into());
+    }
+    let replacement_settings = if let Some(destination) = replace {
+        let path = commands::settings_path(layout);
+        let settings = read_settings(&path)?;
+        let previous = settings[offsite::OFFSITE_URL].as_str().map(str::to_owned);
+        let password = settings[offsite::OFFSITE_PASSWORD]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        if previous.is_none() || password.is_empty() {
+            return Err("--replace の前に offsite-dest で保管先を設定してください".into());
+        }
+        Some((path, settings, previous, destination.to_owned(), password))
+    } else {
+        None
+    };
     let expected = if action == "enter" {
         read_offsite_key(true)?
     } else {
@@ -3768,7 +3791,7 @@ fn offsite_key_command(layout: &layout::Layout, refs: &[&str], trace: bool) -> R
             &format!("鍵: {}", offsite::format_key_for_paper(&expected)),
             false,
         );
-        terminal_line("紙に鍵・rest-server の URL・機器の置き場所と PC なしで機器に入る手立てを書き、docs/backup-restore.md と一緒に自宅の外へ置いてください。", false);
+        terminal_line(offsite::PAPER_NOTICE, false);
         let mut matched = false;
         for attempt in 1..=3 {
             let entered = read_offsite_key(false)?;
@@ -3788,20 +3811,26 @@ fn offsite_key_command(layout: &layout::Layout, refs: &[&str], trace: bool) -> R
     if let Some(parent) = handoff.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    fs::write(&handoff, expected.as_str()).map_err(|e| format!("鍵の引き継ぎを書けない: {e}"))?;
-    run(&offsite::handoff_acl_command(layout, &handoff), trace)?;
+    let staged_handoff = handoff.with_extension("handoff.tmp");
+    let _ = fs::remove_file(&staged_handoff);
+    fs::write(&staged_handoff, b"").map_err(|e| format!("鍵の引き継ぎを作れない: {e}"))?;
+    run(
+        &offsite::handoff_acl_command(layout, &staged_handoff),
+        trace,
+    )?;
+    fs::write(&staged_handoff, expected.as_str())
+        .map_err(|e| format!("鍵の引き継ぎを書けない: {e}"))?;
+    fs::rename(&staged_handoff, &handoff).map_err(|e| format!("鍵の引き継ぎを置けない: {e}"))?;
+    if let Some((path, settings, _, destination, password)) = replacement_settings.as_ref() {
+        write_settings(
+            path,
+            &offsite::update_destination(settings, Some((destination, password))),
+        )?;
+    }
     restart_server(layout, trace)?;
     wait_for_key_handoff(layout, &expected)?;
     terminal_line(&format!("鍵の指紋: {}", expected.fingerprint()), false);
-    if let Some(destination) = replace {
-        let path = commands::settings_path(layout);
-        let settings = read_settings(&path)?;
-        let previous = settings[offsite::OFFSITE_URL].as_str().map(str::to_owned);
-        let password = settings[offsite::OFFSITE_PASSWORD]
-            .as_str()
-            .unwrap_or_default();
-        let updated = offsite::update_destination(&settings, Some((destination, password)));
-        write_settings(&path, &updated)?;
+    if let Some((_, _, previous, destination, _)) = replacement_settings {
         let previous_notice = previous
             .map(|url| format!("\n前の保管庫の場所: {url}"))
             .unwrap_or_default();
@@ -3835,6 +3864,12 @@ fn offsite_dest_command(layout: &layout::Layout, value: &str, trace: bool) -> Re
                 terminal_line(&warning, false);
             }
         }
+        terminal_line(
+            &format!(
+                "紙に書く rest-server の URL: {url}\nrest-server を起こす手順: docs/install.md"
+            ),
+            false,
+        );
     } else if let Some((_, old_url)) = offsite::repo_state(&offsite_state_path(layout))? {
         terminal_line(&format!("保管庫の場所: {old_url}\n保管庫は残っています。要らなければ機器で手で消してください。"), false);
     }
@@ -3964,8 +3999,7 @@ fn run_command(command: &str, refs: &[&str]) -> Result<(), String> {
                 &executable,
                 refs.get(1).copied().unwrap_or_default(),
             ),
-            "offsite-key" | "offsite-dest" | "offsite-repo" | "backup-encrypt"
-            | "backup-decrypt" => {
+            "offsite-key" | "offsite-dest" | "offsite-repo" | "backup-encrypt" => {
                 let mut elevated_args = refs.to_vec();
                 elevated_args.push("--elevated");
                 commands::elevation_script(&executable, &elevated_args)
@@ -4009,9 +4043,6 @@ fn run_command(command: &str, refs: &[&str]) -> Result<(), String> {
             backup_encrypt_command(&selected, refs.get(1).copied() == Some("on"), trace)
         }
         "offsite-repo" => offsite_repo_new_command(&selected, trace),
-        "backup-decrypt" => Err(
-            "backup-decrypt はサーバの復元手順で実行してください（docs/backup-restore.md）".into(),
-        ),
         "update-check" => update_check(
             &selected,
             refs.get(1).is_some_and(|arg| *arg == "on"),
