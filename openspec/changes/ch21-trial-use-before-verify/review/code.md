@@ -156,3 +156,49 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 見ていない範囲: 本物の Windows Sandbox の中の既定の外向きの許可規則（`Container: allow outbound` 以外の、プログラムを名指す組み込みの規則）が私設網へ通すか、harness2 の `tsukau.py` が席（`claude -p`）に渡す環境とファイルの届く範囲（差分の外）、`TSUKAU_TEST_*` の差し込みは本人の環境を握れる者しか使えないので辿っていない
 
 指摘なし
+
+## /code-review（5ebfc81..510ffdb）
+
+見た: Claude Code の組み込みの `/code-review`（7 件）。写しは scripts/code_review_record.py
+
+## R8. snap() runs `wsb list` from the verify worktree, which is a WSL folder. It does not go through the Windows-side folder (`WIN_CWD`=/mnt/c) that env-hook.sh and pc.sh use. env-hook.sh's own comment (design D36) says calling wsb from a WSL folder makes WindowsSandboxServer recurse and crash after about 14 minutes. Also, this wsb_bin skips the `/mnt/c/Users/*/.../wsb.exe` fallback that env-hook.sh and pc.sh use, so when wsb is not on PATH the Sandbox is never part of the leftover snapshot. Fix: call `wsb list` from /mnt/c, and use the same wsb lookup as env-hook.sh.
+- 成果物: tools/tsukau/verify-batch.sh:197
+- 根拠: snap runs before every target. With wsb on PATH, it calls `wsb list` from the WSL cwd before the web target, so WindowsSandboxServer stops responding and the next pc target hits UNAVAILABLE (or the server crashes later). With wsb only at the WindowsApps path, a Sandbox left behind after the pc seat timed out never gets into `before`/`after`, `leftover` stays 0, and the paragraph does not say 「片付けに残りがある」.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R9. The ready loop waits until both the web screen and the API `/healthz` respond. The check after the loop only looks at the web screen. If the API never becomes healthy within READY_WAIT_S, ready is still written and the seat starts. Fix: after the loop, also require `curl -sf http://127.0.0.1:$api/healthz`, and fail (stop_stack; exit 1) if it does not answer.
+- 成果物: tools/tsukau/env-hook.sh:154
+- 根拠: The vite preview starts but the server stays unhealthy for 600 s (for example a migration hangs or DB auth keeps failing). The loop runs out without break, the web-only check passes, GUIDE is placed, and the AI seat spends its 10 minutes on an environment whose API does not work. The run is recorded as 'done' with misleading candidates and no env_failed.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R10. This script disables only 'Container: allow outbound' and then sets DefaultOutboundAction Block. Windows' built-in outbound Allow rules (Core Networking DNS/IPHTTPS/DHCP etc., any remote address) stay enabled. In Windows Firewall an explicit Allow rule beats the default action, so 'all' mode does not block all outbound traffic, and 'allow-external' allows more than GitHub. Fix: disable or remove every enabled outbound Allow rule that is not in the tsukau group, then check that none is left (as already done for the Container rule).
+- 成果物: tools/tsukau/pc/block.ps1:13
+- 根拠: The probe tests only TCP to the temporary listener ports, so it reports blocked/timeout. Traffic that matches a built-in rule (for example svchost DNS to any address on port 53, or IPHTTPS) still leaves the Sandbox to the tailnet or the LAN, while the guide says the private and local networks are blocked (「私設網と手元の網は塞いである」).（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R11. The outer prep limit (9360 s) is exactly the sum of the inner limits (build 2400 + 3×2220 + 300). The worktree add, init.py, snap, gitleaks in public-title.sh and npm ci in env-hook are not included in that sum. When the outer timeout sends TERM, verify-batch's `trap 'exit 143'` is deferred while bash waits on the foreground inner `timeout` (in its own process group). The `-k 60` KILL then ends verify-batch without running batch_cleanup. Fix: leave real headroom in the outer limit, or have verify-batch track its own deadline instead of relying on a deferred trap.
+- 成果物: tools/verify-prep.sh:154
+- 根拠: A slow build-pc plus three seats that each run close to their 2220 s cap pushes the total over 9360 s. verify-batch is SIGKILLed: the WORK tmp dir and the detached `git worktree` in /tmp leak (no `git worktree prune`), tsukau.json is not written, and the inner tsukau.py and Sandbox/emulator keep running unattended until their own timer fires.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R12. When the id cannot be read from the `wsb start` output, up_pc falls back to the first line of `wsb list`. The 'no other Sandbox running' check happened earlier, so a Sandbox someone else starts in between can be taken as this run's Sandbox. Fix: compare the list taken before and after start and take only the new id, or fail when the id cannot be parsed.
+- 成果物: tools/tsukau/env-hook.sh:382
+- 根拠: The user or a recording starts a Sandbox between the wsb_running check and `wsb start`, and the start output has no 'Id:' line. sandbox-id gets the user's Sandbox: block.ps1 and install-server run inside it, and down_pc later `wsb stop`s the user's Sandbox.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R13. When the inner script throws, `$text` is replaced with only the exception, so all output printed before the throw is lost. The `$text = & ... | Out-String` assignment never completes. Fix: collect output in a variable or file as it streams (for example via `Tee-Object` or `try { ... } catch` that appends), then add the error after it.
+- 成果物: tools/tsukau/pc/wrap.ps1:13
+- 根拠: ashiato-setup.exe prints a detailed failure and install-server.ps1 throws 'インストーラが rc=1 で終わった'. $STATE/install.out holds only the wrap-error line, not the installer's output, so the cause of UNAVAILABLE (「サーバを入れられない」) cannot be diagnosed.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R14. run_ps puts `$*` unquoted into the single `-c` command line given to `wsb exec`. Any argument with spaces or PowerShell metacharacters is split or reinterpreted when wrap.ps1 receives it as positional parameters. Fix: quote each argument for PowerShell, or pass arguments through a file in the share like `exec` already does.
+- 成果物: tools/tsukau/pc.sh:47
+- 根拠: `pc.sh run System probe.ps1 pre 'x=a b:1'` (or any future script argument that contains a space, `;` or `$`) reaches the script as several separate tokens, or runs as extra PowerShell, so the probe or script reports wrong states.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
