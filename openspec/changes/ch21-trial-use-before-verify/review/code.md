@@ -1,75 +1,94 @@
 <!-- 処置の判定: re-review -->
-# CH21 code-verify（2026-12-11。HEAD 8643f113e）
+# CH21 code-verify（2026-12-11 第 2 回。HEAD dcf245ddf）
+
+前回（HEAD 8643f113e）の後の差分は `review/code.md` だけ（`git diff 8643f113e HEAD --stat` → 1 file）。コードは前回と同じ。
+この回は前回の記録を写さず、下のものを**この回に走らせ直した**。本物の席・本物のエミュレータ・本物の Sandbox は、この回は走らせていない（「見ていない範囲」）。
+前回の R1〜R6 は全部再現した。R1〜R6 の節は commit 済みの文面のまま残し（`review_triage.py` は commit した R の `成果物`・`根拠` の書き換えを FAIL にする）、この回の再現の記録は下の「前回の指摘の再現」に置く。新しく 1 件（R7）。
 
 ## 申告と実測
 
 申告: tasks.md の `[x]` 17/17（1.1・1.2・2.1・3.1・4.1・4.2・4.3・5.1・6.1・7.1・8.1・9.1・10.1・11.1・11.2・11.3・13.1。Task 12 は 2026-12-11 本人の判断で外した）。
 
-| 項目 | 検証コマンド（tasks.md） | 実測 | 一致 |
+| 項目 | 検証コマンド（tasks.md） | この回の実測 | 一致 |
 |---|---|---|---|
-| 1.1 | `build-pc.sh "$TMPDIR/pc"` ほか | 未実行。1.1 自身の証跡 PASS（629824b1e、11-22）のあと `tools/release/` は 22 ファイル変わった（CH28 の取り込み）。ただし 8.1 の PASS（bb35060bc）は初めに `build-pc.sh` で組んでおり、そのあと `tools/release/`・`build-pc.sh` に差分は無い | 未実行（8.1 の証跡 PASS・以後の差分なし） |
+| 1.1 | `build-pc.sh "$TMPDIR/pc"` ほか | 未実行（Windows 側の組み立て。前回の記録: 8.1 の PASS の後に `tools/release/`・`build-pc.sh` の差分なし） | 未実行 |
 | 1.2 | premises.md の grep | rc=0 | 一致 |
-| 2.1 | `public-title.sh --self-test` / 印 ≥5 | rc=0（10 秒）/ 印 5 | 一致 |
-| 3.1・4.1・4.2・5.1 | `verify-batch.sh --self-test` / 印 ≥8・41・44・48 / `bash -n tools/verify-prep.sh` | rc=0（57 秒）/ 印 48 / rc=0 | 一致 |
-| 4.3 | `verify-batch.sh real-check-seat-path` / premises.md の grep | **今回、複製の木で本物の `claude -p` を起こして走らせた**: rc=0。`== Scenario: 本物の席の Bash で、adb と emulator が名前で見つからない` が出て、出力は `/usr/bin/git` だけ / grep rc=0 | 一致 |
-| 6.1・7.1・9.1 | `env-hook.sh --self-test` / `tsukau.py check` / 印 ≥12・29・59 | rc=0（65 秒）/ rc=0（`targets: web, pc, android`）/ 印 66 | 一致 |
-| 8.1 | `env-hook.sh real-check-pc` | 未実行（本物の Sandbox）。証跡 PASS（bb35060bc、12-03）。そのあとの `env-hook.sh` の差分は 3 つ: 携帯の相手、共有の頭（`emulator-start.sh` を読み込む。中身は関数の定義だけで、名前の衝突は無い）、画面の相手の関数の組み替え（`stack_up`・`cleanup_env`）。PC の関数・`tools/tsukau/pc/`・`pc.sh` は不変 | 未実行（証跡 PASS・PC の部分の差分なし） |
-| 10.1 | `env-hook.sh real-check-android` / premises.md の 7 行 | 本物で rc=0（下の「10.1 の実測」）/ 7 行の grep rc=0 | 一致 |
+| 2.1 | `public-title.sh --self-test` / 印 ≥5 | rc=0 / 印 5 | 一致 |
+| 3.1・4.1・4.2・5.1 | `verify-batch.sh --self-test` / 印 ≥8・41・44・48 / `bash -n tools/verify-prep.sh` | rc=0 / 印 48 / rc=0 | 一致（ただし 5.1 の Scenario の 1 つは R7） |
+| 4.3 | `verify-batch.sh real-check-seat-path` / premises.md の grep | 本物の `claude -p` は未実行 / grep rc=0 | grep は一致・本体は未実行 |
+| 6.1・7.1・9.1 | `env-hook.sh --self-test` / `tsukau.py check` / 印 ≥12・29・59 | rc=0 / rc=0（`targets: web, pc, android`）/ 印 66 | 一致 |
+| 8.1 | `env-hook.sh real-check-pc` | 未実行（本物の Sandbox） | 未実行 |
+| 10.1 | `env-hook.sh real-check-android` / premises.md の 7 行 | 本物のエミュレータは未実行 / 7 行の grep rc=0 | grep は一致・本体は未実行 |
 | 11.1・11.2 | ci.yml と testing.md の grep | rc=0・rc=0 | 一致 |
-| 11.3 | placed.json の形 | rc=0。ただし指している #332・#333 は CLOSED（R4） | 形は一致・中身はずれ |
-| 13.1 | `check_scenarios.py` ほか 5 本 | `scenarios: OK` rc=0 / 自己試験 3 本 rc=0 / `tsukau.py check` rc=0 | 一致 |
-
-10.1 の実測: **今回、複製の木で本物のエミュレータを使って走らせた**（`tools/tsukau/env-hook.sh real-check-android`）。rc=0、1170 秒。3 回とも「箱の網: loopback だけ」「届かない: ホストの別名の宛先」「応えた: 端末の中の 127.0.0.1:18787」「席の口: shot・ui・shell が動いた」が出て、2 つの `== Scenario:` の行が出た。→ **一致**
+| 11.3 | placed.json の形 | rc=0。指している #332・#333 は CLOSED（R4） | 形は一致・中身はずれ |
+| 13.1 | `check_scenarios.py` ほか 5 本 | `scenarios: OK` rc=0（`tools/tsukau/` を指す「spec に無い Scenario」の警告は 0 件）/ 自己試験 3 本 rc=0 / `tsukau.py check` rc=0 | 一致 |
 
 ## 手 1: 固定値を独立に再計算する
 
-- 打ち切りの秒数: harness2 の `.harness2/scripts/tsukau.py:55-56,250`（`ready_timeout_s` の既定 900・`down_timeout_s` の既定 300）と `tools/tsukau/tsukau.json`（`ready_timeout_s: 900`）から足し直した。900+600（10 分）+300+60=1860＝`TERM_S`。1860+360=2220。2400+3×2220+300=9360＝`TOTAL_LIMIT_S`＝`tools/verify-prep.sh:154` の既定。`KILL_S` 360 は `down_timeout_s` 300 より長い。**一致**
-- `--print-net-rules`: 外から来る GitHub の番地の表に、私用の範囲を含む広い範囲を混ぜて渡すと、その範囲を通した（R5）
-- `public-title.sh` の本体（自己試験ではない）に、自分で組んだ題 12 行を流した: 利用者名（大文字）・ホスト名・`.env` の 12 字の値・`C:\dev\x`・ts.net の名前は伏せた。7 字の値は通した（spec どおり）。`~/.local/state/…/RESULT.md`・`$HOME/.local/state/…`・私設網の IPv6・リンクローカルの IPv6 は通した（R1）
+- 打ち切りの秒数: harness2 の `.harness2/scripts/tsukau.py:250`（`ready_timeout_s` 既定 900・`down_timeout_s` 既定 300）から python で足し直した。900+600+300+60=1860、1860+360=2220、2400+3×2220+300=9360。`verify-batch.sh --print-limits` の `term_s=1860`・`kill_s=360`・`build_s=2400`・`total_s=9360`、`tools/verify-prep.sh:154` の既定 9360 と**一致**
+- `public-title.sh` の本体（自己試験でなく）に、偽の `.env`（12 字の値）と題 7 行を流した（rc=0）。`/home/x/y` と 12 字の値は伏せた。`~/.local/state/…/RESULT.md`・`$HOME/.local/state/…`・私設網の IPv6（数から組んだ）・リンクローカルの IPv6 は、そのまま出た（R1）
+- `--print-net-rules` に、実行時に組んだ広い範囲（/3 と /2）を渡すと通した（R5）
 
 ## 手 2・手 4: ガードと本人の決定をわざと壊す
 
-`git worktree add --detach /tmp/cv21/wt HEAD` で複製を作った。壊す前の複製で 3 本とも rc=0 を確かめた。壊すたびに `git diff --stat` が空でないことを見て、走らせた後に戻した。
+`git worktree add --detach /tmp/cv21b/wt HEAD` で複製を作った。壊す前に 3 本とも rc=0 を確かめた。1 つずつ壊し、`git diff --stat` が 1 file になったことを見てから走らせ、`git checkout` で戻して `git status --porcelain` が空なのを毎回確かめた（台本は一時の置き場に置き、終わりに複製ごと消した）。
 
-| 壊したもの | 自己試験 | 落ちた試験の要点 |
-|---|---|---|
-| V1 `seat_path` が PATH をそのまま返す | verify-batch rc=1 | 「どの回も PATH は…」 |
-| V2 外にも adb があっても止めない（D33） | rc=1 | 「席の台本は呼ばれない」 |
-| V3 題を `public-title.sh` に通さない | rc=1 | 「出力に /home/someone は無い」 |
-| V4 試した記録の突き合わせから head を外す（Q11） | rc=1 | 「席の台本が 1 回で --scope に ST12」 |
-| V6〜V9 `SEAT_MINUTES` 10→9・`SEAT_TOKENS` 200000→190000・`RECHECK_*` 5→4・100000→90000（Q10・D27） | 4 つとも rc=1 | 「web 10 200000 verify-t1」「5 100000」 |
-| V10〜V12 `TERM_S`・`KILL_S`・`BUILD_LIMIT_S` | 3 つとも rc=1 | `--print-limits` の期待値は字面で持つ |
-| V13 `verify-prep.sh` の 9360→9000 | rc=1 | 「既定の上限 = total_s」 |
-| V15 `tsukau.json` の `ready_timeout_s` 900→600（Q10 の立てる上限 15 分） | env-hook rc=1（`tsukau.py check` は rc=0） | 「…ready_timeout_s は 900…」（`env-hook.sh:928`） |
-| P1 形の検査を止める・P2 検査が走らなければ全部伏せる、を外す・P3 `@` を替えない | public-title 3 つとも rc=1 | — |
-| E1 塞いだ後に届いても全部塞ぐに進まない・E2 全部塞いでも届けば断る、を外す | env-hook 2 つとも rc=1 | — |
-| E3 `svc wifi disable` を飛ばす・E4 切った後に届けば断る、を外す・E8 切る前に届かなくても続ける | 3 つとも rc=1 | — |
-| E5 install で `-s` を落とす・E6 箱に lo のほかの網があっても通す・E7 `wsb stop` の `--id` を落とす・E9 メモリ 4096→2048 | 4 つとも rc=1 | — |
-| H1 箱が無いとき `phone.sh` がホストの adb へ落ちる・H2b `ANDROID_SERIAL` を受ける・H3 最初の引数を `shell` 扱いにする | 3 つとも rc=1 | — |
-| V5 落ちた回も試した記録へ足す | **rc=0** | 振る舞いが変わらない壊し方だった: 読む側の `filter-tried`（`verify-batch.sh:266-267`）も `stop in OK` を見る。指摘にしない |
-| V14 確かめ直しでも試した記録で外す | **rc=0** | 振る舞いが変わらない壊し方だった: 確かめ直しの行は head が空で ID が `C<n>`（`verify-batch.sh:477`）なので、試した記録の行と一致しない。指摘にしない |
+| 壊したもの（本人の決定・ガード） | 走らせた自己試験 | rc | 落ちた試験の要点 |
+|---|---|---|---|
+| M1 `SEAT_MINUTES` 10→9（Q10） | verify-batch | 1 | 「引数 --target・--minutes・--tokens・--label」 |
+| M2 `SEAT_TOKENS` 200000→190000（Q10） | verify-batch | 1 | 同上 |
+| M3 `RECHECK_MINUTES` 5→4（D27） | verify-batch | 1 | 「5 分と 10 万」 |
+| M4 `RECHECK_TOKENS` 100000→90000（D27） | verify-batch | 1 | 同上 |
+| M5 `tsukau.json` の `ready_timeout_s` 900→600（Q10 の立てる上限 15 分） | env-hook | 1 | 「…ready_timeout_s は 900…」 |
+| M6 試した記録の突き合わせから PR の head を外す（Q11） | verify-batch | 1 | 「席の台本が 1 回で --scope に ST12」 |
+| M7 止まり方の文言 `crashed` を変える（Q12） | verify-batch | 1 | 「crashed の文言と残り」 |
+| M8 `verify-prep.sh` の「呼べなかった」の受けを `exit 1` に（準備を止めない） | verify-batch | 1 | 「rc=0」「呼べなかった段落が足される」 |
+| **M9 `verify-prep.sh` の `timeout -k 60 …` を外す（準備を止めない）** | verify-batch | **0（1056 秒）** | **落ちない**（R7） |
+| M10 `seat_path` が PATH をそのまま返す（IMP-13） | verify-batch | 1 | 「3 回呼ばれた」「どの回も PATH は…」 |
+| M11 `net_rules` の私設網との重なりの判定を外す（Q8） | env-hook | **0** | 落ちない。見本と同じく数から組んだ私設網の IPv4 の /10 と IPv6 の /48 を python の `ipaddress` に渡すと、どちらも `is_global` が False で、重なりの判定より先に落ちる。重なりの判定は見本では効いていない（R5 の補い。下の「前回の指摘の再現」） |
+| M12 `net_rules` の `is_global`・`is_private` を外す（Q8） | env-hook | 1 | 「見本のうち表の web と api の外の宛先だけが…」 |
+| M13 伏せた題の文言「（題は手元の結果に）」を変える（Q4） | public-title / verify-batch | 0 / 1 | public-title の試験は変数を写して比べるので落ちない。verify-batch の「題は伏せたものと整えたもの」が落ちる（CI は両方走らせるので指摘にしない） |
+| M14 `MAX_CHARS` 80→200（D12） | public-title | 1 | 「整形の出力が違う」 |
+| G1 箱に loopback のほかの網があっても通す（Q-G2） | env-hook | 1 | 「箱の中の網の一覧に eth0 があれば、ready に UNAVAILABLE= があり…」 |
+| G2 `svc wifi disable` を飛ばす（Q-G2） | env-hook | 1 | 「切る前の確かめ・svc wifi disable・…の順に呼ばれ…」 |
+| G3 切った後に届いても続ける（Q-G2） | env-hook | 1 | 同上 |
+| G4 `install` で `-s <serial>` を落とす | env-hook | 1 | 「偽の adb の devices 以外の呼び出しはどれも -s emulator-5600 から始まり…」 |
+| G5 `wsb stop` の `--id` を落とす（D3） | env-hook | 1 | 「…exec --id sb-1 が stop --id sb-1 より先に呼ばれ…」 |
+| G6 Sandbox で全部塞いでも届けば断る、を外す（Q8） | env-hook | 1 | 「ready に UNAVAILABLE= があり、サーバのインストールも connect も呼ばれない」 |
+| G7 `phone.sh` が、箱が無ければホストの adb へ落ちる（IMP-13） | env-hook | 1 | 「…2 通りとも rc≠0 で、偽の adb は呼ばれない」 |
 
-(H2 の初めの壊し方は別名の変数を読ませる誤りで、rc=0 になった。正しく壊し直したのが H2b。)
-
-本人の決定のうち値を持つもの（Q10 の 10 分・20 万、立てる上限 15 分＝900、D27 の 5 分・10 万、Q11 の組（相手・ID・PR の head））は、どれも書き換えると落ちる。Q3（3 件・1 回）と Q13（処置まで実地で通す）は harness2 の処置の側の値で、2026-12-11 に Task 12 ごと外された。この repo に固定するテストは無い（`grep -rn '3 件\|MAX_FIX\|1 回まで' tools/tsukau/` で 0 件）。
+本人の決定のうち、この repo に値があるもの（Q10 の 10 分・20 万・立てる上限 900、D27 の 5 分・10 万、Q11 の組、Q12 の文言、Q8 の外は GitHub だけ、Q4 の伏せ方、IMP-13 の PATH、Q-G2 の箱と網を切ること、serial と Sandbox の id）は、M9・M11 を除き書き換えると落ちる。G1〜G7 は別の複製（同じ HEAD）で回し、同じく 1 つずつ戻して `git status --porcelain` が空なのを確かめた。
+Q3（3 件・1 回）と Q13（処置まで実地で通す）は harness2 の処置の側の値で、2026-12-11 に Task 12 ごと外された。`grep -rn '3 件\|MAX_FIX\|1 回まで' tools/tsukau/` は 0 件で、この repo に固定する試験は無い。Q5（手で呼ぶときは結果を残すだけ）と Q9（窓を開く）は、この回は壊していない。
 
 ## 手 3: Scenario と test
 
-- `python3 scripts/check_scenarios.py . ch21-trial-use-before-verify`: `scenarios: OK` rc=0。CH21 の spec の Scenario 134 件のうち 123 件が `tools/tsukau/` の 3 本に印を持つ（残りは distribution の既存の Scenario で、ほかの Story の試験に印がある）
-- 3 本の印（5・48・66）のそれぞれに、次の印までに確かめ（`check`・`chk`・`ok`・`ng`・`ordered`・`no_leak`）が 1 つ以上ある（機械で数えて 0 件のものは無い）
-- 階層: 「箱の中で動く」「塞がれている」は、自己試験では偽の `unshare`・`nsenter`・`wsb`・`adb` が決めた答えで、呼び出しの順と引数を見ている。本物の担保は `real-check-*` の 4 つの echo の印だけで、CI は走らせない（`grep -n 'tsukau\|real-check' .github/workflows/*.yml` で出るのは `ci.yml:231-233` の `--self-test` の 3 行だけ）。tasks の Global Constraints に書かれた分担どおりで、ずれとはしない。ずれは R5（範囲の試験は私用の範囲そのものしか渡さない）
+- `python3 scripts/check_scenarios.py . ch21-trial-use-before-verify` → `scenarios: OK` rc=0。出力の警告のうち `tools/tsukau/` を指すものは `grep -c` で 0 件
+- 印の数: public-title 5・verify-batch 48・env-hook 66（tasks の下限 5・48・59 を満たす）
+- 階層のずれ: Scenario「席の呼び出しが終わらなくても、上限で打ち切って準備を続ける」（`verify-batch.sh` の `test_prep`）は、打ち切りを観測していない（R7）
+- 「箱の中で動く」「塞がれている」は自己試験では偽の命令の呼び出しの順と引数で、本物の担保は `real-check-*` の echo の印だけ（CI は `ci.yml` の `--self-test` の 3 行だけを走らせる）。tasks の Global Constraints の分担どおりで、ずれとはしない
 
 ## 手 5: tasks の `[x]` と実体
 
-上の表のとおり。テスト名・コマンドは全部実在し、走らせたものは rc=0。`cargo test --test` 型の検証は無い。
+上の表のとおり。挙がったコマンドと台本は全部実在し、この回に走らせたものは全部 rc=0。`cargo test --test` 型の検証は無い。範囲の制約: `git diff --name-only $(git merge-base origin/main HEAD) HEAD` のうち許された置き場の外は `.superpowers/sdd/ch21-task-2/task-2-report.md` だけ（ほかの change も同じ置き場に報告を置くので指摘にしない）。
 
 ## 手 6: 隙間
 
-R1〜R4・R6。範囲の制約: `git diff --name-only $(git merge-base origin/main HEAD) HEAD` のうち許された置き場の外は `.superpowers/sdd/ch21-task-2/task-2-report.md` だけ（ほかの change も同じ置き場に報告を置いているので指摘にしない）。
+R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再現」）。前回「見ていない」とした C の locale: `env -i HOME=… PATH=/usr/bin:/bin tools/tsukau/verify-batch.sh --self-test` は rc=1（「3 つの回さなかった」だけ NG）。複製で `VB_OUT` を出させると、本番の段落は C の locale でも 3 つの「回さなかった（この回に…）」を正しく出していた。落ちるのは試験の側の取り出し（`grep -o` を `$(…)` の中で走らせるところ）で、本番の段落の欠けではない。指摘にしない。
 
 ## 手 7: 該当なし
 
 `python3 scripts/plan_fix.py pending openspec/changes/ch21-trial-use-before-verify` → `[]`（確かめた範囲: 機械が承認した検証コマンドの訂正は 0 件）。
+
+## 前回の指摘の再現（R1〜R6 の節は commit 済みの文面のまま。この回に走らせたもの）
+
+| R | この回に走らせたもの | 結果 |
+|---|---|---|
+| R1 | 偽の `.env`（12 字の値）の一時の置き場で `tools/tsukau/public-title.sh --env <偽の .env>` に 7 行を流した | rc=0。`~/.local/state/…/RESULT.md`・`$HOME/.local/state/…`・数から組んだ私設網の IPv6・`fe80::1` の 4 行はそのまま出た。`/home/x/y` と 12 字の値の 2 行は伏せた。**再現** |
+| R2 | `command -v adb`・`grep -c seat_hide tools/tsukau/tsukau.json`・`grep -n os.environ .harness2/scripts/tsukau.py`・CH21.md:59・`env-hook.sh:754`・testing.md:179・spec.md:7 を読んだ | `$ANDROID_HOME/platform-tools/adb` が見つかる・0 件・448 と 494 行で env をそのまま渡す・文書は「無い」のまま。**再現**（前回の根拠の `env-hook.sh:754` は今も同じ行） |
+| R3 | `ls .harness2/scripts/verify_tsukau.py`・testing.md:177・`gh issue view 338` | No such file・「harness2 の確認バッチが担う」のまま・OPEN（寝かせ中）。**再現** |
+| R4 | `gh issue view 332/333/337/338 -R rai-256/harness2`・placed.json・5 か所の grep | 332・333 CLOSED、337（隠す口）・338（処置）OPEN・寝かせ中。placed.json は 333・332 のまま。5 か所は「処置 #337・`seat_hide` #338」のまま。**再現** |
+| R5 | 数から組んだ /3・/2 と GitHub の /20・`2000::/3` を `TSUKAU_TEST_GITHUB_META` で渡して `--print-net-rules` | rc=0 で 4 つとも出した。/3 は RFC1918 の /12 とリンクローカルの /16 に、/2 は RFC1918 の /16 に重なる。**再現**。補い: 複製で私設網との重なりの判定を消しても `env-hook.sh --self-test` は rc=0（M11） |
+| R6 | `verify-batch.sh:380` と自己試験の期待（1264-1265）、harness2 の `verify_batch.sh:58,313` を読んだ | ID と tag だけを書く・tag は作り直すたびに新しく、前の PR を閉じる。**再現** |
 
 ---
 
@@ -109,7 +128,14 @@ R1〜R4・R6。範囲の制約: `git diff --name-only $(git merge-base origin/ma
 - kind: daily
 - 提案: 前の回で試したものについて、その回の止まり方・件数・伏せた題を目録の `earlier` から引いて、段落に写す（呼び直さずに写すだけ）。または、確かめ直しや処置を人間が手でするまでは、作り直しても前の回の段落を持ち越す
 
+
+## R7. 「席が終わらなくても上限で打ち切る」の試験は、準備の `timeout` を外しても通る
+- 成果物: tools/verify-prep.sh / tools/tsukau/verify-batch.sh
+- 根拠: 複製で `tools/verify-prep.sh:154` の `timeout -k 60 "${TSUKAU_TEST_PREP_LIMIT_S:-9360}" tools/tsukau/verify-batch.sh` を `env TSUKAU_X="…" tools/tsukau/verify-batch.sh`（打ち切りなし）に替え、`verify-batch.sh --self-test` を走らせた → **rc=0・1056 秒**（壊す前は約 60 秒。M9）。Scenario「席の呼び出しが終わらなくても、上限で打ち切って準備を続ける」の試験（`verify-batch.sh:1356-1359`）は、偽の台本を `exec sleep 1000`、上限を 2 秒にして、rc=0 と「呼べなかった」の段落だけを見る。打ち切りが無くても、1000 秒後に偽の台本が何も出さずに終わって同じ段落になるので、打ち切ったことを観測していない。CI の `rust` の job（`.github/workflows/ci.yml:136`）には `timeout-minutes` が無い（GitHub の既定は 360 分）ので、17 分ほど延びるだけで緑のまま。いまの `verify-prep.sh:154` には `timeout` があり、振る舞いの欠陥ではない。打ち切りが外れても試験が気づかない、という試験の欠陥
+- kind: technical
+- 提案: 偽の台本を終わらない形（`exec sleep infinity` など）にするか、`run_part` の経過秒を測って上限＋猶予（2+60 秒）より短いことを確かめる
+
 ## code-verify の結論
-- 結論: 申告と実測が不一致（6 件。R1〜R6。tasks の `[x]` 17 件の検証コマンドは、走らせたものが全部 rc=0。ずれは 4 つ: 公開に出す題の形（R1）、12/11 に Task 12 を外したときの文書と番号の追随（R2〜R4）、外へ通す範囲の判定（R5）、作り直した回の手順書に前の回の候補が出ないこと（R6））
-- 確かめた範囲: 自己試験 3 本・check_scenarios・tsukau.py check・plan_fix pending・tasks の軽い検証 15 本を実行した。本物の `claude -p` で 4.3 を、本物のエミュレータで 10.1 を複製で走らせた。複製でガードと定数を 30 通り壊した。時間の上限を harness2 の既定から再計算した。public-title の本体と net_rules に手で組んだ入力を流した。手で呼ぶ席の env、harness2 の依頼の状態（gh）、範囲の制約の差分も見た
-- 見ていない範囲: 本物の Sandbox（8.1）と Windows 側の組み立て（1.1）は今回走らせていない（証跡と、そのあとの差分が無いことだけ見た）。確認バッチの準備（`tools/verify-prep.sh`）を本物の席で通した回、PC を変えた Story と一緒の回の Sandbox の窓（人間の確認待ち）も見ていない。locale の無い環境（`env -i`）では自己試験が 2 本落ちる。`LANG=C.UTF-8` を足すと、verify-batch も public-title も rc=0 になる。public-title の側は、試験が期待値を bash の `${long:0:80}`（C の locale ではバイトで切る）で作るためで、試験の側の都合。verify-batch の「3 つの回さなかった」（実際の出力が空）は、本番も C の locale で同じになるかを見ていない
+- 結論: 申告と実測が不一致（7 件。R1〜R7。tasks の `[x]` 17 件のうち、この回に走らせた検証コマンドは全部 rc=0。ずれは、公開に出す題の形（R1）、12/11 に Task 12 を外したときの文書と番号の追随（R2〜R4）、外へ通す範囲の判定と試験（R5）、作り直した回に前の回の候補が出ないこと（R6）、準備の打ち切りを観測しない試験（R7）。R1〜R6 は前回の指摘で、コードは変わっておらず、この回に全部再現した）
+- 確かめた範囲: 自己試験 3 本・check_scenarios・tsukau.py check・plan_fix pending・tasks の軽い検証 10 本を走らせた。打ち切りの秒数を harness2 の既定から再計算した。複製で本人の決定とガードを 21 通り（M1〜M14・G1〜G7。M13 は 2 本で）壊した。public-title の本体と net_rules に手で組んだ入力を流した。gh で harness2 の依頼 4 件の状態を見た。手で呼ぶ席の env、範囲の制約の差分、C の locale での本番の段落も見た
+- 見ていない範囲: この回は本物の `claude -p`（4.3）・本物のエミュレータ（10.1）・本物の Sandbox（8.1）・Windows 側の組み立て（1.1）を走らせていない（コードは前回の検証から変わっていない。前回 8643f113e の記録では、4.3・10.1 は本物で rc=0、8.1・1.1 は証跡と以後の差分なしを見ただけ）。確認バッチの準備（`tools/verify-prep.sh`）を本物の席で通した回、PC を変えた Story と一緒の回の Sandbox の窓（人間の確認待ち）も見ていない。Q5（手で呼ぶときは結果を残すだけ）・Q9（窓を開く）の決定と、前回壊した残りのガード（E8 切る前に届かなくても続ける・E9 メモリ・H2b `ANDROID_SERIAL` を受ける・H3 最初の引数を shell 扱い・P1〜P3 の形の検査）は、この回は壊していない
