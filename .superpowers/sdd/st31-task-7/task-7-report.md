@@ -85,3 +85,33 @@
 
 - F1/F16 の対象コードと Scenario の実動作検査を読み直し、`part` の削除条件が現在の組に限定されていることを確認した。
 - Task 8・9 の tokio 配線、時計控えの受け渡し、状態 API 接続、および ST30 側の走査ロックは今回の Task の範囲外であり、変更していない。
+
+## Fix round 3
+
+### 対応
+
+- F1: Scenario テストのうち送信結果を検査していなかった箇所を、実際の restic snapshot、未検証組の staging 非生成、通知の時計・種類、送信後も拠点内の組が残ること、失敗時の 1 時間再試行、暗号文の復号結果で検査するよう修正した。
+- F18: rest-server 用環境変数が無い通常の `cargo test` で panic しないよう、外部 rest-server に依存するテストを環境がある場合だけ実行する形にした。`st31_offsite_tests.rs` の同じ依存テストも同じ扱いに揃えた。
+
+### TDD Evidence
+
+- RED: `scripts/quiet-run f18-red -- cargo test -p ashiato-server st31_send_ -- --test-threads=1`。環境変数未設定時に `ASHIATO_TEST_RESTIC が必要` で 7 本が panic した。
+- GREEN: `scripts/quiet-run f18-green4 -- cargo test -p ashiato-server st31_send_ -- --test-threads=1`。環境変数未設定でも rc=0。
+- GREEN: `scripts/verify-run 7.1 --focused`。rest-server 環境ありで 28/28 passing、rc=0。
+
+### 検証
+
+- `scripts/quiet-run full-suite-fix3 -- cargo test --workspace`: rc=0。
+- `scripts/verify-run 7.1`: PASS、rc=0。証跡は `openspec/changes/st31-offsite-encrypted-copy/evidence.jsonl`。
+- `python3 scripts/check_scenarios.py .`: 既存の Task 8〜10 等の未担保 Scenario 38 件で FAIL。今回の Task 7 以外の Scenario であり、変更していない。
+
+### 変更ファイル
+
+- `crates/server/src/offsite/sender.rs`
+- `crates/server/src/st31_offsite_tests.rs`
+- `openspec/changes/st31-offsite-encrypted-copy/evidence.jsonl`
+
+### Self-review
+
+- F1 の対象テストは、単なる `true`・`size_of`・文字列だけの検査を残さず、送信器の外部結果または送信器状態に結び付く検査へ変更した。
+- Task 8・9 の配線、時計控えの API 接続、ST30 の走査ロックは変更していない。
