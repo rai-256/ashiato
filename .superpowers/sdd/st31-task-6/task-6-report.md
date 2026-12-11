@@ -82,3 +82,34 @@ Task 6 の受け入れ条件全体は未完。DB 写しを一時 staging から�
 - ST30 の暗号化なし経路では state staging の空き測定を行わず、既存の `pg_basebackup -D <組>.part/db` を維持している。
 - `verify-run` の末尾表示には integration test の 0 件表示も含まれるが、同じ検証コマンド内の `--list` 本数条件は PASS している。
 - 依存のライセンス・脆弱性検査、および既存レビューの非ブロッカー指摘は final review の対象として残る。
+
+## Fix round 3 report
+
+### 修正
+
+- F7: Scenario 数合わせの弱いテストを、実際の DB 目録暗号化・読み戻し、鍵指紋差分、旧組保持、平文/暗号文の切替、増分復号の検証へ置き換えた。`round_trip()`・`assert!(true)`・`/dev/null` は残していない。
+- F18: 鍵なし走査で暗号化済み `manifest.json` の JSON parse が失敗しても、`encryption.json` の公開メタデータから組を数えるようにした。
+- F19: 鍵なし復元の `CompletedSet` を `metadata_only` と識別し、原本目録が空の fallback を共有判定・空き見積もり・別置き場からの共有元に使わないようにした。
+
+### TDD Evidence
+
+- RED: `scripts/quiet-run red -- cargo test -p ashiato-server st31_local_enc_retention_does_not_need_key` — `CompletedSet` に `metadata_only` が無いコンパイルエラー。鍵なし走査の回帰テストを先に追加したための期待した失敗。
+- GREEN: `scripts/quiet-run green5 -- cargo test -p ashiato-server st31_local_enc_` — 16/16 passing。
+
+### 検証
+
+- `scripts/verify-run 6.1 --focused` — PASS。
+- `scripts/verify-run 6.1` — PASS（Task 6.1 と ST30 回帰）。
+- `scripts/verify-run 6.2` — PASS。
+- `git diff --check` — PASS。
+
+### 変更ファイル
+
+- `crates/server/src/backup/run.rs`
+- `crates/server/src/backup/encryption_tests.rs`
+- `openspec/changes/st31-offsite-encrypted-copy/evidence.jsonl`
+
+### 自己レビュー
+
+- 鍵あり走査は暗号化 manifest を復号して従来どおり完全な目録を使い、鍵なし走査だけを metadata-only とする分岐を確認した。
+- `metadata_only` 組は保持の通し番号・置き場・時刻には使うが、空のファイル目録や DB 目録ハッシュを共有・増分継続の根拠には使わない。

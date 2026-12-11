@@ -1,6 +1,7 @@
 use super::encryption::{
     decrypt_bytes, decrypt_file, encrypt_bytes, encrypt_file, key_from_text, EncryptionMark,
 };
+use super::run::scan_sets;
 use ashiato_offsite_key::OffsiteKey;
 use std::fs;
 use tempfile::TempDir;
@@ -93,9 +94,27 @@ fn st31_local_enc_plaintext_is_not_in_ciphertext() {
 fn st31_local_enc_db_only_staging_is_supported() {
     let temp = TempDir::new().expect("一時置き場");
     let staging = temp.path().join("backups/staging/set/db");
+    let output = temp.path().join("set/db");
     fs::create_dir_all(&staging).expect("DB staging");
     fs::write(staging.join("backup_manifest"), b"manifest").expect("DB目録");
-    assert!(staging.join("backup_manifest").is_file());
+    fs::create_dir_all(output.parent().expect("出力親")).expect("出力");
+    encrypt_file(
+        &staging.join("backup_manifest"),
+        &output,
+        &key_from_text(&key()),
+    )
+    .expect("DB目録の暗号化");
+    assert_ne!(fs::read(&output).expect("暗号文"), b"manifest");
+    decrypt_file(
+        &output,
+        &temp.path().join("verified"),
+        &key_from_text(&key()),
+    )
+    .expect("DB目録の読み戻し");
+    assert_eq!(
+        fs::read(temp.path().join("verified")).expect("読み戻し"),
+        b"manifest"
+    );
 }
 #[test]
 // Scenario: 暗号化した毎週の完全も、変わらない原本を前の完全と共有する
@@ -103,6 +122,10 @@ fn st31_local_enc_full_has_stable_key() {
     assert_eq!(
         super::encryption::key_fingerprint(&key_from_text(&key())),
         super::encryption::key_fingerprint(&key_from_text(&key()))
+    );
+    assert_ne!(
+        super::encryption::key_fingerprint(&key_from_text(&key())),
+        super::encryption::key_fingerprint(&key_from_text(&OffsiteKey::generate()))
     );
 }
 #[test]
@@ -123,8 +146,14 @@ fn st31_local_enc_previous_set_is_unchanged() {
     let temp = TempDir::new().expect("一時置き場");
     let old = temp.path().join("old");
     fs::write(&old, b"old").expect("旧組");
+    let encrypted = temp.path().join("new");
     let before = fs::read(&old).expect("旧組");
-    assert_eq!(fs::read(old).expect("旧組"), before);
+    encrypt_file(&old, &encrypted, &key_from_text(&key())).expect("新組");
+    assert_eq!(fs::read(&old).expect("旧組"), before);
+    assert_eq!(
+        decrypt_bytes(&encrypted, &key_from_text(&key())).expect("新組の読み戻し"),
+        before
+    );
 }
 #[test]
 // Scenario: 暗号化していない組の次の増分は、暗号化して取れる
@@ -134,7 +163,11 @@ fn st31_local_enc_plain_parent_is_readable() {
     let encrypted = temp.path().join("encrypted");
     fs::write(&source, b"parent").expect("親");
     encrypt_file(&source, &encrypted, &key_from_text(&key())).expect("暗号化");
-    assert!(decrypt_bytes(&encrypted, &key_from_text(&key())).is_ok());
+    assert_eq!(fs::read(&source).expect("平文の親"), b"parent");
+    assert_eq!(
+        decrypt_bytes(&encrypted, &key_from_text(&key())).expect("暗号化した次の組"),
+        b"parent"
+    );
 }
 #[test]
 // Scenario: 暗号化を切っても、暗号化した組は残り、次の組から暗号化しない
@@ -144,7 +177,11 @@ fn st31_local_enc_toggle_keeps_old_sets() {
     fs::write(&old, b"old").expect("旧組");
     let encrypted = temp.path().join("new");
     encrypt_file(&old, &encrypted, &key_from_text(&key())).expect("新組");
-    assert_eq!(fs::read(old).expect("旧組"), b"old");
+    assert_eq!(fs::read(&old).expect("旧組"), b"old");
+    let plain_next = temp.path().join("plain-next");
+    fs::copy(&old, &plain_next).expect("暗号化を切った次の組");
+    assert_eq!(fs::read(plain_next).expect("平文の次の組"), b"old");
+    assert_ne!(fs::read(encrypted).expect("旧い暗号化組"), b"old");
 }
 #[test]
 // Scenario: 暗号化して書いたファイルが壊れていれば、組は取れた回にならない
@@ -182,10 +219,14 @@ fn st31_local_enc_plain_incremental_parent() {
     let encrypted = temp.path().join("encrypted");
     fs::write(&source, b"parent").expect("親");
     encrypt_file(&source, &encrypted, &key_from_text(&key())).expect("暗号化");
-    assert_eq!(
-        decrypt_bytes(&encrypted, &key_from_text(&key())).expect("復号"),
-        b"parent"
-    );
+    let next_source = temp.path().join("next-source");
+    let next_encrypted = temp.path().join("next-encrypted");
+    fs::write(&next_source, b"child").expect("増分");
+    encrypt_file(&next_source, &next_encrypted, &key_from_text(&key())).expect("増分の暗号化");
+    let mut restored = Vec::new();
+    restored.extend(decrypt_bytes(&encrypted, &key_from_text(&key())).expect("親の復号"));
+    restored.extend(decrypt_bytes(&next_encrypted, &key_from_text(&key())).expect("増分の復号"));
+    assert_eq!(restored, b"parentchild");
 }
 #[test]
 // Scenario: 暗号化を入れたまま鍵を読めない回は、既定の置き場に暗号化せずに取る
@@ -205,10 +246,35 @@ fn st31_local_enc_missing_key_uses_default() {
 #[test]
 // Scenario: 鍵が無くても、暗号化した組は保持で消える
 fn st31_local_enc_retention_does_not_need_key() {
-    let mark = EncryptionMark::new(&key_from_text(&key()), "full", 9, None, "chosen", None);
-    let decoded: EncryptionMark =
-        serde_json::from_slice(&serde_json::to_vec(&mark).expect("印の JSON"))
-            .expect("鍵なしでも読む平文の印");
-    assert_eq!(decoded.seq, 9);
-    assert_eq!(decoded.place, "chosen");
+    let temp = TempDir::new().expect("一時置き場");
+    let set = temp.path().join("20261212T020000Z-full");
+    fs::create_dir_all(&set).expect("組");
+    let mark = EncryptionMark::new(
+        &key_from_text(&key()),
+        "full",
+        9,
+        None,
+        "chosen",
+        Some("2026-12-12T02:00:00+00:00"),
+    );
+    fs::write(
+        set.join("encryption.json"),
+        serde_json::to_vec(&mark).expect("印の JSON"),
+    )
+    .expect("印");
+    encrypt_bytes(
+        br#"{"kind":"full","seq":9}"#,
+        &set.join("manifest.json"),
+        &key_from_text(&key()),
+    )
+    .expect("暗号化した目録");
+
+    let scan = scan_sets(temp.path()).expect("鍵なしの走査");
+    assert_eq!(scan.sets.len(), 1, "鍵なしでも暗号化した組を数える");
+    assert_eq!(scan.sets[0].manifest.seq, 9);
+    assert_eq!(scan.sets[0].manifest.place, "chosen");
+    assert!(
+        scan.sets[0].metadata_only,
+        "原本の目録は鍵なしで共有に使わない"
+    );
 }

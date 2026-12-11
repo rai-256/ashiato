@@ -512,6 +512,8 @@ pub struct SetManifest {
 pub struct CompletedSet {
     pub name: SetName,
     pub manifest: SetManifest,
+    /// 鍵なしで `encryption.json` だけから復元した印。中身の共有判定には使えない。
+    pub(crate) metadata_only: bool,
 }
 
 impl CompletedSet {
@@ -571,33 +573,27 @@ pub fn scan_sets_with_key(sets_dir: &Path, key: Option<&EncryptionKey>) -> io::R
             Ok(bytes)
         }) {
             Ok(bytes) => match serde_json::from_slice(&bytes) {
-                Ok(manifest) => scan.sets.push(CompletedSet { name, manifest }),
-                Err(_) => scan.unreadable.push(name),
+                Ok(manifest) => scan.sets.push(CompletedSet {
+                    name,
+                    manifest,
+                    metadata_only: false,
+                }),
+                Err(_) => {
+                    if key.is_none() {
+                        if let Some(set) = metadata_only_set(&entry.path(), name.clone()) {
+                            scan.sets.push(set);
+                            continue;
+                        }
+                    }
+                    scan.unreadable.push(name);
+                }
             },
             Err(e) if e.kind() == io::ErrorKind::NotFound => scan.leftovers.push(entry.path()),
             Err(_) => {
-                if let Ok(bytes) = fs::read(entry.path().join("encryption.json")) {
-                    if let Ok(mark) =
-                        serde_json::from_slice::<super::encryption::EncryptionMark>(&bytes)
-                    {
-                        if let (Some(kind), Some(taken_at)) = (
-                            parse_kind(&mark.kind),
-                            mark.taken_at.as_deref().and_then(|v| v.parse().ok()),
-                        ) {
-                            scan.sets.push(CompletedSet {
-                                name,
-                                manifest: SetManifest {
-                                    kind,
-                                    seq: mark.seq,
-                                    depends_on: mark.depends_on,
-                                    taken_at,
-                                    db_manifest_sha256: String::new(),
-                                    place: mark.place,
-                                    files: FilesManifest::default(),
-                                },
-                            });
-                            continue;
-                        }
+                if key.is_none() {
+                    if let Some(set) = metadata_only_set(&entry.path(), name.clone()) {
+                        scan.sets.push(set);
+                        continue;
                     }
                 }
                 scan.unreadable.push(name)
@@ -607,6 +603,29 @@ pub fn scan_sets_with_key(sets_dir: &Path, key: Option<&EncryptionKey>) -> io::R
     scan.sets.sort_by_key(|set| set.manifest.seq);
     scan.leftovers.sort();
     Ok(scan)
+}
+
+fn metadata_only_set(set_dir: &Path, name: SetName) -> Option<CompletedSet> {
+    let bytes = fs::read(set_dir.join("encryption.json")).ok()?;
+    let mark = serde_json::from_slice::<super::encryption::EncryptionMark>(&bytes).ok()?;
+    if !mark.encrypted {
+        return None;
+    }
+    let kind = parse_kind(&mark.kind)?;
+    let taken_at = mark.taken_at.as_deref()?.parse().ok()?;
+    Some(CompletedSet {
+        name,
+        manifest: SetManifest {
+            kind,
+            seq: mark.seq,
+            depends_on: mark.depends_on,
+            taken_at,
+            db_manifest_sha256: String::new(),
+            place: mark.place,
+            files: FilesManifest::default(),
+        },
+        metadata_only: true,
+    })
 }
 
 fn parse_kind(value: &str) -> Option<SetKind> {
@@ -1531,7 +1550,11 @@ async fn write_set(
     .await
     .and_then(Result::ok)
     .ok_or(ManifestUnwritable)?;
-    Ok(CompletedSet { name, manifest })
+    Ok(CompletedSet {
+        name,
+        manifest,
+        metadata_only: false,
+    })
 }
 
 fn encrypt_db_tree(
@@ -1594,7 +1617,9 @@ fn latest_files_elsewhere(config: &BackupConfig, written: Place) -> Option<Files
         Place::Chosen => Some(config.default_place()),
     }?;
     sets_in_with_key(&other, config.local_encryption.as_ref())
-        .pop()
+        .into_iter()
+        .rev()
+        .find(|set| !set.metadata_only)
         .map(|set| set.manifest.files)
 }
 
@@ -1622,7 +1647,10 @@ impl NextSetParts {
     /// 置き場 `at` の組と原本の置き場を読む。
     pub fn measure(config: &BackupConfig, at: &PlaceAt) -> Self {
         let sets = sets_in(at);
-        let latest = |kind| sets.iter().rfind(|s| s.manifest.kind == kind);
+        let latest = |kind| {
+            sets.iter()
+                .rfind(|s| s.manifest.kind == kind && !s.metadata_only)
+        };
         let unshared = unshared_bytes(
             config.media_dir.as_deref(),
             config.archive_copy_dir.as_deref(),
@@ -1663,7 +1691,10 @@ async fn ensure_room(
         .fetch_one(pool)
         .await
         .map_err(|_| FailureReason::DbCopyFailed)?;
-    let latest = |kind| sets.iter().rfind(|s| s.manifest.kind == kind);
+    let latest = |kind| {
+        sets.iter()
+            .rfind(|s| s.manifest.kind == kind && !s.metadata_only)
+    };
     let previous_full = latest(SetKind::Full).map(|s| s.manifest.files.clone());
     let previous_incremental = latest(SetKind::Incremental).map(|s| sets_dir.join(s.name.as_str()));
     let (media_dir, archive_copy_dir, partial, sets_dir, space) = (
