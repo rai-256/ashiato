@@ -29,6 +29,7 @@ use sha2::{Digest as _, Sha256};
 use sqlx::PgPool;
 use sysinfo::{DiskRefreshKind, Disks};
 
+use super::encryption::{key_from_text, EncryptionKey};
 use super::files::{
     copy_files, remove_entry, tree_bytes, unshared_bytes, FilesManifest, FilesStage, PreviousFull,
     ARCHIVE_COPY_SUBDIR, MEDIA_SUBDIR,
@@ -147,6 +148,7 @@ pub struct BackupConfig {
     pub pg_verifybackup: PathBuf,
     pub media_dir: Option<PathBuf>,
     pub archive_copy_dir: Option<PathBuf>,
+    pub local_encryption: Option<EncryptionKey>,
     /// 置き場のドライブの測り方（試験はドライブの大きさと空きを差し込む）。
     pub space: SpaceProbe,
     /// 1 つの道具を待つ上限（試験は短くする）。
@@ -271,6 +273,14 @@ impl BackupConfig {
             pg_verifybackup: tool("PG_VERIFYBACKUP", "pg_verifybackup"),
             media_dir,
             archive_copy_dir: Some(copies).filter(|dir| !dir.as_os_str().is_empty()),
+            local_encryption: if get("ASHIATO_BACKUP_ENCRYPT").as_deref() == Some("true") {
+                crate::offsite::key::read_stored(&state_root)
+                    .ok()
+                    .flatten()
+                    .map(|key| key_from_text(&key))
+            } else {
+                None
+            },
             space,
             tool_limit: TOOL_LIMIT,
             stop: crate::service::stop_signal(),
@@ -1287,6 +1297,7 @@ async fn write_set(
             config.media_dir.clone(),
             config.archive_copy_dir.clone(),
         );
+        let encryption = config.local_encryption;
         blocking(move || {
             let previous_files =
                 previous_files.or_else(|| latest_files_elsewhere(&elsewhere, written_place));
@@ -1301,6 +1312,7 @@ async fn write_set(
                     .map(|(dir, files)| PreviousFull { dir, files }),
                 link: |from, to| fs::hard_link(from, to),
                 stop,
+                encryption: encryption.as_ref(),
             })
         })
         .await
@@ -1326,12 +1338,26 @@ async fn write_set(
     let manifest = SetManifest {
         kind,
         seq,
-        depends_on,
+        depends_on: depends_on.clone(),
         taken_at,
         db_manifest_sha256,
         place: target.mark.clone(),
         files,
     };
+    if let Some(key) = config.local_encryption.as_ref() {
+        let mark = super::encryption::EncryptionMark::new(
+            key,
+            &format!("{:?}", kind).to_lowercase(),
+            seq,
+            depends_on.as_deref(),
+            &target.mark,
+        );
+        write_private(
+            &part.join("encryption.json"),
+            &serde_json::to_vec(&mark).map_err(|_| ManifestUnwritable)?,
+        )
+        .map_err(|_| ManifestUnwritable)?;
+    }
     let (at, set_name, written_manifest) = (target.clone(), name.clone(), manifest.clone());
     blocking(move || finish(&at, &part, &set_name, &written_manifest))
         .await

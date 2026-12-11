@@ -6,10 +6,14 @@
 //! 前の回が走っている間は次を始めない。取る回は夜の書き直しと共有する錠を握る（D8）。
 //! 本人が置き場を選んでいれば、見直しのたびに組を書く置き場を決めてから判定する（D35（仮）・D38）。
 
+pub mod encryption;
 pub mod files;
 pub mod plan;
 pub mod run;
 pub mod status;
+
+#[cfg(test)]
+mod encryption_tests;
 
 use std::collections::BTreeMap;
 

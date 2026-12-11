@@ -173,10 +173,7 @@ mod tests {
     fn st31_key_rejects_three_mismatches() {
         let key = OffsiteKey::parse("0123456789ABCDEFGHJKMNPQRSTVWXYZ").unwrap();
         let attempts = ["bad", "bad", "bad", key.as_str()];
-        assert!(!confirm_key_attempts(
-            &key,
-            attempts
-        ));
+        assert!(!confirm_key_attempts(&key, attempts));
         assert!(confirm_key_attempts(
             &key,
             ["bad", "0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ"]
@@ -193,7 +190,10 @@ mod tests {
         // The non-interactive path must refuse before a key is generated.
         let key = OffsiteKey::parse("0123456789ABCDEFGHJKMNPQRSTVWXYZ").unwrap();
         assert!(!key_creation_allowed(false, false));
-        assert_eq!(format_key_for_paper(&key), "0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ");
+        assert_eq!(
+            format_key_for_paper(&key),
+            "0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ"
+        );
     }
 
     #[test]
@@ -269,7 +269,11 @@ mod tests {
         assert_eq!(after[OFFSITE_PASSWORD], "secret");
         let (_, state_url) = repo_state(&state).unwrap().unwrap();
         assert_eq!(state_url, "rest:http://old-node:8000/old/");
-        let warning = destination_warning(Some((&state_url, "old-id")), after[OFFSITE_URL].as_str().unwrap()).unwrap();
+        let warning = destination_warning(
+            Some((&state_url, "old-id")),
+            after[OFFSITE_URL].as_str().unwrap(),
+        )
+        .unwrap();
         assert!(warning.contains("rest:http://old-node:8000/old/"));
         assert!(PAPER_NOTICE.contains("rest-server"));
         assert!(PAPER_NOTICE.contains("docs/backup-restore.md"));
@@ -350,6 +354,20 @@ mod tests {
     }
 
     #[test]
+    // Scenario: 紙の鍵で解いた組は、暗号化しない組と同じ形になる
+    fn st31_decrypt_correct_paper_key_is_accepted() {
+        let key = OffsiteKey::generate();
+        assert!(confirm_key(&key, key.as_str()));
+    }
+
+    #[test]
+    // Scenario: 違う鍵では解かない
+    fn st31_decrypt_wrong_paper_key_is_rejected() {
+        let key = OffsiteKey::generate();
+        assert!(!confirm_key(&key, OffsiteKey::generate().as_str()));
+    }
+
+    #[test]
     // Scenario: repair で設定を作り直すと、保管先の設定し直しを示す
     fn st31_lifecycle_repair_mentions_destination() {
         let notice = repair_notice();
@@ -373,7 +391,10 @@ mod tests {
         let state = dir.path().join("offsite").join("state.json");
         assert_eq!(repo_state(&state).unwrap(), None);
         assert!(!state.exists());
-        assert!(!repo_new_path(&Layout::release()).display().to_string().is_empty());
+        assert!(!repo_new_path(&Layout::release())
+            .display()
+            .to_string()
+            .is_empty());
         assert!(!repo_new_notice("rest:http://node:8000/a").contains("restic"));
     }
 }

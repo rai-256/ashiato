@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
+use super::encryption::{encrypt_file, EncryptionKey};
 use super::plan::SetKind;
 use crate::service::StopSignal;
 
@@ -88,6 +89,7 @@ pub struct FilesStage<'a> {
     pub link: Linker,
     /// サーバが止まる知らせ。来たら途中でやめて失敗にする（code.md R23）。
     pub stop: &'a StopSignal,
+    pub encryption: Option<&'a EncryptionKey>,
 }
 
 /// 原本と書庫の写しを組に置き、目録の断片を返す。
@@ -201,7 +203,10 @@ fn copy_tree(
             }
         }
         // 目録には実際に写した中身を載せる。歩いた後に消えたものは、この回には無い
-        if let Some((size, sha256)) = copy_if_present(&from, &to, stage.stop)? {
+        if let Some((size, sha256)) = match stage.encryption {
+            Some(key) => encrypt_if_present(&from, &to, key)?,
+            None => copy_if_present(&from, &to, stage.stop)?,
+        } {
             files.push(FileEntry {
                 size,
                 sha256,
@@ -226,6 +231,20 @@ fn copy_tree(
         added,
         removed,
     })
+}
+
+fn encrypt_if_present(
+    from: &Path,
+    to: &Path,
+    key: &EncryptionKey,
+) -> io::Result<Option<(u64, String)>> {
+    match fs::symlink_metadata(from) {
+        Ok(metadata) if metadata.is_file() => encrypt_file(from, to, key).map(Some),
+        Ok(_) => Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+    .map(|mark| mark.map(|mark| (mark.size, mark.sha256)))
 }
 
 /// 完全の回が新しく書く原本の大きさの見込み（D4）: 2 つの置き場のファイルのうち、前の完全の組にも

@@ -73,6 +73,7 @@ impl Places {
             }),
             link,
             stop: &NEVER_STOPS,
+            encryption: None,
         })?;
         Ok(Taken { dir, manifest })
     }
@@ -399,6 +400,7 @@ fn st30_media_stops_when_the_server_stops() {
         previous_full: None,
         link: hard_link,
         stop: &stop,
+        encryption: None,
     };
     assert!(copy_files(&stage).is_ok());
     stop.request();
