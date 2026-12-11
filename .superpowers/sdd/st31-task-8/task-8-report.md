@@ -15,6 +15,7 @@
 - RED: `cargo test -p ashiato-server st31_retention_same_day_is_boundary -- --nocapture`。境界を 1 日ずらした期待値で実行し、`left: 2025-12-12 / right: 2025-12-11` の assertion failure を確認した。
 - GREEN: `scripts/quiet-run final-focused -- cargo test -p ashiato-server st31_retention_`。rc=0、19 tests passed。
 - 指定検証: rest-server 環境を起動し、brief の Task 8.1 コマンドを実行。rc=0、19 本以上を確認。
+- Task gate 証跡: `scripts/verify-run 8.1` を実行。PASS、rc=0、証跡を `openspec/changes/st31-offsite-encrypted-copy/evidence.jsonl` に記録。
 - 全体検証: `scripts/quiet-run full -- cargo test -p ashiato-server`。rc=0。
 
 ## 変更ファイル
