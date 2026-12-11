@@ -297,3 +297,5 @@ final reviewer の手元の実測: `--self-test` は 10 場合すべて ok（rc=
 - 成果物: tools/release/windows-unzip.sh
 - 根拠: tools/release/windows-unzip.sh:388-401（re-review 3 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed D5
+- 詳細: 自己試験だけは配置先の `unzip.exe`・`zipinfo.exe` を指す互換名を PATH に置き、両方が実行された印を検査する。通常の Windows 実行の PATH と probe は変えない。

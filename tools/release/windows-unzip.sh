@@ -124,7 +124,7 @@ PY
 }
 
 self_test() (
-  local d fake root original
+  local d fake root original marker probe_bin
   d="$(mktemp -d)"
   trap 'rm -rf "$d"' EXIT
   root="$d/root"
@@ -256,23 +256,27 @@ PY
   echo 'self-test: tool-path-changed ok'
 
   source="$d/msys/usr/bin"; runner_temp="$d/runner"; fake_platform="$d/platform"
-  mkdir -p "$source" "$runner_temp" "$fake_platform"
+  marker="$d/installed-probe-used"; probe_bin="$runner_temp/windows-unzip/probe-bin"
+  mkdir -p "$source" "$runner_temp" "$fake_platform" "$probe_bin"
+  ln -s ../bin/unzip.exe "$probe_bin/unzip"
+  ln -s ../bin/zipinfo.exe "$probe_bin/zipinfo"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$source/pacman.exe"
-  printf '#!/usr/bin/env bash\ncase "$1" in -t) exit 0;; -q) while [ "$1" != "-d" ]; do shift; done; mkdir -p "$2"; printf hello >"$2/hello.txt";; esac\n' >"$source/unzip.exe"
-  printf '#!/usr/bin/env bash\necho hello.txt\n' >"$source/zipinfo.exe"
+  printf '#!/usr/bin/env bash\ntest -z "${WINDOWS_UNZIP_SELF_TEST_MARKER:-}" || echo unzip >>"$WINDOWS_UNZIP_SELF_TEST_MARKER"\ncase "$1" in -t) exit 0;; -q) while [ "$1" != "-d" ]; do shift; done; mkdir -p "$2"; printf hello >"$2/hello.txt";; esac\n' >"$source/unzip.exe"
+  printf '#!/usr/bin/env bash\ntest -z "${WINDOWS_UNZIP_SELF_TEST_MARKER:-}" || echo zipinfo >>"$WINDOWS_UNZIP_SELF_TEST_MARKER"\necho hello.txt\n' >"$source/zipinfo.exe"
   printf '#!/usr/bin/env bash\nprintf "DLL Name: msys-2.0.dll\\n"\n' >"$fake_platform/objdump"
   printf '#!/usr/bin/env bash\ncase "$1" in -w|-u) printf "%s\\n" "$2";; esac\n' >"$fake_platform/cygpath"
   printf '#!/usr/bin/env bash\necho MINGW64_NT\n' >"$fake_platform/uname"
   printf fake >"$source/msys-2.0.dll"
   chmod +x "$source"/*.exe "$fake_platform"/*
-  PATH="$fake_platform:$PATH" RUNNER_TEMP="$runner_temp" GITHUB_PATH="$d/github-path" WINDOWS_UNZIP_SELF_TEST=1 install_unzip "$source"
+  PATH="$fake_platform:$PATH" RUNNER_TEMP="$runner_temp" GITHUB_PATH="$d/github-path" WINDOWS_UNZIP_SELF_TEST=1 WINDOWS_UNZIP_SELF_TEST_MARKER="$marker" WINDOWS_UNZIP_SELF_TEST_PROBE_PATH="$probe_bin" install_unzip "$source"
   test -s "$d/github-path" || return 1
   check_bin_dir "$runner_temp/windows-unzip/bin"
+  test "$(sort -u "$marker")" = $'unzip\nzipinfo' || return 1
   echo 'self-test: install-unzip ok'
 )
 
 install_unzip() {
-  local platform source dest windows_dest before after dll dlls
+  local platform source dest windows_dest probe_path before after dll dlls
   platform="$(uname -s)"
   before="$(snapshot_tools)"
   source="${1:-/c/msys64/usr/bin}"
@@ -300,10 +304,14 @@ install_unzip() {
   check_bin_dir "$dest"
   windows_dest="$(cygpath -w "$dest")"
   printf '%s\n' "$windows_dest" >> "${GITHUB_PATH:?GITHUB_PATH が無い}"
+  probe_path="$(cygpath -u "$windows_dest")"
+  if test "${WINDOWS_UNZIP_SELF_TEST:-}" = 1 && test -n "${WINDOWS_UNZIP_SELF_TEST_PROBE_PATH:-}"; then
+    probe_path="$WINDOWS_UNZIP_SELF_TEST_PROBE_PATH"
+  fi
   (
     test_dir="$(mktemp -d)"
     trap 'rm -rf "$test_dir"' EXIT
-    PATH="$(cygpath -u "$windows_dest"):$PATH" probe_unzip "$test_dir"
+    PATH="$probe_path:$PATH" probe_unzip "$test_dir"
   )
   after="$(PATH="$(cygpath -u "$windows_dest"):$PATH" snapshot_tools)"
   check_tools_unchanged "$before" "$after"
