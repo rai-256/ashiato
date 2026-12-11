@@ -322,3 +322,89 @@ final reviewer の手元の実測: `--self-test` は 10 場合すべて ok（rc=
 - 処置: fixed D5
 - 詳細: 自己試験だけは配置先の `unzip.exe`・`zipinfo.exe` を指す互換名を PATH に置き、両方が実行された印を検査する。通常の Windows 実行の PATH と probe は変えない。
 - 判定: ADDRESSED（re-review 4 @1ffc56d366ff6ac49502373dbca336e6efbab56c）
+
+## final review（99c0554..f629cb6）
+
+final reviewer（2 回目）の手元の実測は次のとおり。
+- `--self-test` は 13 場合すべて ok（rc=0）。`--check-workflows`、`check-guards.sh workflows`、引数なしの実行もすべて rc=0。引数なしでは場所と `UnZip 6.00 … Info-ZIP` を出し、`GITHUB_PATH` は空のまま。
+- tasks 1.1・1.3・2.1（1）（4）・2.2・2.3・2.4 を、書かれたとおりに走らせて rc=0。2.1（1）は base の workflow を 4 つの job 名つきで rc=1 で落とした。
+- 25ae137 以降、workflow と `check-guards.sh` は変わっておらず、直しはすべて `tools/release/windows-unzip.sh` の中にある。
+
+R4・R17・R18 の直しと、`check_workflows` の守り（shell・式・matrix・対象の範囲）は、変異試験で働いていることを確かめた。
+Task の残りは次のように判定した。
+- Task 1 F5・F7 と Task 2 F1・⚠️（2.2 は PATH を上書きして取った）は退ける。上書きなしでも 2.2 は rc=0 だった。
+- Task 1・Task 2 の ⚠️（Windows の経路）は R24 に残る。
+
+## R24. Windows で入れる経路は、実 runner でまだ一度も走っていない（R19 の続き）。3.1 で確かめる項目が済みの条件に入っていない
+- 成果物: tools/release/windows-unzip.sh:280-330 / openspec/changes/ch40-windows-ci-unzip/tasks.md 3.1
+- 根拠: `gh pr list --head feat/ch40-windows-ci-unzip` も `gh run list --branch feat/ch40-windows-ci-unzip` も空で、`git branch -r --contains HEAD` も空。
+  R19 の処置（偽の MINGW 環境での自己試験）は、Linux での回帰の守りにしかならない。次の疑いは、どれも実 runner でしか解けない。
+  - 写した `msys-2.0.dll` から見た根が `$RUNNER_TEMP/windows-unzip` になり、`/tmp/…` が Git Bash と食い違う（R8・R19）。
+  - runner の Git Bash の PATH に `objdump` が有るか。
+  - `objdump -p` は直接の import しか見ないので、間接の依存（`msys-bz2-1.dll` のさらに先）が欠けるかもしれない。
+  どの疑いも音を立てて赤に倒れる形なので、記録は失われない。ただし最初の run で D2 の反転が要る見込みは高い。
+  tasks 3.1 の済みの条件が見るのは、3 つの job の結論と `UnZip|Info-ZIP` の行だけ。
+- kind: technical
+- 提案: 3.1 で `package-windows`・`install-windows`・`package-artifacts` が緑になるまで merge しない。3.1 のログでは次の 3 つを確かめる。
+  - (a) `objdump` が見つかったか
+  - (b) probe が通ったか（根の食い違いが無いか）
+  - (c) 置いたフォルダの DLL の一覧（間接の依存が欠けていないか）
+  あわせて、`objdump` が無いときに `ldd` へ落とす道を用意してもよい（必須ではない）。
+
+## R25. install-unzip の自己試験は、pacman の呼び出し・DLL を写す処理・道具の場所の比べを外しても緑のまま（R19・R20・R1/R7 の処置の詳細が実態より強い）
+- 成果物: tools/release/windows-unzip.sh:254-256,288-290,301,316-317
+- 根拠: final reviewer の変異試験では、次のどれを入れても `--self-test` は緑だった。
+  - M4: `:288-290` の pacman の呼び出しを `:` に替える。
+  - M9: `:301` の DLL を写す処理を `:` に替える。
+  - M2: `:316` の `after` を、置き先なしの `snapshot_tools` に戻す。R7 が直した、決して落ちない比べに戻る。
+  - M3: `:317` の `check_tools_unchanged` の呼び出しを `true` に替える。R20 が名指しした変異そのもので、`tool-path-changed`（`:254-256`）は文字列を比べる補助関数しか試していない。
+  `install-unzip` の場合が見ているのは、`GITHUB_PATH` が空でないこと、`check_bin_dir`、probe の印の 3 つだけ。
+  R19 の詳細は「`pacman`・DLL の収集・`GITHUB_PATH`・probe・道具の場所の比較を検証する」と書いており、実態より強い。
+  `pacman -Sy` でやり直す経路（R9）も試験されていない。
+  M1（`:304` の `check_bin_dir` を外す）は、`dir-extra-exe` と `:273` が守っているので退ける。
+- kind: technical
+- 提案:
+  - 偽の `pacman.exe` に印を書かせ、その印を確かめる（最初の `-S` を失敗させて `-Sy` へ進む場合も足す）。
+  - `test -f "$runner_temp/windows-unzip/bin/msys-2.0.dll"` を確かめる。
+  - `github-path` の中身が置き先と一致するかを見る。
+  - 偽の `cygpath -u` が `sed` を含むフォルダを返すと「道具の場所が変わった」で落ちる場合を足す。
+  - 守れない部分が残るなら、R19・R20 の詳細を実態に合わせて書き直す。
+
+## R26. 式で書いた `runs-on` の判定は `${{` で始まる形しか見ず、式を途中に含む書き方は黙って Windows でないとみなす（R21 の残り）
+- 成果物: tools/release/windows-unzip.sh:62-63,70
+- 根拠: 判定は `startswith("${{")` を使う。step を外した写しで試すと、次の 2 つが rc=0 で通った。
+  - `runs-on: x-${{ matrix.os }}`
+  - list の `[self-hosted, "${{ matrix.os }}"]`
+  R21 の提案は「`${{` を含み」だった。今の workflow にこの形は無いので、実害はまだ無い（Minor）。
+- kind: technical
+- 提案: `"${{" in compact` で判定し、list の各要素にも同じ判定を当てる。どちらも自己試験の場合を足す。
+
+## R27. design.md がこのブランチで 1 行も変わっておらず、処置の「fixed D2/D3/D5」が design に写っていない
+- 成果物: openspec/changes/ch40-windows-ci-unzip/design.md D2・D3・D5
+- 根拠: `git diff --stat 99c0554..HEAD -- openspec/changes/ch40-windows-ci-unzip/design.md` が空。処置で決めた次のことが design に無い。
+  - D5 の自己試験の場合が 8 から 13 に増えた。
+  - 使えない unzip があると入れる経路へ移る（R4）。
+  - sha256 と `pacman -Q` をログに出す（R6・R11）。
+  - 本番の経路に自己試験の差し込み口（`WINDOWS_UNZIP_SELF_TEST`・`_PROBE_PATH`・`_MARKER`）がある（R22・R23）。
+  R6 の提案「SigLevel を CI で確かめて D2 に書き足す」も未着手（Minor）。
+- kind: technical
+- 提案: 上の 4 つを D2・D3・D5 に書き足す。SigLevel の確認は、3.1 の run の番号を D2 に書くときにあわせて行う。
+
+## R28. 小さな残り（R2・R22・Task 1 F7 の残りと、出力・名前・commit の件名）
+- 成果物: tools/release/windows-unzip.sh:5,170,207,228,321-323
+- 根拠:
+  - `:228` の `fake-unzip-present` は今も `WINDOWS_UNZIP_SELF_TEST=1` を渡すが、この経路では読まれない（R22 の残り）。
+  - `no-unzip-not-windows` は今も `line 5: dirname: command not found` を出し、`ROOT` が黙って `/` になる（R2 の後半の残り）。
+  - `:170,207` の step を外す処理に `removeprefix("./")` が無い（Task 1 F7）。`./` 付きで書いても赤に倒れるだけなので、害は無い。
+  - `install-unzip` の自己試験が `unzip:`・`unzip directory:`・sha256 の行を stdout に出し、「場合ごとに 1 行」の出力に雑音が混ざる。
+  - `:321-323` の loop の変数名 `dll` は `.exe` も回すので、名前と中身が合わない。
+  - 直しの commit のうち 3 つ（`d48bb29e3`・`35749d4b2`・`c7e89f48c`）は件名が英語で、CLAUDE.md の「日本語 1 行」に合わない。
+  どれも Minor。
+- kind: technical
+- 提案:
+  - `:228` の不要な印を外す。
+  - `ROOT` を `${BASH_SOURCE%/*}` で組む。
+  - step を外す処理を `removeprefix("./")` に揃える。
+  - `install-unzip` の場合の出力を `>/dev/null` に流す。
+  - 変数名を `f` などに改める。
+  - commit の件名は書き換えない（履歴は書き換えない）。以後の commit で守る。
