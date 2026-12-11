@@ -108,8 +108,13 @@ impl Sender {
     }
     pub fn receive(&mut self, notice: BackupNotice) -> Result<()> {
         self.clock_notices.push(notice.clone());
-        self.pending_clock = notice.clock;
-        self.pending_previous = notice.previous_started_at;
+        if notice.clock == ClockDecision::Behind {
+            self.pending_clock = ClockDecision::Behind;
+            self.pending_previous = notice.previous_started_at;
+        } else if notice.clock == ClockDecision::Ahead || self.pending_clock == ClockDecision::Normal {
+            self.pending_clock = notice.clock;
+            self.pending_previous = notice.previous_started_at;
+        }
         if should_send(notice.kind, notice.verified)
             && self.config.configuration_status() == "ok"
             && self.retry_after.is_none_or(|at| at <= Utc::now())
@@ -121,6 +126,8 @@ impl Sender {
             }
             self.status = "ok";
             self.retry_after = None;
+            self.pending_clock = ClockDecision::Normal;
+            self.pending_previous = None;
         }
         Ok(())
     }
