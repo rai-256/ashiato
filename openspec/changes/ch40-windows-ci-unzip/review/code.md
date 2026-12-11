@@ -79,3 +79,21 @@
 - 結論: 不一致（5 件。R1・R2・R3・R4・R5）。[x] の 7 項目の検証コマンドはすべて実在し rc=0。ずれは、コマンドが見ていない所で出た。道具の比べが落ちない（R1）、自己試験が守りを観測していない（R2）、見つけた分岐が版を出さず 3.1 の条件と合わない（R3）、使えない unzip で入れずに止まる（R4）、workflow の検査が式の `runs-on` を黙って外す（R5）
 - 確かめた範囲: [x] の全検証コマンドを実行した。`--self-test` と埋め込みの zip を python で別に読んだ。一時フォルダの複製で 3 つの守り（:191・道具の比べ・`--check-workflows` の対象）を壊し、偽の Windows（`uname`・`cygpath`・`pacman`）で入れる分岐を走らせた。使えない unzip の経路を走らせた。`check_scenarios.py` と `plan_fix.py pending` を走らせた。5 つの workflow の Windows の job と、`/usr/bin/unzip` を直に呼ぶ所と、それを呼ぶ job の runner を grep した。作業ツリーは前後で `git status --porcelain`・`git diff` が同じ
 - 見ていない範囲: Windows の実機（runner）での D2 の挙動。写した MSYS2 の `unzip.exe` が Git Bash の下で起動するか、MSYS2 の DLL の置き場所から決まる根 `/` と Git Bash の `/tmp` が合うか、`pacman -S`（`-y` 無し）で取れるか。PR がまだ無い（`gh pr list --head feat/ch40-windows-ci-unzip` → `[]`）ので、PR と main の CI（tasks 3.1・3.2）も見ていない
+
+## security review（99c0554..fdd93e9）
+
+見た経路:
+- `number.yml` `build-windows`（配布物を組む）: checkout → `windows-unzip.sh` → `pacman -S unzip`（MSYS2 の配布元から取得）→ `$RUNNER_TEMP/windows-unzip/bin` → `GITHUB_PATH` → `build.sh:209` が同梱の PostgreSQL の zip をこの `unzip` で展開 → 下書きのリリースへ（3）
+- 同じ step の権限: 4 つの job とも `permissions: contents: read`、checkout は `persist-credentials: false`、この step に `env`・`secrets.*` は無い（`ci.yml:594-598,771-774`、`number.yml:91-99`、`nightly.yml:57-61`）（3）
+- `ci.yml` `install-windows`: 後の step（`ci.yml:842-851`）が `secrets.HARNESS2_TOKEN` を受ける。前に足すのは `unzip.exe`・`zipinfo.exe`・`*.dll` だけのフォルダ（`check_bin_dir` `windows-unzip.sh:30-41`）で、`python`・`git` の解決は変わらない（3）
+- `GITHUB_PATH` に書く値は固定の `$RUNNER_TEMP/windows-unzip/bin` の `cygpath -w` だけで、外から来る値を含まない（`windows-unzip.sh:197-200`）（3）
+- 展開する zip は台本の中の固定の base64（`probe_unzip`）と、自前で組んだ／`pgsql.sh fetch` が取る配布物だけ。端末・取り込みの私的データはこの差分のどの経路にも流れない（3）
+- `check-guards.sh` の `number_steps`: `ALLOWED_CMDS` に 1 語足しただけで、`FORBIDDEN`（gh・git・curl・bash など）と action の許可リストは不変（4）
+安全の決め手: 新しい step は権限 `contents: read`・token を持たない checkout・`env` なしで走り、外から来る値を `GITHUB_PATH` にもコマンドにも入れない。私的データ・秘密に届く経路を足していない —— 確かさ 3（file:line で辿った）。`number.yml` の守りが引き続き直書きの禁止語を落とすことは 4: `tools/release/check-guards.sh workflows` rc=0、`tools/release/windows-unzip.sh --self-test` が 8 件 `ok`、`--check-workflows` rc=0
+見ていない範囲: Windows の runner 上の MSYS2 の `pacman.conf`（`SigLevel`・鍵束）と、実際に入る `unzip` の版。手元が Linux なので Windows での実行は辿っていない
+
+## R6. 配布物を組む `number.yml` `build-windows` が、版を固定しない MSYS2 の `unzip` をその場で取得し、同梱の PostgreSQL の展開に使う
+- 成果物: tools/release/windows-unzip.sh
+- 根拠: `windows-unzip.sh:191` `pacman -S --noconfirm --needed unzip`（版の指定なし）→ `:197-200` で `GITHUB_PATH` に前置き → `number.yml` `build-windows` の `build.sh server-windows` → `build.sh:209` `unzip -q "$archive" -d "$extracted"` → `pgsql.sh slim` → 配布の zip。取得したものの完全性は pacman の署名検査（runner の `pacman.conf` の `SigLevel`）だけに頼り、台本はそれを確かめず、`unzip.exe` の sha256 もログに残さない（`:203-205` は版の 1 行と名前だけ）。署名検査が効いているかは未証明（Windows で走らせていない）（確かさ 3。署名の部分は 1）
+- kind: defer
+- 提案: 入れた `unzip.exe`・`zipinfo.exe`・DLL の sha256 と `pacman -Q unzip` を step のログに出し、実行環境が変わったときに比べられるようにする。署名検査の前提（`SigLevel = Required`）を CI の run の出力で一度確かめ、D2 に書き足す。実行環境が `unzip` を戻したら（D3）、この取得の経路ごと消える
