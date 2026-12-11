@@ -1537,10 +1537,25 @@ check_test_zip() {
   offsite_key="$offsite_key_replace"
   echo '== Scenario: 鍵を替えると保管先も新しい保管庫になり、前の保管庫の場所が示される'
 
+  local missing_repo_url="${offsite_url}/new" rest_url_http
+  grep -Fq '"url": "'"$missing_repo_url"'"' "$STATE/offsite/state.json" ||
+    die '保管先を替えた後の控えが無い'
+  rest_url_http="${missing_repo_url#rest:}"
+  curl --fail --silent --show-error -u "${ASHIATO_TEST_REST_USERNAME:-ashiato}:${ASHIATO_TEST_REST_PASSWORD}" \
+    -X DELETE "$rest_url_http" >/dev/null || die '控えた保管庫を試験用 rest-server から外せない'
+  run_offsite_command repo-missing-check "\"$setup_win\" offsite-dest $missing_repo_url" "$password_input"
+  grep -Fq '"kind":"repo_missing"' "$STATE/offsite/status.json" || die 'repo_missing の状態が残らない'
+
   run_offsite_command repo-new "\"$setup_win\" offsite-repo new"
   wait_healthz 150
   [[ ! -e "$STATE/settings/offsite-repo-new.request" ]] || die '控えの作り直しの引き継ぎが残っている'
-  [[ -s "$STATE/offsite/state.json" ]] || die '新しい保管庫の控えが無い'
+  [[ ! -e "$STATE/offsite/state.json" ]] || die '控えた保管庫の控えが残っている'
+  grep -Fq "前の保管庫の場所: $missing_repo_url" "$command_output" || die '前の保管庫の場所が出ない'
+  grep -Fq 'repo_mismatch' "$command_output" || die '元の保管庫が戻ったときの repo_mismatch の案内が無い'
+  if RESTIC_PASSWORD="$offsite_key" RESTIC_REST_USERNAME="${ASHIATO_TEST_REST_USERNAME:-ashiato}" \
+    RESTIC_REST_PASSWORD="$ASHIATO_TEST_REST_PASSWORD" "$restic" -r "$missing_repo_url" snapshots --json >/dev/null 2>&1; then
+    die '控えを外しただけなのに新しい保管庫が作られた'
+  fi
   echo '== Scenario: 控えた保管庫を外すと、サーバの控えが無くなり、前の保管庫の場所が示される'
 
   local before_uninstall="$WORK/snapshots-before-uninstall.json"
