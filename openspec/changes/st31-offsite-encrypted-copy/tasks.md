@@ -116,14 +116,14 @@
 
 ## Task 10: 配布物・Windows の通し・文書
 
-- [ ] 10.1 配布物に restic を入れる: `tools/release/package.sh windows` が `restic.sh fetch windows` で取って `restic\restic.exe` に置き、許諾の一覧に載せる。`tools/release/install-check.sh` に `// Scenario: 配布物に restic と許諾の文がある` を足す
+- [x] 10.1 配布物に restic を入れる: `tools/release/package.sh windows` が `restic.sh fetch windows` で取って `restic\restic.exe` に置き、許諾の一覧に載せる。`tools/release/install-check.sh` に `// Scenario: 配布物に restic と許諾の文がある` を足す
   検証: `tools/release/install-check.sh --self-test` rc=0
-- [ ] 10.2 Windows の CI の job `install-windows`（`tools/release/install-check.sh`）に ST31 の通しを足す。rest-server は同じ runner の中で rest-server の Windows の実行ファイルを起こす（私設網の範囲の確かめは、試験の組み立ての `ASHIATO_OFFSITE_ALLOWED_NETS=127.0.0.0/8` で loopback を許す）。鍵の打ち直しは試験の組み立てで標準入力から流せる形にする（配る組み立ては端末でなければ断る）。
+- [x] 10.2 Windows の CI の job `install-windows`（`tools/release/install-check.sh`）に ST31 の通しを足す。rest-server は同じ runner の中で rest-server の Windows の実行ファイルを起こす（私設網の範囲の確かめは、試験の組み立ての `ASHIATO_OFFSITE_ALLOWED_NETS=127.0.0.0/8` で loopback を許す）。鍵の打ち直しは試験の組み立てで標準入力から流せる形にする（配る組み立ては端末でなければ断る）。
   通しで印を置く: `打ち直した鍵が合えば、サーバが鍵を持ち、引き継ぎのファイルは残らない`・`紙の鍵を打ち込むと、サーバが同じ鍵を持つ`・`鍵を替えると保管先も新しい保管庫になり、前の保管庫の場所が示される`・`保管先を設定すると、設定に場所とパスワードが入り、サーバが起き直す`・`保管先を外しても、保管庫は残る`・`鍵があれば、拠点内の暗号化を入れられる`・`消すときに保管庫の場所が示され、保管庫は残る`・`消して入れ直すと、同じ鍵で続けて送る`・`更新しても、拠点外の設定は変わらない`・`控えた保管庫を外すと、サーバの控えが無くなり、前の保管庫の場所が示される`
   検証: `tools/release/install-check.sh --self-test` rc=0 / `tools/release/install-check.sh --check-coverage openspec/changes/st31-offsite-encrypted-copy` rc=0（本物の通しは PR の CI の `install-windows` が見る。merge gate が CI の緑を見る）
-- [ ] 10.3 文書: `docs/install.md`（rest-server を本人の機器で起こす手順・紙に書く欄（機器の置き場所・PC なしで機器に入る手立て）・`--private-repos` とパスワードの表・保管庫をごみ箱やスナップショットの外に置く・サブコマンド・消すときの案内・状態の API に `repo_missing` が出たときの確かめ方（機器のディスク・rest-server の URL パスを見る。元の保管庫が戻れば何もしない。機器を入れ替えた・初期化したなら `offsite-repo new`。Q12）・ST31 より前の版へ戻したときの暗号化した組の扱い（design の Migration Plan））、`docs/backup-restore.md`（紙に書くもの・火事の後に PC なしで写しを開く 2 つの道・暗号化した拠点内の組を `backup-decrypt` で解いてから ST30 の手順で組み直す・紙を失ったとき）。`tools/requirements_brief.py` の FR-69 の 1 行要約を「拠点内のバックアップの暗号化は設定で切り替えられる（拠点外はいつも暗号化）」に直す（整合の確認 C13）
+- [x] 10.3 文書: `docs/install.md`（rest-server を本人の機器で起こす手順・紙に書く欄（機器の置き場所・PC なしで機器に入る手立て）・`--private-repos` とパスワードの表・保管庫をごみ箱やスナップショットの外に置く・サブコマンド・消すときの案内・状態の API に `repo_missing` が出たときの確かめ方（機器のディスク・rest-server の URL パスを見る。元の保管庫が戻れば何もしない。機器を入れ替えた・初期化したなら `offsite-repo new`。Q12）・ST31 より前の版へ戻したときの暗号化した組の扱い（design の Migration Plan））、`docs/backup-restore.md`（紙に書くもの・火事の後に PC なしで写しを開く 2 つの道・暗号化した拠点内の組を `backup-decrypt` で解いてから ST30 の手順で組み直す・紙を失ったとき）。`tools/requirements_brief.py` の FR-69 の 1 行要約を「拠点内のバックアップの暗号化は設定で切り替えられる（拠点外はいつも暗号化）」に直す（整合の確認 C13）
   検証: `bash -c 'grep -q "offsite-key" docs/install.md && grep -q "offsite-repo new" docs/install.md && grep -q "backup-decrypt" docs/backup-restore.md && grep -q "拠点内のバックアップの暗号化" tools/requirements_brief.py'` rc=0 / `python3 scripts/check_chain.py .` rc=0
-- [ ] 10.4 Linux の CI（`.github/workflows/ci.yml` の `rust` の job）で、`./tools/tmp-leak-check.sh rust` の前に `tools/st31-offsite-env.sh up` を走らせて `$TMPDIR/st31-offsite.env` の値を `$GITHUB_ENV` に写し、終わりに `down` する。ST31 の試験は受け口が無ければ落ちるので、これが無いと CI が赤になる
+- [x] 10.4 Linux の CI（`.github/workflows/ci.yml` の `rust` の job）で、`./tools/tmp-leak-check.sh rust` の前に `tools/st31-offsite-env.sh up` を走らせて `$TMPDIR/st31-offsite.env` の値を `$GITHUB_ENV` に写し、終わりに `down` する。ST31 の試験は受け口が無ければ落ちるので、これが無いと CI が赤になる
   検証: `bash -c 'grep -q "st31-offsite-env.sh up" .github/workflows/ci.yml && grep -q "st31-offsite-env.sh down" .github/workflows/ci.yml'` rc=0
 
 ## Task 11: 全体の確かめ
