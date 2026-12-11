@@ -179,3 +179,142 @@
 - st62-promote-labels / 本人が承認すると、ラベルを選んだ番号へ動かし、その番号の組み立てを組み直さずに公開する: 前提（R7 の処置で MODIFIED に入れた。ST62 の承認と公開の手順と走らせ直しの規則の上に、署名ファイルを置く段と公開鍵が 0 本なら断る判定を積んでいる。呼び出し元が判定を足した）
 
 5 件とも前提。ST62 は docs/stories/ST64.md の requires にあるので、R は立てない。
+
+---
+
+## 第 2 回の答え（spec --answers Q7,Q8）の後のレビュー（2026-12-11）
+
+### 機械の検査（先に写す）
+
+| コマンド | 結果 |
+|---|---|
+| `openspec validate st64-… --strict` | valid。INFO 1 件「Archive would refuse this delta: … 本人が承認すると、ラベルを選んだ番号へ動かし、その番号の組み立てを組み直さずに公開する - not found」（ST62 が archive 前。R7 で MODIFIED に入れたもの。想定どおり） |
+| `python3 scripts/check_chain.py .` | chain: OK（0 件 / 未回収 0 件 / warn 1 件。FR-109。ST64 に当たらない） |
+| `python3 scripts/check_scenarios.py . st64-…` | FAIL（担保なし 108 件）。今回足した `record-envelope` の 14 本と `distribution` の 6 本を含め、全部が実装前の delta。spec 段では指摘にしない |
+| `python3 scripts/review_triage.py . st64-…` | OK（指摘 34 件 / 仮決め 8 件 / 要件へ戻すもの 2 件） |
+| `python3 scripts/spec_overlap.py candidates . st64-…` | `[]`（0 件）。前回の 4 件（ST62）が消えたのは ST62 の change が origin/main に無いため。手で見た: ST62 の `record-envelope` の delta は「ラベルを付ける前に、番号の送信契約の形を…照らす」1 本で、今回の ADDED と文も Scenario も重ならない。ST24 の `record-envelope` の MODIFIED 2 本（書き換えと消去の門・内容ハッシュ）も重ならない（ST24 も表を足して書き出しの分類に行を足すが、別の行） |
+| `python3 scripts/wording.py <specs> <design>` | spec の 618〜621 行の「配った印」だけ（ST62 の逐語の写しなので除く）。網に掛からないものは R25 |
+
+確かめたが指摘にしないもの:
+- 携帯の `Sender.kt:143-150` の `PERMANENT_ERRORS` は spec・D20・P27 の 6 種と一字一句同じ。`LocationService.kt:1112` が記録の送り手だけ `dropPermanentlyRejected = true`、`:1134`・`OriginalLedger.kt:420` は false
+- 拒否の名前は実在する: 記録の `unknown_source`（`lib.rs:1073` の `IngestError::UnknownSource`。serde の snake_case）、生存信号の `malformed`（`lib.rs:3520` 付近の `HeartbeatError`）、破棄の報告の `invalid_reason`・`missing_device`（`drops.rs:189-210`。`reason` は `Option` なので理由の無い報告は `invalid_reason` で断られる）、原本の欠けの報告の `invalid_sha256`・`missing_device`（`media_missing.rs:58-75`）。破棄の報告の理由 `age`・`bytes`（`drops.rs:21`）と範囲の「始まりを含み終わりを含まない」（`drops.rs:50-55`・`docs/collector-contract.md:809`）も合う
+- 画面のログインで `/ingest` に届く経路はある（`lib.rs:1022-1035` の `authorize` が cookie を通し、`Writer::of` が `WebSession` を `Writer::Web` にする。`lib.rs:1560-1565`）。生存信号などの 3 つも同じ `authorize` を通る
+- 書き出しは分類の無い表で止まる（`export.rs:1088-1103` の `unclassified` → `FailKind::UnclassifiedTable`）ので、Task 10.1 の `export.rs` への分類の追加と `cargo test -p ashiato-server export_` は効く。`app_role` で当たる `app_role_privileges_reach_every_table`（`app_role_tests.rs:37`）は新しい表にもアプリの役割の SELECT・INSERT・UPDATE・DELETE を求め、D20 の権限と合う
+- `st64_rejected_` は試験のファイル名 `st64_rejected_tests` に含まれるので、`-- --list` の下限 14 は Scenario 14 本と合う。`st64_last_received_` の下限 12 は Task 10.2 が名指す Scenario 12 本と合う（`st64_tests.rs` のファイル名には含まれないので、関数名の頭に要る。tasks にそう書いてある）
+- 今回の ADDED の Scenario 20 本は全部 tasks.md のどれかの Task に名前で出ている（`grep -F` で 1 本ずつ）
+- PC の収集アプリは断られた記録を理由を問わず取り除かない（`crates/collector-windows/src/sender.rs:1-8`・`:118-125`）。P26 は合う
+- ST30 の写しの役割 `ashiato_backup` は表の権限を持たない物理の写し（ST30 design.md:88・:161）なので、新しい表で写しは落ちない
+
+## R20. 「控えを書けなければ、その要求で受け付けた 1 件も格納しない」は、取り込みの 1 件 1 トランザクションと両立しない。Scenario は送る順しだいで落ちる
+- 成果物: openspec/changes/st64-unlabeled-guard-and-owner-migration/specs/record-envelope/spec.md
+- 根拠: spec :11「IF 控えを書けない・消せない THEN … その要求で受け付けた 1 件も格納せず、要求全体を 500 で返す」・:65-68 の Scenario（受け付けられる 1 件と拒否される 1 件を 1 つの要求で送り、THEN「記録の表の行は増えない」）。実物の `/ingest` は 1 件ごとに別のトランザクションで確定する（`crates/server/src/lib.rs:1520-1527`「1 件 1 トランザクション（design D3）… まとめ送りを 1 トランザクションにすると 1 件の失敗が全件を巻き戻す」、`ingest_route` の `for item in &items`〔:2399-2413〕）。受け付けられる 1 件が先に並ぶと、その行は控えを書く前に確定している。design D22（:227-231）は「受け付けた 1 件の格納と同じ取引で書く」で、拒否した 1 件の控えには格納の取引が無い。収集アプリは 500 で何も取り除かず送り直し、確定した 1 件は重複として受け付けられるので、失うものは無い
+- kind: technical
+- 提案: Requirement と Scenario を「要求全体を 500 で返す（収集アプリはその要求の 1 件も取り除かない）」に絞り、「記録の表の行は増えない」をやめて「送り直すと全件が受け付けられ（先に確定したものは `duplicate: true`）、控えが正しく残る」を見る形にする。全件を戻したいなら、1 件 1 トランザクションを変えることを D22 に書いて既存の Requirement との関係を示す
+- 処置: fixed D22 仮 —— 1 件 1 トランザクションは変えず、控えの書き込み・削除をその 1 件のトランザクションに入れ、書けない・消せなければその 1 件を戻して残りを処理せずに 500 にした。Scenario を「控えを書けなければ、要求全体を 500 で返し、送り直すと揃う」に直し、「控えを消せなければ、要求全体を 500 で返し、その 1 件は格納しない」を足した（record-envelope・tasks 10.1・台帳の D22）
+
+## R21. D21 の「端末の空の控え」と「内容の SHA-256 の控え」は、後で受け付けられることが無く、消えない。携帯はどちらも作らないので、K1 と同じ形で「追いついた」が二度と出なくなる
+- 成果物: openspec/changes/st64-unlabeled-guard-and-owner-migration/design.md
+- 根拠: design :221-225（D21（仮））・spec record-envelope :8・:43-50、distribution :311（端末の空の控えが 1 件でもあれば、どの端末も `まだ（端末の分からない拒否が残っている）`）。
+  (1) 破棄の報告と原本の欠けの報告は端末が空なら必ず `missing_device` で断る（`drops.rs:104-109`・`media_missing.rs:115-121`）ので、同じ内容が受け付けられる日は来ず、端末の空の控えは消えない。
+  (2) 3 つの受け口の 1 件は `id` が `uuid::Uuid` の必須の欄（`heartbeat.rs:13`・`drops.rs:39`・`media_missing.rs:33`）で、`id` の読めない 1 件はどの内容でも受け付けられない。Scenario :43-46 の WHEN「同じ内容の 1 件を受け付ける直しの後に」は試験で作れず、検証できない。
+  (3) 携帯はこの 2 つを作らない: 端末の識別子は空にならない（`DeviceId.kt:19-25`）、`id` はいつも `UUID.randomUUID()`（`LocationService.kt:478`・`:574`・`:749`・`:1220` ほか）。FR-137 ★ 2026-12-10（requirements.md:1245）が数えるのは「C-01 が捨てずに残すもの」だけで、これは C-01 に残っていない。
+  1 件でも（試しに curl で送った 1 件でも）入ると、本人の携帯の移行が止まり、手順書の「受け付ける直しが入るまで入れ直さない」も解けない。消す手段は spec・design・tasks のどこにも無い
+- kind: technical
+- 提案: 端末の空の控えと `id` の読めない控えは、`last-received` に件数を出すだけにして判定に入れない（携帯に残りえないので失うものは無い）か、本人が控えを消すコマンドを足す。D21 の仮の理由と反転条件をそれに合わせ、:43-46 の Scenario は作れる形（例: `id` の読めない拒否は件数に出るが判定を止めない）に直す
+- 処置: fixed D21 仮 —— 端末の空の控えと `id` の読めない控えは件数を出すだけで判定に入れない側にした（携帯はどちらも作らない）。D10 の判定の順から「端末の分からない拒否」を外し、Scenario を「端末の分からない控えは件数に出すが、判定を止めない」「id の読めない拒否は内容のハッシュで控え、同じ内容をまた拒否しても 1 行のまま」に直した（distribution・record-envelope・tasks 10.1・10.2・台帳の D21）
+
+## R22. 「前の版へ戻すときは、インストーラの rollback が移行の前の退避から D-01 を戻す」「退避の後に届いた記録は未送信から送り直される」は、どちらも実物と合わない
+- 成果物: openspec/changes/st64-unlabeled-guard-and-owner-migration/design.md
+- 根拠: design :264（Migration Plan の戻し）・proposal.md:36（Impact の `migrations/`）。正典では、退避から DB を戻すのは更新の途中で移行が落ちたときだけ（openspec/specs/distribution/spec.md:3448-3455）で、新しい版が待ち受けを開いた後は戻さない（:3521 の Requirement・:3545）。サブコマンド rollback は「更新の途中」の印が無ければ「戻すものはありません」で何もしない（:3548、`crates/installer/src/main.rs:1672-1675`）。更新が通った後に手で前の版へ戻す道は無い。仮に残った退避（:3700「その回の 1 つだけを残す」）を手で戻しても、収集アプリは受け付けられた分を未送信から取り除いている（`Sender.kt:438`・`crates/collector-windows/src/sender.rs:1-8`）ので、退避の後に届いた記録は送り直されず消える。Q7 で移行が 1 つ増えたことで、本人のサーバの 0.1.x からの移行は、更新が通った後は前の版へ戻せない片道になる（Q7 の問いはこれを挙げていない）
+- kind: technical
+- 提案: design の戻しと proposal の Impact を「更新が通った後は前の版へ戻さない（前の版のサーバは新しい D-01 で起きない。FR-117・FR-129）。更新の途中で落ちたときだけ ST58 の戻しが退避から戻す」に直す。手順書（D11（仮））の移す前の確かめに、サーバの更新は通ったら戻せないことを書く。片道になることを本人に知らせるかは呼び出し元が判断する（要件は変わらない）
+- 処置: fixed design.md —— Migration Plan の戻しと proposal の Impact を「更新が通った後は前の版へ戻せない（退避から戻すのは更新の途中で移行が落ちたときだけ）」に直し、Risks に 1 行、D11（仮）と tasks 11.1 の移す前の確かめに「サーバの更新は通ったら前の版へ戻せない」を足した。片道になることは FR-117・FR-129 の帰結で要件は変わらない。PR 本文と GO 資料で本人に見せる
+
+## R23. D23 の「破棄の報告の範囲で控えを消す」は、携帯が捨てた順（積んだ順）と範囲（出来事の時刻）が違うので、捨てずに残っている記録の控えも消しうる。反転条件が既に成り立つ形
+- 成果物: openspec/changes/st64-unlabeled-guard-and-owner-migration/design.md
+- 根拠: design :233-237（D23（仮）。反転条件「破棄の報告の範囲に、捨てずに残っている控えが入る例が見つかる」）。携帯は未送信の先頭（積んだ順）から、積んでからの経過で捨てる（`Outbox.kt:181-190` の `dropHead`、積んだ時刻は `Outbox.kt:58` の `age()`）が、報告の範囲は捨てた記録の出来事の時刻の最小〜最大（`DropReport.kt:210-215`・`:314-315`）。後から積んだ出来事の古い記録（読み直した写真・アプリの利用など）は、捨てられずに範囲の内側に入りうる。その控えが消えると、断られて携帯に残っている記録があるのに `追いついた` が出る（Q7 が塞ぎたかった形）。spec の Scenario（record-envelope :52-55）は範囲の外の控えが残ることしか見ない
+- kind: technical
+- 提案: D23 に、積んだ順と出来事の時刻のずれを書いたうえで、範囲で消すのを位置の論理ソース（積んだ順と出来事の順がほぼ同じ）に絞るか、範囲で消さず控えの古さ（携帯の上限の 90 日を越えたもの）で消す形へ倒す（反転条件の側）。どちらでも、範囲の内側で捨てていない記録の控えを消さない Scenario を 1 本置く
+- 処置: fixed D23 仮 —— 破棄の報告の範囲でも、サーバの時計の古さでも消さない側に倒した（携帯の 90 日は端末の経過の時計 `AgeClock` で数えるので、サーバの時計で 90 日を過ぎた控えを消すのも確かでない）。Scenario を「破棄の報告を受け付けても、記録の控えは消さない」に替えた。反転条件は本人が控えを消すサブコマンド（record-envelope・tasks 10.1・台帳の D23）
+
+## R24. Requirement の本文だけが言い、Scenario が言っていないことがある。design にだけある観測できる振る舞いもある
+- 成果物: openspec/changes/st64-unlabeled-guard-and-owner-migration/specs/distribution/spec.md・specs/record-envelope/spec.md・design.md
+- 根拠:
+  - distribution :310「端末が作った時刻の最も古いもの」「エンドポイントと理由の内訳つき」: Scenario :342-345 と :352-355 は端末ごとに控え 1 件だけなので、最も新しいものを出す実装も、内訳を足さず 1 行だけ出す実装も緑になる
+  - distribution :381「起動し直した時刻より後に届いた位置で `追いついた` を見る」: 手順書の Scenario :408-411 は「起動し直す手順が `last-received` より前」しか見ない
+  - record-envelope :11「消せない」: 控えを消せないときの 500 の Scenario が無い（書けないときの :65-68 だけ）
+  - record-envelope :10 の 413・5xx・本文が配列でない要求: Scenario :57-59 は 426 と 401 だけ
+  - design :241（D24（仮））の「衛星の読み出しにも出さない」「記録を消す操作は控えに触れない」は観測できる振る舞いだが spec に無い（archive で正典から落ちる）。後者は端末の識別子と出来事の時刻が消す操作の後も残ることを意味する
+- kind: technical
+- 提案: 控え 2 件（作られた時刻が違う・受け口か理由が違う）の Scenario で最も古い時刻と内訳を見る。手順書の Scenario の THEN に「起動し直した時刻より後に届いた位置で見る」旨の行を足す。消せないときの 500 を 1 本足す。D24 の 2 つを record-envelope の Requirement の本文と Scenario に移す
+- 処置: fixed 10.1 —— 控え 3 件の Scenario「控えが 2 件以上あれば、最も古い作られた時刻と、エンドポイントと理由ごとの件数を出す」、手順書の Scenario の THEN に「起動し直した時刻を控える」「起動し直した時刻より後に届いた位置で見る」、「控えを消せなければ、要求全体を 500 で返し、その 1 件は格納しない」、要求全体の拒否の Scenario に 413 と本文が配列でない要求（5xx はサーバ自身の失敗で拒否ではないので本文から外した）、記録を消す操作の Scenario「記録を消しても、控えは残る」を足した。D24 の「衛星にも出さない」は「控えを返す API を足さない」（足さないことで、新しい振る舞いが無い）に直した（tasks 10.1・10.2・11.1 の印と `-- --list` の下限 16・13）
+
+## R25. 新しく書いた文に、言い換えと古い印が残っている
+- 成果物: openspec/changes/st64-unlabeled-guard-and-owner-migration/specs/distribution/spec.md・specs/record-envelope/spec.md・premises.md
+- 根拠: distribution :348「取り込み口が受け付けた後」（R17 で直した「口」が新しい文で戻った。同じ文書の :310 は「エンドポイント」）。tasks.md の 10.1・10.2・11.1 と design D10・D20 の地の文は「受け口」と「エンドポイント」が混ざる。record-envelope :3 の Requirement の名前「収集アプリが捨てずに残す 1 件ごとの拒否」は、PC の収集アプリが 6 つの理由の拒否も捨てずに残す（P26）のに控えないので、本文 :6（携帯の収集アプリが捨てる 6 つの理由）と合わない。premises.md:34（P23）の「design D10（仮）」は D10 が仮でなくなった後も残っている
+- kind: technical
+- 提案: :348 を「取り込みのエンドポイントが受け付けた後」に、tasks・design の「受け口」を「エンドポイント」にそろえる。Requirement の名前を「携帯の収集アプリが捨てずに残す…」にする（または PC の分も含めると書く）。P23 の「（仮）」を外す
+- 処置: fixed tasks.md —— 「取り込み口」を「取り込みのエンドポイント」に、tasks・design・proposal の「受け口」を「エンドポイント」にそろえ、record-envelope の Requirement の名前を「携帯の収集アプリが捨てずに残す…」にし、P23 の「D10（仮）」の（仮）を外した
+
+### 観点ごとの結果（第 2 回の分）
+
+- 観点 1（決定が正典に写っているか）: Q7 は record-envelope の ADDED 1 本（:3-12）と distribution の `last-received` の Requirement（:307-315）・Scenario 5 本（:342-365）・手順書の Requirement（:381）と Scenario（:408-411）、design D10・D11・D20、tasks 10.1・10.2・11.1 に写っている。K1 の詰め（携帯が捨てる 6 つの理由を数えない）は record-envelope :6・:20-22・:70-72。Q8 は distribution :310・:362-365・:381・:411、tasks 10.2・11.1。数値（10 分・控えの件数）は Scenario にある。「当初案を覆したもの」は無し。要件の改訂の印（★ 2026-12-10）は FR-137（requirements.md:1243-1246）と扉 34（:1998）にあり、要件定義書は凍結されていない。食い違いは R21（D21 が FR-137 の「C-01 が捨てずに残すもの」を越えて数える）
+- 観点 2（Scenario が検証できるか）: R20・R21（:43-46 が作れない）・R24
+- 観点 3（置き場）: R24（D24 の 2 つ）。spec の `core.rejected_item` は出てこない（design と tasks だけ）。`Sender.PERMANENT_ERRORS`（record-envelope :71）は突き合わせの相手の名指しで、観測の手がかりとして使っているので R にしない。proposal の Capabilities（distribution・record-envelope）と `specs/` は一致し、INDEX は訂正の注記（docs/stories/INDEX.md:114）で record-envelope を名指す
+- 観点 4（tasks の検証）: 10.1・10.2 はコマンドと rc と `-- --list` の下限を持ち、下限は Scenario の本数と合う。10.1 → 10.2 の順は控えの表が先で正しい。14.1 に `tools/check-migrations.sh` が足された。新しい人間の確認待ちは無い
+- 観点 5（Story と要件）: check_chain の観点 8 は通る。ST64 の完了の判定 3 つ目（断った記録が残っていれば追いついたと出ない）は distribution :342-345 と Task 10.2 に当たる。satisfies（FR-136・FR-137）の外を満たそうとする spec は無い
+- 観点 6: `review/answers.md` に書いた（Q7・Q8 とも写った。答え以外の変更はあり。Migration Plan の戻しの文がどの D<n> にも当たらず、仮でない D12 も変わったので、決定の行は書かない）
+- 観点 7: spec_overlap.py candidates が 0 件（上の機械の検査の表に、手で見た ST62・ST24 の record-envelope を書いた）
+- 観点 8（文）: R25
+- 観点 9: 該当なし（explain.md は無い）
+
+---
+
+## R20〜R25 の処置の確かめ（2026-12-11）
+
+機械の検査（処置の後）: `openspec validate --strict` valid（INFO は ST62 の MODIFIED の 1 件だけ。前と同じ）/ `check_chain.py` OK / `review_triage.py` OK / `spec_overlap.py candidates` `[]` / `wording.py` は spec の「配った印」（ST62 の逐語）だけ。新しい Scenario（record-envelope 16 本・distribution の last-received 13 本と手順書の 2 本）は全部 tasks.md のどれかの Task に名前で出ており、`-- --list` の下限 16・13 は Task 10.1・10.2 が名指す本数と合う。proposal・tasks の本数（distribution 68・record-envelope 16）も spec と合う。
+
+- R20: 閉じた。record-envelope :11 は 1 件 1 トランザクションのまま、控えの書き込み・削除をその 1 件に入れ、それより前の 1 件は確定したまま残ると書いた。:64-67 は送り直しで揃うことを見て、送る順に依らない（1 件目が先に確定していれば `duplicate: true`）。消せないときの :69-72 も足された
+- R21: 閉じた。端末の空の控えと `id` の読めない控えは判定に入らない（distribution :310・D10 の判定の順・D21（仮））。:43-45 は試験で作れる形（同じ内容を 2 回拒否して 1 行・回数 2）になった。端末の空の側は :357-360 の Scenario「端末の分からない控えは件数に出すが、判定を止めない」で固定された（`id` の読めない側は R27）
+- R22: 閉じた。design の Migration Plan :264・Risks・proposal :36 は「更新が通った後は前の版へ戻せない」に直り、正典（distribution :3448-3455・:3548）と合う。手順書（D11（仮）・tasks 11.1）にも書く
+- R23: 閉じた。D23（仮）は範囲でも古さでも消さない側に倒し、費用（上限で捨てた記録の控えが残ると、その端末の判定が `まだ（断った記録が残っている）` のまま戻らない）と反転条件（本人が控えを消すサブコマンド）を台帳に書いた。Scenario :51-54 は範囲の内側の控えが残ることを見る
+- R24: 閉じた（`id` の読めない控えを除く。R27）。控え 3 件の Scenario、手順書の THEN の 2 つの行、消せないときの 500、413 と本文の形の要求、記録を消す操作の Scenario が入り、D24 の「衛星にも出さない」は API を足さないことに直った（ただし「本文が配列でない」は R26）
+- R25: 閉じた。「取り込み口」「受け口」は spec・design・proposal・tasks から消えた（`grep` で 0 件）。Requirement の名前は「携帯の収集アプリが…」になり、P23 の「（仮）」も外れた
+
+## R26. 「本文が配列でない要求」は要求全体の拒否ではない。4 つのエンドポイントは JSON のオブジェクト 1 つを 1 件として扱う
+- 成果物: openspec/changes/st64-unlabeled-guard-and-owner-migration/specs/record-envelope/spec.md
+- 根拠: record-envelope :10「要求全体の拒否（401・413・426・本文が配列でない要求）…を控えない」・:57-58（本文が配列でない要求を送る → 400 で拒否され、控えの行は増えない）・design :215。実物は 4 つとも `obj @ serde_json::Value::Object(_) => vec![obj]` で、オブジェクトの本文を 1 件の要求として 1 件ごとに処理し、1 件ごとの結果を返す（`crates/server/src/lib.rs:2386-2390` の `/ingest`、`:3714-3718` の `/heartbeat`、`drops.rs:397-401`、`media_missing.rs:225-229`）。要求全体で断るのは配列でもオブジェクトでもない本文と空の配列だけ（400 と空の結果）。今の文のままだと、オブジェクトの本文で 1 件を拒否したときに :5（1 件の拒否を控える）と :10（控えない）のどちらに従うかが決まらない。Scenario の「本文が配列でない要求」も、オブジェクトを送る試験なら 400 にならないことがある（受け付けられる 1 件なら 200）
+- kind: technical
+- 提案: :10・:57-58・design :215 を「本文が配列でもオブジェクトでもない要求と、空の配列」に直す。オブジェクト 1 つの本文で拒否した 1 件は配列の 1 件と同じく控えることを Requirement に書く（要るなら Scenario を 1 本足す）
+- 処置: fixed design.md —— 要求全体の拒否を「本文が配列でも JSON のオブジェクトでもない要求・空の配列」に直し（オブジェクト 1 つの本文は 1 件として扱うので控える）、record-envelope の Requirement と Scenario「要求全体を拒否したときは控えない」の WHEN（JSON の文字列の本文・空の配列）を合わせた
+
+## R27. 「`id` の読めない控えは、どの端末の判定にも入れない」を見る Scenario が無い
+- 成果物: openspec/changes/st64-unlabeled-guard-and-owner-migration/specs/distribution/spec.md
+- 根拠: distribution :310「端末の分からない控えと `id` の読めない控えがあれば、その件数を別の行で出し、どの端末の判定にも入れない」。判定を止めないことを見るのは「端末の分からない控えは件数に出すが、判定を止めない」（端末が空の破棄の報告）だけ。端末の識別子は読めて `id` だけが読めない控え（例: `phone-a` の、`id` が UUID でない生存信号）は、端末ごとの控えの件数に入れて `まだ（断った記録が残っている）` にする実装でも、今の Scenario は全部緑になる。D21（仮）の目的（携帯が作らない 1 件で本人の携帯の移行を止めない）がこちらの側では固定されていない。design :222 は件数を「端末の分からない控え」の 1 行に出すと言い、spec :310 は「その件数を別の行で」と言うので、`id` の読めない控えをどの行に出すかも読み分けられない
+- kind: technical
+- 提案: 「`id` の読めない控えは件数に出すが、その端末の判定を止めない」の Scenario を 1 本足し（GIVEN 位置が 3 分前の `phone-a` と、`phone-a` の `id` の読めない生存信号の控え → THEN 件数の行に 1、`phone-a` は `追いついた`）、Task 10.2 に印と下限 14 を足す。件数を出す行の名前を design と spec でそろえる
+- 処置: fixed 10.2 —— Scenario「id の読めない控えは、その端末の判定も止めない」を足し、件数は両方を合わせて「判定に入れない控え」の 1 行に出すと distribution の本文・design D10・tasks 10.2 で揃えた（`-- --list` の下限 14）
+
+
+---
+
+## R26・R27 の処置の確かめ（2026-12-11）
+
+機械の検査（処置の後）: `openspec validate --strict` valid（INFO は ST62 の MODIFIED の 1 件だけ）/ `check_chain.py` OK / `review_triage.py` OK / `spec_overlap.py candidates` `[]` / `wording.py` は spec の「配った印」（ST62 の逐語）だけ。distribution の ADDED は 69 本で、proposal・tasks の本数と合う。新しい Scenario「id の読めない控えは、その端末の判定も止めない」は Task 10.2 に印があり、`-- --list` の下限は 14 で、10.2 が名指す本数と合う。
+
+- R26: 閉じた。record-envelope :10 と design :215 は、要求全体の拒否を「本文が配列でも JSON のオブジェクトでもない要求・空の配列」に直した（実物の `lib.rs:2388`・`:3716`、`drops.rs:399`、`media_missing.rs:227` と合う）。オブジェクト 1 つの本文は :5 の 1 件の拒否として控える、と design :215 に書かれ、:10 と :5 のどちらに従うかも決まった。:57-58 の WHEN は JSON の文字列の本文と空の配列で、どちらも実物では 400 になる
+- R27: Scenario については閉じた。distribution の「id の読めない控えは、その端末の判定も止めない」が、`phone-a` の控えの件数 0 と判定 `追いついた` を固定する。行の名前は distribution :310・design D10 :144・tasks 10.2 で「判定に入れない控え」にそろった。ただし D21 の本文に古い名前が残る（R28）
+
+## R28. design D21 の本文だけが、件数を出す行を古い名前「端末の分からない控え」の 1 行と書いている
+- 成果物: openspec/changes/st64-unlabeled-guard-and-owner-migration/design.md
+- 根拠: design.md:222（D21（仮））「`last-received` は件数を「端末の分からない控え」の 1 行に出すだけで、どの端末の判定にも入れない（D10）」。R27 の処置の後は、distribution :310、design D10 :144、tasks 10.2 が「判定に入れない控え」の 1 行（端末が読めて `id` だけが読めない控えも入る）に統一された。D21 の文のままでは、`id` だけが読めない控えが「端末の分からない」行に入るのかが読み分けられない（R27 が挙げた読み分けの残り）
+- kind: technical
+- 提案: design.md:222 の「「端末の分からない控え」の 1 行」を「「判定に入れない控え」の 1 行」に直す
+- 処置: fixed D21 仮 —— design D21 の文を「両方を合わせた件数を「判定に入れない控え」の 1 行に出すだけ」に直した
+
+
+---
+
+## R28 の処置の確かめ（2026-12-11）
+
+- R28: 閉じた。design.md:222（D21（仮））は「`last-received` は両方を合わせた件数を「判定に入れない控え」の 1 行に出すだけ」になり、distribution :310・:360・:365、design D10 :144、tasks 10.2 と同じ名前になった。change の中（review/ を除く）に「「端末の分からない控え」」の行の名前は残っていない（`grep` で 0 件）。`openspec validate --strict` valid（INFO は ST62 の 1 件）/ `check_chain.py` OK / `review_triage.py` OK。新しい指摘は無い

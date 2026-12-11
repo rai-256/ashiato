@@ -1,6 +1,6 @@
 # ST64 実装タスク — 札の無い組み立てを正式版の上に入れず、本人の PC と携帯を新しい形へ移す
 
-読む順: `deep.md`（**本人の答え Q1〜Q6**）→ `defaults.md`（聞かない既定 C1〜C7・仮の候補 P1〜P4）→ このファイル → `specs/distribution/spec.md` → `design.md` → `premises.md` → `CLAUDE.md`。
+読む順: `deep.md`（**本人の答え Q1〜Q8**）→ `defaults.md`（聞かない既定 C1〜C7・仮の候補 P1〜P4）→ このファイル → `specs/distribution/spec.md` → `design.md` → `premises.md` → `CLAUDE.md`。
 
 **前提**: requires の ST62（ラベルの操作 `label.sh`・`label.yml`・記録のタグ・`<番号>-build` の名前）と ST58（インストーラの更新と戻し・PC の収集アプリの入れ替え）。ST58 は archive 済みで main にある。ST62 は下流の PR の head で gate を通った `d5f98f1` の spec を読んだ（`deps.json`）。下流の入口が ST62 の gate 済みの実装を取り込む（`python3 scripts/story_deps.py included ST64 ST62` が真であることを Task 3 の前に確かめる）。
 
@@ -14,12 +14,13 @@
 
 - **テストには `Scenario: <名前>` の印を置く。** Rust / Kotlin はコメント（`// Scenario: 何も入っていない PC には、署名ファイルの無い組み立ても入る`）、bash は `echo "== Scenario: …"`。
   `scripts/check_scenarios.py` が spec の全 Scenario と突き合わせる。印の名前は spec の `#### Scenario:` と**一字一句合わせる**
-- **この change の Scenario**: `distribution` の ADDED 61 本に ST64 が印を置く（全部このファイルのどこかの Task が名指しする）。MODIFIED の 4 本のうち、文を変えた Scenario は「正式版のラベルを持ったことの無い公開リリースは先行公開」（置くものに署名ファイルを足した）だけで、ST62 の印のある確かめ（`label.sh --self-test`）を新しい文に合わせて直す。**ST62 の印を消さない**
+- **この change の Scenario**: `distribution` の ADDED 69 本と `record-envelope` の ADDED 16 本に ST64 が印を置く（全部このファイルのどこかの Task が名指しする）。MODIFIED の 4 本のうち、文を変えた Scenario は「正式版のラベルを持ったことの無い公開リリースは先行公開」（置くものに署名ファイルを足した）だけで、ST62 の印のある確かめ（`label.sh --self-test`）を新しい文に合わせて直す。**ST62 の印を消さない**
 - **本人の決定（下流は変えない）**: Q1 ラベルを付けるときに配布物とは別の署名ファイルを置く（網に繋がずに確かめる）/ Q2 PC の署名の鍵は新しく作る（携帯の正式な鍵は使わない）/ Q3 PC の収集アプリは起動のたびに確かめる /
-  Q4 本人の携帯の鍵は本人も分からない（手順書は鍵を照らさずに進む。D16（仮））/ Q5 携帯はサーバで最後に届いた時刻が追いついたことを見てから入れ直す（最後の数分の欠けは受け入れた）/ Q6 本人の機器は最初の本物のラベルの後に本人が移す（この Story では移さない）。
-  聞かない既定: D5・D8・D9・D12・D13・D14・D17・D18（`defaults.md` C1〜C7）。D7 は D6 に伴う ST58 の入れ替えへの積み増し。仮: D2・D3・D4・D6・D10・D11・D15・D16・D19（反転条件は design）。D1 は本人の答え（Q1）
+  Q4 本人の携帯の鍵は本人も分からない（手順書は鍵を照らさずに進む。D16（仮））/ Q5 携帯はサーバで最後に届いた時刻が追いついたことを見てから入れ直す（最後の数分の欠けは受け入れた）/ Q6 本人の機器は最初の本物のラベルの後に本人が移す（この Story では移さない）/
+  Q7 サーバが 4 つのエンドポイントで拒否し、携帯が捨てずに残すものを控え、残っている間は `追いついた` を出さない（D20。携帯が捨てる記録の 6 つの理由は控えない）/ Q8 最後の数分の原本の欠けの報告は受け入れた欠けに足す（`last-received` に原本の欠けの報告の時刻の行を足さない）。
+  聞かない既定: D5・D8・D9・D12・D13・D14・D17・D18（`defaults.md` C1〜C7）。D7 は D6 に伴う ST58 の入れ替えへの積み増し。仮: D2・D3・D4・D6・D11・D15・D16・D19・D21・D22・D23・D24（反転条件は design）。D1 は本人の答え（Q1）、D10・D20 は本人の答え（Q5・Q7・Q8）
 - **名前は統一する**: 署名ファイル `ashiato-label-<番号>-build.sig`（1 行目 `ashiato-label 1`。形は design D2）・形の版のファイル `tools/release/label-format`・公開鍵の置き場 `tools/release/label-keys/<作った日>.pub`・鍵と署名のスクリプト `tools/release/label-key.sh`（`new`・`test`・`pub`・`sign`・`verify`）・secret `ASHIATO_LABEL_KEY`・
-  試験用の環境変数 `ASHIATO_SETUP_TEST_LABEL_PUBKEY`・`ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY`・試験の公開鍵のファイル `label-test-key.pub`（zip の置き場の外）・本人の機器の一覧 `tools/release/owner-installed.txt`・インストーラのサブコマンド `last-received`・サーバのサブコマンド `ashiato-server last-received`・判定の語 `追いついた`・`まだ`・`判定できない`・
+  試験用の環境変数 `ASHIATO_SETUP_TEST_LABEL_PUBKEY`・`ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY`・試験の公開鍵のファイル `label-test-key.pub`（zip の置き場の外）・本人の機器の一覧 `tools/release/owner-installed.txt`・インストーラのサブコマンド `last-received`・サーバのサブコマンド `ashiato-server last-received`・判定の語 `追いついた`・`まだ`・`まだ（断った記録が残っている）`・`判定できない`・拒否の控えの表 `core.rejected_item`（エンドポイントの名前 `ingest`・`heartbeat`・`drops`・`media_missing`）・その移行 `<作成時刻>_rejected_item.sql`・
   スクリプト `tools/release/label-guard-install.sh`・`tools/release/label-embed-check.sh`・`tools/release/owner-migration-rehearsal.sh`・`tools/android-st64-reinstall.sh`・`tools/check-owner-migration-doc.sh`・CI の job `owner-migration-windows`・手順書 `docs/owner-migration.md`・共有の材料 `docs/contracts/label-sig-vectors.json`
 - **抜け道を持たない**（D19）: 署名ファイルの確かめを外す起動の引数・環境変数・設定を足さない。試験用の環境変数は信じる鍵を 1 つ足すだけ
 - **試験用の環境変数は試験の組み立て（`cfg(ashiato_test_build)`）でだけ読む**。配る組み立てに名前ごと持たせない（`tools/release/check-artifacts.sh` の試験用の名前の一覧に足す）
@@ -27,7 +28,7 @@
 - **新しい依存を足さない**: Ed25519 の確かめは `Cargo.lock` に既にある `ring` を直に使う（P18）。足すときは `tools/check-licenses.sh`・`tools/check-vulns.sh` を通す（例外の表に足したら PR 本文に一覧）
 - **署名ファイルの規則は 1 つ**: 作る側（`label-key.sh`。openssl）と確かめる側（Rust の関数）は、共有の材料 `docs/contracts/label-sig-vectors.json`（openssl で作った署名ファイルと期待する判定）を両方の試験で当てて揃える
 - **自動の試験と CI は本物の配布元に問い合わせない**（受け手は loopback の手元の HTTP・偽の `gh`）
-- **送信の封筒・送信契約の版・取り込みの API・移行を変えない**（`tools/check-contract-version.sh`・`tools/check-migrations.sh` が落ちない。`last-received` は読むだけ）
+- **送信の封筒・送信契約の版・取り込みの 1 件ごとの結果の形・状態符号・冪等の判定を変えない**（`tools/check-contract-version.sh` が落ちない）。エンドポイントに足すのは拒否の控えを書く・消すことだけ（D20）。移行は控えの表の 1 つだけ足し、`migrations/ORDER` の末尾へ 1 行（`tools/check-migrations.sh`・`tools/check-released-migrations.sh` が落ちない）。`last-received` は読むだけ
 - **長いコマンドは `scripts/quiet-run`**（cargo test・gradle・エミュレータ）。試験の名前の接頭辞は `st64_`（Rust）・`St64`（Kotlin のクラス名）
 - 縦串・書き換え禁止・偽データ・録画のシナリオを足すなら Story ごとの新しいファイルに置き、共有のスクリプトの本体に書き足さない。Windows のインストーラの守りの確かめは `install-check.sh` に書き足さず、新しい `tools/release/label-guard-install.sh` に置く
 
@@ -106,20 +107,27 @@
   試験（`check-released-migrations.sh --self-test` に足す。使い捨ての木）: `echo "== Scenario: 本人の機器に入った版の移行を変えると、配った移行の検査が落ちる"`・`本人の機器に入った版の後に移行を足すのは止めない`・`一覧の commit を読めなければ、検査は落ちる`・`リポジトリの一覧から本人の機器の commit を消すと、検査は落ちる`
   検証: `tools/check-released-migrations.sh --self-test` rc=0 / `tools/check-released-migrations.sh` rc=0 / `tools/check-migrations.sh` rc=0
 
-## Task 10: 最後に届いた時刻を出すコマンド
+## Task 10: 拒否の控えと、最後に届いた時刻を出すコマンド
 
-- [ ] 10.1 `crates/server` にサブコマンド `ashiato-server last-received` を足す（D10（仮）。`update-history` と同じく `DATABASE_OWNER_URL`・loopback に限る。読むだけの取引で、記録と `access_log` に書かない）: 端末の識別子 × 論理ソースごとに、記録の最後の受信の時刻・その記録が作られた時刻・今からの分、生存信号を別の行で、端末ごとの判定の行（位置のソースの最も新しい記録が 10 分以内（ちょうどを含む）に作られて届いていれば `追いついた`、無ければ `判定できない`、ほかは `まだ`）を出す。記録の中身は出さない。
+- [ ] 10.1 拒否の控えの表と 4 つのエンドポイント（D20・D21（仮）・D22（仮）・D23（仮）・D24（仮））: 移行 `migrations/<作成時刻>_rejected_item.sql`（と `.down.sql`。`migrations/ORDER` の末尾へ 1 行）で `core.rejected_item` を足す（エンドポイント・利用者・端末（空を許す）・論理ソース（空を許す）・送られた `id`（空を許す）・内容の SHA-256（`id` の読めないときの鍵）・端末が作った時刻（空を許す）・理由・最初と最後に拒否した時刻・回数。エンドポイントと鍵で一意。アプリの役割に読む・足す・直す・消すの権限、ほかの役割には付けない）。
+  `crates/server` の `/ingest`・`/heartbeat`・`/drops`・`/media/missing` が、収集アプリの API キーの要求の 1 件ごとの拒否を控え（記録は携帯が捨てる 6 つの理由を除く。生存信号・破棄の報告・原本の欠けの報告は全部。`id` の読めない 1 件は内容の SHA-256 で、端末の読めない 1 件は端末を空にして）、受け付けた（重複を含む）1 件の控えを消す。1 件 1 トランザクションは変えず、控えの書き込み・削除はその 1 件のトランザクションに入れる。控えを書けない・消せなければその 1 件を戻し、残りを処理せずに 500（D22（仮））。破棄の報告では控えを消さない（D23（仮））。記録を消す操作は控えに触れない。要求全体の拒否と画面のログインの要求は控えない。1 件ごとの結果・状態符号・冪等は変えない。
+  書き出しの分類（`crates/server/src/export.rs`）に `rejected_item` を「書き出さない」（理由: 受け付けると消える拒否の一時の控え）で足す。記録の控えない理由の一覧は 1 か所の定数にし、試験が `collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt` の `PERMANENT_ERRORS` を読んで突き合わせる。
+  試験（`crates/server/src/st64_rejected_tests.rs`。テスト用 DB。名前は `st64_rejected_`）: `// Scenario: 携帯が残す理由で拒否した記録を控える`・`// Scenario: 携帯が捨てる理由で拒否した記録は控えない`・`// Scenario: 生存信号・破棄の報告・原本の欠けの報告は、どの理由で拒否しても控える`・`// Scenario: 控えていた 1 件を受け付けたら、控えを消す`・`// Scenario: 重複として受け付けたときも、控えを消す`・`// Scenario: 同じ 1 件をまた拒否しても、控えは 1 行のまま`・`// Scenario: id の読めない拒否は内容のハッシュで控え、同じ内容をまた拒否しても 1 行のまま`・`// Scenario: 端末の識別子の無い拒否は、端末の空の控えになる`・`// Scenario: 破棄の報告を受け付けても、記録の控えは消さない`・`// Scenario: 要求全体を拒否したときは控えない`・`// Scenario: 画面のログインで届いた要求の拒否は控えない`・`// Scenario: 控えを書けなければ、要求全体を 500 で返し、送り直すと揃う`・`// Scenario: 控えを消せなければ、要求全体を 500 で返し、その 1 件は格納しない`・`// Scenario: 控えない理由の一覧は、携帯の収集アプリが捨てる理由の一覧と同じ`・`// Scenario: 書き出しは控えの表を含めない`・`// Scenario: 記録を消しても、控えは残る`
+  検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st64_rejected_ && test "$(cargo test -p ashiato-server st64_rejected_ -- --list 2>/dev/null | grep -c ": test$")" -ge 16'` rc=0 / `tools/check-migrations.sh` rc=0 / `tools/check-released-migrations.sh` rc=0 / `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server export_'` rc=0 / `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server app_role'` rc=0
+  絞った検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cargo test -p ashiato-server st64_rejected_'` rc=0
+
+- [ ] 10.2 `crates/server` にサブコマンド `ashiato-server last-received` を足す（D10。`update-history` と同じく `DATABASE_OWNER_URL`・loopback に限る。読むだけの取引で、記録と `access_log` に書かない）: 端末の識別子 × 論理ソースごとに、記録の最後の受信の時刻・その記録が作られた時刻・今からの分、生存信号を別の行で、端末ごとの控えの件数と最も古い作られた時刻（エンドポイントと理由ごとの件数の内訳）、端末の分からない控えと `id` の読めない控えを合わせた件数の「判定に入れない控え」の行（どの端末の件数と判定にも入れない。D21（仮））、端末ごとの判定の行（D10 の 1〜4 の順: `まだ（断った記録が残っている）` → `判定できない` → 位置のソースの最も新しい記録が 10 分以内（ちょうどを含む）なら `追いついた` → `まだ`）を出す。原本の欠けの報告の時刻の行は出さない（Q8）。記録の中身は出さない。
   `crates/installer` にサブコマンド `last-received` を足す（昇格して設定を読み、`ashiato-server last-received` を呼んで出力をそのままコンソールに表示する）。
-  試験（`crates/server/src/st64_tests.rs`。テスト用 DB、今の時刻は引数で固定する）: `// Scenario: 端末とソースごとに、最後に届いた時刻と作られた時刻を出す`・`// Scenario: 生存信号は、記録と別の行で出す`・`// Scenario: 位置の最も新しい記録が 9 分前に作られて届いていれば、追いついた`・`// Scenario: 位置の最も新しい記録がちょうど 10 分前なら、追いついた`・`// Scenario: 位置の最も新しい記録が 11 分前なら、まだ`・`// Scenario: 位置の記録が無い端末は、判定できない`・`// Scenario: 最後に届いた時刻を出しても、何も書かない`（記録の表と `access_log` の件数の前後）。
-  インストーラの試験（`st64_last_received_`）: サブコマンドが昇格の命令と `ashiato-server last-received` の命令を組む
-  検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st64_ && test "$(cargo test -p ashiato-server st64_ -- --list 2>/dev/null | grep -c ": test$")" -ge 7'` rc=0 / `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-setup st64_last_received_ && test "$(cargo test -p ashiato-setup st64_last_received_ -- --list 2>/dev/null | grep -c ": test$")" -ge 1'` rc=0 / `tools/check-offsite.sh` rc=0
+  試験（`crates/server/src/st64_tests.rs`。テスト用 DB、今の時刻は引数で固定する。名前は `st64_last_received_`）: `// Scenario: 端末とソースごとに、最後に届いた時刻と作られた時刻を出す`・`// Scenario: 生存信号は、記録と別の行で出す`・`// Scenario: 位置の最も新しい記録が 9 分前に作られて届いていれば、追いついた`・`// Scenario: 位置の最も新しい記録がちょうど 10 分前なら、追いついた`・`// Scenario: 位置の最も新しい記録が 11 分前なら、まだ`・`// Scenario: 位置が新しくても、断って控えているものが残っていれば、まだ`・`// Scenario: 控えていた記録を受け付けた後は、追いついた`（取り込みのエンドポイントへ同じ `id` を送って控えを消してから）・`// Scenario: 生存信号・破棄の報告・原本の欠けの報告の控えも、判定をまだにする`・`// Scenario: 端末の分からない控えは件数に出すが、判定を止めない`・`// Scenario: id の読めない控えは、その端末の判定も止めない`・`// Scenario: 控えが 2 件以上あれば、最も古い作られた時刻と、エンドポイントと理由ごとの件数を出す`・`// Scenario: 原本の欠けの報告の届いた時刻の行は出さない`・`// Scenario: 位置の記録が無い端末は、判定できない`・`// Scenario: 最後に届いた時刻を出しても、何も書かない`（記録の表・控えの表・`access_log` の件数の前後）。
+  インストーラの試験（`st64_setup_last_received_`）: サブコマンドが昇格の命令と `ashiato-server last-received` の命令を組む
+  検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st64_last_received_ && test "$(cargo test -p ashiato-server st64_last_received_ -- --list 2>/dev/null | grep -c ": test$")" -ge 14'` rc=0 / `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-setup st64_setup_last_received_ && test "$(cargo test -p ashiato-setup st64_setup_last_received_ -- --list 2>/dev/null | grep -c ": test$")" -ge 1'` rc=0 / `tools/check-offsite.sh` rc=0
 
 ## Task 11: 文書
 
-- [ ] 11.1 新しい手順書 `docs/owner-migration.md`（D11（仮）・D12・D16（仮））: 移す前の控え（`last-received` の出力と記録の件数）→ サーバ（ラベル付きの zip と署名ファイルを落とし、インストーラで更新。通らなければ「アプリと機能」で消して入れ直す）→ PC の収集アプリ（0.1.x を止め、新しい zip と署名ファイルを同じフォルダに展開し、`--install-autostart`、起こす。古い zip を消す）→ 携帯（`last-received` で `追いついた` を見てから、できれば最も新しい位置が 5 分以内になるのを待って消し、正式な鍵の APK を入れて設定し直す。受け入れた欠けを書く。写真の原本の送り直し）→ 移した後の確かめ。付録に携帯の鍵を照らす 3 行。
+- [ ] 11.1 新しい手順書 `docs/owner-migration.md`（D11（仮）・D12・D16（仮））: 移す前の控え（`last-received` の出力と記録の件数。サーバの更新は通ったら前の版へ戻せないこと）→ サーバ（ラベル付きの zip と署名ファイルを落とし、インストーラで更新。通らなければ「アプリと機能」で消して入れ直す）→ PC の収集アプリ（0.1.x を止め、新しい zip と署名ファイルを同じフォルダに展開し、`--install-autostart`、起こす。古い zip を消す）→ 携帯（サーバを移した後に携帯のアプリを設定の「アプリ」から強制停止して開き直し、その時刻を控える → `last-received` で、その端末の位置の行の届いた時刻が控えた時刻より後で判定が `追いついた` になるのを見て、できれば最も新しい位置が 5 分以内になるのを待って消す。`まだ（断った記録が残っている）` なら入れ直さず、出ているエンドポイントと理由を開発の側へ渡して受け付けるサーバの直しを待つ（D10・Q7）→ 正式な鍵の APK を入れて設定し直す。受け入れた欠け（最後の数分の位置・生存信号・破棄の報告・原本の欠けの報告・時計のずれの測定・健康の権限の変わり目。Q5・Q8）を書く。写真の原本の送り直し）→ 移した後の確かめ。付録に携帯の鍵を照らす 3 行。
   `docs/release.md`: PC の署名の鍵を作って公開鍵を入れる順（最初の本物のラベルの前）・鍵を替える・漏れたとき（D3（仮））・§7 を手順書へ向ける 1 行に置き換える。`docs/install.md` と `docs/collector-setup.md`: 署名ファイルを zip と一緒に落とす・止まったときの文。
   `docs/handoff/ST63.md`: 入れ替えが署名ファイルを運ぶこと・署名ファイルの名前は更新の確認の候補にしない（D7）。`docs/handoff/ST60.md`: Linux のサーバに入れる手段を作るとき、同じ守りと署名ファイルの行を足す（D2 の反転条件）。
-  スクリプト `tools/check-owner-migration-doc.sh`（`--self-test` つき）: `echo "== Scenario: 手順書は、サーバ・PC の収集アプリ・携帯の順で、携帯は追いついたことを見てから消す"`（段の見出しの順と、携帯の段で `last-received` が消す手順より前にあることを見る）
+  スクリプト `tools/check-owner-migration-doc.sh`（`--self-test` つき）: `echo "== Scenario: 手順書は、サーバ・PC の収集アプリ・携帯の順で、携帯は追いついたことを見てから消す"`（段の見出しの順と、携帯の段で `last-received` が消す手順より前にあることを見る）・`echo "== Scenario: 手順書の携帯の段は、アプリを起動し直してから見て、断った記録が残っていれば入れ直さない"`（携帯の段で「起動し直す」と起動し直した時刻を控える手順が `last-received` より前・起動し直した時刻より後に届いた位置で見る旨の行・`まだ（断った記録が残っている）` と入れ直さない旨の行・受け入れた欠けに「原本の欠けの報告」）
   検証: `tools/check-owner-migration-doc.sh` rc=0 / `tools/check-owner-migration-doc.sh --self-test` rc=0 / `bash -c 'grep -q "owner-migration.md" docs/release.md && grep -q "label-key.sh new" docs/release.md && grep -q "ashiato-label-" docs/install.md && grep -q "ashiato-label-" docs/collector-setup.md && grep -q "ashiato-label-" docs/handoff/ST63.md && grep -q "ST64" docs/handoff/ST60.md'` rc=0
 
 ## Task 12: 0.1.0 からの移り方を CI の Windows で予行する
@@ -134,7 +142,7 @@
 
 - [ ] 13.1 新しい段のスクリプト `tools/android-st64-reinstall.sh`（D14。ST58 の `android-st58-replace.sh` と同じ形。`--self-test` は印の行の欠けた出力で落ちる）: debug の鍵の試験の組み立ての APK と、試験用の正式な鍵（使い捨て）で署名した同じ版番号より大きい APK を組む → 前者を入れて手元のサーバ（CI のエミュレータの job が既に使う `127.0.0.1:18787` の受け手と、同じ job の DB）に設定し、位置（`adb emu geo fix`）・写真・アプリの利用を積んで送る → 手元のサーバで `ashiato-server last-received` を走らせ `追いついた` を見る →
   `echo "== Scenario: 鍵の違う版は、上書きでは入らない"`（`adb install -r` が拒否され、前の版の `versionCode` のまま）→ `adb uninstall` → 後者を入れて設定し直す → `echo "== Scenario: 携帯は追いついたことを確かめてから入れ直すと、記録が届き続ける"`（入れ直した後の位置の記録が別の端末の識別子で届く）。
-  写真とアプリの利用が読み直されて重ならないこと（同じ内容の記録の件数が増えない）と、位置を取る間隔と送る間隔（止まっている間も含む）を見て、`premises.md` の P11・P12・P16・P23 に結果を書き、確かさを 4 に上げる（P16 か P23 が外れたら D10 の判定を上流へ返す）。
+  写真とアプリの利用が読み直されて重ならないこと（同じ内容の記録の件数が増えない）と、位置を取る間隔と送る間隔（止まっている間も含む）を見て、`premises.md` の P11・P12・P23 に結果を書き、確かさを 4 に上げる（P23 が外れたら D10 の判定を上流へ返す。P16 は断られる記録を作らないので見ない）。
   位置を取る間隔が 1 分・送る間隔が 5 分から外れたら（止まっている間に位置が作られない・送りが 10 分を越えて遅れる）、スクリプトは理由を出して rc≠0 で落ちる（D10 の前提 P23 が崩れた印で、上流へ返す）。
   CI のエミュレータの job（`ci.yml` の `../tools/android-st58-replace.sh` の後）に `../tools/android-st64-reinstall.sh` の段を足す
   検証: `scripts/quiet-run emu -- tools/android-st64-reinstall.sh` rc=0（スクリプトの中で段ごとの印を照らし、1 つでも欠ければ落ちる） / `tools/android-st64-reinstall.sh --self-test` rc=0 / `bash -c 'grep -q "android-st64-reinstall.sh" .github/workflows/ci.yml'` rc=0
@@ -143,7 +151,7 @@
 
 - [ ] 14.1 Scenario の印の突き合わせと、作業場の検査
   検証: `python3 scripts/check_scenarios.py . st64-unlabeled-guard-and-owner-migration` rc=0 / `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && scripts/quiet-run all -- cargo test --workspace'` rc=0 /
-  `bash -c 'tools/check-offsite.sh && tools/check-updater-deps.sh && tools/check-contract-version.sh && tools/check-licenses.sh && tools/check-secrets.sh && tools/check-no-time-server.sh'` rc=0
+  `bash -c 'tools/check-offsite.sh && tools/check-updater-deps.sh && tools/check-contract-version.sh && tools/check-licenses.sh && tools/check-secrets.sh && tools/check-no-time-server.sh && tools/check-migrations.sh'` rc=0
 
 ## 人間の確認待ち（確認バッチ。PR の CI が緑になった後）
 
