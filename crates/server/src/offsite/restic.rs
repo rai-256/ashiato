@@ -152,6 +152,30 @@ impl Restic {
         self.run(["snapshots"], ResticFailure::SendFailed)
     }
 
+    /// 保管庫の控えに保存する restic repository id を読む。
+    pub fn repository_id(&self) -> Result<String> {
+        let mut command = self.command()?;
+        let output = command
+            .args(["cat", "config"])
+            .output()
+            .map_err(|_| anyhow::Error::new(ResticError(ResticFailure::SendFailed)))?;
+        if !output.status.success() {
+            return Err(anyhow::Error::new(ResticError(ResticFailure::from_output(
+                output.status.code().unwrap_or(1),
+                &[output.stdout.as_slice(), output.stderr.as_slice()].concat(),
+            ))));
+        }
+        serde_json::from_slice::<serde_json::Value>(&output.stdout)
+            .ok()
+            .and_then(|value| {
+                value
+                    .get("id")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            })
+            .ok_or_else(|| anyhow::anyhow!("restic の保管庫 id が読めない"))
+    }
+
     /// 指定した写しを保管庫へ送る。
     pub fn backup(&self, source: &Path) -> Result<Vec<ResticJson>> {
         self.unlock()?;
@@ -331,8 +355,8 @@ fn parse_json_lines(output: &[u8], _failure: ResticFailure) -> Result<Vec<Restic
                     message_type: parsed.message_type,
                     id: parsed.id,
                     snapshots: parsed.snapshots,
-                tags: parsed.tags,
-                time: parsed.time,
+                    tags: parsed.tags,
+                    time: parsed.time,
                 })
                 .collect()
         })

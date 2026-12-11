@@ -111,7 +111,9 @@ impl Sender {
         if notice.clock == ClockDecision::Behind {
             self.pending_clock = ClockDecision::Behind;
             self.pending_previous = notice.previous_started_at;
-        } else if notice.clock == ClockDecision::Ahead || self.pending_clock == ClockDecision::Normal {
+        } else if notice.clock == ClockDecision::Ahead
+            || self.pending_clock == ClockDecision::Normal
+        {
             self.pending_clock = notice.clock;
             self.pending_previous = notice.previous_started_at;
         }
@@ -181,10 +183,9 @@ impl Sender {
             offsite_key,
         );
         if super::target::read_receipt(&self.config.state_dir)?.is_none() {
-            let initialized = restic.init()?;
-            if let Some(id) = initialized.iter().find_map(|line| line.id.as_deref()) {
-                super::target::record_repository(&self.config.state_dir, repository, Some(id))?;
-            }
+            restic.init()?;
+            let id = restic.repository_id()?;
+            super::target::record_repository(&self.config.state_dir, repository, Some(&id))?;
         }
         let files = files_in(&staging)?;
         let sizes = files
@@ -220,6 +221,7 @@ impl Sender {
                 format!("set={}", set.name.as_str()),
                 "part".to_owned(),
                 format!("kind={kind}-{index}"),
+                format!("seq={}", set.manifest.seq),
                 "pg=17".to_owned(),
             ];
             restic.backup_with_options(
@@ -233,6 +235,7 @@ impl Sender {
         let tags = vec![
             format!("set={}", set.name.as_str()),
             "full".to_owned(),
+            format!("seq={}", set.manifest.seq),
             "pg=17".to_owned(),
         ];
         restic.backup_with_options(

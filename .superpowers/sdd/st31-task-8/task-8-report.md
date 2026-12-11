@@ -39,3 +39,12 @@
 - GREEN: 同コマンド rc=0、19 passed。`cargo test -p ashiato-server st31_retention_ -- --list` は 19 本。
 - 正規検証: `scripts/verify-run 8.1` は PASS、rc=0、82 秒。証跡は `openspec/changes/st31-offsite-encrypted-copy/evidence.jsonl`。
 - 懸念: 拠点内の組の通し番号からの clock return 自動検出は、現行 retention API がローカル組一覧を受け取らないため、status.json の clock_jumps 取り込みと通知由来の減算までに留まる。
+
+## Fix report（fix round 2）
+
+- F1: retention の 19 本を、使い捨て rest-server に実際の snapshot を `--time` 付きで作成し、`verify_and_retain`・`check`・`forget`・`prune` を通した統合試験へ置き換えた。テスト環境変数が無い場合はスキップせず失敗する。
+- F2: `status.json` の `clock_jumps` と置き場別 `last_seq` を控えへ取り込み、送信通知・future snapshot・snapshot の時刻順の `seq=` 逆行から時計の戻りを検出して一度だけ減算し、保護対象が無くなった jump を控えから外す。送信時には full/part snapshot に `seq=` を付ける。
+- F10: `restic cat config` の repository id を送信後に取得して控えを必ず作るようにし、控えが無い場合も保持処理を黙って停止しないようにした。
+- RED: 初回の統合試験は `restic cat config` の snapshot JSON 読み取りで EOF となった。これは config が snapshot の行形式ではないための期待された回帰失敗だった。
+- GREEN: `scripts/verify-run 8.1` を再実行し PASS、rc=0、19 本。`git diff --check` も PASS。
+- 全 server suite は通常環境で実行し、今回の rest-server 統合試験は `ASHIATO_TEST_RESTIC` 不在で失敗、別件の `ch34_body_over_limit_is_413_and_stores_nothing` も失敗した。正規検証は rest-server 起動込みで PASS。
