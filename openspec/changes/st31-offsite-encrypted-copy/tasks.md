@@ -28,11 +28,11 @@
 
 ## Task 1: restic を版と指紋で固定し、試験の rest-server を用意する
 
-- [ ] 1.1 `tools/release/restic.lock`（D14）: Windows（`restic_0.18.1_windows_amd64.zip`）と Linux（`restic_0.18.1_linux_amd64.bz2`）の `url_windows=`・`url_linux=` と `sha256_windows=`・`sha256_linux=`（GitHub の release から 1 回落として `sha256sum` で控える）・`version=0.18.1`・許諾の文の場所。Windows の CI の試験（Task 10.2）だけで使う rest-server（`rest-server_0.14.0_windows_amd64.zip`）の `url_rest_server_windows=`・`sha256_rest_server_windows=` も同じ lock に置く（配布物には入れない）。`tools/release/restic.sh`: `fetch <windows|linux> <置き場>`（指紋を比べ、違えば rc≠0 で「指紋が違う」）・`--self-test`（偽の zip と、指紋を差し替えた lock で `// Scenario: restic の指紋が違えば組まない` の印つきで rc≠0 と「指紋が違う」を見る）
+- [x] 1.1 `tools/release/restic.lock`（D14）: Windows（`restic_0.18.1_windows_amd64.zip`）と Linux（`restic_0.18.1_linux_amd64.bz2`）の `url_windows=`・`url_linux=` と `sha256_windows=`・`sha256_linux=`（GitHub の release から 1 回落として `sha256sum` で控える）・`version=0.18.1`・許諾の文の場所。Windows の CI の試験（Task 10.2）だけで使う rest-server（`rest-server_0.14.0_windows_amd64.zip`）の `url_rest_server_windows=`・`sha256_rest_server_windows=` も同じ lock に置く（配布物には入れない）。`tools/release/restic.sh`: `fetch <windows|linux> <置き場>`（指紋を比べ、違えば rc≠0 で「指紋が違う」）・`--self-test`（偽の zip と、指紋を差し替えた lock で `// Scenario: restic の指紋が違えば組まない` の印つきで rc≠0 と「指紋が違う」を見る）
   検証: `tools/release/restic.sh --self-test` rc=0 / `bash -c 'grep -cE "^sha256_(windows|linux|rest_server_windows)=[0-9a-f]{64}$" tools/release/restic.lock | grep -qx 3'` rc=0
-- [ ] 1.2 `tools/st31-offsite-env.sh`（`up` / `down` / `--self-test`）: `restic.sh fetch linux` で restic を取り、docker で rest-server 0.14.0 を `--private-repos` とパスワードの表で起こし（番号は `tools/ports.sh` の割り当てに足す。並走する worktree と被らない形）、環境を `$TMPDIR/st31-offsite.env` に書く。`--self-test` は起こして `restic init`・`backup`・`snapshots` が通り、`down` で container と置き場と `$TMPDIR/st31-offsite.env` が消えることを見る
+- [x] 1.2 `tools/st31-offsite-env.sh`（`up` / `down` / `--self-test`）: `restic.sh fetch linux` で restic を取り、docker で rest-server 0.14.0 を `--private-repos` とパスワードの表で起こし（番号は `tools/ports.sh` の割り当てに足す。並走する worktree と被らない形）、環境を `$TMPDIR/st31-offsite.env` に書く。`--self-test` は起こして `restic init`・`backup`・`snapshots` が通り、`down` で container と置き場と `$TMPDIR/st31-offsite.env` が消えることを見る
   検証: `tools/st31-offsite-env.sh --self-test` rc=0
-- [ ] 1.3 許諾と脆弱性: `tools/licenses/` の表と全文に restic（BSD 2 条項）を足す。`tools/check-vulns.sh` に restic の版の問い合わせ（OSV の Go の module `github.com/restic/restic`。D14）を足し、自己検査に `// Scenario: 脆弱性の検査が restic の版を見る`（既知の脆弱性を持つ版として偽の答えを返す差し込みで、restic の名前と版を挙げて落ちる）を置く。依存を変えたら AGENTS.md の「依存の脆弱性」に従う
+- [x] 1.3 許諾と脆弱性: `tools/licenses/` の表と全文に restic（BSD 2 条項）を足す。`tools/check-vulns.sh` に restic の版の問い合わせ（OSV の Go の module `github.com/restic/restic`。D14）を足し、自己検査に `// Scenario: 脆弱性の検査が restic の版を見る`（既知の脆弱性を持つ版として偽の答えを返す差し込みで、restic の名前と版を挙げて落ちる）を置く。依存を変えたら AGENTS.md の「依存の脆弱性」に従う
   検証: `tools/check-vulns.sh --self-test` rc=0 / `tools/check-licenses.sh` rc=0
 
 ## Task 2: 子プロセスを起こす部品を 1 つにし、検査で守る
