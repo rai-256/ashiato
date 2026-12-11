@@ -110,7 +110,7 @@
 
 ## Task 9: 状態の API の拠点外の欄とログ
 
-- [ ] 9.1 `GET /backup-status` に `offsite` を足す（D12・D18）。ST30 の欄は変えない。月の費用の見込み・100 円を越えるか・鍵の指紋・拠点内の暗号化の印。ログは 1 回 1 行・決まった語。`docs/openapi.json` を `src/bin/openapi.rs` から作り直す。
+- [x] 9.1 `GET /backup-status` に `offsite` を足す（D12・D18）。ST30 の欄は変えない。月の費用の見込み・100 円を越えるか・鍵の指紋・拠点内の暗号化の印。ログは 1 回 1 行・決まった語。`docs/openapi.json` を `src/bin/openapi.rs` から作り直す。
   試験: `// Scenario: 送れた後に状態を読むと、最後に送れた組と保管庫の大きさが出る`・`// Scenario: 送っている途中は、送っている組と確定した区切りの数が出る`・`// Scenario: 拠点外の失敗の状態とログは決まった語だけを持つ`・`// Scenario: 拠点外の失敗は、拠点内の最後の失敗に入らない`・`// Scenario: 単価が 0 円なら、月の費用の見込みは 0 円`・`// Scenario: 見込みが 100 円を越えても送り続ける`・`// Scenario: 拠点外の回は、ログに 1 行ずつ残る`・`// Scenario: 違うパスワードでは auth_failed になる`・`// Scenario: 古いスナップショットを消す仕事が失敗すると prune_failed になり、送れた組は数える`
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; tools/st31-offsite-env.sh up && set -a && . "$TMPDIR/st31-offsite.env" && set +a && scripts/quiet-run ct -- cargo test -p ashiato-server st31_status_ ; rc=$?; tools/st31-offsite-env.sh down; [ $rc = 0 ] && test "$(cargo test -p ashiato-server st31_status_ -- --list 2>/dev/null | grep -c ": test$")" -ge 9'` rc=0 / `tools/check-openapi.sh` rc=0 / `tools/check-log-private.sh` rc=0
 
