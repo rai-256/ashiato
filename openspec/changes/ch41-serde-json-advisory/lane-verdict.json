@@ -1,0 +1,35 @@
+{
+ "lane": "light",
+ "reason": "same",
+ "declared": {
+  "reason": "same",
+  "paths": [
+   "Cargo.lock",
+   "osv-scanner.toml",
+   "docs/changes/CH41.md",
+   "openspec/changes/ch41-serde-json-advisory/**"
+  ],
+  "why": "Cargo.lock の serde_json を同じ 1.x の範囲で勧告の直ったパッチ版へ上げる（cargo update -p serde_json）だけで、Cargo.toml の要求（\"1\"）・製品のコード・API や送信の契約・移行は変えない。上げられない勧告があれば osv-scanner.toml の例外の表に理由と 90 日以内の期限を足す。JSON の読み書きの結果は同じで、利用者から見た振る舞いは変わらない。記録の消失・秘密・認可・待ち受けに触れず、作り方の不確実性も無い"
+ },
+ "at": "2026-12-11T09:14:04+00:00",
+ "config": "tools/lanes.json",
+ "entry": {
+  "ok": true,
+  "why": [],
+  "paths": [
+   "Cargo.lock",
+   "osv-scanner.toml",
+   "docs/changes/CH41.md",
+   "openspec/changes/ch41-serde-json-advisory/**"
+  ],
+  "classes": [
+   "deps",
+   "docs"
+  ],
+  "code": [
+   "Cargo.lock",
+   "osv-scanner.toml",
+   "openspec/changes/ch41-serde-json-advisory/**"
+  ]
+ }
+}
