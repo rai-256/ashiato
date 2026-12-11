@@ -287,7 +287,7 @@
 
 ## Task 13: 全体
 
-- [ ] 13.1 全体の確かめ
+- [x] 13.1 全体の確かめ
   検証: `python3 scripts/check_scenarios.py . ch21-trial-use-before-verify` rc=0 / `tools/tsukau/public-title.sh --self-test` rc=0 / `tools/tsukau/verify-batch.sh --self-test` rc=0 / `tools/tsukau/env-hook.sh --self-test` rc=0 / `python3 scripts/tsukau.py check` rc=0
 
 ## 人間の確認待ち
