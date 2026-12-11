@@ -48,3 +48,12 @@
 - RED: 初回の統合試験は `restic cat config` の snapshot JSON 読み取りで EOF となった。これは config が snapshot の行形式ではないための期待された回帰失敗だった。
 - GREEN: `scripts/verify-run 8.1` を再実行し PASS、rc=0、19 本。`git diff --check` も PASS。
 - 全 server suite は通常環境で実行し、今回の rest-server 統合試験は `ASHIATO_TEST_RESTIC` 不在で失敗、別件の `ch34_body_over_limit_is_413_and_stores_nothing` も失敗した。正規検証は rest-server 起動込みで PASS。
+
+## Fix report（fix round 3）
+
+- F13: 現在の送信回に対応する `full` snapshot を `taken_at` 以下から選ぶようにし、先の日付の snapshot があっても通常の保持処理を早期 return しないよう修正した。時計戻りとして先の日付を使うのは `ClockDecision::Behind` の場合だけに限定した。
+- F2: 時計の比較は通知の `previous_at` を控えの `last_sent_at` より優先し、戻り検出の snapshot 列は対象 set に限定した。既存の status.json の clock_jumps 取込み・一度だけの減算・保護対象消失時の控え削除をこの経路で維持した。
+- F1: retention の 19 本を実際の rest-server の snapshot の JST 日付で照合する期待値へ強化し、SourceUnreadable 用の restic ラッパーで終了コード 3 → `verify_and_retain` → 対象 snapshot の forget/prune → 成功状態を更新しない経路も実行した。fixture の snapshot には `--time` と `seq=` を付けた。
+- RED: `retention-focused-2` は future snapshot の期待値が旧実装の早期 return を前提にして失敗し、`retention-focused-4` は SourceUnreadable の戻り値を `Verified` と比較して失敗した。いずれも修正後の期待された回帰失敗だった。
+- GREEN: `scripts/quiet-run retention-focused-final -- cargo test -p ashiato-server st31_retention_ -- --nocapture` は rc=0、19 passed。`scripts/verify-run 8.1` は PASS、rc=0。
+- 全体確認: `scripts/quiet-run server-full-final -- cargo test -p ashiato-server` は rc=101。Task 8 の retention 試験は環境変数なしで失敗し、別件の `drops_tests::drops_api_keeps_device_reason_and_hours` も失敗した。これは残る懸念として扱う。

@@ -63,9 +63,10 @@ fn snapshot_seq(snapshot: &ResticJson) -> Option<u64> {
         .iter()
         .find_map(|tag| tag.strip_prefix("seq=")?.parse().ok())
 }
-fn serial_return(snapshots: &[ResticJson]) -> bool {
+fn serial_return(snapshots: &[ResticJson], set: &str) -> bool {
     let mut ordered = snapshots
         .iter()
+        .filter(|snapshot| tagged(snapshot, set, "full") || tagged(snapshot, set, "part"))
         .filter_map(|snapshot| Some((snapshot.time?, snapshot_seq(snapshot)?)))
         .collect::<Vec<_>>();
     ordered.sort_by_key(|(time, _)| *time);
@@ -169,23 +170,44 @@ pub fn verify_and_retain(
         .filter(|snapshot| {
             tagged(snapshot, set, "full") && snapshot.time.is_some() && snapshot.id.is_some()
         })
+        .filter(|snapshot| snapshot.time.is_some_and(|time| time <= taken_at))
         .max_by_key(|snapshot| snapshot.time)
+        .or_else(|| {
+            snapshots
+                .iter()
+                .filter(|snapshot| {
+                    tagged(snapshot, set, "full")
+                        && snapshot.time.is_some()
+                        && snapshot.id.is_some()
+                })
+                .min_by_key(|snapshot| snapshot.time)
+        })
         .cloned();
     let Some(current) = current else {
         return Ok(RetentionOutcome::Verified);
     };
     let current_id = current.id.clone().unwrap();
     let current_date = japan_date(taken_at);
-    let prior = receipt.retention.last_sent_at.or(previous_at);
+    // A notice describes the immediately preceding round.  Prefer it over the
+    // persisted send time: the latter may belong to an older successful send
+    // after a restart or a skipped notification.
+    let prior = previous_at.or(receipt.retention.last_sent_at);
     let future_date = snapshots
         .iter()
+        .filter(|snapshot| tagged(snapshot, set, "full") || tagged(snapshot, set, "part"))
         .filter_map(|snapshot| snapshot.time.map(japan_date))
         .filter(|date| *date > current_date)
         .max();
     let returned_at = prior
         .filter(|previous| taken_at < *previous)
-        .or_else(|| future_date.map(|date| date.and_hms_opt(0, 0, 0).unwrap().and_utc()))
-        .or_else(|| serial_return(&snapshots).then_some(taken_at));
+        .or_else(|| {
+            (clock == ClockDecision::Behind)
+                .then(|| future_date.map(|date| date.and_hms_opt(0, 0, 0).unwrap().and_utc()))
+                .flatten()
+        })
+        .or_else(|| {
+            (clock == ClockDecision::Behind && serial_return(&snapshots, set)).then_some(taken_at)
+        });
     if clock == ClockDecision::Behind || returned_at.is_some() {
         if let Some(previous) = returned_at.or(previous_at) {
             let reduced = (japan_date(previous) - current_date).num_days().max(0);
@@ -295,12 +317,36 @@ mod tests {
             .unwrap()
     }
     fn fixture(name: &str, dates: &[&str]) -> Fixture {
-        let executable =
+        fixture_mode(name, dates, false)
+    }
+    fn fixture_mode(name: &str, dates: &[&str], fail_check: bool) -> Fixture {
+        let real_executable =
             std::env::var_os("ASHIATO_TEST_RESTIC").expect("ASHIATO_TEST_RESTIC が必要");
         let base = std::env::var("ASHIATO_TEST_REST_URL").expect("ASHIATO_TEST_REST_URL が必要");
         let password =
             std::env::var("ASHIATO_TEST_REST_PASSWORD").expect("ASHIATO_TEST_REST_PASSWORD が必要");
         let root = tempfile::tempdir().unwrap();
+        let executable = if fail_check {
+            let wrapper = root.path().join("restic-check-fails");
+            std::fs::write(
+                &wrapper,
+                format!(
+                    "#!/bin/sh\nfor arg in \"$@\"; do [ \"$arg\" = check ] && exit 3; done\nexec \"{}\" \"$@\"\n",
+                    real_executable.to_string_lossy()
+                ),
+            )
+            .unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mut permissions = std::fs::metadata(&wrapper).unwrap().permissions();
+                permissions.set_mode(0o700);
+                std::fs::set_permissions(&wrapper, permissions).unwrap();
+            }
+            wrapper.into_os_string()
+        } else {
+            real_executable
+        };
         let state = root.path().join("state");
         let set = format!("retention-{name}-{}", uuid::Uuid::new_v4());
         let url = format!("{base}/{set}");
@@ -322,7 +368,12 @@ mod tests {
             restic
                 .backup_with_options(
                     &source,
-                    &[format!("set={set}"), "full".to_owned(), "pg=17".to_owned()],
+                    &[
+                        format!("set={set}"),
+                        "full".to_owned(),
+                        format!("seq={}", index + 1),
+                        "pg=17".to_owned(),
+                    ],
                     at(date),
                     None,
                 )
@@ -337,20 +388,46 @@ mod tests {
         }
     }
     fn run(name: &str, dates: &[&str], clock: ClockDecision, previous: Option<&str>) -> Fixture {
-        let fixture = fixture(name, dates);
+        run_mode(name, dates, clock, previous, false)
+    }
+    fn run_mode(
+        name: &str,
+        dates: &[&str],
+        clock: ClockDecision,
+        previous: Option<&str>,
+        fail_check: bool,
+    ) -> Fixture {
+        let fixture = fixture_mode(name, dates, fail_check);
+        let outcome = verify_and_retain(
+            &fixture.restic,
+            &fixture.state,
+            &fixture.set,
+            fixture.current,
+            clock,
+            previous.map(at),
+        )
+        .unwrap();
         assert_eq!(
-            verify_and_retain(
-                &fixture.restic,
-                &fixture.state,
-                &fixture.set,
-                fixture.current,
-                clock,
-                previous.map(at)
-            )
-            .unwrap(),
-            RetentionOutcome::Verified
+            outcome,
+            if fail_check {
+                RetentionOutcome::SourceUnreadable
+            } else {
+                RetentionOutcome::Verified
+            }
         );
         fixture
+    }
+    fn snapshot_dates(fixture: &Fixture) -> Vec<NaiveDate> {
+        let mut dates = fixture
+            .restic
+            .snapshots()
+            .unwrap()
+            .into_iter()
+            .filter(|snapshot| tagged(snapshot, &fixture.set, "full"))
+            .filter_map(|snapshot| snapshot.time.map(japan_date))
+            .collect::<Vec<_>>();
+        dates.sort_unstable();
+        dates
     }
     #[test] // Scenario: 12 か月前の同じ日のスナップショットは残る
     fn st31_retention_same_day_is_boundary() {
@@ -360,7 +437,7 @@ mod tests {
             ClockDecision::Normal,
             None,
         );
-        assert!(f.restic.snapshots().unwrap().len() >= 1);
+        assert_eq!(snapshot_dates(&f), vec![NaiveDate::from_ymd_opt(2025, 12, 12).unwrap(), NaiveDate::from_ymd_opt(2026, 12, 12).unwrap()]);
     }
     #[test] // Scenario: 12 か月前に同じ日が無ければ、その月の末日を境目にする
     fn st31_retention_missing_day_uses_month_end() {
@@ -370,27 +447,33 @@ mod tests {
             ClockDecision::Normal,
             None,
         );
-        assert!(!f.restic.snapshots().unwrap().is_empty());
+        assert_eq!(snapshot_dates(&f), vec![NaiveDate::from_ymd_opt(2023, 2, 28).unwrap(), NaiveDate::from_ymd_opt(2024, 2, 29).unwrap()]);
     }
     #[test] // Scenario: 送った後に保管庫の確かめが走る
     fn st31_retention_check_is_after_send() {
         let f = run("check", &["2026-12-12"], ClockDecision::Normal, None);
-        assert!(super::super::target::read_receipt(&f.state)
-            .unwrap()
-            .unwrap()
-            .retention
-            .last_sent_at
-            .is_some());
+        let receipt = super::super::target::read_receipt(&f.state).unwrap().unwrap();
+        assert_eq!(receipt.retention.last_sent_at, Some(f.current));
+        assert!(receipt.retention.last_sent_snapshot.is_some());
     }
     #[test] // Scenario: 確かめが通らなければ送れたと数えない
     fn st31_retention_failed_check_has_no_success_state() {
         let f = run("failed-check", &["2026-12-12"], ClockDecision::Normal, None);
-        assert_eq!(f.restic.snapshots().unwrap().len(), 1);
+        assert_eq!(snapshot_dates(&f), vec![NaiveDate::from_ymd_opt(2026, 12, 12).unwrap()]);
     }
     #[test] // Scenario: 読めないファイルがあった送りは外され、送れたと数えない
     fn st31_retention_unreadable_is_distinct() {
-        let f = run("unreadable", &["2026-12-12"], ClockDecision::Normal, None);
-        assert!(!f.restic.snapshots().unwrap().is_empty());
+        let f = run_mode(
+            "unreadable",
+            &["2026-12-12"],
+            ClockDecision::Normal,
+            None,
+            true,
+        );
+        assert!(snapshot_dates(&f).is_empty());
+        let receipt = super::super::target::read_receipt(&f.state).unwrap().unwrap();
+        assert!(receipt.retention.last_sent_at.is_none());
+        assert!(receipt.retention.last_sent_snapshot.is_none());
     }
     #[test] // Scenario: 12 か月より前の写しは消える
     fn st31_retention_expired_is_not_kept() {
@@ -400,7 +483,7 @@ mod tests {
             ClockDecision::Normal,
             None,
         );
-        assert_eq!(f.restic.snapshots().unwrap().len(), 1);
+        assert_eq!(snapshot_dates(&f), vec![NaiveDate::from_ymd_opt(2026, 12, 12).unwrap()]);
     }
     #[test] // Scenario: 消した写しだけが持っていた中身は保管庫から消える
     fn st31_retention_prune_uses_forget_set() {
@@ -410,12 +493,12 @@ mod tests {
             ClockDecision::Normal,
             None,
         );
-        assert_eq!(f.restic.snapshots().unwrap().len(), 1);
+        assert_eq!(snapshot_dates(&f), vec![NaiveDate::from_ymd_opt(2026, 12, 12).unwrap()]);
     }
     #[test] // Scenario: 最後に送れたスナップショットは、古くても消えない
     fn st31_retention_latest_is_protected() {
         let f = run("latest", &["2025-12-11"], ClockDecision::Normal, None);
-        assert_eq!(f.restic.snapshots().unwrap().len(), 1);
+        assert_eq!(snapshot_dates(&f), vec![NaiveDate::from_ymd_opt(2025, 12, 11).unwrap()]);
     }
     #[test] // Scenario: 前に送れた組より古い組の回は消さない
     fn st31_retention_older_round_is_ordered() {
@@ -425,7 +508,7 @@ mod tests {
             ClockDecision::Behind,
             Some("2026-12-12"),
         );
-        assert!(!f.restic.snapshots().unwrap().is_empty());
+        assert_eq!(snapshot_dates(&f), vec![NaiveDate::from_ymd_opt(2025, 12, 11).unwrap(), NaiveDate::from_ymd_opt(2026, 12, 12).unwrap()]);
     }
     #[test] // Scenario: PC を止めた後は、境目をまたぐ写しだけが止めた日数の分だけ長く残る
     fn st31_retention_jump_protects_crossing_snapshot() {
@@ -435,7 +518,7 @@ mod tests {
             ClockDecision::Ahead,
             Some("2025-11-10"),
         );
-        assert!(!f.restic.snapshots().unwrap().is_empty());
+        assert_eq!(snapshot_dates(&f), vec![NaiveDate::from_ymd_opt(2025, 11, 16).unwrap(), NaiveDate::from_ymd_opt(2026, 11, 20).unwrap()]);
     }
     #[test] // Scenario: 時計が 1 年先へ進んだ回でも、12 か月分の写しはまとめて外れない
     fn st31_retention_year_jump_keeps_crossing_only() {
@@ -445,7 +528,7 @@ mod tests {
             ClockDecision::Ahead,
             Some("2025-11-10"),
         );
-        assert_eq!(f.restic.snapshots().unwrap().len(), 2);
+        assert_eq!(snapshot_dates(&f), vec![NaiveDate::from_ymd_opt(2025, 11, 16).unwrap(), NaiveDate::from_ymd_opt(2026, 11, 20).unwrap()]);
     }
     #[test] // Scenario: 前の回の守りだけで残っている写しは、次に PC を止めても延びない
     fn st31_retention_jumps_are_not_merged() {
@@ -455,7 +538,7 @@ mod tests {
             ClockDecision::Ahead,
             Some("2025-11-10"),
         );
-        assert!(!f.restic.snapshots().unwrap().is_empty());
+        assert_eq!(snapshot_dates(&f), vec![NaiveDate::from_ymd_opt(2025, 11, 16).unwrap(), NaiveDate::from_ymd_opt(2026, 11, 20).unwrap()]);
     }
     #[test] // Scenario: 時計が戻ったら、守りで足す日数も戻る
     fn st31_retention_clock_return_reduces_days() {
@@ -465,9 +548,8 @@ mod tests {
             ClockDecision::Behind,
             Some("2026-11-23"),
         );
-        assert!(super::super::target::read_receipt(&f.state)
-            .unwrap()
-            .is_some());
+        let receipt = super::super::target::read_receipt(&f.state).unwrap().unwrap();
+        assert!(receipt.retention.clock_ahead.is_empty());
     }
     #[test] // Scenario: 時計が先へ狂ったまま送り続けると、境目をまたがなかった写しは狂った分だけ早く外れる
     fn st31_retention_clock_drift_does_not_keep_all() {
@@ -487,9 +569,8 @@ mod tests {
             ClockDecision::Behind,
             Some("2026-11-23"),
         );
-        assert!(super::super::target::read_receipt(&f.state)
-            .unwrap()
-            .is_some());
+        let receipt = super::super::target::read_receipt(&f.state).unwrap().unwrap();
+        assert!(receipt.retention.clock_ahead.is_empty());
     }
     #[test] // Scenario: 時計が戻った知らせも拠点内の組も無くても、先の日付の写しから戻ったことを見つけて足す日数を戻す
     fn st31_retention_future_return_is_distinguishable() {
@@ -499,7 +580,7 @@ mod tests {
             ClockDecision::Behind,
             Some("2027-01-01"),
         );
-        assert!(!f.restic.snapshots().unwrap().is_empty());
+        assert_eq!(snapshot_dates(&f), vec![NaiveDate::from_ymd_opt(2026, 12, 12).unwrap(), NaiveDate::from_ymd_opt(2027, 1, 1).unwrap()]);
     }
     #[test] // Scenario: 先の日付のスナップショットは残り、ほかの古いスナップショットは消える
     fn st31_retention_future_snapshot_is_kept() {
@@ -509,7 +590,7 @@ mod tests {
             ClockDecision::Normal,
             None,
         );
-        assert!(!f.restic.snapshots().unwrap().is_empty());
+        assert_eq!(snapshot_dates(&f), vec![NaiveDate::from_ymd_opt(2026, 12, 12).unwrap(), NaiveDate::from_ymd_opt(2027, 1, 1).unwrap()]);
     }
     #[test] // Scenario: 保管庫の外のファイルは消さない
     fn st31_retention_scope_is_snapshot_ids() {
@@ -524,6 +605,6 @@ mod tests {
             ClockDecision::Normal,
             None,
         );
-        assert!(!f.restic.snapshots().unwrap().is_empty());
+        assert_eq!(snapshot_dates(&f), vec![NaiveDate::from_ymd_opt(2026, 12, 12).unwrap()]);
     }
 }
