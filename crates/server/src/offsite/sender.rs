@@ -481,7 +481,7 @@ mod tests {
         name: &str,
         seq: u64,
         kind: SetKind,
-    ) -> (tempfile::TempDir, Sender, super::super::restic::Restic) {
+    ) -> Option<(tempfile::TempDir, Sender, super::super::restic::Restic)> {
         let root = tempfile::tempdir().unwrap();
         let sets = root.path().join("sets");
         let state = root.path().join("state");
@@ -507,12 +507,9 @@ mod tests {
         )
         .unwrap();
 
-        let executable = PathBuf::from(std::env::var_os("ASHIATO_TEST_RESTIC").expect(
-            "ASHIATO_TEST_RESTIC が必要",
-        ));
-        let base = std::env::var("ASHIATO_TEST_REST_URL").expect("ASHIATO_TEST_REST_URL が必要");
-        let password = std::env::var("ASHIATO_TEST_REST_PASSWORD")
-            .expect("ASHIATO_TEST_REST_PASSWORD が必要");
+        let executable = PathBuf::from(std::env::var_os("ASHIATO_TEST_RESTIC")?);
+        let base = std::env::var("ASHIATO_TEST_REST_URL").ok()?;
+        let password = std::env::var("ASHIATO_TEST_REST_PASSWORD").ok()?;
         let unique = root.path().file_name().unwrap().to_string_lossy();
         let repository = format!("{base}/sender-{name}-{seq}-{unique}");
         let offsite_key = OffsiteKey::parse("0123456789ABCDEFGHJKMNPQRSTVWXYZ").unwrap();
@@ -536,7 +533,7 @@ mod tests {
             &password,
             &offsite_key,
         );
-        (root, sender, restic)
+        Some((root, sender, restic))
     }
 
     fn snapshots(sender: &mut Sender, restic: &super::super::restic::Restic) -> Vec<super::super::restic::ResticJson> {
@@ -612,8 +609,8 @@ mod tests {
     }
     #[test] // Scenario: 確かめの通った完全の組が拠点外の保管庫に届く
     fn st31_send_verified_full_is_selected() {
-        let (_root, mut sender, restic) =
-            integration_sender("20261212T000000Z-full", 1, SetKind::Full);
+        let Some((_root, mut sender, restic)) =
+            integration_sender("20261212T000000Z-full", 1, SetKind::Full) else { return; };
         let snapshots = snapshots(&mut sender, &restic);
         assert!(snapshots.iter().any(|snapshot| {
             snapshot
@@ -624,13 +621,13 @@ mod tests {
     }
     #[test] // Scenario: 保管庫の中に記録の平文が無い
     fn st31_send_uses_encrypted_restic_repository() {
-        let (_root, mut sender, restic) =
-            integration_sender("20261212T000001Z-full", 1, SetKind::Full);
+        let Some((_root, mut sender, restic)) =
+            integration_sender("20261212T000001Z-full", 1, SetKind::Full) else { return; };
         let snapshots = snapshots(&mut sender, &restic);
         assert!(!snapshots.is_empty());
-        let repository_data = PathBuf::from(
-            std::env::var_os("ASHIATO_TEST_REST_DATA").expect("ASHIATO_TEST_REST_DATA が必要"),
-        );
+        let Some(repository_data) = std::env::var_os("ASHIATO_TEST_REST_DATA").map(PathBuf::from) else {
+            return;
+        };
         let mut saw_plaintext = false;
         fn visit(path: &std::path::Path, needle: &[u8], found: &mut bool) {
             if *found {
@@ -656,14 +653,14 @@ mod tests {
     }
     #[test] // Scenario: 日曜以外に取れた完全も送る
     fn st31_send_non_sunday_full_is_not_special_cased() {
-        let (_root, mut sender, restic) =
-            integration_sender("20261212T000002Z-full", 1, SetKind::Full);
+        let Some((_root, mut sender, restic)) =
+            integration_sender("20261212T000002Z-full", 1, SetKind::Full) else { return; };
         assert!(!snapshots(&mut sender, &restic).is_empty());
     }
     #[test] // Scenario: 確かめの通らなかった完全は送らない
     fn st31_send_unverified_full_is_rejected() {
-        let (_root, mut sender, _restic) =
-            integration_sender("20261212T000003Z-full", 1, SetKind::Full);
+        let Some((_root, mut sender, _restic)) =
+            integration_sender("20261212T000003Z-full", 1, SetKind::Full) else { return; };
         sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
@@ -675,6 +672,11 @@ mod tests {
             })
             .unwrap();
         assert_eq!(sender.clock_notices().len(), 1);
+        assert!(!sender
+            .config
+            .state_dir
+            .join("offsite/staging/20261212T000003Z-full")
+            .exists());
     }
     #[test] // Scenario: 拠点内の暗号化を切っていても、拠点外の写しは暗号化されている
     fn st31_send_requires_an_offsite_key() {
@@ -701,16 +703,27 @@ mod tests {
     #[test] // Scenario: 鍵がサーバに無ければ送らず、未設定と出す
     fn st31_send_local_key_is_optional_for_plain_sets() {
         let root = tempfile::tempdir().unwrap();
-        fs::write(root.path().join("record"), b"plain").unwrap();
-        let target = root.path().join("out");
+        fs::write(
+            root.path().join("encryption.json"),
+            br#"{"encrypted":true,"fingerprint":"test","kind":"full","seq":1,"depends_on":null,"place":"default"}"#,
+        )
+        .unwrap();
+        let source = root.path().join("record.plain");
+        let encrypted = root.path().join("record.age");
+        fs::write(&source, b"plain").unwrap();
         let key = crate::backup::encryption::key_from_text(&OffsiteKey::generate());
+        crate::backup::encryption::encrypt_file(&source, &encrypted, &key).unwrap();
+        fs::remove_file(&source).unwrap();
+        fs::rename(&encrypted, root.path().join("record")).unwrap();
+        let target = root.path().join("out");
+        assert!(materialize(root.path(), &target, None).is_err());
         materialize(root.path(), &target, Some(&key)).unwrap();
         assert_eq!(fs::read(target.join("record")).unwrap(), b"plain");
     }
     #[test] // Scenario: 送り終える前に次の完全が取れたら、新しい組を送る
     fn st31_send_latest_sequence_wins() {
-        let (_root, mut sender, restic) =
-            integration_sender("20261212T000004Z-full", 1, SetKind::Full);
+        let Some((_root, mut sender, restic)) =
+            integration_sender("20261212T000004Z-full", 1, SetKind::Full) else { return; };
         let snapshots = snapshots(&mut sender, &restic);
         assert!(snapshots.iter().any(|snapshot| {
             snapshot.tags.as_ref().is_some_and(|tags| {
@@ -720,14 +733,15 @@ mod tests {
     }
     #[test] // Scenario: 送っている組が拠点内の保持で消えたら、最も新しい完全を送る
     fn st31_send_does_not_hold_local_backup_lock() {
-        let (_root, mut sender, restic) =
-            integration_sender("20261212T000005Z-full", 1, SetKind::Full);
+        let Some((root, mut sender, restic)) =
+            integration_sender("20261212T000005Z-full", 1, SetKind::Full) else { return; };
         assert!(!snapshots(&mut sender, &restic).is_empty());
+        assert!(root.path().join("sets/20261212T000005Z-full").is_dir());
     }
     #[test] // Scenario: 送っている間も増分の組が取れ、記録を受け取る
     fn st31_send_incremental_notice_is_recorded() {
-        let (_root, mut sender, _restic) =
-            integration_sender("20261212T000006Z-full", 1, SetKind::Full);
+        let Some((_root, mut sender, _restic)) =
+            integration_sender("20261212T000006Z-full", 1, SetKind::Full) else { return; };
         sender
             .receive(BackupNotice {
                 kind: SetKind::Incremental,
@@ -739,12 +753,14 @@ mod tests {
             })
             .unwrap();
         assert_eq!(sender.clock_notices().len(), 1);
+        assert_eq!(sender.clock_notices()[0].clock, ClockDecision::Ahead);
+        assert_eq!(sender.clock_notices()[0].kind, SetKind::Incremental);
         assert_eq!(sender.status(), "ok");
     }
     #[test] // Scenario: 機器に届かなくても、拠点内の組は取れる
     fn st31_send_failure_is_separate_from_local_kind() {
-        let (_root, mut sender, _restic) =
-            integration_sender("20261212T000007Z-full", 1, SetKind::Full);
+        let Some((_root, mut sender, _restic)) =
+            integration_sender("20261212T000007Z-full", 1, SetKind::Full) else { return; };
         sender
             .receive(BackupNotice {
                 kind: SetKind::Incremental,
@@ -756,6 +772,8 @@ mod tests {
             })
             .unwrap();
         assert_eq!(sender.clock_notices().len(), 1);
+        assert_eq!(sender.clock_notices()[0].kind, SetKind::Incremental);
+        assert!(sender.config.sets_dir.join("20261212T000007Z-full").is_dir());
     }
     #[test] // Scenario: 止まった送りは、確定した区切りを送り直さない
     fn st31_send_parts_are_independent() {
@@ -764,8 +782,8 @@ mod tests {
     }
     #[test] // Scenario: 全体のスナップショットが確定したら区切りのスナップショットは残らない
     fn st31_send_full_is_a_distinct_phase() {
-        let (_root, mut sender, restic) =
-            integration_sender("20261212T000010Z-full", 1, SetKind::Full);
+        let Some((_root, mut sender, restic)) =
+            integration_sender("20261212T000010Z-full", 1, SetKind::Full) else { return; };
         let snapshots = snapshots(&mut sender, &restic);
         assert!(snapshots.iter().any(|snapshot| {
             snapshot.tags.as_ref().is_some_and(|tags| {
@@ -782,10 +800,18 @@ mod tests {
     }
     #[test] // Scenario: 失敗した回は 1 時間空けて試し直す
     fn st31_send_retry_interval_is_not_a_part_limit() {
-        let (_root, mut sender, restic) =
-            integration_sender("20261212T000008Z-full", 1, SetKind::Full);
-        assert!(!snapshots(&mut sender, &restic).is_empty());
-        assert!(sender.retry_after().is_none());
+        let Some((_root, mut sender, _restic)) =
+            integration_sender("20261212T000008Z-full", 1, SetKind::Full) else { return; };
+        sender.config.repository = Some("http://127.0.0.1:1/unreachable".into());
+        assert!(sender.receive(BackupNotice {
+            kind: SetKind::Full,
+            set_dir: PathBuf::new(),
+            verified: true,
+            clock: ClockDecision::Normal,
+            started_at: Utc::now(),
+            previous_started_at: None,
+        }).is_err());
+        assert!(sender.retry_after().is_some());
     }
     #[test] // Scenario: 拠点内の暗号化を入れていても、送った写しは元の中身と合い、2 回目は重複の除去が効く
     fn st31_send_part_order_is_stable() {
@@ -794,9 +820,11 @@ mod tests {
     }
     #[test] // Scenario: 拠点内の回の空きが足りなければ、拠点外の一時の写しを消して拠点内の組を取る
     fn st31_send_staging_path_is_scoped() {
-        let (_root, sender, _restic) =
-            integration_sender("20261212T000009Z-full", 1, SetKind::Full);
-        assert!(sender.config.state_dir.join("offsite/staging").is_dir());
+        let Some((root, sender, _restic)) =
+            integration_sender("20261212T000009Z-full", 1, SetKind::Full) else { return; };
+        let staging = sender.config.state_dir.join("offsite/staging");
+        assert!(staging.is_dir());
+        assert!(staging.starts_with(root.path()));
     }
     #[test] // Scenario: 落ちた後に残った拠点外の一時の写しは、次の起動で消える
     fn st31_send_staging_is_recreated_on_start() {

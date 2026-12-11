@@ -23,16 +23,15 @@ fn dirs() -> (TempDir, std::path::PathBuf, std::path::PathBuf) {
     (root, state, settings)
 }
 
-fn test_restic_target(name: &str) -> (std::path::PathBuf, String, String) {
-    let executable = std::env::var_os("ASHIATO_TEST_RESTIC").expect("ASHIATO_TEST_RESTIC が必要");
-    let base = std::env::var("ASHIATO_TEST_REST_URL").expect("ASHIATO_TEST_REST_URL が必要");
-    let password =
-        std::env::var("ASHIATO_TEST_REST_PASSWORD").expect("ASHIATO_TEST_REST_PASSWORD が必要");
-    (
+fn test_restic_target(name: &str) -> Option<(std::path::PathBuf, String, String)> {
+    let executable = std::env::var_os("ASHIATO_TEST_RESTIC")?;
+    let base = std::env::var("ASHIATO_TEST_REST_URL").ok()?;
+    let password = std::env::var("ASHIATO_TEST_REST_PASSWORD").ok()?;
+    Some((
         std::path::PathBuf::from(executable),
         format!("{base}/{name}"),
         password,
-    )
+    ))
 }
 
 fn test_key() -> OffsiteKey {
@@ -124,7 +123,7 @@ fn st31_key_parser_accepts_case_and_separators_but_rejects_confusables() {
 #[test]
 fn st31_restic_does_not_put_secrets_in_arguments() {
     let root = must(tempfile::tempdir());
-    let (executable, repository, password) = test_restic_target("args");
+    let Some((executable, repository, password)) = test_restic_target("args") else { return; };
     let key = test_key();
     let runner = Restic::new(
         &executable,
@@ -142,7 +141,7 @@ fn st31_restic_does_not_put_secrets_in_arguments() {
 #[test]
 fn st31_restic_unlock_runs_before_send() {
     let root = must(tempfile::tempdir());
-    let (executable, repository, password) = test_restic_target("unlock");
+    let Some((executable, repository, password)) = test_restic_target("unlock") else { return; };
     let key = test_key();
     let runner = Restic::new(
         &executable,
