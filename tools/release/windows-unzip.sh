@@ -90,13 +90,19 @@ PY
 }
 
 self_test() {
-  local d fake root case_name
+  local d fake root original
   d="$(mktemp -d)"
   trap 'rm -rf "$d"' RETURN
   root="$d/root"
-  mkdir -p "$root/.github/workflows"
-  cp "$ROOT"/.github/workflows/{ci,number,nightly}.yml "$root/.github/workflows/"
-  python3 - "$root" <<'PY'
+  original="$d/original"
+  mkdir -p "$original/.github/workflows"
+  cp "$ROOT"/.github/workflows/{ci,number,nightly}.yml "$original/.github/workflows/"
+
+  prepare_workflow_fixture() {
+    rm -rf "$root"
+    mkdir -p "$root"
+    cp -R "$original/.github" "$root/"
+    python3 - "$root" <<'PY'
 import pathlib, sys, yaml
 root = pathlib.Path(sys.argv[1])
 targets = {
@@ -109,12 +115,18 @@ for filename, jobs in targets.items():
     doc = yaml.safe_load(path.read_text())
     for job_name in jobs:
         steps = doc["jobs"][job_name]["steps"]
-        steps.insert(1, {"run": "tools/release/windows-unzip.sh", "shell": "bash"})
+        if not any(str(step.get("run", "")).strip().removeprefix("./") ==
+                   "tools/release/windows-unzip.sh" for step in steps):
+            steps.insert(1, {"run": "tools/release/windows-unzip.sh", "shell": "bash"})
     path.write_text(yaml.safe_dump(doc, sort_keys=False))
 PY
+  }
+
+  prepare_workflow_fixture
   check_workflows "$root"
   echo 'self-test: workflow-ok ok'
 
+  prepare_workflow_fixture
   python3 - "$root" <<'PY'
 import pathlib, sys, yaml
 root = pathlib.Path(sys.argv[1])
@@ -127,26 +139,25 @@ PY
   if check_workflows "$root" >/dev/null 2>&1; then return 1; fi
   echo 'self-test: step-missing ok'
 
-  cp "$ROOT"/.github/workflows/ci.yml "$root/.github/workflows/ci.yml"
+  prepare_workflow_fixture
   python3 - "$root" <<'PY'
 import pathlib, sys, yaml
 root = pathlib.Path(sys.argv[1]); path = root / ".github/workflows/ci.yml"
 doc = yaml.safe_load(path.read_text()); steps = doc["jobs"]["package-windows"]["steps"]
-steps.insert(1, {"run": "tools/release/windows-unzip.sh", "shell": "bash"})
-unzip = next(s for s in steps if str(s.get("run", "")).strip() == "tools/release/windows-unzip.sh")
-steps.remove(unzip); steps.insert(2, unzip)
+checkout = next(i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith("actions/checkout@"))
+unzip = next(s for s in steps if str(s.get("run", "")).strip().removeprefix("./") == "tools/release/windows-unzip.sh")
+steps.remove(unzip); steps.insert(checkout + 2, unzip)
 path.write_text(yaml.safe_dump(doc, sort_keys=False))
 PY
   if check_workflows "$root" >/dev/null 2>&1; then return 1; fi
   echo 'self-test: step-moved ok'
 
-  cp "$ROOT"/.github/workflows/ci.yml "$root/.github/workflows/ci.yml"
+  prepare_workflow_fixture
   python3 - "$root" <<'PY'
 import pathlib, sys, yaml
 root = pathlib.Path(sys.argv[1]); path = root / ".github/workflows/ci.yml"
 doc = yaml.safe_load(path.read_text()); steps = doc["jobs"]["package-windows"]["steps"]
-steps.insert(1, {"run": "tools/release/windows-unzip.sh", "shell": "bash"})
-next(s for s in steps if str(s.get("run", "")).strip() == "tools/release/windows-unzip.sh").pop("shell", None)
+next(s for s in steps if str(s.get("run", "")).strip().removeprefix("./") == "tools/release/windows-unzip.sh").pop("shell", None)
 path.write_text(yaml.safe_dump(doc, sort_keys=False))
 PY
   if check_workflows "$root" >/dev/null 2>&1; then return 1; fi
