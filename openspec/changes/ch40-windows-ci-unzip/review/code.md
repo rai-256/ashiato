@@ -38,6 +38,7 @@
 - 判定: ADDRESSED（re-review 2 @35749d4b2d230adf64a4b5daf5ecf230d8745c13）
 - 判定: ADDRESSED（re-review 3 @c7e89f48c5418f5f6e6b828d18e0443331ac96e2）
 - 判定: ADDRESSED（re-review 4 @1ffc56d366ff6ac49502373dbca336e6efbab56c）
+- 判定: ADDRESSED（re-review 5 @750b2ffec7bd2c216fc4a6c09648412ed7f6fb35）
 
 ## R2. 自己試験 `no-unzip-not-windows` は Windows でないときの守り（:191）を消しても緑になる
 - 成果物: tools/release/windows-unzip.sh:173-176,191
@@ -51,6 +52,7 @@
 - 判定: ADDRESSED（re-review 2 @35749d4b2d230adf64a4b5daf5ecf230d8745c13）
 - 判定: ADDRESSED（re-review 3 @c7e89f48c5418f5f6e6b828d18e0443331ac96e2）
 - 判定: ADDRESSED（re-review 4 @1ffc56d366ff6ac49502373dbca336e6efbab56c）
+- 判定: ADDRESSED（re-review 5 @750b2ffec7bd2c216fc4a6c09648412ed7f6fb35）
 
 ## R3. 「既に使える」分岐は版をログに出さない（design D3）。そのため tasks 3.1 の済みの条件が、この分岐では満たせない
 - 成果物: tools/release/windows-unzip.sh:217-221 / design.md D3（:54-55「見つけた場所と版をログに出して」）/ tasks.md 3.1
@@ -64,6 +66,7 @@
 - 判定: ADDRESSED（re-review 2 @35749d4b2d230adf64a4b5daf5ecf230d8745c13）
 - 判定: ADDRESSED（re-review 3 @c7e89f48c5418f5f6e6b828d18e0443331ac96e2）
 - 判定: ADDRESSED（re-review 4 @1ffc56d366ff6ac49502373dbca336e6efbab56c）
+- 判定: ADDRESSED（re-review 5 @750b2ffec7bd2c216fc4a6c09648412ed7f6fb35）
 
 ## R4. PATH に使えない `unzip` があると、MSYS2 から入れずに理由を出さないまま止まる
 - 成果物: tools/release/windows-unzip.sh:217-219 / design.md D3
@@ -78,6 +81,7 @@
 - 判定: ADDRESSED（re-review 2 @35749d4b2d230adf64a4b5daf5ecf230d8745c13）
 - 判定: ADDRESSED（re-review 3 @c7e89f48c5418f5f6e6b828d18e0443331ac96e2）
 - 判定: ADDRESSED（re-review 4 @1ffc56d366ff6ac49502373dbca336e6efbab56c）
+- 判定: ADDRESSED（re-review 5 @750b2ffec7bd2c216fc4a6c09648412ed7f6fb35）
 
 ## R5. `--check-workflows` は `runs-on` を式で書いた Windows の job を黙って対象から外し、見た job の数を出さない
 - 成果物: tools/release/windows-unzip.sh:65,86-88
@@ -91,6 +95,7 @@
 - 判定: ADDRESSED（re-review 2 @35749d4b2d230adf64a4b5daf5ecf230d8745c13）
 - 判定: ADDRESSED（re-review 3 @c7e89f48c5418f5f6e6b828d18e0443331ac96e2）
 - 判定: ADDRESSED（re-review 4 @1ffc56d366ff6ac49502373dbca336e6efbab56c）
+- 判定: ADDRESSED（re-review 5 @750b2ffec7bd2c216fc4a6c09648412ed7f6fb35）
 
 ## 手 6 で確かめて指摘にしなかったもの
 
@@ -127,6 +132,7 @@
 - 判定: ADDRESSED（re-review 2 @35749d4b2d230adf64a4b5daf5ecf230d8745c13）
 - 判定: ADDRESSED（re-review 3 @c7e89f48c5418f5f6e6b828d18e0443331ac96e2）
 - 判定: ADDRESSED（re-review 4 @1ffc56d366ff6ac49502373dbca336e6efbab56c）
+- 判定: ADDRESSED（re-review 5 @750b2ffec7bd2c216fc4a6c09648412ed7f6fb35）
 
 ## /code-review（99c0554..40693ae）
 
@@ -142,6 +148,7 @@
 - 判定: ADDRESSED（re-review 2 @35749d4b2d230adf64a4b5daf5ecf230d8745c13）
 - 判定: ADDRESSED（re-review 3 @c7e89f48c5418f5f6e6b828d18e0443331ac96e2）
 - 判定: ADDRESSED（re-review 4 @1ffc56d366ff6ac49502373dbca336e6efbab56c）
+- 判定: ADDRESSED（re-review 5 @750b2ffec7bd2c216fc4a6c09648412ed7f6fb35）
 
 ## R8. MSYS2's msys-2.0.dll is copied into `$RUNNER_TEMP/windows-unzip/bin` along with unzip.exe. The MSYS2 runtime works out its root `/` from where the DLL sits, so the copied unzip treats `/` as `$RUNNER_TEMP/windows-unzip`. A path like `/tmp/tmp.X/sample.zip`, passed unconverted under MSYS_NO_PATHCONV=1, then points to a different place than Git Bash's /tmp, and probe_unzip (and install-check.sh after it) fail. Fix: implement design D2's fallback (1) now: put only unzip.exe and zipinfo.exe alongside Git for Windows' msys-2.0.dll, and copy no MSYS2 DLLs.
 - 成果物: tools/release/windows-unzip.sh:194
@@ -153,6 +160,7 @@
 - 判定: ADDRESSED（re-review 2 @35749d4b2d230adf64a4b5daf5ecf230d8745c13）
 - 判定: ADDRESSED（re-review 3 @c7e89f48c5418f5f6e6b828d18e0443331ac96e2）
 - 判定: ADDRESSED（re-review 4 @1ffc56d366ff6ac49502373dbca336e6efbab56c）
+- 判定: ADDRESSED（re-review 5 @750b2ffec7bd2c216fc4a6c09648412ed7f6fb35）
 
 ## R9. pacman runs as `-S` only. It never refreshes the package list (-Sy) and never retries, even though design D2 says to refresh with `pacman -Sy` and try once more when the package list is stale or the download fails. Fix: if the first `pacman -S` fails, run `pacman -Sy --noconfirm --needed unzip` once.
 - 成果物: tools/release/windows-unzip.sh:189
@@ -164,6 +172,7 @@
 - 判定: ADDRESSED（re-review 2 @35749d4b2d230adf64a4b5daf5ecf230d8745c13）
 - 判定: ADDRESSED（re-review 3 @c7e89f48c5418f5f6e6b828d18e0443331ac96e2）
 - 判定: ADDRESSED（re-review 4 @1ffc56d366ff6ac49502373dbca336e6efbab56c）
+- 判定: ADDRESSED（re-review 5 @750b2ffec7bd2c216fc4a6c09648412ed7f6fb35）
 
 ## R10. Every `*.dll` in `C:\msys64\usr\bin` is copied (hundreds of files), not just the DLLs unzip needs, and that directory goes to the front of PATH for all later steps through GITHUB_PATH. Design D2 says to copy only 'the MSYS2 DLLs it loads'. Native Windows programs such as cargo, node or the PostgreSQL tools could pick up a different DLL with the same name from it. Fix: copy only the DLLs unzip.exe and zipinfo.exe depend on (find them with `ldd` or `objdump -p`).
 - 成果物: tools/release/windows-unzip.sh:193
@@ -175,6 +184,7 @@
 - 判定: ADDRESSED（re-review 2 @35749d4b2d230adf64a4b5daf5ecf230d8745c13）
 - 判定: ADDRESSED（re-review 3 @c7e89f48c5418f5f6e6b828d18e0443331ac96e2）
 - 判定: ADDRESSED（re-review 4 @1ffc56d366ff6ac49502373dbca336e6efbab56c）
+- 判定: ADDRESSED（re-review 5 @750b2ffec7bd2c216fc4a6c09648412ed7f6fb35）
 
 ## R11. number.yml's build-windows release build now fetches an unpinned package from the network with pacman. The number.yml guard forbids curl and wget, and this script gets around it; nothing checks the version or hash of the package it installs, so release builds are not reproducible. Fix: compare the installed unzip version and hash against expected values and stop on a mismatch, or at least record them in the release evidence.
 - 成果物: tools/release/windows-unzip.sh:189
@@ -186,6 +196,7 @@
 - 判定: ADDRESSED（re-review 2 @35749d4b2d230adf64a4b5daf5ecf230d8745c13）
 - 判定: ADDRESSED（re-review 3 @c7e89f48c5418f5f6e6b828d18e0443331ac96e2）
 - 判定: ADDRESSED（re-review 4 @1ffc56d366ff6ac49502373dbca336e6efbab56c）
+- 判定: ADDRESSED（re-review 5 @750b2ffec7bd2c216fc4a6c09648412ed7f6fb35）
 
 ## R12. When unzip is already available, the script logs only where unzip and zipinfo are, not their versions, although design D3 says to 'log where they were found and their version'. Fix: also print `unzip -v | head -n 1`.
 - 成果物: tools/release/windows-unzip.sh:215
@@ -197,6 +208,7 @@
 - 判定: ADDRESSED（re-review 2 @35749d4b2d230adf64a4b5daf5ecf230d8745c13）
 - 判定: ADDRESSED（re-review 3 @c7e89f48c5418f5f6e6b828d18e0443331ac96e2）
 - 判定: ADDRESSED（re-review 4 @1ffc56d366ff6ac49502373dbca336e6efbab56c）
+- 判定: ADDRESSED（re-review 5 @750b2ffec7bd2c216fc4a6c09648412ed7f6fb35）
 
 ## R13. The no-unzip-not-windows case only checks for rc≠0, so it passes even when the script fails for some other reason. With PATH containing only uname, dirname and mktemp are missing too, so a failure partway through still counts as success. Fix: check that stderr contains `Windows でもない` ("not Windows either").
 - 成果物: tools/release/windows-unzip.sh:175
@@ -208,6 +220,7 @@
 - 判定: ADDRESSED（re-review 2 @35749d4b2d230adf64a4b5daf5ecf230d8745c13）
 - 判定: ADDRESSED（re-review 3 @c7e89f48c5418f5f6e6b828d18e0443331ac96e2）
 - 判定: ADDRESSED（re-review 4 @1ffc56d366ff6ac49502373dbca336e6efbab56c）
+- 判定: ADDRESSED（re-review 5 @750b2ffec7bd2c216fc4a6c09648412ed7f6fb35）
 
 ## R14. self_test cleans up its temp directory with `trap ... RETURN`, but a failure under set -e (for example check_workflows failing in workflow-ok) exits without returning, so the RETURN trap never runs and the directory under /tmp is left behind. Fix: use an EXIT trap as well, or run self_test in a subshell with an EXIT trap.
 - 成果物: tools/release/windows-unzip.sh:92
@@ -219,6 +232,7 @@
 - 判定: ADDRESSED（re-review 2 @35749d4b2d230adf64a4b5daf5ecf230d8745c13）
 - 判定: ADDRESSED（re-review 3 @c7e89f48c5418f5f6e6b828d18e0443331ac96e2）
 - 判定: ADDRESSED（re-review 4 @1ffc56d366ff6ac49502373dbca336e6efbab56c）
+- 判定: ADDRESSED（re-review 5 @750b2ffec7bd2c216fc4a6c09648412ed7f6fb35）
 
 ## R15. check_workflows does not check that the step right after checkout is a dict before calling `step.get`. It also detects Windows only by the literal runs-on string, so a job whose runs-on is a matrix expression like `${{ matrix.os }}` is never checked. Fix: report a non-dict step as an error, and expand matrix values when evaluating runs-on.
 - 成果物: tools/release/windows-unzip.sh:77
@@ -230,6 +244,7 @@
 - 判定: ADDRESSED（re-review 2 @35749d4b2d230adf64a4b5daf5ecf230d8745c13）
 - 判定: ADDRESSED（re-review 3 @c7e89f48c5418f5f6e6b828d18e0443331ac96e2）
 - 判定: ADDRESSED（re-review 4 @1ffc56d366ff6ac49502373dbca336e6efbab56c）
+- 判定: ADDRESSED（re-review 5 @750b2ffec7bd2c216fc4a6c09648412ed7f6fb35）
 
 ## R16. The usage text in the header comment and in the `*)` branch does not mention `--check-dir`, the option self_test relies on. Fix: add `--check-dir <dir>` to both usage strings.
 - 成果物: tools/release/windows-unzip.sh:222
@@ -241,6 +256,7 @@
 - 判定: ADDRESSED（re-review 2 @35749d4b2d230adf64a4b5daf5ecf230d8745c13）
 - 判定: ADDRESSED（re-review 3 @c7e89f48c5418f5f6e6b828d18e0443331ac96e2）
 - 判定: ADDRESSED（re-review 4 @1ffc56d366ff6ac49502373dbca336e6efbab56c）
+- 判定: ADDRESSED（re-review 5 @750b2ffec7bd2c216fc4a6c09648412ed7f6fb35）
 
 ## settle_review（re-review 1 @d48bb29）: 処置の直しが新しく壊したもの
 
@@ -252,6 +268,7 @@
 - 判定: ADDRESSED（re-review 2 @35749d4b2d230adf64a4b5daf5ecf230d8745c13）
 - 判定: ADDRESSED（re-review 3 @c7e89f48c5418f5f6e6b828d18e0443331ac96e2）
 - 判定: ADDRESSED（re-review 4 @1ffc56d366ff6ac49502373dbca336e6efbab56c）
+- 判定: ADDRESSED（re-review 5 @750b2ffec7bd2c216fc4a6c09648412ed7f6fb35）
 
 ## R18. `objdump` が Git Bash の PATH に無いと、process substitution の失敗は set -e に拾われず、DLL が一つも写されない。後で probe が落ちて止まるので黙って通ることはないが、原因が分かりにくい。
 - 成果物: tools/release/windows-unzip.sh
@@ -261,6 +278,7 @@
 - 判定: ADDRESSED（re-review 2 @35749d4b2d230adf64a4b5daf5ecf230d8745c13）
 - 判定: ADDRESSED（re-review 3 @c7e89f48c5418f5f6e6b828d18e0443331ac96e2）
 - 判定: ADDRESSED（re-review 4 @1ffc56d366ff6ac49502373dbca336e6efbab56c）
+- 判定: ADDRESSED（re-review 5 @750b2ffec7bd2c216fc4a6c09648412ed7f6fb35）
 
 ## final review（99c0554..25ae137）
 
@@ -282,6 +300,7 @@ final reviewer の手元の実測: `--self-test` は 10 場合すべて ok（rc=
 - 詳細: `--self-test` が隔離した MINGW/MSYS2 の写しで `install_unzip` を最後まで通し、`pacman`・DLL の収集・`GITHUB_PATH`・probe・道具の場所の比較を検証する。実 runner での D2 の確定は tasks 3.1 のまま残す。
 - 判定: ADDRESSED（re-review 3 @c7e89f48c5418f5f6e6b828d18e0443331ac96e2）
 - 判定: ADDRESSED（re-review 4 @1ffc56d366ff6ac49502373dbca336e6efbab56c）
+- 判定: ADDRESSED（re-review 5 @750b2ffec7bd2c216fc4a6c09648412ed7f6fb35）
 
 ## R20. Windows でしか働かない 2 つの守りは、無効にしても `--self-test` が緑のまま
 - 成果物: tools/release/windows-unzip.sh:256,265
@@ -292,6 +311,7 @@ final reviewer の手元の実測: `--self-test` は 10 場合すべて ok（rc=
 - 詳細: 道具の場所の比較を `check_tools_unchanged` に切り出し、異なる `sed` の snapshot を渡すと失敗する `tool-path-changed` の自己試験を足した。`check_bin_dir` の拒否は既存の `dir-extra-exe` で継続して検証する。
 - 判定: ADDRESSED（re-review 3 @c7e89f48c5418f5f6e6b828d18e0443331ac96e2）
 - 判定: ADDRESSED（re-review 4 @1ffc56d366ff6ac49502373dbca336e6efbab56c）
+- 判定: ADDRESSED（re-review 5 @750b2ffec7bd2c216fc4a6c09648412ed7f6fb35）
 
 ## R21. matrix の判定は `${{ matrix.x }}` の形（括弧の内側に空白あり）しか解かず、ほかの式で書いた `runs-on` は黙って Windows でないとみなす
 - 成果物: tools/release/windows-unzip.sh:64-71
@@ -302,6 +322,7 @@ final reviewer の手元の実測: `--self-test` は 10 場合すべて ok（rc=
 - 詳細: 空白を詰めた `${{matrix.os}}` を matrix として解き、matrix 以外の `${{ ... }}` は job 名つきで `bad` に入れる。`expression-unresolved` の自己試験で後者を検証する。
 - 判定: ADDRESSED（re-review 3 @c7e89f48c5418f5f6e6b828d18e0443331ac96e2）
 - 判定: ADDRESSED（re-review 4 @1ffc56d366ff6ac49502373dbca336e6efbab56c）
+- 判定: ADDRESSED（re-review 5 @750b2ffec7bd2c216fc4a6c09648412ed7f6fb35）
 
 ## R22. `WINDOWS_UNZIP_SELF_TEST=1` はどこからも読まれない（Task 1 F4 の残り）
 - 成果物: tools/release/windows-unzip.sh:207
@@ -312,6 +333,7 @@ final reviewer の手元の実測: `--self-test` は 10 場合すべて ok（rc=
 - 詳細: 隔離したインストール経路の自己試験だけが MSYS2 の写しを `install_unzip` に渡せるよう、この印を読む。通常の実行で写しの場所を指定すると失敗する。
 - 判定: ADDRESSED（re-review 3 @c7e89f48c5418f5f6e6b828d18e0443331ac96e2）
 - 判定: ADDRESSED（re-review 4 @1ffc56d366ff6ac49502373dbca336e6efbab56c）
+- 判定: ADDRESSED（re-review 5 @750b2ffec7bd2c216fc4a6c09648412ed7f6fb35）
 
 ## settle_review（re-review 3 @c7e89f4）: 処置の直しが新しく壊したもの
 
@@ -322,6 +344,7 @@ final reviewer の手元の実測: `--self-test` は 10 場合すべて ok（rc=
 - 処置: fixed D5
 - 詳細: 自己試験だけは配置先の `unzip.exe`・`zipinfo.exe` を指す互換名を PATH に置き、両方が実行された印を検査する。通常の Windows 実行の PATH と probe は変えない。
 - 判定: ADDRESSED（re-review 4 @1ffc56d366ff6ac49502373dbca336e6efbab56c）
+- 判定: ADDRESSED（re-review 5 @750b2ffec7bd2c216fc4a6c09648412ed7f6fb35）
 
 ## final review（99c0554..f629cb6）
 
@@ -352,6 +375,7 @@ Task の残りは次のように判定した。
   あわせて、`objdump` が無いときに `ldd` へ落とす道を用意してもよい（必須ではない）。
 - 処置: fixed D2
 - 詳細: D2 に、3 job の成功と `objdump`・probe・DLL 一覧のログ確認が揃うまで merge しない条件を記録した。実 runner の結果と D2 の反転判断は、PR 作成後の 3.1 で run 番号とともに確定する。
+- 判定: NOT ADDRESSED（re-review 5 @750b2ffec7bd2c216fc4a6c09648412ed7f6fb35）: 確認項目は design.md:31 にだけある。tasks.md:57-61 の 3.1 の済みの条件は未変更で、objdump・probe・DLL 一覧が入っていない
 
 ## R25. install-unzip の自己試験は、pacman の呼び出し・DLL を写す処理・道具の場所の比べを外しても緑のまま（R19・R20・R1/R7 の処置の詳細が実態より強い）
 - 成果物: tools/release/windows-unzip.sh:254-256,288-290,301,316-317
@@ -373,6 +397,7 @@ Task の残りは次のように判定した。
   - 守れない部分が残るなら、R19・R20 の詳細を実態に合わせて書き直す。
 - 処置: fixed D2
 - 詳細: 隔離した install-unzip の自己試験で、最初の `pacman -S` の失敗と `-Sy` の再試行、配置先への `msys-2.0.dll` の写し、`GITHUB_PATH` の正確な中身、配置済みの `unzip`・`zipinfo` による probe を確認する。偽の `cygpath -u` が `sed` を含むパスを返す場合は、道具の場所の比較が失敗することも確認する。
+- 判定: ADDRESSED（re-review 5 @750b2ffec7bd2c216fc4a6c09648412ed7f6fb35）
 
 ## R26. 式で書いた `runs-on` の判定は `${{` で始まる形しか見ず、式を途中に含む書き方は黙って Windows でないとみなす（R21 の残り）
 - 成果物: tools/release/windows-unzip.sh:62-63,70
@@ -384,6 +409,7 @@ Task の残りは次のように判定した。
 - 提案: `"${{" in compact` で判定し、list の各要素にも同じ判定を当てる。どちらも自己試験の場合を足す。
 - 処置: fixed D5
 - 詳細: `runs-on` の文字列と list の各要素で `${{` を含む形を未解決の式として止め、完全な matrix 式だけを解く。`x-${{ matrix.os }}` と `[self-hosted, "${{ matrix.os }}"]` の自己試験を足した。
+- 判定: ADDRESSED（re-review 5 @750b2ffec7bd2c216fc4a6c09648412ed7f6fb35）
 
 ## R27. design.md がこのブランチで 1 行も変わっておらず、処置の「fixed D2/D3/D5」が design に写っていない
 - 成果物: openspec/changes/ch40-windows-ci-unzip/design.md D2・D3・D5
@@ -397,6 +423,7 @@ Task の残りは次のように判定した。
 - 提案: 上の 4 つを D2・D3・D5 に書き足す。SigLevel の確認は、3.1 の run の番号を D2 に書くときにあわせて行う。
 - 処置: fixed D2
 - 詳細: D2 に包みの版・SHA-256 と 3.1 の確認条件、隔離した install-unzip 自己試験の観測範囲を記録した。D3 に使えない既存 unzip から用意へ移る条件を、D5 に式の runner を黙って外さない条件と 15 場合の自己試験を記録した。SigLevel は実 runner の run 番号とともに 3.1 で確認する。
+- 判定: ADDRESSED（re-review 5 @750b2ffec7bd2c216fc4a6c09648412ed7f6fb35）
 
 ## R28. 小さな残り（R2・R22・Task 1 F7 の残りと、出力・名前・commit の件名）
 - 成果物: tools/release/windows-unzip.sh:5,170,207,228,321-323
@@ -418,3 +445,11 @@ Task の残りは次のように判定した。
   - commit の件名は書き換えない（履歴は書き換えない）。以後の commit で守る。
 - 処置: fixed D5
 - 詳細: `fake-unzip-present` から不要な自己試験の印を外し、`ROOT` は `${BASH_SOURCE[0]%/*}` で組む。workflow の step を外す自己試験は `./` を外して比較し、配置先のファイルを回す変数名は `file` に改めた。install-unzip の自己試験中の出力は捨て、既存 commit の件名は履歴を書き換えず残す。
+- 判定: ADDRESSED（re-review 5 @750b2ffec7bd2c216fc4a6c09648412ed7f6fb35）
+
+## settle_review（re-review 5 @750b2ff）: 処置の直しが新しく壊したもの
+
+## R29. check_bin_dir の `test -x … || die` は、|| list の中なので errexit が効かない。unzip.exe・zipinfo.exe が無くても後続の検査へ進み、関数は最後の while の status で返りうる。後の probe が落とすので黙って通ることはない。
+- 成果物: tools/release/windows-unzip.sh
+- 根拠: tools/release/windows-unzip.sh:35-36（re-review 5 の New Breakage。Minor）
+- kind: technical
