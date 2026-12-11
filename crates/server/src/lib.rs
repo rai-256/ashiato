@@ -202,6 +202,7 @@ pub mod migration_ledger;
 #[cfg(test)]
 mod migration_ledger_tests;
 pub mod net_guard;
+pub mod offsite;
 /// 収集の途切れの判定（ST14 / design D1）。DB に触らない。
 pub mod outage;
 /// `GET /outages` と台帳を本物の DB で見る（ST14 Task 7）。
@@ -298,6 +299,8 @@ mod sources_tests;
 pub mod spawn;
 #[cfg(test)]
 mod st30_tests;
+#[cfg(test)]
+mod st31_offsite_tests;
 #[cfg(test)]
 mod st31_tests;
 /// 承認・取り消し・見送るの口と、衛星の一覧の状態（ST38 / design D4・D5・D8・D13・D14・D18）。

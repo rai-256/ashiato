@@ -216,6 +216,7 @@ name = "ashiato-winsvc"
 version = "0.0.1"
 dependencies = [
  "windows-service",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -2,10 +2,17 @@ use std::path::Path;
 
 use crate::spawn::{command, Executable};
 
+fn must<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
+    match result {
+        Ok(value) => value,
+        Err(error) => panic!("{error:?}"),
+    }
+}
+
 // Scenario: 子プロセスを起こす部品は、一覧の実行ファイルしか起こさない
 #[test]
 fn st31_spawn_builds_a_command_for_an_allowed_executable() {
-    let command = command(Executable::PgDump, Path::new("pg_dump")).unwrap();
+    let command = must(command(Executable::PgDump, Path::new("pg_dump")));
 
     assert_eq!(command.get_program(), "pg_dump");
 }
@@ -19,7 +26,7 @@ fn st31_spawn_accepts_configured_tool_paths_without_filename_rewriting() {
         "pg_dump_ok",
         "pg_dump_custom",
     ] {
-        let command = command(Executable::PgDump, Path::new(path)).unwrap();
+        let command = must(command(Executable::PgDump, Path::new(path)));
 
         assert_eq!(command.get_program(), path);
     }
