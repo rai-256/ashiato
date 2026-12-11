@@ -136,17 +136,6 @@ pub fn write(state_dir: &Path, record: &OffsiteStatusRecord) -> std::io::Result<
 mod tests {
     use super::*;
 
-    // Scenario: 単価が 0 円なら、月の費用の見込みは 0 円
-    #[test]
-    fn st31_status_zero_price_has_zero_monthly_cost() {
-        let record = OffsiteStatusRecord {
-            repository_bytes: 50 * (1 << 30),
-            ..OffsiteStatusRecord::default()
-        };
-        assert_eq!(record.monthly_cost_yen(0), 0);
-        assert!(!record.cost_over_limit(0));
-    }
-
     #[test]
     fn st31_status_record_round_trips_only_closed_fields() {
         let now = Utc::now();

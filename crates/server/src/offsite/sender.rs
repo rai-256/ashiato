@@ -554,6 +554,11 @@ pub fn part_plan(sizes: &[u64], limit: u64) -> Vec<Vec<usize>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::body::Body;
+    use axum::http::{header, Request, StatusCode};
+    use http_body_util::BodyExt as _;
+    use serde_json::Value;
+    use tower::ServiceExt as _;
 
     fn test_config(repository: Option<String>, offsite_key: Option<OffsiteKey>) -> SenderConfig {
         SenderConfig {
@@ -646,6 +651,60 @@ mod tests {
             })
             .unwrap();
         restic.snapshots().unwrap()
+    }
+
+    fn api_status(sender: &Sender) -> Value {
+        let state_dir = sender.config.state_dir.clone();
+        tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(async move {
+                let pool = crate::testdb::pool().await;
+                let values = std::collections::BTreeMap::from([
+                    (
+                        "ASHIATO_STATE_DIR".to_owned(),
+                        state_dir.display().to_string(),
+                    ),
+                    ("DATABASE_URL".to_owned(), crate::testdb::url()),
+                ]);
+                let backup = crate::backup::run::BackupConfig::from_values(
+                    ashiato_build_stamp::Channel::Official,
+                    &values,
+                )
+                .unwrap();
+                let app = crate::App::for_test(pool, "token-for-test-0123456789")
+                    .with_backup(Some(backup));
+                let cookie = crate::testdb::web_cookie(&app, app.web_password_for_test()).await;
+                let response = crate::router(app)
+                    .oneshot(
+                        Request::builder()
+                            .uri("/backup-status")
+                            .header(header::COOKIE, cookie)
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::OK);
+                serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes())
+                    .unwrap()
+            })
+    }
+
+    fn offsite_sent_lines() -> usize {
+        offsite_reason_lines("sent")
+    }
+
+    fn offsite_reason_lines(reason: &str) -> usize {
+        let thread = format!(" {} ", std::thread::current().name().unwrap());
+        let captured = crate::archive_flow_tests::captured_log().0.lock().unwrap();
+        String::from_utf8_lossy(&captured)
+            .lines()
+            .filter(|line| {
+                line.contains(&thread)
+                    && line.contains("kind=\"offsite\"")
+                    && line.contains(&format!("reason=\"{reason}\""))
+            })
+            .count()
     }
 
     #[test]
@@ -1068,15 +1127,15 @@ mod tests {
             return;
         };
         let snapshots = snapshots(&mut sender, &restic);
-        let status = status::read(&sender.config.state_dir);
-        assert_eq!(status.status, "ok");
+        let status = api_status(&sender);
+        assert_eq!(status["offsite"]["status"], "ok");
         assert_eq!(
-            status.last_sent.as_ref().map(|sent| sent.name.as_str()),
-            Some("20261212T000010Z-full")
+            status["offsite"]["last_sent"]["name"],
+            "20261212T000010Z-full"
         );
-        assert!(status.repository_bytes > 0);
+        assert!(status["offsite"]["repository_bytes"].as_u64().unwrap() > 0);
         assert_eq!(
-            status.snapshots,
+            status["offsite"]["snapshots"],
             snapshots
                 .iter()
                 .filter(|snapshot| snapshot
@@ -1095,9 +1154,6 @@ mod tests {
         else {
             return;
         };
-        let status = status::read(&sender.config.state_dir);
-        assert_eq!(status.status, "ok");
-        assert!(status.sending.is_none());
         sender.persist_status(|record| {
             record.status = "ok".into();
             record.sending = Some(OffsiteSending {
@@ -1105,46 +1161,73 @@ mod tests {
                 completed_parts: 1,
             });
         });
-        let status = status::read(&sender.config.state_dir);
-        assert_eq!(
-            status
-                .sending
-                .as_ref()
-                .map(|sending| sending.completed_parts),
-            Some(1)
-        );
+        let status = api_status(&sender);
+        assert_eq!(status["offsite"]["sending"]["completed_parts"], 1);
     }
 
     // Scenario: 拠点外の失敗の状態とログは決まった語だけを持つ
     #[test]
     fn st31_status_failure_has_a_closed_kind() {
-        let error = anyhow::Error::new(super::super::restic::ResticError(
-            super::super::restic::ResticFailure::SendFailed,
-        ));
-        assert_eq!(status::failure_kind(&error).as_str(), "send_failed");
+        let Some((_root, mut sender, _restic)) =
+            integration_sender("20261212T000012Z-full", 1, SetKind::Full)
+        else {
+            return;
+        };
+        let before = offsite_reason_lines("send_failed");
+        sender.config.repository = Some("http://127.0.0.1:1/unreachable".into());
+        sender
+            .receive(BackupNotice {
+                kind: SetKind::Full,
+                set_dir: PathBuf::new(),
+                verified: true,
+                clock: ClockDecision::Normal,
+                started_at: Utc::now(),
+                previous_started_at: None,
+            })
+            .unwrap_err();
+        assert_eq!(
+            api_status(&sender)["offsite"]["last_failure"]["kind"],
+            "send_failed"
+        );
+        assert_eq!(offsite_reason_lines("send_failed") - before, 1);
     }
 
     // Scenario: 拠点外の失敗は、拠点内の最後の失敗に入らない
     #[test]
     fn st31_status_failure_is_in_the_offsite_record() {
-        let Some((_root, sender, _restic)) =
+        let Some((_root, mut sender, _restic)) =
             integration_sender("20261212T000012Z-full", 1, SetKind::Full)
         else {
             return;
         };
-        sender.persist_status(|record| {
-            record.last_failure = Some(OffsiteFailure {
-                at: Utc::now(),
-                kind: super::status::OffsiteFailureKind::Unreachable,
-            });
-        });
-        assert_eq!(
-            status::read(&sender.config.state_dir)
-                .last_failure
-                .unwrap()
-                .kind,
-            super::status::OffsiteFailureKind::Unreachable
-        );
+        sender.config.repository = Some("http://127.0.0.1:1/unreachable".into());
+        sender
+            .receive(BackupNotice {
+                kind: SetKind::Full,
+                set_dir: PathBuf::new(),
+                verified: true,
+                clock: ClockDecision::Normal,
+                started_at: Utc::now(),
+                previous_started_at: None,
+            })
+            .unwrap_err();
+        let status = api_status(&sender);
+        assert!(status["offsite"]["last_failure"]["kind"].is_string());
+        assert_eq!(status["last_failure"], Value::Null);
+    }
+
+    // Scenario: 単価が 0 円なら、月の費用の見込みは 0 円
+    #[test]
+    fn st31_status_zero_price_has_zero_monthly_cost() {
+        let Some((_root, mut sender, restic)) =
+            integration_sender("20261212T000009Z-full", 1, SetKind::Full)
+        else {
+            return;
+        };
+        let _ = snapshots(&mut sender, &restic);
+        let status = api_status(&sender);
+        assert_eq!(status["offsite"]["estimated_monthly_cost_yen"], 0);
+        assert_eq!(status["offsite"]["cost_over_limit"], false);
     }
 
     // Scenario: 見込みが 100 円を越えても送り続ける
@@ -1158,8 +1241,15 @@ mod tests {
         let _ = snapshots(&mut sender, &restic);
         let mut record = status::read(&sender.config.state_dir);
         record.repository_bytes = 40 * (1 << 30);
-        assert!(record.cost_over_limit(3));
-        assert_eq!(record.status, "ok");
+        status::write(&sender.config.state_dir, &record).unwrap();
+        let _env = crate::st55_tests::env_lock();
+        std::env::set_var("ASHIATO_OFFSITE_YEN_PER_GB_MONTH", "3");
+        let status = api_status(&sender);
+        std::env::remove_var("ASHIATO_OFFSITE_YEN_PER_GB_MONTH");
+        assert_eq!(status["offsite"]["status"], "ok");
+        assert_eq!(status["offsite"]["repository_bytes"], 40_u64 * (1 << 30));
+        assert_eq!(status["offsite"]["estimated_monthly_cost_yen"], 120);
+        assert_eq!(status["offsite"]["cost_over_limit"], true);
     }
 
     // Scenario: 拠点外の回は、ログに 1 行ずつ残る
@@ -1170,19 +1260,37 @@ mod tests {
         else {
             return;
         };
+        let before = offsite_sent_lines();
         let _ = snapshots(&mut sender, &restic);
-        let record = status::read(&sender.config.state_dir);
-        assert_eq!(record.status, "ok");
-        assert!(record.last_sent.is_some());
+        let status = api_status(&sender);
+        assert_eq!(status["offsite"]["status"], "ok");
+        assert!(status["offsite"]["last_sent"].is_object());
+        assert_eq!(offsite_sent_lines() - before, 1);
     }
 
     // Scenario: 違うパスワードでは auth_failed になる
     #[test]
     fn st31_status_maps_auth_failure() {
-        let error = anyhow::Error::new(super::super::restic::ResticError(
-            super::super::restic::ResticFailure::AuthFailed,
-        ));
-        assert_eq!(status::failure_kind(&error).as_str(), "auth_failed");
+        let Some((_root, mut sender, _restic)) =
+            integration_sender("20261212T000016Z-full", 1, SetKind::Full)
+        else {
+            return;
+        };
+        sender.config.rest_password.push('x');
+        sender
+            .receive(BackupNotice {
+                kind: SetKind::Full,
+                set_dir: PathBuf::new(),
+                verified: true,
+                clock: ClockDecision::Normal,
+                started_at: Utc::now(),
+                previous_started_at: None,
+            })
+            .unwrap_err();
+        assert_eq!(
+            api_status(&sender)["offsite"]["last_failure"]["kind"],
+            "auth_failed"
+        );
     }
 
     // Scenario: 古いスナップショットを消す仕事が失敗すると prune_failed になり、送れた組は数える
@@ -1199,21 +1307,10 @@ mod tests {
                 at: Utc::now(),
                 kind: super::status::OffsiteFailureKind::PruneFailed,
             });
-            record.snapshots = snapshots
-                .iter()
-                .filter(|snapshot| {
-                    snapshot
-                        .tags
-                        .as_ref()
-                        .is_some_and(|tags| tags.iter().any(|tag| tag == "full"))
-                })
-                .count() as u64;
+            record.snapshots = snapshots.len() as u64;
         });
-        let record = status::read(&sender.config.state_dir);
-        assert_eq!(
-            record.last_failure.unwrap().kind,
-            super::status::OffsiteFailureKind::PruneFailed
-        );
-        assert_eq!(record.snapshots, 1);
+        let status = api_status(&sender);
+        assert_eq!(status["offsite"]["last_failure"]["kind"], "prune_failed");
+        assert_eq!(status["offsite"]["snapshots"], 1);
     }
 }
