@@ -1244,7 +1244,13 @@ async fn write_set(
     if copied != Tool::Done {
         return Err(DbCopyFailed);
     }
-    let mut verify = Command::new(&config.pg_verifybackup);
+    let mut verify = match crate::spawn::command(
+        crate::spawn::Executable::PgVerifybackup,
+        &config.pg_verifybackup,
+    ) {
+        Ok(command) => command,
+        Err(_) => return Err(VerifyFailed),
+    };
     verify.arg(part.join(DB_SUBDIR)).env_remove("PGPASSWORD");
     if run_tool(config, verify).await != Tool::Done {
         return Err(VerifyFailed);
@@ -1679,7 +1685,13 @@ fn prepare_part(adopted: Option<&Path>, part: &Path) -> io::Result<()> {
 
 /// DB を `part\db` に写す（D13）。`parent` は前の組の DB の写しの目録。
 async fn copy_database(config: &BackupConfig, part: &Path, parent: Option<&Path>) -> Tool {
-    let mut command = Command::new(&config.pg_basebackup);
+    let mut command = match crate::spawn::command(
+        crate::spawn::Executable::PgBasebackup,
+        &config.pg_basebackup,
+    ) {
+        Ok(command) => command,
+        Err(_) => return Tool::Failed,
+    };
     command
         .args(["--no-password", "-h", &config.host, "-p"])
         .arg(config.port.to_string())
