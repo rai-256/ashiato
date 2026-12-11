@@ -97,3 +97,67 @@
 - 根拠: `windows-unzip.sh:191` `pacman -S --noconfirm --needed unzip`（版の指定なし）→ `:197-200` で `GITHUB_PATH` に前置き → `number.yml` `build-windows` の `build.sh server-windows` → `build.sh:209` `unzip -q "$archive" -d "$extracted"` → `pgsql.sh slim` → 配布の zip。取得したものの完全性は pacman の署名検査（runner の `pacman.conf` の `SigLevel`）だけに頼り、台本はそれを確かめず、`unzip.exe` の sha256 もログに残さない（`:203-205` は版の 1 行と名前だけ）。署名検査が効いているかは未証明（Windows で走らせていない）（確かさ 3。署名の部分は 1）
 - kind: defer
 - 提案: 入れた `unzip.exe`・`zipinfo.exe`・DLL の sha256 と `pacman -Q unzip` を step のログに出し、実行環境が変わったときに比べられるようにする。署名検査の前提（`SigLevel = Required`）を CI の run の出力で一度確かめ、D2 に書き足す。実行環境が `unzip` を戻したら（D3）、この取得の経路ごと消える
+
+## /code-review（99c0554..40693ae）
+
+見た: Claude Code の組み込みの `/code-review`（10 件）。写しは scripts/code_review_record.py
+
+## R7. The check that Git Bash tools did not move can never fail. It takes the before and after snapshots with the same, unchanged PATH, because writing to GITHUB_PATH only affects later steps and the probe changes PATH only inside a subshell. Fix: take the after snapshot with the new directory in front of PATH, e.g. `after="$(PATH="$(cygpath -u "$windows_dest"):$PATH" snapshot_tools)"`.
+- 成果物: tools/release/windows-unzip.sh:199
+- 根拠: If a later change lets sed.exe or grep.exe into the directory (for example a check_bin_dir bug, or the D2 fallback changing what gets copied), those tools would shadow Git Bash's in every later step. before==after still holds, so the step passes, and design D3's promise to confirm on the spot that Git Bash's tools were not replaced does nothing.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R8. MSYS2's msys-2.0.dll is copied into `$RUNNER_TEMP/windows-unzip/bin` along with unzip.exe. The MSYS2 runtime works out its root `/` from where the DLL sits, so the copied unzip treats `/` as `$RUNNER_TEMP/windows-unzip`. A path like `/tmp/tmp.X/sample.zip`, passed unconverted under MSYS_NO_PATHCONV=1, then points to a different place than Git Bash's /tmp, and probe_unzip (and install-check.sh after it) fail. Fix: implement design D2's fallback (1) now: put only unzip.exe and zipinfo.exe alongside Git for Windows' msys-2.0.dll, and copy no MSYS2 DLLs.
+- 成果物: tools/release/windows-unzip.sh:194
+- 根拠: On a windows-2025 runner, `unzip -t /tmp/tmp.abc/sample.zip` cannot find the file, so the step goes red. package-windows, install-windows and build-windows in number.yml all fail at their first step.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R9. pacman runs as `-S` only. It never refreshes the package list (-Sy) and never retries, even though design D2 says to refresh with `pacman -Sy` and try once more when the package list is stale or the download fails. Fix: if the first `pacman -S` fails, run `pacman -Sy --noconfirm --needed unzip` once.
+- 成果物: tools/release/windows-unzip.sh:189
+- 根拠: The runner image's MSYS2 package list is stale and the unzip version it names has been removed from the mirror, so the download returns 404. The step fails right away and every Windows job is red, including the release build in number.yml.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R10. Every `*.dll` in `C:\msys64\usr\bin` is copied (hundreds of files), not just the DLLs unzip needs, and that directory goes to the front of PATH for all later steps through GITHUB_PATH. Design D2 says to copy only 'the MSYS2 DLLs it loads'. Native Windows programs such as cargo, node or the PostgreSQL tools could pick up a different DLL with the same name from it. Fix: copy only the DLLs unzip.exe and zipinfo.exe depend on (find them with `ldd` or `objdump -p`).
+- 成果物: tools/release/windows-unzip.sh:193
+- 根拠: In a later step, a native program loads an MSYS2-built DLL from the front of PATH instead of the one it expects, and crashes or behaves differently. It works on the Linux self-test and breaks only on the runner, so the cause is hard to trace.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R11. number.yml's build-windows release build now fetches an unpinned package from the network with pacman. The number.yml guard forbids curl and wget, and this script gets around it; nothing checks the version or hash of the package it installs, so release builds are not reproducible. Fix: compare the installed unzip version and hash against expected values and stop on a mismatch, or at least record them in the release evidence.
+- 成果物: tools/release/windows-unzip.sh:189
+- 根拠: A mirror, or an updated package, ships a different unzip.exe, which build-windows in the release build then uses as is. The release output can change with nothing in the repo noticing.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R12. When unzip is already available, the script logs only where unzip and zipinfo are, not their versions, although design D3 says to 'log where they were found and their version'. Fix: also print `unzip -v | head -n 1`.
+- 成果物: tools/release/windows-unzip.sh:215
+- 根拠: When the runner image puts unzip back, the step log has no version, so the version comparison design D2 expects ('to compare when the runner changes again') cannot be done.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R13. The no-unzip-not-windows case only checks for rc≠0, so it passes even when the script fails for some other reason. With PATH containing only uname, dirname and mktemp are missing too, so a failure partway through still counts as success. Fix: check that stderr contains `Windows でもない` ("not Windows either").
+- 成果物: tools/release/windows-unzip.sh:175
+- 根拠: Someone breaks the platform check in install_unzip, e.g. it stops dying on Linux, but the script still fails on another missing command. The self-test stays green.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R14. self_test cleans up its temp directory with `trap ... RETURN`, but a failure under set -e (for example check_workflows failing in workflow-ok) exits without returning, so the RETURN trap never runs and the directory under /tmp is left behind. Fix: use an EXIT trap as well, or run self_test in a subshell with an EXIT trap.
+- 成果物: tools/release/windows-unzip.sh:92
+- 根拠: Each time the chain job's self-test goes red, a `mktemp -d` directory containing copies of the workflows stays behind on the developer's machine.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R15. check_workflows does not check that the step right after checkout is a dict before calling `step.get`. It also detects Windows only by the literal runs-on string, so a job whose runs-on is a matrix expression like `${{ matrix.os }}` is never checked. Fix: report a non-dict step as an error, and expand matrix values when evaluating runs-on.
+- 成果物: tools/release/windows-unzip.sh:77
+- 根拠: A Windows job using a matrix (runs-on: ${{ matrix.os }}) is added and forgets to call windows-unzip.sh. --check-workflows passes it, and CI fails with `unzip: command not found`.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R16. The usage text in the header comment and in the `*)` branch does not mention `--check-dir`, the option self_test relies on. Fix: add `--check-dir <dir>` to both usage strings.
+- 成果物: tools/release/windows-unzip.sh:222
+- 根拠: A maintainer reads the usage, never learns that --check-dir exists, and repeats the same check some other way.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
