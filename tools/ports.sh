@@ -65,7 +65,8 @@ elif [[ -z ${ASHIATO_DB_PORT:-} || -z ${ASHIATO_HTTP_PORT:-} ]]; then
 fi
 export ASHIATO_DB_PORT ASHIATO_HTTP_PORT
 # HTTP+1 は settings-server、panic-log、既存 smoke が使うため予約済み。
-: "${ASHIATO_REST_PORT:=$((ASHIATO_HTTP_PORT + 2))}"
+# rest-server は HTTP 系列の隣接 worktree の口と重ならない専用の帯へ置く。
+: "${ASHIATO_REST_PORT:=$((ASHIATO_HTTP_PORT + 400))}"
 export ASHIATO_REST_PORT
 
 # `.env` の DB の URL（合言葉は `.env` だけが持つ。ST28 / design D19）の port を、この worktree の DB の port に差し替える。
