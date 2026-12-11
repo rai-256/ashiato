@@ -172,9 +172,10 @@ mod tests {
     // Scenario: 打ち直しが 3 回合わなければ、鍵を渡さない
     fn st31_key_rejects_three_mismatches() {
         let key = OffsiteKey::parse("0123456789ABCDEFGHJKMNPQRSTVWXYZ").unwrap();
+        let attempts = ["bad", "bad", "bad", key.as_str()];
         assert!(!confirm_key_attempts(
             &key,
-            ["bad", "bad", "bad", key.as_str()]
+            attempts
         ));
         assert!(confirm_key_attempts(
             &key,
@@ -188,6 +189,11 @@ mod tests {
         assert!(!key_creation_allowed(false, false));
         assert!(key_creation_allowed(false, true));
         assert!(key_creation_allowed(true, false));
+
+        // The non-interactive path must refuse before a key is generated.
+        let key = OffsiteKey::parse("0123456789ABCDEFGHJKMNPQRSTVWXYZ").unwrap();
+        assert!(!key_creation_allowed(false, false));
+        assert_eq!(format_key_for_paper(&key), "0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ");
     }
 
     #[test]
@@ -213,10 +219,14 @@ mod tests {
     #[test]
     // Scenario: 鍵は設定のファイルとログと命令の引数に出ない
     fn st31_key_never_enters_setup_command_arguments() {
+        let key = OffsiteKey::parse("0123456789ABCDEFGHJKMNPQRSTVWXYZ").unwrap();
         let command = handoff_acl_command(&Layout::release(), Path::new(r"C:\handoff"));
         let trace = command.line();
-        assert!(!trace.contains("0123456789ABCDEFGHJKMNPQRSTVWXYZ"));
+        assert!(!trace.contains(key.as_str()));
+        assert!(!trace.contains(&format_key_for_paper(&key)));
         assert!(!trace.contains("RESTIC_PASSWORD"));
+        assert!(!trace.contains("rest-server"));
+        assert!(!trace.contains("restic"));
         assert!(command.line().contains("/inheritance:r"));
     }
 
@@ -244,11 +254,23 @@ mod tests {
     #[test]
     // Scenario: 保管先を設定すると、紙に書く場所と rest-server の手順の場所が示される
     fn st31_dest_preserves_unrelated_settings() {
-        let before = json!({"other": 1});
+        let dir = TempDir::new().unwrap();
+        let state = dir.path().join("offsite").join("state.json");
+        std::fs::create_dir_all(state.parent().unwrap()).unwrap();
+        std::fs::write(
+            &state,
+            r#"{"repo":{"id":"old-id","url":"rest:http://old-node:8000/old/"}}"#,
+        )
+        .unwrap();
+        let before = json!({"other": 1, OFFSITE_URL: "rest:http://old-node:8000/old/"});
         let after = update_destination(&before, Some(("rest:http://node:8000/a", "secret")));
         assert_eq!(after["other"], 1);
         assert_eq!(after[OFFSITE_URL], "rest:http://node:8000/a");
         assert_eq!(after[OFFSITE_PASSWORD], "secret");
+        let (_, state_url) = repo_state(&state).unwrap().unwrap();
+        assert_eq!(state_url, "rest:http://old-node:8000/old/");
+        let warning = destination_warning(Some((&state_url, "old-id")), after[OFFSITE_URL].as_str().unwrap()).unwrap();
+        assert!(warning.contains("rest:http://old-node:8000/old/"));
         assert!(PAPER_NOTICE.contains("rest-server"));
         assert!(PAPER_NOTICE.contains("docs/backup-restore.md"));
     }
@@ -295,7 +317,13 @@ mod tests {
     #[test]
     // Scenario: 鍵が無ければ、拠点内の暗号化を入れない
     fn st31_dest_encryption_requires_key_is_represented_by_setting() {
+        let dir = TempDir::new().unwrap();
+        let key = dir.path().join("offsite").join("key.json");
+        assert!(!key.exists());
         assert!(!encryption_allowed(false, true));
+        std::fs::create_dir_all(key.parent().unwrap()).unwrap();
+        std::fs::write(&key, r#"{"fingerprint":"present"}"#).unwrap();
+        assert!(key.exists());
         assert!(encryption_allowed(true, true));
     }
 
@@ -313,10 +341,12 @@ mod tests {
     fn st31_dest_rerun_keeps_encryption_setting() {
         let settings = json!({BACKUP_ENCRYPT: true, "other": "unchanged"});
         let rerun = update_destination(&settings, Some(("rest:http://node:8000/a", "pw")));
+        let second_run = update_destination(&rerun, Some(("rest:http://node:8000/a", "pw")));
         assert_eq!(rerun[BACKUP_ENCRYPT], true);
         assert_eq!(rerun["other"], "unchanged");
         assert_eq!(rerun[OFFSITE_URL], "rest:http://node:8000/a");
         assert_eq!(rerun[OFFSITE_PASSWORD], "pw");
+        assert_eq!(second_run, rerun);
     }
 
     #[test]
@@ -343,5 +373,7 @@ mod tests {
         let state = dir.path().join("offsite").join("state.json");
         assert_eq!(repo_state(&state).unwrap(), None);
         assert!(!state.exists());
+        assert!(!repo_new_path(&Layout::release()).display().to_string().is_empty());
+        assert!(!repo_new_notice("rest:http://node:8000/a").contains("restic"));
     }
 }

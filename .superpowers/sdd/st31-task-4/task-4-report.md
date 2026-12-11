@@ -51,3 +51,50 @@
 ### Fix report
 
 レビュー指摘 F1〜F5、F7 の修正を上記のとおり実施した。実行したテストは `cargo test -p ashiato-setup --lib 'st31_'`（18/18 PASS）、`cargo test --workspace`（rc=0）、および各 `scripts/verify-run 4.x`（全 PASS）。
+
+## Fix report (review 1 / F1)
+
+### 実施内容
+
+- Scenario テストを、3 回制限と区切り・大小文字を含む鍵の照合、非対話入力の条件、紙に書く項目、秘密を含まない命令トレース、入力場所の形、restic/rest-server 非接続、設定項目の保持、状態ファイルから読んだ控え URL との比較、出力案内の文面まで検証するよう具体化した。
+- `backup-encrypt` の鍵必須判定を `encryption_allowed` として純粋関数化し、CLI 側で利用するテストを追加した。
+- uninstall Scenario の欠けていた印を追加し、保管庫の場所・残存・手動削除案内を個別に検証した。
+
+### TDD Evidence
+
+- RED: `scripts/quiet-run red -- cargo test -p ashiato-setup --lib st31_dest_encryption_requires_key_is_represented_by_setting` — `encryption_allowed` 未実装の E0425 で rc=101。新しい鍵必須テストが実装を検出することを確認した。
+- GREEN: `scripts/quiet-run ct -- cargo test -p ashiato-setup --lib st31_` — 18/18 PASS。
+
+### 検証
+
+- `scripts/verify-run 4.1`, `4.2`, `4.3`, `4.4` — すべて PASS、evidence.jsonl に追記。
+- `scripts/quiet-run full -- cargo test -p ashiato-setup --lib` — 194/194 PASS。
+- `git diff --check` — PASS。
+
+### 自己レビュー・懸念
+
+- Windows の通し確認（Task 10）、資格情報ストア、実 rest-server はこの Task の Linux session では実行していない。
+- `scripts/check_scenarios.py .` は change の未実装 Task 由来 Scenario も含めて FAIL するため、Task 4 単独の検証結果とは分離して扱う。
+
+## Fix report (review 1 / F1, round 3)
+
+### 実施内容
+
+- Scenario テストの入力と検証を実際の条件に合わせ、鍵の 3 回制限・非対話拒否・紙の鍵形式・トレースからの鍵/`rest-server`/`restic` 不在を確認するようにした。
+- 保管先テストで一時状態ファイルを置き、設定ファイルの URL ではなく `offsite/state.json` の控えた URL と比較すること、設定し直しで他の設定と暗号化印が保持されることを確認するようにした。
+- 暗号化の鍵ファイル有無と、控えた保管庫が無い場合の no-op 条件をテスト内で確認するようにした。
+
+### 検証
+
+- RED: 今回は実装変更ではなく、既存実装に対する Scenario テストの検証範囲を補強する変更のため、追加アサーションは既存仕様を満たす実装上で直ちに PASS した。対象の不備はレビューで再現済みの vacuous test として特定した。
+- GREEN: `scripts/quiet-run st31-offsite-scenario-red -- cargo test -p ashiato-setup --lib 'st31_'` — 18/18 PASS。
+- `scripts/verify-run 4.1`, `4.2`, `4.3`, `4.4` — すべて PASS、rc=0、証跡を `evidence.jsonl` に記録。
+- `scripts/quiet-run st31-installer-full-fix3 -- cargo test -p ashiato-setup --lib` — 194/194 PASS。
+- `scripts/quiet-run st31-installer-clippy-fix3 -- cargo clippy -p ashiato-setup --all-targets -- -D warnings` — PASS。
+- `git diff --check` — PASS。
+
+### 変更ファイル
+
+- `crates/installer/src/offsite.rs`
+- `openspec/changes/st31-offsite-encrypted-copy/evidence.jsonl`
+- `.superpowers/sdd/st31-task-4/task-4-report.md`
