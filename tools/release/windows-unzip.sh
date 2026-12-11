@@ -1,0 +1,216 @@
+#!/usr/bin/env bash
+# 使い方: windows-unzip.sh [--check-workflows [<root>]|--self-test]
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+TOOLS=(sed grep find tar sha256sum base64)
+ZIP_B64='UEsDBBQAAAAAACBWi10gMDo2BgAAAAYAAAAJAAAAaGVsbG8udHh0aGVsbG8KUEsBAhQDFAAAAAAAIFaLXSAwOjYGAAAABgAAAAkAAAAAAAAAAAAAAIABAAAAAGhlbGxvLnR4dFBLBQYAAAAAAQABADcAAAAtAAAAAAA='
+
+die() { echo "NG: $*" >&2; return 1; }
+
+snapshot_tools() {
+  local tool path
+  for tool in "${TOOLS[@]}"; do
+    path="$(command -v "$tool" || true)"
+    printf '%s=%s\n' "$tool" "$path"
+  done
+}
+
+probe_unzip() {
+  local dir="$1" zip="$1/sample.zip" out="$1/out"
+  printf '%s' "$ZIP_B64" | base64 -d >"$zip"
+  mkdir "$out"
+  MSYS_NO_PATHCONV=1 unzip -t "$zip" >/dev/null
+  MSYS_NO_PATHCONV=1 unzip -q "$zip" -d "$out"
+  MSYS_NO_PATHCONV=1 zipinfo -1 "$zip" | grep -qx 'hello.txt'
+  test "$(cat "$out/hello.txt")" = hello
+}
+
+check_bin_dir() {
+  local dir="$1" name
+  test -x "$dir/unzip.exe" || die "$dir/unzip.exe が無い"
+  test -x "$dir/zipinfo.exe" || die "$dir/zipinfo.exe が無い"
+  while IFS= read -r -d '' name; do
+    name="${name##*/}"
+    case "$name" in
+      unzip.exe|zipinfo.exe|*.dll) ;;
+      *) die "許していないファイルを置く: $name"; return 1 ;;
+    esac
+  done < <(find "$dir" -maxdepth 1 -type f -print0)
+}
+
+check_workflows() {
+  local root="${1:-$ROOT}"
+  python3 - "$root" <<'PY'
+import sys
+try:
+    import yaml
+except ImportError:
+    print("workflow を読むのに python3 の yaml が要る", file=sys.stderr)
+    raise SystemExit(1)
+
+root = sys.argv[1]
+bad = []
+for filename in ("ci.yml", "number.yml", "nightly.yml"):
+    path = f"{root}/.github/workflows/{filename}"
+    try:
+        with open(path, encoding="utf-8") as fh:
+            doc = yaml.safe_load(fh) or {}
+    except (OSError, yaml.YAMLError) as exc:
+        print(f"{filename}: YAML を読めない: {exc}", file=sys.stderr)
+        raise SystemExit(1)
+    workflow_shell = ((doc.get("defaults") or {}).get("run") or {}).get("shell")
+    jobs = doc.get("jobs") or {}
+    for job_name, job in jobs.items():
+        if not isinstance(job, dict) or "windows" not in str(job.get("runs-on", "")).lower():
+            continue
+        steps = job.get("steps") or []
+        if not any("tools/release/" in str(step.get("run", "")) for step in steps if isinstance(step, dict)):
+            continue
+        checkout = next((i for i, step in enumerate(steps)
+                         if isinstance(step, dict) and str(step.get("uses", "")).startswith("actions/checkout@")), None)
+        reason = None
+        if checkout is None or checkout + 1 >= len(steps):
+            reason = "actions/checkout の直後の step が無い"
+        else:
+            step = steps[checkout + 1]
+            run = str(step.get("run", "")).strip().removeprefix("./")
+            job_shell = ((job.get("defaults") or {}).get("run") or {}).get("shell")
+            shell = step.get("shell") or job_shell or workflow_shell
+            if run != "tools/release/windows-unzip.sh":
+                reason = "checkout の直後が windows-unzip.sh でない"
+            elif shell != "bash":
+                reason = f"windows-unzip.sh の shell が bash でない: {shell}"
+        if reason:
+            bad.append(f"{filename}:{job_name}: {reason}")
+if bad:
+    print("\n".join(bad), file=sys.stderr)
+    raise SystemExit(1)
+PY
+}
+
+self_test() {
+  local d fake root case_name
+  d="$(mktemp -d)"
+  trap 'rm -rf "$d"' RETURN
+  root="$d/root"
+  mkdir -p "$root/.github/workflows"
+  cp "$ROOT"/.github/workflows/{ci,number,nightly}.yml "$root/.github/workflows/"
+  python3 - "$root" <<'PY'
+import pathlib, sys, yaml
+root = pathlib.Path(sys.argv[1])
+targets = {
+    "ci.yml": ("package-windows", "install-windows"),
+    "number.yml": ("build-windows",),
+    "nightly.yml": ("package-windows",),
+}
+for filename, jobs in targets.items():
+    path = root / ".github/workflows" / filename
+    doc = yaml.safe_load(path.read_text())
+    for job_name in jobs:
+        steps = doc["jobs"][job_name]["steps"]
+        steps.insert(1, {"run": "tools/release/windows-unzip.sh", "shell": "bash"})
+    path.write_text(yaml.safe_dump(doc, sort_keys=False))
+PY
+  check_workflows "$root"
+  echo 'self-test: workflow-ok ok'
+
+  python3 - "$root" <<'PY'
+import pathlib, sys, yaml
+root = pathlib.Path(sys.argv[1])
+path = root / ".github/workflows/ci.yml"
+doc = yaml.safe_load(path.read_text())
+steps = doc["jobs"]["package-windows"]["steps"]
+steps[:] = [s for s in steps if str(s.get("run", "")).strip() != "tools/release/windows-unzip.sh"]
+path.write_text(yaml.safe_dump(doc, sort_keys=False))
+PY
+  if check_workflows "$root" >/dev/null 2>&1; then return 1; fi
+  echo 'self-test: step-missing ok'
+
+  cp "$ROOT"/.github/workflows/ci.yml "$root/.github/workflows/ci.yml"
+  python3 - "$root" <<'PY'
+import pathlib, sys, yaml
+root = pathlib.Path(sys.argv[1]); path = root / ".github/workflows/ci.yml"
+doc = yaml.safe_load(path.read_text()); steps = doc["jobs"]["package-windows"]["steps"]
+steps.insert(1, {"run": "tools/release/windows-unzip.sh", "shell": "bash"})
+unzip = next(s for s in steps if str(s.get("run", "")).strip() == "tools/release/windows-unzip.sh")
+steps.remove(unzip); steps.insert(2, unzip)
+path.write_text(yaml.safe_dump(doc, sort_keys=False))
+PY
+  if check_workflows "$root" >/dev/null 2>&1; then return 1; fi
+  echo 'self-test: step-moved ok'
+
+  cp "$ROOT"/.github/workflows/ci.yml "$root/.github/workflows/ci.yml"
+  python3 - "$root" <<'PY'
+import pathlib, sys, yaml
+root = pathlib.Path(sys.argv[1]); path = root / ".github/workflows/ci.yml"
+doc = yaml.safe_load(path.read_text()); steps = doc["jobs"]["package-windows"]["steps"]
+steps.insert(1, {"run": "tools/release/windows-unzip.sh", "shell": "bash"})
+next(s for s in steps if str(s.get("run", "")).strip() == "tools/release/windows-unzip.sh").pop("shell", None)
+path.write_text(yaml.safe_dump(doc, sort_keys=False))
+PY
+  if check_workflows "$root" >/dev/null 2>&1; then return 1; fi
+  echo 'self-test: shell-missing ok'
+
+  fake="$d/fake"; mkdir -p "$fake"
+  printf '#!/usr/bin/env bash\nif [[ "$*" == *" -d "* ]]; then printf hello >"${@: -1}/hello.txt"; fi\nexit 0\n' >"$fake/unzip"
+  printf '#!/usr/bin/env bash\necho hello.txt\n' >"$fake/zipinfo"
+  chmod +x "$fake/unzip" "$fake/zipinfo"
+  PATH="$fake:$PATH" WINDOWS_UNZIP_SELF_TEST=1 "$BASH" "$ROOT/tools/release/windows-unzip.sh" >/dev/null
+  echo 'self-test: fake-unzip-present ok'
+
+  mkdir "$d/no-tools"
+  ln -s "$(command -v uname)" "$d/no-tools/uname"
+  if PATH="$d/no-tools" "$BASH" "$ROOT/tools/release/windows-unzip.sh" >/dev/null 2>&1; then return 1; fi
+  echo 'self-test: no-unzip-not-windows ok'
+
+  mkdir -p "$d/bin"; touch "$d/bin/unzip.exe" "$d/bin/zipinfo.exe" "$d/bin/x.dll"; chmod +x "$d/bin"/*.exe
+  "$BASH" "$ROOT/tools/release/windows-unzip.sh" --check-dir "$d/bin"
+  echo 'self-test: dir-ok ok'
+  touch "$d/bin/sed.exe"
+  if "$BASH" "$ROOT/tools/release/windows-unzip.sh" --check-dir "$d/bin" >/dev/null 2>&1; then return 1; fi
+  echo 'self-test: dir-extra-exe ok'
+}
+
+install_unzip() {
+  local platform source dest windows_dest before after
+  platform="$(uname -s)"
+  before="$(snapshot_tools)"
+  source="/c/msys64/usr/bin"
+  case "$platform" in MINGW*|MSYS*) ;; *) die "unzip と zipinfo が無く、Windows でもない: $platform"; return 1;; esac
+  "$source/pacman.exe" -S --noconfirm --needed unzip
+  dest="${RUNNER_TEMP:?RUNNER_TEMP が無い}/windows-unzip/bin"
+  mkdir -p "$dest"
+  cp "$source/unzip.exe" "$source/zipinfo.exe" "$dest/"
+  find "$source" -maxdepth 1 -type f -name '*.dll' -exec cp {} "$dest/" \;
+  check_bin_dir "$dest"
+  windows_dest="$(cygpath -w "$dest")"
+  printf '%s\n' "$windows_dest" >> "${GITHUB_PATH:?GITHUB_PATH が無い}"
+  (
+    test_dir="$(mktemp -d)"
+    trap 'rm -rf "$test_dir"' EXIT
+    PATH="$(cygpath -u "$windows_dest"):$PATH" probe_unzip "$test_dir"
+  )
+  after="$(snapshot_tools)"
+  test "$before" = "$after" || die 'Git Bash の道具の場所が変わった'
+  echo "unzip: $("$dest/unzip.exe" -v | head -n 1)"
+  echo "unzip directory: $dest"
+  find "$dest" -maxdepth 1 -type f -printf '%f\n' | sort
+}
+
+case "${1:-}" in
+  --check-workflows) check_workflows "${2:-$ROOT}" ;;
+  --self-test) self_test ;;
+  --check-dir) check_bin_dir "${2:?ディレクトリが必要}" ;;
+  "")
+    if command -v unzip >/dev/null 2>&1 && command -v zipinfo >/dev/null 2>&1; then
+      d="$(mktemp -d)"; trap 'rm -rf "$d"' EXIT
+      probe_unzip "$d"
+      echo "unzip: $(command -v unzip)"
+      echo "zipinfo: $(command -v zipinfo)"
+    else
+      install_unzip
+    fi
+    ;;
+  *) echo "使い方: $0 [--check-workflows [<root>]|--self-test]" >&2; exit 2 ;;
+esac

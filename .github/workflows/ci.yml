@@ -932,6 +932,7 @@ jobs:
       # CH17 深掘り第 2 回 Q3: Windows の組み立ての鍵の自己試験と、package-windows の使い回しの形（--check-workflow。python3 と yaml が無ければ落ちる）
       - run: ./tools/release/windows-build-key.sh --self-test
       - run: ./tools/release/windows-build-key.sh --check-workflow
+      - run: ./tools/release/windows-unzip.sh --self-test && ./tools/release/windows-unzip.sh --check-workflows
       # CH26 D8: lock を変える PR の古い側を前の lock で組む判定と確かめ（自己試験）と、CI の定義の形
       - run: ./tools/release/pgsql-prev-lock.sh --self-test
       - run: ./tools/release/pgsql-prev-lock.sh check-workflow
