@@ -51,7 +51,7 @@ DIR=docs/satellite-api
 LIST=$DIR/versions.json
 LICENSE_TEXT=tools/licenses/texts/Apache-2.0.txt
 # 版のページが示す断りの種別（design D5）
-REFUSALS="unauthorized not_satellite unsupported_version not_found method_not_allowed internal"
+REFUSALS="unauthorized not_satellite unsupported_version not_found method_not_allowed internal invalid_query unknown_kind field_only_kind not_approved invalid_cursor"
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/satellite-contract.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
@@ -167,6 +167,7 @@ check_pages() {
     page_has "$page" "版 $version"
     page_has "$page" 'Apache-2.0'
     for refusal in $REFUSALS; do page_has "$page" "\`$refusal\`"; done
+    page_has "$page" '1,000'
     if [ -f "$contract" ]; then
       while IFS= read -r operation; do
         page_has "$page" "\`$operation\`"
@@ -680,6 +681,9 @@ JSON
 ## 断りの種別
 
 `unauthorized` `not_satellite` `unsupported_version` `not_found` `method_not_allowed` `internal`
+`invalid_query` `unknown_kind` `field_only_kind` `not_approved` `invalid_cursor`
+
+1 回に 1,000 件まで返す。
 
 [型](#型)
 MD
@@ -1102,6 +1106,14 @@ tag_at v0.5.0 2027-01-10
 remove_v1
 echo "== Scenario: 印を commit より後に作ったときは、印を作った日から数える"
 expect_removable_from 2027-07-10
+
+# 記録のタグ v<番号>（注釈つき）の注釈の日付が、最初に配った日になる（ST62。commit の日 2027-01-01 でなく注釈の日）
+two_versions 2027-01-01
+tag_at v0.2.5 2027-03-01
+echo "== Scenario: 衛星の API の検査は、記録のタグの注釈の日付を最初に配った日として読む"
+if ! got="$(cd "$T" && first_distribution 2 && echo "$first_date $first_tag")" || [ "$got" != "2027-03-01 v0.2.5" ]; then
+  echo "  FAIL: 最初に配った日が 2027-03-01（v0.2.5）でない: ${got:-<求められない>}"; fail=1
+fi
 
 two_versions 2027-08-31
 tag_at v0.5.0 2027-08-31

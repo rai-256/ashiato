@@ -1,3 +1,5 @@
+pub mod backup_dir;
+pub mod backup_setup;
 pub mod commands;
 pub mod console;
 pub mod db;
@@ -1057,6 +1059,15 @@ mod tests {
         let stopped = "        STATE              : 1  STOPPED\n";
         assert_eq!(commands::service_state_code(stopped), Some(1));
         assert_eq!(commands::service_state_code("FAILED 1060"), None);
+    }
+
+    #[test]
+    fn service_start_is_skipped_while_running_or_starting() {
+        assert!(!commands::service_start_needed(Some(4)));
+        assert!(!commands::service_start_needed(Some(2)));
+        assert!(commands::service_start_needed(Some(1)));
+        assert!(commands::service_start_needed(Some(3)));
+        assert!(commands::service_start_needed(None));
     }
 
     // Scenario: インストーラは状態の置き場を選ぶ口を持たない

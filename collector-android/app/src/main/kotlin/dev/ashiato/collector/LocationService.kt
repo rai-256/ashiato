@@ -103,7 +103,7 @@ open class LocationService : Service() {
     private lateinit var originalPipeline: OriginalPipeline
 
     /** 原本の送り手の糸。**記録の送信の糸とは別**（数 GB を送る間、生存信号と破棄の報告を止めない）。使われるまで作らない */
-    private val originalThread: ExecutorService by lazy { Executors.newSingleThreadExecutor() }
+    private val originalThread: ExecutorService by lazy { newOriginalExecutor() }
     private lateinit var ageClock: AgeClock
     private lateinit var ledger: DropLedger
     private var replacedStart = false
@@ -115,9 +115,24 @@ open class LocationService : Service() {
      */
     private lateinit var writeFailed: Map<String, WriteFailedLedger>
     private lateinit var retention: Retention<IngestRequest>
-    private lateinit var notifier: RetentionNotifier
 
-    /** 「S-01 の更新を待っている」状態（ST50 / D9）。7 日前の知らせと通知が同じ値を読む */
+    /** 送れない記録の台帳（CH34 / D10）。起動し直しても読み、日数と知らせの数えが飛ばす（空きが足りないときはほかと同じに古い順に捨てる。CH33） */
+    private lateinit var tooLargeLedger: TooLargeLedger
+
+    /** 記録の送り手。送らない印を外すために見回りが触る（CH34 / D9） */
+    @Volatile
+    private var recordsSender: Sender<IngestRequest>? = null
+    private lateinit var notifier: RetentionNotifier
+    private lateinit var spaceNotifier: SpaceNotifier
+    private lateinit var undeliveredNotifier: UndeliveredNotifier
+    private val deliveryMark by lazy { DeliveryMark(store("last-delivered")) { Log.i(TAG, it) } }
+
+    /** 記録の送り手が受理せずに持っている行の数を引く口（送り手を立てるまでは 0） */
+    @Volatile
+    private var rejectedCountOf: (Long) -> Int = { 0 }
+    private fun rejectedCount(olderThanMs: Long): Int = rejectedCountOf(olderThanMs)
+
+    /** 「S-01 の更新を待っている」状態（ST50 / D9）。画面の行と通知が同じ値を読む */
     private val contractStore by lazy { ContractWaitStore(getSharedPreferences(ContractWaitStore.PREFS, MODE_PRIVATE)) }
     private val contractGate by lazy { ContractGate(contractStore, { Log.i(TAG, it) }) }
     private val contractNotifier by lazy { ContractNotifier(this, contractStore) { Log.i(TAG, it) } }
@@ -150,6 +165,7 @@ open class LocationService : Service() {
     private lateinit var deviceId: String
 
     /** 途切れの問い合わせ（ST14）。**位置の生存信号の契機だけ**が呼ぶ。最初に使うまで作らない */
+    private val outageExecutor: ExecutorService by lazy { newOutageExecutor() }
     private val outagePoller: OutagePoller by lazy {
         OutagePoller(
             query = newOutageQuery(),
@@ -157,10 +173,33 @@ open class LocationService : Service() {
             notifier = OutageNotifier(this) { Log.w(TAG, it) },
             deviceId = { deviceId },
             log = { Log.w(TAG, it) },
-            executor = newOutageExecutor(),
+            executor = outageExecutor,
             canQuery = { destinationGate.maySend },
             onOutcome = setupNotifier::observe,
         )
+    }
+
+    /**
+     * 自宅への保存の問い合わせ（CH30 / design D9（仮）・D16）。途切れの問い合わせと**同じ契機・同じ単一スレッドの executor**。
+     * もう 1 つの契機は、`too_large` の `c01-video` の欠けの報告が受け取られた送信の回の直後（[TooLargeVideoReportListener]）。
+     */
+    private val storagePoller: StoragePoller by lazy {
+        StoragePoller(
+            query = newStorageQuery(),
+            storageNotice = StorageNotice(getSharedPreferences(StorageNotice.PREFS, MODE_PRIVATE)),
+            unsavedNotice = UnsavedVideoNotice(getSharedPreferences(UnsavedVideoNotice.PREFS, MODE_PRIVATE)),
+            notifier = StorageNotifier(this) { Log.w(TAG, it) },
+            log = { Log.w(TAG, it) },
+            executor = outageExecutor,
+            canQuery = { destinationGate.maySend },
+            onOutcome = setupNotifier::observe,
+            localCount = localUnsavedVideos::count,
+        )
+    }
+
+    /** 手元で数える、サーバの件数にまだ入っていない送れない大きい動画（D16・D19（仮））。原本の置き場を開いた後に使う */
+    private val localUnsavedVideos: LocalUnsavedVideos by lazy {
+        LocalUnsavedVideos(mediaStore.originals, originalPipeline.missingOutbox)
     }
     private var flusher: FlushScheduler? = null
 
@@ -217,6 +256,9 @@ open class LocationService : Service() {
     /** 生存信号の未送信を試験から覗く口。同上。 */
     internal val heartbeatOutboxForTest: Outbox<HeartbeatRequest> get() = heartbeatOutbox
 
+    /** 起動時の生存信号の糸を試験から覗く口（畳んだかを見る。review/code.md R9）。同上。 */
+    internal val startupBeatExecutorForTest: ExecutorService get() = startupBeatThread
+
     /** 破棄の報告の未送信を試験から覗く口。同上。 */
     internal val dropsOutboxForTest: Outbox<DropReport> get() = dropsOutbox
 
@@ -228,6 +270,13 @@ open class LocationService : Service() {
 
     /** 上限の見回りを試験から呼ぶ口（間引かない）。 */
     internal fun maintainForTest() = maintain(force = true)
+
+    /** 原本の送り手に渡した環境（CH33 / D10（仮）の配線を試験が見る。review/code.md R1）。送信を組む前は null */
+    internal var originalEnvironmentForTest: OriginalEnvironment? = null
+        private set
+
+    /** 端末の空き容量の読み取り。**試験だけが差し替える**（CH33 D1）。 */
+    protected open fun newStorageSpace(): StorageSpace = AndroidStorageSpace(this)
 
     /** 取得元。**試験だけが差し替える**（review R1）。本番は Play Services（design D7）。 */
     protected open fun newFixSource(): FixSource = FusedFixSource(this)
@@ -275,6 +324,16 @@ open class LocationService : Service() {
         collectorThread.execute(task)
     }
 
+    /**
+     * 起動時の生存信号の 1 発を回す。**主糸で回さない**（未送信の要約が記録の置き場を全部読むため）。
+     * [runCollection] の糸は初回の取り込みで塞がるので、生存信号は別の糸に置く。**試験だけが差し替える**（その場で回す）。
+     */
+    protected open fun runStartupBeat(task: () -> Unit) {
+        runCatching { startupBeatThread.execute(task) }
+    }
+
+    private val startupBeatThread: ExecutorService = Executors.newSingleThreadExecutor()
+
     /** 起動の契機の取得を回す糸（1 本）。**使われるまで糸は作られない。** */
     private val collectorThread: ExecutorService = Executors.newSingleThreadExecutor()
 
@@ -309,6 +368,38 @@ open class LocationService : Service() {
         return OutageQuery { id -> get(outageQueryString(id, Config.userId)) }
     }
 
+    /** 自宅への保存の問い合わせ（`GET /media/storage?user_id=`）。差し替えるのは [newStorageGet] だけ。 */
+    private fun newStorageQuery(): StorageQuery {
+        val get = newStorageGet()
+        return StorageQuery { get(storageQueryString(Config.userId)) }
+    }
+
+    /** `GET /media/storage` に問い合わせの文字列を付けて打つ口。**試験だけが差し替える**。 */
+    protected open fun newStorageGet(): (String) -> Outcome =
+        HttpTransport({ Config.baseUrl }, { Config.apiToken }, "/media/storage")::get
+
+    /**
+     * S-01 が動画の原本を受け取るかの軽い問い合わせ（D13（仮）。code.md R20）。動画を受け取る S-01 だけが `GET /media/storage` を持つので、
+     * 2xx なら受け取る、404 なら受け取らない（この change より前の S-01）、それ以外は分からない
+     */
+    private fun newVideoProbe(): () -> Boolean? {
+        val get = newVideoProbeGet()
+        return {
+            when (val outcome = get(storageQueryString(Config.userId))) {
+                is Outcome.Responded -> when (outcome.status) {
+                    in java.net.HttpURLConnection.HTTP_OK until java.net.HttpURLConnection.HTTP_MULT_CHOICE -> true
+                    java.net.HttpURLConnection.HTTP_NOT_FOUND -> false
+                    else -> null
+                }
+                else -> null
+            }
+        }
+    }
+
+    /** 動画を受け取るかの問い合わせを打つ口（`GET /media/storage`。空きの通知の問い合わせとは別に数える）。**試験だけが差し替える**。 */
+    protected open fun newVideoProbeGet(): (String) -> Outcome =
+        HttpTransport({ Config.baseUrl }, { Config.apiToken }, "/media/storage")::get
+
     /** `GET /outages` に問い合わせの文字列を付けて打つ口。**試験だけが差し替える**。 */
     protected open fun newOutageGet(): (String) -> Outcome =
         HttpTransport({ Config.baseUrl }, { Config.apiToken }, "/outages")::get
@@ -317,7 +408,10 @@ open class LocationService : Service() {
     protected open fun newContractGet(): () -> Outcome =
         HttpTransport({ Config.baseUrl }, { Config.apiToken }, "/contract")::get
 
-    /** 問い合わせ → 決め方 → 通知 → 覚えを直列にする糸（1 本）。同上。 */
+    /** 原本の送り手を回す糸（送る契機の糸とは別）。試験はその場で回す */
+    protected open fun newOriginalExecutor(): ExecutorService = Executors.newSingleThreadExecutor()
+
+    /** 問い合わせ → 決め方 → 通知 → 覚えを直列にする糸（1 本）。**試験だけが差し替える**。 */
     protected open fun newOutageExecutor(): ExecutorService = Executors.newSingleThreadExecutor()
 
     /** 送信の刻み。同上。1 本の糸で回す —— 送信が重なると同じ記録を 2 回送る。 */
@@ -326,7 +420,7 @@ open class LocationService : Service() {
     /** 未送信の置き場の根。**端末の保存領域**（深掘り 第 2 回 / ST04 design D1）。 */
     protected open fun outboxDir(): File = File(filesDir, OUTBOX_DIR)
 
-    /** 端末の時計。**試験だけが差し替える**（90 日の数え。design D2）。 */
+    /** 端末の時計。**試験だけが差し替える**（届いていない時間・常駐の通知の日数の数え。design D2）。 */
     protected open fun newDeviceClock(): DeviceClock = AndroidDeviceClock(this)
 
     /** 知らせの出し先。**試験では Robolectric の本物の NotificationManager** を通す。 */
@@ -482,6 +576,7 @@ open class LocationService : Service() {
         )
         sources = buildSources()
         reconcileDestination()
+        reconcileHeldLedger()
         // 起動の時点で 1 度見回る（設定が揃っていなくても上限はかかる。深掘り Q1）
         maintain(force = true)
         watchTimeChange()
@@ -511,6 +606,39 @@ open class LocationService : Service() {
                     TAG,
                     Telemetry.line("destination_reconcile_crashed", source = null, error = it.javaClass.simpleName)
                 )
+            }
+        }
+    }
+
+    /**
+     * 送れない記録の台帳から、もう未送信に無い識別子を外す（CH34 review/code.md R14）。台帳が空なら何も読まない。
+     * **主糸の外**（未送信を全部読む。[reconcileDestination] と同じ糸）。
+     * 外したら常駐の通知を 1 度更新する —— 起動の見回り（`maintain(force = true)`）はこの糸を待たずに走るので、
+     * 見直しの前の件数で通知が出ていることがある（review/code.md R20）。
+     */
+    private fun reconcileHeldLedger() {
+        runCollection {
+            runCatching {
+                if (tooLargeLedger.releaseMissing(outbox::presentOf) > 0) refreshOngoingNotice()
+            }.onFailure {
+                Log.w(
+                    TAG,
+                    Telemetry.line(
+                        "too_large_ledger_reconcile_crashed",
+                        source = null,
+                        error = it.javaClass.simpleName,
+                    ),
+                )
+            }
+        }
+    }
+
+    /** 常駐の通知だけを今の数えで出し直す（見回りと同じ錠の中で。保持の上限の見回りは走らせない）。 */
+    private fun refreshOngoingNotice() {
+        if (!::notifier.isInitialized) return
+        synchronized(maintenanceLock) {
+            runCatching { notifier.update() }.onFailure {
+                Log.w(TAG, Telemetry.line("notifier_crashed", source = null, error = it.javaClass.simpleName))
             }
         }
     }
@@ -707,6 +835,9 @@ open class LocationService : Service() {
                         newId = newId,
                     ),
                     log = { Log.i(TAG, it) },
+                    missing = originalPipeline.reporter,
+                    // 上限を超える動画を送り待ちに積んだら、通信せずに手元の件数で通知を決める（D16）
+                    onLargeVideoQueued = storagePoller::pollLocal,
                 )
                 MediaScanDriver(scanner, newMediaTimer(), onOutcome = onOutcome)
             },
@@ -796,21 +927,77 @@ open class LocationService : Service() {
         )
 
         openMediaStores(logW, logI)
-        retention = Retention(outbox, ledger, ageClock::now, log = logI, onDropped = ::onRecordsDropped)
-        notifier = RetentionNotifier(
+        val storage = newStorageSpace()
+        // 送れない記録の台帳（CH34 / D10）。空きの見回りより先に開く（常駐の通知と届いていない知らせが数える）
+        tooLargeLedger = TooLargeLedger(store("too-large-held.json")) { Log.w(TAG, it) }
+        spaceNotifier = SpaceNotifier(
+            this,
             outbox,
-            ageClock::now,
-            newRetentionAlerts(),
-            store("retention-alerted"),
-            baseText = ongoingText(),
+            storage,
+            SpaceNoticeFiles(store("space-near-notified"), store("space-dropped-state")),
             log = logI,
-            // 再起動の後は理由がメモリに無い（decided が偽）。確かめるまでは画面の行と同じ写し（store.notice）に頼る
-            contractHeadline = { contractHeadlineFor(contractGate, contractStore) },
         )
+        undeliveredNotifier = UndeliveredNotifier(
+            this,
+            UndeliveredSources(
+                outbox,
+                ageClock::now,
+                deliveryMark,
+                rejected = { rejectedCount(it) },
+                // 送れない記録は届かない理由にしない（review/code.md R11）
+                held = tooLargeLedger::ids,
+            ),
+            store("undelivered-on"),
+            causes = NamedCauses(
+                // 再起動の後は理由がメモリに無い（decided が偽）。確かめるまでは画面の行と同じ写しに頼る
+                contractWaiting = { if (contractGate.decided) contractGate.reasons.waiting else contractStore.notice != null },
+                refused = setupNotifier::authRefused,
+                neverResponded = setupNotifier::neverResponded,
+                // 系統の違いは確かめの答えから写しに残る（再起動をまたぐ）。review/code.md R23。
+                // 系統の違いの知らせは起動してから読める答えを得た後（decided）にしか出ないので、抑えるのもその間だけ。
+                // 写しだけで抑えると、送り先に届かないまま立て直されたとき両方とも黙る（review/code.md R30）
+                channelMismatch = { contractGate.decided && contractStore.channelMismatch },
+            ),
+            log = logI,
+        )
+        retention = Retention(
+            outbox, ledger, storage, log = logI, onDropped = ::onRecordsDropped, onDroppedCount = spaceNotifier::dropped,
+        )
+        notifier = RetentionNotifier(
+            outbox, ageClock::now, newRetentionAlerts(), baseText = ongoingText(), held = tooLargeLedger::ids,
+        )
+        migrateFromRetentionNotice(logI)
     }
 
-    /** 保持の上限で捨てた記録の宛先（ST09 の原本の送り待ち）。 */
+    /**
+     * 前の版の「上限が近い」知らせを片付け、新しい通知チャネルを作る（CH33 D6（仮）・D13）。
+     * 83 日の知らせを出したことを記録したファイルと、前の `retention` の通知チャネルを消す。
+     */
+    private fun migrateFromRetentionNotice(log: (String) -> Unit) {
+        runCatching {
+            store("retention-alerted").delete()
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.deleteNotificationChannel(PREVIOUS_VERSION_CHANNEL)
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    UndeliveredNotifier.CHANNEL,
+                    UndeliveredNotifier.CHANNEL_NAME,
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                ),
+            )
+        }.onFailure { log(
+            Telemetry.line("retention_migration_failed", source = null, error = it.javaClass.simpleName)
+        ) }
+    }
+
+    /** 空きが足りずに捨てた記録の宛先（ST09 の原本の送り待ち）。 */
     private fun onRecordsDropped(dropped: List<IngestRequest>) {
+        // 送らない印の付いた行が空きの不足で捨てられたら印と台帳から外す（CH34 / D9・D10）。
+        // 送り手がまだ無い起動の見回りでも台帳は外す
+        val ids = dropped.map { it.id }
+        tooLargeLedger.release(ids)
+        // 「受け取らない記録」の件数からも外す（もう端末に無い。review/code.md R10）
+        recordsSender?.forgetDropped(ids)
         originalPipeline.link.dropped(dropped)
         // 健康データの権限の記録を捨てたら最後の状態を忘れ、次に観たとき作り直す（review/code.md R19 / design D15（仮））
         if (dropped.any { it.logicalSource == HEALTH_LOGICAL_SOURCE }) healthStore.forget()
@@ -842,6 +1029,15 @@ open class LocationService : Service() {
             }
             runCatching { notifier.update() }.onFailure {
                 Log.w(TAG, Telemetry.line("notifier_crashed", source = null, error = it.javaClass.simpleName))
+            }
+            runCatching { spaceNotifier.update() }.onFailure {
+                Log.w(TAG, Telemetry.line("space_notifier_crashed", source = null, error = it.javaClass.simpleName))
+            }
+            runCatching { undeliveredNotifier.update() }.onFailure {
+                Log.w(
+                    TAG,
+                    Telemetry.line("undelivered_notifier_crashed", source = null, error = it.javaClass.simpleName)
+                )
             }
             // 未設定の知らせは 24 時間ごと。積む契機（60 秒）に相乗りして見る（review/code.md R7）
             runCatching { refreshSetupNotice() }.onFailure {
@@ -1111,11 +1307,13 @@ open class LocationService : Service() {
             IngestRequest.serializer(),
             dropPermanentlyRejected = true,
             responseDates = responseDates,
+            heldLedger = tooLargeLedger,
             onOutcome = setupNotifier::observe,
         ) { Log.i(TAG, it) }.also {
             // 受理された画像の原本は送ってよくなり、断られた記録の原本は欠けになる（design D8）
             it.listener = originalPipeline.link
-        }
+        }.also { recordsSender = it }
+        rejectedCountOf = { olderThanMs -> sender.rejectedCount(ageClock.now(), olderThanMs) }
         // **生存信号も同じ契機で送る**（specs「記録と同じ未送信の仕組みに乗せて再送する」）。
         // 別の刻みを立てると、送信の契機が 2 つになって電池と網の使い方が読めなくなる。
         val beatSender = Sender(
@@ -1141,14 +1339,21 @@ open class LocationService : Service() {
             { Log.i(TAG, it) },
             setupNotifier::observe,
         )
+        // 送れない大きい動画の欠けの報告が受け取られた回の直後に、件数を 1 回読む（design D16）
+        missingSender.listener = TooLargeVideoReportListener { reports ->
+            storagePoller.reportAccepted(reports.size) { localUnsavedVideos.markCounted(reports.map { it.id }) }
+        }
+        val originalEnv = OriginalEnvironment(
+            access = { readMediaPermissions().forScanner() },
+            unmetered = ::readUnmetered,
+            now = { Instant.now() },
+            videosAccepted = newVideoProbe(),
+            unsentMediaHashes = { unsentMediaHashes(outbox) },
+        ).also { originalEnvironmentForTest = it }
         val uploader = originalPipeline.uploader(
             newOriginalSource(),
             newOriginalTransport(),
-            OriginalEnvironment(
-                access = { readMediaPermissions().forScanner() },
-                unmetered = ::readUnmetered,
-                now = { Instant.now() },
-            ),
+            originalEnv,
             log = { Log.i(TAG, it) },
             canSend = { destinationGate.maySend },
             onOutcome = setupNotifier::observe,
@@ -1169,7 +1374,8 @@ open class LocationService : Service() {
             }, contractGate),
             onContract = {
                     reasons ->
-                contractNotifier.update(reasons, oldestUnsentDays(outbox, ageClock::now))
+                // 台帳の記録は日数に数えない（CH34 R7）。渡し忘れは `Ch34LocationServiceTest` が落とす（R11）
+                contractNotifier.update(reasons, oldestUnsentDays(outbox, ageClock::now, tooLargeLedger.ids()))
                 setupNotifier.update()
             },
             onChannelMismatch = { mismatch -> channelNotifier.update(mismatch) },
@@ -1183,6 +1389,7 @@ open class LocationService : Service() {
                 }
             },
             maintenance = { maintain(force = true) },
+            onDelivered = { deliveryMark.record(ageClock.now()) },
             log = { Log.i(TAG, it) },
             destination = destinationGate,
             onDestination = { showDestinationNotice(it) },
@@ -1227,6 +1434,7 @@ open class LocationService : Service() {
                 network = running.stages?.let { { hasNetwork(this) } },
                 onStored = { running.stages?.reset() },
                 version = BuildConfig.COMPONENT_VERSION,
+                unsent = UnsentSource(outbox, tooLargeLedger::ids, ageClock::now),
             )
             // **起動時の 1 発も守る**（review/code.md の R36 / I7）。
             // `readCapability()`（端末を読む）も `outbox.add()`（filesDir への追記）も投げうる。
@@ -1235,10 +1443,16 @@ open class LocationService : Service() {
             // このファイル自身が権限拒否のところで立てた規律（**落とさずに何もしない**）と食い違う。
             // 途切れの問い合わせは**位置のスケジューラにだけ**足す（ソースごとに呼ぶと 1 契機で複数回出る。ST14 / D12）
             val isLocation = running.cadence == SourceCadence.LOCATION
-            runCatching { emitter.emit() }.onFailure {
-                Log.w(TAG, Telemetry.line("heartbeat_crashed", source = null, error = it.javaClass.simpleName))
+            // 未送信の要約は記録の置き場を全部読み、その間置き場の錠を持つ。**主糸で回さない**（review R: ANR）
+            runStartupBeat {
+                runCatching { emitter.emit() }.onFailure {
+                    Log.w(TAG, Telemetry.line("heartbeat_crashed", source = null, error = it.javaClass.simpleName))
+                }
             }
-            if (isLocation) outagePoller.poll()
+            if (isLocation) {
+                outagePoller.poll()
+                storagePoller.poll()
+            }
             // **登録簿の想定間隔に合わせる**（tasks 7.1 / 本人の決定 C8）。ずらすと正常な運用が途絶に見える
             running.beater = newHeartbeatScheduler(running.cadence.logicalSource).also { scheduler ->
                 scheduler.every(running.cadence.heartbeatIntervalMs) {
@@ -1246,6 +1460,7 @@ open class LocationService : Service() {
                     if (isLocation) runCatching { updateChecker.check() }
                     if (isLocation) {
                         outagePoller.poll()
+                        storagePoller.poll()
                         // 健康データの権限の 6 時間ごとの見直し（ST11 / design D9）。生存信号は送らない。
                         // **生存信号の糸では回さない**（review/code.md R3）—— Health Connect の問い合わせが返らないと、
                         // 位置の生存信号と途切れの問い合わせが同じ糸で止まり、稼働状況に途絶として出る。
@@ -1349,6 +1564,7 @@ open class LocationService : Service() {
 
     override fun onDestroy() {
         outagePoller.shutdown()
+        storagePoller.shutdown()
         if (::mediaCapture.isInitialized) mediaCapture.close()
         if (::sources.isInitialized) {
             for (running in sources) {
@@ -1368,6 +1584,9 @@ open class LocationService : Service() {
         timeReceiver = null
         collectorThread.shutdownNow()
         originalThread.shutdownNow()
+        // 起動時の生存信号の糸も畳む（review/code.md R9）。残すと立て直しのたびに糸が 1 本ずつ残り、
+        // 待っていた 1 発が畳んだ後の置き場へ積みにいく
+        startupBeatThread.shutdownNow()
         super.onDestroy()
     }
 
@@ -1564,9 +1783,8 @@ open class LocationService : Service() {
         /** Health Connect の読みを待つ上限（review/code.md R3）。IPC 1 回ぶんには十分に長い。 */
         const val HEALTH_READ_TIMEOUT_MS = 30_000L
 
-        /** 上限の 7 日前の知らせのチャネル（音が鳴る。design D11） */
-        const val RETENTION_CHANNEL = "retention"
-        const val RETENTION_NOTIFICATION_ID = 2
+        /** 前の版の「上限が近い」知らせの通知チャネル。起動時に消す（CH33 D6（仮）・D13） */
+        const val PREVIOUS_VERSION_CHANNEL = "retention"
 
         /** 未送信の置き場の根（`filesDir` の下） */
         const val OUTBOX_DIR = "outbox"
@@ -1604,8 +1822,7 @@ open class LocationService : Service() {
 /**
  * 知らせを端末の通知に出す（ST04 / 深掘り Q5 / design D11（仮））。
  *
- * 常駐の通知は本文を差し替えるだけ。上限の 7 日前の知らせは**別のチャネル（音が鳴る）**で 1 回。
- * 通知の権限（`POST_NOTIFICATIONS`）が無い端末では出せないので false を返す（呼び出し側がログに 1 行残す）。
+ * 常駐の通知は本文を差し替えるだけ。音の鳴る知らせは [UndeliveredNotifier]・[SpaceNotifier] が出す。
  */
 class AndroidRetentionAlerts(
     private val service: Service,
@@ -1617,29 +1834,6 @@ class AndroidRetentionAlerts(
 
     override fun ongoing(text: String) {
         synchronized(ongoingLock) { manager.notify(LocationService.NOTIFICATION_ID, ongoingNotification(text)) }
-    }
-
-    override fun alert(days: Int, contractHeadline: String?): Boolean {
-        val permitted = Build.VERSION.SDK_INT < 33 ||
-            service.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        if (!permitted || !manager.areNotificationsEnabled()) return false
-        manager.createNotificationChannel(
-            NotificationChannel(LocationService.RETENTION_CHANNEL, "未送信の保持", NotificationManager.IMPORTANCE_DEFAULT),
-        )
-        val left = ((RetentionPolicy.current.maxAgeMs / AgeClock.DAY_MS) - days).coerceAtLeast(0)
-        manager.notify(
-            LocationService.RETENTION_NOTIFICATION_ID,
-            Notification.Builder(service, LocationService.RETENTION_CHANNEL)
-                .setContentTitle("あしあと。未送信が $days 日たまっています")
-                .setContentText(
-                    "自宅 PC に届いていません。あと $left 日で古いものから捨てます" +
-                        (contractHeadline?.let { "。$it" } ?: ""),
-                )
-                .setSmallIcon(android.R.drawable.stat_notify_error)
-                .setAutoCancel(true)
-                .build(),
-        )
-        return true
     }
 }
 

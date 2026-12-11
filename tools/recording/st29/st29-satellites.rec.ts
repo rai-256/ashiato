@@ -51,7 +51,7 @@ async function readWith(page: Page, value: string): Promise<number> {
 
 /** 衛星 5 つ（最初の 2 つ + 読書ログ・睡眠・散歩）に積む。読書ログの資格情報 2 本の値を返す（e2e の `seed` の写し）。 */
 async function seed(page: Page): Promise<Record<string, string>> {
-  const before = (await must(page, "GET", "/api/satellites")) as Sat[];
+  const before = ((await must(page, "GET", "/api/satellites")) as { satellites: Sat[] }).satellites;
   for (const s of before.filter((x) => x.removed_at === null)) {
     if (s.builtin) {
       for (const c of s.credentials) await must(page, "DELETE", `/api/satellites/${s.id}/credentials/${c.id}`);
@@ -62,7 +62,7 @@ async function seed(page: Page): Promise<Record<string, string>> {
   const external = before.find((x) => x.builtin && x.identifier === "ashiato.ai-external");
   expect(external, "最初の 2 つがある").toBeDefined();
   const issue = async (sat: Sat, label: string): Promise<string> =>
-    ((await must(page, "POST", `/api/satellites/${sat.id}/credentials`, { label })) as { value: string }).value;
+    ((await must(page, "POST", `/api/satellites/${sat.id}/credentials`, { label, password: process.env.WEB_PASSWORD })) as { value: string }).value;
   const register = async (name: string, identifier: string): Promise<Sat> =>
     (await must(page, "POST", "/api/satellites", { name, identifier })) as Sat;
   await issue(external!, "Claude Desktop");
@@ -103,7 +103,7 @@ test("ST29 録画: 設定画面の衛星と資格情報（登録・発行・取�
     const section = page.getByTestId("satellites-section");
     await section.scrollIntoViewIfNeeded();
     await expect(section.getByRole("heading", { level: 2, name: "衛星と資格情報" })).toBeVisible();
-    await expect(page.getByTestId("satellites-lead")).toContainText("記録を読むことも書くこともできません");
+    await expect(page.getByTestId("satellites-lead")).toContainText("承認した種類の記録を読めます。読ませた記録は取り戻せません。記録を書くことは、まだできません。");
     for (const [identifier, name] of [
       ["ashiato.ai-external", "外部 AI"],
       ["ashiato.ai-local", "ローカル AI"],

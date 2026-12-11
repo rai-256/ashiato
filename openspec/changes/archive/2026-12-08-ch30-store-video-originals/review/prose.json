@@ -1,0 +1,27 @@
+{
+ "tool": "yomiyasu",
+ "version": "2.4.0",
+ "source": "prose.final.md",
+ "fields": 137,
+ "applied": [
+  "impact.overview",
+  "points[video.1].text",
+  "points[video.3].text",
+  "points[video.5].text",
+  "points[refuse.1].text",
+  "points[refuse.3].text",
+  "points[watch.3].text"
+ ],
+ "kept": [
+  {
+   "field": "uses[U2].without",
+   "why": [
+    "否定の言い方の数が変わった（1 → 2）"
+   ],
+   "old": "空きが尽きるまで気づかず、バックアップが黙って止まるか、置き場に書けなくなる",
+   "new": "空きが尽きるまで気づかず、バックアップが気づかないうちに止まるか、置き場に書けなくなる"
+  }
+ ],
+ "missing": [],
+ "unknown": []
+}

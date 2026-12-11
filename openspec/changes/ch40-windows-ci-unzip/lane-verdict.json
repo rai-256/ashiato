@@ -1,0 +1,30 @@
+{
+ "lane": "light",
+ "reason": "same",
+ "declared": {
+  "reason": "same",
+  "paths": [
+   ".github/workflows/ci.yml",
+   ".github/workflows/number.yml",
+   ".github/workflows/nightly.yml",
+   ".github/actions/**"
+  ],
+  "why": "Windows の CI の job（ci.yml の package-windows・install-windows、number.yml の build-windows、nightly.yml の package-windows）に unzip を PATH へ置く step を足すだけで、tools/release の台本・製品のコード・配布物の中身は変えない。実行環境の更新で消えた道具を戻す CI の直しで、製品の振る舞いは変わらない"
+ },
+ "at": "2026-12-10T14:22:48+00:00",
+ "config": "tools/lanes.json",
+ "entry": {
+  "ok": true,
+  "why": [],
+  "paths": [
+   ".github/workflows/ci.yml",
+   ".github/workflows/number.yml",
+   ".github/workflows/nightly.yml",
+   ".github/actions/**"
+  ],
+  "classes": [
+   "tooling"
+  ],
+  "code": []
+ }
+}

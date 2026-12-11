@@ -209,6 +209,14 @@ const EVENT_COLUMNS: &[(&str, &str)] = &[
         "contract_version",
         "収集アプリが記録を積んだ時の送信契約の版（スキーマ版とは別の番号。収集アプリ以外が書いた記録は空）",
     ),
+    (
+        "withheld_at",
+        "どの衛星にも出さない印を付けた時刻（UTC。印が無ければ空）",
+    ),
+    (
+        "withheld_by",
+        "印の付き方（user: 1 件で付けた / user:span: 滞在の印で付いた。印が無ければ空）",
+    ),
     ("unit_system", "単位系"),
     ("crs", "座標系"),
     ("sensitivity", "感度（大きいほど厳しい）"),
@@ -263,6 +271,8 @@ const EVENT_VERSION_COLUMNS: &[(&str, &str)] = &[
     ("crs", "座標系"),
 ];
 
+/// 論理ソースの列は読み出し `core.source_export`（移行 `202612031300_source_export_view`）が名指しで出す。
+/// ここに列を足すときは、その読み出しを作り直す版も足す（無ければ `missing_view_columns` が落とす。R9）。
 const SOURCE_COLUMNS: &[(&str, &str)] = &[
     ("logical_source", "ソースの名前"),
     ("display_name", "表示名"),
@@ -272,6 +282,8 @@ const SOURCE_COLUMNS: &[(&str, &str)] = &[
     ("collection_started_on", "収集を始めた日"),
     ("retired_on", "収集をやめた日"),
     ("succeeds", "引き継ぎ元のソース"),
+    ("kind_id", "ソースが属する種類の番号（種類の表の番号）"),
+    ("kind", "ソースが属する種類の名前"),
     ("external_id_kind", "外部の識別子の種類"),
     ("outage_target", "収集の途切れを判定する対象か"),
     (
@@ -368,6 +380,14 @@ const HEARTBEAT_COLUMNS: &[(&str, &str)] = &[
         "collector_version",
         "信号を積んだ時に動いていた収集アプリの申告（空なら申告なし）",
     ),
+    (
+        "unsent_records",
+        "そのソースの未送信の記録の件数（空なら分からない。0 は未送信なし）",
+    ),
+    (
+        "unsent_oldest_enqueued_at",
+        "未送信の記録のうち積んだ時刻が分かるものの最も古い積んだ時刻（UTC。空なら無い、または分からない）",
+    ),
 ];
 
 const UPDATE_HISTORY_COLUMNS: &[(&str, &str)] = &[
@@ -460,6 +480,123 @@ const SATELLITE_COLUMNS: &[(&str, &str)] = &[
     ("removed_at", "外した時刻（UTC。空なら外していない）"),
 ];
 
+/// 種類の登録簿（ST38）。論理ソースの `kind_id` はこの `id` を指す。
+const DATA_KIND_COLUMNS: &[(&str, &str)] = &[
+    ("id", "種類の番号（論理ソースの種類の列・宣言・承認が指す）"),
+    ("name", "種類の名前（衛星向けの契約の版 1 に固まる）"),
+    ("display_name", "表示名"),
+    (
+        "field_only",
+        "欄だけの種類か（論理ソースの種類にはできない。写真の位置など）",
+    ),
+    (
+        "user_id",
+        "利用者の識別子（本人が足した種類も、最初からある種類も今の利用者の値）",
+    ),
+    ("created_at", "登録した時刻（UTC）"),
+];
+
+/// 種類をまたぐ欄の表（ST38）。ある論理ソースのこの欄は、この種類（欄の種類）としても数える。
+const KIND_FIELD_COLUMNS: &[(&str, &str)] = &[
+    ("id", "欄の識別子"),
+    ("user_id", "利用者の識別子"),
+    (
+        "source_pattern",
+        "論理ソースの名前の型（末尾の * で前方一致）",
+    ),
+    ("part", "欄がある側（parsed: 解析済みの内容 / raw: 原文）"),
+    ("path", "欄の位置（入れ子は . でつなぐ）"),
+    ("field_kind_id", "欄の種類の番号（種類の表の番号）"),
+];
+
+/// 衛星の宣言（ST38）。追記のみで、行は消えない。生きた宣言は `withdrawn_at` が空の行。
+const SATELLITE_DECLARATION_COLUMNS: &[(&str, &str)] = &[
+    ("id", "宣言の識別子"),
+    ("user_id", "利用者の識別子"),
+    ("satellite_id", "宣言した衛星の番号"),
+    ("kind_id", "宣言した種類の番号（種類の表の番号）"),
+    ("direction", "向き（read: 読む / write: 書く）"),
+    (
+        "origin",
+        "書くときの由来（collected / authored / derived。読むときは空）",
+    ),
+    ("declared_at", "宣言した時刻（UTC）"),
+    ("withdrawn_at", "宣言をやめた時刻（UTC。空なら生きている）"),
+    (
+        "withdrawn_reason",
+        "やめた理由（undeclared: 宣言から消えた / removed: 衛星を外した）",
+    ),
+    (
+        "dismissed_at",
+        "承認待ちを見送った時刻（UTC。空なら見送っていない）",
+    ),
+];
+
+/// 衛星が読んだ記録の台帳のリクエストの行（ST45 / design D18（仮）・D20）。追記のみで、1 リクエスト 1 行。
+const SATELLITE_READ_REQUEST_COLUMNS: &[(&str, &str)] = &[
+    ("seq", "書いた順の番号"),
+    ("user_id", "利用者の識別子"),
+    ("at", "リクエストを受けた時刻（UTC）"),
+    ("satellite_id", "読んだ衛星の番号"),
+    ("credential_id", "使った資格情報の番号"),
+    ("kind_id", "リクエストした種類の番号（種類の名前に当たったときだけ）"),
+    ("period_from", "期間の始まり（UTC。読めたときだけ）"),
+    ("period_to", "期間の終わり（UTC。読めたときだけ）"),
+    ("after_time", "カーソルの位置の出来事の時刻（UTC。読めたときだけ）"),
+    ("after_id", "カーソルの位置の記録の識別子（読めたときだけ）"),
+    (
+        "result",
+        "結果（ok・invalid_query・unknown_kind・field_only_kind・not_approved・invalid_cursor・internal）",
+    ),
+    ("returned", "返した件数（記録を読むエンドポイントは記録の数、滞在の場所は滞在の数、場所ごとの期間は場所の数）"),
+    ("server_version", "サーバの版"),
+    (
+        "endpoint",
+        "読んだエンドポイント（/satellite/v1/records・/satellite/v1/stay-places・/satellite/v1/place-periods）",
+    ),
+    (
+        "kinds",
+        "このリクエストが参照した種類の番号の一覧（記録を読むエンドポイントはリクエストした種類、導いた結果のエンドポイントは stay と place。断った行も同じで、記録を使ったかは記録の行の role で見る。空なら種類が読めなかった。記録を読むエンドポイントの古い行は値なしで、kind_id と同じ）",
+    ),
+];
+
+/// 衛星が読んだ記録の台帳の記録の行（ST45 / design D18（仮）・D20、CH38 の role）。追記のみで、返したか計算に使った記録 1 件につき 1 行。
+const SATELLITE_READ_RECORD_COLUMNS: &[(&str, &str)] = &[
+    ("request_seq", "リクエストの行の番号"),
+    ("user_id", "利用者の識別子"),
+    (
+        "ord",
+        "リクエストの中の順（returned の行はレスポンスの中の順、used の行は計算に使った記録を集めた順）",
+    ),
+    ("event_id", "返したか計算に使った記録の識別子"),
+    ("content_hash", "返したか計算に使った記録の内容ハッシュ"),
+    (
+        "repr_sha256",
+        "記録の表現のバイト列の SHA-256（16 進。returned の行は返したバイト列、used の行は計算に使った記録を同じ形でバイト列にしたもの）",
+    ),
+    ("removed", "除いた欄の一覧（場所と理由）"),
+    (
+        "role",
+        "役割（returned: 返した記録 / used: 計算に使った記録）",
+    ),
+];
+
+/// 衛星の承認（ST38）。追記のみで、行は消えない。生きた承認は `revoked_at` が空の行。
+const SATELLITE_APPROVAL_COLUMNS: &[(&str, &str)] = &[
+    ("id", "承認の識別子"),
+    ("user_id", "利用者の識別子"),
+    ("satellite_id", "承認した衛星の番号"),
+    ("kind_id", "承認した種類の番号（種類の表の番号）"),
+    ("direction", "向き（read: 読む / write: 書く）"),
+    ("granted_at", "承認した時刻（UTC）"),
+    ("initial", "最初の承認（移行が入れたもの）か"),
+    ("revoked_at", "取り消した時刻（UTC。空なら生きている）"),
+    (
+        "revoked_reason",
+        "取り消した理由（person: 本人 / undeclared: 宣言から消えた / removed: 衛星を外した）",
+    ),
+];
+
 const DROP_REPORT_HOUR_COLUMNS: &[(&str, &str)] = &[
     ("report_id", "破棄の報告の識別子"),
     ("hour", "時（UTC）"),
@@ -491,7 +628,7 @@ pub const CATALOG: &[(&str, Class)] = &[
         "source",
         Class::Include {
             file: "sources.jsonl",
-            view: "source",
+            view: "source_export",
             excluded_columns: &[],
             columns: SOURCE_COLUMNS,
         },
@@ -605,6 +742,66 @@ pub const CATALOG: &[(&str, Class)] = &[
         },
     ),
     (
+        "data_kind",
+        Class::Include {
+            file: "kinds.jsonl",
+            view: "data_kind",
+            excluded_columns: &[],
+            columns: DATA_KIND_COLUMNS,
+        },
+    ),
+    (
+        "kind_field",
+        Class::Include {
+            file: "kind_fields.jsonl",
+            view: "kind_field",
+            excluded_columns: &[],
+            columns: KIND_FIELD_COLUMNS,
+        },
+    ),
+    (
+        "satellite_declaration",
+        Class::Include {
+            file: "satellite_declarations.jsonl",
+            view: "satellite_declaration",
+            excluded_columns: &[],
+            columns: SATELLITE_DECLARATION_COLUMNS,
+        },
+    ),
+    (
+        "satellite_approval",
+        Class::Include {
+            file: "satellite_approvals.jsonl",
+            view: "satellite_approval",
+            excluded_columns: &[],
+            columns: SATELLITE_APPROVAL_COLUMNS,
+        },
+    ),
+    (
+        "satellite_read_request",
+        Class::Include {
+            file: "satellite_read_requests.jsonl",
+            view: "satellite_read_request",
+            excluded_columns: &[],
+            columns: SATELLITE_READ_REQUEST_COLUMNS,
+        },
+    ),
+    (
+        "satellite_read_record",
+        Class::Include {
+            file: "satellite_read_records.jsonl",
+            view: "satellite_read_record",
+            excluded_columns: &[],
+            columns: SATELLITE_READ_RECORD_COLUMNS,
+        },
+    ),
+    (
+        "initial_approval_applied",
+        Class::Exclude {
+            reason: "最初の承認を入れた印（内部の記録）",
+        },
+    ),
+    (
         "satellite_credential",
         Class::Exclude {
             reason: "衛星の資格情報（値のハッシュ）",
@@ -620,6 +817,18 @@ pub const CATALOG: &[(&str, Class)] = &[
         "outage_ledger",
         Class::Exclude {
             reason: "収集の途切れの判定と通知の台帳（稼働の信号からの導出）",
+        },
+    ),
+    (
+        "withhold_ledger",
+        Class::Exclude {
+            reason: "出さない印の台帳（印の付け外しの経緯。内部の記録）",
+        },
+    ),
+    (
+        "withhold_span",
+        Class::Exclude {
+            reason: "出さない印の台帳（滞在の印の時間帯。内部の記録）",
         },
     ),
     (

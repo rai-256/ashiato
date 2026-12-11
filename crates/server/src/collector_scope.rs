@@ -13,6 +13,8 @@ pub const COLLECTOR_ALLOWED: &[(Method, &str)] = &[
     (Method::HEAD, "/media/originals/{sha256}"),
     (Method::GET, "/feelings/reminder"),
     (Method::GET, "/outages"),
+    // 携帯が空きのレベルと送れない大きい動画の件数を読む（CH30 D11（仮））
+    (Method::GET, "/media/storage"),
 ];
 
 pub fn collector_allows(method: &Method, matched_path: &str) -> bool {

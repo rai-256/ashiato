@@ -1,9 +1,9 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
-use crate::access_log::{AccessEntry, AccessFuture, AccessSink, PgAccessSink};
+use crate::access_log::{AccessEntry, AccessFuture, AccessSink, AccessTxFuture, PgAccessSink};
 use crate::collector_scope::COLLECTOR_ALLOWED;
 use crate::satellite_api::SatelliteApiDoc;
-use crate::satellite_routes_tests::{is_exempt as satellite_is_exempt, operations_of};
+use crate::satellite_routes_tests::{is_exempt as satellite_is_exempt, log_name, operations_of};
 use crate::testdb;
 use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
@@ -22,6 +22,16 @@ impl AccessSink for Tee {
     fn record(&self, e: AccessEntry) -> AccessFuture {
         self.seen.lock().unwrap().push(e.clone());
         self.real.record(e)
+    }
+
+    fn record_in_tx<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        entry: AccessEntry,
+    ) -> AccessTxFuture<'a> {
+        // 本物の口のトランザクションへ回す（既定の `record` へ回すと台帳の外で commit する。review/code.md R20）
+        self.seen.lock().unwrap().push(entry.clone());
+        self.real.record_in_tx(conn, entry)
     }
 }
 async fn app() -> (App, Arc<Mutex<Vec<AccessEntry>>>) {
@@ -79,6 +89,9 @@ fn fill(path: &str) -> String {
         out.push_str(match name {
             "sha256" => "0000000000000000000000000000000000000000000000000000000000000000",
             "id" | "cid" => "00000000-0000-0000-0000-000000000000",
+            "kind" => "location",
+            "direction" => "read",
+            "logical_source" => "c03-myactivity-maps",
             _ => panic!("形を埋める値が無い path parameter: {name}"),
         });
         rest = &rest[close + 1..];
@@ -156,8 +169,9 @@ async fn st44_scope_allowlist_is_nine() {
         (Method::HEAD, "/media/originals/{sha256}"),
         (Method::GET, "/feelings/reminder"),
         (Method::GET, "/outages"),
+        (Method::GET, "/media/storage"),
     ];
-    assert_eq!(COLLECTOR_ALLOWED.len(), 9);
+    assert_eq!(COLLECTOR_ALLOWED.len(), 10);
     assert!(expected.iter().all(|x| COLLECTOR_ALLOWED.contains(x)));
     assert!(COLLECTOR_ALLOWED.iter().all(|x| expected.contains(x)));
     let (app, _) = app().await;
@@ -595,10 +609,18 @@ async fn st44_routes_api_token_outside_403() {
     assert_eq!(before, after);
 
     let rows = seen.lock().unwrap();
-    let logged: std::collections::BTreeSet<_> = rows
+    // 自分で行を書く口は口の名前を route に残す（ST38 D13）。名前を分け合う口があるので、
+    // 呼んだ口は口の名前に引いて、行と同じ並びで突き合わせる
+    let mut logged: Vec<_> = rows
         .iter()
         .map(|entry| (entry.method.clone(), entry.route.clone()))
         .collect();
+    let mut called: Vec<_> = called
+        .iter()
+        .map(|(method, path)| (method.clone(), log_name(method, path)))
+        .collect();
+    logged.sort();
+    called.sort();
     assert_eq!(rows.len(), called.len());
     assert_eq!(logged, called);
     assert!(rows.iter().all(|entry| {
@@ -613,6 +635,6 @@ async fn st44_routes_allowlist_in_contract() {
         .iter()
         .map(|(method, path)| (method.clone(), (*path).to_owned()))
         .collect();
-    assert_eq!(allowed.len(), 9);
+    assert_eq!(allowed.len(), 10);
     assert!(allowed.is_subset(&contract));
 }

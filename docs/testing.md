@@ -29,7 +29,7 @@ testdb.rs の docstring に散っている」と出たので、ここに寄せ�
 
 | job | 走るとき | 中身 |
 |---|---|---|
-| `rust` | `code` か `satellite`（衛星向けの契約の置き場・README・CONTRIBUTING・その検査と出し分けの台本。ST42） | DB を立てて役割を整える（`ci-db-env.sh` → `docker compose up` → `db-roles.sh`）→ fmt / clippy / test → 検査（test-db-growth の self-test・lint・本体 / migrations / contract-version の self-test と本体（ST50） / satellite-contract の self-test と本体（ST42。比べる相手は `changes` の job と同じ） / boundaries / openapi / offsite ×2 / exposure / private の self-test / no-time-server ×2 / ports の self-test / check-verify-env-reset の self-test と本体 / satellite-boundary ×2 / CH05 の 4 本: check-test-db-killed の self-test・docker-tidy の self-test と `--verify-env-check`・check-test-db-killed の本体 / CH11 の 3 本: `tools/check-vulns-wiring.sh` の self-test と本体・`tools/check-pg-minor.sh --self-test`） |
+| `rust` | `code` か `satellite`（衛星向けの契約の置き場・README・CONTRIBUTING・その検査と出し分けの台本。ST42） | DB を立てて役割を整える（`ci-db-env.sh` → `docker compose up` → `db-roles.sh`）→ fmt / clippy / test → 検査（test-db-growth の self-test・lint・本体 / migrations / contract-version の self-test と本体（ST50） / satellite-contract の self-test と本体（ST42。比べる相手は `changes` の job と同じ） / boundaries / openapi / offsite ×2 / exposure / private の self-test / no-time-server ×2 / ports の self-test / check-verify-env-reset の self-test と本体 / satellite-boundary ×2 / CH05 の 4 本: check-test-db-killed の self-test・docker-tidy の self-test と `--verify-env-check`・check-test-db-killed の本体 / CH11 の 3 本: `tools/check-vulns-wiring.sh` の self-test と本体・`tools/check-pg-minor.sh --self-test`） / ST30: `tools/backup-roundtrip.sh`（本物の PostgreSQL 17 でバックアップを組み直す。`--list` の全部が記録に印を持つことも見る） |
 | `collector-windows` | `code` | windows 向けクロスの clippy |
 | `collector-windows-runtime` | `windows` | windows-latest で `--lib` と実行時テスト（走った本数も確かめる） |
 | `web` | `code` | `tools/check-licenses.sh` / tsc / lint / vitest / build |
@@ -38,7 +38,7 @@ testdb.rs の docstring に散っている」と出たので、ここに寄せ�
 | `android-instrumented` | `android` | エミュレータ |
 | `build-stamp` | `stamp`（印の作り方を触ったとき。ST49） | `tools/check-build-stamp.sh tool` / `server` / `windows` / `android` |
 | `package-windows` | 配布物の流れ（`package` の run） | Windows の 2 つの配布物（`package-windows-release` / `package-windows-test`）を組む。**前の組み立てを使い回す**（CH17）: 鍵は `tools/release/windows-build-key.sh` が、git の木から「組み立てが読まないパス」（試験の台本 3 つ・`docs/`・`openspec/`・`*.md`。台本の `EXCLUDE_PATHS`）を除いた木の行と、道具の版・走っている run の CI の定義から出す。**PR の run だけ**が前の組み立てを引き、鍵が**完全に一致**したときだけ使う（`restore-keys` は書かない）。引けたら組み立ての step を飛ばして同じ成果物の名前で上げ、引けなければ組んで同じ鍵で保存する。Rust の依存のビルド（`target` など）は、ビルドするときだけキャッシュから戻す。**使い回しを止めたいとき**: キャッシュの `windows-package-` の項目を `gh cache delete` で消す（`EXCLUDE_PATHS` を空にしても止まらない —— 同じ木の Re-run は鍵が完全に一致して引き、自己試験は除くパスが spec の 6 つちょうどでないと落ちる）。鍵の台本の自己試験（`--self-test`）と使い回しの形の検査（`--check-workflow`）は `chain` の job（Linux）で走る。**印の見方**: 使い回した run の `release-package` の Windows の 2 つの zip の印と `SOURCE.txt` は、前の commit（それを組んだ commit）を指す（design D3。手順は `docs/release.md` §11.1） |
-| `install-windows` | 配布物の流れ | `package-windows` の成果物を受け取り、Windows でインストールと更新の Scenario を通す（使い回しの影響は受けない。成果物の名前が同じ）。最後に置く段（配る形を外につながる状態で入れて 5 分置き、起こし直し・止まり・同じ誤りの続き・panic・更新係が配布元に確かめた記録・送り先を設定しない PC の収集アプリの問い合わせ 0 件を見る）を走らせる |
+| `install-windows` | 配布物の流れ | `package-windows` の成果物を受け取り、Windows でインストールと更新の Scenario を通す（使い回しの影響は受けない。成果物の名前が同じ）。毎日のバックアップに要る整えと、サービスのサーバが取る組、`backup-dir` の置き場の選び直し（diskpart で作る VHD の NTFS・exFAT のドライブ）は `tools/release/backup-install.sh`（ST30。出た印が `--list` と一致すること）。最後に置く段（配る形を外につながる状態で入れて 5 分置き、起こし直し・止まり・同じ誤りの続き・panic・更新係が配布元に確かめた記録・送り先を設定しない PC の収集アプリの問い合わせ 0 件を見る）を走らせる |
 | `vulns` | `PR` かつ `deps` | `tools/check-vulns.sh --self-test` / `--base` / `allow-ghsas` / dependency-review（依存を変えた PR のみ） |
 | `vulns-nightly.yml`（別の workflow） | 毎晩（UTC 15:30）と手動 | `tools/check-vulns.sh nightly` と `tools/check-pg-minor.sh --findings` が材料を書き、`issues` の job だけが `tools/check-vulns.sh file-issues` で issue（ラベル `脆弱性`）にする。`file-issues` が落ちた夜は同じ job の `tools/check-vulns.sh report-unfiled` が題 `脆弱性: 毎晩の知らせを issue にできなかった` の issue（ラベル無し）で知らせる。公開の流れ（`nightly.yml`）とは独立 |
 | `smoke` | `code` | 縦串 + panic-log + immutable |
@@ -166,6 +166,12 @@ deep.md の「本人の答え」にある数値・列挙・する/しないは�
   `tasks.md` に e2e の task を置く（`web/e2e/*.spec.ts` に `// Scenario: <名前>` の印）
 - 並列にしない（`workers: 1`）。1 つの DB を共有するので、並列にすると偽データが互いを踏む
 
+## 4.6 バックアップの組み直し（`tools/backup-roundtrip.sh`。ST30 / design D29）
+
+- 手元と Linux の CI に `pg_basebackup` は無いので、使い捨ての `postgres:17` のコンテナを Scenario ごとに空いた番号で起こす（共有の DB には触らない）。道具は `tools/pg_backup-docker.sh` がコンテナの中のものを呼ぶ
+- サーバの試験の組み立てを自分で組み、`backup run` で組を取って、`docs/backup-restore.md` の手順（`backup-restore-files.sh` と `pg_combinebackup`）で組み直して比べる
+- 走らせ方: `scripts/quiet-run roundtrip -- tools/backup-roundtrip.sh`。`--list` で Scenario の名前、`--only <名前>` で 1 つだけ。要るもの: docker・cargo・curl・jq・python3・zip
+
 ## 5. 実行時テスト（OS を触る部分）
 
 **Windows**（`crates/collector-windows/tests/runtime_windows.rs`、ST07 design D25）
@@ -174,6 +180,15 @@ deep.md の「本人の答え」にある数値・列挙・する/しないは�
 - 前景にするのはテスト側の UI Automation `SetFocus`。相手役はメッセージポンプを止めない（stdin を同期で待つと固まる）
 - 走らせ方: Windows の上で `cargo test -p ashiato-collector-windows --test runtime_windows -- --test-threads=1`。**触らない**
 - 手元は `C:\dev\ashiato2-rt` のような Windows 側の clone で（`\\wsl$` 越しのビルドは遅い）
+- WSL から回すとき（2026-09-14 実測）: 作業の worktree を `rsync -a --delete --exclude target --exclude .git <worktree>/ /mnt/c/dev/ashiato2-rt/` で写し、
+  `cmd.exe` は**フルパス**で呼ぶ（バックグラウンドの bash の PATH に無い）:
+  `/mnt/c/Windows/System32/cmd.exe /c "cd /d C:\dev\ashiato2-rt && set PATH=%USERPROFILE%\.cargo\bin;%PATH% && cargo test -p ashiato-collector-windows --test runtime_windows -- --test-threads=1"`。
+  `tail` などは cmd の中で使えないので WSL 側でパイプする。Windows PowerShell 5.1 に渡す `.ps1` は **UTF-8 の BOM 付き**で書く（無いと日本語のコメントが化けて構文エラー）
+- Windows Sandbox の `wsb` は **Windows 側のフォルダから**呼ぶ（`cd /mnt/c/Windows` など）。WSL のフォルダ（`\\wsl.localhost\…`）から呼ぶと
+  Sandbox のサーバが約 14 分後にスタックあふれで落ち、それまで応えない（2026-12-02 実測）。`wsb list` は失敗しても rc=0 なので出力の `Status(` を見る
+- 手元の Windows で動いている本番のサーバと収集アプリは WSL から読める（読むだけ）: サーバのログ `/mnt/c/ProgramData/ashiato/logs/server/`（時刻は UTC）、
+  PC の収集アプリ `/mnt/c/Users/<user>/AppData/Local/ashiato/collector/`（`collector.log`・`outbox.jsonl`）。DB は `/mnt/c/Program Files/ashiato/pgsql/bin/psql.exe` に
+  `/mnt/c/ProgramData/ashiato/settings/server.json` の `DATABASE_URL` を渡す（URL は出力・記録に写さない）
 
 **Android**（`collector-android/app/src/androidTest`）
 
@@ -182,11 +197,12 @@ deep.md の「本人の答え」にある数値・列挙・する/しないは�
 - 実機: adb で繋いで `./gradlew :app:connectedDebugAndroidTest -Pashiato.baseUrl=http://127.0.0.1:18787`（同じテスト）
 - `-Pashiato.baseUrl` は平文 HTTP を 127.0.0.1 に許すためだけ
 
-**release の台本**（`tools/release/install-check.sh`・`update-check-install.sh`・`update-apply-install.sh`・`tools/release/soak-install.sh`。Windows の実地の確かめ。CH16・CH22）
+**release の台本**（`tools/release/install-check.sh`・`update-check-install.sh`・`update-apply-install.sh`・`backup-install.sh`・`tools/release/soak-install.sh`。Windows の実地の確かめ。CH16・CH22・ST30）
 
 - 判定は `die` / `die_seen`（`tools/release/check-ng-observations.sh` の部品）で落とす。NG の行に続く観測（サービス・healthz・設定のキー・命令の記録・ログの末尾）は部品が標準エラーに出し、台本は `echo 'NG:` や裸の `exit 1` で落とさない
 - 観測を出さずに NG で終わる道は、`tools/release/check-ng-observations.sh <台本>…` が静的に落とす。`install-check.sh` と `update-apply-install.sh` の `--self-test`、および `soak-install.sh` の `--self-test` がこれを呼ぶ
 - `soak-install.sh` も観測の部品を使い、`--self-test` は `rust` の job で走らせる
+- `backup-install.sh --self-test`（`rust` の job）は、判定が壊れた値で落ちること・合言葉を psql の引数に載せないこと・`--list` と実地の印の一致を偽の道具で見て、観測の検査も呼ぶ
 
 ## 6. tasks の検証コマンドは実在し、rc=0 になる
 
@@ -228,6 +244,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 ./tools/check-satellite-boundary.sh --self-test && ./tools/check-satellite-boundary.sh   # 本体が衛星のコードを読み込む部品を持たない（FR-77）
 ./tools/check-contract-version.sh --self-test && ./tools/check-contract-version.sh   # 送信契約の版の上げ忘れ（ST50）。写しは docs/contract/envelope.json、作り直しは --write。手元にタグが無ければ印との比較は「0 個」で通る
 ./tools/check-db-secret.sh                                        # DB を使う（上で立てたもの）
+./tools/backup-roundtrip.sh                                       # 本物の PostgreSQL 17 の使い捨てのコンテナでバックアップを組み直す（ST30。§4.6）
 (cd web && npm ci && ../tools/check-licenses.sh rust node && npx tsc -b && npm run lint && npm run test && npm run build)
 (cd web && npx playwright install chromium && npm run test:e2e)                  # 画面の e2e（本物のブラウザ）
 (cd collector-android && ./gradlew detekt :app:assembleDebug :app:testDebugUnitTest)   # ★ 2026-10-11: detekt（formatting = ktlint を含む）を足した

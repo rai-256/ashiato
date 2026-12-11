@@ -10,7 +10,7 @@ use axum::http::{header, HeaderMap, HeaderValue, Method, Request, StatusCode};
 use tower::ServiceExt as _;
 
 use super::*;
-use crate::access_log::{AccessEntry, AccessFuture, AccessSink, PgAccessSink};
+use crate::access_log::{AccessEntry, AccessFuture, AccessSink, AccessTxFuture, PgAccessSink};
 use crate::contract_version::{requested_version, Unreadable, CONTRACT_HEADER};
 use crate::satellite_authn_tests::{
     body_string, get_with, login, random_password, seed_credential, seed_satellite,
@@ -29,6 +29,16 @@ impl AccessSink for Tee {
     fn record(&self, entry: AccessEntry) -> AccessFuture {
         self.seen.lock().unwrap().push(entry.clone());
         self.real.record(entry)
+    }
+
+    fn record_in_tx<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        entry: AccessEntry,
+    ) -> AccessTxFuture<'a> {
+        // 本物の口のトランザクションへ回す（既定の `record` へ回すと台帳の外で commit する。review/code.md R20）
+        self.seen.lock().unwrap().push(entry.clone());
+        self.real.record_in_tx(conn, entry)
     }
 }
 
@@ -355,7 +365,7 @@ async fn st50_header_original_426() {
     std::fs::create_dir_all(&root).unwrap();
     let app = App::for_test(testdb::pool().await, TOKEN)
         .with_contract_version(2)
-        .with_media(MediaConfig::with_dir(root.clone()));
+        .with_media(MediaConfig::with_dir(root.clone()).with_free_probe(|_| Some(1 << 40)));
     let bytes = unique_bytes("st50-original");
     let sha = sha_of(&bytes);
     let uri = format!("/media/originals/{sha}?user_id={}", testdb::user());
@@ -387,7 +397,7 @@ async fn st50_header_original_head_426() {
     std::fs::create_dir_all(&root).unwrap();
     let app = App::for_test(testdb::pool().await, TOKEN)
         .with_contract_version(2)
-        .with_media(MediaConfig::with_dir(root));
+        .with_media(MediaConfig::with_dir(root).with_free_probe(|_| Some(1 << 40)));
     let sha = sha_of(&unique_bytes("st50-head"));
     let uri = format!("/media/originals/{sha}?user_id={}", testdb::user());
     let (status, body) = send(&app, Method::HEAD, &uri, Some("3"), None, None).await;

@@ -33,6 +33,8 @@ mod api_tests;
 /// アプリの役割の権限（ST28 / design D4）。
 #[cfg(test)]
 mod app_role_tests;
+/// 衛星の宣言と承認の状態（ST38 / design D4・D7・D8）。
+pub mod approvals;
 pub mod archive;
 #[cfg(test)]
 mod archive_flow_tests;
@@ -50,6 +52,37 @@ mod attributes_tests;
 /// 取り込みの「人が書いた記録」の規則の拒み方（CH01 / Task 4）。
 #[cfg(test)]
 mod authored_rule_tests;
+/// 拠点内の毎日と毎週のバックアップ（ST30）。
+pub mod backup;
+#[cfg(test)]
+mod ch30_tests;
+#[cfg(test)]
+mod ch34_tests;
+/// 生存信号の原文から未送信を読んで行に残す（CH35 / design D2・D3（仮））。
+#[cfg(test)]
+mod ch35_heartbeat_tests;
+/// 1 時間ごとの件数の行と、本文の上限で断った要求の行（CH35 Task 5 / design D10（仮））。
+#[cfg(test)]
+mod ch35_log_tests;
+/// `GET /outages` の理由の欄と、PC・携帯の試験が読む材料との一致（CH35 Task 4 / design D5（仮）・D15）。
+#[cfg(test)]
+mod ch35_outage_api_tests;
+/// 送れていないソースの判定の材料の SQL を本物の DB で見る（CH35 Task 3 / design D4（仮））。
+#[cfg(test)]
+mod ch35_outage_tests;
+#[cfg(test)]
+mod ch38_audit_tests;
+#[cfg(test)]
+mod ch38_calc_tests;
+#[cfg(test)]
+mod ch38_gate_tests;
+/// CH38: 台帳の列（エンドポイント・参照した種類・役割）の移行と書き込み（design D5（仮））。
+#[cfg(test)]
+mod ch38_ledger_tests;
+#[cfg(test)]
+mod ch38_place_periods_tests;
+#[cfg(test)]
+mod ch38_stay_places_tests;
 #[cfg(test)]
 mod clock_tests;
 pub mod collector_scope;
@@ -138,9 +171,12 @@ mod feelings_tests;
 mod health_permission_tests;
 pub mod heartbeat;
 pub mod ingest;
+mod ingest_tally;
 /// 打ち切られた回の残りを消すことを台本が確かめるための探り（CH05）。
 #[cfg(test)]
 mod killed_probe_tests;
+/// 種類の登録簿の読み出しと、論理ソースの種類の選び直し（ST38 / design D1・D2・D6・D13・D14・D19）。
+pub mod kinds;
 pub mod media;
 #[cfg(test)]
 mod media_coverage_tests;
@@ -234,12 +270,16 @@ pub mod satellite_api;
 /// 衛星の資格情報の判定（ST29 / design D8 / D18 / D19）。
 #[cfg(test)]
 mod satellite_authn_tests;
+/// 衛星に渡す、本体が導いた結果（滞在の場所・場所ごとの期間）の計算と読み出し（CH38）。
+pub mod satellite_derived;
 /// 形の正本と移行・登録簿の突き合わせ（ST29 / design D5）。
 #[cfg(test)]
 mod satellite_form_tests;
 /// 衛星の登録簿・資格情報の移行（ST29 / design D7 / D9）。
 #[cfg(test)]
 mod satellite_migration_tests;
+/// 衛星が記録を読む門（ST45 / design D2）。
+pub mod satellite_read;
 /// 衛星の資格情報では、まだどの口も通らない（ST29 / design D8 / D14）。
 #[cfg(test)]
 mod satellite_routes_tests;
@@ -255,9 +295,59 @@ mod source_acquisition_tests;
 pub mod sources;
 #[cfg(test)]
 mod sources_tests;
+#[cfg(test)]
+mod st30_tests;
+/// 承認・取り消し・見送るの口と、衛星の一覧の状態（ST38 / design D4・D5・D8・D13・D14・D18）。
+#[cfg(test)]
+mod st38_approve_tests;
+/// 衛星の宣言の口（ST38 / design D4・D7・D8・D15）。
+#[cfg(test)]
+mod st38_declare_tests;
+/// 種類・欄・宣言・承認の書き出し（ST38 / design D11）。
+#[cfg(test)]
+mod st38_export_tests;
+/// 資格情報の発行にパスワードを求める（ST38 / design D13）。
+#[cfg(test)]
+mod st38_issue_tests;
+/// マイアクティビティの製品名で種類を入れる（ST38 / design D3）。
+#[cfg(test)]
+mod st38_myactivity_tests;
+/// 宣言の増減と承認待ち・衛星を外すと取り消す・行の持ち方（ST38 / design D4・D18・D21）。
+#[cfg(test)]
+mod st38_pending_tests;
+/// 種類を選び直す口（ST38 / design D13・D14・D19・D20）。
+#[cfg(test)]
+mod st38_reassign_tests;
+/// 種類の登録簿・論理ソースの種類・欄の表・最初の承認の移行（ST38 / design D1〜D6・D20）。
+#[cfg(test)]
+mod st38_registry_tests;
 /// 衛星向けの API の契約（ST42）。
 #[cfg(test)]
 mod st42_tests;
+/// 衛星の読み出しの台帳に残るもの・書けないときの 500（ST45 / design D8（仮）・D18（仮））。
+#[cfg(test)]
+mod st45_audit_tests;
+/// 消した滞在の時間に入る記録の座標を除く（ST45 / design D16（仮）・D17（仮）・D24（仮））。
+#[cfg(test)]
+mod st45_erased_tests;
+/// 衛星が読んだ台帳が全記録の書き出しに入る（ST45 / design D20）。
+#[cfg(test)]
+mod st45_export_tests;
+/// 衛星に渡す記録の欄の除去と形（ST45 / design D6・D7・D13・D15）。
+#[cfg(test)]
+mod st45_fields_tests;
+/// 衛星の読み出しの台帳の置き場・錠・付与（ST45 / design D18）。
+#[cfg(test)]
+mod st45_ledger_tests;
+/// 衛星が記録を読む口（ST45 / design D1〜D5・D8・D25・D26）。
+#[cfg(test)]
+mod st45_read_tests;
+/// 衛星に渡す欄の除去（ST45 / design D14・D15・D24）。
+#[cfg(test)]
+mod st45_strip_tests;
+/// 衛星に返さない記録（印・消した・書庫の印付けの隙間。ST45 / design D11・D12）。
+#[cfg(test)]
+mod st45_withhold_tests;
 #[cfg(test)]
 mod st52_web_tests;
 #[cfg(test)]
@@ -279,6 +369,8 @@ pub mod stay_store;
 /// 滞在の移行・作り直し・読み出し（ST16）。
 #[cfg(test)]
 mod stay_tests;
+/// 原本とバックアップの置き場のドライブの空きの記録・見込み・レベル（CH30 D7（仮）・D8（仮））。
+pub mod storage_watch;
 #[cfg(test)]
 pub mod testdb;
 /// 試験の足場の繋ぎ先（回の database）を本物の DB で見る（CH04）。
@@ -298,6 +390,11 @@ pub mod web_assets;
 pub mod web_session;
 #[cfg(test)]
 mod web_session_tests;
+/// 記録 1 件の「衛星に出さない」の印の付け外し（ST24 / design D2・D6・D7・D16・D21・D22・D30）。
+pub mod withhold;
+/// 出さない印の移行と API の試験（ST24 / design D1・D2・D11・D16・D24・D26）。
+#[cfg(test)]
+mod withhold_tests;
 
 use coverage::DAY_TZ;
 use ingest::{content_hash, IngestRequest};
@@ -587,6 +684,12 @@ pub struct App {
     exports: export::ExportJobs,
     /// 原本の置き場 D-02 の設定（ST09 / design D10）。
     media: media::MediaConfig,
+    /// 原本とバックアップのドライブの空きの監視の設定（CH30 D7（仮））。測らない設定なら `None`。
+    storage_watch: Option<storage_watch::WatchConfig>,
+    /// 状態の口が読むバックアップの置き場の設定（ST30 / design D28（仮））。設定を読めなければ `None`。
+    backup: Option<backup::run::BackupConfig>,
+    /// 受け口が受け付けた件数の箱（1 時間ごとのログ。CH35 / design D10（仮））。
+    tally: ingest_tally::IngestTally,
     /// S-01 が受け付ける契約の版（ST50 / design D4）。本番は定数のまま。設定や環境変数では変えられない。
     contract_version: u32,
     /// 受ける衛星向けの API の版の一覧（ST42 / design D8）。本番は埋め込んだ一覧のまま。
@@ -643,6 +746,9 @@ impl App {
             export: export::ExportConfig::from_env(),
             exports: export::ExportJobs::default(),
             media: media::MediaConfig::none(),
+            storage_watch: None,
+            backup: None,
+            tally: ingest_tally::IngestTally::default(),
             contract_version: contract_version::CONTRACT_VERSION,
             satellite_versions: satellite_api::ApiVersions::embedded(),
         }
@@ -683,6 +789,25 @@ impl App {
     /// 原本の置き場を差し替えた複製（起動の環境変数と試験）。
     pub fn with_media(self, media: media::MediaConfig) -> Self {
         Self { media, ..self }
+    }
+
+    /// 空きの監視の設定を差し替えた複製（`GET /media/storage` が測る先と記録の場所。起動の環境変数と試験）。
+    pub fn with_storage_watch(self, storage_watch: Option<storage_watch::WatchConfig>) -> Self {
+        Self {
+            storage_watch,
+            ..self
+        }
+    }
+
+    /// 原本の受け取りを空きの下限で断っている状態（断り始めた時刻と断った回数。実行中だけ。CH30 D5（仮））。
+    /// 断っている間は読むときにも空きを確かめ、戻っていれば断っている状態を終える（code.md R18）。
+    pub fn media_storage_low(&self) -> media::StorageLow {
+        self.media.storage_low_at(self.now())
+    }
+
+    /// 状態の口が読むバックアップの設定を差し替えた複製（起動の環境変数と試験）。
+    pub fn with_backup(self, backup: Option<backup::run::BackupConfig>) -> Self {
+        Self { backup, ..self }
     }
 
     /// 途切れを判定しない間を差し替えた複製。**起動の環境変数 `OUTAGE_WARMUP_SEC` だけが使う**。
@@ -1277,6 +1402,17 @@ pub enum StoreOutcome {
     Rejected(IngestError),
 }
 
+impl StoreOutcome {
+    /// 格納で入った・重複だった DB の行の識別子（弾かれたら無い）。書庫の要求の識別子は読みごとに作り直すので、
+    /// 格納の後に行を指すときはこちらを使う（重複のときは要求の識別子と違う。code.md R28）。
+    pub fn row_id(&self) -> Option<uuid::Uuid> {
+        match self {
+            Self::Inserted(id) | Self::Duplicate(id) | Self::DuplicateOfDeleted(id) => Some(*id),
+            Self::Rejected(_) => None,
+        }
+    }
+}
+
 /// 書庫の読み手が差し替えられる格納口。
 ///
 /// 失敗を注入する読み手は archive 側に置く。HTTP ハンドラを経由しないため、
@@ -1835,6 +1971,11 @@ async fn ingest_request(
     // **主観の紐づけ先の DB を見る検査も、記録を入れるのと同じまとまりの中**（ST17 / design D5）。
     // 再送は検査し直さない（受理した記録を後から断らない）。
     if let Some(f) = &feeling {
+        // 印の付け外し（`withhold`）と錠の順を揃える（利用者の錠 → 行ロック）。記録の書き込みで行ロックを持ってから錠を待つと、
+        // 同じ紐づけ先の付け外しと互いの行を待って deadlock する。
+        withhold::lock_user(&mut tx, req.user_id)
+            .await
+            .map_err(|e| internal_at("ingest.feeling_lock", e))?;
         if !feelings::is_resend(&mut tx, req.user_id, &hash)
             .await
             .map_err(|e| internal_at("ingest.feeling_resend", e))?
@@ -1999,42 +2140,11 @@ async fn ingest_request(
         None => load_stored(&mut tx, &req, &hash, external_id.as_deref()).await?,
     };
 
-    // 外部サービス由来の更新かどうか（深掘り Q1）。**内容の鍵が違えば更新**
-    let mut outcome = Update::NotApplicable;
-    if let Some(stored) = &folded {
-        if blocked_by_deleted.is_some() {
-            outcome = Update::SkippedDeletedContent;
-        } else if external_id.is_some() && is_update(stored, &req, &hash) {
-            outcome = apply_external_update(
-                &mut tx,
-                stored,
-                &req,
-                &hash,
-                &payload,
-                (&collector_version, &web_version),
-                contract_version,
-            )
-            .await?;
-        } else if external_id.is_some() {
-            // **内容は同じでも更新時刻だけ新しい到着で、水位を進める**（R113）。
-            // 進めないと、その後に届く**中間の時刻**の版が「新しい」と判定されて
-            // 内容が過去へ動く（より新しい版を一度見ているのに戻る）。
-            // 内容が変わらないので門は素通しし、履歴も要らない。
-            outcome = advance_watermark(&mut tx, stored, &req).await?;
-        }
-    }
-    if outcome.was_skipped() {
-        // **捨てた側もログに残す**（R110）。当たった側だけを出していたときは、
-        // 「本当の重複」「更新を当てた」「削除済みなので捨てた」「古いので捨てた」の
-        // 4 つが応答から区別できないうえ、**捨てた側だけログにも残らなかった。**
-        tracing::warn!(
-            kind = "ingest_update_skipped",
-            logical_source = %req.logical_source,
-            reason = outcome.reason(),
-            "外部サービス由来の更新を当てなかった"
-        );
-    }
-
+    // **錠の順は「稼働記録の行 → 滞在の錠 → 印の錠 → 記録の行ロック」**（ST24 / design D20（仮）の錠の順。code.md R46・R51）。
+    // 稼働記録（`core.coverage` の upsert と収集開始日）は、外部識別子の更新が印の錠を取るより**前に**書く。
+    // 新しく入る行は稼働記録の行ロックを持ってから（位置なら滞在の錠、それから）印の錠を取るので、更新が
+    // 「印の錠 → 稼働記録」の順で取ると、同じ利用者・同じソース・同じ日の取り込みと互いの錠を待って deadlock する。
+    // 件数は `row.is_some()` だけで決まるので、更新の判定より前に書いても値は変わらない。
     // 稼働記録は取り込みと同じ関門で更新する。別経路にすると
     // 「データが無いのは収集が止まっていたのか」が後から区別できなくなる（FR-33）。
     // **件数は新しく入った行だけ数える**（design D13 / 正典「新しく入った記録の数」）——
@@ -2067,6 +2177,50 @@ async fn ingest_request(
     .await
     .map_err(|e| internal_at("ingest.started_on", e))?;
 
+    // 外部サービス由来の更新かどうか（深掘り Q1）。**内容の鍵が違えば更新**
+    let mut outcome = Update::NotApplicable;
+    if let Some(stored) = &folded {
+        if blocked_by_deleted.is_some() {
+            outcome = Update::SkippedDeletedContent;
+        } else if external_id.is_some() && is_update(stored, &req, &hash) {
+            // 印の錠を、既存の行を書き換える（行ロックを持つ）**前に**取る（code.md R46）。錠の順は印の付け外しと同じ
+            // （印の錠 → 行ロック）。後の `recheck_updated` で初めて取ると、同じ行（とその畳む仲間・離席の対）の付け外しと
+            // 互いの錠を待って deadlock する。書庫の格納（`Settle::Later`）は見直しをしないので取らない（R20・R28）
+            if settle == Settle::InTx {
+                withhold::lock_user(&mut tx, req.user_id)
+                    .await
+                    .map_err(|e| internal_at("ingest.update_lock", e))?;
+            }
+            outcome = apply_external_update(
+                &mut tx,
+                stored,
+                &req,
+                &hash,
+                &payload,
+                (&collector_version, &web_version),
+                contract_version,
+            )
+            .await?;
+        } else if external_id.is_some() {
+            // **内容は同じでも更新時刻だけ新しい到着で、水位を進める**（R113）。
+            // 進めないと、その後に届く**中間の時刻**の版が「新しい」と判定されて
+            // 内容が過去へ動く（より新しい版を一度見ているのに戻る）。
+            // 内容が変わらないので門は素通しし、履歴も要らない。
+            outcome = advance_watermark(&mut tx, stored, &req).await?;
+        }
+    }
+    if outcome.was_skipped() {
+        // **捨てた側もログに残す**（R110）。当たった側だけを出していたときは、
+        // 「本当の重複」「更新を当てた」「削除済みなので捨てた」「古いので捨てた」の
+        // 4 つが応答から区別できないうえ、**捨てた側だけログにも残らなかった。**
+        tracing::warn!(
+            kind = "ingest_update_skipped",
+            logical_source = %req.logical_source,
+            reason = outcome.reason(),
+            "外部サービス由来の更新を当てなかった"
+        );
+    }
+
     // **新しく入った記録だけ**、消した滞在の時間帯に入るかをこのまとまりの中で見て、印と本文の消去を同じ commit にする
     // （ST23 / design D8（仮）。位置でない記録は何もしない）。応答は変えない。
     //
@@ -2076,10 +2230,82 @@ async fn ingest_request(
     // spec の後着の Scenario も新しく入った記録だけを持つ（D8）。その行は、その日の作り直し（`rebuild_day` の
     // `mark_late_arrivals`。印だけ）で `user:late` が付いて隠れる。書庫の位置・項目なら、書庫の見回り
     // （`mark_archive_arrivals`）が本文を残した `user:late` の行の本文と前の版も消して台帳に積む。
+    // 位置の記録か（基準を読む）は 1 回だけ求め、後着の片付けと印で分け合う（ST24 / code.md R14）。
+    // 書庫の格納（`Settle::Later`）では求めない —— 後着の片付けも時間帯の印も、格納の直後に書庫の見回り
+    // （`mark_archive_arrivals`）がまとめて付ける（design D20（仮）の書庫の置き場）。1 件ごとに基準を読み錠を取らない（code.md R20）
+    let located = if row.is_some() && settle == Settle::InTx {
+        stay_store::is_located_arrival(&mut tx, &req)
+            .await
+            .map_err(|e| internal_at("ingest.located", e))?
+    } else {
+        false
+    };
     if row.is_some() && settle == Settle::InTx {
-        stay_store::settle_arrival(&mut tx, &req)
+        stay_store::settle_arrival(&mut tx, &req, located)
             .await
             .map_err(|e| internal_at("ingest.settle_arrival", e))?;
+    }
+
+    // 有効な印の時間帯か、印を持つ滞在の時間に入る位置の記録は、保存と同じまとまりで印を持つ（ST24 / design D20（仮）・D29（仮））。
+    // 作り直しの成否に依らない。応答は変えない。書庫の格納では `located` が偽なので何もしない（上のとおり見回りが付ける）。
+    if row.is_some() {
+        withhold::mark_ingested(&mut tx, &req, located)
+            .await
+            .map_err(|e| internal_at("ingest.withhold_span", e))?;
+    }
+
+    // 印のある離席の記録の対（離席した / 戻った）が後から届いたら、保存と同じまとまりで印を持つ（ST24 / design D35（仮））。応答は変えない。
+    if row.is_some() {
+        withhold::inherit_idle_pair_mark(&mut tx, &req)
+            .await
+            .map_err(|e| internal_at("ingest.idle_pair_withhold", e))?;
+    }
+
+    // 畳んで 1 件に見える同じ記録（同じ内容ハッシュ・2 台の PC の同じ訪問）に 1 件の印があれば、後から届いた行も
+    // 保存と同じまとまりで印を持つ（ST24 / design D38・Q6）。応答は変えない。
+    // 書庫の格納（`Settle::Later`）では 1 件ごとに印の錠を取らない —— 格納の直後に書庫の見回り
+    // （`mark_archive_arrivals`）がまとめて継ぐ（code.md R20・R28）
+    if row.is_some() && settle == Settle::InTx {
+        withhold::inherit_fold_mark(&mut tx, &req)
+            .await
+            .map_err(|e| internal_at("ingest.fold_withhold", e))?;
+    }
+
+    // 外部識別子の一致で既存の行を書き換えた（`Update::Applied`）ときも、書き換えた後の行で印を見直す（ST24 / code.md R43。
+    // design D20（仮））。時刻が時間帯へ移った・内容ハッシュが変わって印のある仲間に入ったのに印なしで残ると、衛星へ出る。
+    // 印を足すだけなので、上の後着の片付け（本文を消す。final review R13 で範囲外）とは別に扱う。書庫の格納は見回りが拾う。
+    // 判定に使う値（時刻・本文・正規化した payload）は、届いた要求でなく**書き換えた後の DB の行**から読む（code.md R50）。
+    if let (Update::Applied, Some(stored), Settle::InTx) = (&outcome, &folded, settle) {
+        let (event_time, raw, payload, end_time): (
+            chrono::DateTime<chrono::Utc>,
+            String,
+            serde_json::Value,
+            Option<chrono::DateTime<chrono::Utc>>,
+        ) = sqlx::query_as(
+            "SELECT event_time, raw, payload, end_time FROM core.event WHERE id = $1",
+        )
+        .bind(stored.id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| internal_at("ingest.update_reread", e))?;
+        let updated = IngestRequest {
+            id: stored.id,
+            event_time,
+            raw,
+            payload,
+            end_time,
+            ..req.clone()
+        };
+        withhold::recheck_updated(&mut tx, &updated)
+            .await
+            .map_err(|e| internal_at("ingest.update_withhold", e))?;
+    }
+
+    // 印のある紐づけ先に書いた気分の記録は、保存と同じまとまりで印を持つ（ST24 / design D30（仮））。応答は変えない。
+    if let (Some(f), Some(_)) = (&feeling, &row) {
+        withhold::inherit_feeling_mark(&mut tx, req.user_id, req.id, &f.target)
+            .await
+            .map_err(|e| internal_at("ingest.feeling_withhold", e))?;
     }
 
     // **門はここで落ちる**（design D4）。制約トリガは `DEFERRABLE INITIALLY DEFERRED` で、
@@ -2363,7 +2589,9 @@ static INGEST_FIELDS: contract_version::KnownFields =
 /// 正しい分は格納される —— 1 件の恒久的な失敗が後続を永久に止めないため。
 #[utoipa::path(post, path = "/ingest", request_body = Vec<IngestRequest>,
     responses((status = 200, body = Vec<IngestResult>), (status = 400, body = Vec<IngestResult>),
-              (status = 401), (status = 426)))]
+              (status = 401),
+              (status = 413, description = "本文が取り込み口の上限（2 MiB）を超える。何も格納しない（CH34）"),
+              (status = 426)))]
 pub async fn ingest(
     State(app): State<App>,
     headers: HeaderMap,
@@ -2423,12 +2651,9 @@ pub(crate) async fn ingest_route(
     } else {
         StatusCode::BAD_REQUEST
     };
-    tracing::info!(
-        kind = "ingest",
-        sent = items.len(),
-        accepted = results.iter().filter(|r| r.accepted).count(),
-        "取り込み"
-    );
+    let accepted = results.iter().filter(|r| r.accepted).count();
+    app.tally.add_records(accepted);
+    tracing::info!(kind = "ingest", sent = items.len(), accepted, "取り込み");
     Ok((code, Json(results)))
 }
 
@@ -3252,6 +3477,10 @@ pub struct StayDetail {
     start: chrono::DateTime<chrono::Utc>,
     end: chrono::DateTime<chrono::Utc>,
     counts: Vec<StayDetailCount>,
+    /// 滞在に出さない印があるか（印で絞らない。ST24 / D9）
+    withheld: bool,
+    /// 印の付き方（`user` / `user:span`。印が無ければ null。ST24 / D16）
+    withheld_by: Option<String>,
 }
 
 /// 1 日の並び（滞在・移動・記録なし）を時刻順に返す（design D8）。
@@ -3456,19 +3685,24 @@ pub async fn stays_detail_get(
 ) -> Result<Json<StayDetail>, (StatusCode, String)> {
     authorize(&app, &headers).await?;
     let user = q.user_id.unwrap_or_default();
-    let stay: Option<(chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)> =
-        sqlx::query_as(
-            "SELECT event_time, coalesce(core.try_timestamptz(payload->>'end'), event_time)
+    type StayRow = (
+        chrono::DateTime<chrono::Utc>,
+        chrono::DateTime<chrono::Utc>,
+        Option<String>,
+    );
+    let stay: Option<StayRow> = sqlx::query_as(
+        "SELECT event_time, coalesce(core.try_timestamptz(payload->>'end'), event_time),
+                    withheld_by
                FROM core.event_live
               WHERE id = $1 AND user_id = $2
                 AND logical_source = 's01-stay' AND origin = 'derived'",
-        )
-        .bind(q.stay_id)
-        .bind(user)
-        .fetch_optional(&app.pool)
-        .await
-        .map_err(|e| internal_at("stays.detail_stay", e))?;
-    let Some((start, end)) = stay else {
+    )
+    .bind(q.stay_id)
+    .bind(user)
+    .fetch_optional(&app.pool)
+    .await
+    .map_err(|e| internal_at("stays.detail_stay", e))?;
+    let Some((start, end, withheld_by)) = stay else {
         return Err((StatusCode::NOT_FOUND, "stay_not_found".into()));
     };
 
@@ -3497,6 +3731,8 @@ pub async fn stays_detail_get(
         stay_id: q.stay_id,
         start,
         end,
+        withheld: withheld_by.is_some(),
+        withheld_by,
         counts: counts
             .into_iter()
             .map(|(logical_source, display_name, count)| StayDetailCount {
@@ -3595,6 +3831,7 @@ async fn heartbeat_one(
     }
 
     let hash = heartbeat::content_hash(&req);
+    let unsent = heartbeat::unsent_from_raw(&req.raw);
     // 記録側と同じく**1 トランザクション**（R2）。信号だけ入って収集開始日が動かないと、
     // その日が⑦「導入前」のまま残り、NFR-13 の分母からも落ちる。
     let mut tx = app
@@ -3607,8 +3844,8 @@ async fn heartbeat_one(
         "INSERT INTO core.heartbeat
            (id, user_id, logical_source, device_id, emitted_at,
             capturable, blockers, attempts, successes, content_hash, raw, network,
-            collector_version)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+            collector_version, unsent_records, unsent_oldest_enqueued_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
          ON CONFLICT (user_id, logical_source, content_hash) DO NOTHING
          RETURNING id",
     )
@@ -3625,6 +3862,8 @@ async fn heartbeat_one(
     .bind(&req.raw)
     .bind(req.network)
     .bind(req.component_version())
+    .bind(unsent.0)
+    .bind(unsent.1)
     .fetch_optional(&mut *tx)
     .await
     .map_err(|e| internal_at("heartbeat.insert", e))?;
@@ -3742,12 +3981,9 @@ pub(crate) async fn heartbeat_post_route(
     } else {
         StatusCode::BAD_REQUEST
     };
-    tracing::info!(
-        kind = "heartbeat",
-        sent = items.len(),
-        accepted = results.iter().filter(|r| r.accepted).count(),
-        "生存信号"
-    );
+    let accepted = results.iter().filter(|r| r.accepted).count();
+    app.tally.add_heartbeats(accepted);
+    tracing::info!(kind = "heartbeat", sent = items.len(), accepted, "生存信号");
     Ok((code, Json(results)))
 }
 
@@ -4001,7 +4237,28 @@ pub struct OutageItem {
     pub episode_id: i64,
     pub logical_source: String,
     pub display_name: String,
+    /// 最後に生きていた時刻。`reason = not_sending` のときは最も古い未送信を積んだ時刻（D5（仮））
     pub last_alive_at: chrono::DateTime<chrono::Utc>,
+    /// 途切れの理由（CH35 / D5（仮））。`stopped`（収集が止まっている）か `not_sending`（生きているが送れていない）。
+    /// 読む側は欄が無ければ `stopped` と読む
+    pub reason: OutageReason,
+}
+
+/// 途切れの理由。`outage::Reason` の応答の形。
+#[derive(Debug, Clone, Copy, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OutageReason {
+    Stopped,
+    NotSending,
+}
+
+impl From<outage::Reason> for OutageReason {
+    fn from(r: outage::Reason) -> Self {
+        match r {
+            outage::Reason::Stopped => Self::Stopped,
+            outage::Reason::NotSending => Self::NotSending,
+        }
+    }
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -4046,6 +4303,7 @@ pub async fn outages_get(
                     logical_source: e.outage.logical_source,
                     display_name: e.outage.display_name,
                     last_alive_at: e.outage.last_alive_at,
+                    reason: e.outage.reason.into(),
                 })
                 .collect(),
         ),
@@ -4557,11 +4815,17 @@ fn api_router(app: App) -> Router {
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/contract", get(contract_version::contract_get))
-        .route("/ingest", post(ingest_route))
+        .route(
+            "/ingest",
+            post(ingest_route).layer(axum::extract::DefaultBodyLimit::max(
+                ingest::INGEST_BODY_LIMIT_BYTES,
+            )),
+        )
         .route("/heartbeat", post(heartbeat_post_route))
         .route("/drops", post(drops::drops_post_route))
         .route("/media/missing", post(media_missing::missing_post_route))
         .route("/media/summary", get(media_summary::summary_get))
+        .route("/media/storage", get(storage_watch::storage_get))
         // この経路だけ本文の上限が 1 GiB（ほかの経路の 2 MB は変えない。design D10）
         .route(
             "/media/originals/{sha256}",
@@ -4586,6 +4850,8 @@ fn api_router(app: App) -> Router {
         .route("/stays/detail", get(stays_detail_get))
         .route("/stays/erase", post(stays_erase))
         .route("/stays/restore", post(stays_restore))
+        .route("/records/withhold", post(withhold::withhold_post))
+        .route("/records/withhold/release", post(withhold::release_post))
         .route("/stays/purge", post(stays_purge))
         .route("/stays/purge/preview", get(stays_purge_preview_get))
         .route("/stays/rebuild", post(stays_rebuild))
@@ -4604,6 +4870,11 @@ fn api_router(app: App) -> Router {
             "/satellites",
             get(satellite_admin::satellites_get).post(satellite_admin::satellites_post),
         )
+        .route("/kinds", get(kinds::kinds_get))
+        .route(
+            "/sources/{logical_source}/kind",
+            put(kinds::source_kind_put),
+        )
         .route(
             "/satellites/{id}",
             delete(satellite_admin::satellites_delete),
@@ -4611,6 +4882,18 @@ fn api_router(app: App) -> Router {
         .route(
             "/satellites/{id}/credentials",
             post(satellite_admin::credentials_post),
+        )
+        .route(
+            "/satellites/{id}/approvals",
+            post(approvals::approvals_post),
+        )
+        .route(
+            "/satellites/{id}/approvals/{kind}/{direction}",
+            delete(approvals::approvals_delete),
+        )
+        .route(
+            "/satellites/{id}/declarations/{kind}/{direction}/dismiss",
+            post(approvals::dismiss_post),
         )
         .route(
             "/satellites/{id}/credentials/{cid}",
@@ -4626,10 +4909,36 @@ fn api_router(app: App) -> Router {
         .route("/collector-token", post(web_session::collector_token_post))
         .route("/web-password", post(web_session::web_password_post))
         .route("/update-status", get(update_status::get))
+        .route("/backup-status", get(backup::status::get))
         // 衛星向けの口（ST42）。契約は `satellite_api::SatelliteApiDoc` が持ち、内部の口の契約に載せない
         .route(
             "/satellite/v1/me",
             get(satellite_api::me_get).fallback(satellite_api::method_not_allowed),
+        )
+        .route(
+            "/satellite/v1/declaration",
+            put(satellite_api::declaration_put)
+                .get(satellite_api::declaration_get)
+                .fallback(satellite_api::method_not_allowed),
+        )
+        .route(
+            "/satellite/v1/records",
+            // HEAD は GET のハンドラへ回さない（本文を送らないのに、返したとして台帳に残る。review/code.md R8）
+            get(satellite_api::records_get)
+                .head(satellite_api::method_not_allowed)
+                .fallback(satellite_api::method_not_allowed),
+        )
+        .route(
+            "/satellite/v1/stay-places",
+            get(satellite_api::stay_places_get)
+                .head(satellite_api::method_not_allowed)
+                .fallback(satellite_api::method_not_allowed),
+        )
+        .route(
+            "/satellite/v1/place-periods",
+            get(satellite_api::place_periods_get)
+                .head(satellite_api::method_not_allowed)
+                .fallback(satellite_api::method_not_allowed),
         )
         // 版の受け口（ST42 D11）。字面の道に当たらない衛星向けの求めを断る。契約の口ではない
         .route("/satellite", any(satellite_api::unmatched))
@@ -4639,6 +4948,11 @@ fn api_router(app: App) -> Router {
         .route_layer(axum::middleware::from_fn_with_state(
             app.clone(),
             access_log::middleware,
+        ))
+        // 本文の上限で断った要求を経路と大きさだけ残す（CH35 D10（仮）。上限の値と答えは変えない）
+        .route_layer(axum::middleware::from_fn_with_state(
+            app.tally.clone(),
+            ingest_tally::log_body_too_large,
         ))
         // 上の断りと 500 にも `Sunset` を付けるので、読み出しの記録より外側（ST42 D11）
         .layer(axum::middleware::from_fn_with_state(
@@ -4892,6 +5206,7 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
             "原本の置き場を用意できない"
         );
     }
+    let media_dir = media.dir().map(std::path::Path::to_path_buf);
     let state = if service_mode {
         App::with_login(
             pool,
@@ -4916,15 +5231,43 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
     .with_reading(reading)
     .with_warmup(warmup)
     .with_media(media);
-    // 夜の書き直し（毎日 03:30。ST23 / design D11）。書き出しが走っている間は始めない
+    // 夜の書き直し（毎日 03:30。ST23 / design D11）。書き出しが走っている間は始めない。
+    // バックアップ（ST30）とは同じ錠を握り、重ならない（ST30 / design D8）
+    let maintenance = purge_compaction::MaintenanceLock::default();
     // 書き出しの台帳だけを握る（App の全体を仕事の寿命まで持たない。/code-review R28）
     let exports = state.exports.clone();
     let purge_exports = exports.clone();
     drop(purge_compaction::spawn(
         state.pool.clone(),
+        maintenance.clone(),
         move || purge_exports.running_view().is_some(),
         std::sync::Arc::new(chrono::Utc::now),
     ));
+    // 毎日と毎週のバックアップ（正式版は 2:00。ST30 / design D15・D24（仮））。`ASHIATO_BACKUP=off` なら起こさない
+    let settings = std::env::vars_os()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .collect();
+    drop(backup::start(
+        state.pool.clone(),
+        server_channel,
+        &settings,
+        maintenance,
+        std::sync::Arc::new(chrono::Utc::now),
+    ));
+    // 状態の口は切っていても読める。設定を読めないことは `backup::start` がログに残す
+    let backup_config = backup::run::BackupConfig::from_values(server_channel, &settings);
+    // 原本とバックアップの置き場のドライブの空きを、起動時と 1 日 1 回測って残す（CH30 D7（仮））
+    let watch = storage_watch::from_settings(server_channel, &settings, media_dir, &backup_config);
+    let backup_config = backup_config.ok();
+    if let Some(watch) = &watch {
+        drop(storage_watch::spawn(
+            watch.clone(),
+            std::sync::Arc::new(chrono::Utc::now),
+        ));
+    }
+    let state = state.with_backup(backup_config).with_storage_watch(watch);
+    // 1 時間ごとの受け付けた件数の行（要求が無い時間も書く。CH35 D10（仮））。`run` が終わると止まる
+    let _tally_job = ingest_tally::spawn_hourly(state.tally.clone());
     let mut app = router(state);
 
     // 未捕捉の異常がログに出ることを確かめるための経路。
@@ -4991,6 +5334,7 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         media::head_original,
         media_missing::missing_post,
         media_summary::summary_get,
+        storage_watch::storage_get,
         events,
         coverage_get,
         achievement_get,
@@ -5006,6 +5350,8 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         stays_detail_get,
         stays_erase,
         stays_restore,
+        withhold::withhold_post,
+        withhold::release_post,
         stays_purge,
         stays_purge_preview_get,
         stays_rebuild,
@@ -5022,15 +5368,21 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         web_session::collector_setup_post,
         web_session::collector_token_post,
         web_session::web_password_post,
+        kinds::kinds_get,
+        kinds::source_kind_put,
         satellite_admin::satellites_get,
         satellite_admin::satellites_post,
         satellite_admin::satellites_delete,
         satellite_admin::credentials_post,
         satellite_admin::credentials_delete,
+        approvals::approvals_post,
+        approvals::approvals_delete,
+        approvals::dismiss_post,
         places_post,
         places_get,
         place_candidates_get,
-        update_status::get
+        update_status::get,
+        backup::status::get
     ),
     components(schemas(
         IngestResult,
@@ -5052,6 +5404,13 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         media_summary::CountBytes,
         media_summary::MissingByReason,
         media_summary::StorageErrorView,
+        storage_watch::MediaStorage,
+        storage_watch::DriveView,
+        storage_watch::LineView,
+        storage_watch::RefusingView,
+        storage_watch::TooLargeVideos,
+        storage_watch::TooLargeVideo,
+        storage_watch::Level,
         coverage::SourceCoverage,
         coverage::DayCell,
         coverage::Interval,
@@ -5067,6 +5426,7 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         sources::DeviceNotice,
         OutagesStatus,
         OutageItem,
+        OutageReason,
         ArchivesStatus,
         ArchiveSourceStatus,
         LatestArchiveStatus,
@@ -5075,6 +5435,11 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         RebuildResponse,
         EraseRequest,
         EraseResponse,
+        withhold::WithholdRequest,
+        withhold::WithholdResponse,
+        withhold::ReleaseRequest,
+        withhold::ReleaseResponse,
+        withhold::WithheldByStay,
         ErasedCounts,
         RestoreRequest,
         RestoreResponse,
@@ -5143,7 +5508,19 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         web_session::CollectorSetupError,
         web_session::WebPasswordChangeRequest,
         web_session::WebPasswordChangeError,
+        kinds::KindsOut,
+        kinds::KindOut,
+        kinds::KindSource,
+        kinds::KindField,
+        kinds::ReassignRequest,
+        kinds::ReassignError,
+        kinds::ReassignErrorBody,
         satellite_admin::SatelliteOut,
+        satellite_admin::SatellitesOut,
+        approvals::KindStatus,
+        approvals::ApprovalRequest,
+        approvals::ApprovalError,
+        approvals::ApprovalErrorBody,
         satellite_admin::CredentialOut,
         satellite_admin::IssueRequest,
         satellite_admin::IssuedCredential,
@@ -5163,6 +5540,16 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         places::PlaceOut,
         places::PlaceStays,
         update_status::UpdateStatus,
+        backup::status::BackupStatus,
+        backup::status::BackupSuccess,
+        backup::status::BackupPlace,
+        backup::status::BackupSets,
+        backup::status::BackupChosenUnavailable,
+        backup::plan::SetKind,
+        backup::plan::RetentionSkip,
+        backup::run::FailureReason,
+        backup::run::LastFailure,
+        backup::run::RetentionSkipped,
         places::NameRecordOut,
         places::PreviousNameOut,
         places::CoordOut,

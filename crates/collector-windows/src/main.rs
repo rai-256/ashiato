@@ -13,8 +13,11 @@ use ashiato_collector_windows as c02;
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let channel = ashiato_build_stamp::channel(env!("ASHIATO_VERSION"));
+    if args.iter().any(|a| a == "--scheduled") && scheduled_is_idle(&args, channel) {
+        return Ok(());
+    }
     let cfg = c02::config::Config::from_launch(&args, channel)?;
-    init_logging(&cfg);
+    init_logging(&cfg.state_dir);
     if args.iter().any(|a| a == c02::SETUP_ARGUMENT) {
         return run_setup(&cfg, channel);
     }
@@ -26,6 +29,18 @@ fn main() -> anyhow::Result<()> {
             &mut std::io::stdout().lock(),
         );
     }
+    if args.iter().any(|a| a == "stop") {
+        let outcome = c02::stop::run_stop(
+            &cfg.state_dir,
+            c02::stop::STOP_WAIT,
+            &c02::launch::SystemEnv,
+        )?;
+        {
+            use std::io::Write as _;
+            let _ = writeln!(std::io::stdout(), "{}", outcome.message());
+        }
+        std::process::exit(outcome.exit_code());
+    }
     if let Some(command) = args.iter().position(|a| a == "update-check") {
         let value = args.get(command + 1).map(String::as_str);
         let enabled = match value {
@@ -36,10 +51,229 @@ fn main() -> anyhow::Result<()> {
         c02::update_check::UpdateChecker::new(&cfg.state_dir).set_enabled(enabled)?;
         return Ok(());
     }
+    if args.iter().skip(1).any(|a| a == c02::WATCH_ARGUMENT) {
+        return run_watch(&cfg, channel);
+    }
     if args.iter().any(|a| a == "--install-autostart") {
         return install_autostart(&cfg, channel);
     }
-    run(cfg, channel)
+    let kind = start_kind(&args, &cfg);
+    #[cfg(windows)]
+    {
+        use c02::launcher::{plan, LaunchFacts, LaunchPlan, ScheduledCheck, COLLECT_ARG};
+        use std::io::IsTerminal as _;
+        let is_collector = args.iter().any(|a| a == COLLECT_ARG);
+        // 定期起動の「何もしない」条件（D11）は、上の `scheduled_is_idle` が設定を読む前に見た
+        match plan(LaunchFacts {
+            is_collector,
+            kind,
+            scheduled: ScheduledCheck::Due,
+            needs_setup: cfg.needs_setup(),
+            stdin_is_terminal: std::io::stdin().is_terminal(),
+        }) {
+            LaunchPlan::CollectHere => {}
+            LaunchPlan::Nothing => return Ok(()),
+            launch @ (LaunchPlan::Spawn | LaunchPlan::SpawnThenSetup) => {
+                return launch_collector(
+                    &cfg,
+                    &args,
+                    channel,
+                    launch == LaunchPlan::SpawnThenSetup,
+                );
+            }
+        }
+    }
+    run(cfg, channel, kind)
+}
+
+/// 起動の種類。CH37 より前の版の更新の窓が引数なしで起こした新しい版は、更新の起動として扱う（review/code.md R22）。
+fn start_kind(args: &[String], cfg: &c02::config::Config) -> c02::start_notice::StartKind {
+    let previous_updater = std::env::current_exe().is_ok_and(|exe| {
+        c02::launcher::started_by_previous_updater(args, &exe, &cfg.state_dir, &|key| {
+            std::env::var(key).ok()
+        })
+    });
+    if previous_updater {
+        tracing::info!(
+            "{}",
+            c02::telemetry::line("previous_updater_start", None, None, None)
+        );
+    }
+    c02::launcher::start_kind(args, previous_updater)
+}
+
+/// 窓を持たない収集のプロセスを起こし、結果を窓に 1 行出して終わる（D8）。起動できなければ終了コード 1 で終わる。
+/// `then_setup` なら、結果を出した後も終わらずに窓で設定の文字列を受け取る（収集のプロセスは標準入力を持たない）。
+#[cfg(windows)]
+fn launch_collector(
+    cfg: &c02::config::Config,
+    args: &[String],
+    channel: ashiato_build_stamp::Channel,
+    then_setup: bool,
+) -> anyhow::Result<()> {
+    use c02::launcher::{self, LaunchId, LaunchResult, Waited};
+    use std::os::windows::process::CommandExt as _;
+    use std::process::Stdio;
+
+    // 前の窓が待ちを諦めた後に書かれ、誰も読まなかった結果を片付ける（review/code.md R25）
+    launcher::remove_stale_results(
+        &cfg.state_dir,
+        std::time::SystemTime::now(),
+        launcher::RESULT_KEEP,
+    );
+    let id = LaunchId::generate();
+    // 子の相手は `Command::new(std::env::current_exe()?)` の形で書く（tools/check-no-time-server.sh が許す形）
+    let spawn_collector = || -> std::io::Result<std::process::Child> {
+        std::process::Command::new(std::env::current_exe()?)
+            .args(args.iter().skip(1))
+            .arg(launcher::COLLECT_ARG)
+            .arg(id.as_arg())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP（窓を閉じても止まらない）
+            .creation_flags(0x0000_0008 | 0x0000_0200)
+            .spawn()
+    };
+    let child = spawn_collector();
+    let mut stdout = std::io::stdout();
+    let Ok(mut child) = child else {
+        // 窓に 1 行だけ出して終わる（`Err` を返すと `Error: …` がもう 1 行出る。review/code.md R35）
+        use std::io::Write as _;
+        let _ = writeln!(stdout, "{}", launcher::window_line(None));
+        std::process::exit(1);
+    };
+    let waited = launcher::await_result(
+        &cfg.state_dir,
+        &id,
+        &mut || matches!(child.try_wait(), Ok(None)),
+        &c02::launch::SystemEnv,
+        &mut stdout,
+        launcher::RESULT_WAIT,
+        launcher::CHECKING_AFTER,
+    );
+    let result = match waited {
+        Waited::Result(result) => Some(result),
+        Waited::ChildGone | Waited::TimedOut => None,
+    };
+    {
+        use std::io::Write as _;
+        let _ = writeln!(stdout, "{}", launcher::window_line(result.as_ref()));
+    }
+    launcher::remove_result(&cfg.state_dir, &id);
+    let ok = match result {
+        Some(LaunchResult::Started | LaunchResult::Refused { .. }) => true,
+        Some(LaunchResult::Starting | LaunchResult::Failed { .. }) | None => false,
+    };
+    // 結果に依らず回す（失敗・不明でも、設定が無いままにしない）
+    if then_setup {
+        // `setup` 副命令と同じ流れ（保存と確かめ → 結果の文 → y/N → 承認か保留）を窓で回す（D14）。
+        // 読めなければ貼り直させる
+        loop {
+            match c02::setup::run_setup_flow(
+                cfg,
+                &mut std::io::stdin().lock(),
+                &mut std::io::stdout().lock(),
+                &connect,
+            ) {
+                Ok(c02::setup::SetupOutcome::Unreadable) => {}
+                Ok(c02::setup::SetupOutcome::Saved) => {
+                    if let Err(error) = rewrite_autostart(channel) {
+                        tracing::warn!(target: "setup", error = %c02::telemetry::error_kind(&error), "自動起動の台本を書き換えられない");
+                    }
+                    break;
+                }
+                Ok(c02::setup::SetupOutcome::Closed) => break,
+                Err(error) => {
+                    tracing::warn!(target: "setup", error = %c02::telemetry::error_kind(&error), "設定の文字列を保存できない");
+                    break;
+                }
+            }
+        }
+    }
+    if !ok {
+        // 結果の 1 行は上で出した。`Err` を返すと 2 行目が出るので終了コードだけで終える（R35）
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+/// 定期起動が何もしない場合（D11）か。設定を読む・ログを作る前に、書き込みを伴わない読みで見る。
+/// 台本・置き場を読めないときは何もしない側に倒さず、通常の起動へ進める（R37）。台本を読めないときは
+/// 設定の読みが同じ理由で落ちてログを作る前に終わり、理由は stderr だけに出る（定期起動では見えない。R46）。
+fn scheduled_is_idle(args: &[String], channel: ashiato_build_stamp::Channel) -> bool {
+    use c02::schedule::{scheduled_idle, Idle};
+    let Some((dir, idle)) = scheduled_idle(
+        args,
+        |key| std::env::var(key).ok(),
+        c02::autostart::read_startup_script(channel),
+        channel,
+    ) else {
+        return false;
+    };
+    let line = match idle {
+        Idle::NeverCollected => return true,
+        Idle::StoppedByUser => "stopped_by_user",
+        Idle::AlreadyRunning => "already_running",
+    };
+    init_logging(&dir);
+    tracing::info!("{}", c02::telemetry::line(line, Some(1), None, None));
+    true
+}
+
+/// 収集を始めたら、定期起動のタスクを登録し直す（D10）。失敗しても収集は続ける。
+#[cfg(windows)]
+fn register_schedule(cfg: &c02::config::Config, channel: ashiato_build_stamp::Channel) {
+    #[cfg(ashiato_test_build)]
+    let test_name = std::env::var("ASHIATO_COLLECTOR_TEST_TASK_NAME").ok();
+    #[cfg(not(ashiato_test_build))]
+    let test_name: Option<String> = None;
+    let Some(name) = c02::schedule::task_to_register(
+        channel,
+        cfg.config_from_env,
+        cfg!(ashiato_test_build),
+        test_name.as_deref(),
+    ) else {
+        return;
+    };
+    let result = std::env::current_exe()
+        .map_err(anyhow::Error::from)
+        .and_then(|exe| c02::schedule::register(&name, &exe));
+    if let Err(error) = result {
+        tracing::warn!(
+            "{}",
+            c02::telemetry::line(
+                "schedule_register_failed",
+                None,
+                None,
+                Some(c02::telemetry::error_kind(&error))
+            )
+        );
+    }
+}
+
+/// 前の版が書いた自動起動の台本を `--autostart` を持つ形に直す（CH37 D3）。
+/// 直せなくても収集は止めない（ログに 1 行だけ残す）。開発と試験の起動は利用者の台本を書き換えない（review/code.md R11）。
+/// 収集を始めた後（最初の生存印を書けた後）にだけ呼ぶ。始まるか分からない版（更新の途中の新しい版）を台本に指させない（R22）。
+#[cfg(windows)]
+fn refresh_autostart_script(cfg: &c02::config::Config, channel: ashiato_build_stamp::Channel) {
+    if !c02::autostart::refreshes_autostart_script(cfg.config_from_env, cfg!(ashiato_test_build)) {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    if let Err(error) = c02::autostart::refresh_existing_for_autostart_arg(&exe, channel) {
+        tracing::warn!(
+            "{}",
+            c02::telemetry::line(
+                "autostart_refresh_failed",
+                None,
+                None,
+                Some(c02::telemetry::error_kind(&error))
+            )
+        );
+    }
 }
 
 #[cfg(any(windows, test))]
@@ -95,14 +329,14 @@ fn rewrite_autostart(channel: ashiato_build_stamp::Channel) -> anyhow::Result<()
 
 /// ログは tracing に一本化する（製造準備 A-2）。**置き場のファイルにも書く** ——
 /// 自動起動は最小化した窓で動くので、窓だけに出すと落ちた理由がどこにも残らない（R16）。
-fn init_logging(cfg: &c02::config::Config) {
+fn init_logging(state_dir: &std::path::Path) {
     let filter =
         tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
-    let _ = std::fs::create_dir_all(&cfg.state_dir);
+    let _ = std::fs::create_dir_all(state_dir);
     let file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(cfg.state_dir.join("collector.log"));
+        .open(state_dir.join("collector.log"));
     match file {
         Ok(f) => tracing_subscriber::fmt()
             .with_env_filter(filter)
@@ -134,60 +368,239 @@ fn install_autostart(
     anyhow::bail!("自動起動を仕込めるのは Windows だけ")
 }
 
+/// 見張りを 1 回走らせて終わる（design D8（仮））。窓も常駐も持たない。
+#[cfg(windows)]
+fn run_watch(
+    cfg: &c02::config::Config,
+    channel: ashiato_build_stamp::Channel,
+) -> anyhow::Result<()> {
+    let toaster = c02::toast::WindowsToaster::register(channel)?;
+    let query = c02::sender::HttpOutageQuery::new(&cfg.base_url, &cfg.api_token, cfg.user_id);
+    // 自動起動のスクリプトを本人が消していたら何もしない（review/code.md R8）。フォルダが分からなければあるとみなす
+    let autostart_present = c02::autostart::script_present(channel);
+    c02::watch::run_once(
+        cfg,
+        autostart_present,
+        &query,
+        &toaster,
+        chrono::Utc::now(),
+        // 端末の時刻帯（届かない通知の日時に使う）
+        chrono::Local::now().offset().local_minus_utc() / 60,
+        &mut |line| {
+            // log-ok: 渡されるのは telemetry::line の行だけ（件数・種別しか受け取らない組み立て）
+            tracing::info!("{line}")
+        },
+    );
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn run_watch(
+    _cfg: &c02::config::Config,
+    _channel: ashiato_build_stamp::Channel,
+) -> anyhow::Result<()> {
+    anyhow::bail!("見張りが動くのは Windows だけ")
+}
+
+/// 収集を始められずに終わる理由。`Start` は種別を通知に出す（私的な内容を含まない名前）。
+#[cfg(windows)]
+enum RunError {
+    Start(&'static str, anyhow::Error),
+    Other(anyhow::Error),
+}
+
+#[cfg(windows)]
+impl From<anyhow::Error> for RunError {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Other(error)
+    }
+}
+
+/// 手での起動の知らせの口。試験の組み立てだけ、通知の代わりにファイルへ書ける。
+#[cfg(windows)]
+fn start_toaster(
+    channel: ashiato_build_stamp::Channel,
+) -> Option<Box<dyn c02::start_notice::StartToaster>> {
+    #[cfg(ashiato_test_build)]
+    if let Some(toaster) = c02::start_notice::TestLogToaster::from_env() {
+        return Some(Box::new(toaster));
+    }
+    c02::toast::WindowsToaster::register(channel)
+        .ok()
+        .map(|t| Box::new(t) as Box<dyn c02::start_notice::StartToaster>)
+}
+
+/// 断ったとき・起動できなかったときに知らせる。通知は手での起動だけ。ほかはログに 1 行だけ。
+/// 通知を出せなかったら `true`。
+#[cfg(windows)]
+fn report_not_started(
+    kind: c02::start_notice::StartKind,
+    outcome: &c02::start_notice::StartOutcome,
+    channel: ashiato_build_stamp::Channel,
+) -> bool {
+    use std::io::IsTerminal as _;
+    let toaster = if kind.notifies() {
+        start_toaster(channel)
+    } else {
+        None
+    };
+    let mut stdout = std::io::stdout();
+    let window: Option<&mut dyn std::io::Write> = if stdout.is_terminal() {
+        Some(&mut stdout)
+    } else {
+        None
+    };
+    c02::start_notice::report(kind, outcome, toaster.as_deref(), window, &mut |line| {
+        // log-ok: 渡されるのは telemetry::line の行だけ（種別しか持たない）
+        tracing::warn!("{line}")
+    })
+}
+
+/// 断った・起動できなかったことを知らせ、起こした側がいれば結果のファイルに書く（D8）。
+#[cfg(windows)]
+fn refuse(
+    kind: c02::start_notice::StartKind,
+    outcome: &c02::start_notice::StartOutcome,
+    channel: ashiato_build_stamp::Channel,
+    state_dir: &std::path::Path,
+    launch_id: Option<&c02::launcher::LaunchId>,
+) {
+    let notice_unavailable = report_not_started(kind, outcome, channel);
+    if let Some(id) = launch_id {
+        let result = c02::launcher::LaunchResult::from_outcome(outcome, notice_unavailable);
+        if let Err(error) = c02::launcher::write_result(state_dir, id, &result) {
+            tracing::warn!(error = %c02::telemetry::error_kind(&error), "起動の結果を書けない");
+        }
+    }
+}
+
 /// 収集を回す。**止まるのは終了の合図を受けたときだけ**（design D7 / D22）。
 #[cfg(windows)]
-fn run(mut cfg: c02::config::Config, channel: ashiato_build_stamp::Channel) -> anyhow::Result<()> {
+fn run(
+    cfg: c02::config::Config,
+    channel: ashiato_build_stamp::Channel,
+    kind: c02::start_notice::StartKind,
+) -> anyhow::Result<()> {
+    use c02::launch::{decide, Decision, LaunchInput, SystemEnv, Timing};
+    use c02::start_notice::StartOutcome;
+
+    let all_args = std::env::args().collect::<Vec<_>>();
+    let launch_id = c02::launcher::launch_id_from_args(&all_args);
+    // **二重に起動しない**（R32）。置き場の `collector.lock` の排他ロックで決める（CH37 D1）。
+    // 取れたロックは終わりまで持つ。2 つが同じ未送信を書き直し合うと記録が消える
+    let marker = c02::marker::Marker::new(&cfg.state_dir);
+    let input = LaunchInput {
+        kind: kind.launch_kind(),
+        last_seen: marker.read().ok().flatten(),
+        clean_stop: marker.has_clean_stop(),
+    };
+    // 止める頼みを受ける起点は、ロックを取りに行く前の時刻にする。立ち上げの途中（ロックを持ってから
+    // 見回りに入るまで）に `stop` が書いた頼みを古いものとして捨てない（review/code.md R12）
+    let started_at = chrono::Utc::now();
+    let decision = match decide(&cfg.state_dir, &input, Timing::from_env(), &SystemEnv) {
+        Ok(decision) => decision,
+        Err(error) => {
+            let outcome = StartOutcome::Failed("state_dir_unavailable");
+            tracing::error!(
+                "{}",
+                c02::telemetry::line(
+                    "start_failed",
+                    None,
+                    None,
+                    Some(c02::telemetry::error_kind(&error.into()))
+                )
+            );
+            refuse(kind, &outcome, channel, &cfg.state_dir, launch_id.as_ref());
+            anyhow::bail!("収集アプリを起動できなかった");
+        }
+    };
+    let log_kind = decision.log_kind();
+    // 変種を全部書く（受け皿を置くと、増えた変種が黙って「もう動いています」になる。review/code.md R36）
+    let started = match decision {
+        Decision::Start(file) => {
+            // 手で起こした・自動起動・更新の起動は、わざと止めた印を消して収集を始める。
+            // 定期起動は印を消さず、ロックを取った後に印があれば始めない（D11。review/code.md R9）
+            if !c02::stop::settle_stopped_by_user(&cfg.state_dir, input.kind) {
+                drop(file);
+                tracing::info!(
+                    "{}",
+                    c02::telemetry::line("stopped_by_user", Some(1), None, None)
+                );
+                if let Some(id) = launch_id.as_ref() {
+                    let result = c02::launcher::LaunchResult::Refused {
+                        reason: c02::launcher::Reason::StoppedByUser,
+                        notice_unavailable: false,
+                    };
+                    if let Err(error) = c02::launcher::write_result(&cfg.state_dir, id, &result) {
+                        tracing::warn!(error = %c02::telemetry::error_kind(&error), "起動の結果を書けない");
+                    }
+                }
+                return Ok(());
+            }
+            // 前の回に受けた止める頼みを消す（review/code.md R53）
+            c02::stop::clear_taken_request(&cfg.state_dir);
+            // 起こした側へ「ロックを取った。立ち上げ中」を返す（待ちを立ち上げの分だけ延ばす。D15（仮））
+            if let Some(id) = launch_id.as_ref() {
+                if let Err(error) = c02::launcher::write_result(
+                    &cfg.state_dir,
+                    id,
+                    &c02::launcher::LaunchResult::Starting,
+                ) {
+                    tracing::warn!(error = %c02::telemetry::error_kind(&error), "起動の結果を書けない");
+                }
+            }
+            Ok(file)
+        }
+        Decision::AlreadyRunning => Err(StartOutcome::AlreadyRunning),
+        Decision::MaybePreviousVersion => Err(StartOutcome::MaybePreviousVersion),
+        Decision::Unresponsive => Err(StartOutcome::Unresponsive),
+    };
+    let lock = match started {
+        Ok(file) => file,
+        Err(outcome) => {
+            if let Some(log_kind) = log_kind {
+                tracing::info!("{}", c02::telemetry::line(log_kind, Some(1), None, None));
+            }
+            refuse(kind, &outcome, channel, &cfg.state_dir, launch_id.as_ref());
+            return Ok(());
+        }
+    };
+    let state_dir = cfg.state_dir.clone();
+    match collect(cfg, channel, &lock, launch_id.as_ref(), started_at) {
+        Ok(()) => Ok(()),
+        Err(RunError::Start(failure, error)) => {
+            tracing::error!(
+                "{}",
+                c02::telemetry::line("start_failed", None, None, Some(failure))
+            );
+            refuse(
+                kind,
+                &StartOutcome::Failed(failure),
+                channel,
+                &state_dir,
+                launch_id.as_ref(),
+            );
+            Err(error)
+        }
+        Err(RunError::Other(error)) => Err(error),
+    }
+}
+
+#[cfg(windows)]
+fn collect(
+    mut cfg: c02::config::Config,
+    channel: ashiato_build_stamp::Channel,
+    lock: &std::fs::File,
+    launch_id: Option<&c02::launcher::LaunchId>,
+    started_at: chrono::DateTime<chrono::Utc>,
+) -> Result<(), RunError> {
     use chrono::Utc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    // **二重に起動しない**（R32）。動いている収集は 1 分ごとに印を書くので、
-    // 印が新しければもう 1 つが動いている —— 2 つが同じ未送信を書き直し合うと記録が消える
-    let marker = c02::marker::Marker::new(&cfg.state_dir);
-    if let Ok(Some(last)) = marker.read() {
-        let age = Utc::now() - last;
-        if age >= chrono::Duration::zero()
-            && age < chrono::Duration::seconds(c02::marker::TOUCH_INTERVAL_SEC * 2 + 30)
-        {
-            tracing::info!(
-                "{}",
-                c02::telemetry::line("already_running", Some(1), None, None)
-            );
-            return Ok(());
-        }
-    }
-
-    let zone = c02::config::Zone::current()?;
-    if cfg.needs_setup() && std::io::IsTerminal::is_terminal(&std::io::stdin()) {
-        // `setup` 副命令と同じ流れ（保存と確かめ → 結果の文 → y/N → 承認か保留）を窓で回す（D14。review/code.md R2）。
-        // 読めなければ貼り直させる。収集は待たずに続ける
-        let setup_cfg = cfg.clone();
-        let _ = std::thread::Builder::new()
-            .name("collector-setup-input".into())
-            .spawn(move || loop {
-                match c02::setup::run_setup_flow(
-                    &setup_cfg,
-                    &mut std::io::stdin().lock(),
-                    &mut std::io::stdout().lock(),
-                    &connect,
-                ) {
-                    // 読めなければ貼り直させる
-                    Ok(c02::setup::SetupOutcome::Unreadable) => {}
-                    Ok(c02::setup::SetupOutcome::Saved) => {
-                        if let Err(error) = rewrite_autostart(channel) {
-                            tracing::warn!(target: "setup", error = %c02::telemetry::error_kind(&error), "自動起動の台本を書き換えられない");
-                        }
-                        break;
-                    }
-                    Ok(c02::setup::SetupOutcome::Closed) => break,
-                    Err(error) => {
-                        tracing::warn!(target: "setup", error = %c02::telemetry::error_kind(&error), "設定の文字列を保存できない");
-                        break;
-                    }
-                }
-            });
-    }
+    let zone = c02::config::Zone::current().map_err(|e| RunError::Start("zone_unavailable", e))?;
     // 除外の登録が壊れていたら**止まる**（空に倒すと除外が黙って外れる）。理由はログに残る
-    let engine = load_engine(&cfg.exclusions_path)?;
+    let engine =
+        load_engine(&cfg.exclusions_path).map_err(|e| RunError::Start("exclusions_invalid", e))?;
     let transport = c02::sender::HttpTransport::new(&cfg.base_url, &cfg.api_token);
     let uptime = std::sync::Arc::new(c02::clock::SystemUptime);
     // 時計合わせと途切れの問い合わせも、設定を読み直したら新しい送り先へ向ける（D11。review/code.md R9）
@@ -214,7 +627,8 @@ fn run(mut cfg: c02::config::Config, channel: ashiato_build_stamp::Channel) -> a
         },
         Utc::now(),
         channel,
-    )?;
+    )
+    .map_err(|e| RunError::Start(c02::telemetry::error_kind(&e), e))?;
     let rt = match c02::history::collect::FsHistoryReader::from_env() {
         Some(reader) => rt.with_history(std::sync::Arc::new(reader)),
         None => rt,
@@ -223,26 +637,13 @@ fn run(mut cfg: c02::config::Config, channel: ashiato_build_stamp::Channel) -> a
     // 途切れの通知（ST14）。差出人を登録できなければ警告だけで通知を諦め、収集は止めない
     match c02::toast::WindowsToaster::register(channel) {
         Ok(toaster) => {
-            let toaster = std::sync::Arc::new(toaster);
-            // 未設定の知らせは収集の見回りが 24 時間ごとに出し、設定したら消す（R7）
-            rt.set_destination_toaster(toaster.clone());
-            // 「サーバを更新してください」の通知（ST50）。札は途切れの通知と別
-            rt.set_contract_notice(c02::contract_notice::ContractNotice::new(toaster.clone()));
-            // 系統の違いの通知。契約の版の通知とは別の札・状態を持つ
-            rt.set_channel_notice(c02::channel_notice::ChannelNotice::new(
-                toaster.clone(),
-                &cfg.state_dir,
-            ));
-            rt.set_update_checker(
-                c02::update_check::UpdateChecker::new(&cfg.state_dir).with_toaster(toaster.clone()),
-            );
-            rt.set_outage_poller(c02::outage_notice::OutagePoller::new(
+            // 通知の係は runtime の 1 か所でまとめて付ける（試験も同じ経路を通る。review/code.md R1）
+            rt.attach_notices(
+                std::sync::Arc::new(toaster),
                 outage_query.clone(),
-                toaster,
-                c02::outage_notice::NoticeStore::new(&cfg.state_dir),
                 // log-ok: 渡されるのは telemetry::line の行だけ（件数・種別しか受け取らない組み立て）
                 |line| tracing::warn!("{line}"),
-            ));
+            );
         }
         Err(e) => tracing::warn!(
             "{}",
@@ -265,21 +666,42 @@ fn run(mut cfg: c02::config::Config, channel: ashiato_build_stamp::Channel) -> a
     let stop = std::sync::Arc::new(AtomicBool::new(false));
     let mut handed_off = false;
     {
+        // 窓のある起動（開発の手での `--collect`）の Ctrl+C 用。窓を持たない収集のプロセスには合図が来ない
+        // （ログオフ・シャットダウンで `rt.stop()` が走らないことは受け入れた。design D8・review/code.md R32）
         let stop = std::sync::Arc::clone(&stop);
         let _ = ctrlc::set_handler(move || stop.store(true, Ordering::Relaxed));
     }
 
     rt.start(&source);
-    if let Err(error) = c02::update_apply::write_alive(&cfg.state_dir, env!("ASHIATO_VERSION")) {
+    if let Err(error) = c02::update_apply::write_alive(
+        &cfg.state_dir,
+        &c02::update_apply::own_version(),
+        Some(lock),
+    ) {
         rt.stop();
-        return Err(error);
+        // 起動の失敗として結果と知らせを出す（ほかの立ち上げの失敗と同じ。review/code.md R23）
+        // 置き場に書けない（判定でロックを開けないときと同じ種別）
+        return Err(RunError::Start("state_dir_unavailable", error));
     }
     tracing::info!("{}", c02::telemetry::line("started", None, None, None));
+    refresh_autostart_script(&cfg, channel);
+    register_schedule(&cfg, channel);
+    // 起こした側へ「始めた」を返す（収集のプロセスは窓を持たない。D8）
+    if let Some(id) = launch_id {
+        if let Err(error) =
+            c02::launcher::write_result(&cfg.state_dir, id, &c02::launcher::LaunchResult::Started)
+        {
+            tracing::warn!(error = %c02::telemetry::error_kind(&error), "起動の結果を書けない");
+        }
+    }
     while !stop.load(Ordering::Relaxed) {
         // The update window uses this as a heartbeat before requesting a
         // handoff.  A stale marker means the old process is gone.
-        if let Err(error) = c02::update_apply::write_alive(&cfg.state_dir, env!("ASHIATO_VERSION"))
-        {
+        if let Err(error) = c02::update_apply::write_alive(
+            &cfg.state_dir,
+            &c02::update_apply::own_version(),
+            Some(lock),
+        ) {
             tracing::warn!(error = %c02::telemetry::error_kind(&error), "更新の生存印を書き換えられない");
         }
         match cfg.reload_from_disk() {
@@ -301,12 +723,31 @@ fn run(mut cfg: c02::config::Config, channel: ashiato_build_stamp::Channel) -> a
             Ok(value) => value,
             Err(error) => {
                 rt.stop();
-                return Err(error);
+                return Err(error.into());
             }
         };
         if handoff {
             rt.stop();
             c02::update_apply::acknowledge_handoff(&cfg.state_dir)?;
+            handed_off = true;
+            break;
+        }
+        // わざと止める頼み（`stop`）。`rt.stop()` の後に止まった印を返す（CH37 D7）
+        let stopped = std::cell::Cell::new(false);
+        let stop_requested = match c02::stop::serve_stop_request(&cfg.state_dir, started_at, || {
+            rt.stop();
+            stopped.set(true);
+        }) {
+            Ok(value) => value,
+            Err(error) => {
+                // 止める前に落ちたときだけ、ここで止める（二重に flush しない）
+                if !stopped.get() {
+                    rt.stop();
+                }
+                return Err(error.into());
+            }
+        };
+        if stop_requested {
             handed_off = true;
             break;
         }
@@ -340,7 +781,11 @@ fn wait_for_change(source: &c02::platform::WindowsSource, stop: &std::sync::atom
 /// Windows 以外では動かない。**黙って何もしないのではなく落とす** ——
 /// 動いているつもりで 1 件も入らない状態が、いちばん見つかりにくい。
 #[cfg(not(windows))]
-fn run(_cfg: c02::config::Config, _channel: ashiato_build_stamp::Channel) -> anyhow::Result<()> {
+fn run(
+    _cfg: c02::config::Config,
+    _channel: ashiato_build_stamp::Channel,
+    _kind: c02::start_notice::StartKind,
+) -> anyhow::Result<()> {
     anyhow::bail!("C-02 は Windows の上でだけ動く（前景・入力・UI Automation を読む）")
 }
 

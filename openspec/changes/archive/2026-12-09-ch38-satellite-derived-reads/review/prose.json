@@ -1,0 +1,16 @@
+{
+ "tool": "yomiyasu",
+ "version": "2.4.0",
+ "source": "prose.final.md",
+ "fields": 94,
+ "applied": [
+  "walkthroughs[W2].why",
+  "sections.makes.tldr",
+  "points[periods.4].text",
+  "points[gate.2].text",
+  "points[ledger.2].text"
+ ],
+ "kept": [],
+ "missing": [],
+ "unknown": []
+}

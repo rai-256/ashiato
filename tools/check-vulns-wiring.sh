@@ -6,8 +6,9 @@ ROOT=${CHECK_VULNS_WIRING_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 if [[ ${1:-} == --self-test ]]; then
   tmp=$(mktemp -d)
   trap 'rm -rf -- "$tmp"' EXIT
-  mkdir -p "$tmp/.github/workflows"
+  mkdir -p "$tmp/.github/workflows" "$tmp/tools/release"
   cp "$ROOT/.github/workflows/"*.yml "$tmp/.github/workflows/"
+  cp "$ROOT/tools/release/label.sh" "$tmp/tools/release/label.sh"
 
   CHECK_VULNS_WIRING_ROOT="$tmp" "$0" >/dev/null
 
@@ -15,6 +16,7 @@ if [[ ${1:-} == --self-test ]]; then
     local label=$1
     shift
     cp "$ROOT/.github/workflows/"*.yml "$tmp/.github/workflows/"
+    cp "$ROOT/tools/release/label.sh" "$tmp/tools/release/label.sh"
     "$@"
     if CHECK_VULNS_WIRING_ROOT="$tmp" "$0" >/dev/null 2>&1; then
       echo "self-test: $label が欠けても通った" >&2
@@ -30,7 +32,6 @@ if [[ ${1:-} == --self-test ]]; then
   expect_fail 'dependency-review scopes の一部' sed -i 's/fail-on-scopes: runtime, development, unknown/fail-on-scopes: runtime  # development unknown/' "$tmp/.github/workflows/ci.yml"
   expect_fail 'gradle lock の自己試験' sed -i '/check-gradle-locks.sh --self-test/d' "$tmp/.github/workflows/ci.yml"
   expect_fail 'gradle lock の判定' sed -i 's@|tools/check-gradle-locks\\.sh\$@@' "$tmp/.github/workflows/ci.yml"
-  expect_fail 'release vulns を無効化' sed -i 's@run: tools/check-vulns.sh$@run: tools/check-vulns.sh || true@' "$tmp/.github/workflows/release.yml"
   expect_fail 'dependency-review を無効化' sed -i '/uses: actions\/dependency-review-action/a\        continue-on-error: true' "$tmp/.github/workflows/ci.yml"
   expect_fail 'PR vulns を無効化' sed -i 's@run: tools/check-vulns.sh --base "\$BASE_SHA"$@run: tools/check-vulns.sh --base "\$BASE_SHA" || echo skip@' "$tmp/.github/workflows/ci.yml"
   expect_fail 'dependency-review severity' sed -i '/fail-on-severity: high/d' "$tmp/.github/workflows/ci.yml"
@@ -46,9 +47,12 @@ if [[ ${1:-} == --self-test ]]; then
   expect_fail '材料の取得の失敗を隠す' sed -i '/DOWNLOAD_OUTCOME: \${{ steps.download.outcome }}/d' "$tmp/.github/workflows/vulns-nightly.yml"
   expect_fail 'file-issues の段の時間上限を削除' sed -i '/^      - id: file$/,/^      - if: failure()/{/timeout-minutes: 5/d}' "$tmp/.github/workflows/vulns-nightly.yml"
   expect_fail 'CI vulns の時間の上限' sed -i '/^  vulns:$/,/^  [a-z-]*:$/{/^    timeout-minutes:/d}' "$tmp/.github/workflows/ci.yml"
-  expect_fail 'release vulns の時間の上限' sed -i '/^  vulns:$/,/^  [a-z-]*:$/{/^    timeout-minutes:/d}' "$tmp/.github/workflows/release.yml"
   expect_fail '毎晩の時間の上限' sed -i '0,/timeout-minutes: 20/{/timeout-minutes: 20/d}' "$tmp/.github/workflows/vulns-nightly.yml"
-  expect_fail 'release needs' sed -i 's/needs: \[plan, vulns\]/needs: plan/' "$tmp/.github/workflows/release.yml"
+  expect_fail 'ラベルの判定の脆弱性の検査' sed -i '/check-vulns.sh" --number/d' "$tmp/tools/release/label.sh"
+  expect_fail 'ラベルの承認後の判定' sed -i 's/^  ( plan move "\$label" "\$number" )$/  true/' "$tmp/tools/release/label.sh"
+  expect_fail 'ラベルの workflow が判定の手順を呼ばない' sed -i 's@tools/release/label.sh plan@tools/release/label.sh noop@' "$tmp/.github/workflows/label.yml"
+  expect_fail 'ラベルの workflow が pg minor を呼ぶ' sed -i '$a\# check-pg-minor' "$tmp/.github/workflows/label.yml"
+  expect_fail 'ラベルの台本が pg minor を呼ぶ' sed -i '$a\# check-pg-minor' "$tmp/tools/release/label.sh"
   echo 'OK: 脆弱性 CI 配線の自己テストに成功'
   exit 0
 fi
@@ -88,7 +92,7 @@ def has_exact_run(body, command):
     return any(re.match(pattern, line) for line in body.splitlines())
 
 ci = jobs(root / ".github/workflows/ci.yml")
-release = jobs(root / ".github/workflows/release.yml")
+label_jobs = jobs(root / ".github/workflows/label.yml")
 vulns_nightly = jobs(root / ".github/workflows/vulns-nightly.yml")
 nightly = jobs(root / ".github/workflows/nightly.yml")
 
@@ -121,7 +125,7 @@ require("continue-on-error: true" not in vulns and "set +e" not in vulns,
 # 外へ問い合わせる脆弱性の job はすべて時間の上限を持つ（review/code.md R24・R33）。job を足したらここへ足す
 for label, workflow, name in (("CI", ci, "vulns"), ("毎晩", vulns_nightly, "vulns"),
                               ("毎晩", vulns_nightly, "pg-minor"), ("毎晩", vulns_nightly, "issues"),
-                              ("release", release, "vulns")):
+                              ("ラベル", label_jobs, "plan"), ("ラベル", label_jobs, "apply")):
     require(re.search(r"^    timeout-minutes: [0-9]+\s*$", workflow.get(name, ""), re.M),
             f"{label} の {name} に時間の上限が無い")
 # 判定の台本を変えた PR で、判定の自己試験の入った vulns の job が走ること（review/code.md R32）
@@ -139,12 +143,25 @@ require(has_exact_run(android, "../tools/check-gradle-locks.sh --self-test") and
         has_exact_run(android, "../tools/check-gradle-locks.sh"), "android に Gradle lock の検査と自己試験がない")
 require("tools/check-gradle-locks\\.sh" in changes, "android の判定が Gradle lock の検査台本の変更を拾わない")
 
-require("vulns" in release and "needs: plan" in release["vulns"] and
-        "contents: read" in release["vulns"] and has_exact_run(release["vulns"], "tools/check-vulns.sh") and
-        "continue-on-error: true" not in release["vulns"] and "set +e" not in release["vulns"],
-        "release の vulns job が不足")
-require("needs: [plan, vulns]" in release.get("package-linux", ""), "Linux package が vulns を待っていない")
-require("needs: [plan, vulns]" in release.get("package-windows", ""), "Windows package が vulns を待っていない")
+# ラベルの workflow（ST62 D4・D5）: 判定と承認の後の両方で、配布元へ書く前に配る物の依存の検査（--number）を呼ぶ。
+# 判定の手順は label.sh plan の中で、承認の後の手順は label.sh apply の中で plan をもう一度呼ぶ形で呼ぶ
+label_yml = (root / ".github/workflows/label.yml").read_text(encoding="utf-8")
+label_sh = (root / "tools/release/label.sh").read_text(encoding="utf-8")
+def function_body(text, name):
+    m = re.search(rf"(?ms)^{name}\(\) \{{\n(.*?)^\}}\n", text)
+    return m.group(1) if m else ""
+plan_body = function_body(label_sh, "plan")
+apply_body = function_body(label_sh, "apply")
+require(re.search(r'check-vulns\.sh" --number ', plan_body) and "|| die" in plan_body.split("check-vulns.sh")[1].splitlines()[0],
+        "label.sh の判定（plan）が脆弱性の検査（check-vulns.sh --number）を呼ばない")
+first_write = min([apply_body.find(w) for w in ("gh release create", "gh release upload", "git -C \"$ROOT\" push", "gh release edit") if apply_body.find(w) >= 0] or [len(apply_body)])
+rerun = re.search(r'(?m)^  \( plan move "\$label" "\$number" \)$', apply_body)
+require(rerun and rerun.start() < first_write,
+        "label.sh の承認の後の手順（apply）が、書く前に判定（plan。脆弱性の検査を含む）をもう一度呼ばない")
+require("tools/release/label.sh plan" in label_jobs.get("plan", ""), "label.yml の判定の job が label.sh plan を呼ばない")
+require("tools/release/label.sh apply" in label_jobs.get("apply", ""), "label.yml の承認の job が label.sh apply を呼ばない")
+require("check-pg-minor" not in label_yml and "check-pg-minor" not in label_sh,
+        "ラベルの workflow か台本が PostgreSQL の minor の遅れの検査を呼んでいる")
 
 require("schedule:" in (root / ".github/workflows/vulns-nightly.yml").read_text() and
         "workflow_dispatch:" in (root / ".github/workflows/vulns-nightly.yml").read_text(),
@@ -176,6 +193,8 @@ material_guard = 'if [ -d "$RUNNER_TEMP/findings" ] && find "$RUNNER_TEMP/findin
 require(file_run and re.search(rf"(?m)^\s*{re.escape(material_guard)}\s*$", file_run.group("body")),
         "材料が無い夜に file-issues を呼ばない分岐が無い")
 nightly_text = (root / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+print("== Scenario: ラベルの workflow は、判定と承認の後の両方で脆弱性の検査を呼ぶ")
+print("== Scenario: ラベルの workflow は、PostgreSQL の minor の遅れの検査を呼ばない")
 require("check-vulns" not in nightly_text and "check-pg-minor" not in nightly_text, "nightly に脆弱性検査が混入")
 
 print("== Scenario: CI は判定の結果で脆弱性の job を出し分ける")
@@ -184,6 +203,5 @@ print("== Scenario: 毎晩の検査は公開の流れから独立し、issue の
 print("== Scenario: 知らせの段は、材料を issue にする段の後にあり、run の URL を渡す")
 print("== Scenario: 知らせの段は、材料を issue にする段が落ちたときだけ走る")
 print("== Scenario: 材料が無い夜は、file-issues を呼ばない")
-print("== Scenario: 印の組み立ての job は脆弱性の検査を待つ")
 print("== Scenario: 開発版の組み立てと公開は脆弱性の検査を待たない")
 PY

@@ -18,6 +18,11 @@ fake_windows_tree() {
   python3 "$pe" "$d/pgsql/bin/vcruntime140_1.dll" dll KERNEL32.dll api-ms-win-crt-runtime-l1-1-0.dll VCRUNTIME140.dll
   python3 "$pe" "$d/pgsql/lib/plpgsql.dll" dll postgres.exe VCRUNTIME140.dll KERNEL32.dll
   python3 "$pe" "$d/pgsql/bin/icudt67.dll" dll
+  # 毎日と毎週のバックアップの道具（ST30）。本物と同じく libpq と VC の実行時を読む
+  local tool
+  for tool in pg_basebackup pg_combinebackup pg_verifybackup pg_waldump; do
+    python3 "$pe" "$d/pgsql/bin/$tool.exe" exe VCRUNTIME140.dll libpq.dll KERNEL32.dll
+  done
   # build.sh の vc_runtime_dlls に足した名前も組み立てと同じに置く（VC_FILES_LINE と同じ並び。code.md R8）
   local vc
   for vc in $("$root/tools/release/build.sh" --print-vc-runtime-dlls); do

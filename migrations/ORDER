@@ -74,3 +74,14 @@
 # ST51: 更新の履歴の表と門・生存信号の版の列・版の変化のビュー（design D4・D5・D6・D10）
 202610300900_update_history
 202611152200_update_history_rolled_back
+# ST24: 記録ごとの「どの衛星にも出さない」の印の列・台帳・時間帯の表・読むビュー（design D1・D2・D11・D16・D24・D26）
+202612030900_withhold_mark
+# ST38: 種類の表・論理ソースの種類・欄の表・宣言と承認・最初の承認（design D1・D2・D4・D5・D6）
+202612031200_satellite_kinds
+202612031300_source_export_view
+# ST45: 衛星が読んだ記録の台帳（design D18（仮））
+202611201000_satellite_read_ledger
+# CH38: 衛星の台帳にエンドポイント・使った種類・役割の列を足す（design D5（仮））
+202612081000_satellite_read_ledger_endpoint
+# CH35: 生存信号の未送信の件数と最も古い積んだ時刻（design D2・D3（仮））
+202612081200_heartbeat_unsent

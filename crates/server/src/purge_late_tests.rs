@@ -424,7 +424,7 @@ async fn purge_late_archive_arrival_with_versions_ledgers_each_version() {
         .unwrap();
 
     let stored = late_row(loc, user, source, &when);
-    crate::stay_store::mark_archive_arrivals(&pool, user, &[stored])
+    crate::stay_store::mark_archive_arrivals(&pool, user, &[stored], &[])
         .await
         .unwrap();
 
@@ -506,7 +506,7 @@ async fn purge_late_archive_row_hidden_by_another_stay_keeps_that_stay_restorabl
     purge_now(&pool, a).await;
 
     let stored = late_row(loc, user, source, &when);
-    crate::stay_store::mark_archive_arrivals(&pool, user, &[stored])
+    crate::stay_store::mark_archive_arrivals(&pool, user, &[stored], &[])
         .await
         .unwrap();
     assert!(emptied(&pool, loc).await, "後着の行の本文が残っている");

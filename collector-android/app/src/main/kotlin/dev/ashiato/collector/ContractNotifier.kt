@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 package dev.ashiato.collector
 
-import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
-import android.content.pm.PackageManager
-import android.os.Build
 import androidx.core.app.NotificationCompat
 import java.time.Duration
 
 /**
- * 「S-01 の更新を待っている」ときの案内（ST50 / design D6・D22・D24（仮））。画面の行・通知・上限の 7 日前の知らせが同じ文言を使う。
+ * 「S-01 の更新を待っている」ときの案内（ST50 / design D6・D22・D24（仮））。画面の行・通知が同じ文言を使う。
  * 理由が 200 の読めない答え（e）だけのときは、公衆の Wi-Fi の入口でも誤りにならない文言にする。
  */
 data class ContractNotice(
@@ -50,9 +47,15 @@ fun channelMismatchHeadline(local: Channel): String =
 fun contractHeadline(onlyUnreadable: Boolean): String =
     if (onlyUnreadable) CONTRACT_NETWORK_HEADLINE else CONTRACT_UPDATE_HEADLINE
 
-/** 手元に残している最も古い記録を積んでからの日数（切り捨て。無ければ 0。D6） */
-fun oldestUnsentDays(records: Outbox<*>, age: () -> Long): Int =
-    records.oldest()?.let { ((age() - it.enqAgeMs) / AgeClock.DAY_MS).toInt() }?.coerceAtLeast(0) ?: 0
+/**
+ * 手元に残している最も古い記録を積んでからの日数（切り捨て。無ければ 0。D6）。
+ * **送れない記録の台帳に載った記録（[held]）は数えない**（送らないと決めた記録で、空きが足りなくなるまで残るので、数えると日数が増え続ける。
+ * 常駐の通知・PC の契約の版の通知と同じ。CH34 / review/code.md R7）
+ */
+fun oldestUnsentDays(records: Outbox<*>, age: () -> Long, held: Set<String> = emptySet()): Int {
+    val oldest = if (held.isEmpty()) records.oldest() else records.headStored(1, skip = held).firstOrNull()
+    return oldest?.let { ((age() - it.enqAgeMs) / AgeClock.DAY_MS).toInt() }?.coerceAtLeast(0) ?: 0
+}
 
 /**
  * 画面の 1 行の元（ST50 の待ちと ST54 の系統の違い）。どちらも無ければ null。

@@ -1,0 +1,1103 @@
+#!/usr/bin/env bash
+# ラベル（正式版 official・ベータ版 beta）を番号へ動かす操作のうち、読むだけの判定 plan（ST62 D4・D10・D11・D12・D16・D19）。
+# plan は配布元へ何も書かない（タグ・リリース・変数・push の要求を出さない）。承認の前に走り、結果は run の要約に出る。
+# 組み直さない（build.sh・cargo・gradlew を呼ばない）。配布物は番号の下書き build-<番号> から取り寄せる。
+# apply は承認の後の段（ST62 D1・D6・D7・D13・D17・D18）: 守りの確かめ → plan → 取り寄せ・署名 → 公開リリース・記録のタグ・ラベルの行を書く。
+# 走らせ直すと、揃っていない所から続ける（置いた配布物は上書きしない）。要求の宛先は --repo（既定は GITHUB_REPOSITORY）だけ。
+# 使い方: label.sh [--repo <owner/repo>] plan <move|retract> <official|beta> <番号> | apply <official|beta> <番号> | retract <番号> | verify-labels | --self-test
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+REMOTE="${ASHIATO_LABEL_REMOTE:-origin}"
+# 自己試験で署名した APK の指紋を読む（android_tool・apk_cert_sha256）。RETURN の trap を持つ関数の中で source しない
+. "$ROOT/tools/release/android-tools.sh"
+# 90 日を過ぎた番号はラベルを付けない（D19）
+EXPIRE_SECONDS=$((90 * 86400))
+
+die() { echo "NG: $*" >&2; exit 1; }
+usage() {
+  echo "使い方: $0 [--repo <owner/repo>] plan <move|retract> <official|beta> <番号> | apply <official|beta> <番号> | retract <番号> | verify-labels | --self-test" >&2
+  exit 2
+}
+
+check_number() {
+  [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "番号の形が違う: $1"
+}
+
+# 今の UTC の日時。自己試験だけが ASHIATO_NOW で差し替える
+now_utc() { echo "${ASHIATO_NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"; }
+
+# 公開リリースに置く 4 つの名前。版は <番号>-build（number.sh の expected_names と同じ。D6）
+public_names() {
+  local asset="$1-build"
+  printf '%s\n' \
+    "ashiato-server-${asset}-linux-x86_64.tar.gz" \
+    "ashiato-server-${asset}-windows-x86_64.zip" \
+    "ashiato-collector-windows-${asset}-x86_64.zip" \
+    "ashiato-collector-${asset}.apk"
+}
+
+# 番号の下書きの 5 つ（公開リリースの 4 つ + 署名していない APK）
+expected_names() {
+  public_names "$1"
+  echo "ashiato-collector-$1-build-unsigned.apk"
+}
+
+# 配布元の参照が指す commit（無ければ空）。注釈つきの印は ^{} の行（commit）を優先する
+remote_ref_commit() {
+  local ref="$1" lines sha name commit=""
+  lines=$(git -C "$ROOT" ls-remote "$REMOTE" "$ref" "$ref^{}") || die "配布元の印を読めない"
+  while read -r sha name; do
+    [[ -n "$sha" ]] || continue
+    if [[ "$name" == "$ref^{}" || -z "$commit" ]]; then commit=$sha; fi
+  done <<<"$lines"
+  echo "$commit"
+}
+
+# git の配布元（REMOTE）が、gh の宛先（GH_REPO。--repo か GITHUB_REPOSITORY）と同じリポジトリかを確かめる（R3・R9）。
+# 違えば、印と記録のタグを別のリポジトリで読み書きしないよう、何も書かずに止まる。GH_REPO が無ければ見ない（gh も手元の配布元へ向く）。
+# URL は設定の生の値で比べる（insteadOf で書き換えた先ではなく、どのリポジトリを指すつもりか）
+check_remote_matches_repo() {
+  [[ -n "${GH_REPO:-}" ]] || return 0
+  local url want got
+  url=$(git -C "$ROOT" config --get "remote.$REMOTE.url" 2>/dev/null || true)
+  [[ -n "$url" ]] || url="$REMOTE"
+  want=$(tr 'A-Z' 'a-z' <<<"${GH_REPO%.git}")
+  got=$(sed -nE 's#^(https://([^@/]+@)?github\.com/|ssh://git@github\.com/|git@github\.com:)([^/]+/[^/]+)$#\3#p' <<<"$url")
+  got=$(tr 'A-Z' 'a-z' <<<"${got%.git}")
+  [[ -n "$got" && "$got" == "$want" ]] \
+    || die "git の配布元 $REMOTE（$url）が --repo のリポジトリ $GH_REPO と違う。印と記録のタグを別の場所で読み書きしないよう、何もしない（ASHIATO_LABEL_REMOTE で $GH_REPO を指す remote を渡す）"
+}
+
+# 番号を 3 つの数字で比べる。左が新しければ 1・同じなら 0・古ければ -1
+compare_numbers() {
+  local -a a b
+  local i
+  IFS=. read -ra a <<<"$1"; IFS=. read -ra b <<<"$2"
+  for i in 0 1 2; do
+    if (( 10#${a[i]} > 10#${b[i]} )); then echo 1; return; fi
+    if (( 10#${a[i]} < 10#${b[i]} )); then echo -1; return; fi
+  done
+  echo 0
+}
+
+# ラベルを持つ公開リリースの番号（説明文の行 ashiato-labels: にある。無ければ空。複数なら全部）。読むだけ
+numbers_of_label() {
+  local label="$1" list tag view body line
+  list=$(gh release list --limit 1000 --json tagName,isDraft) || die "リリースの一覧を読めない"
+  while IFS= read -r tag; do
+    [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+    view=$(gh release view "$tag" --json body) || die "公開リリース $tag を読めない"
+    body=$(jq -r '.body // ""' <<<"$view")
+    line=$(grep -E '^ashiato-labels:' <<<"$body" | head -n1 || true)
+    [[ -n "$line" ]] || continue
+    if grep -qwF -- "$label" <<<"${line#ashiato-labels:}"; then echo "${tag#v}"; fi
+  done < <(jq -r '.[] | select(.isDraft | not) | .tagName' <<<"$list")
+}
+
+# 公開リリース v<番号> の説明文の行 ashiato-labels: に、ラベルを持つ番号（無ければ空）。読むだけ
+number_of_label() { numbers_of_label "$1" | sed -n 1p; }
+
+# 依存の脆弱性の検査（check-vulns.sh --number）の出力から、この番号の検査で効いた例外の行を取り出す（R10）。
+# 行は「ID<TAB>依存 版<TAB>期限」。無ければ空
+used_exceptions() {
+  awk -F'\t' '/^== 効いた例外$/ { on = 1; next } /^== / { on = 0 } on && NF >= 3 { print $1 " 期限 " $3 "（" $2 "）" }' <<<"$1"
+}
+
+# 判定の要約を $GITHUB_STEP_SUMMARY（無ければ標準出力）へ出す
+emit_summary() {
+  local target="${GITHUB_STEP_SUMMARY:-}"
+  if [[ -n "$target" ]]; then echo "$1" >>"$target"; else echo "$1"; fi
+}
+
+# 取り下げの判定（ST62 D21）。番号の形・変数・公開リリース v<番号> があること・ラベルの行が空なことだけを見る。
+# 配布物・凍結と契約・依存の脆弱性の検査は通さない（取り下げは配っている物を減らすだけ。勧告の出た番号ほど取り下げが要る）
+plan_retract() {
+  local number="$1" release_tag="v$1" rel line words state
+  rel=$(view_release "$release_tag")
+  [[ -n "$rel" ]] || die "公開リリース $release_tag が無い"
+  line=$(jq -r '.body // ""' <<<"$rel" | grep -E '^ashiato-labels:' | head -n1 || true)
+  words="${line#ashiato-labels:}"
+  [[ -z "${words//[[:space:]]/}" ]] || die "$release_tag はラベルを持つ（$line）。先にラベルを別の番号へ動かす"
+  if [[ "$(jq -r '.isDraft' <<<"$rel")" == true ]]; then state="既に下書き（承認の後も何も書かない）"; else state="公開中（承認の後に下書きへ戻す）"; fi
+  emit_summary "$(
+    echo "### ラベルの判定"
+    echo "- 操作: retract"
+    echo "- 取り下げる番号: $number"
+    echo "- 公開リリース $release_tag: $state・ラベルの行は空"
+    echo "- 記録のタグ $release_tag と下書き build-$number: 残す"
+    echo "- 配布物の検査・凍結と契約の検査・依存の脆弱性の検査: 取り下げでは見ない"
+  )"
+}
+
+plan() {
+  local op="$1" label="$2" number="$3"
+  local shallow tag_commit view body line built_at built now now_text dir tree name have record_tag
+  local current beta_current exceptions vulns_out
+  local -a missing=() assets=()
+  case "$op" in move | retract) ;; *) die "操作は move か retract: $op" ;; esac
+  case "$label" in official | beta) ;; *) die "ラベルは official か beta: $label" ;; esac
+  check_number "$number"
+
+  # D12: 変数が開いていなければ何もしない
+  [[ "${ASHIATO_LABELS_OPEN:-}" == 1 ]] || die "変数 ASHIATO_LABELS_OPEN が開いていない（1 でない）。何も書かない"
+  if [[ "$op" == retract ]]; then plan_retract "$number"; return 0; fi
+  check_remote_matches_repo
+
+  # 浅い木は祖先を決められない
+  shallow=$(git -C "$ROOT" rev-parse --is-shallow-repository) || die "履歴が浅いかを確かめられない"
+  [[ "$shallow" != true ]] || die "履歴が浅いので、番号が main の祖先かを決められない"
+
+  # D16: タグ build-<番号> が main の祖先
+  tag_commit=$(remote_ref_commit "refs/tags/build-$number")
+  [[ -n "$tag_commit" ]] || die "番号 $number の印 build-$number が配布元に無い（番号が無い）"
+  git -C "$ROOT" cat-file -e "$tag_commit^{commit}" 2>/dev/null || die "印 build-$number の commit $tag_commit が手元に無い"
+  git -C "$ROOT" rev-parse --verify -q "refs/remotes/$REMOTE/main" >/dev/null || die "配布元の main を手元で読めない"
+  git -C "$ROOT" merge-base --is-ancestor "$tag_commit" "refs/remotes/$REMOTE/main" \
+    || die "印 build-$number の commit $tag_commit は main の祖先でない"
+
+  # 下書きの説明文の commit とタグの commit が同じ
+  view=$(gh release view "build-$number" --json body,isDraft,assets 2>/dev/null) || die "下書き build-$number を読めない"
+  [[ "$(jq -r '.isDraft' <<<"$view")" == true ]] || die "build-$number は下書きでない"
+  body=$(jq -r '.body // ""' <<<"$view")
+  line=$(grep -E '^ashiato-build: ' <<<"$body" | head -n1 || true)
+  [[ "$line" == "ashiato-build: $number $tag_commit" ]] \
+    || die "下書きの説明文の commit が印の commit と違う: ${line:-<行が無い>}（印 $tag_commit）"
+
+  # D19: 消した番号・ラベルの無い 90 日を過ぎた番号は、配布物を取り寄せる前に断る
+  ! grep -q '^ashiato-pruned:' <<<"$body" || die "番号 $number は配布物を消した番号（ashiato-pruned:）。ラベルを付けない"
+  record_tag=$(remote_ref_commit "refs/tags/v$number")
+  if [[ -z "$record_tag" ]]; then
+    built_at=$(grep -E '^ashiato-built-at: ' <<<"$body" | head -n1 | sed 's/^ashiato-built-at: //' || true)
+    # 行の無い下書き（この change より前に作った下書き）は、90 日を数えられないので断る（R7）。
+    # リリースの created_at は commit の日時を表す（P19）ので代わりに使わない。新しい番号で出し直す
+    [[ -n "$built_at" ]] || die "下書き build-$number に作った日時の行（ashiato-built-at:）が無く、90 日を過ぎたかを決められない。ラベルを付けない"
+    now_text=$(now_utc)
+    now=$(date -u -d "$now_text" +%s) || die "今の日時を読めない: $now_text"
+    built=$(date -u -d "$built_at" +%s) || die "作った日時を読めない: $built_at"
+    (( now - built <= EXPIRE_SECONDS )) || die "番号 $number は作ってから 90 日を過ぎた番号（$built_at）。ラベルを付けない"
+  fi
+
+  # 5 つの配布物
+  mapfile -t assets < <(jq -r '.assets[].name' <<<"$view")
+  while IFS= read -r name; do
+    have=0
+    for line in "${assets[@]+"${assets[@]}"}"; do [[ "$line" == "$name" ]] && have=1; done
+    (( have )) || missing+=("$name")
+  done < <(expected_names "$number")
+  (( ${#missing[@]} == 0 )) || die "下書き build-$number に配布物が欠けている: ${missing[*]}"
+
+  # EXIT の trap は関数の外で走るので、置き場は local にしない（die で抜けても消す）
+  work=$(mktemp -d "${TMPDIR:-/tmp}/label-plan.XXXXXX")
+  trap 'rm -rf "${work:-}"' EXIT
+  dir="$work/assets"; tree="$work/tree"
+  mkdir -p "$dir" "$tree"
+  gh release download "build-$number" --dir "$dir" >/dev/null || die "下書き build-$number の配布物を取り寄せられない"
+  "$ROOT/tools/release/check-artifacts.sh" "$dir" --allow-debug-key --expect-version "$number" --asset-version "$number-build" >/dev/null \
+    || die "配布物の検査に落ちた"
+
+  # その番号の commit で、凍結と契約と脆弱性を見る
+  "$ROOT/tools/check-released-migrations.sh" --candidate "$tag_commit" >/dev/null || die "配った移行の凍結の検査に落ちた"
+  "$ROOT/tools/check-contract-version.sh" --candidate "$tag_commit" >/dev/null || die "送信契約の版の検査に落ちた"
+  git -C "$ROOT" archive "$tag_commit" | tar -x -C "$tree" || die "番号の commit の木を取り出せない"
+  vulns_out=$("$ROOT/tools/check-vulns.sh" --number "$number" --artifacts "$dir" --tree "$tree") || die "配る物に入る依存の脆弱性の検査に落ちた"
+
+  # 今のラベルの行（D10・D11）
+  current=$(number_of_label "$label")
+  beta_current=$(number_of_label beta)
+  exceptions=$(used_exceptions "$vulns_out")
+
+  emit_summary "$(
+    echo "### ラベルの判定"
+    echo "- 操作: $op"
+    echo "- ラベル: $label"
+    echo "- 今の番号: ${current:-なし}"
+    echo "- 次の番号: $number"
+    if [[ "$op" == move ]]; then
+      if [[ -z "$current" ]]; then
+        echo "- 向き: 初めて付ける"
+      else
+        case "$(compare_numbers "$number" "$current")" in
+          -1) echo "- 前の番号へ戻す: $current → $number" ;;
+          0) echo "- 向き: 同じ番号（動かない）" ;;
+          *) echo "- 向き: 新しい番号へ進める" ;;
+        esac
+      fi
+      if [[ "$label" == official && -n "$beta_current" && "$(compare_numbers "$number" "$beta_current")" == 1 ]]; then
+        echo "- ベータ版のラベルも $number へ動く（今は $beta_current）"
+      else
+        echo "- ベータ版のラベルは動かない"
+      fi
+    fi
+    echo "- 配布物の検査・凍結と契約の検査・依存の脆弱性の検査: 通った"
+    echo "- 効いた例外（この番号の依存の脆弱性の検査で使った行）:"
+    if [[ -n "$exceptions" ]]; then sed 's/^/  - /' <<<"$exceptions"; else echo "  - なし"; fi
+  )"
+}
+
+# リリースの JSON（isDraft・isPrerelease・body・assets）。無ければ何も出さない（読めないときは落ちる）
+view_release() {
+  local out
+  if out=$(gh release view "$1" --json isDraft,isPrerelease,body,assets 2>&1); then printf '%s\n' "$out"; return 0; fi
+  grep -qi 'not found' <<<"$out" || die "リリース $1 を読めない: $out"
+}
+
+# 説明文 $1 の行 ashiato-labels: に、ラベル $2 を足す（add）か外す（remove）。official・beta の順に並べる
+body_with_label() {
+  local body="$1" label="$2" action="$3" line words w has new=""
+  line=$(grep -E '^ashiato-labels:' <<<"$body" | head -n1 || true)
+  words="${line#ashiato-labels:}"
+  for w in official beta; do
+    has=0
+    if [[ -n "$words" ]] && grep -qwF -- "$w" <<<"$words"; then has=1; fi
+    if [[ "$w" == "$label" ]]; then if [[ "$action" == add ]]; then has=1; else has=0; fi; fi
+    if (( has )); then new+=" $w"; fi
+  done
+  if [[ -n "$line" ]]; then
+    awk -v nl="ashiato-labels:$new" '/^ashiato-labels:/ && !done { print nl; done = 1; next } { print }' <<<"$body"
+  elif [[ -n "$body" ]]; then
+    printf '%s\nashiato-labels:%s\n' "$body" "$new"
+  else
+    printf 'ashiato-labels:%s\n' "$new"
+  fi
+}
+
+# 公開リリース $1（v<番号>）のラベルの行を直す。変わらなければ何も書かない
+edit_label_line() {
+  local tag="$1" label="$2" action="$3" view body new
+  view=$(view_release "$tag")
+  [[ -n "$view" ]] || die "リリース $tag が無い"
+  body=$(jq -r '.body // ""' <<<"$view")
+  new=$(body_with_label "$body" "$label" "$action")
+  [[ "$new" != "$body" ]] || return 0
+  gh release edit "$tag" --notes "$new" >/dev/null || die "リリース $tag のラベルの行を書けない"
+}
+
+# 全部の公開リリースのラベルの行を読み、数の決まりを確かめる。official は通常のリリースが 1 つも無ければ 0・あればちょうど 1、beta は 1 つまで
+verify_labels() {
+  local list tag pre view body line words normal=0 official=0 beta=0 official_tags="" beta_tags=""
+  list=$(gh release list --limit 1000 --json tagName,isDraft,isPrerelease) || die "リリースの一覧を読めない"
+  while IFS=$'\t' read -r tag pre; do
+    [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+    if [[ "$pre" == false ]]; then normal=$((normal + 1)); fi
+    view=$(gh release view "$tag" --json body) || die "公開リリース $tag を読めない"
+    body=$(jq -r '.body // ""' <<<"$view")
+    line=$(grep -E '^ashiato-labels:' <<<"$body" | head -n1 || true)
+    words="${line#ashiato-labels:}"
+    [[ -n "$line" && -n "$words" ]] || continue
+    if grep -qwF official <<<"$words"; then official=$((official + 1)); official_tags+=" $tag"; fi
+    if grep -qwF beta <<<"$words"; then beta=$((beta + 1)); beta_tags+=" $tag"; fi
+  done < <(jq -r '.[] | select(.isDraft | not) | [.tagName, ((.isPrerelease // false) | tostring)] | @tsv' <<<"$list")
+  if (( normal == 0 )); then
+    (( official == 0 )) || die "通常のリリースが無いのに official を持つ公開リリースがある:$official_tags"
+  else
+    (( official == 1 )) || die "official を持つ公開リリースがちょうど 1 つでない（$official 個）:$official_tags"
+  fi
+  (( beta <= 1 )) || die "beta を持つ公開リリースが 2 つ以上ある:$beta_tags"
+  echo "OK: ラベルの数の決まりを確かめた（official $official・beta $beta）"
+}
+
+# 取り下げ（D14）。ラベルの無い公開リリースだけを下書きへ戻す。記録のタグと下書き build-<番号> は消さない。
+# 先に守りの確かめ（apply と同じ 3 つ）。ラベルの行が空でなければ「先にラベルを別の番号へ動かす」で落ちる。
+# move の apply と揃え、承認の後にも変数 ASHIATO_LABELS_OPEN を見直し、書いた後にラベルの数の決まりを読み直す（code.md R14）
+retract() {
+  local number="$1" name rel line words release_tag repo_args=()
+  check_number "$number"
+  release_tag="v$number"
+  [[ "${ASHIATO_LABELS_OPEN:-}" == 1 ]] || die "変数 ASHIATO_LABELS_OPEN が開いていない（1 でない）。何も書かない"
+  if [[ -n "${GH_REPO:-}" ]]; then repo_args=(--repo "$GH_REPO"); fi
+  for name in rules environments approvals; do
+    "$ROOT/tools/release/check-guards.sh" "$name" "${repo_args[@]+"${repo_args[@]}"}" >/dev/null \
+      || die "取り下げの前の守りの確かめに落ちた: $name。何も書かない"
+  done
+  rel=$(view_release "$release_tag")
+  [[ -n "$rel" ]] || die "公開リリース $release_tag が無い"
+  line=$(jq -r '.body // ""' <<<"$rel" | grep -E '^ashiato-labels:' | head -n1 || true)
+  words="${line#ashiato-labels:}"
+  [[ -z "${words//[[:space:]]/}" ]] || die "$release_tag はラベルを持つ（$line）。先にラベルを別の番号へ動かす"
+  if [[ "$(jq -r '.isDraft' <<<"$rel")" == true ]]; then
+    echo "OK: $release_tag は既に下書き"
+  else
+    gh release edit "$release_tag" --draft=true >/dev/null || die "$release_tag を下書きへ戻せない"
+    echo "OK: $release_tag を下書きへ戻した（記録のタグと build-$number は残す）"
+  fi
+  verify_labels
+}
+
+# 承認の後の段。書く順は「公開リリースを先行公開の下書きとして作り配布物を置く → 記録のタグ → 公開 → ラベルの行 → リリースの種類」。
+# 組み直さない（build.sh・cargo・gradlew を呼ばない）。配布物は番号の下書きから取り寄せる
+apply() {
+  local label="$1" number="$2" channel tag_commit record rel release_tag
+  local repo_args=() dir unsigned_dir name have draft prerelease signed=0 beta_current prev held_list
+  local -a names=() missing=() held=() move_labels=() place=()
+  case "$label" in official | beta) ;; *) die "ラベルは official か beta: $label" ;; esac
+  check_number "$number"
+  release_tag="v$number"
+  check_remote_matches_repo
+  if [[ "$label" == official ]]; then channel=release; else channel=beta; fi
+  if [[ -n "${GH_REPO:-}" ]]; then repo_args=(--repo "$GH_REPO"); fi
+
+  # D13: 配布元の守りを確かめる。落ちれば鍵を使わず何も書かない
+  for name in rules environments approvals; do
+    "$ROOT/tools/release/check-guards.sh" "$name" "${repo_args[@]+"${repo_args[@]}"}" >/dev/null \
+      || die "承認の後の守りの確かめに落ちた: $name。鍵を使わず何も書かない"
+  done
+  # 判定をもう一度（承認の間に配布元が変わっていないか）。plan は自分の一時置き場を持つので、サブシェルで走らせる
+  ( plan move "$label" "$number" )
+
+  tag_commit=$(remote_ref_commit "refs/tags/build-$number")
+  [[ -n "$tag_commit" ]] || die "番号 $number の印 build-$number が配布元に無い"
+  # 記録のタグが別の commit を指していれば、何も書かずに止まる（D1）
+  record=$(remote_ref_commit "refs/tags/$release_tag")
+  [[ -z "$record" || "$record" == "$tag_commit" ]] \
+    || die "記録のタグ $release_tag が別の commit $record を指す（番号の commit は $tag_commit）。何も書かない"
+
+  # EXIT の trap は関数の外で走るので、置き場は local にしない（die で抜けても消す）
+  work=$(mktemp -d "${TMPDIR:-/tmp}/label-apply.XXXXXX")
+  trap 'rm -rf "${work:-}"' EXIT
+  dir="$work/public"; unsigned_dir="$work/unsigned"
+  mkdir -p "$dir" "$unsigned_dir"
+
+  # 置く 4 つを集める。公開リリースが既に持つ物はそこから（触れない）、無い物は下書きから。携帯の APK は署名していない APK に署名する（D7）
+  rel=$(view_release "$release_tag")
+  mapfile -t names < <(public_names "$number")
+  for name in "${names[@]}"; do
+    have=0
+    if [[ -n "$rel" ]] && jq -e --arg n "$name" '.assets[] | select(.name == $n)' <<<"$rel" >/dev/null; then have=1; fi
+    if (( have )); then
+      gh release download "$release_tag" --dir "$dir" --pattern "$name" >/dev/null || die "$release_tag の $name を取り寄せられない"
+    elif [[ "$name" == *.apk ]]; then
+      gh release download "build-$number" --dir "$unsigned_dir" --pattern "ashiato-collector-$number-build-unsigned.apk" >/dev/null \
+        || die "下書き build-$number の署名していない APK を取り寄せられない"
+      "$ROOT/tools/release/sign-apk.sh" "$unsigned_dir/ashiato-collector-$number-build-unsigned.apk" official "$dir/$name" >/dev/null \
+        || die "携帯の APK に署名できない。公開リリースも記録のタグも作らない"
+      signed=1
+      missing+=("$name")
+    else
+      gh release download "build-$number" --dir "$dir" --pattern "$name" >/dev/null || die "下書き build-$number の $name を取り寄せられない"
+      missing+=("$name")
+    fi
+  done
+  if (( ${#missing[@]} )) && [[ -n "$rel" && "$(jq -r '.isDraft' <<<"$rel")" != true ]]; then
+    die "公開した $release_tag に配布物が欠けている（公開の後に足さない）: ${missing[*]}"
+  fi
+
+  # 署名した APK は署名していない APK と、署名のファイル以外が同じ（D18）
+  if (( signed )); then
+    "$ROOT/tools/release/check-artifacts.sh" apk-same "$dir/ashiato-collector-$number-build.apk" "$unsigned_dir/ashiato-collector-$number-build-unsigned.apk" >/dev/null \
+      || die "署名した APK の中身が署名していない APK と違う"
+  fi
+  "$ROOT/tools/release/check-artifacts.sh" "$dir" --channel "$channel" --expect-version "$number" --asset-version "$number-build" --expect-commit "$tag_commit" >/dev/null \
+    || die "ラベルを付ける配布物の検査に落ちた"
+
+  # 動かすラベル。正式版がベータ版より新しい番号へ動くなら、ベータ版も同じ番号へ動く（D11）
+  move_labels=("$label")
+  if [[ "$label" == official ]]; then
+    beta_current=$(number_of_label beta)
+    if [[ -n "$beta_current" && "$(compare_numbers "$number" "$beta_current")" == 1 ]]; then move_labels+=(beta); fi
+  fi
+
+  # ---- ここから配布元へ書く ----
+  # 1. 公開リリース（無ければ先行公開の下書きとして作る）と、足りない配布物（上書きしない）
+  if [[ -z "$rel" ]]; then
+    gh release create "$release_tag" --draft --prerelease --target "$tag_commit" --title "$release_tag" --notes "ashiato-labels:" >/dev/null \
+      || die "公開リリース $release_tag を作れない"
+    draft=true
+  else
+    draft=$(jq -r '.isDraft' <<<"$rel")
+  fi
+  if (( ${#missing[@]} )); then
+    place=()
+    for name in "${missing[@]}"; do place+=("$dir/$name"); done
+    gh release upload "$release_tag" "${place[@]}" >/dev/null || die "$release_tag へ配布物を置けない"
+  fi
+
+  # 2. 記録のタグ（無ければ注釈つきで打つ。打ち直さない）
+  if [[ -z "$record" ]]; then
+    git -C "$ROOT" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+      tag -a -f -m "ashiato-label: $label $(now_utc)" "$release_tag" "$tag_commit" || die "記録のタグを作れない"
+    git -C "$ROOT" push -q "$REMOTE" "refs/tags/$release_tag" || die "記録のタグを配布元へ置けない"
+    [[ "$(remote_ref_commit "refs/tags/$release_tag")" == "$tag_commit" ]] || die "記録のタグ $release_tag が配布元で番号の commit を指していない"
+  fi
+
+  # 3. 公開
+  if [[ "$draft" == true ]]; then
+    gh release edit "$release_tag" --draft=false >/dev/null || die "$release_tag を公開できない"
+  fi
+
+  # 4. ラベルの行。先に足し、前の公開リリースから外す
+  for name in "${move_labels[@]}"; do
+    edit_label_line "$release_tag" "$name" add
+    # 一覧はコマンド置換で受ける（プロセス置換だと読めないときの die が握りつぶされ、前の番号から外さずに進む。R8）
+    held_list=$(numbers_of_label "$name") || die "ラベル $name を持つ公開リリースの一覧を読めない。前の番号から外せていない"
+    held=()
+    [[ -z "$held_list" ]] || mapfile -t held <<<"$held_list"
+    for prev in "${held[@]+"${held[@]}"}"; do
+      [[ "$prev" != "$number" ]] || continue
+      edit_label_line "v$prev" "$name" remove
+    done
+  done
+
+  # 5. 正式版を付けたら通常のリリースにする（去った後は戻さない）
+  if [[ "$label" == official ]]; then
+    prerelease=$(view_release "$release_tag" | jq -r '.isPrerelease')
+    if [[ "$prerelease" != false ]]; then
+      gh release edit "$release_tag" --prerelease=false >/dev/null || die "$release_tag を通常のリリースにできない"
+    fi
+  fi
+
+  verify_labels
+}
+
+self_test() {
+  local work out rc
+  work=$(mktemp -d "${TMPDIR:-/tmp}/label-self-test.XXXXXX")
+  trap 'rm -rf "${work:-}"' RETURN
+  local bare="$work/origin.git" d="$work/tree" fake="$work/bin" calls="$work/gh-calls" state="$work/gh-state" pushes="$work/pushes"
+  local stubs="$work/stub-calls" repos="$work/gh-repos" unsigned_fixture="$work/unsigned-fixture.apk"
+  mkdir -p "$fake" "$state/rel" "$state/assets" "$work/tmp"
+  : >"$calls"; : >"$pushes"; : >"$stubs"; : >"$repos"
+  export LABEL_FAKE_REPOS="$repos"
+  local outer_tmp="${TMPDIR:-}"
+  export TMPDIR="$work/tmp"
+
+  git init -q --bare -b main "$bare"
+  cat >"$bare/hooks/pre-receive" <<EOF
+#!/usr/bin/env bash
+while read -r old new ref; do echo "\$ref" >>"$pushes"; done
+EOF
+  chmod +x "$bare/hooks/pre-receive"
+
+  # 偽の gh。リリースは $state/rel/<タグ>.json、配布物は $state/assets/<タグ>/、api の答えは $state/api/<パス>。
+  # 要求は全部 $calls に、宛先（GH_REPO）は $repos に残す。書く要求のうち知らないものは 98 で断る
+  cat >"$fake/gh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >>"${LABEL_FAKE_CALLS:?}"
+printf '%s\n' "${GH_REPO:-}" >>"${LABEL_FAKE_REPOS:?}"
+state="${LABEL_FAKE_STATE:?}"
+edit_json() { jq "$@" "$f" >"$f.new" && mv "$f.new" "$f"; }
+case "$1" in
+  api)
+    f="$state/api/$(printf '%s' "$2" | tr '/?=&' '____')"
+    [[ -f "$f" ]] || exit 1
+    cat "$f" ;;
+  release)
+    case "$2" in
+      view)
+        [[ -f "$state/rel/$3.json" ]] || { echo "release not found" >&2; exit 1; }
+        cat "$state/rel/$3.json" ;;
+      list)
+        # 一覧の読みが、ラベルの行を書いた後から落ちる配布元（R8）
+        if [[ -n "${LABEL_FAKE_LIST_FAIL_AFTER_NOTES:-}" ]] && grep -Eq '^release edit .* --notes' "${LABEL_FAKE_CALLS:?}"; then echo "HTTP 502" >&2; exit 1; fi
+        jq -s '[.[] | {tagName: .tagName, isDraft: .isDraft, isPrerelease: (.isPrerelease // false)}]' "$state"/rel/*.json ;;
+      download)
+        tag="$3"; shift 3; out=""; pat=""
+        while [[ $# -gt 0 ]]; do
+          case "$1" in --dir) out="$2"; shift 2 ;; --pattern) pat="$2"; shift 2 ;; *) shift ;; esac
+        done
+        if [[ -n "$pat" ]]; then cp "$state/assets/$tag/$pat" "$out/"; else cp "$state/assets/$tag"/* "$out/"; fi ;;
+      create)
+        tag="$3"; shift 3; draft=false; pre=false; notes=""
+        while [[ $# -gt 0 ]]; do
+          case "$1" in
+            --draft) draft=true; shift ;;
+            --prerelease) pre=true; shift ;;
+            --notes) notes="$2"; shift 2 ;;
+            --target | --title) shift 2 ;;
+            *) shift ;;
+          esac
+        done
+        [[ ! -f "$state/rel/$tag.json" ]] || { echo "already exists" >&2; exit 1; }
+        jq -n --arg tag "$tag" --arg body "$notes" --argjson d "$draft" --argjson p "$pre" \
+          '{tagName: $tag, isDraft: $d, isPrerelease: $p, body: $body, assets: []}' >"$state/rel/$tag.json"
+        mkdir -p "$state/assets/$tag" ;;
+      upload)
+        tag="$3"; shift 3; f="$state/rel/$tag.json"
+        [[ -f "$f" ]] || exit 1
+        for a in "$@"; do
+          [[ "$a" != --* ]] || continue
+          [[ ! -e "$state/assets/$tag/$(basename "$a")" ]] || { echo "asset already exists" >&2; exit 1; }
+          cp "$a" "$state/assets/$tag/"
+          edit_json --arg n "$(basename "$a")" '.assets += [{name: $n}]'
+        done ;;
+      edit)
+        tag="$3"; shift 3; f="$state/rel/$tag.json"
+        [[ -f "$f" ]] || exit 1
+        while [[ $# -gt 0 ]]; do
+          case "$1" in
+            --draft=false) edit_json '.isDraft = false'; shift ;;
+            --draft=true) edit_json '.isDraft = true'; shift ;;
+            --prerelease=false) edit_json '.isPrerelease = false'; shift ;;
+            --prerelease=true) edit_json '.isPrerelease = true'; shift ;;
+            --notes) edit_json --arg b "$2" '.body = $b'; shift 2 ;;
+            *) exit 98 ;;
+          esac
+        done ;;
+      *) exit 98 ;;
+    esac ;;
+  *) exit 98 ;;
+esac
+EOF
+  chmod +x "$fake/gh"
+
+  # 使い捨ての木。label.sh は自分の置き場の根の検査を呼ぶので、偽の検査（呼ばれた引数を控える）を置く
+  mkdir -p "$d/tools/release" "$d/migrations"
+  cp "$ROOT/tools/release/label.sh" "$ROOT/tools/release/android-tools.sh" "$d/tools/release/"
+  local stub
+  for stub in tools/check-released-migrations.sh tools/check-contract-version.sh tools/check-vulns.sh; do
+    cat >"$d/$stub" <<EOF
+#!/usr/bin/env bash
+echo "$stub \$*" >>"$stubs"
+[[ -z "\${LABEL_FAKE_FAIL:-}" || "\${LABEL_FAKE_FAIL}" != "$stub" ]] || { echo "NG: 偽の検査が落ちた" >&2; exit 1; }
+EOF
+    chmod +x "$d/$stub"
+  done
+  # 依存の脆弱性の検査は、この番号で効いた例外を 1 行だけ出す（表の 2 行のうち GHSA-test-aaaa-bbbb だけが当たる）
+  printf '%s\n' 'echo "番号 \$2: 配る物に入る依存 1 件を検査"' 'echo "== 効いた例外"' "printf 'GHSA-test-aaaa-bbbb\\tfoo 1.0.0\\t2027-01-15\\n'" >>"$d/tools/check-vulns.sh"
+  # 配布物の検査: apk-same は本物へ渡す。判定（--allow-debug-key）は 5 つ、承認の後の検査は 4 つ（署名していない APK は無い）を見る
+  cat >"$d/tools/release/check-artifacts.sh" <<EOF
+#!/usr/bin/env bash
+echo "tools/release/check-artifacts.sh \$*" >>"$stubs"
+[[ -z "\${LABEL_FAKE_FAIL:-}" || "\${LABEL_FAKE_FAIL}" != tools/release/check-artifacts.sh ]] || { echo "NG: 偽の検査が落ちた" >&2; exit 1; }
+if [[ "\$1" == apk-same ]]; then exec "$ROOT/tools/release/check-artifacts.sh" "\$@"; fi
+if [[ " \$* " == *" --allow-debug-key "* ]]; then
+  [[ "\$(ls "\$1" | wc -l)" == 5 ]] || exit 1
+else
+  [[ "\$(ls "\$1" | wc -l)" == 4 ]] || exit 1
+  ! ls "\$1" | grep -q -- '-unsigned.apk' || exit 1
+fi
+EOF
+  chmod +x "$d/tools/release/check-artifacts.sh"
+  # 署名の手順は本物。呼ばれたことだけ控える
+  cat >"$d/tools/release/sign-apk.sh" <<EOF
+#!/usr/bin/env bash
+echo "tools/release/sign-apk.sh \$*" >>"$stubs"
+exec "$ROOT/tools/release/sign-apk.sh" "\$@"
+EOF
+  chmod +x "$d/tools/release/sign-apk.sh"
+  # 守りの確かめは本物（偽の gh の api に答えさせる）
+  cp "$ROOT/tools/release/check-guards.sh" "$d/tools/release/"
+  # 組み立ての命令は、呼ばれたら落ちる
+  local trap_cmd
+  for trap_cmd in tools/release/build.sh; do
+    printf '#!/usr/bin/env bash\necho "BUILD %s" >>"%s"\nexit 97\n' "$trap_cmd" "$stubs" >"$d/$trap_cmd"; chmod +x "$d/$trap_cmd"
+  done
+  for trap_cmd in cargo gradlew; do
+    printf '#!/usr/bin/env bash\necho "BUILD %s" >>"%s"\nexit 97\n' "$trap_cmd" "$stubs" >"$fake/$trap_cmd"; chmod +x "$fake/$trap_cmd"
+  done
+  # 配った移行の凍結の検査の本物（Scenario「ラベルを別の番号へ動かした後も…」で、使い捨ての木に向けて走らせる）
+  cp "$ROOT/tools/check-released-migrations.sh" "$d/tools/check-released-migrations.real.sh"
+  printf '202601010000_first\n' >"$d/migrations/ORDER"
+  printf 'select 1;\n' >"$d/migrations/202601010000_first.sql"
+  cat >"$d/osv-scanner.toml" <<'EOF'
+[[IgnoredVulns]]
+id = "GHSA-test-aaaa-bbbb"
+ignoreUntil = "2027-01-15"
+reason = "届かない: 試験"
+
+[[IgnoredVulns]]
+id = "GHSA-test-cccc-dddd"
+ignoreUntil = "2027-02-01"
+reason = "届かない: この番号には当たらない行"
+EOF
+  git -C "$d" init -q -b main; git -C "$d" config user.email t@example.com; git -C "$d" config user.name t
+  git -C "$d" add .; git -C "$d" commit -q -m base
+  # git の配布元は gh の宛先 o/throwaway と同じリポジトリを指す（URL は github のまま、中身は使い捨ての bare へ書き換える）
+  git -C "$d" remote add origin https://github.com/o/throwaway.git
+  git -C "$d" config "url.$bare.insteadOf" https://github.com/o/throwaway.git
+  git -C "$d" push -q origin main
+  local ls="$d/tools/release/label.sh" now_s=2026-12-04T00:00:00Z
+  ago() { date -u -d "$now_s - $1" +%Y-%m-%dT%H:%M:%SZ; }
+
+  # 番号 <n> を作る: main に commit を足し、印 build-<n> を配布元へ置く
+  mknum() {
+    echo "$1" >"$d/num-$1"; git -C "$d" add -A; git -C "$d" commit -q -m "num $1"
+    git -C "$d" push -q origin main
+    git -C "$d" tag "build-$1" HEAD; git -C "$d" push -q origin "refs/tags/build-$1"
+    git -C "$d" rev-parse HEAD
+  }
+  # 下書き build-<n>: <n> <commit> [作った日時（none で行を書かない）] [消した印 0|1] [配布物の数]
+  mkdraft() {
+    local n="$1" c="$2" built="${3:-$(ago '1 days')}" pruned="${4:-0}" count="${5:-5}" body names tag="build-$1"
+    body="ashiato-build: $n $c"
+    [[ "$built" == none ]] || body+=$'\n'"ashiato-built-at: $built"
+    [[ "$pruned" != 1 ]] || body+=$'\n'"ashiato-pruned: 2026-12-01T00:00:00Z"
+    names=$(expected_names "$n" | head -n "$count" | jq -R '{name: .}' | jq -s '.')
+    jq -n --arg body "$body" --arg tag "$tag" --argjson assets "$names" '{tagName: $tag, isDraft: true, body: $body, assets: $assets}' >"$state/rel/$tag.json"
+    mkdir -p "$state/assets/$tag"; rm -f "$state/assets/$tag"/*
+    local f
+    while IFS= read -r f; do
+      case "$f" in
+        *-unsigned.apk) cp "$unsigned_fixture" "$state/assets/$tag/$f" ;;
+        ashiato-collector-*-build.apk) printf 'debug-key-apk %s\n' "$n" >"$state/assets/$tag/$f" ;;
+        *) printf '%s\n' "$n" >"$state/assets/$tag/$f" ;;
+      esac
+    done < <(expected_names "$n" | head -n "$count")
+  }
+  # 公開リリース v<n>（ラベルの行つき）
+  mkpublic() {
+    local pre=true
+    [[ "$2" != *official* ]] || pre=false
+    jq -n --arg tag "v$1" --arg body "ashiato-labels: $2" --argjson pre "$pre" '{tagName: $tag, isDraft: false, isPrerelease: $pre, body: $body, assets: []}' >"$state/rel/v$1.json"
+  }
+  # 4 つの配布物を持つ公開リリース v<n>（<公開 0|1>。ラベルの行は <labels>。official を持てば通常のリリース）
+  mkrelease() {
+    local n="$1" labels="$2" public="${3:-1}" pre=true f body="ashiato-labels:${2:+ $2}"
+    [[ "$labels" != *official* ]] || pre=false
+    jq -n --arg tag "v$n" --arg body "$body" --argjson draft "$([[ "$public" == 1 ]] && echo false || echo true)" --argjson pre "$pre" \
+      --argjson assets "$(public_names "$n" | jq -R '{name: .}' | jq -s '.')" \
+      '{tagName: $tag, isDraft: $draft, isPrerelease: $pre, body: $body, assets: $assets}' >"$state/rel/v$n.json"
+    mkdir -p "$state/assets/v$n"
+    while IFS= read -r f; do
+      case "$f" in
+        *.apk) printf 'release-key-apk %s\n' "$n" >"$state/assets/v$n/$f" ;;
+        *) printf '%s\n' "$n" >"$state/assets/v$n/$f" ;;
+      esac
+    done < <(public_names "$n")
+  }
+  record_tag() { git -C "$d" tag "v$1" "$2"; git -C "$d" push -q origin "refs/tags/v$1"; }
+  # 説明に ashiato-label: <ラベル> を持つ注釈つきの記録のタグ
+  record_tag_annotated() { git -C "$d" tag -a -m "ashiato-label: $3 2026-12-01T00:00:00Z" "v$1" "$2"; git -C "$d" push -q origin "refs/tags/v$1"; }
+  # 配布元の守り（偽の gh の api の答え）。規則はどれもそろっている
+  good_guards() {
+    local o="$state/api" repo=o/throwaway
+    rm -rf "$o"; mkdir -p "$o"
+    key() { printf '%s' "$1" | tr '/?=&' '____'; }
+    echo '[{"id":1,"target":"tag","enforcement":"active"},{"id":2,"target":"tag","enforcement":"active"}]' >"$o/$(key "repos/$repo/rulesets?per_page=100")"
+    echo '{"id":1,"target":"tag","enforcement":"active","conditions":{"ref_name":{"include":["refs/tags/v*"],"exclude":[]}},"rules":[{"type":"deletion"},{"type":"non_fast_forward"},{"type":"creation"}]}' >"$o/$(key "repos/$repo/rulesets/1")"
+    echo '{"id":2,"target":"tag","enforcement":"active","conditions":{"ref_name":{"include":["refs/tags/build-*"],"exclude":[]}},"rules":[{"type":"deletion"},{"type":"non_fast_forward"},{"type":"creation"}]}' >"$o/$(key "repos/$repo/rulesets/2")"
+    echo '{"branch_policies":[{"type":"branch","name":"main"}]}' >"$o/$(key "repos/$repo/environments/release/deployment-branch-policies")"
+    echo '{"branch_policies":[{"type":"branch","name":"main"}]}' >"$o/$(key "repos/$repo/environments/nightly/deployment-branch-policies")"
+    echo '{"protection_rules":[{"type":"required_reviewers","reviewers":[{"type":"User","reviewer":{"login":"o"}}]}],"can_admins_bypass":false}' >"$o/$(key "repos/$repo/environments/release")"
+  }
+  reset_world() {
+    rm -rf "$state/rel" "$state/assets"; mkdir -p "$state/rel" "$state/assets"
+    for t in $(git -C "$bare" tag --list 'v[0-9]*'); do git -C "$bare" tag -d "$t" >/dev/null; git -C "$d" tag -d "$t" >/dev/null 2>&1 || true; done
+    : >"$calls"; : >"$pushes"; : >"$stubs"; : >"$repos"
+    good_guards
+  }
+  # 偽の gh の下で、変数を開けて判定を走らせる（$@ は label.sh への引数）
+  run_plan() { env -u GITHUB_STEP_SUMMARY GITHUB_REPOSITORY=o/throwaway PATH="$fake:$PATH" LABEL_FAKE_CALLS="$calls" LABEL_FAKE_STATE="$state" ASHIATO_LABELS_OPEN=1 ASHIATO_NOW="$now_s" "$ls" "$@" 2>&1; }
+  # 配布元へ書く要求（gh の作る・変える・消す・置く・API の書き、git の push）が無い
+  no_writes() {
+    ! grep -Eq '^release (create|edit|upload|delete)|^api |POST|PATCH|DELETE|^variable |^secret ' "$calls" || { cat "$calls"; return 1; }
+    [[ ! -s "$pushes" ]] || { cat "$pushes"; return 1; }
+  }
+  expect_fail() { # <出力に含む語> -- label.sh への引数…
+    local word="$1"; shift 2
+    if out=$(run_plan "$@"); then echo "$out"; return 1; fi
+    grep -q -- "$word" <<<"$out" || { echo "$out"; return 1; }
+  }
+
+  local c5 c3 c7 c6
+  c3=$(mknum 0.2.3); c5=$(mknum 0.2.5); c7=$(mknum 0.2.7); c6=$(mknum 0.2.6)
+
+  # 署名していない APK の実物（aapt2 で作る最小の APK。識別子は dev.ashiato.collector）と、使い捨ての正式な鍵
+  local aapt2 android_jar signer official_cert official_b64 store_pw=self-test-password
+  aapt2=$(android_tool aapt2) || { echo "aapt2 が無い"; return 1; }
+  android_jar=$(ls -d "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"/platforms/*/android.jar 2>/dev/null | sort -V | tail -n1)
+  [[ -f "$android_jar" ]] || { echo "android.jar が無い"; return 1; }
+  cat >"$work/AndroidManifest.xml" <<'EOF'
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.ashiato.collector"><application/></manifest>
+EOF
+  "$aapt2" link -o "$unsigned_fixture" --manifest "$work/AndroidManifest.xml" -I "$android_jar" >/dev/null || { echo "最小の APK を作れない"; return 1; }
+  signer=$(android_tool apksigner) || { echo "apksigner が無い"; return 1; }
+  printf '%s\n' "$store_pw" | "$ROOT/tools/release/make-key.sh" official "$work/official.jks" >/dev/null || return 1
+  official_b64=$(base64 -w0 "$work/official.jks")
+  official_cert=$(keytool -J-Duser.language=en -J-Duser.country=US -list -v -keystore "$work/official.jks" -storepass "$store_pw" 2>/dev/null \
+    | sed -n 's/^\s*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f' | head -n1)
+  [[ -n "$official_cert" ]] || { echo "使い捨ての鍵の指紋を読めない"; return 1; }
+
+  # 承認の後の段。鍵と期待する指紋を渡し、偽の配布元 o/throwaway に向けて走らせる（$@ は label.sh apply への引数）
+  run_apply() {
+    env -u GITHUB_STEP_SUMMARY -u GITHUB_REPOSITORY PATH="$fake:$PATH" LABEL_FAKE_CALLS="$calls" LABEL_FAKE_STATE="$state" ASHIATO_LABELS_OPEN=1 ASHIATO_NOW="$now_s" \
+      ASHIATO_EXPECT_CERT_SHA256="$official_cert" ASHIATO_SIGNING_KEYSTORE_B64="${LABEL_TEST_KEYSTORE_B64-$official_b64}" ASHIATO_SIGNING_STORE_PASSWORD="$store_pw" \
+      ASHIATO_SIGNING_KEY_ALIAS=ashiato-official ASHIATO_SIGNING_KEY_PASSWORD="$store_pw" "$ls" --repo o/throwaway apply "$@" 2>&1
+  }
+  # 配布元へ書く要求（リリースの作成・変更・配布物・削除、git の push）が無い
+  no_remote_writes() {
+    ! grep -Eq '^release (create|edit|upload|delete)' "$calls" || { cat "$calls"; return 1; }
+    [[ ! -s "$pushes" ]] || { cat "$pushes"; return 1; }
+  }
+  # 公開リリース v<n> の説明文の行と、フィールド
+  label_line() { jq -r '.body' "$state/rel/v$1.json" | grep '^ashiato-labels:' || true; }
+  rel_field() { jq -r "$2" "$state/rel/v$1.json"; }
+  sha_of() { sha256sum "$1" | cut -d' ' -f1; }
+  called() { grep -q -- "$1" "$stubs"; }
+
+  echo "== Scenario: 下書きに配布物が欠けた番号にはラベルを付けない"
+  reset_world; mkdraft 0.2.5 "$c5"
+  jq '.assets |= map(select(.name | startswith("ashiato-collector-windows-") | not))' "$state/rel/build-0.2.5.json" >"$state/r.new" && mv "$state/r.new" "$state/rel/build-0.2.5.json"
+  expect_fail 'ashiato-collector-windows-0.2.5-build-x86_64.zip' -- plan move official 0.2.5 || return 1
+  no_writes || return 1
+
+  echo "== Scenario: 下書きの説明文の commit とタグの commit が違う番号にはラベルを付けない"
+  reset_world; mkdraft 0.2.5 "$c3"
+  expect_fail '説明文' -- plan move beta 0.2.5 || return 1
+  no_writes || return 1
+
+  echo "== Scenario: 番号の無い番号にはラベルを付けない"
+  reset_world
+  expect_fail '番号が無い' -- plan move official 0.2.9 || return 1
+  no_writes || return 1
+
+  echo "== Scenario: main の祖先でない commit の番号にはラベルを付けない"
+  reset_world
+  git -C "$d" checkout -q -b side; echo s >"$d/side"; git -C "$d" add -A; git -C "$d" commit -q -m side
+  local cside; cside=$(git -C "$d" rev-parse HEAD)
+  git -C "$d" tag build-0.2.4 "$cside"; git -C "$d" push -q origin refs/tags/build-0.2.4
+  git -C "$d" checkout -q main
+  mkdraft 0.2.4 "$cside"
+  : >"$pushes"
+  expect_fail 'main の祖先でない' -- plan move official 0.2.4 || return 1
+  no_writes || return 1
+
+  echo "== Scenario: 浅い木では、ラベルの判定は通らない"
+  reset_world; mkdraft 0.2.5 "$c5"
+  local shallow="$work/shallow"
+  git clone -q --depth 1 "file://$bare" "$shallow" 2>/dev/null
+  mkdir -p "$shallow/tools/release"; cp "$ls" "$shallow/tools/release/"
+  [[ "$(git -C "$shallow" rev-parse --is-shallow-repository)" == true ]] || { echo "浅い木にならなかった"; return 1; }
+  git -C "$shallow" remote set-url origin https://github.com/o/throwaway.git
+  git -C "$shallow" config "url.file://$bare.insteadOf" https://github.com/o/throwaway.git
+  if out=$(env -u GITHUB_STEP_SUMMARY GITHUB_REPOSITORY=o/throwaway PATH="$fake:$PATH" LABEL_FAKE_CALLS="$calls" LABEL_FAKE_STATE="$state" ASHIATO_LABELS_OPEN=1 "$shallow/tools/release/label.sh" plan move official 0.2.5 2>&1); then echo "$out"; return 1; fi
+  grep -q '履歴が浅い' <<<"$out" || { echo "$out"; return 1; }
+  no_writes || return 1
+
+  echo "== Scenario: 変数が開いていなければ、ラベルの操作は何も書かない"
+  reset_world; mkdraft 0.2.5 "$c5"
+  if out=$(PATH="$fake:$PATH" LABEL_FAKE_CALLS="$calls" LABEL_FAKE_STATE="$state" env -u ASHIATO_LABELS_OPEN -u GITHUB_STEP_SUMMARY "$ls" plan move beta 0.2.5 2>&1); then echo "$out"; return 1; fi
+  grep -q '開いていない' <<<"$out" || { echo "$out"; return 1; }
+  no_writes || return 1
+
+  echo "== Scenario: 判定の要約は、ラベルと今の番号と次の番号と効いている例外を出す"
+  reset_world; mkdraft 0.2.5 "$c5"; mkpublic 0.2.3 official
+  out=$(run_plan plan move official 0.2.5) || { echo "$out"; return 1; }
+  for w in official 0.2.3 0.2.5 GHSA-test-aaaa-bbbb 2027-01-15; do grep -q -- "$w" <<<"$out" || { echo "要約に $w が無い"; echo "$out"; return 1; }; done
+  # 例外の表の行のうち、この番号の検査で効いた行だけを出す（R10）
+  ! grep -q -- 'GHSA-test-cccc-dddd' <<<"$out" || { echo "この番号に当たらない例外を要約に出した"; echo "$out"; return 1; }
+  # 判定が見るのは、その番号の commit で呼ぶ 3 つの検査と、取り寄せた配布物の検査
+  grep -q "check-released-migrations.sh --candidate $c5" "$stubs" && grep -q "check-contract-version.sh --candidate $c5" "$stubs" \
+    && grep -q 'check-vulns.sh --number 0.2.5 --artifacts' "$stubs" \
+    && grep -q 'check-artifacts.sh .* --allow-debug-key --expect-version 0.2.5 --asset-version 0.2.5-build' "$stubs" || { cat "$stubs"; return 1; }
+
+  echo "== Scenario: 判定の要約は、前の番号へ戻すことと今と次の番号を示す"
+  reset_world; mkdraft 0.2.3 "$c3"; mkpublic 0.2.5 official; mkpublic 0.2.3 ""
+  out=$(run_plan plan move official 0.2.3) || { echo "$out"; return 1; }
+  grep -q '前の番号へ戻す' <<<"$out" && grep -q 0.2.5 <<<"$out" && grep -q 0.2.3 <<<"$out" || { echo "$out"; return 1; }
+
+  echo "== Scenario: 判定の要約は、ベータ版のラベルも動くことを示す"
+  reset_world; mkdraft 0.2.7 "$c7"; mkpublic 0.2.5 beta; mkpublic 0.2.3 official
+  out=$(run_plan plan move official 0.2.7) || { echo "$out"; return 1; }
+  grep -q 'ベータ版のラベルも 0.2.7 へ動く' <<<"$out" || { echo "$out"; return 1; }
+
+  echo "== Scenario: 判定の要約は、GITHUB_STEP_SUMMARY があればそのファイルへ書く"
+  reset_world; mkdraft 0.2.5 "$c5"
+  local gss="$work/step-summary"; : >"$gss"
+  out=$(GITHUB_STEP_SUMMARY="$gss" GITHUB_REPOSITORY=o/throwaway PATH="$fake:$PATH" LABEL_FAKE_CALLS="$calls" LABEL_FAKE_STATE="$state" ASHIATO_LABELS_OPEN=1 ASHIATO_NOW="$now_s" "$ls" plan move official 0.2.5 2>&1) || { echo "$out"; return 1; }
+  grep -q 'GHSA-test-aaaa-bbbb' "$gss" || { echo "要約がファイルへ行かなかった"; cat "$gss"; return 1; }
+  ! grep -q 'GHSA-test-aaaa-bbbb' <<<"$out" || { echo "要約が標準出力にも出た"; return 1; }
+
+  echo "== Scenario: 判定の手順は、配布元へ書く要求を出さない"
+  reset_world; mkdraft 0.2.5 "$c5"; mkpublic 0.2.3 official
+  run_plan plan move official 0.2.5 >/dev/null || return 1
+  grep -q '^release download build-0.2.5' "$calls" || { echo "取り寄せの要求が無い"; cat "$calls"; return 1; }
+  no_writes || return 1
+
+  echo "== Scenario: ベータ版を経ずに正式版のラベルを付けられる"
+  reset_world; mkdraft 0.2.5 "$c5"
+  out=$(run_plan plan move official 0.2.5) || { echo "$out"; return 1; }
+  ! grep -q 'ベータ版のラベルも' <<<"$out" || { echo "$out"; return 1; }
+
+  echo "== Scenario: 消した番号にはラベルを付けない"
+  reset_world; mkdraft 0.2.5 "$c5" "$(ago '92 days')" 1 0
+  expect_fail '消した番号' -- plan move beta 0.2.5 || return 1
+  no_writes || return 1
+  ! grep -q '^release download' "$calls" || { cat "$calls"; return 1; }
+
+  echo "== Scenario: ラベルの無い 90 日を過ぎた番号にはラベルを付けない"
+  reset_world; mkdraft 0.2.5 "$c5" "$(ago '90 days - 12 hours')"
+  expect_fail '90 日を過ぎた' -- plan move beta 0.2.5 || return 1
+  no_writes || return 1
+  ! grep -q '^release download' "$calls" || { cat "$calls"; return 1; }
+
+  echo "== 90 日を過ぎていない（89 日と 12 時間前の）番号にはラベルを付けられる"
+  reset_world; mkdraft 0.2.5 "$c5" "$(ago '89 days - 12 hours')"
+  out=$(run_plan plan move beta 0.2.5) || { echo "$out"; return 1; }
+
+  echo "== Scenario: 作った日時の行の無い下書きの番号には、記録のタグが無ければラベルを付けない"
+  reset_world; mkdraft 0.2.5 "$c5" none
+  expect_fail 'ashiato-built-at:）が無く' -- plan move official 0.2.5 || return 1
+  no_writes || return 1
+  ! grep -q '^release download' "$calls" || { cat "$calls"; return 1; }
+  # 記録のタグのある番号は消されないので、行が無くても断らない
+  reset_world; mkdraft 0.2.5 "$c5" none; record_tag 0.2.5 "$c5"
+  : >"$pushes"
+  out=$(run_plan plan move official 0.2.5) || { echo "$out"; return 1; }
+
+  echo "== Scenario: 記録のタグのある番号には、90 日を過ぎても正式版のラベルを戻せる"
+  reset_world; mkdraft 0.2.5 "$c5" "$(ago '120 days')"; record_tag 0.2.5 "$c5"; mkpublic 0.2.7 official
+  : >"$pushes"
+  out=$(run_plan plan move official 0.2.5) || { echo "$out"; return 1; }
+  grep -q '前の番号へ戻す' <<<"$out" || { echo "$out"; return 1; }
+  no_writes || return 1
+
+  echo "== 検査が落ちた番号にはラベルを付けない"
+  reset_world; mkdraft 0.2.5 "$c5"
+  local s
+  for s in tools/release/check-artifacts.sh tools/check-released-migrations.sh tools/check-contract-version.sh tools/check-vulns.sh; do
+    if out=$(LABEL_FAKE_FAIL="$s" run_plan plan move official 0.2.5); then echo "$s が落ちても通った"; return 1; fi
+    no_writes || return 1
+  done
+
+  # ---- 承認の後の段 apply（ST62 D1・D6・D7・D13・D17・D18）----
+  local f n tagobj before
+  reset_world; mkdraft 0.2.5 "$c5"
+  out=$(run_apply beta 0.2.5) || { echo "$out"; return 1; }
+
+  echo "== Scenario: 承認の後に、下書きの配布物を同じファイルのまま公開リリースへ置く"
+  for f in ashiato-server-0.2.5-build-linux-x86_64.tar.gz ashiato-server-0.2.5-build-windows-x86_64.zip ashiato-collector-windows-0.2.5-build-x86_64.zip; do
+    [[ "$(sha_of "$state/assets/v0.2.5/$f")" == "$(sha_of "$state/assets/build-0.2.5/$f")" ]] || { echo "$f が下書きと違う"; return 1; }
+  done
+
+  echo "== Scenario: ラベルの操作は、組み立ての命令を呼ばない"
+  ! called '^BUILD ' || { cat "$stubs"; return 1; }
+  [[ -f "$d/tools/release/build.sh" ]] || { echo "偽の build.sh が無い"; return 1; }
+
+  echo "== Scenario: 初めてのラベルで、署名していない APK に正式な鍵の署名を足す"
+  called 'tools/release/sign-apk.sh .*official' || { cat "$stubs"; return 1; }
+  [[ "$(apk_cert_sha256 "$signer" "$state/assets/v0.2.5/ashiato-collector-0.2.5-build.apk")" == "$official_cert" ]] || { echo "署名の指紋が使い捨ての正式な鍵と違う"; return 1; }
+  "$ROOT/tools/release/check-artifacts.sh" apk-same "$state/assets/v0.2.5/ashiato-collector-0.2.5-build.apk" "$state/assets/build-0.2.5/ashiato-collector-0.2.5-build-unsigned.apk" >/dev/null \
+    || { echo "署名のファイル以外の中身が違う"; return 1; }
+
+  echo "== Scenario: 公開リリースに debug の鍵の APK と署名していない APK を置かない"
+  ! grep '^release upload' "$calls" | grep -q -- '-unsigned' || { cat "$calls"; return 1; }
+  [[ "$(jq -r '.assets | map(.name) | map(select(endswith("-unsigned.apk"))) | length' "$state/rel/v0.2.5.json")" == 0 ]] || return 1
+  ! grep -q '^debug-key-apk' "$state/assets/v0.2.5/ashiato-collector-0.2.5-build.apk" || { echo "debug の鍵の APK を置いた"; return 1; }
+
+  echo "== Scenario: 正式版のラベルを持ったことの無い公開リリースは先行公開"
+  [[ "$(rel_field 0.2.5 '.isPrerelease')" == true && "$(rel_field 0.2.5 '.isDraft')" == false ]] || { cat "$state/rel/v0.2.5.json"; return 1; }
+  [[ "$(rel_field 0.2.5 '.assets | map(.name) | sort | join(",")')" == "$(public_names 0.2.5 | sort | paste -sd,)" ]] || { cat "$state/rel/v0.2.5.json"; return 1; }
+  [[ "$(label_line 0.2.5)" == "ashiato-labels: beta" ]] || { label_line 0.2.5; return 1; }
+
+  echo "== Scenario: ラベルの操作のスクリプトは、渡したリポジトリにだけ要求を出す"
+  [[ -s "$repos" && "$(sort -u "$repos")" == o/throwaway ]] || { sort -u "$repos"; return 1; }
+  # 記録のタグの push も同じリポジトリ（git の配布元の URL が --repo と同じ）へ出た
+  grep -qx 'refs/tags/v0.2.5' "$pushes" || { cat "$pushes"; return 1; }
+  [[ "$(git -C "$d" config --get remote.origin.url)" == https://github.com/o/throwaway.git ]] || return 1
+
+  echo "== Scenario: 初めてのラベルで、ラベルと日時を持つ注釈つきの記録のタグを打つ"
+  [[ "$(git -C "$bare" cat-file -t refs/tags/v0.2.5)" == tag ]] || { echo "注釈つきでない"; return 1; }
+  [[ "$(git -C "$bare" rev-parse 'refs/tags/v0.2.5^{commit}')" == "$c5" ]] || { echo "別の commit を指す"; return 1; }
+  git -C "$bare" tag -l --format='%(contents)' v0.2.5 | grep -q '^ashiato-label: beta ' || { echo "説明が違う"; return 1; }
+
+  # 2 つ目のラベル（ベータ版 → 正式版）
+  tagobj=$(git -C "$bare" rev-parse refs/tags/v0.2.5)
+  : >"$calls"; : >"$pushes"; : >"$stubs"
+  out=$(run_apply official 0.2.5) || { echo "$out"; return 1; }
+
+  echo "== Scenario: 2 つ目のラベルでは署名し直さず、配布物を置き直さない"
+  ! called 'sign-apk.sh' || { cat "$stubs"; return 1; }
+  ! grep -Eq '^release (upload|delete)' "$calls" || { cat "$calls"; return 1; }
+
+  echo "== Scenario: 2 つ目のラベルでは、記録のタグを打ち直さない"
+  [[ "$(git -C "$bare" rev-parse refs/tags/v0.2.5)" == "$tagobj" ]] || { echo "タグが変わった"; return 1; }
+  [[ ! -s "$pushes" ]] || { cat "$pushes"; return 1; }
+  git -C "$bare" tag -l --format='%(contents)' v0.2.5 | grep -q '^ashiato-label: beta ' || { echo "説明が変わった"; return 1; }
+
+  echo "== Scenario: 正式版のラベルを付けると、通常のリリースにする"
+  grep -q '^release edit v0.2.5 --prerelease=false' "$calls" || { cat "$calls"; return 1; }
+  [[ "$(rel_field 0.2.5 '.isPrerelease')" == false ]] || return 1
+
+  echo "== Scenario: git の配布元が渡したリポジトリと違えば、ラベルの操作は何もしない"
+  reset_world; mkdraft 0.2.6 "$c6"
+  : >"$pushes"; : >"$calls"
+  if out=$(env -u GITHUB_STEP_SUMMARY -u GITHUB_REPOSITORY PATH="$fake:$PATH" LABEL_FAKE_CALLS="$calls" LABEL_FAKE_STATE="$state" ASHIATO_LABELS_OPEN=1 ASHIATO_NOW="$now_s" \
+    "$ls" --repo o/other apply beta 0.2.6 2>&1); then echo "$out"; return 1; fi
+  grep -q 'git の配布元' <<<"$out" || { echo "$out"; return 1; }
+  no_remote_writes || return 1
+  if out=$(env -u GITHUB_STEP_SUMMARY GITHUB_REPOSITORY=o/other PATH="$fake:$PATH" LABEL_FAKE_CALLS="$calls" LABEL_FAKE_STATE="$state" ASHIATO_LABELS_OPEN=1 ASHIATO_NOW="$now_s" \
+    "$ls" plan move beta 0.2.6 2>&1); then echo "$out"; return 1; fi
+  grep -q 'git の配布元' <<<"$out" || { echo "$out"; return 1; }
+  no_writes || return 1
+
+  echo "== Scenario: ラベルを付けても、番号の下書きとタグは消さない"
+  reset_world; mkdraft 0.2.5 "$c5"; mkdraft 0.2.6 "$c6"
+  run_apply official 0.2.5 >/dev/null || return 1
+  run_apply official 0.2.6 >/dev/null || return 1
+  ! grep -Eq '^release delete|^release (edit|upload) build-' "$calls" || { cat "$calls"; return 1; }
+  ! grep -q 'build-' "$pushes" || { cat "$pushes"; return 1; }
+  [[ -f "$state/rel/build-0.2.5.json" && -f "$state/rel/build-0.2.6.json" ]] || return 1
+  [[ -n "$(git -C "$bare" tag -l 'build-0.2.5')" && -n "$(git -C "$bare" tag -l 'build-0.2.6')" ]] || return 1
+
+  echo "== Scenario: ラベルを別の番号へ動かした後も、前の番号の記録のタグは残り、検査が数える"
+  [[ -n "$(git -C "$bare" tag -l v0.2.5)" ]] || { echo "v0.2.5 が消えた"; return 1; }
+  printf 'select 2;\n' >"$d/migrations/202601010000_first.sql"
+  git -C "$d" commit -q -am "change a released migration"
+  if out=$("$d/tools/check-released-migrations.real.sh" 2>&1); then echo "$out"; echo "変えた移行を検査が通した"; return 1; fi
+  grep -q 'v0.2.5' <<<"$out" || { echo "$out"; return 1; }
+  git -C "$d" reset -q --hard HEAD~1
+
+  echo "== Scenario: ラベルを動かすと、前の公開リリースの行から外し、先の行に足す"
+  reset_world; mkdraft 0.2.6 "$c6"; mkrelease 0.2.5 official; mkrelease 0.2.6 beta
+  run_apply official 0.2.6 >/dev/null || return 1
+  [[ "$(label_line 0.2.5)" == "ashiato-labels:" ]] || { label_line 0.2.5; return 1; }
+  [[ "$(label_line 0.2.6)" == "ashiato-labels: official beta" ]] || { label_line 0.2.6; return 1; }
+
+  echo "== Scenario: 正式版のラベルが去った公開リリースは、通常のリリースのまま"
+  ! grep -Eq '^release edit v0.2.5 .*--prerelease(=true| |$)' "$calls" || { cat "$calls"; return 1; }
+  [[ "$(rel_field 0.2.5 '.isPrerelease')" == false ]] || return 1
+
+  echo "== Scenario: 正式版のラベルを前の番号へ戻せる"
+  reset_world; mkdraft 0.2.3 "$c3"; mkrelease 0.2.5 official; mkrelease 0.2.3 ""
+  run_apply official 0.2.3 >/dev/null || return 1
+  [[ "$(label_line 0.2.3)" == "ashiato-labels: official" && "$(label_line 0.2.5)" == "ashiato-labels:" ]] || { label_line 0.2.3; label_line 0.2.5; return 1; }
+
+  echo "== Scenario: 正式版がベータ版を追い越すと、ベータ版のラベルも同じ番号へ動く"
+  reset_world; mkdraft 0.2.7 "$c7"; mkrelease 0.2.5 beta; mkrelease 0.2.3 official
+  run_apply official 0.2.7 >/dev/null || return 1
+  [[ "$(label_line 0.2.7)" == "ashiato-labels: official beta" && "$(label_line 0.2.5)" == "ashiato-labels:" && "$(label_line 0.2.3)" == "ashiato-labels:" ]] \
+    || { label_line 0.2.7; label_line 0.2.5; label_line 0.2.3; return 1; }
+
+  echo "== Scenario: 正式版がベータ版より前なら、ベータ版のラベルは動かない"
+  reset_world; mkdraft 0.2.5 "$c5"; mkrelease 0.2.7 beta; mkrelease 0.2.3 official
+  run_apply official 0.2.5 >/dev/null || return 1
+  [[ "$(label_line 0.2.7)" == "ashiato-labels: beta" ]] || { label_line 0.2.7; return 1; }
+
+  echo "== Scenario: ベータ版のラベルが無ければ、正式版を動かしてもベータ版は付かない"
+  reset_world; mkdraft 0.2.5 "$c5"; mkrelease 0.2.3 official
+  run_apply official 0.2.5 >/dev/null || return 1
+  [[ "$(label_line 0.2.5)" == "ashiato-labels: official" ]] || { label_line 0.2.5; return 1; }
+
+  echo "== 前の番号の一覧を読めなければ、そこで止まり、外せていないことを示す"
+  reset_world; mkdraft 0.2.6 "$c6"; mkrelease 0.2.5 beta; mkrelease 0.2.6 ""
+  if out=$(LABEL_FAKE_LIST_FAIL_AFTER_NOTES=1 run_apply beta 0.2.6); then echo "$out"; return 1; fi
+  grep -q '前の番号から外せていない' <<<"$out" || { echo "$out"; return 1; }
+  ! grep -q '^release edit v0.2.5' "$calls" || { cat "$calls"; return 1; }
+
+  echo "== Scenario: 書く途中で落ちた後に走らせ直すと、足りない所だけを足す"
+  reset_world; mkdraft 0.2.5 "$c5"; mkrelease 0.2.5 "" 0; record_tag_annotated 0.2.5 "$c5" beta
+  : >"$pushes"; : >"$calls"
+  run_apply beta 0.2.5 >/dev/null || return 1
+  ! grep -Eq '^release (create|upload|delete)' "$calls" || { cat "$calls"; return 1; }
+  [[ ! -s "$pushes" ]] || { cat "$pushes"; return 1; }
+  grep -q '^release edit v0.2.5 --draft=false' "$calls" && grep -q '^release edit v0.2.5 --notes' "$calls" || { cat "$calls"; return 1; }
+  [[ "$(rel_field 0.2.5 '.isDraft')" == false && "$(label_line 0.2.5)" == "ashiato-labels: beta" ]] || return 1
+
+  echo "== Scenario: 記録のタグが別の commit を指していれば、何も書かずに止まる"
+  reset_world; mkdraft 0.2.5 "$c5"; record_tag_annotated 0.2.5 "$c3" beta
+  : >"$pushes"; : >"$calls"
+  if out=$(run_apply official 0.2.5); then echo "$out"; return 1; fi
+  grep -q '別の commit' <<<"$out" || { echo "$out"; return 1; }
+  no_remote_writes || return 1
+
+  echo "== Scenario: 承認の後の守りの確かめが落ちれば、鍵を使わず何も書かない"
+  reset_world; mkdraft 0.2.5 "$c5"
+  f="$state/api/$(printf '%s' 'repos/o/throwaway/rulesets/2' | tr '/?=&' '____')"
+  jq 'del(.rules[] | select(.type == "creation"))' "$f" >"$f.new" && mv "$f.new" "$f"
+  : >"$pushes"; : >"$calls"
+  if out=$(run_apply official 0.2.5); then echo "$out"; return 1; fi
+  grep -q '守りの確かめ' <<<"$out" || { echo "$out"; return 1; }
+  ! called 'sign-apk.sh' || { cat "$stubs"; return 1; }
+  no_remote_writes || return 1
+
+  echo "== Scenario: 鍵が置き場に無ければ、署名しない APK を公開しない"
+  reset_world; mkdraft 0.2.5 "$c5"
+  : >"$pushes"; : >"$calls"
+  if out=$(LABEL_TEST_KEYSTORE_B64= run_apply beta 0.2.5); then echo "$out"; return 1; fi
+  grep -q '署名' <<<"$out" || { echo "$out"; return 1; }
+  no_remote_writes || return 1
+  [[ -z "$(ls -A "$state/assets" | grep '^v' || true)" ]] || { echo "公開リリースの置き場ができた"; return 1; }
+
+  # ---- 取り下げと、ラベルの行の読み直し（D14・D6）----
+  run_retract() {
+    env -u GITHUB_STEP_SUMMARY -u GITHUB_REPOSITORY PATH="$fake:$PATH" LABEL_FAKE_CALLS="$calls" LABEL_FAKE_STATE="$state" ASHIATO_LABELS_OPEN="${RETRACT_OPEN:-1}" "$ls" --repo o/throwaway retract "$@" 2>&1
+  }
+
+  echo "== Scenario: ラベルの無い公開リリースを下書きへ戻し、記録のタグを残す"
+  reset_world; mkdraft 0.2.5 "$c5"; mkrelease 0.2.5 ""; record_tag 0.2.5 "$c5"
+  : >"$pushes"; : >"$calls"
+  out=$(run_retract 0.2.5) || { echo "$out"; return 1; }
+  grep -q '^release edit v0.2.5 --draft=true' "$calls" || { cat "$calls"; return 1; }
+  ! grep -Eq '^release (delete|create|upload)|^api .*(DELETE|POST)' "$calls" || { cat "$calls"; return 1; }
+  ! grep -Eq '^release edit .*(build-|--notes)' "$calls" || { cat "$calls"; return 1; }
+  [[ ! -s "$pushes" ]] || { cat "$pushes"; return 1; }
+  [[ "$(rel_field 0.2.5 '.isDraft')" == true && -f "$state/rel/build-0.2.5.json" ]] || return 1
+  [[ -n "$(git -C "$bare" tag -l v0.2.5)" && -n "$(git -C "$bare" tag -l build-0.2.5)" ]] || { echo "タグが消えた"; return 1; }
+  # 書いた後にラベルの数の決まりを読み直す（code.md R14）
+  grep -q 'ラベルの数の決まりを確かめた' <<<"$out" || { echo "取り下げの後に読み直さない"; echo "$out"; return 1; }
+
+  # 承認の後にも変数 ASHIATO_LABELS_OPEN を見直す（code.md R14）
+  echo "== Scenario: 承認の後に変数が閉じていれば、取り下げは何も書かない"
+  reset_world; mkdraft 0.2.5 "$c5"; mkrelease 0.2.5 ""; record_tag 0.2.5 "$c5"
+  : >"$pushes"; : >"$calls"
+  if out=$(RETRACT_OPEN=0 run_retract 0.2.5); then echo "$out"; return 1; fi
+  grep -q '開いていない' <<<"$out" || { echo "$out"; return 1; }
+  no_remote_writes || return 1
+  [[ "$(rel_field 0.2.5 '.isDraft')" != true ]] || { echo "変数が閉じているのに下書きへ戻した"; return 1; }
+
+  echo "== Scenario: ラベルの付いた公開リリースは取り下げない"
+  reset_world; mkdraft 0.2.5 "$c5"; mkrelease 0.2.5 official; record_tag 0.2.5 "$c5"
+  : >"$pushes"; : >"$calls"
+  if out=$(run_retract 0.2.5); then echo "$out"; return 1; fi
+  grep -q '先にラベルを別の番号へ動かす' <<<"$out" || { echo "$out"; return 1; }
+  no_remote_writes || return 1
+  ! grep -Eq '^api .*(DELETE|POST|PATCH)' "$calls" || { cat "$calls"; return 1; }
+
+  echo "== Scenario: ベータ版だけを付けた後の読み直しは通る"
+  reset_world; mkpublic 0.2.5 beta
+  out=$(run_plan verify-labels) || { echo "$out"; return 1; }
+
+  echo "== Scenario: 正式版のラベルが 2 つの公開リリースにあれば、読み直しで落ちる"
+  reset_world; mkpublic 0.2.5 official; mkpublic 0.2.6 official
+  if out=$(run_plan verify-labels); then echo "$out"; return 1; fi
+  grep -q 'v0.2.5' <<<"$out" && grep -q 'v0.2.6' <<<"$out" || { echo "$out"; return 1; }
+
+  echo "== Scenario: 正式版を付けた後に正式版のラベルがどこにも無ければ、読み直しで落ちる"
+  reset_world; mkpublic 0.2.5 ""
+  jq '.isPrerelease = false' "$state/rel/v0.2.5.json" >"$state/r.new" && mv "$state/r.new" "$state/rel/v0.2.5.json"
+  if out=$(run_plan verify-labels); then echo "$out"; return 1; fi
+
+  echo "== Scenario: 依存の脆弱性の検査に落ちる番号も、取り下げの判定は通る"
+  reset_world; mkdraft 0.2.5 "$c5" "$(ago '120 days')" 1 0; mkrelease 0.2.5 ""; record_tag 0.2.5 "$c5"
+  : >"$pushes"
+  for s in tools/release/check-artifacts.sh tools/check-released-migrations.sh tools/check-contract-version.sh tools/check-vulns.sh; do
+    out=$(LABEL_FAKE_FAIL="$s" run_plan plan retract official 0.2.5) || { echo "$s が落ちると取り下げの判定が通らない"; echo "$out"; return 1; }
+  done
+  grep -q '取り下げる番号: 0.2.5' <<<"$out" || { echo "$out"; return 1; }
+  [[ ! -s "$stubs" ]] || { echo "取り下げの判定が配布物・凍結・脆弱性の検査を呼んだ"; cat "$stubs"; return 1; }
+  ! grep -q '^release download' "$calls" || { cat "$calls"; return 1; }
+  no_writes || return 1
+
+  echo "== 取り下げの判定は、ラベルを持つ公開リリースと、無い公開リリースを断る"
+  reset_world; mkrelease 0.2.5 official
+  expect_fail '先にラベルを別の番号へ動かす' -- plan retract official 0.2.5 || return 1
+  reset_world
+  expect_fail '公開リリース v0.2.5 が無い' -- plan retract beta 0.2.5 || return 1
+  no_writes || return 1
+  reset_world; mkrelease 0.2.5 ""
+  if out=$(PATH="$fake:$PATH" LABEL_FAKE_CALLS="$calls" LABEL_FAKE_STATE="$state" env -u ASHIATO_LABELS_OPEN -u GITHUB_STEP_SUMMARY "$ls" plan retract official 0.2.5 2>&1); then echo "$out"; return 1; fi
+  grep -q '開いていない' <<<"$out" || { echo "$out"; return 1; }
+
+  echo "== 判定の台本は、止まっても一時ファイルを残さない"
+  [[ -z "$(ls -A "$work/tmp")" ]] || { echo "一時ファイルが残った:"; ls -A "$work/tmp"; return 1; }
+  if [[ -n "$outer_tmp" ]]; then export TMPDIR="$outer_tmp"; else unset TMPDIR; fi
+
+  echo "OK: ラベルの判定・承認の後の段・取り下げ・読み直しを確認した"
+}
+
+if [[ "${1:-}" == --repo ]]; then
+  [[ $# -ge 2 ]] || usage
+  export GH_REPO="$2"; shift 2
+elif [[ -n "${GITHUB_REPOSITORY:-}" ]]; then
+  export GH_REPO="$GITHUB_REPOSITORY"
+fi
+case "${1:-}" in
+  --self-test) self_test ;;
+  apply) [[ $# == 3 ]] || usage; apply "$2" "$3" ;;
+  retract) [[ $# == 2 ]] || usage; retract "$2" ;;
+  verify-labels) [[ $# == 1 ]] || usage; verify_labels ;;
+  plan) [[ $# == 4 ]] || usage; plan "$2" "$3" "$4" ;;
+  *) usage ;;
+esac

@@ -408,8 +408,8 @@ async fn st49_export_existing_columns_are_kept() {
         for c in before {
             assert!(after.contains(c), "{file}: {c} が消えた");
         }
-        // 後の Story が足した列（ST50 の契約の版）は、ここで見る「ST49 が足した列」に数えない
-        const LATER: [&str; 1] = ["contract_version"];
+        // 後の Story が足した列（ST50 の契約の版・ST24 の出さない印）は、ここで見る「ST49 が足した列」に数えない
+        const LATER: [&str; 3] = ["contract_version", "withheld_at", "withheld_by"];
         let added: Vec<&str> = after
             .iter()
             .copied()

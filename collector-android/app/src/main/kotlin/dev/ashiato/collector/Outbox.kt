@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 package dev.ashiato.collector
 
-import java.io.File
 import kotlinx.serialization.KSerializer
+import java.io.File
 
 /**
  * 置き場に書けなかった記録の行き先（ST04 / 深掘り C5 / design D5）。
@@ -28,7 +28,7 @@ interface WriteFailures<T> {
  */
 class Outbox<T : Outboxable>(
     private val store: SegmentStore<T>,
-    /** 積んだ時点の経過（`AgeClock.now`）。90 日の数えの起点（深掘り Q4） */
+    /** 積んだ時点の経過（`AgeClock.now`）。届いていない時間と常駐の通知の日数の起点（CH33 D5（仮）） */
     private val age: () -> Long,
     /** 書けなかった記録を数える口。**記録だけが持つ**（生存信号と破棄の報告は数えない） */
     private val writeFailures: WriteFailures<T>? = null,
@@ -127,6 +127,25 @@ class Outbox<T : Outboxable>(
     fun oldest(logicalSource: String): Stored<T>? =
         store.oldest(logicalSource) ?: unwritten.firstOrNull { it.item.logicalSource == logicalSource }
 
+    /**
+     * 指定したソースの未送信の件数と、[skip] を除いた最も古いものの積んだときの経過（CH35 / D14・D16）。
+     * [skip]（送れない記録の台帳）の記録は件数には数え、最も古いものを探すときは飛ばす。**1 件ずつ読んで溜めない。**
+     */
+    @Synchronized
+    fun unsentOf(logicalSource: String, skip: Set<String> = emptySet()): UnsentSummary {
+        var count = 0
+        var oldest: Long? = null
+        val visit: (Stored<T>) -> Unit = { s ->
+            if (s.item.logicalSource == logicalSource) {
+                count++
+                if (s.item.id !in skip && (oldest == null || s.enqAgeMs < oldest!!)) oldest = s.enqAgeMs
+            }
+        }
+        store.forEachStored(visit)
+        unwritten.forEach(visit)
+        return UnsentSummary(count, oldest)
+    }
+
     /** 未送信が `n` 件より多いか（溜まっている間は続けて送る。design D12）。 */
     @Synchronized
     fun hasMoreThan(n: Int): Boolean =
@@ -154,6 +173,37 @@ class Outbox<T : Outboxable>(
         return DestinationBacklog(count, oldest, newest)
     }
 
+    /** 先頭から 1 件ずつ流し読みする（書き込み済みの区切り → メモリだけの分）。全件をメモリに載せない。 */
+    @Synchronized
+    fun forEachItem(visit: (T) -> Unit) {
+        store.forEachItem(visit)
+        unwritten.forEach { visit(it.item) }
+    }
+
+    /**
+     * [forEachItem] と同じ流し読みで、**全部を読み切れたか**を返す（読めない区切りがあれば偽。CH33 review/code.md R3）。
+     * 読む間は錠を持つ（[presentOf] と同じ代償）ので、呼び手は回数を絞る。
+     */
+    @Synchronized
+    fun forEachItemComplete(visit: (T) -> Unit): Boolean {
+        val complete = store.forEachItemComplete(visit)
+        unwritten.forEach { visit(it.item) }
+        return complete
+    }
+
+    /**
+     * `ids` のうち、まだ未送信にあるもの。読み切れなかったら null（CH34 / 送れない記録の台帳の見直し。review/code.md R14）。
+     * **全区切りを読む**ので送信の経路では使わない（起動の時点に 1 度だけ、主糸の外で）。
+     * 読む間は錠を持つので、未送信が大きいとその間 [add] が待たされる（[span] と同じ型。review/code.md R19）。
+     * 台帳が空なら呼ばれない（[TooLargeLedger.releaseMissing]）ので、待たされるのは 413 で送れない行を覚えている起動だけ。
+     * 錠を外して読むと、読む間の [remove] と区切りの片付けで行を「無い」と取り違えるので、この代償を受け入れる。
+     */
+    @Synchronized
+    fun presentOf(ids: Set<String>): Set<String>? {
+        if (ids.isEmpty()) return emptySet()
+        return store.presentOf(ids)?.let { found -> found + unwritten.map { it.item.id }.filter { it in ids } }
+    }
+
     /** いま溜まっているもの全部。**試験と診断のため** —— 送信は `head` を使う。 */
     @Synchronized
     fun snapshot(): List<T> = store.readAll() + unwritten.map { it.item }
@@ -178,18 +228,7 @@ class Outbox<T : Outboxable>(
         return store.remove(gone - sentFromMemory.mapTo(HashSet()) { it.item.id })
     }
 
-    /**
-     * 先頭から `shouldDrop` が真の間取り除く（90 日。design D2）。
-     * **`commit` が証拠を書けたときだけ消す**。印を書けなければ `rollback`（`SegmentStore.dropHead`）。
-     */
-    @Synchronized
-    fun dropHead(
-        shouldDrop: (Stored<T>) -> Boolean,
-        commit: (List<Stored<T>>) -> Boolean,
-        rollback: (List<Stored<T>>) -> Unit,
-    ): Int = store.dropHead(shouldDrop, commit, rollback)
-
-    /** 置き場のバイトが `maxBytes` 以下になるまで先頭から取り除く（2 GB。design D3）。証拠の書き方は `dropHead` と同じ。 */
+    /** 置き場のバイトが `maxBytes` 以下になるまで先頭から取り除く（空きが足りないとき。CH33 D3（仮））。証拠を書けたときだけ消す。 */
     @Synchronized
     fun dropUntilBytes(
         maxBytes: Long,
@@ -197,9 +236,13 @@ class Outbox<T : Outboxable>(
         rollback: (List<Stored<T>>) -> Unit,
     ): Int = store.dropUntilBytes(maxBytes, commit, rollback)
 
-    /** 置き場のバイト（2 GB の勘定）。 */
+    /** 置き場の取り除かれていない行のバイト（空きが足りないときに捨てる量の勘定。CH33 D3（仮））。 */
     @Synchronized
     fun bytes(): Long = store.liveBytes()
+
+    /** 取り除いたが、区切りがまだ消えていないので空きに戻っていないバイト（CH33 / D3（仮）。review/code.md R9）。 */
+    @Synchronized
+    fun pendingFreeBytes(): Long = store.pendingFreeBytes()
 
     companion object {
         /** 書けなかった記録をメモリに持つ上限（位置で約 1 週間ぶん）。超えた分は `lost` で報告する */
@@ -226,6 +269,9 @@ class Outbox<T : Outboxable>(
         }
     }
 }
+
+/** 1 ソースの未送信の件数と、台帳の記録を除いた最も古いものの積んだときの経過（無ければ null。CH35 / D16）。 */
+data class UnsentSummary(val count: Int, val oldestEnqAgeMs: Long?)
 
 /** JVM の時計（試験と、端末の時計を使わない組み立てのため）。起動回数は持たない。 */
 object JvmDeviceClock : DeviceClock {

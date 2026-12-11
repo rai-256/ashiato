@@ -151,6 +151,8 @@ OpenSpec の capability は `openspec/specs/<名前>/spec.md` に残り続ける
 > - 経緯は `docs/audit/2026-10-09-satellite-foundation.md` と `docs/audit/2026-10-11-consistency.md`
 > - ★ 2026-11-27 ST42 の上流（`openspec/changes/st42-satellite-api-contract/proposal.md`）: `data-sensitivity` に ST42 を足した（衛星向けの契約の口を、API の合言葉と画面のログインで通る口の範囲から外す。前倒しではない）。
 >   `record-envelope` の ST42 は FR-103 の「記録の封筒の形」の割り当てで、封筒は衛星が書く口を作る ST39 が衛星向けの契約の同じ版に追加として載せる（ST42 は delta を置かない。`docs/handoff/ST39.md`）
+> - ★ 2026-12-05 ST45 の上流（`openspec/changes/st45-satellite-read-gate/proposal.md`）: FR-103 の記録の形のうち**読む側**（衛星が記録を読むエンドポイントが返す記録のフィールド・型・時刻の書き方）は、ST45 が衛星向けの契約の版 1（`1.2`）に先に載せて凍らせる。
+>   書く側の記録の形は今どおり ST39 が持ち、読む側の形と揃える（`docs/handoff/ST39.md`）。capability の表は変えない
 > - ★ 2026-12-02 ST24 の上流（`openspec/changes/st24-withhold-from-satellites/proposal.md`）: 上の「ST24 は 7 つの capability を MODIFIED する」は、4 段階の感度を印へ読み替える前提の見込みだった。
 >   ST24 は 4 段階の列と既定の値をそのまま残し（深掘り C1）、印を新しい列に持つので、`derived-records` と `desktop-collection` には delta を置かない（4 段階の値を固定した Scenario は今も正しい）。
 >   delta を置くのは `data-sensitivity`（ADDED）・`browsing-views`（ADDED。1 日の画面の印の操作。前倒しではない）・`data-durability`（ADDED）・`record-envelope` / `subjective-log` / `personal-entities`（錠と束ねた形の MODIFIED）。
@@ -343,7 +345,8 @@ OpenSpec の capability は `openspec/specs/<名前>/spec.md` に残り続ける
 ## どの Story にも拾われていない要件
 
 **NFR-8（開発費 月 2,000 円以内）と NFR-11（開発に充てられる時間 週 15 時間）の 2 件。**
-これは実装する対象ではなく**プロジェクトの制約**なので、意図的にどの Story にも割り当てていない（下の「Story の対象外」で外している）。
+これは実装する対象ではなく**プロジェクトの制約・目安**なので、意図的にどの Story にも割り当てていない（下の「Story の対象外」で外している）。
+それぞれの重さ（どちらも目安。NFR-8 は AI の定額の利用料を数えない）は `docs/requirements.md` の冒頭の「数字の区分」（2026-12-09）。
 2026-10-11 の改訂で足した要件（FR-86〜FR-102 / NFR-24 / PERM-11〜PERM-15）は ST24 / ST27 / ST29 / ST37〜ST46 が拾った。
 2026-10-25 の改訂で足した要件（FR-104〜FR-130 / NFR-25 / NFR-26）は ST48〜ST58 が拾った。
 2026-11-21 の改訂（依頼 #352）で足した要件（FR-134〜FR-137）と、書き換えた FR-104・105・107・112・113・124・127・130・NFR-25 は ST61〜ST64 が拾った（ST50・52・53・57 は archive 済みで作り直さない）。
@@ -581,3 +584,14 @@ OpenSpec の capability は `openspec/specs/<名前>/spec.md` に残り続ける
 > - `data-sensitivity` に ST31 を足した。「本システムは記録の写しを拠点外に置かない」を書き換え、暗号化したバックアップの送り手だけを許す（前倒しではない）
 > - `distribution` に ST31 を足した。保管先と鍵の設定・restic の同梱・拠点内の暗号化の切り替えはインストーラと配布物の振る舞いで、正本は `distribution` にある（前倒しではない。`docs/audit/2026-11-30-st31-fr69-consistency.md` の C11）
 > - 予定のパスを足した。`crates/installer/**`・`tools/release/**` に触るので高リスクになる
+
+> **訂正（2026-12-04、ST45 の深掘り第 1 回の答え。整合の確認 `docs/audit/2026-12-04-st45-consistency.md` の C3）**
+>
+> **要件の側でも、satisfies に無い条項を ST45 が満たす**（ST45 の深掘りが要件に ★ を足したもの）。本体の Story は変えない:
+>
+> | 要件 | 本体の Story | ST45 が満たす条項 |
+> |---|---|---|
+> | FR-50（削除） | ST22 | 衛星と AI への読み出しで、消した滞在の時間に入る記録から座標をソースを問わず抜く（撮影位置と文字の欄の座標。時間は幅で読む）（★ 2026-12-04。Q1） |
+> | FR-88（種類） | ST38 | 位置を承認していない衛星には、PC の閲覧とウィンドウの文字の欄・主観のひとことの座標も欄ごと抜く（★ 2026-12-04。Q4） |
+>
+> ST45 の完了の判定に欄の抜き取りを 1 行足し、judged を 2026-12-04 にした。

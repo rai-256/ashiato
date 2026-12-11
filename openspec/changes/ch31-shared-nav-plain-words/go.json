@@ -1,0 +1,1818 @@
+{
+ "format": 2,
+ "purpose": "どの画面からも同じ位置にある 4 つの行き先（今日・稼働状況・マスタ管理・設定）で移れるようになり、気分を書く画面からもその日の一覧へ戻れる。画面に出ていたコマンド名・内部の名前・生の数値が、利用者の言葉に置き換わる。ログイン画面は中央に出る。",
+ "model": {
+  "kind": "diagram",
+  "caption": "画面の上から順に",
+  "text": "ログアウトの行・更新と承認待ちの帯（今のまま）\n  ↓\n今日 ／ 稼働状況 ／ マスタ管理 ／ 設定   ← PC の幅はここ（携帯の幅は画面の下に固定）\n  ↓\n（気分を書く画面だけ）← M 月 D 日の一覧へ戻る\n  ↓\n見出し → 本体（作り手の言葉を出さない）"
+ },
+ "before_after": [
+  {
+   "area": "行き先",
+   "before": "画面ごとに数も位置も違う。1 日の画面に設定が無く、気分を書く画面には行き先が無い",
+   "after": "どの画面も同じ 4 つ。携帯の幅では画面の下に固定、PC の幅では帯の下・見出しの上。今いる画面は太字と下線"
+  },
+  {
+   "area": "気分を書く画面",
+   "before": "戻るリンクが無い。前後の日へ移ると書きかけが黙って消える",
+   "after": "「← 12 月 4 日の一覧へ戻る」がある。書きかけがあると移る前に確かめる"
+  },
+  {
+   "area": "稼働状況の達成の表",
+   "before": "見出し「分母」「線」、線は 90.25 のような小数",
+   "after": "「動いていた日／対象の日／必要な日（95 %）」、必要な日は 91 のような整数"
+  },
+  {
+   "area": "失敗の文",
+   "before": "文の中に（status_500）",
+   "after": "文だけ。エラーの名前は「詳しく」を開くと出る"
+  },
+  {
+   "area": "ログイン画面",
+   "before": "左上に寄る",
+   "after": "縦横の中央・上に「あしあと。」"
+  }
+ ],
+ "highlights": [
+  "feel.3",
+  "words.4",
+  "cov.3",
+  "nav.4"
+ ],
+ "features": [
+  {
+   "id": "nav",
+   "title": "共通の行き先の並び",
+   "summary": "どの画面も同じ 4 つの行き先が並ぶ（携帯の幅は画面の下に固定、PC の幅は帯の下・見出しの上）",
+   "tldr": "どの画面にも「今日／稼働状況／マスタ管理／設定」が同じ位置・同じ順で並ぶ。",
+   "gist": [
+    "今いる画面は太字と下線で示し、押せないようにする。",
+    "各画面が自前に持っていた行き先のリンクは外し、並びに一本化する。"
+   ],
+   "picture": {
+    "svg": "<svg viewBox=\"0 0 560 120\" role=\"img\" aria-label=\"今いる画面はリンクにせず太字と下線で示し、ほかの 3 つはリンクになる\"><g font-size=\"12\" fill=\"var(--ink)\"><rect x=\"0\" y=\"10\" width=\"130\" height=\"40\" rx=\"6\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"65.0\" y=\"28.0\" text-anchor=\"middle\">今日</text><text x=\"65.0\" y=\"42.0\" text-anchor=\"middle\" font-size=\"10\" fill=\"var(--ink-2)\">リンク</text><rect x=\"143\" y=\"10\" width=\"130\" height=\"40\" rx=\"6\" fill=\"var(--pick-soft)\" stroke=\"var(--pick)\"/><text x=\"208.0\" y=\"28.0\" text-anchor=\"middle\">稼働状況</text><text x=\"208.0\" y=\"42.0\" text-anchor=\"middle\" font-size=\"10\" fill=\"var(--ink-2)\">今いる画面（押せない）</text><rect x=\"286\" y=\"10\" width=\"130\" height=\"40\" rx=\"6\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"351.0\" y=\"28.0\" text-anchor=\"middle\">マスタ管理</text><text x=\"351.0\" y=\"42.0\" text-anchor=\"middle\" font-size=\"10\" fill=\"var(--ink-2)\">リンク</text><rect x=\"429\" y=\"10\" width=\"130\" height=\"40\" rx=\"6\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"494.0\" y=\"28.0\" text-anchor=\"middle\">設定</text><text x=\"494.0\" y=\"42.0\" text-anchor=\"middle\" font-size=\"10\" fill=\"var(--ink-2)\">リンク</text><text x=\"0\" y=\"80\" font-size=\"12\">過去の日・暦に無い日付・気分を書く画面では 4 つともリンク。</text><text x=\"0\" y=\"100\" font-size=\"12\">場所のタブは「マスタ管理」、衛星の節は「設定」を今いる画面にする。</text></g></svg>",
+    "caption": "稼働状況を開いているときの並び"
+   },
+   "points": [
+    {
+     "id": "nav.1",
+     "kind": "normal",
+     "text": "ログインした後のどの画面にも 4 つの行き先を 1 行で並べる。携帯の幅（768 px 未満）では画面の下に固定（スクロールしても動かず、中身は隠さない）、PC の幅ではログアウトの行と帯の下・見出しの上",
+     "proto": "day-today",
+     "refs": {
+      "requirements": [
+       "どの画面も、同じ位置に共通の行き先の並びを持つ"
+      ],
+      "scenarios": [
+       "どの画面にも同じ 4 つの行き先が同じ順で並ぶ",
+       "PC の幅では、並びは帯の下・見出しの上の同じ位置にある",
+       "携帯の幅では、並びは画面の下に固定され、スクロールしても動かない",
+       "並びの位置は幅 768 px を境に切り替わる",
+       "携帯の幅で、下の並びは中身を隠さない",
+       "Tab の順は、どの幅でも帯・並び・本文"
+      ],
+      "decisions": [
+       "Q1",
+       "D15"
+      ]
+     }
+    },
+    {
+     "id": "nav.2",
+     "kind": "normal",
+     "text": "今いる画面は太字と下線で示し、リンクにしない（読み上げでも今いる画面と分かる）",
+     "proto": "coverage",
+     "refs": {
+      "requirements": [
+       "今いる画面は、並びの中で太字と下線で示し、リンクにしない"
+      ],
+      "scenarios": [
+       "今いる画面はリンクでなく、太字と下線で出る"
+      ],
+      "decisions": [
+       "Q1"
+      ]
+     }
+    },
+    {
+     "id": "nav.3",
+     "kind": "exception",
+     "tags": [
+      "直感注意"
+     ],
+     "text": "「今日」が今いる画面になるのは今日の 1 日の画面だけ。過去の日を見ているときは「今日」がリンクで、押すと今日へ戻る。暦に無い日付と気分を書く画面では 4 つともリンク",
+     "proto": "day-past",
+     "refs": {
+      "requirements": [
+       "今いる画面は、並びの中で太字と下線で示し、リンクにしない",
+       "ルートは今日の 1 日の画面で、日を移れる"
+      ],
+      "scenarios": [
+       "過去の日を見ているときは「今日」で今日へ戻れる",
+       "暦に無い日付と気分を書く画面では 4 つともリンク"
+      ],
+      "decisions": [
+       "Q1",
+       "D4"
+      ]
+     }
+    },
+    {
+     "id": "nav.4",
+     "kind": "caution",
+     "tags": [
+      "直感注意"
+     ],
+     "text": "各画面の自前の行き先（1 日の画面の上の 2 つ、稼働状況の見出しの行の 3 つなど）と、暦に無い日付の画面の「今日の一覧へ」は外れる。前の日・次の日・暦・帯のリンク・気分を書く画面への入口は残る",
+     "proto": "day-invalid",
+     "refs": {
+      "requirements": [
+       "どの画面も、同じ位置に共通の行き先の並びを持つ",
+       "ルートは今日の 1 日の画面で、日を移れる"
+      ],
+      "scenarios": [
+       "1 日の画面から設定へ移れる",
+       "稼働状況から 1 日の画面へ移れる"
+      ],
+      "decisions": [
+       "Q1"
+      ]
+     }
+    },
+    {
+     "id": "nav.5",
+     "kind": "caution",
+     "text": "並びは 1 行・高さ 48 px 以下。PC の幅の上の行はリンク 24 px 以上、携帯の幅の下の並びはリンクの高さ 44 px で、余白と境界線を合わせて 4 px 以下に詰める。幅 360 px で横にスクロールしない",
+     "proto": "coverage",
+     "refs": {
+      "requirements": [
+       "どの画面も、同じ位置に共通の行き先の並びを持つ"
+      ],
+      "scenarios": [
+       "共通の行き先の並びの行は 48 px を超えない",
+       "並びのリンクは 24 px を下回らず、横に揺れない"
+      ],
+      "decisions": [
+       "D2"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "feel",
+   "title": "気分を書く画面から戻る・離れる前の確かめ",
+   "summary": "書いている日の一覧へ戻るリンクと、書きかけを黙って消さない確かめ",
+   "tldr": "気分を書く画面に「← 12 月 4 日の一覧へ戻る」が付き、書きかけがあれば移る前に確かめる。",
+   "gist": [
+    "確かめは画面の中で離れる操作だけ。ブラウザの戻るでは確かめず、今までどおり消える。",
+    "タブを閉じる・読み込み直すときはブラウザが確かめる。"
+   ],
+   "words": [
+    {
+     "term": "送っていない入力",
+     "def": "送れていないひとこと・送り直しを待つ値・送っている途中の値"
+    }
+   ],
+   "picture": {
+    "svg": "<svg viewBox=\"0 0 560 170\" role=\"img\" aria-label=\"送っていない入力があるときだけ、画面の中で離れる操作の前に確かめを出し、ブラウザの戻るでは出さない\"><g font-size=\"12\" fill=\"var(--ink)\"><rect x=\"0\" y=\"10\" width=\"150\" height=\"40\" rx=\"6\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"75.0\" y=\"28.0\" text-anchor=\"middle\">行き先・戻る・前後の日</text><text x=\"75.0\" y=\"42.0\" text-anchor=\"middle\" font-size=\"10\" fill=\"var(--ink-2)\">ログアウト・帯のリンク</text><rect x=\"205\" y=\"10\" width=\"150\" height=\"40\" rx=\"6\" fill=\"var(--warn-bg)\" stroke=\"var(--warn)\"/><text x=\"280.0\" y=\"34.0\" text-anchor=\"middle\">送っていない入力？</text><rect x=\"410\" y=\"0\" width=\"150\" height=\"30\" rx=\"6\" fill=\"var(--pick-soft)\" stroke=\"var(--pick)\"/><text x=\"485.0\" y=\"19.0\" text-anchor=\"middle\">確かめを出す</text><rect x=\"410\" y=\"40\" width=\"150\" height=\"30\" rx=\"6\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"485.0\" y=\"59.0\" text-anchor=\"middle\">すぐ移る</text></g><g stroke=\"var(--pick)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aa)\"><path d=\"M152 30 L201 30\"/></g><g font-size=\"12\" fill=\"var(--ink)\"></g><g stroke=\"var(--pick)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aa)\"><path d=\"M357 25 L406 15\"/></g><g font-size=\"12\" fill=\"var(--ink)\"></g><g stroke=\"var(--ink-3)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#as)\"><path d=\"M357 35 L406 55\"/></g><g font-size=\"12\" fill=\"var(--ink)\"><rect x=\"0\" y=\"100\" width=\"150\" height=\"40\" rx=\"6\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"75.0\" y=\"124.0\" text-anchor=\"middle\">ブラウザの戻る</text><rect x=\"410\" y=\"100\" width=\"150\" height=\"40\" rx=\"6\" fill=\"var(--warn-bg)\" stroke=\"var(--warn)\"/><text x=\"485.0\" y=\"124.0\" text-anchor=\"middle\">確かめずに移る（消える）</text></g><g stroke=\"var(--warn)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aw)\"><path d=\"M152 120 L406 120\"/></g><g font-size=\"12\" fill=\"var(--ink)\"><text x=\"205\" y=\"160\" font-size=\"11\" fill=\"var(--ink-2)\">タブを閉じる・読み込み直すときは、ブラウザが確かめる</text></g></svg>",
+    "caption": "離れる操作ごとの確かめ"
+   },
+   "points": [
+    {
+     "id": "feel.1",
+     "kind": "normal",
+     "text": "共通の並びに加えて、見出しの上に「← 12 月 4 日の一覧へ戻る」を置き、書いている日の 1 日の画面へ移れる。日付なしで開いたときは今日の一覧へ",
+     "proto": "feel",
+     "refs": {
+      "requirements": [
+       "主観入力の画面から、書いている日の 1 日の画面へ戻れる"
+      ],
+      "scenarios": [
+       "気分を書く画面から、その日の 1 日の画面へ戻れる",
+       "日付を含まないアドレスで開いたときは、今日の 1 日の画面へ戻る"
+      ],
+      "decisions": [
+       "Q1"
+      ]
+     }
+    },
+    {
+     "id": "feel.2",
+     "kind": "normal",
+     "text": "送っていない入力があるとき、並び・戻る・前後の日・暦の日・帯のリンク・ログアウトを押すと、何が送れていないかを添えて「捨てて移る／このまま残る」を聞く。無ければすぐ移る",
+     "proto": "feel-draft",
+     "refs": {
+      "requirements": [
+       "主観入力の画面を離れる前に、送っていない入力を確かめる"
+      ],
+      "scenarios": [
+       "快–不快を押す前に書いたひとことがあると、移る前に確かめる",
+       "送り直しを待つ記録があると、移る前に確かめる",
+       "送っていない入力が無ければ、すぐ移る"
+      ],
+      "decisions": [
+       "Q6",
+       "D5"
+      ]
+     }
+    },
+    {
+     "id": "feel.3",
+     "kind": "caution",
+     "tags": [
+      "変更困難",
+      "直感注意"
+     ],
+     "text": "ブラウザの戻るでは確かめず、書きかけは今までどおり消える（画面の行き先は # で切り替えるので、戻るは移った後にしか分からない）",
+     "proto": "feel-unload",
+     "examples": [
+      {
+       "wrong": "どんな離れ方でも確かめが出る",
+       "right": "画面の中の操作とタブを閉じるときだけ確かめる。ブラウザの戻るでは消える"
+      }
+     ],
+     "refs": {
+      "requirements": [
+       "主観入力の画面を離れる前に、送っていない入力を確かめる"
+      ],
+      "scenarios": [
+       "送っていない入力があると、タブを閉じる前にブラウザが確かめる"
+      ],
+      "decisions": [
+       "Q6"
+      ]
+     }
+    },
+    {
+     "id": "feel.4",
+     "kind": "exception",
+     "text": "送っている途中の値は確かめを出している間に届けば確かめを閉じて移る。携帯で行き先を押した瞬間にひとことが送られ始めても、黙っては消えない",
+     "proto": "feel-sending",
+     "refs": {
+      "requirements": [
+       "主観入力の画面を離れる前に、送っていない入力を確かめる"
+      ],
+      "scenarios": [
+       "送っている途中の記録が届けば、確かめを閉じて移る"
+      ],
+      "decisions": [
+       "D5"
+      ]
+     }
+    },
+    {
+     "id": "feel.5",
+     "kind": "caution",
+     "text": "「このまま残る」と Escape では何も消えない。確かめを出したら「このまま残る」にフォーカスを移す。「捨てて移る」は 44 px 以上",
+     "proto": "feel-draft",
+     "refs": {
+      "requirements": [
+       "主観入力の画面を離れる前に、送っていない入力を確かめる"
+      ],
+      "scenarios": [
+       "「このまま残る」と Escape では移らず、何も消えない",
+       "確かめの操作の大きさとフォーカス"
+      ],
+      "decisions": [
+       "D5"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "words",
+   "title": "作り手の言葉を除く",
+   "summary": "コマンド名・内部の名前・エラー名を、利用者の言葉か開いたときだけに",
+   "tldr": "画面の文からコマンド名・内部の名前・エラーの名前・決めた語を除き、全画面を試験で守る。",
+   "gist": [
+    "手順やエラーの名前は「どうすれば？」「詳しく」を開いたときだけ出す。",
+    "本人の記録の中身と衛星の節は、この規則の外。"
+   ],
+   "picture": {
+    "svg": "<svg viewBox=\"0 0 560 150\" role=\"img\" aria-label=\"作り手の言葉は利用者の言葉に置き換えるか、詳しく・どうすれば？を開いたときだけ出す\"><g font-size=\"12\" fill=\"var(--ink)\"><rect x=\"0\" y=\"0\" width=\"250\" height=\"30\" rx=\"6\" fill=\"var(--warn-bg)\" stroke=\"var(--warn)\"/><text x=\"125.0\" y=\"19.0\" text-anchor=\"middle\">tools/archive-shape.sh で形を見て…</text><rect x=\"310\" y=\"0\" width=\"250\" height=\"30\" rx=\"6\" fill=\"var(--pick-soft)\" stroke=\"var(--pick)\"/><text x=\"435.0\" y=\"19.0\" text-anchor=\"middle\">形の確認を待っている書庫が 2 冊（どうすれば？）</text></g><g stroke=\"var(--pick)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aa)\"><path d=\"M252 15 L306 15\"/></g><g font-size=\"12\" fill=\"var(--ink)\"><rect x=\"0\" y=\"40\" width=\"250\" height=\"30\" rx=\"6\" fill=\"var(--warn-bg)\" stroke=\"var(--warn)\"/><text x=\"125.0\" y=\"59.0\" text-anchor=\"middle\">…（status_500）</text><rect x=\"310\" y=\"40\" width=\"250\" height=\"30\" rx=\"6\" fill=\"var(--pick-soft)\" stroke=\"var(--pick)\"/><text x=\"435.0\" y=\"59.0\" text-anchor=\"middle\">失敗の文だけ（詳しくを開くと名前）</text></g><g stroke=\"var(--pick)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aa)\"><path d=\"M252 55 L306 55\"/></g><g font-size=\"12\" fill=\"var(--ink)\"><rect x=\"0\" y=\"80\" width=\"250\" height=\"30\" rx=\"6\" fill=\"var(--warn-bg)\" stroke=\"var(--warn)\"/><text x=\"125.0\" y=\"99.0\" text-anchor=\"middle\">c01-photo を引き継ぎ</text><rect x=\"310\" y=\"80\" width=\"250\" height=\"30\" rx=\"6\" fill=\"var(--pick-soft)\" stroke=\"var(--pick)\"/><text x=\"435.0\" y=\"99.0\" text-anchor=\"middle\">端末に保存された写真 を引き継ぎ</text></g><g stroke=\"var(--pick)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aa)\"><path d=\"M252 95 L306 95\"/></g><g font-size=\"12\" fill=\"var(--ink)\"><rect x=\"0\" y=\"120\" width=\"250\" height=\"30\" rx=\"6\" fill=\"var(--warn-bg)\" stroke=\"var(--warn)\"/><text x=\"125.0\" y=\"139.0\" text-anchor=\"middle\">この一覧は 半径 100 m / 10 分 で作った</text><rect x=\"310\" y=\"120\" width=\"250\" height=\"30\" rx=\"6\" fill=\"var(--pick-soft)\" stroke=\"var(--pick)\"/><text x=\"435.0\" y=\"139.0\" text-anchor=\"middle\">滞在は、半径 100 m の中に 10 分以上…</text></g><g stroke=\"var(--pick)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aa)\"><path d=\"M252 135 L306 135\"/></g><g font-size=\"12\" fill=\"var(--ink)\"></g></svg>",
+    "caption": "置き換えの例"
+   },
+   "points": [
+    {
+     "id": "words.1",
+     "kind": "normal",
+     "text": "失敗の文から括弧の中のエラーの名前を外し、何ができなかったか・何は失われていないかだけを出す。名前は「詳しく」を開くと出る",
+     "proto": "load-failed",
+     "refs": {
+      "requirements": [
+       "画面に作り手の言葉を出さない"
+      ],
+      "scenarios": [
+       "読み出しに失敗しても、エラーの名前は開くまで出ない",
+       "操作に失敗しても、エラーの名前は開くまで出ない"
+      ],
+      "decisions": [
+       "Q4",
+       "D8"
+      ]
+     }
+    },
+    {
+     "id": "words.2",
+     "kind": "normal",
+     "text": "形の確認を待つ書庫は「形の確認を待っている書庫が 2 冊あります」とだけ出し、直し方（道具の名前を含む）は「どうすれば？」を押したときに箱のすぐ下に出す",
+     "proto": "coverage-archive",
+     "refs": {
+      "requirements": [
+       "形の確認を待つ書庫の直し方は、押したときだけ箱の下に出る"
+      ],
+      "scenarios": [
+       "形の確認を待つ知らせにコマンドの名前が出ない",
+       "「どうすれば？」を押すと直し方が箱の下に出る",
+       "直し方を開いても、読めなかった書庫の知らせは省かれない"
+      ],
+      "decisions": [
+       "Q4",
+       "D9"
+      ]
+     }
+    },
+    {
+     "id": "words.3",
+     "kind": "normal",
+     "text": "引き継いだソースの添え書きは表示名（「端末に保存された写真 を引き継ぎ」）。分からなければ「前のソース」。1 日の画面の基準は「滞在は、半径 100 m の中に 10 分以上とどまった時間です」",
+     "proto": "coverage",
+     "refs": {
+      "requirements": [
+       "画面に作り手の言葉を出さない",
+       "一覧は作り直した基準を出す"
+      ],
+      "scenarios": [
+       "引き継いだソースは表示名で出る",
+       "引き継いだ元の表示名が分からなければ「前のソース」",
+       "基準を変えて作り直すと一覧の基準の表示が変わる",
+       "基準の違う滞在が混ざると行に基準が添えられる"
+      ],
+      "decisions": [
+       "Q2",
+       "Q4",
+       "D10"
+      ]
+     }
+    },
+    {
+     "id": "words.4",
+     "kind": "caution",
+     "tags": [
+      "直感注意"
+     ],
+     "text": "名指しの箇所だけでなく、全画面の見える文字を本物のブラウザの試験で調べる。コマンドのパス・c01- の形の名前・英小文字を _ でつないだ語・小数 2 桁・「分母」「登録簿」が出たら落ちる。後から足す画面にも効く",
+     "refs": {
+      "requirements": [
+       "画面に作り手の言葉を出さない"
+      ],
+      "scenarios": [
+       "どの画面の見える文字にも作り手の言葉が出ない"
+      ],
+      "decisions": [
+       "Q5"
+      ]
+     }
+    },
+    {
+     "id": "words.5",
+     "kind": "exception",
+     "tags": [
+      "Privacy"
+     ],
+     "text": "規則の外: 本人の記録の中身・本人が入れた値・取り込んだファイルの名前、設定の衛星の節（識別子と承認の欄。ST45 が触る）、場所の候補の座標",
+     "refs": {
+      "requirements": [
+       "画面に作り手の言葉を出さない"
+      ],
+      "decisions": [
+       "Q4",
+       "Q5"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "cov",
+   "title": "稼働状況の達成の表とひとスクロール",
+   "summary": "達成の表を利用者の言葉と整数に。ひとスクロールの勘定は前と同じ位置で数える",
+   "tldr": "達成の表を「動いていた日／対象の日／必要な日（95 %）」と整数にする。合否の判定は変えない。",
+   "gist": [
+    "必要な日はサーバの線の値を切り上げるだけなので、表示と合否は食い違わない。",
+    "ひとスクロールの勘定は前と同じ位置で数える。携帯の幅では並びは下に固定されて中身を押し下げず、並びが覆う下 48 px までは予算から差し引かない。"
+   ],
+   "picture": {
+    "svg": "<svg viewBox=\"0 0 560 110\" role=\"img\" aria-label=\"達成の表の見出しを利用者の言葉にし、必要な日は切り上げた整数で出す\"><g font-size=\"12\" fill=\"var(--ink)\"><rect x=\"0\" y=\"0\" width=\"250\" height=\"46\" rx=\"6\" fill=\"var(--warn-bg)\" stroke=\"var(--warn)\"/><text x=\"125.0\" y=\"21.0\" text-anchor=\"middle\">ソース｜達成日数｜分母｜線</text><text x=\"125.0\" y=\"35.0\" text-anchor=\"middle\" font-size=\"10\" fill=\"var(--ink-2)\">線 = 90.25</text><rect x=\"310\" y=\"0\" width=\"250\" height=\"46\" rx=\"6\" fill=\"var(--pick-soft)\" stroke=\"var(--pick)\"/><text x=\"435.0\" y=\"21.0\" text-anchor=\"middle\">ソース｜動いていた日｜対象の日｜必要な日（95 %）</text><text x=\"435.0\" y=\"35.0\" text-anchor=\"middle\" font-size=\"10\" fill=\"var(--ink-2)\">必要な日 = 91</text></g><g stroke=\"var(--pick)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aa)\"><path d=\"M252 23 L306 23\"/></g><g font-size=\"12\" fill=\"var(--ink)\"><text x=\"0\" y=\"75\" font-size=\"12\">必要な日はサーバの線の値を切り上げるだけ。合否の判定（サーバ）は変えない。</text><text x=\"0\" y=\"95\" font-size=\"12\">対象の日が 0 なら「—」、収集を始めていなければ「未開始」。</text></g></svg>",
+    "caption": "達成の表の前と後"
+   },
+   "points": [
+    {
+     "id": "cov.1",
+     "kind": "normal",
+     "text": "見出しは「ソース」「動いていた日」「対象の日」「必要な日（95 %）」。必要な日は切り上げた整数（95 日のソースで 91）",
+     "proto": "coverage",
+     "refs": {
+      "requirements": [
+       "稼働状況は 1 年を週に畳んだ格子で見える"
+      ],
+      "scenarios": [
+       "5 本の達成日数と合否が出る",
+       "必要な日は線を切り上げた整数で出る"
+      ],
+      "decisions": [
+       "Q3"
+      ]
+     }
+    },
+    {
+     "id": "cov.2",
+     "kind": "exception",
+     "text": "収集を始めていないソースは「未開始」、対象の日が 0 のソースは「—」（0.00 は出さない）",
+     "refs": {
+      "requirements": [
+       "稼働状況は 1 年を週に畳んだ格子で見える"
+      ],
+      "scenarios": [
+       "対象の日が 0 のソースの必要な日は「—」"
+      ],
+      "decisions": [
+       "Q3"
+      ]
+     }
+    },
+    {
+     "id": "cov.3",
+     "kind": "caution",
+     "tags": [
+      "直感注意"
+     ],
+     "text": "ひとスクロールの予算（640 / 800 / 1,280 px）は変えない。基準の 360 px の画面では並びは下に固定されて中身を押し下げないので、位置は前と同じに数え、並びが画面の下 48 px までを覆うぶんは予算から差し引かない",
+     "examples": [
+      {
+       "wrong": "並びを足しても、開いた直後に見える範囲は変わらない",
+       "right": "格子の位置は変わらないが、携帯の幅では画面の下 48 px までを並びが覆うので、見える範囲はそのぶん狭くなる（IMP-01）"
+      }
+     ],
+     "refs": {
+      "requirements": [
+       "稼働状況は 1 年を週に畳んだ格子で見える"
+      ],
+      "scenarios": [
+       "開いた直後に 2 ソース以上の直近 1 か月が同時に見える",
+       "ひとスクロールで 5 ソースすべてが見える"
+      ],
+      "decisions": [
+       "Q1",
+       "D2",
+       "D15"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "login",
+   "title": "ログイン画面",
+   "summary": "ログインの枠を縦横の中央に置き、見出しを足す",
+   "tldr": "ログイン画面を縦横の中央に置き、上に「あしあと。」の見出しを出す（#43 を閉じる）。",
+   "gist": [
+    "幅は最大 360 px。入力欄とボタンの高さ 44 px と色は今のまま。",
+    "ログイン画面には行き先の並びを置かない。"
+   ],
+   "picture": {
+    "svg": "<svg viewBox=\"0 0 560 140\" role=\"img\" aria-label=\"ログインの枠を画面の縦横の中央に置き、上に見出しを足す\"><g font-size=\"12\" fill=\"var(--ink)\"><rect x=\"0\" y=\"0\" width=\"250\" height=\"140\" rx=\"8\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><rect x=\"8\" y=\"8\" width=\"120\" height=\"50\" rx=\"4\" fill=\"var(--warn-bg)\" stroke=\"var(--warn)\"/><text x=\"68\" y=\"38\" text-anchor=\"middle\">左上に寄る</text><rect x=\"310\" y=\"0\" width=\"250\" height=\"140\" rx=\"8\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><rect x=\"375\" y=\"35\" width=\"120\" height=\"70\" rx=\"4\" fill=\"var(--pick-soft)\" stroke=\"var(--pick)\"/><text x=\"435\" y=\"58\" text-anchor=\"middle\">あしあと。</text><text x=\"435\" y=\"78\" text-anchor=\"middle\" font-size=\"10\">パスワード（44 px）</text><text x=\"435\" y=\"94\" text-anchor=\"middle\" font-size=\"10\">ログイン（44 px）</text></g><g stroke=\"var(--pick)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aa)\"><path d=\"M252 70 L306 70\"/></g><g font-size=\"12\" fill=\"var(--ink)\"></g></svg>",
+    "caption": "ログイン画面の前と後"
+   },
+   "points": [
+    {
+     "id": "login.1",
+     "kind": "normal",
+     "text": "見出しと入力欄とボタンをまとめた枠を、携帯の幅でも PC の幅でも画面の縦横の中央に置く",
+     "proto": "login",
+     "refs": {
+      "requirements": [
+       "ログイン画面は画面の中央に置く"
+      ],
+      "scenarios": [
+       "ログイン画面は携帯の幅でも PC の幅でも中央にある",
+       "ログイン画面に見出しがあり、入力欄とボタンは 44 px を下回らない"
+      ],
+      "decisions": [
+       "Q1"
+      ]
+     }
+    },
+    {
+     "id": "login.2",
+     "kind": "exception",
+     "text": "ログインしていない画面には行き先の並びを置かない",
+     "proto": "login",
+     "refs": {
+      "requirements": [
+       "どの画面も、同じ位置に共通の行き先の並びを持つ"
+      ],
+      "scenarios": [
+       "ログインしていない画面には並びが無い"
+      ],
+      "decisions": [
+       "Q1"
+      ]
+     }
+    }
+   ]
+  }
+ ],
+ "out_of_scope": [
+  {
+   "text": "衛星の承認の欄を表にすること（ST45 が承認まわりを触っているので後で別の change）",
+   "refs": {}
+  },
+  {
+   "text": "稼働状況の格子の色の段数（#4。本人の決定で後で別の change）",
+   "refs": {}
+  },
+  {
+   "text": "1 日の画面の作り込み・時刻が 2 回出る件・設定の頁の目次（衛星の役目、または範囲外）",
+   "refs": {
+    "decisions": [
+     "Q5"
+    ]
+   }
+  },
+  {
+   "text": "サーバ・API・移行・収集アプリ・達成の判定の計算",
+   "refs": {}
+  }
+ ],
+ "open": [],
+ "since_last": [
+  {
+   "id": "since.1",
+   "kind": "normal",
+   "text": "第 1 回の答えで直したこと: 並びの置き場所を、本人の答えのとおり携帯の幅では画面の下に固定、PC の幅では帯の下・見出しの上に分けた。今いる画面の示し方・気分を書く画面からの戻り方・ログイン画面は推奨のまま",
+   "refs": {
+    "scenarios": [
+     "携帯の幅では、並びは画面の下に固定され、スクロールしても動かない",
+     "PC の幅では、並びは帯の下・見出しの上の同じ位置にある"
+    ],
+    "decisions": [
+     "Q1"
+    ]
+   }
+  },
+  {
+   "id": "since.2",
+   "kind": "normal",
+   "text": "答えに伴って AI が仮に決めたこと: 携帯の幅と PC の幅の境は 768 px。Tab と読み上げの順はどの幅でも帯・並び・本文。下の並びが中身を隠さないよう、頁の下に並びの高さぶんの余白を足す",
+   "refs": {
+    "scenarios": [
+     "並びの位置は幅 768 px を境に切り替わる",
+     "Tab の順は、どの幅でも帯・並び・本文",
+     "携帯の幅で、下の並びは中身を隠さない"
+    ],
+    "decisions": [
+     "D15"
+    ]
+   }
+  },
+  {
+   "id": "since.3",
+   "kind": "caution",
+   "text": "下の並びにも高さ 48 px の上限を掛けた（リンク 44 px）。ひとスクロールの勘定は前と同じ位置で数え、並びが覆う下 48 px までは予算から差し引かない。IMP-01 は「格子が下がる」から「画面の下を並びが覆い、見える範囲が狭くなる」に変わった（重大度は中のまま）",
+   "refs": {
+    "scenarios": [
+     "共通の行き先の並びの行は 48 px を超えない"
+    ],
+    "decisions": [
+     "D2"
+    ]
+   }
+  }
+ ],
+ "delegated": [
+  {
+   "text": "確かめの文の言い方と、画面の中に出す形（ほかの確かめと見た目を揃える）",
+   "refs": {
+    "decisions": [
+     "D5"
+    ]
+   }
+  },
+  {
+   "text": "失敗の文に添える「詳しく」の形",
+   "refs": {
+    "decisions": [
+     "D8"
+    ]
+   }
+  },
+  {
+   "text": "直し方を箱の外（すぐ下）に開くこと",
+   "refs": {
+    "decisions": [
+     "D9"
+    ]
+   }
+  },
+  {
+   "text": "基準の文の言い方",
+   "refs": {
+    "decisions": [
+     "D10"
+    ]
+   }
+  },
+  {
+   "text": "並びの高さの上限 48 px（携帯の幅の下の並びはリンク 44 px と余白 4 px 以下）",
+   "refs": {
+    "decisions": [
+     "D2"
+    ]
+   }
+  },
+  {
+   "text": "携帯の幅と PC の幅の境 768 px と、Tab の順（どの幅でもログアウトの行と帯 → 並び → 本文）",
+   "refs": {
+    "decisions": [
+     "D15"
+    ]
+   }
+  },
+  {
+   "text": "気分を書く画面では 4 つのどれも今いる画面にしない",
+   "refs": {
+    "decisions": [
+     "D4"
+    ]
+   }
+  }
+ ],
+ "terms": [
+  {
+   "term": "帯",
+   "def": "画面の一番上の、更新と衛星の承認待ちの知らせ"
+  },
+  {
+   "term": "衛星",
+   "def": "本体の記録を読んで別の見方を作る、外のアプリ"
+  },
+  {
+   "term": "ひとスクロールの勘定",
+   "def": "稼働状況を開いた直後に何が見えるかの高さの予算（640 / 800 px）"
+  }
+ ],
+ "uses": [
+  {
+   "id": "U1",
+   "title": "1 日の画面から設定へ行き、戻ってくる",
+   "trigger": "12 月 5 日の夜、1 日の画面を見ていて、収集アプリの資格情報を変えたくなった。",
+   "steps": [
+    {
+     "do": "1 日の画面の上の並びの「設定」を押す",
+     "see": "設定の画面。並びの「設定」が太字と下線になる"
+    },
+    {
+     "do": "資格情報を変えた後、並びの「今日」を押す",
+     "see": "12 月 5 日の 1 日の画面に戻る"
+    }
+   ],
+   "outcome": "どの画面でも同じ位置から移れるので、行き先を探さない",
+   "without": "1 日の画面に設定へのリンクが無く、稼働状況を経由して設定へ行き、戻りは「稼働状況へ」と書かれたリンクを押す",
+   "refs": {
+    "requirements": [
+     "どの画面も、同じ位置に共通の行き先の並びを持つ",
+     "ルートは今日の 1 日の画面で、日を移れる"
+    ],
+    "scenarios": [
+     "1 日の画面から設定へ移れる",
+     "並びから各画面へ移れる"
+    ]
+   }
+  },
+  {
+   "id": "U2",
+   "title": "昨日の気分を書いてから、その日の一覧に戻る",
+   "trigger": "12 月 5 日の朝、昨日（12 月 4 日）の気分を書き忘れていたことに気づいた。",
+   "steps": [
+    {
+     "do": "12 月 4 日の 1 日の画面から気分を書く画面を開き、ひとことを書いて快–不快を押す",
+     "see": "押した値とひとことが残る"
+    },
+    {
+     "do": "「← 12 月 4 日の一覧へ戻る」を押す",
+     "see": "12 月 4 日の 1 日の画面に戻る。書きかけがあれば先に確かめが出る"
+    }
+   ],
+   "outcome": "昨日の一覧に戻って、気分が並んだことを確かめられる",
+   "without": "戻るリンクが無く、ブラウザの戻るか日付を選び直す。前後の日へ移ると書きかけが黙って消える",
+   "refs": {
+    "requirements": [
+     "主観入力の画面から、書いている日の 1 日の画面へ戻れる",
+     "主観入力の画面を離れる前に、送っていない入力を確かめる"
+    ],
+    "scenarios": [
+     "気分を書く画面から、その日の 1 日の画面へ戻れる",
+     "快–不快を押す前に書いたひとことがあると、移る前に確かめる"
+    ]
+   }
+  }
+ ],
+ "walkthroughs": [
+  {
+   "id": "W1",
+   "title": "書きかけのまま気分を書く画面を離れる",
+   "feature": "feel",
+   "scene": "本人が 12 月 4 日の気分を書く画面で、快–不快を押す前にひとこと「散歩した」を書き、そのまま並びの「稼働状況」を押す。",
+   "values": "illustrative",
+   "figure": {
+    "kind": "table",
+    "form": "decision",
+    "caption": "離れ方ごとの結果（ひとことは説明用）",
+    "head": [
+     "離れ方",
+     "書きかけがあるとき",
+     "書きかけが無いとき"
+    ],
+    "rows": [
+     [
+      "並び・戻る・前後の日・暦・帯・ログアウト",
+      "確かめが出る",
+      "すぐ移る"
+     ],
+     [
+      "タブを閉じる・読み込み直す",
+      "ブラウザが確かめる",
+      "そのまま閉じる"
+     ],
+     [
+      "ブラウザの戻る",
+      "確かめずに移り、消える",
+      "そのまま戻る"
+     ]
+    ]
+   },
+   "cases": [
+    {
+     "label": "並びの「稼働状況」を押し、「このまま残る」を選ぶ",
+     "outcome": "ok",
+     "result": "移らない。「散歩した」は欄に残る"
+    },
+    {
+     "label": "同じく「捨てて移る」を選ぶ",
+     "outcome": "neutral",
+     "result": "稼働状況へ移り、「散歩した」は消える（本人が選んだ）"
+    },
+    {
+     "label": "ブラウザの戻るを押す",
+     "outcome": "problem",
+     "result": "確かめずに前の画面へ移り、「散歩した」は消える（今までと同じ）"
+    }
+   ],
+   "why": "画面の行き先はアドレスの # で切り替えているので、ブラウザの戻るは移った後にしか分からない。止めるには履歴を書き戻す細工が要り、範囲が広がるので掛けない（Q6 の推奨の代償）。",
+   "conditions": {
+    "occurs_when": [
+     "送れていないひとこと・送り直しを待つ値・送っている途中の値がある"
+    ],
+    "not_when": [
+     "押した値もひとことも送れている"
+    ]
+   },
+   "exceptions": [
+    {
+     "text": "送っている途中の値は確かめの間に届けば確かめを閉じて移る",
+     "refs": {
+      "requirements": [
+       "主観入力の画面を離れる前に、送っていない入力を確かめる"
+      ],
+      "scenarios": [
+       "送っている途中の記録が届けば、確かめを閉じて移る"
+      ]
+     }
+    },
+    {
+     "text": "ひとことは説明用の値",
+     "refs": {}
+    }
+   ],
+   "decisions": [],
+   "refs": {
+    "requirements": [
+     "主観入力の画面を離れる前に、送っていない入力を確かめる"
+    ],
+    "scenarios": [
+     "「このまま残る」と Escape では移らず、何も消えない",
+     "「捨てて移る」を選ぶと移る"
+    ],
+    "decisions": [
+     "Q6",
+     "D5"
+    ]
+   }
+  }
+ ],
+ "impact": {
+  "overview": "どの画面にも同じ 4 つの行き先が並び、気分を書く画面からその日の一覧へ戻れるようになる。画面の文からコマンド名・内部の名前・エラーの名前・生の数値が消え、要るものは開いたときだけ出る。代わりに、エラーの名前と形の確認の手順は開かないと見えず、達成の線の小数は見えなくなる。携帯の幅では並びを画面の下に固定するので、稼働状況と 1 日の画面の下 48 px までを並びが覆い、開いた直後に見える範囲が狭くなりうる（IMP-01）。",
+  "problem": "本人が画面を使っていて、行き先が画面ごとに違い、1 日の画面から設定へ行けず、気分を書く画面から戻れない。稼働状況には「分母」「線」「90.25」やコマンド名が出ていて、作り手でないと読めない（本人の言葉「使いにくい ui だなって思います」）。",
+  "depth": "full",
+  "depth_why": "MODIFIED の Requirement が 3 本あり、画面を離れる操作を止める確かめ（規則）を持つ",
+  "memory": [
+   {
+    "kind": "data_flow",
+    "text": "この change は私的データを増やさず、外へも出さない。画面の文字と行き先の置き方だけを変える",
+    "why": "サーバ・API・保存する記録に触れない",
+    "refs": {
+     "requirements": [
+      "画面に作り手の言葉を出さない"
+     ]
+    }
+   },
+   {
+    "kind": "one_way_door",
+    "text": "書きかけのまま「捨てて移る」かブラウザの戻るで離れると、その書きかけは戻らない（ブラウザの戻るは今と同じ）",
+    "why": "送っていない入力は画面の中にしか無い",
+    "refs": {
+     "requirements": [
+      "主観入力の画面を離れる前に、送っていない入力を確かめる"
+     ],
+     "decisions": [
+      "Q6"
+     ]
+    }
+   },
+   {
+    "kind": "one_way_door",
+    "text": "ほかの決定は後から戻せる。並びの位置・文言・確かめの形はどれも画面だけの変更",
+    "why": "記録・判定・API に触れない",
+    "refs": {
+     "requirements": [
+      "どの画面も、同じ位置に共通の行き先の並びを持つ",
+      "画面に作り手の言葉を出さない"
+     ],
+     "decisions": [
+      "Q1"
+     ]
+    }
+   }
+  ],
+  "targets": [
+   {
+    "id": "T1",
+    "kind": "ui",
+    "name": "行き先のリンクの置き方（各画面の自前のリンク → 共通の並び）",
+    "change": "各画面の自前のリンクを外し、Root が描く 1 つの並びにする。リンクの文字も「稼働状況へ」「1 日の画面へ」「今日の一覧へ」から 4 つの名前に変わる",
+    "searched": "「稼働状況へ」「マスタ管理へ」「設定へ」「今日へ」「1 日の画面へ」と link の name で web/e2e と tools/recording を検索し、当たったものを開いた",
+    "refs": {
+     "requirements": [
+      "どの画面も、同じ位置に共通の行き先の並びを持つ",
+      "ルートは今日の 1 日の画面で、日を移れる"
+     ]
+    }
+   },
+   {
+    "id": "T2",
+    "kind": "ui",
+    "name": "気分を書く画面を離れる操作",
+    "change": "送っていない入力があると、画面の中の離れる操作に確かめが挟まる",
+    "searched": "FeelView.tsx の goto と、ログアウト（session.tsx）・帯（Root.tsx）の置き場を読んだ",
+    "refs": {
+     "requirements": [
+      "主観入力の画面を離れる前に、送っていない入力を確かめる"
+     ]
+    }
+   },
+   {
+    "id": "T3",
+    "kind": "ui",
+    "name": "画面の文言（messages.ts の失敗の文・達成の表・書庫の箱・基準の文・引き継ぎ）",
+    "change": "作り手の言葉を利用者の言葉に置き換えるか、開いたときだけ出す",
+    "searched": "messages.ts の (why の形の文・criteria・succeeded・pendingShape と、AchievementPanel の toFixed(2) を読み、e2e と録画で文字を照らしているものを検索した",
+    "refs": {
+     "requirements": [
+      "画面に作り手の言葉を出さない",
+      "一覧は作り直した基準を出す",
+      "稼働状況は 1 年を週に畳んだ格子で見える",
+      "形の確認を待つ書庫の直し方は、押したときだけ箱の下に出る"
+     ]
+    }
+   },
+   {
+    "id": "T4",
+    "kind": "ui",
+    "name": "稼働状況のひとスクロールの勘定",
+    "change": "幅 360 では並びが下に固定されて中身を押し下げないので、位置は前と同じに数え、並びが覆う下 48 px までは予算から差し引かない",
+    "searched": "web/e2e/archive-layout.spec.ts の 640 / 800 px の試験を読んだ",
+    "refs": {
+     "requirements": [
+      "稼働状況は 1 年を週に畳んだ格子で見える"
+     ]
+    }
+   },
+   {
+    "id": "T5",
+    "kind": "ui",
+    "name": "ログイン画面の配置",
+    "change": "枠を縦横の中央に置き、見出しを足す",
+    "no_dependents_why": "見た目の位置だけが変わり、ログインの振る舞い（パスワードの確かめ・拒否の表示）と 44 px は変えない。ログインの試験は入力欄のラベルで探している",
+    "searched": "session.tsx の LoginForm と、e2e のログインの手順（パスワードの欄のラベル）を読んだ",
+    "refs": {
+     "requirements": [
+      "ログイン画面は画面の中央に置く"
+     ]
+    }
+   }
+  ],
+  "dependencies": [
+   {
+    "id": "D1",
+    "target": "T1",
+    "who": "他の Story の e2e（st59 のパスワードの変更・st38 の承認）",
+    "role": "reads",
+    "assumes": "ログイン直後の画面に「設定」という名前のリンクがある",
+    "holds": "yes",
+    "affects": "設定を開く手順",
+    "basis": "observed",
+    "evidence": [
+     "E12"
+    ]
+   },
+   {
+    "id": "D2",
+    "target": "T1",
+    "who": "ST25 の 1 日の画面の録画と e2e（day-timeline）",
+    "role": "reads",
+    "assumes": "1 日の画面に「稼働状況」「マスタ管理」という名前のリンクがある",
+    "holds": "yes",
+    "affects": "録画と e2e の行き先の手順（名前は同じまま並びへ移る）",
+    "basis": "observed",
+    "evidence": [
+     "E13"
+    ]
+   },
+   {
+    "id": "D3",
+    "target": "T1",
+    "who": "稼働状況から 1 日の画面へ戻るリンクの文字を照らす単体試験（st25-routes.test.tsx）",
+    "role": "reads",
+    "assumes": "リンクの文字が「1 日の画面へ」",
+    "holds": "no",
+    "affects": "文字が「今日」に変わるので、この試験は文字の期待を直す（tasks 9.1）",
+    "basis": "observed",
+    "evidence": [
+     "E4"
+    ],
+    "leads_to": [
+     "IMP-02"
+    ]
+   },
+   {
+    "id": "D4",
+    "target": "T2",
+    "who": "ログアウトのボタン（session.tsx）と帯のリンク（Root.tsx）",
+    "role": "writes",
+    "assumes": "画面の中で気分を書く画面を離れる操作は、送っていない入力があるかを確かめてから移れる",
+    "holds": "yes",
+    "affects": "ログアウトと帯のリンクは気分を書く画面の外の部品にあるので、確かめをそこまで届ける（design D6 が範囲に入れた）",
+    "basis": "observed",
+    "evidence": [
+     "E11",
+     "E10"
+    ]
+   },
+   {
+    "id": "D5",
+    "target": "T4",
+    "who": "本物のブラウザで稼働状況の高さを測る e2e（archive-layout の 800 px の試験）",
+    "role": "reads",
+    "assumes": "画面の上端から測った 800 px の予算に、2 本目のソースの直近 4 週が収まる（今は収まらないと見込んだ印つき）",
+    "holds": "no",
+    "affects": "幅 360 では並びは画面の下に固定されて中身を押し下げないので、試験の測り方は変えない。見える範囲は並びが覆う下 48 px までのぶん狭くなる（design D1・D15）",
+    "basis": "observed",
+    "evidence": [
+     "E5"
+    ],
+    "leads_to": [
+     "IMP-01"
+    ]
+   },
+   {
+    "id": "D6",
+    "target": "T3",
+    "who": "ST45（走っている change）の衛星の節の文言",
+    "role": "writes",
+    "assumes": "messages.ts の衛星の節を ST45 が直す",
+    "holds": "yes",
+    "affects": "同じファイルの別の鍵を触るので、後に merge する側が rebase で行の衝突を解く。衛星の節は規則の検査から除く",
+    "basis": "observed",
+    "evidence": [
+     "E15",
+     "E17"
+    ]
+   },
+   {
+    "id": "D7",
+    "target": "T3",
+    "who": "達成の合否の判定（サーバ）",
+    "role": "writes",
+    "assumes": "線は対象の日 × 0.95 の小数で、動いていた日がそれ以上なら達成",
+    "holds": "yes",
+    "affects": "画面は線を切り上げて出すだけで、判定と食い違わない",
+    "basis": "observed",
+    "evidence": [
+     "E16",
+     "E6"
+    ]
+   },
+   {
+    "id": "D8",
+    "target": "T3",
+    "who": "取り込みの道具の説明（docs/archive-inbox.md）と、形の確認の手順を見て道具を走らせる本人",
+    "role": "reads",
+    "assumes": "手順が画面にいつも出ている",
+    "holds": "unknown",
+    "affects": "手順は「どうすれば？」を押すと出る。押せば同じ文が出るが、押す 1 手が増える",
+    "basis": "spec",
+    "leads_to": [
+     "S2"
+    ],
+    "refs": {
+     "requirements": [
+      "形の確認を待つ書庫の直し方は、押したときだけ箱の下に出る"
+     ],
+     "decisions": [
+      "Q4",
+      "D9"
+     ]
+    }
+   },
+   {
+    "id": "D9",
+    "target": "T3",
+    "who": "文言を照らす単体試験（DayView.test の基準の文・achievement-panel.test の「分母」・archive-heading.test の status_500）",
+    "role": "reads",
+    "assumes": "今の文言のまま",
+    "holds": "no",
+    "affects": "文言の置き換えは仕様そのものなので、文字の期待を書き換える（tasks 9.1 が全部を走らせる）",
+    "basis": "observed",
+    "evidence": [
+     "E20",
+     "E21"
+    ],
+    "leads_to": [
+     "IMP-02"
+    ]
+   },
+   {
+    "id": "D10",
+    "target": "T1",
+    "who": "1 日の画面の e2e「開いてすぐ 6 行以上見える」（360 × 640）",
+    "role": "reads",
+    "assumes": "画面の上端から 640 px の中に、行が 6 行以上入る",
+    "holds": "unknown",
+    "affects": "並びの行が足され、自前の行き先の行が外れる。差し引きで先頭の行が上下どちらに動くかは測っていない",
+    "basis": "observed",
+    "evidence": [
+     "E22"
+    ],
+    "leads_to": [
+     "IMP-01"
+    ]
+   }
+  ],
+  "evidence": [
+   {
+    "id": "E4",
+    "source": "test",
+    "loc": "web/src/__tests__/st25-routes.test.tsx:64",
+    "quote": "expect(link.textContent).toBe(\"1 日の画面へ\");"
+   },
+   {
+    "id": "E5",
+    "source": "test",
+    "loc": "web/e2e/archive-layout.spec.ts:159",
+    "quote": "ST02 の 640 px の土台が実寸で超えている"
+   },
+   {
+    "id": "E6",
+    "source": "code",
+    "loc": "web/src/AchievementPanel.tsx:70",
+    "quote": "s.threshold.toFixed(2)"
+   },
+   {
+    "id": "E10",
+    "source": "code",
+    "loc": "web/src/FeelView.tsx:173",
+    "quote": "window.location.hash = `#/feel/${to}`;"
+   },
+   {
+    "id": "E11",
+    "source": "code",
+    "loc": "web/src/session.tsx:84",
+    "quote": "{m.logout}"
+   },
+   {
+    "id": "E12",
+    "source": "test",
+    "loc": "web/e2e/st59-change-secrets.spec.ts:63",
+    "quote": "getByRole(\"link\", { name: \"設定\" })"
+   },
+   {
+    "id": "E13",
+    "source": "ops",
+    "loc": "tools/recording/st25/st25-day-timeline.rec.ts:125",
+    "quote": "getByRole(\"link\", { name: \"稼働状況\" }).click()"
+   },
+   {
+    "id": "E15",
+    "source": "story",
+    "loc": "openspec/changes/st45-satellite-read-gate/tasks.md:113",
+    "quote": "`web/src/messages.ts` の衛星の節の頭の文を"
+   },
+   {
+    "id": "E16",
+    "source": "code",
+    "loc": "crates/server/src/coverage.rs:1320",
+    "quote": "let threshold = denominator as f64 * ACHIEVE_RATIO;"
+   },
+   {
+    "id": "E17",
+    "source": "code",
+    "loc": "web/src/SatellitesPanel.tsx:185",
+    "quote": "data-testid=\"satellites-section\""
+   },
+   {
+    "id": "E18",
+    "source": "code",
+    "loc": "web/src/App.tsx:134",
+    "quote": "仮 —— 入口を決め直すのは ST25"
+   },
+   {
+    "id": "E19",
+    "source": "code",
+    "loc": "web/src/Root.tsx:63",
+    "quote": "{m.toToday}"
+   },
+   {
+    "id": "E20",
+    "source": "test",
+    "loc": "web/src/__tests__/DayView.test.tsx:99",
+    "quote": "この一覧は 半径 100 m / 10 分 で作った"
+   },
+   {
+    "id": "E21",
+    "source": "test",
+    "loc": "web/src/__tests__/archive-heading.test.tsx:55",
+    "quote": "why: \"status_500\""
+   },
+   {
+    "id": "E22",
+    "source": "test",
+    "loc": "web/e2e/day-timeline.spec.ts:119",
+    "quote": "開いてすぐ、全体が画面に入る行が 6 行以上ある"
+   }
+  ],
+  "lost": [
+   {
+    "before": "失敗したとき、文の中にエラーの名前（status_500 など）が見えていた",
+    "after": "名前は「詳しく」を開いたときだけ出る",
+    "who": "本人（作り手として原因を見たいとき）",
+    "basis": "spec",
+    "refs": {
+     "requirements": [
+      "画面に作り手の言葉を出さない"
+     ],
+     "scenarios": [
+      "読み出しに失敗しても、エラーの名前は開くまで出ない"
+     ],
+     "decisions": [
+      "D8"
+     ]
+    },
+    "harm": {
+     "when": "失敗の画面を見て、すぐ原因の見当を付けたいとき。",
+     "who": "本人だけ（ログインした画面にだけ出る）。",
+     "link": "なし。サーバのログは変わらない。",
+     "unknown": "画面の写しを撮って原因を残す使い方がどれくらいあるかは確かめていない。"
+    }
+   },
+   {
+    "before": "形の確認を待つ書庫の箱に、走らせる道具の名前がいつも出ていた",
+    "after": "「どうすれば？」を押すと箱の下に出る",
+    "who": "本人（新しい書庫を取り込むとき）",
+    "basis": "spec",
+    "refs": {
+     "requirements": [
+      "形の確認を待つ書庫の直し方は、押したときだけ箱の下に出る"
+     ],
+     "scenarios": [
+      "「どうすれば？」を押すと直し方が箱の下に出る"
+     ],
+     "decisions": [
+      "Q4",
+      "D9"
+     ]
+    },
+    "harm": {
+     "when": "新しい種類の書庫を置いて、形を確かめる手順を見たいとき。",
+     "who": "本人だけ。",
+     "link": "docs/archive-inbox.md の手順と同じ道具を指す。",
+     "unknown": "本人が手順を覚えていて押さずに済むかは確かめていない。"
+    }
+   },
+   {
+    "before": "達成の表で線が 90.25 のように小数まで見えていた",
+    "after": "必要な日は切り上げた整数（91）だけ",
+    "who": "本人",
+    "basis": "spec",
+    "refs": {
+     "requirements": [
+      "稼働状況は 1 年を週に畳んだ格子で見える"
+     ],
+     "scenarios": [
+      "必要な日は線を切り上げた整数で出る"
+     ],
+     "decisions": [
+      "Q3"
+     ]
+    },
+    "harm": {
+     "when": "合否の境目を小数で確かめたいとき。",
+     "who": "本人だけ。",
+     "link": "合否の判定（サーバ）は変わらない。",
+     "unknown": "小数の値を使う場面は、この分析では見つけていない。"
+    }
+   }
+  ],
+  "lost_none": "",
+  "situations": [
+   {
+    "id": "normal",
+    "applies": true,
+    "can": "どの画面からも 4 つの行き先へ移れる。気分を書く画面から書いている日の一覧へ戻れる",
+    "cannot": "失敗の名前と形の確認の手順を開かずに一目で見ること。達成の線を小数で見ること",
+    "basis": "spec",
+    "refs": {
+     "requirements": [
+      "どの画面も、同じ位置に共通の行き先の並びを持つ",
+      "主観入力の画面から、書いている日の 1 日の画面へ戻れる",
+      "画面に作り手の言葉を出さない"
+     ]
+    }
+   },
+   {
+    "id": "update",
+    "applies": true,
+    "can": "入れ直すと画面だけが変わり、記録・判定・API は同じ",
+    "cannot": "この分析では見つけていない",
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "どの画面も、同じ位置に共通の行き先の並びを持つ"
+     ],
+     "decisions": [
+      "Q5"
+     ]
+    }
+   },
+   {
+    "id": "rollback",
+    "applies": true,
+    "can": "前の版に戻すと、前の画面の置き方と文言に戻る（データに触れないので戻せる）",
+    "cannot": "この分析では見つけていない",
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "画面に作り手の言葉を出さない"
+     ]
+    }
+   },
+   {
+    "id": "carryover",
+    "applies": false,
+    "why": "保存するデータの形を変えない"
+   },
+   {
+    "id": "mixed",
+    "applies": true,
+    "can": "携帯の幅では並びが画面の下に固定され、PC の幅では帯の下・見出しの上に出る。どちらの幅でも 4 つの中身と順は同じ",
+    "cannot": "携帯の幅では画面の下 48 px までを並びが覆い、開いた直後に見える範囲が狭くなる（IMP-01）",
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "どの画面も、同じ位置に共通の行き先の並びを持つ",
+      "稼働状況は 1 年を週に畳んだ格子で見える"
+     ],
+     "scenarios": [
+      "PC の幅では、並びは帯の下・見出しの上の同じ位置にある",
+      "携帯の幅では、並びは画面の下に固定され、スクロールしても動かない"
+     ],
+     "decisions": [
+      "D2",
+      "D15"
+     ]
+    }
+   },
+   {
+    "id": "recovery",
+    "applies": true,
+    "can": "失敗したときも、何が失われていないかの文は今のまま出る",
+    "cannot": "開かずにエラーの名前を見ること",
+    "basis": "spec",
+    "refs": {
+     "requirements": [
+      "画面に作り手の言葉を出さない"
+     ],
+     "scenarios": [
+      "読み出しに失敗しても、エラーの名前は開くまで出ない"
+     ]
+    }
+   }
+  ],
+  "rules": [
+   {
+    "id": "R1",
+    "kind": "停止",
+    "rule": "送っていない入力があるとき、画面の中で気分を書く画面を離れる操作の前に確かめを出す",
+    "target": "書きかけが黙って消えること",
+    "legit": "書きかけを捨ててよいときも 1 回多く押す。止めはしない（「捨てて移る」で続く）",
+    "blocks_legit": false,
+    "basis": "spec",
+    "refs": {
+     "requirements": [
+      "主観入力の画面を離れる前に、送っていない入力を確かめる"
+     ],
+     "decisions": [
+      "Q6",
+      "D5"
+     ]
+    }
+   },
+   {
+    "id": "R2",
+    "kind": "制約",
+    "rule": "画面の文に作り手の言葉を出さない（全画面を本物のブラウザの試験で調べる）",
+    "target": "作り手しか読めない文言",
+    "legit": "後から足す画面が、規則の形に当たる正当な文字（英小文字を _ でつないだ表示など）を出すと試験が落ちる。本人の記録の中身を出す要素なら、検査から除く属性（design D11）を付ければ外せる",
+    "blocks_legit": "unknown",
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "画面に作り手の言葉を出さない"
+     ],
+     "scenarios": [
+      "どの画面の見える文字にも作り手の言葉が出ない"
+     ],
+     "decisions": [
+      "Q5"
+     ]
+    }
+   },
+   {
+    "id": "R3",
+    "kind": "削除",
+    "rule": "並びの外に、4 つの行き先と同じアドレスのリンクを重ねて置かない",
+    "target": "画面ごとにばらばらな行き先",
+    "legit": "稼働状況から 1 日の画面へ戻るリンクの文字が「今日」に変わる。行き先は同じ",
+    "blocks_legit": false,
+    "basis": "spec",
+    "refs": {
+     "requirements": [
+      "どの画面も、同じ位置に共通の行き先の並びを持つ",
+      "ルートは今日の 1 日の画面で、日を移れる"
+     ]
+    }
+   },
+   {
+    "id": "R4",
+    "kind": "制約",
+    "rule": "ログインしていない画面には並びを置かない",
+    "target": "ログイン前に行き先を見せること",
+    "legit": "なし（ログインしないと各画面は開けない）",
+    "blocks_legit": false,
+    "basis": "spec",
+    "refs": {
+     "requirements": [
+      "どの画面も、同じ位置に共通の行き先の並びを持つ",
+      "ログイン画面は画面の中央に置く"
+     ]
+    }
+   },
+   {
+    "id": "R5",
+    "kind": "制約",
+    "rule": "ひとスクロールの予算（640 / 800 px）は、頁の上端からの位置から書庫の箱（上限 160 px）を除いて数え、除く量を上限より増やさない。幅 360 では下に固定した並び（上限 48 px）のぶんは何も引かない",
+    "target": "箱や並びが伸びるほど予算が伸びること",
+    "legit": "予算は緩まないが、携帯の幅では並びが画面の下 48 px までを覆うので、見える範囲はそのぶん狭くなる（IMP-01）。止める操作は無い",
+    "blocks_legit": false,
+    "basis": "spec",
+    "refs": {
+     "requirements": [
+      "稼働状況は 1 年を週に畳んだ格子で見える"
+     ],
+     "scenarios": [
+      "箱の高さを除く量は 160 px を超えない"
+     ],
+     "decisions": [
+      "D2"
+     ]
+    }
+   }
+  ],
+  "scenarios": [
+   {
+    "id": "S2",
+    "rule": "R2",
+    "goal": "後の Story が、画面に英小文字を _ でつないだ表示を出したい",
+    "initial": "CH31 の規則の試験がある",
+    "action": "その画面を足す",
+    "trigger": "規則 (3) に当たる文字が画面そのものの文に出る",
+    "result": "規則の試験が落ちる",
+    "lost": "その表示をそのまま出すこと",
+    "decision": "本人の記録の中身なら印を付けて外す。画面の文なら言い換える",
+    "occurs_when": [
+     "画面そのものの文に規則の形の文字がある"
+    ],
+    "not_when": [
+     "本人の記録の中身として印を付けた要素の中にある",
+     "設定の衛星の節の中にある"
+    ],
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "画面に作り手の言葉を出さない"
+     ],
+     "scenarios": [
+      "どの画面の見える文字にも作り手の言葉が出ない"
+     ],
+     "decisions": [
+      "Q5"
+     ]
+    }
+   }
+  ],
+  "findings": [
+   {
+    "id": "IMP-01",
+    "severity": "medium",
+    "status": "open",
+    "title": "携帯の幅で、稼働状況と 1 日の画面の下 48 px までを並びが覆い、開いた直後に見える範囲が狭くなりうる",
+    "text": "携帯の幅では並びを画面の下に固定するので、格子や行の位置は変わらず試験の勘定も変わらないが、画面の下 48 px までが常に並びで覆われ、開いた直後に見えるソースや行がそのぶん減りうる。PC の幅では並びが見出しの上に 1 行足され、その下のものが行の高さだけ下がる（勘定の基準の画面は 360 px なので予算には効かない）。",
+    "basis": "derived",
+    "unknowns": [
+     "並びの実際の高さは測っていない",
+     "稼働状況の今の実寸が予算を超えているかは測っていない（試験の注記は 2026 年 10 月の見積り）",
+     "1 日の画面で、開いた直後に 6 行以上見えるままかは測っていない"
+    ],
+    "derived": "携帯の幅では並びは画面の下に固定され中身を押し下げないが、画面の下の並びの高さぶんを覆う。PC の幅では見出しの上に 1 行足すので、その下にあるものは行の高さだけ下がる（Q1 の本人の答えの置き場所から）",
+    "undefined": "実際の画面で開いた直後に何ソースぶん見えればよいか（予算は頁の上端からの位置だけを決め、並びが覆うぶんを数えない）",
+    "feasibility": "unverified",
+    "options": [
+     {
+      "label": "このまま受け入れる（Q1 の答えのまま）"
+     },
+     {
+      "label": "下の並びの高さを詰める（D2 の上限 48 px を下げる）"
+     }
+    ],
+    "verify": "360 × 640 で稼働状況と 1 日の画面を開き、並びの実寸・開いた直後に並びに覆われずに見えるソースの数・1 日の画面の行の数を e2e で測る",
+    "deps": [
+     "D5",
+     "D10"
+    ],
+    "evidence": [
+     "E5",
+     "E22"
+    ],
+    "refs": {
+     "requirements": [
+      "稼働状況は 1 年を週に畳んだ格子で見える",
+      "どの画面も、同じ位置に共通の行き先の並びを持つ"
+     ],
+     "scenarios": [
+      "開いた直後に 2 ソース以上の直近 1 か月が同時に見える",
+      "携帯の幅で、下の並びは中身を隠さない"
+     ],
+     "decisions": [
+      "Q1",
+      "D2",
+      "D15"
+     ]
+    },
+    "harm": {
+     "when": "携帯で稼働状況や 1 日の画面を開いた直後に、どこまで見えるかを確かめるとき。",
+     "who": "本人だけ。",
+     "link": "稼働状況の格子と達成の表。記録や判定は変わらない。",
+     "unknown": "並びに覆われて実際に見えるソースや行の数がどれだけ減るかは測っていない。"
+    }
+   },
+   {
+    "id": "IMP-02",
+    "severity": "low",
+    "status": "open",
+    "title": "文字を照らしている他の Story の試験と録画が落ちうる",
+    "text": "行き先の文字（「1 日の画面へ」→「今日」）・基準の文・達成の表・失敗の文が変わるので、それを照らす単体試験は文字の期待の書き換えが要る。行き先の名前「稼働状況」「マスタ管理」「設定」を探す e2e と録画は、名前が同じなので通る見込み。",
+    "basis": "derived",
+    "unknowns": [
+     "e2e と録画のスクリプトを全部は走らせていない"
+    ],
+    "derived": "文字を照らす試験は、文字が変われば落ちる",
+    "undefined": "なし（tasks 9.1 が全部の画面の試験を走らせ、照らす先だけを直す）",
+    "feasibility": "unverified",
+    "verify": "tasks 9.1 で画面の試験を全部走らせる",
+    "deps": [
+     "D3",
+     "D9"
+    ],
+    "evidence": [
+     "E4",
+     "E20",
+     "E21",
+     "E13"
+    ],
+    "refs": {
+     "requirements": [
+      "ルートは今日の 1 日の画面で、日を移れる",
+      "画面に作り手の言葉を出さない"
+     ],
+     "scenarios": [
+      "稼働状況から 1 日の画面へ移れる"
+     ]
+    },
+    "harm": {
+     "when": "他の Story の試験や確認バッチの録画を走らせたとき。",
+     "who": "本人と開発の流れ（画面の利用者には見えない）。",
+     "link": "確認バッチの録画（前の画面との比べ）。",
+     "unknown": "どの録画が文字を照らしているかは全部を走らせて確かめていない。"
+    }
+   }
+  ],
+  "acceptance": [
+   {
+    "text": "Scenario が全部通り、新しい e2e（行き先・離れる前の確かめ・作り手の言葉・ログイン）が 360 px と PC の幅で通る",
+    "refs": {
+     "requirements": [
+      "どの画面も、同じ位置に共通の行き先の並びを持つ",
+      "主観入力の画面を離れる前に、送っていない入力を確かめる",
+      "画面に作り手の言葉を出さない",
+      "ログイン画面は画面の中央に置く"
+     ]
+    }
+   },
+   {
+    "text": "確認バッチで、前の画面と後の画面の録画を見比べて違和感が無い",
+    "refs": {}
+   },
+   {
+    "text": "IMP-01 は、合意で受け入れたとみなす（中程度）。実寸は確認バッチの録画で見る",
+    "refs": {}
+   }
+  ],
+  "scope": {
+   "covers": [
+    {
+     "text": "ログインの前後のすべての画面の行き先と、画面そのものの文",
+     "refs": {
+      "requirements": [
+       "どの画面も、同じ位置に共通の行き先の並びを持つ",
+       "画面に作り手の言葉を出さない",
+       "ログイン画面は画面の中央に置く"
+      ]
+     }
+    }
+   ],
+   "preconditions": [
+    {
+     "text": "「今日」を今いる画面にするのは今日の 1 日の画面だけ。暦に無い日付と気分を書く画面では 4 つともリンク",
+     "refs": {
+      "requirements": [
+       "今いる画面は、並びの中で太字と下線で示し、リンクにしない"
+      ]
+     }
+    },
+    {
+     "text": "確かめるのは、送っていない入力があるときの画面の中の操作だけ。ブラウザの戻る・進むは除く",
+     "refs": {
+      "requirements": [
+       "主観入力の画面を離れる前に、送っていない入力を確かめる"
+      ],
+      "decisions": [
+       "Q6"
+      ]
+     }
+    },
+    {
+     "text": "直し方は、本人が「どうすれば？」を押したときだけ出る",
+     "refs": {
+      "requirements": [
+       "形の確認を待つ書庫の直し方は、押したときだけ箱の下に出る"
+      ]
+     }
+    },
+    {
+     "text": "戻るリンクは暦に無い日付の気分の画面には置かない。日付なしで開いたときだけ今日へ戻る",
+     "refs": {
+      "requirements": [
+       "主観入力の画面から、書いている日の 1 日の画面へ戻れる"
+      ]
+     }
+    },
+    {
+     "text": "必要な日は、収集を開始していて対象の日が 1 以上のソースだけ数で出す",
+     "refs": {
+      "requirements": [
+       "稼働状況は 1 年を週に畳んだ格子で見える"
+      ]
+     }
+    },
+    {
+     "text": "違う基準の滞在が混ざる日だけ、行に基準を添える",
+     "refs": {
+      "requirements": [
+       "一覧は作り直した基準を出す"
+      ]
+     }
+    },
+    {
+     "text": "並びはログインした後の画面だけに置く",
+     "refs": {
+      "requirements": [
+       "どの画面も、同じ位置に共通の行き先の並びを持つ",
+       "ルートは今日の 1 日の画面で、日を移れる"
+      ]
+     }
+    },
+    {
+     "text": "ログイン画面は、開いた直後（拒否の文が出ていない状態）で中央を測る",
+     "refs": {
+      "requirements": [
+       "ログイン画面は画面の中央に置く"
+      ]
+     }
+    }
+   ],
+   "excludes": [
+    {
+     "text": "本人の記録の中身・本人が入れた値・取り込んだファイルの名前、設定の衛星の節、場所の候補の座標は作り手の言葉の規則の外",
+     "refs": {
+      "requirements": [
+       "画面に作り手の言葉を出さない"
+      ]
+     }
+    },
+    {
+     "text": "衛星の承認の欄を表にすること・格子の色の段数・1 日の画面の作り込み",
+     "refs": {
+      "decisions": [
+       "Q5"
+      ]
+     }
+    }
+   ],
+   "residual": [
+    {
+     "text": "ブラウザの戻るでは、書きかけが今までどおり消える。ほかの離れ方では確かめが出るので、戻るでも出ると思い込みやすい",
+     "refs": {
+      "requirements": [
+       "主観入力の画面を離れる前に、送っていない入力を確かめる"
+      ],
+      "decisions": [
+       "Q6"
+      ]
+     }
+    },
+    {
+     "text": "規則の試験は表に挙げた 5 つの形しか拾わない（英語の内部の語などはすり抜ける）",
+     "refs": {
+      "requirements": [
+       "画面に作り手の言葉を出さない"
+      ],
+      "decisions": [
+       "Q5"
+      ]
+     }
+    },
+    {
+     "text": "携帯の幅では、稼働状況と 1 日の画面の下 48 px までを並びが常に覆う（IMP-01）",
+     "refs": {
+      "requirements": [
+       "稼働状況は 1 年を週に畳んだ格子で見える"
+      ],
+      "decisions": [
+       "D2",
+       "D15"
+      ]
+     }
+    }
+   ]
+  },
+  "coverage": {
+   "examined": [
+    {
+     "text": "change の 10 本の Requirement と、design の D1〜D14",
+     "refs": {
+      "requirements": [
+       "どの画面も、同じ位置に共通の行き先の並びを持つ",
+       "今いる画面は、並びの中で太字と下線で示し、リンクにしない",
+       "画面に作り手の言葉を出さない",
+       "ログイン画面は画面の中央に置く",
+       "ルートは今日の 1 日の画面で、日を移れる",
+       "一覧は作り直した基準を出す",
+       "稼働状況は 1 年を週に畳んだ格子で見える",
+       "主観入力の画面から、書いている日の 1 日の画面へ戻れる",
+       "主観入力の画面を離れる前に、送っていない入力を確かめる",
+       "形の確認を待つ書庫の直し方は、押したときだけ箱の下に出る"
+      ]
+     }
+    },
+    {
+     "text": "行き先の文字を探す他の Story の e2e と録画（st25・st38・st59）、稼働状況の高さの e2e、ST45 の tasks",
+     "refs": {
+      "requirements": [
+       "どの画面も、同じ位置に共通の行き先の並びを持つ",
+       "稼働状況は 1 年を週に畳んだ格子で見える"
+      ]
+     }
+    },
+    {
+     "text": "達成の判定のサーバのコード（線の作り方）",
+     "refs": {
+      "requirements": [
+       "稼働状況は 1 年を週に畳んだ格子で見える"
+      ],
+      "decisions": [
+       "Q3"
+      ]
+     }
+    }
+   ],
+   "not_examined": [
+    {
+     "text": "並びの行の実際の高さと、携帯の実物での見え方",
+     "why": "まだ作っていない。確認バッチの録画で見る"
+    },
+    {
+     "text": "全部の e2e と録画を走らせた結果",
+     "why": "下流の tasks 9.1 が走らせる"
+    },
+    {
+     "text": "携帯で行き先を押したときにひとことの欄から外れて送りが始まるか",
+     "why": "実物で確かめていない（premises.md。確かめに依らない作りにした）"
+    }
+   ],
+   "excluded": [
+    {
+     "text": "サーバ・API・移行・収集アプリ",
+     "why": "触らない（proposal の Impact）"
+    },
+    {
+     "text": "走っている ch21-trial-use-before-verify との組み合わせ",
+     "why": "名前の一致（web/src・stay_tests.rs）で挙がったが、ch21 の proposal は製品のコード（web/ を含む）に触れないと書いている"
+    },
+    {
+     "text": "走っている ch29-create-default-dirs との組み合わせ",
+     "why": "名前の一致（docs/openapi.json）で挙がったが、CH31 は API の契約に触れず、ch29 は web/ に触れない（proposal の Impact で確かめた）"
+    }
+   ]
+  }
+ },
+ "sections": {
+  "makes": {
+   "tldr": "どの画面にも同じ 4 つの行き先を並べ、画面から作り手の言葉を除き、ログイン画面を中央に置く。",
+   "gist": [
+    "行き先は「今日／稼働状況／マスタ管理／設定」。携帯の幅では画面の下に固定、PC の幅では帯の下・見出しの上に 1 行。",
+    "気分を書く画面には「← 12 月 4 日の一覧へ戻る」と、書きかけの確かめが付く。",
+    "記録・判定・API には触らない。画面だけの変更。"
+   ],
+   "words": [
+    {
+     "term": "帯",
+     "def": "画面の一番上の、更新と衛星の承認待ちの知らせ"
+    }
+   ],
+   "picture": {
+    "svg": "<svg viewBox=\"0 0 560 200\" role=\"img\" aria-label=\"PC の幅では、どの画面もログアウトの行と帯の下・見出しの上に 4 つの行き先が並び（携帯の幅では画面の下に固定）、気分を書く画面には一覧へ戻るリンクが加わる\"><g font-size=\"12\" fill=\"var(--ink)\"><rect x=\"0\" y=\"0\" width=\"560\" height=\"26\" rx=\"6\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"280.0\" y=\"17.0\" text-anchor=\"middle\">ログアウトの行・更新と衛星の承認待ちの帯（今のまま）</text><rect x=\"0\" y=\"36\" width=\"560\" height=\"34\" rx=\"6\" fill=\"var(--pick-soft)\" stroke=\"var(--pick)\"/><text x=\"280.0\" y=\"51.0\" text-anchor=\"middle\">今日 ／ 稼働状況 ／ マスタ管理 ／ 設定</text><text x=\"280.0\" y=\"65.0\" text-anchor=\"middle\" font-size=\"10\" fill=\"var(--ink-2)\">PC の幅の位置（携帯の幅は画面の下に固定）。今いる画面は太字と下線</text><rect x=\"0\" y=\"80\" width=\"170\" height=\"30\" rx=\"6\" fill=\"var(--warn-bg)\" stroke=\"var(--warn)\"/><text x=\"85.0\" y=\"99.0\" text-anchor=\"middle\">← 12 月 4 日の一覧へ戻る</text><text x=\"180\" y=\"99\" font-size=\"11\" fill=\"var(--ink-2)\">気分を書く画面だけ</text><rect x=\"0\" y=\"120\" width=\"560\" height=\"30\" rx=\"6\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"280.0\" y=\"139.0\" text-anchor=\"middle\">見出し（各画面）</text><rect x=\"0\" y=\"160\" width=\"560\" height=\"34\" rx=\"6\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"280.0\" y=\"181.0\" text-anchor=\"middle\">本体。作り手の言葉（コマンド名・内部の名前・分母・90.25）を出さない</text></g></svg>",
+    "caption": "変更後の画面の上から順の並び"
+   }
+  },
+  "change": {
+   "tldr": "行き先が画面ごとにばらばらだったのが、どの画面も同じ位置の同じ 4 つになる。"
+  },
+  "lost": {
+   "tldr": "エラーの名前と形の確認の手順は、開かないと見えなくなる。開けば今と同じものが出る。"
+  },
+  "uses": {
+   "tldr": "1 日の画面から設定へ行って戻ることも、昨日の気分を書いてその日の一覧へ戻ることも、1 回押すだけでできる。"
+  },
+  "watch": {
+   "tldr": "ブラウザの戻るでは確かめず、書きかけは今までどおり消える。"
+  },
+  "findings": {
+   "tldr": "重大なものは無い。中程度 1 件（携帯で稼働状況の格子が並びのぶん下がる）を合意で受け入れる。"
+  },
+  "rest": {
+   "tldr": "承認の欄の表・格子の色の段数・1 日の画面の作り込みは作らない。文言と確かめの形は AI の仮の決定。"
+  }
+ }
+}
