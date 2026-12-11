@@ -26,5 +26,38 @@
    "tooling"
   ],
   "code": []
+ },
+ "diff": {
+  "ok": true,
+  "why": [],
+  "reason": "same",
+  "base": "99c055400cf70dc98a724ef092ea6a24e77adcc7",
+  "head": "029c64ab262bc6b824830cf01c3b10927209cd38",
+  "paths": [
+   ".github/workflows/ci.yml",
+   ".github/workflows/nightly.yml",
+   ".github/workflows/number.yml",
+   "tools/release/check-guards.sh",
+   "tools/release/windows-unzip.sh"
+  ],
+  "classes": [
+   "risky",
+   "tooling"
+  ],
+  "code": [
+   "tools/release/check-guards.sh",
+   "tools/release/windows-unzip.sh"
+  ],
+  "code_tasks": 2,
+  "seats": {
+   "task_review": "常に",
+   "code_review": "常に",
+   "merge_gate": "常に",
+   "code_verify": "本番のコードに触れる（tools/release/check-guards.sh, tools/release/windows-unzip.sh）",
+   "final_review": "本番のコードを 2 Task で触った",
+   "security_review": "risky に触れる"
+  },
+  "grounds": [],
+  "at": "2026-12-11T02:07:34+00:00"
  }
 }
