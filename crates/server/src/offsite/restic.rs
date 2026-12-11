@@ -1,5 +1,6 @@
 //! restic の起動と、機械で扱える結果だけの読み取り。
 
+use chrono::{DateTime, Utc};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -71,6 +72,7 @@ pub struct ResticJson {
     pub message_type: Option<String>,
     pub id: Option<String>,
     pub snapshots: Option<u64>,
+    pub tags: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -78,6 +80,7 @@ struct ResticLine {
     message_type: Option<String>,
     id: Option<String>,
     snapshots: Option<u64>,
+    tags: Option<Vec<String>>,
 }
 
 #[derive(Clone)]
@@ -146,6 +149,63 @@ impl Restic {
             [source.as_os_str()],
             ResticFailure::SendFailed,
         )
+    }
+
+    /// 区切りまたは全体を、組の時刻・印・昼の上限つきで送る。
+    pub fn backup_with_options(
+        &self,
+        source: &Path,
+        tags: &[String],
+        at: DateTime<Utc>,
+        limit_upload_kib: Option<u64>,
+    ) -> Result<Vec<ResticJson>> {
+        self.unlock()?;
+        let mut command =
+            crate::spawn::command(crate::spawn::Executable::Restic, &self.executable)?;
+        command
+            .arg("-r")
+            .arg(&self.repository)
+            .arg("--cache-dir")
+            .arg(&self.cache_dir)
+            .arg("--json")
+            .arg("backup")
+            .arg("--host")
+            .arg("ashiato")
+            .arg("--time")
+            .arg(at.to_rfc3339());
+        for tag in tags {
+            command.arg("--tag").arg(tag);
+        }
+        if let Some(limit) = limit_upload_kib {
+            command.arg("--limit-upload").arg(limit.to_string());
+        }
+        command
+            .arg(source)
+            .env("RESTIC_PASSWORD", self.key.as_str())
+            .env("RESTIC_REST_USERNAME", "ashiato")
+            .env("RESTIC_REST_PASSWORD", &self.rest_password)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let output = command
+            .output()
+            .map_err(|_| anyhow::Error::new(ResticError(ResticFailure::SendFailed)))?;
+        if !output.status.success() {
+            return Err(anyhow::Error::new(ResticError(
+                ResticFailure::from_exit_code(output.status.code().unwrap_or(1)),
+            )));
+        }
+        Ok(output
+            .stdout
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+            .filter_map(|line| serde_json::from_slice::<ResticLine>(line).ok())
+            .map(|parsed| ResticJson {
+                message_type: parsed.message_type,
+                id: parsed.id,
+                snapshots: parsed.snapshots,
+                tags: parsed.tags,
+            })
+            .collect())
     }
 
     /// restic の JSON の決まった欄だけを返す。
@@ -227,8 +287,37 @@ impl Restic {
                 message_type: parsed.message_type,
                 id: parsed.id,
                 snapshots: parsed.snapshots,
+                tags: parsed.tags,
             })
             .collect();
         Ok(lines)
+    }
+
+    pub fn forget_ids(&self, ids: &[String]) -> Result<Vec<ResticJson>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut command =
+            crate::spawn::command(crate::spawn::Executable::Restic, &self.executable)?;
+        command
+            .arg("-r")
+            .arg(&self.repository)
+            .arg("--cache-dir")
+            .arg(&self.cache_dir)
+            .arg("--json")
+            .arg("forget")
+            .args(ids)
+            .env("RESTIC_PASSWORD", self.key.as_str())
+            .env("RESTIC_REST_USERNAME", "ashiato")
+            .env("RESTIC_REST_PASSWORD", &self.rest_password)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let output = command
+            .output()
+            .map_err(|_| anyhow::Error::new(ResticError(ResticFailure::PruneFailed)))?;
+        if !output.status.success() {
+            return Err(anyhow::Error::new(ResticError(ResticFailure::PruneFailed)));
+        }
+        Ok(Vec::new())
     }
 }
