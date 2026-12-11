@@ -18,11 +18,11 @@ snapshot_tools() {
 
 probe_unzip() {
   local dir="$1" zip="$1/sample.zip" out="$1/out"
-  printf '%s' "$ZIP_B64" | base64 -d >"$zip"
-  mkdir "$out"
-  MSYS_NO_PATHCONV=1 unzip -t "$zip" >/dev/null
-  MSYS_NO_PATHCONV=1 unzip -q "$zip" -d "$out"
-  MSYS_NO_PATHCONV=1 zipinfo -1 "$zip" | grep -qx 'hello.txt'
+  printf '%s' "$ZIP_B64" | base64 -d >"$zip" || return
+  mkdir "$out" || return
+  MSYS_NO_PATHCONV=1 unzip -t "$zip" >/dev/null || return
+  MSYS_NO_PATHCONV=1 unzip -q "$zip" -d "$out" || return
+  MSYS_NO_PATHCONV=1 zipinfo -1 "$zip" | grep -qx 'hello.txt' || return
   test "$(cat "$out/hello.txt")" = hello
 }
 
@@ -207,6 +207,15 @@ PY
   PATH="$fake:$PATH" WINDOWS_UNZIP_SELF_TEST=1 "$BASH" "$ROOT/tools/release/windows-unzip.sh" >/dev/null
   echo 'self-test: fake-unzip-present ok'
 
+  mkdir "$d/bad-probe"
+  printf '#!/usr/bin/env bash\nif [[ "$1" == "-t" ]]; then exit 9; fi\nif [[ "$1" == "-q" ]]; then printf hello >"${@: -1}/hello.txt"; fi\n' >"$d/bad-probe/unzip"
+  printf '#!/usr/bin/env bash\necho hello.txt\n' >"$d/bad-probe/zipinfo"
+  chmod +x "$d/bad-probe/unzip" "$d/bad-probe/zipinfo"
+  bad_probe_output="$(PATH="$d/bad-probe:$PATH" "$BASH" "$ROOT/tools/release/windows-unzip.sh" 2>&1)" || bad_probe_rc=$?
+  test "${bad_probe_rc:-0}" -ne 0 || return 1
+  grep -qF 'Windows でもない' <<<"$bad_probe_output" || return 1
+  echo 'self-test: probe-failure ok'
+
   mkdir "$d/no-tools"
   ln -s "$(command -v uname)" "$d/no-tools/uname"
   no_unzip_output="$(PATH="$d/no-tools" "$BASH" "$ROOT/tools/release/windows-unzip.sh" 2>&1)" || no_unzip_rc=$?
@@ -223,7 +232,7 @@ PY
 )
 
 install_unzip() {
-  local platform source dest windows_dest before after dll
+  local platform source dest windows_dest before after dll dlls
   platform="$(uname -s)"
   before="$(snapshot_tools)"
   source="/c/msys64/usr/bin"
@@ -234,11 +243,16 @@ install_unzip() {
   dest="${RUNNER_TEMP:?RUNNER_TEMP が無い}/windows-unzip/bin"
   mkdir -p "$dest"
   cp "$source/unzip.exe" "$source/zipinfo.exe" "$dest/"
+  command -v objdump >/dev/null 2>&1 || { die 'objdump が無く、unzip の DLL を調べられない'; return 1; }
+  dlls="$(objdump -p "$source/unzip.exe" "$source/zipinfo.exe" | awk '/DLL Name:/{print $3}' | sort -u)" || {
+    die 'objdump で unzip の DLL を調べられない'
+    return 1
+  }
   while IFS= read -r dll; do
     case "$dll" in
       *.dll) test -f "$source/$dll" && cp "$source/$dll" "$dest/" ;;
     esac
-  done < <(objdump -p "$source/unzip.exe" "$source/zipinfo.exe" | awk '/DLL Name:/{print $3}' | sort -u)
+  done <<<"$dlls"
   check_bin_dir "$dest"
   windows_dest="$(cygpath -w "$dest")"
   printf '%s\n' "$windows_dest" >> "${GITHUB_PATH:?GITHUB_PATH が無い}"

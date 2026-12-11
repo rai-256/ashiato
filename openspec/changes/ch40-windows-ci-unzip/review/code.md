@@ -200,8 +200,10 @@
 - 成果物: tools/release/windows-unzip.sh
 - 根拠: tools/release/windows-unzip.sh:266（re-review 1 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed D3
 
 ## R18. `objdump` が Git Bash の PATH に無いと、process substitution の失敗は set -e に拾われず、DLL が一つも写されない。後で probe が落ちて止まるので黙って通ることはないが、原因が分かりにくい。
 - 成果物: tools/release/windows-unzip.sh
 - 根拠: tools/release/windows-unzip.sh:238-243（re-review 1 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed D2
