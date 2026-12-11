@@ -49,4 +49,9 @@ nightly.yml:package-windows: checkout の直後が windows-unzip.sh でない
 
 ## 懸念
 
-2.2 の FAIL は変更差分ではなく、検証環境の `/home/yosis/bin/unzip` shim が zip の引数を正しく扱えないことが原因。証跡は FAIL のまま保持している。
+初回の 2.2 FAIL は変更差分ではなく、検証環境の `/home/yosis/bin/unzip` shim が `unzip -p <zip> THIRD-PARTY-NOTICES.txt` の引数を正しく扱えないことが原因だった。repo 外の shim は変更せず、`/usr/bin` を PATH の先頭に置いた同じ検証を再実行し、`scripts/verify-run 2.2` は PASS した。PASS の証跡は `evidence.jsonl` に追加済み。
+
+## Task 2 継続分
+
+- `PATH=/usr/bin:/bin:$PATH scripts/verify-run 2.2`: PASS (rc=0)
+- コード変更はなく、検証環境の `unzip` 選択だけを正した。
