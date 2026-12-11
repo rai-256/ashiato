@@ -35,7 +35,7 @@
 
 ## Task 2: Windows の job 4 つで unzip を用意し、number.yml の守りにスクリプトを足す
 
-- [ ] 2.1 `ci.yml` の `package-windows`・`install-windows`、`number.yml` の `build-windows`、`nightly.yml` の `package-windows` の、最初の `actions/checkout` の直後に
+- [x] 2.1 `ci.yml` の `package-windows`・`install-windows`、`number.yml` の `build-windows`、`nightly.yml` の `package-windows` の、最初の `actions/checkout` の直後に
   `- run: tools/release/windows-unzip.sh`（`shell: bash`）の step を置く。`tools/release/check-guards.sh` の `ALLOWED_CMDS` に `tools/release/windows-unzip.sh` を足す（ほかは変えない）。
   1 本目は、base の 3 つの workflow（step を足す前）を `--check-workflows` が rc=1 で落とし、4 つの job の名前を出すことを見る（直す前に落ちる側）。
   4 本目は、`check-guards.sh` の差分が `ALLOWED_CMDS` にこの名前 1 つを足しただけであることを見る（禁止の語・使ってよい action・ほかの規則を変えていない）。
@@ -43,13 +43,13 @@
   検証: `tools/release/windows-unzip.sh --check-workflows` rc=0
   検証: `bash -c 'tools/release/check-guards.sh workflows && tools/release/check-guards.sh --self-test'` rc=0
   検証: `python3 -c 'import re,subprocess as s;b=s.run(["git","merge-base","origin/main","HEAD"],capture_output=True,text=True,check=True).stdout.strip();old=s.run(["git","show",b+":tools/release/check-guards.sh"],capture_output=True,text=True,check=True).stdout;new=open("tools/release/check-guards.sh",encoding="utf-8").read();R=re.compile(r"ALLOWED_CMDS = \{[^}]*\}");mo,mn=R.search(old),R.search(new);assert mo and mn,"ALLOWED_CMDS が無い";assert R.sub("X",old,1)==R.sub("X",new,1),"ALLOWED_CMDS の外が変わった";Q=re.compile(r"\x22([^\x22]*)\x22");so,sn=set(Q.findall(mo.group())),set(Q.findall(mn.group()));assert sn==so|{"tools/release/windows-unzip.sh"} and len(sn)==len(so)+1,"足した語が違う: %s" % sorted(sn^so)'` rc=0
-- [ ] 2.2 workflow の形を見るほかの検査が今と同じに通ることを確かめる（CI の `chain` の job と同じもの）。
+- [x] 2.2 workflow の形を見るほかの検査が今と同じに通ることを確かめる（CI の `chain` の job と同じもの）。
   検証: `bash -c 'set -e; tools/release/windows-build-key.sh --self-test; tools/release/windows-build-key.sh --check-workflow; tools/release/pgsql-prev-lock.sh --self-test; tools/release/pgsql-prev-lock.sh check-workflow; tools/check-ci-ch14-step.sh; tools/check-ci-ch32-concurrency.sh --self-test; tools/check-ci-ch32-concurrency.sh; tools/check-tmp-hygiene.sh --self-test; tools/check-tmp-hygiene.sh'` rc=0
-- [ ] 2.3 workflow の差分が足した step と行だけであることを確かめる（既存の step も、workflow の上の段の `on`・`env`・`permissions`・`concurrency`・`defaults` も変えていない）。
+- [x] 2.3 workflow の差分が足した step と行だけであることを確かめる（既存の step も、workflow の上の段の `on`・`env`・`permissions`・`concurrency`・`defaults` も変えていない）。
   3 つの workflow を YAML として読み、`windows-unzip.sh` を含む step を除いた文書全体が base と同じこと、用意の step を持つ job がちょうど 4 つで、
   どれも最初の `actions/checkout` の次の step が `run: tools/release/windows-unzip.sh`・`shell: bash` であることを見る。
   検証: `python3 -c 'import subprocess as s,yaml;b=s.run(["git","merge-base","origin/main","HEAD"],capture_output=True,text=True,check=True).stdout.strip();N=("ci","number","nightly");drop=lambda st:[x for x in st if "windows-unzip.sh" not in str(x.get("run",""))];norm=lambda d:dict(d,jobs={k:(dict(v,steps=drop(v.get("steps") or [])) if isinstance(v,dict) else v) for k,v in d["jobs"].items()});D={n:yaml.safe_load(open(".github/workflows/%s.yml" % n,encoding="utf-8")) for n in N};bad=[n for n in N if norm(yaml.safe_load(s.run(["git","show","%s:.github/workflows/%s.yml" % (b,n)],capture_output=True,text=True,check=True).stdout))!=norm(D[n])];assert not bad,"windows-unzip.sh の step の外が変わった: %s" % bad;W={("ci","package-windows"),("ci","install-windows"),("number","build-windows"),("nightly","package-windows")};found={(n,k) for n in N for k,j in D[n]["jobs"].items() for x in (j.get("steps") or []) if str(x.get("run","")).strip()=="tools/release/windows-unzip.sh"};assert found==W,"用意の step を持つ job が違う: %s" % sorted(found^W);nxt=lambda st:st[1+next(i for i,x in enumerate(st) if str(x.get("uses","")).startswith("actions/checkout"))];off=[w for w in sorted(W) if not (str(nxt(D[w[0]]["jobs"][w[1]]["steps"]).get("run","")).strip()=="tools/release/windows-unzip.sh" and nxt(D[w[0]]["jobs"][w[1]]["steps"]).get("shell")=="bash")];assert not off,"checkout の直後に shell: bash の用意の step が無い: %s" % off'` rc=0
-- [ ] 2.4 触ったファイルが Global Constraints の中だけであることを確かめる（作業ツリーの変更と未追跡のファイルも見る）。
+- [x] 2.4 触ったファイルが Global Constraints の中だけであることを確かめる（作業ツリーの変更と未追跡のファイルも見る）。
   検証: `bash -c 'set -o pipefail; base=$(git merge-base origin/main HEAD) || exit 1; files=$( { git diff --name-only "$base" -- . && git ls-files -o --exclude-standard; } ) || exit 1; ! printf "%s\n" "$files" | grep -vE "^(tools/release/windows-unzip\.sh|tools/release/check-guards\.sh|\.github/workflows/(ci|number|nightly)\.yml|docs/changes/CH40\.md|openspec/changes/ch40-windows-ci-unzip/|docs/briefs/CH40|\.superpowers/|$)"'` rc=0
 
 ## 人間の確認待ち
