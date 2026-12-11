@@ -73,6 +73,7 @@ pub struct ResticJson {
     pub id: Option<String>,
     pub snapshots: Option<u64>,
     pub tags: Option<Vec<String>>,
+    pub time: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -81,6 +82,7 @@ struct ResticLine {
     id: Option<String>,
     snapshots: Option<u64>,
     tags: Option<Vec<String>>,
+    time: Option<DateTime<Utc>>,
 }
 
 #[derive(Clone)]
@@ -128,7 +130,16 @@ impl Restic {
 
     /// 保管庫の古いスナップショットを整理する。
     pub fn prune(&self) -> Result<Vec<ResticJson>> {
-        self.run(["prune"], ResticFailure::PruneFailed)
+        self.run(["prune", "--max-unused", "0"], ResticFailure::PruneFailed)
+    }
+
+    pub fn check_read_data_subset(&self, subset: u32) -> Result<Vec<ResticJson>> {
+        let argument = format!("{subset}/12");
+        self.run_with_paths(
+            ["check", "--read-data-subset"],
+            [argument.as_str()],
+            ResticFailure::VerifyFailed,
+        )
     }
 
     /// 初回の送りで保管庫を作る。
@@ -259,6 +270,7 @@ impl Restic {
                 id: parsed.id,
                 snapshots: parsed.snapshots,
                 tags: parsed.tags,
+                time: parsed.time,
             })
             .collect();
         Ok(lines)
@@ -319,7 +331,8 @@ fn parse_json_lines(output: &[u8], _failure: ResticFailure) -> Result<Vec<Restic
                     message_type: parsed.message_type,
                     id: parsed.id,
                     snapshots: parsed.snapshots,
-                    tags: parsed.tags,
+                tags: parsed.tags,
+                time: parsed.time,
                 })
                 .collect()
         })

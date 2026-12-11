@@ -237,6 +237,7 @@ fn st31_target_receipt_round_trips_url_and_id() {
     let receipt = target::RepositoryReceipt {
         url: "rest:http://keep/ashiato".into(),
         id: "repo-id".into(),
+        retention: Default::default(),
     };
     assert_eq!(
         must(target::record_repository(
@@ -255,6 +256,7 @@ fn st31_target_detects_a_different_repository_id() {
     let receipt = target::RepositoryReceipt {
         url: "rest:http://keep/ashiato".into(),
         id: "one".into(),
+        retention: Default::default(),
     };
     assert_eq!(
         target::repository_action(Some(&receipt), &receipt.url, Some("two")),
@@ -271,7 +273,8 @@ fn st31_target_missing_receipt_is_not_created_implicitly() {
         target::repository_action(
             Some(&target::RepositoryReceipt {
                 url: "rest:http://keep/ashiato".into(),
-                id: "one".into()
+                id: "one".into(),
+                retention: Default::default(),
             }),
             "rest:http://keep/ashiato",
             None
@@ -286,6 +289,7 @@ fn st31_target_same_receipt_url_is_eligible_after_a_retry() {
     let receipt = target::RepositoryReceipt {
         url: "rest:http://keep/ashiato".into(),
         id: "one".into(),
+        retention: Default::default(),
     };
     assert!(target::receipt_matches(Some(&receipt), &receipt.url));
     assert_eq!(
@@ -301,6 +305,7 @@ fn st31_target_removes_a_receipt_for_a_new_repository() {
     let receipt = target::RepositoryReceipt {
         url: "rest:http://keep/ashiato".into(),
         id: "one".into(),
+        retention: Default::default(),
     };
     must(target::write_receipt(&state, &receipt));
     must(fs::write(
@@ -322,6 +327,7 @@ fn st31_target_detects_a_changed_repository_url() {
     let receipt = target::RepositoryReceipt {
         url: "rest:http://keep/ashiato".into(),
         id: "one".into(),
+        retention: Default::default(),
     };
     assert!(!target::receipt_matches(
         Some(&receipt),

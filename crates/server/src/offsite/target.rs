@@ -13,6 +13,8 @@ use super::nets;
 pub struct RepositoryReceipt {
     pub url: String,
     pub id: String,
+    #[serde(default)]
+    pub retention: crate::offsite::retention::RetentionState,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,6 +116,7 @@ pub fn record_repository(
         &RepositoryReceipt {
             url: url.to_owned(),
             id: id.to_owned(),
+            retention: Default::default(),
         },
     )?;
     Ok(RepositoryAction::Use)

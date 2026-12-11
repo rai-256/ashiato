@@ -77,6 +77,8 @@ pub struct Sender {
     clock_notices: Vec<BackupNotice>,
     retry_after: Option<DateTime<Utc>>,
     status: &'static str,
+    pending_clock: ClockDecision,
+    pending_previous: Option<DateTime<Utc>>,
 }
 
 impl Sender {
@@ -91,6 +93,8 @@ impl Sender {
             config,
             clock_notices: Vec::new(),
             retry_after: None,
+            pending_clock: ClockDecision::Normal,
+            pending_previous: None,
         })
     }
     pub fn clock_notices(&self) -> &[BackupNotice] {
@@ -104,6 +108,8 @@ impl Sender {
     }
     pub fn receive(&mut self, notice: BackupNotice) -> Result<()> {
         self.clock_notices.push(notice.clone());
+        self.pending_clock = notice.clock;
+        self.pending_previous = notice.previous_started_at;
         if should_send(notice.kind, notice.verified)
             && self.config.configuration_status() == "ok"
             && self.retry_after.is_none_or(|at| at <= Utc::now())
@@ -230,6 +236,14 @@ impl Sender {
         )?;
         let old_parts = part_snapshot_ids(restic.snapshots()?, set.name.as_str());
         restic.forget_ids(&old_parts)?;
+        super::retention::verify_and_retain(
+            &restic,
+            &self.config.state_dir,
+            set.name.as_str(),
+            set.manifest.taken_at,
+            self.pending_clock,
+            self.pending_previous,
+        )?;
         fs::remove_dir_all(staging)?;
         Ok(())
     }
@@ -936,12 +950,14 @@ mod tests {
                 id: Some("current-part".into()),
                 snapshots: None,
                 tags: Some(vec!["set=current".into(), "part".into()]),
+                time: None,
             },
             super::super::restic::ResticJson {
                 message_type: None,
                 id: Some("old-part".into()),
                 snapshots: None,
                 tags: Some(vec!["set=old".into(), "part".into()]),
+                time: None,
             },
         ];
 
