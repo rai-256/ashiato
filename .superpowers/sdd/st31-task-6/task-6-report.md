@@ -58,3 +58,27 @@ Task 6 の受け入れ条件全体は未完。DB 写しを一時 staging から�
 ### 修正後の懸念
 
 暗号化された `manifest.json` の走査と増分親への復号経路はまだ完成していないため、Task 6 全体の完成とは扱わない。
+
+## Fix round 2 report
+
+### 修正
+
+- 暗号化を有効にした回だけ、DB を `backups/staging/<組>/db` に作成して `pg_verifybackup` を通し、DB 全体を平文のまま組へ置かずにファイル単位で暗号化するようにした。暗号化を切った回の ST30 の DB 引数と組の形は維持した。
+- `manifest.json` をメモリから暗号化して最後に書き、`encryption.json` の公開メタデータから鍵なしでも保持・置き場判定ができるようにした。鍵がある回の走査では目録を復号し、暗号化された増分親の DB 目録を staging へ復号して渡す経路を追加した。
+- 暗号化された目録の平文漏えい検査、DB staging の場所、復号後の内容、破損した親の拒否を実データで検証するテストへ置き換え、Scenario 印の重複と `round_trip()` の水増しを除去した。
+- `premises.md` の P13 を、DB staging・暗号化目録走査・読み戻し・共有前検証・空き見積りを試験で確認した確かさ 4 として更新した。
+
+### 検証
+
+- `scripts/verify-run 6.1 --focused` — PASS。
+- `scripts/verify-run 6.1` — PASS（Task 6.1 と ST30 の検証、ST30 は 254 本実行・PASS）。
+- `scripts/verify-run 6.2` — PASS。
+- `cargo test -p ashiato-server st31_local_enc_` — 16/16 passing（`--list` も 15 本以上）。
+- `cargo test -p ashiato-server st30_run_database_copy_uses_the_fixed_arguments` — PASS。
+- `git diff --check` — PASS。
+
+### 自己レビュー
+
+- ST30 の暗号化なし経路では state staging の空き測定を行わず、既存の `pg_basebackup -D <組>.part/db` を維持している。
+- `verify-run` の末尾表示には integration test の 0 件表示も含まれるが、同じ検証コマンド内の `--list` 本数条件は PASS している。
+- 依存のライセンス・脆弱性検査、および既存レビューの非ブロッカー指摘は final review の対象として残る。

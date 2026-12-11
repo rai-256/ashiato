@@ -5293,7 +5293,7 @@ mod place {
         // 原本の段は、替わった方にもフォルダを作って書く
         put(&part, "media/a.jpg", b"a");
 
-        finish(&at, &part, &name, &set.manifest).unwrap_err();
+        finish(&at, &part, &name, &set.manifest, None).unwrap_err();
 
         assert!(names_in(&at.dir).is_empty());
     }

@@ -46,6 +46,8 @@ pub struct EncryptionMark {
     pub seq: u64,
     pub depends_on: Option<String>,
     pub place: String,
+    #[serde(default)]
+    pub taken_at: Option<String>,
 }
 
 impl EncryptionMark {
@@ -55,6 +57,7 @@ impl EncryptionMark {
         seq: u64,
         depends_on: Option<&str>,
         place: &str,
+        taken_at: Option<&str>,
     ) -> Self {
         let fingerprint = key_fingerprint(key);
         Self {
@@ -64,6 +67,7 @@ impl EncryptionMark {
             seq,
             depends_on: depends_on.map(ToOwned::to_owned),
             place: place.to_owned(),
+            taken_at: taken_at.map(ToOwned::to_owned),
         }
     }
 }
@@ -74,6 +78,35 @@ pub fn key_fingerprint(key: &EncryptionKey) -> String {
 
 pub fn encrypt_file(source: &Path, target: &Path, key: &EncryptionKey) -> io::Result<FileMark> {
     encrypt_file_with_stop(source, target, key, || false)
+}
+
+/// メモリ上の目録を、平文ファイルを作らずに暗号化する。
+pub fn encrypt_bytes(bytes: &[u8], target: &Path, key: &EncryptionKey) -> io::Result<()> {
+    let mut output = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(target)?;
+    let recipient = recipient(key);
+    let encryptor = Encryptor::with_recipients(std::iter::once(&recipient as &dyn age::Recipient))
+        .map_err(io::Error::other)?;
+    let mut writer = encryptor
+        .wrap_output(&mut output)
+        .map_err(io::Error::other)?;
+    writer.write_all(bytes)?;
+    writer.finish().map_err(io::Error::other)?;
+    output.sync_all()
+}
+
+pub fn decrypt_bytes(source: &Path, key: &EncryptionKey) -> io::Result<Vec<u8>> {
+    let input = File::open(source)?;
+    let decryptor = Decryptor::new(input).map_err(io::Error::other)?;
+    let identity = identity(key);
+    let mut reader = decryptor
+        .decrypt(std::iter::once(&identity as &dyn age::Identity))
+        .map_err(io::Error::other)?;
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 /// 暗号化中にも停止要求を確認する。出力先は呼び出し側が `.part` 内に用意する。
