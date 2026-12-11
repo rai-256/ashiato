@@ -115,3 +115,32 @@
 
 - F1 の対象テストは、単なる `true`・`size_of`・文字列だけの検査を残さず、送信器の外部結果または送信器状態に結び付く検査へ変更した。
 - Task 8・9 の配線、時計控えの API 接続、ST30 の走査ロックは変更していない。
+
+## Fix round 4
+
+### 対応
+
+- F1: `latest_sequence_wins` を複数の ST30 形式の完全組から Sender が最新 seq の組だけを rest-server へ送る実動作検査に変更した。
+- F1: 保管庫到達不能時の Scenario を実際の `Sender::receive` の送信失敗で検査し、ローカルの組が残り、failing 状態と再試行時刻が設定されることを確認するようにした。
+- F1: staging の Scenario を Sender の送信まで通し、送信後に組ごとの staging が残らず、staging の置き場が state 配下であることを確認するようにした。
+- F1: staging 用の ST30 形式テスト組作成 helper を追加し、対象テストが rest-server の実際の snapshot 結果を検査するようにした。
+
+### TDD Evidence
+
+- RED: 初回の複数テスト名指定は cargo の使い方誤りで無効だった。再実行した `scripts/quiet-run f1-red3 -- ... cargo test -p ashiato-server --lib offsite::sender::tests::st31_send_ ...` は現行実装がすでに振る舞いを満たしていたため 29/29 PASS となり、今回の変更は production code ではなく既存 Scenario テストの実動作化であることを確認した。
+- GREEN: 同じ実環境付きテストを変更後に実行し、29/29 PASS。
+
+### 検証
+
+- `scripts/verify-run 7.1`: PASS、rc=0。証跡は `openspec/changes/st31-offsite-encrypted-copy/evidence.jsonl`。
+- `scripts/quiet-run full-suite-fix4 -- cargo test --workspace`: rc=101。2847 passed、1 failed。失敗は既存の `drops_tests::drops_api_idempotent`（`crates/server/src/drops_tests.rs:236`）で、今回の sender テスト変更とは無関係。
+
+### 変更ファイル
+
+- `crates/server/src/offsite/sender.rs`
+- `openspec/changes/st31-offsite-encrypted-copy/evidence.jsonl`
+
+### Self-review
+
+- 対象の 4 Scenario は `assert!(true)`・サイズ計算・設定文字列だけの検査を残さず、Sender、ST30 形式の組、rest-server または実送信失敗を通る検査にした。
+- Task 8・9 の配線、時計控えの API 接続、ST30 側の走査ロック、production code は変更していない。
