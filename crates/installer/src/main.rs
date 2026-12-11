@@ -3881,11 +3881,9 @@ fn backup_encrypt_command(
     enabled: bool,
     trace: bool,
 ) -> Result<(), String> {
-    if enabled {
-        let key = PathBuf::from(format!(r"{}\offsite\key.json", layout.state_dir));
-        if !key.exists() {
-            return Err("鍵がありません。先に offsite-key new を実行してください".into());
-        }
+    let key = PathBuf::from(format!(r"{}\offsite\key.json", layout.state_dir));
+    if !offsite::encryption_allowed(key.exists(), enabled) {
+        return Err("鍵がありません。先に offsite-key new を実行してください".into());
     }
     let path = commands::settings_path(layout);
     let settings = read_settings(&path)?;

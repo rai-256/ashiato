@@ -83,6 +83,10 @@ pub fn set_encryption(settings: &Value, enabled: bool) -> Value {
     updated
 }
 
+pub fn encryption_allowed(key_exists: bool, enabled: bool) -> bool {
+    !enabled || key_exists
+}
+
 pub fn repo_state(state_path: &Path) -> Result<Option<(String, String)>, String> {
     if !state_path.exists() {
         return Ok(None);
@@ -172,12 +176,17 @@ mod tests {
             &key,
             ["bad", "bad", "bad", key.as_str()]
         ));
+        assert!(confirm_key_attempts(
+            &key,
+            ["bad", "0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ"]
+        ));
     }
 
     #[test]
     // Scenario: 対話できない端末では鍵を作らない
     fn st31_key_format_is_not_used_without_interactive_input() {
         assert!(!key_creation_allowed(false, false));
+        assert!(key_creation_allowed(false, true));
         assert!(key_creation_allowed(true, false));
     }
 
@@ -185,8 +194,13 @@ mod tests {
     // Scenario: 鍵を示す前後に、紙に書くものと置き場所が示される
     fn st31_key_paper_format_has_four_character_groups() {
         let key = OffsiteKey::parse("0123456789ABCDEFGHJKMNPQRSTVWXYZ").unwrap();
-        assert_eq!(format_key_for_paper(&key).split('-').count(), 8);
+        assert_eq!(
+            format_key_for_paper(&key),
+            "0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ"
+        );
         assert!(PAPER_NOTICE.contains("docs/backup-restore.md"));
+        assert!(PAPER_NOTICE.contains("rest-server"));
+        assert!(PAPER_NOTICE.contains("自宅の外"));
     }
 
     #[test]
@@ -200,23 +214,31 @@ mod tests {
     // Scenario: 鍵は設定のファイルとログと命令の引数に出ない
     fn st31_key_never_enters_setup_command_arguments() {
         let command = handoff_acl_command(&Layout::release(), Path::new(r"C:\handoff"));
-        assert!(!command.line().contains("0123456789"));
+        let trace = command.line();
+        assert!(!trace.contains("0123456789ABCDEFGHJKMNPQRSTVWXYZ"));
+        assert!(!trace.contains("RESTIC_PASSWORD"));
         assert!(command.line().contains("/inheritance:r"));
     }
 
     #[test]
     // Scenario: 形の違う場所は設定しない
     fn st31_dest_rejects_invalid_shape() {
-        assert!(validate_destination("https://example").is_err());
+        for value in [
+            "https://example",
+            "rest:ftp://node:8000/a",
+            "rest:http://node:8000",
+        ] {
+            assert!(validate_destination(value).is_err(), "{value}");
+        }
     }
 
     #[test]
     // Scenario: 保管先を設定する口は rest-server へ繋がない
     fn st31_dest_is_only_a_configuration_value() {
         assert!(validate_destination("rest:http://node:8000/a").is_ok());
-        assert!(!validate_destination("rest:http://node:8000/a")
-            .unwrap()
-            .contains("restic"));
+        let configured = validate_destination("rest:http://node:8000/a").unwrap();
+        assert_eq!(configured, "rest:http://node:8000/a");
+        assert!(!configured.contains("rest-server") && !configured.contains("restic"));
     }
 
     #[test]
@@ -227,14 +249,18 @@ mod tests {
         assert_eq!(after["other"], 1);
         assert_eq!(after[OFFSITE_URL], "rest:http://node:8000/a");
         assert_eq!(after[OFFSITE_PASSWORD], "secret");
+        assert!(PAPER_NOTICE.contains("rest-server"));
+        assert!(PAPER_NOTICE.contains("docs/backup-restore.md"));
     }
 
     #[test]
     // Scenario: 保管先の URL を替えると、元の保管庫の場所と手で消す案内が示される
     fn st31_dest_warns_when_state_url_changes() {
-        assert!(
-            destination_warning(Some(("rest:http://old/a", "id")), "rest:http://new/a").is_some()
-        );
+        let notice =
+            destination_warning(Some(("rest:http://old/a", "id")), "rest:http://new/a").unwrap();
+        assert!(notice.contains("rest:http://old/a"));
+        assert!(notice.contains("前の保管庫へは送らず"));
+        assert!(notice.contains("機器で手で消してください"));
     }
 
     #[test]
@@ -248,23 +274,29 @@ mod tests {
     #[test]
     // Scenario: 保管先を外した後に別の URL を設定しても、元の保管庫の場所と手で消す案内が示される
     fn st31_dest_compares_against_state_not_previous_settings() {
-        assert!(
-            destination_warning(Some(("rest:http://old/a", "id")), "rest:http://new/a")
-                .unwrap()
-                .contains("old")
-        );
+        let dir = TempDir::new().unwrap();
+        let state = dir.path().join("state.json");
+        std::fs::write(&state, r#"{"repo":{"id":"id","url":"rest:http://old/a"}}"#).unwrap();
+        let (_, old_url) = repo_state(&state).unwrap().unwrap();
+        let notice = destination_warning(Some((&old_url, "present")), "rest:http://new/a").unwrap();
+        assert!(notice.contains("rest:http://old/a"));
+        assert!(notice.contains("手で消してください"));
     }
 
     #[test]
     // Scenario: 控えた保管庫が無ければ、保管先を設定しても元の保管庫の案内は出ない
     fn st31_dest_does_not_warn_without_state() {
+        let dir = TempDir::new().unwrap();
+        let state = dir.path().join("state.json");
+        assert_eq!(repo_state(&state).unwrap(), None);
         assert!(destination_warning(None, "rest:http://new/a").is_none());
     }
 
     #[test]
     // Scenario: 鍵が無ければ、拠点内の暗号化を入れない
     fn st31_dest_encryption_requires_key_is_represented_by_setting() {
-        assert_eq!(set_encryption(&json!({}), false)[BACKUP_ENCRYPT], false);
+        assert!(!encryption_allowed(false, true));
+        assert!(encryption_allowed(true, true));
     }
 
     #[test]
@@ -279,28 +311,37 @@ mod tests {
     #[test]
     // Scenario: 走らせ直しでは、拠点内の暗号化の印は変わらない
     fn st31_dest_rerun_keeps_encryption_setting() {
-        assert_eq!(
-            set_encryption(&json!({BACKUP_ENCRYPT: true}), true)[BACKUP_ENCRYPT],
-            true
-        );
+        let settings = json!({BACKUP_ENCRYPT: true, "other": "unchanged"});
+        let rerun = update_destination(&settings, Some(("rest:http://node:8000/a", "pw")));
+        assert_eq!(rerun[BACKUP_ENCRYPT], true);
+        assert_eq!(rerun["other"], "unchanged");
+        assert_eq!(rerun[OFFSITE_URL], "rest:http://node:8000/a");
+        assert_eq!(rerun[OFFSITE_PASSWORD], "pw");
     }
 
     #[test]
     // Scenario: repair で設定を作り直すと、保管先の設定し直しを示す
     fn st31_lifecycle_repair_mentions_destination() {
-        assert!(repair_notice().contains("offsite-dest"));
+        let notice = repair_notice();
+        assert!(notice.contains("offsite-dest"));
+        assert!(notice.contains("offsite-key enter"));
     }
 
     #[test]
+    // Scenario: 消すときに保管庫の場所が示され、保管庫は残る
     fn st31_lifecycle_uninstall_keeps_the_offsite_repository() {
         let notice = uninstall_notice(&json!({OFFSITE_URL: "rest:http://node:8000/a"})).unwrap();
-        assert!(notice.contains("rest:http://node:8000/a") && notice.contains("消していません"));
+        assert!(notice.contains("rest:http://node:8000/a"));
+        assert!(notice.contains("保管庫は消していません"));
+        assert!(notice.contains("機器で手で消してください"));
     }
 
     #[test]
     // Scenario: 控えた保管庫が無ければ、何も変えない
     fn st31_repo_new_missing_state_is_noop() {
         let dir = TempDir::new().unwrap();
-        assert_eq!(repo_state(&dir.path().join("missing.json")).unwrap(), None);
+        let state = dir.path().join("offsite").join("state.json");
+        assert_eq!(repo_state(&state).unwrap(), None);
+        assert!(!state.exists());
     }
 }
