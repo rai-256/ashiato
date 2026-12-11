@@ -6,11 +6,11 @@
 
 - バックアップの予定の仕事（`crates/server/src/backup/mod.rs` の `watch`）は 60 秒ごとに `plan::decide` を引き、取る回だけ `run::run_to` を走らせる。
   起動の直後は `BOOT_WAIT`（10 分）待ってから取り直す（`plan.rs:17`・`:314`）。更新の途中の印があると取らない（`Schedule::updating`）
-- `ASHIATO_BACKUP=off` と、設定を読めないときは予定の仕事を起こさない（`backup::start`）。どちらもログに 1 行出すだけで、`App` からは区別できない（`App.backup` は状態の口のための設定で、切っていても入る。`lib.rs:5257`）
+- `ASHIATO_BACKUP=off` と、設定を読めないときは予定の仕事を起こさない（`backup::start`）。どちらもログに 1 行出すだけで、`App` からは区別できない（`App.backup` は`GET /backup-status` のための設定で、切っていても入る。`lib.rs:5257`）
 - 状態の記録 `status.json`（`run.rs` の `StatusRecord`）は `last_success`・`last_failure`・その日の失敗の時刻・置き場ごとの最後に取れた組（`place_success`）・`chosen_unavailable`・`last_attempt` などを持つ。
   「最初に取りにいった回」と「最後に取れた後で最初に失敗した回」の時刻は持たない
-- 状態の口 `GET /backup-status` は画面のログインにだけ返す（`collector_scope.rs` の許す口に無い）。状態の記録が読めないときは空の記録として返す（`status.rs` の `read_record`）
-- 途切れの口 `GET /outages` は、判定を待つ間（`WarmingUp`）・判定済み（`Ready`）の 2 つの様子を返し、判定と台帳の書き込みを助言ロックの中で行う（`outage_store::judge_and_record`）。台帳 `core.outage_ledger` は追記のみで、書き出しに入れない（`export.rs` の `Exclude`）
+- `GET /backup-status` は画面のログインにだけ返す（`collector_scope.rs` の許す口に無い）。状態の記録が読めないときは空の記録として返す（`status.rs` の `read_record`）
+- `GET /outages` は、判定を待つ間（`WarmingUp`）・判定済み（`Ready`）の 2 つの様子を返し、判定と台帳の書き込みを助言ロックの中で行う（`outage_store::judge_and_record`）。台帳 `core.outage_ledger` は追記のみで、書き出しに入れない（`export.rs` の `Exclude`）
 - 携帯は位置の生存信号の契機（6 時間ごと・起動時）で `OutagePoller.poll()` と `StoragePoller.poll()` を順に呼ぶ（`LocationService.kt:1453`・`:1462`）。通知チャネルは途切れ `outage`・自宅への保存 `storage`（空きと送れない大きい動画）
 - PC の収集アプリは時計の測定の契機（1 時間ごと）で `poll_outages` を呼ぶ（`runtime.rs:829`）。見張り（`watch.rs`）は収集アプリが止まっているときだけ `GET /outages` を 1 回読む。通知の札は `toast.rs` の定数（`outage`・`unsent`・`watch-unreachable` など）
 - 画面の見出しの上の帯は `Root.tsx` の `Bands`（`UpdateBand`・`OutageBand`・`ApprovalBand`）。画面はバックアップの状態をどこにも出していない
@@ -30,7 +30,7 @@
 
 ## Decisions
 
-### D1（仮）. 新しい読み出しの口 `GET /server-alerts` と応答の形（Q4 の推奨）
+### D1（仮）. 新しい読み出しのエンドポイント `GET /server-alerts` と応答の形（Q4 の推奨）
 
 ```json
 { "status": "ready", "judged_at": "2026-12-11T03:00:00Z",
@@ -41,13 +41,13 @@
 - `status`: `ready`（判定済み。`alerts` が付く）か `pending`（判定を待っている。`alerts` の欄を置かない）。`/outages` の `warming_up` と語を揃えないのは、待つ理由が起動の後の経過だけでないから
 - `alert_id`: 台帳の「始まり」の行の識別子（D8）。`domain`: いまは `backup` だけ。`kind`: `backup_stale` / `backup_chosen_unavailable` / `backup_unreadable`
 - `since`: 数え始めた時刻（D3）。`backup_unreadable` では台帳でその種類になったと判定した時刻
-- `last_success_at`: `backup_stale` は最後に取れた組（どの置き場でも）の時刻、`backup_chosen_unavailable` は選んだ置き場に最後に取れた組の時刻、`backup_unreadable` は空（`null`）
+- `last_success_at`: `backup_stale` は最後に取れた組（どの置き場でも。D3 の 1 の時刻）の時刻、`backup_chosen_unavailable` は選んだ置き場に最後に取れた組の時刻、`backup_unreadable` は空（`null`）
 - 問い合わせの文字列: `device_id`（あれば「この端末に返した」を台帳に残す）・`user_id`（省略すると既定の利用者）。`/outages` と同じ
 - 認可: `authorize`（収集アプリの資格情報か画面のログイン）。`collector_scope.rs` の `COLLECTOR_ALLOWED` に `(GET, "/server-alerts")` を足す。衛星の許す口には足さない
 - 応答に置き場の場所・失敗の種類（`db_copy_failed` など）・誤りの本文を載せない。失敗の種類を返さないのは、通知の文面に出さないものを端末へ渡さないため（端末で文面を分けたくなったら種類を足す）
 - OpenAPI: `ServerAlertsResponse`・`ServerAlertItem`・`ServerAlertsStatus` を `bin/openapi.rs` に足し、`docs/openapi.json` を作り直す。`domain`・`kind` は列挙にせず文字列にする（読む側が知らない値を飛ばす約束なので、契約の上でも値を足せる形にする）
 - 代わりの案（Q4 のほかの選択肢）: `/outages` に混ぜる・`/media/storage` に足す・`/backup-status` を収集アプリに読ませる。退けた理由は `deep-questions.json` の Q4
-- 反転条件: Q4 の答えが推奨と違えば、その形に直す（口の形は収集アプリとサーバを一緒に直せば戻る）
+- 反転条件: Q4 の答えが推奨と違えば、その形に直す（エンドポイントの形は収集アプリとサーバを一緒に直せば戻る）
 
 ### D2（仮）. 知らせるまでの時間は 50 時間（Q2 の推奨）
 
@@ -59,24 +59,27 @@
 
 ### D3（仮）. 数え始めの時刻と、状態の記録に足す 2 つの欄
 
-`StatusRecord` に 2 つの欄を足す（`#[serde(default)]`。前の版の記録は欄が無いまま読める）:
+`StatusRecord` に 3 つの欄を足す（`#[serde(default)]`。前の版の記録は欄が無いまま読める）:
 
 | 欄 | 書く時 | 消す時 |
 |---|---|---|
 | `first_attempt: Option<DateTime>` | `run_to` が回を始めたとき、空なら `started` を入れる（取れた回も失敗した回も） | 消さない・書き換えない |
 | `failing_since: Option<DateTime>` | 回が失敗したとき、空なら失敗の時刻を入れる | 回が取れたとき |
+| `chosen_first_attempt: Option<{mark, at}>` | 置き場を選んでいて回を始めたとき、空か印がいまの選んだ置き場の印と違えば `{いまの印, started}` を入れる | 置き場を選んでいない回で消す |
 
 数え始め（`backup_stale`）は次の順に最初に使えるもの。「使える」は値があって今より先でないこと:
-1. 最後に取れた組の時刻（`last_success.at`）
+1. 最後に取れた組の時刻。状態の記録の `last_success.at` と、置き場（既定と、読める選んだ置き場）に残る組の目録の最新の `taken_at` の新しい方（目録は `status.rs` の `count_sets` と同じ数え方で読み、同じ大きさの控え `config.sizes` を使う。壊れた記録を次の回が空から書き直しても、置き場の組から最後に取れた時刻が戻る。review/spec.md R3）
 2. `failing_since`
 3. 取れた組が一度も無い（`last_success` も `place_success` も空）ときだけ `first_attempt`
 
 どれも使えなければ判定しない（前の版の記録で一度も取れていない PC は、次に取りにいくまで黙る —— spec の Scenario「前の版の状態の記録で一度も取れていなければ、次に取りにいくまで判定しない」）。
-`backup_chosen_unavailable` の数え始めは、選んだ置き場の最後に取れた組（`last_success_in(chosen の印)`）の時刻、無ければ `first_attempt`。
+`backup_chosen_unavailable` の数え始めは、選んだ置き場の最後に取れた組（`last_success_in(chosen の印)`。今より先なら使わない）の時刻、無ければ `chosen_first_attempt`（印がいまの選んだ置き場と同じときだけ）。どちらも無ければ判定しない。
+置き場を選び直した直後に、前の置き場の時刻や `first_attempt` から数えて 50 時間を待たずに鳴らないため（review/spec.md R12）。
 
 - 失わない側を選んでいる: 足すのは状態の記録（ファイル）の欄だけで、DB と記録の形は変えない。消しても次の回で書き直る
 - 時計が戻った場合（`last_success.at` が今より先）: 1 を飛ばして 2 を使う。2 が無ければ判定しない（spec の Scenario 2 本）
-- 反転条件: 回の時刻を状態の記録以外（組の目録）から読み直す必要が出たら（状態の記録が消えた PC が多いと分かったら）、目録の最新の組の時刻を 1 の代わりに使う
+- 状態の記録が壊れているとき: 次の回が書き直すまでは `backup_unreadable`（D5）。書き直した後は、1 の目録の時刻で `backup_stale` を数える（台帳では同じ異常の種類の変化。重さが同じなので鳴らし直さない）。`first_attempt` は書き直した回から始まるが、目録に組があれば使わない
+- 反転条件: 目録を読む費用が問い合わせのたびに重いと分かったら（組が多い置き場）、最新の組の時刻だけを予定の仕事が覚えて渡す
 
 ### D4（仮）. 判定を待つ条件（起動の直後・取っている途中）
 
@@ -85,7 +88,7 @@
 | 欄 | 書く時 |
 |---|---|
 | `booted_at` | 予定の仕事を起こした時刻（`watch` の `booted_at`） |
-| `boot_settled: bool` | 起動の後の最初の回が取れたか失敗したとき。または、起動の後の最初の見直しの判定が「今日は取り済み」「まだ時刻でない」だったとき（取り直しが要らない） |
+| `boot_settled: bool` | 起動の後の最初の回が取れたか失敗したとき。または、起動の後の見直しの判定が、起動の待ち（`BootDelay`）でも更新の途中でもなく取らない判定（「今日は取り済み」「まだ時刻でない」）だったとき（取り直しが要らない）。判定は `review` の前に抜ける `nothing_to_do` の分岐（`decide_from`）でも拾う（review/spec.md R13） |
 | `running_since: Option<DateTime>` | `run_to` を始める直前に入れ、終わったら消す |
 
 `pending` を返すのは次のどれか:
@@ -105,7 +108,7 @@
 - `Running`: 状態の記録を読む。ファイルが無いのは「まだ取りにいっていない」（異常ではない）。**あるのに読めない**（JSON として読めない・大きすぎる・読み出しの誤り）なら `backup_unreadable`。読めれば D3 で `backup_stale`、そうでなければ `backup_chosen_unavailable` を見る
 - 1 つの時点で返すのは多くても 1 件。優先は `backup_unreadable` → `backup_stale` → `backup_chosen_unavailable`
 - 重さ（端末が鳴らし直すかを決める。D6）: `backup_chosen_unavailable` = 1、`backup_stale` = 2、`backup_unreadable` = 2。重さは収集アプリと見張りと画面がそれぞれ持つ表で、サーバは返さない（知らない種類は飛ばすので、重さも知らない種類には要らない）
-- 状態の記録を読むのは `spawn_blocking` の中（`status.rs` の `get` と同じ。応答の無いドライブで実行環境を塞がない）。読む関数は `read_record` と別に、読めないことを返す形を足す（`read_record` は空の記録に代えるので、状態の口の振る舞いを変えないために触らない）
+- 状態の記録を読むのは `spawn_blocking` の中（`status.rs` の `get` と同じ。応答の無いドライブで実行環境を塞がない）。読む関数は `read_record` と別に、読めないことを返す形を足す（`read_record` は空の記録に代えるので、`GET /backup-status` の振る舞いを変えないために触らない）
 - 反転条件: Q3 の答えが「古さだけ」なら `backup_chosen_unavailable` と `backup_unreadable` を外す。「古い組を消さなかった回も足す」なら種類 `backup_retention_skipped`（重さ 1）を足す
 
 ### D6（仮）. 端末の決め方と覚え（Q5 の推奨・Q1 の推奨）
@@ -118,12 +121,14 @@ PC（`crates/collector-windows/src/server_alert_notice.rs`。新規）と携帯�
 - 除いた後に、`sounded` に無い識別子か、重さが `sounded` の種類より重い 1 件がある: 音つきで出し、その識別子の種類を `sounded` に入れる
 - それ以外: 音を鳴らさずに中身を差し替える（出ていなければ音を鳴らさずに出す）。`sounded` の種類は軽くなっても書き換えない（「軽くなった後にまた重くなっても、鳴らした種類より重くなければ鳴らない」）
 - 問い合わせが届かない・200 以外の答え（前の版のサーバの 404 を含む）・`pending`: 何もしない（覚えも通知も変えない）
-- 問い合わせの契機: 携帯は `LocationService` の 2 か所で `storagePoller.poll()` の**後**に `serverAlertPoller.poll()`（D11 の空きのレベルを先に読む）。PC は `poll_outages` の隣で同じ条件（送り先が開いている・測り直しでない）で `poll_server_alerts`。問い合わせは別の糸で待たない（`OutagePoller` と同じ）
+- 問い合わせの契機: 携帯は `LocationService` の 2 か所で `storagePoller.poll()` の後に `serverAlertPoller.poll()` を呼ぶ。`ServerAlertPoller` は自分の糸を持たず、`StoragePoller` と同じ 1 本の糸（`Executors.newSingleThreadExecutor()`）に積む。同じ契機の空きの読み出しが終わってから一覧を読むので、その契機で読めた空きのレベルを D11 が使う（review/spec.md R4）。PC は `poll_outages` の隣で同じ条件（送り先が開いている・測り直しでない）で `poll_server_alerts`。問い合わせは別の糸で待たない（`OutagePoller` と同じ）
 - 見張り: `watch::run_once` の途切れの問い合わせと通知の後に、同じ `cfg.device_id` で 1 回問い合わせ、同じ `decide` と `server-alert-notice.json` で知らせる。届かない数え（`watch-state.json`）には使わない
 - 通知を出せない（権限・差出人の登録の失敗）: `kind="server_alert_notice_skipped"` と誤りの種類だけをログに出し、覚えは進めない（次の契機でまた試す）。収集と送信は続ける
 - 反転条件: Q5 の答えが「7 日ごとにも鳴らす」なら覚えに最後に鳴らした時刻を足す。「鳴らし直さない」なら重さの比べを外す
 
 ### D7（仮）. 通知の札・チャネルと文面
+
+文面は spec（data-durability「携帯と PC の収集アプリと PC の見張りが、サーバの異常を OS の通知で知らせる」）に書いた。表は同じものの写し:
 
 | 種類 | 題 | 本文 |
 |---|---|---|
@@ -169,15 +174,16 @@ PC（`crates/collector-windows/src/server_alert_notice.rs`。新規）と携帯�
 ### D10（仮）. 画面の帯
 
 `web/src/ServerAlertBand.tsx`（新規）を `Root.tsx` の `Bands` の `OutageBand` の次に並べる。頁の読み込みで `fetch("/api/server-alerts")`（端末識別子なし）を 1 回。
-`status` が `ready` で、知っている領域・種類の 1 件があるときだけ `role="status"` の帯を出す。1 件ごとに「<題>（<本文>）」を D7 の文言で 1 行。文言は `messages.ts` の新しい節。リンクは置かない（画面にバックアップの状態の頁が無い）。
+`status` が `ready` で、知っている領域・種類の 1 件があるときだけ `role="status"` の帯を出す。1 件ごとに「<題>（<本文>）」を D7 の文言で 1 行（spec に書いた）。文言は `messages.ts` の新しい節。リンクは置かない（画面にバックアップの状態の頁が無い）。
 
 - 反転条件: 帯が 1 日の画面で邪魔だと本人が返したら、稼働状況の頁だけにする（CH35 D9 と同じ）。画面にバックアップの状態の頁ができたら、そこへのリンクを足す
 
 ### D11（仮）. 携帯の空きの通知との重なり（Q3 の推奨の細部）
 
-携帯は `StoragePoller` が最後に読めた空きのレベルを SharedPreferences に残す（鍵 `last_read_level`。読めなかった回は書き換えない）。`ServerAlertNotice` はそれを読み、`backup_stopped` 以上（`backup_stopped`・`refusing`）の間は `backup_stale` の 1 件を除く（通知にも、鳴らすかどうかにも数えない。覚えは D6 のとおり除く前の一覧で保つ）。
+携帯は `StoragePoller` が最後に読めた空きのレベルを SharedPreferences に残す（鍵 `last_read_level`。読めなかった回は書き換えない）。`ServerAlertNotice` はそれを読み、`backup_stopped` の間は `backup_stale` の 1 件を除く（通知にも、鳴らすかどうかにも数えない。覚えは D6 のとおり除く前の一覧で保つ）。
 
 - `backup_chosen_unavailable` と `backup_unreadable` は除かない（空き不足が原因ではない）
+- `refusing`（原本の受け取りを断っている段）では除かない。`refusing` は原本の置き場の空きの段で、バックアップの置き場の空きが足りていてもなりうる。その通知の文面もバックアップに触れないので、同じ状態を 2 通出すことにならない（review/spec.md R5）
 - PC・見張り・画面は空きの通知を持たないので除かない
 - 出所: CH35 Q4 の本人の答え「同じ状態を同じ端末で 2 通出さない」（`openspec/specs/collection-coverage/spec.md`）と、空き不足の失敗 `no_space` と `backup_stopped` がほぼ同じ空きの条件を見ていること（review/deep.md R2）
 - 反転条件: 空きの通知が出ている間もバックアップの通知を見たいと本人が返したら、除くのをやめる
@@ -186,14 +192,15 @@ PC（`crates/collector-windows/src/server_alert_notice.rs`。新規）と携帯�
 
 共有のサーバはバックアップを切って起きる（`tools/stack.sh`）ので、異常のある状態をサーバに作れない。
 帯の表示の Scenario（出る・出ない・`pending`・失敗・知らない種類・1 回だけ）は、本物のブラウザで `page.route("**/api/server-alerts*")` で応答を差し替えて確かめる。
-「画面の問い合わせはサーバの異常を届けたことを台帳に残さない」は、差し替えずに共有のサーバへ通し、ブラウザが送った要求の URL に `device_id` が無いことと、台帳の `delivered` の行の数が変わらないことを DB で確かめる。端末識別子の無い問い合わせが台帳に書かないことそのものは、サーバの試験（Task 4）が DB で固定する。
+「画面はサーバの異常の一覧を端末識別子を添えずに問い合わせる」は、ブラウザが送った要求の URL に `device_id` が無いことを確かめる。端末識別子の無い問い合わせが台帳に書かないことそのものは、サーバの試験（Task 3 の「端末識別子の無い問い合わせはサーバの異常を届けたことを残さない」）が DB で固定する。
+共有のサーバには異常のある状態を作れないので、台帳の行の数を e2e で比べても何も確かめない（review/spec.md R8）。
 
 - 判定（どの状態で何を返すか）はサーバの Rust の試験が DB と状態の記録で固定する。e2e は画面の振る舞いだけを見る
 - 反転条件: 応答の差し替えで画面とサーバの食い違いを見逃したと分かったら、e2e 専用のサーバを状態の記録つきで起こす形（CH35 の e2e の専用のサーバと同じ）にする
 
 ### D13. 申し送り
 
-- `docs/handoff/ST44.md`: 収集アプリの資格情報を締めるとき、`GET /server-alerts` と `GET /media/storage`（CH30）も例外に残す（残さないと、バックアップと空きの通知が黙って出なくなる。review/deep.md R9）
+- ST44 には申し送らない。ST44 は archive 済みで、収集アプリの資格情報の範囲は `COLLECTOR_ALLOWED` で既に締まっている。この change が自分でそこに 1 行足し、収集アプリの資格情報で 200 を見る試験も Task 4 が持つ（review/deep.md R9 の前提が今のコードと合わなかった。review/spec.md R14）
 - `docs/handoff/ST32.md` の ST30 Q5 の節: CH39 が「最後に取れた組が古い」「選んだ置き場に届かない」を引き受けたこと、残したもの（古い組を消さなかった回・写しの無い書庫の確認待ち・復元テストの促し）は同じ一覧に種類を足せること
 - `docs/handoff/ST31.md`・`docs/handoff/ST10.md`: 拠点外の写しの失敗・週次の突き合わせの食い違いを知らせるなら、`GET /server-alerts` に領域（`offsite`・`reconcile`）と種類を足し、台帳と端末の決め方（知らない種類を飛ばす・重さの表）に載せる
 
@@ -221,7 +228,7 @@ CH35 D15 と同じ形にする。サーバの試験（`ch39_api_fixture_`）が 
 | Q1（推奨: 携帯・PC・画面の帯） | D6・D7・D10・D14 |
 | Q2（推奨: 50 時間） | D2・D3・D4 |
 | Q3（推奨: 古さ・選んだ置き場に届かない・状態が読めない） | D3・D5・D11 |
-| Q4（推奨: 種類つきの一覧の口） | D1・D13・D15 |
+| Q4（推奨: 種類つきの一覧のエンドポイント） | D1・D13・D15 |
 | Q5（推奨: 重くなったときだけ 1 回鳴らし直す） | D6 |
 | Q6（推奨: 残す。A・答え待ち） | D8・D9 |
 
