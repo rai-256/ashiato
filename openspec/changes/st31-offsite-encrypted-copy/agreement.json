@@ -1,6 +1,6 @@
 {
   "status": "accepted",
-  "digest": "7f9f3463fed7a4a97dc9ff24d0e16747d52a2d5a841bfa4e93d4cc8e57fc8597",
+  "digest": "96f1972f91d944aedfe786c9804e91a52e227d85c8fa75c2220173b0b58b1abb",
   "head": "7cdb34a6c61693e8d8548b7f00eca26f02ecfb36",
   "answers": "deep-answers-5.txt",
   "picked": "合意する",
@@ -70,6 +70,16 @@
       "id": "IMP-12",
       "severity": "medium",
       "title": "保管先の URL を替えると、前の保管庫は外されず、本人に示されないまま残る"
+    }
+  ],
+  "carried": [
+    {
+      "from": "7f9f3463fed7a4a97dc9ff24d0e16747d52a2d5a841bfa4e93d4cc8e57fc8597",
+      "because": [
+        "Q15",
+        "Q16"
+      ],
+      "at": "2026-12-11T08:42:09Z"
     }
   ]
 }
