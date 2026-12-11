@@ -152,6 +152,27 @@ impl Restic {
         self.run(["snapshots"], ResticFailure::SendFailed)
     }
 
+    /// 保管庫の実データ量を、決まった欄だけ読む。
+    pub fn stats_bytes(&self) -> Result<u64> {
+        let mut command = self.command()?;
+        let output = command
+            .args(["stats", "--mode", "raw-data"])
+            .output()
+            .map_err(|_| anyhow::Error::new(ResticError(ResticFailure::SendFailed)))?;
+        if !output.status.success() {
+            return Err(anyhow::Error::new(ResticError(ResticFailure::from_output(
+                output.status.code().unwrap_or(1),
+                &[output.stdout.as_slice(), output.stderr.as_slice()].concat(),
+            ))));
+        }
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout)
+            .map_err(|_| anyhow::Error::new(ResticError(ResticFailure::SendFailed)))?;
+        Ok(value
+            .get("total_size")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0))
+    }
+
     /// 保管庫の控えに保存する restic repository id を読む。
     pub fn repository_id(&self) -> Result<String> {
         let mut command = self.command()?;

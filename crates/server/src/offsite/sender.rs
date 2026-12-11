@@ -2,6 +2,7 @@ use crate::backup::encryption::{decrypt_file, EncryptionKey};
 use crate::backup::plan::SetKind;
 use crate::backup::run::{scan_sets_with_key, CompletedSet};
 use crate::offsite::key::OffsiteKey;
+use crate::offsite::status::{self, OffsiteFailure, OffsiteSending, OffsiteSent};
 use anyhow::{Context, Result};
 use chrono::{DateTime, FixedOffset, Timelike, Utc};
 use serde::{Deserialize, Serialize};
@@ -88,14 +89,24 @@ impl Sender {
             fs::remove_dir_all(&staging).context("拠点外の一時の写しを消せない")?;
         }
         fs::create_dir_all(&staging)?;
-        Ok(Self {
+        let sender = Self {
             status: config.configuration_status(),
             config,
             clock_notices: Vec::new(),
             retry_after: None,
             pending_clock: ClockDecision::Normal,
             pending_previous: None,
-        })
+        };
+        sender.persist_status(|record| {
+            record.status = sender.status.to_owned();
+            record.local_encryption = sender.config.local_key.is_some();
+            record.key_fingerprint = sender
+                .config
+                .offsite_key
+                .as_ref()
+                .map(OffsiteKey::fingerprint);
+        });
+        Ok(sender)
     }
     pub fn clock_notices(&self) -> &[BackupNotice] {
         &self.clock_notices
@@ -121,12 +132,31 @@ impl Sender {
             && self.config.configuration_status() == "ok"
             && self.retry_after.is_none_or(|at| at <= Utc::now())
         {
+            self.persist_status(|record| {
+                record.status = "ok".to_owned();
+                record.sending = notice.set_dir.file_name().map(|name| OffsiteSending {
+                    name: name.to_string_lossy().into_owned(),
+                    completed_parts: 0,
+                });
+            });
             if let Err(error) = self.send_latest() {
                 self.status = "failing";
+                let kind = status::failure_kind(&error);
+                tracing::warn!(kind = "offsite", reason = kind.as_str(), "拠点外へ送れない");
+                self.persist_status(|record| {
+                    record.status = "failing".to_owned();
+                    record.sending = None;
+                    record.last_failure = Some(OffsiteFailure {
+                        at: Utc::now(),
+                        kind,
+                    });
+                });
                 self.retry_after = Some(Utc::now() + Duration::from_secs(60 * 60));
                 return Err(error);
             }
             self.status = "ok";
+            tracing::info!(kind = "offsite", reason = "sent", "拠点外へ送った");
+            self.persist_status(|record| record.status = "ok".to_owned());
             self.retry_after = None;
             self.pending_clock = ClockDecision::Normal;
             self.pending_previous = None;
@@ -136,6 +166,7 @@ impl Sender {
     pub fn send_latest(&mut self) -> Result<()> {
         if self.config.configuration_status() != "ok" {
             self.status = "not_configured";
+            self.persist_status(|record| record.status = "not_configured".to_owned());
             return Ok(());
         }
         let scan = scan_sets_with_key(&self.config.sets_dir, self.config.local_key.as_ref())?;
@@ -182,6 +213,13 @@ impl Sender {
             &self.config.rest_password,
             offsite_key,
         );
+        self.persist_status(|record| {
+            record.status = "ok".to_owned();
+            record.sending = Some(OffsiteSending {
+                name: set.name.as_str().to_owned(),
+                completed_parts: 0,
+            });
+        });
         if super::target::read_receipt(&self.config.state_dir)?.is_none() {
             restic.init()?;
             let id = restic.repository_id()?;
@@ -230,6 +268,11 @@ impl Sender {
                 set.manifest.taken_at,
                 upload_limit(Utc::now(), self.config.day_limit_kib),
             )?;
+            self.persist_status(|record| {
+                if let Some(sending) = record.sending.as_mut() {
+                    sending.completed_parts = (index + 1) as u64;
+                }
+            });
             fs::remove_dir_all(part)?;
         }
         let tags = vec![
@@ -244,6 +287,19 @@ impl Sender {
             set.manifest.taken_at,
             upload_limit(Utc::now(), self.config.day_limit_kib),
         )?;
+        let snapshots = restic.snapshots()?;
+        let repository_bytes = restic.stats_bytes()?;
+        self.persist_status(|record| {
+            record.status = "ok".to_owned();
+            record.last_sent = Some(OffsiteSent {
+                name: set.name.as_str().to_owned(),
+                started_at: set.manifest.taken_at,
+                finished_at: Utc::now(),
+            });
+            record.sending = None;
+            record.snapshots = snapshots.len() as u64;
+            record.repository_bytes = repository_bytes;
+        });
         let old_parts = part_snapshot_ids(restic.snapshots()?, set.name.as_str());
         restic.forget_ids(&old_parts)?;
         super::retention::verify_and_retain(
@@ -256,6 +312,12 @@ impl Sender {
         )?;
         fs::remove_dir_all(staging)?;
         Ok(())
+    }
+
+    fn persist_status(&self, update: impl FnOnce(&mut status::OffsiteStatusRecord)) {
+        let mut record = status::read(&self.config.state_dir);
+        update(&mut record);
+        let _ = status::write(&self.config.state_dir, &record);
     }
 
     fn send_latest_available(&mut self, before_seq: u64) -> Result<()> {

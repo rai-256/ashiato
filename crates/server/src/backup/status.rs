@@ -20,6 +20,9 @@ use super::run::{
     place_of, set_folders, BackupConfig, LastFailure, ManifestStamp, PlaceAt, RetentionSkipped,
     StatusRecord,
 };
+use crate::offsite::status::{
+    self as offsite_state, OffsiteFailure, OffsitePruneSkipped, OffsiteSending, OffsiteSent,
+};
 use crate::update_status::{read_bounded, ReadFileError};
 
 /// これより大きい状態の記録は読まない。
@@ -53,6 +56,41 @@ pub struct BackupStatus {
     pub missing_archive_copies: Option<u64>,
     /// 最後に選んだ置き場に届かなかった回。置き場を選んでいなければ空。
     pub chosen_unavailable: Option<BackupChosenUnavailable>,
+    /// 拠点外へ送った状態。
+    pub offsite: OffsiteStatus,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct OffsiteStatus {
+    pub status: String,
+    pub last_sent: Option<OffsiteSent>,
+    pub sending: Option<OffsiteSending>,
+    pub last_failure: Option<OffsiteFailure>,
+    pub snapshots: u64,
+    pub repository_bytes: u64,
+    pub prune_skipped: Option<OffsitePruneSkipped>,
+    pub estimated_monthly_cost_yen: u64,
+    pub cost_over_limit: bool,
+    pub key_fingerprint: Option<String>,
+    pub local_encryption: bool,
+}
+
+impl Default for OffsiteStatus {
+    fn default() -> Self {
+        Self {
+            status: "not_configured".to_owned(),
+            last_sent: None,
+            sending: None,
+            last_failure: None,
+            snapshots: 0,
+            repository_bytes: 0,
+            prune_skipped: None,
+            estimated_monthly_cost_yen: 0,
+            cost_over_limit: false,
+            key_fingerprint: None,
+            local_encryption: false,
+        }
+    }
 }
 
 /// 最後に取れた組。
@@ -105,7 +143,41 @@ pub async fn get(State(app): State<crate::App>) -> Json<BackupStatus> {
             BackupStatus::default()
         });
     status.missing_archive_copies = missing_archive_copies;
+    status.offsite = read_offsite(&app.backup);
     Json(status)
+}
+
+fn read_offsite(config: &Option<BackupConfig>) -> OffsiteStatus {
+    let Some(config) = config else {
+        return OffsiteStatus::default();
+    };
+    let root = config.state_dir.parent().unwrap_or(&config.state_dir);
+    let record = offsite_state::read(root);
+    let price = std::env::var("ASHIATO_OFFSITE_YEN_PER_GB_MONTH")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0);
+    let monthly_cost_yen = record.monthly_cost_yen(price);
+    let cost_over_limit = record.cost_over_limit(price);
+    let status = match record.status.as_str() {
+        "not_configured" | "ok" | "failing" => record.status,
+        _ => "not_configured".to_owned(),
+    };
+    OffsiteStatus {
+        status,
+        last_sent: record.last_sent,
+        sending: record.sending,
+        last_failure: record.last_failure,
+        snapshots: record.snapshots,
+        repository_bytes: record.repository_bytes,
+        prune_skipped: record.prune_skipped,
+        estimated_monthly_cost_yen: monthly_cost_yen,
+        cost_over_limit,
+        key_fingerprint: record
+            .key_fingerprint
+            .or_else(|| offsite_state::read_fingerprint(root)),
+        local_encryption: config.local_encryption_requested,
+    }
 }
 
 /// 状態の記録と組の置き場から分かる欄。
@@ -134,6 +206,7 @@ fn read_places(config: &BackupConfig, sizes: &mut HashMap<PathBuf, Counted>) -> 
             .chosen_unavailable
             .filter(|_| config.chosen.is_some())
             .map(|at| BackupChosenUnavailable { at }),
+        offsite: OffsiteStatus::default(),
     }
 }
 

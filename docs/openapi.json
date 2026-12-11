@@ -3148,7 +3148,8 @@
         "type": "object",
         "description": "状態の口の応答（欄と語は spec「バックアップの状態を、画面のログインが要る口とログで読める」）。",
         "required": [
-          "sets"
+          "sets",
+          "offsite"
         ],
         "properties": {
           "chosen_unavailable": {
@@ -3192,6 +3193,10 @@
             "format": "int64",
             "description": "写しの無い書庫の確認待ちの数。数えられなければ空。",
             "minimum": 0
+          },
+          "offsite": {
+            "$ref": "#/components/schemas/OffsiteStatus",
+            "description": "拠点外へ送った状態。"
           },
           "retention_skipped": {
             "oneOf": [
@@ -5973,6 +5978,175 @@
               "type": "string",
               "format": "uuid"
             }
+          }
+        }
+      },
+      "OffsiteFailure": {
+        "type": "object",
+        "required": [
+          "at",
+          "kind"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/OffsiteFailureKind"
+          }
+        }
+      },
+      "OffsiteFailureKind": {
+        "type": "string",
+        "enum": [
+          "not_configured",
+          "not_private_network",
+          "unreachable",
+          "auth_failed",
+          "repo_mismatch",
+          "repo_missing",
+          "no_space",
+          "send_failed",
+          "source_unreadable",
+          "verify_failed",
+          "prune_failed"
+        ]
+      },
+      "OffsitePruneSkipped": {
+        "type": "object",
+        "required": [
+          "at",
+          "reason"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "OffsiteSending": {
+        "type": "object",
+        "required": [
+          "name",
+          "completed_parts"
+        ],
+        "properties": {
+          "completed_parts": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "OffsiteSent": {
+        "type": "object",
+        "required": [
+          "name",
+          "started_at",
+          "finished_at"
+        ],
+        "properties": {
+          "finished_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "name": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "OffsiteStatus": {
+        "type": "object",
+        "required": [
+          "status",
+          "snapshots",
+          "repository_bytes",
+          "estimated_monthly_cost_yen",
+          "cost_over_limit",
+          "local_encryption"
+        ],
+        "properties": {
+          "cost_over_limit": {
+            "type": "boolean"
+          },
+          "estimated_monthly_cost_yen": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "key_fingerprint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_failure": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OffsiteFailure"
+              }
+            ]
+          },
+          "last_sent": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OffsiteSent"
+              }
+            ]
+          },
+          "local_encryption": {
+            "type": "boolean"
+          },
+          "prune_skipped": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OffsitePruneSkipped"
+              }
+            ]
+          },
+          "repository_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "sending": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OffsiteSending"
+              }
+            ]
+          },
+          "snapshots": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "status": {
+            "type": "string"
           }
         }
       },
