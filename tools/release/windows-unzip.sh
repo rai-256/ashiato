@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 使い方: windows-unzip.sh [--check-workflows [<root>]|--self-test]
+# 使い方: windows-unzip.sh [--check-workflows [<root>]|--check-dir <dir>|--self-test]
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -51,6 +51,25 @@ except ImportError:
 
 root = sys.argv[1]
 bad = []
+
+def windows_runner(job):
+    runner = job.get("runs-on", "")
+    if isinstance(runner, list):
+        return any("windows" in str(value).lower() for value in runner)
+    runner = str(runner)
+    if "windows" in runner.lower():
+        return True
+    # A matrix expression cannot be silently ignored: resolve the usual
+    # matrix key from its declared values, or make the workflow author decide.
+    if runner.startswith("${{ matrix.") and runner.endswith(" }}"):
+        key = runner[len("${{ matrix."):-len(" }}")]
+        matrix = ((job.get("strategy") or {}).get("matrix") or {})
+        values = matrix.get(key)
+        if isinstance(values, list):
+            return any("windows" in str(value).lower() for value in values)
+        bad.append(f"{filename}:{job_name}: runs-on の matrix {key} を判定できない")
+    return False
+
 for filename in ("ci.yml", "number.yml", "nightly.yml"):
     path = f"{root}/.github/workflows/{filename}"
     try:
@@ -62,7 +81,9 @@ for filename in ("ci.yml", "number.yml", "nightly.yml"):
     workflow_shell = ((doc.get("defaults") or {}).get("run") or {}).get("shell")
     jobs = doc.get("jobs") or {}
     for job_name, job in jobs.items():
-        if not isinstance(job, dict) or "windows" not in str(job.get("runs-on", "")).lower():
+        if not isinstance(job, dict):
+            continue
+        if not windows_runner(job):
             continue
         steps = job.get("steps") or []
         if not any("tools/release/" in str(step.get("run", "")) for step in steps if isinstance(step, dict)):
@@ -74,13 +95,16 @@ for filename in ("ci.yml", "number.yml", "nightly.yml"):
             reason = "actions/checkout の直後の step が無い"
         else:
             step = steps[checkout + 1]
-            run = str(step.get("run", "")).strip().removeprefix("./")
-            job_shell = ((job.get("defaults") or {}).get("run") or {}).get("shell")
-            shell = step.get("shell") or job_shell or workflow_shell
-            if run != "tools/release/windows-unzip.sh":
-                reason = "checkout の直後が windows-unzip.sh でない"
-            elif shell != "bash":
-                reason = f"windows-unzip.sh の shell が bash でない: {shell}"
+            if not isinstance(step, dict):
+                reason = "checkout の直後の step が mapping でない"
+            else:
+                run = str(step.get("run", "")).strip().removeprefix("./")
+                job_shell = ((job.get("defaults") or {}).get("run") or {}).get("shell")
+                shell = step.get("shell") or job_shell or workflow_shell
+                if run != "tools/release/windows-unzip.sh":
+                    reason = "checkout の直後が windows-unzip.sh でない"
+                elif shell != "bash":
+                    reason = f"windows-unzip.sh の shell が bash でない: {shell}"
         if reason:
             bad.append(f"{filename}:{job_name}: {reason}")
 if bad:
@@ -89,10 +113,10 @@ if bad:
 PY
 }
 
-self_test() {
+self_test() (
   local d fake root original
   d="$(mktemp -d)"
-  trap 'rm -rf "$d"' RETURN
+  trap 'rm -rf "$d"' EXIT
   root="$d/root"
   original="$d/original"
   mkdir -p "$original/.github/workflows"
@@ -163,6 +187,19 @@ PY
   if check_workflows "$root" >/dev/null 2>&1; then return 1; fi
   echo 'self-test: shell-missing ok'
 
+  prepare_workflow_fixture
+  python3 - "$root" <<'PY'
+import pathlib, sys, yaml
+root = pathlib.Path(sys.argv[1]); path = root / ".github/workflows/ci.yml"
+doc = yaml.safe_load(path.read_text()); job = doc["jobs"]["package-windows"]
+job["runs-on"] = "${{ matrix.os }}"
+job["strategy"] = {"matrix": {"os": ["ubuntu-latest", "windows-latest"]}}
+job["steps"] = [s for s in job["steps"] if str(s.get("run", "")).strip() != "tools/release/windows-unzip.sh"]
+path.write_text(yaml.safe_dump(doc, sort_keys=False))
+PY
+  if check_workflows "$root" >/dev/null 2>&1; then return 1; fi
+  echo 'self-test: matrix-windows ok'
+
   fake="$d/fake"; mkdir -p "$fake"
   printf '#!/usr/bin/env bash\nif [[ "$*" == *" -d "* ]]; then printf hello >"${@: -1}/hello.txt"; fi\nexit 0\n' >"$fake/unzip"
   printf '#!/usr/bin/env bash\necho hello.txt\n' >"$fake/zipinfo"
@@ -172,7 +209,9 @@ PY
 
   mkdir "$d/no-tools"
   ln -s "$(command -v uname)" "$d/no-tools/uname"
-  if PATH="$d/no-tools" "$BASH" "$ROOT/tools/release/windows-unzip.sh" >/dev/null 2>&1; then return 1; fi
+  no_unzip_output="$(PATH="$d/no-tools" "$BASH" "$ROOT/tools/release/windows-unzip.sh" 2>&1)" || no_unzip_rc=$?
+  test "${no_unzip_rc:-0}" -eq 1 || return 1
+  grep -qF 'Windows でもない' <<<"$no_unzip_output" || return 1
   echo 'self-test: no-unzip-not-windows ok'
 
   mkdir -p "$d/bin"; touch "$d/bin/unzip.exe" "$d/bin/zipinfo.exe" "$d/bin/x.dll"; chmod +x "$d/bin"/*.exe
@@ -181,19 +220,25 @@ PY
   touch "$d/bin/sed.exe"
   if "$BASH" "$ROOT/tools/release/windows-unzip.sh" --check-dir "$d/bin" >/dev/null 2>&1; then return 1; fi
   echo 'self-test: dir-extra-exe ok'
-}
+)
 
 install_unzip() {
-  local platform source dest windows_dest before after
+  local platform source dest windows_dest before after dll
   platform="$(uname -s)"
   before="$(snapshot_tools)"
   source="/c/msys64/usr/bin"
   case "$platform" in MINGW*|MSYS*) ;; *) die "unzip と zipinfo が無く、Windows でもない: $platform"; return 1;; esac
-  "$source/pacman.exe" -S --noconfirm --needed unzip
+  if ! "$source/pacman.exe" -S --noconfirm --needed unzip; then
+    "$source/pacman.exe" -Sy --noconfirm --needed unzip
+  fi
   dest="${RUNNER_TEMP:?RUNNER_TEMP が無い}/windows-unzip/bin"
   mkdir -p "$dest"
   cp "$source/unzip.exe" "$source/zipinfo.exe" "$dest/"
-  find "$source" -maxdepth 1 -type f -name '*.dll' -exec cp {} "$dest/" \;
+  while IFS= read -r dll; do
+    case "$dll" in
+      *.dll) test -f "$source/$dll" && cp "$source/$dll" "$dest/" ;;
+    esac
+  done < <(objdump -p "$source/unzip.exe" "$source/zipinfo.exe" | awk '/DLL Name:/{print $3}' | sort -u)
   check_bin_dir "$dest"
   windows_dest="$(cygpath -w "$dest")"
   printf '%s\n' "$windows_dest" >> "${GITHUB_PATH:?GITHUB_PATH が無い}"
@@ -202,11 +247,14 @@ install_unzip() {
     trap 'rm -rf "$test_dir"' EXIT
     PATH="$(cygpath -u "$windows_dest"):$PATH" probe_unzip "$test_dir"
   )
-  after="$(snapshot_tools)"
+  after="$(PATH="$(cygpath -u "$windows_dest"):$PATH" snapshot_tools)"
   test "$before" = "$after" || die 'Git Bash の道具の場所が変わった'
-  echo "unzip: $("$dest/unzip.exe" -v | head -n 1)"
+  "$source/pacman.exe" -Q unzip
+  echo "unzip: $("$dest/unzip.exe" -v 2>&1 | head -n 1 || true)"
   echo "unzip directory: $dest"
-  find "$dest" -maxdepth 1 -type f -printf '%f\n' | sort
+  while IFS= read -r dll; do
+    sha256sum "$dest/$dll"
+  done < <(find "$dest" -maxdepth 1 -type f -printf '%f\n' | sort)
 }
 
 case "${1:-}" in
@@ -216,12 +264,17 @@ case "${1:-}" in
   "")
     if command -v unzip >/dev/null 2>&1 && command -v zipinfo >/dev/null 2>&1; then
       d="$(mktemp -d)"; trap 'rm -rf "$d"' EXIT
-      probe_unzip "$d"
-      echo "unzip: $(command -v unzip)"
-      echo "zipinfo: $(command -v zipinfo)"
+      if probe_unzip "$d"; then
+        echo "unzip: $(command -v unzip)"
+        echo "zipinfo: $(command -v zipinfo)"
+        unzip -v 2>&1 | head -n 1 || true
+      else
+        echo "unzip は Git Bash の場所を読めないため MSYS2 から用意する: $(command -v unzip)" >&2
+        install_unzip
+      fi
     else
       install_unzip
     fi
     ;;
-  *) echo "使い方: $0 [--check-workflows [<root>]|--self-test]" >&2; exit 2 ;;
+  *) echo "使い方: $0 [--check-workflows [<root>]|--check-dir <dir>|--self-test]" >&2; exit 2 ;;
 esac
