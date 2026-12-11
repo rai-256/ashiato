@@ -44,6 +44,9 @@
   操作: `scripts/hx dev` / `start ST<NN>` / `status` / `answer ST<NN> <file>` / `poke` / `retry ST<NN>` / `verify`
 - **要件から来ない作業（作り直し・lint・道具・画面の表面・見つかった不具合）も change としてグラフに流す。**
   `scripts/hx change "<題>" --text "<依頼>"`（操作盤の「change を始める」）。`CH<NN>` が付き、Story と同じ流れを通る
+- **何を作るかは本人の同意の範囲の中だけ**（2026-12-11）。会話から `hx change` を叩くとき、本人がその内容（何を・利用者から見て・なぜ・どこまで）に
+  はっきり同意したときだけ `--consent '本人 <日付>: <同意の言葉>'` を付ける。利用者から見て変わるのに同意が無ければ、機械が GO で聞く。
+  AI の思いつきは `hx change` にせず受け皿へ（本人が操作盤で 進める／直す／見送る）。正本は `.harness2/docs/understanding.md` の「何を作るかの同意」
 - **`deep`（深掘り）で人間に問うのは、失う側がある問い（A）だけ。** 失わない側が高くつかず・範囲を越えず・要件を変えないなら、
   AI が仮で進む（P）。仮は台帳（`provisional.py`）に載り、別の席（deep-review）が確かめ、確認バッチで人間が見る。
   規則の正本は `.harness2/docs/flow-gates.md`。問い方の規範は `grilling` skill
