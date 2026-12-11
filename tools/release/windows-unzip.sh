@@ -32,8 +32,8 @@ probe_unzip() {
 
 check_bin_dir() {
   local dir="$1" name
-  test -x "$dir/unzip.exe" || die "$dir/unzip.exe が無い"
-  test -x "$dir/zipinfo.exe" || die "$dir/zipinfo.exe が無い"
+  test -x "$dir/unzip.exe" || { die "$dir/unzip.exe が無い"; return 1; }
+  test -x "$dir/zipinfo.exe" || { die "$dir/zipinfo.exe が無い"; return 1; }
   while IFS= read -r -d '' name; do
     name="${name##*/}"
     case "$name" in
@@ -279,6 +279,10 @@ PY
   if "$BASH" "$ROOT/tools/release/windows-unzip.sh" --check-dir "$d/bin" >/dev/null 2>&1; then return 1; fi
   echo 'self-test: dir-extra-exe ok'
 
+  mkdir "$d/missing-unzip"; touch "$d/missing-unzip/zipinfo.exe"; chmod +x "$d/missing-unzip/zipinfo.exe"
+  if check_bin_dir "$d/missing-unzip" >/dev/null 2>&1; then return 1; fi
+  echo 'self-test: dir-missing-unzip ok'
+
   before="$(snapshot_tools)"
   if check_tools_unchanged "$before" "$before"$'\nsed=/not-git-bash/sed' >/dev/null 2>&1; then return 1; fi
   echo 'self-test: tool-path-changed ok'
@@ -296,9 +300,13 @@ PY
   printf '#!/usr/bin/env bash\necho MINGW64_NT\n' >"$fake_platform/uname"
   printf fake >"$source/msys-2.0.dll"
   chmod +x "$source"/*.exe "$fake_platform"/*
-  PATH="$fake_platform:$PATH" RUNNER_TEMP="$runner_temp" GITHUB_PATH="$d/github-path" WINDOWS_UNZIP_SELF_TEST=1 WINDOWS_UNZIP_SELF_TEST_MARKER="$marker" WINDOWS_UNZIP_SELF_TEST_PROBE_PATH="$probe_bin" install_unzip "$source" >/dev/null
+  install_output="$(PATH="$fake_platform:$PATH" RUNNER_TEMP="$runner_temp" GITHUB_PATH="$d/github-path" WINDOWS_UNZIP_SELF_TEST=1 WINDOWS_UNZIP_SELF_TEST_MARKER="$marker" WINDOWS_UNZIP_SELF_TEST_PROBE_PATH="$probe_bin" install_unzip "$source")"
   grep -qxF -- '-S --noconfirm --needed unzip' "$pacman_marker" || return 1
   grep -qxF -- '-Sy --noconfirm --needed unzip' "$pacman_marker" || return 1
+  grep -qxF "objdump: $fake_platform/objdump" <<<"$install_output" || return 1
+  grep -qxF 'unzip probe: ok' <<<"$install_output" || return 1
+  grep -qxF 'unzip directory files:' <<<"$install_output" || return 1
+  grep -qxF 'msys-2.0.dll' <<<"$install_output" || return 1
   test "$(cat "$d/github-path")" = "$runner_temp/windows-unzip/bin" || return 1
   check_bin_dir "$runner_temp/windows-unzip/bin"
   test -f "$runner_temp/windows-unzip/bin/msys-2.0.dll" || return 1
@@ -329,6 +337,7 @@ install_unzip() {
   mkdir -p "$dest"
   cp "$source/unzip.exe" "$source/zipinfo.exe" "$dest/"
   command -v objdump >/dev/null 2>&1 || { die 'objdump が無く、unzip の DLL を調べられない'; return 1; }
+  echo "objdump: $(command -v objdump)"
   dlls="$(objdump -p "$source/unzip.exe" "$source/zipinfo.exe" | awk '/DLL Name:/{print $3}' | sort -u)" || {
     die 'objdump で unzip の DLL を調べられない'
     return 1
@@ -350,11 +359,14 @@ install_unzip() {
     trap 'rm -rf "$test_dir"' EXIT
     PATH="$probe_path:$PATH" probe_unzip "$test_dir"
   )
+  echo 'unzip probe: ok'
   after="$(PATH="$(cygpath -u "$windows_dest"):$PATH" snapshot_tools)"
   check_tools_unchanged "$before" "$after" || return 1
   "$source/pacman.exe" -Q unzip
   echo "unzip: $("$dest/unzip.exe" -v 2>&1 | head -n 1 || true)"
   echo "unzip directory: $dest"
+  echo 'unzip directory files:'
+  find "$dest" -maxdepth 1 -type f -printf '%f\n' | sort
   while IFS= read -r file; do
     sha256sum "$dest/$file"
   done < <(find "$dest" -maxdepth 1 -type f -printf '%f\n' | sort)

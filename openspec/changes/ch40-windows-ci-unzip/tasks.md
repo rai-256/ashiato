@@ -55,7 +55,7 @@
 ## 人間の確認待ち
 
 - [ ] 3.1 この change の PR の CI（`gh pr checks` で run の番号を引く）で、`package-windows`・`install-windows`・`package-artifacts`（配布物の中身を見る `check-artifacts.sh`）が緑になり、
-  `package-windows` のログの `windows-unzip.sh` の step に、入れた `unzip` の版（または見つけた場所）と、置いたフォルダの中身の一覧（`*.exe` は `unzip.exe`・`zipinfo.exe` だけ）が出ている
+  `package-windows` のログの `windows-unzip.sh` の step に、`objdump` で DLL を調べられた記録、Git Bash の形の場所での probe の成功、入れた `unzip` の版（または見つけた場所）と、置いたフォルダの DLL を含む中身の一覧（`*.exe` は `unzip.exe`・`zipinfo.exe` だけ）が出ている
   （design D2 の仮を確かめる。落ちたら D2 の反転条件の症状に沿って替え、run の番号を D2 に書き足す）。AI が CI の記録で確かめる。済みの条件:
   `gh run view <run> --json jobs --jq '[.jobs[]|select(.name=="package-windows" or .name=="install-windows" or .name=="package-artifacts")|.conclusion]|(length==3 and all(.=="success"))'` が `true`、
   かつ `gh run view <run> --log --job <package-windows の job の id> | grep -E 'UnZip|Info-ZIP'` が 1 行以上。

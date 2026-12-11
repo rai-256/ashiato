@@ -376,6 +376,8 @@ Task の残りは次のように判定した。
 - 処置: fixed D2
 - 詳細: D2 に、3 job の成功と `objdump`・probe・DLL 一覧のログ確認が揃うまで merge しない条件を記録した。実 runner の結果と D2 の反転判断は、PR 作成後の 3.1 で run 番号とともに確定する。
 - 判定: NOT ADDRESSED（re-review 5 @750b2ffec7bd2c216fc4a6c09648412ed7f6fb35）: 確認項目は design.md:31 にだけある。tasks.md:57-61 の 3.1 の済みの条件は未変更で、objdump・probe・DLL 一覧が入っていない
+- 処置: fixed 3.1
+- 詳細: 3.1 の済みの条件に、`objdump` の DLL 調査、Git Bash 形式の場所での probe 成功、DLL を含む配置先一覧のログ確認を明記した。スクリプトも `objdump:`・`unzip probe: ok`・`unzip directory files:` を出すため、CI 記録でそれぞれを確認できる。
 
 ## R25. install-unzip の自己試験は、pacman の呼び出し・DLL を写す処理・道具の場所の比べを外しても緑のまま（R19・R20・R1/R7 の処置の詳細が実態より強い）
 - 成果物: tools/release/windows-unzip.sh:254-256,288-290,301,316-317
@@ -453,3 +455,5 @@ Task の残りは次のように判定した。
 - 成果物: tools/release/windows-unzip.sh
 - 根拠: tools/release/windows-unzip.sh:35-36（re-review 5 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed D2
+- 詳細: 実行権のある `unzip.exe` または `zipinfo.exe` が無いとき、`die` の直後に明示的に `return 1` するようにした。自己試験では `zipinfo.exe` だけを置いた directory を `if check_bin_dir` から呼び、条件文で errexit が抑止されても失敗を返すことを確認する。
