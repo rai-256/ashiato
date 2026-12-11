@@ -378,6 +378,8 @@ def cmd_render(a):
             text += "。直した候補を確かめ直した"
         if st.get("earlier"):
             text += "。前の回で試した: " + "、".join("%s（%s）" % (e["id"], e["tag"]) for e in st["earlier"])
+        if kind == "called" and last is not None and (last.get("count") or 0) > 0:
+            text += "。候補の本文は手元の目録から確認し、直す・本人に聞く・違和感の issue にする"
         paras.append("%s: %s" % (w, text))
         scope = [] if kind in ("empty", "nonew", "norecheck") else st.get("scope", [])
         targets.append({"target": t, "state": state, "scope": scope,
@@ -1187,7 +1189,7 @@ test_seat() {
   vb "$d" t1
   check "頭の段落" "使ってみる席（AI が利用者として使ってみた結果。人間の確認ではない）" "$(printf '%s\n' "$VB_OUT" | head -1)"
   check "段落は空行で分かれる" "3" "$(printf '%s\n' "$VB_OUT" | grep -c '^$' || true)"
-  check "画面の段落の件数と番号つきの題" "画面: 席が自分で終えた。違和感の候補 2 件（C1 更新の確認が赤いまま／C2 設定の言葉が分からない）" "$(para 画面)"
+  check "画面の段落の件数と番号つきの題" "画面: 席が自分で終えた。違和感の候補 2 件（C1 更新の確認が赤いまま／C2 設定の言葉が分からない）。候補の本文は手元の目録から確認し、直す・本人に聞く・違和感の issue にする" "$(para 画面)"
 
   # Scenario: 席が終えた相手の段落に、手元のパスは出ない
   no_leak "席が終えた相手"
@@ -1238,7 +1240,7 @@ test_seat() {
   reset_case; d="$T/s26"; mk_case "$d" t1 "$WEB"
   export FAKE_TITLES='["/home/someone/x が開けない","並びがおかしい"]'
   vb "$d" t1
-  check "題は伏せたものと整えたもの" "画面: 席が自分で終えた。違和感の候補 2 件（C1 （題は手元の結果に）／C2 並びがおかしい）" "$(para 画面)"
+  check "題は伏せたものと整えたもの" "画面: 席が自分で終えた。違和感の候補 2 件（C1 （題は手元の結果に）／C2 並びがおかしい）。候補の本文は手元の目録から確認し、直す・本人に聞く・違和感の issue にする" "$(para 画面)"
   check "出力に /home/someone は無い" "0" "$(printf '%s\n' "$VB_OUT" | grep -c '/home/someone' || true)"
 
   # --- 前の回で試したものを外す（design D10・D21） ---

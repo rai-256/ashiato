@@ -174,9 +174,9 @@ deep.md の「本人の答え」にある数値・列挙・する/しないは�
   - PC: 私設網と手元の網を塞ぎ、外には（GitHub だけ）つないだ Sandbox。塞いで確かめてから入れる。確かめられなければ `UNAVAILABLE=` で席を起こさない（手で緩めない）
   - 携帯: 網を切った専用の AVD `ashiato-tsukau-api35` のエミュレータ。網の無い箱の中で起こし、自分の serial だけを操作する。実機とほかのエミュレータには入れない・止めない
 - **呼ばれ方**: 確認バッチの準備（`tools/verify-prep.sh`）が `tools/tsukau/verify-batch.sh` を呼ぶ。落ちても準備は止まらず、決まった段落になる。
-  目録は `dist/verify-<tag>/tsukau.json`（git が無視する）。候補の処置（直す・本人に聞く・違和感の issue）は harness2 の確認バッチが担う
+  目録は `dist/verify-<tag>/tsukau.json`（git が無視する）。候補の本文と根拠は目録が指す手元の結果で確認し、人間が直す・本人に聞く・違和感の issue にする。公開の文書・issue・commit には候補の本文と根拠を書かない
 - **手で呼ぶとき**: `tools/tsukau/build-pc.sh` で PC の収集アプリを組んでから `/tsukau`。差し込み口は `tools/tsukau/tsukau.json`
-- **席の `PATH` に `adb` を置かない**（design D32）: 席は `adb` を名前で呼べず、携帯は `tools/tsukau/phone.sh` だけで触る。差し込み口と `phone.sh` は `$ANDROID_HOME` の下から道具を見つける
+- **確認バッチから呼ぶ席の `PATH` に `adb` を置かない**（design D32）: その席は `adb` を名前で呼べず、携帯は `tools/tsukau/phone.sh` だけで触る。手で呼ぶ `/tsukau` の席は CH21 では `adb` を隠さないため、端末を触らない。差し込み口と `phone.sh` は `$ANDROID_HOME` の下から道具を見つける
 - **結果の置き場**: `~/.local/state/ashiato2/tsukau`（repo の外）。席の `RESULT.md`・候補・ログはここにだけ置く
 - **公開に出るもの**: 止まり方・件数・番号つきの題だけ。題は必ず `tools/tsukau/public-title.sh` を通す。候補の本文・根拠・実行のフォルダのパスは公開の文書・issue・commit に書かない
 - **自己試験**: `tools/tsukau/{public-title,verify-batch,env-hook}.sh --self-test` を CI の `rust` の job が走らせる（偽の命令だけ。本物の Sandbox・エミュレータ・claude は使わない）

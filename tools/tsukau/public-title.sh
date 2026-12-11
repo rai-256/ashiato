@@ -7,7 +7,7 @@
 # 伏せる題（当たれば「（題は手元の結果に）」に置き換える）:
 #   - この PC の利用者名・ホスト名・私設網の名前（`tailscale status --json` の MagicDNSSuffix。取れなければ飛ばす）
 #   - `.env`（既定は cwd の `.env`。`--env` で替える）の 8 字以上の値
-#   - ホームや絶対パスの形・メールの形・IPv4 の形
+#   - ホームや絶対パスの形・メールの形・IPv4 / IPv6 の形
 #   - 台本を持つ使い捨ての作業ツリーに題を 1 行ずつ置き、一時の index で stage して
 #     `tools/check-private.sh --staged`・`tools/check-secrets.sh --staged` が落とす題
 #     （検査を走らせられなければ落ちた扱いになり、全部の題を伏せる）
@@ -57,13 +57,14 @@ try:
 except OSError:
     pass
 names = [n.strip().lower() for n in open(sys.argv[3], encoding="utf-8") if n.strip()]
-path = re.compile(r"(?:^|[^A-Za-z0-9])(?:/home/|/mnt/|/Users/|[A-Za-z]:\\|\\\\)")
+path = re.compile(r"(?:^|[^A-Za-z0-9])(?:~/|\$HOME(?:/|$)|\.local/state(?:/|$)|RESULT\.md(?:$|[^A-Za-z0-9_])|/home/|/mnt/|/Users/|[A-Za-z]:\\|\\\\)")
 mail = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 ipv4 = re.compile(r"(?<![0-9])[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?![0-9])")
+ipv6 = re.compile(r"(?i)(?<![0-9a-f:])[0-9a-f]{0,4}:[0-9a-f:]+(?![0-9a-f:])")
 for t in titles:
     low = t.lower()
     hit = (any(s in t for s in secrets) or any(n in low for n in names)
-           or path.search(t) or mail.search(t) or ipv4.search(t))
+           or path.search(t) or mail.search(t) or ipv4.search(t) or ipv6.search(t))
     print(1 if hit else 0)
 PY
 }
@@ -164,11 +165,11 @@ self_test() {
 
   # Scenario: 私的な形を含む題は伏せる
   out="$(cd "$t/cwd" && printf '%s\n' '/home/someone/x が開けない' '/mnt/c/x で止まる' '/Users/a/x が無い' \
-      '\\srv\share が見えない' 'C:\Users\a で落ちる' 'a@example.com に送れない' '並びがおかしい' "$host のサーバが落ちる" \
+      '\\srv\share が見えない' 'C:\Users\a で落ちる' 'a@example.com に送れない' '~/.local/state/ashiato2/tsukau/run/RESULT.md を見る' '$HOME/.local/state/ashiato2/tsukau を見る' 'fd7a:115c:a1e0::2 に届いた' 'fe80::1 に届いた' '並びがおかしい' "$host のサーバが落ちる" \
     | "$root/tools/tsukau/public-title.sh")"
   n="$(wc -l <<<"$out")"
-  if [[ "$n" -eq 8 && "$(count_of "$HIDDEN" "$out")" -eq 7 && "$(count_of '並びがおかしい' "$out")" -eq 1 ]] \
-     && ! grep -qF -e "$host" -e '/home/someone' -e '/mnt/c' -e '/Users/a' -e '\\srv' -e 'C:\Users\a' -e 'a@example.com' <<<"$out"; then
+  if [[ "$n" -eq 12 && "$(count_of "$HIDDEN" "$out")" -eq 11 && "$(count_of '並びがおかしい' "$out")" -eq 1 ]] \
+     && ! grep -qF -e "$host" -e '/home/someone' -e '/mnt/c' -e '/Users/a' -e '\\srv' -e 'C:\Users\a' -e 'a@example.com' -e '~/.local/state' -e '$HOME/.local/state' -e 'fd7a:115c:a1e0::2' -e 'fe80::1' <<<"$out"; then
     ok 私的な形の題を伏せた
   else ng "私的な形の題の出力が違う: $out"; fi
 

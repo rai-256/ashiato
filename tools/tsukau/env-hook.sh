@@ -240,7 +240,7 @@ github_meta() {
 # 通す外の範囲を 1 行 1 つ（CIDR）で出す: $1=GitHub の番地の表。外向きの既定を塞ぎ、ここに出す範囲だけを通す（深掘り Q8 の
 # 第 2 の答え「外は GitHub だけ」。Windows のファイアウォールは塞ぐ規則が通す規則に勝つので、通す範囲を書く）。使うのは表の
 # web と api だけで、表にあっても公開の番地でないもの（私用・共有の CGNAT・リンクローカル・マルチキャスト・ループバック・予約）と
-# 私設網（tailscale の IPv4 と IPv6 の範囲）は落とす。字面で書かず、数から組む。通す範囲が 1 つも無ければ rc≠0
+# 私設網（tailscale の IPv4 と IPv6 の範囲）と私用・CGNAT・リンクローカルの範囲は落とす。字面で書かず、数から組む。通す範囲が 1 つも無ければ rc≠0
 net_rules() {
   python3 -I - "$1" <<'PY'
 import ipaddress, json, sys
@@ -250,6 +250,19 @@ except Exception:
     sys.exit(1)
 tail4 = ipaddress.ip_network(((100 << 24) | (64 << 16), 10))
 tail6 = ipaddress.ip_network(((0xFD7A << 112) | (0x115C << 96) | (0xA1E0 << 80), 48))
+blocked4 = [
+    ipaddress.ip_network((10 << 24, 8)),
+    ipaddress.ip_network(((172 << 24) | (16 << 16), 12)),
+    ipaddress.ip_network(((192 << 24) | (168 << 16), 16)),
+    ipaddress.ip_network(((100 << 24) | (64 << 16), 10)),
+    ipaddress.ip_network(((169 << 24) | (254 << 16), 16)),
+    tail4,
+]
+blocked6 = [
+    ipaddress.ip_network((0xfc << 120, 7)),
+    ipaddress.ip_network((0xfe80 << 112, 10)),
+    tail6,
+]
 out = []
 for key in ("web", "api"):
     for s in meta.get(key) or []:
@@ -257,8 +270,10 @@ for key in ("web", "api"):
             n = ipaddress.ip_network(s, strict=False)
         except ValueError:
             continue
+        blocked = blocked4 if n.version == 4 else blocked6
         bad = (not n.is_global or n.is_private or n.is_link_local or n.is_multicast or n.is_loopback
-               or n.is_reserved or n.is_unspecified or n.overlaps(tail4 if n.version == 4 else tail6))
+               or n.is_reserved or n.is_unspecified or (n.version == 6 and n.prefixlen < 16)
+               or any(n.overlaps(b) for b in blocked))
         if not bad and str(n) not in out:
             out.append(str(n))
 if not out:
@@ -751,7 +766,7 @@ up_android() {
 
 ## 端末を触る
 
-この席の \`PATH\` に \`adb\` は無い。端末は \`tools/tsukau/phone.sh\` だけで触る（serial はこの口が持つ。引数では渡せない）。
+確認バッチから呼ぶ席では \`PATH\` に \`adb\` は無い。端末は \`tools/tsukau/phone.sh\` だけで触る（serial はこの口が持つ。引数では渡せない）。手で呼ぶ \`/tsukau\` の席は CH21 では \`adb\` を隠さないので、端末を触らない。
 
 - \`tools/tsukau/phone.sh shell <命令>\` — 端末の中で命令を走らせ、出力が標準出力に返る
 - \`tools/tsukau/phone.sh shot <置き場>\` — 画面の写しを撮り、\`<置き場>/screen.png\` に置く（\`\$TSUKAU_EVIDENCE\` の下へ）
@@ -1011,9 +1026,9 @@ PY'
   mkdir -p "$pb/zips-ok" "$pb/zips-none" "$pb/share" "$pb/wincwd"
   # 偽の GitHub の番地の表: 外の範囲（IPv4・IPv6）に、落とすべき私設網・私用・リンクローカル・マルチキャストの範囲を混ぜる（字面で書かず数から組む）
   v4() { printf '%d.%d.%d.%d' "$@"; }
-  printf '{"web":["%s/22","%s/20","%s/10","%s/8","%s/16","%s/4","2a0a:a440::/29","fd7a:115c:a1e0::/48","fe80::/64"],"api":["%s/20","%s/12","ff02::/16","fc00::/7"],"hooks":["%s/24"]}\n' \
+  printf '{"web":["%s/22","%s/20","%s/10","%s/8","%s/16","%s/4","%s/3","2a0a:a440::/29","2000::/3","fd7a:115c:a1e0::/48","fe80::/64"],"api":["%s/20","%s/12","%s/2","ff02::/16","fc00::/7"],"hooks":["%s/24"]}\n' \
     "$(v4 192 30 252 0)" "$(v4 140 82 112 0)" "$(v4 100 64 0 0)" "$(v4 10 0 0 0)" "$(v4 169 254 0 0)" "$(v4 224 0 0 0)" \
-    "$(v4 140 82 112 0)" "$(v4 172 16 0 0)" "$(v4 9 9 9 0)" >"$pb/meta.json"
+    "$(v4 160 0 0 0)" "$(v4 140 82 112 0)" "$(v4 172 16 0 0)" "$(v4 192 0 0 0)" "$(v4 9 9 9 0)" >"$pb/meta.json"
   : >"$pb/zips-ok/ashiato-server-0.0.0-windows-x86_64.zip"; : >"$pb/zips-ok/ashiato-collector-windows-0.0.0-x86_64.zip"
   cat >"$pb/wsb" <<'EOF2'
 #!/usr/bin/env bash
@@ -1116,15 +1131,15 @@ EOF2
 
   # Scenario: 通す外の宛先は、GitHub の番地の表の web と api の範囲だけで、私設網と手元の網の範囲を含まない
   TSUKAU_TEST_GITHUB_META="$pb/meta.json" bash "$hook" --print-net-rules >"$t/rules.txt"
-  chk "見本のうち表の web と api の外の宛先だけがどれかの範囲に入り、表に無い外・表の別の鍵・私設網・3 つの私用・リンクローカル・IPv6 の私設網と私用とリンクローカル・マルチキャストは入らず、塞ぐ台本に渡った範囲と同じ" \
-    'python3 -I - "$t/rules.txt" "$(v4 192 30 252 1)" "$(v4 140 82 112 5)" "$(v4 100 100 1 2)" "$(v4 10 1 2 3)" "$(v4 172 20 1 1)" "$(v4 192 168 1 1)" "$(v4 169 254 1 1)" "$(v4 224 0 0 251)" "$(v4 8 8 8 8)" "$(v4 9 9 9 1)" <<PY && cmp -s "$t/rules.txt" "$pb/pc3.f/ranges-seen"
+  chk "見本のうち表の web と api の外の宛先だけがどれかの範囲に入り、広い範囲を含む私設網・私用・CGNAT・リンクローカル・IPv6 の私設網と私用とリンクローカル・マルチキャストは入らず、塞ぐ台本に渡った範囲と同じ" \
+    'python3 -I - "$t/rules.txt" "$(v4 192 30 252 1)" "$(v4 140 82 112 5)" "$(v4 100 100 1 2)" "$(v4 10 1 2 3)" "$(v4 172 20 1 1)" "$(v4 192 168 1 1)" "$(v4 169 254 1 1)" "$(v4 160 1 1 1)" "$(v4 192 168 1 1)" "$(v4 224 0 0 251)" "$(v4 8 8 8 8)" "$(v4 9 9 9 1)" <<PY && cmp -s "$t/rules.txt" "$pb/pc3.f/ranges-seen"
 import ipaddress, sys
 rng = [ipaddress.ip_network(l.strip()) for l in open(sys.argv[1]) if l.strip()]
 def inside(a):
     a = ipaddress.ip_address(a)
     return any(n.version == a.version and a in n for n in rng)
 github = sys.argv[2:4] + ["2a0a:a440::1"]
-other = sys.argv[4:12] + ["fd7a:115c:a1e0::1", "fd00::1", "fe80::1", "ff02::1", "2606:4700::1111"]
+other = sys.argv[4:14] + ["fd7a:115c:a1e0::1", "fd00::1", "fe80::1", "ff02::1", "2606:4700::1111"]
 sys.exit(0 if all(inside(a) for a in github) and not any(inside(a) for a in other) else 1)
 PY'
 

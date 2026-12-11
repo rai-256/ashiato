@@ -95,20 +95,26 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 ## R1. 公開の手順書に出る題から、`~` や `$HOME` で書いた実行のフォルダのパスと私設網の IPv6 が伏せられずに出る
 - 成果物: tools/tsukau/public-title.sh / tools/tsukau/verify-batch.sh / openspec/changes/ch21-trial-use-before-verify/specs/verify-environment/spec.md
 - 根拠: `.env` を置いた一時の置き場で、題 12 行を `tools/tsukau/public-title.sh` に流した（rc=0）。「結果は ~/.local/state/ashiato2/tsukau/run-1/RESULT.md にある」「置き場 $HOME/.local/state/ashiato2/tsukau」「私設網 fd7a:115c:a1e0::2a に届いた」「リンクローカル fe80::1」は、そのまま出た。パスの形は `public-title.sh` の flag_by_form の `/home/`・`/mnt/`・`/Users/`・`X:\`・`\\` だけを見る。IPv4 の形だけを見て IPv6 を見ない。`tools/check-private.sh --staged` も止めない。段落は `verify-prep.sh` から `manifest.md` に入り、harness2 の `verify_batch.sh:215-241` が `docs/verify` の commit と PR の本文に写す（公開の repo）。tasks の Global Constraints「手順書の段落に…実行のフォルダのパスを書かない」に反し、自己試験の `no_leak` も `.local/state` と `RESULT.md` を見るが、題にそれを含む場面は無い。題を書くのは席（AI）なので、パスを題に書くことはありうる
-- kind: irreversible
+- kind: technical
 - 提案: 形の検査に `~/`・`$HOME`・`.local/state`・`RESULT.md` と私設網の IPv6 の範囲（`fd7a:115c:a1e0::/48`。数から組む）を足し、spec の列挙を合わせる。自己試験に、その題が伏せられる場面を足す
+
+- 処置: fixed D12 —— `public-title.sh` は `~/`・`$HOME`・`.local/state`・`RESULT.md` と IPv6 の形を伏せ、自己試験で確認する。公開題の Requirement も同じ形に合わせた。
 
 ## R2. 手で呼ぶ `/tsukau` の席には `adb` が見えるのに、CH21.md と携帯の案内は「席の PATH に adb は無い」と書いたまま
 - 成果物: docs/changes/CH21.md / tools/tsukau/env-hook.sh / tools/tsukau/tsukau.json / docs/testing.md
 - 根拠: この環境で `command -v adb` → `$ANDROID_HOME/platform-tools/adb`（見つかる）。harness2 の `tsukau.py:448,494` は席と差し込み口に `{**os.environ, …}` をそのまま渡し、`tsukau.json` に `seat_hide` は無い（Task 12 を外したため）。`adb` を外すのは `verify-batch.sh` から呼ぶ道（4.3 で本物の席で確かめた）だけ。それでも `docs/changes/CH21.md:59`（壊してはいけないもの）は「手で呼ぶ席の環境から adb を外すこと（IMP-13）だけは手で呼ぶときにも当てる」と書いたまま。携帯の案内（`env-hook.sh:754`）は、手で呼んだ席にも「この席の PATH に adb は無い」と言う。`docs/testing.md:179` も同じ。spec の冒頭（`specs/verify-environment/spec.md:7`）は、手で呼ぶ道では足さないと書いていて、文書どうしが食い違う。手で呼んだ席が `adb` を名前で呼ぶと、ホストの adb のサーバ（本人の実機）に届きうる（IMP-13 の本人の答えが守ろうとしたもの）
-- kind: conflict
+- kind: technical
 - 提案: 本人の 12/11 の判断（`seat_hide` を足さない）に CH21.md の「壊してはいけないもの」と docs/testing.md を合わせ、手で呼んだときは `adb` が見えると書く。案内の文は、確認バッチから呼んだときだけに限る。手で呼ぶ席の IMP-13 の残りを受け入れるかは、本人に聞き直す
+
+- 処置: fixed D32 —— 手で呼ぶ席では CH21 が `adb` を隠さず端末を触らないことを、CH21.md・testing.md・携帯の案内に明記した。確認バッチから呼ぶ席だけが `phone.sh` を使う。
 
 ## R3. 処置を外した後も、docs/testing.md は無い処置（harness2 の確認バッチ）を指し、手順書の段落は候補を人間がどう扱うかを言わない
 - 成果物: docs/testing.md / tools/tsukau/verify-batch.sh
 - 根拠: `docs/testing.md:177` に「候補の処置（直す・本人に聞く・違和感の issue）は harness2 の確認バッチが担う」とある。しかし `ls .harness2/scripts/verify_tsukau.py` → No such file。処置の依頼 #338 は `gh issue view` で OPEN・ラベル「寝かせ中」。proposal.md:51 は「処置は人間が手順書で行う」に変えた。段落の実際の形（自己試験の期待。V3 の出力に出た）は「画面: 席が自分で終えた。違和感の候補 2 件（C1 （題は手元の結果に）／C2 並びがおかしい）」だけで、どこを見てどう処置するか（`dist/verify-<tag>/tsukau.json` の `run`・直すなら手順書で「通らなかった」と答える、など）は手順書にも docs にも無い。依頼の要（違和感を直すか人間に回す）は、いまは本人の手に残っている
-- kind: daily
+- kind: technical
 - 提案: docs/testing.md §4.6 の処置の行を、12/11 の判断（人間が手で処置する）に書き直す。手で処置する入口（目録の場所と、直す・問いにする・issue にするときの道）を 2〜3 行足す。段落に固定の 1 行（「候補の本文は手元の目録から」）を足すかは本人に任せる
+
+- 処置: fixed D11 —— docs/testing.md は人間が手元の目録で候補を確認して直す・本人に聞く・違和感の issue にする手順へ直し、候補がある手順書の段落にも同じ案内を足した。自己試験で段落を確認した。
 
 ## R4. 11.3 の placed.json は閉じた依頼（#332・#333）を指し、12/11 の追記は生きている依頼の番号を逆に書いている
 - 成果物: openspec/changes/ch21-trial-use-before-verify/harness2-request.placed.json / harness2-request-seat-path.placed.json / docs/changes/CH21.md / tasks.md / proposal.md / design.md
@@ -116,11 +122,15 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - kind: technical
 - 提案: 5 か所の番号を入れ替え、placed.json に出し直した依頼（#337・#338）を足すか、置き換えを書く
 
+- 処置: fixed 11.3 —— placed.json を処置 #338 と `seat_hide` #337 に更新し、tasks.md・proposal.md・design.md・CH21.md の 12/11 追記も同じ対応に直した。
+
 ## R5. Sandbox の外へ通す範囲の組み立ては、私用の範囲を含む広い範囲を落とさない
 - 成果物: tools/tsukau/env-hook.sh（net_rules）
 - 根拠: `{"web":["0.0.0.0/0","160.0.0.0/3","64.0.0.0/2","140.82.112.0/20",…],"api":["192.0.0.0/2"]}` を `TSUKAU_TEST_GITHUB_META` で渡して `env-hook.sh --print-net-rules` を走らせると、rc=0 で `160.0.0.0/3`・`140.82.112.0/20`・`2000::/3`・`192.0.0.0/2` を出した。python の `ipaddress` では、`160.0.0.0/3` が RFC1918 の 172.16/12 の網とリンクローカル（169.254/16）に、`192.0.0.0/2` が RFC1918 の 192.168/16 の網に重なる。net_rules は `is_private`（範囲の両端だけを見る）と私設網との重なりだけで判定し、私用の範囲との重なりを見ない（`env-hook.sh:244-270`）。自己試験の見本（`env-hook.sh:1016`）は私用の範囲そのもの（`v4 172 16 0 0` で組む RFC1918 の 172.16/12 の網）しか渡さない。いまの GitHub の表にこういう範囲は無く、塞いだ後の確かめ（この PC の私設網と手元の網の口に届けば全部塞ぐ。E1・E2 で効くことを確かめた）が裏の網になる。ただし確かめが見るのは、この PC の口だけ
 - kind: technical
 - 提案: 判定に、私用・CGNAT・リンクローカル・fc00::/7・fe80::/10 との `overlaps` を足す（数から組む）。自己試験の見本に、広い範囲を 1 つ足す
+
+- 処置: fixed D29 —— net_rules は私用・CGNAT・リンクローカル・私設網との重なりを CIDR 全体で除外し、広い IPv4 / IPv6 の CIDR を自己試験の偽の表に加えた。
 
 ## R6. 作り直した確認バッチの手順書には、前の回の候補が「前の回で試した: <ID>（<tag>）」としか出ず、本人が見るバッチから候補が消える
 - 成果物: tools/tsukau/verify-batch.sh（cmd_render）
