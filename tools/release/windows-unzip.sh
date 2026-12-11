@@ -16,6 +16,10 @@ snapshot_tools() {
   done
 }
 
+check_tools_unchanged() {
+  test "$1" = "$2" || die 'Git Bash の道具の場所が変わった'
+}
+
 probe_unzip() {
   local dir="$1" zip="$1/sample.zip" out="$1/out"
   printf '%s' "$ZIP_B64" | base64 -d >"$zip" || return
@@ -42,6 +46,7 @@ check_bin_dir() {
 check_workflows() {
   local root="${1:-$ROOT}"
   python3 - "$root" <<'PY'
+import re
 import sys
 try:
     import yaml
@@ -59,10 +64,15 @@ def windows_runner(job):
     runner = str(runner)
     if "windows" in runner.lower():
         return True
-    # A matrix expression cannot be silently ignored: resolve the usual
-    # matrix key from its declared values, or make the workflow author decide.
-    if runner.startswith("${{ matrix.") and runner.endswith(" }}"):
-        key = runner[len("${{ matrix."):-len(" }}")]
+    # An expression cannot be silently ignored: resolve a matrix key from
+    # its declared values, or make the workflow author decide.
+    compact = "".join(runner.split())
+    if compact.startswith("${{"):
+        match = re.fullmatch(r"\$\{\{matrix\.([A-Za-z_][A-Za-z0-9_-]*)\}\}", compact)
+        if not match:
+            bad.append(f"{filename}:{job_name}: runs-on の式を判定できない: {runner}")
+            return False
+        key = match.group(1)
         matrix = ((job.get("strategy") or {}).get("matrix") or {})
         values = matrix.get(key)
         if isinstance(values, list):
@@ -192,13 +202,24 @@ PY
 import pathlib, sys, yaml
 root = pathlib.Path(sys.argv[1]); path = root / ".github/workflows/ci.yml"
 doc = yaml.safe_load(path.read_text()); job = doc["jobs"]["package-windows"]
-job["runs-on"] = "${{ matrix.os }}"
+job["runs-on"] = "${{matrix.os}}"
 job["strategy"] = {"matrix": {"os": ["ubuntu-latest", "windows-latest"]}}
 job["steps"] = [s for s in job["steps"] if str(s.get("run", "")).strip() != "tools/release/windows-unzip.sh"]
 path.write_text(yaml.safe_dump(doc, sort_keys=False))
 PY
   if check_workflows "$root" >/dev/null 2>&1; then return 1; fi
   echo 'self-test: matrix-windows ok'
+
+  prepare_workflow_fixture
+  python3 - "$root" <<'PY'
+import pathlib, sys, yaml
+root = pathlib.Path(sys.argv[1]); path = root / ".github/workflows/ci.yml"
+doc = yaml.safe_load(path.read_text()); job = doc["jobs"]["package-windows"]
+job["runs-on"] = "${{ inputs.os }}"
+path.write_text(yaml.safe_dump(doc, sort_keys=False))
+PY
+  if check_workflows "$root" >/dev/null 2>&1; then return 1; fi
+  echo 'self-test: expression-unresolved ok'
 
   fake="$d/fake"; mkdir -p "$fake"
   printf '#!/usr/bin/env bash\nif [[ "$*" == *" -d "* ]]; then printf hello >"${@: -1}/hello.txt"; fi\nexit 0\n' >"$fake/unzip"
@@ -229,13 +250,36 @@ PY
   touch "$d/bin/sed.exe"
   if "$BASH" "$ROOT/tools/release/windows-unzip.sh" --check-dir "$d/bin" >/dev/null 2>&1; then return 1; fi
   echo 'self-test: dir-extra-exe ok'
+
+  before="$(snapshot_tools)"
+  if check_tools_unchanged "$before" "$before"$'\nsed=/not-git-bash/sed' >/dev/null 2>&1; then return 1; fi
+  echo 'self-test: tool-path-changed ok'
+
+  source="$d/msys/usr/bin"; runner_temp="$d/runner"; fake_platform="$d/platform"
+  mkdir -p "$source" "$runner_temp" "$fake_platform"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$source/pacman.exe"
+  printf '#!/usr/bin/env bash\ncase "$1" in -t) exit 0;; -q) while [ "$1" != "-d" ]; do shift; done; mkdir -p "$2"; printf hello >"$2/hello.txt";; esac\n' >"$source/unzip.exe"
+  printf '#!/usr/bin/env bash\necho hello.txt\n' >"$source/zipinfo.exe"
+  printf '#!/usr/bin/env bash\nprintf "DLL Name: msys-2.0.dll\\n"\n' >"$fake_platform/objdump"
+  printf '#!/usr/bin/env bash\ncase "$1" in -w|-u) printf "%s\\n" "$2";; esac\n' >"$fake_platform/cygpath"
+  printf '#!/usr/bin/env bash\necho MINGW64_NT\n' >"$fake_platform/uname"
+  printf fake >"$source/msys-2.0.dll"
+  chmod +x "$source"/*.exe "$fake_platform"/*
+  PATH="$fake_platform:$PATH" RUNNER_TEMP="$runner_temp" GITHUB_PATH="$d/github-path" WINDOWS_UNZIP_SELF_TEST=1 install_unzip "$source"
+  test -s "$d/github-path" || return 1
+  check_bin_dir "$runner_temp/windows-unzip/bin"
+  echo 'self-test: install-unzip ok'
 )
 
 install_unzip() {
   local platform source dest windows_dest before after dll dlls
   platform="$(uname -s)"
   before="$(snapshot_tools)"
-  source="/c/msys64/usr/bin"
+  source="${1:-/c/msys64/usr/bin}"
+  if test -n "${1:-}" && test "${WINDOWS_UNZIP_SELF_TEST:-}" != 1; then
+    die '自己試験以外で MSYS2 の場所は指定できない'
+    return 1
+  fi
   case "$platform" in MINGW*|MSYS*) ;; *) die "unzip と zipinfo が無く、Windows でもない: $platform"; return 1;; esac
   if ! "$source/pacman.exe" -S --noconfirm --needed unzip; then
     "$source/pacman.exe" -Sy --noconfirm --needed unzip
@@ -262,7 +306,7 @@ install_unzip() {
     PATH="$(cygpath -u "$windows_dest"):$PATH" probe_unzip "$test_dir"
   )
   after="$(PATH="$(cygpath -u "$windows_dest"):$PATH" snapshot_tools)"
-  test "$before" = "$after" || die 'Git Bash の道具の場所が変わった'
+  check_tools_unchanged "$before" "$after"
   "$source/pacman.exe" -Q unzip
   echo "unzip: $("$dest/unzip.exe" -v 2>&1 | head -n 1 || true)"
   echo "unzip directory: $dest"

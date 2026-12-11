@@ -242,21 +242,29 @@ final reviewer の手元の実測: `--self-test` は 10 場合すべて ok（rc=
   2. 写した `msys-2.0.dll` の `/tmp` が Git Bash の `/tmp` と同じ所を指すか
   3. (1) へ反転するなら、Git の `usr/bin` に `msys-bz2-1.dll` が有るか
   反転したときは、DLL を写すコード（:246-255）と `check_bin_dir` で `*.dll` を許すところも見直す。
+- 処置: fixed D2
+- 詳細: `--self-test` が隔離した MINGW/MSYS2 の写しで `install_unzip` を最後まで通し、`pacman`・DLL の収集・`GITHUB_PATH`・probe・道具の場所の比較を検証する。実 runner での D2 の確定は tasks 3.1 のまま残す。
 
 ## R20. Windows でしか働かない 2 つの守りは、無効にしても `--self-test` が緑のまま
 - 成果物: tools/release/windows-unzip.sh:256,265
 - 根拠: final reviewer の変異試験では、:265 の前後の道具の比べを `true` に替えても `--self-test` は緑だった。:256 の `check_bin_dir "$dest"` も同じ。どちらも Windows でしか走らない経路なので、Linux の試験では見られないという限界はある。置いたフォルダに余計な `.exe` があれば `dir-extra-exe` の場合が落ちるので、同じ性質を別の形で守ってはいる。merge は止めない（Minor）。
 - kind: technical
 - 提案: 比べの部分を関数に切り出し、偽の `PATH` で `sed` を差し替えたときに落ちる自己試験の場合を足す。あるいは、守れない旨を design D5 に書く。
+- 処置: fixed D5
+- 詳細: 道具の場所の比較を `check_tools_unchanged` に切り出し、異なる `sed` の snapshot を渡すと失敗する `tool-path-changed` の自己試験を足した。`check_bin_dir` の拒否は既存の `dir-extra-exe` で継続して検証する。
 
 ## R21. matrix の判定は `${{ matrix.x }}` の形（括弧の内側に空白あり）しか解かず、ほかの式で書いた `runs-on` は黙って Windows でないとみなす
 - 成果物: tools/release/windows-unzip.sh:64-71
 - 根拠: `${{matrix.os}}`（空白なし）・`${{ inputs.os }}`・`${{ fromJSON(...) }}` は `startswith("${{ matrix.")` に当たらない。どれも `bad` に入らないまま `return False` になる。R15 が防ぎたかった「式で書いた Windows の job を黙って外す」が、形を変えると残る。今の 3 つの workflow に式で書いた `runs-on` は無いので、実害はまだ無い（Minor）。
 - kind: technical
 - 提案: `runs-on` が `${{` を含み、空白を詰めた matrix の形で解けないものは、すべて `bad` に入れて落とす。
+- 処置: fixed D5
+- 詳細: 空白を詰めた `${{matrix.os}}` を matrix として解き、matrix 以外の `${{ ... }}` は job 名つきで `bad` に入れる。`expression-unresolved` の自己試験で後者を検証する。
 
 ## R22. `WINDOWS_UNZIP_SELF_TEST=1` はどこからも読まれない（Task 1 F4 の残り）
 - 成果物: tools/release/windows-unzip.sh:207
 - 根拠: スクリプトの中にこの変数を読む所が無い。自己試験の場合で特別な分岐があるように読めてしまう（Minor）。
 - kind: technical
 - 提案: 変数を消すか、使う所を作る。
+- 処置: fixed D2
+- 詳細: 隔離したインストール経路の自己試験だけが MSYS2 の写しを `install_unzip` に渡せるよう、この印を読む。通常の実行で写しの場所を指定すると失敗する。
