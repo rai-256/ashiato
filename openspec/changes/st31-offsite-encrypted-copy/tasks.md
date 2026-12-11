@@ -37,10 +37,10 @@
 
 ## Task 2: 子プロセスを起こす部品を 1 つにし、検査で守る
 
-- [ ] 2.1 `crates/server/src/spawn.rs`（D13）: 起こしてよい実行ファイルを列挙型（PostgreSQL の道具・ restic）で持ち、列挙型からだけ `Command` を組む。`migrate_backup.rs` の `pg_dump` と、ST30 が足した PostgreSQL の道具の起こし方をここへ寄せる（ST30 の試験は書き換えない。寄せると ST30 の試験が変わるなら D13 の反転条件に従い、検査の除外に足して `design.md` の D13 の下に 1 行書く）。
+- [x] 2.1 `crates/server/src/spawn.rs`（D13）: 起こしてよい実行ファイルを列挙型（PostgreSQL の道具・ restic）で持ち、列挙型からだけ `Command` を組む。`migrate_backup.rs` の `pg_dump` と、ST30 が足した PostgreSQL の道具の起こし方をここへ寄せる（ST30 の試験は書き換えない。寄せると ST30 の試験が変わるなら D13 の反転条件に従い、検査の除外に足して `design.md` の D13 の下に 1 行書く）。
   試験: `// Scenario: 子プロセスを起こす部品は、一覧の実行ファイルしか起こさない`（`curl` を渡すと起こさずに誤り）
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st31_spawn_ && test "$(cargo test -p ashiato-server st31_spawn_ -- --list 2>/dev/null | grep -c ": test$")" -ge 2'` rc=0
-- [ ] 2.2 `tools/check-offsite.sh` に、試験でないコード（`*_tests.rs`・`testdb.rs`・`tests/` を除く `crates/server/src` と、サーバが依る workspace の部品。`crates/build-stamp` の組み立てのときの `git` の補助だけを名前で例外に置く）で `Command::new` / `process::Command` を `spawn.rs` の外に見つけたら、そのファイルの名前を示して落ちる検査を足す。crate の名前の一覧の検査はそのまま残す。冒頭の「暗号化されたバックアップの restic を足す Story は…」の注記を、restic を `spawn.rs` から起こす形に書き直す。
+- [x] 2.2 `tools/check-offsite.sh` に、試験でないコード（`*_tests.rs`・`testdb.rs`・`tests/` を除く `crates/server/src` と、サーバが依る workspace の部品。`crates/build-stamp` の組み立てのときの `git` の補助だけを名前で例外に置く）で `Command::new` / `process::Command` を `spawn.rs` の外に見つけたら、そのファイルの名前を示して落ちる検査を足す。crate の名前の一覧の検査はそのまま残す。冒頭の「暗号化されたバックアップの restic を足す Story は…」の注記を、restic を `spawn.rs` から起こす形に書き直す。
   `--self-test` に `// Scenario: 子プロセスの検査は、部品の外で起こすコードを見つける`（`echo "== Scenario: …"`）、本番の走りに `// Scenario: サーバのコードで子プロセスを起こすのは 1 つの部品だけ` と、既にある `サーバは拠点外へ書き出す部品を持たない` の確かめが続けて通ること
   検証: `tools/check-offsite.sh --self-test` rc=0 / `tools/check-offsite.sh` rc=0
 
