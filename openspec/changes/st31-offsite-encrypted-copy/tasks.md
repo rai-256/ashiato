@@ -46,7 +46,7 @@
 
 ## Task 3: 鍵をサーバの資格情報ストアに入れる（サーバの側）
 
-- [ ] 3.1 `crates/server/src/offsite/key.rs`（D4）: 鍵の形（Crockford の base32 の 32 文字。区切りと大文字・小文字を除いて読む）・作り方（OS の暗号の乱数 160 ビット）・指紋（SHA-256 の先頭 8 文字）・置き場（Windows: 資格情報ストア `ashiato/offsite-key`、`CRED_PERSIST_LOCAL_MACHINE`。Linux の開発と試験: 状態の置き場の権限を絞ったファイル）・起動のときの引き継ぎ（`settings\offsite-key.handoff` を見つけたら置き場に入れ、読み戻して合えばファイルを消す。合わなければファイルを残してログに `key_import_failed`）。入れた後と起動のときに鍵を読めたら指紋を `offsite\key.json` に書き、読めなければ消す（インストーラはここで鍵の有無と指紋を見る）。
+- [x] 3.1 `crates/server/src/offsite/key.rs`（D4）: 鍵の形（Crockford の base32 の 32 文字。区切りと大文字・小文字を除いて読む）・作り方（OS の暗号の乱数 160 ビット）・指紋（SHA-256 の先頭 8 文字）・置き場（Windows: 資格情報ストア `ashiato/offsite-key`、`CRED_PERSIST_LOCAL_MACHINE`。Linux の開発と試験: 状態の置き場の権限を絞ったファイル）・起動のときの引き継ぎ（`settings\offsite-key.handoff` を見つけたら置き場に入れ、読み戻して合えばファイルを消す。合わなければファイルを残してログに `key_import_failed`）。入れた後と起動のときに鍵を読めたら指紋を `offsite\key.json` に書き、読めなければ消す（インストーラはここで鍵の有無と指紋を見る）。
   鍵を作る関数と読む関数はインストーラと共有する（同じ crate に置くか、小さな共有の部品にする。インストーラに網の依存を入れない）。
   試験（Linux）: `// Scenario: 鍵は 32 文字で、紛れる文字を持たない`・引き継ぎのファイルの取り込みと消し方・読み戻しが合わないとファイルを残すこと（印は置かず、下支え）
   検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-server st31_key_ && test "$(cargo test -p ashiato-server st31_key_ -- --list 2>/dev/null | grep -c ": test$")" -ge 4'` rc=0 / `cargo clippy -p ashiato-server --all-targets --target x86_64-pc-windows-gnu -- -D warnings` rc=0
