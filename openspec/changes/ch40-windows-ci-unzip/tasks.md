@@ -20,16 +20,16 @@
 
 ## Task 1: unzip を用意するスクリプトと、呼び忘れを落とす検査を置く
 
-- [ ] 1.1 `tools/release/windows-unzip.sh` を置く（実行権限つき。冒頭に使い方）。引数なしで design D1〜D3 の用意をし、`--check-workflows [<root>]` で design D5 の検査をし、
+- [x] 1.1 `tools/release/windows-unzip.sh` を置く（実行権限つき。冒頭に使い方）。引数なしで design D1〜D3 の用意をし、`--check-workflows [<root>]` で design D5 の検査をし、
   `--self-test` で D5 の自己試験をする。自己試験は場合ごとに `self-test: <名前> ok` の 1 行を出す。場合の名前は
   `workflow-ok`（step を足した形の写しが通る）・`step-missing`（step を消すと落ちる）・`step-moved`（checkout の直後でない位置へ動かすと落ちる）・
   `shell-missing`（shell を消すと落ちる）・`fake-unzip-present`（偽の unzip・zipinfo があれば入れずに rc=0）・`no-unzip-not-windows`（無くて Windows でなければ rc≠0）・
   `dir-ok`（置くフォルダが `unzip.exe`・`zipinfo.exe`・`*.dll` だけなら通る）・`dir-extra-exe`（`sed.exe` を足すと落ちる）。
   `--self-test` は Linux（python3 と yaml がある）で走り、実行環境の Windows の機能（`pacman`・`cygpath`）を呼ばない。
   検証: `bash -c 'out=$(tools/release/windows-unzip.sh --self-test 2>&1) || { printf "%s\n" "$out"; exit 1; }; for c in workflow-ok step-missing step-moved shell-missing fake-unzip-present no-unzip-not-windows dir-ok dir-extra-exe; do grep -qxF "self-test: $c ok" <<<"$out" || { echo "自己試験の場合が無い: $c"; exit 1; }; done'` rc=0
-- [ ] 1.2 Linux で、`unzip` と `zipinfo` が使えるときは入れずに rc=0 で終わり、見つけた場所をログに出し、`GITHUB_PATH` に何も書かないことを確かめる（D3）。
+- [x] 1.2 Linux で、`unzip` と `zipinfo` が使えるときは入れずに rc=0 で終わり、見つけた場所をログに出し、`GITHUB_PATH` に何も書かないことを確かめる（D3）。
   検証: `bash -c 'd=$(mktemp -d) || exit 1; trap "rm -rf $d" EXIT; out=$(GITHUB_PATH="$d/gp" tools/release/windows-unzip.sh 2>&1); rc=$?; printf "%s\n" "$out"; test "$rc" -eq 0 && grep -qF "$(command -v unzip)" <<<"$out" && grep -qF "$(command -v zipinfo)" <<<"$out" && ! test -s "$d/gp"'` rc=0
-- [ ] 1.3 `ci.yml` の `chain` の job の `- run: ./tools/release/windows-build-key.sh --check-workflow` の行の後に
+- [x] 1.3 `ci.yml` の `chain` の job の `- run: ./tools/release/windows-build-key.sh --check-workflow` の行の後に
   `- run: ./tools/release/windows-unzip.sh --self-test && ./tools/release/windows-unzip.sh --check-workflows` を 1 行足す。
   検証: `bash -c 'awk "/^  chain:/{f=1;next} f&&/^  [A-Za-z0-9_-]+:/{f=0} f" .github/workflows/ci.yml | grep -qxF -- "      - run: ./tools/release/windows-unzip.sh --self-test && ./tools/release/windows-unzip.sh --check-workflows"'` rc=0
 
