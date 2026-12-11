@@ -171,7 +171,7 @@ impl Restic {
             .arg("--host")
             .arg("ashiato")
             .arg("--time")
-            .arg(at.to_rfc3339());
+            .arg(at.format("%Y-%m-%d %H:%M:%S").to_string());
         for tag in tags {
             command.arg("--tag").arg(tag);
         }

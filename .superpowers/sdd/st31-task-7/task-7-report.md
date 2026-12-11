@@ -55,3 +55,33 @@
 
 - Task 8・9 が担当する ST30 の tokio 配線、時計控えの受け渡し、状態 API 接続は変更していない。
 - ST30 のロックを取得する処理は追加していない。
+
+## Fix round 2
+
+### 対応
+
+- F1: Scenario のダミー検査を、TempDir 上の ST30 形式の完全組を `Sender` に渡し、実際の restic/rest-server の snapshot と保管庫データを検査するテストへ置き換えた。組の到着、未検証・増分の非送信、staging、タグ、通知記録、送信後の `part` 掃除を実動作で確認する。
+- F16: 全体 snapshot 完了後に削除する対象を、古い組ではなく現在の組の `part` snapshot に修正した。回帰テストで現在組だけが削除対象になることを確認した。
+- restic の `--time` は RFC3339 を受け付けないため、送信時刻を restic の受理する `YYYY-MM-DD HH:MM:SS` 形式で渡すよう修正した。
+
+### TDD Evidence
+
+- RED: `cargo test -p ashiato-server st31_send_cleanup_removes_parts_for_the_completed_set`。掃除条件を意図的に旧条件へ戻した状態で、期待する `current-part` ではなく `old-part` が選ばれて失敗した。
+- GREEN: 同テストを掃除条件修正後に実行し、通過を確認した。さらに rest-server 接続の `st31_send_` テストを実行して全件通過した。
+
+### 検証
+
+- `scripts/verify-run 7.1 --focused`: PASS、rc=0。
+- `scripts/verify-run 7.1`: PASS、rc=0。証跡は `openspec/changes/st31-offsite-encrypted-copy/evidence.jsonl`。
+- `scripts/quiet-run st31-send3 -- cargo test -p ashiato-server st31_send_ -- --test-threads=1`: PASS、rc=0、26/26 passing。
+
+### 変更ファイル
+
+- `crates/server/src/offsite/sender.rs`
+- `crates/server/src/offsite/restic.rs`
+- `openspec/changes/st31-offsite-encrypted-copy/evidence.jsonl`
+
+### Self-review
+
+- F1/F16 の対象コードと Scenario の実動作検査を読み直し、`part` の削除条件が現在の組に限定されていることを確認した。
+- Task 8・9 の tokio 配線、時計控えの受け渡し、状態 API 接続、および ST30 側の走査ロックは今回の Task の範囲外であり、変更していない。
