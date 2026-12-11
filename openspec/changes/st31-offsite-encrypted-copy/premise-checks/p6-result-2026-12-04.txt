@@ -1,0 +1,6 @@
+start admin=True
+[SC] CreateService SUCCESS
+who=nt service\st31probe profile=C:\Windows\ServiceProfiles\st31probe write=ok
+[SC] CreateService SUCCESS
+who=nt service\st31probe profile=C:\Windows\ServiceProfiles\st31probe read=ok value=st31-probe-value
+done
