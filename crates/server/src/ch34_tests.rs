@@ -45,7 +45,9 @@ async fn ch34_body_at_limit_is_not_refused_for_size() {
 #[tokio::test]
 async fn ch34_body_over_limit_is_413_and_stores_nothing() {
     // Scenario: 上限を 1 バイト超える本文は 413 になる
-    let app = App::for_test(testdb::pool().await, TOKEN);
+    // 行数は回の database の全体を数えるので、並んで走る試験の書き込みと混ざらないよう、この試験だけの写しで見る。
+    let db = testdb::isolated().await;
+    let app = App::for_test(db.pool().await, TOKEN);
     let before = event_rows(&app).await;
     let status = post_bytes(&app, INGEST_BODY_LIMIT_BYTES + 1).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
