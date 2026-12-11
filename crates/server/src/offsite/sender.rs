@@ -1126,6 +1126,7 @@ mod tests {
         else {
             return;
         };
+        let _env = crate::st55_tests::env_lock();
         let snapshots = snapshots(&mut sender, &restic);
         let status = api_status(&sender);
         assert_eq!(status["offsite"]["status"], "ok");
@@ -1154,6 +1155,7 @@ mod tests {
         else {
             return;
         };
+        let _env = crate::st55_tests::env_lock();
         sender.persist_status(|record| {
             record.status = "ok".into();
             record.sending = Some(OffsiteSending {
@@ -1173,6 +1175,7 @@ mod tests {
         else {
             return;
         };
+        let _env = crate::st55_tests::env_lock();
         let before = offsite_reason_lines("send_failed");
         sender.config.repository = Some("http://127.0.0.1:1/unreachable".into());
         sender
@@ -1200,6 +1203,7 @@ mod tests {
         else {
             return;
         };
+        let _env = crate::st55_tests::env_lock();
         sender.config.repository = Some("http://127.0.0.1:1/unreachable".into());
         sender
             .receive(BackupNotice {
@@ -1224,6 +1228,7 @@ mod tests {
         else {
             return;
         };
+        let _env = crate::st55_tests::env_lock();
         let _ = snapshots(&mut sender, &restic);
         let status = api_status(&sender);
         assert_eq!(status["offsite"]["estimated_monthly_cost_yen"], 0);
@@ -1238,14 +1243,14 @@ mod tests {
         else {
             return;
         };
+        let _env = crate::st55_tests::env_lock();
         let _ = snapshots(&mut sender, &restic);
         let mut record = status::read(&sender.config.state_dir);
         record.repository_bytes = 40 * (1 << 30);
         status::write(&sender.config.state_dir, &record).unwrap();
-        let _env = crate::st55_tests::env_lock();
+        let _restore = crate::st55_tests::EnvRestore::save(&["ASHIATO_OFFSITE_YEN_PER_GB_MONTH"]);
         std::env::set_var("ASHIATO_OFFSITE_YEN_PER_GB_MONTH", "3");
         let status = api_status(&sender);
-        std::env::remove_var("ASHIATO_OFFSITE_YEN_PER_GB_MONTH");
         assert_eq!(status["offsite"]["status"], "ok");
         assert_eq!(status["offsite"]["repository_bytes"], 40_u64 * (1 << 30));
         assert_eq!(status["offsite"]["estimated_monthly_cost_yen"], 120);
@@ -1260,6 +1265,7 @@ mod tests {
         else {
             return;
         };
+        let _env = crate::st55_tests::env_lock();
         let before = offsite_sent_lines();
         let _ = snapshots(&mut sender, &restic);
         let status = api_status(&sender);
@@ -1276,6 +1282,7 @@ mod tests {
         else {
             return;
         };
+        let _env = crate::st55_tests::env_lock();
         sender.config.rest_password.push('x');
         sender
             .receive(BackupNotice {
@@ -1301,6 +1308,7 @@ mod tests {
         else {
             return;
         };
+        let _env = crate::st55_tests::env_lock();
         let snapshots = snapshots(&mut sender, &restic);
         sender.persist_status(|record| {
             record.last_failure = Some(OffsiteFailure {
