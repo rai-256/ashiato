@@ -52,7 +52,7 @@ export function ApprovalBand(): React.ReactElement | null {
         href="#/settings/satellites"
         {...{ [FOCUS_ATTR]: "" }}
         style={{ color: "inherit", textDecoration: "underline", textUnderlineOffset: 3, display: "inline-flex", alignItems: "center", minHeight: MIN_TARGET_PX }}
-        onClick={(event) => { event.preventDefault(); requestLeave(() => { window.location.hash = "#/settings/satellites"; }); }}
+        onClick={(event) => { if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return; event.preventDefault(); requestLeave(() => { window.location.hash = "#/settings/satellites"; }); }}
       >
         {text}
       </a>

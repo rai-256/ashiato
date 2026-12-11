@@ -11,7 +11,8 @@ async function open(page: Page, hash = "#/feel/2026-10-08"): Promise<void> {
 // Scenario: 気分を書く画面から、その日の 1 日の画面へ戻れる
 test("戻るリンクは対象日の一覧へ移る", async ({ page }) => {
   await open(page);
-  await page.getByTestId("feel-back-to-day").click();
+  await expect(page.getByTestId("feel-back-to-day")).toHaveText("← 10 月 8 日の一覧へ戻る");
+  await page.getByRole("link", { name: "← 10 月 8 日の一覧へ戻る" }).click();
   await expect(page).toHaveURL(/#\/day\/2026-10-08$/);
   await expect(page.getByTestId("day-view")).toBeVisible();
 });
@@ -51,7 +52,7 @@ test("快–不快前のひとことは移る前に確認する", async ({ page 
   await open(page);
   await page.getByTestId("feel-note").fill("まだ送っていない");
   await page.getByTestId("feel-back-to-day").click();
-  await expect(page.getByRole("alertdialog")).toBeVisible();
+  await expect(page.getByTestId("feel-leave-dialog")).toBeVisible();
 });
 
 // Scenario: 「このまま残る」と Escape では移らず、何も消えない
@@ -65,6 +66,7 @@ test("残ると Escape は画面に留まり、入力を保つ", async ({ page }
   await page.getByTestId("feel-note").fill("残す2");
   await page.getByTestId("feel-back-to-day").click();
   await expect(page.getByTestId("feel-leave-stay")).toBeVisible();
+  await expect(page.getByTestId("feel-leave-stay")).toHaveText("このまま残る");
   await page.getByTestId("feel-leave-stay").click();
   await expect(page).toHaveURL(/#\/feel\/2026-10-08$/);
 });
@@ -74,6 +76,7 @@ test("捨てて移ると一覧へ移る", async ({ page }) => {
   await open(page);
   await page.getByTestId("feel-note").fill("捨てる");
   await page.getByTestId("feel-back-to-day").click();
+  await expect(page.getByTestId("feel-leave-discard")).toHaveText("捨てて移る");
   await page.getByTestId("feel-leave-discard").click();
   await expect(page).toHaveURL(/#\/day\/2026-10-08$/);
 });
@@ -83,7 +86,7 @@ test("上限超過のひとことも移る前に確認する", async ({ page }) 
   await open(page);
   await page.getByTestId("feel-note").fill("あ".repeat(2001));
   await page.getByTestId("feel-back-to-day").click();
-  await expect(page.getByRole("alertdialog")).toBeVisible();
+  await expect(page.getByTestId("feel-leave-dialog")).toBeVisible();
 });
 
 // Scenario: 送り直しを待つ記録があると、移る前に確かめる
@@ -100,8 +103,8 @@ test("送り直しを待つ記録も移る前に確認する", async ({ page }) 
     await page.getByTestId("valence-1").click();
     await expect(page.getByTestId("feel-resend")).toBeVisible();
     await leave();
-    await expect(page.getByRole("alertdialog")).toBeVisible();
-    await expect(page.getByRole("alertdialog")).toContainText("送り直しを待つ記録");
+    await expect(page.getByTestId("feel-leave-dialog")).toBeVisible();
+    await expect(page.getByTestId("feel-leave-dialog")).toContainText("送り直しを待つ記録");
     await page.getByTestId("feel-leave-stay").click();
   }
 });
@@ -116,6 +119,13 @@ test("送っていない入力では beforeunload の確かめを登録する", 
     return event.defaultPrevented;
   });
   expect(prevented).toBe(true);
+  await page.getByTestId("feel-note").fill("");
+  const cleanPrevented = await page.evaluate(() => {
+    const event = new Event("beforeunload", { cancelable: true }) as BeforeUnloadEvent;
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  expect(cleanPrevented).toBe(false);
 });
 
 // Scenario: 送っている途中の記録が届けば、確かめを閉じて移る
@@ -126,10 +136,25 @@ test("送信中の記録が届くと確認を閉じて移る", async ({ page }) 
   await open(page, `#/feel/${day}`);
   await page.getByTestId("valence-1").click();
   await page.getByTestId("feel-back-to-day").click();
-  await expect(page.getByRole("alertdialog")).toBeVisible();
+  await expect(page.getByTestId("feel-leave-dialog")).toBeVisible();
   release();
-  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await expect(page.getByTestId("feel-leave-dialog")).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`#/day/${day}$`));
+});
+
+test("ひとことの送信中も並びから自動で移る", async ({ page }) => {
+  await open(page);
+  await page.getByTestId("valence-1").click();
+  await expect(page.getByTestId("feel-notice")).toContainText("保存");
+  let release!: () => void;
+  await page.route("**/api/ingest", (route) => new Promise<void>((resolve) => { release = () => { void route.continue().then(resolve); }; }));
+  await page.getByTestId("feel-note").fill("送信中のひとこと");
+  await page.getByRole("link", { name: "マスタ管理" }).click();
+  await expect(page.getByTestId("feel-leave-dialog")).toContainText("ひとこと");
+  await expect(page.getByTestId("feel-leave-dialog")).not.toContainText("快–不快と元気さの値");
+  release();
+  await expect(page.getByTestId("feel-leave-dialog")).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/master$/);
 });
 
 // Scenario: 送っていない入力が無ければ、すぐ移る

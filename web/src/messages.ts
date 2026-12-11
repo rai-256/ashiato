@@ -458,7 +458,7 @@ const ja = {
     actionFailed: "操作に失敗しました。もう一度お試しください。",
     criteria: (radiusM: number, minMinutes: number): string =>
       `滞在は、半径 ${radiusM} m の中に ${minMinutes} 分以上とどまった時間です`,
-    criteriaOthers: (labels: string[]): string => `（一部の滞在は ${labels.join("、")}）`,
+    criteriaOthers: (labels: string[]): string => `（一部の滞在は ${labels.join("、")}で数えた）`,
     future: "まだ来ていない日です。",
     empty: "この日の滞在はありません。",
     listLabel: "1 日の並び",

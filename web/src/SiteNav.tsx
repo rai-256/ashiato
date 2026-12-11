@@ -55,6 +55,7 @@ export function SiteNav({ hash, today }: { hash: string; today: string }): React
           </span>
         ) : (
           <a key={key} href={href} data-testid={`to-${key}`} className="site-nav-link" {...{ [FOCUS_ATTR]: "" }} style={linkStyle(c)} onClick={(event) => {
+            if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
             event.preventDefault();
             requestLeave(() => { window.location.hash = href; });
           }}>

@@ -40,7 +40,7 @@ test("基準の違う滞在が混ざると行に基準が添えられる", async
   ));
 
   await expect(page.getByTestId("criteria")).toHaveText(
-    "滞在は、半径 100 m の中に 10 分以上とどまった時間です（一部の滞在は 半径 50 m・10 分）",
+    "滞在は、半径 100 m の中に 10 分以上とどまった時間です（一部の滞在は 半径 50 m・10 分で数えた）",
   );
   await expect(page.getByTestId("row-stay").nth(1).getByTestId("row-criteria")).toHaveText("半径 50 m・10 分");
   await expect(page.getByTestId("criteria")).not.toContainText("で作った");

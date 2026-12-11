@@ -58,21 +58,23 @@ test("PCの並びは帯の下で画面ごとに同じ横位置にある", async 
 // Scenario: 携帯の幅では、並びは画面の下に固定され、スクロールしても動かない
 test("携帯の並びは下端に固定される", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 640 });
-  await open(page, "#/day/2026-09-12");
-  const before = await nav(page).boundingBox();
-  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-  const after = await nav(page).boundingBox();
-  expect(before?.x).toBe(0);
-  expect(before?.width).toBe(360);
-  expect(Math.abs((before?.y ?? 0) + (before?.height ?? 0) - 640)).toBeLessThanOrEqual(1);
-  expect(Math.abs((after?.y ?? 0) + (after?.height ?? 0) - 640)).toBeLessThanOrEqual(1);
-  const links = await nav(page).locator("a, span").evaluateAll((els) => els.map((el) => {
-    const b = el.getBoundingClientRect();
-    return { width: b.width, height: b.height };
-  }));
-  expect(links).toHaveLength(4);
-  expect(links.every(({ height }) => height >= 44)).toBe(true);
-  expect(Math.max(...links.map(({ width }) => width)) - Math.min(...links.map(({ width }) => width))).toBeLessThanOrEqual(1);
+  for (const hash of SCREENS) {
+    await open(page, hash);
+    const before = await nav(page).boundingBox();
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    const after = await nav(page).boundingBox();
+    expect(before?.x).toBe(0);
+    expect(before?.width).toBe(360);
+    expect(Math.abs((before?.y ?? 0) + (before?.height ?? 0) - 640)).toBeLessThanOrEqual(1);
+    expect(Math.abs((after?.y ?? 0) + (after?.height ?? 0) - 640)).toBeLessThanOrEqual(1);
+    const links = await nav(page).locator("a, span").evaluateAll((els) => els.map((el) => {
+      const b = el.getBoundingClientRect();
+      return { width: b.width, height: b.height };
+    }));
+    expect(links).toHaveLength(4);
+    expect(links.every(({ height }) => height >= 44)).toBe(true);
+    expect(Math.max(...links.map(({ width }) => width)) - Math.min(...links.map(({ width }) => width))).toBeLessThanOrEqual(1);
+  }
 });
 
 // Scenario: 並びの位置は幅 768 px を境に切り替わる

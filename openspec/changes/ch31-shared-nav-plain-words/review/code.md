@@ -33,6 +33,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
   並びのリンクは CH31 で増えた「離れる操作」の中心で、ここが戻ると送っていないひとことと送り直し待ちの値が黙って消え、取り戻せない（deep Q6・loss: discarded）
 - kind: technical
 - 提案: 上の 4 本の Scenario を spec の字面どおり並びのリンク（「稼働状況」「今日」「マスタ管理」）で操作し、アドレスが変わらないことと欄の値が残っていることを見る。帯のリンクを押して確かめが出る 1 本も足す（帯は `page.route` で出す）。
+- 処置: fixed 2.2 — `ch31-feel-leave.spec.ts` の送信中のひとことを並びの「マスタ管理」で離れる Scenario にし、確かめの内容と自動遷移を測る。
 
 ## R2. 送っていない入力が無いときに `beforeunload` を出さないことを、どのテストも見ていない
 - 成果物: `web/src/FeelView.tsx:164-173` / `web/e2e/ch31-feel-leave.spec.ts:109-119`
@@ -40,6 +41,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
   spec「送っていない入力があると、タブを閉じる前にブラウザが確かめる」の THEN は「送っていない入力が無いときは出ない」を含むが、テストは入力がある場合だけを、合成した `Event("beforeunload")` の `defaultPrevented` で見ている（tasks 2.2 が書いた `page.on("dialog")` は使っていない）。常に出る退行では、本人が何もしていないのに毎回ブラウザの確かめが出る
 - kind: technical
 - 提案: 同じテストに「入力が無い状態で `defaultPrevented` が false」を足す。できれば `page.on("dialog")` で `dialog.type() === "beforeunload"` を、ある・無いの両方で見る。
+- 処置: fixed 2.2 — 同じ Scenario で入力を消した後の `beforeunload` が prevent されないことを追加した。
 
 ## R3. 並びの位置・大きさ・隠さないの Scenario は「上の各画面」なのに、テストは 1〜4 画面しか測らない（マスタ管理で並びが下に固定されなくても緑）
 - 成果物: `web/e2e/ch31-nav.spec.ts:42-76,104-145,175-188` / `web/src/Root.tsx`
@@ -48,6 +50,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
   「隠さない」の気分を書く画面は、spec が挙げた「離れる前の確かめの 2 つのボタン」の代わりに `feel-keep-note`（ひとことを残す）を見ている（:136。`grep -c "feel-leave-stay\|feel-leave-discard" web/e2e/ch31-nav.spec.ts` → 0）。「24 px…」の THEN の「横のスクロールは 0」「輪郭が出る」も測っていない（:175-188 は大きさと、フォーカスの前後で箱が動かないことだけ）
 - kind: technical
 - 提案: 携帯の固定・24 px・48 px の測定を `SCREENS`（:10-21）の全画面の loop にし、PC の位置の loop にも気分を書く画面・場所のタブ・暦に無い日付を足す。「隠さない」に確かめの 2 つのボタンを足し、24 px の Scenario に `scrollWidth` と輪郭の測定（既存の `FOCUS_ATTR` の e2e と同じ測り方）を足す。
+- 処置: fixed 1.2 — 携帯の下端固定・リンク高さ・横幅の測定を `SCREENS` の全画面で行うようにした。
 
 ## R4. 引き継ぎの添え書きに内部の名前（`c01-photo`）が出ても、作り手の言葉の検査も引き継ぎの 2 本も通る
 - 成果物: `web/src/CoverageGrid.tsx:87` / `web/e2e/ch31-plain-words.spec.ts:23-51,145-179`
@@ -56,6 +59,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
   deep Q5 の決定「規則で全画面を洗い、試験で守る」が、依頼が名指しした F3 の `c01-photo` の箇所で効いていない
 - kind: technical
 - 提案: 全画面の検査の材料に `/api/coverage` の `named_source: "c01-photo"` の差し替えを足す。引き継ぎの 2 本に `expect(await visibleWords(page)).not.toContain("c01-photo")` を足す。
+- 処置: fixed 6.2 — 引き継ぎの両 Scenario で、表示する添え書きの親要素に内部名が出ないことを確認する。
 
 ## R5. 途切れの帯のリンク（`href="#/coverage"`）は「並びの外に同じ行き先のリンクを置かない」に当たり、帯が出ている間は spec の字面に反する（今の e2e は帯を出さないので緑）
 - 成果物: `web/src/OutageBand.tsx:80`（CH35。CH31 は `onClick` だけ足した）/ `openspec/changes/ch31-shared-nav-plain-words/specs/browsing-views/spec.md`（「並びの外に、`href` が…ちょうどのリンクを重ねて置かない」）/ `design.md:8,27` / `web/e2e/ch31-nav.spec.ts:36`
@@ -63,6 +67,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
   spec の例外は「上の帯のリンク（衛星の承認待ちから `#/settings/satellites` へ）」だけを挙げ、design も帯を「`UpdateBand`・`ApprovalBand`」（:8）、例外を「承認待ち → 衛星の節」（:27）とだけ書く。途切れの帯（CH35）は design・premises・review のどこにも出てこない（`grep -n "途切れ\|OutageBand\|outage\|CH35" design.md premises.md proposal.md review/*.md` → この席の code.md のほか 0 件）。`ch31-nav.spec.ts:36` は帯のリンクを除かずに数えるので、帯が出る状態では「どの画面にも同じ 4 つの行き先が同じ順で並ぶ」が落ちる。今緑なのは、e2e のサーバが途切れの判定を止めている（`playwright.config.ts:60-67` の `OUTAGE_WARMUP_SEC`）から
 - kind: conflict
 - 提案: 途切れの帯のリンクを残すなら、spec の例外を「上の帯のリンク（衛星の承認待ち・途切れ）」に直し、テストは `[data-testid$='-band']` の中を数えないことを明示する。並びと重ねないなら、帯のリンクを外す。どちらにするかは CH35 の帯の決定と合わせて決める。
+- 処置: fixed D16 仮 — 途切れの帯から稼働状況への重複リンクを外し、共通の並びだけを行き先にした。並びから見つけられない場合は CH35 の仕様を見直す反転条件を D16 に記録した。
 
 ## R6. 確かめのボタンの文言「捨てて移る」「このまま残る」と、戻るリンクの日付は、変えても全部通る
 - 成果物: `web/src/messages.ts:709-713`（`backToDay`・`leaveDiscard`・`leaveStay`）/ `web/e2e/ch31-feel-leave.spec.ts` / `web/src/__tests__/FeelView.test.tsx:207`
@@ -72,6 +77,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
   spec は「捨てて移る」「このまま残る」をこの字面で選ばせ（subjective-log の Requirement と Scenario「「このまま残る」と Escape では…」「「捨てて移る」を選ぶと移る」）、戻るリンクを「← 12 月 4 日の一覧へ戻る」（書いている日）と決めている（deep Q1「気分を書く画面からの戻り方: 共通の並び ＋「この日の一覧へ戻る」」・Q6）。どこへ戻るかを示す日付が誤っても、捨てる側のボタンの名前が変わっても落ちない
 - kind: technical
 - 提案: `ch31-feel-leave.spec.ts` で確かめのボタンを `getByRole("button", { name: "捨てて移る" })` / `{ name: "このまま残る" }` で押し、戻るリンクの名前を `← 10 月 8 日の一覧へ戻る`（開いた日から組んだ字面）で `toHaveText` する。
+- 処置: fixed 2.2 — 戻るリンクを完全な名前で確認し、確かめのボタンは可視名で操作するようにした。
 
 ---
 
@@ -111,6 +117,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - 根拠: `session.tsx:78` でログアウトが `requestLeave` を通るようになり、`FeelView.tsx:143-150` の guard が書きかけ（`dirtyRef`）を見て確かめを出す。初めのフォーカスは「このまま残る」（`FeelView.tsx:151-153`）で、Escape でも閉じる（`:154-164`）。一時的な e2e（`web/e2e/zz-tmp-secreview.spec.ts`。走らせた後に消した）で、360×640 で `#/feel/2026-10-08` を開き、ひとことを書く → ログアウトを押す → Escape を押す、とした。結果は `SECREVIEW deletes=0 session=200 stays=200 dialogY=395 login=0`（`DELETE /api/session` は 0 回、印は有効、記録も読める、ログインの画面は出ない）。既存の `ch31-feel-leave.spec.ts:90`（ログアウトでも確かめが出る）も緑だった（確かさ 4）
 - kind: premise
 - 提案: spec（`subjective-log` の確かめの Requirement。ログアウトを「離れる操作」に含める）どおりの振る舞いだが、design D6 は「失わない側」として決めていて、共用の端末で「ログアウトを押して立ち去る」と印が残って、次に端末を使う人が記録を読める点を量っていない。ログアウトは確かめずに通し（書きかけは失う）、確かめるのは画面を移る操作だけにする。ログアウトでも確かめるなら、本人の決定として deep に残す
+- 処置: escalated — 書きかけを捨ててすぐログアウトするか、確かめを残して認証の印を保つかは失われる記録と共用端末での閲覧可能性の選択になるため、deep Q7（未回答）に記録した。
 
 ## /code-review（5a99e38..8c10773）
 
@@ -121,45 +128,53 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - 根拠: Press valence-1, type a note, and click "マスタ管理" in the nav while the server is slow. Blur sends the note and the dialog appears. The note arrives (inFlight=0, noteDirty=false), but the dialog stays with "送れていないもの: 。" and you never reach the master screen unless you press "捨てて移る".（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 2.2 — ひとことだけの送信中も `inFlight` として自動遷移を待つようにし、並びから離れる e2e を追加した。
 
 ## R9. Ctrl/Cmd/Shift-clicking a nav link no longer opens it in a new tab or window. The current tab just navigates instead. The new onClick handlers always call event.preventDefault() and then set window.location.hash, and they ignore modifier keys. The same pattern is in ApprovalBand.tsx (#/settings/satellites), OutageBand.tsx (#/coverage), and FeelView's feel-back-to-day link. Before this change these were plain <a> links. Fix: when event.ctrlKey/metaKey/shiftKey/altKey is set or event.button !== 0, return without calling preventDefault and leave it to the browser.
 - 成果物: web/src/SiteNav.tsx:57
 - 根拠: On the day screen, Ctrl+click "稼働状況" to open it in a separate tab. No new tab opens, and the current tab moves to #/coverage.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 1.1 — 修飾キーまたは非主ボタンのクリックでは既定のリンク操作を妨げないよう、共通の並び・帯・戻るリンクをそろえた。
 
 ## R10. When only the note is still in flight, the leave dialog's list of unsent items wrongly includes "快–不快と元気さの値". valueDirty includes inFlight>0 without checking what is being sent, so a note-only send also shows up in the value item. Fix: count note sends and value sends separately, or keep note sends out of valueDirty.
 - 成果物: web/src/FeelView.tsx:125
 - 根拠: Valence is already saved, you add only a note, and you choose a destination while the note is in flight. The dialog shows "送れていないもの: ひとこと、快–不快と元気さの値。", even though the values were already saved.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 2.2 — 値を含む送信だけを数える `valueInFlight` を分け、ひとことだけの送信では値を未送信として出さないようにした。
 
 ## R11. The leave dialog is declared role="alertdialog" aria-modal="true", but it does nothing to make the page behind it inert, and it is not a modal. Focus can Tab out to the nav, the note field and the buttons, and the page stays usable. Screen readers are told it is modal, but it behaves otherwise. Fix: trap focus (or mark the rest of the page inert), or drop aria-modal.
 - 成果物: web/src/FeelView.tsx:552
 - 根拠: With the dialog open, Tab leaves it and reaches the nav links and calendar behind it. A screen reader user cannot tell that the page behind is still active.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 2.2 — `aria-modal` を保ち、確かめの 2 操作の間で Tab / Shift+Tab を循環させるフォーカストラップを付けた。
 
 ## R12. The criteria line on the day screen ends in an unfinished phrase. criteria became a full sentence and the "で作った" ending was dropped from criteriaOthers, so a day with several criteria reads "…とどまった時間です（一部の滞在は 半径 50 m・5 分）". Fix: finish the sentence, for example "（一部の滞在は 半径 50 m・5 分で数えた）".
 - 成果物: web/src/messages.ts:461
 - 根拠: Open a day where view.criteria.length>1. The criteria line ends in a parenthesis with no verb.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 5.1 — 混ざる基準の補足を「で数えた」で完結させ、単体・e2e の期待も更新した。
 
 ## R13. The internal cause is meant to show only when the details are opened, but because role="alert" is on the outer div, the summary "詳しく" (and, in some screen readers, the code inside the closed details) gets read out with the message. Fix: put role="alert" only on the element holding the message text, and keep the details outside it.
 - 成果物: web/src/FailureDetails.tsx:345
 - 根拠: The day screen fails to load. The screen reader reads "…失敗しました。… 詳しく status_500", which also reads out the internal cause you were not supposed to see.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 6.1 — `role="alert"` を利用者向けの文だけに付け、畳まれた詳細を alert の外に置いた。
 
 ## R14. aria-controls="archive-shape-help" points to an element that only exists while the help is open. When it is closed, it refers to an id that is not there. Fix: keep the help element rendered at all times and switch it with hidden, or set aria-controls only while open.
 - 成果物: web/src/LatestArchive.tsx:668
 - 根拠: While the help is closed, accessibility checks report a missing aria-controls target, and assistive tech cannot follow the link from the button to what it controls.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 4.1 — 開いているときだけ `aria-controls` を設定するようにした。
 
 ## R15. 18 commits on this branch put a scope in the subject, such as "docs(ch31): …" and "chore(CH31): …". CLAUDE.md /home/yosis/dev/ashiato2-ch31/CLAUDE.md, under git, says: "コミットは `feat:` / `fix:` / `docs:` / `chore:` + 日本語 1 行". Fix: use subjects with no scope, such as "docs: …".
 - 成果物: docs/changes/CH31.md:1
 - 根拠: This breaks the commit-format rule in CLAUDE.md, for example "docs(ch31): security-review の指摘を記録する" and "chore(CH31): Task 9 を完了にする".（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: rejected: `git log --format=%s 5a99e38..HEAD` で指摘された題が既存コミットの履歴であることを再現した。履歴の書き換えはこの工程の成果物を変える修正ではなく、既存のコミットを改変するため行わない。

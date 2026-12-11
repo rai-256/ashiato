@@ -219,7 +219,7 @@ export function LatestArchive({
                 <button
                   type="button"
                   aria-expanded={shapeHelpOpen}
-                  aria-controls="archive-shape-help"
+                  aria-controls={shapeHelpOpen ? "archive-shape-help" : undefined}
                   onClick={() => setShapeHelpOpen((open) => !open)}
                   style={{ flexShrink: 0, minWidth: 24, minHeight: 24, padding: 0, font: "inherit" }}
                 >

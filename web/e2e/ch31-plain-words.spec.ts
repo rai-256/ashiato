@@ -158,7 +158,9 @@ test("引き継ぎの添え書きは表示名で出る", async ({ page }) => {
     await route.fulfill({ response, json: { ...body, sources } });
   });
   await open(page, "#/coverage");
-  await expect(page.getByText("写真 を引き継ぎ")).toBeVisible();
+  const inherited = page.getByText("写真 を引き継ぎ");
+  await expect(inherited).toBeVisible();
+  await expect(inherited.locator("xpath=..")).not.toContainText("c01-photo");
 });
 
 // Scenario: 引き継いだ元の表示名が分からなければ「前のソース」
@@ -175,7 +177,9 @@ test("引き継ぎ元が不明なら前のソースと出る", async ({ page }) 
     await route.fulfill({ response, json: { ...body, sources: body.sources.filter((source) => source.logical_source !== "c01-photo") } });
   });
   await open(page, "#/coverage");
-  await expect(page.getByText(/前のソース.*を引き継ぎ/)).toBeVisible();
+  const inherited = page.getByText(/前のソース.*を引き継ぎ/);
+  await expect(inherited).toBeVisible();
+  await expect(inherited.locator("xpath=..")).not.toContainText("c01-photo");
 });
 
 // 検査そのものが禁止語を検出することを確認する。

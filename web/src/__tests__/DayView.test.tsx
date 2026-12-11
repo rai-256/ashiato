@@ -142,7 +142,7 @@ describe("1 日の一覧", () => {
     await waitFor(() => expect(screen.getAllByTestId("row-stay")).toHaveLength(2));
     const top = screen.getByTestId("criteria").textContent ?? "";
     expect(top).toContain("滞在は、半径 50 m の中に 10 分以上とどまった時間です");
-    expect(top).toContain("（一部の滞在は 半径 100 m・10 分）");
+    expect(top).toContain("（一部の滞在は 半径 100 m・10 分で数えた）");
     const [first, second] = screen.getAllByTestId("row-stay");
     expect(within(first).queryByTestId("row-criteria")).toBeNull();
     expect(within(second).getByTestId("row-criteria").textContent).toContain("半径 100 m・10 分");
