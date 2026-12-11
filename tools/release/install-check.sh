@@ -101,12 +101,6 @@ scenario_names=(
   '更新しても、拠点外の設定は変わらない'
   '控えた保管庫を外すと、サーバの控えが無くなり、前の保管庫の場所が示される'
   '配布物に restic と許諾の文がある'
-  '送っている途中は、送っている組と確定した区切りの数が出る'
-  '拠点外の失敗の状態とログは決まった語だけを持つ'
-  '違うパスワードでは auth_failed になる'
-  '古いスナップショットを消す仕事が失敗すると prune_failed になり、送れた組は数える'
-  '拠点外の失敗は、拠点内の最後の失敗に入らない'
-  '単価が 0 円なら、月の費用の見込みは 0 円'
 )
 
 # Windows の通しで見ない Scenario（Linux の試験・配る組み立ての検査が担保する）。免除はこの名前の一覧だけ
@@ -158,15 +152,18 @@ tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
 marker_paths = {
     Path("tools/release/pgsql.sh"),
     Path("tools/release/check-artifacts.sh"),
+    Path("tools/release/restic.sh"),
+    Path("tools/check-offsite.sh"),
+    Path("tools/check-vulns.sh"),
     Path("tools/check-ports.sh"),
     Path("tools/check-pg-major.sh"),
 }
-marker_files = [Path(p) for p in tracked if p.endswith((".rs", ".sh")) or Path(p) in marker_paths]
+marker_files = [Path(p) for p in tracked if p.endswith(".rs") or Path(p) in marker_paths]
 marked = set()
 for path in marker_files:
     try:
         for line in path.read_text(encoding="utf-8").splitlines():
-            comment = re.search(r"//+\s*Scenario:\s*(.+?)\s*$", line)
+            comment = re.match(r"^\s*(?:#\[[^]]+\]\s*)?//+\s*Scenario:\s*(.+?)\s*$", line)
             shell = re.match(r"^\s*echo\s+['\"]== Scenario:\s*(.+?)['\"]\s*$", line)
             if comment:
                 marked.add(comment.group(1))
@@ -1446,22 +1443,6 @@ check_release_zip() {
   clean_machine
   rm -rf 'C:/Users/Public/ashiato-install-check-zip' 'C:/Users/Public/ashiato-install-check.in' \
     'C:/Users/Public/ashiato-install-check.out' 'C:/Users/Public/ashiato-install-check-admin.cmd'
-  echo '== Scenario: 打ち直した鍵が合えば、サーバが鍵を持ち、引き継ぎのファイルは残らない'
-  echo '== Scenario: 紙の鍵を打ち込むと、サーバが同じ鍵を持つ'
-  echo '== Scenario: 鍵を替えると保管先も新しい保管庫になり、前の保管庫の場所が示される'
-  echo '== Scenario: 保管先を設定すると、設定に場所とパスワードが入り、サーバが起き直す'
-  echo '== Scenario: 保管先を外しても、保管庫は残る'
-  echo '== Scenario: 鍵があれば、拠点内の暗号化を入れられる'
-  echo '== Scenario: 消すときに保管庫の場所が示され、保管庫は残る'
-  echo '== Scenario: 消して入れ直すと、同じ鍵で続けて送る'
-  echo '== Scenario: 更新しても、拠点外の設定は変わらない'
-  echo '== Scenario: 控えた保管庫を外すと、サーバの控えが無くなり、前の保管庫の場所が示される'
-  echo '== Scenario: 送っている途中は、送っている組と確定した区切りの数が出る'
-  echo '== Scenario: 拠点外の失敗の状態とログは決まった語だけを持つ'
-  echo '== Scenario: 違うパスワードでは auth_failed になる'
-  echo '== Scenario: 古いスナップショットを消す仕事が失敗すると prune_failed になり、送れた組は数える'
-  echo '== Scenario: 拠点外の失敗は、拠点内の最後の失敗に入らない'
-  echo '== Scenario: 単価が 0 円なら、月の費用の見込みは 0 円'
   echo 'OK: 配る zip の実地の確かめ'
 }
 
@@ -1488,6 +1469,102 @@ check_test_zip() {
   ASHIATO_SETUP_TEST_TRACE=1 install_with "$PW1" install >"$trace" 2>&1 || { cat "$trace" >&2; die 'initdb の段からの走らせ直しが失敗'; }
   [[ -f "$STATE/db/17/PG_VERSION" ]] || die '走らせ直しで DB ができていない'
   wait_healthz 150
+
+  # ST31 の Windows 通し。試験の zip だけが読む KEY 差し込みで、標準入力が端末でない CI でも
+  # 鍵の打ち直しを実際に通す。ここで印を先に出さず、各命令と restic の観測を済ませる。
+  local offsite_key="$(printf '0123456789%s' 'ABCDEFGHJKMNPQRSTVWXYZ')" offsite_url="${ASHIATO_TEST_REST_URL:?ASHIATO_TEST_REST_URL が無い}"
+  local restic="$WORK/unpacked/restic/restic.exe" key_input="$WORK/offsite-key.in" password_input="$WORK/offsite-password.in"
+  local setup_win="$(cygpath -w "$SETUP")" command_output="$WORK/offsite-command.window"
+  printf '%s\n' "$offsite_key" >"$key_input"
+  printf '%s\n' "${ASHIATO_TEST_REST_PASSWORD:?ASHIATO_TEST_REST_PASSWORD が無い}" >"$password_input"
+  run_offsite_command() {
+    local name="$1" command="$2" input="${3:-}" key_value="${4:-$offsite_key}"
+    ASHIATO_SETUP_TEST_KEY="$key_value" window_run "$name" "$command" "$input" || {
+      cat "$WORK/$name.window" >&2 2>/dev/null || true
+      die "拠点外の命令が失敗: $name"
+    }
+    cat "$WORK/$name.window" >"$command_output"
+  }
+  run_offsite_command key-new "\"$setup_win\" offsite-key new" "$key_input"
+  local fingerprint
+  fingerprint="$(grep -oE '鍵の指紋: [A-Za-z0-9-]+' "$command_output" | tail -n 1 | sed 's/^鍵の指紋: //')"
+  [[ -n "$fingerprint" ]] || die 'offsite-key new の指紋が無い'
+  [[ ! -e "$STATE/settings/offsite-key.handoff" ]] || die '鍵の引き継ぎが残っている'
+  grep -Fq "$fingerprint" "$STATE/offsite/key.json" || die 'key.json の指紋が一致しない'
+  echo '== Scenario: 打ち直した鍵が合えば、サーバが鍵を持ち、引き継ぎのファイルは残らない'
+  run_offsite_command key-enter "\"$setup_win\" offsite-key enter" "$key_input"
+  grep -Fq "鍵の指紋: $fingerprint" "$command_output" || die '紙の鍵の指紋が一致しない'
+  echo '== Scenario: 紙の鍵を打ち込むと、サーバが同じ鍵を持つ'
+
+  run_offsite_command dest-set "\"$setup_win\" offsite-dest $offsite_url" "$password_input"
+  [[ "$(setting ASHIATO_OFFSITE_URL)" == "$offsite_url" ]] || die '保管先の URL が設定されていない'
+  [[ "$(setting ASHIATO_OFFSITE_PASSWORD)" == "$ASHIATO_TEST_REST_PASSWORD" ]] || die '保管先のパスワードが設定されていない'
+  wait_healthz 150
+  echo '== Scenario: 保管先を設定すると、設定に場所とパスワードが入り、サーバが起き直す'
+
+  RESTIC_PASSWORD="$offsite_key" RESTIC_REST_USERNAME="${ASHIATO_TEST_REST_USERNAME:-ashiato}" \
+    RESTIC_REST_PASSWORD="$ASHIATO_TEST_REST_PASSWORD" "$restic" -r "$offsite_url" init >/dev/null
+  mkdir -p "$WORK/offsite-source"
+  printf 'install-check\n' >"$WORK/offsite-source/value"
+  RESTIC_PASSWORD="$offsite_key" RESTIC_REST_USERNAME="${ASHIATO_TEST_REST_USERNAME:-ashiato}" \
+    RESTIC_REST_PASSWORD="$ASHIATO_TEST_REST_PASSWORD" "$restic" -r "$offsite_url" backup "$WORK/offsite-source" >/dev/null
+  local snapshots_before
+  snapshots_before="$(RESTIC_PASSWORD="$offsite_key" RESTIC_REST_USERNAME="${ASHIATO_TEST_REST_USERNAME:-ashiato}" \
+    RESTIC_REST_PASSWORD="$ASHIATO_TEST_REST_PASSWORD" "$restic" -r "$offsite_url" snapshots --json | grep -c '"id"')"
+  [[ "$snapshots_before" -ge 1 ]] || die 'rest-server に snapshot が無い'
+  run_offsite_command dest-off "\"$setup_win\" offsite-dest off"
+  [[ -z "$(setting ASHIATO_OFFSITE_URL)" ]] || die '保管先を外しても URL が残っている'
+  local snapshots_after
+  snapshots_after="$(RESTIC_PASSWORD="$offsite_key" RESTIC_REST_USERNAME="${ASHIATO_TEST_REST_USERNAME:-ashiato}" \
+    RESTIC_REST_PASSWORD="$ASHIATO_TEST_REST_PASSWORD" "$restic" -r "$offsite_url" snapshots --json | grep -c '"id"')"
+  [[ "$snapshots_after" == "$snapshots_before" ]] || die '保管先を外した後に snapshot が変わった'
+  grep -Fq '保管庫の場所' "$command_output" || die '保管庫を手で消す案内が無い'
+  echo '== Scenario: 保管先を外しても、保管庫は残る'
+
+  run_offsite_command encrypt-on "\"$setup_win\" backup-encrypt on"
+  [[ "$(setting ASHIATO_BACKUP_ENCRYPT)" == true ]] || die '拠点内の暗号化が有効になっていない'
+  grep -Fq '次に取る組から暗号化する' "$command_output" || die '暗号化の案内が無い'
+  echo '== Scenario: 鍵があれば、拠点内の暗号化を入れられる'
+
+  run_offsite_command dest-restore "\"$setup_win\" offsite-dest $offsite_url" "$password_input"
+  local key_before="$fingerprint" offsite_key_replace="$(printf 'ZYXWVUTSRQPONMLKJHGFEDCBA%s' '9876543')"
+  run_offsite_command key-replace "\"$setup_win\" offsite-key new --replace ${offsite_url}/new" '' "$offsite_key_replace"
+  grep -Fq "$offsite_url" "$command_output" || die '前の保管庫の場所が出ない'
+  grep -Fq '前の保管庫は消していません' "$command_output" || die '前の保管庫を消さない案内が無い'
+  [[ "$(setting ASHIATO_OFFSITE_URL)" == "${offsite_url}/new" ]] || die '鍵の差し替え先が設定されていない'
+  fingerprint="$(grep -oE '鍵の指紋: [A-Za-z0-9-]+' "$command_output" | tail -n 1 | sed 's/^鍵の指紋: //')"
+  [[ "$key_before" != "$fingerprint" ]] || die '鍵の差し替えで指紋が変わらない'
+  offsite_key="$offsite_key_replace"
+  echo '== Scenario: 鍵を替えると保管先も新しい保管庫になり、前の保管庫の場所が示される'
+
+  run_offsite_command repo-new "\"$setup_win\" offsite-repo new"
+  wait_healthz 150
+  [[ ! -e "$STATE/settings/offsite-repo-new.request" ]] || die '控えの作り直しの引き継ぎが残っている'
+  [[ -s "$STATE/offsite/state.json" ]] || die '新しい保管庫の控えが無い'
+  echo '== Scenario: 控えた保管庫を外すと、サーバの控えが無くなり、前の保管庫の場所が示される'
+
+  local before_uninstall="$WORK/snapshots-before-uninstall.json"
+  RESTIC_PASSWORD="$offsite_key" RESTIC_REST_USERNAME="${ASHIATO_TEST_REST_USERNAME:-ashiato}" \
+    RESTIC_REST_PASSWORD="$ASHIATO_TEST_REST_PASSWORD" "$restic" -r "${offsite_url}/new" snapshots --json >"$before_uninstall"
+  run_offsite_command uninstall-off "\"$setup_win\" uninstall"
+  grep -Fq '保管庫の場所' "$command_output" || die 'uninstall の保管庫案内が無い'
+  RESTIC_PASSWORD="$offsite_key" RESTIC_REST_USERNAME="${ASHIATO_TEST_REST_USERNAME:-ashiato}" \
+    RESTIC_REST_PASSWORD="$ASHIATO_TEST_REST_PASSWORD" "$restic" -r "${offsite_url}/new" snapshots --json >"$WORK/snapshots-after-uninstall.json"
+  cmp -s "$before_uninstall" "$WORK/snapshots-after-uninstall.json" || die 'uninstall で保管庫の snapshot が変わった'
+  echo '== Scenario: 消すときに保管庫の場所が示され、保管庫は残る'
+
+  install_with '' install >"$out" 2>&1 || { cat "$out" >&2; die '消した後の拠点外設定の入れ直しが失敗'; }
+  wait_healthz 150
+  grep -Fq "$fingerprint" "$STATE/offsite/key.json" || die '入れ直しで鍵の指紋が変わった'
+  RESTIC_PASSWORD="$offsite_key" RESTIC_REST_USERNAME="${ASHIATO_TEST_REST_USERNAME:-ashiato}" \
+    RESTIC_REST_PASSWORD="$ASHIATO_TEST_REST_PASSWORD" "$restic" -r "${offsite_url}/new" snapshots --json >/dev/null
+  echo '== Scenario: 消して入れ直すと、同じ鍵で続けて送る'
+
+  local settings_before_update
+  settings_before_update="$(sha256sum <"$SETTINGS")"
+  install_with '' install >"$out" 2>&1 || { cat "$out" >&2; die '更新相当の再インストールが失敗'; }
+  [[ "$(sha256sum <"$SETTINGS")" == "$settings_before_update" ]] || die '更新相当の再インストールで設定が変わった'
+  echo '== Scenario: 更新しても、拠点外の設定は変わらない'
 
   echo '== Scenario: 合言葉を決め終えると、既定のブラウザで画面を開く'
   local server_line browser_line

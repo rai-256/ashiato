@@ -791,10 +791,16 @@ jobs:
           test "$(sha256sum "$archive" | awk '{print $1}')" = "$sha"
           mkdir -p "$RUNNER_TEMP/rest-server" "$RUNNER_TEMP/rest-server-data"
           unzip -q "$archive" -d "$RUNNER_TEMP/rest-server"
-          ("$RUNNER_TEMP/rest-server/rest-server.exe" --path "$RUNNER_TEMP/rest-server-data" --private-repos >"$RUNNER_TEMP/rest-server.log" 2>&1 & echo $! >"$RUNNER_TEMP/rest-server.pid")
+          rest_pw="st31-${GITHUB_RUN_ID:-local}-rest"
+          htpasswd -Bbn ashiato "$rest_pw" > "$RUNNER_TEMP/rest-server.htpasswd"
+          ("$RUNNER_TEMP/rest-server/rest-server.exe" --path "$RUNNER_TEMP/rest-server-data" --private-repos --htpasswd-file "$RUNNER_TEMP/rest-server.htpasswd" >"$RUNNER_TEMP/rest-server.log" 2>&1 & echo $! >"$RUNNER_TEMP/rest-server.pid")
           echo 'ASHIATO_OFFSITE_ALLOWED_NETS=127.0.0.0/8' >> "$GITHUB_ENV"
           echo 'ASHIATO_TEST_REST_URL=rest:http://127.0.0.1:8000/ashiato' >> "$GITHUB_ENV"
           echo "ASHIATO_TEST_REST_DATA=$RUNNER_TEMP/rest-server-data" >> "$GITHUB_ENV"
+          echo 'ASHIATO_TEST_REST_USERNAME=ashiato' >> "$GITHUB_ENV"
+          echo "ASHIATO_TEST_REST_PASSWORD=$rest_pw" >> "$GITHUB_ENV"
+          for i in {1..30}; do curl --fail --silent --user "ashiato:$rest_pw" http://127.0.0.1:8000/ >/dev/null && break; sleep 1; done
+          curl --fail --silent --user "ashiato:$rest_pw" http://127.0.0.1:8000/ >/dev/null
       # ST57 D18: 最初のインストールより前に、更新係だけ外向きを遮断する。loopback は残し、
       # この規則は置く段（soak-install.sh）で外すまで外さない。
       - shell: bash
