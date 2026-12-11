@@ -3,19 +3,14 @@
 ### Requirement: 使ってみる席の差し込み口は、画面と PC と携帯の相手を持ち、手で呼んでも確認バッチから呼んでも同じ置き場に結果を残す
 
 THE SYSTEM SHALL harness2 の使ってみる席（`scripts/tsukau.py`）が読む差し込み口 `tools/tsukau/tsukau.json` を持たせる。
-鍵は `env_hook`（`tools/tsukau/env-hook.sh`。実行できる）・`targets`（`web`（画面）・`pc`（PC）・`android`（携帯のエミュレータ）の 3 つ）・`out_root`（repo の外の `~/.local/state/ashiato2/tsukau`）・`ready_timeout_s`（900）の 4 つと、harness2 の席の台本が席の環境から命令を隠す鍵を持った後は `seat_hide`（`["adb", "emulator"]`。席に渡す `PATH` から `adb` と `emulator` の置き場を外させる）だけにする。
-THE SYSTEM SHALL 手で呼ぶ `/tsukau` の席にも、`seat_hide` で `adb` と `emulator` を名前で見つけさせない（harness2 がその鍵を持った後。それまでは確認バッチの準備から呼ぶ席だけが外す）。
+鍵は `env_hook`（`tools/tsukau/env-hook.sh`。実行できる）・`targets`（`web`（画面）・`pc`（PC）・`android`（携帯のエミュレータ）の 3 つ）・`out_root`（repo の外の `~/.local/state/ashiato2/tsukau`）・`ready_timeout_s`（900）の 4 つだけにする。
+手で呼ぶ `/tsukau` の席から `adb` と `emulator` を隠す鍵（`seat_hide`）は CH21 では足さない（2026-12-11 本人の判断で Task 12 を外した。harness2 の依頼 #338 を見直すときに別の change で扱う）。確認バッチの準備から呼ぶ席は `verify-batch.sh` が外す（design D32）。
 THE SYSTEM SHALL 手で呼ぶ `/tsukau` も、確認バッチの準備から呼ぶ席も、この差し込み口と同じ `out_root` を使わせる。手で呼んだ席には処置へ渡す目録を作らせない（結果を手元に残すだけ）。
-導出元: CH21（依頼の「どこまで」。携帯は依頼では「外」だったが、仕様への違和感（第 1 回の合意）「スマホも操作するようにしてください。エミュレータとかで」で相手に足した）。深掘り Q5（第 1 回の推奨: 結果を残すだけ）・Q10（立てる上限 15 分）。`seat_hide` は IMP-13 の本人の答え（第 2 回の合意。design D32・D34（仮））。
+導出元: CH21（依頼の「どこまで」。携帯は依頼では「外」だったが、仕様への違和感（第 1 回の合意）「スマホも操作するようにしてください。エミュレータとかで」で相手に足した）。深掘り Q5（第 1 回の推奨: 結果を残すだけ）・Q10（立てる上限 15 分）。`seat_hide` は IMP-13 の本人の答え（第 2 回の合意。design D32・D34（仮））だったが、2026-12-11 に CH21 から外した（design D34（仮）の追記）。
 
 #### Scenario: 差し込み口の形が席の台本の契約に合う
 - **WHEN** `tools/tsukau/tsukau.json` を読む
-- **THEN** 鍵は `env_hook`・`targets`・`out_root`・`ready_timeout_s` と、あれば `seat_hide` だけで、`env_hook` の台本は実行でき、`ready_timeout_s` は 900、`out_root` は `~/.local/state/ashiato2/tsukau` である
-
-#### Scenario: harness2 の鍵が入った後は、差し込み口は席から adb と emulator を隠すよう名指す
-- **GIVEN** 席の台本（`.harness2/scripts/tsukau.py`）が鍵 `seat_hide` を持つ木
-- **WHEN** `tools/tsukau/tsukau.json` を読み、`python3 scripts/tsukau.py check` を走らせる
-- **THEN** `seat_hide` はちょうど `["adb", "emulator"]` で、`check` は rc=0 で終わる
+- **THEN** 鍵は `env_hook`・`targets`・`out_root`・`ready_timeout_s` だけで、`env_hook` の台本は実行でき、`ready_timeout_s` は 900、`out_root` は `~/.local/state/ashiato2/tsukau` である
 
 #### Scenario: 相手は画面と PC と携帯の 3 つである
 - **WHEN** `tools/tsukau/tsukau.json` の `targets` を読む
@@ -742,33 +737,3 @@ THE SYSTEM SHALL 画面の相手を、Android の SDK（`$ANDROID_HOME`）が無
 - **GIVEN** 立てた回の compose project と、別の `ashiato-verify-t1` の project を返す偽の `docker`
 - **WHEN** `tools/tsukau/env-hook.sh down <repo> <state> web` を走らせる
 - **THEN** `docker compose` の `down -v` は立てた回の project にだけ呼ばれ、`ashiato-verify-t1` への呼び出しは無く、`<state>/tree` は無い
-
-### Requirement: 処置との契約を守り、処置まで通ることを、公開の repo に何も出さない実地の 1 回で受け入れる
-
-THE SYSTEM SHALL 処置（harness2 の確認バッチ。入口は design D15 の 1 で依頼した台本）に対して、ashiato2 が持つ契約 —— 目録 `dist/verify-<tag>/tsukau.json`・公開の題の台本 `tools/tsukau/public-title.sh`・確かめ直しの口 `TSUKAU_RECHECK` —— を守らせる。
-選別・直す数の上限（3 件まで・1 回まで）・本人に聞く問い・違和感の issue の振る舞いは harness2 への依頼（design D15）が約束し、ashiato2 の正典は約束しない。
-THE SYSTEM SHALL CH21 の受け入れを、実地の台本 `tools/tsukau/real-run.sh` の 1 回で確かめさせる: 使い捨ての確認バッチの木（push 先は一時の bare repo、`gh` は呼ばれた引数と本文を記録する偽物、偽の Story の作業ツリーと緑を返す CI を持つ）に、
-画面と PC を変えた偽の `feat/ch99-tsukau-real` を重ね、席の候補に、用意した候補を 2 つ足す（その回の画面の文言を崩した「この回が原因」のものと、main の版でも起きる「前から」のもの。根拠の文は自己試験が決めた字面）。
-そのうえで処置を走らせ、用意した 2 つの候補が、どちらも処置の結果（直した・本人に聞く・違和感の issue・誤検知のどれか）を持ち、公開の repo に向けて出たもの（bare repo の commit の本文・手順書の JSON・偽の `gh` の本文）に実行のフォルダのパスと用意した根拠の文が無いことを見る。
-本物の公開の repo には何も出させない。処置の入口が無ければ、確かめは「確認バッチの処置（harness2）が無い」と出して rc=127 で落ちる（飛ばさない。rc=127 は「要る環境が無い」として証跡に残り、AI の直しの輪に流れない）。
-導出元: CH21（依頼「見つけた後の処置」）。深掘り Q1（第 1 回の推奨）・Q2・Q3（数と「迷えば本人へ」は harness2 への依頼が持つ）・Q4（題と種類とどの Story だけ）・Q13（処置まで実地で通す）。review/deep.md R1。review/spec.md R2・R4・R5・R6。
-
-#### Scenario: 本物で、用意した 2 つの候補はどちらも処置の結果を持つ
-- **GIVEN** harness2 の処置が入った木と、上の使い捨ての確認バッチの木と、用意した 2 つの候補
-- **WHEN** `tools/tsukau/real-run.sh` を走らせる
-- **THEN** 処置の結果に、用意した 2 つの候補の `id` がどちらもあり、それぞれが「直した」「本人に聞く」「違和感の issue」「誤検知」のどれかである
-
-#### Scenario: 本物で、直した候補は Story のブランチに直しが載り、席で確かめ直される
-- **GIVEN** 上と同じ実地の 1 回で、「直した」になった候補
-- **WHEN** 一時の bare repo の `feat/ch99-tsukau-real` と、作り直した回の目録を読む
-- **THEN** `feat/ch99-tsukau-real` に直しの commit があり、作り直した回の目録の `recheck` にその候補の `id` がある（「直した」になった候補が無ければ、この Scenario は「直した 0 件」と 1 行出して落ちる）
-
-#### Scenario: 本物の処置で公開の repo に向けて出たものは、題と番号だけ
-- **GIVEN** 上と同じ実地の 1 回の結果
-- **WHEN** 一時の bare repo に push された commit の本文・足された試験の名前と中の文字列・手順書の JSON・記録する偽の `gh` に渡った本文（issue とコメント）を読む
-- **THEN** どれにも実行のフォルダのパス（`.local/state`）・`RESULT.md`・`/home/`・用意した根拠の文は無く、本物の公開の repo への push と本物の `gh` の呼び出しは 1 つも無い
-
-#### Scenario: harness2 の処置が無ければ、実地の確かめは落ちる
-- **GIVEN** 処置の入口が無い木
-- **WHEN** `tools/tsukau/real-run.sh` を走らせる
-- **THEN** rc=127 で、「確認バッチの処置（harness2）が無い」と 1 行出す

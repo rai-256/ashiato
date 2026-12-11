@@ -13,7 +13,6 @@
 - **準備を止めない**（依頼）: `tools/tsukau/verify-batch.sh` は、席の台本・組み立て・作業ツリーのどれが落ちても rc=0 で段落を出す。`tools/verify-prep.sh` 側は `timeout` と `||` で受けて決まった段落にする
 - **Sandbox は外は GitHub だけにつなぎ、私設網と手元の網を塞いで確かめてから入れる**（深掘り Q8 の本人の答え・2026-12-02 の第 2 の答え・design D6・D29（仮）。既定の許可の規則 `Container: allow outbound` を切る。`wsb` は Windows 側のフォルダで呼ぶ（D36（仮）））: `.wsb` に `<Networking>Disable</Networking>` を書かず、何かを入れる前に Sandbox の中のファイアウォールで塞ぎ、確かめる。確かめられなければ外も塞ぎ、それでも届けば `UNAVAILABLE=`（手で緩めない）
 - **携帯のエミュレータは起動の時から網を持たない箱の中で動かし、網を切り、自分の serial だけを操作する**（深掘り Q-G2 の本人の答え・design D22（仮）・D31・D35（仮））: エミュレータと adb のサーバは `unshare` の箱（中は loopback だけ）の中で起こし、`adb` は `nsenter` で箱に入って呼ぶ。箱を作れない・箱に loopback のほかの網があればエミュレータを起こさずに `UNAVAILABLE=`。エミュレータの網の引数（`restrict=on`）に頼らない。`adb` は `devices` のほかは全部 `-s <自分の serial>`。実機と、ほかのエミュレータ（本人・計測テスト）に入れない・止めない。網を切れたと確かめられなければ `UNAVAILABLE=`
-- **実地は公開に何も出さない**（design D18）: `tools/tsukau/real-run.sh` は、使い捨ての木の `origin` を一時の bare repo にし、`gh` を記録する偽物にして走らせる。本物の GitHub の repo へ push しない・issue を作らない
 - **Scenario の印**: 自己試験は、確かめのすぐ上に `# Scenario: <名前>` のコメントを置く（`echo "== Scenario:` は本物で確かめる口だけ）。名前は spec の `#### Scenario:` と一字一句合わせる
 - **自己試験は Linux で走る**（CI の `rust` の job）: 偽の `scripts/tsukau.py`・`wsb`・`tailscale`・`powershell.exe`（Windows 側の一時の待ち受け）・`docker`・`gh`・`adb`・`emulator`・`avdmanager`・`unshare`・`nsenter`・`ip`・`socat`・`gradlew`・`ps`・起動の台本・組み立ての台本・`git` の木は、`mktemp -d "${TMPDIR:-/tmp}/ch21-tsukau.XXXXXX"` の一時の置き場に作って終わりに消す（`/tmp` の固定名に書かない）。
   本物の Sandbox・エミュレータ・docker・claude・ネットワークを使わない。偽の命令は受けた引数を呼ばれた順に 1 行ずつ記録のファイルへ書く。**偽の席の台本は本物と同じ 2 行を出す**（1 行目「使ってみた結果: <絶対パス>/RESULT.md」、最後の行に `v`・`stop`・`count`・`titles`・`run`・`cleanup` の JSON。`run` は `/home/…` の絶対パス）と、`run` の下に `candidates.jsonl` と、`candidates`（`id`・`title`）を持つ `result.json` を書く
@@ -282,31 +281,16 @@
   合意したものを書き換えずに、それぞれ `python3 scripts/intake.py save <ファイル>` で置き、標準出力の JSON（`number`・`url`）を `harness2-request.placed.json`・`harness2-request-seat-path.placed.json` に書く。同じ題の開いた依頼が harness2 にもうあれば、新しく置かずにその番号と URL を書く
   検証: `bash -c 'for f in harness2-request harness2-request-seat-path; do python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert isinstance(d[\"number\"], int) and d[\"url\"].rstrip(\"/\").endswith(\"/issues/%d\" % d[\"number\"])" openspec/changes/ch21-trial-use-before-verify/$f.placed.json || exit 1; done'` rc=0
 
-## Task 12: 処置まで本物で通す（harness2 の処置が入った後）
+## Task 12: （外した）
 
-- [ ] 12.1 `tools/tsukau/real-run.sh` を作る（design D18・spec の処置の契約と受け入れの Requirement）: 処置の入口（`.harness2/scripts/verify_tsukau.py`。design D15 の 1）が無ければ「確認バッチの処置（harness2）が無い」と 1 行出して rc=127（飛ばさない。`verify-run` が BLOCKED_INFRA として止める。design D18）。
-  あれば、一時の置き場に bare repo を作り、`origin/main` を押した上に、画面のファイル（`web/src/` の画面の文言 1 つを崩す）と PC のファイル（`crates/server/src/` の注釈 1 行）を変えた偽の `feat/ch99-tsukau-real` と `docs/changes/CH99.md` を置き、
-  その bare repo を `origin` に持つ使い捨ての確認バッチの木と、`feat/ch99-tsukau-real` の偽の Story の作業ツリーを作って「verify: #0 feat/ch99-tsukau-real を確認バッチ ch21-real に入れる」の merge で重ね、`tools/verify-prep.sh ch21-real` の席の部分まで（画面の相手が要る `dist/verify-ch21-real/ashiato-server`・`web/` を含む）を本物で走らせる。
-  席の結果に、用意した候補を 2 つ足す（崩した文言の「この回が原因」と、main の版でも起きる「前から」。根拠の文は台本が決めた字面）。呼ばれた引数と本文を記録し `pr checks` に緑を返す偽の `gh` を `PATH` の先に置き、処置の台本を push 先・`gh`・Story の作業ツリー・CI の結果を差し替えて走らせる（D15 の 7）。
-  終わったら使い捨ての木・作業ツリー・bare repo を消す（記録は手元に 1 つ残す）。見る前にそれぞれ `echo "== Scenario: <名前>"` を出す:
-  `== Scenario: 本物で、用意した 2 つの候補はどちらも処置の結果を持つ`・
-  `== Scenario: 本物で、直した候補は Story のブランチに直しが載り、席で確かめ直される`・
-  `== Scenario: 本物の処置で公開の repo に向けて出たものは、題と番号だけ`・
-  `== Scenario: harness2 の処置が無ければ、実地の確かめは落ちる`（処置の入口を見えなくした一時の木で、rc=127 と 1 行を見る）。
-  最後に相手ごとの止まり方・件数・処置の内訳・片付けを 1 行ずつ出す（題は出さない）。用意した候補と偽の Story 以外が原因の候補は直さない
-  検証: `tools/tsukau/real-run.sh` rc=0
-
-- [ ] 12.2 harness2 の席の `PATH` の口（design D34（仮）。`tsukau.py` の差し込み口の鍵 `seat_hide`）が入った後に、`tools/tsukau/tsukau.json` に `"seat_hide": ["adb", "emulator"]` を足す。入る前は足さない（`tsukau.py check` が知らない鍵で落とす）。
-  `tools/tsukau/check-seat-hide.sh` を作る: `.harness2/scripts/tsukau.py` に `seat_hide` が無ければ「席の PATH の口（harness2）が無い」と 1 行出して rc=127（`verify-run` が BLOCKED_INFRA として止める）。
-  あれば `echo "== Scenario: harness2 の鍵が入った後は、差し込み口は席から adb と emulator を隠すよう名指す"` を出し、`tsukau.json` の `seat_hide` がちょうど `["adb", "emulator"]` で `python3 scripts/tsukau.py check` が rc=0 なら rc=0。harness2 が別の形で入れたら、その形に合わせてこの項目・spec の差し込み口の Requirement・design D34（仮）を直す
-  検証: `bash -c 'out="$(tools/tsukau/check-seat-hide.sh)" && printf "%s\n" "$out" | grep -q "== Scenario: harness2 の鍵が入った後は、差し込み口は席から adb と emulator を隠すよう名指す"'` rc=0
+2026-12-11 本人の判断で CH21 から外した。前提の harness2 の機能（確認バッチの処置 #337・席の PATH の口 `seat_hide` #338）が、12/03 に改良グラフで評価の題を作れず不採用になり、出し直した依頼も手続きの記録が無く 6 日間着手されなかったため。価値を否定したのではない。#337・#338 は「試用の候補を人間が手で処置した回がいくつかたまったら見直す」条件で寝かせる。見直すときは前の実装案をそのまま戻すことを前提にせず、新方式の企画・並べ順・開発の経路で代わりにできないかも考える（`tools/tsukau/real-run.sh`・`check-seat-hide.sh` も消した）。
 
 ## Task 13: 全体
 
-- [ ] 13.1 全体の確かめ（12.2 の後に走らせる。12.2 が BLOCKED_INFRA のうちは走らせない）
+- [ ] 13.1 全体の確かめ
   検証: `python3 scripts/check_scenarios.py . ch21-trial-use-before-verify` rc=0 / `tools/tsukau/public-title.sh --self-test` rc=0 / `tools/tsukau/verify-batch.sh --self-test` rc=0 / `tools/tsukau/env-hook.sh --self-test` rc=0 / `python3 scripts/tsukau.py check` rc=0
 
 ## 人間の確認待ち
 
 - 確認バッチの手順書の冒頭に「使ってみる席（AI が利用者として使ってみた結果。人間の確認ではない）」の段落と、相手ごとの段落（「画面: 」「PC: 」「携帯: 」）が載り、読めること（CH21 だけの回では「回さなかった」の 3 つ）。
-  PC を変えた Story と一緒の回なら、席の間に Sandbox の窓が本人のデスクトップに出ること（深掘り Q9）。harness2 の処置が入った後の回なら、直したものの 1 行と、判断が要る候補の問いが手順書に出ること
+  PC を変えた Story と一緒の回なら、席の間に Sandbox の窓が本人のデスクトップに出ること（深掘り Q9）。
