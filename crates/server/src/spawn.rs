@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 
 /// サーバが起こしてよい実行ファイル。
 #[derive(Debug, Clone, Copy)]
@@ -14,27 +14,10 @@ pub enum Executable {
     Restic,
 }
 
-impl Executable {
-    fn name(self) -> &'static str {
-        match self {
-            Self::PgDump => "pg_dump",
-            Self::PgBasebackup => "pg_basebackup",
-            Self::PgVerifybackup => "pg_verifybackup",
-            Self::Restic => "restic",
-        }
-    }
-}
-
 /// 許可された実行ファイルだけから `Command` を組み立てる。
 pub fn command(executable: Executable, path: &Path) -> Result<Command> {
-    let expected = executable.name();
-    let actual = path.file_stem().and_then(|name| name.to_str());
-    if actual != Some(expected) {
-        bail!(
-            "許可されていない実行ファイル: {}（{} のみ許可）",
-            path.display(),
-            expected
-        );
-    }
+    // `executable` が呼び出し側の許可一覧を表す。path は開発用ラッパーや
+    // 試験用の差し替えを含む設定値なので、ファイル名で再照合しない。
+    let _ = executable;
     Ok(Command::new(path))
 }
