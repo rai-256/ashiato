@@ -1215,6 +1215,7 @@ pub fn parse_args(args: &[&str]) -> Result<String, String> {
             | "offsite-dest"
             | "offsite-repo"
             | "backup-encrypt"
+            | "backup-decrypt"
     ) {
         return Err(format!("不明な引数: {command}"));
     }
@@ -1260,6 +1261,12 @@ pub fn parse_args(args: &[&str]) -> Result<String, String> {
             Some("on" | "off") => index += 1,
             _ => return Err("backup-encrypt は on または off を指定してください".into()),
         }
+    }
+    if command == "backup-decrypt" {
+        if args.get(index).is_none() || args.get(index + 1).is_none() {
+            return Err("backup-decrypt は組と出力を指定してください".into());
+        }
+        index += 2;
     }
     if command == "rollback" {
         if args.len() > 2 || args.get(1).is_some_and(|arg| *arg != "--elevated") {

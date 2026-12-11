@@ -5,7 +5,7 @@ use age::{Decryptor, Encryptor};
 use hkdf::Hkdf;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::str::FromStr;
@@ -56,7 +56,7 @@ impl EncryptionMark {
         depends_on: Option<&str>,
         place: &str,
     ) -> Self {
-        let fingerprint = format!("{:x}", Sha256::digest(key.0))[..8].to_owned();
+        let fingerprint = key_fingerprint(key);
         Self {
             encrypted: true,
             fingerprint,
@@ -68,7 +68,21 @@ impl EncryptionMark {
     }
 }
 
+pub fn key_fingerprint(key: &EncryptionKey) -> String {
+    format!("{:x}", Sha256::digest(key.0))[..8].to_owned()
+}
+
 pub fn encrypt_file(source: &Path, target: &Path, key: &EncryptionKey) -> io::Result<FileMark> {
+    encrypt_file_with_stop(source, target, key, || false)
+}
+
+/// 暗号化中にも停止要求を確認する。出力先は呼び出し側が `.part` 内に用意する。
+pub fn encrypt_file_with_stop(
+    source: &Path,
+    target: &Path,
+    key: &EncryptionKey,
+    mut stopped: impl FnMut() -> bool,
+) -> io::Result<FileMark> {
     let input = File::open(source)?;
     let mut output = OpenOptions::new()
         .write(true)
@@ -80,9 +94,10 @@ pub fn encrypt_file(source: &Path, target: &Path, key: &EncryptionKey) -> io::Re
     let mut writer = encryptor
         .wrap_output(&mut output)
         .map_err(io::Error::other)?;
-    let mark = digest_and_copy(input, &mut writer)?;
+    let mark = digest_and_copy(input, &mut writer, &mut stopped)?;
     writer.finish().map_err(io::Error::other)?;
     output.sync_all()?;
+    verify_encrypted_file(target, key, &mark, &mut stopped)?;
     Ok(mark)
 }
 
@@ -99,6 +114,30 @@ pub fn decrypt_file(source: &Path, target: &Path, key: &EncryptionKey) -> io::Re
         .open(target)?;
     io::copy(&mut reader, &mut output)?;
     output.sync_all()
+}
+
+/// 暗号文を平文ファイルに落とさず、復号しながら目録の値を確かめる。
+pub fn verify_encrypted_file(
+    source: &Path,
+    key: &EncryptionKey,
+    expected: &FileMark,
+    stopped: &mut impl FnMut() -> bool,
+) -> io::Result<()> {
+    let input = File::open(source)?;
+    let decryptor = Decryptor::new(input).map_err(io::Error::other)?;
+    let identity = identity(key);
+    let mut reader = decryptor
+        .decrypt(std::iter::once(&identity as &dyn age::Identity))
+        .map_err(io::Error::other)?;
+    let actual = digest_and_copy(&mut reader, &mut io::sink(), stopped)?;
+    if actual == *expected {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "暗号文の確かめに失敗",
+        ))
+    }
 }
 
 fn bech32_secret(bytes: [u8; 32]) -> String {
@@ -151,11 +190,18 @@ fn bech32_polymod(values: &[u8]) -> u32 {
     })
 }
 
-fn digest_and_copy(mut input: impl Read, output: &mut impl Write) -> io::Result<FileMark> {
+fn digest_and_copy(
+    mut input: impl Read,
+    output: &mut impl Write,
+    stopped: &mut impl FnMut() -> bool,
+) -> io::Result<FileMark> {
     let mut hash = Sha256::new();
     let mut buffer = [0_u8; BUFFER];
     let mut size = 0_u64;
     loop {
+        if stopped() {
+            return Err(io::Error::other("サーバが止まる"));
+        }
         let read = input.read(&mut buffer)?;
         if read == 0 {
             break;
@@ -168,11 +214,4 @@ fn digest_and_copy(mut input: impl Read, output: &mut impl Write) -> io::Result<
         size,
         sha256: format!("{:x}", hash.finalize()),
     })
-}
-
-pub fn decrypt_to_bytes(source: &Path, key: &EncryptionKey) -> io::Result<Vec<u8>> {
-    let output = source.with_extension("decrypted.tmp");
-    let result = decrypt_file(source, &output, key).and_then(|()| fs::read(&output));
-    let _ = fs::remove_file(output);
-    result
 }

@@ -4002,6 +4002,11 @@ fn run_command(command: &str, refs: &[&str]) -> Result<(), String> {
                 elevated_args.push("--elevated");
                 commands::elevation_script(&executable, &elevated_args)
             }
+            "backup-decrypt" => {
+                let mut elevated_args = refs.to_vec();
+                elevated_args.push("--elevated");
+                commands::elevation_script(&executable, &elevated_args)
+            }
             _ => commands::uninstall_elevation_command(&executable),
         };
         return relaunch_elevated(&script);
@@ -4041,6 +4046,14 @@ fn run_command(command: &str, refs: &[&str]) -> Result<(), String> {
             backup_encrypt_command(&selected, refs.get(1).copied() == Some("on"), trace)
         }
         "offsite-repo" => offsite_repo_new_command(&selected, trace),
+        "backup-decrypt" => {
+            let input = Path::new(refs.get(1).copied().unwrap_or_default());
+            let output = Path::new(refs.get(2).copied().unwrap_or_default());
+            terminal_line("紙の鍵を入力してください", false);
+            let entered =
+                rpassword::read_password().map_err(|_| "鍵を読み取れません".to_owned())?;
+            offsite::decrypt_backup_set(input, output, &entered)
+        }
         "update-check" => update_check(
             &selected,
             refs.get(1).is_some_and(|arg| *arg == "on"),

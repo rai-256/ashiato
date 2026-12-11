@@ -149,6 +149,8 @@ pub struct BackupConfig {
     pub media_dir: Option<PathBuf>,
     pub archive_copy_dir: Option<PathBuf>,
     pub local_encryption: Option<EncryptionKey>,
+    pub local_encryption_requested: bool,
+    pub local_encryption_key_missing: bool,
     /// 置き場のドライブの測り方（試験はドライブの大きさと空きを差し込む）。
     pub space: SpaceProbe,
     /// 1 つの道具を待つ上限（試験は短くする）。
@@ -260,6 +262,15 @@ impl BackupConfig {
         };
         #[cfg(not(ashiato_test_build))]
         let space: SpaceProbe = Arc::new(measure_drive);
+        let encryption_requested = get("ASHIATO_BACKUP_ENCRYPT").as_deref() == Some("true");
+        let (local_encryption, local_encryption_key_missing) = if encryption_requested {
+            match crate::offsite::key::read_stored(&state_root) {
+                Ok(Some(key)) => (Some(key_from_text(&key)), false),
+                Ok(None) | Err(_) => (None, true),
+            }
+        } else {
+            (None, false)
+        };
         Ok(Self {
             channel,
             sets_dir,
@@ -273,14 +284,9 @@ impl BackupConfig {
             pg_verifybackup: tool("PG_VERIFYBACKUP", "pg_verifybackup"),
             media_dir,
             archive_copy_dir: Some(copies).filter(|dir| !dir.as_os_str().is_empty()),
-            local_encryption: if get("ASHIATO_BACKUP_ENCRYPT").as_deref() == Some("true") {
-                crate::offsite::key::read_stored(&state_root)
-                    .ok()
-                    .flatten()
-                    .map(|key| key_from_text(&key))
-            } else {
-                None
-            },
+            local_encryption,
+            local_encryption_requested: encryption_requested,
+            local_encryption_key_missing,
             space,
             tool_limit: TOOL_LIMIT,
             stop: crate::service::stop_signal(),
@@ -757,10 +763,21 @@ pub async fn run_to(
     if destination.chosen_unavailable {
         status.chosen_unavailable = Some(started);
     }
+    let key_missing_fallback = config.local_encryption_requested
+        && config.local_encryption_key_missing
+        && destination.place == Place::Chosen;
+    if config.local_encryption_key_missing {
+        tracing::warn!(
+            kind = "backup",
+            reason = "encrypt_key_missing",
+            "拠点内暗号化の鍵を読めない"
+        );
+    }
     let target = match destination.place {
         Place::Chosen => config.chosen_place(),
         Place::Default => None,
     }
+    .filter(|_| !key_missing_fallback)
     .unwrap_or_else(|| config.default_place());
     // 印は、古い組を消し終えるまで持つ（落とすのはこの関数の終わり）
     let holding = target.clone();
@@ -1275,6 +1292,16 @@ async fn write_set(
         )
     };
 
+    if let Some(key) = config.local_encryption.as_ref() {
+        let db = part.join(DB_SUBDIR);
+        let key = *key;
+        let stop: &'static StopSignal = config.stop;
+        blocking(move || encrypt_db_tree(&db, key, stop))
+            .await
+            .and_then(Result::ok)
+            .ok_or(MediaCopyFailed)?;
+    }
+
     #[cfg(ashiato_test_build)]
     pause(config).await;
 
@@ -1298,6 +1325,15 @@ async fn write_set(
             config.archive_copy_dir.clone(),
         );
         let encryption = config.local_encryption;
+        let previous_full_fingerprint = previous_full.as_ref().and_then(|(dir, _)| {
+            fs::read(dir.join("encryption.json"))
+                .ok()
+                .and_then(|bytes| {
+                    serde_json::from_slice::<super::encryption::EncryptionMark>(&bytes)
+                        .ok()
+                        .map(|mark| mark.fingerprint)
+                })
+        });
         blocking(move || {
             let previous_files =
                 previous_files.or_else(|| latest_files_elsewhere(&elsewhere, written_place));
@@ -1313,6 +1349,7 @@ async fn write_set(
                 link: |from, to| fs::hard_link(from, to),
                 stop,
                 encryption: encryption.as_ref(),
+                previous_full_fingerprint: previous_full_fingerprint.as_deref(),
             })
         })
         .await
@@ -1364,6 +1401,30 @@ async fn write_set(
         .and_then(Result::ok)
         .ok_or(ManifestUnwritable)?;
     Ok(CompletedSet { name, manifest })
+}
+
+fn encrypt_db_tree(root: &Path, key: EncryptionKey, stop: &StopSignal) -> io::Result<()> {
+    fn files(root: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
+        for entry in fs::read_dir(root)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                files(&path, out)?;
+            } else if path.is_file() {
+                out.push(path);
+            }
+        }
+        Ok(())
+    }
+    let mut paths = Vec::new();
+    files(root, &mut paths)?;
+    for source in paths {
+        let target = source.with_extension("encrypted.tmp");
+        let _ = fs::remove_file(&target);
+        super::encryption::encrypt_file_with_stop(&source, &target, &key, || stop.is_requested())?;
+        fs::remove_file(&source)?;
+        fs::rename(target, source)?;
+    }
+    Ok(())
 }
 
 /// `written` でない方の読める置き場の、最後の組の原本の目録。

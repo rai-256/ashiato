@@ -2,9 +2,16 @@
 
 use crate::commands::SetupCommand;
 use crate::layout::Layout;
+use age::x25519::Identity;
+use age::Decryptor;
 use ashiato_offsite_key::OffsiteKey;
+use hkdf::Hkdf;
 use serde_json::Value;
+use sha2::{Digest as _, Sha256};
+use std::fs::{self, File, OpenOptions};
+use std::io;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 
 pub const OFFSITE_URL: &str = "ASHIATO_OFFSITE_URL";
 pub const OFFSITE_PASSWORD: &str = "ASHIATO_OFFSITE_PASSWORD";
@@ -33,6 +40,115 @@ pub fn confirm_key_attempts<'a>(
         .into_iter()
         .take(3)
         .any(|value| confirm_key(expected, value))
+}
+
+const LOCAL_INFO: &[u8] = b"ashiato-local-sets-v1";
+
+fn local_key(key: &OffsiteKey) -> [u8; 32] {
+    let mut bytes = [0_u8; 32];
+    Hkdf::<Sha256>::new(None, key.as_str().as_bytes())
+        .expand(LOCAL_INFO, &mut bytes)
+        .expect("HKDF の出力長は固定で正しい");
+    bytes
+}
+
+fn age_identity(key: &OffsiteKey) -> Identity {
+    Identity::from_str(&bech32_secret(local_key(key))).expect("導いた age 鍵は正しい形")
+}
+
+fn bech32_secret(bytes: [u8; 32]) -> String {
+    const CHARSET: &[u8; 32] = b"qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+    let hrp = "age-secret-key-";
+    let mut data = Vec::new();
+    let (mut accumulator, mut bits) = (0_u32, 0_u8);
+    for byte in bytes {
+        accumulator = (accumulator << 8) | u32::from(byte);
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            data.push(((accumulator >> bits) & 31) as u8);
+        }
+    }
+    if bits > 0 {
+        data.push(((accumulator << (5 - bits)) & 31) as u8);
+    }
+    let mut values: Vec<u8> = hrp.bytes().map(|b| b >> 5).collect();
+    values.push(0);
+    values.extend(hrp.bytes().map(|b| b & 31));
+    values.extend(&data);
+    values.extend([0; 6]);
+    let generators = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+    let checksum = values.iter().fold(1_u32, |check, value| {
+        let top = check >> 25;
+        let mut next = (check & 0x1ffffff) << 5 ^ u32::from(*value);
+        for (i, generator) in generators.iter().enumerate() {
+            if (top >> i) & 1 == 1 {
+                next ^= generator;
+            }
+        }
+        next
+    }) ^ 1;
+    data.extend((0..6).map(|i| ((checksum >> (5 * (5 - i))) & 31) as u8));
+    format!(
+        "{hrp}1{}",
+        data.into_iter()
+            .map(|v| CHARSET[v as usize] as char)
+            .collect::<String>()
+    )
+}
+
+/// `backup-decrypt` の中核。入力の組は変更せず、暗号化された通常ファイルだけを復号して出力する。
+pub fn decrypt_backup_set(input: &Path, output: &Path, entered: &str) -> Result<(), String> {
+    let key = OffsiteKey::parse(entered).map_err(|_| "鍵の形が正しくありません".to_owned())?;
+    let mark: Value = serde_json::from_slice(
+        &fs::read(input.join("encryption.json"))
+            .map_err(|_| "暗号化の印を読めません".to_owned())?,
+    )
+    .map_err(|_| "暗号化の印を読めません".to_owned())?;
+    let expected = mark
+        .get("fingerprint")
+        .and_then(Value::as_str)
+        .ok_or("暗号化の印が不正です")?;
+    let actual = format!("{:x}", Sha256::digest(local_key(&key)));
+    if !actual.starts_with(expected) {
+        return Err("鍵が一致しません".into());
+    }
+    if output.exists() {
+        return Err("出力先が既にあります".into());
+    }
+    decrypt_tree(input, output, &age_identity(&key)).map_err(|_| "組を復号できません".into())
+}
+
+fn decrypt_tree(input: &Path, output: &Path, identity: &Identity) -> io::Result<()> {
+    fs::create_dir_all(output)?;
+    for entry in fs::read_dir(input)? {
+        let entry = entry?;
+        let source = entry.path();
+        let target = output.join(entry.file_name());
+        if source.is_dir() {
+            decrypt_tree(&source, &target, identity)?;
+            continue;
+        }
+        if matches!(
+            source.file_name().and_then(|n| n.to_str()),
+            Some("encryption.json" | "manifest.json")
+        ) {
+            fs::copy(&source, &target)?;
+            continue;
+        }
+        let input_file = File::open(&source)?;
+        let decryptor = Decryptor::new(input_file).map_err(io::Error::other)?;
+        let mut reader = decryptor
+            .decrypt(std::iter::once(identity as &dyn age::Identity))
+            .map_err(io::Error::other)?;
+        let mut out = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)?;
+        io::copy(&mut reader, &mut out)?;
+        out.sync_all()?;
+    }
+    Ok(())
 }
 
 pub fn new_key_allowed(fingerprint_exists: bool, replacing: bool) -> bool {
@@ -165,7 +281,9 @@ pub fn handoff_acl_command(layout: &Layout, path: &Path) -> SetupCommand {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use age::Encryptor;
     use serde_json::json;
+    use std::io::Write as _;
     use tempfile::TempDir;
 
     #[test]
@@ -357,14 +475,50 @@ mod tests {
     // Scenario: 紙の鍵で解いた組は、暗号化しない組と同じ形になる
     fn st31_decrypt_correct_paper_key_is_accepted() {
         let key = OffsiteKey::generate();
-        assert!(confirm_key(&key, key.as_str()));
+        let temp = TempDir::new().unwrap();
+        let input = temp.path().join("input");
+        let output = temp.path().join("output");
+        fs::create_dir(&input).unwrap();
+        let fingerprint = format!("{:x}", Sha256::digest(local_key(&key)))[..8].to_owned();
+        fs::write(
+            input.join("encryption.json"),
+            format!(r#"{{"fingerprint":"{fingerprint}"}}"#),
+        )
+        .unwrap();
+        fs::write(input.join("manifest.json"), b"manifest").unwrap();
+        let source = input.join("media");
+        let identity = age_identity(&key);
+        let recipient = identity.to_public();
+        let encrypted =
+            Encryptor::with_recipients(std::iter::once(&recipient as &dyn age::Recipient)).unwrap();
+        let mut file = File::create(&source).unwrap();
+        let mut writer = encrypted.wrap_output(&mut file).unwrap();
+        writer.write_all(b"private").unwrap();
+        writer.finish().unwrap();
+        decrypt_backup_set(&input, &output, key.as_str()).unwrap();
+        assert_eq!(fs::read(output.join("media")).unwrap(), b"private");
+        assert_eq!(fs::read(output.join("manifest.json")).unwrap(), b"manifest");
     }
 
     #[test]
     // Scenario: 違う鍵では解かない
     fn st31_decrypt_wrong_paper_key_is_rejected() {
         let key = OffsiteKey::generate();
-        assert!(!confirm_key(&key, OffsiteKey::generate().as_str()));
+        let temp = TempDir::new().unwrap();
+        let input = temp.path().join("input");
+        fs::create_dir(&input).unwrap();
+        let fingerprint = format!("{:x}", Sha256::digest(local_key(&key)))[..8].to_owned();
+        fs::write(
+            input.join("encryption.json"),
+            format!(r#"{{"fingerprint":"{fingerprint}"}}"#),
+        )
+        .unwrap();
+        assert!(decrypt_backup_set(
+            &input,
+            &temp.path().join("output"),
+            OffsiteKey::generate().as_str()
+        )
+        .is_err());
     }
 
     #[test]

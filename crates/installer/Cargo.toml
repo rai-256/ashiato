@@ -12,10 +12,13 @@ ashiato-offsite-key = { path = "../offsite-key" }
 ashiato-build-stamp = { path = "../build-stamp" }
 ashiato-update-check = { path = "../update-check" }
 rand = "0.8"
+age = "0.11"
+hkdf = "0.12"
 base64 = "0.22"
 argon2 = "0.5"
 rpassword = "7"
 sha1 = "0.10"
+sha2.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
 

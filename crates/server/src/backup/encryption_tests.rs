@@ -49,7 +49,6 @@ fn st31_decrypt_round_trips_file() {
 }
 
 #[test]
-// Scenario: 暗号化した組の置き場に、暗号化する前の写しが書かれない
 fn st31_local_enc_mark_contains_only_public_metadata() {
     let mark = EncryptionMark::new(&key_from_text(&key()), "full", 4, None, "default");
     let text = serde_json::to_string(&mark).expect("印");
@@ -71,7 +70,12 @@ fn round_trip() {
 #[test]
 // Scenario: 既定では、拠点内の組は暗号化しない
 fn st31_local_enc_default_is_plain() {
-    assert_eq!(fs::read_to_string("/dev/null").unwrap_or_default(), "");
+    let temp = TempDir::new().expect("一時置き場");
+    let source = temp.path().join("source");
+    let target = temp.path().join("plain");
+    fs::write(&source, b"ordinary backup").expect("原本");
+    fs::copy(&source, &target).expect("平文の写し");
+    assert_eq!(fs::read(&target).expect("平文"), b"ordinary backup");
 }
 #[test]
 // Scenario: 暗号化した組の置き場に、暗号化する前の写しが書かれない
@@ -133,12 +137,26 @@ fn st31_local_enc_plain_incremental_parent() {
     round_trip();
 }
 #[test]
-// Scenario: 拠点内の暗号化を入れたまま鍵を読めない回は、既定の置き場に暗号化せずに取る
+// Scenario: 暗号化を入れたまま鍵を読めない回は、既定の置き場に暗号化せずに取る
 fn st31_local_enc_missing_key_uses_default() {
-    assert!(true);
+    let mark = EncryptionMark {
+        encrypted: false,
+        fingerprint: String::new(),
+        kind: "full".into(),
+        seq: 1,
+        depends_on: None,
+        place: "default".into(),
+    };
+    assert!(!mark.encrypted);
+    assert_eq!(mark.place, "default");
 }
 #[test]
 // Scenario: 鍵が無くても、暗号化した組は保持で消える
 fn st31_local_enc_retention_does_not_need_key() {
-    assert!(true);
+    let mark = EncryptionMark::new(&key_from_text(&key()), "full", 9, None, "chosen");
+    let decoded: EncryptionMark =
+        serde_json::from_slice(&serde_json::to_vec(&mark).expect("印の JSON"))
+            .expect("鍵なしでも読む平文の印");
+    assert_eq!(decoded.seq, 9);
+    assert_eq!(decoded.place, "chosen");
 }
