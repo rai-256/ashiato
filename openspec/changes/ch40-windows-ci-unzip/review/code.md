@@ -225,3 +225,38 @@
 - kind: technical
 - 処置: fixed D2
 - 判定: ADDRESSED（re-review 2 @35749d4b2d230adf64a4b5daf5ecf230d8745c13）
+
+## final review（99c0554..25ae137）
+
+final reviewer の手元の実測: `--self-test` は 10 場合すべて ok（rc=0）、`--check-workflows` は rc=0、`check-guards.sh workflows` は rc=0。本物の Info-ZIP がある Linux で引数なしに走らせると、場所と版（`UnZip 6.00 … Info-ZIP`）を出して rc=0、`GITHUB_PATH` は空のまま。R1〜R18 の処置は、R8 を除いて Linux で見られる範囲では健全だった。Task 1 F2・F3・F5・F6・F7 と Task 2 F1・⚠️（2.2 は PATH を上書きして取った）は直さなくてよいと仕分けた（F7 は空振りしても赤に倒れる。F1 は記録だけの問題で、素の環境で緑になるかは 3.1 の run が確かめる）。
+
+## R19. Windows で入れる経路（`install_unzip`）はまだ一度も走っていない。最初の run で D2 の反転が要る見込みが高い
+- 成果物: tools/release/windows-unzip.sh:234-272 / design.md D2 / tasks.md 3.1
+- 根拠: `git branch -r --contains 25ae137` は空で、`gh run list --branch feat/ch40-windows-ci-unzip` も 0 件。R6〜R11・R18 の直しはすべてこの関数の中にあるが、Linux の試験が通るのは「Windows でない」の入口だけ。
+  Git for Windows の `/tmp` は、`/etc/fstab` の `usertemp` によって `%TEMP%` に写されている。一方、写した先の `$RUNNER_TEMP/windows-unzip/` には `etc/fstab` が無い。そのため、写した `msys-2.0.dll` から見た根は Git Bash の `/tmp` と食い違い、入れた後の probe が落ちる見込みが高い（R8 と同じ疑い）。
+  D2 の (1)（Git の `usr/bin` を使う）へ反転した場合、(1) は「MSYS2 の DLL は写さない」としている。しかし unzip は `msys-bz2-1.dll` を読み込むので、Git for Windows の `usr/bin` にこの DLL が有るかは確かめていない。
+  Task 1・Task 2 の ⚠️（Cannot verify from diff）もこの指摘と同じことを指す。
+- kind: technical
+- 提案: 3.1（この change の PR の CI）で `package-windows`・`install-windows`・`package-artifacts` が緑になるまで merge しないことを、PR 本文か tasks 3.1 にはっきり書く。3.1 のログでは次の 3 つを確かめる。
+  1. runner の Git Bash の PATH に `objdump` が有るか
+  2. 写した `msys-2.0.dll` の `/tmp` が Git Bash の `/tmp` と同じ所を指すか
+  3. (1) へ反転するなら、Git の `usr/bin` に `msys-bz2-1.dll` が有るか
+  反転したときは、DLL を写すコード（:246-255）と `check_bin_dir` で `*.dll` を許すところも見直す。
+
+## R20. Windows でしか働かない 2 つの守りは、無効にしても `--self-test` が緑のまま
+- 成果物: tools/release/windows-unzip.sh:256,265
+- 根拠: final reviewer の変異試験では、:265 の前後の道具の比べを `true` に替えても `--self-test` は緑だった。:256 の `check_bin_dir "$dest"` も同じ。どちらも Windows でしか走らない経路なので、Linux の試験では見られないという限界はある。置いたフォルダに余計な `.exe` があれば `dir-extra-exe` の場合が落ちるので、同じ性質を別の形で守ってはいる。merge は止めない（Minor）。
+- kind: technical
+- 提案: 比べの部分を関数に切り出し、偽の `PATH` で `sed` を差し替えたときに落ちる自己試験の場合を足す。あるいは、守れない旨を design D5 に書く。
+
+## R21. matrix の判定は `${{ matrix.x }}` の形（括弧の内側に空白あり）しか解かず、ほかの式で書いた `runs-on` は黙って Windows でないとみなす
+- 成果物: tools/release/windows-unzip.sh:64-71
+- 根拠: `${{matrix.os}}`（空白なし）・`${{ inputs.os }}`・`${{ fromJSON(...) }}` は `startswith("${{ matrix.")` に当たらない。どれも `bad` に入らないまま `return False` になる。R15 が防ぎたかった「式で書いた Windows の job を黙って外す」が、形を変えると残る。今の 3 つの workflow に式で書いた `runs-on` は無いので、実害はまだ無い（Minor）。
+- kind: technical
+- 提案: `runs-on` が `${{` を含み、空白を詰めた matrix の形で解けないものは、すべて `bad` に入れて落とす。
+
+## R22. `WINDOWS_UNZIP_SELF_TEST=1` はどこからも読まれない（Task 1 F4 の残り）
+- 成果物: tools/release/windows-unzip.sh:207
+- 根拠: スクリプトの中にこの変数を読む所が無い。自己試験の場合で特別な分岐があるように読めてしまう（Minor）。
+- kind: technical
+- 提案: 変数を消すか、使う所を作る。
