@@ -81,14 +81,14 @@
 
 ## Task 6: 拠点内の組の暗号化と、解く口
 
-- [ ] 6.1 ST30 の組を取る流れに、拠点内の暗号化を足す（D5・D6）: 入れている間は DB の写しだけを `backups\staging\<組の名前>\db` に写して `pg_verifybackup` を済ませ、ファイルごとに age で暗号化して組の置き場に書き、原本と書庫の写しは平文の写しをどこにも置かず、元の置き場のファイルを読みながら暗号化して組の置き場の `.part` に直に書き（読みながら数えた平文の SHA-256 と大きさを目録に載せ、読み戻しの確かめもこの値と比べる。Q13）、`encryption.json` を置き、暗号化した目録を ST30 と同じ名前（`manifest.json`）で最後に書き（D5。前の版へ戻したとき「目録はあるが読めない組」として残るため。試験で名前を固定する）、一時の写しを消す。共有は暗号化した後のファイルどうし（同じ鍵の指紋のときだけ）。増分の元の目録は前の組が暗号化してあれば一時の場所へ解いて渡す。空きの見込みに、状態の置き場のドライブの分として DB の写しの大きさを足す（組の全部ではない）。切っている間は ST30 の流れのまま（1 バイトも変えない）。
+- [x] 6.1 ST30 の組を取る流れに、拠点内の暗号化を足す（D5・D6）: 入れている間は DB の写しだけを `backups\staging\<組の名前>\db` に写して `pg_verifybackup` を済ませ、ファイルごとに age で暗号化して組の置き場に書き、原本と書庫の写しは平文の写しをどこにも置かず、元の置き場のファイルを読みながら暗号化して組の置き場の `.part` に直に書き（読みながら数えた平文の SHA-256 と大きさを目録に載せ、読み戻しの確かめもこの値と比べる。Q13）、`encryption.json` を置き、暗号化した目録を ST30 と同じ名前（`manifest.json`）で最後に書き（D5。前の版へ戻したとき「目録はあるが読めない組」として残るため。試験で名前を固定する）、一時の写しを消す。共有は暗号化した後のファイルどうし（同じ鍵の指紋のときだけ）。増分の元の目録は前の組が暗号化してあれば一時の場所へ解いて渡す。空きの見込みに、状態の置き場のドライブの分として DB の写しの大きさを足す（組の全部ではない）。切っている間は ST30 の流れのまま（1 バイトも変えない）。
   premises.md の P13 を、この Task の試験の結果で確かさ 4 に上げて書き直す。
   試験: `// Scenario: 既定では、拠点内の組は暗号化しない`・`// Scenario: 暗号化を入れると、組の中に平文が無い`・`// Scenario: 暗号化した組の置き場に、暗号化する前の写しが書かれない`・`// Scenario: 状態の置き場の空きが組より小さくても、DB の写しの分があれば暗号化した完全が取れる`（空きの見え方を差し込む）・`// Scenario: 暗号化した毎週の完全も、変わらない原本を前の完全と共有する`・`// Scenario: 暗号化した組の増分を順に組み直すと、取った時点の DB になる`・`// Scenario: 暗号化を入れても、前に取った組はそのまま残る`・`// Scenario: 暗号化していない組の次の増分は、暗号化して取れる`・`// Scenario: 暗号化を切っても、暗号化した組は残り、次の組から暗号化しない`・`// Scenario: 鍵の無い組は、鍵が無ければ読めない`・`// Scenario: 暗号化して書いたファイルが壊れていれば、組は取れた回にならない`・`// Scenario: 前の組の暗号化した原本が壊れていれば、共有せずに写す`・`// Scenario: 暗号化した完全に依る平文の増分も組み直せる`・`// Scenario: 暗号化を入れたまま鍵を読めない回は、既定の置き場に暗号化せずに取る`・`// Scenario: 鍵が無くても、暗号化した組は保持で消える`。
   書いた後の読み戻しの確かめ・共有の前の確かめ・`encryption.json` の平文の欄（保持が鍵なしで走る）・鍵が無い回の既定の置き場（D22）を入れる。暗号化を切っている間は `encryption.json` を置かない
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st31_local_enc_ && test "$(cargo test -p ashiato-server st31_local_enc_ -- --list 2>/dev/null | grep -c ": test$")" -ge 15'` rc=0 /
   ST30 を壊していないこと: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st30_ && test "$(cargo test -p ashiato-server st30_ -- --list 2>/dev/null | grep -c ": test$")" -ge 20'` rc=0
   絞った検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cargo test -p ashiato-server st31_local_enc_'` rc=0
-- [ ] 6.2 `ashiato-setup.exe backup-decrypt <組> <出力>`（distribution の「本人は紙の鍵で、暗号化した拠点内の組を解ける」）: 紙の鍵を打ち込ませ、`encryption.json` の指紋と比べ、合えば出力に ST30 の組の形で書く。組のフォルダは書き換えない。
+- [x] 6.2 `ashiato-setup.exe backup-decrypt <組> <出力>`（distribution の「本人は紙の鍵で、暗号化した拠点内の組を解ける」）: 紙の鍵を打ち込ませ、`encryption.json` の指紋と比べ、合えば出力に ST30 の組の形で書く。組のフォルダは書き換えない。
   試験（Linux。Task 6.1 で作った暗号化した組の材料を使う）: `// Scenario: 紙の鍵で解いた組は、暗号化しない組と同じ形になる`・`// Scenario: 違う鍵では解かない`
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-setup st31_decrypt_ && test "$(cargo test -p ashiato-setup st31_decrypt_ -- --list 2>/dev/null | grep -c ": test$")" -ge 2'` rc=0
 
