@@ -160,8 +160,7 @@ impl Restic {
         limit_upload_kib: Option<u64>,
     ) -> Result<Vec<ResticJson>> {
         self.unlock()?;
-        let mut command =
-            crate::spawn::command(crate::spawn::Executable::Restic, &self.executable)?;
+        let mut command = self.command()?;
         command
             .arg("-r")
             .arg(&self.repository)
@@ -181,31 +180,12 @@ impl Restic {
         }
         command
             .arg(source)
-            .env("RESTIC_PASSWORD", self.key.as_str())
-            .env("RESTIC_REST_USERNAME", "ashiato")
-            .env("RESTIC_REST_PASSWORD", &self.rest_password)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let output = command
             .output()
             .map_err(|_| anyhow::Error::new(ResticError(ResticFailure::SendFailed)))?;
-        if !output.status.success() {
-            return Err(anyhow::Error::new(ResticError(
-                ResticFailure::from_exit_code(output.status.code().unwrap_or(1)),
-            )));
-        }
-        Ok(output
-            .stdout
-            .split(|byte| *byte == b'\n')
-            .filter(|line| !line.is_empty())
-            .filter_map(|line| serde_json::from_slice::<ResticLine>(line).ok())
-            .map(|parsed| ResticJson {
-                message_type: parsed.message_type,
-                id: parsed.id,
-                snapshots: parsed.snapshots,
-                tags: parsed.tags,
-            })
-            .collect())
+        self.finish_output(output, ResticFailure::SendFailed)
     }
 
     /// restic の JSON の決まった欄だけを返す。
@@ -227,19 +207,10 @@ impl Restic {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
-        let mut command =
-            crate::spawn::command(crate::spawn::Executable::Restic, &self.executable)?;
+        let mut command = self.command()?;
         command
-            .arg("-r")
-            .arg(&self.repository)
-            .arg("--cache-dir")
-            .arg(&self.cache_dir)
-            .arg("--json")
             .args(operation)
             .args(paths)
-            .env("RESTIC_PASSWORD", self.key.as_str())
-            .env("RESTIC_REST_USERNAME", "ashiato")
-            .env("RESTIC_REST_PASSWORD", &self.rest_password)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let output = command.output().map_err(|error| {
@@ -297,6 +268,14 @@ impl Restic {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
+        self.run_with_paths(
+            ["forget"],
+            ids.iter().map(String::as_str),
+            ResticFailure::PruneFailed,
+        )
+    }
+
+    fn command(&self) -> Result<std::process::Command> {
         let mut command =
             crate::spawn::command(crate::spawn::Executable::Restic, &self.executable)?;
         command
@@ -305,19 +284,43 @@ impl Restic {
             .arg("--cache-dir")
             .arg(&self.cache_dir)
             .arg("--json")
-            .arg("forget")
-            .args(ids)
             .env("RESTIC_PASSWORD", self.key.as_str())
             .env("RESTIC_REST_USERNAME", "ashiato")
-            .env("RESTIC_REST_PASSWORD", &self.rest_password)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let output = command
-            .output()
-            .map_err(|_| anyhow::Error::new(ResticError(ResticFailure::PruneFailed)))?;
-        if !output.status.success() {
-            return Err(anyhow::Error::new(ResticError(ResticFailure::PruneFailed)));
-        }
-        Ok(Vec::new())
+            .env("RESTIC_REST_PASSWORD", &self.rest_password);
+        Ok(command)
     }
+
+    fn finish_output(
+        &self,
+        output: std::process::Output,
+        failure: ResticFailure,
+    ) -> Result<Vec<ResticJson>> {
+        if !output.status.success() {
+            return Err(anyhow::Error::new(ResticError(ResticFailure::from_output(
+                output.status.code().unwrap_or(1),
+                &[output.stdout.as_slice(), output.stderr.as_slice()].concat(),
+            ))));
+        }
+        parse_json_lines(&output.stdout, failure)
+    }
+}
+
+fn parse_json_lines(output: &[u8], _failure: ResticFailure) -> Result<Vec<ResticJson>> {
+    output
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .map(|line| serde_json::from_slice::<ResticLine>(line))
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .context("restic の JSON が読めない")
+        .map(|lines| {
+            lines
+                .into_iter()
+                .map(|parsed| ResticJson {
+                    message_type: parsed.message_type,
+                    id: parsed.id,
+                    snapshots: parsed.snapshots,
+                    tags: parsed.tags,
+                })
+                .collect()
+        })
 }

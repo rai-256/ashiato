@@ -29,3 +29,29 @@
 
 - Sender のコアと restic の引数組み立ては実装したが、ST30 の実運転から通知を注入する tokio 配線と状態 API への接続は Task 9 側の責務として未接続である。
 - 全体テストの上記 3 失敗は今回の変更箇所に起因する失敗ではないが、全体 PASS ではない。
+
+## Fix round 1
+
+### 対応
+
+- F1: `st31_send_` のダミー検査を、実際の staging 作成・印の解析・区切り計画・未設定判定を検証するテストへ置き換えた。
+- F2〜F5: 保管先／鍵の未設定状態、1 時間の再試行抑制、既存区切りからの再開、送信中の新しい完全組・消失組への切り替えを実装した。
+- F6〜F9: 区切りごとに送信時刻で速度を判定し、空き・cache・staging を送信前に見積もり、残存 staging を失敗時にも消し、試験用区切りサイズの環境変数を `ashiato_test_build` に限定した。
+- F10〜F11: `encryption.json` の `encrypted` 印に従って復号し、送信失敗時の staging を消すようにした。
+- F12: restic の環境・引数・JSON 結果処理を共通化し、`forget_ids` が終了コードと出力を保持して返すようにした。
+
+### TDD Evidence
+
+- RED: `cargo test -p ashiato-server st31_send_missing_target_or_key_is_not_configured -- --exact`。先に追加した未設定／区切り再開テストが、未実装の `test_config` と `completed_part_indexes` でコンパイル失敗した。
+- GREEN: `cargo test -p ashiato-server offsite::sender::tests::st31_send_ -- --test-threads=1`。28/28 passing。
+
+### Fix round 検証
+
+- `scripts/verify-run 7.1 --focused`: PASS、rc=0。
+- `scripts/verify-run 7.1`: PASS、rc=0。`openspec/changes/st31-offsite-encrypted-copy/evidence.jsonl` に記録済み。
+- `scripts/quiet-run full-suite -- cargo test --workspace`: rc=101。`st31_restic_does_not_put_secrets_in_arguments` と `st31_restic_unlock_runs_before_send` が、`ASHIATO_TEST_RESTIC` 未設定で失敗。Task 7 の正規検証は別途 PASS しており、環境未設定による既存の失敗。
+
+### Self-review
+
+- Task 8・9 が担当する ST30 の tokio 配線、時計控えの受け渡し、状態 API 接続は変更していない。
+- ST30 のロックを取得する処理は追加していない。
