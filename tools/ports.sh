@@ -64,6 +64,8 @@ elif [[ -z ${ASHIATO_DB_PORT:-} || -z ${ASHIATO_HTTP_PORT:-} ]]; then
   : "${ASHIATO_HTTP_PORT:=$((19200 + 2 * _ports_n))}"
 fi
 export ASHIATO_DB_PORT ASHIATO_HTTP_PORT
+: "${ASHIATO_REST_PORT:=$((ASHIATO_HTTP_PORT + 1))}"
+export ASHIATO_REST_PORT
 
 # `.env` の DB の URL（合言葉は `.env` だけが持つ。ST28 / design D19）の port を、この worktree の DB の port に差し替える。
 # 合言葉を台本に書かないまま、worktree ごとの DB に繋ぐ（2026-10-05。ST05 と ST28 の統合）

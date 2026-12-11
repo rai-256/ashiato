@@ -25,6 +25,33 @@ readonly ASSET_URL="https://github.com/google/osv-scanner/releases/download/${VE
 readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly ROOT="${CHECK_VULNS_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 
+check_restic_vulnerabilities() {
+  local version="0.18.1" response endpoint="${CHECK_VULNS_RESTIC_OSV_URL:-https://api.osv.dev/v1/query}" rc
+  if [[ -n "${CHECK_VULNS_RESTIC_OSV_RESPONSE:-}" ]]; then
+    response="$(cat "$CHECK_VULNS_RESTIC_OSV_RESPONSE")" || { echo 'error: 検査できなかった（restic の OSV 応答）' >&2; return 2; }
+  else
+    response="$(curl --fail --location --silent --show-error --max-time 30 --retry 2 --retry-all-errors \
+      -H 'content-type: application/json' -d '{"package":{"ecosystem":"Go","name":"github.com/restic/restic"},"version":"0.18.1"}' "$endpoint")" || {
+      echo 'error: 検査できなかった（restic の OSV 問い合わせ）' >&2
+      return 2
+    }
+  fi
+  python3 - "$response" "$version" <<'PY'
+import json
+import sys
+try:
+    data = json.loads(sys.argv[1])
+except json.JSONDecodeError:
+    print("error: 検査できなかった（restic の OSV 応答が JSON でない）", file=sys.stderr)
+    raise SystemExit(2)
+vulns = data.get("vulns", [])
+if vulns:
+    ids = ", ".join(str(row.get("id", "unknown")) for row in vulns)
+    print(f"error: 脆弱性がある（github.com/restic/restic {sys.argv[2]}: {ids})", file=sys.stderr)
+    raise SystemExit(1)
+PY
+}
+
 scanner_path() {
   local cache_root="${XDG_CACHE_HOME:-$HOME/.cache}/ashiato2/osv-scanner-${VERSION}"
   local path="${OSV_SCANNER_BIN:-$cache_root/osv-scanner_linux_amd64}"
@@ -133,6 +160,8 @@ self_test() {
   git -C "$tmp/root" init -q
   cp "$ROOT/osv-scanner.toml" "$tmp/root/osv-scanner.toml"
   local common=(env CHECK_VULNS_ROOT="$tmp/root" OSV_SCANNER_BIN="$scanner" XDG_CACHE_HOME="$tmp/cache")
+  printf '{"vulns":[]}' >"$tmp/restic-osv-safe.json"
+  common+=(CHECK_VULNS_RESTIC_OSV_RESPONSE="$tmp/restic-osv-safe.json")
   safe_tree() {
     mkdir -p "$tmp/root/web" "$tmp/root/collector-android"
     printf 'version = 3\n[[package]]\nname = "ashiato-self-test-safe"\nversion = "1.0.0"\n' > "$tmp/root/Cargo.lock"
@@ -317,6 +346,14 @@ PY
   expect_rc 2 env CHECK_VULNS_ROOT="$tmp/root" XDG_CACHE_HOME="$tmp/fake-cache" MARK="$mark" "$SCRIPT_DIR/check-vulns.sh" || return 1
   grep -Eq 'sha256' "$tmp/actual" || return 1
   [[ ! -e "$mark" ]] || return 1
+  echo "== Scenario: 脆弱性の検査が restic の版を見る"
+  printf '{"vulns":[{"id":"GO-SELF-TEST"}]}' >"$tmp/restic-osv-vulnerable.json"
+  local restic_vuln_output
+  if restic_vuln_output=$(env CHECK_VULNS_ROOT="$tmp/root" OSV_SCANNER_BIN="$scanner" CHECK_VULNS_RESTIC_OSV_RESPONSE="$tmp/restic-osv-vulnerable.json" "$SCRIPT_DIR/check-vulns.sh" 2>&1); then
+    echo 'self-test NG: restic の脆弱性を通した' >&2
+    return 1
+  fi
+  grep -Fq 'github.com/restic/restic 0.18.1' <<<"$restic_vuln_output" || return 1
   echo "== Scenario: 見るはずのロックファイルが無ければ、黙って飛ばさない"
   safe_tree
   rm "$tmp/root/web/package-lock.json"
@@ -687,11 +724,14 @@ main() {
   fi
   local scanner
   scanner="$(scanner_path)" || return $?
+  local rc
   case "${1:-}" in
-    "") CHECK_VULNS_ROOT="$ROOT" OSV_SCANNER_BIN="$scanner" python3 "$SCRIPT_DIR/check-vulns.py" ;;
-    --base) [[ $# == 2 ]] || { echo "error: 検査できなかった（使い方）"; return 2; }; CHECK_VULNS_ROOT="$ROOT" OSV_SCANNER_BIN="$scanner" python3 "$SCRIPT_DIR/check-vulns.py" --base "$2" ;;
-    --number) CHECK_VULNS_ROOT="$ROOT" OSV_SCANNER_BIN="$scanner" python3 "$SCRIPT_DIR/check-vulns.py" "$@" ;;
+    "") CHECK_VULNS_ROOT="$ROOT" OSV_SCANNER_BIN="$scanner" python3 "$SCRIPT_DIR/check-vulns.py"; rc=$? ;;
+    --base) [[ $# == 2 ]] || { echo "error: 検査できなかった（使い方）"; return 2; }; CHECK_VULNS_ROOT="$ROOT" OSV_SCANNER_BIN="$scanner" python3 "$SCRIPT_DIR/check-vulns.py" --base "$2"; rc=$? ;;
+    --number) CHECK_VULNS_ROOT="$ROOT" OSV_SCANNER_BIN="$scanner" python3 "$SCRIPT_DIR/check-vulns.py" "$@"; rc=$? ;;
     *) echo "error: 検査できなかった（使い方）"; return 2 ;;
   esac
+  [[ $rc -eq 0 ]] || return "$rc"
+  check_restic_vulnerabilities
 }
 main "$@"
