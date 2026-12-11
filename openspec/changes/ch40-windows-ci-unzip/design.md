@@ -47,12 +47,15 @@
     `number.yml` の守りが禁じているので AI は先へ進めず、人間へ返す（7-Zip に替えるとスクリプトを書き換えることになり、依頼の範囲を越える）
   - どれに替えたかと CI の run の番号をこの D2 に書き足す
 - 入れたものの版（`unzip -v` の 1 行目）と置いた場所、置いたフォルダの中身の一覧を、step のログに出す（後で実行環境がまた変わったときに比べる）
+- 入れた包みは `pacman -Q unzip` でも記録し、置いた各ファイルは SHA-256 を出す。PR の CI の 3.1 は `package-windows`・`install-windows`・`package-artifacts` の成功だけでなく、`objdump` で DLL を調べられたこと、probe が通ったこと、置いた DLL の一覧をログで確認する。どれかが満たせなければ merge しない
+- Linux で動く自己試験は、隔離した MSYS2 の写しで最初の `pacman -S` の失敗後に `-Sy` で再試行すること、DLL の写し、`GITHUB_PATH`、配置した `unzip`・`zipinfo` による probe、Git Bash の道具の場所の比較までを観測する。本番でだけ使う写しの場所と probe の差し込み口は、自己試験の印があるときだけ受け入れる
 - 置くフォルダの中身は `unzip.exe`・`zipinfo.exe` と DLL（`*.dll`）だけにする。ほかの `*.exe` を置くと、Git Bash の道具を替えうる
 
 ## D3. 既に使えるなら何もしない
 
 - スクリプトは最初に `unzip` と `zipinfo` が PATH で見つかり、小さな zip を Git Bash の形の場所（`MSYS_NO_PATHCONV=1` の下）で展開・一覧できるかを確かめる。
   できれば入れずに、見つけた場所と版をログに出して rc=0 で終える
+- PATH に見つけた `unzip`・`zipinfo` が probe を通らなければ、理由を出して D2 の用意へ移る
 - 確かめに使う zip は、スクリプトの中に base64 で持った数十バイトの zip（中身は 1 つの短い文書）を `base64 -d` で `mktemp -d` の中に書いて作る。
   Windows の実行環境には `zip` が無く（`install-check.sh:1780`）、Windows の python には `/tmp/…` の形の場所を渡せない（`install-check.sh:386`）ので、
   どちらも使わない。`base64` は Git Bash にも Linux にもある
@@ -78,7 +81,7 @@
 - `--self-test` は、step を足した形の workflow の写しが通ることと、写しから `windows-unzip.sh` の step を 1 つ消した・checkout の直後でない位置へ動かした・
   shell を消した写しが落ちることを確かめる。加えて D3 の分岐を偽の `unzip`（PATH を差し替えた使い捨てのフォルダ）で確かめる:
   使える偽があれば入れずに rc=0、無くて Windows でなければ rc≠0。置くフォルダの中身の確かめ（D2）も、偽のフォルダに `unzip.exe`・`zipinfo.exe`・`x.dll` だけなら通り、
-  `sed.exe` を足すと落ちることで確かめる。場合ごとに `self-test: <場合の名前> ok` の 1 行を出す
+  `sed.exe` を足すと落ちることで確かめる。`runs-on` の式は、完全な matrix 式だけを matrix の値から判定し、それ以外の式（文字列の途中と list の要素を含む）は黙って外さず落とす。自己試験は 15 場合でこの 2 形も確かめ、場合ごとに `self-test: <場合の名前> ok` の 1 行を出す
 - どちらも `ci.yml` の `chain` の job（ubuntu-24.04）で PR ごとに走らせる（既存の `windows-build-key.sh --check-workflow` の並び）
 
 ## D6. 申告と計画の違い（`tools/release/` に触れる）
