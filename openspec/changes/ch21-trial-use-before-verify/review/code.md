@@ -139,3 +139,20 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 結論: 申告と実測が不一致（7 件。R1〜R7。tasks の `[x]` 17 件のうち、この回に走らせた検証コマンドは全部 rc=0。ずれは、公開に出す題の形（R1）、12/11 に Task 12 を外したときの文書と番号の追随（R2〜R4）、外へ通す範囲の判定と試験（R5）、作り直した回に前の回の候補が出ないこと（R6）、準備の打ち切りを観測しない試験（R7）。R1〜R6 は前回の指摘で、コードは変わっておらず、この回に全部再現した）
 - 確かめた範囲: 自己試験 3 本・check_scenarios・tsukau.py check・plan_fix pending・tasks の軽い検証 10 本を走らせた。打ち切りの秒数を harness2 の既定から再計算した。複製で本人の決定とガードを 21 通り（M1〜M14・G1〜G7。M13 は 2 本で）壊した。public-title の本体と net_rules に手で組んだ入力を流した。gh で harness2 の依頼 4 件の状態を見た。手で呼ぶ席の env、範囲の制約の差分、C の locale での本番の段落も見た
 - 見ていない範囲: この回は本物の `claude -p`（4.3）・本物のエミュレータ（10.1）・本物の Sandbox（8.1）・Windows 側の組み立て（1.1）を走らせていない（コードは前回の検証から変わっていない。前回 8643f113e の記録では、4.3・10.1 は本物で rc=0、8.1・1.1 は証跡と以後の差分なしを見ただけ）。確認バッチの準備（`tools/verify-prep.sh`）を本物の席で通した回、PC を変えた Story と一緒の回の Sandbox の窓（人間の確認待ち）も見ていない。Q5（手で呼ぶときは結果を残すだけ）・Q9（窓を開く）の決定と、前回壊した残りのガード（E8 切る前に届かなくても続ける・E9 メモリ・H2b `ANDROID_SERIAL` を受ける・H3 最初の引数を shell 扱い・P1〜P3 の形の検査）は、この回は壊していない
+
+## security review（5ebfc81..014a370）
+
+見た経路:
+- 席の候補の題（`result.json` の `candidates[].title`。AI が書く）→ `verify-batch.sh:551-556` の `public_titles`（`public-title.sh`。落ちるか行数が違えば全部「（題は手元の結果に）」）→ `cmd_render` の段落 → `verify-prep.sh:154-160` で `manifest.md` → harness2 `verify_batch.sh:241` で公開の PR 本文。段落に出る自由文はこの題だけで、範囲の題（`scope`）・`run` のパス・止まり方の理由は `dist/verify-<tag>/tsukau.json`（`.gitignore:37` の `dist/`）にだけ書く（4）
+- `public-title.sh` が突き合わせる `.env` は cwd（確認バッチの木）の `.env` = `verify-prep.sh:26-30` が main から写した本人の合言葉（3）
+- 画面・携帯の相手の専用の環境: `env-hook.sh:75-101` で `.env` を umask 077・乱数で作り、`BIND=127.0.0.1`・DB は `127.0.0.1:$db` の override、`stack.sh:146` の vite も `--host 127.0.0.1`。呼び出し元の合言葉は `env-hook.sh:133-135` で unset してから木の `.env` だけを読む（3）
+- 携帯の相手: エミュレータは `unshare --user --net` の箱（loopback だけ）、橋は `bridge.sock`（mode=600）と箱の中の `127.0.0.1` の socat、`phone.sh` は箱に入れなければ adb を呼ばない（`phone.sh:36`）。APK の資格情報は `-P` で渡すその回の乱数（3）
+- PC の相手の一時の口: WSL 側は私設網の宛先に、Windows 側は手元の網のアドレスとリンクローカルに、最大 300 秒待ち受け、受けたら何も読まずに閉じる（`env-hook.sh:301-313`・`pc/listen.ps1:27-31`）。届いた者が得るのは「つながった」ことだけ（3）
+- 本人の Windows（ホスト）が、Sandbox から書ける共有のフォルダの `pc/listen.ps1` を実行する（`env-hook.sh:343`）。呼ぶのは `up_pc` の中の 1 回だけ（`:450`。`:1624` は自己試験）で、Sandbox を起こした直後・何も入れていない時点。席が `pc.sh exec` で中を触れるようになった後は、ホストは共有のフォルダから何も実行しない（片付けは `collect-logs.ps1` を Sandbox の中で走らせ、`cp -a` で写すだけ）（3）
+- Sandbox の合言葉: 共有のフォルダの `in/pw.txt` → `install-server.ps1` が読んで消す → 標準入力のファイルで `ashiato-setup.exe` に渡し `finally` で消す。値はその回の乱数で、窓の中の loopback のサーバのもの（3）
+- 席の PATH: `verify-batch.sh:582-588` で Android の道具の置き場を外し、外した後も名前で見つかればその回は席を呼ばない（自己試験で 4。手で呼ぶ道は R2 のとおり外れない）
+
+安全の決め手: 公開の repo に届く自由文は、席の候補の題だけで、それは必ず `public_titles` を通る（台本が落ちても全部伏せる）—— 確かさ 4。`tools/tsukau/` を一時の置き場に写し、`verify-batch.sh:555` の `public_titles … >"$WORK/$t.pub"` を `cp "$WORK/$t.titles" "$WORK/$t.pub"` に替えて `verify-batch.sh --self-test` を走らせた → `NG: 題は伏せたものと整えたもの`・`NG: 出力に /home/someone は無い`・rc=1。壊す前は同じ自己試験が rc=0（56 秒）。伏せる形そのものの穴（`~`・`$HOME`・私設網の IPv6）は R1 で既に挙がっている
+見ていない範囲: 本物の Windows Sandbox の中の既定の外向きの許可規則（`Container: allow outbound` 以外の、プログラムを名指す組み込みの規則）が私設網へ通すか、harness2 の `tsukau.py` が席（`claude -p`）に渡す環境とファイルの届く範囲（差分の外）、`TSUKAU_TEST_*` の差し込みは本人の環境を握れる者しか使えないので辿っていない
+
+指摘なし
