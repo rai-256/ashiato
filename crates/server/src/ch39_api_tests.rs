@@ -23,8 +23,8 @@ async fn configured_app(age: Duration) -> (App, tempfile::TempDir) {
         ("ASHIATO_BACKUP_DIR".to_owned(), sets.display().to_string()),
         ("DATABASE_URL".to_owned(), testdb::url()),
     ]);
-    let config = crate::backup::run::BackupConfig::from_values(crate::build_channel(), &values)
-        .unwrap();
+    let config =
+        crate::backup::run::BackupConfig::from_values(crate::build_channel(), &values).unwrap();
     std::fs::create_dir_all(&config.state_dir).unwrap();
     let now = "2026-12-11T03:00:00Z".parse().unwrap();
     std::fs::write(
@@ -36,9 +36,9 @@ async fn configured_app(age: Duration) -> (App, tempfile::TempDir) {
     let app = App::for_test(pool, TOKEN)
         .at(now)
         .with_backup(Some(config))
-        .with_backup_state(crate::backup::BackupState::Running(
-            std::sync::Arc::new(std::sync::Mutex::new(progress)),
-        ));
+        .with_backup_state(crate::backup::BackupState::Running(std::sync::Arc::new(
+            std::sync::Mutex::new(progress),
+        )));
     (app, root)
 }
 
@@ -87,7 +87,10 @@ async fn ch39_api_chosen_unavailable_uses_endpoint() {
     let chosen_sets = chosen_root.join("ashiato-backups/sets");
     std::fs::create_dir_all(&chosen_sets).unwrap();
     let config = app.backup.as_mut().unwrap();
-    config.chosen = Some(crate::backup::run::ChosenPlace::for_test(chosen_sets, "chosen"));
+    config.chosen = Some(crate::backup::run::ChosenPlace::for_test(
+        chosen_sets,
+        "chosen",
+    ));
     std::fs::write(
         config.status_file(),
         serde_json::json!({
@@ -194,7 +197,10 @@ async fn ch39_api_kind_change_is_an_endpoint_response() {
     let chosen_sets = root.path().join("chosen/ashiato-backups/sets");
     std::fs::create_dir_all(&chosen_sets).unwrap();
     let config = app.backup.as_mut().unwrap();
-    config.chosen = Some(crate::backup::run::ChosenPlace::for_test(chosen_sets, "chosen"));
+    config.chosen = Some(crate::backup::run::ChosenPlace::for_test(
+        chosen_sets,
+        "chosen",
+    ));
     std::fs::write(config.status_file(), serde_json::json!({
         "last_success":{"name":"set","seq":1,"kind":"full","at":"2026-12-10T17:00:00Z","place":"default"},
         "place_success":{"chosen":{"name":"set","seq":1,"kind":"full","at":"2026-12-08T15:00:00Z","place":"chosen"}}
@@ -239,13 +245,35 @@ async fn ch39_api_reopen_is_an_endpoint_response() {
 #[tokio::test]
 // Scenario: サーバの異常の一覧に置き場の場所と記録の値が出ない
 async fn ch39_api_response_does_not_expose_private_values() {
-    let (app, _root) = configured_app(Duration::hours(60)).await;
+    let (mut app, root) = configured_app(Duration::hours(60)).await;
+    let chosen_sets = root.path().join("E:\\keep/ashiato-backups/sets");
+    std::fs::create_dir_all(&chosen_sets).unwrap();
+    app.backup.as_mut().unwrap().chosen = Some(crate::backup::run::ChosenPlace::for_test(
+        chosen_sets,
+        "chosen",
+    ));
+    std::fs::write(
+        app.backup.as_ref().unwrap().status_file(),
+        serde_json::json!({
+            "last_success":{"name":"set","seq":1,"kind":"full","at":"2026-12-08T15:00:00Z","place":"default"},
+            "last_failure":{"at":"2026-12-10T15:00:00Z","reason":"db_copy_failed"},
+            "media":{"title":"secret title","lat":35.0,"lon":139.0}
+        })
+        .to_string(),
+    )
+    .unwrap();
     let (s, b) = get(app, Some(TOKEN)).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(b["status"], "ready");
     assert!(b["alerts"].is_array());
     let text = b.to_string();
-    for forbidden in ["db_copy_failed", "status.json", "place.json"] {
+    for forbidden in [
+        "E:\\keep",
+        "db_copy_failed",
+        "secret title",
+        "35.0",
+        "139.0",
+    ] {
         assert!(!text.contains(forbidden));
     }
 }
@@ -299,28 +327,60 @@ async fn ch39_api_endpoint_has_no_spurious_ledger_row() {
 async fn ch39_api_unreadable_has_public_judgement_time() {
     let (app, _root) = configured_app(Duration::hours(60)).await;
     std::fs::write(app.backup.as_ref().unwrap().status_file(), b"{broken").unwrap();
-    let (s, b) = get(app, Some(TOKEN)).await;
+    let user = uuid::Uuid::new_v4();
+    let uri = format!("/server-alerts?user_id={user}&device_id=ch39-unreadable");
+    let (s, b) = get_uri(app.clone(), &uri, Some(TOKEN)).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(b["alerts"][0]["kind"], "backup_unreadable");
     assert_eq!(b["alerts"][0]["last_success_at"], Value::Null);
-    assert!(b["alerts"][0]["since"].is_string());
+    let since = b["alerts"][0]["since"].clone();
+    assert_eq!(since, "2026-12-11T03:00:00Z");
+    let (s, again) = get_uri(app, &uri, Some(TOKEN)).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(again["alerts"][0]["since"], since);
 }
 
 #[tokio::test]
 // Scenario: 壊れた状態の記録を次の回が書き直した後は、置き場の組の時刻から数える
 async fn ch39_api_recovered_record_uses_endpoint() {
-    let (app, _root) = configured_app(Duration::hours(60)).await;
+    let (app, root) = configured_app(Duration::hours(60)).await;
+    let user = uuid::Uuid::new_v4();
+    let uri = format!("/server-alerts?user_id={user}&device_id=ch39-recovered");
     std::fs::write(app.backup.as_ref().unwrap().status_file(), b"{broken").unwrap();
-    let (s, unreadable) = get(app.clone(), Some(TOKEN)).await;
+    let (s, unreadable) = get_uri(app.clone(), &uri, Some(TOKEN)).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(unreadable["alerts"][0]["kind"], "backup_unreadable");
-    std::fs::write(app.backup.as_ref().unwrap().status_file(), serde_json::json!({
-        "last_success":{"name":"set","seq":1,"kind":"full","at":"2026-12-08T15:00:00Z","place":"default"}
-    }).to_string()).unwrap();
-    let (s, recovered) = get(app, Some(TOKEN)).await;
+    let manifest_dir = root.path().join("sets/20261208T150000Z-full");
+    std::fs::create_dir_all(&manifest_dir).unwrap();
+    std::fs::write(
+        manifest_dir.join("manifest.json"),
+        serde_json::json!({
+            "kind":"full", "seq":1, "depends_on":null,
+            "taken_at":"2026-12-08T15:00:00Z", "db_manifest_sha256":"ignored",
+            "place":"default",
+            "media":{"files":[],"added":[],"removed":[]},
+            "archive_copy":{"files":[],"added":[],"removed":[]},
+            "skipped_links":0
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        app.backup.as_ref().unwrap().status_file(),
+        serde_json::json!({
+            "first_attempt":"2026-12-11T02:59:00Z"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let (s, recovered) = get_uri(app, &uri, Some(TOKEN)).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(recovered["alerts"][0]["kind"], "backup_stale");
     assert_eq!(recovered["alerts"][0]["since"], "2026-12-08T15:00:00Z");
+    assert_eq!(
+        recovered["alerts"][0]["last_success_at"],
+        "2026-12-08T15:00:00Z"
+    );
 }
 
 fn fixture(name: &str) -> Value {
@@ -344,30 +404,57 @@ fn ch39_api_fixture_contracts_are_deserializable() {
 }
 
 fn public_shape(value: &Value) -> Value {
-    let mut item = value["alerts"][0].clone();
-    if let Some(object) = item.as_object_mut() {
-        object.remove("alert_id");
-        object.remove("since");
-        object.remove("last_success_at");
+    fn normalize(key: Option<&str>, value: &Value) -> Value {
+        if matches!(key, Some("alert_id" | "since" | "judged_at")) {
+            return Value::String("<dynamic>".to_owned());
+        }
+        if key == Some("last_success_at") && !value.is_null() {
+            return Value::String("<dynamic>".to_owned());
+        }
+        match value {
+            Value::Object(object) => Value::Object(
+                object
+                    .iter()
+                    .map(|(key, value)| (key.clone(), normalize(Some(key), value)))
+                    .collect(),
+            ),
+            Value::Array(array) => {
+                Value::Array(array.iter().map(|value| normalize(None, value)).collect())
+            }
+            _ => value.clone(),
+        }
     }
-    item
+    normalize(None, value)
+}
+
+async fn fixture_response(app: App, name: &str) -> (Value, Value) {
+    let user = uuid::Uuid::new_v4();
+    let uri = format!("/server-alerts?user_id={user}&device_id=ch39-fixture");
+    let (status, actual) = get_uri(app, &uri, Some(TOKEN)).await;
+    assert_eq!(status, StatusCode::OK, "fixture {name}");
+    (fixture(name), actual)
 }
 
 #[tokio::test]
 async fn ch39_api_fixture_stale_matches_server_alert_item_shape() {
     let (app, _root) = configured_app(Duration::hours(60)).await;
-    let (_, actual) = get(app, Some(TOKEN)).await;
-    assert_eq!(public_shape(&fixture("ch39-stale")), public_shape(&actual));
+    let (expected, actual) = fixture_response(app, "ch39-stale").await;
+    assert_eq!(public_shape(&expected), public_shape(&actual));
 }
 
 #[tokio::test]
 async fn ch39_api_fixture_stale_never_matches_server_alert_item_shape() {
     let (app, _root) = configured_app(Duration::hours(60)).await;
-    std::fs::write(app.backup.as_ref().unwrap().status_file(), serde_json::json!({
-        "first_attempt":"2026-12-08T15:00:00Z"
-    }).to_string()).unwrap();
-    let (_, actual) = get(app, Some(TOKEN)).await;
-    assert_eq!(public_shape(&fixture("ch39-stale-never")), public_shape(&actual));
+    std::fs::write(
+        app.backup.as_ref().unwrap().status_file(),
+        serde_json::json!({
+            "first_attempt":"2026-12-08T15:00:00Z"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let (expected, actual) = fixture_response(app, "ch39-stale-never").await;
+    assert_eq!(public_shape(&expected), public_shape(&actual));
 }
 
 #[tokio::test]
@@ -377,15 +464,17 @@ async fn ch39_api_fixture_chosen_unavailable_matches_server_alert_item_shape() {
     let chosen_sets = chosen_root.join("ashiato-backups/sets");
     std::fs::create_dir_all(&chosen_sets).unwrap();
     let config = app.backup.as_mut().unwrap();
-    config.chosen = Some(crate::backup::run::ChosenPlace::for_test(chosen_sets, "chosen"));
+    config.chosen = Some(crate::backup::run::ChosenPlace::for_test(
+        chosen_sets,
+        "chosen",
+    ));
     std::fs::write(
         config.status_file(),
         serde_json::json!({
             "place_success": {"chosen": {"name":"set","seq":1,"kind":"full","at":"2026-12-08T15:00:00Z","place":"chosen"}}
         }).to_string(),
     ).unwrap();
-    let (_, actual) = get(app, Some(TOKEN)).await;
-    let value = fixture("ch39-chosen-unavailable");
+    let (value, actual) = fixture_response(app, "ch39-chosen-unavailable").await;
     assert_eq!(public_shape(&value), public_shape(&actual));
 }
 
@@ -393,8 +482,7 @@ async fn ch39_api_fixture_chosen_unavailable_matches_server_alert_item_shape() {
 async fn ch39_api_fixture_unreadable_matches_server_alert_item_shape() {
     let (app, _root) = configured_app(Duration::hours(60)).await;
     std::fs::write(app.backup.as_ref().unwrap().status_file(), b"{broken").unwrap();
-    let (_, actual) = get(app, Some(TOKEN)).await;
-    let value = fixture("ch39-unreadable");
+    let (value, actual) = fixture_response(app, "ch39-unreadable").await;
     assert_eq!(public_shape(&value), public_shape(&actual));
 }
 

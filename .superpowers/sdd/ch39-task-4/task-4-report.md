@@ -67,3 +67,23 @@
 - Scenario 試験の endpoint 呼び出しを確認し、構造体だけを検証する空の試験を残していない。
 - fixture 比較は時刻・識別子を除外する一方、応答の公開契約に関わる `status`、`domain`、`kind`、`last_success_at` の形を比較している。
 - 変更は `crates/server/src/ch39_api_tests.rs` と verify-run が更新した `evidence.jsonl` に限定した。
+
+## 修正ラウンド 4（F1/F2）
+
+- F1: 漏洩試験に実際の選択置き場・`last_failure`・秘匿値を設定した。unreadable は UUID と device_id 付きで 2 回 endpoint を呼び、最初の問い合わせ時刻が台帳由来で維持されることを確認する。復旧試験は壊れた記録の後に実際の `manifest.json` を置き、目録の時刻から `backup_stale` を数えることと `last_success_at` を確認する。
+- F2: fixture 比較を最上位の応答全体に変更し、`status`・`alerts` の鍵、`domain`・`kind`、`last_success_at` の null / 非 null 形を保持したまま、識別子と時刻の値だけを動的値として正規化した。全 fixture の endpoint 問い合わせに user_id と device_id を付けた。
+
+検証:
+
+- `cargo test -p ashiato-server --lib 'ch39_api_tests::ch39_api_'`: 20 passed
+- `cargo test -p ashiato-server --lib 'ch39_api_fixture_'`: 6 passed
+- `scripts/verify-run 4.1`: PASS（OpenAPI を含む）
+- `scripts/verify-run 4.2`: PASS
+- `scripts/verify-run 4.3`: PASS
+- `scripts/quiet-run server-all -- cargo test -p ashiato-server`: FAIL（rc=101）。Task 4 の ch39 API 試験は通過。既存の `export_component_version_tests`、`export_contract_version_tests`、`export_end_time_tests`、`export_file_tests` などが失敗。詳細ログ: `.superpowers/sdd/logs/20261212-191223-server-all.log`
+
+自己レビュー:
+
+- fixture 比較で時刻欄を削除せず、鍵と null / 非 null の形を比較している。
+- endpoint を呼ばない構造体だけの Scenario 試験や、状態を構成しない unreadable/recovered 試験を残していない。
+- `cargo fmt` が触れた既存の無関係な整形差分は戻し、変更は API 試験と証跡に限定した。
