@@ -34,3 +34,4 @@
 - 成果物: .superpowers/sdd/ch42-settle/report.md
 - 根拠: .superpowers/sdd/ch42-settle/report.md:11（re-review 1 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed 1.2 — R2 の検証記録を、`scripts/verify-run 1.2` が rc=0・1257秒で完了し、stage settle の 1.2 PASS が evidence.jsonl に記録された事実へ訂正した。
