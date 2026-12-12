@@ -206,12 +206,32 @@ build_postgres_bundle() {
   mkdir -p "$cache"
   local archive; archive="$($root/tools/release/pgsql.sh fetch "$cache")"
   rm -rf "$extracted"; mkdir -p "$extracted"
-  unzip -q "$archive" -d "$extracted"
+  extract_zip "$archive" "$extracted"
   pgsql_dir="$out/.pgsql-slim"
   "$root/tools/release/pgsql.sh" slim "$extracted" "$pgsql_dir"
   rm -rf "$extracted"
   bundle_vc_runtime "$pgsql_dir/bin"
   remove_owned_pgsql_cache "$cache" "$out/.pgsql-cache"
+}
+
+# GitHub Actions の Windows runner（Git Bash）には unzip が無い。PowerShell を使うと、
+# Linux・Windows のどちらでも同じ PostgreSQL の zip を展開できる。
+extract_zip() {
+  local archive="$1" destination="$2" ps_archive ps_destination
+  ps_archive="$archive"
+  ps_destination="$destination"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q "$archive" -d "$destination"
+  elif command -v powershell.exe >/dev/null 2>&1; then
+    command -v cygpath >/dev/null 2>&1 && ps_archive="$(cygpath -w "$archive")" && ps_destination="$(cygpath -w "$destination")"
+    powershell.exe -NoProfile -NonInteractive -Command \
+      "Expand-Archive -LiteralPath '$ps_archive' -DestinationPath '$ps_destination' -Force"
+  elif command -v pwsh >/dev/null 2>&1; then
+    pwsh -NoProfile -NonInteractive -Command \
+      "Expand-Archive -LiteralPath '$archive' -DestinationPath '$destination' -Force"
+  else
+    die "zip を展開する道具が無い（unzip / PowerShell）"
+  fi
 }
 
 build_collector() {
@@ -353,7 +373,7 @@ build_one() {
 }
 
 self_test() {
-  local work internal_cache external_cache
+  local work internal_cache external_cache fakebin archive extracted
   work="$(mktemp -d "${TMPDIR:-/tmp}/release-build.XXXXXX")"
   trap "rm -rf '$work'" EXIT
   internal_cache="$work/out/.pgsql-cache"
@@ -363,6 +383,23 @@ self_test() {
   [[ ! -e "$internal_cache" ]] || die '自分で作った PostgreSQL の cache を消せない'
   remove_owned_pgsql_cache "$external_cache" "$internal_cache"
   [[ -d "$external_cache" ]] || die '外から渡した PostgreSQL の cache を消した'
+  # GitHub Actions の Windows runner には unzip が無い。PowerShell に切り替えて、
+  # PostgreSQL の archive を展開できなければ Windows の配布物を作れない。
+  fakebin="$work/fakebin"; archive="$work/archive.zip"; extracted="$work/extracted"
+  mkdir -p "$fakebin" "$extracted/source"
+  printf 'postgres' >"$extracted/source/postgres.exe"
+  (cd "$extracted" && zip -q -r "$archive" source)
+  rm -rf "$extracted"; mkdir -p "$extracted"
+  cat >"$fakebin/powershell.exe" <<'EOF'
+#!/bin/bash
+set -euo pipefail
+[[ "$*" == *Expand-Archive* ]] || exit 71
+exec /usr/bin/unzip -q "${FAKE_ARCHIVE:?}" -d "${FAKE_DEST:?}"
+EOF
+  chmod +x "$fakebin/powershell.exe"
+  echo "== Scenario: Windows runner は unzip が無くても PostgreSQL の zip を展開する"
+  (FAKE_ARCHIVE="$archive" FAKE_DEST="$extracted" PATH="$fakebin" extract_zip "$archive" "$extracted")
+  [[ -f "$extracted/source/postgres.exe" ]] || die 'PowerShell で PostgreSQL の zip を展開できない'
   # Windows の checkout は LICENSE を CRLF にすることがあるが、配布物には Git の
   # blob と同じバイト列を入れる（package-artifacts は Linux で blob と比べる）。
   local checkout="$work/checkout" expected="$work/expected-LICENSE" actual="$work/actual-LICENSE"
