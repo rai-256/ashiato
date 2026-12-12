@@ -151,14 +151,10 @@ EOF
 
 # ---- 使ってみる席（CH21）
 # 席の呼び出しが落ちても・終わらなくても準備は続ける。上限は台本が出す
-# 全体の値と同じに保つ。外側が TERM を受けたら別 session の子群にも TERM を
-# 渡して、verify-batch の trap が作業ツリーと相手を片付ける時間を残す。
-if seat_para="$(timeout -k 60 "${TSUKAU_TEST_PREP_LIMIT_S:-9360}" bash -c '
-  setsid tools/tsukau/verify-batch.sh "$1" &
-  child=$!
-  trap '\''kill -TERM -- -"$child" 2>/dev/null || true; wait "$child" 2>/dev/null; exit 143'\'' TERM HUP INT
-  wait "$child"
-' _ "$tag")" && [ -n "$seat_para" ]; then
+# 全体の値と同じに保つ。timeout 自身を新しい session の先頭にして、上限時は
+# verify-batch とその foreground の timeout を同じ process group へ TERM する。
+# bash の wait 中の trap に任せると、内側の timeout が終わるまで片付けが遅れる。
+if seat_para="$(setsid timeout -k 60 "${TSUKAU_TEST_PREP_LIMIT_S:-9360}" tools/tsukau/verify-batch.sh "$tag")" && [ -n "$seat_para" ]; then
   :
 else
   seat_para="使ってみる席: 呼べなかった（\`tools/tsukau/verify-batch.sh\` が非 0 で終わったか、上限で打ち切った）"

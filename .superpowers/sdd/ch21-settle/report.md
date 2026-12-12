@@ -25,3 +25,8 @@
 - R13: `wrap.ps1` を `ForEach-Object` による逐次捕捉へ替え、throw 前の出力を保持するようにした。
 - R15〜R20: 上限と Scenario 正典、前回候補の公開表現、題の伏せ方、携帯の案内、PC 引数の振る舞い検査を修正した。
 - 検証: `tools/tsukau/public-title.sh --self-test`、`tools/tsukau/verify-batch.sh --self-test`、`tools/tsukau/env-hook.sh --self-test` は完走。`python3 scripts/check_scenarios.py . ch21-trial-use-before-verify` は `scenarios: OK`。
+
+- R21: `tools/verify-prep.sh` の外側 timeout を新しい session の先頭に移し、上限で `verify-batch.sh` と内側 timeout の子の両方に TERM が届くようにした。`tools/tsukau/verify-batch.sh --self-test` rc=0（90 秒）。
+- R22: 圧縮末尾とラベル直後を含む IPv6 を伏せる正規表現に直し、3 つの漏洩例を自己試験に追加した。`tools/tsukau/public-title.sh --self-test` rc=0（22 秒）。
+- R23: 手で呼ぶ席の端末操作もその回を名指す `phone.sh` のみとする記述に CH21.md と testing.md を統一した。`tools/tsukau/env-hook.sh --self-test` rc=0（77 秒）。
+- 検証: `scripts/verify-run 13.1` は sandbox 内で `/dev/kvm` により 2 本が BLOCKED_INFRA となった後、sandbox 外で再実行して rc=0（203 秒）。

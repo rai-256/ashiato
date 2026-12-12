@@ -60,9 +60,9 @@ names = [n.strip().lower() for n in open(sys.argv[3], encoding="utf-8") if n.str
 path = re.compile(r"(?:^|[^A-Za-z0-9])(?:~/|\$(?:\{HOME\}|HOME)(?=/|$|[^A-Za-z0-9_])|\.local/state(?:/|$)|RESULT\.md(?:$|[^A-Za-z0-9_])|/home/|/mnt/|/Users/|[A-Za-z]:\\|\\\\)")
 mail = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 ipv4 = re.compile(r"(?<![0-9])[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?![0-9])")
-# 少なくとも 2 つのコロンを持つ IPv6 だけを伏せる。時刻（12:34）や Rust の
-# パス（std::fs）を IPv6 と誤認しない。
-ipv6 = re.compile(r"(?i)(?<![A-Za-z0-9:])(?:[0-9a-f]{0,4}:){2,}[0-9a-f:]+(?![A-Za-z0-9:])")
+# 圧縮された末尾（fe80::）を含む IPv6 を伏せる。ラベル直後の ':' は許す一方、
+# 時刻（12:34）や Rust のパス（std::fs）は始点の前が英数字なので除く。
+ipv6 = re.compile(r"(?i)(?<![A-Za-z0-9])(?=[0-9a-f:]*::)(?:[0-9a-f]{0,4}:){2,}[0-9a-f:]*(?![A-Za-z0-9:])")
 for t in titles:
     low = t.lower()
     hit = (any(s in t for s in secrets) or any(n in low for n in names)
@@ -167,11 +167,11 @@ self_test() {
 
   # Scenario: 私的な形を含む題は伏せる
   out="$(cd "$t/cwd" && printf '%s\n' '/home/someone/x が開けない' '/mnt/c/x で止まる' '/Users/a/x が無い' \
-      '\\srv\share が見えない' 'C:\Users\a で落ちる' 'a@example.com に送れない' '~/.local/state/ashiato2/tsukau/run/RESULT.md を見る' '$HOME/.local/state/ashiato2/tsukau を見る' 'fd7a:115c:a1e0::2 に届いた' 'fe80::1 に届いた' '並びがおかしい' "$host のサーバが落ちる" \
+      '\\srv\share が見えない' 'C:\Users\a で落ちる' 'a@example.com に送れない' '~/.local/state/ashiato2/tsukau/run/RESULT.md を見る' '$HOME/.local/state/ashiato2/tsukau を見る' 'fd7a:115c:a1e0::2 に届いた' 'fe80::1 に届いた' 'addr:fe80::1 に届いた' 'IPv6:fd7a:115c:a1e0::2 に届いた' 'fe80:: を見る' '並びがおかしい' "$host のサーバが落ちる" \
     | "$root/tools/tsukau/public-title.sh")"
   n="$(wc -l <<<"$out")"
-  if [[ "$n" -eq 12 && "$(count_of "$HIDDEN" "$out")" -eq 11 && "$(count_of '並びがおかしい' "$out")" -eq 1 ]] \
-     && ! grep -qF -e "$host" -e '/home/someone' -e '/mnt/c' -e '/Users/a' -e '\\srv' -e 'C:\Users\a' -e 'a@example.com' -e '~/.local/state' -e '$HOME/.local/state' -e 'fd7a:115c:a1e0::2' -e 'fe80::1' <<<"$out"; then
+  if [[ "$n" -eq 15 && "$(count_of "$HIDDEN" "$out")" -eq 14 && "$(count_of '並びがおかしい' "$out")" -eq 1 ]] \
+     && ! grep -qF -e "$host" -e '/home/someone' -e '/mnt/c' -e '/Users/a' -e '\\srv' -e 'C:\Users\a' -e 'a@example.com' -e '~/.local/state' -e '$HOME/.local/state' -e 'fd7a:115c:a1e0::2' -e 'fe80::1' -e 'addr:fe80::1' -e 'IPv6:fd7a:115c:a1e0::2' -e 'fe80:: を見る' <<<"$out"; then
     ok 私的な形の題を伏せた
   else ng "私的な形の題の出力が違う: $out"; fi
 

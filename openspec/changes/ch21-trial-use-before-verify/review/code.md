@@ -326,12 +326,18 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 根拠: tools/verify-prep.sh:156（re-review 2 の New Breakage。Important）
 - kind: technical
 
+- 処置: fixed 5.1 —— 外側の `timeout` を新しい session の先頭に置き、上限時に `verify-batch.sh` と内側の timeout の子が同じ process group で TERM を受けるようにした。自己試験は内側に timeout を持つ台本で両方の TERM 到達を確認する。
+
 ## R22. 新しい IPv6 の形では、「addr:fe80::1」（英字のラベルの直後）と末尾が「::」の「fe80::」が伏せられずに公開の題に出る（前の形は伏せた）。「IPv6:fd7a:115c:a1e0::2」も出る
 - 成果物: tools/tsukau/public-title.sh
 - 根拠: tools/tsukau/public-title.sh:65（re-review 2 の New Breakage。Minor）
 - kind: technical
 
+- 処置: fixed D12 —— IPv6 の前に付くラベルのコロンと圧縮された末尾 `::` を認識し、時刻と Rust の名前空間を伏せない条件を保った。自己試験に 3 つの漏洩例を加えた。
+
 ## R23. 携帯の案内は手で呼ぶ席でも phone.sh で端末を操作してよいと書くが、docs/changes/CH21.md:54 と docs/testing.md:179 は「端末を触らない」のままで食い違う
 - 成果物: tools/tsukau/env-hook.sh
 - 根拠: tools/tsukau/env-hook.sh:778（re-review 2 の New Breakage。Minor）
 - kind: technical
+
+- 処置: fixed D32 —— CH21.md と testing.md を携帯の案内に合わせ、手で呼ぶ席でも端末操作が必要な場合はその回を名指す `phone.sh` だけを使う、と明記した。
