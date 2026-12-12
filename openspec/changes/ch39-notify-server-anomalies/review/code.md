@@ -48,6 +48,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - 判定: ADDRESSED（re-review 2 @925fee27026f40386b21b2211ce58c001efd7881）
 - 判定: ADDRESSED（re-review 3 @66591942952a2f7afb4a9beeaa9e8940b28536ab）
 - 判定: ADDRESSED（re-review 4 @ae501d3edfd326b399444d1869290a99039ed130）
+- 判定: ADDRESSED（re-review 5 @a0b02f4014d25bcdca68e78fc9b540e695118170）
 
 ## R2. 状態の記録 `status.json` が無いと、置き場の最後の組が何十日前でも「取れていない」を知らせない
 - 成果物: `crates/server/src/backup/alert.rs:106` / `crates/server/src/backup/status.rs:161` / design D5（`design.md:108`「ファイルが無いのは『まだ取りにいっていない』」）
@@ -242,6 +243,7 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - 処置: fixed 1.2 — 選んだ置き場の再確認後も、既定の置き場に今日の組がある回は `Wait::DoneToday` を返すようにした
 - 判定: ADDRESSED（re-review 3 @66591942952a2f7afb4a9beeaa9e8940b28536ab）
 - 判定: ADDRESSED（re-review 4 @ae501d3edfd326b399444d1869290a99039ed130）
+- 判定: ADDRESSED（re-review 5 @a0b02f4014d25bcdca68e78fc9b540e695118170）
 
 ## R20. `App.backup_state` の `#[allow(dead_code)]` が古い（Minor）
 - 成果物: `crates/server/src/lib.rs:699`
@@ -268,6 +270,7 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - kind: technical
 - 処置: fixed 1.2 —— 選んだ置き場の試し書きが通った（`writable_default == false`）なら、既定の置き場に当日の組があっても `None` を返して選んだ置き場への回を続ける。書けないまま既定だけに取るときだけ `DoneToday` で起動の待ちを解く。`st30_place_unwritable_chosen_place_does_not_read_the_sets_again` と Task 1.2 の検証を通した
 - 判定: ADDRESSED（re-review 4 @ae501d3edfd326b399444d1869290a99039ed130）
+- 判定: ADDRESSED（re-review 5 @a0b02f4014d25bcdca68e78fc9b540e695118170）
 
 ## R23. 最新の名前の組を 1 つ選んでから印を確かめるため、その目録が壊れている・読めない・印が違うと、現在の印で読める古い組があっても None になる（以前は飛ばして次の組を使った）。新しい名前から順に見て、印が合う最初の組を採る。
 - 成果物: crates/server/src/backup/status.rs
@@ -290,3 +293,4 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - 根拠: crates/server/src/backup/mod.rs:474（re-review 4 の New Breakage。Important）
 - kind: technical
 - 処置: fixed 1.2 —— `writable_default` が真でも、既定の置き場に当日の組が無いときは `Some(Wait::RetryLater)` を返すように戻した。当日の組があるときだけ `DoneToday` を返すため、選んだ置き場が書けない間は 1 時間後まで回と目録の再読を抑止しつつ、R22 の「書けるようになった選んだ置き場では回を続ける」を保つ。`st30_place_unwritable_with_the_default_limit_does_not_read_the_sets_again` は rc=0（1 passed）。
+- 判定: ADDRESSED（re-review 5 @a0b02f4014d25bcdca68e78fc9b540e695118170）
