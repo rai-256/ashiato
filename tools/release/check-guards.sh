@@ -777,8 +777,10 @@ EOF
   for workflow_file in "${workflow_files[@]}"; do
     [[ "$workflow_file" == "$root/.github/workflows/label.yml" ]] && continue
     workflow_name="${workflow_file##*/}"
-    sed '/^permissions:$/a\env:\n  ASHIATO_LABEL_KEY: ${{ secrets.ASHIATO_LABEL_KEY }}' \
-      "$workflow_file" >"$fake_root/.github/workflows/$workflow_name"
+    {
+      cat "$workflow_file"
+      printf '\n# self-test: an out-of-place label key must be rejected\nenv:\n  ASHIATO_LABEL_KEY: '"'"'${{ secrets.ASHIATO_LABEL_KEY }}'"'"'\n'
+    } >"$fake_root/.github/workflows/$workflow_name"
     if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then
       die "偽の $workflow_name に署名の鍵を足した workflow を通した"
     fi

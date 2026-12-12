@@ -79,3 +79,32 @@ Task の範囲外の機能変更は行っていない。秘密鍵は自己試験
 ### Fix self-review
 
 - open finding F1 の範囲だけを変更した。workflow の本体検査、label.yml の apply/move 1 か所検査、ci.yml・number.yml を含む全 workflow への自己試験植え付けを確認した。
+
+## Fix report: fix round 4 F1
+
+- `check-guards.sh workflows` の label workflow 検査を YAML 構造単位へ強化した。`secrets.ASHIATO_LABEL_KEY` の参照を再帰的に列挙し、`apply` の `inputs.op == 'move'` の run step にある `env.ASHIATO_LABEL_KEY` の 1 か所だけを許可する。job/workflow env、別 step、別名 env への持ち出しも拒否する。
+- self-test に apply job env、setup-java step env、workflow env へ別名 `K` で鍵を植える変異を追加した。
+
+### TDD Evidence
+
+- RED: `scripts/quiet-run guards-red -- tools/release/check-guards.sh --self-test` は rc=1。既存検査が apply job env の別名 `K: ${{ secrets.ASHIATO_LABEL_KEY }}` を持つ偽 workflow を通したため、追加した回帰試験が期待どおり失敗した。
+- GREEN: `scripts/quiet-run guards-green -- tools/release/check-guards.sh --self-test` は rc=0。
+
+### Fix verification
+
+- `scripts/quiet-run task3-verify -- scripts/verify-run 3.1` は rc=0。`label.sh --self-test`、`check-guards.sh --self-test`、`check-guards.sh workflows`、label.yml の actionlint fallback がすべて PASS。
+- `git diff --check`: PASS。
+
+### Fix self-review
+
+- F1 の範囲だけを変更した。許可位置の正確な secret 参照と、別名を含む非許可位置の参照を self-test で確認した。
+
+## Fix report: fix round 5 F1
+
+- `check-guards.sh --self-test` の全 workflow 変異を、`permissions:` の位置へ依存せず各 workflow の末尾へ有効な YAML の `env` として追加する形に変更した。これにより `ci.yml`・`number.yml` を含む全 `.yml` / `.yaml` workflow で、鍵の検査が無効になった退行を検出できる。
+- 変更後の `tools/release/check-guards.sh --self-test`: PASS (rc=0)。label.yml の apply job env・setup-java step env・workflow env の別名、および label.yml 以外の全 workflow の鍵混入を拒否した。
+- `scripts/quiet-run task3-fix-verify -- scripts/verify-run 3.1`: PASS (rc=0)。4 検証すべて PASS。actionlint は未導入のため Docker fallback を使用した。
+
+### Fix self-review
+
+- open finding F1 に限定した変更で、通常の workflow 本体と self-test の植え付けを確認した。
