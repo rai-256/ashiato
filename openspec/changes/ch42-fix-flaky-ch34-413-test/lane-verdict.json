@@ -23,5 +23,28 @@
    "tests"
   ],
   "code": []
+ },
+ "diff": {
+  "ok": true,
+  "why": [],
+  "reason": "same",
+  "base": "bc207e4195dcce411e8151031db6fdaa454764d0",
+  "head": "34d48a70c4731538817b0ebff896a3c943e68873",
+  "paths": [
+   "crates/server/src/ch34_tests.rs"
+  ],
+  "classes": [
+   "server",
+   "tests"
+  ],
+  "code": [],
+  "code_tasks": 0,
+  "seats": {
+   "task_review": "常に",
+   "code_review": "常に",
+   "merge_gate": "常に"
+  },
+  "grounds": [],
+  "at": "2026-12-12T02:26:31+00:00"
  }
 }
