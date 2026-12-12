@@ -343,6 +343,24 @@ soak_native_path() {
   if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi
 }
 
+# GitHub Actions の Windows runner（Git Bash）には unzip が無い。PowerShell を使うと、
+# Linux・Windows のどちらでも同じ配布 zip を展開できる（install-check.sh などと同じ形）。
+soak_extract_zip() {
+  local archive="$1" destination="$2" ps_archive="$1" ps_destination="$2"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q "$archive" -d "$destination"
+  elif command -v powershell.exe >/dev/null 2>&1; then
+    command -v cygpath >/dev/null 2>&1 && ps_archive="$(cygpath -w "$archive")" && ps_destination="$(cygpath -w "$destination")"
+    powershell.exe -NoProfile -NonInteractive -Command \
+      "\$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath '$ps_archive' -DestinationPath '$ps_destination' -Force"
+  elif command -v pwsh >/dev/null 2>&1; then
+    pwsh -NoProfile -NonInteractive -Command \
+      "\$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath '$archive' -DestinationPath '$destination' -Force"
+  else
+    return 1
+  fi
+}
+
 soak_service_state() {
   sc.exe queryex "$1" 2>/dev/null | tr -d '\r' | awk -F ':' '
     toupper($1) ~ /STATE/ { split($2,a," "); state=a[1] }
@@ -389,7 +407,7 @@ soak_remove_outbound_rule() {
 
 soak_install_server() {
   local archive="$1" work="$2" setup setup_native profile_args=()
-  unzip -q "$archive" -d "$work/server" || die '配るサーバの zip を開けない'
+  soak_extract_zip "$archive" "$work/server" || die '配るサーバの zip を開けない'
   setup="$work/server/ashiato-setup.exe"
   [[ -f "$setup" ]] || die '配るサーバの zip にインストーラが無い'
   setup_native="$(soak_native_path "$setup")"
@@ -544,7 +562,7 @@ $SOAK_STATE_DIR/settings/owner.json"
   soak_wait_healthz 150
   soak_start="$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)"
   soak_record_log_baselines "$work"
-  unzip -q "$collector_zip" -d "$work/collector" || die '配る PC の収集アプリの zip を開けない'
+  soak_extract_zip "$collector_zip" "$work/collector" || die '配る PC の収集アプリの zip を開けない'
   collector="$work/collector/ashiato-collector-windows.exe"
   [[ -f "$collector" ]] || die '配る PC の収集アプリの zip に実行ファイルが無い'
   collector_native="$(soak_native_path "$collector")"
@@ -699,6 +717,21 @@ EOF
   setup_line="$(grep -n '^setup install' "$calls" | head -n 1 | cut -d: -f1)"
   (( reset_line < rule_line && rule_line < setup_line )) || die 'self-test: 掃除・塞ぎ・インストールの順序が違う'
   [[ ! -e "$work/C:/ProgramData/ashiato-updater/status.json" ]] || die 'self-test: status.json が残っている'
+  # GitHub Actions の Windows runner には unzip が無い。置く段も PowerShell の Expand-Archive で配る zip を開けること
+  local extract_bin="$work/no-unzip-bin" extract_input="$work/extract-input" extract_archive="$work/extract.zip"
+  mkdir -p "$extract_bin" "$extract_input"
+  printf 'installed\n' >"$extract_input/ashiato-setup.exe"
+  (cd "$extract_input" && /usr/bin/zip -q "$extract_archive" ashiato-setup.exe)
+  cat >"$extract_bin/powershell.exe" <<'EOF'
+#!/bin/bash
+set -euo pipefail
+[[ "$*" == *Expand-Archive* ]] || exit 71
+exec /usr/bin/unzip -q "${FAKE_ARCHIVE:?}" -d "${FAKE_DESTINATION:?}"
+EOF
+  chmod +x "$extract_bin/powershell.exe"
+  PATH="$extract_bin" FAKE_ARCHIVE="$extract_archive" FAKE_DESTINATION="$work/extract-destination" \
+    soak_extract_zip "$extract_archive" "$work/extract-destination" || die 'self-test: unzip が無いと配る zip を開けない'
+  [[ "$(<"$work/extract-destination/ashiato-setup.exe")" == installed ]] || die 'self-test: unzip が無いと配る zip を開けない'
   # Scenario: 置く段は、前の段の入れたものと更新係の置き場を消し、塞ぎを外してから配る zip を入れる
   # Scenario: 配る zip を入れる時に、前の段の更新係の置き場が残っていない
   grep -q 'taskkill.*ashiato-collector-windows.exe' "$calls" || die 'self-test: 収集アプリを止めていない'
