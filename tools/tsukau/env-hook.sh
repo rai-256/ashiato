@@ -418,7 +418,7 @@ reached_any() {
 }
 
 up_pc() {
-  local wsb running rrc sha zips share zipdir cfg out id pw net="塞いだ" why="" ranges=() meta
+  local wsb running before_start rrc sha zips share zipdir cfg out id candidate pw net="塞いだ" why="" ranges=() meta new_ids=()
   local servers collectors
   export TSUKAU_STATE="$STATE"
   ROUTE6=""
@@ -427,6 +427,7 @@ up_pc() {
   rrc=0; running="$(wsb_running "$wsb")" || rrc=$?
   [ "$rrc" = 0 ] || unavailable "Sandbox の係（wsb list）が応えない。動いている Sandbox を確かめられないので立てない"
   [ -z "$running" ] || unavailable "別の Sandbox が動いている（待たない。録画・本人・手で呼んだ席と取り合わない）"
+  before_start="$running"
 
   sha="$(git -C "$REPO" rev-parse HEAD)" || unavailable "--repo の HEAD を読めない"
   zips="${ASHIATO_TSUKAU_PC_ZIPS:-$REPO/dist/tsukau-pc/$sha}"
@@ -458,7 +459,14 @@ up_pc() {
 </Configuration>"
   out="$(wsbx "$wsb" start --config "$cfg" 2>&1)" || unavailable "Sandbox を起こせない: $(tail -n 1 <<<"$out")"
   id="$(sed -n 's/.*[Ii][Dd]:[[:space:]]*\([[:alnum:]-]\{3,\}\).*/\1/p' <<<"$out" | tail -n 1)"
-  [ -n "$id" ] || id="$(wsb_running "$wsb" | head -n 1)"
+  if [ -z "$id" ]; then
+    rrc=0; running="$(wsb_running "$wsb")" || rrc=$?
+    [ "$rrc" = 0 ] || unavailable "起こした後の Sandbox の係（wsb list）が応えない。自分の id を読めないので触らない"
+    while IFS= read -r candidate; do
+      [ -z "$candidate" ] || grep -qxF "$candidate" <<<"$before_start" || new_ids+=("$candidate")
+    done <<<"$running"
+    [ "${#new_ids[@]}" = 1 ] && id="${new_ids[0]}"
+  fi
   [ -n "$id" ] || unavailable "起こした Sandbox の id を読めない: $(tr -d '\r' <<<"$out" | tail -n 1)"
   echo "$id" >"$STATE/sandbox-id"
 
@@ -1049,15 +1057,23 @@ case "$cmd" in
     [ -z "${FAKE_LIST_STATUS:-}" ] || { echo 'Status(StatusCode="Cancelled", Detail="")'; exit 0; }
     cat "$d/running" 2>/dev/null; exit 0 ;;
   start) echo start >>"$log"; printf '%s\n' "$2" >"$d/start.xml"; echo sb-1 >>"$d/running"
+    [ -z "${FAKE_RACE_ID:-}" ] || echo "$FAKE_RACE_ID" >>"$d/running"
+    [ -n "${FAKE_START_NO_ID:-}" ] && { echo "Windows Sandbox environment started successfully."; exit 0; }
     echo "Windows Sandbox environment started successfully. Id: sb-1"; exit 0 ;;
   connect) echo "connect $*" >>"$log"; exit 0 ;;
   stop) echo "stop $*" >>"$log"; [ -n "${FAKE_STOP_LEAVES:-}" ] || sed -i "/^$2\$/d" "$d/running"; exit 0 ;;
   exec)
     id=""; role=""; c=""
     while [ $# -gt 0 ]; do case "$1" in --id) id="$2"; shift 2 ;; -r) role="$2"; shift 2 ;; -c) c="$2"; shift 2 ;; *) shift ;; esac; done
-    rest="${c#*wrap.ps1 }"; set -- $rest; seq="$1"; script="$2"; shift 2
-    sname="${script##*\\}"
     share="${FAKE_SHARE:-$(sed -n 's/.*<HostFolder>\(.*\)<\/HostFolder><SandboxFolder>C:\\tsukau\\share<.*/\1/p' "$d/start.xml")}"
+    rest="${c#*wrap.ps1 }"; set -- $rest; seq="$1"; script="$2"; shift 2
+    args_file="${1:-}"
+    if [[ "$args_file" == in/args-*.txt ]]; then
+      mapfile -t args <"$share/$args_file"
+      args[0]="${args[0]#$'\xEF\xBB\xBF'}"
+      set -- "${args[@]}"
+    fi
+    sname="${script##*\\}"
     echo "exec id=$id role=$role script=$sname args=$*" >>"$log"
     out="$share/out/$seq.txt"; mkdir -p "$share/out"
     case "$sname" in
@@ -1194,6 +1210,11 @@ PY'
   chk "rc=0 のまま Status(…) を出す偽の wsb では、ready に UNAVAILABLE= があり、理由に「応えない」があり、wsb start は呼ばれない" \
     'grep "^UNAVAILABLE=" "$pb/pc13/ready" | grep -q "応えない" && ! grep -qx start "$(pclog pc13)" 2>/dev/null'
 
+  # Scenario: 起動結果に id が無く、起動の間に別の Sandbox が増えたら、自分のものを選べないので触らない
+  pc_up pc13b FAKE_START_NO_ID=1 FAKE_RACE_ID=sb-other
+  chk "起動後に増えた Sandbox が 2 つなら ready に UNAVAILABLE= があり、サーバのインストールも connect も呼ばれない" \
+    'grep "^UNAVAILABLE=" "$pb/pc13b/ready" | grep -q "id を読めない" && ! grep -q "install-server.ps1\|^connect" "$(pclog pc13b)"'
+
   # Scenario: 外向き Allow 規則を切れた印が無ければ、何も入れずに断る
   pc_up pc14 FAKE_BLOCK_NO_ALLOW=1
   chk "外向き Allow 規則を切れた印が無ければ、ready に UNAVAILABLE= があり、サーバのインストールも connect も呼ばれない" \
@@ -1246,6 +1267,16 @@ PY'
     bash "$HOOK_DIR/pc.sh" exec 'Write-Output hello' 2>&1)"
   chk "偽の wsb は exec --id sb-1 -r ExistingLogin で呼ばれ、pc.sh の標準出力は hello である" \
     'grep -q "exec id=sb-1 role=ExistingLogin script=" "$pb/ex.f/wsb.log" && [ "$exout" = hello ]'
+
+  # Scenario: Sandbox の中の台本の引数は、空白と PowerShell のメタ文字を含んでも共有ファイルでそのまま渡す
+  env -i PATH="$seat_path" FAKE_DIR="$pb/ex.f" FAKE_SHARE="$pb/ex.share" TSUKAU_TEST_WSB="$pb/wsb" TSUKAU_STATE="$pb/ex" \
+    bash "$HOOK_DIR/pc.sh" run System probe.ps1 'x=a b; $env:TEST' >/dev/null
+  chk "引数は wsb の command line でなく args ファイルにあり、空白とメタ文字が保たれる" \
+    'grep -q "in/args-" "$HOOK_DIR/pc.sh" && grep -q "ReadAllLines" "$HOOK_DIR/pc/wrap.ps1" && ! grep -q "wrap.ps1 \$n \$script \$\*" "$HOOK_DIR/pc.sh"'
+
+  # Scenario: Sandbox の台本が throw しても、throw 前の出力と wrap-error を同じ出力へ残す
+  chk "wrap.ps1 は出力を Tee-Object で逐次集め、catch で既存の出力へ wrap-error を足す" \
+    'grep -q "Tee-Object -Variable captured" "$HOOK_DIR/pc/wrap.ps1" && grep -q "\$captured += \"wrap-error:" "$HOOK_DIR/pc/wrap.ps1"'
 
   # Scenario: PC の案内は、口と網と触らないものを書く
   chk "案内に pc.sh exec・pc.sh shot・UI Automation と SendKeys・「GitHub だけ」・「私設網と手元の網とほかの外のサイトは塞いで」・C:\\ProgramData\\ashiato・.env・「触らない」がある" \

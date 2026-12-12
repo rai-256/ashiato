@@ -1389,9 +1389,9 @@ test_prep() {
   d="$T/prep3"
   run_part "$d" 'echo "画面: 試した（件数 1）"' ""
   check "席の段落が空行を挟んで足される" $'既存の段落\n\n画面: 試した（件数 1）' "$(cat "$d/dist/verify-t/manifest.md")"
-  # Scenario: 準備の席の部分の上限は、席の呼び出しの全体の上限と同じ
+  # Scenario: 準備の席の部分の上限は、席の呼び出しの全体の上限に片付けの余白を足す
   lim="$(grep -o 'TSUKAU_TEST_PREP_LIMIT_S:-[0-9]*' "$part" | head -1 | sed 's/.*:-//')"
-  check "既定の上限 = total_s" "$("$SELF" --print-limits | sed -n 's/^total_s=//p')" "$lim"
+  check "既定の上限 = total_s + 600 秒の片付け余白" "$(( $("$SELF" --print-limits | sed -n 's/^total_s=//p') + 600 ))" "$lim"
   # Scenario: 席の段落は、既存の段落の後に足すだけ
   n_before="$(grep -n 'cat > "\$out/manifest.md"' "$prep" | head -1 | cut -d: -f1)"
   check "挟んだ部分は manifest.md を書く行より後" "1" "$([[ -n "$n_before" && "$(grep -n '^# ---- 使ってみる席（CH21）' "$prep" | head -1 | cut -d: -f1)" -gt "$n_before" ]] && echo 1 || echo 0)"

@@ -150,8 +150,9 @@ Android: $android_note。接続先は \`~/.gradle/gradle.properties\` の \`ashi
 EOF
 
 # ---- 使ってみる席（CH21）
-# 席の呼び出しが落ちても・終わらなくても準備は続ける（上限は verify-batch.sh --print-limits の total_s と同じ）。manifest.md には足すだけ
-if seat_para="$(timeout -k 60 "${TSUKAU_TEST_PREP_LIMIT_S:-9360}" tools/tsukau/verify-batch.sh "$tag")" && [ -n "$seat_para" ]; then
+# 席の呼び出しが落ちても・終わらなくても準備は続ける。内側の total_s に、作業ツリー作成・初期化・題の伏せ・npm ci と
+# batch_cleanup のための余白を足す。外側の timeout が cleanup より先に KILL して残りを作らないようにする。
+if seat_para="$(timeout -k 60 "${TSUKAU_TEST_PREP_LIMIT_S:-9960}" tools/tsukau/verify-batch.sh "$tag")" && [ -n "$seat_para" ]; then
   :
 else
   seat_para="使ってみる席: 呼べなかった（\`tools/tsukau/verify-batch.sh\` が非 0 で終わったか、上限で打ち切った）"

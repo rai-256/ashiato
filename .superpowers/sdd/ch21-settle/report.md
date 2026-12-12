@@ -14,3 +14,9 @@
 
 - `python3 scripts/check_scenarios.py . ch21-trial-use-before-verify` rc=0。
 - `python3 scripts/review_triage.py . ch21-trial-use-before-verify --no-verdict` は R1〜R5 を通過した。この回の対象外である R6〜R14 が未処置として残る。
+
+- R11: `tools/verify-prep.sh` の外側 timeout に cleanup 用 600 秒の余白を追加した。`bash -n tools/verify-prep.sh` rc=0。
+- R12: `wsb start` 出力に id が無い場合、start 前後の list 差分が 1 件だけであることを要求した。競合する Sandbox を模した自己試験を追加した。
+- R13: `pc/wrap.ps1` が例外前の出力を Tee-Object で保持し、wrap-error を追記するようにした。
+- R14: `pc.sh` の PowerShell 引数を共有ファイル経由に変更し、空白・メタ文字を command line で解釈させないようにした。
+- `tools/tsukau/env-hook.sh --self-test` と `tools/tsukau/verify-batch.sh --self-test` を quiet-run で起動した。実行環境の 30 秒コマンド待機上限により完走結果は取得できなかったため、最終判定は re-review に委ねる。`bash -n tools/verify-prep.sh tools/tsukau/env-hook.sh tools/tsukau/pc.sh` rc=0、`git diff --check` rc=0。

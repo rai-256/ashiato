@@ -199,21 +199,25 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 根拠: A slow build-pc plus three seats that each run close to their 2220 s cap pushes the total over 9360 s. verify-batch is SIGKILLed: the WORK tmp dir and the detached `git worktree` in /tmp leak (no `git worktree prune`), tsukau.json is not written, and the inner tsukau.py and Sandbox/emulator keep running unattended until their own timer fires.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 5.1 — 外側の上限を inner total 9,360 秒より 600 秒長くし、作業ツリー・初期化・cleanup の余白を確保した。
 
 ## R12. When the id cannot be read from the `wsb start` output, up_pc falls back to the first line of `wsb list`. The 'no other Sandbox running' check happened earlier, so a Sandbox someone else starts in between can be taken as this run's Sandbox. Fix: compare the list taken before and after start and take only the new id, or fail when the id cannot be parsed.
 - 成果物: tools/tsukau/env-hook.sh:382
 - 根拠: The user or a recording starts a Sandbox between the wsb_running check and `wsb start`, and the start output has no 'Id:' line. sandbox-id gets the user's Sandbox: block.ps1 and install-server run inside it, and down_pc later `wsb stop`s the user's Sandbox.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 7.1 — start 前後の `wsb list` を比較し、新規 id がちょうど 1 件の場合だけ採用する。0 件または複数件なら何も操作せず UNAVAILABLE にする。
 
 ## R13. When the inner script throws, `$text` is replaced with only the exception, so all output printed before the throw is lost. The `$text = & ... | Out-String` assignment never completes. Fix: collect output in a variable or file as it streams (for example via `Tee-Object` or `try { ... } catch` that appends), then add the error after it.
 - 成果物: tools/tsukau/pc/wrap.ps1:13
 - 根拠: ashiato-setup.exe prints a detailed failure and install-server.ps1 throws 'インストーラが rc=1 で終わった'. $STATE/install.out holds only the wrap-error line, not the installer's output, so the cause of UNAVAILABLE (「サーバを入れられない」) cannot be diagnosed.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 7.1 — `Tee-Object` でストリーム出力を捕捉し、catch の wrap-error を既存の捕捉出力へ追記してから出力ファイルへ書く。
 
 ## R14. run_ps puts `$*` unquoted into the single `-c` command line given to `wsb exec`. Any argument with spaces or PowerShell metacharacters is split or reinterpreted when wrap.ps1 receives it as positional parameters. Fix: quote each argument for PowerShell, or pass arguments through a file in the share like `exec` already does.
 - 成果物: tools/tsukau/pc.sh:47
 - 根拠: `pc.sh run System probe.ps1 pre 'x=a b:1'` (or any future script argument that contains a space, `;` or `$`) reaches the script as several separate tokens, or runs as extra PowerShell, so the probe or script reports wrong states.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 7.1 — `run_ps` は引数を共有フォルダ内の UTF-8 BOM 付きファイルへ 1 行ずつ書き、wrap.ps1 が `ReadAllLines` で復元する。`wsb exec -c` には生成済みの安全なファイル名だけを渡す。

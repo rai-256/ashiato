@@ -33,11 +33,14 @@ next_seq() {
 
 # run <role> <共有のフォルダの下の台本> [引数...]: wsb exec で wrap.ps1 越しに走らせ、出力を標準出力へ。rc は台本の rc
 run_ps() {
-  local role="$1" script="$2" wsb n out rc=0; shift 2
+  local role="$1" script="$2" wsb n out args rc=0; shift 2
   wsb="$(wsb_bin)"; [ -n "$wsb" ] || die "wsb が無い"
-  n="$(next_seq)"; mkdir -p "$SHARE/out"
+  n="$(next_seq)"; mkdir -p "$SHARE/out" "$SHARE/in"
+  args="in/args-$n.txt"
+  # 引数は command line に埋めず共有ファイルで渡す。空白や PowerShell のメタ文字を再解釈させない。
+  { printf '\xEF\xBB\xBF'; printf '%s\n' "$@"; } >"$SHARE/$args"
   # Windows 側のフォルダで呼ぶ（WSL のフォルダから呼ぶと WindowsSandboxServer が応えなくなる。env-hook.sh の WIN_CWD）
-  (cd "${TSUKAU_TEST_WIN_CWD:-/mnt/c}" && exec "$wsb" exec --id "$ID" -r "$role" -c "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\\tsukau\\share\\pc\\wrap.ps1 $n $script $*") >/dev/null 2>&1 || rc=$?
+  (cd "${TSUKAU_TEST_WIN_CWD:-/mnt/c}" && exec "$wsb" exec --id "$ID" -r "$role" -c "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\\tsukau\\share\\pc\\wrap.ps1 $n $script $args") >/dev/null 2>&1 || rc=$?
   out="$SHARE/out/$n.txt"
   [ -f "$out" ] && sed -e '1s/^\xEF\xBB\xBF//' -e 's/\r$//' "$out"
   return "$rc"
