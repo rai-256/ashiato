@@ -154,6 +154,7 @@ fn dismiss_unreachable(
 ///
 /// `autostart_present` は自動起動のスクリプトがいまあるか。**無ければ何もしない** —— 本人がスクリプトを消して
 /// 自動起動を止めた後も、残ったタスクが毎時途切れを鳴らし続けないため（review/code.md R8。design D8（仮））。
+#[allow(clippy::too_many_arguments)]
 pub fn run_once(
     cfg: &Config,
     autostart_present: bool,

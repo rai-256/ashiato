@@ -104,7 +104,7 @@ pub fn judge(
     let record = match record {
         Ok(Some(record)) => record,
         Ok(None) => return Judged::Ready(None),
-        Err(_) => {
+        Err(()) => {
             return Judged::Ready(Some(BackupAlert {
                 kind: BackupAlertKind::Unreadable,
                 since: None,
@@ -164,6 +164,7 @@ pub fn judge(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
 
     fn at(value: &str) -> DateTime<Utc> {
@@ -177,15 +178,16 @@ mod tests {
     }
 
     fn record(last_success: Option<DateTime<Utc>>) -> StatusRecord {
-        let mut record = StatusRecord::default();
-        record.last_success = last_success.map(|at| super::super::run::LastSuccess {
-            name: "set".into(),
-            seq: 1,
-            kind: super::super::plan::SetKind::Full,
-            at,
-            place: super::super::plan::DEFAULT_MARK.into(),
-        });
-        record
+        StatusRecord {
+            last_success: last_success.map(|at| super::super::run::LastSuccess {
+                name: "set".into(),
+                seq: 1,
+                kind: super::super::plan::SetKind::Full,
+                at,
+                place: super::super::plan::DEFAULT_MARK.into(),
+            }),
+            ..StatusRecord::default()
+        }
     }
 
     fn ready(

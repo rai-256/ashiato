@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
 
     fn item(id: i64, kind: &str, last_success_at: Option<&str>) -> ServerAlert {

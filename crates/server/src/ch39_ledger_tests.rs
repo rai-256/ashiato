@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used)]
+
 use chrono::{DateTime, Utc};
 use std::collections::BTreeSet;
 use std::fs::File;

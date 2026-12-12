@@ -4389,7 +4389,7 @@ pub async fn server_alerts_get(
         match &record {
             Ok(Some(record)) => Ok(Some(record)),
             Ok(None) => Ok(None),
-            Err(_) => Err(()),
+            Err(()) => Err(()),
         },
         manifests,
         progress.as_ref(),

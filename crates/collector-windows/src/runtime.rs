@@ -4186,10 +4186,9 @@ mod tests {
             self.shown
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if self.fail {
-                anyhow::bail!("toast unavailable")
-            } else {
-                Ok(())
+                anyhow::bail!("toast unavailable");
             }
+            Ok(())
         }
         fn dismiss_backup(&self) -> anyhow::Result<()> {
             Ok(())
@@ -4328,7 +4327,10 @@ mod tests {
         rt.tick_at(&mut src, t(1), t(1));
         assert!(rt.pending().0 > 0, "確認待ちにする未送信の記録が無い");
         rt.reload_config(&cfg).unwrap();
-        assert!(!rt.destination_enabled, "未送信を残した確認待ちで門が開いている");
+        assert!(
+            !rt.destination_enabled,
+            "未送信を残した確認待ちで門が開いている"
+        );
         query.0.lock().unwrap().clear();
         rt.poll_server_alerts();
         run(&mut rt, &mut src, 2, 3_600, 10);
