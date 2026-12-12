@@ -458,10 +458,13 @@ impl Schedule {
                     tokio::task::spawn_blocking(move || config.destination(true).place)
                         .await
                         .is_ok_and(|place| place == Place::Default);
-                if settled_today {
-                    Some(Wait::DoneToday)
+                // 試し書きで選んだ置き場が書けると分かったら、既定の置き場に
+                // 今日の組があっても選んだ置き場への回を止めない。書けないまま
+                // 既定だけに取るときだけ、起動直後の判定待ちを解ける。
+                if writable_default {
+                    settled_today.then_some(Wait::DoneToday)
                 } else {
-                    writable_default.then_some(Wait::RetryLater)
+                    None
                 }
             }
             Place::Chosen => None,

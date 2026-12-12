@@ -261,13 +261,16 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - 成果物: crates/server/src/backup/mod.rs
 - 根拠: crates/server/src/backup/mod.rs:457（re-review 3 の New Breakage。Important）
 - kind: technical
+- 処置: fixed 1.2 —— 選んだ置き場の試し書きが通った（`writable_default == false`）なら、既定の置き場に当日の組があっても `None` を返して選んだ置き場への回を続ける。書けないまま既定だけに取るときだけ `DoneToday` で起動の待ちを解く。`st30_place_unwritable_chosen_place_does_not_read_the_sets_again` と Task 1.2 の検証を通した
 
 ## R23. 最新の名前の組を 1 つ選んでから印を確かめるため、その目録が壊れている・読めない・印が違うと、現在の印で読める古い組があっても None になる（以前は飛ばして次の組を使った）。新しい名前から順に見て、印が合う最初の組を採る。
 - 成果物: crates/server/src/backup/status.rs
 - 根拠: crates/server/src/backup/status.rs:171（re-review 3 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed 4.1 —— 組名の新しい順に目録を読み、読めないもの・現在の印と違うものを飛ばして、最初に読める現在の印の組の時刻を返す。新しい別の印の組と古い現在の印の組を同居させる `ch39_api_recovered_record_uses_endpoint` を足し、古い組の時刻を使うことを固定した
 
 ## R24. R18 で足した 2 本の // Scenario: の印（ch39_ledger_tests.rs:90 も）が spec に無い名前を指し、check_scenarios.py が warn を出す。spec.md:260 の Scenario 名にする。
 - 成果物: crates/server/src/ch39_api_tests.rs
 - 根拠: crates/server/src/ch39_api_tests.rs:379（re-review 3 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed 3.1 —— API と台帳の 2 本の `Scenario:` 印を spec の「状態を読めない 1 件は、その種類になったと判定した時刻を数え始めに持つ」へ一字一句合わせた。`check_scenarios.py . ch39-notify-server-anomalies` は CH39 の印について警告なく PASS

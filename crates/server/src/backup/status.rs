@@ -166,17 +166,20 @@ pub(crate) fn read_record_for_alert(config: &BackupConfig) -> Result<Option<Stat
 /// 判定に使う、現在の印を持つ組の目録の最新時刻。
 pub(crate) fn manifest_times_for_alert(config: &BackupConfig) -> ManifestTimes {
     let newest = |place: PlaceAt| {
-        // 組名は UTC 時刻順なので、目録を全件解かず最新の 1 件だけを見る。
-        // 印が違えば、現在の印で取れた組はまだ無い。
-        let (name, dir) = set_folders(&place.dir)
+        // 組名は UTC 時刻順なので、新しい方から読む。壊れた目録や別の印の
+        // 組は飛ばし、現在の印で読める最初の組だけを採る。
+        let mut folders: Vec<_> = set_folders(&place.dir)
             .ok()?
             .into_iter()
             .filter_map(|(dir, _)| {
                 let name = SetName::parse(dir.file_name()?.to_str()?)?;
                 Some((name, dir))
             })
-            .max_by(|(left, _), (right, _)| left.as_str().cmp(right.as_str()))?;
-        (place_of(&dir)? == place.mark).then(|| name.taken_at())
+            .collect();
+        folders.sort_unstable_by(|(left, _), (right, _)| right.as_str().cmp(left.as_str()));
+        folders
+            .into_iter()
+            .find_map(|(name, dir)| (place_of(&dir)? == place.mark).then(|| name.taken_at()))
     };
     ManifestTimes {
         default: newest(config.default_place()),

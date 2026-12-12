@@ -87,7 +87,7 @@ async fn ch39_ledger_opened_once_for_repeated_judgement() {
 }
 
 #[tokio::test]
-// Scenario: 状態を読めない異常は、後の判定で数え始めを現在時刻に替えない
+// Scenario: 状態を読めない 1 件は、その種類になったと判定した時刻を数え始めに持つ
 async fn ch39_ledger_unreadable_keeps_first_judgement_time() {
     let pool = testdb::pool().await;
     let user = uuid::Uuid::new_v4();

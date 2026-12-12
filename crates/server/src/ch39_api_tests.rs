@@ -376,7 +376,7 @@ async fn ch39_api_unreadable_has_public_judgement_time() {
 }
 
 #[tokio::test]
-// Scenario: 設定を読めない異常は、最初に判定した時刻を後の問い合わせでも返す
+// Scenario: 状態を読めない 1 件は、その種類になったと判定した時刻を数え始めに持つ
 async fn ch39_api_unconfigured_keeps_public_judgement_time() {
     let (app, _root) = configured_app(Duration::hours(60)).await;
     let booted_at = "2026-12-11T00:55:00Z".parse().unwrap();
@@ -416,6 +416,21 @@ async fn ch39_api_recovered_record_uses_endpoint() {
             "kind":"full", "seq":1, "depends_on":null,
             "taken_at":"2026-12-08T15:00:00Z", "db_manifest_sha256":"ignored",
             "place":"default",
+            "media":{"files":[],"added":[],"removed":[]},
+            "archive_copy":{"files":[],"added":[],"removed":[]},
+            "skipped_links":0
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let newer_manifest_dir = root.path().join("sets/20261209T150000Z-full");
+    std::fs::create_dir_all(&newer_manifest_dir).unwrap();
+    std::fs::write(
+        newer_manifest_dir.join("manifest.json"),
+        serde_json::json!({
+            "kind":"full", "seq":2, "depends_on":null,
+            "taken_at":"2026-12-09T15:00:00Z", "db_manifest_sha256":"ignored",
+            "place":"another-place",
             "media":{"files":[],"added":[],"removed":[]},
             "archive_copy":{"files":[],"added":[],"removed":[]},
             "skipped_links":0
