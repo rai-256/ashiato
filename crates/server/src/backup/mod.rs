@@ -540,3 +540,49 @@ impl Schedule {
 pub(crate) fn settles_boot(wait: Wait) -> bool {
     matches!(wait, Wait::DoneToday | Wait::NotYetDue)
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[tokio::test]
+    async fn ch39_progress_chosen_unwritable_with_today_taken_returns_done_today() {
+        let site = crate::st30_tests::run::Site::new().await;
+        let _taken = site.taken(plan::SetKind::Full).await;
+        let chosen = site.choose("chosen", "chosen");
+        fs::set_permissions(&chosen, fs::Permissions::from_mode(0o500)).unwrap();
+        assert!(
+            fs::write(chosen.join("denied"), b"").is_err(),
+            "権限で書きを断れない利用者（root）で走っている"
+        );
+
+        let now = (site.clock())();
+        let schedule = Schedule {
+            pool: site.pool.clone(),
+            config: site.config(),
+            lock: MaintenanceLock::default(),
+            clock: site.clock(),
+            // 選んだ置き場に今日の組が無いことだけで、通常の判定は取りにいく。
+            booted_at: now - chrono::TimeDelta::hours(3),
+            progress: Arc::new(Mutex::new(BackupProgress::new(now))),
+        };
+        let mut failures = Failures {
+            default: Vec::new(),
+            chosen: Vec::new(),
+        };
+        let mut seen = Seen {
+            done: Some((now, Place::Default)),
+            unwritable: true,
+            ..Seen::default()
+        };
+
+        assert_eq!(
+            schedule.nothing_to_do(&mut failures, &mut seen).await,
+            Some(Wait::DoneToday)
+        );
+        assert_eq!(seen.write_tested, Some(now));
+        fs::set_permissions(&chosen, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+}
