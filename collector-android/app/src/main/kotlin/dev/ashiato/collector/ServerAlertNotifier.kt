@@ -48,7 +48,8 @@ class ServerAlertNotifier(private val context: Context, private val log: (String
 
     companion object {
         const val CHANNEL = "backup"
-        const val NOTIFICATION_ID = 16
+        /** SpaceNotifier.NEAR_NOTIFICATION_ID (16) と重ならない専用の番号。 */
+        const val NOTIFICATION_ID = 18
         const val TITLE_STALE = "バックアップが取れていません"
         const val TITLE_CHOSEN_UNAVAILABLE = "選んだ置き場にバックアップが届いていません"
         const val TITLE_UNREADABLE = "バックアップの状態を読めません"

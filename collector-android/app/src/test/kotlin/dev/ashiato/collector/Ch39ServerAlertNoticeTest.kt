@@ -13,6 +13,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import java.io.File
 import java.time.Instant
 
 @RunWith(RobolectricTestRunner::class)
@@ -66,7 +67,12 @@ class Ch39ServerAlertNoticeTest {
         assertFalse((ServerAlertNotice.decide(notice.load(), ready(alert(1, "backup_stale")), null).action as ServerAlertNoticeAction.Show).sound)
     }
     @Test fun `端末ごとに鳴らす`() { // Scenario: 同じサーバの異常でも端末ごとに 1 回鳴る
-        assertTrue((ServerAlertNotice.decide(ServerAlertNoticeState(), ready(alert(1, "backup_stale")), null).action as ServerAlertNoticeAction.Show).sound)
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val first = ServerAlertNotice(app.getSharedPreferences("ch39-device-a", Context.MODE_PRIVATE))
+        val second = ServerAlertNotice(app.getSharedPreferences("ch39-device-b", Context.MODE_PRIVATE))
+        val result = ready(alert(1, "backup_stale"))
+        assertTrue((ServerAlertNotice.decide(first.load(), result, null).action as ServerAlertNoticeAction.Show).sound)
+        assertTrue((ServerAlertNotice.decide(second.load(), result, null).action as ServerAlertNoticeAction.Show).sound)
     }
     @Test fun `一度も取れていない文面`() { // Scenario: 一度も取れていなければ文面にそう出る
         assertTrue(ServerAlertNotifier.body(alert(1, "backup_stale")).contains("まだ一度も取れていません"))
@@ -106,14 +112,52 @@ class Ch39ServerAlertNoticeTest {
         ServerAlertNotifier(app).show(listOf(alert(1, "backup_stale")), true)
         assertEquals("バックアップ", app.getSystemService(NotificationManager::class.java).getNotificationChannel(ServerAlertNotifier.CHANNEL).name.toString())
     }
+    @Test fun `通知IDは空きの通知と重ならない`() {
+        org.junit.Assert.assertNotEquals(SpaceNotifier.NEAR_NOTIFICATION_ID, ServerAlertNotifier.NOTIFICATION_ID)
+    }
     @Test fun `前の版の404は保持`() { // Scenario: 前の版のサーバで一覧が読めなくても通知は変わらない
         val state = ServerAlertNoticeState(mapOf(1L to ServerAlertKind.STALE), true)
-        assertEquals(ServerAlertNoticeAction.Nothing, ServerAlertNotice.decide(state, ServerAlertResult.Unreachable, null).action)
+        val app = ApplicationProvider.getApplicationContext<Context>()
+        val notice = ServerAlertNotice(app.getSharedPreferences("ch39-404", Context.MODE_PRIVATE))
+        notice.save(state)
+        ServerAlertPoller(
+            query = ServerAlertQuery { Outcome.Responded(404, fixture("ch39-stale.json")) },
+            notice = notice,
+            notifier = ServerAlertNotifier(app),
+            deviceId = { "device" },
+            storageLevel = { null },
+            executor = DirectExecutorService(),
+        ).poll()
+        assertEquals(state, notice.load())
     }
     @Test fun `出せない間は覚えを進めない`() { // Scenario: 出せなかったサーバの異常の通知は次の契機で音つきで出る
-        val app = ApplicationProvider.getApplicationContext<Context>()
+        val app = ApplicationProvider.getApplicationContext<Application>()
         val notice = ServerAlertNotice(app.getSharedPreferences("ch39-failed", Context.MODE_PRIVATE))
-        assertTrue((ServerAlertNotice.decide(notice.load(), ready(alert(1, "backup_stale")), null).action as ServerAlertNoticeAction.Show).sound)
+        val poller = ServerAlertPoller(
+            query = ServerAlertQuery { Outcome.Responded(200, fixture("ch39-stale-never.json")) },
+            notice = notice,
+            notifier = ServerAlertNotifier(app),
+            deviceId = { "device" },
+            storageLevel = { null },
+            executor = DirectExecutorService(),
+        )
+        shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        poller.poll()
+        assertEquals(ServerAlertNoticeState(), notice.load())
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        poller.poll()
+        val posted = shadowOf(app.getSystemService(NotificationManager::class.java))
+            .getNotification(ServerAlertNotifier.NOTIFICATION_ID)
+        assertTrue(posted != null)
+        assertFalse(posted!!.groupAlertBehavior == android.app.Notification.GROUP_ALERT_SUMMARY)
+    }
+
+    private fun fixture(name: String): String {
+        val cwd = File(System.getProperty("user.dir"))
+        return generateSequence(cwd) { it.parentFile }
+            .map { File(it, "crates/server/tests/fixtures/server-alerts/$name") }
+            .firstOrNull(File::isFile)?.readText()
+            ?: error("材料が見つからない: $name user.dir=$cwd")
     }
 
     private fun ready(vararg alerts: ServerAlert) = ServerAlertResult.Ready(alerts.toList())
