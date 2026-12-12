@@ -51,6 +51,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - 判定: ADDRESSED（re-review 5 @a0b02f4014d25bcdca68e78fc9b540e695118170）
 - 判定: ADDRESSED（re-review 6 @bb9771d839df22eb2558d880ffb7a60c82916f1a）
 - 判定: ADDRESSED（re-review 7 @625f0497c5911a827edc4108c9d933fd4a536cfc）
+- 判定: ADDRESSED（re-review 8 @32e4b54cebe50806f7b301e64939e496b8ce5d53）
 
 ## R2. 状態の記録 `status.json` が無いと、置き場の最後の組が何十日前でも「取れていない」を知らせない
 - 成果物: `crates/server/src/backup/alert.rs:106` / `crates/server/src/backup/status.rs:161` / design D5（`design.md:108`「ファイルが無いのは『まだ取りにいっていない』」）
@@ -249,6 +250,7 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - 判定: ADDRESSED（re-review 4 @ae501d3edfd326b399444d1869290a99039ed130）
 - 判定: ADDRESSED（re-review 5 @a0b02f4014d25bcdca68e78fc9b540e695118170）
 - 判定: ADDRESSED（re-review 6 @bb9771d839df22eb2558d880ffb7a60c82916f1a）
+- 判定: ADDRESSED（re-review 8 @32e4b54cebe50806f7b301e64939e496b8ce5d53）
 
 ## R20. `App.backup_state` の `#[allow(dead_code)]` が古い（Minor）
 - 成果物: `crates/server/src/lib.rs:699`
@@ -278,6 +280,7 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - 判定: ADDRESSED（re-review 4 @ae501d3edfd326b399444d1869290a99039ed130）
 - 判定: ADDRESSED（re-review 5 @a0b02f4014d25bcdca68e78fc9b540e695118170）
 - 判定: ADDRESSED（re-review 6 @bb9771d839df22eb2558d880ffb7a60c82916f1a）
+- 判定: ADDRESSED（re-review 8 @32e4b54cebe50806f7b301e64939e496b8ce5d53）
 
 ## R23. 最新の名前の組を 1 つ選んでから印を確かめるため、その目録が壊れている・読めない・印が違うと、現在の印で読める古い組があっても None になる（以前は飛ばして次の組を使った）。新しい名前から順に見て、印が合う最初の組を採る。
 - 成果物: crates/server/src/backup/status.rs
@@ -305,6 +308,7 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - 処置: fixed 1.2 —— `writable_default` が真でも、既定の置き場に当日の組が無いときは `Some(Wait::RetryLater)` を返すように戻した。当日の組があるときだけ `DoneToday` を返すため、選んだ置き場が書けない間は 1 時間後まで回と目録の再読を抑止しつつ、R22 の「書けるようになった選んだ置き場では回を続ける」を保つ。`st30_place_unwritable_with_the_default_limit_does_not_read_the_sets_again` は rc=0（1 passed）。
 - 判定: ADDRESSED（re-review 5 @a0b02f4014d25bcdca68e78fc9b540e695118170）
 - 判定: ADDRESSED（re-review 6 @bb9771d839df22eb2558d880ffb7a60c82916f1a）
+- 判定: ADDRESSED（re-review 8 @32e4b54cebe50806f7b301e64939e496b8ce5d53）
 
 ## final review（60b1818..585dc36）
 
@@ -318,6 +322,7 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - 処置: fixed 1.2 —— 前の見張り全体の試験は `settled_today` の腕まで到達していなかったため、置き換えた。`backup::tests::ch39_progress_chosen_unwritable_with_today_taken_returns_done_today` は `seen.unwritable = true` と既定の置き場の当日の組を直接そろえ、選んだ置き場を実際に書込み不能にして `Schedule::nothing_to_do` を呼ぶ。戻り値が `Some(Wait::DoneToday)` で、試し書きの時刻が記録されることを assert する。腕の `DoneToday` を `RetryLater` に変えるとこの試験は落ちる。
 - 判定: NOT ADDRESSED（re-review 6 @bb9771d839df22eb2558d880ffb7a60c82916f1a）: 新しい試験（ch39_backup_tests.rs:243-276）は settled_today の腕を通らない。2 回目の見直しは seen.unwritable が偽で mod.rs:475 に落ち、:328-330 の本筋が待ちを解いた直後に task が止まる。/tmp の写しで mod.rs:467 を RetryLater に変えても 1 passed だった
 - 判定: NOT ADDRESSED（re-review 7 @625f0497c5911a827edc4108c9d933fd4a536cfc）: /tmp の写しで settled_today の腕の DoneToday を RetryLater に変えても ch39_progress_watch_settles_when_chosen_is_unwritable_and_today_is_taken は 1 passed、腕の手前の eprintln も出ない。錠を持つ間は plan.rs:317 が Rewriting を返して nothing_to_do が早く戻り、seen.unwritable が偽のまま。錠を離した後は Place::Chosen => None から本筋の DoneToday が待ちを解く。直し方の案: seen.unwritable=true と当日の done を置いて nothing_to_do を直接呼び Some(DoneToday) を assert する（backup の子モジュールの試験）
+- 判定: ADDRESSED（re-review 8 @32e4b54cebe50806f7b301e64939e496b8ce5d53）
 
 ## R27. `writable_default` の名前が意味と逆に読める（Minor）
 - 成果物: `crates/server/src/backup/mod.rs:456`
@@ -326,6 +331,7 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - 提案: `chosen_still_unwritable` などへ改名し、腕の上に 4 通りの組み合わせ（戻り値と起動の待ち）をコメントで残す
 - 処置: fixed 1.2 —— `writable_default` を `chosen_still_unwritable` に改め、選んだ置き場の書ける／書けないと当日の組の有無の 4 通りについて、戻り値と起動の待ちの扱いをコメントに記録した。
 - 判定: ADDRESSED（re-review 6 @bb9771d839df22eb2558d880ffb7a60c82916f1a）
+- 判定: ADDRESSED（re-review 8 @32e4b54cebe50806f7b301e64939e496b8ce5d53）
 
 ## R28. `/server-alerts` の `last_success_at` が目録の `taken_at` ではなく組名の時刻（秒で切り捨て）になった。壊れた最新の目録を飛ばす経路は試験が無い（Minor）
 - 成果物: `crates/server/src/backup/status.rs:186`（`manifest_times_for_alert`） / `crates/server/src/ch39_api_tests.rs`
