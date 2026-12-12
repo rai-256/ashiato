@@ -27,13 +27,13 @@ Windows の実行時テスト（`tests/runtime_windows.rs`）は Windows でし�
 
 `crates/server/src/backup/run.rs`（`StatusRecord` の `first_attempt`・`failing_since`、`chosen_first_attempt`、`run_to` の書き込み）・`backup/mod.rs`（`BackupProgress` を書く）・`lib.rs`（`App` にバックアップの様子 `Off` / `Unconfigured` / `Running(BackupProgress)` を持たせる。`backup::start` の戻り値を広げる）。試験は `crates/server/src/ch39_backup_tests.rs`（新規）。design D3（仮）・D4（仮）・D5（仮）。
 
-- [ ] 1.1 `StatusRecord` に `first_attempt`・`failing_since`・`chosen_first_attempt` を足し（`#[serde(default)]`。D3 の表）、回の結果を記録に写す純粋な関数（`note_attempt(&mut StatusRecord, started, result_at, ok)` の形）を `run_to` から呼ぶ。前の版の `status.json`（3 つの欄の無い JSON）を読めることと、選ぶ置き場が変わると `chosen_first_attempt` が書き直ることも試験する。
+- [x] 1.1 `StatusRecord` に `first_attempt`・`failing_since`・`chosen_first_attempt` を足し（`#[serde(default)]`。D3 の表）、回の結果を記録に写す純粋な関数（`note_attempt(&mut StatusRecord, started, result_at, ok)` の形）を `run_to` から呼ぶ。前の版の `status.json`（3 つの欄の無い JSON）を読めることと、選ぶ置き場が変わると `chosen_first_attempt` が書き直ることも試験する。
   Scenario: `最初に取りにいった時刻は後の回で書き換わらない` / `取れた回で、最後に取れた後の最初の失敗の時刻は消える`。
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch39_record_ && test "$(cargo test -p ashiato-server ch39_record_ -- --list 2>/dev/null | grep -c ": test$")" -ge 4'` rc=0（`-- --list` で 4 本以上）
-- [ ] 1.2 `BackupProgress`（`booted_at`・`boot_settled`・`running_since`）を予定の仕事が書くようにする（D4 の表）。`backup::start` は `Off` / `Unconfigured` / `Running` を返し、`App` が持つ。ST30 の試験の土台（`st30_tests.rs` の `crate::backup::watch` を差し込んだ時計で回す形）で、起動の後の取り直しが取れた・失敗した・更新の途中の印で始まらない・取る時刻の前（日本時間 1:00）に起きた（最初の見直しで待たなくなる）・今日の組がある日に起き直した（`BOOT_WAIT` の後の見直しで待たなくなる。`nothing_to_do` の分岐を通る）、の 5 つで様子が D4 のとおりになることと、組を取っている間だけ `running_since` があることを見る。
+- [x] 1.2 `BackupProgress`（`booted_at`・`boot_settled`・`running_since`）を予定の仕事が書くようにする（D4 の表）。`backup::start` は `Off` / `Unconfigured` / `Running` を返し、`App` が持つ。ST30 の試験の土台（`st30_tests.rs` の `crate::backup::watch` を差し込んだ時計で回す形）で、起動の後の取り直しが取れた・失敗した・更新の途中の印で始まらない・取る時刻の前（日本時間 1:00）に起きた（最初の見直しで待たなくなる）・今日の組がある日に起き直した（`BOOT_WAIT` の後の見直しで待たなくなる。`nothing_to_do` の分岐を通る）、の 5 つで様子が D4 のとおりになることと、組を取っている間だけ `running_since` があることを見る。
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch39_progress_ && test "$(cargo test -p ashiato-server ch39_progress_ -- --list 2>/dev/null | grep -c ": test$")" -ge 6'` rc=0（`-- --list` で 6 本以上）
   絞った検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch39_progress_'` rc=0
-- [ ] 1.3 ST30 の振る舞いと、同じ設定を使う CH30 の空きの見張り（`GET /media/storage`）が変わらない。
+- [x] 1.3 ST30 の振る舞いと、同じ設定を使う CH30 の空きの見張り（`GET /media/storage`）が変わらない。
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st30_ && test "$(cargo test -p ashiato-server st30_ -- --list 2>/dev/null | grep -c ": test$")" -ge 250'` rc=0（`-- --list` で 250 本以上） / `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch30_ && test "$(cargo test -p ashiato-server ch30_ -- --list 2>/dev/null | grep -c ": test$")" -ge 77'` rc=0（`-- --list` で 77 本以上）
 
 ## Task 2: バックアップの異常の判定（サーバ。純粋な関数）
