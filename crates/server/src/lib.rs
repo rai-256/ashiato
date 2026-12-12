@@ -84,6 +84,8 @@ mod ch38_place_periods_tests;
 #[cfg(test)]
 mod ch38_stay_places_tests;
 #[cfg(test)]
+mod ch39_backup_tests;
+#[cfg(test)]
 mod clock_tests;
 pub mod collector_scope;
 #[cfg(test)]
@@ -688,6 +690,8 @@ pub struct App {
     storage_watch: Option<storage_watch::WatchConfig>,
     /// 状態の口が読むバックアップの置き場の設定（ST30 / design D28（仮））。設定を読めなければ `None`。
     backup: Option<backup::run::BackupConfig>,
+    /// 予定の仕事が書くバックアップの様子（CH39 D4（仮））。
+    backup_state: backup::BackupState,
     /// 受け口が受け付けた件数の箱（1 時間ごとのログ。CH35 / design D10（仮））。
     tally: ingest_tally::IngestTally,
     /// S-01 が受け付ける契約の版（ST50 / design D4）。本番は定数のまま。設定や環境変数では変えられない。
@@ -748,6 +752,7 @@ impl App {
             media: media::MediaConfig::none(),
             storage_watch: None,
             backup: None,
+            backup_state: backup::BackupState::Off,
             tally: ingest_tally::IngestTally::default(),
             contract_version: contract_version::CONTRACT_VERSION,
             satellite_versions: satellite_api::ApiVersions::embedded(),
@@ -808,6 +813,14 @@ impl App {
     /// 状態の口が読むバックアップの設定を差し替えた複製（起動の環境変数と試験）。
     pub fn with_backup(self, backup: Option<backup::run::BackupConfig>) -> Self {
         Self { backup, ..self }
+    }
+
+    /// 予定の仕事の状態を差し替える（起動処理と試験）。
+    pub fn with_backup_state(self, backup_state: backup::BackupState) -> Self {
+        Self {
+            backup_state,
+            ..self
+        }
     }
 
     /// 途切れを判定しない間を差し替えた複製。**起動の環境変数 `OUTAGE_WARMUP_SEC` だけが使う**。
@@ -5247,13 +5260,13 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
     let settings = std::env::vars_os()
         .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
         .collect();
-    drop(backup::start(
+    let backup_started = backup::start(
         state.pool.clone(),
         server_channel,
         &settings,
         maintenance,
         std::sync::Arc::new(chrono::Utc::now),
-    ));
+    );
     // 状態の口は切っていても読める。設定を読めないことは `backup::start` がログに残す
     let backup_config = backup::run::BackupConfig::from_values(server_channel, &settings);
     // 原本とバックアップの置き場のドライブの空きを、起動時と 1 日 1 回測って残す（CH30 D7（仮））
@@ -5265,7 +5278,10 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
             std::sync::Arc::new(chrono::Utc::now),
         ));
     }
-    let state = state.with_backup(backup_config).with_storage_watch(watch);
+    let state = state
+        .with_backup_state(backup_started.into_state())
+        .with_backup(backup_config)
+        .with_storage_watch(watch);
     // 1 時間ごとの受け付けた件数の行（要求が無い時間も書く。CH35 D10（仮））。`run` が終わると止まる
     let _tally_job = ingest_tally::spawn_hourly(state.tally.clone());
     let mut app = router(state);

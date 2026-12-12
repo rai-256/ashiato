@@ -12,6 +12,7 @@ pub mod run;
 pub mod status;
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 use ashiato_build_stamp::Channel;
 use chrono::{DateTime, Utc};
@@ -23,6 +24,78 @@ use plan::{
 };
 use run::{read_status, run_to, sets_in, BackupConfig, CompletedSet};
 
+/// 起動後のバックアップ予定の仕事が口へ渡す、メモリだけの様子。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupProgress {
+    pub booted_at: DateTime<Utc>,
+    pub boot_settled: bool,
+    pub running_since: Option<DateTime<Utc>>,
+}
+
+impl BackupProgress {
+    pub fn new(booted_at: DateTime<Utc>) -> Self {
+        Self {
+            booted_at,
+            boot_settled: false,
+            running_since: None,
+        }
+    }
+
+    pub fn settle(&mut self) {
+        self.boot_settled = true;
+    }
+
+    pub fn begin_run(&mut self, at: DateTime<Utc>) {
+        self.running_since = Some(at);
+    }
+
+    pub fn finish_run(&mut self) {
+        self.running_since = None;
+        self.boot_settled = true;
+    }
+
+    pub fn pending(&self, now: DateTime<Utc>) -> bool {
+        (!self.boot_settled && now >= self.booted_at && now - self.booted_at < BOOT_SETTLE_LIMIT)
+            || self
+                .running_since
+                .is_some_and(|started| now >= started && now - started <= RUNNING_LIMIT)
+    }
+}
+
+pub type SharedProgress = Arc<Mutex<BackupProgress>>;
+
+/// バックアップ予定の仕事の設定状態。
+#[derive(Debug, Clone)]
+pub enum BackupState {
+    Off,
+    Unconfigured { booted_at: DateTime<Utc> },
+    Running(SharedProgress),
+}
+
+pub const BOOT_SETTLE_LIMIT: chrono::TimeDelta = chrono::TimeDelta::hours(2);
+pub const RUNNING_LIMIT: chrono::TimeDelta = chrono::TimeDelta::hours(24);
+
+/// `start` の結果。従来の呼び出し側が持っていた task の停止口も残す。
+#[derive(Debug)]
+pub struct Started {
+    pub state: BackupState,
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Started {
+    pub fn is_none(&self) -> bool {
+        matches!(self.state, BackupState::Off)
+    }
+
+    pub fn expect(mut self, message: &str) -> tokio::task::JoinHandle<()> {
+        self.task.take().expect(message)
+    }
+
+    pub fn into_state(self) -> BackupState {
+        self.state
+    }
+}
+
 /// 設定（`values`）を読んで予定の仕事を起こす。`ASHIATO_BACKUP=off`（使い捨ての DB を使う開発と確認）と、
 /// 設定を読めないときは起こさない。バックアップの設定の誤りで記録の受け取りは止めない。
 pub fn start(
@@ -31,20 +104,34 @@ pub fn start(
     values: &BTreeMap<String, String>,
     lock: MaintenanceLock,
     clock: Clock,
-) -> Option<tokio::task::JoinHandle<()>> {
+) -> Started {
     if values.get("ASHIATO_BACKUP").is_some_and(|v| v == "off") {
         tracing::info!(kind = "backup_disabled", "バックアップを起こさない");
-        return None;
+        return Started {
+            state: BackupState::Off,
+            task: None,
+        };
     }
     match BackupConfig::from_values(channel, values) {
-        Ok(config) => Some(spawn(pool, config, lock, clock)),
+        Ok(config) => {
+            let booted_at = clock();
+            let progress = Arc::new(Mutex::new(BackupProgress::new(booted_at)));
+            let task = spawn_with_progress(pool, config, lock, clock, progress.clone());
+            Started {
+                state: BackupState::Running(progress),
+                task: Some(task),
+            }
+        }
         Err(_) => {
             // 誤りの本文は接続先を含み得るので出さない
             tracing::error!(
                 kind = "backup_config",
                 "バックアップの設定を読めないので起こさない"
             );
-            None
+            Started {
+                state: BackupState::Unconfigured { booted_at: clock() },
+                task: None,
+            }
         }
     }
 }
@@ -56,7 +143,25 @@ pub fn spawn(
     lock: MaintenanceLock,
     clock: Clock,
 ) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(watch(pool, config, lock, clock, || {}))
+    let progress = Arc::new(Mutex::new(BackupProgress::new(clock())));
+    spawn_with_progress(pool, config, lock, clock, progress)
+}
+
+fn spawn_with_progress(
+    pool: PgPool,
+    config: BackupConfig,
+    lock: MaintenanceLock,
+    clock: Clock,
+    progress: SharedProgress,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(watch_with_progress(
+        pool,
+        config,
+        lock,
+        clock,
+        || {},
+        progress,
+    ))
 }
 
 /// 見直しの繰り返し。`reviewed` は見直し 1 回（取った回は取り終え）の後に呼ぶ。
@@ -65,7 +170,19 @@ pub(crate) async fn watch(
     config: BackupConfig,
     lock: MaintenanceLock,
     clock: Clock,
+    reviewed: impl FnMut() + Send,
+) {
+    let progress = Arc::new(Mutex::new(BackupProgress::new(clock())));
+    watch_with_progress(pool, config, lock, clock, reviewed, progress).await;
+}
+
+async fn watch_with_progress(
+    pool: PgPool,
+    config: BackupConfig,
+    lock: MaintenanceLock,
+    clock: Clock,
     mut reviewed: impl FnMut() + Send,
+    progress: SharedProgress,
 ) {
     let booted_at = clock();
     // 起き直しても失敗の回数と間を数え直さない。記録を書けない回があるので、起きた後は手元でも数える
@@ -80,6 +197,7 @@ pub(crate) async fn watch(
         lock,
         clock,
         booted_at,
+        progress,
     };
     let mut seen = Seen::default();
     loop {
@@ -115,6 +233,7 @@ struct Schedule {
     lock: MaintenanceLock,
     clock: Clock,
     booted_at: DateTime<Utc>,
+    progress: SharedProgress,
 }
 
 /// 失敗した回の時刻。取りにいった置き場ごとに別に数える（D38）。
@@ -164,6 +283,7 @@ impl Schedule {
     /// 今取るかを決め、取るなら 1 回取る。
     async fn review(&self, failures: &mut Failures, seen: &mut Seen) {
         if self.nothing_to_do(failures, seen).await {
+            self.settle_boot_if_idle();
             return;
         }
         let Some(survey) = survey(self.config.clone()).await else {
@@ -220,14 +340,27 @@ impl Schedule {
         let Ok(_held) = self.lock.try_lock() else {
             return;
         };
-        if run_to(&self.pool, &self.config, destination, kind, &self.clock)
-            .await
-            .is_err()
-        {
+        if let Ok(mut progress) = self.progress.lock() {
+            progress.begin_run((self.clock)());
+        }
+        let result = run_to(&self.pool, &self.config, destination, kind, &self.clock).await;
+        if let Ok(mut progress) = self.progress.lock() {
+            progress.finish_run();
+        }
+        if result.is_err() {
             let at = (self.clock)();
             let failures = failures.of(destination.place);
             failures.retain(|f| japan_date(*f) == japan_date(at));
             failures.push(at);
+        }
+    }
+
+    fn settle_boot_if_idle(&self) {
+        if self.updating() || self.lock.try_lock().is_err() {
+            return;
+        }
+        if let Ok(mut progress) = self.progress.lock() {
+            progress.settle();
         }
     }
 

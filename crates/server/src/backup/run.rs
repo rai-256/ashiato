@@ -655,6 +655,13 @@ pub struct RetentionSkipped {
     pub reason: RetentionSkip,
 }
 
+/// 選んだ置き場で最初に取りにいった回。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChosenFirstAttempt {
+    pub mark: String,
+    pub at: DateTime<Utc>,
+}
+
 /// 状態の記録 `status.json`。1 回ごとに書き直す。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -680,6 +687,12 @@ pub struct StatusRecord {
     pub recount_pending: Option<String>,
     /// 次に取れる回まで完全にする（DB の写しの確かめが通らなかった）。
     pub full_required: bool,
+    /// この版で最初に取りにいった回の始まり。
+    pub first_attempt: Option<DateTime<Utc>>,
+    /// 最後に取れた回の後で最初に失敗した時刻。
+    pub failing_since: Option<DateTime<Utc>>,
+    /// いま選んでいる置き場で最初に取りにいった回。
+    pub chosen_first_attempt: Option<ChosenFirstAttempt>,
 }
 
 impl StatusRecord {
@@ -695,6 +708,43 @@ impl StatusRecord {
             Place::Default => &mut self.recent_failures,
             Place::Chosen => &mut self.recent_chosen_failures,
         }
+    }
+
+    /// いま選んでいる置き場の印が変わったら、その置き場の起点を作り直す。
+    pub fn note_chosen_attempt(&mut self, mark: Option<&str>, started: DateTime<Utc>) {
+        self.chosen_first_attempt = mark.map(|mark| {
+            if self
+                .chosen_first_attempt
+                .as_ref()
+                .is_some_and(|previous| previous.mark == mark)
+            {
+                return self
+                    .chosen_first_attempt
+                    .clone()
+                    .expect("印が同じなら値がある");
+            }
+            ChosenFirstAttempt {
+                mark: mark.to_owned(),
+                at: started,
+            }
+        });
+    }
+}
+
+/// 取りにいった回の結果を状態の記録へ反映する。
+pub fn note_attempt(
+    status: &mut StatusRecord,
+    started: DateTime<Utc>,
+    result_at: DateTime<Utc>,
+    ok: bool,
+) {
+    if status.first_attempt.is_none() {
+        status.first_attempt = Some(started);
+    }
+    if ok {
+        status.failing_since = None;
+    } else if status.failing_since.is_none() {
+        status.failing_since = Some(result_at);
     }
 }
 
@@ -744,6 +794,13 @@ pub async fn run_to(
     // 回の始めに印があるときだけ消す（回の途中に置かれた印は次の回に効かせる）
     let restored = config.restored_mark().try_exists().unwrap_or(true);
     let started = clock();
+    status.note_chosen_attempt(
+        config
+            .chosen_place()
+            .as_ref()
+            .map(|place| place.mark.as_str()),
+        started,
+    );
     if destination.chosen_unavailable {
         status.chosen_unavailable = Some(started);
     }
@@ -801,6 +858,7 @@ pub async fn run_to(
             tracing::warn!(kind = "backup", reason = reason.as_str(), "組を取れない");
         }
     }
+    note_attempt(&mut status, started, clock(), result.is_ok());
     let taken = result.as_ref().ok().map(CompletedSet::info);
     let retain = matches!(result, Ok(_) | Err(FailureReason::NoSpace));
     // 置き場を読むことと記録を書くことは、応答の無いドライブで実行環境を塞がないよう別のスレッドで行う（code.md R47）
