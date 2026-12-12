@@ -540,6 +540,9 @@ workflow() {
   done
   # 署名の台本にも期待の指紋を渡す（鍵の取り違えを署名の前に止める。code_verify R26）
   [[ "$(job_block "$label" apply | grep -c 'ASHIATO_EXPECT_CERT_SHA256: \${{ vars.ASHIATO_CERT_SHA256 }}')" == 1 ]] || die 'label の署名と検査に期待の指紋が渡らない'
+  local label_key_workflows
+  label_key_workflows="$(grep -l 'ASHIATO_LABEL_KEY' "$root"/.github/workflows/*.yml 2>/dev/null || true)"
+  [[ "$label_key_workflows" == "$label" ]] || die 'PC の署名の鍵が label.yml 以外の workflow に渡る'
   [[ "$(job_block "$label" apply | grep -c 'ASHIATO_LABEL_KEY: \${{ secrets.ASHIATO_LABEL_KEY }}')" == 1 ]] || die 'label の移動に署名の鍵が渡らない'
   ! job_block "$label" plan | grep -q 'ASHIATO_LABEL_KEY' || die 'label の判定 job が署名の鍵を受け取る'
   ! sed -n '/^      - if: inputs.op == '\''retract'\''/,/^      - if: inputs.op == '\''move'\''/p' <<<"$(job_block "$label" apply)" | grep -q 'ASHIATO_LABEL_KEY' \
@@ -733,6 +736,15 @@ EOF
   label_mutant retract-trailing-command -e 's#^        run: tools/release/label.sh retract "\$NUMBER"$#&; gh release create v1#'
   label_mutant retract-secret -e '/^        run: tools\/release\/label.sh retract "\$NUMBER"$/,/^          NUMBER: /s#^          NUMBER: .*#&\n          K: ${{ secrets.ASHIATO_SIGNING_KEY_ALIAS }}#'
   echo "== Scenario: PC の署名の鍵は、承認の後の移動の手順にだけ渡す"
+  cp "$root/.github/workflows/ci.yml" "$fake_root/.github/workflows/ci.yml"
+  sed '/^          persist-credentials: false$/a\          ASHIATO_LABEL_KEY: ${{ secrets.ASHIATO_LABEL_KEY }}' \
+    "$root/.github/workflows/ci.yml" >"$fake_root/.github/workflows/ci.yml"
+  if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die '偽の ci.yml に署名の鍵を足した workflow を通した'; fi
+  cp "$root/.github/workflows/number.yml" "$fake_root/.github/workflows/number.yml"
+  sed '/^          persist-credentials: true$/a\          ASHIATO_LABEL_KEY: ${{ secrets.ASHIATO_LABEL_KEY }}' \
+    "$root/.github/workflows/number.yml" >"$fake_root/.github/workflows/number.yml"
+  if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die '偽の number.yml に署名の鍵を足した workflow を通した'; fi
+  cp "$root/.github/workflows/ci.yml" "$root/.github/workflows/number.yml" "$fake_root/.github/workflows/"
   label_mutant move-label-secret -e '/^          ASHIATO_LABEL_KEY:/d'
   label_mutant plan-label-secret -e '/^          GH_TOKEN: \${{ github.token }}$/,/^          ASHIATO_LABELS_OPEN:/ {/^          GH_TOKEN:/a\          ASHIATO_LABEL_KEY: ${{ secrets.ASHIATO_LABEL_KEY }}
 }'

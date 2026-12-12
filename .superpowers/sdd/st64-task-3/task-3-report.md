@@ -32,3 +32,23 @@
 ## 自己レビュー
 
 Task の範囲外の機能変更は行っていない。秘密鍵は自己試験の一時ディレクトリにのみ作成し、リポジトリや成果物へ追加していない。
+
+## Fix report: review 1 F1/F2
+
+- F1: `check-guards.sh workflows` の `ASHIATO_LABEL_KEY` 検査を全 workflow ファイルへ拡張し、`ci.yml` と `number.yml` に secret を注入する自己テストを追加した。label workflow 内の move step だけが受け取る既存の検査と組み合わせ、他 workflow への漏出を拒否する。
+- F2: label 再実行シナリオの配布物 upload 否定検査を、絶対パスを含む upload も検出できる形にし、upload が署名ファイル 1 件だけであることを検証するようにした。
+
+### TDD Evidence
+
+- RED: `scripts/quiet-run guards-red -- tools/release/check-guards.sh --self-test` は、偽 `ci.yml` を通したため rc=1。追加した F1 の検査が現行コードの漏れを検出した。
+- GREEN: `scripts/quiet-run label-green -- tools/release/label.sh --self-test` は rc=0、`scripts/quiet-run guards-green -- tools/release/check-guards.sh --self-test` は rc=0。
+
+### Fix verification
+
+- `tools/release/check-guards.sh workflows`: PASS
+- `git diff --check`: PASS
+- `scripts/verify-run 3.1`: 4 検証すべて BLOCKED_INFRA。コード実行前の `tools/verify-env.sh` が rc=1 で終了したため、検証コマンド自体は実行されなかった（証跡: `openspec/changes/st64-unlabeled-guard-and-owner-migration/evidence.jsonl`）。
+
+### Fix self-review
+
+- F1/F2 以外のコード変更は行っていない。`ASHIATO_LABEL_KEY` の secret は workflow 全体で label.yml のみ、label.yml 内では apply の move step のみであることを確認した。

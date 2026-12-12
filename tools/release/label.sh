@@ -1050,7 +1050,9 @@ EOF
   reset_world; mkdraft 0.2.5 "$c5"; mkrelease 0.2.5 "" 0; record_tag_annotated 0.2.5 "$c5" beta
   : >"$pushes"; : >"$calls"
   run_apply beta 0.2.5 >/dev/null || return 1
-  ! grep -Eq '^release (create|delete)|^release upload .* (ashiato-server|ashiato-collector)' "$calls" || { cat "$calls"; return 1; }
+  ! grep -Eq '^release (create|delete)' "$calls" || { cat "$calls"; return 1; }
+  [[ "$(grep -c '^release upload' "$calls")" == 1 ]] || { cat "$calls"; return 1; }
+  grep -Eq '^release upload v0\.2\.5 .*/ashiato-label-0\.2\.5-build\.sig$' "$calls" || { cat "$calls"; return 1; }
   grep -q '^release upload .*ashiato-label-0.2.5-build.sig' "$calls" || { cat "$calls"; return 1; }
   [[ ! -s "$pushes" ]] || { cat "$pushes"; return 1; }
   grep -q '^release edit v0.2.5 --draft=false' "$calls" && grep -q '^release edit v0.2.5 --notes' "$calls" || { cat "$calls"; return 1; }
