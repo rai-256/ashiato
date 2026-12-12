@@ -225,7 +225,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 根拠: ashiato-setup.exe prints a detailed failure and install-server.ps1 throws 'インストーラが rc=1 で終わった'. $STATE/install.out holds only the wrap-error line, not the installer's output, so the cause of UNAVAILABLE (「サーバを入れられない」) cannot be diagnosed.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
-- 処置: fixed 7.1 — `Tee-Object` でストリーム出力を捕捉し、catch の wrap-error を既存の捕捉出力へ追記してから出力ファイルへ書く。
+- 処置: fixed 7.1 — `Tee-Object -Variable` を、throw 前の出力も逐次配列へ足す `ForEach-Object { $captured += $_ }` に替え、catch の wrap-error を既存の捕捉出力へ追記してから出力ファイルへ書く。
 - 判定: NOT ADDRESSED（re-review 1 @9bb937edd9854645123dd19bffae0ba5f5c73b61）: tools/tsukau/pc/wrap.ps1:12 の Tee-Object -Variable は throw すると変数を入れない。Windows PowerShell 5.1.26100 で同じ形を走らせると出力は wrap-error だけで、throw 前の行は消えた。ForEach-Object { $captured += $_ } なら残る。自己試験は文字列の grep なので通る
 
 ## R14. run_ps puts `$*` unquoted into the single `-c` command line given to `wsb exec`. Any argument with spaces or PowerShell metacharacters is split or reinterpreted when wrap.ps1 receives it as positional parameters. Fix: quote each argument for PowerShell, or pass arguments through a file in the share like `exec` already does.
@@ -243,27 +243,61 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 根拠: openspec/changes/ch21-trial-use-before-verify/specs/verify-environment/spec.md:304（re-review 1 の New Breakage。Important）
 - kind: technical
 
+- 処置: fixed 5.1 —— `verify-prep.sh` の既定の上限を `verify-batch.sh --print-limits` と同じ 9360 秒に戻し、自己試験の Scenario 名・値を仕様どおりに戻した。Sandbox の許可規則の Scenario 名も正典に合わせ、既存の外向き Allow 規則を全て無効化する検査は残した。
+
 ## R16. R6 の直しで段落は「ST12（t1、候補 1 件（…））」になった。spec は「（ID と tag だけ）」（:210、:215）と言い、Scenario（:324、:334）は「前の回で試した: ST12（t1）」を求めるので、どちらにも反する。試験だけを `ST12（t1、` に緩めてある。
 - 成果物: openspec/changes/ch21-trial-use-before-verify/specs/verify-environment/spec.md
 - 根拠: openspec/changes/ch21-trial-use-before-verify/specs/verify-environment/spec.md:215（re-review 1 の New Breakage。Important）
 - kind: technical
+
+- 処置: fixed D37 仮 —— design D37 の「前の回の候補件数と番号を残す」決定を spec の Requirement と Scenario に写し、題は常に固定の伏せ文言にすることを明記した。
 
 ## R17. IPv6 の形が広すぎ、「12:34」「16:9」「std::fs」を含む題も伏せる。逆に `${HOME}/x` と、後ろに `/` の無い `$HOME` は通る（spec は `$HOME` を伏せると言う）。
 - 成果物: tools/tsukau/public-title.sh
 - 根拠: tools/tsukau/public-title.sh:63（re-review 1 の New Breakage。Minor）
 - kind: technical
 
+- 処置: fixed D12 —— IPv6 は 2 個以上のコロンを持つ形だけを伏せ、時刻と Rust の名前空間を通す一方、`${HOME}` と末尾の `$HOME` を伏せる自己試験を足した。
+
 ## R18. 候補の扱い方の案内はこの回に呼んだ段落にしか付かない。前の回の候補だけを載せる段落に付かず、spec.md:216 を満たさない。
 - 成果物: tools/tsukau/verify-batch.sh
 - 根拠: tools/tsukau/verify-batch.sh:401（re-review 1 の New Breakage。Minor）
 - kind: technical
+
+- 処置: fixed D11 —— 前の回の候補だけを載せる段落にも、人間が手元の目録で直す・本人に聞く・違和感の issue にする案内を付け、自己試験で確認する。
 
 ## R19. 手で呼ぶ席に「端末を触らない」と言うが、同じ節は phone.sh で触れと案内している。手で呼んだ携帯の席が phone.sh まで使わずに終わりうる。
 - 成果物: tools/tsukau/env-hook.sh
 - 根拠: tools/tsukau/env-hook.sh:778（re-review 1 の New Breakage。Minor）
 - kind: technical
 
+- 処置: fixed D32 —— 手で呼ぶ席でも端末を操作する場合は、その回の端末を名指す `phone.sh` だけを使うよう案内を矛盾なく直した。
+
 ## R20. R13・R14 の新しい chk は台本の文字列を grep するだけで、振る舞いを見ていない。R13 が直っていないのに通り、R14 の「空白とメタ文字が保たれる」も確かめていない。
 - 成果物: tools/tsukau/env-hook.sh
 - 根拠: tools/tsukau/env-hook.sh（re-review 1 の New Breakage。Minor）
 - kind: technical
+
+- 処置: fixed 7.1 —— R14 は偽の `wsb` を通した実行記録で、空白と `;`・`$` を含む引数が 1 引数のまま `probe.ps1` に届くことを検査する。R13 は Windows PowerShell 5.1 で throw 前の出力を失わない逐次捕捉へ替え、`Tee-Object -Variable` を使わないことを自己試験で固定する。
+
+## settle（2026-12-12）
+
+### R15
+
+- 処置: fixed 5.1 —— `verify-prep.sh` の既定の上限を `verify-batch.sh --print-limits` と同じ 9360 秒に戻し、自己試験の Scenario 名・値を仕様どおりに戻した。Sandbox の許可規則の Scenario 名も正典に合わせ、既存の外向き Allow 規則を全て無効化する検査は残した。
+
+### R16
+
+- 処置: fixed D37 仮 —— design D37 の「前の回の候補件数と番号を残す」決定を spec の Requirement と Scenario に写し、題は常に固定の伏せ文言にすることを明記した。
+
+### R17
+
+- 処置: fixed D12 —— IPv6 は 2 個以上のコロンを持つ形だけを伏せ、時刻と Rust の名前空間を通す一方、`${HOME}` と末尾の `$HOME` を伏せる自己試験を足した。
+
+### R18
+
+- 処置: fixed D11 —— 前の回の候補だけを載せる段落にも、人間が手元の目録で直す・本人に聞く・違和感の issue にする案内を付け、自己試験で確認する。
+
+### R19
+
+- 処置: fixed D32 —— 手で呼ぶ席でも端末を操作する場合は、その回の端末を名指す `phone.sh` だけを使うよう案内を矛盾なく直した。

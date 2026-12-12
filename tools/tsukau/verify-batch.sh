@@ -387,10 +387,12 @@ def cmd_render(a):
             text += "。片付けに残りがある"
         if st.get("recheck") and kind == "called":
             text += "。直した候補を確かめ直した"
+        earlier_has_candidates = False
         if st.get("earlier"):
             shown = []
             for e in st["earlier"]:
                 cands = e.get("cands") if isinstance(e.get("cands"), list) else []
+                earlier_has_candidates = earlier_has_candidates or bool(cands)
                 titles = "／".join("%s %s" % (c["id"], HIDDEN_TITLE_FALLBACK)
                                   for c in cands if isinstance(c, dict) and isinstance(c.get("id"), str))
                 detail = "候補 %d 件" % len(cands)
@@ -398,7 +400,8 @@ def cmd_render(a):
                     detail += "（%s）" % titles
                 shown.append("%s（%s、%s）" % (e["id"], e["tag"], detail))
             text += "。前の回で試した: " + "、".join(shown)
-        if kind == "called" and last is not None and (last.get("count") or 0) > 0:
+        if ((kind == "called" and last is not None and (last.get("count") or 0) > 0)
+                or earlier_has_candidates):
             text += "。候補の本文は手元の目録から確認し、直す・本人に聞く・違和感の issue にする"
         paras.append("%s: %s" % (w, text))
         scope = [] if kind in ("empty", "nonew", "norecheck") else st.get("scope", [])
@@ -1291,6 +1294,7 @@ test_seat() {
   check "席の台本は呼ばれない" "0" "$(ncalls)"
   check "回さなかったで始まり、前の回で試したがある" "1 1" \
     "$(para 画面 | grep -c '^画面: 回さなかった（この回に新しく入った画面のものが無い）' || true) $(para 画面 | grep -c '前の回で試した: ST12（t1、' || true)"
+  check "前の回の候補だけでも処置の案内がある" "1" "$(para 画面 | grep -c '候補の本文は手元の目録から確認し、直す・本人に聞く・違和感の issue にする' || true)"
   check "目録は skipped で earlier に t1" "skipped t1" "$(tj "$d" t2n 'd["targets"][0]["state"]+" "+d["targets"][0]["earlier"][0]["tag"]')"
   no_leak "新しく入ったものが無い"
   # Scenario: main が進んだだけでは、呼び直さない
@@ -1389,9 +1393,9 @@ test_prep() {
   d="$T/prep3"
   run_part "$d" 'echo "画面: 試した（件数 1）"' ""
   check "席の段落が空行を挟んで足される" $'既存の段落\n\n画面: 試した（件数 1）' "$(cat "$d/dist/verify-t/manifest.md")"
-  # Scenario: 準備の席の部分の上限は、席の呼び出しの全体の上限に片付けの余白を足す
+  # Scenario: 準備の席の部分の上限は、席の呼び出しの全体の上限と同じ
   lim="$(grep -o 'TSUKAU_TEST_PREP_LIMIT_S:-[0-9]*' "$part" | head -1 | sed 's/.*:-//')"
-  check "既定の上限 = total_s + 600 秒の片付け余白" "$(( $("$SELF" --print-limits | sed -n 's/^total_s=//p') + 600 ))" "$lim"
+  check "既定の上限 = total_s" "$("$SELF" --print-limits | sed -n 's/^total_s=//p')" "$lim"
   # Scenario: 席の段落は、既存の段落の後に足すだけ
   n_before="$(grep -n 'cat > "\$out/manifest.md"' "$prep" | head -1 | cut -d: -f1)"
   check "挟んだ部分は manifest.md を書く行より後" "1" "$([[ -n "$n_before" && "$(grep -n '^# ---- 使ってみる席（CH21）' "$prep" | head -1 | cut -d: -f1)" -gt "$n_before" ]] && echo 1 || echo 0)"

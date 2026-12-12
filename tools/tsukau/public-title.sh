@@ -57,10 +57,12 @@ try:
 except OSError:
     pass
 names = [n.strip().lower() for n in open(sys.argv[3], encoding="utf-8") if n.strip()]
-path = re.compile(r"(?:^|[^A-Za-z0-9])(?:~/|\$HOME(?:/|$)|\.local/state(?:/|$)|RESULT\.md(?:$|[^A-Za-z0-9_])|/home/|/mnt/|/Users/|[A-Za-z]:\\|\\\\)")
+path = re.compile(r"(?:^|[^A-Za-z0-9])(?:~/|\$(?:\{HOME\}|HOME)(?=/|$|[^A-Za-z0-9_])|\.local/state(?:/|$)|RESULT\.md(?:$|[^A-Za-z0-9_])|/home/|/mnt/|/Users/|[A-Za-z]:\\|\\\\)")
 mail = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 ipv4 = re.compile(r"(?<![0-9])[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?![0-9])")
-ipv6 = re.compile(r"(?i)(?<![0-9a-f:])[0-9a-f]{0,4}:[0-9a-f:]+(?![0-9a-f:])")
+# 少なくとも 2 つのコロンを持つ IPv6 だけを伏せる。時刻（12:34）や Rust の
+# パス（std::fs）を IPv6 と誤認しない。
+ipv6 = re.compile(r"(?i)(?<![A-Za-z0-9:])(?:[0-9a-f]{0,4}:){2,}[0-9a-f:]+(?![A-Za-z0-9:])")
 for t in titles:
     low = t.lower()
     hit = (any(s in t for s in secrets) or any(n in low for n in names)
@@ -172,6 +174,14 @@ self_test() {
      && ! grep -qF -e "$host" -e '/home/someone' -e '/mnt/c' -e '/Users/a' -e '\\srv' -e 'C:\Users\a' -e 'a@example.com' -e '~/.local/state' -e '$HOME/.local/state' -e 'fd7a:115c:a1e0::2' -e 'fe80::1' <<<"$out"; then
     ok 私的な形の題を伏せた
   else ng "私的な形の題の出力が違う: $out"; fi
+
+  # IPv6 の形は伏せるが、時刻や言語の名前空間は伏せない。
+  out="$(cd "$t/cwd" && printf '%s\n' '12:34 に画面を開く' '16:9 の写し' 'std::fs が失敗する' '${HOME}/x を見る' '$HOME を見る' \
+    | "$root/tools/tsukau/public-title.sh")"
+  if [[ "$(sed -n '1,3p' <<<"$out")" == $'12:34 に画面を開く\n16:9 の写し\nstd::fs が失敗する' \
+        && "$(sed -n '4,5p' <<<"$out")" == "$HIDDEN"$'\n'"$HIDDEN" ]]; then
+    ok IPv6 と似た題を誤って伏せず HOME の形は伏せた
+  else ng "IPv6 と HOME の形の出力が違う: $out"; fi
 
   # Scenario: 利用者名と .env の値を含む題は伏せる
   mkdir -p "$t/envcwd"

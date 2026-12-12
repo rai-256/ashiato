@@ -20,3 +20,8 @@
 - R13: `pc/wrap.ps1` が例外前の出力を Tee-Object で保持し、wrap-error を追記するようにした。
 - R14: `pc.sh` の PowerShell 引数を共有ファイル経由に変更し、空白・メタ文字を command line で解釈させないようにした。
 - `tools/tsukau/env-hook.sh --self-test` と `tools/tsukau/verify-batch.sh --self-test` を quiet-run で起動した。実行環境の 30 秒コマンド待機上限により完走結果は取得できなかったため、最終判定は re-review に委ねる。`bash -n tools/verify-prep.sh tools/tsukau/env-hook.sh tools/tsukau/pc.sh` rc=0、`git diff --check` rc=0。
+# settle（2026-12-12）
+
+- R13: `wrap.ps1` を `ForEach-Object` による逐次捕捉へ替え、throw 前の出力を保持するようにした。
+- R15〜R20: 上限と Scenario 正典、前回候補の公開表現、題の伏せ方、携帯の案内、PC 引数の振る舞い検査を修正した。
+- 検証: `tools/tsukau/public-title.sh --self-test`、`tools/tsukau/verify-batch.sh --self-test`、`tools/tsukau/env-hook.sh --self-test` は完走。`python3 scripts/check_scenarios.py . ch21-trial-use-before-verify` は `scenarios: OK`。

@@ -775,7 +775,7 @@ up_android() {
 
 ## 端末を触る
 
-確認バッチから呼ぶ席では \`PATH\` に \`adb\` は無い。端末は \`tools/tsukau/phone.sh\` だけで触る（serial はこの口が持つ。引数では渡せない）。手で呼ぶ \`/tsukau\` の席は CH21 では \`adb\` を隠さないので、端末を触らない。
+確認バッチから呼ぶ席では \`PATH\` に \`adb\` は無い。端末は \`tools/tsukau/phone.sh\` だけで触る（serial はこの口が持つ。引数では渡せない）。手で呼ぶ \`/tsukau\` の席は CH21 では \`adb\` を隠さない。端末を操作する必要があるときも、この回の端末を名指す \`tools/tsukau/phone.sh\` だけを使う。
 
 - \`tools/tsukau/phone.sh shell <命令>\` — 端末の中で命令を走らせ、出力が標準出力に返る
 - \`tools/tsukau/phone.sh shot <置き場>\` — 画面の写しを撮り、\`<置き場>/screen.png\` に置く（\`\$TSUKAU_EVIDENCE\` の下へ）
@@ -1220,7 +1220,7 @@ PY'
   chk "外向き Allow 規則を切れた印が無ければ、ready に UNAVAILABLE= があり、サーバのインストールも connect も呼ばれない" \
     'grep "^UNAVAILABLE=" "$pb/pc14/ready" | grep -q "外向き Allow" && ! grep -q "install-server.ps1\|^connect" "$(pclog pc14)"'
 
-  # Scenario: Sandbox が持ち込むものを含め、tsukau 以外の外向き Allow 規則を切ってから既定を Block にする
+  # Scenario: 塞ぐ台本が既定の何でも通す規則を切れた印を返さなければ、何も入れずに断る
   chk "block.ps1 は tsukau 以外の有効な外向き Allow 規則を切り、残れば失敗する" \
     'grep -q "Action -eq '\''Allow'\'' -and \$_.Group -ne '\''tsukau'\''" "$HOOK_DIR/pc/block.ps1" && grep -q "Disable-NetFirewallRule" "$HOOK_DIR/pc/block.ps1" && grep -q "outbound-allow=off" "$HOOK_DIR/pc/block.ps1"'
 
@@ -1272,11 +1272,11 @@ PY'
   env -i PATH="$seat_path" FAKE_DIR="$pb/ex.f" FAKE_SHARE="$pb/ex.share" TSUKAU_TEST_WSB="$pb/wsb" TSUKAU_STATE="$pb/ex" \
     bash "$HOOK_DIR/pc.sh" run System probe.ps1 'x=a b; $env:TEST' >/dev/null
   chk "引数は wsb の command line でなく args ファイルにあり、空白とメタ文字が保たれる" \
-    'grep -q "in/args-" "$HOOK_DIR/pc.sh" && grep -q "ReadAllLines" "$HOOK_DIR/pc/wrap.ps1" && ! grep -q "wrap.ps1 \$n \$script \$\*" "$HOOK_DIR/pc.sh"'
+    'grep -q "in/args-" "$HOOK_DIR/pc.sh" && grep -q "ReadAllLines" "$HOOK_DIR/pc/wrap.ps1" && ! grep -q "wrap.ps1 \$n \$script \$\*" "$HOOK_DIR/pc.sh" && grep -Fq "script=probe.ps1 args=x=a b; \$env:TEST" "$pb/ex.f/wsb.log"'
 
   # Scenario: Sandbox の台本が throw しても、throw 前の出力と wrap-error を同じ出力へ残す
-  chk "wrap.ps1 は出力を Tee-Object で逐次集め、catch で既存の出力へ wrap-error を足す" \
-    'grep -q "Tee-Object -Variable captured" "$HOOK_DIR/pc/wrap.ps1" && grep -q "\$captured += \"wrap-error:" "$HOOK_DIR/pc/wrap.ps1"'
+  chk "wrap.ps1 は throw 前の出力を逐次集め、catch の wrap-error とともに出力する" \
+    'grep -q "ForEach-Object { \$captured += \$_ }" "$HOOK_DIR/pc/wrap.ps1" && grep -q "\$captured += \"wrap-error:" "$HOOK_DIR/pc/wrap.ps1" && ! grep -q "Tee-Object -Variable captured" "$HOOK_DIR/pc/wrap.ps1"'
 
   # Scenario: PC の案内は、口と網と触らないものを書く
   chk "案内に pc.sh exec・pc.sh shot・UI Automation と SendKeys・「GitHub だけ」・「私設網と手元の網とほかの外のサイトは塞いで」・C:\\ProgramData\\ashiato・.env・「触らない」がある" \

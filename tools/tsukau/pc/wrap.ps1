@@ -9,7 +9,9 @@ $rc = 0
 $captured = @()
 try {
     $Rest = [System.IO.File]::ReadAllLines((Join-Path $share $ArgsFile))
-    & (Join-Path $share $Script) @Rest *>&1 | Tee-Object -Variable captured | Out-Null
+    # Tee-Object -Variable は pipeline が throw すると代入を完了しない。逐次配列へ
+    # 足しておけば、throw より前に出た診断も catch の後で残る。
+    & (Join-Path $share $Script) @Rest *>&1 | ForEach-Object { $captured += $_ }
     if ($null -ne $LASTEXITCODE) { $rc = $LASTEXITCODE }
 } catch {
     $captured += "wrap-error: $($_ | Out-String)"
