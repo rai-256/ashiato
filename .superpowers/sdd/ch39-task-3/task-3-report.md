@@ -37,3 +37,10 @@
 ## 自己レビュー
 
 同一異常の `opened` 行自身を現在状態として扱えるようにし、種類変更後も始まりの識別子を維持することを確認した。台帳には記録本文・原文・座標・置き場・失敗種類の列を追加していない。全体テストは DB 接続拒否で完走できなかった点が残る。
+
+## Fix report（review 1 / F1）
+
+- `ch39_ledger_opened_once_for_repeated_judgement` の Scenario assertion を強化し、opened 行が `backup_stale`、`counted_from = 2026-12-07T00:00:00Z`、`judged_at = 2026-12-10T00:00:00Z` であることを確認するようにした。検証用の `rows` query に `judged_at` を追加した。
+- RED: `scripts/quiet-run red-f1 -- cargo test -p ashiato-server ch39_ledger_`。9 tests の実行開始後、既存の PostgreSQL 接続拒否（`Connection refused (os error 111)`）で失敗した。テストコードのコンパイルは通過したが、DB 起動前のため assertion までは到達しなかった。
+- GREEN: `scripts/verify-run 3.1`。Task 指定の cargo test は 9 tests passed、`tools/check-migrations.sh` と `tools/check-immutable.sh` も PASS（rc=0）。証跡は `openspec/changes/ch39-notify-server-anomalies/evidence.jsonl` に追記された。
+- `cargo fmt --check` は既存の `crates/server/src/lib.rs` と `crates/server/src/st30_tests.rs` の整形差分を報告したため、今回の対象外として変更していない。

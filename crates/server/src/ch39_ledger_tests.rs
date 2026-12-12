@@ -23,10 +23,11 @@ async fn rows(
     Option<i64>,
     Option<String>,
     Option<DateTime<Utc>>,
+    DateTime<Utc>,
     Option<String>,
 )> {
     sqlx::query_as(
-        "SELECT event, alert_id, kind, counted_from, device_id
+        "SELECT event, alert_id, kind, counted_from, judged_at, device_id
            FROM core.server_alert_ledger
           WHERE user_id = $1
           ORDER BY id",
@@ -57,14 +58,15 @@ async fn ch39_ledger_opened_once_for_repeated_judgement() {
     .unwrap();
     assert_eq!(first.len(), 1);
     assert_eq!(first[0].alert_id, second[0].alert_id);
-    assert_eq!(
-        rows(&pool, user)
-            .await
-            .iter()
-            .filter(|row| row.0 == "opened")
-            .count(),
-        1
-    );
+    let opened: Vec<_> = rows(&pool, user)
+        .await
+        .into_iter()
+        .filter(|row| row.0 == "opened")
+        .collect();
+    assert_eq!(opened.len(), 1);
+    assert_eq!(opened[0].2.as_deref(), Some("backup_stale"));
+    assert_eq!(opened[0].3, Some(at("2026-12-07T00:00:00Z")));
+    assert_eq!(opened[0].4, now);
 }
 
 #[tokio::test]
@@ -163,8 +165,8 @@ async fn ch39_ledger_records_first_delivery_per_device() {
     .unwrap();
     let rows = rows(&pool, user).await;
     assert_eq!(rows.iter().filter(|row| row.0 == "delivered").count(), 2);
-    assert!(rows.iter().any(|row| row.4.as_deref() == Some("A")));
-    assert!(rows.iter().any(|row| row.4.as_deref() == Some("B")));
+    assert!(rows.iter().any(|row| row.5.as_deref() == Some("A")));
+    assert!(rows.iter().any(|row| row.5.as_deref() == Some("B")));
 }
 
 #[tokio::test]
