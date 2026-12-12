@@ -31,7 +31,7 @@
       "number": "0.2.5",
       "executable": "ashiato-setup.exe",
       "sha256": "73cb3858a687a8494ca3323053016282f3dad39d42cf62ca4e79dda2aac7d9ac",
-      "signature_file": "ashiato-label 1\nnumber 0.2.5\ncommit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nsha256 73cb3858a687a8494ca3323053016282f3dad39d42cf62ca4e79dda2aac7d9ac ashiato-setup.exe\nsha256 73cb3858a687a8494ca3323053016282f3dad39d42cf62ca4e79dda2aac7d9ac ashiato-server.exe\nsha256 73cb3858a687a8494ca3323053016282f3dad39d42cf62ca4e79dda2aac7d9ac ashiato-updater.exe\nsha256 73cb3858a687a8494ca3323053016282f3dad39d42cf62ca4e79dda2aac7d9ac ashiato-collector-windows.exe\nkey 53bad57844726dfa\nsignature n4uBZS9zM4dZDHdxHVUR9c9IiazYZUX2h5fOM6L4U6jkrgYZ7pQjd+PYrJe2x1Bc1jaqlQcYkkaOglFuwXBHAQ=A\n",
+      "signature_file": "ashiato-label 1\nnumber 0.2.5\ncommit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nsha256 73cb3858a687a8494ca3323053016282f3dad39d42cf62ca4e79dda2aac7d9ac ashiato-setup.exe\nsha256 73cb3858a687a8494ca3323053016282f3dad39d42cf62ca4e79dda2aac7d9ac ashiato-server.exe\nsha256 73cb3858a687a8494ca3323053016282f3dad39d42cf62ca4e79dda2aac7d9ac ashiato-updater.exe\nsha256 73cb3858a687a8494ca3323053016282f3dad39d42cf62ca4e79dda2aac7d9ac ashiato-collector-windows.exe\nkey 53bad57844726dfa\nsignature n4uBZS9zM4dZDHdxHVUR9c9IiazYZUX2h5fOM6L4U6jkrgYZ7pQjd+PYrJe2x1Bc1jaqlQcYkkaOglFuwXBHAA==\n",
       "expected": false
     }
   ]

@@ -83,7 +83,9 @@ verify_label() {
 
 self_test() {
   require_tools
-  local work server collector private sig public number=0.2.5 commit=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  local work server collector private sig public number=0.2.5 commit=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa vectors="$root/docs/contracts/label-sig-vectors.json" vector_public vector_case vector_name expected_case vector_number vector_executable vector_sha vector_sig vector_message vector_signature
+  [[ -f "$vectors" ]] || die "共有の署名材料が無い: $vectors"
+  command -v python3 >/dev/null || die "python3 が無い"
   work="$(mktemp -d "${TMPDIR:-/tmp}/label-key-self-test.XXXXXX")"; trap "rm -rf '$work'" EXIT
   mkdir -p "$work/server" "$work/collector"
   for name in ashiato-setup.exe ashiato-server.exe ashiato-updater.exe; do printf '%s\n' "$name" >"$work/server/$name"; done
@@ -92,10 +94,61 @@ self_test() {
   private="$(make_key test "$work")"; public="$work/label-test-key.pub"
   sig="$(cd "$work" && sign_label "$private" "$number" "$commit" "$work/server.zip" "$work/collector.zip")"
   "$0" verify "$sig" "$public" "$work/server.zip" "$work/collector.zip"
+
+  vector_public="$work/vector-public.pem"
+  python3 - "$vectors" "$work" <<'PY'
+import json
+import pathlib
+import sys
+
+source = pathlib.Path(sys.argv[1])
+target = pathlib.Path(sys.argv[2])
+data = json.loads(source.read_text())
+(target / "vector-public.pem").write_text(data["public_key"])
+for index, case in enumerate(data["cases"]):
+    (target / f"vector-{index}.sig").write_text(case["signature_file"])
+    (target / f"vector-{index}.meta").write_text("\t".join([
+        case["name"], str(case["expected"]).lower(), case["number"],
+        case["executable"], case["sha256"]
+    ]) + "\n")
+PY
+  while IFS=$'\t' read -r vector_case vector_name expected_case vector_number vector_executable vector_sha; do
+    vector_sig="$work/vector-${vector_case}.sig"
+    vector_message="$work/vector-${vector_case}.message"
+    vector_signature="$work/vector-${vector_case}.signature"
+    mapfile -t vector_lines <"$vector_sig"
+    [[ "${#vector_lines[@]}" == 9 ]] || die "共有材料の行数が違う: $vector_case"
+    [[ "${vector_lines[0]}" == "ashiato-label 1" ]] || die "共有材料の形が違う: $vector_case"
+    [[ "${vector_lines[1]}" == "number $vector_number" ]] || expected_case=false
+    if [[ "$vector_executable" == ashiato-setup.exe ]]; then
+      grep -Fqx "sha256 $vector_sha ashiato-setup.exe" "$vector_sig" || expected_case=false
+    fi
+    printf '%s\n' "${vector_lines[@]:0:8}" >"$vector_message"
+    if printf '%s\n' "${vector_lines[8]#signature }" | base64 -d >"$vector_signature" 2>/dev/null && openssl pkeyutl -verify -rawin -pubin -inkey "$vector_public" -in "$vector_message" -sigfile "$vector_signature" >/dev/null 2>&1; then
+      actual_case=true
+    else
+      actual_case=false
+    fi
+    [[ "$actual_case" == "$expected_case" ]] || die "共有材料の期待値と実際の判定が違う: $vector_case"
+  done < <(for meta in "$work"/vector-*.meta; do
+    vector_case="${meta##*vector-}"; vector_case="${vector_case%.meta}"
+    printf '%s\t' "$vector_case"
+    cat "$meta"
+  done)
+
+  mapfile -t vector_lines <"$work/vector-0.sig"
+  mapfile -t generated_lines <"$sig"
+  [[ "${generated_lines[0]}" == "${vector_lines[0]}" ]] || die 'sign の形の版が共有材料と違う'
+  for line in 3 4 5 6; do
+    [[ "${generated_lines[$line]}" =~ ^sha256\ [0-9a-f]{64}\ (.+)$ ]] || die 'sign の SHA-256 行の形が違う'
+    [[ "${generated_lines[$line]##* }" == "${vector_lines[$line]##* }" ]] || die 'sign の実行ファイル名の形が共有材料と違う'
+  done
+  [[ "${generated_lines[7]}" =~ ^key\ [0-9a-f]{16}$ ]] || die 'sign の鍵行の形が違う'
+  [[ "${generated_lines[8]}" =~ ^signature\ [A-Za-z0-9+/]+=*$ ]] || die 'sign の署名行の形が違う'
   echo '== Scenario: 番号違い・SHA-256 違い・署名違いの署名ファイルを断る'
   sed "s/^number $number$/number 0.2.6/" "$sig" >"$work/wrong-number.sig"; if "$0" verify "$work/wrong-number.sig" "$public" "$work/server.zip" "$work/collector.zip" >/dev/null 2>&1; then die '番号違いを受け入れた'; fi
   sed 's/sha256 [0-9a-f]*/sha256 0000000000000000000000000000000000000000000000000000000000000000/' "$sig" >"$work/wrong-sha.sig"; if "$0" verify "$work/wrong-sha.sig" "$public" "$work/server.zip" "$work/collector.zip" >/dev/null 2>&1; then die 'SHA-256 違いを受け入れた'; fi
-  sed 's/.$/X/' "$sig" >"$work/wrong-signature.sig"; if "$0" verify "$work/wrong-signature.sig" "$public" "$work/server.zip" "$work/collector.zip" >/dev/null 2>&1; then die '署名違いを受け入れた'; fi
+  { sed '$d' "$sig"; printf '%sX\n' "${generated_lines[8]}"; } >"$work/wrong-signature.sig"; if "$0" verify "$work/wrong-signature.sig" "$public" "$work/server.zip" "$work/collector.zip" >/dev/null 2>&1; then die '署名違いを受け入れた'; fi
   echo 'OK: Ed25519 の鍵・署名・4 つの実行ファイルの SHA-256 を検査した'
 }
 
