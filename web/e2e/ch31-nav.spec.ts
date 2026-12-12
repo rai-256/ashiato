@@ -35,8 +35,17 @@ async function open(page: Page, hash: string): Promise<void> {
   }
   if (hash === "#/master") await expect(page.getByTestId("master-loading")).toHaveCount(0);
   if (hash === "#/master/places") await expect(page.getByTestId("places-loading")).toHaveCount(0);
-  if (hash === "#/settings") await expect(page.getByTestId("export-start")).toBeEnabled();
-  if (hash.startsWith("#/feel/2026-09-12")) await expect(page.getByTestId("feel-view")).toHaveAttribute("data-ready", "true");
+  // #/settings と #/settings/satellites は同じ設定画面。衛星の一覧は届いてから高さが変わり、
+  // #/settings/satellites ではその後に節へ頭出し（scrollIntoView）するので、一覧が届いた印（data-list="ok"）まで待つ。
+  if (hash.startsWith("#/settings")) {
+    await expect(page.getByTestId("export-start")).toBeEnabled();
+    await expect(page.getByTestId("satellites-section")).toHaveAttribute("data-list", "ok");
+  }
+  // 気分は #/feel（今日）・日付つき・不正な日付のどれも、読み込み中の表示が消えてから測る。
+  if (hash.startsWith("#/feel")) {
+    await expect(page.getByTestId("feel-loading")).toHaveCount(0);
+    await expect(page.locator("[data-testid='feel-view'][data-ready='true'], [data-testid='feel-invalid']")).toHaveCount(1);
+  }
   await page.evaluate(async () => {
     await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
   });

@@ -85,3 +85,15 @@
 - `cd web && npx vitest run src/__tests__/outage-band.test.tsx src/__tests__/FeelView.test.tsx` — rc=0、2 files / 52 tests passed。
 - `scripts/quiet-run ch31-settle-e2e-r2 -- bash -c '… npm run test:e2e -- ch31-nav.spec.ts ch31-feel-leave.spec.ts ch35-outage-band.spec.ts'` — テスト用ポート `127.0.0.1:19200` が先行のサーバにより使用中で、stack 起動時に `Address already in use`（試験本体は未実行）。
 - `python3 scripts/review_triage.py . ch31-shared-nav-plain-words --no-verdict` — rc=0（`triage: OK`）。
+
+## 2026-12-13 — re-review 5 の NOT ADDRESSED（R25）
+
+- R25: `web/e2e/ch31-nav.spec.ts` の `open()` の待ちを、`#/settings/satellites` と `#/feel` にも当てた。
+  - 設定（`#/settings*`）: `export-start` の有効に加え、`satellites-section` の `data-list` が `ok` になるまで待つ。`data-list={list.at}` を `web/src/SatellitesPanel.tsx` の section に足した（一覧が届くと高さが変わり、`#/settings/satellites` は届いた後に scrollIntoView するため）。
+  - 気分（`#/feel*`）: `feel-loading` が 0 件、かつ `feel-view[data-ready='true']` か `feel-invalid` が 1 件になるまで待つ（以前は `#/feel/2026-09-12` だけ）。
+
+検証:
+
+- `cd web && npx tsc --noEmit` — rc=0。
+- `scripts/quiet-run ch31-settle-e2e-r25 -- bash -c 'cd web && npm run test:e2e -- ch31-nav.spec.ts'` — rc=0、16 passed（ログ `.superpowers/sdd/logs/20261213-025027-ch31-settle-e2e-r25.log`）。
+- `scripts/quiet-run ch31-settle-e2e-r25-load -- bash -c 'cd web && npm run test:e2e -- ch31-nav.spec.ts --grep "本文末尾|下端に固定" --repeat-each 3 --workers 3'` — rc=0、6 passed（並走の負荷下。ログ `.superpowers/sdd/logs/20261213-025302-ch31-settle-e2e-r25-load.log`）。

@@ -326,6 +326,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - 判定: NOT ADDRESSED（re-review 4 @f845b0074c7dea8d394e2ab2d924dd95beb56fca）: web/e2e/ch31-nav.spec.ts:30 に足した waitForLoadState("networkidle") が返らず、単独実行でも 120 秒の時間切れで落ちる。
 - 処置: fixed 1.2 — `networkidle` の待機を、画面ごとの読み出し完了と描画フレームの待機へ置き換え、負荷下でも測定を始められるようにした。
 - 判定: NOT ADDRESSED（re-review 5 @cd1e48884501a826781527e9dfa7f870448670e3）: web/e2e/ch31-nav.spec.ts:31-39 の待ちに #/settings/satellites と #/feel が当たらず、nav の表示と 2 フレームだけで測る。satellites は一覧が届くと scrollIntoView する（web/src/SatellitesPanel.tsx:88-95）ので、scrollTo より後に届くと :132 が落ちうる。#/feel は読み込み中の画面を測りうる（web/src/FeelView.tsx:303-309）。落ち方はコード読みからの推定
+- 処置: fixed 1.2 — `#/settings` と `#/settings/satellites` では衛星の一覧が届いた印（`satellites-section` の `data-list="ok"`。web/src/SatellitesPanel.tsx に足した）まで待ち、頭出しの scrollIntoView が済んでから 2 フレーム後に測る。`#/feel` 系は全部（今日・日付つき・不正な日付）で `feel-loading` が消え、`feel-view[data-ready=true]` か `feel-invalid` が出るまで待つ。
 
 ## R26. 報告は e2e を「試験本体は未実行」としているが、ログ 20261213-015406-ch31-settle-e2e-r2.log では 43 本が走り 40 passed・3 failed だった。
 - 成果物: .superpowers/sdd/ch31-settle/report.md
