@@ -26,9 +26,20 @@ async function open(page: Page, hash: string): Promise<void> {
   await page.goto(`/${hash}`);
   await page.reload();
   await expect(nav(page)).toBeVisible();
-  // 画面ごとの読み出しが本文の高さを変える前に末尾を測らない。
-  await page.waitForLoadState("networkidle");
-  await expect(page.locator("main").first()).toBeVisible();
+  // 通信は継続していて networkidle にならない。各画面が本文の高さを変える読み出しを
+  // 終えてから 2 フレームを待つ。`data-ready` は気分画面だけの印なので共通条件にしない。
+  if (hash.startsWith("#/day/")) await expect(page.getByTestId("day-loading")).toHaveCount(0);
+  if (hash.startsWith("#/coverage")) {
+    await expect(page.getByTestId("achievement-loading")).toHaveCount(0);
+    await expect(page.getByTestId("coverage-loading")).toHaveCount(0);
+  }
+  if (hash === "#/master") await expect(page.getByTestId("master-loading")).toHaveCount(0);
+  if (hash === "#/master/places") await expect(page.getByTestId("places-loading")).toHaveCount(0);
+  if (hash === "#/settings") await expect(page.getByTestId("export-start")).toBeEnabled();
+  if (hash.startsWith("#/feel/2026-09-12")) await expect(page.getByTestId("feel-view")).toHaveAttribute("data-ready", "true");
+  await page.evaluate(async () => {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  });
 }
 
 // Scenario: どの画面にも同じ 4 つの行き先が同じ順で並ぶ

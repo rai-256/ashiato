@@ -463,6 +463,28 @@ describe("ひとことの上限", () => {
     expect(dialog.textContent).not.toContain("快–不快と元気さの値");
     await act(async () => release(accepted()));
   });
+
+  it("送り直しを待つ値があるとき、長すぎるひとことを直して送る間も確認に値を残す", async () => {
+    ingest = () => Promise.reject(new TypeError("network"));
+    await open();
+    press("valence-1");
+    await screen.findByTestId("feel-resend");
+    typeNote(EMOJI.repeat(2001));
+    fireEvent.blur(note());
+    expect(screen.getByTestId("feel-resend")).toBeTruthy();
+
+    let release: (response: Response) => void = () => undefined;
+    ingest = () => new Promise<Response>((resolve) => { release = resolve; });
+    typeNote("直したひとこと");
+    fireEvent.blur(note());
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("link", { name: /一覧へ戻る/ }));
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog.textContent).toContain("ひとこと");
+    expect(dialog.textContent).toContain("快–不快と元気さの値");
+    expect(dialog.textContent).toContain("送り直しを待つ記録");
+    await act(async () => release(accepted()));
+  });
 });
 
 describe("開いたとき", () => {

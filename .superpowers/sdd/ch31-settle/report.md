@@ -18,6 +18,20 @@
 
 - `python3 scripts/review_triage.py . ch31-shared-nav-plain-words --no-verdict` — rc=0（`triage: OK`）。
 
+## 2026-12-13 — re-review 4 の未処置と新しい壊れ
+
+- R3 / R25 / R27: `networkidle` は継続通信のため完了しないことを再現した。画面ごとの本文読み出し完了と2フレームを待つ共通処理へ置き換え、全画面の測定を実行できるようにした。
+- R28: 送り直し待ちの値がある状態で、上限超過のひとことを欄から離すと送り直しを消していた。ひとことだけを保留するときは既存の送り直しを保持し、直したひとことの送信中も確認に値・送り直し待ちを出すようにした。
+
+検証:
+
+- `scripts/quiet-run ch31-feel-unit -- bash -lc 'cd web && npx vitest run src/__tests__/FeelView.test.tsx'` — rc=0、47 tests passed。
+- `scripts/quiet-run ch31-nav-e2e -- bash -lc 'cd web && env -u HARNESS_VERIFY npm run test:e2e -- ch31-nav.spec.ts'` — rc=0、16 passed。既にこの木で起動済みのテスト用stackを再利用した。
+- `scripts/quiet-run ch31-feel-e2e -- bash -lc 'cd web && env -u HARNESS_VERIFY npm run test:e2e -- ch31-feel-leave.spec.ts'` — rc=0、18 passed。既にこの木で起動済みのテスト用stackを再利用した。
+
+- 再確認（settle の席で走らせ直し）: `scripts/quiet-run ch31-feel-unit -- bash -lc 'cd web && npx vitest run src/__tests__/FeelView.test.tsx'` — rc=0、47 passed（ログ `.superpowers/sdd/logs/20261213-024543-ch31-feel-unit.log`）。
+- 再確認: `scripts/quiet-run ch31-nav-e2e -- bash -lc 'cd web && env -u HARNESS_VERIFY npm run test:e2e -- ch31-nav.spec.ts ch31-feel-leave.spec.ts'` — rc=0、34 passed（1.5m。ログ `.superpowers/sdd/logs/20261213-024554-ch31-nav-e2e.log`）。`open()` の `networkidle` で止まる本は無い。
+
 ## 2026-12-13 — re-review 3 の未処置と新しい壊れ
 
 - R23: 滞在の行の値の送信中を別に数え、離れる確かめに未送信の値を添えるようにした。

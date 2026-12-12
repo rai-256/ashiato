@@ -63,6 +63,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - 判定: NOT ADDRESSED（re-review 2 @32a94c80d4af2e561279db6d3f4760c7c1d991b2）: 「中身を隠さない」の頁末尾の確認は #/settings だけ（web/e2e/ch31-nav.spec.ts:106-118）で、Scenario の「上の各画面」を測らない。24 px の Scenario の THEN「輪郭が出る」も未測定（:187-200）
 - 判定: ADDRESSED（re-review 3 @6e409435a3541a4e90c09b4fca078e5b1ac36173）
 - 判定: NOT ADDRESSED（re-review 4 @f845b0074c7dea8d394e2ab2d924dd95beb56fca）: loop は全画面に書かれている（web/e2e/ch31-nav.spec.ts:45-82,106-118,188-202）が、open() が :30 の networkidle で時間切れになり、測定が実行されない。
+- 処置: fixed 1.2 — 継続通信で終わらない `networkidle` を使わず、各画面の本文を変える読み出し完了と2フレームを待ってから全画面を測るようにした。
 
 ## R4. 引き継ぎの添え書きに内部の名前（`c01-photo`）が出ても、作り手の言葉の検査も引き継ぎの 2 本も通る
 - 成果物: `web/src/CoverageGrid.tsx:87` / `web/e2e/ch31-plain-words.spec.ts:23-51,145-179`
@@ -310,6 +311,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 
 - 処置: fixed 1.2 — 全画面で本文を測る前に network idle と main の可視を待つようにし、遅れて描かれる設定画面の末尾を古いレイアウトで測らないようにした。
 - 判定: NOT ADDRESSED（re-review 4 @f845b0074c7dea8d394e2ab2d924dd95beb56fca）: web/e2e/ch31-nav.spec.ts:30 に足した waitForLoadState("networkidle") が返らず、単独実行でも 120 秒の時間切れで落ちる。
+- 処置: fixed 1.2 — `networkidle` の待機を、画面ごとの読み出し完了と描画フレームの待機へ置き換え、負荷下でも測定を始められるようにした。
 
 ## R26. 報告は e2e を「試験本体は未実行」としているが、ログ 20261213-015406-ch31-settle-e2e-r2.log では 43 本が走り 40 passed・3 failed だった。
 - 成果物: .superpowers/sdd/ch31-settle/report.md
@@ -326,7 +328,11 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - 根拠: web/e2e/ch31-nav.spec.ts:30（re-review 4 の New Breakage。Critical）
 - kind: technical
 
+- 処置: fixed 1.2 — `open()` の共通待機を継続通信に依らない画面ごとの読み出し完了へ置き換え、全16本が完走することを確認した。
+
 ## R28. 値の送信が届かず送り直し待ちの状態で、上限超過のひとことの欄を離れると、hold(…, false) が送り直し待ちを消し heldValueRef も立てない。直したひとことを送る間は noteOnly=true になり、未保存の値が確かめの一覧から抜ける（コード読みのみ）。
 - 成果物: web/src/FeelView.tsx
 - 根拠: web/src/FeelView.tsx:464（re-review 4 の New Breakage。Minor）
 - kind: technical
+
+- 処置: fixed 2.2 — ひとことだけを上限超過で保留するときは既存の送り直し待ちを消さず、直したひとことの送信中も未送信の値と送り直し待ちを確認へ残すようにした。unit回帰テストを追加した。

@@ -429,7 +429,9 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
       heldValueRef.current = true;
       setPick({ v, e });
     }
-    setPending((all) => without(all, "day"));
+    // ひとことだけが上限を超えた場合は、先に届かなかった値の送り直しを消さない。
+    // その値は欄を直して送る間も、離れる確認に残す（review/code.md R28）。
+    if (hasHeldValue) setPending((all) => without(all, "day"));
     setNotice({ bad: true, text: m.held(numberText(NOTE_MAX_CHARS)) });
   };
 
