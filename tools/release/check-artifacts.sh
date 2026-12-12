@@ -8,7 +8,12 @@ quiet_build() {
   "$@" >"$log" 2>&1 || { tail -n 40 "$log" >&2; return 1; }
 }
 . "$root/tools/release/android-tools.sh"
-usage() { echo "使い方: $0 <置き場> [--channel <release|beta|nightly>] [--allow-debug-key] [--expect-version <版番号>] [--asset-version <名前の版>] [--expect-commit <commit>] [--expect-license <ファイル>] | check <置き場> [...] | apk-same <署名した APK> <署名していない APK> | apk-version --expect-version <版番号> <apk...> | apk-build <版番号> | apk-label <apk> | apk-manifest <apk> | --self-test | --self-test-android" >&2; exit 2; }
+usage() { echo "使い方: $0 <置き場> [--channel <release|beta|nightly>] [--allow-debug-key] [--expect-version <版番号>] [--asset-version <名前の版>] [--expect-commit <commit>] [--expect-license <ファイル>] | check <置き場> [...] | label-verify <署名ファイル> <公開鍵> <サーバの zip> <PC の収集アプリの zip> | apk-same <署名した APK> <署名していない APK> | apk-version --expect-version <版番号> <apk...> | apk-build <版番号> | apk-label <apk> | apk-manifest <apk> | --self-test | --self-test-android" >&2; exit 2; }
+
+label_verify() {
+  [[ $# == 4 ]] || usage
+  "$root/tools/release/label-key.sh" verify "$1" "$2" "$3" "$4"
+}
 
 apk_dump() {
   local apk="$1"; [ -f "$apk" ] || die "APK が無い: $apk"
@@ -1062,6 +1067,7 @@ self_test() {
 }
 
 case "${1:-}" in
+  label-verify) shift; label_verify "$@" ;;
   apk-version) shift
     [ "${1:-}" = --expect-version ] && [ "$#" -ge 2 ] || usage
     want="$2"; shift 2

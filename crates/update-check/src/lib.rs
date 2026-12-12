@@ -534,6 +534,36 @@ mod tests {
     }
 
     #[test]
+    fn st64_label_vectors() {
+        let vectors: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../docs/contracts/label-sig-vectors.json"
+        ))
+        .unwrap();
+        let public_key_pem = vectors["public_key"].as_str().unwrap();
+        let public_key = public_key_pem
+            .lines()
+            .filter(|line| !line.starts_with("-----"))
+            .collect::<String>();
+        let public_key = STANDARD.decode(public_key).unwrap();
+        let public_key = public_key.split_last_chunk::<32>().unwrap().1.to_vec();
+        for case in vectors["cases"].as_array().unwrap() {
+            let result = verify_label_signature(
+                case["signature_file"].as_str().unwrap().as_bytes(),
+                &[public_key.as_slice()],
+                case["number"].as_str().unwrap(),
+                case["executable"].as_str().unwrap(),
+                case["sha256"].as_str().unwrap(),
+            );
+            assert_eq!(
+                result.is_ok(),
+                case["expected"].as_bool().unwrap(),
+                "{}",
+                case["name"]
+            );
+        }
+    }
+
+    #[test]
     fn st64_label_rejects_missing_line() {
         let (file, key, _) = st64_label_fixture();
         let file = String::from_utf8(file)
