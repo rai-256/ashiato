@@ -52,3 +52,19 @@ Task の範囲外の機能変更は行っていない。秘密鍵は自己試験
 ### Fix self-review
 
 - F1/F2 以外のコード変更は行っていない。`ASHIATO_LABEL_KEY` の secret は workflow 全体で label.yml のみ、label.yml 内では apply の move step のみであることを確認した。
+
+## Fix report: re-review 1 F1/F8
+
+- F1: `check-guards.sh workflows` が `.yml` と `.yaml` の全 workflow を列挙し、`ASHIATO_LABEL_KEY:` の参照が label.yml の apply/move step の 1 か所だけであることを検査するようにした。自己試験には label.yml の workflow 直下 env、ci.yml、number.yml へ secret を注入する変異を追加した。
+- F8: number.yml の secret 注入変異を検査する前に、直前の ci.yml の secret 注入変異を正常な ci.yml へ戻すようにした。
+
+### Fix verification
+
+- `tools/release/check-guards.sh --self-test`: PASS (rc=0)
+- `scripts/verify-run 3.1`: 4/4 PASS (label self-test、guards self-test、workflows、actionlint/docker fallback)
+- `git diff --check`: PASS
+
+### Fix self-review
+
+- F1/F8 の範囲だけを修正し、F9/F10 は今回の open findings に含まれないため変更していない。
+- 現行の全 workflow で secret の参照は label.yml の apply/move step 1 か所だけであることを確認した。
