@@ -34,3 +34,8 @@
 - 検証: `scripts/verify-run 13.1` は sandbox 内で `/dev/kvm` により 2 本が BLOCKED_INFRA となった後、sandbox 外で再実行して rc=0（203 秒）。
 
 - R24: `public-title.sh` の IPv6 判定から圧縮形を必須にする先読みを外し、展開形も伏せるようにした。3 つの再現例はすべて `（題は手元の結果に）` となることを確認した。`tools/tsukau/public-title.sh --self-test` rc=0（23 秒）。
+
+- R11: 外側の準備上限を 9,960 秒（内側 9,360 秒 + cleanup 600 秒）にし、自己試験で余白を確認した。
+- R21: Python の監督役が batch の新しい process group へ TERM を渡し、内側 `timeout --foreground` を同じ group に残した。前面の内側 timeout を待たず 2 秒の上限で片付く自己試験を追加した。
+- R25: 圧縮 IPv6 と 3 区切り以上の展開 IPv6 は伏せ、`12:34:56` は残す判定と自己試験を追加した。
+- 検証: `scripts/verify-run 5.1` rc=0（sandbox 外で 90 秒）。`tools/tsukau/public-title.sh --self-test` rc=0（20 秒）。

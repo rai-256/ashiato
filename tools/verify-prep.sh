@@ -151,10 +151,30 @@ EOF
 
 # ---- 使ってみる席（CH21）
 # 席の呼び出しが落ちても・終わらなくても準備は続ける。上限は台本が出す
-# 全体の値と同じに保つ。timeout 自身を新しい session の先頭にして、上限時は
-# verify-batch とその foreground の timeout を同じ process group へ TERM する。
-# bash の wait 中の trap に任せると、内側の timeout が終わるまで片付けが遅れる。
-if seat_para="$(setsid timeout -k 60 "${TSUKAU_TEST_PREP_LIMIT_S:-9360}" tools/tsukau/verify-batch.sh "$tag")" && [ -n "$seat_para" ]; then
+# 内側の合計 9,360 秒に、作業ツリー・初期化・片付けの 600 秒を足す。外側の
+# TERM は Python の監督役が新しい session の verify-batch とその前面の timeout
+# に渡す。bash の wait 中の trap だけに任せると、内側の期限まで片付けが遅れる。
+if seat_para="$(timeout -k 60 "${TSUKAU_TEST_PREP_LIMIT_S:-9960}" python3 - tools/tsukau/verify-batch.sh "$tag" <<'PY'
+import os
+import signal
+import subprocess
+import sys
+
+child = subprocess.Popen(sys.argv[1:], start_new_session=True)
+
+def stop_child(signum, _frame):
+    try:
+        os.killpg(child.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    sys.exit(128 + signum)
+
+signal.signal(signal.SIGTERM, stop_child)
+signal.signal(signal.SIGHUP, stop_child)
+signal.signal(signal.SIGINT, stop_child)
+sys.exit(child.wait())
+PY
+)" && [ -n "$seat_para" ]; then
   :
 else
   seat_para="使ってみる席: 呼べなかった（\`tools/tsukau/verify-batch.sh\` が非 0 で終わったか、上限で打ち切った）"

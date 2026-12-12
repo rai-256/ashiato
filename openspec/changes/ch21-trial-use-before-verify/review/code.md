@@ -386,3 +386,17 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 成果物: tools/tsukau/public-title.sh
 - 根拠: tools/tsukau/public-title.sh:65（re-review 4 の New Breakage。Minor）
 - kind: technical
+
+## settle（2026-12-12, re-review 4）
+
+### R11
+
+- 処置: fixed 5.1 —— 外側の上限を内側の合計 9,360 秒より cleanup 用の 600 秒だけ長い 9,960 秒にし、`--print-limits` と自己試験でその差を固定した。
+
+### R21
+
+- 処置: fixed 5.1 —— 外側の timeout は Python の監督役を通し、新しい session の batch process group へ TERM を渡す。内側の `timeout --foreground` は同じ group に残すため、前面の timeout を待たず batch の cleanup が走ることを実測する自己試験を追加した。
+
+### R25
+
+- 処置: fixed D12 —— IPv6 は圧縮形なら `::`、展開形なら少なくとも 3 個の区切りを必須にして、`12:34:56` は公開の題として残す自己試験を加えた。

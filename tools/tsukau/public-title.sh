@@ -61,8 +61,9 @@ path = re.compile(r"(?:^|[^A-Za-z0-9])(?:~/|\$(?:\{HOME\}|HOME)(?=/|$|[^A-Za-z0-
 mail = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 ipv4 = re.compile(r"(?<![0-9])[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?![0-9])")
 # 圧縮形・展開形の IPv6 を伏せる。ラベル直後の ':' は許す一方、
-# 時刻（12:34）や Rust のパス（std::fs）は始点の前が英数字なので除く。
-ipv6 = re.compile(r"(?i)(?<![A-Za-z0-9])(?:[0-9a-f]{0,4}:){2,}[0-9a-f:]*(?![A-Za-z0-9:])")
+# 時刻（12:34 / 12:34:56）と Rust のパス（std::fs）は除く。圧縮形は `::` を、
+# 展開形は少なくとも 3 個の区切りを必須にして、数値だけの時刻とは区別する。
+ipv6 = re.compile(r"(?i)(?<![A-Za-z0-9])(?:(?=[0-9a-f:]*::)(?:[0-9a-f]{0,4}:){2,}[0-9a-f:]*|(?:[0-9a-f]{1,4}:){3,}[0-9a-f:]*)(?![A-Za-z0-9:])")
 for t in titles:
     low = t.lower()
     hit = (any(s in t for s in secrets) or any(n in low for n in names)
@@ -176,10 +177,10 @@ self_test() {
   else ng "私的な形の題の出力が違う: $out"; fi
 
   # IPv6 の形は伏せるが、時刻や言語の名前空間は伏せない。
-  out="$(cd "$t/cwd" && printf '%s\n' '12:34 に画面を開く' '16:9 の写し' 'std::fs が失敗する' '${HOME}/x を見る' '$HOME を見る' \
+  out="$(cd "$t/cwd" && printf '%s\n' '12:34 に画面を開く' '12:34:56 に失敗する' '16:9 の写し' 'std::fs が失敗する' '${HOME}/x を見る' '$HOME を見る' \
     | "$root/tools/tsukau/public-title.sh")"
-  if [[ "$(sed -n '1,3p' <<<"$out")" == $'12:34 に画面を開く\n16:9 の写し\nstd::fs が失敗する' \
-        && "$(sed -n '4,5p' <<<"$out")" == "$HIDDEN"$'\n'"$HIDDEN" ]]; then
+  if [[ "$(sed -n '1,4p' <<<"$out")" == $'12:34 に画面を開く\n12:34:56 に失敗する\n16:9 の写し\nstd::fs が失敗する' \
+        && "$(sed -n '5,6p' <<<"$out")" == "$HIDDEN"$'\n'"$HIDDEN" ]]; then
     ok IPv6 と似た題を誤って伏せず HOME の形は伏せた
   else ng "IPv6 と HOME の形の出力が違う: $out"; fi
 

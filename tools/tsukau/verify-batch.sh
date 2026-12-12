@@ -144,7 +144,8 @@ scopes() {
 SEAT_MINUTES=10 SEAT_TOKENS=200000          # 毎回
 RECHECK_MINUTES=5 RECHECK_TOKENS=100000     # 直した後の確かめ直し
 TERM_S=1860 KILL_S=360                      # 立てる上限 900 + 席 600 + 片付け 300 + 60 で SIGTERM、さらに 360 秒待って止める
-BUILD_LIMIT_S=2400 TOTAL_LIMIT_S=9360       # PC の組み立て・準備の全体（組み立て + 3 つの相手の 2,220 秒ずつ + 300）
+BUILD_LIMIT_S=2400 TOTAL_LIMIT_S=9360       # PC の組み立て・準備の内側の合計（組み立て + 3 つの相手の 2,220 秒ずつ + 300）
+PREP_LIMIT_S=9960                           # 外側: 内側の合計 + 作業ツリー・初期化・片付けの余白 600
 TSUKAU_AVD=ashiato-tsukau-api35
 HIDDEN_TITLE='（題は手元の結果に）'
 
@@ -557,7 +558,9 @@ do_target() {
   local scope out="$WORK/$t.out" before after rc=0 timed=0 leftover=0
   scope="$(cut -f3 "$keep")"
   before="$(snap)"
-  env PATH="$SEAT_PATH" "${env_args[@]}" "$TIMEOUT" -k "${TSUKAU_TEST_KILL_S:-$KILL_S}" "${TSUKAU_TEST_TERM_S:-$TERM_S}" \
+  # 外側の監督役がこの batch の process group へ TERM を渡せるよう、timeout は
+  # 自分だけの process group を作らない。これで前面実行中でも cleanup が遅れない。
+  env PATH="$SEAT_PATH" "${env_args[@]}" "$TIMEOUT" --foreground -k "${TSUKAU_TEST_KILL_S:-$KILL_S}" "${TSUKAU_TEST_TERM_S:-$TERM_S}" \
     "$PY" "${TSUKAU_TEST_TSUKAU_PY:-$WT/scripts/tsukau.py}" run --repo "$WT" --scope "$scope" --target "$t" \
     --minutes "$minutes" --tokens "$tokens" --label "verify-$TAG" >"$out" 2>"$WORK/$t.err" </dev/null || rc=$?
   { echo "== $t: rc=$rc（--minutes $minutes --tokens $tokens）"; cat "$WORK/$t.err"; echo "-- stdout"; cat "$out"; } >>"$LOG"
@@ -1172,7 +1175,7 @@ test_seat() {
   check "ほかの AVD のエミュレータは残りに数えない" "携帯: 時間の上限で打ち切った" "$(para 携帯)"
 
   # Scenario: 打ち切りの秒数は、立てる上限・席の時間・片付けの和で決まる
-  check "--print-limits" "term_s=1860 kill_s=360 build_s=2400 total_s=9360" "$("$SELF" --print-limits | paste -sd' ')"
+  check "--print-limits" "term_s=1860 kill_s=360 build_s=2400 total_s=9360 prep_s=9960" "$("$SELF" --print-limits | paste -sd' ')"
 
   # Scenario: 打ち切った後でも、最後の行が読めて席が終えていれば結果を写す
   reset_case; d="$T/s18"; mk_case "$d" t1 "$WEB"
@@ -1386,17 +1389,20 @@ test_prep() {
   check "既存の段落は先頭に残る" "既存の段落" "$(head -1 "$d/dist/verify-t/manifest.md")"
   d="$T/prep2"
   # Scenario: 席の呼び出しが終わらなくても、上限で打ち切って準備を続ける
-  run_part "$d" 'trap "echo batch-term > batch-term; exit 143" TERM; timeout 20 bash -c '\''trap "echo inner-term > inner-term; exit 0" TERM; while :; do sleep 1; done'\'' & wait' 2
+  start="$(date +%s)"
+  run_part "$d" 'trap "echo batch-term > batch-term; exit 143" TERM; timeout --foreground 20 bash -c '\''trap "echo inner-term > inner-term; exit 0" TERM; while :; do sleep 1; done'\''' 2
+  elapsed="$(( $(date +%s) - start ))"
   check "rc=0（上限で打ち切った）" "0" "$PREP_RC"
   check "打ち切ったので呼べなかった段落" "1" "$(grep -c '^使ってみる席: 呼べなかった' "$d/dist/verify-t/manifest.md" || true)"
   check "上限で verify-batch へ TERM が届く" "batch-term" "$(cat "$d/batch-term" 2>/dev/null || true)"
   check "上限で内側の timeout の子へも TERM が届く" "inner-term" "$(cat "$d/inner-term" 2>/dev/null || true)"
+  check "前面の内側 timeout を待たずに打ち切る" "1" "$((elapsed <= 4))"
   d="$T/prep3"
   run_part "$d" 'echo "画面: 試した（件数 1）"' ""
   check "席の段落が空行を挟んで足される" $'既存の段落\n\n画面: 試した（件数 1）' "$(cat "$d/dist/verify-t/manifest.md")"
-  # Scenario: 準備の席の部分の上限は、席の呼び出しの全体の上限と同じ
+  # Scenario: 準備の外側の上限は、内側の合計より片付けの余白 600 秒だけ長い
   lim="$(grep -o 'TSUKAU_TEST_PREP_LIMIT_S:-[0-9]*' "$part" | head -1 | sed 's/.*:-//')"
-  check "既定の上限 = total_s" "$("$SELF" --print-limits | sed -n 's/^total_s=//p')" "$lim"
+  check "既定の上限 = total_s + 600" "$(( $("$SELF" --print-limits | sed -n 's/^total_s=//p') + 600 ))" "$lim"
   # Scenario: 席の段落は、既存の段落の後に足すだけ
   n_before="$(grep -n 'cat > "\$out/manifest.md"' "$prep" | head -1 | cut -d: -f1)"
   check "挟んだ部分は manifest.md を書く行より後" "1" "$([[ -n "$n_before" && "$(grep -n '^# ---- 使ってみる席（CH21）' "$prep" | head -1 | cut -d: -f1)" -gt "$n_before" ]] && echo 1 || echo 0)"
@@ -1424,7 +1430,7 @@ case "${1:-}" in
     [[ -n "${2:-}" ]] || { echo "使い方: verify-batch.sh --scopes <tag>" >&2; exit 2; }
     scopes "$2" ;;
   --print-limits)
-    printf 'term_s=%s\nkill_s=%s\nbuild_s=%s\ntotal_s=%s\n' "$TERM_S" "$KILL_S" "$BUILD_LIMIT_S" "$TOTAL_LIMIT_S" ;;
+    printf 'term_s=%s\nkill_s=%s\nbuild_s=%s\ntotal_s=%s\nprep_s=%s\n' "$TERM_S" "$KILL_S" "$BUILD_LIMIT_S" "$TOTAL_LIMIT_S" "$PREP_LIMIT_S" ;;
   --print-seat-path) seat_path ;;
   real-check-seat-path) real_check_seat_path ;;
   -*|"") echo "使い方: verify-batch.sh <tag> | --scopes <tag> | --print-limits | --print-seat-path | real-check-seat-path | --self-test" >&2; exit 2 ;;
