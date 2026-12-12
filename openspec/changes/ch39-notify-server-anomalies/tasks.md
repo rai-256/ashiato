@@ -121,12 +121,12 @@ Windows の実行時テスト（`tests/runtime_windows.rs`）は Windows でし�
 
 `web/src/ServerAlertBand.tsx`（新規）・`Root.tsx` の `Bands`・`messages.ts`・`web/src/serverAlerts.ts`（新規。応答の型と文面の組み立て）。試験は `web/e2e/ch39-server-alert-band.spec.ts`（新規。本物のブラウザ）と `web/src/__tests__/server-alert-band.test.tsx`（形の守りと文面の組み立てだけ）。design D10（仮）・D12（仮）・D15。
 
-- [ ] 10.1 帯を書き、`Bands` の `OutageBand` の次に置く。頁の読み込みで `/api/server-alerts` を 1 回。`ready` で知っている 1 件があるときだけ出す。文面は D7。
+- [x] 10.1 帯を書き、`Bands` の `OutageBand` の次に置く。頁の読み込みで `/api/server-alerts` を 1 回。`ready` で知っている 1 件があるときだけ出す。文面は D7。
   検証: `bash -o pipefail -c 'cd web && npx vitest run src/__tests__/server-alert-band.test.tsx 2>&1 | tee "$TMPDIR/vt.log" && grep -Eq "Tests +[1-9][0-9]* passed" "$TMPDIR/vt.log"'` rc=0
-- [ ] 10.2 本物のブラウザで確かめる（D12: 表示の Scenario は `page.route` で Task 4.2 の材料を返す。端末識別子の Scenario はブラウザが送った要求の URL を見る）。アサートは帯の有無・文字・問い合わせの回数と URL。
+- [x] 10.2 本物のブラウザで確かめる（D12: 表示の Scenario は `page.route` で Task 4.2 の材料を返す。端末識別子の Scenario はブラウザが送った要求の URL を見る）。アサートは帯の有無・文字・問い合わせの回数と URL。
   Scenario: `サーバの異常があると 1 日の画面の上に帯が出る` / `サーバの異常の帯は稼働状況の頁にも出る` / `サーバの異常が無ければ帯は出ない` / `判定を待っている間はサーバの異常の帯が出ない` / `サーバの異常の問い合わせに失敗したら帯は出ない` / `サーバの異常の帯は頁を開いたときに 1 回だけ問い合わせる` / `知らない種類の 1 件は帯に出ない` / `画面はサーバの異常の一覧を端末識別子を添えずに問い合わせる`。
   検証: `bash -o pipefail -c 'set -a; [ -f .env ] && . ./.env; set +a; cd web && npx playwright test e2e/ch39-server-alert-band.spec.ts 2>&1 | tee "$TMPDIR/et.log" && test "$(grep -Eo "[0-9]+ passed" "$TMPDIR/et.log" | tail -1 | cut -d" " -f1)" -ge 8'` rc=0（8 本以上）
-- [ ] 10.3 CH35 の途切れの帯が変わらない。
+- [x] 10.3 CH35 の途切れの帯が変わらない。
   検証: `bash -o pipefail -c 'set -a; [ -f .env ] && . ./.env; set +a; cd web && npx playwright test e2e/ch35-outage-band.spec.ts 2>&1 | tee "$TMPDIR/et35.log" && test "$(grep -Eo "[0-9]+ passed" "$TMPDIR/et35.log" | tail -1 | cut -d" " -f1)" -ge 9'` rc=0（9 本以上）
 
 ## Task 11: 縦串・申し送り・全体の検査
