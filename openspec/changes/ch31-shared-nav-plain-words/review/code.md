@@ -449,3 +449,30 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 
 - 処置: fixed 1.2 — 並びの PC の測定で `/api/outages` を差し替えて途切れの帯を必ず出し、帯の下端の一覧が 1 件以上あることを確かめてから比べる（`-Infinity` で何も比べない状態を無くした）。
 - 判定: ADDRESSED（re-review 7 @a37030ed6b5a215ff52ef8137cfea79aef502dc7）
+
+## final review 2（5a99e38..0812109）
+
+## R37. 気分の画面で R32 の「詳しく」（`WhyDetails`）が `role="status"` の div の中にあり、知らせの読み上げに summary「詳しく」も混ざる。R13 と同じ型で、MasterView・PlaceForms は alert の外に置いているのに気分の画面だけずれている。
+- 成果物: web/src/FeelView.tsx
+- 根拠: web/src/FeelView.tsx:490-514（`{notice?.why !== undefined && <WhyDetails … />}` が `<div role="status" data-testid="feel-notice">` の内側の :513）。直し方: status の div の閉じタグの後ろへ移す（final review 2。Minor）
+- kind: technical
+
+## R38. 知らない種別の名前が「詳しく」の中だけに出ることを描画で確かめる試験が places-change.test.tsx にしか無く、FeelView の rejected 分岐と MasterView の `WriteForm`・`NameForm` では `<WhyDetails>` を消しても全部緑になる（文に名前が出ないことは型と attributes.test.ts が守る）。
+- 成果物: web/src/__tests__/FeelView.test.tsx, web/src/__tests__/master-form.test.tsx
+- 根拠: web/src/__tests__/places-change.test.tsx:173 だけが見る。web/src/FeelView.tsx:384-397、web/src/MasterView.tsx:580-586、web/src/MasterView.tsx:659-665 に対応する試験が無い（final review 2。Minor）
+- kind: technical
+
+## R39. 新しいファイル `leave.tsx` と `FailureDetails.tsx` に SPDX の頭書きが無い（他の新しいファイル、例えば SiteNav.tsx には付いている）。`tools/check-spdx.sh` は頭書きの無いファイルを見逃すので CI は落ちない。
+- 成果物: web/src/leave.tsx, web/src/FailureDetails.tsx
+- 根拠: web/src/leave.tsx:1、web/src/FailureDetails.tsx:1（web/src/SiteNav.tsx:1 の `// SPDX-License-Identifier: …` と比べた）（final review 2。Minor）
+- kind: technical
+
+## R40. `places.rejectedOther` の字下げが 4 桁で、`places` の他の鍵（6 桁）とずれている（体裁のみ）。
+- 成果物: web/src/messages.ts
+- 根拠: web/src/messages.ts:690-691（final review 2。Minor）
+- kind: technical
+
+## R41. 上限超えで値を保留した後、ひとことを前に送った文と同じ所まで削って欄を離れると、`keepNote` が先に return して保留した値が送られず、ボタンは押された見た目のまま残る。R34 の直しで離れるときの確かめには値が出るようになったが、とどまっている間は気付きにくい。CH31 以前からある振る舞い（範囲の外なら申し送りでよい）。
+- 成果物: web/src/FeelView.tsx
+- 根拠: web/src/FeelView.tsx:475（`keepNote` の早期 return。保留の印 `heldValue` は立ったまま）（final review 2。Minor）
+- kind: technical
