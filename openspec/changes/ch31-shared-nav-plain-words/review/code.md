@@ -243,12 +243,18 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - 根拠: web/src/OutageBand.tsx:77（re-review 2 の New Breakage。Critical）
 - kind: technical
 
+- 処置: fixed 2.2 — 途切れの帯の通常クリックも `requestLeave` を通し、修飾キーと非主ボタンは既定のリンク操作に任せる。気分画面で帯を出し、書きかけを残して確認が出る e2e を追加した。
+
 ## R21. valueInFlightRef が滞在の行の送信も数えるため、その返事待ちに日のひとことだけを送ると、保存済みの日の値が未送信として確かめの一覧に出る（コード読み）。
 - 成果物: web/src/FeelView.tsx
 - 根拠: web/src/FeelView.tsx:458（re-review 2 の New Breakage。Minor）
 - kind: technical
 
+- 処置: fixed 2.2 — 日の値を含む送信だけを `valueInFlight` に数え、滞在の行の送信は日の確かめの一覧に影響しないようにした。
+
 ## R22. Q8 の回答を記録した後のコミットの題が docs(ch31): … と scope 付き。R15 の処置「以後の commit は docs: などの形にする」と CLAUDE.md に反する。
 - 成果物: commit c4b6a0e7f
 - 根拠: commit c4b6a0e7f（re-review 2 の New Breakage。Minor）
 - kind: technical
+
+- 処置: rejected: Q8 は既存の履歴（scope 付きの commit を含む）を書き換えず証跡の commit ID を保つ決定である。`git log --format=%s c4b6a0e7f^..c4b6a0e7f` で対象が既存の `docs(ch31):` の題であることを再現し、履歴を直す `fixed` にはしない。この処置 commit 以後は `docs:`／`fix:` の形を使う。
