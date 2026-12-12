@@ -34,7 +34,7 @@
 
 ## Task 1: 署名ファイルを確かめる関数（共有の部品）
 
-- [ ] 1.1 署名ファイルを読んで確かめる純粋な関数を、インストーラと PC の収集アプリが同じものを使える置き場（`crates/update-check` か新しい小さな crate）に置く（D2（仮））: 入力は署名ファイルのバイト・信じる公開鍵の並び・自分の版番号・確かめる実行ファイルの名前と SHA-256 の組。網に繋がない。
+- [x] 1.1 署名ファイルを読んで確かめる純粋な関数を、インストーラと PC の収集アプリが同じものを使える置き場（`crates/update-check` か新しい小さな crate）に置く（D2（仮））: 入力は署名ファイルのバイト・信じる公開鍵の並び・自分の版番号・確かめる実行ファイルの名前と SHA-256 の組。網に繋がない。
   1 行目の版・`number`・`commit`・`sha256` の行・`key`・`signature` を D2 の形で読み、知らない行・欠けた行・同じ名前の 2 つ目の行・`key` と署名の鍵の食い違い・番号の食い違い・SHA-256 の食い違い・署名の不一致を、理由（無い / 合わない）つきで断る。`ring` の Ed25519 で確かめる。
   試験（`#[cfg(test)]`、名前は `st64_label_`。試験の中で `ring` で鍵を作って署名する）: 通る 1 本と、断る理由ごとに 1 本ずつ（行の欠け・余分な行・同じ行の 2 つ目・番号違い・SHA-256 違い・信じない鍵・署名の 1 バイト違い・空のファイル）
   検証: `bash -c 'scripts/quiet-run ct -- cargo test --workspace st64_label_ && test "$(cargo test --workspace st64_label_ -- --list 2>/dev/null | grep -c ": test$")" -ge 9'` rc=0 / `tools/check-licenses.sh` rc=0 / `tools/check-vulns.sh` rc=0
