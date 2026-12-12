@@ -272,3 +272,67 @@
   本人が拠点内の暗号化を入れる（Q1・D5「状態の置き場で扱う平文は DB の写しだけ」・手順 5「DB の一時の写しを消す」）のは平文を置かないためなので、入れているのに行動の履歴の全体が平文で期限なく残る。後で消した記録もこの写しには残り、端末やドライブを拾った人には暗号化した組より先にこちらが読める
 - kind: technical
 - 提案: `db_stage` を守る guard（`Drop` で `remove_tree`）にして、どの戻りでも消す。加えて、回の初めに `backups\staging` の下の前の回の残りを掃く（落ちた・止まった回の分）。失敗の分岐ごとに「`staging` が空」を見る試験を置く
+
+## /code-review（9b644ff..8832785）
+
+見た: Claude Code の組み込みの `/code-review`（10 件）。写しは scripts/code_review_record.py
+
+## R14. With local encryption on, every backup run is a full set. Incrementals never happen. `chain_end` reads `<set>/db/backup_manifest` raw and compares its SHA-256 to `db_manifest_sha256`, but `encrypt_db_tree` has replaced that file with age ciphertext and the stored hash is of the plaintext. The hashes never match, so `extendable` is always false. Fix: when the set has `encryption.json`, decrypt the manifest (`decrypt_bytes`) before hashing it and reading the end LSN.
+- 成果物: crates/server/src/backup/run.rs:1806
+- 根拠: ASHIATO_BACKUP_ENCRYPT=true plus a stored key. A full set is taken on Sunday. On Monday an incremental is requested: chain_end hashes the ciphertext, gets a mismatch and returns None, so parent=None and a full set is taken. Every day writes a full DB copy, which uses up disk and breaks D11.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R15. The decrypted parent manifest handed to pg_basebackup is at the wrong path. `decrypt_db_tree(parent/db, db_stage/parent)` writes files directly under `db_stage/parent/` (for example `db_stage/parent/backup_manifest`). The code then passes `db_manifest_path(db_stage/parent)`, which is `db_stage/parent/db/backup_manifest` and does not exist. It also decrypts the whole parent DB tree when only the manifest is needed. Fix: decrypt only `backup_manifest` to `db_stage/parent/backup_manifest` and pass that path.
+- 成果物: crates/server/src/backup/run.rs:1321
+- 根拠: Once the chain_end bug is fixed and an encrypted parent is chosen, pg_basebackup --incremental is given a manifest path that does not exist. It fails and the run always falls back to a full copy. Meanwhile a plaintext copy of the whole parent DB sits in staging, and ensure_room does not count its size.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R16. This change deletes the adopted media and archive originals when there is no room for the fallback full copy. Before, this branch called `fs::remove_dir(part)`, which removes only an empty directory: the code comment says "引き継いだ原本があれば残り" (adopted originals are kept). It now calls `remove_tree(db_stage)`, and with encryption off `db_stage == part`, so the whole `.part` is removed, including the adopted media and archive copies that `*written` still points to. Fix: with encryption off, keep `fs::remove_dir(part)`; with encryption on, remove only the staging tree.
+- 成果物: crates/server/src/backup/run.rs:1356
+- 根拠: Encryption off. A `.part` holding media originals is adopted. The incremental fails, the full falls back, and ensure_room returns NoSpace. remove_tree(part) deletes the adopted originals, so the next run has to copy all media again, and the status still points at a `.part` that is gone.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R17. A plaintext DB copy is left in `backups/staging/<name>` whenever an encrypted run fails part-way. Cleanup happens only on the success path after `encrypt_db_tree`. Every early return leaves it behind: DbCopyFailed, VerifyFailed, the `copied != Done` check, an encryption failure, or a stop request. Nothing else ever cleans `staging`. The decrypted `parent` tree also stays there. Fix: remove `db_stage` on every exit when encrypted (for example with a drop guard), and clear `staging` at startup.
+- 成果物: crates/server/src/backup/run.rs:1305
+- 根拠: pg_verifybackup fails, or the service stops during encryption. The plaintext DB files in state_dir/staging/<name>/db stay on C: indefinitely. That defeats local encryption and adds about one DB size of disk use for each failed run.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R18. Nothing is ever sent off-site in production. `Sender` / `SenderConfig` are only built in tests. No ST30 run and no service startup creates a Sender or calls `receive`. The private-network check (`target::addresses_are_private`) and `repository_action` are also never called outside tests. The status API reports `not_configured`/`ok` from a record nobody writes. Fix: build a Sender from server.json (ASHIATO_OFFSITE_*) and the stored key, feed it notices at the end of `run_to` (Task 7.1), and run the private-network check before connecting.
+- 成果物: crates/server/src/offsite/sender.rs:120
+- 根拠: The user runs `offsite-key new` and `offsite-dest`, and a full set completes. No restic process starts, the repository stays empty, and `GET /backup-status` offsite.status never becomes `ok`.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R19. `backup-decrypt` output still has an encrypted `manifest.json`, so ST30 cannot read the restored set. `decrypt_tree` copies any file named `manifest.json` as-is, but the server writes the set manifest with `encrypt_bytes` (age). It also matches `manifest.json` at any depth, so a user media file with that name is copied as ciphertext. The test only passes because it writes a plaintext manifest. Fix: decrypt the top-level manifest.json too, skip only the top-level `encryption.json`, and build the test input from the server's real encryption path.
+- 成果物: crates/installer/src/offsite.rs:134
+- 根拠: A set encrypted by the server is decrypted with the paper key. output/manifest.json is still age ciphertext, so ST30's scan treats the set as unreadable and the restore steps cannot use it, which breaks the Scenario 紙の鍵で解いた組は、暗号化しない組と同じ形になる.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R20. The sender only checks whether a receipt exists. It ignores the receipt's URL and id. After `offsite-dest` changes the URL, the old receipt is still there, so no `init` runs on the new URL and every send fails. A repository whose id differs from the receipt is never reported as `repo_mismatch`. Fix: use `repository_action(receipt, url, restic.repository_id().ok())`: Create triggers init and records the receipt, Missing maps to repo_missing, Mismatch maps to repo_mismatch.
+- 成果物: crates/server/src/offsite/sender.rs:223
+- 根拠: The receipt is for rest:http://old/... and the user sets rest:http://new/.... read_receipt returns Some, so init is skipped. `snapshots` on the new URL fails (exit 10 or 'repository does not exist'), and every send ends as failing/repo_missing indefinitely.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R21. Snapshot times are off by the machine's UTC offset. `--time` is given `at` (UTC) formatted without a timezone, and restic reads that string as local time. On a JST Windows PC every snapshot is stored 9 hours earlier than the set's real time. The retention's japan_date, its 12-month boundary and its `time <= taken_at` checks then work on shifted dates. Fix: format with `at.with_timezone(&Local)`, or include the offset.
+- 成果物: crates/server/src/offsite/restic.rs:229
+- 根拠: A set taken at 2026-12-13 01:00 JST (16:00Z on 12-12) is sent as "2026-12-12 16:00:00", which restic stores as 12-12 16:00 JST. japan_date gives 12-12 instead of 12-13, so the snapshots that land on the 12-month boundary day are removed a day early or kept a day late.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R22. Plaintext sets from before encryption was turned on become 'unreadable' as soon as a key is configured. `scan_sets_with_key` always runs `decrypt_bytes` on manifest.json when a key is given, so a plaintext JSON manifest fails, and the plaintext fallback only exists for `key.is_none()`. Unreadable sets are never pruned by retention and never chosen by the sender. Fix: when a key is present but the set has no `encryption.json`, parse the manifest as plaintext.
+- 成果物: crates/server/src/backup/run.rs:593
+- 根拠: The user runs `backup-encrypt on` while plaintext sets exist. Those sets drop out of `scan.sets`, so retention never deletes them and the place fills up. The status reports them as unreadable. The off-site sender also cannot send the latest plaintext full.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R23. `encrypt_key_missing` reaches only the log, not the status record. Spec data-durability line 402 requires it in both ("状態とログに `encrypt_key_missing` を残す"). `run_to` emits a tracing::warn but writes nothing to `status`. `/backup-status` also reports `local_encryption: true` (from `local_encryption_requested`) while the sets are being written unencrypted. Fix: persist an `encrypt_key_missing` marker in StatusRecord, show it in BackupStatus, and report local_encryption as effective, not just requested.
+- 成果物: crates/server/src/backup/run.rs:859
+- 根拠: Encryption is on and the credential store is lost. Each run silently writes plaintext sets to the default place. GET /backup-status shows no encrypt_key_missing and claims local_encryption=true, so the user cannot see from the status that backups are no longer encrypted.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
