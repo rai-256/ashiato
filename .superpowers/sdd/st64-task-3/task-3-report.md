@@ -68,3 +68,14 @@ Task の範囲外の機能変更は行っていない。秘密鍵は自己試験
 
 - F1/F8 の範囲だけを修正し、F9/F10 は今回の open findings に含まれないため変更していない。
 - 現行の全 workflow で secret の参照は label.yml の apply/move step 1 か所だけであることを確認した。
+
+## Fix report: fix round 3 F1
+
+- `check-guards.sh --self-test` の secret 混入変異を、label.yml 以外の全 `.yml`/`.yaml` workflow へ順に適用する形へ変更した。これにより `ci.yml`・`number.yml` を含む全 workflow が検査対象であることを自己試験で担保する。
+- `tools/release/check-guards.sh --self-test`: PASS (rc=0)。全 workflow の鍵混入変異を検出した。
+- `scripts/verify-run 3.1`: 4/4 PASS。`label.sh --self-test`、`check-guards.sh --self-test`、`check-guards.sh workflows`、actionlint の Docker fallback が PASS。
+- `git diff --check`: PASS。
+
+### Fix self-review
+
+- open finding F1 の範囲だけを変更した。workflow の本体検査、label.yml の apply/move 1 か所検査、ci.yml・number.yml を含む全 workflow への自己試験植え付けを確認した。

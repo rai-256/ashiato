@@ -690,6 +690,8 @@ EOF
   mkdir -p "$fake_root/.github/workflows"
   mkdir -p "$fake_root/tools/release"; cp "$root/tools/release/label.sh" "$fake_root/tools/release/label.sh"
   cp "$root/.github/workflows/ci.yml" "$root/.github/workflows/label.yml" "$root/.github/workflows/nightly.yml" "$root/.github/workflows/number.yml" "$fake_root/.github/workflows/"
+  local workflow_file workflow_name
+  mapfile -t workflow_files < <(find "$root/.github/workflows" -maxdepth 1 -type f \( -name '*.yml' -o -name '*.yaml' \) -print | sort)
   sed '/tools\/release\/build.sh apk/d' "$root/.github/workflows/nightly.yml" >"$fake_root/.github/workflows/nightly.yml"
   if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die 'APK の無い偽 nightly を通した'; fi
   sed '/tools\/release\/build.sh apk/a\      - run: tools/release/sign-apk.sh' "$root/.github/workflows/nightly.yml" >"$fake_root/.github/workflows/nightly.yml"
@@ -743,16 +745,18 @@ EOF
   label_mutant retract-secret -e '/^        run: tools\/release\/label.sh retract "\$NUMBER"$/,/^          NUMBER: /s#^          NUMBER: .*#&\n          K: ${{ secrets.ASHIATO_SIGNING_KEY_ALIAS }}#'
   echo "== Scenario: PC の署名の鍵は、承認の後の移動の手順にだけ渡す"
   label_mutant workflow-label-secret -e '/^permissions:$/a\env:\n  ASHIATO_LABEL_KEY: ${{ secrets.ASHIATO_LABEL_KEY }}'
-  cp "$root/.github/workflows/ci.yml" "$fake_root/.github/workflows/ci.yml"
-  sed '/^          persist-credentials: false$/a\          ASHIATO_LABEL_KEY: ${{ secrets.ASHIATO_LABEL_KEY }}' \
-    "$root/.github/workflows/ci.yml" >"$fake_root/.github/workflows/ci.yml"
-  if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die '偽の ci.yml に署名の鍵を足した workflow を通した'; fi
-  cp "$root/.github/workflows/ci.yml" "$fake_root/.github/workflows/ci.yml"
-  cp "$root/.github/workflows/number.yml" "$fake_root/.github/workflows/number.yml"
-  sed '/^          persist-credentials: true$/a\          ASHIATO_LABEL_KEY: ${{ secrets.ASHIATO_LABEL_KEY }}' \
-    "$root/.github/workflows/number.yml" >"$fake_root/.github/workflows/number.yml"
-  if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die '偽の number.yml に署名の鍵を足した workflow を通した'; fi
-  cp "$root/.github/workflows/ci.yml" "$root/.github/workflows/number.yml" "$fake_root/.github/workflows/"
+  # label.yml 以外の全 workflow に鍵を植えた変異を順に置く。検査が label.yml
+  # だけを見ている退行や、特定の workflow 名だけを見ている退行を同時に捕まえる。
+  for workflow_file in "${workflow_files[@]}"; do
+    [[ "$workflow_file" == "$root/.github/workflows/label.yml" ]] && continue
+    workflow_name="${workflow_file##*/}"
+    sed '/^permissions:$/a\env:\n  ASHIATO_LABEL_KEY: ${{ secrets.ASHIATO_LABEL_KEY }}' \
+      "$workflow_file" >"$fake_root/.github/workflows/$workflow_name"
+    if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then
+      die "偽の $workflow_name に署名の鍵を足した workflow を通した"
+    fi
+    cp "$workflow_file" "$fake_root/.github/workflows/$workflow_name"
+  done
   label_mutant move-label-secret -e '/^          ASHIATO_LABEL_KEY:/d'
   label_mutant plan-label-secret -e '/^          GH_TOKEN: \${{ github.token }}$/,/^          ASHIATO_LABELS_OPEN:/ {/^          GH_TOKEN:/a\          ASHIATO_LABEL_KEY: ${{ secrets.ASHIATO_LABEL_KEY }}
 }'
