@@ -76,7 +76,7 @@ Windows の実行時テスト（`tests/runtime_windows.rs`）は Windows でし�
 
 `crates/collector-windows/src/server_alert_notice.rs`（新規。応答を読む・純粋な `decide`・覚え `server-alert-notice.json`・文面・問い合わせの口 `ServerAlertQuery` と別の糸で待たない `ServerAlertPoller`）・`toast.rs`（`BACKUP_TAG`）・`sender.rs`（`HttpServerAlertQuery`。200 以外は「届かない」と同じ）。試験は `server_alert_notice.rs` の `#[cfg(test)]`（`ch39_notice_`。Task 4.2 の材料を `include_str!` で読む）。design D6（仮）・D7（仮）・D15。
 
-- [ ] 6.1 D6 の決め方と D7 の文面を書き、純粋な試験で固定する（重さの表を名指し）。覚えは `NoticeStore` と同じ形で読み書きし、起動し直しを「書いて読み直す」で試す。
+- [x] 6.1 D6 の決め方と D7 の文面を書き、純粋な試験で固定する（重さの表を名指し）。覚えは `NoticeStore` と同じ形で読み書きし、起動し直しを「書いて読み直す」で試す。
   Scenario: `新しいサーバの異常で音つきの通知が 1 通出る` / `続くサーバの異常では音を鳴らさずに通知が残る` / `種類が重くなるとサーバの異常の通知がもう 1 回鳴る` / `種類が軽くなるとサーバの異常の通知は音を鳴らさずに差し替わる` / `軽くなった後にまた重くなっても、鳴らした種類より重くなければ鳴らない` / `サーバの異常が直ると通知が黙って消える` / `サーバに届かない間はサーバの異常の通知が変わらない` / `判定を待っている間はサーバの異常の通知が変わらない` / `知らない種類の 1 件は飛ばす` / `一度も取れていなければ文面にそう出る` / `サーバの異常の通知に記録の値と置き場の場所が載らない` / `起動し直しても同じサーバの異常では鳴らない` / `同じサーバの異常でも端末ごとに 1 回鳴る`（PC の側。携帯の側は 9.1） / `選んだ置き場に届かない通知は選んだ置き場の時刻と既定の置き場のことを出す` / `状態を読めない通知は時刻を出さない` / `取れていないから状態を読めないに変わっても鳴らない` / `選んだ置き場に届かないから状態を読めないに変わるともう 1 回鳴る` / `前の版のサーバで一覧が読めなくても通知は変わらない` / `出せなかったサーバの異常の通知は次の契機で音つきで出る`（PC の側）。
   検証: `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch39_notice_ && test "$(cargo test -p ashiato-collector-windows --lib ch39_notice_ -- --list 2>/dev/null | grep -c ": test$")" -ge 19'` rc=0（`-- --list` で 19 本以上）
 
