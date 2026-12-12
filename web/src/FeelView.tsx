@@ -106,6 +106,7 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
   const [leaveAction, setLeaveAction] = useState<LeaveAction | null>(null);
   const [inFlight, setInFlight] = useState(0);
   const [valueInFlight, setValueInFlight] = useState(0);
+  const [stayValueInFlight, setStayValueInFlight] = useState(0);
   const [noteInFlight, setNoteInFlight] = useState(0);
   const leaveDialogRef = useRef<HTMLDivElement>(null);
   const valueInFlightRef = useRef(0);
@@ -128,7 +129,7 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
   const lastSent = useRef<Record<string, Pending>>({});
   const noteDirty = draft !== null && norm(draft) !== norm(sentNote.current ?? "");
   const pendingKeys = Object.keys(pending);
-  const valueDirty = valueInFlight > 0 || (pick?.v === null && pick?.e !== null);
+  const valueDirty = valueInFlight > 0 || stayValueInFlight > 0 || (pick?.v === null && pick?.e !== null);
   const dirty = inFlight > 0 || valueDirty || pendingKeys.length > 0 || noteDirty;
   dirtyRef.current = dirty;
   const leaveParts = [
@@ -327,11 +328,13 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
   /** 組んだ原文を送る。結果は「保存した」「断られた」「届かなかった」の 3 つに分ける（ST19 の D9 と同じ読み方）。 */
   const post = async (p: Pending, restoreNote: string | null, crossed = false, noteOnly = false, hasNoteChange = false): Promise<void> => {
     const hasDayValue = p.key === "day" && !noteOnly;
+    const hasStayValue = p.stayRange !== undefined;
     setInFlight((n) => n + 1);
     if (hasDayValue) {
       valueInFlightRef.current += 1;
       setValueInFlight((n) => n + 1);
     }
+    if (hasStayValue) setStayValueInFlight((n) => n + 1);
     if (hasNoteChange) setNoteInFlight((n) => n + 1);
     setNotice(null);
     // 失敗したとき、ひとことの控えを送る前に戻すのは、日の欄の 1 件がまだ最後に押したものだけ。滞在の行は控えに触れない
@@ -398,6 +401,7 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
         valueInFlightRef.current -= 1;
         setValueInFlight((n) => n - 1);
       }
+      if (hasStayValue) setStayValueInFlight((n) => n - 1);
       if (hasNoteChange) setNoteInFlight((n) => n - 1);
     }
   };
@@ -420,8 +424,8 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
   };
 
   /** 上限を超えている間は送らない。押した値もひとことも残す（切り詰めない）。 */
-  const hold = (v: number | null, e: number | null): void => {
-    if (v !== null || e !== null) {
+  const hold = (v: number | null, e: number | null, hasHeldValue = true): void => {
+    if (hasHeldValue && (v !== null || e !== null)) {
       heldValueRef.current = true;
       setPick({ v, e });
     }
@@ -457,7 +461,7 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
   /** 欄を離れたとき・「ひとことを残す」を押したとき。最後に送ったひとことと違うときだけ送る。 */
   const keepNote = (): void => {
     if (norm(note) === norm(lastNote)) return;
-    if (over) return hold(curV, curE);
+    if (over) return hold(curV, curE, false);
     // 快–不快を押していなければ送らずに持っておき、押したときに一緒に送る
     if (curV === null) return;
     // 値の返事待ちに欄を離れると、この送信も値を含む最新の原文になる。

@@ -18,6 +18,19 @@
 
 - `python3 scripts/review_triage.py . ch31-shared-nav-plain-words --no-verdict` — rc=0（`triage: OK`）。
 
+## 2026-12-13 — re-review 3 の未処置と新しい壊れ
+
+- R23: 滞在の行の値の送信中を別に数え、離れる確かめに未送信の値を添えるようにした。
+- R24: ひとことだけが上限を超えた場合は、保存済みの値を保留中の値として数えないようにした。
+- R25: 全画面の末尾を測る前に network idle と本文の可視を待つようにした。
+- R26: 過去の e2e は `20261213-015406-ch31-settle-e2e-r2.log` のとおり 43 本中 40 passed・3 failed であり、「試験本体は未実行」という以前の記録は誤りだった。今回も完走していない e2e は PASS として扱わない。
+
+検証:
+
+- `scripts/quiet-run ch31-r23-r24-red -- bash -c 'cd web && npx vitest run src/__tests__/FeelView.test.tsx'` — rc=1。追加した R23 / R24 の回帰テストが、修正前の各誤った表示で失敗することを確認した。
+- `scripts/quiet-run ch31-settle-typecheck -- bash -c 'cd web && npx tsc --noEmit && npx vitest run src/__tests__/FeelView.test.tsx'` — rc=0、46 tests passed。
+- `scripts/quiet-run ch31-settle-r23-r25-e2e -- bash -c '… npm run test:e2e -- ch31-nav.spec.ts ch31-feel-leave.spec.ts'` — e2e の完走結果は得ていないため PASS と記録しない。
+
 ## 2026-12-12 — re-review 1 の未処置と新しい壊れ
 
 - R3: PC の位置、24 px・横スクロール、気分の確かめの 2 ボタンを、正典が指定する範囲で e2e に追加した。

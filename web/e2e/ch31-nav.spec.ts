@@ -26,6 +26,9 @@ async function open(page: Page, hash: string): Promise<void> {
   await page.goto(`/${hash}`);
   await page.reload();
   await expect(nav(page)).toBeVisible();
+  // 画面ごとの読み出しが本文の高さを変える前に末尾を測らない。
+  await page.waitForLoadState("networkidle");
+  await expect(page.locator("main").first()).toBeVisible();
 }
 
 // Scenario: どの画面にも同じ 4 つの行き先が同じ順で並ぶ

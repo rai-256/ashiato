@@ -446,6 +446,23 @@ describe("ひとことの上限", () => {
     await act(() => Promise.resolve());
     expect(posts).toHaveLength(0);
   });
+
+  it("保存済みの値で長すぎるひとことを直して送る間は、確認に値を含めない", async () => {
+    records = [rec(1)];
+    let release: (response: Response) => void = () => undefined;
+    ingest = () => new Promise<Response>((resolve) => { release = resolve; });
+    await open();
+    typeNote(EMOJI.repeat(2001));
+    fireEvent.blur(note());
+    typeNote("直したひとこと");
+    fireEvent.blur(note());
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("link", { name: /一覧へ戻る/ }));
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog.textContent).toContain("ひとこと");
+    expect(dialog.textContent).not.toContain("快–不快と元気さの値");
+    await act(async () => release(accepted()));
+  });
 });
 
 describe("開いたとき", () => {
@@ -545,6 +562,17 @@ describe("滞在の行は断られたら押された印を戻し、届かなか�
     await open();
     await screen.findByTestId("feel-stay-row");
   }
+
+  it("滞在の値の送信中に離れると、確認に未送信の値を添える", async () => {
+    let release: (response: Response) => void = () => undefined;
+    ingest = () => new Promise<Response>((resolve) => { release = resolve; });
+    await openStay();
+    press("stay-stay-1-1");
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("link", { name: /一覧へ戻る/ }));
+    expect(screen.getByRole("alertdialog").textContent).toContain("快–不快と元気さの値");
+    await act(async () => release(accepted()));
+  });
 
   // Scenario: 滞在の行で断られた値は押された状態に残らない
   it("+1 の記録がある滞在の行の「とても不快」が断られると、断られた文が出て、+1 が押された状態に戻り -2 は押されていない", async () => {

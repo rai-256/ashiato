@@ -281,17 +281,25 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - 根拠: web/src/FeelView.tsx:419（re-review 3 の New Breakage。Important）
 - kind: technical
 
+- 処置: fixed 2.2 — 滞在の行の値の送信中を日の値・ひとことと別に数え、離れる確かめに「快–不快と元気さの値」を添えるようにした。unit の回帰テストを追加した。
+
 ## R24. 上限超過の hold(curV, curE) は保存済みの値しか無くても heldValueRef を true にする。ひとことを直して送る間に離れると、保存済みの値が未送信として確かめの一覧に出る（コード読み）。
 - 成果物: web/src/FeelView.tsx
 - 根拠: web/src/FeelView.tsx:472（re-review 3 の New Breakage。Minor）
 - kind: technical
+
+- 処置: fixed 2.2 — ひとことだけが上限を超えた場合は保留中の値を作らず、直したひとことの送信中には「ひとこと」だけを添えるようにした。unit の回帰テストを追加した。
 
 ## R25. 足した全画面の loop が読み込みを待たずにスクロールして測る。実装者の重なった 2 回の実行では #/settings で 619.39 > 592 で落ちた。単独の実行では通るので、負荷がかかると落ちるテストと見ている（原因は推定）。
 - 成果物: web/e2e/ch31-nav.spec.ts
 - 根拠: web/e2e/ch31-nav.spec.ts:106（re-review 3 の New Breakage。Minor）
 - kind: technical
 
+- 処置: fixed 1.2 — 全画面で本文を測る前に network idle と main の可視を待つようにし、遅れて描かれる設定画面の末尾を古いレイアウトで測らないようにした。
+
 ## R26. 報告は e2e を「試験本体は未実行」としているが、ログ 20261213-015406-ch31-settle-e2e-r2.log では 43 本が走り 40 passed・3 failed だった。
 - 成果物: .superpowers/sdd/ch31-settle/report.md
 - 根拠: .superpowers/sdd/ch31-settle/report.md:59（re-review 3 の New Breakage。Minor）
 - kind: technical
+
+- 処置: fixed 2.2 — report を追記し、当該 e2e は 43 本中 40 passed・3 failed であり「未実行」ではないと訂正した。今回の再実行は完走した結果だけを PASS として扱う。
