@@ -279,11 +279,23 @@ async fn ch39_api_response_does_not_expose_private_values() {
                 }
             }
             Value::Object(values) => {
-                for value in values.values() {
+                for (key, value) in values {
+                    for forbidden in forbidden {
+                        assert!(!key.contains(forbidden), "key {key} contains {forbidden}");
+                    }
                     assert_no_forbidden_strings(value, forbidden);
                 }
             }
-            Value::Null | Value::Bool(_) | Value::Number(_) => {}
+            Value::Number(number) => {
+                let number = number.to_string();
+                for forbidden in forbidden {
+                    assert!(
+                        !number.contains(forbidden),
+                        "number {number} contains {forbidden}"
+                    );
+                }
+            }
+            Value::Null | Value::Bool(_) => {}
         }
     }
 
