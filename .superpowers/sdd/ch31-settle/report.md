@@ -9,3 +9,11 @@
 
 - `scripts/quiet-run ch31-settle-unit -- bash -c 'cd web && npx tsc --noEmit && npx vitest run src/__tests__/DayView.test.tsx src/__tests__/archive-heading.test.tsx'` — rc=0、25 tests passed。
 - `scripts/quiet-run ch31-settle-e2e-r2 -- bash -c '… npm run test:e2e -- ch31-feel-leave.spec.ts ch31-nav.spec.ts ch31-plain-words.spec.ts ch31-day-criteria.spec.ts ch31-archive-shape.spec.ts'` — 実行中のログを確認中。
+
+## 2026-12-12 — 答えの後の見直し
+
+- R7: deep Q7 の本人の答え「確かめを残す」を確認した。共用端末で「このまま残る」を選ぶと認証の印が残ることも本人が受けたため、design D6・仕様・実装は変更しない。`review/code.md` の処置を、未回答ではなく回答済みの根拠へ更新した。
+
+検証:
+
+- `python3 scripts/review_triage.py . ch31-shared-nav-plain-words --no-verdict` — rc=0（`triage: OK`）。
