@@ -71,8 +71,14 @@ class Ch39ServerAlertNoticeTest {
         val first = ServerAlertNotice(app.getSharedPreferences("ch39-device-a", Context.MODE_PRIVATE))
         val second = ServerAlertNotice(app.getSharedPreferences("ch39-device-b", Context.MODE_PRIVATE))
         val result = ready(alert(1, "backup_stale"))
-        assertTrue((ServerAlertNotice.decide(first.load(), result, null).action as ServerAlertNoticeAction.Show).sound)
-        assertTrue((ServerAlertNotice.decide(second.load(), result, null).action as ServerAlertNoticeAction.Show).sound)
+        val firstDecision = ServerAlertNotice.decide(first.load(), result, null)
+        val secondDecision = ServerAlertNotice.decide(second.load(), result, null)
+        assertTrue((firstDecision.action as ServerAlertNoticeAction.Show).sound)
+        assertTrue((secondDecision.action as ServerAlertNoticeAction.Show).sound)
+        first.save(firstDecision.next)
+        second.save(secondDecision.next)
+        assertFalse((ServerAlertNotice.decide(first.load(), result, null).action as ServerAlertNoticeAction.Show).sound)
+        assertFalse((ServerAlertNotice.decide(second.load(), result, null).action as ServerAlertNoticeAction.Show).sound)
     }
     @Test fun `一度も取れていない文面`() { // Scenario: 一度も取れていなければ文面にそう出る
         assertTrue(ServerAlertNotifier.body(alert(1, "backup_stale")).contains("まだ一度も取れていません"))
@@ -116,10 +122,11 @@ class Ch39ServerAlertNoticeTest {
         org.junit.Assert.assertNotEquals(SpaceNotifier.NEAR_NOTIFICATION_ID, ServerAlertNotifier.NOTIFICATION_ID)
     }
     @Test fun `前の版の404は保持`() { // Scenario: 前の版のサーバで一覧が読めなくても通知は変わらない
-        val state = ServerAlertNoticeState(mapOf(1L to ServerAlertKind.STALE), true)
+        val state = ServerAlertNoticeState(shown = true)
         val app = ApplicationProvider.getApplicationContext<Context>()
         val notice = ServerAlertNotice(app.getSharedPreferences("ch39-404", Context.MODE_PRIVATE))
         notice.save(state)
+        app.getSystemService(NotificationManager::class.java).cancel(ServerAlertNotifier.NOTIFICATION_ID)
         ServerAlertPoller(
             query = ServerAlertQuery { Outcome.Responded(404, fixture("ch39-stale.json")) },
             notice = notice,
@@ -129,6 +136,8 @@ class Ch39ServerAlertNoticeTest {
             executor = DirectExecutorService(),
         ).poll()
         assertEquals(state, notice.load())
+        assertEquals(null, shadowOf(app.getSystemService(NotificationManager::class.java))
+            .getNotification(ServerAlertNotifier.NOTIFICATION_ID))
     }
     @Test fun `出せない間は覚えを進めない`() { // Scenario: 出せなかったサーバの異常の通知は次の契機で音つきで出る
         val app = ApplicationProvider.getApplicationContext<Application>()
