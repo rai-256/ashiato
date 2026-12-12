@@ -1,1 +1,104 @@
 <!-- 処置の判定: re-review -->
+# CH39 コード検証（code_verify）
+
+HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。ログは `.superpowers/sdd/logs/2026121223*`。
+
+## 申告: 22/24（`[x]` 22 件。`[ ]` は 8.1（Windows の実機の試験）と 12.1（人間の確認）の 2 件）
+
+| 項目 | 検証コマンド（tasks.md の本文のまま） | 実測 | 一致 |
+|---|---|---|---|
+| 1.1 | `cargo test -p ashiato-server ch39_record_`・`--list` 4 本以上 | rc=0、4 passed | 一致 |
+| 1.2 | `ch39_progress_`・6 本以上 | rc=0、13 passed | 一致 |
+| 1.3 | `st30_` 250 本以上 / `ch30_` 77 本以上 | rc=0 256 passed / rc=0 76 passed と 1 ignored（`ch30_storage_volume_answers_within_a_second`。前からあるもの。`--list` は 77） | 一致 |
+| 2.1 | `--lib ch39_judge_`・22 本以上 | rc=0、22 passed | 一致 |
+| 3.1 | `ch39_ledger_` 8 本以上 / `tools/check-migrations.sh` / `tools/check-immutable.sh` | rc=0 10 passed / rc=0 / rc=0 | 一致 |
+| 4.1 | `ch39_api_` 14 本以上 / `./tools/check-openapi.sh` | rc=0 20 passed / rc=0 | 一致（注 1） |
+| 4.2 | `ch39_api_fixture_` 5 本以上 | rc=0、6 passed | 一致（注 1） |
+| 4.3 | `st44_` 24 本以上 / `ch35_api_` 5 本以上 | rc=0 26 passed / rc=0 8 passed | 一致 |
+| 5.1 | `ch39_export_` 1 本以上 / `export_view_columns_` 2 本以上 | rc=0 1 / rc=0 2 | 一致（注 1） |
+| 6.1 | `--lib ch39_notice_`（PC）19 本以上 | rc=0、23 passed | 一致 |
+| 7.1 | `--lib ch39_pc_poll_` 4 本以上 | rc=0、4 passed | 一致 |
+| 7.2 | `--lib ch39_watch_` 3 本以上 / `--lib ch35_watch_run_` 13 本以上 | rc=0 / rc=0 | 一致 |
+| 7.3 | `check-ch35-unchanged.sh`（機械の訂正の後） / `--lib st56_` 68 本以上 | rc=0 77 本 / rc=0 68 passed | 一致（R8） |
+| 8.1 | Windows で `--test runtime_windows ch39_win_` | 走らせていない（Linux）。`tests/runtime_windows.rs` はあり、`fn ch39_win_` は 2 本 | 申告どおり `[ ]` |
+| 9.1 | `*Ch39ServerAlertNoticeTest*` 23 本以上 | rc=0（コマンドの中の `test -ge 23` が真。素の実行の XML は次の 9.2 の実行で消えたので本数は写せていない） | 一致 |
+| 9.2 | `*Ch39ServerAlertServiceTest*` 4 本以上 | rc=0（XML で 5 件・失敗 0） | 一致（R3） |
+| 9.3 | `*Ch30StorageNoticeTest*`・`*Ch35OutageReasonTest*` 22 本以上 | rc=0 | 一致 |
+| 10.1 | vitest `server-alert-band.test.tsx` | rc=0、6 passed | 一致 |
+| 10.2 | playwright `ch39-server-alert-band.spec.ts` 8 本以上 | rc=0、8 passed（2.8m） | 一致 |
+| 10.3 | playwright `ch35-outage-band.spec.ts` 9 本以上 | rc=0、9 passed | 一致 |
+| 11.1 | `tools/smoke.sh` / `tools/check-no-push-relay.sh` | rc=0（ログに `== CH39:` の 2 節） / rc=0 | 一致（R7） |
+| 11.2 | 申し送りの grep | rc=0 | 一致 |
+| 11.3 | `check_scenarios.py` / clippy `-D warnings` / check-openapi / check-log-private / check-migrations / `ch39_` 63 本以上 / `st14_` 103 本以上 | すべて rc=0（`ch39_` 69 passed・`st14_` 103 passed） | 一致 |
+
+注 1: tasks の順に 1 本のスクリプトで走らせると、3.1 の `tools/check-immutable.sh` が終わりに `docker compose down -v` で DB を落とす。そのため直後の 4.1・4.2・5.1・11.3 の `ch39_` が DB に繋がらず rc=101 で落ちた（`ch39_api_*` が FAILED。純粋な試験は ok）。e2e の土台が DB を立て直した後に同じコマンドを走らせ直すと、すべて rc=0 になった。実装の誤りではなく、走らせる順の問題として扱う。
+
+**実測: 不一致（8 件。R1〜R8）。** `[x]` 22 件の検証コマンドの rc は申告と一致した（22/22 が rc=0）。そのうえで、緑の検証の内側で主張を固定できていない所が 8 件ある。
+
+---
+
+## R1. 起動の後の判定の待ち（2 時間の窓と、取り直しが済んだら待ちをやめること）が、どの試験からも固定されていない
+- 成果物: `crates/server/src/backup/mod.rs:59`・`:76` / `crates/server/src/backup/alert.rs:573`・`:594`・`:620` / `crates/server/src/ch39_backup_tests.rs:152`・`:153`・`:169`・`:291`
+- 根拠: `mod.rs:76` を `TimeDelta::minutes(90)` に書き換えて `cargo test -p ashiato-server ch39_` を走らせると、rc=0 で **69 passed / 0 failed**（`.superpowers/sdd/logs/20261212-234226-ct.log`）。`hours(1)` にしたときだけ `ch39_judge_boot_pending` が落ちた（起動から 1 時間ちょうどで待つかを見ているため）。Scenario「起動の後の取り直しが始まらなくても、起きてから 2 時間で判定する」は「1 時間 59 分後は待つ・2 時間 1 分後は判定」と言っている。しかし `alert.rs:620` は起動から 4 時間後しか見ていない。`ch39_backup_tests.rs:152`・`:291` は `BOOT_SETTLE_LIMIT ± 1 秒` と定数からの相対で書かれていて、値を変えても一緒に動く。上限を見るのは `:153`・`:169` の `!pending(起動 +2h)` だけなので、(1h, 2h] の値ならどれでも全部通る。`BACKUP_ALERT_AFTER`（`alert.rs:205`）と `RUNNING_LIMIT`（`ch39_backup_tests.rs:163`）には `assert_eq!` があるが、これにだけ無い。
+  もう 1 つ壊した。`mod.rs:59` の `pending` から `!self.boot_settled &&` を外す（取り直しが取れても失敗しても、起きてから 2 時間は待ち続ける形）。この状態で `cargo test -p ashiato-server ch39_` を走らせると、rc=0 で **69 passed / 0 failed** だった（`.superpowers/sdd/logs/20261212-235726-ct.log`。戻した）。`ch39_judge_boot_settled_success_is_quiet`（`alert.rs:573`）と `…_failure_judges`（`:594`）は、どちらも起動から 4 時間後、つまり 2 時間の窓の外を見ているので、`finish_run()` の有無が結果に効かない。前者は記録も渡していない（`Ok(None)`。R2 と同じ分岐で抜ける）。Scenario「起動の後の取り直しが取れれば判定しない」「起動の後の取り直しが失敗すれば、すぐ判定する」は固定されていない
+- kind: technical
+- 提案: 判定の試験に、起動から 1:59（`Pending`）と 2:01（`backup_stale`）を絶対時刻で書いた assert を足し、`assert_eq!(BOOT_SETTLE_LIMIT, TimeDelta::hours(2))` を置く。取り直しの 2 本は、起動から 2 時間の窓の内側（例: 起動 +15 分）で、記録（3 日前に取れた）を渡して判定する
+
+## R2. 状態の記録 `status.json` が無いと、置き場の最後の組が何十日前でも「取れていない」を知らせない
+- 成果物: `crates/server/src/backup/alert.rs:106` / `crates/server/src/backup/status.rs:161` / design D5（`design.md:108`「ファイルが無いのは『まだ取りにいっていない』」）
+- 根拠: `alert.rs` に一時の試験を足して実行し、終わった後に消した（`git status` は元に戻った）。条件は `BackupState::Running`・起動の待ちは済み・`record = Ok(None)`・既定の置き場の目録の最新が `2026-11-01T02:00Z`・now が `2026-12-11T03:00Z`（40 日後）。`judge` の戻りは **`Ready(None)`**（`CVTMP judged=Ready(None)`、rc=0）。`Ok(None)` の分岐（`alert.rs:106`）が、目録の時刻（D3 の数え始めの 1）を見る前に抜けている。実行で確かめたのは「状態の記録が無く、置き場に古い組がある」という条件だけ（記録が消された・失われた場合に当たる）。その後に回が走って記録を書き直せば数え始めが戻るが、それまでは置き場の組がどれだけ古くても黙る。記録を書けない・回が始まらない状態が続けば、黙ったままになる（この続く経路は実行していない）。D3 には「壊れた記録を次の回が書き直しても、置き場の組から最後に取れた時刻が戻る」とあるが、「無い」記録はこの規則の外にある。バックアップが取れないまま本人に届かない経路で、取れなかった日の写しは後から作れない
+- kind: premise
+- 提案: `Ok(None)` でも目録の時刻があれば、D3 の 1 で数える（記録が無い＝まだ取りにいっていない、という前提は、置き場に組がある時点で成り立たない）。spec の Scenario に「状態の記録が無く、置き場の組が 60 時間前」を足す
+
+## R3. 携帯の「空きの読み出しが終わってから一覧を読む」（review/spec.md R4・D6）の試験は、直列の executor の上で走っている。問い合わせを別の糸に載せても通った（1 回の実行）
+- 成果物: `collector-android/app/src/test/kotlin/dev/ashiato/collector/Ch39ServerAlertServiceTest.kt:23`・`:59` / `LocationServiceTest.kt:208`（`newOutageExecutor()` を `DirectExecutorService` に差し替え） / `LocationService.kt`（`serverAlertPoller` の `executor = outageExecutor`）
+- 根拠: `LocationService.kt` の `serverAlertPoller` の `executor = outageExecutor` を `Executors.newSingleThreadExecutor()`（空きの問い合わせと別の糸）に書き換えた。その状態で `:app:testDebugUnitTest --tests '*Ch39ServerAlertNoticeTest*' --tests '*Ch39ServerAlertServiceTest*'` を走らせると、rc=0・`Ch39ServerAlertServiceTest` は tests=5 failures=0 だった（戻した後に `git status` が元どおりであることを確かめた）。試験の偽の空きの応答は `Thread.sleep(20)` で遅らせている（`:23`）。しかし試験の土台が executor を呼び出し元でそのまま走る形にしているので、遅らせても並びは変わらず、「同じ 1 本の糸に積む」ことを観測していない
+- kind: technical
+- 提案: この試験だけは本物の単一スレッドの executor（`newOutageExecutor` を差し替えない）で走らせ、空きの応答を遅らせた上で、`backup_stopped` を読んだ契機に `backup_stale` の通知が出ないことを見る。別の糸に載せたら落ちることを、一度壊して確かめる
+
+## R4. 携帯の Scenario「選んだ置き場に届かない通知は選んだ置き場の時刻と既定の置き場のことを出す」の試験は、時刻も「既定の置き場」の一文も見ていない
+- 成果物: `collector-android/app/src/test/kotlin/dev/ashiato/collector/Ch39ServerAlertNoticeTest.kt:92-95` / `ServerAlertNotifier.kt`（`body` の `CHOSEN_UNAVAILABLE`）
+- 根拠: `ServerAlertNotifier.body` の `CHOSEN_UNAVAILABLE` の文面を `"選んだ置き場に最後に取れたのは"`（日時と「いまは既定の置き場にだけ取っています」を消した形）に書き換えた。その状態で同じ gradle を走らせると、rc=0・`Ch39ServerAlertNoticeTest` は tests=24 failures=0 だった（戻した）。試験の assert は `contains("選んだ置き場に最後に取れたのは")` の 1 つだけ。携帯の試験には日時の文字列を見る assert が 1 つも無い（`grep -n "12/\|02:00"` が 0 件）。PC の同じ Scenario（`server_alert_notice.rs:201-206`）は日時と既定の置き場の一文まで固定している
+- kind: technical
+- 提案: 携帯の試験でも、本文が日時（端末の時刻帯の `M/d HH:mm`）と「いまは既定の置き場にだけ取っています」を持つことを assert する。時刻帯は試験の中で固定する
+
+## R5. 通知の日時の書き方が PC だけ `12/09`。spec は `M/D HH:mm` で、携帯と画面は `12/9`。PC の試験は実装の出力の `12/09` を固定している
+- 成果物: `crates/collector-windows/src/server_alert_notice.rs:476`（`(at + Duration::hours(9)).format("%m/%d %H:%M")`）・`:204` / `collector-android/.../ServerAlertNotifier.kt:56`（`"M/d HH:mm"`・`ZoneId.systemDefault()`） / `web/e2e/ch39-server-alert-band.spec.ts`（`"12/9 02:00"`） / spec `data-durability/spec.md:333` / design D7（「途切れの通知と同じ書き方」）
+- 根拠: 材料 `ch39-chosen-unavailable.json` の `last_success_at = 2026-12-08T17:00:00Z` を python の `datetime`（+09:00）で独立に組み直すと、`M/D HH:mm` は `12/9 02:00` になる。PC の `ch39_notice_chosen_unavailable_text` は `12/09 02:00` を固定していて、6.1 で rc=0 で通る。画面の e2e は `12/9 02:00` で通る（10.2 rc=0）。同じ異常で、PC は `12/09`、携帯と画面は `12/9` と出る。PC は時刻帯も「端末の時刻帯」（spec:333）ではなく +9 時間の固定。ただ、D7 は「途切れの通知と同じ書き方」と書いていて、CH35 の PC の途切れの通知（`outage_notice.rs:221`）も `%m/%d` なので、spec と design の間で食い違っている
+- kind: conflict
+- 提案: `M/D`（ゼロ詰め無し）と「途切れの通知と同じ」のどちらを正にするかを決める。PC の書式か spec の記法のどちらかを揃え、PC の試験の期待値を spec の側から書き直す
+
+## R6. 台帳の「書き換えられない」の試験の UPDATE は、トリガが無くても形の制約で拒まれる。トリガを観測していない
+- 成果物: `crates/server/src/ch39_ledger_tests.rs:254`（`UPDATE core.server_alert_ledger SET event = 'closed'`） / `migrations/202612121700_server_alert_ledger.sql`（`server_alert_ledger_shape`・`server_alert_ledger_append_only`）
+- 根拠: 使い捨ての `postgres:17-alpine` に、移行のうち表と索引だけ（トリガと関数を外したもの）を当て、`opened` の行を 1 行入れて確かめた（終わった後にコンテナは止めた）。試験と同じ `UPDATE … SET event = 'closed'` は **`ERROR: … violates check constraint "server_alert_ledger_shape"`** で拒まれる。値だけを変える `UPDATE … SET judged_at = now() - interval '1 day'` は **`UPDATE 1`** で通り、`DELETE` も `DELETE 1` で通った。試験の `update.is_err()` は、トリガを消しても、トリガを `BEFORE DELETE` だけに狭めても緑のまま。トリガを観測しているのは DELETE の半分だけ。`grep -rc TRUNCATE crates/server/src/ch39_*.rs` の合計は 0 で、`BEFORE TRUNCATE` のトリガはどの試験も触れていない。3.1 の検証に挙がる `tools/check-immutable.sh` と `tools/check-immutable.d/*.sh` も、`server_alert` に 1 か所も触れていない（grep で 0 件）。この検査が新しい移行について確かめるのは「2 回当てても壊れない」ことまでで、台帳の書き換えの拒否は見ていない
+- kind: technical
+- 提案: UPDATE は形の制約に触れない列（`judged_at` など）で投げる。誤りの文言が「追記のみ」であることまで見る
+
+## R7. 外の中継の検査は名前の一覧との照合で、一覧に無いメールの部品を足しても通る
+- 成果物: `tools/check-no-push-relay.sh:13`（`pattern=`） / spec の Scenario「サーバの異常の通知は外の中継の部品を使わない」
+- 根拠: `tools/check-no-push-relay.sh` と対象のファイルを一時の木に写して走らせた。何も足さない写しは rc=0。`gradle.lockfile` に `com.google.firebase:firebase-messaging` を足すと rc=1（`NG …: firebase`）で、守りは効いている。一方、`Cargo.lock` に SMTP の crate の `mail-send` を足すと **rc=0** で通った。スクリプトの冒頭にも「限界: 名前の一覧に無い部品…は見つけない」とある。Scenario は「中継の部品は無い」と言い切っているが、検査は「一覧の名前が無い」までしか見ない（主張と検査の階層の違い）
+- kind: technical
+- 提案: 限界を受け入れるなら、Scenario の担保が名前の一覧までであることを spec か design に書く。広げるなら、`mail` / `push` / `notify` を名前に持つ部品を一覧に足すか、依存を足した差分を出して人が見る形にする
+
+## R8. tasks.md 7.3 の本文に「`-- --list` で 90 本以上」が残っている（訂正後の入口は 77 本を見る）
+- 成果物: `openspec/changes/ch39-notify-server-anomalies/tasks.md:95` / `check-ch35-unchanged.sh`
+- 根拠: `grep -n "90 本以上" tasks.md` → `:95`。訂正の後の入口 `check-ch35-unchanged.sh` は `test "$n" -ge 77` で、実測は `ch35_ の試験: 77 本（下限 77）` rc=0。CH39 が `ch35_` の試験を足しも消しもしていないことは、`git diff 60b1818bd..HEAD -- crates/collector-windows | grep -cE '^[+-].*fn ch35_'` = 0 で確かめた
+- kind: daily
+- 提案: 7.3 の括弧書きを「77 本以上」に揃える（受け入れ条件は変わらない）
+
+---
+
+## 手ごとの記録
+
+- 手 1: 材料の日時を python で組み直した → R5。材料の固定値（`ch39-*.json`）は「識別子と時刻を除いた形」で実際の応答と比べていて、時刻は比べていない（`ch39_api_tests.rs` の `public_shape`）。固定値は無い
+- 手 2: `check-no-push-relay.sh` を写しで壊した → R7。台帳のトリガを外した表で試験の SQL を投げた → R6。収集アプリの許可の一覧（`collector_scope.rs`）は `st44_scope_allowlist_is_nine` が 11 件を名指しで固定している（4.3 rc=0）
+- 手 3: `check_scenarios.py` は `scenarios: OK`（rc=0。warn は他の Story の印だけ）。読んだ範囲は結論の塊に書いた。印の先を読み、携帯の 2 か所（R3・R4）と台帳（R6）は主張を観測していないことを、壊して確かめた。PC の `ch39_notice_state_is_device_local`（同じ純粋関数を既定の覚えで 2 回呼ぶだけ）と、PC・携帯の `…no_private_backup_details`（入力に入り得ない文字列が無いことを見るだけ）も、主張の観測は弱い。ただしこの 2 つは壊していないので、指摘にはしない
+- 手 4: 50 時間（`alert.rs:205` の `assert_eq!` と 4:00 / 4:01 の境界）と 24 時間（`ch39_backup_tests.rs:163`）は固定されている。PC の重さの表は、`ChosenUnavailable => 2` に変えると `ch39_notice_heavier_kind_sounds_again`・`ch39_notice_chosen_to_unreadable_sounds` が落ちる（rc=101）ので固定されている。起動の待ちの 2 時間と、取り直しが済んだら待ちをやめること（`boot_settled`）は固定されていない → R1
+- 手 5: `[x]` 22 件の検証コマンドはすべて実在し、rc=0（表）。`--test runtime_windows` の `tests/runtime_windows.rs` は実在する（8.1 は `[ ]`）
+- 手 6: → R2
+- 手 7: 訂正 1 件（7.3、`2026-12-12T12:27:53+00:00`）。CH35 の PC の通知の「自分の `not_sending` を除く」（`outage_notice.rs:99`）を壊すと、`check-ch35-unchanged.sh` は rc=101 で落ちた（`ch35_notice_*` 12 本と `ch35_watch_run_collector_does_not_ring_again_for_a_watch_outage` が FAILED）。戻した後の `git status --porcelain`・`git diff` は壊す前と同じ。`correction-review.md` に「結果: 落ちた」と書き、`plan_fix.py check` は rc=0。参考までに、先に「戻ったら消す」（`:139`）を壊したときは 77 本とも通った。これは訂正のせいではない。旧と新はどちらも同じ `--lib ch35_` を走らせていて、違うのは本数の下限（90→77）だけなので、旧のコマンドでも同じく通る
+
+## code-verify の結論
+- 結論: 不一致（8 件。R1〜R8。premise 1・conflict 1・technical 5・daily 1）。`[x]` 22 件の検証コマンドの rc は 22/22 で申告と一致した
+- 確かめた範囲: `[x]` 22 件の検証コマンドを全部走らせた（cargo test・gradle・vitest・playwright・smoke・clippy・各 check）。値と振る舞いを一時的に壊して落ちるかを見た（BOOT_SETTLE_LIMIT 1h/90m・boot_settled の条件・PC の重さ・携帯の文面と executor・CH35 の除外・中継の検査の写し・台帳の SQL の使い捨て PG）。判定の隙間を一時の試験で確かめ、手 7 の訂正を確かめた。試験を読んだのは、`ch39_api_tests.rs` の全部、`alert.rs` の 485〜709 行、`ch39_ledger_tests.rs` の 235〜329 行、携帯の 2 ファイル、PC の `server_alert_notice.rs` の 160〜215 行、e2e の全部
+- 見ていない範囲: 8.1 の Windows の実機の試験（`runtime_windows.rs` の `ch39_win_` 2 本。Linux では組まれない）、12.1 の本物のサーバでの 50 時間の経過と本人の携帯・PC の通知、携帯のエミュレータ・実機での通知の表示、ST14 の PC の試験（`st14_` の collector-windows 側）。印の先を 1 本ずつ読んでいないもの: `alert.rs` の 260〜485 行の判定の試験、`ch39_ledger_tests.rs` の 1〜234 行、`ch39_backup_tests.rs` の `ch39_record_` 4 本、PC の `server_alert_notice.rs` の試験の残り、`watch.rs`・`runtime.rs` の `ch39_` の 2 本目以降、vitest の `server-alert-band.test.tsx`
