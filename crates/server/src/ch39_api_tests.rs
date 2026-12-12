@@ -376,6 +376,29 @@ async fn ch39_api_unreadable_has_public_judgement_time() {
 }
 
 #[tokio::test]
+// Scenario: 設定を読めない異常は、最初に判定した時刻を後の問い合わせでも返す
+async fn ch39_api_unconfigured_keeps_public_judgement_time() {
+    let (app, _root) = configured_app(Duration::hours(60)).await;
+    let booted_at = "2026-12-11T00:55:00Z".parse().unwrap();
+    let first_now = booted_at + Duration::hours(2) + Duration::minutes(5);
+    let app = app.with_backup_state(crate::backup::BackupState::Unconfigured { booted_at });
+    let user = uuid::Uuid::new_v4();
+    let uri = format!("/server-alerts?user_id={user}&device_id=ch39-unconfigured");
+    let (s, first) = get_uri(app.clone().at(first_now), &uri, Some(TOKEN)).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(first["alerts"][0]["kind"], "backup_unreadable");
+    assert_eq!(first["alerts"][0]["last_success_at"], Value::Null);
+    assert_eq!(
+        first["alerts"][0]["since"],
+        first_now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    );
+
+    let (s, second) = get_uri(app.at(first_now + Duration::hours(1)), &uri, Some(TOKEN)).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(second["alerts"][0]["since"], first["alerts"][0]["since"]);
+}
+
+#[tokio::test]
 // Scenario: 壊れた状態の記録を次の回が書き直した後は、置き場の組の時刻から数える
 async fn ch39_api_recovered_record_uses_endpoint() {
     let (app, root) = configured_app(Duration::hours(60)).await;

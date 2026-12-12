@@ -696,7 +696,6 @@ pub struct App {
     /// 状態の口が読むバックアップの置き場の設定（ST30 / design D28（仮））。設定を読めなければ `None`。
     backup: Option<backup::run::BackupConfig>,
     /// 予定の仕事が書くバックアップの様子（CH39 D4（仮））。
-    #[allow(dead_code)]
     backup_state: backup::BackupState,
     /// 受け口が受け付けた件数の箱（1 時間ごとのログ。CH35 / design D10（仮））。
     tally: ingest_tally::IngestTally,

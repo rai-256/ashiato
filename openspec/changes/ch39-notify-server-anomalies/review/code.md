@@ -226,21 +226,25 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - 根拠: spec（`specs/data-durability/spec.md:260-264`）は、設定を読めず予定の仕事を起こしていないサーバ（`BackupState::Unconfigured`）が起きて 2 時間 5 分後に初めて問い合わせられ、**その 1 時間後に**引いたとき、since が初めての時刻のままであることを言う。試験は `Running` に壊れた `status.json` を置き、**同じ now で 2 回**引いている。そのため `server_alert_store.rs` の同じ種類の腕で台帳の `current_since` を `alert.since.unwrap_or(now)` に変えても通る。`ch39_ledger_tests.rs` に `since: None`（Unreadable）を時刻をずらして 2 回流す試験は無い（`grep Unreadable` 0 件）。handler から `Unconfigured` を通す `ch39_` の試験も無い（`alert.rs` の判定の単体試験だけ）。実装は正しく読めるが、spec が名指しする振る舞いが試験に縛られていない
 - kind: technical
 - 提案: `App::for_test(..).with_backup_state(BackupState::Unconfigured { booted_at })` で `.at(booted_at + 2h5m)` に 1 回目、`.at(+1h)` の複製で 2 回目を引き、`since == 1 回目の now`・`last_success_at == null` を assert する。台帳の試験にも `since: None` を時刻をずらして 2 回流し、2 回目の since が 1 回目の now になる 1 本を足す
+- 処置: fixed 4.1 — `ch39_api_unconfigured_keeps_public_judgement_time` と `ch39_ledger_unreadable_keeps_first_judgement_time` を追加し、初回から 1 時間後も初回の `since` を返すことを固定した
 
 ## R19. 選んだ置き場が書けない分岐では、今日の組があっても起動の待ちを解かない（task-1 F10 の残り。Minor）
 - 成果物: `crates/server/src/backup/mod.rs:446`（`nothing_to_do` の `seen.unwritable` の腕）
 - 根拠: `done.is_some()` でも `RetryLater` を返すので `settles_boot` が偽のまま。上限の 2 時間で判定に入るので害は小さいが、Scenario「起動の後の取り直しが取れれば判定しない」の趣旨から外れる経路が残る
 - kind: technical
 - 提案: `done.is_some()` のときは `DoneToday` を返す（または起動の待ちを解く）
+- 処置: fixed 1.2 — 選んだ置き場の再確認後も、既定の置き場に今日の組がある回は `Wait::DoneToday` を返すようにした
 
 ## R20. `App.backup_state` の `#[allow(dead_code)]` が古い（Minor）
 - 成果物: `crates/server/src/lib.rs:699`
 - 根拠: `server_alerts_get`（`lib.rs:4341`）が `app.backup_state` を読むので、allow は要らない
 - kind: technical
 - 提案: allow を外す
+- 処置: fixed 4.1 — `App.backup_state` の `#[allow(dead_code)]` を外した
 
 ## R21. `/server-alerts` が要求のたびに全部の組の目録を読み、JSON として解く（Minor）
 - 成果物: `crates/server/src/backup/status.rs:167-178`（`manifest_times_for_alert` → `run::sets_in`）
 - 根拠: `backup/mod.rs` の `nothing_to_do` は「目録は原本の一覧を全部持つので毎分は読まない」と避けているが、この口は各端末の毎時の問い合わせと画面を開くたびに全部の組の `SET_MANIFEST` を読む。`spawn_blocking` なので受け口は塞がず、`/backup-status` も同じ形なので新しい危険ではない。組が増えるほど遅くなる
 - kind: technical
 - 提案: 組の名前（`SetName`）から最新を選んでその 1 つだけ目録を読む。この change で直さないなら、組を増やす Story への申し送りに 1 行置く
+- 処置: fixed 4.1 — `manifest_times_for_alert` は `SetName` の時刻順で最新の組を選び、その 1 件だけの目録を読んで現在の印を確かめる

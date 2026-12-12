@@ -24,6 +24,14 @@ fn stale(since: &str) -> Judged {
     }))
 }
 
+fn unreadable() -> Judged {
+    Judged::Ready(Some(BackupAlert {
+        kind: BackupAlertKind::Unreadable,
+        since: None,
+        last_success_at: None,
+    }))
+}
+
 async fn rows(
     pool: &sqlx::PgPool,
     user: uuid::Uuid,
@@ -76,6 +84,28 @@ async fn ch39_ledger_opened_once_for_repeated_judgement() {
     assert_eq!(opened[0].2.as_deref(), Some("backup_stale"));
     assert_eq!(opened[0].3, Some(at("2026-12-07T00:00:00Z")));
     assert_eq!(opened[0].4, now);
+}
+
+#[tokio::test]
+// Scenario: 状態を読めない異常は、後の判定で数え始めを現在時刻に替えない
+async fn ch39_ledger_unreadable_keeps_first_judgement_time() {
+    let pool = testdb::pool().await;
+    let user = uuid::Uuid::new_v4();
+    let first_now = at("2026-12-10T00:00:00Z");
+    let first = judge_and_record(&pool, user, first_now, None, unreadable())
+        .await
+        .unwrap();
+    let second = judge_and_record(
+        &pool,
+        user,
+        first_now + chrono::TimeDelta::hours(1),
+        None,
+        unreadable(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(first[0].since, first_now);
+    assert_eq!(second[0].since, first_now);
 }
 
 #[tokio::test]

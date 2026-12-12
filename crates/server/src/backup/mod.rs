@@ -446,15 +446,23 @@ impl Schedule {
                 if seen.unwritable
                     && (done.is_some() || waits(Place::Default, failures).is_some()) =>
             {
+                // 既定の置き場に今日の組があれば、選んだ置き場を試せなくても
+                // 起動直後の判定待ちは終えられる。試すこと自体は続ける。
+                let settled_today = done.is_some();
                 if done.is_none() && !write_test_due(seen.write_tested, now) {
                     return Some(Wait::RetryLater);
                 }
                 seen.write_tested = Some(now);
                 let config = self.config.clone();
-                tokio::task::spawn_blocking(move || config.destination(true).place)
-                    .await
-                    .is_ok_and(|place| place == Place::Default)
-                    .then_some(Wait::RetryLater)
+                let writable_default =
+                    tokio::task::spawn_blocking(move || config.destination(true).place)
+                        .await
+                        .is_ok_and(|place| place == Place::Default);
+                if settled_today {
+                    Some(Wait::DoneToday)
+                } else {
+                    writable_default.then_some(Wait::RetryLater)
+                }
             }
             Place::Chosen => None,
         }

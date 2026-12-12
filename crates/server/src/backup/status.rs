@@ -16,7 +16,7 @@ use sqlx::PgPool;
 
 use super::alert::ManifestTimes;
 use super::files::tree_bytes;
-use super::plan::{SetKind, DEFAULT_MARK};
+use super::plan::{SetKind, SetName, DEFAULT_MARK};
 use super::run::{
     place_of, set_folders, BackupConfig, LastFailure, ManifestStamp, PlaceAt, RetentionSkipped,
     StatusRecord,
@@ -166,10 +166,17 @@ pub(crate) fn read_record_for_alert(config: &BackupConfig) -> Result<Option<Stat
 /// 判定に使う、現在の印を持つ組の目録の最新時刻。
 pub(crate) fn manifest_times_for_alert(config: &BackupConfig) -> ManifestTimes {
     let newest = |place: PlaceAt| {
-        super::run::sets_in(&place)
+        // 組名は UTC 時刻順なので、目録を全件解かず最新の 1 件だけを見る。
+        // 印が違えば、現在の印で取れた組はまだ無い。
+        let (name, dir) = set_folders(&place.dir)
+            .ok()?
             .into_iter()
-            .map(|set| set.manifest.taken_at)
-            .max()
+            .filter_map(|(dir, _)| {
+                let name = SetName::parse(dir.file_name()?.to_str()?)?;
+                Some((name, dir))
+            })
+            .max_by(|(left, _), (right, _)| left.as_str().cmp(right.as_str()))?;
+        (place_of(&dir)? == place.mark).then(|| name.taken_at())
     };
     ManifestTimes {
         default: newest(config.default_place()),
