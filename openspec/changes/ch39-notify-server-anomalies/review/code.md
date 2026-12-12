@@ -49,6 +49,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - 判定: ADDRESSED（re-review 3 @66591942952a2f7afb4a9beeaa9e8940b28536ab）
 - 判定: ADDRESSED（re-review 4 @ae501d3edfd326b399444d1869290a99039ed130）
 - 判定: ADDRESSED（re-review 5 @a0b02f4014d25bcdca68e78fc9b540e695118170）
+- 判定: ADDRESSED（re-review 6 @bb9771d839df22eb2558d880ffb7a60c82916f1a）
 
 ## R2. 状態の記録 `status.json` が無いと、置き場の最後の組が何十日前でも「取れていない」を知らせない
 - 成果物: `crates/server/src/backup/alert.rs:106` / `crates/server/src/backup/status.rs:161` / design D5（`design.md:108`「ファイルが無いのは『まだ取りにいっていない』」）
@@ -234,6 +235,7 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - 処置: fixed 4.1 — `ch39_api_unconfigured_keeps_public_judgement_time` と `ch39_ledger_unreadable_keeps_first_judgement_time` を追加し、初回から 1 時間後も初回の `since` を返すことを固定した
 - 判定: ADDRESSED（re-review 3 @66591942952a2f7afb4a9beeaa9e8940b28536ab）
 - 判定: ADDRESSED（re-review 4 @ae501d3edfd326b399444d1869290a99039ed130）
+- 判定: ADDRESSED（re-review 6 @bb9771d839df22eb2558d880ffb7a60c82916f1a）
 
 ## R19. 選んだ置き場が書けない分岐では、今日の組があっても起動の待ちを解かない（task-1 F10 の残り。Minor）
 - 成果物: `crates/server/src/backup/mod.rs:446`（`nothing_to_do` の `seen.unwritable` の腕）
@@ -244,6 +246,7 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - 判定: ADDRESSED（re-review 3 @66591942952a2f7afb4a9beeaa9e8940b28536ab）
 - 判定: ADDRESSED（re-review 4 @ae501d3edfd326b399444d1869290a99039ed130）
 - 判定: ADDRESSED（re-review 5 @a0b02f4014d25bcdca68e78fc9b540e695118170）
+- 判定: ADDRESSED（re-review 6 @bb9771d839df22eb2558d880ffb7a60c82916f1a）
 
 ## R20. `App.backup_state` の `#[allow(dead_code)]` が古い（Minor）
 - 成果物: `crates/server/src/lib.rs:699`
@@ -261,6 +264,7 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - 処置: fixed 4.1 — `manifest_times_for_alert` は `SetName` の時刻順で最新の組を選び、その 1 件だけの目録を読んで現在の印を確かめる
 - 判定: ADDRESSED（re-review 3 @66591942952a2f7afb4a9beeaa9e8940b28536ab）
 - 判定: ADDRESSED（re-review 4 @ae501d3edfd326b399444d1869290a99039ed130）
+- 判定: ADDRESSED（re-review 6 @bb9771d839df22eb2558d880ffb7a60c82916f1a）
 
 ## settle_review（re-review 3 @6659194）: 処置の直しが新しく壊したもの
 
@@ -271,6 +275,7 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - 処置: fixed 1.2 —— 選んだ置き場の試し書きが通った（`writable_default == false`）なら、既定の置き場に当日の組があっても `None` を返して選んだ置き場への回を続ける。書けないまま既定だけに取るときだけ `DoneToday` で起動の待ちを解く。`st30_place_unwritable_chosen_place_does_not_read_the_sets_again` と Task 1.2 の検証を通した
 - 判定: ADDRESSED（re-review 4 @ae501d3edfd326b399444d1869290a99039ed130）
 - 判定: ADDRESSED（re-review 5 @a0b02f4014d25bcdca68e78fc9b540e695118170）
+- 判定: ADDRESSED（re-review 6 @bb9771d839df22eb2558d880ffb7a60c82916f1a）
 
 ## R23. 最新の名前の組を 1 つ選んでから印を確かめるため、その目録が壊れている・読めない・印が違うと、現在の印で読める古い組があっても None になる（以前は飛ばして次の組を使った）。新しい名前から順に見て、印が合う最初の組を採る。
 - 成果物: crates/server/src/backup/status.rs
@@ -278,6 +283,7 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - kind: technical
 - 処置: fixed 4.1 —— 組名の新しい順に目録を読み、読めないもの・現在の印と違うものを飛ばして、最初に読める現在の印の組の時刻を返す。新しい別の印の組と古い現在の印の組を同居させる `ch39_api_recovered_record_uses_endpoint` を足し、古い組の時刻を使うことを固定した
 - 判定: ADDRESSED（re-review 4 @ae501d3edfd326b399444d1869290a99039ed130）
+- 判定: ADDRESSED（re-review 6 @bb9771d839df22eb2558d880ffb7a60c82916f1a）
 
 ## R24. R18 で足した 2 本の // Scenario: の印（ch39_ledger_tests.rs:90 も）が spec に無い名前を指し、check_scenarios.py が warn を出す。spec.md:260 の Scenario 名にする。
 - 成果物: crates/server/src/ch39_api_tests.rs
@@ -285,6 +291,7 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - kind: technical
 - 処置: fixed 3.1 —— API と台帳の 2 本の `Scenario:` 印を spec の「状態を読めない 1 件は、その種類になったと判定した時刻を数え始めに持つ」へ一字一句合わせた。`check_scenarios.py . ch39-notify-server-anomalies` は CH39 の印について警告なく PASS
 - 判定: ADDRESSED（re-review 4 @ae501d3edfd326b399444d1869290a99039ed130）
+- 判定: ADDRESSED（re-review 6 @bb9771d839df22eb2558d880ffb7a60c82916f1a）
 
 ## settle_review（re-review 4 @ae501d3）: 処置の直しが新しく壊したもの
 
@@ -294,6 +301,7 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - kind: technical
 - 処置: fixed 1.2 —— `writable_default` が真でも、既定の置き場に当日の組が無いときは `Some(Wait::RetryLater)` を返すように戻した。当日の組があるときだけ `DoneToday` を返すため、選んだ置き場が書けない間は 1 時間後まで回と目録の再読を抑止しつつ、R22 の「書けるようになった選んだ置き場では回を続ける」を保つ。`st30_place_unwritable_with_the_default_limit_does_not_read_the_sets_again` は rc=0（1 passed）。
 - 判定: ADDRESSED（re-review 5 @a0b02f4014d25bcdca68e78fc9b540e695118170）
+- 判定: ADDRESSED（re-review 6 @bb9771d839df22eb2558d880ffb7a60c82916f1a）
 
 ## final review（60b1818..585dc36）
 
@@ -305,6 +313,7 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - kind: technical
 - 提案: `ch39_progress_watch_settles_when_today_is_already_taken` を、選んだ置き場が書けない形にした変種を 1 本足し、起動の待ちが解けることを assert する
 - 処置: fixed 1.2 —— 選んだ置き場を 0o500 にした `ch39_progress_watch_settles_when_chosen_is_unwritable_and_today_is_taken` を足し、既定の置き場に当日の組がある場合に `boot_settled` が真、`running_since` が空、バックアップが再実行されないことを固定した。
+- 判定: NOT ADDRESSED（re-review 6 @bb9771d839df22eb2558d880ffb7a60c82916f1a）: 新しい試験（ch39_backup_tests.rs:243-276）は settled_today の腕を通らない。2 回目の見直しは seen.unwritable が偽で mod.rs:475 に落ち、:328-330 の本筋が待ちを解いた直後に task が止まる。/tmp の写しで mod.rs:467 を RetryLater に変えても 1 passed だった
 
 ## R27. `writable_default` の名前が意味と逆に読める（Minor）
 - 成果物: `crates/server/src/backup/mod.rs:456`
@@ -312,6 +321,7 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - kind: technical
 - 提案: `chosen_still_unwritable` などへ改名し、腕の上に 4 通りの組み合わせ（戻り値と起動の待ち）をコメントで残す
 - 処置: fixed 1.2 —— `writable_default` を `chosen_still_unwritable` に改め、選んだ置き場の書ける／書けないと当日の組の有無の 4 通りについて、戻り値と起動の待ちの扱いをコメントに記録した。
+- 判定: ADDRESSED（re-review 6 @bb9771d839df22eb2558d880ffb7a60c82916f1a）
 
 ## R28. `/server-alerts` の `last_success_at` が目録の `taken_at` ではなく組名の時刻（秒で切り捨て）になった。壊れた最新の目録を飛ばす経路は試験が無い（Minor）
 - 成果物: `crates/server/src/backup/status.rs:186`（`manifest_times_for_alert`） / `crates/server/src/ch39_api_tests.rs`
@@ -319,3 +329,11 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - kind: technical
 - 提案: 秒未満のずれを意図としてコメントに残す（または目録の `taken_at` を返す）。最新の組の目録を壊し、古い現在の印の組の時刻を採る試験を 1 本足す
 - 処置: fixed 4.1 —— `manifest_times_for_alert` は現在の印を持つ読める目録の `taken_at` を返すようにし、`ch39_api_recovered_record_uses_endpoint` で秒未満の値と壊れた最新目録を置き、古い読める現在の印の時刻を返すことを固定した。
+- 判定: ADDRESSED（re-review 6 @bb9771d839df22eb2558d880ffb7a60c82916f1a）
+
+## settle_review（re-review 6 @bb9771d）: 処置の直しが新しく壊したもの
+
+## R29. R28 の試験を足すときに、R23 で足した「新しい別の印の組」を「壊れた目録」に置き換えたため、印の違う組を飛ばすことを見る部分が無くなった。/tmp の写しで backup/run.rs:87 の印の照合を外しても cargo test -p ashiato-server --lib ch39_ は 74 passed / 0 failed。壊れた目録の組に加えて、別の印の新しい組ももう 1 つ置く。
+- 成果物: crates/server/src/ch39_api_tests.rs
+- 根拠: crates/server/src/ch39_api_tests.rs:197（re-review 6 の New Breakage。Minor）
+- kind: technical
