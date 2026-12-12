@@ -1,0 +1,18 @@
+{
+  "reason": "none",
+  "paths": [
+    "crates/server/src/backup/**",
+    "crates/server/src/lib.rs",
+    "crates/server/src/*_tests.rs",
+    "crates/server/src/bin/openapi.rs",
+    "docs/openapi.json",
+    "web/src/**",
+    "web/e2e/**",
+    "collector-android/app/src/**",
+    "crates/collector-windows/src/**",
+    "migrations/**",
+    "openspec/changes/ch39-notify-server-anomalies/**",
+    "docs/changes/CH39.md"
+  ],
+  "why": "バックアップの失敗を、画面を開かなくても本人に届ける新しい振る舞いを足す。知らせの口（収集アプリの通知への相乗りか、別の口か）が未定で、携帯への押し通知なら外のサービス（FCM）を通り記録の状態が外へ出る見込みがある。CH30・CH35 の知らせ方と合わせる設計の判断もあり、作り方で結果が変わる不確実性が大きい。重くする理由に当たるので深掘りから通す。"
+}
