@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
+package dev.ashiato.collector
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+class ServerAlertNotifier(private val context: Context, private val log: (String) -> Unit = {}) {
+    private val manager get() = context.getSystemService(NotificationManager::class.java)
+
+    fun show(alerts: List<ServerAlert>, sound: Boolean): Boolean {
+        if (!canPost()) {
+            log(Telemetry.line("server_alert_notice_skipped", source = null))
+            return false
+        }
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, "バックアップ", NotificationManager.IMPORTANCE_DEFAULT))
+        val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+        val pending = intent?.let { PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_UPDATE_CURRENT or immutableFlag()) }
+        val mostSevere = alerts.maxBy { ServerAlertKind.parse(it.kind)?.weight ?: 0 }
+        val body = alerts.joinToString("\n", transform = ::body)
+        val builder = NotificationCompat.Builder(context, CHANNEL)
+            .setContentTitle(title(mostSevere))
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setSmallIcon(android.R.drawable.stat_notify_error)
+            .setSilent(!sound)
+        if (pending != null) builder.setContentIntent(pending).setAutoCancel(true)
+        manager.notify(NOTIFICATION_ID, builder.build())
+        return true
+    }
+
+    fun dismiss() = manager.cancel(NOTIFICATION_ID)
+
+    private fun canPost(): Boolean {
+        val permitted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        val channelOn = manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+        return permitted && manager.areNotificationsEnabled() && channelOn
+    }
+
+    companion object {
+        const val CHANNEL = "backup"
+        const val NOTIFICATION_ID = 16
+        const val TITLE_STALE = "バックアップが取れていません"
+        const val TITLE_CHOSEN_UNAVAILABLE = "選んだ置き場にバックアップが届いていません"
+        const val TITLE_UNREADABLE = "バックアップの状態を読めません"
+        private val FORMAT = DateTimeFormatter.ofPattern("M/d HH:mm").withZone(ZoneId.systemDefault())
+        fun title(alert: ServerAlert) = when (ServerAlertKind.parse(alert.kind)) {
+            ServerAlertKind.STALE -> TITLE_STALE
+            ServerAlertKind.CHOSEN_UNAVAILABLE -> TITLE_CHOSEN_UNAVAILABLE
+            ServerAlertKind.UNREADABLE, null -> TITLE_UNREADABLE
+        }
+        fun body(alert: ServerAlert): String = when (ServerAlertKind.parse(alert.kind)) {
+            ServerAlertKind.UNREADABLE, null -> "サーバのバックアップの設定か状態の記録を確かめてください"
+            ServerAlertKind.STALE -> alert.lastSuccessAt?.let { "最後に取れたのは ${FORMAT.format(it)} です" }
+                ?: "まだ一度も取れていません"
+            ServerAlertKind.CHOSEN_UNAVAILABLE -> alert.lastSuccessAt?.let {
+                "選んだ置き場に最後に取れたのは ${FORMAT.format(it)} です。いまは既定の置き場にだけ取っています"
+            } ?: "選んだ置き場にはまだ一度も取れていません。いまは既定の置き場にだけ取っています"
+        }
+        private fun immutableFlag() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+    }
+}
