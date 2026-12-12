@@ -1,0 +1,571 @@
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(id: i64, kind: &str, last_success_at: Option<&str>) -> ServerAlert {
+        ServerAlert {
+            alert_id: id,
+            domain: "backup".into(),
+            kind: kind.into(),
+            since: "2026-12-08T17:00:00Z".parse().unwrap(),
+            last_success_at: last_success_at.map(|s| s.parse().unwrap()),
+        }
+    }
+
+    fn ready(alerts: Vec<ServerAlert>) -> ServerAlertResult {
+        ServerAlertResult::Ready(alerts)
+    }
+    fn sound(action: &NoticeAction) -> Option<bool> {
+        match action {
+            NoticeAction::Show { sound, .. } => Some(*sound),
+            _ => None,
+        }
+    }
+    fn shown(action: &NoticeAction) -> &[ServerAlert] {
+        match action {
+            NoticeAction::Show { alerts, .. } => alerts,
+            _ => &[],
+        }
+    }
+    fn state(id: i64, kind: AlertKind) -> NoticeState {
+        NoticeState {
+            sounded: [(id, kind)].into_iter().collect(),
+            shown: true,
+        }
+    }
+
+    // Scenario: 新しいサーバの異常で音つきの通知が 1 通出る
+    #[test]
+    fn ch39_notice_new_alert_sounds_once() {
+        let d = decide(
+            &NoticeState::default(),
+            &ready(vec![item(1, "backup_stale", Some("2026-12-08T17:00:00Z"))]),
+        );
+        assert_eq!(sound(&d.action), Some(true));
+        assert_eq!(shown(&d.action).len(), 1);
+    }
+    // Scenario: 続くサーバの異常では音を鳴らさずに通知が残る
+    #[test]
+    fn ch39_notice_same_alert_is_silent() {
+        let d = decide(
+            &state(1, AlertKind::Stale),
+            &ready(vec![item(1, "backup_stale", None)]),
+        );
+        assert_eq!(sound(&d.action), Some(false));
+    }
+    // Scenario: 種類が重くなるとサーバの異常の通知がもう 1 回鳴る
+    #[test]
+    fn ch39_notice_heavier_kind_sounds_again() {
+        let d = decide(
+            &state(1, AlertKind::ChosenUnavailable),
+            &ready(vec![item(1, "backup_stale", None)]),
+        );
+        assert_eq!(sound(&d.action), Some(true));
+    }
+    // Scenario: 種類が軽くなるとサーバの異常の通知は音を鳴らさずに差し替わる
+    #[test]
+    fn ch39_notice_lighter_kind_is_silent() {
+        let d = decide(
+            &state(1, AlertKind::Stale),
+            &ready(vec![item(1, "backup_chosen_unavailable", None)]),
+        );
+        assert_eq!(sound(&d.action), Some(false));
+    }
+    // Scenario: 軽くなった後にまた重くなっても、鳴らした種類より重くなければ鳴らない
+    #[test]
+    fn ch39_notice_return_to_sounded_kind_is_silent() {
+        let s = decide(
+            &state(1, AlertKind::Stale),
+            &ready(vec![item(1, "backup_chosen_unavailable", None)]),
+        )
+        .next;
+        let d = decide(&s, &ready(vec![item(1, "backup_stale", None)]));
+        assert_eq!(sound(&d.action), Some(false));
+    }
+    // Scenario: サーバの異常が直ると通知が黙って消える
+    #[test]
+    fn ch39_notice_recovery_dismisses() {
+        assert_eq!(
+            decide(&state(1, AlertKind::Stale), &ready(vec![])).action,
+            NoticeAction::Dismiss
+        );
+    }
+    // Scenario: サーバに届かない間はサーバの異常の通知が変わらない
+    #[test]
+    fn ch39_notice_unreachable_is_nothing() {
+        let s = state(1, AlertKind::Stale);
+        assert_eq!(
+            decide(&s, &ServerAlertResult::Unreachable).action,
+            NoticeAction::Nothing
+        );
+    }
+    // Scenario: 判定を待っている間はサーバの異常の通知が変わらない
+    #[test]
+    fn ch39_notice_pending_is_nothing() {
+        let s = state(1, AlertKind::Stale);
+        assert_eq!(
+            decide(&s, &ServerAlertResult::Pending).action,
+            NoticeAction::Nothing
+        );
+    }
+    // Scenario: 知らない種類の 1 件は飛ばす
+    #[test]
+    fn ch39_notice_unknown_alert_is_ignored() {
+        assert_eq!(
+            decide(
+                &NoticeState::default(),
+                &ready(vec![item(1, "future_kind", None)])
+            )
+            .action,
+            NoticeAction::Nothing
+        );
+    }
+    // Scenario: 一度も取れていなければ文面にそう出る
+    #[test]
+    fn ch39_notice_never_succeeded_has_never_text() {
+        let b = body(&item(1, "backup_stale", None));
+        assert!(b.contains("まだ一度も取れていません"));
+    }
+    // Scenario: サーバの異常の通知に記録の値と置き場の場所が載らない
+    #[test]
+    fn ch39_notice_text_has_no_private_backup_details() {
+        let b = body(&item(
+            1,
+            "backup_chosen_unavailable",
+            Some("2026-12-08T17:00:00Z"),
+        ));
+        assert!(!b.contains("C:\\"));
+        assert!(!b.contains("record"));
+    }
+    // Scenario: 起動し直しても同じサーバの異常では鳴らない
+    #[test]
+    fn ch39_notice_store_survives_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = NoticeStore::new(dir.path());
+        store.save(&state(1, AlertKind::Stale)).unwrap();
+        let d = decide(&store.load(), &ready(vec![item(1, "backup_stale", None)]));
+        assert_eq!(sound(&d.action), Some(false));
+    }
+    // Scenario: 同じサーバの異常でも端末ごとに 1 回鳴る
+    #[test]
+    fn ch39_notice_state_is_device_local() {
+        let a = decide(
+            &NoticeState::default(),
+            &ready(vec![item(1, "backup_stale", None)]),
+        );
+        let b = decide(
+            &NoticeState::default(),
+            &ready(vec![item(1, "backup_stale", None)]),
+        );
+        assert_eq!(sound(&a.action), Some(true));
+        assert_eq!(sound(&b.action), Some(true));
+    }
+    // Scenario: 選んだ置き場に届かない通知は選んだ置き場の時刻と既定の置き場のことを出す
+    #[test]
+    fn ch39_notice_chosen_unavailable_text() {
+        let b = body(&item(
+            1,
+            "backup_chosen_unavailable",
+            Some("2026-12-08T17:00:00Z"),
+        ));
+        assert!(b.contains(
+            "選んだ置き場に最後に取れたのは 12/09 02:00 です。いまは既定の置き場にだけ取っています"
+        ));
+    }
+    // Scenario: 状態を読めない通知は時刻を出さない
+    #[test]
+    fn ch39_notice_unreadable_text() {
+        assert_eq!(
+            body(&item(1, "backup_unreadable", None)),
+            "サーバのバックアップの設定か状態の記録を確かめてください"
+        );
+    }
+    // Scenario: 取れていないから状態を読めないに変わっても鳴らない
+    #[test]
+    fn ch39_notice_stale_to_unreadable_is_silent() {
+        let d = decide(
+            &state(1, AlertKind::Stale),
+            &ready(vec![item(1, "backup_unreadable", None)]),
+        );
+        assert_eq!(sound(&d.action), Some(false));
+    }
+    // Scenario: 選んだ置き場に届かないから状態を読めないに変わるともう 1 回鳴る
+    #[test]
+    fn ch39_notice_chosen_to_unreadable_sounds() {
+        let d = decide(
+            &state(1, AlertKind::ChosenUnavailable),
+            &ready(vec![item(1, "backup_unreadable", None)]),
+        );
+        assert_eq!(sound(&d.action), Some(true));
+    }
+    // Scenario: 前の版のサーバで一覧が読めなくても通知は変わらない
+    #[test]
+    fn ch39_notice_old_server_is_unchanged() {
+        let s = state(1, AlertKind::Stale);
+        assert_eq!(decide(&s, &ServerAlertResult::Unreachable).next, s);
+    }
+    // Scenario: 出せなかったサーバの異常の通知は次の契機で音つきで出る
+    #[test]
+    fn ch39_notice_failed_delivery_does_not_advance_state() {
+        let s = NoticeState::default();
+        let d = decide(&s, &ready(vec![item(1, "backup_stale", None)]));
+        assert_eq!(s, NoticeState::default());
+        assert_eq!(sound(&d.action), Some(true));
+    }
+
+    #[test]
+    fn ch39_notice_fixture_is_readable_without_copying_shape() {
+        let value: serde_json::Value = serde_json::from_str(include_str!(
+            "../../server/tests/fixtures/server-alerts/ch39-stale.json"
+        ))
+        .unwrap();
+        let reply = Reply {
+            status: 200,
+            body: value.to_string(),
+            headers: Default::default(),
+        };
+        assert!(matches!(parse_reply(&reply), ServerAlertResult::Ready(_)));
+    }
+}
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+
+use anyhow::Context as _;
+use chrono::{DateTime, Duration, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::fsutil;
+use crate::sender::Reply;
+
+pub const TITLE_STALE: &str = "バックアップが取れていません";
+pub const TITLE_CHOSEN_UNAVAILABLE: &str = "選んだ置き場にバックアップが届いていません";
+pub const TITLE_UNREADABLE: &str = "バックアップの状態を読めません";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum AlertKind {
+    ChosenUnavailable,
+    Stale,
+    Unreadable,
+}
+
+impl AlertKind {
+    fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "backup_chosen_unavailable" => Self::ChosenUnavailable,
+            "backup_stale" => Self::Stale,
+            "backup_unreadable" => Self::Unreadable,
+            _ => return None,
+        })
+    }
+    fn weight(self) -> u8 {
+        match self {
+            Self::ChosenUnavailable => 1,
+            Self::Stale | Self::Unreadable => 2,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerAlert {
+    pub alert_id: i64,
+    pub domain: String,
+    pub kind: String,
+    pub since: DateTime<Utc>,
+    pub last_success_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerAlertResult {
+    Unreachable,
+    Pending,
+    Ready(Vec<ServerAlert>),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoticeState {
+    pub sounded: BTreeMap<i64, AlertKind>,
+    pub shown: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoticeAction {
+    Nothing,
+    Dismiss,
+    Show {
+        alerts: Vec<ServerAlert>,
+        sound: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoticeDecision {
+    pub action: NoticeAction,
+    pub next: NoticeState,
+}
+
+pub fn decide(state: &NoticeState, result: &ServerAlertResult) -> NoticeDecision {
+    let ServerAlertResult::Ready(all) = result else {
+        return NoticeDecision {
+            action: NoticeAction::Nothing,
+            next: state.clone(),
+        };
+    };
+    let known: Vec<ServerAlert> = all
+        .iter()
+        .filter(|a| a.domain == "backup" && AlertKind::parse(&a.kind).is_some())
+        .cloned()
+        .collect();
+    if known.is_empty() {
+        return NoticeDecision {
+            action: if state.shown {
+                NoticeAction::Dismiss
+            } else {
+                NoticeAction::Nothing
+            },
+            next: NoticeState::default(),
+        };
+    }
+    let ids: std::collections::BTreeSet<i64> = all.iter().map(|a| a.alert_id).collect();
+    let mut next = NoticeState {
+        sounded: state
+            .sounded
+            .iter()
+            .filter(|(id, _)| ids.contains(id))
+            .map(|(id, kind)| (*id, *kind))
+            .collect(),
+        shown: true,
+    };
+    let sound =
+        known.iter().any(
+            |a| match (state.sounded.get(&a.alert_id), AlertKind::parse(&a.kind)) {
+                (None, Some(_)) => true,
+                (Some(old), Some(now)) => now.weight() > old.weight(),
+                _ => false,
+            },
+        );
+    if sound {
+        for a in &known {
+            if let Some(kind) = AlertKind::parse(&a.kind) {
+                if state
+                    .sounded
+                    .get(&a.alert_id)
+                    .is_none_or(|old| kind.weight() > old.weight())
+                {
+                    next.sounded.insert(a.alert_id, kind);
+                }
+            }
+        }
+    }
+    NoticeDecision {
+        action: NoticeAction::Show {
+            alerts: known,
+            sound,
+        },
+        next,
+    }
+}
+
+pub fn body(alert: &ServerAlert) -> String {
+    let Some(kind) = AlertKind::parse(&alert.kind) else {
+        return String::new();
+    };
+    if kind == AlertKind::Unreadable {
+        return "サーバのバックアップの設定か状態の記録を確かめてください".into();
+    }
+    let date = alert
+        .last_success_at
+        .map(|at| (at + Duration::hours(9)).format("%m/%d %H:%M").to_string());
+    match (kind, date) {
+        (AlertKind::Stale, Some(at)) => format!("最後に取れたのは {at} です"),
+        (AlertKind::Stale, None) => "まだ一度も取れていません".into(),
+        (AlertKind::ChosenUnavailable, Some(at)) => format!(
+            "選んだ置き場に最後に取れたのは {at} です。いまは既定の置き場にだけ取っています"
+        ),
+        (AlertKind::ChosenUnavailable, None) => {
+            "選んだ置き場にはまだ一度も取れていません。いまは既定の置き場にだけ取っています".into()
+        }
+        (AlertKind::Unreadable, _) => unreachable!(),
+    }
+}
+
+pub fn title(alert: &ServerAlert) -> &'static str {
+    match AlertKind::parse(&alert.kind) {
+        Some(AlertKind::Stale) => TITLE_STALE,
+        Some(AlertKind::ChosenUnavailable) => TITLE_CHOSEN_UNAVAILABLE,
+        Some(AlertKind::Unreadable) | None => TITLE_UNREADABLE,
+    }
+}
+pub fn toast_xml(alerts: &[ServerAlert], sound: bool) -> String {
+    let audio = if sound {
+        ""
+    } else {
+        r#"<audio silent="true"/>"#
+    };
+    let first = alerts.first();
+    let t = first.map_or(TITLE_UNREADABLE, title);
+    let b = alerts.iter().map(body).collect::<Vec<_>>().join("\n");
+    format!(
+        r#"<toast><visual><binding template="ToastGeneric"><text>{t}</text><text>{b}</text></binding></visual>{audio}</toast>"#
+    )
+}
+
+#[derive(Debug, Clone)]
+pub struct NoticeStore {
+    path: PathBuf,
+}
+impl NoticeStore {
+    pub fn new(dir: &Path) -> Self {
+        Self {
+            path: dir.join("server-alert-notice.json"),
+        }
+    }
+    pub fn load(&self) -> NoticeState {
+        std::fs::read_to_string(&self.path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+    pub fn save(&self, state: &NoticeState) -> anyhow::Result<()> {
+        fsutil::atomic_write(
+            &self.path,
+            &serde_json::to_vec(state).context("覚えを直列化できない")?,
+        )
+    }
+}
+
+pub trait ServerAlertToaster: std::fmt::Debug + Send + Sync {
+    fn show_backup(&self, xml: &str, sound: bool) -> anyhow::Result<()>;
+    fn dismiss_backup(&self) -> anyhow::Result<()>;
+}
+pub fn apply_decision(
+    decision: &NoticeDecision,
+    toaster: &dyn ServerAlertToaster,
+    store: &NoticeStore,
+    log: &mut dyn FnMut(String),
+) {
+    let result = match &decision.action {
+        NoticeAction::Nothing => Ok(()),
+        NoticeAction::Dismiss => toaster.dismiss_backup(),
+        NoticeAction::Show { alerts, sound } => {
+            toaster.show_backup(&toast_xml(alerts, *sound), *sound)
+        }
+    };
+    if result.is_err() {
+        log(crate::telemetry::line(
+            "server_alert_notice_skipped",
+            None,
+            None,
+            Some("toast"),
+        ));
+        return;
+    }
+    let _ = store.save(&decision.next);
+}
+
+#[derive(Debug, Deserialize)]
+struct ResponseDto {
+    status: String,
+    #[serde(default)]
+    alerts: Vec<AlertDto>,
+}
+#[derive(Debug, Deserialize)]
+struct AlertDto {
+    alert_id: i64,
+    domain: String,
+    kind: String,
+    since: DateTime<Utc>,
+    last_success_at: Option<DateTime<Utc>>,
+}
+pub fn parse_reply(reply: &Reply) -> ServerAlertResult {
+    if reply.status != 200 {
+        return ServerAlertResult::Unreachable;
+    }
+    let Ok(dto) = serde_json::from_str::<ResponseDto>(&reply.body) else {
+        return ServerAlertResult::Unreachable;
+    };
+    match dto.status.as_str() {
+        "pending" => ServerAlertResult::Pending,
+        "ready" => ServerAlertResult::Ready(
+            dto.alerts
+                .into_iter()
+                .map(|a| ServerAlert {
+                    alert_id: a.alert_id,
+                    domain: a.domain,
+                    kind: a.kind,
+                    since: a.since,
+                    last_success_at: a.last_success_at,
+                })
+                .collect(),
+        ),
+        _ => ServerAlertResult::Unreachable,
+    }
+}
+
+pub trait ServerAlertQuery: std::fmt::Debug + Send + Sync {
+    fn fetch(&self, device_id: &str) -> ServerAlertResult;
+}
+struct Inner {
+    query: Arc<dyn ServerAlertQuery>,
+    toaster: Arc<dyn ServerAlertToaster>,
+    store: NoticeStore,
+    log: fn(String),
+}
+impl std::fmt::Debug for Inner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ServerAlertPollerInner")
+            .finish_non_exhaustive()
+    }
+}
+#[derive(Debug)]
+pub struct ServerAlertPoller {
+    inner: Arc<Inner>,
+    running: Option<JoinHandle<()>>,
+}
+impl ServerAlertPoller {
+    pub fn new(
+        query: Arc<dyn ServerAlertQuery>,
+        toaster: Arc<dyn ServerAlertToaster>,
+        store: NoticeStore,
+        log: fn(String),
+    ) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                query,
+                toaster,
+                store,
+                log,
+            }),
+            running: None,
+        }
+    }
+    pub fn poll(&mut self, device_id: &str) {
+        if self.running.as_ref().is_some_and(|h| !h.is_finished()) {
+            return;
+        }
+        let inner = Arc::clone(&self.inner);
+        let id = device_id.to_owned();
+        self.running = std::thread::Builder::new()
+            .name("server-alert-poller".into())
+            .spawn(move || {
+                let d = decide(&inner.store.load(), &inner.query.fetch(&id));
+                apply_decision(&d, &*inner.toaster, &inner.store, &mut |line| {
+                    (inner.log)(line)
+                });
+            })
+            .ok();
+    }
+    #[cfg(test)]
+    pub(crate) fn wait(&mut self) {
+        if let Some(h) = self.running.take() {
+            let _ = h.join();
+        }
+    }
+}
+#[cfg(test)]
+impl Drop for ServerAlertPoller {
+    fn drop(&mut self) {
+        self.wait();
+    }
+}

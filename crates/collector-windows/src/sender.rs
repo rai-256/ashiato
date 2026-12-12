@@ -789,6 +789,82 @@ impl crate::outage_notice::OutageQuery for HttpOutageQuery {
     }
 }
 
+/// サーバのバックアップ異常の問い合わせ（CH39）。200 以外は到達不能として扱う。
+pub struct HttpServerAlertQuery {
+    base_url: std::sync::RwLock<String>,
+    token: std::sync::RwLock<String>,
+    user_id: uuid::Uuid,
+    agent: ureq::Agent,
+}
+
+impl std::fmt::Debug for HttpServerAlertQuery {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpServerAlertQuery")
+            .field("base_url", &self.base_url())
+            .field("token", &"***")
+            .field("user_id", &self.user_id)
+            .finish()
+    }
+}
+
+impl HttpServerAlertQuery {
+    pub fn new(base_url: &str, token: &str, user_id: uuid::Uuid) -> Self {
+        let agent = crate::tls::agent_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(std::time::Duration::from_secs(10)))
+            .build()
+            .new_agent();
+        Self {
+            base_url: std::sync::RwLock::new(base_url.trim_end_matches('/').to_owned()),
+            token: std::sync::RwLock::new(token.to_owned()),
+            user_id,
+            agent,
+        }
+    }
+    pub fn reload(&self, base_url: &str, token: &str) {
+        *self
+            .base_url
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            base_url.trim_end_matches('/').to_owned();
+        *self
+            .token
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = token.to_owned();
+    }
+    pub fn base_url(&self) -> String {
+        self.base_url
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl crate::server_alert_notice::ServerAlertQuery for HttpServerAlertQuery {
+    fn fetch(&self, device_id: &str) -> crate::server_alert_notice::ServerAlertResult {
+        let token = self
+            .token
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let sent = self
+            .agent
+            .get(&format!("{}/server-alerts", self.base_url()))
+            .query("device_id", device_id)
+            .query("user_id", self.user_id.to_string())
+            .header("authorization", &format!("Bearer {token}"))
+            .call();
+        let Ok(mut response) = sent else {
+            return crate::server_alert_notice::ServerAlertResult::Unreachable;
+        };
+        crate::server_alert_notice::parse_reply(&Reply {
+            status: response.status().as_u16(),
+            body: response.body_mut().read_to_string().unwrap_or_default(),
+            headers: Default::default(),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
