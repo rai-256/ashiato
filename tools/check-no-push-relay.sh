@@ -11,7 +11,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# 部品の名前（大小を区別しない部分一致。拡張正規表現）
+# 部品の名前（大小を区別しない部分一致。拡張正規表現）。`a2` は APNs の
+# クライアントなので、短い名前の部分一致にはせず Cargo crate 名の完全一致で見る。
 pattern='firebase|google-services|play-services-gcm|onesignal|urbanairship|web-?push|lettre|smtp|sendgrid|mailgun|mailjet|postmark|javax\.mail|jakarta\.mail|android-mail|slack|twilio|teloxide|telegram|discord|serenity|mail|push|apns|fcm|imap|ntfy|gotify|webhook|matrix-sdk'
 
 # 必ず在る相手（無ければ検査にならない）と、在れば見る相手
@@ -23,7 +24,7 @@ hits_in() {
   case "$1" in
     *Cargo.lock) sed -n 's/^name = "\(.*\)"$/\1/p' "$1" ;;
     *) grep -vE '^[[:space:]]*(//|/\*|\*|#)' "$1" || true ;;
-  esac | { grep -oiE "$pattern" || true; } | sort -u
+  esac | { grep -oiE "$pattern|^a2$" || true; } | sort -u
 }
 
 # $1 = 木の根
@@ -65,7 +66,7 @@ self_test() {
       || { echo "error: $f に足した名前で落ちない（rc=$rc: $out）" >&2; return 2; }
   done
   # 製品名の一覧に無いメールの部品も、語で当たる（review/code.md R7）
-  for line in 'name = "mail-send"' 'name = "a2"'; do
+  for line in 'name = "mail-send"' 'name = "a2"' 'name = "serde"'; do
     rm -rf "${dir:?}/tree"
     for g in "${required[@]}" "${optional[@]}"; do
       mkdir -p "$dir/tree/$(dirname "$g")"
@@ -75,7 +76,7 @@ self_test() {
     rc=0
     scan "$dir/tree" >/dev/null 2>&1 || rc=$?
     case "$line" in
-      *mail-send*) [ "$rc" = 1 ] || { echo "error: Cargo.lock の mail-send で落ちない（rc=$rc）" >&2; return 2; } ;;
+      *mail-send*|*'"a2"'*) [ "$rc" = 1 ] || { echo "error: Cargo.lock の中継 crate で落ちない（rc=$rc）" >&2; return 2; } ;;
       *) [ "$rc" = 0 ] || { echo "error: 中継でない crate で落ちる（rc=$rc）" >&2; return 2; } ;;
     esac
   done

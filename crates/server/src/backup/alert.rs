@@ -102,7 +102,7 @@ pub fn judge(
         return Judged::Pending;
     }
     // 状態の記録が無い（消えた・書けない）ときも黙らない: 置き場の組の時刻（D3 の 1）で数え、組も無ければ
-    // 予定の仕事を起こした時刻を「最初に取りにいった時刻」の代わりにする（design D16（仮）。review/code.md R2・R11）
+    // 予定の仕事を起こした時刻を「最初に取りにいった時刻」の代わりにする（design D16。review/code.md R2・R11）
     let missing;
     let record = match record {
         Ok(Some(record)) => record,

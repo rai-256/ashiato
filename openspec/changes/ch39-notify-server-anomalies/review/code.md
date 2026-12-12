@@ -204,8 +204,10 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - 成果物: tools/check-no-push-relay.sh
 - 根拠: tools/check-no-push-relay.sh:68（re-review 1 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed 11.1 —— `a2` を Cargo crate 名の完全一致で中継の部品として検出する（短い名前なので部分一致にはしない）。自己試験は `a2` で検査が落ち、無関係な `serde` は通ることを見る
 
 ## R17. コメントが「design D16（仮）」のまま。D16 は本人の答えで確定し、design の見出しからは（仮）が外れている。
 - 成果物: crates/server/src/backup/alert.rs
 - 根拠: crates/server/src/backup/alert.rs:105（re-review 1 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed 2.1 —— 状態の記録が無いときの判定を説明するコメントを、確定済みの `design D16` への参照に直した
