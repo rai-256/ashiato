@@ -201,6 +201,22 @@ remove_owned_pgsql_cache() {
   fi
 }
 
+extract_zip() {
+  local archive="$1" destination="$2" ps_archive="$archive" ps_destination="$destination"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q "$archive" -d "$destination"
+  elif command -v powershell.exe >/dev/null 2>&1; then
+    command -v cygpath >/dev/null 2>&1 && ps_archive="$(cygpath -w "$archive")" && ps_destination="$(cygpath -w "$destination")"
+    powershell.exe -NoProfile -NonInteractive -Command \
+      "\$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('$ps_archive', '$ps_destination')"
+  elif command -v pwsh >/dev/null 2>&1; then
+    pwsh -NoProfile -NonInteractive -Command \
+      "\$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('$archive', '$destination')"
+  else
+    die 'zip を展開する道具が無い（unzip / PowerShell）'
+  fi
+}
+
 build_postgres_bundle() {
   local cache="${PGSQL_CACHE_DIR:-$out/.pgsql-cache}" extracted="$out/.pgsql-extracted"
   mkdir -p "$cache"
@@ -470,8 +486,32 @@ self_test_vc_runtime() {
   echo "OK: VC ランタイムの自己試験"
 }
 
+self_test_zip_extraction() {
+  local work fake archive destination calls previous_path
+  work="$(mktemp -d "${TMPDIR:-/tmp}/release-zip-extraction.XXXXXX")"
+  trap "rm -rf $(printf '%q' "$work")" EXIT
+  fake="$work/bin"; archive="$work/postgresql.zip"; destination="$work/extracted"; calls="$work/powershell-calls"
+  mkdir -p "$fake" "$destination"
+  : >"$archive"
+  cat >"$fake/powershell.exe" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$*" >>"${ZIP_EXTRACTION_CALLS:?}"
+: >"${ZIP_EXTRACTION_DESTINATION:?}/from-powershell"
+EOF
+  chmod +x "$fake/powershell.exe"
+  previous_path="$PATH"
+  PATH="$fake" ZIP_EXTRACTION_CALLS="$calls" ZIP_EXTRACTION_DESTINATION="$destination" extract_zip "$archive" "$destination"
+  PATH="$previous_path"
+  [[ -f "$destination/from-powershell" ]] || die 'unzip が無いときに PowerShell で展開しない'
+  grep -Fq 'ZipFile]::ExtractToDirectory' "$calls" || die 'PowerShell の zip 展開を呼ばない'
+  grep -Fq "$archive" "$calls" || die 'PowerShell の zip 展開に archive を渡さない'
+  grep -Fq "$destination" "$calls" || die 'PowerShell の zip 展開に展開先を渡さない'
+  echo 'OK: unzip が無いときの zip 展開の自己試験'
+}
+
 if [[ "${1:-}" == --self-test ]]; then self_test; exit 0; fi
 if [[ "${1:-}" == --self-test-vc-runtime ]]; then self_test_vc_runtime; exit 0; fi
+if [[ "${1:-}" == --self-test-zip-extraction ]]; then self_test_zip_extraction; exit 0; fi
 # 同梱する VC ランタイムの名前を 1 行 1 つで出す（check-artifacts.sh・draft.sh が並びを写さずに読む。code.md R8）
 if [[ "${1:-}" == --print-vc-runtime-dlls ]]; then printf '%s\n' "${vc_runtime_dlls[@]}"; exit 0; fi
 [[ $# == 2 ]] || usage
