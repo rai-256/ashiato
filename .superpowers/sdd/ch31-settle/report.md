@@ -17,3 +17,20 @@
 検証:
 
 - `python3 scripts/review_triage.py . ch31-shared-nav-plain-words --no-verdict` — rc=0（`triage: OK`）。
+
+## 2026-12-12 — re-review 1 の未処置と新しい壊れ
+
+- R3: PC の位置、24 px・横スクロール、気分の確かめの 2 ボタンを、正典が指定する範囲で e2e に追加した。
+- R5 / R16: 正典 `collection-coverage` の帯リンクを復元し、CH31 の重複リンク規則には帯を例外として明記した。
+- R17: DB を共有する e2e の書き込み日を毎回異なる遠い日にした。
+- R18: ひとことと値を同時に含む送信を両方の送信中として数え、確認の一覧に両方を出すようにした。
+- R19: 確かめの外へ移ったフォーカスを次の Tab で確かめの先頭へ戻すようにした。
+- R15: 既存コミットの題を直すには履歴を書き換える必要があり、プロジェクトのコミット題規約との優先を Q8 として本人へ戻した。
+
+検証:
+
+- `scripts/quiet-run ch31-settle-unit -- bash -c 'cd web && npx tsc --noEmit && npx vitest run src/__tests__/outage-band.test.tsx src/__tests__/FeelView.test.tsx'` — rc=0、52 tests passed。
+- `scripts/quiet-run ch31-settle-e2e-r18 -- bash -c '… npm run test:e2e -- ch31-feel-leave.spec.ts --grep "値の送信中"'` — rc=0、1 passed。
+- `scripts/quiet-run ch31-settle-unit-final -- bash -c 'cd web && npx tsc --noEmit && npx vitest run src/__tests__/outage-band.test.tsx src/__tests__/FeelView.test.tsx'` — rc=0、52 tests passed。
+- `scripts/quiet-run ch31-settle-e2e-final -- bash -c '… npm run test:e2e -- ch31-nav.spec.ts ch31-feel-leave.spec.ts'` — rc=0、32 passed。
+- `scripts/quiet-run ch31-settle-e2e-r16 -- bash -c '… npm run test:e2e -- ch35-outage-band.spec.ts --grep "途切れがあると 1 日"'` — rc=0、1 passed。

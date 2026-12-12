@@ -74,7 +74,7 @@ export function OutageBand(): React.ReactElement | null {
       {lines.map((line) => (
         <div key={`${line.displayName}\n${line.at}`}>{outageText(line)}</div>
       ))}
-      <span>{msg("outage").toCoverage}</span>
+      <a href="#/coverage">{msg("outage").toCoverage}</a>
     </div>
   );
 }
