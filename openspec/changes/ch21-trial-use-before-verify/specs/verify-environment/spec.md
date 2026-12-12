@@ -301,9 +301,9 @@ THE SYSTEM SHALL 席を呼んでも、確認バッチの準備が作る成果物
 - **WHEN** 確認バッチの準備の、席を呼ぶ部分を `set -euo pipefail` の下で走らせる
 - **THEN** 10 秒以内に rc=0 で終わり、`manifest.md` に「使ってみる席: 呼べなかった」で始まる段落がある
 
-#### Scenario: 準備の席の部分の上限は、席の呼び出しの全体の上限と同じ
+#### Scenario: 準備の外側の上限は、内側の合計より片付けの余白 600 秒だけ長い
 - **WHEN** `tools/verify-prep.sh` の席を呼ぶ部分と `tools/tsukau/verify-batch.sh --print-limits` を読む
-- **THEN** 席の部分の既定の上限は 9360 で、`--print-limits` の全体の値と同じである
+- **THEN** 席の部分の既定の上限は 9960 で、`--print-limits` の全体の値より片付けの余白 600 秒だけ長い
 
 #### Scenario: 席の段落は、既存の段落の後に足すだけ
 - **WHEN** 確認バッチの準備の台本を読む

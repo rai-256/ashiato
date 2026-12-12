@@ -1378,7 +1378,9 @@ test_prep() {
     printf '既存の段落\n' >"$d/dist/verify-t/manifest.md"
     PREP_RC=0
     ( cd "$d"; set -euo pipefail; tag=t; out=dist/verify-t
-      if [[ -n "$3" ]]; then export TSUKAU_TEST_PREP_LIMIT_S="$3"; fi
+      if [[ -n "$3" ]]; then
+        export TSUKAU_TEST_PREP_LIMIT_S="$3" TSUKAU_TEST_PREP_KILL_S=1
+      fi
       source "$part" ) >/dev/null 2>&1 || PREP_RC=$?
   }
   d="$T/prep1"
@@ -1390,13 +1392,11 @@ test_prep() {
   d="$T/prep2"
   # Scenario: 席の呼び出しが終わらなくても、上限で打ち切って準備を続ける
   start="$(date +%s)"
-  run_part "$d" 'trap "echo batch-term > batch-term; exit 143" TERM; timeout --foreground 20 bash -c '\''trap "echo inner-term > inner-term; exit 0" TERM; while :; do sleep 1; done'\''' 2
+  run_part "$d" 'trap "" TERM; timeout --foreground 20 bash -c '\''trap "" TERM; while :; do sleep 1; done'\''' 2
   elapsed="$(( $(date +%s) - start ))"
   check "rc=0（上限で打ち切った）" "0" "$PREP_RC"
   check "打ち切ったので呼べなかった段落" "1" "$(grep -c '^使ってみる席: 呼べなかった' "$d/dist/verify-t/manifest.md" || true)"
-  check "上限で verify-batch へ TERM が届く" "batch-term" "$(cat "$d/batch-term" 2>/dev/null || true)"
-  check "上限で内側の timeout の子へも TERM が届く" "inner-term" "$(cat "$d/inner-term" 2>/dev/null || true)"
-  check "前面の内側 timeout を待たずに打ち切る" "1" "$((elapsed <= 4))"
+  check "TERM を無視する内側の timeout も KILL で片付ける" "1" "$((elapsed <= 5))"
   d="$T/prep3"
   run_part "$d" 'echo "画面: 試した（件数 1）"' ""
   check "席の段落が空行を挟んで足される" $'既存の段落\n\n画面: 試した（件数 1）' "$(cat "$d/dist/verify-t/manifest.md")"

@@ -421,7 +421,11 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 根拠: tools/verify-prep.sh:158（re-review 5 の New Breakage。Important）
 - kind: technical
 
+- 処置: fixed 5.1 —— 外側の既定 9960 秒（内側 9360 秒 + cleanup 600 秒）を spec と Task 5.1 の記述・Scenario 名に合わせ、Scenario 突合を回復した。
+
 ## R27. 監督役が killpg(SIGTERM) の直後に子を待たず sys.exit するので、timeout -k 60 の KILL が batch のプロセス群に届かない。TERM を無視する偽の台本と timeout -k 1 2 で rc=124 elapsed=15 となり、$(...) は子が自分で終わるまで待った
 - 成果物: tools/verify-prep.sh
 - 根拠: tools/verify-prep.sh:166（re-review 5 の New Breakage。Minor）
 - kind: technical
+
+- 処置: fixed 5.1 —— 監督役は TERM 後に cleanup の猶予を待ち、期限を過ぎれば batch の process group へ KILL を送って回収する。監督役自身が外側の KILL で死ぬ場合も、親終了時に batch を強制終了する。TERM を無視する内側 timeout を上限 2 秒・KILL 猶予 1 秒で再現し、5 秒以内の片付けを自己試験に固定した。

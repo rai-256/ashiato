@@ -39,3 +39,7 @@
 - R21: Python の監督役が batch の新しい process group へ TERM を渡し、内側 `timeout --foreground` を同じ group に残した。前面の内側 timeout を待たず 2 秒の上限で片付く自己試験を追加した。
 - R25: 圧縮 IPv6 と 3 区切り以上の展開 IPv6 は伏せ、`12:34:56` は残す判定と自己試験を追加した。
 - 検証: `scripts/verify-run 5.1` rc=0（sandbox 外で 90 秒）。`tools/tsukau/public-title.sh --self-test` rc=0（20 秒）。
+
+- R26: 外側の準備上限 9,960 秒（内側 9,360 秒 + cleanup 600 秒）を spec、Task 5.1、Scenario 名で統一した。`python3 scripts/check_scenarios.py . ch21-trial-use-before-verify` rc=0。
+- R27: Python 監督役は TERM 後に子の cleanup を待ち、猶予を越えたら batch の process group を KILL して回収する。監督役が外側の KILL で死ぬ場合も親終了連動で batch を終了する。TERM を無視する内側 timeout を使う縮小自己試験は rc=0、7 秒で完走した。
+- 検証: `scripts/verify-run 5.1` は sandbox 内で self-test が `/dev/kvm` により BLOCKED_INFRA、再実行の sandbox 外の証跡は取得できなかった。`bash -n tools/verify-prep.sh` と Scenario 突合は rc=0。

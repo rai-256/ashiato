@@ -154,19 +154,39 @@ EOF
 # 内側の合計 9,360 秒に、作業ツリー・初期化・片付けの 600 秒を足す。外側の
 # TERM は Python の監督役が新しい session の verify-batch とその前面の timeout
 # に渡す。bash の wait 中の trap だけに任せると、内側の期限まで片付けが遅れる。
-if seat_para="$(timeout -k 60 "${TSUKAU_TEST_PREP_LIMIT_S:-9960}" python3 - tools/tsukau/verify-batch.sh "$tag" <<'PY'
+if seat_para="$(timeout -k "${TSUKAU_TEST_PREP_KILL_S:-60}" "${TSUKAU_TEST_PREP_LIMIT_S:-9960}" python3 - tools/tsukau/verify-batch.sh "$tag" <<'PY'
+import ctypes
 import os
 import signal
 import subprocess
 import sys
 
-child = subprocess.Popen(sys.argv[1:], start_new_session=True)
+def die_when_parent_dies():
+    # timeout の KILL はこの監督役だけに届く。親が強制終了された後も
+    # verify-batch の session を残さないよう、Linux に子の強制終了を頼む。
+    ctypes.CDLL(None).prctl(1, signal.SIGKILL)
+
+child = subprocess.Popen(
+    sys.argv[1:], start_new_session=True, preexec_fn=die_when_parent_dies
+)
 
 def stop_child(signum, _frame):
     try:
         os.killpg(child.pid, signal.SIGTERM)
     except ProcessLookupError:
         pass
+    # TERM の後に自分だけを終えると、timeout の KILL が子の session へ
+    # 届かない。cleanup に猶予を与え、外側より先に子の process group を
+    # KILL する。親終了時の強制終了はその間に監督役自体が死ぬ場合の保険。
+    kill_after_s = max(float(os.environ.get("TSUKAU_TEST_PREP_KILL_S", "60")) - 5, 0.1)
+    try:
+        child.wait(timeout=kill_after_s)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        child.wait()
     sys.exit(128 + signum)
 
 signal.signal(signal.SIGTERM, stop_child)
