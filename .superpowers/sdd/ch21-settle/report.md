@@ -32,3 +32,5 @@
 
 - R20: 偽の `wsb` のログを引数ごとのファイルへ分け、空白・`;`・`$` を含む 3 引数が `cmp` で完全一致する自己試験に替えた。`wrap.ps1` の逐次捕捉・catch のエラー記録・実行文に `Tee-Object -Variable` が無い契約も検査する。`tools/tsukau/env-hook.sh --self-test` rc=0（76 秒）。
 - 検証: `scripts/verify-run 13.1` は sandbox 内で `/dev/kvm` により 2 本が BLOCKED_INFRA となった後、sandbox 外で再実行して rc=0（203 秒）。
+
+- R24: `public-title.sh` の IPv6 判定から圧縮形を必須にする先読みを外し、展開形も伏せるようにした。3 つの再現例はすべて `（題は手元の結果に）` となることを確認した。`tools/tsukau/public-title.sh --self-test` rc=0（23 秒）。

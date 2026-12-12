@@ -372,3 +372,4 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 成果物: tools/tsukau/public-title.sh
 - 根拠: tools/tsukau/public-title.sh:63（re-review 3 の New Breakage。Important）
 - kind: technical
+- 処置: fixed 2.1 —— `::` を必須にする先読みを外し、圧縮形と展開形の IPv6 を同じ境界規則で伏せる。3 つの展開形漏洩例を `--self-test` に追加し、時刻と Rust の名前空間を伏せない既存試験も維持する。
