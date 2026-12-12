@@ -341,3 +341,9 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - kind: technical
 
 - 処置: rejected: 成果物の `tools/tsukau/env-hook.sh:778`（携帯の案内）は design D32 のとおりで、変えるべき所が無い。食い違っていたのは文書の側で、commit 05541afdf が `docs/changes/CH21.md:54` と `docs/testing.md:179` を案内に合わせた。再現: `grep -n "端末を触らない" docs/changes/CH21.md docs/testing.md tools/tsukau/env-hook.sh` は 0 件（rc=1）、3 か所とも「手で呼ぶ席は adb を隠さないが、端末を操作するときはその回を名指す `tools/tsukau/phone.sh` だけを使う」で一致する。成果物は直さずに済むため `fixed` でなく `rejected` とする。
+
+## settle（2026-12-12, re-review 2）
+
+### R20
+
+- 処置: fixed 7.1 —— 偽の `wsb` が受けた復元後の各引数を 1 行ずつ別ファイルに記録し、空白・`;`・`$` を含む 3 引数と完全一致することを `cmp` で検査する。空白結合の表示ログは診断用に残すだけにした。`wrap.ps1` の検査も、throw 前のパイプライン出力を逐次捕捉し、catch 側に `wrap-error` を足し、実行文に `Tee-Object -Variable` が無いという契約を確認する。

@@ -1074,6 +1074,9 @@ case "$cmd" in
       set -- "${args[@]}"
     fi
     sname="${script##*\\}"
+    # $* は人間が読むログ用で、引数の境界を表せない。自己試験はこの
+    # 1 引数 1 行の記録を比較して、pc.sh が引用を落としても検出する。
+    printf '%s\n' "$@" >"$d/exec-args-$seq.txt"
     echo "exec id=$id role=$role script=$sname args=$*" >>"$log"
     out="$share/out/$seq.txt"; mkdir -p "$share/out"
     case "$sname" in
@@ -1270,13 +1273,14 @@ PY'
 
   # Scenario: Sandbox の中の台本の引数は、空白と PowerShell のメタ文字を含んでも共有ファイルでそのまま渡す
   env -i PATH="$seat_path" FAKE_DIR="$pb/ex.f" FAKE_SHARE="$pb/ex.share" TSUKAU_TEST_WSB="$pb/wsb" TSUKAU_STATE="$pb/ex" \
-    bash "$HOOK_DIR/pc.sh" run System probe.ps1 'x=a b; $env:TEST' >/dev/null
+    bash "$HOOK_DIR/pc.sh" run System probe.ps1 'x=a b; $env:TEST' 'two words' '$literal; value' >/dev/null
+  printf '%s\n' 'x=a b; $env:TEST' 'two words' '$literal; value' >"$pb/ex.expected-args"
   chk "引数は wsb の command line でなく args ファイルにあり、空白とメタ文字が保たれる" \
-    'grep -q "in/args-" "$HOOK_DIR/pc.sh" && grep -q "ReadAllLines" "$HOOK_DIR/pc/wrap.ps1" && ! grep -q "wrap.ps1 \$n \$script \$\*" "$HOOK_DIR/pc.sh" && grep -Fq "script=probe.ps1 args=x=a b; \$env:TEST" "$pb/ex.f/wsb.log"'
+    'cmp -s "$pb/ex.expected-args" "$pb/ex.f/exec-args-3.txt" && grep -q "in/args-" "$HOOK_DIR/pc.sh" && grep -q "ReadAllLines" "$HOOK_DIR/pc/wrap.ps1"'
 
   # Scenario: Sandbox の台本が throw しても、throw 前の出力と wrap-error を同じ出力へ残す
   chk "wrap.ps1 は throw 前の出力を逐次集め、catch の wrap-error とともに出力する" \
-    'grep -q "ForEach-Object { \$captured += \$_ }" "$HOOK_DIR/pc/wrap.ps1" && grep -q "\$captured += \"wrap-error:" "$HOOK_DIR/pc/wrap.ps1" && ! grep -q "Tee-Object -Variable captured" "$HOOK_DIR/pc/wrap.ps1"'
+    'python3 -c "import pathlib, sys; source = pathlib.Path(sys.argv[1]).read_text(encoding=\"utf-8-sig\"); before, caught = source.split(\"} catch {\", 1); dollar = chr(36); assert \"*>&1 | ForEach-Object { \" + dollar + \"captured += \" + dollar + \"_ }\" in before; assert dollar + \"captured += \\\"wrap-error:\" in caught; assert not any(\"Tee-Object -Variable\" in line and not line.lstrip().startswith(\"#\") for line in source.splitlines())" "$HOOK_DIR/pc/wrap.ps1"'
 
   # Scenario: PC の案内は、口と網と触らないものを書く
   chk "案内に pc.sh exec・pc.sh shot・UI Automation と SendKeys・「GitHub だけ」・「私設網と手元の網とほかの外のサイトは塞いで」・C:\\ProgramData\\ashiato・.env・「触らない」がある" \

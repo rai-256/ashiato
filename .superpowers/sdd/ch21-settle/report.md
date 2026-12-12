@@ -29,4 +29,6 @@
 - R21: `tools/verify-prep.sh` の外側 timeout を新しい session の先頭に移し、上限で `verify-batch.sh` と内側 timeout の子の両方に TERM が届くようにした。`tools/tsukau/verify-batch.sh --self-test` rc=0（90 秒）。
 - R22: 圧縮末尾とラベル直後を含む IPv6 を伏せる正規表現に直し、3 つの漏洩例を自己試験に追加した。`tools/tsukau/public-title.sh --self-test` rc=0（22 秒）。
 - R23: 手で呼ぶ席の端末操作もその回を名指す `phone.sh` のみとする記述に CH21.md と testing.md を統一した。`tools/tsukau/env-hook.sh --self-test` rc=0（77 秒）。
+
+- R20: 偽の `wsb` のログを引数ごとのファイルへ分け、空白・`;`・`$` を含む 3 引数が `cmp` で完全一致する自己試験に替えた。`wrap.ps1` の逐次捕捉・catch のエラー記録・実行文に `Tee-Object -Variable` が無い契約も検査する。`tools/tsukau/env-hook.sh --self-test` rc=0（76 秒）。
 - 検証: `scripts/verify-run 13.1` は sandbox 内で `/dev/kvm` により 2 本が BLOCKED_INFRA となった後、sandbox 外で再実行して rc=0（203 秒）。
