@@ -528,7 +528,7 @@ pub fn should_send(kind: SetKind, verified: bool) -> bool {
     kind == SetKind::Full && verified
 }
 pub fn upload_limit(at: DateTime<Utc>, day_limit_kib: u64) -> Option<u64> {
-    let tokyo = FixedOffset::east_opt(9 * 60 * 60).unwrap();
+    let tokyo = FixedOffset::east_opt(9 * 60 * 60).expect("日本の UTC オフセットは有効");
     let hour = at.with_timezone(&tokyo).hour();
     (8..24).contains(&hour).then_some(day_limit_kib)
 }
@@ -553,6 +553,8 @@ pub fn part_plan(sizes: &[u64], limit: u64) -> Vec<Vec<usize>> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
     use axum::body::Body;
     use axum::http::{header, Request, StatusCode};

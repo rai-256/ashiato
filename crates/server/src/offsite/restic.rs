@@ -304,7 +304,7 @@ impl Restic {
         } else {
             json.split(|byte| *byte == b'\n')
                 .filter(|line| !line.is_empty())
-                .map(|line| serde_json::from_slice::<ResticLine>(line))
+                .map(serde_json::from_slice::<ResticLine>)
                 .collect::<std::result::Result<Vec<_>, _>>()
                 .context("restic の JSON が読めない")?
         };
@@ -366,7 +366,7 @@ fn parse_json_lines(output: &[u8], _failure: ResticFailure) -> Result<Vec<Restic
     output
         .split(|byte| *byte == b'\n')
         .filter(|line| !line.is_empty())
-        .map(|line| serde_json::from_slice::<ResticLine>(line))
+        .map(serde_json::from_slice::<ResticLine>)
         .collect::<std::result::Result<Vec<_>, _>>()
         .context("restic の JSON が読めない")
         .map(|lines| {

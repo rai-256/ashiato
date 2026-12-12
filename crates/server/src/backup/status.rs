@@ -143,11 +143,11 @@ pub async fn get(State(app): State<crate::App>) -> Json<BackupStatus> {
             BackupStatus::default()
         });
     status.missing_archive_copies = missing_archive_copies;
-    status.offsite = read_offsite(&app.backup);
+    status.offsite = read_offsite(app.backup.as_ref());
     Json(status)
 }
 
-fn read_offsite(config: &Option<BackupConfig>) -> OffsiteStatus {
+fn read_offsite(config: Option<&BackupConfig>) -> OffsiteStatus {
     let Some(config) = config else {
         return OffsiteStatus::default();
     };

@@ -277,15 +277,7 @@ fn holds_encrypted(
                 size: entry.size,
                 sha256: entry.sha256.clone(),
             };
-            verify_encrypted_file(path, key, &expected, &mut || stop.is_requested())
-                .map(|_| true)
-                .or_else(|error| {
-                    if error.kind() == io::ErrorKind::NotFound {
-                        Ok(false)
-                    } else {
-                        Ok(false)
-                    }
-                })
+            Ok(verify_encrypted_file(path, key, &expected, &mut || stop.is_requested()).is_ok())
         }
         None => holds(path, entry, stop),
     }

@@ -8,7 +8,8 @@ use std::{collections::BTreeMap, fs, path::Path};
 use super::restic::{Restic, ResticError, ResticFailure, ResticJson};
 use super::sender::ClockDecision;
 
-const JST: FixedOffset = FixedOffset::east_opt(9 * 60 * 60).unwrap();
+const JST: FixedOffset =
+    FixedOffset::east_opt(9 * 60 * 60).expect("日本の UTC オフセットは有効");
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RetentionState {
@@ -39,12 +40,12 @@ pub fn twelve_months_before(date: NaiveDate) -> NaiveDate {
     let year = date.year() - 1;
     let month = date.month();
     let next = if month == 12 {
-        NaiveDate::from_ymd_opt(year + 1, 1, 1).unwrap()
+        NaiveDate::from_ymd_opt(year + 1, 1, 1).expect("1 月 1 日は有効な日付")
     } else {
-        NaiveDate::from_ymd_opt(year, month + 1, 1).unwrap()
+        NaiveDate::from_ymd_opt(year, month + 1, 1).expect("月初は有効な日付")
     };
     let last_day = (next - Days::new(1)).day();
-    NaiveDate::from_ymd_opt(year, month, date.day().min(last_day)).unwrap()
+    NaiveDate::from_ymd_opt(year, month, date.day().min(last_day)).expect("月末日は有効な日付")
 }
 
 fn japan_date(time: DateTime<Utc>) -> NaiveDate {
@@ -242,7 +243,7 @@ pub fn verify_and_retain(
     let Some(current) = current else {
         return Ok(RetentionOutcome::Verified);
     };
-    let current_id = current.id.clone().unwrap();
+    let current_id = current.id.clone().expect("current は id を持つ");
     let current_date = japan_date(taken_at);
     // A notice describes the immediately preceding round.  Prefer it over the
     // persisted send time: the latter may belong to an older successful send
@@ -355,8 +356,9 @@ pub fn verify_and_retain(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
-    use chrono::TimeZone;
     use tempfile::TempDir;
 
     struct Fixture {
@@ -367,8 +369,12 @@ mod tests {
         current: DateTime<Utc>,
     }
     fn at(value: &str) -> DateTime<Utc> {
-        Utc.datetime_from_str(&format!("{value} 12:00:00"), "%Y-%m-%d %H:%M:%S")
-            .unwrap()
+        DateTime::parse_from_str(
+            &format!("{value} 12:00:00 +0000"),
+            "%Y-%m-%d %H:%M:%S %z",
+        )
+        .unwrap()
+        .with_timezone(&Utc)
     }
     fn fixture(name: &str, dates: &[&str]) -> Fixture {
         fixture_mode(name, dates, false)

@@ -229,7 +229,7 @@ fn digest_and_copy(
     stopped: &mut impl FnMut() -> bool,
 ) -> io::Result<FileMark> {
     let mut hash = Sha256::new();
-    let mut buffer = [0_u8; BUFFER];
+    let mut buffer = vec![0_u8; BUFFER].into_boxed_slice();
     let mut size = 0_u64;
     loop {
         if stopped() {

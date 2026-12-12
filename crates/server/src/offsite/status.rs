@@ -134,6 +134,8 @@ pub fn write(state_dir: &Path, record: &OffsiteStatusRecord) -> std::io::Result<
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
 
     #[test]
