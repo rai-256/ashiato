@@ -39,3 +39,15 @@
 - 再実行: `openspec/changes/ch42-fix-flaky-ch34-413-test/evidence.jsonl` の 1.2 PASS（exit 0）。
 - 記録修正後の変更範囲検査: `scripts/verify-run 1.4` PASS（rc=0、20261212-112215-evidence-1.4-0-5b3458-vb9l8dcg9.log）。
 - 変更は ledger と本レポートの記録に限定した。
+
+## Fix round 2
+
+レビュー指摘 F1/F2 に対応し、1.2 の初回失敗記録を CH42 の正しい ledger に置いた。初回は exit 101 で 249 件失敗（2533 passed / 4 ignored）。代表的な試験は `st59_tests::st59_swap_replacement_keeps_limiter_and_replaces_api_token`、`st59_tests::st59_both_write_failure_returns_not_saved`、`stay_tests::day_view_erased_merges_adjacent_ranges_with_restorable_ids`。失敗は `crates/server/src/testdb.rs:580` の所有者接続で、Connection reset、`ashiato_owner` の password authentication failed、対象 database 不存在が記録された。ch34 の 4 試験は初回・再実行とも成功し、DB 基盤の揺れとして上流へ返す旨を記録した。
+
+誤った `.superpowers/sdd/st42-task-1/progress.md` は取り除き、ledger を `.superpowers/sdd/ch42-task-1/progress.md` へ移した。
+
+### Fix verification
+
+- 初回失敗の根拠: `.superpowers/sdd/logs/20261212-103707-evidence-1.2-0-827540-vl8vap2n3.log`（exit 101）。
+- 再実行の根拠: `openspec/changes/ch42-fix-flaky-ch34-413-test/evidence.jsonl` の 1.2 PASS（exit 0）。
+- 変更範囲の検証: `scripts/verify-run 1.4` PASS（rc=0、20261212-112447-evidence-1.4-0-5b3458-vb1cowk0n.log）。
