@@ -102,6 +102,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 1 @9bb937edd9854645123dd19bffae0ba5f5c73b61）
 - 判定: ADDRESSED（re-review 2 @98355ef85f6b221904e8ad21094a17d57b8eb43b）
 - 判定: NOT ADDRESSED（re-review 3 @948c903fff6bb339db51c364fbb298f3d2faa830）: tools/tsukau/public-title.sh:63-65 の IPv6 の形は `::` を必須にしたので、省略の無い私設網の IPv6（fd7a:115c:a1e0:ab12:4843:cd96:6258:1234）が伏せられずに出る（実行で確認、rc=0）。パスの形は伏せる
+- 判定: ADDRESSED（re-review 4 @9413e8cf35bcca73f5b94c2d9d165c924028fd24）
 
 ## R2. 手で呼ぶ `/tsukau` の席には `adb` が見えるのに、CH21.md と携帯の案内は「席の PATH に adb は無い」と書いたまま
 - 成果物: docs/changes/CH21.md / tools/tsukau/env-hook.sh / tools/tsukau/tsukau.json / docs/testing.md
@@ -230,6 +231,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 1 @9bb937edd9854645123dd19bffae0ba5f5c73b61）
 - 判定: ADDRESSED（re-review 2 @98355ef85f6b221904e8ad21094a17d57b8eb43b）
 - 判定: NOT ADDRESSED（re-review 3 @948c903fff6bb339db51c364fbb298f3d2faa830）: tools/verify-prep.sh:152 の上限が 9960 から 9360（total_s と同じ）に戻り、余白が無い。setsid は内側の timeout のプロセス群に届かず、tools/tsukau/verify-batch.sh:560 は前面実行なので trap が遅れたまま KILL される
+- 判定: NOT ADDRESSED（re-review 4 @9413e8cf35bcca73f5b94c2d9d165c924028fd24）: tools/verify-prep.sh:157 の上限は 9360 のままで、tools/tsukau/verify-batch.sh:147 の TOTAL_LIMIT_S（内側の合計）と同じで余白が無い。この直しはどちらのファイルにも触れておらず、処置の「600 秒長くし」は今のコードと合わない
 
 ## R12. When the id cannot be read from the `wsb start` output, up_pc falls back to the first line of `wsb list`. The 'no other Sandbox running' check happened earlier, so a Sandbox someone else starts in between can be taken as this run's Sandbox. Fix: compare the list taken before and after start and take only the new id, or fail when the id cannot be parsed.
 - 成果物: tools/tsukau/env-hook.sh:382
@@ -284,6 +286,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 処置: fixed D12 —— IPv6 は 2 個以上のコロンを持つ形だけを伏せ、時刻と Rust の名前空間を通す一方、`${HOME}` と末尾の `$HOME` を伏せる自己試験を足した。
 - 判定: ADDRESSED（re-review 2 @98355ef85f6b221904e8ad21094a17d57b8eb43b）
 - 判定: ADDRESSED（re-review 3 @948c903fff6bb339db51c364fbb298f3d2faa830）
+- 判定: ADDRESSED（re-review 4 @9413e8cf35bcca73f5b94c2d9d165c924028fd24）
 
 ## R18. 候補の扱い方の案内はこの回に呼んだ段落にしか付かない。前の回の候補だけを載せる段落に付かず、spec.md:216 を満たさない。
 - 成果物: tools/tsukau/verify-batch.sh
@@ -343,6 +346,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 
 - 処置: fixed 5.1 —— 外側の `timeout` を新しい session の先頭に置き、上限時に `verify-batch.sh` と内側の timeout の子が同じ process group で TERM を受けるようにした。自己試験は内側に timeout を持つ台本で両方の TERM 到達を確認する。
 - 判定: NOT ADDRESSED（re-review 3 @948c903fff6bb339db51c364fbb298f3d2faa830）: tools/verify-prep.sh:156。setsid の有無で再現の結果は同じで、内側の timeout の子は外側の上限で TERM を受けず、verify-batch の trap も走らない。自己試験（tools/tsukau/verify-batch.sh:1389,1393）は & wait の形で、inner-term は内側の 20 秒の期限切れで書かれるので欠陥を検出しない
+- 判定: NOT ADDRESSED（re-review 4 @9413e8cf35bcca73f5b94c2d9d165c924028fd24）: tools/verify-prep.sh:157 と tools/tsukau/verify-batch.sh:536,560（前面の内側 timeout）は変わっていない。同じ形の再現で外側の上限 2 秒に対し rc=124 elapsed=8 となり、trap は内側の期限切れまで遅れた。自己試験 verify-batch.sh:1389 は & wait の形なので検出しない
 
 ## R22. 新しい IPv6 の形では、「addr:fe80::1」（英字のラベルの直後）と末尾が「::」の「fe80::」が伏せられずに公開の題に出る（前の形は伏せた）。「IPv6:fd7a:115c:a1e0::2」も出る
 - 成果物: tools/tsukau/public-title.sh
@@ -351,6 +355,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 
 - 処置: fixed D12 —— IPv6 の前に付くラベルのコロンと圧縮された末尾 `::` を認識し、時刻と Rust の名前空間を伏せない条件を保った。自己試験に 3 つの漏洩例を加えた。
 - 判定: ADDRESSED（re-review 3 @948c903fff6bb339db51c364fbb298f3d2faa830）
+- 判定: ADDRESSED（re-review 4 @9413e8cf35bcca73f5b94c2d9d165c924028fd24）
 
 ## R23. 携帯の案内は手で呼ぶ席でも phone.sh で端末を操作してよいと書くが、docs/changes/CH21.md:54 と docs/testing.md:179 は「端末を触らない」のままで食い違う
 - 成果物: tools/tsukau/env-hook.sh
@@ -373,3 +378,11 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 根拠: tools/tsukau/public-title.sh:63（re-review 3 の New Breakage。Important）
 - kind: technical
 - 処置: fixed 2.1 —— `::` を必須にする先読みを外し、圧縮形と展開形の IPv6 を同じ境界規則で伏せる。3 つの展開形漏洩例を `--self-test` に追加し、時刻と Rust の名前空間を伏せない既存試験も維持する。
+- 判定: ADDRESSED（re-review 4 @9413e8cf35bcca73f5b94c2d9d165c924028fd24）
+
+## settle_review（re-review 4 @9413e8c）: 処置の直しが新しく壊したもの
+
+## R25. `::` の条件を外したので、コロンを 2 個持つ時刻の `12:34:56 に失敗する` が IPv6 と見なされて伏せられる。直前の版では通っていた。伏せすぎる側なので漏れは無い。コメントは「時刻（12:34）…は除く」と書くが、除けるのはコロン 1 個の形だけ。
+- 成果物: tools/tsukau/public-title.sh
+- 根拠: tools/tsukau/public-title.sh:65（re-review 4 の New Breakage。Minor）
+- kind: technical
