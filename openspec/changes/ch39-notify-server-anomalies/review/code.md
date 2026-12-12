@@ -312,7 +312,7 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - 根拠: `settled_today` の腕を `Wait::RetryLater` に戻しても、今ある試験は全部通る見込み（`grep boot_settled` で該当の試験が無い。変異は走らせていない推論）。`st30_tests.rs:4522` は目録を読み直さないことだけを見て、待ちを解くことは見ない。この経路に入るのは初回の見直しが書き直しの錠などで `settle_boot_if_idle` を飛ばした後だけなので、害は小さい
 - kind: technical
 - 提案: `ch39_progress_watch_settles_when_today_is_already_taken` を、選んだ置き場が書けない形にした変種を 1 本足し、起動の待ちが解けることを assert する
-- 処置: fixed 1.2 —— 選んだ置き場を 0o500 にした `ch39_progress_watch_settles_when_chosen_is_unwritable_and_today_is_taken` を足し、既定の置き場に当日の組がある場合に `boot_settled` が真、`running_since` が空、バックアップが再実行されないことを固定した。
+- 処置: fixed 1.2 —— `ch39_progress_watch_settles_when_chosen_is_unwritable_and_today_is_taken` は、既定の置き場の当日の組を残したまま状態の記録だけを失わせ、選んだ置き場の書込みを権限で確実に断る。最初の見直しで `seen.unwritable` と既定の組を揃え、錠で settle を止めてから次の見直しを通すので、`settled_today` の腕が `DoneToday` を返して初めて `boot_settled` が真になることを固定した。
 - 判定: NOT ADDRESSED（re-review 6 @bb9771d839df22eb2558d880ffb7a60c82916f1a）: 新しい試験（ch39_backup_tests.rs:243-276）は settled_today の腕を通らない。2 回目の見直しは seen.unwritable が偽で mod.rs:475 に落ち、:328-330 の本筋が待ちを解いた直後に task が止まる。/tmp の写しで mod.rs:467 を RetryLater に変えても 1 passed だった
 
 ## R27. `writable_default` の名前が意味と逆に読める（Minor）
@@ -337,3 +337,4 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - 成果物: crates/server/src/ch39_api_tests.rs
 - 根拠: crates/server/src/ch39_api_tests.rs:197（re-review 6 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed 4.1 —— `ch39_api_recovered_record_uses_endpoint` に、壊れたよりも新しい別の印の読める目録を加えた。現在の印の古い目録の秒未満の `taken_at` が返ることを assert するため、印の照合を外すと新しい別の印の時刻になって試験が落ちる。

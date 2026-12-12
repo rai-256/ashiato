@@ -306,16 +306,29 @@ async fn ch39_progress_watch_settles_when_today_is_already_taken() {
 async fn ch39_progress_watch_settles_when_chosen_is_unwritable_and_today_is_taken() {
     let site = crate::st30_tests::run::Site::new().await;
     let _taken = site.taken(crate::backup::plan::SetKind::Full).await;
+    // 既定の置き場の組は残し、状態の記録だけを失わせる。これで最初の見直しは
+    // 選んだ置き場に取りにいく判定になり、既定の置き場の今日の組を fallback として見る。
+    fs::write(
+        site.config().status_file(),
+        serde_json::to_vec(&StatusRecord::default()).unwrap(),
+    )
+    .unwrap();
     let chosen = site.choose("chosen", "chosen");
     fs::set_permissions(&chosen, fs::Permissions::from_mode(0o500)).unwrap();
+    assert!(
+        fs::write(chosen.join("denied"), b"").is_err(),
+        "権限で書きを断れない利用者（root）で走っている"
+    );
 
     tokio::time::pause();
     let progress = Arc::new(Mutex::new(BackupProgress::new((site.clock())())));
     let (reviewed, mut reviews) = tokio::sync::mpsc::unbounded_channel();
+    let lock = MaintenanceLock::default();
+    let held = lock.clone().try_lock_owned().unwrap();
     let task = tokio::spawn(watch_with_progress(
         site.pool.clone(),
         site.config(),
-        MaintenanceLock::default(),
+        lock,
         site.clock(),
         move || {
             let _ = reviewed.send(());
@@ -330,11 +343,18 @@ async fn ch39_progress_watch_settles_when_chosen_is_unwritable_and_today_is_take
     tokio::task::yield_now().await;
     tokio::time::advance(Duration::from_secs(60) + Duration::from_millis(1)).await;
     assert!(reviews.recv().await.is_some());
+    // この回で seen.unwritable と既定の置き場の今日の組がそろうが、保持中の錠が
+    // settle を止める。次の回が settled_today の腕を通ったことだけで待ちを解く。
+    assert!(!progress_snapshot(&progress).boot_settled);
+    drop(held);
+    tokio::time::advance(Duration::from_secs(60) + Duration::from_millis(1)).await;
+    assert!(reviews.recv().await.is_some());
 
     task.abort();
     let snapshot = progress_snapshot(&progress);
     assert!(snapshot.boot_settled);
     assert_eq!(snapshot.running_since, None);
     assert_eq!(site.calls("pg_basebackup").len(), 1);
+    fs::set_permissions(&chosen, fs::Permissions::from_mode(0o700)).unwrap();
     tokio::time::resume();
 }

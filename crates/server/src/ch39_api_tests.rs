@@ -426,6 +426,21 @@ async fn ch39_api_recovered_record_uses_endpoint() {
     let newer_manifest_dir = root.path().join("sets/20261209T150000Z-full");
     std::fs::create_dir_all(&newer_manifest_dir).unwrap();
     std::fs::write(newer_manifest_dir.join("manifest.json"), b"{broken").unwrap();
+    let other_mark_manifest_dir = root.path().join("sets/20261210T150000Z-full");
+    std::fs::create_dir_all(&other_mark_manifest_dir).unwrap();
+    std::fs::write(
+        other_mark_manifest_dir.join("manifest.json"),
+        serde_json::json!({
+            "kind":"full", "seq":3, "depends_on":null,
+            "taken_at":"2026-12-10T15:00:00.123Z", "db_manifest_sha256":"ignored",
+            "place":"another-place",
+            "media":{"files":[],"added":[],"removed":[]},
+            "archive_copy":{"files":[],"added":[],"removed":[]},
+            "skipped_links":0
+        })
+        .to_string(),
+    )
+    .unwrap();
     std::fs::write(
         app.backup.as_ref().unwrap().status_file(),
         serde_json::json!({
