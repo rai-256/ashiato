@@ -14,5 +14,21 @@
     "reask": "",
     "visual": [],
     "at": "2026-12-12T05:33:22Z"
+  },
+  {
+    "answers": "deep-answers-3.txt",
+    "ids": [
+      "Q8"
+    ],
+    "spec_digest": "73ccf38a55cc5f3c91e1392aeae279f10fe221d6f2f455b23559cc2a37b4e82a",
+    "other": "Q1 を写したときの、携帯の幅と PC の幅の境を 768 CSS px にしたこと、下に固定した並びにも高さ 48 px の上限を掛けてリンク 44 px と組み合わせたこと、下の並びが中身を隠さないための頁の下の余白と scroll-padding-bottom、Tab と読み上げの順をどの幅でも帯・並び・本文としたこと。前の確かめの後にレビューの処置で、途切れの帯に稼働状況へのリンクを重ねない仮の決定 D16 が解消済みになり（design の D16 の節は記録だけを残し、specs と tasks に中身は無い）、代わりに途切れの帯から #/coverage へのリンクを並びの外の例外として残すこと（browsing-views の要件の文と Scenario「どの画面にも同じ 4 つの行き先が同じ順で並ぶ」の THEN に、衛星の承認待ちと並べて書き足した）。Q8 を写した今回の差分には specs・design・tasks の変更は無い",
+    "other_decisions": [
+      "D2",
+      "D15",
+      "D17"
+    ],
+    "reask": "",
+    "visual": [],
+    "at": "2026-12-12T16:44:19Z"
   }
 ]
