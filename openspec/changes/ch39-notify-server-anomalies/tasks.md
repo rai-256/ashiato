@@ -133,13 +133,13 @@ Windows の実行時テスト（`tests/runtime_windows.rs`）は Windows でし�
 
 `tools/smoke.d/<YYYYMMDDHHMM>_ch39-server-alerts.sh`（新規）・`tools/check-no-push-relay.sh`（新規）・`docs/handoff/`（上流の段で書いた。実装と食い違えば直す）・`docs/changes/CH39.md`。
 
-- [ ] 11.1 縦串のスクリプトを足す: 縦串のサーバ（`ASHIATO_BACKUP=off`）に収集アプリの資格情報で `GET /server-alerts?device_id=…` を引き、200・`status == "ready"`・`alerts == []` を `jq` で見る。資格情報を付けない要求が 401 になることも見る。
+- [x] 11.1 縦串のスクリプトを足す: 縦串のサーバ（`ASHIATO_BACKUP=off`）に収集アプリの資格情報で `GET /server-alerts?device_id=…` を引き、200・`status == "ready"`・`alerts == []` を `jq` で見る。資格情報を付けない要求が 401 になることも見る。
   検証: `scripts/quiet-run smoke -- tools/smoke.sh` rc=0
   外の中継の検査 `tools/check-no-push-relay.sh` を足す: `collector-android/app/build.gradle.kts`・`collector-android/gradle/libs.versions.toml`（あれば）・`Cargo.lock` に、押し通知・メール・チャットの中継の部品（`firebase`・`com.google.firebase`・`lettre`・`smtp`・`slack`・`twilio` などの名前）が無いことを見て、あれば名前を出して rc=1。`echo "== Scenario: サーバの異常の通知は外の中継の部品を使わない"` を置く。わざと名前を 1 つ足した一時の写しで落ちることも同じスクリプトの自己試験で見る。
   検証: `tools/check-no-push-relay.sh` rc=0
-- [ ] 11.2 申し送りが実装と合っている（口の名前・領域の足し方）。
+- [x] 11.2 申し送りが実装と合っている（口の名前・領域の足し方）。
   検証: `bash -c 'grep -q "server-alerts" docs/handoff/ST31.md && grep -q "server-alerts" docs/handoff/ST10.md && grep -q "CH39" docs/handoff/ST32.md'` rc=0
-- [ ] 11.3 全体を走らせる: Scenario の印・lint・契約・回帰。
+- [x] 11.3 全体を走らせる: Scenario の印・lint・契約・回帰。
   検証: `python3 scripts/check_scenarios.py . ch39-notify-server-anomalies` rc=0 /
   `scripts/quiet-run clippy -- cargo clippy --workspace --all-targets -- -D warnings` rc=0 /
   `./tools/check-openapi.sh` rc=0 / `tools/check-log-private.sh` rc=0 / `tools/check-migrations.sh` rc=0 /
