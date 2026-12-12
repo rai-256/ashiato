@@ -478,3 +478,4 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 成果物: tools/tsukau/verify-batch.sh
 - 根拠: tools/tsukau/verify-batch.sh:1393（re-review 7 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed 5.1 —— 再現した（監督役の `os.killpg(child.pid, signal.SIGTERM)` を SIGKILL に替えても、直す前の自己試験は prep2・prep2b とも ok のままだった）。自己試験に prep2c を足した: 上限 2 秒・猶予 20 秒で、verify-batch の偽の台本が TERM の trap で `batch-term` を書き（片付けの代わり）、前面の `timeout --foreground` の内側の子が TERM の trap で `inner-term` を書く。両方の印が書かれることと rc=0 を見る。いまの verify-prep.sh で `verify-batch --self-test: ok`、SIGTERM を SIGKILL に替えた版では `NG: 上限で verify-batch へ TERM が届く（片付けが走る）` と `NG: 上限で内側の timeout の子へも TERM が届く` で落ちることを確かめ、元に戻した。

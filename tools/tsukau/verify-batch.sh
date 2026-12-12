@@ -1405,6 +1405,13 @@ test_prep() {
   elapsed="$(( $(date +%s) - start ))"
   check "rc=0（TERM で打ち切った）" "0" "$PREP_RC"
   check "TERM で終わる子は、外側の KILL を待たずに片付く" "1" "$((elapsed <= 8))"
+  # 同じ Scenario の別の形（印は上の 1 つだけ）—— 上限で verify-batch とその前面の内側 timeout の子の両方に TERM が届き、
+  # batch の片付け（trap）が走る。監督役が TERM でなく KILL を送ると trap が走らず落ちる（re-review 7 の R29）
+  d="$T/prep2c"
+  run_part "$d" 'trap "echo batch-term > batch-term; exit 143" TERM; timeout --foreground 20 bash -c '\''trap "echo inner-term > inner-term; exit 0" TERM; while :; do sleep 1; done'\''' 2 20
+  check "rc=0（上限で打ち切った・片付けつき）" "0" "$PREP_RC"
+  check "上限で verify-batch へ TERM が届く（片付けが走る）" "batch-term" "$(cat "$d/batch-term" 2>/dev/null || true)"
+  check "上限で内側の timeout の子へも TERM が届く" "inner-term" "$(cat "$d/inner-term" 2>/dev/null || true)"
   d="$T/prep3"
   run_part "$d" 'echo "画面: 試した（件数 1）"' ""
   check "席の段落が空行を挟んで足される" $'既存の段落\n\n画面: 試した（件数 1）' "$(cat "$d/dist/verify-t/manifest.md")"
