@@ -45,8 +45,9 @@ scan_process_sources() {
       printf '%s\n' "$file"
     fi
   done < <(
-    find "$root/crates/server/src" "$root/crates/build-stamp/src" \
-      "$root/crates/update-check/src" "$root/crates/winsvc/src" \
+    find "$root/crates/server/src" "$root/crates/offsite-key/src" \
+      "$root/crates/build-stamp/src" "$root/crates/update-check/src" \
+      "$root/crates/winsvc/src" \
       -type f -name '*.rs' -print 2>/dev/null
   )
 }

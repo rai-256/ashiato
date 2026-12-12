@@ -130,7 +130,6 @@ fn decrypt_tree(input: &Path, output: &Path, identity: &Identity) -> io::Result<
             continue;
         }
         if source == input.join("encryption.json") {
-            fs::copy(&source, &target)?;
             continue;
         }
         let input_file = File::open(&source)?;
@@ -500,6 +499,7 @@ mod tests {
         decrypt_backup_set(&input, &output, key.as_str()).unwrap();
         assert_eq!(fs::read(output.join("media")).unwrap(), b"private");
         assert_eq!(fs::read(output.join("manifest.json")).unwrap(), b"manifest");
+        assert!(!output.join("encryption.json").exists());
     }
 
     #[test]

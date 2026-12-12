@@ -8,8 +8,7 @@ use std::{collections::BTreeMap, fs, path::Path};
 use super::restic::{Restic, ResticError, ResticFailure, ResticJson};
 use super::sender::ClockDecision;
 
-const JST: FixedOffset =
-    FixedOffset::east_opt(9 * 60 * 60).expect("日本の UTC オフセットは有効");
+const JST: FixedOffset = FixedOffset::east_opt(9 * 60 * 60).expect("日本の UTC オフセットは有効");
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RetentionState {
@@ -369,12 +368,9 @@ mod tests {
         current: DateTime<Utc>,
     }
     fn at(value: &str) -> DateTime<Utc> {
-        DateTime::parse_from_str(
-            &format!("{value} 12:00:00 +0000"),
-            "%Y-%m-%d %H:%M:%S %z",
-        )
-        .unwrap()
-        .with_timezone(&Utc)
+        DateTime::parse_from_str(&format!("{value} 12:00:00 +0000"), "%Y-%m-%d %H:%M:%S %z")
+            .unwrap()
+            .with_timezone(&Utc)
     }
     fn fixture(name: &str, dates: &[&str]) -> Fixture {
         fixture_mode(name, dates, false)

@@ -5,6 +5,9 @@ use std::process::Command;
 
 use anyhow::Result;
 
+/// `spawn` が検査済みの実行ファイルだけから作る子プロセス。
+pub type ChildCommand = Command;
+
 /// サーバが起こしてよい実行ファイル。
 #[derive(Debug, Clone, Copy)]
 pub enum Executable {
@@ -25,7 +28,10 @@ pub fn command(executable: Executable, path: &Path) -> Result<Command> {
         Executable::PgVerifybackup => "pg_verifybackup",
         Executable::Restic => "restic",
     };
-    let actual = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+    let actual = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
     anyhow::ensure!(
         actual == expected
             || actual == format!("{expected}.exe")

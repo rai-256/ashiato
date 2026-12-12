@@ -332,7 +332,7 @@ impl Restic {
         )
     }
 
-    fn command(&self) -> Result<std::process::Command> {
+    fn command(&self) -> Result<crate::spawn::ChildCommand> {
         let mut command =
             crate::spawn::command(crate::spawn::Executable::Restic, &self.executable)?;
         command

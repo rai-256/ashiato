@@ -596,9 +596,13 @@ mod tests {
         let sets = root.path().join("sets");
         let state = root.path().join("state");
         write_test_set(&sets, name, seq, kind);
-        let executable = PathBuf::from(std::env::var_os("ASHIATO_TEST_RESTIC")?);
-        let base = std::env::var("ASHIATO_TEST_REST_URL").ok()?;
-        let password = std::env::var("ASHIATO_TEST_REST_PASSWORD").ok()?;
+        let executable = PathBuf::from(
+            std::env::var_os("ASHIATO_TEST_RESTIC").expect("ST31 の rest-server 環境が必要です"),
+        );
+        let base =
+            std::env::var("ASHIATO_TEST_REST_URL").expect("ST31 の rest-server 環境が必要です");
+        let password = std::env::var("ASHIATO_TEST_REST_PASSWORD")
+            .expect("ST31 の rest-server 環境が必要です");
         let unique = root.path().file_name().unwrap().to_string_lossy();
         let repository = format!("{base}/sender-{name}-{seq}-{unique}");
         let offsite_key = OffsiteKey::parse("0123456789ABCDEFGHJKMNPQRSTVWXYZ").unwrap();

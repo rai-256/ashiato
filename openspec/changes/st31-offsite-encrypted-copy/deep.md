@@ -244,3 +244,13 @@ Q2（自分の別の場所の機器）:
 - 整合の確認 `docs/audit/2026-12-10-st31-fr70-consistency.md`（C 5 件・K 0 件）: C3・C5 は ★ 2026-12-10 の文を直した。C1・C2・C4 は main を取り込むときに処置する（下）
 - **main を取り込むとき（merge gate ⇄ fix）に処置するもの**: この枝は要件定義書の凍結（main `dd3ac79f7`、2026-12-09）より前の main から分かれている。(1) C1: FR-70 の ★ 2026-12-10 は凍結の後の日付なので、「→ ST31（2026-12-10）で FR-70 の拠点外の 12 か月の例外（時計が狂ったまま送り続けた間・元の保管庫）を openspec/specs/data-durability に置き換え。以後は spec を正とする」の印に替え、Q15・Q16 の受け入れは `spec --answers Q15,Q16` で data-durability・distribution の Requirement に書く。(2) C2: ST31 の done の費用の行と NFR-9 の置き換えは main 側（2026-12-10 の「100 円前後（目安）」）を残す。(3) C4: `docs/handoff/ST30.md` の FR-70 の節は、main の正典の導出元で足りるかを見て閉じるか change に送る
   - 処置した（2026-12-11、merge gate の衝突で origin/main を merge したとき）: (1) FR-70 の ★ 2026-12-10 を置き換えの印に替えた。Q15・Q16 の受け入れは specs/data-durability・distribution の Requirement の本文と導出元に既にある（合意を崩さないよう spec は触らない）。(2) ST31 の done の費用の行は main の「100 円前後（目安）」にし、NFR-9 は main の置き換えの行を残した（make_story.py で貼り直し）。(3) `docs/handoff/ST30.md` の FR-70 の節は、main の正典 data-durability の時計の守りの Requirement（導出元 Q7・Q11・Q14・D52）で足りるので閉じた
+
+# 深掘り（第 4 回）
+
+## Q17. Windows の通し確認を、いつ完了の証跡にするか（未回答）
+
+- 問い: Windows CI の `install-windows` が緑になれば完了とするか、本人の Windows 機での確認も merge 前に必須にするか
+- kind: premise
+- 出所: review/code.md R11・tasks.md Task 10.2・12.1
+- 推奨: Windows CI の緑を自動の完了証跡にし、本人の機器への到達は Task 12.1 の物理確認として残す
+- 族: 実機と CI の確認範囲。Windows の資格情報ストア・ACL・サービス再起動は未決 Q17、本人の別の場所の rest-server への到達は Task 12.1 の物理確認待ち、Linux の自動試験は Task 1・7・8・9・11 で確認済み

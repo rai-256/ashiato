@@ -276,7 +276,12 @@ impl BackupConfig {
         let restic = get("ASHIATO_RESTIC").map(PathBuf::from).unwrap_or_else(|| {
             bundled.as_ref().map_or_else(
                 || PathBuf::from("restic"),
-                |dir| dir.parent().unwrap_or(dir).join("restic").join(format!("restic{}", std::env::consts::EXE_SUFFIX)),
+                |dir| {
+                    dir.parent()
+                        .unwrap_or(dir)
+                        .join("restic")
+                        .join(format!("restic{}", std::env::consts::EXE_SUFFIX))
+                },
             )
         });
         let offsite = crate::offsite::sender::SenderConfig {
@@ -588,11 +593,12 @@ pub fn scan_sets_with_key(sets_dir: &Path, key: Option<&EncryptionKey>) -> io::R
             continue;
         }
         match fs::read(entry.path().join(SET_MANIFEST)).and_then(|bytes| {
-            let bytes = if let Some(key) = key.filter(|_| entry.path().join("encryption.json").is_file()) {
-                decrypt_bytes(&entry.path().join(SET_MANIFEST), key)?
-            } else {
-                bytes
-            };
+            let bytes =
+                if let Some(key) = key.filter(|_| entry.path().join("encryption.json").is_file()) {
+                    decrypt_bytes(&entry.path().join(SET_MANIFEST), key)?
+                } else {
+                    bytes
+                };
             Ok(bytes)
         }) {
             Ok(bytes) => match serde_json::from_slice(&bytes) {
@@ -867,6 +873,20 @@ pub async fn run_to(
     clock: &Clock,
 ) -> Result<CompletedSet, FailureReason> {
     let mut status = read_status(config);
+    // 前の暗号化回が停止・失敗して残した平文の DB は、次の回を始める前に消す。
+    // 予定の仕事は 1 つずつしか走らないため、ここで別の回の staging を消すことはない。
+    if config.local_encryption.is_some() {
+        let staging = config.state_dir.join("staging");
+        blocking(move || {
+            if staging.exists() {
+                remove_tree(&staging)?;
+            }
+            private_dir_builder().create(&staging)
+        })
+        .await
+        .and_then(Result::ok)
+        .ok_or(FailureReason::DbCopyFailed)?;
+    }
     // 回の始めに印があるときだけ消す（回の途中に置かれた印は次の回に効かせる）
     let restored = config.restored_mark().try_exists().unwrap_or(true);
     let started = clock();
@@ -1285,9 +1305,15 @@ async fn write_set(
                     .last_success_in(&target.mark)
                     .is_some_and(|last| latest_is_readable(previous, last)) =>
         {
-            extendable(pool, sets_dir, previous, &scan.sets, config.local_encryption.as_ref())
-                .await
-                .then_some(previous)
+            extendable(
+                pool,
+                sets_dir,
+                previous,
+                &scan.sets,
+                config.local_encryption.as_ref(),
+            )
+            .await
+            .then_some(previous)
         }
         _ => None,
     };
@@ -1328,6 +1354,22 @@ async fn write_set(
     if !still_holds(target).await {
         return Err(DbCopyFailed);
     }
+    struct StageCleanup(Option<PathBuf>);
+
+    impl StageCleanup {
+        fn disarm(&mut self) {
+            self.0 = None;
+        }
+    }
+
+    impl Drop for StageCleanup {
+        fn drop(&mut self) {
+            if let Some(path) = self.0.take() {
+                let _ = remove_tree(&path);
+            }
+        }
+    }
+
     let encrypted = config.local_encryption.is_some();
     let mut db_stage = if encrypted {
         let path = config.state_dir.join("staging").join(name.as_str());
@@ -1342,6 +1384,9 @@ async fn write_set(
     } else {
         part.clone()
     };
+    // 暗号化する DB の平文は、以降のどの失敗・停止の経路でも残さない。
+    // `db_stage` は state_dir 配下だけなので、通常の .part を消すことはない。
+    let mut staging_cleanup = encrypted.then(|| StageCleanup(Some(db_stage.clone())));
     let parent_manifest =
         if let (Some(parent), Some(key)) = (parent, config.local_encryption.as_ref()) {
             let parent_dir = sets_dir.join(parent.name.as_str());
@@ -1355,9 +1400,9 @@ async fn write_set(
                     let bytes = decrypt_bytes(&source, &key)?;
                     fs::write(destination.join("backup_manifest"), bytes)
                 })
-                    .await
-                    .and_then(Result::ok)
-                    .ok_or(DbCopyFailed)?;
+                .await
+                .and_then(Result::ok)
+                .ok_or(DbCopyFailed)?;
                 Some(manifest_destination.join("backup_manifest"))
             } else {
                 Some(db_manifest_path(&parent_dir))
@@ -1476,6 +1521,9 @@ async fn write_set(
     if encrypted {
         let cleanup_stage = db_stage.clone();
         let _ = blocking(move || remove_tree(&cleanup_stage)).await;
+        if let Some(cleanup) = &mut staging_cleanup {
+            cleanup.disarm();
+        }
     }
 
     #[cfg(ashiato_test_build)]
@@ -1794,8 +1842,12 @@ async fn extendable(
     key: Option<&EncryptionKey>,
 ) -> bool {
     // 目録を読むのは別のスレッド（応答の無いドライブで実行環境を塞がない。code.md R47）
-    let (dir, previous_owned, sets_owned, key) =
-        (sets_dir.to_path_buf(), previous.clone(), sets.to_vec(), key.copied());
+    let (dir, previous_owned, sets_owned, key) = (
+        sets_dir.to_path_buf(),
+        previous.clone(),
+        sets.to_vec(),
+        key.copied(),
+    );
     let Some(Some(previous_end)) =
         blocking(move || chain_end(&dir, &previous_owned, &sets_owned, key.as_ref())).await
     else {

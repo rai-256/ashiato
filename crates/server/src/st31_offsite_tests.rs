@@ -1,5 +1,6 @@
 use std::fs;
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -23,15 +24,22 @@ fn dirs() -> (TempDir, std::path::PathBuf, std::path::PathBuf) {
     (root, state, settings)
 }
 
-fn test_restic_target(name: &str) -> Option<(std::path::PathBuf, String, String)> {
-    let executable = std::env::var_os("ASHIATO_TEST_RESTIC")?;
-    let base = std::env::var("ASHIATO_TEST_REST_URL").ok()?;
-    let password = std::env::var("ASHIATO_TEST_REST_PASSWORD").ok()?;
-    Some((
+fn test_restic_target(name: &str) -> (std::path::PathBuf, String, String) {
+    static REPOSITORY_SEQUENCE: AtomicUsize = AtomicUsize::new(0);
+    let executable =
+        std::env::var_os("ASHIATO_TEST_RESTIC").expect("ST31 の rest-server 環境が必要です");
+    let base = std::env::var("ASHIATO_TEST_REST_URL").expect("ST31 の rest-server 環境が必要です");
+    let password =
+        std::env::var("ASHIATO_TEST_REST_PASSWORD").expect("ST31 の rest-server 環境が必要です");
+    (
         std::path::PathBuf::from(executable),
-        format!("{base}/{name}"),
+        format!(
+            "{base}/{name}-{}-{}",
+            std::process::id(),
+            REPOSITORY_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+        ),
         password,
-    ))
+    )
 }
 
 fn test_key() -> OffsiteKey {
@@ -123,7 +131,7 @@ fn st31_key_parser_accepts_case_and_separators_but_rejects_confusables() {
 #[test]
 fn st31_restic_does_not_put_secrets_in_arguments() {
     let root = must(tempfile::tempdir());
-    let Some((executable, repository, password)) = test_restic_target("args") else { return; };
+    let (executable, repository, password) = test_restic_target("args");
     let key = test_key();
     let runner = Restic::new(
         &executable,
@@ -141,7 +149,7 @@ fn st31_restic_does_not_put_secrets_in_arguments() {
 #[test]
 fn st31_restic_unlock_runs_before_send() {
     let root = must(tempfile::tempdir());
-    let Some((executable, repository, password)) = test_restic_target("unlock") else { return; };
+    let (executable, repository, password) = test_restic_target("unlock");
     let key = test_key();
     let runner = Restic::new(
         &executable,

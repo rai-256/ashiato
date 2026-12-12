@@ -226,7 +226,9 @@ impl Schedule {
         };
         match run_to(&self.pool, &self.config, destination, kind, &self.clock).await {
             Ok(set) => {
-                if let Ok(mut sender) = crate::offsite::sender::Sender::new(self.config.offsite.clone()) {
+                if let Ok(mut sender) =
+                    crate::offsite::sender::Sender::new(self.config.offsite.clone())
+                {
                     let _ = sender.receive(crate::offsite::sender::BackupNotice {
                         kind: set.manifest.kind,
                         set_dir: self.config.sets_dir.join(set.name.as_str()),
@@ -238,10 +240,10 @@ impl Schedule {
                 }
             }
             Err(_) => {
-            let at = (self.clock)();
-            let failures = failures.of(destination.place);
-            failures.retain(|f| japan_date(*f) == japan_date(at));
-            failures.push(at);
+                let at = (self.clock)();
+                let failures = failures.of(destination.place);
+                failures.retain(|f| japan_date(*f) == japan_date(at));
+                failures.push(at);
             }
         }
     }
