@@ -1,0 +1,3 @@
+{"reason": "same",
+ "paths": ["crates/server/src/*_tests.rs", "crates/server/src/testdb.rs"],
+ "why": "server の試験だけを直す。ch34 の 413 の試験（と、同じく回の database の全体の行数を前後で数える試験があればそれ）を testdb::isolated() の写しで数えるようにするだけで、製品のコード・API・移行・依存には触れず、製品の振る舞いは変わらない。testdb.rs は isolated() に手を入れる必要が出たときのために含める"}
