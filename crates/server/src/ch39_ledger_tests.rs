@@ -1,6 +1,12 @@
 use chrono::{DateTime, Utc};
+use std::collections::BTreeSet;
+use std::fs::File;
+
+use zip::ZipArchive;
 
 use crate::backup::alert::{BackupAlert, BackupAlertKind, Judged};
+use crate::export_excluded_tests::World;
+use crate::export_file_tests::export_once;
 use crate::server_alert_store::judge_and_record;
 use crate::testdb;
 
@@ -294,4 +300,28 @@ async fn ch39_ledger_pending_does_not_write() {
     .await
     .unwrap();
     assert!(rows(&pool, user).await.is_empty());
+}
+
+// Scenario: サーバの異常の台帳は書き出しに入らない
+#[tokio::test]
+async fn ch39_export_excludes_server_alert_ledger() {
+    let w = World::new().await;
+    sqlx::query(
+        "INSERT INTO core.server_alert_ledger
+           (user_id, event, domain, kind, counted_from, judged_at)
+         VALUES ($1, 'opened', 'backup', 'backup_stale', $2::timestamptz, $2::timestamptz)",
+    )
+    .bind(w.user)
+    .bind(w.at("00:00"))
+    .execute(&w.pool)
+    .await
+    .unwrap();
+
+    let (_tmp, path) = export_once(&w.pool).await;
+    let zip = ZipArchive::new(File::open(path).unwrap()).unwrap();
+    let names: BTreeSet<String> = zip
+        .file_names()
+        .map(|name| name.unwrap().into_owned())
+        .collect();
+    assert!(!names.contains("server_alert_ledger.jsonl"));
 }
