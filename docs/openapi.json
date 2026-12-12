@@ -2182,6 +2182,52 @@
         }
       }
     },
+    "/server-alerts": {
+      "get": {
+        "tags": [],
+        "operationId": "server_alerts_get",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "device_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerAlertsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/session": {
       "get": {
         "tags": [
@@ -7078,6 +7124,70 @@
             "format": "int64"
           }
         }
+      },
+      "ServerAlertItem": {
+        "type": "object",
+        "required": [
+          "alert_id",
+          "domain",
+          "kind",
+          "since"
+        ],
+        "properties": {
+          "alert_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "last_success_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ServerAlertsResponse": {
+        "type": "object",
+        "required": [
+          "status",
+          "judged_at"
+        ],
+        "properties": {
+          "alerts": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ServerAlertItem"
+            }
+          },
+          "judged_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ServerAlertsStatus"
+          }
+        }
+      },
+      "ServerAlertsStatus": {
+        "type": "string",
+        "enum": [
+          "ready",
+          "pending"
+        ]
       },
       "SessionState": {
         "type": "object",

@@ -86,6 +86,8 @@ mod ch38_stay_places_tests;
 #[cfg(test)]
 mod ch39_backup_tests;
 #[cfg(test)]
+mod ch39_api_tests;
+#[cfg(test)]
 mod clock_tests;
 pub mod collector_scope;
 #[cfg(test)]
@@ -4287,6 +4289,131 @@ pub struct OutagesResponse {
     pub outages: Option<Vec<OutageItem>>,
 }
 
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ServerAlertsStatus {
+    Ready,
+    Pending,
+}
+
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ServerAlertItem {
+    pub alert_id: i64,
+    pub domain: String,
+    pub kind: String,
+    pub since: chrono::DateTime<chrono::Utc>,
+    pub last_success_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ServerAlertsResponse {
+    pub status: ServerAlertsStatus,
+    pub judged_at: chrono::DateTime<chrono::Utc>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alerts: Option<Vec<ServerAlertItem>>,
+}
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct ServerAlertsQuery {
+    pub user_id: Option<uuid::Uuid>,
+    pub device_id: Option<String>,
+}
+
+#[utoipa::path(get, path = "/server-alerts", params(ServerAlertsQuery),
+    responses((status = 200, body = ServerAlertsResponse), (status = 401)))]
+pub async fn server_alerts_get(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(q): Query<ServerAlertsQuery>,
+) -> Result<Json<ServerAlertsResponse>, (StatusCode, String)> {
+    authorize(&app, &headers).await?;
+    let now = app.now();
+    let user = q.user_id.unwrap_or_default();
+    let chosen = app
+        .backup
+        .as_ref()
+        .and_then(|config| config.chosen_mark())
+        .map(|mark| backup::alert::Chosen::Selected { mark: mark.to_owned() })
+        .unwrap_or(backup::alert::Chosen::NotSelected);
+
+    let progress = match &app.backup_state {
+        backup::BackupState::Running(progress) => progress.lock().ok().map(|p| p.clone()),
+        _ => None,
+    };
+    let initial = backup::alert::judge(
+        &app.backup_state,
+        Ok(None),
+        backup::alert::ManifestTimes { default: None, chosen: None },
+        progress.as_ref(),
+        chosen.clone(),
+        now,
+    );
+    if matches!(initial, backup::alert::Judged::Pending) {
+        return Ok(Json(ServerAlertsResponse { status: ServerAlertsStatus::Pending, judged_at: now, alerts: None }));
+    }
+
+    let (record, manifests) = if let Some(config) = app.backup.clone() {
+        tokio::task::spawn_blocking(move || (
+            backup::status::read_record_for_alert(&config),
+            backup::status::manifest_times_for_alert(&config),
+        ))
+        .await
+        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "internal error".to_owned()))?
+    } else {
+        (Ok(None), backup::alert::ManifestTimes { default: None, chosen: None })
+    };
+    let judged = backup::alert::judge(
+        &app.backup_state,
+        match &record {
+            Ok(Some(record)) => Ok(Some(record)),
+            Ok(None) => Ok(None),
+            Err(_) => Err(()),
+        },
+        manifests,
+        progress.as_ref(),
+        chosen.clone(),
+        now,
+    );
+    if matches!(judged, backup::alert::Judged::Pending) {
+        return Ok(Json(ServerAlertsResponse { status: ServerAlertsStatus::Pending, judged_at: now, alerts: None }));
+    }
+    let alerts = server_alert_store::judge_and_record(&app.pool, user, now, q.device_id.as_deref(), judged)
+        .await
+        .map_err(|e| internal_at("server_alerts.judge", e))?;
+    let last_success_at = |kind: &str| match kind {
+        "backup_stale" => record.as_ref().ok().and_then(|r| {
+            r.as_ref().and_then(|r| r.last_success.as_ref().map(|s| s.at))
+                .max(manifests.default.max(manifests.chosen)).filter(|at| *at <= now)
+        }),
+        "backup_chosen_unavailable" => record.as_ref().ok().and_then(|r| {
+            let mark = match &chosen { backup::alert::Chosen::Selected { mark } => mark, backup::alert::Chosen::NotSelected => return None };
+            r.as_ref().and_then(|r| r.place_success.get(mark).map(|s| s.at)
+                .or_else(|| r.last_success.as_ref().filter(|s| s.place == *mark).map(|s| s.at)))
+        }),
+        _ => None,
+    };
+    Ok(Json(ServerAlertsResponse {
+        status: ServerAlertsStatus::Ready,
+        judged_at: now,
+        alerts: Some(alerts.into_iter().map(|alert| ServerAlertItem {
+            last_success_at: last_success_at(&alert.kind),
+            alert_id: alert.alert_id,
+            domain: alert.domain,
+            kind: alert.kind,
+            since: alert.since,
+        }).collect()),
+    }))
+}
+
+#[cfg(test)]
+pub(crate) fn backup_alert_response_shape() -> serde_json::Value {
+    serde_json::to_value(ServerAlertsResponse {
+        status: ServerAlertsStatus::Ready,
+        judged_at: chrono::Utc::now(),
+        alerts: Some(Vec::new()),
+    }).unwrap()
+}
+
 /// 収集が途切れているソースと、端末に返したことの台帳（ST14 / design D5・D6・D7）。
 #[utoipa::path(get, path = "/outages", params(OutagesQuery),
     responses((status = 200, body = OutagesResponse), (status = 401)))]
@@ -4855,6 +4982,7 @@ fn api_router(app: App) -> Router {
         .route("/coverage/achievement", get(achievement_get))
         .route("/archives/status", get(archives_status_get))
         .route("/outages", get(outages_get))
+        .route("/server-alerts", get(server_alerts_get))
         .route("/sources", get(sources_get))
         .route("/stays", get(stays_get))
         .route("/day", get(day_get))
@@ -5360,6 +5488,7 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         achievement_get,
         archives_status_get,
         outages_get,
+        server_alerts_get,
         sources_get,
         stays_get,
         day_get,
@@ -5441,6 +5570,9 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         coverage::Subject,
         coverage::Achievement,
         OutagesResponse,
+        ServerAlertsResponse,
+        ServerAlertItem,
+        ServerAlertsStatus,
         sources::SourcesResponse,
         sources::SourceRow,
         sources::DeviceNotice,

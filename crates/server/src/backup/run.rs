@@ -318,6 +318,11 @@ impl BackupConfig {
             .flatten()
     }
 
+    /// 選んだ置き場の印（判定の応答に場所そのものを出さずに使う）。
+    pub fn chosen_mark(&self) -> Option<&str> {
+        self.chosen.as_ref()?.id.as_deref()
+    }
+
     /// いま組を書く置き場（D35（仮））。`write_test` が偽なら、印が合う置き場は書けるとみなして何も書かない。
     pub fn destination(&self, write_test: bool) -> Destination {
         match &self.chosen {

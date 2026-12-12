@@ -15,6 +15,7 @@ use serde::Serialize;
 use sqlx::PgPool;
 
 use super::files::tree_bytes;
+use super::alert::ManifestTimes;
 use super::plan::{SetKind, DEFAULT_MARK};
 use super::run::{
     place_of, set_folders, BackupConfig, LastFailure, ManifestStamp, PlaceAt, RetentionSkipped,
@@ -151,6 +152,29 @@ fn read_record(config: &BackupConfig) -> StatusRecord {
         );
         StatusRecord::default()
     })
+}
+
+/// 異常の判定用に、状態の記録が壊れていることを隠さず返す。
+pub(crate) fn read_record_for_alert(config: &BackupConfig) -> Result<Option<StatusRecord>, ()> {
+    match read_bounded(&config.status_file(), MAX_STATUS_JSON_BYTES) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|_| ()),
+        Err(ReadFileError::Missing) => Ok(None),
+        Err(ReadFileError::Unreadable | ReadFileError::TooLarge) => Err(()),
+    }
+}
+
+/// 判定に使う、現在の印を持つ組の目録の最新時刻。
+pub(crate) fn manifest_times_for_alert(config: &BackupConfig) -> ManifestTimes {
+    let newest = |place: PlaceAt| {
+        super::run::sets_in(&place)
+            .into_iter()
+            .map(|set| set.manifest.taken_at)
+            .max()
+    };
+    ManifestTimes {
+        default: newest(config.default_place()),
+        chosen: config.readable_chosen().and_then(newest),
+    }
 }
 
 /// 置き場の、今の印を持つ目録のある組の数と、そのファイルの大きさの和。
