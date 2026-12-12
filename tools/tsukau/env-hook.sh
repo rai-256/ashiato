@@ -519,6 +519,14 @@ up_pc() {
   (cd "$WIN_CWD" && exec "$wsb" connect --id "$id") >"$STATE/connect.log" 2>&1 &
   echo $! >"$STATE/connect.pid"
   sleep "${TSUKAU_TEST_CONNECT_WAIT:-5}"  # timing-ok: 窓が開くまでの待ち
+  # 利用者のセッションは connect の後にでき、決め打ちの 5 秒では間に合わない回がある（2026-12-12 の 8.1 の実測: ExistingLogin の
+  # exec が台本を走らせずに空で返り、収集アプリを起こせなかった）。副作用の無い台本が応えるまで待ってから起こす
+  local tries
+  for tries in $(seq 1 "${TSUKAU_TEST_SESSION_TRIES:-30}"); do
+    pcrun ExistingLogin session.ps1 2>/dev/null | grep -q '^session=ready' && break
+    [ "$tries" -lt "${TSUKAU_TEST_SESSION_TRIES:-30}" ] || unavailable "利用者のセッションが応えない（connect から ${TSUKAU_TEST_SESSION_TRIES:-30} 回試した）"
+    sleep "${TSUKAU_TEST_CONNECT_WAIT:-4}"  # timing-ok: セッションができるまでの待ち（既定で約 2 分の上限）
+  done
   pcrun ExistingLogin start-collector.ps1 >"$STATE/collector.out" 2>&1 && grep -q '^collector=running' "$STATE/collector.out" || { tail -n 3 "$STATE/collector.out" >&2; unavailable "PC の収集アプリを起こせない（$STATE/collector.out）"; }
 
   local pcsh="$HOOK_DIR/pc.sh" note_net
@@ -1129,6 +1137,9 @@ case "$cmd" in
         [ "$1" != allow-external ] || cp "$share/in/ranges.txt" "$d/ranges-seen" 2>/dev/null ;;
       collect-logs.ps1) mkdir -p "$share/logs"; echo events >"$share/logs/system-events.txt"; echo ok >"$out" ;;
       cmd-*.ps1) echo hello >"$out" ;;
+      session.ps1) n_s=$(( $(cat "$d/session.n" 2>/dev/null || echo 0) + 1 )); echo "$n_s" >"$d/session.n"
+        # FAKE_SESSION_LATE=<n>: n 回目までは本物の「セッションがまだ無い」と同じく台本を走らせず、出力を書かない
+        [ "$n_s" -le "${FAKE_SESSION_LATE:-0}" ] || echo session=ready >"$out" ;;
       *) echo ok >"$out" ;;
     esac
     [ "${FAKE_EXEC_FAIL:-}" = "$sname" ] && exit 1
@@ -1220,6 +1231,15 @@ PY'
   pc_up pc6 FAKE_TS_NONE=1
   chk "ready に UNAVAILABLE= があり、理由に一時の口の名前があり、サーバのインストールも connect も呼ばれない" \
     'grep "^UNAVAILABLE=" "$pb/pc6/ready" | grep -q "私設網の口" && ! grep -q "install-server.ps1\|^connect" "$(pclog pc6)"'
+  # 試験: 利用者のセッションが connect の直後にまだ応えなければ、応えるまで待ってから収集アプリを起こす（2026-12-12 の 8.1 の実測）
+  pc_up pcsess FAKE_SESSION_LATE=2
+  chk "セッションが 3 回目に応えたら、その後に収集アプリを起こして ready を置く" \
+    'grep -q "^INFO_NET=" "$pb/pcsess/ready" && [ "$(cat "$pb/pcsess.f/session.n")" = 3 ] \
+      && ordered "$(pclog pcsess)" "role=ExistingLogin script=session.ps1" "role=ExistingLogin script=start-collector.ps1"'
+  pc_up pcsess2 FAKE_SESSION_LATE=99 TSUKAU_TEST_SESSION_TRIES=3
+  chk "セッションが応えないままなら、収集アプリを起こさずに断る" \
+    'grep "^UNAVAILABLE=" "$pb/pcsess2/ready" | grep -q "利用者のセッション" && ! grep -q "script=start-collector.ps1" "$(pclog pcsess2)"'
+
   # 試験: Windows 側の待ち受け（powershell.exe）が落ちたときも、手元の網の口の名前で断る（review/code.md R38 の 4）
   pc_up pc6ps FAKE_PS_FAIL=1
   chk "powershell.exe が落ちたら ready に UNAVAILABLE= があり、理由に手元の網の口があり、サーバのインストールも connect も呼ばれない" \
