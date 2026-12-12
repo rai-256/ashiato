@@ -68,7 +68,7 @@ Windows の実行時テスト（`tests/runtime_windows.rs`）は Windows でし�
 
 `crates/server/src/export.rs` の分類の正本。試験は `crates/server/src/ch39_ledger_tests.rs`（`ch39_export_`）。design D9（仮）。
 
-- [ ] 5.1 `server_alert_ledger` を `Class::Exclude`（理由つき）で足す。行のある台帳で書き出し、zip に台帳のファイルが無いことと、書き出しが止まらないことを見る。
+- [x] 5.1 `server_alert_ledger` を `Class::Exclude`（理由つき）で足す。行のある台帳で書き出し、zip に台帳のファイルが無いことと、書き出しが止まらないことを見る。
   Scenario: `サーバの異常の台帳は書き出しに入らない`。
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch39_export_ && test "$(cargo test -p ashiato-server ch39_export_ -- --list 2>/dev/null | grep -c ": test$")" -ge 1'` rc=0（`-- --list` で 1 本以上） / `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server export_view_columns_ && test "$(cargo test -p ashiato-server export_view_columns_ -- --list 2>/dev/null | grep -c ": test$")" -ge 2'` rc=0（`-- --list` で 2 本以上）
 
