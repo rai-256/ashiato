@@ -202,7 +202,9 @@ remove_owned_pgsql_cache() {
 }
 
 extract_zip() {
-  local archive="$1" destination="$2" ps_archive="$archive" ps_destination="$destination"
+  local archive="$1" destination="$2"
+  # Git Bash では、同じ local 文で初期化した変数を後ろの初期値から参照できない。
+  local ps_archive="$archive" ps_destination="$destination"
   if command -v unzip >/dev/null 2>&1; then
     unzip -q "$archive" -d "$destination"
   elif command -v powershell.exe >/dev/null 2>&1; then
@@ -488,6 +490,11 @@ self_test_vc_runtime() {
 
 self_test_zip_extraction() {
   local work fake archive destination calls previous_path
+  # Git Bash では、同じ local 文で先に初期化した変数を後ろの初期値から参照できない。
+  # ここへ戻すと Windows の package-windows だけが止まるため、実装の形も自己試験する。
+  if declare -f extract_zip | grep -Fq 'local archive="$1" destination="$2" ps_archive="$archive" ps_destination="$destination"'; then
+    die 'zip 展開の引数と PowerShell 用の値を同じ local 文で初期化している'
+  fi
   work="$(mktemp -d "${TMPDIR:-/tmp}/release-zip-extraction.XXXXXX")"
   trap "rm -rf $(printf '%q' "$work")" EXIT
   fake="$work/bin"; archive="$work/postgresql.zip"; destination="$work/extracted"; calls="$work/powershell-calls"
