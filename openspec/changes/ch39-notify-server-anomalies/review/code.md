@@ -47,6 +47,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - 判定: ADDRESSED（re-review 1 @efbea9b0a8d78cc3ce306299b391a14fca122af0）
 - 判定: ADDRESSED（re-review 2 @925fee27026f40386b21b2211ce58c001efd7881）
 - 判定: ADDRESSED（re-review 3 @66591942952a2f7afb4a9beeaa9e8940b28536ab）
+- 判定: ADDRESSED（re-review 4 @ae501d3edfd326b399444d1869290a99039ed130）
 
 ## R2. 状態の記録 `status.json` が無いと、置き場の最後の組が何十日前でも「取れていない」を知らせない
 - 成果物: `crates/server/src/backup/alert.rs:106` / `crates/server/src/backup/status.rs:161` / design D5（`design.md:108`「ファイルが無いのは『まだ取りにいっていない』」）
@@ -87,6 +88,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - 処置: fixed 3.1 —— `ch39_ledger_is_append_only` は、形の制約に触れない `UPDATE … SET judged_at = judged_at - interval '1 day'`・`DELETE`・`TRUNCATE` を 1 文ずつ取引の中で撃って戻し、誤りの文言が「追記のみ」（トリガの `RAISE`）であることと、行が残ることを見る。使い捨てにせず試験の DB の取引の中でトリガ 2 つを外すと、同じ UPDATE は `UPDATE 2` で通り、トリガがあれば「サーバの異常の台帳（server_alert_ledger）は追記のみ」で拒まれることを確かめた（ROLLBACK で戻した。トリガは 2 つとも残っている）
 - 判定: ADDRESSED（re-review 1 @efbea9b0a8d78cc3ce306299b391a14fca122af0）
 - 判定: ADDRESSED（re-review 3 @66591942952a2f7afb4a9beeaa9e8940b28536ab）
+- 判定: ADDRESSED（re-review 4 @ae501d3edfd326b399444d1869290a99039ed130）
 
 ## R7. 外の中継の検査は名前の一覧との照合で、一覧に無いメールの部品を足しても通る
 - 成果物: `tools/check-no-push-relay.sh:13`（`pattern=`） / spec の Scenario「サーバの異常の通知は外の中継の部品を使わない」
@@ -230,6 +232,7 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - 提案: `App::for_test(..).with_backup_state(BackupState::Unconfigured { booted_at })` で `.at(booted_at + 2h5m)` に 1 回目、`.at(+1h)` の複製で 2 回目を引き、`since == 1 回目の now`・`last_success_at == null` を assert する。台帳の試験にも `since: None` を時刻をずらして 2 回流し、2 回目の since が 1 回目の now になる 1 本を足す
 - 処置: fixed 4.1 — `ch39_api_unconfigured_keeps_public_judgement_time` と `ch39_ledger_unreadable_keeps_first_judgement_time` を追加し、初回から 1 時間後も初回の `since` を返すことを固定した
 - 判定: ADDRESSED（re-review 3 @66591942952a2f7afb4a9beeaa9e8940b28536ab）
+- 判定: ADDRESSED（re-review 4 @ae501d3edfd326b399444d1869290a99039ed130）
 
 ## R19. 選んだ置き場が書けない分岐では、今日の組があっても起動の待ちを解かない（task-1 F10 の残り。Minor）
 - 成果物: `crates/server/src/backup/mod.rs:446`（`nothing_to_do` の `seen.unwritable` の腕）
@@ -238,6 +241,7 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - 提案: `done.is_some()` のときは `DoneToday` を返す（または起動の待ちを解く）
 - 処置: fixed 1.2 — 選んだ置き場の再確認後も、既定の置き場に今日の組がある回は `Wait::DoneToday` を返すようにした
 - 判定: ADDRESSED（re-review 3 @66591942952a2f7afb4a9beeaa9e8940b28536ab）
+- 判定: ADDRESSED（re-review 4 @ae501d3edfd326b399444d1869290a99039ed130）
 
 ## R20. `App.backup_state` の `#[allow(dead_code)]` が古い（Minor）
 - 成果物: `crates/server/src/lib.rs:699`
@@ -254,6 +258,7 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - 提案: 組の名前（`SetName`）から最新を選んでその 1 つだけ目録を読む。この change で直さないなら、組を増やす Story への申し送りに 1 行置く
 - 処置: fixed 4.1 — `manifest_times_for_alert` は `SetName` の時刻順で最新の組を選び、その 1 件だけの目録を読んで現在の印を確かめる
 - 判定: ADDRESSED（re-review 3 @66591942952a2f7afb4a9beeaa9e8940b28536ab）
+- 判定: ADDRESSED（re-review 4 @ae501d3edfd326b399444d1869290a99039ed130）
 
 ## settle_review（re-review 3 @6659194）: 処置の直しが新しく壊したもの
 
@@ -262,15 +267,25 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - 根拠: crates/server/src/backup/mod.rs:457（re-review 3 の New Breakage。Important）
 - kind: technical
 - 処置: fixed 1.2 —— 選んだ置き場の試し書きが通った（`writable_default == false`）なら、既定の置き場に当日の組があっても `None` を返して選んだ置き場への回を続ける。書けないまま既定だけに取るときだけ `DoneToday` で起動の待ちを解く。`st30_place_unwritable_chosen_place_does_not_read_the_sets_again` と Task 1.2 の検証を通した
+- 判定: ADDRESSED（re-review 4 @ae501d3edfd326b399444d1869290a99039ed130）
 
 ## R23. 最新の名前の組を 1 つ選んでから印を確かめるため、その目録が壊れている・読めない・印が違うと、現在の印で読める古い組があっても None になる（以前は飛ばして次の組を使った）。新しい名前から順に見て、印が合う最初の組を採る。
 - 成果物: crates/server/src/backup/status.rs
 - 根拠: crates/server/src/backup/status.rs:171（re-review 3 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed 4.1 —— 組名の新しい順に目録を読み、読めないもの・現在の印と違うものを飛ばして、最初に読める現在の印の組の時刻を返す。新しい別の印の組と古い現在の印の組を同居させる `ch39_api_recovered_record_uses_endpoint` を足し、古い組の時刻を使うことを固定した
+- 判定: ADDRESSED（re-review 4 @ae501d3edfd326b399444d1869290a99039ed130）
 
 ## R24. R18 で足した 2 本の // Scenario: の印（ch39_ledger_tests.rs:90 も）が spec に無い名前を指し、check_scenarios.py が warn を出す。spec.md:260 の Scenario 名にする。
 - 成果物: crates/server/src/ch39_api_tests.rs
 - 根拠: crates/server/src/ch39_api_tests.rs:379（re-review 3 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed 3.1 —— API と台帳の 2 本の `Scenario:` 印を spec の「状態を読めない 1 件は、その種類になったと判定した時刻を数え始めに持つ」へ一字一句合わせた。`check_scenarios.py . ch39-notify-server-anomalies` は CH39 の印について警告なく PASS
+- 判定: ADDRESSED（re-review 4 @ae501d3edfd326b399444d1869290a99039ed130）
+
+## settle_review（re-review 4 @ae501d3）: 処置の直しが新しく壊したもの
+
+## R25. R22 の直しで、選んだ置き場が書けないまま今日の組が無い場合（既定の置き場が上限か失敗の後の間）の戻り値が Some(RetryLater) から None に変わった。回が続いて組の目録を読み直し、試し書きをもう一度行う。既存の試験 st30_place_unwritable_with_the_default_limit_does_not_read_the_sets_again が落ちる（cargo test -p ashiato-server st30_place_: 48 passed / 1 failed、st30_tests.rs:4608 が left: 9 / right: 1）。writable_default が真の腕は Some(if settled_today { Wait::DoneToday } else { Wait::RetryLater }) を返す。
+- 成果物: crates/server/src/backup/mod.rs
+- 根拠: crates/server/src/backup/mod.rs:474（re-review 4 の New Breakage。Important）
+- kind: technical
