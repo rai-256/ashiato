@@ -10,6 +10,7 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 1.2 — task report の要約を、初回の all-1 PASS / all-2 249 件失敗（exit 101）と、その後の連続 2 回 PASS に直した。
+- 判定: ADDRESSED（re-review 1 @badaafcef2260bb3a752bcebd08be197cc9b38c1）
 
 ## R2. The full `cargo test -p ashiato-server` run failed 249 tests at the owner-connection panic in `testdb::pool()`. The errors were Connection reset, password authentication failed for `ashiato_owner`, and a missing database. The change writes this off as DB infrastructure flakiness and does not fix it, so 1.2 (two consecutive full runs pass) is not reliably met. The new `testdb::isolated()` call creates and force-drops one more database per run, which adds a little admin load; nobody checked that this is unrelated. Fix: decide whether the shared run database is being dropped or reset during the run, for example by the `HARNESS_RESET: testdb` step or another worktree, and record or track it as an upstream issue.
 - 成果物: crates/server/src/testdb.rs:580
@@ -17,6 +18,7 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: rejected: 失敗ログでは `HARNESS_RESET: testdb` は連続した 2 回の cargo 実行の前に 1 回だけで、1 回目は 2782 passed / 0 failed。2 回目の途中で回の database が消えた。ch34 の 4 試験は両回とも成功しており、`isolated()` 追加との因果は再現・確認できない。この外部 DB 破棄の事象と根拠は `.superpowers/sdd/ch42-task-1/progress.md` に記録した。task の Global Constraints は `testdb.rs` を変更しないため、CH42 の修正対象にはしない。
+- 判定: ADDRESSED（re-review 1 @badaafcef2260bb3a752bcebd08be197cc9b38c1）
 
 ## R3. The sibling test `ch34_body_at_limit_is_not_refused_for_size` still uses the shared `testdb::pool()`. It only checks that the status is not 413 and never counts rows, so it does not flake the same way. It still sends a request at the size limit into the shared run database, while the 413 test now runs alone. Fix: no change is needed unless this test later asserts on stored rows. If it does, switch it to `testdb::isolated()` as well.
 - 成果物: crates/server/src/ch34_tests.rs:40
@@ -24,3 +26,11 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: rejected: Task 1 の Global Constraints は、行数を数えない `ch34_body_at_limit_is_not_refused_for_size` を触れないと明記する。この試験は共有DBの全体件数を比較せず、現在の要求で防ぐべき競合を持たない。将来の仮定だけでは試験のDBを増やさない。
+- 判定: ADDRESSED（re-review 1 @badaafcef2260bb3a752bcebd08be197cc9b38c1）
+
+## settle_review（re-review 1 @badaafc）: 処置の直しが新しく壊したもの
+
+## R4. report は `scripts/verify-run 1.2` が evidence.jsonl への最終記録前に終了し、PASS 証跡として扱わないと書いている。実際には同じ diff の evidence.jsonl に stage settle の 1.2 PASS（exit 0、1257 秒）が足されていて、20261212-113111-ch42-settle-1.2.log:2 にも PASS が出ている。控えめに書く方向の誤りで、完了の判定は過大にならない。
+- 成果物: .superpowers/sdd/ch42-settle/report.md
+- 根拠: .superpowers/sdd/ch42-settle/report.md:11（re-review 1 の New Breakage。Minor）
+- kind: technical
