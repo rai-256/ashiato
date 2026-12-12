@@ -37,6 +37,25 @@ public_names() {
     "ashiato-collector-${asset}.apk"
 }
 
+label_signature_name() { echo "ashiato-label-$1-build.sig"; }
+
+check_label_key_commit() {
+  local tree="$1" key_dir pub_file generated_pub format
+  key_dir="$tree/tools/release/label-keys"
+  mapfile -t pub_files < <(find "$key_dir" -maxdepth 1 -type f -name '*.pub' -print 2>/dev/null | sort)
+  (( ${#pub_files[@]} > 0 )) || die "番号の commit に公開鍵が無い組み立てなので、ラベルを付けられない"
+  [[ -n "${ASHIATO_LABEL_KEY:-}" ]] || return 0
+  format=$(tr -d '[:space:]' <"$tree/tools/release/label-format" 2>/dev/null || true)
+  [[ "$format" == 1 ]] || die "番号の commit の署名ファイルの形の版が違う（$format）"
+  pub_file="$tree/.label-public"
+  printf '%s\n' "$ASHIATO_LABEL_KEY" | openssl pkey -pubout >"$pub_file" 2>/dev/null \
+    || die "ASHIATO_LABEL_KEY の公開鍵を作れない"
+  for generated_pub in "${pub_files[@]}"; do
+    if cmp -s "$pub_file" "$generated_pub"; then rm -f "$pub_file"; return 0; fi
+  done
+  die "番号の commit が今の署名の鍵を知らない組み立てなので、何も書かない"
+}
+
 # 番号の下書きの 5 つ（公開リリースの 4 つ + 署名していない APK）
 expected_names() {
   public_names "$1"
@@ -200,6 +219,7 @@ plan() {
   "$ROOT/tools/check-released-migrations.sh" --candidate "$tag_commit" >/dev/null || die "配った移行の凍結の検査に落ちた"
   "$ROOT/tools/check-contract-version.sh" --candidate "$tag_commit" >/dev/null || die "送信契約の版の検査に落ちた"
   git -C "$ROOT" archive "$tag_commit" | tar -x -C "$tree" || die "番号の commit の木を取り出せない"
+  check_label_key_commit "$tree"
   vulns_out=$("$ROOT/tools/check-vulns.sh" --number "$number" --artifacts "$dir" --tree "$tree") || die "配る物に入る依存の脆弱性の検査に落ちた"
 
   # 今のラベルの行（D10・D11）
@@ -329,6 +349,7 @@ retract() {
 apply() {
   local label="$1" number="$2" channel tag_commit record rel release_tag
   local repo_args=() dir unsigned_dir name have draft prerelease signed=0 beta_current prev held_list
+  local label_key_file label_public_file signature_name signature_have=0 signature_path server_zip collector_zip
   local -a names=() missing=() held=() move_labels=() place=()
   case "$label" in official | beta) ;; *) die "ラベルは official か beta: $label" ;; esac
   check_number "$number"
@@ -357,6 +378,11 @@ apply() {
   trap 'rm -rf "${work:-}"' EXIT
   dir="$work/public"; unsigned_dir="$work/unsigned"
   mkdir -p "$dir" "$unsigned_dir"
+  label_key_file="$work/label-key.pem"; label_public_file="$work/label-key.pub"
+  [[ -n "${ASHIATO_LABEL_KEY:-}" ]] || die "ASHIATO_LABEL_KEY が無い。署名ファイルを作らない"
+  umask 077; printf '%s\n' "$ASHIATO_LABEL_KEY" >"$label_key_file"; umask 022
+  "$ROOT/tools/release/label-key.sh" pub "$label_key_file" >"$label_public_file" || die "ASHIATO_LABEL_KEY の公開鍵を作れない"
+  signature_name=$(label_signature_name "$number")
 
   # 置く 4 つを集める。公開リリースが既に持つ物はそこから（触れない）、無い物は下書きから。携帯の APK は署名していない APK に署名する（D7）
   rel=$(view_release "$release_tag")
@@ -378,6 +404,11 @@ apply() {
       missing+=("$name")
     fi
   done
+  if [[ -n "$rel" ]] && jq -e --arg n "$signature_name" '.assets[] | select(.name == $n)' <<<"$rel" >/dev/null; then
+    gh release download "$release_tag" --dir "$dir" --pattern "$signature_name" >/dev/null \
+      || die "$release_tag の $signature_name を取り寄せられない"
+    signature_have=1
+  fi
   if (( ${#missing[@]} )) && [[ -n "$rel" && "$(jq -r '.isDraft' <<<"$rel")" != true ]]; then
     die "公開した $release_tag に配布物が欠けている（公開の後に足さない）: ${missing[*]}"
   fi
@@ -386,6 +417,13 @@ apply() {
   if (( signed )); then
     "$ROOT/tools/release/check-artifacts.sh" apk-same "$dir/ashiato-collector-$number-build.apk" "$unsigned_dir/ashiato-collector-$number-build-unsigned.apk" >/dev/null \
       || die "署名した APK の中身が署名していない APK と違う"
+  fi
+  if (( ! signature_have )); then
+    server_zip="$dir/ashiato-server-$number-build-windows-x86_64.zip"
+    collector_zip="$dir/ashiato-collector-windows-$number-build-x86_64.zip"
+    signature_path=$(cd "$dir" && "$ROOT/tools/release/label-key.sh" sign "$label_key_file" "$number" "$tag_commit" "$server_zip" "$collector_zip")
+    "$ROOT/tools/release/check-artifacts.sh" label-verify "$signature_path" "$label_public_file" "$server_zip" "$collector_zip" >/dev/null \
+      || die "署名ファイルの検査に落ちた。公開リリースも記録のタグも作らない"
   fi
   "$ROOT/tools/release/check-artifacts.sh" "$dir" --channel "$channel" --expect-version "$number" --asset-version "$number-build" --expect-commit "$tag_commit" >/dev/null \
     || die "ラベルを付ける配布物の検査に落ちた"
@@ -410,6 +448,9 @@ apply() {
     place=()
     for name in "${missing[@]}"; do place+=("$dir/$name"); done
     gh release upload "$release_tag" "${place[@]}" >/dev/null || die "$release_tag へ配布物を置けない"
+  fi
+  if (( ! signature_have )); then
+    gh release upload "$release_tag" "$signature_path" >/dev/null || die "$release_tag へ署名ファイルを置けない"
   fi
 
   # 2. 記録のタグ（無ければ注釈つきで打つ。打ち直さない）
@@ -455,6 +496,7 @@ self_test() {
   trap 'rm -rf "${work:-}"' RETURN
   local bare="$work/origin.git" d="$work/tree" fake="$work/bin" calls="$work/gh-calls" state="$work/gh-state" pushes="$work/pushes"
   local stubs="$work/stub-calls" repos="$work/gh-repos" unsigned_fixture="$work/unsigned-fixture.apk"
+  local label_private server_zip_fixture collector_zip_fixture
   mkdir -p "$fake" "$state/rel" "$state/assets" "$work/tmp"
   : >"$calls"; : >"$pushes"; : >"$stubs"; : >"$repos"
   export LABEL_FAKE_REPOS="$repos"
@@ -543,7 +585,10 @@ EOF
 
   # 使い捨ての木。label.sh は自分の置き場の根の検査を呼ぶので、偽の検査（呼ばれた引数を控える）を置く
   mkdir -p "$d/tools/release" "$d/migrations"
-  cp "$ROOT/tools/release/label.sh" "$ROOT/tools/release/android-tools.sh" "$d/tools/release/"
+  cp "$ROOT/tools/release/label.sh" "$ROOT/tools/release/android-tools.sh" "$ROOT/tools/release/label-key.sh" "$ROOT/tools/release/label-format" "$d/tools/release/"
+  mkdir -p "$d/tools/release/label-keys"
+  label_private="$($ROOT/tools/release/label-key.sh test "$work")"
+  cp "$work/label-test-key.pub" "$d/tools/release/label-keys/20261212.pub"
   local stub
   for stub in tools/check-released-migrations.sh tools/check-contract-version.sh tools/check-vulns.sh; do
     cat >"$d/$stub" <<EOF
@@ -561,10 +606,11 @@ EOF
 echo "tools/release/check-artifacts.sh \$*" >>"$stubs"
 [[ -z "\${LABEL_FAKE_FAIL:-}" || "\${LABEL_FAKE_FAIL}" != tools/release/check-artifacts.sh ]] || { echo "NG: 偽の検査が落ちた" >&2; exit 1; }
 if [[ "\$1" == apk-same ]]; then exec "$ROOT/tools/release/check-artifacts.sh" "\$@"; fi
+if [[ "\$1" == label-verify ]]; then exec "$ROOT/tools/release/check-artifacts.sh" "\$@"; fi
 if [[ " \$* " == *" --allow-debug-key "* ]]; then
-  [[ "\$(ls "\$1" | wc -l)" == 5 ]] || exit 1
+  [[ "\$(find "\$1" -maxdepth 1 -type f ! -name '*.sig' | wc -l)" == 5 ]] || exit 1
 else
-  [[ "\$(ls "\$1" | wc -l)" == 4 ]] || exit 1
+  [[ "\$(find "\$1" -maxdepth 1 -type f ! -name '*.sig' | wc -l)" == 4 ]] || exit 1
   ! ls "\$1" | grep -q -- '-unsigned.apk' || exit 1
 fi
 EOF
@@ -576,6 +622,12 @@ echo "tools/release/sign-apk.sh \$*" >>"$stubs"
 exec "$ROOT/tools/release/sign-apk.sh" "\$@"
 EOF
   chmod +x "$d/tools/release/sign-apk.sh"
+  mkdir -p "$work/server-fixture" "$work/collector-fixture"
+  for name in ashiato-setup.exe ashiato-server.exe ashiato-updater.exe; do printf '%s\n' "$name" >"$work/server-fixture/$name"; done
+  printf '%s\n' ashiato-collector-windows.exe >"$work/collector-fixture/ashiato-collector-windows.exe"
+  (cd "$work/server-fixture" && zip -q "$work/server-fixture.zip" *.exe)
+  (cd "$work/collector-fixture" && zip -q "$work/collector-fixture.zip" *.exe)
+  server_zip_fixture="$work/server-fixture.zip"; collector_zip_fixture="$work/collector-fixture.zip"
   # 守りの確かめは本物（偽の gh の api に答えさせる）
   cp "$ROOT/tools/release/check-guards.sh" "$d/tools/release/"
   # 組み立ての命令は、呼ばれたら落ちる
@@ -629,6 +681,8 @@ EOF
     local f
     while IFS= read -r f; do
       case "$f" in
+        ashiato-server-*-windows-x86_64.zip) cp "$server_zip_fixture" "$state/assets/$tag/$f" ;;
+        ashiato-collector-windows-*-x86_64.zip) cp "$collector_zip_fixture" "$state/assets/$tag/$f" ;;
         *-unsigned.apk) cp "$unsigned_fixture" "$state/assets/$tag/$f" ;;
         ashiato-collector-*-build.apk) printf 'debug-key-apk %s\n' "$n" >"$state/assets/$tag/$f" ;;
         *) printf '%s\n' "$n" >"$state/assets/$tag/$f" ;;
@@ -651,6 +705,8 @@ EOF
     mkdir -p "$state/assets/v$n"
     while IFS= read -r f; do
       case "$f" in
+        ashiato-server-*-windows-x86_64.zip) cp "$server_zip_fixture" "$state/assets/v$n/$f" ;;
+        ashiato-collector-windows-*-x86_64.zip) cp "$collector_zip_fixture" "$state/assets/v$n/$f" ;;
         *.apk) printf 'release-key-apk %s\n' "$n" >"$state/assets/v$n/$f" ;;
         *) printf '%s\n' "$n" >"$state/assets/v$n/$f" ;;
       esac
@@ -712,6 +768,7 @@ EOF
   # 承認の後の段。鍵と期待する指紋を渡し、偽の配布元 o/throwaway に向けて走らせる（$@ は label.sh apply への引数）
   run_apply() {
     env -u GITHUB_STEP_SUMMARY -u GITHUB_REPOSITORY PATH="$fake:$PATH" LABEL_FAKE_CALLS="$calls" LABEL_FAKE_STATE="$state" ASHIATO_LABELS_OPEN=1 ASHIATO_NOW="$now_s" \
+      ASHIATO_LABEL_KEY="${LABEL_TEST_LABEL_KEY-$(cat "$label_private")}" \
       ASHIATO_EXPECT_CERT_SHA256="$official_cert" ASHIATO_SIGNING_KEYSTORE_B64="${LABEL_TEST_KEYSTORE_B64-$official_b64}" ASHIATO_SIGNING_STORE_PASSWORD="$store_pw" \
       ASHIATO_SIGNING_KEY_ALIAS=ashiato-official ASHIATO_SIGNING_KEY_PASSWORD="$store_pw" "$ls" --repo o/throwaway apply "$@" 2>&1
   }
@@ -856,6 +913,17 @@ EOF
   reset_world; mkdraft 0.2.5 "$c5"
   out=$(run_apply beta 0.2.5) || { echo "$out"; return 1; }
 
+  echo "== Scenario: 初めてのラベルで、署名ファイルを公開の前に置く"
+  [[ "$(jq -r '.assets | map(.name) | map(select(endswith(".sig"))) | length' "$state/rel/v0.2.5.json")" == 1 ]] || { cat "$state/rel/v0.2.5.json"; return 1; }
+  [[ -s "$state/assets/v0.2.5/ashiato-label-0.2.5-build.sig" ]] || return 1
+  grep -q '^release upload v0.2.5 .*ashiato-label-0.2.5-build.sig' "$calls" || { cat "$calls"; return 1; }
+
+  echo "== Scenario: 署名ファイルは、4 つの実行ファイルの SHA-256 と番号を持ち、公開鍵で通る"
+  "$ROOT/tools/release/check-artifacts.sh" label-verify "$state/assets/v0.2.5/ashiato-label-0.2.5-build.sig" "$work/label-test-key.pub" \
+    "$state/assets/build-0.2.5/ashiato-server-0.2.5-build-windows-x86_64.zip" \
+    "$state/assets/build-0.2.5/ashiato-collector-windows-0.2.5-build-x86_64.zip" >/dev/null || return 1
+
+  echo "== Scenario: 署名ファイルを置いても、配布物は下書きと同じファイルのまま"
   echo "== Scenario: 承認の後に、下書きの配布物を同じファイルのまま公開リリースへ置く"
   for f in ashiato-server-0.2.5-build-linux-x86_64.tar.gz ashiato-server-0.2.5-build-windows-x86_64.zip ashiato-collector-windows-0.2.5-build-x86_64.zip; do
     [[ "$(sha_of "$state/assets/v0.2.5/$f")" == "$(sha_of "$state/assets/build-0.2.5/$f")" ]] || { echo "$f が下書きと違う"; return 1; }
@@ -878,7 +946,7 @@ EOF
 
   echo "== Scenario: 正式版のラベルを持ったことの無い公開リリースは先行公開"
   [[ "$(rel_field 0.2.5 '.isPrerelease')" == true && "$(rel_field 0.2.5 '.isDraft')" == false ]] || { cat "$state/rel/v0.2.5.json"; return 1; }
-  [[ "$(rel_field 0.2.5 '.assets | map(.name) | sort | join(",")')" == "$(public_names 0.2.5 | sort | paste -sd,)" ]] || { cat "$state/rel/v0.2.5.json"; return 1; }
+  [[ "$(rel_field 0.2.5 '.assets | map(.name) | sort | join(",")')" == "$( { public_names 0.2.5; label_signature_name 0.2.5; } | sort | paste -sd, )" ]] || { cat "$state/rel/v0.2.5.json"; return 1; }
   [[ "$(label_line 0.2.5)" == "ashiato-labels: beta" ]] || { label_line 0.2.5; return 1; }
 
   echo "== Scenario: ラベルの操作のスクリプトは、渡したリポジトリにだけ要求を出す"
@@ -897,6 +965,7 @@ EOF
   : >"$calls"; : >"$pushes"; : >"$stubs"
   out=$(run_apply official 0.2.5) || { echo "$out"; return 1; }
 
+  echo "== Scenario: 2 つ目のラベルでは、署名ファイルを作り直さない"
   echo "== Scenario: 2 つ目のラベルでは署名し直さず、配布物を置き直さない"
   ! called 'sign-apk.sh' || { cat "$stubs"; return 1; }
   ! grep -Eq '^release (upload|delete)' "$calls" || { cat "$calls"; return 1; }
@@ -976,11 +1045,13 @@ EOF
   grep -q '前の番号から外せていない' <<<"$out" || { echo "$out"; return 1; }
   ! grep -q '^release edit v0.2.5' "$calls" || { cat "$calls"; return 1; }
 
+  echo "== Scenario: 署名ファイルを置く前に落ちた番号は、走らせ直すと署名ファイルだけを足す"
   echo "== Scenario: 書く途中で落ちた後に走らせ直すと、足りない所だけを足す"
   reset_world; mkdraft 0.2.5 "$c5"; mkrelease 0.2.5 "" 0; record_tag_annotated 0.2.5 "$c5" beta
   : >"$pushes"; : >"$calls"
   run_apply beta 0.2.5 >/dev/null || return 1
-  ! grep -Eq '^release (create|upload|delete)' "$calls" || { cat "$calls"; return 1; }
+  ! grep -Eq '^release (create|delete)|^release upload .* (ashiato-server|ashiato-collector)' "$calls" || { cat "$calls"; return 1; }
+  grep -q '^release upload .*ashiato-label-0.2.5-build.sig' "$calls" || { cat "$calls"; return 1; }
   [[ ! -s "$pushes" ]] || { cat "$pushes"; return 1; }
   grep -q '^release edit v0.2.5 --draft=false' "$calls" && grep -q '^release edit v0.2.5 --notes' "$calls" || { cat "$calls"; return 1; }
   [[ "$(rel_field 0.2.5 '.isDraft')" == false && "$(label_line 0.2.5)" == "ashiato-labels: beta" ]] || return 1
@@ -991,6 +1062,23 @@ EOF
   if out=$(run_apply official 0.2.5); then echo "$out"; return 1; fi
   grep -q '別の commit' <<<"$out" || { echo "$out"; return 1; }
   no_remote_writes || return 1
+
+  echo "== Scenario: 番号の commit が今の署名の鍵の公開鍵を持たなければ、何も書かずに止まる"
+  local other_private; other_private="$($ROOT/tools/release/label-key.sh test "$work/other-key")"
+  reset_world; mkdraft 0.2.5 "$c5"; : >"$pushes"; : >"$calls"
+  if out=$(LABEL_TEST_LABEL_KEY="$(cat "$other_private")" run_apply beta 0.2.5); then echo "$out"; return 1; fi
+  grep -q '今の署名の鍵を知らない' <<<"$out" || { echo "$out"; return 1; }
+  no_remote_writes || return 1
+
+  echo "== Scenario: 番号の commit に公開鍵が 1 つも無ければ、承認の前の判定が断る"
+  git -C "$d" rm -q tools/release/label-keys/20261212.pub
+  git -C "$d" commit -q -m 'remove label test key'
+  git -C "$d" push -q origin main
+  local c8; c8=$(git -C "$d" rev-parse HEAD)
+  git -C "$d" tag build-0.2.8 "$c8"; git -C "$d" push -q origin refs/tags/build-0.2.8
+  reset_world; mkdraft 0.2.8 "$c8"
+  expect_fail '公開鍵が無い' -- plan move beta 0.2.8 || return 1
+  no_writes || return 1
 
   echo "== Scenario: 承認の後の守りの確かめが落ちれば、鍵を使わず何も書かない"
   reset_world; mkdraft 0.2.5 "$c5"
@@ -1015,6 +1103,7 @@ EOF
     env -u GITHUB_STEP_SUMMARY -u GITHUB_REPOSITORY PATH="$fake:$PATH" LABEL_FAKE_CALLS="$calls" LABEL_FAKE_STATE="$state" ASHIATO_LABELS_OPEN="${RETRACT_OPEN:-1}" "$ls" --repo o/throwaway retract "$@" 2>&1
   }
 
+  echo "== Scenario: 取り下げでは、署名ファイルを消さない"
   echo "== Scenario: ラベルの無い公開リリースを下書きへ戻し、記録のタグを残す"
   reset_world; mkdraft 0.2.5 "$c5"; mkrelease 0.2.5 ""; record_tag 0.2.5 "$c5"
   : >"$pushes"; : >"$calls"
@@ -1079,6 +1168,19 @@ EOF
   reset_world; mkrelease 0.2.5 ""
   if out=$(PATH="$fake:$PATH" LABEL_FAKE_CALLS="$calls" LABEL_FAKE_STATE="$state" env -u ASHIATO_LABELS_OPEN -u GITHUB_STEP_SUMMARY "$ls" plan retract official 0.2.5 2>&1); then echo "$out"; return 1; fi
   grep -q '開いていない' <<<"$out" || { echo "$out"; return 1; }
+
+  echo "== Scenario: 番号の commit の署名ファイルの形の版が違えば、何も書かずに止まる"
+  mkdir -p "$d/tools/release/label-keys"
+  cp "$work/label-test-key.pub" "$d/tools/release/label-keys/20261212.pub"
+  printf '2\n' >"$d/tools/release/label-format"
+  git -C "$d" add .; git -C "$d" commit -q -m 'change label format'
+  git -C "$d" push -q origin main
+  local c9; c9=$(git -C "$d" rev-parse HEAD)
+  git -C "$d" tag build-0.2.9 "$c9"; git -C "$d" push -q origin refs/tags/build-0.2.9
+  reset_world; mkdraft 0.2.9 "$c9"
+  if out=$(run_apply beta 0.2.9); then echo "$out"; return 1; fi
+  grep -q '形の版が違う' <<<"$out" || { echo "$out"; return 1; }
+  no_remote_writes || return 1
 
   echo "== 判定の台本は、止まっても一時ファイルを残さない"
   [[ -z "$(ls -A "$work/tmp")" ]] || { echo "一時ファイルが残った:"; ls -A "$work/tmp"; return 1; }

@@ -540,6 +540,10 @@ workflow() {
   done
   # 署名の台本にも期待の指紋を渡す（鍵の取り違えを署名の前に止める。code_verify R26）
   [[ "$(job_block "$label" apply | grep -c 'ASHIATO_EXPECT_CERT_SHA256: \${{ vars.ASHIATO_CERT_SHA256 }}')" == 1 ]] || die 'label の署名と検査に期待の指紋が渡らない'
+  [[ "$(job_block "$label" apply | grep -c 'ASHIATO_LABEL_KEY: \${{ secrets.ASHIATO_LABEL_KEY }}')" == 1 ]] || die 'label の移動に署名の鍵が渡らない'
+  ! job_block "$label" plan | grep -q 'ASHIATO_LABEL_KEY' || die 'label の判定 job が署名の鍵を受け取る'
+  ! sed -n '/^      - if: inputs.op == '\''retract'\''/,/^      - if: inputs.op == '\''move'\''/p' <<<"$(job_block "$label" apply)" | grep -q 'ASHIATO_LABEL_KEY' \
+    || die 'label の取り下げの手順が署名の鍵を受け取る'
   # 移動と取り下げの 2 つの step のどちらにも渡す（code.md R24 で step を分けた）
   [[ "$(job_block "$label" apply | grep -c 'ASHIATO_LABELS_OPEN: \${{ vars.ASHIATO_LABELS_OPEN }}')" == 2 ]] || die 'label の承認の job の移動と取り下げの step に ASHIATO_LABELS_OPEN が渡らない'
   [[ "$(job_block "$label" plan | grep -c 'contents: write')" == 1 && "$(job_block "$label" apply | grep -c 'contents: write')" == 1 ]] || die 'label の判定と承認の job の書く権限が 1 つずつでない'
@@ -728,6 +732,11 @@ EOF
   label_mutant retract-command-substitution -e 's#^        run: tools/release/label.sh retract "\$NUMBER"$#        run: tools/release/label.sh retract "$(gh release create v1)"#'
   label_mutant retract-trailing-command -e 's#^        run: tools/release/label.sh retract "\$NUMBER"$#&; gh release create v1#'
   label_mutant retract-secret -e '/^        run: tools\/release\/label.sh retract "\$NUMBER"$/,/^          NUMBER: /s#^          NUMBER: .*#&\n          K: ${{ secrets.ASHIATO_SIGNING_KEY_ALIAS }}#'
+  echo "== Scenario: PC の署名の鍵は、承認の後の移動の手順にだけ渡す"
+  label_mutant move-label-secret -e '/^          ASHIATO_LABEL_KEY:/d'
+  label_mutant plan-label-secret -e '/^          GH_TOKEN: \${{ github.token }}$/,/^          ASHIATO_LABELS_OPEN:/ {/^          GH_TOKEN:/a\          ASHIATO_LABEL_KEY: ${{ secrets.ASHIATO_LABEL_KEY }}
+}'
+  label_mutant retract-label-secret -e '/^          NUMBER: \${{ inputs.number }}$/a\          ASHIATO_LABEL_KEY: ${{ secrets.ASHIATO_LABEL_KEY }}'
   echo "== Scenario: ラベルの workflow は、ラベルの操作を 1 本ずつ走らせる"
   label_mutant no-concurrency -e '/^concurrency:$/,/^  cancel-in-progress: false$/d'
   label_mutant cancel-in-progress -e 's/^  cancel-in-progress: false$/  cancel-in-progress: true/'
