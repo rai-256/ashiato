@@ -190,7 +190,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - 根拠: This breaks the commit-format rule in CLAUDE.md, for example "docs(ch31): security-review の指摘を記録する" and "chore(CH31): Task 9 を完了にする".（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
-- 処置: escalated
+- 処置: rejected: deep Q8 の本人の答えは「既存の履歴を残す」。既存 commit の題を直すには履歴を書き換える必要があり、レビューと検証の証跡が指す commit ID を保つという回答に反する。以後の commit は `CLAUDE.md` の `feat:`／`fix:`／`docs:`／`chore:` の形にする。
 - 判定: NOT ADDRESSED（re-review 1 @8074bfafeaa3377ba019d6220a319c17356c534b）: 却下の理由は指摘された題を再現して書き換えないと述べただけで反証していない。参考: origin/main の 5948 コミット中 4617 が scope 付きで、受け入れるかは controller の判断。
 
 ## settle_review（re-review 1 @8074bfa）: 処置の直しが新しく壊したもの

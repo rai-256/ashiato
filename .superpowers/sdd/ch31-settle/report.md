@@ -34,3 +34,11 @@
 - `scripts/quiet-run ch31-settle-unit-final -- bash -c 'cd web && npx tsc --noEmit && npx vitest run src/__tests__/outage-band.test.tsx src/__tests__/FeelView.test.tsx'` — rc=0、52 tests passed。
 - `scripts/quiet-run ch31-settle-e2e-final -- bash -c '… npm run test:e2e -- ch31-nav.spec.ts ch31-feel-leave.spec.ts'` — rc=0、32 passed。
 - `scripts/quiet-run ch31-settle-e2e-r16 -- bash -c '… npm run test:e2e -- ch35-outage-band.spec.ts --grep "途切れがあると 1 日"'` — rc=0、1 passed。
+
+## 2026-12-13 — 答えの後の見直し（Q8）
+
+- R15: deep Q8 の本人の答え「既存の履歴を残す」を確認した。既存 commit の題を変えるには履歴を書き換え、レビューと検証の証跡が指す commit ID を変えてしまうため、処置を `rejected` に更新した。以後の commit は `CLAUDE.md` の題の形に従う。
+
+検証:
+
+- `git log --format='%s' 5a99e38..HEAD` — scope 付きの題は既存 commit にあり、Q8 の対象であることを確認した。
