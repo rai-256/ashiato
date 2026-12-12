@@ -16,8 +16,22 @@ pub enum Executable {
 
 /// 許可された実行ファイルだけから `Command` を組み立てる。
 pub fn command(executable: Executable, path: &Path) -> Result<Command> {
-    // `executable` が呼び出し側の許可一覧を表す。path は開発用ラッパーや
-    // 試験用の差し替えを含む設定値なので、ファイル名で再照合しない。
-    let _ = executable;
+    // 設定で差し替える開発用ラッパーは許すが、許可した道具と同じ接頭辞を
+    // 持つものだけに限る。呼び出し元が `Executable::PgDump` を選んでも curl
+    // などを実行できる形にはしない。
+    let expected = match executable {
+        Executable::PgDump => "pg_dump",
+        Executable::PgBasebackup => "pg_basebackup",
+        Executable::PgVerifybackup => "pg_verifybackup",
+        Executable::Restic => "restic",
+    };
+    let actual = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+    anyhow::ensure!(
+        actual == expected
+            || actual == format!("{expected}.exe")
+            || actual.starts_with(&format!("{expected}_"))
+            || actual.starts_with(&format!("{expected}-")),
+        "許可されていない子プロセスです"
+    );
     Ok(Command::new(path))
 }

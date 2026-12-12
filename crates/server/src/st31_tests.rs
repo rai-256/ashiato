@@ -31,3 +31,8 @@ fn st31_spawn_accepts_configured_tool_paths_without_filename_rewriting() {
         assert_eq!(command.get_program(), path);
     }
 }
+
+#[test]
+fn st31_spawn_rejects_an_executable_outside_the_allowlist() {
+    assert!(command(Executable::PgDump, Path::new("curl")).is_err());
+}

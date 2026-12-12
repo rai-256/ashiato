@@ -224,14 +224,25 @@ impl Schedule {
         let Ok(_held) = self.lock.try_lock() else {
             return;
         };
-        if run_to(&self.pool, &self.config, destination, kind, &self.clock)
-            .await
-            .is_err()
-        {
+        match run_to(&self.pool, &self.config, destination, kind, &self.clock).await {
+            Ok(set) => {
+                if let Ok(mut sender) = crate::offsite::sender::Sender::new(self.config.offsite.clone()) {
+                    let _ = sender.receive(crate::offsite::sender::BackupNotice {
+                        kind: set.manifest.kind,
+                        set_dir: self.config.sets_dir.join(set.name.as_str()),
+                        verified: true,
+                        clock: crate::offsite::sender::ClockDecision::Normal,
+                        started_at: set.manifest.taken_at,
+                        previous_started_at: None,
+                    });
+                }
+            }
+            Err(_) => {
             let at = (self.clock)();
             let failures = failures.of(destination.place);
             failures.retain(|f| japan_date(*f) == japan_date(at));
             failures.push(at);
+            }
         }
     }
 

@@ -49,6 +49,7 @@
   - サーバの起動で設定から `SenderConfig` を組み、ST30 の回の終わりから `BackupNotice` を渡す
   - 配線を通る試験を 1 本以上置く（設定だけでサーバを起こし、完全を 1 回取ると rest-server にスナップショットができる）
   - 「確かめの通った完全の組が拠点外の保管庫に届く」の印はその試験へ移す
+- 処置: fixed 7.1
 
 ## R2. 私設網の確かめ・保管庫の id の照合・URL を替えたときの扱いが、送る経路に無い（id の違う保管庫へ送り、状態は `ok`）
 - 成果物: crates/server/src/offsite/target.rs / crates/server/src/offsite/sender.rs:219〜227 / crates/server/src/st31_offsite_tests.rs:203〜340
@@ -64,6 +65,7 @@
   - `send_set` の初めに、名前解決と範囲の確かめ（`addresses_are_private`）を入れる
   - 続けて、`repository_action(控え, URL, 見えた id)` で `Use` / `Create` / `Mismatch` / `Missing` に分ける
   - 印は本物の rest-server を使う試験（id の違う保管庫・URL の差し替え・許していないアドレス）へ移す
+- 処置: escalated
 
 ## R3. `backup-encrypt on|off` が `server.json` に真偽値を書き、サーバは `settings_malformed` で起動を拒む
 - 成果物: crates/installer/src/offsite.rs:196〜199 / crates/installer/src/main.rs:3889〜3890 / crates/server/src/service.rs:218〜234 / crates/server/src/main.rs:22〜27 / tools/release/install-check.sh:400・1525
@@ -78,6 +80,7 @@
   - `Value::String("true"/"false")` で書く
   - installer が書いた `server.json` をサーバの `load_settings` に通す試験を置く（ST59 の `st59_settings_writes_a_file_loadable_by_load_settings` と同じ形）
   - `install-check.sh` の比べ方と、encrypt-on の後の `wait_healthz` も直す
+- 処置: escalated
 
 ## R4. `backup-decrypt` で解いた組の `manifest.json` が暗号文のまま残り、ST30 の組の形にならない
 - 成果物: crates/installer/src/offsite.rs:101〜120 / crates/server/src/backup/run.rs:2137 / docs/backup-restore.md
@@ -90,6 +93,7 @@
 - 提案:
   - `manifest.json` も解き、`encryption.json` は出力に写さない
   - 印の先の試験は、組を取る流れで作った暗号化した組を材料にする。出力は、暗号化していない組とファイルの一覧・目録の中身で比べる
+- 処置: fixed 6.2
 
 ## R5. `spawn.rs` は一覧の外の実行ファイルを拒まない。印の先の試験も `curl` を渡していない
 - 成果物: crates/server/src/spawn.rs:17〜23 / crates/server/src/st31_tests.rs:12〜17
@@ -101,6 +105,7 @@
 - 提案: 次のどちらかにする（どちらかは spec の主張で決まる）
   - 列挙ごとに許すファイル名を照らし、外れれば誤りにする
   - D13 と Scenario の文を、列挙型で担保する形に書き直す
+- 処置: fixed 2.1
 
 ## R6. Task 2.2 の `tools/check-offsite.sh` が今の木では rc=1。見る範囲に、サーバの依存の `crates/offsite-key` が入っていない
 - 成果物: tools/check-offsite.sh:37〜51 / crates/server/src/offsite/restic.rs:335 / .github/workflows/ci.yml:235

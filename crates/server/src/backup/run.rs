@@ -151,6 +151,8 @@ pub struct BackupConfig {
     pub local_encryption: Option<EncryptionKey>,
     pub local_encryption_requested: bool,
     pub local_encryption_key_missing: bool,
+    /// 拠点外へ送るための設定。送信そのものは予定の仕事が組を確定した後に起こす。
+    pub offsite: crate::offsite::sender::SenderConfig,
     /// 置き場のドライブの測り方（試験はドライブの大きさと空きを差し込む）。
     pub space: SpaceProbe,
     /// 1 つの道具を待つ上限（試験は短くする）。
@@ -271,6 +273,26 @@ impl BackupConfig {
         } else {
             (None, false)
         };
+        let restic = get("ASHIATO_RESTIC").map(PathBuf::from).unwrap_or_else(|| {
+            bundled.as_ref().map_or_else(
+                || PathBuf::from("restic"),
+                |dir| dir.parent().unwrap_or(dir).join("restic").join(format!("restic{}", std::env::consts::EXE_SUFFIX)),
+            )
+        });
+        let offsite = crate::offsite::sender::SenderConfig {
+            sets_dir: sets_dir.clone(),
+            state_dir: state_root.clone(),
+            repository: get("ASHIATO_OFFSITE_URL"),
+            rest_password: get("ASHIATO_OFFSITE_PASSWORD").unwrap_or_default(),
+            executable: restic,
+            cache_dir: state_root.join("offsite/cache"),
+            local_key: local_encryption,
+            offsite_key: crate::offsite::key::read_stored(&state_root).ok().flatten(),
+            day_limit_kib: get("ASHIATO_OFFSITE_DAY_LIMIT_KIB")
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(1024),
+            part_bytes: crate::offsite::sender::SenderConfig::default_part_bytes(),
+        };
         Ok(Self {
             channel,
             sets_dir,
@@ -287,6 +309,7 @@ impl BackupConfig {
             local_encryption,
             local_encryption_requested: encryption_requested,
             local_encryption_key_missing,
+            offsite,
             space,
             tool_limit: TOOL_LIMIT,
             stop: crate::service::stop_signal(),
