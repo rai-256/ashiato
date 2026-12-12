@@ -34,6 +34,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - kind: technical
 - 提案: 上の 4 本の Scenario を spec の字面どおり並びのリンク（「稼働状況」「今日」「マスタ管理」）で操作し、アドレスが変わらないことと欄の値が残っていることを見る。帯のリンクを押して確かめが出る 1 本も足す（帯は `page.route` で出す）。
 - 処置: fixed 2.2 — `ch31-feel-leave.spec.ts` の送信中のひとことを並びの「マスタ管理」で離れる Scenario にし、確かめの内容と自動遷移を測る。
+- 判定: ADDRESSED（re-review 1 @8074bfafeaa3377ba019d6220a319c17356c534b）
 
 ## R2. 送っていない入力が無いときに `beforeunload` を出さないことを、どのテストも見ていない
 - 成果物: `web/src/FeelView.tsx:164-173` / `web/e2e/ch31-feel-leave.spec.ts:109-119`
@@ -42,6 +43,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - kind: technical
 - 提案: 同じテストに「入力が無い状態で `defaultPrevented` が false」を足す。できれば `page.on("dialog")` で `dialog.type() === "beforeunload"` を、ある・無いの両方で見る。
 - 処置: fixed 2.2 — 同じ Scenario で入力を消した後の `beforeunload` が prevent されないことを追加した。
+- 判定: ADDRESSED（re-review 1 @8074bfafeaa3377ba019d6220a319c17356c534b）
 
 ## R3. 並びの位置・大きさ・隠さないの Scenario は「上の各画面」なのに、テストは 1〜4 画面しか測らない（マスタ管理で並びが下に固定されなくても緑）
 - 成果物: `web/e2e/ch31-nav.spec.ts:42-76,104-145,175-188` / `web/src/Root.tsx`
@@ -51,6 +53,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - kind: technical
 - 提案: 携帯の固定・24 px・48 px の測定を `SCREENS`（:10-21）の全画面の loop にし、PC の位置の loop にも気分を書く画面・場所のタブ・暦に無い日付を足す。「隠さない」に確かめの 2 つのボタンを足し、24 px の Scenario に `scrollWidth` と輪郭の測定（既存の `FOCUS_ATTR` の e2e と同じ測り方）を足す。
 - 処置: fixed 1.2 — 携帯の下端固定・リンク高さ・横幅の測定を `SCREENS` の全画面で行うようにした。
+- 判定: NOT ADDRESSED（re-review 1 @8074bfafeaa3377ba019d6220a319c17356c534b）: 全画面に広げたのは携帯の下端固定だけ（web/e2e/ch31-nav.spec.ts:61）。PC の位置は 4 画面（:45）、24px は 1 画面（:180）、「隠さない」は設定と気分のみ（:108,131）で確かめの 2 ボタンも見ない。横スクロールと輪郭も未測定。
 
 ## R4. 引き継ぎの添え書きに内部の名前（`c01-photo`）が出ても、作り手の言葉の検査も引き継ぎの 2 本も通る
 - 成果物: `web/src/CoverageGrid.tsx:87` / `web/e2e/ch31-plain-words.spec.ts:23-51,145-179`
@@ -60,6 +63,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - kind: technical
 - 提案: 全画面の検査の材料に `/api/coverage` の `named_source: "c01-photo"` の差し替えを足す。引き継ぎの 2 本に `expect(await visibleWords(page)).not.toContain("c01-photo")` を足す。
 - 処置: fixed 6.2 — 引き継ぎの両 Scenario で、表示する添え書きの親要素に内部名が出ないことを確認する。
+- 判定: ADDRESSED（re-review 1 @8074bfafeaa3377ba019d6220a319c17356c534b）
 
 ## R5. 途切れの帯のリンク（`href="#/coverage"`）は「並びの外に同じ行き先のリンクを置かない」に当たり、帯が出ている間は spec の字面に反する（今の e2e は帯を出さないので緑）
 - 成果物: `web/src/OutageBand.tsx:80`（CH35。CH31 は `onClick` だけ足した）/ `openspec/changes/ch31-shared-nav-plain-words/specs/browsing-views/spec.md`（「並びの外に、`href` が…ちょうどのリンクを重ねて置かない」）/ `design.md:8,27` / `web/e2e/ch31-nav.spec.ts:36`
@@ -68,6 +72,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - kind: conflict
 - 提案: 途切れの帯のリンクを残すなら、spec の例外を「上の帯のリンク（衛星の承認待ち・途切れ）」に直し、テストは `[data-testid$='-band']` の中を数えないことを明示する。並びと重ねないなら、帯のリンクを外す。どちらにするかは CH35 の帯の決定と合わせて決める。
 - 処置: fixed D16 仮 — 途切れの帯から稼働状況への重複リンクを外し、共通の並びだけを行き先にした。並びから見つけられない場合は CH35 の仕様を見直す反転条件を D16 に記録した。
+- 判定: NOT ADDRESSED（re-review 1 @8074bfafeaa3377ba019d6220a319c17356c534b）: リンクは外れたが、openspec/specs/collection-coverage/spec.md:2323,2337 は帯に稼働状況の頁へのリンクを求めたままで delta も無く、衝突が残る。web/src/__tests__/outage-band.test.tsx:61 と web/e2e/ch35-outage-band.spec.ts:115 が失敗する。
 
 ## R6. 確かめのボタンの文言「捨てて移る」「このまま残る」と、戻るリンクの日付は、変えても全部通る
 - 成果物: `web/src/messages.ts:709-713`（`backToDay`・`leaveDiscard`・`leaveStay`）/ `web/e2e/ch31-feel-leave.spec.ts` / `web/src/__tests__/FeelView.test.tsx:207`
@@ -80,6 +85,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - 処置: fixed 2.2 — 戻るリンクを完全な名前で確認し、確かめのボタンは可視名で操作するようにした。
 
 ---
+- 判定: ADDRESSED（re-review 1 @8074bfafeaa3377ba019d6220a319c17356c534b）
 
 ## 手ごとの記録
 
@@ -129,6 +135,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 2.2 — ひとことだけの送信中も `inFlight` として自動遷移を待つようにし、並びから離れる e2e を追加した。
+- 判定: ADDRESSED（re-review 1 @8074bfafeaa3377ba019d6220a319c17356c534b）
 
 ## R9. Ctrl/Cmd/Shift-clicking a nav link no longer opens it in a new tab or window. The current tab just navigates instead. The new onClick handlers always call event.preventDefault() and then set window.location.hash, and they ignore modifier keys. The same pattern is in ApprovalBand.tsx (#/settings/satellites), OutageBand.tsx (#/coverage), and FeelView's feel-back-to-day link. Before this change these were plain <a> links. Fix: when event.ctrlKey/metaKey/shiftKey/altKey is set or event.button !== 0, return without calling preventDefault and leave it to the browser.
 - 成果物: web/src/SiteNav.tsx:57
@@ -136,6 +143,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 1.1 — 修飾キーまたは非主ボタンのクリックでは既定のリンク操作を妨げないよう、共通の並び・帯・戻るリンクをそろえた。
+- 判定: ADDRESSED（re-review 1 @8074bfafeaa3377ba019d6220a319c17356c534b）
 
 ## R10. When only the note is still in flight, the leave dialog's list of unsent items wrongly includes "快–不快と元気さの値". valueDirty includes inFlight>0 without checking what is being sent, so a note-only send also shows up in the value item. Fix: count note sends and value sends separately, or keep note sends out of valueDirty.
 - 成果物: web/src/FeelView.tsx:125
@@ -143,6 +151,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 2.2 — 値を含む送信だけを数える `valueInFlight` を分け、ひとことだけの送信では値を未送信として出さないようにした。
+- 判定: ADDRESSED（re-review 1 @8074bfafeaa3377ba019d6220a319c17356c534b）
 
 ## R11. The leave dialog is declared role="alertdialog" aria-modal="true", but it does nothing to make the page behind it inert, and it is not a modal. Focus can Tab out to the nav, the note field and the buttons, and the page stays usable. Screen readers are told it is modal, but it behaves otherwise. Fix: trap focus (or mark the rest of the page inert), or drop aria-modal.
 - 成果物: web/src/FeelView.tsx:552
@@ -150,6 +159,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 2.2 — `aria-modal` を保ち、確かめの 2 操作の間で Tab / Shift+Tab を循環させるフォーカストラップを付けた。
+- 判定: ADDRESSED（re-review 1 @8074bfafeaa3377ba019d6220a319c17356c534b）
 
 ## R12. The criteria line on the day screen ends in an unfinished phrase. criteria became a full sentence and the "で作った" ending was dropped from criteriaOthers, so a day with several criteria reads "…とどまった時間です（一部の滞在は 半径 50 m・5 分）". Fix: finish the sentence, for example "（一部の滞在は 半径 50 m・5 分で数えた）".
 - 成果物: web/src/messages.ts:461
@@ -157,6 +167,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 5.1 — 混ざる基準の補足を「で数えた」で完結させ、単体・e2e の期待も更新した。
+- 判定: ADDRESSED（re-review 1 @8074bfafeaa3377ba019d6220a319c17356c534b）
 
 ## R13. The internal cause is meant to show only when the details are opened, but because role="alert" is on the outer div, the summary "詳しく" (and, in some screen readers, the code inside the closed details) gets read out with the message. Fix: put role="alert" only on the element holding the message text, and keep the details outside it.
 - 成果物: web/src/FailureDetails.tsx:345
@@ -164,6 +175,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 6.1 — `role="alert"` を利用者向けの文だけに付け、畳まれた詳細を alert の外に置いた。
+- 判定: ADDRESSED（re-review 1 @8074bfafeaa3377ba019d6220a319c17356c534b）
 
 ## R14. aria-controls="archive-shape-help" points to an element that only exists while the help is open. When it is closed, it refers to an id that is not there. Fix: keep the help element rendered at all times and switch it with hidden, or set aria-controls only while open.
 - 成果物: web/src/LatestArchive.tsx:668
@@ -171,6 +183,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 4.1 — 開いているときだけ `aria-controls` を設定するようにした。
+- 判定: ADDRESSED（re-review 1 @8074bfafeaa3377ba019d6220a319c17356c534b）
 
 ## R15. 18 commits on this branch put a scope in the subject, such as "docs(ch31): …" and "chore(CH31): …". CLAUDE.md /home/yosis/dev/ashiato2-ch31/CLAUDE.md, under git, says: "コミットは `feat:` / `fix:` / `docs:` / `chore:` + 日本語 1 行". Fix: use subjects with no scope, such as "docs: …".
 - 成果物: docs/changes/CH31.md:1
@@ -178,3 +191,26 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: rejected: `git log --format=%s 5a99e38..HEAD` で指摘された題が既存コミットの履歴であることを再現した。履歴の書き換えはこの工程の成果物を変える修正ではなく、既存のコミットを改変するため行わない。
+- 判定: NOT ADDRESSED（re-review 1 @8074bfafeaa3377ba019d6220a319c17356c534b）: 却下の理由は指摘された題を再現して書き換えないと述べただけで反証していない。参考: origin/main の 5948 コミット中 4617 が scope 付きで、受け入れるかは controller の判断。
+
+## settle_review（re-review 1 @8074bfa）: 処置の直しが新しく壊したもの
+
+## R16. 途切れの帯のリンクを外したため、outage-band.test.tsx:61 と ch35-outage-band.spec.ts:115 が失敗し、正典 collection-coverage の「帯に稼働状況の頁へのリンクを置く」に反する。画面には「稼働状況を見る」という押せない文字だけが残る。
+- 成果物: web/src/OutageBand.tsx
+- 根拠: web/src/OutageBand.tsx:77（re-review 1 の New Breakage。Critical）
+- kind: technical
+
+## R17. 足したテストが固定の日 2026-10-08 に値の記録を保存するため、同じ DB で走らせ直すと :59「残ると Escape…」と :75「捨てて移る…」が落ちる（ひとことが欄を離れた時点で送られ、自動で 1 日の画面へ移る）。まっさらな DB での実行は未確認。他と重ならない日を使う。
+- 成果物: web/e2e/ch31-feel-leave.spec.ts
+- 根拠: web/e2e/ch31-feel-leave.spec.ts:145（re-review 1 の New Breakage。Important）
+- kind: technical
+
+## R18. keepNote の submit(curV, curE, true) が保留中の未送信の値も一緒に送る場合、送信中の確かめの一覧に「快–不快と元気さの値」が出ない（コード読みのみ）。
+- 成果物: web/src/FeelView.tsx
+- 根拠: web/src/FeelView.tsx:437（re-review 1 の New Breakage。Minor）
+- kind: technical
+
+## R19. フォーカストラップは 2 つのボタンにフォーカスがあるときだけ効く。背後は inert でないので、クリックで外れると Tab は閉じ込められない（コード読みのみ）。
+- 成果物: web/src/FeelView.tsx
+- 根拠: web/src/FeelView.tsx:160（re-review 1 の New Breakage。Minor）
+- kind: technical
