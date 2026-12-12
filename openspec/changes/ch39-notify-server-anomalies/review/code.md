@@ -44,6 +44,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - kind: technical
 - 提案: 判定の試験に、起動から 1:59（`Pending`）と 2:01（`backup_stale`）を絶対時刻で書いた assert を足し、`assert_eq!(BOOT_SETTLE_LIMIT, TimeDelta::hours(2))` を置く。取り直しの 2 本は、起動から 2 時間の窓の内側（例: 起動 +15 分）で、記録（3 日前に取れた）を渡して判定する
 - 処置: fixed 2.1 —— `ch39_judge_boot_pending` に `assert_eq!(BOOT_SETTLE_LIMIT, TimeDelta::hours(2))` と、起動から 1:59（`Pending`）・2:01（`backup_stale`）を絶対時刻で書いた assert を足した。取り直しの 2 本（`…_settled_success_is_quiet`・`…_settled_failure_judges`）は 2 時間の窓の内側（起動 +15 分）で、`finish_run()` の前は `Pending`、後は前者が取れた記録で `Ready(None)`、後者が 3 日前の記録と失敗で `backup_stale` を見る。壊して確かめた: `BOOT_SETTLE_LIMIT` を 90 分にすると `ch39_judge_boot_pending` が落ち、`pending` から `!self.boot_settled &&` を外すと取り直しの 2 本が落ちる（どちらも戻した）
+- 判定: ADDRESSED（re-review 1 @efbea9b0a8d78cc3ce306299b391a14fca122af0）
 
 ## R2. 状態の記録 `status.json` が無いと、置き場の最後の組が何十日前でも「取れていない」を知らせない
 - 成果物: `crates/server/src/backup/alert.rs:106` / `crates/server/src/backup/status.rs:161` / design D5（`design.md:108`「ファイルが無いのは『まだ取りにいっていない』」）
@@ -58,6 +59,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - kind: technical
 - 提案: この試験だけは本物の単一スレッドの executor（`newOutageExecutor` を差し替えない）で走らせ、空きの応答を遅らせた上で、`backup_stopped` を読んだ契機に `backup_stale` の通知が出ないことを見る。別の糸に載せたら落ちることを、一度壊して確かめる
 - 処置: fixed 9.2 —— `Ch39ServerAlertServiceTest` に、`newOutageExecutor` を差し替えない本物の単一スレッドの executor で走る `SerialService` と試験「空きの読み出しと同じ1本の糸で後に一覧を読む」を足した。空きの応答を 200ms 遅らせ、その間に一覧を読んだら覚える。`backup_stopped` を読んだ契機で一覧は 1 回だけ読まれ、空きの読み出しの途中には読まれず、`backup_stale` の通知が出ないことを見る。`LocationService.kt` の `serverAlertPoller` の `executor` を `Executors.newSingleThreadExecutor()` に壊すとこの 1 本が落ちる（戻した）
+- 判定: ADDRESSED（re-review 1 @efbea9b0a8d78cc3ce306299b391a14fca122af0）
 
 ## R4. 携帯の Scenario「選んだ置き場に届かない通知は選んだ置き場の時刻と既定の置き場のことを出す」の試験は、時刻も「既定の置き場」の一文も見ていない
 - 成果物: `collector-android/app/src/test/kotlin/dev/ashiato/collector/Ch39ServerAlertNoticeTest.kt:92-95` / `ServerAlertNotifier.kt`（`body` の `CHOSEN_UNAVAILABLE`）
@@ -65,6 +67,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - kind: technical
 - 提案: 携帯の試験でも、本文が日時（端末の時刻帯の `M/d HH:mm`）と「いまは既定の置き場にだけ取っています」を持つことを assert する。時刻帯は試験の中で固定する
 - 処置: fixed 9.1 —— `ServerAlertNotifier.body` に時刻帯の引数（既定は端末の時刻帯）を足し、試験「選んだ置き場の文面」は本文の全文を `assertEquals` で見る: `Asia/Tokyo` で「選んだ置き場に最後に取れたのは 12/9 02:00 です。いまは既定の置き場にだけ取っています」、UTC で「… 12/8 17:00 …」
+- 判定: ADDRESSED（re-review 1 @efbea9b0a8d78cc3ce306299b391a14fca122af0）
 
 ## R5. 通知の日時の書き方が PC だけ `12/09`。spec は `M/D HH:mm` で、携帯と画面は `12/9`。PC の試験は実装の出力の `12/09` を固定している
 - 成果物: `crates/collector-windows/src/server_alert_notice.rs:476`（`(at + Duration::hours(9)).format("%m/%d %H:%M")`）・`:204` / `collector-android/.../ServerAlertNotifier.kt:56`（`"M/d HH:mm"`・`ZoneId.systemDefault()`） / `web/e2e/ch39-server-alert-band.spec.ts`（`"12/9 02:00"`） / spec `data-durability/spec.md:333` / design D7（「途切れの通知と同じ書き方」）
@@ -72,6 +75,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - kind: conflict
 - 提案: `M/D`（ゼロ詰め無し）と「途切れの通知と同じ」のどちらを正にするかを決める。PC の書式か spec の記法のどちらかを揃え、PC の試験の期待値を spec の側から書き直す
 - 処置: fixed D7 仮 —— spec（端末の時刻帯の `M/D HH:mm`）を正にして PC を揃えた。`server_alert_notice::body` は `chrono::Local` で端末の時刻帯にし、`%-m/%-d %H:%M`（ゼロで詰めない）で書く（試験が時刻帯を固定する `body_in` を足した）。PC の試験 `ch39_notice_chosen_unavailable_text` の期待値を spec の側から `12/9 02:00`（+09:00）・`12/8 17:00`（UTC）の全文に書き直した。`%m/%d` に戻すと落ちる（戻した）。design D7（仮）に決めと反転条件を書き、「途切れの通知と同じ書き方」の食い違いを消した（CH35 の PC の途切れの通知は CH35 の振る舞いなので変えない）
+- 判定: ADDRESSED（re-review 1 @efbea9b0a8d78cc3ce306299b391a14fca122af0）
 
 ## R6. 台帳の「書き換えられない」の試験の UPDATE は、トリガが無くても形の制約で拒まれる。トリガを観測していない
 - 成果物: `crates/server/src/ch39_ledger_tests.rs:254`（`UPDATE core.server_alert_ledger SET event = 'closed'`） / `migrations/202612121700_server_alert_ledger.sql`（`server_alert_ledger_shape`・`server_alert_ledger_append_only`）
@@ -79,6 +83,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - kind: technical
 - 提案: UPDATE は形の制約に触れない列（`judged_at` など）で投げる。誤りの文言が「追記のみ」であることまで見る
 - 処置: fixed 3.1 —— `ch39_ledger_is_append_only` は、形の制約に触れない `UPDATE … SET judged_at = judged_at - interval '1 day'`・`DELETE`・`TRUNCATE` を 1 文ずつ取引の中で撃って戻し、誤りの文言が「追記のみ」（トリガの `RAISE`）であることと、行が残ることを見る。使い捨てにせず試験の DB の取引の中でトリガ 2 つを外すと、同じ UPDATE は `UPDATE 2` で通り、トリガがあれば「サーバの異常の台帳（server_alert_ledger）は追記のみ」で拒まれることを確かめた（ROLLBACK で戻した。トリガは 2 つとも残っている）
+- 判定: ADDRESSED（re-review 1 @efbea9b0a8d78cc3ce306299b391a14fca122af0）
 
 ## R7. 外の中継の検査は名前の一覧との照合で、一覧に無いメールの部品を足しても通る
 - 成果物: `tools/check-no-push-relay.sh:13`（`pattern=`） / spec の Scenario「サーバの異常の通知は外の中継の部品を使わない」
@@ -86,6 +91,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - kind: technical
 - 提案: 限界を受け入れるなら、Scenario の担保が名前の一覧までであることを spec か design に書く。広げるなら、`mail` / `push` / `notify` を名前に持つ部品を一覧に足すか、依存を足した差分を出して人が見る形にする
 - 処置: fixed D17 —— `tools/check-no-push-relay.sh` の名前に、中継の部品が名前に持ちやすい語（`mail`・`push`・`apns`・`fcm`・`imap`・`ntfy`・`gotify`・`webhook`・`matrix-sdk`）の部分一致を足した（いまの依存には当たらない）。自己試験に、Cargo.lock の `mail-send` で落ちることと、中継でない crate で通ることを足した。それでも残る限界（どの語も持たない部品・標準の HTTP で直に呼ぶコード）を、スクリプトの冒頭と design D17 に Scenario の担保の範囲として書いた
+- 判定: ADDRESSED（re-review 1 @efbea9b0a8d78cc3ce306299b391a14fca122af0）
 
 ## R8. tasks.md 7.3 の本文に「`-- --list` で 90 本以上」が残っている（訂正後の入口は 77 本を見る）
 - 成果物: `openspec/changes/ch39-notify-server-anomalies/tasks.md:95` / `check-ch35-unchanged.sh`
@@ -95,6 +101,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - 処置: fixed D18 仮 —— tasks.md 7.3 の括弧書きを「`-- --list` で 77 本以上。入口の中の下限」に揃えた（検証コマンドと受け入れ条件は変えていない）
 
 ---
+- 判定: ADDRESSED（re-review 1 @efbea9b0a8d78cc3ce306299b391a14fca122af0）
 
 ## 手ごとの記録
 
@@ -137,6 +144,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - 処置: fixed 7.1 —— `sender::reload_queries`（途切れとサーバの異常の問い合わせをまとめて新しい送り先と合言葉へ向ける）を足し、`main.rs` の読み直しの分岐はそれを呼ぶ。`HttpOutageQuery::reload`・`HttpServerAlertQuery::reload` は `pub(crate)` にして、crate の外（`main`）からは片方だけを読み直せない形にした。試験 `ch39_pc_poll_server_alert_query_follows_reloaded_destination`（読み直しの後、サーバの異常の問い合わせの送り先と合言葉が新しい値になる）。`reload_queries` から `server_alert.reload` を外すと落ちる（戻した）。Windows 向けの clippy（`--target x86_64-pc-windows-gnu -D warnings`）で `main.rs` も通る
 
 範囲外: `/outages` と同じく、`device_id` の長さと `user_id` の値は上限も照合もないまま台帳へ入る（`outage_store.rs:245` の既存の形を写したもの。CH39 が新しく開いた経路ではない）。
+- 判定: ADDRESSED（re-review 1 @efbea9b0a8d78cc3ce306299b391a14fca122af0）
 
 ## /code-review（60b1818..2c97953）
 
@@ -148,6 +156,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 7.1 —— R9 と同じ直し（`main.rs` の読み直しの分岐が `c02::sender::reload_queries(&outage_query, &server_alert_query, …)` を呼ぶ）。試験 `ch39_pc_poll_server_alert_query_follows_reloaded_destination`
+- 判定: ADDRESSED（re-review 1 @efbea9b0a8d78cc3ce306299b391a14fca122af0）
 
 ## R11. If `status.json` is missing, `judge` returns `Ready(None)` (no alert) as soon as the boot wait ends. It does not look at manifests or at how long it has been. So when the server can never write its status record, every backup can fail and no alert ever fires. Fix: when `Ok(None)` and the boot wait is over, decide from the manifest times or from boot time plus `BACKUP_ALERT_AFTER` instead of returning quiet without conditions.
 - 成果物: crates/server/src/backup/alert.rs:106
@@ -155,6 +164,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D16 —— R2 と同じ直し。状態の記録を書けない（`Ok(None)` が続く）ときも、置き場の組の時刻か、組が無ければ予定の仕事を起こした時刻から 50 時間で `backup_stale` を返す。本人の Q-S1 の答えに沿って D16 は確定済み。試験 `ch39_judge_missing_record_without_sets_counts_from_boot`・`ch39_judge_missing_record_uses_manifest_time`
+- 判定: ADDRESSED（re-review 1 @efbea9b0a8d78cc3ce306299b391a14fca122af0）
 
 ## R12. When the outage query has just failed because the server is unreachable, the watcher still makes a second blocking request for server alerts, adding up to a 10-second timeout to every watcher run. The result is always Unreachable, so the request does nothing. Fix: skip `server_alert_query.fetch` when `result == OutageResult::Unreachable`.
 - 成果物: crates/collector-windows/src/watch.rs:236
@@ -162,6 +172,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: rejected: 「結果はいつも Unreachable で、2 本目の要求は何もしない」が成り立たない。途切れの問い合わせの `Unreachable` は届かないときだけでなく、200 番台以外の答えと JSON として読めない答えでも返る（`crates/collector-windows/src/outage_notice.rs:276-282` の `parse_reply`、`:300` の知らない `status`）。`/outages` だけが 500 などを返して `/server-alerts` は 200 を返す場合、提案どおり飛ばすとバックアップの異常を見張りが知らせなくなる。この振る舞いは意図して試験で固定してある（`watch.rs` の `ch39_watch_run_reads_server_alerts_even_when_outage_query_is_unreachable`。「途切れの問い合わせが届かなくても、サーバの異常の一覧は読む」）。費用は、毎時の見張り（利用者の操作を待たせない予定のタスク）でサーバが落ちているときに最大 10 秒待つことだけで、通知と覚えには響かない
+- 判定: ADDRESSED（re-review 1 @efbea9b0a8d78cc3ce306299b391a14fca122af0）
 
 ## R13. On Android, one alert with a timestamp that can't be parsed throws inside `parse` and drops the whole poll, including the other valid alerts. The web parser (`serverAlerts.ts`) skips only the bad entry, and Windows uses serde. `OffsetDateTime.parse` is called outside the `runCatching` that wraps the JSON decode. Fix: parse each alert inside `runCatching` and use `mapNotNull` to skip bad ones.
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/ServerAlertPoller.kt:49
@@ -169,6 +180,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 9.1 —— `ServerAlertPoller.parse` は 1 件ずつ `runCatching` で組み、時刻を読めない 1 件だけを `mapNotNull` で飛ばす（画面の `serverAlerts.ts` と同じ）。試験「時刻を読めない1件だけを飛ばす」（正しい `backup_stale` と `since` が読めない 1 件を返すと、通知が出て覚えに 102 だけが入る）。1 件ずつの `runCatching` を外すとこの 1 本が落ちる（戻した）
+- 判定: ADDRESSED（re-review 1 @efbea9b0a8d78cc3ce306299b391a14fca122af0）
 
 ## R14. The time in the notice text differs by platform. Windows always adds +9h and prints `12/09 02:00`. Android uses the phone's time zone and prints `12/9 02:00`, while the web uses Asia/Tokyo. The same alert therefore shows different text on PC and phone, and a different hour when the phone's zone is not JST. Fix: pick one rule (Asia/Tokyo with zero-padded `MM/dd`, as on Windows and the web) and apply it in `ServerAlertNotifier.FORMAT` on Android too.
 - 成果物: crates/collector-windows/src/server_alert_notice.rs:476
@@ -176,6 +188,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D7 仮 —— R5 と同じ直し。PC の `server_alert_notice.rs:476` の +9 時間の固定と `%m/%d` をやめ、`chrono::Local`（端末の時刻帯）の `%-m/%-d %H:%M` にした。提案の「携帯も Asia/Tokyo のゼロ詰めに揃える」は採らない: spec（data-durability「…OS の通知で知らせる」）は収集アプリの通知を「端末の時刻帯の `M/D HH:mm`」と決めていて、携帯の `M/d`・`ZoneId.systemDefault()` はそのとおり。画面だけが `Asia/Tokyo`（spec の画面の帯の Requirement）。同じ時刻帯の PC と携帯は同じ文字列を出す（PC の試験と携帯の試験が +09:00 で `12/9 02:00` を見る）。design D7（仮）に反転条件（本人が日本時間で揃えたいと言ったら携帯と PC を `Asia/Tokyo` に固定）を書いた
+- 判定: ADDRESSED（re-review 1 @efbea9b0a8d78cc3ce306299b391a14fca122af0）
 
 ## R15. `ServerAlertNotice.LAST_READ_LEVEL` is declared but never used. The storage level is actually read through `StorageNotice.lastReadLevel()`, which has its own key of the same name, so a reader may think this class's prefs hold it. Fix: remove the constant.
 - 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/ServerAlertNotice.kt:67
@@ -183,3 +196,16 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 9.1 —— 使われていない `ServerAlertNotice.LAST_READ_LEVEL` を消した（空きのレベルは `StorageNotice.lastReadLevel()` だけが読む）
+- 判定: ADDRESSED（re-review 1 @efbea9b0a8d78cc3ce306299b391a14fca122af0）
+
+## settle_review（re-review 1 @efbea9b）: 処置の直しが新しく壊したもの
+
+## R16. 自己試験が `a2` を「中継でない crate」として扱い、rc=0 で通ることを固定している（:78-79）。私の知る限り、crates.io の `a2` は APNs の送信クライアントで中継の部品そのもの。一覧に足すと自己試験が落ちる。対照には無関係な crate 名を使い、`a2` は一覧に足すか限界として書くのがよい。
+- 成果物: tools/check-no-push-relay.sh
+- 根拠: tools/check-no-push-relay.sh:68（re-review 1 の New Breakage。Minor）
+- kind: technical
+
+## R17. コメントが「design D16（仮）」のまま。D16 は本人の答えで確定し、design の見出しからは（仮）が外れている。
+- 成果物: crates/server/src/backup/alert.rs
+- 根拠: crates/server/src/backup/alert.rs:105（re-review 1 の New Breakage。Minor）
+- kind: technical
