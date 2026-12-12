@@ -49,3 +49,17 @@
 - `scripts/verify-run 7.1`: PASS（4 tests）。
 - `scripts/verify-run 7.2`: PASS（`ch39_watch_` 3 tests、`ch35_watch_run_` 19 tests）。
 - `scripts/quiet-run collector-windows-full-fix -- cargo test -p ashiato-collector-windows --lib`: 621 passed, 0 failed, 1 ignored。
+
+## Fix report（review 1 F3）
+
+- 確認待ちの状態で `destination_enabled == false` になっていることを明示し、`poll_server_alerts` の問い合わせ口を直接進めても問い合わせが 0 件であることを追加検証した。これにより、`poll_server_alerts` 内の送り先ガードを外すと試験が失敗する。
+
+### TDD Evidence
+
+- RED（ガードの変異検証）: `scripts/quiet-run task7-f3-red -- cargo test -p ashiato-collector-windows --lib ch39_pc_poll_does_not_query_while_destination_confirmation_is_pending`。`poll_server_alerts` の `destination_enabled` ガードを一時的に外すと、問い合わせが `left: 1` になり、期待値 0 で失敗した（rc=101）。確認後、ガードを復元した。
+- GREEN: `scripts/quiet-run task7-f3-green -- cargo test -p ashiato-collector-windows --lib ch39_pc_poll_does_not_query_while_destination_confirmation_is_pending`。1 passed, 0 failed。
+
+### Fix verification
+
+- `scripts/verify-run 7.1`: PASS（`ch39_pc_poll_` 4本）。
+- `scripts/quiet-run task7-full-after-f3 -- cargo test -p ashiato-collector-windows --lib`: 621 passed, 0 failed, 1 ignored。

@@ -4328,7 +4328,9 @@ mod tests {
         rt.tick_at(&mut src, t(1), t(1));
         assert!(rt.pending().0 > 0, "確認待ちにする未送信の記録が無い");
         rt.reload_config(&cfg).unwrap();
+        assert!(!rt.destination_enabled, "未送信を残した確認待ちで門が開いている");
         query.0.lock().unwrap().clear();
+        rt.poll_server_alerts();
         run(&mut rt, &mut src, 2, 3_600, 10);
         assert_eq!(query.0.lock().unwrap().len(), 0);
     }
