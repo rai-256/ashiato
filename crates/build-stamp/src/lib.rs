@@ -1,10 +1,92 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 //! 組み立ての印 `<版番号>+<commit>[.dirty][.debug]`（ST49 / design D5・D6）。S-01 と C-02 の `build.rs` が共有する。
 //!
-//! 依存は `std` だけ。git は `std::process::Command` で呼ぶ。
+//! git は `std::process::Command` で呼ぶ。
+use base64::Engine as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// Ed25519 の SPKI 公開鍵を PEM から読み取る。
+pub fn read_ed25519_public_key(path: &Path) -> Result<Vec<u8>, String> {
+    let text =
+        std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let mut lines = text.lines();
+    if lines.next() != Some("-----BEGIN PUBLIC KEY-----") {
+        return Err(format!("{}: PEM の開始行が違う", path.display()));
+    }
+    let mut body = String::new();
+    for line in &mut lines {
+        if line == "-----END PUBLIC KEY-----" {
+            if lines.next().is_some() {
+                return Err(format!("{}: PEM の末尾に余分な行がある", path.display()));
+            }
+            let der = base64::engine::general_purpose::STANDARD
+                .decode(body.as_bytes())
+                .map_err(|error| format!("{}: PEM の base64 が不正: {error}", path.display()))?;
+            const ED25519_SPKI_PREFIX: &[u8] = &[
+                0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+            ];
+            if der.len() != ED25519_SPKI_PREFIX.len() + 32 || !der.starts_with(ED25519_SPKI_PREFIX)
+            {
+                return Err(format!(
+                    "{}: Ed25519 の SPKI 公開鍵ではない",
+                    path.display()
+                ));
+            }
+            return Ok(der[ED25519_SPKI_PREFIX.len()..].to_vec());
+        }
+        if line.is_empty() || !line.bytes().all(|byte| byte.is_ascii_graphic()) {
+            return Err(format!("{}: PEM の本文が不正", path.display()));
+        }
+        body.push_str(line);
+    }
+    Err(format!("{}: PEM の終了行が無い", path.display()))
+}
+
+/// 公開鍵置き場を読み、壊れた `.pub` は組み立てを止める。
+pub fn label_public_keys(key_dir: &Path) -> Result<Vec<Vec<u8>>, String> {
+    let mut keys = Vec::new();
+    let entries = match std::fs::read_dir(key_dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(keys),
+        Err(error) => return Err(format!("{}: {error}", key_dir.display())),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("{}: {error}", key_dir.display()))?;
+        let path = entry.path();
+        if path.extension().is_some_and(|extension| extension == "pub") {
+            keys.push(read_ed25519_public_key(&path)?);
+        }
+    }
+    keys.sort();
+    Ok(keys)
+}
+
+/// build.rs が焼き込んだ公開鍵の hex 一覧を復元する。
+pub fn decode_label_public_keys(encoded: Option<&str>) -> Vec<Vec<u8>> {
+    encoded
+        .unwrap_or_default()
+        .split(',')
+        .filter(|key| !key.is_empty())
+        .filter_map(|key| {
+            if key.len() != 64 || !key.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return None;
+            }
+            (0..32)
+                .map(|index| u8::from_str_radix(&key[index * 2..index * 2 + 2], 16).ok())
+                .collect()
+        })
+        .collect()
+}
+
+/// 試験組み立ての環境変数に渡された base64 の公開鍵を復元する。
+pub fn decode_label_test_public_key(encoded: &str) -> Option<Vec<u8>> {
+    let key = base64::engine::general_purpose::STANDARD
+        .decode(encoded.trim())
+        .ok()?;
+    (key.len() == 32).then_some(key)
+}
 
 /// 組み立ての commit を渡す環境変数（空でなければ `git` より先に使う）。
 pub const COMMIT_ENV: &str = "ASHIATO_BUILD_COMMIT";

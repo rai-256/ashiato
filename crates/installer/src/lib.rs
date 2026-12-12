@@ -22,14 +22,21 @@ mod tests {
     #[test]
     fn st64_keys_empty_build_rejects_every_signature() {
         // Scenario: 公開鍵の無い commit の配る組み立ても組める
+        let vectors: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../docs/contracts/label-sig-vectors.json"
+        ))
+        .unwrap();
+        let case = &vectors["cases"][0];
         assert!(label_keys::trusted_public_keys().is_empty());
-        assert!(label_keys::verify_label_signature(
-            b"not-a-signature",
-            "0.0.1",
-            "ashiato-setup.exe",
-            ""
-        )
-        .is_err());
+        assert_eq!(
+            label_keys::verify_label_signature(
+                case["signature_file"].as_str().unwrap().as_bytes(),
+                case["number"].as_str().unwrap(),
+                case["executable"].as_str().unwrap(),
+                case["sha256"].as_str().unwrap(),
+            ),
+            Err(ashiato_update_check::LabelVerificationError::UntrustedKey)
+        );
     }
 
     #[test]

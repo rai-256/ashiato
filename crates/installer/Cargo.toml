@@ -23,7 +23,6 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globali
 
 [build-dependencies]
 ashiato-build-stamp = { path = "../build-stamp" }
-base64.workspace = true
 
 [dev-dependencies]
 tempfile = "3"

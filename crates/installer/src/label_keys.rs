@@ -1,12 +1,15 @@
 /// 組み立てに焼き込んだラベル署名の公開鍵を返す。
 pub fn trusted_public_keys() -> Vec<Vec<u8>> {
-    option_env!("ASHIATO_LABEL_PUBLIC_KEYS")
-        .unwrap_or_default()
-        .split(',')
-        .filter(|key| !key.is_empty())
-        .filter_map(|key| hex::decode(key).ok())
-        .filter(|key| key.len() == 32)
-        .collect()
+    let mut keys =
+        ashiato_build_stamp::decode_label_public_keys(option_env!("ASHIATO_LABEL_PUBLIC_KEYS"));
+    #[cfg(ashiato_test_build)]
+    if let Ok(value) = std::env::var("ASHIATO_SETUP_TEST_LABEL_PUBKEY") {
+        if let Some(key) = ashiato_build_stamp::decode_label_test_public_key(&value) {
+            keys.push(key);
+        }
+    }
+    keys.sort();
+    keys
 }
 
 /// この実行ファイル向けのラベル署名を、組み込み鍵だけで検証する。
@@ -25,21 +28,4 @@ pub fn verify_label_signature(
         executable_name,
         executable_sha256,
     )
-}
-
-mod hex {
-    pub fn decode(input: &str) -> Result<Vec<u8>, ()> {
-        if input.len() % 2 != 0 {
-            return Err(());
-        }
-        input
-            .as_bytes()
-            .chunks_exact(2)
-            .map(|pair| {
-                let high = (pair[0] as char).to_digit(16).ok_or(())?;
-                let low = (pair[1] as char).to_digit(16).ok_or(())?;
-                Ok(((high << 4) | low) as u8)
-            })
-            .collect()
-    }
 }
