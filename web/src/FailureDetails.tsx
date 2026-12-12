@@ -14,3 +14,17 @@ export function FailureDetails({ message, why }: { message: string; why: string 
     </div>
   );
 }
+
+/**
+ * 断られた知らない種別の名前を、文の外の「詳しく」に置く（CH31 R32。browsing-views「画面に作り手の言葉を出さない」(3)）。
+ * `why` が `null` のとき（種別ごとの文がある・届かなかった）は何も出さない。
+ */
+export function WhyDetails({ why }: { why: string | null }): React.ReactElement | null {
+  if (why === null) return null;
+  return (
+    <details data-testid="why-details">
+      <summary>{m.details}</summary>
+      <code>{why}</code>
+    </details>
+  );
+}

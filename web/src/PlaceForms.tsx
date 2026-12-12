@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 import { useCallback, useEffect, useRef, useState } from "react";
-import { UNREACHABLE_MESSAGE, emptyInput, validFromOf, type ClaimInput, type Precision, type SendOutcome } from "./attributes";
+import { UNREACHABLE_MESSAGE, emptyInput, validFromOf, type ClaimInput, type Precision, type Problem, type SendOutcome } from "./attributes";
 import { control, primary } from "./controls";
 import { msg } from "./messages";
-import { FailureDetails } from "./FailureDetails";
+import { FailureDetails, WhyDetails } from "./FailureDetails";
 import { Band } from "./PlaceBand";
 import {
   CANDIDATE_TOP,
@@ -104,11 +104,11 @@ function RestButton({ rest, onClick, scheme }: { rest: number; onClick: () => vo
 /** 送る操作の共通: 送っている間は押せない・受理で閉じて読み直す・断りと届かなかったを分ける（D13）。 */
 function useSender(onDone: () => Promise<void>): {
   sending: boolean;
-  problem: string | null;
+  problem: Problem | null;
   send: (run: () => Promise<SendOutcome>) => Promise<void>;
 } {
   const [sending, setSending] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Problem | null>(null);
   const send = async (run: () => Promise<SendOutcome>): Promise<void> => {
     setSending(true);
     setProblem(null);
@@ -121,7 +121,7 @@ function useSender(onDone: () => Promise<void>): {
       // **入力は消さない** —— 断られた入力を捨てると、本人は打ち直しになる
       setProblem(outcomeMessage(outcome));
     } catch {
-      setProblem(UNREACHABLE_MESSAGE);
+      setProblem({ text: UNREACHABLE_MESSAGE, why: null });
     } finally {
       setSending(false);
     }
@@ -129,11 +129,14 @@ function useSender(onDone: () => Promise<void>): {
   return { sending, problem, send };
 }
 
-function Problem({ text }: { text: string | null }): React.ReactElement | null {
-  return text === null ? null : (
-    <p role="alert" data-testid="place-problem" style={{ fontSize: TYPE.caption, margin: "0 0 8px" }}>
-      {text}
-    </p>
+function ProblemText({ problem }: { problem: Problem | null }): React.ReactElement | null {
+  return problem === null ? null : (
+    <>
+      <p role="alert" data-testid="place-problem" style={{ fontSize: TYPE.caption, margin: "0 0 8px" }}>
+        {problem.text}
+      </p>
+      <WhyDetails why={problem.why} />
+    </>
   );
 }
 
@@ -286,7 +289,7 @@ function AddForm({
         {t.noteField}
         <input aria-label={t.noteLabel} value={note} {...focus} style={field} onChange={(e) => setNote(e.target.value)} />
       </label>
-      <Problem text={problem} />
+      <ProblemText problem={problem} />
       <div style={{ display: "flex", gap: 8 }}>
         {/* **送っている間は押せなくする**（押せると同じ場所が 2 つになる）。**名前が空白だけのうちも送らない**
             （名前だけ断られて、位置と補足の記録が名前の無い器に残る。D13（仮）） */}
@@ -316,7 +319,7 @@ function ChangeFrame({
   scheme: Scheme;
   disabled: boolean;
   sending: boolean;
-  problem: string | null;
+  problem: Problem | null;
   onSend: () => void;
   onCancel: () => void;
   children: React.ReactNode;
@@ -325,7 +328,7 @@ function ChangeFrame({
   return (
     <div data-testid="place-change-form" style={{ background: tone(c.surface2), borderRadius: RADIUS.control, padding: SECTION_PAD_PX, marginTop: 4 }}>
       {children}
-      <Problem text={problem} />
+      <ProblemText problem={problem} />
       <div style={{ display: "flex", gap: 8 }}>
         <button type="button" disabled={disabled || sending} {...focus} style={primary(scheme)} onClick={onSend}>
           {t.change}

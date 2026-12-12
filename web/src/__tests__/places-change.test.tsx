@@ -152,7 +152,7 @@ describe("places-change: 名前を変える", () => {
     expect(ingests()).toHaveLength(0);
   });
 
-  it("D13 の表: 種別ごとに文が違い、知らない種別は種別の名前つき", async () => {
+  it("D13 の表: 種別ごとに文が違い、知らない種別の名前は「詳しく」の中だけ", async () => {
     const expected: Record<string, string> = {
       invalid_radius: "広さが範囲の外です",
       invalid_valid_from: "「いつから」の日付が読めません",
@@ -160,7 +160,7 @@ describe("places-change: 名前を変える", () => {
       invalid_coord_supersedes: "直す座標が見つかりません。画面を読み直してください",
       invalid_coord_change: "この場所の座標の変え方が合いません。画面を読み直してください",
       invalid_coordinate: "座標が読めません",
-      something_new: "受け付けられませんでした（something_new）",
+      something_new: "受け付けられませんでした",
     };
     const form = await open("名前を変える");
     // いまと同じ名前のうちは押せない（M3）ので、違う名前を入れる
@@ -169,6 +169,9 @@ describe("places-change: 名前を変える", () => {
       ingestReplies = [refused(kind)];
       fireEvent.click(send(form));
       await waitFor(() => expect(screen.getByTestId("place-problem").textContent).toBe(text));
+      // 知らない種別だけ、名前を文の外の「詳しく」に置く（CH31 R32）
+      if (kind === "something_new") expect(within(form).getByTestId("why-details").textContent).toContain("something_new");
+      else expect(within(form).queryByTestId("why-details")).toBeNull();
     }
   });
 });

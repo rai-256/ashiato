@@ -631,7 +631,8 @@ const ja = {
       duplicate_name: "その名前は、いまある種類と重なっています",
       unknown_kind: "この種類が見つかりません。画面を読み直してください",
     },
-    rejectedOther: (kind: string): string => `受け付けられませんでした（${kind}）`,
+    /** 知らない種別で断られたときの文。種別の名前は文に入れず、添えた「詳しく」を開いたときだけ出す（CH31 R32） */
+    rejectedOther: "受け付けられませんでした",
     unreachable: "サーバに届きませんでした。入力はそのまま残っています",
     /** 場所（ST21。PlacesView.tsx / PlaceForms.tsx / PlaceBand.tsx / places.ts） */
     places: {
@@ -686,7 +687,8 @@ const ja = {
         invalid_coordinate: "座標が読めません",
         place_id_taken: "場所を作れませんでした。もう一度「登録する」を押してください",
       },
-      rejectedOther: (kind: string): string => `受け付けられませんでした（${kind}）`,
+      /** 知らない種別で断られたときの文。種別の名前は文に入れず、添えた「詳しく」を開いたときだけ出す（CH31 R32） */
+    rejectedOther: "受け付けられませんでした",
     },
   },
 
@@ -709,6 +711,8 @@ const ja = {
     backToDay: (month: number, day: number): string => `← ${month} 月 ${day} 日の一覧へ戻る`,
     leaveTitle: "送っていない入力があります。移ると、この画面から消えます。捨てて移りますか",
     leaveDetail: (parts: string[]): string => `送れていないもの: ${parts.join("、")}。`,
+    /** 離れる前の確かめに並べる「送れていないもの」（CH31 R29） */
+    leavePart: { note: "ひとこと", value: "快–不快と元気さの値", pending: "送り直しを待つ記録" },
     leaveDiscard: "捨てて移る",
     leaveStay: "このまま残る",
     prevMark: "‹",
@@ -739,7 +743,8 @@ const ja = {
       invalid_note_control: "ひとことに使えない文字（制御文字）が入っています。その文字を消してください",
       invalid_feeling_target: "この日（滞在）には書けませんでした。画面を読み直してください",
     },
-    rejectedOther: (kind: string): string => `受け付けられませんでした（${kind}）`,
+    /** 知らない種別で断られたときの文。種別の名前は文に入れず、添えた「詳しく」を開いたときだけ出す（CH31 R32） */
+    rejectedOther: "受け付けられませんでした",
     otherSide: (phase: string, value: string): string => `${phase}に書いた: ${value}`,
     phaseWord: { before: "前", after: "後" } as Record<string, string>,
     history: (n: number): string => `書き直した履歴 ${n} 件`,

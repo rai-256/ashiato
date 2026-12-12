@@ -97,3 +97,24 @@
 - `cd web && npx tsc --noEmit` — rc=0。
 - `scripts/quiet-run ch31-settle-e2e-r25 -- bash -c 'cd web && npm run test:e2e -- ch31-nav.spec.ts'` — rc=0、16 passed（ログ `.superpowers/sdd/logs/20261213-025027-ch31-settle-e2e-r25.log`）。
 - `scripts/quiet-run ch31-settle-e2e-r25-load -- bash -c 'cd web && npm run test:e2e -- ch31-nav.spec.ts --grep "本文末尾|下端に固定" --repeat-each 3 --workers 3'` — rc=0、6 passed（並走の負荷下。ログ `.superpowers/sdd/logs/20261213-025302-ch31-settle-e2e-r25-load.log`）。
+
+## 2026-12-13 — final review の指摘（R29〜R36）
+
+- R29: `FeelView.tsx` の確かめの一覧の文言 3 つを `messages.ts` の `feel.leavePart` へ移した。`ch31-day-criteria.spec.ts` の `Array<T>` を `T[]` にした。
+- R30: `OutageBand.tsx` のリンクに base の style（`color: inherit`・下線・`minHeight: MIN_TARGET_PX` ほか）と `MIN_TARGET_PX` の import を戻した（`requestLeave` の onClick は残す）。
+- R31: `ch31-plain-words.spec.ts` の材料に対象の日 0 のソース（達成の先頭）と `named_source: "c01-photo"` の引き継いだソース（稼働状況の 2 番目）を足し、`#/coverage` で「写真 を引き継ぎ」と「—」が出たことを確かめてから検査する。全画面の検査は `waitLoaded()` で読み込み完了の印を待つ。
+- R32: マスタ・場所・気分の `rejectedOther` を種別の名前を含まない「受け付けられませんでした」にし、知らない種別の名前は `WhyDetails`（「詳しく」）の中だけに出す。`attributes.ts` に `Problem`・`rejectionProblem`・`kindRejectionProblem`、`places.ts` の `outcomeMessage` は `Problem` を返す。MasterView（主張・種類の名前）・PlaceForms・FeelView の描画を合わせた。
+- R33: `noteDirty` の比べる相手を `lastNote` にした（`day`/`phase`/`latest`/`lastNote` を前へ移した）。
+- R34: 保留した値の印を `heldValue` の state でも持ち、`valueDirty` に含めた。
+- R35: `currentDestination` を `dayFromHash` で判定するようにした。
+- R36: PC の並びの測定で途切れの帯を必ず出し、帯が 1 件以上あることを確かめてから比べる。
+
+検証:
+
+- `cd web && npx tsc --noEmit` — rc=0。
+- `cd web && npm run lint`（`eslint src e2e --max-warnings 0`）— rc=0（修正前は 5 errors）。
+- `cd web && npx vitest run` — 589 tests passed。
+- `scripts/quiet-run ch31-settle-e2e-r29-36 -- … npm run test:e2e -- ch31-plain-words.spec.ts ch31-nav.spec.ts ch31-feel-leave.spec.ts ch31-day-criteria.spec.ts ch35-outage-band.spec.ts` — rc=0、53 passed（ログ `.superpowers/sdd/logs/20261213-031032-ch31-settle-e2e-r29-36.log`）。
+- 壊した版の確認: `FeelView.tsx` を HEAD の版（`m.rejectedOther(kind)` だけ新しい messages に合わせた）に戻して `ch31-feel-leave.spec.ts --grep "保留したまま離れる|元に戻したら"` — rc=1、2 failed（R34・R33 の e2e がどちらも落ちる。ログ `.superpowers/sdd/logs/*ch31-settle-e2e-r33-34-break2.log`）。その後、修正版に戻して `cmp` で一致を確かめた。
+- `scripts/quiet-run ch31-settle-e2e-r29-36-final -- … npm run test:e2e -- ch31-feel-leave.spec.ts ch31-plain-words.spec.ts master.spec.ts places.spec.ts feel.spec.ts` — rc=0、79 passed（修正版で build し直したログ。`.superpowers/sdd/logs/20261213-*-ch31-settle-e2e-r29-36-final.log`）。
+- `python3 scripts/review_triage.py . ch31-shared-nav-plain-words --no-verdict` — rc=0（`triage: OK`）。

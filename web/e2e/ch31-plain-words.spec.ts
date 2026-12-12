@@ -26,12 +26,17 @@ async function routeCoverageMaterials(page: Page): Promise<void> {
     const body = (await response.json()) as Record<string, unknown>;
     body.confirmed = false;
     body.days_until_confirmed = 12;
+    // 対象の日 0 のソース（tasks 6.2。review/code.md R31）
+    const sources = body.sources as Record<string, unknown>[];
+    if (sources.length > 0) sources[0] = { ...sources[0], denominator: 0, threshold: 0, achieved_days: 0 };
     await route.fulfill({ response, json: body });
   });
   await page.route("**/api/coverage?*", async (route) => {
     const response = await route.fetch();
     const body = (await response.json()) as Record<string, unknown>[];
     if (body.length > 0) body[0] = { ...body[0], days: [] };
+    // `c01-photo` を引き継いだソース（tasks 6.2。review/code.md R31）
+    if (body.length > 1) body[1] = { ...body[1], named_source: "c01-photo" };
     await route.fulfill({ response, json: body });
   });
   await page.route("**/api/archives/status", async (route) => {
@@ -74,6 +79,28 @@ async function open(page: Page, hash: string): Promise<void> {
   await expect(page.locator("main").first()).toBeVisible();
 }
 
+/** 各画面が読み出しを終えるまで待つ（読み込み中の文字を検査しない。review/code.md R31。ch31-nav.spec.ts の open() と同じ印） */
+async function waitLoaded(page: Page, hash: string): Promise<void> {
+  if (hash.startsWith("#/day/")) {
+    await expect(page.getByTestId("day-loading")).toHaveCount(0);
+    await expect(page.locator("[data-testid='day-view'], [data-testid='day-invalid']")).toHaveCount(1);
+  }
+  if (hash.startsWith("#/coverage")) {
+    await expect(page.getByTestId("achievement-loading")).toHaveCount(0);
+    await expect(page.getByTestId("coverage-loading")).toHaveCount(0);
+  }
+  if (hash === "#/master") await expect(page.getByTestId("master-loading")).toHaveCount(0);
+  if (hash === "#/master/places") await expect(page.getByTestId("places-loading")).toHaveCount(0);
+  if (hash.startsWith("#/settings")) {
+    await expect(page.getByTestId("export-start")).toBeEnabled();
+    await expect(page.getByTestId("satellites-section")).toHaveAttribute("data-list", "ok");
+  }
+  if (hash.startsWith("#/feel")) {
+    await expect(page.getByTestId("feel-loading")).toHaveCount(0);
+    await expect(page.locator("[data-testid='feel-view'][data-ready='true'], [data-testid='feel-invalid']")).toHaveCount(1);
+  }
+}
+
 // Scenario: どの画面の見える文字にも作り手の言葉が出ない
 test("全画面の見える文字を検査する", async ({ page }) => {
   await routeCoverageMaterials(page);
@@ -85,6 +112,12 @@ test("全画面の見える文字を検査する", async ({ page }) => {
   await loginPage.close();
   for (const hash of SCREENS) {
     await open(page, hash);
+    await waitLoaded(page, hash);
+    if (hash === "#/coverage") {
+      // 材料が画面に届いていることを確かめてから検査する（材料が無いまま通らないように。review/code.md R31）
+      await expect(page.getByText("写真 を引き継ぎ")).toBeVisible();
+      await expect(page.locator("[data-testid^='threshold-']").filter({ hasText: "—" }).first()).toBeVisible();
+    }
     await assertPlain(page, hash);
   }
   await page.unrouteAll({ behavior: "ignoreErrors" });

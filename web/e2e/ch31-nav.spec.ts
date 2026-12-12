@@ -63,6 +63,8 @@ test("ログイン済みの全画面で4つの行き先が同じ順に出る", a
 
 // Scenario: PC の幅では、並びは帯の下・見出しの上の同じ位置にある
 test("PCの並びは帯の下で画面ごとに同じ横位置にある", async ({ page }) => {
+  // 帯が 1 つも無いと「帯の下」を比べられない。途切れの帯を必ず出す（review/code.md R36）
+  await page.route("**/api/outages", (route) => route.fulfill({ json: { status: "ready", outages: [{ display_name: "歩数", last_alive_at: "2026-10-08T00:00:00Z" }] } }));
   await page.setViewportSize({ width: 1280, height: 800 });
   const lefts: number[] = [];
   for (const hash of SCREENS) {
@@ -70,7 +72,9 @@ test("PCの並びは帯の下で画面ごとに同じ横位置にある", async 
     const box = await nav(page).boundingBox();
     expect(box).not.toBeNull();
     lefts.push(box?.x ?? -1);
-    const bandBottom = Math.max(...(await page.locator("[data-testid='update-band'], [data-testid='outage-band'], [data-testid='approval-band']").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().bottom))));
+    const bandBottoms = await page.locator("[data-testid='update-band'], [data-testid='outage-band'], [data-testid='approval-band']").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().bottom));
+    expect(bandBottoms.length, `${hash} に帯が無い`).toBeGreaterThan(0);
+    const bandBottom = Math.max(...bandBottoms);
     const headingTop = await page.locator("main h1, main > :first-child").first().boundingBox();
     expect(box?.y ?? 0).toBeGreaterThanOrEqual(bandBottom);
     expect(box?.y ?? 0).toBeLessThan(headingTop?.y ?? Number.POSITIVE_INFINITY);

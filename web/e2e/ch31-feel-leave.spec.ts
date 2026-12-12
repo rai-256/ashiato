@@ -195,6 +195,42 @@ test("上限超過で保留した値をひとことと送る間は確認に両�
   release();
 });
 
+test("上限超過で値を保留したまま離れると、確認に値も出す", async ({ page }) => {
+  // review/code.md R34: 保留した値はまだ送っていない。ひとことだけを並べると、値が黙って消える
+  await open(page, `#/feel/${new Date(Date.UTC(2100, 0, 1) + Math.floor(Math.random() * 3000) * 86_400_000).toISOString().slice(0, 10)}`);
+  await page.getByTestId("feel-note").fill("あ".repeat(2001));
+  await page.getByTestId("valence-1").click();
+  await expect(page.getByTestId("feel-notice-bad")).toBeVisible();
+  await page.getByRole("link", { name: "マスタ管理" }).click();
+  await expect(page.getByTestId("feel-leave-dialog")).toContainText("ひとこと、快–不快と元気さの値");
+});
+
+test("保存済みのひとことを直して元に戻したら、確かめずに移る", async ({ page }) => {
+  // review/code.md R33: 比べる相手は開いたときに出したひとこと。戻した欄は送らないので、送っていない入力ではない
+  const day = new Date(Date.UTC(2100, 0, 1) + Math.floor(Math.random() * 3000) * 86_400_000).toISOString().slice(0, 10);
+  await open(page, `#/feel/${day}`);
+  const valueSent = page.waitForResponse((res) => res.url().endsWith("/api/ingest"));
+  await page.getByTestId("valence-1").click();
+  expect((await valueSent).ok()).toBe(true);
+  await page.getByTestId("feel-note").fill("保存済み");
+  const noteSent = page.waitForResponse((res) => res.url().endsWith("/api/ingest"));
+  await page.getByTestId("feel-note").blur();
+  expect((await noteSent).ok()).toBe(true);
+  await page.reload();
+  await expect(page.getByTestId("feel-note")).toHaveValue("保存済み");
+  await page.getByTestId("feel-note").fill("一度変えた");
+  await page.getByTestId("feel-note").fill("保存済み");
+  const prevented = await page.evaluate(() => {
+    const event = new Event("beforeunload", { cancelable: true }) as BeforeUnloadEvent;
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  expect(prevented).toBe(false);
+  await page.getByRole("link", { name: "マスタ管理" }).click();
+  await expect(page).toHaveURL(/#\/master$/);
+  await expect(page.getByTestId("feel-leave-dialog")).toHaveCount(0);
+});
+
 // Scenario: 送っていない入力が無ければ、すぐ移る
 test("入力が無ければすぐ一覧へ移る", async ({ page }) => {
   await open(page);

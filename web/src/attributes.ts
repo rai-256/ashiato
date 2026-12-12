@@ -253,8 +253,17 @@ export function rejectionMessage(kind: string): string {
     case "invalid_supersedes":
       return M.rejection[kind];
     default:
-      return M.rejectedOther(kind);
+      return M.rejectedOther;
   }
+}
+
+/** 失敗の文と、開いたときだけ見える内部の原因。原因が無い文は `why: null`（CH31 R32）。 */
+export type Problem = { text: string; why: string | null };
+
+/** 断られた文と、知らない種別のときだけ「詳しく」に置く種別の名前（CH31 R32）。 */
+export function rejectionProblem(kind: string): Problem {
+  const text = rejectionMessage(kind);
+  return { text, why: text === M.rejectedOther ? kind : null };
 }
 
 /**
@@ -287,8 +296,14 @@ export function kindRejectionMessage(kind: string): string {
     case "unknown_kind":
       return M.kindRejection[kind];
     default:
-      return M.rejectedOther(kind);
+      return M.rejectedOther;
   }
+}
+
+/** 種類の口が断った文と、知らない種別のときだけ「詳しく」に置く種別の名前（CH31 R32）。 */
+export function kindRejectionProblem(kind: string): Problem {
+  const text = kindRejectionMessage(kind);
+  return { text, why: text === M.rejectedOther ? kind : null };
 }
 
 /** サーバに届かなかったときの文。**断られたときの文と違うもの**（spec）。 */

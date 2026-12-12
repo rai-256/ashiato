@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 import { expect, test, type Page } from "@playwright/test";
 
-const day = (criteria: Array<Record<string, number>>, entries: Array<Record<string, unknown>>) => ({
+const day = (criteria: Record<string, number>[], entries: Record<string, unknown>[]) => ({
   date: "2026-07-11",
   criteria,
   entries,

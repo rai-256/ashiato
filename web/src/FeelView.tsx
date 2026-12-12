@@ -25,6 +25,7 @@ import {
 } from "./feelings";
 import { Calendar, historyLine, keepFocus, ReminderSetting, ScaleRow, StayRows, type CalendarLoad, type StaysLoad } from "./FeelParts";
 import { msg } from "./messages";
+import { WhyDetails } from "./FailureDetails";
 import { FOCUS_ATTR, useFocusRule, useScheme } from "./scheme";
 import { controlStyle, inputStyle, linkButtonStyle, linkStyle, pageStyle, sectionStyle, titleStyle } from "./surface";
 import { clock, dateLabel, isDayView, shiftDay, type DayEntry } from "./stays";
@@ -56,6 +57,8 @@ interface Pending {
 interface Notice {
   bad: boolean;
   text: string;
+  /** 知らない種別で断られたときの種別の名前。文には入れず「詳しく」を開いたときだけ出す（CH31 R32） */
+  why?: string;
 }
 
 const EMPTY_DAY: DayBucket = { latest: { before: null, after: null }, records: [] };
@@ -112,6 +115,8 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
   const valueInFlightRef = useRef(0);
   // 上限超過で保留した値は、欄を直して送るときにも値を含む。通常の保存済みの値とは分ける（R18）。
   const heldValueRef = useRef(false);
+  /** `heldValueRef` と同じ印を描画にも使う（離れる確かめの一覧に値を出す。review/code.md R34） */
+  const [heldValue, setHeldValue] = useState(false);
   const leaveCancelRef = useRef<HTMLButtonElement>(null);
   const leaveDiscardRef = useRef<HTMLButtonElement>(null);
   const dirtyRef = useRef(false);
@@ -127,15 +132,21 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
    * 返ってきた 1 件がまだ最後に押したものかで、印・送り直し・ひとことの控えを動かすかを決める（review/code.md R10・R17・R18・R21）
    */
   const lastSent = useRef<Record<string, Pending>>({});
-  const noteDirty = draft !== null && norm(draft) !== norm(sentNote.current ?? "");
+  const dayTarget = { kind: "day", date: target } as const;
+  const phase = phaseOf(dayTarget, now);
+  const day = (load.at === "ok" ? load.value.days.find((d) => d.date === target)?.day : undefined) ?? EMPTY_DAY;
+  const latest: Feeling | null = day.latest[phase];
+  /** 最後に送ったひとこと。まだ送っていなければ開いたときに出したひとこと（spec (1)。review/code.md R33） */
+  const lastNote = sentNote.current ?? latest?.note ?? "";
+  const noteDirty = draft !== null && norm(draft) !== norm(lastNote);
   const pendingKeys = Object.keys(pending);
-  const valueDirty = valueInFlight > 0 || stayValueInFlight > 0 || (pick?.v === null && pick?.e !== null);
+  const valueDirty = valueInFlight > 0 || stayValueInFlight > 0 || (pick?.v === null && pick?.e !== null) || heldValue;
   const dirty = inFlight > 0 || valueDirty || pendingKeys.length > 0 || noteDirty;
   dirtyRef.current = dirty;
   const leaveParts = [
-    noteDirty || noteInFlight > 0 ? "ひとこと" : null,
-    valueDirty || pendingKeys.length > 0 ? "快–不快と元気さの値" : null,
-    pendingKeys.length > 0 ? "送り直しを待つ記録" : null,
+    noteDirty || noteInFlight > 0 ? m.leavePart.note : null,
+    valueDirty || pendingKeys.length > 0 ? m.leavePart.value : null,
+    pendingKeys.length > 0 ? m.leavePart.pending : null,
   ].filter((part): part is string => part !== null);
   const askBeforeLeave = (action: LeaveAction): void => {
     if (dirtyRef.current) {
@@ -309,18 +320,13 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
     );
   }
 
-  const day = (load.at === "ok" ? load.value.days.find((d) => d.date === target)?.day : undefined) ?? EMPTY_DAY;
-  const dayTarget = { kind: "day", date: target } as const;
-  const phase = phaseOf(dayTarget, now);
   const otherPhase = phase === "before" ? "after" : "before";
-  const latest: Feeling | null = day.latest[phase];
   const other: Feeling | null = day.latest[otherPhase];
   const otherValence = scaleValue(other, "valence");
 
   const curV = pick?.v ?? scaleValue(latest, "valence");
   const curE = pick?.e ?? scaleValue(latest, "energy");
   const note = draft ?? latest?.note ?? "";
-  const lastNote = sentNote.current ?? latest?.note ?? "";
   const length = countNoteChars(note);
   const over = length > NOTE_MAX_CHARS;
 
@@ -375,7 +381,9 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
         if (p.stayRange !== undefined && lastSent.current[p.key] === p)
           setStayPicks((picks) => Object.fromEntries(Object.entries(picks).filter(([k]) => k !== p.key)));
         const kind = outcome.kind;
+        const known = kind === "invalid_note" || kind === "invalid_feeling_target";
         setNotice({
+          ...(known ? {} : { why: kind }),
           bad: true,
           text:
             kind === "invalid_note"
@@ -385,7 +393,7 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
                 : m.rejection.invalid_note(numberText(NOTE_MAX_CHARS))
               : kind === "invalid_feeling_target"
                 ? m.rejection.invalid_feeling_target
-                : m.rejectedOther(kind),
+                : m.rejectedOther,
         });
         return;
       }
@@ -420,6 +428,7 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
     const sent: Pending = { key: "day", built, v, note, at };
     lastSent.current.day = sent;
     heldValueRef.current = false;
+    setHeldValue(false);
     void post(sent, previous, crossed, noteOnly, hasNoteChange);
   };
 
@@ -427,6 +436,7 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
   const hold = (v: number | null, e: number | null, hasHeldValue = true): void => {
     if (hasHeldValue && (v !== null || e !== null)) {
       heldValueRef.current = true;
+      setHeldValue(true);
       setPick({ v, e });
     }
     // ひとことだけが上限を超えた場合は、先に届かなかった値の送り直しを消さない。
@@ -501,6 +511,7 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
             )}
           </p>
         )}
+        {notice?.why !== undefined && <WhyDetails why={notice.why} />}
       </div>
 
       <section style={sectionStyle(c, sectionFace)}>

@@ -367,37 +367,53 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - 根拠: web/src/FeelView.tsx:136-138（`no-restricted-syntax`・製造準備 A-2。Global Constraints の「文言は `messages.ts` に置く」にも反する）、web/e2e/ch31-day-criteria.spec.ts:4（`@typescript-eslint/array-type`）、.github/workflows/ci.yml:391。`npx eslint src/FeelView.tsx e2e/ch31-day-criteria.spec.ts --max-warnings 0` で 5 errors を実測。Task 4 F6 が「既存の失敗」として見送ったもの（final review。Critical）
 - kind: technical
 
+- 処置: fixed 2.1 — 確かめの一覧の文言 3 つを `messages.ts` の `feel.leavePart` に移して `m.leavePart.*` で引き、`ch31-day-criteria.spec.ts` の `Array<T>` を `T[]` にした。`cd web && npm run lint`（`eslint src e2e --max-warnings 0`）が rc=0。
+
 ## R30. 途切れの帯のリンクから base の style（`color: inherit`・下線・`minHeight: MIN_TARGET_PX`）が落ちたまま。ブラウザ既定のリンク色で暗い配色の対比が足りず（NFR-18）、24 px の下限（NFR-19）も無い。R16・R20 の戻しが不完全。
 - 成果物: web/src/OutageBand.tsx
 - 根拠: web/src/OutageBand.tsx:79-89（`git diff 5a99e38 HEAD -- web/src/OutageBand.tsx` で style の行が消え、`MIN_TARGET_PX` の import も外れている。大きさ・色を見る試験は outage-band.test.tsx にも ch35 の e2e にも無い）（final review。Important）
 - kind: technical
+
+- 処置: fixed D17 仮 — 途切れの帯のリンクに base の style（`color: inherit`・下線・`textUnderlineOffset`・`inline-flex`・`minHeight: MIN_TARGET_PX`）と `MIN_TARGET_PX` の import を戻した。`requestLeave` 経由の onClick は残す。
 
 ## R31. 作り手の言葉の全画面検査が、tasks 6.2 の材料（`named_source` の引き継いだソース・対象の日 0 のソース）を作らず、各画面の読み込みも待たずに `innerText` を集める。R4 の (a) は HEAD でも未対応で、読み込み中の画面を検査しうる（コード読み）。
 - 成果物: web/e2e/ch31-plain-words.spec.ts
 - 根拠: web/e2e/ch31-plain-words.spec.ts:23-51（`routeCoverageMaterials` に `named_source` / `denominator: 0` が無い）、:71-89（`open()` は `main` の表示だけを待つ。ch31-nav.spec.ts の `open()` は R25・R27 で読み込み完了を待つ形に直っている）（final review。Important）
 - kind: technical
 
+- 処置: fixed 6.2 — `routeCoverageMaterials` で達成の先頭のソースを対象の日 0（`denominator: 0`）に、稼働状況の 2 番目のソースを `named_source: "c01-photo"` にし、`#/coverage` では「写真 を引き継ぎ」と「—」の必要な日が画面に出たことを確かめてから検査する。各画面は `waitLoaded()`（ch31-nav.spec.ts の `open()` と同じ読み込み完了の印）を待ってから `innerText` を集める。
+
 ## R32. マスタ・場所・気分の `rejectedOther` が「受け付けられませんでした（${kind}）」と内部のエラー名を文に出す。spec の規則 (3) の例外は衛星の節だけ。Task 6 F7 が閉じられていない。
 - 成果物: web/src/messages.ts
 - 根拠: web/src/messages.ts:634, web/src/messages.ts:689, web/src/messages.ts:742（final review。Important）
 - kind: technical
+
+- 処置: fixed 6.1 — マスタ・場所・気分の `rejectedOther` を「受け付けられませんでした」（種別の名前を含まない定数）にし、知らない種別の名前は `FailureDetails.tsx` の `WhyDetails`（「詳しく」）を開いたときだけ出す。`attributes.ts` に `Problem` と `rejectionProblem` / `kindRejectionProblem` を足し、`places.ts` の `outcomeMessage` も `Problem` を返す。MasterView・PlaceForms・FeelView が文と「詳しく」を分けて描く。単体（attributes.test.ts・places-change.test.tsx）を文と「詳しく」の両方で見る形に直した。
 
 ## R33. `noteDirty` が読み込みで設定されない `sentNote`（`useRef(null)`）と比べるため、保存済みのひとことがある日に欄を直して元に戻すと、送らない（`lastNote` と同じ）のに dirty と数えられ、確かめと `beforeunload` が誤って出る。spec (1) の「開いたときに出したひとこと」は `lastNote`（コード読み）。
 - 成果物: web/src/FeelView.tsx
 - 根拠: web/src/FeelView.tsx:130, web/src/FeelView.tsx:323（final review。Minor）
 - kind: technical
 
+- 処置: fixed 2.1 — `noteDirty` を `lastNote`（最後に送ったひとこと、まだ送っていなければ開いたときに出したひとこと）と比べるようにした（`day`・`phase`・`latest`・`lastNote` の計算を `noteDirty` の前へ移した）。e2e「保存済みのひとことを直して元に戻したら、確かめずに移る」を足し、修正前の FeelView では落ちることを確かめた。
+
 ## R34. 上限を超えたひとことがある状態で快–不快を押すと値が `hold` で保留されるが、`heldValueRef` が `leaveParts` に入らず、そのまま離れると確かめの一覧に「ひとこと」しか出ない（コード読み）。
 - 成果物: web/src/FeelView.tsx
 - 根拠: web/src/FeelView.tsx:427-431, web/src/FeelView.tsx:136-138（e2e の web/e2e/ch31-feel-leave.spec.ts は保留の後にひとことを直して送っている間だけを見る）（final review。Minor）
 - kind: technical
+
+- 処置: fixed 2.1 — 上限超過で値を保留した印を描画にも持つ（`heldValue` の state。`heldValueRef` と同じ所で立て・下ろす）。`valueDirty` に含め、離れる確かめの一覧に「快–不快と元気さの値」を出す。e2e「上限超過で値を保留したまま離れると、確認に値も出す」を足し、修正前の FeelView では落ちることを確かめた。
 
 ## R35. `SiteNav.currentDestination` が Root の経路と食い違い、`#/day/abc` や今日の日付に末尾 `/` を付けたアドレスで Root は今日の 1 日の画面を出すのに、並びはどれも今いる画面にしない（Task 1 F11 が未解決）。
 - 成果物: web/src/SiteNav.tsx
 - 根拠: web/src/SiteNav.tsx:19-30（`dayFromHash` で判定すれば揃う）（final review。Minor）
 - kind: technical
 
+- 処置: fixed 1.1 — `currentDestination` の 1 日の画面の判定を Root と同じ `dayFromHash` にした（今日の日付・日付なし・末尾 `/` 付きは「今日」、ほかの日付は今いる画面にしない）。`#/day/abc` のように Root が今日の 1 日を出す解釈できないアドレスは末尾の既定で「今日」。site-nav.test.tsx に `#/day/2026-09-15/`・`#/day/abc`・`#/day`・`#/`・空を足した。
+
 ## R36. 並びの測定で帯が 1 つも無いと `bandBottom` が `-Infinity` になり、「帯の下にある」の比べが何も見ていない。
 - 成果物: web/e2e/ch31-nav.spec.ts
 - 根拠: web/e2e/ch31-nav.spec.ts:73（final review。Minor）
 - kind: technical
+
+- 処置: fixed 1.2 — 並びの PC の測定で `/api/outages` を差し替えて途切れの帯を必ず出し、帯の下端の一覧が 1 件以上あることを確かめてから比べる（`-Infinity` で何も比べない状態を無くした）。

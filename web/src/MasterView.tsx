@@ -7,11 +7,11 @@ import {
   emptyInput,
   ingestItem,
   isAttributesView,
-  kindRejectionMessage,
+  kindRejectionProblem,
   newNonce,
   readIngestResponse,
   readKindResponse,
-  rejectionMessage,
+  rejectionProblem,
   UNREACHABLE_MESSAGE,
   validFromLabel,
   valueLabel,
@@ -21,11 +21,12 @@ import {
   type ClaimInput,
   type KindView,
   type Precision,
+  type Problem,
   type SendOutcome,
 } from "./attributes";
 import { control, primary } from "./controls";
 import { msg } from "./messages";
-import { FailureDetails } from "./FailureDetails";
+import { FailureDetails, WhyDetails } from "./FailureDetails";
 import { PlacesView } from "./PlacesView";
 import { inputStyle, pageStyle, sectionStyle, titleStyle } from "./surface";
 import { font, MIN_TARGET_PX, RADIUS, SCHEMES, SECTION_GAP_PX, SPACE, TYPE, tone, type Scheme } from "./tokens";
@@ -419,7 +420,7 @@ function WriteForm({
   const [isNone, setIsNone] = useState(false);
   const [target, setTarget] = useState<string | null>(newest?.id ?? null);
   const [sending, setSending] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Problem | null>(null);
   /** 組んだ原文を抱えておく。**入力が同じなら同じものを送る** */
   const built = useRef<{ key: string; claim: BuiltClaim } | null>(null);
 
@@ -456,9 +457,9 @@ function WriteForm({
         return;
       }
       // **入力は消さない**（spec）—— 断られた入力を捨てると、本人は打ち直しになる
-      setProblem(outcome.at === "rejected" ? rejectionMessage(outcome.kind) : UNREACHABLE_MESSAGE);
+      setProblem(outcome.at === "rejected" ? rejectionProblem(outcome.kind) : { text: UNREACHABLE_MESSAGE, why: null });
     } catch {
-      setProblem(UNREACHABLE_MESSAGE);
+      setProblem({ text: UNREACHABLE_MESSAGE, why: null });
     } finally {
       setSending(false);
     }
@@ -577,9 +578,12 @@ function WriteForm({
         </p>
       )}
       {problem !== null && (
-        <p role="alert" data-testid="write-problem" style={{ fontSize: TYPE.caption, margin: "0 0 8px" }}>
-          {problem}
-        </p>
+        <>
+          <p role="alert" data-testid="write-problem" style={{ fontSize: TYPE.caption, margin: "0 0 8px" }}>
+            {problem.text}
+          </p>
+          <WhyDetails why={problem.why} />
+        </>
       )}
       <div style={{ display: "flex", gap: SPACE.targetGap }}>
         {/*
@@ -621,7 +625,7 @@ function NameForm({
 }): React.ReactElement {
   const [name, setName] = useState(initial);
   const [sending, setSending] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Problem | null>(null);
   return (
     <div data-testid="name-form" style={{ display: "flex", flexWrap: "wrap", gap: SPACE.targetGap, alignItems: "center" }}>
       <label style={{ fontSize: TYPE.caption }}>
@@ -640,10 +644,10 @@ function NameForm({
           // 一律の文にしていたときは、401 も 500 も「その名前は重なっています」に化けた
           void onSubmit(name)
             .then((outcome) => {
-              if (outcome.at === "rejected") setProblem(kindRejectionMessage(outcome.kind));
-              else if (outcome.at === "unreachable") setProblem(UNREACHABLE_MESSAGE);
+              if (outcome.at === "rejected") setProblem(kindRejectionProblem(outcome.kind));
+              else if (outcome.at === "unreachable") setProblem({ text: UNREACHABLE_MESSAGE, why: null });
             })
-            .catch(() => setProblem(UNREACHABLE_MESSAGE))
+            .catch(() => setProblem({ text: UNREACHABLE_MESSAGE, why: null }))
             .finally(() => setSending(false));
         }}
       >
@@ -653,9 +657,12 @@ function NameForm({
         {common.cancel}
       </button>
       {problem !== null && (
-        <p role="alert" style={{ fontSize: TYPE.caption, margin: 0, width: "100%" }}>
-          {problem}
-        </p>
+        <div style={{ width: "100%" }}>
+          <p role="alert" style={{ fontSize: TYPE.caption, margin: 0 }}>
+            {problem.text}
+          </p>
+          <WhyDetails why={problem.why} />
+        </div>
       )}
     </div>
   );

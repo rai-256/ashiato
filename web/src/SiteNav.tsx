@@ -6,6 +6,7 @@ import { linkStyle } from "./surface";
 import { font, SCHEMES, TYPE } from "./tokens";
 import "./site-nav.css";
 import { useLeave } from "./leave";
+import { dayFromHash } from "./stays";
 
 type Destination = "day" | "coverage" | "master" | "settings";
 
@@ -17,15 +18,15 @@ const destinations: { key: Destination; href: string }[] = [
 ];
 
 export function currentDestination(hash: string, today: string): Destination | undefined {
-  if (hash === "#/day/" || hash === "#/" || hash === "" || hash === "#/day") {
-    return "day";
-  }
-  const day = /^#\/day\/(\d{4}-\d{2}-\d{2})$/.exec(hash)?.[1];
-  if (day !== undefined) return day === today ? "day" : undefined;
+  // 1 日の画面は Root と同じ読み方（`dayFromHash`）で決める。Root が今日の 1 日を出すアドレスなら「1 日」を今いる画面にする
+  // （`#/day/abc`・末尾の `/` 付きの今日の日付など。review/code.md R35）
+  const day = dayFromHash(hash);
+  if (day !== undefined) return day === null || day === today ? "day" : undefined;
+  if (hash === "#/" || hash === "") return "day";
   if (/^#\/coverage\/?$/.test(hash)) return "coverage";
   if (/^#\/master(?:\/places)?\/?$/.test(hash)) return "master";
   if (/^#\/settings(?:\/satellites)?\/?$/.test(hash)) return "settings";
-  if (/^#\/feel(?:\/.*)?$/.test(hash) || /^#\/day\/.+$/.test(hash)) return undefined;
+  if (/^#\/feel(?:\/.*)?$/.test(hash)) return undefined;
   return "day";
 }
 
