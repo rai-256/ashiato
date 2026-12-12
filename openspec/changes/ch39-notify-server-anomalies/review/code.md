@@ -289,3 +289,4 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - 成果物: crates/server/src/backup/mod.rs
 - 根拠: crates/server/src/backup/mod.rs:474（re-review 4 の New Breakage。Important）
 - kind: technical
+- 処置: fixed 1.2 —— `writable_default` が真でも、既定の置き場に当日の組が無いときは `Some(Wait::RetryLater)` を返すように戻した。当日の組があるときだけ `DoneToday` を返すため、選んだ置き場が書けない間は 1 時間後まで回と目録の再読を抑止しつつ、R22 の「書けるようになった選んだ置き場では回を続ける」を保つ。`st30_place_unwritable_with_the_default_limit_does_not_read_the_sets_again` は rc=0（1 passed）。

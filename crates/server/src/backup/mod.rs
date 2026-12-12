@@ -462,7 +462,11 @@ impl Schedule {
                 // 今日の組があっても選んだ置き場への回を止めない。書けないまま
                 // 既定だけに取るときだけ、起動直後の判定待ちを解ける。
                 if writable_default {
-                    settled_today.then_some(Wait::DoneToday)
+                    Some(if settled_today {
+                        Wait::DoneToday
+                    } else {
+                        Wait::RetryLater
+                    })
                 } else {
                     None
                 }
