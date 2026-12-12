@@ -701,6 +701,26 @@ install_with() {
   return "$rc"
 }
 
+# GitHub Actions の Windows runner（Git Bash）には unzip が無い。PowerShell を使うと、
+# Linux・Windows のどちらでも同じ配布 zip を展開できる。
+extract_zip() {
+  local archive="$1" destination="$2" ps_archive ps_destination
+  ps_archive="$archive"
+  ps_destination="$destination"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q "$archive" -d "$destination"
+  elif command -v powershell.exe >/dev/null 2>&1; then
+    command -v cygpath >/dev/null 2>&1 && ps_archive="$(cygpath -w "$archive")" && ps_destination="$(cygpath -w "$destination")"
+    powershell.exe -NoProfile -NonInteractive -Command \
+      "Expand-Archive -LiteralPath '$ps_archive' -DestinationPath '$ps_destination' -Force"
+  elif command -v pwsh >/dev/null 2>&1; then
+    pwsh -NoProfile -NonInteractive -Command \
+      "Expand-Archive -LiteralPath '$archive' -DestinationPath '$destination' -Force"
+  else
+    die 'zip を展開する道具が無い（unzip / PowerShell）'
+  fi
+}
+
 common_setup() {
   local archive="$1"
   [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* ]] || die '実地の確かめは Windows（Git Bash）でだけ走る'
@@ -713,7 +733,7 @@ common_setup() {
   [[ -f "$archive" ]] || die "配布 zip が無い: $archive"
   WORK="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-install.XXXXXX")"
   ng_inputs
-  unzip -q "$archive" -d "$WORK/unpacked"
+  extract_zip "$archive" "$WORK/unpacked"
   SETUP="$WORK/unpacked/ashiato-setup.exe"
   [[ -f "$SETUP" && -f "$WORK/unpacked/ashiato-server.exe" && -f "$WORK/unpacked/pgsql/bin/postgres.exe" ]] ||
     die 'zip にインストーラ・サーバ・PostgreSQL が揃っていない'
@@ -843,7 +863,7 @@ check_release_zip() {
   for service in ashiato-db ashiato-server; do
     ! sc.exe qc "$service" | grep -Eiq 'docker|wsl' || die "$service が Docker か WSL を通して動く"
   done
-  ! unzip -l "$1" | grep -Eiq 'docker|wsl' || die '配布 zip に Docker か WSL の部品がある'
+  ! find "$WORK/unpacked" -type f -print | grep -Eiq 'docker|wsl' || die '配布 zip に Docker か WSL の部品がある'
   ! grep -Eiq 'docker|wsl' "$WORK/install.out" || die 'インストーラの出力に Docker か WSL がある'
 
   echo '== Scenario: サービスは利用者でなくサービス専用のアカウントで動く'
@@ -1818,6 +1838,28 @@ EOF
   release_check="$(awk '/^check_release_zip\(\)/,/^self_test\(\)/' "$0")"
   grep -Fq "datlocprovider::text || '|'" <<<"$release_check" ||
     die 'DB の並べ方の照合が datlocprovider を text に明示していない'
+
+  # GitHub Actions の Windows runner には unzip が無い。実地の確かめも、
+  # PowerShell の Expand-Archive で配布 zip を展開できなければならない。
+  local extract_bin extract_input extract_archive extract_destination
+  extract_bin="$work/no-unzip-bin"
+  extract_input="$work/extract-input"
+  extract_archive="$work/extract.zip"
+  extract_destination="$work/extract-destination"
+  mkdir -p "$extract_bin" "$extract_input"
+  printf 'installed\n' >"$extract_input/ashiato-setup.exe"
+  (cd "$extract_input" && /usr/bin/zip -q "$extract_archive" ashiato-setup.exe)
+  cat >"$extract_bin/powershell.exe" <<'EOF'
+#!/bin/bash
+set -euo pipefail
+[[ "$*" == *Expand-Archive* ]] || exit 71
+exec /usr/bin/unzip -q "${FAKE_ARCHIVE:?}" -d "${FAKE_DESTINATION:?}"
+EOF
+  chmod +x "$extract_bin/powershell.exe"
+  PATH="$extract_bin" FAKE_ARCHIVE="$extract_archive" FAKE_DESTINATION="$extract_destination" \
+    extract_zip "$extract_archive" "$extract_destination"
+  [[ "$(<"$extract_destination/ashiato-setup.exe")" == installed ]] ||
+    die 'zip が無い Windows で配布 zip を展開できない'
 
   # (2) Scenario の印の置き場（CI の comm -23 が構造的に欠けないこと。D24）
   local script="$0" body marks name count
