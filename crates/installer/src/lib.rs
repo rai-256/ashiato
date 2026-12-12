@@ -27,9 +27,9 @@ mod tests {
         ))
         .unwrap();
         let case = &vectors["cases"][0];
-        assert!(label_keys::trusted_public_keys().is_empty());
         assert_eq!(
-            label_keys::verify_label_signature(
+            label_keys::verify_label_signature_with_keys(
+                &[],
                 case["signature_file"].as_str().unwrap().as_bytes(),
                 case["number"].as_str().unwrap(),
                 case["executable"].as_str().unwrap(),

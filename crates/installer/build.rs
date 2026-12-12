@@ -47,14 +47,6 @@ fn emit_label_keys(repo: &Path) {
     println!("cargo:rerun-if-changed={}", key_dir.display());
     let keys = ashiato_build_stamp::label_public_keys(&key_dir)
         .unwrap_or_else(|error| panic!("ラベル公開鍵を読めない: {error}"));
-    let encoded = keys
-        .iter()
-        .map(|key| hex(key))
-        .collect::<Vec<_>>()
-        .join(",");
+    let encoded = ashiato_build_stamp::encode_label_public_keys(&keys);
     println!("cargo:rustc-env=ASHIATO_LABEL_PUBLIC_KEYS={encoded}");
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }

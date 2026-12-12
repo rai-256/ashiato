@@ -29,7 +29,17 @@ raw="$(awk 'BEGIN {p=0} /BEGIN PUBLIC KEY/ {p=1; next} /END PUBLIC KEY/ {p=0} p 
 printf '%s' "$raw" >"$CARGO_TARGET_DIR/release/ashiato-collector-windows.exe"
 EOF
   chmod +x "$work/bin/cargo"
-  (PATH="$work/bin:$PATH" check_embedded "$work/package")
+  (PATH="$work/bin:$PATH" check_embedded "$work/package") || die '自己試験の肯定経路が失敗'
+
+  # 別の鍵で作った署名は、実行ファイルの鍵が正しくても拒否される。
+  # check_embedded の否定側を単独でも通し、判定の反転を見逃さない。
+  local wrong_sig
+  wrong_sig="$(cd "$work" && "$root/tools/release/label-key.sh" sign "$private2" 0.0.1 "$(printf '%040d' 0)" "$work/package/ashiato-server-0.0.1-windows-x86_64.zip" "$work/package/ashiato-collector-windows-0.0.1-x86_64.zip")"
+  if "$root/tools/release/label-key.sh" verify "$wrong_sig" "$key1" \
+      "$work/package/ashiato-server-0.0.1-windows-x86_64.zip" \
+      "$work/package/ashiato-collector-windows-0.0.1-x86_64.zip" >/dev/null 2>&1; then
+    die '自己試験が別の鍵の署名を拒否しなかった'
+  fi
 }
 
 check_embedded() {
@@ -57,7 +67,8 @@ check_embedded() {
   binary="$work/target/release/ashiato-collector-windows.exe"
   strings "$binary" | grep -Fq "$raw" || die 'PC の収集アプリに公開鍵が組み込まれていない'
   sig="$(cd "$work" && "$root/tools/release/label-key.sh" sign "$private" "$version" "$(git -C "$root" rev-parse HEAD)" "$server" "$collector")"
-  "$root/tools/release/label-key.sh" verify "$sig" "$public" "$server" "$collector" >/dev/null
+  "$root/tools/release/label-key.sh" verify "$sig" "$public" "$server" "$collector" >/dev/null ||
+    die '組み込んだ鍵の署名ファイルを通せない'
   other_sig="$(cd "$work" && "$root/tools/release/label-key.sh" sign "$other_private" "$version" "$(git -C "$root" rev-parse HEAD)" "$server" "$collector")"
   if "$root/tools/release/label-key.sh" verify "$other_sig" "$public" "$server" "$collector" >/dev/null 2>&1; then
     die '別の鍵で署名したファイルを通した'
@@ -65,6 +76,9 @@ check_embedded() {
   echo "OK: 配る組み立ての鍵を確かめた（$version）"
 }
 
-[[ "${1:-}" == --self-test ]] && self_test && exit 0
+if [[ "${1:-}" == --self-test ]]; then
+  self_test
+  exit 0
+fi
 [[ $# == 1 ]] || usage
 check_embedded "$1"
