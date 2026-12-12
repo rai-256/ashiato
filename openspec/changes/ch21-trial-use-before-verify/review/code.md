@@ -486,3 +486,57 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - kind: technical
 - 処置: fixed 5.1 —— 再現した（監督役の `os.killpg(child.pid, signal.SIGTERM)` を SIGKILL に替えても、直す前の自己試験は prep2・prep2b とも ok のままだった）。自己試験に prep2c を足した: 上限 2 秒・猶予 20 秒で、verify-batch の偽の台本が TERM の trap で `batch-term` を書き（片付けの代わり）、前面の `timeout --foreground` の内側の子が TERM の trap で `inner-term` を書く。両方の印が書かれることと rc=0 を見る。いまの verify-prep.sh で `verify-batch --self-test: ok`、SIGTERM を SIGKILL に替えた版では `NG: 上限で verify-batch へ TERM が届く（片付けが走る）` と `NG: 上限で内側の timeout の子へも TERM が届く` で落ちることを確かめ、元に戻した。
 - 判定: ADDRESSED（re-review 8 @f994f800c142c5bc48a20bef403cf413ed48dbad）
+
+## final review（5ebfc81..99ef961）
+
+final reviewer（`code-reviewer.md`。全 84 commit。自己試験 3 本と `check_scenarios.py` は一時の worktree で rc=0）。Critical なし。前の席の R1〜R29 と重ねない。各 Task の Minor と ⚠️ のうち HEAD でまだ当てはまるものは R35〜R39 にまとめた（T2 の `.env` の既定・T6 の hook の出力先・T3 の `--scopes` の失敗は、この回に解けたので書かない）。
+
+## R30. 本物の Sandbox の確かめ（8.1）が、settle で変えた PC 側の台本で走っていない。8.1 の最後の PASS は 2026-12-03（evidence.jsonl:39、head bb35060）で、その後 d181b17（R10: `pc/block.ps1` が tsukau 以外の外向き Allow 規則を DNS・DHCP の組み込みも含め全部切る）・9bb937e・98355ef（R13・R14: `pc/wrap.ps1` の出力の捕まえ方と `pc.sh` の `run_ps` の引数の渡し方）が Sandbox の中の振る舞いを変えた。自己試験は偽の `wsb` しか通らないので、完了の判定「本物の Sandbox で、私設網と手元の網を塞いだまま配る形が入り、片付けで残らない（Task 8）」はいまのコードで確かめられていない。とくに R10 の後も `wsb exec` の道・GitHub への DNS・Sandbox の DHCP が保たれるかは実機でしか分からない。`scripts/verify-run 8.1` を走らせ直す（Important）
+- 成果物: tools/tsukau/pc/block.ps1, tools/tsukau/pc/wrap.ps1, tools/tsukau/pc.sh
+- 根拠: openspec/changes/ch21-trial-use-before-verify/evidence.jsonl:39、docs/changes/CH21.md（完了の判定の Task 8 の行）
+- kind: technical
+
+## R31. IMP-05 の「リリースの前に判断し直す」の材料が無くなった。agreement.json:10-18 の IMP-05 は `release: recheck` で、判断し直すのは「CH21 の merge の前（下流の実地の 1 回 real-run の journal を見たとき）」（deep.md:96,114,163 も同じ）。12/11 に Task 12 と `tools/tsukau/real-run.sh` を外した（tasks.md:284-286）ので、見る journal は出ない。残るリスク（agreement の residual: merge すると次の確認バッチから席が呼ばれ、切り替える口が無い。席がホストで `.env` や確認バッチの DB を読みうる）は変わらない。journal 無しで判断し直すことを merge の判断材料として本人に示し、recheck の材料を替えたことを deep.md か agreement.json に記録する（Important。計画の側の問題）
+- 成果物: openspec/changes/ch21-trial-use-before-verify/deep.md, openspec/changes/ch21-trial-use-before-verify/agreement.json
+- 根拠: openspec/changes/ch21-trial-use-before-verify/agreement.json:10-18、openspec/changes/ch21-trial-use-before-verify/tasks.md:284-286、openspec/changes/ch21-trial-use-before-verify/deep.md:96,114,163
+- kind: premise
+
+## R32. `check_scenarios.py . ch21-trial-use-before-verify` が `tools/tsukau/env-hook.sh` に「spec に無い Scenario を指す印」の警告を 2 件出す（R20 の直しで足した自己試験の印:「Sandboxの中の台本の引数は、空白とPowerShellのメタ文字を含んでも共有ファイルでそのまま渡す」「Sandboxの台本がthrowしても、throw前の出力とwrap-errorを同じ出力へ残す」）。code-verify の第 2 回では警告 0 件だった。spec に Scenario を足すか、`# Scenario:` でない普通の注釈にする（Minor）
+- 成果物: tools/tsukau/env-hook.sh
+- 根拠: tools/tsukau/env-hook.sh（R13・R14 の自己試験の `# Scenario:` の印）、openspec/changes/ch21-trial-use-before-verify/specs/verify-environment/spec.md
+- kind: technical
+
+## R33. PC の組み立て（verify-batch.sh:537）は `--foreground` の無い素の `timeout` で呼ぶ。素の `timeout` は自分の process group を作るので、監督役の TERM は組み立てに届かず、bash の trap は組み立てが終わるまで遅れ、猶予の後の KILL で batch だけが死ぬ。`build-pc.sh` と Windows 側の cargo、`$WORK` が残る。外側の上限がこの区間に落ちることは無く、外から TERM・HUP・INT が来たときだけ起きる。席の呼び出しと同じく `--foreground` にそろえる（Minor。R21 の補足）
+- 成果物: tools/tsukau/verify-batch.sh
+- 根拠: tools/tsukau/verify-batch.sh:537
+- kind: technical
+
+## R34. Task 12 を外した後も古い記述が残る: design.md:172「それまで main に入らない。その間、確認バッチで席は回らない」、design.md:217,223 の `real-run.sh`（もう無い）、tasks.md の Global Constraints の「準備の全体の上限 9,360 秒」（いまは外側 9960・内側 9360）。docs/briefs/CH21-issue.md の完了の判定も `tools/tsukau/real-run.sh` と Task 12.2 の `seat_hide` を挙げたまま（Minor）
+- 成果物: openspec/changes/ch21-trial-use-before-verify/design.md, openspec/changes/ch21-trial-use-before-verify/tasks.md
+- 根拠: openspec/changes/ch21-trial-use-before-verify/design.md:172,217,223、openspec/changes/ch21-trial-use-before-verify/tasks.md（`## Global Constraints`）、docs/briefs/CH21-issue.md（完了の判定）
+- kind: technical
+
+## R35. build-pc.sh に Task 1 の Minor が残る: (1) rsync が git の無視する追跡外のファイル（`.claude/settings.local.json` など。`.env` は除外済み）も `C:\dev\ashiato2-tsukau-build\src` に写す（:35。`--filter=':- .gitignore'` か `git ls-files` で絞る）、(2) `timeout` は WSL 側の cmd.exe しか殺さず、同時の 2 回を防ぐ錠も無い（:63）、(3) 環境変数の `RUSTFLAGS` が `.cargo/config.toml` の target の rustflags を上書きする（:59。いまは同じ値で害は無い）（Minor。T1 F1〜F3）
+- 成果物: tools/tsukau/build-pc.sh
+- 根拠: tools/tsukau/build-pc.sh:35,59,63、.superpowers/sdd/ch21-task-1/task-1-findings.md
+- kind: technical
+
+## R36. public-title.sh に Task 2 の Minor が残る: (1) 題の中の単独の `\r` で行が 1 つ増える（2 行の入力が 3 行で出た。準備の道は行数の不一致で全部伏せるので伏せすぎになるだけ）。題の分け方が 4 か所に重複（:43,79,91,121）、(2) `flag_by_checks` の `$work` に trap が無い（:80,114）、(3) `.env` の行内の注釈（`K=v # 注`）が値に入り、値が素通しになる（:52。いまの `.env` と `.env.example` に該当行は 0 件で潜在）（Minor。T2 F2〜F4・F6）
+- 成果物: tools/tsukau/public-title.sh
+- 根拠: tools/tsukau/public-title.sh:43,52,79,80,91,114,121、.superpowers/sdd/ch21-task-2/task-2-findings.md
+- kind: technical
+
+## R37. verify-batch.sh に Task 3・4 の Minor が残る: (1) 非 UTF-8 の文書で `UnicodeDecodeError`（`except OSError` で捕まらない）になり `--scopes` が落ち、その回の席が全部「呼べなかった」になる、(2) ID の正規表現 `(^|/)(st|ch)([0-9]+)-`（:121）が `fix/st12-`・`st123-` も通す、(3) `cmd_render` は席が落ちても「直した候補を確かめ直した」を付ける（`kind=="called"` しか見ない）、(4) `--scopes` が落ちたときの仮の行が目録の scope に `{"id":"x","title":"x"}` で載る、(5) `HIDDEN_TITLE`/`HIDDEN_TITLE_FALLBACK` と `RECHECK_PREFIX`/`PYLIB_RECHECK_PREFIX` が二重定義、(6) 自己試験の偽の `init.py`・`build-pc.sh` が受けた引数を記録しない（Global Constraints）、(7) `real-check-seat-path`（:644）が本物の `claude -p` の残す `$TMPDIR/claude-<uid>` を消さない、(8) 「非 0 で終わったが標準出力はある」場合の試験が無い（Minor。T3 F2・F4、T4 F1〜F3・F5・F6、T5 F1）
+- 成果物: tools/tsukau/verify-batch.sh
+- 根拠: tools/tsukau/verify-batch.sh:121,644、.superpowers/sdd/ch21-task-3/task-3-findings.md、.superpowers/sdd/ch21-task-4/task-4-findings.md、.superpowers/sdd/ch21-task-5/task-5-findings.md
+- kind: technical
+
+## R38. env-hook.sh に Task 6〜10 の Minor が残る: (1) 手で呼んだ経路は組み立てと 600 秒の起動待ちで ready_timeout_s の 900 秒を越えうる、(2) 目録を作らないことの確かめが `$repo/dist` しか見ない（:1014）、(3) compose の `down -v` は木があるときだけ（:205）、(4) `FAKE_PS_FAIL` を設定する試験が無く `FAKE_SHARE_DEFAULT` は未使用（:1108,1119）、(5) `real_check_pc`・`real_check_android` は失敗しても trap RETURN が置き場を消し、NG の文が指す `up.out` が残らない、(6) ready が置かれずに抜けたとき背景の up（`up_pid`）を kill しない（:1668,1757）、(7) 箱が先に死んで `box.pid` が使い回されると `box_sweep` が無関係の網の名前空間のプロセスを止めうる（:619,657）、(8) エミュレータの port の空きをホストの `ss` で見ている（箱の中で待ち受けるので意味が無い）、(9) NG の直後に成功の行も無条件に出る（:1787-1795）、(10) `xml`・`xy` が local でなく `out` を 2 つの意味に使い回す（Minor。T6 F2・F4・F5、T7 F3、T8 F3・F4、T9 F2・F3、T10 F3・F4・F6）
+- 成果物: tools/tsukau/env-hook.sh
+- 根拠: tools/tsukau/env-hook.sh:205,619,657,1014,1108,1119,1668,1757,1787-1795、.superpowers/sdd/ch21-task-6/task-6-findings.md〜.superpowers/sdd/ch21-task-10/task-10-findings.md
+- kind: technical
+
+## R39. PC の相手の台本に Task 7・8 の Minor が残る: (1) インストーラにも `wsb exec`（pc.sh:43）にも上限が無い（ready_timeout_s で頭打ちにはなる）、(2) `pw.txt` は drvfs の上に置くので umask が効かない、(3) 診断の行 `encoding: out=…` が残る（install-server.ps1:19）、(4) `wsb_bin` が verify-batch.sh・env-hook.sh・pc.sh の 3 か所に重複し（R8 で 3 つ目が増えた）、`ls …/Users/*/… | head -1` は利用者が複数いると他人の wsb.exe を選びうる（Minor。T7 F6・F8、T8 F6・F7）
+- 成果物: tools/tsukau/pc.sh, tools/tsukau/pc/install-server.ps1
+- 根拠: tools/tsukau/pc.sh:43、tools/tsukau/pc/install-server.ps1:19、.superpowers/sdd/ch21-task-7/task-7-findings.md、.superpowers/sdd/ch21-task-8/task-8-findings.md
+- kind: technical
