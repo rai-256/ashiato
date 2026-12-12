@@ -106,6 +106,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 5 @a6476032c5948381d7cc36f64053789a0ff0af2b）
 - 判定: ADDRESSED（re-review 6 @a7423960e62e35020a9eb72ce51bd6a9626a2b06）
 - 判定: ADDRESSED（re-review 7 @8c307df63e2715862600a795c3f0f3c880a54c9c）
+- 判定: ADDRESSED（re-review 8 @f994f800c142c5bc48a20bef403cf413ed48dbad）
 
 ## R2. 手で呼ぶ `/tsukau` の席には `adb` が見えるのに、CH21.md と携帯の案内は「席の PATH に adb は無い」と書いたまま
 - 成果物: docs/changes/CH21.md / tools/tsukau/env-hook.sh / tools/tsukau/tsukau.json / docs/testing.md
@@ -132,6 +133,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 5 @a6476032c5948381d7cc36f64053789a0ff0af2b）
 - 判定: ADDRESSED（re-review 6 @a7423960e62e35020a9eb72ce51bd6a9626a2b06）
 - 判定: ADDRESSED（re-review 7 @8c307df63e2715862600a795c3f0f3c880a54c9c）
+- 判定: ADDRESSED（re-review 8 @f994f800c142c5bc48a20bef403cf413ed48dbad）
 
 ## R4. 11.3 の placed.json は閉じた依頼（#332・#333）を指し、12/11 の追記は生きている依頼の番号を逆に書いている
 - 成果物: openspec/changes/ch21-trial-use-before-verify/harness2-request.placed.json / harness2-request-seat-path.placed.json / docs/changes/CH21.md / tasks.md / proposal.md / design.md
@@ -169,6 +171,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 5 @a6476032c5948381d7cc36f64053789a0ff0af2b）
 - 判定: ADDRESSED（re-review 6 @a7423960e62e35020a9eb72ce51bd6a9626a2b06）
 - 判定: ADDRESSED（re-review 7 @8c307df63e2715862600a795c3f0f3c880a54c9c）
+- 判定: ADDRESSED（re-review 8 @f994f800c142c5bc48a20bef403cf413ed48dbad）
 
 
 ## R7. 「席が終わらなくても上限で打ち切る」の試験は、準備の `timeout` を外しても通る
@@ -183,6 +186,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 5 @a6476032c5948381d7cc36f64053789a0ff0af2b）
 - 判定: ADDRESSED（re-review 6 @a7423960e62e35020a9eb72ce51bd6a9626a2b06）
 - 判定: ADDRESSED（re-review 7 @8c307df63e2715862600a795c3f0f3c880a54c9c）
+- 判定: ADDRESSED（re-review 8 @f994f800c142c5bc48a20bef403cf413ed48dbad）
 
 ## code-verify の結論
 - 結論: 申告と実測が不一致（7 件。R1〜R7。tasks の `[x]` 17 件のうち、この回に走らせた検証コマンドは全部 rc=0。ずれは、公開に出す題の形（R1）、12/11 に Task 12 を外したときの文書と番号の追随（R2〜R4）、外へ通す範囲の判定と試験（R5）、作り直した回に前の回の候補が出ないこと（R6）、準備の打ち切りを観測しない試験（R7）。R1〜R6 は前回の指摘で、コードは変わっておらず、この回に全部再現した）
@@ -222,6 +226,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 5 @a6476032c5948381d7cc36f64053789a0ff0af2b）
 - 判定: ADDRESSED（re-review 6 @a7423960e62e35020a9eb72ce51bd6a9626a2b06）
 - 判定: ADDRESSED（re-review 7 @8c307df63e2715862600a795c3f0f3c880a54c9c）
+- 判定: ADDRESSED（re-review 8 @f994f800c142c5bc48a20bef403cf413ed48dbad）
 
 ## R9. The ready loop waits until both the web screen and the API `/healthz` respond. The check after the loop only looks at the web screen. If the API never becomes healthy within READY_WAIT_S, ready is still written and the seat starts. Fix: after the loop, also require `curl -sf http://127.0.0.1:$api/healthz`, and fail (stop_stack; exit 1) if it does not answer.
 - 成果物: tools/tsukau/env-hook.sh:154
@@ -328,6 +333,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 5 @a6476032c5948381d7cc36f64053789a0ff0af2b）
 - 判定: ADDRESSED（re-review 6 @a7423960e62e35020a9eb72ce51bd6a9626a2b06）
 - 判定: ADDRESSED（re-review 7 @8c307df63e2715862600a795c3f0f3c880a54c9c）
+- 判定: ADDRESSED（re-review 8 @f994f800c142c5bc48a20bef403cf413ed48dbad）
 
 ## R19. 手で呼ぶ席に「端末を触らない」と言うが、同じ節は phone.sh で触れと案内している。手で呼んだ携帯の席が phone.sh まで使わずに終わりうる。
 - 成果物: tools/tsukau/env-hook.sh
@@ -479,3 +485,4 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 根拠: tools/tsukau/verify-batch.sh:1393（re-review 7 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed 5.1 —— 再現した（監督役の `os.killpg(child.pid, signal.SIGTERM)` を SIGKILL に替えても、直す前の自己試験は prep2・prep2b とも ok のままだった）。自己試験に prep2c を足した: 上限 2 秒・猶予 20 秒で、verify-batch の偽の台本が TERM の trap で `batch-term` を書き（片付けの代わり）、前面の `timeout --foreground` の内側の子が TERM の trap で `inner-term` を書く。両方の印が書かれることと rc=0 を見る。いまの verify-prep.sh で `verify-batch --self-test: ok`、SIGTERM を SIGKILL に替えた版では `NG: 上限で verify-batch へ TERM が届く（片付けが走る）` と `NG: 上限で内側の timeout の子へも TERM が届く` で落ちることを確かめ、元に戻した。
+- 判定: ADDRESSED（re-review 8 @f994f800c142c5bc48a20bef403cf413ed48dbad）
