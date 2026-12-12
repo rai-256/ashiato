@@ -67,6 +67,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - 判定: NOT ADDRESSED（re-review 4 @f845b0074c7dea8d394e2ab2d924dd95beb56fca）: loop は全画面に書かれている（web/e2e/ch31-nav.spec.ts:45-82,106-118,188-202）が、open() が :30 の networkidle で時間切れになり、測定が実行されない。
 - 処置: fixed 1.2 — 継続通信で終わらない `networkidle` を使わず、各画面の本文を変える読み出し完了と2フレームを待ってから全画面を測るようにした。
 - 判定: ADDRESSED（re-review 5 @cd1e48884501a826781527e9dfa7f870448670e3）
+- 判定: ADDRESSED（re-review 6 @761cff9eb3e14380097e70f9c03a5f5ef7dfd88f）
 
 ## R4. 引き継ぎの添え書きに内部の名前（`c01-photo`）が出ても、作り手の言葉の検査も引き継ぎの 2 本も通る
 - 成果物: `web/src/CoverageGrid.tsx:87` / `web/e2e/ch31-plain-words.spec.ts:23-51,145-179`
@@ -90,6 +91,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - 判定: ADDRESSED（re-review 3 @6e409435a3541a4e90c09b4fca078e5b1ac36173）
 - 判定: ADDRESSED（re-review 4 @f845b0074c7dea8d394e2ab2d924dd95beb56fca）
 - 判定: ADDRESSED（re-review 5 @cd1e48884501a826781527e9dfa7f870448670e3）
+- 判定: ADDRESSED（re-review 6 @761cff9eb3e14380097e70f9c03a5f5ef7dfd88f）
 
 ## R6. 確かめのボタンの文言「捨てて移る」「このまま残る」と、戻るリンクの日付は、変えても全部通る
 - 成果物: `web/src/messages.ts:709-713`（`backToDay`・`leaveDiscard`・`leaveStay`）/ `web/e2e/ch31-feel-leave.spec.ts` / `web/src/__tests__/FeelView.test.tsx:207`
@@ -327,6 +329,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - 処置: fixed 1.2 — `networkidle` の待機を、画面ごとの読み出し完了と描画フレームの待機へ置き換え、負荷下でも測定を始められるようにした。
 - 判定: NOT ADDRESSED（re-review 5 @cd1e48884501a826781527e9dfa7f870448670e3）: web/e2e/ch31-nav.spec.ts:31-39 の待ちに #/settings/satellites と #/feel が当たらず、nav の表示と 2 フレームだけで測る。satellites は一覧が届くと scrollIntoView する（web/src/SatellitesPanel.tsx:88-95）ので、scrollTo より後に届くと :132 が落ちうる。#/feel は読み込み中の画面を測りうる（web/src/FeelView.tsx:303-309）。落ち方はコード読みからの推定
 - 処置: fixed 1.2 — `#/settings` と `#/settings/satellites` では衛星の一覧が届いた印（`satellites-section` の `data-list="ok"`。web/src/SatellitesPanel.tsx に足した）まで待ち、頭出しの scrollIntoView が済んでから 2 フレーム後に測る。`#/feel` 系は全部（今日・日付つき・不正な日付）で `feel-loading` が消え、`feel-view[data-ready=true]` か `feel-invalid` が出るまで待つ。
+- 判定: ADDRESSED（re-review 6 @761cff9eb3e14380097e70f9c03a5f5ef7dfd88f）
 
 ## R26. 報告は e2e を「試験本体は未実行」としているが、ログ 20261213-015406-ch31-settle-e2e-r2.log では 43 本が走り 40 passed・3 failed だった。
 - 成果物: .superpowers/sdd/ch31-settle/report.md
@@ -336,6 +339,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - 処置: fixed 2.2 — report を追記し、当該 e2e は 43 本中 40 passed・3 failed であり「未実行」ではないと訂正した。今回の再実行は完走した結果だけを PASS として扱う。
 - 判定: ADDRESSED（re-review 4 @f845b0074c7dea8d394e2ab2d924dd95beb56fca）
 - 判定: ADDRESSED（re-review 5 @cd1e48884501a826781527e9dfa7f870448670e3）
+- 判定: ADDRESSED（re-review 6 @761cff9eb3e14380097e70f9c03a5f5ef7dfd88f）
 
 ## settle_review（re-review 4 @f845b00）: 処置の直しが新しく壊したもの
 
@@ -346,6 +350,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 
 - 処置: fixed 1.2 — `open()` の共通待機を継続通信に依らない画面ごとの読み出し完了へ置き換え、全16本が完走することを確認した。
 - 判定: ADDRESSED（re-review 5 @cd1e48884501a826781527e9dfa7f870448670e3）
+- 判定: ADDRESSED（re-review 6 @761cff9eb3e14380097e70f9c03a5f5ef7dfd88f）
 
 ## R28. 値の送信が届かず送り直し待ちの状態で、上限超過のひとことの欄を離れると、hold(…, false) が送り直し待ちを消し heldValueRef も立てない。直したひとことを送る間は noteOnly=true になり、未保存の値が確かめの一覧から抜ける（コード読みのみ）。
 - 成果物: web/src/FeelView.tsx
