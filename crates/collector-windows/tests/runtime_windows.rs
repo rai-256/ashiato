@@ -1533,7 +1533,13 @@ mod outage_toast {
     use ashiato_collector_windows::outage_notice::{
         NoticeStore, Outage, OutagePoller, OutageQuery, OutageResult, Reason,
     };
-    use ashiato_collector_windows::toast::{build_toast, WindowsToaster, GROUP, TAG};
+    use ashiato_collector_windows::server_alert_notice::{
+        toast_xml as server_alert_xml, NoticeStore as ServerAlertStore, ServerAlert,
+        ServerAlertPoller, ServerAlertQuery, ServerAlertResult, ServerAlertToaster,
+    };
+    use ashiato_collector_windows::toast::{
+        build_toast, build_toast_tagged, WindowsToaster, BACKUP_TAG, GROUP, TAG,
+    };
     use chrono::Utc;
     use windows::core::HSTRING;
     use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
@@ -1618,6 +1624,120 @@ mod outage_toast {
         // timing-ok: 前の問い合わせが完了したか観測できる口がなく、契機間の余裕として残す。
         std::thread::sleep(Duration::from_millis(500));
         poller.poll("dev-1");
+    }
+
+    /// `WindowsToaster` に渡ったサーバの異常の `sound` を控える（`SuppressPopup` は履歴から読み戻せないため）。
+    #[derive(Debug)]
+    struct RecordingBackup {
+        inner: WindowsToaster,
+        sounds: Arc<Mutex<Vec<bool>>>,
+    }
+
+    impl ServerAlertToaster for RecordingBackup {
+        fn show_backup(&self, xml: &str, sound: bool) -> anyhow::Result<()> {
+            self.sounds.lock().unwrap().push(sound);
+            self.inner.show_backup(xml, sound)
+        }
+
+        fn dismiss_backup(&self) -> anyhow::Result<()> {
+            self.inner.dismiss_backup()
+        }
+    }
+
+    #[derive(Debug)]
+    struct StaleBackup(ServerAlert);
+
+    impl ServerAlertQuery for StaleBackup {
+        fn fetch(&self, _device_id: &str) -> ServerAlertResult {
+            ServerAlertResult::Ready(vec![self.0.clone()])
+        }
+    }
+
+    fn stale_backup() -> ServerAlert {
+        ServerAlert {
+            alert_id: 1,
+            domain: "backup".into(),
+            kind: "backup_stale".into(),
+            since: Utc::now(),
+            last_success_at: Some(Utc::now()),
+        }
+    }
+
+    /// 本物の `toast.rs` を通す問い合わせ係。
+    fn backup_poller(state: &std::path::Path, sounds: &Arc<Mutex<Vec<bool>>>) -> ServerAlertPoller {
+        ServerAlertPoller::new(
+            Arc::new(StaleBackup(stale_backup())),
+            Arc::new(RecordingBackup {
+                inner: WindowsToaster::register_as(TEST_AUMID).unwrap(),
+                sounds: sounds.clone(),
+            }),
+            ServerAlertStore::new(state),
+            |_| {},
+        )
+    }
+
+    fn content(n: &ToastNotification) -> String {
+        n.Content().unwrap().GetXml().unwrap().to_string()
+    }
+
+    // Scenario: PC のサーバの異常の通知は途切れと別の札で Windows の通知に出る
+    #[test]
+    fn ch39_win_backup_toast_is_separate_from_outage() {
+        let _g = super::desktop();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let toaster = WindowsToaster::register_as(TEST_AUMID).unwrap();
+        clear();
+        let outages = match location_outage() {
+            OutageResult::Ready(v) => v,
+            _ => unreachable!(),
+        };
+        Toaster::show(&toaster, &toast_xml(&outages, true), true).unwrap();
+
+        let sounds = Arc::new(Mutex::new(Vec::new()));
+        backup_poller(tmp.path(), &sounds).poll("dev-1");
+        let h = wait_history(|h| h.len() == 2);
+        let mut tags: Vec<String> = h.iter().map(|n| n.Tag().unwrap().to_string()).collect();
+        tags.sort();
+        assert_eq!(tags, vec![BACKUP_TAG.to_string(), TAG.to_string()]);
+        let backup: Vec<&ToastNotification> = h
+            .iter()
+            .filter(|n| n.Tag().unwrap() == BACKUP_TAG)
+            .collect();
+        assert_eq!(backup.len(), 1, "札 backup の通知は 1 件");
+        assert!(content(backup[0]).contains("バックアップが取れていません"));
+
+        clear();
+    }
+
+    // Scenario: PC のサーバの異常の音なしの差し替えは画面の端に出ない
+    #[test]
+    fn ch39_win_backup_toast_is_replaced_silently() {
+        let _g = super::desktop();
+        let tmp = tempfile::TempDir::new().unwrap();
+        clear();
+        let sounds = Arc::new(Mutex::new(Vec::new()));
+        let mut poller = backup_poller(tmp.path(), &sounds);
+        poller.poll("dev-1");
+        let h = wait_history(|h| h.len() == 1);
+        assert!(!content(&h[0]).contains("silent"), "初回は音つき");
+
+        // 次の契機: 同じ異常。前の問い合わせ（覚えの書き込みまで）が終わってから呼ぶ
+        // timing-ok: 前の問い合わせが完了したか観測できる口がなく、契機間の余裕として残す。
+        std::thread::sleep(Duration::from_millis(500));
+        poller.poll("dev-1");
+        let h = wait_history(|h| h.len() == 1 && content(&h[0]).contains("silent"));
+        assert_eq!(h[0].Tag().unwrap().to_string(), BACKUP_TAG);
+        assert_eq!(*sounds.lock().unwrap(), vec![true, false], "出した音の指定");
+        let silent = server_alert_xml(&[stale_backup()], false);
+        assert!(
+            build_toast_tagged(&silent, false, BACKUP_TAG)
+                .unwrap()
+                .SuppressPopup()
+                .unwrap(),
+            "音なしの差し替えは画面の端に出ない設定"
+        );
+
+        clear();
     }
 
     // Scenario: PC の途切れの通知は Windows の通知として出る
