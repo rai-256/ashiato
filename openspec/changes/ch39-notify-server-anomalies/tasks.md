@@ -84,14 +84,14 @@ Windows の実行時テスト（`tests/runtime_windows.rs`）は Windows でし�
 
 `crates/collector-windows/src/runtime.rs`（`poll_outages` の隣に `poll_server_alerts`、`attach_notices` に問い合わせの差し替え口（`ServerAlertQuery`）を足す）・`watch.rs`（途切れの後に 1 回問い合わせ、同じ `decide` と覚え）・`main.rs`（見張りに本物の問い合わせを渡す）。試験は `runtime.rs` と `watch.rs` の `#[cfg(test)]`。design D6（仮）。
 
-- [ ] 7.1 収集アプリの契機に足す。偽の問い合わせで、時計の測定の契機に 1 回だけ端末識別子つきで問い合わせること、測り直しの契機・送り先の確認待ちでは問い合わせないこと、通知を出せなくても送る周期が続くことを見る。
+- [x] 7.1 収集アプリの契機に足す。偽の問い合わせで、時計の測定の契機に 1 回だけ端末識別子つきで問い合わせること、測り直しの契機・送り先の確認待ちでは問い合わせないこと、通知を出せなくても送る周期が続くことを見る。
   Scenario: `PC はサーバの異常の一覧を時計の測定の契機で 1 回読む` / `サーバの異常の通知を出せなければ諦めたことがログに残る` / `サーバの異常の通知を出せなくても収集は止まらない`（どちらも PC の側。携帯の側は 9.2）。
   検証: `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch39_pc_poll_ && test "$(cargo test -p ashiato-collector-windows --lib ch39_pc_poll_ -- --list 2>/dev/null | grep -c ": test$")" -ge 4'` rc=0（`-- --list` で 4 本以上）
-- [ ] 7.2 見張りに足す。CH35 の試験 `収集アプリが止まっていれば見張りが途切れを知らせる` の要求の数の assert を「途切れ 1 件とサーバの異常の一覧 1 件、どちらも端末識別子つき」に直す（印の名前は変えない）。見張りの入口と収集アプリの入口を同じ `server-alert-notice.json` で交互に通す試験を書く。途切れの問い合わせが届かなかった回も一覧を 1 回問い合わせることを試験する。
+- [x] 7.2 見張りに足す。CH35 の試験 `収集アプリが止まっていれば見張りが途切れを知らせる` の要求の数の assert を「途切れ 1 件とサーバの異常の一覧 1 件、どちらも端末識別子つき」に直す（印の名前は変えない）。見張りの入口と収集アプリの入口を同じ `server-alert-notice.json` で交互に通す試験を書く。途切れの問い合わせが届かなかった回も一覧を 1 回問い合わせることを試験する。
   CH35 の「要求を送らない」系の 5 本（`収集アプリが動いていれば見張りは問い合わせない`・`送り先の確認待ちの PC では見張りは何もしない`・`自動起動を外した PC では見張りは何もしない`・`設定の無い PC では見張りは何もしない`・`見張りは記録を送らない`）の試験に、サーバの異常の一覧の問い合わせも 0 件であることの assert を足す（印の名前は変えない。review/spec.md R7）。
   Scenario: `PC の収集アプリが止まっていれば見張りがサーバの異常を知らせる` / `見張りが鳴らしたサーバの異常で PC の収集アプリは鳴り直さない`。
   検証: `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch39_watch_ && test "$(cargo test -p ashiato-collector-windows --lib ch39_watch_ -- --list 2>/dev/null | grep -c ": test$")" -ge 3'` rc=0（`-- --list` で 3 本以上） / `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch35_watch_run_ && test "$(cargo test -p ashiato-collector-windows --lib ch35_watch_run_ -- --list 2>/dev/null | grep -c ": test$")" -ge 13'` rc=0（`-- --list` で 13 本以上）
-- [ ] 7.3 CH35 の PC の通知と ST56 の通知が変わらない。
+- [x] 7.3 CH35 の PC の通知と ST56 の通知が変わらない。
   検証: `./openspec/changes/ch39-notify-server-anomalies/check-ch35-unchanged.sh` rc=0（`-- --list` で 90 本以上） / `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib st56_ && test "$(cargo test -p ashiato-collector-windows --lib st56_ -- --list 2>/dev/null | grep -c ": test$")" -ge 68'` rc=0（`-- --list` で 68 本以上）
 
   （訂正 2026-12-12: 検証の入口を「bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch35_ && test "$(cargo test -p ashiato-collector-windows --lib ch35_ -- --list 2>/dev/null | grep -c ": test$")" -ge 90'」から上の入口に。受け入れ条件は変えない。理由: 下限 90 本はソースの fn ch35_ の数（93）から数えた誤り。Linux の --lib で走る ch35_ は main（merge-base）でも 77 本で、CH39 は ch35_ の試験を足しも消しもしない。77 本が全部通っても下限で必ず落ちる 実証: evidence.jsonl 2026-12-12T12:12:58+00:00 FAIL。承認: machine: evidence.jsonl 2026-12-12T12:27:53+00:00 PASS。記録: plan-corrections.md）
