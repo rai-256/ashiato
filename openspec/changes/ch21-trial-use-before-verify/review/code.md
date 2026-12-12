@@ -104,6 +104,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: NOT ADDRESSED（re-review 3 @948c903fff6bb339db51c364fbb298f3d2faa830）: tools/tsukau/public-title.sh:63-65 の IPv6 の形は `::` を必須にしたので、省略の無い私設網の IPv6（fd7a:115c:a1e0:ab12:4843:cd96:6258:1234）が伏せられずに出る（実行で確認、rc=0）。パスの形は伏せる
 - 判定: ADDRESSED（re-review 4 @9413e8cf35bcca73f5b94c2d9d165c924028fd24）
 - 判定: ADDRESSED（re-review 5 @a6476032c5948381d7cc36f64053789a0ff0af2b）
+- 判定: ADDRESSED（re-review 6 @a7423960e62e35020a9eb72ce51bd6a9626a2b06）
 
 ## R2. 手で呼ぶ `/tsukau` の席には `adb` が見えるのに、CH21.md と携帯の案内は「席の PATH に adb は無い」と書いたまま
 - 成果物: docs/changes/CH21.md / tools/tsukau/env-hook.sh / tools/tsukau/tsukau.json / docs/testing.md
@@ -127,6 +128,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 2 @98355ef85f6b221904e8ad21094a17d57b8eb43b）
 - 判定: ADDRESSED（re-review 3 @948c903fff6bb339db51c364fbb298f3d2faa830）
 - 判定: ADDRESSED（re-review 5 @a6476032c5948381d7cc36f64053789a0ff0af2b）
+- 判定: ADDRESSED（re-review 6 @a7423960e62e35020a9eb72ce51bd6a9626a2b06）
 
 ## R4. 11.3 の placed.json は閉じた依頼（#332・#333）を指し、12/11 の追記は生きている依頼の番号を逆に書いている
 - 成果物: openspec/changes/ch21-trial-use-before-verify/harness2-request.placed.json / harness2-request-seat-path.placed.json / docs/changes/CH21.md / tasks.md / proposal.md / design.md
@@ -137,6 +139,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 処置: fixed 11.3 —— placed.json を処置 #338 と `seat_hide` #337 に更新し、tasks.md・proposal.md・design.md・CH21.md の 12/11 追記も同じ対応に直した。
 - 判定: ADDRESSED（re-review 1 @9bb937edd9854645123dd19bffae0ba5f5c73b61）
 - 判定: ADDRESSED（re-review 3 @948c903fff6bb339db51c364fbb298f3d2faa830）
+- 判定: ADDRESSED（re-review 6 @a7423960e62e35020a9eb72ce51bd6a9626a2b06）
 
 ## R5. Sandbox の外へ通す範囲の組み立ては、私用の範囲を含む広い範囲を落とさない
 - 成果物: tools/tsukau/env-hook.sh（net_rules）
@@ -159,6 +162,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 2 @98355ef85f6b221904e8ad21094a17d57b8eb43b）
 - 判定: ADDRESSED（re-review 3 @948c903fff6bb339db51c364fbb298f3d2faa830）
 - 判定: ADDRESSED（re-review 5 @a6476032c5948381d7cc36f64053789a0ff0af2b）
+- 判定: ADDRESSED（re-review 6 @a7423960e62e35020a9eb72ce51bd6a9626a2b06）
 
 
 ## R7. 「席が終わらなくても上限で打ち切る」の試験は、準備の `timeout` を外しても通る
@@ -171,6 +175,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 2 @98355ef85f6b221904e8ad21094a17d57b8eb43b）
 - 判定: ADDRESSED（re-review 3 @948c903fff6bb339db51c364fbb298f3d2faa830）
 - 判定: ADDRESSED（re-review 5 @a6476032c5948381d7cc36f64053789a0ff0af2b）
+- 判定: ADDRESSED（re-review 6 @a7423960e62e35020a9eb72ce51bd6a9626a2b06）
 
 ## code-verify の結論
 - 結論: 申告と実測が不一致（7 件。R1〜R7。tasks の `[x]` 17 件のうち、この回に走らせた検証コマンドは全部 rc=0。ずれは、公開に出す題の形（R1）、12/11 に Task 12 を外したときの文書と番号の追随（R2〜R4）、外へ通す範囲の判定と試験（R5）、作り直した回に前の回の候補が出ないこと（R6）、準備の打ち切りを観測しない試験（R7）。R1〜R6 は前回の指摘で、コードは変わっておらず、この回に全部再現した）
@@ -208,6 +213,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 2 @98355ef85f6b221904e8ad21094a17d57b8eb43b）
 - 判定: ADDRESSED（re-review 3 @948c903fff6bb339db51c364fbb298f3d2faa830）
 - 判定: ADDRESSED（re-review 5 @a6476032c5948381d7cc36f64053789a0ff0af2b）
+- 判定: ADDRESSED（re-review 6 @a7423960e62e35020a9eb72ce51bd6a9626a2b06）
 
 ## R9. The ready loop waits until both the web screen and the API `/healthz` respond. The check after the loop only looks at the web screen. If the API never becomes healthy within READY_WAIT_S, ready is still written and the seat starts. Fix: after the loop, also require `curl -sf http://127.0.0.1:$api/healthz`, and fail (stop_stack; exit 1) if it does not answer.
 - 成果物: tools/tsukau/env-hook.sh:154
@@ -238,6 +244,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: NOT ADDRESSED（re-review 3 @948c903fff6bb339db51c364fbb298f3d2faa830）: tools/verify-prep.sh:152 の上限が 9960 から 9360（total_s と同じ）に戻り、余白が無い。setsid は内側の timeout のプロセス群に届かず、tools/tsukau/verify-batch.sh:560 は前面実行なので trap が遅れたまま KILL される
 - 判定: NOT ADDRESSED（re-review 4 @9413e8cf35bcca73f5b94c2d9d165c924028fd24）: tools/verify-prep.sh:157 の上限は 9360 のままで、tools/tsukau/verify-batch.sh:147 の TOTAL_LIMIT_S（内側の合計）と同じで余白が無い。この直しはどちらのファイルにも触れておらず、処置の「600 秒長くし」は今のコードと合わない
 - 判定: ADDRESSED（re-review 5 @a6476032c5948381d7cc36f64053789a0ff0af2b）
+- 判定: ADDRESSED（re-review 6 @a7423960e62e35020a9eb72ce51bd6a9626a2b06）
 
 ## R12. When the id cannot be read from the `wsb start` output, up_pc falls back to the first line of `wsb list`. The 'no other Sandbox running' check happened earlier, so a Sandbox someone else starts in between can be taken as this run's Sandbox. Fix: compare the list taken before and after start and take only the new id, or fail when the id cannot be parsed.
 - 成果物: tools/tsukau/env-hook.sh:382
@@ -275,6 +282,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 
 - 処置: fixed 5.1 —— `verify-prep.sh` の既定の上限を `verify-batch.sh --print-limits` と同じ 9360 秒に戻し、自己試験の Scenario 名・値を仕様どおりに戻した。Sandbox の許可規則の Scenario 名も正典に合わせ、既存の外向き Allow 規則を全て無効化する検査は残した。
 - 判定: ADDRESSED（re-review 2 @98355ef85f6b221904e8ad21094a17d57b8eb43b）
+- 判定: NOT ADDRESSED（re-review 6 @a7423960e62e35020a9eb72ce51bd6a9626a2b06）: check_scenarios は rc=0 になったが、spec.md:379,:432-434 はまだ container=off と理由の Container: allow outbound を求める。実装の印は outbound-allow=off（tools/tsukau/pc/block.ps1:32）で、断る理由（tools/tsukau/env-hook.sh:483,490）に Container: allow outbound は無い
 
 ## R16. R6 の直しで段落は「ST12（t1、候補 1 件（…））」になった。spec は「（ID と tag だけ）」（:210、:215）と言い、Scenario（:324、:334）は「前の回で試した: ST12（t1）」を求めるので、どちらにも反する。試験だけを `ST12（t1、` に緩めてある。
 - 成果物: openspec/changes/ch21-trial-use-before-verify/specs/verify-environment/spec.md
@@ -283,6 +291,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 
 - 処置: fixed D37 仮 —— design D37 の「前の回の候補件数と番号を残す」決定を spec の Requirement と Scenario に写し、題は常に固定の伏せ文言にすることを明記した。
 - 判定: ADDRESSED（re-review 2 @98355ef85f6b221904e8ad21094a17d57b8eb43b）
+- 判定: ADDRESSED（re-review 6 @a7423960e62e35020a9eb72ce51bd6a9626a2b06）
 
 ## R17. IPv6 の形が広すぎ、「12:34」「16:9」「std::fs」を含む題も伏せる。逆に `${HOME}/x` と、後ろに `/` の無い `$HOME` は通る（spec は `$HOME` を伏せると言う）。
 - 成果物: tools/tsukau/public-title.sh
@@ -304,6 +313,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 2 @98355ef85f6b221904e8ad21094a17d57b8eb43b）
 - 判定: ADDRESSED（re-review 3 @948c903fff6bb339db51c364fbb298f3d2faa830）
 - 判定: ADDRESSED（re-review 5 @a6476032c5948381d7cc36f64053789a0ff0af2b）
+- 判定: ADDRESSED（re-review 6 @a7423960e62e35020a9eb72ce51bd6a9626a2b06）
 
 ## R19. 手で呼ぶ席に「端末を触らない」と言うが、同じ節は phone.sh で触れと案内している。手で呼んだ携帯の席が phone.sh まで使わずに終わりうる。
 - 成果物: tools/tsukau/env-hook.sh
@@ -356,6 +366,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: NOT ADDRESSED（re-review 3 @948c903fff6bb339db51c364fbb298f3d2faa830）: tools/verify-prep.sh:156。setsid の有無で再現の結果は同じで、内側の timeout の子は外側の上限で TERM を受けず、verify-batch の trap も走らない。自己試験（tools/tsukau/verify-batch.sh:1389,1393）は & wait の形で、inner-term は内側の 20 秒の期限切れで書かれるので欠陥を検出しない
 - 判定: NOT ADDRESSED（re-review 4 @9413e8cf35bcca73f5b94c2d9d165c924028fd24）: tools/verify-prep.sh:157 と tools/tsukau/verify-batch.sh:536,560（前面の内側 timeout）は変わっていない。同じ形の再現で外側の上限 2 秒に対し rc=124 elapsed=8 となり、trap は内側の期限切れまで遅れた。自己試験 verify-batch.sh:1389 は & wait の形なので検出しない
 - 判定: ADDRESSED（re-review 5 @a6476032c5948381d7cc36f64053789a0ff0af2b）
+- 判定: ADDRESSED（re-review 6 @a7423960e62e35020a9eb72ce51bd6a9626a2b06）
 
 ## R22. 新しい IPv6 の形では、「addr:fe80::1」（英字のラベルの直後）と末尾が「::」の「fe80::」が伏せられずに公開の題に出る（前の形は伏せた）。「IPv6:fd7a:115c:a1e0::2」も出る
 - 成果物: tools/tsukau/public-title.sh
@@ -422,6 +433,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - kind: technical
 
 - 処置: fixed 5.1 —— 外側の既定 9960 秒（内側 9360 秒 + cleanup 600 秒）を spec と Task 5.1 の記述・Scenario 名に合わせ、Scenario 突合を回復した。
+- 判定: ADDRESSED（re-review 6 @a7423960e62e35020a9eb72ce51bd6a9626a2b06）
 
 ## R27. 監督役が killpg(SIGTERM) の直後に子を待たず sys.exit するので、timeout -k 60 の KILL が batch のプロセス群に届かない。TERM を無視する偽の台本と timeout -k 1 2 で rc=124 elapsed=15 となり、$(...) は子が自分で終わるまで待った
 - 成果物: tools/verify-prep.sh
@@ -429,3 +441,11 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - kind: technical
 
 - 処置: fixed 5.1 —— 監督役は TERM 後に cleanup の猶予を待ち、期限を過ぎれば batch の process group へ KILL を送って回収する。監督役自身が外側の KILL で死ぬ場合も、親終了時に batch を強制終了する。TERM を無視する内側 timeout を上限 2 秒・KILL 猶予 1 秒で再現し、5 秒以内の片付けを自己試験に固定した。
+- 判定: ADDRESSED（re-review 6 @a7423960e62e35020a9eb72ce51bd6a9626a2b06）
+
+## settle_review（re-review 6 @a742396）: 処置の直しが新しく壊したもの
+
+## R28. 監督役が TERM の経路で必ずデッドロックする。stop_child は主処理の child.wait() が非再入の _waitpid_lock を持ったまま呼ばれるので、ハンドラ内の wait(timeout) は子が終わっていても回収できず猶予を使い切り（本番の既定で 55 秒）、続く child.wait()（:189）は戻らない。上限 2 秒・猶予 20 秒の再現で、TERM ですぐ終わる子でも rc=137 elapsed=22。終われるのは外側の timeout -k の KILL のためで、-k を伴わない TERM・HUP・INT が直接届くと戻らない。自己試験（verify-batch.sh:1397-1399）は elapsed<=5 だけを見るので、この欠陥を隠して通る。ハンドラ内で wait を呼ばず主処理に戻して待ち、group への KILL は残すのがよい
+- 成果物: tools/verify-prep.sh
+- 根拠: tools/verify-prep.sh:183-189（re-review 6 の New Breakage。Important）
+- kind: technical
