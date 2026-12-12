@@ -248,3 +248,27 @@
 - 結論: 申告と実測が不一致（12 件。R1〜R12）。検証コマンドの rc が違うのは R6 の 1 件で、ほかは rc=0 のまま主張を確かめていないか、本番の経路に無い。重いのは R1（送る仕事が本番から起きない）・R2（id の違う保管庫や私設網の外へ送る）・R3（`backup-encrypt` の後にサーバが起きない）
 - 確かめた範囲: 22 件の検証コマンド（rest-server つきの `cargo test --workspace`・Windows 向けの clippy・各 `--self-test`・`check-*`・`check_scenarios`・`check_chain`）、restic の指紋と鍵の指紋の独立の計算、守るものを潰した複製での `restic.sh` と `check-offsite.sh`、受け口を外した拠点外の試験、作業ツリーで 8 つの値と分岐を一時に変えた ST31 の試験、一時の試験 5 本（spawn に `curl`・指紋・installer が書いた設定をサーバで読む・サーバの組を installer で解く・id の違う保管庫へ送る）、送る経路と設定の配線の grep
 - 見ていない範囲: Windows の実機と CI の `install-windows`（資格情報ストア・ACL・サービスの起こし直し）、本人の機器の rest-server と Tailscale（12.1）、年をまたぐ保持の実時間の走り、2 GB を超える区切りの実際の送り、手 6 の再起動・応答が読めない・件数が合わない経路
+
+## security review（9b644ff..d8d2ec4）
+
+見た経路:
+- `GET /backup-status`（既存の口に `offsite` の欄を足した）→ `backup::status::read_offsite` → `offsite/status.json`・`offsite/key.json` の決まった欄だけを返す。未ログインは 401、収集の token は 403 で欄が出ない（4）
+- 起動時 `service.rs:833` → `offsite::key::load_or_import`（`settings\offsite-key.handoff` を読み、資格情報ストアへ）・`consume_new_repository_request`。ログは決まった語だけで鍵・URL・パスを載せない（3）
+- 拠点内の暗号化を入れた回 `backup/run.rs:1303` → DB の平文の写しを `backups\staging\<組>` に置く → 確かめ・暗号化 → `run.rs:1442` で消す。途中で失敗すると消さない（R13。4）
+- 拠点外へ送る・保持・restic（`offsite/sender.rs` `retention.rs` `restic.rs`）→ 本番のコードからどこからも呼ばれない（`grep 'Sender::\|offsite::sender\|offsite::retention\|offsite::restic'` が試験の外で 0 件。既出の R1）。秘密は引数でなく環境変数（`restic.rs:349`）（3）
+- インストーラ `offsite-key new|enter` → 空のファイルを作って `icacls /inheritance:r`（サービスと Administrators だけ）→ 鍵を書いて rename → サーバが取り込んで消す。`test_hook!("KEY")` は `cfg(ashiato_test_build)` の外では `None`（`main.rs:18`）（3）
+- `offsite-dest` → rest-server のパスワードは `rpassword` で読み、既存の `server.json`（ST55 の ACL）へ。端末に出すのは URL だけ（3）
+- `backup-decrypt <組> <出力>` → `read_dir` で辿るので組の中の名前が出力の外へ出ない。出力先は本人が選ぶ（3）
+- `winsvc::write_offsite_key` → `CRED_PERSIST_LOCAL_MACHINE`（移動プロファイルへ載らない）（2）
+- 依存: `age 0.11.5`・`hkdf 0.12` と、その推移の 57 件はどれも crates.io（`Cargo.lock` の `source` が全件 registry）。名前の取り違えは見当たらない。restic は `tools/release/restic.sh` が lock の SHA-256 と照合してから置く（2）
+- 開発用の `tools/st31-offsite-env.sh` は rest-server の docker を `-p $ASHIATO_REST_PORT:8000`（全アドレス）・既定のパスワードで起こすが、中身は試験の作り物だけ（2）
+安全の決め手: 新しく外へ見える口は既存の `/backup-status` の欄の追加だけで、既存の画面のログインを必ず通る —— 確かさ 4。一時の試験（`st30_tests::status` に置き、走らせた後に戻した）で `offsite/status.json` に `key_fingerprint:"abcdef12"` を置き、ログインなし → `401 unauthorized`、`Bearer <収集の token>` → `403 forbidden`、どちらも本文に指紋が無い。ログインした cookie でだけ `offsite={…"key_fingerprint":"abcdef12"…}` が返った。外への送信先（rest-server・私設網の確かめ）は本番から起きないので、この差分では外へ出る経路そのものが無い（確かさ 3。R1 を直すと D2 の私設網の確かめと R2 がこの席の見る経路になる）
+見ていない範囲: Windows の実機での ACL（`icacls` の結果・資格情報ストアをサービスのアカウントが読めること）、R1 を直した後の送る経路（平文の `offsite/staging` の後始末・`ASHIATO_OFFSITE_ALLOWED_NETS` の扱い）、`elevation_script` に渡す引数の引用
+
+## R13. 拠点内の暗号化を入れた回が途中で失敗すると、DB の平文の写しが `backups\staging\<組>` に残り続ける（次の成功の回も、保持も消さない）
+- 成果物: crates/server/src/backup/run.rs
+- 根拠: `run.rs:1303〜1313` で暗号化を入れた回は DB を `config.state_dir.join("staging").join(name)` へ平文で写す。消すのは最後まで進んだときの `run.rs:1442` の `remove_tree(&cleanup_stage)` だけで、その手前の早い戻り —— 増分の元を解けない（`:1328`）、`copied != Tool::Done`（`:1395`）、`pg_verifybackup` が通らない（`:1408`）、目録を読めない（`:1416`）、暗号化の途中の停止・失敗（`:1428` の `MediaCopyFailed`）—— はどれも消さない。`staging` を掃く処理は他に無い（`grep -rn '"staging"' crates/server/src` で試験の外は `run.rs:1305` の 1 件）。組の名前は回ごとに違うので、失敗するたびに写しが 1 つずつ増え、組の保持（ST30）の数える対象でもない。
+  一時の試験（`st30_tests::run` に置き、走らせた後に戻した）で、`local_encryption` を入れた設定と偽の `pg_verifybackup` の `verify-fail` で 2 回取り、その後に成功の回を 1 回取った: `RESULT Err(VerifyFailed)` → `LEFT ["db/backup_manifest"]` → 2 回目の後 `LEFT2` が 2 件 → 成功の後も `LEFT3` が 2 件のまま（偽の道具なので中身は目録だけ。本物の `pg_basebackup` ならここに DB の全体が平文で残る）（確かさ 4）
+  本人が拠点内の暗号化を入れる（Q1・D5「状態の置き場で扱う平文は DB の写しだけ」・手順 5「DB の一時の写しを消す」）のは平文を置かないためなので、入れているのに行動の履歴の全体が平文で期限なく残る。後で消した記録もこの写しには残り、端末やドライブを拾った人には暗号化した組より先にこちらが読める
+- kind: technical
+- 提案: `db_stage` を守る guard（`Drop` で `remove_tree`）にして、どの戻りでも消す。加えて、回の初めに `backups\staging` の下の前の回の残りを掃く（落ちた・止まった回の分）。失敗の分岐ごとに「`staging` が空」を見る試験を置く
