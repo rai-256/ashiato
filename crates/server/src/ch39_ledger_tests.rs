@@ -1,0 +1,292 @@
+use chrono::{DateTime, Utc};
+
+use crate::backup::alert::{BackupAlert, BackupAlertKind, Judged};
+use crate::server_alert_store::judge_and_record;
+use crate::testdb;
+
+fn at(text: &str) -> DateTime<Utc> {
+    text.parse().unwrap()
+}
+
+fn stale(since: &str) -> Judged {
+    Judged::Ready(Some(BackupAlert {
+        kind: BackupAlertKind::Stale,
+        since: Some(at(since)),
+    }))
+}
+
+async fn rows(
+    pool: &sqlx::PgPool,
+    user: uuid::Uuid,
+) -> Vec<(
+    String,
+    Option<i64>,
+    Option<String>,
+    Option<DateTime<Utc>>,
+    Option<String>,
+)> {
+    sqlx::query_as(
+        "SELECT event, alert_id, kind, counted_from, device_id
+           FROM core.server_alert_ledger
+          WHERE user_id = $1
+          ORDER BY id",
+    )
+    .bind(user)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+// Scenario: 新しく起きた異常は台帳に始まりが 1 行残る
+async fn ch39_ledger_opened_once_for_repeated_judgement() {
+    let pool = testdb::pool().await;
+    let user = uuid::Uuid::new_v4();
+    let now = at("2026-12-10T00:00:00Z");
+    let first = judge_and_record(&pool, user, now, None, stale("2026-12-07T00:00:00Z"))
+        .await
+        .unwrap();
+    let second = judge_and_record(
+        &pool,
+        user,
+        now + chrono::TimeDelta::hours(1),
+        None,
+        stale("2026-12-07T00:00:00Z"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].alert_id, second[0].alert_id);
+    assert_eq!(
+        rows(&pool, user)
+            .await
+            .iter()
+            .filter(|row| row.0 == "opened")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+// Scenario: 種類が変わると台帳に 1 行残る
+async fn ch39_ledger_records_kind_change() {
+    let pool = testdb::pool().await;
+    let user = uuid::Uuid::new_v4();
+    let now = at("2026-12-10T00:00:00Z");
+    judge_and_record(
+        &pool,
+        user,
+        now,
+        None,
+        Judged::Ready(Some(BackupAlert {
+            kind: BackupAlertKind::ChosenUnavailable,
+            since: Some(now),
+        })),
+    )
+    .await
+    .unwrap();
+    let result = judge_and_record(
+        &pool,
+        user,
+        now + chrono::TimeDelta::hours(1),
+        None,
+        stale("2026-12-10T01:00:00Z"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result[0].kind, "backup_stale");
+    assert_eq!(
+        rows(&pool, user)
+            .await
+            .iter()
+            .filter(|row| row.0 == "changed")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+// Scenario: 直ると台帳に直ったことが 1 行残る
+async fn ch39_ledger_records_close() {
+    let pool = testdb::pool().await;
+    let user = uuid::Uuid::new_v4();
+    let now = at("2026-12-10T00:00:00Z");
+    judge_and_record(&pool, user, now, None, stale("2026-12-07T00:00:00Z"))
+        .await
+        .unwrap();
+    assert!(judge_and_record(
+        &pool,
+        user,
+        now + chrono::TimeDelta::hours(1),
+        None,
+        Judged::Ready(None)
+    )
+    .await
+    .unwrap()
+    .is_empty());
+    assert_eq!(
+        rows(&pool, user)
+            .await
+            .iter()
+            .filter(|row| row.0 == "closed")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+// Scenario: 端末に初めて返した異常が台帳に残る
+async fn ch39_ledger_records_first_delivery_per_device() {
+    let pool = testdb::pool().await;
+    let user = uuid::Uuid::new_v4();
+    let now = at("2026-12-10T00:00:00Z");
+    judge_and_record(&pool, user, now, Some("A"), stale("2026-12-07T00:00:00Z"))
+        .await
+        .unwrap();
+    judge_and_record(
+        &pool,
+        user,
+        now + chrono::TimeDelta::hours(1),
+        Some("A"),
+        stale("2026-12-07T00:00:00Z"),
+    )
+    .await
+    .unwrap();
+    judge_and_record(
+        &pool,
+        user,
+        now + chrono::TimeDelta::hours(2),
+        Some("B"),
+        stale("2026-12-07T00:00:00Z"),
+    )
+    .await
+    .unwrap();
+    let rows = rows(&pool, user).await;
+    assert_eq!(rows.iter().filter(|row| row.0 == "delivered").count(), 2);
+    assert!(rows.iter().any(|row| row.4.as_deref() == Some("A")));
+    assert!(rows.iter().any(|row| row.4.as_deref() == Some("B")));
+}
+
+#[tokio::test]
+// Scenario: 種類が変わっても届けた行は増えない
+async fn ch39_ledger_does_not_redeliver_after_kind_change() {
+    let pool = testdb::pool().await;
+    let user = uuid::Uuid::new_v4();
+    let now = at("2026-12-10T00:00:00Z");
+    judge_and_record(
+        &pool,
+        user,
+        now,
+        Some("A"),
+        Judged::Ready(Some(BackupAlert {
+            kind: BackupAlertKind::ChosenUnavailable,
+            since: Some(now),
+        })),
+    )
+    .await
+    .unwrap();
+    judge_and_record(
+        &pool,
+        user,
+        now + chrono::TimeDelta::hours(1),
+        Some("A"),
+        stale("2026-12-10T01:00:00Z"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        rows(&pool, user)
+            .await
+            .iter()
+            .filter(|row| row.0 == "delivered")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+// Scenario: 端末識別子の無い問い合わせはサーバの異常を届けたことを残さない
+async fn ch39_ledger_does_not_record_delivery_without_device() {
+    let pool = testdb::pool().await;
+    let user = uuid::Uuid::new_v4();
+    judge_and_record(
+        &pool,
+        user,
+        at("2026-12-10T00:00:00Z"),
+        None,
+        stale("2026-12-07T00:00:00Z"),
+    )
+    .await
+    .unwrap();
+    assert!(rows(&pool, user)
+        .await
+        .iter()
+        .all(|row| row.0 != "delivered"));
+}
+
+#[tokio::test]
+// Scenario: サーバの異常の台帳の行は書き換えられない
+async fn ch39_ledger_is_append_only() {
+    let pool = testdb::pool().await;
+    let user = uuid::Uuid::new_v4();
+    judge_and_record(
+        &pool,
+        user,
+        at("2026-12-10T00:00:00Z"),
+        None,
+        stale("2026-12-07T00:00:00Z"),
+    )
+    .await
+    .unwrap();
+    let update = sqlx::query("UPDATE core.server_alert_ledger SET event = 'closed'")
+        .execute(&pool)
+        .await;
+    let delete = sqlx::query("DELETE FROM core.server_alert_ledger")
+        .execute(&pool)
+        .await;
+    assert!(update.is_err());
+    assert!(delete.is_err());
+}
+
+#[tokio::test]
+// Scenario: サーバの異常の台帳に記録の値と置き場の場所が載らない
+async fn ch39_ledger_has_only_non_sensitive_columns() {
+    let pool = testdb::pool().await;
+    let columns: Vec<String> = sqlx::query_scalar(
+        "SELECT column_name FROM information_schema.columns
+          WHERE table_schema = 'core' AND table_name = 'server_alert_ledger'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(columns.iter().any(|column| column == "user_id"));
+    for forbidden in [
+        "record",
+        "raw",
+        "coordinate",
+        "path",
+        "place",
+        "failure_kind",
+    ] {
+        assert!(
+            !columns.iter().any(|column| column == forbidden),
+            "unexpected column {forbidden}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn ch39_ledger_pending_does_not_write() {
+    let pool = testdb::pool().await;
+    let user = uuid::Uuid::new_v4();
+    judge_and_record(
+        &pool,
+        user,
+        at("2026-12-10T00:00:00Z"),
+        None,
+        Judged::Pending,
+    )
+    .await
+    .unwrap();
+    assert!(rows(&pool, user).await.is_empty());
+}

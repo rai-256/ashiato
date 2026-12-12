@@ -1,0 +1,146 @@
+//! サーバが判定した異常の追記専用台帳（CH39 / design D8）。
+
+use crate::backup::alert::{BackupAlertKind, Judged};
+use chrono::{DateTime, Utc};
+
+/// 台帳の始まりの識別子と、現在の異常の数え始め。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerAlert {
+    pub alert_id: i64,
+    pub domain: String,
+    pub kind: String,
+    pub since: DateTime<Utc>,
+}
+
+fn kind_name(kind: BackupAlertKind) -> &'static str {
+    match kind {
+        BackupAlertKind::Stale => "backup_stale",
+        BackupAlertKind::ChosenUnavailable => "backup_chosen_unavailable",
+        BackupAlertKind::Unreadable => "backup_unreadable",
+    }
+}
+
+/// 判定済みのバックアップ異常を、同じ利用者の問い合わせ同士で直列化して台帳へ反映する。
+/// `Pending` は判定そのものがまだ無いため、読み書きとも行わない。
+pub async fn judge_and_record(
+    pool: &sqlx::PgPool,
+    user: uuid::Uuid,
+    now: DateTime<Utc>,
+    device_id: Option<&str>,
+    judged: Judged,
+) -> Result<Vec<ServerAlert>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('server_alert_ledger:' || $1::text, 0))",
+    )
+    .bind(user)
+    .execute(&mut *tx)
+    .await?;
+
+    if matches!(judged, Judged::Pending) {
+        tx.commit().await?;
+        return Ok(Vec::new());
+    }
+
+    let current: Option<(i64, String, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT opened.id, latest.kind, latest.counted_from
+           FROM core.server_alert_ledger opened
+           JOIN LATERAL (
+             SELECT kind, counted_from
+               FROM core.server_alert_ledger
+              WHERE (id = opened.id OR alert_id = opened.id)
+                AND event IN ('opened', 'changed')
+              ORDER BY id DESC LIMIT 1
+           ) latest ON true
+          WHERE opened.user_id = $1 AND opened.event = 'opened'
+            AND NOT EXISTS (
+              SELECT 1 FROM core.server_alert_ledger closed
+               WHERE closed.alert_id = opened.id AND closed.event = 'closed'
+            )
+          ORDER BY opened.id DESC LIMIT 1",
+    )
+    .bind(user)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let active = match judged {
+        Judged::Ready(None) => {
+            if let Some((id, _, _)) = current {
+                sqlx::query(
+                    "INSERT INTO core.server_alert_ledger (user_id, alert_id, event, domain, judged_at)
+                     VALUES ($1, $2, 'closed', 'backup', $3)",
+                )
+                .bind(user)
+                .bind(id)
+                .bind(now)
+                .execute(&mut *tx)
+                .await?;
+            }
+            tx.commit().await?;
+            return Ok(Vec::new());
+        }
+        Judged::Ready(Some(alert)) => {
+            let kind = kind_name(alert.kind);
+            let counted_from = alert.since.unwrap_or(now);
+            match current {
+                Some((id, current_kind, current_since)) if current_kind == kind => {
+                    (id, current_kind, current_since)
+                }
+                Some((id, _, _)) => {
+                    sqlx::query(
+                        "INSERT INTO core.server_alert_ledger
+                           (user_id, alert_id, event, domain, kind, counted_from, judged_at)
+                         VALUES ($1, $2, 'changed', 'backup', $3, $4, $5)",
+                    )
+                    .bind(user)
+                    .bind(id)
+                    .bind(kind)
+                    .bind(counted_from)
+                    .bind(now)
+                    .execute(&mut *tx)
+                    .await?;
+                    (id, kind.to_owned(), counted_from)
+                }
+                None => {
+                    let id: i64 = sqlx::query_scalar(
+                        "INSERT INTO core.server_alert_ledger
+                           (user_id, event, domain, kind, counted_from, judged_at)
+                         VALUES ($1, 'opened', 'backup', $2, $3, $4)
+                         RETURNING id",
+                    )
+                    .bind(user)
+                    .bind(kind)
+                    .bind(counted_from)
+                    .bind(now)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                    (id, kind.to_owned(), counted_from)
+                }
+            }
+        }
+        Judged::Pending => unreachable!(),
+    };
+
+    if let Some(device_id) = device_id {
+        sqlx::query(
+            "INSERT INTO core.server_alert_ledger
+               (user_id, alert_id, event, domain, judged_at, device_id)
+             VALUES ($1, $2, 'delivered', 'backup', $3, $4)
+             ON CONFLICT (alert_id, device_id) WHERE event = 'delivered' DO NOTHING",
+        )
+        .bind(user)
+        .bind(active.0)
+        .bind(now)
+        .bind(device_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    tx.commit().await?;
+    Ok(vec![ServerAlert {
+        alert_id: active.0,
+        domain: "backup".to_owned(),
+        kind: active.1,
+        since: active.2,
+    }])
+}
