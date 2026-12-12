@@ -41,7 +41,7 @@
 
 ## Task 2: 鍵と署名ファイルを作るスクリプト
 
-- [ ] 2.1 `tools/release/label-key.sh`（`new <置き場>`: Ed25519 の秘密の鍵の PEM と公開鍵を作る。`test <置き場>`: 試験の鍵を作る。`pub <秘密の鍵>`: 公開鍵を出す。`sign <秘密の鍵> <番号> <commit> <サーバの zip> <PC の収集アプリの zip>`: zip から 4 つの実行ファイルを取り出して D2 の形の署名ファイルを出す。`verify <署名ファイル> <公開鍵> <zip…>`。`--self-test`）。openssl を使う（P19 を走らせて確かさ 4 に上げ、`premises.md` に書く）。
+- [x] 2.1 `tools/release/label-key.sh`（`new <置き場>`: Ed25519 の秘密の鍵の PEM と公開鍵を作る。`test <置き場>`: 試験の鍵を作る。`pub <秘密の鍵>`: 公開鍵を出す。`sign <秘密の鍵> <番号> <commit> <サーバの zip> <PC の収集アプリの zip>`: zip から 4 つの実行ファイルを取り出して D2 の形の署名ファイルを出す。`verify <署名ファイル> <公開鍵> <zip…>`。`--self-test`）。openssl を使う（P19 を走らせて確かさ 4 に上げ、`premises.md` に書く）。
   `tools/release/label-format`（中身 `1`）と、公開鍵の形の説明を持つ `tools/release/label-keys/README.md` を置く（公開鍵は本人が作ってから入れる。D3（仮））。`tools/release/check-artifacts.sh` に `label-verify <署名ファイル> <公開鍵> <zip…>`（`label-key.sh verify` を呼ぶ）を足す。
   共有の材料 `docs/contracts/label-sig-vectors.json`（`label-key.sh sign` で作った署名ファイルと公開鍵と期待する判定。通る 1 件と、番号違い・SHA-256 違い・署名違いの断る 3 件）を置き、Task 1 の関数の試験（名前は `st64_label_vectors`）と `label-key.sh --self-test` の両方が当てる
   検証: `tools/release/label-key.sh --self-test` rc=0 / `tools/release/check-artifacts.sh --self-test` rc=0 / `bash -c 'scripts/quiet-run ct -- cargo test --workspace st64_label_vectors && test "$(cargo test --workspace st64_label_vectors -- --list 2>/dev/null | grep -c ": test$")" -ge 1'` rc=0 / `tools/check-secrets.sh` rc=0
