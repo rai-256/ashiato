@@ -386,6 +386,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 成果物: tools/tsukau/public-title.sh
 - 根拠: tools/tsukau/public-title.sh:65（re-review 4 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed D12 —— IPv6 は圧縮形なら `::`、展開形なら少なくとも 3 個の区切りを必須にして、`12:34:56` は公開の題として残す自己試験を加えた。
 
 ## settle（2026-12-12, re-review 4）
 
