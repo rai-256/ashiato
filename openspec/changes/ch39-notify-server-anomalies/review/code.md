@@ -128,3 +128,43 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - 提案: `main.rs:720` の隣に `server_alert_query.reload(&cfg.base_url, &cfg.api_token);` を足す。試験で「`reload` の後の `fetch` が新しい送り先を打つ」ことを固定するか、送り先を読む口を `outage_query` と 1 つにまとめて、読み直しを忘れられない形にする
 
 範囲外: `/outages` と同じく、`device_id` の長さと `user_id` の値は上限も照合もないまま台帳へ入る（`outage_store.rs:245` の既存の形を写したもの。CH39 が新しく開いた経路ではない）。
+
+## /code-review（60b1818..2c97953）
+
+見た: Claude Code の組み込みの `/code-review`（6 件）。写しは scripts/code_review_record.py
+
+## R10. After the user changes the server URL or API token, the PC collector keeps asking the old server for `/server-alerts` with the old token, so it never shows backup alerts until the process restarts. The config reload branch calls `reload` on `transport`, `date_clock` and `outage_query`, but not on the new `server_alert_query` (created at line 619 and passed to the runtime). Fix: add `server_alert_query.reload(&cfg.base_url, &cfg.api_token);` next to `outage_query.reload(...)`.
+- 成果物: crates/collector-windows/src/main.rs:720
+- 根拠: The user changes base_url or api_token on disk → `cfg.reload_from_disk()` returns Ok(true) → `HttpServerAlertQuery` still holds the old URL and token → each hourly poll gets 401 or no answer → `parse_reply` returns Unreachable → `decide` returns Nothing, so a real backup_stale alert is never shown.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R11. If `status.json` is missing, `judge` returns `Ready(None)` (no alert) as soon as the boot wait ends. It does not look at manifests or at how long it has been. So when the server can never write its status record, every backup can fail and no alert ever fires. Fix: when `Ok(None)` and the boot wait is over, decide from the manifest times or from boot time plus `BACKUP_ALERT_AFTER` instead of returning quiet without conditions.
+- 成果物: crates/server/src/backup/alert.rs:106
+- 根拠: The state folder can't be written (permissions or full disk), so `write_status` fails every run and logs `backup_status_unwritable`. `read_record_for_alert` returns Ok(None), `judge` returns Ready(None), `/server-alerts` stays empty for days, and no device is notified.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R12. When the outage query has just failed because the server is unreachable, the watcher still makes a second blocking request for server alerts, adding up to a 10-second timeout to every watcher run. The result is always Unreachable, so the request does nothing. Fix: skip `server_alert_query.fetch` when `result == OutageResult::Unreachable`.
+- 成果物: crates/collector-windows/src/watch.rs:236
+- 根拠: The server is down and the collector is stopped. Each hourly watcher run first waits about 10 s on `/outages`, then about 10 s more on `/server-alerts`, and the second wait never changes the outcome.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R13. On Android, one alert with a timestamp that can't be parsed throws inside `parse` and drops the whole poll, including the other valid alerts. The web parser (`serverAlerts.ts`) skips only the bad entry, and Windows uses serde. `OffsetDateTime.parse` is called outside the `runCatching` that wraps the JSON decode. Fix: parse each alert inside `runCatching` and use `mapNotNull` to skip bad ones.
+- 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/ServerAlertPoller.kt:49
+- 根拠: The server returns [valid backup_stale, entry with a bad `since`] → DateTimeParseException → pollOnce logs `server_alert_poll_crashed` → the valid stale alert is never shown.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R14. The time in the notice text differs by platform. Windows always adds +9h and prints `12/09 02:00`. Android uses the phone's time zone and prints `12/9 02:00`, while the web uses Asia/Tokyo. The same alert therefore shows different text on PC and phone, and a different hour when the phone's zone is not JST. Fix: pick one rule (Asia/Tokyo with zero-padded `MM/dd`, as on Windows and the web) and apply it in `ServerAlertNotifier.FORMAT` on Android too.
+- 成果物: crates/collector-windows/src/server_alert_notice.rs:476
+- 根拠: Phone set to UTC: Windows shows "最後に取れたのは 12/09 02:00" and Android shows "12/8 17:00" for the same `last_success_at`.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R15. `ServerAlertNotice.LAST_READ_LEVEL` is declared but never used. The storage level is actually read through `StorageNotice.lastReadLevel()`, which has its own key of the same name, so a reader may think this class's prefs hold it. Fix: remove the constant.
+- 成果物: collector-android/app/src/main/kotlin/dev/ashiato/collector/ServerAlertNotice.kt:67
+- 根拠: Someone reads the level from `ServerAlertNotice.PREFS` using this key and always gets null, so the BACKUP_STOPPED filter is silently skipped.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
