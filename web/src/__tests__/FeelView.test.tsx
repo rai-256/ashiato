@@ -391,6 +391,18 @@ describe("送れなかったとき", () => {
     expect(screen.getByTestId("valence-1").getAttribute("aria-pressed")).toBe("true");
     expect(screen.queryByTestId("feel-resend")).toBeNull();
   });
+
+  it("知らない種別は文に出さず、「詳しく」の中だけに出す", async () => {
+    ingest = () => json(400, [{ id: null, duplicate: false, accepted: false, error: "something_new" }]);
+    await open();
+    press("valence-1");
+    await screen.findByTestId("feel-notice-bad");
+    const status = screen.getByTestId("feel-notice");
+    expect(status.textContent).toContain("受け付けられませんでした");
+    expect(status.textContent).not.toContain("something_new");
+    expect(status.textContent).not.toContain("詳しく");
+    expect(screen.getByTestId("why-details").textContent).toContain("something_new");
+  });
 });
 
 describe("断られた理由の文", () => {
@@ -423,6 +435,17 @@ describe("ひとことの上限", () => {
     typeNote(EMOJI.repeat(2000));
     expect(screen.queryByTestId("feel-note-over")).toBeNull();
     expect(posts).toHaveLength(0);
+  });
+
+  it("保留した値を、ひとことを元に戻して欄を離れたときにも送る", async () => {
+    await open();
+    typeNote("あ".repeat(2001));
+    press("valence-1");
+    expect(posts).toHaveLength(0);
+    typeNote("");
+    fireEvent.blur(note());
+    await sent(1);
+    expect(scalesOf(0).map((s) => s.value)).toEqual([1]);
   });
 
   // Scenario: 長すぎるひとことのまま押しても送らない

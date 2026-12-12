@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 import { msg } from "./messages";
 
 const m = msg("common");

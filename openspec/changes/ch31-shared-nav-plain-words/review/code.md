@@ -457,22 +457,32 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - 根拠: web/src/FeelView.tsx:490-514（`{notice?.why !== undefined && <WhyDetails … />}` が `<div role="status" data-testid="feel-notice">` の内側の :513）。直し方: status の div の閉じタグの後ろへ移す（final review 2。Minor）
 - kind: technical
 
+- 処置: fixed 6.1 — `WhyDetails` を `role="status"` の外へ移し、知らせの本文だけを status として読ませる。回帰試験で status に「詳しく」も内部種別も入らず、詳細にだけ入ることを確認した。
+
 ## R38. 知らない種別の名前が「詳しく」の中だけに出ることを描画で確かめる試験が places-change.test.tsx にしか無く、FeelView の rejected 分岐と MasterView の `WriteForm`・`NameForm` では `<WhyDetails>` を消しても全部緑になる（文に名前が出ないことは型と attributes.test.ts が守る）。
 - 成果物: web/src/__tests__/FeelView.test.tsx, web/src/__tests__/master-form.test.tsx
 - 根拠: web/src/__tests__/places-change.test.tsx:173 だけが見る。web/src/FeelView.tsx:384-397、web/src/MasterView.tsx:580-586、web/src/MasterView.tsx:659-665 に対応する試験が無い（final review 2。Minor）
 - kind: technical
+
+- 処置: fixed 6.1 — FeelView、MasterView の WriteForm と NameForm それぞれで、知らない種別が本文に出ず `WhyDetails` にだけ出る描画回帰試験を追加した。
 
 ## R39. 新しいファイル `leave.tsx` と `FailureDetails.tsx` に SPDX の頭書きが無い（他の新しいファイル、例えば SiteNav.tsx には付いている）。`tools/check-spdx.sh` は頭書きの無いファイルを見逃すので CI は落ちない。
 - 成果物: web/src/leave.tsx, web/src/FailureDetails.tsx
 - 根拠: web/src/leave.tsx:1、web/src/FailureDetails.tsx:1（web/src/SiteNav.tsx:1 の `// SPDX-License-Identifier: …` と比べた）（final review 2。Minor）
 - kind: technical
 
+- 処置: fixed 6.1 — 両方の新規 TypeScript ファイルの先頭に既存ファイルと同じ AGPL-3.0-only WITH AdditionRef-ashiato-play-services の SPDX 頭書きを置いた。
+
 ## R40. `places.rejectedOther` の字下げが 4 桁で、`places` の他の鍵（6 桁）とずれている（体裁のみ）。
 - 成果物: web/src/messages.ts
 - 根拠: web/src/messages.ts:690-691（final review 2。Minor）
 - kind: technical
 
+- 処置: fixed 6.1 — `places.rejectedOther` を同じオブジェクト内の鍵と同じ字下げにそろえた。
+
 ## R41. 上限超えで値を保留した後、ひとことを前に送った文と同じ所まで削って欄を離れると、`keepNote` が先に return して保留した値が送られず、ボタンは押された見た目のまま残る。R34 の直しで離れるときの確かめには値が出るようになったが、とどまっている間は気付きにくい。CH31 以前からある振る舞い（範囲の外なら申し送りでよい）。
 - 成果物: web/src/FeelView.tsx
 - 根拠: web/src/FeelView.tsx:475（`keepNote` の早期 return。保留の印 `heldValue` は立ったまま）（final review 2。Minor）
 - kind: technical
+
+- 処置: fixed 2.1 — ひとことが元の文と同じでも保留した値があれば `keepNote` が送信を続けるようにした。上限超過で値を保留し、ひとことを空へ戻して欄を離れても値を送る unit 回帰試験を追加した。

@@ -18,6 +18,18 @@
 
 - `python3 scripts/review_triage.py . ch31-shared-nav-plain-words --no-verdict` — rc=0（`triage: OK`）。
 
+## 2026-12-13 — final review 2 の指摘（R37〜R41）
+
+- R37: 気分画面の `WhyDetails` を `role="status"` の外へ移し、知らせの読み上げに「詳しく」を混ぜないようにした。
+- R38: FeelView、MasterView の主張フォーム・種類名フォームで、知らない種別が本文でなく「詳しく」にだけ出る描画回帰試験を追加した。
+- R39: `leave.tsx` と `FailureDetails.tsx` に SPDX 頭書きを追加した。
+- R40: `places.rejectedOther` の字下げを同じオブジェクト内の鍵にそろえた。
+- R41: 保留した値があるときは、ひとことを元の文に戻して欄を離れても `keepNote` が送信を続けるようにし、回帰試験を追加した。
+
+検証:
+
+- `scripts/quiet-run ch31-settle-r37-r41-unit -- bash -c 'cd web && npx tsc --noEmit && npx vitest run src/__tests__/FeelView.test.tsx src/__tests__/master-form.test.tsx'` — rc=0、2 files / 73 tests passed（ログ `.superpowers/sdd/logs/20261213-053855-ch31-settle-r37-r41-unit.log`）。
+
 ## 2026-12-13 — re-review 4 の未処置と新しい壊れ
 
 - R3 / R25 / R27: `networkidle` は継続通信のため完了しないことを再現した。画面ごとの本文読み出し完了と2フレームを待つ共通処理へ置き換え、全画面の測定を実行できるようにした。

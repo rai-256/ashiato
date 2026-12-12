@@ -472,7 +472,9 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
   };
   /** 欄を離れたとき・「ひとことを残す」を押したとき。最後に送ったひとことと違うときだけ送る。 */
   const keepNote = (): void => {
-    if (norm(note) === norm(lastNote)) return;
+    // 上限超過中に押した値は、ひとことを元の文に戻しても保留されたまま。
+    // その場合はひとことに差が無くても、欄を離れた操作で値を送る（review/code.md R41）。
+    if (norm(note) === norm(lastNote) && !heldValueRef.current) return;
     if (over) return hold(curV, curE, false);
     // 快–不快を押していなければ送らずに持っておき、押したときに一緒に送る
     if (curV === null) return;
@@ -511,8 +513,8 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
             )}
           </p>
         )}
-        {notice?.why !== undefined && <WhyDetails why={notice.why} />}
       </div>
+      {notice?.why !== undefined && <WhyDetails why={notice.why} />}
 
       <section style={sectionStyle(c, sectionFace)}>
         <ScaleRow
