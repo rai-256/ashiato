@@ -118,6 +118,16 @@ pub struct ChosenPlace {
     id: Option<String>,
 }
 
+#[cfg(test)]
+impl ChosenPlace {
+    pub(crate) fn for_test(sets_dir: PathBuf, id: &str) -> Self {
+        Self {
+            sets_dir,
+            id: Some(id.to_owned()),
+        }
+    }
+}
+
 /// 置き場 1 つ: 組のフォルダと、そこで今の鎖に数える組の印。
 #[derive(Debug, Clone)]
 pub struct PlaceAt {

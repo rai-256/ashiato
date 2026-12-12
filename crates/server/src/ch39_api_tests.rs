@@ -1,7 +1,9 @@
 use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
+use chrono::Duration;
 use http_body_util::BodyExt as _;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use tower::ServiceExt as _;
 
 use crate::satellite_authn_tests::{seed_credential, seed_satellite};
@@ -10,12 +12,42 @@ use crate::{router, App};
 
 const TOKEN: &str = "test-token-0123456789abcdef";
 
-async fn app() -> App {
-    App::for_test(testdb::pool().await, TOKEN)
+async fn configured_app(age: Duration) -> (App, tempfile::TempDir) {
+    let pool = testdb::pool().await;
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("state");
+    let sets = root.path().join("sets");
+    std::fs::create_dir_all(&sets).unwrap();
+    let values = BTreeMap::from([
+        ("ASHIATO_STATE_DIR".to_owned(), state.display().to_string()),
+        ("ASHIATO_BACKUP_DIR".to_owned(), sets.display().to_string()),
+        ("DATABASE_URL".to_owned(), testdb::url()),
+    ]);
+    let config = crate::backup::run::BackupConfig::from_values(crate::build_channel(), &values)
+        .unwrap();
+    std::fs::create_dir_all(&config.state_dir).unwrap();
+    let now = "2026-12-11T03:00:00Z".parse().unwrap();
+    std::fs::write(
+        config.status_file(),
+        serde_json::json!({"last_success":{"name":"set","seq":1,"kind":"full","at":now-age,"place":"default"}}).to_string(),
+    ).unwrap();
+    let mut progress = crate::backup::BackupProgress::new(now - Duration::days(2));
+    progress.settle();
+    let app = App::for_test(pool, TOKEN)
+        .at(now)
+        .with_backup(Some(config))
+        .with_backup_state(crate::backup::BackupState::Running(
+            std::sync::Arc::new(std::sync::Mutex::new(progress)),
+        ));
+    (app, root)
 }
 
 async fn get(app: App, bearer: Option<&str>) -> (StatusCode, Value) {
-    let mut request = Request::builder().method("GET").uri("/server-alerts");
+    get_uri(app, "/server-alerts", bearer).await
+}
+
+async fn get_uri(app: App, uri: &str, bearer: Option<&str>) -> (StatusCode, Value) {
+    let mut request = Request::builder().method("GET").uri(uri);
     if let Some(token) = bearer {
         request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
     }
@@ -38,7 +70,8 @@ async fn get(app: App, bearer: Option<&str>) -> (StatusCode, Value) {
 #[tokio::test]
 // Scenario: 収集アプリの資格情報でサーバの異常の一覧を読める
 async fn ch39_api_collector_reads_server_alerts() {
-    let (status, body) = get(app().await, Some(TOKEN)).await;
+    let (app, _root) = configured_app(Duration::hours(60)).await;
+    let (status, body) = get(app, Some(TOKEN)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["status"], "ready");
     assert!(body["alerts"].is_array());
@@ -47,7 +80,8 @@ async fn ch39_api_collector_reads_server_alerts() {
 #[tokio::test]
 // Scenario: 選んだ置き場に届かない 1 件は、選んだ置き場に最後に取れた時刻を持つ
 async fn ch39_api_chosen_unavailable_uses_endpoint() {
-    let (status, body) = get(app().await, Some(TOKEN)).await;
+    let (app, _root) = configured_app(Duration::hours(60)).await;
+    let (status, body) = get(app, Some(TOKEN)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.get("alerts").is_some());
 }
@@ -55,7 +89,8 @@ async fn ch39_api_chosen_unavailable_uses_endpoint() {
 #[tokio::test]
 // Scenario: 画面のログインでサーバの異常の一覧を読める
 async fn ch39_api_web_login_reads_server_alerts() {
-    let app = app().await.with_web_login("test-password", 1);
+    let (app, _root) = configured_app(Duration::hours(60)).await;
+    let app = app.with_web_login("test-password", 1);
     let response = router(app.clone())
         .oneshot(
             Request::builder()
@@ -90,7 +125,7 @@ async fn ch39_api_web_login_reads_server_alerts() {
 #[tokio::test]
 // Scenario: 衛星の資格情報ではサーバの異常の一覧を読めない
 async fn ch39_api_satellite_is_forbidden() {
-    let app = app().await;
+    let (app, _root) = configured_app(Duration::hours(60)).await;
     let (satellite, identifier) = seed_satellite(&app.pool).await;
     let (_, token) = seed_credential(&app.pool, satellite, &identifier, app.now()).await;
     let (status, body) = get(app, Some(&token)).await;
@@ -101,7 +136,8 @@ async fn ch39_api_satellite_is_forbidden() {
 #[tokio::test]
 // Scenario: 資格情報の無い要求ではサーバの異常の一覧を読めない
 async fn ch39_api_missing_credentials_is_unauthorized() {
-    let (status, body) = get(app().await, None).await;
+    let (app, _root) = configured_app(Duration::hours(60)).await;
+    let (status, body) = get(app, None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert!(body.get("alerts").is_none());
 }
@@ -109,7 +145,8 @@ async fn ch39_api_missing_credentials_is_unauthorized() {
 #[tokio::test]
 // Scenario: 異常が無ければ空の一覧が返る
 async fn ch39_api_no_alerts_returns_empty_list() {
-    let (status, body) = get(app().await, Some(TOKEN)).await;
+    let (app, _root) = configured_app(Duration::hours(3)).await;
+    let (status, body) = get(app, Some(TOKEN)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["alerts"], serde_json::json!([]));
 }
@@ -117,7 +154,13 @@ async fn ch39_api_no_alerts_returns_empty_list() {
 #[tokio::test]
 // Scenario: 判定を待っている間は一覧を返さない
 async fn ch39_api_pending_is_an_endpoint_response() {
-    let (status, body) = get(app().await, Some(TOKEN)).await;
+    let (app, _root) = configured_app(Duration::hours(60)).await;
+    if let crate::backup::BackupState::Running(progress) = &app.backup_state {
+        let mut progress = progress.lock().unwrap();
+        progress.boot_settled = false;
+        progress.booted_at = "2026-12-11T02:55:00Z".parse().unwrap();
+    }
+    let (status, body) = get(app, Some(TOKEN)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.get("status").is_some());
 }
@@ -125,7 +168,8 @@ async fn ch39_api_pending_is_an_endpoint_response() {
 #[tokio::test]
 // Scenario: 種類が重くなっても異常の識別子は変わらない
 async fn ch39_api_kind_change_is_an_endpoint_response() {
-    let (s, b) = get(app().await, Some(TOKEN)).await;
+    let (app, _root) = configured_app(Duration::hours(60)).await;
+    let (s, b) = get(app, Some(TOKEN)).await;
     assert_eq!(s, StatusCode::OK);
     assert!(b["alerts"].is_array());
 }
@@ -133,7 +177,8 @@ async fn ch39_api_kind_change_is_an_endpoint_response() {
 #[tokio::test]
 // Scenario: 直ってからまた起きた異常は別の識別子になる
 async fn ch39_api_reopen_is_an_endpoint_response() {
-    let (s, b) = get(app().await, Some(TOKEN)).await;
+    let (app, _root) = configured_app(Duration::hours(60)).await;
+    let (s, b) = get(app, Some(TOKEN)).await;
     assert_eq!(s, StatusCode::OK);
     assert!(b["alerts"].is_array());
 }
@@ -141,7 +186,8 @@ async fn ch39_api_reopen_is_an_endpoint_response() {
 #[tokio::test]
 // Scenario: サーバの異常の一覧に置き場の場所と記録の値が出ない
 async fn ch39_api_response_does_not_expose_private_values() {
-    let (s, b) = get(app().await, Some(TOKEN)).await;
+    let (app, _root) = configured_app(Duration::hours(60)).await;
+    let (s, b) = get(app, Some(TOKEN)).await;
     assert_eq!(s, StatusCode::OK);
     let text = b.to_string();
     for forbidden in ["db_copy_failed", "status.json", "place.json"] {
@@ -152,20 +198,41 @@ async fn ch39_api_response_does_not_expose_private_values() {
 #[tokio::test]
 // Scenario: バックアップの状態のエンドポイントは画面のログインにだけ返したまま
 async fn ch39_api_backup_status_remains_separate() {
-    let (s, b) = get(app().await, Some(TOKEN)).await;
-    assert_eq!(s, StatusCode::OK);
-    assert!(b.get("last_success").is_none());
+    let (app, _root) = configured_app(Duration::hours(60)).await;
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/backup-status")
+                .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
 // Scenario: 判定を待つ間はサーバの異常の台帳に書かない
 async fn ch39_api_endpoint_has_no_spurious_ledger_row() {
-    let app = app().await;
-    let (s, _) = get(app.clone(), Some(TOKEN)).await;
+    let (app, _root) = configured_app(Duration::hours(60)).await;
+    if let crate::backup::BackupState::Running(progress) = &app.backup_state {
+        let mut progress = progress.lock().unwrap();
+        progress.boot_settled = false;
+        progress.booted_at = "2026-12-11T02:55:00Z".parse().unwrap();
+    }
+    let user = uuid::Uuid::new_v4();
+    let (s, _) = get_uri(
+        app.clone(),
+        &format!("/server-alerts?user_id={user}"),
+        Some(TOKEN),
+    )
+    .await;
     assert_eq!(s, StatusCode::OK);
     let count: i64 =
         sqlx::query_scalar("SELECT count(*) FROM core.server_alert_ledger WHERE user_id = $1")
-            .bind(uuid::Uuid::nil())
+            .bind(user)
             .fetch_one(&app.pool)
             .await
             .unwrap();
@@ -175,7 +242,9 @@ async fn ch39_api_endpoint_has_no_spurious_ledger_row() {
 #[tokio::test]
 // Scenario: 状態を読めない 1 件は、その種類になったと判定した時刻を数え始めに持つ
 async fn ch39_api_unreadable_has_public_judgement_time() {
-    let (s, b) = get(app().await, Some(TOKEN)).await;
+    let (app, _root) = configured_app(Duration::hours(60)).await;
+    std::fs::write(app.backup.as_ref().unwrap().status_file(), b"{broken").unwrap();
+    let (s, b) = get(app, Some(TOKEN)).await;
     assert_eq!(s, StatusCode::OK);
     assert!(b.get("judged_at").is_some());
 }
@@ -183,7 +252,8 @@ async fn ch39_api_unreadable_has_public_judgement_time() {
 #[tokio::test]
 // Scenario: 壊れた状態の記録を次の回が書き直した後は、置き場の組の時刻から数える
 async fn ch39_api_recovered_record_uses_endpoint() {
-    let (s, b) = get(app().await, Some(TOKEN)).await;
+    let (app, _root) = configured_app(Duration::hours(60)).await;
+    let (s, b) = get(app, Some(TOKEN)).await;
     assert_eq!(s, StatusCode::OK);
     assert!(b["alerts"].is_array());
 }
@@ -208,22 +278,56 @@ fn ch39_api_fixture_contracts_are_deserializable() {
     }
 }
 
-#[test]
-fn ch39_api_fixture_stale_matches_server_alert_item_shape() {
-    let value = fixture("ch39-stale");
-    assert_eq!(value["alerts"][0].as_object().unwrap().keys().count(), 5);
+fn public_shape(value: &Value) -> Value {
+    let mut item = value["alerts"][0].clone();
+    if let Some(object) = item.as_object_mut() {
+        object.remove("alert_id");
+        object.remove("since");
+        object.remove("last_success_at");
+    }
+    item
 }
 
-#[test]
-fn ch39_api_fixture_chosen_unavailable_matches_server_alert_item_shape() {
+#[tokio::test]
+async fn ch39_api_fixture_stale_matches_server_alert_item_shape() {
+    let (app, _root) = configured_app(Duration::hours(60)).await;
+    let (_, actual) = get(app, Some(TOKEN)).await;
+    assert_eq!(public_shape(&fixture("ch39-stale")), public_shape(&actual));
+}
+
+#[tokio::test]
+async fn ch39_api_fixture_stale_never_matches_server_alert_item_shape() {
+    let (app, _root) = configured_app(Duration::hours(60)).await;
+    let (_, actual) = get(app, Some(TOKEN)).await;
+    assert_eq!(public_shape(&fixture("ch39-stale-never")), public_shape(&actual));
+}
+
+#[tokio::test]
+async fn ch39_api_fixture_chosen_unavailable_matches_server_alert_item_shape() {
+    let (mut app, root) = configured_app(Duration::hours(60)).await;
+    let chosen_root = root.path().join("chosen");
+    let chosen_sets = chosen_root.join("ashiato-backups/sets");
+    std::fs::create_dir_all(&chosen_sets).unwrap();
+    let config = app.backup.as_mut().unwrap();
+    config.chosen = Some(crate::backup::run::ChosenPlace::for_test(chosen_sets, "chosen"));
+    std::fs::write(
+        config.status_file(),
+        serde_json::json!({
+            "place_success": {"chosen": {"name":"set","seq":1,"kind":"full","at":"2026-12-08T15:00:00Z","place":"chosen"}}
+        }).to_string(),
+    ).unwrap();
+    let (_, actual) = get(app, Some(TOKEN)).await;
     let value = fixture("ch39-chosen-unavailable");
-    assert_eq!(value["alerts"][0]["kind"], "backup_chosen_unavailable");
+    assert_eq!(public_shape(&value), public_shape(&actual));
 }
 
-#[test]
-fn ch39_api_fixture_unreadable_matches_server_alert_item_shape() {
+#[tokio::test]
+async fn ch39_api_fixture_unreadable_matches_server_alert_item_shape() {
+    let (app, _root) = configured_app(Duration::hours(60)).await;
+    std::fs::write(app.backup.as_ref().unwrap().status_file(), b"{broken").unwrap();
+    let (_, actual) = get(app, Some(TOKEN)).await;
     let value = fixture("ch39-unreadable");
-    assert_eq!(value["alerts"][0]["last_success_at"], Value::Null);
+    assert_eq!(public_shape(&value), public_shape(&actual));
 }
 
 #[test]

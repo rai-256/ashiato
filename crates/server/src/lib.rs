@@ -4414,20 +4414,7 @@ pub async fn server_alerts_get(
             alerts
                 .into_iter()
                 .map(|alert| ServerAlertItem {
-                    last_success_at: match alert.kind.as_str() {
-                        "backup_stale" => backup::alert::last_success_at(
-                            record.as_ref().ok().and_then(Option::as_ref),
-                            manifests,
-                            &chosen,
-                            now,
-                        ),
-                        "backup_chosen_unavailable" => backup::alert::chosen_last_success_at(
-                            record.as_ref().ok().and_then(Option::as_ref),
-                            &chosen,
-                            now,
-                        ),
-                        _ => None,
-                    },
+                    last_success_at: alert.last_success_at,
                     alert_id: alert.alert_id,
                     domain: alert.domain,
                     kind: alert.kind,

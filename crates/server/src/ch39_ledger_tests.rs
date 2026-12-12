@@ -12,6 +12,7 @@ fn stale(since: &str) -> Judged {
     Judged::Ready(Some(BackupAlert {
         kind: BackupAlertKind::Stale,
         since: Some(at(since)),
+        last_success_at: None,
     }))
 }
 
@@ -83,6 +84,7 @@ async fn ch39_ledger_records_kind_change() {
         Judged::Ready(Some(BackupAlert {
             kind: BackupAlertKind::ChosenUnavailable,
             since: Some(now),
+            last_success_at: None,
         })),
     )
     .await
@@ -183,6 +185,7 @@ async fn ch39_ledger_does_not_redeliver_after_kind_change() {
         Judged::Ready(Some(BackupAlert {
             kind: BackupAlertKind::ChosenUnavailable,
             since: Some(now),
+            last_success_at: None,
         })),
     )
     .await

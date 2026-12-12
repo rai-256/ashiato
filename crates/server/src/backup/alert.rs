@@ -27,6 +27,7 @@ pub enum Judged {
 pub struct BackupAlert {
     pub kind: BackupAlertKind,
     pub since: Option<DateTime<Utc>>,
+    pub last_success_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,6 +94,7 @@ pub fn judge(
             Judged::Ready(Some(BackupAlert {
                 kind: BackupAlertKind::Unreadable,
                 since: None,
+                last_success_at: None,
             }))
         };
     }
@@ -106,6 +108,7 @@ pub fn judge(
             return Judged::Ready(Some(BackupAlert {
                 kind: BackupAlertKind::Unreadable,
                 since: None,
+                last_success_at: None,
             }))
         }
     };
@@ -138,6 +141,7 @@ pub fn judge(
         return Judged::Ready(Some(BackupAlert {
             kind: BackupAlertKind::Stale,
             since: stale_start,
+            last_success_at: last_success_at(Some(record), newest_manifest_at, &chosen, now),
         }));
     }
     let chosen_start = place_success.or_else(|| match chosen {
@@ -152,6 +156,7 @@ pub fn judge(
         return Judged::Ready(Some(BackupAlert {
             kind: BackupAlertKind::ChosenUnavailable,
             since: chosen_start,
+            last_success_at: chosen_last_success_at(Some(record), &chosen, now),
         }));
     }
     Judged::Ready(None)
@@ -221,7 +226,8 @@ mod tests {
             ),
             Judged::Ready(Some(BackupAlert {
                 kind: BackupAlertKind::Stale,
-                since: Some(at("2026-12-07T02:00:00Z"))
+                since: Some(at("2026-12-07T02:00:00Z")),
+                last_success_at: Some(at("2026-12-07T02:00:00Z")),
             }))
         );
     }

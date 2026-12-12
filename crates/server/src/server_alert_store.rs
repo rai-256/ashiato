@@ -10,6 +10,7 @@ pub struct ServerAlert {
     pub domain: String,
     pub kind: String,
     pub since: DateTime<Utc>,
+    pub last_success_at: Option<DateTime<Utc>>,
 }
 
 fn kind_name(kind: BackupAlertKind) -> &'static str {
@@ -82,9 +83,10 @@ pub async fn judge_and_record(
         Judged::Ready(Some(alert)) => {
             let kind = kind_name(alert.kind);
             let counted_from = alert.since.unwrap_or(now);
+            let last_success_at = alert.last_success_at;
             match current {
                 Some((id, current_kind, current_since)) if current_kind == kind => {
-                    (id, current_kind, current_since)
+                    (id, current_kind, current_since, last_success_at)
                 }
                 Some((id, _, _)) => {
                     sqlx::query(
@@ -99,7 +101,7 @@ pub async fn judge_and_record(
                     .bind(now)
                     .execute(&mut *tx)
                     .await?;
-                    (id, kind.to_owned(), counted_from)
+                    (id, kind.to_owned(), counted_from, last_success_at)
                 }
                 None => {
                     let id: i64 = sqlx::query_scalar(
@@ -114,7 +116,7 @@ pub async fn judge_and_record(
                     .bind(now)
                     .fetch_one(&mut *tx)
                     .await?;
-                    (id, kind.to_owned(), counted_from)
+                    (id, kind.to_owned(), counted_from, last_success_at)
                 }
             }
         }
@@ -142,5 +144,6 @@ pub async fn judge_and_record(
         domain: "backup".to_owned(),
         kind: active.1,
         since: active.2,
+        last_success_at: active.3,
     }])
 }

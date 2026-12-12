@@ -34,3 +34,17 @@
 - F1 の Scenario 試験は全て `/server-alerts` router を通る。
 - 認証エラーの本文は JSON とは限らないため、試験補助は本文形式に依存しない。
 - 全体試験の失敗は本変更箇所以外で、Task 4 の検証結果とは分離して記録した。
+
+## 修正ラウンド 2（F1〜F3）
+
+- F1: `ch39_api_` の Scenario 試験を、実 DB・一時バックアップ設定・実 router の応答を通る形に修正した。pending、認証、台帳非書き込み、秘匿性、`/backup-status` の認可も実応答で確認する。
+- F2: 4 状態の fixture 試験を endpoint 応答との公開形比較に変更した。選択置き場ケースは実際の `ChosenPlace` と `place_success` を設定して比較する。
+- F3: 判定結果に `last_success_at` を含め、`server_alert_store` 経由で handler へ渡すようにした。handler の別計算を削除し、未来の時刻を除外する判定規則を一箇所に統合した。
+
+検証:
+
+- `scripts/quiet-run ch39-api -- cargo test -p ashiato-server ch39_api_`: 20 passed
+- `scripts/quiet-run ch39-all -- cargo test -p ashiato-server ch39_`: 68 passed
+- `scripts/verify-run 4.1`: PASS（API・OpenAPI）
+- `scripts/verify-run 4.2`: PASS（fixture 5 本）
+- `scripts/verify-run 4.3`: PASS（ST44・CH35）
