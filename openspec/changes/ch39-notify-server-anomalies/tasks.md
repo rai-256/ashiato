@@ -48,7 +48,7 @@ Windows の実行時テスト（`tests/runtime_windows.rs`）は Windows でし�
 
 `migrations/<YYYYMMDDHHMM>_server_alert_ledger.sql`（新規）と `.down.sql`・`migrations/ORDER`・`crates/server/src/server_alert_store.rs`（新規。`judge_and_record`）。試験は `crates/server/src/ch39_ledger_tests.rs`（新規）。design D8。
 
-- [ ] 3.1 移行を書く（D8 の列・書き換えと削除を拒むトリガ・`delivered` の一意の索引）。`.down.sql` は表を落とす。`server_alert_store::judge_and_record(pool, user, now, device_id, judged)` が助言ロックの中で続いている異常を読み、`opened` / `changed` / `closed` / `delivered` を足して、返す 1 件ごとの異常の識別子と数え始めを返す（`backup_unreadable` の数え始めはその種類になった行の `judged_at`）。`Pending` のときは呼ばない。
+- [x] 3.1 移行を書く（D8 の列・書き換えと削除を拒むトリガ・`delivered` の一意の索引）。`.down.sql` は表を落とす。`server_alert_store::judge_and_record(pool, user, now, device_id, judged)` が助言ロックの中で続いている異常を読み、`opened` / `changed` / `closed` / `delivered` を足して、返す 1 件ごとの異常の識別子と数え始めを返す（`backup_unreadable` の数え始めはその種類になった行の `judged_at`）。`Pending` のときは呼ばない。
   Scenario: `新しく起きた異常は台帳に始まりが 1 行残る` / `種類が変わると台帳に 1 行残る` / `直ると台帳に直ったことが 1 行残る` / `端末に初めて返した異常が台帳に残る` / `種類が変わっても届けた行は増えない` / `端末識別子の無い問い合わせはサーバの異常を届けたことを残さない` / `サーバの異常の台帳の行は書き換えられない` / `サーバの異常の台帳に記録の値と置き場の場所が載らない`。
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch39_ledger_ && test "$(cargo test -p ashiato-server ch39_ledger_ -- --list 2>/dev/null | grep -c ": test$")" -ge 8'` rc=0（`-- --list` で 8 本以上） / `tools/check-migrations.sh` rc=0 / `scripts/quiet-run immutable -- tools/check-immutable.sh` rc=0
 
