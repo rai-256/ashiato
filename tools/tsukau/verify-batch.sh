@@ -1370,7 +1370,7 @@ test_prep() {
   prep="$(dirname "$SELF")/../verify-prep.sh"
   part="$T/prep-part.sh"
   sed -n '/^# ---- 使ってみる席（CH21）/,/^# ---- 使ってみる席の終わり/p' "$prep" >"$part"
-  run_part() { # $1=置き場 $2=偽の台本の本文 $3=上限の秒数（空なら既定）
+  run_part() { # $1=置き場 $2=偽の台本の本文 $3=上限の秒数（空なら既定） $4=KILL までの猶予（既定 1）
     local d="$1"
     mkdir -p "$d/tools/tsukau" "$d/dist/verify-t"
     printf '#!/usr/bin/env bash\n%s\n' "$2" >"$d/tools/tsukau/verify-batch.sh"
@@ -1379,7 +1379,7 @@ test_prep() {
     PREP_RC=0
     ( cd "$d"; set -euo pipefail; tag=t; out=dist/verify-t
       if [[ -n "$3" ]]; then
-        export TSUKAU_TEST_PREP_LIMIT_S="$3" TSUKAU_TEST_PREP_KILL_S=1
+        export TSUKAU_TEST_PREP_LIMIT_S="$3" TSUKAU_TEST_PREP_KILL_S="${4:-1}"
       fi
       source "$part" ) >/dev/null 2>&1 || PREP_RC=$?
   }
@@ -1397,6 +1397,14 @@ test_prep() {
   check "rc=0（上限で打ち切った）" "0" "$PREP_RC"
   check "打ち切ったので呼べなかった段落" "1" "$(grep -c '^使ってみる席: 呼べなかった' "$d/dist/verify-t/manifest.md" || true)"
   check "TERM を無視する内側の timeout も KILL で片付ける" "1" "$((elapsed <= 5))"
+  # 上の Scenario の別の形（印は上の 1 つだけ）—— TERM ですぐ終わる子なら、外側の KILL（上限 2 + 猶予 20 秒）を待たずに終わる。
+  # 監督役がハンドラの中で wait すると非再入の lock で回収できず、KILL まで戻らない（final の R28）
+  d="$T/prep2b"
+  start="$(date +%s)"
+  run_part "$d" 'sleep 100' 2 20
+  elapsed="$(( $(date +%s) - start ))"
+  check "rc=0（TERM で打ち切った）" "0" "$PREP_RC"
+  check "TERM で終わる子は、外側の KILL を待たずに片付く" "1" "$((elapsed <= 8))"
   d="$T/prep3"
   run_part "$d" 'echo "画面: 試した（件数 1）"' ""
   check "席の段落が空行を挟んで足される" $'既存の段落\n\n画面: 試した（件数 1）' "$(cat "$d/dist/verify-t/manifest.md")"

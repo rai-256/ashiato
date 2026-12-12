@@ -280,7 +280,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 根拠: openspec/changes/ch21-trial-use-before-verify/specs/verify-environment/spec.md:304（re-review 1 の New Breakage。Important）
 - kind: technical
 
-- 処置: fixed 5.1 —— `verify-prep.sh` の既定の上限を `verify-batch.sh --print-limits` と同じ 9360 秒に戻し、自己試験の Scenario 名・値を仕様どおりに戻した。Sandbox の許可規則の Scenario 名も正典に合わせ、既存の外向き Allow 規則を全て無効化する検査は残した。
+- 処置: fixed D6 —— 印と理由を実装に合わせて spec を直した。spec.md の Requirement（:379）は「`Container: allow outbound` を含め、`tsukau` の組のほかの有効な外向きの許可の規則を全部切る」「印は `outbound-allow=off`」「断る理由に `Container: allow outbound` と `outbound-allow=off`」に、Scenario（:432-434）の GIVEN は `outbound-allow=off` を返さない偽の台本に、THEN は理由に両方の語があることにした。design.md:83（D6）も `outbound-allow=off` に揃えた。実装側では `tools/tsukau/env-hook.sh` の断る理由（2 か所）に `Container: allow outbound` を足し、偽の台本で断る試験（pc14）にこの Scenario の印を付け直して、理由に両方の語があることを見るようにした。`container=off` は spec・design・実装のどこにも残っていない（tasks.md:194 の 2026-12-02 の経緯の記述だけ）。
 - 判定: ADDRESSED（re-review 2 @98355ef85f6b221904e8ad21094a17d57b8eb43b）
 - 判定: NOT ADDRESSED（re-review 6 @a7423960e62e35020a9eb72ce51bd6a9626a2b06）: check_scenarios は rc=0 になったが、spec.md:379,:432-434 はまだ container=off と理由の Container: allow outbound を求める。実装の印は outbound-allow=off（tools/tsukau/pc/block.ps1:32）で、断る理由（tools/tsukau/env-hook.sh:483,490）に Container: allow outbound は無い
 
@@ -449,3 +449,4 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 成果物: tools/verify-prep.sh
 - 根拠: tools/verify-prep.sh:183-189（re-review 6 の New Breakage。Important）
 - kind: technical
+- 処置: fixed 5.1 —— 再現した（上限 2 秒・猶予 20 秒・TERM ですぐ終わる子で rc=0 のまま elapsed=22）。ハンドラは最初の信号でだけ batch の process group に TERM を送り、KILL の期限を残して戻るだけにした（wait しない）。主処理は `child.wait(timeout=0.2)` を回し（期限つきの wait は lock を取れなければ待たずに戻る）、期限を過ぎたら group に KILL を送って回収する。直した後は同じ再現で elapsed=2、`timeout` を通さず監督役に TERM を直に送っても rc=143 で 0 秒。自己試験に「TERM で終わる子は、外側の KILL（上限 2 + 猶予 20 秒）を待たずに片付く」（elapsed<=8）を足し、直す前の verify-prep.sh ではこの検査が NG になることを確かめた。

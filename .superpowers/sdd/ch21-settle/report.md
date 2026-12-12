@@ -43,3 +43,9 @@
 - R26: 外側の準備上限 9,960 秒（内側 9,360 秒 + cleanup 600 秒）を spec、Task 5.1、Scenario 名で統一した。`python3 scripts/check_scenarios.py . ch21-trial-use-before-verify` rc=0。
 - R27: Python 監督役は TERM 後に子の cleanup を待ち、猶予を越えたら batch の process group を KILL して回収する。監督役が外側の KILL で死ぬ場合も親終了連動で batch を終了する。TERM を無視する内側 timeout を使う縮小自己試験は rc=0、7 秒で完走した。
 - 検証: `scripts/verify-run 5.1` は sandbox 内で self-test が `/dev/kvm` により BLOCKED_INFRA、再実行の sandbox 外の証跡は取得できなかった。`bash -n tools/verify-prep.sh` と Scenario 突合は rc=0。
+
+# settle（2026-12-12 re-review 6 の後）
+
+- R15: spec.md:379 の Requirement を「`Container: allow outbound` を含め `tsukau` の組のほかの有効な外向き許可の規則を全部切る・印は `outbound-allow=off`・断る理由に `Container: allow outbound` と `outbound-allow=off`」に、Scenario（:432-434）の GIVEN/THEN を同じ印と理由に直した。design.md:83（D6）も `outbound-allow=off` に揃えた。`tools/tsukau/env-hook.sh` の断る理由 2 か所に `Container: allow outbound` を足し、偽の台本で断る試験（pc14）にこの Scenario の印を付け直して、理由に両方の語があることを確かめるようにした。`tools/tsukau/env-hook.sh --self-test` rc=0（69 秒。pc14 の OK 行に両方の語）。`python3 scripts/check_scenarios.py . ch21-trial-use-before-verify` → `scenarios: OK`。
+- R28: 再現した（上限 2 秒・猶予 20 秒・`sleep 100` の子で rc=0 elapsed=22）。`stop_child` は最初の信号でだけ group に TERM を送り期限を残して戻る。主処理は `child.wait(timeout=0.2)` の繰り返しで待ち、期限を過ぎたら group を KILL して回収する。直した後: 同じ再現で elapsed=2、TERM を無視する子は猶予 15 秒の後に KILL されて elapsed=17、監督役に TERM を直に送ると rc=143 で 0 秒。自己試験に prep2b（上限 2・猶予 20・`sleep 100`、elapsed<=8）を足し、HEAD の verify-prep.sh では `NG: TERM で終わる子は、外側の KILL を待たずに片付く` で落ち、直した版で `verify-batch --self-test: ok` を確かめた。
+- 検証: `scripts/verify-run 5.1` PASS（self-test 67 秒・`bash -n`・印の数）。`python3 scripts/review_triage.py . ch21-trial-use-before-verify --no-verdict` → `triage: OK`。

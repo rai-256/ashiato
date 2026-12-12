@@ -376,7 +376,7 @@ WHEN 差し込み口が PC の相手を立てるとき（`env-hook.sh up <repo> 
 THE SYSTEM SHALL 起こす前に別の Windows Sandbox が動いていれば立てずに `UNAVAILABLE=` を置かせる（待たない）。
 THE SYSTEM SHALL 配る形のサーバの zip と PC の収集アプリの zip が、`ASHIATO_TSUKAU_PC_ZIPS` の置き場にも `dist/tsukau-pc/<HEAD のコミット>/` にも無ければ、立てずに `UNAVAILABLE=` を置かせる（理由に `tools/tsukau/build-pc.sh` の名前）。
 THE SYSTEM SHALL `wsb` と Windows 側の `powershell.exe` を、Windows 側のフォルダを作業フォルダにして呼ばせる（`powershell.exe` は名前で見つからなければ Windows の決まった置き場から）。`wsb list` が応えない（rc≠0・時間切れ・rc=0 のまま `Status(` を出す）ときは、動いている Sandbox を確かめられないとして立てずに `UNAVAILABLE=` を置かせる（理由に「応えない」）。
-THE SYSTEM SHALL そうでなければ、網をつないだ（`.wsb` に `<Networking>Disable</Networking>` を書かない）Sandbox を 1 つ起こし、その id を `<state>` に残し、何かを入れる前に、Sandbox の中のファイアウォールで、Sandbox を起こすたびに Windows が足す行き先を問わない許可の規則（`Container: allow outbound`）を切り、外向きの既定を「塞ぐ」にし、GitHub の番地と、Sandbox の既定のゲートウェイへの名前の問い合わせ（53 番）だけを通させる。塞ぐ台本が許可の規則を切れた印（`container=off`）を返さなければ、何も入れずに `UNAVAILABLE=` を置かせる。
+THE SYSTEM SHALL そうでなければ、網をつないだ（`.wsb` に `<Networking>Disable</Networking>` を書かない）Sandbox を 1 つ起こし、その id を `<state>` に残し、何かを入れる前に、Sandbox の中のファイアウォールで、Sandbox を起こすたびに Windows が足す行き先を問わない許可の規則（`Container: allow outbound`）を含め、塞ぐ台本が自分で作るもの（`tsukau` の組）のほかの有効な外向きの許可の規則を全部切り、外向きの既定を「塞ぐ」にし、GitHub の番地と、Sandbox の既定のゲートウェイへの名前の問い合わせ（53 番）だけを通させる。塞ぐ台本が許可の規則を切れた印（`outbound-allow=off`）を返さなければ、何も入れずに `UNAVAILABLE=` を置かせる（理由に `Container: allow outbound` と `outbound-allow=off`）。
 通す外の宛先は、立てるたびに GitHub の番地の表（`api.github.com/meta`）を取り、その `web` と `api` の範囲から `env-hook.sh` が組む（`env-hook.sh --print-net-rules` で出せる）。表にあっても、私設網（tailscale の IPv4 の範囲と IPv6 の範囲）・3 つの私用の範囲・リンクローカル（IPv4 と IPv6）・IPv6 の私用の範囲・マルチキャストに当たる範囲は含めない。表を取れないか通す範囲が無ければ、外を通す規則を置かずに外向きを全部塞いで確かめ、続けて `INFO_NET=` と案内に「外に届かない」と書かせる（案内には表を取れなかったことも書く）。
 THE SYSTEM SHALL 確かめは対照つきで行わせる: その回だけ待ち受ける一時の口を、この PC の私設網の宛先（IPv4 と、あれば IPv6）と手元の網の宛先（Windows 側のこの PC のアドレス）と、Sandbox がつながる網のこの PC のリンクローカル（IPv6。あれば）に立て、塞ぐ前に Sandbox の中からその口に届く（つながる）ことを、塞いだ後に同じ口に届かない（時間切れ・道が無い・ファイアウォールの拒否）ことを見る。外は `api.github.com` を引いて HTTPS で届くかを見る。
 私設網の IPv6 の口に、塞ぐ前に「道が無い」で届かなければ、Sandbox の中にその宛先だけへの一時の道（リンクローカル経由）と一時の送り元の番地を足して当て直し、Sandbox の外へ出る（時間切れか、つながる）ことを見て、塞いだ後はファイアウォールに拒まれることまで見る（拒まれなければ、塞げていないとして下の全部塞ぐ側に倒す）。一時の道は確かめの後、何かを入れる前に外す。リンクローカルの口が無く一時の道を足せなければ、確かめられないとして何も入れずに `UNAVAILABLE=` を置かせる（理由に口の名前 `tail6`）。
@@ -429,9 +429,9 @@ THE SYSTEM SHALL 片付け（`env-hook.sh down <repo> <state> pc`）では、San
 - **THEN** `<state>/ready` に `UNAVAILABLE=` の行があり、その理由に「応えない」があり、`wsb start` は呼ばれない
 
 #### Scenario: 塞ぐ台本が既定の何でも通す規則を切れた印を返さなければ、何も入れずに断る
-- **GIVEN** 塞ぐ台本に `container=off` を返さない偽の `wsb` と配る zip の置き場
+- **GIVEN** 塞ぐ台本に `outbound-allow=off` を返さない偽の `wsb` と配る zip の置き場
 - **WHEN** `tools/tsukau/env-hook.sh up <repo> <state> pc` を走らせる
-- **THEN** `<state>/ready` に `UNAVAILABLE=` の行があり、その理由に `Container: allow outbound` があり、サーバのインストールの `exec` も `connect` も呼ばれない
+- **THEN** `<state>/ready` に `UNAVAILABLE=` の行があり、その理由に `Container: allow outbound` と `outbound-allow=off` があり、サーバのインストールの `exec` も `connect` も呼ばれない
 
 #### Scenario: 私設網の IPv6 に道が無ければ、Sandbox の中に一時の道を足して塞ぎを確かめ、入れる前に外す
 - **GIVEN** 私設網の IPv6 の宛先を返す偽の `tailscale`、リンクローカルを返す偽の `powershell.exe`、塞ぐ前の確かめに「私設網の IPv6 は道が無い」、一時の道を足した後は「私設網の IPv6 は時間切れ・ほかは届く」、塞いだ後は「どれも拒まれる」と答える偽の `wsb` と配る zip の置き場

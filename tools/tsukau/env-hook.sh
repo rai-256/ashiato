@@ -480,14 +480,14 @@ up_pc() {
   if [ "${#ranges[@]}" -gt 0 ]; then
     out="$(pcrun System block.ps1 allow-external)" || unavailable "Sandbox の中のファイアウォールを塞げない: $(tail -n 2 <<<"$out" | tr '\n' ' ')"
     [ "$(probe_val mode "$out")" = allow-external ] || unavailable "ファイアウォールを塞いだ印（mode=allow-external）が無い"
-    [ "$(probe_val outbound-allow "$out")" = off ] || unavailable "tsukau 以外の外向き Allow 規則を切れた印（outbound-allow=off）が無い"
+    [ "$(probe_val outbound-allow "$out")" = off ] || unavailable "Container: allow outbound を含む tsukau 以外の外向き Allow 規則を切れた印（outbound-allow=off）が無い"
     probe_all post; out="$PROBE_OUT"
   fi
   if [ "${#ranges[@]}" = 0 ] || reached_any "$out"; then
     # 塞げていない（か、外の範囲が無い）: 網を切る側に倒す。外を通す規則も置かず、全部塞いで確かめ直す
     out="$(pcrun System block.ps1 all)" || unavailable "外向きを全部塞ぐ台本が落ちた"
     [ "$(probe_val mode "$out")" = all ] || unavailable "全部塞いだ印（mode=all）が無い"
-    [ "$(probe_val outbound-allow "$out")" = off ] || unavailable "tsukau 以外の外向き Allow 規則を切れた印（outbound-allow=off）が無い"
+    [ "$(probe_val outbound-allow "$out")" = off ] || unavailable "Container: allow outbound を含む tsukau 以外の外向き Allow 規則を切れた印（outbound-allow=off）が無い"
     probe_all full; out="$PROBE_OUT"
     if reached_any "$out"; then unavailable "外向きを全部塞いでも私設網か手元の網の口に届く。何も入れない"; fi
     if [ "${#ranges[@]}" = 0 ]; then net="外に届かない"; else net="全部塞いだ"; fi
@@ -1218,12 +1218,11 @@ PY'
   chk "起動後に増えた Sandbox が 2 つなら ready に UNAVAILABLE= があり、サーバのインストールも connect も呼ばれない" \
     'grep "^UNAVAILABLE=" "$pb/pc13b/ready" | grep -q "id を読めない" && ! grep -q "install-server.ps1\|^connect" "$(pclog pc13b)"'
 
-  # Scenario: 外向き Allow 規則を切れた印が無ければ、何も入れずに断る
-  pc_up pc14 FAKE_BLOCK_NO_ALLOW=1
-  chk "外向き Allow 規則を切れた印が無ければ、ready に UNAVAILABLE= があり、サーバのインストールも connect も呼ばれない" \
-    'grep "^UNAVAILABLE=" "$pb/pc14/ready" | grep -q "外向き Allow" && ! grep -q "install-server.ps1\|^connect" "$(pclog pc14)"'
-
   # Scenario: 塞ぐ台本が既定の何でも通す規則を切れた印を返さなければ、何も入れずに断る
+  pc_up pc14 FAKE_BLOCK_NO_ALLOW=1
+  chk "outbound-allow=off を返さない塞ぐ台本では、ready に UNAVAILABLE= があり、理由に Container: allow outbound と outbound-allow=off があり、サーバのインストールも connect も呼ばれない" \
+    'r="$(grep "^UNAVAILABLE=" "$pb/pc14/ready")" && grep -qF "Container: allow outbound" <<<"$r" && grep -qF "outbound-allow=off" <<<"$r" && ! grep -q "install-server.ps1\|^connect" "$(pclog pc14)"'
+  # 同じ Scenario の本物の台本の側: block.ps1 は既定の規則を含む tsukau 以外の外向き Allow 規則を切り、残れば失敗する
   chk "block.ps1 は tsukau 以外の有効な外向き Allow 規則を切り、残れば失敗する" \
     'grep -q "Action -eq '\''Allow'\'' -and \$_.Group -ne '\''tsukau'\''" "$HOOK_DIR/pc/block.ps1" && grep -q "Disable-NetFirewallRule" "$HOOK_DIR/pc/block.ps1" && grep -q "outbound-allow=off" "$HOOK_DIR/pc/block.ps1"'
 

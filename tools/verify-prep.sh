@@ -160,6 +160,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 
 def die_when_parent_dies():
     # timeout の KILL はこの監督役だけに届く。親が強制終了された後も
@@ -170,29 +171,41 @@ child = subprocess.Popen(
     sys.argv[1:], start_new_session=True, preexec_fn=die_when_parent_dies
 )
 
+stop = []  # [signum, KILL の期限]。最初の信号でだけ埋める
+
 def stop_child(signum, _frame):
-    try:
-        os.killpg(child.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
+    # ハンドラの中では wait しない。主処理の child.wait() が非再入の
+    # _waitpid_lock を持ったまま割り込まれるので、ここで待つと子が終わって
+    # いても回収できない（final の R28）。TERM を送って期限を残し、主処理に戻す。
+    if stop:
+        return
     # TERM の後に自分だけを終えると、timeout の KILL が子の session へ
     # 届かない。cleanup に猶予を与え、外側より先に子の process group を
     # KILL する。親終了時の強制終了はその間に監督役自体が死ぬ場合の保険。
     kill_after_s = max(float(os.environ.get("TSUKAU_TEST_PREP_KILL_S", "60")) - 5, 0.1)
+    stop.extend([signum, time.monotonic() + kill_after_s])
     try:
-        child.wait(timeout=kill_after_s)
-    except subprocess.TimeoutExpired:
-        try:
-            os.killpg(child.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        child.wait()
-    sys.exit(128 + signum)
+        os.killpg(child.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
 
 signal.signal(signal.SIGTERM, stop_child)
 signal.signal(signal.SIGHUP, stop_child)
 signal.signal(signal.SIGINT, stop_child)
-sys.exit(child.wait())
+# 期限つきの wait は lock を取れなければ待たずに戻るので、信号の後も回る
+while True:
+    try:
+        rc = child.wait(timeout=0.2)
+        break
+    except subprocess.TimeoutExpired:
+        if stop and time.monotonic() >= stop[1]:
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            rc = child.wait()
+            break
+sys.exit(128 + stop[0] if stop else rc)
 PY
 )" && [ -n "$seat_para" ]; then
   :
