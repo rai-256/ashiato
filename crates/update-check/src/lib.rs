@@ -55,6 +55,9 @@ pub fn verify_label_signature(
             .strip_suffix('\n')
             .unwrap_or(line_with_newline);
         if line == "ashiato-label 1" {
+            if offset != 0 {
+                return Err(LabelVerificationError::UnknownLine);
+            }
             if seen_header {
                 return Err(LabelVerificationError::Duplicate("ashiato-label"));
             }
@@ -511,6 +514,12 @@ mod tests {
         (file.into_bytes(), public_key, unsigned)
     }
 
+    fn st64_signed_label(unsigned: &str, pkcs8: &[u8]) -> Vec<u8> {
+        let pair = Ed25519KeyPair::from_pkcs8(pkcs8).unwrap();
+        let signature = pair.sign(unsigned.as_bytes());
+        format!("{unsigned}signature {}\n", STANDARD.encode(signature)).into_bytes()
+    }
+
     #[test]
     fn st64_label_accepts_valid_signature_file() {
         let (file, key, _) = st64_label_fixture();
@@ -565,7 +574,8 @@ mod tests {
     #[test]
     fn st64_label_rejects_duplicate_line() {
         let (mut file, key, _) = st64_label_fixture();
-        file.splice(0..0, b"number 0.2.5\n".iter().copied());
+        let header_end = file.iter().position(|byte| *byte == b'\n').unwrap() + 1;
+        file.splice(header_end..header_end, b"number 0.2.5\n".iter().copied());
         assert!(matches!(
             verify_label_signature(
                 &file,
@@ -619,8 +629,19 @@ mod tests {
 
     #[test]
     fn st64_label_rejects_changed_signature() {
-        let (mut file, key, _) = st64_label_fixture();
-        *file.last_mut().unwrap() = b'X';
+        let (file, key, _) = st64_label_fixture();
+        let mut lines = String::from_utf8(file)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let signature = lines.pop().unwrap();
+        let mut signature_bytes = STANDARD
+            .decode(signature.strip_prefix("signature ").unwrap())
+            .unwrap();
+        signature_bytes[0] ^= 1;
+        lines.push(format!("signature {}", STANDARD.encode(signature_bytes)));
+        let file = lines.join("\n").into_bytes();
         assert!(matches!(
             verify_label_signature(
                 &file,
@@ -630,6 +651,54 @@ mod tests {
                 &"1".repeat(64)
             ),
             Err(LabelVerificationError::InvalidSignature)
+        ));
+    }
+
+    #[test]
+    fn st64_label_rejects_changed_signed_sha256() {
+        let (file, key, _) = st64_label_fixture();
+        let file = String::from_utf8(file).unwrap().replace(
+            &format!("sha256 {} ashiato-setup.exe", "1".repeat(64)),
+            &format!("sha256 {} ashiato-setup.exe", "9".repeat(64)),
+        );
+        assert!(matches!(
+            verify_label_signature(
+                file.as_bytes(),
+                &[&key],
+                "0.2.5",
+                "ashiato-setup.exe",
+                &"9".repeat(64)
+            ),
+            Err(LabelVerificationError::InvalidSignature)
+        ));
+    }
+
+    #[test]
+    fn st64_label_rejects_header_after_first_line() {
+        let rng = SystemRandom::new();
+        let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+        let pair = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
+        let public_key = pair.public_key().as_ref().to_vec();
+        let fingerprint = Sha256::digest(&public_key);
+        let unsigned = format!(
+            "number 0.2.5\nashiato-label 1\ncommit {}\nsha256 {} ashiato-setup.exe\nsha256 {} ashiato-server.exe\nsha256 {} ashiato-updater.exe\nsha256 {} ashiato-collector-windows.exe\nkey {}\n",
+            "a".repeat(40),
+            "1".repeat(64),
+            "2".repeat(64),
+            "3".repeat(64),
+            "4".repeat(64),
+            hex_prefix(&fingerprint[..8]),
+        );
+        let file = st64_signed_label(&unsigned, pkcs8.as_ref());
+        assert!(matches!(
+            verify_label_signature(
+                &file,
+                &[&public_key],
+                "0.2.5",
+                "ashiato-setup.exe",
+                &"1".repeat(64)
+            ),
+            Err(LabelVerificationError::UnknownLine)
         ));
     }
 
