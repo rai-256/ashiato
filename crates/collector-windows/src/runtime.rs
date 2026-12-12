@@ -1489,12 +1489,32 @@ mod tests {
         static CAPTURED_LOGS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     }
 
+    static CAPTURED_THREAD_LOGS: std::sync::OnceLock<std::sync::Mutex<Vec<String>>> =
+        std::sync::OnceLock::new();
+
     fn capture_log(line: String) {
         CAPTURED_LOGS.with(|logs| logs.borrow_mut().push(line));
     }
 
     fn take_captured_logs() -> Vec<String> {
         CAPTURED_LOGS.with(|logs| std::mem::take(&mut *logs.borrow_mut()))
+    }
+
+    fn capture_thread_log(line: String) {
+        CAPTURED_THREAD_LOGS
+            .get_or_init(|| std::sync::Mutex::new(Vec::new()))
+            .lock()
+            .unwrap()
+            .push(line);
+    }
+
+    fn take_captured_thread_logs() -> Vec<String> {
+        std::mem::take(
+            &mut *CAPTURED_THREAD_LOGS
+                .get_or_init(|| std::sync::Mutex::new(Vec::new()))
+                .lock()
+                .unwrap(),
+        )
     }
 
     fn t(sec: i64) -> DateTime<Utc> {
@@ -4235,6 +4255,7 @@ mod tests {
     #[test]
     fn ch39_pc_poll_keeps_collecting_when_server_alert_notice_is_unavailable() {
         // Scenario: サーバの異常の通知を出せなければ諦めたことがログに残る
+        // Scenario: サーバの異常の通知を出せなくても収集は止まらない
         let (cfg, _tmp) = cfg();
         let transport = AcceptAll::default();
         let reference = FixedReference::new(t(0));
@@ -4253,17 +4274,31 @@ mod tests {
             query.clone(),
             toaster,
             crate::server_alert_notice::NoticeStore::new(&cfg.state_dir),
-            |_| {},
+            capture_thread_log,
         ));
         let mut src = FakeSource::new("editor");
+        let _ = take_captured_thread_logs();
         rt.start_at(&src, t(0), t(0));
         run(&mut rt, &mut src, 0, 3_600, 10);
         assert!(!query.0.lock().unwrap().is_empty());
-        assert!(rt.pending().0 >= 0);
+        let logs = take_captured_thread_logs();
+        assert!(
+            logs.iter()
+                .any(|line| line.starts_with("kind=server_alert_notice_skipped ")),
+            "通知を諦めたログが無い: {logs:?}"
+        );
+        assert!(
+            !sent(&transport, "/ingest").is_empty(),
+            "記録の送信が続いていない"
+        );
+        assert!(
+            !sent(&transport, "/heartbeat").is_empty(),
+            "生存信号の送信が続いていない"
+        );
     }
 
     #[test]
-    fn ch39_pc_poll_keeps_query_on_the_next_clock_trigger() {
+    fn ch39_pc_poll_does_not_query_while_destination_confirmation_is_pending() {
         let (cfg, _tmp) = cfg();
         destination_gate::Store::new(&cfg.state_dir)
             .save(&destination_gate::State {
@@ -4272,7 +4307,7 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-        let transport = AcceptAll::default();
+        let transport = Unauthorized::default();
         let reference = FixedReference::new(t(0));
         let mut rt = runtime(
             &cfg,
@@ -4290,8 +4325,12 @@ mod tests {
         ));
         let mut src = FakeSource::new("editor");
         rt.start_at(&src, t(0), t(0));
-        run(&mut rt, &mut src, 0, 10, 10);
-        assert_eq!(query.0.lock().unwrap().len(), 1);
+        rt.tick_at(&mut src, t(1), t(1));
+        assert!(rt.pending().0 > 0, "確認待ちにする未送信の記録が無い");
+        rt.reload_config(&cfg).unwrap();
+        query.0.lock().unwrap().clear();
+        run(&mut rt, &mut src, 2, 3_600, 10);
+        assert_eq!(query.0.lock().unwrap().len(), 0);
     }
 
     /// 札ごとに数える偽の通知の口（送らない行の通知と、契約の版の通知）。

@@ -480,30 +480,53 @@ mod tests {
         let cfg = config(dir.path());
         touched(dir.path(), Duration::hours(3));
         let outage = FakeQuery::replying(vec![ready(vec![])]);
-        let alerts =
-            FakeAlertQuery::replying(vec![crate::server_alert_notice::ServerAlertResult::Ready(
-                vec![server_alert()],
-            )]);
-        let toaster = FakeToaster::default();
+        let alerts: std::sync::Arc<dyn crate::server_alert_notice::ServerAlertQuery> =
+            std::sync::Arc::new(FakeAlertQuery::replying(vec![
+                crate::server_alert_notice::ServerAlertResult::Ready(vec![server_alert()]),
+            ]));
+        let toaster_impl = std::sync::Arc::new(FakeToaster::default());
+        let toaster: std::sync::Arc<dyn WatchToaster> = toaster_impl.clone();
+        let poller_toaster: std::sync::Arc<dyn crate::server_alert_notice::ServerAlertToaster> =
+            toaster_impl.clone();
         run_once(
             &cfg,
             true,
             &outage,
-            &alerts,
-            &toaster,
+            &*alerts,
+            &*toaster,
             now(),
             540,
             &mut |_| {},
         );
-        let store = crate::server_alert_notice::NoticeStore::new(dir.path());
-        let decision = crate::server_alert_notice::decide(
-            &store.load(),
-            &crate::server_alert_notice::ServerAlertResult::Ready(vec![server_alert()]),
+        let mut poller = crate::server_alert_notice::ServerAlertPoller::new(
+            std::sync::Arc::clone(&alerts),
+            poller_toaster,
+            crate::server_alert_notice::NoticeStore::new(dir.path()),
+            |_| {},
         );
-        assert!(matches!(
-            decision.action,
-            crate::server_alert_notice::NoticeAction::Show { sound: false, .. }
-        ));
+        poller.poll("pc-watch-01");
+        poller.wait();
+        let events = toaster_impl.events();
+        assert_eq!(
+            events.len(),
+            2,
+            "見張りと収集アプリの入口を通った通知: {events:?}"
+        );
+        assert!(
+            events[0].starts_with("show:sound:"),
+            "見張りは音つき: {events:?}"
+        );
+        assert!(
+            events[1].starts_with("show:silent:"),
+            "収集アプリは音なし: {events:?}"
+        );
+        assert!(
+            events[1]
+                .trim_start_matches("show:silent:")
+                .replace(r#"<audio silent="true"/>"#, "")
+                == events[0].trim_start_matches("show:sound:"),
+            "同じ内容を音なしで差し替える: {events:?}"
+        );
     }
 
     #[test]
@@ -601,9 +624,26 @@ mod tests {
         let cfg = config(dir.path());
         touched(dir.path(), Duration::hours(3));
         let query = FakeQuery::replying(vec![ready(vec![location()])]);
+        let alerts =
+            FakeAlertQuery::replying(vec![crate::server_alert_notice::ServerAlertResult::Ready(
+                vec![],
+            )]);
         let toaster = FakeToaster::default();
-        assert_eq!(watch(&cfg, &query, &toaster, now()), Outcome::Queried);
+        assert_eq!(
+            run_once(
+                &cfg,
+                true,
+                &query,
+                &alerts,
+                &toaster,
+                now(),
+                540,
+                &mut |_| {},
+            ),
+            Outcome::Queried
+        );
         assert_eq!(query.asked(), vec!["pc-watch-01".to_string()]);
+        assert_eq!(alerts.asked(), vec!["pc-watch-01".to_string()]);
         let events = toaster.events();
         assert_eq!(events.len(), 1, "{events:?}");
         assert!(events[0].starts_with("show:sound:"), "{events:?}");
@@ -693,8 +733,9 @@ mod tests {
         assert_eq!(outcome, Outcome::Queried);
         // 見張りの口は問い合わせだけ。未送信は 5 件のまま
         assert_eq!(query.asked().len(), 1);
-        assert!(
-            alert_asked.is_empty() == false,
+        assert_eq!(
+            alert_asked,
+            vec!["pc-watch-01".to_string()],
             "一覧は停止時に問い合わせる"
         );
         assert_eq!(std::fs::read_to_string(&outbox).unwrap().lines().count(), 5);
