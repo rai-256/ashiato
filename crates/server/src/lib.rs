@@ -88,6 +88,8 @@ mod ch39_api_tests;
 #[cfg(test)]
 mod ch39_backup_tests;
 #[cfg(test)]
+mod ch39_ledger_tests;
+#[cfg(test)]
 mod clock_tests;
 pub mod collector_scope;
 #[cfg(test)]
@@ -292,8 +294,6 @@ pub mod scheduled;
 #[cfg(test)]
 mod scheduled_tests;
 pub mod server_alert_store;
-#[cfg(test)]
-mod ch39_ledger_tests;
 pub mod service;
 /// 登録簿の取り方・契機・取得の間隔（ST13）。
 #[cfg(test)]

@@ -725,7 +725,11 @@ pub(crate) mod run {
                 "ASHIATO_SERVER_TEST_BACKUP_PAUSE".to_owned(),
                 mark.display().to_string(),
             );
-            (self.config_for(Channel::Official, &settings).with_due_now_for_tests(), mark)
+            (
+                self.config_for(Channel::Official, &settings)
+                    .with_due_now_for_tests(),
+                mark,
+            )
         }
 
         fn config_from(&self, settings: &BTreeMap<String, String>) -> BackupConfig {
