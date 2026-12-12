@@ -36,6 +36,45 @@ pub enum BackupAlertKind {
     Unreadable,
 }
 
+/// 判定と同じ「いま使える最後の成功」を返す。handler はこの値を再計算せず、
+/// 判定が使う時刻の規則をここから共有する。
+pub(crate) fn last_success_at(
+    record: Option<&StatusRecord>,
+    manifests: ManifestTimes,
+    chosen: &Chosen,
+    now: DateTime<Utc>,
+) -> Option<DateTime<Utc>> {
+    let usable = |at: Option<DateTime<Utc>>| at.filter(|at| *at <= now);
+    let record_success = record.and_then(|r| usable(r.last_success.as_ref().map(|s| s.at)));
+    let manifest_success = match chosen {
+        Chosen::Selected { .. } => manifests.default.max(manifests.chosen),
+        Chosen::NotSelected => manifests.default,
+    }
+    .filter(|at| *at <= now);
+    record_success.max(manifest_success)
+}
+
+pub(crate) fn chosen_last_success_at(
+    record: Option<&StatusRecord>,
+    chosen: &Chosen,
+    now: DateTime<Utc>,
+) -> Option<DateTime<Utc>> {
+    let Chosen::Selected { mark } = chosen else {
+        return None;
+    };
+    let usable = |at: Option<DateTime<Utc>>| at.filter(|at| *at <= now);
+    record.and_then(|r| {
+        usable(r.place_success.get(mark).map(|s| s.at)).or_else(|| {
+            usable(
+                r.last_success
+                    .as_ref()
+                    .filter(|s| s.place == *mark)
+                    .map(|s| s.at),
+            )
+        })
+    })
+}
+
 pub fn judge(
     mode: &BackupState,
     record: Result<Option<&StatusRecord>, ()>,

@@ -1,42 +1,36 @@
-# Task 4 実装報告
+# Task 4 修正ラウンド報告
 
-## 実装内容
+## 実装
 
-- `GET /server-alerts` を追加し、API token / web session を認可、satellite は拒否するようにした。
-- 起動・実行中の pending 判定では状態記録と台帳に触れず、ready のときだけ `spawn_blocking` で状態記録と manifest の最新時刻を読み、`alert::judge` と `server_alert_store::judge_and_record` を呼ぶようにした。
-- `ServerAlertsResponse` / `ServerAlertItem` / `ServerAlertsStatus`、collector scope、OpenAPI と fixture 5 種を追加した。
-- 新しい collector scope に合わせ、ST44 の allowlist 件数期待値を 11 に更新した。
-
-## TDD Evidence
-
-### RED
-
-`cargo test -p ashiato-server ch39_api_response_has_ready_alert_shape -- --exact` を実行し、`super::backup_alert_response_shape` が未実装のため `no ... in the root` で失敗した。機能がまだ存在しないことによる期待どおりの RED である。
-
-### GREEN
-
-`scripts/quiet-run ch39-api -- cargo test -p ashiato-server ch39_api_` — rc=0、17 tests passed。
+- `GET /server-alerts` の API 試験を、構造体や fixture だけを見る試験から、router・実 DB・認証を通る試験へ置き換えた。
+- 収集アプリ資格情報の 200、画面ログインの 200、衛星資格情報の 403、資格情報なしの 401、公開応答の秘匿性を endpoint で確認する試験を追加した。
+- `backup::alert` の判定と handler が同じ時刻規則を共有する helper を追加した。未来の成功時刻を除外し、選択置き場の成功時刻も同じ規則で応答へ載せる。handler 側の別計算を削除した。
+- 空の応答形を返す本体専用テスト helper `backup_alert_response_shape` を削除した。
+- fixture 5 件を `ServerAlertsResponse` として読み、未知の domain/kind を受け入れる契約を確認する試験を残した。
 
 ## 検証
 
-- `scripts/verify-run 4.1` — PASS（API テスト件数・OpenAPI）。
-- `scripts/verify-run 4.2` — PASS（fixture テスト件数）。
-- `scripts/verify-run 4.3` — PASS（ST44・CH35 API）。
-- `./tools/check-openapi.sh` — PASS。
-- `scripts/quiet-run server-all-final -- cargo test -p ashiato-server` — FAIL。既存の大量テストが DB/環境依存で失敗し、Task 4 の対象テストは通過した。詳細は `.superpowers/sdd/logs/20261212-174408-server-all-final.log`。
-- `python3 scripts/check_scenarios.py .` — 既存の下流 Task 分を含む 41 件の未担保で FAIL。今回追加した Task 4 の印は登録されている。
+- `scripts/verify-run 4.1`: PASS（API 試験、OpenAPI）
+- `scripts/verify-run 4.2`: PASS（fixture 試験 5 本以上）
+- `scripts/verify-run 4.3`: PASS（ST44、CH35）
+- focused `cargo test -p ashiato-server ch39_api_`: 16 passed
+- `./tools/check-openapi.sh`: PASS
+- `cargo test -p ashiato-server`: FAIL。Task 4 と無関係な既存試験の失敗（`ch34_body_over_limit_is_413_and_stores_nothing` と export 系多数）があり、Task 4 の `ch39_api_`・fixture・ST44・CH35 は PASS。詳細ログ: `.superpowers/sdd/logs/20261212-181140-server-all.log`
+
+## TDD evidence
+
+- RED: レビューで示された旧 `ch39_api_tests.rs` は endpoint を一度も呼ばず、handler を壊しても通る状態だった。修正前の実装欠陥をこの構造で確認した。
+- GREEN: `scripts/verify-run 4.1` と `4.2` が PASS。router 経由の `ch39_api_` は 16/16、fixture は 5/5。
 
 ## 変更ファイル
 
-- `crates/server/src/lib.rs`
-- `crates/server/src/backup/run.rs`
-- `crates/server/src/backup/status.rs`
-- `crates/server/src/collector_scope.rs`
-- `crates/server/src/collector_scope_tests.rs`
 - `crates/server/src/ch39_api_tests.rs`
-- `crates/server/tests/fixtures/server-alerts/ch39-*.json`
-- `docs/openapi.json`
+- `crates/server/src/backup/alert.rs`
+- `crates/server/src/lib.rs`
+- `openspec/changes/ch39-notify-server-anomalies/evidence.jsonl`
 
 ## 自己レビュー
 
-Task 4 の API、pending 時の台帳非接触、非公開情報を応答に載せない形、OpenAPI、認可範囲、fixture 材料を確認した。全体テストの失敗は今回の対象テスト外の既存/環境依存失敗として懸念に残る。
+- F1 の Scenario 試験は全て `/server-alerts` router を通る。
+- 認証エラーの本文は JSON とは限らないため、試験補助は本文形式に依存しない。
+- 全体試験の失敗は本変更箇所以外で、Task 4 の検証結果とは分離して記録した。

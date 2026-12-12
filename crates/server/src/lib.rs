@@ -84,9 +84,9 @@ mod ch38_place_periods_tests;
 #[cfg(test)]
 mod ch38_stay_places_tests;
 #[cfg(test)]
-mod ch39_backup_tests;
-#[cfg(test)]
 mod ch39_api_tests;
+#[cfg(test)]
+mod ch39_backup_tests;
 #[cfg(test)]
 mod clock_tests;
 pub mod collector_scope;
@@ -4333,7 +4333,9 @@ pub async fn server_alerts_get(
         .backup
         .as_ref()
         .and_then(|config| config.chosen_mark())
-        .map(|mark| backup::alert::Chosen::Selected { mark: mark.to_owned() })
+        .map(|mark| backup::alert::Chosen::Selected {
+            mark: mark.to_owned(),
+        })
         .unwrap_or(backup::alert::Chosen::NotSelected);
 
     let progress = match &app.backup_state {
@@ -4343,24 +4345,44 @@ pub async fn server_alerts_get(
     let initial = backup::alert::judge(
         &app.backup_state,
         Ok(None),
-        backup::alert::ManifestTimes { default: None, chosen: None },
+        backup::alert::ManifestTimes {
+            default: None,
+            chosen: None,
+        },
         progress.as_ref(),
         chosen.clone(),
         now,
     );
     if matches!(initial, backup::alert::Judged::Pending) {
-        return Ok(Json(ServerAlertsResponse { status: ServerAlertsStatus::Pending, judged_at: now, alerts: None }));
+        return Ok(Json(ServerAlertsResponse {
+            status: ServerAlertsStatus::Pending,
+            judged_at: now,
+            alerts: None,
+        }));
     }
 
     let (record, manifests) = if let Some(config) = app.backup.clone() {
-        tokio::task::spawn_blocking(move || (
-            backup::status::read_record_for_alert(&config),
-            backup::status::manifest_times_for_alert(&config),
-        ))
+        tokio::task::spawn_blocking(move || {
+            (
+                backup::status::read_record_for_alert(&config),
+                backup::status::manifest_times_for_alert(&config),
+            )
+        })
         .await
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "internal error".to_owned()))?
+        .map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal error".to_owned(),
+            )
+        })?
     } else {
-        (Ok(None), backup::alert::ManifestTimes { default: None, chosen: None })
+        (
+            Ok(None),
+            backup::alert::ManifestTimes {
+                default: None,
+                chosen: None,
+            },
+        )
     };
     let judged = backup::alert::judge(
         &app.backup_state,
@@ -4375,43 +4397,45 @@ pub async fn server_alerts_get(
         now,
     );
     if matches!(judged, backup::alert::Judged::Pending) {
-        return Ok(Json(ServerAlertsResponse { status: ServerAlertsStatus::Pending, judged_at: now, alerts: None }));
+        return Ok(Json(ServerAlertsResponse {
+            status: ServerAlertsStatus::Pending,
+            judged_at: now,
+            alerts: None,
+        }));
     }
-    let alerts = server_alert_store::judge_and_record(&app.pool, user, now, q.device_id.as_deref(), judged)
-        .await
-        .map_err(|e| internal_at("server_alerts.judge", e))?;
-    let last_success_at = |kind: &str| match kind {
-        "backup_stale" => record.as_ref().ok().and_then(|r| {
-            r.as_ref().and_then(|r| r.last_success.as_ref().map(|s| s.at))
-                .max(manifests.default.max(manifests.chosen)).filter(|at| *at <= now)
-        }),
-        "backup_chosen_unavailable" => record.as_ref().ok().and_then(|r| {
-            let mark = match &chosen { backup::alert::Chosen::Selected { mark } => mark, backup::alert::Chosen::NotSelected => return None };
-            r.as_ref().and_then(|r| r.place_success.get(mark).map(|s| s.at)
-                .or_else(|| r.last_success.as_ref().filter(|s| s.place == *mark).map(|s| s.at)))
-        }),
-        _ => None,
-    };
+    let alerts =
+        server_alert_store::judge_and_record(&app.pool, user, now, q.device_id.as_deref(), judged)
+            .await
+            .map_err(|e| internal_at("server_alerts.judge", e))?;
     Ok(Json(ServerAlertsResponse {
         status: ServerAlertsStatus::Ready,
         judged_at: now,
-        alerts: Some(alerts.into_iter().map(|alert| ServerAlertItem {
-            last_success_at: last_success_at(&alert.kind),
-            alert_id: alert.alert_id,
-            domain: alert.domain,
-            kind: alert.kind,
-            since: alert.since,
-        }).collect()),
+        alerts: Some(
+            alerts
+                .into_iter()
+                .map(|alert| ServerAlertItem {
+                    last_success_at: match alert.kind.as_str() {
+                        "backup_stale" => backup::alert::last_success_at(
+                            record.as_ref().ok().and_then(Option::as_ref),
+                            manifests,
+                            &chosen,
+                            now,
+                        ),
+                        "backup_chosen_unavailable" => backup::alert::chosen_last_success_at(
+                            record.as_ref().ok().and_then(Option::as_ref),
+                            &chosen,
+                            now,
+                        ),
+                        _ => None,
+                    },
+                    alert_id: alert.alert_id,
+                    domain: alert.domain,
+                    kind: alert.kind,
+                    since: alert.since,
+                })
+                .collect(),
+        ),
     }))
-}
-
-#[cfg(test)]
-pub(crate) fn backup_alert_response_shape() -> serde_json::Value {
-    serde_json::to_value(ServerAlertsResponse {
-        status: ServerAlertsStatus::Ready,
-        judged_at: chrono::Utc::now(),
-        alerts: Some(Vec::new()),
-    }).unwrap()
 }
 
 /// 収集が途切れているソースと、端末に返したことの台帳（ST14 / design D5・D6・D7）。
