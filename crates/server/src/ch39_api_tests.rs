@@ -266,16 +266,37 @@ async fn ch39_api_response_does_not_expose_private_values() {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(b["status"], "ready");
     assert!(b["alerts"].is_array());
-    let text = b.to_string();
-    for forbidden in [
-        "E:\\keep",
-        "db_copy_failed",
-        "secret title",
-        "35.0",
-        "139.0",
-    ] {
-        assert!(!text.contains(forbidden));
+    fn assert_no_forbidden_strings(value: &Value, forbidden: &[&str]) {
+        match value {
+            Value::String(value) => {
+                for forbidden in forbidden {
+                    assert!(!value.contains(forbidden));
+                }
+            }
+            Value::Array(values) => {
+                for value in values {
+                    assert_no_forbidden_strings(value, forbidden);
+                }
+            }
+            Value::Object(values) => {
+                for value in values.values() {
+                    assert_no_forbidden_strings(value, forbidden);
+                }
+            }
+            Value::Null | Value::Bool(_) | Value::Number(_) => {}
+        }
     }
+
+    assert_no_forbidden_strings(
+        &b,
+        &[
+            "E:\\keep",
+            "db_copy_failed",
+            "secret title",
+            "35.0",
+            "139.0",
+        ],
+    );
 }
 
 #[tokio::test]

@@ -87,3 +87,19 @@
 - fixture 比較で時刻欄を削除せず、鍵と null / 非 null の形を比較している。
 - endpoint を呼ばない構造体だけの Scenario 試験や、状態を構成しない unreadable/recovered 試験を残していない。
 - `cargo fmt` が触れた既存の無関係な整形差分は戻し、変更は API 試験と証跡に限定した。
+
+## 修正ラウンド 5（F10）
+
+- F10: `ch39_api_response_does_not_expose_private_values` が JSON 全体の直列化文字列を検索していたため、応答を再帰的に走査し、JSON の文字列値そのものに `E:\\keep`・失敗理由・記録値が含まれないことを確かめるよう修正した。これにより JSON のバックスラッシュエスケープに依存せず、Scenario の置き場文字列を検証する。
+
+検証:
+
+- `scripts/quiet-run ch39-f10-red -- cargo test -p ashiato-server --lib ch39_api_response_does_not_expose_private_values`: PASS（1/1）
+- `scripts/quiet-run ch39-api-f10 -- cargo test -p ashiato-server --lib 'ch39_api_'`: PASS（20/20）
+- `scripts/verify-run 4.1`: PASS（API 検証・OpenAPI 検証）
+- `scripts/quiet-run server-all-f10 -- cargo test -p ashiato-server`: FAIL（rc=101）。今回の `ch39_api_tests` は全件 PASS。失敗は `ch34_body_over_limit_is_413_and_stores_nothing`、`coverage::tests::states::started_on::migration_repairs_polluted_started_on`、export 系試験など既存の無関係なもの。詳細ログ: `.superpowers/sdd/logs/20261212-193136-server-all-f10.log`
+
+自己レビュー:
+
+- 本体コードは変更せず、F10 の検証方法だけを修正した。
+- 配列・オブジェクトを再帰的に走査し、文字列以外の JSON 値は検査対象外にしている。
