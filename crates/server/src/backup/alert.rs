@@ -156,6 +156,7 @@ mod tests {
     #[test]
     // Scenario: 最後に取れてから 50 時間を超えると取れていないと判定する
     fn ch39_judge_stale_after_fifty_hours_not_at_boundary() {
+        assert_eq!(BACKUP_ALERT_AFTER, TimeDelta::hours(50));
         let r = record(Some(at("2026-12-07T02:00:00Z")));
         assert_eq!(
             ready(
@@ -295,9 +296,19 @@ mod tests {
     // Scenario: 選んだ置き場に 50 時間届かず既定の置き場に取れていれば、選んだ置き場に届かないと判定する
     fn ch39_judge_chosen_unavailable() {
         let mut r = record(Some(at("2026-12-09T02:00:00Z")));
+        r.place_success.insert(
+            "chosen".into(),
+            super::super::run::LastSuccess {
+                name: "set".into(),
+                seq: 1,
+                kind: super::super::plan::SetKind::Full,
+                at: at("2026-12-07T02:00:00Z"),
+                place: "chosen".into(),
+            },
+        );
         r.chosen_first_attempt = Some(super::super::run::ChosenFirstAttempt {
             mark: "chosen".into(),
-            at: at("2026-12-07T02:00:00Z"),
+            at: at("2026-12-08T02:00:00Z"),
         });
         assert!(matches!(
             ready(
@@ -328,12 +339,9 @@ mod tests {
                     chosen: None
                 },
                 Chosen::NotSelected,
-                at("2026-12-11T04:01:00Z")
+                at("2026-12-09T04:01:00Z")
             ),
-            Judged::Ready(Some(BackupAlert {
-                kind: BackupAlertKind::Stale,
-                since: Some(at("2026-12-09T02:00:00Z"))
-            }))
+            Judged::Ready(None)
         );
     }
 

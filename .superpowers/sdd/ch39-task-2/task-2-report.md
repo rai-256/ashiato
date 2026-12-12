@@ -38,3 +38,15 @@
 ## 懸念
 
 なし。
+
+## Fix report: review 1 F1–F3
+
+- F1: 「置き場を選んでいなければ」のテスト時刻を、既定の置き場の成功から50時間以内に修正し、Scenario の THEN `Ready(None)` を固定した。
+- F2: `ch39_judge_stale_after_fifty_hours_not_at_boundary` に `assert_eq!(BACKUP_ALERT_AFTER, TimeDelta::hours(50));` を追加した。
+- F3: 選択置き場の成功を `place_success` に記録し、より新しい `chosen_first_attempt` も併記して、選択置き場の成功時刻が優先されることをテストするようにした。
+- 本番コードは変更していない。既存の `judge` が `place_success` を `chosen_first_attempt` より優先するため、修正後テストは focused 実行で直ちに通った。
+
+### Fix verification
+
+- `scripts/verify-run 2.1` — PASS、22 passed、`-- --list` も22本以上。
+- `scripts/quiet-run server-lib-fix1 -- cargo test -p ashiato-server --lib` — PASS、2821 passed、0 failed、4 ignored。
