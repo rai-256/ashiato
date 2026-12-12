@@ -359,3 +359,45 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 
 - 処置: fixed 2.2 — ひとことだけを上限超過で保留するときは既存の送り直し待ちを消さず、直したひとことの送信中も未送信の値と送り直し待ちを確認へ残すようにした。unit回帰テストを追加した。
 - 判定: ADDRESSED（re-review 5 @cd1e48884501a826781527e9dfa7f870448670e3）
+
+## final review（5a99e38..016f4e4）
+
+## R29. `npm run lint` がこのブランチで足した行の 5 件の error で落ち、CI の `web` job が赤になる（FeelView の確かめの一覧の文言 3 つが直書き、ch31-day-criteria.spec.ts の `Array<T>` 2 件）。
+- 成果物: web/src/FeelView.tsx, web/src/messages.ts, web/e2e/ch31-day-criteria.spec.ts
+- 根拠: web/src/FeelView.tsx:136-138（`no-restricted-syntax`・製造準備 A-2。Global Constraints の「文言は `messages.ts` に置く」にも反する）、web/e2e/ch31-day-criteria.spec.ts:4（`@typescript-eslint/array-type`）、.github/workflows/ci.yml:391。`npx eslint src/FeelView.tsx e2e/ch31-day-criteria.spec.ts --max-warnings 0` で 5 errors を実測。Task 4 F6 が「既存の失敗」として見送ったもの（final review。Critical）
+- kind: technical
+
+## R30. 途切れの帯のリンクから base の style（`color: inherit`・下線・`minHeight: MIN_TARGET_PX`）が落ちたまま。ブラウザ既定のリンク色で暗い配色の対比が足りず（NFR-18）、24 px の下限（NFR-19）も無い。R16・R20 の戻しが不完全。
+- 成果物: web/src/OutageBand.tsx
+- 根拠: web/src/OutageBand.tsx:79-89（`git diff 5a99e38 HEAD -- web/src/OutageBand.tsx` で style の行が消え、`MIN_TARGET_PX` の import も外れている。大きさ・色を見る試験は outage-band.test.tsx にも ch35 の e2e にも無い）（final review。Important）
+- kind: technical
+
+## R31. 作り手の言葉の全画面検査が、tasks 6.2 の材料（`named_source` の引き継いだソース・対象の日 0 のソース）を作らず、各画面の読み込みも待たずに `innerText` を集める。R4 の (a) は HEAD でも未対応で、読み込み中の画面を検査しうる（コード読み）。
+- 成果物: web/e2e/ch31-plain-words.spec.ts
+- 根拠: web/e2e/ch31-plain-words.spec.ts:23-51（`routeCoverageMaterials` に `named_source` / `denominator: 0` が無い）、:71-89（`open()` は `main` の表示だけを待つ。ch31-nav.spec.ts の `open()` は R25・R27 で読み込み完了を待つ形に直っている）（final review。Important）
+- kind: technical
+
+## R32. マスタ・場所・気分の `rejectedOther` が「受け付けられませんでした（${kind}）」と内部のエラー名を文に出す。spec の規則 (3) の例外は衛星の節だけ。Task 6 F7 が閉じられていない。
+- 成果物: web/src/messages.ts
+- 根拠: web/src/messages.ts:634, web/src/messages.ts:689, web/src/messages.ts:742（final review。Important）
+- kind: technical
+
+## R33. `noteDirty` が読み込みで設定されない `sentNote`（`useRef(null)`）と比べるため、保存済みのひとことがある日に欄を直して元に戻すと、送らない（`lastNote` と同じ）のに dirty と数えられ、確かめと `beforeunload` が誤って出る。spec (1) の「開いたときに出したひとこと」は `lastNote`（コード読み）。
+- 成果物: web/src/FeelView.tsx
+- 根拠: web/src/FeelView.tsx:130, web/src/FeelView.tsx:323（final review。Minor）
+- kind: technical
+
+## R34. 上限を超えたひとことがある状態で快–不快を押すと値が `hold` で保留されるが、`heldValueRef` が `leaveParts` に入らず、そのまま離れると確かめの一覧に「ひとこと」しか出ない（コード読み）。
+- 成果物: web/src/FeelView.tsx
+- 根拠: web/src/FeelView.tsx:427-431, web/src/FeelView.tsx:136-138（e2e の web/e2e/ch31-feel-leave.spec.ts は保留の後にひとことを直して送っている間だけを見る）（final review。Minor）
+- kind: technical
+
+## R35. `SiteNav.currentDestination` が Root の経路と食い違い、`#/day/abc` や今日の日付に末尾 `/` を付けたアドレスで Root は今日の 1 日の画面を出すのに、並びはどれも今いる画面にしない（Task 1 F11 が未解決）。
+- 成果物: web/src/SiteNav.tsx
+- 根拠: web/src/SiteNav.tsx:19-30（`dayFromHash` で判定すれば揃う）（final review。Minor）
+- kind: technical
+
+## R36. 並びの測定で帯が 1 つも無いと `bandBottom` が `-Infinity` になり、「帯の下にある」の比べが何も見ていない。
+- 成果物: web/e2e/ch31-nav.spec.ts
+- 根拠: web/e2e/ch31-nav.spec.ts:73（final review。Minor）
+- kind: technical
