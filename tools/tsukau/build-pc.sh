@@ -31,10 +31,20 @@ dest="$(cd "$dest" && pwd)"
 src="$WSL_BASE/src" out="$WSL_BASE/out"
 mkdir -p "$src" "$out"
 
-# .git は除く（削除の対象にもならない）。下の LICENSE だけの小さな履歴は、build.sh が HEAD の LICENSE を読むため
-rsync -a --delete \
-  --exclude target --exclude .git --exclude node_modules --exclude web/dist --exclude dist/ \
+# 同じ置き場（$WSL_BASE）を使う組み立てを同時に 2 つ走らせない（review/code.md R35 の 2）。
+# 錠は WSL の側に置く（drvfs の上の flock は当てにしない）。別の回が組んでいれば待たずに落ちる
+lock="${TSUKAU_BUILD_PC_LOCK:-/tmp/ashiato2-tsukau-build.lock}"
+exec 9>"$lock" || die "錠を開けない: $lock"
+flock -n 9 || die "別の build-pc.sh が組んでいる（錠: $lock）"
+
+# .git は除く（削除の対象にもならない。P で写し側の .git を守る）。下の LICENSE だけの小さな履歴は、build.sh が HEAD の LICENSE を読むため。
+# git が無視するもの（.gitignore。.claude/settings.local.json・.superpowers の作業場など）も写さず、前に写した分も消す（review/code.md R35 の 1）
+rsync -a --delete --delete-excluded \
+  --filter='P /.git/' --exclude .git \
+  --exclude target --exclude node_modules --exclude web/dist --exclude dist/ \
   --exclude .env --exclude '.env.*' --exclude collector-android/local.properties \
+  --exclude /.claude/settings.local.json --exclude /.superpowers/ \
+  --filter=':- .gitignore' \
   "$root/" "$src/"
 # 木を写したので、上の除外が効いたか確かめる（本物の合言葉を Windows 側の写しに置かない）
 [[ ! -e "$src/.env" && ! -e "$src/dist" ]] || die '除外したはずの .env か dist が写しにある'
@@ -56,12 +66,32 @@ step="$WSL_BASE/build-step.cmd"
   printf 'set "PATH=%%USERPROFILE%%\\.cargo\\bin;%%ProgramFiles%%\\nodejs;%%PATH%%"\r\n'
   printf 'set "CARGO_TARGET_DIR=%s\\target"\r\n' "$WIN_BASE"
   printf 'set "PGSQL_CACHE_DIR=%s\\pgsql-cache"\r\n' "$WIN_BASE"
-  printf 'set "RUSTFLAGS=-C target-feature=+crt-static"\r\n'
+  # RUSTFLAGS は置かない: 置くと .cargo/config.toml の target の rustflags（crt-static）を上書きする（review/code.md R35 の 3）
+  printf 'set "RUSTFLAGS="\r\n'
   printf '"%s" tools/release/package.sh windows "%s"\r\n' "$GIT_BASH" "${win_out//\\//}"
   printf 'exit /b %%ERRORLEVEL%%\r\n'
 } >"$step"
-(cd /mnt/c && timeout "$BUILD_LIMIT_S" "$CMD" /c "$(wslpath -w "$step")") \
-  || die 'Windows 側の組み立てが落ちた（または上限を超えた）'
+# WSL の timeout が殺すのは WSL 側の cmd.exe だけで、Windows 側の bash・cargo・rustc は残る（review/code.md R35 の 2）。
+# 上限を超えたときと、外から TERM・INT・HUP が来たときは、命令行に置き場の名前を持つ Windows のプロセスを木ごと止める。
+# 前面で待つと bash は trap を子が終わるまで遅らせるので、背景で走らせて wait で待つ
+PS=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe
+kill_win_build() {
+  [[ -x "$PS" ]] || return 0
+  (cd /mnt/c && "$PS" -NoProfile -NonInteractive -Command \
+    "Get-CimInstance Win32_Process | Where-Object { \$_.ProcessId -ne \$PID -and \$_.CommandLine -like '*ashiato2-tsukau-build*' } | ForEach-Object { & taskkill.exe /T /F /PID \$_.ProcessId *> \$null }") \
+    >/dev/null 2>&1 || true
+}
+step_win="$(wslpath -w "$step")"
+(cd /mnt/c && exec timeout "$BUILD_LIMIT_S" "$CMD" /c "$step_win") &
+build_pid=$!
+trap 'kill "$build_pid" 2>/dev/null; kill_win_build; die "組み立てを止めた（信号）"' TERM INT HUP
+rc=0
+wait "$build_pid" || rc=$?
+trap - TERM INT HUP
+if ((rc != 0)); then
+  if ((rc == 124)); then kill_win_build; die "Windows 側の組み立てが上限 ${BUILD_LIMIT_S} 秒を超えた（Windows 側のプロセスを止めた）"; fi
+  die "Windows 側の組み立てが落ちた（rc=$rc）"
+fi
 
 shopt -s nullglob
 servers=("$out"/ashiato-server-*-windows-x86_64.zip) collectors=("$out"/ashiato-collector-windows-*.zip)

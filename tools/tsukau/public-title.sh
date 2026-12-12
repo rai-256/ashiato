@@ -21,6 +21,16 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 HIDDEN='（題は手元の結果に）'
 MAX_CHARS=80
 
+# 題の読み方（4 か所の python で共通。review/code.md R36 の 1）。改行は \n だけで分ける ——
+# 既定の open は単独の \r も改行に変えるので、題の中の \r で行が増え、題と伏せる印の行がずれる
+PY_TITLES='
+def read_titles(p):
+    t = open(p, encoding="utf-8", newline="").read().split("\n")
+    if t and t[-1] == "":
+        t.pop()
+    return t
+'
+
 # 私的な名前（1 行 1 語）。利用者名・ホスト名・私設網の名前
 private_names() {
   id -un 2>/dev/null || true
@@ -38,11 +48,9 @@ except Exception:
 
 # $1=題のファイル $2=.env $3=私的な名前のファイル → 題ごとに 0（そのまま）か 1（伏せる）を 1 行ずつ
 flag_by_form() {
-  python3 -I - "$1" "$2" "$3" <<'PY'
+  { printf '%s\n' "$PY_TITLES"; cat <<'PY'; } | python3 -I - "$1" "$2" "$3"
 import re, sys
-titles = open(sys.argv[1], encoding="utf-8").read().split("\n")
-if titles and titles[-1] == "":
-    titles.pop()
+titles = read_titles(sys.argv[1])
 secrets = []
 try:
     for ln in open(sys.argv[2], encoding="utf-8", errors="replace"):
@@ -50,10 +58,16 @@ try:
         if not ln or ln.startswith("#") or "=" not in ln:
             continue
         v = ln.split("=", 1)[1].strip()
-        if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
-            v = v[1:-1]
-        if len(v) >= 8:
-            secrets.append(v)
+        cands = [v]
+        if len(v) >= 2 and v[0] in "'\"" and v[0] in v[1:]:
+            # 引用した値は閉じる引用符まで（後ろの ` # 注` は値でない）
+            cands.append(v[1:v.index(v[0], 1)])
+        else:
+            # 引用しない値の ` # 注` は行内の注釈（review/code.md R36 の 3）。注釈の前を値とし、全体も伏せる側に残す
+            cands.append(re.split(r"\s+#", v, maxsplit=1)[0].strip())
+        for c in cands:
+            if len(c) >= 8 and c not in secrets:
+                secrets.append(c)
 except OSError:
     pass
 names = [n.strip().lower() for n in open(sys.argv[3], encoding="utf-8") if n.strip()]
@@ -76,8 +90,10 @@ PY
 # 検査を走らせられないとき（gitleaks を取れない等）は rc≠0 になるので、全部が落ちた扱いになる
 flag_by_checks() {
   local tf="$1" n i work idx rc
-  n="$(python3 -I -c 'import sys; print(len(open(sys.argv[1], encoding="utf-8").read().split("\n")) - (1 if open(sys.argv[1], encoding="utf-8").read().endswith("\n") else 0))' "$tf")"
-  work="$(mktemp -d "${TMPDIR:-/tmp}/tsukau-title.XXXXXX")"
+  n="$(python3 -I -c "$PY_TITLES"'
+import sys; print(len(read_titles(sys.argv[1])))' "$tf")"
+  # 作業ツリーは題のファイルと同じ一時の置き場（public_title の trap が消す）の下に作る（review/code.md R36 の 2）
+  work="$(mktemp -d "$(dirname "$tf")/checks.XXXXXX")"
   mkdir -p "$work/tools" "$work/titles"
   cp "$root/tools/check-private.sh" "$root/tools/check-secrets.sh" "$work/tools/"
   for f in tools/check-private.allow .gitleaks.toml .gitleaksignore; do
@@ -86,11 +102,9 @@ flag_by_checks() {
   git -C "$work" init -q 2>/dev/null || true
   idx="$work/.tsukau-index"
   # 題を 1 行ずつファイルにする
-  python3 -I - "$tf" "$work/titles" <<'PY'
+  { printf '%s\n' "$PY_TITLES"; cat <<'PY'; } | python3 -I - "$tf" "$work/titles"
 import sys
-lines = open(sys.argv[1], encoding="utf-8").read().split("\n")
-if lines and lines[-1] == "":
-    lines.pop()
+lines = read_titles(sys.argv[1])
 for i, t in enumerate(lines):
     open("%s/t%04d.txt" % (sys.argv[2], i), "w", encoding="utf-8").write(t + "\n")
 PY
@@ -116,11 +130,9 @@ PY
 
 # $1=題のファイル $2=伏せるか（1 行ずつ。形の検査と commit の検査の論理和）
 normalize() {
-  python3 -I - "$1" "$2" "$HIDDEN" "$MAX_CHARS" <<'PY'
+  { printf '%s\n' "$PY_TITLES"; cat <<'PY'; } | python3 -I - "$1" "$2" "$HIDDEN" "$MAX_CHARS"
 import re, sys
-titles = open(sys.argv[1], encoding="utf-8").read().split("\n")
-if titles and titles[-1] == "":
-    titles.pop()
+titles = read_titles(sys.argv[1])
 flags = open(sys.argv[2], encoding="utf-8").read().split()
 for t, f in zip(titles, flags):
     if f == "1":
@@ -146,6 +158,7 @@ public_title() { # 標準入力の題 → 標準出力
   fi
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/tsukau-title.XXXXXX")"
   trap 'rm -rf "$tmp"' RETURN
+  trap 'rm -rf "${tmp:-}"' EXIT
   cat > "$tmp/titles"
   [[ -s "$tmp/titles" ]] || return 0
   private_names > "$tmp/names"
@@ -194,6 +207,14 @@ self_test() {
      && ! grep -qF -e 'honnin-no-aikotoba' -e "$user" <<<"$out"; then
     ok 利用者名と .env の値の題を伏せた
   else ng "利用者名と .env の値の題の出力が違う: $out"; fi
+  # .env の引用しない値の後ろの行内の注釈（` # 注`）は値に入れない（review/code.md R36 の 3）
+  printf 'TOKEN=inline-secret-value # 注\nQUOTED="quoted-secret-value" # 注\n' > "$t/envcwd/.env.inline"
+  out="$(cd "$t/cwd" && printf '%s\n' 'inline-secret-value が漏れる' 'quoted-secret-value が漏れる' '並びがおかしい' \
+    | "$root/tools/tsukau/public-title.sh" --env "$t/envcwd/.env.inline")"
+  [[ "$out" == "$HIDDEN"$'\n'"$HIDDEN"$'\n''並びがおかしい' ]] && ok .env の行内の注釈を除いた値の題を伏せた || ng ".env の行内の注釈で値が素通しになる: $out"
+  # 題の中の単独の \r で行が増えない（2 行の入力は 2 行で返り、\r は空白になる。review/code.md R36 の 1）
+  out="$(cd "$t/cwd" && printf 'a\rb が落ちる\n並びがおかしい\n' | "$root/tools/tsukau/public-title.sh")"
+  [[ "$out" == $'a b が落ちる\n並びがおかしい' ]] && ok 題の中の単独の CR で行が増えない || ng "単独の CR で行がずれる: $out"
   # --env で別のファイルを指しても読む（処置が別の cwd で呼ぶ）
   out="$(cd "$t/cwd" && printf '%s\n' 'honnin-no-aikotoba で入れない' | "$root/tools/tsukau/public-title.sh" --env "$t/envcwd/.env")"
   [[ "$out" == "$HIDDEN" ]] && ok --env の値の題を伏せた || ng "--env が効かない: $out"

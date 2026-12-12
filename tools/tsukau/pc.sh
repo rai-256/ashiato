@@ -18,10 +18,9 @@ STATE="${TSUKAU_STATE:-${TSUKAU_RUN:+$TSUKAU_RUN/state}}"
 ID="$(cat "$STATE/sandbox-id")"; SHARE="$(cat "$STATE/share-dir")"
 [ -d "$SHARE" ] || die "共有のフォルダが無い: $SHARE"
 
-wsb_bin() {
-  if [ -n "${TSUKAU_TEST_WSB:-}" ]; then echo "$TSUKAU_TEST_WSB"; return 0; fi
-  command -v wsb 2>/dev/null || command -v wsb.exe 2>/dev/null || ls /mnt/c/Users/*/AppData/Local/Microsoft/WindowsApps/wsb.exe 2>/dev/null | head -n 1 || true
-}
+# wsb の置き場（wsb_bin）は 3 つの台本で共通（review/code.md R39 の 4）
+# shellcheck source=tools/tsukau/wsb-bin.sh
+. "$HOOK_DIR/wsb-bin.sh"
 
 # 通し番号（同じ番号を取り合わない: mkdir は 1 つの口だけが成功する）
 next_seq() {
@@ -40,7 +39,8 @@ run_ps() {
   # 引数は command line に埋めず共有ファイルで渡す。空白や PowerShell のメタ文字を再解釈させない。
   { printf '\xEF\xBB\xBF'; printf '%s\n' "$@"; } >"$SHARE/$args"
   # Windows 側のフォルダで呼ぶ（WSL のフォルダから呼ぶと WindowsSandboxServer が応えなくなる。env-hook.sh の WIN_CWD）
-  (cd "${TSUKAU_TEST_WIN_CWD:-/mnt/c}" && exec "$wsb" exec --id "$ID" -r "$role" -c "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\\tsukau\\share\\pc\\wrap.ps1 $n $script $args") >/dev/null 2>&1 || rc=$?
+  # 上限つきで待つ（Sandbox の中で台本が戻らなくても席や up を止め続けない。既定は ready_timeout_s の 900 秒。review/code.md R39 の 1）
+  (cd "${TSUKAU_TEST_WIN_CWD:-/mnt/c}" && exec timeout "${TSUKAU_PC_EXEC_LIMIT_S:-900}" "$wsb" exec --id "$ID" -r "$role" -c "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\\tsukau\\share\\pc\\wrap.ps1 $n $script $args") >/dev/null 2>&1 || rc=$?
   out="$SHARE/out/$n.txt"
   [ -f "$out" ] && sed -e '1s/^\xEF\xBB\xBF//' -e 's/\r$//' "$out"
   return "$rc"

@@ -16,13 +16,25 @@ Remove-Item -LiteralPath $pwFile -Force
 New-Item -ItemType Directory -Force -Path (Join-Path $env:USERPROFILE 'Downloads') | Out-Null
 # 合言葉の 2 行は PowerShell のパイプを通さず、決めた bytes のファイルから標準入力へ渡す（パイプは
 # $OutputEncoding で書き換わりうる。-r System の Sandbox で 1 行目と 2 行目が「一致しない」と断られた）
-"encoding: out=$($OutputEncoding.WebName) console=$([Console]::OutputEncoding.WebName)"
 $pwIn = Join-Path $env:TEMP "ashiato-pw-$PID.txt"
 [System.IO.File]::WriteAllText($pwIn, "$pw`r`n$pw`r`n", [System.Text.Encoding]::ASCII)
+# インストーラは上限つきで待つ（戻らなければ木ごと止めて断る。review/code.md R39 の 1）。出力は一時のファイルに受けて写す
+$setupOut = Join-Path $env:TEMP "ashiato-setup-$PID.out"
+$setupLimitMs = 600000
 try {
-  & cmd.exe /d /c "`"C:\tsukau\server\ashiato-setup.exe`" install < `"$pwIn`" 2>&1"
-  $setupRc = $LASTEXITCODE
-} finally { Remove-Item -LiteralPath $pwIn -Force -ErrorAction SilentlyContinue }
+  $p = Start-Process -FilePath "$env:ComSpec" -NoNewWindow -PassThru `
+    -ArgumentList '/d', '/c', "`"`"C:\tsukau\server\ashiato-setup.exe`" install < `"$pwIn`" > `"$setupOut`" 2>&1`""
+  $null = $p.Handle   # 終わった後に ExitCode を読めるよう、先に handle を持つ
+  if (-not $p.WaitForExit($setupLimitMs)) {
+    & taskkill.exe /T /F /PID $p.Id 2>&1 | Out-Null
+    throw "インストーラが $($setupLimitMs / 1000) 秒で終わらない"
+  }
+  $setupRc = $p.ExitCode
+  if (Test-Path -LiteralPath $setupOut) { Get-Content -LiteralPath $setupOut }
+} finally {
+  Remove-Item -LiteralPath $pwIn -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $setupOut -Force -ErrorAction SilentlyContinue
+}
 if ($setupRc -ne 0) { throw "インストーラが rc=$setupRc で終わった" }
 $ok = $false
 for ($i = 0; $i -lt 90 -and -not $ok; $i++) {

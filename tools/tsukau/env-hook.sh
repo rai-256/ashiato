@@ -27,6 +27,9 @@ fi
 # shellcheck disable=SC1091
 . "$HOOK_DIR/../emulator-start.sh"
 READY_WAIT_S="${TSUKAU_TEST_READY_WAIT:-600}"     # 画面と API が応えるまでの上限（秒）。台本の ready_timeout_s（900）より短く
+# 台本の ready_timeout_s（tools/tsukau/tsukau.json）。手で呼んだときは組み立ての後に起動を待つので、起動待ちはこの残りに縮める
+# （組み立てと 600 秒の起動待ちで 900 秒を越え、席の側に黙って殺されないように。review/code.md R38 の 1）
+READY_BUDGET_S="${TSUKAU_TEST_READY_BUDGET:-900}" READY_MARGIN_S=30
 
 usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
@@ -144,15 +147,18 @@ EOF2
   ) &
   echo $! >"$STATE/stack.pid"
   trap 'stop_stack; exit 143' TERM INT
-  local stack i; stack="$(cat "$STATE/stack.pid")"
-  # timing-ok: 起動待ちは READY_WAIT_S 回 × 1 秒で、混雑時に長くなる側へだけ外れる
-  for i in $(seq 1 "$READY_WAIT_S"); do
+  local stack i wait_s="$READY_WAIT_S"; stack="$(cat "$STATE/stack.pid")"
+  # 起動待ちは READY_WAIT_S と、ready_timeout_s の残り（SECONDS はこの台本の起動からの秒）の短いほう
+  if [ $((READY_BUDGET_S - READY_MARGIN_S - SECONDS)) -lt "$wait_s" ]; then wait_s=$((READY_BUDGET_S - READY_MARGIN_S - SECONDS)); fi
+  [ "$wait_s" -ge 1 ] || wait_s=1
+  # timing-ok: 起動待ちは wait_s 回 × 1 秒で、混雑時に長くなる側へだけ外れる
+  for i in $(seq 1 "$wait_s"); do
     curl -sf -o /dev/null "http://127.0.0.1:$web/" && curl -sf -o /dev/null "http://127.0.0.1:$api/healthz" && break
     kill -0 "$stack" 2>/dev/null || { echo "error: tools/stack.sh up が止まった（$STATE/stack.log の末尾）" >&2; tail -5 "$STATE/stack.log" >&2; exit 1; }
     sleep 1
   done
-  curl -sf -o /dev/null "http://127.0.0.1:$web/" || { echo "error: 画面が ${READY_WAIT_S} 秒で立たない" >&2; stop_stack; exit 1; }
-  curl -sf -o /dev/null "http://127.0.0.1:$api/healthz" || { echo "error: API が ${READY_WAIT_S} 秒で立たない" >&2; stop_stack; exit 1; }
+  curl -sf -o /dev/null "http://127.0.0.1:$web/" || { echo "error: 画面が ${wait_s} 秒で立たない" >&2; stop_stack; exit 1; }
+  curl -sf -o /dev/null "http://127.0.0.1:$api/healthz" || { echo "error: API が ${wait_s} 秒で立たない" >&2; stop_stack; exit 1; }
   sleep 2   # stack.sh の網の外への口の検査を待つ。落ちていれば stack.sh が止まる
   kill -0 "$stack" 2>/dev/null || { echo "error: tools/stack.sh up が止まった（網の外への口の検査？）" >&2; exit 1; }
   SHA="$sha"; TREE="$tree"; PROJECT="$project"; DB_PORT="$db"; API_PORT="$api"; WEB_PORT="$web"; PW="$pw"; STACK="$stack"
@@ -202,6 +208,11 @@ cleanup_env() {
     # この回の compose project だけを volume ごと消す（他の project には触らない）
     if [ -d "$STATE/tree" ]; then
       (cd "$STATE/tree" && docker compose -p "$project" down -v --remove-orphans) 2>&1 | tail -3
+    else
+      # 木が無くても（作る途中で落ちた・先に消えた）、project の名前だけで止めて消す。compose の定義が無いと名前付きの
+      # volume は down -v で消えないことがあるので、project の印の volume も名指しで消す（review/code.md R38 の 3）
+      (cd "$STATE" && docker compose -p "$project" down -v --remove-orphans) 2>&1 | tail -3
+      docker volume ls -q --filter "label=com.docker.compose.project=$project" | xargs -r docker volume rm >/dev/null 2>&1 || true
     fi
     docker ps -aq --filter "label=com.docker.compose.project=$project" | grep -q . && LEFT="$LEFT container"
     docker volume ls -q --filter "label=com.docker.compose.project=$project" | grep -q . && LEFT="$LEFT volume"
@@ -283,10 +294,9 @@ print("\n".join(out))
 PY
 }
 
-wsb_bin() {
-  if [ -n "${TSUKAU_TEST_WSB:-}" ]; then echo "$TSUKAU_TEST_WSB"; return 0; fi
-  command -v wsb 2>/dev/null || command -v wsb.exe 2>/dev/null || ls /mnt/c/Users/*/AppData/Local/Microsoft/WindowsApps/wsb.exe 2>/dev/null | head -n 1 || true
-}
+# wsb の置き場（wsb_bin）は 3 つの台本で共通（review/code.md R39 の 4）
+# shellcheck source=tools/tsukau/wsb-bin.sh
+. "$HOOK_DIR/wsb-bin.sh"
 # powershell.exe。ハーネスの PATH には Windows のフォルダが無いので、決まった置き場も見る
 ps_bin() {
   local p=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe
@@ -499,7 +509,9 @@ up_pc() {
 
   # 入れる: その場の乱数の合言葉で、サーバを（--repo の .env は読まない。合言葉は共有のフォルダを通して渡し、台本が読んで消す）
   pw="$(openssl rand -hex 24)"
-  ( umask 077; printf '%s\n' "$pw" >"$share/in/pw.txt" )
+  # 共有のフォルダは drvfs（/mnt/c）の上なので umask は効かない（権限は Windows の ACL が決める。review/code.md R39 の 2）。
+  # 守りは中身の側に置く: この回だけの乱数（本人の合言葉ではない）で、台本が読んだらすぐ消し、こちらも成否に依らず消す
+  printf '%s\n' "$pw" >"$share/in/pw.txt"
   pcrun System install-server.ps1 >"$STATE/install.out" 2>&1 && grep -q '^server=ok' "$STATE/install.out" || { rm -f "$share/in/pw.txt"; tail -n 3 "$STATE/install.out" >&2; unavailable "サーバを入れられない（$STATE/install.out）"; }
   rm -f "$share/in/pw.txt"
 
@@ -653,9 +665,22 @@ phone_server_answers() {
   grep -q '^HTTP/[0-9.]* 200' <<<"$out"
 }
 
-# 箱の中のプロセス（箱の名前空間を共有するもの）を止める。箱が自分と同じ網の名前空間なら（箱になっていない）何もしない
+# BOX_PID がいまも up の作った箱か（作ったときの網の名前空間を <state>/box.ns に残してある）。PID が使い回されて
+# 別の名前空間（docker のコンテナなど）のプロセスになっていれば偽（review/code.md R38 の 7）。box.ns が無い（作る途中・古い state）なら偽
+box_is_ours() {
+  local want
+  want="$(cat "$STATE/box.ns" 2>/dev/null)" || return 1
+  [ -n "$want" ] && [ "$(readlink "/proc/$BOX_PID/ns/net" 2>/dev/null)" = "$want" ]
+}
+
+# 生きていて、いまも自分の箱（box.ns が無ければ、作る途中で落ちた回として PID だけを信じる）
+box_mine_alive() { box_alive && { box_is_ours || [ ! -f "$STATE/box.ns" ]; }; }
+
+# 箱の中のプロセス（箱の名前空間を共有するもの）を止める。箱が自分と同じ網の名前空間なら（箱になっていない）何もしない。
+# BOX_PID が使い回されて別の名前空間を指していれば、無関係のプロセスを止めないよう何もしない（review/code.md R38 の 7）
 box_sweep() {
   local ns mine d pid
+  box_is_ours || return 0
   ns="$(readlink "/proc/$BOX_PID/ns/net" 2>/dev/null)" || return 0
   mine="$(readlink /proc/$$/ns/net 2>/dev/null)"
   [ -n "$ns" ] && [ "$ns" != "$mine" ] || return 0
@@ -695,6 +720,7 @@ up_android() {
   BOX_PID=$!; echo "$BOX_PID" >"$STATE/box.pid"
   for i in $(seq 1 100); do [ -f "$STATE/box.up" ] && break; kill -0 "$BOX_PID" 2>/dev/null || break; sleep 0.1; done  # timing-ok: 10 秒の上限
   { [ -f "$STATE/box.up" ] && box_alive; } || unavailable "網を持たない箱を作れない（unshare --user --map-root-user --net）"
+  readlink "/proc/$BOX_PID/ns/net" >"$STATE/box.ns" 2>/dev/null || true   # 片付けで PID の使い回しを見分ける（box_is_ours）
   others="$(box_other_links)"; i=$?
   [ "$i" = 0 ] || unavailable "箱の中で loopback を上げられないか、網の一覧を読めない"
   [ -z "$others" ] || unavailable "箱に loopback のほかの網がある（$(tr '\n' ' ' <<<"$others")）。エミュレータを起こさない"
@@ -730,7 +756,8 @@ up_android() {
 
   # 6) 箱の中でエミュレータ（空いている偶数の port・画面なし・前のデータを消す）→ 起動を待つ
   port="${TSUKAU_TEST_EMU_PORT:-5554}"
-  while [ -n "$(ss -ltnH "sport = :$port" 2>/dev/null)" ] || [ -n "$(ss -ltnH "sport = :$((port + 1))" 2>/dev/null)" ]; do port=$((port + 2)); done
+  # エミュレータは箱の中で待ち受けるので、空きも箱の中で見る（ホストの ss では意味が無い。review/code.md R38 の 8）
+  while [ -n "$(box_run ss -ltnH "sport = :$port" 2>/dev/null)" ] || [ -n "$(box_run ss -ltnH "sport = :$((port + 1))" 2>/dev/null)" ]; do port=$((port + 2)); done
   SERIAL="emulator-$port"; echo "$SERIAL" >"$STATE/serial"
   rm -f "$STATE/emu.pid"
   box_run env EMU_LOG="$STATE/emulator.log" bash -c '
@@ -835,7 +862,7 @@ down_android() {
   for pid in $(cat "$STATE/socat.pids" 2>/dev/null); do
     emu_signal_descendants TERM "$pid"; kill -TERM "$pid" 2>/dev/null || true
   done
-  if box_alive; then
+  if box_mine_alive; then
     box_sweep
     kill -TERM "$BOX_PID" 2>/dev/null || true
     for i in $(seq 1 25); do kill -0 "$BOX_PID" 2>/dev/null || break; sleep 0.2; done  # timing-ok: 5 秒の上限
@@ -852,7 +879,7 @@ down_android() {
   left="$LEFT"
   emu_pid_alive && left="$left emulator-pid:$EMU_PID"
   if avd_running; then left="$left avd:$PHONE_AVD"; fi
-  box_alive && left="$left box-pid:$BOX_PID"
+  box_mine_alive && left="$left box-pid:$BOX_PID"
   if [ -n "$left" ]; then echo "残り:$left（serial ${SERIAL:-なし}・compose project ${PROJECT_NOW:-なし}）"; return 1; fi
   echo "残りなし（serial ${SERIAL:-なし}・compose project ${PROJECT_NOW:-なし}）"
 }
@@ -1011,8 +1038,9 @@ PY'
       && [ ! -e "$t/$s1/tree" ] && [ "$(cat "$t/$s1.down.rc")" = 0 ]'
 
   # Scenario: 差し込み口だけで立てて片付けても、処置へ渡す目録は作らない
-  chk "<repo>/dist の下に tsukau.json は無い" \
-    '[ -z "$(find "$repo/dist" -name tsukau.json 2>/dev/null)" ]'
+  # <repo> の全体と試験の置き場の全体を見る（dist の下だけでなく。review/code.md R38 の 2）。tools/tsukau/tsukau.json は宣言で目録でない
+  chk "<repo> と試験の置き場のどこにも目録（verify-*/tsukau.json）は無い" \
+    '[ -z "$(find "$repo" "$t" -regex ".*/verify-[^/]*/tsukau\.json" 2>/dev/null)" ]'
 
   # Scenario: 渡された置き場が無ければ、立てずに断る
   start_up up2 "$stack_env" ASHIATO_TSUKAU_SERVER_BIN="$t/nai/s" ASHIATO_TSUKAU_WEB_DIST="$t/nai/d" || true
@@ -1020,11 +1048,23 @@ PY'
   chk "ready に UNAVAILABLE= があり、起動の台本は呼ばれない" \
     'grep -q "^UNAVAILABLE=" "$t/up2/ready" && [ ! -e "$t/up2.rec" ]'
 
-  # Scenario: API が起動待ちの上限まで応えなければ、画面だけが応えても ready を置かない
+  # 試験（spec の Scenario ではない）: API が起動待ちの上限まで応えなければ、画面だけが応えても ready を置かない
   start_up up-api-unhealthy "$stack_env" ASHIATO_TSUKAU_SERVER_BIN="$t/srv/s" ASHIATO_TSUKAU_WEB_DIST="$t/dist" TSUKAU_TEST_NO_API=1 TSUKAU_TEST_READY_WAIT=1 || true
   wait "$(cat "$t/up-api-unhealthy.pid")" 2>/dev/null || true
   chk "API が応えなければ ready を置かず、起動の台本を止める" \
     '[ ! -e "$t/up-api-unhealthy/ready" ] && grep -q "API が 1 秒で立たない" "$t/up-api-unhealthy.out" && ! kill -0 "$(cat "$t/up-api-unhealthy.pid")" 2>/dev/null'
+
+  # 試験: 起動待ちは ready_timeout_s の残りに縮める（組み立てで残りが減ったときに 600 秒待たない。review/code.md R38 の 1）
+  start_up up-budget "$stack_env" ASHIATO_TSUKAU_SERVER_BIN="$t/srv/s" ASHIATO_TSUKAU_WEB_DIST="$t/dist" TSUKAU_TEST_NO_API=1 TSUKAU_TEST_READY_WAIT=60 TSUKAU_TEST_READY_BUDGET=32 || true
+  wait "$(cat "$t/up-budget.pid")" 2>/dev/null || true
+  chk "ready_timeout_s の残りが 2 秒なら、起動待ちは 60 秒でなく 2 秒以下で打ち切る" \
+    '[ ! -e "$t/up-budget/ready" ] && grep -Eq "API が [12] 秒で立たない" "$t/up-budget.out"'
+
+  # 試験: 木が無くても、片付けは project の名前だけで compose の down -v を呼ぶ（review/code.md R38 の 3）
+  mkdir -p "$t/notree"; echo ashiato-tsukau-notree >"$t/notree/project"
+  hook_env TSUKAU_TEST_DOCKER_LOG="$t/notree.docker" bash "$hook" down "$repo" "$t/notree" web >/dev/null 2>&1 || true
+  chk "木が無い片付けでも compose -p ashiato-tsukau-notree down -v --remove-orphans が呼ばれる" \
+    'grep -qx "compose -p ashiato-tsukau-notree down -v --remove-orphans" "$t/notree.docker"'
 
   # Scenario: 手で呼んだときは、置き場が渡されなければ別の木で組む
   : >"$t/build.log"
@@ -1116,7 +1156,7 @@ EOF2
     local n="$1" a envs=(); shift
     mkdir -p "$pb/$n" "$pb/$n.f"; : >"$pb/$n.f/running"
     for a in "$@"; do case "$a" in RUNNING=*) echo "${a#RUNNING=}" >>"$pb/$n.f/running" ;; *) envs+=("$a") ;; esac; done
-    env -i PATH="$seat_path" HOME="$t/home" TMPDIR="$t" FAKE_DIR="$pb/$n.f" FAKE_STATE="$pb/$n" FAKE_SHARE_DEFAULT=1 \
+    env -i PATH="$seat_path" HOME="$t/home" TMPDIR="$t" FAKE_DIR="$pb/$n.f" FAKE_STATE="$pb/$n" \
       TSUKAU_TEST_WSB="$pb/wsb" TSUKAU_TEST_TAILSCALE="$pb/tailscale" TSUKAU_TEST_POWERSHELL="$pb/powershell.exe" \
       TSUKAU_TEST_SHARE_ROOT="$pb/share" TSUKAU_TEST_WINPATH=identity TSUKAU_TEST_CONNECT_WAIT=0.2 \
       TSUKAU_TEST_WIN_CWD="$pb/wincwd" TSUKAU_TEST_GITHUB_META="$pb/meta.json" \
@@ -1180,6 +1220,10 @@ PY'
   pc_up pc6 FAKE_TS_NONE=1
   chk "ready に UNAVAILABLE= があり、理由に一時の口の名前があり、サーバのインストールも connect も呼ばれない" \
     'grep "^UNAVAILABLE=" "$pb/pc6/ready" | grep -q "私設網の口" && ! grep -q "install-server.ps1\|^connect" "$(pclog pc6)"'
+  # 試験: Windows 側の待ち受け（powershell.exe）が落ちたときも、手元の網の口の名前で断る（review/code.md R38 の 4）
+  pc_up pc6ps FAKE_PS_FAIL=1
+  chk "powershell.exe が落ちたら ready に UNAVAILABLE= があり、理由に手元の網の口があり、サーバのインストールも connect も呼ばれない" \
+    'grep "^UNAVAILABLE=" "$pb/pc6ps/ready" | grep -q "手元の網の口" && ! grep -q "install-server.ps1\|^connect" "$(pclog pc6ps)"'
 
   # Scenario: 塞ぐ前に一時の口に届かなければ、確かめられないとして何も入れずに断る
   pc_up pc7 FAKE_PROBE_pre="tail4=timeout lan=timeout ll=connected ext=reach"
@@ -1213,7 +1257,7 @@ PY'
   chk "rc=0 のまま Status(…) を出す偽の wsb では、ready に UNAVAILABLE= があり、理由に「応えない」があり、wsb start は呼ばれない" \
     'grep "^UNAVAILABLE=" "$pb/pc13/ready" | grep -q "応えない" && ! grep -qx start "$(pclog pc13)" 2>/dev/null'
 
-  # Scenario: 起動結果に id が無く、起動の間に別の Sandbox が増えたら、自分のものを選べないので触らない
+  # 試験（spec の Scenario ではない）: 起動結果に id が無く、起動の間に別の Sandbox が増えたら、自分のものを選べないので触らない
   pc_up pc13b FAKE_START_NO_ID=1 FAKE_RACE_ID=sb-other
   chk "起動後に増えた Sandbox が 2 つなら ready に UNAVAILABLE= があり、サーバのインストールも connect も呼ばれない" \
     'grep "^UNAVAILABLE=" "$pb/pc13b/ready" | grep -q "id を読めない" && ! grep -q "install-server.ps1\|^connect" "$(pclog pc13b)"'
@@ -1270,14 +1314,14 @@ PY'
   chk "偽の wsb は exec --id sb-1 -r ExistingLogin で呼ばれ、pc.sh の標準出力は hello である" \
     'grep -q "exec id=sb-1 role=ExistingLogin script=" "$pb/ex.f/wsb.log" && [ "$exout" = hello ]'
 
-  # Scenario: Sandbox の中の台本の引数は、空白と PowerShell のメタ文字を含んでも共有ファイルでそのまま渡す
+  # 試験（spec の Scenario ではない）: Sandbox の中の台本の引数は、空白と PowerShell のメタ文字を含んでも共有ファイルでそのまま渡す
   env -i PATH="$seat_path" FAKE_DIR="$pb/ex.f" FAKE_SHARE="$pb/ex.share" TSUKAU_TEST_WSB="$pb/wsb" TSUKAU_STATE="$pb/ex" \
     bash "$HOOK_DIR/pc.sh" run System probe.ps1 'x=a b; $env:TEST' 'two words' '$literal; value' >/dev/null
   printf '%s\n' 'x=a b; $env:TEST' 'two words' '$literal; value' >"$pb/ex.expected-args"
   chk "引数は wsb の command line でなく args ファイルにあり、空白とメタ文字が保たれる" \
     'cmp -s "$pb/ex.expected-args" "$pb/ex.f/exec-args-3.txt" && grep -q "in/args-" "$HOOK_DIR/pc.sh" && grep -q "ReadAllLines" "$HOOK_DIR/pc/wrap.ps1"'
 
-  # Scenario: Sandbox の台本が throw しても、throw 前の出力と wrap-error を同じ出力へ残す
+  # 試験（spec の Scenario ではない）: Sandbox の台本が throw しても、throw 前の出力と wrap-error を同じ出力へ残す
   chk "wrap.ps1 は throw 前の出力を逐次集め、catch の wrap-error とともに出力する" \
     'python3 -c "import pathlib, sys; source = pathlib.Path(sys.argv[1]).read_text(encoding=\"utf-8-sig\"); before, caught = source.split(\"} catch {\", 1); dollar = chr(36); assert \"*>&1 | ForEach-Object { \" + dollar + \"captured += \" + dollar + \"_ }\" in before; assert dollar + \"captured += \\\"wrap-error:\" in caught; assert not any(\"Tee-Object -Variable\" in line and not line.lstrip().startswith(\"#\") for line in source.splitlines())" "$HOOK_DIR/pc/wrap.ps1"'
 
@@ -1641,6 +1685,15 @@ EOF2
   chk "止めた後も引数に -avd ashiato-tsukau-api35 を持つプロセスを返す偽の ps では、rc≠0 で終わる" \
     '[ "$(cat "$ab/dn3.down.rc")" != 0 ]'
 
+  # 試験: <state>/box.pid の PID が使い回されて別の網の名前空間を指していれば、そのプロセスに触らず、残りにも数えない（review/code.md R38 の 7）
+  sleep 600 & local box_f=$!
+  down_build dn4 emulator-5600 "$box_f"
+  echo "net:[1]" >"$ab/dn4/box.ns"
+  ph_down dn4
+  chk "box.ns と違う名前空間の box.pid のプロセスは生きていて、down は rc=0" \
+    '! dead "$box_f" && [ "$(cat "$ab/dn4.down.rc")" = 0 ]'
+  kill "$box_f" 2>/dev/null; wait "$box_f" 2>/dev/null
+
   [ "$fail" = 0 ] || { echo "env-hook.sh --self-test: 落ちた" >&2; return 1; }
   echo "env-hook.sh --self-test: 通った"
 }
@@ -1651,11 +1704,13 @@ EOF2
 real_check_pc() {
   local work state evid zips up_pid i ready net out rc=0 t name wsb left lrc
   work="$(mktemp -d "${TMPDIR:-/tmp}/ch21-tsukau-realpc.XXXXXX")"
-  trap 'drop_route6 2>/dev/null; close_listeners 2>/dev/null; rm -rf "${work:?}"' RETURN
+  # 落ちた回は置き場を残す（NG の文が指す up.out などを後で読めるように。review/code.md R38 の 5）
+  REAL_KEEP=""
+  trap 'drop_route6 2>/dev/null; close_listeners 2>/dev/null; if [ -n "$REAL_KEEP" ]; then echo "置き場を残した: $work" >&2; else rm -rf "${work:?}"; fi' RETURN
   state="$work/state"; evid="$work/evidence"; zips="$work/pc"; mkdir -p "$state" "$evid"
   STATE="$state"; REPO="$(cd "$HOOK_DIR/../.." && pwd)"; ROUTE6=""
   export TSUKAU_STATE="$state" TSUKAU_EVIDENCE="$evid"
-  ng() { echo "NG: $*" >&2; return 1; }
+  ng() { REAL_KEEP=1; echo "NG: $*" >&2; return 1; }
   wsb="$(wsb_bin)"; [ -n "$wsb" ] || { ng "wsb が無い"; return 1; }
 
   echo "== 組む（数分かかる）"
@@ -1667,7 +1722,12 @@ real_check_pc() {
   # timing-ok: 起動の上限 20 分
   for i in $(seq 1 1200); do [ -f "$state/ready" ] && break; kill -0 "$up_pid" 2>/dev/null || break; sleep 1; done
   ready="$state/ready"
-  if [ ! -f "$ready" ]; then ng "ready が置かれない（$work/up.out）"; tail -n 5 "$work/up.out" >&2; "$HOOK_DIR/env-hook.sh" down "$REPO" "$state" pc >/dev/null 2>&1; return 1; fi
+  if [ ! -f "$ready" ]; then
+    ng "ready が置かれない（$work/up.out）"; tail -n 5 "$work/up.out" >&2
+    # 背景の up が残っていれば止めてから片付ける（review/code.md R38 の 6）
+    kill "$up_pid" 2>/dev/null; wait "$up_pid" 2>/dev/null
+    "$HOOK_DIR/env-hook.sh" down "$REPO" "$state" pc >/dev/null 2>&1; return 1
+  fi
   # 理由は標準エラーにも出す（標準出力は検証のコマンドが飲み込む）
   cat "$ready"; sed 's/^/ready: /' "$ready" >&2
   [ ! -f "$state/probe.log" ] || sed 's/^/probe: /' "$state/probe.log" >&2
@@ -1732,10 +1792,13 @@ real_check_android() {
   local work state evid up_pid i n ready rc=0 out box emu api links drc pids
   # 橋のソケットの道は 108 字までなので、TMPDIR が長い（verify-run の置き場など）ときは /tmp の短い名前に置く。終わりに消す
   local tmpbase="${TMPDIR:-/tmp}"; [ "${#tmpbase}" -le 40 ] || tmpbase=/tmp
+  local xml xy shot ui_ok
   work="$(mktemp -d "$tmpbase/ch21-rp.XXXXXX")"
-  trap 'rm -rf "${work:?}"' RETURN
+  # 落ちた回は置き場を残す（NG の文が指す up<n>.out などを後で読めるように。review/code.md R38 の 5）
+  REAL_KEEP=""
+  trap 'if [ -n "$REAL_KEEP" ]; then echo "置き場を残した: $work" >&2; else rm -rf "${work:?}"; fi' RETURN
   REPO="$(cd "$HOOK_DIR/../.." && pwd)"
-  ng() { echo "NG: $*" >&2; return 1; }
+  ng() { REAL_KEEP=1; echo "NG: $*" >&2; return 1; }
   for n in 1 2 3; do
     state="$work/state$n"; evid="$work/evidence$n"; mkdir -p "$state" "$evid"
     export TSUKAU_STATE="$state" TSUKAU_EVIDENCE="$evid"
@@ -1748,6 +1811,8 @@ real_check_android() {
     ready="$state/ready"
     if [ ! -f "$ready" ]; then
       ng "回 $n: ready が置かれない（$work/up$n.out）"; tail -n 8 "$work/up$n.out" >&2
+      # 背景の up が残っていれば止めてから片付ける（review/code.md R38 の 6）
+      kill "$up_pid" 2>/dev/null; wait "$up_pid" 2>/dev/null
       "$HOOK_DIR/env-hook.sh" down "$REPO" "$state" android >/dev/null 2>&1; return 1
     fi
     cat "$ready"
@@ -1763,29 +1828,30 @@ real_check_android() {
     box="$(readlink "/proc/$BOX_PID/ns/net")"
     [ -n "$emu" ] && [ "$(readlink "/proc/$emu/ns/net" 2>/dev/null)" = "$box" ] || { ng "回 $n: エミュレータ（$emu）が箱の網の名前空間にいない"; rc=1; }
     [ "$box" != "$(readlink /proc/$$/ns/net)" ] || { ng "回 $n: 箱が自分と同じ網の名前空間"; rc=1; }
-    links="$(box_other_links)" || { ng "回 $n: 箱の網（ip -o link）を読めない"; rc=1; }
-    [ -z "$links" ] || { ng "回 $n: 箱に loopback のほかの網がある: $links"; rc=1; }
-    echo "箱の網: loopback だけ（回 $n）"
+    # 成功の行は、その確かめが通ったときだけ出す（review/code.md R38 の 9）
+    if ! links="$(box_other_links)"; then ng "回 $n: 箱の網（ip -o link）を読めない"; rc=1
+    elif [ -n "$links" ]; then ng "回 $n: 箱に loopback のほかの網がある: $links"; rc=1
+    else echo "箱の網: loopback だけ（回 $n）"; fi
 
     # 端末に既定のネットワークが無く、ホストの loopback の別名の宛先に届かない（切る前に届いたことは up が確かめて ready を置いた）
     [ "$(phone_default_network)" = none ] || { ng "回 $n: 端末に既定のネットワークがある"; rc=1; }
     if phone_reaches_host; then ng "回 $n: 切った端末からホストの別名の宛先に届く"; rc=1; else echo "届かない: ホストの別名の宛先（回 $n）"; fi
     # 端末の中の 18787 でその回のサーバが応える
-    phone_server_answers || { ng "回 $n: 端末の中の 127.0.0.1:$PHONE_DEVICE_PORT でその回のサーバが応えない"; rc=1; }
-    echo "応えた: 端末の中の 127.0.0.1:$PHONE_DEVICE_PORT（回 $n）"
+    if phone_server_answers; then echo "応えた: 端末の中の 127.0.0.1:$PHONE_DEVICE_PORT（回 $n）"
+    else ng "回 $n: 端末の中の 127.0.0.1:$PHONE_DEVICE_PORT でその回のサーバが応えない"; rc=1; fi
     # 収集アプリのプロセス
     pids="$(box_adb -s "$SERIAL" shell pidof "$PHONE_PACKAGE" 2>/dev/null | tr -d '\r')"
-    [ -n "$pids" ] || { ng "回 $n: 携帯の収集アプリのプロセスが無い"; rc=1; }
-    echo "収集アプリの PID: $pids"
+    if [ -n "$pids" ]; then echo "収集アプリの PID: $pids"; else ng "回 $n: 携帯の収集アプリのプロセスが無い"; rc=1; fi
 
     # 席の口（phone.sh）
-    out="$TSUKAU_EVIDENCE/shot"
-    "$HOOK_DIR/phone.sh" shot "$out" >/dev/null && [ -s "$out/screen.png" ] && [ "$(head -c 4 "$out/screen.png" | tail -c 3)" = PNG ] || { ng "回 $n: phone.sh shot が PNG を置かない"; rc=1; }
+    local port_ok=1
+    shot="$TSUKAU_EVIDENCE/shot"
+    "$HOOK_DIR/phone.sh" shot "$shot" >/dev/null && [ -s "$shot/screen.png" ] && [ "$(head -c 4 "$shot/screen.png" | tail -c 3)" = PNG ] || { ng "回 $n: phone.sh shot が PNG を置かない"; rc=1; port_ok=0; }
     # 起動の直後は権限の確認（通知・位置など）が前に出る。席と同じく ui で「許可しない」の場所を探して押し、収集アプリの画面が出るまで繰り返す
-    out=no
+    ui_ok=no
     for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
       xml="$("$HOOK_DIR/phone.sh" ui 2>"$work/ui.err")" || { echo "ui が落ちた（試し $i）: $(cat "$work/ui.err")" >&2; sleep 3; continue; }  # timing-ok: 画面が落ち着くまでの待ち
-      if grep -q "package=\"$PHONE_PACKAGE\"" <<<"$xml"; then out=yes; break; fi
+      if grep -q "package=\"$PHONE_PACKAGE\"" <<<"$xml"; then ui_ok=yes; break; fi
       xy="$(python3 -c '
 import re,sys
 x=sys.stdin.read()
@@ -1800,9 +1866,9 @@ for m in re.finditer(r"<node [^>]*?text=\"(Don.t allow|許可しない)\"[^>]*?b
       fi
       "$HOOK_DIR/phone.sh" shell "input tap $xy" >/dev/null; sleep 2  # timing-ok: 画面が替わるまでの待ち
     done
-    [ "$out" = yes ] || { ng "回 $n: phone.sh ui に収集アプリのパッケージ名が出ない"; rc=1; }
-    "$HOOK_DIR/phone.sh" shell 'input keyevent KEYCODE_HOME' >/dev/null || { ng "回 $n: phone.sh shell input keyevent が rc≠0"; rc=1; }
-    echo "席の口: shot・ui・shell が動いた（回 $n）"
+    [ "$ui_ok" = yes ] || { ng "回 $n: phone.sh ui に収集アプリのパッケージ名が出ない"; rc=1; port_ok=0; }
+    "$HOOK_DIR/phone.sh" shell 'input keyevent KEYCODE_HOME' >/dev/null || { ng "回 $n: phone.sh shell input keyevent が rc≠0"; rc=1; port_ok=0; }
+    [ "$port_ok" = 0 ] || echo "席の口: shot・ui・shell が動いた（回 $n）"
 
     # 片付け
     "$HOOK_DIR/env-hook.sh" down "$REPO" "$state" android >"$work/down$n.out" 2>&1; drc=$?

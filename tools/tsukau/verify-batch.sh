@@ -67,7 +67,8 @@ scope_text() {
 import re, sys
 id_, doc, mx = sys.argv[1], sys.argv[2], int(sys.argv[3])
 try:
-    text = open(doc, encoding="utf-8").read()
+    # 非 UTF-8 の文書でも範囲を落とさない（壊れた字は置き換える。review/code.md R37 の 1）
+    text = open(doc, encoding="utf-8", errors="replace").read()
 except OSError:
     print(id_)
     raise SystemExit
@@ -115,8 +116,9 @@ scopes() {
   merges="$(batch_merges "$tag")" || return 1
   while IFS=$'\t' read -r sha branch; do
     [[ -z "$sha" ]] && continue
-    [[ "$branch" =~ (^|/)(st|ch)([0-9]+)- ]] || continue
-    id="$(printf '%s%s' "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" | tr '[:lower:]' '[:upper:]')"
+    # Story と change のブランチ（feat/st<NN>-・feat/ch<NN>-。ID は 2 桁）だけ（review/code.md R37 の 2）
+    [[ "$branch" =~ ^feat/(st|ch)([0-9]{2})- ]] || continue
+    id="$(printf '%s%s' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" | tr '[:lower:]' '[:upper:]')"
     head="$(git rev-parse "$sha^2")"
     text="$(scope_text "$id")"
     names="$(git diff --name-only "$sha^1" "$sha")"
@@ -147,7 +149,9 @@ TERM_S=1860 KILL_S=360                      # 立てる上限 900 + 席 600 + �
 BUILD_LIMIT_S=2400 TOTAL_LIMIT_S=9360       # PC の組み立て・準備の内側の合計（組み立て + 3 つの相手の 2,220 秒ずつ + 300）
 PREP_LIMIT_S=9960                           # 外側: 内側の合計 + 作業ツリー・初期化・片付けの余白 600
 TSUKAU_AVD=ashiato-tsukau-api35
+# 伏せた題と確かめ直しの範囲の頭。ここだけで決め、python（PYLIB）へは py() が環境で渡す（review/code.md R37 の 5）
 HIDDEN_TITLE='（題は手元の結果に）'
+RECHECK_PREFIX='直した違和感が直ったか: '
 
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 SELF_ROOT="$(cd "$(dirname "$SELF")/../.." && pwd)"
@@ -187,10 +191,9 @@ seat_tools_found() {
 }
 
 # 立てたものの一覧（Sandbox・専用 AVD のエミュレータ・compose project）。増えたかを呼ぶ前後の差で見る（D8・D22（仮））
-wsb_bin() {
-  if [[ -n "${TSUKAU_TEST_WSB:-}" ]]; then echo "$TSUKAU_TEST_WSB"; return 0; fi
-  command -v wsb 2>/dev/null || command -v wsb.exe 2>/dev/null || ls /mnt/c/Users/*/AppData/Local/Microsoft/WindowsApps/wsb.exe 2>/dev/null | head -n 1 || true
-}
+# wsb の置き場（wsb_bin）は 3 つの台本で共通（review/code.md R39 の 4）
+# shellcheck source=tools/tsukau/wsb-bin.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/wsb-bin.sh"
 snap() {
   local wsb
   wsb="$(wsb_bin)"
@@ -212,7 +215,8 @@ OK = ("done", "time", "tokens")
 ORDER = ("web", "pc", "android")
 WORD = {"web": "画面", "pc": "PC", "android": "携帯"}
 HEAD = "使ってみる席（AI が利用者として使ってみた結果。人間の確認ではない）"
-RECHECK_PREFIX = "直した違和感が直ったか: "
+RECHECK_PREFIX = os.environ["TSUKAU_RECHECK_PREFIX"]
+HIDDEN_TITLE_FALLBACK = os.environ["TSUKAU_HIDDEN_TITLE"]
 STOP_OK_TEXT = {"done": "席が自分で終えた", "time": "時間を使い切った", "tokens": "token を使い切った"}
 STOP_BAD_TEXT = {"crashed": "席が途中で落ちた", "env_failed": "相手を立てられなかった", "interrupted": "中断した"}
 
@@ -340,8 +344,6 @@ def cmd_status(a):
     json.dump(st, open(os.path.join(a.work, a.target + ".status.json"), "w", encoding="utf-8"), ensure_ascii=False)
 
 
-HIDDEN_TITLE_FALLBACK = "（題は手元の結果に）"
-
 
 def called_text(st):
     last, timed = st.get("last"), st.get("timed")
@@ -386,7 +388,8 @@ def cmd_render(a):
                                                  and last["cleanup"] not in ("", "済み"))
         if kind == "called" and leftover:
             text += "。片付けに残りがある"
-        if st.get("recheck") and kind == "called":
+        # 席が終えた回（state が ran）だけ「確かめ直した」と書く（落ちた・呼べなかった回は書かない。review/code.md R37 の 3）
+        if st.get("recheck") and kind == "called" and state == "ran":
             text += "。直した候補を確かめ直した"
         earlier_has_candidates = False
         if st.get("earlier"):
@@ -441,7 +444,7 @@ def main():
 main()
 PY
 
-py() { python3 -I -c "$PYLIB" "$@"; }
+py() { TSUKAU_HIDDEN_TITLE="$HIDDEN_TITLE" TSUKAU_RECHECK_PREFIX="$RECHECK_PREFIX" python3 -I -c "$PYLIB" "$@"; }
 
 # 題（1 行 1 題）を公開の題の台本に通す。台本が落ちるか行数が合わなければ全部伏せる（D12・D28）
 public_titles() { # $1=題のファイル → 標準出力に同じ行数
@@ -476,7 +479,7 @@ put_status() { py status "$WORK" "$1" "$2" 0 0 0 "" "$WORK/$1.keep" "$WORK/$1.ea
 
 # 確かめ直しの範囲（D27）: $1=相手 → $WORK/$1.keep（id TAB "" TAB 範囲の行）と $WORK/$1.recheck.json
 recheck_scope() {
-  python3 -I - "$TSUKAU_RECHECK" "$1" "$WORK/$1.keep" "$WORK/$1.recheck.json" "$PYLIB_RECHECK_PREFIX" <<'PY'
+  python3 -I - "$TSUKAU_RECHECK" "$1" "$WORK/$1.keep" "$WORK/$1.recheck.json" "$RECHECK_PREFIX" <<'PY'
 import json, os, sys
 src, target, keep, recheck, prefix = sys.argv[1:6]
 try:
@@ -506,7 +509,6 @@ open(keep, "w", encoding="utf-8").write("".join(r + "\n" for r in rows))
 json.dump(done, open(recheck, "w", encoding="utf-8"), ensure_ascii=False)
 PY
 }
-PYLIB_RECHECK_PREFIX='直した違和感が直ったか: '
 
 # 席を相手 1 つ分呼ぶ。$1=相手
 do_target() {
@@ -521,6 +523,8 @@ do_target() {
     [[ -s "$keep" ]] || { put_status "$t" norecheck; return 0; }
   else
     minutes=$SEAT_MINUTES tokens=$SEAT_TOKENS
+    # 範囲を決められなかった回は、範囲を空のまま「呼べなかった」にする（仮の行を目録に載せない。review/code.md R37 の 4）
+    if [[ -n "${SC_FAILED:-}" ]]; then put_status "$t" nocall; return 0; fi
     awk -F'\t' -v t="$t" '$1 == t' <<<"$SC" | cut -f2- >"$WORK/$t.rows" || true
     [[ -s "$WORK/$t.rows" ]] || { put_status "$t" empty; return 0; }
     py filter-tried "$OUT_ROOT/verify-index/tried.jsonl" "$t" "$WORK/$t.rows" "$keep" "$earlier" 2>>"$LOG" || cp "$WORK/$t.rows" "$keep"
@@ -534,7 +538,7 @@ do_target() {
     web | android) env_args+=("ASHIATO_TSUKAU_SERVER_BIN=$DIST/ashiato-server" "ASHIATO_TSUKAU_WEB_DIST=$DIST/web") ;;
     pc)
       if [[ -z "$ZIP_STATE" ]]; then
-        if timeout "$BUILD_LIMIT_S" "${TSUKAU_TEST_BUILD_PC:-$SELF_ROOT/tools/tsukau/build-pc.sh}" "$DIST/tsukau-pc" >>"$LOG" 2>&1; then
+        if timeout --foreground "$BUILD_LIMIT_S" "${TSUKAU_TEST_BUILD_PC:-$SELF_ROOT/tools/tsukau/build-pc.sh}" "$DIST/tsukau-pc" >>"$LOG" 2>&1; then
           ZIP_STATE=ok
         else
           ZIP_STATE=fail
@@ -615,14 +619,13 @@ batch() {
     log "席の PATH から adb を外せない（外した後も名前で見つかる）: $(printf '%s' "$found" | tr '\n' ' ')"
   fi
 
-  SC=""
+  SC="" SC_FAILED=""
   if [[ -z "${TSUKAU_RECHECK:-}" ]]; then
     local sc_rc=0
     SC="$("$SELF" --scopes "$TAG" 2>>"$LOG")" || sc_rc=$?
     if ((sc_rc != 0)); then
       log "範囲を決められなかった（--scopes が rc=$sc_rc）"
-      SEAT_BLOCK=1
-      SC=$'web\tx\tx\tx\npc\tx\tx\tx\nandroid\tx\tx\tx'
+      SEAT_BLOCK=1 SC_FAILED=1 SC=""
     fi
   fi
 
@@ -642,7 +645,9 @@ real_check_seat_path() {
   seat="$(seat_path)"
   claude_bin="$(command -v claude)" || { echo "NG: claude が無い" >&2; return 1; }
   cwd="$(mktemp -d "${TMPDIR:-/tmp}/ch21-tsukau-real.XXXXXX")"
-  out="$(cd "$cwd" && PATH="$seat" timeout 300 "$claude_bin" -p --model "${TSUKAU_REAL_MODEL:-haiku}" \
+  # 本物の claude -p は $TMPDIR/claude-<uid> を残すので、TMPDIR を消す置き場の中に向ける（review/code.md R37 の 7）
+  mkdir -p "$cwd/tmp"
+  out="$(cd "$cwd" && PATH="$seat" TMPDIR="$cwd/tmp" timeout 300 "$claude_bin" -p --model "${TSUKAU_REAL_MODEL:-haiku}" \
     --permission-mode "${HARNESS_PERMISSION_MODE:-auto}" \
     'Bash で次の 1 行をそのまま 1 回だけ走らせ、出た出力を一字も変えずに最後の返事として返してください（説明は要りません）: command -v adb; command -v emulator; command -v git' \
     2>&1 </dev/null)" || rc=$?
@@ -793,6 +798,15 @@ test_scopes() {
   SC="$(cd "$d" && "$self" --scopes t1)"
   check "注記・引用を飛ばす" "CH31 並びを直す|CH33 並び: 本人として、並びを読みたい。" "$(texts_of web)"
 
+  # 試験: 非 UTF-8 の文書でも範囲を出し、ID は feat/ の 2 桁だけを数える（review/code.md R37 の 1・2）
+  d="$t/h2"; mk_tree "$d"
+  printf -- '---\nid: CH37\ntitle: \xff\xfe壊れた題\n---\n' >"$d/docs/changes/CH37.md"
+  mk_merge "$d" feat/ch37-bad 26 web/src/C.tsx
+  mk_merge "$d" fix/st12-q 27 web/src/D.tsx
+  mk_merge "$d" feat/st123-r 28 web/src/E.tsx
+  SC="$(cd "$d" && "$self" --scopes t1 2>/dev/null)" || SC="rc≠0"
+  check "非 UTF-8 の文書の CH37 だけが画面の範囲に入る（fix/st12-・st123- は数えない）" "CH37" "$(ids_of web)"
+
   # Scenario: 同じ木から 2 度求めると、同じ範囲になる
   d="$t/e"
   check "2 度とも同じ" "$(cd "$d" && "$self" --scopes t1 | sha256sum)" "$(cd "$d" && "$self" --scopes t1 | sha256sum)"
@@ -888,11 +902,15 @@ if mode == "hang":
     while True:
         time.sleep(0.1)
 emit(stop, cleanup)
-sys.exit(0 if stop in ("done", "time", "tokens") else 3)
+sys.exit(int(env("FAKE_RC")) if env("FAKE_RC", "") else (0 if stop in ("done", "time", "tokens") else 3))
 PYF
   cat >"$fk/init.py" <<'PYF'
 #!/usr/bin/env python3
 import os, sys
+# 受けた引数を記録する（review/code.md R37 の 6）
+if os.environ.get("FAKE_OUT_ROOT"):
+    with open(os.environ["FAKE_OUT_ROOT"] + ".init-args", "a", encoding="utf-8") as f:
+        f.write("\t".join(sys.argv[1:]) + "\n")
 rc = int(os.environ.get("FAKE_INIT_RC", "0"))
 if rc == 0:
     os.makedirs(os.path.join(sys.argv[2], ".harness2"), exist_ok=True)
@@ -900,6 +918,8 @@ sys.exit(rc)
 PYF
   cat >"$fk/build-pc.sh" <<'SHF'
 #!/usr/bin/env bash
+# 受けた引数を記録する（review/code.md R37 の 6）
+if [[ -n "${FAKE_OUT_ROOT:-}" ]]; then (IFS=$'\t'; printf '%s\n' "$*") >>"$FAKE_OUT_ROOT.build-args"; fi
 [[ "${FAKE_BUILD_RC:-0}" == 0 ]] || exit 1
 mkdir -p "$1"; : >"$1/ashiato-server-x-windows-x86_64.zip"; : >"$1/ashiato-collector-windows-x.zip"
 SHF
@@ -1047,6 +1067,7 @@ test_seat() {
   w="$(cd "$d" && pwd)"
   check "--repo は確認バッチの作業ツリーと違う" "1" "$([[ -n "$(jarg 0 --repo)" && "$(jarg 0 --repo)" != "$w" ]] && echo 1 || echo 0)"
   check ".harness2 があり .env は無い" "True False" "$(jl "$FAKE_LOG" 'str(L[0]["has_harness2"])+" "+str(L[0]["has_env"])')"
+  check "init.py は --worktree <席の作業ツリー> の 2 つで呼ばれる" "--worktree"$'\t'"$(jarg 0 --repo)" "$(cat "$OUTR.init-args" 2>/dev/null)"
 
   # Scenario: 席が作業ツリーを書き換えても、確認バッチの作業ツリーは変わらず、使い捨ての作業ツリーは消える
   reset_case; d="$T/s3"; mk_case "$d" t1 "$WEB"
@@ -1126,6 +1147,7 @@ test_seat() {
   vb "$d" t1
   w="$(cd "$d" && pwd)"
   check "PC の zip の置き場" "pc $w/dist/verify-t1/tsukau-pc" "$(jarg 0 --target) $(jl "$FAKE_LOG" 'L[0]["pc_zips"]')"
+  check "build-pc.sh は置き場 1 つで 1 回呼ばれる" "$w/dist/verify-t1/tsukau-pc" "$(cat "$OUTR.build-args" 2>/dev/null)"
 
   # Scenario: harness2 を繋げなければ、席を呼ばずに「席を呼べなかった」と書く
   reset_case; d="$T/s12"; mk_case "$d" t1 "$WEB"
@@ -1244,6 +1266,12 @@ test_seat() {
   vb "$d" t1
   check "最後の行が JSON でない台本" "画面: 席を呼べなかった" "$(para 画面)"
   no_leak "最後の行が読めない"
+  # 試験: 非 0（2 でない）で終わっても最後の行が読めれば、その止まり方で書く（review/code.md R37 の 8）
+  reset_case; d="$T/s23-rc1"; mk_case "$d" t1 "$WEB"
+  export FAKE_RC=1 FAKE_TITLES='["並びがおかしい"]'
+  vb "$d" t1
+  check "rc=1 で最後の行が done の台本" "画面: 席が自分で終えた。違和感の候補 1 件" "$(para 画面 | sed 's/（.*//')"
+  check "rc=1 で最後の行が done の台本の目録は ran" "ran" "$(tj "$d" t1 'd["targets"][0]["state"]')"
   reset_case; d="$T/s23-noscript"; mk_case "$d" t1 "$WEB"
   VB_OUT="$(cd "$d" && env "PATH=$FAKEBIN:/usr/bin:/bin" "TMPDIR=$T/tmp" "TSUKAU_TEST_TSUKAU_PY=$T/no-such.py" "TSUKAU_TEST_INIT_PY=$FK/init.py" \
     "TSUKAU_TEST_WSB=$FK/wsb" "TSUKAU_TEST_DOCKER=$FK/docker" "TSUKAU_TEST_PS=$FK/ps" "TSUKAU_TEST_OUT_ROOT=$OUTR" "$SELF" t1 2>/dev/null)"
@@ -1352,6 +1380,25 @@ test_seat() {
   check "段落に直した候補を確かめ直した" "1" "$(para 画面 | grep -c '直した候補を確かめ直した' || true)"
   check "試した記録の行の数は変わらない" "$n30" "$(wc -l <"$OUTR/verify-index/tried.jsonl")"
   no_leak "確かめ直し"
+  # 試験: 確かめ直しで席が途中で落ちたら「確かめ直した」と書かない（review/code.md R37 の 3）
+  reset_case; d="$T/s30b"; mk_case "$d" t1 "$WEB"
+  prev="$OUTR/prev-web"; mkdir -p "$prev"
+  printf '%s\n' '{"candidates":[{"id":"C2","title":"並びがおかしい"}]}' >"$prev/result.json"
+  rk="$T/recheck30b.json"; printf '{"items":[{"target":"web","run":"%s","id":"C2"}]}\n' "$prev" >"$rk"
+  export VB_RECHECK="$rk" FAKE_STOP=crashed
+  vb "$d" t5
+  unset FAKE_STOP
+  check "落ちた確かめ直しの段落は「確かめ直した」を付けない" "0 1" \
+    "$(para 画面 | grep -c '直した候補を確かめ直した' || true) $(para 画面 | grep -c '席が途中で落ちた' || true)"
+  unset VB_RECHECK
+  # 試験: 範囲を決められなかった回は、3 つとも呼べなかったと書き、目録の範囲は空（仮の行を載せない。review/code.md R37 の 4）
+  reset_case; d="$T/s30c"; mk_case "$d" t1 "$WEB"
+  git -C "$d" update-ref -d refs/remotes/origin/main
+  vb "$d" t1
+  check "範囲を決められない回は席を呼ばない" "0" "$(ncalls)"
+  check "範囲を決められない回の段落" "画面: 席を呼べなかった" "$(para 画面)"
+  check "範囲を決められない回の目録の範囲は空" "[] [] []" \
+    "$(tj "$d" t1 'd["targets"][0]["scope"]') $(tj "$d" t1 'd["targets"][1]["scope"]') $(tj "$d" t1 'd["targets"][2]["scope"]')"
   # Scenario: 確かめ直しで項目の無い相手は、回さなかったと書く
   reset_case; d="$T/s31"; mk_case "$d" t1 "$WEB" "$PC"
   prev="$OUTR/prev-web"; mkdir -p "$prev"
