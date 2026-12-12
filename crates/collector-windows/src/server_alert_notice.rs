@@ -15,6 +15,35 @@ mod tests {
     fn ready(alerts: Vec<ServerAlert>) -> ServerAlertResult {
         ServerAlertResult::Ready(alerts)
     }
+    fn fixture(name: &str) -> ServerAlertResult {
+        let body = match name {
+            "chosen-unavailable" => include_str!(
+                "../../server/tests/fixtures/server-alerts/ch39-chosen-unavailable.json"
+            ),
+            "stale-never" => {
+                include_str!("../../server/tests/fixtures/server-alerts/ch39-stale-never.json")
+            }
+            "stale" => include_str!("../../server/tests/fixtures/server-alerts/ch39-stale.json"),
+            "unknown" => {
+                include_str!("../../server/tests/fixtures/server-alerts/ch39-unknown.json")
+            }
+            "unreadable" => {
+                include_str!("../../server/tests/fixtures/server-alerts/ch39-unreadable.json")
+            }
+            _ => panic!("unknown fixture: {name}"),
+        };
+        parse_reply(&Reply {
+            status: 200,
+            body: body.to_owned(),
+            headers: Default::default(),
+        })
+    }
+    fn fixture_alert(name: &str) -> ServerAlert {
+        match fixture(name) {
+            ServerAlertResult::Ready(mut alerts) => alerts.remove(0),
+            result => panic!("fixture was not ready: {result:?}"),
+        }
+    }
     fn sound(action: &NoticeAction) -> Option<bool> {
         match action {
             NoticeAction::Show { sound, .. } => Some(*sound),
@@ -39,7 +68,7 @@ mod tests {
     fn ch39_notice_new_alert_sounds_once() {
         let d = decide(
             &NoticeState::default(),
-            &ready(vec![item(1, "backup_stale", Some("2026-12-08T17:00:00Z"))]),
+            &ready(vec![fixture_alert("stale")]),
         );
         assert_eq!(sound(&d.action), Some(true));
         assert_eq!(shown(&d.action).len(), 1);
@@ -111,16 +140,7 @@ mod tests {
     // Scenario: 知らない種類の 1 件は飛ばす
     #[test]
     fn ch39_notice_unknown_alert_is_ignored() {
-        let value: serde_json::Value = serde_json::from_str(include_str!(
-            "../../server/tests/fixtures/server-alerts/ch39-unknown.json"
-        ))
-        .unwrap();
-        let reply = Reply {
-            status: 200,
-            body: value.to_string(),
-            headers: Default::default(),
-        };
-        let result = parse_reply(&reply);
+        let result = fixture("unknown");
         assert_eq!(
             decide(&NoticeState::default(), &result).action,
             NoticeAction::Nothing
@@ -130,16 +150,7 @@ mod tests {
     #[test]
     fn ch39_notice_unknown_alert_does_not_forget_sounded_alert() {
         let previous = state(105, AlertKind::Stale);
-        let value: serde_json::Value = serde_json::from_str(include_str!(
-            "../../server/tests/fixtures/server-alerts/ch39-unknown.json"
-        ))
-        .unwrap();
-        let reply = Reply {
-            status: 200,
-            body: value.to_string(),
-            headers: Default::default(),
-        };
-        let unknown = parse_reply(&reply);
+        let unknown = fixture("unknown");
         let after_unknown = decide(&previous, &unknown).next;
         let returned = decide(
             &after_unknown,
@@ -151,17 +162,13 @@ mod tests {
     // Scenario: 一度も取れていなければ文面にそう出る
     #[test]
     fn ch39_notice_never_succeeded_has_never_text() {
-        let b = body(&item(1, "backup_stale", None));
+        let b = body(&fixture_alert("stale-never"));
         assert!(b.contains("まだ一度も取れていません"));
     }
     // Scenario: サーバの異常の通知に記録の値と置き場の場所が載らない
     #[test]
     fn ch39_notice_text_has_no_private_backup_details() {
-        let b = body(&item(
-            1,
-            "backup_chosen_unavailable",
-            Some("2026-12-08T17:00:00Z"),
-        ));
+        let b = body(&fixture_alert("chosen-unavailable"));
         assert!(!b.contains("C:\\"));
         assert!(!b.contains("record"));
     }
@@ -191,11 +198,7 @@ mod tests {
     // Scenario: 選んだ置き場に届かない通知は選んだ置き場の時刻と既定の置き場のことを出す
     #[test]
     fn ch39_notice_chosen_unavailable_text() {
-        let b = body(&item(
-            1,
-            "backup_chosen_unavailable",
-            Some("2026-12-08T17:00:00Z"),
-        ));
+        let b = body(&fixture_alert("chosen-unavailable"));
         assert!(b.contains(
             "選んだ置き場に最後に取れたのは 12/09 02:00 です。いまは既定の置き場にだけ取っています"
         ));
@@ -204,7 +207,7 @@ mod tests {
     #[test]
     fn ch39_notice_unreadable_text() {
         assert_eq!(
-            body(&item(1, "backup_unreadable", None)),
+            body(&fixture_alert("unreadable")),
             "サーバのバックアップの設定か状態の記録を確かめてください"
         );
     }
@@ -212,8 +215,8 @@ mod tests {
     #[test]
     fn ch39_notice_stale_to_unreadable_is_silent() {
         let d = decide(
-            &state(1, AlertKind::Stale),
-            &ready(vec![item(1, "backup_unreadable", None)]),
+            &state(104, AlertKind::Stale),
+            &ready(vec![fixture_alert("unreadable")]),
         );
         assert_eq!(sound(&d.action), Some(false));
     }
@@ -221,8 +224,8 @@ mod tests {
     #[test]
     fn ch39_notice_chosen_to_unreadable_sounds() {
         let d = decide(
-            &state(1, AlertKind::ChosenUnavailable),
-            &ready(vec![item(1, "backup_unreadable", None)]),
+            &state(104, AlertKind::ChosenUnavailable),
+            &ready(vec![fixture_alert("unreadable")]),
         );
         assert_eq!(sound(&d.action), Some(true));
     }
@@ -308,16 +311,7 @@ mod tests {
 
     #[test]
     fn ch39_notice_fixture_is_readable_without_copying_shape() {
-        let value: serde_json::Value = serde_json::from_str(include_str!(
-            "../../server/tests/fixtures/server-alerts/ch39-stale.json"
-        ))
-        .unwrap();
-        let reply = Reply {
-            status: 200,
-            body: value.to_string(),
-            headers: Default::default(),
-        };
-        assert!(matches!(parse_reply(&reply), ServerAlertResult::Ready(_)));
+        assert!(matches!(fixture("stale"), ServerAlertResult::Ready(_)));
     }
 }
 use std::collections::BTreeMap;
