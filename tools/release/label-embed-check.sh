@@ -8,7 +8,7 @@ usage() { echo "使い方: $0 <Windows 配布物の置き場>|--self-test" >&2; 
 self_test() {
   local work key1 key2 private1 private2 sig
   work="$(mktemp -d "${TMPDIR:-/tmp}/label-embed-self-test.XXXXXX")"
-  trap 'rm -rf "${work:-}"' EXIT
+  trap "rm -rf '$work'" EXIT
   mkdir -p "$work/server" "$work/collector"
   printf 'setup\n' >"$work/server/ashiato-setup.exe"
   printf 'server\n' >"$work/server/ashiato-server.exe"
@@ -41,7 +41,7 @@ check_embedded() {
   other_private="$("$root/tools/release/label-key.sh" test "$work/other")"
   other_public="$work/other/label-test-key.pub"
   git -C "$root" worktree add --detach "$work/tree" HEAD >/dev/null
-  trap 'git -C "$root" worktree remove --force "${work:-}/tree" >/dev/null 2>&1 || true; rm -rf "${work:-}"' EXIT
+  trap "git -C '$root' worktree remove --force '$work/tree' >/dev/null 2>&1 || true; rm -rf '$work'" EXIT
   mkdir -p "$work/tree/tools/release/label-keys"
   cp "$public" "$work/tree/tools/release/label-keys/temporary.pub"
   ASHIATO_RELEASE=1 ASHIATO_BUILD_VERSION="$version" CARGO_TARGET_DIR="$work/target" \
