@@ -149,7 +149,11 @@ PY
   echo '== Scenario: 番号違い・SHA-256 違い・署名違いの署名ファイルを断る'
   sed "s/^number $number$/number 0.2.6/" "$sig" >"$work/wrong-number.sig"; if "$0" verify "$work/wrong-number.sig" "$public" "$work/server.zip" "$work/collector.zip" >/dev/null 2>&1; then die '番号違いを受け入れた'; fi
   sed 's/sha256 [0-9a-f]*/sha256 0000000000000000000000000000000000000000000000000000000000000000/' "$sig" >"$work/wrong-sha.sig"; if "$0" verify "$work/wrong-sha.sig" "$public" "$work/server.zip" "$work/collector.zip" >/dev/null 2>&1; then die 'SHA-256 違いを受け入れた'; fi
-  { sed '$d' "$sig"; printf '%sX\n' "${generated_lines[8]}"; } >"$work/wrong-signature.sig"; if "$0" verify "$work/wrong-signature.sig" "$public" "$work/server.zip" "$work/collector.zip" >/dev/null 2>&1; then die '署名違いを受け入れた'; fi
+  vector_signature_value="${generated_lines[8]#signature }"
+  if [[ "${vector_signature_value:0:1}" == A ]]; then tampered_signature_prefix=B; else tampered_signature_prefix=A; fi
+  tampered_signature="${tampered_signature_prefix}${vector_signature_value:1}"
+  sed "s|^signature .*|signature $tampered_signature|" "$sig" >"$work/wrong-signature.sig"
+  if "$0" verify "$work/wrong-signature.sig" "$public" "$work/server.zip" "$work/collector.zip" >/dev/null 2>&1; then die '署名違いを受け入れた'; fi
   echo 'OK: Ed25519 の鍵・署名・4 つの実行ファイルの SHA-256 を検査した'
 }
 
