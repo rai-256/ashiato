@@ -12,8 +12,8 @@
 ## 検証
 
 - 対象 `ch34_`: PASS。4 テスト以上を列挙し、実行成功。
-- server crate 全体 1 回目: PASS（`scripts/quiet-run all-1`、rc=0）。
-- server crate 全体 2 回目: PASS（`scripts/quiet-run all-2`、rc=0）。
+- server crate 全体の最初の連続実行: FAIL。`all-1` は PASS だったが、`all-2` は途中で回の database が無くなり、249 件が失敗した（exit 101）。詳細は Fix round 2。
+- server crate 全体の再実行: PASS（`all-1` と `all-2` の連続 2 回、rc=0）。
 - 整形・lint: PASS（`cargo fmt --all -- --check`、`cargo clippy -p ashiato-server --all-targets --locked -- -D warnings`）。
 - 変更範囲検査: PASS。許可された `crates/server/src/ch34_tests.rs` のみ変更。
 
