@@ -129,10 +129,7 @@ fn decrypt_tree(input: &Path, output: &Path, identity: &Identity) -> io::Result<
             decrypt_tree(&source, &target, identity)?;
             continue;
         }
-        if matches!(
-            source.file_name().and_then(|n| n.to_str()),
-            Some("encryption.json" | "manifest.json")
-        ) {
+        if source == input.join("encryption.json") {
             fs::copy(&source, &target)?;
             continue;
         }
@@ -195,7 +192,7 @@ pub fn update_destination(settings: &Value, destination: Option<(&str, &str)>) -
 
 pub fn set_encryption(settings: &Value, enabled: bool) -> Value {
     let mut updated = settings.clone();
-    updated[BACKUP_ENCRYPT] = Value::Bool(enabled);
+    updated[BACKUP_ENCRYPT] = Value::String(enabled.to_string());
     updated
 }
 
@@ -454,7 +451,7 @@ mod tests {
     fn st31_dest_encryption_can_be_disabled() {
         assert_eq!(
             set_encryption(&json!({BACKUP_ENCRYPT: true}), false)[BACKUP_ENCRYPT],
-            false
+            "false"
         );
     }
 
@@ -485,7 +482,6 @@ mod tests {
             format!(r#"{{"fingerprint":"{fingerprint}"}}"#),
         )
         .unwrap();
-        fs::write(input.join("manifest.json"), b"manifest").unwrap();
         let source = input.join("media");
         let identity = age_identity(&key);
         let recipient = identity.to_public();
@@ -494,6 +490,12 @@ mod tests {
         let mut file = File::create(&source).unwrap();
         let mut writer = encrypted.wrap_output(&mut file).unwrap();
         writer.write_all(b"private").unwrap();
+        writer.finish().unwrap();
+        let mut manifest = File::create(input.join("manifest.json")).unwrap();
+        let encrypted =
+            Encryptor::with_recipients(std::iter::once(&recipient as &dyn age::Recipient)).unwrap();
+        let mut writer = encrypted.wrap_output(&mut manifest).unwrap();
+        writer.write_all(b"manifest").unwrap();
         writer.finish().unwrap();
         decrypt_backup_set(&input, &output, key.as_str()).unwrap();
         assert_eq!(fs::read(output.join("media")).unwrap(), b"private");

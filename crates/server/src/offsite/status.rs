@@ -90,6 +90,12 @@ impl OffsiteStatusRecord {
 }
 
 pub fn failure_kind(error: &anyhow::Error) -> OffsiteFailureKind {
+    match error.to_string().as_str() {
+        "not_private_network" => return OffsiteFailureKind::NotPrivateNetwork,
+        "repo_mismatch" => return OffsiteFailureKind::RepoMismatch,
+        "repo_missing" => return OffsiteFailureKind::RepoMissing,
+        _ => {}
+    }
     error
         .downcast_ref::<super::restic::ResticError>()
         .map(|error| match error.0 {

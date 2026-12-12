@@ -565,7 +565,7 @@ pub fn scan_sets_with_key(sets_dir: &Path, key: Option<&EncryptionKey>) -> io::R
             continue;
         }
         match fs::read(entry.path().join(SET_MANIFEST)).and_then(|bytes| {
-            let bytes = if let Some(key) = key {
+            let bytes = if let Some(key) = key.filter(|_| entry.path().join("encryption.json").is_file()) {
                 decrypt_bytes(&entry.path().join(SET_MANIFEST), key)?
             } else {
                 bytes
@@ -859,6 +859,11 @@ pub async fn run_to(
             reason = "encrypt_key_missing",
             "拠点内暗号化の鍵を読めない"
         );
+        let state_root = config.state_dir.parent().unwrap_or(&config.state_dir);
+        let mut offsite = crate::offsite::status::read(state_root);
+        offsite.status = "encrypt_key_missing".to_owned();
+        offsite.local_encryption = false;
+        let _ = crate::offsite::status::write(state_root, &offsite);
     }
     let target = match destination.place {
         Place::Chosen => config.chosen_place(),
@@ -1257,7 +1262,7 @@ async fn write_set(
                     .last_success_in(&target.mark)
                     .is_some_and(|last| latest_is_readable(previous, last)) =>
         {
-            extendable(pool, sets_dir, previous, &scan.sets)
+            extendable(pool, sets_dir, previous, &scan.sets, config.local_encryption.as_ref())
                 .await
                 .then_some(previous)
         }
@@ -1319,14 +1324,18 @@ async fn write_set(
             let parent_dir = sets_dir.join(parent.name.as_str());
             if parent_dir.join("encryption.json").is_file() {
                 let destination = db_stage.join("parent");
-                let source = parent_dir.join(DB_SUBDIR);
+                let source = parent_dir.join(DB_SUBDIR).join("backup_manifest");
                 let key = *key;
                 let manifest_destination = destination.clone();
-                blocking(move || decrypt_db_tree(&source, &destination, &key))
+                blocking(move || {
+                    private_dir_builder().create(&destination)?;
+                    let bytes = decrypt_bytes(&source, &key)?;
+                    fs::write(destination.join("backup_manifest"), bytes)
+                })
                     .await
                     .and_then(Result::ok)
                     .ok_or(DbCopyFailed)?;
-                Some(db_manifest_path(&manifest_destination))
+                Some(manifest_destination.join("backup_manifest"))
             } else {
                 Some(db_manifest_path(&parent_dir))
             }
@@ -1354,7 +1363,11 @@ async fn write_set(
         if let Err(reason) = room.await {
             // 引き継いだ原本があれば残り、空の書きかけだけが消える
             let empty = db_stage.clone();
-            let _ = blocking(move || remove_tree(&empty)).await;
+            let _ = if encrypted {
+                blocking(move || remove_tree(&empty)).await
+            } else {
+                blocking(move || fs::remove_dir(&empty)).await
+            };
             return Err(reason);
         }
         kind = SetKind::Full;
@@ -1587,29 +1600,6 @@ fn encrypt_db_tree(
     Ok(())
 }
 
-fn decrypt_db_tree(root: &Path, output: &Path, key: &EncryptionKey) -> io::Result<()> {
-    fn walk(root: &Path, output: &Path, key: &EncryptionKey) -> io::Result<()> {
-        for entry in fs::read_dir(root)? {
-            let entry = entry?;
-            let source = entry.path();
-            let relative = source.strip_prefix(root).map_err(io::Error::other)?;
-            let target = output.join(relative);
-            if source.is_dir() {
-                private_dir_builder().create(&target)?;
-                walk(&source, &target, key)?;
-            } else if source.is_file() {
-                if let Some(parent) = target.parent() {
-                    private_dir_builder().create(parent)?;
-                }
-                super::encryption::decrypt_file(&source, &target, key)?;
-            }
-        }
-        Ok(())
-    }
-    private_dir_builder().create(output)?;
-    walk(root, output, key)
-}
-
 /// `written` でない方の読める置き場の、最後の組の原本の目録。
 fn latest_files_elsewhere(config: &BackupConfig, written: Place) -> Option<FilesManifest> {
     let other = match written {
@@ -1778,12 +1768,13 @@ async fn extendable(
     sets_dir: &Path,
     previous: &CompletedSet,
     sets: &[CompletedSet],
+    key: Option<&EncryptionKey>,
 ) -> bool {
     // 目録を読むのは別のスレッド（応答の無いドライブで実行環境を塞がない。code.md R47）
-    let (dir, previous_owned, sets_owned) =
-        (sets_dir.to_path_buf(), previous.clone(), sets.to_vec());
+    let (dir, previous_owned, sets_owned, key) =
+        (sets_dir.to_path_buf(), previous.clone(), sets.to_vec(), key.copied());
     let Some(Some(previous_end)) =
-        blocking(move || chain_end(&dir, &previous_owned, &sets_owned)).await
+        blocking(move || chain_end(&dir, &previous_owned, &sets_owned, key.as_ref())).await
     else {
         return false;
     };
@@ -1797,13 +1788,24 @@ async fn extendable(
 
 /// `previous` から完全の組まで、依る組と DB の写しの目録が全部そろって読めれば、`previous` の写しの
 /// 終わりの位置。
-fn chain_end(sets_dir: &Path, previous: &CompletedSet, sets: &[CompletedSet]) -> Option<u64> {
+fn chain_end(
+    sets_dir: &Path,
+    previous: &CompletedSet,
+    sets: &[CompletedSet],
+    key: Option<&EncryptionKey>,
+) -> Option<u64> {
     let by_name: HashMap<&str, &CompletedSet> = sets.iter().map(|s| (s.name.as_str(), s)).collect();
     let mut current = previous;
     let mut previous_end = None;
     // 目録が壊れて依り方が輪になっていても終わるように、組の数で打ち切る
     for _ in 0..sets.len() {
-        let bytes = fs::read(db_manifest_path(&sets_dir.join(current.name.as_str()))).ok()?;
+        let set_dir = sets_dir.join(current.name.as_str());
+        let manifest = db_manifest_path(&set_dir);
+        let bytes = if set_dir.join("encryption.json").is_file() {
+            decrypt_bytes(&manifest, key?).ok()?
+        } else {
+            fs::read(manifest).ok()?
+        };
         if sha256(&bytes) != current.manifest.db_manifest_sha256 {
             return None;
         }

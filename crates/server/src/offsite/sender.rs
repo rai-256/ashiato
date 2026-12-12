@@ -213,6 +213,9 @@ impl Sender {
             &self.config.rest_password,
             offsite_key,
         );
+        if !super::target::repository_is_private(repository)? {
+            anyhow::bail!("not_private_network");
+        }
         self.persist_status(|record| {
             record.status = "ok".to_owned();
             record.sending = Some(OffsiteSending {
@@ -220,10 +223,17 @@ impl Sender {
                 completed_parts: 0,
             });
         });
-        if super::target::read_receipt(&self.config.state_dir)?.is_none() {
-            restic.init()?;
-            let id = restic.repository_id()?;
-            super::target::record_repository(&self.config.state_dir, repository, Some(&id))?;
+        let receipt = super::target::read_receipt(&self.config.state_dir)?;
+        let observed = restic.repository_id().ok();
+        match super::target::repository_action(receipt.as_ref(), repository, observed.as_deref()) {
+            super::target::RepositoryAction::Create => {
+                restic.init()?;
+                let id = restic.repository_id()?;
+                super::target::record_repository(&self.config.state_dir, repository, Some(&id))?;
+            }
+            super::target::RepositoryAction::Use => {}
+            super::target::RepositoryAction::Missing => anyhow::bail!("repo_missing"),
+            super::target::RepositoryAction::Mismatch => anyhow::bail!("repo_mismatch"),
         }
         let files = files_in(&staging)?;
         let sizes = files

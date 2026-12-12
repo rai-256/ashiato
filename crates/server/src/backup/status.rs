@@ -160,7 +160,7 @@ fn read_offsite(config: Option<&BackupConfig>) -> OffsiteStatus {
     let monthly_cost_yen = record.monthly_cost_yen(price);
     let cost_over_limit = record.cost_over_limit(price);
     let status = match record.status.as_str() {
-        "not_configured" | "ok" | "failing" => record.status,
+        "not_configured" | "ok" | "failing" | "encrypt_key_missing" => record.status,
         _ => "not_configured".to_owned(),
     };
     OffsiteStatus {
@@ -176,7 +176,7 @@ fn read_offsite(config: Option<&BackupConfig>) -> OffsiteStatus {
         key_fingerprint: record
             .key_fingerprint
             .or_else(|| offsite_state::read_fingerprint(root)),
-        local_encryption: config.local_encryption_requested,
+        local_encryption: config.local_encryption.is_some(),
     }
 }
 

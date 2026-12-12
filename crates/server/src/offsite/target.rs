@@ -79,6 +79,26 @@ pub fn addresses_are_private(host: &str, port: u16) -> io::Result<bool> {
     all_addresses_are_private(&SystemResolver, host, port)
 }
 
+/// restic の `rest:` URL の接続先が許可した私設網にあるかを調べる。
+/// URL の形が読めないものは、外へ送らない。
+pub fn repository_is_private(repository: &str) -> io::Result<bool> {
+    let raw = repository.strip_prefix("rest:").ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "rest の URL ではない")
+    })?;
+    let authority = raw
+        .split_once("://")
+        .map(|(_, rest)| rest.split('/').next().unwrap_or_default())
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "保管先の URL が不正"))?;
+    let (host, port) = authority.rsplit_once(':').ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "保管先のポートが無い")
+    })?;
+    let port = port.parse().map_err(|_| {
+        io::Error::new(io::ErrorKind::InvalidInput, "保管先のポートが不正")
+    })?;
+    addresses_are_private(host, port)
+}
+
 pub fn read_receipt(state_dir: &Path) -> io::Result<Option<RepositoryReceipt>> {
     let path = state_dir.join("offsite/state.json");
     match fs::read_to_string(path) {
