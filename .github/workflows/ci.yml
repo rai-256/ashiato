@@ -685,6 +685,10 @@ jobs:
         run: tools/release/package.sh windows "$RUNNER_TEMP/package-windows"
         shell: bash
         env: { PGSQL_CACHE_DIR: "${{ runner.temp }}/pgsql-cache" }
+      # ST64: 配る組み立てにリポジトリの公開鍵だけが入り、別の鍵を受け入れないことを Windows で実地に確かめる
+      - if: steps.reuse.outputs.cache-hit != 'true'
+        run: tools/release/label-embed-check.sh "$RUNNER_TEMP/package-windows"
+        shell: bash
       # 更新の試験の zip は、同じ commit から版番号だけを替えて組む（ST58 design D24。0.0.2 と 0.0.3 など）。
       # 版番号の出所の一致（version.sh・build-stamp）は配る組み立てを守るので緩めず、この runner の木の
       # Cargo.toml の出所の版だけを組むたびに替え、終わったら戻す

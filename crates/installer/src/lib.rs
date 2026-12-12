@@ -3,6 +3,7 @@ pub mod backup_setup;
 pub mod commands;
 pub mod console;
 pub mod db;
+pub mod label_keys;
 pub mod layout;
 pub mod password;
 pub mod secrets;
@@ -13,10 +14,23 @@ pub mod update_plan;
 mod tests {
     use super::commands::SetupCommand;
     use super::update_plan::*;
-    use super::{commands, db, layout, password, secrets, state};
+    use super::{commands, db, label_keys, layout, password, secrets, state};
     use std::fs;
     use std::path::Path;
     use tempfile::TempDir;
+
+    #[test]
+    fn st64_keys_empty_build_rejects_every_signature() {
+        // Scenario: 公開鍵の無い commit の配る組み立ても組める
+        assert!(label_keys::trusted_public_keys().is_empty());
+        assert!(label_keys::verify_label_signature(
+            b"not-a-signature",
+            "0.0.1",
+            "ashiato-setup.exe",
+            ""
+        )
+        .is_err());
+    }
 
     #[test]
     fn st58_plan_version_decision_distinguishes_rerun_update_and_other_channel() {

@@ -112,6 +112,7 @@ dependencies = [
  "anyhow",
  "ashiato-build-stamp",
  "ashiato-update-check",
+ "base64 0.22.1",
  "chrono",
  "ctrlc",
  "iana-time-zone",

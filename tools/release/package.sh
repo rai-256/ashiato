@@ -19,7 +19,20 @@ package() {
     windows)
       if [[ "${ASHIATO_PACKAGE_TEST_BUILD:-}" == 1 ]]; then
         [[ -n "${ASHIATO_BUILD_VERSION:-}" ]] || die 'Windows の試験の組み立てには ASHIATO_BUILD_VERSION が必要'
-        ASHIATO_PACKAGE_TEST_BUILD=1 ASHIATO_BUILD_VERSION="$ASHIATO_BUILD_VERSION" "$build" server-windows "$out"
+        local key_work private public sig commit
+        key_work="$(mktemp -d "${TMPDIR:-/tmp}/release-label-test.XXXXXX")"
+        trap 'rm -rf "${key_work:-}"' RETURN
+        private="$("$root/tools/release/label-key.sh" test "$key_work")"
+        public="$key_work/label-test-key.pub"
+        ASHIATO_PACKAGE_TEST_BUILD=1 ASHIATO_BUILD_VERSION="$ASHIATO_BUILD_VERSION" ASHIATO_RELEASE=0 "$build" server-windows "$out"
+        ASHIATO_PACKAGE_TEST_BUILD=1 ASHIATO_BUILD_VERSION="$ASHIATO_BUILD_VERSION" ASHIATO_RELEASE=0 "$build" collector-windows "$out"
+        commit="$(git -C "$root" rev-parse HEAD)"
+        sig="$(cd "$out" && "$root/tools/release/label-key.sh" sign "$private" "$ASHIATO_BUILD_VERSION" "$commit" \
+          "$out/ashiato-server-${ASHIATO_BUILD_VERSION}-windows-x86_64.zip" \
+          "$out/ashiato-collector-windows-${ASHIATO_BUILD_VERSION}-x86_64.zip")"
+        [[ -f "$sig" ]] || die '試験の署名ファイルが無い'
+        cp "$public" "${out}.label-test-key.pub"
+        rm -f "$private"
       else
         ASHIATO_RELEASE=1 env -u ASHIATO_BUILD_VERSION "$build" server-windows "$out"
         ASHIATO_RELEASE=1 env -u ASHIATO_BUILD_VERSION "$build" collector-windows "$out"
@@ -37,11 +50,24 @@ self_test() {
   cat >"$fake" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-[[ "${ASHIATO_RELEASE:-}" == 1 && -z "${ASHIATO_BUILD_VERSION:-}" ]] || { echo "release/version 環境が違う" >&2; exit 24; }
+if [[ "${ASHIATO_PACKAGE_TEST_BUILD:-}" == 1 ]]; then
+  [[ "${ASHIATO_RELEASE:-}" == 0 && -n "${ASHIATO_BUILD_VERSION:-}" ]] || { echo "test release/version 環境が違う" >&2; exit 24; }
+else
+  [[ "${ASHIATO_RELEASE:-}" == 1 && -z "${ASHIATO_BUILD_VERSION:-}" ]] || { echo "release/version 環境が違う" >&2; exit 24; }
+fi
 printf '%s\n' "$*" >> "${PACKAGE_CALLS:?}"
 [[ "${PACKAGE_FAIL_KIND:-}" != "$1" ]] || { echo "fake build failure: $1" >&2; exit 23; }
 mkdir -p "$2"
 touch "$2/$1.ok"
+if [[ "${ASHIATO_PACKAGE_TEST_BUILD:-}" == 1 ]]; then
+  if [[ "$1" == server-windows ]]; then
+    for name in ashiato-setup.exe ashiato-server.exe ashiato-updater.exe; do printf '%s\n' "$name" >"$2/$name"; done
+    (cd "$2" && zip -q "$2/ashiato-server-${ASHIATO_BUILD_VERSION}-windows-x86_64.zip" ashiato-setup.exe ashiato-server.exe ashiato-updater.exe)
+  elif [[ "$1" == collector-windows ]]; then
+    printf '%s\n' ashiato-collector-windows.exe >"$2/ashiato-collector-windows.exe"
+    (cd "$2" && zip -q "$2/ashiato-collector-windows-${ASHIATO_BUILD_VERSION}-x86_64.zip" ashiato-collector-windows.exe)
+  fi
+fi
 EOF
   chmod +x "$fake"
   echo "== Scenario: 配る形を壊した PR は、その PR の CI で落ちる"
@@ -62,6 +88,12 @@ EOF
     die 'Windows の配る経路が ASHIATO_BUILD_VERSION を持ち込んだ'
   grep -q '^server-windows ' "$calls" && grep -q '^collector-windows ' "$calls" || die 'Windows の build が走っていない'
   echo "OK: package の build 失敗を伝播した"
+  echo "== Scenario: 試験の組み立ての zip は、使い捨ての試験の鍵の署名ファイルを持ち、秘密の鍵を残さない"
+  local test_out="$work/test-build"
+  PACKAGE_CALLS="$calls" ASHIATO_BUILD_VERSION=0.0.1 ASHIATO_PACKAGE_BUILD="$fake" "$0" windows "$test_out" --test-build
+  [[ -f "$test_out.label-test-key.pub" ]] || die '試験の公開鍵が置き場の外に無い'
+  [[ -f "$test_out/ashiato-label-0.0.1-build.sig" ]] || die '試験の署名ファイルが無い'
+  ! find "$test_out" -name 'label-test-key.pem' -print -quit | grep -q . || die '秘密の鍵が残っている'
 }
 
 if [[ "${1:-}" == --self-test ]]; then self_test; exit 0; fi
