@@ -37,6 +37,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - 判定: ADDRESSED（re-review 1 @8074bfafeaa3377ba019d6220a319c17356c534b）
 - 判定: ADDRESSED（re-review 2 @32a94c80d4af2e561279db6d3f4760c7c1d991b2）
 - 判定: ADDRESSED（re-review 3 @6e409435a3541a4e90c09b4fca078e5b1ac36173）
+- 判定: ADDRESSED（re-review 4 @f845b0074c7dea8d394e2ab2d924dd95beb56fca）
 
 ## R2. 送っていない入力が無いときに `beforeunload` を出さないことを、どのテストも見ていない
 - 成果物: `web/src/FeelView.tsx:164-173` / `web/e2e/ch31-feel-leave.spec.ts:109-119`
@@ -48,6 +49,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - 判定: ADDRESSED（re-review 1 @8074bfafeaa3377ba019d6220a319c17356c534b）
 - 判定: ADDRESSED（re-review 2 @32a94c80d4af2e561279db6d3f4760c7c1d991b2）
 - 判定: ADDRESSED（re-review 3 @6e409435a3541a4e90c09b4fca078e5b1ac36173）
+- 判定: ADDRESSED（re-review 4 @f845b0074c7dea8d394e2ab2d924dd95beb56fca）
 
 ## R3. 並びの位置・大きさ・隠さないの Scenario は「上の各画面」なのに、テストは 1〜4 画面しか測らない（マスタ管理で並びが下に固定されなくても緑）
 - 成果物: `web/e2e/ch31-nav.spec.ts:42-76,104-145,175-188` / `web/src/Root.tsx`
@@ -60,6 +62,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - 判定: NOT ADDRESSED（re-review 1 @8074bfafeaa3377ba019d6220a319c17356c534b）: 全画面に広げたのは携帯の下端固定だけ（web/e2e/ch31-nav.spec.ts:61）。PC の位置は 4 画面（:45）、24px は 1 画面（:180）、「隠さない」は設定と気分のみ（:108,131）で確かめの 2 ボタンも見ない。横スクロールと輪郭も未測定。
 - 判定: NOT ADDRESSED（re-review 2 @32a94c80d4af2e561279db6d3f4760c7c1d991b2）: 「中身を隠さない」の頁末尾の確認は #/settings だけ（web/e2e/ch31-nav.spec.ts:106-118）で、Scenario の「上の各画面」を測らない。24 px の Scenario の THEN「輪郭が出る」も未測定（:187-200）
 - 判定: ADDRESSED（re-review 3 @6e409435a3541a4e90c09b4fca078e5b1ac36173）
+- 判定: NOT ADDRESSED（re-review 4 @f845b0074c7dea8d394e2ab2d924dd95beb56fca）: loop は全画面に書かれている（web/e2e/ch31-nav.spec.ts:45-82,106-118,188-202）が、open() が :30 の networkidle で時間切れになり、測定が実行されない。
 
 ## R4. 引き継ぎの添え書きに内部の名前（`c01-photo`）が出ても、作り手の言葉の検査も引き継ぎの 2 本も通る
 - 成果物: `web/src/CoverageGrid.tsx:87` / `web/e2e/ch31-plain-words.spec.ts:23-51,145-179`
@@ -81,6 +84,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - 判定: NOT ADDRESSED（re-review 1 @8074bfafeaa3377ba019d6220a319c17356c534b）: リンクは外れたが、openspec/specs/collection-coverage/spec.md:2323,2337 は帯に稼働状況の頁へのリンクを求めたままで delta も無く、衝突が残る。web/src/__tests__/outage-band.test.tsx:61 と web/e2e/ch35-outage-band.spec.ts:115 が失敗する。
 - 判定: ADDRESSED（re-review 2 @32a94c80d4af2e561279db6d3f4760c7c1d991b2）
 - 判定: ADDRESSED（re-review 3 @6e409435a3541a4e90c09b4fca078e5b1ac36173）
+- 判定: ADDRESSED（re-review 4 @f845b0074c7dea8d394e2ab2d924dd95beb56fca）
 
 ## R6. 確かめのボタンの文言「捨てて移る」「このまま残る」と、戻るリンクの日付は、変えても全部通る
 - 成果物: `web/src/messages.ts:709-713`（`backToDay`・`leaveDiscard`・`leaveStay`）/ `web/e2e/ch31-feel-leave.spec.ts` / `web/src/__tests__/FeelView.test.tsx:207`
@@ -96,6 +100,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - 判定: ADDRESSED（re-review 1 @8074bfafeaa3377ba019d6220a319c17356c534b）
 - 判定: ADDRESSED（re-review 2 @32a94c80d4af2e561279db6d3f4760c7c1d991b2）
 - 判定: ADDRESSED（re-review 3 @6e409435a3541a4e90c09b4fca078e5b1ac36173）
+- 判定: ADDRESSED（re-review 4 @f845b0074c7dea8d394e2ab2d924dd95beb56fca）
 
 ## 手ごとの記録
 
@@ -148,6 +153,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - 判定: ADDRESSED（re-review 1 @8074bfafeaa3377ba019d6220a319c17356c534b）
 - 判定: ADDRESSED（re-review 2 @32a94c80d4af2e561279db6d3f4760c7c1d991b2）
 - 判定: ADDRESSED（re-review 3 @6e409435a3541a4e90c09b4fca078e5b1ac36173）
+- 判定: ADDRESSED（re-review 4 @f845b0074c7dea8d394e2ab2d924dd95beb56fca）
 
 ## R9. Ctrl/Cmd/Shift-clicking a nav link no longer opens it in a new tab or window. The current tab just navigates instead. The new onClick handlers always call event.preventDefault() and then set window.location.hash, and they ignore modifier keys. The same pattern is in ApprovalBand.tsx (#/settings/satellites), OutageBand.tsx (#/coverage), and FeelView's feel-back-to-day link. Before this change these were plain <a> links. Fix: when event.ctrlKey/metaKey/shiftKey/altKey is set or event.button !== 0, return without calling preventDefault and leave it to the browser.
 - 成果物: web/src/SiteNav.tsx:57
@@ -166,6 +172,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - 判定: ADDRESSED（re-review 1 @8074bfafeaa3377ba019d6220a319c17356c534b）
 - 判定: ADDRESSED（re-review 2 @32a94c80d4af2e561279db6d3f4760c7c1d991b2）
 - 判定: ADDRESSED（re-review 3 @6e409435a3541a4e90c09b4fca078e5b1ac36173）
+- 判定: ADDRESSED（re-review 4 @f845b0074c7dea8d394e2ab2d924dd95beb56fca）
 
 ## R11. The leave dialog is declared role="alertdialog" aria-modal="true", but it does nothing to make the page behind it inert, and it is not a modal. Focus can Tab out to the nav, the note field and the buttons, and the page stays usable. Screen readers are told it is modal, but it behaves otherwise. Fix: trap focus (or mark the rest of the page inert), or drop aria-modal.
 - 成果物: web/src/FeelView.tsx:552
@@ -176,6 +183,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - 判定: ADDRESSED（re-review 1 @8074bfafeaa3377ba019d6220a319c17356c534b）
 - 判定: ADDRESSED（re-review 2 @32a94c80d4af2e561279db6d3f4760c7c1d991b2）
 - 判定: ADDRESSED（re-review 3 @6e409435a3541a4e90c09b4fca078e5b1ac36173）
+- 判定: ADDRESSED（re-review 4 @f845b0074c7dea8d394e2ab2d924dd95beb56fca）
 
 ## R12. The criteria line on the day screen ends in an unfinished phrase. criteria became a full sentence and the "で作った" ending was dropped from criteriaOthers, so a day with several criteria reads "…とどまった時間です（一部の滞在は 半径 50 m・5 分）". Fix: finish the sentence, for example "（一部の滞在は 半径 50 m・5 分で数えた）".
 - 成果物: web/src/messages.ts:461
@@ -238,6 +246,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - 処置: fixed 2.2 — ひとことを含む送信と値を含む送信を別々に数え、両方を含む送信中は確かめに両方を出すようにした。
 - 判定: NOT ADDRESSED（re-review 2 @32a94c80d4af2e561279db6d3f4760c7c1d991b2）: 上限超過で hold した値（web/src/FeelView.tsx:419-423）を欄離れで送ると noteOnly=true（:458）になり、一覧は「ひとこと」だけ（コード読み）。追加 e2e（ch31-feel-leave.spec.ts:162）は直す前のコードでも通る経路しか踏まない
 - 判定: ADDRESSED（re-review 3 @6e409435a3541a4e90c09b4fca078e5b1ac36173）
+- 判定: ADDRESSED（re-review 4 @f845b0074c7dea8d394e2ab2d924dd95beb56fca）
 
 ## R19. フォーカストラップは 2 つのボタンにフォーカスがあるときだけ効く。背後は inert でないので、クリックで外れると Tab は閉じ込められない（コード読みのみ）。
 - 成果物: web/src/FeelView.tsx
@@ -247,6 +256,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - 処置: fixed 2.2 — 確かめの外へフォーカスが移った場合も、次の Tab で「このまま残る」へ戻すようにした。
 - 判定: ADDRESSED（re-review 2 @32a94c80d4af2e561279db6d3f4760c7c1d991b2）
 - 判定: ADDRESSED（re-review 3 @6e409435a3541a4e90c09b4fca078e5b1ac36173）
+- 判定: ADDRESSED（re-review 4 @f845b0074c7dea8d394e2ab2d924dd95beb56fca）
 
 ## settle_review（re-review 2 @32a94c8）: 処置の直しが新しく壊したもの
 
@@ -265,6 +275,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 
 - 処置: fixed 2.2 — 日の値を含む送信だけを `valueInFlight` に数え、滞在の行の送信は日の確かめの一覧に影響しないようにした。
 - 判定: ADDRESSED（re-review 3 @6e409435a3541a4e90c09b4fca078e5b1ac36173）
+- 判定: ADDRESSED（re-review 4 @f845b0074c7dea8d394e2ab2d924dd95beb56fca）
 
 ## R22. Q8 の回答を記録した後のコミットの題が docs(ch31): … と scope 付き。R15 の処置「以後の commit は docs: などの形にする」と CLAUDE.md に反する。
 - 成果物: commit c4b6a0e7f
@@ -282,6 +293,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - kind: technical
 
 - 処置: fixed 2.2 — 滞在の行の値の送信中を日の値・ひとことと別に数え、離れる確かめに「快–不快と元気さの値」を添えるようにした。unit の回帰テストを追加した。
+- 判定: ADDRESSED（re-review 4 @f845b0074c7dea8d394e2ab2d924dd95beb56fca）
 
 ## R24. 上限超過の hold(curV, curE) は保存済みの値しか無くても heldValueRef を true にする。ひとことを直して送る間に離れると、保存済みの値が未送信として確かめの一覧に出る（コード読み）。
 - 成果物: web/src/FeelView.tsx
@@ -289,6 +301,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - kind: technical
 
 - 処置: fixed 2.2 — ひとことだけが上限を超えた場合は保留中の値を作らず、直したひとことの送信中には「ひとこと」だけを添えるようにした。unit の回帰テストを追加した。
+- 判定: ADDRESSED（re-review 4 @f845b0074c7dea8d394e2ab2d924dd95beb56fca）
 
 ## R25. 足した全画面の loop が読み込みを待たずにスクロールして測る。実装者の重なった 2 回の実行では #/settings で 619.39 > 592 で落ちた。単独の実行では通るので、負荷がかかると落ちるテストと見ている（原因は推定）。
 - 成果物: web/e2e/ch31-nav.spec.ts
@@ -296,6 +309,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - kind: technical
 
 - 処置: fixed 1.2 — 全画面で本文を測る前に network idle と main の可視を待つようにし、遅れて描かれる設定画面の末尾を古いレイアウトで測らないようにした。
+- 判定: NOT ADDRESSED（re-review 4 @f845b0074c7dea8d394e2ab2d924dd95beb56fca）: web/e2e/ch31-nav.spec.ts:30 に足した waitForLoadState("networkidle") が返らず、単独実行でも 120 秒の時間切れで落ちる。
 
 ## R26. 報告は e2e を「試験本体は未実行」としているが、ログ 20261213-015406-ch31-settle-e2e-r2.log では 43 本が走り 40 passed・3 failed だった。
 - 成果物: .superpowers/sdd/ch31-settle/report.md
@@ -303,3 +317,16 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - kind: technical
 
 - 処置: fixed 2.2 — report を追記し、当該 e2e は 43 本中 40 passed・3 failed であり「未実行」ではないと訂正した。今回の再実行は完走した結果だけを PASS として扱う。
+- 判定: ADDRESSED（re-review 4 @f845b0074c7dea8d394e2ab2d924dd95beb56fca）
+
+## settle_review（re-review 4 @f845b00）: 処置の直しが新しく壊したもの
+
+## R27. open() に足した page.waitForLoadState("networkidle") が 120 秒で時間切れになる。ch31-nav.spec.ts を単独で走らせると始めの 4 本がすべてこの行で失敗した（残りは 590 秒の打ち切りで未完了）。実装者の 2 回のログでも 1 本目が 2.0 分で失敗している。原因は特定していない。
+- 成果物: web/e2e/ch31-nav.spec.ts
+- 根拠: web/e2e/ch31-nav.spec.ts:30（re-review 4 の New Breakage。Critical）
+- kind: technical
+
+## R28. 値の送信が届かず送り直し待ちの状態で、上限超過のひとことの欄を離れると、hold(…, false) が送り直し待ちを消し heldValueRef も立てない。直したひとことを送る間は noteOnly=true になり、未保存の値が確かめの一覧から抜ける（コード読みのみ）。
+- 成果物: web/src/FeelView.tsx
+- 根拠: web/src/FeelView.tsx:464（re-review 4 の New Breakage。Minor）
+- kind: technical
