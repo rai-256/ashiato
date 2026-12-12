@@ -33,7 +33,7 @@ mkdir -p "$src" "$out"
 
 # 同じ置き場（$WSL_BASE）を使う組み立てを同時に 2 つ走らせない（review/code.md R35 の 2）。
 # 錠は WSL の側に置く（drvfs の上の flock は当てにしない）。別の回が組んでいれば待たずに落ちる
-lock="${TSUKAU_BUILD_PC_LOCK:-/tmp/ashiato2-tsukau-build.lock}"
+lock=/tmp/ashiato2-tsukau-build.lock
 exec 9>"$lock" || die "錠を開けない: $lock"
 flock -n 9 || die "別の build-pc.sh が組んでいる（錠: $lock）"
 
@@ -82,7 +82,7 @@ kill_win_build() {
     >/dev/null 2>&1 || true
 }
 step_win="$(wslpath -w "$step")"
-(cd /mnt/c && exec timeout "$BUILD_LIMIT_S" "$CMD" /c "$step_win") &
+(cd /mnt/c && exec timeout --foreground "$BUILD_LIMIT_S" "$CMD" /c "$step_win") &
 build_pid=$!
 trap 'kill "$build_pid" 2>/dev/null; kill_win_build; die "組み立てを止めた（信号）"' TERM INT HUP
 rc=0

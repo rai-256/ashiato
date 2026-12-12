@@ -588,11 +588,13 @@ final reviewer の 2 回目（`code-reviewer.md`。settle R30〜R39 の直しが
 - 成果物: tools/tsukau/env-hook.sh, openspec/changes/ch21-trial-use-before-verify/evidence.jsonl
 - 根拠: openspec/changes/ch21-trial-use-before-verify/evidence.jsonl:64-65、tools/tsukau/env-hook.sh:676-692,731,768,873,890,1815-1891
 - kind: technical
+- 処置: escalated
 
 ## R41. pc.sh:43 は `wsb exec` を素の `timeout` で包むので、`wsb exec` がプロセスグループへの信号から外れる（R21・R33 と同じ型。R39(1) の直しで入った）。harness2 の `tsukau.py` は `env_hook up` を `start_new_session=True` で起こし、`os.killpg` で TERM、続けて KILL を送る（.harness2/scripts/tsukau.py:354-372,456-458）。素の `timeout` は自分のプロセスグループを作るので、TERM も KILL も届かない。そのため up や席を止めても `wsb exec`（最大 600 秒のインストーラなど）が孤児として残り、`down` が Sandbox を止めるまで生きる。`timeout --foreground` にそろえる（Minor）
 - 成果物: tools/tsukau/pc.sh
 - 根拠: tools/tsukau/pc.sh:43、.harness2/scripts/tsukau.py:354-372,456-458
 - kind: technical
+- 処置: fixed D4 —— `pc.sh` と PC の build は `timeout --foreground` を使い、偽の `wsb exec` を戻さない自己試験を加えた。
 
 ## R42. R38(1)・R39(1) の直しに小さな点が残る:
 - (a) `TSUKAU_PC_EXEC_LIMIT_S`（pc.sh:43）と `TSUKAU_BUILD_PC_LOCK`（build-pc.sh:36）は、どこからも設定されない環境変数の口で、名前も Global Constraints の `TSUKAU_TEST_` の規約から外れる
@@ -605,16 +607,19 @@ final reviewer の 2 回目（`code-reviewer.md`。settle R30〜R39 の直しが
 - 成果物: tools/tsukau/pc.sh, tools/tsukau/build-pc.sh, tools/tsukau/pc/install-server.ps1, tools/tsukau/env-hook.sh
 - 根拠: tools/tsukau/pc.sh:43、tools/tsukau/build-pc.sh:36、tools/tsukau/pc/install-server.ps1:28-31、tools/tsukau/env-hook.sh:32、tools/tsukau/tsukau.json（`ready_timeout_s`）、.superpowers/sdd/ch21-task-7/task-7-findings.md（F6）
 - kind: technical
+- 処置: fixed D4 —— 外から設定される非テスト用の上限・lock の口を除き、ready の上限は `tsukau.json` から読む。インストーラは時間切れでも一時ファイルを消す前に出力を返す。
 
 ## R43. env-hook.sh:731 の `readlink … >"$STATE/box.ns" 2>/dev/null || true` は、readlink が落ちても空の box.ns を残す。box.ns が空だと `box_mine_alive` は偽になり、`down_android` は箱を止めず、残りにも数えずに rc=0 で終わる（失敗したときに開いたまま残る向き）。直前で `box_alive` を確かめているので、起きる見込みは薄い。readlink が通ったときだけ書くか、空の box.ns を「box.ns が無い」と同じに扱う（Minor）
 - 成果物: tools/tsukau/env-hook.sh
 - 根拠: tools/tsukau/env-hook.sh:731,676-692
 - kind: technical
+- 処置: fixed D35 仮 —— `box.ns` は名前空間を読めた場合だけ原子的に書き、読めない・空なら片付け前に UNAVAILABLE で止める。
 
 ## R44. 8.1 で測った前提「connect の直後は、ExistingLogin の exec が数秒のあいだ走らない」は、コードの注釈（env-hook.sh:522-524）と R30 の処置にしか書かれていない。premises.md と design.md:66（「窓を開く前は ExistingLogin で走らず」）に 1 行ずつ足す（Minor）
 - 成果物: openspec/changes/ch21-trial-use-before-verify/premises.md, openspec/changes/ch21-trial-use-before-verify/design.md
 - 根拠: tools/tsukau/env-hook.sh:522-524、openspec/changes/ch21-trial-use-before-verify/design.md:66
 - kind: technical
+- 処置: fixed D4 —— connect 直後の ExistingLogin が数秒間空で返る実測を premises と D4 に残した。
 
 ## R45. Task の指摘のうち、R35〜R39 にも入っておらず、HEAD でもまだ当てはまるもの:
 - (1) T2 F5: public-title.sh:261-263 の `${long:0:80}` はロケールに依存する。`LC_ALL=C` にすると `--self-test` が「NG 整形の出力が違う」で落ちることを再現した。期待値は Python で作る
@@ -627,3 +632,4 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 成果物: tools/tsukau/public-title.sh, tools/tsukau/env-hook.sh, tools/tsukau/pc/install-server.ps1, openspec/changes/ch21-trial-use-before-verify/design.md
 - 根拠: tools/tsukau/public-title.sh:261-263、tools/tsukau/env-hook.sh:241,1884、tools/tsukau/pc/install-server.ps1:41,46、.superpowers/sdd/ch21-task-2/task-2-findings.md、.superpowers/sdd/ch21-task-7/task-7-findings.md、.superpowers/sdd/ch21-task-8/task-8-findings.md、.superpowers/sdd/ch21-task-9/task-9-findings.md、.superpowers/sdd/ch21-task-10/task-10-findings.md
 - kind: technical
+- 処置: fixed D22 仮 —— public-title の Unicode 切り詰め期待値を Python で作り、PC の server port を共有ファイルに一元化した。D22 の実際の emulator 引数を design に記録し、画面確認の再試行で毎回 `am start` しない。

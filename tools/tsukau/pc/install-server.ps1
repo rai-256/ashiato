@@ -21,28 +21,35 @@ $pwIn = Join-Path $env:TEMP "ashiato-pw-$PID.txt"
 # インストーラは上限つきで待つ（戻らなければ木ごと止めて断る。review/code.md R39 の 1）。出力は一時のファイルに受けて写す
 $setupOut = Join-Path $env:TEMP "ashiato-setup-$PID.out"
 $setupLimitMs = 600000
+$serverPort = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'server-port.txt') -Raw).Trim()
+$setupTimedOut = $false
+$setupRc = $null
 try {
   $p = Start-Process -FilePath "$env:ComSpec" -NoNewWindow -PassThru `
     -ArgumentList '/d', '/c', "`"`"C:\tsukau\server\ashiato-setup.exe`" install < `"$pwIn`" > `"$setupOut`" 2>&1`""
   $null = $p.Handle   # 終わった後に ExitCode を読めるよう、先に handle を持つ
   if (-not $p.WaitForExit($setupLimitMs)) {
     & taskkill.exe /T /F /PID $p.Id 2>&1 | Out-Null
-    throw "インストーラが $($setupLimitMs / 1000) 秒で終わらない"
+    $setupTimedOut = $true
+  } else {
+    $setupRc = $p.ExitCode
   }
-  $setupRc = $p.ExitCode
-  if (Test-Path -LiteralPath $setupOut) { Get-Content -LiteralPath $setupOut }
 } finally {
+  # A timeout is often the most useful failure to diagnose. Copy what the
+  # installer wrote before deleting the private temporary file.
+  if (Test-Path -LiteralPath $setupOut) { Get-Content -LiteralPath $setupOut }
   Remove-Item -LiteralPath $pwIn -Force -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath $setupOut -Force -ErrorAction SilentlyContinue
 }
+if ($setupTimedOut) { throw "インストーラが $($setupLimitMs / 1000) 秒で終わらない" }
 if ($setupRc -ne 0) { throw "インストーラが rc=$setupRc で終わった" }
 $ok = $false
 for ($i = 0; $i -lt 90 -and -not $ok; $i++) {
-  try { Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:18700/healthz' -TimeoutSec 3 | Out-Null; $ok = $true }
+  try { Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$serverPort/healthz" -TimeoutSec 3 | Out-Null; $ok = $true }
   catch { Start-Sleep -Seconds 2 }
 }
 if (-not $ok) { throw 'サーバが loopback で応えない' }
 $settings = Get-Content -LiteralPath 'C:\ProgramData\ashiato\settings\server.json' -Raw | ConvertFrom-Json
-@{ base = 'http://127.0.0.1:18700'; token = $settings.API_TOKEN; user = $settings.ASHIATO_ARCHIVE_USER_ID } |
+@{ base = "http://127.0.0.1:$serverPort"; token = $settings.API_TOKEN; user = $settings.ASHIATO_ARCHIVE_USER_ID } |
   ConvertTo-Json | Set-Content -LiteralPath (Join-Path $share 'in\collector-env.json') -Encoding utf8
 'server=ok'

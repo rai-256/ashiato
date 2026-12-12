@@ -260,7 +260,8 @@ self_test() {
   # Scenario: 題は 1 行に整え、通知の形を替える
   local long; long="$(python3 -I -c 'print("".join(chr(0x3041 + (i * 7) % 80) for i in range(100)))')"
   out="$(cd "$t/cwd" && printf '%s\n' '@media の指定が 効かない #12 と同じ' "$long" | "$root/tools/tsukau/public-title.sh")"
-  if [[ "$(sed -n 1p <<<"$out")" == '＠media の指定が 効かない ＃12 と同じ' && "$(sed -n 2p <<<"$out")" == "${long:0:80}" \
+  expected_long="$(LONG="$long" python3 -I -c 'import os; print(os.environ["LONG"][:80])')"
+  if [[ "$(sed -n 1p <<<"$out")" == '＠media の指定が 効かない ＃12 と同じ' && "$(sed -n 2p <<<"$out")" == "$expected_long" \
         && "$(wc -l <<<"$out")" -eq 2 ]] && ! grep -qE '@|#12' <<<"$out"; then
     ok 題を 1 行に整え通知の形を替えた
   else ng "整形の出力が違う: $out"; fi

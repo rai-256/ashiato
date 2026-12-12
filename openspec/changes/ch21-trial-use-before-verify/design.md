@@ -63,7 +63,7 @@ ashiato2 は席を呼ぶまでと、処置が読む手元の目録・公開に�
 ### D4. 席は窓を開いた Sandbox を `tools/tsukau/pc.sh` で触る（深掘り Q9）
 
 - 順: `start` → サーバのインストール（`-r System`。合言葉はその場で `openssl rand` で作り、`--repo` と確認バッチの作業ツリーの `.env` は読まない。review/spec.md R10）→ サーバが応える → `wsb connect --id <id>`（窓を本人のデスクトップに開く）→ PC の収集アプリを `-r ExistingLogin` で起こす → `ready`
-- 窓を開く前は `ExistingLogin` で走らず、`System` では利用者のデスクトップが無い（premises.md）。PC の収集アプリは前景の窓と入力を集めるので、利用者のセッションで起こさないと「入れて普通に使う」形にならない
+- 窓を開く前は `ExistingLogin` で走らず、`System` では利用者のデスクトップが無い（premises.md）。`connect` の直後も利用者のセッションができるまで数秒は `ExistingLogin` の exec が空で返るため、副作用のない確認を再試行してから起こす。PC の収集アプリは前景の窓と入力を集めるので、利用者のセッションで起こさないと「入れて普通に使う」形にならない
 - `tools/tsukau/pc.sh exec <PowerShell の文>`: `wsb exec --id <id> -r ExistingLogin` で走らせ、出力を共有のフォルダのファイルで受けて標準出力に出す。`tools/tsukau/pc.sh shot <置き場>`: 画面の写しを撮り `$TSUKAU_EVIDENCE` へ写す
 - 画面の操作（押す・打つ）は専用の口を作らず、`exec` から PowerShell の UI Automation（`System.Windows.Automation`）と `SendKeys` で行う。案内にその書き方の例（窓を探す・ボタンを押す・文字を打つ）を載せる（review/spec.md R12）。反転条件: 席が UI Automation で操作できない画面が続くとき（`pc.sh click` などの口を足す）
 
@@ -245,7 +245,7 @@ harness2 は非公開の repo なので、依頼の本文に CH21 の決定を�
 
 - AVD は `ashiato-tsukau-api35`（無ければ `tools/android-emulator.sh` と同じ image で `avdmanager` で作る）。計測テストの `ashiato-api35` と本人が使うエミュレータと分ける。同じ AVD が動いていれば待たずに `UNAVAILABLE=`。
   動いているかは、エミュレータのプロセスの引数（`ps -eo pid,args` で `-avd ashiato-tsukau-api35` を語として含むもの）で見る。ほかの端末に `adb -s` で AVD の名前を問わない（`emu_reject_existing_avd` は全部の端末に問うので使わない。review/spec.md R20）
-- `tools/emulator-start.sh` の `emu_check_kvm`・`emu_start`・`emu_wait_boot`・`emu_stop_own` を使う（どれも網を持たない箱の中で。D35（仮））。引数は `-avd ashiato-tsukau-api35 -port <空いている偶数の port> -no-window -wipe-data -no-snapshot-save -no-boot-anim`。serial `emulator-<port>` と PID を `<state>` に残す
+- `tools/emulator-start.sh` の `emu_check_kvm`・`emu_start`・`emu_wait_boot`・`emu_stop_own` を使う（どれも網を持たない箱の中で。D35（仮））。引数は `-avd ashiato-tsukau-api35 -port <空いている偶数の port> -no-window -wipe-data -no-snapshot-save -no-boot-anim -noaudio -gpu swiftshader_indirect`。serial `emulator-<port>` と PID を `<state>` に残す
 - `adb` は全部、箱の中の adb のサーバに対して `-s <serial>`（D35（仮））。`adb devices` だけは名指ししない（自分の serial が残っているかを見る）。実機・ほかのエミュレータに入れない・止めない（ST53 D14 の「実機には入れない」と同じ向き）。席の `PATH` には `adb` を置かず、席が端末に届く口は `phone.sh` だけ（D32）
 - 画面を出さない: 席は `adb exec-out screencap` で写しを撮るので窓は要らない。Sandbox（Q9）と違い、本人のデスクトップに窓が出ない
 - 片付け: `logcat -d` を `$TSUKAU_EVIDENCE/phone-logs/` へ写してから `emu kill`、残れば `emu_stop_own`。止めた後もその serial が `adb devices` に残れば rc≠0

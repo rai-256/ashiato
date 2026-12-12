@@ -40,7 +40,9 @@ run_ps() {
   { printf '\xEF\xBB\xBF'; printf '%s\n' "$@"; } >"$SHARE/$args"
   # Windows 側のフォルダで呼ぶ（WSL のフォルダから呼ぶと WindowsSandboxServer が応えなくなる。env-hook.sh の WIN_CWD）
   # 上限つきで待つ（Sandbox の中で台本が戻らなくても席や up を止め続けない。既定は ready_timeout_s の 900 秒。review/code.md R39 の 1）
-  (cd "${TSUKAU_TEST_WIN_CWD:-/mnt/c}" && exec timeout "${TSUKAU_PC_EXEC_LIMIT_S:-900}" "$wsb" exec --id "$ID" -r "$role" -c "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\\tsukau\\share\\pc\\wrap.ps1 $n $script $args") >/dev/null 2>&1 || rc=$?
+  # --foreground keeps this command in env_hook/tsukau.py's process group.  Without
+  # it GNU timeout creates a separate group, which leaves wsb exec behind on cancel.
+  (cd "${TSUKAU_TEST_WIN_CWD:-/mnt/c}" && exec timeout --foreground "${TSUKAU_TEST_PC_EXEC_LIMIT_S:-900}" "$wsb" exec --id "$ID" -r "$role" -c "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\\tsukau\\share\\pc\\wrap.ps1 $n $script $args") >/dev/null 2>&1 || rc=$?
   out="$SHARE/out/$n.txt"
   [ -f "$out" ] && sed -e '1s/^\xEF\xBB\xBF//' -e 's/\r$//' "$out"
   return "$rc"

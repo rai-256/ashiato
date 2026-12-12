@@ -29,7 +29,7 @@ fi
 READY_WAIT_S="${TSUKAU_TEST_READY_WAIT:-600}"     # 画面と API が応えるまでの上限（秒）。台本の ready_timeout_s（900）より短く
 # 台本の ready_timeout_s（tools/tsukau/tsukau.json）。手で呼んだときは組み立ての後に起動を待つので、起動待ちはこの残りに縮める
 # （組み立てと 600 秒の起動待ちで 900 秒を越え、席の側に黙って殺されないように。review/code.md R38 の 1）
-READY_BUDGET_S="${TSUKAU_TEST_READY_BUDGET:-900}" READY_MARGIN_S=30
+READY_BUDGET_S="${TSUKAU_TEST_READY_BUDGET:-$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["ready_timeout_s"])' "$HOOK_DIR/tsukau.json")}" READY_MARGIN_S=30
 
 usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
@@ -238,7 +238,8 @@ down_web() {
 # 定数（design D6・D26（仮）・D29（仮））。Sandbox の外へ通す範囲は net_rules が GitHub の番地の表から組む（字面で書かない）
 PC_MEMORY_MB=4096
 PC_LISTEN_S=300            # 一時の口が生きる秒（確かめの後に閉じるが、閉じ損ねても自分で終わる）
-PC_SERVER_PORT=18700       # 配る形のサーバが Sandbox の loopback で待ち受ける番号
+PC_SERVER_PORT="$(<"$HOOK_DIR/pc/server-port.txt")" # 配る形のサーバが Sandbox の loopback で待ち受ける番号
+[[ "$PC_SERVER_PORT" =~ ^[0-9]+$ ]] || { echo "NG: PC のサーバ port の設定が不正" >&2; exit 1; }
 # wsb と powershell.exe は Windows 側のフォルダで呼ぶ（design D36（仮））。WSL のフォルダ（\\wsl.localhost\…）から wsb を呼ぶと、
 # 起きた WindowsSandboxServer がそのフォルダの設定の見張りで再帰し、応えないまま約 14 分でスタックあふれで落ちる（2026-12-02 実測）
 WIN_CWD="${TSUKAU_TEST_WIN_CWD:-/mnt/c}"
@@ -449,7 +450,7 @@ up_pc() {
   share="${TSUKAU_TEST_SHARE_ROOT:-/mnt/c/dev/ashiato2-tsukau-run}/$(date +%Y%m%d%H%M%S)-$$"; zipdir="$share-zips"
   mkdir -p "$share/in" "$share/out" "$share/pc" "$zipdir" || unavailable "共有のフォルダを作れない: $share"
   echo "$share" >"$STATE/share-dir"; echo "$zipdir" >"$STATE/zips-dir"
-  cp "${servers[0]}" "${collectors[0]}" "$zipdir/" && cp "$HOOK_DIR"/pc/*.ps1 "$share/pc/" || unavailable "zip と台本を共有のフォルダへ写せない"
+  cp "${servers[0]}" "${collectors[0]}" "$zipdir/" && cp "$HOOK_DIR"/pc/*.ps1 "$HOOK_DIR/pc/server-port.txt" "$share/pc/" || unavailable "zip と台本を共有のフォルダへ写せない"
 
   # 通す外の範囲（GitHub の番地の表から。取れなければ外向きを全部塞ぐ側に倒す。design D29（仮））
   meta="$STATE/github-meta.json"
@@ -728,7 +729,11 @@ up_android() {
   BOX_PID=$!; echo "$BOX_PID" >"$STATE/box.pid"
   for i in $(seq 1 100); do [ -f "$STATE/box.up" ] && break; kill -0 "$BOX_PID" 2>/dev/null || break; sleep 0.1; done  # timing-ok: 10 秒の上限
   { [ -f "$STATE/box.up" ] && box_alive; } || unavailable "網を持たない箱を作れない（unshare --user --map-root-user --net）"
-  readlink "/proc/$BOX_PID/ns/net" >"$STATE/box.ns" 2>/dev/null || true   # 片付けで PID の使い回しを見分ける（box_is_ours）
+  # Write atomically: an empty box.ns would make cleanup treat our live box as
+  # someone else's and silently leave it running.
+  box_ns="$(readlink "/proc/$BOX_PID/ns/net" 2>/dev/null)" || unavailable "箱の網の名前空間を読めない"
+  [ -n "$box_ns" ] || unavailable "箱の網の名前空間が空"
+  printf '%s\n' "$box_ns" >"$STATE/box.ns.tmp" && mv "$STATE/box.ns.tmp" "$STATE/box.ns"
   others="$(box_other_links)"; i=$?
   [ "$i" = 0 ] || unavailable "箱の中で loopback を上げられないか、網の一覧を読めない"
   [ -z "$others" ] || unavailable "箱に loopback のほかの網がある（$(tr '\n' ' ' <<<"$others")）。エミュレータを起こさない"
@@ -1111,6 +1116,7 @@ case "$cmd" in
   connect) echo "connect $*" >>"$log"; exit 0 ;;
   stop) echo "stop $*" >>"$log"; [ -n "${FAKE_STOP_LEAVES:-}" ] || sed -i "/^$2\$/d" "$d/running"; exit 0 ;;
   exec)
+    [ -z "${FAKE_EXEC_HANG:-}" ] || sleep 5
     id=""; role=""; c=""
     while [ $# -gt 0 ]; do case "$1" in --id) id="$2"; shift 2 ;; -r) role="$2"; shift 2 ;; -c) c="$2"; shift 2 ;; *) shift ;; esac; done
     share="${FAKE_SHARE:-$(sed -n 's/.*<HostFolder>\(.*\)<\/HostFolder><SandboxFolder>C:\\tsukau\\share<.*/\1/p' "$d/start.xml")}"
@@ -1333,6 +1339,13 @@ PY'
     bash "$HOOK_DIR/pc.sh" exec 'Write-Output hello' 2>&1)"
   chk "偽の wsb は exec --id sb-1 -r ExistingLogin で呼ばれ、pc.sh の標準出力は hello である" \
     'grep -q "exec id=sb-1 role=ExistingLogin script=" "$pb/ex.f/wsb.log" && [ "$exout" = hello ]'
+
+  # Scenario: PC の口の wsb exec が戻らなくても、上限で止まり呼んだ側のプロセス組に残らない
+  exrc=0
+  env -i PATH="$seat_path" FAKE_DIR="$pb/ex.f" FAKE_SHARE="$pb/ex.share" TSUKAU_TEST_WSB="$pb/wsb" TSUKAU_STATE="$pb/ex" \
+    TSUKAU_TEST_PC_EXEC_LIMIT_S=1 FAKE_EXEC_HANG=1 bash "$HOOK_DIR/pc.sh" exec 'Write-Output never' >/dev/null 2>&1 || exrc=$?
+  chk "戻らない wsb exec は timeout --foreground で上限後に rc=124 になり、pc.sh は foreground を指定する" \
+    '[ "$exrc" = 124 ] && grep -q "timeout --foreground" "$HOOK_DIR/pc.sh"'
 
   # 試験（spec の Scenario ではない）: Sandbox の中の台本の引数は、空白と PowerShell のメタ文字を含んでも共有ファイルでそのまま渡す
   env -i PATH="$seat_path" FAKE_DIR="$pb/ex.f" FAKE_SHARE="$pb/ex.share" TSUKAU_TEST_WSB="$pb/wsb" TSUKAU_STATE="$pb/ex" \
@@ -1880,8 +1893,7 @@ for m in re.finditer(r"<node [^>]*?text=\"(Don.t allow|許可しない)\"[^>]*?b
 ' <<<"$xml")"
       if [ -z "$xy" ]; then  # 権限の確認でない前の画面（Health Connect の案内など）は、戻して収集アプリを前に出し直す
         echo "「許可しない」が無い（試し $i）: $(grep -o 'text="[^"]\+"' <<<"$xml" | head -n 3 | tr '\n' ' ')" >&2
-        "$HOOK_DIR/phone.sh" shell 'input keyevent KEYCODE_BACK' >/dev/null; sleep 1  # timing-ok: 画面が替わるまでの待ち
-        "$HOOK_DIR/phone.sh" shell "am start -n $PHONE_PACKAGE/$PHONE_PACKAGE.MainActivity" >/dev/null; sleep 2  # timing-ok: 画面が替わるまでの待ち
+        "$HOOK_DIR/phone.sh" shell 'input keyevent KEYCODE_BACK' >/dev/null; sleep 2  # timing-ok: 画面が替わるまでの待ち
         continue
       fi
       "$HOOK_DIR/phone.sh" shell "input tap $xy" >/dev/null; sleep 2  # timing-ok: 画面が替わるまでの待ち
