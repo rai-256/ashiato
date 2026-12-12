@@ -46,6 +46,12 @@
     Git の `msys-2.0.dll` を写したフォルダに置く。MSYS2 の DLL は写さない）。(1) でも D3 の確かめが通らなければ、外から取る手段（`curl` など）は
     `number.yml` の守りが禁じているので AI は先へ進めず、人間へ返す（7-Zip に替えるとスクリプトを書き換えることになり、依頼の範囲を越える）
   - どれに替えたかと CI の run の番号をこの D2 に書き足す
+  - **記録（確認バッチ 20261211-1930 の ci-fix、2026-12-13）**: PR の CI（run 48748906451）の runner は Git Bash に `unzip` を持っていて D3 で終わり、
+    D2 の経路は実機で走っていなかった。統合の木の CI（run 48764733448 の `package-windows`）の runner は `unzip` を持たず D2 へ進み、
+    MSYS2 の DLL を写した先の probe が理由を出さずに rc=9（Info-ZIP の「zip が見つからない」の終了コード）で落ちた。
+    2 つ目の症状（起動はするが D3 の確かめで落ちる）に当たるので、(1) を MSYS2 の DLL で probe が落ちたときの次の手として足した
+    （`unzip runtime: MSYS2` / `unzip runtime: Git (<場所>)` をログに出す）。probe は落ちた命令・rc・出力をログに出す。
+    (1) が実機で通るかは次の CI で確かめる。通らなければ上のとおり人間へ返す
 - 入れたものの版（`unzip -v` の 1 行目）と置いた場所、置いたフォルダの中身の一覧を、step のログに出す（後で実行環境がまた変わったときに比べる）
 - 入れた包みは `pacman -Q unzip` でも記録し、置いた各ファイルは SHA-256 を出す。PR の CI の 3.1 は `package-windows`・`install-windows`・`package-artifacts` の成功だけでなく、`objdump` で DLL を調べられたこと、probe が通ったこと、置いた DLL の一覧をログで確認する。どれかが満たせなければ merge しない
 - Linux で動く自己試験は、隔離した MSYS2 の写しで最初の `pacman -S` の失敗後に `-Sy` で再試行すること、DLL の写し、`GITHUB_PATH`、配置した `unzip`・`zipinfo` による probe、Git Bash の道具の場所の比較までを観測する。本番でだけ使う写しの場所と probe の差し込み口は、自己試験の印があるときだけ受け入れる
