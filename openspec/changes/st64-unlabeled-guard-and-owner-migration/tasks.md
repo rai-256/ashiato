@@ -48,7 +48,7 @@
 
 ## Task 3: ラベルの操作が署名ファイルを置く
 
-- [ ] 3.1 `tools/release/label.sh` を直す（D1・D2（仮）・D3（仮））: `apply` は初めてのラベルのとき、下書きの Windows のサーバの zip と PC の収集アプリの zip から `label-key.sh sign` で `ASHIATO_LABEL_KEY` の署名ファイルを作り、`check-artifacts.sh label-verify` で確かめてから、ほかの配布物と同じく公開の前に置く。走らせ直しで揃えるものに署名ファイルを入れる（置いた配布物には触れない）。
+- [x] 3.1 `tools/release/label.sh` を直す（D1・D2（仮）・D3（仮））: `apply` は初めてのラベルのとき、下書きの Windows のサーバの zip と PC の収集アプリの zip から `label-key.sh sign` で `ASHIATO_LABEL_KEY` の署名ファイルを作り、`check-artifacts.sh label-verify` で確かめてから、ほかの配布物と同じく公開の前に置く。走らせ直しで揃えるものに署名ファイルを入れる（置いた配布物には触れない）。
   判定（承認の前）は、番号の commit の `tools/release/label-keys/` が空なら断る。承認の後のもう一度の判定は、番号の commit の公開鍵の一覧に `ASHIATO_LABEL_KEY` の公開鍵が無ければ・番号の commit の `tools/release/label-format` が自分の作る形の版と違えば、何も書かずに断る。既に署名ファイルのある番号（2 つ目のラベル）と取り下げでは、署名ファイルを作り直さず、置き直さず、消さない。
   `.github/workflows/label.yml` の承認の後の移動の手順にだけ `ASHIATO_LABEL_KEY` を渡し、`tools/release/check-guards.sh workflows` が全部の workflow を読んでそれを見る。
   試験（`label.sh --self-test` に足す。偽の `gh`・使い捨ての bare の git・試験の鍵）: `echo "== Scenario: 初めてのラベルで、署名ファイルを公開の前に置く"`・`署名ファイルは、4 つの実行ファイルの SHA-256 と番号を持ち、公開鍵で通る`・`署名ファイルを置いても、配布物は下書きと同じファイルのまま`・`2 つ目のラベルでは、署名ファイルを作り直さない`・`取り下げでは、署名ファイルを消さない`・`署名ファイルを置く前に落ちた番号は、走らせ直すと署名ファイルだけを足す`・`番号の commit に公開鍵が 1 つも無ければ、承認の前の判定が断る`・`番号の commit が今の署名の鍵の公開鍵を持たなければ、何も書かずに止まる`・`番号の commit の署名ファイルの形の版が違えば、何も書かずに止まる`。
