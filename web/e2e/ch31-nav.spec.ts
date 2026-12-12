@@ -105,6 +105,17 @@ test("767pxは下、768pxは上に置く", async ({ page }) => {
 // Scenario: 携帯の幅で、下の並びは中身を隠さない
 test("携帯では本文末尾を下の並びが隠さない", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 640 });
+  for (const hash of SCREENS) {
+    await open(page, hash);
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    const ends = await page.evaluate(() => {
+      const n = document.querySelector("nav[aria-label='共通の行き先']")?.getBoundingClientRect();
+      const main = document.querySelector("main");
+      const last = main?.lastElementChild?.getBoundingClientRect();
+      return { navTop: n?.top ?? 0, lastBottom: last?.bottom ?? 0 };
+    });
+    expect(ends.lastBottom, hash).toBeLessThan(ends.navTop);
+  }
   await open(page, "#/settings");
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   const result = await page.evaluate(() => {
@@ -195,6 +206,7 @@ test("並びのリンクは24px以上で横揺れしない", async ({ page }) =>
       expect(before?.width ?? 0).toBeGreaterThanOrEqual(24);
       expect(before?.height ?? 0).toBeGreaterThanOrEqual(24);
       expect(after).toEqual(before);
+      expect(await link.evaluate((el) => getComputedStyle(el).outlineStyle)).not.toBe("none");
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), hash).toBeLessThanOrEqual(0);
   }

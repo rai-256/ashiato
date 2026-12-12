@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 import { useEffect, useState } from "react";
 import { msg } from "./messages";
-import { useScheme } from "./scheme";
+import { FOCUS_ATTR, useScheme } from "./scheme";
 import { font, SCHEMES, SPACE, tone, TYPE } from "./tokens";
+import { useLeave } from "./leave";
 
 /** 途切れの 1 件。記録の中身は持たない（表示名・最後の時刻・理由だけ読む）。 */
 export type OutageLine = { displayName: string; at: string; reason: "stopped" | "not_sending" };
@@ -48,6 +49,7 @@ export function outageText(line: OutageLine): string {
  */
 export function OutageBand(): React.ReactElement | null {
   const c = SCHEMES[useScheme()];
+  const { requestLeave } = useLeave();
   const [lines, setLines] = useState<OutageLine[] | null>(null);
   useEffect(() => {
     let alive = true;
@@ -74,7 +76,17 @@ export function OutageBand(): React.ReactElement | null {
       {lines.map((line) => (
         <div key={`${line.displayName}\n${line.at}`}>{outageText(line)}</div>
       ))}
-      <a href="#/coverage">{msg("outage").toCoverage}</a>
+      <a
+        href="#/coverage"
+        {...{ [FOCUS_ATTR]: "" }}
+        onClick={(event) => {
+          if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
+          event.preventDefault();
+          requestLeave(() => { window.location.hash = "#/coverage"; });
+        }}
+      >
+        {msg("outage").toCoverage}
+      </a>
     </div>
   );
 }

@@ -109,6 +109,8 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
   const [noteInFlight, setNoteInFlight] = useState(0);
   const leaveDialogRef = useRef<HTMLDivElement>(null);
   const valueInFlightRef = useRef(0);
+  // 上限超過で保留した値は、欄を直して送るときにも値を含む。通常の保存済みの値とは分ける（R18）。
+  const heldValueRef = useRef(false);
   const leaveCancelRef = useRef<HTMLButtonElement>(null);
   const leaveDiscardRef = useRef<HTMLButtonElement>(null);
   const dirtyRef = useRef(false);
@@ -324,8 +326,9 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
 
   /** 組んだ原文を送る。結果は「保存した」「断られた」「届かなかった」の 3 つに分ける（ST19 の D9 と同じ読み方）。 */
   const post = async (p: Pending, restoreNote: string | null, crossed = false, noteOnly = false, hasNoteChange = false): Promise<void> => {
+    const hasDayValue = p.key === "day" && !noteOnly;
     setInFlight((n) => n + 1);
-    if (!noteOnly) {
+    if (hasDayValue) {
       valueInFlightRef.current += 1;
       setValueInFlight((n) => n + 1);
     }
@@ -391,7 +394,7 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
       setNotice({ bad: true, text: m.unreachable });
     } finally {
       setInFlight((n) => n - 1);
-      if (!noteOnly) {
+      if (hasDayValue) {
         valueInFlightRef.current -= 1;
         setValueInFlight((n) => n - 1);
       }
@@ -412,12 +415,16 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
     const crossed = phase === "before" && phaseOf(dayTarget, at) === "after";
     const sent: Pending = { key: "day", built, v, note, at };
     lastSent.current.day = sent;
+    heldValueRef.current = false;
     void post(sent, previous, crossed, noteOnly, hasNoteChange);
   };
 
   /** 上限を超えている間は送らない。押した値もひとことも残す（切り詰めない）。 */
   const hold = (v: number | null, e: number | null): void => {
-    if (v !== null || e !== null) setPick({ v, e });
+    if (v !== null || e !== null) {
+      heldValueRef.current = true;
+      setPick({ v, e });
+    }
     setPending((all) => without(all, "day"));
     setNotice({ bad: true, text: m.held(numberText(NOTE_MAX_CHARS)) });
   };
@@ -455,7 +462,7 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
     if (curV === null) return;
     // 値の返事待ちに欄を離れると、この送信も値を含む最新の原文になる。
     // 確認には値も未送信として残す。
-    submit(curV, curE, valueInFlightRef.current === 0);
+    submit(curV, curE, valueInFlightRef.current === 0 && !heldValueRef.current);
   };
 
   const sectionFace = c.surface1;

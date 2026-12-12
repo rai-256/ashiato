@@ -42,3 +42,19 @@
 検証:
 
 - `git log --format='%s' 5a99e38..HEAD` — scope 付きの題は既存 commit にあり、Q8 の対象であることを確認した。
+
+## 2026-12-13 — re-review 2 の未処置と新しい壊れ
+
+- R3: 携帯幅で頁末尾を確認する対象を `SCREENS` の全画面に広げ、並びのリンクにフォーカス輪郭が出ることも測るようにした。
+- R17: ひとこと送信中に並びから離れる Scenario も毎回異なる遠い日付を使うようにした。
+- R18: 上限超過で保留した値を、欄を直してひとことと送るときは値を含む送信として数え、確認に両方を出すようにした。
+- R20: 途切れの帯の稼働状況リンクを `requestLeave` 経由にし、書きかけで押すと確かめが出る e2e を追加した。
+- R21: 滞在の行の送信を日の値の送信中として数えないようにした。
+- R22: Q8 が既存履歴を保つ決定であることを再現し、履歴を書き換えず `rejected` とした。
+
+検証:
+
+- `cd web && npx tsc --noEmit` — rc=0。
+- `cd web && npx vitest run src/__tests__/outage-band.test.tsx src/__tests__/FeelView.test.tsx` — rc=0、2 files / 52 tests passed。
+- `scripts/quiet-run ch31-settle-e2e-r2 -- bash -c '… npm run test:e2e -- ch31-nav.spec.ts ch31-feel-leave.spec.ts ch35-outage-band.spec.ts'` — テスト用ポート `127.0.0.1:19200` が先行のサーバにより使用中で、stack 起動時に `Address already in use`（試験本体は未実行）。
+- `python3 scripts/review_triage.py . ch31-shared-nav-plain-words --no-verdict` — rc=0（`triage: OK`）。

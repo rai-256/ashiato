@@ -145,7 +145,8 @@ test("送信中の記録が届くと確認を閉じて移る", async ({ page }) 
 });
 
 test("ひとことの送信中も並びから自動で移る", async ({ page }) => {
-  await open(page);
+  const day = new Date(Date.UTC(2100, 0, 1) + Math.floor(Math.random() * 3000) * 86_400_000).toISOString().slice(0, 10);
+  await open(page, `#/feel/${day}`);
   await page.getByTestId("valence-1").click();
   await expect(page.getByTestId("feel-notice")).toContainText("保存");
   let release!: () => void;
@@ -159,6 +160,14 @@ test("ひとことの送信中も並びから自動で移る", async ({ page }) 
   await expect(page).toHaveURL(/#\/master$/);
 });
 
+test("途切れの帯から離れるときも確認する", async ({ page }) => {
+  await page.route("**/api/outages", (route) => route.fulfill({ json: { status: "ready", outages: [{ display_name: "歩数", last_alive_at: "2026-10-08T00:00:00Z" }] } }));
+  await open(page);
+  await page.getByTestId("feel-note").fill("残す");
+  await page.getByRole("link", { name: "稼働状況を見る" }).click();
+  await expect(page.getByTestId("feel-leave-dialog")).toBeVisible();
+});
+
 test("値の送信中にひとことも送ると、確認に両方を出す", async ({ page }) => {
   const day = new Date(Date.UTC(2100, 0, 1) + Math.floor(Math.random() * 3000) * 86_400_000).toISOString().slice(0, 10);
   let release!: () => void;
@@ -167,6 +176,19 @@ test("値の送信中にひとことも送ると、確認に両方を出す", as
   await page.getByTestId("valence-1").click();
   await expect(page.getByTestId("valence-1")).toHaveAttribute("aria-pressed", "true");
   await page.getByTestId("feel-note").fill("値も送信中");
+  await page.getByTestId("feel-note").blur();
+  await page.getByRole("link", { name: "マスタ管理" }).click();
+  await expect(page.getByTestId("feel-leave-dialog")).toContainText("ひとこと、快–不快と元気さの値");
+  release();
+});
+
+test("上限超過で保留した値をひとことと送る間は確認に両方を出す", async ({ page }) => {
+  let release!: () => void;
+  await page.route("**/api/ingest", (route) => new Promise<void>((resolve) => { release = () => { void route.continue().then(resolve); }; }));
+  await open(page, `#/feel/${new Date(Date.UTC(2100, 0, 1) + Math.floor(Math.random() * 3000) * 86_400_000).toISOString().slice(0, 10)}`);
+  await page.getByTestId("feel-note").fill("あ".repeat(2001));
+  await page.getByTestId("valence-1").click();
+  await page.getByTestId("feel-note").fill("値も送る");
   await page.getByTestId("feel-note").blur();
   await page.getByRole("link", { name: "マスタ管理" }).click();
   await expect(page.getByTestId("feel-leave-dialog")).toContainText("ひとこと、快–不快と元気さの値");
