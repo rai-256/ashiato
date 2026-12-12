@@ -13,18 +13,26 @@ use ashiato_collector_windows as c02;
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let channel = ashiato_build_stamp::channel(env!("ASHIATO_VERSION"));
-    if args.iter().any(|arg| arg == "--label-check") {
-        c02::label_keys::verify_current_executable()?;
-        return Ok(());
+    let cfg = c02::config::Config::from_launch(&args, channel)?;
+    init_logging(&cfg.state_dir);
+    if channel == ashiato_build_stamp::Channel::Official && official_state_dir(&cfg.state_dir) {
+        if let Err(error) = c02::label_keys::verify_current_executable() {
+            tracing::error!(
+                reason = %error,
+                "正式版のラベル署名を検証できないため起動を止めます"
+            );
+            #[cfg(windows)]
+            {
+                let kind = c02::start_notice::StartKind::from_args(&args);
+                let outcome = c02::start_notice::StartOutcome::Failed("label_signature");
+                let _ = report_not_started(kind, &outcome, channel);
+            }
+            return Err(error);
+        }
     }
     if args.iter().any(|a| a == "--scheduled") && scheduled_is_idle(&args, channel) {
         return Ok(());
     }
-    let cfg = c02::config::Config::from_launch(&args, channel)?;
-    if channel == ashiato_build_stamp::Channel::Official {
-        c02::label_keys::verify_current_executable()?;
-    }
-    init_logging(&cfg.state_dir);
     if args.iter().any(|a| a == c02::SETUP_ARGUMENT) {
         return run_setup(&cfg, channel);
     }
@@ -91,6 +99,13 @@ fn main() -> anyhow::Result<()> {
         }
     }
     run(cfg, channel, kind)
+}
+
+fn official_state_dir(state_dir: &std::path::Path) -> bool {
+    std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .map(|local_app_data| local_app_data.join("ashiato").join("collector"))
+        .is_some_and(|expected| expected == state_dir)
 }
 
 /// 起動の種類。CH37 より前の版の更新の窓が引数なしで起こした新しい版は、更新の起動として扱う（review/code.md R22）。
