@@ -667,7 +667,7 @@ pub(crate) mod run {
             fs::write(self.path("tools").join(name), body).unwrap();
         }
 
-        pub(super) fn calls(&self, tool: &str) -> Vec<String> {
+        pub(crate) fn calls(&self, tool: &str) -> Vec<String> {
             fs::read_to_string(self.path("tools/calls"))
                 .unwrap_or_default()
                 .lines()
@@ -718,6 +718,16 @@ pub(crate) mod run {
             self.config().with_due_now_for_tests()
         }
 
+        pub(crate) fn config_paused_due_now(&self) -> (BackupConfig, PathBuf) {
+            let mark = self.path("pause");
+            let mut settings = self.settings();
+            settings.insert(
+                "ASHIATO_SERVER_TEST_BACKUP_PAUSE".to_owned(),
+                mark.display().to_string(),
+            );
+            (self.config_for(Channel::Official, &settings).with_due_now_for_tests(), mark)
+        }
+
         fn config_from(&self, settings: &BTreeMap<String, String>) -> BackupConfig {
             self.config_for(Channel::Official, settings)
         }
@@ -753,7 +763,7 @@ pub(crate) mod run {
             self.take(kind).await.unwrap()
         }
 
-        pub(super) fn status(&self) -> StatusRecord {
+        pub(crate) fn status(&self) -> StatusRecord {
             read_status(&self.config())
         }
 

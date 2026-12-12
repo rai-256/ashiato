@@ -161,6 +161,7 @@ fn spawn_with_progress(
 }
 
 /// 見直しの繰り返し。`reviewed` は見直し 1 回（取った回は取り終え）の後に呼ぶ。
+#[allow(dead_code)]
 pub(crate) async fn watch(
     pool: PgPool,
     config: BackupConfig,
@@ -433,7 +434,7 @@ impl Schedule {
                         _ => wait,
                     })
                 } else if !write_test_due(seen.write_tested, now) {
-                    None
+                    chosen_wait
                 } else {
                     None
                 }
