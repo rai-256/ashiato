@@ -102,3 +102,29 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - 結論: 不一致（8 件。R1〜R8。premise 1・conflict 1・technical 5・daily 1）。`[x]` 22 件の検証コマンドの rc は 22/22 で申告と一致した
 - 確かめた範囲: `[x]` 22 件の検証コマンドを全部走らせた（cargo test・gradle・vitest・playwright・smoke・clippy・各 check）。値と振る舞いを一時的に壊して落ちるかを見た（BOOT_SETTLE_LIMIT 1h/90m・boot_settled の条件・PC の重さ・携帯の文面と executor・CH35 の除外・中継の検査の写し・台帳の SQL の使い捨て PG）。判定の隙間を一時の試験で確かめ、手 7 の訂正を確かめた。試験を読んだのは、`ch39_api_tests.rs` の全部、`alert.rs` の 485〜709 行、`ch39_ledger_tests.rs` の 235〜329 行、携帯の 2 ファイル、PC の `server_alert_notice.rs` の 160〜215 行、e2e の全部
 - 見ていない範囲: 8.1 の Windows の実機の試験（`runtime_windows.rs` の `ch39_win_` 2 本。Linux では組まれない）、12.1 の本物のサーバでの 50 時間の経過と本人の携帯・PC の通知、携帯のエミュレータ・実機での通知の表示、ST14 の PC の試験（`st14_` の collector-windows 側）。印の先を 1 本ずつ読んでいないもの: `alert.rs` の 260〜485 行の判定の試験、`ch39_ledger_tests.rs` の 1〜234 行、`ch39_backup_tests.rs` の `ch39_record_` 4 本、PC の `server_alert_notice.rs` の試験の残り、`watch.rs`・`runtime.rs` の `ch39_` の 2 本目以降、vitest の `server-alert-band.test.tsx`
+
+## security review（60b1818..50acdcc）
+
+見た経路:
+- `GET /server-alerts` → `server_alerts_get`（`crates/server/src/lib.rs:4324`）→ 最初に `authorize`（`lib.rs:1168`。衛星は 403・資格情報なしは 401）→ 判定 → `server_alert_store::judge_and_record` → 応答（4）
+- 収集アプリの許す口 `COLLECTOR_ALLOWED` に `(GET, "/server-alerts")` を 1 行足した。衛星の許す口には足していない（`collector_scope.rs:16`。`st44_scope_allowlist_is_nine` が通る）（4）
+- 応答の欄は `alert_id`・`domain`・`kind`・`since`・`last_success_at` だけ。置き場のパス・失敗の種類・記録の中身は載らない（`lib.rs:4299-4314`。`ch39_api_response_does_not_expose_private_values` が通る）（4）
+- 問い合わせの `device_id`・`user_id` → 台帳 `core.server_alert_ledger` へ bind で入る（SQL の組み立てに文字列を混ぜない。`server_alert_store.rs:34-140`）。台帳は書き出しから外す（`export.rs:822`）（3）
+- サーバが読む `status.json`・組の目録 → `read_bounded(MAX_STATUS_JSON_BYTES)`（`backup/status.rs:158`）。読めないことはログに出さず `backup_unreadable` だけを返す。CH39 が `backup/` に足した行に `tracing` は無い（3）
+- PC: `HttpServerAlertQuery::fetch`（`collector-windows/src/sender.rs:844`）→ `tls::agent_builder`（OS の根で検証）→ `parse_reply` → `toast_xml`。通知の XML に入るのは固定の文と `DateTime` を書式にした日時だけで、サーバの文字列（`domain`・`kind`）は列挙との照合にしか使わない（`server_alert_notice.rs:466-515`）。ログは `telemetry::line` の固定の種別だけ（3）
+- PC の収集アプリ: 時計の測定の契機 → `poll_server_alerts`（`runtime.rs:880`。`destination_enabled` で止まる）→ 作ったときの宛先と合言葉で送る（→ R9）（3）
+- PC の見張り: `watch::run_once` → `destination_open` の後で、`cfg` からその回に作った問い合わせで読む（`watch.rs:171-176`・`main.rs:379`）（3）
+- 携帯: 位置の生存信号の契機 → `ServerAlertPoller.poll`（`canQuery = destinationGate.maySend`）→ `HttpTransport({ Config.baseUrl }, { Config.apiToken }, "/server-alerts")`。宛先と合言葉は呼ぶたびに読み直す（`LocationService.kt:200-213`・`:427`）（3）
+- 画面: `fetch("/api/server-alerts")`（同じ origin・画面のログイン）→ React の text で描く。`dangerouslySetInnerHTML` は無い（`web/src/serverAlerts.ts`・`ServerAlertBand.tsx`）（3）
+- 依存: crate / npm / gradle の依存とロックの変更は無い（`git diff --stat` に `Cargo.*`・`package*.json`・`*.gradle*`・`*.lockfile` が無い）。CI に `tools/check-no-push-relay.sh` を 1 行足しただけ（3）
+
+安全の決め手: 新しい口 `/server-alerts` は、判定や台帳に触る前に必ず既存の `authorize` を通る（`lib.rs:4329` が関数の最初の文）—— 確かさ 4。`cargo test -p ashiato-server -- ch39_api_satellite_is_forbidden ch39_api_missing_credentials_is_unauthorized ch39_api_collector_reads_server_alerts ch39_api_response_does_not_expose_private_values st44_scope_allowlist` を走らせ、5 passed / 0 failed（`.superpowers/sdd/logs/20261213-000100-sec.log`）。router を `oneshot` で呼び、資格情報なしは 401、衛星の資格情報は 403、収集アプリの合言葉は 200 で、応答に置き場のパス・失敗の種類・記録の中身が出ないことを確かめた
+見ていない範囲: Windows の実機での通知の XML の描画と、`main.rs` の設定の読み直しの経路の実行（Linux では組まれない）。R9 は file:line で辿っただけ。携帯の `HttpTransport` の TLS の設定は CH39 では変わっていないので読んでいない
+
+## R9. PC の収集アプリは、設定の読み直しで送り先と合言葉が変わっても、サーバの異常の問い合わせだけ前の送り先へ前の合言葉を送り続ける
+- 成果物: `crates/collector-windows/src/main.rs:619-623`・`:716-721` / `crates/collector-windows/src/sender.rs:824`（`HttpServerAlertQuery::reload`）/ `crates/collector-windows/src/runtime.rs:284-288`・`:880-883`
+- 根拠: `collect` は起動時の `cfg.base_url`・`cfg.api_token` で `HttpServerAlertQuery` を作る（`main.rs:619-623`）。見回りの輪で `cfg.reload_from_disk()` が `Ok(true)`（送り先か合言葉が変わった）を返すと、`transport`・`date_clock`・`outage_query` は `reload` するが、`server_alert_query.reload` は呼ばない（`main.rs:718-720`。`grep -rn "\.reload(" crates/collector-windows/src` に `server_alert_query` は無い。`HttpServerAlertQuery::reload` は定義だけで、どこからも呼ばれない）。続く `rt.reload_config(&cfg)` は宛先の門 `destination_enabled` を**新しい** `cfg` で決め直す（`runtime.rs:284-288`）。`poll_server_alerts` はこの門だけを見て、作ったときの問い合わせで送る（`runtime.rs:880-883`）。このため、本人が設定の文字列を入れ直して送り先を B に変え、B の門が開くと、プロセスが起き直すまで 1 時間ごとに、**前の送り先 A** へ `Authorization: Bearer <A の合言葉>`・`device_id`・`user_id` が送られる。送り先ごとの門（`destination_gate`）と、資格情報を送り先に結ぶ扱い（`config.rs:310-314`。「新しい送り先と古い資格情報が揃う」のを避けている）が、この 1 本の要求だけで外れる。前の送り先が本人のものでなくなった場合（引っ越した・住所を打ち間違えた）、合言葉と端末の識別子が本人の今の送り先でない相手に届く。ただし、送り先が loopback の外なら OS の根で証明書を確かめる（`tls.rs:14-19`・`config.rs:317`）ので、受け取れるのは A の名前の正しい証明書を持つ相手に限る。実行での再現はしていない（`main.rs` の輪は Linux の試験から呼べない）（確かさ 3）
+- kind: technical
+- 提案: `main.rs:720` の隣に `server_alert_query.reload(&cfg.base_url, &cfg.api_token);` を足す。試験で「`reload` の後の `fetch` が新しい送り先を打つ」ことを固定するか、送り先を読む口を `outage_query` と 1 つにまとめて、読み直しを忘れられない形にする
+
+範囲外: `/outages` と同じく、`device_id` の長さと `user_id` の値は上限も照合もないまま台帳へ入る（`outage_store.rs:245` の既存の形を写したもの。CH39 が新しく開いた経路ではない）。
