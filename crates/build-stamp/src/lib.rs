@@ -96,6 +96,21 @@ pub fn decode_label_test_public_key(encoded: &str) -> Option<Vec<u8>> {
     (key.len() == 32).then_some(key)
 }
 
+/// 組み立てに焼き込んだ鍵へ、試験組み立てだけが受け取った鍵を足す。
+///
+/// 試験用の環境変数名は各実行ファイルで異なるため、値だけを渡す。
+/// 配る組み立てでは呼び出し側が `None` を渡す。
+pub fn trusted_label_public_keys(encoded: Option<&str>, test_key: Option<&str>) -> Vec<Vec<u8>> {
+    let mut keys = decode_label_public_keys(encoded);
+    if let Some(value) = test_key {
+        if let Some(key) = decode_label_test_public_key(value) {
+            keys.push(key);
+        }
+    }
+    keys.sort();
+    keys
+}
+
 /// 組み立ての commit を渡す環境変数（空でなければ `git` より先に使う）。
 pub const COMMIT_ENV: &str = "ASHIATO_BUILD_COMMIT";
 /// 組み立てに渡す版番号。

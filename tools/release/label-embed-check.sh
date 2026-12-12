@@ -29,7 +29,9 @@ raw="$(awk 'BEGIN {p=0} /BEGIN PUBLIC KEY/ {p=1; next} /END PUBLIC KEY/ {p=0} p 
 printf '%s' "$raw" >"$CARGO_TARGET_DIR/release/ashiato-collector-windows.exe"
 EOF
   chmod +x "$work/bin/cargo"
-  (PATH="$work/bin:$PATH" check_embedded "$work/package") || die '自己試験の肯定経路が失敗'
+  if ! (PATH="$work/bin:$PATH" check_embedded "$work/package"); then
+    die '自己試験の肯定経路が失敗'
+  fi
 
   # 別の鍵で作った署名は、実行ファイルの鍵が正しくても拒否される。
   # check_embedded の否定側を単独でも通し、判定の反転を見逃さない。
@@ -39,6 +41,11 @@ EOF
       "$work/package/ashiato-server-0.0.1-windows-x86_64.zip" \
       "$work/package/ashiato-collector-windows-0.0.1-x86_64.zip" >/dev/null 2>&1; then
     die '自己試験が別の鍵の署名を拒否しなかった'
+  fi
+
+  # 肯定側の検証が失敗しても、否定側の検証失敗と取り違えて通さない。
+  if (LABEL_EMBED_TEST_KEY="$key2" PATH="$work/bin:$PATH" check_embedded "$work/package" >/dev/null 2>&1); then
+    die '自己試験が組み込まれていない鍵を通した'
   fi
 }
 
@@ -60,17 +67,18 @@ check_embedded() {
   mkdir -p "$work/tree/tools/release/label-keys"
   cp "$public" "$work/tree/tools/release/label-keys/temporary.pub"
   ASHIATO_RELEASE=1 ASHIATO_BUILD_VERSION="$version" CARGO_TARGET_DIR="$work/target" \
-    LABEL_EMBED_TEST_KEY="$work/tree/tools/release/label-keys/temporary.pub" \
-    cargo build --release -p ashiato-collector-windows --manifest-path "$work/tree/Cargo.toml" >/dev/null
+    LABEL_EMBED_TEST_KEY="${LABEL_EMBED_TEST_KEY:-$work/tree/tools/release/label-keys/temporary.pub}" \
+    cargo build --release -p ashiato-collector-windows --manifest-path "$work/tree/Cargo.toml" >/dev/null ||
+    die 'PC の収集アプリを組めない'
   raw="$(awk 'BEGIN {p=0} /BEGIN PUBLIC KEY/ {p=1; next} /END PUBLIC KEY/ {p=0} p {printf "%s", $0}' "$public" | base64 -d | tail -c 32 | od -An -tx1 | tr -d ' \n')"
   binary="$work/collector.exe"
   binary="$work/target/release/ashiato-collector-windows.exe"
   strings "$binary" | grep -Fq "$raw" || die 'PC の収集アプリに公開鍵が組み込まれていない'
   sig="$(cd "$work" && "$root/tools/release/label-key.sh" sign "$private" "$version" "$(git -C "$root" rev-parse HEAD)" "$server" "$collector")"
-  "$root/tools/release/label-key.sh" verify "$sig" "$public" "$server" "$collector" >/dev/null ||
+  "$root/tools/release/check-artifacts.sh" label-verify "$sig" "$public" "$server" "$collector" >/dev/null ||
     die '組み込んだ鍵の署名ファイルを通せない'
   other_sig="$(cd "$work" && "$root/tools/release/label-key.sh" sign "$other_private" "$version" "$(git -C "$root" rev-parse HEAD)" "$server" "$collector")"
-  if "$root/tools/release/label-key.sh" verify "$other_sig" "$public" "$server" "$collector" >/dev/null 2>&1; then
+  if "$root/tools/release/check-artifacts.sh" label-verify "$other_sig" "$public" "$server" "$collector" >/dev/null 2>&1; then
     die '別の鍵で署名したファイルを通した'
   fi
   echo "OK: 配る組み立ての鍵を確かめた（$version）"
