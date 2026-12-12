@@ -111,14 +111,42 @@ mod tests {
     // Scenario: 知らない種類の 1 件は飛ばす
     #[test]
     fn ch39_notice_unknown_alert_is_ignored() {
+        let value: serde_json::Value = serde_json::from_str(include_str!(
+            "../../server/tests/fixtures/server-alerts/ch39-unknown.json"
+        ))
+        .unwrap();
+        let reply = Reply {
+            status: 200,
+            body: value.to_string(),
+            headers: Default::default(),
+        };
+        let result = parse_reply(&reply);
         assert_eq!(
-            decide(
-                &NoticeState::default(),
-                &ready(vec![item(1, "future_kind", None)])
-            )
-            .action,
+            decide(&NoticeState::default(), &result).action,
             NoticeAction::Nothing
         );
+    }
+
+    #[test]
+    fn ch39_notice_unknown_alert_does_not_forget_sounded_alert() {
+        let previous = state(105, AlertKind::Stale);
+        let value: serde_json::Value = serde_json::from_str(include_str!(
+            "../../server/tests/fixtures/server-alerts/ch39-unknown.json"
+        ))
+        .unwrap();
+        let reply = Reply {
+            status: 200,
+            body: value.to_string(),
+            headers: Default::default(),
+        };
+        let unknown = parse_reply(&reply);
+        let after_unknown = decide(&previous, &unknown).next;
+        let returned = decide(
+            &after_unknown,
+            &ready(vec![item(105, "backup_stale", None)]),
+        );
+        assert_eq!(sound(&returned.action), Some(false));
+        assert_eq!(returned.next.sounded, previous.sounded);
     }
     // Scenario: 一度も取れていなければ文面にそう出る
     #[test]
@@ -202,15 +230,80 @@ mod tests {
     #[test]
     fn ch39_notice_old_server_is_unchanged() {
         let s = state(1, AlertKind::Stale);
-        assert_eq!(decide(&s, &ServerAlertResult::Unreachable).next, s);
+        let reply = Reply {
+            status: 404,
+            body: String::new(),
+            headers: Default::default(),
+        };
+        assert_eq!(decide(&s, &parse_reply(&reply)).next, s);
     }
     // Scenario: 出せなかったサーバの異常の通知は次の契機で音つきで出る
     #[test]
     fn ch39_notice_failed_delivery_does_not_advance_state() {
-        let s = NoticeState::default();
-        let d = decide(&s, &ready(vec![item(1, "backup_stale", None)]));
-        assert_eq!(s, NoticeState::default());
-        assert_eq!(sound(&d.action), Some(true));
+        #[derive(Debug)]
+        struct FailingToaster;
+        impl ServerAlertToaster for FailingToaster {
+            fn show_backup(&self, _: &str, _: bool) -> anyhow::Result<()> {
+                anyhow::bail!("toast unavailable")
+            }
+            fn dismiss_backup(&self) -> anyhow::Result<()> {
+                anyhow::bail!("toast unavailable")
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = NoticeStore::new(dir.path());
+        let d = decide(
+            &NoticeState::default(),
+            &ready(vec![item(1, "backup_stale", None)]),
+        );
+        let mut logs = Vec::new();
+        apply_decision(&d, &FailingToaster, &store, &mut |line| logs.push(line));
+        assert!(store.load().sounded.is_empty());
+        assert_eq!(
+            sound(&decide(&store.load(), &ready(vec![item(1, "backup_stale", None)])).action),
+            Some(true)
+        );
+        assert_eq!(logs.len(), 1);
+    }
+
+    #[test]
+    fn ch39_notice_save_failure_is_logged_without_private_error() {
+        #[derive(Debug)]
+        struct WorkingToaster;
+        impl ServerAlertToaster for WorkingToaster {
+            fn show_backup(&self, _: &str, _: bool) -> anyhow::Result<()> {
+                Ok(())
+            }
+            fn dismiss_backup(&self) -> anyhow::Result<()> {
+                Ok(())
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("server-alert-notice.json")).unwrap();
+        let store = NoticeStore::new(dir.path());
+        let d = decide(
+            &NoticeState::default(),
+            &ready(vec![item(1, "backup_stale", None)]),
+        );
+        let mut logs = Vec::new();
+        apply_decision(&d, &WorkingToaster, &store, &mut |line| logs.push(line));
+        assert_eq!(logs.len(), 1);
+        assert!(logs[0].contains("kind=server_alert_notice_state_unwritable"));
+        assert!(!logs[0].contains("server-alert-notice.json"));
+    }
+
+    #[test]
+    fn ch39_notice_title_uses_heaviest_alert() {
+        let xml = toast_xml(
+            &[
+                item(1, "backup_chosen_unavailable", None),
+                item(2, "backup_stale", None),
+            ],
+            true,
+        );
+        assert!(xml.contains(&format!("<text>{TITLE_STALE}</text>")));
     }
 
     #[test]
@@ -317,17 +410,26 @@ pub fn decide(state: &NoticeState, result: &ServerAlertResult) -> NoticeDecision
         .filter(|a| a.domain == "backup" && AlertKind::parse(&a.kind).is_some())
         .cloned()
         .collect();
+    let ids: std::collections::BTreeSet<i64> = all.iter().map(|a| a.alert_id).collect();
     if known.is_empty() {
+        let sounded = state
+            .sounded
+            .iter()
+            .filter(|(id, _)| ids.contains(id))
+            .map(|(id, kind)| (*id, *kind))
+            .collect();
         return NoticeDecision {
             action: if state.shown {
                 NoticeAction::Dismiss
             } else {
                 NoticeAction::Nothing
             },
-            next: NoticeState::default(),
+            next: NoticeState {
+                sounded,
+                shown: false,
+            },
         };
     }
-    let ids: std::collections::BTreeSet<i64> = all.iter().map(|a| a.alert_id).collect();
     let mut next = NoticeState {
         sounded: state
             .sounded
@@ -403,7 +505,11 @@ pub fn toast_xml(alerts: &[ServerAlert], sound: bool) -> String {
     } else {
         r#"<audio silent="true"/>"#
     };
-    let first = alerts.first();
+    let first = alerts.iter().max_by_key(|alert| {
+        AlertKind::parse(&alert.kind)
+            .map(AlertKind::weight)
+            .unwrap_or_default()
+    });
     let t = first.map_or(TITLE_UNREADABLE, title);
     let b = alerts.iter().map(body).collect::<Vec<_>>().join("\n");
     format!(
@@ -461,7 +567,14 @@ pub fn apply_decision(
         ));
         return;
     }
-    let _ = store.save(&decision.next);
+    if let Err(e) = store.save(&decision.next) {
+        log(crate::telemetry::line(
+            "server_alert_notice_state_unwritable",
+            None,
+            None,
+            Some(crate::telemetry::error_kind(&e)),
+        ));
+    }
 }
 
 #[derive(Debug, Deserialize)]
