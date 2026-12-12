@@ -298,7 +298,7 @@ pub mod sources;
 #[cfg(test)]
 mod sources_tests;
 #[cfg(test)]
-mod st30_tests;
+pub(crate) mod st30_tests;
 /// 承認・取り消し・見送るの口と、衛星の一覧の状態（ST38 / design D4・D5・D8・D13・D14・D18）。
 #[cfg(test)]
 mod st38_approve_tests;

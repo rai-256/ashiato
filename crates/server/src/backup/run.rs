@@ -163,6 +163,15 @@ pub struct BackupConfig {
     pub(super) due_now: bool,
 }
 
+#[cfg(ashiato_test_build)]
+#[allow(dead_code)]
+impl BackupConfig {
+    pub(crate) fn with_due_now_for_tests(mut self) -> Self {
+        self.due_now = true;
+        self
+    }
+}
+
 impl std::fmt::Debug for BackupConfig {
     /// 合言葉は出さない。
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

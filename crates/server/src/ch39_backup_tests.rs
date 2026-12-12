@@ -1,7 +1,35 @@
 use chrono::{DateTime, Utc};
+use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::sync::{Arc, Mutex};
 
-use crate::backup::run::{note_attempt, ChosenFirstAttempt, StatusRecord};
-use crate::backup::{BackupProgress, BOOT_SETTLE_LIMIT, RUNNING_LIMIT};
+use crate::backup::run::{note_attempt, BackupConfig, ChosenFirstAttempt, StatusRecord};
+use crate::backup::{watch_with_progress, BackupProgress, BOOT_SETTLE_LIMIT, RUNNING_LIMIT};
+use crate::purge_compaction::MaintenanceLock;
+
+#[cfg(unix)]
+async fn watch_once(site: &crate::st30_tests::run::Site, config: BackupConfig) -> BackupProgress {
+    let progress = Arc::new(Mutex::new(BackupProgress::new(at("2026-11-29T17:00:00Z"))));
+    let (done, received) = tokio::sync::oneshot::channel();
+    let done = Arc::new(Mutex::new(Some(done)));
+    let task = tokio::spawn(watch_with_progress(
+        site.pool.clone(),
+        config,
+        MaintenanceLock::default(),
+        site.clock(),
+        move || {
+            if let Some(done) = done.lock().unwrap().take() {
+                let _ = done.send(());
+            }
+        },
+        progress.clone(),
+    ));
+    received.await.unwrap();
+    task.abort();
+    let snapshot = progress.lock().unwrap().clone();
+    snapshot
+}
 
 fn at(text: &str) -> DateTime<Utc> {
     text.parse().unwrap()
@@ -122,4 +150,59 @@ fn ch39_progress_waits_while_a_run_is_within_limit() {
 fn ch39_progress_boot_window_ends_at_the_declared_limit() {
     let progress = BackupProgress::new(at("2026-12-07T17:00:00Z"));
     assert!(!progress.pending(at("2026-12-07T19:00:00Z")));
+}
+
+#[test]
+fn ch39_progress_settles_only_after_a_non_take_idle_decision() {
+    use crate::backup::plan::Wait;
+
+    assert!(super::backup::settles_boot(Wait::DoneToday));
+    assert!(super::backup::settles_boot(Wait::NotYetDue));
+    assert!(!super::backup::settles_boot(Wait::BootDelay));
+    assert!(!super::backup::settles_boot(Wait::DailyLimit));
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn ch39_progress_watch_records_a_real_round_and_clears_running_since() {
+    let site = crate::st30_tests::run::Site::new().await;
+    let progress = watch_once(&site, site.config_due_now()).await;
+    assert!(progress.boot_settled);
+    assert_eq!(progress.running_since, None);
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn ch39_progress_watch_records_a_failed_round() {
+    let site = crate::st30_tests::run::Site::new().await;
+    let bad_tool = site.path("tools/bad-pg-basebackup");
+    fs::write(&bad_tool, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&bad_tool, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut config = site.config_due_now();
+    config.pg_basebackup = bad_tool;
+    let progress = watch_once(&site, config).await;
+    assert!(progress.boot_settled);
+    assert_eq!(progress.running_since, None);
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn ch39_progress_watch_does_not_settle_while_updating() {
+    let site = crate::st30_tests::run::Site::new().await;
+    let config = site.config_due_now();
+    fs::create_dir_all(config.update_mark.parent().unwrap()).unwrap();
+    fs::write(&config.update_mark, b"updating").unwrap();
+    let progress = watch_once(&site, config).await;
+    assert!(!progress.boot_settled);
+    assert_eq!(progress.running_since, None);
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn ch39_progress_watch_settles_before_the_due_time() {
+    let site = crate::st30_tests::run::Site::new().await;
+    site.set_now(at("2026-11-29T15:30:00Z"));
+    let progress = watch_once(&site, site.config()).await;
+    assert!(progress.boot_settled);
+    assert_eq!(progress.running_since, None);
 }

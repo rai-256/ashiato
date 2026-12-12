@@ -83,12 +83,8 @@ pub struct Started {
 }
 
 impl Started {
-    pub fn is_none(&self) -> bool {
-        matches!(self.state, BackupState::Off)
-    }
-
-    pub fn expect(mut self, message: &str) -> tokio::task::JoinHandle<()> {
-        self.task.take().expect(message)
+    pub fn task(mut self) -> Option<tokio::task::JoinHandle<()>> {
+        self.task.take()
     }
 
     pub fn into_state(self) -> BackupState {
@@ -176,7 +172,7 @@ pub(crate) async fn watch(
     watch_with_progress(pool, config, lock, clock, reviewed, progress).await;
 }
 
-async fn watch_with_progress(
+pub(crate) async fn watch_with_progress(
     pool: PgPool,
     config: BackupConfig,
     lock: MaintenanceLock,
@@ -282,8 +278,10 @@ async fn survey(config: BackupConfig) -> Option<Survey> {
 impl Schedule {
     /// 今取るかを決め、取るなら 1 回取る。
     async fn review(&self, failures: &mut Failures, seen: &mut Seen) {
-        if self.nothing_to_do(failures, seen).await {
-            self.settle_boot_if_idle();
+        if let Some(wait) = self.nothing_to_do(failures, seen).await {
+            if settles_boot(wait) {
+                self.settle_boot_if_idle();
+            }
             return;
         }
         let Some(survey) = survey(self.config.clone()).await else {
@@ -327,9 +325,14 @@ impl Schedule {
             Decision::Take(kind) => kind,
             Decision::Wait(Wait::DoneToday) => {
                 seen.done = Some((now, destination.place));
+                self.settle_boot_if_idle();
                 return;
             }
-            Decision::Wait(Wait::Running | Wait::NotYetDue) => return,
+            Decision::Wait(Wait::NotYetDue) => {
+                self.settle_boot_if_idle();
+                return;
+            }
+            Decision::Wait(Wait::Running) => return,
             Decision::Wait(wait) => {
                 // log-ok: wait は中身を持たない自分の列挙（待つ理由の名前だけ）
                 tracing::debug!(kind = "backup_waiting", reason = ?wait, "今は取らない");
@@ -367,11 +370,11 @@ impl Schedule {
     /// 組の目録を読まなくても、今は取らないと分かる（目録は原本の一覧を全部持つので、毎分は読まない。
     /// code.md R24）。触れるのは、置き場を選んでいるときの選んだ置き場の印と、選んだ置き場が書けず、既定の置き場にも
     /// 今は取らない（今日の組がある・上限など）ときの試しのファイルだけ。
-    async fn nothing_to_do(&self, failures: &mut Failures, seen: &mut Seen) -> bool {
+    async fn nothing_to_do(&self, failures: &mut Failures, seen: &mut Seen) -> Option<Wait> {
         // 試験の差し込みは、組がまだ無いことを置き場で見る
         #[cfg(ashiato_test_build)]
         if self.config.due_now {
-            return false;
+            return None;
         }
         let now = (self.clock)();
         let only = |place| Destination {
@@ -382,53 +385,76 @@ impl Schedule {
         let done = seen
             .done
             .filter(|(at, _)| *at <= now && japan_date(*at) == japan_date(now));
-        let waits = |place, failures: &mut Failures| {
-            matches!(
-                self.decide_from(&[], &[], only(place), failures),
-                Decision::Wait(_)
-            )
+        let waits = |place, failures: &mut Failures| match self.decide_from(
+            &[],
+            &[],
+            only(place),
+            failures,
+        ) {
+            Decision::Wait(wait) => Some(wait),
+            Decision::Take(_) => None,
         };
         if self.config.chosen.is_none() {
-            return done.is_some() || waits(Place::Default, failures);
+            return if done.is_some() {
+                Some(Wait::DoneToday)
+            } else {
+                waits(Place::Default, failures)
+            };
         }
         if matches!(done, Some((_, Place::Chosen))) {
-            return true;
+            return Some(Wait::DoneToday);
         }
         // 外した外付けが戻っていれば、その日のうちに取るかを見る（D38）
         let config = self.config.clone();
         let Ok(assumed) =
             tokio::task::spawn_blocking(move || config.destination(false).place).await
         else {
-            return false;
+            return None;
         };
+        let chosen_wait = waits(Place::Chosen, failures);
         match assumed {
             Place::Default => {
                 // 外した外付けが戻ったら、書けるかを見直す
                 seen.unwritable = false;
-                done.is_some() || waits(Place::Default, failures)
+                if done.is_some() {
+                    Some(Wait::DoneToday)
+                } else {
+                    waits(Place::Default, failures)
+                }
             }
             // 書けなければ既定の置き場に取ることになるので、そちらも待つ（今日の組がある）か、
             // 試しのファイルをまだ書かないとき
-            Place::Chosen if waits(Place::Chosen, failures) => {
-                done.is_some()
-                    || waits(Place::Default, failures)
-                    || !write_test_due(seen.write_tested, now)
+            Place::Chosen if chosen_wait.is_some() => {
+                if done.is_some() {
+                    Some(Wait::DoneToday)
+                } else if let Some(wait) = waits(Place::Default, failures) {
+                    Some(match chosen_wait {
+                        Some(chosen) if !settles_boot(chosen) => chosen,
+                        _ => wait,
+                    })
+                } else if !write_test_due(seen.write_tested, now) {
+                    None
+                } else {
+                    None
+                }
             }
             // 取りたいのに書けず、既定の置き場にも今は取らない。書けるようになったかだけを見る
             // （今日の組があれば毎回、既定の置き場が上限や失敗の後の間なら 1 時間に 1 回。D43（仮））
             Place::Chosen
-                if seen.unwritable && (done.is_some() || waits(Place::Default, failures)) =>
+                if seen.unwritable
+                    && (done.is_some() || waits(Place::Default, failures).is_some()) =>
             {
                 if done.is_none() && !write_test_due(seen.write_tested, now) {
-                    return true;
+                    return Some(Wait::RetryLater);
                 }
                 seen.write_tested = Some(now);
                 let config = self.config.clone();
                 tokio::task::spawn_blocking(move || config.destination(true).place)
                     .await
                     .is_ok_and(|place| place == Place::Default)
+                    .then_some(Wait::RetryLater)
             }
-            Place::Chosen => false,
+            Place::Chosen => None,
         }
     }
 
@@ -491,4 +517,8 @@ impl Schedule {
             false
         })
     }
+}
+
+pub(crate) fn settles_boot(wait: Wait) -> bool {
+    matches!(wait, Wait::DoneToday | Wait::NotYetDue)
 }

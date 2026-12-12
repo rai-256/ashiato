@@ -592,7 +592,7 @@ fn st30_media_set_is_private() {
 
 /// 組を書く段（Task 3）。テスト用 DB（今の WAL の位置を読む）と、偽の `pg_basebackup` / `pg_verifybackup` を使う。
 #[cfg(unix)]
-mod run {
+pub(crate) mod run {
     use std::collections::BTreeMap;
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -623,9 +623,9 @@ mod run {
     ];
 
     /// 状態の置き場（設定・書き出し・退避・取り込み待ち・原本）と偽の道具を持つ一時の場所。
-    pub(super) struct Site {
+    pub(crate) struct Site {
         root: TempDir,
-        pub(super) pool: sqlx::PgPool,
+        pub(crate) pool: sqlx::PgPool,
         pub(super) now: Arc<Mutex<DateTime<Utc>>>,
         /// 差し込むドライブの大きさと空き（既定は余白を気にしない大きさ）。
         pub(super) space: Arc<Mutex<DriveSpace>>,
@@ -634,7 +634,7 @@ mod run {
     }
 
     impl Site {
-        pub(super) async fn new() -> Self {
+        pub(crate) async fn new() -> Self {
             let site = Self {
                 root: TempDir::new().unwrap(),
                 pool: crate::testdb::pool().await,
@@ -659,7 +659,7 @@ mod run {
             site
         }
 
-        pub(super) fn path(&self, rel: &str) -> PathBuf {
+        pub(crate) fn path(&self, rel: &str) -> PathBuf {
             self.root.path().join(rel)
         }
 
@@ -710,8 +710,12 @@ mod run {
             settings
         }
 
-        pub(super) fn config(&self) -> BackupConfig {
+        pub(crate) fn config(&self) -> BackupConfig {
             self.config_from(&self.settings())
+        }
+
+        pub(crate) fn config_due_now(&self) -> BackupConfig {
+            self.config().with_due_now_for_tests()
         }
 
         fn config_from(&self, settings: &BTreeMap<String, String>) -> BackupConfig {
@@ -730,18 +734,22 @@ mod run {
             config
         }
 
-        pub(super) fn clock(&self) -> Clock {
+        pub(crate) fn clock(&self) -> Clock {
             let now = self.now.clone();
             Arc::new(move || *now.lock().unwrap())
         }
 
+        pub(crate) fn set_now(&self, now: DateTime<Utc>) {
+            *self.now.lock().unwrap() = now;
+        }
+
         /// 1 日進めて 1 回取る。
-        pub(super) async fn take(&self, kind: SetKind) -> Result<CompletedSet, FailureReason> {
+        pub(crate) async fn take(&self, kind: SetKind) -> Result<CompletedSet, FailureReason> {
             *self.now.lock().unwrap() += TimeDelta::days(1);
             run_once(&self.pool, &self.config(), kind, &self.clock()).await
         }
 
-        pub(super) async fn taken(&self, kind: SetKind) -> CompletedSet {
+        pub(crate) async fn taken(&self, kind: SetKind) -> CompletedSet {
             self.take(kind).await.unwrap()
         }
 
@@ -2788,7 +2796,7 @@ mod keep {
 /// 予定の仕事（Task 5）。本物の見直しの繰り返し（`backup::watch`）を起こし、`tokio` の時計を 60 秒ずつ進めて、
 /// 差し込んだ壁時計を 1 分ずつ動かす。道具は偽物、DB はテスト用。
 #[cfg(unix)]
-mod sched {
+pub(crate) mod sched {
     use std::collections::BTreeMap;
     use std::fs;
     use std::sync::mpsc;
@@ -3501,9 +3509,16 @@ mod sched {
                 site.clock(),
             )
         };
-        assert!(start(Some("off")).is_none());
-        let started = start(None).expect("指定が無ければ起こす");
-        started.abort();
+        assert!(matches!(
+            start(Some("off")).state,
+            crate::backup::BackupState::Off
+        ));
+        let started = start(None);
+        assert!(matches!(
+            started.state,
+            crate::backup::BackupState::Running(_)
+        ));
+        started.task().expect("指定が無ければ起こす").abort();
     }
 }
 
