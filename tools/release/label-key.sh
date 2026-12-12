@@ -83,7 +83,7 @@ verify_label() {
 
 self_test() {
   require_tools
-  local work server collector private sig public number=0.2.5 commit=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa vectors="$root/docs/contracts/label-sig-vectors.json" vector_public vector_case vector_name expected_case vector_number vector_executable vector_sha vector_sig vector_message vector_signature
+  local work server collector private sig public number=0.2.5 commit=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa vectors="$root/docs/contracts/label-sig-vectors.json" vector_public vector_case vector_name expected_case vector_number vector_executable vector_sha vector_sig vector_message vector_signature actual_case
   [[ -f "$vectors" ]] || die "共有の署名材料が無い: $vectors"
   command -v python3 >/dev/null || die "python3 が無い"
   work="$(mktemp -d "${TMPDIR:-/tmp}/label-key-self-test.XXXXXX")"; trap "rm -rf '$work'" EXIT
@@ -119,13 +119,14 @@ PY
     mapfile -t vector_lines <"$vector_sig"
     [[ "${#vector_lines[@]}" == 9 ]] || die "共有材料の行数が違う: $vector_case"
     [[ "${vector_lines[0]}" == "ashiato-label 1" ]] || die "共有材料の形が違う: $vector_case"
-    [[ "${vector_lines[1]}" == "number $vector_number" ]] || expected_case=false
-    if [[ "$vector_executable" == ashiato-setup.exe ]]; then
-      grep -Fqx "sha256 $vector_sha ashiato-setup.exe" "$vector_sig" || expected_case=false
+    actual_case=true
+    [[ "${vector_lines[1]}" == "number $vector_number" ]] || actual_case=false
+    if [[ "$vector_executable" == ashiato-setup.exe ]] && ! grep -Fqx "sha256 $vector_sha ashiato-setup.exe" "$vector_sig"; then
+      actual_case=false
     fi
     printf '%s\n' "${vector_lines[@]:0:8}" >"$vector_message"
     if printf '%s\n' "${vector_lines[8]#signature }" | base64 -d >"$vector_signature" 2>/dev/null && openssl pkeyutl -verify -rawin -pubin -inkey "$vector_public" -in "$vector_message" -sigfile "$vector_signature" >/dev/null 2>&1; then
-      actual_case=true
+      :
     else
       actual_case=false
     fi
