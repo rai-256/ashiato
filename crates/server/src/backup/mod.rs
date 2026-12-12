@@ -454,14 +454,15 @@ impl Schedule {
                 }
                 seen.write_tested = Some(now);
                 let config = self.config.clone();
-                let writable_default =
+                let chosen_still_unwritable =
                     tokio::task::spawn_blocking(move || config.destination(true).place)
                         .await
                         .is_ok_and(|place| place == Place::Default);
-                // 試し書きで選んだ置き場が書けると分かったら、既定の置き場に
-                // 今日の組があっても選んだ置き場への回を止めない。書けないまま
-                // 既定だけに取るときだけ、起動直後の判定待ちを解ける。
-                if writable_default {
+                // 4 通り: chosen_still_unwritable が false なら、今日の組の有無を
+                // 問わず None にして選んだ置き場への回を続ける。true なら、今日の
+                // 組ありは DoneToday で起動の待ちを解き、組なしは RetryLater で
+                // 次の試しまで回を止める。
+                if chosen_still_unwritable {
                     Some(if settled_today {
                         Wait::DoneToday
                     } else {

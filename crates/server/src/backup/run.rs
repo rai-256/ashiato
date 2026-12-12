@@ -604,9 +604,18 @@ pub fn set_folders(sets_dir: &Path) -> io::Result<Vec<(PathBuf, ManifestStamp)>>
 
 /// 組の目録の、取った置き場の印。読めなければ `None`。
 pub fn place_of(set_dir: &Path) -> Option<String> {
+    Some(manifest_of(set_dir)?.place)
+}
+
+/// 組の目録が指定した置き場の印を持つときだけ、目録に記録した取り始めた時刻を返す。
+pub fn taken_at_in_place(set_dir: &Path, mark: &str) -> Option<DateTime<Utc>> {
+    let manifest = manifest_of(set_dir)?;
+    (manifest.place == mark).then_some(manifest.taken_at)
+}
+
+fn manifest_of(set_dir: &Path) -> Option<SetManifest> {
     let bytes = fs::read(set_dir.join(SET_MANIFEST)).ok()?;
-    let manifest: SetManifest = serde_json::from_slice(&bytes).ok()?;
-    Some(manifest.place)
+    serde_json::from_slice(&bytes).ok()
 }
 
 /// 置き場の中身を読み、取れた組は今の印を持つものだけにする（D36（仮））。

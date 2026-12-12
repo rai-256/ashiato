@@ -304,15 +304,18 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - 根拠: `settled_today` の腕を `Wait::RetryLater` に戻しても、今ある試験は全部通る見込み（`grep boot_settled` で該当の試験が無い。変異は走らせていない推論）。`st30_tests.rs:4522` は目録を読み直さないことだけを見て、待ちを解くことは見ない。この経路に入るのは初回の見直しが書き直しの錠などで `settle_boot_if_idle` を飛ばした後だけなので、害は小さい
 - kind: technical
 - 提案: `ch39_progress_watch_settles_when_today_is_already_taken` を、選んだ置き場が書けない形にした変種を 1 本足し、起動の待ちが解けることを assert する
+- 処置: fixed 1.2 —— 選んだ置き場を 0o500 にした `ch39_progress_watch_settles_when_chosen_is_unwritable_and_today_is_taken` を足し、既定の置き場に当日の組がある場合に `boot_settled` が真、`running_since` が空、バックアップが再実行されないことを固定した。
 
 ## R27. `writable_default` の名前が意味と逆に読める（Minor）
 - 成果物: `crates/server/src/backup/mod.rs:456`
 - 根拠: 真になるのは「試し書きの結果、選んだ置き場に書けないので既定の置き場に取る」とき。R22 の処置の文も「試し書きが通った（`writable_default == false`）」と書いており、読み違いを誘う。R19→R22→R25 と同じ腕で 3 回直しが連鎖した一因になりうる
 - kind: technical
 - 提案: `chosen_still_unwritable` などへ改名し、腕の上に 4 通りの組み合わせ（戻り値と起動の待ち）をコメントで残す
+- 処置: fixed 1.2 —— `writable_default` を `chosen_still_unwritable` に改め、選んだ置き場の書ける／書けないと当日の組の有無の 4 通りについて、戻り値と起動の待ちの扱いをコメントに記録した。
 
 ## R28. `/server-alerts` の `last_success_at` が目録の `taken_at` ではなく組名の時刻（秒で切り捨て）になった。壊れた最新の目録を飛ばす経路は試験が無い（Minor）
 - 成果物: `crates/server/src/backup/status.rs:186`（`manifest_times_for_alert`） / `crates/server/src/ch39_api_tests.rs`
 - 根拠: R21/R23 の直しで `name.taken_at()`（`backup/plan.rs:196` の `SetName::taken_at`）を使うようになった。`free_name` は名前と目録に同じ `at` を使うので差は 1 秒未満で、時間単位の判定には響かないが、`/backup-status` の値と秒未満でずれうる。また R23 が挙げた「新しい組の目録が壊れている・読めない」場合は試験が無く、`ch39_api_recovered_record_uses_endpoint` は印が違う場合だけを見る
 - kind: technical
 - 提案: 秒未満のずれを意図としてコメントに残す（または目録の `taken_at` を返す）。最新の組の目録を壊し、古い現在の印の組の時刻を採る試験を 1 本足す
+- 処置: fixed 4.1 —— `manifest_times_for_alert` は現在の印を持つ読める目録の `taken_at` を返すようにし、`ch39_api_recovered_record_uses_endpoint` で秒未満の値と壊れた最新目録を置き、古い読める現在の印の時刻を返すことを固定した。

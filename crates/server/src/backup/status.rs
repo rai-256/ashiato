@@ -18,8 +18,8 @@ use super::alert::ManifestTimes;
 use super::files::tree_bytes;
 use super::plan::{SetKind, SetName, DEFAULT_MARK};
 use super::run::{
-    place_of, set_folders, BackupConfig, LastFailure, ManifestStamp, PlaceAt, RetentionSkipped,
-    StatusRecord,
+    place_of, set_folders, taken_at_in_place, BackupConfig, LastFailure, ManifestStamp, PlaceAt,
+    RetentionSkipped, StatusRecord,
 };
 use crate::update_status::{read_bounded, ReadFileError};
 
@@ -179,7 +179,7 @@ pub(crate) fn manifest_times_for_alert(config: &BackupConfig) -> ManifestTimes {
         folders.sort_unstable_by(|(left, _), (right, _)| right.as_str().cmp(left.as_str()));
         folders
             .into_iter()
-            .find_map(|(name, dir)| (place_of(&dir)? == place.mark).then(|| name.taken_at()))
+            .find_map(|(_, dir)| taken_at_in_place(&dir, &place.mark))
     };
     ManifestTimes {
         default: newest(config.default_place()),

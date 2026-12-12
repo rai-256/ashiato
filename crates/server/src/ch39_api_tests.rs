@@ -414,7 +414,7 @@ async fn ch39_api_recovered_record_uses_endpoint() {
         manifest_dir.join("manifest.json"),
         serde_json::json!({
             "kind":"full", "seq":1, "depends_on":null,
-            "taken_at":"2026-12-08T15:00:00Z", "db_manifest_sha256":"ignored",
+            "taken_at":"2026-12-08T15:00:00.789Z", "db_manifest_sha256":"ignored",
             "place":"default",
             "media":{"files":[],"added":[],"removed":[]},
             "archive_copy":{"files":[],"added":[],"removed":[]},
@@ -425,19 +425,7 @@ async fn ch39_api_recovered_record_uses_endpoint() {
     .unwrap();
     let newer_manifest_dir = root.path().join("sets/20261209T150000Z-full");
     std::fs::create_dir_all(&newer_manifest_dir).unwrap();
-    std::fs::write(
-        newer_manifest_dir.join("manifest.json"),
-        serde_json::json!({
-            "kind":"full", "seq":2, "depends_on":null,
-            "taken_at":"2026-12-09T15:00:00Z", "db_manifest_sha256":"ignored",
-            "place":"another-place",
-            "media":{"files":[],"added":[],"removed":[]},
-            "archive_copy":{"files":[],"added":[],"removed":[]},
-            "skipped_links":0
-        })
-        .to_string(),
-    )
-    .unwrap();
+    std::fs::write(newer_manifest_dir.join("manifest.json"), b"{broken").unwrap();
     std::fs::write(
         app.backup.as_ref().unwrap().status_file(),
         serde_json::json!({
@@ -449,10 +437,10 @@ async fn ch39_api_recovered_record_uses_endpoint() {
     let (s, recovered) = get_uri(app, &uri, Some(TOKEN)).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(recovered["alerts"][0]["kind"], "backup_stale");
-    assert_eq!(recovered["alerts"][0]["since"], "2026-12-08T15:00:00Z");
+    assert_eq!(recovered["alerts"][0]["since"], "2026-12-08T15:00:00.789Z");
     assert_eq!(
         recovered["alerts"][0]["last_success_at"],
-        "2026-12-08T15:00:00Z"
+        "2026-12-08T15:00:00.789Z"
     );
 }
 

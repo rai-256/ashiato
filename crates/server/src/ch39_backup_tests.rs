@@ -300,3 +300,41 @@ async fn ch39_progress_watch_settles_when_today_is_already_taken() {
     assert_eq!(site.calls("pg_basebackup").len(), 1);
     tokio::time::resume();
 }
+
+#[tokio::test]
+#[cfg(unix)]
+async fn ch39_progress_watch_settles_when_chosen_is_unwritable_and_today_is_taken() {
+    let site = crate::st30_tests::run::Site::new().await;
+    let _taken = site.taken(crate::backup::plan::SetKind::Full).await;
+    let chosen = site.choose("chosen", "chosen");
+    fs::set_permissions(&chosen, fs::Permissions::from_mode(0o500)).unwrap();
+
+    tokio::time::pause();
+    let progress = Arc::new(Mutex::new(BackupProgress::new((site.clock())())));
+    let (reviewed, mut reviews) = tokio::sync::mpsc::unbounded_channel();
+    let task = tokio::spawn(watch_with_progress(
+        site.pool.clone(),
+        site.config(),
+        MaintenanceLock::default(),
+        site.clock(),
+        move || {
+            let _ = reviewed.send(());
+        },
+        progress.clone(),
+    ));
+
+    assert!(reviews.recv().await.is_some());
+    assert!(!progress_snapshot(&progress).boot_settled);
+    let booted_at = (site.clock())();
+    site.set_now(booted_at + BOOT_SETTLE_LIMIT + chrono::TimeDelta::seconds(1));
+    tokio::task::yield_now().await;
+    tokio::time::advance(Duration::from_secs(60) + Duration::from_millis(1)).await;
+    assert!(reviews.recv().await.is_some());
+
+    task.abort();
+    let snapshot = progress_snapshot(&progress);
+    assert!(snapshot.boot_settled);
+    assert_eq!(snapshot.running_since, None);
+    assert_eq!(site.calls("pg_basebackup").len(), 1);
+    tokio::time::resume();
+}

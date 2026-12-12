@@ -663,6 +663,15 @@ pub(crate) mod run {
             self.root.path().join(rel)
         }
 
+        pub(crate) fn choose(&self, name: &str, id: &str) -> PathBuf {
+            let folder = self.path("external").join(name);
+            let sets = folder.join("ashiato-backups/sets");
+            fs::create_dir_all(&sets).unwrap();
+            fs::write(sets.join("place.json"), format!(r#"{{"id":"{id}"}}"#)).unwrap();
+            *self.chosen.lock().unwrap() = Some((folder, id.to_owned()));
+            sets
+        }
+
         pub(super) fn tool_file(&self, name: &str, body: &str) {
             fs::write(self.path("tools").join(name), body).unwrap();
         }
