@@ -196,3 +196,16 @@
 - 何が起きたか: D31 は「外へも私設網へも手元の網へも何も出ない」としたが、手順は網を持ったまま起動し、起動を待ってから `svc wifi disable`・`svc data disable` で切る（design D22 の引数に網を断つものが無い）。`-wipe-data` のまっさらな初回の起動では、Android が外（Google の接続確認・時刻合わせなど）へ問い合わせうるので、この PC の網の IP と時刻が外に残りうる。APK を入れる前なので本人の記録は出ない。Q8 は PC の Sandbox への答えで、携帯の網は本人に聞いていない
 - 分類: A（loss: exported。外に出た接続は取り消せない）
 - 仕様へ写した（spec の段 2026-11-22）: 道は利用者と網の名前空間を分けた箱（`unshare`）にした（design D31・D35（仮））。エミュレータの網の引数（`restrict=on`）は、箱の中の試しで外の役の口に届いたので使わない。箱の中の `adb reverse` と橋は確かめきれず（premises.md）、下流の Task 10 が本物で確かめ、通らなければ携帯の相手を回さずに本人に返す
+
+## settle（final review の後。`deep-questions-r2.json`・`docs/briefs/CH21-deep-r2.html`）
+
+> 2026-12-12。final review の R31（`review/code.md`）。IMP-05 の「merge の前に判断し直す」の材料にしていた実地の 1 回（`tools/tsukau/real-run.sh` の journal）は、
+> 2026-12-11 に Task 12 と一緒に外した（本人の判断）。判断し直す材料が無くなったので、何を材料に判断し直すかを本人に返す。
+
+### Q-S1 [IMP-05 を、実地の journal 無しで何を材料に判断し直すか]（R31）
+
+- 答え: (未回答)
+- 何が起きたか: `agreement.json` の IMP-05 は `release: recheck`・判断し直すのは「CH21 の merge の前（下流の実地の 1 回 real-run の journal を見たとき）」（この文書の第 1〜3 回の合意も同じ）。
+  12/11 に Task 12 と `real-run.sh` を外したので、この journal は出ない。残るリスク（merge すると次の確認バッチから席が呼ばれ、呼ぶかどうかを切り替える口が無い。席がホストで本人の `.env` や確認バッチの DB を読み、モデルへの入力にしうる）は変わらない
+- 分類: A（loss: exported。席が読んだものはモデルへの入力として外へ出て、取り消せない）
+- 推奨: 手で 1 回、使ってみる席を回して journal を見てから判断する（材料を元の合意の形に戻す）

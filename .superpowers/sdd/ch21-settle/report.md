@@ -53,3 +53,19 @@
 # settle（2026-12-12 re-review 7 の後）
 
 - R29: 再現した（監督役の TERM を KILL に替えても prep2・prep2b は ok）。`tools/tsukau/verify-batch.sh` の test_prep に prep2c（上限 2・猶予 20、batch と内側の timeout の子がそれぞれ TERM の trap で印を書く）を足し、`batch-term` と `inner-term` の両方と rc=0 を確かめる。`tools/tsukau/verify-batch.sh --self-test` → `verify-batch --self-test: ok`（64 秒）。`killpg(..., SIGTERM)` を SIGKILL に替えた verify-prep.sh では prep2c の 2 つが NG で `--self-test: 失敗`（その後 verify-prep.sh は元に戻した。`git status` で変更は verify-batch.sh だけ）。
+
+# settle（2026-12-12 final review の後。R30〜R39）
+
+- R31: A（loss: exported）として escalated。deep.md に「settle（final review の後）」Q-S1 を (未回答) で足し、`deep-questions-r2.json` と `docs/briefs/CH21-deep-r2.html`（`ask_wizard.py` rc=0。止める 1）を作った。
+- R32: 再現（`check_scenarios.py` が env-hook.sh に警告 4 件。R20 の 2 件と同じ形の 2 件）。4 か所の `# Scenario:` を `# 試験（spec の Scenario ではない）:` にした。直した後 env-hook.sh の警告 0 件・`scenarios: OK`。印の数は 69（Task 9 の下限 59）。
+- R33: verify-batch.sh:537 の組み立てを `timeout --foreground` にした。
+- R34: design.md:110・172・217 の前・391、tasks.md の Global Constraints を直した。docs/briefs/CH21-issue.md は `issue_body.py CH21` で作り直した（git の無視する生成物）。
+- R35: build-pc.sh。rsync の除外（.gitignore・.claude/settings.local.json・.superpowers）と --delete-excluded（.git は P で守る）。同じ rsync を手元で空の置き場へ走らせ、.superpowers・docs/briefs が写らず、写し側の .git/x が残ることを確かめた。flock の錠、背景で待って上限と信号で Windows 側を taskkill /T、RUSTFLAGS を空に。
+- R36: public-title.sh。直す前の版で `a\rb` の 2 行が 3 行、`TOKEN=inline-secret-value # 注` の値が素通しになることを再現。read_titles 1 つに、作業ツリーを一時の置き場の下に、行内の注釈を除く。`public-title.sh --self-test` → 14 件 OK（新しい 2 件を含む）。
+- R37: verify-batch.sh の (1)〜(8)。`verify-batch.sh --self-test` → ok。(3)(4) の直しを外した版では `NG: 落ちた確かめ直しの段落は「確かめ直した」を付けない`・`NG: 範囲を決められない回の目録の範囲は空` で落ちることを確かめ、元に戻した（cmp で一致）。
+- R38: env-hook.sh の (1)〜(10)。`env-hook.sh --self-test` → 79 件 OK（新しい試験: 起動待ちの残り・目録の全体・木が無い片付け・powershell.exe が落ちる・box.ns の名前空間が違う PID）。
+- R39: pc.sh の wsb exec に timeout、install-server.ps1 のインストーラを Start-Process + WaitForExit(600 秒) + taskkill /T に（Windows の PowerShell で findstr・ping を代わりに当て、rc=1 / rc=0 と出力の写し、2 秒で killed を確かめた）、encoding の行を消した、wsb_bin を tools/tsukau/wsb-bin.sh 1 つに（PATH=/usr/bin:/bin でも %LOCALAPPDATA% から wsb.exe を出した）。pw.txt は反証（中身はこの回だけの乱数で、すぐ消す。効かない umask を外してコメントに）。
+- commit: a75bf39f6（コード）。
+- R30: `scripts/verify-run 8.1` を a75bf39f6 で走らせ FAIL（塞ぐ確かめ・インストールは通過、収集アプリの起動で UNAVAILABLE。collector.out が空 = ExistingLogin の exec で wrap.ps1 が起きていない）。原因は connect 後の決め打ち 5 秒のうちに利用者のセッションができていないこと。env-hook.sh に session.ps1 で待つ仕掛けを足した（fa3e51465）。本物の Sandbox で session.ps1 → session=ready を確かめ、`scripts/verify-run 8.1` → PASS（fa3e51465）。
+- 検証（fa3e51465）: `scripts/verify-run 13.1` PASS（check_scenarios・自己試験 3 本・tsukau.py check）、`scripts/verify-run 5.1` PASS、`scripts/verify-run 9.1` PASS。
+- commit: a75bf39f6（R32〜R39 のコード）、fa3e51465（R30 のセッションを待つ直し）、この commit（処置・deep.md の Q-S1・deep-questions-r2.json・証跡）。
