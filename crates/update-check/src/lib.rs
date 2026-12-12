@@ -146,6 +146,24 @@ pub fn verify_label_signature(
         .map_err(|_| LabelVerificationError::InvalidSignature)
 }
 
+/// 所有者ごとの組み込み鍵の表現を、署名判定の共通入口へ渡す。
+pub fn verify_label_signature_owned(
+    signature: &[u8],
+    trusted_public_keys: &[Vec<u8>],
+    expected_number: &str,
+    executable_name: &str,
+    executable_sha256: &str,
+) -> Result<(), LabelVerificationError> {
+    let refs: Vec<&[u8]> = trusted_public_keys.iter().map(Vec::as_slice).collect();
+    verify_label_signature(
+        signature,
+        &refs,
+        expected_number,
+        executable_name,
+        executable_sha256,
+    )
+}
+
 const LABEL_EXECUTABLES: [&str; 4] = [
     "ashiato-setup.exe",
     "ashiato-server.exe",

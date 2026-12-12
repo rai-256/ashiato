@@ -28,14 +28,6 @@ fn main() {
     ashiato_build_stamp::emit_rerun(&repo, STAMP_SOURCES);
     println!("cargo:rustc-env=ASHIATO_BUILD_STAMP={stamp}");
     println!("cargo:rustc-env=ASHIATO_VERSION={version}");
-    emit_label_keys(&repo);
-}
-
-fn emit_label_keys(repo: &Path) {
-    let key_dir = repo.join("tools/release/label-keys");
-    println!("cargo:rerun-if-changed={}", key_dir.display());
-    let keys = ashiato_build_stamp::label_public_keys(&key_dir)
+    ashiato_build_stamp::emit_label_public_keys(&repo)
         .unwrap_or_else(|error| panic!("ラベル公開鍵を読めない: {error}"));
-    let encoded = ashiato_build_stamp::encode_label_public_keys(&keys);
-    println!("cargo:rustc-env=ASHIATO_LABEL_PUBLIC_KEYS={encoded}");
 }

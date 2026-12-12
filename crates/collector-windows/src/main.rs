@@ -13,10 +13,17 @@ use ashiato_collector_windows as c02;
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let channel = ashiato_build_stamp::channel(env!("ASHIATO_VERSION"));
+    if args.iter().any(|arg| arg == "--label-check") {
+        c02::label_keys::verify_current_executable()?;
+        return Ok(());
+    }
     if args.iter().any(|a| a == "--scheduled") && scheduled_is_idle(&args, channel) {
         return Ok(());
     }
     let cfg = c02::config::Config::from_launch(&args, channel)?;
+    if channel == ashiato_build_stamp::Channel::Official {
+        c02::label_keys::verify_current_executable()?;
+    }
     init_logging(&cfg.state_dir);
     if args.iter().any(|a| a == c02::SETUP_ARGUMENT) {
         return run_setup(&cfg, channel);

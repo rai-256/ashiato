@@ -71,6 +71,23 @@ pub fn encode_label_public_keys(keys: &[Vec<u8>]) -> String {
         .join(",")
 }
 
+/// リポジトリのラベル公開鍵を読み、Cargo の環境変数へ焼き込む。
+pub fn emit_label_public_keys(repo: &Path) -> Result<(), String> {
+    let key_dir = repo.join("tools/release/label-keys");
+    let keys = label_public_keys(&key_dir)?;
+    let encoded = encode_label_public_keys(&keys);
+    let mut stdout = std::io::stdout().lock();
+    use std::io::Write as _;
+    writeln!(stdout, "cargo:rerun-if-changed={}", key_dir.display())
+        .map_err(|error| error.to_string())?;
+    writeln!(
+        stdout,
+        "cargo:rustc-env=ASHIATO_LABEL_PUBLIC_KEYS={encoded}"
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
 /// build.rs が焼き込んだ公開鍵の hex 一覧を復元する。
 pub fn decode_label_public_keys(encoded: Option<&str>) -> Vec<Vec<u8>> {
     encoded

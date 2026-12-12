@@ -28,7 +28,8 @@ fn main() {
     ashiato_build_stamp::emit_rerun(&repo, INPUTS);
     println!("cargo:rustc-env=ASHIATO_BUILD_STAMP={stamp}");
     println!("cargo:rustc-env=ASHIATO_VERSION={version}");
-    emit_label_keys(&repo);
+    ashiato_build_stamp::emit_label_public_keys(&repo)
+        .unwrap_or_else(|error| panic!("ラベル公開鍵を読めない: {error}"));
     // 同梱する PostgreSQL の大きい版（D5）。入っている DB の `PG_VERSION` と比べる
     let lock = repo.join("tools/release/pgsql.lock");
     println!("cargo:rerun-if-changed={}", lock.display());
@@ -40,13 +41,4 @@ fn main() {
         .filter(|major| !major.is_empty() && major.bytes().all(|b| b.is_ascii_digit()))
         .expect("pgsql.lock の version= から大きい版を読めない");
     println!("cargo:rustc-env=ASHIATO_PG_MAJOR={major}");
-}
-
-fn emit_label_keys(repo: &Path) {
-    let key_dir = repo.join("tools/release/label-keys");
-    println!("cargo:rerun-if-changed={}", key_dir.display());
-    let keys = ashiato_build_stamp::label_public_keys(&key_dir)
-        .unwrap_or_else(|error| panic!("ラベル公開鍵を読めない: {error}"));
-    let encoded = ashiato_build_stamp::encode_label_public_keys(&keys);
-    println!("cargo:rustc-env=ASHIATO_LABEL_PUBLIC_KEYS={encoded}");
 }
