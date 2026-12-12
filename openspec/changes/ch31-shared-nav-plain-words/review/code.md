@@ -376,6 +376,7 @@ tasks.md の base からの差分は `- [ ]` → `- [x]` の 16 行だけ（`git
 - 判定: ADDRESSED（re-review 6 @761cff9eb3e14380097e70f9c03a5f5ef7dfd88f）
 - 判定: ADDRESSED（re-review 7 @a37030ed6b5a215ff52ef8137cfea79aef502dc7）
 - 判定: ADDRESSED（re-review 8 @9a0af36c9d5d5048036daeb344ae09b0b42a4377）
+- 判定: ADDRESSED（re-review 9 @9e1bb1c57e818077bc9ffab8ffc8063fef3a2b92）
 
 ## settle_review（re-review 4 @f845b00）: 処置の直しが新しく壊したもの
 
