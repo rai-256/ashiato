@@ -99,6 +99,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 提案: 形の検査に `~/`・`$HOME`・`.local/state`・`RESULT.md` と私設網の IPv6 の範囲（`fd7a:115c:a1e0::/48`。数から組む）を足し、spec の列挙を合わせる。自己試験に、その題が伏せられる場面を足す
 
 - 処置: fixed D12 —— `public-title.sh` は `~/`・`$HOME`・`.local/state`・`RESULT.md` と IPv6 の形を伏せ、自己試験で確認する。公開題の Requirement も同じ形に合わせた。
+- 判定: ADDRESSED（re-review 1 @9bb937edd9854645123dd19bffae0ba5f5c73b61）
 
 ## R2. 手で呼ぶ `/tsukau` の席には `adb` が見えるのに、CH21.md と携帯の案内は「席の PATH に adb は無い」と書いたまま
 - 成果物: docs/changes/CH21.md / tools/tsukau/env-hook.sh / tools/tsukau/tsukau.json / docs/testing.md
@@ -107,6 +108,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 提案: 本人の 12/11 の判断（`seat_hide` を足さない）に CH21.md の「壊してはいけないもの」と docs/testing.md を合わせ、手で呼んだときは `adb` が見えると書く。案内の文は、確認バッチから呼んだときだけに限る。手で呼ぶ席の IMP-13 の残りを受け入れるかは、本人に聞き直す
 
 - 処置: fixed D32 —— 手で呼ぶ席では CH21 が `adb` を隠さず端末を触らないことを、CH21.md・testing.md・携帯の案内に明記した。確認バッチから呼ぶ席だけが `phone.sh` を使う。
+- 判定: ADDRESSED（re-review 1 @9bb937edd9854645123dd19bffae0ba5f5c73b61）
 
 ## R3. 処置を外した後も、docs/testing.md は無い処置（harness2 の確認バッチ）を指し、手順書の段落は候補を人間がどう扱うかを言わない
 - 成果物: docs/testing.md / tools/tsukau/verify-batch.sh
@@ -115,6 +117,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 提案: docs/testing.md §4.6 の処置の行を、12/11 の判断（人間が手で処置する）に書き直す。手で処置する入口（目録の場所と、直す・問いにする・issue にするときの道）を 2〜3 行足す。段落に固定の 1 行（「候補の本文は手元の目録から」）を足すかは本人に任せる
 
 - 処置: fixed D11 —— docs/testing.md は人間が手元の目録で候補を確認して直す・本人に聞く・違和感の issue にする手順へ直し、候補がある手順書の段落にも同じ案内を足した。自己試験で段落を確認した。
+- 判定: ADDRESSED（re-review 1 @9bb937edd9854645123dd19bffae0ba5f5c73b61）
 
 ## R4. 11.3 の placed.json は閉じた依頼（#332・#333）を指し、12/11 の追記は生きている依頼の番号を逆に書いている
 - 成果物: openspec/changes/ch21-trial-use-before-verify/harness2-request.placed.json / harness2-request-seat-path.placed.json / docs/changes/CH21.md / tasks.md / proposal.md / design.md
@@ -123,6 +126,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 提案: 5 か所の番号を入れ替え、placed.json に出し直した依頼（#337・#338）を足すか、置き換えを書く
 
 - 処置: fixed 11.3 —— placed.json を処置 #338 と `seat_hide` #337 に更新し、tasks.md・proposal.md・design.md・CH21.md の 12/11 追記も同じ対応に直した。
+- 判定: ADDRESSED（re-review 1 @9bb937edd9854645123dd19bffae0ba5f5c73b61）
 
 ## R5. Sandbox の外へ通す範囲の組み立ては、私用の範囲を含む広い範囲を落とさない
 - 成果物: tools/tsukau/env-hook.sh（net_rules）
@@ -131,6 +135,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 提案: 判定に、私用・CGNAT・リンクローカル・fc00::/7・fe80::/10 との `overlaps` を足す（数から組む）。自己試験の見本に、広い範囲を 1 つ足す
 
 - 処置: fixed D29 —— net_rules は私用・CGNAT・リンクローカル・私設網との重なりを CIDR 全体で除外し、広い IPv4 / IPv6 の CIDR を自己試験の偽の表に加えた。
+- 判定: ADDRESSED（re-review 1 @9bb937edd9854645123dd19bffae0ba5f5c73b61）
 
 ## R6. 作り直した確認バッチの手順書には、前の回の候補が「前の回で試した: <ID>（<tag>）」としか出ず、本人が見るバッチから候補が消える
 - 成果物: tools/tsukau/verify-batch.sh（cmd_render）
@@ -138,6 +143,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - kind: daily
 - 提案: 前の回で試したものについて、その回の止まり方・件数・伏せた題を目録の `earlier` から引いて、段落に写す（呼び直さずに写すだけ）。または、確かめ直しや処置を人間が手でするまでは、作り直しても前の回の段落を持ち越す
 - 処置: fixed D37 仮（`earlier` の実行結果から候補の件数と ID を読み、自由文は常に「（題は手元の結果に）」として段落に残す）
+- 判定: ADDRESSED（re-review 1 @9bb937edd9854645123dd19bffae0ba5f5c73b61）
 
 
 ## R7. 「席が終わらなくても上限で打ち切る」の試験は、準備の `timeout` を外しても通る
@@ -146,6 +152,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - kind: technical
 - 提案: 偽の台本を終わらない形（`exec sleep infinity` など）にするか、`run_part` の経過秒を測って上限＋猶予（2+60 秒）より短いことを確かめる
 - 処置: fixed 5.1 —— 無限待ちする偽台本が timeout の TERM を受けた印を検査する
+- 判定: ADDRESSED（re-review 1 @9bb937edd9854645123dd19bffae0ba5f5c73b61）
 
 ## code-verify の結論
 - 結論: 申告と実測が不一致（7 件。R1〜R7。tasks の `[x]` 17 件のうち、この回に走らせた検証コマンドは全部 rc=0。ずれは、公開に出す題の形（R1）、12/11 に Task 12 を外したときの文書と番号の追随（R2〜R4）、外へ通す範囲の判定と試験（R5）、作り直した回に前の回の候補が出ないこと（R6）、準備の打ち切りを観測しない試験（R7）。R1〜R6 は前回の指摘で、コードは変わっておらず、この回に全部再現した）
@@ -179,6 +186,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D36 —— `snap` を Windows 側の cwd から実行し、`env-hook.sh` と同じ `wsb.exe` の fallback を使う
+- 判定: ADDRESSED（re-review 1 @9bb937edd9854645123dd19bffae0ba5f5c73b61）
 
 ## R9. The ready loop waits until both the web screen and the API `/healthz` respond. The check after the loop only looks at the web screen. If the API never becomes healthy within READY_WAIT_S, ready is still written and the seat starts. Fix: after the loop, also require `curl -sf http://127.0.0.1:$api/healthz`, and fail (stop_stack; exit 1) if it does not answer.
 - 成果物: tools/tsukau/env-hook.sh:154
@@ -186,6 +194,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D7 —— ready を置く前に web と API `/healthz` の両方を再確認し、API 不健康の自己試験を追加する
+- 判定: ADDRESSED（re-review 1 @9bb937edd9854645123dd19bffae0ba5f5c73b61）
 
 ## R10. This script disables only 'Container: allow outbound' and then sets DefaultOutboundAction Block. Windows' built-in outbound Allow rules (Core Networking DNS/IPHTTPS/DHCP etc., any remote address) stay enabled. In Windows Firewall an explicit Allow rule beats the default action, so 'all' mode does not block all outbound traffic, and 'allow-external' allows more than GitHub. Fix: disable or remove every enabled outbound Allow rule that is not in the tsukau group, then check that none is left (as already done for the Container rule).
 - 成果物: tools/tsukau/pc/block.ps1:13
@@ -193,6 +202,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D6 —— tsukau 以外の有効な外向き Allow 規則を全て無効化し、残存時は失敗する
+- 判定: ADDRESSED（re-review 1 @9bb937edd9854645123dd19bffae0ba5f5c73b61）
 
 ## R11. The outer prep limit (9360 s) is exactly the sum of the inner limits (build 2400 + 3×2220 + 300). The worktree add, init.py, snap, gitleaks in public-title.sh and npm ci in env-hook are not included in that sum. When the outer timeout sends TERM, verify-batch's `trap 'exit 143'` is deferred while bash waits on the foreground inner `timeout` (in its own process group). The `-k 60` KILL then ends verify-batch without running batch_cleanup. Fix: leave real headroom in the outer limit, or have verify-batch track its own deadline instead of relying on a deferred trap.
 - 成果物: tools/verify-prep.sh:154
@@ -200,6 +210,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 5.1 — 外側の上限を inner total 9,360 秒より 600 秒長くし、作業ツリー・初期化・cleanup の余白を確保した。
+- 判定: ADDRESSED（re-review 1 @9bb937edd9854645123dd19bffae0ba5f5c73b61）
 
 ## R12. When the id cannot be read from the `wsb start` output, up_pc falls back to the first line of `wsb list`. The 'no other Sandbox running' check happened earlier, so a Sandbox someone else starts in between can be taken as this run's Sandbox. Fix: compare the list taken before and after start and take only the new id, or fail when the id cannot be parsed.
 - 成果物: tools/tsukau/env-hook.sh:382
@@ -207,6 +218,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 7.1 — start 前後の `wsb list` を比較し、新規 id がちょうど 1 件の場合だけ採用する。0 件または複数件なら何も操作せず UNAVAILABLE にする。
+- 判定: ADDRESSED（re-review 1 @9bb937edd9854645123dd19bffae0ba5f5c73b61）
 
 ## R13. When the inner script throws, `$text` is replaced with only the exception, so all output printed before the throw is lost. The `$text = & ... | Out-String` assignment never completes. Fix: collect output in a variable or file as it streams (for example via `Tee-Object` or `try { ... } catch` that appends), then add the error after it.
 - 成果物: tools/tsukau/pc/wrap.ps1:13
@@ -214,6 +226,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 7.1 — `Tee-Object` でストリーム出力を捕捉し、catch の wrap-error を既存の捕捉出力へ追記してから出力ファイルへ書く。
+- 判定: NOT ADDRESSED（re-review 1 @9bb937edd9854645123dd19bffae0ba5f5c73b61）: tools/tsukau/pc/wrap.ps1:12 の Tee-Object -Variable は throw すると変数を入れない。Windows PowerShell 5.1.26100 で同じ形を走らせると出力は wrap-error だけで、throw 前の行は消えた。ForEach-Object { $captured += $_ } なら残る。自己試験は文字列の grep なので通る
 
 ## R14. run_ps puts `$*` unquoted into the single `-c` command line given to `wsb exec`. Any argument with spaces or PowerShell metacharacters is split or reinterpreted when wrap.ps1 receives it as positional parameters. Fix: quote each argument for PowerShell, or pass arguments through a file in the share like `exec` already does.
 - 成果物: tools/tsukau/pc.sh:47
@@ -221,3 +234,36 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 7.1 — `run_ps` は引数を共有フォルダ内の UTF-8 BOM 付きファイルへ 1 行ずつ書き、wrap.ps1 が `ReadAllLines` で復元する。`wsb exec -c` には生成済みの安全なファイル名だけを渡す。
+- 判定: ADDRESSED（re-review 1 @9bb937edd9854645123dd19bffae0ba5f5c73b61）
+
+## settle_review（re-review 1 @9bb937e）: 処置の直しが新しく壊したもの
+
+## R15. `check_scenarios.py . ch21-trial-use-before-verify` が rc=1（担保の無い Scenario が 2 件: :304 と :431）。R10 と R11 の直しが試験の Scenario 名を変え、spec を変えなかった。spec は今も上限 9360 と `container=off`・`Container: allow outbound` を求めている（:306、:379、:431-434）。design.md:83 も同じ。
+- 成果物: openspec/changes/ch21-trial-use-before-verify/specs/verify-environment/spec.md
+- 根拠: openspec/changes/ch21-trial-use-before-verify/specs/verify-environment/spec.md:304（re-review 1 の New Breakage。Important）
+- kind: technical
+
+## R16. R6 の直しで段落は「ST12（t1、候補 1 件（…））」になった。spec は「（ID と tag だけ）」（:210、:215）と言い、Scenario（:324、:334）は「前の回で試した: ST12（t1）」を求めるので、どちらにも反する。試験だけを `ST12（t1、` に緩めてある。
+- 成果物: openspec/changes/ch21-trial-use-before-verify/specs/verify-environment/spec.md
+- 根拠: openspec/changes/ch21-trial-use-before-verify/specs/verify-environment/spec.md:215（re-review 1 の New Breakage。Important）
+- kind: technical
+
+## R17. IPv6 の形が広すぎ、「12:34」「16:9」「std::fs」を含む題も伏せる。逆に `${HOME}/x` と、後ろに `/` の無い `$HOME` は通る（spec は `$HOME` を伏せると言う）。
+- 成果物: tools/tsukau/public-title.sh
+- 根拠: tools/tsukau/public-title.sh:63（re-review 1 の New Breakage。Minor）
+- kind: technical
+
+## R18. 候補の扱い方の案内はこの回に呼んだ段落にしか付かない。前の回の候補だけを載せる段落に付かず、spec.md:216 を満たさない。
+- 成果物: tools/tsukau/verify-batch.sh
+- 根拠: tools/tsukau/verify-batch.sh:401（re-review 1 の New Breakage。Minor）
+- kind: technical
+
+## R19. 手で呼ぶ席に「端末を触らない」と言うが、同じ節は phone.sh で触れと案内している。手で呼んだ携帯の席が phone.sh まで使わずに終わりうる。
+- 成果物: tools/tsukau/env-hook.sh
+- 根拠: tools/tsukau/env-hook.sh:778（re-review 1 の New Breakage。Minor）
+- kind: technical
+
+## R20. R13・R14 の新しい chk は台本の文字列を grep するだけで、振る舞いを見ていない。R13 が直っていないのに通り、R14 の「空白とメタ文字が保たれる」も確かめていない。
+- 成果物: tools/tsukau/env-hook.sh
+- 根拠: tools/tsukau/env-hook.sh（re-review 1 の New Breakage。Minor）
+- kind: technical
