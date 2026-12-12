@@ -64,7 +64,6 @@ class ServerAlertNotice(private val prefs: SharedPreferences) {
         const val PREFS = "server_alert_notice"
         private const val SOUNDED = "sounded"
         private const val SHOWN = "shown"
-        const val LAST_READ_LEVEL = "last_read_level"
 
         fun decide(
             state: ServerAlertNoticeState,

@@ -717,7 +717,13 @@ fn collect(
             Ok(true) => {
                 transport.reload(&cfg.base_url, &cfg.api_token);
                 date_clock.reload(&cfg.base_url);
-                outage_query.reload(&cfg.base_url, &cfg.api_token);
+                // 途切れとサーバの異常の問い合わせはまとめて読み直す（CH39 review/code.md R9・R10）
+                c02::sender::reload_queries(
+                    &outage_query,
+                    &server_alert_query,
+                    &cfg.base_url,
+                    &cfg.api_token,
+                );
             }
             Ok(false) => {}
             Err(error) => {

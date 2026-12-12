@@ -90,8 +90,36 @@ class Ch39ServerAlertNoticeTest {
         assertFalse(text.contains("record"))
     }
     @Test fun `選んだ置き場の文面`() { // Scenario: 選んだ置き場に届かない通知は選んだ置き場の時刻と既定の置き場のことを出す
-        val a = alert(1, "backup_chosen_unavailable").copy(lastSuccessAt = Instant.parse("2026-12-09T17:00:00Z"))
-        assertTrue(ServerAlertNotifier.body(a).contains("選んだ置き場に最後に取れたのは"))
+        // 日時は端末の時刻帯の `M/D HH:mm`。時刻帯は試験の中で固定する（review/code.md R4）
+        val a = alert(1, "backup_chosen_unavailable").copy(lastSuccessAt = Instant.parse("2026-12-08T17:00:00Z"))
+        assertEquals(
+            "選んだ置き場に最後に取れたのは 12/9 02:00 です。いまは既定の置き場にだけ取っています",
+            ServerAlertNotifier.body(a, java.time.ZoneId.of("Asia/Tokyo")),
+        )
+        assertEquals(
+            "選んだ置き場に最後に取れたのは 12/8 17:00 です。いまは既定の置き場にだけ取っています",
+            ServerAlertNotifier.body(a, java.time.ZoneOffset.UTC),
+        )
+    }
+    @Test fun `時刻を読めない1件だけを飛ばす`() { // review/code.md R13: 1 件の時刻が読めなくても、ほかの異常は通知に出る
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val notice = ServerAlertNotice(app.getSharedPreferences("ch39-bad-time", Context.MODE_PRIVATE))
+        app.getSystemService(NotificationManager::class.java).cancel(ServerAlertNotifier.NOTIFICATION_ID)
+        val body = """{"status":"ready","alerts":[""" +
+            """{"alert_id":102,"domain":"backup","kind":"backup_stale","since":"2026-12-08T17:00:00Z","last_success_at":null},""" +
+            """{"alert_id":103,"domain":"backup","kind":"backup_unreadable","since":"not-a-time","last_success_at":null}]}"""
+        ServerAlertPoller(
+            query = ServerAlertQuery { Outcome.Responded(200, body) },
+            notice = notice,
+            notifier = ServerAlertNotifier(app),
+            deviceId = { "device" },
+            storageLevel = { null },
+            executor = DirectExecutorService(),
+        ).poll()
+        assertEquals(mapOf(102L to ServerAlertKind.STALE), notice.load().sounded)
+        assertTrue(shadowOf(app.getSystemService(NotificationManager::class.java))
+            .getNotification(ServerAlertNotifier.NOTIFICATION_ID) != null)
     }
     @Test fun `読めない文面は時刻なし`() { // Scenario: 状態を読めない通知は時刻を出さない
         assertEquals("サーバのバックアップの設定か状態の記録を確かめてください", ServerAlertNotifier.body(alert(1, "backup_unreadable")))

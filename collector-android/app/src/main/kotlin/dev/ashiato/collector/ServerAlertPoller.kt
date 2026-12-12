@@ -46,7 +46,8 @@ class ServerAlertPoller(
             ?.let { runCatching { JSON.decodeFromString<AlertsDto>(it.body) }.getOrNull() } ?: return ServerAlertResult.Unreachable
         return when (dto.status) {
             "pending" -> ServerAlertResult.Pending
-            "ready" -> ServerAlertResult.Ready(dto.alerts.map { AlertDto2 -> ServerAlert(AlertDto2.alertId, AlertDto2.domain, AlertDto2.kind, OffsetDateTime.parse(AlertDto2.since).toInstant(), AlertDto2.lastSuccessAt?.let { OffsetDateTime.parse(it).toInstant() }) })
+            // 時刻を読めない 1 件だけを飛ばす（一覧の全部を落とさない。画面の `serverAlerts.ts` と同じ。review/code.md R13）
+            "ready" -> ServerAlertResult.Ready(dto.alerts.mapNotNull { a -> runCatching { ServerAlert(a.alertId, a.domain, a.kind, OffsetDateTime.parse(a.since).toInstant(), a.lastSuccessAt?.let { OffsetDateTime.parse(it).toInstant() }) }.getOrNull() })
             else -> ServerAlertResult.Unreachable
         }
     }

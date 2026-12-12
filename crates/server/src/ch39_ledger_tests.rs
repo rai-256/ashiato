@@ -251,14 +251,39 @@ async fn ch39_ledger_is_append_only() {
     )
     .await
     .unwrap();
-    let update = sqlx::query("UPDATE core.server_alert_ledger SET event = 'closed'")
-        .execute(&pool)
-        .await;
-    let delete = sqlx::query("DELETE FROM core.server_alert_ledger")
-        .execute(&pool)
-        .await;
-    assert!(update.is_err());
-    assert!(delete.is_err());
+    // 形の制約（`server_alert_ledger_shape`）に触れない値だけを変える UPDATE で撃ち、拒んだのがトリガ
+    // （文言「追記のみ」）であることまで見る（review/code.md R6）。トリガが無くても他の試験の行を壊さないよう、
+    // 1 文ずつ取引の中で撃って戻す
+    for statement in [
+        "UPDATE core.server_alert_ledger SET judged_at = judged_at - interval '1 day' WHERE user_id = $1",
+        "DELETE FROM core.server_alert_ledger WHERE user_id = $1",
+        "TRUNCATE core.server_alert_ledger",
+    ] {
+        let mut tx = pool.begin().await.unwrap();
+        let mut query = sqlx::query(statement);
+        if statement.contains("$1") {
+            query = query.bind(user);
+        }
+        let error = query
+            .execute(&mut *tx)
+            .await
+            .expect_err(statement)
+            .as_database_error()
+            .map(|e| e.message().to_owned())
+            .unwrap_or_default();
+        tx.rollback().await.unwrap();
+        assert!(
+            error.contains("追記のみ"),
+            "{statement} はトリガで拒まれる: {error}"
+        );
+    }
+    let kept: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM core.server_alert_ledger WHERE user_id = $1")
+            .bind(user)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(kept, 1);
 }
 
 #[tokio::test]

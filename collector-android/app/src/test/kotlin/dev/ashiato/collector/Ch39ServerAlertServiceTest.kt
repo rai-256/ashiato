@@ -11,6 +11,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowLog
 import java.io.File
+import java.util.Collections
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(RobolectricTestRunner::class)
 class Ch39ServerAlertServiceTest {
@@ -23,6 +28,32 @@ class Ch39ServerAlertServiceTest {
             Thread.sleep(20)
             storageReply
         }
+    }
+
+    /** 本番と同じ 1 本の糸（`newOutageExecutor` を差し替えない）。空きの読み出しの途中に一覧を読んだら覚える（review/code.md R3） */
+    private class SerialService : TestableLocationService() {
+        val serial: ExecutorService = Executors.newSingleThreadExecutor()
+        val serverQueries: MutableList<String> = Collections.synchronizedList(mutableListOf())
+        @Volatile var serverReply: Outcome = Outcome.Responded(200, "{\"status\":\"ready\",\"alerts\":[]}")
+        @Volatile var storageInFlight = false
+        val queriedDuringStorage = AtomicBoolean(false)
+        override fun newOutageExecutor(): ExecutorService = serial
+        override fun newServerAlertGet(): (String) -> Outcome = { q ->
+            if (storageInFlight) queriedDuringStorage.set(true)
+            serverQueries += q
+            serverReply
+        }
+        override fun newStorageGet(): (String) -> Outcome = { q ->
+            storageInFlight = true
+            try {
+                storageQueries += q
+                Thread.sleep(200)
+                storageReply
+            } finally {
+                storageInFlight = false
+            }
+        }
+        fun drain() { serial.submit {}.get(10, TimeUnit.SECONDS) }
     }
 
     private fun start(): Service = Robolectric.buildService(Service::class.java, Intent())
@@ -71,6 +102,29 @@ class Ch39ServerAlertServiceTest {
         assertEquals(serverBefore + 1, service.serverQueries.size)
         assertEquals(null, shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
             .getNotification(ServerAlertNotifier.NOTIFICATION_ID))
+    }
+    @Test fun `空きの読み出しと同じ1本の糸で後に一覧を読む`() { // review/spec.md R4・D6（review/code.md R3）
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val service = Robolectric.buildService(SerialService::class.java, Intent()).create().startCommand(0, 1).get()
+        try {
+            service.drain()
+            service.storageReply = Outcome.Responded(200, "{\"level\":\"backup_stopped\",\"drives\":[]}")
+            service.serverReply = Outcome.Responded(200, fixture("ch39-stale-never.json"))
+            app.getSystemService(android.app.NotificationManager::class.java)
+                .cancel(ServerAlertNotifier.NOTIFICATION_ID)
+            val serverBefore = service.serverQueries.size
+            service.beatScheduler.fire()
+            service.drain()
+            // 別の糸に載せると、一覧の問い合わせが空きの読み出しの 200ms の間に走るか、drain の後に遅れて来る
+            Thread.sleep(300)
+            assertEquals(serverBefore + 1, service.serverQueries.size)
+            assertEquals(false, service.queriedDuringStorage.get())
+            assertEquals(null, shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
+                .getNotification(ServerAlertNotifier.NOTIFICATION_ID))
+        } finally {
+            service.serial.shutdownNow()
+        }
     }
     @Test fun `問い合わせは利用者も付ける`() {
         val service = start()

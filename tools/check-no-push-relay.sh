@@ -5,12 +5,14 @@
 # rc: 0 = 無い / 1 = ある（名前を出す）/ 2 = 見る相手が無いなど、検査にならない
 #
 # 携帯は組み立ての定義と解決済みの依存のロック、サーバと PC は Cargo.lock の crate 名を見る。
-# **限界**: 名前の一覧に無い部品と、標準の HTTP で中継の口を直に呼ぶコードは見つけない。
+# 名前は一覧の製品名に加えて、中継の部品が名前に持ちやすい語（mail・push・apns・fcm・imap など）の部分一致で見る
+# （一覧に無いメールの部品 `mail-send` などもここで当たる。review/code.md R7・design D17）。
+# **限界**: どの語も名前に持たない部品と、標準の HTTP で中継の口を直に呼ぶコードは見つけない（依存の追加は security-review の席も見る）。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # 部品の名前（大小を区別しない部分一致。拡張正規表現）
-pattern='firebase|google-services|play-services-gcm|onesignal|urbanairship|web-?push|lettre|smtp|sendgrid|mailgun|mailjet|postmark|javax\.mail|jakarta\.mail|android-mail|slack|twilio|teloxide|telegram|discord|serenity'
+pattern='firebase|google-services|play-services-gcm|onesignal|urbanairship|web-?push|lettre|smtp|sendgrid|mailgun|mailjet|postmark|javax\.mail|jakarta\.mail|android-mail|slack|twilio|teloxide|telegram|discord|serenity|mail|push|apns|fcm|imap|ntfy|gotify|webhook|matrix-sdk'
 
 # 必ず在る相手（無ければ検査にならない）と、在れば見る相手
 required=(collector-android/app/build.gradle.kts Cargo.lock)
@@ -61,6 +63,21 @@ self_test() {
     out=$(scan "$dir/tree" 2>&1) || rc=$?
     [ "$rc" = 1 ] && printf '%s' "$out" | grep -qF "NG $f:" \
       || { echo "error: $f に足した名前で落ちない（rc=$rc: $out）" >&2; return 2; }
+  done
+  # 製品名の一覧に無いメールの部品も、語で当たる（review/code.md R7）
+  for line in 'name = "mail-send"' 'name = "a2"'; do
+    rm -rf "${dir:?}/tree"
+    for g in "${required[@]}" "${optional[@]}"; do
+      mkdir -p "$dir/tree/$(dirname "$g")"
+      if [ -f "$g" ]; then cp "$g" "$dir/tree/$g"; fi
+    done
+    printf '\n%s\n' "$line" >> "$dir/tree/Cargo.lock"
+    rc=0
+    scan "$dir/tree" >/dev/null 2>&1 || rc=$?
+    case "$line" in
+      *mail-send*) [ "$rc" = 1 ] || { echo "error: Cargo.lock の mail-send で落ちない（rc=$rc）" >&2; return 2; } ;;
+      *) [ "$rc" = 0 ] || { echo "error: 中継でない crate で落ちる（rc=$rc）" >&2; return 2; } ;;
+    esac
   done
   rm -f "$dir/tree/Cargo.lock"
   rc=0

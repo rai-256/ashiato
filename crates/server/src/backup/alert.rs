@@ -101,9 +101,18 @@ pub fn judge(
     if progress.is_some_and(|progress| progress.pending(now)) {
         return Judged::Pending;
     }
+    // 状態の記録が無い（消えた・書けない）ときも黙らない: 置き場の組の時刻（D3 の 1）で数え、組も無ければ
+    // 予定の仕事を起こした時刻を「最初に取りにいった時刻」の代わりにする（design D16（仮）。review/code.md R2・R11）
+    let missing;
     let record = match record {
         Ok(Some(record)) => record,
-        Ok(None) => return Judged::Ready(None),
+        Ok(None) => {
+            missing = StatusRecord {
+                first_attempt: progress.map(|progress| progress.booted_at),
+                ..StatusRecord::default()
+            };
+            &missing
+        }
         Err(()) => {
             return Judged::Ready(Some(BackupAlert {
                 kind: BackupAlertKind::Unreadable,
@@ -548,42 +557,85 @@ mod tests {
         );
     }
 
+    fn no_manifests() -> ManifestTimes {
+        ManifestTimes {
+            default: None,
+            chosen: None,
+        }
+    }
+
     #[test]
     // Scenario: 起動の後の取り直しが済むまでは判定を待つ
     fn ch39_judge_boot_pending() {
+        assert_eq!(super::super::BOOT_SETTLE_LIMIT, TimeDelta::hours(2));
         let progress = BackupProgress::new(at("2026-12-09T03:00:00Z"));
         assert_eq!(
             judge(
                 &running(),
                 Ok(None),
-                ManifestTimes {
-                    default: None,
-                    chosen: None
-                },
+                no_manifests(),
                 Some(&progress),
                 Chosen::NotSelected,
                 at("2026-12-09T04:00:00Z")
             ),
             Judged::Pending
         );
+        // 絶対時刻で書く（定数からの相対にしない。review/code.md R1）: 起動から 1:59 は待ち、2:01 は判定する
+        let stale = record(Some(at("2026-12-06T00:00:00Z")));
+        assert_eq!(
+            judge(
+                &running(),
+                Ok(Some(&stale)),
+                no_manifests(),
+                Some(&progress),
+                Chosen::NotSelected,
+                at("2026-12-09T04:59:00Z")
+            ),
+            Judged::Pending
+        );
+        assert!(matches!(
+            judge(
+                &running(),
+                Ok(Some(&stale)),
+                no_manifests(),
+                Some(&progress),
+                Chosen::NotSelected,
+                at("2026-12-09T05:01:00Z")
+            ),
+            Judged::Ready(Some(BackupAlert {
+                kind: BackupAlertKind::Stale,
+                ..
+            }))
+        ));
     }
 
     #[test]
     // Scenario: 起動の後の取り直しが取れれば判定しない
     fn ch39_judge_boot_settled_success_is_quiet() {
+        // 2 時間の窓の内側（起動 +15 分）で、取り直しが取れた記録を渡す
         let mut progress = BackupProgress::new(at("2026-12-09T00:00:00Z"));
+        let taken = record(Some(at("2026-12-09T00:10:00Z")));
+        let now = at("2026-12-09T00:15:00Z");
+        assert_eq!(
+            judge(
+                &running(),
+                Ok(Some(&taken)),
+                no_manifests(),
+                Some(&progress),
+                Chosen::NotSelected,
+                now
+            ),
+            Judged::Pending
+        );
         progress.finish_run();
         assert_eq!(
             judge(
                 &running(),
-                Ok(None),
-                ManifestTimes {
-                    default: None,
-                    chosen: None
-                },
+                Ok(Some(&taken)),
+                no_manifests(),
                 Some(&progress),
                 Chosen::NotSelected,
-                at("2026-12-09T04:00:00Z")
+                now
             ),
             Judged::Ready(None)
         );
@@ -592,21 +644,31 @@ mod tests {
     #[test]
     // Scenario: 起動の後の取り直しが失敗すれば、すぐ判定する
     fn ch39_judge_boot_settled_failure_judges() {
+        // 2 時間の窓の内側（起動 +15 分）で、3 日前に取れた記録と、取り直しの失敗を渡す
         let mut progress = BackupProgress::new(at("2026-12-09T00:00:00Z"));
+        let mut r = record(Some(at("2026-12-06T00:00:00Z")));
+        r.failing_since = Some(at("2026-12-07T02:00:00Z"));
+        let now = at("2026-12-09T00:15:00Z");
+        assert_eq!(
+            judge(
+                &running(),
+                Ok(Some(&r)),
+                no_manifests(),
+                Some(&progress),
+                Chosen::NotSelected,
+                now
+            ),
+            Judged::Pending
+        );
         progress.finish_run();
-        let mut r = record(Some(at("2026-12-07T00:00:00Z")));
-        r.failing_since = Some(at("2026-12-09T03:00:00Z"));
         assert!(matches!(
             judge(
                 &running(),
                 Ok(Some(&r)),
-                ManifestTimes {
-                    default: None,
-                    chosen: None
-                },
+                no_manifests(),
                 Some(&progress),
                 Chosen::NotSelected,
-                at("2026-12-09T04:00:00Z")
+                now
             ),
             Judged::Ready(Some(BackupAlert {
                 kind: BackupAlertKind::Stale,
@@ -704,6 +766,73 @@ mod tests {
                 at("2026-12-09T04:00:00Z")
             ),
             Judged::Ready(None)
+        );
+    }
+
+    #[test]
+    // Scenario: 状態の記録が無くても、置き場の最後の組から 50 時間を超えれば取れていないと判定する
+    fn ch39_judge_missing_record_uses_manifest_time() {
+        let mut progress = BackupProgress::new(at("2026-12-10T00:00:00Z"));
+        progress.settle();
+        let manifests = ManifestTimes {
+            default: Some(at("2026-11-01T02:00:00Z")),
+            chosen: None,
+        };
+        assert_eq!(
+            judge(
+                &running(),
+                Ok(None),
+                manifests,
+                Some(&progress),
+                Chosen::NotSelected,
+                at("2026-12-11T03:00:00Z")
+            ),
+            Judged::Ready(Some(BackupAlert {
+                kind: BackupAlertKind::Stale,
+                since: Some(at("2026-11-01T02:00:00Z")),
+                last_success_at: Some(at("2026-11-01T02:00:00Z")),
+            }))
+        );
+        // 組が新しければ黙る
+        assert_eq!(
+            judge(
+                &running(),
+                Ok(None),
+                ManifestTimes {
+                    default: Some(at("2026-12-11T02:00:00Z")),
+                    chosen: None
+                },
+                Some(&progress),
+                Chosen::NotSelected,
+                at("2026-12-11T03:00:00Z")
+            ),
+            Judged::Ready(None)
+        );
+    }
+
+    #[test]
+    // Scenario: 状態の記録も置き場の組も無いまま、起きてから 50 時間を超えれば取れていないと判定する
+    fn ch39_judge_missing_record_without_sets_counts_from_boot() {
+        let mut progress = BackupProgress::new(at("2026-12-07T02:00:00Z"));
+        progress.settle();
+        let judged = |now| {
+            judge(
+                &running(),
+                Ok(None),
+                no_manifests(),
+                Some(&progress),
+                Chosen::NotSelected,
+                now,
+            )
+        };
+        assert_eq!(judged(at("2026-12-09T04:00:00Z")), Judged::Ready(None));
+        assert_eq!(
+            judged(at("2026-12-09T04:01:00Z")),
+            Judged::Ready(Some(BackupAlert {
+                kind: BackupAlertKind::Stale,
+                since: Some(at("2026-12-07T02:00:00Z")),
+                last_success_at: None,
+            }))
         );
     }
 }

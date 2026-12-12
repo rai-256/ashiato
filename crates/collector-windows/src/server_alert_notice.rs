@@ -199,10 +199,17 @@ mod tests {
     // Scenario: 選んだ置き場に届かない通知は選んだ置き場の時刻と既定の置き場のことを出す
     #[test]
     fn ch39_notice_chosen_unavailable_text() {
-        let b = body(&fixture_alert("chosen-unavailable"));
-        assert!(b.contains(
-            "選んだ置き場に最後に取れたのは 12/09 02:00 です。いまは既定の置き場にだけ取っています"
-        ));
+        // 材料の last_success_at は 2026-12-08T17:00:00Z。端末の時刻帯の `M/D HH:mm`（spec。ゼロで詰めない）
+        let alert = fixture_alert("chosen-unavailable");
+        let tokyo = chrono::FixedOffset::east_opt(9 * 3600).unwrap();
+        assert_eq!(
+            body_in(&alert, &tokyo),
+            "選んだ置き場に最後に取れたのは 12/9 02:00 です。いまは既定の置き場にだけ取っています"
+        );
+        assert_eq!(
+            body_in(&alert, &Utc),
+            "選んだ置き場に最後に取れたのは 12/8 17:00 です。いまは既定の置き場にだけ取っています"
+        );
     }
     // Scenario: 状態を読めない通知は時刻を出さない
     #[test]
@@ -321,7 +328,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use anyhow::Context as _;
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::fsutil;
@@ -464,7 +471,16 @@ pub fn decide(state: &NoticeState, result: &ServerAlertResult) -> NoticeDecision
     }
 }
 
+/// 通知の本文。日時は端末の時刻帯の `M/D HH:mm`（spec。携帯・画面と同じくゼロで詰めない。CH39 review/code.md R5・R14）。
 pub fn body(alert: &ServerAlert) -> String {
+    body_in(alert, &chrono::Local)
+}
+
+/// 時刻帯を渡して本文を組む（試験が時刻帯を固定する）。
+pub fn body_in<Tz: chrono::TimeZone>(alert: &ServerAlert, zone: &Tz) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
     let Some(kind) = AlertKind::parse(&alert.kind) else {
         return String::new();
     };
@@ -473,7 +489,7 @@ pub fn body(alert: &ServerAlert) -> String {
     }
     let date = alert
         .last_success_at
-        .map(|at| (at + Duration::hours(9)).format("%m/%d %H:%M").to_string());
+        .map(|at| at.with_timezone(zone).format("%-m/%-d %H:%M").to_string());
     match (kind, date) {
         (AlertKind::Stale, Some(at)) => format!("最後に取れたのは {at} です"),
         (AlertKind::Stale, None) => "まだ一度も取れていません".into(),
