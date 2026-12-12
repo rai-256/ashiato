@@ -72,10 +72,11 @@ class Ch39ServerAlertNoticeTest {
         val second = ServerAlertNotice(app.getSharedPreferences("ch39-device-b", Context.MODE_PRIVATE))
         val result = ready(alert(1, "backup_stale"))
         val firstDecision = ServerAlertNotice.decide(first.load(), result, null)
-        val secondDecision = ServerAlertNotice.decide(second.load(), result, null)
         assertTrue((firstDecision.action as ServerAlertNoticeAction.Show).sound)
-        assertTrue((secondDecision.action as ServerAlertNoticeAction.Show).sound)
         first.save(firstDecision.next)
+        // 1 台目が鳴らして覚えた後でも、2 台目はまだ鳴らしていないので鳴る。
+        val secondDecision = ServerAlertNotice.decide(second.load(), result, null)
+        assertTrue((secondDecision.action as ServerAlertNoticeAction.Show).sound)
         second.save(secondDecision.next)
         assertFalse((ServerAlertNotice.decide(first.load(), result, null).action as ServerAlertNoticeAction.Show).sound)
         assertFalse((ServerAlertNotice.decide(second.load(), result, null).action as ServerAlertNoticeAction.Show).sound)
@@ -123,7 +124,9 @@ class Ch39ServerAlertNoticeTest {
     }
     @Test fun `前の版の404は保持`() { // Scenario: 前の版のサーバで一覧が読めなくても通知は変わらない
         val state = ServerAlertNoticeState(shown = true)
-        val app = ApplicationProvider.getApplicationContext<Context>()
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        // 通知を出せる状態にする。出せないと、404 の本文を読んでしまっても覚えも通知も変わらない。
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         val notice = ServerAlertNotice(app.getSharedPreferences("ch39-404", Context.MODE_PRIVATE))
         notice.save(state)
         app.getSystemService(NotificationManager::class.java).cancel(ServerAlertNotifier.NOTIFICATION_ID)
