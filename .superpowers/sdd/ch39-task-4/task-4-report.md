@@ -48,3 +48,22 @@
 - `scripts/verify-run 4.1`: PASS（API・OpenAPI）
 - `scripts/verify-run 4.2`: PASS（fixture 5 本）
 - `scripts/verify-run 4.3`: PASS（ST44・CH35）
+
+## 修正ラウンド 3（F1/F2）
+
+- F1: 14 本の Scenario 試験を実 router の `GET /server-alerts` 呼び出しに揃え、認証結果、pending 時の `alerts` 欄の不存在、種類・時刻・識別子の継続/再開、秘匿値、台帳非書き込み、`/backup-status` の 403 を具体的に検証した。状態遷移試験は UUID 付き `user_id` で台帳を隔離した。
+- F2: stale・stale-never・chosen-unavailable・unreadable の各 fixture 試験が対応するバックアップ状態を構成し、実 endpoint 応答の公開形（鍵・領域・種類・成功時刻の有無）と比較するようにした。
+
+検証:
+
+- `cargo test -p ashiato-server 'ch39_api_tests::ch39_api_'`: 20 passed
+- `scripts/verify-run 4.1`: PASS（API・OpenAPI）
+- `scripts/verify-run 4.2`: PASS（fixture 5 本）
+- `scripts/verify-run 4.3`: PASS（ST44・CH35）
+- `scripts/quiet-run server-all -- cargo test -p ashiato-server`: FAIL（rc=101）。`ch34_body_over_limit_is_413_and_stores_nothing` と export 系など既存試験の失敗。ch39 API 試験は通過。ログ: `.superpowers/sdd/logs/20261212-185344-server-all.log`
+
+自己レビュー:
+
+- Scenario 試験の endpoint 呼び出しを確認し、構造体だけを検証する空の試験を残していない。
+- fixture 比較は時刻・識別子を除外する一方、応答の公開契約に関わる `status`、`domain`、`kind`、`last_success_at` の形を比較している。
+- 変更は `crates/server/src/ch39_api_tests.rs` と verify-run が更新した `evidence.jsonl` に限定した。
