@@ -50,7 +50,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - 根拠: `alert.rs` に一時の試験を足して実行し、終わった後に消した（`git status` は元に戻った）。条件は `BackupState::Running`・起動の待ちは済み・`record = Ok(None)`・既定の置き場の目録の最新が `2026-11-01T02:00Z`・now が `2026-12-11T03:00Z`（40 日後）。`judge` の戻りは **`Ready(None)`**（`CVTMP judged=Ready(None)`、rc=0）。`Ok(None)` の分岐（`alert.rs:106`）が、目録の時刻（D3 の数え始めの 1）を見る前に抜けている。実行で確かめたのは「状態の記録が無く、置き場に古い組がある」という条件だけ（記録が消された・失われた場合に当たる）。その後に回が走って記録を書き直せば数え始めが戻るが、それまでは置き場の組がどれだけ古くても黙る。記録を書けない・回が始まらない状態が続けば、黙ったままになる（この続く経路は実行していない）。D3 には「壊れた記録を次の回が書き直しても、置き場の組から最後に取れた時刻が戻る」とあるが、「無い」記録はこの規則の外にある。バックアップが取れないまま本人に届かない経路で、取れなかった日の写しは後から作れない
 - kind: premise
 - 提案: `Ok(None)` でも目録の時刻があれば、D3 の 1 で数える（記録が無い＝まだ取りにいっていない、という前提は、置き場に組がある時点で成り立たない）。spec の Scenario に「状態の記録が無く、置き場の組が 60 時間前」を足す
-- 処置: escalated —— 前提（design D5「ファイルが無いのは『まだ取りにいっていない』」）が崩れた A（loss: uncaptured）として本人に返した: `deep.md` の「settle」の Q-S1（`(未回答)`）・`deep-questions-r2.json`・`docs/briefs/CH39-deep-r2.html`。コードは R11（technical）の直しとして、推奨の向き（知らせる）で仮に直してある: `Ok(None)` でも空の記録として D3 の順で数え、置き場の組の目録の時刻、組も無ければ予定の仕事を起こした時刻（`BackupProgress.booted_at`）から 50 時間で `backup_stale`（design D16（仮）、spec の要件の文と Scenario 2 本、試験 `ch39_judge_missing_record_uses_manifest_time`・`ch39_judge_missing_record_without_sets_counts_from_boot`。`Ok(None)` を `Ready(None)` に戻すと 2 本とも落ちる）。答えが「組があるときだけ」「黙る」なら、答えの後の見直しで D16 を狭めるか外す
+- 処置: escalated —— 前提（design D5「ファイルが無いのは『まだ取りにいっていない』」）が崩れた A（loss: uncaptured）として本人に返した Q-S1 に、本人が「知らせる（組の時刻、組も無ければ起こした時刻から 50 時間）」と答えた（`deep.md` の「settle」Q-S1）。その答えに沿って D16 を確定した。`Ok(None)` でも空の記録として D3 の順で数え、置き場の組の目録の時刻、組も無ければ予定の仕事を起こした時刻（`BackupProgress.booted_at`）から 50 時間で `backup_stale` を返す。spec の要件の文と Scenario 2 本、試験 `ch39_judge_missing_record_uses_manifest_time`・`ch39_judge_missing_record_without_sets_counts_from_boot` がある。`Ok(None)` を `Ready(None)` に戻すと 2 本とも落ちる
 
 ## R3. 携帯の「空きの読み出しが終わってから一覧を読む」（review/spec.md R4・D6）の試験は、直列の executor の上で走っている。問い合わせを別の糸に載せても通った（1 回の実行）
 - 成果物: `collector-android/app/src/test/kotlin/dev/ashiato/collector/Ch39ServerAlertServiceTest.kt:23`・`:59` / `LocationServiceTest.kt:208`（`newOutageExecutor()` を `DirectExecutorService` に差し替え） / `LocationService.kt`（`serverAlertPoller` の `executor = outageExecutor`）
@@ -154,7 +154,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - 根拠: The state folder can't be written (permissions or full disk), so `write_status` fails every run and logs `backup_status_unwritable`. `read_record_for_alert` returns Ok(None), `judge` returns Ready(None), `/server-alerts` stays empty for days, and no device is notified.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
-- 処置: fixed D16 仮 —— R2 と同じ直し。状態の記録を書けない（`Ok(None)` が続く）ときも、置き場の組の時刻か、組が無ければ予定の仕事を起こした時刻から 50 時間で `backup_stale` を返す。試験 `ch39_judge_missing_record_without_sets_counts_from_boot`・`ch39_judge_missing_record_uses_manifest_time`
+- 処置: fixed D16 —— R2 と同じ直し。状態の記録を書けない（`Ok(None)` が続く）ときも、置き場の組の時刻か、組が無ければ予定の仕事を起こした時刻から 50 時間で `backup_stale` を返す。本人の Q-S1 の答えに沿って D16 は確定済み。試験 `ch39_judge_missing_record_without_sets_counts_from_boot`・`ch39_judge_missing_record_uses_manifest_time`
 
 ## R12. When the outage query has just failed because the server is unreachable, the watcher still makes a second blocking request for server alerts, adding up to a 10-second timeout to every watcher run. The result is always Unreachable, so the request does nothing. Fix: skip `server_alert_query.fetch` when `result == OutageResult::Unreachable`.
 - 成果物: crates/collector-windows/src/watch.rs:236
