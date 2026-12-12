@@ -205,6 +205,30 @@ for name, job in jobs.items():
             if key == ("apply", "inputs.op=='retract'") and "secrets." in json.dumps(step): bad.append("取り下げの step が secrets を読む")
         if "uses" in step and not re.match(r"actions/(checkout|setup-java)@[0-9a-f]{40}", step["uses"]): bad.append("%s が許さない action を使う: %s" % (name, step["uses"]))
 for key in sorted(set(RUNS) - seen): bad.append("%s の job に決まった run（if: %s）が無い" % (key[0], key[1] or "なし"))
+# PC の署名鍵は、apply の move step の env にある定位置だけで secrets から読む。
+# env の別名・job/workflow の env・別 step への持ち出しも同じ秘密の参照なので拒む。
+def secret_refs(value, path=()):
+    if isinstance(value, dict):
+        for key, child in value.items():
+            yield from secret_refs(child, path + (key,))
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            yield from secret_refs(child, path + (index,))
+    elif isinstance(value, str) and "secrets.ASHIATO_LABEL_KEY" in value:
+        yield path
+move_steps = [
+    (index, step) for index, step in enumerate(apply_.get("steps") or [])
+    if re.sub(r"\s|\$\{\{|\}\}", "", str(step.get("if", ""))) == "inputs.op=='move'"
+    and str(step.get("run", "")).strip() == RUNS[("apply", "inputs.op=='move'")]
+]
+if len(move_steps) != 1:
+    bad.append("署名鍵を渡す move step が 1 つでない")
+else:
+    move_index, move_step = move_steps[0]
+    allowed = ("jobs", "apply", "steps", move_index, "env", "ASHIATO_LABEL_KEY")
+    refs = list(secret_refs(doc))
+    if refs != [allowed] or (move_step.get("env") or {}).get("ASHIATO_LABEL_KEY") != "${{ secrets.ASHIATO_LABEL_KEY }}":
+        bad.append("PC の署名鍵が apply の move step の env にだけ渡されていない")
 def calls(job): return set(labelsh.findall(json.dumps(job)))
 if "plan" not in calls(plan): bad.append("判定の job が label.sh plan を呼ばない")
 if not {"apply", "retract"} <= calls(apply_): bad.append("承認の job が label.sh apply と retract を呼ばない")
@@ -745,6 +769,9 @@ EOF
   label_mutant retract-secret -e '/^        run: tools\/release\/label.sh retract "\$NUMBER"$/,/^          NUMBER: /s#^          NUMBER: .*#&\n          K: ${{ secrets.ASHIATO_SIGNING_KEY_ALIAS }}#'
   echo "== Scenario: PC の署名の鍵は、承認の後の移動の手順にだけ渡す"
   label_mutant workflow-label-secret -e '/^permissions:$/a\env:\n  ASHIATO_LABEL_KEY: ${{ secrets.ASHIATO_LABEL_KEY }}'
+  label_mutant apply-job-label-secret-alias -e '/^  apply:$/a\    env:\n      K: ${{ secrets.ASHIATO_LABEL_KEY }}'
+  label_mutant setup-java-label-secret-alias -e '/^      - uses: actions\/setup-java@/a\        env:\n          K: ${{ secrets.ASHIATO_LABEL_KEY }}'
+  label_mutant workflow-label-secret-alias -e '/^permissions:$/a\env:\n  K: ${{ secrets.ASHIATO_LABEL_KEY }}'
   # label.yml 以外の全 workflow に鍵を植えた変異を順に置く。検査が label.yml
   # だけを見ている退行や、特定の workflow 名だけを見ている退行を同時に捕まえる。
   for workflow_file in "${workflow_files[@]}"; do
