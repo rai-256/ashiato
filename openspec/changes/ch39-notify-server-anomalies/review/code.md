@@ -46,6 +46,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - 処置: fixed 2.1 —— `ch39_judge_boot_pending` に `assert_eq!(BOOT_SETTLE_LIMIT, TimeDelta::hours(2))` と、起動から 1:59（`Pending`）・2:01（`backup_stale`）を絶対時刻で書いた assert を足した。取り直しの 2 本（`…_settled_success_is_quiet`・`…_settled_failure_judges`）は 2 時間の窓の内側（起動 +15 分）で、`finish_run()` の前は `Pending`、後は前者が取れた記録で `Ready(None)`、後者が 3 日前の記録と失敗で `backup_stale` を見る。壊して確かめた: `BOOT_SETTLE_LIMIT` を 90 分にすると `ch39_judge_boot_pending` が落ち、`pending` から `!self.boot_settled &&` を外すと取り直しの 2 本が落ちる（どちらも戻した）
 - 判定: ADDRESSED（re-review 1 @efbea9b0a8d78cc3ce306299b391a14fca122af0）
 - 判定: ADDRESSED（re-review 2 @925fee27026f40386b21b2211ce58c001efd7881）
+- 判定: ADDRESSED（re-review 3 @66591942952a2f7afb4a9beeaa9e8940b28536ab）
 
 ## R2. 状態の記録 `status.json` が無いと、置き場の最後の組が何十日前でも「取れていない」を知らせない
 - 成果物: `crates/server/src/backup/alert.rs:106` / `crates/server/src/backup/status.rs:161` / design D5（`design.md:108`「ファイルが無いのは『まだ取りにいっていない』」）
@@ -85,6 +86,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - 提案: UPDATE は形の制約に触れない列（`judged_at` など）で投げる。誤りの文言が「追記のみ」であることまで見る
 - 処置: fixed 3.1 —— `ch39_ledger_is_append_only` は、形の制約に触れない `UPDATE … SET judged_at = judged_at - interval '1 day'`・`DELETE`・`TRUNCATE` を 1 文ずつ取引の中で撃って戻し、誤りの文言が「追記のみ」（トリガの `RAISE`）であることと、行が残ることを見る。使い捨てにせず試験の DB の取引の中でトリガ 2 つを外すと、同じ UPDATE は `UPDATE 2` で通り、トリガがあれば「サーバの異常の台帳（server_alert_ledger）は追記のみ」で拒まれることを確かめた（ROLLBACK で戻した。トリガは 2 つとも残っている）
 - 判定: ADDRESSED（re-review 1 @efbea9b0a8d78cc3ce306299b391a14fca122af0）
+- 判定: ADDRESSED（re-review 3 @66591942952a2f7afb4a9beeaa9e8940b28536ab）
 
 ## R7. 外の中継の検査は名前の一覧との照合で、一覧に無いメールの部品を足しても通る
 - 成果物: `tools/check-no-push-relay.sh:13`（`pattern=`） / spec の Scenario「サーバの異常の通知は外の中継の部品を使わない」
@@ -227,6 +229,7 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - kind: technical
 - 提案: `App::for_test(..).with_backup_state(BackupState::Unconfigured { booted_at })` で `.at(booted_at + 2h5m)` に 1 回目、`.at(+1h)` の複製で 2 回目を引き、`since == 1 回目の now`・`last_success_at == null` を assert する。台帳の試験にも `since: None` を時刻をずらして 2 回流し、2 回目の since が 1 回目の now になる 1 本を足す
 - 処置: fixed 4.1 — `ch39_api_unconfigured_keeps_public_judgement_time` と `ch39_ledger_unreadable_keeps_first_judgement_time` を追加し、初回から 1 時間後も初回の `since` を返すことを固定した
+- 判定: ADDRESSED（re-review 3 @66591942952a2f7afb4a9beeaa9e8940b28536ab）
 
 ## R19. 選んだ置き場が書けない分岐では、今日の組があっても起動の待ちを解かない（task-1 F10 の残り。Minor）
 - 成果物: `crates/server/src/backup/mod.rs:446`（`nothing_to_do` の `seen.unwritable` の腕）
@@ -234,6 +237,7 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - kind: technical
 - 提案: `done.is_some()` のときは `DoneToday` を返す（または起動の待ちを解く）
 - 処置: fixed 1.2 — 選んだ置き場の再確認後も、既定の置き場に今日の組がある回は `Wait::DoneToday` を返すようにした
+- 判定: ADDRESSED（re-review 3 @66591942952a2f7afb4a9beeaa9e8940b28536ab）
 
 ## R20. `App.backup_state` の `#[allow(dead_code)]` が古い（Minor）
 - 成果物: `crates/server/src/lib.rs:699`
@@ -241,6 +245,7 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - kind: technical
 - 提案: allow を外す
 - 処置: fixed 4.1 — `App.backup_state` の `#[allow(dead_code)]` を外した
+- 判定: ADDRESSED（re-review 3 @66591942952a2f7afb4a9beeaa9e8940b28536ab）
 
 ## R21. `/server-alerts` が要求のたびに全部の組の目録を読み、JSON として解く（Minor）
 - 成果物: `crates/server/src/backup/status.rs:167-178`（`manifest_times_for_alert` → `run::sets_in`）
@@ -248,3 +253,21 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - kind: technical
 - 提案: 組の名前（`SetName`）から最新を選んでその 1 つだけ目録を読む。この change で直さないなら、組を増やす Story への申し送りに 1 行置く
 - 処置: fixed 4.1 — `manifest_times_for_alert` は `SetName` の時刻順で最新の組を選び、その 1 件だけの目録を読んで現在の印を確かめる
+- 判定: ADDRESSED（re-review 3 @66591942952a2f7afb4a9beeaa9e8940b28536ab）
+
+## settle_review（re-review 3 @6659194）: 処置の直しが新しく壊したもの
+
+## R22. R19 の直しで、既定の置き場に今日の組があると、試し書きで選んだ置き場が書けると分かっても DoneToday を返し、その日は選んだ置き場に取らなくなった（直す前は None を返して取っていた）。既存の試験 st30_place_unwritable_chosen_place_does_not_read_the_sets_again が落ちる（cargo test -p ashiato-server st30_place_unwritable: rc=101、st30_tests.rs:4541 が left: 0 / right: 1）。writable_default が偽なら今日の組の有無に関係なく None を返し、起動の待ちを解くのは書けないままのときだけにする。
+- 成果物: crates/server/src/backup/mod.rs
+- 根拠: crates/server/src/backup/mod.rs:457（re-review 3 の New Breakage。Important）
+- kind: technical
+
+## R23. 最新の名前の組を 1 つ選んでから印を確かめるため、その目録が壊れている・読めない・印が違うと、現在の印で読める古い組があっても None になる（以前は飛ばして次の組を使った）。新しい名前から順に見て、印が合う最初の組を採る。
+- 成果物: crates/server/src/backup/status.rs
+- 根拠: crates/server/src/backup/status.rs:171（re-review 3 の New Breakage。Minor）
+- kind: technical
+
+## R24. R18 で足した 2 本の // Scenario: の印（ch39_ledger_tests.rs:90 も）が spec に無い名前を指し、check_scenarios.py が warn を出す。spec.md:260 の Scenario 名にする。
+- 成果物: crates/server/src/ch39_api_tests.rs
+- 根拠: crates/server/src/ch39_api_tests.rs:379（re-review 3 の New Breakage。Minor）
+- kind: technical
