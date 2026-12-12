@@ -128,7 +128,7 @@
 
 ## Task 11: 全体の確かめ
 
-- [ ] 11.1 Scenario の印が全部あり、全体の試験が通る
+- [x] 11.1 Scenario の印が全部あり、全体の試験が通る
   検証: `python3 scripts/check_scenarios.py . st31-offsite-encrypted-copy` rc=0 / `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; tools/st31-offsite-env.sh up && set -a && . "$TMPDIR/st31-offsite.env" && set +a && scripts/quiet-run ct -- cargo test --workspace ; rc=$?; tools/st31-offsite-env.sh down; exit $rc'` rc=0 / `cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings` rc=0
 
 ## 人間の確認待ち
