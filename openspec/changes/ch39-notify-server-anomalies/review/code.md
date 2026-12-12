@@ -45,6 +45,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - 提案: 判定の試験に、起動から 1:59（`Pending`）と 2:01（`backup_stale`）を絶対時刻で書いた assert を足し、`assert_eq!(BOOT_SETTLE_LIMIT, TimeDelta::hours(2))` を置く。取り直しの 2 本は、起動から 2 時間の窓の内側（例: 起動 +15 分）で、記録（3 日前に取れた）を渡して判定する
 - 処置: fixed 2.1 —— `ch39_judge_boot_pending` に `assert_eq!(BOOT_SETTLE_LIMIT, TimeDelta::hours(2))` と、起動から 1:59（`Pending`）・2:01（`backup_stale`）を絶対時刻で書いた assert を足した。取り直しの 2 本（`…_settled_success_is_quiet`・`…_settled_failure_judges`）は 2 時間の窓の内側（起動 +15 分）で、`finish_run()` の前は `Pending`、後は前者が取れた記録で `Ready(None)`、後者が 3 日前の記録と失敗で `backup_stale` を見る。壊して確かめた: `BOOT_SETTLE_LIMIT` を 90 分にすると `ch39_judge_boot_pending` が落ち、`pending` から `!self.boot_settled &&` を外すと取り直しの 2 本が落ちる（どちらも戻した）
 - 判定: ADDRESSED（re-review 1 @efbea9b0a8d78cc3ce306299b391a14fca122af0）
+- 判定: ADDRESSED（re-review 2 @925fee27026f40386b21b2211ce58c001efd7881）
 
 ## R2. 状態の記録 `status.json` が無いと、置き場の最後の組が何十日前でも「取れていない」を知らせない
 - 成果物: `crates/server/src/backup/alert.rs:106` / `crates/server/src/backup/status.rs:161` / design D5（`design.md:108`「ファイルが無いのは『まだ取りにいっていない』」）
@@ -92,6 +93,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - 提案: 限界を受け入れるなら、Scenario の担保が名前の一覧までであることを spec か design に書く。広げるなら、`mail` / `push` / `notify` を名前に持つ部品を一覧に足すか、依存を足した差分を出して人が見る形にする
 - 処置: fixed D17 —— `tools/check-no-push-relay.sh` の名前に、中継の部品が名前に持ちやすい語（`mail`・`push`・`apns`・`fcm`・`imap`・`ntfy`・`gotify`・`webhook`・`matrix-sdk`）の部分一致を足した（いまの依存には当たらない）。自己試験に、Cargo.lock の `mail-send` で落ちることと、中継でない crate で通ることを足した。それでも残る限界（どの語も持たない部品・標準の HTTP で直に呼ぶコード）を、スクリプトの冒頭と design D17 に Scenario の担保の範囲として書いた
 - 判定: ADDRESSED（re-review 1 @efbea9b0a8d78cc3ce306299b391a14fca122af0）
+- 判定: ADDRESSED（re-review 2 @925fee27026f40386b21b2211ce58c001efd7881）
 
 ## R8. tasks.md 7.3 の本文に「`-- --list` で 90 本以上」が残っている（訂正後の入口は 77 本を見る）
 - 成果物: `openspec/changes/ch39-notify-server-anomalies/tasks.md:95` / `check-ch35-unchanged.sh`
@@ -165,6 +167,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D16 —— R2 と同じ直し。状態の記録を書けない（`Ok(None)` が続く）ときも、置き場の組の時刻か、組が無ければ予定の仕事を起こした時刻から 50 時間で `backup_stale` を返す。本人の Q-S1 の答えに沿って D16 は確定済み。試験 `ch39_judge_missing_record_without_sets_counts_from_boot`・`ch39_judge_missing_record_uses_manifest_time`
 - 判定: ADDRESSED（re-review 1 @efbea9b0a8d78cc3ce306299b391a14fca122af0）
+- 判定: ADDRESSED（re-review 2 @925fee27026f40386b21b2211ce58c001efd7881）
 
 ## R12. When the outage query has just failed because the server is unreachable, the watcher still makes a second blocking request for server alerts, adding up to a 10-second timeout to every watcher run. The result is always Unreachable, so the request does nothing. Fix: skip `server_alert_query.fetch` when `result == OutageResult::Unreachable`.
 - 成果物: crates/collector-windows/src/watch.rs:236
@@ -205,9 +208,11 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - 根拠: tools/check-no-push-relay.sh:68（re-review 1 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed 11.1 —— `a2` を Cargo crate 名の完全一致で中継の部品として検出する（短い名前なので部分一致にはしない）。自己試験は `a2` で検査が落ち、無関係な `serde` は通ることを見る
+- 判定: ADDRESSED（re-review 2 @925fee27026f40386b21b2211ce58c001efd7881）
 
 ## R17. コメントが「design D16（仮）」のまま。D16 は本人の答えで確定し、design の見出しからは（仮）が外れている。
 - 成果物: crates/server/src/backup/alert.rs
 - 根拠: crates/server/src/backup/alert.rs:105（re-review 1 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed 2.1 —— 状態の記録が無いときの判定を説明するコメントを、確定済みの `design D16` への参照に直した
+- 判定: ADDRESSED（re-review 2 @925fee27026f40386b21b2211ce58c001efd7881）
