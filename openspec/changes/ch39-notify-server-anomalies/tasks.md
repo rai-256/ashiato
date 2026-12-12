@@ -56,12 +56,12 @@ Windows の実行時テスト（`tests/runtime_windows.rs`）は Windows でし�
 
 `crates/server/src/lib.rs`（handler・router・`ServerAlertsResponse` など）・`collector_scope.rs`（許す口に 1 行）・`bin/openapi.rs`・`docs/openapi.json`・`crates/server/tests/fixtures/server-alerts/`（新規）。試験は `crates/server/src/ch39_api_tests.rs`（新規）。design D1（仮）・D5（仮）・D15。
 
-- [ ] 4.1 handler を書く（`authorize` → 様子を読む → `spawn_blocking` で状態の記録と置き場の組の目録の最新の時刻を読む（D3 の 1）→ `alert::judge` → `Ready` なら `server_alert_store::judge_and_record`）。台帳を読むのも書くのも `Pending` でないときだけ。`tools/check-openapi.sh` の生成物を更新する。
+- [x] 4.1 handler を書く（`authorize` → 様子を読む → `spawn_blocking` で状態の記録と置き場の組の目録の最新の時刻を読む（D3 の 1）→ `alert::judge` → `Ready` なら `server_alert_store::judge_and_record`）。台帳を読むのも書くのも `Pending` でないときだけ。`tools/check-openapi.sh` の生成物を更新する。
   Scenario: `選んだ置き場に届かない 1 件は、選んだ置き場に最後に取れた時刻を持つ` / `収集アプリの資格情報でサーバの異常の一覧を読める` / `画面のログインでサーバの異常の一覧を読める` / `衛星の資格情報ではサーバの異常の一覧を読めない` / `資格情報の無い要求ではサーバの異常の一覧を読めない` / `異常が無ければ空の一覧が返る` / `判定を待っている間は一覧を返さない` / `種類が重くなっても異常の識別子は変わらない` / `直ってからまた起きた異常は別の識別子になる` / `サーバの異常の一覧に置き場の場所と記録の値が出ない` / `バックアップの状態のエンドポイントは画面のログインにだけ返したまま` / `判定を待つ間はサーバの異常の台帳に書かない` / `状態を読めない 1 件は、その種類になったと判定した時刻を数え始めに持つ` / `壊れた状態の記録を次の回が書き直した後は、置き場の組の時刻から数える`（置き場に目録のある組を置き、`last_success` の無い状態の記録を書いて読む）。
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch39_api_ && test "$(cargo test -p ashiato-server ch39_api_ -- --list 2>/dev/null | grep -c ": test$")" -ge 14'` rc=0（`-- --list` で 14 本以上） / `./tools/check-openapi.sh` rc=0
-- [ ] 4.2 組で確かめる材料を作る（D15）: `ch39-stale.json`・`ch39-stale-never.json`・`ch39-chosen-unavailable.json`・`ch39-unreadable.json`（実際の応答と、識別子と時刻を除いた形を比べる）と `ch39-unknown.json`（領域 `backup` の知らない種類 1 件と、知らない領域 1 件。手で書き、`ServerAlertsResponse` として読めることだけを比べる）を置く。
+- [x] 4.2 組で確かめる材料を作る（D15）: `ch39-stale.json`・`ch39-stale-never.json`・`ch39-chosen-unavailable.json`・`ch39-unreadable.json`（実際の応答と、識別子と時刻を除いた形を比べる）と `ch39-unknown.json`（領域 `backup` の知らない種類 1 件と、知らない領域 1 件。手で書き、`ServerAlertsResponse` として読めることだけを比べる）を置く。
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch39_api_fixture_ && test "$(cargo test -p ashiato-server ch39_api_fixture_ -- --list 2>/dev/null | grep -c ": test$")" -ge 5'` rc=0（`-- --list` で 5 本以上）
-- [ ] 4.3 ST44 の認可の試験と CH35 の `GET /outages` の試験が変わらず通る。
+- [x] 4.3 ST44 の認可の試験と CH35 の `GET /outages` の試験が変わらず通る。
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st44_ && test "$(cargo test -p ashiato-server st44_ -- --list 2>/dev/null | grep -c ": test$")" -ge 24'` rc=0（`-- --list` で 24 本以上） / `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch35_api_ && test "$(cargo test -p ashiato-server ch35_api_ -- --list 2>/dev/null | grep -c ": test$")" -ge 5'` rc=0（`-- --list` で 5 本以上）
 
 ## Task 5: 台帳を書き出しに入れない（サーバ）
