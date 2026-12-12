@@ -579,3 +579,51 @@ final reviewer（`code-reviewer.md`。全 84 commit。自己試験 3 本と `che
 - kind: technical
 - 処置: fixed 7.1 —— (1) pc.sh の `wsb exec` を `timeout`（既定 900 秒）で包み、install-server.ps1 のインストーラは Start-Process と WaitForExit(600 秒)で待って、越えたら `taskkill /T /F` で止めて断る（引用・rc・打ち切りは Windows の PowerShell で findstr と ping を代わりに確かめた）。(2) 反証: 共有のフォルダは drvfs で umask は効かないが、pw.txt の中身はこの回だけの乱数（本人のパスワードではない）で、台本が読んだらすぐ消し、こちらも成否に依らず消す。効かない umask の行を外し、守りをコメントに書いた。(3) 診断の `encoding:` の行を消した。(4) `wsb_bin` を `tools/tsukau/wsb-bin.sh` 1 つにして 3 つの台本が source し、PATH に無ければ cmd.exe の `%LOCALAPPDATA%`（いまの Windows の利用者）の WindowsApps を見る（`/mnt/c/Users/*` を総なめにしない）。本物の Sandbox は 8.1（R30）で通した
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+
+## final review（5ebfc81..604ae6a）
+
+final reviewer の 2 回目（`code-reviewer.md`。settle R30〜R39 の直しが名指しの外へ広がったため）。重点は 99ef961..604ae6a。一時の worktree で `public-title.sh`・`env-hook.sh`・`verify-batch.sh` の `--self-test` はどれも ok で、`check_scenarios.py` は `scenarios: OK`（tools/tsukau の警告 0 件）。Critical なし。R1〜R39 と重ねない。R31（本人の答え待ち）は書き直さない。
+
+## R40. 本物のエミュレータでの確かめ（10.1）を、a75bf39f6 で変えた Android の経路ではまだ走らせていない（R30 と同じ型。R30 が名指ししたのは 8.1 だけ）。10.1 の最後の PASS は 2026-12-03（evidence.jsonl:64-65、head f9685bb72）。そのあと a75bf39f6 が次を変えた: `up_android` が `<state>/box.ns` を書き、port の空きを箱の中の `ss` で見る（env-hook.sh:731,768）。`down_android` は `box_mine_alive` で判定し、`box_is_ours` を満たすときだけ `box_sweep` を掃く（:676-692,873,890）。`real_check_android` も組み替えた（:1815-1891）。settle の後の evidence にあるのは 8.1・13.1・5.1・9.1 だけで、9.1 は偽の命令を使う自己試験にすぎない。完了の判定「本物のエミュレータで…片付けで残らない（Task 10）」の片付けの道は、いまのコードでは確かめられていない。`scripts/verify-run 10.1` を走らせ直す（Important）
+- 成果物: tools/tsukau/env-hook.sh, openspec/changes/ch21-trial-use-before-verify/evidence.jsonl
+- 根拠: openspec/changes/ch21-trial-use-before-verify/evidence.jsonl:64-65、tools/tsukau/env-hook.sh:676-692,731,768,873,890,1815-1891
+- kind: technical
+
+## R41. pc.sh:43 は `wsb exec` を素の `timeout` で包むので、`wsb exec` がプロセスグループへの信号から外れる（R21・R33 と同じ型。R39(1) の直しで入った）。harness2 の `tsukau.py` は `env_hook up` を `start_new_session=True` で起こし、`os.killpg` で TERM、続けて KILL を送る（.harness2/scripts/tsukau.py:354-372,456-458）。素の `timeout` は自分のプロセスグループを作るので、TERM も KILL も届かない。そのため up や席を止めても `wsb exec`（最大 600 秒のインストーラなど）が孤児として残り、`down` が Sandbox を止めるまで生きる。`timeout --foreground` にそろえる（Minor）
+- 成果物: tools/tsukau/pc.sh
+- 根拠: tools/tsukau/pc.sh:43、.harness2/scripts/tsukau.py:354-372,456-458
+- kind: technical
+
+## R42. R38(1)・R39(1) の直しに小さな点が残る:
+- (a) `TSUKAU_PC_EXEC_LIMIT_S`（pc.sh:43）と `TSUKAU_BUILD_PC_LOCK`（build-pc.sh:36）は、どこからも設定されない環境変数の口で、名前も Global Constraints の `TSUKAU_TEST_` の規約から外れる
+- (b) pc.sh の上限には、偽の wsb が戻らない場合の自己試験が無い
+- (c) install-server.ps1:28-31 は、時間切れのとき `Get-Content` の前に throw し、`finally` が `$setupOut` を消す。インストーラが止まった位置の出力が残らない（T7 F6 は半分しか直っていない）
+- (d) env-hook.sh:32 の `READY_BUDGET_S=900` は tools/tsukau/tsukau.json の `ready_timeout_s` の写しで、片方だけ変えると値がずれる
+- (e) build-pc.sh の `kill_win_build`（上限を越えたときや信号を受けたときに Windows 側を木ごと止める道）には、試験も証跡も無い
+
+（Minor）
+- 成果物: tools/tsukau/pc.sh, tools/tsukau/build-pc.sh, tools/tsukau/pc/install-server.ps1, tools/tsukau/env-hook.sh
+- 根拠: tools/tsukau/pc.sh:43、tools/tsukau/build-pc.sh:36、tools/tsukau/pc/install-server.ps1:28-31、tools/tsukau/env-hook.sh:32、tools/tsukau/tsukau.json（`ready_timeout_s`）、.superpowers/sdd/ch21-task-7/task-7-findings.md（F6）
+- kind: technical
+
+## R43. env-hook.sh:731 の `readlink … >"$STATE/box.ns" 2>/dev/null || true` は、readlink が落ちても空の box.ns を残す。box.ns が空だと `box_mine_alive` は偽になり、`down_android` は箱を止めず、残りにも数えずに rc=0 で終わる（失敗したときに開いたまま残る向き）。直前で `box_alive` を確かめているので、起きる見込みは薄い。readlink が通ったときだけ書くか、空の box.ns を「box.ns が無い」と同じに扱う（Minor）
+- 成果物: tools/tsukau/env-hook.sh
+- 根拠: tools/tsukau/env-hook.sh:731,676-692
+- kind: technical
+
+## R44. 8.1 で測った前提「connect の直後は、ExistingLogin の exec が数秒のあいだ走らない」は、コードの注釈（env-hook.sh:522-524）と R30 の処置にしか書かれていない。premises.md と design.md:66（「窓を開く前は ExistingLogin で走らず」）に 1 行ずつ足す（Minor）
+- 成果物: openspec/changes/ch21-trial-use-before-verify/premises.md, openspec/changes/ch21-trial-use-before-verify/design.md
+- 根拠: tools/tsukau/env-hook.sh:522-524、openspec/changes/ch21-trial-use-before-verify/design.md:66
+- kind: technical
+
+## R45. Task の指摘のうち、R35〜R39 にも入っておらず、HEAD でもまだ当てはまるもの:
+- (1) T2 F5: public-title.sh:261-263 の `${long:0:80}` はロケールに依存する。`LC_ALL=C` にすると `--self-test` が「NG 整形の出力が違う」で落ちることを再現した。期待値は Python で作る
+- (2) T7 F7: `PC_SERVER_PORT=18700` は台本の途中（env-hook.sh:241）にあり、install-server.ps1:41,46 にも同じ値が書かれている
+- (3) T8 F5: real_check_pc は口ごとの判定を書き直していて、規則が reached_any と重複している
+- (4) T9 F4: エミュレータの引数 `-noaudio -gpu swiftshader_indirect` が design D22 の引数の行に写っていない
+- (5) T10 F8: env-hook.sh:1884 は試すたびに `am start` を呼ぶので、ログに警告が出る
+
+T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2・T1 F4 はもう当てはまらない（Minor）
+- 成果物: tools/tsukau/public-title.sh, tools/tsukau/env-hook.sh, tools/tsukau/pc/install-server.ps1, openspec/changes/ch21-trial-use-before-verify/design.md
+- 根拠: tools/tsukau/public-title.sh:261-263、tools/tsukau/env-hook.sh:241,1884、tools/tsukau/pc/install-server.ps1:41,46、.superpowers/sdd/ch21-task-2/task-2-findings.md、.superpowers/sdd/ch21-task-7/task-7-findings.md、.superpowers/sdd/ch21-task-8/task-8-findings.md、.superpowers/sdd/ch21-task-9/task-9-findings.md、.superpowers/sdd/ch21-task-10/task-10-findings.md
+- kind: technical
