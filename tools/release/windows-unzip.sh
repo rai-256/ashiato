@@ -306,15 +306,14 @@ PY
   ln -s ../usr/bin/unzip.exe "$probe_bin/unzip"
   ln -s ../usr/bin/zipinfo.exe "$probe_bin/zipinfo"
   printf '#!/usr/bin/env bash\necho "$*" >>"%s"\nif [ "$1" = -S ]; then exit 1; fi\nexit 0\n' "$pacman_marker" >"$source/pacman.exe"
-  printf '#!/usr/bin/env bash\nhere="$(dirname "$(readlink -f "$0")")"\nif [ "$(cat "$here/../../etc/fstab" 2>/dev/null)" != git-fstab ]; then echo "cannot find zipfile $2" >&2; exit 9; fi\ntest -z "${WINDOWS_UNZIP_SELF_TEST_MARKER:-}" || echo unzip >>"$WINDOWS_UNZIP_SELF_TEST_MARKER"\ncase "$1" in -t) exit 0;; -q) while [ "$1" != "-d" ]; do shift; done; mkdir -p "$2"; printf hello >"$2/hello.txt";; esac\n' >"$source/unzip.exe"
+  printf '#!/usr/bin/env bash\nhere="$(dirname "$(readlink -f "$0")")"\nif ! grep -qxF "/git-tmp /tmp ntfs binary,posix=0,noacl 0 0" "$here/../../etc/fstab" 2>/dev/null; then echo "cannot find zipfile $2" >&2; exit 9; fi\ntest -z "${WINDOWS_UNZIP_SELF_TEST_MARKER:-}" || echo unzip >>"$WINDOWS_UNZIP_SELF_TEST_MARKER"\ncase "$1" in -t) exit 0;; -q) while [ "$1" != "-d" ]; do shift; done; mkdir -p "$2"; printf hello >"$2/hello.txt";; esac\n' >"$source/unzip.exe"
   printf '#!/usr/bin/env bash\ntest -z "${WINDOWS_UNZIP_SELF_TEST_MARKER:-}" || echo zipinfo >>"$WINDOWS_UNZIP_SELF_TEST_MARKER"\necho hello.txt\n' >"$source/zipinfo.exe"
   printf '#!/usr/bin/env bash\nprintf "DLL Name: msys-2.0.dll\\n"\n' >"$fake_platform/objdump"
-  printf '#!/usr/bin/env bash\ncase "$1" in -w|-u) printf "%%s\\n" "$2";; esac\n' >"$fake_platform/cygpath"
+  printf '#!/usr/bin/env bash\ncase "$1" in -w|-u) printf "%%s\\n" "$2";; -m) test "$2" = /tmp && echo /git-tmp;; esac\n' >"$fake_platform/cygpath"
   printf '#!/usr/bin/env bash\necho MINGW64_NT\n' >"$fake_platform/uname"
   printf fake >"$source/msys-2.0.dll"
-  fake_fstab="$d/git-fstab"; printf git-fstab >"$fake_fstab"
   chmod +x "$source"/*.exe "$fake_platform"/*
-  install_output="$(PATH="$fake_platform:$PATH" RUNNER_TEMP="$runner_temp" GITHUB_PATH="$d/github-path" WINDOWS_UNZIP_SELF_TEST=1 WINDOWS_UNZIP_SELF_TEST_MARKER="$marker" WINDOWS_UNZIP_SELF_TEST_PROBE_PATH="$probe_bin" WINDOWS_UNZIP_SELF_TEST_FSTAB="$fake_fstab" install_unzip "$source")"
+  install_output="$(PATH="$fake_platform:$PATH" RUNNER_TEMP="$runner_temp" GITHUB_PATH="$d/github-path" WINDOWS_UNZIP_SELF_TEST=1 WINDOWS_UNZIP_SELF_TEST_MARKER="$marker" WINDOWS_UNZIP_SELF_TEST_PROBE_PATH="$probe_bin" install_unzip "$source")"
   grep -qxF -- '-S --noconfirm --needed unzip' "$pacman_marker" || return 1
   grep -qxF -- '-Sy --noconfirm --needed unzip' "$pacman_marker" || return 1
   grep -qxF "objdump: $fake_platform/objdump" <<<"$install_output" || return 1
@@ -324,16 +323,16 @@ PY
   test "$(cat "$d/github-path")" = "$runner_temp/windows-unzip/usr/bin" || return 1
   check_bin_dir "$runner_temp/windows-unzip/usr/bin"
   test -f "$runner_temp/windows-unzip/usr/bin/msys-2.0.dll" || return 1
-  # 置いた MSYS2 の実行時ライブラリの根（usr/bin の 2 つ上）に Git Bash の mount の表を写す（design D2 の記録 2）
-  test "$(cat "$runner_temp/windows-unzip/etc/fstab")" = git-fstab || return 1
+  # 置いた MSYS2 の実行時ライブラリの根（usr/bin の 2 つ上）に、Git Bash の /tmp の実体を指す mount の表を置く（design D2 の記録 2）
+  test "$(cat "$runner_temp/windows-unzip/etc/fstab")" = $'none / cygdrive binary,posix=0,noacl,user 0 0\n/git-tmp /tmp ntfs binary,posix=0,noacl 0 0' || return 1
   grep -qxF 'unzip runtime: MSYS2' <<<"$install_output" || return 1
   test "$(sort -u "$marker")" = $'unzip\nzipinfo' || return 1
 
   shadow_tools="$d/shadow-tools"; mkdir "$shadow_tools"
   printf '#!/usr/bin/env bash\n' >"$shadow_tools/sed"; chmod +x "$shadow_tools/sed"
-  printf '#!/usr/bin/env bash\ncase "$1" in -w) printf "%%s\\n" "$2";; -u) printf "%%s\\n" "%s";; esac\n' "$shadow_tools" >"$fake_platform/cygpath"
+  printf '#!/usr/bin/env bash\ncase "$1" in -w) printf "%%s\\n" "$2";; -u) printf "%%s\\n" "%s";; -m) test "$2" = /tmp && echo /git-tmp;; esac\n' "$shadow_tools" >"$fake_platform/cygpath"
   chmod +x "$fake_platform/cygpath"
-  if PATH="$fake_platform:$PATH" RUNNER_TEMP="$runner_temp" GITHUB_PATH="$d/github-path" WINDOWS_UNZIP_SELF_TEST=1 WINDOWS_UNZIP_SELF_TEST_PROBE_PATH="$probe_bin" WINDOWS_UNZIP_SELF_TEST_FSTAB="$fake_fstab" install_unzip "$source" >/dev/null 2>&1; then return 1; fi
+  if PATH="$fake_platform:$PATH" RUNNER_TEMP="$runner_temp" GITHUB_PATH="$d/github-path" WINDOWS_UNZIP_SELF_TEST=1 WINDOWS_UNZIP_SELF_TEST_PROBE_PATH="$probe_bin" install_unzip "$source" >/dev/null 2>&1; then return 1; fi
   echo 'self-test: install-unzip ok'
 
   # CH40 design D2 の反転 (1): MSYS2 の DLL を写した先では probe が落ち（rc=9 と出力が理由としてログに出る）、
@@ -345,12 +344,12 @@ PY
   printf '#!/usr/bin/env bash\nexit 0\n' >"$fb_source/pacman.exe"
   printf '#!/usr/bin/env bash\nhere="$(dirname "$(readlink -f "$0")")"\nif [ "$(cat "$here/msys-2.0.dll")" != git ]; then echo "cannot find zipfile $2" >&2; exit 9; fi\ncase "$1" in -q) while [ "$1" != "-d" ]; do shift; done; mkdir -p "$2"; printf hello >"$2/hello.txt";; esac\n' >"$fb_source/unzip.exe"
   printf '#!/usr/bin/env bash\necho hello.txt\n' >"$fb_source/zipinfo.exe"
-  printf '#!/usr/bin/env bash\ncase "$1" in -w|-u) printf "%%s\\n" "$2";; esac\n' >"$fake_platform/cygpath"
+  printf '#!/usr/bin/env bash\ncase "$1" in -w|-u) printf "%%s\\n" "$2";; -m) test "$2" = /tmp && echo /git-tmp;; esac\n' >"$fake_platform/cygpath"
   chmod +x "$fb_source"/*.exe "$fake_platform/cygpath"
   printf msys2 >"$fb_source/msys-2.0.dll"
   printf git >"$fb_git/msys-2.0.dll"
   fb_rc=0
-  fb_output="$(PATH="$fake_platform:$PATH" RUNNER_TEMP="$fb_temp" GITHUB_PATH="$fb/github-path" WINDOWS_UNZIP_SELF_TEST=1 WINDOWS_UNZIP_SELF_TEST_PROBE_PATH="$fb_probe" WINDOWS_UNZIP_SELF_TEST_GIT_BIN="$fb_git" WINDOWS_UNZIP_SELF_TEST_FSTAB="$fake_fstab" install_unzip "$fb_source" 2>&1)" || fb_rc=$?
+  fb_output="$(PATH="$fake_platform:$PATH" RUNNER_TEMP="$fb_temp" GITHUB_PATH="$fb/github-path" WINDOWS_UNZIP_SELF_TEST=1 WINDOWS_UNZIP_SELF_TEST_PROBE_PATH="$fb_probe" WINDOWS_UNZIP_SELF_TEST_GIT_BIN="$fb_git" install_unzip "$fb_source" 2>&1)" || fb_rc=$?
   test "$fb_rc" -eq 0 || { printf '%s\n' "$fb_output" >&2; return 1; }
   grep -qF "' が rc=9 で落ちた" <<<"$fb_output" || return 1
   grep -qF '  | cannot find zipfile' <<<"$fb_output" || return 1
@@ -362,7 +361,7 @@ PY
   # Git の実行時ライブラリでも通らなければ、GITHUB_PATH に書かずに理由を出して止める
   printf other >"$fb_git/msys-2.0.dll"; rm -f "$fb/github-path"
   fb_rc=0
-  fb_output="$(PATH="$fake_platform:$PATH" RUNNER_TEMP="$fb_temp" GITHUB_PATH="$fb/github-path" WINDOWS_UNZIP_SELF_TEST=1 WINDOWS_UNZIP_SELF_TEST_PROBE_PATH="$fb_probe" WINDOWS_UNZIP_SELF_TEST_GIT_BIN="$fb_git" WINDOWS_UNZIP_SELF_TEST_FSTAB="$fake_fstab" install_unzip "$fb_source" 2>&1)" || fb_rc=$?
+  fb_output="$(PATH="$fake_platform:$PATH" RUNNER_TEMP="$fb_temp" GITHUB_PATH="$fb/github-path" WINDOWS_UNZIP_SELF_TEST=1 WINDOWS_UNZIP_SELF_TEST_PROBE_PATH="$fb_probe" WINDOWS_UNZIP_SELF_TEST_GIT_BIN="$fb_git" install_unzip "$fb_source" 2>&1)" || fb_rc=$?
   test "$fb_rc" -ne 0 || return 1
   grep -qF 'Git の実行時ライブラリでも probe が通らない' <<<"$fb_output" || return 1
   test ! -e "$fb/github-path" || return 1
@@ -373,7 +372,7 @@ PY
   printf '#!/usr/bin/env bash\nprintf "DLL Name: msys-2.0.dll\\nDLL Name: msys-bz2-1.dll\\nDLL Name: KERNEL32.dll\\n"\n' >"$fake_platform/objdump"
   printf bz2 >"$fb_source/msys-bz2-1.dll"
   fb_rc=0
-  fb_output="$(PATH="$fake_platform:$PATH" RUNNER_TEMP="$fb_temp" GITHUB_PATH="$fb/github-path" WINDOWS_UNZIP_SELF_TEST=1 WINDOWS_UNZIP_SELF_TEST_PROBE_PATH="$fb_probe" WINDOWS_UNZIP_SELF_TEST_GIT_BIN="$fb_git" WINDOWS_UNZIP_SELF_TEST_FSTAB="$fake_fstab" install_unzip "$fb_source" 2>&1)" || fb_rc=$?
+  fb_output="$(PATH="$fake_platform:$PATH" RUNNER_TEMP="$fb_temp" GITHUB_PATH="$fb/github-path" WINDOWS_UNZIP_SELF_TEST=1 WINDOWS_UNZIP_SELF_TEST_PROBE_PATH="$fb_probe" WINDOWS_UNZIP_SELF_TEST_GIT_BIN="$fb_git" install_unzip "$fb_source" 2>&1)" || fb_rc=$?
   test "$fb_rc" -ne 0 || return 1
   grep -qF 'msys-bz2-1.dll が無い（MSYS2 にだけある）' <<<"$fb_output" || return 1
   echo 'self-test: install-unzip-git-missing-dll ok'
@@ -382,16 +381,17 @@ PY
 # unzip.exe・zipinfo.exe を dest に写し、読み込む DLL を dll_source から写す。
 # dll_source が MSYS2 でないとき（design D2 の反転 (1): Git の実行時ライブラリ）、MSYS2 にだけある DLL は写さずに止める
 place_unzip() {
-  local source="$1" dll_source="$2" dest="$3" dlls="$4" fstab="$5" file root
+  local source="$1" dll_source="$2" dest="$3" dlls="$4" tmp_win="$5" file root
   rm -rf "$dest"
   mkdir -p "$dest"
   # MSYS2 の実行時ライブラリは DLL の場所（<根>/usr/bin）から根を決め、<根>/etc/fstab を読む。
-  # Git Bash の mount の表を写し、/tmp と /c/… を Git Bash と同じ場所に向ける（design D2 の記録 2）
+  # /tmp を Git Bash の /tmp の実体（Windows の形の場所）に、/c/… をドライブに向ける（design D2 の記録 2）。
+  # Git の fstab の usertemp は写さない: Git Bash から起こすと TMP が /tmp の形で渡り、子が実体を引けない
   root="${dest%/usr/bin}"
   test "$root" != "$dest" || { die "置く先が <根>/usr/bin の形でない: $dest"; return 1; }
-  test -f "$fstab" || { die "Git Bash の mount の表が無い: $fstab"; return 1; }
+  test -n "$tmp_win" || { die 'Git Bash の /tmp の実体を引けない'; return 1; }
   mkdir -p "$root/etc"
-  cp "$fstab" "$root/etc/fstab"
+  printf 'none / cygdrive binary,posix=0,noacl,user 0 0\n%s /tmp ntfs binary,posix=0,noacl 0 0\n' "${tmp_win// /\\040}" >"$root/etc/fstab"
   cp "$source/unzip.exe" "$source/zipinfo.exe" "$dest/"
   while IFS= read -r file; do
     case "$file" in
@@ -423,21 +423,17 @@ probe_placed() {
 }
 
 install_unzip() {
-  local platform source dest windows_dest git_bin fstab before after file dlls
+  local platform source dest windows_dest git_bin tmp_win before after file dlls
   platform="$(uname -s)"
   before="$(snapshot_tools)"
   source="${1:-/c/msys64/usr/bin}"
   git_bin=/usr/bin
-  fstab=/etc/fstab
   if test -n "${1:-}" && test "${WINDOWS_UNZIP_SELF_TEST:-}" != 1; then
     die '自己試験以外で MSYS2 の場所は指定できない'
     return 1
   fi
   if test "${WINDOWS_UNZIP_SELF_TEST:-}" = 1 && test -n "${WINDOWS_UNZIP_SELF_TEST_GIT_BIN:-}"; then
     git_bin="$WINDOWS_UNZIP_SELF_TEST_GIT_BIN"
-  fi
-  if test "${WINDOWS_UNZIP_SELF_TEST:-}" = 1 && test -n "${WINDOWS_UNZIP_SELF_TEST_FSTAB:-}"; then
-    fstab="$WINDOWS_UNZIP_SELF_TEST_FSTAB"
   fi
   case "$platform" in MINGW*|MSYS*) ;; *) die "unzip と zipinfo が無く、Windows でもない: $platform"; return 1;; esac
   if ! "$source/pacman.exe" -S --noconfirm --needed unzip; then
@@ -452,15 +448,16 @@ install_unzip() {
   }
   echo 'unzip DLL imports:'
   printf '%s\n' "$dlls"
-  echo "mount table: $fstab"
-  place_unzip "$source" "$source" "$dest" "$dlls" "$fstab" || return 1
+  tmp_win="$(cygpath -m /tmp)" || tmp_win=
+  echo "Git Bash /tmp: $tmp_win"
+  place_unzip "$source" "$source" "$dest" "$dlls" "$tmp_win" || return 1
   windows_dest="$(cygpath -w "$dest")"
   if probe_placed "$windows_dest"; then
     echo 'unzip runtime: MSYS2'
   else
     # design D2 の反転 (1): MSYS2 の実行時ライブラリは DLL の置き場所から根 / を決め、Git Bash と /tmp が別の場所になりうる
     echo "MSYS2 の実行時ライブラリでは probe が通らない。Git の実行時ライブラリ（$git_bin）で置き直す（CH40 design D2 の反転 (1)）" >&2
-    place_unzip "$source" "$git_bin" "$dest" "$dlls" "$fstab" || return 1
+    place_unzip "$source" "$git_bin" "$dest" "$dlls" "$tmp_win" || return 1
     probe_placed "$windows_dest" || { die 'Git の実行時ライブラリでも probe が通らない（CH40 design D2: 人間へ返す）'; return 1; }
     echo "unzip runtime: Git ($git_bin)"
   fi

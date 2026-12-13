@@ -57,8 +57,11 @@
     rc=9 の理由は推定どおり根 `/` の食い違い: 版の違う実行時ライブラリの子は Git Bash の mount の表を受け継がず、DLL の場所（`<根>/usr/bin`）から根を決めて
     `<根>/etc/fstab` を読む。Windows の手元（Git for Windows の `msys-2.0.dll` と `cat.exe` を `<根>/usr/bin` に写し、親を cmd にして受け継ぎを断つ）で、
     `<根>/etc/fstab` が無いと Git Bash の `/tmp/…` を読めず、Git Bash の `/etc/fstab`（`none /tmp usertemp …`）を写すと読めることを確かめた。
-    そこで置く先を `$RUNNER_TEMP/windows-unzip/usr/bin` にし、`$RUNNER_TEMP/windows-unzip/etc/fstab` に Git Bash の `/etc/fstab` を写す（MSYS2 の DLL を混ぜずに使う。
-    依頼の範囲・`GITHUB_PATH` に足すのが 1 フォルダだけであること・置くフォルダの中身の規則は変わらない）。(1) は次の手として残す
+    そこで置く先を `$RUNNER_TEMP/windows-unzip/usr/bin` にし、`$RUNNER_TEMP/windows-unzip/etc/fstab` に mount の表を置く（MSYS2 の DLL を混ぜずに使う。
+    依頼の範囲・`GITHUB_PATH` に足すのが 1 フォルダだけであること・置くフォルダの中身の規則は変わらない）。(1) は次の手として残す。
+    Git の fstab をそのまま写した版（run 49050508422）は同じ rc=9 で落ちた: Git Bash は版の違う子にも TMP・TEMP を `/tmp` の形で渡すので、子の `usertemp` が
+    実体を引けない（手元で TMP=/tmp にすると再現し、下の表で直ることを確かめた）。表は `none / cygdrive …` と、`cygpath -m /tmp` で引いた Git Bash の
+    `/tmp` の実体を `/tmp` に mount する 1 行にする
 - 入れたものの版（`unzip -v` の 1 行目）と置いた場所、置いたフォルダの中身の一覧を、step のログに出す（後で実行環境がまた変わったときに比べる）
 - 入れた包みは `pacman -Q unzip` でも記録し、置いた各ファイルは SHA-256 を出す。PR の CI の 3.1 は `package-windows`・`install-windows`・`package-artifacts` の成功だけでなく、`objdump` で DLL を調べられたこと、probe が通ったこと、置いた DLL の一覧をログで確認する。どれかが満たせなければ merge しない
 - Linux で動く自己試験は、隔離した MSYS2 の写しで最初の `pacman -S` の失敗後に `-Sy` で再試行すること、DLL の写し、`GITHUB_PATH`、配置した `unzip`・`zipinfo` による probe、Git Bash の道具の場所の比較までを観測する。本番でだけ使う写しの場所と probe の差し込み口は、自己試験の印があるときだけ受け入れる
