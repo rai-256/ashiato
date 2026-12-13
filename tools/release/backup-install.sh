@@ -14,6 +14,7 @@ set -Eeuo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # 観測を出す部品（die・die_seen・ng_report と、命令の記録の包み）。NG の行は部品の口だけが出す（CH16）
 . "$root/tools/release/check-ng-observations.sh"
+. "$root/tools/release/zip.sh"
 trap 'rc_err=$?; [[ $- != *e* ]] || ng_report "予期しない失敗（行 $LINENO・rc=$rc_err）: $BASH_COMMAND"' ERR
 usage() { echo "使い方: $0 <配る zip> <試験の旧 zip> <試験の新 zip> | --self-test | --list" >&2; exit 2; }
 
@@ -383,7 +384,7 @@ clean_machine() {
 
 unpack() { # zip 名前。展開先のインストーラを SETUP に置く
   local destination="$WORK/zip-$2"
-  [[ -d "$destination" ]] || unzip -q "$1" -d "$destination"
+  [[ -d "$destination" ]] || unpack_zip "$1" "$destination"
   SETUP="$destination/ashiato-setup.exe"
   [[ -f "$SETUP" ]] || die "zip にインストーラが無い: $1"
 }

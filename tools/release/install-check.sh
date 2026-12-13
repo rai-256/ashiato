@@ -4,6 +4,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # 観測を出す部品（die・die_seen・ng_report と、命令の記録の包み）。NG の行は部品の口だけが出す（CH16）
 . "$root/tools/release/check-ng-observations.sh"
+. "$root/tools/release/zip.sh"
 usage() { echo "使い方: $0 <配布 zip> | --self-test | --list | --probe-console | --check-coverage <change>" >&2; exit 2; }
 
 scenario_names=(
@@ -713,7 +714,7 @@ common_setup() {
   [[ -f "$archive" ]] || die "配布 zip が無い: $archive"
   WORK="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-install.XXXXXX")"
   ng_inputs
-  unzip -q "$archive" -d "$WORK/unpacked"
+  unpack_zip "$archive" "$WORK/unpacked"
   SETUP="$WORK/unpacked/ashiato-setup.exe"
   [[ -f "$SETUP" && -f "$WORK/unpacked/ashiato-server.exe" && -f "$WORK/unpacked/pgsql/bin/postgres.exe" ]] ||
     die 'zip にインストーラ・サーバ・PostgreSQL が揃っていない'
@@ -843,7 +844,7 @@ check_release_zip() {
   for service in ashiato-db ashiato-server; do
     ! sc.exe qc "$service" | grep -Eiq 'docker|wsl' || die "$service が Docker か WSL を通して動く"
   done
-  ! unzip -l "$1" | grep -Eiq 'docker|wsl' || die '配布 zip に Docker か WSL の部品がある'
+  ! zip_entries "$1" | grep -Eiq 'docker|wsl' || die '配布 zip に Docker か WSL の部品がある'
   ! grep -Eiq 'docker|wsl' "$WORK/install.out" || die 'インストーラの出力に Docker か WSL がある'
 
   echo '== Scenario: サービスは利用者でなくサービス専用のアカウントで動く'

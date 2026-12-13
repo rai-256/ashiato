@@ -552,7 +552,8 @@ mod tests {
         let site = crate::st30_tests::run::Site::new().await;
         let _taken = site.taken(plan::SetKind::Full).await;
         let chosen = site.choose("chosen", "chosen");
-        fs::set_permissions(&chosen, fs::Permissions::from_mode(0o500)).unwrap();
+        fs::set_permissions(&chosen, fs::Permissions::from_mode(0o500))
+            .expect("選んだ置き場を読取専用にする");
         assert!(
             fs::write(chosen.join("denied"), b"").is_err(),
             "権限で書きを断れない利用者（root）で走っている"
@@ -583,6 +584,7 @@ mod tests {
             Some(Wait::DoneToday)
         );
         assert_eq!(seen.write_tested, Some(now));
-        fs::set_permissions(&chosen, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&chosen, fs::Permissions::from_mode(0o700))
+            .expect("選んだ置き場の書込権を戻す");
     }
 }

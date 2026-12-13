@@ -6,6 +6,7 @@ shopt -s extglob
 trap 'rc_err=$?; [[ $- != *e* ]] || echo "NG: 予期しない失敗（行 $LINENO・rc=$rc_err）: $BASH_COMMAND" >&2' ERR
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+. "$root/tools/release/zip.sh"
 # 走っている Scenario の置き場（落ちたときに出力と観測の末尾を出す。$work は終わりに消える）
 current_scenario_work=''
 die() {
@@ -233,7 +234,7 @@ scenario_leftover_failed_db() {
 
 install_zip() {
   local archive="$1" destination="$2" output="$3" action="${4:-install}"; shift 4
-  unzip -q "$archive" -d "$destination"
+  unpack_zip "$archive" "$destination"
   [[ -x "$destination/ashiato-setup.exe" || -f "$destination/ashiato-setup.exe" ]] || die 'zip にインストーラが無い'
   printf '%s\n%s\n' 'st58-test-password-012345' 'st58-test-password-012345' |
     env "$@" "$destination/ashiato-setup.exe" "$action" >"$output" 2>&1

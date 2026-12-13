@@ -5,6 +5,7 @@ set -u
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 # shellcheck source=check-ng-observations.sh
 source "$root/tools/release/check-ng-observations.sh"
+source "$root/tools/release/zip.sh"
 
 # Git Bash が Windows のスイッチを POSIX の場所へ書き換えないようにする。
 # `/FI` や `/grant` が化けると、置く段の観測と掃除が黙って無効になる。
@@ -389,7 +390,7 @@ soak_remove_outbound_rule() {
 
 soak_install_server() {
   local archive="$1" work="$2" setup setup_native profile_args=()
-  unzip -q "$archive" -d "$work/server" || die '配るサーバの zip を開けない'
+  unpack_zip "$archive" "$work/server" || die '配るサーバの zip を開けない'
   setup="$work/server/ashiato-setup.exe"
   [[ -f "$setup" ]] || die '配るサーバの zip にインストーラが無い'
   setup_native="$(soak_native_path "$setup")"
@@ -544,7 +545,7 @@ $SOAK_STATE_DIR/settings/owner.json"
   soak_wait_healthz 150
   soak_start="$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)"
   soak_record_log_baselines "$work"
-  unzip -q "$collector_zip" -d "$work/collector" || die '配る PC の収集アプリの zip を開けない'
+  unpack_zip "$collector_zip" "$work/collector" || die '配る PC の収集アプリの zip を開けない'
   collector="$work/collector/ashiato-collector-windows.exe"
   [[ -f "$collector" ]] || die '配る PC の収集アプリの zip に実行ファイルが無い'
   collector_native="$(soak_native_path "$collector")"
