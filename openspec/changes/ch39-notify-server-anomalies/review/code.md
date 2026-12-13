@@ -52,6 +52,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - 判定: ADDRESSED（re-review 6 @bb9771d839df22eb2558d880ffb7a60c82916f1a）
 - 判定: ADDRESSED（re-review 7 @625f0497c5911a827edc4108c9d933fd4a536cfc）
 - 判定: ADDRESSED（re-review 8 @32e4b54cebe50806f7b301e64939e496b8ce5d53）
+- 判定: ADDRESSED（re-review 9 @f8bbe4f314e6dac69b809f3ef6a2a601eb2c3fe4）
 
 ## R2. 状態の記録 `status.json` が無いと、置き場の最後の組が何十日前でも「取れていない」を知らせない
 - 成果物: `crates/server/src/backup/alert.rs:106` / `crates/server/src/backup/status.rs:161` / design D5（`design.md:108`「ファイルが無いのは『まだ取りにいっていない』」）
@@ -67,6 +68,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - 提案: この試験だけは本物の単一スレッドの executor（`newOutageExecutor` を差し替えない）で走らせ、空きの応答を遅らせた上で、`backup_stopped` を読んだ契機に `backup_stale` の通知が出ないことを見る。別の糸に載せたら落ちることを、一度壊して確かめる
 - 処置: fixed 9.2 —— `Ch39ServerAlertServiceTest` に、`newOutageExecutor` を差し替えない本物の単一スレッドの executor で走る `SerialService` と試験「空きの読み出しと同じ1本の糸で後に一覧を読む」を足した。空きの応答を 200ms 遅らせ、その間に一覧を読んだら覚える。`backup_stopped` を読んだ契機で一覧は 1 回だけ読まれ、空きの読み出しの途中には読まれず、`backup_stale` の通知が出ないことを見る。`LocationService.kt` の `serverAlertPoller` の `executor` を `Executors.newSingleThreadExecutor()` に壊すとこの 1 本が落ちる（戻した）
 - 判定: ADDRESSED（re-review 1 @efbea9b0a8d78cc3ce306299b391a14fca122af0）
+- 判定: ADDRESSED（re-review 9 @f8bbe4f314e6dac69b809f3ef6a2a601eb2c3fe4）
 
 ## R4. 携帯の Scenario「選んだ置き場に届かない通知は選んだ置き場の時刻と既定の置き場のことを出す」の試験は、時刻も「既定の置き場」の一文も見ていない
 - 成果物: `collector-android/app/src/test/kotlin/dev/ashiato/collector/Ch39ServerAlertNoticeTest.kt:92-95` / `ServerAlertNotifier.kt`（`body` の `CHOSEN_UNAVAILABLE`）
@@ -75,6 +77,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - 提案: 携帯の試験でも、本文が日時（端末の時刻帯の `M/d HH:mm`）と「いまは既定の置き場にだけ取っています」を持つことを assert する。時刻帯は試験の中で固定する
 - 処置: fixed 9.1 —— `ServerAlertNotifier.body` に時刻帯の引数（既定は端末の時刻帯）を足し、試験「選んだ置き場の文面」は本文の全文を `assertEquals` で見る: `Asia/Tokyo` で「選んだ置き場に最後に取れたのは 12/9 02:00 です。いまは既定の置き場にだけ取っています」、UTC で「… 12/8 17:00 …」
 - 判定: ADDRESSED（re-review 1 @efbea9b0a8d78cc3ce306299b391a14fca122af0）
+- 判定: ADDRESSED（re-review 9 @f8bbe4f314e6dac69b809f3ef6a2a601eb2c3fe4）
 
 ## R5. 通知の日時の書き方が PC だけ `12/09`。spec は `M/D HH:mm` で、携帯と画面は `12/9`。PC の試験は実装の出力の `12/09` を固定している
 - 成果物: `crates/collector-windows/src/server_alert_notice.rs:476`（`(at + Duration::hours(9)).format("%m/%d %H:%M")`）・`:204` / `collector-android/.../ServerAlertNotifier.kt:56`（`"M/d HH:mm"`・`ZoneId.systemDefault()`） / `web/e2e/ch39-server-alert-band.spec.ts`（`"12/9 02:00"`） / spec `data-durability/spec.md:333` / design D7（「途切れの通知と同じ書き方」）
@@ -192,6 +195,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 9.1 —— `ServerAlertPoller.parse` は 1 件ずつ `runCatching` で組み、時刻を読めない 1 件だけを `mapNotNull` で飛ばす（画面の `serverAlerts.ts` と同じ）。試験「時刻を読めない1件だけを飛ばす」（正しい `backup_stale` と `since` が読めない 1 件を返すと、通知が出て覚えに 102 だけが入る）。1 件ずつの `runCatching` を外すとこの 1 本が落ちる（戻した）
 - 判定: ADDRESSED（re-review 1 @efbea9b0a8d78cc3ce306299b391a14fca122af0）
+- 判定: ADDRESSED（re-review 9 @f8bbe4f314e6dac69b809f3ef6a2a601eb2c3fe4）
 
 ## R14. The time in the notice text differs by platform. Windows always adds +9h and prints `12/09 02:00`. Android uses the phone's time zone and prints `12/9 02:00`, while the web uses Asia/Tokyo. The same alert therefore shows different text on PC and phone, and a different hour when the phone's zone is not JST. Fix: pick one rule (Asia/Tokyo with zero-padded `MM/dd`, as on Windows and the web) and apply it in `ServerAlertNotifier.FORMAT` on Android too.
 - 成果物: crates/collector-windows/src/server_alert_notice.rs:476
@@ -208,6 +212,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 9.1 —— 使われていない `ServerAlertNotice.LAST_READ_LEVEL` を消した（空きのレベルは `StorageNotice.lastReadLevel()` だけが読む）
 - 判定: ADDRESSED（re-review 1 @efbea9b0a8d78cc3ce306299b391a14fca122af0）
+- 判定: ADDRESSED（re-review 9 @f8bbe4f314e6dac69b809f3ef6a2a601eb2c3fe4）
 
 ## settle_review（re-review 1 @efbea9b）: 処置の直しが新しく壊したもの
 
@@ -323,6 +328,7 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - 判定: NOT ADDRESSED（re-review 6 @bb9771d839df22eb2558d880ffb7a60c82916f1a）: 新しい試験（ch39_backup_tests.rs:243-276）は settled_today の腕を通らない。2 回目の見直しは seen.unwritable が偽で mod.rs:475 に落ち、:328-330 の本筋が待ちを解いた直後に task が止まる。/tmp の写しで mod.rs:467 を RetryLater に変えても 1 passed だった
 - 判定: NOT ADDRESSED（re-review 7 @625f0497c5911a827edc4108c9d933fd4a536cfc）: /tmp の写しで settled_today の腕の DoneToday を RetryLater に変えても ch39_progress_watch_settles_when_chosen_is_unwritable_and_today_is_taken は 1 passed、腕の手前の eprintln も出ない。錠を持つ間は plan.rs:317 が Rewriting を返して nothing_to_do が早く戻り、seen.unwritable が偽のまま。錠を離した後は Place::Chosen => None から本筋の DoneToday が待ちを解く。直し方の案: seen.unwritable=true と当日の done を置いて nothing_to_do を直接呼び Some(DoneToday) を assert する（backup の子モジュールの試験）
 - 判定: ADDRESSED（re-review 8 @32e4b54cebe50806f7b301e64939e496b8ce5d53）
+- 判定: ADDRESSED（re-review 9 @f8bbe4f314e6dac69b809f3ef6a2a601eb2c3fe4）
 
 ## R27. `writable_default` の名前が意味と逆に読める（Minor）
 - 成果物: `crates/server/src/backup/mod.rs:456`
