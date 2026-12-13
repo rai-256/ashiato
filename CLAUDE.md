@@ -16,6 +16,10 @@
 | `crates/server` | S-01 バックエンド（Rust）。API・取り込み（`ingest.rs`）・滞在（`stay*.rs`）・稼働状況（`coverage*`）・属性・削除（`deletion.rs`）・破棄の報告（`drops.rs`。ST04）・画面のログイン（`web_session.rs`）・読み出しの記録（`access_log.rs`）・待ち受けと DB の接続先の検査（`net_guard.rs`）。`src/lib.rs` が router を持ち、`MIGRATIONS`（当てる版の配列）は `build.rs` が `migrations/ORDER` から組む。`src/bin/openapi.rs` が API 契約を生成する | 同じ `src/` の `*_tests.rs`（`testdb.rs` がテスト用 DB） |
 | `crates/installer` | `ashiato-setup.exe`（Rust）の Windows インストーラ。配布版の PostgreSQL とサーバのサービス登録、秘密の初期化・修復・削除、状態の配置を担う | `src/` の `#[cfg(test)]`（命令を組む純粋な関数） |
 | `crates/collector-windows` | C-02 PC の収集アプリ（Rust）。前景の窓・入力・ブラウザのアドレスバー（`platform.rs` `browsers.rs`）→ `engine.rs` → 送信（`outbox.rs` `sender.rs`）。`runtime.rs` が組み立て | 各モジュールの `#[cfg(test)]`、本物の Windows で走る `tests/runtime_windows.rs` |
+| `crates/winsvc` | Windows サービスの入口だけを隔離する crate（`#![cfg(windows)]`）。サーバ本体の lint の境界を越えない | — |
+| `crates/build-stamp` | 組み立ての印 `<版番号>+<commit>[.dirty][.debug]`。サーバと PC の収集アプリの `build.rs` が共有する | `src/lib.rs` の `#[cfg(test)]` |
+| `crates/update-check` | 更新の確認の共有部分 | `src/lib.rs` の `#[cfg(test)]` |
+| `crates/updater` | 更新係（`src/lib.rs` が 1 回の確認と結果の永続化、`src/main.rs` が実行ファイル） | `src/lib.rs` と `tests/st57_once.rs` |
 | `collector-android` | C-01 携帯の収集アプリ（Kotlin / Android）。`app/src/main/kotlin/dev/ashiato/collector/` | `app/src/test`（JUnit4 + Robolectric）、`app/src/androidTest`（エミュレータ・実機の計測テスト） |
 | `migrations` | D-01 PostgreSQL の移行。`YYYYMMDDHHMM_<slug>.sql` と `.down.sql` の対。足したら **`migrations/ORDER`（適用順の正本）の末尾へ 1 行**。`LINEAGE` は旧名の移行の対応（`renamed` / `removed` / `rewritten`）を記録する | `tools/check-migrations.sh`・`tools/check-immutable.sh` |
 | `web/src` | V-01 画面（TypeScript + React + vite）。`App.tsx` が並び、画面の部品は `*View.tsx` / `*Panel.tsx` / `CoverageGrid.tsx`、API の型と文字列は `stays.ts` `coverage.ts` `attributes.ts` | `web/src/__tests__`（vitest + jsdom。指定と勘定まで） |
@@ -32,7 +36,7 @@
 | `docs/adr/` | Story をまたぐ判断の記録 | する |
 | `openspec/` | Story ごとの設計と正典（`openspec` CLI が管理） | する |
 | `.harness2` | harness2 を指す唯一のリンク（gitignore。`init.py` / `prepare.sh` が張る） | 作らない |
-| `scripts` `.claude/skills` `.claude/agents` `.agents/skills` `openspec/schemas/story` `.githooks/*` | `.harness2/…` への symlink | harness2 側で直す |
+| `scripts` `.claude/skills` `.claude/agents` `.agents/skills` `openspec/schemas/story` `openspec/schemas/ashiato` `.githooks/*` | `.harness2/…` への symlink | harness2 側で直す |
 | `AGENTS.md` | agent へのプロジェクト固有の指示（末尾で import） | する |
 
 ハーネスの設計原則・責務分担・フロー・関門の正本は harness2（`.harness2/README.md`、`.harness2/docs/flow-gates.md`）。
