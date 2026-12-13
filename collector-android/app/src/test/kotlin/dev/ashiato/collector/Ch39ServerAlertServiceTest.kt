@@ -22,7 +22,10 @@ class Ch39ServerAlertServiceTest {
     private class Service : TestableLocationService() {
         val serverQueries = mutableListOf<String>()
         var serverReply: Outcome = Outcome.Responded(200, "{\"status\":\"ready\",\"alerts\":[]}")
-        override fun newServerAlertGet(): (String) -> Outcome = { q -> serverQueries += q; serverReply }
+        override fun newServerAlertGet(): (String) -> Outcome = { q ->
+            serverQueries += q
+            serverReply
+        }
         override fun newStorageGet(): (String) -> Outcome = { q ->
             storageQueries += q
             Thread.sleep(20)
@@ -34,7 +37,9 @@ class Ch39ServerAlertServiceTest {
     private class SerialService : TestableLocationService() {
         val serial: ExecutorService = Executors.newSingleThreadExecutor()
         val serverQueries: MutableList<String> = Collections.synchronizedList(mutableListOf())
+
         @Volatile var serverReply: Outcome = Outcome.Responded(200, "{\"status\":\"ready\",\"alerts\":[]}")
+
         @Volatile var storageInFlight = false
         val queriedDuringStorage = AtomicBoolean(false)
         override fun newOutageExecutor(): ExecutorService = serial
@@ -66,6 +71,7 @@ class Ch39ServerAlertServiceTest {
         assertEquals(before + 1, service.serverQueries.size)
         assertTrue(service.serverQueries.last().contains("device_id="))
     }
+
     @Test fun `通知失敗をログに残す`() { // Scenario: サーバの異常の通知を出せなければ諦めたことがログに残る
         val app = org.robolectric.RuntimeEnvironment.getApplication()
         shadowOf(app).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
@@ -75,6 +81,7 @@ class Ch39ServerAlertServiceTest {
         service.beatScheduler.fire()
         assertTrue(ShadowLog.getLogs().any { it.msg == Telemetry.line("server_alert_notice_skipped", source = null) })
     }
+
     @Test fun `通知失敗でも収集は続く`() { // Scenario: サーバの異常の通知を出せなくても収集は止まらない
         val app = org.robolectric.RuntimeEnvironment.getApplication()
         shadowOf(app).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
@@ -87,6 +94,7 @@ class Ch39ServerAlertServiceTest {
         service.beatScheduler.fire()
         assertTrue(service.heartbeatOutboxForTest.snapshot().size > afterFirst)
     }
+
     @Test fun `空きの読み出し後のレベルで同じ契機を判断する`() {
         val app = org.robolectric.RuntimeEnvironment.getApplication()
         shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
@@ -100,9 +108,13 @@ class Ch39ServerAlertServiceTest {
         service.beatScheduler.fire()
         assertEquals(storageBefore + 1, service.storageQueries.size)
         assertEquals(serverBefore + 1, service.serverQueries.size)
-        assertEquals(null, shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
-            .getNotification(ServerAlertNotifier.NOTIFICATION_ID))
+        assertEquals(
+            null,
+            shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
+                .getNotification(ServerAlertNotifier.NOTIFICATION_ID)
+        )
     }
+
     @Test fun `空きの読み出しと同じ1本の糸で後に一覧を読む`() { // review/spec.md R4・D6（review/code.md R3）
         val app = org.robolectric.RuntimeEnvironment.getApplication()
         shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
@@ -120,12 +132,16 @@ class Ch39ServerAlertServiceTest {
             Thread.sleep(300)
             assertEquals(serverBefore + 1, service.serverQueries.size)
             assertEquals(false, service.queriedDuringStorage.get())
-            assertEquals(null, shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
-                .getNotification(ServerAlertNotifier.NOTIFICATION_ID))
+            assertEquals(
+                null,
+                shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
+                    .getNotification(ServerAlertNotifier.NOTIFICATION_ID)
+            )
         } finally {
             service.serial.shutdownNow()
         }
     }
+
     @Test fun `問い合わせは利用者も付ける`() {
         val service = start()
         assertTrue(service.serverQueries.single().contains("user_id="))

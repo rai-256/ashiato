@@ -65,16 +65,23 @@ class ServerAlertNotice(private val prefs: SharedPreferences) {
         private const val SOUNDED = "sounded"
         private const val SHOWN = "shown"
 
+        @Suppress("ReturnCount")
         fun decide(
             state: ServerAlertNoticeState,
             result: ServerAlertResult,
             storageLevel: StorageLevel?,
         ): ServerAlertNoticeDecision {
-            if (result !is ServerAlertResult.Ready) return ServerAlertNoticeDecision(ServerAlertNoticeAction.Nothing, state)
+            if (result !is ServerAlertResult.Ready) {
+                return ServerAlertNoticeDecision(ServerAlertNoticeAction.Nothing, state)
+            }
             val all = result.alerts
             val ids = all.map { it.alertId }.toSet()
-            val known = all.filter { it.domain == "backup" && ServerAlertKind.parse(it.kind) != null }
-                .filterNot { storageLevel == StorageLevel.BACKUP_STOPPED && it.kind == ServerAlertKind.STALE.wire }
+            val known = all
+                .filter { it.domain == "backup" && ServerAlertKind.parse(it.kind) != null }
+                .filterNot {
+                    storageLevel == StorageLevel.BACKUP_STOPPED &&
+                        it.kind == ServerAlertKind.STALE.wire
+                }
             if (known.isEmpty()) {
                 return ServerAlertNoticeDecision(
                     if (state.shown) ServerAlertNoticeAction.Dismiss else ServerAlertNoticeAction.Nothing,
@@ -87,10 +94,12 @@ class ServerAlertNotice(private val prefs: SharedPreferences) {
                 old == null || now.weight > old.weight
             }
             val nextSound = state.sounded.toMutableMap()
-            if (sound) known.forEach { alert ->
-                val now = ServerAlertKind.parse(alert.kind)!!
-                val old = nextSound[alert.alertId]
-                if (old == null || now.weight > old.weight) nextSound[alert.alertId] = now
+            if (sound) {
+                known.forEach { alert ->
+                    val now = ServerAlertKind.parse(alert.kind)!!
+                    val old = nextSound[alert.alertId]
+                    if (old == null || now.weight > old.weight) nextSound[alert.alertId] = now
+                }
             }
             return ServerAlertNoticeDecision(
                 ServerAlertNoticeAction.Show(known, sound),

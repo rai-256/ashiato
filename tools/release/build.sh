@@ -206,12 +206,27 @@ build_postgres_bundle() {
   mkdir -p "$cache"
   local archive; archive="$($root/tools/release/pgsql.sh fetch "$cache")"
   rm -rf "$extracted"; mkdir -p "$extracted"
-  unzip -q "$archive" -d "$extracted"
+  extract_zip "$archive" "$extracted"
   pgsql_dir="$out/.pgsql-slim"
   "$root/tools/release/pgsql.sh" slim "$extracted" "$pgsql_dir"
   rm -rf "$extracted"
   bundle_vc_runtime "$pgsql_dir/bin"
   remove_owned_pgsql_cache "$cache" "$out/.pgsql-cache"
+}
+
+extract_zip() {
+  local archive="$1" destination="$2"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q "$archive" -d "$destination"
+  elif command -v powershell.exe >/dev/null 2>&1; then
+    local ps_archive="$archive" ps_destination="$destination"
+    command -v cygpath >/dev/null 2>&1 && ps_archive="$(cygpath -w "$archive")" && ps_destination="$(cygpath -w "$destination")"
+    powershell.exe -NoProfile -NonInteractive -Command "\$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath '$ps_archive' -DestinationPath '$ps_destination' -Force"
+  elif command -v pwsh >/dev/null 2>&1; then
+    pwsh -NoProfile -NonInteractive -Command "\$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath '$archive' -DestinationPath '$destination' -Force"
+  else
+    die "Windows の PostgreSQL の zip を展開する道具が無い（unzip / PowerShell）"
+  fi
 }
 
 build_collector() {

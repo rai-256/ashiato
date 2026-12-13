@@ -6,7 +6,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -21,9 +20,18 @@ class ServerAlertNotifier(private val context: Context, private val log: (String
             log(Telemetry.line("server_alert_notice_skipped", source = null))
             return false
         }
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, "バックアップ", NotificationManager.IMPORTANCE_DEFAULT))
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL, "バックアップ", NotificationManager.IMPORTANCE_DEFAULT),
+        )
         val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
-        val pending = intent?.let { PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_UPDATE_CURRENT or immutableFlag()) }
+        val pending = intent?.let {
+            PendingIntent.getActivity(
+                context,
+                0,
+                it,
+                PendingIntent.FLAG_UPDATE_CURRENT or immutableFlag(),
+            )
+        }
         val mostSevere = alerts.maxBy { ServerAlertKind.parse(it.kind)?.weight ?: 0 }
         val body = alerts.joinToString("\n", transform = ::body)
         val builder = NotificationCompat.Builder(context, CHANNEL)
@@ -48,6 +56,7 @@ class ServerAlertNotifier(private val context: Context, private val log: (String
 
     companion object {
         const val CHANNEL = "backup"
+
         /** SpaceNotifier.NEAR_NOTIFICATION_ID (16) と重ならない専用の番号。 */
         const val NOTIFICATION_ID = 18
         const val TITLE_STALE = "バックアップが取れていません"
@@ -59,15 +68,24 @@ class ServerAlertNotifier(private val context: Context, private val log: (String
             ServerAlertKind.CHOSEN_UNAVAILABLE -> TITLE_CHOSEN_UNAVAILABLE
             ServerAlertKind.UNREADABLE, null -> TITLE_UNREADABLE
         }
+
         /** 日時は端末の時刻帯の `M/D HH:mm`（spec。`zone` は試験が固定する）。 */
-        fun body(alert: ServerAlert, zone: ZoneId = ZoneId.systemDefault()): String = when (ServerAlertKind.parse(alert.kind)) {
+        fun body(
+            alert: ServerAlert,
+            zone: ZoneId = ZoneId.systemDefault(),
+        ): String = when (ServerAlertKind.parse(alert.kind)) {
             ServerAlertKind.UNREADABLE, null -> "サーバのバックアップの設定か状態の記録を確かめてください"
-            ServerAlertKind.STALE -> alert.lastSuccessAt?.let { "最後に取れたのは ${FORMAT.withZone(zone).format(it)} です" }
+            ServerAlertKind.STALE -> alert.lastSuccessAt?.let {
+                "最後に取れたのは ${FORMAT.withZone(zone).format(it)} です"
+            }
                 ?: "まだ一度も取れていません"
             ServerAlertKind.CHOSEN_UNAVAILABLE -> alert.lastSuccessAt?.let {
-                "選んだ置き場に最後に取れたのは ${FORMAT.withZone(zone).format(it)} です。いまは既定の置き場にだけ取っています"
+                "選んだ置き場に最後に取れたのは ${FORMAT.withZone(zone).format(it)} です。" +
+                    "いまは既定の置き場にだけ取っています"
             } ?: "選んだ置き場にはまだ一度も取れていません。いまは既定の置き場にだけ取っています"
         }
-        private fun immutableFlag() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+
+        private fun immutableFlag() =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
     }
 }

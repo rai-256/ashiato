@@ -1,12 +1,20 @@
 use chrono::{DateTime, Utc};
+#[cfg(unix)]
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
 use std::sync::{Arc, Mutex};
+#[cfg(unix)]
 use std::time::Duration;
 
-use crate::backup::run::{note_attempt, BackupConfig, ChosenFirstAttempt, StatusRecord};
-use crate::backup::{watch_with_progress, BackupProgress, BOOT_SETTLE_LIMIT, RUNNING_LIMIT};
+#[cfg(unix)]
+use crate::backup::run::BackupConfig;
+use crate::backup::run::{note_attempt, ChosenFirstAttempt, StatusRecord};
+#[cfg(unix)]
+use crate::backup::watch_with_progress;
+use crate::backup::{BackupProgress, BOOT_SETTLE_LIMIT, RUNNING_LIMIT};
+#[cfg(unix)]
 use crate::purge_compaction::MaintenanceLock;
 
 #[cfg(unix)]
@@ -33,6 +41,7 @@ async fn watch_once(site: &crate::st30_tests::run::Site, config: BackupConfig) -
     progress_snapshot(&progress)
 }
 
+#[cfg(unix)]
 fn progress_snapshot(progress: &Arc<Mutex<BackupProgress>>) -> BackupProgress {
     match progress.lock() {
         Ok(snapshot) => snapshot.clone(),
