@@ -37,6 +37,15 @@ retry_once() { # <表示名> <待機秒> <command...>
   return 1
 }
 
+gradle_assemble_release() { # <collector-android の道> [<渡す版番号>]
+  local android_dir="$1" version="${2:-}"
+  if [ -n "$version" ]; then
+    (cd "$android_dir" && ASHIATO_BUILD_VERSION="$version" ./gradlew -q :app:assembleRelease)
+  else
+    (cd "$android_dir" && env -u ASHIATO_BUILD_VERSION ./gradlew -q :app:assembleRelease)
+  fi
+}
+
 if [ "$section" = self-test ]; then
   attempts=0
   flaky() { attempts=$((attempts + 1)); [ "$attempts" -eq 2 ]; }
@@ -49,6 +58,30 @@ if [ "$section" = self-test ]; then
     fail "自己試験: 恒久失敗を成功として扱った"
   fi
   [ "$attempts" -eq 2 ] || fail "自己試験: 恒久失敗の試行回数が $attempts（2 でない）"
+
+  gradle_work="$(mktemp -d "${TMPDIR:-/tmp}/build-stamp-gradle.XXXXXX")"
+  trap 'rm -rf "$gradle_work"' EXIT
+  cat >"$gradle_work/gradlew" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+printf '%s\n' "${ASHIATO_BUILD_VERSION-unset}" >>"${GRADLE_SELF_TEST_OUTPUT:?}"
+if [ -e "${GRADLE_SELF_TEST_FAIL_ONCE:?}" ]; then
+  rm -f "$GRADLE_SELF_TEST_FAIL_ONCE"
+  exit 1
+fi
+EOF
+  chmod +x "$gradle_work/gradlew"
+  gradle_output="$gradle_work/versions"
+  gradle_fail_once="$gradle_work/fail-once"
+  : >"$gradle_fail_once"
+  GRADLE_SELF_TEST_OUTPUT="$gradle_output" GRADLE_SELF_TEST_FAIL_ONCE="$gradle_fail_once" \
+    retry_once "release 組み立ての自己試験" 0 gradle_assemble_release "$gradle_work" "0.4.0-beta.2"
+  [ "$(wc -l <"$gradle_output")" -eq 2 ] || fail "自己試験: release 組み立ての再試行回数が違う"
+  [ "$(sort -u "$gradle_output")" = 0.4.0-beta.2 ] || fail "自己試験: release 組み立てに版番号を渡せない"
+  : >"$gradle_output"
+  GRADLE_SELF_TEST_OUTPUT="$gradle_output" GRADLE_SELF_TEST_FAIL_ONCE="$gradle_fail_once" \
+    ASHIATO_BUILD_VERSION=leaked gradle_assemble_release "$gradle_work"
+  [ "$(<"$gradle_output")" = unset ] || fail "自己試験: 版番号無しの release 組み立てに環境が残る"
   echo "OK: Gradle の一時的な失敗は 1 回だけ再試行し、恒久失敗は通さない"
   exit 0
 fi
@@ -227,7 +260,7 @@ if [ "$section" = release ]; then
   (cd "$clone" && ASHIATO_BUILD_VERSION="$expected_version" cargo build -q --release -p ashiato-server --bin ashiato-server)
   (cd "$clone" && ASHIATO_BUILD_VERSION="$expected_version" cargo build -q --release -p ashiato-setup --bin ashiato-setup)
   (cd "$clone" && ASHIATO_BUILD_VERSION="$expected_version" cargo build -q --release -p ashiato-collector-windows)
-  (cd "$clone/collector-android" && ASHIATO_BUILD_VERSION="$expected_version" ./gradlew -q :app:assembleRelease)
+  retry_once "Gradle の release 組み立て" 5 gradle_assemble_release "$clone/collector-android" "$expected_version"
   web_stamp="$(exact_stamp_in "画面の release 印" "$release_stamp_re" "$clone/web/dist")"
   [ "$web_stamp" = "$expected_version+$head" ] || fail "画面の release 印が違う: $web_stamp"
   server_stamp="$(strings -n 8 "$CARGO_TARGET_DIR/release/ashiato-server" | grep -Eo "$release_stamp_re" | sort -u)"
@@ -252,7 +285,7 @@ if [ "$section" = release ]; then
   (cd "$no_env" && env -u ASHIATO_BUILD_VERSION cargo build -q --release -p ashiato-server --bin ashiato-server)
   (cd "$no_env" && env -u ASHIATO_BUILD_VERSION cargo build -q --release -p ashiato-setup --bin ashiato-setup)
   (cd "$no_env" && env -u ASHIATO_BUILD_VERSION cargo build -q --release -p ashiato-collector-windows)
-  (cd "$no_env/collector-android" && env -u ASHIATO_BUILD_VERSION ./gradlew -q :app:assembleRelease)
+  retry_once "Gradle の release 組み立て" 5 gradle_assemble_release "$no_env/collector-android"
   no_env_web="$(exact_stamp_in "env 無しの画面の印" "$(re_quote "$cargo_version")\\+([0-9a-f]{40}|unknown)(\\.dirty)?(\\.debug)?" "$no_env/web/dist")"
   [ "$no_env_web" = "$cargo_version+$no_env_head" ] || fail "env 無しの画面の印が出所と違う: $no_env_web"
   no_env_server="$(strings -n 8 "$CARGO_TARGET_DIR/release/ashiato-server" | grep -Eo "$rust_stamp_re" | sort -u)"
@@ -292,7 +325,7 @@ if [ "$section" = release ]; then
   git -C "$source_clone" add Cargo.toml && git -C "$source_clone" commit -q -m source-version
   source_head="$(git -C "$source_clone" rev-parse HEAD)"
   (cd "$source_clone/web" && NPM_CONFIG_CACHE="$work/npm-cache-source" npm ci --ignore-scripts >/dev/null && env -u ASHIATO_BUILD_VERSION npm run build >/dev/null)
-  (cd "$source_clone/collector-android" && env -u ASHIATO_BUILD_VERSION ./gradlew -q :app:assembleRelease)
+  retry_once "Gradle の release 組み立て" 5 gradle_assemble_release "$source_clone/collector-android"
   source_web="$(exact_stamp_in "出所変更後の画面の印" "0\\.0\\.9\\+([0-9a-f]{40}|unknown)(\\.dirty)?(\\.debug)?" "$source_clone/web/dist")"
   [ "$source_web" = "0.0.9+$source_head" ] || fail "出所変更後の画面の印が 0.0.9 でない: $source_web"
   source_apk="$(find "$source_clone/collector-android/app/build/outputs/apk/release" -maxdepth 1 -name '*.apk' -print -quit)"
@@ -308,7 +341,7 @@ if [ "$section" = release ]; then
   sed -i 's/^version = "[^"]*"/version = "0.0.9"/' "$dirty_clone/Cargo.toml"
   dirty_head="$(git -C "$dirty_clone" rev-parse HEAD)"
   (cd "$dirty_clone/web" && NPM_CONFIG_CACHE="$work/npm-cache-dirty" npm ci --ignore-scripts >/dev/null && env -u ASHIATO_BUILD_VERSION npm run build >/dev/null)
-  (cd "$dirty_clone/collector-android" && env -u ASHIATO_BUILD_VERSION ./gradlew -q :app:assembleRelease)
+  retry_once "Gradle の release 組み立て" 5 gradle_assemble_release "$dirty_clone/collector-android"
   dirty_web="$(exact_stamp_in "未 commit の出所変更後の画面の印" "0\\.0\\.9\\+([0-9a-f]{40}|unknown)\\.dirty" "$dirty_clone/web/dist")"
   [ "$dirty_web" = "0.0.9+$dirty_head.dirty" ] || fail "未 commit の出所変更で画面の印が .dirty でない: $dirty_web"
   dirty_build_config="$dirty_clone/collector-android/app/build/generated/source/buildConfig/release/dev/ashiato/collector/BuildConfig.java"
