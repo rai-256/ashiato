@@ -133,3 +133,27 @@ Fix commit: `f08a1f3e3 fix: Task 4 のラベル鍵検査を堅牢化`
 ### 懸念
 
 - Windows の `package-windows` 実地 job は下流 CI の終了条件であり、手元では実行していない。
+
+## Fix round 5
+
+### 実装
+
+- F2/F15: `label-embed-check.sh` が再ビルドした collector を配布 zip に入れ、その zip に署名して、署名対象と同じ zip 内の実行ファイルを展開・起動する形に修正した。起動は通常の `--config-from-env --scheduled` 経路を使い、専用の `--label-check` 引数を廃止した。self-test も同じ zip 内実行ファイルを使い、正しい鍵と別鍵の結果を確認する。
+- F16/F17: collector のラベル検証を設定読込・ログ初期化の後へ移し、正式版の既定置き場 `%LOCALAPPDATA%/ashiato/collector` の場合だけ、全通常起動経路へ適用した。失敗時は既存のログ規約に従って理由をログへ出し、Windows の手動起動では既存の通知経路へ渡す。
+
+### 検証
+
+- `tools/release/label-embed-check.sh --self-test`: PASS。zip 内の実行ファイルを起動し、別鍵署名を拒否。
+- `cargo fmt --all`: PASS。
+- `scripts/quiet-run collector-check -- cargo check -p ashiato-collector-windows --all-targets`: PASS。
+- `scripts/verify-run 4.1`: 6 検証すべて PASS、rc=0。最新証跡は `openspec/changes/st64-unlabeled-guard-and-owner-migration/evidence.jsonl`。
+
+### TDD Evidence
+
+この fix round はレビュー指摘への修正で、既存の self-test を実際の zip 内実行ファイルの起動へ変更した。変更後の self-test と Task 全体検証で GREEN を確認した。
+
+### Self-review
+
+- 配布 zip の collector と起動対象の SHA-256 が一致することを `cmp` で確認してから署名・起動する。
+- `--label-check` と本番専用の検証スキップ経路は残していない。
+- Windows 実機の `package-windows` job は下流の終了条件であり、Linux 下流では未実行。
