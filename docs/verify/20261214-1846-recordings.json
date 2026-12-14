@@ -1,0 +1,27 @@
+{
+  "tag": "20261214-1846",
+  "run_id": "20261214-184919-de72656",
+  "commit": "de726566946fbb8aa20b6177ef1bbb1f27a3d48a",
+  "overall": "ok",
+  "cleanup": "ok",
+  "failed_step": "",
+  "folder": "/mnt/c/dev/ashiato2-recordings/20261214-184919-de72656",
+  "folder_windows": "C:\\dev\\ashiato2-recordings\\20261214-184919-de72656",
+  "note": "AI の実行結果（テストの合否・録画・再生できるか）。見やすさと人間の承認は含まない",
+  "scenarios": [
+    {
+      "id": "CH31-screens",
+      "story": "CH31",
+      "overall": "ok",
+      "test": "passed",
+      "test_note": "passed 1 / failed 0 / skipped 0 / interrupted 0 / Playwright rc=0",
+      "recording": "recorded",
+      "playable": "playable",
+      "video": "scenarios/CH31-screens/video.webm",
+      "trace": "scenarios/CH31-screens/trace.zip"
+    }
+  ],
+  "uncovered_stories": [
+    "CH41"
+  ]
+}
