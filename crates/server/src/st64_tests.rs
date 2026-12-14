@@ -72,6 +72,15 @@ async fn statuses(app: &App) -> Vec<(uuid::Uuid, String, &'static str)> {
         .collect()
 }
 
+async fn report_for(app: &App, user: uuid::Uuid) -> Vec<serde_json::Value> {
+    last_received_report(&app.pool, "2026-12-15T10:00:00Z".parse().unwrap())
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|row| row["user_id"] == user.to_string())
+        .collect()
+}
+
 fn status_for(
     rows: &[(uuid::Uuid, String, &'static str)],
     user: uuid::Uuid,
@@ -149,14 +158,24 @@ async fn st64_last_received_separates_heartbeat() {
     let app = app().await;
     let user = uuid::Uuid::new_v4();
     location(&app, user, "phone-a", "2026-12-15T09:57:00Z").await;
-    assert_eq!(
-        statuses(&app)
-            .await
-            .iter()
-            .filter(|(u, d, _)| *u == user && d == "phone-a")
-            .count(),
-        1
-    );
+    let heartbeat_source = testdb::source_of_kind(&app.pool, "st64-heartbeat", "none").await;
+    let (status, _) = crate::heartbeat_post(
+        State(app.clone()),
+        auth(),
+        Json(serde_json::json!([{
+            "id": uuid::Uuid::new_v4(), "user_id": user,
+            "logical_source": heartbeat_source, "device_id": "phone-a",
+            "emitted_at": "2026-12-15T09:59:00Z", "capturable": true,
+            "attempts": 1, "successes": 1, "raw": "{}"
+        }])),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK);
+    let rows = report_for(&app, user).await;
+    assert!(rows.iter().any(|row| row["kind"] == "record"));
+    assert!(rows.iter().any(|row| row["kind"] == "heartbeat"));
+    assert_eq!(rows.iter().filter(|row| row["kind"] == "status").count(), 1);
 }
 
 // Scenario: 位置の最も新しい記録が 9 分前に作られて届いていれば、追いついた
@@ -238,6 +257,10 @@ async fn st64_last_received_auxiliary_rejection_blocks() {
         let u = uuid::Uuid::new_v4();
         location(&app, u, "phone-a", "2026-12-15T09:57:00Z").await;
         blocked(&app, u, Some("phone-a"), endpoint, "malformed").await;
+        let rows = report_for(&app, u).await;
+        assert!(rows
+            .iter()
+            .any(|row| { row["kind"] == "rejected" && row["endpoint"] == endpoint }));
         assert_eq!(
             status_for(&statuses(&app).await, u, "phone-a"),
             "まだ（断った記録が残っている）"
@@ -276,6 +299,12 @@ async fn st64_last_received_unknown_id_does_not_block() {
     track(&app.pool, "heartbeat", &x, false, Some("malformed"))
         .await
         .unwrap();
+    let rows = report_for(&app, u).await;
+    assert_eq!(
+        rows.iter().filter(|row| row["kind"] == "rejected").count(),
+        1
+    );
+    assert_eq!(rows.iter().filter(|row| row["kind"] == "status").count(), 1);
     assert_eq!(
         status_for(&statuses(&app).await, u, "phone-a"),
         "追いついた"
@@ -353,10 +382,40 @@ async fn st64_last_received_is_read_only() {
         .fetch_one(&app.pool)
         .await
         .unwrap();
-    let _ = statuses(&app).await;
+    let event_before: i64 = sqlx::query_scalar("SELECT count(*) FROM core.event WHERE user_id=$1")
+        .bind(u)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let rejected_before: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM core.rejected_item WHERE user_id=$1")
+            .bind(u)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    let report = last_received_report(&app.pool, "2026-12-15T10:00:00Z".parse().unwrap())
+        .await
+        .unwrap();
+    assert!(report.iter().any(|row| row["kind"] == "record"));
     let after: i64 = sqlx::query_scalar("SELECT count(*) FROM core.access_log")
         .fetch_one(&app.pool)
         .await
         .unwrap();
     assert_eq!(before, after);
+    assert_eq!(
+        event_before,
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM core.event WHERE user_id=$1")
+            .bind(u)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        rejected_before,
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM core.rejected_item WHERE user_id=$1")
+            .bind(u)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap()
+    );
 }

@@ -151,3 +151,35 @@ TDD の追加分では、先に gate のテスト数条件が失敗すること�
 
 - Task の対象 Scenario 数（拒否 16 本以上、last-received 14 本以上）を満たし、テストは production の DB/query/endpoint 経路を通すようにした。
 - `last-received` の所有者資格・loopback・export 分類など、今回の open findings に含まれない既存実装は変更していない。
+
+## Fix round 4
+
+### 修正内容
+
+- F1: `st64_rejected_` の Scenario テストを実際の router／`/ingest` 経路で実行し、heartbeat・drops・media/missing の拒否、重複拒否、読めない id、端末不明、要求全体拒否、画面ログイン拒否を DB の控え行で確認するようにした。
+- F1: 控えの INSERT／DELETE を PostgreSQL のテスト専用 trigger で失敗させ、500、控えの未確定、受理記録のロールバック、trigger 除去後の再送成功を専用 DB で確認するようにした。
+- F2: heartbeat の実送信を通し、`last_received_report` の record／heartbeat／rejected／status 行、拒否内訳、判定、読み出し前後の event・rejected_item・access_log 件数を確認するようにした。
+
+### TDD Evidence
+
+- RED: 変更直後の対象コンパイルで、router 応答型・heartbeat の公開場所・SQL の型指定不足により rc=101。修正後にコンパイルが PASS した。
+- GREEN: `scripts/quiet-run st64-rejected-final3 -- cargo test -p ashiato-server st64_rejected_` は 17 本 PASS。`scripts/quiet-run st64-last-green3 -- cargo test -p ashiato-server st64_last_received_` は 14 本 PASS。
+
+### 検証
+
+- `scripts/verify-run 10.1 --focused`: PASS。
+- `scripts/verify-run 10.1`: PASS（全 5 項目）。
+- `scripts/verify-run 10.2`: PASS（全 3 項目）。
+- `cargo test --workspace`: 2814 PASS、1 FAIL。失敗は既存の `ch34_tests::ch34_body_over_limit_is_413_and_stores_nothing`（期待行数 389、実測 390）で、Task 10 の変更箇所外。ログ: `.superpowers/sdd/logs/20261215-014614-workspace-full.log`。
+- `git diff --check`: PASS。
+
+### 変更ファイル
+
+- `crates/server/src/st64_rejected_tests.rs`
+- `crates/server/src/st64_tests.rs`
+- `openspec/changes/st64-unlabeled-guard-and-owner-migration/evidence.jsonl`
+
+### 自己レビュー
+
+- F1/F2 の open finding に対するテストは、恒真式や純粋関数だけの確認ではなく、DB と実際の HTTP／ハンドラ経路の結果を検証している。
+- 失敗注入は各テスト専用 DB に限定し、並列テストへ trigger が漏れないようにした。

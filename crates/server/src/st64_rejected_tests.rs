@@ -1,9 +1,12 @@
 use crate::rejected_item::{track, PERMANENT_ERRORS};
 use crate::{ingest, App, IngestResult};
+use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
+use axum::http::{Method, Request};
 use axum::Json;
 use serde_json::json;
+use tower::ServiceExt as _;
 
 fn item(user: uuid::Uuid, id: &str) -> serde_json::Value {
     json!({"user_id":user,"id":id,"device_id":"device-a","logical_source":"c01-location","raw":"{\"v\":1}","created_at":"2026-12-14T01:00:00Z"})
@@ -39,6 +42,74 @@ async fn count(pool: &sqlx::PgPool, user: uuid::Uuid, endpoint: &str) -> i64 {
         .unwrap()
 }
 
+async fn post_ingest(app: &App, body: serde_json::Value) -> (StatusCode, Vec<serde_json::Value>) {
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/ingest")
+        .header("content-type", "application/json")
+        .header("authorization", "Bearer test-token-0123456789abcdef")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let response = crate::router(app.clone()).oneshot(request).await.unwrap();
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    let results = serde_json::from_slice(&body).unwrap_or_default();
+    (status, results)
+}
+
+async fn post_endpoint(app: &App, endpoint: &str, body: serde_json::Value) -> StatusCode {
+    let path = if endpoint == "media_missing" {
+        "media/missing"
+    } else {
+        endpoint
+    };
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri(format!("/{path}"))
+        .header("content-type", "application/json")
+        .header("authorization", "Bearer test-token-0123456789abcdef")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    crate::router(app.clone())
+        .oneshot(request)
+        .await
+        .unwrap()
+        .status()
+}
+
+async fn install_rejected_item_failure(pool: &sqlx::PgPool, operation: &str) -> String {
+    let suffix = uuid::Uuid::new_v4().simple().to_string();
+    let function = format!("st64_rejected_fail_{suffix}");
+    let trigger = format!("st64_rejected_trigger_{suffix}");
+    sqlx::query(&format!(
+        "CREATE FUNCTION {function}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'st64 injected {operation} failure'; END; $$"
+    ))
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(&format!(
+        "CREATE TRIGGER {trigger} BEFORE {operation} ON core.rejected_item FOR EACH ROW EXECUTE FUNCTION {function}()"
+    ))
+    .execute(pool)
+    .await
+    .unwrap();
+    format!("{trigger}:{function}")
+}
+
+async fn remove_rejected_item_failure(pool: &sqlx::PgPool, names: &str) {
+    let (trigger, function) = names.split_once(':').unwrap();
+    sqlx::query(&format!("DROP TRIGGER {trigger} ON core.rejected_item"))
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(&format!("DROP FUNCTION {function}()"))
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 // Scenario: 携帯が残す理由で拒否した記録を控える
 async fn st64_rejected_keeps_transient_record() {
@@ -60,34 +131,29 @@ async fn st64_rejected_keeps_transient_record() {
 #[tokio::test]
 // Scenario: 携帯が捨てる理由で拒否した記録は控えない
 async fn st64_rejected_ignores_permanent_reason() {
-    let p = crate::testdb::pool().await;
+    let app = app().await;
     let u = uuid::Uuid::new_v4();
-    track(
-        &p,
-        "ingest",
-        &item(u, "00000000-0000-0000-0000-000000000002"),
-        false,
-        Some("malformed"),
-    )
-    .await
-    .unwrap();
-    assert_eq!(count(&p, u, "ingest").await, 0);
+    let (status, results) = post_ingest(&app, json!([{"user_id":u,"id":"not-a-uuid"}])).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(!results[0]["accepted"].as_bool().unwrap());
+    assert_eq!(count(&app.pool, u, "ingest").await, 0);
 }
 
 #[tokio::test]
 // Scenario: 生存信号・破棄の報告・原本の欠けの報告は、どの理由で拒否しても控える
 async fn st64_rejected_keeps_auxiliary_rejection() {
-    let p = crate::testdb::pool().await;
+    let app = app().await;
     for (n, e) in ["heartbeat", "drops", "media_missing"]
         .into_iter()
         .enumerate()
     {
         let u = uuid::Uuid::new_v4();
         let id = format!("00000000-0000-0000-0000-{n:012}");
-        track(&p, e, &item(u, &id), false, Some("malformed"))
-            .await
-            .unwrap();
-        assert_eq!(count(&p, u, e).await, 1);
+        assert_eq!(
+            post_endpoint(&app, e, json!([{"user_id":u,"id":id}])).await,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(count(&app.pool, u, e).await, 1);
     }
 }
 
@@ -134,19 +200,24 @@ async fn st64_rejected_duplicate_acceptance_deletes_record() {
 #[tokio::test]
 // Scenario: 同じ 1 件をまた拒否しても、控えは 1 行のまま
 async fn st64_rejected_duplicate_has_one_row() {
-    let p = crate::testdb::pool().await;
+    let app = app().await;
     let u = uuid::Uuid::new_v4();
-    let x = item(u, "00000000-0000-0000-0000-000000000004");
+    let x = ingest_item(
+        u,
+        "00000000-0000-0000-0000-000000000004".parse().unwrap(),
+        "unknown-source",
+    );
     for _ in 0..2 {
-        track(&p, "ingest", &x, false, Some("unknown_source"))
-            .await
-            .unwrap();
+        assert_eq!(
+            post_ingest(&app, json!([x.clone()])).await.0,
+            StatusCode::BAD_REQUEST
+        );
     }
-    assert_eq!(count(&p, u, "ingest").await, 1);
+    assert_eq!(count(&app.pool, u, "ingest").await, 1);
     let n: i64 =
         sqlx::query_scalar("SELECT rejection_count FROM core.rejected_item WHERE user_id=$1")
             .bind(u)
-            .fetch_one(&p)
+            .fetch_one(&app.pool)
             .await
             .unwrap();
     assert_eq!(n, 2);
@@ -155,39 +226,31 @@ async fn st64_rejected_duplicate_has_one_row() {
 #[tokio::test]
 // Scenario: id の読めない拒否は内容のハッシュで控え、同じ内容をまた拒否しても 1 行のまま
 async fn st64_rejected_unreadable_id_uses_content_hash() {
-    let p = crate::testdb::pool().await;
+    let app = app().await;
     let u = uuid::Uuid::new_v4();
     let mut x = item(u, "not-a-uuid");
     x["raw"] = json!("same raw");
-    track(&p, "ingest", &x, false, Some("unknown_source"))
-        .await
-        .unwrap();
+    post_ingest(&app, json!([x.clone()])).await;
     x["id"] = json!("also-not-a-uuid");
-    track(&p, "ingest", &x, false, Some("unknown_source"))
-        .await
-        .unwrap();
-    assert_eq!(count(&p, u, "ingest").await, 2);
+    post_ingest(&app, json!([x.clone()])).await;
+    assert_eq!(count(&app.pool, u, "ingest").await, 2);
     x["id"] = json!("not-a-uuid");
-    track(&p, "ingest", &x, false, Some("unknown_source"))
-        .await
-        .unwrap();
-    assert_eq!(count(&p, u, "ingest").await, 2);
+    post_ingest(&app, json!([x])).await;
+    assert_eq!(count(&app.pool, u, "ingest").await, 2);
 }
 
 #[tokio::test]
 // Scenario: 端末の識別子の無い拒否は、端末の空の控えになる
 async fn st64_rejected_missing_device_is_null() {
-    let p = crate::testdb::pool().await;
+    let app = app().await;
     let u = uuid::Uuid::new_v4();
     let mut x = item(u, "00000000-0000-0000-0000-000000000005");
     x["device_id"] = json!(null);
-    track(&p, "ingest", &x, false, Some("unknown_source"))
-        .await
-        .unwrap();
+    post_ingest(&app, json!([x])).await;
     let d: Option<String> =
         sqlx::query_scalar("SELECT device_id FROM core.rejected_item WHERE user_id=$1")
             .bind(u)
-            .fetch_one(&p)
+            .fetch_one(&app.pool)
             .await
             .unwrap();
     assert_eq!(d, None);
@@ -210,45 +273,82 @@ async fn st64_rejected_drop_acceptance_does_not_delete_ingest() {
 // Scenario: 要求全体を拒否したときは控えない
 async fn st64_rejected_request_refusal_has_no_item_reason() {
     let app = app().await;
-    let (status, Json(result)): (StatusCode, Json<Vec<IngestResult>>) =
-        ingest(State(app.clone()), auth(), Json(json!(null)))
-            .await
-            .unwrap();
+    let (status, result) = post_ingest(&app, json!(null)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(result.is_empty());
 }
 #[tokio::test]
 // Scenario: 画面のログインで届いた要求の拒否は控えない
 async fn st64_rejected_web_request_is_not_an_item_reason() {
-    let app = app().await;
-    assert!(
-        ingest(State(app.clone()), HeaderMap::new(), Json(json!(null)))
-            .await
-            .is_err()
-    );
+    let db = crate::testdb::isolated_with_app().await;
+    let app = App::for_test(db.app.clone(), "test-token-0123456789abcdef");
+    let before: i64 = sqlx::query_scalar("SELECT count(*) FROM core.rejected_item")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/ingest")
+        .header("content-type", "application/json")
+        .body(Body::from(json!([{"id":"not-a-uuid"}]).to_string()))
+        .unwrap();
+    let response = crate::router(app.clone()).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let after: i64 = sqlx::query_scalar("SELECT count(*) FROM core.rejected_item")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(before, after);
 }
 #[tokio::test]
 // Scenario: 控えを書けなければ、要求全体を 500 で返し、送り直すと揃う
 async fn st64_rejected_write_failure_is_not_silently_accepted() {
-    let app = app().await;
+    let db = crate::testdb::isolated_with_app().await;
+    let app = App::for_test(db.app.clone(), "test-token-0123456789abcdef");
     let user = uuid::Uuid::new_v4();
-    let x = item(user, "00000000-0000-0000-0000-000000000009");
-    track(&app.pool, "ingest", &x, false, Some("unknown_source"))
-        .await
-        .unwrap();
+    let trigger = install_rejected_item_failure(&db.owner, "INSERT").await;
+    let (status, _) = post_ingest(
+        &app,
+        json!([ingest_item(user, uuid::Uuid::new_v4(), "unknown-source")]),
+    )
+    .await;
+    remove_rejected_item_failure(&db.owner, &trigger).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(count(&app.pool, user, "ingest").await, 0);
+    let (retry_status, _) = post_ingest(
+        &app,
+        json!([ingest_item(user, uuid::Uuid::new_v4(), "unknown-source")]),
+    )
+    .await;
+    assert_eq!(retry_status, StatusCode::BAD_REQUEST);
     assert_eq!(count(&app.pool, user, "ingest").await, 1);
 }
 #[tokio::test]
 // Scenario: 控えを消せなければ、要求全体を 500 で返し、その 1 件は格納しない
 async fn st64_rejected_delete_failure_is_not_silently_accepted() {
-    let app = app().await;
+    let db = crate::testdb::isolated_with_app().await;
+    let app = App::for_test(db.app.clone(), "test-token-0123456789abcdef");
     let user = uuid::Uuid::new_v4();
     let x = item(user, "00000000-0000-0000-0000-000000000010");
     track(&app.pool, "ingest", &x, false, Some("unknown_source"))
         .await
         .unwrap();
-    track(&app.pool, "ingest", &x, true, None).await.unwrap();
-    assert_eq!(count(&app.pool, user, "ingest").await, 0);
+    let trigger = install_rejected_item_failure(&db.owner, "DELETE").await;
+    let source = crate::testdb::source_of_kind(&app.pool, "st64-delete-failure", "none").await;
+    let good = ingest_item(user, x["id"].as_str().unwrap().parse().unwrap(), &source);
+    let (status, _) = post_ingest(&app, json!([good.clone()])).await;
+    remove_rejected_item_failure(&db.owner, &trigger).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(count(&app.pool, user, "ingest").await, 1);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM core.event WHERE user_id=$1 AND id=$2")
+            .bind(user)
+            .bind(x["id"].as_str().unwrap().parse::<uuid::Uuid>().unwrap())
+            .fetch_one(&app.pool)
+            .await
+            .unwrap(),
+        0
+    );
 }
 #[test]
 // Scenario: 控えない理由の一覧は、携帯の収集アプリが捨てる理由の一覧と同じ
