@@ -16,5 +16,6 @@
     {"name":"nightly印なし","component":"android","tag_name":"v0.4.1","asset":{"name":"ashiato-collector-dev-0.4.1-dev.20261110.apk","browser_download_url":"https://github.com/rai-256/ashiato/releases/download/v0.4.1/a.apk","digest":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},"selected":false},
     {"name":"転送先許可","redirect":"https://release-assets.githubusercontent.com/github-production-release-asset/1?sig=x","allowed_redirect":true},
     {"name":"転送先不許可","redirect":"https://objects.githubusercontent.com/github-production-release-asset/1","allowed_redirect":false}
+    ,{"name":"署名ファイルは部品選択から除外","component":"collector-windows","tag_name":"v0.4.1","asset":{"name":"ashiato-label-0.4.1-build.sig","browser_download_url":"https://github.com/rai-256/ashiato/releases/download/v0.4.1/label.sig","digest":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},"selected":false}
   ]
 }

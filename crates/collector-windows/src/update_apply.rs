@@ -2,7 +2,7 @@
 
 use anyhow::{Context as _, Result};
 use ashiato_build_stamp::Channel;
-use ashiato_update_check::{select_asset, Component};
+use ashiato_update_check::{select_asset, select_label_signature_asset, Component};
 use chrono::{DateTime, SubsecRound as _, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -186,8 +186,29 @@ fn run_update_inner<R: BufRead, W: Write>(
         &bytes,
         asset.digest.as_deref().context("配布物の指紋が無い")?,
     )?;
+    let signature_asset = match select_label_signature_asset(release, latest) {
+        Some(asset) => asset,
+        None => {
+            writeln!(
+                output,
+                "署名ファイル {latest} が公開リリースに無いため、入れ替えません"
+            )?;
+            return Ok(());
+        }
+    };
+    let signature = crate::update_check::download_asset(
+        signature_asset
+            .browser_download_url
+            .as_deref()
+            .unwrap_or_default(),
+    )
+    .map_err(|e| anyhow::anyhow!("署名ファイルを落とせない: {e:?}"))?;
     let staged = layout.version_dir(latest);
     extract_zip(&bytes, &staged)?;
+    std::fs::write(
+        staged.join(format!("ashiato-label-{latest}-build.sig")),
+        signature,
+    )?;
     let executable = update_executable(&staged, channel)?;
     // A collector that is not running cannot consume a handoff.  Its live
     // marker is refreshed while it runs, so a stale marker from a closed or

@@ -282,6 +282,26 @@ pub fn select_asset(component: Component, release: &Release) -> Option<Asset> {
         .cloned()
 }
 
+/// 公開リリースから、指定した版のラベル署名ファイルを選ぶ。
+/// 署名ファイルは通常の更新配布物ではないため、`select_asset` とは分ける。
+pub fn select_label_signature_asset(release: &Release, version: &str) -> Option<Asset> {
+    if release.draft {
+        return None;
+    }
+    let expected = format!("ashiato-label-{version}-build.sig");
+    release
+        .assets
+        .iter()
+        .find(|asset| {
+            asset.name == expected
+                && asset
+                    .browser_download_url
+                    .as_deref()
+                    .is_some_and(|url| url.starts_with(RELEASE_DOWNLOAD_URL_PREFIX))
+        })
+        .cloned()
+}
+
 /// 配布物の 302 転送先が許された GitHub の宛先かを返す。
 pub fn is_allowed_redirect_destination(url: &str) -> bool {
     url.starts_with(RELEASE_ASSET_HOST)
@@ -1012,6 +1032,50 @@ mod tests {
         assert!(is_allowed_redirect_destination(
             "https://release-assets.githubusercontent.com/github-production-release-asset/1"
         ));
+    }
+
+    // Scenario: 今の更新の確認と入れ替えは、署名ファイルを配布物に選ばない
+    #[test]
+    fn st64_asset_selects_component_asset_from_release_with_signature() {
+        // de49710d1 と同じく、部品ごとの名前規則だけで候補を選ぶ。
+        let release = Release {
+            tag_name: "v0.4.1".into(),
+            draft: false,
+            assets: [
+                "ashiato-label-0.4.1-build.sig",
+                "ashiato-server-0.4.1-windows-x86_64.zip",
+                "ashiato-collector-windows-0.4.1-x86_64.zip",
+                "ashiato-collector-0.4.1.apk",
+            ]
+            .into_iter()
+            .map(|name| Asset {
+                name: name.into(),
+                browser_download_url: Some(
+                    "https://github.com/rai-256/ashiato/releases/download/v0.4.1/asset".into(),
+                ),
+                digest: Some(
+                    "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                        .into(),
+                ),
+            })
+            .collect(),
+        };
+        for (component, expected) in [
+            (Component::Server, "ashiato-server-0.4.1-windows-x86_64.zip"),
+            (
+                Component::CollectorWindows,
+                "ashiato-collector-windows-0.4.1-x86_64.zip",
+            ),
+            (Component::Android, "ashiato-collector-0.4.1.apk"),
+        ] {
+            assert_eq!(select_asset(component, &release).unwrap().name, expected);
+        }
+        assert_eq!(
+            select_label_signature_asset(&release, "0.4.1")
+                .unwrap()
+                .name,
+            "ashiato-label-0.4.1-build.sig"
+        );
     }
 
     #[test]
