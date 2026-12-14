@@ -105,3 +105,13 @@
 指摘なし
 
 範囲外: serde_json の型エラー（`invalid type: string "…"`）は入力の値をそのまま文言に含む。サーバが 400 の本文にその文を返すなら、送った本人に自分の値が戻るだけで、ログに書いているかはこの差分では辿っていない（既存の振る舞いで、版を上げても変わらない）
+
+## /code-review（2a3de17..9f0a574）
+
+見た: Claude Code の組み込みの `/code-review`（1 件）。写しは scripts/code_review_record.py
+
+## R1. このブランチの commit の題は `docs(ch41):`（969ad1479・39b940158・b72530950・9f0a574ae）と `chore(CH41):`（0e5ea1c82）で、括弧の scope が付いています。プロジェクトの規約は `feat:` / `fix:` / `docs:` / `chore:` の接頭辞に日本語 1 行を続ける形と定めており、scope 付きの形はそれに合いません。Fix: グラフの席が作る commit の題を `docs:` / `chore:` + 日本語 1 行の形にそろえてください。scope 付きを許すなら CLAUDE.md の規約を直してください。
+- 成果物: openspec/changes/ch41-serde-json-advisory/review/code.md:1
+- 根拠: /home/yosis/dev/ashiato2-ch41/CLAUDE.md の「git」節の規則「コミットは `feat:` / `fix:` / `docs:` / `chore:` + 日本語 1 行、本文に「なぜ」」に反します。違反している行は `docs(ch41): security-review の指摘を記録する` と `chore(CH41): Task 1 を完了にする` などです。（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
