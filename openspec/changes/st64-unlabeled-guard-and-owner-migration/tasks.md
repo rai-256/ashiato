@@ -66,7 +66,7 @@
 
 ## Task 5: ラベルの無い組み立てを入れる・起こす今の道具を、試験の鍵で通す
 
-- [ ] 5.1 design D8 の表の道具を直す: `install-check.sh`・`update-check-install.sh`・`update-apply-install.sh`・`soak-install.sh` は、正式版の系統が入った runner に続けて入れる段を、試験の zip（署名ファイルつき）と試験用の環境変数の公開鍵（`<置き場>.label-test-key.pub` から読む）で通し、配る形の zip は何も入っていない段でだけ入れる。`soak-install.sh` は試験の zip の PC の収集アプリに替える。CI は試験の公開鍵を試験の zip と別の成果物として渡す（D4（仮））。
+- [x] 5.1 design D8 の表の道具を直す: `install-check.sh`・`update-check-install.sh`・`update-apply-install.sh`・`soak-install.sh` は、正式版の系統が入った runner に続けて入れる段を、試験の zip（署名ファイルつき）と試験用の環境変数の公開鍵（`<置き場>.label-test-key.pub` から読む）で通し、配る形の zip は何も入っていない段でだけ入れる。`soak-install.sh` は試験の zip の PC の収集アプリに替える。CI は試験の公開鍵を試験の zip と別の成果物として渡す（D4（仮））。
   `tools/record-env.sh` は、組んだ PC の収集アプリの横に試験の鍵の署名ファイルを置き、試験用の環境変数を渡して起こす。`tools/release/sandbox-probe.sh` は何も入っていない Sandbox で配る形のサーバだけを入れるので変えない（変えない理由をスクリプトの注記に書く）。
   CH21 の使ってみる席（`tools/tsukau/`）が main にあれば、`package.sh windows --test-build` と試験用の環境変数に替える。無ければ `docs/handoff/CH21.md` に「ST64 の後は配る形の zip の PC の収集アプリが Sandbox で起きない。`--test-build` の zip と試験用の環境変数 `ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY` で起こす」を書く
   検証: `tools/release/install-check.sh --self-test` rc=0 / `tools/release/update-check-install.sh --self-test` rc=0 / `tools/release/update-apply-install.sh --self-test` rc=0 / `tools/release/soak-install.sh --self-test` rc=0 / `bash -c 'test -d tools/tsukau && grep -rq -- "--test-build" tools/tsukau || grep -q "ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY" docs/handoff/CH21.md'` rc=0 / 終了の条件: Task 6 の後に PR の CI の `install-windows` が緑（下流の手元では走らない）
