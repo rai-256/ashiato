@@ -99,9 +99,10 @@ Windows の実行時テスト（`tests/runtime_windows.rs`）は Windows でし�
 
 `crates/collector-windows/tests/runtime_windows.rs`（`ch39_win_`）。design D7（仮）。
 
-- [ ] 8.1 種類 `backup_stale` を返す試験のサーバに対して収集アプリの通知の処理（`ServerAlertPoller` と本物の `toast.rs`）を走らせ、Windows の通知の履歴に札 `backup` の 1 件があり、札 `outage` の通知と別であること、2 回目（同じ異常）の差し替えが `SuppressPopup` 付きで履歴の中身だけが変わることを見る。終わりに通知を消す。
+- [x] 8.1 種類 `backup_stale` を返す試験のサーバに対して収集アプリの通知の処理（`ServerAlertPoller` と本物の `toast.rs`）を走らせ、Windows の通知の履歴に札 `backup` の 1 件があり、札 `outage` の通知と別であること、2 回目（同じ異常）の差し替えが `SuppressPopup` 付きで履歴の中身だけが変わることを見る。終わりに通知を消す。
   Scenario: `PC のサーバの異常の通知は途切れと別の札で Windows の通知に出る` / `PC のサーバの異常の音なしの差し替えは画面の端に出ない`。
   検証: Windows で `bash -c 'cargo test -p ashiato-collector-windows --test runtime_windows ch39_win_ -- --test-threads=1 && test "$(cargo test -p ashiato-collector-windows --test runtime_windows ch39_win_ -- --list 2>/dev/null | grep -c ": test$")" -ge 2'` rc=0（CI の Windows の job。`-- --list` で 2 本以上）
+  - 記録: CI run 49232078035（head fb3b696）の collector-windows-runtime で ok
 
 ## Task 9: 携帯の決め方・通知・契機
 
