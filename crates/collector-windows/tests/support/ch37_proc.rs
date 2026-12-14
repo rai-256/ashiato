@@ -162,6 +162,7 @@ impl Sandbox {
             .env("APPDATA", self.appdata())
             .env("LOCALAPPDATA", self.appdata())
             .env("ASHIATO_COLLECTOR_TEST_TOAST_LOG", self.toast_log())
+            .env("ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY", &self.label_pubkey)
             .env("ASHIATO_COLLECTOR_TEST_ALIVE_WATCH_MS", "2500")
             .env("ASHIATO_COLLECTOR_TEST_LOCK_WAIT_MS", "2500");
         c
@@ -655,18 +656,24 @@ impl Drop for ReleaseServer {
     }
 }
 
-/// 配布物の zip（実行ファイル 1 つ）。**圧縮する** —— 受け取る側は本体を 10 MB までしか読まず、
+/// 配布物の zip。**圧縮する** —— 受け取る側は本体を 10 MB までしか読まず、
 /// 試験の組み立ての実行ファイルは圧縮しないと超える。
 pub fn zip_of(entry: &str, bytes: &[u8]) -> Vec<u8> {
+    zip_files(&[(entry, bytes)])
+}
+
+pub fn zip_files(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut out));
-    zip.start_file(
-        entry,
-        zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated),
-    )
-    .unwrap();
-    zip.write_all(bytes).unwrap();
+    for (entry, bytes) in entries {
+        zip.start_file(
+            *entry,
+            zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated),
+        )
+        .unwrap();
+        zip.write_all(bytes).unwrap();
+    }
     zip.finish().unwrap();
     out
 }

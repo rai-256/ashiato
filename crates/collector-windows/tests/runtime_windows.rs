@@ -66,10 +66,10 @@ fn st64_guard_does_not_allow_an_unlabeled_first_start() {
     // Scenario: 何も入っていない PC で初めて起こしても、署名ファイルが無ければ収集を始めない
     let (sandbox, out) = run_st64_unlabeled(&[]);
     assert_guarded_runtime(&sandbox, &out);
-    assert!(!sandbox
-        .appdata()
-        .join("ashiato/collector/outbox.jsonl")
-        .exists());
+    assert_eq!(
+        std::fs::read(sandbox.state_dir().join("outbox.jsonl")).unwrap(),
+        b"pending-before-guard\n"
+    );
 }
 
 #[test]
@@ -3450,10 +3450,19 @@ fn ch37_scheduled_start_on_a_never_used_directory_writes_nothing() {
     assert_eq!(before.1, after.1);
 }
 
-/// 試験の実行ファイルを入れた配布物（圧縮に時間が掛かるので 1 回だけ作る）。
-fn test_exe_archive(entry: &str) -> &'static Vec<u8> {
-    static ARCHIVE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-    ARCHIVE.get_or_init(|| ch37_proc::zip_of(entry, &std::fs::read(ch37_proc::TEST_EXE).unwrap()))
+fn signed_test_exe_archive(sb: &ch37_proc::Sandbox, entry: &str) -> Vec<u8> {
+    let staged = sb.root().join("signed-update.exe");
+    std::fs::copy(ch37_proc::TEST_EXE, &staged).unwrap();
+    let private = sb.root().join("st64-label-test-key.pem");
+    let public = sb.root().join("st64-label-test-key.pub");
+    ch37_proc::sign_executable(&staged, &private, &public);
+    let signature_name = format!("ashiato-label-{}-build.sig", env!("ASHIATO_VERSION"));
+    let executable_bytes = std::fs::read(&staged).unwrap();
+    let signature_bytes = std::fs::read(staged.with_file_name(&signature_name)).unwrap();
+    ch37_proc::zip_files(&[
+        (entry, &executable_bytes),
+        (signature_name.as_str(), &signature_bytes),
+    ])
 }
 
 /// 更新の試験の準備: 版 `0.4.0` で収集し、手元の受け手が版 `0.5.0` の配布物を返す。
@@ -3469,7 +3478,7 @@ fn update_setup(sb: &mut Sandbox, staged: Option<&[u8]>) -> ch37_proc::ReleaseSe
     let entry = sb.exe.file_name().unwrap().to_string_lossy().into_owned();
     let archive = match staged {
         Some(bytes) => ch37_proc::zip_of(&entry, bytes),
-        None => test_exe_archive(&entry).clone(),
+        None => signed_test_exe_archive(sb, &entry),
     };
     ch37_proc::ReleaseServer::start("0.5.0", archive)
 }
