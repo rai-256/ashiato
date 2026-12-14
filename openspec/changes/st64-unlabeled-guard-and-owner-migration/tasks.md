@@ -57,7 +57,7 @@
 
 ## Task 4: 配る組み立てと試験の組み立てが信じる鍵
 
-- [ ] 4.1 インストーラと PC の収集アプリの `build.rs` が、組み立てた commit の `tools/release/label-keys/*.pub` の全部を信じる鍵として組み込む（無ければ空。組み立ては落とさない）。試験の組み立てだけが、実行のときに試験用の環境変数 `ASHIATO_SETUP_TEST_LABEL_PUBKEY`・`ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY` の公開鍵を 1 つ足す（D4（仮））。
+- [x] 4.1 インストーラと PC の収集アプリの `build.rs` が、組み立てた commit の `tools/release/label-keys/*.pub` の全部を信じる鍵として組み込む（無ければ空。組み立ては落とさない）。試験の組み立てだけが、実行のときに試験用の環境変数 `ASHIATO_SETUP_TEST_LABEL_PUBKEY`・`ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY` の公開鍵を 1 つ足す（D4（仮））。
   `tools/release/build.sh`・`package.sh` の `windows --test-build` を、サーバに加えて PC の収集アプリも試験の組み立てで組み、`label-key.sh test` の使い捨ての鍵で 2 つの zip の実行ファイルへの署名ファイル（番号は組み立ての版番号）を置き場に置き、公開鍵 `label-test-key.pub` は置き場の外（`<置き場>.label-test-key.pub`）に書き、秘密の鍵を消す形にする。`tools/release/check-artifacts.sh` の試験用の名前の一覧に 2 つの名前を足す。
   新しいスクリプト `tools/release/label-embed-check.sh`（使い捨ての作業木に使い捨ての公開鍵を `label-keys/` に置き、`ASHIATO_RELEASE=1` で PC の収集アプリを組み、正式版の置き場から、その鍵の署名ファイルと別の鍵の署名ファイルで起こして、通る／止まるを見る。配る組み立ての守りは Windows でしか起きないので、実地は CI の Windows の `package-windows` の job の段で走らせ、`--self-test` は偽の組み立てで段の順と判定の論理だけを見る）。
   試験: `package.sh --self-test` に `echo "== Scenario: 試験の組み立ての zip は、使い捨ての試験の鍵の署名ファイルを持ち、秘密の鍵を残さない"`・`check-artifacts.sh --self-test` に `echo "== Scenario: 配る形の実行ファイルは、試験の鍵の環境変数の名前を持たない"`・`build.sh --self-test` に `echo "== Scenario: 公開鍵の無い commit の配る組み立ても組める"`・`label-embed-check.sh` に `echo "== Scenario: 配る組み立ては、リポジトリに置いた公開鍵の署名ファイルを通し、ほかの鍵の署名ファイルを通さない"`。
