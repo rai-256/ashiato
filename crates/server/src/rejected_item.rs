@@ -22,6 +22,24 @@ fn should_record_for_endpoint(endpoint: &str, accepted: bool, reason: Option<&st
     accepted || endpoint != "ingest" || should_record_rejection(reason)
 }
 
+/// 端末が作った時刻を持つ欄（design の rejected_item: 記録は出来事の時刻、生存信号は `emitted_at`、
+/// 破棄の報告は `created_at`、原本の欠けの報告は `noticed_at`）。
+fn device_time_field(endpoint: &str) -> Option<&'static str> {
+    match endpoint {
+        "ingest" => Some("event_time"),
+        "heartbeat" => Some("emitted_at"),
+        "drops" => Some("created_at"),
+        "media_missing" => Some("noticed_at"),
+        _ => None,
+    }
+}
+
+fn device_time(endpoint: &str, item: &serde_json::Value) -> Option<chrono::DateTime<chrono::Utc>> {
+    item.get(device_time_field(endpoint)?)
+        .and_then(|v| v.as_str())
+        .and_then(|v| v.parse::<chrono::DateTime<chrono::Utc>>().ok())
+}
+
 pub(crate) fn item_content_key(item: &serde_json::Value) -> String {
     if let Some(id) = item
         .get("id")
@@ -131,13 +149,7 @@ pub(crate) async fn track_in_tx(
                 .and_then(|v| v.parse::<uuid::Uuid>().ok()),
         )
         .bind(key)
-        .bind(
-            item.get("created_at")
-                .or_else(|| item.get("emitted_at"))
-                .or_else(|| item.get("noticed_at"))
-                .and_then(|v| v.as_str())
-                .and_then(|v| v.parse::<chrono::DateTime<chrono::Utc>>().ok()),
-        )
+        .bind(device_time(endpoint, item))
         .bind(reason)
         .execute(&mut **tx)
         .await?;
@@ -146,6 +158,7 @@ pub(crate) async fn track_in_tx(
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -161,6 +174,37 @@ mod tests {
         let a = serde_json::json!({"id":"00000000-0000-0000-0000-000000000001", "raw":"same"});
         let b = serde_json::json!({"id":"00000000-0000-0000-0000-000000000002", "raw":"same"});
         assert_ne!(item_content_key(&a), item_content_key(&b));
+    }
+
+    #[test]
+    fn device_time_reads_each_endpoints_own_field() {
+        let item = serde_json::json!({
+            "event_time": "2026-06-01T02:00:00Z",
+            "emitted_at": "2026-06-01T03:00:00Z",
+            "created_at": "2026-06-01T04:00:00Z",
+            "noticed_at": "2026-06-01T05:00:00Z",
+        });
+        let at = |s: &str| s.parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+        assert_eq!(
+            device_time("ingest", &item),
+            Some(at("2026-06-01T02:00:00Z"))
+        );
+        assert_eq!(
+            device_time("heartbeat", &item),
+            Some(at("2026-06-01T03:00:00Z"))
+        );
+        assert_eq!(
+            device_time("drops", &item),
+            Some(at("2026-06-01T04:00:00Z"))
+        );
+        assert_eq!(
+            device_time("media_missing", &item),
+            Some(at("2026-06-01T05:00:00Z"))
+        );
+        assert_eq!(
+            device_time("ingest", &serde_json::json!({"event_time": "x"})),
+            None
+        );
     }
 
     #[test]

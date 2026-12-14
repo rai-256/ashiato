@@ -1,25 +1,33 @@
+#![allow(clippy::unwrap_used)]
+
 use crate::rejected_item::{track, PERMANENT_ERRORS};
-use crate::{ingest, App, IngestResult};
+use crate::App;
 use axum::body::Body;
-use axum::extract::State;
 use axum::http::header;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::http::{Method, Request};
-use axum::Json;
 use serde_json::json;
 use tower::ServiceExt as _;
 
+/// 控えの行: エンドポイント・端末・送った id・端末が作った時刻・理由・回数
+type RejectedRow = (
+    String,
+    Option<String>,
+    Option<uuid::Uuid>,
+    Option<chrono::DateTime<chrono::Utc>>,
+    String,
+    i64,
+);
+/// 控えの行: 論理ソース・端末・端末が作った時刻・理由
+type KeptRow = (
+    String,
+    Option<String>,
+    Option<chrono::DateTime<chrono::Utc>>,
+    Option<String>,
+);
+
 fn item(user: uuid::Uuid, id: &str) -> serde_json::Value {
     json!({"user_id":user,"id":id,"device_id":"device-a","logical_source":"c01-location","raw":"{\"v\":1}","created_at":"2026-12-14T01:00:00Z"})
-}
-
-fn auth() -> HeaderMap {
-    let mut h = HeaderMap::new();
-    h.insert(
-        "authorization",
-        "Bearer test-token-0123456789abcdef".parse().unwrap(),
-    );
-    h
 }
 
 async fn app() -> App {
@@ -44,20 +52,7 @@ async fn count(pool: &sqlx::PgPool, user: uuid::Uuid, endpoint: &str) -> i64 {
 }
 
 async fn post_ingest(app: &App, body: serde_json::Value) -> (StatusCode, Vec<serde_json::Value>) {
-    let request = Request::builder()
-        .method(Method::POST)
-        .uri("/ingest")
-        .header("content-type", "application/json")
-        .header("authorization", "Bearer test-token-0123456789abcdef")
-        .body(Body::from(body.to_string()))
-        .unwrap();
-    let response = crate::router(app.clone()).oneshot(request).await.unwrap();
-    let status = response.status();
-    let body = axum::body::to_bytes(response.into_body(), 1 << 20)
-        .await
-        .unwrap();
-    let results = serde_json::from_slice(&body).unwrap_or_default();
-    (status, results)
+    post_results(app, "/ingest", body).await
 }
 
 async fn post_endpoint(app: &App, endpoint: &str, body: serde_json::Value) -> StatusCode {
@@ -117,16 +112,56 @@ async fn st64_rejected_keeps_transient_record() {
     let app = app().await;
     let u = uuid::Uuid::new_v4();
     let id = uuid::Uuid::new_v4();
-    let (status, Json(result)): (StatusCode, Json<Vec<IngestResult>>) = ingest(
-        State(app.clone()),
-        auth(),
-        Json(json!([ingest_item(u, id, "unknown-source")])),
+    let mut x = ingest_item(u, id, "unknown-source");
+    x["device_id"] = json!("phone-a");
+    x["event_time"] = json!("2026-06-01T02:00:00Z");
+    let (status, results) = post_ingest(&app, json!([x])).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0]["accepted"], json!(false));
+    assert_eq!(results[0]["error"], json!("unknown_source"));
+    // 控えの行の中身: エンドポイント・端末・送った id・記録の出来事の時刻・理由
+    let rows: Vec<RejectedRow> = sqlx::query_as(
+        "SELECT endpoint, device_id, sent_id, device_created_at, reason, rejection_count
+           FROM core.rejected_item WHERE user_id=$1",
     )
+    .bind(u)
+    .fetch_all(&app.pool)
     .await
     .unwrap();
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(!result[0].accepted);
-    assert_eq!(count(&app.pool, u, "ingest").await, 1);
+    assert_eq!(
+        rows,
+        vec![(
+            "ingest".to_owned(),
+            Some("phone-a".to_owned()),
+            Some(id),
+            Some("2026-06-01T02:00:00Z".parse().unwrap()),
+            "unknown_source".to_owned(),
+            1,
+        )]
+    );
+    // 記録の中身は残らない: 控えの表に中身を持つ列が無く、記録の表にも入らない
+    let columns: Vec<String> = sqlx::query_scalar(
+        "SELECT column_name::text FROM information_schema.columns
+          WHERE table_schema='core' AND table_name='rejected_item' ORDER BY column_name",
+    )
+    .fetch_all(&app.pool)
+    .await
+    .unwrap();
+    assert!(
+        !columns
+            .iter()
+            .any(|c| ["raw", "payload", "body", "content"].contains(&c.as_str())),
+        "控えの表が中身の列を持つ: {columns:?}"
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM core.event WHERE user_id=$1")
+            .bind(u)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap(),
+        0
+    );
 }
 
 #[tokio::test]
@@ -167,13 +202,68 @@ async fn st64_rejected_acceptance_deletes_record() {
     let source = crate::testdb::source_of_kind(&app.pool, "st64-ingest", "none").await;
     let bad = ingest_item(u, id, "unknown-source");
     let good = ingest_item(u, id, &source);
-    let _ = ingest(State(app.clone()), auth(), Json(json!([bad])))
-        .await
-        .unwrap();
-    let _ = ingest(State(app.clone()), auth(), Json(json!([good])))
-        .await
-        .unwrap();
+    // GIVEN: 記録 1 件を理由 unknown_source で控えている
+    let (status, first) = post_ingest(&app, json!([bad])).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(first[0]["error"], json!("unknown_source"));
+    assert_eq!(count(&app.pool, u, "ingest").await, 1);
+    // WHEN: 論理ソースを登録簿に足した後で、同じ id の記録をもう一度送る
+    let (status, second) = post_ingest(&app, json!([good])).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(second[0]["accepted"], json!(true));
+    assert_eq!(second[0]["duplicate"], json!(false));
+    // THEN: その控えの行は消える
     assert_eq!(count(&app.pool, u, "ingest").await, 0);
+}
+
+async fn post_results(
+    app: &App,
+    path: &str,
+    body: serde_json::Value,
+) -> (StatusCode, Vec<serde_json::Value>) {
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri(path)
+        .header("content-type", "application/json")
+        .header("authorization", "Bearer test-token-0123456789abcdef")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let response = crate::router(app.clone()).oneshot(request).await.unwrap();
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    (status, serde_json::from_slice(&body).unwrap_or_default())
+}
+
+#[tokio::test]
+// Scenario: 重複として受け付けたときも、控えを消す
+async fn st64_rejected_duplicate_heartbeat_deletes_record() {
+    let app = app().await;
+    let u = uuid::Uuid::new_v4();
+    let source = crate::testdb::source(&app.pool, "st64-hb-dup", 21_600).await;
+    let hb = json!({
+        "id": uuid::Uuid::new_v4(), "user_id": u, "logical_source": source,
+        "device_id": "phone-a", "emitted_at": "2026-06-01T02:00:00Z", "capturable": true,
+        "blockers": [], "attempts": 6, "successes": 6, "raw": "{\"alive\":true}",
+    });
+    // GIVEN: 生存信号 1 件が格納済み
+    let (status, first) = post_results(&app, "/heartbeat", json!([hb.clone()])).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first[0]["accepted"], json!(true));
+    assert_eq!(first[0]["duplicate"], json!(false));
+    // GIVEN: 同じ id の生存信号の控えが残っている
+    track(&app.pool, "heartbeat", &hb, false, Some("malformed"))
+        .await
+        .unwrap();
+    assert_eq!(count(&app.pool, u, "heartbeat").await, 1);
+    // WHEN: 同じ生存信号をもう一度送り、重複として受け付けられる
+    let (status, second) = post_results(&app, "/heartbeat", json!([hb])).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(second[0]["accepted"], json!(true));
+    assert_eq!(second[0]["duplicate"], json!(true));
+    // THEN: その控えの行は消える
+    assert_eq!(count(&app.pool, u, "heartbeat").await, 0);
 }
 
 #[tokio::test]
@@ -183,22 +273,22 @@ async fn st64_rejected_duplicate_acceptance_deletes_record() {
     let u = uuid::Uuid::new_v4();
     let id = uuid::Uuid::new_v4();
     let source = crate::testdb::source_of_kind(&app.pool, "st64-ingest-dup", "none").await;
-    let bad = ingest_item(u, id, "unknown-source");
     let good = ingest_item(u, id, &source);
-    let _ = ingest(State(app.clone()), auth(), Json(json!([bad])))
+    // GIVEN: 記録 1 件が格納済み
+    let (status, first) = post_ingest(&app, json!([good.clone()])).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first[0]["accepted"], json!(true));
+    assert_eq!(first[0]["duplicate"], json!(false));
+    // GIVEN: 同じ id の記録の控えが残っている
+    track(&app.pool, "ingest", &good, false, Some("unknown_source"))
         .await
         .unwrap();
-    let (status, Json(results)): (StatusCode, Json<Vec<IngestResult>>) = ingest(
-        State(app.clone()),
-        auth(),
-        Json(json!([good.clone(), good])),
-    )
-    .await
-    .unwrap();
+    assert_eq!(count(&app.pool, u, "ingest").await, 1);
+    // WHEN: 同じ記録をもう一度送り、重複として受け付けられる
+    let (status, second) = post_ingest(&app, json!([good])).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(results.len(), 2);
-    assert!(results[0].accepted);
-    assert!(results[1].accepted && results[1].duplicate);
+    assert_eq!(second[0]["accepted"], json!(true));
+    assert_eq!(second[0]["duplicate"], json!(true));
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT count(*) FROM core.event WHERE user_id=$1 AND id=$2")
             .bind(u)
@@ -208,6 +298,7 @@ async fn st64_rejected_duplicate_acceptance_deletes_record() {
             .unwrap(),
         1
     );
+    // THEN: その控えの行は消える
     assert_eq!(count(&app.pool, u, "ingest").await, 0);
 }
 
@@ -298,8 +389,9 @@ async fn st64_rejected_drop_acceptance_does_not_delete_ingest() {
     }]);
     assert_eq!(post_endpoint(&app, "drops", report).await, StatusCode::OK);
     // THEN: 6/1 02:00 の控えは残る
-    let kept: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT logical_source, device_id, reason FROM core.rejected_item WHERE user_id=$1 AND endpoint='ingest'",
+    let kept: Vec<KeptRow> = sqlx::query_as(
+        "SELECT logical_source, device_id, device_created_at, reason
+           FROM core.rejected_item WHERE user_id=$1 AND endpoint='ingest'",
     )
     .bind(u)
     .fetch_all(&app.pool)
@@ -310,6 +402,7 @@ async fn st64_rejected_drop_acceptance_does_not_delete_ingest() {
         vec![(
             "c01-location".to_owned(),
             Some("phone-a".to_owned()),
+            Some("2026-06-01T02:00:00Z".parse().unwrap()),
             Some("unknown_field".to_owned())
         )]
     );

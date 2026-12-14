@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used)]
+
 use crate::rejected_item::track;
 use crate::testdb;
 use crate::{ingest, last_received_report, App, IngestResult};
@@ -252,7 +254,16 @@ async fn blocked_at(
     reason: &str,
     created_at: &str,
 ) {
-    let item = serde_json::json!({"user_id":user,"id":uuid::Uuid::new_v4(),"device_id":device,"logical_source":"c01-location","raw":"{}","created_at":created_at});
+    let mut item = serde_json::json!({"user_id":user,"id":uuid::Uuid::new_v4(),"device_id":device,"logical_source":"c01-location","raw":"{}"});
+    // 端末が作った時刻は、エンドポイントごとの欄で届く
+    let field = match endpoint {
+        "ingest" => "event_time",
+        "heartbeat" => "emitted_at",
+        "drops" => "created_at",
+        "media_missing" => "noticed_at",
+        other => panic!("未知のエンドポイント {other}"),
+    };
+    item[field] = serde_json::json!(created_at);
     track(&app.pool, endpoint, &item, false, Some(reason))
         .await
         .unwrap();
