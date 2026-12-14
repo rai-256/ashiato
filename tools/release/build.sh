@@ -225,10 +225,10 @@ extract_zip() {
   elif command -v powershell.exe >/dev/null 2>&1; then
     command -v cygpath >/dev/null 2>&1 && ps_archive="$(cygpath -w "$archive")" && ps_destination="$(cygpath -w "$destination")"
     powershell.exe -NoProfile -NonInteractive -Command \
-      "Expand-Archive -LiteralPath '$ps_archive' -DestinationPath '$ps_destination' -Force"
+      "\$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath '$ps_archive' -DestinationPath '$ps_destination' -Force"
   elif command -v pwsh >/dev/null 2>&1; then
     pwsh -NoProfile -NonInteractive -Command \
-      "Expand-Archive -LiteralPath '$archive' -DestinationPath '$destination' -Force"
+      "\$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath '$archive' -DestinationPath '$destination' -Force"
   else
     die "zip を展開する道具が無い（unzip / PowerShell）"
   fi
@@ -394,6 +394,7 @@ self_test() {
 #!/bin/bash
 set -euo pipefail
 [[ "$*" == *Expand-Archive* ]] || exit 71
+[[ "$*" == *"\$ErrorActionPreference = 'Stop';"* ]] || exit 72
 exec /usr/bin/unzip -q "${FAKE_ARCHIVE:?}" -d "${FAKE_DEST:?}"
 EOF
   chmod +x "$fakebin/powershell.exe"

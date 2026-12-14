@@ -38,7 +38,7 @@ pub const WATCH_UNREACHABLE_AFTER: Duration = Duration::hours(24);
 const UNREACHABLE_TITLE: &str = "サーバに届きません";
 
 /// 見張りの通知の口。途切れの通知（札 `outage`）に加えて、札 `watch-unreachable` を出し・消す。
-pub trait WatchToaster: Toaster {
+pub trait WatchToaster: Toaster + crate::server_alert_notice::ServerAlertToaster {
     fn show_unreachable(&self, xml: &str) -> anyhow::Result<()>;
     fn dismiss_unreachable(&self) -> anyhow::Result<()>;
 }
@@ -154,10 +154,12 @@ fn dismiss_unreachable(
 ///
 /// `autostart_present` は自動起動のスクリプトがいまあるか。**無ければ何もしない** —— 本人がスクリプトを消して
 /// 自動起動を止めた後も、残ったタスクが毎時途切れを鳴らし続けないため（review/code.md R8。design D8（仮））。
+#[allow(clippy::too_many_arguments)]
 pub fn run_once(
     cfg: &Config,
     autostart_present: bool,
     query: &dyn OutageQuery,
+    server_alert_query: &dyn crate::server_alert_notice::ServerAlertQuery,
     toaster: &dyn WatchToaster,
     now: DateTime<Utc>,
     offset_min: i32,
@@ -231,6 +233,10 @@ pub fn run_once(
         let decision = decide_for_watch(&NoticeStore::new(&cfg.state_dir).load(), &result);
         apply_decision(&decision, toaster, &NoticeStore::new(&cfg.state_dir), log);
     }
+    let alert_result = server_alert_query.fetch(&cfg.device_id);
+    let alert_store = crate::server_alert_notice::NoticeStore::new(&cfg.state_dir);
+    let alert_decision = crate::server_alert_notice::decide(&alert_store.load(), &alert_result);
+    crate::server_alert_notice::apply_decision(&alert_decision, toaster, &alert_store, log);
     if state != before {
         if let Err(e) = watch_store.save(&state) {
             log(telemetry::line(
@@ -335,6 +341,47 @@ mod tests {
         }
     }
 
+    impl crate::server_alert_notice::ServerAlertToaster for FakeToaster {
+        fn show_backup(&self, xml: &str, sound: bool) -> anyhow::Result<()> {
+            <Self as Toaster>::show(self, xml, sound)
+        }
+        fn dismiss_backup(&self) -> anyhow::Result<()> {
+            <Self as Toaster>::dismiss(self)
+        }
+    }
+
+    #[derive(Debug, Default)]
+    struct FakeAlertQuery {
+        replies: Mutex<Vec<crate::server_alert_notice::ServerAlertResult>>,
+        asked: Mutex<Vec<String>>,
+    }
+
+    impl FakeAlertQuery {
+        fn replying(replies: Vec<crate::server_alert_notice::ServerAlertResult>) -> Self {
+            Self {
+                replies: Mutex::new(replies),
+                asked: Mutex::default(),
+            }
+        }
+        fn asked(&self) -> Vec<String> {
+            self.asked.lock().unwrap().clone()
+        }
+    }
+
+    impl crate::server_alert_notice::ServerAlertQuery for FakeAlertQuery {
+        fn fetch(&self, device_id: &str) -> crate::server_alert_notice::ServerAlertResult {
+            self.asked.lock().unwrap().push(device_id.to_owned());
+            let mut replies = self.replies.lock().unwrap();
+            if replies.len() > 1 {
+                replies.remove(0)
+            } else {
+                replies.first().cloned().unwrap_or(
+                    crate::server_alert_notice::ServerAlertResult::Ready(Vec::new()),
+                )
+            }
+        }
+    }
+
     fn at(s: &str) -> DateTime<Utc> {
         s.parse().unwrap()
     }
@@ -385,13 +432,169 @@ mod tests {
         OutageResult::Ready(o)
     }
 
+    fn server_alert() -> crate::server_alert_notice::ServerAlert {
+        crate::server_alert_notice::ServerAlert {
+            alert_id: 39,
+            domain: "backup".into(),
+            kind: "backup_stale".into(),
+            since: at("2026-12-10T08:00:00Z"),
+            last_success_at: None,
+        }
+    }
+
+    #[test]
+    fn ch39_watch_run_reads_server_alerts_when_collector_is_stopped() {
+        // Scenario: PC の収集アプリが止まっていれば見張りがサーバの異常を知らせる
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config(dir.path());
+        touched(dir.path(), Duration::hours(3));
+        let outage = FakeQuery::replying(vec![ready(vec![])]);
+        let alerts =
+            FakeAlertQuery::replying(vec![crate::server_alert_notice::ServerAlertResult::Ready(
+                vec![server_alert()],
+            )]);
+        let toaster = FakeToaster::default();
+        assert_eq!(
+            run_once(
+                &cfg,
+                true,
+                &outage,
+                &alerts,
+                &toaster,
+                now(),
+                540,
+                &mut |_| {}
+            ),
+            Outcome::Queried
+        );
+        assert_eq!(alerts.asked(), vec!["pc-watch-01"]);
+        assert!(toaster
+            .events()
+            .iter()
+            .any(|e| e.contains("バックアップが取れていません")));
+    }
+
+    #[test]
+    fn ch39_watch_run_uses_the_same_server_alert_notice_state_as_collector() {
+        // Scenario: 見張りが鳴らしたサーバの異常で PC の収集アプリは鳴り直さない
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config(dir.path());
+        touched(dir.path(), Duration::hours(3));
+        let outage = FakeQuery::replying(vec![ready(vec![])]);
+        let alerts: std::sync::Arc<dyn crate::server_alert_notice::ServerAlertQuery> =
+            std::sync::Arc::new(FakeAlertQuery::replying(vec![
+                crate::server_alert_notice::ServerAlertResult::Ready(vec![server_alert()]),
+            ]));
+        let toaster_impl = std::sync::Arc::new(FakeToaster::default());
+        let toaster: std::sync::Arc<dyn WatchToaster> = toaster_impl.clone();
+        let poller_toaster: std::sync::Arc<dyn crate::server_alert_notice::ServerAlertToaster> =
+            toaster_impl.clone();
+        run_once(
+            &cfg,
+            true,
+            &outage,
+            &*alerts,
+            &*toaster,
+            now(),
+            540,
+            &mut |_| {},
+        );
+        let mut poller = crate::server_alert_notice::ServerAlertPoller::new(
+            std::sync::Arc::clone(&alerts),
+            poller_toaster,
+            crate::server_alert_notice::NoticeStore::new(dir.path()),
+            |_| {},
+        );
+        poller.poll("pc-watch-01");
+        poller.wait();
+        let events = toaster_impl.events();
+        assert_eq!(
+            events.len(),
+            2,
+            "見張りと収集アプリの入口を通った通知: {events:?}"
+        );
+        assert!(
+            events[0].starts_with("show:sound:"),
+            "見張りは音つき: {events:?}"
+        );
+        assert!(
+            events[1].starts_with("show:silent:"),
+            "収集アプリは音なし: {events:?}"
+        );
+        assert!(
+            events[1]
+                .trim_start_matches("show:silent:")
+                .replace(r#"<audio silent="true"/>"#, "")
+                == events[0].trim_start_matches("show:sound:"),
+            "同じ内容を音なしで差し替える: {events:?}"
+        );
+    }
+
+    #[test]
+    fn ch39_watch_run_reads_server_alerts_even_when_outage_query_is_unreachable() {
+        // 途切れの問い合わせが届かなくても、サーバの異常の一覧は読む。
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config(dir.path());
+        touched(dir.path(), Duration::hours(3));
+        let outage = FakeQuery::replying(vec![OutageResult::Unreachable]);
+        let alerts =
+            FakeAlertQuery::replying(vec![crate::server_alert_notice::ServerAlertResult::Ready(
+                vec![],
+            )]);
+        let toaster = FakeToaster::default();
+        run_once(
+            &cfg,
+            true,
+            &outage,
+            &alerts,
+            &toaster,
+            now(),
+            540,
+            &mut |_| {},
+        );
+        assert_eq!(alerts.asked().len(), 1);
+    }
+
     fn watch(
         cfg: &Config,
         query: &FakeQuery,
         toaster: &FakeToaster,
         at_time: DateTime<Utc>,
     ) -> Outcome {
-        run_once(cfg, true, query, toaster, at_time, 540, &mut |_| {})
+        let alerts =
+            FakeAlertQuery::replying(vec![crate::server_alert_notice::ServerAlertResult::Ready(
+                Vec::new(),
+            )]);
+        run_once(
+            cfg,
+            true,
+            query,
+            &alerts,
+            toaster,
+            at_time,
+            540,
+            &mut |_| {},
+        )
+    }
+
+    fn watch_with_alert_observation(
+        cfg: &Config,
+        query: &FakeQuery,
+        toaster: &FakeToaster,
+        at_time: DateTime<Utc>,
+    ) -> (Outcome, Vec<String>) {
+        let alerts = FakeAlertQuery::replying(vec![]);
+        let outcome = run_once(
+            cfg,
+            true,
+            query,
+            &alerts,
+            toaster,
+            at_time,
+            540,
+            &mut |_| {},
+        );
+        (outcome, alerts.asked())
     }
 
     #[test]
@@ -408,11 +611,10 @@ mod tests {
         touched(dir.path(), Duration::minutes(2));
         let query = FakeQuery::replying(vec![ready(vec![location()])]);
         let toaster = FakeToaster::default();
-        assert_eq!(
-            watch(&cfg, &query, &toaster, now()),
-            Outcome::CollectorAlive
-        );
+        let (outcome, alert_asked) = watch_with_alert_observation(&cfg, &query, &toaster, now());
+        assert_eq!(outcome, Outcome::CollectorAlive);
         assert!(query.asked().is_empty());
+        assert!(alert_asked.is_empty());
         assert!(toaster.events().is_empty());
     }
 
@@ -423,9 +625,26 @@ mod tests {
         let cfg = config(dir.path());
         touched(dir.path(), Duration::hours(3));
         let query = FakeQuery::replying(vec![ready(vec![location()])]);
+        let alerts =
+            FakeAlertQuery::replying(vec![crate::server_alert_notice::ServerAlertResult::Ready(
+                vec![],
+            )]);
         let toaster = FakeToaster::default();
-        assert_eq!(watch(&cfg, &query, &toaster, now()), Outcome::Queried);
+        assert_eq!(
+            run_once(
+                &cfg,
+                true,
+                &query,
+                &alerts,
+                &toaster,
+                now(),
+                540,
+                &mut |_| {},
+            ),
+            Outcome::Queried
+        );
         assert_eq!(query.asked(), vec!["pc-watch-01".to_string()]);
+        assert_eq!(alerts.asked(), vec!["pc-watch-01".to_string()]);
         let events = toaster.events();
         assert_eq!(events.len(), 1, "{events:?}");
         assert!(events[0].starts_with("show:sound:"), "{events:?}");
@@ -511,9 +730,15 @@ mod tests {
         std::fs::write(&outbox, "{\"a\":1}\n".repeat(5)).unwrap();
         let query = FakeQuery::replying(vec![ready(vec![])]);
         let toaster = FakeToaster::default();
-        watch(&cfg, &query, &toaster, now());
+        let (outcome, alert_asked) = watch_with_alert_observation(&cfg, &query, &toaster, now());
+        assert_eq!(outcome, Outcome::Queried);
         // 見張りの口は問い合わせだけ。未送信は 5 件のまま
         assert_eq!(query.asked().len(), 1);
+        assert_eq!(
+            alert_asked,
+            vec!["pc-watch-01".to_string()],
+            "一覧は停止時に問い合わせる"
+        );
         assert_eq!(std::fs::read_to_string(&outbox).unwrap().lines().count(), 5);
     }
 
@@ -527,8 +752,10 @@ mod tests {
         touched(dir.path(), Duration::hours(3));
         let query = FakeQuery::replying(vec![ready(vec![location()])]);
         let toaster = FakeToaster::default();
-        assert_eq!(watch(&cfg, &query, &toaster, now()), Outcome::Idle);
+        let (outcome, alert_asked) = watch_with_alert_observation(&cfg, &query, &toaster, now());
+        assert_eq!(outcome, Outcome::Idle);
         assert!(query.asked().is_empty());
+        assert!(alert_asked.is_empty());
         assert!(toaster.events().is_empty());
     }
 
@@ -578,9 +805,20 @@ mod tests {
         touched(dir.path(), Duration::hours(3));
         let query = FakeQuery::replying(vec![ready(vec![location()])]);
         let toaster = FakeToaster::default();
-        let outcome = run_once(&cfg, false, &query, &toaster, now(), 540, &mut |_| {});
+        let alerts = FakeAlertQuery::replying(vec![]);
+        let outcome = run_once(
+            &cfg,
+            false,
+            &query,
+            &alerts,
+            &toaster,
+            now(),
+            540,
+            &mut |_| {},
+        );
         assert_eq!(outcome, Outcome::Idle);
         assert!(query.asked().is_empty(), "問い合わせない");
+        assert!(alerts.asked().is_empty(), "サーバの異常も問い合わせない");
         assert!(toaster.events().is_empty(), "通知を出さない");
         // 同じ PC でスクリプトがあれば問い合わせて鳴らす（試験の材料が効いていることの対照）
         assert_eq!(watch(&cfg, &query, &toaster, now()), Outcome::Queried);
@@ -603,8 +841,10 @@ mod tests {
         touched(dir.path(), Duration::hours(3));
         let query = FakeQuery::replying(vec![ready(vec![location()])]);
         let toaster = FakeToaster::default();
-        assert_eq!(watch(&cfg, &query, &toaster, now()), Outcome::Idle);
+        let (outcome, alert_asked) = watch_with_alert_observation(&cfg, &query, &toaster, now());
+        assert_eq!(outcome, Outcome::Idle);
         assert!(query.asked().is_empty());
+        assert!(alert_asked.is_empty());
         assert!(toaster.events().is_empty());
     }
 
@@ -681,11 +921,13 @@ mod tests {
             .fail_dismiss
             .store(true, std::sync::atomic::Ordering::Relaxed);
         let up = FakeQuery::replying(vec![ready(vec![])]);
+        let alerts = FakeAlertQuery::replying(vec![]);
         let mut logs = Vec::new();
         run_once(
             &cfg,
             true,
             &up,
+            &alerts,
             &toaster,
             first + Duration::hours(26),
             540,
@@ -740,9 +982,17 @@ mod tests {
         // 2 回目の不達の期間（2026-12-11T15:00Z = 端末の 12/12 00:00）
         let second = first + Duration::hours(27);
         let mut logs = Vec::new();
-        run_once(&cfg, true, &down, &toaster, second, 540, &mut |l| {
-            logs.push(l)
-        });
+        let alerts = FakeAlertQuery::replying(vec![]);
+        run_once(
+            &cfg,
+            true,
+            &down,
+            &alerts,
+            &toaster,
+            second,
+            540,
+            &mut |l| logs.push(l),
+        );
         let state = WatchStore::new(dir.path()).load();
         assert_eq!(state.unreachable_since, Some(second));
         assert!(!state.notified, "新しい期間を始めたら覚えを下ろす");

@@ -50,6 +50,26 @@ const ja = {
     toCoverage: "稼働状況を見る",
   },
 
+  /** 見出しの上のサーバの異常の帯（ServerAlertBand.tsx / serverAlerts.ts。CH39 / design D7（仮）・D10（仮））。携帯と PC の通知と同じ言葉 */
+  serverAlert: {
+    line: (title: string, body: string): string => `${title}（${body}）`,
+    backup_stale: {
+      title: "バックアップが取れていません",
+      body: (at: string | null): string => (at === null ? "まだ一度も取れていません" : `最後に取れたのは ${at} です`),
+    },
+    backup_chosen_unavailable: {
+      title: "選んだ置き場にバックアップが届いていません",
+      body: (at: string | null): string =>
+        at === null
+          ? "選んだ置き場にはまだ一度も取れていません。いまは既定の置き場にだけ取っています"
+          : `選んだ置き場に最後に取れたのは ${at} です。いまは既定の置き場にだけ取っています`,
+    },
+    backup_unreadable: {
+      title: "バックアップの状態を読めません",
+      body: (): string => "サーバのバックアップの設定か状態の記録を確かめてください",
+    },
+  },
+
   /** S-7 設定（SettingsView.tsx。ST33 / design D13）。文面は仮（D13 の反転条件） */
   settings: {
     title: "設定",

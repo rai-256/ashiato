@@ -227,6 +227,8 @@ jobs:
       # 拠点外へ書き出す部品を持たない（NFR-15 / design D14）。一覧は台本の中
       - run: ./tools/check-offsite.sh --self-test
       - run: ./tools/check-offsite.sh
+      # サーバの異常の知らせに外の中継の部品を使わない（CH39 / tasks 11.1）。自己試験も中で走る
+      - run: ./tools/check-no-push-relay.sh
       - run: ./tools/check-updater-deps.sh --self-test
       - run: ./tools/check-updater-deps.sh
       - run: ./tools/check-exposure.sh --self-test

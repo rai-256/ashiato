@@ -14,15 +14,17 @@ import { SCHEMES } from "./tokens";
 import { ApprovalBand } from "./ApprovalBand";
 import { UpdateBand } from "./UpdateBand";
 import { OutageBand } from "./OutageBand";
+import { ServerAlertBand } from "./ServerAlertBand";
 
 const m = msg("root");
 
-/** 見出しの上の帯（更新と、途切れ・送れていないソース（CH35）と、衛星の承認待ち。ST38 / design D10）。どの頁にも付く。 */
+/** 見出しの上の帯（更新と、途切れ・送れていないソース（CH35）と、サーバの異常（CH39）と、衛星の承認待ち。ST38 / design D10）。どの頁にも付く。 */
 function Bands(): React.ReactElement {
   return (
     <>
       <UpdateBand />
       <OutageBand />
+      <ServerAlertBand />
       <ApprovalBand />
     </>
   );
