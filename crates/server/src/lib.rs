@@ -16,6 +16,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::Connection as _;
+use std::io::Write as _;
 use tower_http::set_header::SetResponseHeaderLayer;
 
 /// この S-01 の組み立ての印 `<版番号>+<commit>[.dirty][.debug]`（ST49 / design D5）。
@@ -255,6 +256,7 @@ mod purge_visible_tests;
 /// 登録簿の本物の行を、全移行を当てた後の状態で見る（ST07 / design D2）。
 #[cfg(test)]
 mod registry_tests;
+pub mod rejected_item;
 /// 衛星の識別子と名前の形（ST29 / design D2 / D5 / D15）。DB に触らない。
 pub mod satellite;
 /// 衛星の求めの読み出しの記録（ST29 / design D4 / D8 / D9）。
@@ -639,6 +641,113 @@ pub async fn run_update_history(mut args: impl Iterator<Item = String>) -> anyho
         }
         _ => anyhow::bail!("知らない update-history の操作"),
     }
+}
+
+/// `ashiato-server last-received`。所有者の loopback 接続で読むだけの診断口（ST64 / D10）。
+pub async fn run_last_received(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
+    let mut now = chrono::Utc::now();
+    while let Some(arg) = args.next() {
+        anyhow::ensure!(
+            arg == "--now",
+            "last-received は --now <RFC3339> が必要です"
+        );
+        now = args.next().context("--now の値が必要です")?.parse()?;
+    }
+    let url = std::env::var("DATABASE_OWNER_URL").context("DATABASE_OWNER_URL が未設定")?;
+    anyhow::ensure!(net_guard::db_host_is_local(&url), "DB は loopback に限る");
+    let mut conn = sqlx::PgConnection::connect(&url).await?;
+    let output = |value: serde_json::Value| -> anyhow::Result<()> {
+        let mut stdout = std::io::stdout().lock();
+        writeln!(stdout, "{value}")?;
+        Ok(())
+    };
+    let blocked: std::collections::HashSet<(uuid::Uuid, String)> =
+        sqlx::query_as::<_, (uuid::Uuid, Option<String>)>(
+            "SELECT DISTINCT user_id, device_id FROM core.rejected_item
+          WHERE device_id IS NOT NULL AND sent_id IS NOT NULL",
+        )
+        .fetch_all(&mut conn)
+        .await?
+        .into_iter()
+        .filter_map(|(user, device)| device.map(|device| (user, device)))
+        .collect();
+    let events: Vec<(
+        uuid::Uuid,
+        Option<String>,
+        String,
+        chrono::DateTime<chrono::Utc>,
+        chrono::DateTime<chrono::Utc>,
+    )> = sqlx::query_as(
+        "SELECT user_id, device_id, logical_source, max(ingest_time), max(event_time)
+           FROM core.event GROUP BY user_id, device_id, logical_source
+           ORDER BY user_id, device_id NULLS FIRST, logical_source",
+    )
+    .fetch_all(&mut conn)
+    .await?;
+    for (user, device, source, received, created) in events {
+        let minutes = (now - received).num_minutes().max(0);
+        let status = if device
+            .as_ref()
+            .is_some_and(|device| blocked.contains(&(user, device.clone())))
+        {
+            "まだ（断った記録が残っている）"
+        } else if source == "c01-location" || source == "c01-location-fix" {
+            if minutes <= 10 {
+                "追いついた"
+            } else {
+                "まだ"
+            }
+        } else {
+            "判定できない"
+        };
+        output(serde_json::json!({
+            "kind":"record", "user_id":user, "device_id":device,
+            "logical_source":source, "last_received_at":received,
+            "last_created_at":created, "minutes_ago":minutes, "status":status
+        }))?;
+    }
+    let heartbeats: Vec<(
+        uuid::Uuid,
+        Option<String>,
+        String,
+        chrono::DateTime<chrono::Utc>,
+        chrono::DateTime<chrono::Utc>,
+    )> = sqlx::query_as(
+        "SELECT user_id, device_id, logical_source, max(received_at), max(emitted_at)
+           FROM core.heartbeat GROUP BY user_id, device_id, logical_source
+           ORDER BY user_id, device_id NULLS FIRST, logical_source",
+    )
+    .fetch_all(&mut conn)
+    .await?;
+    for (user, device, source, received, created) in heartbeats {
+        output(serde_json::json!({
+            "kind":"heartbeat", "user_id":user, "device_id":device,
+            "logical_source":source, "last_received_at":received,
+            "last_created_at":created
+        }))?;
+    }
+    let pending: Vec<(
+        Option<String>,
+        String,
+        String,
+        i64,
+        Option<chrono::DateTime<chrono::Utc>>,
+    )> = sqlx::query_as(
+        "SELECT device_id, endpoint, reason, count(*), min(device_created_at)
+           FROM core.rejected_item
+          GROUP BY device_id, endpoint, reason
+          ORDER BY device_id NULLS FIRST, endpoint, reason",
+    )
+    .fetch_all(&mut conn)
+    .await?;
+    for (device, endpoint, reason, count, oldest) in pending {
+        output(serde_json::json!({
+            "kind":"rejected", "device_id":device, "endpoint":endpoint,
+            "reason":reason, "count":count,
+            "oldest_created_at":oldest, "判定に入れない控え": device.is_none()
+        }))?;
+    }
+    Ok(())
 }
 
 /// 取り込み器の内部の App が持つ画面の合言葉。**HTTP に出さない**ので使われない（ログインの口を通らない）。
@@ -2638,6 +2747,20 @@ pub(crate) async fn ingest_route(
             ),
             None => ingest_one(&app, item, writer).await?,
         });
+        let result = results.last().expect("直前に結果を追加");
+        let reason = result.error.map(|e| match serde_json::to_value(e) {
+            Ok(value) => value.as_str().unwrap_or("unknown").to_owned(),
+            Err(_) => "unknown".to_owned(),
+        });
+        rejected_item::track(
+            &app.pool,
+            "ingest",
+            item,
+            result.accepted,
+            reason.as_deref(),
+        )
+        .await
+        .map_err(|e| internal_at("rejected_item.ingest", e))?;
     }
 
     // **位置を受け入れた日の滞在を作り直す**（ST16 / Q6 / design D5）。まとめ送り 1 回につき、日ごと・利用者ごとに 1 回。
@@ -3975,6 +4098,24 @@ pub(crate) async fn heartbeat_post_route(
             },
             None => heartbeat_one(&app, item).await?,
         });
+        let result = results.last().expect("直前に結果を追加");
+        let reason = result
+            .error
+            .map(|e| {
+                serde_json::to_value(e)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_owned))
+            })
+            .flatten();
+        crate::rejected_item::track(
+            &app.pool,
+            "heartbeat",
+            item,
+            result.accepted,
+            reason.as_deref(),
+        )
+        .await
+        .map_err(|e| crate::internal_at("rejected_item.heartbeat", e))?;
     }
     let code = if results.iter().any(|r| r.accepted) {
         StatusCode::OK

@@ -104,7 +104,7 @@
 
 ## Task 9: 本人の機器に入った移行の凍結
 
-- [ ] 9.1 `tools/release/owner-installed.txt` に `de49710d1` の 40 桁を書き（1 行に 1 つ。`#` の行は注記）、`tools/check-released-migrations.sh` が記録のタグ `v[0-9]*` に加えて一覧の commit を配った版として数える（読めない commit は落ちる。一覧が `de49710d1` を持たなければ落ちる。D9）。CI の検査の job が一覧の commit を取り寄せられる履歴の深さか確かめ、足りなければ取り寄せを直す。
+- [x] 9.1 `tools/release/owner-installed.txt` に `de49710d1` の 40 桁を書き（1 行に 1 つ。`#` の行は注記）、`tools/check-released-migrations.sh` が記録のタグ `v[0-9]*` に加えて一覧の commit を配った版として数える（読めない commit は落ちる。一覧が `de49710d1` を持たなければ落ちる。D9）。CI の検査の job が一覧の commit を取り寄せられる履歴の深さか確かめ、足りなければ取り寄せを直す。
   試験（`check-released-migrations.sh --self-test` に足す。使い捨ての木）: `echo "== Scenario: 本人の機器に入った版の移行を変えると、配った移行の検査が落ちる"`・`本人の機器に入った版の後に移行を足すのは止めない`・`一覧の commit を読めなければ、検査は落ちる`・`リポジトリの一覧から本人の機器の commit を消すと、検査は落ちる`
   検証: `tools/check-released-migrations.sh --self-test` rc=0 / `tools/check-released-migrations.sh` rc=0 / `tools/check-migrations.sh` rc=0
   例外（2026-12-14 本人が承認した (1)。D9）: ST24 `e93517b5d` が当て直しの守りを足した 2 つの移行は、`migrations/LINEAGE` の `rewritten … # sha256=<64 桁>` で認めた中身に固定する。検査は本人の機器の commit の中身か記録した sha256 と同じときだけ通し、それ以外の書き換えと sha256 の無い・形の違う例外の行を落とす。`--self-test` に、例外で認めた中身なら通る・例外の移行を更に書き換えると落ちる・sha256 の無い／形の違う例外の行で落ちる場合を足す

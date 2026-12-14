@@ -85,3 +85,4 @@
 202612081000_satellite_read_ledger_endpoint
 # CH35: 生存信号の未送信の件数と最も古い積んだ時刻（design D2・D3（仮））
 202612081200_heartbeat_unsent
+202612141000_rejected_item

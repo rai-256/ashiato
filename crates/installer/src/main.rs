@@ -3859,9 +3859,39 @@ fn run_command(command: &str, refs: &[&str]) -> Result<(), String> {
                 &executable,
                 refs.get(1).copied().unwrap_or_default(),
             ),
+            "last-received" => {
+                commands::elevation_script(&executable, &["last-received", "--elevated"])
+            }
             _ => commands::uninstall_elevation_command(&executable),
         };
         return relaunch_elevated(&script);
+    }
+    if command == "last-received" {
+        let settings = read_settings(&commands::settings_path(&selected))?;
+        let owner = read_settings(&commands::owner_settings_path(&selected))?;
+        let generated = secrets::InstallSecrets::from_settings(
+            &settings,
+            &owner,
+            secrets::new_admin_password(),
+        )?;
+        let command = commands::last_received_command(&commands::server_executable(&selected));
+        let output = Command::new(&command.program)
+            .args(&command.args)
+            .env("DATABASE_OWNER_URL", generated.owner_url(&selected))
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| format!("{} を起こせない: {error}", command.program))?;
+        if !output.status.success() {
+            return Err(format!(
+                "{} が失敗した: {}",
+                command.line(),
+                output_tail(&output)
+            ));
+        }
+        std::io::stdout()
+            .write_all(console::decode_child_output(&output.stdout).as_bytes())
+            .map_err(|error| format!("結果を表示できない: {error}"))?;
+        return Ok(());
     }
     match command {
         "repair" => repair(&selected, &profile, &downloads, trace),
@@ -4410,5 +4440,15 @@ mod tests {
             Some(r"%USERPROFILE%\Downloads")
         );
         assert_eq!(reg_query_value("nothing", "{374DE290}"), None);
+    }
+
+    #[test]
+    // Scenario: インストーラの last-received は昇格後にサーバの同じサブコマンドを組む
+    fn st64_setup_last_received_builds_server_command() {
+        use ashiato_setup::commands;
+        use std::path::Path;
+        let command = commands::last_received_command(Path::new(r"C:\ashiato\ashiato-server.exe"));
+        assert_eq!(command.args, vec!["last-received"]);
+        assert!(command.program.ends_with("ashiato-server.exe"));
     }
 }

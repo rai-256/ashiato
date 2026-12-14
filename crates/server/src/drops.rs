@@ -417,6 +417,18 @@ pub(crate) async fn drops_post_route(
             ),
             None => drop_one(&app, item, writer).await?,
         });
+        let result = results.last().expect("直前に結果を追加");
+        let reason = result
+            .error
+            .map(|e| {
+                serde_json::to_value(e)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_owned))
+            })
+            .flatten();
+        crate::rejected_item::track(&app.pool, "drops", item, result.accepted, reason.as_deref())
+            .await
+            .map_err(|e| crate::internal_at("rejected_item.drops", e))?;
     }
     let code = if results.iter().any(|r| r.accepted) {
         StatusCode::OK
