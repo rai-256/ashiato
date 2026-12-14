@@ -370,3 +370,4 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - 成果物: tools/release/build.sh
 - 根拠: tools/release/build.sh:228（re-review 10 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed 11.3 —— `powershell.exe` と `pwsh` の `Expand-Archive` の前に `$ErrorActionPreference = 'Stop'` を戻した。自己試験の偽 `powershell.exe` でもこの指定を必須にし、指定を外すと展開の検査が失敗する。
