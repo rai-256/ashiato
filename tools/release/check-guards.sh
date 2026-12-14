@@ -256,7 +256,7 @@ except ImportError:
     print("number.yml を読むのに python3 の yaml が要る"); sys.exit(1)
 ALLOWED_USES = {"actions/checkout", "actions/upload-artifact", "actions/download-artifact",
                 "actions/setup-java", "actions/setup-node", "dtolnay/rust-toolchain"}
-ALLOWED_CMDS = {"tools/release/version.sh", "tools/release/number.sh", "tools/release/build.sh",
+ALLOWED_CMDS = {"tools/release/version.sh", "tools/release/number.sh", "tools/release/build.sh", "tools/release/windows-unzip.sh",
                 "echo", "sed", "tee", "mkdir", "find", "cp", "[["}
 ALLOWED_STEP_KEYS = {"id", "name", "if", "uses", "with", "run", "shell", "env", "continue-on-error"}
 # 前が / でも拾う（/usr/bin/gh）。前が . や英数字なら別の語（number.sh の sh）

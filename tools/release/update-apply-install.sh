@@ -231,9 +231,29 @@ scenario_leftover_failed_db() {
   esac
 }
 
+# GitHub Actions の Windows runner（Git Bash）には unzip が無い。PowerShell を使うと、
+# Linux・Windows のどちらでも同じ配布 zip を展開できる。
+extract_zip() {
+  local archive="$1" destination="$2" ps_archive ps_destination
+  ps_archive="$archive"
+  ps_destination="$destination"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q "$archive" -d "$destination"
+  elif command -v powershell.exe >/dev/null 2>&1; then
+    command -v cygpath >/dev/null 2>&1 && ps_archive="$(cygpath -w "$archive")" && ps_destination="$(cygpath -w "$destination")"
+    powershell.exe -NoProfile -NonInteractive -Command \
+      "Expand-Archive -LiteralPath '$ps_archive' -DestinationPath '$ps_destination' -Force"
+  elif command -v pwsh >/dev/null 2>&1; then
+    pwsh -NoProfile -NonInteractive -Command \
+      "Expand-Archive -LiteralPath '$archive' -DestinationPath '$destination' -Force"
+  else
+    die 'zip を展開する道具が無い（unzip / PowerShell）'
+  fi
+}
+
 install_zip() {
   local archive="$1" destination="$2" output="$3" action="${4:-install}"; shift 4
-  unzip -q "$archive" -d "$destination"
+  extract_zip "$archive" "$destination"
   [[ -x "$destination/ashiato-setup.exe" || -f "$destination/ashiato-setup.exe" ]] || die 'zip にインストーラが無い'
   printf '%s\n%s\n' 'st58-test-password-012345' 'st58-test-password-012345' |
     env "$@" "$destination/ashiato-setup.exe" "$action" >"$output" 2>&1
