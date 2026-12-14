@@ -66,7 +66,10 @@ fn st64_guard_does_not_allow_an_unlabeled_first_start() {
     // Scenario: 何も入っていない PC で初めて起こしても、署名ファイルが無ければ収集を始めない
     let (sandbox, out) = run_st64_unlabeled(&[]);
     assert_guarded_runtime(&out);
-    assert!(!sandbox.state_dir().join("outbox.jsonl").exists());
+    assert!(!sandbox
+        .appdata()
+        .join("ashiato/collector/outbox.jsonl")
+        .exists());
 }
 
 #[test]
@@ -74,7 +77,10 @@ fn st64_guard_blocks_update_without_a_label() {
     // Scenario: 署名ファイルが無ければ、入れ替えを始めない
     let (sandbox, out) = run_st64_unlabeled(&["update"]);
     assert_guarded_runtime(&out);
-    assert!(!sandbox.state_dir().join("update-alive.json").exists());
+    assert!(!sandbox
+        .appdata()
+        .join("ashiato/collector/update-alive.json")
+        .exists());
 }
 
 #[test]
@@ -93,7 +99,7 @@ fn st64_guard_applies_to_every_start_argument() {
     // Scenario: どの起動の引数を付けても、署名ファイルの無い組み立ては止まる
     for args in [
         &[][..],
-        &["--setup"][..],
+        &["setup"][..],
         &["update"][..],
         &["update-check", "on"][..],
         &["--install-autostart"][..],
@@ -105,6 +111,11 @@ fn st64_guard_applies_to_every_start_argument() {
 
 fn run_st64_unlabeled(args: &[&str]) -> (ch37_proc::Sandbox, ch37_proc::Out) {
     let sandbox = ch37_proc::Sandbox::new();
+    std::fs::remove_file(sandbox.exe.with_file_name(format!(
+        "ashiato-label-{}-build.sig",
+        env!("ASHIATO_VERSION")
+    )))
+    .unwrap();
     let state = sandbox.appdata().join("ashiato/collector");
     let test_key = sandbox.root().join("st64-label-test-key");
     let private = test_key.with_extension("pem");

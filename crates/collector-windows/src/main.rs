@@ -18,7 +18,7 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     let cfg = c02::config::Config::from_launch(&args, channel)?;
-    init_logging(&cfg.state_dir);
+    init_logging(&cfg.state_dir, false);
     if args.iter().any(|a| a == c02::SETUP_ARGUMENT) {
         return run_setup(&cfg, channel);
     }
@@ -112,7 +112,7 @@ fn guard_official_startup(
         return Ok(());
     }
 
-    init_logging(&state_dir);
+    init_logging(&state_dir, true);
     let version = env!("ASHIATO_VERSION");
     tracing::error!(
         kind = "unlabeled_build",
@@ -262,7 +262,7 @@ fn scheduled_is_idle(args: &[String], channel: ashiato_build_stamp::Channel) -> 
         Idle::StoppedByUser => "stopped_by_user",
         Idle::AlreadyRunning => "already_running",
     };
-    init_logging(&dir);
+    init_logging(&dir, false);
     tracing::info!("{}", c02::telemetry::line(line, Some(1), None, None));
     true
 }
@@ -377,22 +377,28 @@ fn rewrite_autostart(channel: ashiato_build_stamp::Channel) -> anyhow::Result<()
 /// 自動起動は最小化した窓で動くので、窓だけに出すと落ちた理由がどこにも残らない（R16）。
 struct TeeLogWriter {
     file: std::fs::File,
+    stderr: bool,
 }
 
 impl std::io::Write for TeeLogWriter {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         self.file.write_all(bytes)?;
-        std::io::stderr().write_all(bytes)?;
+        if self.stderr {
+            std::io::stderr().write_all(bytes)?;
+        }
         Ok(bytes.len())
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
         self.file.flush()?;
-        std::io::stderr().flush()
+        if self.stderr {
+            std::io::stderr().flush()?;
+        }
+        Ok(())
     }
 }
 
-fn init_logging(state_dir: &std::path::Path) {
+fn init_logging(state_dir: &std::path::Path, stderr: bool) {
     let filter =
         tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
     let _ = std::fs::create_dir_all(state_dir);
@@ -404,7 +410,7 @@ fn init_logging(state_dir: &std::path::Path) {
         Ok(f) => tracing_subscriber::fmt()
             .with_env_filter(filter)
             .with_ansi(false)
-            .with_writer(std::sync::Mutex::new(TeeLogWriter { file: f }))
+            .with_writer(std::sync::Mutex::new(TeeLogWriter { file: f, stderr }))
             .init(),
         Err(_) => tracing_subscriber::fmt()
             .with_env_filter(filter)

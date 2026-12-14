@@ -73,13 +73,17 @@ impl Rig {
     }
 
     fn sign_current_executable(&self) {
+        self.sign_current_executable_with(
+            &self.root.path().join("key/label-test-key.pem"),
+            &self.root.path().join("key/label-test-key.pub"),
+        );
+    }
+
+    fn sign_current_executable_with(&self, private: &std::path::Path, public: &std::path::Path) {
         let digest = format!("{:x}", Sha256::digest(std::fs::read(&self.exe).unwrap()));
-        let key_dir = self.root.path().join("key");
-        let private = key_dir.join("label-test-key.pem");
-        let public = key_dir.join("label-test-key.pub");
         let fingerprint = format!(
             "{:x}",
-            Sha256::digest(ashiato_build_stamp::read_ed25519_public_key(&public).unwrap())
+            Sha256::digest(ashiato_build_stamp::read_ed25519_public_key(public).unwrap())
         )[..16]
             .to_owned();
         let message = format!("ashiato-label 1\nnumber {}\ncommit {}\nsha256 {digest} ashiato-setup.exe\nsha256 {digest} ashiato-server.exe\nsha256 {digest} ashiato-updater.exe\nsha256 {digest} ashiato-collector-windows.exe\nkey {fingerprint}\n", env!("ASHIATO_VERSION"), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
@@ -131,9 +135,27 @@ fn assert_guarded(out: &Output) {
 fn st64_guard_missing_signature_does_not_touch_outbox() {
     // Scenario: 置き場ができた後の起動でも、署名ファイルが無ければ収集を始めず、未送信に触れない
     let rig = Rig::new();
+    let files = [
+        ("outbox.jsonl", b"before-outbox\n".as_slice()),
+        ("exclusions.json", b"before-exclusions".as_slice()),
+        ("settings.json", b"before-settings".as_slice()),
+    ];
+    std::fs::create_dir_all(&rig.state).unwrap();
+    for (name, bytes) in files {
+        std::fs::write(rig.state.join(name), bytes).unwrap();
+    }
     let out = rig.run(&["--scheduled"]);
     assert_guarded(&out);
-    assert!(!rig.state.join("outbox.jsonl").exists());
+    for (name, bytes) in files {
+        assert_eq!(std::fs::read(rig.state.join(name)).unwrap(), bytes);
+    }
+    assert_eq!(
+        std::fs::read_to_string(rig.state.join("collector.log"))
+            .unwrap()
+            .matches("unlabeled_build")
+            .count(),
+        1
+    );
 }
 
 #[test]
@@ -141,7 +163,23 @@ fn st64_guard_rejects_mismatched_signature_on_official_server_pc() {
     // Scenario: 正式版のサーバのある PC でも、署名ファイルが合わなければ収集を始めない
     let rig = Rig::new();
     rig.sign_current_executable();
-    std::fs::write(&rig.signature, b"wrong\n").unwrap();
+    let other_private = rig.root.path().join("key/other.pem");
+    let other_public = rig.root.path().join("key/other.pub");
+    assert!(Command::new("openssl")
+        .args(["genpkey", "-algorithm", "Ed25519", "-out"])
+        .arg(&other_private)
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new("openssl")
+        .args(["pkey", "-in"])
+        .arg(&other_private)
+        .args(["-pubout", "-out"])
+        .arg(&other_public)
+        .status()
+        .unwrap()
+        .success());
+    rig.sign_current_executable_with(&other_private, &other_public);
     assert_guarded(&rig.run(&[]));
 }
 
@@ -164,7 +202,7 @@ fn st64_guard_allows_a_valid_signature_path() {
 fn st64_guard_missing_signature_does_not_start_setup() {
     // Scenario: 署名ファイルが無ければ、設定を始めない
     let rig = Rig::new();
-    assert_guarded(&rig.run(&["--setup"]));
+    assert_guarded(&rig.run(&["setup"]));
     assert!(!rig.state.join("settings.json").exists());
 }
 

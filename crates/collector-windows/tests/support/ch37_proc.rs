@@ -62,6 +62,7 @@ pub struct Sandbox {
     pub exe: PathBuf,
     pub task: String,
     extra_env: Vec<(String, String)>,
+    label_pubkey: String,
     out_count: std::cell::Cell<u32>,
 }
 
@@ -82,6 +83,25 @@ impl Sandbox {
         };
         let exe = root.join("bin").join(name);
         std::fs::copy(TEST_EXE, &exe).expect("試験の実行ファイルを写せない");
+        let private = root.join("st64-label-test-key.pem");
+        let public = root.join("st64-label-test-key.pub");
+        assert!(Command::new("openssl")
+            .args(["genpkey", "-algorithm", "Ed25519", "-out"])
+            .arg(&private)
+            .status()
+            .unwrap()
+            .success());
+        assert!(Command::new("openssl")
+            .args(["pkey", "-in"])
+            .arg(&private)
+            .args(["-pubout", "-out"])
+            .arg(&public)
+            .status()
+            .unwrap()
+            .success());
+        let public_bytes = ashiato_build_stamp::read_ed25519_public_key(&public).unwrap();
+        let label_pubkey = base64(&public_bytes);
+        sign_executable(&exe, &private, &public);
         let unique = uuid::Uuid::new_v4().simple().to_string();
         Self {
             tmp,
@@ -89,6 +109,7 @@ impl Sandbox {
             exe,
             task: format!("ashiato-ch37-test-{}", &unique[..12]),
             extra_env: Vec::new(),
+            label_pubkey,
             out_count: std::cell::Cell::new(0),
         }
     }
@@ -137,6 +158,7 @@ impl Sandbox {
             .env("APPDATA", self.appdata())
             .env("LOCALAPPDATA", self.appdata())
             .env("ASHIATO_COLLECTOR_TEST_TOAST_LOG", self.toast_log())
+            .env("ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY", &self.label_pubkey)
             .env("ASHIATO_COLLECTOR_TEST_ALIVE_WATCH_MS", "2500")
             .env("ASHIATO_COLLECTOR_TEST_LOCK_WAIT_MS", "2500");
         for (k, v) in &self.extra_env {
@@ -484,6 +506,58 @@ impl Sandbox {
             .stderr(Stdio::null())
             .status();
     }
+}
+
+fn base64(bytes: &[u8]) -> String {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), bytes).unwrap();
+    let output = Command::new("openssl")
+        .args(["base64", "-A", "-in"])
+        .arg(file.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn sign_executable(exe: &Path, private: &Path, public: &Path) {
+    use sha2::{Digest as _, Sha256};
+
+    let digest = format!("{:x}", Sha256::digest(std::fs::read(exe).unwrap()));
+    let fingerprint = format!(
+        "{:x}",
+        Sha256::digest(ashiato_build_stamp::read_ed25519_public_key(public).unwrap())
+    )[..16]
+        .to_owned();
+    let message = format!(
+        "ashiato-label 1\nnumber {}\ncommit {}\nsha256 {digest} ashiato-setup.exe\nsha256 {digest} ashiato-server.exe\nsha256 {digest} ashiato-updater.exe\nsha256 {digest} ashiato-collector-windows.exe\nkey {fingerprint}\n",
+        env!("ASHIATO_VERSION"),
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    );
+    let message_path = exe.with_file_name("st64-label-message");
+    let raw_signature = exe.with_file_name("st64-label-signature");
+    std::fs::write(&message_path, message.as_bytes()).unwrap();
+    assert!(Command::new("openssl")
+        .args(["pkeyutl", "-sign", "-rawin", "-inkey"])
+        .arg(private)
+        .args(["-in"])
+        .arg(&message_path)
+        .args(["-out"])
+        .arg(&raw_signature)
+        .status()
+        .unwrap()
+        .success());
+    std::fs::write(
+        exe.with_file_name(format!(
+            "ashiato-label-{}-build.sig",
+            env!("ASHIATO_VERSION")
+        )),
+        format!(
+            "{message}signature {}\n",
+            base64(&std::fs::read(raw_signature).unwrap())
+        ),
+    )
+    .unwrap();
 }
 
 impl Drop for Sandbox {
