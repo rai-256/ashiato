@@ -283,10 +283,13 @@ commit_all() { git -C "$T" add -A && git -C "$T" commit -q -m "$1"; }
 tag_v1() { git -C "$T" tag v1.0.0; }
 # 期待: $1=0 通る / 1 落ちる（印の echo は呼ぶ側に literal で置く。check_scenarios.py が literal を拾う）
 expect() {
-  local want="$1" rc=0 out
+  local want="$1" needle="${2:-}" rc=0 out
   out="$(cd "$T" && check_tree 2>&1)" || rc=$?
   if [ "$rc" -ne "$want" ]; then
     echo "  FAIL: rc=$rc（期待 $want）"; printf '%s\n' "$out" | sed 's/^/    /'
+    fail=1
+  elif [ -n "$needle" ] && ! printf '%s\n' "$out" | grep -Fqx -- "$needle"; then
+    echo "  FAIL: 出力に期待する行が無い: $needle"; printf '%s\n' "$out" | sed 's/^/    /'
     fail=1
   fi
 }
@@ -363,6 +366,7 @@ new_tree
 mkdir -p "$T/tools/release"
 OWNER_COMMIT="$(git -C "$T" rev-parse HEAD)"
 printf '%s\n' "$OWNER_COMMIT" >"$T/tools/release/owner-installed.txt"
+REQUIRED_OWNER_COMMIT="$OWNER_COMMIT"
 echo "ALTER TABLE x;" >>"$T/migrations/202001010000_a.sql"; commit_all owner-edit
 echo "== Scenario: 本人の機器に入った版の移行を変えると、配った移行の検査が落ちる"; expect 1
 
@@ -370,6 +374,7 @@ new_tree
 mkdir -p "$T/tools/release"
 OWNER_COMMIT="$(git -C "$T" rev-parse HEAD)"
 printf '%s\n' "$OWNER_COMMIT" >"$T/tools/release/owner-installed.txt"
+REQUIRED_OWNER_COMMIT="$OWNER_COMMIT"
 echo 'CREATE TABLE c();' >"$T/migrations/202001010002_c.sql"
 echo 'DROP TABLE c;' >"$T/migrations/202001010002_c.down.sql"
 echo 202001010002_c >>"$T/migrations/ORDER"; commit_all owner-add
@@ -377,21 +382,26 @@ echo "== Scenario: 本人の機器に入った版の後に移行を足すのは�
 
 new_tree
 mkdir -p "$T/tools/release"
+REQUIRED_OWNER_COMMIT=""
 printf '0123456789abcdef0123456789abcdef01234567\n' >"$T/tools/release/owner-installed.txt"
-echo "== Scenario: 一覧の commit を読めなければ、検査は落ちる"; expect 1
+echo "== Scenario: 一覧の commit を読めなければ、検査は落ちる"; expect 1 "  NG 本人の機器の commit 0123456789abcdef0123456789abcdef01234567 を読み取れない（一覧の取り寄せが足りない可能性）"
 
 new_tree
 mkdir -p "$T/tools/release"
 OWNER_COMMIT="$(git -C "$T" rev-parse HEAD)"
-printf '%s\n' "$OWNER_COMMIT" >"$T/tools/release/owner-installed.txt"
-: >"$T/tools/release/owner-installed.txt"
-echo "== Scenario: リポジトリの一覧から本人の機器の commit を消すと、検査は落ちる"; expect 1
+echo other >"$T/other"; commit_all other-owner
+OTHER_COMMIT="$(git -C "$T" rev-parse HEAD)"
+printf '%s\n' "$OTHER_COMMIT" >"$T/tools/release/owner-installed.txt"
+REQUIRED_OWNER_COMMIT="$OWNER_COMMIT"
+echo "== Scenario: リポジトリの一覧から本人の機器の commit を消すと、検査は落ちる"; expect 1 "  NG 本人の機器の commit $OWNER_COMMIT が一覧に無い"
 
 # ---- 本人の機器に入った版の移行の例外（ST64 D9。LINEAGE の rewritten と sha256 で認めた中身に固定する） ----
 owner_exception_tree() { # 本人の機器の commit の後に移行 a を書き換え、直しの移行 c を足した木
   new_tree
   mkdir -p "$T/tools/release"
-  printf '%s\n' "$(git -C "$T" rev-parse HEAD)" >"$T/tools/release/owner-installed.txt"
+  OWNER_COMMIT="$(git -C "$T" rev-parse HEAD)"
+  REQUIRED_OWNER_COMMIT="$OWNER_COMMIT"
+  printf '%s\n' "$OWNER_COMMIT" >"$T/tools/release/owner-installed.txt"
   echo "ALTER TABLE guard;" >>"$T/migrations/202001010000_a.sql"
   echo 'CREATE TABLE c();' >"$T/migrations/202001010002_c.sql"
   echo 'DROP TABLE c;' >"$T/migrations/202001010002_c.down.sql"
