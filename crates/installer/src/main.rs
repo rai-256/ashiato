@@ -2756,8 +2756,9 @@ fn install(
     downloads: &str,
     trace: bool,
     setup_updater: bool,
+    command: &str,
 ) -> Result<(), String> {
-    let signature = verify_install_label(layout, profile, downloads, "install")?;
+    let signature = verify_install_label(layout, profile, downloads, command)?;
     ensure_ports_available(layout)?;
     let state_root = PathBuf::from(layout.state_dir);
     if update_stage_path(layout).exists() {
@@ -3780,6 +3781,7 @@ fn repair(
         downloads,
         trace,
         false,
+        "repair",
     )?;
     terminal_line(state::repair_completion_message(), false);
     terminal_line(backup_dir::REPAIR_NOTICE, false);
@@ -3879,6 +3881,7 @@ fn run_command(command: &str, refs: &[&str]) -> Result<(), String> {
             &downloads,
             trace,
             true,
+            "install",
         ),
         "password" => password(&selected, trace),
         "uninstall" => uninstall(&selected, trace),

@@ -788,6 +788,15 @@ jobs:
         run: tools/release/label-guard-install.sh --self-test
       - shell: bash
         run: tools/release/label-guard-install.sh --list
+      - shell: bash
+        run: |
+          tools/release/label-guard-install.sh \
+            package/package-windows-release \
+            package/package-windows-test-new | tee "$RUNNER_TEMP/label-guard-install.log"
+          tools/release/label-guard-install.sh --list | sort -u > "$RUNNER_TEMP/label-guard-scenarios.expected"
+          tr -d '\r' < "$RUNNER_TEMP/label-guard-install.log" |
+            sed -n 's/^== Scenario: //p' | sort -u > "$RUNNER_TEMP/label-guard-scenarios.actual"
+          diff "$RUNNER_TEMP/label-guard-scenarios.expected" "$RUNNER_TEMP/label-guard-scenarios.actual"
       # Scenario の印は、ここで走らせる実地の確かめ（配る zip と試験の zip）にだけ置く。自己試験は印を持たず、
       # --list の全部が実地の確かめに 1 つずつ印を持つことを Linux の自己試験（chain の job）が見る（ST55 D24）
       - shell: bash
