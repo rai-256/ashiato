@@ -783,6 +783,11 @@ jobs:
       # この規則は置く段（soak-install.sh）で外すまで外さない。
       - shell: bash
         run: tools/release/update-check-install.sh --block-outbound
+      # ST64: installer の守りの段の順と Scenario 一覧を Windows の job で固定する
+      - shell: bash
+        run: tools/release/label-guard-install.sh --self-test
+      - shell: bash
+        run: tools/release/label-guard-install.sh --list
       # Scenario の印は、ここで走らせる実地の確かめ（配る zip と試験の zip）にだけ置く。自己試験は印を持たず、
       # --list の全部が実地の確かめに 1 つずつ印を持つことを Linux の自己試験（chain の job）が見る（ST55 D24）
       - shell: bash

@@ -1,0 +1,44 @@
+use std::path::{Path, PathBuf};
+
+pub const SIGNATURE_PREFIX: &str = "ashiato-label-";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct InstalledMarkers {
+    pub server_settings: bool,
+    pub owner_settings: bool,
+    pub pg_version: bool,
+    pub server_executable: bool,
+    pub collector_directory: bool,
+}
+
+impl InstalledMarkers {
+    pub const fn any(self) -> bool {
+        self.server_settings
+            || self.owner_settings
+            || self.pg_version
+            || self.server_executable
+            || self.collector_directory
+    }
+}
+
+pub fn release_is_installed(markers: InstalledMarkers) -> bool {
+    markers.any()
+}
+
+pub fn should_check(command: &str, version: &str, markers: InstalledMarkers) -> bool {
+    command == "install" && !version.contains("-dev.") && release_is_installed(markers)
+}
+
+pub fn signature_name(version: &str) -> String {
+    format!("{SIGNATURE_PREFIX}{version}-build.sig")
+}
+
+pub fn signature_candidates(
+    setup_directory: &Path,
+    downloads: &Path,
+    version: &str,
+) -> [PathBuf; 2] {
+    let name = signature_name(version);
+    [setup_directory.join(&name), downloads.join(name)]
+}

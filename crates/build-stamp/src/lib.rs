@@ -65,9 +65,16 @@ pub fn label_public_keys(key_dir: &Path) -> Result<Vec<Vec<u8>>, String> {
 
 /// build.rs が rustc に渡すラベル公開鍵の一覧を hex で符号化する。
 pub fn encode_label_public_keys(keys: &[Vec<u8>]) -> String {
+    use std::fmt::Write as _;
+
     keys.iter()
-        .map(|key| key.iter().map(|byte| format!("{byte:02x}")).collect())
-        .collect::<Vec<String>>()
+        .map(|key| {
+            key.iter().fold(String::new(), |mut encoded, byte| {
+                let _ = write!(encoded, "{byte:02x}");
+                encoded
+            })
+        })
+        .collect::<Vec<_>>()
         .join(",")
 }
 

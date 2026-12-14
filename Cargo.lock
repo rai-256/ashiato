@@ -182,6 +182,7 @@ dependencies = [
  "rpassword",
  "serde_json",
  "sha1 0.10.7",
+ "sha2 0.10.9",
  "tempfile",
  "windows-sys 0.61.2",
 ]

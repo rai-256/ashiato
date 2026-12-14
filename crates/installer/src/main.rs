@@ -2,7 +2,10 @@
 
 use ashiato_setup::commands::{self, SetupCommand};
 use ashiato_setup::update_plan::{self, VersionAction};
-use ashiato_setup::{backup_dir, backup_setup, console, db, layout, secrets, state};
+use ashiato_setup::{
+    backup_dir, backup_setup, console, db, install_guard, label_keys, layout, secrets, state,
+};
+use sha2::{Digest as _, Sha256};
 use std::fs;
 use std::io::{BufRead as _, IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -2662,6 +2665,89 @@ fn append_outcome(
     }
 }
 
+fn install_guard_markers(
+    layout: &layout::Layout,
+    profile: &str,
+) -> install_guard::InstalledMarkers {
+    install_guard::InstalledMarkers {
+        server_settings: present(&commands::settings_path(layout)),
+        owner_settings: present(&commands::owner_settings_path(layout)),
+        pg_version: present(&PathBuf::from(layout.db_dir).join("PG_VERSION")),
+        server_executable: present(&commands::server_executable(layout)),
+        collector_directory: PathBuf::from(profile)
+            .join("AppData")
+            .join("Local")
+            .join("ashiato")
+            .join("collector")
+            .is_dir(),
+    }
+}
+
+fn executable_sha256(path: &Path) -> Result<String, String> {
+    let bytes =
+        fs::read(path).map_err(|error| format!("{} を読めない: {error}", path.display()))?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
+}
+
+fn verify_install_label(
+    layout: &layout::Layout,
+    profile: &str,
+    downloads: &str,
+    command: &str,
+) -> Result<Option<PathBuf>, String> {
+    let version = env!("ASHIATO_VERSION");
+    if !install_guard::should_check(command, version, install_guard_markers(layout, profile)) {
+        return Ok(None);
+    }
+    let source = std::env::current_exe()
+        .map_err(|error| format!("インストーラの場所を読めない: {error}"))?
+        .parent()
+        .map(Path::to_path_buf)
+        .ok_or("インストーラの置き場を読めない")?;
+    let candidates = install_guard::signature_candidates(&source, Path::new(downloads), version);
+    let signature = candidates
+        .iter()
+        .find(|path| path.is_file())
+        .cloned()
+        .ok_or_else(|| {
+            format!(
+                "正式版 {version} は入りませんでした。ラベルを一度も付けていない組み立ては、正式版の上に入れません。理由: 署名ファイルが無い（{}）。配布元から zip と一緒に {} を落としてください",
+                install_guard::signature_name(version),
+                install_guard::signature_name(version),
+            )
+        })?;
+    let signature_bytes =
+        fs::read(&signature).map_err(|error| format!("署名ファイルを読めない: {error}"))?;
+    for name in [
+        "ashiato-setup.exe",
+        "ashiato-server.exe",
+        "ashiato-updater.exe",
+    ] {
+        let digest = executable_sha256(&source.join(name))?;
+        if let Err(error) =
+            label_keys::verify_label_signature(&signature_bytes, version, name, &digest)
+        {
+            return Err(format!(
+                "正式版 {version} は入りませんでした。ラベルを一度も付けていない組み立ては、正式版の上に入れません。理由: 合わない（{name}: {error}）"
+            ));
+        }
+    }
+    Ok(Some(signature))
+}
+
+fn install_label_after_success(
+    signature: Option<&Path>,
+    layout: &layout::Layout,
+) -> Result<(), String> {
+    let Some(signature) = signature else {
+        return Ok(());
+    };
+    let target = PathBuf::from(layout.program_dir)
+        .join(install_guard::signature_name(env!("ASHIATO_VERSION")));
+    copy_atomically(signature, &target)
+        .map_err(|error| format!("署名ファイルをプログラムの置き場へ置けない: {error}"))
+}
+
 /// インストールの段（D10・D29（仮））。各段は「既にあるか」を見て、あれば触らない。
 fn install(
     layout: &layout::Layout,
@@ -2671,6 +2757,7 @@ fn install(
     trace: bool,
     setup_updater: bool,
 ) -> Result<(), String> {
+    let signature = verify_install_label(layout, profile, downloads, "install")?;
     ensure_ports_available(layout)?;
     let state_root = PathBuf::from(layout.state_dir);
     if update_stage_path(layout).exists() {
@@ -2701,7 +2788,13 @@ fn install(
     if !fresh && present(&commands::server_executable(layout)) {
         let installed = installed_version(layout)?;
         match update_plan::version_action(&installed, env!("ASHIATO_VERSION")) {
-            VersionAction::Update => return update_install(layout, &installed, identity, trace),
+            VersionAction::Update => {
+                let result = update_install(layout, &installed, identity, trace);
+                if result.is_ok() {
+                    install_label_after_success(signature.as_deref(), layout)?;
+                }
+                return result;
+            }
             VersionAction::LeaveAlone => {
                 return Err(commands::program_version_mismatch_message(&installed));
             }
@@ -3062,6 +3155,7 @@ fn install(
     {
         let _ = ensure_running(layout.updater_service, trace);
     }
+    install_label_after_success(signature.as_deref(), layout)?;
     Ok(())
 }
 
