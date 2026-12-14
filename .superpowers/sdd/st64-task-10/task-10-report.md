@@ -183,3 +183,33 @@ TDD の追加分では、先に gate のテスト数条件が失敗すること�
 
 - F1/F2 の open finding に対するテストは、恒真式や純粋関数だけの確認ではなく、DB と実際の HTTP／ハンドラ経路の結果を検証している。
 - 失敗注入は各テスト専用 DB に限定し、並列テストへ trigger が漏れないようにした。
+
+## Fix round 5
+
+### 修正内容
+
+- F1: 受理された重複の応答と実イベント件数、`/drops` の実受理経路、画面ログイン cookie 付き要求、実在 event の論理削除を Scenario テストで確認するようにした。要求全体の拒否は専用 DB の控え件数の前後で確認した。
+- F2: `media_missing` は実 router へ拒否要求を送り、report の控え行を確認するようにした。未知端末の控えは report の件数と「判定に入れない控え」を、受理後の判定は実 `/ingest` handler の拒否→受理で、複数控えは最古の作成時刻を report で確認するようにした。
+
+### TDD Evidence
+
+- RED: 修正後の対象テスト初回実行では、画面ログイン要求の実際の応答が `400` であること、収集記録の直接 DELETE が DB の保護トリガーで拒否されること、共有 DB の `access_log` 件数が並列試験に影響されることが判明して失敗した。テストを実際の契約（画面 cookie は本文拒否で 400、記録削除は論理削除、読み出し試験は専用 DB）に合わせて修正した。
+- GREEN: `scripts/quiet-run st64-rejected-fix2 -- cargo test -p ashiato-server st64_rejected_` は 17/17 PASS、`scripts/quiet-run st64-last-fix2 -- cargo test -p ashiato-server st64_last_received_` は 14/14 PASS。
+
+### 検証
+
+- `scripts/verify-run 10.1 --focused`: PASS（完了証跡には不算入）。
+- `scripts/verify-run 10.1`: PASS（5/5）。
+- `scripts/verify-run 10.2`: PASS（3/3）。
+- `cargo fmt --all` および `git diff --check`: PASS。
+
+### 変更ファイル
+
+- `crates/server/src/st64_rejected_tests.rs`
+- `crates/server/src/st64_tests.rs`
+- `openspec/changes/st64-unlabeled-guard-and-owner-migration/evidence.jsonl`
+
+### 自己レビュー
+
+- F1/F2 の指摘対象は、恒真式・純粋関数・直接 SQL のみの確認を避け、router または handler と `last_received_report` の出力を観測するテストへ置き換えた。
+- 本番コード、tasks.md、F1/F2 以外の指摘対象は変更していない。
