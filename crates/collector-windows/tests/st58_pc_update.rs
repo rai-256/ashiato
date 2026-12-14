@@ -29,19 +29,25 @@ fn st64_update_signature_name_is_version_scoped() {
 }
 
 #[test]
-fn st64_update_signature_is_stored_under_the_version_directory() {
-    // Scenario: 入れ替えは、署名ファイルを新しい版の置き場に置いてから起こす
-    let dir = tempfile::tempdir().unwrap();
-    let layout = UpdateLayout::new(dir.path());
-    let version_dir = layout.version_dir("0.5.0");
-    std::fs::create_dir_all(&version_dir).unwrap();
-    std::fs::write(
-        version_dir.join("ashiato-label-0.5.0-build.sig"),
-        b"signature",
+fn st64_update_signature_is_not_a_component_asset() {
+    let release = ashiato_update_check::Release {
+        tag_name: "v0.5.0".into(),
+        draft: false,
+        assets: vec![ashiato_update_check::Asset {
+            name: "ashiato-label-0.5.0-build.sig".into(),
+            browser_download_url: Some(
+                "https://github.com/rai-256/ashiato/releases/download/v0.5.0/label.sig".into(),
+            ),
+            digest: Some(
+                "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into(),
+            ),
+        }],
+    };
+    assert!(ashiato_update_check::select_asset(
+        ashiato_update_check::Component::CollectorWindows,
+        &release
     )
-    .unwrap();
-    assert!(version_dir.join("ashiato-label-0.5.0-build.sig").is_file());
-    assert!(!dir.path().join("ashiato-label-0.5.0-build.sig").exists());
+    .is_none());
 }
 
 fn config(dir: &std::path::Path) -> ashiato_collector_windows::config::Config {
@@ -356,6 +362,7 @@ fn st58_pc_update_handoff_is_consumed_once() {
 
 #[test]
 fn st58_pc_update_runs_against_loopback_with_a_real_staged_program() {
+    // Scenario: 入れ替えは、署名ファイルを新しい版の置き場に置いてから起こす
     // Scenario: PC は y で新しい版に入れ替え、前の版の実行ファイルを残す
     // Scenario: 押したときの取り直しは、確かめの数えを動かさない
     // Scenario: PC は入れ替えの前に積んだ未送信を、入れ替えた後に送る
@@ -658,6 +665,13 @@ fn st58_pc_update_rollback_keeps_outbox_rows_of_both_versions() {
     let old_rows =
         "{\"contract_version\":1,\"id\":\"old-1\"}\n{\"contract_version\":1,\"id\":\"old-2\"}\n";
     std::fs::write(dir.path().join("outbox.jsonl"), old_rows).unwrap();
+    let previous_version_dir = dir.path().join("versions/0.4.0");
+    std::fs::create_dir_all(&previous_version_dir).unwrap();
+    std::fs::write(
+        previous_version_dir.join("ashiato-label-0.4.0-build.sig"),
+        b"previous-version-signature",
+    )
+    .unwrap();
 
     let mut input = &b"y\n\n"[..];
     let mut output = Vec::new();
@@ -686,6 +700,34 @@ fn st58_pc_update_rollback_keeps_outbox_rows_of_both_versions() {
     assert!(
         dir.path().join("previous-started").exists(),
         "前の版を起こし直していない"
+    );
+    assert_eq!(
+        std::fs::read(
+            dir.path()
+                .join("versions/0.5.0/ashiato-label-0.5.0-build.sig")
+        )
+        .unwrap(),
+        b"signature"
+    );
+    assert_eq!(
+        std::fs::read(
+            dir.path()
+                .join("versions/0.4.0/ashiato-label-0.4.0-build.sig")
+        )
+        .unwrap(),
+        b"previous-version-signature"
+    );
+    assert_ne!(
+        std::fs::read(
+            dir.path()
+                .join("versions/0.5.0/ashiato-label-0.5.0-build.sig")
+        )
+        .unwrap(),
+        std::fs::read(
+            dir.path()
+                .join("versions/0.4.0/ashiato-label-0.4.0-build.sig")
+        )
+        .unwrap()
     );
     // 前の版が積んだ 2 件も、新しい版が積んだ 1 件も残る
     let outbox = std::fs::read_to_string(dir.path().join("outbox.jsonl")).unwrap();
