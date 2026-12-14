@@ -353,6 +353,9 @@ async fn drop_one(
             .map_err(|e| internal_at("drops.insert_hour", e))?;
         }
     }
+    crate::rejected_item::track_in_tx(&mut tx, "drops", item, true, None)
+        .await
+        .map_err(|e| internal_at("rejected_item.drops", e))?;
     tx.commit()
         .await
         .map_err(|e| internal_at("drops.commit", e))?;
@@ -426,9 +429,11 @@ pub(crate) async fn drops_post_route(
                     .and_then(|v| v.as_str().map(str::to_owned))
             })
             .flatten();
-        crate::rejected_item::track(&app.pool, "drops", item, result.accepted, reason.as_deref())
-            .await
-            .map_err(|e| crate::internal_at("rejected_item.drops", e))?;
+        if !result.accepted {
+            crate::rejected_item::track(&app.pool, "drops", item, false, reason.as_deref())
+                .await
+                .map_err(|e| crate::internal_at("rejected_item.drops", e))?;
+        }
     }
     let code = if results.iter().any(|r| r.accepted) {
         StatusCode::OK

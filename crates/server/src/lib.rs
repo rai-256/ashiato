@@ -685,7 +685,7 @@ pub async fn run_last_received(mut args: impl Iterator<Item = String>) -> anyhow
         "SELECT DISTINCT ON (user_id, device_id, logical_source)
                 user_id, device_id, logical_source, ingest_time, event_time
            FROM core.event
-          ORDER BY user_id, device_id, logical_source, ingest_time DESC",
+          ORDER BY user_id, device_id, logical_source, event_time DESC, ingest_time DESC",
     )
     .fetch_all(&mut conn)
     .await?;
@@ -748,7 +748,67 @@ pub async fn run_last_received(mut args: impl Iterator<Item = String>) -> anyhow
             "oldest_created_at":oldest, "判定に入れない控え": device.is_none()
         }))?;
     }
+    for (user, device, status) in query_last_received_statuses(&mut conn, now).await? {
+        output(serde_json::json!({
+            "kind":"status", "user_id":user, "device_id":device, "status":status
+        }))?;
+    }
     Ok(())
+}
+
+async fn query_last_received_statuses(
+    conn: &mut sqlx::PgConnection,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<Vec<(uuid::Uuid, String, &'static str)>, sqlx::Error> {
+    let blocked: std::collections::HashSet<(uuid::Uuid, String)> =
+        sqlx::query_as::<_, (uuid::Uuid, Option<String>)>(
+            "SELECT DISTINCT user_id, device_id FROM core.rejected_item
+              WHERE device_id IS NOT NULL AND sent_id IS NOT NULL",
+        )
+        .fetch_all(&mut *conn)
+        .await?
+        .into_iter()
+        .filter_map(|(user, device)| device.map(|device| (user, device)))
+        .collect();
+    let devices: Vec<(uuid::Uuid, String)> = sqlx::query_as(
+        "SELECT DISTINCT user_id, device_id FROM core.event
+          WHERE device_id IS NOT NULL
+         UNION
+         SELECT DISTINCT user_id, device_id FROM core.rejected_item
+          WHERE device_id IS NOT NULL AND sent_id IS NOT NULL
+         UNION
+         SELECT DISTINCT user_id, device_id FROM core.heartbeat
+          WHERE device_id IS NOT NULL
+         ORDER BY user_id, device_id",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut statuses = Vec::with_capacity(devices.len());
+    for (user, device) in devices {
+        let position: Option<(chrono::DateTime<chrono::Utc>,)> = sqlx::query_as(
+            "SELECT event_time FROM core.event
+              WHERE user_id=$1 AND device_id=$2
+                AND logical_source IN ('c01-location','c01-location-fix')
+              ORDER BY event_time DESC, ingest_time DESC LIMIT 1",
+        )
+        .bind(user)
+        .bind(&device)
+        .fetch_optional(&mut *conn)
+        .await?;
+        let status = if blocked.contains(&(user, device.clone())) {
+            "まだ（断った記録が残っている）"
+        } else if let Some((created,)) = position {
+            if (now - created).num_minutes().max(0) <= 10 {
+                "追いついた"
+            } else {
+                "まだ"
+            }
+        } else {
+            "判定できない"
+        };
+        statuses.push((user, device, status));
+    }
+    Ok(statuses)
 }
 
 pub(crate) fn last_received_status(
@@ -1803,10 +1863,24 @@ async fn ingest_one(
         Err(_) => {
             // **元のエラーを載せない。** serde の文言は受け取った値を含むことがある（design D5）
             tracing::warn!(kind = "malformed", "解釈できない項目を断った");
-            return Ok(IngestResult::rejected(sent_id, IngestError::Malformed));
+            let result = IngestResult::rejected(sent_id, IngestError::Malformed);
+            rejected_item::track(&app.pool, "ingest", item, false, Some("malformed"))
+                .await
+                .map_err(|e| internal_at("rejected_item.ingest", e))?;
+            return Ok(result);
         }
     };
-    ingest_request(app, req, writer, Settle::InTx, Some(item)).await
+    let result = ingest_request(app, req, writer, Settle::InTx, Some(item)).await?;
+    if !result.accepted {
+        let reason = result
+            .error
+            .and_then(|e| serde_json::to_value(e).ok())
+            .and_then(|v| v.as_str().map(str::to_owned));
+        rejected_item::track(&app.pool, "ingest", item, false, reason.as_deref())
+            .await
+            .map_err(|e| internal_at("rejected_item.ingest", e))?;
+    }
+    Ok(result)
 }
 
 /// 記録を書く側の種類（ST49 / D9）。部品の版を、どの列に入れるかを決める。
@@ -2768,32 +2842,48 @@ pub(crate) async fn ingest_route(
     let gate = contract_version::ItemGate::new(&app, &caller, &INGEST_FIELDS);
     let mut results = Vec::with_capacity(items.len());
     for item in &items {
-        results.push(match gate.check(item) {
-            Some(refusal) => IngestResult::rejected(
-                contract_version::sent_id(item),
-                match refusal {
-                    contract_version::ItemRefusal::UnknownField => IngestError::UnknownField,
-                    contract_version::ItemRefusal::ContractUnsupported => {
-                        IngestError::ContractUnsupported
-                    }
-                },
-            ),
+        let gate_refusal = gate.check(item);
+        results.push(match gate_refusal {
+            Some(refusal) => {
+                let result = IngestResult::rejected(
+                    contract_version::sent_id(item),
+                    match refusal {
+                        contract_version::ItemRefusal::UnknownField => IngestError::UnknownField,
+                        contract_version::ItemRefusal::ContractUnsupported => {
+                            IngestError::ContractUnsupported
+                        }
+                    },
+                );
+                let mut tx = app
+                    .pool
+                    .begin()
+                    .await
+                    .map_err(|e| internal_at("rejected_item.ingest.begin", e))?;
+                rejected_item::track_in_tx(
+                    &mut tx,
+                    "ingest",
+                    item,
+                    result.accepted,
+                    result
+                        .error
+                        .map(|e| {
+                            serde_json::to_value(e)
+                                .unwrap()
+                                .as_str()
+                                .unwrap()
+                                .to_owned()
+                        })
+                        .as_deref(),
+                )
+                .await
+                .map_err(|e| internal_at("rejected_item.ingest", e))?;
+                tx.commit()
+                    .await
+                    .map_err(|e| internal_at("rejected_item.ingest.commit", e))?;
+                result
+            }
             None => ingest_one(&app, item, writer).await?,
         });
-        let result = results.last().expect("直前に結果を追加");
-        let reason = result.error.map(|e| match serde_json::to_value(e) {
-            Ok(value) => value.as_str().unwrap_or("unknown").to_owned(),
-            Err(_) => "unknown".to_owned(),
-        });
-        rejected_item::track(
-            &app.pool,
-            "ingest",
-            item,
-            result.accepted,
-            reason.as_deref(),
-        )
-        .await
-        .map_err(|e| internal_at("rejected_item.ingest", e))?;
     }
 
     // **位置を受け入れた日の滞在を作り直す**（ST16 / Q6 / design D5）。まとめ送り 1 回につき、日ごと・利用者ごとに 1 回。
@@ -4035,6 +4125,10 @@ async fn heartbeat_one(
     .await
     .map_err(|e| internal_at("heartbeat.started_on", e))?;
 
+    crate::rejected_item::track_in_tx(&mut tx, "heartbeat", item, true, None)
+        .await
+        .map_err(|e| internal_at("rejected_item.heartbeat", e))?;
+
     tx.commit()
         .await
         .map_err(|e| internal_at("heartbeat.commit", e))?;
@@ -4140,15 +4234,11 @@ pub(crate) async fn heartbeat_post_route(
                     .and_then(|v| v.as_str().map(str::to_owned))
             })
             .flatten();
-        crate::rejected_item::track(
-            &app.pool,
-            "heartbeat",
-            item,
-            result.accepted,
-            reason.as_deref(),
-        )
-        .await
-        .map_err(|e| crate::internal_at("rejected_item.heartbeat", e))?;
+        if !result.accepted {
+            crate::rejected_item::track(&app.pool, "heartbeat", item, false, reason.as_deref())
+                .await
+                .map_err(|e| crate::internal_at("rejected_item.heartbeat", e))?;
+        }
     }
     let code = if results.iter().any(|r| r.accepted) {
         StatusCode::OK

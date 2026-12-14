@@ -30,10 +30,25 @@ pub(crate) fn item_content_key(item: &serde_json::Value) -> String {
     {
         return id.to_string();
     }
-    match item.get("raw").and_then(|value| value.as_str()) {
-        Some(raw) if !raw.is_empty() => content_hash(raw),
-        _ => content_hash(&item.to_string()),
+    content_hash(&canonical_json(item))
+}
+
+fn canonical_json(value: &serde_json::Value) -> String {
+    fn normalize(value: &serde_json::Value) -> serde_json::Value {
+        match value {
+            serde_json::Value::Object(object) => serde_json::Value::Object(
+                object
+                    .iter()
+                    .map(|(key, value)| (key.clone(), normalize(value)))
+                    .collect(),
+            ),
+            serde_json::Value::Array(values) => {
+                serde_json::Value::Array(values.iter().map(normalize).collect())
+            }
+            _ => value.clone(),
+        }
     }
+    serde_json::to_string(&normalize(value)).expect("JSON の正規化は失敗しない")
 }
 
 pub async fn track(
@@ -46,7 +61,7 @@ pub async fn track(
     if !should_record_for_endpoint(endpoint, accepted, reason) {
         return Ok(());
     }
-    let Some(user_id) = item
+    let Some(_user_id) = item
         .get("user_id")
         .and_then(|v| v.as_str())
         .and_then(|v| v.parse::<uuid::Uuid>().ok())

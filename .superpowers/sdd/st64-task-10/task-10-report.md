@@ -88,3 +88,40 @@ TDD の追加分では、先に gate のテスト数条件が失敗すること�
 - F4/F6/F7 は実装と DB テストを修正した。
 - `last-received` の Scenario テスト自体は既存の判定ヘルパー中心であり、実 DB の `run_last_received` 出力全体を直接検証する不足は残る。
 - 全体試験は上記の既存テスト失敗により PASS とは報告しない。
+
+## Fix round 2
+
+### 修正内容
+
+- F1: 拒否控えの Scenario テストを実 DB と `/ingest` 経路で検証する形に修正し、取り込みの早期拒否も控えへ記録するようにした。
+- F2/F5/F9: `last-received` の DB 判定ヘルパーを実処理から呼び出し、端末単位の status 行、位置の作成時刻最大、heartbeat のみの端末、控えによるブロックを検証するようにした。
+- F3: ingest の受理時削除、heartbeat・drops・media_missing の受理時控え処理を各 1 件の格納トランザクションへ移した。
+- F6: UUID を読める ID は ID を鍵にし、読めない ID は JSON を再帰的に正規化して SHA-256 を鍵にした。
+
+### TDD Evidence
+
+- RED: `/ingest` を通る「携帯が残す理由で拒否した記録を控える」テストを先に実行し、早期拒否を記録していなかったため `rejected_item` 件数 0（期待 1）で失敗した。これはテスト対象の欠陥を示す失敗だった。
+- GREEN: 早期拒否の控え記録を追加後、`st64_rejected_tests::` は 16/16、`st64_tests::` は 14/14 で PASS。
+
+### 修正ラウンドの検証
+
+- `scripts/verify-run 10.1 --focused`: PASS（完了証跡には不算入）。
+- `scripts/verify-run 10.1`: PASS（5/5）。
+- `scripts/verify-run 10.2`: PASS（3/3）。
+- `scripts/quiet-run full-suite -- cargo test --workspace`: PASS、rc=0、888 秒。
+- 最後の heartbeat 端末集合追加後にも `verify-run 10.1` と `10.2` を再実行し PASS。
+
+### 変更ファイル
+
+- `crates/server/src/lib.rs`
+- `crates/server/src/rejected_item.rs`
+- `crates/server/src/drops.rs`
+- `crates/server/src/media_missing.rs`
+- `crates/server/src/st64_rejected_tests.rs`
+- `crates/server/src/st64_tests.rs`
+- `openspec/changes/st64-unlabeled-guard-and-owner-migration/evidence.jsonl`
+
+### 自己レビュー
+
+- Task の対象 Scenario 数（拒否 16 本以上、last-received 14 本以上）を満たし、テストは production の DB/query/endpoint 経路を通すようにした。
+- `last-received` の所有者資格・loopback・export 分類など、今回の open findings に含まれない既存実装は変更していない。

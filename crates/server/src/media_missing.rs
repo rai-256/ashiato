@@ -144,6 +144,11 @@ async fn missing_one(
     }
 
     let collector_version = writer.collector_version(req.component_version());
+    let mut tx = app
+        .pool
+        .begin()
+        .await
+        .map_err(|e| internal_at("media_missing.begin", e))?;
     let inserted: Option<(uuid::Uuid,)> = sqlx::query_as(
         "INSERT INTO core.media_missing
            (id, user_id, device_id, logical_source, sha256, reason, noticed_at,
@@ -161,7 +166,7 @@ async fn missing_one(
     .bind(req.noticed_at)
     .bind(collector_version)
     .bind(crate::BUILD_STAMP)
-    .fetch_optional(&app.pool)
+    .fetch_optional(&mut *tx)
     .await
     .map_err(|e| internal_at("media_missing.insert", e))?;
 
@@ -177,7 +182,7 @@ async fn missing_one(
         .bind(&req.logical_source)
         .bind(&req.sha256)
         .bind(&req.reason)
-        .fetch_optional(&app.pool)
+            .fetch_optional(&mut *tx)
         .await
         .map_err(|e| internal_at("media_missing.duplicate_lookup", e))?;
         if same.is_none() {
@@ -188,6 +193,12 @@ async fn missing_one(
             return Ok(rejected(Some(req.id), MediaMissingError::IdReused));
         }
     }
+    crate::rejected_item::track_in_tx(&mut tx, "media_missing", item, true, None)
+        .await
+        .map_err(|e| internal_at("rejected_item.media_missing", e))?;
+    tx.commit()
+        .await
+        .map_err(|e| internal_at("media_missing.commit", e))?;
     Ok(MediaMissingResult {
         id: Some(req.id),
         duplicate: inserted.is_none(),
@@ -256,15 +267,11 @@ pub(crate) async fn missing_post_route(
                     .and_then(|v| v.as_str().map(str::to_owned))
             })
             .flatten();
-        crate::rejected_item::track(
-            &app.pool,
-            "media_missing",
-            item,
-            result.accepted,
-            reason.as_deref(),
-        )
-        .await
-        .map_err(|e| crate::internal_at("rejected_item.media_missing", e))?;
+        if !result.accepted {
+            crate::rejected_item::track(&app.pool, "media_missing", item, false, reason.as_deref())
+                .await
+                .map_err(|e| crate::internal_at("rejected_item.media_missing", e))?;
+        }
     }
     let code = if results.iter().any(|r| r.accepted) {
         StatusCode::OK
