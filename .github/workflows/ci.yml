@@ -659,12 +659,6 @@ jobs:
             ${{ runner.temp }}/package-windows-test-compat-old
             ${{ runner.temp }}/package-windows-test-compat-new
             ${{ runner.temp }}/*.label-test-key.pub
-            ${{ runner.temp }}/package-windows-test-old.label-test-key.pub
-            ${{ runner.temp }}/package-windows-test-new.label-test-key.pub
-            ${{ runner.temp }}/package-windows-test-dev-old.label-test-key.pub
-            ${{ runner.temp }}/package-windows-test-dev-new.label-test-key.pub
-            ${{ runner.temp }}/package-windows-test-compat-old.label-test-key.pub
-            ${{ runner.temp }}/package-windows-test-compat-new.label-test-key.pub
           key: windows-package-${{ steps.wbk.outputs.key }}
       # CH17 D5: ビルドするときだけ、Rust の依存のビルドを戻す（Rust の版が同じなら前の鍵からも）
       - if: steps.reuse.outputs.cache-hit != 'true'
@@ -764,6 +758,7 @@ jobs:
             ${{ runner.temp }}/package-windows-test-dev-new
             ${{ runner.temp }}/package-windows-test-compat-old
             ${{ runner.temp }}/package-windows-test-compat-new
+            ${{ runner.temp }}/*.label-test-key.pub
           key: windows-package-${{ steps.wbk.outputs.key }}
       # CH26 D8: 使い回した run でも、試験の zip の版を確かめる（引けたかどうかに依らず、lock を変える PR の run で走る）
       - if: needs.changes.outputs.pgsql == 'true'

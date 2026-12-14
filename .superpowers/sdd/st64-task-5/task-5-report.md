@@ -31,3 +31,23 @@
 ## 自己レビュー
 
 試験鍵の秘密鍵・署名材料は一時ディレクトリに置き、公開鍵の値だけを実行環境へ渡すことを確認した。配る組み立てでは試験用環境変数を読まない既存の構造を変更していない。Task 6 後の Windows CI 通しはこの席では実行していない。
+
+## Fix round 1
+
+- F1: Windows package cache の restore/save の path を同じ一覧へ揃えた。sidecar 公開鍵は重複した個別パスを除き、`*.label-test-key.pub` の glob で両方に含めた。既存の `windows-build-key.sh --check-workflow` self-test が restore/save の集合一致を確認する。
+- F2: `tools/record-env.sh` の試験鍵生成・zip・署名・公開鍵変換を `&&` で連鎖し、失敗時は `windows_ok` を空に戻して警告し、Sandbox の Windows シナリオを起動しないようにした。一時作業ディレクトリは成功・失敗を問わず片付ける。
+
+### Fix round 1 verification
+
+- `git diff --check`: PASS
+- `bash -n tools/record-env.sh`: PASS
+- `tools/release/windows-build-key.sh --check-workflow`: PASS（全 Scenario ok）
+- `tools/release/install-check.sh --self-test`: PASS
+- `tools/release/update-check-install.sh --self-test`: PASS
+- `tools/release/update-apply-install.sh --self-test`: PASS
+- `tools/release/soak-install.sh --self-test`: PASS
+- `scripts/verify-run 5.1`: 5/5 の検証 PASS。最新の証跡を `openspec/changes/st64-unlabeled-guard-and-owner-migration/evidence.jsonl` に追記。
+
+### Fix round 1 self-review
+
+F1/F2 の指摘範囲だけを変更した。Task 6 後の Windows CI `install-windows` の通しは下流の確認事項であり、この席では実行していない。
