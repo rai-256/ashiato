@@ -921,7 +921,11 @@ test("印を付けた離席の行の「出さないを外す」を押すと、�
 // Scenario: 離席・停止・除外・取れていない区間の行も、確認で外すを選ぶと印が外れる
 test("4 つの行のそれぞれで、確認で「外す」を選ぶと印が外れる", async ({ page, request }) => {
   const { date, row } = await openBlankDay(page, request);
-  for (const b of BLANK_ROWS) await markButton(blankRow(row, b.text)).click();
+  for (const b of BLANK_ROWS) {
+    const item = blankRow(row, b.text);
+    await markButton(item).click();
+    await expect(markButton(item), `${b.name}: 印を付け終えた`).toHaveText("出さないを外す");
+  }
   expect((await markedKinds(request, date)).length, "4 行に付いた").toBe(4);
 
   for (const b of BLANK_ROWS) {

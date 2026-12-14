@@ -510,7 +510,7 @@ EOF
   PATH="$fake" ZIP_EXTRACTION_CALLS="$calls" ZIP_EXTRACTION_DESTINATION="$destination" extract_zip "$archive" "$destination"
   PATH="$previous_path"
   [[ -f "$destination/from-powershell" ]] || die 'unzip が無いときに PowerShell で展開しない'
-  grep -Fq 'ZipFile]::ExtractToDirectory' "$calls" || die 'PowerShell の zip 展開を呼ばない'
+  grep -Fq 'Expand-Archive' "$calls" || die 'PowerShell の zip 展開を呼ばない'
   grep -Fq "$archive" "$calls" || die 'PowerShell の zip 展開に archive を渡さない'
   grep -Fq "$destination" "$calls" || die 'PowerShell の zip 展開に展開先を渡さない'
   echo 'OK: unzip が無いときの zip 展開の自己試験'
