@@ -10,8 +10,9 @@ import { MediaStoragePanel } from "./MediaStoragePanel";
 import { type MediaStorage } from "./mediaStorage";
 import { sourceNote, type SourcesResponse } from "./sources";
 import { msg } from "./messages";
-import { FOCUS_ATTR, useFocusRule, useScheme } from "./scheme";
-import { linkStyle, pageStyle, titleStyle } from "./surface";
+import { FailureDetails } from "./FailureDetails";
+import { useFocusRule, useScheme } from "./scheme";
+import { pageStyle, titleStyle } from "./surface";
 import { DAY_TZ, SCHEMES, SPACE, YEAR_WEEKS } from "./tokens";
 
 /**
@@ -136,44 +137,16 @@ export function App(): React.ReactElement {
   return (
     // **横スクロールを出さない**（NFR-19 / 完了の判定）。縦長の格子は幅いっぱいに収まる
     <main data-testid="coverage-view" data-scheme={scheme} style={pageStyle(c)}>
-      {/* **1 日の一覧への行き先は見出しと同じ行に置く**（ST16 / design D8）。行を増やすと、
-          ひとスクロールの勘定（one-scroll.test.tsx）に効く */}
       <header style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: SPACE.targetGap, marginBottom: SPACE.underTools }}>
         <h1 style={{ ...titleStyle(c), margin: 0, marginRight: "auto" }}>
           {m.title}
         </h1>
-        <a
-          href="#/day/"
-          data-testid="to-day"
-          {...{ [FOCUS_ATTR]: "" }}
-          style={linkStyle(c)}
-        >
-          {m.toDay}
-        </a>
-        {/* **マスタ管理への入口**（ST19 / design D9。ST25 でも残す） */}
-        <a
-          href="#/master"
-          data-testid="to-master"
-          {...{ [FOCUS_ATTR]: "" }}
-          style={linkStyle(c)}
-        >
-          {m.toMaster}
-        </a>
-        {/* **設定への入口**（ST33 / design D13。仮 —— 入口を決め直すのは ST25） */}
-        <a
-          href="#/settings"
-          data-testid="to-settings"
-          {...{ [FOCUS_ATTR]: "" }}
-          style={linkStyle(c)}
-        >
-          {m.toSettings}
-        </a>
       </header>
       {achievement.at === "loading" && <p data-testid="achievement-loading">{common.loading}</p>}
       {achievement.at === "failed" && (
-        <p role="alert" data-testid="achievement-error">
-          {m.achievementFailed(achievement.why)}
-        </p>
+        <div data-testid="achievement-error">
+          <FailureDetails message={m.achievementFailed} why={achievement.why} />
+        </div>
       )}
       {achievement.at === "ok" && <AchievementPanel data={achievement.value} />}
       {/* **格子と別々に受ける**（D12）—— 書庫の読み出しが落ちても格子は消さない */}
@@ -183,9 +156,9 @@ export function App(): React.ReactElement {
       />
       {sources.at === "loading" && <p data-testid="coverage-loading">{common.loading}</p>}
       {sources.at === "failed" && (
-        <p role="alert" data-testid="coverage-error">
-          {m.coverageFailed(sources.why)}
-        </p>
+        <div data-testid="coverage-error">
+          <FailureDetails message={m.coverageFailed} why={sources.why} />
+        </div>
       )}
       {sources.at === "ok" && sources.value.length === 0 && (
         <p data-testid="coverage-empty">{m.empty}</p>
@@ -198,6 +171,11 @@ export function App(): React.ReactElement {
             source={s}
             annotation={archiveAnnotation(s.logical_source, archives, new Date())}
             sourceNote={sourceNote(s.logical_source, sourceList)}
+            succeededSourceName={
+              s.named_source === s.logical_source
+                ? undefined
+                : sourceList?.sources.find((row) => row.logical_source === s.named_source)?.display_name ?? m.previousSource
+            }
           />
         ))}
       {/* **格子の後ろに置く**（CH30 / D10 の置き場の仮を、予算の正典が上書きする。Ruling は ledger）。

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { msg } from "./messages";
 import { FOCUS_ATTR, useScheme } from "./scheme";
 import { font, MIN_TARGET_PX, SCHEMES, SPACE, tone, TYPE } from "./tokens";
+import { useLeave } from "./leave";
 
 /** 途切れの 1 件。記録の中身は持たない（表示名・最後の時刻・理由だけ読む）。 */
 export type OutageLine = { displayName: string; at: string; reason: "stopped" | "not_sending" };
@@ -48,6 +49,7 @@ export function outageText(line: OutageLine): string {
  */
 export function OutageBand(): React.ReactElement | null {
   const c = SCHEMES[useScheme()];
+  const { requestLeave } = useLeave();
   const [lines, setLines] = useState<OutageLine[] | null>(null);
   useEffect(() => {
     let alive = true;
@@ -77,7 +79,13 @@ export function OutageBand(): React.ReactElement | null {
       <a
         href="#/coverage"
         {...{ [FOCUS_ATTR]: "" }}
+        // 帯の文字色を受け継ぎ、押せる高さの下限を保つ（NFR-18・NFR-19。review/code.md R30）
         style={{ color: "inherit", textDecoration: "underline", textUnderlineOffset: 3, display: "inline-flex", alignItems: "center", minHeight: MIN_TARGET_PX }}
+        onClick={(event) => {
+          if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
+          event.preventDefault();
+          requestLeave(() => { window.location.hash = "#/coverage"; });
+        }}
       >
         {msg("outage").toCoverage}
       </a>

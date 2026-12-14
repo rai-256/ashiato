@@ -11,6 +11,7 @@ import {
   readKindResponse,
   UNREACHABLE_MESSAGE,
   type SendOutcome,
+  type Problem,
   type ValidFrom,
 } from "./attributes";
 import { WEB_VERSION } from "./buildStamp";
@@ -312,13 +313,16 @@ export function placeRejectionMessage(kind: string): string {
     case PLACE_ID_TAKEN:
       return t.rejection[kind];
     default:
-      return t.rejectedOther(kind);
+      return t.rejectedOther;
   }
 }
 
 /** 送った結果を本人に見せる文。`accepted` には文が無い。 */
-export function outcomeMessage(outcome: Exclude<SendOutcome, { at: "accepted" }>): string {
-  return outcome.at === "rejected" ? placeRejectionMessage(outcome.kind) : UNREACHABLE_MESSAGE;
+export function outcomeMessage(outcome: Exclude<SendOutcome, { at: "accepted" }>): Problem {
+  if (outcome.at !== "rejected") return { text: UNREACHABLE_MESSAGE, why: null };
+  const text = placeRejectionMessage(outcome.kind);
+  // 知らない種別の名前は文に入れず、「詳しく」を開いたときだけ出す（CH31 R32）
+  return { text, why: text === t.rejectedOther ? outcome.kind : null };
 }
 
 /**
