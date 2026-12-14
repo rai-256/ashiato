@@ -31,5 +31,31 @@
    "osv-scanner.toml",
    "openspec/changes/ch41-serde-json-advisory/**"
   ]
+ },
+ "diff": {
+  "ok": true,
+  "why": [],
+  "reason": "same",
+  "base": "2a3de17fe64b4304c2a89c8010f7c559d093c0a0",
+  "head": "0e5ea1c8264a1a90e1ef774c8c60b21e21d2e5a4",
+  "paths": [
+   "Cargo.lock"
+  ],
+  "classes": [
+   "deps"
+  ],
+  "code": [
+   "Cargo.lock"
+  ],
+  "code_tasks": 1,
+  "seats": {
+   "task_review": "常に",
+   "code_review": "常に",
+   "merge_gate": "常に",
+   "code_verify": "本番のコードに触れる（Cargo.lock）",
+   "security_review": "deps に触れる"
+  },
+  "grounds": [],
+  "at": "2026-12-14T07:30:51+00:00"
  }
 }
