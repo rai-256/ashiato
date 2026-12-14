@@ -5,6 +5,7 @@ set -u
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 # shellcheck source=check-ng-observations.sh
 source "$root/tools/release/check-ng-observations.sh"
+source "$root/tools/release/test-label-env.sh"
 
 # Git Bash が Windows のスイッチを POSIX の場所へ書き換えないようにする。
 # `/FI` や `/grant` が化けると、置く段の観測と掃除が黙って無効になる。
@@ -512,6 +513,7 @@ soak_launch_collector() {
 
 soak_run() {
   local server_zip="$1" collector_zip="$2" work="$3" start soak_start stop='' restart='' end collector collector_native
+  use_test_label_key_for "$server_zip" || die '試験の公開鍵を試験の zip に渡せない'
   mkdir -p "$work/services" "$work/observed"
   # 失敗が評価より前でも、秘密を含む観測は実地の作業場所だけに置き、cleanup で消す。
   NG_OBSERVED_DIR="$work/observed"
@@ -795,8 +797,8 @@ def check(value):
     assert 'update-apply-install.sh \\' in commands
     assert commands.index('update-check-install.sh --block-outbound') < commands.index('install-check.sh --list')
     assert commands.index('soak-install.sh package/') > commands.index('update-apply-install.sh \\')
-    assert '- name: 配る形を外につながる状態で置く' in value
-    soak_step_start = value.index('- name: 配る形を外につながる状態で置く')
+    assert '- name: 試験の組み立てを外につながる状態で置く' in value
+    soak_step_start = value.index('- name: 試験の組み立てを外につながる状態で置く')
     assert '\n      # spec の Scenario' in value[soak_step_start:]
     soak_step_end = value.index('\n      # spec の Scenario', soak_step_start)
     assert 'timeout-minutes: 15' in value[soak_step_start:soak_step_end]

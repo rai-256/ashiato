@@ -25,6 +25,7 @@ cmd="${1:-}"; WT="${2:-}"; STATE="${3:-}"
 [ -n "$cmd" ] && [ -d "$WT" ] && [ -d "$STATE" ] || { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 PROJECT="ashiato2rec$(basename "$STATE" | sed 's/^state-//' | tr -dc '0-9a-f')"
 [ "$PROJECT" != ashiato2rec ] || { echo "error: <state> の名前から compose project を作れない: $STATE" >&2; exit 2; }
+# ST64: Sandbox の PC 収集アプリは、試験組み立ての鍵で起こす。
 
 free_port() { # $1 から上へ、WSL 側でも REC_AVOID_PORTS（Windows 側）でも待ち受けの無い番号
   local p=$1 avoid=" ${REC_AVOID_PORTS:-} "
@@ -204,6 +205,24 @@ EOF
             </dev/null) \
       && cp "$wb/target/release/ashiato-collector-windows.exe" "$STATE/windows-payload/" \
       && windows_ok=1
+    if [ -n "$windows_ok" ]; then
+      # 配布物とは別の使い捨て鍵で、Sandbox に置く実行ファイルの横へ署名を置く。
+      # 秘密鍵と署名材料の zip はこの up の一時置き場だけに置き、公開鍵は値だけ ready へ渡す。
+      label_work="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-record-label.XXXXXX")"
+      label_private="$("$WT/tools/release/label-key.sh" test "$label_work")"
+      label_version="$("$WT/tools/release/version.sh" source)"
+      mkdir -p "$label_work/server" "$label_work/collector"
+      cp "$WT/.rec-bin/ashiato-server" "$label_work/server/ashiato-server.exe"
+      cp "$WT/.rec-bin/ashiato-server" "$label_work/server/ashiato-setup.exe"
+      cp "$WT/.rec-bin/ashiato-server" "$label_work/server/ashiato-updater.exe"
+      cp "$STATE/windows-payload/ashiato-collector-windows.exe" "$label_work/collector/"
+      (cd "$label_work/server" && zip -q "$label_work/server.zip" *.exe)
+      (cd "$label_work/collector" && zip -q "$label_work/collector.zip" *.exe)
+      label_sig="$(cd "$label_work" && "$WT/tools/release/label-key.sh" sign "$label_private" "$label_version" "$(git -C "$WT" rev-parse HEAD)" "$label_work/server.zip" "$label_work/collector.zip")"
+      cp "$label_sig" "$STATE/windows-payload/"
+      collector_test_key="$(openssl pkey -pubin -in "$label_work/label-test-key.pub" -outform DER 2>/dev/null | tail -c 32 | base64 -w0)"
+      rm -rf "$label_work"
+    fi
     [ -n "$windows_ok" ] || echo "warn: PC の収集アプリのビルドが落ちた。Windows のシナリオは撮らない" >&2
   fi
 
@@ -263,6 +282,7 @@ EOF
       echo "WINDOWS_ENV_ASHIATO_USER_ID=00000000-0000-0000-0000-000000000000"
       echo "WINDOWS_ENV_ASHIATO_DEVICE_ID=pc-rec"
       echo "WINDOWS_ENV_ASHIATO_STATE_DIR=C:\\rec\\out\\state"
+      echo "WINDOWS_ENV_ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY=${collector_test_key:-}"
       echo "INFO_collector_windows_sha256=$(sha256sum "$STATE/windows-payload/ashiato-collector-windows.exe" | cut -d' ' -f1)"
     fi
   } >"$tmp" && mv "$tmp" "$STATE/ready"

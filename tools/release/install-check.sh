@@ -4,6 +4,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # 観測を出す部品（die・die_seen・ng_report と、命令の記録の包み）。NG の行は部品の口だけが出す（CH16）
 . "$root/tools/release/check-ng-observations.sh"
+. "$root/tools/release/test-label-env.sh"
 usage() { echo "使い方: $0 <配布 zip> | --self-test | --list | --probe-console | --check-coverage <change>" >&2; exit 2; }
 
 scenario_names=(
@@ -1437,6 +1438,7 @@ check_release_zip() {
 # ---------------------------------------------------------------------------
 check_test_zip() {
   common_setup "$1"
+  use_test_label_key_for "$1" || die '試験の公開鍵を試験の zip に渡せない'
   local out="$WORK/out" trace="$WORK/trace"
 
   echo '=== 試験の zip'

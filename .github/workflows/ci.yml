@@ -658,6 +658,13 @@ jobs:
             ${{ runner.temp }}/package-windows-test-dev-new
             ${{ runner.temp }}/package-windows-test-compat-old
             ${{ runner.temp }}/package-windows-test-compat-new
+            ${{ runner.temp }}/*.label-test-key.pub
+            ${{ runner.temp }}/package-windows-test-old.label-test-key.pub
+            ${{ runner.temp }}/package-windows-test-new.label-test-key.pub
+            ${{ runner.temp }}/package-windows-test-dev-old.label-test-key.pub
+            ${{ runner.temp }}/package-windows-test-dev-new.label-test-key.pub
+            ${{ runner.temp }}/package-windows-test-compat-old.label-test-key.pub
+            ${{ runner.temp }}/package-windows-test-compat-new.label-test-key.pub
           key: windows-package-${{ steps.wbk.outputs.key }}
       # CH17 D5: ビルドするときだけ、Rust の依存のビルドを戻す（Rust の版が同じなら前の鍵からも）
       - if: steps.reuse.outputs.cache-hit != 'true'
@@ -731,6 +738,9 @@ jobs:
         with: { name: package-windows-test-compat-old, path: "${{ runner.temp }}/package-windows-test-compat-old" }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: package-windows-test-compat-new, path: "${{ runner.temp }}/package-windows-test-compat-new" }
+      # 試験の公開鍵は zip と別成果物で渡す（D4）。台本は download-artifact の結果から親の置き場を探す。
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: package-windows-test-label-keys, path: "${{ runner.temp }}/*.label-test-key.pub" }
       # CH17 D2: 鍵は commit の木から出すが、組み立ては作業木から組む。組み立ての後に、追跡しているファイルが鍵を出した
       # commit のままかを確かめる（変わっていれば、鍵はこの組み立ての入力を表さないので保存しない）
       - id: tree
@@ -827,11 +837,11 @@ jobs:
           tools/release/backup-install.sh --list | sort -u > "$RUNNER_TEMP/backup-scenarios.expected"
           tr -d '\r' < "$RUNNER_TEMP/backup-install.log" | sed -n 's/^== Scenario: //p' | sort -u > "$RUNNER_TEMP/backup-scenarios.actual"
           diff "$RUNNER_TEMP/backup-scenarios.expected" "$RUNNER_TEMP/backup-scenarios.actual"
-      - name: 配る形を外につながる状態で置く
+      - name: 試験の組み立てを外につながる状態で置く
         timeout-minutes: 15
         shell: bash
         run: |
-          tools/release/soak-install.sh package/package-windows-release/ashiato-server-*.zip package/package-windows-release/ashiato-collector-windows-*.zip | tee "$RUNNER_TEMP/soak.log"
+          tools/release/soak-install.sh package/package-windows-test-new/ashiato-server-*.zip package/package-windows-test-new/ashiato-collector-windows-*.zip | tee "$RUNNER_TEMP/soak.log"
           tools/release/soak-install.sh --list | sort -u > "$RUNNER_TEMP/soak-scenarios.expected"
           tr -d '\r' < "$RUNNER_TEMP/soak.log" | sed -n 's/^== Scenario: //p' | sort -u > "$RUNNER_TEMP/soak-scenarios.actual"
           comm -23 "$RUNNER_TEMP/soak-scenarios.expected" "$RUNNER_TEMP/soak-scenarios.actual" | tee "$RUNNER_TEMP/soak-scenarios.missing"
