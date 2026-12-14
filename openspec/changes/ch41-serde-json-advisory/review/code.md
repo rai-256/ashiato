@@ -91,3 +91,17 @@
 - 結論: 申告と実測が一致（5/5。指摘 0 件）。毎夜の検査は、merge の後も範囲の外の minimatch（#399）で赤いまま
 - 確かめた範囲: 1.1〜1.5 の全検証を再実行した（cargo test --workspace は本物の DB で 3785 passed）。checksum は python の sha256 と crates.io の index の 2 通りで再計算した。lock・osv-scanner.toml・未追跡のファイルを壊して、1.1・1.2・1.4 が 7 通りで rc≠0 になることを見た。nightly のモードも直に走らせた。serde_json の 2 版のソースの差分（`src/`・`build.rs`・`Cargo.toml`）と有効な機能（raw_value の利用元）を読み、`pr_body.py` が組む本文に `Closes #466` が出ること、commit の本文には `Closes #466` が無いこと、処置の読み手（`review_triage.py --status`）が印を認識して指摘 0 件と読むことを確かめた
 - 見ていない範囲: Windows 実機のビルドとテスト（`crates/collector-windows/tests/runtime_windows.rs` など、Linux では走らない部分）・PR の CI・GitHub 上の vulns-nightly の実行・publish が出す実際の PR 本文と、GitHub が `Ruling: Closes #466（…` を閉じる語として読むか
+
+## security review（2a3de17..b725309）
+
+見た経路: 製品の側の差分は `Cargo.lock` の serde_json の `version`（1.0.151 → 1.0.157）と `checksum` の 2 行だけ（`git diff <base>..HEAD -- . ':!openspec/changes/ch41-serde-json-advisory'` の +/- 行が 4 行）。新しい入口・listen・接続先・移行・コードは無い（4）
+見た経路: 依存の取り違えと差し替え: lock の checksum = registry cache の `serde_json-1.0.157.crate` の sha256 = crates.io の index の `cksum`（yanked=False）。名前・source（`registry+https://github.com/rust-lang/crates.io-index`）は base と同じ（4）
+見た経路: ビルド時に走るコード: 1.0.157 の `build.rs` は `OUT_DIR` に `private.rs` / `private_test.rs` を書いて `cargo:` 行を出すだけ。`Command`・`std::net`・`OUT_DIR` の外への書き込みは無い（2）
+見た経路: 外から届く入力（取り込み・画面の API の JSON 本文 → axum `Json` → serde_json）: 有効な機能は `default`・`std`・`raw_value` の 3 つで、base から変わらない（`cargo tree --locked --offline -e features -i serde_json`）。`unbounded_depth` は無く、再帰の上限は残る。読み取りの側の違いは code-verify の手 6（2 版の `src/` の diff）に任せた（4）
+見た経路: 秘密と私的データ: 差分で足した `evidence.jsonl`・`lane-verdict.json`・`review/code.md`・`tasks.md` に、メール・token・URL・`/home/` の絶対パス・記録の中身は無い（`grep -Ei 'gmail|@|token|secret|password|passphrase|/home/|https?://'` が 0 件）（4）
+安全の決め手: 「この差分で新しく届くコードは crates.io が公開した serde_json 1.0.157 の成果物だけで、有効な機能も lock のほかの項目も base と同じ」—— 確かさ 4。`/tmp/ch41sec/check.sh`（差分の行数・lock の checksum と cache の sha256 と index の cksum を突き合わせ、機能の一覧を出す。外れたら `FAIL` で rc=1）を走らせて rc=0。出力: `diff lines(+/-): 4`、`lock=cache=index=debc07d7…eb9cc`（index は `False` ＝ yanked ではない）、機能は `default` / `raw_value` / `std`
+見ていない範囲: Windows のビルド（collector-windows・installer は同じ lock を使うが Linux でしか走らせていない）、上流の serde_json の 1.0.152〜1.0.157 で直していない既知の勧告（osv-scanner の結果を信じた。`tools/check-vulns.sh` は serde_json について 0 件）
+
+指摘なし
+
+範囲外: serde_json の型エラー（`invalid type: string "…"`）は入力の値をそのまま文言に含む。サーバが 400 の本文にその文を返すなら、送った本人に自分の値が戻るだけで、ログに書いているかはこの差分では辿っていない（既存の振る舞いで、版を上げても変わらない）
