@@ -53,15 +53,15 @@ describe("ルートと行き先", () => {
     render(<Root />);
     expect(screen.getByTestId("coverage-loading")).toBeTruthy();
     expect(screen.queryByTestId("day-view")).toBeNull();
-    expect(screen.getByTestId("to-master").getAttribute("href")).toBe("#/master");
+    expect(screen.getByRole("navigation", { name: "共通の行き先" }).querySelector("a[href='#/master']")).not.toBeNull();
   });
 
   // Scenario: 稼働状況から 1 日の画面へ移れる
   it("稼働状況の「1 日の画面へ」を選ぶと今日の 1 日の画面が出る", async () => {
     window.location.hash = "#/coverage";
     render(<Root />);
-    const link = screen.getByTestId("to-day") as HTMLAnchorElement;
-    expect(link.textContent).toBe("1 日の画面へ");
+    const link = screen.getByRole("navigation", { name: "共通の行き先" }).querySelector("a[href='#/day/']") as HTMLAnchorElement;
+    expect(link.textContent).toBe("今日");
     expect(link.getAttribute("href")).toBe("#/day/");
     window.location.hash = link.getAttribute("href") ?? "";
     window.dispatchEvent(new HashChangeEvent("hashchange"));
@@ -77,12 +77,13 @@ describe("ルートと行き先", () => {
     await waitFor(() => expect(calls).toContain(`/api/day?date=${today()}`));
   });
 
-  it("1 日の画面の上に「稼働状況」「マスタ管理」の行き先がある", async () => {
+  it("1 日の画面に共通の行き先がある", async () => {
     window.location.hash = "#/day/2026-09-07";
     render(<Root />);
     await waitFor(() => expect(screen.getByTestId("day-view")).toBeTruthy());
-    expect(screen.getByRole("link", { name: "稼働状況" }).getAttribute("href")).toBe("#/coverage");
-    expect(screen.getByRole("link", { name: "マスタ管理" }).getAttribute("href")).toBe("#/master");
+    const nav = screen.getByRole("navigation", { name: "共通の行き先" });
+    expect(nav.querySelector("a[href='#/coverage']")).not.toBeNull();
+    expect(nav.querySelector("a[href='#/master']")).not.toBeNull();
   });
 });
 

@@ -48,6 +48,9 @@ web/.playwright/
 # harness2（scripts/init.py が足した）
 /.harness2
 
+# Task agent の作業台帳・検証報告（グラフが読む一時成果物で、commit しない）
+/.superpowers/sdd/
+
 # 移行の前の退避（ashiato-server migrate。実データの写しなので commit しない・拠点の外へ出さない）
 backups/
 
