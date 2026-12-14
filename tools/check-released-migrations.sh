@@ -4,6 +4,9 @@
 # 配った版を持つ他人の DB は、その移行を当て済みで、後から変えても当て直されない。
 # 直したければ直さずに新しい版を足す。戻し手順（.down.sql）は見ない。
 # 印が 0 個なら通す。浅い木では印を数えずに落とす。
+# 本人の機器の commit の移行の例外（ST64 D9）: migrations/LINEAGE の `rewritten <名前> <直しの移行> # sha256=<64 桁>` は、
+#   中身が本人の機器の commit と同じか、記録した sha256 と同じ（今回認めた中身）ときだけ通す。それ以外の書き換えは落ちる。
+#   本人の機器の commit にある移行の rewritten の行に sha256 が無い・形が違う・2 つあるときも落ちる（fail-closed）。
 # 使い方: check-released-migrations.sh [--self-test | --candidate <commit>]
 #   --candidate <commit>  その commit をラベルを付ける番号（印 build-<番号> を持つ）とみなし、記録のタグ（v[0-9]*）のある
 #     全番号と HEAD のそれぞれと、移行の名前と中身（.down.sql は見ない）を比べる（ST62 D2）。候補より前の番号の
@@ -15,6 +18,38 @@ REQUIRED_OWNER_COMMIT=de49710d1389d8eb50fc94b97bf246b50e2616b4
 
 # ORDER の版の名前（# 行と空行は読まない）
 order_names() { grep -Ev '^[[:space:]]*(#|$)'; }
+
+# 内容の sha256（64 桁の16進数）を標準出力へ。道具が無ければ失敗
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' ' -f1
+  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 | cut -d' ' -f1
+  else return 1; fi
+}
+
+# HEAD の migrations/LINEAGE の rewritten の行から、例外として認めた中身の sha256 を読む（ST64 D9）。
+# 結果は連想配列 owner_exc に入れる: 値は 64 桁の sha256、形が違えば BAD:<行>
+declare -A owner_exc=()
+read_owner_exceptions() {
+  local text line body comment kind name fix extra hashes count
+  owner_exc=()
+  text="$(git show HEAD:migrations/LINEAGE 2>/dev/null)" || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    body="${line%%#*}"
+    comment=""
+    [ "$body" = "$line" ] || comment="${line#*#}"
+    read -r kind name fix extra <<< "$body"
+    [ "${kind:-}" = rewritten ] || continue
+    [ -n "${name:-}" ] || continue
+    hashes="$(grep -oE '(^|[[:space:]])sha256=[^[:space:]]*' <<< "$comment" | sed -E 's/^[[:space:]]*sha256=//')" || true
+    count="$(grep -c . <<< "$hashes")" || true
+    if [ -z "${fix:-}" ] || [ -n "${extra:-}" ] || [ "$count" -ne 1 ] || ! [[ "$hashes" =~ ^[0-9a-f]{64}$ ]] \
+      || [ -n "${owner_exc[$name]+x}" ]; then
+      owner_exc["$name"]="BAD:$line"
+    else
+      owner_exc["$name"]="$hashes"
+    fi
+  done <<< "$text"
+}
 
 # 今いる git の木を検査する。0: 通る / 1: 落ちる
 check_tree() {
@@ -93,6 +128,7 @@ check_tree() {
       fi
     done < <(printf '%s\n' "$old_order" | order_names)
   done
+  read_owner_exceptions
   while IFS= read -r owner_commit; do
     [ -n "$owner_commit" ] || continue
     local old_order
@@ -103,12 +139,29 @@ check_tree() {
     fi
     while IFS= read -r name; do
       [ -n "$name" ] || continue
+      local exc="${owner_exc[$name]:-}" actual
+      if [ "${exc#BAD:}" != "$exc" ]; then
+        echo "  NG migrations/LINEAGE の例外の行の形が違う（rewritten <名前> <直しの移行> # sha256=<64 桁> を 1 つ）: ${exc#BAD:}"
+        bad=1
+      fi
       if ! printf '%s\n' "$cur_order" | grep -qxF -- "$name"; then
         echo "  NG 移行 $name は本人の機器の commit $owner_commit にあるが、今の ORDER に無い（消した・名前を変えた）"
         bad=1
       elif ! git diff --quiet "$owner_commit" HEAD -- "migrations/$name.sql"; then
-        echo "  NG 移行 $name の中身が本人の機器の commit $owner_commit から変わっている（直さずに新しい版を足す）"
-        bad=1
+        if [ -z "$exc" ]; then
+          echo "  NG 移行 $name の中身が本人の機器の commit $owner_commit から変わっている（直さずに新しい版を足す）"
+          bad=1
+        elif [ "${exc#BAD:}" = "$exc" ]; then
+          if ! actual="$(git show "HEAD:migrations/$name.sql" | sha256_of)" || [ -z "$actual" ]; then
+            echo "  NG 移行 $name の sha256 を計算できない"
+            bad=1
+          elif [ "$actual" != "$exc" ]; then
+            echo "  NG 移行 $name の中身が、本人の機器の commit $owner_commit とも、migrations/LINEAGE の例外で認めた中身（sha256=$exc）とも違う（直さずに新しい版を足す）"
+            bad=1
+          else
+            echo "  例外 移行 $name は migrations/LINEAGE で認めた中身（sha256=$exc）"
+          fi
+        fi
       fi
     done < <(printf '%s\n' "$old_order" | order_names)
   done <<< "$(printf '%b' "$owner_commits")"
@@ -333,6 +386,40 @@ OWNER_COMMIT="$(git -C "$T" rev-parse HEAD)"
 printf '%s\n' "$OWNER_COMMIT" >"$T/tools/release/owner-installed.txt"
 : >"$T/tools/release/owner-installed.txt"
 echo "== Scenario: リポジトリの一覧から本人の機器の commit を消すと、検査は落ちる"; expect 1
+
+# ---- 本人の機器に入った版の移行の例外（ST64 D9。LINEAGE の rewritten と sha256 で認めた中身に固定する） ----
+owner_exception_tree() { # 本人の機器の commit の後に移行 a を書き換え、直しの移行 c を足した木
+  new_tree
+  mkdir -p "$T/tools/release"
+  printf '%s\n' "$(git -C "$T" rev-parse HEAD)" >"$T/tools/release/owner-installed.txt"
+  echo "ALTER TABLE guard;" >>"$T/migrations/202001010000_a.sql"
+  echo 'CREATE TABLE c();' >"$T/migrations/202001010002_c.sql"
+  echo 'DROP TABLE c;' >"$T/migrations/202001010002_c.down.sql"
+  echo 202001010002_c >>"$T/migrations/ORDER"
+  A_SHA="$(sha256_of <"$T/migrations/202001010000_a.sql")"
+}
+owner_exception_tree
+printf 'rewritten 202001010000_a 202001010002_c # sha256=%s 認めた書き換え\n' "$A_SHA" >"$T/migrations/LINEAGE"; commit_all owner-exception
+echo "本人の機器の commit の移行でも、LINEAGE の例外で認めた中身なら通る"; expect 0
+echo "ALTER TABLE again;" >>"$T/migrations/202001010000_a.sql"; commit_all owner-exception-edit-again
+echo "例外で認めた移行を更に書き換えると、検査は落ちる"; expect 1
+
+owner_exception_tree
+printf 'rewritten 202001010000_a 202001010002_c # 認めた書き換え\n' >"$T/migrations/LINEAGE"; commit_all owner-exception-nohash
+echo "例外の行に sha256 が無ければ、検査は落ちる"; expect 1
+
+owner_exception_tree
+printf 'rewritten 202001010000_a 202001010002_c # sha256=%s\n' "${A_SHA:0:40}" >"$T/migrations/LINEAGE"; commit_all owner-exception-shorthash
+echo "例外の行の sha256 の形が違えば、検査は落ちる"; expect 1
+
+new_tree
+mkdir -p "$T/tools/release"
+printf '%s\n' "$(git -C "$T" rev-parse HEAD)" >"$T/tools/release/owner-installed.txt"
+echo 'CREATE TABLE c();' >"$T/migrations/202001010002_c.sql"
+echo 'DROP TABLE c;' >"$T/migrations/202001010002_c.down.sql"
+echo 202001010002_c >>"$T/migrations/ORDER"
+printf 'rewritten 202001010000_a 202001010002_c # 中身は変えていないが sha256 が無い\n' >"$T/migrations/LINEAGE"; commit_all owner-exception-nohash-unchanged
+echo "中身が同じでも、本人の機器の commit の移行の例外の行に sha256 が無ければ、検査は落ちる"; expect 1
 
 # ---- ST62: 候補（ラベルを付ける番号）の検査 ----
 # 期待: $1=終了コード、$2=候補の commit、残りは出力に含まれるべき文字列
