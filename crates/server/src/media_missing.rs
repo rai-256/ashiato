@@ -267,7 +267,7 @@ pub(crate) async fn missing_post_route(
                     .and_then(|v| v.as_str().map(str::to_owned))
             })
             .flatten();
-        if !result.accepted {
+        if !result.accepted && writer == Writer::Collector {
             crate::rejected_item::track(&app.pool, "media_missing", item, false, reason.as_deref())
                 .await
                 .map_err(|e| crate::internal_at("rejected_item.media_missing", e))?;

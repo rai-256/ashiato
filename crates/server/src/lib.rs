@@ -723,9 +723,11 @@ async fn last_received_report_conn(
             "last_created_at":created
         }));
     }
+    // 端末の読めない控えと `id` の読めない控えは、どの端末の件数と判定にも入れない（D21（仮））。
+    // 端末ごとの件数・内訳に入れるのは、端末と `id` の両方が読める控えだけ（判定と同じ条件）。
     let pending: Vec<(
         uuid::Uuid,
-        Option<String>,
+        String,
         String,
         String,
         i64,
@@ -733,19 +735,61 @@ async fn last_received_report_conn(
     )> = sqlx::query_as(
         "SELECT user_id, device_id, endpoint, reason, count(*), min(device_created_at)
            FROM core.rejected_item
+          WHERE device_id IS NOT NULL AND sent_id IS NOT NULL
           GROUP BY user_id, device_id, endpoint, reason
-          ORDER BY user_id, device_id NULLS FIRST, endpoint, reason",
+          ORDER BY user_id, device_id, endpoint, reason",
     )
     .fetch_all(&mut *conn)
     .await?;
     for (user, device, endpoint, reason, count, oldest) in pending {
         report.push(serde_json::json!({
             "kind":"rejected", "user_id":user, "device_id":device, "endpoint":endpoint,
-            "reason":reason, "count":count,
-            "oldest_created_at":oldest, "判定に入れない控え": device.is_none()
+            "reason":reason, "count":count, "oldest_created_at":oldest
+        }));
+    }
+    let totals: std::collections::HashMap<
+        (uuid::Uuid, String),
+        (i64, Option<chrono::DateTime<chrono::Utc>>),
+    > = sqlx::query_as::<
+        _,
+        (
+            uuid::Uuid,
+            String,
+            i64,
+            Option<chrono::DateTime<chrono::Utc>>,
+        ),
+    >(
+        "SELECT user_id, device_id, count(*), min(device_created_at)
+           FROM core.rejected_item
+          WHERE device_id IS NOT NULL AND sent_id IS NOT NULL
+          GROUP BY user_id, device_id",
+    )
+    .fetch_all(&mut *conn)
+    .await?
+    .into_iter()
+    .map(|(user, device, count, oldest)| ((user, device), (count, oldest)))
+    .collect();
+    let excluded: Vec<(uuid::Uuid, i64)> = sqlx::query_as(
+        "SELECT user_id, count(*) FROM core.rejected_item
+          WHERE device_id IS NULL OR sent_id IS NULL
+          GROUP BY user_id ORDER BY user_id",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    for (user, count) in excluded {
+        report.push(serde_json::json!({
+            "kind":"判定に入れない控え", "user_id":user, "count":count
         }));
     }
     for (user, device, status) in query_last_received_statuses(&mut *conn, now).await? {
+        let (count, oldest) = totals
+            .get(&(user, device.clone()))
+            .copied()
+            .unwrap_or((0, None));
+        report.push(serde_json::json!({
+            "kind":"rejected_total", "user_id":user, "device_id":device,
+            "count":count, "oldest_created_at":oldest
+        }));
         report.push(serde_json::json!({
             "kind":"status", "user_id":user, "device_id":device, "status":status
         }));
@@ -1840,14 +1884,17 @@ async fn ingest_one(
             // **元のエラーを載せない。** serde の文言は受け取った値を含むことがある（design D5）
             tracing::warn!(kind = "malformed", "解釈できない項目を断った");
             let result = IngestResult::rejected(sent_id, IngestError::Malformed);
-            rejected_item::track(&app.pool, "ingest", item, false, Some("malformed"))
-                .await
-                .map_err(|e| internal_at("rejected_item.ingest", e))?;
+            // 控えるのは収集アプリの API キーで届いた拒否だけ（画面のログインは控えない。spec record-envelope）
+            if writer == Writer::Collector {
+                rejected_item::track(&app.pool, "ingest", item, false, Some("malformed"))
+                    .await
+                    .map_err(|e| internal_at("rejected_item.ingest", e))?;
+            }
             return Ok(result);
         }
     };
     let result = ingest_request(app, req, writer, Settle::InTx, Some(item)).await?;
-    if !result.accepted {
+    if !result.accepted && writer == Writer::Collector {
         let reason = result
             .error
             .and_then(|e| serde_json::to_value(e).ok())
@@ -2830,32 +2877,34 @@ pub(crate) async fn ingest_route(
                         }
                     },
                 );
-                let mut tx = app
-                    .pool
-                    .begin()
+                if writer == Writer::Collector {
+                    let mut tx = app
+                        .pool
+                        .begin()
+                        .await
+                        .map_err(|e| internal_at("rejected_item.ingest.begin", e))?;
+                    rejected_item::track_in_tx(
+                        &mut tx,
+                        "ingest",
+                        item,
+                        result.accepted,
+                        result
+                            .error
+                            .map(|e| {
+                                serde_json::to_value(e)
+                                    .unwrap()
+                                    .as_str()
+                                    .unwrap()
+                                    .to_owned()
+                            })
+                            .as_deref(),
+                    )
                     .await
-                    .map_err(|e| internal_at("rejected_item.ingest.begin", e))?;
-                rejected_item::track_in_tx(
-                    &mut tx,
-                    "ingest",
-                    item,
-                    result.accepted,
-                    result
-                        .error
-                        .map(|e| {
-                            serde_json::to_value(e)
-                                .unwrap()
-                                .as_str()
-                                .unwrap()
-                                .to_owned()
-                        })
-                        .as_deref(),
-                )
-                .await
-                .map_err(|e| internal_at("rejected_item.ingest", e))?;
-                tx.commit()
-                    .await
-                    .map_err(|e| internal_at("rejected_item.ingest.commit", e))?;
+                    .map_err(|e| internal_at("rejected_item.ingest", e))?;
+                    tx.commit()
+                        .await
+                        .map_err(|e| internal_at("rejected_item.ingest.commit", e))?;
+                }
                 result
             }
             None => ingest_one(&app, item, writer).await?,
@@ -4184,6 +4233,7 @@ pub(crate) async fn heartbeat_post_route(
     if items.is_empty() {
         return Ok((StatusCode::BAD_REQUEST, Json(Vec::new())));
     }
+    let writer = Writer::of(caller);
     let gate = contract_version::ItemGate::new(&app, &caller, &HEARTBEAT_FIELDS);
     let mut results = Vec::with_capacity(items.len());
     for item in &items {
@@ -4210,7 +4260,7 @@ pub(crate) async fn heartbeat_post_route(
                     .and_then(|v| v.as_str().map(str::to_owned))
             })
             .flatten();
-        if !result.accepted {
+        if !result.accepted && writer == Writer::Collector {
             crate::rejected_item::track(&app.pool, "heartbeat", item, false, reason.as_deref())
                 .await
                 .map_err(|e| crate::internal_at("rejected_item.heartbeat", e))?;

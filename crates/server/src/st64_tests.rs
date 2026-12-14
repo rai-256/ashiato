@@ -101,6 +101,19 @@ async fn reject_media_missing(app: &App, user: uuid::Uuid, device: &str) {
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
+fn single<'a>(
+    rows: &'a [serde_json::Value],
+    kind: &str,
+    device: Option<&str>,
+) -> &'a serde_json::Value {
+    let found: Vec<_> = rows
+        .iter()
+        .filter(|row| row["kind"] == kind && device.is_none_or(|d| row["device_id"] == d))
+        .collect();
+    assert_eq!(found.len(), 1, "{kind} の行が 1 つでない: {rows:?}");
+    found[0]
+}
+
 fn status_for(
     rows: &[(uuid::Uuid, String, &'static str)],
     user: uuid::Uuid,
@@ -339,9 +352,9 @@ async fn st64_last_received_unknown_device_does_not_block() {
         "追いついた"
     );
     let rows = report_for(&app, u).await;
-    let rejected = rows.iter().find(|row| row["kind"] == "rejected").unwrap();
-    assert_eq!(rejected["count"], 1);
-    assert_eq!(rejected["判定に入れない控え"], true);
+    assert_eq!(single(&rows, "判定に入れない控え", None)["count"], 1);
+    assert_eq!(single(&rows, "rejected_total", Some("phone-a"))["count"], 0);
+    assert!(!rows.iter().any(|row| row["kind"] == "rejected"));
 }
 
 // Scenario: id の読めない控えは、その端末の判定も止めない
@@ -355,10 +368,9 @@ async fn st64_last_received_unknown_id_does_not_block() {
         .await
         .unwrap();
     let rows = report_for(&app, u).await;
-    assert_eq!(
-        rows.iter().filter(|row| row["kind"] == "rejected").count(),
-        1
-    );
+    assert_eq!(single(&rows, "判定に入れない控え", None)["count"], 1);
+    assert_eq!(single(&rows, "rejected_total", Some("phone-a"))["count"], 0);
+    assert!(!rows.iter().any(|row| row["kind"] == "rejected"));
     assert_eq!(rows.iter().filter(|row| row["kind"] == "status").count(), 1);
     assert_eq!(
         status_for(&statuses(&app).await, u, "phone-a"),
@@ -378,7 +390,7 @@ async fn st64_last_received_counts_rejections_without_changing_status() {
         Some("phone-a"),
         "ingest",
         "unknown_source",
-        "2026-12-15T09:00:00Z",
+        "2026-12-10T10:00:00Z",
     )
     .await;
     blocked_at(
@@ -387,7 +399,16 @@ async fn st64_last_received_counts_rejections_without_changing_status() {
         Some("phone-a"),
         "ingest",
         "unknown_source",
-        "2026-12-15T09:30:00Z",
+        "2026-11-25T10:00:00Z",
+    )
+    .await;
+    blocked_at(
+        &app,
+        u,
+        Some("phone-a"),
+        "heartbeat",
+        "malformed",
+        "2026-12-15T09:00:00Z",
     )
     .await;
     let report = last_received_report(&app.pool, "2026-12-15T10:00:00Z".parse().unwrap())
@@ -401,11 +422,44 @@ async fn st64_last_received_counts_rejections_without_changing_status() {
                 && row["user_id"] == u.to_string()
         })
         .collect();
-    assert_eq!(rejected.len(), 1);
-    assert_eq!(rejected[0]["endpoint"], "ingest");
-    assert_eq!(rejected[0]["reason"], "unknown_source");
-    assert_eq!(rejected[0]["count"], 2);
-    assert_eq!(rejected[0]["oldest_created_at"], "2026-12-15T09:00:00Z");
+    let breakdown: std::collections::BTreeSet<(String, String, i64)> = rejected
+        .iter()
+        .map(|row| {
+            (
+                row["endpoint"].as_str().unwrap().to_owned(),
+                row["reason"].as_str().unwrap().to_owned(),
+                row["count"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        breakdown,
+        [
+            ("heartbeat".to_owned(), "malformed".to_owned(), 1),
+            ("ingest".to_owned(), "unknown_source".to_owned(), 2),
+        ]
+        .into_iter()
+        .collect()
+    );
+    let mine: Vec<serde_json::Value> = report
+        .iter()
+        .filter(|row| row["user_id"] == u.to_string())
+        .cloned()
+        .collect();
+    let total = single(&mine, "rejected_total", Some("phone-a"));
+    assert_eq!(total["count"], 3);
+    let oldest: chrono::DateTime<chrono::Utc> = total["oldest_created_at"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    // 今（12/15 10:00）から 20 日前
+    assert_eq!(
+        oldest,
+        "2026-11-25T10:00:00Z"
+            .parse::<chrono::DateTime<chrono::Utc>>()
+            .unwrap()
+    );
     assert_eq!(
         status_for(&statuses(&app).await, u, "phone-a"),
         "まだ（断った記録が残っている）"
@@ -418,16 +472,44 @@ async fn st64_last_received_hides_media_missing_received_row() {
     let app = app().await;
     let u = uuid::Uuid::new_v4();
     location(&app, u, "phone-a", "2026-12-15T09:57:00Z").await;
-    reject_media_missing(&app, u, "phone-a").await;
-    let report = last_received_report(&app.pool, "2026-12-15T10:00:00Z".parse().unwrap())
-        .await
-        .unwrap();
-    assert!(!report
+    // GIVEN: 受け付け済みの原本の欠けの報告
+    let mut missing =
+        crate::media_missing_tests::report(u, &crate::media_missing_tests::sha(), "vanished");
+    missing["device_id"] = serde_json::json!("phone-a");
+    missing["noticed_at"] = serde_json::json!("2026-12-15T09:59:00Z");
+    let (status, results) =
+        crate::media_missing_tests::post(&app, serde_json::json!([missing]), true).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(results[0].accepted);
+    let stored: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM core.media_missing WHERE user_id=$1")
+            .bind(u)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, 1);
+    let rows = report_for(&app, u).await;
+    // THEN: 出るのは位置の記録の行・控えの件数の行・判定の行だけ（欠けの報告の時刻の行は無い）
+    let kinds: Vec<&str> = rows
         .iter()
-        .any(|row| row["kind"] == "record" && row["logical_source"] == "media_missing"));
+        .map(|row| row["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        kinds,
+        vec!["record", "rejected_total", "status"],
+        "{rows:?}"
+    );
+    assert_eq!(
+        single(&rows, "record", Some("phone-a"))["logical_source"],
+        "c01-location"
+    );
+    assert!(!rows
+        .iter()
+        .any(|row| row.to_string().contains("2026-12-15T09:59:00")));
+    // 判定は位置の時刻で決まる
     assert_eq!(
         status_for(&statuses(&app).await, u, "phone-a"),
-        "まだ（断った記録が残っている）"
+        "追いついた"
     );
 }
 
