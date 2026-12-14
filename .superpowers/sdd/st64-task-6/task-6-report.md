@@ -70,3 +70,13 @@
 - 起動引数 Scenario は parser が受け付ける `--owner-sid` と `--elevated` を個別に渡す。self-test の fake installer も署名なし拒否・不正署名・改変組み立て・成功後配置を確認する。
 - RED: 修正前 `tools/release/label-guard-install.sh --self-test` は rc=0 だが Scenario 印を self-test から出し、実地の順序・中断印・zip 外の試験鍵探索を担保していなかった（`.superpowers/sdd/st64-task-6/red-fix4.log`）。
 - GREEN: `scripts/verify-run 6.2` PASS（2/2）。`bash -n tools/release/label-guard-install.sh`、`git diff --check` も PASS。
+
+## Fix round 5
+
+- F1: 実地の Scenario 順を組み替え、collector-only と空の PC を最初に本物の installer 経路で確認してから正式版を導入し、15 本すべての印を実地出力へ出すようにした。CI は `--list` と実地ログを照合する。
+- F13/F18: 正式版の初回 install を署名付き試験版より前に置き、更新 Scenario が実際の別版への更新になる順へ戻した。
+- F16: 中断更新 Scenario の署名付き再開を rollback Scenario より前に実行して state を消す流れをやめ、中断印を残したまま rollback を実行できるようにした。
+- F17: 固定された Windows の置き場を消す処理を専用の `ASHIATO_LABEL_GUARD_TEST_MACHINE=1` 明示時だけに限定し、self-test は一時作業ディレクトリへ移動して本物の利用者データを対象にしないようにした。CI の実地段だけがこの環境変数を渡す。
+- RED: 修正途中に `scripts/quiet-run label-guard-self-test -- tools/release/label-guard-install.sh --self-test` を実行し、自己試験の fake installer で中断印が作られない失敗を確認した。負の鍵 Scenario 後に self-test 用の鍵を復元していなかったことが原因だった。
+- GREEN: 同コマンドは rc=0。`scripts/verify-run 6.2` は 2/2 PASS、`bash -n tools/release/label-guard-install.sh`、`git diff --check`、Scenario 数 15 件以上も PASS。
+- Windows 管理者権限を要する実地通しは、指定どおり `install-windows` CI の結果で確認する。

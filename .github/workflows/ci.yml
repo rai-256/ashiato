@@ -789,6 +789,7 @@ jobs:
       - shell: bash
         run: tools/release/label-guard-install.sh --list
       - shell: bash
+        env: { ASHIATO_LABEL_GUARD_TEST_MACHINE: "1" }
         run: |
           tools/release/label-guard-install.sh \
             package/package-windows-release \
