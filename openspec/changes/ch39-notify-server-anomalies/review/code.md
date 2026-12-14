@@ -53,6 +53,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 - 判定: ADDRESSED（re-review 7 @625f0497c5911a827edc4108c9d933fd4a536cfc）
 - 判定: ADDRESSED（re-review 8 @32e4b54cebe50806f7b301e64939e496b8ce5d53）
 - 判定: ADDRESSED（re-review 9 @f8bbe4f314e6dac69b809f3ef6a2a601eb2c3fe4）
+- 判定: ADDRESSED（re-review 10 @f61ba542a893ef6bad2ddf926a10ab2ccefe9e68）
 
 ## R2. 状態の記録 `status.json` が無いと、置き場の最後の組が何十日前でも「取れていない」を知らせない
 - 成果物: `crates/server/src/backup/alert.rs:106` / `crates/server/src/backup/status.rs:161` / design D5（`design.md:108`「ファイルが無いのは『まだ取りにいっていない』」）
@@ -115,6 +116,7 @@ HEAD `9765f70b9`（merge-base `60b1818bd`）。作業ツリーで実行した。
 
 ---
 - 判定: ADDRESSED（re-review 1 @efbea9b0a8d78cc3ce306299b391a14fca122af0）
+- 判定: ADDRESSED（re-review 10 @f61ba542a893ef6bad2ddf926a10ab2ccefe9e68）
 
 ## 手ごとの記録
 
@@ -256,6 +258,7 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - 判定: ADDRESSED（re-review 5 @a0b02f4014d25bcdca68e78fc9b540e695118170）
 - 判定: ADDRESSED（re-review 6 @bb9771d839df22eb2558d880ffb7a60c82916f1a）
 - 判定: ADDRESSED（re-review 8 @32e4b54cebe50806f7b301e64939e496b8ce5d53）
+- 判定: ADDRESSED（re-review 10 @f61ba542a893ef6bad2ddf926a10ab2ccefe9e68）
 
 ## R20. `App.backup_state` の `#[allow(dead_code)]` が古い（Minor）
 - 成果物: `crates/server/src/lib.rs:699`
@@ -286,6 +289,7 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - 判定: ADDRESSED（re-review 5 @a0b02f4014d25bcdca68e78fc9b540e695118170）
 - 判定: ADDRESSED（re-review 6 @bb9771d839df22eb2558d880ffb7a60c82916f1a）
 - 判定: ADDRESSED（re-review 8 @32e4b54cebe50806f7b301e64939e496b8ce5d53）
+- 判定: ADDRESSED（re-review 10 @f61ba542a893ef6bad2ddf926a10ab2ccefe9e68）
 
 ## R23. 最新の名前の組を 1 つ選んでから印を確かめるため、その目録が壊れている・読めない・印が違うと、現在の印で読める古い組があっても None になる（以前は飛ばして次の組を使った）。新しい名前から順に見て、印が合う最初の組を採る。
 - 成果物: crates/server/src/backup/status.rs
@@ -314,6 +318,7 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - 判定: ADDRESSED（re-review 5 @a0b02f4014d25bcdca68e78fc9b540e695118170）
 - 判定: ADDRESSED（re-review 6 @bb9771d839df22eb2558d880ffb7a60c82916f1a）
 - 判定: ADDRESSED（re-review 8 @32e4b54cebe50806f7b301e64939e496b8ce5d53）
+- 判定: ADDRESSED（re-review 10 @f61ba542a893ef6bad2ddf926a10ab2ccefe9e68）
 
 ## final review（60b1818..585dc36）
 
@@ -329,6 +334,7 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - 判定: NOT ADDRESSED（re-review 7 @625f0497c5911a827edc4108c9d933fd4a536cfc）: /tmp の写しで settled_today の腕の DoneToday を RetryLater に変えても ch39_progress_watch_settles_when_chosen_is_unwritable_and_today_is_taken は 1 passed、腕の手前の eprintln も出ない。錠を持つ間は plan.rs:317 が Rewriting を返して nothing_to_do が早く戻り、seen.unwritable が偽のまま。錠を離した後は Place::Chosen => None から本筋の DoneToday が待ちを解く。直し方の案: seen.unwritable=true と当日の done を置いて nothing_to_do を直接呼び Some(DoneToday) を assert する（backup の子モジュールの試験）
 - 判定: ADDRESSED（re-review 8 @32e4b54cebe50806f7b301e64939e496b8ce5d53）
 - 判定: ADDRESSED（re-review 9 @f8bbe4f314e6dac69b809f3ef6a2a601eb2c3fe4）
+- 判定: ADDRESSED（re-review 10 @f61ba542a893ef6bad2ddf926a10ab2ccefe9e68）
 
 ## R27. `writable_default` の名前が意味と逆に読める（Minor）
 - 成果物: `crates/server/src/backup/mod.rs:456`
@@ -338,6 +344,7 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - 処置: fixed 1.2 —— `writable_default` を `chosen_still_unwritable` に改め、選んだ置き場の書ける／書けないと当日の組の有無の 4 通りについて、戻り値と起動の待ちの扱いをコメントに記録した。
 - 判定: ADDRESSED（re-review 6 @bb9771d839df22eb2558d880ffb7a60c82916f1a）
 - 判定: ADDRESSED（re-review 8 @32e4b54cebe50806f7b301e64939e496b8ce5d53）
+- 判定: ADDRESSED（re-review 10 @f61ba542a893ef6bad2ddf926a10ab2ccefe9e68）
 
 ## R28. `/server-alerts` の `last_success_at` が目録の `taken_at` ではなく組名の時刻（秒で切り捨て）になった。壊れた最新の目録を飛ばす経路は試験が無い（Minor）
 - 成果物: `crates/server/src/backup/status.rs:186`（`manifest_times_for_alert`） / `crates/server/src/ch39_api_tests.rs`
@@ -356,3 +363,10 @@ reviewer の実測（HEAD）: `cargo clippy -p ashiato-collector-windows -p ashi
 - kind: technical
 - 処置: fixed 4.1 —— `ch39_api_recovered_record_uses_endpoint` に、壊れたよりも新しい別の印の読める目録を加えた。現在の印の古い目録の秒未満の `taken_at` が返ることを assert するため、印の照合を外すと新しい別の印の時刻になって試験が落ちる。
 - 判定: ADDRESSED（re-review 7 @625f0497c5911a827edc4108c9d933fd4a536cfc）
+
+## settle_review（re-review 10 @f61ba54）: 処置の直しが新しく壊したもの
+
+## R30. zip を展開する PowerShell の命令（build.sh:228・:231）から $ErrorActionPreference = 'Stop' が消えた。Expand-Archive が非終了エラーを出した場合、rc=0 のまま欠けた PostgreSQL の展開で組み立てが進みうる（実行では未確認）。soak-install.sh:355・:358 には指定が残る。main 由来か競合の解消で落ちたかは、この diff からは切り分けていない
+- 成果物: tools/release/build.sh
+- 根拠: tools/release/build.sh:228（re-review 10 の New Breakage。Minor）
+- kind: technical
