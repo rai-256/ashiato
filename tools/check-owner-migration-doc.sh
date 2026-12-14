@@ -17,9 +17,10 @@ check_doc() {
   (( server < pc && pc < phone )) || die '移行の順がサーバ、PC、携帯になっていない'
 
   last_received="$(grep -nF 'last-received' "$file" | awk -F: -v p="$phone" '$1 >= p { print $1; exit }')" || true
-  erase="$(grep -nE '入れ直しません|入れ直さない|正式な鍵' "$file" | awk -F: -v p="$phone" '$1 >= p { print $1; exit }')" || true
-  [[ -n "$last_received" && -n "$erase" && $last_received -lt $erase ]] ||
-    die '携帯の段で last-received が入れ直しより前にない'
+  erase="$(grep -nE 'アンインストール|アプリを消す|アプリを削除' "$file" | awk -F: -v p="$phone" '$1 >= p { print $1; exit }')" || true
+  apk="$(grep -nF '正式な鍵の APK' "$file" | awk -F: -v p="$phone" '$1 >= p { print $1; exit }')" || true
+  [[ -n "$last_received" && -n "$erase" && -n "$apk" && $last_received -lt $erase && $erase -lt $apk ]] ||
+    die '携帯の段で last-received、アンインストール、正式な鍵の APK の順が無い'
 
   restart="$(grep -nE '強制停止.*開き直|開き直し' "$file" | awk -F: -v p="$phone" '$1 >= p { print $1; exit }')" || true
   restart_time="$(grep -nE '時刻.*控|控.*時刻' "$file" | awk -F: -v p="$phone" -v r="${restart:-0}" '$1 >= p && $1 >= r { print $1; exit }')" || true

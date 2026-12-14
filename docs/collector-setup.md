@@ -75,7 +75,7 @@ ashiato-collector-windows.exe update-check on
 
 PC の更新は、管理者のコマンドプロンプトで次を実行します。
 
-更新に使う zip と同じフォルダへ、対応する `ashiato-label-<番号>-build.sig` を一緒にダウンロードして展開してください。署名ファイルが無い公開リリースや対応しない署名ファイルは入れ替えず、前の版のまま止まります。
+`update` は更新に使う zip と対応する `ashiato-label-<番号>-build.sig` を自分で取得して確かめます。署名ファイルが無い公開リリースや対応しない署名ファイルの場合は入れ替えず、理由を表示して前の版のまま止まります。
 
 ```text
 ashiato-collector-windows.exe update
