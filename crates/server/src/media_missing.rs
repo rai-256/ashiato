@@ -258,7 +258,7 @@ pub(crate) async fn missing_post_route(
             .flatten();
         crate::rejected_item::track(
             &app.pool,
-            "media/missing",
+            "media_missing",
             item,
             result.accepted,
             reason.as_deref(),

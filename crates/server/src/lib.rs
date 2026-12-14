@@ -682,21 +682,24 @@ pub async fn run_last_received(mut args: impl Iterator<Item = String>) -> anyhow
         chrono::DateTime<chrono::Utc>,
         chrono::DateTime<chrono::Utc>,
     )> = sqlx::query_as(
-        "SELECT user_id, device_id, logical_source, max(ingest_time), max(event_time)
-           FROM core.event GROUP BY user_id, device_id, logical_source
-           ORDER BY user_id, device_id NULLS FIRST, logical_source",
+        "SELECT DISTINCT ON (user_id, device_id, logical_source)
+                user_id, device_id, logical_source, ingest_time, event_time
+           FROM core.event
+          ORDER BY user_id, device_id, logical_source, ingest_time DESC",
     )
     .fetch_all(&mut conn)
     .await?;
     for (user, device, source, received, created) in events {
-        let minutes = (now - received).num_minutes().max(0);
+        // D10 は端末が作った時刻から遅れを測る。受信が新しくても古い記録なら
+        // 追いついたとは判定しない。
+        let minutes = (now - created).num_minutes().max(0);
         let status = last_received_status(
             &source,
             minutes,
             device
                 .as_ref()
                 .is_some_and(|device| blocked.contains(&(user, device.clone()))),
-            true,
+            source == "c01-location" || source == "c01-location-fix",
         );
         output(serde_json::json!({
             "kind":"record", "user_id":user, "device_id":device,
@@ -1609,7 +1612,7 @@ pub async fn store_one(
 
 async fn store_with(app: &App, request: IngestRequest) -> anyhow::Result<StoreOutcome> {
     let pool = &app.pool;
-    let result = ingest_request(app, request, Writer::Internal, Settle::Later)
+    let result = ingest_request(app, request, Writer::Internal, Settle::Later, None)
         .await
         .map_err(|(_, message)| anyhow::anyhow!(message))?;
     match (result.id, result.duplicate, result.error) {
@@ -1803,7 +1806,7 @@ async fn ingest_one(
             return Ok(IngestResult::rejected(sent_id, IngestError::Malformed));
         }
     };
-    ingest_request(app, req, writer, Settle::InTx).await
+    ingest_request(app, req, writer, Settle::InTx, Some(item)).await
 }
 
 /// 記録を書く側の種類（ST49 / D9）。部品の版を、どの列に入れるかを決める。
@@ -1866,6 +1869,7 @@ async fn ingest_request(
     mut req: IngestRequest,
     writer: Writer,
     settle: Settle,
+    rejected_item_value: Option<&serde_json::Value>,
 ) -> Result<IngestResult, (StatusCode, String)> {
     // 終わりの時刻はマイクロ秒に切り捨てた値を、比べる値にも格納する値にもする（ST41 / D7）
     req.truncate_end_to_micros();
@@ -2434,6 +2438,16 @@ async fn ingest_request(
         withhold::inherit_feeling_mark(&mut tx, req.user_id, req.id, &f.target)
             .await
             .map_err(|e| internal_at("ingest.feeling_withhold", e))?;
+    }
+
+    if let Some(item) = rejected_item_value {
+        // Accepted ingest and its rejected-item cleanup share the same transaction.
+        // A cleanup failure therefore rolls the event back instead of returning 500
+        // after the event has already been committed.
+        let accepted = row.is_some() || folded.is_some() || blocked_by_deleted.is_some();
+        rejected_item::track_in_tx(&mut tx, "ingest", item, accepted, None)
+            .await
+            .map_err(|e| internal_at("rejected_item.ingest", e))?;
     }
 
     // **門はここで落ちる**（design D4）。制約トリガは `DEFERRABLE INITIALLY DEFERRED` で、

@@ -18,7 +18,18 @@ pub(crate) fn should_record_rejection(reason: Option<&str>) -> bool {
     reason.is_some_and(|reason| !PERMANENT_ERRORS.contains(&reason))
 }
 
+fn should_record_for_endpoint(endpoint: &str, accepted: bool, reason: Option<&str>) -> bool {
+    accepted || endpoint != "ingest" || should_record_rejection(reason)
+}
+
 pub(crate) fn item_content_key(item: &serde_json::Value) -> String {
+    if let Some(id) = item
+        .get("id")
+        .and_then(|value| value.as_str())
+        .and_then(|value| value.parse::<uuid::Uuid>().ok())
+    {
+        return id.to_string();
+    }
     match item.get("raw").and_then(|value| value.as_str()) {
         Some(raw) if !raw.is_empty() => content_hash(raw),
         _ => content_hash(&item.to_string()),
@@ -32,7 +43,29 @@ pub async fn track(
     accepted: bool,
     reason: Option<&str>,
 ) -> Result<(), sqlx::Error> {
-    if !accepted && !should_record_rejection(reason) {
+    if !should_record_for_endpoint(endpoint, accepted, reason) {
+        return Ok(());
+    }
+    let Some(user_id) = item
+        .get("user_id")
+        .and_then(|v| v.as_str())
+        .and_then(|v| v.parse::<uuid::Uuid>().ok())
+    else {
+        return Ok(());
+    };
+    let mut tx = pool.begin().await?;
+    track_in_tx(&mut tx, endpoint, item, accepted, reason).await?;
+    tx.commit().await
+}
+
+pub(crate) async fn track_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    endpoint: &str,
+    item: &serde_json::Value,
+    accepted: bool,
+    reason: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    if !should_record_for_endpoint(endpoint, accepted, reason) {
         return Ok(());
     }
     let Some(user_id) = item
@@ -43,7 +76,6 @@ pub async fn track(
         return Ok(());
     };
     let key = item_content_key(item);
-    let mut tx = pool.begin().await?;
     if accepted {
         sqlx::query(
             "DELETE FROM core.rejected_item WHERE endpoint=$1 AND user_id=$2 AND content_hash=$3",
@@ -51,7 +83,7 @@ pub async fn track(
         .bind(endpoint)
         .bind(user_id)
         .bind(key)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     } else {
         let reason = reason.unwrap_or("unknown");
@@ -92,10 +124,10 @@ pub async fn track(
                 .and_then(|v| v.parse::<chrono::DateTime<chrono::Utc>>().ok()),
         )
         .bind(reason)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     }
-    tx.commit().await
+    Ok(())
 }
 
 #[cfg(test)]
@@ -107,5 +139,36 @@ mod tests {
     fn st64_rejected_content_hash_is_stable() {
         assert_eq!(content_hash("{}"), content_hash("{}"));
         assert_ne!(content_hash("{}"), content_hash("{\"x\":1}"));
+    }
+
+    #[test]
+    fn readable_ids_are_distinct_keys() {
+        let a = serde_json::json!({"id":"00000000-0000-0000-0000-000000000001", "raw":"same"});
+        let b = serde_json::json!({"id":"00000000-0000-0000-0000-000000000002", "raw":"same"});
+        assert_ne!(item_content_key(&a), item_content_key(&b));
+    }
+
+    #[test]
+    fn auxiliary_endpoints_record_permanent_reasons() {
+        assert!(should_record_for_endpoint(
+            "heartbeat",
+            false,
+            Some("malformed")
+        ));
+        assert!(should_record_for_endpoint(
+            "drops",
+            false,
+            Some("id_reused")
+        ));
+        assert!(should_record_for_endpoint(
+            "media_missing",
+            false,
+            Some("invalid_raw")
+        ));
+        assert!(!should_record_for_endpoint(
+            "ingest",
+            false,
+            Some("malformed")
+        ));
     }
 }

@@ -63,3 +63,28 @@ TDD の追加分では、先に gate のテスト数条件が失敗すること�
 - `scripts/verify-run 10.2`: PASS（全 3 項目、rc=0）。
 
 自己レビューでは、追加したテストが対象ロジックの境界（9/10/11 分、拒否控えの有無、恒久拒否理由、内容ハッシュ、書き出し除外）を検証し、既存の拒否控え DB 操作と `last-received` 出力経路を変更していないことを確認した。D22 の同一トランザクションという既存実装上の懸念は残るが、今回の Task gate の失敗原因ではなく、既存の実装範囲外として変更していない。
+
+## Fix round 1 追補
+
+### 修正内容
+
+- `rejected_item` のキーを、読める `id` は `id` 自身、読めない `id` は本文の SHA-256 とした。
+- `heartbeat`・`drops`・`media_missing` は恒久拒否理由でも控え、`media_missing` のエンドポイント名を仕様の `media_missing` に統一した。
+- `/ingest` の受理時の控え削除を取り込みの 1 件トランザクション内に移し、削除失敗時に記録だけが確定しないようにした。
+- `last-received` は受信時刻ではなく端末作成時刻から分を計算し、位置ソースの行だけを位置判定へ使うようにした。
+- 拒否控え Scenario 17 本をテスト DB で保存・更新・削除まで確認し、携帯側理由は集合として突き合わせた。
+
+### Fix round の検証
+
+- RED/GREEN 相当: `scripts/quiet-run compile-st64 -- cargo test -p ashiato-server st64_rejected_ --no-run` は、最初に `track_in_tx` の Executor 型誤りで rc=101（実装の型不備）となり、修正後 rc=0。
+- `scripts/quiet-run st64-recheck -- cargo test -p ashiato-server st64_rejected_`: 17/17 PASS。
+- `scripts/quiet-run st64-last -- cargo test -p ashiato-server st64_last_received_`: 14/14 PASS。
+- `scripts/quiet-run setup-recheck -- cargo test -p ashiato-setup st64_setup_last_received_`: 1/1 PASS。
+- サーバ全体: 2814 PASS、1 FAIL。失敗は既存 `ch34_tests::ch34_body_over_limit_is_413_and_stores_nothing` の行数不一致（期待 389、実測 390）で、今回の変更箇所外。ログ: `.superpowers/sdd/logs/20261214-235149-server-full.log`。
+
+### Fix round の自己レビュー
+
+- F3 の受理時削除は同一トランザクションへ移した。
+- F4/F6/F7 は実装と DB テストを修正した。
+- `last-received` の Scenario テスト自体は既存の判定ヘルパー中心であり、実 DB の `run_last_received` 出力全体を直接検証する不足は残る。
+- 全体試験は上記の既存テスト失敗により PASS とは報告しない。
