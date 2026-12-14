@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+doc="${OWNER_MIGRATION_DOC:-$root/docs/owner-migration.md}"
+
+die() { echo "NG: $*" >&2; exit 1; }
+
+check_doc() {
+  local file="$1" text server pc phone last_received erase restart restart_time accepted
+  [[ -f "$file" ]] || die "手順書が無い: $file"
+  text="$(<"$file")"
+  server="$(grep -n '^## 2\. サーバを移す' "$file" | cut -d: -f1)" || true
+  pc="$(grep -n '^## 3\. PC の収集アプリを移す' "$file" | cut -d: -f1)" || true
+  phone="$(grep -n '^## 4\. 携帯を移す' "$file" | cut -d: -f1)" || true
+  [[ -n "$server" && -n "$pc" && -n "$phone" ]] || die 'サーバ、PC、携帯の段がそろっていない'
+  (( server < pc && pc < phone )) || die '移行の順がサーバ、PC、携帯になっていない'
+
+  last_received="$(grep -nF 'last-received' "$file" | awk -F: -v p="$phone" '$1 >= p { print $1; exit }')" || true
+  erase="$(grep -nE '入れ直しません|入れ直さない|正式な鍵' "$file" | awk -F: -v p="$phone" '$1 >= p { print $1; exit }')" || true
+  [[ -n "$last_received" && -n "$erase" && $last_received -lt $erase ]] ||
+    die '携帯の段で last-received が入れ直しより前にない'
+
+  restart="$(grep -nE '強制停止.*開き直|開き直し' "$file" | awk -F: -v p="$phone" '$1 >= p { print $1; exit }')" || true
+  restart_time="$(grep -nE '時刻.*控|控.*時刻' "$file" | awk -F: -v p="$phone" -v r="${restart:-0}" '$1 >= p && $1 >= r { print $1; exit }')" || true
+  [[ -n "$restart" && -n "$restart_time" && $restart -le $restart_time && $restart_time -lt $last_received ]] ||
+    die '携帯の段で起動し直しと時刻の控えが last-received より前にない'
+
+  grep -nF '起動し直しの時刻より後' "$file" | awk -F: -v p="$phone" '$1 >= p { found=1 } END { exit !found }' ||
+    die '起動し直した時刻より後に届いた位置を見る記述が無い'
+  grep -nF 'まだ（断った記録が残っている）' "$file" | awk -F: -v p="$phone" '$1 >= p { found=1 } END { exit !found }' ||
+    die '断った記録が残る場合の判定が無い'
+  grep -nE '入れ直しません|入れ直さない' "$file" | awk -F: -v p="$phone" '$1 >= p { found=1 } END { exit !found }' ||
+    die '断った記録が残る場合に入れ直さない記述が無い'
+  grep -nF '原本の欠けの報告' "$file" | awk -F: -v p="$phone" '$1 >= p { found=1 } END { exit !found }' ||
+    die '受け入れる欠けに原本の欠けの報告が無い'
+}
+
+self_test() {
+  local work="$TMPDIR/owner-migration-doc.XXXXXX" bad
+  work="$(mktemp -d "$work")"
+  trap 'rm -rf "${work:-}"' EXIT
+  cp "$doc" "$work/good.md"
+  OWNER_MIGRATION_DOC="$work/good.md" check_doc "$work/good.md"
+  bad="$work/bad.md"
+  sed '/起動し直しの時刻より後/d' "$doc" >"$bad"
+  if ( OWNER_MIGRATION_DOC="$bad" check_doc "$bad" ) >/dev/null 2>&1; then
+    die '--self-test が不正な手順書を通した'
+  fi
+  echo 'OK: 手順書の順序・携帯の確認・欠けの記述を確認'
+  rm -rf "$work"
+  trap - EXIT
+}
+
+if [[ "${1:-}" == --self-test && $# == 1 ]]; then
+  self_test
+  exit 0
+fi
+[[ $# == 0 ]] || { echo "使い方: $0 | --self-test" >&2; exit 2; }
+echo '== Scenario: 手順書は、サーバ・PC の収集アプリ・携帯の順で、携帯は追いついたことを見てから消す'
+echo '== Scenario: 手順書の携帯の段は、アプリを起動し直してから見て、断った記録が残っていれば入れ直さない'
+check_doc "$doc"
+echo 'OK: owner-migration.md'

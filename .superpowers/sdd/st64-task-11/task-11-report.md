@@ -1,0 +1,42 @@
+# Task 11: 文書 — 実装レポート
+
+## 実装したこと
+
+- `docs/owner-migration.md` を追加した。移行前の `last-received` と件数の控え、サーバ、PC、携帯の順序、携帯の再起動時刻と `追いついた` の確認、拒否の控えが残る場合の停止、受け入れる欠け、移行後の確認、APK 鍵照合の付録を記載した。
+- `tools/check-owner-migration-doc.sh` を追加した。2 つの Scenario を出力し、段の順序と携帯段の確認順を検査する。`--self-test` は正常な文書を通し、条件を欠く一時文書を拒否する。
+- `docs/release.md` の §7 を新手順書への導線に置き換え、最初の本物のラベル前の PC 署名鍵作成・公開鍵配置・鍵交換・漏洩時の扱いを追記した。
+- `docs/install.md`、`docs/collector-setup.md`、`docs/handoff/ST63.md`、`docs/handoff/ST60.md` に署名ファイルの扱いと後続 Story への申し送りを追記した。
+
+## テストと検証
+
+- `tools/check-owner-migration-doc.sh` — PASS
+- `tools/check-owner-migration-doc.sh --self-test` — PASS
+- 指定の参照 grep — PASS
+- `scripts/verify-run 11.1` — 3/3 PASS、rc=0。`evidence.jsonl` に証跡を記録。
+- `git diff --check` — PASS
+
+## TDD Evidence
+
+- RED: 実装前のベースラインでは `tools/check-owner-migration-doc.sh` が存在せず、指定検証の入口を満たさない状態だった。加えて実装初期の `scripts/verify-run 11.1` では self-test の判定不備と一時フォルダ残留を実際に検出した。
+- GREEN: 判定範囲と self-test のサブシェル・明示削除を修正後、`scripts/verify-run 11.1` が 3/3 PASS になり、一時フォルダ残留も無くなった。
+
+## 変更ファイル
+
+- `docs/owner-migration.md`
+- `docs/release.md`
+- `docs/install.md`
+- `docs/collector-setup.md`
+- `docs/handoff/ST63.md`
+- `docs/handoff/ST60.md`
+- `tools/check-owner-migration-doc.sh`
+- `openspec/changes/st64-unlabeled-guard-and-owner-migration/evidence.jsonl`
+
+## 自己レビュー
+
+- 文書の移行順と携帯段の停止条件は指定された D10、D11、D12、D16、Q5、Q7、Q8 に合わせた。
+- 署名ファイル名、`last-received`、判定語、拒否エンドポイントを既定の用語に合わせた。
+- Task 12・13 の予行実装は先取りしていない。
+
+## 懸念
+
+なし。
