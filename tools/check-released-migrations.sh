@@ -266,6 +266,7 @@ n=0
 new_tree() {
   n=$((n + 1))
   T="$work/t$n"
+  REQUIRED_OWNER_COMMIT=""
   mkdir -p "$T/migrations"
   git -C "$T" init -q
   git -C "$T" config user.email t@example.com
@@ -416,7 +417,7 @@ echo "例外で認めた移行を更に書き換えると、検査は落ちる";
 
 owner_exception_tree
 printf 'rewritten 202001010000_a 202001010002_c # 認めた書き換え\n' >"$T/migrations/LINEAGE"; commit_all owner-exception-nohash
-echo "例外の行に sha256 が無ければ、検査は落ちる"; expect 1
+echo "例外の行に sha256 が無ければ、検査は落ちる"; expect 1 "  NG migrations/LINEAGE の例外の行の形が違う（rewritten <名前> <直しの移行> # sha256=<64 桁> を 1 つ）: rewritten 202001010000_a 202001010002_c # 認めた書き換え"
 
 owner_exception_tree
 printf 'rewritten 202001010000_a 202001010002_c # sha256=%s\n' "${A_SHA:0:40}" >"$T/migrations/LINEAGE"; commit_all owner-exception-shorthash
