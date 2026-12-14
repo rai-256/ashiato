@@ -14,6 +14,17 @@ pub fn content_hash(raw: &str) -> String {
     format!("{:x}", Sha256::digest(raw.as_bytes()))
 }
 
+pub(crate) fn should_record_rejection(reason: Option<&str>) -> bool {
+    reason.is_some_and(|reason| !PERMANENT_ERRORS.contains(&reason))
+}
+
+pub(crate) fn item_content_key(item: &serde_json::Value) -> String {
+    match item.get("raw").and_then(|value| value.as_str()) {
+        Some(raw) if !raw.is_empty() => content_hash(raw),
+        _ => content_hash(&item.to_string()),
+    }
+}
+
 pub async fn track(
     pool: &sqlx::PgPool,
     endpoint: &str,
@@ -21,7 +32,7 @@ pub async fn track(
     accepted: bool,
     reason: Option<&str>,
 ) -> Result<(), sqlx::Error> {
-    if !accepted && reason.is_none_or(|r| PERMANENT_ERRORS.contains(&r)) {
+    if !accepted && !should_record_rejection(reason) {
         return Ok(());
     }
     let Some(user_id) = item
@@ -31,9 +42,7 @@ pub async fn track(
     else {
         return Ok(());
     };
-    let raw = item.get("raw").and_then(|v| v.as_str()).unwrap_or("");
-    let serialized = item.to_string();
-    let key = content_hash(if raw.is_empty() { &serialized } else { raw });
+    let key = item_content_key(item);
     let mut tx = pool.begin().await?;
     if accepted {
         sqlx::query(

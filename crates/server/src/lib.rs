@@ -364,6 +364,10 @@ mod st57_tests;
 mod st58_tests;
 #[cfg(test)]
 mod st59_tests;
+#[cfg(test)]
+mod st64_rejected_tests;
+#[cfg(test)]
+mod st64_tests;
 /// 位置から滞在を切り出す判定（ST16 / FR-76）。DB に触らない。
 pub mod stay;
 /// 滞在の作り直しと 1 日の並び（ST16 / FR-31 / FR-50）。
@@ -686,20 +690,14 @@ pub async fn run_last_received(mut args: impl Iterator<Item = String>) -> anyhow
     .await?;
     for (user, device, source, received, created) in events {
         let minutes = (now - received).num_minutes().max(0);
-        let status = if device
-            .as_ref()
-            .is_some_and(|device| blocked.contains(&(user, device.clone())))
-        {
-            "まだ（断った記録が残っている）"
-        } else if source == "c01-location" || source == "c01-location-fix" {
-            if minutes <= 10 {
-                "追いついた"
-            } else {
-                "まだ"
-            }
-        } else {
-            "判定できない"
-        };
+        let status = last_received_status(
+            &source,
+            minutes,
+            device
+                .as_ref()
+                .is_some_and(|device| blocked.contains(&(user, device.clone()))),
+            true,
+        );
         output(serde_json::json!({
             "kind":"record", "user_id":user, "device_id":device,
             "logical_source":source, "last_received_at":received,
@@ -748,6 +746,27 @@ pub async fn run_last_received(mut args: impl Iterator<Item = String>) -> anyhow
         }))?;
     }
     Ok(())
+}
+
+pub(crate) fn last_received_status(
+    source: &str,
+    minutes: i64,
+    has_blocking_rejection: bool,
+    has_position: bool,
+) -> &'static str {
+    if has_blocking_rejection {
+        "まだ（断った記録が残っている）"
+    } else if !has_position {
+        "判定できない"
+    } else if source == "c01-location" || source == "c01-location-fix" {
+        if minutes <= 10 {
+            "追いついた"
+        } else {
+            "まだ"
+        }
+    } else {
+        "判定できない"
+    }
 }
 
 /// 取り込み器の内部の App が持つ画面の合言葉。**HTTP に出さない**ので使われない（ログインの口を通らない）。
