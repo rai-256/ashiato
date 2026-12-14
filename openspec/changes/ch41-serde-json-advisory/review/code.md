@@ -115,3 +115,4 @@
 - 根拠: /home/yosis/dev/ashiato2-ch41/CLAUDE.md の「git」節の規則「コミットは `feat:` / `fix:` / `docs:` / `chore:` + 日本語 1 行、本文に「なぜ」」に反します。違反している行は `docs(ch41): security-review の指摘を記録する` と `chore(CH41): Task 1 を完了にする` などです。（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: rejected: `git log --format='%h\t%s' 2a3de17fe..HEAD` で指摘された `docs(ch41):` と `chore(CH41):` の題を再現した。`.harness2/graph/tests/test_settle_flow.py` の `test_commit_paths_commits_a_tracked_file_under_an_ignored_directory` は、グラフが作る commit の題として `docs(ch13): PR 本文を組む（台本）` を期待値にしている。CLAUDE.md の git 節は scope を禁じておらず、これらは `docs` / `chore` の種別と日本語 1 行の題を満たす。既存の履歴を書き換えることは settle の規則でも禁じられており、この change の成果物を変える修正ではない。
