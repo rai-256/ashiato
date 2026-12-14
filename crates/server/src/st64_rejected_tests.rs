@@ -2,6 +2,7 @@ use crate::rejected_item::{track, PERMANENT_ERRORS};
 use crate::{ingest, App, IngestResult};
 use axum::body::Body;
 use axum::extract::State;
+use axum::http::header;
 use axum::http::{HeaderMap, StatusCode};
 use axum::http::{Method, Request};
 use axum::Json;
@@ -77,6 +78,15 @@ async fn post_endpoint(app: &App, endpoint: &str, body: serde_json::Value) -> St
         .await
         .unwrap()
         .status()
+}
+
+fn drop_item(user: uuid::Uuid, id: uuid::Uuid, source: &str) -> serde_json::Value {
+    json!({
+        "id": id, "user_id": user, "logical_source": source,
+        "device_id": "device-a", "reason": "unreadable",
+        "created_at": "2026-12-15T01:00:00Z", "count": 1,
+        "hourly": [], "raw": "drop-report"
+    })
 }
 
 async fn install_rejected_item_failure(pool: &sqlx::PgPool, operation: &str) -> String {
@@ -187,13 +197,26 @@ async fn st64_rejected_duplicate_acceptance_deletes_record() {
     let _ = ingest(State(app.clone()), auth(), Json(json!([bad])))
         .await
         .unwrap();
-    let _ = ingest(
+    let (status, Json(results)): (StatusCode, Json<Vec<IngestResult>>) = ingest(
         State(app.clone()),
         auth(),
         Json(json!([good.clone(), good])),
     )
     .await
     .unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(results.len(), 2);
+    assert!(results[0].accepted);
+    assert!(results[1].accepted && results[1].duplicate);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM core.event WHERE user_id=$1 AND id=$2")
+            .bind(u)
+            .bind(id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap(),
+        1
+    );
     assert_eq!(count(&app.pool, u, "ingest").await, 0);
 }
 
@@ -259,23 +282,39 @@ async fn st64_rejected_missing_device_is_null() {
 #[tokio::test]
 // Scenario: 破棄の報告を受け付けても、記録の控えは消さない
 async fn st64_rejected_drop_acceptance_does_not_delete_ingest() {
-    let p = crate::testdb::pool().await;
+    let db = crate::testdb::isolated_with_app().await;
+    let app = App::for_test(db.app.clone(), "test-token-0123456789abcdef");
     let u = uuid::Uuid::new_v4();
     let x = item(u, "00000000-0000-0000-0000-000000000006");
-    track(&p, "ingest", &x, false, Some("unknown_source"))
+    track(&app.pool, "ingest", &x, false, Some("unknown_source"))
         .await
         .unwrap();
-    track(&p, "drops", &x, true, None).await.unwrap();
-    assert_eq!(count(&p, u, "ingest").await, 1);
+    let source = crate::testdb::source_of_kind(&app.pool, "st64-drop-accept", "none").await;
+    assert_eq!(
+        post_endpoint(&app, "drops", drop_item(u, uuid::Uuid::new_v4(), &source)).await,
+        StatusCode::OK
+    );
+    assert_eq!(count(&app.pool, u, "ingest").await, 1);
+    assert_eq!(count(&app.pool, u, "drops").await, 0);
 }
 
 #[tokio::test]
 // Scenario: 要求全体を拒否したときは控えない
 async fn st64_rejected_request_refusal_has_no_item_reason() {
-    let app = app().await;
+    let db = crate::testdb::isolated_with_app().await;
+    let app = App::for_test(db.app.clone(), "test-token-0123456789abcdef");
+    let before: i64 = sqlx::query_scalar("SELECT count(*) FROM core.rejected_item")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
     let (status, result) = post_ingest(&app, json!(null)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(result.is_empty());
+    let after: i64 = sqlx::query_scalar("SELECT count(*) FROM core.rejected_item")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(before, after);
 }
 #[tokio::test]
 // Scenario: 画面のログインで届いた要求の拒否は控えない
@@ -286,14 +325,21 @@ async fn st64_rejected_web_request_is_not_an_item_reason() {
         .fetch_one(&app.pool)
         .await
         .unwrap();
+    let password = "st64-web-password-012345";
+    let app = app.with_web_login(password, 0);
+    let login = crate::satellite_authn_tests::login(&app, password).await;
     let request = Request::builder()
         .method(Method::POST)
         .uri("/ingest")
         .header("content-type", "application/json")
+        .header(
+            header::COOKIE,
+            format!("{}={login}", crate::web_session::COOKIE_NAME),
+        )
         .body(Body::from(json!([{"id":"not-a-uuid"}]).to_string()))
         .unwrap();
     let response = crate::router(app.clone()).oneshot(request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let after: i64 = sqlx::query_scalar("SELECT count(*) FROM core.rejected_item")
         .fetch_one(&app.pool)
         .await
@@ -379,16 +425,26 @@ fn st64_rejected_export_is_not_a_record_source() {
 #[tokio::test]
 // Scenario: 記録を消しても、控えは残る
 async fn st64_rejected_record_deletion_does_not_change_key() {
-    let p = crate::testdb::pool().await;
+    let db = crate::testdb::isolated_with_app().await;
+    let app = App::for_test(db.app.clone(), "test-token-0123456789abcdef");
     let u = uuid::Uuid::new_v4();
     let x = item(u, "00000000-0000-0000-0000-000000000007");
-    track(&p, "ingest", &x, false, Some("unknown_source"))
+    track(&app.pool, "ingest", &x, false, Some("unknown_source"))
         .await
         .unwrap();
-    sqlx::query("DELETE FROM core.event WHERE user_id=$1")
-        .bind(u)
-        .execute(&p)
+    let source = crate::testdb::source_of_kind(&app.pool, "st64-delete-record", "none").await;
+    let mut event = ingest_item(u, uuid::Uuid::new_v4(), &source);
+    event["device_id"] = json!("device-a");
+    let _ = ingest(State(app.clone()), auth(), Json(json!([event])))
         .await
         .unwrap();
-    assert_eq!(count(&p, u, "ingest").await, 1);
+    let deleted = sqlx::query(
+        "UPDATE core.event SET deleted_at=now(), deleted_by='st64-test' WHERE user_id=$1",
+    )
+    .bind(u)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(deleted.rows_affected(), 1);
+    assert_eq!(count(&app.pool, u, "ingest").await, 1);
 }

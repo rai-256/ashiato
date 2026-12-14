@@ -1,9 +1,11 @@
 use crate::rejected_item::track;
 use crate::testdb;
 use crate::{ingest, last_received_report, App, IngestResult};
+use axum::body::Body;
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, Method, Request, StatusCode};
 use axum::Json;
+use tower::ServiceExt as _;
 
 const TOKEN: &str = "test-token-0123456789abcdef";
 
@@ -79,6 +81,24 @@ async fn report_for(app: &App, user: uuid::Uuid) -> Vec<serde_json::Value> {
         .into_iter()
         .filter(|row| row["user_id"] == user.to_string())
         .collect()
+}
+
+async fn reject_media_missing(app: &App, user: uuid::Uuid, device: &str) {
+    let body = serde_json::json!([{
+        "id": uuid::Uuid::new_v4(), "user_id": user,
+        "logical_source": "c01-photo", "device_id": device,
+        "sha256": "not-a-sha256", "reason": "invalid-reason",
+        "noticed_at": "2026-12-15T08:00:00Z"
+    }]);
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/media/missing")
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {TOKEN}"))
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let response = crate::router(app.clone()).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
 fn status_for(
@@ -211,11 +231,22 @@ async fn st64_last_received_eleven_minutes_not_caught_up() {
     assert_eq!(status_for(&statuses(&app).await, u, "phone-a"), "まだ");
 }
 
-async fn blocked(app: &App, user: uuid::Uuid, device: Option<&str>, endpoint: &str, reason: &str) {
-    let item = serde_json::json!({"user_id":user,"id":uuid::Uuid::new_v4(),"device_id":device,"logical_source":"c01-location","raw":"{}","created_at":"2026-12-15T08:00:00Z"});
+async fn blocked_at(
+    app: &App,
+    user: uuid::Uuid,
+    device: Option<&str>,
+    endpoint: &str,
+    reason: &str,
+    created_at: &str,
+) {
+    let item = serde_json::json!({"user_id":user,"id":uuid::Uuid::new_v4(),"device_id":device,"logical_source":"c01-location","raw":"{}","created_at":created_at});
     track(&app.pool, endpoint, &item, false, Some(reason))
         .await
         .unwrap();
+}
+
+async fn blocked(app: &App, user: uuid::Uuid, device: Option<&str>, endpoint: &str, reason: &str) {
+    blocked_at(app, user, device, endpoint, reason, "2026-12-15T08:00:00Z").await;
 }
 
 // Scenario: 位置が新しくても、断って控えているものが残っていれば、まだ
@@ -239,10 +270,34 @@ async fn st64_last_received_acceptance_clears_blocker() {
     location(&app, u, "phone-a", "2026-12-15T09:57:00Z").await;
     let x =
         serde_json::json!({"user_id":u,"id":uuid::Uuid::new_v4(),"device_id":"phone-a","raw":"{}"});
-    track(&app.pool, "ingest", &x, false, Some("unknown_source"))
-        .await
-        .unwrap();
-    track(&app.pool, "ingest", &x, true, None).await.unwrap();
+    let bad = serde_json::json!([{
+        "user_id":u, "id":x["id"], "logical_source":"unknown-source",
+        "external_id":null, "device_id":"phone-a", "origin":"collected",
+        "event_time":"2026-12-15T08:00:00Z", "tz_offset_min":540,
+        "tz_id":"Asia/Tokyo", "schema_version":1, "raw":"{}", "payload":{}
+    }]);
+    let good = serde_json::json!([{
+        "user_id":u, "id":x["id"], "logical_source":testdb::source_of_kind(&app.pool, "st64-accept-blocker", "none").await,
+        "external_id":null, "device_id":"phone-a", "origin":"collected",
+        "event_time":"2026-12-15T09:57:00Z", "tz_offset_min":540,
+        "tz_id":"Asia/Tokyo", "schema_version":1, "raw":"{}", "payload":{}
+    }]);
+    let (_, Json(rejected)): (StatusCode, Json<Vec<IngestResult>>) =
+        ingest(State(app.clone()), auth(), Json(bad)).await.unwrap();
+    assert!(!rejected[0].accepted);
+    let (_, Json(accepted)): (StatusCode, Json<Vec<IngestResult>>) =
+        ingest(State(app.clone()), auth(), Json(good))
+            .await
+            .unwrap();
+    assert!(accepted[0].accepted);
+    assert_eq!(
+        report_for(&app, u)
+            .await
+            .iter()
+            .filter(|row| row["kind"] == "rejected")
+            .count(),
+        0
+    );
     assert_eq!(
         status_for(&statuses(&app).await, u, "phone-a"),
         "追いついた"
@@ -256,7 +311,11 @@ async fn st64_last_received_auxiliary_rejection_blocks() {
     for endpoint in ["heartbeat", "drops", "media_missing"] {
         let u = uuid::Uuid::new_v4();
         location(&app, u, "phone-a", "2026-12-15T09:57:00Z").await;
-        blocked(&app, u, Some("phone-a"), endpoint, "malformed").await;
+        if endpoint == "media_missing" {
+            reject_media_missing(&app, u, "phone-a").await;
+        } else {
+            blocked(&app, u, Some("phone-a"), endpoint, "malformed").await;
+        }
         let rows = report_for(&app, u).await;
         assert!(rows
             .iter()
@@ -279,14 +338,10 @@ async fn st64_last_received_unknown_device_does_not_block() {
         status_for(&statuses(&app).await, u, "phone-a"),
         "追いついた"
     );
-    let n: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM core.rejected_item WHERE device_id IS NULL AND user_id=$1",
-    )
-    .bind(u)
-    .fetch_one(&app.pool)
-    .await
-    .unwrap();
-    assert_eq!(n, 1);
+    let rows = report_for(&app, u).await;
+    let rejected = rows.iter().find(|row| row["kind"] == "rejected").unwrap();
+    assert_eq!(rejected["count"], 1);
+    assert_eq!(rejected["判定に入れない控え"], true);
 }
 
 // Scenario: id の読めない控えは、その端末の判定も止めない
@@ -317,8 +372,24 @@ async fn st64_last_received_counts_rejections_without_changing_status() {
     let app = app().await;
     let u = uuid::Uuid::new_v4();
     location(&app, u, "phone-a", "2026-12-15T09:57:00Z").await;
-    blocked(&app, u, Some("phone-a"), "ingest", "unknown_source").await;
-    blocked(&app, u, Some("phone-a"), "ingest", "unknown_source").await;
+    blocked_at(
+        &app,
+        u,
+        Some("phone-a"),
+        "ingest",
+        "unknown_source",
+        "2026-12-15T09:00:00Z",
+    )
+    .await;
+    blocked_at(
+        &app,
+        u,
+        Some("phone-a"),
+        "ingest",
+        "unknown_source",
+        "2026-12-15T09:30:00Z",
+    )
+    .await;
     let report = last_received_report(&app.pool, "2026-12-15T10:00:00Z".parse().unwrap())
         .await
         .unwrap();
@@ -334,6 +405,7 @@ async fn st64_last_received_counts_rejections_without_changing_status() {
     assert_eq!(rejected[0]["endpoint"], "ingest");
     assert_eq!(rejected[0]["reason"], "unknown_source");
     assert_eq!(rejected[0]["count"], 2);
+    assert_eq!(rejected[0]["oldest_created_at"], "2026-12-15T09:00:00Z");
     assert_eq!(
         status_for(&statuses(&app).await, u, "phone-a"),
         "まだ（断った記録が残っている）"
@@ -346,7 +418,7 @@ async fn st64_last_received_hides_media_missing_received_row() {
     let app = app().await;
     let u = uuid::Uuid::new_v4();
     location(&app, u, "phone-a", "2026-12-15T09:57:00Z").await;
-    blocked(&app, u, Some("phone-a"), "media_missing", "malformed").await;
+    reject_media_missing(&app, u, "phone-a").await;
     let report = last_received_report(&app.pool, "2026-12-15T10:00:00Z".parse().unwrap())
         .await
         .unwrap();
@@ -375,7 +447,8 @@ async fn st64_last_received_without_position_is_unknown() {
 // Scenario: 最後に届いた時刻を出しても、何も書かない
 #[tokio::test]
 async fn st64_last_received_is_read_only() {
-    let app = app().await;
+    let db = testdb::isolated_with_app().await;
+    let app = App::for_test(db.app.clone(), TOKEN);
     let u = uuid::Uuid::new_v4();
     location(&app, u, "phone-a", "2026-12-15T09:57:00Z").await;
     let before: i64 = sqlx::query_scalar("SELECT count(*) FROM core.access_log")
