@@ -2,8 +2,7 @@ use std::path::Path;
 
 use ashiato_build_stamp::Channel;
 
-pub const UNLABELED_MESSAGE: &str =
-    "ラベルを一度も付けていない組み立てなので収集を始めません";
+pub const UNLABELED_MESSAGE: &str = "ラベルを一度も付けていない組み立てなので収集を始めません";
 
 /// 正式版の既定の置き場で起動したときだけ、実行ファイルのラベルを確かめる。
 ///
@@ -23,7 +22,11 @@ mod tests {
     fn official_localappdata_state_is_guarded() {
         let local_app_data = PathBuf::from("local");
         let state_dir = local_app_data.join("ashiato/collector");
-        assert!(should_verify(Channel::Official, &state_dir, Some(&local_app_data)));
+        assert!(should_verify(
+            Channel::Official,
+            &state_dir,
+            Some(&local_app_data)
+        ));
     }
 
     // Scenario: 正式版の置き場でない置き場では確かめない
@@ -42,6 +45,10 @@ mod tests {
     fn dev_build_is_not_guarded() {
         let local_app_data = PathBuf::from("local");
         let state_dir = local_app_data.join("ashiato/collector");
-        assert!(!should_verify(Channel::Dev, &state_dir, Some(&local_app_data)));
+        assert!(!should_verify(
+            Channel::Dev,
+            &state_dir,
+            Some(&local_app_data)
+        ));
     }
 }

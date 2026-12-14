@@ -13,7 +13,7 @@ use ashiato_collector_windows as c02;
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let channel = ashiato_build_stamp::channel(env!("ASHIATO_VERSION"));
-    guard_official_startup(&args, channel);
+    guard_official_startup(&args, channel)?;
     if args.iter().any(|a| a == "--scheduled") && scheduled_is_idle(&args, channel) {
         return Ok(());
     }
@@ -89,33 +89,34 @@ fn main() -> anyhow::Result<()> {
 
 /// 設定の読み込み・引数の振り分け・定期起動の判定より前に、正式版の実行ファイルを守る。
 /// 置き場の読み取りは書き込みを伴わないため、初回起動でも同じ判定になる（D6）。
-fn guard_official_startup(args: &[String], channel: ashiato_build_stamp::Channel) {
-    let startup_script = c02::autostart::read_startup_script(channel)
-        .ok()
-        .flatten();
-    let Ok(state_dir) = c02::config::read_state_dir(
+fn guard_official_startup(
+    args: &[String],
+    channel: ashiato_build_stamp::Channel,
+) -> anyhow::Result<()> {
+    let startup_script = c02::autostart::read_startup_script(channel)?;
+    let state_dir = c02::config::read_state_dir(
         args,
         |key| std::env::var(key).ok(),
         startup_script.as_deref(),
         channel,
-    ) else {
-        return;
-    };
+    )?;
     let local_app_data = std::env::var_os("LOCALAPPDATA");
     if !c02::label_guard::should_verify(
         channel,
         &state_dir,
         local_app_data.as_deref().map(std::path::Path::new),
     ) {
-        return;
+        return Ok(());
     }
     if c02::label_keys::verify_current_executable().is_ok() {
-        return;
+        return Ok(());
     }
 
     init_logging(&state_dir);
+    let version = env!("ASHIATO_VERSION");
     tracing::error!(
-        kind = concat!("unlabeled_build_", env!("ASHIATO_VERSION")),
+        kind = "unlabeled_build",
+        version,
         reason = c02::label_guard::UNLABELED_MESSAGE,
         "PC の収集アプリを起動しない"
     );
@@ -374,6 +375,23 @@ fn rewrite_autostart(channel: ashiato_build_stamp::Channel) -> anyhow::Result<()
 
 /// ログは tracing に一本化する（製造準備 A-2）。**置き場のファイルにも書く** ——
 /// 自動起動は最小化した窓で動くので、窓だけに出すと落ちた理由がどこにも残らない（R16）。
+struct TeeLogWriter {
+    file: std::fs::File,
+}
+
+impl std::io::Write for TeeLogWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.file.write_all(bytes)?;
+        std::io::stderr().write_all(bytes)?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()?;
+        std::io::stderr().flush()
+    }
+}
+
 fn init_logging(state_dir: &std::path::Path) {
     let filter =
         tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
@@ -386,9 +404,12 @@ fn init_logging(state_dir: &std::path::Path) {
         Ok(f) => tracing_subscriber::fmt()
             .with_env_filter(filter)
             .with_ansi(false)
-            .with_writer(std::sync::Mutex::new(f))
+            .with_writer(std::sync::Mutex::new(TeeLogWriter { file: f }))
             .init(),
-        Err(_) => tracing_subscriber::fmt().with_env_filter(filter).init(),
+        Err(_) => tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .with_writer(std::io::stderr)
+            .init(),
     }
 }
 

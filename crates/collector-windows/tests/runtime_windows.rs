@@ -64,48 +64,98 @@ fn st58_update_notice_opens_the_update_window() {
 #[test]
 fn st64_guard_does_not_allow_an_unlabeled_first_start() {
     // Scenario: 何も入っていない PC で初めて起こしても、署名ファイルが無ければ収集を始めない
-    let root = tempfile::tempdir().unwrap();
-    let state = root.path().join("ashiato/collector");
-    assert!(ashiato_collector_windows::label_guard::should_verify(
-        ashiato_build_stamp::Channel::Official,
-        &state,
-        Some(root.path())
-    ));
+    let (sandbox, out) = run_st64_unlabeled(&[]);
+    assert_guarded_runtime(&out);
+    assert!(!sandbox.state_dir().join("outbox.jsonl").exists());
 }
 
 #[test]
 fn st64_guard_blocks_update_without_a_label() {
     // Scenario: 署名ファイルが無ければ、入れ替えを始めない
-    let root = tempfile::tempdir().unwrap();
-    assert!(ashiato_collector_windows::label_guard::should_verify(
-        ashiato_build_stamp::Channel::Official,
-        &root.path().join("ashiato/collector"),
-        Some(root.path())
-    ));
+    let (sandbox, out) = run_st64_unlabeled(&["update"]);
+    assert_guarded_runtime(&out);
+    assert!(!sandbox.state_dir().join("update-alive.json").exists());
 }
 
 #[test]
 fn st64_guard_blocks_autostart_without_a_label() {
     // Scenario: 署名ファイルが無ければ、自動起動のスクリプトを書かない
-    let root = tempfile::tempdir().unwrap();
-    assert!(ashiato_collector_windows::label_guard::should_verify(
-        ashiato_build_stamp::Channel::Official,
-        &root.path().join("ashiato/collector"),
-        Some(root.path())
-    ));
+    let (sandbox, out) = run_st64_unlabeled(&["--install-autostart"]);
+    assert_guarded_runtime(&out);
+    assert!(!sandbox
+        .appdata()
+        .join(r"Microsoft\Windows\Start Menu\Programs\Startup\ashiato-collector.cmd")
+        .exists());
 }
 
 #[test]
 fn st64_guard_applies_to_every_start_argument() {
     // Scenario: どの起動の引数を付けても、署名ファイルの無い組み立ては止まる
-    let root = tempfile::tempdir().unwrap();
-    for _args in 0..5 {
-        assert!(ashiato_collector_windows::label_guard::should_verify(
-            ashiato_build_stamp::Channel::Official,
-            &root.path().join("ashiato/collector"),
-            Some(root.path())
-        ));
+    for args in [
+        &[][..],
+        &["--setup"][..],
+        &["update"][..],
+        &["update-check", "on"][..],
+        &["--install-autostart"][..],
+    ] {
+        let (_sandbox, out) = run_st64_unlabeled(args);
+        assert_guarded_runtime(&out);
     }
+}
+
+fn run_st64_unlabeled(args: &[&str]) -> (ch37_proc::Sandbox, ch37_proc::Out) {
+    let sandbox = ch37_proc::Sandbox::new();
+    let state = sandbox.appdata().join("ashiato/collector");
+    let test_key = sandbox.root().join("st64-label-test-key");
+    let private = test_key.with_extension("pem");
+    let public = test_key.with_extension("pub");
+    assert!(Command::new("openssl")
+        .args(["genpkey", "-algorithm", "Ed25519", "-out"])
+        .arg(&private)
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new("openssl")
+        .args(["pkey", "-in"])
+        .arg(&private)
+        .args(["-pubout", "-out"])
+        .arg(&public)
+        .status()
+        .unwrap()
+        .success());
+    let raw = sandbox.root().join("st64-label-test-key.raw");
+    let raw_key = ashiato_build_stamp::read_ed25519_public_key(&public).unwrap();
+    std::fs::write(&raw, raw_key).unwrap();
+    let encoded = Command::new("openssl")
+        .args(["base64", "-A", "-in"])
+        .arg(&raw)
+        .output()
+        .unwrap();
+    assert!(encoded.status.success());
+    let encoded = String::from_utf8(encoded.stdout).unwrap();
+    let mut command = sandbox.command(args);
+    command
+        .env("ASHIATO_STATE_DIR", &state)
+        .env("LOCALAPPDATA", sandbox.appdata())
+        .env("ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY", encoded);
+    let out = sandbox.run_with(command, None, Duration::from_secs(30));
+    (sandbox, out)
+}
+
+fn assert_guarded_runtime(out: &ch37_proc::Out) {
+    assert_eq!(out.code, Some(1), "{}", out.text);
+    assert!(
+        out.text.contains("kind=\"unlabeled_build\""),
+        "{}",
+        out.text
+    );
+    assert!(out.text.contains(env!("ASHIATO_VERSION")), "{}", out.text);
+    assert!(
+        out.text
+            .contains(ashiato_collector_windows::label_guard::UNLABELED_MESSAGE),
+        "{}",
+        out.text
+    );
 }
 
 #[test]
