@@ -74,33 +74,17 @@ impl Sandbox {
             .expect("使い捨ての置き場を作れない");
         // runner の短い名前（RUNNER~1）と OS が返す実行ファイルの道を揃える
         let root = normalize(&std::fs::canonicalize(tmp.path()).unwrap());
-        for dir in ["state", "appdata", "bin"] {
+        for dir in ["appdata", "bin"] {
             std::fs::create_dir_all(root.join(dir)).unwrap();
         }
+        std::fs::create_dir_all(root.join("appdata/ashiato/collector")).unwrap();
         let name = match channel() {
             Channel::Official => "ashiato-collector-windows.exe",
             Channel::Dev => "ashiato-collector-dev.exe",
         };
         let exe = root.join("bin").join(name);
         std::fs::copy(TEST_EXE, &exe).expect("試験の実行ファイルを写せない");
-        let private = root.join("st64-label-test-key.pem");
-        let public = root.join("st64-label-test-key.pub");
-        assert!(Command::new("openssl")
-            .args(["genpkey", "-algorithm", "Ed25519", "-out"])
-            .arg(&private)
-            .status()
-            .unwrap()
-            .success());
-        assert!(Command::new("openssl")
-            .args(["pkey", "-in"])
-            .arg(&private)
-            .args(["-pubout", "-out"])
-            .arg(&public)
-            .status()
-            .unwrap()
-            .success());
-        let public_bytes = ashiato_build_stamp::read_ed25519_public_key(&public).unwrap();
-        let label_pubkey = base64(&public_bytes);
+        let (private, public, label_pubkey) = test_label_key(&root);
         sign_executable(&exe, &private, &public);
         let unique = uuid::Uuid::new_v4().simple().to_string();
         Self {
@@ -120,7 +104,7 @@ impl Sandbox {
 
     /// `ASHIATO_STATE_DIR` に渡す根（開発版の置き場はこの中の `dev`）。
     pub fn state_root(&self) -> PathBuf {
-        self.root.join("state")
+        self.appdata().join("ashiato/collector")
     }
 
     /// 収集アプリが実際に使う置き場。
@@ -198,6 +182,10 @@ impl Sandbox {
             (
                 "ASHIATO_COLLECTOR_TEST_TOAST_LOG",
                 self.toast_log().display().to_string(),
+            ),
+            (
+                "ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY",
+                self.label_pubkey.clone(),
             ),
         ]
     }
@@ -520,7 +508,28 @@ fn base64(bytes: &[u8]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-fn sign_executable(exe: &Path, private: &Path, public: &Path) {
+pub fn test_label_key(root: &Path) -> (PathBuf, PathBuf, String) {
+    let private = root.join("st64-label-test-key.pem");
+    let public = root.join("st64-label-test-key.pub");
+    assert!(Command::new("openssl")
+        .args(["genpkey", "-algorithm", "Ed25519", "-out"])
+        .arg(&private)
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new("openssl")
+        .args(["pkey", "-in"])
+        .arg(&private)
+        .args(["-pubout", "-out"])
+        .arg(&public)
+        .status()
+        .unwrap()
+        .success());
+    let public_bytes = ashiato_build_stamp::read_ed25519_public_key(&public).unwrap();
+    (private, public, base64(&public_bytes))
+}
+
+pub fn sign_executable(exe: &Path, private: &Path, public: &Path) {
     use sha2::{Digest as _, Sha256};
 
     let digest = format!("{:x}", Sha256::digest(std::fs::read(exe).unwrap()));

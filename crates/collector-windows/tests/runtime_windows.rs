@@ -65,7 +65,7 @@ fn st58_update_notice_opens_the_update_window() {
 fn st64_guard_does_not_allow_an_unlabeled_first_start() {
     // Scenario: 何も入っていない PC で初めて起こしても、署名ファイルが無ければ収集を始めない
     let (sandbox, out) = run_st64_unlabeled(&[]);
-    assert_guarded_runtime(&out);
+    assert_guarded_runtime(&sandbox, &out);
     assert!(!sandbox
         .appdata()
         .join("ashiato/collector/outbox.jsonl")
@@ -76,7 +76,7 @@ fn st64_guard_does_not_allow_an_unlabeled_first_start() {
 fn st64_guard_blocks_update_without_a_label() {
     // Scenario: 署名ファイルが無ければ、入れ替えを始めない
     let (sandbox, out) = run_st64_unlabeled(&["update"]);
-    assert_guarded_runtime(&out);
+    assert_guarded_runtime(&sandbox, &out);
     assert!(!sandbox
         .appdata()
         .join("ashiato/collector/update-alive.json")
@@ -87,7 +87,7 @@ fn st64_guard_blocks_update_without_a_label() {
 fn st64_guard_blocks_autostart_without_a_label() {
     // Scenario: 署名ファイルが無ければ、自動起動のスクリプトを書かない
     let (sandbox, out) = run_st64_unlabeled(&["--install-autostart"]);
-    assert_guarded_runtime(&out);
+    assert_guarded_runtime(&sandbox, &out);
     assert!(!sandbox
         .appdata()
         .join(r"Microsoft\Windows\Start Menu\Programs\Startup\ashiato-collector.cmd")
@@ -104,8 +104,20 @@ fn st64_guard_applies_to_every_start_argument() {
         &["update-check", "on"][..],
         &["--install-autostart"][..],
     ] {
-        let (_sandbox, out) = run_st64_unlabeled(args);
-        assert_guarded_runtime(&out);
+        let (sandbox, out) = run_st64_unlabeled(args);
+        assert_guarded_runtime(&sandbox, &out);
+        if args.is_empty() {
+            assert_eq!(sandbox.toasts().len(), 1);
+            assert!(sandbox.toasts()[0].contains("unlabeled_build"));
+        }
+        assert_eq!(
+            std::fs::read(sandbox.state_dir().join("outbox.jsonl")).unwrap(),
+            b"pending-before-guard\n"
+        );
+        assert_eq!(
+            std::fs::read(sandbox.state_dir().join("exclusions.json")).unwrap(),
+            b"exclusions-before-guard\n"
+        );
     }
 }
 
@@ -116,7 +128,9 @@ fn run_st64_unlabeled(args: &[&str]) -> (ch37_proc::Sandbox, ch37_proc::Out) {
         env!("ASHIATO_VERSION")
     )))
     .unwrap();
-    let state = sandbox.appdata().join("ashiato/collector");
+    let state = sandbox.state_dir();
+    std::fs::write(state.join("outbox.jsonl"), b"pending-before-guard\n").unwrap();
+    std::fs::write(state.join("exclusions.json"), b"exclusions-before-guard\n").unwrap();
     let test_key = sandbox.root().join("st64-label-test-key");
     let private = test_key.with_extension("pem");
     let public = test_key.with_extension("pub");
@@ -153,7 +167,7 @@ fn run_st64_unlabeled(args: &[&str]) -> (ch37_proc::Sandbox, ch37_proc::Out) {
     (sandbox, out)
 }
 
-fn assert_guarded_runtime(out: &ch37_proc::Out) {
+fn assert_guarded_runtime(sandbox: &ch37_proc::Sandbox, out: &ch37_proc::Out) {
     assert_eq!(out.code, Some(1), "{}", out.text);
     assert!(
         out.text.contains("kind=\"unlabeled_build\""),
@@ -167,6 +181,7 @@ fn assert_guarded_runtime(out: &ch37_proc::Out) {
         "{}",
         out.text
     );
+    assert!(sandbox.log().contains("unlabeled_build"));
 }
 
 #[test]
@@ -2345,6 +2360,7 @@ struct WatchRig {
     _desk: std::sync::MutexGuard<'static, ()>,
     root: tempfile::TempDir,
     exe: std::path::PathBuf,
+    label_pubkey: String,
     channel: ashiato_build_stamp::Channel,
     cfg: Config,
     script: std::path::PathBuf,
@@ -2368,6 +2384,8 @@ impl WatchRig {
             .join("ashiato-collector-windows.exe");
         std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
         std::fs::copy(env!("CARGO_BIN_EXE_ashiato-collector-windows"), &exe).unwrap();
+        let (private, public, label_pubkey) = ch37_proc::test_label_key(root.path());
+        ch37_proc::sign_executable(&exe, &private, &public);
         let state = root.path().join("state");
         let state_for_env = state.display().to_string();
         let cfg = Config::from_sources(
@@ -2389,6 +2407,7 @@ impl WatchRig {
             _desk: desk,
             root,
             exe,
+            label_pubkey,
             channel,
             cfg,
             script,
@@ -2407,6 +2426,7 @@ impl WatchRig {
             .arg("--install-autostart")
             .env("ASHIATO_STATE_DIR", self.root.path().join("state"))
             .env("ASHIATO_DEVICE_ID", WATCH_DEVICE)
+            .env("ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY", self.label_pubkey())
             .env_remove("ASHIATO_CONFIG_FROM_ENV")
             .output()
             .unwrap();
@@ -2415,6 +2435,10 @@ impl WatchRig {
             "--install-autostart が失敗: {}",
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+
+    fn label_pubkey(&self) -> String {
+        self.label_pubkey.clone()
     }
 
     fn configure(&self, url: &str) {
