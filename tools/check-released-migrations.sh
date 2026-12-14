@@ -11,13 +11,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
+REQUIRED_OWNER_COMMIT=de49710d1389d8eb50fc94b97bf246b50e2616b4
 
 # ORDER の版の名前（# 行と空行は読まない）
 order_names() { grep -Ev '^[[:space:]]*(#|$)'; }
 
 # 今いる git の木を検査する。0: 通る / 1: 落ちる
 check_tree() {
-  local tags all_tags tag name bad=0 shallow
+  local tags all_tags tag name bad=0 shallow owner_file owner_commits owner_commit
   # 問い合わせが失敗したら浅くないとはみなさない（ST52 final review R17）
   if ! shallow="$(git rev-parse --is-shallow-repository)"; then
     echo "履歴が浅いかを確かめられない"
@@ -35,9 +36,42 @@ check_tree() {
     fi
   done
   tags="$(git tag --merged HEAD --list 'v[0-9]*')"
-  if [ -z "$tags" ]; then
-    echo "配った印が 0 個（タグ v* が無い）: 検査する対象が無い"
-    return 0
+  owner_file="tools/release/owner-installed.txt"
+  if [ ! -f "$owner_file" ] && [ -n "$REQUIRED_OWNER_COMMIT" ]; then
+    echo "  NG 本人の機器に入った版の一覧 $owner_file が無い"
+    bad=1
+  fi
+  owner_commits=""
+  if [ -f "$owner_file" ]; then
+    while IFS= read -r owner_commit || [ -n "$owner_commit" ]; do
+      owner_commit="${owner_commit%%#*}"
+      owner_commit="${owner_commit#${owner_commit%%[![:space:]]*}}"
+      owner_commit="${owner_commit%${owner_commit##*[![:space:]]}}"
+      [ -n "$owner_commit" ] || continue
+      if ! [[ "$owner_commit" =~ ^[0-9a-fA-F]{40}$ ]]; then
+        echo "  NG 本人の機器の commit が 40 桁の16進数でない: $owner_commit"
+        bad=1
+        continue
+      fi
+      if ! git rev-parse --verify "$owner_commit^{commit}" >/dev/null 2>&1; then
+        echo "  NG 本人の機器の commit $owner_commit を読み取れない（一覧の取り寄せが足りない可能性）"
+        bad=1
+        continue
+      fi
+      owner_commits+="$owner_commit\n"
+    done < "$owner_file"
+    if [ -z "$owner_commits" ]; then
+      echo "  NG 本人の機器に入った版の一覧が空"
+      bad=1
+    fi
+  fi
+  if [ -n "$REQUIRED_OWNER_COMMIT" ] && ! grep -Eq "^[[:space:]]*$REQUIRED_OWNER_COMMIT[[:space:]]*(#.*)?$" "$owner_file" 2>/dev/null; then
+    echo "  NG 本人の機器の commit $REQUIRED_OWNER_COMMIT が一覧に無い"
+    bad=1
+  fi
+  if [ -z "$tags" ] && [ -z "$owner_commits" ]; then
+    [ "$bad" -eq 0 ] && echo "配った印が 0 個（タグ v* が無い）: 検査する対象が無い" || echo "配った移行の凍結 NG"
+    return "$bad"
   fi
   local cur_order
   cur_order="$(order_names < migrations/ORDER)"
@@ -59,6 +93,25 @@ check_tree() {
       fi
     done < <(printf '%s\n' "$old_order" | order_names)
   done
+  while IFS= read -r owner_commit; do
+    [ -n "$owner_commit" ] || continue
+    local old_order
+    if ! old_order="$(git show "$owner_commit:migrations/ORDER" 2>/dev/null)"; then
+      echo "  NG 本人の機器の commit $owner_commit の migrations/ORDER を取り出せない"
+      bad=1
+      continue
+    fi
+    while IFS= read -r name; do
+      [ -n "$name" ] || continue
+      if ! printf '%s\n' "$cur_order" | grep -qxF -- "$name"; then
+        echo "  NG 移行 $name は本人の機器の commit $owner_commit にあるが、今の ORDER に無い（消した・名前を変えた）"
+        bad=1
+      elif ! git diff --quiet "$owner_commit" HEAD -- "migrations/$name.sql"; then
+        echo "  NG 移行 $name の中身が本人の機器の commit $owner_commit から変わっている（直さずに新しい版を足す）"
+        bad=1
+      fi
+    done < <(printf '%s\n' "$old_order" | order_names)
+  done <<< "$(printf '%b' "$owner_commits")"
   [ "$bad" -eq 0 ] && echo "配った移行の凍結 OK" || echo "配った移行の凍結 NG"
   return "$bad"
 }
@@ -142,7 +195,7 @@ check_candidate() {
 }
 
 case "${1:-}" in
-  --self-test) ;;
+  --self-test) REQUIRED_OWNER_COMMIT="" ;;
   --candidate)
     [ $# -eq 2 ] || { echo "使い方: $0 [--self-test | --candidate <commit>]"; exit 2; }
     check_candidate "$2"; exit $? ;;
@@ -251,6 +304,35 @@ new_tree; git -C "$T" tag build-0.2.0
 echo next >"$T/next"; commit_all numbered; git -C "$T" tag build-0.2.1
 echo "ALTER TABLE x;" >>"$T/migrations/202001010000_a.sql"; commit_all edit-after-numbers
 echo "Scenario: 番号の印は、配った印に数えない"; expect 0
+
+# ---- 本人の機器に入った版の凍結 ----
+new_tree
+mkdir -p "$T/tools/release"
+OWNER_COMMIT="$(git -C "$T" rev-parse HEAD)"
+printf '%s\n' "$OWNER_COMMIT" >"$T/tools/release/owner-installed.txt"
+echo "ALTER TABLE x;" >>"$T/migrations/202001010000_a.sql"; commit_all owner-edit
+echo "== Scenario: 本人の機器に入った版の移行を変えると、配った移行の検査が落ちる"; expect 1
+
+new_tree
+mkdir -p "$T/tools/release"
+OWNER_COMMIT="$(git -C "$T" rev-parse HEAD)"
+printf '%s\n' "$OWNER_COMMIT" >"$T/tools/release/owner-installed.txt"
+echo 'CREATE TABLE c();' >"$T/migrations/202001010002_c.sql"
+echo 'DROP TABLE c;' >"$T/migrations/202001010002_c.down.sql"
+echo 202001010002_c >>"$T/migrations/ORDER"; commit_all owner-add
+echo "== Scenario: 本人の機器に入った版の後に移行を足すのは止めない"; expect 0
+
+new_tree
+mkdir -p "$T/tools/release"
+printf '0123456789abcdef0123456789abcdef01234567\n' >"$T/tools/release/owner-installed.txt"
+echo "== Scenario: 一覧の commit を読めなければ、検査は落ちる"; expect 1
+
+new_tree
+mkdir -p "$T/tools/release"
+OWNER_COMMIT="$(git -C "$T" rev-parse HEAD)"
+printf '%s\n' "$OWNER_COMMIT" >"$T/tools/release/owner-installed.txt"
+: >"$T/tools/release/owner-installed.txt"
+echo "== Scenario: リポジトリの一覧から本人の機器の commit を消すと、検査は落ちる"; expect 1
 
 # ---- ST62: 候補（ラベルを付ける番号）の検査 ----
 # 期待: $1=終了コード、$2=候補の commit、残りは出力に含まれるべき文字列

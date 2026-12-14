@@ -166,7 +166,7 @@ jobs:
       - run: ./tools/check-test-db-growth.sh --lint
       - run: ./tools/check-test-db-growth.sh -p ashiato-server ch04_
       - run: ./tools/check-migrations.sh
-      # 配った印（タグ v*）の版の移行を変えない・消さない（ST48 / design D9）。checkout は浅くタグが無いので取り寄せる
+      # 配った印（タグ v*）と本人の機器の一覧の版の移行を変えない・消さない（ST48 / ST64 / design D9）。全履歴を取り寄せる
       # 印がまだ 1 つも無いと `git fetch` は rc=1 になるので、ls-remote で v* があるときだけ取り寄せる。
       # ls-remote 自体の失敗は「印が 0 個」と区別して落とす（読めないまま検査を緑にしない。review/code.md R18）
       - run: |
