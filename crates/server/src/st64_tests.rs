@@ -1,6 +1,6 @@
 use crate::rejected_item::track;
 use crate::testdb;
-use crate::{ingest, query_last_received_statuses, App, IngestResult};
+use crate::{ingest, last_received_report, App, IngestResult};
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
@@ -49,10 +49,27 @@ async fn other_event(app: &App, user: uuid::Uuid, device: &str, source: &str, cr
 }
 
 async fn statuses(app: &App) -> Vec<(uuid::Uuid, String, &'static str)> {
-    let mut conn = app.pool.acquire().await.unwrap();
-    query_last_received_statuses(&mut conn, "2026-12-15T10:00:00Z".parse().unwrap())
+    last_received_report(&app.pool, "2026-12-15T10:00:00Z".parse().unwrap())
         .await
         .unwrap()
+        .into_iter()
+        .filter(|row| row["kind"] == "status")
+        .map(|row| {
+            (
+                row["user_id"].as_str().unwrap().parse().unwrap(),
+                row["device_id"].as_str().unwrap().to_owned(),
+                match row["status"].as_str().unwrap() {
+                    "追いついた" => "追いついた",
+                    "まだ" => "まだ",
+                    "まだ（断った記録が残っている）" => {
+                        "まだ（断った記録が残っている）"
+                    }
+                    "判定できない" => "判定できない",
+                    other => panic!("unexpected status: {other}"),
+                },
+            )
+        })
+        .collect()
 }
 
 fn status_for(
@@ -83,6 +100,43 @@ async fn st64_last_received_groups_device_source() {
     .unwrap();
     assert_eq!(row.0, "c01-location");
     assert!(row.1.contains("09:57"));
+    let expected_received: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
+        "SELECT max(ingest_time) FROM core.event WHERE user_id=$1 AND device_id=$2 AND logical_source='c01-location'",
+    )
+    .bind(user)
+    .bind("phone-a")
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    let report = last_received_report(&app.pool, "2026-12-15T10:00:00Z".parse().unwrap())
+        .await
+        .unwrap();
+    let record = report
+        .iter()
+        .find(|row| {
+            row["kind"] == "record"
+                && row["user_id"] == user.to_string()
+                && row["device_id"] == "phone-a"
+                && row["logical_source"] == "c01-location"
+        })
+        .unwrap();
+    let actual_received: chrono::DateTime<chrono::Utc> = record["last_received_at"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(actual_received, expected_received);
+    let actual_created: chrono::DateTime<chrono::Utc> =
+        record["last_created_at"].as_str().unwrap().parse().unwrap();
+    let expected_created: chrono::DateTime<chrono::Utc> = "2026-12-15T09:57:00Z".parse().unwrap();
+    assert_eq!(actual_created, expected_created);
+    assert_eq!(
+        report
+            .iter()
+            .filter(|row| row["kind"] == "status" && row["user_id"] == user.to_string())
+            .count(),
+        1
+    );
     assert_eq!(
         status_for(&statuses(&app).await, user, "phone-a"),
         "追いついた"
@@ -235,13 +289,22 @@ async fn st64_last_received_counts_rejections_without_changing_status() {
     let u = uuid::Uuid::new_v4();
     location(&app, u, "phone-a", "2026-12-15T09:57:00Z").await;
     blocked(&app, u, Some("phone-a"), "ingest", "unknown_source").await;
-    blocked(&app, u, Some("phone-a"), "heartbeat", "malformed").await;
-    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM core.rejected_item WHERE user_id=$1")
-        .bind(u)
-        .fetch_one(&app.pool)
+    blocked(&app, u, Some("phone-a"), "ingest", "unknown_source").await;
+    let report = last_received_report(&app.pool, "2026-12-15T10:00:00Z".parse().unwrap())
         .await
         .unwrap();
-    assert_eq!(n, 2);
+    let rejected: Vec<_> = report
+        .iter()
+        .filter(|row| {
+            row["kind"] == "rejected"
+                && row["device_id"] == "phone-a"
+                && row["user_id"] == u.to_string()
+        })
+        .collect();
+    assert_eq!(rejected.len(), 1);
+    assert_eq!(rejected[0]["endpoint"], "ingest");
+    assert_eq!(rejected[0]["reason"], "unknown_source");
+    assert_eq!(rejected[0]["count"], 2);
     assert_eq!(
         status_for(&statuses(&app).await, u, "phone-a"),
         "まだ（断った記録が残っている）"
@@ -254,9 +317,16 @@ async fn st64_last_received_hides_media_missing_received_row() {
     let app = app().await;
     let u = uuid::Uuid::new_v4();
     location(&app, u, "phone-a", "2026-12-15T09:57:00Z").await;
+    blocked(&app, u, Some("phone-a"), "media_missing", "malformed").await;
+    let report = last_received_report(&app.pool, "2026-12-15T10:00:00Z".parse().unwrap())
+        .await
+        .unwrap();
+    assert!(!report
+        .iter()
+        .any(|row| row["kind"] == "record" && row["logical_source"] == "media_missing"));
     assert_eq!(
         status_for(&statuses(&app).await, u, "phone-a"),
-        "追いついた"
+        "まだ（断った記録が残っている）"
     );
 }
 

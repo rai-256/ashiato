@@ -660,21 +660,26 @@ pub async fn run_last_received(mut args: impl Iterator<Item = String>) -> anyhow
     let url = std::env::var("DATABASE_OWNER_URL").context("DATABASE_OWNER_URL が未設定")?;
     anyhow::ensure!(net_guard::db_host_is_local(&url), "DB は loopback に限る");
     let mut conn = sqlx::PgConnection::connect(&url).await?;
-    let output = |value: serde_json::Value| -> anyhow::Result<()> {
+    for value in last_received_report_conn(&mut conn, now).await? {
         let mut stdout = std::io::stdout().lock();
         writeln!(stdout, "{value}")?;
-        Ok(())
-    };
-    let blocked: std::collections::HashSet<(uuid::Uuid, String)> =
-        sqlx::query_as::<_, (uuid::Uuid, Option<String>)>(
-            "SELECT DISTINCT user_id, device_id FROM core.rejected_item
-          WHERE device_id IS NOT NULL AND sent_id IS NOT NULL",
-        )
-        .fetch_all(&mut conn)
-        .await?
-        .into_iter()
-        .filter_map(|(user, device)| device.map(|device| (user, device)))
-        .collect();
+    }
+    Ok(())
+}
+
+pub async fn last_received_report(
+    pool: &sqlx::PgPool,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<Vec<serde_json::Value>, sqlx::Error> {
+    let mut conn = pool.acquire().await?;
+    last_received_report_conn(&mut conn, now).await
+}
+
+async fn last_received_report_conn(
+    conn: &mut sqlx::PgConnection,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<Vec<serde_json::Value>, sqlx::Error> {
+    let mut report = Vec::new();
     let events: Vec<(
         uuid::Uuid,
         Option<String>,
@@ -682,30 +687,21 @@ pub async fn run_last_received(mut args: impl Iterator<Item = String>) -> anyhow
         chrono::DateTime<chrono::Utc>,
         chrono::DateTime<chrono::Utc>,
     )> = sqlx::query_as(
-        "SELECT DISTINCT ON (user_id, device_id, logical_source)
-                user_id, device_id, logical_source, ingest_time, event_time
+        "SELECT user_id, device_id, logical_source, max(ingest_time),
+                (array_agg(event_time ORDER BY event_time DESC, ingest_time DESC))[1]
            FROM core.event
-          ORDER BY user_id, device_id, logical_source, event_time DESC, ingest_time DESC",
+          GROUP BY user_id, device_id, logical_source
+          ORDER BY user_id, device_id, logical_source",
     )
-    .fetch_all(&mut conn)
+    .fetch_all(&mut *conn)
     .await?;
     for (user, device, source, received, created) in events {
-        // D10 は端末が作った時刻から遅れを測る。受信が新しくても古い記録なら
-        // 追いついたとは判定しない。
         let minutes = (now - created).num_minutes().max(0);
-        let status = last_received_status(
-            &source,
-            minutes,
-            device
-                .as_ref()
-                .is_some_and(|device| blocked.contains(&(user, device.clone()))),
-            source == "c01-location" || source == "c01-location-fix",
-        );
-        output(serde_json::json!({
+        report.push(serde_json::json!({
             "kind":"record", "user_id":user, "device_id":device,
             "logical_source":source, "last_received_at":received,
-            "last_created_at":created, "minutes_ago":minutes, "status":status
-        }))?;
+            "last_created_at":created, "minutes_ago":minutes
+        }));
     }
     let heartbeats: Vec<(
         uuid::Uuid,
@@ -718,42 +714,43 @@ pub async fn run_last_received(mut args: impl Iterator<Item = String>) -> anyhow
            FROM core.heartbeat GROUP BY user_id, device_id, logical_source
            ORDER BY user_id, device_id NULLS FIRST, logical_source",
     )
-    .fetch_all(&mut conn)
+    .fetch_all(&mut *conn)
     .await?;
     for (user, device, source, received, created) in heartbeats {
-        output(serde_json::json!({
+        report.push(serde_json::json!({
             "kind":"heartbeat", "user_id":user, "device_id":device,
             "logical_source":source, "last_received_at":received,
             "last_created_at":created
-        }))?;
+        }));
     }
     let pending: Vec<(
+        uuid::Uuid,
         Option<String>,
         String,
         String,
         i64,
         Option<chrono::DateTime<chrono::Utc>>,
     )> = sqlx::query_as(
-        "SELECT device_id, endpoint, reason, count(*), min(device_created_at)
+        "SELECT user_id, device_id, endpoint, reason, count(*), min(device_created_at)
            FROM core.rejected_item
-          GROUP BY device_id, endpoint, reason
-          ORDER BY device_id NULLS FIRST, endpoint, reason",
+          GROUP BY user_id, device_id, endpoint, reason
+          ORDER BY user_id, device_id NULLS FIRST, endpoint, reason",
     )
-    .fetch_all(&mut conn)
+    .fetch_all(&mut *conn)
     .await?;
-    for (device, endpoint, reason, count, oldest) in pending {
-        output(serde_json::json!({
-            "kind":"rejected", "device_id":device, "endpoint":endpoint,
+    for (user, device, endpoint, reason, count, oldest) in pending {
+        report.push(serde_json::json!({
+            "kind":"rejected", "user_id":user, "device_id":device, "endpoint":endpoint,
             "reason":reason, "count":count,
             "oldest_created_at":oldest, "判定に入れない控え": device.is_none()
-        }))?;
+        }));
     }
-    for (user, device, status) in query_last_received_statuses(&mut conn, now).await? {
-        output(serde_json::json!({
+    for (user, device, status) in query_last_received_statuses(&mut *conn, now).await? {
+        report.push(serde_json::json!({
             "kind":"status", "user_id":user, "device_id":device, "status":status
-        }))?;
+        }));
     }
-    Ok(())
+    Ok(report)
 }
 
 async fn query_last_received_statuses(
@@ -809,27 +806,6 @@ async fn query_last_received_statuses(
         statuses.push((user, device, status));
     }
     Ok(statuses)
-}
-
-pub(crate) fn last_received_status(
-    source: &str,
-    minutes: i64,
-    has_blocking_rejection: bool,
-    has_position: bool,
-) -> &'static str {
-    if has_blocking_rejection {
-        "まだ（断った記録が残っている）"
-    } else if !has_position {
-        "判定できない"
-    } else if source == "c01-location" || source == "c01-location-fix" {
-        if minutes <= 10 {
-            "追いついた"
-        } else {
-            "まだ"
-        }
-    } else {
-        "判定できない"
-    }
 }
 
 /// 取り込み器の内部の App が持つ画面の合言葉。**HTTP に出さない**ので使われない（ログインの口を通らない）。

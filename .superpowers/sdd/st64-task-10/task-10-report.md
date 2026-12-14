@@ -64,6 +64,32 @@ TDD の追加分では、先に gate のテスト数条件が失敗すること�
 
 自己レビューでは、追加したテストが対象ロジックの境界（9/10/11 分、拒否控えの有無、恒久拒否理由、内容ハッシュ、書き出し除外）を検証し、既存の拒否控え DB 操作と `last-received` 出力経路を変更していないことを確認した。D22 の同一トランザクションという既存実装上の懸念は残るが、今回の Task gate の失敗原因ではなく、既存の実装範囲外として変更していない。
 
+## Fix round 3
+
+### 修正内容
+
+- F5: `last-received` の status 行を端末ごとに一行だけ出し、record 行へ重複した端末判定を付けないようにした。
+- F10: record ごとの `last_received_at` は `max(ingest_time)`、`last_created_at` は作成時刻が最大の行から別々に求めるようにした。
+- F2: Scenario テストの status・拒否内訳・media_missing 非表示・読み取り専用の確認を、DB から生成する `last_received_report` 経路へ寄せた。端末・ソースを跨ぐ時刻の回帰テストも追加した。
+- report の拒否行へ `user_id` を含め、端末が同じ別利用者の控えをテストが混同しないようにした。
+
+### TDD Evidence
+
+- RED: `st64_last_received_uses_latest_received_and_created_times_separately` を先に追加し、`last_received_report` が未実装のためコンパイルエラー（rc=101）になった。実装後、時刻の形式差をテスト側で正規化して GREEN にした。
+- GREEN: `scripts/quiet-run st64-last-pass3 -- cargo test -p ashiato-server st64_last_received_` は rc=0。`st64_rejected_` も rc=0。
+
+### 検証
+
+- `scripts/verify-run 10.1 --focused`: PASS（focused のため完了証跡には不算入）。
+- `scripts/verify-run 10.1`: PASS（5/5）。
+- `scripts/verify-run 10.2`: PASS（3/3）。
+- `cargo fmt --all` および `git diff --check`: PASS。
+
+### 自己レビューと懸念
+
+- F5/F10/F2 の対象範囲は修正し、指定された verify-run の証跡を現行コードで更新した。
+- F1 のうち、通常の控え保存・重複・受理削除・エンドポイント別内訳は DB/取り込み経路を確認している。一方、控えの書き込み失敗・削除失敗を意図的に発生させて 500 と非格納を確認するテスト注入機構は既存テスト基盤に無く、今回の差分では新しい故障注入機構を追加していない。この点は reviewer の F1 に対する残る懸念として報告する。
+
 ## Fix round 1 追補
 
 ### 修正内容
