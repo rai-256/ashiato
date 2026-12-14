@@ -4,7 +4,6 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # 観測を出す部品（die・die_seen・ng_report と、命令の記録の包み）。NG の行は部品の口だけが出す（CH16）
 . "$root/tools/release/check-ng-observations.sh"
-. "$root/tools/release/zip.sh"
 PROGRAM='C:/Program Files/ashiato'
 UPDATER="$PROGRAM/ashiato-updater.exe"
 UPDATER_DIR='C:/ProgramData/ashiato-updater'
@@ -182,9 +181,29 @@ PY
 stop_receiver() { [[ -z "$PORT_PID" ]] || { kill "$PORT_PID" 2>/dev/null || true; wait "$PORT_PID" 2>/dev/null || true; PORT_PID=''; }; }
 cleanup() { local rc=$?; stop_receiver; [[ -z "$WORK" ]] || rm -rf "$WORK"; exit "$rc"; } # ng-observations: 受けた終了コードの素通し
 
+# GitHub Actions の Windows runner（Git Bash）には unzip が無い。PowerShell を使うと、
+# Linux・Windows のどちらでも同じ配布 zip を展開できる。
+extract_zip() {
+  local archive="$1" destination="$2" ps_archive ps_destination
+  ps_archive="$archive"
+  ps_destination="$destination"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q "$archive" -d "$destination"
+  elif command -v powershell.exe >/dev/null 2>&1; then
+    command -v cygpath >/dev/null 2>&1 && ps_archive="$(cygpath -w "$archive")" && ps_destination="$(cygpath -w "$destination")"
+    powershell.exe -NoProfile -NonInteractive -Command \
+      "Expand-Archive -LiteralPath '$ps_archive' -DestinationPath '$ps_destination' -Force"
+  elif command -v pwsh >/dev/null 2>&1; then
+    pwsh -NoProfile -NonInteractive -Command \
+      "Expand-Archive -LiteralPath '$archive' -DestinationPath '$destination' -Force"
+  else
+    die 'zip を展開する道具が無い（unzip / PowerShell）'
+  fi
+}
+
 install_zip() {
   local archive="$1" output="$2" test_url=''
-  unpack_zip "$archive" "$WORK/unpacked"
+  extract_zip "$archive" "$WORK/unpacked"
   [[ -f "$WORK/unpacked/ashiato-setup.exe" ]] || die 'zip にインストーラが無い'
   if [[ "$archive" == *package-windows-test* ]]; then test_url="$URL"; fi
   if [[ -n "$test_url" ]]; then
