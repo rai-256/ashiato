@@ -1,27 +1,39 @@
-# CH41 毎夜の脆弱性検査を通す（serde_json の勧告）
+# CH41 —— 毎夜の脆弱性検査を通す（serde_json の勧告）
 
-change: `openspec/changes/ch41-serde-json-advisory/`（軽い路 `reason: same`。仕様を持たない `skip_specs: true`）。依頼と完了の判定は `docs/changes/CH41.md`。
+change: `openspec/changes/ch41-serde-json-advisory/`
 
-`Cargo.lock` の serde_json を 1.0.151 から勧告の直った 1.0.157 へ上げ（`cargo update -p serde_json`）、毎夜の脆弱性検査を落としている
-RUSTSEC-2026-0649・RUSTSEC-2026-0650・RUSTSEC-2026-0659（issue #466）を消す。`Cargo.toml`・ほかの依存・例外の表 `osv-scanner.toml`・製品のコードは変えない。
+## deep.md に積んだ未決（A）
 
-## 深掘りで本人が決めたこと・仮決め
+なし
 
-- 軽い路なので深掘りは無い（本人の答えは依頼の逐語だけ）
-- 仮決め（design の D<n>（仮））: 無い（design.md を置いていない）
+## 仮決め（B）と Ruling
 
-## 上流で確かめたこと（2026-12-11）
+design の（仮）: なし
 
-- `cargo update -p serde_json` の lock の差分は serde_json の `version`・`checksum` の 2 行だけ（確かめた後に元へ戻した）
-- osv.dev の範囲: 0649・0650 は 1.0.157 で、0659 は 1.0.156 で直っている。例外の表に足す行は無い
-- 上げた lock で `tools/check-vulns.sh` から serde_json の 3 行が消える。残るのは minimatch 10.2.6（npm。GHSA-c859-jr93-m5j4）の 1 行で、依頼の範囲の外
+全 Task の ledger の `Ruling:`（逐語）:
+- Ruling: Closes #466（依頼の指定。serde_json を勧告の直った版へ上げた）
 
-## 規模
+## Task
 
-- capability の前倒し: 無い
-- tasks: 1 Task（手順 5 つ）
-- spec-review の指摘: 4 件（すべて technical。fixed 4）
-  - R1: 1.3 の検証の並びを直し、API の契約と許諾の検査も完了の証跡に入るようにした
-  - R2: 走っている ST31（`Cargo.lock` と `tools/check-vulns.sh` に触れる）とは独立であることを proposal に書いた
-  - R3: 1.0.153・1.0.156 で、読めない JSON の本文に返す 400 のエラーの文が変わりうること（状態符号と契約は変わらない）を書いた
-  - R4: 範囲の外の minimatch は issue #399 で追うことを書いた
+1 Task のうち、埋めた Task は 1 本。
+残した項目は無い。
+
+## 通した検証（`evidence.jsonl` の項目とコマンドごとの最新）
+
+- 1.1 `python3 -c 'import subprocess as s,tomllib;b=s.run(["git","merge-base","origin/main","HEAD"],capture_output=True,text=True,check=True).stdout.strip();g=lambda p:s.run(["git","show",b+":"+p],capture_output=True,check=True).stdout;r=lambda p:open(p,"rb").read();L=lambda x:tomllib.loads(x.decode())["package"];o=L(g("Cargo.lock"));n=L(r("Cargo.lock"));os_=[p for p in o if p["name"]!="serde_json"];ns=[p for p in n if p["name"]!="serde_json"];assert sorted(map(str,os_))==sorted(map(str,ns)),"serde_json の外が変わった";oj=[p for p in o if p["name"]=="serde_json"];nj=[p for p in n if p["name"]=="serde_json"];assert len(oj)==1 and len(nj)==1,(oj,nj);oj,nj=oj[0],nj[0];d={x for x in set(oj)|set(nj) if oj.get(x)!=nj.get(x)};assert d=={"version","checksum"},"違う鍵: %s" % sorted(d);v=tuple(map(int,nj["version"].split(".")));assert oj["version"]=="1.0.151" and (1,0,157)<=v<(1,1,0),nj["version"];c=[f for f in ("Cargo.toml","osv-scanner.toml") if g(f)!=r(f)];assert not c,"変わった: %s" % c'` → rc=0（PASS・head 6d56a76）
+- 1.2 `scripts/quiet-run vulns -- bash -c 'out=$(tools/check-vulns.sh 2>&1); rc=$?; printf "%s\n" "$out"; test "$rc" -le 1 && ! printf "%s\n" "$out" | grep -qE "^error:|^Traceback|serde_json|RUSTSEC-2026-0649|RUSTSEC-2026-0650|RUSTSEC-2026-0659"'` → rc=0（PASS・head 6d56a76）
+- 1.2 `scripts/quiet-run vulns-base -- bash -c 'tools/check-vulns.sh --base "$(git merge-base origin/main HEAD)"'` → rc=0（PASS・head 6d56a76）
+- 1.3 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cargo fmt --all -- --check && cargo clippy --workspace --all-targets --locked -- -D warnings && scripts/quiet-run all -- cargo test --workspace --locked'` → rc=0（PASS・head 030eab9）
+- 1.3 `scripts/quiet-run openapi -- tools/check-openapi.sh` → rc=0（PASS・head 030eab9）
+- 1.3 `tools/check-licenses.sh rust` → rc=0（PASS・head 030eab9）
+- 1.4 `bash -c 'set -o pipefail; base=$(git merge-base origin/main HEAD) || exit 1; files=$( { git diff --name-only "$base" -- . && git ls-files -o --exclude-standard; } ) || exit 1; ! printf "%s\n" "$files" | grep -vE "^(Cargo\.lock|docs/changes/CH41\.md|openspec/changes/ch41-serde-json-advisory/|docs/briefs/CH41|\.superpowers/|$)"'` → rc=0（PASS・head 6d56a76）
+- 1.5 `bash -c 'grep -qsE "^(- )?Ruling: Closes #466" .superpowers/sdd/ch41-task-1/progress.md docs/briefs/CH41-pr.md'` → rc=0（PASS・head 6d56a76）
+
+## レビュー（`review/code.md`）
+
+- 指摘 1 件（rejected 1）
+- 処置の re-review: 1 回。最後の判定が NOT ADDRESSED のもの: なし
+
+## 未処置の申し送り
+
+なし
