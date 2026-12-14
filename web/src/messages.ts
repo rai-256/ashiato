@@ -19,12 +19,13 @@ const ja = {
   /** 共通の部品 */
   common: {
     loading: "読み込み中…",
-    toCoverage: "稼働状況へ",
     cancel: "やめる",
+    details: "詳しく",
   },
 
   /** ログイン（session.tsx） */
   session: {
+    title: "あしあと。",
     logout: "ログアウト",
     logoutFailed: "ログアウトできなかった。もう一度押してください。",
     password: "合言葉",
@@ -39,7 +40,15 @@ const ja = {
   /** 画面の行き先（Root.tsx） */
   root: {
     invalidDate: (day: string): string => `アドレスの日付（${day}）を日付として読めません。`,
-    toToday: "今日の一覧へ",
+  },
+
+  /** 共通の行き先（SiteNav.tsx。CH31 / design D1） */
+  nav: {
+    label: "共通の行き先",
+    day: "今日",
+    coverage: "稼働状況",
+    master: "マスタ管理",
+    settings: "設定",
   },
 
   /** 見出しの上の途切れの帯（OutageBand.tsx。CH35 / design D9（仮）・D11（仮）） */
@@ -331,22 +340,18 @@ const ja = {
   /** S-1 稼働状況（App.tsx） */
   coverage: {
     title: "収集が動いていたか",
-    toDay: "1 日の画面へ",
-    toMaster: "マスタ管理へ",
-    toSettings: "設定",
-    achievementFailed: (why: string): string =>
-      `達成の読み出しに失敗しました（${why}）。達成日数が 0 なのではありません。`,
-    coverageFailed: (why: string): string =>
-      `稼働状況の読み出しに失敗しました（${why}）。収集が止まったのではありません。`,
-    empty: "ソースが 1 本も返りませんでした（登録簿を確認してください）。",
+    achievementFailed: "達成の読み出しに失敗しました。達成日数が 0 なのではありません。",
+    coverageFailed: "稼働状況の読み出しに失敗しました。収集が止まったのではありません。",
+    empty: "ソースが 1 本も返りませんでした。収集の状態は分かりません。",
+    previousSource: "前のソース",
   },
 
   /** 成功条件 1 の達成（AchievementPanel.tsx） */
   achievement: {
     label: "成功条件 1 の達成",
     title: "収集が動いていた日数",
-    met: "5 本すべてが分母の 95 % 以上",
-    notMet: "分母の 95 % に届かないソースがある",
+    met: "5 本すべてが対象の日の 95 % 以上",
+    notMet: "対象の日の 95 % に届かないソースがある",
     separator: " — ",
     confirmed: "確定",
     provisional: "暫定",
@@ -354,10 +359,11 @@ const ja = {
       `確定する日はまだ決まらない（収集を開始していないソースがある: ${notStarted.join("、")}）`,
     daysLeft: (days: number): string => `確定まであと ${days} 日`,
     colSource: "ソース",
-    colAchieved: "達成日数",
-    colDenominator: "分母",
-    colThreshold: "線",
+    colAchieved: "動いていた日",
+    colDenominator: "対象の日",
+    colThreshold: "必要な日（95 %）",
     notStarted: "未開始",
+    noTargetDays: "—",
   },
 
   /** 直近に置いた書庫の箱と、書庫のソースの最終日（LatestArchive.tsx / archives.ts。ST12） */
@@ -377,7 +383,10 @@ const ja = {
     inboxNever: "取り込み器はまだ一度も動いていません",
     inboxStale: (days: number): string => `取り込み器の最後の確認: ${days} 日前`,
     pendingShape: (archives: number): string =>
-      `形の確認を待っている書庫が ${archives} 冊あります（tools/archive-shape.sh で形を見て印を置く）`,
+      `形の確認を待っている書庫が ${archives} 冊あります`,
+    pendingShapeHelpToggle: "どうすれば？",
+    pendingShapeHelp:
+      "新しい種類の書庫は、中身の形を本人が確かめるまで取り込みません。サーバの PC で tools/archive-shape.sh を走らせて形を見て、よければ tools/archive-shape.sh --confirm で印を置きます。",
     empty: "まだ書庫が置かれていません",
     unnamed: "名前の分からない書庫",
     unreadable: (name: string, seen: string, why: string): string => `${name}（${seen}）— 読めなかった書庫です（${why}）`,
@@ -462,23 +471,21 @@ const ja = {
   day: {
     /** 題は日付だけ（ST25。滞在だけの一覧ではなくなった） */
     title: (dateLabel: string): string => dateLabel,
-    toCoverage: "稼働状況",
-    toMaster: "マスタ管理",
     prev: "前の日",
     next: "次の日",
     pickDate: "日付を指定",
-    failed: (why: string): string =>
-      `1 日の並びの読み出しに失敗しました（${why}）。滞在や記録が無いのではありません。`,
+    failed: "1 日の並びの読み出しに失敗しました。滞在や記録が無いのではありません。",
     actionFailed: "操作に失敗しました。もう一度お試しください。",
-    criteria: (label: string): string => `この一覧は ${label} で作った`,
-    criteriaOthers: (labels: string[]): string => `（一部の滞在は ${labels.join("、")} で作った）`,
+    criteria: (radiusM: number, minMinutes: number): string =>
+      `滞在は、半径 ${radiusM} m の中に ${minMinutes} 分以上とどまった時間です`,
+    criteriaOthers: (labels: string[]): string => `（一部の滞在は ${labels.join("、")}で数えた）`,
     future: "まだ来ていない日です。",
     empty: "この日の滞在はありません。",
     listLabel: "1 日の並び",
     range: (start: string, end: string): string => `${start} – ${end}`,
     lengthAndRange: (long: string, range: string): string => `${long} ・ ${range}`,
     alsoRange: (range: string): string => ` ・ ${range}`,
-    rowCriteria: (label: string): string => `${label} で作った`,
+    rowCriteria: (label: string): string => label,
     erased: (range: string): string => `消した ${range}`,
     restore: "戻す",
     /** 本文ごと消した区間の行（ST23 / design D12）。戻す操作も本文ごと消す操作も持たない */
@@ -490,7 +497,7 @@ const ja = {
     purgeVisible: (n: number): string => `一覧に出ている重なる滞在 ${n} 件は残ります。後で作り直しで隠れたら、その本文も消えます`,
     purge: "本文ごと消す",
     purgeLoading: "消える件数を数えています…",
-    purgeFailed: (why: string): string => `消える件数を数えられませんでした（${why}）。何も消していません。`,
+    purgeFailed: "消える件数を数えられませんでした。何も消していません。",
     purgeRefused: "消せませんでした。何も消していません。もう一度お試しください。",
     purgeChanged: "件数が変わりました。数え直した件数です。",
     purgeLabel: "本文ごと消す確認",
@@ -514,12 +521,12 @@ const ja = {
     /** ブラウザ履歴がまだ届いていない（ST25 / D10） */
     browserPending: (through: string): string => `ブラウザ 最後に届いたのは ${through}。それより後の訪問はまだ届いていない`,
     recordsLoading: "記録を読み込み中…",
-    recordsFailed: (why: string): string => `記録の読み出しに失敗しました（${why}）。`,
+    recordsFailed: "記録の読み出しに失敗しました。記録は失われていません。",
     recordsLabel: "開いた行の記録",
     /** 位置の記録の題（ST25 / D23（仮））。ソースの表示名（`携帯端末の位置`）ではなく「場所」と出す */
     locationTitle: "場所",
     detailLoading: "詳細を読み込み中…",
-    detailFailed: (why: string): string => `詳細の読み出しに失敗しました（${why}）。`,
+    detailFailed: "詳細の読み出しに失敗しました。滞在や記録は失われていません。",
     detailCount: (name: string, count: number): string => `${name} ${count} 件`,
     erase: "この滞在を消す",
     eraseConfirm: (count: number): string => `この滞在と一緒に消える位置の記録 ${count} 件です。消しますか？`,
@@ -547,8 +554,8 @@ const ja = {
     /** 長さ（`3 時間 34 分` / `42 分`） */
     minutes: (m: number): string => `${m} 分`,
     hoursMinutes: (h: number, m: number): string => `${h} 時間 ${m} 分`,
-    /** 基準（`半径 100 m / 10 分`） */
-    criteriaLabel: (radiusM: number, minMinutes: number): string => `半径 ${radiusM} m / ${minMinutes} 分`,
+    /** 基準（`半径 100 m・10 分`） */
+    criteriaLabel: (radiusM: number, minMinutes: number): string => `半径 ${radiusM} m・${minMinutes} 分`,
     /** 日付（`2026 年 9 月 12 日`） */
     dateLabel: (y: number, mo: number, d: number): string => `${y} 年 ${mo} 月 ${d} 日`,
   },
@@ -596,7 +603,7 @@ const ja = {
     title: "マスタ管理",
     tabAttributes: "個人属性",
     tabPlaces: "場所",
-    failed: (why: string): string => `個人属性を読み出せませんでした（${why}）。`,
+    failed: "個人属性を読み出せませんでした。個人属性は失われていません。",
     addKind: "種類を足す",
     rename: (name: string): string => `「${name}」の名前を変える`,
     stored: (name: string): string => `「${name}」に主張を積みました。`,
@@ -644,13 +651,14 @@ const ja = {
       duplicate_name: "その名前は、いまある種類と重なっています",
       unknown_kind: "この種類が見つかりません。画面を読み直してください",
     },
-    rejectedOther: (kind: string): string => `受け付けられませんでした（${kind}）`,
+    /** 知らない種別で断られたときの文。種別の名前は文に入れず、添えた「詳しく」を開いたときだけ出す（CH31 R32） */
+    rejectedOther: "受け付けられませんでした",
     unreachable: "サーバに届きませんでした。入力はそのまま残っています",
     /** 場所（ST21。PlacesView.tsx / PlaceForms.tsx / PlaceBand.tsx / places.ts） */
     places: {
       section: "場所",
       add: "場所を足す",
-      failed: (why: string): string => `場所を読み出せませんでした（${why}）。`,
+      failed: "場所を読み出せませんでした。場所は失われていません。",
       empty: "場所がまだありません。",
       changeName: "名前を変える",
       changeRadius: "広さを変える",
@@ -663,7 +671,7 @@ const ja = {
       previous: (n: number, open: boolean): string => `前の名前・座標 ${n} ${open ? "▾" : "▸"}`,
       previousName: (name: string): string => `前の名前: ${name}`,
       band: "24 区分の帯（0 時台から 23 時台）",
-      candidatesFailed: (why: string): string => `居た所を読み出せませんでした（${why}）。`,
+      candidatesFailed: "居た所を読み出せませんでした。居た所は失われていません。",
       candidatesEmpty: "居た所がまだありません。",
       rest: (n: number): string => `残り ${n} か所`,
       radiusLegend: "広さ",
@@ -699,7 +707,8 @@ const ja = {
         invalid_coordinate: "座標が読めません",
         place_id_taken: "場所を作れませんでした。もう一度「登録する」を押してください",
       },
-      rejectedOther: (kind: string): string => `受け付けられませんでした（${kind}）`,
+      /** 知らない種別で断られたときの文。種別の名前は文に入れず、添えた「詳しく」を開いたときだけ出す（CH31 R32） */
+      rejectedOther: "受け付けられませんでした",
     },
   },
 
@@ -719,6 +728,13 @@ const ja = {
 
     /** S-3 主観入力の画面（FeelView.tsx。design D12） */
     title: (dateLabel: string): string => dateLabel,
+    backToDay: (month: number, day: number): string => `← ${month} 月 ${day} 日の一覧へ戻る`,
+    leaveTitle: "送っていない入力があります。移ると、この画面から消えます。捨てて移りますか",
+    leaveDetail: (parts: string[]): string => `送れていないもの: ${parts.join("、")}。`,
+    /** 離れる前の確かめに並べる「送れていないもの」（CH31 R29） */
+    leavePart: { note: "ひとこと", value: "快–不快と元気さの値", pending: "送り直しを待つ記録" },
+    leaveDiscard: "捨てて移る",
+    leaveStay: "このまま残る",
     prevMark: "‹",
     nextMark: "›",
     prevDay: "前の日へ",
@@ -747,7 +763,8 @@ const ja = {
       invalid_note_control: "ひとことに使えない文字（制御文字）が入っています。その文字を消してください",
       invalid_feeling_target: "この日（滞在）には書けませんでした。画面を読み直してください",
     },
-    rejectedOther: (kind: string): string => `受け付けられませんでした（${kind}）`,
+    /** 知らない種別で断られたときの文。種別の名前は文に入れず、添えた「詳しく」を開いたときだけ出す（CH31 R32） */
+    rejectedOther: "受け付けられませんでした",
     otherSide: (phase: string, value: string): string => `${phase}に書いた: ${value}`,
     phaseWord: { before: "前", after: "後" } as Record<string, string>,
     history: (n: number): string => `書き直した履歴 ${n} 件`,
