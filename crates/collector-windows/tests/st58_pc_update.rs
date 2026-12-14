@@ -376,7 +376,7 @@ fn st58_pc_update_runs_against_loopback_with_a_real_staged_program() {
         zip.start_file("ashiato-collector-windows.exe", options)
             .unwrap();
         zip.write_all(
-            b"#!/bin/sh\nprintf '{\"version\":\"0.5.0\",\"at\":\"%s\"}' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" > \"$ASHIATO_STATE_DIR/update-alive.json\"\n",
+            b"#!/bin/sh\ntest -f \"$ASHIATO_STATE_DIR/versions/0.5.0/ashiato-label-0.5.0-build.sig\" || exit 1\nprintf '{\"version\":\"0.5.0\",\"at\":\"%s\"}' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" > \"$ASHIATO_STATE_DIR/update-alive.json\"\n",
         )
         .unwrap();
         zip.finish().unwrap();
