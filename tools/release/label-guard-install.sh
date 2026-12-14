@@ -48,6 +48,12 @@ assert_signature_installed() {
   fi
 }
 
+# 中断した更新の印。self-test は作業フォルダの中の偽の置き場を使い、本物の C:/ProgramData に触らない。
+update_state_file() {
+  if [[ "${LABEL_GUARD_SELF_TEST:-0}" == 1 ]]; then printf '%s\n' "${LABEL_GUARD_FAKE_STATE:?}"
+  else printf '%s\n' 'C:/ProgramData/ashiato/update/state.json'; fi
+}
+
 prepare_test_machine() {
   [[ "${ASHIATO_LABEL_GUARD_TEST_MACHINE:-0}" == 1 ]] ||
     die '実地の Windows 検査には ASHIATO_LABEL_GUARD_TEST_MACHINE=1 が必要です'
@@ -85,7 +91,9 @@ real_test() {
   if [[ "$emit_scenarios" == 1 ]]; then echo "== Scenario: ${scenario_names[7]}"; fi
   run_setup "$old_setup" "$profile" "$downloads" "$input" install || die '空の PC の初回 install が失敗'
 
-  for i in 0 1 2 3 4 5 6 8 11 10 12 13; do
+  # 10（中断）と 12（戻し）は、正式版 0.0.1 が入っていて i=1 の更新より前に置く。版の違う更新でしか
+  # 中断の印（update/state.json）は作られず、戻しはその印が無いと「戻すものはありません」で止まる。
+  for i in 0 10 12 1 2 3 4 5 6 8 11 13; do
     local name="${scenario_names[$i]}"
     if [[ "$emit_scenarios" == 1 ]]; then echo "== Scenario: $name"; fi
     case "$i" in
@@ -118,14 +126,16 @@ real_test() {
         export ASHIATO_SETUP_TEST_CRASH_AT=migrating
         run_setup "$setup" "$profile" "$downloads" "$input" install && die '中断試験が停止しなかった' || true
         unset ASHIATO_SETUP_TEST_CRASH_AT
-        [[ -f 'C:/ProgramData/ashiato/update/state.json' ]] || die '中断した更新の印が残っていない'
+        [[ -f "$(update_state_file)" ]] || die '中断した更新の印が残っていない'
         rm -f "$(dirname "$setup")/$sig" "$downloads/$sig"
         if run_setup "$setup" "$profile" "$downloads" "$input" install; then die '中断した更新の前に無署名 install が通った'; fi
         ;;
       11) [[ -n "$dev_setup" ]] || die '開発版の試験組み立てが無い'
         rm -f "$downloads/$sig" "$(dirname "$setup")/$sig"
         run_setup "$dev_setup" "$profile" "$downloads" "$input" install || die '開発版の無署名 install が止まった' ;;
-      12) run_setup "$setup" "$profile" "$downloads" "$input" rollback || die '無署名 rollback が止まった' ;;
+      12) rm -f "$(dirname "$setup")/$sig" "$downloads/$sig"
+        [[ -f "$(update_state_file)" ]] || die '戻す前に中断した更新の印が無い'
+        run_setup "$setup" "$profile" "$downloads" "$input" rollback || die '無署名 rollback が止まった' ;;
       13) run_setup "$setup" "$profile" "$downloads" "$input" uninstall || die '無署名 uninstall が止まった' ;;
     esac
   done
@@ -155,11 +165,16 @@ set -eu
 profile=""; downloads=""
 while (($#)); do case "$1" in --profile) profile="$2"; shift 2;; --downloads) downloads="$2"; shift 2;; *) [[ -n "${command:-}" ]] || command="$1"; shift;; esac; done
 printf '%s\n' "$command $profile $downloads" >> "${LABEL_GUARD_SETUP_CALLS:?}"
-  if [[ "$command" == uninstall ]]; then
+state="${LABEL_GUARD_FAKE_STATE:?}"
+case "$0" in */release/*) version=0.0.1 ;; *) version=0.0.3 ;; esac
+  if [[ "$command" == rollback ]]; then
+    [[ -f "$state" ]] || exit 24 # 本物と同じく、中断の印が無ければ「戻すものはありません」
+    rm -f "$state"
+  elif [[ "$command" == uninstall ]]; then
     : # uninstall intentionally leaves the state marker for the next guard scenario
   elif [[ "$command" == install && "$0" != *package-windows-test-dev-new/* ]]; then
-    marker="$profile/.label-guard-self-test-installed"
-  if [[ -e "$marker" || -d "$profile/AppData/Local/ashiato/collector" || -e C:/ProgramData/ashiato/update/state.json ]]; then
+    marker="$(dirname "$(dirname "$state")")/installed" # 本物と同じく機械の側の置き場（消しても状態は残る）
+  if [[ -e "$marker" || -d "$profile/AppData/Local/ashiato/collector" || -e "$state" ]]; then
     [[ -n "${ASHIATO_SETUP_TEST_LABEL_PUBKEY:-}" ]] || exit 23
     signature="$(dirname "$0")/ashiato-label-0.0.1-build.sig"
     [[ -f "$signature" ]] || signature="$downloads/ashiato-label-0.0.1-build.sig"
@@ -167,16 +182,17 @@ printf '%s\n' "$command $profile $downloads" >> "${LABEL_GUARD_SETUP_CALLS:?}"
     grep -Fqx valid "$signature" || exit 22
     mkdir -p "$profile/.label-guard-program"
     cp "$signature" "$profile/.label-guard-program/ashiato-label-0.0.1-build.sig"
-    if [[ "${ASHIATO_SETUP_TEST_CRASH_AT:-}" == migrating ]]; then
-      mkdir -p 'C:/ProgramData/ashiato/update'
-      printf '%s\n' '{"stage":"migrating"}' >'C:/ProgramData/ashiato/update/state.json'
+    # 本物と同じく、中断の段（migrating）は入っている版と違う版への更新の中にしか無い。
+    if [[ "${ASHIATO_SETUP_TEST_CRASH_AT:-}" == migrating && -e "$marker" && "$(cat "$marker")" != "$version" ]]; then
+      mkdir -p "$(dirname "$state")"
+      printf '%s\n' '{"stage":"migrating"}' >"$state"
       exit 70
     fi
-    rm -f 'C:/ProgramData/ashiato/update/state.json'
+    rm -f "$state"
   fi
-  : >"$marker"
+  mkdir -p "$(dirname "$marker")"; printf '%s' "$version" >"$marker"
 elif [[ "$command" == install ]]; then
-  : >"$profile/.label-guard-self-test-installed"
+  : # 開発版は別の置き場に入り、正式版の印を作らない
 fi
 EOF
   chmod +x "$setup"; printf valid >"$work/downloads/ashiato-label-0.0.1-build.sig"
@@ -190,8 +206,10 @@ EOF
   (cd "$work/package-windows-test-dev-new" && zip -q "$work/package-windows-test-dev-new/ashiato-server-0.0.1-dev.1-windows-x86_64.zip" ashiato-setup.exe)
   printf valid >"$work/test/ashiato-label-0.0.1-build.sig"
   (cd "$work" && LABEL_GUARD_SETUP_CALLS="$calls" LABEL_GUARD_SELF_TEST=1 ASHIATO_SETUP_TEST_LABEL_PUBKEY=self-test-key \
+    LABEL_GUARD_FAKE_STATE="$work/programdata/ashiato/update/state.json" \
     real_test "$work/release" "$work/test" 0)
   grep -Fq 'install ' "$calls" || die 'self-test が実地の installer 起動を渡していない'
+  grep -Fq 'rollback ' "$calls" || die 'self-test が戻しの段を通っていない'
   echo 'OK: 実地経路の署名無し拒否・署名有りの installer 起動を確認'
   rm -rf "$work"; trap - EXIT
 }
