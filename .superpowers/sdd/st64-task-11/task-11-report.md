@@ -41,6 +41,21 @@
 
 なし。
 
+## Fix report 2
+
+### 修正内容
+
+- F9: `docs/collector-setup.md` の 0.1.0 からの手動置換手順に、zip と対応する `ashiato-label-<番号>-build.sig` を取得して実行ファイルと同じフォルダに置くこと、署名ファイルが無いか対応しない場合は起動せず前の版のままにすることを追記した。
+
+### 実行した検証
+
+- `git diff --check` — PASS
+- `scripts/verify-run 11.1` — 3/3 PASS、rc=0。fix 後の証跡を `evidence.jsonl` に追記した。
+
+### 自己レビュー
+
+- F9 の対象である手動置換手順だけを変更し、`update` の既存手順や今回の open findings に含まれない指摘は変更していない。
+
 ## Fix report 1
 
 ### 修正内容

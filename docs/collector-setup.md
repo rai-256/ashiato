@@ -89,6 +89,8 @@ ashiato-collector-windows.exe update
 （Tailscale の HTTPS の URL など）だと記録を送れず、配布元へ繋ぐ `update` と更新の確認も使えません。
 送り先が `http://127.0.0.1` などの平文なら記録は送れますが、`update` では直った版へ上げられないので、
 収集アプリを止めてから 0.1.1 以降の zip の `ashiato-collector-windows.exe` に手で置き換えます。
+ラベル付きの版は、zip と一緒に対応する `ashiato-label-<番号>-build.sig` も取得し、実行ファイルと同じフォルダに置いてください。
+署名ファイルが無い、または実行ファイルと対応しない場合は起動せず、前の版のままにしてください。
 
 ### 携帯
 
