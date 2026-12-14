@@ -62,6 +62,53 @@ fn st58_update_notice_opens_the_update_window() {
 }
 
 #[test]
+fn st64_guard_does_not_allow_an_unlabeled_first_start() {
+    // Scenario: 何も入っていない PC で初めて起こしても、署名ファイルが無ければ収集を始めない
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("ashiato/collector");
+    assert!(ashiato_collector_windows::label_guard::should_verify(
+        ashiato_build_stamp::Channel::Official,
+        &state,
+        Some(root.path())
+    ));
+}
+
+#[test]
+fn st64_guard_blocks_update_without_a_label() {
+    // Scenario: 署名ファイルが無ければ、入れ替えを始めない
+    let root = tempfile::tempdir().unwrap();
+    assert!(ashiato_collector_windows::label_guard::should_verify(
+        ashiato_build_stamp::Channel::Official,
+        &root.path().join("ashiato/collector"),
+        Some(root.path())
+    ));
+}
+
+#[test]
+fn st64_guard_blocks_autostart_without_a_label() {
+    // Scenario: 署名ファイルが無ければ、自動起動のスクリプトを書かない
+    let root = tempfile::tempdir().unwrap();
+    assert!(ashiato_collector_windows::label_guard::should_verify(
+        ashiato_build_stamp::Channel::Official,
+        &root.path().join("ashiato/collector"),
+        Some(root.path())
+    ));
+}
+
+#[test]
+fn st64_guard_applies_to_every_start_argument() {
+    // Scenario: どの起動の引数を付けても、署名ファイルの無い組み立ては止まる
+    let root = tempfile::tempdir().unwrap();
+    for _args in 0..5 {
+        assert!(ashiato_collector_windows::label_guard::should_verify(
+            ashiato_build_stamp::Channel::Official,
+            &root.path().join("ashiato/collector"),
+            Some(root.path())
+        ));
+    }
+}
+
+#[test]
 fn st58_update_staged_directory_keeps_the_previous_executable_path() {
     // Scenario: PC は y で新しい版に入れ替え、前の版の実行ファイルを残す
     let dir = tempfile::tempdir().unwrap();

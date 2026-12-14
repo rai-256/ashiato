@@ -370,6 +370,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $out = Get-Content runtime.log -Raw
           if ($out -notmatch 'test result: ok\. (\d+) passed') { Write-Error "結果の行が無い"; exit 1 }
+          if ([int]$Matches[1] -lt 23) { Write-Error "ST64 runtime floor is below 23"; exit 1 }
           if ([int]$Matches[1] -lt $floor) { Write-Error "実行時テストが $($Matches[1]) 本しか走っていない（$src の #[test] は $floor 本）"; exit 1 }
 
   web:

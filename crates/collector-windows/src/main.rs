@@ -13,6 +13,7 @@ use ashiato_collector_windows as c02;
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let channel = ashiato_build_stamp::channel(env!("ASHIATO_VERSION"));
+    guard_official_startup(&args, channel);
     if args.iter().any(|a| a == "--scheduled") && scheduled_is_idle(&args, channel) {
         return Ok(());
     }
@@ -84,6 +85,50 @@ fn main() -> anyhow::Result<()> {
         }
     }
     run(cfg, channel, kind)
+}
+
+/// 設定の読み込み・引数の振り分け・定期起動の判定より前に、正式版の実行ファイルを守る。
+/// 置き場の読み取りは書き込みを伴わないため、初回起動でも同じ判定になる（D6）。
+fn guard_official_startup(args: &[String], channel: ashiato_build_stamp::Channel) {
+    let startup_script = c02::autostart::read_startup_script(channel)
+        .ok()
+        .flatten();
+    let Ok(state_dir) = c02::config::read_state_dir(
+        args,
+        |key| std::env::var(key).ok(),
+        startup_script.as_deref(),
+        channel,
+    ) else {
+        return;
+    };
+    let local_app_data = std::env::var_os("LOCALAPPDATA");
+    if !c02::label_guard::should_verify(
+        channel,
+        &state_dir,
+        local_app_data.as_deref().map(std::path::Path::new),
+    ) {
+        return;
+    }
+    if c02::label_keys::verify_current_executable().is_ok() {
+        return;
+    }
+
+    init_logging(&state_dir);
+    tracing::error!(
+        kind = concat!("unlabeled_build_", env!("ASHIATO_VERSION")),
+        reason = c02::label_guard::UNLABELED_MESSAGE,
+        "PC の収集アプリを起動しない"
+    );
+    #[cfg(windows)]
+    {
+        let kind = c02::start_notice::StartKind::from_args(args);
+        let _ = report_not_started(
+            kind,
+            &c02::start_notice::StartOutcome::Failed("unlabeled_build"),
+            channel,
+        );
+    }
+    std::process::exit(1);
 }
 
 /// 起動の種類。CH37 より前の版の更新の窓が引数なしで起こした新しい版は、更新の起動として扱う（review/code.md R22）。
