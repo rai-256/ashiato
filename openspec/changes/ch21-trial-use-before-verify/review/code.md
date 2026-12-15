@@ -127,6 +127,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 12 @2cf3a6b0bc32d03fe3a84bac707bd2a62274969d）
 - 判定: ADDRESSED（re-review 13 @f8fce6c6a9b4d55aa3b73f1f176fe33344f8b56c）
 - 判定: ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）
+- 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 
 ## R3. 処置を外した後も、docs/testing.md は無い処置（harness2 の確認バッチ）を指し、手順書の段落は候補を人間がどう扱うかを言わない
 - 成果物: docs/testing.md / tools/tsukau/verify-batch.sh
@@ -178,6 +179,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 12 @2cf3a6b0bc32d03fe3a84bac707bd2a62274969d）
 - 判定: ADDRESSED（re-review 13 @f8fce6c6a9b4d55aa3b73f1f176fe33344f8b56c）
 - 判定: ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）
+- 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 
 ## R6. 作り直した確認バッチの手順書には、前の回の候補が「前の回で試した: <ID>（<tag>）」としか出ず、本人が見るバッチから候補が消える
 - 成果物: tools/tsukau/verify-batch.sh（cmd_render）
@@ -270,6 +272,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 12 @2cf3a6b0bc32d03fe3a84bac707bd2a62274969d）
 - 判定: ADDRESSED（re-review 13 @f8fce6c6a9b4d55aa3b73f1f176fe33344f8b56c）
 - 判定: ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）
+- 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 
 ## R10. This script disables only 'Container: allow outbound' and then sets DefaultOutboundAction Block. Windows' built-in outbound Allow rules (Core Networking DNS/IPHTTPS/DHCP etc., any remote address) stay enabled. In Windows Firewall an explicit Allow rule beats the default action, so 'all' mode does not block all outbound traffic, and 'allow-external' allows more than GitHub. Fix: disable or remove every enabled outbound Allow rule that is not in the tsukau group, then check that none is left (as already done for the Container rule).
 - 成果物: tools/tsukau/pc/block.ps1:13
@@ -309,6 +312,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 12 @2cf3a6b0bc32d03fe3a84bac707bd2a62274969d）
 - 判定: ADDRESSED（re-review 13 @f8fce6c6a9b4d55aa3b73f1f176fe33344f8b56c）
 - 判定: ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）
+- 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 
 ## R13. When the inner script throws, `$text` is replaced with only the exception, so all output printed before the throw is lost. The `$text = & ... | Out-String` assignment never completes. Fix: collect output in a variable or file as it streams (for example via `Tee-Object` or `try { ... } catch` that appends), then add the error after it.
 - 成果物: tools/tsukau/pc/wrap.ps1:13
@@ -394,6 +398,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 12 @2cf3a6b0bc32d03fe3a84bac707bd2a62274969d）
 - 判定: ADDRESSED（re-review 13 @f8fce6c6a9b4d55aa3b73f1f176fe33344f8b56c）
 - 判定: ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）
+- 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 
 ## R20. R13・R14 の新しい chk は台本の文字列を grep するだけで、振る舞いを見ていない。R13 が直っていないのに通り、R14 の「空白とメタ文字が保たれる」も確かめていない。
 - 成果物: tools/tsukau/env-hook.sh
@@ -410,6 +415,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 12 @2cf3a6b0bc32d03fe3a84bac707bd2a62274969d）
 - 判定: ADDRESSED（re-review 13 @f8fce6c6a9b4d55aa3b73f1f176fe33344f8b56c）
 - 判定: ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）
+- 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 
 ## settle（2026-12-12）
 
@@ -473,6 +479,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 12 @2cf3a6b0bc32d03fe3a84bac707bd2a62274969d）
 - 判定: ADDRESSED（re-review 13 @f8fce6c6a9b4d55aa3b73f1f176fe33344f8b56c）
 - 判定: ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）
+- 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 
 ## settle（2026-12-12, re-review 2）
 
@@ -586,6 +593,7 @@ final reviewer（`code-reviewer.md`。全 84 commit。自己試験 3 本と `che
 - 判定: ADDRESSED（re-review 12 @2cf3a6b0bc32d03fe3a84bac707bd2a62274969d）
 - 判定: ADDRESSED（re-review 13 @f8fce6c6a9b4d55aa3b73f1f176fe33344f8b56c）
 - 判定: ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）
+- 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 
 ## R33. PC の組み立て（verify-batch.sh:537）は `--foreground` の無い素の `timeout` で呼ぶ。素の `timeout` は自分の process group を作るので、監督役の TERM は組み立てに届かず、bash の trap は組み立てが終わるまで遅れ、猶予の後の KILL で batch だけが死ぬ。`build-pc.sh` と Windows 側の cargo、`$WORK` が残る。外側の上限がこの区間に落ちることは無く、外から TERM・HUP・INT が来たときだけ起きる。席の呼び出しと同じく `--foreground` にそろえる（Minor。R21 の補足）
 - 成果物: tools/tsukau/verify-batch.sh
@@ -640,6 +648,7 @@ final reviewer（`code-reviewer.md`。全 84 commit。自己試験 3 本と `che
 - 判定: ADDRESSED（re-review 12 @2cf3a6b0bc32d03fe3a84bac707bd2a62274969d）
 - 判定: ADDRESSED（re-review 13 @f8fce6c6a9b4d55aa3b73f1f176fe33344f8b56c）
 - 判定: ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）
+- 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 
 ## R39. PC の相手の台本に Task 7・8 の Minor が残る: (1) インストーラにも `wsb exec`（pc.sh:43）にも上限が無い（ready_timeout_s で頭打ちにはなる）、(2) `pw.txt` は drvfs の上に置くので umask が効かない、(3) 診断の行 `encoding: out=…` が残る（install-server.ps1:19）、(4) `wsb_bin` が verify-batch.sh・env-hook.sh・pc.sh の 3 か所に重複し（R8 で 3 つ目が増えた）、`ls …/Users/*/… | head -1` は利用者が複数いると他人の wsb.exe を選びうる（Minor。T7 F6・F8、T8 F6・F7）
 - 成果物: tools/tsukau/pc.sh, tools/tsukau/pc/install-server.ps1
@@ -683,6 +692,7 @@ final reviewer の 2 回目（`code-reviewer.md`。settle R30〜R39 の直しが
 - 判定: ADDRESSED（re-review 12 @2cf3a6b0bc32d03fe3a84bac707bd2a62274969d）
 - 判定: ADDRESSED（re-review 13 @f8fce6c6a9b4d55aa3b73f1f176fe33344f8b56c）
 - 判定: ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）
+- 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 
 ## R43. env-hook.sh:731 の `readlink … >"$STATE/box.ns" 2>/dev/null || true` は、readlink が落ちても空の box.ns を残す。box.ns が空だと `box_mine_alive` は偽になり、`down_android` は箱を止めず、残りにも数えずに rc=0 で終わる（失敗したときに開いたまま残る向き）。直前で `box_alive` を確かめているので、起きる見込みは薄い。readlink が通ったときだけ書くか、空の box.ns を「box.ns が無い」と同じに扱う（Minor）
 - 成果物: tools/tsukau/env-hook.sh
@@ -694,6 +704,7 @@ final reviewer の 2 回目（`code-reviewer.md`。settle R30〜R39 の直しが
 - 判定: ADDRESSED（re-review 12 @2cf3a6b0bc32d03fe3a84bac707bd2a62274969d）
 - 判定: ADDRESSED（re-review 13 @f8fce6c6a9b4d55aa3b73f1f176fe33344f8b56c）
 - 判定: ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）
+- 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 
 ## R44. 8.1 で測った前提「connect の直後は、ExistingLogin の exec が数秒のあいだ走らない」は、コードの注釈（env-hook.sh:522-524）と R30 の処置にしか書かれていない。premises.md と design.md:66（「窓を開く前は ExistingLogin で走らず」）に 1 行ずつ足す（Minor）
 - 成果物: openspec/changes/ch21-trial-use-before-verify/premises.md, openspec/changes/ch21-trial-use-before-verify/design.md
@@ -721,6 +732,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 判定: ADDRESSED（re-review 12 @2cf3a6b0bc32d03fe3a84bac707bd2a62274969d）
 - 判定: ADDRESSED（re-review 13 @f8fce6c6a9b4d55aa3b73f1f176fe33344f8b56c）
 - 判定: ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）
+- 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 
 ## code-verify 第 3 回（2026-12-15。HEAD 55dfd2daf）
 
@@ -798,6 +810,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 判定: ADDRESSED（re-review 12 @2cf3a6b0bc32d03fe3a84bac707bd2a62274969d）
 - 判定: ADDRESSED（re-review 13 @f8fce6c6a9b4d55aa3b73f1f176fe33344f8b56c）
 - 判定: ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）
+- 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 
 ## R47. 「PC の口の wsb exec が戻らなくても…プロセス組に残らない」の試験は、文字列の grep で `--foreground` を見ているだけで、プロセス組に残らないことを観測していない。さらにこの印は spec に無い Scenario を指し、警告が 1 件に戻った（R32 の再発）
 - 成果物: tools/tsukau/env-hook.sh / tools/tsukau/pc.sh
@@ -810,6 +823,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 判定: ADDRESSED（re-review 12 @2cf3a6b0bc32d03fe3a84bac707bd2a62274969d）
 - 判定: ADDRESSED（re-review 13 @f8fce6c6a9b4d55aa3b73f1f176fe33344f8b56c）
 - 判定: ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）
+- 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 
 ## R48. R43（box.ns）と R45 の 2（server-port.txt）の直しを戻しても、自己試験は通る
 - 成果物: tools/tsukau/env-hook.sh / tools/tsukau/pc/install-server.ps1
@@ -822,6 +836,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 判定: ADDRESSED（re-review 12 @2cf3a6b0bc32d03fe3a84bac707bd2a62274969d）
 - 判定: ADDRESSED（re-review 13 @f8fce6c6a9b4d55aa3b73f1f176fe33344f8b56c）
 - 判定: ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）
+- 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 
 ## R49. Task 14 の PASS は 2 度目の試しで取れた。1 度目の失敗（回 3 で DB の port が `address already in use`）は、誰がその port を持っていたかを特定していない。2026-12-12 の FAIL は、2 本の real-check-android が同じ port で並走していた疑いがある
 - 成果物: tools/tsukau/env-hook.sh / openspec/changes/ch21-trial-use-before-verify/evidence.jsonl / .superpowers/sdd/ch21-task-14/task-14-report.md
@@ -834,6 +849,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 判定: ADDRESSED（re-review 12 @2cf3a6b0bc32d03fe3a84bac707bd2a62274969d）
 - 判定: ADDRESSED（re-review 13 @f8fce6c6a9b4d55aa3b73f1f176fe33344f8b56c）
 - 判定: ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）
+- 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 
 ## R50. 準備の外側の上限を外す退行は、自己試験では落ちずに止まる。CI の `rust` の job には `timeout-minutes` が無い
 - 成果物: tools/tsukau/verify-batch.sh / tools/verify-prep.sh / .github/workflows/ci.yml
@@ -889,6 +905,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 判定: ADDRESSED（re-review 12 @2cf3a6b0bc32d03fe3a84bac707bd2a62274969d）
 - 判定: ADDRESSED（re-review 13 @f8fce6c6a9b4d55aa3b73f1f176fe33344f8b56c）
 - 判定: ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）
+- 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 
 ## R53. down_android kills PIDs read from the state files without checking that they still belong to this run. `emu_stop_own` sends TERM/KILL to `EMU_PID` from `emu.pid` and its descendants. The adb/`emu kill` step only checks `box_alive`, not `box_mine_alive`. `stop_stack` sends a signal to the process group of `-$(stack.pid)`. The box.ns check (R38-7) protects only `box_sweep`. Fix: before signalling, check that each PID is still the process this run started (for example `/proc/<pid>/cmdline` contains `-avd ashiato-tsukau-api35`, or the start time matches what was recorded). Use `box_mine_alive` before calling `box_adb`.
 - 成果物: tools/tsukau/env-hook.sh:867
@@ -901,6 +918,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 判定: ADDRESSED（re-review 12 @2cf3a6b0bc32d03fe3a84bac707bd2a62274969d）
 - 判定: ADDRESSED（re-review 13 @f8fce6c6a9b4d55aa3b73f1f176fe33344f8b56c）
 - 判定: ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）
+- 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 
 ## R54. phone.sh treats the box as valid when only `kill -0` succeeds on box.pid. It does not compare `/proc/$BOX/ns/net` with `$STATE/box.ns` the way env-hook's `box_is_ours` does. If the box has died and its PID was reused, `nsenter --user --net --target` enters some other process's namespaces, and adb runs there. That breaks the promise that phone.sh only reaches this run's isolated box. Fix: compare `readlink /proc/$BOX/ns/net` with `$STATE/box.ns`, and stop with an error if they differ.
 - 成果物: tools/tsukau/phone.sh:34
@@ -930,6 +948,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 判定: ADDRESSED（re-review 12 @2cf3a6b0bc32d03fe3a84bac707bd2a62274969d）
 - 判定: ADDRESSED（re-review 13 @f8fce6c6a9b4d55aa3b73f1f176fe33344f8b56c）
 - 判定: ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）
+- 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 
 ## R57. R53 の starttime 不一致のとき信号を送らないことを確かめる試験が無い。既存の down の試験は、一致する値を書き足して通るようにしただけ。
 - 成果物: tools/tsukau/env-hook.sh（pid_is_ours）
@@ -940,6 +959,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 判定: ADDRESSED（re-review 12 @2cf3a6b0bc32d03fe3a84bac707bd2a62274969d）
 - 判定: ADDRESSED（re-review 13 @f8fce6c6a9b4d55aa3b73f1f176fe33344f8b56c）
 - 判定: ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）
+- 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 
 ## R58. EMU_START が空なら starttime を照合せず PID だけを信じる。emu.start が欠けた回は、従来の弱い判定に戻る。
 - 成果物: tools/emulator-start.sh（emu_pid_is_ours）
@@ -977,6 +997,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 判定: ADDRESSED（re-review 12 @2cf3a6b0bc32d03fe3a84bac707bd2a62274969d）
 - 判定: ADDRESSED（re-review 13 @f8fce6c6a9b4d55aa3b73f1f176fe33344f8b56c）
 - 判定: ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）
+- 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 
 ## R62. 本物の Sandbox（8.1）とエミュレータ（10.1／14.1）の確かめが、最後の settle より前の版のまま（R30・R40 と同じ型で、対象は新しい commit）
 - 成果物: tools/tsukau/env-hook.sh（down_android・down_pc）、tools/tsukau/pc/start-collector.ps1、tools/tsukau/pc/collect-logs.ps1、tools/tsukau/pc/install-server.ps1、openspec/changes/ch21-trial-use-before-verify/evidence.jsonl
@@ -986,6 +1007,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 判定: NOT ADDRESSED（re-review 12 @2cf3a6b0bc32d03fe3a84bac707bd2a62274969d）: 追記された evidence.jsonl は 8.1 が FAIL（wsb 無し）、10.1 が BLOCKED_INFRA（kvm 不可）で、PASS が無い。R59・R61 を直した HEAD の本物の確かめは取れておらず、R55 の道も本物の Sandbox で未実行のまま。処置は fixed と書くが、環境のある席での再実行が残っている
 - 判定: ADDRESSED（re-review 13 @f8fce6c6a9b4d55aa3b73f1f176fe33344f8b56c）
 - 判定: ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）
+- 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 
 ## R63. 最後の settle に小さな点が残る:
 - 成果物: tools/tsukau/env-hook.sh（stop_stack :57-59）、tools/tsukau/pc/collect-logs.ps1
@@ -995,6 +1017,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 判定: ADDRESSED（re-review 12 @2cf3a6b0bc32d03fe3a84bac707bd2a62274969d）
 - 判定: ADDRESSED（re-review 13 @f8fce6c6a9b4d55aa3b73f1f176fe33344f8b56c）
 - 判定: ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）
+- 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 
 ## settle_review（re-review 12 @2cf3a6b）: 処置の直しが新しく壊したもの
 
@@ -1012,6 +1035,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 処置: fixed D3 —— R47 の試験は、group への TERM の後 2 秒の間に偽 wsb が消えたかで `exalive` を決め、残っていればその後で偽 wsb と group を KILL してから runner を待つ（tools/tsukau/env-hook.sh。9982e4304）。KILL の後に判定すると TERM が届かない回も通ってしまうので、判定は KILL の前に置いた。30 秒の exec の上限は待たない
 - 判定: ADDRESSED（re-review 13 @f8fce6c6a9b4d55aa3b73f1f176fe33344f8b56c）
 - 判定: ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）
+- 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 
 ## final review（5ebfc81..00c4d26）
 
@@ -1030,6 +1054,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - kind: technical
 - 処置: fixed D22 —— 箱の中で起こす emulator と adb に `TMPDIR=<state>/tmp` を渡し、down でその一時置き場を消す。自己試験はその TMPDIR を受けることを確かめる。
 - 判定: ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）
+- 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 
 ## R68. proposal.md:49 が、まだ `tools/emulator-start.sh` を「呼ぶだけ」（触れない）の一覧に入れている
 - 成果物: openspec/changes/ch21-trial-use-before-verify/proposal.md（:49）
@@ -1044,6 +1069,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - kind: technical
 - 処置: fixed D22 —— 切る前の到達確認は各回で `ready_left`（`READY_BUDGET_S - READY_MARGIN_S - SECONDS`）を見て打ち切り、adb の timeout と 2 秒待ちを残りで制限する（tools/tsukau/env-hook.sh:829-834）。re-review 14 の指摘のとおり、予算 3 秒の自己試験は残りが 1 未満で 0 回になり落ちた。予算 35 秒の形（77902266f）も起動までの経過秒に左右されて回数がぶれるので、経過を `TSUKAU_TEST_ELAPSED=869`（予算 900 − 余白 30 − 869 = 残り 1 秒）で固定する形に直した。`PHONE_NET_TRIES` は `TSUKAU_TEST_PHONE_NET_TRIES` で `PHONE_TRIES` と別に変えられる（:657。偽の端末の試験の既定は 1、ph12 だけ 45）。`--self-test` は rc=0（90 行）。2 秒待ちの打ち切りを外した mutant では ph12 だけが NG。
 - 判定: NOT ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）: 実装は env-hook.sh:826-832 にあるが、追加の自己試験が落ちる。env-hook.sh:1736 の TSUKAU_TEST_READY_BUDGET=3 は READY_MARGIN_S=30 を引いて remaining<1 になり、0 回で break して期待の「1/45 回」・nc 1 回にならない。--self-test は rc=1（NG 切る前に届かない回は ready_timeout_s の残りが 1 秒なら…）。PHONE_NET_TRIES は TSUKAU_TEST_TRIES を PHONE_TRIES と共有したまま（:654）
+- 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 
 ## settle_review（re-review 14 @72748da）: 処置の直しが新しく壊したもの
 
@@ -1052,15 +1078,18 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 根拠: tools/tsukau/env-hook.sh:1736（re-review 14 の New Breakage。Important）
 - kind: technical
 - 処置: fixed 13.1 —— 予算 35 秒（余白 30 秒を除いた残り 1〜2 秒）で、切る前に届かない偽の端末への `toybox nc` を 1 回だけ実行して打ち切る自己試験に直した。`PHONE_NET_TRIES` も `TSUKAU_TEST_PHONE_NET_TRIES` で独立に上書きできるようにした。
+- 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 
 ## R71. 新しい自己試験の印 `# Scenario: 箱の中の adb とエミュレータの一時ファイルは、その回の state の下に置く` と `# Scenario: 切る前の網の待ちは ready_timeout_s の残りを越えない` は、spec に無い Scenario を指す。check_scenarios.py の警告が R32・R47 と同型に再発する。
 - 成果物: tools/tsukau/env-hook.sh
 - 根拠: tools/tsukau/env-hook.sh:1665（re-review 14 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed 13.1 —— spec の Scenario ではない 2 つの自己試験コメントを `自己試験:` に替え、Scenario 突合の対象から外した。
+- 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 
 ## R72. R66〜R69 を fixed と記録したが、R69 の自己試験は完走せず（上限 30 秒）、緑を確かめないまま commit された。
 - 成果物: .superpowers/sdd/ch21-settle/report.md
 - 根拠: .superpowers/sdd/ch21-settle/report.md（re-review 14 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed 13.1 —— R70 の修正後に `tools/tsukau/env-hook.sh --self-test` を完走させ、90 checks が rc=0 で通ることを確認した。詳細は settle report に記録した。
+- 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
