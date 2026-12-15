@@ -39,5 +39,17 @@
     "reask": "",
     "visual": [],
     "at": "2026-12-11T08:39:51Z"
+  },
+  {
+    "answers": "deep-answers-7.txt",
+    "ids": [
+      "Q17"
+    ],
+    "spec_digest": "271a54ae40513fcd27786e2a5fc7ebbb19e96bc67876a689c074ea8fcfc6a542",
+    "other": "",
+    "other_decisions": [],
+    "reask": "",
+    "visual": [],
+    "at": "2026-12-15T10:18:05Z"
   }
 ]
