@@ -453,7 +453,7 @@ clear_outbound_block_rules() {
   [[ "$rc" == 0 ]] && FIREWALL_RULE_COUNT=0
   return "$rc"
 }
-runner_sid() { windows_whoami /user /fo csv /nh | tr -d '\r' | grep -Eo 'S-1-[0-9-]+' | head -n 1; }
+runner_sid() { windows_whoami /user /fo csv /nh | tr -d '\r' | grep -Eo 'S-1-[0-9-]+' | awk -v n=1 'NR<=n'; }
 runner_account() { windows_whoami | tr -d '\r'; }
 user_sid() { PY -c 'import subprocess,sys; print(subprocess.check_output(["powershell.exe","-NoProfile","-Command",f"(New-Object System.Security.Principal.NTAccount(\"{sys.argv[1]}\")).Translate([System.Security.Principal.SecurityIdentifier]).Value"], text=True).strip())' "$1"; }
 icacls_of() { icacls.exe "$(win "$1")" 2>/dev/null | tr -d '\r'; }
@@ -498,7 +498,7 @@ service_diagnostics() {
     echo '---- postmaster.pid'
     head -n 4 "$STATE/db/17/postmaster.pid" 2>&1 || true
     local log
-    for log in $(ls -t "$STATE/logs/db" 2>/dev/null | head -n 2); do
+    for log in $(ls -t "$STATE/logs/db" 2>/dev/null | awk -v n=2 'NR<=n'); do
       echo "---- DB のログの末尾: $log"
       tail -n 40 "$STATE/logs/db/$log" 2>&1 || true
     done
@@ -555,7 +555,7 @@ start_service() { sc.exe start "$1" >/dev/null 2>&1 || true; }
 pid_gone() {
   local pid="$1" limit="$2" i
   for ((i = 0; i < limit; i++)); do
-    tasklist.exe /FI "PID eq $pid" /FO CSV /NH 2>/dev/null | tr -d '\r' | grep -q "\"$pid\"" || return 0
+    tasklist.exe /FI "PID eq $pid" /FO CSV /NH 2>/dev/null | tr -d '\r' | grep "\"$pid\"" >/dev/null || return 0
     sleep 1
   done
   return 1
@@ -733,7 +733,7 @@ common_setup() {
   export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' PYTHONUTF8=1 PYTHONIOENCODING=utf-8
   # 元の標準エラー。install_with が、呼び手が出力を向けた先とは別に止まった理由を書く
   exec 9>&2
-  windows_whoami /groups | grep -Fq 'S-1-16-12288' || die 'P17: 上がった札（High Mandatory Level）で動いていない'
+  windows_whoami /groups | grep -F 'S-1-16-12288' >/dev/null || die 'P17: 上がった札（High Mandatory Level）で動いていない'
   [[ -f "$archive" ]] || die "配布 zip が無い: $archive"
   WORK="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-install.XXXXXX")"
   ng_inputs
@@ -856,7 +856,7 @@ check_release_zip() {
   echo '== Scenario: 配る zip からのインストールで、2 つのサービスが自動で起きる形で入る'
   local service
   for service in ashiato-db ashiato-server; do
-    sc.exe qc "$service" | tr -d '\r' | grep -Eq 'START_TYPE[[:space:]]*:[[:space:]]*2' || die "$service が自動で起きる形でない"
+    sc.exe qc "$service" | tr -d '\r' | grep -E 'START_TYPE[[:space:]]*:[[:space:]]*2' >/dev/null || die "$service が自動で起きる形でない"
     [[ "$(state_code "$service")" == 4 ]] || die "$service が動いていない"
   done
   assert_service_config "$(sc.exe qc ashiato-updater | tr -d '\r')" ashiato-updater
@@ -865,9 +865,9 @@ check_release_zip() {
 
   echo '== Scenario: インストールは Docker も WSL も使わない'
   for service in ashiato-db ashiato-server; do
-    ! sc.exe qc "$service" | grep -Eiq 'docker|wsl' || die "$service が Docker か WSL を通して動く"
+    ! sc.exe qc "$service" | grep -Ei 'docker|wsl' >/dev/null || die "$service が Docker か WSL を通して動く"
   done
-  ! find "$WORK/unpacked" -type f -print | grep -Eiq 'docker|wsl' || die '配布 zip に Docker か WSL の部品がある'
+  ! find "$WORK/unpacked" -type f -print | grep -Ei 'docker|wsl' >/dev/null || die '配布 zip に Docker か WSL の部品がある'
   ! grep -Eiq 'docker|wsl' "$WORK/install.out" || die 'インストーラの出力に Docker か WSL がある'
 
   echo '== Scenario: サービスは利用者でなくサービス専用のアカウントで動く'
@@ -904,7 +904,7 @@ check_release_zip() {
   wait_healthz 150
 
   echo '== Scenario: サービスを止めて起こし直すと、サーバは DB の後に起きて答える'
-  sc.exe qc ashiato-server | tr -d '\r' | sed -n '/DEPENDENCIES/,/SERVICE_START_NAME/p' | grep -Fq 'ashiato-db' ||
+  sc.exe qc ashiato-server | tr -d '\r' | sed -n '/DEPENDENCIES/,/SERVICE_START_NAME/p' | grep -F 'ashiato-db' >/dev/null ||
     die 'サーバのサービスが DB に依らない'
   stop_service ashiato-server
   stop_service ashiato-db
@@ -956,7 +956,7 @@ check_release_zip() {
   assert_acl_only "$lines" 'DB の置き場' 'NT SERVICE\ashiato-db' "$me"
   assert_acl_not_inherited "$lines" 'DB の置き場'
   assert_modify_perm "$(acl_perm "$lines" 'NT SERVICE\ashiato-db')" 'DB のサービス'
-  ! icacls_of "$STATE/db/17" | grep -Fiq 'ashiato-server' || die 'DB の置き場にサーバのアカウントの項目がある'
+  ! icacls_of "$STATE/db/17" | grep -Fi 'ashiato-server' >/dev/null || die 'DB の置き場にサーバのアカウントの項目がある'
 
   echo '== Scenario: インストールが終わると、インストールの間の書きの権限が残らない'
   for dir in "" /db /logs/db /settings /backups/pre-migrate; do
@@ -964,7 +964,7 @@ check_release_zip() {
     assert_read_only_perm "$(acl_perm "$lines" "$me" | head -n 1)" "本人（$STATE$dir）"
   done
   for dir in settings backups/pre-migrate; do
-    ! acl_of "$STATE/$dir" | grep -v '(I)' | grep -q . || die "$dir に一時の書きの項目が残った"
+    ! acl_of "$STATE/$dir" | grep -v '(I)' | grep . >/dev/null || die "$dir に一時の書きの項目が残った"
   done
 
   echo '== Scenario: 配る DB は OS に依らない並べ方で作られ、符号の順に並ぶ'
@@ -988,7 +988,7 @@ check_release_zip() {
   [[ "$(app_sql 'show listen_addresses')" == 127.0.0.1 && "$(app_sql 'show port')" == 55400 ]] ||
     die 'DB の待ち受けの設定が 127.0.0.1:55400 でない'
   assert_loopback_listener_only "$(netstat.exe -ano -p tcp | tr -d '\r')" 55400
-  ! netstat.exe -ano -p tcpv6 | tr -d '\r' | grep -Eq '\]:55400[[:space:]].*LISTEN' || die 'DB が IPv6 で待ち受けている'
+  ! netstat.exe -ano -p tcpv6 | tr -d '\r' | grep -E '\]:55400[[:space:]].*LISTEN' >/dev/null || die 'DB が IPv6 で待ち受けている'
 
   echo '== Scenario: 配る DB はログに文と値を書かない'
   local marker="ashiato-install-check-marker-$RANDOM$RANDOM"
@@ -1004,7 +1004,7 @@ check_release_zip() {
   [[ "$(app_sql 'show logging_collector')" == on ]] || die 'DB がログをファイルに集めていない'
   grep -Fxq "log_directory='$STATE/logs/db'" <(tr -d '\r' <"$STATE/db/17/postgresql.conf") ||
     die 'DB のログの置き場が状態の置き場の logs/db でない'
-  ls "$STATE/logs/db" | grep -Eq '^postgresql-(Sun|Mon|Tue|Wed|Thu|Fri|Sat)\.log$' || die 'DB のログのファイルが無い'
+  ls "$STATE/logs/db" | grep -E '^postgresql-(Sun|Mon|Tue|Wed|Thu|Fri|Sat)\.log$' >/dev/null || die 'DB のログのファイルが無い'
   assert_modify_perm "$(acl_perm "$(acl_of "$STATE/logs/db")" 'NT SERVICE\ashiato-db')" 'logs/db の DB のサービス'
 
   echo '== Scenario: 送った文と秘密はイベントログに出ない'
@@ -1024,13 +1024,13 @@ check_release_zip() {
   [[ "$(app_sql 'show log_rotation_age')|$(app_sql 'show log_truncate_on_rotation')" == '1d|on' ]] &&
     grep -Fxq "log_filename='postgresql-%a.log'" <(tr -d '\r' <"$STATE/db/17/postgresql.conf") ||
     die 'DB のログが曜日の 7 つのファイルで回らない'
-  ls "$STATE/logs/server" | grep -Eq '^server-[0-9]{4}-[0-9]{2}-[0-9]{2}\.log$' || die 'サーバの日付のログのファイルが無い'
+  ls "$STATE/logs/server" | grep -E '^server-[0-9]{4}-[0-9]{2}-[0-9]{2}\.log$' >/dev/null || die 'サーバの日付のログのファイルが無い'
 
   echo '== Scenario: DB を作るときの一時の合言葉のファイルが残らない'
   assert_no_pwfile "$STATE"
 
   echo '== Scenario: 配る DB と開発の DB は同じメジャー版'
-  "$PROGRAM/pgsql/bin/postgres.exe" --version | grep -Eq 'PostgreSQL\) 17(\.|$)' || die '同梱の PostgreSQL が 17 でない'
+  "$PROGRAM/pgsql/bin/postgres.exe" --version | grep -E 'PostgreSQL\) 17(\.|$)' >/dev/null || die '同梱の PostgreSQL が 17 でない'
   [[ "$(app_sql 'show server_version_num')" == 17* ]] || die '動いている DB が 17 でない'
 
   echo '== Scenario: インストーラの出力とログに秘密が出ない'
@@ -1237,7 +1237,7 @@ check_release_zip() {
   grep -Fq '画面の合言葉: ' "$WORK/window2.window" || die '向け替えると問いが窓に出ない'
   grep -Fq '16 文字以上' "$WORK/window2.window" || die '向け替えると条件が窓に出ない'
   # 窓の幅で折り返されても読めるよう、改行を除いた続きで見る
-  tr -d '\n' <"$WORK/window2.window" | grep -Fq '受け付けない: 短い（16 文字以上）' || die '向け替えると断りの理由が窓に出ない'
+  tr -d '\n' <"$WORK/window2.window" | grep -F '受け付けない: 短い（16 文字以上）' >/dev/null || die '向け替えると断りの理由が窓に出ない'
   ! grep -Fq '画面の合言葉: ' "$WORK/redirect.out.txt" "$WORK/redirect.err.txt" || die '向け替えた先に問いが書かれた'
   assert_no_secret_in "$(cat "$WORK/window2.window" "$WORK/redirect.out.txt" "$WORK/redirect.err.txt")" '向け替えの窓と出力' "$api" "$session" "$PW2"
   wait_healthz 150
@@ -1253,7 +1253,7 @@ check_release_zip() {
 
   echo '== Scenario: 合言葉の元の値は、どこにも残らない'
   ! grep -RFaq -e "$PW1" -e "$PW2" "$STATE" 2>/dev/null || die '状態の置き場に合言葉の元の値がある'
-  ! reg.exe query 'HKLM\SYSTEM\CurrentControlSet\Services\ashiato-server' /s | grep -Fq -e "$PW1" -e "$PW2" || die '登録簿に合言葉の元の値がある'
+  ! reg.exe query 'HKLM\SYSTEM\CurrentControlSet\Services\ashiato-server' /s | grep -F -e "$PW1" -e "$PW2" >/dev/null || die '登録簿に合言葉の元の値がある'
   ! grep -Fq -e "$PW1" -e "$PW2" "$WORK/install.out" "$out" || die 'インストーラの出力に合言葉の元の値がある'
 
   echo '== Scenario: インストールした形の設定は、画面の合言葉の元の値を持たない'
@@ -1339,9 +1339,9 @@ check_release_zip() {
   echo '== Scenario: repair の後に合言葉なしの入口と一時の番号が残らない'
   [[ ! -e "$STATE/settings/repair.pg_hba.conf" && ! -e "$STATE/settings/repair.pg_ident.conf" ]] || die '一時の接続の規則が残った'
   ! powershell.exe -NoProfile -NonInteractive -Command "Get-CimInstance Win32_Process -Filter \"Name='postgres.exe'\" | Select-Object -ExpandProperty CommandLine" |
-    grep -Fiq 'hba_file' || die 'DB が一時の接続の規則で動いている'
+    grep -Fi 'hba_file' >/dev/null || die 'DB が一時の接続の規則で動いている'
   assert_no_trust "$(tr -d '\r' <"$STATE/db/17/pg_hba.conf")"
-  ! grep -Ev '^[[:space:]]*(#|$)' "$STATE/db/17/pg_hba.conf" | grep -Ewq 'sspi' || die 'pg_hba.conf に sspi の入口がある'
+  ! grep -Ev '^[[:space:]]*(#|$)' "$STATE/db/17/pg_hba.conf" | grep -Ew 'sspi' >/dev/null || die 'pg_hba.conf に sspi の入口がある'
   local pid ports
   ports="$(for pid in $(tasklist.exe /FI 'IMAGENAME eq postgres.exe' /FO CSV /NH | tr -d '\r' | cut -d, -f2 | tr -d '"'); do
     netstat.exe -ano -p tcp | tr -d '\r' | awk -v pid="$pid" '$NF == pid && $4 ~ /LISTEN/ { print $2 }'; done | sort -u)"
@@ -1377,9 +1377,9 @@ check_release_zip() {
   echo '== Scenario: インストールすると「アプリと機能」に載る'
   local key='HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\ashiato' version
   version="$(basename "$1" | sed -E 's/^ashiato-server-(.*)-windows-x86_64\.zip$/\1/')"
-  reg.exe query "$key" /v DisplayName | tr -d '\r' | grep -Eq 'DisplayName[[:space:]]+REG_SZ[[:space:]]+ashiato$' || die '表示名が無い'
-  reg.exe query "$key" /v DisplayVersion | tr -d '\r' | grep -Fq "$version" || die "版番号が $version でない"
-  reg.exe query "$key" /v UninstallString | tr -d '\r' | grep -Fq '"C:\Program Files\ashiato\ashiato-setup.exe" uninstall' ||
+  reg.exe query "$key" /v DisplayName | tr -d '\r' | grep -E 'DisplayName[[:space:]]+REG_SZ[[:space:]]+ashiato$' >/dev/null || die '表示名が無い'
+  reg.exe query "$key" /v DisplayVersion | tr -d '\r' | grep -F "$version" >/dev/null || die "版番号が $version でない"
+  reg.exe query "$key" /v UninstallString | tr -d '\r' | grep -F '"C:\Program Files\ashiato\ashiato-setup.exe" uninstall' >/dev/null ||
     die 'UninstallString がプログラムの置き場のインストーラを指さない'
   [[ -f "$PROGRAM/ashiato-setup.exe" ]] || die 'UninstallString の指すインストーラが無い'
 
@@ -1393,7 +1393,7 @@ check_release_zip() {
   local value
   while IFS= read -r value; do
     [[ -n "$value" ]] || continue
-    ! { secret_values | head -n 2; url_password "$(setting DATABASE_URL)"; url_password "$(owner_setting DATABASE_OWNER_URL)"; } | grep -Fxq -- "$value" ||
+    ! { secret_values | awk -v n=2 'NR<=n'; url_password "$(setting DATABASE_URL)"; url_password "$(owner_setting DATABASE_OWNER_URL)"; } | grep -Fx -- "$value" >/dev/null ||
       die '入れ直しで同じ秘密が作られた'
   done <<<"$first_secrets"
 
@@ -1419,8 +1419,8 @@ check_release_zip() {
   server_sid="$(service_sid ashiato-server)"
   [[ -z "$(acl_perm "$(acl_of "$DOWNLOADS_U")" 'NT SERVICE\ashiato-server')" ]] || die 'ダウンロードにサーバの項目が残った'
   [[ -z "$(acl_perm "$(acl_of "$INBOX_U")" 'NT SERVICE\ashiato-server' | grep -v '(I)')" ]] || die '取り込み待ちにサーバの項目が残った'
-  ! icacls.exe "$(win "$DOWNLOADS_U")" | grep -Fq "$server_sid" || die 'ダウンロードにサーバの SID の項目が残った'
-  ! icacls.exe "$(win "$INBOX_U")" | grep -v '(I)' | grep -Fq "$server_sid" || die '取り込み待ちにサーバの SID の項目が残った'
+  ! icacls.exe "$(win "$DOWNLOADS_U")" | grep -F "$server_sid" >/dev/null || die 'ダウンロードにサーバの SID の項目が残った'
+  ! icacls.exe "$(win "$INBOX_U")" | grep -v '(I)' | grep -F "$server_sid" >/dev/null || die '取り込み待ちにサーバの SID の項目が残った'
 
   echo '== Scenario: 消した後に入れ直すと、前の記録の上で続く'
   settings_sum="$(sha256sum <"$SETTINGS")"
@@ -1470,7 +1470,7 @@ check_test_zip() {
   grep -Fq '登録に失敗' "$out" || die '登録の失敗の理由が出ない'
   ! sc.exe query ashiato-db >/dev/null 2>&1 || die '登録の失敗の後に DB のサービスがある'
   ! sc.exe query ashiato-server >/dev/null 2>&1 || die '登録の失敗の後にサーバのサービスがある'
-  ! reg.exe query 'HKLM\SYSTEM\CurrentControlSet\Services' /s /f LocalSystem /d 2>/dev/null | grep -Fiq 'ashiato' || die '共有のアカウントでサービスを作った'
+  ! reg.exe query 'HKLM\SYSTEM\CurrentControlSet\Services' /s /f LocalSystem /d 2>/dev/null | grep -Fi 'ashiato' >/dev/null || die '共有のアカウントでサービスを作った'
 
   echo '== Scenario: DB を作る途中で落ちても、走らせ直しで DB ができる'
   clean_machine
@@ -1942,7 +1942,7 @@ EOF
   while IFS= read -r name; do
     list_scenarios | scenario_name_exists "$name" || die "--list に無い Scenario の印: $name"
   done <<<"$marks"
-  ! awk '/^self_test\(\)/{on=1} on' "$script" | grep -Eq "^[[:space:]]*echo ['\"]== Scenario:" ||
+  ! awk '/^self_test\(\)/{on=1} on' "$script" | grep -E "^[[:space:]]*echo ['\"]== Scenario:" >/dev/null ||
     die '自己試験の側に Scenario の印がある（印は実地の確かめにだけ置く）'
 
   # (3) Windows でないと実地の確かめは走らない
@@ -1993,8 +1993,8 @@ EOF
   [[ "$ngrc" == 1 ]] && grep -q '^NG: 設定の秘密の読み手が本物の Python で動かない$' "$ngse" ||
     die "設定の秘密の読み手が動かないのに観測の確かめが落ちない: rc=$ngrc"
   # 実地の確かめは、観測の入力を渡し（ng_inputs）、観測の確かめをしてから始まる（呼び出しが消えると CI は何も見ずに緑になる）
-  awk '/^common_setup\(\)/,/^}/' "$script" | grep -Eq '^[[:space:]]+ng_inputs$' || die 'common_setup が観測の入力を渡さない'
-  awk '/^common_setup\(\)/,/^}/' "$script" | grep -Eq '^[[:space:]]+observation_probe$' || die 'common_setup が観測の確かめをしない'
+  awk '/^common_setup\(\)/,/^}/' "$script" | grep -E '^[[:space:]]+ng_inputs$' >/dev/null || die 'common_setup が観測の入力を渡さない'
+  awk '/^common_setup\(\)/,/^}/' "$script" | grep -E '^[[:space:]]+observation_probe$' >/dev/null || die 'common_setup が観測の確かめをしない'
   ( STATE=S URL=U WORK=W SETTINGS=A OWNER_SETTINGS='B C'; ng_inputs
     [[ "$NG_STATE_DIR" == S && "$NG_HEALTHZ_URL" == U/healthz && "$NG_OBSERVED_DIR" == W && "$NG_SETTINGS_FILES" == $'A\nB C' ]] ) ||
     die 'ng_inputs が観測の入力を渡さない'

@@ -10,7 +10,6 @@ EXCLUSIONS={
  '*': [(re.compile(r'<<'), 'ヒアドキュメントの中身で、シェルのパイプではない'),
        ],
  'tools/release/check-guards.sh': [(re.compile(r'\bhas\) sed .*grep -qE'), '偽の ci.yml の置換文')],
- 'tools/release/install-check.sh': [(re.compile(r'.*'), 'D2 の照合関数・自己試験は Task 2 の対象')],
  'tools/check-api-token-reads.sh': [(re.compile(r'HTTP_METHOD = re\.compile.*get\|head\|post'), 'ヒアドキュメント内の Python 正規表現')],
 }
 def files(root): return sorted(p for p in (root/'tools').rglob('*.sh') if p.is_file())
@@ -68,68 +67,112 @@ def scan(root):
    if not excluded(rel,line) and target(line): out.append(f'{rel}:{n}: {line.strip()}')
  return out
 def norm(s): return re.sub(r'\s+','',s)
+TOK=re.compile(r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"|&;)\\])+""")
+def grep_spans(s):
+ # 引用符の外にある grep の命令ごとに、その引数の終わり（| || && ; ) 行末）までの範囲を返す。
+ out=[]; i=0; n=len(s); q=None
+ while i<n:
+  c=s[i]
+  if q:
+   if c=='\\' and q=='"': i+=2; continue
+   if c==q: q=None
+   i+=1; continue
+  if c in '\'"': q=c; i+=1; continue
+  m=re.match(r'grep(?=\s|$)',s[i:]) if (i==0 or s[i-1] in ' \t(;&|{!') else None
+  if m:
+   j=i+4
+   while j<n:
+    t=TOK.match(s,j) if not s[j].isspace() else None
+    if s[j].isspace(): j+=1; continue
+    if t: j=t.end(); continue
+    break
+   out.append((i,j)); i=j; continue
+  i+=1
+ return out
+def rewrite_grep(seg):
+ toks=TOK.findall(seg)[1:]; quiet=any(re.fullmatch(r'-[A-Za-z]*q[A-Za-z]*|--quiet|--silent',t) for t in toks)
+ keep=[]; mval=None; i=0; opts=True; redirect=False
+ while i<len(toks):
+  t=toks[i]
+  if re.match(r'(?:1?>|&>)',t): redirect=True
+  if opts and t=='--': opts=False
+  elif opts and t in ('-e','-f'): keep+= [t,toks[i+1]]; i+=2; continue
+  elif opts and re.fullmatch(r'-m|--max-count',t): mval=toks[i+1]; i+=2; continue
+  elif opts and re.fullmatch(r'-m\d+|--max-count=\d+',t): mval=re.sub(r'\D','',t); i+=1; continue
+  elif opts and t in ('--quiet','--silent'): i+=1; continue
+  elif opts and re.fullmatch(r'-[A-Za-z]+',t):
+   c=t[1:]
+   if quiet: c=re.sub(r'[qlL]','',c)
+   if c: keep.append('-'+c)
+   i+=1; continue
+  keep.append(t); i+=1
+ out='grep '+' '.join(keep)
+ if quiet:
+  if not redirect: out+=' >/dev/null'
+ elif mval is not None:
+  out+=" | awk -v n=%s 'NR<=n'"%mval
+ return out
 def transform(s):
- if re.search(r'\bgrep\b[^;|&]*-m\s*\d+[^;|&]*',s) and not re.search(r'\bgrep\b[^;|&]*q',s):
-  s=re.sub(r'\bgrep(?P<body>[^;|&]*?)\s+-m\s*(?P<n>\d+)(?P<tail>[^;|&]*)(?P<end>\s*(?:\||;|\)|$))',r"grep\g<body>\g<tail> | awk -v n=\g<n> 'NR<=n'\g<end>",s,count=1)
- if re.search(r'\bgrep\b[^;|&]*(?:\s-[A-Za-z]*[qlL][A-Za-z]*(?:\s|$)|--quiet|--silent)',s):
-  s=re.sub(r'--(?:quiet|silent)(?=\s|$)','',s); s=re.sub(r'(?:-m\s*\d+|-m\d+|--max-count(?:=|\s+)\d+)(?=\s|$)','',s)
-  s=re.sub(r'(?<![\w-])-q(?=\s|$)','',s); s=re.sub(r'-([A-Za-z]*q[A-Za-z]*)',lambda m:'-'+m.group(1).replace('q',''),s); s=re.sub(r'(?<![\w-])-[q](?=\s|$)','',s); s=re.sub(r'(?<![\w-])-[lL](?=\s|$)','',s)
-  if not re.search(r'grep\b[^;|&]*>/dev/null',s): s=re.sub(r'(grep\b[^;|&]*?)(\s*(?:\|\||&&|;|\)|\\(?=\s*$)|$))',r'\1 >/dev/null\2',s,count=1)
- s=re.sub(r'\bhead\s+-n\s+("?\$[A-Za-z_]\w*"?|\d+)(?=\s|\||;|\)|$)',r"awk -v n=\1 'NR<=n'",s); s=re.sub(r'\bhead\s+-n(\d+)\b',r"awk -v n=\1 'NR<=n'",s); s=re.sub(r'\bhead\s+-(\d+)\b',r"awk -v n=\1 'NR<=n'",s); s=re.sub(r'\bhead(?=\s*(?:\||;|\)|$))',"awk 'NR<=10'",s)
- s=re.sub(r'\bgrep((?:\s+[^;|&]*?))\s+-m\s*(\d+)(?=\s|$)',r'grep\1',s); s=re.sub(r'\bgrep((?:\s+[^;|&]*?))\s+-m(\d+)(?=\s|$)',r'grep\1',s)
- s=re.sub(r"\bawk\s+'([^']*\bexit\b[^']*)'",lambda m:"awk '_done { next } "+m.group(1).replace('exit','_done = 1; next')+"'",s)
+ for a,b in reversed(grep_spans(s)):
+  seg=s[a:b]
+  if re.search(r'(?:^|\s)(?:-[A-Za-z]*q[A-Za-z]*|--quiet|--silent|-m\s*\d+|--max-count)(?:\s|=|$)',seg): s=s[:a]+rewrite_grep(seg)+' '+s[b:]
+ R=r'(?<=\|)(\s*)'
+ s=re.sub(R+r'head\s+-n\s+("?\$[A-Za-z_]\w*"?|\d+)(?=\s|\||;|\)|$)',r"\1awk -v n=\2 'NR<=n'",s); s=re.sub(R+r'head\s+-n(\d+)\b',r"\1awk -v n=\2 'NR<=n'",s); s=re.sub(R+r'head\s+-(\d+)\b',r"\1awk -v n=\2 'NR<=n'",s); s=re.sub(R+r'head(?=\s*(?:\||;|\)|$))',r"\1awk 'NR<=10'",s)
+ s=re.sub(R+r"awk\s+'([^']*\bexit\b[^']*)'",lambda m:m.group(1)+"awk '_done { next } "+m.group(2).replace('exit','_done = 1; next')+"'",s)
  return s
 def valid(old,new):
- if old==new: return False
- if norm(transform(old))==norm(new): return True
- # 引用符の内側の `;` や `)` を含む検索語でも、D4 の意味的な変換を許す。
- qo=lambda x: re.sub(r"'[^']*'|\"[^\"]*\"", " ", x)
- if re.search(r'\bhead\b|\bexit\b|-m\s*\d',qo(old)) and re.search(r'\bgrep\b',qo(old)) and not re.search(r'\bgrep\b[^;|&]*q',qo(old)): return False
- if re.search(r'\bhead\b',qo(old)) and re.search(r'\bgrep\b[^;|&]*q',qo(old)): return False
- if re.search(r'\bgrep\s+[^\n]*-[^\s]*q[^\s]*',qo(old)):
-  return norm(old.split('grep',1)[0])==norm(new.split('grep',1)[0]) and 'grep' in new and not re.search(r'\bgrep\s+[^\n]*-[^\s]*q[^\s]*',qo(new)) and '>/dev/null' in new
- if 'grep -q' in old and 'grep -q' in new and old.count('grep -q') > new.count('grep -q') and '>/dev/null' in new:
-  return norm(old.split('grep',1)[0])==norm(new.split('grep',1)[0])
- if 'grep -Eq' in qo(old) and 'grep -Eq' not in qo(new) and '>/dev/null' in new:
-  return True
- if re.search(r'\bhead\s+(?:-n\s*\d+|-\d+)',old):
-  return 'head' not in new and 'awk' in new and 'NR<=' in new
- if re.search(r'\bawk\b[^\n]*\bexit\b',old):
-  return '_done' in new and 'exit' not in new
- return False
+ # D4 の規則（transform）で 1 対 1 に写した形と、空白を除いて一字一句同じときだけ。
+ return old!=new and norm(transform(old))==norm(new)
 def pairs(diff):
- out=[]; path=None; old=[]; new=[]
+ out=[]; path=None; old=[]; new=[]; start=[0]
  def flush():
-  if old or new: out.append((path,old[:],new[:])); old.clear(); new.clear()
+  if old or new: out.append((path,old[:],new[:],start[0])); old.clear(); new.clear()
  for l in diff.splitlines():
   if l.startswith('diff --git '): flush(); path=l.split(' b/',1)[-1]
-  elif l.startswith('@@'): flush()
+  elif l.startswith('@@'):
+   flush(); m=re.search(r'\+(\d+)(?:,(\d+))?',l); start[0]=int(m.group(1))+(1 if m.group(2)=='0' else 0)
   elif l.startswith('-') and not l.startswith('---'): old.append(l[1:])
   elif l.startswith('+') and not l.startswith('+++'): new.append(l[1:])
  flush(); return out
-def install_ok(path,old,new,current):
+def self_test_range(text):
+ a=text.splitlines(); lo=hi=None
+ for i,l in enumerate(a,1):
+  if lo is None and re.match(r'self_test\(\)\s*\{',l):
+   lo=i
+   if l.rstrip().endswith('}'): hi=i; break
+  elif lo is not None and l=='}': hi=i; break
+ return lo,hi
+def install_def(path,old,new):
+ # (a) 照合の関数の定義（見出しから閉じ括弧まで）
+ body=[x for x in new if x.strip()]
+ return path=='tools/release/install-check.sh' and not old and bool(body) and body[0].startswith('scenario_name_exists()') and body[-1]=='}'
+def install_pair(path,o,n):
+ # (c) 元の 1874 行を関数の呼び出しに替えた 1 行（と、足した行へ移した `local script="$0"` の宣言）
  if path!='tools/release/install-check.sh': return False
- if 'scenario_name_exists' in current: return True
- if 'list_scenarios | grep -Fxq -- "$name"' in old: return 'check_scenario_name' in new
- # D5 の追加を自己試験で検証できるよう、追加行は関数の本文または定義に限定する。
- if old:
-  return 'self_test' in old and 'self_test' in new
- return bool(new.strip()) and 'check_scenario_name' in new
+ if 'list_scenarios | grep -Fxq -- "$name" ||' in o and o.replace('grep -Fxq -- "$name"','scenario_name_exists "$name"')==n: return True
+ return 'local script="$0"' in o and o.replace(' script="$0"','',1)==n
+def in_self_test(path,cur,start,count):
+ # (b) self_test() の中だけ
+ if path!='tools/release/install-check.sh': return False
+ lo,hi=self_test_range(cur)
+ return lo is not None and hi is not None and lo<=start and start+max(count,1)-1<=hi
 def check(base,root):
  diff=subprocess.check_output(['git','diff','--unified=0',base,'--','tools'],cwd=root,text=True); bad=[]
- for path,old,new in pairs(diff):
+ for path,old,new,start in pairs(diff):
   cur=(root/path).read_text(errors='replace') if (root/path).exists() else ''; remain=list(new)
   try: before=subprocess.check_output(['git','show',f'{base}:{path}'],cwd=root,text=True,stderr=subprocess.DEVNULL)
   except subprocess.CalledProcessError: before=''
   for o in old:
    if any(target(statement) and re.search(r'(^|\|\s*)(?:tail\s+-f|logcat(?!\s+-d)|yes\b|(?:cat|dd)\s+[^\n|]*(?:/dev/(?:u?random|zero)))',statement) for _,statement in joined(before) if o in statement):
     bad.append(f'{path}: -{o}')
+  if install_def(path,old,new): continue
+  inside=in_self_test(path,cur,start,len(new))
   for o in old:
-   hit=[i for i,n in enumerate(remain) if valid(o,n) or install_ok(path,o,n,cur)]
+   hit=[i for i,n in enumerate(remain) if valid(o,n) or (inside and install_pair(path,o,n))]
    if not hit: bad.append(f'{path}: -{o}')
    else: remain.pop(hit[0])
   for n in remain:
-   if not install_ok(path,'',n,cur): bad.append(f'{path}: +{n}')
+   if not inside: bad.append(f'{path}: +{n}')
  if bad: print('\n'.join(bad))
  return 1 if bad else 0
 def selftest(root):
@@ -143,8 +186,19 @@ def selftest(root):
   def diff(old,new,expect,name='a.sh'):
    with tempfile.TemporaryDirectory() as gd:
     g=Path(gd); subprocess.run(['git','init','-q'],cwd=g,check=True); (g/'tools').mkdir(); p=g/'tools'/name; p.parent.mkdir(parents=True,exist_ok=True); p.write_text(old); subprocess.run(['git','add','.'],cwd=g,check=True); subprocess.run(['git','-c','user.email=x@y','-c','user.name=x','commit','-qm','base'],cwd=g,check=True); b=subprocess.check_output(['git','rev-parse','HEAD'],cwd=g,text=True).strip(); p.write_text(new); return check(b,g)==expect
-  case('diff-ok',diff('set -o pipefail\nprintf x | grep -Fxq x\nprintf x | grep -m1 -q x\n','set -o pipefail\nprintf x | grep -Fx x >/dev/null\nprintf x | grep x >/dev/null\n',0)); case('diff-bad',diff('set -o pipefail\nprintf x | grep -Fxq x\n','set -o pipefail\nprintf y | grep -Fx x >/dev/null\n',1)); case('diff-bad-process-substitution',diff('set -o pipefail\nprintf x | grep -q x\n','set -o pipefail\ngrep -q x < <(printf x)\n',1)); case('diff-install-check',diff('set -euo pipefail\nself_test() { :; }\n','set -euo pipefail\ncheck_scenario_name() { :; }\nself_test() { echo added; :; }\n',0,'release/install-check.sh'))
-  case('diff-install-check-bad',diff('set -euo pipefail\nself_test() { :; }\n','set -euo pipefail\nself_test() { :; }\necho outside\n',1,'release/install-check.sh')); w('endless.sh','set -o pipefail\ntail -f x |\n grep -q x\n'); case('endless-left','endless.sh:2:' in '\n'.join(scan(d.parent))); case('diff-endless-left',diff('set -o pipefail\ntail -f x |\n grep -q x\n','set -o pipefail\ntail -f x |\n grep x >/dev/null\n',1,'endless.sh')); w('head.sh','set -o pipefail\nprintf x | head -1\nprintf x | head -n1\nprintf x | head -n "$count"\nprintf x | head\nprintf x | head -c 1\nprintf x | head -n -3\n'); w('grep-m.sh','set -o pipefail\nprintf x | grep -m1 x\n'); w('awk.sh',"set -o pipefail\nprintf x | awk '{print; exit}'\nprintf x | awk '{print}'\n"); o='\n'.join(scan(d.parent)); case('head',all(f'head.sh:{n}:' in o for n in range(2,6)) and 'head.sh:6:' not in o and 'head.sh:7:' not in o); case('grep-m','grep-m.sh:2:' in o); case('awk-exit','awk.sh:2:' in o and 'awk.sh:3:' not in o); case('diff-sibling-ok',diff('set -o pipefail\nprintf x | head -1\nprintf x | grep -m1 x\nprintf x | awk \'{print; exit}\'\n',"set -o pipefail\nprintf x | awk -v n=1 'NR<=n'\nprintf x | grep x | awk -v n=1 'NR<=n'\nprintf x | awk '_done { next } {print; _done = 1; next}'\n",0)); case('diff-sibling-bad',diff('set -o pipefail\nprintf x | head -1\n','set -o pipefail\nprintf x | sed -n 1p\n',1)); case('diff-sibling-bad-awk',diff("set -o pipefail\nprintf x | awk '{print; exit}'\n","set -o pipefail\nprintf x | awk '{print}'\n",1)); case('diff-combined',diff('set -o pipefail\nprintf x | grep -q x; printf y | head -1\n',"set -o pipefail\nprintf x | grep x >/dev/null; printf y | awk -v n=1 'NR<=n'\n",0)); case('diff-combined-drop',diff('set -o pipefail\nprintf x | grep -q x; printf y | head -1\n',"set -o pipefail\nprintf x | grep x >/dev/null\n",1))
+  case('diff-ok',diff('set -o pipefail\nprintf x | grep -Fxq x\nprintf x | grep -m1 -q x\n','set -o pipefail\nprintf x | grep -Fx x >/dev/null\nprintf x | grep x >/dev/null\n',0)); case('diff-bad',diff('set -o pipefail\nprintf x | grep -Fxq x\n','set -o pipefail\nprintf y | grep -Fx x >/dev/null\n',1)); case('diff-bad-process-substitution',diff('set -o pipefail\nprintf x | grep -q x\n','set -o pipefail\ngrep -q x < <(printf x)\n',1)); case('diff-install-check',diff('set -euo pipefail\nself_test() {\n  local script="$0" body\n  list_scenarios | grep -Fxq -- "$name" || die x\n}\n','set -euo pipefail\nscenario_name_exists() {\n  grep -Fx -- "$1" >/dev/null\n}\n\nself_test() {\n  local body\n  echo added\n  list_scenarios | scenario_name_exists "$name" || die x\n}\n',0,'release/install-check.sh'))
+  case('diff-install-check-bad',diff('set -euo pipefail\nself_test() { :; }\n','set -euo pipefail\nself_test() { :; }\necho outside\n',1,'release/install-check.sh'))
+  case('diff-install-check-other-grep',diff('set -euo pipefail\nls | grep -Eq a || true\n','set -euo pipefail\nls | grep -Ei a >/dev/null || true\n',1,'release/install-check.sh'))
+  case('diff-install-check-other-grep-ok',diff('set -euo pipefail\nls | grep -Eq a || true\n','set -euo pipefail\nls | grep -E a >/dev/null || true\n',0,'release/install-check.sh'))
+  case('diff-install-check-call-outside',diff('set -euo pipefail\nlist_scenarios | grep -Fxq -- "$name" || die x\n','set -euo pipefail\nlist_scenarios | scenario_name_exists "$name" || die x\n',1,'release/install-check.sh'))
+  case('diff-head-wrong-count',diff('set -o pipefail\nprintf x | head -n 2\n',"set -o pipefail\nprintf x | awk -v n=3 'NR<=n'\n",1))
+  case('diff-head-ok',diff('set -o pipefail\nprintf x | head -n 2\n',"set -o pipefail\nprintf x | awk -v n=2 'NR<=n'\n",0))
+  case('diff-grep-left-changed',diff('set -o pipefail\nprintf x | grep -Eq x\n','set -o pipefail\nprintf y | grep -E x >/dev/null\n',1))
+  case('diff-grep-added-option',diff('set -o pipefail\nprintf x | grep -Eq x\n','set -o pipefail\nprintf x | grep -Ei x >/dev/null\n',1))
+  case('diff-grep-no-devnull',diff('set -o pipefail\nprintf x | grep -Eq x\n','set -o pipefail\nprintf x | grep -E x\n',1))
+  case('diff-grep-other-q-untouched',diff('set -o pipefail\ndocker ls -q | grep -qx a\n','set -o pipefail\ndocker ls | grep -x a >/dev/null\n',1))
+  (d/'release').mkdir(); w('release/install-check.sh','set -euo pipefail\nprintf x | grep -q x\n'); case('root-install-check-scanned','release/install-check.sh:2:' in '\n'.join(scan(d.parent)))
+  w('endless.sh','set -o pipefail\ntail -f x |\n grep -q x\n'); case('endless-left','endless.sh:2:' in '\n'.join(scan(d.parent))); case('diff-endless-left',diff('set -o pipefail\ntail -f x |\n grep -q x\n','set -o pipefail\ntail -f x |\n grep x >/dev/null\n',1,'endless.sh')); w('head.sh','set -o pipefail\nprintf x | head -1\nprintf x | head -n1\nprintf x | head -n "$count"\nprintf x | head\nprintf x | head -c 1\nprintf x | head -n -3\n'); w('grep-m.sh','set -o pipefail\nprintf x | grep -m1 x\n'); w('awk.sh',"set -o pipefail\nprintf x | awk '{print; exit}'\nprintf x | awk '{print}'\n"); o='\n'.join(scan(d.parent)); case('head',all(f'head.sh:{n}:' in o for n in range(2,6)) and 'head.sh:6:' not in o and 'head.sh:7:' not in o); case('grep-m','grep-m.sh:2:' in o); case('awk-exit','awk.sh:2:' in o and 'awk.sh:3:' not in o); case('diff-sibling-ok',diff('set -o pipefail\nprintf x | head -1\nprintf x | grep -m1 x\nprintf x | awk \'{print; exit}\'\n',"set -o pipefail\nprintf x | awk -v n=1 'NR<=n'\nprintf x | grep x | awk -v n=1 'NR<=n'\nprintf x | awk '_done { next } {print; _done = 1; next}'\n",0)); case('diff-sibling-bad',diff('set -o pipefail\nprintf x | head -1\n','set -o pipefail\nprintf x | sed -n 1p\n',1)); case('diff-sibling-bad-awk',diff("set -o pipefail\nprintf x | awk '{print; exit}'\n","set -o pipefail\nprintf x | awk '{print}'\n",1)); case('diff-combined',diff('set -o pipefail\nprintf x | grep -q x; printf y | head -1\n',"set -o pipefail\nprintf x | grep x >/dev/null; printf y | awk -v n=1 'NR<=n'\n",0)); case('diff-combined-drop',diff('set -o pipefail\nprintf x | grep -q x; printf y | head -1\n',"set -o pipefail\nprintf x | grep x >/dev/null\n",1))
 def main():
  if not args or args[0]=='--root': h=scan(Path(args[1]).resolve() if len(args)>1 else root_arg); print('\n'.join(h)); raise SystemExit(1 if h else 0)
  if args[0]=='--check-diff': raise SystemExit(check(args[1],root_arg))
