@@ -7,13 +7,59 @@ use tempfile::TempDir;
 use crate::offsite::key::{self, OffsiteKey};
 use crate::offsite::restic::{Restic, ResticFailure};
 use crate::offsite::{nets, target};
+use chrono::{DateTime, Utc};
 use std::net::{IpAddr, Ipv4Addr};
+
+use crate::backup::clock_decision;
+use crate::offsite::sender::ClockDecision;
 
 fn must<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
     match result {
         Ok(value) => value,
         Err(error) => panic!("{error:?}"),
     }
+}
+
+fn at(value: &str) -> DateTime<Utc> {
+    DateTime::parse_from_rfc3339(value)
+        .unwrap()
+        .with_timezone(&Utc)
+}
+
+// Scenario: 時計が 1 年先へ進んだ回でも、12 か月分の写しはまとめて外れない
+#[test]
+fn st31_wiring_clock_ahead_full_round_is_forwarded() {
+    assert_eq!(
+        clock_decision(at("2027-12-05T02:00:00Z"), Some(at("2026-12-05T02:00:00Z"))),
+        ClockDecision::Ahead
+    );
+}
+
+// Scenario: 時計が戻ったら、守りで足す日数も戻る
+#[test]
+fn st31_wiring_clock_behind_full_round_is_forwarded() {
+    assert_eq!(
+        clock_decision(at("2026-12-03T02:00:00Z"), Some(at("2027-12-02T02:00:00Z"))),
+        ClockDecision::Behind
+    );
+}
+
+// Scenario: 時計が戻った知らせを取りこぼしても、組の通し番号の並びから戻ったことを見つけて足す日数を戻す
+#[test]
+fn st31_wiring_clock_normal_round_keeps_previous_timestamp() {
+    assert_eq!(
+        clock_decision(at("2026-12-07T02:00:00Z"), Some(at("2026-12-06T02:00:00Z"))),
+        ClockDecision::Normal
+    );
+}
+
+// Scenario: 時計が戻った知らせも拠点内の組も無くても、先の日付の写しから戻ったことを見つけて足す日数を戻す
+#[test]
+fn st31_wiring_clock_first_round_is_normal() {
+    assert_eq!(
+        clock_decision(at("2026-12-05T02:00:00Z"), None),
+        ClockDecision::Normal
+    );
 }
 
 fn dirs() -> (TempDir, std::path::PathBuf, std::path::PathBuf) {

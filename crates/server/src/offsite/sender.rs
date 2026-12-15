@@ -33,6 +33,7 @@ pub struct BackupNotice {
 pub struct SenderConfig {
     pub sets_dir: PathBuf,
     pub state_dir: PathBuf,
+    pub backup_status_file: PathBuf,
     pub repository: Option<String>,
     pub rest_password: String,
     pub executable: PathBuf,
@@ -334,9 +335,10 @@ impl Sender {
         )?;
         let old_parts = part_snapshot_ids(restic.snapshots()?, set.name.as_str());
         restic.forget_ids(&old_parts)?;
-        super::retention::verify_and_retain(
+        super::retention::verify_and_retain_with_status_file(
             &restic,
             &self.config.state_dir,
+            &self.config.backup_status_file,
             set.name.as_str(),
             set.manifest.taken_at,
             self.pending_clock,
@@ -611,6 +613,7 @@ mod tests {
         SenderConfig {
             sets_dir: PathBuf::from("sets"),
             state_dir: PathBuf::from("state"),
+            backup_status_file: PathBuf::from("state/status.json"),
             repository,
             rest_password: "password".into(),
             executable: PathBuf::from("restic"),
@@ -644,6 +647,7 @@ mod tests {
         let config = SenderConfig {
             sets_dir: sets,
             state_dir: state.clone(),
+            backup_status_file: state.join("status.json"),
             repository: Some(repository.clone()),
             rest_password: password.clone(),
             executable: executable.clone(),
@@ -1139,6 +1143,7 @@ mod tests {
         let config = SenderConfig {
             sets_dir: root.path().join("sets"),
             state_dir: root.path().to_path_buf(),
+            backup_status_file: root.path().join("status.json"),
             repository: None,
             rest_password: String::new(),
             executable: PathBuf::from("restic"),

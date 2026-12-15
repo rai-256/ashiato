@@ -24,7 +24,8 @@ use sqlx::PgPool;
 
 use crate::purge_compaction::{Clock, MaintenanceLock, POLL};
 use plan::{
-    decide, japan_date, taken_elsewhere, Decision, Destination, Place, ScheduleInput, SetInfo, Wait,
+    clock_skip, decide, japan_date, taken_elsewhere, Decision, Destination, Place, ScheduleInput,
+    SetInfo, Wait,
 };
 use run::{read_status, run_to, sets_in, BackupConfig, CompletedSet};
 
@@ -154,19 +155,23 @@ struct Survey {
     chosen: Vec<SetInfo>,
     /// 状態の記録の最後の成功の時刻。
     last_success: Option<DateTime<Utc>>,
+    /// 状態の記録の最後に取りにいった回の始まり。
+    last_attempt: Option<DateTime<Utc>>,
 }
 
 /// 置き場を読む。何も書かない。読めない置き場は空（取る回になれば、その回が失敗として残る）。
 async fn survey(config: BackupConfig) -> Option<Survey> {
     tokio::task::spawn_blocking(move || {
         let infos = |sets: Vec<CompletedSet>| sets.iter().map(CompletedSet::info).collect();
+        let status = read_status(&config);
         Survey {
             assumed: config.destination(false),
             default: infos(sets_in(&config.default_place())),
             chosen: config
                 .readable_chosen()
                 .map_or_else(Vec::new, |at| infos(sets_in(&at))),
-            last_success: read_status(&config).last_success.map(|s| s.at),
+            last_success: status.last_success.map(|s| s.at),
+            last_attempt: status.last_attempt,
         }
     })
     .await
@@ -248,6 +253,8 @@ impl Schedule {
             // maintenance, deletion, or HTTP workers for hours.
         };
         if let (Some(set), Some(sender)) = (set, self.sender.clone()) {
+            let previous_started_at = survey.last_attempt;
+            let clock = clock_decision(set.manifest.taken_at, previous_started_at);
             let sets_dir = self.config.sets_dir.clone();
             let _ = tokio::task::spawn_blocking(move || {
                 if let Ok(mut sender) = sender.lock() {
@@ -255,9 +262,9 @@ impl Schedule {
                         kind: set.manifest.kind,
                         set_dir: sets_dir.join(set.name.as_str()),
                         verified: true,
-                        clock: crate::offsite::sender::ClockDecision::Normal,
+                        clock,
                         started_at: set.manifest.taken_at,
-                        previous_started_at: None,
+                        previous_started_at,
                     });
                 }
             });
@@ -390,5 +397,19 @@ impl Schedule {
             );
             false
         })
+    }
+}
+
+/// ST30 の時計の判定を、完全になった回の送信通知へ写す。
+pub(crate) fn clock_decision(
+    started_at: DateTime<Utc>,
+    previous_started_at: Option<DateTime<Utc>>,
+) -> crate::offsite::sender::ClockDecision {
+    match clock_skip(started_at, previous_started_at) {
+        Some(plan::RetentionSkip::ClockAhead) => crate::offsite::sender::ClockDecision::Ahead,
+        Some(plan::RetentionSkip::ClockBehind) => crate::offsite::sender::ClockDecision::Behind,
+        Some(plan::RetentionSkip::OrderMismatch) | None => {
+            crate::offsite::sender::ClockDecision::Normal
+        }
     }
 }

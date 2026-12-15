@@ -141,8 +141,8 @@ fn source_unreadable(error: &anyhow::Error) -> bool {
         .is_some_and(|error| error.0 == ResticFailure::SourceUnreadable)
 }
 
-fn status_jumps(state_dir: &Path) -> Vec<ClockAhead> {
-    let Ok(bytes) = fs::read(state_dir.join("status.json")) else {
+fn status_jumps(backup_status_file: &Path) -> Vec<ClockAhead> {
+    let Ok(bytes) = fs::read(backup_status_file) else {
         return Vec::new();
     };
     let Ok(status) = serde_json::from_slice::<crate::backup::run::StatusRecord>(&bytes) else {
@@ -162,8 +162,8 @@ fn status_jumps(state_dir: &Path) -> Vec<ClockAhead> {
         })
         .collect()
 }
-fn add_unseen_jumps(receipt: &mut super::target::RepositoryReceipt, state_dir: &Path) {
-    for jump in status_jumps(state_dir) {
+fn add_unseen_jumps(receipt: &mut super::target::RepositoryReceipt, backup_status_file: &Path) {
+    for jump in status_jumps(backup_status_file) {
         if !receipt
             .retention
             .clock_ahead
@@ -187,6 +187,26 @@ fn record_prune_skipped(state_dir: &Path, reason: &str) {
 pub fn verify_and_retain(
     restic: &Restic,
     state_dir: &Path,
+    set: &str,
+    taken_at: DateTime<Utc>,
+    clock: ClockDecision,
+    previous_at: Option<DateTime<Utc>>,
+) -> Result<RetentionOutcome> {
+    verify_and_retain_with_status_file(
+        restic,
+        state_dir,
+        &state_dir.join("status.json"),
+        set,
+        taken_at,
+        clock,
+        previous_at,
+    )
+}
+
+pub fn verify_and_retain_with_status_file(
+    restic: &Restic,
+    state_dir: &Path,
+    backup_status_file: &Path,
     set: &str,
     taken_at: DateTime<Utc>,
     clock: ClockDecision,
@@ -219,7 +239,7 @@ pub fn verify_and_retain(
             retention: Default::default(),
         }
     });
-    add_unseen_jumps(&mut receipt, state_dir);
+    add_unseen_jumps(&mut receipt, backup_status_file);
     let snapshots = restic.snapshots()?;
     let current = snapshots
         .iter()

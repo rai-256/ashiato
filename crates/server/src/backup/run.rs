@@ -290,6 +290,10 @@ impl BackupConfig {
         let offsite = crate::offsite::sender::SenderConfig {
             sets_dir: sets_dir.clone(),
             state_dir: state_root.clone(),
+            backup_status_file: state_dir.join(match channel {
+                Channel::Official => "status.json",
+                Channel::Dev => "status-dev.json",
+            }),
             repository: get("ASHIATO_OFFSITE_URL"),
             rest_password: get("ASHIATO_OFFSITE_PASSWORD").unwrap_or_default(),
             executable: restic,
