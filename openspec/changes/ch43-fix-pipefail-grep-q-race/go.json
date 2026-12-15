@@ -1,10 +1,10 @@
 {
  "format": 2,
- "purpose": "CI と開発のスクリプト（tools/）の判定が、出力の大きさや命令の終わる順で結果を変えなくなる。一致しているのに落ちる偽の赤で自動 merge が止まることと、否定の形の検査が違反を見逃すことが、この change で書き換えた行から無くなる。",
+ "purpose": "CI と開発のスクリプト（tools/）の判定と値の取り出しが、出力の大きさや命令の終わる順で結果を変えなくなる。一致しているのに落ちる偽の赤で自動 merge が止まることと、否定の形の検査が違反を見逃すことが、この change で書き換えた行から無くなる。",
  "model": {
   "kind": "diagram",
   "caption": "この change が直すもの",
-  "text": "左の命令（一覧・出力を出す）\n        │ パイプ\n        ▼\n grep -q（一致で読むのをやめる）  ← いま: 左が書けずに失敗する\n grep … >/dev/null（最後まで読む） ← 直した後\n        │\n        ▼\n 判定（|| die / ! … || die / if …）"
+  "text": "左の命令（一覧・出力を出す）\n        │ パイプ\n        ▼\n grep -q / head / grep -m / awk の exit（途中で読むのをやめる） ← いま: 左が書けずに失敗する\n grep … >/dev/null / awk で最後まで読む形                     ← 直した後\n        │\n        ▼\n 判定（|| die / ! … || die / if …）か、取り出した値"
  },
  "before_after": [
   {
@@ -16,11 +16,17 @@
    "area": "否定の形の検査（Windows の install-windows の job ほか）",
    "before": "競合すると、違反があっても通ることがある",
    "after": "違反があれば毎回赤になる"
+  },
+  {
+   "area": "tools/ の「| head」「| awk '…{exit}'」で値を取る行",
+   "before": "左の出力が大きいと、値は取れても左が書けずに失敗し、パイプが失敗になる",
+   "after": "同じ値を返し、左が出し切るまで待ってから成功する"
   }
  ],
  "highlights": [
   "match.3",
-  "sweep.3",
+  "early.4",
+  "early.6",
   "ci.1",
   "ci.2"
  ],
@@ -107,7 +113,7 @@
    "tldr": "install-check.sh の自己試験が、大きな一覧で競合を再現し、直した形と戻した形を毎回比べる。",
    "gist": [
     "CI の chain の job で PR ごとに走る。新しい job は足さない。",
-    "照合を -q の形に戻した写しが落ちなければ、試験そのものが失敗する。"
+    "照合を -q の形に戻した写しが落ちなければ、試験そのものが失敗する。書き換えた head と awk の形も同じ試験で見る。"
    ],
    "picture": {
     "svg": "<svg viewBox=\"0 0 560 130\" role=\"img\" aria-label=\"自己試験は、直した照合が 20 回とも通ること、grep -q に戻した写しが 1 回以上落ちることを毎回確かめる\"><g font-size=\"12\" fill=\"var(--ink)\"><rect x=\"0\" y=\"45\" width=\"150\" height=\"40\" rx=\"6\" fill=\"var(--sunk)\"/><text x=\"10\" y=\"62\">先頭が一致 ＋ 20,000 行</text><text x=\"10\" y=\"78\" fill=\"var(--ink-2)\">（約 108KB）</text><rect x=\"220\" y=\"8\" width=\"150\" height=\"34\" rx=\"6\" fill=\"var(--pick-soft)\"/><text x=\"230\" y=\"30\" fill=\"var(--pick)\">直した照合の関数</text><text x=\"385\" y=\"30\">20 回とも成功</text><rect x=\"220\" y=\"88\" width=\"150\" height=\"34\" rx=\"6\" fill=\"var(--warn-bg)\"/><text x=\"230\" y=\"110\" fill=\"var(--warn)\">-q に戻した写し</text><text x=\"385\" y=\"110\">1 回以上失敗（落ちれば正しい）</text></g><g stroke-width=\"2\" fill=\"none\"><path d=\"M152 58 L216 28\" stroke=\"var(--pick)\" marker-end=\"url(#aa)\"/><path d=\"M152 72 L216 102\" stroke=\"var(--warn)\" marker-end=\"url(#aw)\"/></g></svg>",
@@ -202,7 +208,7 @@
    "tldr": "tools/ の pipefail のスクリプトにある「… | grep -q」を全部、同じ 1 行の書き換えで直す。",
    "gist": [
     "約 160 行・42 本。正確な数は Task 1 の洗い出しで確定する。",
-    "head・grep -m・awk の exit の同じ型は、この change では直さない。"
+    "先に読み終える命令（head など）の約 100 行も、同じ洗い出しで拾って下の機能の形で直す。"
    ],
    "words": [
     {
@@ -237,14 +243,11 @@
     {
      "id": "sweep.3",
      "kind": "caution",
-     "tags": [
-      "直感注意"
-     ],
-     "text": "「| head」「| grep -m」（-q なし）「| awk '…{exit}'」は同じ原因で落ちるが、この change では直さない。見つけても触らない。",
+     "text": "洗い出しは grep -q に加えて「| head」「| grep -m」「| awk '…{exit}'」も拾う。直す前の木で 230 行以上を拾う見込みで、正確な数は Task 1 で確定する。",
      "refs": {
       "decisions": [
        "Q2",
-       "D7"
+       "D3"
       ]
      }
     },
@@ -265,6 +268,137 @@
      "refs": {
       "decisions": [
        "D3"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "early",
+   "title": "先に読み終える命令も直す",
+   "summary": "head・grep -m・awk の exit を、同じ値を返して最後まで読む形にする",
+   "tldr": "「| head」「| grep -m」「| awk '…{exit}'」を、取り出す値を変えずに awk で最後まで読む形へ書き換える。",
+   "gist": [
+    "本人の答え Q2 で、grep -q と同じ change で直すことにした。",
+    "取り出す値と、左の命令が失敗したときの判定は今と同じ。違うのは左が出し切るまで待つこと。"
+   ],
+   "words": [
+    {
+     "term": "先に読み終える命令",
+     "def": "入力を最後まで読まずに終わる命令。head・grep -m・awk の exit"
+    }
+   ],
+   "picture": null,
+   "no_picture": "書き換えは下の表と具体例の表で足りる。図にすると上の図の繰り返しになる",
+   "points": [
+    {
+     "id": "early.1",
+     "kind": "normal",
+     "text": "「head -n X」は「awk -v n=X 'NR<=n'」に替える。引数なしの head は「awk 'NR<=10'」。X が変数でもそのまま写す。最後の改行と数でない行数の扱いは head と違う（IMP-06）。",
+     "refs": {
+      "requirements": [
+       "先に読み終える命令を書き換えた形は、pipefail の下で大きな出力でも落ちず、書き換える前と同じ行を返す"
+      ],
+      "scenarios": [
+       "head を書き換えた形は、大きな出力でも落ちない",
+       "head を書き換えた形は、大きな出力の先頭の行だけを返す"
+      ],
+      "decisions": [
+       "Q2",
+       "D4",
+       "D8"
+      ]
+     }
+    },
+    {
+     "id": "early.2",
+     "kind": "normal",
+     "text": "「awk '…{…; exit}'」は、プログラムの先頭に「_done { next }」を足し、exit を「_done = 1; next」に替える。最初に一致した行だけを返すのは今と同じ。",
+     "refs": {
+      "requirements": [
+       "先に読み終える命令を書き換えた形は、pipefail の下で大きな出力でも落ちず、書き換える前と同じ行を返す"
+      ],
+      "scenarios": [
+       "awk の exit を書き換えた形は、大きな出力でも落ちない",
+       "awk の exit を書き換えた形は、最初に一致した行だけを返す"
+      ],
+      "decisions": [
+       "Q2",
+       "D4",
+       "D8"
+      ]
+     }
+    },
+    {
+     "id": "early.3",
+     "kind": "normal",
+     "text": "「grep … -m N」（-q なし）は -m を抜き、後ろに「| awk -v n=N 'NR<=n'」をつなぐ。2026-12-15 の時点で該当する行は 0 行。",
+     "refs": {
+      "decisions": [
+       "Q2",
+       "D4"
+      ]
+     }
+    },
+    {
+     "id": "early.4",
+     "kind": "caution",
+     "tags": [
+      "直感注意"
+     ],
+     "text": "取り出す値は同じだが、右が入力を最後まで読むので、左の命令が出し切るまで待つ。左が終わらない命令（tail -f など）の行は、洗い出しのスクリプトが規則の外として出す。",
+     "examples": [
+      {
+       "wrong": "head を awk に替えても、先頭の 1 行を読んだらすぐ終わる",
+       "right": "先頭の 1 行だけを返すが、左が全部出し終えるまで終わらない"
+      }
+     ],
+     "refs": {
+      "decisions": [
+       "D5",
+       "D8"
+      ]
+     }
+    },
+    {
+     "id": "early.5",
+     "kind": "exception",
+     "text": "表のとおりに機械的に当てられない行（grep -m と -c・-o・-l・-L の組み、「exit 数」、BEGIN・END の中の exit）は書き換えず、行を添えて本人に返す。",
+     "refs": {
+      "decisions": [
+       "D4"
+      ]
+     }
+    },
+    {
+     "id": "early.6",
+     "kind": "caution",
+     "tags": [
+      "Windows"
+     ],
+     "text": "awk の exit を書き換える行のうち 5 行は、Windows でサービスの状態と PID を sc.exe から読む関数にある。Linux の CI では走らないので、同じ値を返すかはこの PR の install-windows の job で見る。",
+     "refs": {
+      "decisions": [
+       "D8"
+      ]
+     }
+    },
+    {
+     "id": "early.7",
+     "kind": "normal",
+     "text": "install-check.sh の自己試験が、書き換えた 2 つの形を約 108KB の出力に 20 回通し、落ちないことと返す行が同じことを毎回確かめる。repo の書き換えた行そのものは試さない。",
+     "refs": {
+      "requirements": [
+       "先に読み終える命令を書き換えた形は、pipefail の下で大きな出力でも落ちず、書き換える前と同じ行を返す"
+      ],
+      "scenarios": [
+       "head を書き換えた形は、大きな出力でも落ちない",
+       "head を書き換えた形は、大きな出力の先頭の行だけを返す",
+       "awk の exit を書き換えた形は、大きな出力でも落ちない",
+       "awk の exit を書き換えた形は、最初に一致した行だけを返す"
+      ],
+      "decisions": [
+       "D2"
       ]
      }
     }
@@ -327,10 +461,17 @@
  ],
  "out_of_scope": [
   {
-   "text": "「| head」「| grep -m」（-q なし）「| awk '…{exit}'」の同じ型の行",
+   "text": "「| sed '…q'」など、Q2 が名指ししなかった先に読み終える命令（2026-12-15 の時点で 0 行）",
    "refs": {
     "decisions": [
-     "Q2",
+     "Q2"
+    ]
+   }
+  },
+  {
+   "text": "中で grep -q する関数や別のスクリプトをパイプの右に置く間接の形",
+   "refs": {
+    "decisions": [
      "D7"
     ]
    }
@@ -364,7 +505,7 @@
  ],
  "open": [
   {
-   "text": "premises.md の P10 は「直した枝で windows-latest の job を一度走らせて確かめる」と書くが、tasks にその確かめが無い（IMP-03）",
+   "text": "premises.md の P10 は「直した枝で windows-latest の job を一度走らせて確かめる」と書く。tasks 5.1 はこの PR の install-windows の緑を見るが、Windows で競合を再現はしない（IMP-03）",
    "tags": [
     "未解決"
    ],
@@ -373,9 +514,73 @@
      "D2"
     ]
    }
+  },
+  {
+   "text": "design D3 の除外は「パイプとして実行されない文字列」だけで、check-ng-observations.sh:554 のように途中で閉じさせるのが目的の試験の行を除外しない。規則どおり書き換えると、その試験が空になる（IMP-05）",
+   "tags": [
+    "未解決"
+   ],
+   "refs": {
+    "decisions": [
+     "D3"
+    ]
+   }
   }
  ],
- "since_last": [],
+ "since_last": [
+  {
+   "text": "本人の答え Q2（推奨と違う「同じ change で直す」）で、「| head」「| grep -m」「| awk '…{exit}'」を直す範囲に入れた。前回の資料は「直さない」と書いていた（機能「先に読み終える命令も直す」）",
+   "refs": {
+    "decisions": [
+     "Q2",
+     "D3",
+     "D4"
+    ]
+   }
+  },
+  {
+   "text": "書き換えの形を AI の仮の決定として決めた: head は awk -v n=X 'NR<=n'、awk の exit は _done の目印（sed -n や読み捨ての cat を選ばなかった理由も design にある）",
+   "refs": {
+    "decisions": [
+     "D8"
+    ]
+   }
+  },
+  {
+   "text": "正典に Requirement を 1 つと Scenario を 4 本足した。書き換えた head と awk の形が大きな出力でも落ちず同じ行を返すことを、install-check.sh の自己試験が毎回確かめる",
+   "refs": {
+    "requirements": [
+     "先に読み終える命令を書き換えた形は、pipefail の下で大きな出力でも落ちず、書き換える前と同じ行を返す"
+    ],
+    "scenarios": [
+     "head を書き換えた形は、大きな出力でも落ちない",
+     "head を書き換えた形は、大きな出力の先頭の行だけを返す",
+     "awk の exit を書き換えた形は、大きな出力でも落ちない",
+     "awk の exit を書き換えた形は、最初に一致した行だけを返す"
+    ],
+    "decisions": [
+     "D2"
+    ]
+   }
+  },
+  {
+   "text": "Q2 の答えの写しではない直し: 否定の形の一覧に install-check.sh:1392 を足した（grep -q と head が同じ行にある）。洗い出しの自己試験に、両方を書き換えた行の確かめを足した",
+   "refs": {
+    "decisions": [
+     "D5",
+     "D6"
+    ]
+   }
+  },
+  {
+   "text": "影響の分析に、左が出し切るまで待つこと（IMP-04）・わざと途中で閉じさせる自己試験が空になること（IMP-05）・head と awk の出力の細かな差（IMP-06）と、Windows でだけ走る awk の exit の行（IMP-03 に足した）を加えた。前回の合意で受け入れた IMP-01〜03 の重さは変えていない",
+   "refs": {
+    "decisions": [
+     "D8"
+    ]
+   }
+  }
+ ],
  "delegated": [
   {
    "text": "競合の再現の試験を install-check.sh の自己試験に置くこと（新しい検査スクリプトにしない）と、入力の大きさ（20,000 行・20 回）",
@@ -402,6 +607,10 @@
   {
    "term": "否定の形",
    "def": "「! 命令 | grep 悪い語 || die」のように、語が無いことを確かめる判定"
+  },
+  {
+   "term": "先に読み終える命令",
+   "def": "入力を最後まで読まずに終わる命令。head・grep -m・awk の exit"
   }
  ],
  "uses": [
@@ -592,10 +801,108 @@
      "D6"
     ]
    }
+  },
+  {
+   "id": "W3",
+   "title": "head を書き換えた行で値を取るとき",
+   "feature": "early",
+   "scene": "tools/ のスクリプトが「左の命令 | head -n 1」で先頭の 1 行を取る。左の出力は大きい。",
+   "values": "illustrative",
+   "figure": {
+    "kind": "table",
+    "form": "decision",
+    "caption": "先頭の 1 行を取る書き方と結果（2026-12-15 に手元で 50 回ずつ。design D8）",
+    "head": [
+     "書き方",
+     "大きな出力",
+     "左の命令が exit 3",
+     "行数が 0"
+    ],
+    "rows": [
+     [
+      "いま: | head -n 1",
+      "50 回とも失敗",
+      "失敗",
+      "何も出さない"
+     ],
+     [
+      "直した後: | awk -v n=1 'NR<=n'",
+      "成功・先頭の 1 行",
+      "失敗（今と同じ）",
+      "何も出さない"
+     ],
+     [
+      "選ばなかった形: | sed -n '1,1p'",
+      "成功・先頭の 1 行",
+      "失敗",
+      "n=0 だと 1 行目を出す"
+     ]
+    ]
+   },
+   "cases": [
+    {
+     "label": "いまの形で、大きな出力",
+     "outcome": "problem",
+     "result": "head が 1 行で終わり、左が書けずに失敗する。値は取れていてもパイプが失敗になり、set -e で止まる"
+    },
+    {
+     "label": "直した形で、同じ出力",
+     "outcome": "ok",
+     "result": "先頭の 1 行を返し、左が書き終えるまで読むので成功する"
+    },
+    {
+     "label": "直した形で、左の命令が exit 3",
+     "outcome": "ok",
+     "result": "今と同じく失敗する。左の失敗を判定から消さない"
+    }
+   ],
+   "why": "head は欲しい行数を読むと終わるので、grep -q と同じく左が書き込みで失敗する。awk で行数だけを出し、残りは読み捨てれば、左は最後まで書ける。",
+   "conditions": {
+    "occurs_when": [
+     "左の出力がパイプのバッファより大きいか、左がまだ書いている間に head が終わる"
+    ],
+    "not_when": [
+     "左が書き終えてから head が読み始める（小さな出力で起きやすい）"
+    ]
+   },
+   "exceptions": [
+    {
+     "text": "左が終わらない命令の行には当てない。洗い出しのスクリプトが規則の外として出す",
+     "refs": {
+      "decisions": [
+       "D5"
+      ]
+     }
+    },
+    {
+     "text": "回数は design D8 で手元で確かめた結果。CI と Windows では測っていない",
+     "refs": {
+      "decisions": [
+       "D8"
+      ]
+     }
+    }
+   ],
+   "decisions": [
+    "IMP-04"
+   ],
+   "refs": {
+    "requirements": [
+     "先に読み終える命令を書き換えた形は、pipefail の下で大きな出力でも落ちず、書き換える前と同じ行を返す"
+    ],
+    "scenarios": [
+     "head を書き換えた形は、大きな出力でも落ちない",
+     "head を書き換えた形は、大きな出力の先頭の行だけを返す"
+    ],
+    "decisions": [
+     "Q2",
+     "D8"
+    ]
+   }
   }
  ],
  "impact": {
-  "overview": "tools/ の pipefail のスクリプトのうち、この change で書き換えた「… | grep -q」の行は、Linux の GNU grep では文書どおり、出力の大きさや終わる順で判定が変わらなくなる。Windows の Git Bash で同じになるかは確かめていない（IMP-03）。できなくなるのは、否定の形の検査が競合で違反を見逃して通ることで、この分析の範囲ではほかに見つけていない。head・grep -m・awk の exit の同じ型と、merge の後に足された同じ形は対象の外で、偽の赤は残りうる。",
+  "overview": "tools/ の pipefail のスクリプトのうち、この change で書き換えた「… | grep -q」と先に読み終える命令（head・grep -m・awk の exit）の行は、Linux の GNU grep と awk では、出力の大きさや終わる順で判定と値が変わらなくなる。Windows の Git Bash で同じになるかは確かめていない（IMP-03）。できなくなるのは、否定の形の検査が競合で違反を見逃して通ることと、head などが左を待たずに先に終わることだ。この分析ではほかに、わざと途中で閉じさせる自己試験の 1 行が空になること（IMP-05）と、head を替えた形の細かな出力の差（IMP-06）を見つけた。merge の後に足された同じ形は対象の外で、偽の赤は残りうる。",
   "problem": "確認バッチの後の PR #516 で、chain の job の install-check.sh --self-test が、一覧に名前があるのに「--list に無い Scenario の印」で落ち、自動 merge が止まった。同じ原因はこれまで 6 回、1 か所ずつ直してきた。",
   "depth": "full",
   "depth_why": "既存の判定の結果が変わる（before_after があり、否定の形の検査が違反で赤になりうる）",
@@ -670,6 +977,29 @@
      "decisions": [
       "Q4",
       "D5"
+     ]
+    }
+   },
+   {
+    "id": "T4",
+    "kind": "code",
+    "name": "tools/ の pipefail のスクリプトの「| head」「| grep -m」「| awk '…{exit}'」約 100 行",
+    "change": "取り出す値を変えずに、右が最後まで読む awk の形に替える。左は出し切るまで書く",
+    "searched": "tools/ を「| awk …exit」「| head」で grep し、Windows でだけ走る関数（sc.exe の状態と PID）と、左が大きくなりうる行を見た。_done の名前が tools/ の awk のプログラムで使われていないことを grep で見た。head の出力を $(…) 以外（ファイル・cmp など）に直に渡す行と、-n に変数を渡す行は 1 行ずつ数えていない",
+    "refs": {
+     "requirements": [
+      "先に読み終える命令を書き換えた形は、pipefail の下で大きな出力でも落ちず、書き換える前と同じ行を返す"
+     ],
+     "scenarios": [
+      "head を書き換えた形は、大きな出力でも落ちない",
+      "head を書き換えた形は、大きな出力の先頭の行だけを返す",
+      "awk の exit を書き換えた形は、大きな出力でも落ちない",
+      "awk の exit を書き換えた形は、最初に一致した行だけを返す"
+     ],
+     "decisions": [
+      "Q2",
+      "D4",
+      "D8"
      ]
     }
    }
@@ -754,6 +1084,82 @@
     "leads_to": [
      "IMP-03"
     ]
+   },
+   {
+    "id": "D6",
+    "target": "T4",
+    "who": "Windows のサービスの状態と PID を読む関数（install-check.sh の PID、update-check-install.sh・update-apply-install.sh・backup-install.sh の状態）",
+    "role": "reads",
+    "assumes": "awk が最初に一致した 1 行の値だけを返す",
+    "holds": "unknown",
+    "affects": "install-windows の job で、サービスの状態の待ち合わせと PID の確かめ",
+    "basis": "observed",
+    "evidence": [
+     "E13",
+     "E14",
+     "E15",
+     "E17"
+    ],
+    "leads_to": [
+     "IMP-03"
+    ],
+    "verify": "この PR の install-windows の job が緑になるかを見る（tasks 5.1）"
+   },
+   {
+    "id": "D7",
+    "target": "T4",
+    "who": "head で先頭を取る行のうち、左の出力が大きい・遅いもの",
+    "role": "reads",
+    "assumes": "head が欲しい行を読んだら、左を待たずに終わる",
+    "holds": "no",
+    "affects": "その行を含むスクリプトの所要時間",
+    "basis": "derived",
+    "leads_to": [
+     "IMP-04"
+    ],
+    "verify": "書き換えたスクリプトの自己試験を全部走らせ（tasks 3.4）、CI の各 job の時間を前と比べる",
+    "refs": {
+     "decisions": [
+      "D8"
+     ]
+    }
+   },
+   {
+    "id": "D8",
+    "target": "T4",
+    "who": "check-guards.sh の、ci.yml の段を切り出す awk（範囲の終わりで exit する）",
+    "role": "reads",
+    "assumes": "範囲の終わりの行で止まり、その後の行を出さない",
+    "holds": "unknown",
+    "affects": "check-guards.sh の段の判定",
+    "basis": "derived",
+    "evidence": [
+     "E16"
+    ],
+    "refs": {
+     "decisions": [
+      "D4",
+      "D8"
+     ]
+    },
+    "verify": "check-guards.sh --self-test を書き換えの後に走らせ（tasks 3.4）、範囲を切り出す形（f=1 … f && …{exit}）でも同じ段が取れるかを見る。自己試験の場合 7 は単純な exit の形だけを試す"
+   },
+   {
+    "id": "D9",
+    "target": "T2",
+    "who": "check-ng-observations.sh の自己試験「記録する命令の出力をパイプが途中で閉じても、終了コードは命令のものになる」",
+    "role": "reads",
+    "assumes": "sc.exe query | grep -q でパイプを途中で閉じさせ、閉じても記録の包みが終了コードを壊さないことを見る",
+    "holds": "no",
+    "affects": "その Scenario が確かめている性質（途中で閉じても rc が命令のもの）",
+    "basis": "observed",
+    "evidence": [
+     "E18",
+     "E19"
+    ],
+    "leads_to": [
+     "IMP-05"
+    ]
    }
   ],
   "evidence": [
@@ -828,6 +1234,48 @@
     "source": "code",
     "loc": "tools/release/version.sh:194",
     "quote": "grep -q で早く閉じると rev-list が SIGPIPE で落ち"
+   },
+   {
+    "id": "E13",
+    "source": "code",
+    "loc": "tools/release/install-check.sh:568",
+    "quote": "print $2; exit }'"
+   },
+   {
+    "id": "E14",
+    "source": "code",
+    "loc": "tools/release/update-check-install.sh:61",
+    "quote": "state_code() { windows_sc query"
+   },
+   {
+    "id": "E15",
+    "source": "ops",
+    "loc": ".github/workflows/ci.yml:809",
+    "quote": "tools/release/update-apply-install.sh"
+   },
+   {
+    "id": "E16",
+    "source": "code",
+    "loc": "tools/release/check-guards.sh:487",
+    "quote": "f && /^      - /{exit} f{print}"
+   },
+   {
+    "id": "E17",
+    "source": "ops",
+    "loc": ".github/workflows/ci.yml:824",
+    "quote": "tools/release/backup-install.sh"
+   },
+   {
+    "id": "E18",
+    "source": "code",
+    "loc": "tools/release/check-ng-observations.sh:554",
+    "quote": "sc.exe query | grep -q \"^FIRSTLINE$\" || rc1=$?"
+   },
+   {
+    "id": "E19",
+    "source": "code",
+    "loc": "tools/release/check-ng-observations.sh:529",
+    "quote": "set -euo pipefail"
    }
   ],
   "lost": [
@@ -854,6 +1302,30 @@
      "link": "この change の merge と、製品を直す別の change（IMP-01）。",
      "unknown": "否定の形の行に、見逃していた違反が実際にあるかは確かめていない。"
     }
+   },
+   {
+    "before": "「| head」「| awk '…{exit}'」は欲しい行を読んだらすぐ終わり、左の残りを待たなかった（その代わり左が大きいと失敗した）",
+    "after": "同じ値を返すが、左の命令が出し切るまで待ってから終わる",
+    "who": "CI と開発のスクリプトを走らせる本人と AI",
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "先に読み終える命令を書き換えた形は、pipefail の下で大きな出力でも落ちず、書き換える前と同じ行を返す"
+     ],
+     "scenarios": [
+      "head を書き換えた形は、大きな出力の先頭の行だけを返す",
+      "awk の exit を書き換えた形は、最初に一致した行だけを返す"
+     ],
+     "decisions": [
+      "D8"
+     ]
+    },
+    "harm": {
+     "when": "左の命令の出力が大きい・遅い行を走らせたとき。",
+     "who": "本人と AI だけ（CI と手元の所要時間。利用者には見えない）。",
+     "link": "CI の job の時間（IMP-04）。",
+     "unknown": "約 100 行のうち左の出力が大きい行がどれだけあり、何秒延びるかは測っていない。"
+    }
    }
   ],
   "lost_none": "",
@@ -861,18 +1333,21 @@
    {
     "id": "normal",
     "applies": true,
-    "can": "Linux の CI で、書き換えた行の判定が出力の大きさや終わる順に左右されない（Windows は mixed の行）",
-    "cannot": "head・grep -m・awk の exit の行の偽の赤は残る",
-    "basis": "spec",
+    "can": "Linux の CI で、書き換えた行の判定と取り出す行の内容が、出力の大きさや終わる順に左右されない（Windows は mixed の行。出力のバイトの差は IMP-06）",
+    "cannot": "head などを替えた行は、左の命令が出し切るまで終わらない（IMP-04）",
+    "basis": "derived",
     "refs": {
      "requirements": [
-      "install-check.sh の --list の名前の照合は、grep が先に読み終えても結果を変えない"
+      "install-check.sh の --list の名前の照合は、grep が先に読み終えても結果を変えない",
+      "先に読み終える命令を書き換えた形は、pipefail の下で大きな出力でも落ちず、書き換える前と同じ行を返す"
      ],
      "scenarios": [
-      "大きな一覧の先頭の名前でも、--list の名前の照合は通る"
+      "大きな一覧の先頭の名前でも、--list の名前の照合は通る",
+      "head を書き換えた形は、大きな出力でも落ちない"
      ],
      "decisions": [
-      "Q2"
+      "Q2",
+      "D8"
      ]
     }
    },
@@ -902,12 +1377,13 @@
     "id": "mixed",
     "applies": true,
     "can": "Linux の CI（ubuntu-24.04）では、grep の文書どおり最後まで読む",
-    "cannot": "Windows の Git Bash で同じに動くかは、この分析では確かめていない（IMP-03）",
+    "cannot": "Windows の Git Bash で同じに動くか、awk の exit を替えた sc.exe の行が同じ値を返すかは、この分析では確かめていない（IMP-03）",
     "basis": "unconfirmed",
     "refs": {
      "decisions": [
       "Q1",
-      "D2"
+      "D2",
+      "D8"
      ]
     }
    },
@@ -961,6 +1437,29 @@
      "decisions": [
       "Q3",
       "D6"
+     ]
+    }
+   },
+   {
+    "id": "R3",
+    "kind": "制約",
+    "rule": "先に読み終える命令は、取り出す行の内容を変えずに右が最後まで読む形に替える（落ちない形）",
+    "target": "左の命令が書き込みで落ちて、値が取れたのにパイプが失敗すること",
+    "legit": "止める場面は見つけていない。左を待つ分の時間が延びる（IMP-04）。最後の改行と、数でない行数の扱いは head と違う（IMP-06）。左が終わらない行は書き換えない",
+    "blocks_legit": false,
+    "basis": "spec",
+    "refs": {
+     "requirements": [
+      "先に読み終える命令を書き換えた形は、pipefail の下で大きな出力でも落ちず、書き換える前と同じ行を返す"
+     ],
+     "scenarios": [
+      "head を書き換えた形は、大きな出力でも落ちない",
+      "head を書き換えた形は、大きな出力の先頭の行だけを返す",
+      "awk の exit を書き換えた形は、大きな出力でも落ちない",
+      "awk の exit を書き換えた形は、最初に一致した行だけを返す"
+     ],
+     "decisions": [
+      "D8"
      ]
     }
    }
@@ -1084,14 +1583,15 @@
     "severity": "medium",
     "status": "open",
     "title": "Windows の Git Bash で直るかは確かめていない",
-    "text": "競合の再現の試験は Linux の chain の job で走る。Windows 側の書き換えた行が本当に競合しなくなるかは、試験では見ない。",
+    "text": "競合の再現の試験は Linux の chain の job で走る。Windows 側の書き換えた行が本当に競合しなくなるかは試験では見ない。awk の exit を替えた sc.exe の 5 行が同じ値を返すかも、install-windows がその関数を通ったときにだけ分かる。",
     "basis": "unconfirmed",
     "derived": "自己試験は chain の job（Linux）でだけ走る。install-windows は実地の確かめを走らせるだけで、競合を再現しない",
     "undefined": "Windows の Git Bash の grep が、-q が無いとき最後まで読むか",
     "feasibility": "unverified",
     "unknowns": [
      "windows-latest の Git Bash の grep が GNU grep の文書どおりに動くかは確かめていない（premises.md の P10）",
-     "左がネイティブの .exe のとき同じ競合が起きるかも確かめていない"
+     "左がネイティブの .exe のとき同じ競合が起きるかも確かめていない",
+     "install-windows の job が、awk の exit を替えた 5 つの関数を全部通るかは確かめていない"
     ],
     "options": [
      {
@@ -1103,15 +1603,19 @@
     ],
     "verify": "Windows の Git Bash で premises.md の P1 と P2 の手順を走らせる",
     "deps": [
-     "D5"
+     "D5",
+     "D6"
     ],
     "evidence": [
-     "E8"
+     "E8",
+     "E13",
+     "E14"
     ],
     "refs": {
      "decisions": [
       "Q1",
-      "D2"
+      "D2",
+      "D8"
      ]
     },
     "harm": {
@@ -1120,6 +1624,134 @@
      "link": "install-windows の偽の赤か、否定の形の見逃し。",
      "unknown": "Git Bash の grep の振る舞いは確かめていない。"
     }
+   },
+   {
+    "id": "IMP-04",
+    "severity": "medium",
+    "status": "open",
+    "title": "head などを替えた行は、左を最後まで待つ",
+    "text": "いまの head は欲しい行を読んだら終わるが、替えた後は左が出し切るまで終わらない。左の出力が大きい・遅い行では、スクリプトの時間が延びる。",
+    "basis": "derived",
+    "derived": "競合を起こさない形は、どれも左に最後まで書かせる（D8）。左が出し切るまでパイプは終わらない",
+    "undefined": "左の出力が大きい行がどれで、何秒延びるか",
+    "feasibility": "unverified",
+    "unknowns": [
+     "約 100 行のうち、左の出力が大きい・遅い行があるかは 1 行ずつ見ていない",
+     "design の Risks は対象の出力を最大でも数 MB と見積もるが、head の行ごとには測っていない"
+    ],
+    "options": [
+     {
+      "label": "受け入れて進め、遅くなった行が見つかったら別の change で扱う"
+     },
+     {
+      "label": "仕様を直し、左が大きい行だけ別の形（左の出力を減らす）にする"
+     }
+    ],
+    "verify": "書き換えの前と後で、CI の chain・install-windows の job の時間を比べる",
+    "deps": [
+     "D7"
+    ],
+    "refs": {
+     "requirements": [
+      "先に読み終える命令を書き換えた形は、pipefail の下で大きな出力でも落ちず、書き換える前と同じ行を返す"
+     ],
+     "decisions": [
+      "Q2",
+      "D8"
+     ]
+    },
+    "harm": {
+     "when": "左の出力が大きい行を含むスクリプトを走らせたとき。",
+     "who": "本人と AI だけ（CI と手元の所要時間。利用者には見えない）。",
+     "link": "CI の job の時間。",
+     "unknown": "延びる時間は測っていない。"
+    }
+   },
+   {
+    "id": "IMP-05",
+    "severity": "medium",
+    "status": "open",
+    "title": "わざと途中で閉じさせる自己試験の 1 行が、書き換えで空になる",
+    "text": "check-ng-observations.sh:554 は、grep -q でパイプを途中で閉じさせること自体が試験の目的。洗い出しの除外の一覧に無いので規則どおり書き換えられ、試験は緑のまま何も確かめなくなる。",
+    "basis": "derived",
+    "derived": "554 行は子の bash が pipefail の下で実行するので D3 の拾う規則に当たり、除外（パイプとして実行されない文字列）には当たらない。D4 で -q を外すと grep が最後まで読み、閉じる状況が起きない",
+    "undefined": "閉じる状況を作るのが目的の試験の行を、除外に入れるかどうか",
+    "feasibility": "unverified",
+    "unknowns": [
+     "同じ型（わざと先に閉じさせる試験）が tools/ にほかにあるかは、install-check.sh の ng_fake の周辺のほかは見ていない"
+    ],
+    "options": [
+     {
+      "label": "仕様を直し、554 行を除外の一覧に理由つきで入れる（design D3・tasks 1.1）"
+     },
+     {
+      "label": "受け入れて進め、Task agent が書き換えのときに気づいたら本人に返す（規則どおりなら気づかない）"
+     }
+    ],
+    "verify": "書き換えの後に、554 行の左が途中で閉じられているか（trap を外すと rc が変わるか）を試す",
+    "deps": [
+     "D9"
+    ],
+    "evidence": [
+     "E18",
+     "E19"
+    ],
+    "refs": {
+     "decisions": [
+      "D3",
+      "D4"
+     ]
+    },
+    "harm": {
+     "when": "この change の後、記録の包みが途中で閉じたパイプの終了コードを壊す変更が入ったとき。",
+     "who": "本人と AI だけ（CI の自己試験。利用者には見えない）。",
+     "link": "Windows の確かめで NG の観測を取る仕組み（check-ng-observations.sh）。",
+     "unknown": "そうした変更がいつ入るかは分からない。試験が空になった後は赤にならないので気づけない。"
+    }
+   },
+   {
+    "id": "IMP-06",
+    "severity": "medium",
+    "status": "open",
+    "title": "head を替えた形は、最後の改行と数でない行数で head と違う",
+    "text": "最後の行に改行が無いと、head はそのまま出し、awk は改行を足す。行数が数でないと、head は失敗し、awk は全部の行を出す（手元で確かめた）。$(…) で取る行では最後の改行の差は消える。",
+    "basis": "derived",
+    "derived": "D4 の表は head -n X を awk -v n=X 'NR<=n' に替える。awk は出力の各行に改行を付け、-v の値を数として読めなければ文字列として比べる",
+    "undefined": "head の出力を $(…) 以外に渡す行と、-n に変数を渡す行をどう扱うか",
+    "feasibility": "unverified",
+    "unknowns": [
+     "約 95 行のうち、head の出力をファイル・cmp などに直に渡す行と、-n に数でなくなりうる変数を渡す行があるかは数えていない"
+    ],
+    "options": [
+     {
+      "label": "受け入れて進め、差が出る行が見つかったら別の change で扱う"
+     },
+     {
+      "label": "仕様を直し、$(…) 以外に渡す行と変数の行数の行を D4 の「機械的に当てられない行」に入れる"
+     }
+    ],
+    "verify": "洗い出しが拾った head の行のうち、$(…) で取らない行と -n に変数を渡す行を数える",
+    "deps": [
+     "D7"
+    ],
+    "refs": {
+     "requirements": [
+      "先に読み終える命令を書き換えた形は、pipefail の下で大きな出力でも落ちず、書き換える前と同じ行を返す"
+     ],
+     "scenarios": [
+      "head を書き換えた形は、大きな出力の先頭の行だけを返す"
+     ],
+     "decisions": [
+      "D4",
+      "D8"
+     ]
+    },
+    "harm": {
+     "when": "変数の行数が数でなくなったときと、最後の改行の有無でバイトを比べる行を走らせたとき。",
+     "who": "本人と AI だけ（CI と開発のスクリプト。利用者には見えない）。",
+     "link": "head の出力を使う判定（数でない行数では、失敗していたものが全部の行を出して通る）。",
+     "unknown": "当たる行があるかは数えていない。"
+    }
    }
   ],
   "acceptance": [
@@ -1127,14 +1759,19 @@
     "text": "Scenario が全部通る（install-check.sh --self-test が chain の job で緑）",
     "refs": {
      "requirements": [
-      "install-check.sh の --list の名前の照合は、grep が先に読み終えても結果を変えない"
+      "install-check.sh の --list の名前の照合は、grep が先に読み終えても結果を変えない",
+      "先に読み終える命令を書き換えた形は、pipefail の下で大きな出力でも落ちず、書き換える前と同じ行を返す"
      ],
      "scenarios": [
       "大きな一覧の先頭の名前でも、--list の名前の照合は通る",
       "一覧に無い名前は、--list の名前の照合で失敗する",
       "パイプの左の命令が失敗したら、名前が一致していても照合は失敗する",
       "照合を grep -q の形に戻すと、大きな一覧の照合が落ちる",
-      "最後まで読む形の否定の判定は、大きな出力の先頭の語を見つける"
+      "最後まで読む形の否定の判定は、大きな出力の先頭の語を見つける",
+      "head を書き換えた形は、大きな出力でも落ちない",
+      "head を書き換えた形は、大きな出力の先頭の行だけを返す",
+      "awk の exit を書き換えた形は、大きな出力でも落ちない",
+      "awk の exit を書き換えた形は、最初に一致した行だけを返す"
      ]
     }
    },
@@ -1147,11 +1784,12 @@
     }
    },
    {
-    "text": "この PR の CI で chain・package-windows・install-windows が緑。install-windows が本物の違反で赤なら止めて本人に聞く",
+    "text": "この PR の CI で chain・package-windows・install-windows が緑。install-windows は、awk の exit を替えた Windows の行が同じ値を返すことの確かめも兼ねる。本物の違反で赤なら止めて本人に聞く",
     "refs": {
      "decisions": [
       "Q3",
-      "D6"
+      "D6",
+      "D8"
      ]
     }
    }
@@ -1170,11 +1808,26 @@
      }
     },
     {
-     "text": "tools/ の pipefail のスクリプトと、それが「.」で読む節にある「… | grep -q」の行（この change の完了の判定としてだけ）",
+     "text": "tools/ の pipefail のスクリプトと、それが「.」で読む節にある「… | grep -q」と先に読み終える命令の行（この change の完了の判定としてだけ）",
      "refs": {
       "decisions": [
+       "Q2",
        "D3",
        "D4"
+      ]
+     }
+    },
+    {
+     "text": "書き換えた head と awk の exit の形が、大きな出力でも落ちず、同じ内容の行を返すこと（正典の約束として、自己試験が毎回確かめる）",
+     "refs": {
+      "requirements": [
+       "先に読み終える命令を書き換えた形は、pipefail の下で大きな出力でも落ちず、書き換える前と同じ行を返す"
+      ],
+      "scenarios": [
+       "head を書き換えた形は、大きな出力でも落ちない",
+       "head を書き換えた形は、大きな出力の先頭の行だけを返す",
+       "awk の exit を書き換えた形は、大きな出力でも落ちない",
+       "awk の exit を書き換えた形は、最初に一致した行だけを返す"
       ]
      }
     }
@@ -1199,15 +1852,26 @@
        "D2"
       ]
      }
+    },
+    {
+     "text": "左の命令が出し切って終わること（終わらない命令の行は書き換えない）",
+     "refs": {
+      "requirements": [
+       "先に読み終える命令を書き換えた形は、pipefail の下で大きな出力でも落ちず、書き換える前と同じ行を返す"
+      ],
+      "decisions": [
+       "D5",
+       "D8"
+      ]
+     }
     }
    ],
    "excludes": [
     {
-     "text": "head・grep -m（-q なし）・awk の exit の同じ型",
+     "text": "「| sed '…q'」など、Q2 が名指ししなかった先に読み終える命令",
      "refs": {
       "decisions": [
-       "Q2",
-       "D7"
+       "Q2"
       ]
      }
     },
@@ -1253,6 +1917,30 @@
        "Q1"
       ]
      }
+    },
+    {
+     "text": "head などを替えた行は左を最後まで待つ（IMP-04）",
+     "refs": {
+      "decisions": [
+       "D8"
+      ]
+     }
+    },
+    {
+     "text": "わざと途中で閉じさせる自己試験の 1 行が空になる（IMP-05）",
+     "refs": {
+      "decisions": [
+       "D3"
+      ]
+     }
+    },
+    {
+     "text": "head を替えた形の最後の改行と、数でない行数の差（IMP-06）",
+     "refs": {
+      "decisions": [
+       "D8"
+      ]
+     }
     }
    ]
   },
@@ -1292,6 +1980,32 @@
        "D5"
       ]
      }
+    },
+    {
+     "text": "先に読み終える命令の Requirement と Scenario 4 本、Windows の sc.exe の状態と PID を読む関数、check-guards.sh の段を切り出す awk、_done の名前の重なり",
+     "refs": {
+      "requirements": [
+       "先に読み終える命令を書き換えた形は、pipefail の下で大きな出力でも落ちず、書き換える前と同じ行を返す"
+      ],
+      "scenarios": [
+       "head を書き換えた形は、大きな出力でも落ちない",
+       "head を書き換えた形は、大きな出力の先頭の行だけを返す",
+       "awk の exit を書き換えた形は、大きな出力でも落ちない",
+       "awk の exit を書き換えた形は、最初に一致した行だけを返す"
+      ],
+      "decisions": [
+       "D8"
+      ]
+     }
+    },
+    {
+     "text": "わざと途中で閉じさせる自己試験（check-ng-observations.sh の Scenario）と、head と awk の最後の改行・数でない行数の違い（手元で確かめた）",
+     "refs": {
+      "decisions": [
+       "D3",
+       "D8"
+      ]
+     }
     }
    ],
    "not_examined": [
@@ -1302,6 +2016,10 @@
     {
      "text": "約 160 行の 1 行ずつの意味（その判定が何を守っているか）",
      "why": "書き換えは判定の意味を変えない規則なので、行ごとには読んでいない。洗い出しと自己試験に任せる"
+    },
+    {
+     "text": "head の約 95 行の 1 行ずつの、左の出力の大きさと所要時間",
+     "why": "行ごとに測っていない。IMP-04 の確かめに残す"
     }
    ],
    "excluded": [
@@ -1314,10 +2032,10 @@
  },
  "sections": {
   "makes": {
-   "tldr": "tools/ の「… | grep -q」を、grep が最後まで読む形に書き換え、偽の赤と見逃しを無くす。",
+   "tldr": "tools/ の grep -q と head などを、最後まで読む形に書き換え、偽の赤と見逃しを無くす。",
    "gist": [
     "依頼の install-check.sh の照合を直し、競合を再現する試験を自己試験に足す。",
-    "同じ形の約 160 行を同じ規則で書き換える。判定の意味は今と同じ。"
+    "grep -q の約 160 行と head などの約 100 行を、規則どおりに書き換える。判定と値は今と同じ。"
    ],
    "words": [
     {
@@ -1334,7 +2052,7 @@
    "tldr": "偽の赤で自動 merge が止まらなくなり、否定の形の検査が違反を見逃さなくなる。"
   },
   "lost": {
-   "tldr": "否定の形の検査が、競合でたまたま通ることは無くなる。違反があれば赤になる。"
+   "tldr": "否定の形の見逃しが無くなる。head などは左を最後まで待つ。"
   },
   "uses": {
    "tldr": "確認バッチの後の PR が --list の照合の偽の赤で止まらない。"
@@ -1343,10 +2061,10 @@
    "tldr": "隠れていた違反が Windows の CI で赤になったら、止めて本人に聞く。"
   },
   "findings": {
-   "tldr": "中程度が 3 件（merge が止まりうる・後の同じ形が残る・Windows は未確認）。重大は無い。"
+   "tldr": "中程度が 6 件。重大は無い。わざと閉じさせる試験が空になる件は仕様の抜け。"
   },
   "rest": {
-   "tldr": "head・grep -m・awk の exit と、CI への常設は作らない。試験の置き場は AI に任せた。"
+   "tldr": "sed の q などの形と、CI への常設は作らない。試験の置き場と書き換えの形は AI に任せた。"
   }
  }
 }

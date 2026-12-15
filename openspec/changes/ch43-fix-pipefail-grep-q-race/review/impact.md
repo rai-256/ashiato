@@ -1,6 +1,6 @@
 # impact-review — ch43-fix-pipefail-grep-q-race
 
-seen: IMP-01 medium, IMP-02 medium, IMP-03 medium
+seen: IMP-01 medium, IMP-02 medium, IMP-03 medium, IMP-04 medium
 
 ## R1 — 否定の形で新たに赤くなりうる範囲が Windows の job だけに絞られている
 - 対象: impact.dependencies[D2] / impact.findings[IMP-01] / impact.lost[0] / impact.targets[T2].searched
@@ -37,3 +37,29 @@ seen: IMP-01 medium, IMP-02 medium, IMP-03 medium
 - 直し方の案: normal の can を「Linux の CI で」と限定し、Windows は mixed の側に寄せる。
 - 処置: fixed: situations[normal].can を「Linux の CI で」に限定し、Windows は mixed の行に寄せた
 
+
+
+# 第 2 回（2026-12-15。Q2 の写しの後）
+
+前回の R1〜R5 の処置は今の go.json でも成り立っている（D2 の who は否定の形の全部・D4 は guess・IMP-03 の options から「緑なら受け入れる」は外れている・normal は Linux に限定・overview は限定つき）。IMP は全部 open で、reflected / dismissed の申告は無い。
+
+## R6 — 意図して `grep -q` で早く閉じさせている自己試験の行が、書き換えの対象に入って試験が空になる
+- 対象: impact.dependencies（欠け）/ impact.targets[T2] / impact.overview（「ほかに見つけていない」）
+- 種類: 新しい帰結
+- 指摘: `tools/release/check-ng-observations.sh:549-556` の Scenario「記録する命令の出力をパイプが途中で閉じても、終了コードは命令のものになる」は、`trap "" PIPE` のうえで `sc.exe query | grep -q "^FIRSTLINE$" || rc1=$?`（554 行）と `sc.exe query | true`（555 行）を **わざと** 踏み、パイプが先に閉じても記録の包みが rc を壊さないことを見る（子は `run_case` が `set -euo pipefail` で走らせる。529 行）。この 554 行は D3 の拾う規則（pipefail の下の `| grep -q`）に当たる。D3 の除外は「パイプとして実行されない文字列」だけで、ここは子の bash が実行するので除外されない。設計の除外の一覧（design.md:89-91）と tasks 1.1 の一覧は check-guards.sh:803 と check-api-token-reads.sh の 2 件だけ。D4 のとおり `>/dev/null` に直すと左は最後まで読まれ、この試験は閉じる状況を作らなくなる。試験は通ったまま（tasks 3.4 の自己試験は緑）で、守っていた性質（パイプが閉じても rc が命令のもの）が確かめられなくなる。しかも赤にならないので、IMP-01 の「違反が出れば赤」とも、tasks 3.4 の確かめとも別の穴である。同じ型（左の失敗を「わざと」起こす試験）が他にもありうる（`install-check.sh` の `ng_fake` 周辺 1905〜1983 行は見たが該当なし）。
+- 直し方の案: 554 行を除外の一覧に理由つきで入れ、spec / design の D3 に「閉じる状況を作ること自体が目的の試験の行は除外」を足し、IMP を 1 件足す（または IMP-01 の text に入れる）。overview の「ほかに見つけていない」を直す。
+- 処置: fixed: 仕様の抜けとして open（未解決）に置き、IMP-05（medium。選択肢に「仕様を直し、554 行を除外の一覧に入れる」）と依存 D9・根拠 E18・E19 を足した。overview の「ほかに見つけていない」を IMP-05・IMP-06 を挙げる文に直した。この段は仕様を書き換えないので、design D3 と tasks 1.1 は直していない
+
+## R7 — 「取り出す値を変えずに」は行の値までしか確かめておらず、head と awk の差を落としている
+- 対象: impact.situations[normal].can / impact.rules[R3].rule / impact.scope.covers[2] / walkthroughs W3
+- 種類: 言い切り
+- 指摘: Scenario と D8 の試験は「先頭の行が同じ」「最初に一致した行だけ」を見る。`head -n N` は最終行に改行が無ければ改行を足さないが、`awk 'NR<=n'` は足す。`$(…)` に取る行なら同じだが、ファイルへの書き出しや `cmp`・`printf '%s'` に直に渡す `head` では出力のバイトが変わる。`head -n "$count"` の count が数でないとき（head は落ち、awk は `-v` で 0 扱い）も変わる。T4 の searched に、約 95 行の `head` の右側（`$(…)` で取るか・直に使うか）を見たとは書かれていない。R3 の legit「止める場面は見つけていない」と、normal の「値が…左右されない」は、この範囲を落としている。
+- 直し方の案: 「行の内容が同じ」に限定し、`$(…)` 以外で `head` の出力を使う行と `-n` に変数を渡す行を数えて unknowns に入れる（または D4 の「機械的に当てられない行」に加える）。
+- 処置: fixed: 手元で確かめた（最後の改行が無いと awk は改行を足す。`head -n abc` は rc=1、`awk -v n=abc 'NR<=n'` は全部の行を出して rc=0）。IMP-06 を足し、R3・normal・scope.covers を「行の内容」に限り、T4 の searched に数えていない範囲を書き、early.1 に差を足した
+
+## R8 — D8 / D6 の根拠が、依存の主張（書き換えた後も同じ値を返す）を支えていない
+- 対象: impact.dependencies[D8].holds / impact.dependencies[D6].evidence
+- 種類: 根拠
+- 指摘: D8 は `holds: yes`・basis observed だが、E16（check-guards.sh:487）は書き換え前の awk の字面を示すだけで、書き換えた後（`_done { next }` の足し・`f && /^ - /{_done = 1; next}`）に同じ段が取れることは示さない。Scenario は `head` と単純な `exit` の形で、範囲指定（`f=1 … f&&…{exit}`）の形は試験に無い。`yes` は「いまの形が成り立つ」にとどまり、`derived`/`unknown` が正しい。D6 は backup-install.sh（323・866 行）も who に入れるが、evidence は update-apply（ci.yml:809）と install-check・update-check-install だけで、backup-install（ci.yml:824）の E が無い。
+- 直し方の案: D8 の holds を unknown にして verify に「範囲指定の形の試験」を足す。D6 に ci.yml:824 の evidence を足す。
+- 処置: fixed: D8 を holds unknown・basis derived にし、範囲を切り出す形を check-guards.sh の自己試験で見る verify を足した。D6 に E17（ci.yml:824 の backup-install.sh）を足した

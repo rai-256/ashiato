@@ -3,10 +3,10 @@
 `<!-- prose … -->` の行は変えない・消さない・並べ替えない。各行の下の文だけを推敲する。
 
 <!-- prose purpose -->
-CI と開発のスクリプト（tools/）の判定が、出力の大きさや命令の終わる順で結果を変えなくなる。一致しているのに落ちる偽の赤で自動 merge が止まることと、否定の形の検査が違反を見逃すことが、この change で書き換えた行から無くなる。
+CI と開発のスクリプト（tools/）の判定と値の取り出しが、出力の大きさや命令の終わる順で結果を変えなくなる。一致しているのに落ちる偽の赤で自動 merge が止まることと、否定の形の検査が違反を見逃すことが、この change で書き換えた行から無くなる。
 
 <!-- prose impact.overview -->
-tools/ の pipefail のスクリプトのうち、この change で書き換えた「… | grep -q」の行は、Linux の GNU grep では文書どおり、出力の大きさや終わる順で判定が変わらなくなる。Windows の Git Bash で同じになるかは確かめていない（IMP-03）。できなくなるのは、否定の形の検査が競合で違反を見逃して通ることで、この分析の範囲ではほかに見つけていない。head・grep -m・awk の exit の同じ型と、merge の後に足された同じ形は対象の外で、偽の赤は残りうる。
+tools/ の pipefail のスクリプトのうち、この change で書き換えた「… | grep -q」と先に読み終える命令（head・grep -m・awk の exit）の行は、Linux の GNU grep と awk では、出力の大きさや終わる順で判定と値が変わらなくなる。Windows の Git Bash で同じになるかは確かめていない（IMP-03）。できなくなるのは、否定の形の検査が競合で違反を見逃して通ることと、head などが左を待たずに先に終わることだ。この分析ではほかに、わざと途中で閉じさせる自己試験の 1 行が空になること（IMP-05）と、head を替えた形の細かな出力の差（IMP-06）を見つけた。merge の後に足された同じ形は対象の外で、偽の赤は残りうる。
 
 <!-- prose impact.problem -->
 確認バッチの後の PR #516 で、chain の job の install-check.sh --self-test が、一覧に名前があるのに「--list に無い Scenario の印」で落ち、自動 merge が止まった。同じ原因はこれまで 6 回、1 か所ずつ直してきた。
@@ -83,17 +83,44 @@ grep -q が一致で終わり、左が書き込みで失敗してパイプが失
 <!-- prose walkthroughs[W2].exceptions[0].text -->
 Windows の Git Bash で左がネイティブの .exe のときも同じ競合が起きるかは確かめていない（IMP-03）
 
+<!-- prose walkthroughs[W3].title -->
+head を書き換えた行で値を取るとき
+
+<!-- prose walkthroughs[W3].scene -->
+tools/ のスクリプトが「左の命令 | head -n 1」で先頭の 1 行を取る。左の出力は大きい。
+
+<!-- prose walkthroughs[W3].why -->
+head は欲しい行数を読むと終わるので、grep -q と同じく左が書き込みで失敗する。awk で行数だけを出し、残りは読み捨てれば、左は最後まで書ける。
+
+<!-- prose walkthroughs[W3].figure.caption -->
+先頭の 1 行を取る書き方と結果（2026-12-15 に手元で 50 回ずつ。design D8）
+
+<!-- prose walkthroughs[W3].cases[0].result -->
+head が 1 行で終わり、左が書けずに失敗する。値は取れていてもパイプが失敗になり、set -e で止まる
+
+<!-- prose walkthroughs[W3].cases[1].result -->
+先頭の 1 行を返し、左が書き終えるまで読むので成功する
+
+<!-- prose walkthroughs[W3].cases[2].result -->
+今と同じく失敗する。左の失敗を判定から消さない
+
+<!-- prose walkthroughs[W3].exceptions[0].text -->
+左が終わらない命令の行には当てない。洗い出しのスクリプトが規則の外として出す
+
+<!-- prose walkthroughs[W3].exceptions[1].text -->
+回数は design D8 で手元で確かめた結果。CI と Windows では測っていない
+
 <!-- prose model.caption -->
 この change が直すもの
 
 <!-- prose sections.makes.tldr -->
-tools/ の「… | grep -q」を、grep が最後まで読む形に書き換え、偽の赤と見逃しを無くす。
+tools/ の grep -q と head などを、最後まで読む形に書き換え、偽の赤と見逃しを無くす。
 
 <!-- prose sections.change.tldr -->
 偽の赤で自動 merge が止まらなくなり、否定の形の検査が違反を見逃さなくなる。
 
 <!-- prose sections.lost.tldr -->
-否定の形の検査が、競合でたまたま通ることは無くなる。違反があれば赤になる。
+否定の形の見逃しが無くなる。head などは左を最後まで待つ。
 
 <!-- prose sections.uses.tldr -->
 確認バッチの後の PR が --list の照合の偽の赤で止まらない。
@@ -102,10 +129,10 @@ tools/ の「… | grep -q」を、grep が最後まで読む形に書き換え�
 隠れていた違反が Windows の CI で赤になったら、止めて本人に聞く。
 
 <!-- prose sections.findings.tldr -->
-中程度が 3 件（merge が止まりうる・後の同じ形が残る・Windows は未確認）。重大は無い。
+中程度が 6 件。重大は無い。わざと閉じさせる試験が空になる件は仕様の抜け。
 
 <!-- prose sections.rest.tldr -->
-head・grep -m・awk の exit と、CI への常設は作らない。試験の置き場は AI に任せた。
+sed の q などの形と、CI への常設は作らない。試験の置き場と書き換えの形は AI に任せた。
 
 <!-- prose features[match].summary -->
 照合を関数にまとめ、grep が最後まで読む形にする
@@ -156,13 +183,40 @@ tools/ の pipefail のスクリプトにある「… | grep -q」を全部、�
 見るのは、自分で pipefail を立てるスクリプトと、それが「.」で読む節（tools/check-immutable.d/ など）。行をまたぐパイプもつないで読む。
 
 <!-- prose points[sweep.3].text -->
-「| head」「| grep -m」（-q なし）「| awk '…{exit}'」は同じ原因で落ちるが、この change では直さない。見つけても触らない。
+洗い出しは grep -q に加えて「| head」「| grep -m」「| awk '…{exit}'」も拾う。直す前の木で 230 行以上を拾う見込みで、正確な数は Task 1 で確定する。
 
 <!-- prose points[sweep.4].text -->
 標準入力を中で grep -q する関数や別のスクリプトをパイプの右に置く形（changes.sh の deps など）は、洗い出しに入れない。いまの呼び手は <<< で渡すか中で読み切っているので競合しない。
 
 <!-- prose points[sweep.5].text -->
 文字列の中の式（check-guards.sh の自己試験が偽の ci.yml を作る置換文など）は書き換えない。除外の一覧に理由つきで書く。
+
+<!-- prose features[early].summary -->
+head・grep -m・awk の exit を、同じ値を返して最後まで読む形にする
+
+<!-- prose features[early].tldr -->
+「| head」「| grep -m」「| awk '…{exit}'」を、取り出す値を変えずに awk で最後まで読む形へ書き換える。
+
+<!-- prose points[early.1].text -->
+「head -n X」は「awk -v n=X 'NR<=n'」に替える。引数なしの head は「awk 'NR<=10'」。X が変数でもそのまま写す。最後の改行と数でない行数の扱いは head と違う（IMP-06）。
+
+<!-- prose points[early.2].text -->
+「awk '…{…; exit}'」は、プログラムの先頭に「_done { next }」を足し、exit を「_done = 1; next」に替える。最初に一致した行だけを返すのは今と同じ。
+
+<!-- prose points[early.3].text -->
+「grep … -m N」（-q なし）は -m を抜き、後ろに「| awk -v n=N 'NR<=n'」をつなぐ。2026-12-15 の時点で該当する行は 0 行。
+
+<!-- prose points[early.4].text -->
+取り出す値は同じだが、右が入力を最後まで読むので、左の命令が出し切るまで待つ。左が終わらない命令（tail -f など）の行は、洗い出しのスクリプトが規則の外として出す。
+
+<!-- prose points[early.5].text -->
+表のとおりに機械的に当てられない行（grep -m と -c・-o・-l・-L の組み、「exit 数」、BEGIN・END の中の exit）は書き換えず、行を添えて本人に返す。
+
+<!-- prose points[early.6].text -->
+awk の exit を書き換える行のうち 5 行は、Windows でサービスの状態と PID を sc.exe から読む関数にある。Linux の CI では走らないので、同じ値を返すかはこの PR の install-windows の job で見る。
+
+<!-- prose points[early.7].text -->
+install-check.sh の自己試験が、書き換えた 2 つの形を約 108KB の出力に 20 回通し、落ちないことと返す行が同じことを毎回確かめる。repo の書き換えた行そのものは試さない。
 
 <!-- prose features[ci].summary -->
 洗い出しはこの change でだけ使い、赤は止めて本人に聞く
@@ -191,6 +245,9 @@ install-windows が赤になり、AI は判定を戻さず止めて本人に聞�
 <!-- prose impact.rules[R2].legit -->
 違反が出れば、この change の merge は製品を直す別の change を待つ
 
+<!-- prose impact.rules[R3].legit -->
+止める場面は見つけていない。左を待つ分の時間が延びる（IMP-04）。最後の改行と、数でない行数の扱いは head と違う（IMP-06）。左が終わらない行は書き換えない
+
 <!-- prose impact.findings[IMP-01].title -->
 隠れていた違反で、この change の merge が止まりうる
 
@@ -207,13 +264,34 @@ CH21・ST31・ST64・CH39 は同じスクリプトに触れる予定。この ch
 Windows の Git Bash で直るかは確かめていない
 
 <!-- prose impact.findings[IMP-03].text -->
-競合の再現の試験は Linux の chain の job で走る。Windows 側の書き換えた行が本当に競合しなくなるかは、試験では見ない。
+競合の再現の試験は Linux の chain の job で走る。Windows 側の書き換えた行が本当に競合しなくなるかは試験では見ない。awk の exit を替えた sc.exe の 5 行が同じ値を返すかも、install-windows がその関数を通ったときにだけ分かる。
+
+<!-- prose impact.findings[IMP-04].title -->
+head などを替えた行は、左を最後まで待つ
+
+<!-- prose impact.findings[IMP-04].text -->
+いまの head は欲しい行を読んだら終わるが、替えた後は左が出し切るまで終わらない。左の出力が大きい・遅い行では、スクリプトの時間が延びる。
+
+<!-- prose impact.findings[IMP-05].title -->
+わざと途中で閉じさせる自己試験の 1 行が、書き換えで空になる
+
+<!-- prose impact.findings[IMP-05].text -->
+check-ng-observations.sh:554 は、grep -q でパイプを途中で閉じさせること自体が試験の目的。洗い出しの除外の一覧に無いので規則どおり書き換えられ、試験は緑のまま何も確かめなくなる。
+
+<!-- prose impact.findings[IMP-06].title -->
+head を替えた形は、最後の改行と数でない行数で head と違う
+
+<!-- prose impact.findings[IMP-06].text -->
+最後の行に改行が無いと、head はそのまま出し、awk は改行を足す。行数が数でないと、head は失敗し、awk は全部の行を出す（手元で確かめた）。$(…) で取る行では最後の改行の差は消える。
 
 <!-- prose impact.scope.covers[0].text -->
 install-check.sh の --list の名前の照合（正典の約束として、自己試験が毎回確かめる）
 
 <!-- prose impact.scope.covers[1].text -->
-tools/ の pipefail のスクリプトと、それが「.」で読む節にある「… | grep -q」の行（この change の完了の判定としてだけ）
+tools/ の pipefail のスクリプトと、それが「.」で読む節にある「… | grep -q」と先に読み終える命令の行（この change の完了の判定としてだけ）
+
+<!-- prose impact.scope.covers[2].text -->
+書き換えた head と awk の exit の形が、大きな出力でも落ちず、同じ内容の行を返すこと（正典の約束として、自己試験が毎回確かめる）
 
 <!-- prose impact.scope.preconditions[0].text -->
 照合が pipefail の下で走るとき。一覧を出す命令が失敗したときは、名前があっても失敗
@@ -221,8 +299,11 @@ tools/ の pipefail のスクリプトと、それが「.」で読む節にあ�
 <!-- prose impact.scope.preconditions[1].text -->
 grep が -q も -m・-l・-L も無いとき最後まで読むこと（Linux は文書どおり、Windows は確かめていない）
 
+<!-- prose impact.scope.preconditions[2].text -->
+左の命令が出し切って終わること（終わらない命令の行は書き換えない）
+
 <!-- prose impact.scope.excludes[0].text -->
-head・grep -m（-q なし）・awk の exit の同じ型
+「| sed '…q'」など、Q2 が名指ししなかった先に読み終える命令
 
 <!-- prose impact.scope.excludes[1].text -->
 中で grep -q する関数をパイプの右に置く間接の形
@@ -238,4 +319,13 @@ head・grep -m（-q なし）・awk の exit の同じ型
 
 <!-- prose impact.scope.residual[2].text -->
 Windows の Git Bash で直るかは未確認（IMP-03）
+
+<!-- prose impact.scope.residual[3].text -->
+head などを替えた行は左を最後まで待つ（IMP-04）
+
+<!-- prose impact.scope.residual[4].text -->
+わざと途中で閉じさせる自己試験の 1 行が空になる（IMP-05）
+
+<!-- prose impact.scope.residual[5].text -->
+head を替えた形の最後の改行と、数でない行数の差（IMP-06）
 
