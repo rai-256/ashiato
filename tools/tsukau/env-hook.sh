@@ -1900,6 +1900,8 @@ real_check_pc() {
   "$HOOK_DIR/env-hook.sh" down "$REPO" "$state" pc >"$work/down.out" 2>&1; local drc=$?
   cat "$work/down.out"
   [ "$drc" = 0 ] || { ng "down が rc=$drc"; rc=1; }
+  # System の collect-logs が、ログインした利用者の側の collector.log を写せたこと（review/code.md R55・R62）
+  [ -s "$evid/pc-logs/collector.log" ] || { ng "PC の収集アプリのログが証拠に写っていない: $(cat "$evid/pc-logs/missing.txt" 2>/dev/null | tr '\n' ' ')"; rc=1; }
   lrc=0; left="$(wsb_running "$wsb")" || lrc=$?
   [ "$lrc" = 0 ] || { ng "終わった後に wsb list が応えない（動いている Sandbox を確かめられない）"; rc=1; }
   [ -z "$left" ] || { ng "終わった後に動いている Sandbox がある: $left"; rc=1; }
