@@ -733,3 +733,26 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 結論: 不一致（5 件。R46・R47・R48・R49・R50。どれも Minor で、完了の判定を覆すものは無い。この回に本物の Sandbox で 8.1 を HEAD のまま走らせ、PASS した。R30 の懸念は解けた。R31 の Q-S1 は本人の答え待ちのまま）
 - 確かめた範囲: 自己試験 3 本・`check_scenarios`・`tsukau.py check`・`evidence.py check --story`・tasks の安い検証コマンドを全部、HEAD 55dfd2daf で走らせた。本物の Sandbox で `real-check-pc` を走らせた（rc=0）。上限の秒数と IPv6 を伏せる処理を python で独立に計算した。settle と Task 14 の差分に絞って 7 通りに壊し、1 本ずつ走らせた（B0〜B5、B1b）。a233346a3 の自己試験を走らせた。Task 14 の失敗のログと残した置き場、残りのプロセス・コンテナを見た
 - 見ていない範囲: 本物のエミュレータ（10.1・14.1）と本物の `claude -p`（4.3）は、この回は走らせていない。証跡とログを読み、PASS を取った木の `tools/` が HEAD と同じことを確かめただけ。この回の 8.1 の PASS は evidence.jsonl に載っていない。前回の M1〜M14・G1〜G7 の壊し方は走らせ直していない。Windows の PowerShell の中の `install-server.ps1` の時間切れの道（R42 の c）は、8.1 が成功の道を通ったことしか見ていない。確認バッチの手順書の段落は人間の確認待ちのまま
+
+## security review（5ebfc81..95ebb73）
+
+見た経路:
+- 前の回の候補（`tried.jsonl` の `run` → その `result.json` の `candidates[].id`）→ `verify-batch.sh:281-288` の `cmd_filter_tried` が `id` を文字列なら何でも `earlier[].cands` に写す → `cmd_render`（:396-405）が `"%s %s" % (c["id"], HIDDEN_TITLE_FALLBACK)` で段落へ → `verify-prep.sh:215` で `manifest.md` → harness2 `verify_batch.sh:241` で公開の PR 本文（origin は PUBLIC）。題は伏せるが `id` は伏せない（4。下の R51）
+- この回の候補: `cmd_cands`（:322-327）が `id` をそのまま `$t.cands` へ → `cmd_status`（:338-340）→ `called_text`（:358）が `x["id"]` をそのまま段落へ。題だけが `public_titles` を通る（4。R51 に含める。014a370 の security review は「段落の自由文は題だけ」としていたが、`id` を見ていなかった）
+- `id` の出どころ: harness2 の `tsukau.py candidate` は `C{n}` を振る（`.harness2/scripts/tsukau.py:314`）が、`write()` は `candidates.jsonl` の行を形を見ずに `result.json` へ写す（:574-575。見るのは `title` だけ）。席（`claude -p`、`--permission-mode auto`、:397）には `TSUKAU_RUN`（その置き場）が渡る（:448）ので、席が `candidates.jsonl` に直に書いた行の `id` も通る（3）
+- 範囲の ID: `scopes` が `^feat/(st|ch)([0-9]{2})-` だけを取る（`verify-batch.sh:120-121`）ので、段落に出る `ST<NN>`/`CH<NN>` は形が決まっている（3）
+- Sandbox の塞ぎ: `pc/block.ps1:9-17` が tsukau 以外の外向き Allow を全部切り、残れば throw、`env-hook.sh` は `outbound-allow=off` の印が無ければ `unavailable`。差分は塞ぐ側へだけ動いた（3。本物の Sandbox での成否は R30 の 8.1 の側）
+- 席の引数 → `pc.sh:38-45` が共有の `in/args-<n>.txt` に 1 行ずつ書き、`wrap.ps1:12` が `ReadAllLines` で配列として渡す。PowerShell の命令行に席の文字列が入らなくなった（3）
+- PC の組み立ての写し: `build-pc.sh:42-48` は `.env`・`.env.*`・`.claude/settings.local.json`・`.superpowers/`・`.gitignore` の対象を写さず、前に写した分も `--delete-excluded` で消し、`:50` で `.env` と `dist` が無いことを確かめる（3）
+- `wsb-bin.sh` は PATH か、いまの Windows 利用者の `%LOCALAPPDATA%` だけを見る（`/mnt/c/Users/*` の総なめをやめた）（3）
+- 錠 `/tmp/ashiato2-tsukau-build.lock`（`build-pc.sh:36-38`）: このホストは `fs.protected_symlinks=1`・`protected_regular=2` で、他人が置いた symlink・ファイルを `>` で開けない（3）
+
+安全の決め手: 公開の段落に出る席由来の文字列は必ず `public_titles` を通る —— **成り立たない**。題は通る（014a370 の回に確かさ 4）が、候補の `id` は通らない。確かさ 4: `verify-batch.sh` の PYLIB（:212-444）をそのまま `/tmp/secrev.*/scripts/pylib.py` に切り出し、`repro.sh` で `filter-tried`→`cands`→`status`→`render` を本物の関数で流した。前の回の `result.json` の `id` を `C1 /home/yosis/.local/state/x https://bank.example/u?acct=1234`、この回の `id` を `C9 yosisyuu@example.com`（題は伏せた形）にすると、出力は `画面: 席が自分で終えた。違和感の候補 1 件（C9 yosisyuu@example.com （題は手元の結果に））。前の回で試した: ST12（t1、候補 1 件（C1 /home/yosis/.local/state/x https://bank.example/u?acct=1234 （題は手元の結果に）））。…`
+見ていない範囲: 本物の `claude -p` の席が `candidates.jsonl` を直に書くかどうか（書ける権限と置き場の受け渡しまでを辿った）、`install-server.ps1` が写すインストーラの出力の中身（差分の前から同じ出力を `$text` に入れていた）、本物の Sandbox の中の規則の状態（R30 の 8.1 の側）
+
+## R51. 候補の `id` は伏せずに公開の段落へ出る。この差分で、前の回の `result.json` の `id` も段落に再掲されるようになった
+- 成果物: tools/tsukau/verify-batch.sh
+- 根拠: `cmd_filter_tried`（:281-288）は前の回の `result.json` から `id` を `isinstance(str)` だけで拾い、`cmd_render`（:400-405）が段落へ書く。この回の候補も `cmd_cands`（:325-327）→ `called_text`（:358）で `id` をそのまま書く。`public_titles`（:450-459）を通るのは題のファイル（`$t.titles`）だけ。`id` を作るのは harness2 の `candidate` 命令（`C{n}`）だが、`tsukau.py:574-575` は `candidates.jsonl` の行の `id` を確かめずに `result.json` へ写し、席は `TSUKAU_RUN` でその置き場を知り、auto の権限で書ける（:397,448）。段落は `verify-prep.sh:215` → `manifest.md` → harness2 `verify_batch.sh:241` → 公開の repo（`gh repo view` で PUBLIC）の PR 本文に出る。PYLIB を本物のまま切り出して流し、パス・URL・メールの形の `id` が段落にそのまま出ることを確かめた（上の「安全の決め手」の出力）（確かさ 4。席が実際に直に書くかは 3 まで）
+- kind: technical
+- loss: exported
+- 提案: `cmd_cands` と `cmd_filter_tried` で `id` を `^C[0-9]{1,4}$` に限り、外れた行は `id` を `C?` に替えるか候補ごと「（題は手元の結果に）」にする。自己試験に「`id` がパスの形の `result.json` でも段落にパスが出ない」を 1 本足す
