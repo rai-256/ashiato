@@ -891,3 +891,152 @@ rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（
 - 成果物: crates/server/src/offsite/restic.rs
 - 根拠: crates/server/src/offsite/restic.rs:235（re-review 1 の New Breakage。Important）
 - kind: technical
+
+---
+
+# code-verify（4 回目）— st31-offsite-encrypted-copy
+
+検証した木: `6413eb033`（`feat/st31-offsite-encrypted-copy`）。re-review 1（`77b81c540`）からの製品の差分は Task 14 の 3 commit（`14cdaee6a`・`68a5f8196`・`1c194f0ee`）だけ。`git diff --stat 77b81c540..HEAD -- crates tools .github` の当たりは `backup/mod.rs`・`backup/run.rs`・`offsite/{restic,retention,sender,target}.rs`・`st30_tests.rs`（`pub(super)` を `pub(crate)` にしただけ。試験の中身は変わっていない）・`st31_offsite_tests.rs` の 8 ファイル。`tools` と `.github` の差分は 0。
+
+作業ツリーで一時に変えたのは、壊した 6 通り（手 2・手 3）と一時の試験 1 本（手 6）。どれも元のファイルを写しから書き戻した。`review/code.md` を書く前の `(git status --porcelain; git diff) | sha256sum` は、壊す前も後も `e3b0c442…`（空）だった。書いた後も `git diff -- crates` は空。
+
+rest-server は、各コマンドの本文どおり `tools/st31-offsite-env.sh up` / `down` で起こして消した（走り始めの時点では、この worktree の container は無かった）。
+**この席の手違い:** 11.1 の 1 回目の走りの最中に、手 6 の一時の試験のために `up` / `down` を走らせ、同じ container を消した。その走りは止めて捨て、2 回目を最初から走らせた。下の表の 11.1 は 2 回目の値。
+
+## 申告
+
+- 申告: **24/25**（`[x]` は 1.1〜11.1・13.1・14.1 の 24 件。`[ ]` は 12.1 の 1 件で、物理の確認待ち）。`evidence.jsonl` の 14.1 の最後の 3 件は `1c194f0ee` で PASS
+- 今回走らせた検証コマンド
+  - 14.1 の本文の 3 つ（`up` → `cargo test -p ashiato-server st31_` → `down` と `st31_wiring_clock_ -- --list` の本数、`st30_`、`check_scenarios.py`）
+  - 2.1・3.1・4.1〜4.4・6.2 の本文のコマンド（本数の下限も）
+  - 9.1 の `check-openapi.sh` / `check-log-private.sh`
+  - 2.2 の `check-offsite.sh`（本番と `--self-test`）
+  - 10.1・10.2・13.1 の `install-check.sh --self-test` / `--check-coverage` と 13.1 の `ci.yml` の grep
+  - Windows 向けの clippy（3.1・13.1・11.1 の 3 つの形。どれも rc=101）
+  - 5.1〜9.1 の `-- --list` の本数（試験そのものは 14.1 の `st31_` の走りで代えた。各 Task の本文の `up` / `down` つきの形では走らせていない）
+  - 11.1 の `cargo test --workspace`（`up` / `down` つき）
+  - CI の `rust` の job と同じ `cargo clippy --workspace --all-targets -- -D warnings`（`ci.yml:158`）
+  - `plan_fix.py pending`
+
+## 実測
+
+| 項目 | 検証コマンドの rc（実測） | 主張と実体 | 指摘 |
+|---|---|---|---|
+| 1.1〜1.3・10.3・10.4 | 走らせていない（`tools` と `.github` の差分 0） | — | — |
+| 2.1 | 0（`st31_spawn_` 3 本、下限 2） | 一致 | — |
+| 2.2 | `check-offsite.sh` 0、`--self-test` 0 | 一致 | — |
+| 3.1 | `st31_key_` 0（6 本、下限 4）。**Windows 向けの clippy は 101** | **不一致** | R52 |
+| 4.1〜4.4・6.2 | setup の `st31_` 0（20 本）。`key_` 5・`dest_` 10・`lifecycle_` 2・`repo_new_` 1・`decrypt_` 2 で、どれも下限ちょうど | 一致 | — |
+| 5.1・5.2・6.1・7.1・8.1・9.1 | 14.1 の本文の走りで `st31_` 103 本が通った（rest-server つき）。本数は `restic_` 3/2・`target_` 9/9・`local_enc_` 16/15・`send_` 30/24・`retention_` 20/19・`status_` 10/9（実数/下限）。`st30_` 255 本も 0。`check-openapi` 0、`check-log-private` 0 | rc は一致。ただし試験は re-review 1 から変わっていない（R8・R9・R10・R12・R31 は開いたまま） | 引き継ぎ |
+| 10.1・10.2 | `--self-test` 0、`--check-coverage` 0（114 Scenario） | Windows の通しは未実測（PR と CI の run が無い） | — |
+| 11.1 | `check_scenarios.py` 0。**`cargo test --workspace` は 101**（server の lib で 2884 passed / 1 failed。落ちたのは `ch34_body_over_limit_is_413_and_stores_nothing`。単独では 3 回とも ok）。**Windows 向けの clippy（`--workspace`）は 101** | **不一致** | R52・R54 |
+| 13.1 | `--self-test` 0、`--check-coverage` 0、`ci.yml` の grep 0。**Windows 向けの clippy は 101** | **不一致** | R52 |
+| 14.1 | 本文の 1 つ目 0（`st31_` 103 passed、`st31_wiring_clock_` 5 本、下限 4）、2 つ目 0（`st30_` 255 passed）、3 つ目 0 | rc は一致。配線を 3 通りに壊すと、どれも落ちる試験があった（手 2）。印の先の試験が THEN を見ていない Scenario が 2 つある | R55 |
+
+**検証コマンドの rc が申告と違うのは 3 件（3.1・13.1・11.1）。** 3 件とも、Windows 向けの clippy が 13.1 の証跡（`0af89d92d`）の後に入った変更（`4ee5fcb36` の lint、Task 14 の試験）で落ちる。11.1 はほかに、並走で落ちることがある `ch34_` の 1 本（main に直しがある）で rc=101 になった（R54）。
+14.1 の配線（2 回目・3 回目の R27 の本体）は、壊して確かめると効いていた。新しい指摘は 4 件（R52〜R55）。
+
+---
+
+## R52. Windows 向けの clippy（3.1・13.1・11.1 の検証）と、CI の `rust` の job と同じ clippy が、今の木では手元で rc=101 になる。Task 14 の試験が、Windows ではコンパイルできない
+- 成果物: crates/server/src/st31_offsite_tests.rs:29〜47 / crates/server/src/backup/mod.rs:267 / crates/server/src/offsite/key.rs:104 / .github/workflows/ci.yml:158・302
+- 根拠:
+  - **Windows 向け。** `cargo clippy -p ashiato-server -p ashiato-setup --all-targets --target x86_64-pc-windows-gnu -- -D warnings`（13.1）は rc=101 だった（`.superpowers/sdd/logs/20261215-230756-clippywin.log`）。3.1 の形（`-p ashiato-server` だけ）も、11.1 の形（`--workspace`）も rc=101 だった（`…-clippywin31.log`・`20261216-000007-clippywinws.log`）。エラーは 2 種類
+    - `error[E0432]: unresolved import crate::st30_tests::run`（`st31_offsite_tests.rs:44`）と、同じく `crate::st30_tests::sched`（`:46`）。`st30_tests.rs` の `run`（`:598`）と `sched`（`:2795`）は `#[cfg(unix)]` の下にある。一方、Task 14 の `mod wired` と `st31_wiring_clock_` の 5 本には cfg が無い
+    - `non-binding let on a future`（`backup/mod.rs:267` の `let _ = tokio::task::spawn_blocking(…)`。lib の本体。この行は `4ee5fcb36` で入った）
+  - **証跡との関係。** 13.1 の証跡（`evidence.jsonl`。head `0af89d92d`）では同じコマンドが PASS だった。この 2 つの原因は、どちらもその後の commit で入った
+  - **Linux の CI。** `ci.yml:158`（job `rust`）と同じ `cargo clippy --workspace --all-targets -- -D warnings` は、手元（rustc / clippy 1.99.0 stable）で rc=101、エラーは 7 件だった（`20261215-230938-clippyci.log`）。CI は `dtolnay/rust-toolchain` の stable（`ci.yml:155`）なので、lint の分が CI でも同じに出るかは見込み。E0432（Windows の側）は版に依らない
+    - `backup/mod.rs:267`（上と同じ）
+    - `offsite/key.rs:104` `used underscore-prefixed binding`（`#[cfg(not(windows))]` の中で `_state_dir` を使っている。`19d36df9d` から）
+    - `st31_offsite_tests.rs:23・57・129・130・180` の `unwrap()`（`-D clippy::unwrap-used`。Task 14 の `14cdaee6a` で入った）
+  - **起きること。** PR の head では、`ci.yml:302` の Windows の clippy（job `collector-windows`）が赤になる。CI の `rust` の job も、手元と同じ lint の版なら赤になる。Q17 は「PR の head の CI の緑」を完了の証跡にしているので、merge gate を通らない
+- kind: technical
+- 提案:
+  - `mod wired` と `st31_wiring_clock_` の 5 本を `#[cfg(unix)]` で包む（参照先の `st30_tests` の部品と同じ扱い）。`unwrap()` は同じファイルの `must` に替える
+  - `mod.rs:267` は `drop(tokio::task::spawn_blocking(…))` にする。`key.rs:104` の引数は、名前から `_` を外して、Windows の側で使わない旨を `let _ = state_dir;` で示す
+  - 3.1・13.1・11.1 の clippy と `ci.yml:158` の形を走らせ直して、証跡を取り直す
+
+## R53. 時計が先へ進んだ回の完全の送りが失敗すると、次の完全の回で守りが 2 件目として足され、境目をまたいだ写しが Scenario の値より長く残る（「延びるのは 1 回だけ」が崩れる）
+- 成果物: crates/server/src/offsite/sender.rs:151〜161・173〜186・196〜198 / crates/server/src/offsite/retention.rs:322〜357
+- 根拠:
+  - **読んだ経路。** 送りが失敗すると、`receive` は `pending_clock` と `pending_previous` を戻さずに `Err` で返る（`sender.rs:173〜186`。戻すのは成功のときだけで、`:196〜198`）。次の回の知らせが `Normal` のときは `:156〜161` の条件に入らないので、`Ahead` と、先へ進んだ回の 1 つ前の時刻 P が残る。次の完全 K の送りが成功すると、`verify_and_retain_with_status_file` は `clock = Ahead`・`previous_at = P` で走る。中では `add_unseen_jumps`（ST30 の `status.json` から足す件 (P, J)）に加えて、`add_jump(P, K)` で 2 件目を足す（`retention.rs:346〜349`）
+  - **一時の試験で確かめた**（`retention.rs` の試験の mod に足して走らせ、戻した）。入力は spec「時計が 1 年先へ進んだ回でも、12 か月分の写しはまとめて外れない」の値で、P = 2026-12-05、J = 2027-12-05、K = 2027-12-12
+    - 保管庫には 2025-11-30・2025-12-07・2025-12-14・2026-11-29・2027-12-12 の完全を置き、控えには ST30 から足す件 (P, J, 364) を入れた
+    - **送りが失敗して持ち越した形**（`Ahead`・P）で K を送った。残ったのは `[2025-12-07, 2025-12-14, 2026-11-29, 2027-12-12]` で、控えは `[(2026-12-05, 2027-12-05, 364), (2026-12-05, 2027-12-12, 371)]` だった
+    - **J を送れていた形**（`Normal`・前の回なし）で K を送った。残ったのは `[2025-12-14, 2026-11-29, 2027-12-12]` で、控えは `[(2026-12-05, 2027-12-05, 364)]` だった。こちらは spec の THEN（「2027-12-12 の回の後、2025-12-07 の写しは無く、2025-12-14 の写しは残る」）と合う
+  - **起きること。** 先へ進んだ回の送りが失敗する（機器が止まっている・回線が無い）と、`P → 送れた回` の日数で守りがもう一度延びる。失敗が続いた週の分だけ延びる量が増える。消した記録の本文を含む写しが、本人が Q14 で受け入れた長さ（12 か月 +（P から J までの日数 − 1 日）、design D9）を越えて残る。消えるものは無い（残りすぎの側）
+  - **試験の外。** 配線の試験（`st31_wiring_clock_`）と保持の試験は、どちらも送りが成功する経路だけを通る
+- kind: technical
+- 提案:
+  - 送りが失敗したときの持ち越しを、`Ahead` の件を控えに足すのは 1 回だけにする形へ直す。例: `Ahead` の判断を受けた時点で、`record_unsent_clock` と同じく (P, J) を控えに入れ、送りの成功には `clock` を持ち越さない
+  - 先へ進んだ回の送りが失敗した後、次の完全で控えが 1 件のままであることを、rest-server を使う試験で固定する
+
+## R54. 11.1 の `cargo test --workspace` は、並走で落ちることがある `ch34_` の 1 本で rc=101 になった。main にある直しを、この branch は取り込んでいない
+- 成果物: crates/server/src/ch34_tests.rs:46〜53 / tasks.md 11.1
+- 根拠:
+  - 11.1 の本文のコマンドは rc=101 だった（`.superpowers/sdd/logs/20261215-234019-ctws.log`）。server の lib は 2884 passed / 1 failed / 4 ignored で、落ちたのは `ch34_body_over_limit_is_413_and_stores_nothing`（`ch34_tests.rs:52`、`left: 388 right: 387`）。共有の試験用 DB の `core.event` を全部数えるので、並走する別の試験の挿入を拾う（`cargo test -p ashiato-server ch34_body_over_limit` は単独では 3 回とも ok）。2 回目の席の結論の「`ch34_` の 1 本」も、同じ原因とみられる（同じ試験だったかは確かめていない）
+  - main には直しがある: `47f98a41a fix: 413試験を隔離DBで安定させる`。`git merge-base --is-ancestor 47f98a41a HEAD` は偽だった
+  - `cargo test` は落ちた target で止まるので、残りは別に走らせた
+    - `cargo test --workspace --no-fail-fast --exclude ashiato-server`: rc=101。`ashiato-collector-windows` の `runtime::tests::history_large_fetch_keeps_observing_foreground` が 30 秒の待ちで落ちた。単独で走らせ直すと rc=0。ST31 はこの crate に触れていない（`git diff --stat origin/main...HEAD -- crates/collector-windows` は空）。ほかに `test result: ok` の行が 25 あった
+    - server の `--test server_startup --bins`: 53 passed、`--doc`: rc=0
+  - ST31 の試験の失敗は無い。ただし 11.1 の `[x]` は、今の木では検証コマンドが rc≠0
+- kind: technical
+- 提案: origin/main を取り込み（`47f98a41a` を含める）、11.1 の `cargo test --workspace` を走らせ直して証跡を取り直す。collector-windows の 1 本は負荷のある走りでだけ落ちたので、取り込んだ後にも落ちたら、その試験の持ち主の change へ返す
+
+## R55. Task 14 で印を足した 2 つの Scenario は、THEN の写しの残り方を、印の先のどの試験も観測していない。戻りの減らしを消しても、印の 1 本は通る
+- 成果物: crates/server/src/offsite/retention.rs:707〜752 / crates/server/src/st31_offsite_tests.rs:201〜303 / specs/data-durability/spec.md:343〜359
+- 根拠:
+  - **「時計が戻ったら、守りで足す日数も戻る」**（spec:355。THEN は「2026-12-13 の回の後、2025-12-07 の写しは無く、2025-12-14 の写しは残る」）。印は 2 本ある
+    - `st31_retention_clock_return_reduces_days`（`retention.rs:739`）: 控えが空のところから `Behind` を渡し、控えが空であることを見るだけ
+    - `st31_wiring_clock_behind_incremental_round_reduces_the_extra_days`（`st31_offsite_tests.rs:284`）: 控えの `extra_days` が 0 になることを見る。写しは日付 2 つ（2025-11-30・2025-12-07）しか置かず、送りも起きない
+    - **壊して走らせた（M5）。** `retention.rs:199` の減らし（`jump.extra_days = …saturating_sub(reduced)`）を消した。`st31_retention_clock_return_reduces_days` は **ok のまま**で、配線の試験だけが落ちた（1 passed / 1 failed）。戻した
+  - **「時計が 1 年先へ進んだ回でも、12 か月分の写しはまとめて外れない」**（spec:343）。THEN の後半は「2027-12-12 の回の後、2025-12-07 の写しは無く、2025-12-14 の写しは残る」
+    - 配線の試験（`st31_offsite_tests.rs:203`）は 2027-12-05 の回の後だけを見る
+    - 保持の `st31_retention_year_jump_keeps_crossing_only`（`retention.rs:707`）は、spec と違う日付（2025-11-16・2026-11-20、前の回 2025-11-10）の 1 回だけを見る
+    - 後半を観測したのは、この席の一時の試験（R53 の「J を送れていた形」）だけだった
+  - 減らした後に写しが何日に外れるかは、試験で固定されていない
+- kind: technical
+- 提案:
+  - 2 つの Scenario の GIVEN の日付（2025-11-30 からの毎週日曜）で保管庫を作り、WHEN の 2 回の送りを通して、THEN の日付の写しの有無を見る試験を置き、印をそこへ移す
+  - `st31_retention_clock_return_reduces_days` は、先に控えへ件を入れてから `Behind` を渡す形にする
+
+---
+
+## 手ごとの記録（4 回目）
+
+- 手 1: 新しい試験の固定値を python の `datetime.date` で計算し直した。すべて一致した
+  - 試験 1 本目: P=2026-12-05、J=2027-12-05 で、2025-11-30 は外れ、2025-12-07 と 2026-11-29 は境目をまたいで残る
+  - `extra_days`: 2026-11-29→12-03 で 3、2026-12-01→12-04 で 2
+  - 戻りの減らし: 2026-12-04 から 2026-12-02 で 2（よって 2−2 = 0）
+- 手 2: Task 14 の配線を 4 通りに壊し（M1〜M4）、`st31_wiring_clock_ -- --test-threads=1` を走らせた（rest-server つき）。どれも rc=101 で、どれも戻した
+  - M1 `mod.rs:261` の時計の判断を、いつも `Normal` にした: 3 本が落ちた（`failed_round`・`incremental_round`・`behind_incremental`）
+  - M2 `run.rs:331` の `backup_status_file = config.status_file()` を外した: 1 本が落ちた（`jumps_in_the_backup_status_are_added_at_startup`）
+  - M3 `mod.rs:256` で、知らせを「組が取れた回だけ」に戻した（Task 14 の前の形）: 1 本が落ちた（`failed_round`）
+  - M4 M1 と M2 を同時に壊した: 5 本すべてが落ちた
+  - 印を持つ 1 本目（`…full_round_keeps_the_crossing_snapshots`）は、M1 だけでは通る。ST30 の `status.json` から足す経路が同じ件を補うため。M4 で落ちた。製品の欠けではない。知らせの経路は、印の無い 3 本が固定している
+  - M6 `restic.rs:299`（`68a5f8196` の分類）で `SourceUnreadable` を外した: `st31_retention_unreadable_is_distinct` が落ちた（`retention.rs:525` の `unwrap`）。戻した
+  - `target.rs` の差分（許す範囲を引数で渡せる `all_addresses_are_private_in` を足しただけで、既定の経路は同じ）は壊していない
+  - `check-offsite.sh` は本番・`--self-test` とも rc=0（`crates` の子プロセスの起こし方に差分は無い）
+- 手 3: `check_scenarios.py` は rc=0（`scenarios: OK`）
+  - Task 14 の印は 2 つ（1 年先・時計が戻ったら）
+  - 「時計が戻ったら、守りで足す日数も戻る」と「時計が 1 年先へ進んだ回でも…」の THEN の後半は、印の先の試験が観測していない（R55）
+- 手 4: Q18 の決定は「境目をまたぐ写しだけを守り、重ねて延ばさない」と、`clock_jumps` を ST30 の `status.json` から読むこと
+  - 延ばす日数の −1 と、戻りの減らしは、配線の試験の `assert_eq!(…extra_days, 3 / 2 / 0)` が固定している（手 2 の M1 で落ちる）
+  - 読む場所は M2 で落ちる
+  - 「重ねて延ばさない」は、送りが失敗した経路で崩れる（R53）。その経路を通る試験は無い
+  - re-review 1 で NOT ADDRESSED の R10・R12（restic と保持の値、鍵を導く固定値）は、試験の差分が無いので開いたまま。`grep -rn "28f0d853\|e8822aff" crates/` は今回も 0 件
+- 手 5: 上の表のとおり。rc≠0 は 3.1・13.1・11.1（R52・R54）
+  - `cargo test --test <名前>` 型の検証は、この change の tasks に無い
+  - 本数の下限: `st31_spawn_` 3/2・`st31_key_`（server）6/4・setup 5/10/2/1/2（どれも下限ちょうど）・`st31_wiring_clock_` 5/4
+- 手 6: 隙間
+  - **送りが失敗した後の持ち越し**で、守りが重なる（R53。一時の試験で実測）
+  - **取れなかった回の知らせ**: `set_dir` に置き場そのもの（`mod.rs:264`）を渡す。`receive` は、その親（`<状態>/backups`）を `self.config.sets_dir` に入れる（`sender.rs:139〜141`）。読む所を `grep -n "config.sets_dir" crates/server/src/offsite/*.rs` で見た。すべて `receive` が送る経路（`:208・225・393・417`）にあり、その前に、組の取れた回の知らせが正しい親へ戻す。なので、今は失うものが無い（記録だけ）
+  - **R50**（`mod.rs:262〜265` が、いつも `self.config.sets_dir` から `set_dir` を組む）と **R51**（`restic.rs:235` が UTC のまま `--time` に整形する）は、行が変わっていないので開いたまま
+    - Task 14 の 1 本目は `assert!(dates[2] >= date("2027-12-04"))` で、この機械（`date +%Z` は JST）での 1 日のずれを許している。R51 のずれは、新しい試験でも見つからない
+  - 再起動をまたぐ送りの途中・応答が読めない・件数が合わない経路は、今回も見ていない
+- 手 7: 該当なし（`python3 scripts/plan_fix.py pending openspec/changes/st31-offsite-encrypted-copy` は `[]`、rc=0）
+
+## code-verify の結論
+- 結論: 申告と実測が不一致（4 件。R52〜R55）。検証コマンドが rc≠0 なのは 3.1・13.1・11.1 の 3 件。R52 は、Task 14 の試験が Windows でコンパイルできないことと、lib の clippy の 2 件。Windows の clippy は赤になり、CI の `rust` の job も手元と同じ lint の版なら赤になる。R53 は、時計が先へ進んだ回の送りが失敗すると守りが重なって延びる。R54 は、並走で落ちることがある `ch34_` の 1 本（main に直しがあり、未取り込み）。R55 は、Task 14 で印を足した 2 つの Scenario の THEN を、どの試験も見ていないこと。14.1 の配線そのものは、壊して確かめると効いていた。re-review 1 で開いたままの R8・R9・R10・R12・R21/R51・R29/R50・R31 は、今回も直しの差分が無い
+- 確かめた範囲: 14.1 の本文の 3 つ、5.1〜9.1 の本数、`ch34_` の単独の 3 回、2.1・2.2・3.1・4.1〜4.4・6.2・9.1 の 2 つ目と 3 つ目・10.1・10.2・13.1・11.1 の本文のコマンド（11.1 と 14.1 は rest-server の `up` / `down` つき）、Windows 向けの clippy 3 つの形と CI の Linux の clippy、`cargo test --workspace` と、落ちた target の後の残り（`--no-fail-fast`・統合・bin・doc）、壊した 6 通りの走り（配線 4・戻りの減らし・失敗の分類）、送りの失敗を模した一時の試験 1 本、固定値の python での計算し直し、`plan_fix.py pending`
+- 見ていない範囲: Windows の実機と CI（`install-windows` と、`rust` の job の clippy の版。PR も run も無い）、5.1〜9.1 の本文の `up` / `down` つきの形そのもの（14.1 の `st31_` の走りで代えた）、1.1〜1.3・10.3・10.4 の走らせ直し（`tools` と `.github` の差分 0）、R53 の送りの失敗から持ち越しまでを Sender ごと通す走り（持ち越しはコードを読んだ結果で、保持の段だけを実測した）、本人の機器と Tailscale（12.1）、再起動をまたぐ送りの途中・応答が読めない・件数が合わない経路
