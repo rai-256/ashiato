@@ -119,6 +119,13 @@ fn st31_local_enc_db_only_staging_is_supported() {
 #[test]
 // Scenario: 暗号化した毎週の完全も、変わらない原本を前の完全と共有する
 fn st31_local_enc_full_has_stable_key() {
+    // Fixed cross-crate vectors: changing either copy of the HKDF / bech32
+    // derivation must make this fail before users' existing sets do.
+    assert_eq!(key().fingerprint(), "28f0d853");
+    assert_eq!(
+        super::encryption::key_fingerprint(&key_from_text(&key())),
+        "e8822aff"
+    );
     assert_eq!(
         super::encryption::key_fingerprint(&key_from_text(&key())),
         super::encryption::key_fingerprint(&key_from_text(&key()))

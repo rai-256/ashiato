@@ -3,11 +3,11 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$root/tools/ports.sh"
-env_file="${TMPDIR:-/tmp}/st31-offsite.env"
-work_root="${ASHIATO_ST31_OFFSITE_ROOT:-${TMPDIR:-/tmp}/st31-offsite}"
+env_file="${TMPDIR:-/tmp}/st31-offsite-${ASHIATO_REST_PORT}.env"
+work_root="${ASHIATO_ST31_OFFSITE_ROOT:-${TMPDIR:-/tmp}/st31-offsite-${ASHIATO_REST_PORT}}"
 data_dir="$work_root/data"
 container="ashiato-st31-rest-server-${ASHIATO_REST_PORT}"
-password="${ASHIATO_ST31_REST_PASSWORD:-st31-test-password}"
+password="${ASHIATO_ST31_REST_PASSWORD:-$(openssl rand -hex 24)}"
 
 die() { echo "NG: $*" >&2; exit 1; }
 usage() { echo "使い方: $0 up|down|--self-test" >&2; exit 2; }
@@ -40,7 +40,7 @@ up() {
   if docker ps -a --format '{{.Names}}' | grep -Fxq "$container"; then
     docker rm -f "$container" >/dev/null
   fi
-  docker run -d --name "$container" -p "$ASHIATO_REST_PORT:8000" -v "$data_dir:/data" \
+  docker run -d --name "$container" -p "127.0.0.1:$ASHIATO_REST_PORT:8000" -v "$data_dir:/data" \
     -e OPTIONS='--private-repos' restic/rest-server:0.14.0 >/dev/null
   docker exec "$container" rm -f /data/.htpasswd >/dev/null
   docker exec -e "ST31_PASSWORD=$password" "$container" sh -c 'htpasswd -B -c -b /data/.htpasswd ashiato "$ST31_PASSWORD"' >/dev/null 2>&1 || die 'rest-server の利用者を作れない'

@@ -158,11 +158,11 @@ pub fn encrypted_sets_exist(sets_dir: &Path) -> Result<bool, String> {
     }
     for entry in fs::read_dir(sets_dir).map_err(|error| error.to_string())? {
         let entry = entry.map_err(|error| error.to_string())?;
-        if entry
-            .file_type()
-            .map_err(|error| error.to_string())?
-            .is_dir()
-            && entry.path().join("encryption.json").is_file()
+        if entry.path().join("encryption.json").is_file() {
+            return Ok(true);
+        }
+        if entry.file_type().map_err(|error| error.to_string())?.is_dir()
+            && encrypted_sets_exist(&entry.path())?
         {
             return Ok(true);
         }
@@ -233,10 +233,12 @@ pub fn repo_state(state_path: &Path) -> Result<Option<(String, String)>, String>
     let id = nested
         .and_then(|map| map.get("id"))
         .or_else(|| object.and_then(|map| map.get("repo_id")))
+        .or_else(|| object.and_then(|map| map.get("id")))
         .and_then(Value::as_str);
     let url = nested
         .and_then(|map| map.get("url"))
         .or_else(|| object.and_then(|map| map.get("repo_url")))
+        .or_else(|| object.and_then(|map| map.get("url")))
         .and_then(Value::as_str);
     match (id, url) {
         (Some(id), Some(url)) if !id.is_empty() && !url.is_empty() => {
@@ -519,6 +521,30 @@ mod tests {
         assert_eq!(fs::read(output.join("media")).unwrap(), b"private");
         assert_eq!(fs::read(output.join("manifest.json")).unwrap(), b"manifest");
         assert!(!output.join("encryption.json").exists());
+    }
+
+    #[test]
+    fn st31_repo_state_reads_server_receipt_shape() {
+        let dir = TempDir::new().unwrap();
+        let state = dir.path().join("state.json");
+        fs::write(
+            &state,
+            r#"{"url":"rest:http://node:8000/a","id":"repository-id","retention":{}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            repo_state(&state).unwrap(),
+            Some(("repository-id".to_owned(), "rest:http://node:8000/a".to_owned()))
+        );
+    }
+
+    #[test]
+    fn st31_key_replace_finds_nested_encrypted_set() {
+        let dir = TempDir::new().unwrap();
+        let set = dir.path().join("sets/weekly/encryption.json");
+        fs::create_dir_all(set.parent().unwrap()).unwrap();
+        fs::write(set, "{}").unwrap();
+        assert!(encrypted_sets_exist(dir.path()).unwrap());
     }
 
     #[test]

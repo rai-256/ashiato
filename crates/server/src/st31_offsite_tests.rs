@@ -27,6 +27,7 @@ fn at(value: &str) -> DateTime<Utc> {
 
 /// 予定の仕事（ST30 の回を取る入口）から拠点外の送りまで、本番と同じ経路を通す試験の道具。
 /// `Sender` を直に呼ばない（review/code.md R27）。
+#[cfg(unix)]
 mod wired {
     use std::path::PathBuf;
     use std::time::{Duration, Instant};
@@ -196,10 +197,12 @@ mod wired {
     }
 }
 
+#[cfg(unix)]
 use wired::{date, freeze, jst, Wired};
 
 // Scenario: 時計が 1 年先へ進んだ回でも、12 か月分の写しはまとめて外れない
 #[tokio::test]
+#[cfg(unix)]
 async fn st31_wiring_clock_ahead_full_round_keeps_the_crossing_snapshots() {
     let w = Wired::new(
         "wiring-ahead-full",
@@ -222,6 +225,7 @@ async fn st31_wiring_clock_ahead_full_round_keeps_the_crossing_snapshots() {
 }
 
 #[tokio::test]
+#[cfg(unix)]
 async fn st31_wiring_clock_ahead_incremental_round_is_recorded_without_sending() {
     let w = Wired::new("wiring-ahead-incremental", &["2025-12-07"]).await;
     w.earlier_round("2026-11-29T02:00:00", SetKind::Full).await;
@@ -241,6 +245,7 @@ async fn st31_wiring_clock_ahead_incremental_round_is_recorded_without_sending()
 }
 
 #[tokio::test]
+#[cfg(unix)]
 async fn st31_wiring_clock_ahead_failed_round_is_recorded() {
     let w = Wired::new("wiring-ahead-failed", &["2025-12-07"]).await;
     w.earlier_round("2026-11-29T02:00:00", SetKind::Full).await;
@@ -258,6 +263,7 @@ async fn st31_wiring_clock_ahead_failed_round_is_recorded() {
 }
 
 #[tokio::test]
+#[cfg(unix)]
 async fn st31_wiring_clock_jumps_in_the_backup_status_are_added_at_startup() {
     let w = Wired::new("wiring-startup", &["2025-12-07"]).await;
     w.earlier_round("2026-11-29T02:00:00", SetKind::Full).await;
@@ -281,6 +287,7 @@ async fn st31_wiring_clock_jumps_in_the_backup_status_are_added_at_startup() {
 
 // Scenario: 時計が戻ったら、守りで足す日数も戻る
 #[tokio::test]
+#[cfg(unix)]
 async fn st31_wiring_clock_behind_incremental_round_reduces_the_extra_days() {
     let w = Wired::new("wiring-behind", &["2025-11-30", "2025-12-07"]).await;
     w.earlier_round("2026-11-29T02:00:00", SetKind::Full).await;

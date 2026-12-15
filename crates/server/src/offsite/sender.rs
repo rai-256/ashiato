@@ -183,6 +183,11 @@ impl Sender {
                     });
                 });
                 self.retry_after = Some(Utc::now() + Duration::from_secs(60 * 60));
+                // ST30 has already persisted an Ahead jump with the backup
+                // status.  Retrying a later full must not turn that same
+                // jump into a second, longer retention extension.
+                self.pending_clock = ClockDecision::Normal;
+                self.pending_previous = None;
                 return Err(error);
             }
             self.status = "ok";
@@ -277,8 +282,12 @@ impl Sender {
         };
         match super::target::repository_action(receipt.as_ref(), repository, observed.as_deref()) {
             super::target::RepositoryAction::Create => {
-                restic.init()?;
-                let id = restic.repository_id()?;
+                let id = if let Some(id) = observed {
+                    id
+                } else {
+                    restic.init()?;
+                    restic.repository_id()?
+                };
                 super::target::record_repository(&self.config.state_dir, repository, Some(&id))?;
             }
             super::target::RepositoryAction::Use => {}
@@ -347,9 +356,9 @@ impl Sender {
             set.manifest.taken_at,
             upload_limit(Utc::now(), self.config.day_limit_kib),
         )?;
-        let old_parts = part_snapshot_ids(restic.snapshots()?, set.name.as_str());
+        let old_parts = older_part_snapshot_ids(restic.snapshots()?, set.manifest.seq);
         restic.forget_ids(&old_parts)?;
-        super::retention::verify_and_retain_with_status_file(
+        let retained = super::retention::verify_and_retain_with_status_file(
             &restic,
             &self.config.state_dir,
             &self.config.backup_status_file,
@@ -358,6 +367,11 @@ impl Sender {
             self.pending_clock,
             self.pending_previous,
         )?;
+        if retained == super::retention::RetentionOutcome::SourceUnreadable {
+            anyhow::bail!(super::restic::ResticError(
+                super::restic::ResticFailure::SourceUnreadable
+            ));
+        }
         let snapshots = restic.snapshots()?;
         let repository_bytes = restic.stats_bytes()?;
         self.persist_status(|record| {
@@ -464,16 +478,19 @@ fn snapshot_has_set(tags: Option<&[String]>, set_name: &str) -> bool {
     tags.is_some_and(|tags| tags.iter().any(|tag| tag == &format!("set={set_name}")))
 }
 
-fn part_snapshot_ids(snapshots: Vec<super::restic::ResticJson>, current_set: &str) -> Vec<String> {
+fn older_part_snapshot_ids(snapshots: Vec<super::restic::ResticJson>, sequence: u64) -> Vec<String> {
     snapshots
         .into_iter()
-        .filter(|snapshot| {
-            snapshot.tags.as_ref().is_some_and(|tags| {
-                tags.iter().any(|tag| tag == "part") && snapshot_has_set(Some(tags), current_set)
-            })
-        })
+        .filter(|snapshot| snapshot.tags.as_ref().is_some_and(|tags| {
+            tags.iter().any(|tag| tag == "part")
+                && snapshot_seq(tags).is_some_and(|value| value < sequence)
+        }))
         .filter_map(|snapshot| snapshot.id)
         .collect()
+}
+
+fn snapshot_seq(tags: &[String]) -> Option<u64> {
+    tags.iter().find_map(|tag| tag.strip_prefix("seq=")?.parse().ok())
 }
 
 fn completed_part_indexes(tags: &[String]) -> Vec<usize> {
@@ -491,7 +508,10 @@ fn enough_staging_space(state_dir: &Path, source: &Path) -> Result<bool> {
     let bytes = tree_size(source)?;
     let cache_bytes = tree_size(&state_dir.join("offsite/cache"))?;
     let staging_bytes = tree_size(&state_dir.join("offsite/staging"))?;
+    #[cfg(unix)]
     let path = fs::canonicalize(state_dir).unwrap_or_else(|_| state_dir.to_path_buf());
+    #[cfg(not(unix))]
+    let path = state_dir.to_path_buf();
     let disks = sysinfo::Disks::new_with_refreshed_list_specifics(
         sysinfo::DiskRefreshKind::nothing().with_storage(),
     );

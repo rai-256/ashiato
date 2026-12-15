@@ -25,7 +25,7 @@ use sqlx::PgPool;
 use crate::purge_compaction::{Clock, MaintenanceLock, POLL};
 use plan::{
     clock_skip, decide, japan_date, taken_elsewhere, Decision, Destination, Place, ScheduleInput,
-    SetInfo, Wait,
+    SetInfo, Wait, DEFAULT_MARK,
 };
 use run::{read_status, run_to, sets_in, BackupConfig, CompletedSet};
 
@@ -259,12 +259,24 @@ impl Schedule {
                 .as_ref()
                 .map_or(round_started_at, |set| set.manifest.taken_at);
             let clock = clock_decision(started_at, previous_started_at);
-            let sets_dir = self.config.sets_dir.clone();
             let (kind, set_dir, verified) = set.map_or_else(
-                || (kind, sets_dir.clone(), false),
-                |set| (set.manifest.kind, sets_dir.join(set.name.as_str()), true),
+                || (kind, self.config.sets_dir.clone(), false),
+                // `run_to` selects the target place.  Reconstructing this
+                // from the default config loses chosen-drive rounds.
+                |set| {
+                    let sets_dir = if set.manifest.place == DEFAULT_MARK {
+                        self.config.sets_dir.clone()
+                    } else {
+                        self.config
+                            .chosen
+                            .as_ref()
+                            .map(|place| place.sets_dir.clone())
+                            .unwrap_or_else(|| self.config.sets_dir.clone())
+                    };
+                    (set.manifest.kind, sets_dir.join(set.name.as_str()), true)
+                },
             );
-            let _ = tokio::task::spawn_blocking(move || {
+            drop(tokio::task::spawn_blocking(move || {
                 if let Ok(mut sender) = sender.lock() {
                     let _ = sender.receive(crate::offsite::sender::BackupNotice {
                         kind,
@@ -275,7 +287,7 @@ impl Schedule {
                         previous_started_at,
                     });
                 }
-            });
+            }));
         }
     }
 

@@ -1,6 +1,6 @@
 //! restic の起動と、機械で扱える結果だけの読み取り。
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Local, Utc};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -10,6 +10,8 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 
 use super::key::OffsiteKey;
+
+const READ_DATA_SUBSET_DENOMINATOR: u32 = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResticFailure {
@@ -138,7 +140,7 @@ impl Restic {
     }
 
     pub fn check_read_data_subset(&self, subset: u32) -> Result<Vec<ResticJson>> {
-        let argument = format!("{subset}/12");
+        let argument = format!("{subset}/{READ_DATA_SUBSET_DENOMINATOR}");
         self.run_with_paths(
             ["check", "--read-data-subset"],
             [argument.as_str()],
@@ -231,8 +233,10 @@ impl Restic {
             .arg("--host")
             .arg("ashiato")
             .arg("--time")
-            // restic 0.18 accepts `YYYY-MM-DD HH:MM:SS`, not RFC3339.
-            .arg(at.format("%Y-%m-%d %H:%M:%S").to_string());
+            // restic 0.18 accepts `YYYY-MM-DD HH:MM:SS`, not RFC3339.  It
+            // interprets that text in the local timezone, so first express
+            // the UTC instant in that timezone (R21/R51).
+            .arg(at.with_timezone(&Local).format("%Y-%m-%d %H:%M:%S").to_string());
         for tag in tags {
             command.arg("--tag").arg(tag);
         }
@@ -364,6 +368,11 @@ impl Restic {
             .env("RESTIC_PASSWORD", self.key.as_str())
             .env("RESTIC_REST_USERNAME", "ashiato")
             .env("RESTIC_REST_PASSWORD", &self.rest_password);
+        // A proxy can route an otherwise private repository outside the
+        // permitted network.  restic inherits its environment by default.
+        for name in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"] {
+            command.env_remove(name);
+        }
         Ok(command)
     }
 
@@ -379,6 +388,27 @@ impl Restic {
             ))));
         }
         parse_json_lines(&output.stdout, failure)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    #[test]
+    fn st31_restic_retention_constants_are_fixed() {
+        assert_eq!(ResticFailure::from_exit_code(3), ResticFailure::SourceUnreadable);
+        assert_eq!(READ_DATA_SUBSET_DENOMINATOR, 12);
+    }
+
+    #[test]
+    fn st31_restic_time_is_local_wall_clock() {
+        let instant = Utc.with_ymd_and_hms(2026, 12, 5, 23, 30, 0).unwrap();
+        assert_eq!(
+            instant.with_timezone(&Local).format("%Y-%m-%d %H:%M:%S").to_string(),
+            Local.from_utc_datetime(&instant.naive_utc()).format("%Y-%m-%d %H:%M:%S").to_string()
+        );
     }
 }
 

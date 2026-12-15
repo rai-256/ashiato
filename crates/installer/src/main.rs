@@ -3746,20 +3746,24 @@ fn wait_for_key_handoff(
 
 fn offsite_key_command(layout: &layout::Layout, refs: &[&str], trace: bool) -> Result<(), String> {
     let action = refs.get(1).copied().unwrap_or_default();
+    if !matches!(action, "new" | "enter") {
+        return Err("offsite-key は new または enter を指定してください".into());
+    }
     let replace = refs
         .iter()
         .position(|value| *value == "--replace")
         .and_then(|index| refs.get(index + 1))
         .copied();
-    if let Some(destination) = replace {
-        offsite::validate_destination(destination)?;
-        if offsite::encrypted_sets_exist(&PathBuf::from(format!(r"{}\backups", layout.state_dir)))?
-        {
+    if replace.is_some() || action == "enter" {
+        if offsite::encrypted_sets_exist(Path::new(layout.backup_sets_dir))? {
             return Err("暗号化した拠点内の組が残っている間は鍵を替えられません。先に組を保持期限まで残すか、別の保管先を使ってください".into());
         }
     }
+    if let Some(destination) = replace {
+        offsite::validate_destination(destination)?;
+    }
     let fingerprint = PathBuf::from(format!(r"{}\offsite\key.json", layout.state_dir));
-    if action == "new" && !offsite::new_key_allowed(fingerprint.exists(), replace.is_some()) {
+    if !offsite::new_key_allowed(fingerprint.exists(), replace.is_some()) {
         return Err(
             "鍵は既にあります。替えるときは offsite-key new --replace <場所> を使ってください"
                 .into(),
@@ -4010,7 +4014,15 @@ fn run_command(command: &str, refs: &[&str]) -> Result<(), String> {
                 commands::elevation_script(&executable, &elevated_args)
             }
             "backup-decrypt" => {
-                let mut elevated_args = refs.to_vec();
+                let mut owned_args = refs.iter().map(ToString::to_string).collect::<Vec<_>>();
+                for index in [1, 2] {
+                    if let Some(path) = owned_args.get_mut(index) {
+                        let absolute = std::path::absolute(&*path)
+                            .map_err(|error| format!("backup-decrypt の場所を読めない: {error}"))?;
+                        *path = absolute.display().to_string();
+                    }
+                }
+                let mut elevated_args = owned_args.iter().map(String::as_str).collect::<Vec<_>>();
                 elevated_args.push("--elevated");
                 commands::elevation_script(&executable, &elevated_args)
             }
