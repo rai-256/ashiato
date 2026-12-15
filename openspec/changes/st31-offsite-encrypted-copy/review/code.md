@@ -573,3 +573,106 @@ rest-server は、この席が起こしたものではない既存の `ashiato-s
 - 結論: 申告と実測が不一致（8 件。R24〜R31）。検証コマンドが rc≠0 なのは、実測で 2.1・7.1・8.1・9.1・11.1 の 5 件。どれも前回の指摘の直しの commit が壊し、その後に走らせ直していない。重いのは R24（本番の送りが毎回 restic に `--time` を拒まれる）・R27（時計が先へ進んだ回の守りが本番に届かず、境目をまたぐ写しが外れる。irreversible）・R25（Linux の CI と Windows の通しが試験の rest-server へ送れない）
 - 確かめた範囲: rest-server つきの `st31_` の全部（server 97 本・setup 20 本）と `st31_local_enc_`・`st30_` の 278 本、Task 2.1 の検証コマンド、`check-offsite.sh`（複製で壊した走りを含む）・`check_scenarios`・`install-check.sh --self-test` / `--check-coverage`・13.1 の grep と Windows 向けの clippy、restic 0.18.1 への `--time` の直の実行、作業ツリーで一時に変えた 4 回の走り（`--time` を戻す・決定の値 4 つ・拒む分岐 3 つを外す・一時の試験 3 本）、本番の配線の grep（ロック・時計の判断・`status.json` の場所・`ALLOWED_NETS`）、CI と PR の有無、`cargo test --workspace --no-fail-fast`（rc=101）
 - 見ていない範囲: Windows の実機と CI の `install-windows`（PR も run も無く、R25 の Windows の部分は読んだ結果）、R28 の実行（読んだ結果だけ）、1.x・10.3・10.4 の走らせ直し、7.1〜9.1・11.1 の本文のコマンドそのもの（`up` / `down` を外して同じ絞りで走らせた）、`ch34_` の 1 本の落ちた原因、本人の機器と Tailscale（12.1）、再起動をまたぐ送りの途中・応答が読めない・件数が合わない経路
+
+---
+
+# code-verify（3 回目）— st31-offsite-encrypted-copy
+
+検証した木: `a537c928b`。2 回目の `08fa5f092` からの差分は 3 commit で、`git diff --stat 08fa5f092..HEAD -- crates tools .github docs migrations web` の当たりは `tools/check-private.sh`（+5 −1）の 1 件だけだった。残りは `review/code.md` に 2 回目を記録した commit。
+
+**2 回目の R24〜R31 への直しの commit は無い。** どの節にも `処置:` が無い。製品のコード（`crates`）は 2 回目と同じ。
+
+作業ツリーで一時に変えたのは 2 回で、どちらも戻した。前後の `git status --porcelain` の sha256 は同じだった。
+- check-private の検査の入力（追跡していない試しのファイルと、index の複製）
+- 1 つ前の版の `check-private.sh` の写し（`tools/.cv3-prev.sh`）
+
+rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（この席が起こしたものではない）と `$TMPDIR/st31-offsite.env` を使った。Task 7.1〜9.1・11.1 の本文にある `st31-offsite-env.sh up` / `down` は、他の container と置き場を消すので今回も走らせていない。
+
+## 申告
+
+- 申告: **23/24**（`[x]` は 1.1〜11.1 と 13.1 の 23 件。`[ ]` は 12.1 の 1 件で、物理の確認待ち）。`evidence.jsonl` の最後の記録は 13.1 の 2026-12-15 で、2.1〜11.1 の証跡は 2 回目のときから増えていない
+- 今回走らせた検証コマンド
+  - Task 2.1 の本文のコマンドそのもの
+  - `cargo test -p ashiato-server st31_`（rest-server の環境ファイルつき。許す網を足した走りも）
+  - `cargo test -p ashiato-setup st31_`
+  - `check-offsite.sh`（本番と `--self-test`）
+  - `install-check.sh --self-test` / `--check-coverage`
+  - `check_scenarios.py`
+  - `check-private.sh`（本番と `--self-test`。壊した複製も）
+  - restic 0.18.1 への `--time` の直の実行
+  - `plan_fix.py pending`
+
+## 実測
+
+| 項目 | 検証コマンドの rc（実測） | 主張と実体 | 指摘 |
+|---|---|---|---|
+| 1.1〜1.3・10.3・10.4 | 走らせていない（2 回目からの差分が無い） | — | — |
+| 2.1 | **101**（`st31_spawn_accepts_configured_tool_paths_without_filename_rewriting` が `st31_tests.rs:8:23` で「許可されていない子プロセスです」。2 passed / 1 failed） | **不一致** | R26 |
+| 2.2 | `check-offsite.sh` 0、`--self-test` 0 | 一致 | — |
+| 3.1〜4.4・6.2 | server の `st31_key_` 6 本（今回のログで数えた）と、setup の `st31_` 20 本が通る | 一致 | — |
+| 5.1・5.2 | `st31_restic_` 3 本・`st31_target_` 9 本は、環境ファイルだけで通る | 一致（許す網を `127.0.0.0/8` にすると `st31_target_accepts_an_address_inside_the_private_network` が落ちる。R25） | R25 |
+| 6.1 | `st31_local_enc_` 16 本が通る（`st30_` は今回走らせていない） | 試験は 2 回目と同じ | R31 |
+| 7.1・8.1・9.1 | **101**。`cargo test -p ashiato-server st31_` は 65 passed / 32 failed。ログの `not_private_network` は 12 行、`SendFailed` は 19 行。落ちたのは retention 19 本・send 6 本・status 6 本・spawn 1 本 | **不一致** | R24・R25 |
+| 10.1・10.2・13.1 | `install-check.sh --self-test` 0、`--check-coverage` 0、13.1 の `ci.yml` の grep 0。13.1 の Windows 向けの clippy は走らせていない（`crates` の差分 0） | Windows の通しは未実測。`gh pr list --head feat/st31-offsite-encrypted-copy --state all` は `[]`、`gh run list --branch …` は空 | R25 |
+| 11.1 | `check_scenarios.py` 0（`scenarios: OK`）。`cargo test --workspace` は走らせていない。同じ環境で `st31_` が 32 本落ちるので、rc≠0 は確か | **不一致** | R26 |
+
+**検証コマンドの rc が申告と違うのは、2 回目と同じ 5 件（2.1・7.1・8.1・9.1・11.1）。** 製品のコードが変わっていないので、2 回目の R24〜R31 はすべて開いたまま。新しい指摘は 1 件（R32。今回の直しの `check-private.sh` が持つ性質を、どの検査も固定していない）。
+
+### 2 回目の指摘の今
+
+- **走らせ直して同じだった**
+  - R24: restic 0.18.1 の `backup --time "2026-12-12T16:00:00+00:00"` は rc=1 で、`Fatal: error in time option: parsing time … as "2006-01-02 15:04:05"` を出した。`--time "2026-12-12 16:00:00"` は rc=0 で、`TZ=Asia/Tokyo` の下の時刻は `2026-12-12T16:00:00+09:00` だった。`crates/server/src/offsite/restic.rs:230` は `at.to_rfc3339()` のまま
+  - R25: `$TMPDIR/st31-offsite.env` の `ALLOWED_NETS` は 0 行。環境ファイルだけの走りで `not_private_network` が 12 行出た。`ASHIATO_OFFSITE_ALLOWED_NETS=127.0.0.0/8` を足して `-- st31_send_ st31_status_ st31_target_` を走らせると 36 passed / 12 failed だった。`not_private_network` は 0 行、`SendFailed` は 11 行（R24）。残りの 1 本は `st31_target_accepts_an_address_inside_the_private_network`（既定の範囲が置き換わる）。PR と CI の run は無い
+  - R26: 2.1 は上の表のとおり rc=101。7.1・8.1・9.1 も上の表のとおり
+- **引き継ぎ（今回は走らせ直していない）**: R27・R28・R29・R30・R31
+  - 根拠は、`crates` の差分が 0 であること（上の `git diff --stat`）
+  - 2 回目の一時の試験と値の書き換えは、同じコードに対するものなので、そのまま有効と読む
+
+---
+
+## R32. `check-private.sh` の「範囲の表記だけを消し、同じ行の実番地では止まる」を固定する検査が無い。1 つ前の行ごとの許しに戻しても `--self-test` は緑のまま
+- 成果物: tools/check-private.sh:69〜73・101 / .github/workflows/ci.yml:239・931
+- 根拠:
+  - **今の木は効いている。** index の複製に試しのファイルを 1 つ stage して `--staged` で走らせた。入力は言葉で書く（番地の形はこのファイルに写さない）
+    - 範囲の表記だけの行: rc=0
+    - 範囲の表記と、同じ行に CGNAT の範囲内の実番地の形: rc=1
+    - 範囲の表記に続けて、カンマで範囲内の実番地: rc=1
+    - `/100` と書き誤った表記: rc=1
+  - **壊して走らせた。** `git show 59927955e:tools/check-private.sh` を `tools/.cv3-prev.sh` に写した。これは 1 つ前の版で、`allow` に `\b100\.64\.0\.0/10\b` を足し、**行ごと**通していた
+    - `--self-test` は rc=0（「OK check-private の自己検査」）
+    - 同じ行に実番地を持つ入力は **rc=0 で通った**。今の木では rc=1
+    - 写しは消した
+  - **自己検査の中身。** `--self-test` が見るのは、`CHECK_PRIVATE_EXTRA` に差し込んだ語で落ちることだけ（`check-private.sh:32〜45`）。番地の形の許しは見ていない。CI は `ci.yml:239` で `--self-test`、`:931` で本番の走りをするだけ
+  - **小さな抜け（実測）。** 範囲の表記の直後に `.` で番地が続く書き方（表記の `/10` が RFC1918 の `10.` の番地の頭を兼ねる形）は、今の木で rc=0 だった。`strip` の後ろの `([^0-9]|$)` が `.` を区切りとみなし、続く番地の頭まで消すため。不自然な書き方なので、これだけでは指摘にしない
+- kind: technical
+- 提案:
+  - `--self-test` に 2 つの入力を足す。範囲の表記だけの行は通ること、同じ行に範囲内の実番地があれば落ちること
+  - 入力の番地は、試験の中で組み立てる（この検査が自分の台本を飛ばすのと同じ扱い）
+
+---
+
+## 手ごとの記録（3 回目）
+
+- 手 1: 新しい期待値の直書きは無い（`crates` の差分 0）。restic の `--time` の形は、restic 0.18.1 そのものに渡して、もう一度確かめた（R24）
+- 手 2:
+  - `check-private.sh` は、壊した 1 つ前の版で `--self-test` が緑のまま、実番地を通した（R32）
+  - `check-offsite.sh` は本番・`--self-test` とも rc=0。`crates` が変わっていないので、2 回目の複製で壊した結果（rc=1）をそのまま使う
+  - 送る経路の 3 つの拒む分岐を外しても落ちる試験が無い件は、2 回目の R31 のまま（コードが同じ）
+- 手 3:
+  - `check_scenarios.py` は rc=0
+  - 印の先の試験は 2 回目から変わっていない（R27・R28・R31 の観測の階層の違いは開いたまま）
+- 手 4:
+  - 決定の値を書き換えたときに落ちる試験は、2 回目から増えていない（R31。`crates` の差分 0）
+  - 今回は値を書き換えて走らせ直していない
+- 手 5:
+  - 2.1・7.1・8.1・9.1 を実測し、rc=101 だった
+  - 11.1 は同じ失敗から rc≠0（R26）
+  - 2.2・3.1〜6.2・10.1・10.2・13.1 の走らせたものは rc=0
+  - 本数: server の `st31_` 97 本（65+32）、setup の `st31_` 20 本
+- 手 6: 新しい経路は探していない。写しや記録の印を失う経路は、2 回目の R27（discarded）・R28・R29・R30 が開いたまま
+- 手 7: 該当なし（`python3 scripts/plan_fix.py pending openspec/changes/st31-offsite-encrypted-copy` は `[]`、rc=0）
+
+## code-verify の結論
+- 結論: 申告と実測が不一致（9 件。2 回目の R24〜R31 の 8 件は直しの commit が無く開いたまま、新しく R32）。検証コマンドが rc≠0 なのは、2 回目と同じ 2.1・7.1・8.1・9.1・11.1 の 5 件。重いのは R24（本番の送りが毎回、restic に `--time` を拒まれる）・R27（時計が先へ進んだ回の守りが本番に届かない。irreversible・discarded）・R25（Linux の CI と Windows の通しが、試験の rest-server へ送れない）
+- 確かめた範囲: 2 回目からの差分（`check-private.sh` だけ）、Task 2.1 の本文のコマンド、rest-server つきの server の `st31_` 97 本（素の環境と、許す網を足した環境）、setup の `st31_` 20 本、restic 0.18.1 への `--time` の直の実行、`check-offsite.sh`・`install-check.sh --self-test` / `--check-coverage`・`check_scenarios.py`、`check-private.sh`（本番・`--self-test`・試しの入力 6 つ・1 つ前の版で壊した走り）、13.1 の `ci.yml` の grep、PR と CI の run の有無、`plan_fix.py pending`
+- 見ていない範囲: Windows 向けの clippy（13.1）と `st30_`、R27〜R31 の走らせ直し（`crates` の差分 0 を根拠に引き継いだ）、`cargo test --workspace`（11.1）の走らせ直し、1.x・10.3・10.4、7.1〜9.1・11.1 の本文のコマンドそのもの（`up` / `down` を外し、同じ絞りで走らせた）、Windows の実機と CI の `install-windows`（PR も run も無い）、本人の機器と Tailscale（12.1）、再起動をまたぐ送りの途中・応答が読めない・件数が合わない経路
