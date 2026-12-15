@@ -141,7 +141,7 @@ capture_pending_ids() {
     [[ "$REHEARSAL_WORK/pending.ids" == "$work/pending.ids" ]] ||
       cp "$REHEARSAL_WORK/pending.ids" "$work/pending.ids"
   else
-    jq -er 'select(.id != null) | .id' "$state_dir/outbox.jsonl" >"$work/pending.ids" 2>/dev/null ||
+    jq -er 'select(.id != null) | .id' "$state_dir/outbox.jsonl" 2>/dev/null | tr -d '\r' >"$work/pending.ids" ||
       die '移行前の未送信 ID を控えられない'
   fi
   [[ -s "$work/pending.ids" ]] || die '移行前の未送信 ID が無い'
@@ -323,6 +323,17 @@ EOF
   grep -q '^setup:install ' "$work/calls" || die '旧版・新版 server の install が無い'
   grep -q '^--config-from-env --install-autostart$' "$work/run/rehearsal.log" || die '新版 collector の自動起動が無い'
   test -s "$work/run/pending.ids" && test -s "$work/run/server.received.ids" || die '未送信 ID の受け渡しを検証していない'
+
+  mkdir -p "$work/crlf-state" "$work/crlf-capture"
+  printf '{"id":"crlf-pending-id"}\n' >"$work/crlf-state/outbox.jsonl"
+  cat >"$fakebin/jq" <<'EOF'
+#!/usr/bin/env bash
+printf 'crlf-pending-id\r\n'
+EOF
+  chmod +x "$fakebin/jq"
+  REHEARSAL_FAKE=0 PATH="$fakebin:$PATH" capture_pending_ids "$work/crlf-capture" "$work/crlf-state"
+  [[ "$(<"$work/crlf-capture/pending.ids")" == 'crlf-pending-id' ]] ||
+    die 'Windows jq の CRLF を未送信 ID から除去していない'
 
   mkdir -p "$work/refused"
   printf '2\n' >"$work/refused/pending"
