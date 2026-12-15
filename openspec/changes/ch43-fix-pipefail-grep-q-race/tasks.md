@@ -53,14 +53,14 @@
 
 ## Task 3: 残りの行を書き換える
 
-- [ ] 3.1 `tools/release/` の下の、洗い出しが拾った行を design D4 の規則（`head`・`grep -m`・`awk` の `exit` は D4 の表）で書き換える（否定の形を含む）。書き換える行の左に、終わらない命令（`tail -f`・`-d` の無い `logcat`・`yes`・`/dev/urandom`・`/dev/zero`）が無いことを書き換えのときに見る。
+- [x] 3.1 `tools/release/` の下の、洗い出しが拾った行を design D4 の規則（`head`・`grep -m`・`awk` の `exit` は D4 の表）で書き換える（否定の形を含む）。書き換える行の左に、終わらない命令（`tail -f`・`-d` の無い `logcat`・`yes`・`/dev/urandom`・`/dev/zero`）が無いことを書き換えのときに見る。
   検証: `bash -c 'out=$(bash openspec/changes/ch43-fix-pipefail-grep-q-race/scan-grep-q.sh); rc=$?; if grep -E "^tools/release/" <<<"$out"; then exit 1; fi; test "$rc" -le 1'` rc=0
-- [ ] 3.2 `tools/` のそれ以外（`.` で読まれる `tools/*.d/` の節を含む）の、洗い出しが拾った行を同じ規則で書き換える。
+- [x] 3.2 `tools/` のそれ以外（`.` で読まれる `tools/*.d/` の節を含む）の、洗い出しが拾った行を同じ規則で書き換える。
   検証: `bash openspec/changes/ch43-fix-pipefail-grep-q-race/scan-grep-q.sh` rc=0
-- [ ] 3.3 書き換えが D4 の規則どおりで（`--check-diff` は、行をまたぐパイプをつないだ文の左に終わらない命令が無いことも見る。design D5）、書き換えたスクリプトが構文として読めることを確かめる。
+- [x] 3.3 書き換えが D4 の規則どおりで（`--check-diff` は、行をまたぐパイプをつないだ文の左に終わらない命令が無いことも見る。design D5）、書き換えたスクリプトが構文として読めることを確かめる。
   検証: `bash -c 'b=$(git merge-base origin/main HEAD) || exit 1; bash openspec/changes/ch43-fix-pipefail-grep-q-race/scan-grep-q.sh --check-diff "$b"'` rc=0
   検証: `bash -c 'b=$(git merge-base origin/main HEAD) || exit 1; git diff --name-only "$b" -- tools > "$TMPDIR/changed" || exit 1; test -s "$TMPDIR/changed" || exit 1; while IFS= read -r f; do bash -n "$f" || exit 1; done < "$TMPDIR/changed"'` rc=0
-- [ ] 3.4 書き換えたスクリプトのうち、CI が `--self-test` で走らせているものが、書き換えの後も通ることを確かめる（自己試験がスクリプトの文面を `sed` で書き換えて試す所が、書き換えた行を的にしていないかも、ここで分かる）。
+- [x] 3.4 書き換えたスクリプトのうち、CI が `--self-test` で走らせているものが、書き換えの後も通ることを確かめる（自己試験がスクリプトの文面を `sed` で書き換えて試す所が、書き換えた行を的にしていないかも、ここで分かる）。
   検証: `bash -c 'b=$(git merge-base origin/main HEAD) || exit 1; bash openspec/changes/ch43-fix-pipefail-grep-q-race/scan-grep-q.sh --self-tests "$b"'` rc=0
   絞った検証: `tools/release/install-check.sh --self-test` rc=0
 
