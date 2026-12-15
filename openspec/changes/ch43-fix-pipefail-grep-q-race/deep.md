@@ -49,6 +49,9 @@
 ### Q5. 本物の違反（状態の置き場の下の update に更新係の読み）が見つかった後の CH43 の進め方
 
 - 問い: 書き換えた判定が見つけた ACL の違反を、どこで直してから CH43 を merge するか
-- 答え: (未回答)
+- 答え: 別の change で直し、CH43 は待つ（本人の選択。推奨と同じ選択肢・補足なし。deep-answers-3.txt）
 - 推奨: 別の change で製品（ACL か正典の Scenario）を直し、それが main に入ってから CH43 の CI を回し直す（CH43 は待つ）
 - 出所: design D6、tasks 5.1、PR #522 の CI run 49616288008（install-windows）
+- 決まったこと: CH43 は CI のスクリプトだけの change のまま、インストーラの ACL にも正典の Scenario にも触れない（Q3 の答えどおり）。
+  状態の置き場の下の `update` に付いた更新係の読みの直し方（読みを外すか、正典の例外にするか）は、直す側の別の change で決める。
+  その change が main に入った後に CH43 の CI（install-windows）を回し直し、緑になってから merge する
