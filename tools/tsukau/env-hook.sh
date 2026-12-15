@@ -615,7 +615,10 @@ down_pc() {
       if [ "$rrc" != 0 ]; then left="$left sandbox:unknown（wsb-list）"
       else
         while IFS= read -r candidate; do [ -z "$candidate" ] || grep -qxF "$candidate" "$STATE/sandbox-before" 2>/dev/null || new_ids+=("$candidate"); done <<<"$running"
-        [ "${#new_ids[@]}" = 0 ] || left="$left sandbox:unknown(${new_ids[*]})"
+        # start は成功したのに ID を確定できなかった。まだ list に現れない
+        # Sandbox もあり得るので、一覧の差分が空でも「残りなし」とは言わない。
+        if [ "${#new_ids[@]}" = 0 ]; then left="$left sandbox:unknown"
+        else left="$left sandbox:unknown(${new_ids[*]})"; fi
       fi
     fi
   elif [ -n "$id" ] && [ -z "$wsb" ]; then
@@ -1162,7 +1165,9 @@ case "$cmd" in
       probe.ps1) v="FAKE_PROBE_$1"; vr="FAKE_PROBE_${1}_R"; [ -e "$d/route6" ] && [ -n "${!vr:-}" ] && v="$vr"
         printf '%s\n' ${!v} >"$out" ;;
       route6.ps1) if [ "$1" = add ]; then touch "$d/route6"; echo route6=added >"$out"; else rm -f "$d/route6"; echo route6=removed >"$out"; fi ;;
-      install-server.ps1) cp "$share/in/pw.txt" "$d/pw-seen"; rm -f "$share/in/pw.txt"; echo server=ok >"$out" ;;
+      install-server.ps1) [ -f "$share/pc/server-port.txt" ] || exit 1
+        cp "$share/pc/server-port.txt" "$d/server-port-seen"
+        cp "$share/in/pw.txt" "$d/pw-seen"; rm -f "$share/in/pw.txt"; echo server=ok >"$out" ;;
       start-collector.ps1) echo "ready_exists=$([ -e "${FAKE_STATE:-/nonexistent}/ready" ] && echo 1 || echo 0)" >>"$log"; echo collector=running >"$out" ;;
       block.ps1) echo "mode=$1" >"$out"; [ -n "${FAKE_BLOCK_NO_ALLOW:-}" ] || echo outbound-allow=off >>"$out"
         [ "$1" != allow-external ] || cp "$share/in/ranges.txt" "$d/ranges-seen" 2>/dev/null ;;
@@ -1227,6 +1232,10 @@ EOF2
   # --- 全部が通る 1 回目。後の Scenario がこの回を見る
   pc_up pc3 || ng "PC の相手が rc≠0 で終わった: $(cat "$pb/pc3.out")"
   local log3 guide3 ready3; log3="$(pclog pc3)"; ready3="$pb/pc3/ready"; guide3="$(sed -n 's/^GUIDE=//p' "$ready3")"
+
+  # 試験: install-server が読む port は、Sandbox へ渡す共有の pc/ に必ず写す
+  chk "PC server の port は共有の pc/server-port.txt にあり、install-server が同じ値を読める" \
+    '[ -s "$pb/pc3.f/server-port-seen" ] && cmp -s "$HOOK_DIR/pc/server-port.txt" "$pb/pc3.f/server-port-seen"'
 
   # Scenario: Sandbox は網をつないで起こす
   chk "wsb start は 1 回だけ呼ばれ、渡した設定に <Networking>Disable</Networking> も網の要素も無く、メモリは 4096 MB で zip は読むだけ" \
@@ -1313,6 +1322,12 @@ PY'
   chk "起動後に増えた Sandbox が 2 つなら ready に UNAVAILABLE= があり、サーバのインストールも connect も呼ばれない" \
     'grep "^UNAVAILABLE=" "$pb/pc13b/ready" | grep -q "id を読めない" && ! grep -q "install-server.ps1\|^connect" "$(pclog pc13b)"'
 
+  # 試験: start 成功後に id も一覧の差分も得られなければ、未知の Sandbox が残る側へ倒す
+  pc_up pc13c FAKE_START_NO_ID=1 FAKE_START_NO_LIST=1
+  pc_env pc13c FAKE_START_NO_ID=1 FAKE_START_NO_LIST=1 bash "$hook" down "$repo" "$pb/pc13c" pc >"$pb/pc13c.down" 2>&1; echo $? >"$pb/pc13c.down.rc"
+  chk "start が成功しても id と一覧の差分を読めない回は、down が sandbox:unknown を残りとして rc≠0 で返す" \
+    'grep -q "^UNAVAILABLE=.*id を読めない" "$pb/pc13c/ready" && [ "$(cat "$pb/pc13c.down.rc")" != 0 ] && grep -q "sandbox:unknown" "$pb/pc13c.down"'
+
   # Scenario: 塞ぐ台本が既定の何でも通す規則を切れた印を返さなければ、何も入れずに断る
   pc_up pc14 FAKE_BLOCK_NO_ALLOW=1
   chk "outbound-allow=off を返さない塞ぐ台本では、ready に UNAVAILABLE= があり、理由に Container: allow outbound と outbound-allow=off があり、サーバのインストールも connect も呼ばれない" \
@@ -1365,15 +1380,22 @@ PY'
   chk "偽の wsb は exec --id sb-1 -r ExistingLogin で呼ばれ、pc.sh の標準出力は hello である" \
     'grep -q "exec id=sb-1 role=ExistingLogin script=" "$pb/ex.f/wsb.log" && [ "$exout" = hello ]'
 
-  # 試験: PC の口の wsb exec が戻らなくても、上限で止まり呼んだ側のプロセス組に残らない
-  exrc=0
-  env -i PATH="$seat_path" FAKE_DIR="$pb/ex.f" FAKE_SHARE="$pb/ex.share" TSUKAU_TEST_WSB="$pb/wsb" TSUKAU_STATE="$pb/ex" \
-    TSUKAU_TEST_PC_EXEC_LIMIT_S=1 FAKE_EXEC_HANG=1 bash "$HOOK_DIR/pc.sh" exec 'Write-Output never' >/dev/null 2>&1 || exrc=$?
-  # timeout が殺した偽 wsb の PID が、呼び出し元の終了後にも残っていないことを
-  # 観測する。文字列の grep では process group の片付けを担保できない。
+  # 試験: PC の口の wsb exec が戻らない間も、wsb は呼んだ側と同じ
+  # process group にいる。上位の cancel が group を止めた後に残らないことも見る。
+  setsid env -i PATH="$seat_path" FAKE_DIR="$pb/ex.f" FAKE_SHARE="$pb/ex.share" TSUKAU_TEST_WSB="$pb/wsb" TSUKAU_STATE="$pb/ex" \
+    TSUKAU_TEST_PC_EXEC_LIMIT_S=30 FAKE_EXEC_HANG=1 bash "$HOOK_DIR/pc.sh" exec 'Write-Output never' >/dev/null 2>&1 &
+  exrunner=$!
+  for _ in $(seq 1 50); do [ -s "$pb/ex.f/wsb-hang.pid" ] && break; sleep 0.1; done
   exhang="$(cat "$pb/ex.f/wsb-hang.pid" 2>/dev/null || true)"
-  chk "戻らない wsb exec は上限後に rc=124 になり、その子プロセスを残さない" \
-    '[ "$exrc" = 124 ] && [ -n "$exhang" ] && ! kill -0 "$exhang" 2>/dev/null'
+  exrunner_pgid="$(ps -o pgid= -p "$exrunner" 2>/dev/null | tr -d ' ')"
+  exhang_pgid="$(ps -o pgid= -p "$exhang" 2>/dev/null | tr -d ' ')"
+  kill -TERM -- "-$exrunner" 2>/dev/null || true
+  wait "$exrunner" 2>/dev/null; exrc=$?
+  for _ in $(seq 1 20); do kill -0 "$exhang" 2>/dev/null || break; sleep 0.1; done
+  exalive=0; kill -0 "$exhang" 2>/dev/null && exalive=1
+  [ "$exalive" = 0 ] || kill -KILL "$exhang" 2>/dev/null || true
+  chk "戻らない wsb exec は呼んだ側と同じ process group に入り、group の停止後に残らない" \
+    '[ -n "$exhang" ] && [ "$exrunner_pgid" = "$exhang_pgid" ] && [ "$exrc" != 0 ] && [ "$exalive" = 0 ]'
 
   # 試験（spec の Scenario ではない）: Sandbox の中の台本の引数は、空白と PowerShell のメタ文字を含んでも共有ファイルでそのまま渡す
   env -i PATH="$seat_path" FAKE_DIR="$pb/ex.f" FAKE_SHARE="$pb/ex.share" TSUKAU_TEST_WSB="$pb/wsb" TSUKAU_STATE="$pb/ex" \
@@ -1497,6 +1519,11 @@ echo "  PID COMMAND"; echo "    1 /sbin/init"
 [ -z "${FAKE_PS_AVD:-}" ] || echo "  4242 /x/qemu/qemu-system-x86_64 -avd ashiato-tsukau-api35 -port 5600"
 exit 0
 EOF2
+  cat >"$ab/bin/readlink" <<'EOF2'
+#!/usr/bin/env bash
+if [ -n "${FAKE_BOX_NS_FAIL:-}" ] && [[ "${*: -1}" == */ns/net ]]; then exit 1; fi
+exec /usr/bin/readlink "$@"
+EOF2
   cat >"$ab/gradlew" <<'EOF2'
 #!/usr/bin/env bash
 d="${FAKE_DIR:?}"
@@ -1569,6 +1596,11 @@ EOF2
   ph_up ph4 FAKE_ETH0=1; ph_down ph4
   chk "箱の中の網の一覧に eth0 があれば、ready に UNAVAILABLE= があり、偽の emulator は呼ばれず、起動の台本と偽の gradlew も呼ばれない" \
     'unav ph4 && [ ! -e "$ab/ph4.f/emulator.log" ] && [ ! -e "$ab/ph4.rec" ] && [ ! -e "$ab/ph4.f/gradlew.log" ]'
+
+  # 試験: 箱の network namespace を読めなければ、PID だけを信じて続けない
+  ph_up ph4b FAKE_BOX_NS_FAIL=1; ph_down ph4b FAKE_BOX_NS_FAIL=1
+  chk "box.ns を読めないと ready に UNAVAILABLE= があり、偽の emulator と gradlew は呼ばれない" \
+    'unav ph4b && grep -q "名前空間を読めない" "$ab/ph4b/ready" && [ ! -e "$ab/ph4b.f/emulator.log" ] && [ ! -e "$ab/ph4b.f/gradlew.log" ]'
 
   # Scenario: 橋を渡す道具が無ければ、何も起こさずに断る
   ph_up ph5 TSUKAU_TEST_SOCAT="$ab/nai/socat"; ph_down ph5
@@ -1756,6 +1788,24 @@ EOF2
   chk "box.ns と違う名前空間の box.pid のプロセスは生きていて、down は rc=0" \
     '! dead "$box_f" && [ "$(cat "$ab/dn4.down.rc")" = 0 ]'
   kill "$box_f" 2>/dev/null; wait "$box_f" 2>/dev/null
+
+  # 試験: starttime が別の値なら、状態に残った PID へ信号を送らない
+  sleep 600 & local box_g=$!
+  down_build dn5 emulator-5600 "$box_g"
+  echo 0 >"$ab/dn5/emu.start"
+  ph_down dn5
+  chk "emu.start と一致しない emulator PID は生きたままで、down は残りとして rc≠0 で返す" \
+    '! dead "$(cat "$ab/dn5/emu.pid")" && [ "$(cat "$ab/dn5.down.rc")" != 0 ]'
+  kill "$(cat "$ab/dn5/emu.pid")" "$box_g" 2>/dev/null; wait "$(cat "$ab/dn5/emu.pid")" "$box_g" 2>/dev/null
+
+  # 試験: starttime の記録が欠けた PID も、別プロセスかもしれないため止めない
+  sleep 600 & local box_h=$!
+  down_build dn6 emulator-5600 "$box_h"
+  rm -f "$ab/dn6/emu.start"
+  ph_down dn6
+  chk "emu.start が無い emulator PID は生きたままで、down は残りとして rc≠0 で返す" \
+    '! dead "$(cat "$ab/dn6/emu.pid")" && [ "$(cat "$ab/dn6.down.rc")" != 0 ]'
+  kill "$(cat "$ab/dn6/emu.pid")" "$box_h" 2>/dev/null; wait "$(cat "$ab/dn6/emu.pid")" "$box_h" 2>/dev/null
 
   [ "$fail" = 0 ] || { echo "env-hook.sh --self-test: 落ちた" >&2; return 1; }
   echo "env-hook.sh --self-test: 通った"

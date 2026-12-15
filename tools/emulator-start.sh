@@ -38,11 +38,11 @@ emu_pid_alive() {
 }
 
 # PID は wait 後に別のプロセスへ再利用されうる。起動時の /proc starttime が
-# 残っている場合は、同じプロセスであることも確認してから信号を送る。
+# 無い回も、同じプロセスだと確かめられないので信号を送らない。
 emu_pid_is_ours() {
   local now
   emu_pid_alive || return 1
-  [ -n "${EMU_START:-}" ] || return 0
+  [ -n "${EMU_START:-}" ] || return 1
   now="$(awk '{print $22}' "/proc/$EMU_PID/stat" 2>/dev/null)"
   [ -n "$now" ] && [ "$now" = "$EMU_START" ]
 }

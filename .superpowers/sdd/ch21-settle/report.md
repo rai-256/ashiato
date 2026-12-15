@@ -30,3 +30,16 @@
 - `python3 scripts/review_triage.py . ch21-trial-use-before-verify --no-verdict`: PASS（`triage: OK`）。
 - `bash -n tools/tsukau/env-hook.sh tools/tsukau/phone.sh tools/tsukau/verify-batch.sh tools/emulator-start.sh`: PASS。
 - `tools/tsukau/verify-batch.sh --self-test`: 実行開始後、実行枠の 30 秒上限までのログでは prep の自己試験は PASS。完走結果は回収できず、PASS の根拠には用いない。
+
+## settle（R47・R48・R56〜R58）
+
+- R47: `setsid` で隔離した呼び出し中の偽 `wsb` が呼んだ側と同じ process group にいること、および group 停止後に残らないことを自己試験で観測した。`--foreground` を外すと PGID 比較が落ちる。
+- R48: `box.ns` を読めない回は emulator/gradlew を呼ばず UNAVAILABLE になること、PC の `install-server.ps1` が共有された `pc/server-port.txt` を読むことを、偽の実行経路で確認した。
+- R56: start 成功後に id と一覧差分を得られない回を、down が `sandbox:unknown` として rc≠0 で残すよう修正し、自己試験を追加した。
+- R57: 不一致の `emu.start` を持つ生きた PID に down が信号を送らず、残りとして rc≠0 で返す自己試験を追加した。
+- R58: `emu.start` が欠けた場合も PID を信用せず信号を送らないよう修正し、自己試験を追加した。
+
+検証:
+
+- `bash -n tools/tsukau/env-hook.sh tools/tsukau/pc.sh tools/emulator-start.sh`: PASS。
+- `tools/tsukau/env-hook.sh --self-test`: PASS（92 秒、88 checks。ログ: `.superpowers/sdd/logs/20261215-215901-ch21-settle-selftest-2.log`）。

@@ -746,7 +746,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 根拠: `check_scenarios.py . ch21-trial-use-before-verify` → rc=0。ただし `[warn] spec に無い Scenario を指す印: PCの口のwsbexecが戻らなくても、上限で止まり呼んだ側のプロセス組に残らない (tools/tsukau/env-hook.sh)` が出る。chk（env-hook.sh:1347-1348）は `[ "$exrc" = 124 ] && grep -q "timeout --foreground" "$HOOK_DIR/pc.sh"` だけを見る。B1b（`pc.sh:45` の実行行から `--foreground` を外し、注釈に `timeout --foreground` を残す）で `env-hook.sh --self-test` は rc=0（80 秒）だった。素の `timeout` でも rc は 124 になるので、効いているのは grep だけである（R20 と同じ型）
 - kind: technical
 - 提案: 印を普通の注釈にするか、spec に Scenario を足す。観測するなら、呼んだ側のプロセス組に killpg を送り、偽の wsb がその後に生きていないことを見る
-- 処置: fixed design.md —— Scenario 印を外し、timeout 後に偽 wsb の PID が残っていないことを自己試験で観測するようにした。
+- 処置: fixed D4 —— `setsid` で分けた呼び出し中に偽 `wsb` の PGID が呼んだ側と一致することを観測し、その process group を TERM した後に PID が残らない自己試験へ替えた。`--foreground` を外すと PGID 比較が落ちる。
 - 判定: NOT ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）: env-hook.sh の新しい試験は rc=124 と PID が残らないことだけを見る。素の timeout でも通るので、--foreground を外しても落ちない。プロセス組に残らないことは観測していない
 
 ## R48. R43（box.ns）と R45 の 2（server-port.txt）の直しを戻しても、自己試験は通る
@@ -754,7 +754,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 根拠: B2（env-hook.sh:734-735 の「読めない・空なら UNAVAILABLE」を `|| true` に戻す）でも、B5（env-hook.sh:453 で `pc/server-port.txt` を共有へ写さない）でも、`env-hook.sh --self-test` は rc=0（79 秒・81 秒）だった。box.ns を確かめる試験は dn4（env-hook.sh:1724-1726。名前空間が違う場合）しかない。server-port.txt を写さない誤りは、本物の Sandbox（8.1）の中で `install-server.ps1` が読むまで見えない。8.1 は数分かかるうえ CI では走らない
 - kind: technical
 - 提案: 偽の readlink（または読めない box.pid）で ready に UNAVAILABLE= が出ることを見る試験と、偽の wsb の共有に `pc/server-port.txt` があることを見る試験を 1 つずつ足す
-- 処置: fixed design.md —— box と子プロセスに起動時の `/proc` starttime を記録し、記録と一致しない PID には片付けで信号を送らない側へ寄せた。
+- 処置: fixed D22 —— `box.ns` を読めないと emulator/gradlew を呼ばず UNAVAILABLE にする自己試験と、PC の `install-server.ps1` が共有した `pc/server-port.txt` を読む自己試験を足した。B2/B5 を戻すとそれぞれ落ちる。
 - 判定: NOT ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）: B2（box.ns を読めなくても通る）と B5（server-port.txt を共有へ写さない）を戻したときに落ちる試験が diff に無い。starttime 照合を足しただけ
 
 ## R49. Task 14 の PASS は 2 度目の試しで取れた。1 度目の失敗（回 3 で DB の port が `address already in use`）は、誰がその port を持っていたかを特定していない。2026-12-12 の FAIL は、2 本の real-check-android が同じ port で並走していた疑いがある
@@ -845,13 +845,16 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 成果物: tools/tsukau/env-hook.sh（FAKE_START_NO_LIST）
 - 根拠: tools/tsukau/env-hook.sh（FAKE_START_NO_LIST）（re-review 10 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed D3 —— `FAKE_START_NO_ID=1 FAKE_START_NO_LIST=1` で start 成功・id 不明・一覧差分なしを再現し、down が `sandbox:unknown` を残りとして rc≠0 にする自己試験を追加した。実装も、差分が空でも未知の Sandbox を「残りなし」と読まない。
 
 ## R57. R53 の starttime 不一致のとき信号を送らないことを確かめる試験が無い。既存の down の試験は、一致する値を書き足して通るようにしただけ。
 - 成果物: tools/tsukau/env-hook.sh（pid_is_ours）
 - 根拠: tools/tsukau/env-hook.sh（pid_is_ours）（re-review 10 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed D22 —— 実際に生きた emulator PID の `emu.start` を不一致値へ替えて down を走らせ、PID が生きたまま・rc≠0 で残りになることを自己試験で確認する。
 
 ## R58. EMU_START が空なら starttime を照合せず PID だけを信じる。emu.start が欠けた回は、従来の弱い判定に戻る。
 - 成果物: tools/emulator-start.sh（emu_pid_is_ours）
 - 根拠: tools/emulator-start.sh（emu_pid_is_ours）（re-review 10 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed D22 —— `emu_pid_is_ours` は starttime が無いときも false に倒すよう直し、`emu.start` を消した生きた PID が down で止められず rc≠0 の残りになる自己試験を追加した。
