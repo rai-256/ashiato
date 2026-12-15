@@ -66,7 +66,9 @@ patterns=(
   '\b172\.(1[6-9]|2[0-9]|3[01])\.[0-9]{1,3}\.[0-9]{1,3}\b'
 )
 # 雛形・説明のための書き方は通す（**実値でないと分かる形だけ**）
-allow='example\.ts\.net|tailXXXXXX\.ts\.net|<[^>]*>\.ts\.net|\.ts\.net` *$'
+# `100.64.0.0/10` は CGNAT の範囲そのもの（RFC 6598 の公開の定義。手元の機械の番地ではない）。
+# ST31 の送信先判定の既定と、それを引く文書・レビューが書く（2026-12-15 code_verify の記録が止まった）
+allow='example\.ts\.net|tailXXXXXX\.ts\.net|<[^>]*>\.ts\.net|\.ts\.net` *$|\b100\.64\.0\.0/10\b'
 
 # この検査自身はパターンを持っているので見ない
 self='tools/check-private.sh'
