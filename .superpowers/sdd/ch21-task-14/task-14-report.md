@@ -36,3 +36,9 @@
 
 - 最初の `verify-run 14.1` は DB ポート `55460` の一時的な `address already in use` で `BLOCKED_INFRA` になったが、残留コンテナ・プロセス・待ち受けは無く、再実行で PASS した。
 - 最終 PASS の verify-run には harness の一時フォルダ 6 件の残留注意（`adb.0.log`、`android-yosis`、`hostapd_*.conf`、`node-compile-cache`）が出た。検証結果は PASS だが、これらは harness/Android 実行環境由来の注意として証跡に残っている。
+
+## Fix report（review 1 F1）
+
+- `premises.md` の Task 10.1 が名指す 7 行について、2026-12-15 の「片付けを変えた後の経路（box.ns）」での 3 回実測を「確かめ方」列から「結果」列へ移した。
+- 検査: 対象 7 行の結果列に `2026-12-15` と `box.ns` があり、確かめ方列に同日付が無いことを確認する Python チェック — `7/7 対象行の結果列を確認`
+- `git diff --check` — PASS
