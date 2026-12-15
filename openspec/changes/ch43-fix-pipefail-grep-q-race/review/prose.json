@@ -1,0 +1,17 @@
+{
+ "tool": "yomiyasu",
+ "version": "2.4.0",
+ "source": "prose.final.md",
+ "fields": 79,
+ "applied": [
+  "impact.problem",
+  "walkthroughs[W1].exceptions[0].text",
+  "walkthroughs[W2].why",
+  "sections.uses.tldr",
+  "points[match.2].text",
+  "impact.rules[R1].legit"
+ ],
+ "kept": [],
+ "missing": [],
+ "unknown": []
+}
