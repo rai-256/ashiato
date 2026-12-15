@@ -1308,3 +1308,4 @@ rest-server は、各コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 成果物: crates/server/src/backup/run.rs
 - 根拠: crates/server/src/backup/run.rs:895（re-review 3 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed 6.1

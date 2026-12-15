@@ -723,6 +723,23 @@ mod flow {
         );
     }
 
+    // R73: 鍵を失った後の回も、鍵を失う前の暗号化回が残した平文の一時の場所を消す
+    #[tokio::test]
+    async fn st31_local_enc_flow_missing_key_round_clears_stale_staging() {
+        let site = site_with_originals().await;
+        // 鍵の置き場は空のまま。前の暗号化回が途中で止まって平文の DB を残した
+        let stale = site.path("state/backups/staging/old-set/db");
+        fs::create_dir_all(&stale).unwrap();
+        fs::write(stale.join("base.tar"), MARK).unwrap();
+
+        take(&site, &settings(&site, true), SetKind::Full)
+            .await
+            .unwrap();
+
+        assert!(staging_is_empty(&site));
+        assert!(!site.path("state/backups/staging/old-set").exists());
+    }
+
     // Scenario: 暗号化を入れたまま鍵を読めない回は、既定の置き場に暗号化せずに取る
     #[tokio::test]
     async fn st31_local_enc_flow_missing_key_takes_a_plain_set_in_the_default_place() {

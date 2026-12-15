@@ -890,23 +890,27 @@ pub async fn run_to(
 ) -> Result<CompletedSet, FailureReason> {
     let mut status = read_status(config);
     // 前の暗号化回が停止・失敗して残した平文の DB（と解いた親の目録）は、次の回を始める前に消す。
+    // 鍵を読めない回も消す（鍵を失う前の暗号化回が残したものを、鍵が戻るまで置きっぱなしにしない）。
+    // 作り直すのは、この回が鍵を使うときだけ。
     // 予定の仕事は 1 つずつしか走らないため、ここで別の回の staging を消すことはない。
-    if config.local_read_key.is_some() {
-        let staging = config.state_dir.join("staging");
-        blocking(move || {
-            if staging.exists() {
-                remove_tree(&staging)?;
-            }
-            // The first round after install may run before `backups` exists.
-            if let Some(parent) = staging.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            private_dir_builder().create(&staging)
-        })
-        .await
-        .and_then(Result::ok)
-        .ok_or(FailureReason::DbCopyFailed)?;
-    }
+    let staging = config.state_dir.join("staging");
+    let recreate = config.local_read_key.is_some();
+    blocking(move || -> io::Result<()> {
+        if staging.exists() {
+            remove_tree(&staging)?;
+        }
+        if !recreate {
+            return Ok(());
+        }
+        // The first round after install may run before `backups` exists.
+        if let Some(parent) = staging.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        private_dir_builder().create(&staging)
+    })
+    .await
+    .and_then(Result::ok)
+    .ok_or(FailureReason::DbCopyFailed)?;
     // 回の始めに印があるときだけ消す（回の途中に置かれた印は次の回に効かせる）
     let restored = config.restored_mark().try_exists().unwrap_or(true);
     let started = clock();
