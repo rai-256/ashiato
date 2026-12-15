@@ -345,6 +345,12 @@ impl Restic {
     }
 
     fn command(&self) -> Result<crate::spawn::ChildCommand> {
+        // restic resolves host names itself. Check again immediately before
+        // every invocation, so a later DNS answer is never trusted from an
+        // earlier check (code.md R43).
+        if !super::target::repository_is_private(&self.repository)? {
+            anyhow::bail!("not_private_network");
+        }
         let mut command =
             crate::spawn::command(crate::spawn::Executable::Restic, &self.executable)?;
         command

@@ -440,6 +440,7 @@ rest-server は、この席が起こしたものではない既存の `ashiato-s
 - 処置: fixed 7.1
 
 ## R26. `[x]` の 2.1・7.1・8.1・9.1・11.1 は、今の木では検証コマンドが rc≠0 になる。直しの commit の後に走らせ直していない
+- 処置: fixed D13
 - 成果物: openspec/changes/st31-offsite-encrypted-copy/tasks.md:40〜43・97〜131 / openspec/changes/st31-offsite-encrypted-copy/evidence.jsonl / crates/server/src/st31_tests.rs:20〜33 / crates/server/src/spawn.rs:21〜41
 - 根拠:
   - **2.1。** Task 2.1 の検証コマンドをそのまま走らせると rc=101 だった。`st31_spawn_accepts_configured_tool_paths_without_filename_rewriting` は `r"C:\Program Files\PostgreSQL\bin\pg_dump.exe"` を渡す。Linux では `\` はパスの区切りでないので、`Path::file_name` は文字列の全体になり、`spawn.rs` の名前の照合を通らない（`610ad5d2b` で照合を入れた後に、この試験を直していない）
@@ -493,6 +494,7 @@ rest-server は、この席が起こしたものではない既存の `ashiato-s
 - 処置: fixed 7.1
 
 ## R29. 置き場を選んでいる（`ASHIATO_BACKUP_CHOSEN_DIR`）と、送りは既定の置き場しか見ない。新しい完全を送らないまま、状態は `ok` になる
+- 処置: fixed 7.1
 - 成果物: crates/server/src/backup/run.rs:230〜239・287〜289 / crates/server/src/backup/mod.rs:229〜236 / crates/server/src/offsite/sender.rs:170〜187
 - 根拠:
   - **一時の試験で確かめた**（`st31_tests.rs` に足して走らせ、戻した）。`ASHIATO_BACKUP_CHOSEN_DIR=<tmp>/drive` で `BackupConfig::from_values` を組んだ。出力は `config.offsite.sets_dir=<tmp>/state/backups/sets`（既定の置き場）で、選んだ置き場 `<tmp>/drive/ashiato-backups/sets` ではなかった
@@ -519,6 +521,7 @@ rest-server は、この席が起こしたものではない既存の `ashiato-s
 - 処置: fixed 6.1
 
 ## R31. 前回 fixed とした R8・R9・R10・R12 は、試験が 1 本も変わっていない。値を変えても全部通るまま
+- 処置: fixed D7
 - 成果物: crates/server/src/backup/encryption_tests.rs / crates/server/src/offsite/sender.rs / crates/server/src/offsite/retention.rs / crates/server/src/offsite/restic.rs:133 / crates/server/src/backup/encryption.rs:13 / crates/installer/src/offsite.rs:45
 - 根拠:
   - **試験の差分。** `git diff --stat 870a8bf3b..HEAD` に `encryption_tests.rs` は無い。`sender.rs` の試験の差分は、受け口の `expect` の 3 行だけだった（`fn st31_` も `Scenario` も増減 0）。`retention.rs` の試験の差分は整形だけだった
@@ -636,6 +639,7 @@ rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（
 ---
 
 ## R32. `check-private.sh` の「範囲の表記だけを消し、同じ行の実番地では止まる」を固定する検査が無い。1 つ前の行ごとの許しに戻しても `--self-test` は緑のまま
+- 処置: fixed 10.1
 - 成果物: tools/check-private.sh:69〜73・101 / .github/workflows/ci.yml:239・931
 - 根拠:
   - **今の木は効いている。** index の複製に試しのファイルを 1 つ stage して `--staged` で走らせた。入力は言葉で書く（番地の形はこのファイルに写さない）
@@ -783,6 +787,7 @@ rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（
 - 処置: fixed 7.1
 
 ## R43. The private-network check resolves the host name once, but restic resolves it again when it connects (TOCTOU / DNS rebinding). Nothing ties restic's connection to the addresses that were checked. Fix: give restic the checked IP, or re-check right before each restic call and accept the remaining risk on the record.
+- 処置: fixed 7.1
 - 成果物: crates/server/src/offsite/target.rs:96
 - 根拠: An attacker-controlled DNS name first answers with 100.64.x.x and passes `all_addresses_are_private`. It then answers with a public IP when restic connects, so encrypted backups go to an outside host against the design's network restriction.（確かさ 2）
 - kind: technical
@@ -810,6 +815,7 @@ rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（
 - 処置: fixed 4.1
 
 ## R47. `check_restic_vulnerabilities` fails whenever restic publishes any newer release, not only when there is a known vulnerability. It also runs on every `check-vulns.sh` call, including CI's `--base`. Fix: look restic up in OSV/GHSA (or only fail on releases marked as security fixes), or use the exception table with a deadline instead of matching the version exactly.
+- 処置: fixed 1.3
 - 成果物: tools/check-vulns.sh:49
 - 根拠: restic 0.18.2 is released with only feature changes. From then on every PR's `tools/check-vulns.sh --base` exits 1 with 「脆弱性の検査が必要」, so unrelated changes are blocked until someone bumps restic.lock.（確かさ 2）
 - kind: technical

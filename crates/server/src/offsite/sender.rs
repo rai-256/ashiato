@@ -129,6 +129,11 @@ impl Sender {
         self.retry_after
     }
     pub fn receive(&mut self, notice: BackupNotice) -> Result<()> {
+        // A scheduled run can write to a user-selected backup drive. Send that
+        // run rather than silently scanning the default location (code.md R29).
+        if let Some(sets_dir) = notice.set_dir.parent().filter(|path| path.is_dir()) {
+            self.config.sets_dir = sets_dir.to_path_buf();
+        }
         self.clock_notices.push(notice.clone());
         if notice.clock == ClockDecision::Behind {
             self.pending_clock = ClockDecision::Behind;
@@ -760,6 +765,29 @@ mod tests {
     }
 
     #[test]
+    fn st31_send_uses_the_directory_of_the_notified_set() {
+        let root = tempfile::tempdir().unwrap();
+        let chosen = root.path().join("chosen");
+        let name = "20261212T000000Z-full";
+        fs::create_dir_all(chosen.join(name)).unwrap();
+        let mut config = test_config(None, None);
+        config.sets_dir = root.path().join("default");
+        config.state_dir = root.path().join("state");
+        let mut sender = Sender::new(config).unwrap();
+        sender
+            .receive(BackupNotice {
+                kind: SetKind::Full,
+                set_dir: chosen.join(name),
+                verified: true,
+                clock: ClockDecision::Normal,
+                started_at: Utc::now(),
+                previous_started_at: None,
+            })
+            .unwrap();
+        assert_eq!(sender.config.sets_dir, chosen);
+    }
+
+    #[test]
     fn st31_send_resume_starts_after_existing_part() {
         let tags = vec![
             "set=20261212T000000Z-full".into(),
@@ -809,6 +837,7 @@ mod tests {
     #[test] // Scenario: 区切りの大きさは試験で差し替えられる
     fn st31_send_part_plan_is_bounded_and_ordered() {
         assert_eq!(part_plan(&[3, 4, 8], 5), vec![vec![0], vec![1], vec![2]]);
+        assert_eq!(DEFAULT_PART_BYTES, 2 * 1024 * 1024 * 1024);
     }
     #[test] // Scenario: 確かめの通った完全の組が拠点外の保管庫に届く
     fn st31_send_verified_full_is_selected() {

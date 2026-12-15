@@ -31,6 +31,9 @@ pub fn command(executable: Executable, path: &Path) -> Result<Command> {
     let actual = path
         .file_name()
         .and_then(|name| name.to_str())
+        .unwrap_or_else(|| path.to_str().unwrap_or_default())
+        .rsplit(['/', '\\'])
+        .next()
         .unwrap_or_default();
     anyhow::ensure!(
         actual == expected

@@ -40,6 +40,15 @@ if [ "${1:-}" = "--self-test" ]; then
   [ "$rc" -ne 0 ] || { echo "error: 差し込んだ語を含むファイルで落ちなかった" >&2; exit 1; }
   printf '%s' "$out" | grep -qF "$probe" || { echo "error: 落ちた位置（ファイル）が出ていない" >&2; exit 1; }
   if printf '%s' "$out" | grep -qF "$word"; then echo "error: 禁止語が出力に出た" >&2; exit 1; fi
+  range='100.64.0.0/10'
+  echo "説明: $range" > "$probe"
+  GIT_INDEX_FILE="$tmpidx" git add -f -- "$probe"
+  GIT_INDEX_FILE="$tmpidx" "$0" --staged >/dev/null || { echo "error: 範囲の表記だけで落ちた" >&2; exit 1; }
+  echo "説明: $range と 100.64.12.34" > "$probe"
+  GIT_INDEX_FILE="$tmpidx" git add -f -- "$probe"
+  if GIT_INDEX_FILE="$tmpidx" "$0" --staged >/dev/null 2>&1; then
+    echo "error: 範囲の表記と同じ行の実番地を通した" >&2; exit 1
+  fi
   echo "OK check-private の自己検査（差し込んだ語で落ち、語は出力に出ない）"
   exit 0
 fi
