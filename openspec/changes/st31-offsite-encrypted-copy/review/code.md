@@ -359,3 +359,217 @@
 - 根拠: Encryption is on and the credential store is lost. Each run silently writes plaintext sets to the default place. GET /backup-status shows no encrypt_key_missing and claims local_encryption=true, so the user cannot see from the status that backups are no longer encrypted.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+---
+
+# code-verify（2 回目）— st31-offsite-encrypted-copy
+
+検証した木: `08fa5f092`（前回の `870a8bf3b` の後に、直しの commit `af809219a`・`610ad5d2b`・`e39c41f55`・`0af89d92d`・`d814c0aea` と、Task 13 が入った）。作業ツリーで一時に変えたのは 4 回で、どれも戻した。4 回は次のとおり。前後で、`crates`・`tools` の `git status --porcelain` は空、`git diff` の sha256 も同じ（`e3b0c442…`）だった
+- `--time` の形を戻す
+- 一時の試験を 1 本足す（置き場の選択・`encrypt_key_missing`）
+- 決定の値を 4 つ変える
+- 拒む分岐を 3 つ外し、一時の試験を 2 本足す（本番と同じ時計の入力・`status.json` の場所）
+
+ほかに、`git ls-files` の複製を 1 回壊した（`check-offsite.sh`）。
+
+rest-server は、この席が起こしたものではない既存の `ashiato-st31-rest-server-19462`（`$TMPDIR/st31-offsite.env`）を使った。7.1〜9.1・11.1 の本文のコマンドは `st31-offsite-env.sh up`（既存の container を `docker rm -f` する）と `down`（環境ファイルと置き場を消す）を含むので、そのままは走らせていない。走らせたのは、同じ環境ファイルと同じ絞りで、`up` / `down` を外したもの。`.env` に `ASHIATO_OFFSITE_ALLOWED_NETS` は無い（`grep -c ALLOWED_NETS .env` は 0）ので、本文のコマンドでも同じ結果になる。rest-server は `ashiato-st31-rest-server-19462`（`$TMPDIR/st31-offsite.env`）を使った。
+
+## 申告
+
+- 申告: **23/24**（`[x]` は 1.1〜11.1 と 13.1 の 23 件。`[ ]` は 12.1 の 1 件で、物理の確認待ち）
+- 検証コマンド: 各 Task の本文のとおり。今回走らせたのは次のとおり
+  - server: `cargo test -p ashiato-server st31_` と `-- st31_local_enc_ st31_key_ st31_decrypt_ st30_`
+  - setup: `cargo test -p ashiato-setup st31_` と、接頭辞ごとの `-- --list` の本数
+  - Task 2.1 の検証コマンドそのもの
+  - `check-offsite.sh`（`--self-test` と本番の走り）・`check_scenarios.py`
+  - `install-check.sh --self-test` / `--check-coverage`
+  - 13.1 の `ci.yml` の grep と、Windows 向けの clippy
+
+## 実測
+
+| 項目 | 検証コマンドの rc（実測） | 主張と実体 | 指摘 |
+|---|---|---|---|
+| 1.1〜1.3 | 今回は走らせていない（`git diff --stat 870a8bf3b..HEAD` で lock・`restic.sh`・`st31-offsite-env.sh`・`check-vulns.sh`・`tools/licenses` は変わっていない。前回は rc=0） | — | — |
+| 2.1 | **101**（`st31_spawn_accepts_configured_tool_paths_without_filename_rewriting` が「許可されていない子プロセスです」で落ちる） | **不一致** | R26 |
+| 2.2 | `check-offsite.sh` 0、`--self-test` 0。複製で `offsite-key` に `Command::new` を足すと rc=1 | 一致（前回の R6 は直っている） | — |
+| 3.1 | `st31_key_` 6 本が通る | 一致 | — |
+| 4.1〜4.4・6.2 | setup の `st31_` 20 本が通る（key 5・dest 10・lifecycle 2・repo_new 1・decrypt 2） | 一致 | — |
+| 5.1・5.2 | `st31_restic_` 3 本・`st31_target_` 9 本が通る | 一致 | — |
+| 6.1 | `st31_local_enc_` 16 本と `st30_` を合わせて 278 本が通る | 試験は変わっていない（前回の R8） | R31 |
+| 7.1 | **落ちる**。`st31_send_` は 6 本が `not_private_network` で落ちる。許す網を足しても 6 本が `SendFailed` で落ちる | **不一致** | R24・R25・R27・R28・R29 |
+| 8.1 | **落ちる**。`st31_retention_` は 20 本のうち 19 本が `SendFailed` で落ちる | **不一致** | R24・R27・R31 |
+| 9.1 | **落ちる**。`st31_status_` は 6 本が `not_private_network` で落ちる（そのうち `maps_auth_failure` は `auth_failed` を期待して `not_private_network` を受けた）。許す網を足しても 5 本が `SendFailed` で落ちる | **不一致** | R24・R25 |
+| 10.1・10.2 | `install-check.sh --self-test` 0、`--check-coverage` 0（114 Scenario） | 通しそのものは未実測（PR も CI の run も無い） | R25 |
+| 10.3・10.4 | 今回は走らせていない（`docs`・`.github` は前回から変わっていない） | — | — |
+| 11.1 | `check_scenarios.py` 0。`cargo test --workspace --no-fail-fast` は **101**（`up`/`down` を外し、同じ環境ファイルで 1005 秒。2846 passed / 33 failed）。落ちたのは `st31_` の 32 本と `ch34_body_over_limit_is_413_and_stores_nothing`（行数 388 対 387。ST31 の差分は触れておらず、共有の試験 DB の数え違いと読む。原因は追っていない） | **不一致** | R26 |
+| 13.1 | 4 つのコマンドがどれも rc=0 | 検証コマンドの rc は一致する。台本が前提にする「Sender が送り終える」は今の木では起きない | R25 |
+
+**検証コマンドの rc が申告と違うのは 5 件（2.1・7.1・8.1・9.1・11.1）。** どれも前回の code-verify の後の直しの commit で壊れ、その後に走らせ直していない。`evidence.jsonl` で 2.1〜9.1 の最後の PASS は 2026-12-11 で、直しの commit（2026-12-12 10:11〜10:34 +0900）より前だった。捏造は無い。直しの commit が主張している「直った」は、試験で確かめられていない。
+
+---
+
+## R24. 本番で拠点外へ送ると、毎回 restic が `--time` を拒んで落ちる（RFC3339 の形を restic 0.18.1 は読まない）
+- 成果物: crates/server/src/offsite/restic.rs:229 / crates/server/src/offsite/sender.rs:275・294 / crates/server/src/offsite/retention.rs:425
+- 根拠:
+  - **restic に直に渡した。** lock の restic 0.18.1 で `backup --time "2026-12-12T16:00:00+00:00"` は rc=1 で、`Fatal: error in time option: parsing time "2026-12-12T16:00:00+00:00" as "2006-01-02 15:04:05"` を出した。`--time "2026-12-12 16:00:00"` は rc=0 で、`TZ=Asia/Tokyo` の下ではスナップショットの時刻が `2026-12-12T16:00:00+09:00` になった
+  - **入った commit。** `af809219a`（R21 の直し）が `at.format("%Y-%m-%d %H:%M:%S")` を `at.to_rfc3339()` に変えた。`backup_with_options` は区切りの送り・全体の送り・保持の試験の材料作りの 3 か所から呼ばれる
+  - **試験で確かめた。** 今の木のまま、許す網を足して `-- st31_send_ st31_status_` を走らせると、11 本が `SendFailed` で落ちる。retention は 19 本が `retention.rs:436` の `SendFailed` で落ちる。この 1 行だけを一時に元の形へ戻すと、`-- st31_send_ st31_status_ st31_retention_ st31_restic_` の 62 本がすべて通った（戻した）
+  - **起きること。** 本番の送りは、区切りの最初の `backup` で必ず `send_failed` になる。拠点外の写しは 1 つもできない。状態は `failing` になる
+  - **R21 も閉じていない。** R21 の指摘（UTC を日本時間の時刻として読ませている）は、形を変えただけでは閉じない。restic が `--time` を手元の時間帯で読むことは、上の実測で確かめた
+- kind: technical
+- 提案:
+  - `at.with_timezone(&Local).format("%Y-%m-%d %H:%M:%S")` で渡す
+  - `backup_with_options` の引数を見る試験を置く（`--time` の値が restic に読める形で、組の時刻を日本時間で表すこと）
+  - 直したら 7.1・8.1・9.1 を走らせ直し、証跡を取り直す
+
+## R25. 私設網の確かめを本番の経路に入れた結果、Linux の CI と Windows の通しの両方で、試験の rest-server へ送れなくなった
+- 成果物: crates/server/src/offsite/sender.rs:216〜218 / crates/server/src/offsite/target.rs:159〜175 / tools/st31-offsite-env.sh:17〜25 / .github/workflows/ci.yml:160〜164・797 / tools/release/install-check.sh:586〜612
+- 根拠:
+  - **許す網は環境変数だけから読む。** `allowed_networks` が読むのは、プロセスの環境変数 `ASHIATO_OFFSITE_ALLOWED_NETS` だけ（`target.rs:160`）。既定は `100.64.0.0/10` と `fd7a:115c:a1e0::/48` で、loopback は入らない
+  - **Linux の CI。** `st31-offsite-env.sh` が `$TMPDIR/st31-offsite.env` に書く 5 つの変数に、この値が入っていない。`ci.yml:160〜164` の `rust` の job は、そのファイルをそのまま `$GITHUB_ENV` に写す
+  - **手元で確かめた。** そのファイルだけで `cargo test -p ashiato-server st31_` を走らせると、`st31_send_` 6 本と `st31_status_` 6 本が `not_private_network` で落ちた。`ASHIATO_OFFSITE_ALLOWED_NETS=127.0.0.0/8` を足すと、その 12 本はこの理由では落ちなくなった（残りは R24）
+  - **Windows の通し（読んだもの。Windows では走らせていない）。** `ci.yml:797` は `ASHIATO_OFFSITE_ALLOWED_NETS=127.0.0.0/8` を `$GITHUB_ENV` に書く。しかし、サービスのサーバの環境は SCM と `server.json` から来る（`service.rs:337〜343` の `apply_settings_for_service`）。`take_a_full_set` は、サービスのレジストリの `Environment` を `ASHIATO_SERVER_TEST_BACKUP_NOW=1` の 1 つだけで上書きする（`install-check.sh:589〜592`）。インストーラにも台本にも、この値を `server.json` へ書く所は無い。`grep -rn ALLOWED_NETS crates tools .github docs` の当たりは、`target.rs` を除けば `ci.yml:797` の 1 件だけだった。そのため、サービスは `127.0.0.1` を拒み、`install-check.sh:608〜611` の「Sender が 10 分で送信を完了しない」で落ちる見込み。R24 が直っていても同じ
+  - **直し方の落とし穴（実測）。** この値はプロセス全体の環境変数なので、`127.0.0.0/8` を入れると既定の範囲を置き換える。許す網を `127.0.0.0/8` にして走らせると、`st31_target_accepts_an_address_inside_the_private_network`（`st31_offsite_tests.rs:224`。既定の `100.64.0.0/10` の内を受けることを見る）が落ちた。環境ファイルに足すだけでは、別の 1 本が赤になる
+  - **CI の run が無い。** `gh pr list --head feat/st31-offsite-encrypted-copy --state all` は `[]` で、`gh run list --branch …` も空だった。Q17 が完了の証跡と決めた `install-windows` の緑は、まだ一度も無い
+- kind: technical
+- 提案:
+  - 許す網を試験ごとに渡せる形にする（`SenderConfig` に持たせるなど）。環境ファイルに `ASHIATO_OFFSITE_ALLOWED_NETS` を書くだけだと、既定の範囲を見る試験が落ちる
+  - Windows の通しでは、その値を `server.json`（またはサービスの `Environment`）に入れてからサーバを起こし直す
+  - そのうえで PR の CI を走らせ、`install-windows` の結果を 13.1 の証跡にする
+
+## R26. `[x]` の 2.1・7.1・8.1・9.1・11.1 は、今の木では検証コマンドが rc≠0 になる。直しの commit の後に走らせ直していない
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/tasks.md:40〜43・97〜131 / openspec/changes/st31-offsite-encrypted-copy/evidence.jsonl / crates/server/src/st31_tests.rs:20〜33 / crates/server/src/spawn.rs:21〜41
+- 根拠:
+  - **2.1。** Task 2.1 の検証コマンドをそのまま走らせると rc=101 だった。`st31_spawn_accepts_configured_tool_paths_without_filename_rewriting` は `r"C:\Program Files\PostgreSQL\bin\pg_dump.exe"` を渡す。Linux では `\` はパスの区切りでないので、`Path::file_name` は文字列の全体になり、`spawn.rs` の名前の照合を通らない（`610ad5d2b` で照合を入れた後に、この試験を直していない）
+  - **7.1・8.1・9.1。** R24・R25 の実行で落ちる
+  - **11.1。** `cargo test --workspace --no-fail-fast` を走らせ、rc=101（33 failed。そのうち 32 本が `st31_`）だった
+  - **証跡の日付。** `evidence.jsonl` で、項目ごとの最後の記録は次のとおり
+    - 2.1: 2026-12-11T11:59Z（`c4e0404d8`）
+    - 7.1: 2026-12-11T19:17Z（`a9b3f2b5e`）
+    - 8.1: 2026-12-11T21:29Z（`fe72c0a73`）
+    - 9.1: 2026-12-11T22:59Z（`def719b23`）
+    - 11.1: 2026-12-12T00:16Z（`4bff1fba0`）
+    - どれも直しの commit `af809219a`（2026-12-12T01:11Z）より前。13.1 だけが 12-15 に取り直されている
+- kind: technical
+- 提案:
+  - 試験の Windows のパスは `#[cfg(windows)]` に分ける
+  - R24・R25 を直した後に、2.1〜11.1 の検証コマンドを走らせ直し、証跡を取る
+  - それまでは、落ちる項目を `[ ]` に戻す
+
+## R27. 時計が先へ進んだ回の守り（D23）が、本番では効かない。時計が 1 年先へ進むと、拠点外の 12 か月分の写しが消える
+- 成果物: crates/server/src/backup/mod.rs:227〜239 / crates/server/src/offsite/retention.rs:144〜174・280 / crates/server/src/backup/run.rs:288〜289
+- 根拠:
+  - **知らせの側。** 本番で `Sender` に知らせを渡すのは `mod.rs:231〜238` の 1 か所だけで、いつも `clock: ClockDecision::Normal`・`previous_started_at: None` を渡す。`grep -rn "ClockDecision::Ahead\|ClockDecision::Behind" crates/server/src`（試験を除く）の当たりは、`sender.rs` と `retention.rs` の比べる所だけだった。ST30 の時計の判断を渡す所は無い
+  - **取りこぼしの側。** 控えに無い件を `status.json` の `clock_jumps` から足す `status_jumps` も、本番では空になる。読むのは `state_dir.join("status.json")`（`retention.rs:145`）で、本番の `state_dir` は状態の置き場の根（`run.rs:289` の `state_dir: state_root.clone()`）。ST30 の状態のファイルは `<根>/backups/status.json` にある（`st30_tests.rs:1653〜1656` の `status_file()` の期待値。この試験は今回の 278 本の中で通った）
+  - **試験の形。** 守りを確かめる `st31_retention_year_jump_keeps_crossing_only` などは、`ClockDecision::Ahead` を直に渡している（`retention.rs:628・651・667`）。本番の経路から Ahead が届くかは見ていない
+  - **一時の試験で確かめた**（`--time` を一時に戻し、`retention.rs` の試験の mod と `st31_tests.rs` に足して走らせ、戻した）
+    - `st31_retention_year_jump_keeps_crossing_only` と同じ写し（`2025-11-16`・`2026-11-20`）で、本番が渡す `ClockDecision::Normal`・`None` を与えた。残ったのは `[2026-11-20]` だけで、境目をまたぐ `2025-11-16` は外れた。印の先の試験（`Ahead`・`2025-11-10`）では 2 つとも残る
+    - `BackupConfig::from_values`（`ASHIATO_STATE_DIR=/srv/ashiato`）の出力は、`status_file()=/srv/ashiato/backups/status.json`、`status_jumps` が読む場所 `=/srv/ashiato/status.json` だった。2 つは一致しない
+  - **起きること。** 時計が先へ進んだ回の完全を送ると、境目をまたぐ写しは守られずに外れる。続く `prune --max-unused 0` で中身も消える。spec の「時計が 1 年先へ進んだ回でも、12 か月分の写しはまとめて外れない」の主張が、本番では成り立たない（スケジューラから送りまでを通す実行はしていない。上の 2 つの一時の試験と配線の grep を合わせた結論）
+- kind: irreversible
+- loss: discarded
+- 提案:
+  - ST30 の回の時計の判断と、1 つ前の回の始まりの時刻を `BackupNotice` に載せて渡す（D20）
+  - `status_jumps` は ST30 の `status_file()` の場所を読む
+  - 予定の仕事から送りまでを通す試験を置く（時計を 1 年進めた回を取り、拠点外の古い写しが残ること）
+
+## R28. 送りは予定の仕事の中で、ST30 のロックを握ったまま同期で走る。送っている間は増分も消去の後始末も走らない。試し直しの 1 時間も効かない
+- 成果物: crates/server/src/backup/mod.rs:89〜93・224〜239 / crates/server/src/purge_compaction.rs:40・122 / crates/server/src/offsite/sender.rs:150〜154
+- 根拠:
+  - （この R の根拠は読んだ結果と grep。実行はしていない）
+  - **ロックと流れ。** `review` は `let Ok(_held) = self.lock.try_lock()` で `MaintenanceLock` を取り、その範囲の中で `Sender::receive` を呼ぶ（`mod.rs:224〜239`）。`receive` の中の restic は `Command::output()` で、終わるまで戻らない
+  - **止まるもの。** 予定の仕事の `loop` は `review(...).await` を待つ（`mod.rs:89〜93`）。送り終えるまで次の見直しは来ず、増分の回は取れない
+  - **同じロックの他の仕事。** 消去の後始末（`purge_compaction.rs:122`）も同じロックを `try_lock` するので、その間は走らない
+  - **tasks と spec に反する。** Task 7.1 の「ST30 のロックを握らない」と、Scenario「送っている間も増分の組が取れ、記録を受け取る」に反する。印の先の試験（`sender.rs` の `st31_send_does_not_hold_local_backup_lock` ほか）は `Sender` を単独で呼ぶので、この配線を通らない
+  - **試し直し。** `Sender` は回ごとに `Sender::new` で作り直し、`receive` の後に捨てる。そのため `retry_after`（`sender.rs:154` の 1 時間）は、読まれはするが、本番ではいつも `None` になる。送れなかった組は、次の完全が取れるまで試し直さない
+- kind: technical
+- 提案:
+  - 送りは別の仕事（`spawn_blocking` か専用の task）にして、ST30 の回の後に知らせだけを渡す
+  - `Sender` はサーバの寿命の間 1 つに保ち、1 時間後の試し直しを自分で起こす
+  - 配線を通る試験で、送っている間に増分が取れることを見る
+
+## R29. 置き場を選んでいる（`ASHIATO_BACKUP_CHOSEN_DIR`）と、送りは既定の置き場しか見ない。新しい完全を送らないまま、状態は `ok` になる
+- 成果物: crates/server/src/backup/run.rs:230〜239・287〜289 / crates/server/src/backup/mod.rs:229〜236 / crates/server/src/offsite/sender.rs:170〜187
+- 根拠:
+  - **一時の試験で確かめた**（`st31_tests.rs` に足して走らせ、戻した）。`ASHIATO_BACKUP_CHOSEN_DIR=<tmp>/drive` で `BackupConfig::from_values` を組んだ。出力は `config.offsite.sets_dir=<tmp>/state/backups/sets`（既定の置き場）で、選んだ置き場 `<tmp>/drive/ashiato-backups/sets` ではなかった
+  - **知らせの組の場所も同じ。** `mod.rs:232` の `set_dir` も `self.config.sets_dir.join(...)` で組むので、既定の置き場を指す
+  - **起きること（読んだ結果）。** 選んだ置き場に取れた完全を、`send_latest` は見つけない。既定の置き場に古い完全があればそれを送り、無ければ `Ok(())` で戻る。`receive` は状態を `ok` にする（`sender.rs:159`）
+  - **気づけない。** 拠点外の写しは選んだ日から進まないが、状態は失敗を出さない。`last_sent` の日付が古いままになるだけ
+- kind: technical
+- 提案:
+  - 回が書いた置き場（`run_to` の戻りの組と `destination`）を知らせに載せる
+  - `Sender` は、その置き場（と既定の置き場の両方）から最新の完全を選ぶ
+  - 選んだ置き場で取った完全が届く試験を置く
+
+## R30. `encrypt_key_missing` は、同じ回の直後に `Sender::new` が上書きして消す（R23 の直しが効いていない）
+- 成果物: crates/server/src/backup/run.rs:899〜910 / crates/server/src/backup/mod.rs:229〜231 / crates/server/src/offsite/sender.rs:86〜106
+- 根拠:
+  - **一時の試験で確かめた**（R29 と同じ試験。戻した）。拠点外の状態に `status="encrypt_key_missing"` を書いて `Sender::new(config.offsite)` を呼んだ。出力は `before=encrypt_key_missing`、`after=not_configured` だった
+  - **本番の順。** 鍵が読めない回でも、組は暗号化せずに取れて `Ok` で戻る。続けて `mod.rs:229` が `Sender::new` を呼び、`persist_status` で `status` を `configuration_status()`（`ok` か `not_configured`）に書き換える
+  - **起きること。** spec の「状態とログに `encrypt_key_missing` を残す」の「状態」は、回の終わりには残らない。ログの 1 行だけになる
+  - **試験の形。** この状態を確かめる試験は無い（R23 の直しの commit で試験は足されていない）
+- kind: technical
+- 提案:
+  - `encrypt_key_missing` は ST30 の `StatusRecord`（拠点内の状態）に置く。拠点外の `status` と同じ欄を共有しない
+  - 組を取る流れで鍵を消した回を取り、`GET /backup-status` に出ることを見る試験を置く
+
+## R31. 前回 fixed とした R8・R9・R10・R12 は、試験が 1 本も変わっていない。値を変えても全部通るまま
+- 成果物: crates/server/src/backup/encryption_tests.rs / crates/server/src/offsite/sender.rs / crates/server/src/offsite/retention.rs / crates/server/src/offsite/restic.rs:133 / crates/server/src/backup/encryption.rs:13 / crates/installer/src/offsite.rs:45
+- 根拠:
+  - **試験の差分。** `git diff --stat 870a8bf3b..HEAD` に `encryption_tests.rs` は無い。`sender.rs` の試験の差分は、受け口の `expect` の 3 行だけだった（`fn st31_` も `Scenario` も増減 0）。`retention.rs` の試験の差分は整形だけだった
+  - **値を変えて走らせた**（作業ツリーで一時に変え、戻した）。R24 を一時に戻し、許す網を足したうえで、次の 4 つを変えた
+    - 試し直しの間: 1 時間 → 2 時間（`sender.rs:154`）
+    - 昼の終わり: 24 時 → 23 時（`sender.rs:543`。Q11）
+    - prune: `--max-unused 0` → `5%`（`restic.rs:133`。D10）
+    - 区切りの大きさ: `DEFAULT_PART_BYTES` を 2 GiB → 1 GiB（`sender.rs:13`。D7）
+  - **結果。** `-- st31_send_ st31_status_ st31_retention_` は **59 passed / 0 failed**
+  - **拒む分岐を外して走らせた**（手 2。一時に変え、戻した）。土台は上と同じ（`--time` を戻し、許す網を足す）。外したのは、直しで送る経路に入った次の 3 つの `bail!`（`sender.rs` の `not_private_network`・`repo_missing`・`repo_mismatch`）
+    - `-- st31_send_ st31_status_ st31_target_` は 49 passed / 1 failed だった
+    - 落ちた 1 本は `st31_target_accepts_an_address_inside_the_private_network` で、外した分岐とは関係なく、許す網の環境変数で落ちた（R25）
+    - 3 つの分岐を外しても、落ちる試験は無い。前回 escalated の R2 の主張（id の違う保管庫・私設網の外へ送らない）は、まだどの試験も観測していない
+  - **R12 の固定値も無いまま。** `grep -rn "e8822aff\|28f0d853" crates` は 0 件で、`ashiato-local-sets-v1` は `encryption.rs:13` と `installer/src/offsite.rs:45` の 2 か所に残る
+  - **R4 の試験。** 直した試験（`st31_decrypt_correct_paper_key_is_accepted`）は、目録を試験の中で age で暗号化している。サーバの組を取る流れで作った組ではない
+- kind: technical
+- 提案: 前回の R8・R9・R10・R12 の提案のとおり、値と経路を観測する試験を足す。前回の指摘の処置は、試験が入るまで fixed にしない
+
+---
+
+## 手ごとの記録（2 回目）
+
+- 手 1:
+  - 期待値を直書きした試験で、前回から新しいものは無い
+  - 新しく入った固定値は、`st31_dest_encryption_can_be_disabled` の `"false"`（文字列）だけ。サーバの `run.rs` が `== Some("true")` で比べることと照らした
+  - restic の `--time` の形は、restic 0.18.1 そのものに渡して独立に確かめた（R24）
+- 手 2:
+  - `check-offsite.sh` は、`git ls-files` の複製の `crates/offsite-key/src/lib.rs` に `Command::new("curl")` を足すと rc=1「NG ./crates/offsite-key/src/lib.rs」、足す前は rc=0 だった（前回の R6 は閉じた）
+  - `spawn.rs` の照合は `curl` を拒む（`st31_spawn_rejects_an_executable_outside_the_allowlist` が通る）
+  - 私設網の確かめは、本番の送りの経路に入った。ただし試験と CI の環境が追いついていない（R25）
+  - 送る経路の 3 つの拒む分岐（`not_private_network`・`repo_missing`・`repo_mismatch`）を外しても、落ちる試験は無かった（R31）
+- 手 3:
+  - `python3 scripts/check_scenarios.py . st31-offsite-encrypted-copy` は rc=0（`scenarios: OK`）
+  - 印の先は、次の 3 つについて実行で確かめた
+    - 送り・保持・状態（R24・R25 で今は落ちる）
+    - D23 の守り（試験は Ahead を直に渡す。R27）
+    - 送っている間の増分（`Sender` を単独で呼ぶ。R28）
+- 手 4:
+  - **変えて走らせた値**: 試し直しの 1 時間、昼の終わりの 24 時、`--max-unused 0`、区切りの 2 GiB の 4 つ。59 本すべて通った（R31）
+  - **本番の経路に届かない決定**: D20・D23 の時計の判断（R27）、試し直しの 1 時間（R28）、Q1 の `encrypt_key_missing` の状態（R30）
+- 手 5:
+  - 23 件のうち、今回は 1.x・10.3・10.4 を除いて走らせた
+  - rc≠0 は 2.1・7.1・8.1・9.1・11.1 の 5 件（R26）
+  - 本数はどれも下限以上
+    - server: spawn 3・key 6・restic 3・target 9・local_enc 16・send 29・retention 20・status 10
+    - setup: key 5・dest 10・lifecycle 2・repo_new 1・decrypt 2
+  - 13.1 は 4 つとも rc=0
+- 手 6: 他の手で見つけた経路のうち、写しや記録の印を失うもの
+  - 時計が先へ進んだ回に、12 か月分を外す（R27。discarded）
+  - 置き場を選ぶと、拠点外の写しが黙って進まない（R29）
+  - 送っている間は増分が取れない（R28）
+  - 鍵が読めない印が消える（R30）
+  - 再起動をまたぐ送りの途中の状態、応答が読めないとき、件数が合わないときは今回も見ていない
+- 手 7: 該当なし（`python3 scripts/plan_fix.py pending openspec/changes/st31-offsite-encrypted-copy` は `[]`、rc=0）
+
+## code-verify の結論
+- 結論: 申告と実測が不一致（8 件。R24〜R31）。検証コマンドが rc≠0 なのは、実測で 2.1・7.1・8.1・9.1・11.1 の 5 件。どれも前回の指摘の直しの commit が壊し、その後に走らせ直していない。重いのは R24（本番の送りが毎回 restic に `--time` を拒まれる）・R27（時計が先へ進んだ回の守りが本番に届かず、境目をまたぐ写しが外れる。irreversible）・R25（Linux の CI と Windows の通しが試験の rest-server へ送れない）
+- 確かめた範囲: rest-server つきの `st31_` の全部（server 97 本・setup 20 本）と `st31_local_enc_`・`st30_` の 278 本、Task 2.1 の検証コマンド、`check-offsite.sh`（複製で壊した走りを含む）・`check_scenarios`・`install-check.sh --self-test` / `--check-coverage`・13.1 の grep と Windows 向けの clippy、restic 0.18.1 への `--time` の直の実行、作業ツリーで一時に変えた 4 回の走り（`--time` を戻す・決定の値 4 つ・拒む分岐 3 つを外す・一時の試験 3 本）、本番の配線の grep（ロック・時計の判断・`status.json` の場所・`ALLOWED_NETS`）、CI と PR の有無、`cargo test --workspace --no-fail-fast`（rc=101）
+- 見ていない範囲: Windows の実機と CI の `install-windows`（PR も run も無く、R25 の Windows の部分は読んだ結果）、R28 の実行（読んだ結果だけ）、1.x・10.3・10.4 の走らせ直し、7.1〜9.1・11.1 の本文のコマンドそのもの（`up` / `down` を外して同じ絞りで走らせた）、`ch34_` の 1 本の落ちた原因、本人の機器と Tailscale（12.1）、再起動をまたぐ送りの途中・応答が読めない・件数が合わない経路
