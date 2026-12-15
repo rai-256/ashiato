@@ -633,3 +633,103 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 根拠: tools/tsukau/public-title.sh:261-263、tools/tsukau/env-hook.sh:241,1884、tools/tsukau/pc/install-server.ps1:41,46、.superpowers/sdd/ch21-task-2/task-2-findings.md、.superpowers/sdd/ch21-task-7/task-7-findings.md、.superpowers/sdd/ch21-task-8/task-8-findings.md、.superpowers/sdd/ch21-task-9/task-9-findings.md、.superpowers/sdd/ch21-task-10/task-10-findings.md
 - kind: technical
 - 処置: fixed D22 仮 —— public-title の Unicode 切り詰め期待値を Python で作り、PC の server port を共有ファイルに一元化した。D22 の実際の emulator 引数を design に記録し、画面確認の再試行で毎回 `am start` しない。
+
+## code-verify 第 3 回（2026-12-15。HEAD 55dfd2daf）
+
+前回（第 2 回、HEAD dcf245ddf）の後に、settle（R8〜R45 の直し）と Task 14 が `tools/` を変えた（`git diff --stat dcf245ddf HEAD -- . ':!openspec'` → 16 files、+649 −158）。
+この回は前の表を写していない。下のものはすべてこの回に走らせ直した。R1〜R45 の節には手を触れず、新しい指摘は R46 からにした。
+`plan_fix.py pending` → `[]`。
+
+### 申告と実測
+
+申告は tasks.md の `[x]` が 18/18（1.1・1.2・2.1・3.1・4.1・4.2・4.3・5.1・6.1・7.1・8.1・9.1・10.1・11.1・11.2・11.3・13.1・14.1。Task 12 は外した）。
+
+| 項目 | 検証コマンド（tasks.md） | この回の実測（HEAD 55dfd2daf） | 一致 |
+|---|---|---|---|
+| 1.1 | `build-pc.sh "$TMPDIR/pc"` ほか | 単独では走らせていない。8.1 の中で `build-pc` が Windows 側で組んだ（489 秒）。その zip で healthz は 200、収集アプリのプロセスは 1 だった | 一致（8.1 の中で） |
+| 1.2 | premises.md の grep | rc=0 | 一致 |
+| 2.1 | `public-title.sh --self-test` / 印 ≥5 | rc=0（20 秒）/ rc=0 | 一致 |
+| 3.1・4.1・4.2・5.1 | `verify-batch.sh --self-test` / 印 ≥8・41・44・48 / `bash -n tools/verify-prep.sh` | rc=0（71 秒）/ rc=0 / rc=0 | 一致 |
+| 4.3 | `verify-batch.sh real-check-seat-path` / premises.md の grep | 本物の `claude -p` は走らせていない / grep rc=0 | grep は一致・本体は未実行 |
+| 6.1・7.1・9.1 | `env-hook.sh --self-test` / `tsukau.py check` / 印 ≥12・29・59 | rc=0（81 秒）/ rc=0（`targets: web, pc, android`）/ rc=0 | 一致（R46・R47・R48） |
+| 8.1 | `env-hook.sh real-check-pc` | **この回に本物の Sandbox で走らせた**: rc=0、Scenario の grep も rc=0（694 秒）。`INFO_NET=塞いだ`、tail4/tail6/lan/ll は blocked、`other=no`、api.github.com は 200、healthz は 200、収集アプリのプロセスは 1、「残りなし（Sandbox …）」。走らせた後の `wsb list` は空。`verify-run` は使っていないので、この PASS は evidence.jsonl に無い。8.1 の最後の証跡の PASS は fa3e51465 のまま | 一致 |
+| 10.1・14.1 | `env-hook.sh real-check-android` / premises の 7 行（14.1 は `box.ns` つき）/ `evidence.py check --story` | 本物のエミュレータは、この回は走らせていない。証跡は 2026-12-15 の PASS（head f6243c295）。PASS を取った木の `tools/`（10.1 は tree ea6224eda、14.1 は 843aa9d24）は、どちらも HEAD と同じだった（`git diff --quiet <tree> HEAD -- tools/` が rc=0）/ 7 行の grep は 2 つとも rc=0 / `evidence.py check --story` は rc=0 | grep は一致。本体は証跡を読んだだけ（R49） |
+| 11.1・11.2・11.3 | ci.yml と testing.md の grep・placed.json の形 | rc=0・rc=0・rc=0 | 一致 |
+| 13.1 | `check_scenarios.py` ほか 5 本 | `scenarios: OK` rc=0。ただし `tools/tsukau/env-hook.sh` を指す「spec に無い Scenario」の警告が 1 件ある（R47）/ 自己試験 3 本は rc=0 / `tsukau.py check` は rc=0 | 一致（警告 1 件） |
+
+### 手 1: 固定値を独立に再計算する
+
+- 打ち切りの秒数: `tsukau.json` の `ready_timeout_s`（900）と、harness2 の既定の `down_timeout_s`（300）から python で足し直した。term=900+600+300+60=1860、kill=360、total=2400+3×(1860+360)+300=9360、prep=9360+600=9960。`--print-limits` の出力（`term_s=1860 kill_s=360 build_s=2400 total_s=9360 prep_s=9960`）、`tools/verify-prep.sh:157` の既定 9960、spec.md:174・:306 のどれとも**一致**した
+- `public-title.sh` の IPv6 を伏せる処理（R17→R22→R24→R25 で 4 回変わった）: 本体に題を 13 行流し、IPv6 を含むかを python の `ipaddress.IPv6Address` で別に判定して比べた。省略の無い形・`addr:fe80::1`・末尾が `::` の形・`IPv6:fd7a:…::2`・`::1`・`[2001:db8::1]:8080`・`::ffff:192.0.2.1`・大文字の形はどれも伏せた。`12:34:56`・`std::fs`・`16:9`・`Foo::Bar::baz` はどれもそのまま出た。13 行すべてで判定が**一致**した
+
+### 手 2・手 4: ガードと本人の決定をわざと壊す（この回の差分に絞った）
+
+壊し方ごとに `git worktree add --detach /tmp/cv21c/wt-<名> HEAD` で複製を作り、1 か所だけ壊した。`git diff --stat` が 1 file になったことを見てから、該当する自己試験を走らせた。終わったら `git checkout -- .` で戻し、`git status --porcelain` が空なのを確かめてから複製を消した。
+壊していない複製（B0）でも env-hook の自己試験は rc=0（79 秒）だった。
+
+| 壊したもの | 走らせた自己試験 | rc | 要点 |
+|---|---|---|---|
+| B1 `pc.sh:45` の `timeout --foreground` から `--foreground` を外す（R41） | env-hook | 1 | 「戻らない wsb exec は timeout --foreground で…」が落ちた |
+| B1b B1 と同じく外し、直前の行に注釈 `# 注釈だけ: timeout --foreground` を置く | env-hook | **0** | 落ちない。試験は `rc=124` と `grep "timeout --foreground"` しか見ていない（R47） |
+| B2 `env-hook.sh:734-735` の、box.ns が読めない・空なら UNAVAILABLE にする処理を `|| true` に戻す（R43） | env-hook | **0** | 落ちない（R48） |
+| B4 `verify-prep.sh:188` の監督役が送る TERM を KILL に替える（R29） | verify-batch | 1 | 「上限で verify-batch へ TERM が届く」「内側の timeout の子へも TERM が届く」が落ちた。R29 の直しは効いている |
+| B5 `env-hook.sh:453` で、共有のフォルダへ `pc/server-port.txt` を写すのをやめる（R45 の 2） | env-hook | **0** | 落ちない（R48）。本物の Sandbox では `install-server.ps1` が `$PSScriptRoot\server-port.txt` を読むので、そこで落ちるはずである（コードを読んだ判断で、走らせていない） |
+| B3 `verify-prep.sh:157` の外側の `timeout -k … 9960` を外す（既定の値の文字列は残す。R7） | verify-batch | **124（1500 秒で打ち切り）** | 通らないが落ちもせず、1500 秒まで終わらなかった。prep2 の偽の台本で止まり、私が付けた上限で切れた（R50） |
+
+本人の決定のうち Q-S2（「PASS が無いまま merge しない」）は、`evidence.py check --story` が項目ごとの最新の証跡を見ることで守られている（この回 rc=0）。Q-S1（R31）は `deep.md:205` で `(未回答)` のまま。
+前回の M1〜M14・G1〜G7（Q10 の 10 分・20 万、D27 の 5 分・10 万、Q8・Q11・Q12・Q-G2 など）は、この回は走らせ直していない。値の代入の行が前回から変わっていないことだけを見た（`git diff dcf245ddf HEAD -- tools/tsukau/ tools/verify-prep.sh | grep -E '^[-+].*(SEAT_MINUTES|SEAT_TOKENS|RECHECK_(MINUTES|TOKENS)|ready_timeout_s|MAX_CHARS)='` → 該当 0 行、rc=1）。
+
+### 手 3: Scenario と test
+
+`python3 scripts/check_scenarios.py . ch21-trial-use-before-verify` → `scenarios: OK` rc=0。CH21 の spec の Scenario はどれも印を持つ。
+ただし警告が 1 件ある:「spec に無い Scenario を指す印: PCの口のwsbexecが戻らなくても、上限で止まり呼んだ側のプロセス組に残らない (tools/tsukau/env-hook.sh)」。第 2 回にも R32 の直しの後にも 0 件だったものが、settle の R41 の直しで増えた（R47）。
+本物の確かめ 2 つ（8.1・10.1／14.1）は、Scenario と同じ階層（本物の Sandbox・本物のエミュレータ）で見ている。8.1 はこの回に走らせ、出力で 1 項目ずつ確かめた。
+
+### 手 5: tasks の `[x]` と実体
+
+18 項目の検証コマンドのうち、本物の `claude -p`（4.3）と本物のエミュレータ（10.1・14.1）以外は、この回に HEAD で走らせてどれも rc=0 だった（表）。8.1 は本物の Sandbox で rc=0。
+`cargo test --test` 型のコマンドは無い。
+14.1 の `[x]` に添えた Task 14 の報告（`.superpowers/sdd/ch21-task-14/task-14-report.md`）は、自己試験が赤だったので期待値を直したと書いている。その赤は settle の commit から来ていた（R46）。
+
+### 手 6: 隙間
+
+- 14.1 の PASS の前の 1 回目は、回 3 で DB の port が取れずに止まった（R49。12/12 の FAIL 2 本は同じ port で並走していた）。いま残りは無い。`docker ps -a` と `docker network ls` に tsukau は無く、`ss` で 55460・18830・5230 の待ち受けも無い。`/tmp/ch21-rp.w7pRZz` の箱の PID 3 つはどれも死んでいる
+- （観測。指摘にしない）`/tmp/ch21-rp.w7pRZz` の state1〜3 の `box.ns` は、時刻の違う 3 つの箱でどれも `net:[4026532505]` だった。網の名前空間の inode は使い回される。`box_is_ours` は「PID がいまも同じ inode の名前空間にいるか」で見分ける。inode の使い回しはこの回に 3 回とも実際に起きたので、PID が使い回されれば見分けられない（たとえば別の回の箱のプロセスが同じ PID を引いたとき）。見込みが低いと言えるのは PID が重なる側だけである
+- （観測。指摘にしない）自己試験を 6 つ並べ、本物の Sandbox の組み立てとも重ねて走らせた。このとき env-hook の自己試験は、壊していない箇所（「画面の相手が立たなかった」「ready_timeout_s の残りが 2 秒なら…」）で 3 回とも落ち、1 回は 10 分を越えて止まった。同じ壊し方を 1 本ずつ走らせ直すと、表の結果になった。表に載せたのは 1 本ずつの結果だけである。負荷に弱い（時間に依る）試験がある
+
+### 手 7: 該当なし（確かめた範囲: `python3 scripts/plan_fix.py pending openspec/changes/ch21-trial-use-before-verify` → `[]`）
+
+## R46. settle の R41〜R45 の直し（a233346a3）は、env-hook の自己試験が rc=1 のまま commit された。Task 14 は期待値の通し番号を 3 から 5 に替えて緑にした。番号は前に `exec` を足すたびにずれる
+- 成果物: tools/tsukau/env-hook.sh / tools/tsukau/pc.sh
+- 根拠: `git worktree add --detach … a233346a3` で `tools/tsukau/env-hook.sh --self-test` を走らせると rc=1 で、`NG 引数は wsb の command line でなく args ファイルにあり、空白とメタ文字が保たれる` が出た。a233346a3 が、この試験の前に「戻らない wsb exec」の試験（env-hook.sh:1343-1348）を足し、偽の wsb の `exec-args-<n>.txt` の通し番号をずらしたため。55dfd2daf の 1 行（env-hook.sh:1355 `exec-args-3.txt`→`exec-args-5.txt`。`git diff f6243c295 HEAD -- tools/`）で緑に戻った。a233346a3 から 55dfd2daf までの間は、CI の `rust` の job の `./tools/tsukau/env-hook.sh --self-test` に載れば落ちる状態だった（CI の実行は見ていない）。a233346a3 の処置の記録（R41〜R45 の `処置: fixed`）は、自己試験を走らせたかどうかを書いていない
+- kind: technical
+- 提案: 比べる args のファイルは、通し番号で決め打ちせず、その呼び出しが書いたもの（直前に数えた番号＋1、または中身で探す）から取る。settle の処置は自己試験 3 本の rc を処置の記録に書く
+
+## R47. 「PC の口の wsb exec が戻らなくても…プロセス組に残らない」の試験は、文字列の grep で `--foreground` を見ているだけで、プロセス組に残らないことを観測していない。さらにこの印は spec に無い Scenario を指し、警告が 1 件に戻った（R32 の再発）
+- 成果物: tools/tsukau/env-hook.sh / tools/tsukau/pc.sh
+- 根拠: `check_scenarios.py . ch21-trial-use-before-verify` → rc=0。ただし `[warn] spec に無い Scenario を指す印: PCの口のwsbexecが戻らなくても、上限で止まり呼んだ側のプロセス組に残らない (tools/tsukau/env-hook.sh)` が出る。chk（env-hook.sh:1347-1348）は `[ "$exrc" = 124 ] && grep -q "timeout --foreground" "$HOOK_DIR/pc.sh"` だけを見る。B1b（`pc.sh:45` の実行行から `--foreground` を外し、注釈に `timeout --foreground` を残す）で `env-hook.sh --self-test` は rc=0（80 秒）だった。素の `timeout` でも rc は 124 になるので、効いているのは grep だけである（R20 と同じ型）
+- kind: technical
+- 提案: 印を普通の注釈にするか、spec に Scenario を足す。観測するなら、呼んだ側のプロセス組に killpg を送り、偽の wsb がその後に生きていないことを見る
+
+## R48. R43（box.ns）と R45 の 2（server-port.txt）の直しを戻しても、自己試験は通る
+- 成果物: tools/tsukau/env-hook.sh / tools/tsukau/pc/install-server.ps1
+- 根拠: B2（env-hook.sh:734-735 の「読めない・空なら UNAVAILABLE」を `|| true` に戻す）でも、B5（env-hook.sh:453 で `pc/server-port.txt` を共有へ写さない）でも、`env-hook.sh --self-test` は rc=0（79 秒・81 秒）だった。box.ns を確かめる試験は dn4（env-hook.sh:1724-1726。名前空間が違う場合）しかない。server-port.txt を写さない誤りは、本物の Sandbox（8.1）の中で `install-server.ps1` が読むまで見えない。8.1 は数分かかるうえ CI では走らない
+- kind: technical
+- 提案: 偽の readlink（または読めない box.pid）で ready に UNAVAILABLE= が出ることを見る試験と、偽の wsb の共有に `pc/server-port.txt` があることを見る試験を 1 つずつ足す
+
+## R49. Task 14 の PASS は 2 度目の試しで取れた。1 度目の失敗（回 3 で DB の port が `address already in use`）は、誰がその port を持っていたかを特定していない。2026-12-12 の FAIL は、2 本の real-check-android が同じ port で並走していた疑いがある
+- 成果物: tools/tsukau/env-hook.sh / openspec/changes/ch21-trial-use-before-verify/evidence.jsonl / .superpowers/sdd/ch21-task-14/task-14-report.md
+- 根拠: (1) evidence.jsonl の 14.1（2026-12-15T10:56:20、BLOCKED_INFRA、651 秒）のログ `.superpowers/sdd/logs/20261215-195620-evidence-14.1-0-d24467-vutq0x2iv.log` は `NG: 回 3: ready が置かれない` で終わる。その前の行は `failed to bind host port 127.0.0.1:55460/tcp: address already in use` である。回 1・回 2 の down はどちらも「残りなし」と出し、組み立てに 50 秒かかった後で回 3 の bind が落ちた。報告は「一時的な address already in use … 再実行で PASS」とだけ書き、55460 を持っていたものを特定していない。この回にも特定できなかった（いまは待ち受けもコンテナも無い）。(2) 2026-12-12 の FAIL 2 本（evidence の 15:29:35・411 秒と 15:34:11・262 秒）は、時間が重なっている。ログの「== 起動」は project 名が 2 秒違い（`…003422` と `…003420`）で、DB 55460・API 18830・画面 5230 が同じだった（`.superpowers/sdd/logs/20261213-002935-…-v9y778xvx.log`・`20261213-003411-…-vg90half8.log`）。`free_port`（env-hook.sh:36、:73）は `ss` で空きを見るだけなので、並走する 2 本に同じ番号を渡す。12/12 の FAIL と 12/15 の PASS の間には a233346a3 が env-hook.sh を変えている（`git diff --stat e701b9080 f6243c295 -- tools/`）。tasks.md 14.1 は「落ちたら、まず原因を 2026-12-12 の FAIL（回 1 の UNAVAILABLE）と比べて調べ」と求めるが、どちらの原因も報告と premises.md に書かれていない。挙がっている本物の実行は 3 本で、回では 10.1 が 3/3、14.1 の 1 度目が 2/3、2 度目が 3/3 になる。届かないときは UNAVAILABLE で止まる（塞ぐ側に倒れる）ので、漏れの向きではない
+- kind: technical
+- 提案: 12/12 の並走と 12/15 の回 3 の観測を premises.md か design D35（仮）に 1 行ずつ残す。port は `ss` だけで選ばず、compose の bind が落ちたら 1 回だけ別の port で取り直す（並走する回どうしでも重ならない）
+
+## R50. 準備の外側の上限を外す退行は、自己試験では落ちずに止まる。CI の `rust` の job には `timeout-minutes` が無い
+- 成果物: tools/tsukau/verify-batch.sh / tools/verify-prep.sh / .github/workflows/ci.yml
+- 根拠: B3（verify-prep.sh:157 の `timeout -k "${TSUKAU_TEST_PREP_KILL_S:-60}" "${TSUKAU_TEST_PREP_LIMIT_S:-9960}"` を `env TSUKAU_UNUSED="${TSUKAU_TEST_PREP_LIMIT_S:-9960}"` に替える）で、`verify-batch.sh --self-test` は `ok: 既存の段落は先頭に残る` の後、prep2 の偽の台本で止まった。その偽の台本は、TERM を無視する子を `timeout --foreground 20` で包むだけで `-k` が無い。私が付けた上限の 1500 秒で rc=124 になった。`.github/workflows/ci.yml` の `rust:`（:136〜）には `timeout-minutes` が無く、GitHub の既定は 360 分である。前回の R7 は「落ちない（rc=0、1056 秒）」だった。いまは通らない代わりに、観測した 1500 秒まで終わらなかった
+- kind: technical
+- 提案: `run_part` を試験の側の `timeout`（例: 上限＋猶予＋10 秒）で包み、越えたら「上限で打ち切らない」の NG にする。`rust` の job に `timeout-minutes` を置く
+
+## code-verify の結論
+- 結論: 不一致（5 件。R46・R47・R48・R49・R50。どれも Minor で、完了の判定を覆すものは無い。この回に本物の Sandbox で 8.1 を HEAD のまま走らせ、PASS した。R30 の懸念は解けた。R31 の Q-S1 は本人の答え待ちのまま）
+- 確かめた範囲: 自己試験 3 本・`check_scenarios`・`tsukau.py check`・`evidence.py check --story`・tasks の安い検証コマンドを全部、HEAD 55dfd2daf で走らせた。本物の Sandbox で `real-check-pc` を走らせた（rc=0）。上限の秒数と IPv6 を伏せる処理を python で独立に計算した。settle と Task 14 の差分に絞って 7 通りに壊し、1 本ずつ走らせた（B0〜B5、B1b）。a233346a3 の自己試験を走らせた。Task 14 の失敗のログと残した置き場、残りのプロセス・コンテナを見た
+- 見ていない範囲: 本物のエミュレータ（10.1・14.1）と本物の `claude -p`（4.3）は、この回は走らせていない。証跡とログを読み、PASS を取った木の `tools/` が HEAD と同じことを確かめただけ。この回の 8.1 の PASS は evidence.jsonl に載っていない。前回の M1〜M14・G1〜G7 の壊し方は走らせ直していない。Windows の PowerShell の中の `install-server.ps1` の時間切れの道（R42 の c）は、8.1 が成功の道を通ったことしか見ていない。確認バッチの手順書の段落は人間の確認待ちのまま
