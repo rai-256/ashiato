@@ -1352,7 +1352,7 @@ PY'
     bash "$HOOK_DIR/pc.sh" run System probe.ps1 'x=a b; $env:TEST' 'two words' '$literal; value' >/dev/null
   printf '%s\n' 'x=a b; $env:TEST' 'two words' '$literal; value' >"$pb/ex.expected-args"
   chk "引数は wsb の command line でなく args ファイルにあり、空白とメタ文字が保たれる" \
-    'cmp -s "$pb/ex.expected-args" "$pb/ex.f/exec-args-3.txt" && grep -q "in/args-" "$HOOK_DIR/pc.sh" && grep -q "ReadAllLines" "$HOOK_DIR/pc/wrap.ps1"'
+    'cmp -s "$pb/ex.expected-args" "$pb/ex.f/exec-args-5.txt" && grep -q "in/args-" "$HOOK_DIR/pc.sh" && grep -q "ReadAllLines" "$HOOK_DIR/pc/wrap.ps1"'
 
   # 試験（spec の Scenario ではない）: Sandbox の台本が throw しても、throw 前の出力と wrap-error を同じ出力へ残す
   chk "wrap.ps1 は throw 前の出力を逐次集め、catch の wrap-error とともに出力する" \
