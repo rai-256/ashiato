@@ -649,6 +649,9 @@ PHONE_AVD=ashiato-tsukau-api35
 PHONE_IMAGE="system-images;android-35;google_apis;x86_64"
 PHONE_DEVICE_PORT=18787                      # 端末の中で APK がサーバと話す番号（adb reverse でその回のサーバの API の port へ渡す）
 PHONE_TRIES="${TSUKAU_TEST_TRIES:-5}"        # 確かめの回数（2 秒ごと）
+# 切る前に端末の網が立つのを待つ回数（2 秒ごと）。起動の完了（sys.boot_completed）の後も網はしばらく立たない回がある
+# （2026-12-12 の回 1・2026-12-15 の 14.1 の回 3 が 5 回 ≒ 25 秒で届かず UNAVAILABLE。review/code.md R62）
+PHONE_NET_TRIES="${TSUKAU_TEST_TRIES:-45}"
 PHONE_KILL_WAIT="${TSUKAU_TEST_KILL_WAIT:-30}"   # emu kill の後、エミュレータが終わるのを待つ秒
 PHONE_PACKAGE=dev.ashiato.collector
 phone_alias() { printf '%d.%d.%d.%d' 10 0 2 2; }
@@ -815,8 +818,8 @@ up_android() {
 
   # 7) 切る前の確かめ（届く）→ 網を切る → 切った後の確かめ（既定のネットワークが無い・届かない）
   node=no
-  for i in $(seq 1 "$PHONE_TRIES"); do if phone_reaches_host; then node=yes; break; fi; sleep 2; done  # timing-ok: 端末の網が立つまでの待ち
-  [ "$node" = yes ] || unavailable "切る前に、端末の中からホストの loopback の別名の宛先のサーバの port に届かない。確かめられないので APK を入れない"
+  for i in $(seq 1 "$PHONE_NET_TRIES"); do if phone_reaches_host; then node=yes; break; fi; sleep 2; done  # timing-ok: 端末の網が立つまでの待ち
+  [ "$node" = yes ] || unavailable "切る前に、端末の中からホストの loopback の別名の宛先のサーバの port に届かない（$PHONE_NET_TRIES 回。端末の既定のネットワーク: $(phone_default_network)）。確かめられないので APK を入れない"
   box_adb -s "$SERIAL" shell svc wifi disable >/dev/null 2>&1 || unavailable "端末の Wi-Fi を切れない"
   box_adb -s "$SERIAL" shell svc data disable >/dev/null 2>&1 || unavailable "端末の携帯回線を切れない"
   node=""
