@@ -256,7 +256,7 @@ Q2（自分の別の場所の機器）:
 - 出所: review/code.md R11・tasks.md Task 10.2・12.1
 - 答え: 本人の選択（推奨と同じ）: Windows CI の緑を完了の証跡にする（補足なし）。資格情報ストア・ACL・サービスの起こし直しは Windows CI の `install-windows`（Task 10.2）の緑で確かめ、本人の Windows 機での確認は merge 前の必須にしない。本人の別の場所の rest-server への到達と紙への鍵の書き写しは、これまでどおり Task 12.1 の物理確認に残る
 - 推奨: Windows CI の緑を自動の完了証跡にし、本人の機器への到達は Task 12.1 の物理確認として残す
-- 族: 実機と CI の確認範囲。Windows の資格情報ストア・ACL・サービス再起動は未決 Q17、本人の別の場所の rest-server への到達は Task 12.1 の物理確認待ち、Linux の自動試験は Task 1・7・8・9・11 で確認済み
+- 族: 実機と CI の確認範囲。Windows の資格情報ストア・ACL・サービス再起動は Q17（Windows CI の緑）、本人の別の場所の rest-server への到達は Task 12.1 の物理確認待ち、Linux の自動試験は Task 1・7・8・9・11 で確認済み
 
 ## 要件へ戻すもの（第 4 回）
 
