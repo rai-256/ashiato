@@ -459,6 +459,7 @@ rest-server は、この席が起こしたものではない既存の `ashiato-s
   - それまでは、落ちる項目を `[ ]` に戻す
 
 ## R27. 時計が先へ進んだ回の守り（D23）が、本番では効かない。時計が 1 年先へ進むと、拠点外の 12 か月分の写しが消える
+- 処置: escalated
 - 成果物: crates/server/src/backup/mod.rs:227〜239 / crates/server/src/offsite/retention.rs:144〜174・280 / crates/server/src/backup/run.rs:288〜289
 - 根拠:
   - **知らせの側。** 本番で `Sender` に知らせを渡すのは `mod.rs:231〜238` の 1 か所だけで、いつも `clock: ClockDecision::Normal`・`previous_started_at: None` を渡す。`grep -rn "ClockDecision::Ahead\|ClockDecision::Behind" crates/server/src`（試験を除く）の当たりは、`sender.rs` と `retention.rs` の比べる所だけだった。ST30 の時計の判断を渡す所は無い
