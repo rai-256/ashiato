@@ -1042,7 +1042,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 成果物: tools/tsukau/env-hook.sh（:654、:821）
 - 根拠: d7202022f で待ちを最大 45 回 ×（2 秒 + `nc -w 3` と adb の往復）に延ばしたので、数分に伸びうる。`stack_up` の起動待ち（tools/tsukau/env-hook.sh:160-162）は残りの予算で縮めるのに、この待ちは縮めない。いまの実測（1 回およそ 335 秒）では問題にならないが、冷えた gradle の回に `ready_timeout_s`（900）を越えると席の側に打ち切られ、`UNAVAILABLE=` の理由（既定のネットワークの値）が失われる。また `TSUKAU_TEST_TRIES` を `PHONE_TRIES` と共有しているので、試験から網の待ちだけを変えられない。直し方: `READY_BUDGET_S - READY_MARGIN_S - SECONDS` を見て打ち切る（Minor）
 - kind: technical
-- 処置: fixed D22 —— 切る前の到達確認は、各回で `READY_BUDGET_S - READY_MARGIN_S - SECONDS` を確認し、adb の timeout と sleep を残り時間に制限する。自己試験で残り 1 秒なら 1 回で打ち切ることを確かめる。
+- 処置: fixed D22 —— 切る前の到達確認は各回で `ready_left`（`READY_BUDGET_S - READY_MARGIN_S - SECONDS`）を見て打ち切り、adb の timeout と 2 秒待ちを残りで制限する（tools/tsukau/env-hook.sh:829-834）。re-review 14 の指摘のとおり、予算 3 秒の自己試験は残りが 1 未満で 0 回になり落ちた。予算 35 秒の形（77902266f）も起動までの経過秒に左右されて回数がぶれるので、経過を `TSUKAU_TEST_ELAPSED=869`（予算 900 − 余白 30 − 869 = 残り 1 秒）で固定する形に直した。`PHONE_NET_TRIES` は `TSUKAU_TEST_PHONE_NET_TRIES` で `PHONE_TRIES` と別に変えられる（:657。偽の端末の試験の既定は 1、ph12 だけ 45）。`--self-test` は rc=0（90 行）。2 秒待ちの打ち切りを外した mutant では ph12 だけが NG。
 - 判定: NOT ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）: 実装は env-hook.sh:826-832 にあるが、追加の自己試験が落ちる。env-hook.sh:1736 の TSUKAU_TEST_READY_BUDGET=3 は READY_MARGIN_S=30 を引いて remaining<1 になり、0 回で break して期待の「1/45 回」・nc 1 回にならない。--self-test は rc=1（NG 切る前に届かない回は ready_timeout_s の残りが 1 秒なら…）。PHONE_NET_TRIES は TSUKAU_TEST_TRIES を PHONE_TRIES と共有したまま（:654）
 
 ## settle_review（re-review 14 @72748da）: 処置の直しが新しく壊したもの

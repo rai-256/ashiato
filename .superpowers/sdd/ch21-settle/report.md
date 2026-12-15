@@ -94,3 +94,14 @@
 - `bash -n tools/tsukau/env-hook.sh`: PASS。
 - `scripts/quiet-run ch21-settle-r70-selftest-r3 -- tools/tsukau/env-hook.sh --self-test`: PASS（rc=0、170 秒、90 checks。ログ: `.superpowers/sdd/logs/20261216-005750-ch21-settle-r70-selftest-r3.log`）。
 - `python3 scripts/check_scenarios.py . ch21-trial-use-before-verify`: PASS（rc=0。CH21 の spec に無い Scenario 印は 0 件）。
+
+## settle（R69 の直し直し。re-review 14 の NOT ADDRESSED）
+
+- 自己試験の残り秒を、起動までの経過秒に左右されない形にした。`ready_left()`（tools/tsukau/env-hook.sh:35）を足し、`TSUKAU_TEST_ELAPSED` で経過秒を固定できるようにした。ph12 は `TSUKAU_TEST_READY_BUDGET=900 TSUKAU_TEST_ELAPSED=869` で、残りは常に 1 秒になる。前の予算 3 秒の形は 0 回になり、予算 35 秒の形は経過秒しだいで 0〜2 回になりうるので、どちらも使わない。
+- `PHONE_NET_TRIES` は `TSUKAU_TEST_PHONE_NET_TRIES` で上書きでき、`PHONE_TRIES`（`TSUKAU_TEST_TRIES`）とは別に変えられる。偽の端末の試験では既定を 1 にした（ph11 が 45 回 × 2 秒を待たない）。ph12 だけ 45 を渡し、「1/45 回」を確かめる。
+
+検証:
+
+- `bash -n tools/tsukau/env-hook.sh`: PASS。
+- `scripts/quiet-run ch21-settle-r69-selftest -- tools/tsukau/env-hook.sh --self-test`: PASS（rc=0、77 秒、90 行。`OK 切る前に届かない回は ready_timeout_s の残りが 1 秒なら 1 回で打ち切り…`。ログ: `.superpowers/sdd/logs/20261216-080029-ch21-settle-r69-selftest.log`）。
+- mutant（試した後の `[ "$remaining" -gt 2 ] || break` を `true` に替えたもの）: rc=1。NG は ph12 の 1 行だけ（ログ: `.superpowers/sdd/logs/20261216-080150-ch21-settle-r69-mutant.log`）。確かめた後、元に戻した。

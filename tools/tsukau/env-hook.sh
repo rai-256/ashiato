@@ -30,6 +30,9 @@ READY_WAIT_S="${TSUKAU_TEST_READY_WAIT:-600}"     # 画面と API が応える�
 # 台本の ready_timeout_s（tools/tsukau/tsukau.json）。手で呼んだときは組み立ての後に起動を待つので、起動待ちはこの残りに縮める
 # （組み立てと 600 秒の起動待ちで 900 秒を越え、席の側に黙って殺されないように。review/code.md R38 の 1）
 READY_BUDGET_S="${TSUKAU_TEST_READY_BUDGET:-$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["ready_timeout_s"])' "$HOOK_DIR/tsukau.json")}" READY_MARGIN_S=30
+# ready_timeout_s の残り（秒）。SECONDS はこの台本の起動からの秒。自己試験は TSUKAU_TEST_ELAPSED で経過を固定し、
+# 起動までにかかった時間に左右されずに「残り 1 秒」を作る（review/code.md R69・R70）
+ready_left() { echo $((READY_BUDGET_S - READY_MARGIN_S - ${TSUKAU_TEST_ELAPSED:-$SECONDS})); }
 
 usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
@@ -823,11 +826,11 @@ up_android() {
   for i in $(seq 1 "$PHONE_NET_TRIES"); do
     # 起動待ちと同じく、席の ready_timeout_s を越えて外側に殺されない。
     # adb の上限も残り時間に縮め、失敗後の 2 秒待ちは残りがある回だけにする。
-    remaining=$((READY_BUDGET_S - READY_MARGIN_S - SECONDS))
+    remaining="$(ready_left)"
     [ "$remaining" -ge 1 ] || break
     net_tries=$((net_tries + 1))
     if ADB_T="$remaining" phone_reaches_host; then node=yes; break; fi
-    remaining=$((READY_BUDGET_S - READY_MARGIN_S - SECONDS))
+    remaining="$(ready_left)"
     [ "$remaining" -gt 2 ] || break
     sleep 2
   done  # timing-ok: 端末の網が立つまで、ready_timeout_s の残りだけ待つ
@@ -1576,7 +1579,7 @@ EOF2
       TSUKAU_TEST_READY_WAIT=60 TSUKAU_TEST_STACK="$t/fake-stack.sh" TSUKAU_TEST_REC="$ab/$n.rec" \
       TSUKAU_TEST_KVM="$ab/kvm-ok" TSUKAU_TEST_JAVA="$ab/java" TSUKAU_TEST_UNSHARE="$ab/bin/unshare" TSUKAU_TEST_NSENTER="$ab/bin/nsenter" \
       TSUKAU_TEST_SOCAT="$ab/bin/socat" TSUKAU_TEST_PS="$ab/ps" TSUKAU_TEST_GRADLEW="$ab/gradlew" \
-      TSUKAU_TEST_EMU_PORT=5600 TSUKAU_TEST_TRIES=1 TSUKAU_TEST_KILL_WAIT=1 \
+      TSUKAU_TEST_EMU_PORT=5600 TSUKAU_TEST_TRIES=1 TSUKAU_TEST_PHONE_NET_TRIES=1 TSUKAU_TEST_KILL_WAIT=1 \
       ASHIATO_TSUKAU_SERVER_BIN="$t/srv/s" ASHIATO_TSUKAU_WEB_DIST="$t/dist" "$@"
   }
   ph_up() { # $1=名前 以降=環境変数。up を背景で起こし、ready が置かれるか終わるまで待つ
@@ -1733,7 +1736,8 @@ EOF2
     'unav ph11 && ! grep -q " install \|svc wifi" "$(adblog ph11)"'
 
   # 自己試験: 切る前の網の待ちは ready_timeout_s の残りを越えない
-  ph_up ph12 FAKE_PRE_REACH=1 TSUKAU_TEST_READY_BUDGET=35; ph_down ph12
+  # 経過を 869 秒に固定し（予算 900 − 余白 30 − 869 = 残り 1 秒）、起動までの時間に左右されない
+  ph_up ph12 FAKE_PRE_REACH=1 TSUKAU_TEST_PHONE_NET_TRIES=45 TSUKAU_TEST_READY_BUDGET=900 TSUKAU_TEST_ELAPSED=869; ph_down ph12
   chk "切る前に届かない回は ready_timeout_s の残りが 1 秒なら 1 回で打ち切り、45 回の待ちに伸びない" \
     'unav ph12 && grep -q "（1/45 回。" "$ab/ph12/ready" && [ "$(grep -c "toybox nc -w 3" "$(adblog ph12)")" = 1 ]'
 
