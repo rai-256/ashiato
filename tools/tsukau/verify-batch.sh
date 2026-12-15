@@ -209,7 +209,7 @@ snap() {
 
 # 表と JSON の組み立て（stdlib のみ）
 read -r -d '' PYLIB <<'PY' || true
-import json, os, sys, argparse
+import json, os, sys, argparse, re
 
 OK = ("done", "time", "tokens")
 ORDER = ("web", "pc", "android")
@@ -239,6 +239,10 @@ def rows_of(path):
     except OSError:
         pass
     return out
+
+
+def public_candidate_id(value):
+    return value if isinstance(value, str) and re.fullmatch(r"C[0-9]{1,4}", value) else "C?"
 
 
 def title_of(id_, text):
@@ -282,7 +286,7 @@ def cmd_filter_tried(a):
                 res = rd(os.path.join(hit.get("run") or "", "result.json"), {})
                 for c in res.get("candidates", []) if isinstance(res, dict) else []:
                     if isinstance(c, dict) and isinstance(c.get("id"), str):
-                        cands.append({"id": c["id"]})
+                        cands.append({"id": public_candidate_id(c["id"])})
             except (OSError, TypeError):
                 pass
             earlier.append({"id": id_, "tag": hit.get("tag"), "run": hit.get("run"), "cands": cands})
@@ -324,7 +328,7 @@ def cmd_cands(a):
     for c in cands if isinstance(cands, list) else []:
         if isinstance(c, dict) and isinstance(c.get("id"), str) and isinstance(c.get("title"), str):
             t = " ".join(c["title"].split())
-            print(c["id"] + "\t" + t)
+            print(public_candidate_id(c["id"]) + "\t" + t)
 
 
 def cmd_status(a):

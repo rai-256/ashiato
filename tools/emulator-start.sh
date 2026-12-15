@@ -37,6 +37,16 @@ emu_pid_alive() {
   return 0
 }
 
+# PID は wait 後に別のプロセスへ再利用されうる。起動時の /proc starttime が
+# 残っている場合は、同じプロセスであることも確認してから信号を送る。
+emu_pid_is_ours() {
+  local now
+  emu_pid_alive || return 1
+  [ -n "${EMU_START:-}" ] || return 0
+  now="$(awk '{print $22}' "/proc/$EMU_PID/stat" 2>/dev/null)"
+  [ -n "$now" ] && [ "$now" = "$EMU_START" ]
+}
+
 emu_check_kvm() {
   local device=${ASHIATO_KVM_DEVICE:-/dev/kvm}
   if [ ! -e "$device" ] || ! ( exec 3<>"$device" ) 2>/dev/null; then
@@ -68,12 +78,12 @@ emu_start() {
 # 自分の起こした PID とその子孫に TERM、5 秒たっても生きていれば KILL。EMU_PID が無い・終わっていれば何もしない
 emu_stop_own() {
   local deadline
-  emu_pid_alive || return 0
+  emu_pid_is_ours || return 0
   emu_signal_descendants TERM "$EMU_PID"
   kill -TERM "$EMU_PID" 2>/dev/null || true
   deadline=$((SECONDS + 5))
-  while emu_pid_alive && [ "$SECONDS" -lt "$deadline" ]; do sleep 1; done
-  if emu_pid_alive; then
+  while emu_pid_is_ours && [ "$SECONDS" -lt "$deadline" ]; do sleep 1; done
+  if emu_pid_is_ours; then
     emu_signal_descendants KILL "$EMU_PID"
     kill -KILL "$EMU_PID" 2>/dev/null || true
   fi

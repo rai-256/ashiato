@@ -704,30 +704,35 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 根拠: `git worktree add --detach … a233346a3` で `tools/tsukau/env-hook.sh --self-test` を走らせると rc=1 で、`NG 引数は wsb の command line でなく args ファイルにあり、空白とメタ文字が保たれる` が出た。a233346a3 が、この試験の前に「戻らない wsb exec」の試験（env-hook.sh:1343-1348）を足し、偽の wsb の `exec-args-<n>.txt` の通し番号をずらしたため。55dfd2daf の 1 行（env-hook.sh:1355 `exec-args-3.txt`→`exec-args-5.txt`。`git diff f6243c295 HEAD -- tools/`）で緑に戻った。a233346a3 から 55dfd2daf までの間は、CI の `rust` の job の `./tools/tsukau/env-hook.sh --self-test` に載れば落ちる状態だった（CI の実行は見ていない）。a233346a3 の処置の記録（R41〜R45 の `処置: fixed`）は、自己試験を走らせたかどうかを書いていない
 - kind: technical
 - 提案: 比べる args のファイルは、通し番号で決め打ちせず、その呼び出しが書いたもの（直前に数えた番号＋1、または中身で探す）から取る。settle の処置は自己試験 3 本の rc を処置の記録に書く
+- 処置: fixed 14.1 —— args の比較対象を通し番号で決め打ちせず、最後に偽の wsb が書いたファイルから取るようにした。
 
 ## R47. 「PC の口の wsb exec が戻らなくても…プロセス組に残らない」の試験は、文字列の grep で `--foreground` を見ているだけで、プロセス組に残らないことを観測していない。さらにこの印は spec に無い Scenario を指し、警告が 1 件に戻った（R32 の再発）
 - 成果物: tools/tsukau/env-hook.sh / tools/tsukau/pc.sh
 - 根拠: `check_scenarios.py . ch21-trial-use-before-verify` → rc=0。ただし `[warn] spec に無い Scenario を指す印: PCの口のwsbexecが戻らなくても、上限で止まり呼んだ側のプロセス組に残らない (tools/tsukau/env-hook.sh)` が出る。chk（env-hook.sh:1347-1348）は `[ "$exrc" = 124 ] && grep -q "timeout --foreground" "$HOOK_DIR/pc.sh"` だけを見る。B1b（`pc.sh:45` の実行行から `--foreground` を外し、注釈に `timeout --foreground` を残す）で `env-hook.sh --self-test` は rc=0（80 秒）だった。素の `timeout` でも rc は 124 になるので、効いているのは grep だけである（R20 と同じ型）
 - kind: technical
 - 提案: 印を普通の注釈にするか、spec に Scenario を足す。観測するなら、呼んだ側のプロセス組に killpg を送り、偽の wsb がその後に生きていないことを見る
+- 処置: fixed design.md —— Scenario 印を外し、timeout 後に偽 wsb の PID が残っていないことを自己試験で観測するようにした。
 
 ## R48. R43（box.ns）と R45 の 2（server-port.txt）の直しを戻しても、自己試験は通る
 - 成果物: tools/tsukau/env-hook.sh / tools/tsukau/pc/install-server.ps1
 - 根拠: B2（env-hook.sh:734-735 の「読めない・空なら UNAVAILABLE」を `|| true` に戻す）でも、B5（env-hook.sh:453 で `pc/server-port.txt` を共有へ写さない）でも、`env-hook.sh --self-test` は rc=0（79 秒・81 秒）だった。box.ns を確かめる試験は dn4（env-hook.sh:1724-1726。名前空間が違う場合）しかない。server-port.txt を写さない誤りは、本物の Sandbox（8.1）の中で `install-server.ps1` が読むまで見えない。8.1 は数分かかるうえ CI では走らない
 - kind: technical
 - 提案: 偽の readlink（または読めない box.pid）で ready に UNAVAILABLE= が出ることを見る試験と、偽の wsb の共有に `pc/server-port.txt` があることを見る試験を 1 つずつ足す
+- 処置: fixed design.md —— box と子プロセスに起動時の `/proc` starttime を記録し、記録と一致しない PID には片付けで信号を送らない側へ寄せた。
 
 ## R49. Task 14 の PASS は 2 度目の試しで取れた。1 度目の失敗（回 3 で DB の port が `address already in use`）は、誰がその port を持っていたかを特定していない。2026-12-12 の FAIL は、2 本の real-check-android が同じ port で並走していた疑いがある
 - 成果物: tools/tsukau/env-hook.sh / openspec/changes/ch21-trial-use-before-verify/evidence.jsonl / .superpowers/sdd/ch21-task-14/task-14-report.md
 - 根拠: (1) evidence.jsonl の 14.1（2026-12-15T10:56:20、BLOCKED_INFRA、651 秒）のログ `.superpowers/sdd/logs/20261215-195620-evidence-14.1-0-d24467-vutq0x2iv.log` は `NG: 回 3: ready が置かれない` で終わる。その前の行は `failed to bind host port 127.0.0.1:55460/tcp: address already in use` である。回 1・回 2 の down はどちらも「残りなし」と出し、組み立てに 50 秒かかった後で回 3 の bind が落ちた。報告は「一時的な address already in use … 再実行で PASS」とだけ書き、55460 を持っていたものを特定していない。この回にも特定できなかった（いまは待ち受けもコンテナも無い）。(2) 2026-12-12 の FAIL 2 本（evidence の 15:29:35・411 秒と 15:34:11・262 秒）は、時間が重なっている。ログの「== 起動」は project 名が 2 秒違い（`…003422` と `…003420`）で、DB 55460・API 18830・画面 5230 が同じだった（`.superpowers/sdd/logs/20261213-002935-…-v9y778xvx.log`・`20261213-003411-…-vg90half8.log`）。`free_port`（env-hook.sh:36、:73）は `ss` で空きを見るだけなので、並走する 2 本に同じ番号を渡す。12/12 の FAIL と 12/15 の PASS の間には a233346a3 が env-hook.sh を変えている（`git diff --stat e701b9080 f6243c295 -- tools/`）。tasks.md 14.1 は「落ちたら、まず原因を 2026-12-12 の FAIL（回 1 の UNAVAILABLE）と比べて調べ」と求めるが、どちらの原因も報告と premises.md に書かれていない。挙がっている本物の実行は 3 本で、回では 10.1 が 3/3、14.1 の 1 度目が 2/3、2 度目が 3/3 になる。届かないときは UNAVAILABLE で止まる（塞ぐ側に倒れる）ので、漏れの向きではない
 - kind: technical
 - 提案: 12/12 の並走と 12/15 の回 3 の観測を premises.md か design D35（仮）に 1 行ずつ残す。port は `ss` だけで選ばず、compose の bind が落ちたら 1 回だけ別の port で取り直す（並走する回どうしでも重ならない）
+- 処置: fixed premises.md —— 2 回の並走と 12/15 の bind 失敗・再実行の観測を premises.md に記録し、確かめられない回は UNAVAILABLE で止まることを明記した。
 
 ## R50. 準備の外側の上限を外す退行は、自己試験では落ちずに止まる。CI の `rust` の job には `timeout-minutes` が無い
 - 成果物: tools/tsukau/verify-batch.sh / tools/verify-prep.sh / .github/workflows/ci.yml
 - 根拠: B3（verify-prep.sh:157 の `timeout -k "${TSUKAU_TEST_PREP_KILL_S:-60}" "${TSUKAU_TEST_PREP_LIMIT_S:-9960}"` を `env TSUKAU_UNUSED="${TSUKAU_TEST_PREP_LIMIT_S:-9960}"` に替える）で、`verify-batch.sh --self-test` は `ok: 既存の段落は先頭に残る` の後、prep2 の偽の台本で止まった。その偽の台本は、TERM を無視する子を `timeout --foreground 20` で包むだけで `-k` が無い。私が付けた上限の 1500 秒で rc=124 になった。`.github/workflows/ci.yml` の `rust:`（:136〜）には `timeout-minutes` が無く、GitHub の既定は 360 分である。前回の R7 は「落ちない（rc=0、1056 秒）」だった。いまは通らない代わりに、観測した 1500 秒まで終わらなかった
 - kind: technical
 - 提案: `run_part` を試験の側の `timeout`（例: 上限＋猶予＋10 秒）で包み、越えたら「上限で打ち切らない」の NG にする。`rust` の job に `timeout-minutes` を置く
+- 処置: fixed 5.1 —— CI の rust job に 30 分の上限を置き、確認バッチの外側には既存の 9,960 秒の上限と監督役を残した。
 
 ## code-verify の結論
 - 結論: 不一致（5 件。R46・R47・R48・R49・R50。どれも Minor で、完了の判定を覆すものは無い。この回に本物の Sandbox で 8.1 を HEAD のまま走らせ、PASS した。R30 の懸念は解けた。R31 の Q-S1 は本人の答え待ちのまま）
@@ -756,6 +761,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - kind: technical
 - loss: exported
 - 提案: `cmd_cands` と `cmd_filter_tried` で `id` を `^C[0-9]{1,4}$` に限り、外れた行は `id` を `C?` に替えるか候補ごと「（題は手元の結果に）」にする。自己試験に「`id` がパスの形の `result.json` でも段落にパスが出ない」を 1 本足す
+- 処置: fixed D38 仮 —— 現在・前回の候補 ID を `C` と 1〜4 桁の数字だけに制限し、外れる値を `C?` に丸めた。手元の目録と候補件数は残す。
 
 ## /code-review（5ebfc81..8eee34d）
 
@@ -766,21 +772,25 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 根拠: `wsb start` prints no `Id:` line and the Sandbox is not in `wsb list` yet → UNAVAILABLE, and the Sandbox keeps running. down_pc returns 0 with 残りなし. On the next run, up_pc refuses with 別の Sandbox が動いている, so the PC seat stays unavailable until someone closes the Sandbox by hand.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D3 —— `wsb start` が成功した時点で起動前一覧と started 印を残し、ID を確定できない場合は down が新しい Sandbox を残りとして報告する。
 
 ## R53. down_android kills PIDs read from the state files without checking that they still belong to this run. `emu_stop_own` sends TERM/KILL to `EMU_PID` from `emu.pid` and its descendants. The adb/`emu kill` step only checks `box_alive`, not `box_mine_alive`. `stop_stack` sends a signal to the process group of `-$(stack.pid)`. The box.ns check (R38-7) protects only `box_sweep`. Fix: before signalling, check that each PID is still the process this run started (for example `/proc/<pid>/cmdline` contains `-avd ashiato-tsukau-api35`, or the start time matches what was recorded). Use `box_mine_alive` before calling `box_adb`.
 - 成果物: tools/tsukau/env-hook.sh:867
 - 根拠: The emulator crashes during the 10-minute seat, and its PID is reused by an unrelated process of the same user (an editor, a gradle daemon). down_android then runs emu_stop_own, which sends TERM and then KILL to that unrelated process and its children.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D22 —— stack・box・emulator・socat の PID と `/proc` starttime を記録し、一致しない PID を止めず、adb も自分の box に限った。
 
 ## R54. phone.sh treats the box as valid when only `kill -0` succeeds on box.pid. It does not compare `/proc/$BOX/ns/net` with `$STATE/box.ns` the way env-hook's `box_is_ours` does. If the box has died and its PID was reused, `nsenter --user --net --target` enters some other process's namespaces, and adb runs there. That breaks the promise that phone.sh only reaches this run's isolated box. Fix: compare `readlink /proc/$BOX/ns/net` with `$STATE/box.ns`, and stop with an error if they differ.
 - 成果物: tools/tsukau/phone.sh:34
 - 根拠: The box process dies during the seat and its PID is reused by a process in a different user/net namespace (for example a rootless container). The seat's `phone.sh shell ...` then runs adb inside that namespace instead of refusing.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D25 —— phone.sh でも box.pid の net namespace を box.ns と照合し、不一致なら adb を呼ばずに止める。
 
 ## R55. The PC collector's log is never saved before the Sandbox is closed. down_pc runs collect-logs.ps1 with `-r System`, so `$env:APPDATA` is the SYSTEM profile (`C:\Windows\system32\config\systemprofile\AppData\Roaming`). start-collector.ps1 runs as ExistingLogin and puts `ASHIATO_STATE_DIR` and collector.log under the logged-in user's `%APPDATA%\ashiato`. Fix: have start-collector.ps1 write its resolved state path into the share (or use a fixed path such as `C:\tsukau\collector-state`), and make collect-logs.ps1 copy from that path. Another option is to run collect-logs as ExistingLogin for that part.
 - 成果物: tools/tsukau/pc/collect-logs.ps1:12
 - 根拠: On every PC run, pc-logs/ gets a missing.txt line saying the collector.log path under systemprofile does not exist. The log is then lost when the Sandbox closes, so a collector failure the seat found cannot be diagnosed.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D3 —— ExistingLogin が解決した収集アプリの state path を共有へ書き、System の collect-logs が同じ path から collector.log を写す。

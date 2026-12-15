@@ -45,9 +45,18 @@ put_ready() { # 引数の行を、書き終えてから ready に置く
 
 unavailable() { echo "UNAVAILABLE: $1" >&2; put_ready "UNAVAILABLE=$1"; exit 0; }
 
+proc_start() { awk '{print $22}' "/proc/$1/stat" 2>/dev/null; }
+pid_is_ours() { # $1=state の名前 $2=pid。starttime が無ければ危険側に倒す
+  local want now
+  want="$(cat "$STATE/$1.start" 2>/dev/null)" || return 1
+  [ -n "$want" ] || return 1
+  now="$(proc_start "$2")"
+  [ -n "$now" ] && [ "$now" = "$want" ]
+}
+
 stop_stack() { # 起こした起動の台本をプロセスグループごと止める
   local pid i; pid="$(cat "$STATE/stack.pid" 2>/dev/null)" || return 0
-  [ -n "$pid" ] || return 0
+  [ -n "$pid" ] && pid_is_ours stack "$pid" || return 0
   kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
   for i in $(seq 1 50); do kill -0 "$pid" 2>/dev/null || return 0; sleep 0.2; done  # timing-ok: 10 秒の上限
   kill -KILL -- "-$pid" 2>/dev/null || true
@@ -145,7 +154,7 @@ EOF2
     SERVER_BIN="$server_in" WEB_DIST="$web_in" WEB_PORT="$web" STACK_RESET=1 SEED=normal \
       exec setsid ./tools/stack.sh up >"$STATE/stack.log" 2>&1
   ) &
-  echo $! >"$STATE/stack.pid"
+  echo $! >"$STATE/stack.pid"; proc_start "$!" >"$STATE/stack.start"
   trap 'stop_stack; exit 143' TERM INT
   local stack i wait_s="$READY_WAIT_S"; stack="$(cat "$STATE/stack.pid")"
   # 起動待ちは READY_WAIT_S と、ready_timeout_s の残り（SECONDS はこの台本の起動からの秒）の短いほう
@@ -469,6 +478,9 @@ up_pc() {
   </MappedFolders>
 </Configuration>"
   out="$(wsbx "$wsb" start --config "$cfg" 2>&1)" || unavailable "Sandbox を起こせない: $(tail -n 1 <<<"$out")"
+  # id を読めない回でも、start が成功した事実と前の一覧を残す。down は未知の
+  # Sandbox を止めず、残りとして報告する（他人の Sandbox を触らないため）。
+  printf '%s\n' "$before_start" >"$STATE/sandbox-before"; : >"$STATE/sandbox-started"
   id="$(sed -n 's/.*[Ii][Dd]:[[:space:]]*\([[:alnum:]-]\{3,\}\).*/\1/p' <<<"$out" | tail -n 1)"
   if [ -z "$id" ]; then
     rrc=0; running="$(wsb_running "$wsb")" || rrc=$?
@@ -588,7 +600,7 @@ EOF2
 }
 
 down_pc() {
-  local wsb id share zipdir ev left="" pid
+  local wsb id share zipdir ev left="" pid running rrc=0 candidate new_ids=()
   export TSUKAU_STATE="$STATE"
   wsb="$(wsb_bin)"
   close_listeners
@@ -596,7 +608,17 @@ down_pc() {
   share="$(cat "$STATE/share-dir" 2>/dev/null)" || share=""
   zipdir="$(cat "$STATE/zips-dir" 2>/dev/null)" || zipdir=""
   ev="${TSUKAU_EVIDENCE:-$STATE/evidence}/pc-logs"
-  if [ -n "$id" ] && [ -z "$wsb" ]; then
+  if [ -f "$STATE/sandbox-started" ] && [ -z "$id" ]; then
+    if [ -z "$wsb" ]; then left="$left sandbox:unknown（wsb無し）"
+    else
+      running="$(wsb_running "$wsb")" || rrc=$?
+      if [ "$rrc" != 0 ]; then left="$left sandbox:unknown（wsb-list）"
+      else
+        while IFS= read -r candidate; do [ -z "$candidate" ] || grep -qxF "$candidate" "$STATE/sandbox-before" 2>/dev/null || new_ids+=("$candidate"); done <<<"$running"
+        [ "${#new_ids[@]}" = 0 ] || left="$left sandbox:unknown(${new_ids[*]})"
+      fi
+    fi
+  elif [ -n "$id" ] && [ -z "$wsb" ]; then
     left="$left wsb無し（sandbox:$id を止められない）"
   elif [ -n "$id" ]; then
     # 止める前に、Sandbox の中のログを共有のフォルダへ写させ、証拠の置き場へ写す（design D3）
@@ -606,7 +628,6 @@ down_pc() {
     else echo "Sandbox の中のログを写せなかった（共有のフォルダに logs が無い）" >"$ev/NOT-COPIED.txt"; fi
     pid="$(cat "$STATE/connect.pid" 2>/dev/null)" && [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
     wsbx "$wsb" stop --id "$id" >/dev/null 2>&1 || true
-    local running rrc=0
     running="$(wsb_running "$wsb")" || rrc=$?
     if [ "$rrc" != 0 ]; then left="$left wsb-list（動いているか確かめられない）"
     elif grep -qxF "$id" <<<"$running"; then left="$left sandbox:$id"; fi
@@ -683,7 +704,7 @@ box_is_ours() {
 }
 
 # 生きていて、いまも自分の箱（box.ns が無ければ、作る途中で落ちた回として PID だけを信じる）
-box_mine_alive() { box_alive && { box_is_ours || [ ! -f "$STATE/box.ns" ]; }; }
+box_mine_alive() { box_alive && pid_is_ours box "$BOX_PID" && box_is_ours; }
 
 # 箱の中のプロセス（箱の名前空間を共有するもの）を止める。箱が自分と同じ網の名前空間なら（箱になっていない）何もしない。
 # BOX_PID が使い回されて別の名前空間を指していれば、無関係のプロセスを止めないよう何もしない（review/code.md R38 の 7）
@@ -726,7 +747,7 @@ up_android() {
   command -v "$SOCAT" >/dev/null 2>&1 || unavailable "橋を渡す道具（socat）が無い"
   rm -f "$STATE/box.up" "$STATE/box.pid"
   "$UNSHARE" --user --map-root-user --net bash -c 'touch "$1" && exec sleep infinity' _ "$STATE/box.up" >/dev/null 2>&1 &
-  BOX_PID=$!; echo "$BOX_PID" >"$STATE/box.pid"
+  BOX_PID=$!; echo "$BOX_PID" >"$STATE/box.pid"; proc_start "$BOX_PID" >"$STATE/box.start"
   for i in $(seq 1 100); do [ -f "$STATE/box.up" ] && break; kill -0 "$BOX_PID" 2>/dev/null || break; sleep 0.1; done  # timing-ok: 10 秒の上限
   { [ -f "$STATE/box.up" ] && box_alive; } || unavailable "網を持たない箱を作れない（unshare --user --map-root-user --net）"
   # Write atomically: an empty box.ns would make cleanup treat our live box as
@@ -761,9 +782,9 @@ up_android() {
   # 5) 橋（箱の外で <state> のソケットからその回のサーバの API の port へ、箱の中で loopback のその port からソケットへ）
   rm -f "$STATE/bridge.sock"
   "$SOCAT" "UNIX-LISTEN:$STATE/bridge.sock,fork,mode=600" "TCP:127.0.0.1:$api" >"$STATE/socat-out.log" 2>&1 &
-  echo $! >"$STATE/socat.pids"
+  echo $! >"$STATE/socat.pids"; proc_start "$!" >"$STATE/socat.$!.start"
   "$NSENTER" --preserve-credentials --user --net --target "$BOX_PID" "$SOCAT" "TCP-LISTEN:$api,bind=127.0.0.1,fork,reuseaddr" "UNIX-CONNECT:$STATE/bridge.sock" >"$STATE/socat-in.log" 2>&1 &
-  echo $! >>"$STATE/socat.pids"
+  echo $! >>"$STATE/socat.pids"; proc_start "$!" >"$STATE/socat.$!.start"
   sleep 0.5  # timing-ok: 橋の待ち受けが落ちていないかを見るまでの待ち
   for i in $(cat "$STATE/socat.pids"); do kill -0 "$i" 2>/dev/null || unavailable "橋を渡せない（socat が止まった: $STATE/socat-*.log）"; done
 
@@ -781,6 +802,7 @@ up_android() {
     emu_wait_boot "emulator-$port"
   ' _ "$HOOK_DIR/../emulator-start.sh" "$PHONE_AVD" "$port" "$STATE/emu.pid" >"$STATE/emu-start.out" 2>&1 ||
     { tail -n 5 "$STATE/emu-start.out" >&2; unavailable "エミュレータが起動しない（$STATE/emu-start.out・$STATE/emulator.log）"; }
+  EMU_PID="$(cat "$STATE/emu.pid")"; proc_start "$EMU_PID" >"$STATE/emu.start"; EMU_START="$(cat "$STATE/emu.start")"
 
   # 7) 切る前の確かめ（届く）→ 網を切る → 切った後の確かめ（既定のネットワークが無い・届かない）
   node=no
@@ -859,8 +881,9 @@ down_android() {
   SERIAL="$(cat "$STATE/serial" 2>/dev/null)" || SERIAL=""
   BOX_PID="$(cat "$STATE/box.pid" 2>/dev/null)" || BOX_PID=""
   EMU_PID="$(cat "$STATE/emu.pid" 2>/dev/null)" || EMU_PID=""
+  EMU_START="$(cat "$STATE/emu.start" 2>/dev/null)" || EMU_START=""
 
-  if [ -n "$SERIAL" ] && box_alive && [ -x "${ANDROID_HOME:-/nonexistent}/platform-tools/adb" ]; then
+  if [ -n "$SERIAL" ] && box_mine_alive && [ -x "${ANDROID_HOME:-/nonexistent}/platform-tools/adb" ]; then
     # 止める前に端末のログを写す（自分の serial だけを名指す）→ 自分のエミュレータを止める
     mkdir -p "$ev"
     box_adb -s "$SERIAL" logcat -d >"$ev/logcat.txt" 2>&1 || echo "logcat を写せなかった" >>"$ev/NOT-COPIED.txt"
@@ -873,6 +896,7 @@ down_android() {
 
   # 橋と箱を持つプロセスを止め、ソケットを消す
   for pid in $(cat "$STATE/socat.pids" 2>/dev/null); do
+    pid_is_ours "socat.$pid" "$pid" || continue
     emu_signal_descendants TERM "$pid"; kill -TERM "$pid" 2>/dev/null || true
   done
   if box_mine_alive; then
@@ -882,6 +906,7 @@ down_android() {
     kill -KILL "$BOX_PID" 2>/dev/null || true
   fi
   for pid in $(cat "$STATE/socat.pids" 2>/dev/null); do
+    pid_is_ours "socat.$pid" "$pid" || continue
     for i in $(seq 1 25); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done  # timing-ok: 5 秒の上限
     kill -KILL "$pid" 2>/dev/null || true
   done
@@ -1109,14 +1134,14 @@ case "$cmd" in
     # 本物は、係が応えないとき rc=0 のまま Status(…) を出す
     [ -z "${FAKE_LIST_STATUS:-}" ] || { echo 'Status(StatusCode="Cancelled", Detail="")'; exit 0; }
     cat "$d/running" 2>/dev/null; exit 0 ;;
-  start) echo start >>"$log"; printf '%s\n' "$2" >"$d/start.xml"; echo sb-1 >>"$d/running"
+  start) echo start >>"$log"; printf '%s\n' "$2" >"$d/start.xml"; [ -n "${FAKE_START_NO_LIST:-}" ] || echo sb-1 >>"$d/running"
     [ -z "${FAKE_RACE_ID:-}" ] || echo "$FAKE_RACE_ID" >>"$d/running"
     [ -n "${FAKE_START_NO_ID:-}" ] && { echo "Windows Sandbox environment started successfully."; exit 0; }
     echo "Windows Sandbox environment started successfully. Id: sb-1"; exit 0 ;;
   connect) echo "connect $*" >>"$log"; exit 0 ;;
   stop) echo "stop $*" >>"$log"; [ -n "${FAKE_STOP_LEAVES:-}" ] || sed -i "/^$2\$/d" "$d/running"; exit 0 ;;
   exec)
-    [ -z "${FAKE_EXEC_HANG:-}" ] || sleep 5
+    if [ -n "${FAKE_EXEC_HANG:-}" ]; then echo $$ >"$d/wsb-hang.pid"; sleep 5; fi
     id=""; role=""; c=""
     while [ $# -gt 0 ]; do case "$1" in --id) id="$2"; shift 2 ;; -r) role="$2"; shift 2 ;; -c) c="$2"; shift 2 ;; *) shift ;; esac; done
     share="${FAKE_SHARE:-$(sed -n 's/.*<HostFolder>\(.*\)<\/HostFolder><SandboxFolder>C:\\tsukau\\share<.*/\1/p' "$d/start.xml")}"
@@ -1344,15 +1369,19 @@ PY'
   exrc=0
   env -i PATH="$seat_path" FAKE_DIR="$pb/ex.f" FAKE_SHARE="$pb/ex.share" TSUKAU_TEST_WSB="$pb/wsb" TSUKAU_STATE="$pb/ex" \
     TSUKAU_TEST_PC_EXEC_LIMIT_S=1 FAKE_EXEC_HANG=1 bash "$HOOK_DIR/pc.sh" exec 'Write-Output never' >/dev/null 2>&1 || exrc=$?
-  chk "戻らない wsb exec は timeout --foreground で上限後に rc=124 になり、pc.sh は foreground を指定する" \
-    '[ "$exrc" = 124 ] && grep -q "timeout --foreground" "$HOOK_DIR/pc.sh"'
+  # timeout が殺した偽 wsb の PID が、呼び出し元の終了後にも残っていないことを
+  # 観測する。文字列の grep では process group の片付けを担保できない。
+  exhang="$(cat "$pb/ex.f/wsb-hang.pid" 2>/dev/null || true)"
+  chk "戻らない wsb exec は上限後に rc=124 になり、その子プロセスを残さない" \
+    '[ "$exrc" = 124 ] && [ -n "$exhang" ] && ! kill -0 "$exhang" 2>/dev/null'
 
   # 試験（spec の Scenario ではない）: Sandbox の中の台本の引数は、空白と PowerShell のメタ文字を含んでも共有ファイルでそのまま渡す
   env -i PATH="$seat_path" FAKE_DIR="$pb/ex.f" FAKE_SHARE="$pb/ex.share" TSUKAU_TEST_WSB="$pb/wsb" TSUKAU_STATE="$pb/ex" \
     bash "$HOOK_DIR/pc.sh" run System probe.ps1 'x=a b; $env:TEST' 'two words' '$literal; value' >/dev/null
   printf '%s\n' 'x=a b; $env:TEST' 'two words' '$literal; value' >"$pb/ex.expected-args"
-  chk "引数は wsb の command line でなく args ファイルにあり、空白とメタ文字が保たれる" \
-    'cmp -s "$pb/ex.expected-args" "$pb/ex.f/exec-args-5.txt" && grep -q "in/args-" "$HOOK_DIR/pc.sh" && grep -q "ReadAllLines" "$HOOK_DIR/pc/wrap.ps1"'
+  latest_args="$(find "$pb/ex.f" -maxdepth 1 -name "exec-args-*.txt" -printf "%f\\n" | sort -V | tail -1)"
+  chk "引数は wsb の command line でなく最後に書かれた args ファイルにあり、空白とメタ文字が保たれる" \
+    '[ -n "$latest_args" ] && cmp -s "$pb/ex.expected-args" "$pb/ex.f/$latest_args" && grep -q "in/args-" "$HOOK_DIR/pc.sh" && grep -q "ReadAllLines" "$HOOK_DIR/pc/wrap.ps1"'
 
   # 試験（spec の Scenario ではない）: Sandbox の台本が throw しても、throw 前の出力と wrap-error を同じ出力へ残す
   chk "wrap.ps1 は throw 前の出力を逐次集め、catch の wrap-error とともに出力する" \
@@ -1640,7 +1669,7 @@ EOF2
 
   # --- phone.sh の単体（<state> を手で組む。箱は生きている sleep）
   sleep 600 & local livebox=$!
-  ph_state phs emulator-5600 "$livebox"
+  ph_state phs emulator-5600 "$livebox"; proc_start "$livebox" >"$ab/phs/box.start"; readlink "/proc/$livebox/ns/net" >"$ab/phs/box.ns"
 
   # Scenario: 端末の中のコマンドは、自分の serial で走り、出力が返る
   PH_ENV=(); local sh_out
@@ -1679,9 +1708,10 @@ EOF2
   down_build() { # $1=名前 $2=serial $3=箱の PID（無ければ残さない）。エミュレータと橋は生きている sleep
     local n="$1"
     ph_state "$n" "$2" "${3:-}"
-    sleep 600 & echo $! >"$ab/$n/emu.pid"
-    sleep 600 & local s1=$!; sleep 600 & local s2=$!
+    sleep 600 & echo $! >"$ab/$n/emu.pid"; proc_start "$!" >"$ab/$n/emu.start"
+    sleep 600 & local s1=$!; proc_start "$s1" >"$ab/$n/socat.$s1.start"; sleep 600 & local s2=$!; proc_start "$s2" >"$ab/$n/socat.$s2.start"
     printf '%s\n%s\n' "$s1" "$s2" >"$ab/$n/socat.pids"
+    [ -z "${3:-}" ] || { proc_start "$3" >"$ab/$n/box.start"; readlink "/proc/$3/ns/net" >"$ab/$n/box.ns"; }
     : >"$ab/$n/bridge.sock"; echo "ashiato-tsukau-$n" >"$ab/$n/project"; mkdir -p "$ab/$n/tree"
   }
   sleep 600 & local box_d=$!

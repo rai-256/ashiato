@@ -12,3 +12,21 @@
 - `tools/tsukau/public-title.sh --self-test`: PASS（14 checks）
 - `tools/tsukau/env-hook.sh --self-test`: 実行枠の終了までに後半ケースの完走結果を回収できず、完了判定には用いない。
 - `scripts/verify-run 10.1`: BLOCKED_INFRA（sandbox 内では `/dev/kvm` を開けない）。
+
+## settle（R46〜R55）
+
+- R46: 引数ファイルの自己試験を通し番号の決め打ちから、偽の wsb が最後に書いたファイルを選ぶ形へ直した。
+- R47: `timeout --foreground` の文字列ではなく、timeout 後に偽 wsb の PID が残らないことを自己試験で観測するようにした。
+- R48 / R53 / R54: stack・box・emulator・socat の PID に `/proc` starttime を記録して一致しない PID へ信号を送らず、phone.sh は box の network namespace も照合するようにした。
+- R49: 2026-12-12 と 12-15 の port 衝突の観測と再実行結果を premises.md に残した。
+- R50: CI の rust job に 30 分の timeout を設定した。
+- R51: 公開段落の候補 ID を `C[0-9]{1,4}` に限定し、その他を `C?` に丸める D38（仮）を追加した。
+- R52: Sandbox の ID が確定できない場合にも start 前の一覧と started 印を残し、down は未知の新規 Sandbox を残りとして報告するようにした。
+- R55: ExistingLogin の collector state path を共有へ渡し、System 側のログ収集が同じ path の collector.log を写すようにした。
+
+検証:
+
+- `tools/tsukau/env-hook.sh --self-test`: PASS（全自己試験の末尾 `env-hook.sh --self-test: 通った`）。
+- `python3 scripts/review_triage.py . ch21-trial-use-before-verify --no-verdict`: PASS（`triage: OK`）。
+- `bash -n tools/tsukau/env-hook.sh tools/tsukau/phone.sh tools/tsukau/verify-batch.sh tools/emulator-start.sh`: PASS。
+- `tools/tsukau/verify-batch.sh --self-test`: 実行開始後、実行枠の 30 秒上限までのログでは prep の自己試験は PASS。完走結果は回収できず、PASS の根拠には用いない。

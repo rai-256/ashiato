@@ -9,7 +9,11 @@ function Copy-Tree($src, $name) {
 }
 Copy-Tree 'C:\ProgramData\ashiato\logs' 'service-logs'
 Copy-Tree 'C:\ProgramData\ashiato-updater' 'updater'
-Copy-Tree (Join-Path $env:APPDATA 'ashiato\collector.log') 'collector.log'
+$collectorState = $null
+$stateFile = 'C:\tsukau\share\collector-state.txt'
+if (Test-Path -LiteralPath $stateFile) { $collectorState = (Get-Content -LiteralPath $stateFile -Raw).Trim() }
+if ([string]::IsNullOrWhiteSpace($collectorState)) { "無い: $stateFile" | Add-Content -Encoding utf8 (Join-Path $dst 'missing.txt') }
+else { Copy-Tree (Join-Path $collectorState 'collector.log') 'collector.log' }
 try {
   Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager' } -MaxEvents 200 -ErrorAction Stop |
     Where-Object { $_.Message -match 'ashiato' } | Select-Object TimeCreated, Id, Message | Format-List |

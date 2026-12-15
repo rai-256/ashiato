@@ -5,6 +5,9 @@ $e = Get-Content -LiteralPath $envFile -Raw | ConvertFrom-Json
 Remove-Item -LiteralPath $envFile -Force
 $state = Join-Path $env:APPDATA 'ashiato'
 New-Item -ItemType Directory -Force $state | Out-Null
+# collect-logs.ps1 は System として走るため APPDATA を共有しない。この回の共有へ
+# 解決済みの利用者側の置き場を残し、Sandbox を閉じる前に同じ場所から写す。
+$state | Set-Content -LiteralPath 'C:\tsukau\share\collector-state.txt' -Encoding utf8
 $env:ASHIATO_BASE_URL = $e.base
 $env:ASHIATO_API_TOKEN = $e.token
 $env:ASHIATO_USER_ID = $e.user

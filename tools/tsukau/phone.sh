@@ -33,6 +33,8 @@ STATE="${TSUKAU_STATE:-${TSUKAU_RUN:+$TSUKAU_RUN/state}}"
 SERIAL="$(cat "$STATE/serial")"
 BOX="$(cat "$STATE/box.pid" 2>/dev/null)" || BOX=""
 { [ -n "$BOX" ] && kill -0 "$BOX" 2>/dev/null; } || die "網を持たない箱が無いか止まっている。この PC の adb へは落とさない"
+BOX_NS="$(cat "$STATE/box.ns" 2>/dev/null)" || BOX_NS=""
+[ -n "$BOX_NS" ] && [ "$(readlink "/proc/$BOX/ns/net" 2>/dev/null)" = "$BOX_NS" ] || die "網を持たない箱がこの回のものではない。この PC の adb へは落とさない"
 NSENTER="${TSUKAU_TEST_NSENTER:-nsenter}"
 
 box_adb() { "$NSENTER" --preserve-credentials --user --net --target "$BOX" "$ADB" -s "$SERIAL" "$@"; }
