@@ -532,6 +532,7 @@ jobs:
             adb shell pm reset-permissions
             ./gradlew :app:connectedDebugAndroidTest -Pashiato.baseUrl=http://127.0.0.1:18787 -Pandroid.testInstrumentationRunnerArguments.class=dev.ashiato.collector.HealthPermissionDeniedInstrumentedTest
             ../tools/android-st58-replace.sh
+            ../tools/android-st64-reinstall.sh
             adb shell am force-stop dev.ashiato.collector
             adb shell pm reset-permissions
 

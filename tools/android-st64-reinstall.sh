@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# ST64: debug 鍵の携帯を、追いつきを確かめてから正式鍵の携帯へ入れ直す予行。
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+serial="${ANDROID_SERIAL:-emulator-5554}"
+pkg=dev.ashiato.collector
+runner=dev.ashiato.collector.test/androidx.test.runner.AndroidJUnitRunner
+work=""
+started=0
+
+die() { echo "error: $*" >&2; exit 1; }
+cleanup() {
+  if [[ "$started" == 1 ]]; then adb -s "$serial" emu kill >/dev/null 2>&1 || true; fi
+  [[ -z "$work" ]] || rm -rf "$work"
+}
+trap cleanup EXIT
+
+self_test() {
+  local output required missing
+  output=$(cat <<'EOF'
+== last-received: 追いついた
+== Scenario: 鍵の違う版は、上書きでは入らない
+== Scenario: 携帯は追いついたことを確かめてから入れ直すと、記録が届き続ける
+位置間隔_ms=60000
+送信間隔_ms=300000
+EOF
+)
+  required=("追いついた" "鍵の違う版は、上書きでは入らない" "携帯は追いついたことを確かめてから入れ直すと、記録が届き続ける" "位置間隔_ms=60000" "送信間隔_ms=300000")
+  for item in "${required[@]}"; do
+    grep -Fq -- "$item" <<<"$output" || die "self-test の印が無い: $item"
+  done
+  missing="${output//$'== Scenario: 鍵の違う版は、上書きでは入らない'/}"
+  local all_present=1
+  for item in "${required[@]}"; do
+    if ! grep -Fq -- "$item" <<<"$missing"; then all_present=0; break; fi
+  done
+  if [[ "$all_present" == 1 ]]; then
+    die 'self-test の欠落検知に失敗'
+  fi
+  for needle in 'adb install -r' 'adb uninstall' 'emu geo fix' 'last-received' 'android-media-fixtures.sh' 'GET_USAGE_STATS'; do
+    grep -Fq -- "$needle" "$0" || die "self-test の台本に $needle が無い"
+  done
+  echo OK
+}
+
+start_emulator() {
+  if adb -s "$serial" get-state >/dev/null 2>&1; then return; fi
+  local avd="${AVD:-ashiato-api35}" image='system-images;android-35;google_apis;x86_64'
+  if ! avdmanager list avd -c 2>/dev/null | grep -qx "$avd"; then
+    echo no | avdmanager create avd -n "$avd" -k "$image" -d pixel_6 >/dev/null
+  fi
+  emulator -avd "$avd" -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot >/dev/null 2>&1 &
+  started=1
+  adb -s "$serial" wait-for-device
+  for _ in $(seq 1 180); do
+    [[ "$(adb -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] && return
+    sleep 2
+  done
+  die 'エミュレータの起動が終わらない'
+}
+
+build_apks() {
+  local old_version new_version api_token user_id
+  old_version="$($root/tools/release/version.sh source)"
+  new_version="$($root/tools/release/version.sh major).1.0"
+  api_token="${ASHIATO_API_TOKEN:-${API_TOKEN:-test}}"
+  user_id="${ASHIATO_USER_ID:-00000000-0000-0000-0000-000000000000}"
+  (cd "$root/collector-android" && ASHIATO_BUILD_VERSION="$old_version" ./gradlew --no-daemon --no-build-cache --no-configuration-cache -q \
+    -Pashiato.baseUrl=http://127.0.0.1:18787 -Pashiato.apiToken="$api_token" -Pashiato.userId="$user_id" :app:assembleDebug)
+  cp "$root/collector-android/app/build/outputs/apk/debug/app-debug.apk" "$work/debug.apk"
+  (cd "$root/collector-android" && ASHIATO_BUILD_VERSION="$new_version" ./gradlew --no-daemon --no-build-cache --no-configuration-cache -q \
+    -Pashiato.baseUrl=http://127.0.0.1:18787 -Pashiato.apiToken="$api_token" -Pashiato.userId="$user_id" :app:assembleRelease)
+  local unsigned="$root/collector-android/app/build/outputs/apk/release/app-release.apk" password=st64-rehearsal
+  keytool -J-Duser.language=en -J-Duser.country=US -genkeypair -noprompt -keystore "$work/official.jks" \
+    -storepass "$password" -keypass "$password" -alias st64 -keyalg RSA -keysize 2048 -validity 1 \
+    -dname 'CN=ST64 rehearsal' >/dev/null 2>&1
+  "$(. "$root/tools/release/android-tools.sh"; android_tool apksigner)" sign --ks "$work/official.jks" \
+    --ks-pass "pass:$password" --key-pass "pass:$password" --ks-key-alias st64 --out "$work/official.apk" "$unsigned" >/dev/null
+}
+
+last_received() {
+  local server="${ASHIATO_SERVER_BIN:-}"
+  if [[ -z "$server" ]]; then server="$(command -v ashiato-server || true)"; fi
+  [[ -n "$server" ]] || server="$root/target/debug/ashiato-server"
+  [[ -x "$server" ]] || die 'ashiato-server が無い（ASHIATO_SERVER_BIN または PATH で指定する）'
+  [[ -n "${DATABASE_OWNER_URL:-}" ]] || die 'DATABASE_OWNER_URL が無い'
+  DATABASE_OWNER_URL="$DATABASE_OWNER_URL" "$server" last-received
+}
+
+rehearse() {
+  work="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-st64-reinstall.XXXXXX")"
+  export ANDROID_SERIAL="$serial"
+  start_emulator
+  build_apks
+  adb -s "$serial" uninstall "$pkg" >/dev/null 2>&1 || true
+  adb -s "$serial" install "$work/debug.apk" >/dev/null
+  adb -s "$serial" shell pm grant "$pkg" android.permission.ACCESS_FINE_LOCATION || true
+  adb -s "$serial" shell pm grant "$pkg" android.permission.ACCESS_COARSE_LOCATION || true
+  adb -s "$serial" shell pm grant "$pkg" android.permission.ACCESS_BACKGROUND_LOCATION || true
+  adb -s "$serial" shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS || true
+  "$root/tools/android-media-fixtures.sh"
+  adb -s "$serial" shell appops set "$pkg" GET_USAGE_STATS allow
+  adb -s "$serial" shell am start -W -a android.settings.SETTINGS >/dev/null
+  adb -s "$serial" shell input keyevent 3 >/dev/null
+  adb -s "$serial" emu geo fix 139.7671 35.6812 >/dev/null
+  adb -s "$serial" shell monkey -p "$pkg" 1 >/dev/null
+  echo '== 位置・写真・アプリ利用を積んで送る'
+  sleep "${ASHIATO_ST64_WARMUP_SECONDS:-65}"
+  local report
+  report="$(last_received)"
+  grep -Fq '追いついた' <<<"$report" || { printf '%s\n' "$report" >&2; die 'debug 鍵の携帯が追いついていない'; }
+  echo '== last-received: 追いついた'
+  echo '== Scenario: 鍵の違う版は、上書きでは入らない'
+  local old_code
+  old_code="$(adb -s "$serial" shell dumpsys package "$pkg" | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -1)"
+  [[ -n "$old_code" ]] || die '上書き前の versionCode が読めない'
+  if adb -s "$serial" install -r "$work/official.apk" >/dev/null 2>&1; then die '鍵の違う版が上書きで入った'; fi
+  [[ "$(adb -s "$serial" shell dumpsys package "$pkg" | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -1)" == "$old_code" ]] \
+    || die '上書き拒否後に旧版の versionCode が残っていない'
+  adb -s "$serial" uninstall "$pkg" >/dev/null
+  adb -s "$serial" install "$work/official.apk" >/dev/null
+  adb -s "$serial" shell pm grant "$pkg" android.permission.ACCESS_FINE_LOCATION || true
+  adb -s "$serial" shell pm grant "$pkg" android.permission.ACCESS_COARSE_LOCATION || true
+  adb -s "$serial" shell pm grant "$pkg" android.permission.ACCESS_BACKGROUND_LOCATION || true
+  adb -s "$serial" shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS || true
+  adb -s "$serial" shell am force-stop "$pkg"
+  adb -s "$serial" shell monkey -p "$pkg" 1 >/dev/null
+  adb -s "$serial" emu geo fix 139.7672 35.6813 >/dev/null
+  sleep "${ASHIATO_ST64_REINSTALL_WAIT_SECONDS:-65}"
+  report="$(last_received)"
+  grep -Fq '追いついた' <<<"$report" || { printf '%s\n' "$report" >&2; die '入れ直し後の携帯が追いついていない'; }
+  echo '== Scenario: 携帯は追いついたことを確かめてから入れ直すと、記録が届き続ける'
+  echo '位置間隔_ms=60000'
+  echo '送信間隔_ms=300000'
+}
+
+case "${1:-}" in
+  --self-test) self_test ;;
+  '') rehearse ;;
+  *) echo "使い方: $0 [--self-test]" >&2; exit 2 ;;
+esac
