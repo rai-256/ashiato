@@ -1871,6 +1871,13 @@ EOF
     printf '%s\n' "$match_name"
     seq 1 20000
   }
+  # 戻した写しの試験だけで使う。短い行の 20000 行（約 110 KB）では、grep -q が先頭で閉じる前に書き手がパイプの緩衝へ
+  # 書き終えて SIGPIPE が起きない回が CI で 20 回続いた（run 49616288008）。行の数（20000）は spec の Scenario のまま、
+  # 1 行を 800 字にして、緩衝（64 KB）と grep の読み込みの単位を大きく越える量（約 16 MB）にする
+  huge_scenario_list() {
+    printf '%s\n' "$match_name"
+    awk 'BEGIN { pad = sprintf("%800s", ""); for (i = 1; i < 20000; i++) print i pad }'
+  }
   # Scenario: 大きな一覧の先頭の名前でも、--list の名前の照合は通る
   for _ in $(seq 1 20); do
     large_scenario_list | scenario_name_exists "$match_name" || die '大きな一覧の照合が失敗した'
@@ -1902,7 +1909,7 @@ EOF
     source "$copied_function"
     for _ in $(seq 1 20); do
       rc=0
-      large_scenario_list | scenario_name_exists "$match_name" || rc=$?
+      huge_scenario_list | scenario_name_exists "$match_name" || rc=$?
       (( rc != 0 )) && (( failures += 1 ))
     done
     (( failures > 0 ))
