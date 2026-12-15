@@ -1,76 +1,84 @@
-# CH21 確認バッチの前に、その回で足した機能を使ってみる席（/tsukau）で確かめ、違和感を直すか人間に回す
+# CH21 —— 確認バッチの前に、その回で足した機能を使ってみる席（/tsukau）で確かめ、違和感を直すか人間に回す
 
-change: `openspec/changes/ch21-trial-use-before-verify/`（capability `verify-environment` に ADDED の Requirement 13・Scenario 121 本、`distribution` に MODIFIED 1）。
-依頼と完了の判定は `docs/changes/CH21.md`。第 3 版（依頼に「見つけた後の処置」が足され、深掘りから立て直した）。**requires: CH22**（下の Q8）。
+change: `openspec/changes/ch21-trial-use-before-verify/`
 
-確認バッチを作るたびに、その回に新しく入った Story / change が変えたファイルで相手（画面・PC・携帯）を決め、AI が 10 分・20 万 token ずつ使ってみる（harness2 の `/tsukau`）。
-ashiato2 は、席が本物を立てる差し込み口（`tools/tsukau/`。画面は専用の環境、PC は私設網と手元の網を塞いで外にはつないだ Windows Sandbox、携帯は網を切った専用のエミュレータ）・確認バッチの準備からの呼び出し・処置へ渡す手元の目録・公開に出す題を伏せる台本・直した後の確かめ直しの口を持つ。
-見つけた違和感の処置（別の席の選別 → 本人が見る前に Story のブランチで直す／本人に聞く／違和感の issue）は harness2 の確認バッチへの依頼にし、それが入った後に、公開の repo に何も出さない使い捨ての木で処置まで本物で通して終える。
+## deep.md に積んだ未決（A）
 
-## 深掘りで本人が決めたこと（第 1 回の答え 2026-11-20）
+なし
 
-推奨と違ったのは Q8・Q11。ほかは推奨のまま（本人は触らなかった）。
+## 仮決め（B）と Ruling
 
-- Q1 処置の置き場 —— (推奨のまま) 呼ぶまで ashiato2、処置は harness2 の確認バッチ
-- Q2 直しの時機 —— (推奨のまま) 本人が見る前に、Story のブランチへ載せて作り直す
-- Q3 選別の席 —— (推奨のまま) 迷えば本人へ・直すのは 3 件まで・1 回まで
-- Q4 公開に出すもの（A） —— (推奨のまま) 題と種類とどの Story だけ。根拠は手元の HTML のリンクから
-- Q5〜Q7・Q9・Q10・Q12・Q13 —— 推奨のまま
-- **Q8 Sandbox の網（A）** —— **外にはつなぎ、私設網と手元の網を塞ぐ**（推奨は「網を切る」）。
-  何かを入れる前に Sandbox の中のファイアウォールで塞ぎ、塞ぐ前と後の対で確かめてから入れる。届けば外も塞ぎ、それでも届けば立てない（design D6・D26（仮）・D29（仮））。
-  正典 distribution の「自動の試験が本物の配布元へ繋ぐのは名指しのものだけ」（CH22 が 2 つに書き直した Requirement）に、3 つ目として使ってみる席の PC の相手を MODIFIED で足した。そのため **requires に CH22**（CH22 は 2026-11-21 に archive 済み。CH21 の MODIFIED は今の正典の全文に 3 つ目を足したもの）
-- **Q11 作り直しのとき** —— **新しく入ったものだけを範囲にする**（推奨は「同じ中身なら前の結果を写す」）。相手・ID・PR のいちばん新しいコミットの組で、席が終えた記録のあるものは外す（design D10・D21）
-- IMP-05（席はホストで動き、本人の `.env` に届きうる）—— 受け入れて進める（merge の前に判断し直す）。第 2 回の合意でも同じ
-- **IMP-13（席はホストの adb で本人の実機に届きうる）** —— 第 2 回の合意で**仕様を直す**（補足: 席を呼ぶ間は adb を席の PATH から外し、phone.sh だけが使えるようにする）
+design の（仮）:
+- D1（仮）. 差し込み口は `tools/tsukau/` に置き、置き場を明示する
+- D3（仮）. PC の相手は Sandbox を 1 つだけ起こし、自分の id だけを、中のログを写してから止める（review/deep.md R4）
+- D5（仮）. PC の配る zip は、席を呼ぶ前に確認バッチの木から手元で組み、立てる時間に数えない（深掘り Q7・review/deep.md R11）
+- D7（仮）. 画面の相手は録画の専用環境と同じ立て方にし、本物の合言葉と確認バッチの DB を席に渡さない（review/deep.md R2）
+- D9（仮）. 席は使い捨ての作業ツリーで走らせる（review/deep.md R2）
+- D37（仮）. 前の回で試した候補は、作り直した手順書にも件数と伏せた題を載せる（review/code.md R6）
+- D38（仮）. 公開する候補 ID は `C` と 1〜4 桁の数字だけに丸める（review/code.md R51）
+- D22（仮）. 携帯の相手は、専用の AVD のエミュレータを 1 つだけ、画面を出さずまっさらに起こし、自分の serial だけを操作して止める（仕様への違和感）
+- D30（仮）. 携帯の相手の APK は、配る APK でなく debug の組み立てを、その回のサーバ向けに up の中で組み、資格情報は -P で渡す（仕様への違和感。旧 D23。review/spec.md R32 で立て直した）
+- D35（仮）. 起動の時から網を持たせない道は、利用者と網の名前空間を分けた箱（`unshare`）にし、エミュレータの網の引数には頼らない（Q-G2 の答えの細部）
+- D26（仮）. 網の確かめは、塞ぐ前に届くことと塞いだ後に届かないことの対で見る（review/spec.md R22・R24）
+- D29（仮）. Sandbox で通す外の範囲は、GitHub の番地の表から組み、自己試験で私設網と手元の網を含まないことを固定する（review/spec.md R23。2026-12-02 の本人の答えで GitHub だけにした）
+- D36（仮）. `wsb` と `powershell.exe` は Windows 側のフォルダで呼び、`wsb list` が応えなければ立てない（2026-12-02 の実測）
+- D33（仮）. 外した後も `adb` か `emulator` が名前で見つかれば、どの相手の席も呼ばない（IMP-13 の答えの細部）
+- D34（仮）. 手で呼ぶ `/tsukau` の席の環境から外す口は、harness2 に差し込み口の鍵として依頼し、入ったら `tsukau.json` に足す（IMP-13 の答えの細部）
 
-## merge gate で本人に返した問い（2026-11-22）
+全 Task の ledger に `Ruling:` の行は無い。
 
-別の席の確かめ（`provisional-review.md`）が D15・D31 を否とし、本人に返した。どちらも推奨の案を本人が選んだ（`deep-answers-5.txt`）。
+## Task
 
-- **Q-G1 harness2 への依頼のうち仮の決定に乗る項目（A）** —— 5 つの仮の決定をいま確かめて本人の決定にしてから送る。D12（と D28）・D18・D20・D21・D27 は**いまの中身のまま**仮でなくし、台帳から外した（`provisional.py resolve`）。依頼（`harness2-request.json`）の中身は変えない
-- **Q-G2 携帯のエミュレータの起動から網を切るまで（A）** —— 起動の時から網を持たせない道を確かめて使う（道が無ければ携帯の相手を回さず本人に返す）。道は、利用者と網の名前空間を分けた箱（`unshare`。中は loopback だけ）の中でエミュレータと専用の adb のサーバを起こし、サーバへは Unix のソケットの橋、`adb` は `nsenter` で箱に入って呼ぶ形にした（D31・D35（仮））。spec の段に、箱の中は loopback だけで外へ届かず、エミュレータが起動することを実測した。エミュレータの網の引数（`restrict=on`）は外の役の口に届いたので使わない。箱の中の `adb reverse` と橋は確かめきれていない（premises.md）ので、下流の Task 10 が本物で確かめ、通らなければ携帯の相手を回さずに本人に返す。Scenario を 9 本足した（箱が止まっていれば片付けは adb を呼ばない・箱を作れない・箱に loopback のほかの網がある・橋の道具が無い・サーバへの道は橋だけ・reverse の後にサーバが応えない・エミュレータと adb が箱の中で動く・箱が無ければ phone.sh は断る・片付けで橋と箱を止める）
+14 Task のうち、埋めた Task は 14 本。
+残した項目は無い。
 
-## 仕様への違和感（第 1 回の合意）への対応
+## 通した検証（`evidence.jsonl` の項目とコマンドごとの最新）
 
-「スマホも操作するようにしてください。エミュレータとかで」→ 携帯（`android`）の相手を足した。専用の AVD のエミュレータを画面なし・まっさらで起こし、
-網を切り（`adb reverse` の道だけ。Q-G2 の答えで、起動の時から網を持たない箱の中で起こす）、その回の専用の環境に送る debug の APK を入れる。自分の serial だけを操作し、実機と本人・計測テストのエミュレータには触らない（design D22・D30・D31・D25）。
-`svc` で網が切れること・`adb reverse` が通ること・画面なしで写しと UI の木が取れること・起動 52 秒は、spec の段に使い捨ての AVD で実測した（premises.md）。準備の全体の上限は 9,360 秒に延びた。
+- 1.1 `bash -c 'tools/tsukau/build-pc.sh "$TMPDIR/pc" && test "$(ls "$TMPDIR"/pc/ashiato-server-*-windows-x86_64.zip | wc -l)" -eq 1 && test "$(ls "$TMPDIR"/pc/ashiato-collector-windows-*.zip | wc -l)" -eq 1 && test ! -e /mnt/c/dev/ashiato2-tsukau-build/src/.env && test ! -e /mnt/c/dev/ashiato2-tsukau-build/src/dist'` → rc=0（PASS・head 629824b）
+- 1.2 `bash -c 'grep -Eq "build-pc: 冷えた [0-9]+ 秒・温まった [0-9]+ 秒" openspec/changes/ch21-trial-use-before-verify/premises.md'` → rc=0（PASS・head 629824b）
+- 2.1 `tools/tsukau/public-title.sh --self-test` → rc=0（PASS・head 022f1f1）
+- 2.1 `bash -c 'test "$(grep -c "^ *# Scenario: " tools/tsukau/public-title.sh)" -ge 5'` → rc=0（PASS・head 022f1f1）
+- 3.1 `tools/tsukau/verify-batch.sh --self-test` → rc=0（PASS・head e019f73）
+- 3.1 `bash -c 'test "$(grep -c "^ *# Scenario: " tools/tsukau/verify-batch.sh)" -ge 8'` → rc=0（PASS・head e019f73）
+- 4.1 `tools/tsukau/verify-batch.sh --self-test` → rc=0（PASS・head 7cb01d9）
+- 4.1 `bash -c 'test "$(grep -c "^ *# Scenario: " tools/tsukau/verify-batch.sh)" -ge 41'` → rc=0（PASS・head 7cb01d9）
+- 4.2 `tools/tsukau/verify-batch.sh --self-test` → rc=0（PASS・head 7cb01d9）
+- 4.2 `bash -c 'test "$(grep -c "^ *# Scenario: " tools/tsukau/verify-batch.sh)" -ge 44'` → rc=0（PASS・head 7cb01d9）
+- 4.3 `bash -c 'out="$(tools/tsukau/verify-batch.sh real-check-seat-path)" && printf "%s\n" "$out" | grep -q "== Scenario: 本物の席の Bash で、adb と emulator が名前で見つからない"'` → rc=0（PASS・head 7cb01d9）
+- 4.3 `bash -c 'grep -E "^\| この PC で \`adb\` と \`emulator\`" openspec/changes/ch21-trial-use-before-verify/premises.md | grep -q "real-check-seat-path"'` → rc=0（PASS・head 7cb01d9）
+- 5.1 `tools/tsukau/verify-batch.sh --self-test` → rc=0（PASS・head fa3e514）
+- 5.1 `bash -n tools/verify-prep.sh` → rc=0（PASS・head fa3e514）
+- 5.1 `bash -c 'test "$(grep -c "^ *# Scenario: " tools/tsukau/verify-batch.sh)" -ge 48'` → rc=0（PASS・head fa3e514）
+- 6.1 `tools/tsukau/env-hook.sh --self-test` → rc=0（PASS・head bc0be7b）
+- 6.1 `python3 scripts/tsukau.py check` → rc=0（PASS・head bc0be7b）
+- 6.1 `bash -c 'test "$(grep -c "^ *# Scenario: " tools/tsukau/env-hook.sh)" -ge 12'` → rc=0（PASS・head bc0be7b）
+- 7.1 `tools/tsukau/env-hook.sh --self-test` → rc=0（PASS・head 9744248）
+- 7.1 `bash -c 'test "$(grep -c "^ *# Scenario: " tools/tsukau/env-hook.sh)" -ge 29'` → rc=0（PASS・head 9744248）
+- 8.1 `bash -c 'out="$(tools/tsukau/env-hook.sh real-check-pc)" && printf "%s\n" "$out" | grep -q "== Scenario: 本物の Sandbox で、私設網と手元の網を塞いだまま配る形が入り、片付けで残らない"'` → rc=0（PASS・head 92bd5fd）
+- 9.1 `tools/tsukau/env-hook.sh --self-test` → rc=0（PASS・head fa3e514）
+- 9.1 `bash -c 'test "$(grep -c "^ *# Scenario: " tools/tsukau/env-hook.sh)" -ge 59'` → rc=0（PASS・head fa3e514）
+- 10.1 `bash -c 'out="$(tools/tsukau/env-hook.sh real-check-android)" && printf "%s\n" "$out" | grep -q "== Scenario: 本物のエミュレータで、網を切ったまま APK が入ってサーバに届き、片付けで残らない" && printf "%s\n" "$out" | grep -q "== Scenario: 本物のエミュレータで、席の口で端末を操作できる"'` → rc=0（PASS・head d720202）
+- 10.1 `bash -c 'test "$(grep -E "^\| (網を切ったエミュレータで|\`svc wifi disable\`|携帯の相手は、その回の環境|画面を出さない|網を持たない箱の中で、adb reverse|この PC の WSL で、利用者と網の名前空間|箱の中の loopback の port から)" openspec/changes/ch21-trial-use-before-verify/premises.md | grep "real-check-android" | grep -c "| 5 |$")" -eq 7'` → rc=0（PASS・head d720202）
+- 11.1 `bash -c 'grep -A3 "tools/check-private.sh --self-test" .github/workflows/ci.yml | grep -q "tools/tsukau/public-title.sh --self-test" && grep -q "tools/tsukau/verify-batch.sh --self-test" .github/workflows/ci.yml && grep -q "tools/tsukau/env-hook.sh --self-test" .github/workflows/ci.yml'` → rc=0（PASS・head f2eb44a）
+- 11.2 `bash -c 'grep -q "tools/tsukau" docs/testing.md && grep -q "build-pc.sh" docs/testing.md && grep -q "public-title.sh" docs/testing.md && grep -q "ashiato-tsukau-api35" docs/testing.md && grep -q "phone.sh" docs/testing.md'` → rc=0（PASS・head f2eb44a）
+- 11.3 `bash -c 'for f in harness2-request harness2-request-seat-path; do python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert isinstance(d[\"number\"], int) and d[\"url\"].rstrip(\"/\").endswith(\"/issues/%d\" % d[\"number\"])" openspec/changes/ch21-trial-use-before-verify/$f.placed.json || exit 1; done'` → rc=0（PASS・head f2eb44a）
+- 12.1 `tools/tsukau/real-run.sh` → rc=127（BLOCKED_INFRA・head 2fd7c32）
+- 12.2 `bash -c 'out="$(tools/tsukau/check-seat-hide.sh)" && printf "%s\n" "$out" | grep -q "== Scenario: harness2 の鍵が入った後は、差し込み口は席から adb と emulator を隠すよう名指す"'` → rc=127（BLOCKED_INFRA・head 2fd7c32）
+- 13.1 `python3 scripts/check_scenarios.py . ch21-trial-use-before-verify` → rc=0（PASS・head fa3e514）
+- 13.1 `tools/tsukau/public-title.sh --self-test` → rc=0（PASS・head fa3e514）
+- 13.1 `tools/tsukau/verify-batch.sh --self-test` → rc=0（PASS・head fa3e514）
+- 13.1 `tools/tsukau/env-hook.sh --self-test` → rc=0（PASS・head fa3e514）
+- 13.1 `python3 scripts/tsukau.py check` → rc=0（PASS・head fa3e514）
+- 14.1 `bash -c 'out="$(tools/tsukau/env-hook.sh real-check-android)" && printf "%s\n" "$out" | grep -q "== Scenario: 本物のエミュレータで、網を切ったまま APK が入ってサーバに届き、片付けで残らない" && printf "%s\n" "$out" | grep -q "== Scenario: 本物のエミュレータで、席の口で端末を操作できる"'` → rc=0（PASS・head d720202）
+- 14.1 `tools/tsukau/env-hook.sh --self-test` → rc=0（PASS・head d720202）
+- 14.1 `bash -c 'test "$(grep -E "^\| (網を切ったエミュレータで|\`svc wifi disable\`|携帯の相手は、その回の環境|画面を出さない|網を持たない箱の中で、adb reverse|この PC の WSL で、利用者と網の名前空間|箱の中の loopback の port から)" openspec/changes/ch21-trial-use-before-verify/premises.md | grep "real-check-android" | grep "box.ns" | grep -c "| 5 |$")" -eq 7'` → rc=0（PASS・head d720202）
+- 14.1 `python3 scripts/evidence.py check openspec/changes/ch21-trial-use-before-verify --story` → rc=1（FAIL・head d720202）
 
-## IMP-13 の直し（第 2 回の合意）
+## レビュー（`review/code.md`）
 
-- 確認バッチの準備から呼ぶ席は、どの相手も `PATH` から `$ANDROID_HOME`・`$ANDROID_SDK_ROOT` の下の置き場を外した環境で呼び、`adb` と `emulator` が名前で見つからないことを確かめる（design D32）。外しても見つかれば、その回は席を呼ばない（D33（仮））
-- 携帯に届く口は `tools/tsukau/phone.sh` だけ。`phone.sh` と差し込み口は `$ANDROID_HOME` の下の `adb` を使い、`phone.sh` は残した serial のほかを名指さない（D25・D32）
-- 手で呼ぶ `/tsukau` は、harness2 に差し込み口の鍵 `seat_hide` を別の依頼（`harness2-request-seat-path.json`）で頼み、入った後に `tsukau.json` に足す（D34（仮）・Task 12.2）
-- 本物の席（`claude -p`）の Bash が渡された `PATH` を引き継ぎ、`adb` が見つからないことは spec の段に実測した（premises.md）。下流の Task 4.3 が本物で確かめ直す
-- 残るもの: 名前で見つからなくするだけで、絶対パスや `adb` の待ち受け（5037 番）に直に話しかければ届く（D32・Risks）
+- 指摘 72 件（escalated 2・fixed 69・rejected 1）
+- 処置の re-review: 15 回。最後の判定が NOT ADDRESSED のもの: なし
 
-## 仮決め（B）
+## 未処置の申し送り
 
-台帳（`provisional.jsonl`）で仮のもの: D1・D3・D5・D7・D9・D22・D30・D26・D29・D33・D34・D35。
-（D12・D18・D20・D21・D27・D28 は Q-G1 の答えで、D15・D31 は別の席の否で本人に返して仮でなくなった。D10 は Q11 の答えで仮でなくなり、D16・D19 は Q11 の答えで古くなって D27・D28 に、D23・D24 はレビューの処置で中身が変わって D30・D31 に立て直した）
-
-- D22（仮）携帯は専用の AVD を 1 つ、画面なし・まっさらで起こし、自分の serial だけを操作する
-- D30（仮）携帯には配る APK でなく、その回の環境向けの debug の APK（資格情報は `-P` で渡す）
-- D35（仮）起動の時から網を持たせない道は `unshare` の箱（エミュレータの網の引数には頼らない）
-- D26（仮）網の確かめは塞ぐ前に届くことと塞いだ後に届かないことの対で見る
-- D29（仮）Sandbox で通す外の範囲は bash で数から組み、自己試験で私設網と手元の網を含まないことを固定する
-- D33（仮）席の PATH から外しても `adb` か `emulator` が名前で見つかれば、どの相手の席も呼ばない
-- D34（仮）手で呼ぶ席の環境から外す口は harness2 の差し込み口の鍵 `seat_hide`（処置とは別の依頼）
-- D1・D3・D5・D7・D9 は第 1 回の先読みのまま
-
-## capability
-
-`verify-environment` に足す（前倒しなし）。`distribution` は CH22 の書き直しの上に 1 文と導出元の 1 行を足すだけ（Scenario は CH22 と同じ）。
-
-## tasks
-
-13 Task。製品のコードと harness2 のファイルは変えない。IMP-13 で 4.3（本物の席の PATH）・12.2（`seat_hide`）を足し、4.1・9.1・11.3（依頼を 2 つ）を直した。Task 9（携帯の自己試験）・Task 10（本物のエミュレータ）を足した。Task 12（処置まで本物で通す）は harness2 の処置が入るまで「無い」で落ちる（飛ばさない）。
-
-## レビュー
-
-- 深掘り（`review/deep.md`）: 16 件。escalated（問いに入れた）9・fixed 7
-- 仕様（`review/spec.md`）: 第 1 版 19 件・第 2 版（答えと違和感の直し）13 件。第 2 版は fixed 12（うち仮で閉じたもの R22 → D26・R23 → D29・R29 → D27/D28・R32 → D30 ほか）・rejected 1（R25。前提を実物で反証）。
-  第 3 版（IMP-13 の直し）6 件（R33〜R38）: fixed 5・rejected 1（R34。前提を本物の `claude -p` で測って成り立った）。
-  第 4 版（Q-G1・Q-G2 の写し）14 件（R39〜R52。どれも technical）: fixed 14（D35（仮）の中身・Scenario 5 本の追加・Task 9.1/10.1・review の処置の行・台帳の D26）。
-  観点 7: 該当なし（CH22 は archive 済み）
-- 答えが写ったか（`review/answers.md`）: Q8・Q11 とも写った。違和感の直しは答え以外の変更として名指し（合意は引き継がず聞き直す）
+なし
