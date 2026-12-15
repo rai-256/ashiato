@@ -1051,13 +1051,16 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 成果物: tools/tsukau/env-hook.sh
 - 根拠: tools/tsukau/env-hook.sh:1736（re-review 14 の New Breakage。Important）
 - kind: technical
+- 処置: fixed 13.1 —— 予算 35 秒（余白 30 秒を除いた残り 1〜2 秒）で、切る前に届かない偽の端末への `toybox nc` を 1 回だけ実行して打ち切る自己試験に直した。`PHONE_NET_TRIES` も `TSUKAU_TEST_PHONE_NET_TRIES` で独立に上書きできるようにした。
 
 ## R71. 新しい自己試験の印 `# Scenario: 箱の中の adb とエミュレータの一時ファイルは、その回の state の下に置く` と `# Scenario: 切る前の網の待ちは ready_timeout_s の残りを越えない` は、spec に無い Scenario を指す。check_scenarios.py の警告が R32・R47 と同型に再発する。
 - 成果物: tools/tsukau/env-hook.sh
 - 根拠: tools/tsukau/env-hook.sh:1665（re-review 14 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed 13.1 —— spec の Scenario ではない 2 つの自己試験コメントを `自己試験:` に替え、Scenario 突合の対象から外した。
 
 ## R72. R66〜R69 を fixed と記録したが、R69 の自己試験は完走せず（上限 30 秒）、緑を確かめないまま commit された。
 - 成果物: .superpowers/sdd/ch21-settle/report.md
 - 根拠: .superpowers/sdd/ch21-settle/report.md（re-review 14 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed 13.1 —— R70 の修正後に `tools/tsukau/env-hook.sh --self-test` を完走させ、90 checks が rc=0 で通ることを確認した。詳細は settle report に記録した。

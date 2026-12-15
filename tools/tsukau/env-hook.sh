@@ -651,7 +651,7 @@ PHONE_DEVICE_PORT=18787                      # 端末の中で APK がサーバ�
 PHONE_TRIES="${TSUKAU_TEST_TRIES:-5}"        # 確かめの回数（2 秒ごと）
 # 切る前に端末の網が立つのを待つ回数（2 秒ごと）。起動の完了（sys.boot_completed）の後も網はしばらく立たない回がある
 # （2026-12-12 の回 1・2026-12-15 の 14.1 の回 3 が 5 回 ≒ 25 秒で届かず UNAVAILABLE。review/code.md R62）
-PHONE_NET_TRIES="${TSUKAU_TEST_TRIES:-45}"
+PHONE_NET_TRIES="${TSUKAU_TEST_PHONE_NET_TRIES:-45}"
 PHONE_KILL_WAIT="${TSUKAU_TEST_KILL_WAIT:-30}"   # emu kill の後、エミュレータが終わるのを待つ秒
 PHONE_PACKAGE=dev.ashiato.collector
 phone_alias() { printf '%d.%d.%d.%d' 10 0 2 2; }
@@ -1664,7 +1664,7 @@ EOF2
       && [ "$(grep -c "^box=1 .*-avd ashiato-tsukau-api35" "$pf/emulator.log")" -ge 1 ] && ! grep -qv "^box=1 " "$pf/emulator.log" \
       && [ "$(grep -c "^box=1 .*TCP-LISTEN:$api6" "$socats6")" = 1 ]'
 
-  # Scenario: 箱の中の adb とエミュレータの一時ファイルは、その回の state の下に置く
+  # 自己試験: 箱の中の adb とエミュレータの一時ファイルは、その回の state の下に置く
   chk "up の箱の中で呼ぶ adb と emulator は TMPDIR=<state>/tmp を受け、呼び手の TMPDIR には書かない" \
     'grep -qx "$pst/tmp" "$pf/adb.tmpdir.log" && [ "$(cat "$pf/emulator.tmpdir.log" | sort -u)" = "$pst/tmp" ]'
 
@@ -1732,8 +1732,8 @@ EOF2
   chk "切る前にホストに届かなければ、ready に UNAVAILABLE= があり、install は呼ばれず、網を切る呼び出しも無い" \
     'unav ph11 && ! grep -q " install \|svc wifi" "$(adblog ph11)"'
 
-  # Scenario: 切る前の網の待ちは ready_timeout_s の残りを越えない
-  ph_up ph12 FAKE_PRE_REACH=1 TSUKAU_TEST_READY_BUDGET=3; ph_down ph12
+  # 自己試験: 切る前の網の待ちは ready_timeout_s の残りを越えない
+  ph_up ph12 FAKE_PRE_REACH=1 TSUKAU_TEST_READY_BUDGET=35; ph_down ph12
   chk "切る前に届かない回は ready_timeout_s の残りが 1 秒なら 1 回で打ち切り、45 回の待ちに伸びない" \
     'unav ph12 && grep -q "（1/45 回。" "$ab/ph12/ready" && [ "$(grep -c "toybox nc -w 3" "$(adblog ph12)")" = 1 ]'
 

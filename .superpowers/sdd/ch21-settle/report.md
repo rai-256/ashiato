@@ -82,3 +82,15 @@
 - R68: proposal の影響範囲を D39 の実装に一致させた。
 - R69: 切る前の網の待機と adb timeout を ready timeout の残りで上限化した。
 - テスト: `bash -n tools/tsukau/env-hook.sh` は rc=0。`scripts/quiet-run ch21-env-hook-self-test-r69 -- tools/tsukau/env-hook.sh --self-test` は実行環境の30秒上限で完走結果を取得できず（ログ: `.superpowers/sdd/logs/20261216-003707-ch21-env-hook-self-test-r69.log`）、次の判定席で再実行が必要。
+
+## settle（R70〜R72）
+
+- R70: 切る前の網の待ちの自己試験は、余白 30 秒を除いて 1〜2 秒が残る予算を使い、`toybox nc` が 1 回だけ呼ばれることを確認する形へ直した。`PHONE_NET_TRIES` は `TSUKAU_TEST_PHONE_NET_TRIES` で独立に上書きできる。
+- R71: spec に無い 2 つのコメントを `Scenario:` 印から `自己試験:` に替えた。
+- R72: R69 の未完走記録を置き換え、今回の自己試験完走結果を記録した。
+
+検証:
+
+- `bash -n tools/tsukau/env-hook.sh`: PASS。
+- `scripts/quiet-run ch21-settle-r70-selftest-r3 -- tools/tsukau/env-hook.sh --self-test`: PASS（rc=0、170 秒、90 checks。ログ: `.superpowers/sdd/logs/20261216-005750-ch21-settle-r70-selftest-r3.log`）。
+- `python3 scripts/check_scenarios.py . ch21-trial-use-before-verify`: PASS（rc=0。CH21 の spec に無い Scenario 印は 0 件）。
