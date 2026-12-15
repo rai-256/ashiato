@@ -50,6 +50,7 @@
   - 配線を通る試験を 1 本以上置く（設定だけでサーバを起こし、完全を 1 回取ると rest-server にスナップショットができる）
   - 「確かめの通った完全の組が拠点外の保管庫に届く」の印はその試験へ移す
 - 処置: fixed 7.1
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R2. 私設網の確かめ・保管庫の id の照合・URL を替えたときの扱いが、送る経路に無い（id の違う保管庫へ送り、状態は `ok`）
 - 成果物: crates/server/src/offsite/target.rs / crates/server/src/offsite/sender.rs:219〜227 / crates/server/src/st31_offsite_tests.rs:203〜340
@@ -94,6 +95,7 @@
   - `manifest.json` も解き、`encryption.json` は出力に写さない
   - 印の先の試験は、組を取る流れで作った暗号化した組を材料にする。出力は、暗号化していない組とファイルの一覧・目録の中身で比べる
 - 処置: fixed 6.2
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R5. `spawn.rs` は一覧の外の実行ファイルを拒まない。印の先の試験も `curl` を渡していない
 - 成果物: crates/server/src/spawn.rs:17〜23 / crates/server/src/st31_tests.rs:12〜17
@@ -106,6 +108,7 @@
   - 列挙ごとに許すファイル名を照らし、外れれば誤りにする
   - D13 と Scenario の文を、列挙型で担保する形に書き直す
 - 処置: fixed 2.1
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R6. Task 2.2 の `tools/check-offsite.sh` が今の木では rc=1。見る範囲に、サーバの依存の `crates/offsite-key` が入っていない
 - 処置: fixed 2.2
@@ -118,6 +121,7 @@
 - 提案:
   - `restic.rs` は `spawn` の型の別名を返すか、検査が `Command::new` だけを見る形にする
   - 見る範囲は、サーバの依存の workspace の crate を `cargo metadata` から組む
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R7. 受け口を使う拠点外の試験 22 本が、rest-server の受け口が無いと黙って通る（tasks.md の「無ければ落ちる（飛ばさない）」に反する）
 - 処置: fixed 7.1
@@ -127,6 +131,7 @@
   - **黙って抜けた本数。** そのうち `integration_sender` を呼ぶ 20 本（send 11・status 9）と、`test_restic_target` を呼ぶ 2 本は、`let Some(...) = ... else { return; }` で何も確かめずに抜けている。数えた結果は、ソースから試験ごとに呼び出しを拾ったもの
 - kind: technical
 - 提案: retention と同じく `expect` で落とす。CI の `rust` の job は受け口を起こす（Task 10.4）ので、落としても CI は赤くならない
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R8. `st31_local_enc_` の 16 本は、組を取る流れを通らない（設定の暗号化を効かなくしても全部通る）
 - 処置: fixed 6.1
@@ -144,6 +149,7 @@
 - 提案:
   - ST30 の組を取る試験（DB つき）に `local_encryption: Some(key)` の形を足し、15 本の Scenario をその流れで確かめる
   - 暗号化の部品の往復の試験は、印を外して下支えにする
+- 判定: NOT ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）: encryption_tests.rs の 16 本は部品を直に呼ぶままで、run_to や設定の暗号化を通す試験が無い
 
 ## R9. 送る・保持・restic の Scenario の多くで、印の先の試験が主張を見ていない
 - 処置: fixed 7.1
@@ -167,6 +173,7 @@
   - restic は、`spawn` の `Command` の `get_args()` に鍵と合言葉が無いことを見る
   - retention は、2 回目の停止・507・pack が減ることを rest-server で作る
   - sender は、途中で止めた後に確定した区切りのスナップショットが増えないことを見る
+- 判定: NOT ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）: 送り直し・重複の除去・pg=17・区切りを起こす試験の追加が diff にも報告にも無い
 
 ## R10. 本人の決定と design の値を書き換えても、通る試験がある
 - 処置: fixed 8.1
@@ -187,6 +194,7 @@
   - `default_part_bytes()` が 2 GiB であること
   - `prune` の引数
   - P と J が 10 日離れたとき、境目をまたぐ写しが 9 日だけ長く残り、10 日目に外れること（rest-server で）
+- 判定: NOT ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）: 2 GiB の既定を固定する assert 1 件のみ。restic.rs:133・137、retention.rs:287 の値を固定する試験が無い
 
 ## R11. Task 10.2 の Windows の通しは実測が無く、今の木では R1・R3 で落ちる見込み
 - 処置: escalated
@@ -213,6 +221,7 @@
   - 2 つの指紋を固定値として試験に置く（受け手は Rust の値と照合してから置く）
 
 ---
+- 判定: NOT ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）: 28f0d853/e8822aff など導いた鍵・指紋の固定値の assert が crates/ に無い
 
 ## 手ごとの記録
 
@@ -285,6 +294,7 @@
   本人が拠点内の暗号化を入れる（Q1・D5「状態の置き場で扱う平文は DB の写しだけ」・手順 5「DB の一時の写しを消す」）のは平文を置かないためなので、入れているのに行動の履歴の全体が平文で期限なく残る。後で消した記録もこの写しには残り、端末やドライブを拾った人には暗号化した組より先にこちらが読める
 - kind: technical
 - 提案: `db_stage` を守る guard（`Drop` で `remove_tree`）にして、どの戻りでも消す。加えて、回の初めに `backups\staging` の下の前の回の残りを掃く（落ちた・止まった回の分）。失敗の分岐ごとに「`staging` が空」を見る試験を置く
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## /code-review（9b644ff..8832785）
 
@@ -296,6 +306,7 @@
 - 根拠: ASHIATO_BACKUP_ENCRYPT=true plus a stored key. A full set is taken on Sunday. On Monday an incremental is requested: chain_end hashes the ciphertext, gets a mismatch and returns None, so parent=None and a full set is taken. Every day writes a full DB copy, which uses up disk and breaks D11.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R15. The decrypted parent manifest handed to pg_basebackup is at the wrong path. `decrypt_db_tree(parent/db, db_stage/parent)` writes files directly under `db_stage/parent/` (for example `db_stage/parent/backup_manifest`). The code then passes `db_manifest_path(db_stage/parent)`, which is `db_stage/parent/db/backup_manifest` and does not exist. It also decrypts the whole parent DB tree when only the manifest is needed. Fix: decrypt only `backup_manifest` to `db_stage/parent/backup_manifest` and pass that path.
 - 処置: fixed 6.1
@@ -303,6 +314,7 @@
 - 根拠: Once the chain_end bug is fixed and an encrypted parent is chosen, pg_basebackup --incremental is given a manifest path that does not exist. It fails and the run always falls back to a full copy. Meanwhile a plaintext copy of the whole parent DB sits in staging, and ensure_room does not count its size.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R16. This change deletes the adopted media and archive originals when there is no room for the fallback full copy. Before, this branch called `fs::remove_dir(part)`, which removes only an empty directory: the code comment says "引き継いだ原本があれば残り" (adopted originals are kept). It now calls `remove_tree(db_stage)`, and with encryption off `db_stage == part`, so the whole `.part` is removed, including the adopted media and archive copies that `*written` still points to. Fix: with encryption off, keep `fs::remove_dir(part)`; with encryption on, remove only the staging tree.
 - 処置: fixed 6.1
@@ -310,6 +322,7 @@
 - 根拠: Encryption off. A `.part` holding media originals is adopted. The incremental fails, the full falls back, and ensure_room returns NoSpace. remove_tree(part) deletes the adopted originals, so the next run has to copy all media again, and the status still points at a `.part` that is gone.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R17. A plaintext DB copy is left in `backups/staging/<name>` whenever an encrypted run fails part-way. Cleanup happens only on the success path after `encrypt_db_tree`. Every early return leaves it behind: DbCopyFailed, VerifyFailed, the `copied != Done` check, an encryption failure, or a stop request. Nothing else ever cleans `staging`. The decrypted `parent` tree also stays there. Fix: remove `db_stage` on every exit when encrypted (for example with a drop guard), and clear `staging` at startup.
 - 処置: fixed 6.1
@@ -317,6 +330,7 @@
 - 根拠: pg_verifybackup fails, or the service stops during encryption. The plaintext DB files in state_dir/staging/<name>/db stay on C: indefinitely. That defeats local encryption and adds about one DB size of disk use for each failed run.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R18. Nothing is ever sent off-site in production. `Sender` / `SenderConfig` are only built in tests. No ST30 run and no service startup creates a Sender or calls `receive`. The private-network check (`target::addresses_are_private`) and `repository_action` are also never called outside tests. The status API reports `not_configured`/`ok` from a record nobody writes. Fix: build a Sender from server.json (ASHIATO_OFFSITE_*) and the stored key, feed it notices at the end of `run_to` (Task 7.1), and run the private-network check before connecting.
 - 処置: fixed 7.1
@@ -324,6 +338,7 @@
 - 根拠: The user runs `offsite-key new` and `offsite-dest`, and a full set completes. No restic process starts, the repository stays empty, and `GET /backup-status` offsite.status never becomes `ok`.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R19. `backup-decrypt` output still has an encrypted `manifest.json`, so ST30 cannot read the restored set. `decrypt_tree` copies any file named `manifest.json` as-is, but the server writes the set manifest with `encrypt_bytes` (age). It also matches `manifest.json` at any depth, so a user media file with that name is copied as ciphertext. The test only passes because it writes a plaintext manifest. Fix: decrypt the top-level manifest.json too, skip only the top-level `encryption.json`, and build the test input from the server's real encryption path.
 - 処置: fixed 6.2
@@ -331,6 +346,7 @@
 - 根拠: A set encrypted by the server is decrypted with the paper key. output/manifest.json is still age ciphertext, so ST30's scan treats the set as unreadable and the restore steps cannot use it, which breaks the Scenario 紙の鍵で解いた組は、暗号化しない組と同じ形になる.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R20. The sender only checks whether a receipt exists. It ignores the receipt's URL and id. After `offsite-dest` changes the URL, the old receipt is still there, so no `init` runs on the new URL and every send fails. A repository whose id differs from the receipt is never reported as `repo_mismatch`. Fix: use `repository_action(receipt, url, restic.repository_id().ok())`: Create triggers init and records the receipt, Missing maps to repo_missing, Mismatch maps to repo_mismatch.
 - 処置: fixed 7.1
@@ -338,6 +354,7 @@
 - 根拠: The receipt is for rest:http://old/... and the user sets rest:http://new/.... read_receipt returns Some, so init is skipped. `snapshots` on the new URL fails (exit 10 or 'repository does not exist'), and every send ends as failing/repo_missing indefinitely.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R21. Snapshot times are off by the machine's UTC offset. `--time` is given `at` (UTC) formatted without a timezone, and restic reads that string as local time. On a JST Windows PC every snapshot is stored 9 hours earlier than the set's real time. The retention's japan_date, its 12-month boundary and its `time <= taken_at` checks then work on shifted dates. Fix: format with `at.with_timezone(&Local)`, or include the offset.
 - 処置: fixed 8.1
@@ -345,6 +362,7 @@
 - 根拠: A set taken at 2026-12-13 01:00 JST (16:00Z on 12-12) is sent as "2026-12-12 16:00:00", which restic stores as 12-12 16:00 JST. japan_date gives 12-12 instead of 12-13, so the snapshots that land on the 12-month boundary day are removed a day early or kept a day late.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 判定: NOT ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）: restic.rs:235: DateTime<Utc> を %Y-%m-%d %H:%M:%S に整形するだけで Local へ変換せず、restic が現地時刻として読んで UTC オフセット分ずれる
 
 ## R22. Plaintext sets from before encryption was turned on become 'unreadable' as soon as a key is configured. `scan_sets_with_key` always runs `decrypt_bytes` on manifest.json when a key is given, so a plaintext JSON manifest fails, and the plaintext fallback only exists for `key.is_none()`. Unreadable sets are never pruned by retention and never chosen by the sender. Fix: when a key is present but the set has no `encryption.json`, parse the manifest as plaintext.
 - 処置: fixed 6.1
@@ -352,6 +370,7 @@
 - 根拠: The user runs `backup-encrypt on` while plaintext sets exist. Those sets drop out of `scan.sets`, so retention never deletes them and the place fills up. The status reports them as unreadable. The off-site sender also cannot send the latest plaintext full.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R23. `encrypt_key_missing` reaches only the log, not the status record. Spec data-durability line 402 requires it in both ("状態とログに `encrypt_key_missing` を残す"). `run_to` emits a tracing::warn but writes nothing to `status`. `/backup-status` also reports `local_encryption: true` (from `local_encryption_requested`) while the sets are being written unencrypted. Fix: persist an `encrypt_key_missing` marker in StatusRecord, show it in BackupStatus, and report local_encryption as effective, not just requested.
 - 処置: fixed 9.1
@@ -361,6 +380,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 
 ---
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 # code-verify（2 回目）— st31-offsite-encrypted-copy
 
@@ -422,6 +442,7 @@ rest-server は、この席が起こしたものではない既存の `ashiato-s
   - `backup_with_options` の引数を見る試験を置く（`--time` の値が restic に読める形で、組の時刻を日本時間で表すこと）
   - 直したら 7.1・8.1・9.1 を走らせ直し、証跡を取り直す
 - 処置: fixed 7.1
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R25. 私設網の確かめを本番の経路に入れた結果、Linux の CI と Windows の通しの両方で、試験の rest-server へ送れなくなった
 - 成果物: crates/server/src/offsite/sender.rs:216〜218 / crates/server/src/offsite/target.rs:159〜175 / tools/st31-offsite-env.sh:17〜25 / .github/workflows/ci.yml:160〜164・797 / tools/release/install-check.sh:586〜612
@@ -438,6 +459,7 @@ rest-server は、この席が起こしたものではない既存の `ashiato-s
   - Windows の通しでは、その値を `server.json`（またはサービスの `Environment`）に入れてからサーバを起こし直す
   - そのうえで PR の CI を走らせ、`install-windows` の結果を 13.1 の証跡にする
 - 処置: fixed 7.1
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R26. `[x]` の 2.1・7.1・8.1・9.1・11.1 は、今の木では検証コマンドが rc≠0 になる。直しの commit の後に走らせ直していない
 - 処置: fixed D13
@@ -458,6 +480,7 @@ rest-server は、この席が起こしたものではない既存の `ashiato-s
   - 試験の Windows のパスは `#[cfg(windows)]` に分ける
   - R24・R25 を直した後に、2.1〜11.1 の検証コマンドを走らせ直し、証跡を取る
   - それまでは、落ちる項目を `[ ]` に戻す
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R27. 時計が先へ進んだ回の守り（D23）が、本番では効かない。時計が 1 年先へ進むと、拠点外の 12 か月分の写しが消える
 - 処置: escalated
@@ -492,6 +515,7 @@ rest-server は、この席が起こしたものではない既存の `ashiato-s
   - `Sender` はサーバの寿命の間 1 つに保ち、1 時間後の試し直しを自分で起こす
   - 配線を通る試験で、送っている間に増分が取れることを見る
 - 処置: fixed 7.1
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R29. 置き場を選んでいる（`ASHIATO_BACKUP_CHOSEN_DIR`）と、送りは既定の置き場しか見ない。新しい完全を送らないまま、状態は `ok` になる
 - 処置: fixed 7.1
@@ -506,6 +530,7 @@ rest-server は、この席が起こしたものではない既存の `ashiato-s
   - 回が書いた置き場（`run_to` の戻りの組と `destination`）を知らせに載せる
   - `Sender` は、その置き場（と既定の置き場の両方）から最新の完全を選ぶ
   - 選んだ置き場で取った完全が届く試験を置く
+- 判定: NOT ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）: backup/mod.rs:251 が常に self.config.sets_dir（既定の置き場）から set_dir を作る。run_to が選んだ置き場に取った組でも、sender.rs:134 が親で sets_dir を上書きして既定の置き場を見続ける。追加の試験は set_dir を手で渡すので、この配線を通らない
 
 ## R30. `encrypt_key_missing` は、同じ回の直後に `Sender::new` が上書きして消す（R23 の直しが効いていない）
 - 成果物: crates/server/src/backup/run.rs:899〜910 / crates/server/src/backup/mod.rs:229〜231 / crates/server/src/offsite/sender.rs:86〜106
@@ -519,6 +544,7 @@ rest-server は、この席が起こしたものではない既存の `ashiato-s
   - `encrypt_key_missing` は ST30 の `StatusRecord`（拠点内の状態）に置く。拠点外の `status` と同じ欄を共有しない
   - 組を取る流れで鍵を消した回を取り、`GET /backup-status` に出ることを見る試験を置く
 - 処置: fixed 6.1
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R31. 前回 fixed とした R8・R9・R10・R12 は、試験が 1 本も変わっていない。値を変えても全部通るまま
 - 処置: fixed D7
@@ -541,6 +567,7 @@ rest-server は、この席が起こしたものではない既存の `ashiato-s
 - 提案: 前回の R8・R9・R10・R12 の提案のとおり、値と経路を観測する試験を足す。前回の指摘の処置は、試験が入るまで fixed にしない
 
 ---
+- 判定: NOT ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）: R8・R9・R10・R12 の試験が増えていない（上記）
 
 ## 手ごとの記録（2 回目）
 
@@ -659,6 +686,7 @@ rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（
   - 入力の番地は、試験の中で組み立てる（この検査が自分の台本を飛ばすのと同じ扱い）
 
 ---
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## 手ごとの記録（3 回目）
 
@@ -718,6 +746,7 @@ rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（
 - loss: exported
 - 提案: サービスの起動時（または `run_to` の始めの `backups/staging` を消す所と同じ場所）でも `offsite/staging` を消す。送りの途中で停止の知らせを見て、区切りの間で抜けるときに消す。「`offsite/staging` が残った状態から起動し直すと、送りより前に消える」を試験で固定する
 - 処置: fixed D19 仮（D19 の本文「起動のときと送りを始めるときに、落ちた後に残った一時の写しを消す」が実装に無かった。起動のとき作る Sender::new（backup/mod.rs:85）で前の回の offsite/staging を消し、送りを始めるとき送る組以外を消す。平文を消すだけで、拠点内の組は残り送りは解き直して続くので失うものは無い。provisional.jsonl の D19 は Q13 に従う）
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## /code-review（9b644ff..13f30c1）
 
@@ -729,6 +758,7 @@ rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 7.1
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R35. The 12-month retention never deletes anything in production. The forget list only keeps snapshots that `tagged(snapshot, set, "full")` matches, and that check requires `set=<current set name>`. Set names are unique timestamps (`20261212T000000Z-full`), so older sets' snapshots never match. The tests pass only because the fixture tags every snapshot with the same set name. Fix: choose retention candidates by the `full` tag (and seq/time) across all sets, not by the current set name.
 - 成果物: crates/server/src/offsite/retention.rs:306
@@ -736,6 +766,7 @@ rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 8.1
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R36. The installed Windows server looks for restic in the wrong place. `bundled` is `<exe dir>/pgsql/bin`, so `dir.parent().join("restic")` gives `<exe dir>/pgsql/restic/restic.exe`. `package.sh` puts it at `<zip root>/restic/restic.exe`, and the installer never sets `ASHIATO_RESTIC`. Fix: build the path from the executable's directory (`exe.parent()/restic/restic.exe`), not from the pgsql bin directory.
 - 成果物: crates/server/src/backup/run.rs:276
@@ -743,6 +774,7 @@ rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 13.1
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R37. The scheduler throws away the sender's state on every round. A new `Sender` is built for each successful run, so the one-hour `retry_after` backoff and `pending_clock`/`pending_previous` never carry over. The notice also always sends `ClockDecision::Normal` with `previous_started_at: None`, so the clock-ahead/behind retention branches never run outside tests. A failed send is also not retried until the next full set. Fix: keep one `Sender` in `Schedule`, and pass the real clock decision and previous start time from the backup status.
 - 成果物: crates/server/src/backup/mod.rs:229
@@ -750,6 +782,7 @@ rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 7.1
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R38. The `encrypt_key_missing` status that `run_to` writes is overwritten straight away. When the key cannot be read, `offsite_key` is also `None`, because both come from the same `read_stored`. After a successful run, `Sender::new` then writes `status = "not_configured"`. Fix: have `Sender::new` keep `encrypt_key_missing`, or have the sender set it itself when `local_encryption_requested` is true and the key is missing.
 - 成果物: crates/server/src/offsite/sender.rs:87
@@ -757,6 +790,7 @@ rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 6.1
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R39. A network outage is reported as a missing repository. `restic.repository_id().ok()` throws away the error, and a matching receipt with `observed == None` becomes `RepositoryAction::Missing`, which then bails with `repo_missing`. Fix: map only a real repo-missing error (exit 10) to `Missing`, and pass Unreachable/AuthFailed errors through.
 - 成果物: crates/server/src/offsite/sender.rs:239
@@ -764,6 +798,7 @@ rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 7.1
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R40. Errors are classified by plain substrings over stdout and stderr together, so ordinary output can be mistaken for an error. `"401"`, `"507"`, `"connect"` and `"network"` can appear in `--json` progress lines (byte counts, ids, paths). The `connection` check also runs before the wrong-password check. Fix: classify only from stderr and the exit code, and match restic's real messages (for example `Fatal: wrong password`, HTTP `401 Unauthorized`).
 - 成果物: crates/server/src/offsite/restic.rs:49
@@ -771,6 +806,7 @@ rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 7.1
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R41. A failed integrity check is never reported as `verify_failed`. In `run_with_paths`, the `failure` argument only matters for `PruneFailed`. For `check_read_data_subset`, a non-zero exit goes through `from_output`/`from_exit_code`, so exit 1 becomes `SendFailed` and exit 3 becomes `SourceUnreadable`. Fix: when `failure == VerifyFailed`, return VerifyFailed unless the error is a clear transport or auth error.
 - 成果物: crates/server/src/offsite/restic.rs:288
@@ -778,6 +814,7 @@ rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 8.1
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R42. `repository_is_private` rejects addresses the installer accepts. It requires an explicit `:port` and takes the host from `rsplit_once(':')`. So an IPv6 literal (`[fd7a:...]:8000`) keeps its brackets and cannot be resolved, and a URL with no port (which `validate_destination` accepts) fails. Every send then fails with send_failed. Fix: parse the URL with a proper parser (`url::Url`, with a default port per scheme and brackets removed), and make the installer validator use the same rules.
 - 成果物: crates/server/src/offsite/target.rs:93
@@ -785,6 +822,7 @@ rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 7.1
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R43. The private-network check resolves the host name once, but restic resolves it again when it connects (TOCTOU / DNS rebinding). Nothing ties restic's connection to the addresses that were checked. Fix: give restic the checked IP, or re-check right before each restic call and accept the remaining risk on the record.
 - 処置: fixed 7.1
@@ -792,6 +830,7 @@ rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（
 - 根拠: An attacker-controlled DNS name first answers with 100.64.x.x and passes `all_addresses_are_private`. It then answers with a public IP when restic connects, so encrypted backups go to an outside host against the design's network restriction.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R44. `sending` can stay set forever. `receive` sets `record.sending` to the notice's set before calling `send_latest`. If `send_latest` returns Ok without sending (no non-metadata full set, or the source is gone and there is no newer full in `send_latest_available`), the success path writes only `status`. Fix: clear `sending` in the success branch of `receive`.
 - 成果物: crates/server/src/offsite/sender.rs:128
@@ -799,6 +838,7 @@ rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 7.1
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R45. The Linux rust job reads the env file from `$TMPDIR/st31-offsite.env`, but the job never sets TMPDIR. `st31-offsite-env.sh` writes to `${TMPDIR:-/tmp}/st31-offsite.env`, which is `/tmp/...`. Fix: read `${TMPDIR:-/tmp}/st31-offsite.env`, or export a fixed path in both places.
 - 成果物: .github/workflows/ci.yml:164
@@ -806,6 +846,7 @@ rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 10.4
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R46. `offsite-key new --replace` swaps the stored key, and the local encrypted sets made with the old key then stop working. `scan_sets_with_key` with the new derived key cannot decrypt their `set.json`, so they land in `unreadable`. The metadata-only fallback only applies when the key is `None`. Fix: refuse to replace while encrypted local sets exist, or keep the old key for reading (or re-encrypt the sets) and tell the user.
 - 成果物: crates/installer/src/main.rs:3747
@@ -813,6 +854,7 @@ rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 4.1
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R47. `check_restic_vulnerabilities` fails whenever restic publishes any newer release, not only when there is a known vulnerability. It also runs on every `check-vulns.sh` call, including CI's `--base`. Fix: look restic up in OSV/GHSA (or only fail on releases marked as security fixes), or use the exception table with a deadline instead of matching the version exactly.
 - 処置: fixed 1.3
@@ -820,6 +862,7 @@ rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（
 - 根拠: restic 0.18.2 is released with only feature changes. From then on every PR's `tools/check-vulns.sh --base` exits 1 with 「脆弱性の検査が必要」, so unrelated changes are blocked until someone bumps restic.lock.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R48. The rest-server port `HTTP+400` collides with ports already in use. For the main checkout and `-verify` (both on HTTP 18787) it is 19187. That makes the two share the same port and container name, and 19187 is also the reserved HTTP+1 port of the `-st93` Story (19186). Fix: give main and verify their own fixed rest ports outside 19000–19799, and add both to the check-ports self-test.
 - 成果物: tools/ports.sh:69
@@ -827,6 +870,7 @@ rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 1.2
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 
 ## R49. The plain key handoff file can stay on disk. If the server's import fails (the write/read-back does not match, the text is not UTF-8, or the key store errors), `import_handoff` returns without removing `offsite-key.handoff`. The installer then just times out after 180 s. Fix: have the installer delete the handoff when `wait_for_key_handoff` times out, and have the server delete invalid handoffs.
 - 成果物: crates/installer/src/main.rs:3810
@@ -834,3 +878,16 @@ rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 4.1
+- 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
+
+## settle_review（re-review 1 @77b81c5）: 処置の直しが新しく壊したもの
+
+## R50. 通知の set_dir を常に self.config.sets_dir（既定の置き場）から組む。選んだ置き場に取った組が拠点外へ送られず、既定の置き場の古い完全を送ったまま状態が ok になりうる。R29 の直しがこの配線を通らない。
+- 成果物: crates/server/src/backup/mod.rs
+- 根拠: crates/server/src/backup/mod.rs:251（re-review 1 の New Breakage。Important）
+- kind: technical
+
+## R51. UTC のまま整形した時刻を restic が現地時刻として読む。JST の PC ではスナップショットの時刻が 9 時間ずれ、保持の日付境目の判定もずれる。R24 の書式の直しが R21 のずれを残した。
+- 成果物: crates/server/src/offsite/restic.rs
+- 根拠: crates/server/src/offsite/restic.rs:235（re-review 1 の New Breakage。Important）
+- kind: technical
