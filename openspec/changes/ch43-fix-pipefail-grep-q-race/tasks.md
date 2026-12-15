@@ -66,9 +66,9 @@
 
 ## Task 4: 範囲の確かめ
 
-- [ ] 4.1 触ったファイルが Global Constraints の中だけであることを確かめる（作業ツリーの変更と未追跡のファイルも見る）。
+- [x] 4.1 触ったファイルが Global Constraints の中だけであることを確かめる（作業ツリーの変更と未追跡のファイルも見る）。
   検証: `bash -c 'base=$(git merge-base origin/main HEAD) || exit 1; files=$( { git diff --name-only "$base" -- . && git ls-files -o --exclude-standard; } ) || exit 1; if printf "%s\n" "$files" | grep -vE "^(tools/.*\.sh|docs/changes/CH43\.md|openspec/changes/ch43-fix-pipefail-grep-q-race/|docs/briefs/CH43|\.superpowers/|$)"; then echo "範囲の外に触れた"; exit 1; fi'` rc=0
-- [ ] 4.2 merge の前に、main に rebase した木で洗い出しと書き換えの照合をやり直す。rebase の後に走らせ直したときだけ、先に merge された change が足した同じ形も拾える（design D5）。
+- [x] 4.2 merge の前に、main に rebase した木で洗い出しと書き換えの照合をやり直す。rebase の後に走らせ直したときだけ、先に merge された change が足した同じ形も拾える（design D5）。
   検証: `bash -c 'b=$(git merge-base origin/main HEAD) || exit 1; bash openspec/changes/ch43-fix-pipefail-grep-q-race/scan-grep-q.sh && bash openspec/changes/ch43-fix-pipefail-grep-q-race/scan-grep-q.sh --check-diff "$b"'` rc=0
 
 ## 人間の確認待ち
