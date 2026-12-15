@@ -40,6 +40,7 @@
 - 提案: `target()` は、引用符の中でも `$(` から `)` までの中身はパイプとして見る。awk のプログラムは、引数を字句に分けたうえで、最後の単引用符の引数として取り出す。
   ヒアドキュメントは、引用符の外の `<<` だけを開きとみなし、終わりの語は行をつなぐ前の生の行で探す。偽スクリプトの中身は、その中に pipefail があれば見る。(a)〜(d) を `--self-test` の場合に足し、直した洗い出しを直す前の木と HEAD でやり直す
 - 処置: fixed D3
+- 判定: ADDRESSED（re-review 1 @06417d052b9a7d3de7808b41d7beff26e17fd6cd）
 
 ## R2. 本人の答え Q2 と proposal の Impact が名指しした行が、書き換えられていない（`awk` の `exit` は 8 行のうち 1 行だけ）
 - 成果物: tools/release/install-check.sh / tools/release/update-check-install.sh / tools/release/update-apply-install.sh / tools/release/backup-install.sh / tools/release/pgsql-prev-lock.sh / tools/release/check-guards.sh
@@ -54,6 +55,7 @@
 - kind: technical
 - 提案: R1 の盲点を直した洗い出しで残りを拾い、D4 の表のとおり書き換えて `--check-diff`・`--self-tests` をやり直す。`-F ':'` つきの 5 行は `_done { next }` の形でよい（D8（仮））
 - 処置: fixed 3.1
+- 判定: ADDRESSED（re-review 1 @06417d052b9a7d3de7808b41d7beff26e17fd6cd）
 
 ## R3. tasks 5.1 と完了の判定 6 の「install-windows で、書き換えた awk の exit の行が同じ値を返すと確かめる」は、前提の書き換えが無いので何も確かめない
 - 成果物: openspec/changes/ch43-fix-pipefail-grep-q-race/tasks.md（5.1） / docs/changes/CH43.md（完了の判定 6）
@@ -62,6 +64,7 @@
 - kind: premise
 - 提案: R2 を直してから 5.1 を確かめる。直さないと決めるなら、5.1 と完了の判定 6 から awk の行の確かめを外し、Q2 の範囲を本人と合わせ直す
 - 処置: rejected: 前提の書き換えが無いのは R2 を直す前の木のこと。R2 の処置（c7c2b81ab）で 5.1 が名指しする `sc.exe query`・`queryex` の状態と PID を読む 5 行（`install-check.sh:572`・`update-check-install.sh:61`・`update-apply-install.sh:183`・`backup-install.sh:323`・`:866`）は `awk -F ':' '_done { next } … _done = 1; next }'` に書き換わり、`grep -n "print \$2; exit\|print a\[1\]; exit" tools/release/*.sh` はパイプの右の awk を 0 件しか返さない。R3 の提案の前半（R2 を直してから 5.1 を確かめる）のとおり、5.1 と完了の判定 6 は文面を変えずに成立する（判定 6 には書き換えた 5 つの関数の名前を書き足した）。5.1 は人間の確認待ちで、この PR の CI の install-windows で確かめる
+- 判定: ADDRESSED（re-review 1 @06417d052b9a7d3de7808b41d7beff26e17fd6cd）
 
 ## R4. tasks 1.2 は `[x]` だが HEAD では rc=1。CH43.md の「236 行・59 本」は最後の洗い出しでは再現しない
 - 成果物: openspec/changes/ch43-fix-pipefail-grep-q-race/tasks.md（1.2） / docs/changes/CH43.md（完了の判定 3） / scan-grep-q.sh
@@ -72,6 +75,7 @@
 - kind: technical
 - 提案: R1 を直した洗い出しで 1.2 を走らせ直し、CH43.md の括弧の数をその出力に合わせる。`[x]` は走らせ直して通るまで外す
 - 処置: fixed 1.2
+- 判定: ADDRESSED（re-review 1 @06417d052b9a7d3de7808b41d7beff26e17fd6cd）
 
 ## R5. `--self-tests` は落ちたスクリプトの名前を出さない（D5 の表の「通らなかったものを出す」と違う）
 - 成果物: openspec/changes/ch43-fix-pipefail-grep-q-race/scan-grep-q.sh（`main()` の `--self-tests`）
@@ -81,6 +85,7 @@
 - kind: daily
 - 提案: 落ちたスクリプトの名前と rc を stderr に出す。対象を D5 のとおり `ci.yml` の `--self-test` の呼び出しに絞るか、design をいまの作りに合わせる
 - 処置: fixed D9 仮
+- 判定: ADDRESSED（re-review 1 @06417d052b9a7d3de7808b41d7beff26e17fd6cd）
 
 ## 手ごとの記録
 
