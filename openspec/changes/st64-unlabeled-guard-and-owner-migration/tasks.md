@@ -134,7 +134,7 @@
 
 ## Task 12: 0.1.0 からの移り方を CI の Windows で予行する
 
-- [ ] 12.1 新しいスクリプト `tools/release/owner-migration-rehearsal.sh`（D13。`--self-test` は偽の `ashiato-setup.exe` と収集アプリで段の順と確かめの論理を見る。`--list` は印の一覧）と、新しい CI の job `owner-migration-windows`（`windows-latest`。`de49710d1` を別の作業木に取り出してその木の `tools/release/package.sh windows` で 0.1.0 の zip を組み、キャッシュの鍵を `de49710d1` で固定する。今の木の試験の zip は `package-windows` の成果物を使う）:
+- [x] 12.1 新しいスクリプト `tools/release/owner-migration-rehearsal.sh`（D13。`--self-test` は偽の `ashiato-setup.exe` と収集アプリで段の順と確かめの論理を見る。`--list` は印の一覧）と、新しい CI の job `owner-migration-windows`（`windows-latest`。`de49710d1` を別の作業木に取り出してその木の `tools/release/package.sh windows` で 0.1.0 の zip を組み、キャッシュの鍵を `de49710d1` で固定する。今の木の試験の zip は `package-windows` の成果物を使う）:
   0.1.0 のサーバを入れて記録と原本を取り込みの API へ送り、0.1.0 の PC の収集アプリを送り先を止めて起こして未送信を積む → 手順書（Task 11）の段のとおりサーバを更新し、PC の収集アプリを入れ替え、送り先を戻す →
   `echo "== Scenario: 0.1.0 のサーバと PC の収集アプリから移しても、記録と原本と未送信を失わない"`（記録と原本の件数・積んだ未送信の件数がサーバに届く・自動起動のスクリプトの実行ファイルの場所）・`echo "== Scenario: 移した後の PC には、署名ファイルの無い組み立てが入らない"`。
   結果（通ったか・更新か消して入れ直しか）を `premises.md` の P5・P6・P15 に書き、確かさを 4 に上げる。更新が通らなければ、design D11 の反転条件として手順書のサーバの段を「消して入れ直す」に替えてから通す（上流に返さなくてよい。defaults C6 が決めている）
