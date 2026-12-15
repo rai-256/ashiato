@@ -7,10 +7,10 @@ trap 'rm -f "$tmp"' EXIT
 printf '%100s\n%100s\n' a b > "$tmp"
 
 out=$(USAGE_VOLUME_SAMPLE_FILE="$tmp" tools/usage-volume.sh)
-printf '%s\n' "$out" | grep -q '^events_per_hour=2$'
-printf '%s\n' "$out" | grep -q '^bytes_per_event=101$'
-printf '%s\n' "$out" | grep -q '^events_per_day=48$'
-printf '%s\n' "$out" | grep -q '^bytes_90_days=436320$'
+printf '%s\n' "$out" | grep  '^events_per_hour=2$' >/dev/null
+printf '%s\n' "$out" | grep  '^bytes_per_event=101$' >/dev/null
+printf '%s\n' "$out" | grep  '^events_per_day=48$' >/dev/null
+printf '%s\n' "$out" | grep  '^bytes_90_days=436320$' >/dev/null
 
 set +e
 USAGE_VOLUME_SAMPLE_FILE="$tmp" USAGE_VOLUME_LIMIT_BYTES=1 tools/usage-volume.sh >/dev/null
@@ -20,8 +20,8 @@ set -e
 
 # 観測の長さで割る（実機の 10 日の経路と同じ式）。2 件 / 2 日 = 1 日 1 件
 out=$(USAGE_VOLUME_SAMPLE_FILE="$tmp" USAGE_VOLUME_SPAN_SECONDS=172800 tools/usage-volume.sh)
-printf '%s\n' "$out" | grep -q '^events_per_day=1$' || { echo "観測の長さで割っていない: $out" >&2; exit 1; }
-printf '%s\n' "$out" | grep -q '^bytes_90_days=9090$' || { echo "90 日の式が違う: $out" >&2; exit 1; }
+printf '%s\n' "$out" | grep  '^events_per_day=1$'  >/dev/null || { echo "観測の長さで割っていない: $out" >&2; exit 1; }
+printf '%s\n' "$out" | grep  '^bytes_90_days=9090$'  >/dev/null || { echo "90 日の式が違う: $out" >&2; exit 1; }
 
 # ---- rc=1 は「上限を超えた」だけ。測れなかったら rc=2（deep.md Q10 / code-verify R31）
 # 実測: エミュレータが落ちきる前に拾って `adb: device offline` になった回が rc=1 で、上限超過と区別できなかった
@@ -64,8 +64,8 @@ expect_rc 2 "実機で利用状況へのアクセスが無い" \
   env PATH="$fake:$PATH" FAKE_ADB_DEVICES='AAA\tdevice\n' FAKE_ADB_APPOPS='GET_USAGE_STATS: default' tools/usage-volume.sh --device
 grep -Fq 'DEVICE_WINDOW_SECONDS=864000' tools/usage-volume.sh \
   || { echo "実機の経路が直近 10 日を数えていない" >&2; exit 1; }
-grep -q 'appops set "\$PKG" GET_USAGE_STATS' tools/usage-volume.sh && \
-  ! sed -n '/^device_sample()/,/^}/p' tools/usage-volume.sh | grep -q 'appops set' \
+grep  'appops set "\$PKG" GET_USAGE_STATS' tools/usage-volume.sh  >/dev/null && \
+  ! sed -n '/^device_sample()/,/^}/p' tools/usage-volume.sh | grep  'appops set'  >/dev/null\
   || { echo "実機の経路で appops set している（本人の端末の状態を変える）" >&2; exit 1; }
 
 # emulator が起動に失敗して adb が一度も ready を返さなくても、待ちは有限で終わる。
@@ -85,7 +85,7 @@ grep -Fq -- "TEST_CLASS=$volume_test" tools/usage-volume.sh && grep -Fq -- '-e c
 
 # 計測 suite は AVD に残った前の台本の状態（usage-volume.sh が付けた usage access の許可）を持ち込まない（R29）。
 # 1 段目の gradle より前にアプリを外していること
-first_gradle=$(grep -n 'connectedDebugAndroidTest' tools/android-emulator.sh | grep -v '^[0-9]*:#' | head -1 | cut -d: -f1)
-uninstall=$(grep -n '^adb uninstall dev.ashiato.collector ' tools/android-emulator.sh | head -1 | cut -d: -f1)
+first_gradle=$(grep -n 'connectedDebugAndroidTest' tools/android-emulator.sh | grep -v '^[0-9]*:#' | awk -v n=1 'NR<=n' | cut -d: -f1)
+uninstall=$(grep -n '^adb uninstall dev.ashiato.collector ' tools/android-emulator.sh | awk -v n=1 'NR<=n' | cut -d: -f1)
 [ -n "$uninstall" ] && [ "$uninstall" -lt "$first_gradle" ] \
   || { echo "android-emulator.sh が suite の前にアプリを外していない" >&2; exit 1; }

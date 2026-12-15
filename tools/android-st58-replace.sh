@@ -32,7 +32,7 @@ trap cleanup EXIT
 if ! adb -s "$serial" get-state >/dev/null 2>&1; then
   avd="${AVD:-ashiato-api35}"
   image="system-images;android-35;google_apis;x86_64"
-  if ! avdmanager list avd -c 2>/dev/null | grep -qx "$avd"; then
+  if ! avdmanager list avd -c 2>/dev/null | grep -x "$avd" >/dev/null ; then
     echo no | avdmanager create avd -n "$avd" -k "$image" -d pixel_6 >/dev/null
   fi
   emulator -avd "$avd" -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot >/dev/null 2>&1 &
@@ -59,13 +59,13 @@ cp "$root/collector-android/app/build/outputs/apk/debug/app-debug.apk" "$old_apk
 (cd "$root/collector-android" && ASHIATO_BUILD_VERSION="$new_version" ./gradlew --no-daemon --no-build-cache --no-configuration-cache -q -Pashiato.baseUrl=http://127.0.0.1 -Pashiato.apiToken=test -Pashiato.userId=test :app:assembleDebug)
 cp "$root/collector-android/app/build/outputs/apk/debug/app-debug.apk" "$new_apk"
 adb -s "$serial" install "$old_apk" >/dev/null
-old_code="$(adb -s "$serial" shell dumpsys package dev.ashiato.collector | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -1)"
+old_code="$(adb -s "$serial" shell dumpsys package dev.ashiato.collector | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | awk -v n=1 'NR<=n')"
 [[ -n "$old_code" ]] || { echo '旧版の versionCode が読めない' >&2; exit 1; }
 adb -s "$serial" shell pm grant dev.ashiato.collector android.permission.ACCESS_FINE_LOCATION || true
 adb -s "$serial" shell pm grant dev.ashiato.collector android.permission.ACCESS_BACKGROUND_LOCATION || true
 adb -s "$serial" shell pm grant dev.ashiato.collector android.permission.POST_NOTIFICATIONS || true
 adb -s "$serial" install -r "$new_apk" >/dev/null
-new_code="$(adb -s "$serial" shell dumpsys package dev.ashiato.collector | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -1)"
+new_code="$(adb -s "$serial" shell dumpsys package dev.ashiato.collector | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | awk -v n=1 'NR<=n')"
 [[ -n "$new_code" && "$old_code" != "$new_code" ]] || { echo "版が入れ替わっていない: $old_code -> $new_code" >&2; exit 1; }
 (cd "$root/collector-android" && ./gradlew --no-daemon --no-build-cache --no-configuration-cache -q :app:assembleDebugAndroidTest)
 adb -s "$serial" install -r "$root/collector-android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk" >/dev/null
@@ -111,17 +111,17 @@ for name in restartsWithoutOpening specialUseWaitsForBackgroundLocation noLocati
   case "$name" in
     specialUseWaitsForBackgroundLocation|noLocationStillCollectsOtherSources)
       for _ in $(seq 1 30); do
-        if adb -s "$serial" logcat -d -s ashiato:I -t 400 | grep -q 'kind=foreground_special_use'; then break; fi
+        if adb -s "$serial" logcat -d -s ashiato:I -t 400 | grep  'kind=foreground_special_use' >/dev/null ; then break; fi
         sleep 1
       done
-      adb -s "$serial" logcat -d -s ashiato:I -t 400 | grep -q 'kind=foreground_special_use' || { echo "specialUse のログが無い: $name" >&2; exit 1; } ;;
+      adb -s "$serial" logcat -d -s ashiato:I -t 400 | grep  'kind=foreground_special_use'  >/dev/null || { echo "specialUse のログが無い: $name" >&2; exit 1; } ;;
     openingPromotesLocation)
       for _ in $(seq 1 30); do
-        if adb -s "$serial" logcat -d -s ashiato:I -t 400 | grep -q 'kind=foreground_location'; then break; fi
+        if adb -s "$serial" logcat -d -s ashiato:I -t 400 | grep  'kind=foreground_location' >/dev/null ; then break; fi
         sleep 1
       done
-      adb -s "$serial" logcat -d -s ashiato:I -t 400 | grep -q 'kind=foreground_location' || { echo 'location への昇格ログが無い' >&2; exit 1; }
-      ! adb -s "$serial" shell dumpsys notification | grep -q 'id=12' || { echo '通知 ID 12 が残っている' >&2; exit 1; } ;;
+      adb -s "$serial" logcat -d -s ashiato:I -t 400 | grep  'kind=foreground_location'  >/dev/null || { echo 'location への昇格ログが無い' >&2; exit 1; }
+      ! adb -s "$serial" shell dumpsys notification | grep  'id=12'  >/dev/null || { echo '通知 ID 12 が残っている' >&2; exit 1; } ;;
   esac
   echo "OK (1 test) $name"
 done

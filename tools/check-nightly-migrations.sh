@@ -77,8 +77,8 @@ check_tree() {
   while IFS= read -r name; do
     [ -n "$name" ] || continue
     current_name="$name"
-    if ! printf '%s\n' "$cur_order" | grep -qxF -- "$current_name"; then
-      if renamed="$(lineage_renamed_to "$name")" && printf '%s\n' "$cur_order" | grep -qxF -- "$renamed"; then
+    if ! printf '%s\n' "$cur_order" | grep -xF -- "$current_name" >/dev/null ; then
+      if renamed="$(lineage_renamed_to "$name")" && printf '%s\n' "$cur_order" | grep -xF -- "$renamed" >/dev/null ; then
         current_name="$renamed"
       elif lineage_has_removed "$name"; then
         continue

@@ -19,7 +19,7 @@ trap cleanup EXIT
 if ! adb -s "$serial" get-state >/dev/null 2>&1; then
   avd="${AVD:-ashiato-api35}"
   image="system-images;android-35;google_apis;x86_64"
-  if ! avdmanager list avd -c 2>/dev/null | grep -qx "$avd"; then
+  if ! avdmanager list avd -c 2>/dev/null | grep -x "$avd" >/dev/null ; then
     echo no | avdmanager create avd -n "$avd" -k "$image" -d pixel_6 >/dev/null
   fi
   emulator -avd "$avd" -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot >/dev/null 2>&1 &

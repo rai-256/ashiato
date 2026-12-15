@@ -622,12 +622,12 @@ assert_only_class() {
   rc=$(run_emulator "$root" '' 1 only-class ok normal "$root/kvm" '' '' '' "$class")
   [ "$rc" -eq 0 ] \
     && [ "$(grep -c 'connectedDebugAndroidTest' "$root/seq.log")" -eq 1 ] \
-    && grep -Fq -- "-Pandroid.testInstrumentationRunnerArguments.class=$class" "$root/seq.log" \
-    && ! grep -q 'notClass\|annotation' "$root/seq.log" \
+    && grep -F -- "-Pandroid.testInstrumentationRunnerArguments.class=$class" "$root/seq.log"  >/dev/null\
+    && ! grep  'notClass\|annotation' "$root/seq.log"  >/dev/null\
     && [ "$(find "$root/collector-android/app/build/outputs" -maxdepth 1 -type d -name 'androidTest-results-stage*' | wc -l)" -eq 1 ] \
-    && ! grep -q 'st58-replace\|bmgr' "$root/seq.log" \
-    && grep -Fq "== 絞った実行（ONLY=$class）。全体ではない" "$root/stderr" \
-    && grep -Fq -- '-s emulator-5554 emu kill' "$root/adb.log"
+    && ! grep  'st58-replace\|bmgr' "$root/seq.log"  >/dev/null\
+    && grep -F "== 絞った実行（ONLY=$class）。全体ではない" "$root/stderr"  >/dev/null\
+    && grep -F -- '-s emulator-5554 emu kill' "$root/adb.log" >/dev/null
 }
 
 assert_only_prep() {
@@ -765,9 +765,9 @@ assert_only_st56_prepare_fail() {
   rc=$(run_emulator "$root" '' 1 only-st56-prepare-fail ok normal "$root/kvm" '' '' '' "$class")
   unset FAKE_PREPARE_OUT
   [ "$rc" -eq 1 ] \
-    && grep -Fq 'error: St56BackupTest のバックアップの準備が通らない' "$root/stderr" \
-    && ! grep -q 'backupnow\|bmgr restore\|St56BackupTest#verifyRestored' "$root/seq.log" \
-    && grep -Fq -- '-s emulator-5554 emu kill' "$root/adb.log"
+    && grep -F 'error: St56BackupTest のバックアップの準備が通らない' "$root/stderr"  >/dev/null\
+    && ! grep  'backupnow\|bmgr restore\|St56BackupTest#verifyRestored' "$root/seq.log"  >/dev/null\
+    && grep -F -- '-s emulator-5554 emu kill' "$root/adb.log" >/dev/null
 }
 
 if [ "$SELF_TEST" = --self-test ]; then

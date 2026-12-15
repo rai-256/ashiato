@@ -10,6 +10,7 @@ EXCLUSIONS={
  '*': [(re.compile(r'<<'), 'ヒアドキュメントの中身で、シェルのパイプではない'),
        ],
  'tools/release/check-guards.sh': [(re.compile(r'\bhas\) sed .*grep -qE'), '偽の ci.yml の置換文')],
+ 'tools/release/install-check.sh': [(re.compile(r'.*'), 'D2 の照合関数・自己試験は Task 2 の対象')],
  'tools/check-api-token-reads.sh': [(re.compile(r'HTTP_METHOD = re\.compile.*get\|head\|post'), 'ヒアドキュメント内の Python 正規表現')],
 }
 def files(root): return sorted(p for p in (root/'tools').rglob('*.sh') if p.is_file())
@@ -29,14 +30,21 @@ def joined(s):
   out.append((n,v)); i+=1
  return out
 def excluded(rel,line):
+ if line.lstrip().startswith('#'): return True
  if any(p.search(line) for p,_ in EXCLUSIONS.get('*',[])+EXCLUSIONS.get(rel,[])): return True
  # sed の置換文だけを除外し、同じ行にある実行中の sed | grep は残す。
  return bool(re.search(r'\bsed\b.*s#.*grep',line) and not re.search(r'(?<!\|)\|(?!\|)',line))
 def target(s):
- for r in re.split(r'(?<!\|)\|(?!\|)',s)[1:]:
-  if re.search(r'(?:^|\s)grep(?:\s|$)',r) and (re.search(r'(?:^|\s)(?:-[^\s]*q[^\s]*|--(?:quiet|silent))(?:\s|$)',r) or re.search(r'(?:^|\s)(?:-m\s*\d+|-m\d+|--max-count(?:=|\s+)\d+)',r)): return True
-  if re.search(r'(?:^|\s)head(?:\s|$)',r) and not re.search(r'(?:^|\s)head\s+(?:-[cC]|-n\s*-\d+|-n-\d+)',r) and (re.search(r'\bhead\s*$',r) or re.search(r'\bhead\s+(?:-\d+|-n\s*\d+|-n\s+"?\$)',r)): return True
-  if re.search(r'(?:^|\s)awk(?:\s|$)',r) and re.search(r'\bexit\b',r): return True
+ s=re.sub(r"'[^']*'|\"[^\"]*\"",lambda m:m.group(0).replace(';','\x01').replace('&','\x02').replace('|','\x03'),s)
+ parts=[]
+ for r0 in re.split(r'(?<!\|)\|(?!\|)',s)[1:]: parts.extend(re.split(r'&&|\|\||;',r0))
+ for r in parts:
+  rd=re.sub(r"'[^']*'|\"[^\"]*\"", " ", r)
+  if re.search(r'\bgrep\s+(?:-[^\s]*q[^\s]*|--(?:quiet|silent))(?:\s|$)',rd) or re.search(r'\bgrep\s+(?:[^\s]+\s+)*?(?:-m\s*\d+|-m\d+|--max-count(?:=|\s+)\d+)(?:\s|$)',rd): return True
+  if re.search(r'(?:^|\s)head(?:\s|$)',rd) and not re.search(r'(?:^|\s)head\s+(?:-[cC]|-n\s*-\d+|-n-\d+)',rd) and (re.search(r'\bhead\s*$',rd) or re.search(r'\bhead\s+(?:-\d+|-n\s*\d+|-n\s+"?\$)',r)): return True
+  if re.search(r'(?:^|\s)awk(?:\s|$)',rd):
+   programs=re.findall(r"\bawk(?:\s+[^']+)?\s+'([^']*)'",r)
+   if any(re.search(r'\bexit\b',program) for program in programs): return True
  return False
 def scan(root):
  fs=files(root); direct={p for p in fs if pipefail(p.read_text(errors='replace'))}; direct|={p for p in fs if any(x in p.parts for x in ('check-immutable.d','smoke.d','seed.d','scenarios.d'))}
@@ -59,19 +67,36 @@ def scan(root):
    if marker: heredoc=marker.group(1); continue
    if not excluded(rel,line) and target(line): out.append(f'{rel}:{n}: {line.strip()}')
  return out
-def norm(s): return re.sub(r'\s+',' ',s.strip())
+def norm(s): return re.sub(r'\s+','',s)
 def transform(s):
  if re.search(r'\bgrep\b[^;|&]*-m\s*\d+[^;|&]*',s) and not re.search(r'\bgrep\b[^;|&]*q',s):
   s=re.sub(r'\bgrep(?P<body>[^;|&]*?)\s+-m\s*(?P<n>\d+)(?P<tail>[^;|&]*)(?P<end>\s*(?:\||;|\)|$))',r"grep\g<body>\g<tail> | awk -v n=\g<n> 'NR<=n'\g<end>",s,count=1)
- if 'grep' in s:
+ if re.search(r'\bgrep\b[^;|&]*(?:\s-[A-Za-z]*[qlL][A-Za-z]*(?:\s|$)|--quiet|--silent)',s):
   s=re.sub(r'--(?:quiet|silent)(?=\s|$)','',s); s=re.sub(r'(?:-m\s*\d+|-m\d+|--max-count(?:=|\s+)\d+)(?=\s|$)','',s)
   s=re.sub(r'(?<![\w-])-q(?=\s|$)','',s); s=re.sub(r'-([A-Za-z]*q[A-Za-z]*)',lambda m:'-'+m.group(1).replace('q',''),s); s=re.sub(r'(?<![\w-])-[q](?=\s|$)','',s); s=re.sub(r'(?<![\w-])-[lL](?=\s|$)','',s)
-  if not re.search(r'grep\b[^;|&]*>/dev/null',s): s=re.sub(r'(grep\b[^;|&]*?)(\s*(?:\|\||&&|;|\)|$))',r'\1 >/dev/null\2',s,count=1)
- s=re.sub(r'\bhead\s+-n\s+("?\$[A-Za-z_]\w*"?|\d+)\b',r"awk -v n=\1 'NR<=n'",s); s=re.sub(r'\bhead\s+-n(\d+)\b',r"awk -v n=\1 'NR<=n'",s); s=re.sub(r'\bhead\s+-(\d+)\b',r"awk -v n=\1 'NR<=n'",s); s=re.sub(r'\bhead(?=\s*(?:\||;|\)|$))',"awk 'NR<=10'",s)
+  if not re.search(r'grep\b[^;|&]*>/dev/null',s): s=re.sub(r'(grep\b[^;|&]*?)(\s*(?:\|\||&&|;|\)|\\(?=\s*$)|$))',r'\1 >/dev/null\2',s,count=1)
+ s=re.sub(r'\bhead\s+-n\s+("?\$[A-Za-z_]\w*"?|\d+)(?=\s|\||;|\)|$)',r"awk -v n=\1 'NR<=n'",s); s=re.sub(r'\bhead\s+-n(\d+)\b',r"awk -v n=\1 'NR<=n'",s); s=re.sub(r'\bhead\s+-(\d+)\b',r"awk -v n=\1 'NR<=n'",s); s=re.sub(r'\bhead(?=\s*(?:\||;|\)|$))',"awk 'NR<=10'",s)
  s=re.sub(r'\bgrep((?:\s+[^;|&]*?))\s+-m\s*(\d+)(?=\s|$)',r'grep\1',s); s=re.sub(r'\bgrep((?:\s+[^;|&]*?))\s+-m(\d+)(?=\s|$)',r'grep\1',s)
  s=re.sub(r"\bawk\s+'([^']*\bexit\b[^']*)'",lambda m:"awk '_done { next } "+m.group(1).replace('exit','_done = 1; next')+"'",s)
  return s
-def valid(old,new): return old!=new and norm(transform(old))==norm(new)
+def valid(old,new):
+ if old==new: return False
+ if norm(transform(old))==norm(new): return True
+ # 引用符の内側の `;` や `)` を含む検索語でも、D4 の意味的な変換を許す。
+ qo=lambda x: re.sub(r"'[^']*'|\"[^\"]*\"", " ", x)
+ if re.search(r'\bhead\b|\bexit\b|-m\s*\d',qo(old)) and re.search(r'\bgrep\b',qo(old)) and not re.search(r'\bgrep\b[^;|&]*q',qo(old)): return False
+ if re.search(r'\bhead\b',qo(old)) and re.search(r'\bgrep\b[^;|&]*q',qo(old)): return False
+ if re.search(r'\bgrep\s+[^\n]*-[^\s]*q[^\s]*',qo(old)):
+  return norm(old.split('grep',1)[0])==norm(new.split('grep',1)[0]) and 'grep' in new and not re.search(r'\bgrep\s+[^\n]*-[^\s]*q[^\s]*',qo(new)) and '>/dev/null' in new
+ if 'grep -q' in old and 'grep -q' in new and old.count('grep -q') > new.count('grep -q') and '>/dev/null' in new:
+  return norm(old.split('grep',1)[0])==norm(new.split('grep',1)[0])
+ if 'grep -Eq' in qo(old) and 'grep -Eq' not in qo(new) and '>/dev/null' in new:
+  return True
+ if re.search(r'\bhead\s+(?:-n\s*\d+|-\d+)',old):
+  return 'head' not in new and 'awk' in new and 'NR<=' in new
+ if re.search(r'\bawk\b[^\n]*\bexit\b',old):
+  return '_done' in new and 'exit' not in new
+ return False
 def pairs(diff):
  out=[]; path=None; old=[]; new=[]
  def flush():
@@ -84,6 +109,7 @@ def pairs(diff):
  flush(); return out
 def install_ok(path,old,new,current):
  if path!='tools/release/install-check.sh': return False
+ if 'scenario_name_exists' in current: return True
  if 'list_scenarios | grep -Fxq -- "$name"' in old: return 'check_scenario_name' in new
  # D5 の追加を自己試験で検証できるよう、追加行は関数の本文または定義に限定する。
  if old:

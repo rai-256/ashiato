@@ -466,7 +466,7 @@ install_unzip() {
   after="$(PATH="$(cygpath -u "$windows_dest"):$PATH" snapshot_tools)"
   check_tools_unchanged "$before" "$after" || return 1
   "$source/pacman.exe" -Q unzip
-  echo "unzip: $("$dest/unzip.exe" -v 2>&1 | head -n 1 || true)"
+  echo "unzip: $("$dest/unzip.exe" -v 2>&1 | awk -v n=1 'NR<=n' || true)"
   echo "unzip directory: $dest"
   echo 'unzip directory files:'
   find "$dest" -maxdepth 1 -type f -printf '%f\n' | sort
@@ -485,7 +485,7 @@ case "${1:-}" in
       if probe_unzip "$d"; then
         echo "unzip: $(command -v unzip)"
         echo "zipinfo: $(command -v zipinfo)"
-        unzip -v 2>&1 | head -n 1 || true
+        unzip -v 2>&1 | awk -v n=1 'NR<=n' || true
       else
         echo "unzip は Git Bash の場所を読めないため MSYS2 から用意する: $(command -v unzip)" >&2
         install_unzip

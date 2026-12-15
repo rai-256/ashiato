@@ -85,8 +85,8 @@ self_test() {
   GRADLE_OPTS="${GRADLE_OPTS:-} -Dkotlin.compiler.execution.strategy=in-process" ASHIATO_BUILD_VERSION="$src-dev.20261101" ASHIATO_APK_UNSIGNED=1 quiet_build "$work/build-dev.log" "$root/tools/release/build.sh" apk "$build_out"
   mv "$build_out/ashiato-collector-$src-dev.20261101.apk" "$work/dev-unsigned.apk"
   local official_key_cert dev_key_cert
-  official_key_cert="$(keytool_en -list -v -keystore "$work/official.jks" -storepass "$password" 2>/dev/null | sed -n 's/^\s*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f' | head -n1)"
-  dev_key_cert="$(keytool_en -list -v -keystore "$work/dev.jks" -storepass "$password" 2>/dev/null | sed -n 's/^\s*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f' | head -n1)"
+  official_key_cert="$(keytool_en -list -v -keystore "$work/official.jks" -storepass "$password" 2>/dev/null | sed -n 's/^\s*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f' | awk -v n=1 'NR<=n')"
+  dev_key_cert="$(keytool_en -list -v -keystore "$work/dev.jks" -storepass "$password" 2>/dev/null | sed -n 's/^\s*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f' | awk -v n=1 'NR<=n')"
   [[ -n "$official_key_cert" && -n "$dev_key_cert" ]]
   export ASHIATO_EXPECT_CERT_SHA256="$official_key_cert" ASHIATO_EXPECT_DEV_CERT_SHA256="$dev_key_cert"
   echo "== Scenario: 正式版の APK は、正式な識別子と正式な鍵で署名されている"
@@ -140,7 +140,7 @@ self_test() {
   [[ "$(awk '/^Variant: /{v=$2} v=="release" && /^Config: /{print $2; exit}' <<<"$report")" == debug ]] \
     || die "PR の組み立ての release が debug の署名設定を使っていない: $(grep -A3 '^Variant: release' <<<"$report" | head -n4)"
   [[ -n "$debug_ks" && -f "$debug_ks" ]] || die "debug 鍵が無い: '${debug_ks}'（signingReport: $(grep -A3 '^Variant: release' <<<"$report" | head -n4)）"
-  debug_cert="$({ keytool_en -list -v -keystore "$debug_ks" -storepass android 2>&1 || true; } | sed -n 's/^\s*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f' | head -n1)"
+  debug_cert="$({ keytool_en -list -v -keystore "$debug_ks" -storepass android 2>&1 || true; } | sed -n 's/^\s*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f' | awk -v n=1 'NR<=n')"
   [[ -n "$debug_cert" ]] || die "debug 鍵の指紋を読めない: $debug_ks"
   [[ "$apk_cert" == "$debug_cert" ]] || die "debug 鍵の APK ではない（APK $apk_cert / 鍵 $debug_cert / $debug_ks）"
   echo "OK: 正式版・開発版・取り違え・鍵無し・debug 鍵を検査した"

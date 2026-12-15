@@ -428,10 +428,10 @@ number_workflow() {
   grep -qE '^      cancel-in-progress: false$' <<<"$block" || { die '判定の job が走っているものを取り消さないと書いていない'; return 1; }
   if grep -q 'cancel-in-progress: true' "$file"; then die '番号付けが走っているものを取り消す'; return 1; fi
   # 書く権限は印を作る job と置く job だけ。workflow の既定は読むだけ
-  awk '/^permissions:$/{getline; print; exit}' "$file" | grep -qE '^  contents: read$' || { die 'number.yml の既定の権限が読むだけでない'; return 1; }
+  awk '/^permissions:$/{getline; print; exit}' "$file" | grep -E '^  contents: read$'  >/dev/null || { die 'number.yml の既定の権限が読むだけでない'; return 1; }
   [[ "$(grep -c 'contents: write' "$file")" == 2 ]] || { die '書く権限が 2 つの job だけにない'; return 1; }
   grep -q 'contents: write' <<<"$block" || { die '印を作る job に書く権限が無い'; return 1; }
-  job_block "$file" place | grep -q 'contents: write' || { die '置く job に書く権限が無い'; return 1; }
+  job_block "$file" place | grep  'contents: write'  >/dev/null || { die '置く job に書く権限が無い'; return 1; }
   if grep -qE 'actions/cache|^[[:space:]]+cache:|restore-keys|cache-dependency-path' "$file"; then die '番号付けが CI のキャッシュを使う'; return 1; fi
   if grep -qE 'gh release (edit|delete)|--draft=false|--clobber|publish-nightly|refs/tags/v|sign-apk' "$file"; then die '番号付けが公開・上書き・印 v* の手順を持つ'; return 1; fi
   local not_allowed
@@ -446,8 +446,8 @@ number_workflow() {
   block="$(job_block "$file" number)"
   { grep -q 'ref: \${{ github.event.workflow_run.head_sha }}' <<<"$block" && grep -q 'fetch-depth: 0' <<<"$block"; } || { die '判定の job が終わった run の commit を全部の履歴で取り出さない'; return 1; }
   # 置く job は gh と GH_TOKEN だけで書く。書く権限の token を作業木（.git/config）に残さない（code.md R18）
-  job_block "$file" place | grep -qxF '          persist-credentials: false' || { die '置く job が書く権限の token を作業木に残す（persist-credentials: false でない）'; return 1; }
-  if job_block "$file" place | grep -q 'persist-credentials: true'; then die '置く job が書く権限の token を作業木に残す'; return 1; fi
+  job_block "$file" place | grep -xF '          persist-credentials: false'  >/dev/null || { die '置く job が書く権限の token を作業木に残す（persist-credentials: false でない）'; return 1; }
+  if job_block "$file" place | grep  'persist-credentials: true' >/dev/null ; then die '置く job が書く権限の token を作業木に残す'; return 1; fi
   grep -q 'ASHIATO_APK_ALSO_UNSIGNED' <<<"$(job_block "$file" build-linux)" || { die '番号付けの APK に署名していない APK が足されない'; return 1; }
   for job in build-linux build-windows; do
     grep -q 'ASHIATO_ASSET_VERSION: "\${{ needs.number.outputs.number }}-build"' <<<"$(job_block "$file" "$job")" || { die "$job が配布物の名前の版を <番号>-build にしない"; return 1; }
@@ -466,19 +466,19 @@ workflow() {
   grep -qF 'tools/release/changes.sh code <<<"$files"' "$ci" || { die 'ci が変わったものの一覧を <<< で code 判定へ渡さない'; return 1; }
   grep -qF 'tools/release/changes.sh deps <<<"$files"' "$ci" || { die 'ci が変わったものの一覧を <<< で deps 判定へ渡さない'; return 1; }
   ci_changes_base "$ci" || return 1
-  job_block "$ci" package-linux | grep -q 'if: needs.changes.outputs.code == '\''true'\''' || die 'Linux package が code=true でない'
-  job_block "$ci" package-windows | grep -q 'if: needs.changes.outputs.code == '\''true'\''' || die 'Windows package が code=true でない'
-  job_block "$ci" package-artifacts | grep -q 'if: needs.changes.outputs.code == '\''true'\''' || die 'artifact package が code=true でない'
+  job_block "$ci" package-linux | grep  'if: needs.changes.outputs.code == '\''true'\'''  >/dev/null || die 'Linux package が code=true でない'
+  job_block "$ci" package-windows | grep  'if: needs.changes.outputs.code == '\''true'\'''  >/dev/null || die 'Windows package が code=true でない'
+  job_block "$ci" package-artifacts | grep  'if: needs.changes.outputs.code == '\''true'\'''  >/dev/null || die 'artifact package が code=true でない'
   grep -q 'upload-artifact' "$ci" || die 'ci に upload-artifact が無い'
   grep -q 'cron: "0 15 \* \* \*"' "$nightly" || die 'nightly の cron が違う'
-  job_block "$nightly" publish | grep -q "ASHIATO_NIGHTLY_PUBLISH == 'on'" || die 'nightly publish の条件が無い'
+  job_block "$nightly" publish | grep  "ASHIATO_NIGHTLY_PUBLISH == 'on'"  >/dev/null || die 'nightly publish の条件が無い'
   label_workflow "$label" || { die 'label.yml の形が違う'; return 1; }
   no_tag_workflows || return 1
   label_script_order "$root/tools/release/label.sh" || return 1
   grep -q 'tools/release/label.sh --self-test' "$ci" || die 'ci が label.sh の自己試験を走らせない'
   # 番号付けの台本は配布元の下書きから配布物を消す。壊れても CI が気づくよう自己試験を走らせる（code.md R21）
   grep -qE '^      - run: \./tools/release/number\.sh --self-test$' "$ci" || die 'ci が number.sh の自己試験を走らせない'
-  job_block "$nightly" plan | grep -q 'version.sh nightly-plan' || die 'nightly の nightly-plan が無い'
+  job_block "$nightly" plan | grep  'version.sh nightly-plan'  >/dev/null || die 'nightly の nightly-plan が無い'
   # 判定の step（id: plan）は shell: bash で走らせる。書かないと bash -e（pipefail なし）で走り、
   # version.sh が出力の後に落ちても tee の 0 で緑になる（code.md R13・R25・R27・R32）
   local plan_name plan_file plan_step
@@ -488,20 +488,20 @@ workflow() {
     [[ -n "$plan_step" ]] || { die "$plan_name の判定 job に id: plan の step が無い"; return 1; }
     grep -qxF '        shell: bash' <<<"$plan_step" || { die "$plan_name の判定の step（id: plan）の shell が bash と書かれていない（書かないと pipefail なしで走る）"; return 1; }
   done
-  job_block "$nightly" package-linux | grep -q 'tools/release/build.sh apk' || die 'nightly の組み立て job に APK が無い'
-  job_block "$nightly" publish | grep -q 'tools/release/publish-nightly.sh' || die 'nightly の公開 job が公開手順を使っていない'
+  job_block "$nightly" package-linux | grep  'tools/release/build.sh apk'  >/dev/null || die 'nightly の組み立て job に APK が無い'
+  job_block "$nightly" publish | grep  'tools/release/publish-nightly.sh'  >/dev/null || die 'nightly の公開 job が公開手順を使っていない'
   [[ "$(grep -c 'tools/release/publish-nightly.sh' "$nightly")" == "$(job_block "$nightly" publish | grep -c 'tools/release/publish-nightly.sh')" ]] || die 'nightly の公開手順が publish 以外から呼ばれる'
-  job_block "$nightly" publish | grep -qE '^[[:space:]]+name: nightly[[:space:]]*$' || die 'nightly の公開 job に Environment が無い'
-  job_block "$nightly" publish | grep -q 'ASHIATO_EXPECT_DEV_CERT_SHA256: \${{ vars.ASHIATO_CERT_SHA256 }}' || die 'nightly の開発版指紋が Environment 変数から渡らない'
+  job_block "$nightly" publish | grep -E '^[[:space:]]+name: nightly[[:space:]]*$'  >/dev/null || die 'nightly の公開 job に Environment が無い'
+  job_block "$nightly" publish | grep  'ASHIATO_EXPECT_DEV_CERT_SHA256: \${{ vars.ASHIATO_CERT_SHA256 }}'  >/dev/null || die 'nightly の開発版指紋が Environment 変数から渡らない'
   if grep -qE 'sign-apk.sh' "$nightly"; then die 'nightly の workflow に署名の論理がある'; return 1; fi
   # D11: 組み立てと公開の job は、判定が返した最新の番号の commit を取り出し、印 nightly もその commit へ動かす
   local nightly_job
   for nightly_job in package-linux package-windows publish; do
-    job_block "$nightly" "$nightly_job" | grep -q 'ref: "\${{ needs.plan.outputs.commit }}"' || die "nightly の $nightly_job が判定の commit を取り出さない"
+    job_block "$nightly" "$nightly_job" | grep  'ref: "\${{ needs.plan.outputs.commit }}"'  >/dev/null || die "nightly の $nightly_job が判定の commit を取り出さない"
   done
-  job_block "$nightly" plan | grep -q 'commit: \${{ steps.plan.outputs.commit }}' || die 'nightly の判定 job が commit を outputs に出さない'
-  job_block "$nightly" plan | grep -qF "grep -E '^(build|publish|version|commit)='" || die 'nightly の判定 job が commit を出力へ写さない'
-  job_block "$nightly" publish | grep -q 'publish-nightly.sh .*needs.plan.outputs.commit' || die 'nightly の公開が印 nightly を判定の commit へ動かさない'
+  job_block "$nightly" plan | grep  'commit: \${{ steps.plan.outputs.commit }}'  >/dev/null || die 'nightly の判定 job が commit を outputs に出さない'
+  job_block "$nightly" plan | grep -F "grep -E '^(build|publish|version|commit)='"  >/dev/null || die 'nightly の判定 job が commit を出力へ写さない'
+  job_block "$nightly" publish | grep  'publish-nightly.sh .*needs.plan.outputs.commit'  >/dev/null || die 'nightly の公開が印 nightly を判定の commit へ動かさない'
   # 番号を持たない組み立ては 0.0.x だけを名乗る（D6）。更新の試験の版と、配る形の job に渡す版番号を見る
   local spec_line spec_versions spec_v
   spec_line="$(job_block "$ci" package-windows | grep -E 'for spec in ' || true)"
@@ -517,7 +517,7 @@ workflow() {
   done < <(grep -oE 'ASHIATO_BUILD_VERSION(:[[:space:]]*|=)"?[^"[:space:],}]*' "$ci" | sed -E 's/^ASHIATO_BUILD_VERSION(:[[:space:]]*|=)"?//')
   local head_ref='ref: \${{ github.event.pull_request.head.sha || github.sha }}'
   for job in package-linux package-windows; do
-    job_block "$ci" "$job" | grep -q "^[[:space:]]*$head_ref" || die "ci の $job が配布物を組む commit を checkout しない"
+    job_block "$ci" "$job" | grep  "^[[:space:]]*$head_ref"  >/dev/null || die "ci の $job が配布物を組む commit を checkout しない"
   done
   local artifacts_block
   artifacts_block="$(job_block "$ci" package-artifacts)"
@@ -530,13 +530,13 @@ workflow() {
   grep -q "^[[:space:]]*$head_ref" <<<"$built_checkout" || die 'package-artifacts の built checkout が commit を指定しない'
   grep -q 'version.sh source built/Cargo.toml' <<<"$artifacts_block" || die 'package-artifacts の版番号が built からでない'
   grep -q -- '--expect-license built/LICENSE' <<<"$artifacts_block" || die 'package-artifacts の LICENSE が built からでない'
-  job_block "$label" plan | grep -q 'fetch-depth: 0' || die 'label の判定 job が shallow checkout'
-  job_block "$label" apply | grep -q 'fetch-depth: 0' || die 'label の承認の job が shallow checkout'
-  job_block "$nightly" plan | grep -q 'version.sh nightly-plan' && job_block "$nightly" plan | grep -q 'fetch-depth: 0' || die 'nightly の判定 job が shallow checkout'
+  job_block "$label" plan | grep  'fetch-depth: 0'  >/dev/null || die 'label の判定 job が shallow checkout'
+  job_block "$label" apply | grep  'fetch-depth: 0'  >/dev/null || die 'label の承認の job が shallow checkout'
+  job_block "$nightly" plan | grep  'version.sh nightly-plan'  >/dev/null && job_block "$nightly" plan | grep  'fetch-depth: 0'  >/dev/null || die 'nightly の判定 job が shallow checkout'
   # 配る組み立ての重い自己試験は package-linux（Rust・Java・node・Android SDK がそろう job）で走らせる（code_verify R29）
   local heavy
   for heavy in check-artifacts.sh sign-apk.sh make-key.sh label.sh; do
-    job_block "$ci" package-linux | grep -q "tools/release/$heavy --self-test" || die "ci の package-linux で $heavy の自己試験が走らない"
+    job_block "$ci" package-linux | grep  "tools/release/$heavy --self-test"  >/dev/null || die "ci の package-linux で $heavy の自己試験が走らない"
   done
   # 署名の台本にも期待の指紋を渡す（鍵の取り違えを署名の前に止める。code_verify R26）
   [[ "$(job_block "$label" apply | grep -c 'ASHIATO_EXPECT_CERT_SHA256: \${{ vars.ASHIATO_CERT_SHA256 }}')" == 1 ]] || die 'label の署名と検査に期待の指紋が渡らない'
@@ -666,8 +666,8 @@ EOF
   if grep -q 'grep -vE' "$root/.github/workflows/ci.yml"; then die 'code 判定の正本が YAML に残っている'; fi
   echo "== Scenario: 開発版の作り直しの workflow は、携帯の APK を組み、公開の job の中でだけ開発版の鍵で署名する"
   grep -q 'tools/release/build.sh apk' "$root/.github/workflows/nightly.yml" || die 'nightly に APK の手順が無い'
-  job_block "$root/.github/workflows/nightly.yml" publish | grep -q 'tools/release/publish-nightly.sh' || die '公開手順が無い'
-  job_block "$root/.github/workflows/nightly.yml" publish | grep -q 'ASHIATO_EXPECT_DEV_CERT_SHA256: \${{ vars.ASHIATO_CERT_SHA256 }}' || die '開発版の指紋が無い'
+  job_block "$root/.github/workflows/nightly.yml" publish | grep  'tools/release/publish-nightly.sh'  >/dev/null || die '公開手順が無い'
+  job_block "$root/.github/workflows/nightly.yml" publish | grep  'ASHIATO_EXPECT_DEV_CERT_SHA256: \${{ vars.ASHIATO_CERT_SHA256 }}'  >/dev/null || die '開発版の指紋が無い'
   echo "== Scenario: 開発版の作り直しは、日本時間の 0:00 に起きる"
   grep -q 'cron: "0 15 \* \* \*"' "$root/.github/workflows/nightly.yml" || die 'cron が違う'
   echo "== Scenario: 公開の設定が無ければ、印 nightly を動かす手順は走らない"

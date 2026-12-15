@@ -175,12 +175,12 @@ ng_part_files() {
     [[ -n "$f" ]] || continue
     echo "-- $f（末尾 40 行）"
     tail -n 40 "$d/$f" | tr -d '\r'
-  done < <(cd "$d" && ls -t out ./*.out trace ./*.window ./redirect.*.txt 2>/dev/null | sed 's|^\./||' | awk '!s[$0]++' | head -n 2)
+  done < <(cd "$d" && ls -t out ./*.out trace ./*.window ./redirect.*.txt 2>/dev/null | sed 's|^\./||' | awk '!s[$0]++' | awk -v n=2 'NR<=n')
 }
 
 ng_part_serverlog() {
   local latest
-  latest="$(ls -t "${NG_STATE_DIR:-}/logs/server"/* 2>/dev/null | head -n 1)"
+  latest="$(ls -t "${NG_STATE_DIR:-}/logs/server"/* 2>/dev/null | awk -v n=1 'NR<=n')"
   [[ -n "$latest" ]] || { echo '-- サーバのログ: 無い'; return 0; }
   echo "-- サーバのログ $latest（末尾 40 行）"
   tail -n 40 "$latest" | tr -d '\r'

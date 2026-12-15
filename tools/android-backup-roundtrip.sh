@@ -5,7 +5,7 @@ set -euo pipefail
 PACKAGE=dev.ashiato.collector
 
 for _ in $(seq 1 30); do
-  adb shell bmgr transport com.android.localtransport/.LocalTransport | grep -q 'Selected transport' && break
+  adb shell bmgr transport com.android.localtransport/.LocalTransport | grep  'Selected transport'  >/dev/null && break
   sleep 2
 done
 backup_out=$(adb shell bmgr backupnow --non-incremental --monitor @pm@ "$PACKAGE" | tr -d '\r')

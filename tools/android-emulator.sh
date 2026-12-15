@@ -44,7 +44,7 @@ IMAGE="system-images;android-35;google_apis;x86_64"
 . ./tools/emulator-start.sh
 emu_check_env || exit 1
 
-if ! avdmanager list avd -c 2>/dev/null | grep -qx "$AVD"; then
+if ! avdmanager list avd -c 2>/dev/null | grep -x "$AVD" >/dev/null ; then
   echo "== AVD $AVD を作る"
   echo no | avdmanager create avd -n "$AVD" -k "$IMAGE" -d pixel_6 >/dev/null
 fi
@@ -123,7 +123,7 @@ if [ -n "${ONLY:-}" ]; then
   if [ "$ONLY" = dev.ashiato.collector.St56BackupTest ]; then
     (cd collector-android && ./gradlew -q :app:installDebug :app:installDebugAndroidTest)
     adb shell bmgr enable true
-    adb shell bmgr enabled | grep -qx 'Backup Manager currently enabled'
+    adb shell bmgr enabled | grep -x 'Backup Manager currently enabled' >/dev/null
     prepare_out=$(adb shell am instrument -w -r -e class dev.ashiato.collector.St56BackupTest#prepareBackup \
       dev.ashiato.collector.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r')
     echo "$prepare_out"
@@ -159,7 +159,7 @@ keep_stage
 # APK を一度 install してから am instrument を直接呼ぶ。
 (cd collector-android && ./gradlew -q :app:installDebug :app:installDebugAndroidTest)
 adb shell bmgr enable true
-adb shell bmgr enabled | grep -qx 'Backup Manager currently enabled'
+adb shell bmgr enabled | grep -x 'Backup Manager currently enabled' >/dev/null
 adb shell am instrument -w -r -e class dev.ashiato.collector.St56BackupTest#prepareBackup \
   dev.ashiato.collector.test/androidx.test.runner.AndroidJUnitRunner
 keep_stage

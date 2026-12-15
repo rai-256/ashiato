@@ -247,7 +247,7 @@ check_zip() {
   [[ "$(state_code ashiato-updater)" == 4 ]] || die '更新係が実行中でない'
 
   echo '== Scenario: 更新係のアカウントは状態の置き場を読めない'
-  ! windows_icacls 'C:\ProgramData\ashiato' /T | grep -Fqi 'NT SERVICE\ashiato-updater' || die '状態の ACL に更新係がある'
+  ! windows_icacls 'C:\ProgramData\ashiato' /T | grep -Fi 'NT SERVICE\ashiato-updater'  >/dev/null || die '状態の ACL に更新係がある'
 
   echo '== Scenario: 更新係の置き場は、サーバが読めて書けない'
   local updater_acl="$(windows_icacls "$(win "$UPDATER_DIR")")"
@@ -410,7 +410,7 @@ EOF
   body="$(awk '/^check_zip\(\)/,/^self_test\(\)/' "$0")"
   grep -Fq 'repair_password' <<<"$body" || die 'repair に合言葉を渡す経路が無い'
   while IFS= read -r name; do count="$(grep -Fxc -- "  echo '== Scenario: $name'" <<<"$body" || true)"; [[ $count == 1 ]] || die "Scenario の印が不正: $name"; done < <(list_scenarios)
-  ! awk '/^self_test\(\)/{on=1} on' "$0" | grep -v 'grep -Eq' | grep -Eq '^[[:space:]]*echo .== Scenario:' || die 'self-test に Scenario の印がある'
+  ! awk '/^self_test\(\)/{on=1} on' "$0" | grep -v 'grep -Eq' | grep -E '^[[:space:]]*echo .== Scenario:'  >/dev/null || die 'self-test に Scenario の印がある'
   # Scenario: 判定が NG になると、NG の行に続けて判定が見た命令の出力が出る
   # 偽の sc.exe（windows_sc が System32 の場所で呼ぶ）で assert_service を外す。この部分殻は観測の入力を渡さない
   # （サービスの観測は走らない）ので、NG の行より後に出る qc の出力は、判定が die_seen に渡した値

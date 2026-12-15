@@ -346,7 +346,7 @@ EOF
   [[ "$(jq '.assets | length' "$state/release.json")" == 5 ]] || return 1
   jq -e --arg w "ashiato-build: $number $c_b" '(.body | split("\n")[0]) == $w' "$state/release.json" >/dev/null || return 1
   # 置き場の絶対パス（TMPDIR 由来で v<数字> などを含みうる）は見ず、要求の頭の 3 語（release <動詞> <印>）だけを見る
-  ! cut -d' ' -f1-3 "$calls" | grep -Eq 'clobber|release edit|release delete|v[0-9]|tag|push' || { cat "$calls"; return 1; }
+  ! cut -d' ' -f1-3 "$calls" | grep -E 'clobber|release edit|release delete|v[0-9]|tag|push'  >/dev/null || { cat "$calls"; return 1; }
   ! grep -Eq -- '--clobber' "$calls" || { cat "$calls"; return 1; }
   [[ ! -s "$pushes" ]] || return 1
 
@@ -431,7 +431,7 @@ EOF
     body="ashiato-build: $number $c_b"
     [[ -z "$built" ]] || body+=$'\n'"ashiato-built-at: $built"
     [[ "$pruned" != 1 ]] || body+=$'\n'"ashiato-pruned: 2026-12-01T00:00:00Z"
-    names_json=$(expected_names "$number" | head -n "$count" | jq -R '{name: .}' | jq -s '.')
+    names_json=$(expected_names "$number" | awk -v n="$count" 'NR<=n' | jq -R '{name: .}' | jq -s '.')
     jq -n --arg body "$body" --arg tag "build-$number" --argjson assets "$names_json" '{tagName: $tag, isDraft: true, body: $body, assets: $assets}' >"$state/release.json"
     : >"$calls"; : >"$pushes"
   }
@@ -451,7 +451,7 @@ EOF
   set_draft "$(ago '92 days')" 0 5
   run_prune >/dev/null 2>&1 || return 1
   [[ "$(grep -c '^release edit' "$calls")" == 1 && "$(grep -c '^release delete-asset' "$calls")" == 5 ]] || { cat "$calls"; return 1; }
-  [[ "$(grep -n '^release edit' "$calls" | head -n1 | cut -d: -f1)" -lt "$(grep -n '^release delete-asset' "$calls" | head -n1 | cut -d: -f1)" ]] || { cat "$calls"; return 1; }
+  [[ "$(grep -n '^release edit' "$calls" | awk -v n=1 'NR<=n' | cut -d: -f1)" -lt "$(grep -n '^release delete-asset' "$calls" | awk -v n=1 'NR<=n' | cut -d: -f1)" ]] || { cat "$calls"; return 1; }
   grep -q "^release edit build-$number --notes ashiato-build: $number $c_b\$" "$calls" || { cat "$calls"; return 1; }
   grep -q '^ashiato-built-at: ' "$calls" && grep -q '^ashiato-pruned: ' "$calls" || { cat "$calls"; return 1; }
   jq -e '(.assets | length) == 0 and (.body | contains("ashiato-pruned:")) and .isDraft' "$state/release.json" >/dev/null || return 1

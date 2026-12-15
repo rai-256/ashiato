@@ -33,7 +33,7 @@ count_rust_output() { # stdin の `test result: ok. N passed` の N の合計
 }
 
 attr() { # 属性名 —— stdin の要素の頭から 属性名="N" の N（無ければ 0）
-  { grep -oE " $1=\"[0-9]+\"" || echo '="0"'; } | head -1 | grep -oE '[0-9]+'
+  { grep -oE " $1=\"[0-9]+\"" || echo '="0"'; } | awk -v n=1 'NR<=n' | grep -oE '[0-9]+'
 }
 
 count_android_xml() { # 走った本数 = tests - skipped（飛ばされただけの試験は走っていない）
@@ -96,7 +96,7 @@ run() {
   local left
   left=$(ls -A "$root" | wc -l)
   if [ "$left" -gt 0 ]; then
-    ls -A "$root" | head -20 | sed 's/^/  残り: /' >&2
+    ls -A "$root" | awk -v n=20 'NR<=n' | sed 's/^/  残り: /' >&2
     echo "tmp-leak: 試験の後に一時フォルダへ残ったものが $left 件ある（根: $(keep_root "$root")）" >&2
     return 1
   fi
@@ -113,7 +113,7 @@ self_test() {
     local name=$1 want_rc=$2 want_text=$3 cmd=$4 mode=${5:-rust}
     echo "Scenario: $name"
     out=$(TMP_LEAK_CMD=$cmd TMP_LEAK_KEEP=$kept TMP_LEAK_XML_DIR=$xml "$0" "$mode" 2>&1); rc=$?
-    if [ "$rc" -ne "$want_rc" ] || ! printf '%s' "$out" | grep -qF -- "$want_text"; then
+    if [ "$rc" -ne "$want_rc" ] || ! printf '%s' "$out" | grep -F -- "$want_text" >/dev/null ; then
       echo "FAIL: $name (rc=$rc, 期待 rc=$want_rc と「$want_text」)" >&2
       printf '%s\n' "$out" >&2
       fails=$((fails + 1))

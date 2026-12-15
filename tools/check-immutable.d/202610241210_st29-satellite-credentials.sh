@@ -7,7 +7,7 @@ refused() { # <表示名> <SQL> <理由に含まれる語>
   local err
   if err=$(psql -c "$2" 2>&1); then
     echo "  NG $1 が通ってしまった"; fail=1
-  elif printf '%s' "$err" | grep -q "$3"; then
+  elif printf '%s' "$err" | grep  "$3" >/dev/null ; then
     echo "  OK $1 を拒んだ"
   else
     echo "  NG $1 が別の理由で落ちた: $err"; fail=1

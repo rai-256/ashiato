@@ -623,7 +623,7 @@ EOF
     body="ashiato-build: $n $c"
     [[ "$built" == none ]] || body+=$'\n'"ashiato-built-at: $built"
     [[ "$pruned" != 1 ]] || body+=$'\n'"ashiato-pruned: 2026-12-01T00:00:00Z"
-    names=$(expected_names "$n" | head -n "$count" | jq -R '{name: .}' | jq -s '.')
+    names=$(expected_names "$n" | awk -v n="$count" 'NR<=n' | jq -R '{name: .}' | jq -s '.')
     jq -n --arg body "$body" --arg tag "$tag" --argjson assets "$names" '{tagName: $tag, isDraft: true, body: $body, assets: $assets}' >"$state/rel/$tag.json"
     mkdir -p "$state/assets/$tag"; rm -f "$state/assets/$tag"/*
     local f
@@ -633,7 +633,7 @@ EOF
         ashiato-collector-*-build.apk) printf 'debug-key-apk %s\n' "$n" >"$state/assets/$tag/$f" ;;
         *) printf '%s\n' "$n" >"$state/assets/$tag/$f" ;;
       esac
-    done < <(expected_names "$n" | head -n "$count")
+    done < <(expected_names "$n" | awk -v n="$count" 'NR<=n')
   }
   # 公開リリース v<n>（ラベルの行つき）
   mkpublic() {
@@ -706,7 +706,7 @@ EOF
   printf '%s\n' "$store_pw" | "$ROOT/tools/release/make-key.sh" official "$work/official.jks" >/dev/null || return 1
   official_b64=$(base64 -w0 "$work/official.jks")
   official_cert=$(keytool -J-Duser.language=en -J-Duser.country=US -list -v -keystore "$work/official.jks" -storepass "$store_pw" 2>/dev/null \
-    | sed -n 's/^\s*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f' | head -n1)
+    | sed -n 's/^\s*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f' | awk -v n=1 'NR<=n')
   [[ -n "$official_cert" ]] || { echo "使い捨ての鍵の指紋を読めない"; return 1; }
 
   # 承認の後の段。鍵と期待する指紋を渡し、偽の配布元 o/throwaway に向けて走らせる（$@ は label.sh apply への引数）
@@ -872,7 +872,7 @@ EOF
     || { echo "署名のファイル以外の中身が違う"; return 1; }
 
   echo "== Scenario: 公開リリースに debug の鍵の APK と署名していない APK を置かない"
-  ! grep '^release upload' "$calls" | grep -q -- '-unsigned' || { cat "$calls"; return 1; }
+  ! grep '^release upload' "$calls" | grep  -- '-unsigned'  >/dev/null || { cat "$calls"; return 1; }
   [[ "$(jq -r '.assets | map(.name) | map(select(endswith("-unsigned.apk"))) | length' "$state/rel/v0.2.5.json")" == 0 ]] || return 1
   ! grep -q '^debug-key-apk' "$state/assets/v0.2.5/ashiato-collector-0.2.5-build.apk" || { echo "debug の鍵の APK を置いた"; return 1; }
 
@@ -890,7 +890,7 @@ EOF
   echo "== Scenario: 初めてのラベルで、ラベルと日時を持つ注釈つきの記録のタグを打つ"
   [[ "$(git -C "$bare" cat-file -t refs/tags/v0.2.5)" == tag ]] || { echo "注釈つきでない"; return 1; }
   [[ "$(git -C "$bare" rev-parse 'refs/tags/v0.2.5^{commit}')" == "$c5" ]] || { echo "別の commit を指す"; return 1; }
-  git -C "$bare" tag -l --format='%(contents)' v0.2.5 | grep -q '^ashiato-label: beta ' || { echo "説明が違う"; return 1; }
+  git -C "$bare" tag -l --format='%(contents)' v0.2.5 | grep  '^ashiato-label: beta '  >/dev/null || { echo "説明が違う"; return 1; }
 
   # 2 つ目のラベル（ベータ版 → 正式版）
   tagobj=$(git -C "$bare" rev-parse refs/tags/v0.2.5)
@@ -904,7 +904,7 @@ EOF
   echo "== Scenario: 2 つ目のラベルでは、記録のタグを打ち直さない"
   [[ "$(git -C "$bare" rev-parse refs/tags/v0.2.5)" == "$tagobj" ]] || { echo "タグが変わった"; return 1; }
   [[ ! -s "$pushes" ]] || { cat "$pushes"; return 1; }
-  git -C "$bare" tag -l --format='%(contents)' v0.2.5 | grep -q '^ashiato-label: beta ' || { echo "説明が変わった"; return 1; }
+  git -C "$bare" tag -l --format='%(contents)' v0.2.5 | grep  '^ashiato-label: beta '  >/dev/null || { echo "説明が変わった"; return 1; }
 
   echo "== Scenario: 正式版のラベルを付けると、通常のリリースにする"
   grep -q '^release edit v0.2.5 --prerelease=false' "$calls" || { cat "$calls"; return 1; }

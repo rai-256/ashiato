@@ -62,7 +62,7 @@ self_test() {
     printf '\n%s\n' "$line" >> "$dir/tree/$f"
     rc=0
     out=$(scan "$dir/tree" 2>&1) || rc=$?
-    [ "$rc" = 1 ] && printf '%s' "$out" | grep -qF "NG $f:" \
+    [ "$rc" = 1 ] && printf '%s' "$out" | grep -F "NG $f:"  >/dev/null\
       || { echo "error: $f に足した名前で落ちない（rc=$rc: $out）" >&2; return 2; }
   done
   # 製品名の一覧に無いメールの部品も、語で当たる（review/code.md R7）

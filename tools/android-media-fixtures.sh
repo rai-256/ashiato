@@ -31,7 +31,7 @@ done
 
 # 入ったことを確かめる（入っていなければ計測テストが「一覧に無い」で落ちるので、ここで原因を言う）
 for kind in images video; do
-  adb shell content query --uri "content://media/external/$kind/media" --projection _display_name | grep -q 'ashiato-premise-' \
+  adb shell content query --uri "content://media/external/$kind/media" --projection _display_name | grep  'ashiato-premise-'  >/dev/null\
     || { echo "error: $kind の一覧に ashiato-premise-* が入らなかった" >&2; exit 1; }
 done
 echo "== 計測テストの写真と動画を端末の一覧に入れた"
