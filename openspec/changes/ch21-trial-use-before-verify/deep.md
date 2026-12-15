@@ -212,7 +212,12 @@
 
 ### Q-S2 [更新後の Android の片付けを本物のエミュレータで確かめられないまま merge してよいか]（R40）
 
-- 答え: (未回答)
+> 問いは `deep-questions-r3.json`（settle・第 3 回）。答えは `deep-answers-6.txt`。
+
+- 答え: KVM が使える環境で PASS を取り直す
+- 補足: なし
+- 推奨と同じ案を本人が選んだ（`deep-answers-6.txt`。「未検証のまま merge する」は選ばれなかった）
+- 下流へ写すもの: `/dev/kvm` を開ける環境（sandbox の外）で `scripts/verify-run 10.1` を走らせ直し、`box.ns` を使う片付けと箱の中の port の確かめを通った PASS を evidence に残してから merge gate へ進む。PASS が取れないうちは merge しない（R40 の処置は escalated → この答えで「走らせ直す」に決まった）
 - 何が起きたか: Task 10.1 は更新前の経路では PASS しているが、`box.ns` を使う片付けと箱内の port 確認へ変更した後はまだ PASS がない。今回の `scripts/verify-run 10.1` は executor の sandbox で `/dev/kvm` を開けず BLOCKED_INFRA になった。sandbox 外の再実行もこの回では確定結果を残せなかった。
 - 分類: A（loss: integrity。実機相当の環境に残ったエミュレータや箱のプロセスを見落としたまま merge すると、次の確認バッチや本人の端末環境に影響しうる）
 - 推奨: `/dev/kvm` を使える実行環境で `scripts/verify-run 10.1` を PASS させ、その証跡を見てから merge する。
