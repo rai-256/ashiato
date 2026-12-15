@@ -1,6 +1,6 @@
 # ST31 実装タスク — 暗号化した写しを拠点外へ送る
 
-読む順: `deep.md`（**本人の答え Q1〜Q16**。Q12〜Q14 は第 2 回、Q15・Q16 は第 3 回）→ このファイル → `specs/data-durability/spec.md` → `specs/distribution/spec.md` → `specs/data-sensitivity/spec.md` → `design.md` → `premises.md`（`premise-checks/` の台本）→ `CLAUDE.md`。
+読む順: `deep.md`（**本人の答え Q1〜Q17**。Q12〜Q14 は第 2 回、Q15・Q16 は第 3 回、Q17 は第 4 回）→ このファイル → `specs/data-durability/spec.md` → `specs/distribution/spec.md` → `specs/data-sensitivity/spec.md` → `design.md` → `premises.md`（`premise-checks/` の台本）→ `CLAUDE.md`。
 
 **前提**: requires の ST30（`st30-daily-weekly-backup`）は archive 前。下流が gate を通った SHA を、下流の入口が取り込む（`python3 scripts/story_deps.py included ST31 ST30` rc=0 を確かめてから始める）。この Story は ST30 の組・目録・保持・状態の API の実装の上に積み、ST30 の Scenario の試験を書き換えない。
 
@@ -8,14 +8,14 @@
 件数つきの検証は、試験を走らせた後に `-- --list` の本数が下限以上かを同じコマンドの中で見る（0 本でも rc=0 になるため）。一時ファイルは `$TMPDIR` に書く（`/tmp` の固定名を使わない）。
 
 **拠点外の試験は、本物の機器でなく使い捨ての rest-server に送る**（defaults.md C9）。Task 1 の `tools/st31-offsite-env.sh up` が、docker で rest-server 0.14.0 を起こし、Linux の restic を `tools/release/restic.lock` の指紋で取ってきて、試験が読む環境（`ASHIATO_TEST_RESTIC`・`ASHIATO_TEST_REST_URL`・`ASHIATO_TEST_REST_DATA`）を `$TMPDIR/st31-offsite.env` に書く。試験はこの環境が無ければ**落ちる**（飛ばさない）。
-**Windows で管理者の権限が要る確かめ（資格情報ストア・サービスの起こし直し・ACL）は、下流の手元では走らない。** Windows の CI の job `install-windows` が `tools/release/install-check.sh` で見る（Task 10）。下流の手元は、命令を組む純粋な関数の Linux の `cargo test`・`x86_64-pc-windows-gnu` への `cargo clippy`・`install-check.sh --self-test` で閉じる。
+**Windows で管理者の権限が要る確かめ（資格情報ストア・サービスの起こし直し・ACL）は、下流の手元では走らない。** Windows の CI の job `install-windows` が `tools/release/install-check.sh` で見る（Task 10）。下流の手元は、命令を組む純粋な関数の Linux の `cargo test`・`x86_64-pc-windows-gnu` への `cargo clippy`・`install-check.sh --self-test` で閉じる。**本物の Windows の通しの完了の証跡は、PR の head の CI で `install-windows` が緑になること**（Q17。merge gate が全 workflow の緑を待つ）。本人の Windows 機での確認は merge 前に求めない（本人の別の場所の機器への到達は 12.1 に残る）。
 
 ## Global Constraints
 
 - **テストには `Scenario: <名前>` の印を置く。** Rust はコメント（`// Scenario: …`）、bash は `echo "== Scenario: …"`。`scripts/check_scenarios.py` が spec の全 Scenario と突き合わせる。印の名前は spec の `#### Scenario:` と**一字一句合わせる**
 - **この change の Scenario**: `data-durability` の ADDED 78 本・`data-sensitivity` の MODIFIED で足した 3 本・`distribution` の ADDED 33 本、計 **114 本に ST31 が印を置く**。全部このファイルのどこかの Task が名指しする。
   MODIFIED で本文をそのまま写した Scenario（`data-sensitivity` の 2 本は ST28、`distribution` の `backup-dir` の 15 本は ST30）の印は、それぞれの Story が持つ。**消さない**
-- **本人の決定（下流は変えない）**: Q1 拠点内の暗号化の切り替えは拠点内の組に効き、拠点外はいつも暗号化する / Q2 保管先は本人の別の場所の機器 / Q3 restic を同梱して 1 つの保管庫へ送る / Q4 12 か月より前の写しを消す / Q5 本文ごと消した記録が消す前の写しに残ることを受け入れる（消し直しは ST32）/ Q6 鍵は機械が作り、紙に書き写して確かめる / Q7 毎週の完全だけを送る / Q8 サーバに消す権限を持たせる / Q9 費用が上限を越えても送り続ける / Q10 状態の API とログだけ（画面の帯と通知は足さない）/ Q11 いつでも送り、昼は速さを絞る / Q12 控えた保管庫が見えないときは作り直さずに送りを止め、本人の確かめ（`offsite-repo new`）を待つ / Q13 拠点内の暗号化で状態の置き場に置く平文は DB の写しだけ（原本と書庫は読みながら暗号化して置き場へ直に書く。送るときに組の全部を解く D19 はその代償） / Q14 時計が先へ進んだ回（PC を 2 日を超えて止めた回を含む）の守りは、その回の前後で 12 か月の境目をまたぐ写しだけに当て、重ねて延ばさない / Q15 時計が 12 か月未満だけ先へ狂ったまま送り続けた間に、境目をまたがなかった写しが狂った分だけ早く外れることを受け入れる（D23 の数え方・延ばす日数は P から J までの日数 − 1 日・1 つの写しに 1 回・時計が戻れば減らし、戻った知らせを取りこぼしても組の通し番号の並びと先の日付の写しから見つける）/ Q16 保管先の URL を替えたとき、元の保管庫の場所と手で消す案内を示す（D24。控えを外すサブコマンド `offsite-repo new`・控えは保管先の URL と組）。
+- **本人の決定（下流は変えない）**: Q1 拠点内の暗号化の切り替えは拠点内の組に効き、拠点外はいつも暗号化する / Q2 保管先は本人の別の場所の機器 / Q3 restic を同梱して 1 つの保管庫へ送る / Q4 12 か月より前の写しを消す / Q5 本文ごと消した記録が消す前の写しに残ることを受け入れる（消し直しは ST32）/ Q6 鍵は機械が作り、紙に書き写して確かめる / Q7 毎週の完全だけを送る / Q8 サーバに消す権限を持たせる / Q9 費用が上限を越えても送り続ける / Q10 状態の API とログだけ（画面の帯と通知は足さない）/ Q11 いつでも送り、昼は速さを絞る / Q12 控えた保管庫が見えないときは作り直さずに送りを止め、本人の確かめ（`offsite-repo new`）を待つ / Q13 拠点内の暗号化で状態の置き場に置く平文は DB の写しだけ（原本と書庫は読みながら暗号化して置き場へ直に書く。送るときに組の全部を解く D19 はその代償） / Q14 時計が先へ進んだ回（PC を 2 日を超えて止めた回を含む）の守りは、その回の前後で 12 か月の境目をまたぐ写しだけに当て、重ねて延ばさない / Q15 時計が 12 か月未満だけ先へ狂ったまま送り続けた間に、境目をまたがなかった写しが狂った分だけ早く外れることを受け入れる（D23 の数え方・延ばす日数は P から J までの日数 − 1 日・1 つの写しに 1 回・時計が戻れば減らし、戻った知らせを取りこぼしても組の通し番号の並びと先の日付の写しから見つける）/ Q16 保管先の URL を替えたとき、元の保管庫の場所と手で消す案内を示す（D24。控えを外すサブコマンド `offsite-repo new`・控えは保管先の URL と組）/ Q17 Windows の資格情報ストア・ACL・サービスの起こし直しは、PR の CI の `install-windows` の緑を完了の証跡にする（本人の Windows 機での確認は merge 前の必須にしない）。
   仮: D22（暗号化を入れたまま鍵が無い回は既定の置き場に平文）・D1（rest-server）・D2（私設網のIP アドレスの範囲）・D6（既定は切る・前の組は書き換えない）・D8（昼 1,024 KiB/s）・D10（`--max-unused 0`）・D11（12 分の 1 の読み戻し）・D13（`spawn.rs`）・D14（restic の lock と OSV）・D18（電気代は数えない）・D19（暗号化した組は解いてから送る。Q13 の代償）
 - **名前は統一する**: 設定の鍵 `ASHIATO_OFFSITE_URL`・`ASHIATO_OFFSITE_PASSWORD`・`ASHIATO_BACKUP_ENCRYPT`・`ASHIATO_OFFSITE_DAY_LIMIT_KIB`・`ASHIATO_OFFSITE_ALLOWED_NETS`・`ASHIATO_OFFSITE_YEN_PER_GB_MONTH`、資格情報ストアの名前 `ashiato/offsite-key`、引き継ぎのファイル `settings\offsite-key.handoff`、鍵の指紋のファイル `offsite\key.json`、サーバの状態 `offsite\state.json`・`offsite\cache`・`offsite\staging`、拠点内の一時の写し `backups\staging`、組の印 `encryption.json`、スナップショットの印 `set=<組の名前>`・`part`・`full`・`pg=17`、機械の名前 `ashiato`、インストーラのサブコマンド `offsite-key new|enter`・`offsite-repo new`（引き継ぎのファイル `settings\offsite-repo-new.request`）・`offsite-key new --replace <場所>`・`offsite-dest <場所>|off`・`backup-encrypt on|off`・`backup-decrypt <組> <出力>`、道具 `tools/release/restic.lock`・`tools/release/restic.sh`・`tools/st31-offsite-env.sh`、サーバの部品 `crates/server/src/spawn.rs`・`crates/server/src/offsite/`、状態の API の欄 `offsite`
 - **秘密（暗号化の鍵・ rest-server のパスワード）を、端末の出力（`offsite-key new` の 1 回を除く）・ログ・状態の API ・命令の引数・試験の期待値の出力・組・拠点外の写しに出さない**（restic へは子プロセスの環境 `RESTIC_PASSWORD` と rest-server の URLの環境にだけ渡す）
@@ -130,6 +130,13 @@
 
 - [x] 11.1 Scenario の印が全部あり、全体の試験が通る
   検証: `python3 scripts/check_scenarios.py . st31-offsite-encrypted-copy` rc=0 / `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; tools/st31-offsite-env.sh up && set -a && . "$TMPDIR/st31-offsite.env" && set +a && scripts/quiet-run ct -- cargo test --workspace ; rc=$?; tools/st31-offsite-env.sh down; exit $rc'` rc=0 / `cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings` rc=0
+
+## Task 13: Windows の通しを CI の `install-windows` の緑で閉じられるようにする（Q17）
+
+本人の答え Q17（deep.md 第 4 回）: Windows の資格情報ストア・ACL・サービスの起こし直しは、PR の head の CI で `install-windows` が緑になることを完了の証跡にする。本人の Windows 機での確認は merge 前に求めない。Task 10.2 は `--self-test` と `--check-coverage` で `[x]` になったが、本物の通しは一度も走っておらず、review/code.md R11 は今の木で落ちる箇所（`install-check.sh` の拠点内の暗号化の設定の比べ方、`repo_missing` の状態を書く経路）を挙げている。この Task は、CI の初回の通しが ST31 の理由で落ちないように、通しの台本を今のサーバとインストーラに合わせる。Windows の実地は手元で走らないので、本物の通しの結果は merge gate が待つ CI の緑で見る（この Task の検証には含めない）。
+
+- [ ] 13.1 `tools/release/install-check.sh` の ST31 の通し（Task 10.2 で印を置いた 10 本）を、今のコードと突き合わせて直す: (a) 設定の値の比べ方を、インストーラが `server.json` に書く形とサーバの `load_settings` が読む形に合わせる（R3・R11 の `ASHIATO_BACKUP_ENCRYPT`）、(b) `status.json` の `repo_missing` を見る手順が、本番の送る経路（R1 の配線の後の `Sender`）が書く状態と一致するかを確かめ、ずれていれば台本の側を直す（サーバの振る舞いと spec は変えない）、(c) `.github/workflows/ci.yml` の `changes` の `windows` の出口が ST31 の触るパス（`crates/`・`tools/release/`）で `true` になり、`install-windows` が飛ばされずに `install-check.sh` を配布 zip へ走らせ、`--list` との照合にかけることを確かめる。直せない食い違い（サーバの振る舞いを変えないと通らない）が見つかったら、直さずに理由を書いて止める
+  検証: `tools/release/install-check.sh --self-test` rc=0 / `tools/release/install-check.sh --check-coverage openspec/changes/st31-offsite-encrypted-copy` rc=0 / `bash -c 'grep -q "crates/" <(grep -n "windows=true" .github/workflows/ci.yml) && grep -q "install-check.sh package/package-windows-release" .github/workflows/ci.yml && grep -q "install-check.sh --list" .github/workflows/ci.yml'` rc=0 / `cargo clippy -p ashiato-server -p ashiato-setup --all-targets --target x86_64-pc-windows-gnu -- -D warnings` rc=0
 
 ## 人間の確認待ち
 

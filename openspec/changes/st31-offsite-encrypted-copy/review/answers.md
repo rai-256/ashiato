@@ -1,4 +1,5 @@
-spec-digest: 4e4a3c8a272c38cda4e8cad6779162148ee352db7bd662660c787aa47ef11566
+spec-digest: 271a54ae40513fcd27786e2a5fc7ebbb19e96bc67876a689c074ea8fcfc6a542
 - Q15: 写った
 - Q16: 写った
+- Q17: 写った
 答え以外の変更: なし
