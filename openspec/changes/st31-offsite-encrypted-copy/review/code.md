@@ -676,3 +676,35 @@ rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（
 - 結論: 申告と実測が不一致（9 件。2 回目の R24〜R31 の 8 件は直しの commit が無く開いたまま、新しく R32）。検証コマンドが rc≠0 なのは、2 回目と同じ 2.1・7.1・8.1・9.1・11.1 の 5 件。重いのは R24（本番の送りが毎回、restic に `--time` を拒まれる）・R27（時計が先へ進んだ回の守りが本番に届かない。irreversible・discarded）・R25（Linux の CI と Windows の通しが、試験の rest-server へ送れない）
 - 確かめた範囲: 2 回目からの差分（`check-private.sh` だけ）、Task 2.1 の本文のコマンド、rest-server つきの server の `st31_` 97 本（素の環境と、許す網を足した環境）、setup の `st31_` 20 本、restic 0.18.1 への `--time` の直の実行、`check-offsite.sh`・`install-check.sh --self-test` / `--check-coverage`・`check_scenarios.py`、`check-private.sh`（本番・`--self-test`・試しの入力 6 つ・1 つ前の版で壊した走り）、13.1 の `ci.yml` の grep、PR と CI の run の有無、`plan_fix.py pending`
 - 見ていない範囲: Windows 向けの clippy（13.1）と `st30_`、R27〜R31 の走らせ直し（`crates` の差分 0 を根拠に引き継いだ）、`cargo test --workspace`（11.1）の走らせ直し、1.x・10.3・10.4、7.1〜9.1・11.1 の本文のコマンドそのもの（`up` / `down` を外し、同じ絞りで走らせた）、Windows の実機と CI の `install-windows`（PR も run も無い）、本人の機器と Tailscale（12.1）、再起動をまたぐ送りの途中・応答が読めない・件数が合わない経路
+
+## security review（9b644ff..3284ccf）
+
+見た経路:
+- 前回（9b644ff..d8d2ec4）からの差分だけを見た。新しく本番に届いたのは拠点外へ送る経路。`backup/mod.rs:227` の予定の仕事 → `run_to` が成功 → `Sender::new`（`offsite/staging` を消して作り直す）→ `receive` → `send_latest` → `send_set`（4）
+- `send_set` の流れ: `materialize` が組を `offsite/staging/<組>` へ平文で解く（`sender.rs:206`）→ `repository_is_private`（`:215`）→ restic の `repository_id`・`init`・`backup`（どれも `:215` より後）（4）
+- 私設網の確かめ（`target.rs:84` の `repository_is_private`）: `rest:` の後のホストとポートを切り出す → 名前解決 → 全部の番地が許した網に入るときだけ送る。網の既定は `nets.rs` の 2 つ。`ASHIATO_OFFSITE_ALLOWED_NETS` で替えられる（`target.rs:160`）。この値はサービスでは `server.json`（ST55 の ACL）から入る（`service.rs:341`）（3）
+- 送れなかったときの記録: ログは `reason = kind.as_str()` だけ（`sender.rs:146`）、`status.json` は種類と時刻だけ。restic の stderr・URL・パスワードはどちらにも載らない。restic のパスワードは引数でなく環境変数で渡す（前回のまま）（3）
+- `GET /backup-status` の `offsite`: 新しく足した値は `status: "encrypt_key_missing"` と、`local_encryption` を実際の鍵の有無にしたことだけ。口と認可は前回のまま（未ログインは 401・収集の token は 403。前回 4）。`lib.rs` の router は前回から変わっていない（2）
+- `spawn.rs`: 起こせるのは、ファイル名が許した道具の名前か、その名前に `_`・`-` を続けたものだけ。道具のパスは `server.json` か配布の場所から来る（2）
+- インストーラ `backup-decrypt`: 組の直下の `encryption.json` だけを飛ばし、`manifest.json` も解く。辿り方は `read_dir` のままなので、組の中の名前が出力の外へ出ない（3）
+- 鍵の型（`EncryptionKey`・`OffsiteKey`）と、パスワードを持つ `SenderConfig`・`Sender` は `Debug` を derive している。本番のコードにそれを `{:?}` や `?x` で書き出す所は無い（grep で 0 件）（2）
+安全の決め手: 拠点外の宛先に restic が触れるのは `send_set` の中の `repository_is_private` を通った後だけで、許した網の外の宛先には一度も接続しない —— 確かさ 4。一時の試験（`offsite::sender::tests` に置き、走らせた後に元へ戻した）で確かめた。偽の restic（呼ばれたら印のファイルを書く sh）を使い、`rest:http://192.0.2.10:8000/` へ送らせた。結果は `RESULT Err("not_private_network")`・`RESTIC_CALLED false`・`STAGING_LEFT []` で、`status.json` には `"kind":"not_private_network"` だけが載った。同じ試験で URL の読み方のずれを 8 つ試した（loopback・`localhost`・userinfo に許した番地を置いたもの・`#@` や `?@` の後に許した番地を置いたもの・公開の IPv6・`rest:` の無い URL）。どれも `Ok(true)` にならなかった（`Ok(false)` か名前解決の失敗）。`rest:http://<既定の網の番地>:8000/` だけが `Ok(true)` だった
+見ていない範囲: 名前解決の後に restic が自分でもう一度解く間の差し替え（DNS の rebinding。URL は管理者が決める）と、restic が従う HTTP のプロキシ・リダイレクト。Windows の実機での `offsite\staging` の ACL（状態の置き場から受け継ぐ前提）。`elevation_script` に渡す引数の引用は前回に続いて見ていない
+
+## R33. 送りの途中でサービスが止まると、拠点内で暗号化した組を解いた平文の全体（DB・原本・書庫）が `offsite\staging\<組>` に残る。次に予定の回が成功するまで消えない
+- 成果物: crates/server/src/offsite/sender.rs / crates/server/src/backup/mod.rs
+- 根拠（確かさ 3）:
+  - `send_set` は restic で送る前に、組の全体を `materialize` で `offsite/staging/<組>` へ平文で解く（`sender.rs:206`。拠点内の暗号化を入れていれば `decrypt_file`）
+  - この平文を消す所は 3 つだけ:
+    - 送り終えたとき（`sender.rs` の `send_set` の末尾 `fs::remove_dir_all(staging)`）
+    - `send_set` が `Err` を返したとき（`send_latest` の `:181`）
+    - 次の `Sender::new`（`:87〜90`）
+  - `Sender::new` を呼ぶ本番のコードは `backup/mod.rs:230` の 1 か所だけで、`run_to` が `Ok` のときしか通らない
+  - `offsite/staging` を消す処理は、起動時（`service.rs`）にも `run_to` の始めにも無い。`grep -rn 'offsite/staging' crates/server/src` で試験の外の当たりは `sender.rs` だけ。`run_to` の始め（`run.rs:879`）が消すのは `backups/staging` だけ
+  - 送り（`receive`）は同期の呼び出しで、停止の知らせを見ない（`offsite/` に `stop_signal` の当たりは 0 件）。PC の終了・サービスの停止・電源断で送りが途中で切れると、上の 3 つのどれも通らない
+  - 送りは 1 日の上限（既定 1024 KiB/s）で何時間もかかる（design D7・P5 の 1 年目で約 40 GB）。そのため、夜に PC を落として途中で切れるのはふだん起きる
+  - 平文が残るのは次に予定の回が成功するまで。回が失敗し続ける（DB が起きない・置き場に書けない）間は、期限なく残る
+  - 残る平文には、組を取った後に本人が本文ごと消した記録も入っている。design の約束（`design.md:190`「送り終えるかやめたら消す」）と D5（状態の置き場に置く平文は DB の写しだけ）の外で残る。R13（`backups\staging` の DB の写し）と同じ形の残り方で、こちらは原本と書庫も含む
+- kind: technical
+- loss: exported
+- 提案: サービスの起動時（または `run_to` の始めの `backups/staging` を消す所と同じ場所）でも `offsite/staging` を消す。送りの途中で停止の知らせを見て、区切りの間で抜けるときに消す。「`offsite/staging` が残った状態から起動し直すと、送りより前に消える」を試験で固定する
