@@ -18,7 +18,7 @@ import { CollectorSetupPanel } from "./CollectorSetupPanel";
 import { CollectorTokenChangePanel } from "./CollectorTokenChangePanel";
 import { WebPasswordChangePanel } from "./WebPasswordChangePanel";
 import { FOCUS_ATTR, useFocusRule, useScheme } from "./scheme";
-import { controlStyle, inputStyle, linkStyle, pageStyle, primaryStyle, sectionStyle, titleStyle } from "./surface";
+import { controlStyle, inputStyle, pageStyle, primaryStyle, sectionStyle, titleStyle } from "./surface";
 import { font, SCHEMES, SPACE, TYPE, tone } from "./tokens";
 import { formatDateTime, isUpdateStatus, lastUpdateLine, updateReason, type UpdateStatus } from "./update";
 
@@ -164,9 +164,6 @@ export function SettingsView(): React.ReactElement {
     <main data-testid="settings-view" data-scheme={scheme} style={pageStyle(c)}>
       <header style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: SPACE.targetGap, marginBottom: SPACE.underTools }}>
         <h1 style={{ ...titleStyle(c), margin: 0, marginRight: "auto" }}>{m.title}</h1>
-        <a href="#/" {...{ [FOCUS_ATTR]: "" }} style={linkStyle(c)}>
-          {common.toCoverage}
-        </a>
       </header>
 
       <CollectorSetupPanel colors={c} />
@@ -202,7 +199,7 @@ export function SettingsView(): React.ReactElement {
         {sum !== null && (
           <ul data-testid="export-sources" style={{ margin: "0 0 8px", paddingLeft: 20 }}>
             {sum.sources.map((s) => (
-              <li key={s.logical_source}>{m.sourceRow(s.display_name, num(s.count), dayLabel(s.first), dayLabel(s.last))}</li>
+              <li key={s.logical_source} data-user-content>{m.sourceRow(s.display_name, num(s.count), dayLabel(s.first), dayLabel(s.last))}</li>
             ))}
           </ul>
         )}

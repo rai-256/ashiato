@@ -376,12 +376,15 @@ fn run_watch(
 ) -> anyhow::Result<()> {
     let toaster = c02::toast::WindowsToaster::register(channel)?;
     let query = c02::sender::HttpOutageQuery::new(&cfg.base_url, &cfg.api_token, cfg.user_id);
+    let server_alert_query =
+        c02::sender::HttpServerAlertQuery::new(&cfg.base_url, &cfg.api_token, cfg.user_id);
     // 自動起動のスクリプトを本人が消していたら何もしない（review/code.md R8）。フォルダが分からなければあるとみなす
     let autostart_present = c02::autostart::script_present(channel);
     c02::watch::run_once(
         cfg,
         autostart_present,
         &query,
+        &server_alert_query,
         &toaster,
         chrono::Utc::now(),
         // 端末の時刻帯（届かない通知の日時に使う）
@@ -613,6 +616,11 @@ fn collect(
         &cfg.api_token,
         cfg.user_id,
     ));
+    let server_alert_query = std::sync::Arc::new(c02::sender::HttpServerAlertQuery::new(
+        &cfg.base_url,
+        &cfg.api_token,
+        cfg.user_id,
+    ));
     let reference = date_clock.clone();
     let time_sync = std::sync::Arc::new(c02::time_sync::ProcessTimeSync::new());
     let rt = c02::runtime::Runtime::new(
@@ -641,6 +649,7 @@ fn collect(
             rt.attach_notices(
                 std::sync::Arc::new(toaster),
                 outage_query.clone(),
+                server_alert_query.clone(),
                 // log-ok: 渡されるのは telemetry::line の行だけ（件数・種別しか受け取らない組み立て）
                 |line| tracing::warn!("{line}"),
             );
@@ -708,7 +717,13 @@ fn collect(
             Ok(true) => {
                 transport.reload(&cfg.base_url, &cfg.api_token);
                 date_clock.reload(&cfg.base_url);
-                outage_query.reload(&cfg.base_url, &cfg.api_token);
+                // 途切れとサーバの異常の問い合わせはまとめて読み直す（CH39 review/code.md R9・R10）
+                c02::sender::reload_queries(
+                    &outage_query,
+                    &server_alert_query,
+                    &cfg.base_url,
+                    &cfg.api_token,
+                );
             }
             Ok(false) => {}
             Err(error) => {

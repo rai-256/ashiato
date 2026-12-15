@@ -45,6 +45,7 @@ pub mod runtime;
 pub mod schedule;
 pub mod secret;
 pub mod sender;
+pub mod server_alert_notice;
 pub mod setup;
 pub mod setup_string;
 pub mod start_notice;

@@ -191,6 +191,14 @@ impl SetName {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// 組の名前に記録された、取り始めた UTC の時刻。
+    pub fn taken_at(&self) -> DateTime<Utc> {
+        let (stamp, _) = self.0.split_once('-').expect("validated set name");
+        NaiveDateTime::parse_from_str(stamp, STAMP_FORMAT)
+            .expect("validated set timestamp")
+            .and_utc()
+    }
 }
 
 /// 取れた組 1 つ（目録のある組だけを渡す）。

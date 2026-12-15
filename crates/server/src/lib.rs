@@ -84,6 +84,12 @@ mod ch38_place_periods_tests;
 #[cfg(test)]
 mod ch38_stay_places_tests;
 #[cfg(test)]
+mod ch39_api_tests;
+#[cfg(test)]
+mod ch39_backup_tests;
+#[cfg(test)]
+mod ch39_ledger_tests;
+#[cfg(test)]
 mod clock_tests;
 pub mod collector_scope;
 #[cfg(test)]
@@ -287,6 +293,7 @@ mod satellite_routes_tests;
 pub mod scheduled;
 #[cfg(test)]
 mod scheduled_tests;
+pub mod server_alert_store;
 pub mod service;
 /// 登録簿の取り方・契機・取得の間隔（ST13）。
 #[cfg(test)]
@@ -296,7 +303,7 @@ pub mod sources;
 #[cfg(test)]
 mod sources_tests;
 #[cfg(test)]
-mod st30_tests;
+pub(crate) mod st30_tests;
 /// 承認・取り消し・見送るの口と、衛星の一覧の状態（ST38 / design D4・D5・D8・D13・D14・D18）。
 #[cfg(test)]
 mod st38_approve_tests;
@@ -688,6 +695,8 @@ pub struct App {
     storage_watch: Option<storage_watch::WatchConfig>,
     /// 状態の口が読むバックアップの置き場の設定（ST30 / design D28（仮））。設定を読めなければ `None`。
     backup: Option<backup::run::BackupConfig>,
+    /// 予定の仕事が書くバックアップの様子（CH39 D4（仮））。
+    backup_state: backup::BackupState,
     /// 受け口が受け付けた件数の箱（1 時間ごとのログ。CH35 / design D10（仮））。
     tally: ingest_tally::IngestTally,
     /// S-01 が受け付ける契約の版（ST50 / design D4）。本番は定数のまま。設定や環境変数では変えられない。
@@ -748,6 +757,7 @@ impl App {
             media: media::MediaConfig::none(),
             storage_watch: None,
             backup: None,
+            backup_state: backup::BackupState::Off,
             tally: ingest_tally::IngestTally::default(),
             contract_version: contract_version::CONTRACT_VERSION,
             satellite_versions: satellite_api::ApiVersions::embedded(),
@@ -808,6 +818,14 @@ impl App {
     /// 状態の口が読むバックアップの設定を差し替えた複製（起動の環境変数と試験）。
     pub fn with_backup(self, backup: Option<backup::run::BackupConfig>) -> Self {
         Self { backup, ..self }
+    }
+
+    /// 予定の仕事の状態を差し替える（起動処理と試験）。
+    pub fn with_backup_state(self, backup_state: backup::BackupState) -> Self {
+        Self {
+            backup_state,
+            ..self
+        }
     }
 
     /// 途切れを判定しない間を差し替えた複製。**起動の環境変数 `OUTAGE_WARMUP_SEC` だけが使う**。
@@ -4270,6 +4288,142 @@ pub struct OutagesResponse {
     pub outages: Option<Vec<OutageItem>>,
 }
 
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ServerAlertsStatus {
+    Ready,
+    Pending,
+}
+
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ServerAlertItem {
+    pub alert_id: i64,
+    pub domain: String,
+    pub kind: String,
+    pub since: chrono::DateTime<chrono::Utc>,
+    pub last_success_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ServerAlertsResponse {
+    pub status: ServerAlertsStatus,
+    pub judged_at: chrono::DateTime<chrono::Utc>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alerts: Option<Vec<ServerAlertItem>>,
+}
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct ServerAlertsQuery {
+    pub user_id: Option<uuid::Uuid>,
+    pub device_id: Option<String>,
+}
+
+#[utoipa::path(get, path = "/server-alerts", params(ServerAlertsQuery),
+    responses((status = 200, body = ServerAlertsResponse), (status = 401)))]
+pub async fn server_alerts_get(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(q): Query<ServerAlertsQuery>,
+) -> Result<Json<ServerAlertsResponse>, (StatusCode, String)> {
+    authorize(&app, &headers).await?;
+    let now = app.now();
+    let user = q.user_id.unwrap_or_default();
+    let chosen = app
+        .backup
+        .as_ref()
+        .and_then(|config| config.chosen_mark())
+        .map(|mark| backup::alert::Chosen::Selected {
+            mark: mark.to_owned(),
+        })
+        .unwrap_or(backup::alert::Chosen::NotSelected);
+
+    let progress = match &app.backup_state {
+        backup::BackupState::Running(progress) => progress.lock().ok().map(|p| p.clone()),
+        _ => None,
+    };
+    let initial = backup::alert::judge(
+        &app.backup_state,
+        Ok(None),
+        backup::alert::ManifestTimes {
+            default: None,
+            chosen: None,
+        },
+        progress.as_ref(),
+        chosen.clone(),
+        now,
+    );
+    if matches!(initial, backup::alert::Judged::Pending) {
+        return Ok(Json(ServerAlertsResponse {
+            status: ServerAlertsStatus::Pending,
+            judged_at: now,
+            alerts: None,
+        }));
+    }
+
+    let (record, manifests) = if let Some(config) = app.backup.clone() {
+        tokio::task::spawn_blocking(move || {
+            (
+                backup::status::read_record_for_alert(&config),
+                backup::status::manifest_times_for_alert(&config),
+            )
+        })
+        .await
+        .map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal error".to_owned(),
+            )
+        })?
+    } else {
+        (
+            Ok(None),
+            backup::alert::ManifestTimes {
+                default: None,
+                chosen: None,
+            },
+        )
+    };
+    let judged = backup::alert::judge(
+        &app.backup_state,
+        match &record {
+            Ok(Some(record)) => Ok(Some(record)),
+            Ok(None) => Ok(None),
+            Err(()) => Err(()),
+        },
+        manifests,
+        progress.as_ref(),
+        chosen.clone(),
+        now,
+    );
+    if matches!(judged, backup::alert::Judged::Pending) {
+        return Ok(Json(ServerAlertsResponse {
+            status: ServerAlertsStatus::Pending,
+            judged_at: now,
+            alerts: None,
+        }));
+    }
+    let alerts =
+        server_alert_store::judge_and_record(&app.pool, user, now, q.device_id.as_deref(), judged)
+            .await
+            .map_err(|e| internal_at("server_alerts.judge", e))?;
+    Ok(Json(ServerAlertsResponse {
+        status: ServerAlertsStatus::Ready,
+        judged_at: now,
+        alerts: Some(
+            alerts
+                .into_iter()
+                .map(|alert| ServerAlertItem {
+                    last_success_at: alert.last_success_at,
+                    alert_id: alert.alert_id,
+                    domain: alert.domain,
+                    kind: alert.kind,
+                    since: alert.since,
+                })
+                .collect(),
+        ),
+    }))
+}
+
 /// 収集が途切れているソースと、端末に返したことの台帳（ST14 / design D5・D6・D7）。
 #[utoipa::path(get, path = "/outages", params(OutagesQuery),
     responses((status = 200, body = OutagesResponse), (status = 401)))]
@@ -4838,6 +4992,7 @@ fn api_router(app: App) -> Router {
         .route("/coverage/achievement", get(achievement_get))
         .route("/archives/status", get(archives_status_get))
         .route("/outages", get(outages_get))
+        .route("/server-alerts", get(server_alerts_get))
         .route("/sources", get(sources_get))
         .route("/stays", get(stays_get))
         .route("/day", get(day_get))
@@ -5247,13 +5402,13 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
     let settings = std::env::vars_os()
         .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
         .collect();
-    drop(backup::start(
+    let backup_started = backup::start(
         state.pool.clone(),
         server_channel,
         &settings,
         maintenance,
         std::sync::Arc::new(chrono::Utc::now),
-    ));
+    );
     // 状態の口は切っていても読める。設定を読めないことは `backup::start` がログに残す
     let backup_config = backup::run::BackupConfig::from_values(server_channel, &settings);
     // 原本とバックアップの置き場のドライブの空きを、起動時と 1 日 1 回測って残す（CH30 D7（仮））
@@ -5265,7 +5420,10 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
             std::sync::Arc::new(chrono::Utc::now),
         ));
     }
-    let state = state.with_backup(backup_config).with_storage_watch(watch);
+    let state = state
+        .with_backup_state(backup_started.into_state())
+        .with_backup(backup_config)
+        .with_storage_watch(watch);
     // 1 時間ごとの受け付けた件数の行（要求が無い時間も書く。CH35 D10（仮））。`run` が終わると止まる
     let _tally_job = ingest_tally::spawn_hourly(state.tally.clone());
     let mut app = router(state);
@@ -5340,6 +5498,7 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         achievement_get,
         archives_status_get,
         outages_get,
+        server_alerts_get,
         sources_get,
         stays_get,
         day_get,
@@ -5421,6 +5580,9 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         coverage::Subject,
         coverage::Achievement,
         OutagesResponse,
+        ServerAlertsResponse,
+        ServerAlertItem,
+        ServerAlertsStatus,
         sources::SourcesResponse,
         sources::SourceRow,
         sources::DeviceNotice,

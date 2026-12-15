@@ -227,6 +227,8 @@ jobs:
       # 拠点外へ書き出す部品を持たない（NFR-15 / design D14）。一覧は台本の中
       - run: ./tools/check-offsite.sh --self-test
       - run: ./tools/check-offsite.sh
+      # サーバの異常の知らせに外の中継の部品を使わない（CH39 / tasks 11.1）。自己試験も中で走る
+      - run: ./tools/check-no-push-relay.sh
       - run: ./tools/check-updater-deps.sh --self-test
       - run: ./tools/check-updater-deps.sh
       - run: ./tools/check-exposure.sh --self-test
@@ -599,6 +601,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with: { node-version: "24" }
+      # Git Bash だけの runner では unzip が無い。PostgreSQL の zip は PowerShell で展開できることを、組み立ての前に確かめる
+      - run: tools/release/build.sh --self-test-zip-extraction
+        shell: bash
       # CH26 D7・D8: lock を変える PR だけ、分岐点の lock（PR が変える前の lock）を取り出す。取れない・同じ中身・大きい版が違うなら落とす
       # （今の lock へ倒すと 17.12 → 17.12 で緑になる）。鍵の step より前に置き、指紋を鍵に入れる（D9）
       - id: prevlock

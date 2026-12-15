@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
+package dev.ashiato.collector
+
+import android.content.SharedPreferences
+import java.time.Instant
+
+data class ServerAlert(
+    val alertId: Long,
+    val domain: String,
+    val kind: String,
+    val since: Instant,
+    val lastSuccessAt: Instant?,
+)
+
+sealed interface ServerAlertResult {
+    data object Unreachable : ServerAlertResult
+    data object Pending : ServerAlertResult
+    data class Ready(val alerts: List<ServerAlert>) : ServerAlertResult
+}
+
+enum class ServerAlertKind(val wire: String, val weight: Int) {
+    CHOSEN_UNAVAILABLE("backup_chosen_unavailable", 1),
+    STALE("backup_stale", 2),
+    UNREADABLE("backup_unreadable", 2),
+    ;
+
+    companion object { fun parse(wire: String) = entries.firstOrNull { it.wire == wire } }
+}
+
+data class ServerAlertNoticeState(
+    val sounded: Map<Long, ServerAlertKind> = emptyMap(),
+    val shown: Boolean = false,
+)
+
+sealed interface ServerAlertNoticeAction {
+    data object Nothing : ServerAlertNoticeAction
+    data object Dismiss : ServerAlertNoticeAction
+    data class Show(val alerts: List<ServerAlert>, val sound: Boolean) : ServerAlertNoticeAction
+}
+
+data class ServerAlertNoticeDecision(
+    val action: ServerAlertNoticeAction,
+    val next: ServerAlertNoticeState,
+)
+
+class ServerAlertNotice(private val prefs: SharedPreferences) {
+    fun load(): ServerAlertNoticeState = ServerAlertNoticeState(
+        sounded = prefs.getStringSet(SOUNDED, emptySet()).orEmpty().mapNotNull { value ->
+            val parts = value.split(":", limit = 2)
+            val kind = parts.getOrNull(1)?.let(ServerAlertKind::parse)
+            parts.getOrNull(0)?.toLongOrNull()?.let { id -> kind?.let { id to it } }
+        }.toMap(),
+        shown = prefs.getBoolean(SHOWN, false),
+    )
+
+    fun save(state: ServerAlertNoticeState) {
+        prefs.edit()
+            .putStringSet(SOUNDED, state.sounded.map { (id, kind) -> "$id:${kind.wire}" }.toSet())
+            .putBoolean(SHOWN, state.shown)
+            .apply()
+    }
+
+    companion object {
+        const val PREFS = "server_alert_notice"
+        private const val SOUNDED = "sounded"
+        private const val SHOWN = "shown"
+
+        @Suppress("ReturnCount")
+        fun decide(
+            state: ServerAlertNoticeState,
+            result: ServerAlertResult,
+            storageLevel: StorageLevel?,
+        ): ServerAlertNoticeDecision {
+            if (result !is ServerAlertResult.Ready) {
+                return ServerAlertNoticeDecision(ServerAlertNoticeAction.Nothing, state)
+            }
+            val all = result.alerts
+            val ids = all.map { it.alertId }.toSet()
+            val known = all
+                .filter { it.domain == "backup" && ServerAlertKind.parse(it.kind) != null }
+                .filterNot {
+                    storageLevel == StorageLevel.BACKUP_STOPPED &&
+                        it.kind == ServerAlertKind.STALE.wire
+                }
+            if (known.isEmpty()) {
+                return ServerAlertNoticeDecision(
+                    if (state.shown) ServerAlertNoticeAction.Dismiss else ServerAlertNoticeAction.Nothing,
+                    ServerAlertNoticeState(state.sounded.filterKeys(ids::contains), false),
+                )
+            }
+            val sound = known.any { alert ->
+                val now = ServerAlertKind.parse(alert.kind)!!
+                val old = state.sounded[alert.alertId]
+                old == null || now.weight > old.weight
+            }
+            val nextSound = state.sounded.toMutableMap()
+            if (sound) {
+                known.forEach { alert ->
+                    val now = ServerAlertKind.parse(alert.kind)!!
+                    val old = nextSound[alert.alertId]
+                    if (old == null || now.weight > old.weight) nextSound[alert.alertId] = now
+                }
+            }
+            return ServerAlertNoticeDecision(
+                ServerAlertNoticeAction.Show(known, sound),
+                ServerAlertNoticeState(nextSound.filterKeys(ids::contains), true),
+            )
+        }
+    }
+}
