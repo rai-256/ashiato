@@ -10,8 +10,7 @@ use crate::offsite::{nets, target};
 use chrono::{DateTime, Utc};
 use std::net::{IpAddr, Ipv4Addr};
 
-use crate::backup::clock_decision;
-use crate::offsite::sender::ClockDecision;
+use crate::backup::plan::SetKind;
 
 fn must<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
     match result {
@@ -26,40 +25,282 @@ fn at(value: &str) -> DateTime<Utc> {
         .with_timezone(&Utc)
 }
 
+/// 予定の仕事（ST30 の回を取る入口）から拠点外の送りまで、本番と同じ経路を通す試験の道具。
+/// `Sender` を直に呼ばない（review/code.md R27）。
+mod wired {
+    use std::path::PathBuf;
+    use std::time::{Duration, Instant};
+
+    use ashiato_build_stamp::Channel;
+    use chrono::{DateTime, NaiveDate, Utc};
+
+    use super::{at, must, test_key, test_restic_target};
+    use crate::backup::plan::SetKind;
+    use crate::backup::run::{run_once, BackupConfig};
+    use crate::offsite::restic::Restic;
+    use crate::offsite::retention::ClockAhead;
+    use crate::offsite::{status, target};
+    use crate::purge_compaction::MaintenanceLock;
+    use crate::st30_tests::run::Site;
+
+    pub(super) use crate::st30_tests::sched::{freeze, jst, Server};
+
+    pub(super) struct Wired {
+        site: Site,
+        restic: Restic,
+        url: String,
+        password: String,
+        executable: PathBuf,
+    }
+
+    pub(super) fn date(text: &str) -> NaiveDate {
+        text.parse().unwrap()
+    }
+
+    fn japan_date(time: DateTime<Utc>) -> NaiveDate {
+        (time + chrono::TimeDelta::hours(9)).date_naive()
+    }
+
+    impl Wired {
+        /// 保管庫を作って控え、組の日付 `dates` の完全の写しを置く（この回の前から保管庫にある写し）。
+        pub(super) async fn new(name: &str, dates: &[&str]) -> Self {
+            let site = Site::new().await;
+            let (executable, url, password) = test_restic_target(name);
+            let key = test_key();
+            must(crate::offsite::key::write_stored_for_test(
+                &site.path("state"),
+                &key,
+            ));
+            let restic = Restic::new(&executable, &url, site.path("seed-cache"), &password, &key);
+            must(restic.init());
+            let id = must(restic.repository_id());
+            must(target::record_repository(
+                &site.path("state"),
+                &url,
+                Some(&id),
+            ));
+            for (index, date) in dates.iter().enumerate() {
+                let source = site.path(&format!("seed-source-{index}"));
+                must(std::fs::create_dir_all(&source));
+                must(std::fs::write(
+                    source.join("payload"),
+                    format!("{name}-{index}"),
+                ));
+                must(restic.backup_with_options(
+                    &source,
+                    &[
+                        "set=seeded".to_owned(),
+                        "full".to_owned(),
+                        format!("seq={}", index + 1),
+                        "pg=17".to_owned(),
+                    ],
+                    at(&format!("{date}T00:00:00Z")),
+                    None,
+                ));
+            }
+            Self {
+                site,
+                restic,
+                url,
+                password,
+                executable,
+            }
+        }
+
+        /// 拠点外の送りを持つ設定（本番の設定の読み方のまま）。
+        pub(super) fn config(&self) -> BackupConfig {
+            let mut settings = self.site.settings();
+            settings.insert("ASHIATO_OFFSITE_URL".into(), self.url.clone());
+            settings.insert("ASHIATO_OFFSITE_PASSWORD".into(), self.password.clone());
+            settings.insert(
+                "ASHIATO_RESTIC".into(),
+                self.executable.display().to_string(),
+            );
+            self.site.config_for(Channel::Official, &settings)
+        }
+
+        /// 予定の仕事を、日本時間 `at` に起こして最初の見直しを待つ。
+        pub(super) async fn boot(&self, at: &str) -> Server<'_> {
+            Server::boot_with(&self.site, at, self.config(), MaintenanceLock::default()).await
+        }
+
+        /// 予定を通さず、日本時間 `at` に 1 回取る（予定の仕事が起きる前の回）。
+        pub(super) async fn earlier_round(&self, at: &str, kind: SetKind) {
+            *self.site.now.lock().unwrap() = jst(at);
+            run_once(&self.site.pool, &self.config(), kind, &self.site.clock())
+                .await
+                .unwrap();
+        }
+
+        /// 取れない回にする（DB の写しが失敗する）。
+        pub(super) fn make_copies_fail(&self) {
+            self.site.tool_file("mode", "copy-fail");
+        }
+
+        pub(super) fn clock_jumps_in_backup_status(&self) -> usize {
+            crate::backup::run::read_status(&self.config())
+                .clock_jumps
+                .len()
+        }
+
+        fn state(&self) -> PathBuf {
+            self.site.path("state")
+        }
+
+        pub(super) fn jumps(&self) -> Vec<ClockAhead> {
+            must(target::read_receipt(&self.state()))
+                .map(|receipt| receipt.retention.clock_ahead)
+                .unwrap_or_default()
+        }
+
+        /// 保管庫の完全の写しの日付（日本時間）。
+        pub(super) fn dates(&self) -> Vec<NaiveDate> {
+            let mut dates = must(self.restic.snapshots())
+                .into_iter()
+                .filter(|snapshot| {
+                    snapshot
+                        .tags
+                        .as_ref()
+                        .is_some_and(|tags| tags.iter().any(|tag| tag == "full"))
+                })
+                .filter_map(|snapshot| snapshot.time.map(japan_date))
+                .collect::<Vec<_>>();
+            dates.sort_unstable();
+            dates
+        }
+
+        /// 送りの仕事（別のスレッド）の結果を、本当の時間で待つ。
+        pub(super) async fn until(&self, what: &str, done: impl Fn(&Self) -> bool) {
+            let started = Instant::now();
+            while !done(self) {
+                assert!(
+                    started.elapsed() < Duration::from_secs(120),
+                    "{what} が来ない"
+                );
+                tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(20)))
+                    .await
+                    .unwrap();
+            }
+        }
+
+        /// `day`（日本時間の日付）の組を送り終えた。
+        pub(super) fn sent_on(&self, day: &str) -> bool {
+            status::read(&self.state())
+                .last_sent
+                .is_some_and(|sent| japan_date(sent.started_at) == date(day))
+        }
+
+        pub(super) fn nothing_sent(&self) -> bool {
+            status::read(&self.state()).last_sent.is_none()
+        }
+    }
+}
+
+use wired::{date, freeze, jst, Wired};
+
 // Scenario: 時計が 1 年先へ進んだ回でも、12 か月分の写しはまとめて外れない
-#[test]
-fn st31_wiring_clock_ahead_full_round_is_forwarded() {
+#[tokio::test]
+async fn st31_wiring_clock_ahead_full_round_keeps_the_crossing_snapshots() {
+    let w = Wired::new(
+        "wiring-ahead-full",
+        &["2025-11-30", "2025-12-07", "2026-11-29"],
+    )
+    .await;
+    w.earlier_round("2026-12-05T02:00:00", SetKind::Full).await;
+    let _hold = freeze();
+    let mut server = w.boot("2027-12-05T01:58:00").await;
+
+    server.run_until("2027-12-05T02:05:00").await;
+    w.until("2027-12-05 の組の送り", |w| w.sent_on("2027-12-05"))
+        .await;
+
+    // restic は `--time` を端末の時刻帯で読むので、新しい写しの日付は 1 日までずれうる
+    let dates = w.dates();
+    assert_eq!(dates.len(), 3, "{dates:?}");
+    assert_eq!(dates[..2], [date("2025-12-07"), date("2026-11-29")]);
+    assert!(dates[2] >= date("2027-12-04"), "{dates:?}");
+}
+
+#[tokio::test]
+async fn st31_wiring_clock_ahead_incremental_round_is_recorded_without_sending() {
+    let w = Wired::new("wiring-ahead-incremental", &["2025-12-07"]).await;
+    w.earlier_round("2026-11-29T02:00:00", SetKind::Full).await;
+    let _hold = freeze();
+    let mut server = w.boot("2026-12-03T01:58:00").await;
+
+    server.run_until("2026-12-03T02:05:00").await;
+    w.until("控えへの 1 件", |w| !w.jumps().is_empty()).await;
+
+    let jumps = w.jumps();
+    assert_eq!(jumps.len(), 1);
+    assert_eq!(jumps[0].previous, date("2026-11-29"));
+    assert_eq!(jumps[0].current, date("2026-12-03"));
+    assert_eq!(jumps[0].extra_days, 3);
+    assert!(w.nothing_sent(), "増分の回は送らない");
+    assert_eq!(w.dates(), vec![date("2025-12-07")]);
+}
+
+#[tokio::test]
+async fn st31_wiring_clock_ahead_failed_round_is_recorded() {
+    let w = Wired::new("wiring-ahead-failed", &["2025-12-07"]).await;
+    w.earlier_round("2026-11-29T02:00:00", SetKind::Full).await;
+    w.make_copies_fail();
+    let _hold = freeze();
+    let mut server = w.boot("2026-12-03T01:58:00").await;
+
+    server.run_until("2026-12-03T02:05:00").await;
+    w.until("控えへの 1 件", |w| !w.jumps().is_empty()).await;
+
+    let jumps = w.jumps();
+    assert_eq!(jumps[0].previous, date("2026-11-29"));
+    assert_eq!(jumps[0].current, date("2026-12-03"));
+    assert!(w.nothing_sent());
+}
+
+#[tokio::test]
+async fn st31_wiring_clock_jumps_in_the_backup_status_are_added_at_startup() {
+    let w = Wired::new("wiring-startup", &["2025-12-07"]).await;
+    w.earlier_round("2026-11-29T02:00:00", SetKind::Full).await;
+    w.earlier_round("2026-12-03T02:00:00", SetKind::Full).await;
     assert_eq!(
-        clock_decision(at("2027-12-05T02:00:00Z"), Some(at("2026-12-05T02:00:00Z"))),
-        ClockDecision::Ahead
+        w.clock_jumps_in_backup_status(),
+        1,
+        "ST30 が送りより前に status.json へ書いた件"
     );
+    assert!(w.jumps().is_empty());
+    let _hold = freeze();
+
+    let _server = w.boot("2026-12-03T03:00:00").await;
+
+    let jumps = w.jumps();
+    assert_eq!(jumps.len(), 1);
+    assert_eq!(jumps[0].previous, date("2026-11-29"));
+    assert_eq!(jumps[0].current, date("2026-12-03"));
+    assert_eq!(jumps[0].extra_days, 3);
 }
 
 // Scenario: 時計が戻ったら、守りで足す日数も戻る
-#[test]
-fn st31_wiring_clock_behind_full_round_is_forwarded() {
-    assert_eq!(
-        clock_decision(at("2026-12-03T02:00:00Z"), Some(at("2027-12-02T02:00:00Z"))),
-        ClockDecision::Behind
-    );
-}
+#[tokio::test]
+async fn st31_wiring_clock_behind_incremental_round_reduces_the_extra_days() {
+    let w = Wired::new("wiring-behind", &["2025-11-30", "2025-12-07"]).await;
+    w.earlier_round("2026-11-29T02:00:00", SetKind::Full).await;
+    w.earlier_round("2026-12-01T02:00:00", SetKind::Incremental)
+        .await;
+    let _hold = freeze();
+    let mut server = w.boot("2026-12-04T01:58:00").await;
+    server.run_until("2026-12-04T02:05:00").await;
+    w.until("先へ進んだ件", |w| !w.jumps().is_empty()).await;
+    let jump = &w.jumps()[0];
+    assert_eq!(jump.previous, date("2026-12-01"));
+    assert_eq!(jump.current, date("2026-12-04"));
+    assert_eq!(jump.extra_days, 2);
 
-// Scenario: 時計が戻った知らせを取りこぼしても、組の通し番号の並びから戻ったことを見つけて足す日数を戻す
-#[test]
-fn st31_wiring_clock_normal_round_keeps_previous_timestamp() {
-    assert_eq!(
-        clock_decision(at("2026-12-07T02:00:00Z"), Some(at("2026-12-06T02:00:00Z"))),
-        ClockDecision::Normal
-    );
-}
+    server.tick(jst("2026-12-02T02:00:00")).await;
+    w.until("戻った回の減らし", |w| w.jumps()[0].extra_days < 2)
+        .await;
 
-// Scenario: 時計が戻った知らせも拠点内の組も無くても、先の日付の写しから戻ったことを見つけて足す日数を戻す
-#[test]
-fn st31_wiring_clock_first_round_is_normal() {
-    assert_eq!(
-        clock_decision(at("2026-12-05T02:00:00Z"), None),
-        ClockDecision::Normal
-    );
+    assert_eq!(w.jumps()[0].extra_days, 0);
+    assert!(w.nothing_sent(), "増分の回は送らない");
 }
 
 fn dirs() -> (TempDir, std::path::PathBuf, std::path::PathBuf) {
@@ -248,9 +489,6 @@ impl target::Resolver for FakeResolver {
 }
 
 fn private_v4(last: u8) -> IpAddr {
-    if std::env::var_os("ASHIATO_OFFSITE_ALLOWED_NETS").is_some() {
-        return IpAddr::V4(Ipv4Addr::new(127, 0, 0, last));
-    }
     let (network, _) = nets::DEFAULT_IPV4;
     let mut octets = network.octets();
     octets[3] = last;
@@ -270,8 +508,11 @@ fn st31_target_rejects_an_address_outside_the_private_network() {
 #[test]
 fn st31_target_accepts_an_address_inside_the_private_network() {
     let resolver = FakeResolver(vec![private_v4(10)]);
-    assert!(must(target::all_addresses_are_private(
-        &resolver, "keep", 8000
+    assert!(must(target::all_addresses_are_private_in(
+        &resolver,
+        "keep",
+        8000,
+        &[(IpAddr::V4(nets::DEFAULT_IPV4.0), nets::DEFAULT_IPV4.1)],
     )));
 }
 
@@ -282,8 +523,11 @@ fn st31_target_rejects_when_one_resolved_address_is_public() {
         private_v4(10),
         IpAddr::V4(Ipv4Addr::new(198, 51, 100, 7)),
     ]);
-    assert!(!must(target::all_addresses_are_private(
-        &resolver, "keep", 8000
+    assert!(!must(target::all_addresses_are_private_in(
+        &resolver,
+        "keep",
+        8000,
+        &[(IpAddr::V4(nets::DEFAULT_IPV4.0), nets::DEFAULT_IPV4.1)],
     )));
 }
 

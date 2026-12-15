@@ -290,10 +290,7 @@ impl BackupConfig {
         let offsite = crate::offsite::sender::SenderConfig {
             sets_dir: sets_dir.clone(),
             state_dir: state_root.clone(),
-            backup_status_file: state_dir.join(match channel {
-                Channel::Official => "status.json",
-                Channel::Dev => "status-dev.json",
-            }),
+            backup_status_file: PathBuf::new(),
             repository: get("ASHIATO_OFFSITE_URL"),
             rest_password: get("ASHIATO_OFFSITE_PASSWORD").unwrap_or_default(),
             executable: restic,
@@ -305,7 +302,7 @@ impl BackupConfig {
                 .unwrap_or(1024),
             part_bytes: crate::offsite::sender::SenderConfig::default_part_bytes(),
         };
-        Ok(Self {
+        let mut config = Self {
             channel,
             sets_dir,
             chosen,
@@ -330,7 +327,9 @@ impl BackupConfig {
             pause: get("ASHIATO_SERVER_TEST_BACKUP_PAUSE").map(PathBuf::from),
             #[cfg(ashiato_test_build)]
             due_now: get("ASHIATO_SERVER_TEST_BACKUP_NOW").is_some(),
-        })
+        };
+        config.offsite.backup_status_file = config.status_file();
+        Ok(config)
     }
 
     /// 既定の置き場。

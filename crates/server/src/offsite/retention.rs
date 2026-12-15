@@ -175,6 +175,78 @@ fn add_unseen_jumps(receipt: &mut super::target::RepositoryReceipt, backup_statu
     }
 }
 
+pub(crate) fn add_unseen_jumps_at_startup(state_dir: &Path, backup_status_file: &Path) {
+    let Ok(Some(mut receipt)) = super::target::read_receipt(state_dir) else {
+        return;
+    };
+    let before = receipt.retention.clock_ahead.len();
+    add_unseen_jumps(&mut receipt, backup_status_file);
+    if receipt.retention.clock_ahead.len() != before {
+        let _ = super::target::write_receipt(state_dir, &receipt);
+    }
+}
+
+/// 時計が戻った分だけ、控えの件の延ばす日数を減らす（同じ日の戻りで 2 回減らさない）。
+fn reduce_jumps(
+    receipt: &mut super::target::RepositoryReceipt,
+    previous: DateTime<Utc>,
+    current_date: NaiveDate,
+) {
+    let reduced = (japan_date(previous) - current_date).num_days().max(0);
+    let marker = format!("behind:{current_date}");
+    for jump in &mut receipt.retention.clock_ahead {
+        if !jump.reduced.iter().any(|value| value == &marker) {
+            jump.extra_days = jump.extra_days.saturating_sub(reduced).max(0);
+            jump.reduced.push(marker.clone());
+        }
+    }
+}
+
+/// 時計が先へ進んだ回 J（1 つ前に取りにいった回 P から）を、控えに 1 件足す（同じ P・J は足さない）。
+fn add_jump(
+    receipt: &mut super::target::RepositoryReceipt,
+    previous_date: NaiveDate,
+    current_date: NaiveDate,
+) {
+    if !receipt
+        .retention
+        .clock_ahead
+        .iter()
+        .any(|old| old.previous == previous_date && old.current == current_date)
+    {
+        receipt.retention.clock_ahead.push(ClockAhead {
+            previous: previous_date,
+            current: current_date,
+            extra_days: (current_date - previous_date).num_days().saturating_sub(1),
+            last_seq: BTreeMap::new(),
+            reduced: Vec::new(),
+        });
+    }
+}
+
+/// 送りが起きない回（平日の増分の回・取れなかった回。D20）の時計の判断を、その場で控えへ渡す。
+/// 控えが無い（保管庫へまだ繋いでいない）ときは `false` を返し、呼び手が次の送りへ持ち越す。
+pub(crate) fn record_unsent_clock(
+    state_dir: &Path,
+    clock: ClockDecision,
+    started_at: DateTime<Utc>,
+    previous_started_at: Option<DateTime<Utc>>,
+) -> bool {
+    let Some(previous) = previous_started_at.filter(|_| clock != ClockDecision::Normal) else {
+        return false;
+    };
+    let Ok(Some(mut receipt)) = super::target::read_receipt(state_dir) else {
+        return false;
+    };
+    let current = japan_date(started_at);
+    match clock {
+        ClockDecision::Ahead => add_jump(&mut receipt, japan_date(previous), current),
+        ClockDecision::Behind => reduce_jumps(&mut receipt, previous, current),
+        ClockDecision::Normal => return false,
+    }
+    super::target::write_receipt(state_dir, &receipt).is_ok()
+}
+
 fn record_prune_skipped(state_dir: &Path, reason: &str) {
     let mut record = super::status::read(state_dir);
     record.prune_skipped = Some(super::status::OffsitePruneSkipped {
@@ -182,25 +254,6 @@ fn record_prune_skipped(state_dir: &Path, reason: &str) {
         reason: reason.to_owned(),
     });
     let _ = super::status::write(state_dir, &record);
-}
-
-pub fn verify_and_retain(
-    restic: &Restic,
-    state_dir: &Path,
-    set: &str,
-    taken_at: DateTime<Utc>,
-    clock: ClockDecision,
-    previous_at: Option<DateTime<Utc>>,
-) -> Result<RetentionOutcome> {
-    verify_and_retain_with_status_file(
-        restic,
-        state_dir,
-        &state_dir.join("status.json"),
-        set,
-        taken_at,
-        clock,
-        previous_at,
-    )
 }
 
 pub fn verify_and_retain_with_status_file(
@@ -277,14 +330,7 @@ pub fn verify_and_retain_with_status_file(
     let returned_at = prior.filter(|previous| taken_at < *previous).or(inferred);
     if clock == ClockDecision::Behind || returned_at.is_some() {
         if let Some(previous) = returned_at.or(previous_at) {
-            let reduced = (japan_date(previous) - current_date).num_days().max(0);
-            let marker = format!("behind:{current_date}");
-            for jump in &mut receipt.retention.clock_ahead {
-                if !jump.reduced.iter().any(|value| value == &marker) {
-                    jump.extra_days = jump.extra_days.saturating_sub(reduced).max(0);
-                    jump.reduced.push(marker.clone());
-                }
-            }
+            reduce_jumps(&mut receipt, previous, current_date);
         }
     }
     if returned_at.is_some() {
@@ -300,21 +346,7 @@ pub fn verify_and_retain_with_status_file(
     if clock == ClockDecision::Ahead {
         if let Some(previous) = prior {
             let previous_date = japan_date(previous);
-            let jump = ClockAhead {
-                previous: previous_date,
-                current: current_date,
-                extra_days: (current_date - previous_date).num_days().saturating_sub(1),
-                last_seq: BTreeMap::new(),
-                reduced: Vec::new(),
-            };
-            if !receipt
-                .retention
-                .clock_ahead
-                .iter()
-                .any(|old| old.previous == jump.previous && old.current == jump.current)
-            {
-                receipt.retention.clock_ahead.push(jump);
-            }
+            add_jump(&mut receipt, previous_date, current_date);
             tracing::info!(
                 kind = "offsite_retention",
                 reason = "clock_ahead",
@@ -481,9 +513,10 @@ mod tests {
         fail_check: bool,
     ) -> Fixture {
         let fixture = fixture_mode(name, dates, fail_check);
-        let outcome = verify_and_retain(
+        let outcome = verify_and_retain_with_status_file(
             &fixture.restic,
             &fixture.state,
+            &fixture.state.join("status.json"),
             &fixture.set,
             fixture.current,
             clock,
@@ -729,9 +762,10 @@ mod tests {
     fn st31_retention_serial_return_is_recorded() {
         let f = fixture("serial-return", &["2027-01-01", "2026-12-12"]);
         add_jump(&f);
-        verify_and_retain(
+        verify_and_retain_with_status_file(
             &f.restic,
             &f.state,
+            &f.state.join("status.json"),
             &f.set,
             f.current,
             ClockDecision::Normal,
@@ -748,9 +782,10 @@ mod tests {
     fn st31_retention_future_return_is_distinguishable() {
         let f = fixture("future-return", &["2027-01-01", "2026-12-12"]);
         add_jump(&f);
-        verify_and_retain(
+        verify_and_retain_with_status_file(
             &f.restic,
             &f.state,
+            &f.state.join("status.json"),
             &f.set,
             f.current,
             ClockDecision::Normal,

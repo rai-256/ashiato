@@ -95,6 +95,10 @@ impl Sender {
         // `not_configured` merely because the same unreadable key is also
         // unavailable as an off-site key.
         let previous = status::read(&config.state_dir);
+        super::retention::add_unseen_jumps_at_startup(
+            &config.state_dir,
+            &config.backup_status_file,
+        );
         let initial_status =
             if previous.status == "encrypt_key_missing" && config.local_key.is_none() {
                 "encrypt_key_missing"
@@ -136,7 +140,17 @@ impl Sender {
             self.config.sets_dir = sets_dir.to_path_buf();
         }
         self.clock_notices.push(notice.clone());
-        if notice.clock == ClockDecision::Behind {
+        // 送りが起きない回の判断は、控えがあればその場で足す（次の完全を待たない）
+        let recorded = !should_send(notice.kind, notice.verified)
+            && super::retention::record_unsent_clock(
+                &self.config.state_dir,
+                notice.clock,
+                notice.started_at,
+                notice.previous_started_at,
+            );
+        if recorded {
+            // 控えに渡した
+        } else if notice.clock == ClockDecision::Behind {
             self.pending_clock = ClockDecision::Behind;
             self.pending_previous = notice.previous_started_at;
         } else if notice.clock == ClockDecision::Ahead

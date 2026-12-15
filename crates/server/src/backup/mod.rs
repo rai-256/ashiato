@@ -235,6 +235,7 @@ impl Schedule {
             }
         };
         // 判定の後に書き直しが握ったら、次の見直しに回す
+        let round_started_at = (self.clock)();
         let set = {
             let Ok(_held) = self.lock.try_lock() else {
                 return;
@@ -252,18 +253,25 @@ impl Schedule {
             // `_held` is dropped here: uploading must not block backups,
             // maintenance, deletion, or HTTP workers for hours.
         };
-        if let (Some(set), Some(sender)) = (set, self.sender.clone()) {
+        if let Some(sender) = self.sender.clone() {
             let previous_started_at = survey.last_attempt;
-            let clock = clock_decision(set.manifest.taken_at, previous_started_at);
+            let started_at = set
+                .as_ref()
+                .map_or(round_started_at, |set| set.manifest.taken_at);
+            let clock = clock_decision(started_at, previous_started_at);
             let sets_dir = self.config.sets_dir.clone();
+            let (kind, set_dir, verified) = set.map_or_else(
+                || (kind, sets_dir.clone(), false),
+                |set| (set.manifest.kind, sets_dir.join(set.name.as_str()), true),
+            );
             let _ = tokio::task::spawn_blocking(move || {
                 if let Ok(mut sender) = sender.lock() {
                     let _ = sender.receive(crate::offsite::sender::BackupNotice {
-                        kind: set.manifest.kind,
-                        set_dir: sets_dir.join(set.name.as_str()),
-                        verified: true,
+                        kind,
+                        set_dir,
+                        verified,
                         clock,
-                        started_at: set.manifest.taken_at,
+                        started_at,
                         previous_started_at,
                     });
                 }

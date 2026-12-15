@@ -61,8 +61,16 @@ pub fn all_addresses_are_private<R: Resolver>(
     host: &str,
     port: u16,
 ) -> io::Result<bool> {
+    all_addresses_are_private_in(resolver, host, port, &allowed_networks())
+}
+
+pub fn all_addresses_are_private_in<R: Resolver>(
+    resolver: &R,
+    host: &str,
+    port: u16,
+    allowed: &[(IpAddr, u8)],
+) -> io::Result<bool> {
     let addresses = resolver.resolve(host, port)?;
-    let allowed = allowed_networks();
     Ok(!addresses.is_empty()
         && addresses.into_iter().all(|address| {
             allowed
