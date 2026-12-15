@@ -1040,3 +1040,31 @@ rest-server は、各コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 結論: 申告と実測が不一致（4 件。R52〜R55）。検証コマンドが rc≠0 なのは 3.1・13.1・11.1 の 3 件。R52 は、Task 14 の試験が Windows でコンパイルできないことと、lib の clippy の 2 件。Windows の clippy は赤になり、CI の `rust` の job も手元と同じ lint の版なら赤になる。R53 は、時計が先へ進んだ回の送りが失敗すると守りが重なって延びる。R54 は、並走で落ちることがある `ch34_` の 1 本（main に直しがあり、未取り込み）。R55 は、Task 14 で印を足した 2 つの Scenario の THEN を、どの試験も見ていないこと。14.1 の配線そのものは、壊して確かめると効いていた。re-review 1 で開いたままの R8・R9・R10・R12・R21/R51・R29/R50・R31 は、今回も直しの差分が無い
 - 確かめた範囲: 14.1 の本文の 3 つ、5.1〜9.1 の本数、`ch34_` の単独の 3 回、2.1・2.2・3.1・4.1〜4.4・6.2・9.1 の 2 つ目と 3 つ目・10.1・10.2・13.1・11.1 の本文のコマンド（11.1 と 14.1 は rest-server の `up` / `down` つき）、Windows 向けの clippy 3 つの形と CI の Linux の clippy、`cargo test --workspace` と、落ちた target の後の残り（`--no-fail-fast`・統合・bin・doc）、壊した 6 通りの走り（配線 4・戻りの減らし・失敗の分類）、送りの失敗を模した一時の試験 1 本、固定値の python での計算し直し、`plan_fix.py pending`
 - 見ていない範囲: Windows の実機と CI（`install-windows` と、`rust` の job の clippy の版。PR も run も無い）、5.1〜9.1 の本文の `up` / `down` つきの形そのもの（14.1 の `st31_` の走りで代えた）、1.1〜1.3・10.3・10.4 の走らせ直し（`tools` と `.github` の差分 0）、R53 の送りの失敗から持ち越しまでを Sender ごと通す走り（持ち越しはコードを読んだ結果で、保持の段だけを実測した）、本人の機器と Tailscale（12.1）、再起動をまたぐ送りの途中・応答が読めない・件数が合わない経路
+
+## security review（9b644ff..1ac8450）
+
+見た経路:
+- `GET /backup-status`（lib.rs:4918。差分は欄 `offsite` を足しただけ）→ `access_log::middleware`（access_log.rs:275-313。除外の一覧に無い）→ `read_offsite`（backup/status.rs:150-181）→ JSON は状態の語・組の名前・時刻・件数・バイト数・鍵の指紋 8 桁だけで、URL と合言葉の欄は無い（4。認証なし 401・収集の token 403・画面のログイン 200 を本物の router で実測）
+- `offsite-key new|enter`（installer main.rs）→ 鍵は端末にだけ出す → `offsite-key.handoff.tmp` を空で作り、`icacls /inheritance:r` でサーバのサービスと Administrators だけにしてから鍵を書き、rename → サーバの `load_or_import`（offsite/key.rs:17-75）が資格情報ストアへ入れ、成功しても失敗しても引き継ぎを消す。インストーラも 180 秒の待ちが切れたら消す（3）
+- 引き継ぎを植えて鍵を差し替える道: 状態の置き場の ACL はサーバのサービスが M、本人は RX だけ（installer commands.rs:481-492）。本人やほかの利用者は `settings\` に書けない（2）
+- `server.json` の `ASHIATO_OFFSITE_URL` / `ASHIATO_OFFSITE_PASSWORD`（backup/run.rs:294-295）→ `Restic::command`（offsite/restic.rs:354-366）→ 鍵と rest の合言葉は環境変数でだけ渡し、argv は `-r <URL> --cache-dir … --json <操作>` だけ（4。偽の restic で子の argv を実測）
+- 保管先の URL → `repository_is_private`（offsite/target.rs:92-140）が、restic を起こす前に毎回 host を名前解決して既定の範囲と照らす → 範囲内の番地は通る（4）。ただし子の restic の接続先は環境の proxy で替わる → R56
+- restic の失敗 → `from_stderr` で種類にだけ分ける（restic.rs:47-72）→ `offsite/status.json` とログには固定の語だけを書く（offsite/status.rs・retention.rs:279-395・sender.rs:176/189）。stderr・URL・パスは状態にもログにも出ない（3）
+- `backup-decrypt <組> <出力>`（installer offsite.rs `decrypt_tree`）→ `read_dir` で得た名前を `output.join` する（`..` は入らない）→ `create_new` で書く。出力先が既にあれば断る（3）
+- 依存: restic は `restic.lock` の版と SHA-256 で固定し、合わなければ捨てる（tools/release/restic.sh:10-36）。足した crate は `age 0.11`・`hkdf 0.12`・`windows-sys 0.61`（Credentials の feature だけ）と、workspace 内の `ashiato-offsite-key`（2）
+- 開発と CI の rest-server: `tools/st31-offsite-env.sh:43` の `docker run -p "$ASHIATO_REST_PORT:8000"` → 0.0.0.0 と [::] で待ち受ける → R57（4）。CI の Windows の rest-server は runner の中だけで、合言葉は run ごとに変わる（ci.yml:794-796）（2）
+
+安全の決め手: この差分が外から読める口に足したのは `GET /backup-status` の欄だけで、その口は内部の口と同じ `access_log::middleware` の認可を必ず通る（資格情報が無ければ 401、収集の token なら 403）—— 確かさ 4。`crates/server/src/` に一時の試験を置いて本物の `crate::router` に 3 通りの要求を送り、`PROBE none=401 Unauthorized token=403 Forbidden web=200 OK body_has_offsite=true` を得た（`cargo test -p ashiato-server zz_probe -- --nocapture`、2 passed。試験は走らせた後に消し、作業ツリーは差分なしに戻した）
+見ていない範囲: 拠点内の暗号化の形式（backup/encryption.rs の age の使い方と指紋の長さ）と、staging に平文が残る件（R13・R17・R33 で既出）。Windows 実機の資格情報ストア（`CRED_PERSIST_LOCAL_MACHINE`）を誰が読めるか。restic 本体が proxy の環境変数に従うことの実測（restic の取得を auto mode が拒んだ）。昇格したインストーラに引数を渡す経路
+
+## R56. 私設網の確かめは URL の host だけを見る。restic の子は `HTTP_PROXY` / `HTTPS_PROXY` を引き継ぐので、proxy があると送りが私設網の外の proxy を通る
+- 成果物: crates/server/src/offsite/restic.rs
+- 根拠: `Restic::command`（restic.rs:354-366）は `repository_is_private(&self.repository)` で URL の host だけを照らし、`env_clear` も proxy の変数の除去もせずに子を起こす。一時の試験で `HTTP_PROXY=http://<公開の番地>:3128` を立て、既定の範囲の番地を host にした `rest:http://…:8000/x` で `Restic::snapshots()` を呼んだ。私設網の確かめは通り（`snapshots=Ok(0)`）、偽の restic が受け取った環境に `HTTP_PROXY=http://<公開の番地>:3128` と `RESTIC_REST_USERNAME=ashiato` があった（サーバ側は確かさ 4）。restic（Go の `net/http`）がこの変数に従って proxy へ繋ぎ、rest の Basic 認証と暗号化済みのパックを proxy に渡すところは、restic を取れず走らせていない（その段は確かさ 1）。サービスのアカウントは、機械全体の環境変数（`HTTP_PROXY` など）を受け継ぐ
+- kind: technical
+- 提案: `command()` で `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY`（小文字も）を `env_remove` するか、`NO_PROXY=*` を渡す。proxy を設定した偽の環境で子の環境を見る試験を、D2 の Scenario に足す
+
+## R57. 開発用の rest-server を全インタフェースで公開し、合言葉は repo に書いた固定の既定値（`st31-test-password`）
+- 成果物: tools/st31-offsite-env.sh
+- 根拠: `tools/st31-offsite-env.sh:43` は `docker run -p "$ASHIATO_REST_PORT:8000"`、10 行目は `password="${ASHIATO_ST31_REST_PASSWORD:-st31-test-password}"`。同じ `-p` の形で `restic/rest-server:0.14.0` を起こすと、`docker port` は `0.0.0.0:18999` と `[::]:18999` を返し、`ss -ltn` も `0.0.0.0:18999 LISTEN` を示した（確かさ 4。起こしたコンテナは消した）。同じ LAN の誰でも、既定の合言葉で試験の保管庫を読み書き・削除でき、ディスクも埋められる。中身は試験の組なので、記録は漏れない。プロジェクトの DB は `127.0.0.1:` に絞っている（docker-compose.yml:9、tools/backup-roundtrip.sh:100）のに、この台本だけが外れている
+- kind: technical
+- 提案: `-p "127.0.0.1:$ASHIATO_REST_PORT:8000"` にする（`write_env` の URL も 127.0.0.1 なので、試験は変わらない）。既定の合言葉は `up` のたびに乱数で作り、env ファイルにだけ書く
