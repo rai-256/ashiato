@@ -141,3 +141,71 @@
 見た: Claude Code の組み込みの `/code-review`（0 件）。写しは scripts/code_review_record.py
 
 指摘なし
+
+## final review（ab25d0f..6271f89）
+
+見た: SDD の final reviewer（`requesting-code-review` の `code-reviewer.md`）。review package は `.superpowers/sdd/tasks/review-ab25d0f69..6271f8982.diff`。
+結論: merge してよい（条件は、残りの関門 5.1 がこの PR の CI で通ること）。Critical と Important は無い。残りは Minor だけで、どれも merge を止めない。
+
+確かめたこと（HEAD 6271f8982）:
+- 洗い出し: `scan-grep-q.sh --self-test` は rc=0。HEAD の木では 0 行。`--check-diff ab25d0f69` は rc=0。直す前の木では 262 行・61 本で、CH43.md の完了の判定 3 と一致した
+- 自己試験: `install-check.sh --self-test` は rc=0。`grep -Fxq` の形は 200 回中 200 回失敗した
+- `--self-tests` の対象の外で変わったスクリプト 5 本（`build.sh --self-test-zip-extraction`・`check-no-push-relay.sh`・`test-usage-volume.sh`・`check-source-intervals.sh`・`check-android-backup-rules.sh`）を走らせた。どれも rc=0
+- `_done` に書き換えた awk 10 か所: 全部読み、取り出す値が変わらないことを確かめた
+- 洗い出しの盲点: 別の書き方で洗い直し、新しい取りこぼしは無かった
+
+Task の指摘の振り分け:
+- Task 1 の F9 は一部が残る（R11）。F10・F11 は対応しない（設計どおり・使い捨ての道具）。F12・F15 と ⚠️（数の測り直し）は解消した
+- Task 2 の F1〜F4 は残る（R7〜R10）。⚠️（CI の chain で場合 4 が赤にならないか）は 5.1 で決着する
+- Task 3 の F4 は残る（R6）。⚠️（3.4 の要約に出る `install failed`）は解消した。出所は `tools/verify-prep-device.sh:49` の偽の命令で、ログの末尾は `== OK`
+
+## R6. 書き換えた行の空白が乱れている（Minor。Task 3 F4 が残っている）
+- 成果物: tools/android-backup-roundtrip.sh / tools/android-emulator.sh / tools/android-media-fixtures.sh / tools/android-side-by-side.sh / tools/android-st58-replace.sh / tools/backup-roundtrip.sh / tools/check-adr.sh / tools/check-android-backup-rules.sh / tools/check-apk-cleartext.sh / tools/check-build-stamp.sh / tools/check-contract-version.sh / tools/check-exposure.sh / tools/check-immutable.d/202610241210_st29-satellite-credentials.sh / tools/check-immutable.sh / tools/check-nightly-migrations.sh / tools/check-no-push-relay.sh / tools/check-private.sh / tools/check-released-migrations.sh / tools/check-satellite-boundary.sh / tools/check-shared-appends.sh / tools/check-verify-env-reset.sh / tools/record-env.sh / tools/release/build.sh / tools/release/check-artifacts.sh / tools/release/check-guards.sh / tools/release/label.sh / tools/release/number.sh / tools/release/pgsql-prev-lock.sh / tools/release/soak-install.sh / tools/release/update-apply-install.sh / tools/release/update-check-install.sh / tools/smoke.sh / tools/stack.sh / tools/test-android-emulator.sh / tools/test-usage-volume.sh / tools/tmp-leak-check.sh / tools/usage-volume.sh / tools/verify-prep-device.sh
+- 根拠: `tools/android-backup-roundtrip.sh:8` の `grep  'Selected transport'  >/dev/null`、`tools/release/check-guards.sh:469-481`、`tools/release/pgsql-prev-lock.sh:422,441`。足した行（`git diff -U0 ab25d0f69 HEAD -- tools` の `+` の行）を数えると、次の形がある。成果物は、これらの形を足した行を持つファイル全部（同じ diff から機械で出した 38 本）。
+  - `grep  '…'`（空白が 2 つ）: 65 行
+  - `  >/dev/null`（空白が 2 つ）: 86 行
+  - `>/dev/null\`（`\` の前に空白が無い）: 13 行
+  - `>/dev/null ;`: 28 行
+
+  構文と意味は正しい。`--check-diff` も空白を無視して照合する。ただ、D4 の書き換えの字面から外れていて読みにくい
+- kind: technical
+- 提案: 空白だけを整える commit を分けて置き、`--check-diff ab25d0f69` と `bash -n` を走らせ直す
+
+## R7. 自己試験の `rc` が `local` でなく、self_test の外へ漏れる（Minor。Task 2 F1 が残っている）
+- 成果物: tools/release/install-check.sh
+- 根拠: `tools/release/install-check.sh:1885`（`rc=0`）が、宣言しないまま global の `rc` に書く。`self_test()`（1660 行〜）の中に `local … rc` は無い。`:1902` は 1898 行の `( … )` の中なので漏れない。self_test はスクリプトの最後に走るので、いまは害が無い
+- kind: technical
+- 提案: `self_test()` の中で `local rc` を宣言する
+
+## R8. `# shellcheck source=/dev/null` が二重になっていて、片方は要らない（Minor。Task 2 F3 が残っている）
+- 成果物: tools/release/install-check.sh
+- 根拠: `tools/release/install-check.sh:1897`（`if ! (` の前）と `:1899`（`source` の前）。1897 の指示は続く複合コマンドの中身全体に効くので、どちらか 1 つで足りる
+- kind: technical
+- 提案: どちらか 1 つを消す
+
+## R9. 足した場合 1〜7 に節の見出しが無い（Minor。Task 2 F4 が残っている）
+- 成果物: tools/release/install-check.sh
+- 根拠: CH43 で `self_test()` に足した場合（HEAD の `tools/release/install-check.sh:1873〜1931`。`# Scenario:` の行は 1873・1877・1881・1889・1910・1916・1920・1923・1928）は、1680 行の `# (1) 確かめの部品` の節の末尾に続けて置かれていて、1933 行の `# (2)` までの間に `# (n)` の見出しが無い
+- kind: technical
+- 提案: CH43 の場合の前に、節の見出しを 1 行置く
+
+## R10. 写しの検証が差の行数だけを見ていて、変わった行が照合の関数の中かを見ない（Minor。Task 2 F2 が残っている）
+- 成果物: tools/release/install-check.sh
+- 根拠: `tools/release/install-check.sh:1893` は `diff … | grep -c '^[<>]'` が 2 であることだけを確かめる。sed がほかの行を書き換えても、差が 2 行なら通る。
+  照合の関数に当たらない書き換えなら、写しの照合は落ちず、1908 行の `die 'grep -q に戻した写しの照合が一度も失敗しない'` で止まる（安全側）。ただ、この文言は「写しの書き換えが関数に当たらなかった」という原因を指さない
+- kind: technical
+- 提案: 抜き出した `$copied_function` に `grep -Fxq` があることを確かめ、無ければ「写しの書き換えが照合の関数に当たらなかった」で die する
+
+## R11. 洗い出しの `-q` の判定が grep の最初の引数しか見ない（Minor。Task 1 F9 の残り半分）
+- 成果物: openspec/changes/ch43-fix-pipefail-grep-q-race/scan-grep-q.sh
+- 根拠: `scan-grep-q.sh:120` の `\bgrep\s+(?:-[^\s]*q[^\s]*|--(?:quiet|silent))` は、grep の直後の 1 語だけを見る。
+  そのため `grep -F -q x` のように 2 つ目以降にある `-q` を拾わない。逆に、`q` を含む最初の引数（`--include=*.sql` など）は誤って拾いうる。
+  いまの木では該当が 0 件。この道具は merge の後に使わない（Q4）
+- kind: technical
+- 提案: 直すなら、`-m` の判定と同じく `(?:[^\s]+\s+)*?` を挟んで、オプションを全部見る。直さないなら、この限界を処置に書くだけでよい
+
+## R12. 洗い出しが 0 行のときにも空の行を 1 つ出す（Minor）
+- 成果物: openspec/changes/ch43-fix-pipefail-grep-q-race/scan-grep-q.sh
+- 根拠: `scan-grep-q.sh:331` の `print('\n'.join(h))` は、`h` が空でも改行を 1 つ出す。1.2 の検証は `grep -c .` で数えるので影響は無い
+- kind: technical
+- 提案: `if h: print('\n'.join(h))` にする
