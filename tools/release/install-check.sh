@@ -581,6 +581,37 @@ wait_db_restarted_by_server() {
 stop_service() { sc.exe stop "$1" >/dev/null 2>&1 || true; wait_state "$1" 1 60; }
 start_service() { sc.exe start "$1" >/dev/null 2>&1 || true; }
 
+# Sender は完全な組の確定後にだけ呼ばれるため、状態の検査前に本番の
+# バックアップ経路を通して実際の送信まで進める（試験 zip のみが読む差し込み）。
+take_a_full_set() {
+  local expected_url="$1" before sets="$STATE/backups/sets" manifest deadline
+  before="$(find "$sets" -mindepth 2 -maxdepth 2 -name manifest.json ! -path '*.part/*' 2>/dev/null | LC_ALL=C sort)"
+  MSYS2_ARG_CONV_EXCL='*' reg.exe add \
+    'HKLM\SYSTEM\CurrentControlSet\Services\ashiato-server' /v Environment \
+    /t REG_MULTI_SZ /d 'ASHIATO_SERVER_TEST_BACKUP_NOW=1' /f >/dev/null ||
+    die 'サーバのバックアップ時刻の差し込みを置けない'
+  stop_service ashiato-server
+  start_service ashiato-server
+  wait_healthz 150
+  deadline=$((SECONDS + 600))
+  while :; do
+    manifest="$(comm -13 <(printf '%s\n' "$before") \
+      <(find "$sets" -mindepth 2 -maxdepth 2 -name manifest.json ! -path '*.part/*' 2>/dev/null | LC_ALL=C sort) | head -n 1)"
+    [[ -n "$manifest" ]] && break
+    [[ "$SECONDS" -lt "$deadline" ]] || die 'サービスのサーバが 10 分で完全な組を取らない'
+    sleep 5
+  done
+  MSYS2_ARG_CONV_EXCL='*' reg.exe delete \
+    'HKLM\SYSTEM\CurrentControlSet\Services\ashiato-server' /v Environment /f >/dev/null ||
+    die 'サーバのバックアップ時刻の差し込みを外せない'
+  deadline=$((SECONDS + 600))
+  until grep -Fq '"url": "'"$expected_url"'"' "$STATE/offsite/state.json" 2>/dev/null &&
+    grep -Fq '"last_sent":{"name"' "$STATE/offsite/status.json" 2>/dev/null; do
+    [[ "$SECONDS" -lt "$deadline" ]] || die 'Sender が 10 分で送信を完了しない'
+    sleep 5
+  done
+}
+
 # PID のプロセスが $2 秒以内に居なくなるか
 pid_gone() {
   local pid="$1" limit="$2" i
@@ -1561,6 +1592,7 @@ check_test_zip() {
   echo '== Scenario: 鍵を替えると保管先も新しい保管庫になり、前の保管庫の場所が示される'
 
   local missing_repo_url="${offsite_url}/new" rest_url_http
+  take_a_full_set "$missing_repo_url"
   grep -Fq '"url": "'"$missing_repo_url"'"' "$STATE/offsite/state.json" ||
     die '保管先を替えた後の控えが無い'
   rest_url_http="${missing_repo_url#rest:}"
