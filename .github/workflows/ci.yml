@@ -770,6 +770,52 @@ jobs:
           tools/release/pgsql-prev-lock.sh check-zips "$PREV_LOCK" tools/release/pgsql.lock \
             "$rt"/package-windows-test-old/ashiato-server-*.zip "$rt"/package-windows-test-new/ashiato-server-*.zip
 
+  # ST64 D13: 本人の PC の 0.1.0（de49710d1）から、今の署名付き組み立てへ移す順を
+  # Windows の実機で予行する。旧版の組み立ては commit 固定の cache に保存し、2 回目から使い回す。
+  owner-migration-windows:
+    needs: [changes, package-windows]
+    if: needs.changes.outputs.windows == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { pattern: package-windows-*, path: package }
+      - id: old-package
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/package-windows-0.1.0
+          key: owner-migration-windows-de49710d1
+      - if: steps.old-package.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          old_tree="$RUNNER_TEMP/ashiato-0.1.0"
+          git worktree add --detach "$old_tree" de49710d1
+          "$old_tree/tools/release/package.sh" windows "$RUNNER_TEMP/package-windows-0.1.0"
+          git worktree remove --force "$old_tree"
+      - if: steps.old-package.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/package-windows-0.1.0
+          key: owner-migration-windows-de49710d1
+      # Linux の chain job と Windows の実地 job の両方で Scenario の取りこぼしを検出する。
+      - shell: bash
+        run: |
+          set -euo pipefail
+          tools/release/owner-migration-rehearsal.sh --self-test
+          tools/release/owner-migration-rehearsal.sh --list | sort -u > "$RUNNER_TEMP/owner-migration-scenarios.expected"
+          shopt -s nullglob
+          old_server=( "$RUNNER_TEMP"/package-windows-0.1.0/ashiato-server-*.zip )
+          old_collector=( "$RUNNER_TEMP"/package-windows-0.1.0/ashiato-collector-windows-*.zip )
+          new_server=( package/package-windows-test-new/ashiato-server-*.zip )
+          new_collector=( package/package-windows-test-new/ashiato-collector-windows-*.zip )
+          test "${#old_server[@]}" = 1 && test "${#old_collector[@]}" = 1
+          test "${#new_server[@]}" = 1 && test "${#new_collector[@]}" = 1
+          tools/release/owner-migration-rehearsal.sh \
+            "${old_server[0]}" "${old_collector[0]}" "${new_server[0]}" "${new_collector[0]}"
+
   install-windows:
     timeout-minutes: 125
     needs: [changes, package-windows]
