@@ -1,0 +1,15 @@
+# CH44 の前提
+
+| 前提 | 何が依るか | 確かめ方 | 結果 | 出所 | 確かさ |
+|---|---|---|---|---|---|
+| 更新係（`ashiato-updater.exe`）は、状態の置き場（`C:\ProgramData\ashiato`）とその下の `update` を開かない | 直し方（更新係の項目を外すだけで済み、別の置き場で渡すものが無い） | `crates/updater/src` と `crates/update-check/src` で置き場のパスを探した | 使うのは `ASHIATO_UPDATER_DIR` か `updater_layout(..).directory`（`C:\ProgramData\ashiato-updater`）だけ。`update\state.json`・`outcomes.jsonl`・`history-pending.jsonl` を読むのはインストーラ（`crates/installer/src/main.rs`）とサーバ（`crates/server/src/update_status.rs`・`backup/run.rs`） | `crates/updater/src/main.rs:10-12`・`crates/updater/src/lib.rs:66,97,126,133,234,314`・`crates/update-check/src/lib.rs:48,53` | 3（下流で 4 へ上げる: `tools/release/update-check-install.sh` が更新係を入れて実際に確かめさせる。項目を外しても更新係の Scenario が通ること） |
+| 更新係の読みを付けたのは ST58 で、理由の記録が無い | 外しても仕様の意図を壊さない | ST58 の design / review / 正典を読んだ | 正典の「サーバのアカウントは、更新の途中の印を書けない」が求めるのはサーバと DB のアカウントの読みだけ。更新係の項目は `53463cdf0` で足され、理由はどこにも書かれていない | `openspec/specs/distribution/spec.md:3104-3107`・`git show 53463cdf0 -- crates/installer/src/commands.rs` | 2 |
+| いまの ACL の命令（`icacls … /inheritance:r /grant:r …`）は、並べていない主体の項目を消さない | 既に入っている PC で、更新係の項目を外すには別に消す命令が要る | `/grant:r` は名指しした主体の明示の項目を置き換えるだけ（Microsoft の icacls の説明） | 一覧から更新係を抜くだけでは、既に付いた項目は残る。`icacls <置き場> /remove <更新係の SID>` を足す | https://learn.microsoft.com/windows-server/administration/windows-commands/icacls | 2（下流で 4 へ: CI の Windows で、項目を付けた置き場に更新を当てて消えることを確かめる） |
+| 置き場の項目を消すと、その下のファイルが受け継いでいた項目も消える | `outcomes.jsonl`・`history-pending.jsonl` など既にあるファイルに更新係の項目を残さない | `icacls` は継承の付いた項目を下へ伝える（自動の継承） | 未確認 | 知識 | 1（下流で 4 へ: 正典の Scenario の判定は `icacls … /T` で下の全部を読む） |
+| 置き場の ACL を付け直しているのは、初めてのインストールと、版を上げる更新だけ | 既に入っている PC がいつ直るか | インストーラの流れを読んだ | 初回（`main.rs:2798-2802`）と更新（`main.rs:1793-1796`）。同じ版の走らせ直し（`VersionAction::Rerun`）は `update` の ACL に触れない | `crates/installer/src/main.rs:2701-2710,2734-2803,2908` | 3 |
+| main の CI の判定は、いまは違反を見逃す | この change の中で「直す前は赤・直した後は緑」を見られるか | `tools/release/update-check-install.sh:249` を読んだ | `! windows_icacls … /T \| grep -Fqi …` は pipefail の下で `grep -q` が先に終わると左が SIGPIPE で落ち、`!` で成功になる。CH43 のブランチは同じ行を `grep -Fi … >/dev/null` に直している | `tools/release/update-check-install.sh:249`・`git diff origin/main origin/feat/ch43-fix-pipefail-grep-q-race -- tools/release/update-check-install.sh` | 2 |
+| 更新係の項目を消す命令は、項目が無くても・サービスが未登録でも落ちず、何度走らせても同じ結果になる | Q1 の A（走らせ直しに命令を足しても、走らせ直しを止めない） | 名前でなく SID（`commands::service_sid`）で指せば 1332 を避けられる（`commands.rs:195-198` の注記）。`update` が無ければ飛ばす | 未確認（命令はまだ無い） | `crates/installer/src/commands.rs:195-198,1310-1311`（review/deep.md R1） | 1（下流で 4 へ: 単体の試験で命令の形、CI の Windows で走らせ直しを 2 回） |
+| CI の前の版の zip も同じコミットから組む | 「既に入っている PC が直る」を CI で見るには、試験の側で項目を付けておく必要がある | `.github/workflows/ci.yml` の前の版の組み立てを読んだ（review/deep.md R2） | 同じコミットから版の数字だけ変えて組む | `.github/workflows/ci.yml:695-704` | 2 |
+| PR の CI は、後の push で前の run を取り消す | Q2 の A で直す前の赤を見る手順 | `ci.yml` の `concurrency` を読んだ | PR は ref ごとの組で `cancel-in-progress: true` | `.github/workflows/ci.yml:5-9` | 2 |
+
+失うもの（`loss`）のある決定は無い（読みの項目を外すだけで、記録も設定も消さない）。
