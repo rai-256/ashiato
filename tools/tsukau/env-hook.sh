@@ -1396,10 +1396,15 @@ PY'
   exrunner_pgid="$(ps -o pgid= -p "$exrunner" 2>/dev/null | tr -d ' ')"
   exhang_pgid="$(ps -o pgid= -p "$exhang" 2>/dev/null | tr -d ' ')"
   kill -TERM -- "-$exrunner" 2>/dev/null || true
-  wait "$exrunner" 2>/dev/null; exrc=$?
   for _ in $(seq 1 20); do kill -0 "$exhang" 2>/dev/null || break; sleep 0.1; done
+  # 判定は group への TERM だけの結果で取る（KILL の後に見ると、TERM が届かない回も通ってしまう）
   exalive=0; kill -0 "$exhang" 2>/dev/null && exalive=1
-  [ "$exalive" = 0 ] || kill -KILL "$exhang" 2>/dev/null || true
+  # TERM が偽 wsb まで届かなかった回も、30 秒の exec 上限を待たずに回収してから runner を待つ
+  if [ "$exalive" = 1 ]; then
+    kill -KILL "$exhang" 2>/dev/null || true
+    kill -KILL -- "-$exrunner" 2>/dev/null || true
+  fi
+  wait "$exrunner" 2>/dev/null; exrc=$?
   chk "戻らない wsb exec は呼んだ側と同じ process group に入り、group の停止後に残らない" \
     '[ -n "$exhang" ] && [ "$exrunner_pgid" = "$exhang_pgid" ] && [ "$exrc" != 0 ] && [ "$exalive" = 0 ]'
 

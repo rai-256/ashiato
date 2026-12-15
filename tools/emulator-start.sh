@@ -91,6 +91,7 @@ emu_stop_own() {
   wait "$EMU_PID" 2>/dev/null || true
   # bash は終わった背景の job を自分で回収するので、PID は空いて別のプロセスに使われうる。止めた後は持たない
   EMU_PID=
+  EMU_START=
 }
 
 emu_fail() {
