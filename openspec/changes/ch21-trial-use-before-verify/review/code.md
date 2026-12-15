@@ -756,3 +756,31 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - kind: technical
 - loss: exported
 - 提案: `cmd_cands` と `cmd_filter_tried` で `id` を `^C[0-9]{1,4}$` に限り、外れた行は `id` を `C?` に替えるか候補ごと「（題は手元の結果に）」にする。自己試験に「`id` がパスの形の `result.json` でも段落にパスが出ない」を 1 本足す
+
+## /code-review（5ebfc81..8eee34d）
+
+見た: Claude Code の組み込みの `/code-review`（4 件）。写しは scripts/code_review_record.py
+
+## R52. A Sandbox that up_pc started can be left running while down reports that nothing is left. If `wsb start` succeeds but its output has no id, and `wsb list` does not show exactly one new id (still starting, or another Sandbox started at the same time), up_pc calls `unavailable` before it writes `sandbox-id`. down_pc then sees an empty id, never calls `wsb stop`, and prints 残りなし. Fix: once `wsb start` returns rc=0, record that a Sandbox was started (or the candidate ids) in the state. In down_pc, check `wsb list` against the snapshot taken before the start and report anything new as left over.
+- 成果物: tools/tsukau/env-hook.sh:481
+- 根拠: `wsb start` prints no `Id:` line and the Sandbox is not in `wsb list` yet → UNAVAILABLE, and the Sandbox keeps running. down_pc returns 0 with 残りなし. On the next run, up_pc refuses with 別の Sandbox が動いている, so the PC seat stays unavailable until someone closes the Sandbox by hand.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R53. down_android kills PIDs read from the state files without checking that they still belong to this run. `emu_stop_own` sends TERM/KILL to `EMU_PID` from `emu.pid` and its descendants. The adb/`emu kill` step only checks `box_alive`, not `box_mine_alive`. `stop_stack` sends a signal to the process group of `-$(stack.pid)`. The box.ns check (R38-7) protects only `box_sweep`. Fix: before signalling, check that each PID is still the process this run started (for example `/proc/<pid>/cmdline` contains `-avd ashiato-tsukau-api35`, or the start time matches what was recorded). Use `box_mine_alive` before calling `box_adb`.
+- 成果物: tools/tsukau/env-hook.sh:867
+- 根拠: The emulator crashes during the 10-minute seat, and its PID is reused by an unrelated process of the same user (an editor, a gradle daemon). down_android then runs emu_stop_own, which sends TERM and then KILL to that unrelated process and its children.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R54. phone.sh treats the box as valid when only `kill -0` succeeds on box.pid. It does not compare `/proc/$BOX/ns/net` with `$STATE/box.ns` the way env-hook's `box_is_ours` does. If the box has died and its PID was reused, `nsenter --user --net --target` enters some other process's namespaces, and adb runs there. That breaks the promise that phone.sh only reaches this run's isolated box. Fix: compare `readlink /proc/$BOX/ns/net` with `$STATE/box.ns`, and stop with an error if they differ.
+- 成果物: tools/tsukau/phone.sh:34
+- 根拠: The box process dies during the seat and its PID is reused by a process in a different user/net namespace (for example a rootless container). The seat's `phone.sh shell ...` then runs adb inside that namespace instead of refusing.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R55. The PC collector's log is never saved before the Sandbox is closed. down_pc runs collect-logs.ps1 with `-r System`, so `$env:APPDATA` is the SYSTEM profile (`C:\Windows\system32\config\systemprofile\AppData\Roaming`). start-collector.ps1 runs as ExistingLogin and puts `ASHIATO_STATE_DIR` and collector.log under the logged-in user's `%APPDATA%\ashiato`. Fix: have start-collector.ps1 write its resolved state path into the share (or use a fixed path such as `C:\tsukau\collector-state`), and make collect-logs.ps1 copy from that path. Another option is to run collect-logs as ExistingLogin for that part.
+- 成果物: tools/tsukau/pc/collect-logs.ps1:12
+- 根拠: On every PC run, pc-logs/ gets a missing.txt line saying the collector.log path under systemprofile does not exist. The log is then lost when the Sandbox closes, so a collector failure the seat found cannot be diagnosed.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
