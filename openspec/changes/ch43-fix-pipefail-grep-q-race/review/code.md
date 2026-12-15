@@ -125,3 +125,9 @@
 見ていない範囲: Windows の実地（`install-windows` の job、Git for Windows の grep/awk）で書き換えた行が同じ判定になるか。`openspec/…/scan-grep-q.sh` は開発の道具で、CI からは呼ばれない（`tools/`・`.github/` からの参照は 0。code-verify の手 4）ので、中身は読み流しただけ
 
 指摘なし
+
+## /code-review（ab25d0f..b6a823b）
+
+見た: Claude Code の組み込みの `/code-review`（0 件）。写しは scripts/code_review_record.py
+
+指摘なし
