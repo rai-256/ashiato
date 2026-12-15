@@ -75,12 +75,6 @@ run_collector() {
       echo 'NG: 収集アプリの状態置き場が無い' >&2
       return 1
     }
-    local remaining
-    remaining="$(awk 'NF { n++ } END { print n+0 }' "$state_dir/outbox.jsonl" 2>/dev/null || printf '0\n')"
-    [[ "$remaining" == 0 ]] || {
-      echo "NG: 収集アプリが未送信を送り切らずに終了した: $remaining" >&2
-      return 1
-    }
   fi
 }
 
@@ -141,6 +135,43 @@ server_counts() {
   "$psql" "$url" -Atc "SELECT (SELECT count(*) FROM core.event WHERE logical_source <> 'c02-heartbeat') || '|' || (SELECT count(*) FROM core.media_original)"
 }
 
+capture_pending_ids() {
+  local work="$1" state_dir="$2"
+  if [[ "${REHEARSAL_FAKE:-}" == 1 ]]; then
+    [[ "$REHEARSAL_WORK/pending.ids" == "$work/pending.ids" ]] ||
+      cp "$REHEARSAL_WORK/pending.ids" "$work/pending.ids"
+  else
+    jq -er 'select(.id != null) | .id' "$state_dir/outbox.jsonl" >"$work/pending.ids" 2>/dev/null ||
+      die '移行前の未送信 ID を控えられない'
+  fi
+  [[ -s "$work/pending.ids" ]] || die '移行前の未送信 ID が無い'
+}
+
+check_pending_ids_delivered() {
+  local work="$1" state_dir="$2"
+  if [[ "${REHEARSAL_FAKE:-}" == 1 ]]; then
+    if comm -23 <(sort -u "$work/pending.ids") <(sort -u "$work/server.received.ids") | grep -q .; then
+      die '控えた未送信 ID が送り先へ届かない'
+    fi
+    return
+  fi
+  local outbox="$state_dir/outbox.jsonl"
+  while IFS= read -r id; do
+    if jq -e --arg id "$id" 'select(.id == $id)' "$outbox" >/dev/null 2>&1; then
+      die "移行前の未送信 ID が outbox に残っている: $id"
+    fi
+  done <"$work/pending.ids"
+
+  local settings='C:/ProgramData/ashiato/settings/owner.json'
+  local psql='C:/Program Files/ashiato/pgsql/bin/psql.exe'
+  local url
+  url="$(jq -r .DATABASE_OWNER_URL "$settings")"
+  while IFS= read -r id; do
+    [[ "$("$psql" "$url" -Atc "SELECT count(*) FROM core.event WHERE id = '$id'")" == 1 ]] ||
+      die "控えた未送信 ID がサーバに届かない: $id"
+  done <"$work/pending.ids"
+}
+
 check_autostart() {
   local collector_dir="$1"
   if [[ "${REHEARSAL_FAKE:-}" == 1 ]]; then
@@ -190,18 +221,20 @@ rehearse() {
   if [[ "${REHEARSAL_FAKE:-}" == 1 ]]; then
     [[ "$(<"$work/pending")" == 2 ]] || die '旧版 collector が未送信を積まない'
   fi
+  capture_pending_ids "$work" "$ASHIATO_STATE_DIR"
   local before pending
   before="$(server_counts "$work")"
   if [[ "${REHEARSAL_FAKE:-}" == 1 ]]; then
-    pending=2
+    pending="$(wc -l <"$work/pending.ids")"
   else
-    pending="$(awk 'NF { n++ } END { print n+0 }' "$ASHIATO_STATE_DIR/outbox.jsonl" 2>/dev/null || printf '0\n')"
+    pending="$(wc -l <"$work/pending.ids")"
   fi
   [[ "$pending" -gt 0 ]] || die '送り先を止めても未送信が積まれない'
   run_setup "$new_server_dir/ashiato-setup.exe" "$log" 1
   run_collector_autostart "$new_collector_dir/ashiato-collector-windows.exe" "$log" 1
   printf 'receiver=started\n' >>"$log"
   run_collector "$new_collector_dir/ashiato-collector-windows.exe" "$log" "$ASHIATO_STATE_DIR"
+  check_pending_ids_delivered "$work" "$ASHIATO_STATE_DIR"
 
   local after before_records before_media after_records after_media expected_records
   after="$(server_counts "$work")"
@@ -262,10 +295,12 @@ case "$1" in
   --collect)
     if [[ "${REHEARSAL_PHASE:-}" == old ]]; then
       printf '2\n' > "${REHEARSAL_WORK:?}/pending"
+      printf 'old-pending-1\nold-pending-2\n' > "${REHEARSAL_WORK}/pending.ids"
     else
       [[ "${REHEARSAL_REFUSE_COLLECT:-0}" == 1 ]] && exit 0
       [[ "$(<"${REHEARSAL_WORK:?}/pending")" == 2 ]] || exit 25
       printf '0\n' > "${REHEARSAL_WORK}/pending"
+      cp "${REHEARSAL_WORK}/pending.ids" "${REHEARSAL_WORK}/server.received.ids"
       printf '5\n' > "${REHEARSAL_WORK}/server.records"
     fi
     printf 'collector:%s\n' "$REHEARSAL_PHASE" >> "${REHEARSAL_WORK}/collector.log" ;;
@@ -287,6 +322,7 @@ EOF
     PATH="$fakebin:$PATH" rehearse "$old_server" "$old_collector" "$new_server" "$new_collector" "$work/run"
   grep -q '^setup:install ' "$work/calls" || die '旧版・新版 server の install が無い'
   grep -q '^--config-from-env --install-autostart$' "$work/run/rehearsal.log" || die '新版 collector の自動起動が無い'
+  test -s "$work/run/pending.ids" && test -s "$work/run/server.received.ids" || die '未送信 ID の受け渡しを検証していない'
 
   mkdir -p "$work/refused"
   printf '2\n' >"$work/refused/pending"
