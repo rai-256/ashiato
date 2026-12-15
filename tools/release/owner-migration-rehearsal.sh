@@ -17,17 +17,25 @@ usage() {
 
 list_scenarios() { printf '%s\n' "${scenario_names[@]}"; }
 
+native_path() {
+  if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s\n' "$1"; fi
+}
+
 unpack() {
   local archive="$1" destination="$2"
   [[ -f "$archive" ]] || die "配布 zip が無い: $archive"
   rm -rf "$destination"
   mkdir -p "$destination"
   unzip -q "$archive" -d "$destination"
+  # package.sh writes the signature beside the zip, not inside it.
+  local signature
+  signature="$(dirname "$archive")"/ashiato-label-*-build.sig
+  compgen -G "$signature" >/dev/null && cp -f $signature "$destination/" || true
 }
 
 check_signed_archive() {
-  local unpacked="$1"
-  compgen -G "$unpacked/ashiato-label-*-build.sig" >/dev/null ||
+  local archive="$1"
+  compgen -G "$(dirname "$archive")/ashiato-label-*-build.sig" >/dev/null ||
     die '新しい組み立てに署名ファイルが無い'
 }
 
@@ -43,28 +51,37 @@ run_setup() {
 
 run_collector_autostart() {
   local exe="$1" log="$2" signed="${3:-0}"
-  printf '%s\n' '--install-autostart' >>"$log"
-  ASHIATO_EXPECT_SIGNED="$signed" ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY="${ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY:-}" \
-    "$exe" --install-autostart >>"$log" 2>&1
+  printf '%s\n' '--config-from-env --install-autostart' >>"$log"
+  ASHIATO_EXPECT_SIGNED="$signed" ASHIATO_CONFIG_FROM_ENV=1 ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY="${ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY:-}" \
+    "$exe" --config-from-env --install-autostart >>"$log" 2>&1
 }
 
 run_collector() {
   local exe="$1" log="$2"
-  printf '%s\n' '--collect' >>"$log"
+  printf '%s\n' '--config-from-env --collect' >>"$log"
   if [[ "${REHEARSAL_FAKE:-}" == 1 ]]; then
     REHEARSAL_PHASE=new "$exe" --collect >>"$log" 2>&1
   else
-    timeout 45s "$exe" --collect >>"$log" 2>&1
+    set +e
+    ASHIATO_CONFIG_FROM_ENV=1 timeout 45s "$exe" --config-from-env --collect >>"$log" 2>&1
+    local rc=$?
+    set -e
+    [[ "$rc" == 124 ]] || return "$rc"
   fi
 }
 
 run_old_collector_blocked() {
   local exe="$1" log="$2"
-  printf '%s\n' '--collect (receiver stopped)' >>"$log"
+  printf '%s\n' '--config-from-env --collect (receiver stopped)' >>"$log"
   if [[ "${REHEARSAL_FAKE:-}" == 1 ]]; then
     REHEARSAL_PHASE=old "$exe" --collect >>"$log" 2>&1
   else
-    ASHIATO_BASE_URL='http://127.0.0.1:1' timeout 20s "$exe" --collect >>"$log" 2>&1 || true
+    set +e
+    ASHIATO_CONFIG_FROM_ENV=1 ASHIATO_BASE_URL='http://127.0.0.1:1' timeout 20s \
+      "$exe" --config-from-env --collect >>"$log" 2>&1
+    local rc=$?
+    set -e
+    [[ "$rc" == 124 ]] || return "$rc"
   fi
 }
 
@@ -81,15 +98,17 @@ seed_server() {
   local user="${ASHIATO_MIGRATION_USER_ID:-00000000-0000-0000-0000-000000000000}"
   [[ -n "$token" && "$token" != null ]] || die 'サーバの API_TOKEN が無い'
   local auth=(-H "Authorization: Bearer $token" -H 'Content-Type: application/json')
-  local records="$work/records.json" original_a="$work/original-a.bin" original_b="$work/original-b.bin"
-  cat >"$records" <<EOF
-[{"id":"10000000-0000-4000-8000-000000000001","user_id":"$user","logical_source":"c02-window","external_id":"migration-1","device_id":"owner-pc","origin":"collected","event_time":"2026-12-15T00:00:00Z","tz_offset_min":540,"tz_id":"Asia/Tokyo","schema_version":1,"raw":"migration-1","payload":{}},{"id":"10000000-0000-4000-8000-000000000002","user_id":"$user","logical_source":"c02-window","external_id":"migration-2","device_id":"owner-pc","origin":"collected","event_time":"2026-12-15T00:01:00Z","tz_offset_min":540,"tz_id":"Asia/Tokyo","schema_version":1,"raw":"migration-2","payload":{}}]
-EOF
+  local records="$work/records.json" original_a="$work/original-a.bin" original_b="$work/original-b.bin" sha_a sha_b
   printf 'migration-original-a\n' >"$original_a"; printf 'migration-original-b\n' >"$original_b"
+  sha_a="$(sha256sum "$original_a" | awk '{print $1}')"
+  sha_b="$(sha256sum "$original_b" | awk '{print $1}')"
+  cat >"$records" <<EOF
+[{"id":"10000000-0000-4000-8000-000000000001","user_id":"$user","logical_source":"c01-photo","external_id":"$sha_a","device_id":"owner-pc","origin":"collected","event_time":"2026-12-15T00:00:00Z","tz_offset_min":540,"tz_id":"Asia/Tokyo","schema_version":1,"raw":"migration-original-a","payload":{"sha256":"$sha_a","display_name":"migration-a"}},{"id":"10000000-0000-4000-8000-000000000002","user_id":"$user","logical_source":"c01-photo","external_id":"$sha_b","device_id":"owner-pc","origin":"collected","event_time":"2026-12-15T00:01:00Z","tz_offset_min":540,"tz_id":"Asia/Tokyo","schema_version":1,"raw":"migration-original-b","payload":{"sha256":"$sha_b","display_name":"migration-b"}}]
+EOF
   curl -fsS "${auth[@]}" -X POST "$base/ingest" --data-binary @"$records" >>"$log"
   for original in "$original_a" "$original_b"; do
     sha="$(sha256sum "$original" | awk '{print $1}')"
-    curl -fsS "${auth[@]}" -X PUT "$base/media/originals/$sha?user_id=$user" --data-binary @"$original" >>"$log"
+    curl -fsS "${auth[@]}" -X PUT "$base/media/originals/$sha?user_id=$user&logical_source=c01-photo" --data-binary @"$original" >>"$log"
   done
 }
 
@@ -115,7 +134,9 @@ check_autostart() {
       die '自動起動が新しい収集アプリを指さない'
   else
     local startup="${APPDATA:?APPDATA が無い}/Microsoft/Windows/Start Menu/Programs/Startup/ashiato-collector.cmd"
-    grep -Fq "$collector_dir/ashiato-collector-windows.exe" "$startup" ||
+    local expected
+    expected="$(native_path "$collector_dir/ashiato-collector-windows.exe")"
+    grep -Fq "$expected" "$startup" ||
       die '自動起動が新しい収集アプリを指さない'
   fi
 }
@@ -128,33 +149,47 @@ rehearse() {
   mkdir -p "$work"; : >"$log"
   unpack "$old_server" "$old_server_dir"; unpack "$old_collector" "$old_collector_dir"
   unpack "$new_server" "$new_server_dir"; unpack "$new_collector" "$new_collector_dir"
-  check_signed_archive "$new_server_dir"; check_signed_archive "$new_collector_dir"
+  check_signed_archive "$new_server"; check_signed_archive "$new_collector"
 
   echo "== Scenario: ${scenario_names[0]}"
   use_test_label_key_for "$new_server" || die '試験の公開鍵を渡せない'
   run_setup "$old_server_dir/ashiato-setup.exe" "$log"
   seed_server "$work" "$log"
-  if [[ "${REHEARSAL_FAKE:-}" != 1 ]]; then
-    export ASHIATO_BASE_URL="${ASHIATO_MIGRATION_BASE_URL:-http://127.0.0.1:18700}"
-    export ASHIATO_API_TOKEN="${ASHIATO_MIGRATION_API_TOKEN:-$(jq -r .API_TOKEN C:/ProgramData/ashiato/settings/server.json)}"
-    export ASHIATO_USER_ID="${ASHIATO_MIGRATION_USER_ID:-00000000-0000-0000-0000-000000000000}"
-    export ASHIATO_DEVICE_ID="${ASHIATO_MIGRATION_DEVICE_ID:-owner-pc}"
-    export ASHIATO_STATE_DIR="${ASHIATO_MIGRATION_STATE_DIR:-$work/collector-state}"
-    mkdir -p "$ASHIATO_STATE_DIR"
+  export ASHIATO_CONFIG_FROM_ENV=1
+  export ASHIATO_BASE_URL="${ASHIATO_MIGRATION_BASE_URL:-http://127.0.0.1:18700}"
+  export ASHIATO_API_TOKEN="${ASHIATO_MIGRATION_API_TOKEN:-${ASHIATO_API_TOKEN:-}}"
+  if [[ -z "$ASHIATO_API_TOKEN" && "${REHEARSAL_FAKE:-}" != 1 ]]; then
+    export ASHIATO_API_TOKEN="$(jq -r .API_TOKEN C:/ProgramData/ashiato/settings/server.json)"
   fi
+  export ASHIATO_USER_ID="${ASHIATO_MIGRATION_USER_ID:-00000000-0000-0000-0000-000000000000}"
+  export ASHIATO_DEVICE_ID="${ASHIATO_MIGRATION_DEVICE_ID:-owner-pc}"
+  export ASHIATO_STATE_DIR="$(native_path "${ASHIATO_MIGRATION_STATE_DIR:-$work/collector-state}")"
+  mkdir -p "$ASHIATO_STATE_DIR"
   printf 'receiver=stopped\n' >>"$log"
   run_old_collector_blocked "$old_collector_dir/ashiato-collector-windows.exe" "$log"
   if [[ "${REHEARSAL_FAKE:-}" == 1 ]]; then
     [[ "$(<"$work/pending")" == 2 ]] || die '旧版 collector が未送信を積まない'
   fi
+  local before pending
+  before="$(server_counts "$work")"
+  if [[ "${REHEARSAL_FAKE:-}" == 1 ]]; then
+    pending=2
+  else
+    pending="$(awk 'NF { n++ } END { print n+0 }' "$ASHIATO_STATE_DIR/outbox.jsonl" 2>/dev/null || printf '0\n')"
+  fi
+  [[ "$pending" -gt 0 ]] || die '送り先を止めても未送信が積まれない'
   run_setup "$new_server_dir/ashiato-setup.exe" "$log" 1
   run_collector_autostart "$new_collector_dir/ashiato-collector-windows.exe" "$log" 1
   printf 'receiver=started\n' >>"$log"
   run_collector "$new_collector_dir/ashiato-collector-windows.exe" "$log"
 
-  local after
+  local after before_records before_media after_records after_media expected_records
   after="$(server_counts "$work")"
-  [[ "$after" == '2|2' ]] || die "記録または原本の件数が変わった: $after"
+  before_records="${before%%|*}"; before_media="${before##*|}"
+  after_records="${after%%|*}"; after_media="${after##*|}"
+  expected_records=$((before_records + pending))
+  [[ "$after_records" == "$expected_records" && "$after_media" == "$before_media" ]] ||
+    die "記録または原本の件数が変わった: before=$before pending=$pending after=$after"
   if [[ "${REHEARSAL_FAKE:-}" == 1 ]]; then
     [[ "$(<"$work/pending")" == 0 ]] || die '未送信が送り先へ届かない'
   fi
@@ -172,9 +207,11 @@ rehearse() {
   if run_setup "$unsigned_server_dir/ashiato-setup.exe" "$log" 1; then
     die '署名ファイルの無い server の組み立てを受け入れた'
   fi
+  grep -Fq '署名ファイルが無い' "$log" || die 'server が署名ファイル無しを理由に拒否していない'
   if run_collector_autostart "$unsigned_collector_dir/ashiato-collector-windows.exe" "$log" 1; then
     die '署名ファイルの無い collector の組み立てを受け入れた'
   fi
+  grep -Fq 'ラベルを一度も付けていない組み立て' "$log" || die 'collector が署名ファイル無しを理由に拒否していない'
   echo 'OK: 署名ファイルの無い組み立てを拒否した'
 }
 
@@ -191,14 +228,15 @@ self_test() {
 #!/usr/bin/env bash
 set -euo pipefail
 [[ "$1" == install && "$*" == *'--profile '* && "$*" == *'--downloads '* ]] || exit 21
-if [[ "${ASHIATO_EXPECT_SIGNED:-0}" == 1 ]] && ! compgen -G "$(dirname "$0")/ashiato-label-*-build.sig" >/dev/null; then exit 23; fi
+if [[ "${ASHIATO_EXPECT_SIGNED:-0}" == 1 ]] && ! compgen -G "$(dirname "$0")/ashiato-label-*-build.sig" >/dev/null; then echo '署名ファイルが無い' >&2; exit 23; fi
 echo "setup:$*" >> "${REHEARSAL_CALLS:?}"
 EOF
     else
       cat >"$work/$kind/ashiato-collector-windows.exe" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ "${ASHIATO_EXPECT_SIGNED:-0}" == 1 ]] && ! compgen -G "$(dirname "$0")/ashiato-label-*-build.sig" >/dev/null; then exit 24; fi
+if [[ "${ASHIATO_EXPECT_SIGNED:-0}" == 1 ]] && ! compgen -G "$(dirname "$0")/ashiato-label-*-build.sig" >/dev/null; then echo 'ラベルを一度も付けていない組み立て' >&2; exit 24; fi
+[[ "${1:-}" == --config-from-env ]] && shift
 case "$1" in
   --install-autostart) printf '%s\n' "$0" > "$(dirname "$0")/autostart.cmd" ;;
   --collect)
@@ -207,6 +245,7 @@ case "$1" in
     else
       [[ "$(<"${REHEARSAL_WORK:?}/pending")" == 2 ]] || exit 25
       printf '0\n' > "${REHEARSAL_WORK}/pending"
+      printf '4\n' > "${REHEARSAL_WORK}/server.records"
     fi
     printf 'collector:%s\n' "$REHEARSAL_PHASE" >> "${REHEARSAL_WORK}/collector.log" ;;
   *) exit 22 ;;
@@ -214,10 +253,10 @@ esac
 EOF
     fi
     chmod +x "$work/$kind"/*.exe
-    [[ "$kind" == new-* ]] && printf 'ashiato-label 1\n' >"$work/$kind/ashiato-label-0.1.1-build.sig"
   done
   (cd "$work/old-server" && zip -q "$old_server" ./*); (cd "$work/old-collector" && zip -q "$old_collector" ./*)
   (cd "$work/new-server" && zip -q "$new_server" ./*); (cd "$work/new-collector" && zip -q "$new_collector" ./*)
+  printf 'ashiato-label 1\n' >"$work/ashiato-label-0.1.1-build.sig"
   mkdir -p "$work/unsigned"; cp "$work/new-collector/ashiato-collector-windows.exe" "$work/unsigned/"
   (cd "$work/unsigned" && zip -q "$unsigned" ./*)
 
@@ -226,7 +265,7 @@ EOF
     ASHIATO_MIGRATION_PROFILE="$work/profile" ASHIATO_MIGRATION_DOWNLOADS="$work/downloads" \
     PATH="$fakebin:$PATH" rehearse "$old_server" "$old_collector" "$new_server" "$new_collector" "$work/run"
   grep -q '^setup:install ' "$work/calls" || die '旧版・新版 server の install が無い'
-  grep -q '^--install-autostart$' "$work/run/rehearsal.log" || die '新版 collector の自動起動が無い'
+  grep -q '^--config-from-env --install-autostart$' "$work/run/rehearsal.log" || die '新版 collector の自動起動が無い'
 
 }
 

@@ -813,10 +813,10 @@ jobs:
           old_collector=( "$RUNNER_TEMP"/package-windows-0.1.0/ashiato-collector-windows-*.zip )
           new_server=( package/package-windows-test-new/ashiato-server-*.zip )
           new_collector=( package/package-windows-test-new/ashiato-collector-windows-*.zip )
-          test_key=( package/package-windows-test-label-keys/*.pub )
+          test_key=( package/package-windows-test-label-keys/package-windows-test-new.label-test-key.pub )
           test "${#old_server[@]}" = 1 && test "${#old_collector[@]}" = 1
           test "${#new_server[@]}" = 1 && test "${#new_collector[@]}" = 1
-          test "${#test_key[@]}" = 1
+          test -f "${test_key[0]}"
           export ASHIATO_TEST_LABEL_KEY_FILE="${test_key[0]}"
           # The real rehearsal prints one Scenario marker for each acceptance
           # check; compare it so --list cannot become a declaration-only check.
