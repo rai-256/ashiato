@@ -1365,7 +1365,7 @@ PY'
   chk "偽の wsb は exec --id sb-1 -r ExistingLogin で呼ばれ、pc.sh の標準出力は hello である" \
     'grep -q "exec id=sb-1 role=ExistingLogin script=" "$pb/ex.f/wsb.log" && [ "$exout" = hello ]'
 
-  # Scenario: PC の口の wsb exec が戻らなくても、上限で止まり呼んだ側のプロセス組に残らない
+  # 試験: PC の口の wsb exec が戻らなくても、上限で止まり呼んだ側のプロセス組に残らない
   exrc=0
   env -i PATH="$seat_path" FAKE_DIR="$pb/ex.f" FAKE_SHARE="$pb/ex.share" TSUKAU_TEST_WSB="$pb/wsb" TSUKAU_STATE="$pb/ex" \
     TSUKAU_TEST_PC_EXEC_LIMIT_S=1 FAKE_EXEC_HANG=1 bash "$HOOK_DIR/pc.sh" exec 'Write-Output never' >/dev/null 2>&1 || exrc=$?
