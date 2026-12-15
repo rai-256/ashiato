@@ -11,7 +11,6 @@ fn key() -> OffsiteKey {
 }
 
 #[test]
-// Scenario: 暗号化を入れると、組の中に平文が無い
 fn st31_local_enc_encrypts_a_file() {
     let temp = TempDir::new().expect("一時置き場");
     let source = temp.path().join("source");
@@ -23,7 +22,6 @@ fn st31_local_enc_encrypts_a_file() {
 }
 
 #[test]
-// Scenario: 鍵の無い組は、鍵が無ければ読めない
 fn st31_local_enc_wrong_key_cannot_decrypt() {
     let temp = TempDir::new().expect("一時置き場");
     let source = temp.path().join("source");
@@ -60,7 +58,6 @@ fn st31_local_enc_mark_contains_only_public_metadata() {
 }
 
 #[test]
-// Scenario: 既定では、拠点内の組は暗号化しない
 fn st31_local_enc_default_is_plain() {
     let temp = TempDir::new().expect("一時置き場");
     let source = temp.path().join("source");
@@ -70,7 +67,6 @@ fn st31_local_enc_default_is_plain() {
     assert_eq!(fs::read(&target).expect("平文"), b"ordinary backup");
 }
 #[test]
-// Scenario: 暗号化した組の置き場に、暗号化する前の写しが書かれない
 fn st31_local_enc_plaintext_is_not_in_ciphertext() {
     let temp = TempDir::new().expect("一時置き場");
     let target = temp.path().join("manifest.json");
@@ -117,7 +113,6 @@ fn st31_local_enc_db_only_staging_is_supported() {
     );
 }
 #[test]
-// Scenario: 暗号化した毎週の完全も、変わらない原本を前の完全と共有する
 fn st31_local_enc_full_has_stable_key() {
     // Fixed cross-crate vectors: changing either copy of the HKDF / bech32
     // derivation must make this fail before users' existing sets do.
@@ -125,6 +120,15 @@ fn st31_local_enc_full_has_stable_key() {
     assert_eq!(
         super::encryption::key_fingerprint(&key_from_text(&key())),
         "e8822aff"
+    );
+    // HKDF → X25519 → bech32 を Python（hmac・cryptography）で独立に計算した値（review/code.md R12）
+    assert_eq!(
+        super::encryption::recipient_text_for_test(&key_from_text(&key())),
+        "age1x3nckud4en0qsxx33k02wap7upj960dqz0f54kqsn889ez3xfezq7fhefa"
+    );
+    assert_eq!(
+        &super::encryption::secret_digest_for_test(&key_from_text(&key()))[..16],
+        "dc0c39392ac1c636"
     );
     assert_eq!(
         super::encryption::key_fingerprint(&key_from_text(&key())),
@@ -136,7 +140,6 @@ fn st31_local_enc_full_has_stable_key() {
     );
 }
 #[test]
-// Scenario: 暗号化した組の増分を順に組み直すと、取った時点の DB になる
 fn st31_local_enc_incremental_round_trip() {
     let temp = TempDir::new().expect("一時置き場");
     let source = temp.path().join("source");
@@ -148,7 +151,6 @@ fn st31_local_enc_incremental_round_trip() {
     assert_eq!(fs::read(output).expect("復号結果"), b"incremental");
 }
 #[test]
-// Scenario: 暗号化を入れても、前に取った組はそのまま残る
 fn st31_local_enc_previous_set_is_unchanged() {
     let temp = TempDir::new().expect("一時置き場");
     let old = temp.path().join("old");
@@ -163,7 +165,6 @@ fn st31_local_enc_previous_set_is_unchanged() {
     );
 }
 #[test]
-// Scenario: 暗号化していない組の次の増分は、暗号化して取れる
 fn st31_local_enc_plain_parent_is_readable() {
     let temp = TempDir::new().expect("一時置き場");
     let source = temp.path().join("plain");
@@ -177,7 +178,6 @@ fn st31_local_enc_plain_parent_is_readable() {
     );
 }
 #[test]
-// Scenario: 暗号化を切っても、暗号化した組は残り、次の組から暗号化しない
 fn st31_local_enc_toggle_keeps_old_sets() {
     let temp = TempDir::new().expect("一時置き場");
     let old = temp.path().join("old");
@@ -205,7 +205,6 @@ fn st31_local_enc_corruption_is_rejected() {
     assert!(decrypt_file(&encrypted, &temp.path().join("out"), &key_from_text(&key())).is_err());
 }
 #[test]
-// Scenario: 前の組の暗号化した原本が壊れていれば、共有せずに写す
 fn st31_local_enc_corrupt_parent_is_not_shared() {
     let temp = TempDir::new().expect("一時置き場");
     let source = temp.path().join("source");
@@ -219,7 +218,6 @@ fn st31_local_enc_corrupt_parent_is_not_shared() {
     assert!(decrypt_bytes(&encrypted, &key_from_text(&key())).is_err());
 }
 #[test]
-// Scenario: 暗号化した完全に依る平文の増分も組み直せる
 fn st31_local_enc_plain_incremental_parent() {
     let temp = TempDir::new().expect("一時置き場");
     let source = temp.path().join("source");
@@ -236,7 +234,6 @@ fn st31_local_enc_plain_incremental_parent() {
     assert_eq!(restored, b"parentchild");
 }
 #[test]
-// Scenario: 暗号化を入れたまま鍵を読めない回は、既定の置き場に暗号化せずに取る
 fn st31_local_enc_missing_key_uses_default() {
     let mark = EncryptionMark {
         encrypted: false,
@@ -284,4 +281,475 @@ fn st31_local_enc_retention_does_not_need_key() {
         scan.sets[0].metadata_only,
         "原本の目録は鍵なしで共有に使わない"
     );
+}
+
+/// 組を取る本番の流れ（設定 → `BackupConfig::from_values` → `run_once`）を、拠点内の暗号化を入れて通す試験。
+/// 上の部品の試験は下支えで、Scenario の印はこちらに置く（review/code.md R8）。
+#[cfg(unix)]
+mod flow {
+    #![allow(clippy::unwrap_used)]
+
+    use std::collections::BTreeMap;
+    use std::fs;
+    use std::os::unix::fs::MetadataExt as _;
+    use std::path::{Path, PathBuf};
+
+    use ashiato_build_stamp::Channel;
+    use ashiato_offsite_key::OffsiteKey;
+    use chrono::TimeDelta;
+    use sha2::{Digest as _, Sha256};
+
+    use super::key;
+    use crate::backup::encryption::{decrypt_bytes, key_from_text, EncryptionKey, EncryptionMark};
+    use crate::backup::plan::SetKind;
+    use crate::backup::run::{run_once, scan_sets_with_key, CompletedSet, FailureReason};
+    use crate::st30_tests::run::Site;
+
+    /// 記録と原本に入れる決まった印の文字列。
+    const MARK: &[u8] = b"st31-private-activity-7f3c";
+    /// 原本の中身（先頭 64 バイトで探す）。
+    const PHOTO: &[u8] =
+        b"st31-original-photo-body-0123456789abcdefghijklmnopqrstuvwxyz-and-the-rest";
+
+    fn encryption_key() -> EncryptionKey {
+        key_from_text(&key())
+    }
+
+    /// 拠点内の暗号化を入れた（`encrypt`）設定。鍵は `store_key` が置く。
+    fn settings(site: &Site, encrypt: bool) -> BTreeMap<String, String> {
+        let mut settings = site.settings();
+        if encrypt {
+            settings.insert("ASHIATO_BACKUP_ENCRYPT".to_owned(), "true".to_owned());
+        }
+        settings
+    }
+
+    fn store_key(site: &Site) {
+        crate::offsite::key::write_stored_for_test(&site.path("state"), &key()).unwrap();
+    }
+
+    async fn site_with_originals() -> Site {
+        let site = Site::new().await;
+        let media = site.path("state/media/2026");
+        fs::create_dir_all(&media).unwrap();
+        fs::write(media.join("photo.jpg"), PHOTO).unwrap();
+        fs::write(media.join("note.txt"), MARK).unwrap();
+        let copies = site.path("state/archive-copies");
+        fs::write(copies.join("archive.ndjson"), MARK).unwrap();
+        site
+    }
+
+    /// 1 日進めて、設定 `settings` で 1 回取る。
+    async fn take(
+        site: &Site,
+        settings: &BTreeMap<String, String>,
+        kind: SetKind,
+    ) -> Result<CompletedSet, FailureReason> {
+        *site.now.lock().unwrap() += TimeDelta::days(1);
+        let config = site.config_for(Channel::Official, settings);
+        run_once(&site.pool, &config, kind, &site.clock()).await
+    }
+
+    fn files(root: &Path) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            for entry in fs::read_dir(&dir).unwrap() {
+                let entry = entry.unwrap();
+                if entry.file_type().unwrap().is_dir() {
+                    stack.push(entry.path());
+                } else {
+                    out.push(entry.path());
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+        haystack
+            .windows(needle.len())
+            .any(|window| window == needle)
+    }
+
+    /// `root` の下で、`needle`（印の文字列か原本の先頭 64 バイト）を平文で持つファイル。
+    fn plaintext_files(root: &Path) -> Vec<PathBuf> {
+        files(root)
+            .into_iter()
+            .filter(|path| {
+                let body = fs::read(path).unwrap();
+                contains(&body, MARK) || contains(&body, &PHOTO[..64])
+            })
+            .collect()
+    }
+
+    /// 組の中で、解くと `body` になるファイル。
+    fn encrypted_copy_of(set: &Path, key: &EncryptionKey, body: &[u8]) -> PathBuf {
+        let found = files(set)
+            .into_iter()
+            .filter(|path| decrypt_bytes(path, key).is_ok_and(|plain| plain == body))
+            .collect::<Vec<_>>();
+        assert_eq!(found.len(), 1, "{found:?}");
+        found.into_iter().next().unwrap()
+    }
+
+    fn set_dir(site: &Site, set: &CompletedSet) -> PathBuf {
+        site.sets_dir().join(set.name.as_str())
+    }
+
+    fn digests(dir: &Path) -> Vec<(PathBuf, String)> {
+        files(dir)
+            .into_iter()
+            .map(|path| {
+                let digest = format!("{:x}", Sha256::digest(fs::read(&path).unwrap()));
+                (path, digest)
+            })
+            .collect()
+    }
+
+    fn mark_of(set: &Path) -> Option<EncryptionMark> {
+        fs::read(set.join("encryption.json"))
+            .ok()
+            .map(|bytes| serde_json::from_slice(&bytes).unwrap())
+    }
+
+    /// 暗号化した目録を鍵で解いた中身。
+    fn manifest(set: &Path, key: &EncryptionKey) -> serde_json::Value {
+        serde_json::from_slice(&decrypt_bytes(&set.join("manifest.json"), key).unwrap()).unwrap()
+    }
+
+    fn staging_is_empty(site: &Site) -> bool {
+        let staging = site.path("state/backups/staging");
+        !staging.exists() || fs::read_dir(staging).unwrap().next().is_none()
+    }
+
+    // Scenario: 既定では、拠点内の組は暗号化しない
+    #[tokio::test]
+    async fn st31_local_enc_flow_default_round_is_plain() {
+        let site = site_with_originals().await;
+        store_key(&site); // 鍵があっても、入れていなければ暗号化しない
+
+        let set = take(&site, &settings(&site, false), SetKind::Full)
+            .await
+            .unwrap();
+
+        let dir = set_dir(&site, &set);
+        assert!(mark_of(&dir).is_none());
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+        assert_eq!(manifest["kind"], "full");
+        // DB の写しは平文のまま（`pg_verifybackup` がそのまま読める形）
+        let db = fs::read_to_string(dir.join("db/backup_manifest")).unwrap();
+        assert!(db.contains("PostgreSQL-Backup-Manifest-Version"), "{db}");
+        assert!(!plaintext_files(&dir).is_empty());
+    }
+
+    // Scenario: 暗号化を入れると、組の中に平文が無い
+    #[tokio::test]
+    async fn st31_local_enc_flow_encrypted_round_has_no_plaintext() {
+        let site = site_with_originals().await;
+        store_key(&site);
+
+        let set = take(&site, &settings(&site, true), SetKind::Full)
+            .await
+            .unwrap();
+
+        let dir = set_dir(&site, &set);
+        assert_eq!(plaintext_files(&dir), Vec::<PathBuf>::new());
+        for file in files(&dir) {
+            let body = fs::read(&file).unwrap();
+            assert!(
+                !contains(&body, b"PostgreSQL-Backup-Manifest-Version"),
+                "DB の写しが平文: {file:?}"
+            );
+        }
+        let mark = mark_of(&dir).expect("encryption.json");
+        assert!(mark.encrypted);
+        assert_eq!(mark.fingerprint, "e8822aff");
+        // 目録は ST30 と同じ名前で、暗号化して置く（D5）
+        assert!(serde_json::from_slice::<serde_json::Value>(
+            &fs::read(dir.join("manifest.json")).unwrap()
+        )
+        .is_err());
+        assert_eq!(manifest(&dir, &encryption_key())["kind"], "full");
+        // 鍵で解けば元の中身
+        encrypted_copy_of(&dir, &encryption_key(), PHOTO);
+    }
+
+    // Scenario: 暗号化した組の置き場に、暗号化する前の写しが書かれない
+    #[tokio::test]
+    async fn st31_local_enc_flow_no_plaintext_is_left_anywhere() {
+        let site = site_with_originals().await;
+        store_key(&site);
+
+        take(&site, &settings(&site, true), SetKind::Full)
+            .await
+            .unwrap();
+
+        // 置き場（`.part` も含む全部）に平文は無く、一時の場所も残っていない
+        assert_eq!(plaintext_files(&site.sets_dir()), Vec::<PathBuf>::new());
+        assert!(staging_is_empty(&site));
+        // 原本と書庫の写しの平文は、状態の置き場のどこにも写されていない（元の置き場の 2 つだけ）
+        let state = site.path("state");
+        let copies = plaintext_files(&state)
+            .into_iter()
+            .filter(|path| {
+                !path.starts_with(site.path("state/media"))
+                    && !path.starts_with(site.path("state/archive-copies"))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(copies, Vec::<PathBuf>::new());
+    }
+
+    // Scenario: 鍵の無い組は、鍵が無ければ読めない
+    #[tokio::test]
+    async fn st31_local_enc_flow_other_key_cannot_read_the_set() {
+        let site = site_with_originals().await;
+        store_key(&site);
+        let set = take(&site, &settings(&site, true), SetKind::Full)
+            .await
+            .unwrap();
+        let dir = set_dir(&site, &set);
+        let other = key_from_text(&OffsiteKey::generate());
+
+        assert!(decrypt_bytes(&dir.join("db/backup_manifest"), &other).is_err());
+        assert!(decrypt_bytes(&dir.join("manifest.json"), &other).is_err());
+        let out = site.path("decrypted-with-other-key");
+        assert!(super::decrypt_file(&dir.join("db/backup_manifest"), &out, &other).is_err());
+        assert!(!out.exists(), "解けなかったのに出力がある");
+        // 鍵の無い走査は、印だけの組として数え、中身の共有には使わない
+        let scan = scan_sets_with_key(&site.sets_dir(), None).unwrap();
+        assert!(scan.sets.iter().all(|set| set.metadata_only));
+        let scan = scan_sets_with_key(&site.sets_dir(), Some(&other)).unwrap();
+        assert!(scan.sets.iter().all(|set| set.metadata_only));
+    }
+
+    // Scenario: 暗号化した毎週の完全も、変わらない原本を前の完全と共有する
+    #[tokio::test]
+    async fn st31_local_enc_flow_weekly_full_shares_unchanged_originals() {
+        let site = site_with_originals().await;
+        store_key(&site);
+        let encrypt = settings(&site, true);
+        let first = take(&site, &encrypt, SetKind::Full).await.unwrap();
+        let second = take(&site, &encrypt, SetKind::Full).await.unwrap();
+
+        let key = encryption_key();
+        let before = encrypted_copy_of(&set_dir(&site, &first), &key, PHOTO);
+        let after = encrypted_copy_of(&set_dir(&site, &second), &key, PHOTO);
+        assert_eq!(
+            fs::metadata(&before).unwrap().ino(),
+            fs::metadata(&after).unwrap().ino()
+        );
+    }
+
+    // Scenario: 前の組の暗号化した原本が壊れていれば、共有せずに写す
+    #[tokio::test]
+    async fn st31_local_enc_flow_damaged_previous_copy_is_not_shared() {
+        let site = site_with_originals().await;
+        store_key(&site);
+        let encrypt = settings(&site, true);
+        let first = take(&site, &encrypt, SetKind::Full).await.unwrap();
+        let key = encryption_key();
+        let damaged = encrypted_copy_of(&set_dir(&site, &first), &key, PHOTO);
+        let mut bytes = fs::read(&damaged).unwrap();
+        let last = bytes.len() - 1;
+        bytes[last] ^= 1;
+        fs::write(&damaged, bytes).unwrap();
+
+        let second = take(&site, &encrypt, SetKind::Full).await.unwrap();
+
+        let fresh = encrypted_copy_of(&set_dir(&site, &second), &key, PHOTO);
+        assert_ne!(
+            fs::metadata(&damaged).unwrap().ino(),
+            fs::metadata(&fresh).unwrap().ino()
+        );
+        assert_eq!(
+            Sha256::digest(decrypt_bytes(&fresh, &key).unwrap()),
+            Sha256::digest(PHOTO)
+        );
+    }
+
+    // Scenario: 暗号化した組の増分を順に組み直すと、取った時点の DB になる
+    #[tokio::test]
+    async fn st31_local_enc_flow_incrementals_chain_on_the_encrypted_full() {
+        let site = site_with_originals().await;
+        store_key(&site);
+        let encrypt = settings(&site, true);
+        let key = encryption_key();
+        let full = take(&site, &encrypt, SetKind::Full).await.unwrap();
+        fs::write(site.path("state/media/2026/second.jpg"), b"second photo").unwrap();
+        let first = take(&site, &encrypt, SetKind::Incremental).await.unwrap();
+        fs::write(site.path("state/media/2026/third.jpg"), b"third photo").unwrap();
+        let second = take(&site, &encrypt, SetKind::Incremental).await.unwrap();
+
+        assert_eq!(first.manifest.kind, SetKind::Incremental);
+        assert_eq!(second.manifest.kind, SetKind::Incremental);
+        assert_eq!(
+            first.manifest.depends_on.as_deref(),
+            Some(full.name.as_str())
+        );
+        assert_eq!(
+            second.manifest.depends_on.as_deref(),
+            Some(first.name.as_str())
+        );
+        // 増分の DB の写しは、1 つ前の組の DB の目録を（解いて）元にして取った
+        let calls = site.calls("pg_basebackup");
+        assert_eq!(calls.len(), 3, "{calls:?}");
+        assert!(calls[1].contains("--incremental="), "{calls:?}");
+        assert!(calls[2].contains("--incremental="), "{calls:?}");
+        for set in [&full, &first, &second] {
+            let dir = set_dir(&site, set);
+            assert!(mark_of(&dir).is_some_and(|mark| mark.encrypted));
+            let db = decrypt_bytes(&dir.join("db/backup_manifest"), &key).unwrap();
+            assert!(contains(&db, b"PostgreSQL-Backup-Manifest-Version"));
+        }
+        encrypted_copy_of(&set_dir(&site, &second), &key, b"third photo");
+        // 解いた元の目録は一時の場所に残らない
+        assert!(staging_is_empty(&site));
+    }
+
+    // Scenario: 暗号化を入れても、前に取った組はそのまま残る
+    #[tokio::test]
+    async fn st31_local_enc_flow_turning_on_keeps_previous_plain_sets() {
+        let site = site_with_originals().await;
+        store_key(&site);
+        let plain = settings(&site, false);
+        take(&site, &plain, SetKind::Full).await.unwrap();
+        take(&site, &plain, SetKind::Incremental).await.unwrap();
+        take(&site, &plain, SetKind::Incremental).await.unwrap();
+        let before = site
+            .folders()
+            .into_iter()
+            .map(|name| digests(&site.sets_dir().join(name)))
+            .collect::<Vec<_>>();
+        assert_eq!(before.len(), 3);
+
+        let next = take(&site, &settings(&site, true), SetKind::Incremental)
+            .await
+            .unwrap();
+
+        let after = site
+            .folders()
+            .into_iter()
+            .filter(|name| name != next.name.as_str())
+            .map(|name| digests(&site.sets_dir().join(name)))
+            .collect::<Vec<_>>();
+        assert_eq!(before, after);
+        assert!(mark_of(&set_dir(&site, &next)).is_some_and(|mark| mark.encrypted));
+    }
+
+    // Scenario: 暗号化していない組の次の増分は、暗号化して取れる
+    #[tokio::test]
+    async fn st31_local_enc_flow_incremental_on_a_plain_full_is_encrypted() {
+        let site = site_with_originals().await;
+        store_key(&site);
+        let sunday = take(&site, &settings(&site, false), SetKind::Full)
+            .await
+            .unwrap();
+
+        let monday = take(&site, &settings(&site, true), SetKind::Incremental)
+            .await
+            .unwrap();
+
+        assert_eq!(monday.manifest.kind, SetKind::Incremental);
+        assert_eq!(
+            monday.manifest.depends_on.as_deref(),
+            Some(sunday.name.as_str())
+        );
+        let dir = set_dir(&site, &monday);
+        assert!(mark_of(&dir).is_some_and(|mark| mark.encrypted));
+        assert_eq!(
+            manifest(&dir, &encryption_key())["depends_on"],
+            sunday.name.as_str()
+        );
+        let calls = site.calls("pg_basebackup");
+        assert!(calls[1].contains("--incremental="), "{calls:?}");
+    }
+
+    // Scenario: 暗号化を切っても、暗号化した組は残り、次の組から暗号化しない
+    #[tokio::test]
+    async fn st31_local_enc_flow_turning_off_keeps_encrypted_sets() {
+        let site = site_with_originals().await;
+        store_key(&site);
+        let encrypt = settings(&site, true);
+        let full = take(&site, &encrypt, SetKind::Full).await.unwrap();
+        let incremental = take(&site, &encrypt, SetKind::Incremental).await.unwrap();
+        let before = [&full, &incremental].map(|set| digests(&set_dir(&site, set)));
+
+        let next = take(&site, &settings(&site, false), SetKind::Full)
+            .await
+            .unwrap();
+
+        let after = [&full, &incremental].map(|set| digests(&set_dir(&site, set)));
+        assert_eq!(before, after);
+        for set in [&full, &incremental] {
+            assert!(mark_of(&set_dir(&site, set)).is_some_and(|mark| mark.encrypted));
+        }
+        assert!(mark_of(&set_dir(&site, &next)).is_none());
+    }
+
+    // Scenario: 暗号化した完全に依る平文の増分も組み直せる
+    #[tokio::test]
+    async fn st31_local_enc_flow_plain_incremental_on_an_encrypted_full() {
+        let site = site_with_originals().await;
+        store_key(&site);
+        let sunday = take(&site, &settings(&site, true), SetKind::Full)
+            .await
+            .unwrap();
+        fs::write(site.path("state/media/2026/monday.jpg"), b"monday photo").unwrap();
+
+        // 暗号化を切っても、鍵が読めれば暗号化した完全の目録を解いて増分を積む
+        let monday = take(&site, &settings(&site, false), SetKind::Incremental)
+            .await
+            .unwrap();
+
+        assert_eq!(monday.manifest.kind, SetKind::Incremental);
+        assert_eq!(
+            monday.manifest.depends_on.as_deref(),
+            Some(sunday.name.as_str())
+        );
+        let dir = set_dir(&site, &monday);
+        assert!(mark_of(&dir).is_none());
+        assert_eq!(
+            fs::read(
+                files(&dir)
+                    .into_iter()
+                    .find(|p| p.ends_with("monday.jpg"))
+                    .unwrap()
+            )
+            .unwrap(),
+            b"monday photo"
+        );
+    }
+
+    // Scenario: 暗号化を入れたまま鍵を読めない回は、既定の置き場に暗号化せずに取る
+    #[tokio::test]
+    async fn st31_local_enc_flow_missing_key_takes_a_plain_set_in_the_default_place() {
+        let site = site_with_originals().await;
+        // 鍵の置き場は空のまま。置き場は別のフォルダを選んでいる
+        let chosen = site.path("external/keep");
+        let chosen_sets = chosen.join("ashiato-backups/sets");
+        fs::create_dir_all(&chosen_sets).unwrap();
+        fs::write(chosen_sets.join("place.json"), br#"{"id":"keep-id"}"#).unwrap();
+        *site.chosen.lock().unwrap() = Some((chosen.clone(), "keep-id".to_owned()));
+
+        let set = take(&site, &settings(&site, true), SetKind::Full)
+            .await
+            .unwrap();
+
+        let dir = set_dir(&site, &set);
+        assert!(dir.join("manifest.json").is_file(), "既定の置き場に無い");
+        assert!(mark_of(&dir).is_none());
+        let names = fs::read_dir(&chosen_sets)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .filter(|name| name != "place.json")
+            .collect::<Vec<_>>();
+        assert!(names.is_empty(), "{names:?}");
+        assert_eq!(
+            crate::offsite::status::read(&site.path("state")).status,
+            "encrypt_key_missing"
+        );
+    }
 }

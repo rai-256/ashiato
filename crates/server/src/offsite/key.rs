@@ -88,9 +88,11 @@ where
     }
 }
 
-pub fn read_stored(_state_dir: &Path) -> io::Result<Option<OffsiteKey>> {
+pub fn read_stored(state_dir: &Path) -> io::Result<Option<OffsiteKey>> {
     #[cfg(windows)]
     {
+        // Windows では資格情報ストアから読み、状態の置き場は使わない
+        let _ = state_dir;
         ashiato_winsvc::read_offsite_key()
             .map_err(io::Error::other)?
             .map(|value| {
@@ -101,7 +103,7 @@ pub fn read_stored(_state_dir: &Path) -> io::Result<Option<OffsiteKey>> {
     }
     #[cfg(not(windows))]
     {
-        let path = stored_path(_state_dir);
+        let path = stored_path(state_dir);
         match fs::read_to_string(path) {
             Ok(value) => OffsiteKey::parse(value.trim())
                 .map(Some)

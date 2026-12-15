@@ -561,6 +561,18 @@ mod tests {
             &format!("{:x}", Sha256::digest(local_key(&key)))[..8],
             "e8822aff"
         );
+        // server（crates/server/src/backup/encryption_tests.rs）と同じ値。Python で独立に計算した
+        assert_eq!(
+            age_identity(&key).to_public().to_string(),
+            "age1x3nckud4en0qsxx33k02wap7upj960dqz0f54kqsn889ez3xfezq7fhefa"
+        );
+        assert_eq!(
+            &format!(
+                "{:x}",
+                Sha256::digest(bech32_secret(local_key(&key)).as_bytes())
+            )[..16],
+            "dc0c39392ac1c636"
+        );
     }
 
     #[test]

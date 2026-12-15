@@ -149,6 +149,9 @@ pub struct BackupConfig {
     pub media_dir: Option<PathBuf>,
     pub archive_copy_dir: Option<PathBuf>,
     pub local_encryption: Option<EncryptionKey>,
+    /// 暗号化した組を読むための鍵。暗号化を切っていても、鍵がサーバにあれば持つ
+    /// （切った後の増分が、暗号化した完全に依れるように。書く組は暗号化しない）。
+    pub local_read_key: Option<EncryptionKey>,
     pub local_encryption_requested: bool,
     pub local_encryption_key_missing: bool,
     /// 拠点外へ送るための設定。送信そのものは予定の仕事が組を確定した後に起こす。
@@ -265,10 +268,16 @@ impl BackupConfig {
         #[cfg(not(ashiato_test_build))]
         let space: SpaceProbe = Arc::new(measure_drive);
         let encryption_requested = get("ASHIATO_BACKUP_ENCRYPT").as_deref() == Some("true");
+        let stored_key = crate::offsite::key::read_stored(&state_root);
+        let local_read_key = stored_key
+            .as_ref()
+            .ok()
+            .and_then(Option::as_ref)
+            .map(key_from_text);
         let (local_encryption, local_encryption_key_missing) = if encryption_requested {
-            match crate::offsite::key::read_stored(&state_root) {
-                Ok(Some(key)) => (Some(key_from_text(&key)), false),
-                Ok(None) | Err(_) => (None, true),
+            match local_read_key {
+                Some(key) => (Some(key), false),
+                None => (None, true),
             }
         } else {
             (None, false)
@@ -296,7 +305,7 @@ impl BackupConfig {
             executable: restic,
             cache_dir: state_root.join("offsite/cache"),
             local_key: local_encryption,
-            offsite_key: crate::offsite::key::read_stored(&state_root).ok().flatten(),
+            offsite_key: stored_key.ok().flatten(),
             day_limit_kib: get("ASHIATO_OFFSITE_DAY_LIMIT_KIB")
                 .and_then(|value| value.parse().ok())
                 .unwrap_or(1024),
@@ -316,6 +325,7 @@ impl BackupConfig {
             media_dir,
             archive_copy_dir: Some(copies).filter(|dir| !dir.as_os_str().is_empty()),
             local_encryption,
+            local_read_key,
             local_encryption_requested: encryption_requested,
             local_encryption_key_missing,
             offsite,
@@ -879,13 +889,17 @@ pub async fn run_to(
     clock: &Clock,
 ) -> Result<CompletedSet, FailureReason> {
     let mut status = read_status(config);
-    // 前の暗号化回が停止・失敗して残した平文の DB は、次の回を始める前に消す。
+    // 前の暗号化回が停止・失敗して残した平文の DB（と解いた親の目録）は、次の回を始める前に消す。
     // 予定の仕事は 1 つずつしか走らないため、ここで別の回の staging を消すことはない。
-    if config.local_encryption.is_some() {
+    if config.local_read_key.is_some() {
         let staging = config.state_dir.join("staging");
         blocking(move || {
             if staging.exists() {
                 remove_tree(&staging)?;
+            }
+            // The first round after install may run before `backups` exists.
+            if let Some(parent) = staging.parent() {
+                fs::create_dir_all(parent)?;
             }
             private_dir_builder().create(&staging)
         })
@@ -1034,7 +1048,7 @@ fn scan_places(config: &BackupConfig) -> Vec<(PlaceAt, io::Result<Scan>)> {
         .into_iter()
         .flatten()
         .map(|at| {
-            let scan = scan_place_with_key(&at, config.local_encryption.as_ref());
+            let scan = scan_place_with_key(&at, config.local_read_key.as_ref());
             (at, scan)
         })
         .collect()
@@ -1293,7 +1307,7 @@ async fn write_set(
     }
     let scan = {
         let at = target.clone();
-        let key = config.local_encryption;
+        let key = config.local_read_key;
         blocking(move || scan_place_with_key(&at, key.as_ref()))
             .await
             .and_then(Result::ok)
@@ -1316,7 +1330,7 @@ async fn write_set(
                 sets_dir,
                 previous,
                 &scan.sets,
-                config.local_encryption.as_ref(),
+                config.local_read_key.as_ref(),
             )
             .await
             .then_some(previous)
@@ -1393,15 +1407,31 @@ async fn write_set(
     // 暗号化する DB の平文は、以降のどの失敗・停止の経路でも残さない。
     // `db_stage` は state_dir 配下だけなので、通常の .part を消すことはない。
     let mut staging_cleanup = encrypted.then(|| StageCleanup(Some(db_stage.clone())));
+    // 暗号化した親の目録は、状態の置き場の一時の場所に解く。暗号化を切った回でも、組の中には置かない
+    // （切っている間の組は ST30 の形のまま）。
+    let parent_stage = config.state_dir.join("staging").join(name.as_str());
+    let mut parent_cleanup = None;
     let parent_manifest =
-        if let (Some(parent), Some(key)) = (parent, config.local_encryption.as_ref()) {
+        if let (Some(parent), Some(key)) = (parent, config.local_read_key.as_ref()) {
             let parent_dir = sets_dir.join(parent.name.as_str());
             if parent_dir.join("encryption.json").is_file() {
-                let destination = db_stage.join("parent");
+                let destination = parent_stage.join("parent");
                 let source = parent_dir.join(DB_SUBDIR).join("backup_manifest");
                 let key = *key;
                 let manifest_destination = destination.clone();
+                if !encrypted {
+                    parent_cleanup = Some(StageCleanup(Some(parent_stage.clone())));
+                }
                 blocking(move || {
+                    if let Some(parent) = destination.parent() {
+                        fs::create_dir_all(parent.parent().unwrap_or(parent))?;
+                        match private_dir_builder().create(parent) {
+                            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
+                                return Err(error)
+                            }
+                            _ => {}
+                        }
+                    }
                     private_dir_builder().create(&destination)?;
                     let bytes = decrypt_bytes(&source, &key)?;
                     fs::write(destination.join("backup_manifest"), bytes)
@@ -1416,6 +1446,8 @@ async fn write_set(
         } else {
             parent.map(|p| db_manifest_path(&sets_dir.join(p.name.as_str())))
         };
+    // 解いた親の目録は、この回が終わる（どの経路で抜けても）ときに消す
+    let _parent_cleanup = parent_cleanup;
     let mut copied = copy_database(config, &db_stage, parent_manifest.as_deref()).await;
     let mut depends_on = parent.map(|p| p.name.as_str().to_owned());
     // 増分を断られた理由は道具の言語で変わるので読まない。同じ回で完全を 1 回試す（D41（仮））
@@ -1683,7 +1715,7 @@ fn latest_files_elsewhere(config: &BackupConfig, written: Place) -> Option<Files
         Place::Default => config.readable_chosen(),
         Place::Chosen => Some(config.default_place()),
     }?;
-    sets_in_with_key(&other, config.local_encryption.as_ref())
+    sets_in_with_key(&other, config.local_read_key.as_ref())
         .into_iter()
         .rev()
         .find(|set| !set.metadata_only)

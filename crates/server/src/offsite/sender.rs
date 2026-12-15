@@ -22,7 +22,8 @@ pub enum ClockDecision {
 #[derive(Debug, Clone)]
 pub struct BackupNotice {
     pub kind: SetKind,
-    pub set_dir: PathBuf,
+    /// 取れた組のフォルダ。取れなかった回は組が無いので `None`（置き場を名乗らない。code.md R70）。
+    pub set_dir: Option<PathBuf>,
     pub verified: bool,
     pub clock: ClockDecision,
     pub started_at: DateTime<Utc>,
@@ -137,7 +138,12 @@ impl Sender {
         // A scheduled run can write to a user-selected backup drive. Send that
         // run rather than silently scanning the default location (code.md R29).
         if notice.verified {
-            if let Some(sets_dir) = notice.set_dir.parent().filter(|path| path.is_dir()) {
+            if let Some(sets_dir) = notice
+                .set_dir
+                .as_deref()
+                .and_then(Path::parent)
+                .filter(|path| path.is_dir())
+            {
                 self.config.sets_dir = sets_dir.to_path_buf();
             }
         }
@@ -167,10 +173,14 @@ impl Sender {
         {
             self.persist_status(|record| {
                 record.status = "ok".to_owned();
-                record.sending = notice.set_dir.file_name().map(|name| OffsiteSending {
-                    name: name.to_string_lossy().into_owned(),
-                    completed_parts: 0,
-                });
+                record.sending = notice
+                    .set_dir
+                    .as_deref()
+                    .and_then(Path::file_name)
+                    .map(|name| OffsiteSending {
+                        name: name.to_string_lossy().into_owned(),
+                        completed_parts: 0,
+                    });
             });
             if let Err(error) = self.send_latest() {
                 self.status = "failing";
@@ -358,7 +368,8 @@ impl Sender {
             set.manifest.taken_at,
             upload_limit(Utc::now(), self.config.day_limit_kib),
         )?;
-        let old_parts = older_part_snapshot_ids(restic.snapshots()?, set.manifest.seq);
+        let old_parts =
+            finished_part_snapshot_ids(restic.snapshots()?, set.name.as_str(), set.manifest.seq);
         restic.forget_ids(&old_parts)?;
         let retained = super::retention::verify_and_retain_with_status_file(
             &restic,
@@ -449,28 +460,38 @@ fn materialize(source: &Path, target: &Path, key: Option<&EncryptionKey>) -> Res
             serde_json::from_slice::<crate::backup::encryption::EncryptionMark>(&bytes).ok()
         })
         .is_some_and(|mark| mark.encrypted);
-    if encrypted && key.is_none() {
-        anyhow::bail!("暗号化された組の鍵が無い");
-    }
-    for entry in fs::read_dir(source)? {
-        let entry = entry?;
+    let key = match (encrypted, key) {
+        (true, None) => anyhow::bail!("暗号化された組の鍵が無い"),
+        (true, Some(key)) => Some(key),
+        (false, _) => None,
+    };
+    // The mark is only at the root of a set, but it covers every file below
+    // it (`db/`, `media/`, ...).  Decide once and carry it down.
+    materialize_tree(source, target, key, true)
+}
+
+fn materialize_tree(
+    source: &Path,
+    target: &Path,
+    key: Option<&EncryptionKey>,
+    root: bool,
+) -> Result<()> {
+    // List first: the target may be inside the source.
+    let entries = fs::read_dir(source)?.collect::<std::io::Result<Vec<_>>>()?;
+    fs::create_dir_all(target)?;
+    for entry in entries {
         let name = entry.file_name();
-        if name == "encryption.json" {
+        if root && name == "encryption.json" {
             continue;
         }
         let from = entry.path();
         let to = target.join(&name);
         if entry.file_type()?.is_dir() {
-            fs::create_dir_all(&to)?;
-            materialize(&from, &to, key)?;
+            materialize_tree(&from, &to, key, false)?;
+        } else if let Some(key) = key {
+            decrypt_file(&from, &to, key)?;
         } else {
-            fs::create_dir_all(target)?;
-            if encrypted {
-                let key = key.expect("暗号化組の鍵は確認済み");
-                decrypt_file(&from, &to, key)?;
-            } else {
-                fs::copy(from, to)?;
-            }
+            fs::copy(from, to)?;
         }
     }
     Ok(())
@@ -480,8 +501,10 @@ fn snapshot_has_set(tags: Option<&[String]>, set_name: &str) -> bool {
     tags.is_some_and(|tags| tags.iter().any(|tag| tag == &format!("set={set_name}")))
 }
 
-fn older_part_snapshot_ids(
+/// 全体の写しが確定した後に外す区切り: この組の区切りと、送りをやめた前の組の区切り。
+fn finished_part_snapshot_ids(
     snapshots: Vec<super::restic::ResticJson>,
+    set_name: &str,
     sequence: u64,
 ) -> Vec<String> {
     snapshots
@@ -489,23 +512,9 @@ fn older_part_snapshot_ids(
         .filter(|snapshot| {
             snapshot.tags.as_ref().is_some_and(|tags| {
                 tags.iter().any(|tag| tag == "part")
-                    && snapshot_seq(tags).is_some_and(|value| value < sequence)
+                    && (snapshot_has_set(Some(tags), set_name)
+                        || snapshot_seq(tags).is_some_and(|value| value < sequence))
             })
-        })
-        .filter_map(|snapshot| snapshot.id)
-        .collect()
-}
-
-#[cfg(test)]
-fn part_snapshot_ids(snapshots: Vec<super::restic::ResticJson>, set_name: &str) -> Vec<String> {
-    snapshots
-        .into_iter()
-        .filter(|snapshot| snapshot_has_set(snapshot.tags.as_deref(), set_name))
-        .filter(|snapshot| {
-            snapshot
-                .tags
-                .as_ref()
-                .is_some_and(|tags| tags.iter().any(|tag| tag == "part"))
         })
         .filter_map(|snapshot| snapshot.id)
         .collect()
@@ -755,7 +764,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
-                set_dir: PathBuf::new(),
+                set_dir: None,
                 verified: true,
                 clock: ClockDecision::Normal,
                 started_at: Utc::now(),
@@ -838,7 +847,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
-                set_dir: chosen.join(name),
+                set_dir: Some(chosen.join(name)),
                 verified: true,
                 clock: ClockDecision::Normal,
                 started_at: Utc::now(),
@@ -857,18 +866,33 @@ mod tests {
         config.sets_dir = default.clone();
         config.state_dir = root.path().join("state");
         let mut sender = Sender::new(config).unwrap();
+        let other = root.path().join("other");
+        fs::create_dir_all(other.join("20261212T000000Z-full")).unwrap();
 
+        // 確かめの通らなかった組の知らせ
         sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
-                set_dir: default.clone(),
+                set_dir: Some(other.join("20261212T000000Z-full")),
                 verified: false,
                 clock: ClockDecision::Normal,
                 started_at: Utc::now(),
                 previous_started_at: None,
             })
             .unwrap();
+        assert_eq!(sender.config.sets_dir, default);
 
+        // 取れなかった回の知らせ（組が無い）
+        sender
+            .receive(BackupNotice {
+                kind: SetKind::Full,
+                set_dir: None,
+                verified: false,
+                clock: ClockDecision::Normal,
+                started_at: Utc::now(),
+                previous_started_at: None,
+            })
+            .unwrap();
         assert_eq!(sender.config.sets_dir, default);
     }
 
@@ -897,6 +921,12 @@ mod tests {
             .unwrap()
             .with_timezone(&Utc);
         assert_eq!(upload_limit(at, 1024), Some(1024));
+        // 昼は 8:00〜24:00（Q11）。23:59 はまだ昼
+        let last_minute = "2026-12-12T23:59:00+09:00"
+            .parse::<DateTime<FixedOffset>>()
+            .unwrap()
+            .with_timezone(&Utc);
+        assert_eq!(upload_limit(last_minute, 1024), Some(1024));
     }
     #[test] // Scenario: 夜中は速さを絞らずに送る
     fn st31_send_night_has_no_upload_limit() {
@@ -905,6 +935,17 @@ mod tests {
             .unwrap()
             .with_timezone(&Utc);
         assert_eq!(upload_limit(at, 1024), None);
+        // 0:00 から夜（Q11 の昼は 24:00 まで）
+        let midnight = "2026-12-13T00:00:00+09:00"
+            .parse::<DateTime<FixedOffset>>()
+            .unwrap()
+            .with_timezone(&Utc);
+        assert_eq!(upload_limit(midnight, 1024), None);
+        let before_day = "2026-12-13T07:59:00+09:00"
+            .parse::<DateTime<FixedOffset>>()
+            .unwrap()
+            .with_timezone(&Utc);
+        assert_eq!(upload_limit(before_day, 1024), None);
     }
     #[test] // Scenario: 8:00 をまたぐと、次の区切りから絞る
     fn st31_send_limit_is_decided_per_part() {
@@ -1006,7 +1047,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
-                set_dir: PathBuf::new(),
+                set_dir: None,
                 verified: false,
                 clock: ClockDecision::Normal,
                 started_at: Utc::now(),
@@ -1096,7 +1137,7 @@ mod tests {
         assert!(sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
-                set_dir: PathBuf::new(),
+                set_dir: None,
                 verified: true,
                 clock: ClockDecision::Normal,
                 started_at: Utc::now(),
@@ -1116,7 +1157,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Incremental,
-                set_dir: PathBuf::new(),
+                set_dir: None,
                 verified: true,
                 clock: ClockDecision::Ahead,
                 started_at: Utc::now(),
@@ -1139,7 +1180,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
-                set_dir: PathBuf::new(),
+                set_dir: None,
                 verified: true,
                 clock: ClockDecision::Normal,
                 started_at: Utc::now(),
@@ -1150,7 +1191,7 @@ mod tests {
         assert!(sender.retry_after().is_some());
         assert!(root.path().join("sets/20261212T000007Z-full").is_dir());
     }
-    #[test] // Scenario: 止まった送りは、確定した区切りを送り直さない
+    #[test]
     fn st31_send_parts_are_independent() {
         let groups = part_plan(&[2, 2, 2], 2);
         assert_eq!(groups, vec![vec![0], vec![1], vec![2]]);
@@ -1184,19 +1225,39 @@ mod tests {
             return;
         };
         sender.config.repository = Some("http://127.0.0.1:1/unreachable".into());
+        let before = Utc::now();
         assert!(sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
-                set_dir: PathBuf::new(),
+                set_dir: None,
                 verified: true,
                 clock: ClockDecision::Normal,
                 started_at: Utc::now(),
                 previous_started_at: None,
             })
             .is_err());
-        assert!(sender.retry_after().is_some());
+        let after = Utc::now();
+        // 試し直しは失敗から 1 時間（3600 秒）後。区切りの大きさや速さには依らない
+        let retry = sender.retry_after().unwrap();
+        assert!(
+            retry >= before + chrono::TimeDelta::seconds(3600)
+                && retry <= after + chrono::TimeDelta::seconds(3600),
+            "{before} .. {after} の 1 時間後でない: {retry}"
+        );
+        // 1 時間が経つまでの次の完全の知らせでは送りにいかない（届かない先のままでも失敗しない）
+        sender
+            .receive(BackupNotice {
+                kind: SetKind::Full,
+                set_dir: None,
+                verified: true,
+                clock: ClockDecision::Normal,
+                started_at: Utc::now(),
+                previous_started_at: None,
+            })
+            .unwrap();
+        assert_eq!(sender.retry_after(), Some(retry));
     }
-    #[test] // Scenario: 拠点内の暗号化を入れていても、送った写しは元の中身と合い、2 回目は重複の除去が効く
+    #[test]
     fn st31_send_part_order_is_stable() {
         let groups = part_plan(&[1, 1], 3);
         assert_eq!(groups, vec![vec![0, 1]]);
@@ -1237,7 +1298,7 @@ mod tests {
         let sender = Sender::new(config).unwrap();
         assert!(sender.config.state_dir.join("offsite/staging").is_dir());
     }
-    #[test] // Scenario: 送った写しに DB の大きな版の印が付く
+    #[test]
     fn st31_send_database_major_version_is_fixed() {
         let tags = vec![
             "set=x".into(),
@@ -1247,7 +1308,7 @@ mod tests {
         ];
         assert_eq!(completed_part_indexes(&tags), vec![0]);
     }
-    #[test] // Scenario: 送りをやめた組の区切りのスナップショットは、次の組が確定したときに外れる
+    #[test]
     fn st31_send_set_tag_identifies_cleanup_scope() {
         let tags = vec!["set=name".into(), "part".into()];
         assert!(snapshot_has_set(Some(&tags), "name"));
@@ -1274,9 +1335,305 @@ mod tests {
         ];
 
         assert_eq!(
-            part_snapshot_ids(snapshots, "current"),
+            finished_part_snapshot_ids(snapshots, "current", 1),
             vec!["current-part"]
         );
+    }
+
+    /// 本物の restic の前に置き、呼ばれた引数を 1 行ずつ残す包み（`spawn` が許す `restic-` の接頭辞）。
+    #[cfg(unix)]
+    fn logged_restic(root: &Path) -> (PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let real =
+            std::env::var("ASHIATO_TEST_RESTIC").expect("ST31 の rest-server 環境が必要です");
+        let log = root.join("restic-calls");
+        let wrapper = root.join("restic-logged");
+        fs::write(
+            &wrapper,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+                log.display(),
+                real
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+        (wrapper, log)
+    }
+
+    #[cfg(unix)]
+    fn backup_calls(log: &Path) -> Vec<String> {
+        fs::read_to_string(log)
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| line.split(' ').any(|word| word == "backup"))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[cfg(unix)]
+    fn tags_of(snapshots: &[super::super::restic::ResticJson]) -> Vec<Vec<String>> {
+        snapshots
+            .iter()
+            .filter_map(|snapshot| snapshot.tags.clone())
+            .collect()
+    }
+
+    /// 区切り 1 つ分のスナップショットを、送りの途中で止まった形として保管庫に置く。
+    #[cfg(unix)]
+    fn seed_part(
+        root: &Path,
+        restic: &super::super::restic::Restic,
+        set: &str,
+        index: usize,
+        seq: u64,
+    ) {
+        let dir = root.join(format!("seed-{set}-{index}"));
+        fs::create_dir_all(dir.join("db")).unwrap();
+        fs::write(dir.join("db/backup_manifest"), b"db").unwrap();
+        let kind = if index == 0 { "db" } else { "media" };
+        restic
+            .backup_with_options(
+                &dir,
+                &[
+                    format!("set={set}"),
+                    "part".to_owned(),
+                    format!("kind={kind}-{index}"),
+                    format!("seq={seq}"),
+                    "pg=17".to_owned(),
+                ],
+                "2026-12-12T00:00:00Z".parse().unwrap(),
+                None,
+            )
+            .unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test] // Scenario: 止まった送りは、確定した区切りを送り直さない
+    fn st31_send_resume_does_not_send_a_finished_part_again() {
+        let name = "20261212T000011Z-full";
+        let (root, mut sender, restic) = integration_sender(name, 1, SetKind::Full).unwrap();
+        // 前の送りが区切り 0（DB）を確定させたところで止まった
+        restic.init().unwrap();
+        seed_part(root.path(), &restic, name, 0, 1);
+        let (wrapper, log) = logged_restic(root.path());
+        sender.config.executable = wrapper;
+
+        let snapshots = snapshots(&mut sender, &restic);
+
+        let backups = backup_calls(&log);
+        assert!(
+            !backups.iter().any(|line| line.contains("kind=db-0")),
+            "確定した区切りを送り直した: {backups:?}"
+        );
+        assert_eq!(
+            backups
+                .iter()
+                .filter(|line| line.contains("kind=media-1"))
+                .count(),
+            1,
+            "{backups:?}"
+        );
+        assert_eq!(
+            backups
+                .iter()
+                .filter(|line| line.contains("--tag full"))
+                .count(),
+            1,
+            "{backups:?}"
+        );
+        // 全体が確定したので、この組の区切りのスナップショットは残らない
+        assert!(
+            !tags_of(&snapshots)
+                .iter()
+                .any(|tags| tags.iter().any(|tag| tag == "part")),
+            "{:?}",
+            tags_of(&snapshots)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test] // Scenario: 送った写しに DB の大きな版の印が付く
+    fn st31_send_snapshots_carry_the_database_major_version() {
+        let name = "20261212T000012Z-full";
+        let (root, mut sender, restic) = integration_sender(name, 1, SetKind::Full).unwrap();
+        let (wrapper, log) = logged_restic(root.path());
+        sender.config.executable = wrapper;
+
+        let snapshots = snapshots(&mut sender, &restic);
+
+        // 区切り（DB・原本）と全体の 3 つの送りのどれにも pg=17 が付く
+        let backups = backup_calls(&log);
+        assert_eq!(backups.len(), 3, "{backups:?}");
+        assert!(
+            backups.iter().all(|line| line.contains("--tag pg=17")),
+            "{backups:?}"
+        );
+        let full = tags_of(&snapshots)
+            .into_iter()
+            .find(|tags| tags.iter().any(|tag| tag == "full"))
+            .expect("全体のスナップショット");
+        assert!(full.iter().any(|tag| tag == "pg=17"), "{full:?}");
+        assert!(
+            full.iter().any(|tag| tag == &format!("set={name}")),
+            "{full:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test] // Scenario: 送りをやめた組の区切りのスナップショットは、次の組が確定したときに外れる
+    fn st31_send_abandoned_parts_are_removed_when_the_next_set_is_complete() {
+        let name = "20261212T000014Z-full";
+        let (root, mut sender, restic) = integration_sender(name, 2, SetKind::Full).unwrap();
+        // 1 つ前の組（seq=1）は区切り 0 を送ったところで送りをやめた
+        restic.init().unwrap();
+        seed_part(root.path(), &restic, "20261211T000000Z-full", 0, 1);
+        let before = tags_of(&restic.snapshots().unwrap());
+        assert!(before
+            .iter()
+            .any(|tags| tags.iter().any(|tag| tag == "set=20261211T000000Z-full")));
+
+        let snapshots = snapshots(&mut sender, &restic);
+
+        let after = tags_of(&snapshots);
+        assert!(
+            !after
+                .iter()
+                .any(|tags| tags.iter().any(|tag| tag == "set=20261211T000000Z-full")),
+            "{after:?}"
+        );
+        assert!(after.iter().any(|tags| {
+            tags.iter().any(|tag| tag == "full")
+                && tags.iter().any(|tag| tag == &format!("set={name}"))
+        }));
+    }
+
+    /// 拠点内の暗号化をした完全の組（目録・DB・原本 1 つ）を置く。
+    #[cfg(unix)]
+    fn write_encrypted_test_set(
+        sets: &Path,
+        name: &str,
+        seq: u64,
+        key: &EncryptionKey,
+        payload: &[u8],
+    ) {
+        use crate::backup::encryption::{encrypt_bytes, EncryptionMark};
+        let set = sets.join(name);
+        fs::create_dir_all(set.join("db")).unwrap();
+        fs::create_dir_all(set.join("media")).unwrap();
+        let manifest = serde_json::json!({
+            "kind": SetKind::Full,
+            "seq": seq,
+            "depends_on": serde_json::Value::Null,
+            "taken_at": "2026-12-12T00:00:00Z",
+            "db_manifest_sha256": "test",
+            "place": "default",
+            "media": {"files": [], "added": [], "removed": [], "skipped_links": 0, "skipped_names": 0},
+            "archive_copy": {"files": [], "added": [], "removed": [], "skipped_links": 0, "skipped_names": 0},
+            "skipped_links": 0,
+            "skipped_names": 0
+        });
+        encrypt_bytes(b"db", &set.join("db/backup_manifest"), key).unwrap();
+        encrypt_bytes(payload, &set.join("media/photo.bin"), key).unwrap();
+        fs::write(
+            set.join("encryption.json"),
+            serde_json::to_vec(&EncryptionMark::new(
+                key,
+                "full",
+                seq,
+                None,
+                "default",
+                Some("2026-12-12T00:00:00Z"),
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        encrypt_bytes(
+            &serde_json::to_vec(&manifest).unwrap(),
+            &set.join("manifest.json"),
+            key,
+        )
+        .unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test] // Scenario: 拠点内の暗号化を入れていても、送った写しは元の中身と合い、2 回目は重複の除去が効く
+    fn st31_send_encrypted_local_set_round_trips_and_deduplicates() {
+        let first = "20261212T000015Z-full";
+        let second = "20261219T000015Z-full";
+        let (root, mut sender, restic) = integration_sender(first, 1, SetKind::Full).unwrap();
+        let sets = root.path().join("sets");
+        fs::remove_dir_all(sets.join(first)).unwrap();
+        let key = crate::backup::encryption::key_from_text(&OffsiteKey::generate());
+        sender.config.local_key = Some(key);
+        // 圧縮で縮まない 512 KiB（拠点内では組ごとに別の暗号文になる）
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let payload = (0..512 * 1024)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state >> 32) as u8
+            })
+            .collect::<Vec<_>>();
+        write_encrypted_test_set(&sets, first, 1, &key, &payload);
+
+        snapshots(&mut sender, &restic);
+        let first_bytes = restic.stats_bytes().unwrap();
+        assert!(first_bytes >= 256 * 1024, "{first_bytes}");
+
+        write_encrypted_test_set(&sets, second, 2, &key, &payload);
+        assert_ne!(
+            fs::read(sets.join(first).join("media/photo.bin")).unwrap(),
+            fs::read(sets.join(second).join("media/photo.bin")).unwrap(),
+            "拠点内の暗号文は組ごとに違う"
+        );
+        let snapshots = snapshots(&mut sender, &restic);
+        let second_bytes = restic.stats_bytes().unwrap();
+        assert!(
+            second_bytes - first_bytes < 64 * 1024,
+            "2 回目で重複の除去が効いていない: {first_bytes} -> {second_bytes}"
+        );
+
+        // 2 回目の全体の写しを戻すと、暗号化する前の中身と合う
+        let id = snapshots
+            .iter()
+            .find(|snapshot| {
+                snapshot.tags.as_ref().is_some_and(|tags| {
+                    tags.iter().any(|tag| tag == "full")
+                        && tags.iter().any(|tag| tag == &format!("set={second}"))
+                })
+            })
+            .and_then(|snapshot| snapshot.id.clone())
+            .expect("2 回目の全体のスナップショット");
+        let restored = root.path().join("restored");
+        let status = std::process::Command::new(std::env::var("ASHIATO_TEST_RESTIC").unwrap())
+            .args(["-r", sender.config.repository.as_deref().unwrap()])
+            .args([
+                "--cache-dir",
+                &root.path().join("restore-cache").display().to_string(),
+            ])
+            .args(["restore", &id, "--target", &restored.display().to_string()])
+            .env(
+                "RESTIC_PASSWORD",
+                sender.config.offsite_key.as_ref().unwrap().as_str(),
+            )
+            .env("RESTIC_REST_USERNAME", "ashiato")
+            .env("RESTIC_REST_PASSWORD", &sender.config.rest_password)
+            .output()
+            .unwrap();
+        assert!(status.status.success(), "{status:?}");
+        let found = files_in(&restored)
+            .unwrap()
+            .into_iter()
+            .filter(|path| path.ends_with("media/photo.bin"))
+            .collect::<Vec<_>>();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(fs::read(restored.join(&found[0])).unwrap(), payload);
+        assert!(files_in(&restored)
+            .unwrap()
+            .iter()
+            .all(|path| !path.ends_with("encryption.json")));
     }
 
     // Scenario: 送れた後に状態を読むと、最後に送れた組と保管庫の大きさが出る
@@ -1342,7 +1699,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
-                set_dir: PathBuf::new(),
+                set_dir: None,
                 verified: true,
                 clock: ClockDecision::Normal,
                 started_at: Utc::now(),
@@ -1369,7 +1726,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
-                set_dir: PathBuf::new(),
+                set_dir: None,
                 verified: true,
                 clock: ClockDecision::Normal,
                 started_at: Utc::now(),
@@ -1448,7 +1805,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
-                set_dir: PathBuf::new(),
+                set_dir: None,
                 verified: true,
                 clock: ClockDecision::Normal,
                 started_at: Utc::now(),

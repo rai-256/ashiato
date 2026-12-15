@@ -420,11 +420,16 @@ mod tests {
     use tempfile::TempDir;
 
     struct Fixture {
-        _root: TempDir,
+        root: TempDir,
         state: std::path::PathBuf,
         restic: Restic,
         set: String,
         current: DateTime<Utc>,
+        // 呼び出しを残す包み（sh の台本。unix だけ）で同じ保管庫を開くのに使う
+        #[cfg_attr(not(unix), allow(dead_code))]
+        url: String,
+        #[cfg_attr(not(unix), allow(dead_code))]
+        password: String,
     }
     fn at(value: &str) -> DateTime<Utc> {
         DateTime::parse_from_str(&format!("{value} 12:00:00 +0000"), "%Y-%m-%d %H:%M:%S %z")
@@ -495,11 +500,13 @@ mod tests {
                 .unwrap();
         }
         Fixture {
-            _root: root,
+            root,
             state,
             restic,
             set,
             current: at(dates.last().unwrap()),
+            url,
+            password,
         }
     }
     fn run(name: &str, dates: &[&str], clock: ClockDecision, previous: Option<&str>) -> Fixture {
@@ -643,7 +650,7 @@ mod tests {
             vec![NaiveDate::from_ymd_opt(2026, 12, 12).unwrap()]
         );
     }
-    #[test] // Scenario: 消した写しだけが持っていた中身は保管庫から消える
+    #[test]
     fn st31_retention_prune_uses_forget_set() {
         let f = run(
             "prune",
@@ -680,7 +687,7 @@ mod tests {
             ]
         );
     }
-    #[test] // Scenario: PC を止めた後は、境目をまたぐ写しだけが止めた日数の分だけ長く残る
+    #[test]
     fn st31_retention_jump_protects_crossing_snapshot() {
         let f = run(
             "jump",
@@ -867,6 +874,138 @@ mod tests {
             Some(NaiveDate::from_ymd_opt(2027, 1, 1).unwrap())
         );
     }
+    /// 本物の restic の前に置き、呼ばれた引数を 1 行ずつ残す包みで、同じ保管庫を開く。
+    #[cfg(unix)]
+    fn logged(f: &Fixture) -> (Restic, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let real = std::env::var("ASHIATO_TEST_RESTIC").expect("ASHIATO_TEST_RESTIC が必要");
+        let log = f.root.path().join("restic-calls");
+        let wrapper = f.root.path().join("restic-logged");
+        std::fs::write(
+            &wrapper,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+                log.display(),
+                real
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let key = super::super::key::OffsiteKey::parse("0123456789ABCDEFGHJKMNPQRSTVWXYZ").unwrap();
+        let restic = Restic::new(
+            &wrapper,
+            &f.url,
+            f.root.path().join("cache"),
+            &f.password,
+            &key,
+        );
+        (restic, log)
+    }
+
+    /// `date` の全体の写しを送った形にして、送った後の確かめと保持を走らせる。
+    fn send_on(f: &Fixture, date: &str) {
+        let source = f.root.path().join(format!("later-{date}"));
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(source.join("payload"), date).unwrap();
+        f.restic
+            .backup_with_options(
+                &source,
+                &[
+                    format!("set={}", f.set),
+                    "full".to_owned(),
+                    "pg=17".to_owned(),
+                ],
+                at(date),
+                None,
+            )
+            .unwrap();
+        verify_and_retain_with_status_file(
+            &f.restic,
+            &f.state,
+            &f.state.join("status.json"),
+            &f.set,
+            at(date),
+            ClockDecision::Normal,
+            None,
+        )
+        .unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test] // Scenario: 消した写しだけが持っていた中身は保管庫から消える
+    fn st31_retention_check_and_prune_use_the_fixed_arguments() {
+        let f = fixture("arguments", &["2025-12-11", "2026-12-12"]);
+        let before = f.restic.stats_bytes().unwrap();
+        let (restic, log) = logged(&f);
+
+        let outcome = verify_and_retain_with_status_file(
+            &restic,
+            &f.state,
+            &f.state.join("status.json"),
+            &f.set,
+            f.current,
+            ClockDecision::Normal,
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(outcome, RetentionOutcome::Verified);
+        let calls = std::fs::read_to_string(&log).unwrap();
+        // 2026-12-12 は ISO 週 50。50 % 12 + 1 = 3 番目の 12 分の 1 を読む（D11）
+        assert!(
+            calls
+                .lines()
+                .any(|line| line.ends_with("check --read-data-subset 3/12")),
+            "{calls}"
+        );
+        // 使わなくなった中身を残さない（D10）
+        assert!(
+            calls
+                .lines()
+                .any(|line| line.ends_with("prune --max-unused 0")),
+            "{calls}"
+        );
+        assert_eq!(
+            snapshot_dates(&f),
+            vec![NaiveDate::from_ymd_opt(2026, 12, 12).unwrap()]
+        );
+        let after = f.restic.stats_bytes().unwrap();
+        assert!(
+            after < before,
+            "消した写しの中身が残っている: {before} -> {after}"
+        );
+    }
+
+    #[test] // Scenario: PC を止めた後は、境目をまたぐ写しだけが止めた日数の分だけ長く残る
+    fn st31_retention_crossing_snapshot_stays_the_stopped_days_then_goes() {
+        // P = 2025-11-10、J = 2025-11-20（10 日離れる）。延ばす日数は 10 − 1 = 9 日（D23）
+        let f = run(
+            "crossing-days",
+            &["2024-11-05", "2024-11-12", "2025-11-20"],
+            ClockDecision::Ahead,
+            Some("2025-11-10"),
+        );
+        let receipt = super::super::target::read_receipt(&f.state)
+            .unwrap()
+            .unwrap();
+        assert_eq!(receipt.retention.clock_ahead.len(), 1);
+        assert_eq!(receipt.retention.clock_ahead[0].extra_days, 9);
+        // 境目をまたがない 2024-11-05 は J の回で外れ、またぐ 2024-11-12 は残る
+        assert_eq!(
+            snapshot_dates(&f),
+            vec![
+                NaiveDate::from_ymd_opt(2024, 11, 12).unwrap(),
+                NaiveDate::from_ymd_opt(2025, 11, 20).unwrap()
+            ]
+        );
+        // 守りが無ければ 2025-11-13 に外れる写しが、9 日後の 2025-11-21 まで残る
+        send_on(&f, "2025-11-21");
+        assert!(snapshot_dates(&f).contains(&NaiveDate::from_ymd_opt(2024, 11, 12).unwrap()));
+        // 10 日目の 2025-11-22 に外れる
+        send_on(&f, "2025-11-22");
+        assert!(!snapshot_dates(&f).contains(&NaiveDate::from_ymd_opt(2024, 11, 12).unwrap()));
+    }
+
     #[test] // Scenario: 保管庫の外のファイルは消さない
     fn st31_retention_scope_is_snapshot_ids() {
         let f = run("scope", &["2026-12-12"], ClockDecision::Normal, None);

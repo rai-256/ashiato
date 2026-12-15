@@ -248,3 +248,15 @@ fn digest_and_copy(
         sha256: format!("{:x}", hash.finalize()),
     })
 }
+
+/// 試験の固定値（受け手の文字列）。導き方を変えたら落ちる（review/code.md R12）。
+#[cfg(test)]
+pub(crate) fn recipient_text_for_test(key: &EncryptionKey) -> String {
+    recipient(key).to_string()
+}
+
+/// 試験の固定値（age の秘密の文字列の SHA-256）。秘密そのものは試験にも書かない。
+#[cfg(test)]
+pub(crate) fn secret_digest_for_test(key: &EncryptionKey) -> String {
+    format!("{:x}", Sha256::digest(bech32_secret(key.0).as_bytes()))
+}

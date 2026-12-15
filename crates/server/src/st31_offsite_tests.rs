@@ -23,9 +23,7 @@ fn must<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
 
 #[cfg(unix)]
 fn at(value: &str) -> DateTime<Utc> {
-    DateTime::parse_from_rfc3339(value)
-        .unwrap()
-        .with_timezone(&Utc)
+    must(DateTime::parse_from_rfc3339(value)).with_timezone(&Utc)
 }
 
 /// 予定の仕事（ST30 の回を取る入口）から拠点外の送りまで、本番と同じ経路を通す試験の道具。
@@ -58,7 +56,7 @@ mod wired {
     }
 
     pub(super) fn date(text: &str) -> NaiveDate {
-        text.parse().unwrap()
+        must(text.parse())
     }
 
     fn japan_date(time: DateTime<Utc>) -> NaiveDate {
@@ -130,10 +128,8 @@ mod wired {
 
         /// 予定を通さず、日本時間 `at` に 1 回取る（予定の仕事が起きる前の回）。
         pub(super) async fn earlier_round(&self, at: &str, kind: SetKind) {
-            *self.site.now.lock().unwrap() = jst(at);
-            run_once(&self.site.pool, &self.config(), kind, &self.site.clock())
-                .await
-                .unwrap();
+            *must(self.site.now.lock()) = jst(at);
+            must(run_once(&self.site.pool, &self.config(), kind, &self.site.clock()).await);
         }
 
         /// 取れない回にする（DB の写しが失敗する）。
@@ -181,9 +177,10 @@ mod wired {
                     started.elapsed() < Duration::from_secs(120),
                     "{what} が来ない"
                 );
-                tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(20)))
-                    .await
-                    .unwrap();
+                must(
+                    tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(20)))
+                        .await,
+                );
             }
         }
 
