@@ -58,6 +58,7 @@
 - 処置: fixed 3.1
 - 判定: ADDRESSED（re-review 1 @06417d052b9a7d3de7808b41d7beff26e17fd6cd）
 - 判定: ADDRESSED（re-review 2 @0a3d21a5713f7484c6eaca136043bf62e5d46270）
+- 判定: ADDRESSED（re-review 3 @23ff8f1924b4ab08e6a952d412a1e1d449682447）
 
 ## R3. tasks 5.1 と完了の判定 6 の「install-windows で、書き換えた awk の exit の行が同じ値を返すと確かめる」は、前提の書き換えが無いので何も確かめない
 - 成果物: openspec/changes/ch43-fix-pipefail-grep-q-race/tasks.md（5.1） / docs/changes/CH43.md（完了の判定 6）
@@ -67,6 +68,7 @@
 - 提案: R2 を直してから 5.1 を確かめる。直さないと決めるなら、5.1 と完了の判定 6 から awk の行の確かめを外し、Q2 の範囲を本人と合わせ直す
 - 処置: rejected: 前提の書き換えが無いのは R2 を直す前の木のこと。R2 の処置（c7c2b81ab）で 5.1 が名指しする `sc.exe query`・`queryex` の状態と PID を読む 5 行（`install-check.sh:572`・`update-check-install.sh:61`・`update-apply-install.sh:183`・`backup-install.sh:323`・`:866`）は `awk -F ':' '_done { next } … _done = 1; next }'` に書き換わり、`grep -n "print \$2; exit\|print a\[1\]; exit" tools/release/*.sh` はパイプの右の awk を 0 件しか返さない。R3 の提案の前半（R2 を直してから 5.1 を確かめる）のとおり、5.1 と完了の判定 6 は文面を変えずに成立する（判定 6 には書き換えた 5 つの関数の名前を書き足した）。5.1 は人間の確認待ちで、この PR の CI の install-windows で確かめる
 - 判定: ADDRESSED（re-review 1 @06417d052b9a7d3de7808b41d7beff26e17fd6cd）
+- 判定: ADDRESSED（re-review 3 @23ff8f1924b4ab08e6a952d412a1e1d449682447）
 
 ## R4. tasks 1.2 は `[x]` だが HEAD では rc=1。CH43.md の「236 行・59 本」は最後の洗い出しでは再現しない
 - 成果物: openspec/changes/ch43-fix-pipefail-grep-q-race/tasks.md（1.2） / docs/changes/CH43.md（完了の判定 3） / scan-grep-q.sh
@@ -79,6 +81,7 @@
 - 処置: fixed 1.2
 - 判定: ADDRESSED（re-review 1 @06417d052b9a7d3de7808b41d7beff26e17fd6cd）
 - 判定: ADDRESSED（re-review 2 @0a3d21a5713f7484c6eaca136043bf62e5d46270）
+- 判定: ADDRESSED（re-review 3 @23ff8f1924b4ab08e6a952d412a1e1d449682447）
 
 ## R5. `--self-tests` は落ちたスクリプトの名前を出さない（D5 の表の「通らなかったものを出す」と違う）
 - 成果物: openspec/changes/ch43-fix-pipefail-grep-q-race/scan-grep-q.sh（`main()` の `--self-tests`）
@@ -184,6 +187,7 @@ Task の指摘の振り分け:
 - 提案: `self_test()` の中で `local rc` を宣言する
 - 処置: fixed 2.2
 - 判定: ADDRESSED（re-review 2 @0a3d21a5713f7484c6eaca136043bf62e5d46270）
+- 判定: ADDRESSED（re-review 3 @23ff8f1924b4ab08e6a952d412a1e1d449682447）
 
 ## R8. `# shellcheck source=/dev/null` が二重になっていて、片方は要らない（Minor。Task 2 F3 が残っている）
 - 成果物: tools/release/install-check.sh
@@ -192,6 +196,7 @@ Task の指摘の振り分け:
 - 提案: どちらか 1 つを消す
 - 処置: fixed 2.2
 - 判定: ADDRESSED（re-review 2 @0a3d21a5713f7484c6eaca136043bf62e5d46270）
+- 判定: ADDRESSED（re-review 3 @23ff8f1924b4ab08e6a952d412a1e1d449682447）
 
 ## R9. 足した場合 1〜7 に節の見出しが無い（Minor。Task 2 F4 が残っている）
 - 成果物: tools/release/install-check.sh
@@ -200,6 +205,7 @@ Task の指摘の振り分け:
 - 提案: CH43 の場合の前に、節の見出しを 1 行置く
 - 処置: fixed 2.1
 - 判定: ADDRESSED（re-review 2 @0a3d21a5713f7484c6eaca136043bf62e5d46270）
+- 判定: ADDRESSED（re-review 3 @23ff8f1924b4ab08e6a952d412a1e1d449682447）
 
 ## R10. 写しの検証が差の行数だけを見ていて、変わった行が照合の関数の中かを見ない（Minor。Task 2 F2 が残っている）
 - 成果物: tools/release/install-check.sh
@@ -209,6 +215,7 @@ Task の指摘の振り分け:
 - 提案: 抜き出した `$copied_function` に `grep -Fxq` があることを確かめ、無ければ「写しの書き換えが照合の関数に当たらなかった」で die する
 - 処置: fixed 2.2
 - 判定: ADDRESSED（re-review 2 @0a3d21a5713f7484c6eaca136043bf62e5d46270）
+- 判定: ADDRESSED（re-review 3 @23ff8f1924b4ab08e6a952d412a1e1d449682447）
 
 ## R11. 洗い出しの `-q` の判定が grep の最初の引数しか見ない（Minor。Task 1 F9 の残り半分）
 - 成果物: openspec/changes/ch43-fix-pipefail-grep-q-race/scan-grep-q.sh
