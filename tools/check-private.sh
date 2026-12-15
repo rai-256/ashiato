@@ -67,8 +67,10 @@ patterns=(
 )
 # 雛形・説明のための書き方は通す（**実値でないと分かる形だけ**）
 # `100.64.0.0/10` は CGNAT の範囲そのもの（RFC 6598 の公開の定義。手元の機械の番地ではない）。
-# ST31 の送信先判定の既定と、それを引く文書・レビューが書く（2026-12-15 code_verify の記録が止まった）
-allow='example\.ts\.net|tailXXXXXX\.ts\.net|<[^>]*>\.ts\.net|\.ts\.net` *$|\b100\.64\.0\.0/10\b'
+# ST31 の送信先判定の既定と、それを引く文書・レビューが書く（2026-12-15 code_verify の記録が止まった）。
+# 行ごとでなく**その表記だけ**を消してから見直す（同じ行に実際の番地があれば止まる）
+allow='example\.ts\.net|tailXXXXXX\.ts\.net|<[^>]*>\.ts\.net|\.ts\.net` *$'
+strip='s#(^|[^0-9.])100\.64\.0\.0/10([^0-9]|$)#\1\2#g'
 
 # この検査自身はパターンを持っているので見ない
 self='tools/check-private.sh'
@@ -96,7 +98,7 @@ for f in "${files[@]}"; do
   [ -f "$f" ] || continue
   grep -Iq . "$f" 2>/dev/null || continue     # バイナリは見ない
   for p in "${patterns[@]}"; do
-    hits="$(grep -nEI "$p" "$f" 2>/dev/null | grep -vE "$allow" || true)"
+    hits="$(grep -nEI "$p" "$f" 2>/dev/null | grep -vE "$allow" | sed -E "$strip" | grep -E "$p" || true)"
     [ -z "$hits" ] && continue
     while IFS= read -r line; do
       [ -n "$line" ] || continue
