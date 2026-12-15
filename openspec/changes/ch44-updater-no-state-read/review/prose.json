@@ -1,0 +1,15 @@
+{
+ "tool": "yomiyasu",
+ "version": "2.4.0",
+ "source": "prose.final.md",
+ "fields": 62,
+ "applied": [
+  "purpose",
+  "impact.overview",
+  "points[clean.2].text",
+  "points[verify.2].text"
+ ],
+ "kept": [],
+ "missing": [],
+ "unknown": []
+}
