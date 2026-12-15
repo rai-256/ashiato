@@ -1059,8 +1059,8 @@ pub(crate) fn generate_collector_token_for_test(
     generate_collector_token(api_token, session_key, web_password_verifier, next)
 }
 
-/// 本文が JSON と名乗っているか（ログインと収集アプリの設定の口）。
-fn is_json(headers: &HeaderMap) -> bool {
+/// 本文が JSON と名乗っているか（ログイン・収集アプリの設定・種類の選び直し・衛星の発行の口）。
+pub(crate) fn is_json(headers: &HeaderMap) -> bool {
     headers
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
@@ -1069,6 +1069,79 @@ fn is_json(headers: &HeaderMap) -> bool {
                 .to_ascii_lowercase()
                 .starts_with("application/json")
         })
+}
+
+/// パスワードを入れ直す口の前段（D13）。ログインの印 401 → API の合言葉・衛星 403 → JSON でない 415 の順で断り、
+/// どの断りも `entry(呼び手, 結果, 状態)` の行を 1 つ残す。通れば画面のログインの呼び手を返す。
+pub(crate) async fn gate_json_web_session(
+    app: &App,
+    headers: &HeaderMap,
+    entry: impl Fn(Option<Caller>, &'static str, StatusCode) -> AccessEntry,
+) -> Result<Caller, (StatusCode, String)> {
+    let caller = gate_web_session(app, headers, &entry).await?;
+    if !is_json(headers) {
+        app.access
+            .write(entry(
+                Some(caller),
+                "forbidden",
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            ))
+            .await?;
+        return Err((
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "unsupported media type".into(),
+        ));
+    }
+    Ok(caller)
+}
+
+/// 本文を持たない口（取り消し・見送る）の前段。ログインの印 401 → API の合言葉・衛星 403 の順で断り、
+/// どの断りも `entry(呼び手, 結果, 状態)` の行を 1 つ残す。
+pub(crate) async fn gate_web_session(
+    app: &App,
+    headers: &HeaderMap,
+    entry: &impl Fn(Option<Caller>, &'static str, StatusCode) -> AccessEntry,
+) -> Result<Caller, (StatusCode, String)> {
+    let caller = match crate::decided(app, headers).await {
+        crate::Authn::Decided(caller) => caller,
+        crate::Authn::LookupFailed => {
+            // 判定の照会が DB で落ちた。この口は読み出しの記録の middleware を通らないので、書ければ行を残す
+            // （DB が落ちていれば書けない。書けなくても 500 で返す。review/code.md R12）
+            let _ = app
+                .access
+                .write(entry(None, "forbidden", StatusCode::INTERNAL_SERVER_ERROR))
+                .await;
+            return Err((StatusCode::INTERNAL_SERVER_ERROR, "internal error".into()));
+        }
+    };
+    let Some(caller) = caller else {
+        app.access
+            .write(entry(None, "unauthorized", StatusCode::UNAUTHORIZED))
+            .await?;
+        return Err((StatusCode::UNAUTHORIZED, "unauthorized".into()));
+    };
+    if caller != Caller::WebSession {
+        app.access
+            .write(entry(Some(caller), "forbidden", StatusCode::FORBIDDEN))
+            .await?;
+        return Err((StatusCode::FORBIDDEN, "forbidden".into()));
+    }
+    Ok(caller)
+}
+
+/// 求めが取り消されても走り切る task で通す（失敗の数えを落とさない）。task が終わらなければ 500。
+pub(crate) async fn run_through<T: Send + 'static>(
+    op: &'static str,
+    fut: impl std::future::Future<Output = T> + Send + 'static,
+) -> Result<T, (StatusCode, String)> {
+    tokio::spawn(fut).await.map_err(|_| {
+        tracing::error!(
+            kind = "join",
+            op = op,
+            "照合から記録までの task が終わらなかった"
+        );
+        (StatusCode::INTERNAL_SERVER_ERROR, "internal error".into())
+    })
 }
 
 /// 収集アプリの資格情報を、画面の有効なログインに一度だけ返す。
@@ -1329,15 +1402,7 @@ async fn collector_token_post_checked(
 async fn run_to_completion(
     work: impl std::future::Future<Output = Result<Response, (StatusCode, String)>> + Send + 'static,
 ) -> Result<Response, (StatusCode, String)> {
-    tokio::spawn(work).await.unwrap_or_else(|_| {
-        // task が panic したら、行が欠けた理由を後で追えるように残す（合言葉・資格情報は載せない。review/code.md R14）
-        tracing::error!(
-            kind = "join",
-            op = "login.check",
-            "照合の task が終わらなかった"
-        );
-        Err((StatusCode::INTERNAL_SERVER_ERROR, "internal error".into()))
-    })
+    run_through("login.check", work).await?
 }
 
 /// 資格情報の口の、照合から後（`collector_setup_post` が `run_to_completion` で通す）。
@@ -1414,9 +1479,28 @@ fn given_password(body: &[u8]) -> String {
 /// 入れられた合言葉を、2 つの口で同じ道に通して照合する（CH15 design D1）。
 /// 断る数の判定から失敗の数え上げまでを 1 つずつ通す。照合を blocking の側へ逃がしても、
 /// 数え上げより先に照合が並んで上限をすり抜けないように（review R23）。
-#[allow(dead_code)]
-pub(crate) async fn check_given_password(app: &App, body: Bytes) -> PasswordCheck {
-    check_given_password_with_current_secrets(app, body).await.0
+///
+/// 照合が通ったときだけ、1 つずつの印（`LOGIN_CHECK`）を返す。呼び出し元は**書き込みの commit まで印を持つ**
+/// （画面のパスワードの差し替えも同じ印を取るので、照合と commit の間に差し替えが終わらない。古いパスワードで
+/// 承認・発行・選び直しが通らない。review/code.md R13）。断ったときは印を返さない（失敗の遅れの間ほかの照合を止めない。R26）。
+pub(crate) async fn check_given_password(
+    app: &App,
+    body: Bytes,
+) -> (PasswordCheck, Option<LoginCheckPermit>) {
+    if app.login.limiter.throttled() {
+        return (PasswordCheck::Throttled, None);
+    }
+    let given = given_password(&body);
+    drop(body);
+    #[cfg(test)]
+    app.login.check_waiting.notify_waiters();
+    let permit = login_check_permit().await;
+    let secrets = app.secrets_snapshot();
+    let (check, permit) = check_with_permit_using_secrets(app, given, permit, &secrets).await;
+    match check {
+        PasswordCheck::Match => (check, permit),
+        PasswordCheck::Mismatch | PasswordCheck::Throttled => (check, None),
+    }
 }
 
 async fn check_given_password_with_current_secrets(

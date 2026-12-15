@@ -8,6 +8,7 @@ set -u
 # |---|---|
 # | check-vulns.sh | 全体の検査。勧告か表の行の問題があれば rc=1、検査できなければ rc=2 |
 # | check-vulns.sh --base <commit> | PR の検査。base に無かった組だけを数え、表の足した・変えた行を出す。rc は全体の検査と同じ |
+# | check-vulns.sh --number <番号> --artifacts <置き場> --tree <木> | 配る物に入る依存だけの検査（ST62 D5）。置き場の配布物の THIRD-PARTY-NOTICES.txt の見出しと一致する、<木>（番号の commit を取り出した木）のロックファイルの項だけを問い合わせる。例外はこの台本の木（main）の osv-scanner.toml で、期限の切れた行は効かない。勧告があれば rc=1、見出しがロックファイルに当たらない・問い合わせられなければ rc=2 |
 # | check-vulns.sh allow-ghsas | dependency-review に渡す許可の GHSA の一覧（表と osv.dev の別名から）。組めなければ rc=2 |
 # | check-vulns.sh nightly <dir> | 毎晩の検査。問題があれば <dir> に材料を書いて rc=1、検査できなければ rc=2（材料は書かない） |
 # | check-vulns.sh file-issues <dir> | <dir> の材料（nightly と check-pg-minor.sh --findings）を issue にする。記録できなければ rc=2 |
@@ -252,6 +253,58 @@ PY
   chmod +x "$low_scanner"
   expect_rc 1 env CHECK_VULNS_ROOT="$tmp/root" OSV_SCANNER_BIN="$low_scanner" python3 "$SCRIPT_DIR/check-vulns.py" || return 1
   grep -Eq 'low-only.*GHSA-low-only.*severity=3\.7' "$tmp/actual" || return 1
+  echo "== number check fixtures"
+  local ntree="$tmp/ntree" nart="$tmp/nart" main_toml="$tmp/root/osv-scanner.toml"
+  rm -rf "$ntree" "$nart"; mkdir -p "$ntree/web" "$ntree/collector-android" "$nart"
+  printf 'version = 3\n[[package]]\nname = "ashiato-self-test-safe"\nversion = "1.0.0"\n[[package]]\nname = "ansi_term"\nversion = "0.12.1"\n' > "$ntree/Cargo.lock"
+  printf '{"name":"x","version":"1.0.0","lockfileVersion":3,"packages":{"":{"name":"x","version":"1.0.0"},"node_modules/ms":{"version":"2.1.3"},"node_modules/lodash":{"version":"4.17.20","dev":true}}}\n' > "$ntree/web/package-lock.json"
+  printf 'com.example:safe:1.0.0=releaseRuntimeClasspath\n' > "$ntree/collector-android/gradle.lockfile"
+  number_artifacts() {  # $1 = Rust の見出しに足す行（空でもよい）
+    python3 - "$nart" "$1" "$SCRIPT_DIR/.." <<'PY'
+import sys, io, re, tarfile, zipfile, pathlib
+out = pathlib.Path(sys.argv[1]); extra = sys.argv[2]
+rust = "== rust-std 1.0.0\nLicense: MIT\n\n== ashiato-self-test-safe 1.0.0\nLicense: MIT\n" + extra
+node = "== ms 2.1.3\nLicense: MIT\n"
+android = "== com.example:safe 1.0.0\nLicense: Apache-2.0\n\n(gms の中の第三者)\nx\n"
+# Windows の zip の非ロックの見出しは build.sh の windows_notices が書くものをそのまま写す（食い違えば rc=2 で落ちる）
+build_sh = (pathlib.Path(sys.argv[3]) / "tools/release/build.sh").read_text()
+win = rust + "".join(f"\n== {h}\nx\n" for h in re.findall(r"'== ([^']+)'", build_sh.split("windows_notices()")[1].split("\n}\n")[0]))
+data = rust.encode()
+with tarfile.open(out / "ashiato-server-1-linux-x86_64.tar.gz", "w:gz") as t:
+    i = tarfile.TarInfo("THIRD-PARTY-NOTICES.txt"); i.size = len(data); t.addfile(i, io.BytesIO(data))
+with zipfile.ZipFile(out / "ashiato-server-1-windows-x86_64.zip", "w") as z: z.writestr("THIRD-PARTY-NOTICES.txt", win + node)
+with zipfile.ZipFile(out / "ashiato-collector-windows-1-x86_64.zip", "w") as z: z.writestr("THIRD-PARTY-NOTICES.txt", rust)
+with zipfile.ZipFile(out / "ashiato-collector-1.apk", "w") as z: z.writestr("assets/licenses/THIRD-PARTY-NOTICES.txt", android)
+PY
+  }
+  number_run() { expect_rc "$1" "${common[@]}" "$SCRIPT_DIR/check-vulns.sh" --number 1 --artifacts "$nart" --tree "$ntree"; }
+  printf '# empty\n' > "$main_toml"
+  echo "== Scenario: 配る物に入る依存に勧告があれば、ラベルの操作は何も置かない"
+  number_artifacts $'\n== ansi_term 0.12.1\nLicense: MIT\n'
+  number_run 1 || return 1
+  grep -Eq 'ansi_term.*RUSTSEC-2021-0139' "$tmp/actual" || return 1
+  echo "== Scenario: 配る物に入らない開発用の依存の勧告では、ラベルの操作は止まらない"
+  number_artifacts ''
+  number_run 0 || return 1
+  ! grep -Fq 'lodash' "$tmp/actual" || return 1
+  echo "== Scenario: 例外は main の表から読み、効いた行を一覧で出す"
+  number_artifacts $'\n== ansi_term 0.12.1\nLicense: MIT\n'
+  local until_day; until_day="$(date -u -d '+30 days' +%F)"
+  printf '[[IgnoredVulns]]\nid = "RUSTSEC-2021-0139"\nignoreUntil = "%s"\nreason = "届かない: 自己試験"\n' "$until_day" > "$main_toml"
+  number_run 0 || return 1
+  grep -Fq '== 効いた例外' "$tmp/actual" || return 1
+  grep -Eq "^RUSTSEC-2021-0139"$'\t'"ansi_term 0\.12\.1"$'\t'"$until_day$" "$tmp/actual" || return 1
+  echo "== Scenario: 期限の切れた例外は効かない"
+  printf '[[IgnoredVulns]]\nid = "RUSTSEC-2021-0139"\nignoreUntil = "%s"\nreason = "届かない: 自己試験"\n' "$(date -u -d '-1 day' +%F)" > "$main_toml"
+  number_run 1 || return 1
+  grep -Eq 'ansi_term.*RUSTSEC-2021-0139' "$tmp/actual" || return 1
+  echo "== Scenario: 許諾の一覧の見出しがロックファイルに当たらなければ、検査できなかったで落ちる"
+  printf '# empty\n' > "$main_toml"
+  number_artifacts $'\n== no-such-dep 9.9.9\nLicense: MIT\n'
+  number_run 2 || return 1
+  grep -Fq '検査できなかった' "$tmp/actual" || return 1
+  grep -Fq 'no-such-dep 9.9.9' "$tmp/actual" || return 1
+  printf '# empty\n' > "$tmp/root/osv-scanner.toml"
   echo "== Scenario: 台本の sha256 と合わない osv-scanner は使わない"
   local fake="$tmp/fake-scanner" mark="$tmp/ran"
   printf '#!/usr/bin/env bash\ntouch "$MARK"\n' > "$fake"; chmod +x "$fake"
@@ -637,6 +690,7 @@ main() {
   case "${1:-}" in
     "") CHECK_VULNS_ROOT="$ROOT" OSV_SCANNER_BIN="$scanner" python3 "$SCRIPT_DIR/check-vulns.py" ;;
     --base) [[ $# == 2 ]] || { echo "error: 検査できなかった（使い方）"; return 2; }; CHECK_VULNS_ROOT="$ROOT" OSV_SCANNER_BIN="$scanner" python3 "$SCRIPT_DIR/check-vulns.py" --base "$2" ;;
+    --number) CHECK_VULNS_ROOT="$ROOT" OSV_SCANNER_BIN="$scanner" python3 "$SCRIPT_DIR/check-vulns.py" "$@" ;;
     *) echo "error: 検査できなかった（使い方）"; return 2 ;;
   esac
 }

@@ -103,6 +103,12 @@ $view$;
 -- 画面と分析が二重になる。
 --
 -- **実際に使うのは後続の Story**（閲覧・検索・AI・書き出し）。ST03 は置き場だけを作る。
+-- **後の版（ST24 の印）がこのビューの末尾に列を足す。** 当て直しで落ちないよう、ビューが無いときだけ作る
+-- （既にあるビューの形は後の版が `CREATE OR REPLACE` で持つ）。
+DO $view$
+BEGIN
+  IF to_regclass('core.event_folded') IS NULL THEN
+    EXECUTE $q$
 CREATE OR REPLACE VIEW core.event_folded AS
   SELECT user_id,
          logical_source,
@@ -118,3 +124,7 @@ CREATE OR REPLACE VIEW core.event_folded AS
            FILTER (WHERE external_id IS NOT NULL)            AS external_ids
     FROM core.event_live
    GROUP BY user_id, logical_source, content_hash;
+    $q$;
+  END IF;
+END
+$view$;

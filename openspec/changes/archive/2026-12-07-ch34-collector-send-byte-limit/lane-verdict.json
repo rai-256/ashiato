@@ -1,0 +1,72 @@
+{
+ "lane": "normal",
+ "reason": "none",
+ "declared": {
+  "reason": "none",
+  "paths": [
+   "crates/collector-windows/src/sender.rs",
+   "crates/collector-windows/src/outbox.rs",
+   "crates/collector-windows/src/history/fetch.rs",
+   "crates/collector-windows/src/**",
+   "crates/collector-windows/tests/**",
+   "crates/server/src/ingest.rs",
+   "crates/server/src/*_tests.rs",
+   "collector-android/app/src/main/kotlin/dev/ashiato/collector/**",
+   "collector-android/app/src/test/**",
+   "docs/collector-contract.md",
+   "docs/contract/**",
+   "docs/changes/CH34.md",
+   "openspec/changes/ch34-collector-send-byte-limit/**"
+  ],
+  "why": "送信の振る舞いを変える（束をバイトでも切る・413 で束を割って送り直す・1 件でも 413 になる行を退避して通知する）。退避は新しい振る舞いで正典の Scenario に無く、送る行を外す側の判断（失う側の問い）を含む。上限をサーバと共有するので送信の契約（ingest.rs・collector-contract.md）にも触れ、携帯の Sender.kt にも及びうる。bug として名指しできる正典の Scenario も無い"
+ },
+ "at": "2026-12-05T10:44:01+00:00",
+ "config": "tools/lanes.json",
+ "entry": {
+  "ok": false,
+  "why": [
+   "申告が「当たらない」（送信の振る舞いを変える（束をバイトでも切る・413 で束を割って送り直す・1 件でも 413 になる行を退避して通知する）。退避は新しい振る舞いで正典の Scenario に無く、送る行を外す側の判断（失う側の問い）を含む。上限をサーバと共有するので送信の契約（ingest.rs・collector-contract.md）にも触れ、携帯の Sender.kt にも及びうる。bug として名指しできる正典の Scenario も無い）"
+  ],
+  "paths": [
+   "crates/collector-windows/src/sender.rs",
+   "crates/collector-windows/src/outbox.rs",
+   "crates/collector-windows/src/history/fetch.rs",
+   "crates/collector-windows/src/**",
+   "crates/collector-windows/tests/**",
+   "crates/server/src/ingest.rs",
+   "crates/server/src/*_tests.rs",
+   "collector-android/app/src/main/kotlin/dev/ashiato/collector/**",
+   "collector-android/app/src/test/**",
+   "docs/collector-contract.md",
+   "docs/contract/**",
+   "docs/changes/CH34.md",
+   "openspec/changes/ch34-collector-send-byte-limit/**"
+  ],
+  "classes": [
+   "collector",
+   "docs",
+   "risky",
+   "send_contract",
+   "server",
+   "tests"
+  ],
+  "code": [
+   "crates/collector-windows/src/sender.rs",
+   "crates/collector-windows/src/outbox.rs",
+   "crates/collector-windows/src/history/fetch.rs",
+   "crates/collector-windows/src/**",
+   "crates/server/src/ingest.rs",
+   "collector-android/app/src/main/kotlin/dev/ashiato/collector/**",
+   "docs/collector-contract.md",
+   "docs/contract/**",
+   "openspec/changes/ch34-collector-send-byte-limit/**"
+  ]
+ },
+ "promoted": {
+  "stage": "entry",
+  "why": [
+   "申告が「当たらない」（送信の振る舞いを変える（束をバイトでも切る・413 で束を割って送り直す・1 件でも 413 になる行を退避して通知する）。退避は新しい振る舞いで正典の Scenario に無く、送る行を外す側の判断（失う側の問い）を含む。上限をサーバと共有するので送信の契約（ingest.rs・collector-contract.md）にも触れ、携帯の Sender.kt にも及びうる。bug として名指しできる正典の Scenario も無い）"
+  ],
+  "at": "2026-12-05T10:44:01+00:00"
+ }
+}

@@ -1,0 +1,8 @@
+{
+  "CH29": {
+    "spec_sha": "a30825233d1b80e62cf5fe9bce90beef494b5378",
+    "spec_pr": 434,
+    "spec_change": "ch29-create-default-dirs",
+    "spec_at": "2026-12-05T17:00:49+00:00"
+  }
+}

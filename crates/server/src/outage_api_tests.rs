@@ -136,6 +136,7 @@ async fn st14_api_outages_names_last_alive() {
     let alive: DateTime<Utc> = o["last_alive_at"].as_str().unwrap().parse().unwrap();
     assert_eq!(alive.timestamp(), (now - Duration::days(2)).timestamp());
     assert!(o["episode_id"].as_i64().unwrap() > 0, "識別子が無い");
+    assert_eq!(o["reason"], "stopped");
     // AND 判定した時刻が返る
     let judged: DateTime<Utc> = v["judged_at"].as_str().unwrap().parse().unwrap();
     assert_eq!(judged.timestamp(), now.timestamp());
@@ -166,7 +167,8 @@ async fn st14_api_outages_no_record_content() {
                 "display_name",
                 "episode_id",
                 "last_alive_at",
-                "logical_source"
+                "logical_source",
+                "reason"
             ],
             "{o}"
         );

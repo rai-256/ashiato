@@ -1,0 +1,5 @@
+## D1
+- 判定: 否
+- 根拠: 条件 1（失わない側が本当に `discarded` を起こさないか）が確かめられていない。`keeps` の「空きを大きく読む側に倒す」は、`getAllocatableBytes` ≥ `StatFs.availableBytes` がいつも成り立つことを前提にしている（design.md:23-24「`StatFs.availableBytes` は…小さく出て、記録を早めに捨てる側に倒れる」）。しかしこの大小関係は、premises.md の確かさ 2 の行（公式文書のみ・未実測）にしか支えられていない。公式文書の言い方も「typically larger」で、いつも大きいとは書いていない。AOSP の実装の知識（手元に SDK の sources が無く、確かさ 1。`ls $ANDROID_HOME/sources` が空）では、`getAllocatableBytes` は「使える空き + 消せるキャッシュ − 端末の空き不足の予備（全容量の 5 % と 500 MB の小さい方）」を返す。消せるキャッシュが予備より少ない端末では、`availableBytes` より最大で 500 MB **小さく**出て、D3 の規則で記録を早めに捨てる（`discarded`）。そうなら chosen が失う側になる。
+  Task 1 の確かめ（tasks.md:30「キャッシュを書いた後は `getAllocatableBytes` が `availableBytes` 以上」）はこの逆転を見つけて rc≠0 になりうるが、D1 の反転条件（design.md:29）は「空きを示しているのに書き込みが失敗する」場合しか持たない。「`getAllocatableBytes` が `availableBytes` より小さく出る」場合にどちらを採るか（例: 2 つの大きい方を空きとする）が無いので、実測で逆転が出ても捨てない側に戻る道が決まっていない。
+  条件 2〜4: `cost`（空きを大きく読みすぎると端末の空きが下限より減る）は本人の決定「ほかの機能を守るため」の範囲内で、範囲越えや要件の本文の変更には当たらない。`follows` は null。`rests_on` は空だが、D1 が依る土台は premises.md の 1 行目と 7 行目（確かさ 2）で、台帳には前提として載っていない。

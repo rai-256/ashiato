@@ -24,7 +24,7 @@ sat_reg=$(curl -s -H "cookie: $sat_cookie" -H 'content-type: application/json' \
 sat_id=$(printf '%s' "$sat_reg" | jq -r '.id // empty')
 [ -n "$sat_id" ] || { echo "衛星を登録できない: $sat_reg"; exit 1; }
 sat_issue=$(curl -s -H "cookie: $sat_cookie" -H 'content-type: application/json' \
-  -d '{"label":"縦串"}' "http://$SAT_BIND/satellites/$sat_id/credentials")
+  -d "{\"label\":\"縦串\",\"password\":\"$WEB_PASSWORD\"}" "http://$SAT_BIND/satellites/$sat_id/credentials")
 SAT_VALUE=$(printf '%s' "$sat_issue" | jq -r '.value // empty')
 sat_cid=$(printf '%s' "$sat_issue" | jq -r '.id // empty')
 [[ "$SAT_VALUE" =~ ^ashsat_[a-z0-9.-]+_[A-Za-z0-9_-]{43}$ ]] || { echo "資格情報の形が合わない（値は出さない）"; exit 1; }

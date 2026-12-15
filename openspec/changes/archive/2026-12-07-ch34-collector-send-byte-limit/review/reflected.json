@@ -1,0 +1,31 @@
+[
+  {
+    "answers": "deep-answers-3.txt",
+    "ids": [
+      "Q2"
+    ],
+    "spec_digest": "c237d2810704d32982b99ea2e70716aad595680391b582743d57cdadca60844f",
+    "other": "",
+    "other_decisions": [],
+    "reask": "",
+    "visual": [],
+    "at": "2026-12-06T11:42:04Z"
+  },
+  {
+    "answers": "deep-answers-5.txt",
+    "ids": [
+      "Q3",
+      "Q4"
+    ],
+    "spec_digest": "01f9852086615496d7c403d64202dfd4605b082aab29e4b92b56b06ad877059f",
+    "other": "D16（仮）「続けて 3 回」の数え方（印が付くか受理されるまで同じ 1 件だけを送り、413 を通算で数える）・D17（仮）413 の送らない印の 24 時間ごとの送り直し・D18（仮）知らせの語を変えない、と それらを写した spec の SHALL と Scenario・tasks 11.1 / 11.2 の該当部分・CH34.md の完了の判定 3・6 の「24 時間ごとの送り直し」",
+    "other_decisions": [
+      "D16",
+      "D17",
+      "D18"
+    ],
+    "reask": "",
+    "visual": [],
+    "at": "2026-12-06T19:26:34Z"
+  }
+]

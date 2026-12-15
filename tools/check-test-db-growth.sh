@@ -69,6 +69,20 @@ list_dbs() {
 run_tests() {
   if [[ -n ${TEST_DB_CMD:-} ]]; then bash -c "$TEST_DB_CMD" _ "$@"; else cargo test "$@"; fi
 }
+# 回の助言ロック（testdb.rs の LOCK_RUN_CLASS = 4820253。2 つの int の形なので objsubid=2）が外れるまで待つ（上限 10 秒）。
+# 終わった回の接続の backend は過程の終わりの後に少し遅れて去る。去る前に次の回が始まると、片付けがその回を
+# 「まだ走っている」とみなして残し、前の回の残りとして落ちる（2026-12-04 の CI）。差し替えた一覧（TEST_DB_LIST_CMD）のときは待たない。
+wait_run_locks_released() {
+  [[ -n ${TEST_DB_LIST_CMD:-} ]] && return 0
+  local i held
+  for i in $(seq 1 100); do
+    held=$(tools/db.sh exec -T db psql -U "${POSTGRES_USER:-ashiato}" -d postgres -tA -c \
+      "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND classid = 4820253 AND objsubid = 2")
+    [[ ${held//[[:space:]]/} == 0 ]] && return 0
+    sleep 0.1
+  done
+  echo "回の助言ロックが 10 秒たっても外れない（ほかの cargo test が同じ DB で走っている？）" >&2
+}
 count_tests() {
   if [[ -n ${TEST_DB_COUNT_CMD:-} ]]; then bash -c "$TEST_DB_COUNT_CMD" _ "$@"
   elif [[ -n ${TEST_DB_CMD:-} ]]; then echo 1
@@ -95,6 +109,7 @@ growth() {
   s0=$(list_dbs | sort -u)
   rc=0; run_tests "$@" || rc=$?
   [[ $rc != 0 ]] && { echo "試験 1 回目が rc=$rc で落ちた" >&2; return "$rc"; }
+  wait_run_locks_released
   s1=$(list_dbs | sort -u)
   rc=0; run_tests "$@" || rc=$?
   [[ $rc != 0 ]] && { echo "試験 2 回目が rc=$rc で落ちた" >&2; return "$rc"; }

@@ -11,14 +11,28 @@ import java.util.concurrent.atomic.AtomicBoolean
 private const val RETRY_FIRST_MINUTES = 1L
 private const val RETRY_MAX_HOURS = 1L
 private const val GIVE_UP_DAYS = 7L
+private const val VIDEO_NOT_ACCEPTED_HOURS = 24L
 
 /** 試し直しの間隔の最初（design D9。倍にして [UPLOAD_RETRY_MAX] で止める）。 */
 val UPLOAD_RETRY_FIRST: Duration = Duration.ofMinutes(RETRY_FIRST_MINUTES)
 
 val UPLOAD_RETRY_MAX: Duration = Duration.ofHours(RETRY_MAX_HOURS)
 
-/** 最初の `409 record_missing` からこれだけ続いたら、原本の欠け `record_missing` にする（design D9（仮）/ R7）。 */
+/**
+ * 最初の `409 record_missing` からこれだけ続いたら、原本の欠け `record_missing` にする（design D9（仮）/ R7）。
+ * ただし**その写真の記録が端末の未送信に残っている間は数えない**（CH33 D10（仮））—— 記録が S-01 に届かないうちの 409 は
+ * 欠けではなく待ちなので、`missingSince` を消して試し直す。記録が未送信に無いのに 409 が続くときだけ、最初の 409 から 7 日を数える。
+ */
 val RECORD_MISSING_GIVE_UP: Duration = Duration.ofDays(GIVE_UP_DAYS)
+
+/**
+ * `409` のときに読んだ未送信の内容ハッシュを使い回す時間（CH33 D10（仮）。review/code.md R13）。古い集合で答えても、
+ * 記録が届いた後の数え始めが最大これだけ遅れるか、数え始めた `missingSince` が次に読んだときに消えるだけで、7 日より十分短い。
+ */
+val UNSENT_MEDIA_REUSE: Duration = Duration.ofHours(1)
+
+/** S-01 が動画の原本を受け取らないと答えたとき、動画の行を飛ばす時間（CH30 D13（仮）） */
+val VIDEO_NOT_ACCEPTED_WAIT: Duration = Duration.ofHours(VIDEO_NOT_ACCEPTED_HOURS)
 
 /**
  * 原本の本文の上限（design D10（仮）。S-01 の `ORIGINAL_BODY_LIMIT` と同じ 1 GiB）。
@@ -37,6 +51,12 @@ interface OriginalTransport {
 
     /** 見出し `Ashiato-Contract-Version` に行の版を載せる `HEAD`（ST50 / D4）。見出しを付けられない偽物は [head] に落ちる */
     fun head(sha256: String, contractVersion: Int): Outcome = head(sha256)
+
+    /**
+     * 本文の大きさ [size]（一覧の値）も示す `HEAD`（`?size_bytes=`）。S-01 は空きからこれを引いた残りで断るかを決めるので、
+     * 空き不足で断っている間に、入らない動画を読んでから `PUT` で断られない（code.md R29）。示せない偽物は版つきの [head] に落ちる
+     */
+    fun head(sha256: String, contractVersion: Int, size: Long): Outcome = head(sha256, contractVersion)
 
     /** 見出しに行の版を載せる `PUT`（ST50 / D4） */
     fun put(sha256: String, length: Long, body: InputStream, contractVersion: Int): Outcome = put(sha256, length, body)
@@ -72,6 +92,17 @@ class OriginalEnvironment(
     val now: () -> Instant,
     /** 送る本文の上限（[ORIGINAL_BODY_LIMIT]。試験だけが小さくする） */
     val bodyLimit: Long = ORIGINAL_BODY_LIMIT,
+    /**
+     * S-01 が動画の原本を受け取るかの軽い問い合わせ（D13（仮）。code.md R20）。真は受け取る、偽は受け取らない（この change より前の S-01）、
+     * null は分からない（届かない・問い合わせを持たない）。分からなければ今までどおり本文を送り、`422 video_not_accepted` で待つ
+     */
+    val videosAccepted: () -> Boolean? = { null },
+    /**
+     * 端末の未送信に残っている写真・動画の記録の内容ハッシュの集合（CH33 D10（仮））。`409 record_missing` が返ったときに読み、
+     * [UNSENT_MEDIA_REUSE] の間は読み直さない。読み切れなかったら null（その間の 409 は数えも消しもしない。review/code.md R3）。
+     * 既定は空（記録が未送信に無いものとして今までどおり 7 日を数える）
+     */
+    val unsentMediaHashes: () -> Set<String>? = { emptySet() },
 )
 
 /** 1 行の送りの結果。 */
@@ -96,11 +127,14 @@ private sealed interface First {
 /**
  * 原本の送り手（design D9）。**1 つずつ**、`ready` の行を送る。
  *
- * - 順: `backlog = false` を `queued_at` の古い順、次に `backlog = true` を `date_added` の新しい順
- * - 通信: `backlog = false` はどの通信でも、`backlog = true` は従量制でない通信のときだけ
+ * - 順: 新しい画像 → 新しい動画 → 過去ぶんの画像 → 過去ぶんの動画（新しいものは `queued_at` の古い順、過去ぶんは `date_added` の新しい順）
+ * - 通信: `backlog = false` はどの通信でも、`backlog = true` は従量制でない通信のときだけ（動画も同じ。CH30 D2）
+ * - 動画を受け取らない前の S-01（`422 video_not_accepted`、または動画の本文の前の問い合わせ [OriginalEnvironment.videosAccepted] が偽）には、
+ *   24 時間は動画の行を飛ばす（画像は送る。D13（仮））
+ * - 一覧の大きさが上限を超える行は、`HEAD` の前に欠け `too_large` にして消す
  * - 送る前に `HEAD` で問い合わせる。受け取り済みなら**ファイルを読まずに**行を消す
  * - 2 回読む: 1 回目でハッシュを確かめ（記録のハッシュと違えば `changed`）、合えば 2 回目で読みながら `PUT`
- * - 応答ごとの扱いと試し直しの間隔は [put] と [headStep]。動画は行を持たないので送らない
+ * - 応答ごとの扱いと試し直しの間隔は [put] と [headStep]
  *
  * **写しは作らない**（Q4）。**位置の権限が無い間は何も開かない**（Q15）。
  * 1 回の [run] は送れるものが尽きるか、届かなくなるまで続く。同時に 2 本は走らない。
@@ -115,9 +149,39 @@ class OriginalUploader(
     private val canSend: () -> Boolean = { true },
     private val onOutcome: (Outcome) -> Unit = {},
 ) {
-    private val exchange = OriginalExchange(ledger, source, transport, reporter, env.now, env.bodyLimit, onOutcome)
+    /**
+     * `409` を受けたときに読んだ、未送信の記録の内容ハッシュと読んだ時刻（エポックミリ秒）。[UNSENT_MEDIA_REUSE] の間は使い回す
+     * （D10（仮）。読む間は未送信の錠を持つので、溜まりを送っている間に巡ごとに全部を読むと収集と送信を待たせる。review/code.md R13）。
+     * 集合が null なのは読み切れなかったとき
+     */
+    private var unsentRead: Pair<Long, Set<String>?>? = null
+
+    /** その内容ハッシュの記録が端末の未送信に残っているか。分からない（読み切れなかった）ときは null */
+    private fun recordStillUnsent(sha: String): Boolean? {
+        val at = env.now().toEpochMilli()
+        val read = unsentRead?.takeIf { (readAt, _) -> at - readAt in 0 until UNSENT_MEDIA_REUSE.toMillis() }
+            ?: (at to env.unsentMediaHashes()).also { unsentRead = it }
+        return read.second?.contains(sha)
+    }
+
+    private val exchange = OriginalExchange(
+        ledger,
+        source,
+        transport,
+        reporter,
+        env.now,
+        env.bodyLimit,
+        onOutcome,
+        ::recordStillUnsent,
+    )
     private val running = AtomicBoolean(false)
     private val backoff = HashMap<String, Backoff>()
+
+    /** この時刻（エポックミリ秒）まで動画の行を飛ばす。実行中だけ持つ（起動し直したら 1 回試し直す。D13（仮）） */
+    private var videoPausedUntilMs = Long.MIN_VALUE
+
+    /** S-01 が動画を受け取ると問い合わせで分かったか（実行中だけ。分かるまでは動画の本文の前に問い合わせる。D13（仮）） */
+    private var videosConfirmed = false
 
     /** いま [run] が走っている（呼び手が重ねて起こさないための目安） */
     val busy: Boolean get() = running.get()
@@ -185,6 +249,9 @@ class OriginalUploader(
                     Step.Settled -> Unit
                     is Step.Retry -> {
                         if (step.kind == CONTRACT_UNSUPPORTED) refused = true
+                        if (step.kind == VIDEO_NOT_ACCEPTED) {
+                            videoPausedUntilMs = env.now().toEpochMilli() + VIDEO_NOT_ACCEPTED_WAIT.toMillis()
+                        }
                         failures.merge(step.kind, 1, Int::plus)
                         scheduleRetry(row)
                         stopped = step.stop
@@ -206,10 +273,27 @@ class OriginalUploader(
     }
 
     private fun attempt(row: OriginalEntry): Step = try {
-        exchange.send(row)
+        videoGate(row) ?: exchange.send(row)
     } catch (_: IOException) {
         // 読んでいる途中で切れた。待てば戻りうるので欠けにしない
         Step.Retry("read_failed", stop = false)
+    }
+
+    /**
+     * 動画の本文を送る前に、S-01 が動画を受け取るかを軽い問い合わせで確かめる（D13（仮）。code.md R20）。
+     * 前の S-01 は 1 GiB までの本文を全部読んでから `422` を返すので、本文で確かめるとモバイル通信で 1 本ぶんを捨てる。
+     * 受け取らないと分かれば本文を送らずに待ちに入る。上限を超える行は本文を送らないので問い合わせない
+     */
+    private fun videoGate(row: OriginalEntry): Step? {
+        if (!row.isVideo() || videosConfirmed || row.size > env.bodyLimit) return null
+        return when (env.videosAccepted()) {
+            true -> {
+                videosConfirmed = true
+                null
+            }
+            false -> Step.Retry(VIDEO_NOT_ACCEPTED, stop = false)
+            null -> null
+        }
     }
 
     private fun scheduleRetry(row: OriginalEntry) {
@@ -221,12 +305,14 @@ class OriginalUploader(
     private fun next(tried: Set<String>, limit: Int): OriginalEntry? {
         val at = env.now().toEpochMilli()
         val metered = !env.unmetered()
+        val videoPaused = at < videoPausedUntilMs
         return ledger.ready()
             .asSequence()
             .filter { it.sha256 !in tried }
             // 記録を積んだ時の版が S-01 の答えより新しい行は送らない。**欠けにもしない**（D9）
             .filter { it.contractVersion <= limit }
             .filter { !(it.backlog && metered) }
+            .filter { !(videoPaused && it.isVideo()) }
             .filter { (backoff[it.sha256]?.nextAtMs ?: Long.MIN_VALUE) <= at }
             .minWithOrNull(ORDER)
     }
@@ -239,10 +325,11 @@ class OriginalUploader(
     private companion object {
         const val MAX_DOUBLINGS = 20
 
-        /** 新しいもの（`backlog = false`）を `queued_at` の古い順、次に過去ぶんを `date_added` の新しい順 */
+        /** 新しい画像 → 新しい動画 → 過去ぶんの画像 → 過去ぶんの動画。新しいものは `queued_at` の古い順、過去ぶんは `date_added` の新しい順 */
         val ORDER: Comparator<OriginalEntry> = Comparator { a, b ->
             when {
                 a.backlog != b.backlog -> if (a.backlog) 1 else -1
+                a.isVideo() != b.isVideo() -> if (a.isVideo()) 1 else -1
                 !a.backlog -> compareValuesBy(a, b, { it.queuedAt }, { it.sha256 })
                 else -> compareValues(b.dateAdded, a.dateAdded).takeIf { it != 0 } ?: a.sha256.compareTo(b.sha256)
             }
@@ -262,18 +349,24 @@ private class OriginalExchange(
     private val now: () -> Instant,
     private val bodyLimit: Long,
     private val onOutcome: (Outcome) -> Unit,
+    /** その内容ハッシュの記録が端末の未送信に残っているか（読んだ集合で答える。D10（仮））。分からなければ null */
+    private val recordStillUnsent: (String) -> Boolean?,
 ) {
-    fun send(row: OriginalEntry): Step {
-        headStep(row)?.let { return it }
-        return when (val first = hashFirst(row)) {
-            is First.Stop -> first.step
-            is First.Matched -> put(row, first.length)
+    fun send(row: OriginalEntry): Step =
+        // 一覧の大きさが上限を超える行は、`HEAD` も `PUT` も送らず欠けにする（上限を超える本文はサーバが受け取れないので、
+        // 受け取り済みのことは無い。届かない間も欠けの報告が積まれ、携帯が手元で数えて知らせられる。CH30 D16）
+        if (row.size > bodyLimit) {
+            settle(row, OriginalMissingReason.TOO_LARGE)
+        } else {
+            headStep(row) ?: when (val first = hashFirst(row)) {
+                is First.Stop -> first.step
+                is First.Matched -> put(row, first.length)
+            }
         }
-    }
 
     /** `HEAD`。続けてよければ null。 */
     private fun headStep(row: OriginalEntry): Step? = when (
-        val outcome = transport.head(row.sha256, row.contractVersion)
+        val outcome = transport.head(row.sha256, row.contractVersion, row.size)
     ) {
         is Outcome.Unreachable -> Step.Retry("unreachable", stop = true)
         is Outcome.Responded -> outcome.also(onOutcome).let {
@@ -289,8 +382,6 @@ private class OriginalExchange(
 
     /** 1 回目の読み。ハッシュを確かめて、読んだバイト数を返す。上限を超えたらそこで読むのをやめる。 */
     private fun hashFirst(row: OriginalEntry): First {
-        // 一覧の大きさが上限を超えていれば開かない（読み直しても受け取られない）
-        if (row.size > bodyLimit) return First.Stop(settle(row, OriginalMissingReason.TOO_LARGE))
         return when (val opened = source.open(row)) {
             is OriginalOpen.Opened -> firstRead(row, opened)
             else -> First.Stop(unopened(row, opened))
@@ -345,7 +436,11 @@ private class OriginalExchange(
         // 送っている途中で変わった（次の回の 1 回目で `changed` になる）か、S-01 が名前を決められなかった
         // （置き場の障害ではない）。どちらも欠けにせず行を残し、ほかの行は止めない
         HTTP_UNPROCESSABLE -> {
-            val kind = if (body.contains(NAME_REFUSED)) NAME_REFUSED else "hash_mismatch"
+            val kind = when {
+                body.contains(VIDEO_NOT_ACCEPTED) -> VIDEO_NOT_ACCEPTED
+                body.contains(NAME_REFUSED) -> NAME_REFUSED
+                else -> "hash_mismatch"
+            }
             Step.Retry(kind, stop = false)
         }
         HTTP_TOO_LARGE -> settle(row, OriginalMissingReason.TOO_LARGE)
@@ -353,8 +448,15 @@ private class OriginalExchange(
         else -> Step.Retry("server_$status", stop = true)
     }
 
-    /** `409 record_missing`: 同じ間隔で試し直し、最初の 409 から 7 日続いたら欠けにする。 */
+    /**
+     * `409 record_missing`: 同じ間隔で試し直し、最初の 409 から 7 日続いたら欠けにする。
+     * 記録が未送信に残っている間は待ちで、数え始めた `missingSince` も消す（記録が届いた後の 409 だけを 7 日数える。D10（仮））。
+     */
     private fun recordMissing(row: OriginalEntry): Step {
+        val unsent = recordStillUnsent(row.sha256)
+        if (unsent == true && row.missingSince != null) ledger.clearMissingSince(row.sha256)
+        // 未送信にある（待ち）か、読み切れず分からない（数え始めも打ち切りもしない。R3）なら試し直すだけ
+        if (unsent != false) return Step.Retry("record_missing", stop = false)
         val at = now().toEpochMilli()
         val since = row.missingSince ?: at.also { ledger.markMissingSince(row.sha256, it) }
         return if (at - since >= RECORD_MISSING_GIVE_UP.toMillis()) {
@@ -377,6 +479,11 @@ private class OriginalExchange(
         const val NAME_REFUSED = "name_refused"
     }
 }
+
+/** 動画を受け取らない前の S-01 の `422` の本文の語（`crates/server` の `media.rs`）。行を消さず欠けにもしない */
+private const val VIDEO_NOT_ACCEPTED = "video_not_accepted"
+
+private fun OriginalEntry.isVideo(): Boolean = source == MEDIA_VIDEO_SOURCE
 
 /** 426 の試し直しの種別（ログと状態の理由に使う） */
 private const val CONTRACT_UNSUPPORTED = "contract_unsupported"

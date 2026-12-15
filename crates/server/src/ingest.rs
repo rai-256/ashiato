@@ -9,6 +9,10 @@ pub const DEFAULT_UNIT_SYSTEM: &str = "si";
 /// 座標系の既定。同上。
 pub const DEFAULT_CRS: &str = "EPSG:4326";
 
+/// `/ingest` が受け取る本文の上限（バイト）。枠組みの既定に頼らず明示する（CH34 D3）。
+/// 収集アプリ側の同名の定数と同じ値で、共有の材料 `docs/contracts/ingest-limits.json` が固定する。
+pub const INGEST_BODY_LIMIT_BYTES: usize = 2_097_152;
+
 /// 由来の分類。**この 3 つ以外は受け取り時に 400 で落とす**（design D5）。
 pub const ORIGINS: [&str; 3] = ["collected", "authored", "derived"];
 

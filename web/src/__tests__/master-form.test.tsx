@@ -308,6 +308,16 @@ describe("「書く」のフォーム", () => {
     expect(screen.getByLabelText<HTMLInputElement>("補足").value).toBe("引っ越した");
   });
 
+  it("知らない種別は主張の文に出さず、「詳しく」の中だけに出す", async () => {
+    serve(empty(), () => refused("something_new"));
+    await openForm();
+    fill("東京都", "2026", "9");
+    fireEvent.click(screen.getByRole("button", { name: "積む" }));
+    await screen.findByTestId("write-problem");
+    expect(screen.getByTestId("write-problem").textContent).toBe("受け付けられませんでした");
+    expect(screen.getByTestId("why-details").textContent).toContain("something_new");
+  });
+
   // Scenario: 届かなかったとき入力が残り届かなかったと出る
   /** **断られたときの文と違うもの**（spec）—— 混ぜると、本人は入力を直そうとして直らない。 */
   it("届かなかったら、断られたときとは違う文が出て入力が残る", async () => {
@@ -402,6 +412,21 @@ describe("種類を足す・名前を変える", () => {
 
     await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
     expect(screen.getByTestId("name-form")).toBeTruthy();
+  });
+
+  it("知らない種別は名前の欄でも「詳しく」の中だけに出す", async () => {
+    vi.stubGlobal("fetch", (path: string) => {
+      if (path === "/api/attributes") return Promise.resolve(ok(empty()));
+      return Promise.resolve({ ok: false, status: 400, json: () => Promise.resolve({ error: "something_new" }) } as Response);
+    });
+    render(<MasterView />);
+    await waitFor(() => expect(screen.queryByTestId("master-loading")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "種類を足す" }));
+    fireEvent.change(screen.getByLabelText("種類を足す"), { target: { value: "副業" } });
+    fireEvent.click(screen.getByRole("button", { name: "決める" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("受け付けられませんでした");
+    expect(screen.getByTestId("why-details").textContent).toContain("something_new");
   });
 });
 

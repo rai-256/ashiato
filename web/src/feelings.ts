@@ -9,6 +9,7 @@
 import { WEB_VERSION } from "./buildStamp";
 import { msg } from "./messages";
 import { isRealDate, type DayEntry } from "./stays";
+import type { WithheldBy } from "./timeline";
 
 const M = msg("feel");
 
@@ -39,6 +40,10 @@ export interface Feeling {
   ingested_at: string;
   phase: Phase;
   target_stay: string | null;
+  /** 出さない印があるか（印で絞らない。ST24 / D9） */
+  withheld?: boolean;
+  /** 印の付き方。`user`: 1 件で付けた / `user:span`: 滞在の印で付いた / 印が無ければ null（ST24 / D16・D32） */
+  withheld_by?: WithheldBy | null;
 }
 
 export interface Latest {

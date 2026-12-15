@@ -18,13 +18,14 @@ const MAX_STATUS_JSON_BYTES: usize = 64 * 1024;
 const MAX_OUTCOMES_JSONL_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ReadFileError {
+pub(crate) enum ReadFileError {
     Missing,
     Unreadable,
     TooLarge,
 }
 
-fn read_bounded(path: &Path, max_bytes: usize) -> Result<Vec<u8>, ReadFileError> {
+/// `max_bytes` までのファイルを読む。超えるものは読まない。
+pub(crate) fn read_bounded(path: &Path, max_bytes: usize) -> Result<Vec<u8>, ReadFileError> {
     let file = File::open(path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             ReadFileError::Missing

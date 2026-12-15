@@ -199,7 +199,7 @@ data class ContractReasons(
     /** 理由が（e）だけか（知らせの文言を分ける。D22） */
     val onlyUnreadable: Boolean get() = unreadableLong && !(ahead || noEndpoint || refused || rejected)
 
-    /** 待っているときの案内（待っていなければ null。画面・通知・7 日前の知らせが使う。D6） */
+    /** 待っているときの案内（待っていなければ null。画面・通知が使う。D6） */
     val headline: String? get() = if (waiting) {
         contractHeadline(onlyUnreadable)
     } else {
@@ -299,7 +299,7 @@ class ContractGate(
             ContractAnswer.Unreadable -> {
                 // known は立てない（R3）。24 時間に満たない読めない答えで「待っていない」と決めると、出ていた通知と画面の行が消える
                 // 数え始めが今より後（時計が先へ進んでいた間に数え始めた）なら今へ置き直す。置き直さないと時計が戻った後は
-                // 何日経っても 24 時間に届かず、促されないまま 90 日で捨てる（code-verify R18。design D25（仮））。
+                // 何日経っても 24 時間に届かず、促されないまま送らずに溜まり続ける（code-verify R18。design D25（仮））。
                 // 読める答え以外で数え始めを動かすのはここだけ
                 val since = minOf(store.unreadableSinceMs ?: Long.MAX_VALUE, now.toEpochMilli())
                 setUnreadableSince(since)
@@ -316,23 +316,6 @@ class ContractGate(
             log(Telemetry.line("contract_wait_save_failed", source = null, error = it.javaClass.simpleName))
         }
     }
-}
-
-/**
- * 7 日前の知らせへ添える案内。再起動の後は理由がメモリに無い（[ContractGate.decided] が偽）ので、
- * 確かめるまでは画面の行と同じ SharedPreferences の写しに頼る（D6・D24（仮））。
- */
-fun contractHeadlineFor(gate: ContractGate, store: ContractWaitStore): String? =
-    if (gate.decided) {
-        withChannelMismatch(gate.reasons.headline, gate.channelMismatch, gate.localChannel)
-    } else {
-        withChannelMismatch(store.notice?.headline, store.channelMismatch, gate.localChannel)
-    }
-
-/** 案内に、系統の食い違いの案内を「。」で継ぎ足す（どちらか片方だけならそれだけ。両方無ければ null）。 */
-private fun withChannelMismatch(headline: String?, mismatch: Boolean, local: Channel): String? {
-    val channel = if (mismatch) channelMismatchHeadline(local) else null
-    return listOfNotNull(headline, channel).takeIf { it.isNotEmpty() }?.joinToString("。")
 }
 
 /**

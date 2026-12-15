@@ -104,6 +104,65 @@ fn ensure_no_cleartext_off_loopback(base_url: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// 置き場の根を決める（環境 → 自動起動の台本の行 → `%LOCALAPPDATA%\ashiato\collector`）。
+/// **何も書かない・作らない**（CH37 D11。定期起動が置き場を作る前に見る）。
+fn resolve_state_dir(
+    get: &impl Fn(&str) -> Option<String>,
+    script_vars: &[(String, String)],
+) -> anyhow::Result<std::path::PathBuf> {
+    let state_dir = get("ASHIATO_STATE_DIR")
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            script_vars
+                .iter()
+                .find(|(name, _)| name == "ASHIATO_STATE_DIR")
+                .map(|(_, value)| value.clone())
+        })
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            get("LOCALAPPDATA")
+                .filter(|value| !value.trim().is_empty())
+                .map(|value| std::path::PathBuf::from(value).join("ashiato/collector"))
+        })
+        .with_context(|| {
+            "LOCALAPPDATA が読めず、ASHIATO_STATE_DIR も無いため置き場を決められない"
+        })?;
+    anyhow::ensure!(
+        state_dir.is_absolute(),
+        "収集アプリの置き場は絶対パスでなければならない"
+    );
+    Ok(state_dir)
+}
+
+/// 起動のたびの置き場（系統の分けまで済んだもの）を、**書き込みを伴わずに**読む。
+/// `Config::from_sources` と同じ規則で、置き場も端末の識別子も作らない。
+pub fn read_state_dir(
+    args: &[String],
+    get: impl Fn(&str) -> Option<String>,
+    startup_script: Option<&str>,
+    channel: Channel,
+) -> anyhow::Result<std::path::PathBuf> {
+    let marked = args.iter().any(|arg| arg == "--config-from-env")
+        || get("ASHIATO_CONFIG_FROM_ENV").as_deref() == Some("1");
+    let root = if marked {
+        let dir = get("ASHIATO_STATE_DIR")
+            .filter(|v| !v.trim().is_empty())
+            .map(std::path::PathBuf::from)
+            .with_context(|| "ASHIATO_STATE_DIR が無い")?;
+        anyhow::ensure!(dir.is_absolute(), "ASHIATO_STATE_DIR は絶対パスで書く");
+        dir
+    } else {
+        let vars = startup_script
+            .map(crate::autostart::read_vars)
+            .unwrap_or_default();
+        resolve_state_dir(&get, &vars)?
+    };
+    Ok(match channel {
+        Channel::Dev => root.join("dev"),
+        Channel::Official => root,
+    })
+}
+
 impl Config {
     /// 起動の印に応じて環境変数または利用者の置き場から読む。系統は入口が版番号から 1 回だけ決めて渡す（ST54 D1）。
     pub fn from_launch(args: &[String], channel: Channel) -> anyhow::Result<Self> {
@@ -138,22 +197,7 @@ impl Config {
                 .find(|(name, _)| name == key)
                 .map(|(_, value)| value.clone())
         };
-        let state_dir = get("ASHIATO_STATE_DIR")
-            .filter(|value| !value.trim().is_empty())
-            .or_else(|| script_value("ASHIATO_STATE_DIR"))
-            .map(std::path::PathBuf::from)
-            .or_else(|| {
-                get("LOCALAPPDATA")
-                    .filter(|value| !value.trim().is_empty())
-                    .map(|value| std::path::PathBuf::from(value).join("ashiato/collector"))
-            })
-            .with_context(|| {
-                "LOCALAPPDATA が読めず、ASHIATO_STATE_DIR も無いため置き場を決められない"
-            })?;
-        anyhow::ensure!(
-            state_dir.is_absolute(),
-            "収集アプリの置き場は絶対パスでなければならない"
-        );
+        let state_dir = resolve_state_dir(&get, &script_vars)?;
 
         let is_dev = channel == Channel::Dev;
         let release_dir = state_dir.clone();

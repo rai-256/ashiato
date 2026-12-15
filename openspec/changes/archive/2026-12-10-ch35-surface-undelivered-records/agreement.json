@@ -1,0 +1,58 @@
+{
+  "status": "accepted",
+  "digest": "1d2bb097b53261b12b2a879cab561e1c1a4848b51d97c6ede57a0850289f5ded",
+  "head": "21e687df792bb3436060011855160c2824031a9c",
+  "answers": "deep-answers-6.txt",
+  "picked": "合意する",
+  "notes": [],
+  "at": "2026-12-08T10:04:53Z",
+  "minor_accepted": [
+    {
+      "id": "IMP-01",
+      "severity": "medium",
+      "title": "前の版へ戻すと、止めた収集アプリを見張りのタスクが毎時起こす"
+    },
+    {
+      "id": "IMP-02",
+      "severity": "medium",
+      "title": "前の版からの 1 回目の更新では見張りが入らない"
+    },
+    {
+      "id": "IMP-03",
+      "severity": "medium",
+      "title": "CH33 は携帯の未送信の通知を別の測り方で決めた"
+    },
+    {
+      "id": "IMP-04",
+      "severity": "medium",
+      "title": "見張りが動く前提はまだ実機で確かめていない"
+    },
+    {
+      "id": "IMP-06",
+      "severity": "medium",
+      "title": "見張りのタスクを消す経路が収集アプリに無い"
+    },
+    {
+      "id": "IMP-07",
+      "severity": "medium",
+      "title": "送れない状態から完全に止まっても、音は鳴り直さない"
+    },
+    {
+      "id": "IMP-05",
+      "severity": "low",
+      "title": "サーバを前の版へ戻すと 2 列の値が消える"
+    }
+  ],
+  "carried": [
+    {
+      "from": "a4450a26be82e7d7525660f8c8a76dda8208965cd174f18e6bef96b14566e5a3",
+      "because": [
+        "D17",
+        "D6",
+        "D7",
+        "Q6"
+      ],
+      "at": "2026-12-08T06:28:28Z"
+    }
+  ]
+}

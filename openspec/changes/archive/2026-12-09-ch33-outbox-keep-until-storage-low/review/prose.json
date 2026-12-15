@@ -1,0 +1,24 @@
+{
+ "tool": "yomiyasu",
+ "version": "2.4.0",
+ "source": "prose.final.md",
+ "fields": 113,
+ "applied": [
+  "uses[U1].steps[2].do",
+  "points[keep.3].text",
+  "features[report].tldr",
+  "impact.findings[IMP-02].text"
+ ],
+ "kept": [
+  {
+   "field": "impact.findings[IMP-05].text",
+   "why": [
+    "否定の言い方の数が変わった（2 → 3）"
+   ],
+   "old": "「サーバに届いていません」を抑えるのは原因の知らせの条件が続く間で、その知らせを実際に出せたかは見ない。原因の知らせの通知チャネルを切っていると、11 日気づかなかったのと同じ無音になる。",
+   "new": "「サーバに届いていません」を抑えるのは原因の知らせの条件が続く間で、その知らせを実際に出せたかは見ない。原因の知らせの通知チャネルを切っていると、11 日気づかなかったときと同じく、どの知らせも出ない。"
+  }
+ ],
+ "missing": [],
+ "unknown": []
+}

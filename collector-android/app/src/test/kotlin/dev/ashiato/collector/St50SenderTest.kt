@@ -345,26 +345,44 @@ class St50SenderTest {
         )
     }
 
-    // Scenario: 契約の版で残した記録も 90 日を超えると捨てられ、破棄として報告される
+    // Scenario: 契約の版で残した記録も期限では捨てられない
     @Test
-    fun `版で送れず残した記録も積んでから 90 日を超えると Retention が捨て、破棄の報告が作られる`() {
+    fun `版で送れず残した記録は積んでから 120 日を超えても、空きが下限より多ければ捨てられない`() {
         val v = versioned()
         v.version = 2
         v.outbox.add(req("ahead"))
-        val transport = FakeTransport(acceptAll())
-        // 版 1 の S-01 の下で何度送ろうとしても残る
-        sender(v.outbox, transport).flush(ContractAnswer.Version(1))
+        sender(v.outbox, FakeTransport(acceptAll())).flush(ContractAnswer.Version(1))
         assertEquals(listOf("ahead"), v.outbox.snapshot().map { it.id })
-        assertTrue(transport.posts.isEmpty())
 
-        st.clock.advance(AgeClock.DAY_MS * 90 + 60_000)
-        val dropped = Retention(v.outbox, st.ledger, st.age::now).enforce()
+        st.clock.advance(AgeClock.DAY_MS * 120)
+        val space = FakeSpace.withFloor(floor = 10_000, free = 20_000)
+        val dropped = Retention(v.outbox, st.ledger, space).enforce()
 
-        assertEquals(1, dropped)
-        assertEquals(0, v.outbox.size())
+        assertEquals(0, dropped)
+        assertEquals(listOf("ahead"), v.outbox.snapshot().map { it.id })
+        assertTrue(st.ledger.drafts().isEmpty())
+    }
+
+    // Scenario: 契約の版で残した記録も、空きが足りないときは捨てられ破棄として報告される
+    @Test
+    fun `版で送れず残した記録も、空きが足りないときは古い順に捨てられ理由 bytes の破棄の報告が作られる`() {
+        val v = versioned()
+        v.version = 2
+        repeat(20) { v.outbox.add(req("ahead-$it")) }
+        sender(v.outbox, FakeTransport(acceptAll())).flush(ContractAnswer.Version(1))
+        val live = v.outbox.bytes()
+        assertEquals(20, v.outbox.size())
+
+        // 不足分 = 未送信の半分
+        val space = FakeSpace.withFloor(floor = 10_000, free = 10_000 - live / 2)
+        val dropped = Retention(v.outbox, st.ledger, space).enforce()
+
+        assertTrue(dropped in 1..19)
+        // 古い順に捨てる —— 残るのは後から積んだ記録（Task 2 F4。review/code.md R34）
+        assertEquals((dropped until 20).map { "ahead-$it" }, v.outbox.snapshot().map { it.id })
         val draft = st.ledger.drafts().single()
-        assertEquals("age", draft.reason)
-        assertEquals(1, draft.count)
+        assertEquals("bytes", draft.reason)
+        assertEquals(dropped, draft.count)
     }
 
     private fun prefs() = ApplicationProvider.getApplicationContext<Application>()

@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 die() { echo "NG: $*" >&2; exit 1; }
 usage() {
-  echo "使い方: $0 source [<Cargo.toml>]|major|check <版番号>|code <版番号>|order|plan <印>|nightly-plan|number <commit>|--self-test" >&2
+  echo "使い方: $0 source [<Cargo.toml>]|major|check <版番号>|code <版番号>|order|nightly-plan|number <commit>|--self-test" >&2
   exit 2
 }
 
@@ -127,30 +127,6 @@ main_ref() {
   else
     die "main の参照が無い"
   fi
-}
-
-plan() {
-  local tag=${1:-} commit main version numbers name
-  [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.([1-9]|[1-8][0-9]|9[0-8]))?$ ]] || die "印の形が違う: $tag"
-  require_full_history
-  commit=$(git rev-parse --verify "refs/tags/$tag^{commit}" 2>/dev/null) || die "印が無い: $tag"
-  version=${tag#v}
-  check_version "$version" >/dev/null
-  main=$(main_ref)
-  git merge-base --is-ancestor "$commit" "$main" || die "印の commit が main の祖先でない"
-  # 移る間（ST62・ST63 まで）の D11: 印の commit に番号の印 build-<番号> があり、印の 3 つの数字が同じときだけ通す
-  numbers=
-  while IFS= read -r name; do
-    [[ "$name" =~ ^build-[0-9]+\.[0-9]+\.[0-9]+$ ]] && numbers+=" ${name#build-}"
-  done < <(git tag --points-at "$commit" --list 'build-*')
-  [[ -n "$numbers" ]] || die "印の commit に番号が無い: $tag"
-  [[ " $numbers " == *" ${version%%-*} "* ]] || die "印の版とその commit の番号が違う: $version（番号${numbers}）"
-  local channel=release prerelease=false
-  [[ "$version" == *-beta.* ]] && { channel=beta; prerelease=true; }
-  echo "channel=$channel"
-  echo "version=$version"
-  echo "version_code=$(version_code "$version")"
-  echo "prerelease=$prerelease"
 }
 
 # D11（移る間。ST62・ST63 まで）: main の HEAD でなく、main の first-parent の上で最も大きい番号の commit を組む
@@ -464,46 +440,10 @@ self_test() {
   echo 'CREATE TABLE init();' > "$t/migrations/202601010000_init.sql"
   git -C "$t" init -q; git -C "$t" config user.email t@example.com; git -C "$t" config user.name t
   git -C "$t" add .; git -C "$t" commit -q -m base; base=$(git -C "$t" rev-parse HEAD); git -C "$t" branch main; git -C "$t" tag build-0.4.0
-  git -C "$t" tag v0.4.0
-  echo "== Scenario: 正式版の印は、通常のリリースと判定される"; out=$(cd "$t" && tools/release/version.sh plan v0.4.0); grep -q 'channel=release' <<<"$out"; grep -q 'version=0.4.0' <<<"$out"
-  echo "== Scenario: ベータ版の印で、先行公開のリリースになる"; git -C "$t" tag v0.4.0-beta.2; out=$(cd "$t" && tools/release/version.sh plan v0.4.0-beta.2); grep -q 'channel=beta' <<<"$out"
-  git -C "$t" tag v0.4.0-beta.98; out=$(cd "$t" && tools/release/version.sh plan v0.4.0-beta.98); grep -q 'version_code=40000' <<<"$out"
-  echo "== Scenario: 印の版とその commit の番号が違えば公開しない"; git -C "$t" tag v0.5.0-beta.1
-  if out=$(cd "$t" && tools/release/version.sh plan v0.5.0-beta.1 2>&1); then return 1; fi
-  grep -q '番号が違う' <<<"$out" || return 1
-  echo "== Scenario: main の祖先でない commit の印は公開しない"; git -C "$t" checkout -qb other; echo x > "$t/x"; git -C "$t" add x; git -C "$t" commit -q -m other; git -C "$t" tag v0.4.0-beta.3
-  if out=$(cd "$t" && tools/release/version.sh plan v0.4.0-beta.3 2>&1); then return 1; fi
-  grep -q '祖先でない' <<<"$out" || return 1
-  echo "== Scenario: 決めた形でない印は、どのチャンネルにも配らない"; for version in v0.4.0-rc.1 v0.4 release-0.4.0 v0.4.0-beta.99; do
-    if (cd "$t" && tools/release/version.sh plan "$version" >/dev/null 2>&1); then return 1; fi
-  done
-  git -C "$t" checkout -q main; git clone -q --depth=1 "file://$t" "$work/shallow"; echo "== Scenario: 浅い木では、印の判定は通らない"
-  if out=$(cd "$work/shallow" && tools/release/version.sh plan v0.4.0 2>&1); then return 1; fi
-  grep -q '履歴が浅い' <<<"$out" || return 1
-
   ordered=$(printf '%s\n' v0.4.0 v0.4.0-beta.10 v0.4.0-beta.9 v0.4.0-beta.2 | (cd "$t" && tools/release/version.sh order))
   [[ "$ordered" == $'v0.4.0-beta.2\nv0.4.0-beta.9\nv0.4.0-beta.10\nv0.4.0' ]] || return 1
-  git clone -q "file://$t" "$work/no-main"; git -C "$work/no-main" checkout -qb test-no-main; git -C "$work/no-main" branch -D main >/dev/null; git -C "$work/no-main" update-ref -d refs/remotes/origin/main
-  if out=$(cd "$work/no-main" && tools/release/version.sh plan v0.4.0 2>&1); then return 1; fi
-  grep -q 'main の参照が無い' <<<"$out" || return 1
-
-  echo "== Scenario: 修正の枝の印も、main の祖先でなければ公開しない"
-  git -C "$t" tag v0.3.0 "$base"; git -C "$t" checkout -q -b release/0.3 v0.3.0
-  echo fix > "$t/fix"; git -C "$t" add fix; git -C "$t" commit -q -m hotfix; git -C "$t" tag v0.3.1
-  if out=$(cd "$t" && tools/release/version.sh plan v0.3.1 2>&1); then return 1; fi
-  grep -q '祖先でない' <<<"$out" || return 1
-  # CI と同じ形: clone した側で refs/remotes/origin/release/0.3 の先を印で取る
-  git clone -q "file://$t" "$work/hotfix-clone"; git -C "$work/hotfix-clone" checkout -q --detach v0.3.1
-  if out=$(cd "$work/hotfix-clone" && tools/release/version.sh plan v0.3.1 2>&1); then return 1; fi
-  grep -q '祖先でない' <<<"$out" || return 1
-  git -C "$t" checkout -q main
-  echo "== Scenario: 番号の無い commit の印は公開しない"
+  # 番号の無い commit を main の先に足す（開発版の判定が、番号の印を持つ commit だけを見ることの確かめに使う）
   echo z > "$t/z"; git -C "$t" add z; git -C "$t" commit -q -m no-number
-  git -C "$t" tag -d v0.4.0 >/dev/null; git -C "$t" tag v0.4.0
-  if out=$(cd "$t" && tools/release/version.sh plan v0.4.0 2>&1); then return 1; fi
-  grep -q '印の commit に番号が無い' <<<"$out" || return 1
-
-  git -C "$t" tag -d v0.4.0 >/dev/null
   # 開発版の判定は、番号の印を持つ commit だけを見る。基の番号は 0.3.9 に付け替える
   git -C "$t" tag -d build-0.4.0 >/dev/null; git -C "$t" tag build-0.3.9 "$base"
   git -C "$t" tag nightly "$base"; echo "== Scenario: nightly が最新の番号の commit を指していれば、開発版を作らない"; out=$(cd "$t" && ASHIATO_NIGHTLY_PUBLISH=on GITHUB_EVENT_NAME=workflow_dispatch tools/release/version.sh nightly-plan); grep -q 'build=no' <<<"$out"
@@ -533,7 +473,6 @@ case "${1:-}" in
   check) [[ $# == 2 ]] || usage; check_version "$2" ;;
   code) [[ $# == 2 ]] || usage; version_code "$2" ;;
   order) order_versions ;;
-  plan) [[ $# == 2 ]] || usage; plan "$2" ;;
   nightly-plan) nightly_plan ;;
   number) [[ $# == 2 ]] || usage; number "$2" ;;
   --self-test) self_test ;;

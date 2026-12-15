@@ -1,0 +1,76 @@
+{
+  "title": "確認バッチ 20261206-0250",
+  "subtitle": "CH32 main の CI を後の push で取り消さず、番号の付いた組み立てを必ず作る / CH29 サーバが原本などの既定の置き場を無ければ作る",
+  "note": [
+    "選んだら一番下の「回答をコピー」を押して、セッションに貼り戻してください。通らなかったものは補足に「何が違ったか」を 1 行。",
+    "CH32 はこの change は振る舞いを変えない（確認の項目なし。気になれば `scripts/hx show CH32`（操作盤の「確認バッチで見る」）で前後の比較を足して作り直す）",
+    "録画: 撮っていない —— このバッチの Story（CH32 CH29）に録画のシナリオが無い"
+  ],
+  "questions": [
+    {
+      "id": "CH32-T4.1",
+      "topic": "CH32 4.1",
+      "kind": "check",
+      "question": "確認バッチで本人に聞く（main の上でしか見えないもの。merge の後に見る）:",
+      "why": "CH32 の tasks.md「人間の確認待ち」。機械で代われない",
+      "context": "",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "手順どおりに確かめて、成り立った"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "成り立たなかった。補足に何が違ったかを書く"
+        },
+        {
+          "label": "確認できない（まだ）",
+          "detail": "実データや期日が要る。持ち越しの一覧に残る（見られるようになったら操作盤で「次の確認に入れる」）"
+        }
+      ]
+    },
+    {
+      "id": "CH29-T9.1",
+      "topic": "CH29 9.1",
+      "kind": "check",
+      "question": "配った形の確かめ（確認バッチ）: この change を含む組み立ての配る道具（`tools/release/`）で上げた本人の PC のサーバで（入れ方は本人が別に承認する。上げた版の commit を確認バッチの手順書で示す）、",
+      "why": "CH29 の tasks.md「人間の確認待ち」。機械で代われない",
+      "context": "",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "手順どおりに確かめて、成り立った"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "成り立たなかった。補足に何が違ったかを書く"
+        },
+        {
+          "label": "確認できない（まだ）",
+          "detail": "実データや期日が要る。持ち越しの一覧に残る（見られるようになったら操作盤で「次の確認に入れる」）"
+        }
+      ]
+    },
+    {
+      "id": "CH29-B",
+      "topic": "CH29 不具合の直し",
+      "kind": "check",
+      "question": "CH29「サーバが原本などの既定の置き場を無ければ作る」: 正典の Scenario「インストールした形では、設定が無ければ状態の置き場の media に置く」の手順どおりに動くか",
+      "why": "仕様がもう言っている不具合の直し（軽い路）。直す前に落ち、直した後に通った試験の記録がある",
+      "context": "Scenario: openspec/specs/device-collection/spec.md\n- **WHEN** 置き場の設定が無いインストールした形の S-01 に、写真の原本が届く\n- **THEN** 原本は `C:\\ProgramData\\ashiato\\media` の下の撮影の年/月のフォルダに置かれ、サービスのアカウントのプロファイルの下には何も置かれない\n直す前: 1.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch29_installed_media_default'` が FAIL（2026-12-05T09:47:18+00:00・本番のコードは base のまま）\n直した後: 1.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch29_installed_media_default'` が PASS（2026-12-05T09:53:23+00:00）",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "このままでいい"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "違う。補足に何が・どこで"
+        }
+      ]
+    }
+  ],
+  "quiet": [
+    "CH32"
+  ]
+}

@@ -38,6 +38,8 @@ class OutageNotifier(private val context: Context, private val log: (String) -> 
         val notification = NotificationCompat.Builder(context, CHANNEL)
             .setContentTitle(TITLE)
             .setContentText(body(outages))
+            // 1 行に切られると 2 件目以降が見えない（D11 は 1 件ごとに 1 行）。広げれば全部読める
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body(outages)))
             .setSmallIcon(android.R.drawable.stat_notify_error)
             .setSilent(!sound)
             .build()
@@ -67,9 +69,10 @@ class OutageNotifier(private val context: Context, private val log: (String) -> 
         private val DAY_ZONE: ZoneId = ZoneId.of("Asia/Tokyo")
         private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("MM/dd HH:mm")
 
-        /** `位置（最後 10/12 08:15）、写真（最後 10/11 22:00）` */
-        fun body(outages: List<Outage>): String = outages.joinToString("、") {
-            "${it.displayName}（最後 ${STAMP.format(it.lastAliveAt.atZone(DAY_ZONE))}）"
+        /** 1 件ごとに 1 行（D11）: `位置: 10/12 08:15 から途切れています` / `位置: 10/12 08:15 から送れていません` */
+        fun body(outages: List<Outage>): String = outages.joinToString("\n") {
+            val ending = if (it.reason == OutageReason.NotSending) "から送れていません" else "から途切れています"
+            "${it.displayName}: ${STAMP.format(it.lastAliveAt.atZone(DAY_ZONE))} $ending"
         }
     }
 }

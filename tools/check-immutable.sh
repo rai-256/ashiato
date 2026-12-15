@@ -175,12 +175,14 @@ psql -c "INSERT INTO core.heartbeat
                  '{\"alive\":true}');" >/dev/null
 
 # Scenario: 格納された生存信号は書き換えられない
-for col in raw content_hash received_at emitted_at capturable blockers attempts successes device_id user_id id; do
+# CH35: 未送信の 2 列（unsent_records・unsent_oldest_enqueued_at）も not_sending の判定の材料で、後から直せないことが前提（review/code.md R2）
+for col in raw content_hash received_at emitted_at capturable blockers attempts successes device_id user_id id \
+           unsent_records unsent_oldest_enqueued_at; do
   case "$col" in
-    received_at|emitted_at) val="'2000-01-01T00:00:00Z'" ;;
+    received_at|emitted_at|unsent_oldest_enqueued_at) val="'2000-01-01T00:00:00Z'" ;;
     capturable)             val="false" ;;
     blockers)               val="ARRAY['forged']" ;;
-    attempts|successes)     val="0" ;;
+    attempts|successes|unsent_records) val="0" ;;
     user_id)                val="'11111111-1111-4111-8111-111111111111'" ;;
     id)                     val="'55555555-5555-4555-8555-555555555555'" ;;
     *)                      val="'forged'" ;;
@@ -884,7 +886,9 @@ left=$(psql -c "SELECT count(*) FROM core.export_ledger WHERE export_id='$EXPORT
 # ST49: 作った部品の版の 3 列は、「収集した」記録だけを門が見る（前の版を同じまとまりに積んだときだけ書き換えられる。
 # design D21（仮）。検査は tools/check-immutable.d/202610251000_st49-record-component-version.sh）。本人が書いた・派生させた記録の
 # 版は門の対象外（`OLD.origin <> 'collected'` は素通し）なので、ここでは開けている側に数える。
-open_cols="sensitivity deleted_at deleted_by collector_version web_version server_version"  # FR-50 / PERM-2 で開ける
+# ST24: 出さない印の 2 列は付け外しの UPDATE で書き換えるので開けている側（錠の関数は変えない。D5。
+# 台帳との同時書きは tools/check-immutable.d/202612030900_st24-withhold.sh と withhold の API が見る）。
+open_cols="sensitivity deleted_at deleted_by collector_version web_version server_version withheld_at withheld_by"  # FR-50 / PERM-2 で開ける
 # ST50: 記録の契約の版は門（require_version_or_ledger）が見る —— 検査は tools/check-immutable.d/202610300030_st50-contract-version.sh
 gated_cols="raw payload content_hash contract_version"   # 門が消去の形と台帳だけを通す
 frozen_cols="id user_id logical_source external_id device_id origin event_time ingest_time
@@ -1235,6 +1239,9 @@ ST03_UP=(202609120940_source_columns 202609120941_event_columns 202609120942_ded
 psql -c "DROP SCHEMA core CASCADE;" >/dev/null
 for m in "${MIGS[@]}"; do psql < "migrations/$m.sql" >/dev/null; done
 down_fail=0
+# **ST38 の書き出し用の読み出しを、さらにその前に戻す**（最後に足した版。論理ソースの列を読むので、先に戻さないと ST03 の戻しが依存で落ちる）
+psql < "migrations/202612031300_source_export_view.down.sql" >/dev/null 2>&1 \
+  || { echo "  NG 202612031300_source_export_view.down.sql が当たらない"; fail=1; down_fail=1; }
 # **ST23 の本文ごと消す操作をいちばん先に戻す**（最後に足した版。core.stay_erased_purge が ST41 の end_time を読むので、
 # これを戻さないと ST41 の戻しが依存で落ちる）。戻して進め直せること、2 回目の戻しも当たることまで見る
 psql < "migrations/202610240500_record_purge.down.sql" >/dev/null 2>&1 \

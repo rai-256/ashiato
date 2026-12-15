@@ -35,6 +35,10 @@ pub struct Outbox<T> {
     /// **行そのものには書かない** —— 行は送る形のままで、知らない欄は S-01 に送り返される（ST49 D3（仮））ので
     /// 欄を足すと `unknown_field` で断られる。控えに無い行（控えを書く前に積んだ・控えを書けなかった）は持たない
     enqueued: HashMap<uuid::Uuid, DateTime<Utc>>,
+    /// 控えの追記が失敗している間 true（成功すると戻る）
+    enq_failing: bool,
+    /// 控えの追記が書けていた状態から書けなくなった（[`Self::take_enqueued_failure`] が 1 回だけ返す）
+    enq_newly_failed: bool,
 }
 
 impl<T: Outboxable> Outbox<T> {
@@ -94,6 +98,8 @@ impl<T: Outboxable> Outbox<T> {
             pending,
             broken: broken.len(),
             enqueued,
+            enq_failing: false,
+            enq_newly_failed: false,
         };
         if out.broken > 0 {
             out.rewrite()?;
@@ -108,6 +114,36 @@ impl<T: Outboxable> Outbox<T> {
     /// 行を積んだ時刻（控えに無ければ `None`）。
     pub fn enqueued_at(&self, id: &uuid::Uuid) -> Option<DateTime<Utc>> {
         self.enqueued.get(id).copied()
+    }
+
+    /// 未送信の件数と、最も古い積んだ時刻（CH35 D2・D7（仮）・D16）。
+    /// `source` を指定するとそのソースの行だけ、`None` なら全部。件数には `withheld` の行も数え、
+    /// 時刻は控えのある行のうち `withheld` に無いものだけから取る（控えの無い行・送らない印の行は時刻に混ぜない）。
+    /// 控えが `now` より後なら、`now` に寄せる（時計の狂った値を捨てるだけ）。`now` は呼び手が渡す
+    /// （生存信号は作った時刻で寄せる。時刻を差し替えられない入口は置かない。review/code.md R18）。
+    pub fn oldest_enqueued_at(
+        &self,
+        source: Option<&str>,
+        withheld: &std::collections::HashSet<uuid::Uuid>,
+        now: DateTime<Utc>,
+    ) -> (usize, Option<DateTime<Utc>>) {
+        let rows = self
+            .pending
+            .iter()
+            .filter(|r| source.is_none_or(|s| r.logical_source() == s));
+        let mut count = 0;
+        let mut oldest: Option<DateTime<Utc>> = None;
+        for r in rows {
+            count += 1;
+            if withheld.contains(&r.id()) {
+                continue;
+            }
+            if let Some(at) = self.enqueued.get(&r.id()) {
+                let at = (*at).min(now);
+                oldest = Some(oldest.map_or(at, |o| o.min(at)));
+            }
+        }
+        (count, oldest)
     }
 
     /// 開いたときに退避した壊れた行の数（**ログに出す**。黙って退避しない）。
@@ -156,8 +192,23 @@ impl<T: Outboxable> Outbox<T> {
         Ok(())
     }
 
-    /// 積んだ時刻を控えに追記する。**書けなくても積んだことは取り消さない**（控えは日数の表示だけに使い、
-    /// 無い行は出来事の時刻で代える）。書けなかった分はメモリには持つ。
+    /// 試験用: 積んだ時刻の控えをメモリで差し替える（古い行を作る）。
+    #[cfg(test)]
+    pub(crate) fn set_enqueued_at_for_test(&mut self, id: uuid::Uuid, at: DateTime<Utc>) {
+        self.enqueued.insert(id, at);
+    }
+
+    /// 控えの追記が書けていた状態から書けなくなったら、1 回だけ true を返す（呼び手がログに残す）。
+    /// CH35 で控えは送れない通知とサーバの not_sending のただ 1 つの根拠になった（D7（仮））ので、
+    /// 書けないことを黙らない（review/code.md R3。D7 の反転条件「控えの無い行が多い」に気づくため）。
+    pub fn take_enqueued_failure(&mut self) -> bool {
+        std::mem::take(&mut self.enq_newly_failed)
+    }
+
+    /// 積んだ時刻を控えに追記する。**書けなくても積んだことは取り消さない**（控えの無い行は、更新を促す通知では
+    /// 出来事の時刻で代え、送れない通知と生存信号の最も古い未送信の時刻には入らない。CH35 D7（仮））。
+    /// 書けなかった分はメモリには持ち、書けなくなったことは [`Self::take_enqueued_failure`] で呼び手に渡す。
+    /// 行と同じく同期する（電源断で控えだけが消え、行が時刻を失わないように。review/code.md R3）。
     fn note_enqueued(&mut self, items: &[T], at: DateTime<Utc>) {
         let mut text = String::new();
         for item in items {
@@ -168,11 +219,22 @@ impl<T: Outboxable> Outbox<T> {
             }
         }
         use std::io::Write as _;
-        let _best_effort = std::fs::OpenOptions::new()
+        let written = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(enq_path(&self.path))
-            .and_then(|mut f| f.write_all(text.as_bytes()));
+            .and_then(|mut f| {
+                f.write_all(text.as_bytes())?;
+                f.sync_data()
+            });
+        match written {
+            Ok(()) => self.enq_failing = false,
+            Err(_) if !self.enq_failing => {
+                self.enq_failing = true;
+                self.enq_newly_failed = true;
+            }
+            Err(_) => {}
+        }
     }
 
     /// 控えを今の行の分だけに書き直す（書けなくても行は残す。次に書き直すまで古い控えが残るだけ）。
@@ -375,6 +437,7 @@ mod tests {
                 1,
                 1,
                 "0.1.0",
+                crate::heartbeat::Unsent::default(),
             )
             .unwrap()
         };

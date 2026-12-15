@@ -1,0 +1,27 @@
+{
+  "tag": "20261210-0402",
+  "run_id": "20261210-040348-c58f81d",
+  "commit": "c58f81db144693a13749783022b502f1b5982635",
+  "overall": "ok",
+  "cleanup": "ok",
+  "failed_step": "",
+  "folder": "/mnt/c/dev/ashiato2-recordings/20261210-040348-c58f81d",
+  "folder_windows": "C:\\dev\\ashiato2-recordings\\20261210-040348-c58f81d",
+  "note": "AI の実行結果（テストの合否・録画・再生できるか）。見やすさと人間の承認は含まない",
+  "scenarios": [
+    {
+      "id": "CH37-restart-after-crash-pc",
+      "story": "CH37",
+      "overall": "ok",
+      "test": "passed",
+      "test_note": "前半（Sandbox の操作）passed。後半: passed 1 / failed 0 / skipped 0 / interrupted 0 / Playwright rc=0",
+      "recording": "recorded",
+      "playable": "playable",
+      "video": "scenarios/CH37-restart-after-crash-pc/video.webm",
+      "trace": "scenarios/CH37-restart-after-crash-pc/trace.zip"
+    }
+  ],
+  "uncovered_stories": [
+    "CH35"
+  ]
+}

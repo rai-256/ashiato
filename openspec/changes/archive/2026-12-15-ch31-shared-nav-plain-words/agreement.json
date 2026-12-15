@@ -1,0 +1,32 @@
+{
+  "status": "accepted",
+  "digest": "4e382d5444296b9212b5e920d19ad14e6b7e8986e5bfed1e678c140da9ae98ad",
+  "head": "14ebf8330c7b5f93db67ac3fb81c663013d982c1",
+  "answers": "deep-answers-1.txt",
+  "picked": "合意する",
+  "notes": [],
+  "at": "2026-12-10T14:04:47Z",
+  "minor_accepted": [
+    {
+      "id": "IMP-01",
+      "severity": "medium",
+      "title": "携帯の幅で、稼働状況の格子と 1 日の画面の行が並びの行のぶん下がりうる"
+    },
+    {
+      "id": "IMP-02",
+      "severity": "low",
+      "title": "文字を照らしている他の Story の試験と録画が落ちうる"
+    }
+  ],
+  "carried": [
+    {
+      "from": "fdd50dc5b263afe85b8e273bfd9a8104cfcba29ad3c21f6a7957f687e81439b3",
+      "because": [
+        "D15",
+        "D2",
+        "Q1"
+      ],
+      "at": "2026-12-10T14:21:28Z"
+    }
+  ]
+}

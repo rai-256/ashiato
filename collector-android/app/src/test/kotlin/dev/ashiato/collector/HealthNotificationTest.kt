@@ -186,9 +186,10 @@ class HealthNotificationTest {
         s.beatScheduler.fire()
         assertEquals(1, healthRecords(s).size)
 
-        // 90 日送れずに捨てられた（review/code.md R19 / design D15（仮））。捨てた状態は S-01 に届かない
-        s.clock.advance(91 * AgeClock.DAY_MS)
+        // 空きが足りずに捨てられた（review/code.md R19 / design D15（仮））。捨てた状態は S-01 に届かない
+        s.shortOfSpace = true
         s.maintainForTest()
+        s.shortOfSpace = false
         assertEquals("捨てられていない", 0, healthRecords(s).size)
 
         s.beatScheduler.fire()

@@ -40,8 +40,9 @@ class CollectionThreadTest {
         controller.create().startCommand(0, 1)
 
         // 預かったのは**ソースの数**と、健康データの権限の 2 本（ST11: 画面が預けた記録を積む・使えるかを読む）と、
-        // 送り先の保留のための未送信の数え（ST56 review/code.md R15）。1 本も主糸で走っていない
-        assertEquals(SourceCadence.entries.size + 3, service.parked.size)
+        // 送り先の保留のための未送信の数え（ST56 review/code.md R15）と、送れない記録の台帳の見直し（CH34 review/code.md R14）。
+        // 1 本も主糸で走っていない
+        assertEquals(SourceCadence.entries.size + 4, service.parked.size)
         assertEquals("主糸で取得元へ登録している", 0, service.source.starts)
 
         // 預かった分を回せば、いつもどおり取得が走る

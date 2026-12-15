@@ -1690,3 +1690,28 @@ async fn st25_browser_through_sql_uses_ingest_index() {
     assert!(plan.contains("event_by_user_source_ingest"), "{plan}");
     assert!(plan.contains("Index Only Scan Backward"), "{plan}");
 }
+
+// ------------------------------------------------------------------ ST24: 1 日の並びの滞在の行が印を持つ（D9）
+
+// 1 日の並びは印で絞らず、滞在の行に印の有無と付き方を出す（画面の閉じた行の「出さない」の元）
+#[tokio::test]
+async fn st24_day_rows_carry_the_withheld_mark_of_a_stay() {
+    let pool = testdb::pool().await;
+    let u = testdb::user();
+    let id = stay(
+        &pool,
+        u,
+        "2026-09-08T09:00:00+09:00",
+        "2026-09-08T10:00:00+09:00",
+    )
+    .await;
+    let before = view(&pool, u, "2026-09-08", later()).await;
+    let r = row_of(&before, RowKind::Stay);
+    assert!(!r.withheld && r.withheld_by.is_none());
+
+    crate::withhold::withhold(&pool, id, Some(u)).await.unwrap();
+    let after = view(&pool, u, "2026-09-08", later()).await;
+    let r = row_of(&after, RowKind::Stay);
+    assert!(r.withheld, "印のある滞在の行は withheld");
+    assert_eq!(r.withheld_by.as_deref(), Some("user"));
+}

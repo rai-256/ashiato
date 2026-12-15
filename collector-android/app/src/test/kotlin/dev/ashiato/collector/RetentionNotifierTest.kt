@@ -9,6 +9,7 @@ import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -19,6 +20,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import java.io.File
 import java.time.Instant
+import java.time.LocalDateTime
 import java.time.ZoneId
 
 /**
@@ -43,14 +45,16 @@ class RetentionNotifierTest {
         testFix(35.68, 139.76, 10f, Instant.parse("2026-06-01T00:00:00Z"))
             .toIngestRequest(id, "user-1", "device-1", ZoneId.of("Asia/Tokyo"))
 
-    private fun notifier(): RetentionNotifier {
+    private fun notifier(): RetentionNotifier = notifierWith(st.age::now)
+
+    private fun notifierWith(age: () -> Long): RetentionNotifier {
         service = Robolectric.buildService(TestableLocationService::class.java, Intent()).create().get()
         shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
         val alerts = AndroidRetentionAlerts(service) { text ->
             android.app.Notification.Builder(service, LocationService.CHANNEL)
                 .setContentText(text).setSmallIcon(android.R.drawable.ic_menu_mylocation).build()
         }
-        return RetentionNotifier(st.records, st.age::now, alerts, File(st.dir, "retention-alerted"), base)
+        return RetentionNotifier(st.records, age, alerts, base)
     }
 
     private fun ongoingText(): String? =
@@ -61,9 +65,9 @@ class RetentionNotifierTest {
     private var alertsPosted = 0
 
     private fun countAlert() {
-        if (shadowOf(manager).getNotification(LocationService.RETENTION_NOTIFICATION_ID) != null) {
+        if (shadowOf(manager).getNotification(UndeliveredNotifier.NOTIFICATION_ID) != null) {
             alertsPosted++
-            manager.cancel(LocationService.RETENTION_NOTIFICATION_ID)
+            manager.cancel(UndeliveredNotifier.NOTIFICATION_ID)
         }
     }
 
@@ -116,106 +120,126 @@ class RetentionNotifierTest {
         assertEquals(base, ongoingText())
     }
 
-    // Scenario: 上限の 7 日前に音の鳴る通知が出る
-    // Scenario: 83 日を過ぎても同じ通知は鳴り直さない
-    @Test
-    fun `83 日で 1 回だけ鳴り、84 日・85 日では鳴り直さない`() {
-        val n = notifier()
-        st.records.add(req("a"))
-        st.clock.advance(82 * day)
-        n.update(); countAlert()
-        assertEquals("82 日で鳴っている", 0, alertsPosted)
-        st.clock.advance(1 * day)
-        n.update(); countAlert()
-        assertEquals(1, alertsPosted)
-        val channel = manager.getNotificationChannel(LocationService.RETENTION_CHANNEL)
-        assertEquals("音の鳴るチャネルでない", NotificationManager.IMPORTANCE_DEFAULT, channel.importance)
-        st.clock.advance(1 * day)
-        n.update(); countAlert()
-        st.clock.advance(1 * day)
-        n.update(); countAlert()
-        assertEquals("鳴り直している", 1, alertsPosted)
-    }
-
     // Scenario: 生存信号だけが古くても鳴らない
     @Test
-    fun `未送信の記録が無く生存信号だけが 83 日を超えていても鳴らず日数も出ない`() {
+    fun `未送信の記録が無く生存信号だけが 30 日を超えていても鳴らず日数も出ない`() {
         val n = notifier()
-        st.beats.add(HeartbeatRequest("h1", "user-1", LOGICAL_SOURCE, "device-1", "2026-06-01T00:00:00Z", true, emptyList(), 1, 1, "{}"))
+        val undelivered = UndeliveredNotifier(
+            app,
+            UndeliveredSources(st.records, st.age::now, DeliveryMark(File(st.dir, "last-delivered")), rejected = { 0 }),
+            File(st.dir, "undelivered-on"),
+            clock = NoticeClock(localNow = { LocalDateTime.of(2026, 12, 10, 10, 30) }),
+        )
+        st.beats.add(
+            HeartbeatRequest("h1", "user-1", LOGICAL_SOURCE, "device-1", "2026-06-01T00:00:00Z", true, emptyList(), 1, 1, "{}")
+        )
         st.ledger.dropped(LOGICAL_SOURCE, DropReason.AGE, Instant.parse("2026-03-01T00:00:00Z"))
         st.ledger.freeze()
         st.clock.advance(100 * day)
-        n.update(); countAlert()
+        n.update();
+        countAlert()
+        undelivered.update()
         assertEquals(0, alertsPosted)
+        assertNull("「サーバに届いていません」が出ている", shadowOf(manager).getNotification(UndeliveredNotifier.NOTIFICATION_ID))
         assertEquals(base, ongoingText())
     }
 
-    // Scenario: 送り切った後の次の長い圏外ではまた鳴る
+    // Scenario: 時計が先へ飛んでも常駐の通知の日数は増えない
     @Test
-    fun `送り切った後の次の長い圏外ではまた 1 回鳴る`() {
+    fun `時計が先へ飛んでも常駐の通知の日数は増えない`() {
         val n = notifier()
         st.records.add(req("a"))
-        st.clock.advance(83 * day)
-        n.update(); countAlert()
-        st.records.remove(listOf("a"))
-        n.update(); countAlert()
-        assertEquals("日数が消えていない", base, ongoingText())
-        st.records.add(req("b"))
-        st.clock.advance(83 * day)
-        n.update(); countAlert()
-        assertEquals(2, alertsPosted)
+        // 単調な経過は 1 時間。壁時計だけが 3 日先へ飛ぶ
+        st.clock.mono += 60 * 60 * 1000L
+        st.clock.wall += 3 * day
+        n.update()
+        assertEquals(base, ongoingText())
     }
 
+    // Scenario: 再起動をまたぐ 30 日を超える空白は常駐の通知の日数に数えない
     @Test
-    fun `通知の権限が無ければ出さずにログへ残す`() {
-        val n = notifier()
-        shadowOf(app).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
-        val lines = mutableListOf<String>()
-        val blocked = RetentionNotifier(
-            st.records, st.age::now,
-            AndroidRetentionAlerts(service) { android.app.Notification.Builder(service, LocationService.CHANNEL).build() },
-            File(st.dir, "blocked-mark"), base, log = { lines += it },
+    fun `再起動をまたぐ 30 日を超える空白は常駐の通知の日数に数えない`() {
+        st.records.add(req("a"))
+        st.clock.advance(2 * day)
+        st.age.now()
+        // 止まって、端末の時計で 40 日後に起き直す
+        st.clock.reboot(wallGapMs = 40 * day)
+        val restarted = AgeClock(st.clock, File(st.dir, "age-clock.txt"), st.log)
+        notifierWith(restarted::now).update()
+        assertEquals("$base · 未送信 2 日", ongoingText())
+    }
+
+    // Scenario: 再起動をまたぐ 30 日以内の空白は常駐の通知の日数に数える
+    @Test
+    fun `再起動をまたぐ 30 日以内の空白は常駐の通知の日数に数える`() {
+        st.records.add(req("a"))
+        st.clock.advance(2 * day)
+        st.age.now()
+        st.clock.reboot(wallGapMs = 10 * day)
+        val restarted = AgeClock(st.clock, File(st.dir, "age-clock.txt"), st.log)
+        notifierWith(restarted::now).update()
+        assertEquals("$base · 未送信 12 日", ongoingText())
+    }
+
+    // Scenario: 再起動をまたいで時計が戻っても常駐の通知の日数は減らない
+    @Test
+    fun `再起動をまたいで時計が戻っても常駐の通知の日数は減らない`() {
+        st.records.add(req("a"))
+        st.clock.advance(5 * day)
+        st.age.now()
+        st.clock.reboot(wallGapMs = -3 * day)
+        val restarted = AgeClock(st.clock, File(st.dir, "age-clock.txt"), st.log)
+        notifierWith(restarted::now).update()
+        assertEquals("$base · 未送信 5 日", ongoingText())
+    }
+
+    /**
+     * 経過のファイルを失って 0 から数え直しても、その前に積んだ記録の日数は消えない。数え直した時に積んだものとして数える
+     * （review/code.md R31。届いていない知らせの R24 と同じ式）
+     */
+    @Test
+    fun `経過を 0 から数え直す前に積んだ記録が残っていても常駐の通知の日数は消えない`() {
+        st.clock.advance(200 * day)
+        st.records.add(req("a")) // 経過 200 日で積んだ
+        val reset = st.age.now() // ここで経過のファイルを失い、0 から数え直す
+        val n = notifierWith { st.age.now() - reset }
+        st.clock.advance(3 * day)
+        n.update()
+        assertEquals("$base · 未送信 3 日", ongoingText())
+    }
+
+    /** 常駐の通知の日数は未送信に従う —— 送り切って未送信が無くなれば日数は消える。 */
+    @Test
+    fun `未送信が無くなると常駐の通知の日数は消える`() {
+        val n = notifierWith(st.age::now)
+        st.records.add(req("a"))
+        st.clock.advance(5 * day)
+        n.update()
+        assertEquals("$base · 未送信 5 日", ongoingText())
+        st.records.remove(listOf("a"))
+        n.update()
+        assertEquals(base, ongoingText())
+    }
+
+    /** 「サーバに届いていません」は別の通知。常駐の通知の本文（日数）を書き換えない。 */
+    @Test
+    fun `サーバに届いていませんの知らせは常駐の通知の本文を変えない`() {
+        val n = notifierWith(st.age::now)
+        val undelivered = UndeliveredNotifier(
+            app,
+            UndeliveredSources(st.records, st.age::now, DeliveryMark(File(st.dir, "last-delivered")), rejected = { 0 }),
+            File(st.dir, "undelivered-on"),
+            clock = NoticeClock(localNow = { LocalDateTime.of(2026, 12, 10, 10, 30) }),
         )
         st.records.add(req("a"))
-        st.clock.advance(83 * day)
-        blocked.update(); countAlert()
-        assertEquals(0, alertsPosted)
-        assertTrue(lines.any { it.contains("kind=retention_alert_blocked") })
-        assertFalse(lines.any { it.contains("35.68") })
-        n.hashCode()
-    }
-
-    /**
-     * 権限が無くて出せなかったときは印を付けない。**権限を戻したら鳴る**（review R39）。
-     */
-    @Test
-    fun `出せなかった知らせは権限を戻した後に鳴る`() {
-        val n = notifier()
-        shadowOf(app).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
-        st.records.add(req("a"))
-        st.clock.advance(83 * day)
-        n.update(); countAlert()
-        assertEquals(0, alertsPosted)
-        shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
-        n.update(); countAlert()
-        assertEquals("権限を戻しても鳴らない", 1, alertsPosted)
-    }
-
-    /**
-     * 鳴らした印は**立て直しをまたいで残る**（START_STICKY で新しいインスタンスになっても鳴り直さない）。
-     *
-     * Scenario: 83 日を過ぎても同じ通知は鳴り直さない
-     */
-    @Test
-    fun `鳴らした印は立て直しをまたいで残る`() {
-        notifier().also {
-            st.records.add(req("a"))
-            st.clock.advance(83 * day)
-            it.update(); countAlert()
-        }
-        assertEquals(1, alertsPosted)
-        st.clock.advance(1 * day)
-        notifier().update(); countAlert()
-        assertEquals("立て直しで鳴り直した", 1, alertsPosted)
+        st.clock.advance(2 * day)
+        n.update()
+        undelivered.update()
+        assertEquals(
+            "サーバに届いていません（2 日・未送信 1 件）",
+            shadowOf(manager).getNotification(UndeliveredNotifier.NOTIFICATION_ID)
+                .extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString()
+        )
+        assertEquals("$base · 未送信 2 日", ongoingText())
     }
 }

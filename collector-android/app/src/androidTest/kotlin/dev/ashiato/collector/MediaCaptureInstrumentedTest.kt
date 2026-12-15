@@ -41,8 +41,8 @@ import java.util.regex.Pattern
  * 権限を求める画面は、未許可から始める同じ流れの `PermissionDeniedInstrumentedTest` が見る。
  *
  * 端から端（Task 10.2）: 端末の一覧（MediaStore）にある写真と動画を**本物の読み手**で読み、記録を未送信に積み、
- * 本物の HTTP で端末の中のテスト用の受け手へ送る。受け手には、写真の記録・動画の記録・写真の原本の `PUT` が届き、
- * 動画の原本は問い合わせも `PUT` も届かない。
+ * 本物の HTTP で端末の中のテスト用の受け手へ送る。受け手には、写真の記録・動画の記録・写真の原本の `PUT`・
+ * 動画の原本の `PUT` が届き、原本の送り待ちの印が消える。
  * 材料は `tools/android-media-fixtures.sh` が別のアプリとして入れた写真と動画（`MediaPremisesInstrumentedTest` と同じ）。
  * 受け手は `HttpTransportInstrumentedTest` と同じく自前の `ServerSocket`（`MockWebServer` の依存を足さない）。
  * 前景サービス全体は通さない: 送信の刻みが 5 分で、テストから刻みを差し替えられないため。サービスの組み立ては
@@ -196,6 +196,9 @@ class MediaCaptureInstrumentedTest {
             age = { 0L },
         )
         private val ledgers = MediaLedgerStore(File(dir, "media"))
+
+        /** 原本の送り待ちの印（送り終えると消える） */
+        val pending get() = ledgers.originals.all()
         private val pipeline = OriginalPipeline(
             ledgers.originals,
             Outbox(
@@ -245,9 +248,9 @@ class MediaCaptureInstrumentedTest {
     }
 
     // Scenario: 写真を撮るとメタが D-01 に、原本が D-02 に入る
-    // Scenario: 動画を撮るとメタだけが入り原本は送られない
+    // Scenario: 動画を撮ると、原本が D-02 に入る
     @Test
-    fun a_photo_sends_its_record_and_original_and_a_video_sends_only_its_record() {
+    fun a_photo_and_a_video_each_send_their_record_and_original() {
         val images = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val videos = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val photoBytes = deviceBytes(images, PHOTO_NAME)
@@ -288,11 +291,17 @@ class MediaCaptureInstrumentedTest {
                     .single { it.method == "PUT" && it.path.startsWith("/media/originals/$photoSha") }
                 assertArrayEquals("原本のバイトが端末のファイルと違う", photoBytes, photoPut.body)
                 assertTrue(photoPut.path.contains("user_id=$user"))
-                // 動画の原本は問い合わせも PUT も届かない
-                assertFalse(
-                    "動画の原本について受け口へ何かが届いた",
-                    receiver.requests.any { it.path.startsWith("/media/originals/$videoSha") },
-                )
+                // 動画の原本の PUT も届き、バイトが端末のファイルと一致する
+                val videoPut = receiver.requests
+                    .singleOrNull { it.method == "PUT" && it.path.startsWith("/media/originals/$videoSha") }
+                    ?: error(
+                        "動画の原本の PUT が届かない: " +
+                            "${receiver.requests.map { "${it.method} ${it.path.take(40)}" }} / $scanLog",
+                    )
+                assertArrayEquals("動画の原本のバイトが端末のファイルと違う", videoBytes, videoPut.body)
+                assertTrue(videoPut.path.contains("user_id=$user"))
+                // 送り終えたので、原本の送り待ちの印は消えている
+                assertEquals("原本の送り待ちが残っている", 0, rig.pending.size)
             } finally {
                 dir.deleteRecursively()
             }

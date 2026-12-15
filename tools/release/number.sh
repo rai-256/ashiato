@@ -2,6 +2,8 @@
 # 番号の印 build-<番号> を配布元へ作り（tag）、番号で組んだ配布物を配布元の下書きのリリースへ置く（place）。
 # 番号の判定は version.sh number。ここは判定された番号を記録し、置くだけ（D1（仮）・D2（仮）・D7）。
 # 上書き（--clobber）・公開・印 v* の操作はしない。
+# prune は、ラベルを一度も付けていない（記録のタグ v<番号> が無い）番号の下書きの配布物だけを 91 日を過ぎてから消す（D8・D19）。
+# 下書きのリリース・タグ build-* は消さない。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -9,7 +11,7 @@ REMOTE="${ASHIATO_NUMBER_REMOTE:-origin}"
 
 die() { echo "NG: $*" >&2; exit 1; }
 usage() {
-  echo "使い方: $0 tag <番号> <commit>|place <番号> <commit> <置き場>|complete <番号> <commit>|--self-test" >&2
+  echo "使い方: $0 tag <番号> <commit>|place <番号> <commit> <置き場>|complete <番号> <commit>|prune|--self-test" >&2
   exit 2
 }
 
@@ -54,15 +56,19 @@ tag() {
   git -C "$ROOT" push "$REMOTE" "refs/tags/build-$number"
 }
 
+# 配布物の名前の版は <番号>-build（番号の下書きも公開リリースも。D6）。組み立ての印の版番号は <番号> のまま
 expected_names() {
-  local number="$1"
+  local number="$1" asset="$1-build"
   printf '%s\n' \
-    "ashiato-server-${number}-linux-x86_64.tar.gz" \
-    "ashiato-server-${number}-windows-x86_64.zip" \
-    "ashiato-collector-windows-${number}-x86_64.zip" \
-    "ashiato-collector-${number}.apk" \
-    "ashiato-collector-${number}-unsigned.apk"
+    "ashiato-server-${asset}-linux-x86_64.tar.gz" \
+    "ashiato-server-${asset}-windows-x86_64.zip" \
+    "ashiato-collector-windows-${asset}-x86_64.zip" \
+    "ashiato-collector-${asset}.apk" \
+    "ashiato-collector-${asset}-unsigned.apk"
 }
+
+# 今の UTC の日時。自己試験だけが ASHIATO_NOW で差し替える
+now_utc() { echo "${ASHIATO_NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"; }
 
 place() {
   local number="$1" commit dir="$3" name tag_commit view err err_text rc body line want
@@ -75,7 +81,7 @@ place() {
     [[ -f "$dir/$name" ]] || die "欠けた配布物: $name"
   done
   # 置く前に検査する。落ちれば配布元へ何も書かない（R10）
-  "$ROOT/tools/release/check-artifacts.sh" "$dir" --allow-debug-key --expect-version "$number" >/dev/null \
+  "$ROOT/tools/release/check-artifacts.sh" "$dir" --allow-debug-key --expect-version "$number" --asset-version "$number-build" >/dev/null \
     || die "配布物の検査に落ちた。配布元へ何も書かない"
 
   tag_commit=$(remote_tag_commit "$number")
@@ -90,11 +96,13 @@ place() {
   err_text=$(cat "$err"); rm -f "$err"
   if (( rc != 0 )); then
     grep -qi 'release not found' <<<"$err_text" || die "下書きを読めない: $err_text"
-    gh release create "build-$number" --draft --title "$number" --target "$commit" --notes "$want" >/dev/null
+    gh release create "build-$number" --draft --title "$number" --target "$commit" --notes "$want"$'\n'"ashiato-built-at: $(now_utc)" >/dev/null
     have=()
   else
     [[ "$(jq -r '.isDraft' <<<"$view")" == true ]] || die "build-$number は下書きでない。何も置かない"
     body=$(jq -r '.body // ""' <<<"$view")
+    # 90 日で配布物を消した番号は、同じ commit からでも組み直して下書きへ戻さない（D19）
+    ! grep -q '^ashiato-pruned:' <<<"$body" || die "build-$number は配布物を消した番号。組み直さず、何も置かない"
     # 説明文の commit が渡した commit と違えば、前の commit の配布物を揃っていると読まずに止める（R3）
     line=$(grep -E '^ashiato-build: ' <<<"$body" | head -n1 || true)
     [[ "$line" == "$want" ]] || die "下書きの説明文が渡した commit と違う: ${line:-<行が無い>}（期待 $want）"
@@ -110,6 +118,7 @@ place() {
 }
 
 # 下書きに配布物が名前で全部揃っているか。揃っていれば complete=yes、そうでなければ complete=no を出す（読むだけ）。
+# 配布物を消した印（説明文の ashiato-pruned: の行）がある下書きは complete=pruned。
 # 下書きでない・説明文の commit が違う・読めない、はどれも no（組み立てと置く手順を飛ばさず、place に止めさせる）
 complete() {
   local number="$1" commit view name have
@@ -117,12 +126,88 @@ complete() {
   commit=$(full_commit "$2")
   view=$(gh release view "build-$number" --json body,isDraft,assets 2>/dev/null) || { echo "complete=no"; return 0; }
   [[ "$(jq -r '.isDraft' <<<"$view")" == true ]] || { echo "complete=no"; return 0; }
+  # 配布物を消した番号は、組み立てと置く手順を飛ばす（D19・D20）
+  if jq -r '.body // ""' <<<"$view" | grep -q '^ashiato-pruned:'; then echo "complete=pruned"; return 0; fi
   jq -r '.body // ""' <<<"$view" | grep -qxF "ashiato-build: $number $commit" || { echo "complete=no"; return 0; }
   have=$(jq -r '.assets[].name' <<<"$view")
   while IFS= read -r name; do
     grep -qxF "$name" <<<"$have" || { echo "complete=no"; return 0; }
   done < <(expected_names "$number")
   echo "complete=yes"
+}
+
+# 91 日（90 日 + 余白の 1 日）
+PRUNE_AFTER_SECONDS=$((91 * 86400))
+
+# prune が落ちた要求を、注釈と run の要約に書く（D20）。標準出力の ::error:: の行は GitHub の注釈になる
+prune_failure() {
+  local number="$1" request="$2" rc="$3" text="$4"
+  echo "::error::番号 $number の配布物を消す手順が落ちた: $request（終了コード $rc）"
+  if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+    {
+      echo "### 番号の下書きを消す手順が落ちた"
+      echo "- 番号: $number"
+      echo "- 落ちた要求: \`$request\`（終了コード $rc）"
+      [[ -z "$text" ]] || echo "- 出力: $text"
+    } >>"$GITHUB_STEP_SUMMARY"
+  fi
+}
+
+# 正式版かベータ版のラベルを一度も付けていない番号の下書きの配布物を、作った日時から 91 日を過ぎたら消す（D8・D19）。
+# 配布元の記録のタグ v<番号> が無い番号だけ。ラベルの操作を止める変数（ASHIATO_LABELS_OPEN）は見ない。
+# 先に説明文へ ashiato-pruned: の行を足し、その後で配布物を 1 つずつ消す（途中で落ちても、走らせ直すと残りを消す）。
+# 下書きのリリースとタグ build-* は消さない。落ちた要求は注釈と要約に書き、最後に 0 でない終了コードで終わる
+prune() {
+  local now_text now tags_out list tag number view body built_at built failures=0 name request rc err err_text
+  local -a recorded=() have=()
+  now_text=$(now_utc)
+  now=$(date -u -d "$now_text" +%s) || die "今の日時を読めない: $now_text"
+  if ! tags_out=$(git -C "$ROOT" ls-remote --refs --tags "$REMOTE" 'refs/tags/v*' 2>/dev/null); then
+    echo "::warning::配布元の記録のタグを読めないので、何も消さない"
+    return 0
+  fi
+  mapfile -t recorded < <(sed -n 's#^[0-9a-f]\{40\}[[:space:]]refs/tags/v\(.*\)$#\1#p' <<<"$tags_out")
+  list=$(gh release list --limit 1000 --json tagName,isDraft 2>/dev/null) || { echo "::warning::下書きの一覧を読めないので、何も消さない"; return 0; }
+  while IFS= read -r tag; do
+    [[ "$tag" == build-* ]] || continue
+    number="${tag#build-}"
+    [[ "$number" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+    local has_record=0 r
+    for r in "${recorded[@]+"${recorded[@]}"}"; do [[ "$r" == "$number" ]] && has_record=1; done
+    (( has_record )) && continue
+    # 読めない下書き・日時を解せない下書きは消さないが、黙って飛ばさず注釈と要約に出す（code.md R15）
+    request="gh release view $tag --json body,isDraft,assets"
+    err=$(mktemp "${TMPDIR:-/tmp}/number-prune-err.XXXXXX"); rc=0
+    view=$(gh release view "$tag" --json body,isDraft,assets 2>"$err" </dev/null) || rc=$?
+    err_text=$(cat "$err"); rm -f "$err"
+    if (( rc != 0 )); then prune_failure "$number" "$request" "$rc" "$err_text"; failures=$((failures + 1)); continue; fi
+    [[ "$(jq -r '.isDraft' <<<"$view")" == true ]] || continue
+    body=$(jq -r '.body // ""' <<<"$view")
+    mapfile -t have < <(jq -r '.assets[].name' <<<"$view")
+    if ! grep -q '^ashiato-pruned:' <<<"$body"; then
+      built_at=$(grep -E '^ashiato-built-at: ' <<<"$body" | head -n1 | sed 's/^ashiato-built-at: //' || true)
+      [[ -n "$built_at" ]] || continue
+      if ! built=$(date -u -d "$built_at" +%s 2>/dev/null); then
+        prune_failure "$number" "date -u -d '$built_at'（説明文の ashiato-built-at: の日時を解せない）" 1 ""
+        failures=$((failures + 1)); continue
+      fi
+      (( now - built > PRUNE_AFTER_SECONDS )) || continue
+      request="gh release edit $tag --notes <説明文に ashiato-pruned: の行を足す>"
+      err=$(mktemp "${TMPDIR:-/tmp}/number-prune-err.XXXXXX"); rc=0
+      gh release edit "$tag" --notes "$body"$'\n'"ashiato-pruned: $now_text" >/dev/null 2>"$err" </dev/null || rc=$?
+      err_text=$(cat "$err"); rm -f "$err"
+      if (( rc != 0 )); then prune_failure "$number" "$request" "$rc" "$err_text"; failures=$((failures + 1)); continue; fi
+    fi
+    for name in "${have[@]+"${have[@]}"}"; do
+      [[ -n "$name" ]] || continue
+      request="gh release delete-asset $tag $name --yes"
+      err=$(mktemp "${TMPDIR:-/tmp}/number-prune-err.XXXXXX"); rc=0
+      gh release delete-asset "$tag" "$name" --yes >/dev/null 2>"$err" </dev/null || rc=$?
+      err_text=$(cat "$err"); rm -f "$err"
+      if (( rc != 0 )); then prune_failure "$number" "$request" "$rc" "$err_text"; failures=$((failures + 1)); break; fi
+    done
+  done < <(jq -r '.[] | select(.isDraft) | .tagName' <<<"$list")
+  (( failures == 0 )) || return 1
 }
 
 self_test() {
@@ -152,15 +237,30 @@ printf '%s\n' "$*" >>"${NUMBER_FAKE_CALLS:?}"
 state="${NUMBER_FAKE_STATE:?}"
 case "$1 $2" in
   "release view")
+    [[ -z "${NUMBER_FAKE_FAIL_VIEW:-}" ]] || { echo "HTTP 502: view failed" >&2; exit 42; }
     [[ -f "$state/release.json" ]] || { echo "release not found" >&2; exit 1; }
     cat "$state/release.json" ;;
   "release create")
     [[ ! -f "$state/release.json" ]] || exit 30
-    notes=""; shift 2
+    notes=""; tag_name="$3"; shift 2
     while [[ $# -gt 0 ]]; do
       if [[ "$1" == --notes ]]; then notes="$2"; shift 2; else shift; fi
     done
-    jq -n --arg body "$notes" '{isDraft: true, body: $body, assets: []}' >"$state/release.json" ;;
+    jq -n --arg body "$notes" --arg tag "$tag_name" '{tagName: $tag, isDraft: true, body: $body, assets: []}' >"$state/release.json" ;;
+  "release list")
+    if [[ -f "$state/release.json" ]]; then jq '[{tagName: .tagName, isDraft: .isDraft}]' "$state/release.json"; else echo '[]'; fi ;;
+  "release edit")
+    [[ -f "$state/release.json" ]] || exit 32
+    notes=""; shift 3
+    while [[ $# -gt 0 ]]; do
+      if [[ "$1" == --notes ]]; then notes="$2"; shift 2; else shift; fi
+    done
+    jq --arg body "$notes" '.body = $body' "$state/release.json" >"$state/release.json.new"
+    mv "$state/release.json.new" "$state/release.json" ;;
+  "release delete-asset")
+    [[ -z "${NUMBER_FAKE_FAIL_DELETE:-}" ]] || { echo "HTTP 500: delete failed" >&2; exit 41; }
+    jq --arg n "$4" '.assets |= map(select(.name != $n))' "$state/release.json" >"$state/release.json.new"
+    mv "$state/release.json.new" "$state/release.json" ;;
   "release upload")
     shift 2; shift   # tag
     for f in "$@"; do
@@ -181,7 +281,7 @@ EOF
 #!/usr/bin/env bash
 set -euo pipefail
 dir="$1"; [[ -d "$dir" ]] || exit 2
-[[ "$2 $3 $4" == "--allow-debug-key --expect-version "* ]] || exit 3
+[[ "$2 $3 $5" == "--allow-debug-key --expect-version --asset-version" && "$6" == "$4-build" ]] || exit 3
 ! grep -rqF '.dirty' "$dir" || { echo "NG: .dirty の印がある" >&2; exit 1; }
 EOF
   chmod +x "$d/tools/release/check-artifacts.sh"
@@ -244,7 +344,7 @@ EOF
   grep -q "^release create build-$number --draft --title $number --target $c_b --notes ashiato-build: $number $c_b\$" "$calls" || { cat "$calls"; return 1; }
   [[ "$(grep -c '^release upload' "$calls")" == 1 ]] || { cat "$calls"; return 1; }
   [[ "$(jq '.assets | length' "$state/release.json")" == 5 ]] || return 1
-  jq -e --arg w "ashiato-build: $number $c_b" '.body == $w' "$state/release.json" >/dev/null || return 1
+  jq -e --arg w "ashiato-build: $number $c_b" '(.body | split("\n")[0]) == $w' "$state/release.json" >/dev/null || return 1
   # 置き場の絶対パス（TMPDIR 由来で v<数字> などを含みうる）は見ず、要求の頭の 3 語（release <動詞> <印>）だけを見る
   ! cut -d' ' -f1-3 "$calls" | grep -Eq 'clobber|release edit|release delete|v[0-9]|tag|push' || { cat "$calls"; return 1; }
   ! grep -Eq -- '--clobber' "$calls" || { cat "$calls"; return 1; }
@@ -269,11 +369,11 @@ EOF
 
   echo "== Scenario: 下書きに欠けた配布物があれば、それだけを足す"
   : >"$calls"
-  jq --arg n "ashiato-collector-windows-$number-x86_64.zip" '.assets |= map(select(.name != $n))' "$state/release.json" >"$state/r.new"
+  jq --arg n "ashiato-collector-windows-$number-build-x86_64.zip" '.assets |= map(select(.name != $n))' "$state/release.json" >"$state/r.new"
   mv "$state/r.new" "$state/release.json"
   run_gh "$ns" place "$number" "$c_b" "$good" >/dev/null 2>&1 || return 1
   [[ "$(grep -c '^release upload' "$calls")" == 1 ]] || { cat "$calls"; return 1; }
-  grep -q "^release upload build-$number $good/ashiato-collector-windows-$number-x86_64.zip\$" "$calls" || { cat "$calls"; return 1; }
+  grep -q "^release upload build-$number $good/ashiato-collector-windows-$number-build-x86_64.zip\$" "$calls" || { cat "$calls"; return 1; }
   ! grep -Eq '^release (create|edit|delete)|clobber' "$calls" || return 1
 
   echo "== Scenario: 下書きの説明文の commit が違えば、何も置かずに止まる"
@@ -322,6 +422,116 @@ EOF
   [[ "$before" == "$after" && "$(git -C "$bare" rev-parse main)" == "$before" ]] || { echo "main の commit が変わった"; return 1; }
   [[ "$(cat "$pushes")" == "refs/tags/build-$next" ]] || { echo "記録が印だけでない"; cat "$pushes"; return 1; }
 
+
+  # ---- 90 日で消す（D8・D19・D20）。今の日時は ASHIATO_NOW で固定する ----
+  local now_s=2026-12-04T00:00:00Z
+  ago() { date -u -d "$now_s - $1" +%Y-%m-%dT%H:%M:%SZ; }
+  set_draft() { # <作った日時（空なら行を書かない）> <消した印 0|1> <配布物の数>
+    local built="$1" pruned="$2" count="$3" body names_json
+    body="ashiato-build: $number $c_b"
+    [[ -z "$built" ]] || body+=$'\n'"ashiato-built-at: $built"
+    [[ "$pruned" != 1 ]] || body+=$'\n'"ashiato-pruned: 2026-12-01T00:00:00Z"
+    names_json=$(expected_names "$number" | head -n "$count" | jq -R '{name: .}' | jq -s '.')
+    jq -n --arg body "$body" --arg tag "build-$number" --argjson assets "$names_json" '{tagName: $tag, isDraft: true, body: $body, assets: $assets}' >"$state/release.json"
+    : >"$calls"; : >"$pushes"
+  }
+  run_prune() { run_gh env -u ASHIATO_LABELS_OPEN ASHIATO_NOW="$now_s" "$@" "$ns" prune; }
+  no_prune_writes() { no_writes && [[ ! -s "$pushes" ]]; }
+  record_tag() { git -C "$d" tag "v$number" "$c_b" && git -C "$d" push -q origin "refs/tags/v$number"; : >"$pushes"; }
+  drop_record_tag() { git -C "$d" tag -d "v$number" >/dev/null; git -C "$bare" tag -d "v$number" >/dev/null; }
+
+  echo "== Scenario: 下書きを作るときに、作った日時の行を書く"
+  reset_gh
+  run_gh "$ns" place "$number" "$c_b" "$good" >/dev/null 2>&1 || return 1
+  grep -q "^release create build-$number --draft --title $number --target $c_b --notes ashiato-build: $number $c_b\$" "$calls" || { cat "$calls"; return 1; }
+  grep -Eq '^ashiato-built-at: [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' "$calls" || { cat "$calls"; return 1; }
+  jq -e --arg w "ashiato-build: $number $c_b" '(.body | split("\n")) as $l | $l[0] == $w and ($l | map(startswith("ashiato-built-at: ")) | any)' "$state/release.json" >/dev/null || { jq . "$state/release.json"; return 1; }
+
+  echo "== Scenario: ラベルを一度も付けていない番号の下書きは、91 日を過ぎると配布物だけを消す"
+  set_draft "$(ago '92 days')" 0 5
+  run_prune >/dev/null 2>&1 || return 1
+  [[ "$(grep -c '^release edit' "$calls")" == 1 && "$(grep -c '^release delete-asset' "$calls")" == 5 ]] || { cat "$calls"; return 1; }
+  [[ "$(grep -n '^release edit' "$calls" | head -n1 | cut -d: -f1)" -lt "$(grep -n '^release delete-asset' "$calls" | head -n1 | cut -d: -f1)" ]] || { cat "$calls"; return 1; }
+  grep -q "^release edit build-$number --notes ashiato-build: $number $c_b\$" "$calls" || { cat "$calls"; return 1; }
+  grep -q '^ashiato-built-at: ' "$calls" && grep -q '^ashiato-pruned: ' "$calls" || { cat "$calls"; return 1; }
+  jq -e '(.assets | length) == 0 and (.body | contains("ashiato-pruned:")) and .isDraft' "$state/release.json" >/dev/null || return 1
+  ! grep -Eq '^release (delete|create|upload) |v[0-9]|clobber' "$calls" || { cat "$calls"; return 1; }
+  [[ ! -s "$pushes" ]] || return 1
+
+  echo "== Scenario: 記録のタグのある番号の下書きは、91 日を過ぎても消さない"
+  set_draft "$(ago '92 days')" 0 5
+  record_tag
+  run_prune >/dev/null 2>&1 || { drop_record_tag; return 1; }
+  drop_record_tag
+  no_prune_writes || return 1
+
+  echo "== Scenario: 90 日を過ぎていない番号の下書きは消さない"
+  set_draft "$(ago '89 days')" 0 5
+  run_prune >/dev/null 2>&1 || return 1
+  no_prune_writes || return 1
+
+  echo "== Scenario: 90 日を過ぎて 91 日を過ぎていない番号の下書きは、余白の間は消さない"
+  set_draft "$(ago '90 days - 12 hours')" 0 5
+  run_prune >/dev/null 2>&1 || return 1
+  no_prune_writes || return 1
+
+  echo "== Scenario: 作った日時の行の無い下書きは消さない"
+  set_draft "" 0 5
+  run_prune >/dev/null 2>&1 || return 1
+  no_prune_writes || return 1
+
+  echo "== Scenario: 記録のタグを読めなければ、下書きを消さない"
+  set_draft "$(ago '92 days')" 0 5
+  run_gh env ASHIATO_NOW="$now_s" ASHIATO_NUMBER_REMOTE="$work/missing-origin.git" "$ns" prune >/dev/null 2>&1 || return 1
+  no_prune_writes || return 1
+
+  echo "== Scenario: 変数が開いていなくても、ラベルの無い 91 日を過ぎた下書きを消す"
+  set_draft "$(ago '92 days')" 0 5
+  [[ -z "${ASHIATO_LABELS_OPEN:-}" ]] || return 1
+  run_prune >/dev/null 2>&1 || return 1
+  grep -q '^release edit' "$calls" && [[ "$(grep -c '^release delete-asset' "$calls")" == 5 ]] || { cat "$calls"; return 1; }
+
+  echo "== Scenario: 消し始めた後に落ちた下書きは、走らせ直すと残りの配布物を消す"
+  set_draft "$(ago '92 days')" 1 2
+  run_prune >/dev/null 2>&1 || return 1
+  [[ "$(grep -c '^release delete-asset' "$calls")" == 2 ]] || { cat "$calls"; return 1; }
+  ! grep -Eq '^release (edit|create|upload|delete) ' "$calls" || { cat "$calls"; return 1; }
+  [[ "$(jq '.assets | length' "$state/release.json")" == 0 ]] || return 1
+
+  echo "== Scenario: 消す手順が落ちると、注釈と要約に何が落ちたかを書く"
+  set_draft "$(ago '92 days')" 0 5
+  local summary="$work/tmp/summary.md" prune_rc=0
+  : >"$summary"
+  out=$(run_gh env ASHIATO_NOW="$now_s" NUMBER_FAKE_FAIL_DELETE=1 GITHUB_STEP_SUMMARY="$summary" "$ns" prune 2>/dev/null) || prune_rc=$?
+  [[ "$prune_rc" != 0 ]] || { echo "落ちた消す手順の終了コードが 0"; return 1; }
+  grep -q '^::error::' <<<"$out" || { echo "$out"; return 1; }
+  grep -qF "$number" "$summary" && grep -qF 'delete-asset' "$summary" || { cat "$summary"; return 1; }
+  rm -f "$summary"
+
+  echo "== 読めない下書き・作った日時を解せない下書きは消さず、注釈と要約に出す（code.md R15）"
+  set_draft "$(ago '92 days')" 0 5
+  : >"$summary"; prune_rc=0
+  out=$(run_gh env ASHIATO_NOW="$now_s" NUMBER_FAKE_FAIL_VIEW=1 GITHUB_STEP_SUMMARY="$summary" "$ns" prune 2>/dev/null) || prune_rc=$?
+  [[ "$prune_rc" != 0 ]] || { echo "下書きを読めないのに消す手順の終了コードが 0"; return 1; }
+  grep -q '^::error::.*release view' <<<"$out" || { echo "$out"; return 1; }
+  grep -qF "$number" "$summary" && grep -qF 'HTTP 502' "$summary" || { cat "$summary"; return 1; }
+  no_prune_writes || return 1
+  set_draft "not-a-date" 0 5
+  : >"$summary"; prune_rc=0
+  out=$(run_gh env ASHIATO_NOW="$now_s" GITHUB_STEP_SUMMARY="$summary" "$ns" prune 2>/dev/null) || prune_rc=$?
+  [[ "$prune_rc" != 0 ]] || { echo "日時を解せないのに消す手順の終了コードが 0"; return 1; }
+  grep -q '^::error::.*not-a-date' <<<"$out" || { echo "$out"; return 1; }
+  grep -qF 'not-a-date' "$summary" || { cat "$summary"; return 1; }
+  no_prune_writes || return 1
+  rm -f "$summary"
+
+  echo "== Scenario: 消した番号は、番号付けを走らせ直しても組み直さない"
+  set_draft "$(ago '92 days')" 1 0
+  [[ "$(run_gh "$ns" complete "$number" "$c_b")" == complete=pruned ]] || { echo "消した番号が pruned でない"; return 1; }
+  : >"$calls"
+  if out=$(run_gh "$ns" place "$number" "$c_b" "$good" 2>&1); then echo "$out"; return 1; fi
+  no_prune_writes || return 1
+
   echo "== Scenario: 番号付けの台本は、止まっても一時ファイルを残さない"
   [[ -z "$(ls -A "$work/tmp")" ]] || { echo "一時ファイルが残った:"; ls -A "$work/tmp"; return 1; }
   if [[ -n "$outer_tmp" ]]; then export TMPDIR="$outer_tmp"; else unset TMPDIR; fi
@@ -334,5 +544,6 @@ case "${1:-}" in
   tag) [[ $# == 3 ]] || usage; tag "$2" "$3" ;;
   place) [[ $# == 4 ]] || usage; place "$2" "$3" "$4" ;;
   complete) [[ $# == 3 ]] || usage; complete "$2" "$3" ;;
+  prune) [[ $# == 1 ]] || usage; prune ;;
   *) usage ;;
 esac

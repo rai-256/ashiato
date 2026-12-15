@@ -8,7 +8,7 @@ quiet_build() {
   "$@" >"$log" 2>&1 || { tail -n 40 "$log" >&2; return 1; }
 }
 . "$root/tools/release/android-tools.sh"
-usage() { echo "使い方: $0 <置き場> [--channel <release|beta|nightly>] [--allow-debug-key] [--expect-version <版番号>] [--expect-license <ファイル>] | check <置き場> [...] | apk-version --expect-version <版番号> <apk...> | apk-build <版番号> | apk-label <apk> | apk-manifest <apk> | --self-test | --self-test-android" >&2; exit 2; }
+usage() { echo "使い方: $0 <置き場> [--channel <release|beta|nightly>] [--allow-debug-key] [--expect-version <版番号>] [--asset-version <名前の版>] [--expect-commit <commit>] [--expect-license <ファイル>] | check <置き場> [...] | apk-same <署名した APK> <署名していない APK> | apk-version --expect-version <版番号> <apk...> | apk-build <版番号> | apk-label <apk> | apk-manifest <apk> | --self-test | --self-test-android" >&2; exit 2; }
 
 apk_dump() {
   local apk="$1"; [ -f "$apk" ] || die "APK が無い: $apk"
@@ -133,7 +133,7 @@ artifact_file() {
 }
 
 check_artifact_files() {
-  local artifact="$1" name="$2" path license notices source expected_ref expected_commit stamp_commit
+  local artifact="$1" name="$2" path license notices source source_commit stamp_commit
   if [[ "$artifact" == *.apk ]]; then
     path='assets/licenses/'
   else
@@ -176,14 +176,13 @@ sys.exit(1 if bodies and all(license in b for b in bodies) else 0)
 ' "$EXPECTED_LICENSE" <<<"$notices"; then
     die "$name の依存の一覧の部品の本文がすべて木の LICENSE と同じ（部品の置き場を取り違えている）"
   fi
+  # ソースの場所は、どのチャンネルでも組み立ての印と同じ 40 桁の commit（D15）。--expect-commit があればそれとも比べる
   source="$(artifact_file "$artifact" "$path"SOURCE.txt 2>/dev/null || true)"
   stamp_commit="${ARTIFACT_STAMP#*+}"
-  if [[ "$SOURCE_BY_COMMIT" == 1 ]]; then
-    expected_commit="$(grep -Eo '^Commit: [0-9a-fA-F]{40}$' <<<"$source" | sed 's/^Commit: //' || true)"
-    [[ -n "$expected_commit" && "$expected_commit" == "$stamp_commit" ]] || die "$name の SOURCE.txt が組み立ての印の commit と違う"
-  else
-    expected_ref="$(grep -Eo '^Ref: v[^[:space:]]+$' <<<"$source" || true)"
-    [[ "$expected_ref" == "Ref: v$EXPECTED_VERSION" ]] || die "$name の SOURCE.txt がチャンネルの決まりと違う"
+  source_commit="$(grep -Eo '^Commit: [0-9a-fA-F]{40}$' <<<"$source" | sed 's/^Commit: //' || true)"
+  [[ -n "$source_commit" && "$source_commit" == "$stamp_commit" ]] || die "$name の SOURCE.txt が組み立ての印の commit と違う（チャンネルの決まりと合わない）"
+  if [[ -n "${EXPECT_COMMIT:-}" ]]; then
+    [[ "$source_commit" == "$EXPECT_COMMIT" ]] || die "$name の SOURCE.txt が期待する commit と違う（チャンネルの決まりと合わない）"
   fi
 }
 
@@ -212,6 +211,11 @@ check_windows_contents() {
   grep -Fxq 'ashiato-updater.exe' <<<"$entries" || die "Windows の zip に更新係が無い"
   grep -Fxq 'db-roles.sql' <<<"$entries" || die "Windows の zip に db-roles.sql が無い"
   grep -Eq '^pgsql/bin/postgres\.exe$' <<<"$entries" || die "Windows の zip に PostgreSQL が無い"
+  # 毎日と毎週のバックアップを取る・組み直す道具（ST30）。pg_verifybackup は同じ場所の pg_waldump が要る
+  local tool
+  for tool in pg_basebackup pg_combinebackup pg_verifybackup pg_waldump; do
+    grep -Fxq "pgsql/bin/$tool.exe" <<<"$entries" || die "Windows の zip に pgsql/bin/$tool.exe が無い"
+  done
   # 同梱の PostgreSQL（EDB の MSVC の組み立て）が読む DLL が、読む側から見える置き場か Windows の一覧にあること（D33（仮）・review R28・CH28 D2）
   local dll_out
   dll_out="$("$root/tools/release/check-dll-imports.sh" "$archive" 2>&1)" || die "Windows の zip の読み込む DLL の検査で落ちた: $dll_out"
@@ -247,6 +251,7 @@ check_windows_contents() {
   grep -Fq 'ASHIATO_SETUP_TEST_' <<<"$setup_text" && die 'Windows のインストーラに試験差し込みがある'
   grep -Fq 'ASHIATO_SERVICE_TEST_' <<<"$server_text" && die 'Windows のサーバに試験差し込みがある'
   grep -Fq 'ASHIATO_SERVER_TEST_' <<<"$server_text" && die 'Windows のサーバに試験差し込みがある'
+  grep -Fq 'backup run [--full]' <<<"$server_text" && die 'Windows のサーバに試験の組み立てだけの口 backup run がある'
   grep -Fq 'ASHIATO_UPDATER_TEST_' <<<"$updater_text" && die 'Windows の更新係に試験差し込みがある'
   grep -Fq 'settings/test-hooks.json' <<<"$updater_text" && die 'Windows の更新係に試験用設定ファイルの差し込みがある'
   grep -Fq 'https://api.github.com/repos/rai-256/ashiato/releases?per_page=20' <<<"$updater_text" || die 'Windows の更新係に GitHub releases の宛先が無い'
@@ -267,6 +272,11 @@ check_collector_windows_contents() {
   text="$(/usr/bin/unzip -p "$archive" ashiato-collector-windows.exe 2>/dev/null | strings || true)"
   grep -Fq 'ASHIATO_COLLECTOR_TEST_UPDATE_URL' <<<"$text" && die '配る PC の収集アプリに試験差し込みがある'
   grep -Fq 'ASHIATO_COLLECTOR_TEST_UPDATE_NO_ALIVE' <<<"$text" && die '配る PC の収集アプリに試験差し込みがある'
+  grep -Fq 'ASHIATO_COLLECTOR_TEST_ALIVE_WATCH_MS' <<<"$text" && die '配る PC の収集アプリに試験差し込みがある'
+  grep -Fq 'ASHIATO_COLLECTOR_TEST_LOCK_WAIT_MS' <<<"$text" && die '配る PC の収集アプリに試験差し込みがある'
+  grep -Fq 'ASHIATO_COLLECTOR_TEST_TASK_NAME' <<<"$text" && die '配る PC の収集アプリに試験差し込みがある'
+  grep -Fq 'ASHIATO_COLLECTOR_TEST_TOAST_LOG' <<<"$text" && die '配る PC の収集アプリに試験差し込みがある'
+  grep -Fq 'ASHIATO_COLLECTOR_TEST_VERSION' <<<"$text" && die '配る PC の収集アプリに試験差し込みがある'
   grep -Fq 'https://api.github.com/repos/rai-256/ashiato/releases?per_page=20' <<<"$text" || die '配る PC の収集アプリに GitHub releases の宛先が無い'
   return 0
 }
@@ -288,14 +298,38 @@ check_unsigned_apk() {
   return 0
 }
 
+# 署名した APK と署名していない APK が、署名のファイル（META-INF の *.SF *.RSA *.DSA *.EC *.MF）以外の項目の名前と CRC で同じか（D18）。
+# APK の署名の区画は項目でないので、項目の一覧だけを比べる
+apk_same() {
+  local signed="$1" unsigned="$2" want got
+  [[ -f "$signed" ]] || die "APK が無い: $signed"
+  [[ -f "$unsigned" ]] || die "APK が無い: $unsigned"
+  entries_without_signature() {
+    python3 -I -c '
+import re, sys, zipfile
+for i in zipfile.ZipFile(sys.argv[1]).infolist():
+    if not re.match(r"^META-INF/[^/]*\.(SF|RSA|DSA|EC|MF)$", i.filename, re.I):
+        print(i.filename, format(i.CRC, "08x"))
+' "$1" | sort
+  }
+  want="$(entries_without_signature "$unsigned")" || die "$unsigned を読めない"
+  got="$(entries_without_signature "$signed")" || die "$signed を読めない"
+  [[ -n "$want" && -n "$got" ]] || die "APK の項目を読めない"
+  [[ "$want" == "$got" ]] || die "署名のファイル以外の項目が違う: $(diff <(printf '%s\n' "$want") <(printf '%s\n' "$got") | head -n 6 | tr '\n' ' ')"
+  echo "OK: 署名のファイル以外の項目が同じ"
+}
+
 check_artifacts() {
-  local dir="$1" channel=release allow_debug=0 expected_version="" expected_license="" expected cert apk name
+  local dir="$1" channel=release allow_debug=0 expected_version="" asset_version="" expected_license="" expected cert apk name
+  EXPECT_COMMIT=""
   shift
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --channel) channel="$2"; shift 2 ;;
       --allow-debug-key) allow_debug=1; shift ;;
       --expect-version) expected_version="$2"; shift 2 ;;
+      --asset-version) asset_version="$2"; shift 2 ;;
+      --expect-commit) EXPECT_COMMIT="$2"; shift 2 ;;
       --expect-license) expected_license="$2"; shift 2 ;;
       *) die "不明な引数: $1" ;;
     esac
@@ -313,16 +347,20 @@ check_artifacts() {
       -e 's/^ashiato-collector-dev-(.*)\.apk$/\1/p' \
       -e 's/^ashiato-collector-(.*)\.apk$/\1/p' | head -n1)"
   fi
+  if [[ -z "$expected_version" && -n "$asset_version" ]]; then expected_version="${asset_version%-build}"; fi
   [[ -n "$expected_version" ]] || die "版番号を名前から読めない"
+  # 名前の版（番号の組み立ては <番号>-build）。組み立ての印の版番号は expected_version のまま（D6）
+  [[ -n "$asset_version" ]] || asset_version="$expected_version"
+  [[ -z "$EXPECT_COMMIT" || "$EXPECT_COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "--expect-commit が 40 桁の 16 進でない: $EXPECT_COMMIT"
   local -a expected_names=(
-    "ashiato-server-${expected_version}-linux-x86_64.tar.gz"
-    "ashiato-server-${expected_version}-windows-x86_64.zip"
-    "ashiato-collector-windows-${expected_version}-x86_64.zip"
+    "ashiato-server-${asset_version}-linux-x86_64.tar.gz"
+    "ashiato-server-${asset_version}-windows-x86_64.zip"
+    "ashiato-collector-windows-${asset_version}-x86_64.zip"
   )
   if [[ "$channel" == nightly ]]; then
-    expected_names+=("ashiato-collector-dev-${expected_version}.apk")
+    expected_names+=("ashiato-collector-dev-${asset_version}.apk")
   else
-    expected_names+=("ashiato-collector-${expected_version}.apk")
+    expected_names+=("ashiato-collector-${asset_version}.apk")
   fi
   EXPECTED_VERSION="$expected_version"
   # 署名していない APK は番号の下書きの置き場（--allow-debug-key の検査）にだけ置く。公開へ上げる置き場にあれば落とす（D2（仮）・code.md R17）
@@ -331,7 +369,6 @@ check_artifacts() {
       [[ -e "$name" ]] && die "署名していない APK は下書きの置き場にだけ置く（公開する置き場にある）: $(basename "$name")"
     done
   fi
-  if [[ "$channel" == nightly || "$allow_debug" == 1 ]]; then SOURCE_BY_COMMIT=1; else SOURCE_BY_COMMIT=0; fi
   for name in "${expected_names[@]}"; do
     [[ -f "$dir/$name" ]] || die "欠けた配布物: $name"
     ARTIFACT_STAMP="$(artifact_stamp "$dir/$name" "$expected_version")" || exit 1
@@ -354,7 +391,7 @@ check_artifacts() {
       check_collector_windows_contents "$dir/$name"
     fi
   done
-  local windows_archive="$dir/ashiato-server-${expected_version}-windows-x86_64.zip"
+  local windows_archive="$dir/ashiato-server-${asset_version}-windows-x86_64.zip"
   local server_stamp installer_stamp windows_text
   server_stamp="$(artifact_stamp "$windows_archive" "$expected_version")"
   installer_stamp="$(/usr/bin/unzip -p "$windows_archive" ashiato-setup.exe 2>/dev/null | strings | grep -Eo "${expected_version//./\\.}\\+[0-9a-f]{40}" | sort -u)"
@@ -366,7 +403,8 @@ check_artifacts() {
   grep -Fq 'ASHIATO_SETUP_TEST_' <<<"$windows_text" && die '配るインストーラに試験差し込みがある'
   grep -Fq 'ASHIATO_SERVICE_TEST_' <<<"$windows_text" && die '配るサーバに試験差し込みがある'
   grep -Fq 'ASHIATO_SERVER_TEST_' <<<"$windows_text" && die '配るサーバに試験差し込みがある'
-  local linux_archive="$dir/ashiato-server-${expected_version}-linux-x86_64.tar.gz"
+  grep -Fq 'backup run [--full]' <<<"$windows_text" && die '配るサーバに試験の組み立てだけの口 backup run がある'
+  local linux_archive="$dir/ashiato-server-${asset_version}-linux-x86_64.tar.gz"
   if [[ -f "$linux_archive" ]]; then
     local linux_entries
     linux_entries="$(tar -tzf "$linux_archive")"
@@ -374,7 +412,7 @@ check_artifacts() {
     grep -Eq '(^|/)pgsql(/|$)|(^|/)ashiato-setup|(^|/)ashiato-updater' <<<"$linux_entries" && die 'Linux の配布物に PostgreSQL、インストーラ、または更新係がある' || true
   fi
   if [[ "$channel" == nightly ]]; then
-    apk="$dir/ashiato-collector-dev-${expected_version}.apk"
+    apk="$dir/ashiato-collector-dev-${asset_version}.apk"
     for name in "$dir"/*.apk; do
       [[ -e "$name" ]] || continue
       [[ "$(basename "$name")" == "$(basename "$apk")" ]] || die "nightly に想定外の APK がある: $(basename "$name")"
@@ -387,7 +425,7 @@ check_artifacts() {
       [[ -n "${ASHIATO_EXPECT_CERT_SHA256:-}" && "$cert" == "$ASHIATO_EXPECT_CERT_SHA256" ]] || die "APK の署名の指紋が期待値と違う"
     fi
   else
-    apk="$dir/ashiato-collector-${expected_version}.apk"
+    apk="$dir/ashiato-collector-${asset_version}.apk"
     check_apk_fields "$apk"
     if [[ "$allow_debug" != 1 ]]; then
       local signer
@@ -397,11 +435,11 @@ check_artifacts() {
     fi
   fi
   # 番号の置き場（D2（仮））: 署名していない APK があれば、debug の鍵の APK と同じ組み立てで、署名を持たないことを見る
-  local unsigned="$dir/ashiato-collector-${expected_version}-unsigned.apk"
+  local unsigned="$dir/ashiato-collector-${asset_version}-unsigned.apk"
   if [[ "$channel" != nightly && -f "$unsigned" ]]; then
-    check_unsigned_apk "$unsigned" "$dir/ashiato-collector-${expected_version}.apk" "$expected_version"
+    check_unsigned_apk "$unsigned" "$dir/ashiato-collector-${asset_version}.apk" "$expected_version"
   fi
-  echo "OK: $channel の配布物を検査した（版 $expected_version）"
+  echo "OK: $channel の配布物を検査した（版 $expected_version・名前の版 $asset_version）"
 }
 
 range_self_test() {
@@ -474,6 +512,11 @@ self_test() {
     python3 "$pe" "$stage/pgsql/bin/vcruntime140_1.dll" dll KERNEL32.dll api-ms-win-crt-runtime-l1-1-0.dll VCRUNTIME140.dll
     python3 "$pe" "$stage/pgsql/lib/plpgsql.dll" dll postgres.exe VCRUNTIME140.dll KERNEL32.dll
     python3 "$pe" "$stage/pgsql/bin/icudt67.dll" dll
+    # 毎日と毎週のバックアップの道具（ST30）。本物と同じく libpq と VC の実行時を読む
+    local tool
+    for tool in pg_basebackup pg_combinebackup pg_verifybackup pg_waldump; do
+      python3 "$pe" "$stage/pgsql/bin/$tool.exe" exe VCRUNTIME140.dll libpq.dll KERNEL32.dll
+    done
     # build.sh の vc_runtime_dlls に足した名前も、組み立てと同じに置いて許諾の行に挙げる（code.md R8）
     local vc vc_line=""
     for vc in $("$root/tools/release/build.sh" --print-vc-runtime-dlls); do
@@ -486,7 +529,6 @@ self_test() {
     rm -f "$zip_out"; (cd "$stage" && zip -q -r "$zip_out" .)
   }
   local out="$work/out" real="$work/real"; mkdir -p "$out" "$real"
-  echo "== Scenario: 配布物が 1 つでも欠ければ公開しない"
   printf '%s+0000000000000000000000000000000000000000' "$v" > "$work/missing-stamp"
   cp "$root/LICENSE" "$work/LICENSE"
   fake_notices >"$work/THIRD-PARTY-NOTICES.txt"
@@ -512,7 +554,7 @@ self_test() {
   printf '%s+%040d\n' "$v" 0 >"$mini/stamp"
   tar -czf "$mini_tar" -C "$mini" stamp LICENSE SOURCE.txt THIRD-PARTY-NOTICES.txt
   (cd "$mini" && zip -q "$mini_zip" stamp LICENSE SOURCE.txt THIRD-PARTY-NOTICES.txt)
-  EXPECTED_LICENSE="$root/LICENSE" ARTIFACT_STAMP="$v+$(printf '%040d' 0)" SOURCE_BY_COMMIT=1 EXPECTED_VERSION="$v"
+  EXPECTED_LICENSE="$root/LICENSE" ARTIFACT_STAMP="$v+$(printf '%040d' 0)" EXPECTED_VERSION="$v"
   echo "== Scenario: 許諾のファイルが欠けた配布物は、公開しない"
   tar -czf "$work/missing-notice.tar.gz" -C "$mini" stamp LICENSE SOURCE.txt
   if output=$(check_artifact_files "$work/missing-notice.tar.gz" missing-notice.tar.gz 2>&1); then return 1; fi
@@ -533,14 +575,10 @@ self_test() {
   for bad_source in "Ref: v$v" 'Commit: main' 'Commit: 0123456' 'Commit: 0123456789abcdef0123456789abcdef01234568'; do
     printf '%s\n' "$bad_source" >"$mini/SOURCE.txt"
     tar -czf "$mini_tar" -C "$mini" stamp LICENSE SOURCE.txt THIRD-PARTY-NOTICES.txt
-    if output=$(ARTIFACT_STAMP="$v+$commit" SOURCE_BY_COMMIT=1 check_artifact_files "$mini_tar" mini.tar.gz 2>&1); then return 1; fi
+    if output=$(ARTIFACT_STAMP="$v+$commit" check_artifact_files "$mini_tar" mini.tar.gz 2>&1); then return 1; fi
     grep -Fq 'SOURCE.txt' <<<"$output" || { echo "$output"; return 1; }
   done
   printf 'Commit: %s\n' "$commit" >"$mini/SOURCE.txt"
-  echo "== Scenario: ソースの場所がチャンネルの決まりと合わない配布物は、公開しない"
-  if output=$( (EXPECTED_VERSION=0.4.0-beta.1 SOURCE_BY_COMMIT=0 check_artifact_files "$mini_tar" mini.tar.gz) 2>&1); then return 1; fi
-  grep -Fq 'SOURCE.txt' <<<"$output" || { echo "$output"; return 1; }
-  SOURCE_BY_COMMIT=1
   echo "== Scenario: Rust の実行ファイルの依存の一覧は、標準ライブラリを含む"
   : >"$mini/THIRD-PARTY-NOTICES.txt"
   tar -czf "$mini_tar" -C "$mini" stamp LICENSE SOURCE.txt THIRD-PARTY-NOTICES.txt
@@ -578,7 +616,7 @@ self_test() {
   printf '== com.google.android.gms:play-services-base 18.0.0\nLicense: x\n(gms の中の第三者)\n' >"$nolocation/assets/licenses/THIRD-PARTY-NOTICES.txt"
   printf 'Commit: %s\n' "$commit" >"$nolocation/assets/licenses/SOURCE.txt"
   (cd "$nolocation" && zip -q "$work/nolocation.apk" assets/licenses/LICENSE assets/licenses/SOURCE.txt assets/licenses/THIRD-PARTY-NOTICES.txt)
-  if output=$(EXPECTED_LICENSE="$root/LICENSE" ARTIFACT_STAMP="$v+$commit" SOURCE_BY_COMMIT=1 check_artifact_files "$work/nolocation.apk" nolocation.apk 2>&1); then return 1; fi
+  if output=$(EXPECTED_LICENSE="$root/LICENSE" ARTIFACT_STAMP="$v+$commit" check_artifact_files "$work/nolocation.apk" nolocation.apk 2>&1); then return 1; fi
   grep -Fq 'play-services-location が無い' <<<"$output" || { echo "$output"; return 1; }
   echo "== Scenario: 携帯の APK の依存の一覧は、Google のライブラリの中の第三者を含む"
   local apkmini="$work/apkmini"
@@ -587,7 +625,7 @@ self_test() {
   printf '== com.google.android.gms:play-services-location 21.0.0\nLicense: x\n(gms の中の第三者)\n' >"$apkmini/assets/licenses/THIRD-PARTY-NOTICES.txt"
   printf 'Commit: %s\n' "$commit" >"$apkmini/assets/licenses/SOURCE.txt"
   (cd "$apkmini" && zip -q "$work/mini.apk" assets/licenses/LICENSE assets/licenses/SOURCE.txt assets/licenses/THIRD-PARTY-NOTICES.txt)
-  EXPECTED_LICENSE="$root/LICENSE" ARTIFACT_STAMP="$v+$commit" SOURCE_BY_COMMIT=1 check_artifact_files "$work/mini.apk" mini.apk >/dev/null
+  EXPECTED_LICENSE="$root/LICENSE" ARTIFACT_STAMP="$v+$commit" check_artifact_files "$work/mini.apk" mini.apk >/dev/null
   echo "== Scenario: 配布物の LICENSE は、渡した期待する LICENSE と比べる"
   cp "$root/LICENSE" "$work/expected-license"
   printf '%s\n' 'extra expected line' >>"$work/expected-license"
@@ -624,6 +662,14 @@ self_test() {
   (cd "$bad_windows" && zip -q -r "$out/bad-windows.zip" .)
   if output=$(check_windows_contents "$out/bad-windows.zip" 2>&1); then die '試験差し込みのある Windows zip を通した'; fi
   grep -Fq '試験差し込みがある' <<<"$output" || die "試験差し込みが別の理由で落ちた: $output"
+  rm -f "$out/bad-windows.zip"
+  # 試験の組み立てだけの口（予定を待たずに組を取る）も、単独で落ちる
+  rm -rf "$bad_windows"; mkdir -p "$bad_windows"
+  (cd "$bad_windows" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip")
+  printf 'backup run [--full]\n' >> "$bad_windows/ashiato-server.exe"
+  (cd "$bad_windows" && zip -q -r "$out/bad-windows.zip" .)
+  if output=$(check_windows_contents "$out/bad-windows.zip" 2>&1); then die 'backup run の口のある Windows zip を通した'; fi
+  grep -Fq 'backup run' <<<"$output" || { echo "$output"; die 'backup run の口以外の理由で落ちた'; }
   rm -f "$out/bad-windows.zip"
   # 更新係の試験差し込み・試験用設定ファイル・宛先の欠落も配る形では落ちる
   rm -rf "$bad_windows"; mkdir -p "$bad_windows"
@@ -697,6 +743,15 @@ self_test() {
   if output=$(check_windows_contents "$out/nocrt-windows.zip" 2>&1); then return 1; fi
   grep -Fq 'VCRUNTIME140_1.dll' <<<"$output" || { echo "$output"; return 1; }
   rm -f "$out/nocrt-windows.zip"
+  # バックアップの道具が 1 つでも無い zip は落ちる（ST30）
+  local missing_tool
+  for missing_tool in pg_basebackup pg_combinebackup pg_verifybackup pg_waldump; do
+    rm -rf "$nocrt"; mkdir -p "$nocrt"
+    (cd "$nocrt" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip" && rm -f "pgsql/bin/$missing_tool.exe" && zip -q -r "$out/nocrt-windows.zip" .)
+    if output=$(check_windows_contents "$out/nocrt-windows.zip" 2>&1); then die "$missing_tool の無い Windows zip を通した"; fi
+    grep -Fq "pgsql/bin/$missing_tool.exe が無い" <<<"$output" || { echo "$output"; die "$missing_tool 以外の理由で落ちた"; }
+    rm -f "$out/nocrt-windows.zip"
+  done
   echo "== Scenario: 許諾の一覧に zip の VC ランタイムの名前が欠ければ落ちる"
   rm -rf "$unnoticed"; mkdir -p "$unnoticed"
   (cd "$unnoticed" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip")
@@ -769,9 +824,15 @@ self_test() {
   grep -Fq 'SOURCE.txt' <<<"$output" || { echo "$output"; return 1; }
   cp "$work/good-linux.tar.gz" "$out/ashiato-server-$v-linux-x86_64.tar.gz"
   printf 'Commit: %s\n' "${stamp#*+}" >"$work/SOURCE.txt"
-  echo "== heavy artifact regression: beta source"
+  echo "== Scenario: ソースの場所がチャンネルの決まりと合わない配布物は、公開しない"
+  # 1 つ目: SOURCE.txt が commit でなく印 v<番号>。2 つ目: 組み立ての印と同じだが、渡した期待する commit と違う commit
+  printf 'Ref: v%s\n' "$v" >"$work/SOURCE.txt"
   tar -czf "$out/ashiato-server-$v-linux-x86_64.tar.gz" -C "$work" stamp LICENSE SOURCE.txt THIRD-PARTY-NOTICES.txt
-  if output=$(check_artifacts "$out" --channel beta --expect-version "$v" 2>&1); then return 1; fi
+  if output=$(check_artifacts "$out" --channel beta --expect-version "$v" --expect-commit "${stamp#*+}" 2>&1); then return 1; fi
+  grep -Fq 'SOURCE.txt' <<<"$output" || { echo "$output"; return 1; }
+  printf 'Commit: %s\n' "${stamp#*+}" >"$work/SOURCE.txt"
+  tar -czf "$out/ashiato-server-$v-linux-x86_64.tar.gz" -C "$work" stamp LICENSE SOURCE.txt THIRD-PARTY-NOTICES.txt
+  if output=$(check_artifacts "$out" --channel beta --expect-version "$v" --expect-commit 1111111111111111111111111111111111111111 2>&1); then return 1; fi
   grep -Fq 'SOURCE.txt' <<<"$output" || { echo "$output"; return 1; }
   cp "$work/good-linux.tar.gz" "$out/ashiato-server-$v-linux-x86_64.tar.gz"
   echo "== heavy artifact regression: rust std"
@@ -841,9 +902,9 @@ self_test() {
   fi
   local release_out="$work/release"
   mkdir -p "$release_out"
-  ASHIATO_SOURCE_REF="v$v" ASHIATO_BUILD_VERSION="$v" "$root/tools/release/build.sh" server-linux "$release_out"
-  ASHIATO_SOURCE_REF="v$v" ASHIATO_BUILD_VERSION="$v" "$root/tools/release/build.sh" apk "$release_out"
-  printf 'Ref: v%s\n' "$v" >"$work/SOURCE.txt"
+  ASHIATO_BUILD_VERSION="$v" "$root/tools/release/build.sh" server-linux "$release_out"
+  ASHIATO_BUILD_VERSION="$v" "$root/tools/release/build.sh" apk "$release_out"
+  printf 'Commit: %s\n' "${stamp#*+}" >"$work/SOURCE.txt"
   printf 'https://api.github.com/repos/rai-256/ashiato/releases?per_page=20\n' >"$work/ashiato-collector-windows.exe"
   win_fixture "$work/release-windows" "$work/stamp" "$release_out/ashiato-server-$v-windows-x86_64.zip"
   (cd "$work" && zip -q "$release_out/ashiato-collector-windows-$v-x86_64.zip" stamp ashiato-collector-windows.exe LICENSE SOURCE.txt THIRD-PARTY-NOTICES.txt)
@@ -908,27 +969,28 @@ self_test() {
     echo "$output"
     return 1
   fi
-  # 番号 0.2.1 で組んだ 4 つ + 署名していない APK の 5 つ（番号の置き場。D2（仮））。携帯の 2 つは実物、残りは同じ印を持つ偽物
-  local n=0.2.1 num="$work/numbered" nstamp ncommit
+  # 番号 0.2.1 で組んだ 4 つ + 署名していない APK の 5 つ（番号の置き場。D2（仮））。名前の版は 0.2.1-build（D6）。
+  # 携帯の 2 つは実物、残りは同じ印を持つ偽物
+  local n=0.2.1 nb=0.2.1-build num="$work/numbered" nstamp ncommit
   mkdir -p "$num"
-  ASHIATO_BUILD_VERSION="$n" ASHIATO_APK_ALSO_UNSIGNED=1 "$root/tools/release/build.sh" apk "$num"
-  nstamp="$(artifact_stamp "$num/ashiato-collector-$n.apk" "$n")"
+  ASHIATO_BUILD_VERSION="$n" ASHIATO_ASSET_VERSION="$nb" ASHIATO_APK_ALSO_UNSIGNED=1 "$root/tools/release/build.sh" apk "$num"
+  nstamp="$(artifact_stamp "$num/ashiato-collector-$nb.apk" "$n")"
   ncommit="${nstamp#*+}"
   printf '%s' "$nstamp" >"$work/stamp"
   printf 'Commit: %s\n' "$ncommit" >"$work/SOURCE.txt"
-  tar -czf "$num/ashiato-server-$n-linux-x86_64.tar.gz" -C "$work" stamp LICENSE SOURCE.txt THIRD-PARTY-NOTICES.txt
-  win_fixture "$work/windows-numbered" "$work/stamp" "$num/ashiato-server-$n-windows-x86_64.zip"
-  (cd "$work" && zip -q "$num/ashiato-collector-windows-$n-x86_64.zip" stamp ashiato-collector-windows.exe LICENSE SOURCE.txt THIRD-PARTY-NOTICES.txt)
+  tar -czf "$num/ashiato-server-$nb-linux-x86_64.tar.gz" -C "$work" stamp LICENSE SOURCE.txt THIRD-PARTY-NOTICES.txt
+  win_fixture "$work/windows-numbered" "$work/stamp" "$num/ashiato-server-$nb-windows-x86_64.zip"
+  (cd "$work" && zip -q "$num/ashiato-collector-windows-$nb-x86_64.zip" stamp ashiato-collector-windows.exe LICENSE SOURCE.txt THIRD-PARTY-NOTICES.txt)
   echo "== Scenario: 番号を付けた配布物の印は、番号と commit を持つ"
-  check_artifacts "$num" --allow-debug-key --expect-version "$n" >/dev/null
+  check_artifacts "$num" --allow-debug-key --expect-version "$n" --asset-version "$nb" >/dev/null
   [[ "$(find "$num" -maxdepth 1 -type f | wc -l)" == 5 ]] || die '番号の置き場が 5 つでない'
-  for name in "ashiato-server-$n-linux-x86_64.tar.gz" "ashiato-server-$n-windows-x86_64.zip" \
-    "ashiato-collector-windows-$n-x86_64.zip" "ashiato-collector-$n.apk"; do
+  for name in "ashiato-server-$nb-linux-x86_64.tar.gz" "ashiato-server-$nb-windows-x86_64.zip" \
+    "ashiato-collector-windows-$nb-x86_64.zip" "ashiato-collector-$nb.apk"; do
     [[ "$(artifact_stamp "$num/$name" "$n")" == "$n+$ncommit" ]] || die "$name の印が $n+<commit> でない"
   done
   [[ "$ncommit" =~ ^[0-9a-f]{40}$ ]] || die "印の commit が 40 桁でない: $ncommit"
   echo "== Scenario: 署名していない APK は、debug の鍵の APK と同じ組み立て"
-  local unsigned="$num/ashiato-collector-$n-unsigned.apk" signed="$num/ashiato-collector-$n.apk" badging
+  local unsigned="$num/ashiato-collector-$nb-unsigned.apk" signed="$num/ashiato-collector-$nb.apk" badging
   [[ "$(artifact_stamp "$unsigned" "$n")" == "$(artifact_stamp "$signed" "$n")" ]] || die '署名していない APK の印が違う'
   for name in "$signed" "$unsigned"; do
     badging="$(apk_dump "$name")"
@@ -937,9 +999,65 @@ self_test() {
   if "$(android_tool apksigner)" verify "$unsigned" >/dev/null 2>&1; then die '署名していない APK が署名を持つ'; fi
   "$(android_tool apksigner)" verify "$signed" >/dev/null || die 'debug の鍵の APK の署名が読めない'
   # 署名した APK を「署名していない」名前で置くと落ちる
+  local unsigned_keep="$work/unsigned-keep.apk"
+  cp "$unsigned" "$unsigned_keep"
   cp "$signed" "$unsigned"
-  if output=$(check_artifacts "$num" --allow-debug-key --expect-version "$n" 2>&1); then return 1; fi
+  if output=$(check_artifacts "$num" --allow-debug-key --expect-version "$n" --asset-version "$nb" 2>&1); then return 1; fi
   grep -Fq '署名を持つ' <<<"$output" || { echo "$output"; return 1; }
+  cp "$unsigned_keep" "$unsigned"
+
+  # ラベルを付けるときの置き場: 署名していない APK を使い捨ての正式な鍵で署名し、署名していない APK は置かない（D6・D18）
+  local lab="$work/labeled" official_key="$work/label-official.jks" key_password=self-test-password official_b64 official_cert
+  mkdir -p "$lab"
+  printf '%s\n' "$key_password" | "$root/tools/release/make-key.sh" official "$official_key" >/dev/null
+  official_b64="$(base64 -w0 "$official_key")"
+  official_cert="$(keytool -J-Duser.language=en -J-Duser.country=US -list -v -keystore "$official_key" -storepass "$key_password" 2>/dev/null | sed -n 's/^\s*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f' | head -n1)"
+  [[ -n "$official_cert" ]] || die '使い捨ての正式な鍵の指紋を読めない'
+  cp "$num/ashiato-server-$nb-linux-x86_64.tar.gz" "$num/ashiato-server-$nb-windows-x86_64.zip" "$num/ashiato-collector-windows-$nb-x86_64.zip" "$lab/"
+  ASHIATO_EXPECT_CERT_SHA256="$official_cert" ASHIATO_SIGNING_KEYSTORE_B64="$official_b64" ASHIATO_SIGNING_STORE_PASSWORD="$key_password" \
+    ASHIATO_SIGNING_KEY_ALIAS=ashiato-official ASHIATO_SIGNING_KEY_PASSWORD="$key_password" \
+    "$root/tools/release/sign-apk.sh" "$unsigned" official "$lab/ashiato-collector-$nb.apk" >/dev/null
+  echo "== Scenario: 番号の組み立ての名前の 4 つは、ラベルを付けるときの配布物の検査を通る"
+  local label_channel
+  for label_channel in beta release; do
+    ASHIATO_EXPECT_CERT_SHA256="$official_cert" check_artifacts "$lab" --channel "$label_channel" --expect-version "$n" --asset-version "$nb" --expect-commit "$ncommit" >/dev/null \
+      || { echo "$label_channel の検査が落ちた"; return 1; }
+  done
+  for name in "ashiato-server-$nb-linux-x86_64.tar.gz" "ashiato-server-$nb-windows-x86_64.zip" \
+    "ashiato-collector-windows-$nb-x86_64.zip" "ashiato-collector-$nb.apk"; do
+    [[ "$(artifact_stamp "$lab/$name" "$n")" == "$n+$ncommit" ]] || die "$name の組み立ての印の版番号が $n でない"
+  done
+  echo "== Scenario: ラベルを付けた配布物のソースの場所は、その番号を組んだ commit"
+  for name in "ashiato-server-$nb-linux-x86_64.tar.gz" "ashiato-server-$nb-windows-x86_64.zip" \
+    "ashiato-collector-windows-$nb-x86_64.zip" "ashiato-collector-$nb.apk"; do
+    local label_source label_prefix=""
+    [[ "$name" == *.apk ]] && label_prefix=assets/licenses/
+    label_source="$(artifact_file "$lab/$name" "${label_prefix}SOURCE.txt")"
+    grep -Fxq "Commit: $ncommit" <<<"$label_source" || die "$name の SOURCE.txt が組んだ commit でない"
+    ! grep -Fq "v$n" <<<"$label_source" || die "$name の SOURCE.txt に v$n の文字がある"
+  done
+  # 組み立てた commit と違う期待する commit は落ちる（--channel release|beta の鍵の検査より前に SOURCE.txt で落ちる）
+  if output=$(ASHIATO_EXPECT_CERT_SHA256="$official_cert" check_artifacts "$lab" --channel release --expect-version "$n" --asset-version "$nb" --expect-commit 2222222222222222222222222222222222222222 2>&1); then return 1; fi
+  grep -Fq '期待する commit' <<<"$output" || { echo "$output"; return 1; }
+  # 携帯の APK が debug の鍵なら、ラベルの検査は落ちる
+  cp "$signed" "$lab/ashiato-collector-$nb.apk"
+  if output=$(ASHIATO_EXPECT_CERT_SHA256="$official_cert" check_artifacts "$lab" --channel release --expect-version "$n" --asset-version "$nb" --expect-commit "$ncommit" 2>&1); then return 1; fi
+  grep -Fq '署名の指紋' <<<"$output" || { echo "$output"; return 1; }
+  # 署名した APK は、署名していない APK と署名のファイル以外の項目が同じ。1 つ変えると落ちる
+  ASHIATO_EXPECT_CERT_SHA256="$official_cert" ASHIATO_SIGNING_KEYSTORE_B64="$official_b64" ASHIATO_SIGNING_STORE_PASSWORD="$key_password" \
+    ASHIATO_SIGNING_KEY_ALIAS=ashiato-official ASHIATO_SIGNING_KEY_PASSWORD="$key_password" \
+    "$root/tools/release/sign-apk.sh" "$unsigned" official "$lab/ashiato-collector-$nb.apk" >/dev/null
+  "$0" apk-same "$lab/ashiato-collector-$nb.apk" "$unsigned" >/dev/null || { echo 'apk-same が同じ APK を落とした'; return 1; }
+  local changed="$work/changed.apk" extra="$work/extra-entry"
+  cp "$lab/ashiato-collector-$nb.apk" "$changed"
+  printf 'changed\n' >"$extra"
+  (cd "$work" && zip -q -u "$changed" extra-entry)
+  if output=$("$0" apk-same "$changed" "$unsigned" 2>&1); then return 1; fi
+  grep -Fq '署名のファイル以外の項目が違う' <<<"$output" || { echo "$output"; return 1; }
+  cp "$lab/ashiato-collector-$nb.apk" "$changed"
+  /usr/bin/zip -q -d "$changed" 'assets/licenses/SOURCE.txt'
+  if output=$("$0" apk-same "$changed" "$unsigned" 2>&1); then return 1; fi
+  grep -Fq '署名のファイル以外の項目が違う' <<<"$output" || { echo "$output"; return 1; }
   echo "OK: 実物の release、欠落、印、資格情報、名前、チャンネルを検査した"
 }
 
@@ -949,6 +1067,7 @@ case "${1:-}" in
     want="$2"; shift 2
     [ "$#" -ge 1 ] || die "APK が無い"; for apk in "$@"; do apk_version "$apk" "$want"; done ;;
   apk-build) [ "$#" = 2 ] || usage; apk_build "$2" ;;
+  apk-same) [ "$#" = 3 ] || usage; apk_same "$2" "$3" ;;
   --self-test) self_test ;;
   --self-test-android) self_test_android ;;
   apk-label) [ "$#" = 2 ] || usage; apk_label "$2" ;;

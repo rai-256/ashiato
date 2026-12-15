@@ -144,7 +144,7 @@ async function startExport(page: Page): Promise<void> {
 test("Scenario 9.2: 稼働状況のリンクから設定画面が開き、最初の節は「全記録の書き出し」", async ({ page }) => {
   await page.goto("/#/coverage");
   await page.reload();
-  await page.getByTestId("to-settings").click();
+  await page.getByRole("navigation", { name: "共通の行き先" }).getByRole("link", { name: "設定" }).click();
   await expect(page).toHaveURL(/#\/settings$/);
   // 「衛星と資格情報」の節が書き出しの節の前に入った（ST29 / design D12）ので、先頭の見出しでなく見出しの存在で見る
   await expect(page.getByTestId("export-section").locator("h2").first()).toHaveText("全記録の書き出し");
@@ -461,6 +461,8 @@ test.describe("360 px", () => {
       });
     const onStart = (): Promise<boolean> =>
       page.evaluate(() => document.activeElement?.getAttribute("data-testid") === "export-start");
+    // 衛星の節（ST38 で種類ごとの承認が並ぶ）が書き出しの前にあるので、書き出しの節の中を起点にして Tab を始める
+    await page.getByTestId("export-sources").click({ position: { x: 1, y: 1 } });
     for (let i = 0; i < 20 && !(await onStart()); i++) await page.keyboard.press("Tab");
     expect(await onStart(), "Tab で全記録を書き出すへ移れない").toBe(true);
     expect(await outlined(), "全記録を書き出すに輪郭が無い").toBe(true);

@@ -1,0 +1,38 @@
+{
+  "status": "accepted",
+  "digest": "33b8320109e474946a5ee1be19aa5cddde3c5a0cc7a6f65c95bb9029097f6100",
+  "head": "9105183c4b6546f3ef78752c3fb8dfc9ef25610f",
+  "answers": "deep-answers-4.txt",
+  "picked": "合意する",
+  "notes": [
+    "補足: AI が確かめて答えた。前回の合意からの GO 資料の差分は、本人の答え（第 2 回 Q3・Q4）と、それに従う仮の決定 D9・D16・D17（通知の出し方の細部・チャネル名・CH33 を前提に足す）を写したものだけだった。仮の決定は確認バッチで見る。"
+  ],
+  "at": "2026-12-06T11:39:08Z",
+  "minor_accepted": [
+    {
+      "id": "IMP-01",
+      "severity": "medium",
+      "title": "入れた後、C: の空きはバックアップの組の分も一緒に減り始める"
+    },
+    {
+      "id": "IMP-02",
+      "severity": "medium",
+      "title": "下限 10 GiB を守るのは原本の受け取りだけ"
+    },
+    {
+      "id": "IMP-03",
+      "severity": "low",
+      "title": "拠点外の写し（ST31）に動画の原本も載る"
+    }
+  ],
+  "carried": [
+    {
+      "from": "c05e06760ac840d089c406254026006ed4013f8a79f4d0be3fb15301540c7135",
+      "because": [
+        "Q5",
+        "Q6"
+      ],
+      "at": "2026-12-06T12:56:15Z"
+    }
+  ]
+}

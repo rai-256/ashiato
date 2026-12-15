@@ -22,13 +22,13 @@ fn watch(time: &str, title: &str) -> String {
 }
 
 /// 置き場・写し・DB をひとまとめにした足場。落ちても片付くよう `TempDir` が消す。
-struct Inbox {
+pub(crate) struct Inbox {
     /// 起こした取り込み器。**落ちると止まる**ので、足場が生きている間だけ握る。
     workers: std::sync::Mutex<Vec<crate::archive::worker::WorkerHandle>>,
     inbox: PathBuf,
     downloads: PathBuf,
     copies: PathBuf,
-    pool: sqlx::PgPool,
+    pub(crate) pool: sqlx::PgPool,
     user: uuid::Uuid,
     /// 見回りの間隔を読む、この足場専用の登録簿の行（間隔 1 秒）。
     scan_row: &'static str,
@@ -37,8 +37,12 @@ struct Inbox {
 }
 
 impl Inbox {
-    async fn new(name: &str) -> Self {
-        let pool = testdb::pool().await;
+    pub(crate) async fn new(name: &str) -> Self {
+        Self::on(name, testdb::pool().await).await
+    }
+
+    /// 渡した DB の上に足場を組む（回で共有しない DB で見たいとき）。
+    pub(crate) async fn on(name: &str, pool: sqlx::PgPool) -> Self {
         let tmp = tempfile::Builder::new()
             .prefix(&format!("ashiato-{name}-"))
             .tempdir()
@@ -70,7 +74,7 @@ impl Inbox {
         }
     }
 
-    fn spawn(&self, keep_copies: bool) {
+    pub(crate) fn spawn(&self, keep_copies: bool) {
         let handle = crate::archive::worker::spawn_inspecting(
             self.pool.clone(),
             self.config(keep_copies),
@@ -82,7 +86,7 @@ impl Inbox {
     }
 
     /// その中身の形に印を置く（`tools/archive-shape.sh --confirm` と同じことを直に行う）。
-    async fn confirm(&self, kind: crate::archive::classify::KnownKind, bytes: &[u8]) {
+    pub(crate) async fn confirm(&self, kind: crate::archive::classify::KnownKind, bytes: &[u8]) {
         let shape =
             crate::archive::worker::shape_for_file(kind, "Takeout/fixture.json", bytes).unwrap();
         sqlx::query(
@@ -98,7 +102,7 @@ impl Inbox {
     }
 
     /// 専用のフォルダへ書庫を置く。
-    fn put(&self, name: &str, entries: &[(&str, &[u8])]) {
+    pub(crate) fn put(&self, name: &str, entries: &[(&str, &[u8])]) {
         write_zip(&self.inbox.join(name), entries);
     }
 
@@ -108,7 +112,7 @@ impl Inbox {
     }
 
     /// 条件が満たされるまで待つ。満たされなければ `why` を添えて落とす。
-    async fn until<F, Fut>(&self, why: &str, mut check: F)
+    pub(crate) async fn until<F, Fut>(&self, why: &str, mut check: F)
     where
         F: FnMut() -> Fut,
         Fut: std::future::Future<Output = bool>,
@@ -125,7 +129,7 @@ impl Inbox {
         assert!(waited.is_ok(), "{why}");
     }
 
-    async fn events(&self, logical_source: &str) -> i64 {
+    pub(crate) async fn events(&self, logical_source: &str) -> i64 {
         sqlx::query_scalar(
             "SELECT count(*) FROM core.event
               WHERE user_id = $1 AND logical_source = $2 AND deleted_at IS NULL",
@@ -389,7 +393,7 @@ async fn archive_flow_skipped_files_are_counted_in_the_ledger() {
 ///
 /// **`titleUrl` を持たせる** —— 見分け（`classify`）は最初の項目の `titleUrl` で
 /// 種類を決めるので、これが無いと読む対象にすらならない。
-fn myactivity(product: &str) -> String {
+pub(crate) fn myactivity(product: &str) -> String {
     format!(
         r#"[{{"header":"{product}","title":"見た","titleUrl":"https://www.google.com/search?q=x","time":"2026-09-12T03:00:00Z","products":["{product}"]}}]"#
     )
@@ -3124,7 +3128,7 @@ async fn archive_erased_late_marks_on_route_and_records_points_are_restored() {
         .await;
     let records = inbox.store_records(LEGACY_RECORDS).await;
     assert_eq!(records.len(), 2);
-    crate::stay_store::mark_archive_arrivals(&inbox.pool, inbox.user, &records)
+    crate::stay_store::mark_archive_arrivals(&inbox.pool, inbox.user, &records, &[])
         .await
         .unwrap();
 
@@ -3193,7 +3197,7 @@ async fn archive_erased_cascade_marks_and_restores_records_points() {
 /// （sequence は transaction が巻き戻っても戻らない）。
 /// **条件にこの利用者を入れる**ので、DB を共有する他の試験には掛からない。
 struct LateMarkFault {
-    pool: sqlx::PgPool,
+    pub(crate) pool: sqlx::PgPool,
     name: String,
     table: &'static str,
 }
@@ -3219,17 +3223,40 @@ impl LateMarkFault {
         Self::install_on(inbox, "core.event", "", times).await
     }
 
+    /// 印付けを落とす前に `delay_sec` 秒待つ（1 回の読みを走査の間隔より長くし、同じ書庫を列に積ませる。code.md R29）。
+    async fn install_slow(inbox: &Inbox, delay_sec: f64) -> Self {
+        Self::install_with(
+            inbox,
+            "core.deletion_ledger",
+            "AND NEW.mark = 'user:late'",
+            i64::MAX,
+            delay_sec,
+        )
+        .await
+    }
+
     async fn install_on(
         inbox: &Inbox,
         table: &'static str,
         condition: &str,
         fail_first: i64,
     ) -> Self {
+        Self::install_with(inbox, table, condition, fail_first, 0.0).await
+    }
+
+    async fn install_with(
+        inbox: &Inbox,
+        table: &'static str,
+        condition: &str,
+        fail_first: i64,
+        delay_sec: f64,
+    ) -> Self {
         let name = format!("st12_fault_{}", inbox.user.simple());
         sqlx::raw_sql(&format!(
             "CREATE SEQUENCE core.{name}_seq;
              CREATE FUNCTION core.{name}_fn() RETURNS trigger AS $fn$
              BEGIN
+               PERFORM pg_sleep({delay_sec});
                IF nextval('core.{name}_seq') <= {fail_first} THEN
                  RAISE EXCEPTION '試験の差し込み: 書き込みを落とす';
                END IF;
@@ -3473,7 +3500,7 @@ async fn purge_archive_reading_again_never_brings_bodies_back() {
     let stay = inbox.put_stay().await;
     inbox.purge_stay(stay).await;
     let first = inbox.store_records(LEGACY_RECORDS).await;
-    crate::stay_store::mark_archive_arrivals(&inbox.pool, inbox.user, &first)
+    crate::stay_store::mark_archive_arrivals(&inbox.pool, inbox.user, &first, &[])
         .await
         .unwrap();
     let (emptied, kept) = inbox.archive_bodies().await;
@@ -3482,7 +3509,7 @@ async fn purge_archive_reading_again_never_brings_bodies_back() {
 
     // 同じ書庫をもう一度読む（格納は内容の鍵で増えず、印付けが呼び直される）
     let again = inbox.store_records(LEGACY_RECORDS).await;
-    crate::stay_store::mark_archive_arrivals(&inbox.pool, inbox.user, &again)
+    crate::stay_store::mark_archive_arrivals(&inbox.pool, inbox.user, &again, &[])
         .await
         .unwrap();
     assert_eq!(inbox.archive_row_count().await, rows, "行が増えた");
@@ -3705,6 +3732,42 @@ async fn archive_erased_window_persistent_marking_failure_is_ledgered_and_thrott
     assert_eq!(latest.file_name.as_deref(), Some("Timeline.json.zip"));
 }
 
+// Scenario: 格納に続けて失敗した書庫は台帳と画面に出る
+//
+// 1 回の読みが走査の間隔（1 秒）より長いと、走査は同じ書庫を読み手の列に積む。3 回目の失敗で 1 時間の待ちに
+// 入った後も、待ちの前に積まれた分を読み直していた（ST24 / code.md R29。全体の試験の負荷の下で上の試験が
+// 「left: 5 right: 3」で落ちた）。読み手は列から取り出したときにも待ちを見る。
+#[tokio::test]
+async fn archive_throttled_archive_queued_before_the_wait_is_not_reread() {
+    let inbox = Inbox::new("archive-erased-mark-slow").await;
+    let stay = inbox.put_stay().await;
+    crate::deletion::erase(&inbox.pool, stay, None)
+        .await
+        .unwrap();
+    let fault = LateMarkFault::install_slow(&inbox, 2.5).await;
+    inbox.put(
+        "Timeline.json.zip",
+        &[("Timeline.json", ERASE_TIMELINE.as_bytes())],
+    );
+    inbox.spawn(true);
+    inbox
+        .until(
+            "印付けが 3 回落ちても store_failed の行が無い",
+            || async { inbox.ledger_rows("store_failed").await == 1 },
+        )
+        .await;
+    let fired = fault.fired().await;
+    // 待ちの前に積まれた分（1 回 2.5 秒の間に走査が 2 回以上積む）を読み手が取り出し終えるまで待つ
+    tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+    let fired_later = fault.fired().await;
+    fault.remove().await;
+    assert_eq!(fired, 3, "store_failed の行が 3 回目の失敗で書かれていない");
+    assert_eq!(
+        fired_later, fired,
+        "待ちに入る前に列に積まれた同じ書庫を、待ちの後に読み直した"
+    );
+}
+
 /// 移行前の `Semantic Location History`。消した滞在（03:00Z〜04:00Z）に対して、**始まりは前で終わりだけが
 /// 触れる・入る**訪問と移動（ミリ秒の `endTimestampMs`）と、外の訪問を持つ。終わりをミリ秒として読まないと
 /// 終わりが始まりに倒れ、重なる 2 件にも印が付かない（final review 第 2 回 R76）。
@@ -3794,7 +3857,7 @@ async fn archive_erased_legacy_millisecond_spans_follow_the_erased_stay() {
 
     // (1) 格納の直後: 消した後に届いた、始まりが前で終わりが中の訪問に後着の印。
     let after = inbox.store_semantic(LEGACY_SEMANTIC_AFTER).await;
-    crate::stay_store::mark_archive_arrivals(&inbox.pool, inbox.user, &after)
+    crate::stay_store::mark_archive_arrivals(&inbox.pool, inbox.user, &after, &[])
         .await
         .unwrap();
     let late: Vec<_> = inbox
@@ -3834,7 +3897,7 @@ async fn archive_marking_skips_an_archive_without_locations() {
     let other = testdb::pool().await;
     let skipped = tokio::time::timeout(
         std::time::Duration::from_secs(5),
-        crate::stay_store::mark_archive_arrivals(&other, inbox.user, &requests),
+        crate::stay_store::mark_archive_arrivals(&other, inbox.user, &requests, &[]),
     )
     .await;
     assert!(
@@ -3845,7 +3908,7 @@ async fn archive_marking_skips_an_archive_without_locations() {
     let located = inbox.store_semantic(LEGACY_SEMANTIC_AFTER).await;
     let waited = tokio::time::timeout(
         std::time::Duration::from_millis(500),
-        crate::stay_store::mark_archive_arrivals(&other, inbox.user, &located),
+        crate::stay_store::mark_archive_arrivals(&other, inbox.user, &located, &[]),
     )
     .await;
     assert!(waited.is_err(), "位置を入れた書庫の印付けが錠を待たない");
@@ -4325,7 +4388,7 @@ async fn archive_erased_chrome_history_late_mark() {
         .await
         .unwrap();
     let stored = inbox.store_chrome().await;
-    crate::stay_store::mark_archive_arrivals(&inbox.pool, inbox.user, &stored)
+    crate::stay_store::mark_archive_arrivals(&inbox.pool, inbox.user, &stored, &[])
         .await
         .unwrap();
     assert_eq!(
@@ -6326,4 +6389,161 @@ async fn archive_hands_off_a_device_timeline_is_read_without_making_the_folder()
             })
             .await;
     }
+}
+
+// ---------------------------------------------------------------- ST24: 書庫の worker が見回りへ格納の行を渡す（code.md R38）
+
+impl Inbox {
+    /// `source` の唯一の行と同じ内容ハッシュで、外部識別子を持つ別の行を 1 件の印つきで置く
+    /// （画面は同じ内容ハッシュの行を 1 件に畳む。仲間の印を継ぐ前に見回りが落ちた状態と同じ食い違い）。
+    async fn marked_twin_of(&self, source: &str) -> (uuid::Uuid, uuid::Uuid) {
+        let existing: uuid::Uuid = sqlx::query_scalar(
+            "SELECT id FROM core.event WHERE user_id = $1 AND logical_source = $2",
+        )
+        .bind(self.user)
+        .bind(source)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap();
+        let twin = uuid::Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO core.event
+               (id, user_id, logical_source, device_id, origin, event_time, tz_offset_min, tz_id,
+                schema_version, content_hash, raw, payload, external_id, withheld_at, withheld_by)
+             SELECT $1, user_id, logical_source, device_id, origin, event_time, tz_offset_min, tz_id,
+                    schema_version, content_hash, raw, payload, $1::text, now(), 'user'
+               FROM core.event WHERE id = $2",
+        )
+        .bind(twin)
+        .bind(existing)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        (existing, twin)
+    }
+
+    async fn mark_of(&self, id: uuid::Uuid) -> Option<String> {
+        sqlx::query_scalar("SELECT withheld_by FROM core.event WHERE id = $1")
+            .bind(id)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+
+    async fn withhold_ledger(&self, id: uuid::Uuid) -> Vec<(String, String)> {
+        sqlx::query_as(
+            "SELECT action, mark FROM core.withhold_ledger WHERE event_id = $1 ORDER BY seq",
+        )
+        .bind(id)
+        .fetch_all(&self.pool)
+        .await
+        .unwrap()
+    }
+}
+
+/// Scenario: 印のある記録と同じ内容ハッシュの行が後から届くと印を持つ
+///
+/// 書庫の側（走査の読みと、印を置いた後の読み直しの両方の入口）。
+/// 同じ内容ハッシュの仲間に 1 件の印がある行を、書庫の worker が読んだら、格納の結果の行が見回りに渡り、
+/// 印を継いで台帳に「付ける」を 1 行積む（design D38・D20（仮）の書庫の置き場）。worker の 2 つの入口
+/// （`spawn_inspecting` の走査と、形の確認の後の `reread_archive`）が渡す行を空にすると落ちる。
+#[tokio::test]
+async fn archive_flow_st24_worker_passes_stored_rows_to_the_withhold_sweep() {
+    let inbox = Inbox::new("archive-st24-withhold").await;
+    // 1. 走査の入口: 視聴履歴を読み、同じ内容の別の行に印を置いてから、同じ項目を含む別の書庫を読む
+    let body = watch("2026-09-10T03:00:00Z", "ある動画");
+    let other = watch("2026-09-11T03:00:00Z", "別の動画");
+    let mixed = format!(
+        "[{},{}]",
+        body.trim_matches(['[', ']']),
+        other.trim_matches(['[', ']'])
+    );
+    for content in [&body, &mixed] {
+        inbox
+            .confirm(
+                crate::archive::classify::KnownKind::YouTube,
+                content.as_bytes(),
+            )
+            .await;
+    }
+    inbox.put(
+        "takeout-20260913-041200.zip",
+        &[("Takeout/YouTube/watch-history.json", body.as_bytes())],
+    );
+    inbox.spawn(true);
+    inbox
+        .until("1 本目が読まれない", || async {
+            inbox.ledger_rows("read").await == 1
+        })
+        .await;
+    let (existing, _) = inbox.marked_twin_of("c03-youtube-watch").await;
+    assert_eq!(inbox.mark_of(existing).await, None);
+    inbox.put(
+        "takeout-20260914-041200.zip",
+        &[("Takeout/YouTube/watch-history.json", mixed.as_bytes())],
+    );
+    inbox
+        .until(
+            "走査の読みで既存の行が仲間の印を継がない",
+            || async { inbox.mark_of(existing).await.as_deref() == Some("user") },
+        )
+        .await;
+    assert_eq!(
+        inbox.withhold_ledger(existing).await,
+        vec![("withhold".to_string(), "user".to_string())]
+    );
+
+    // 2. 読み直しの入口: 確認済みの形で 1 件を読み、印を置いてから、確認待ちの形の書庫を置いて形を確認する
+    let first = r#"{"header":"Search","title":"見た 0","titleUrl":"https://www.google.com/search?q=0","time":"2026-09-10T03:00:00Z","products":["Search"]}"#;
+    let single = format!("[{first}]");
+    let pending = myactivity_products(&["Search", "Discover"]);
+    assert!(pending.contains(first), "同じ項目のバイト列を持たない");
+    inbox
+        .confirm(
+            crate::archive::classify::KnownKind::MyActivity,
+            single.as_bytes(),
+        )
+        .await;
+    inbox.put(
+        "takeout-20260915-041200.zip",
+        &[(
+            "Takeout/My Activity/Search/MyActivity.json",
+            single.as_bytes(),
+        )],
+    );
+    inbox
+        .until("検索の 1 件が読まれない", || async {
+            inbox.events("c03-myactivity-search").await == 1
+        })
+        .await;
+    let (searched, _) = inbox.marked_twin_of("c03-myactivity-search").await;
+    inbox.put(
+        "takeout-20260916-041200.zip",
+        &[(
+            "Takeout/My Activity/Search/MyActivity.json",
+            pending.as_bytes(),
+        )],
+    );
+    inbox
+        .until("確認待ちが積まれない", || async {
+            inbox.pending_files().await == 1
+        })
+        .await;
+    assert_eq!(inbox.mark_of(searched).await, None, "確認待ちの間に継いだ");
+    inbox
+        .confirm(
+            crate::archive::classify::KnownKind::MyActivity,
+            pending.as_bytes(),
+        )
+        .await;
+    inbox
+        .until(
+            "読み直しで既存の行が仲間の印を継がない",
+            || async { inbox.mark_of(searched).await.as_deref() == Some("user") },
+        )
+        .await;
+    assert_eq!(
+        inbox.withhold_ledger(searched).await,
+        vec![("withhold".to_string(), "user".to_string())]
+    );
 }

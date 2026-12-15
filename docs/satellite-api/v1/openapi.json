@@ -7,9 +7,175 @@
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "1.0"
+    "version": "1.3"
   },
   "paths": {
+    "/satellite/v1/declaration": {
+      "get": {
+        "tags": [],
+        "summary": "状態を読む口。今の宣言と、本人の承認・見送りの状態を返す。",
+        "operationId": "declaration_get",
+        "responses": {
+          "200": {
+            "description": "宣言ごとの今の状態",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeclarationState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "資格情報が無いか認められない（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "衛星の資格情報でない（`not_satellite`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "この版を受けていない（`unsupported_version`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteUnsupportedVersion"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "契約に無いメソッド（`method_not_allowed`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "サーバの中の失敗（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [],
+        "summary": "宣言の口。衛星が、読む種類と書く種類（書く種類は分類つき）の集まりを送り、今の宣言をそれに置き換える。\n前と同じ宣言は何も変えない。宣言が増えた種類は承認待ちになり、本人が画面で承認する。",
+        "operationId": "declaration_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeclarationBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "置き換えた後の宣言ごとの状態",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeclarationState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "知らない種類・未分類（`unknown_kind`）、分類が 3 つのどれでもない（`invalid_origin`）、形の合わない本文（`invalid_body`）。宣言は変わらない",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "資格情報が無いか認められない（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "衛星の資格情報でない（`not_satellite`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "この版を受けていない（`unsupported_version`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteUnsupportedVersion"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "契約に無いメソッド（`method_not_allowed`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "最初から登録されている AI の資格情報（`builtin_satellite`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "サーバの中の失敗（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/satellite/v1/me": {
       "get": {
         "tags": [],
@@ -78,10 +244,476 @@
           }
         }
       }
+    },
+    "/satellite/v1/place-periods": {
+      "get": {
+        "tags": [],
+        "summary": "場所ごとの期間のエンドポイント。承認した（`stay` と `place` の両方）衛星に、全期間の場所ごとの最初と最後に居た日と合計の分を返す。\n場所ごとの期間はページで区切らない（パラメータも取らない）。最初に居た日に書庫の訪問を数えない。\n名前の無い所も `place_kind` `unnamed` で入る（識別子は滞在の場所と同じで、変わりうる）。使った記録は台帳に残る。",
+        "operationId": "place_periods_get",
+        "responses": {
+          "200": {
+            "description": "場所ごとの期間（最初に居た日の古い順、同じなら `place_id` の順）と、材料の滞在の一番早い始まりの日",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlacePeriodsBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "資格情報が無いか認められない（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "衛星の資格情報でない（`not_satellite`）か、`stay` と `place` のどちらかの読む承認が無い（`not_approved`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "この版を受けていない（`unsupported_version`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteUnsupportedVersion"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "契約に無いメソッド（`method_not_allowed`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "サーバの中の失敗（`internal`。台帳か読み出しの記録に書けないときなど）。場所も滞在も返さない",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/satellite/v1/records": {
+      "get": {
+        "tags": [],
+        "summary": "記録を読む口。承認した種類の記録を、出来事の時刻が `from` 以上 `to` 未満の期間で、1 回に 1,000 件まで返す。\n返した記録は台帳に残る。",
+        "operationId": "records_get",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "種類の名前（1 回に 1 つ）",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "期間の始まり（含む）。オフセットを持つ RFC 3339。クエリ文字列では URL エンコードする（`+09:00` の `+` は `%2B09:00`。符号化しない `+` は空白と読まれ `invalid_query` になる。`Z` なら符号化は要らない）",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "期間の終わり（含まない）。オフセットを持つ RFC 3339。`from` と同じく URL エンコードする",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "前のレスポンスの `next_cursor`（不透明な文字列）",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "記録（出来事の時刻と識別子の順）と次のページのカーソル",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordsPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "パラメータが足りない・読めない・期間が逆（`invalid_query`）、知らない種類（`unknown_kind`）、欄だけの種類（`field_only_kind`）、読めないか別のリクエストのカーソル（`invalid_cursor`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "資格情報が無いか認められない（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "衛星の資格情報でない（`not_satellite`）か、読む承認の無い種類（`not_approved`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "この版を受けていない（`unsupported_version`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteUnsupportedVersion"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "契約に無いメソッド（`method_not_allowed`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "サーバの中の失敗（`internal`。台帳か読み出しの記録に書けないときなど）。記録は返さない",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/satellite/v1/stay-places": {
+      "get": {
+        "tags": [],
+        "summary": "滞在の場所のエンドポイント。承認した（`stay` と `place` の両方）衛星に、期間の滞在ごとに、当たった登録した場所か名前の無い所を返す。\n登録した場所に当たらない滞在は名前の無い所（`place_kind` `unnamed`。識別子はまとまりに最初に入った滞在の識別子で、\n前に始まる滞在や登録した場所が変わったとき・本体が滞在を作り直したときに変わりうる）。\n日は日本時間。カーソルは不透明な文字列。使った記録は台帳に残る。",
+        "operationId": "stay_places_get",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "期間の始まり（含む）。オフセットを持つ RFC 3339。クエリ文字列では URL エンコードする（`+09:00` の `+` は `%2B09:00`。符号化しない `+` は空白と読まれ `invalid_query` になる。`Z` なら符号化は要らない）",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "期間の終わり（含まない）。オフセットを持つ RFC 3339。`from` と同じく URL エンコードする",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "前のレスポンスの `next_cursor`（不透明な文字列）。このエンドポイントのものだけ",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "滞在ごとの場所（始まりの時刻と識別子の順）と次のページのカーソル",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StayPlacesPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "パラメータが足りない・読めない・期間が逆（`invalid_query`）、読めないか別のリクエストのカーソル（`invalid_cursor`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "資格情報が無いか認められない（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "衛星の資格情報でない（`not_satellite`）か、`stay` と `place` のどちらかの読む承認が無い（`not_approved`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "この版を受けていない（`unsupported_version`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteUnsupportedVersion"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "契約に無いメソッド（`method_not_allowed`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "サーバの中の失敗（`internal`。台帳か読み出しの記録に書けないときなど）。場所も滞在も返さない",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SatelliteRefusal"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "DeclarationBody": {
+        "type": "object",
+        "description": "宣言の本文。`read` と `write` はどちらも省ける（省くと空の集まり）。ほかの欄は断る（`invalid_body`）。",
+        "properties": {
+          "read": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "読む種類の名前。`unclassified` は名指しできない。64 個まで。",
+            "maxItems": 64
+          },
+          "write": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeclaredWrite"
+            },
+            "description": "書く種類と、その分類。64 個まで。",
+            "maxItems": 64
+          }
+        },
+        "additionalProperties": false
+      },
+      "DeclarationState": {
+        "type": "object",
+        "description": "宣言と承認の今の状態。宣言ごとに 1 項目で、記録・件数・ほかの衛星・資格情報は持たない。",
+        "required": [
+          "kinds"
+        ],
+        "properties": {
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KindState"
+            },
+            "description": "宣言した種類と向きごとの今の状態（種類の番号・向きの順）。"
+          }
+        }
+      },
+      "DeclaredWrite": {
+        "type": "object",
+        "description": "書く種類 1 つの宣言。`kind` と `origin` のほかの欄は断る（`invalid_body`）。",
+        "required": [
+          "kind",
+          "origin"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "種類の名前。"
+          },
+          "origin": {
+            "type": "string",
+            "description": "分類。`collected`（収集した）・`authored`（本人が書いた）・`derived`（導いた）のどれか。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "KindState": {
+        "type": "object",
+        "description": "宣言した種類 1 つ（種類の名前と向き）の今の状態。",
+        "required": [
+          "kind",
+          "direction",
+          "state"
+        ],
+        "properties": {
+          "direction": {
+            "type": "string",
+            "description": "`read`（読む）か `write`（書く）。"
+          },
+          "kind": {
+            "type": "string",
+            "description": "種類の名前（`GET /kinds` の名前）。"
+          },
+          "state": {
+            "type": "string",
+            "description": "`approved`（承認済み）・`pending`（承認待ち）・`dismissed`（本人が見送った）。"
+          }
+        }
+      },
+      "PlacePeriodItem": {
+        "type": "object",
+        "description": "場所 1 件の期間。",
+        "required": [
+          "place_kind",
+          "place_id",
+          "place_name",
+          "first_day",
+          "last_day",
+          "minutes"
+        ],
+        "properties": {
+          "first_day": {
+            "type": "string",
+            "description": "最初に居た日。滞在の始まりの日（日本時間の `YYYY-MM-DD`）。書庫の訪問は数えない"
+          },
+          "last_day": {
+            "type": "string",
+            "description": "最後に居た日。滞在の終わりの日（日本時間の `YYYY-MM-DD`）"
+          },
+          "minutes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "合計の分"
+          },
+          "place_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "場所の識別子。`unnamed` ではまとまりに最初に入った滞在の識別子"
+          },
+          "place_kind": {
+            "type": "string",
+            "description": "`registered`（登録した場所）・`unnamed`（名前の無い所）"
+          },
+          "place_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "登録した場所の名前。名前の無い所は `null`"
+          }
+        }
+      },
+      "PlacePeriodsBody": {
+        "type": "object",
+        "description": "場所ごとの期間のエンドポイントの 200 の本文。",
+        "required": [
+          "since",
+          "places"
+        ],
+        "properties": {
+          "places": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlacePeriodItem"
+            },
+            "description": "最初に居た日の古い順、同じなら `place_id` の順。ページで区切らない"
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "材料の滞在の一番早い始まりの日（日本時間の `YYYY-MM-DD`）。滞在が無ければ `null`"
+          }
+        }
+      },
+      "RecordsPage": {
+        "type": "object",
+        "description": "記録を読む口の 200 の本文。",
+        "required": [
+          "records",
+          "next_cursor"
+        ],
+        "properties": {
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "次のページがあるときの不透明な文字列。同じ `kind`・`from`・`to` に添えて次を読む。無ければ `null`。"
+          },
+          "records": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SatelliteRecord"
+            },
+            "description": "出来事の時刻と記録の識別子の順。1 回に 1,000 件まで。"
+          }
+        }
+      },
       "SatelliteIdentity": {
         "type": "object",
         "description": "衛星の識別子と名前。",
@@ -121,6 +753,70 @@
           }
         }
       },
+      "SatelliteRecord": {
+        "type": "object",
+        "description": "記録 1 件の形（版 1 に凍る 10 個のフィールド。D6）。",
+        "required": [
+          "id",
+          "logical_source",
+          "kind",
+          "event_time",
+          "end_time",
+          "tz_offset_min",
+          "tz_id",
+          "origin",
+          "schema_version",
+          "payload"
+        ],
+        "properties": {
+          "end_time": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "出来事の終わりの時刻（秒の小数 6 桁の UTC）。無ければ `null`。"
+          },
+          "event_time": {
+            "type": "string",
+            "description": "出来事の時刻（秒の小数 6 桁の UTC）。"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "記録の識別子。"
+          },
+          "kind": {
+            "type": "string",
+            "description": "論理ソースの今の種類の名前（リクエストした種類）。"
+          },
+          "logical_source": {
+            "type": "string",
+            "description": "論理ソースの名前。"
+          },
+          "origin": {
+            "type": "string",
+            "description": "由来（`collected`・`authored`・`derived`）。"
+          },
+          "payload": {
+            "type": "object",
+            "description": "解析した値（承認していない種類の欄を除いたもの）。"
+          },
+          "schema_version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "記録が書かれた時点の版。"
+          },
+          "tz_id": {
+            "type": "string",
+            "description": "タイムゾーンの識別子。"
+          },
+          "tz_offset_min": {
+            "type": "integer",
+            "format": "int32",
+            "description": "出来事の時刻の UTC からのずれ（分）。"
+          }
+        }
+      },
       "SatelliteRefusal": {
         "type": "object",
         "description": "衛星向けの口の断りの本文。",
@@ -130,7 +826,7 @@
         "properties": {
           "error": {
             "type": "string",
-            "description": "断りの種別。版 1 の値は `unauthorized`（401。資格情報が無いか認められない）・\n`not_satellite`（403。衛星の資格情報でない）・`unsupported_version`（404。受けていない版）・\n`not_found`（404。契約に無い道）・`method_not_allowed`（405。契約に無いメソッド）・\n`internal`（500。サーバの中の失敗。読み出しの記録に書けないときなど）。知らない値は状態の番号で扱う。"
+            "description": "断りの種別。版 1 の値は `unauthorized`（401。資格情報が無いか認められない）・\n`not_satellite`（403。衛星の資格情報でない）・`unsupported_version`（404。受けていない版）・\n`not_found`（404。契約に無い道）・`method_not_allowed`（405。契約に無いメソッド）・\n`unknown_kind`（400。宣言か記録の読み出しが名指しした種類を知らない）・`invalid_origin`（400。書く宣言の分類が 3 つのどれでもない）・\n`invalid_body`（400。宣言の本文の形が合わない）・`builtin_satellite`（409。最初から登録されている AI は宣言できない）・\n`invalid_query`（400。記録の読み出しのパラメータが足りない・読めない・期間が逆）・\n`field_only_kind`（400。欄だけの種類は記録として読めない）・`not_approved`（403。読む承認の無い種類）・\n`invalid_cursor`（400。読めないか別のリクエストのカーソル）・\n`internal`（500。サーバの中の失敗。読み出しの記録に書けないときなど）。知らない値は状態の番号で扱う。"
           }
         }
       },
@@ -174,6 +870,69 @@
           "version": {
             "type": "string",
             "description": "`<大きい版>.<小さい版>`。"
+          }
+        }
+      },
+      "StayPlaceItem": {
+        "type": "object",
+        "description": "滞在 1 件が当たった場所。",
+        "required": [
+          "stay_id",
+          "place_kind",
+          "place_id",
+          "place_name"
+        ],
+        "properties": {
+          "place_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "場所の識別子。`unnamed` ではまとまりに最初に入った滞在の識別子"
+          },
+          "place_kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`registered`（登録した場所）・`unnamed`（名前の無い所）。代表点を持たない滞在は `null`"
+          },
+          "place_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "登録した場所の名前。名前の無い所と代表点を持たない滞在は `null`"
+          },
+          "stay_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "滞在の記録の識別子（`GET /satellite/v1/records?kind=stay` の `id`）"
+          }
+        }
+      },
+      "StayPlacesPage": {
+        "type": "object",
+        "description": "滞在の場所のエンドポイントの 200 の本文。",
+        "required": [
+          "stays",
+          "next_cursor"
+        ],
+        "properties": {
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "次のページがあるときの不透明な文字列。同じ `from`・`to` に添えて次を読む。無ければ `null`。"
+          },
+          "stays": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StayPlaceItem"
+            },
+            "description": "始まりの時刻と識別子の順。1 回に 1,000 件まで。"
           }
         }
       }

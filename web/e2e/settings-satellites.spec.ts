@@ -57,14 +57,23 @@ async function register(name: string, identifier: string): Promise<Sat> {
   return (await must("POST", "/api/satellites", { name, identifier })) as Sat;
 }
 
+declare const process: { env: Record<string, string | undefined> };
+
+/** 発行は画面の合言葉を入れ直す（ST38 / D14）。 */
+const PASSWORD = (): string => {
+  const value = process.env.WEB_PASSWORD;
+  if (!value) throw new Error("WEB_PASSWORD が無い");
+  return value;
+};
+
 async function issue(sat: Sat, label: string): Promise<string> {
-  const out = (await must("POST", `/api/satellites/${sat.id}/credentials`, { label })) as { value: string };
+  const out = (await must("POST", `/api/satellites/${sat.id}/credentials`, { label, password: PASSWORD() })) as { value: string };
   return out.value;
 }
 
 /** 前の試験の残りを片付けて、衛星 5 つ（最初の 2 つ + 3 つ）・資格情報 0〜2 本ずつに積む。 */
 async function seed(spec: Seed = { booklog: ["携帯", "ノート PC"], sleep: ["携帯"] }): Promise<void> {
-  const before = (await must("GET", "/api/satellites")) as Sat[];
+  const before = ((await must("GET", "/api/satellites")) as { satellites: Sat[] }).satellites;
   for (const s of before.filter((x) => x.removed_at === null)) {
     if (s.builtin) {
       for (const c of s.credentials) await must("DELETE", `/api/satellites/${s.id}/credentials/${c.id}`);
@@ -107,12 +116,12 @@ const BOOKLOG = "dev.example.booklog";
 // ---------------------------------------------------------------- 節が出る
 
 // Scenario: 設定画面に衛星と資格情報の節が出る
-test("Scenario 9.2: 節の頭に今は読み書きできない旨があり、最初の 2 つに「最初から」があって「外す」が無い", async ({ page }) => {
+test("Scenario 9.2: 節の頭に承認した種類は衛星が読めて書き込みはまだできない旨があり、最初の 2 つに「最初から」があって「外す」が無い", async ({ page }) => {
   await seed();
   await openSettings(page);
   const section = page.getByTestId("satellites-section");
   await expect(section.getByRole("heading", { level: 2, name: "衛星と資格情報" })).toBeVisible();
-  await expect(page.getByTestId("satellites-lead")).toContainText("記録を読むことも書くこともできません");
+  await expect(page.getByTestId("satellites-lead")).toContainText("承認した種類の記録を読めます。読ませた記録は取り戻せません。記録を書くことは、まだできません。");
   for (const [identifier, name] of [
     ["ashiato.ai-external", "外部 AI"],
     ["ashiato.ai-local", "ローカル AI"],
@@ -139,7 +148,8 @@ test("Scenario 9.2: 発行すると値が小節の中に 1 回だけ出て、閉
   await booklog.getByRole("button", { name: "資格情報を発行" }).click();
   const form = booklog.getByTestId("satellite-issue-form");
   await expect(form.getByRole("heading")).toContainText("読書ログ");
-  await form.getByRole("textbox").fill("携帯");
+  await form.getByLabel("資格情報の名前").fill("携帯");
+  await form.getByLabel("パスワード").fill(PASSWORD());
   await form.getByRole("button", { name: "発行する" }).click();
 
   const value = booklog.getByTestId("satellite-credential-value");
@@ -330,6 +340,7 @@ test.describe("360 px", () => {
     await page.getByTestId("satellite-register-form").getByRole("button", { name: "やめる" }).click();
 
     await booklog.getByRole("button", { name: "資格情報を発行" }).click();
+    await booklog.getByTestId("satellite-issue-form").getByLabel("パスワード").fill(PASSWORD());
     await booklog.getByTestId("satellite-issue-form").getByRole("button", { name: "発行する" }).click();
     await expect(booklog.getByTestId("satellite-credential-value")).toBeVisible();
     await check("発行した値", 3);

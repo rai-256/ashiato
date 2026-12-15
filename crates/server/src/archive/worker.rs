@@ -390,6 +390,14 @@ async fn handle_open_failure(
     }
 }
 
+/// 格納の結果が指す DB の行（書庫の見回りが畳んだ仲間の印を継ぐ行。code.md R28）。
+fn stored_rows(outcomes: &[crate::StoreOutcome]) -> Vec<uuid::Uuid> {
+    outcomes
+        .iter()
+        .filter_map(crate::StoreOutcome::row_id)
+        .collect()
+}
+
 /// 読み終えた台帳行へ、論理ソースごとの格納結果を追記する。
 /// 台帳は更新できないため、格納の全結果を先に畳んでから 1 行ずつ INSERT する。
 /// 呼び出し側の接続（トランザクション）で書く: 台帳の `read` の行と同じ 1 トランザクションに
@@ -1115,7 +1123,12 @@ pub async fn retire_legacy_sources(
     Ok(())
 }
 
+/// 検索・視聴の履歴に入れるマイアクティビティの製品名（ST38 / D3）。
+/// 当たらない製品は `unclassified`。移行（`satellite_kinds`）の一覧と同じ。
+pub const SEARCH_WATCH_PRODUCTS: [&str; 5] = ["YouTube", "検索", "Search", "Google 検索", "Chrome"];
+
 /// マイアクティビティの製品名は書庫ごとに増えるため、印を通った製品だけ登録簿へ足す。
+/// 種類は製品名で決める。既にある行は変えない（本人が選び直した種類を戻さない）。
 pub async fn ensure_myactivity_source(
     pool: &sqlx::PgPool,
     logical_source: &str,
@@ -1123,12 +1136,16 @@ pub async fn ensure_myactivity_source(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO core.source
-           (logical_source, display_name, expected_gap_sec, external_id_kind, alert_after_days)
-         VALUES ($1, $2, 5184000, 'none', $3) ON CONFLICT (logical_source) DO NOTHING",
+           (logical_source, display_name, expected_gap_sec, external_id_kind, alert_after_days, kind_id)
+         VALUES ($1, $2, 5184000, 'none', $3,
+                 (SELECT id FROM core.data_kind
+                   WHERE name = CASE WHEN $4 THEN 'search-watch' ELSE 'unclassified' END))
+         ON CONFLICT (logical_source) DO NOTHING",
     )
     .bind(logical_source)
     .bind(format!("マイアクティビティ: {product}"))
     .bind(super::ARCHIVE_ALERT_AFTER_DAYS)
+    .bind(SEARCH_WATCH_PRODUCTS.contains(&product))
     .execute(pool)
     .await?;
     Ok(())
@@ -1825,8 +1842,13 @@ async fn reread_archive(
     // **落ち続けるときは書庫ごとに数える**（final review 第 3 回 R82。design D22-a）。確認待ちの読み直しは
     // 最初の Takeout のマイアクティビティが入る主経路で、数えなかったときは走査のたびに写しを全件
     // 読み直し、台帳にも画面にも何も出なかった。
-    if let Err(error) =
-        crate::stay_store::mark_archive_arrivals(pool, user_id, &stored_requests).await
+    if let Err(error) = crate::stay_store::mark_archive_arrivals(
+        pool,
+        user_id,
+        &stored_requests,
+        &stored_rows(&stored_outcomes),
+    )
+    .await
     {
         count_reread_failure(pool, user_id, archive_sha256, meta).await;
         return Err(error.into());
@@ -2385,6 +2407,21 @@ pub fn spawn_inspecting(
                 // 台帳を引けないときは読みに進まない（次の走査でやり直す）。
                 Err(_) => return,
             }
+            // **列に並んでいる間に 1 時間の待ちに入った書庫も捨てる**（ST24 / code.md R29）。走査は読み手を
+            // 待たないので、1 回の読みが走査の間隔より長いと、3 回目の失敗（`record_store_failure` が待ちを置く）の
+            // 前に積まれた同じ書庫が待ちの後に読まれ、待ちの間も読み直していた。
+            match sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM core.archive_sighting
+                   WHERE user_id = $1 AND path = $2 AND retry_after > now())",
+            )
+            .bind(user_id)
+            .bind(candidate.path.to_string_lossy().as_ref())
+            .fetch_one(&pool)
+            .await
+            {
+                Ok(false) => {}
+                Ok(true) | Err(_) => return,
+            }
             let inbox_kind = if candidate.from_downloads {
                 "downloads"
             } else {
@@ -2649,9 +2686,14 @@ pub fn spawn_inspecting(
                     // **落ち続けるときは格納の失敗と同じく数える**（code-verify 第 4 回 R80。design D22）。
                     // 数えなかったときは、走査のたびに書庫を丸ごと読み直し続け、台帳にも画面にも何も出なかった。
                     // 3 回続いたら `store_failed` を 1 行書いて箱に出し、1 時間に 1 回へ落とす。
-                    if crate::stay_store::mark_archive_arrivals(&pool, user_id, &stored_requests)
-                        .await
-                        .is_err()
+                    if crate::stay_store::mark_archive_arrivals(
+                        &pool,
+                        user_id,
+                        &stored_requests,
+                        &stored_rows(&stored_outcomes),
+                    )
+                    .await
+                    .is_err()
                     {
                         let _ =
                             record_store_failure(&pool, user_id, &candidate.path, sha256.clone())

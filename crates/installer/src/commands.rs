@@ -103,6 +103,15 @@ pub fn service_state_code(output: &str) -> Option<u32> {
 }
 
 pub const SERVICE_RUNNING: u32 = 4;
+pub const SERVICE_START_PENDING: u32 = 2;
+
+/// `sc.exe start` を打つ要るか。動いている・起動の途中（START_PENDING）なら打たない。
+/// 起動の途中に打つと `StartService FAILED 1056`（既に動いている）で落ちる。PostgreSQL は
+/// SCM が RUNNING にする前から接続を受け付けるので、DB を起こした直後の確かめ直しで当たる
+/// （run 48260030520 の install-windows）。
+pub fn service_start_needed(state: Option<u32>) -> bool {
+    !matches!(state, Some(SERVICE_RUNNING | SERVICE_START_PENDING))
+}
 
 pub fn fixed_ports_are_outside_development_ranges() -> bool {
     [55400, 18700, 55401, 18701].iter().all(|port| {
@@ -441,6 +450,10 @@ pub fn uninstall_elevation_command(executable: &str) -> String {
     elevation_script(executable, &["uninstall", "--elevated"])
 }
 
+pub fn backup_dir_elevation_command(executable: &str, target: &str) -> String {
+    elevation_script(executable, &["backup-dir", target, "--elevated"])
+}
+
 pub fn update_check_elevation_command(executable: &str, enabled: bool) -> String {
     elevation_script(
         executable,
@@ -639,6 +652,17 @@ fn privileged_ace_command(
     inherit: u32,
 ) -> SetupCommand {
     let path_for_ps = path.replace('\'', "''");
+    privileged_acl_script(&format!(
+        "[AshiatoRestorePrivilege]::Apply('{path_for_ps}', '{sid}', {mask}, {mode}, {inherit})"
+    ))
+}
+
+/// backup/restore 特権で置き場の DACL を扱う型（`AshiatoRestorePrivilege`）を読み込んで、`call` の 1 文を走らせる。
+/// `Apply` は 1 つの主体の項目を足す・外す。`Describe` は DACL を SDDL で返す。
+/// `Replace` は持ち主を管理者にし、受け継ぎを切って渡した項目だけにする。ほかの利用者が書ける場所に使うので、
+/// リンクそのものを開き、リンクでなく開いた先が渡した場所で、持ち主が `trustedOwners` のどれかであることを
+/// 見てから、同じハンドルで書き換える。
+pub(crate) fn privileged_acl_script(call: &str) -> SetupCommand {
     SetupCommand::powershell(format!(
         r#"$ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
@@ -651,6 +675,8 @@ public static class AshiatoRestorePrivilege {{
   private const uint FILE_SHARE_READ = 1, FILE_SHARE_WRITE = 2, FILE_SHARE_DELETE = 4;
   private const uint OPEN_EXISTING = 3, FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
   private const uint DACL_SECURITY_INFORMATION = 4, SE_FILE_OBJECT = 1;
+  private const uint OWNER_SECURITY_INFORMATION = 1, PROTECTED_DACL_SECURITY_INFORMATION = 0x80000000;
+  private const uint WRITE_OWNER = 0x00080000, FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000, FILE_ATTRIBUTE_REPARSE_POINT = 0x400;
   private const uint GRANT_ACCESS = 1, OBJECT_INHERIT_ACE = 1, CONTAINER_INHERIT_ACE = 2;
   private const uint MODIFY = 0x001301BF;
   [StructLayout(LayoutKind.Sequential)] private struct Luid {{ public uint LowPart; public int HighPart; }}
@@ -661,11 +687,16 @@ public static class AshiatoRestorePrivilege {{
   [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)] private static extern bool LookupPrivilegeValue(string system, string name, out Luid luid);
   [DllImport("advapi32.dll", SetLastError=true)] private static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAll, ref TokenPrivileges state, uint length, IntPtr previous, IntPtr returnedLength);
   [DllImport("advapi32.dll", SetLastError=true)] private static extern uint GetSecurityInfo(IntPtr handle, uint objectType, uint securityInformation, IntPtr owner, IntPtr group, out IntPtr dacl, IntPtr sacl, out IntPtr securityDescriptor);
+  [DllImport("advapi32.dll", EntryPoint="GetSecurityInfo", SetLastError=true)] private static extern uint GetSecurityInfoOwner(IntPtr handle, uint objectType, uint securityInformation, out IntPtr owner, IntPtr group, out IntPtr dacl, IntPtr sacl, out IntPtr securityDescriptor);
+  [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)] private static extern bool ConvertSidToStringSid(IntPtr sid, out IntPtr text);
   [DllImport("advapi32.dll", SetLastError=true)] private static extern uint SetEntriesInAcl(uint count, IntPtr entries, IntPtr oldAcl, out IntPtr newAcl);
   [DllImport("advapi32.dll", SetLastError=true)] private static extern uint SetSecurityInfo(IntPtr handle, uint objectType, uint securityInformation, IntPtr owner, IntPtr group, IntPtr dacl, IntPtr sacl);
   [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)] private static extern bool ConvertStringSidToSid(string value, out IntPtr sid);
+  [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)] private static extern bool ConvertSecurityDescriptorToStringSecurityDescriptor(IntPtr descriptor, uint revision, uint securityInformation, out IntPtr text, IntPtr length);
   [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] private static extern IntPtr CreateFile(string path, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
   [DllImport("kernel32.dll", SetLastError=true)] private static extern bool CloseHandle(IntPtr handle);
+  [DllImport("kernel32.dll", SetLastError=true)] private static extern bool GetFileInformationByHandle(IntPtr handle, [Out] uint[] information);
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] private static extern uint GetFinalPathNameByHandle(IntPtr handle, System.Text.StringBuilder path, uint length, uint flags);
   [DllImport("kernel32.dll")] private static extern IntPtr LocalFree(IntPtr memory);
   private static void Check(uint error) {{ if (error != 0) throw new Win32Exception((int)error); }}
   private static void Enable(string name) {{
@@ -680,10 +711,77 @@ public static class AshiatoRestorePrivilege {{
       if (error != 0) throw new Win32Exception(error);
     }} finally {{ CloseHandle(token); }}
   }}
-  public static void Apply(string path, string sidText, uint mask, uint mode, uint inherit) {{
+  private static IntPtr Open(string path, uint access, uint flags) {{
     Enable("SeBackupPrivilege"); Enable("SeRestorePrivilege");
-    IntPtr handle = CreateFile(path, READ_CONTROL | WRITE_DAC, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, IntPtr.Zero, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, IntPtr.Zero);
+    IntPtr handle = CreateFile(path, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, IntPtr.Zero, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | flags, IntPtr.Zero);
     if (handle == new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error());
+    return handle;
+  }}
+  private static void CheckDirectory(IntPtr handle, string path, string[] trustedOwners) {{
+    uint[] information = new uint[13];
+    if (!GetFileInformationByHandle(handle, information)) throw new Win32Exception(Marshal.GetLastWin32Error());
+    if ((information[0] & FILE_ATTRIBUTE_REPARSE_POINT) != 0) throw new InvalidOperationException("the directory is a link");
+    var opened = new System.Text.StringBuilder(32768);
+    if (GetFinalPathNameByHandle(handle, opened, 32768, 0) == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
+    if (!String.Equals(opened.ToString(), @"\\?\" + path, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("the directory was reached through a link: " + opened);
+    IntPtr owner, dacl, descriptor = IntPtr.Zero, text = IntPtr.Zero;
+    try {{
+      Check(GetSecurityInfoOwner(handle, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, out owner, IntPtr.Zero, out dacl, IntPtr.Zero, out descriptor));
+      if (!ConvertSidToStringSid(owner, out text)) throw new Win32Exception(Marshal.GetLastWin32Error());
+      string sid = Marshal.PtrToStringUni(text);
+      if (Array.IndexOf(trustedOwners, sid) < 0) throw new InvalidOperationException("the directory is owned by " + sid);
+    }} finally {{
+      if (text != IntPtr.Zero) LocalFree(text); if (descriptor != IntPtr.Zero) LocalFree(descriptor);
+    }}
+  }}
+  public static void Replace(string path, string[] sidTexts, uint[] masks, uint[] inherits, string[] trustedOwners) {{
+    IntPtr handle = Open(path, READ_CONTROL | WRITE_DAC | WRITE_OWNER, FILE_FLAG_OPEN_REPARSE_POINT);
+    IntPtr administrators = IntPtr.Zero;
+    int size = Marshal.SizeOf(typeof(ExplicitAccess));
+    IntPtr[] sids = new IntPtr[sidTexts.Length];
+    IntPtr entries = IntPtr.Zero, newAcl = IntPtr.Zero;
+    try {{
+      CheckDirectory(handle, path, trustedOwners);
+      if (!ConvertStringSidToSid("S-1-5-32-544", out administrators)) throw new Win32Exception(Marshal.GetLastWin32Error());
+      entries = Marshal.AllocHGlobal(size * sidTexts.Length);
+      for (int i = 0; i < sidTexts.Length; i++) {{
+        if (!ConvertStringSidToSid(sidTexts[i], out sids[i])) throw new Win32Exception(Marshal.GetLastWin32Error());
+        var access = new ExplicitAccess {{ AccessPermissions = masks[i], AccessMode = GRANT_ACCESS, Inheritance = inherits[i], Trustee = new Trustee {{ TrusteeForm = 0, TrusteeType = 0, Name = sids[i] }} }};
+        Marshal.StructureToPtr(access, new IntPtr(entries.ToInt64() + i * size), false);
+      }}
+      Check(SetEntriesInAcl((uint)sidTexts.Length, entries, IntPtr.Zero, out newAcl));
+      Check(SetSecurityInfo(handle, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, administrators, IntPtr.Zero, newAcl, IntPtr.Zero));
+    }} finally {{
+      if (newAcl != IntPtr.Zero) LocalFree(newAcl); if (entries != IntPtr.Zero) Marshal.FreeHGlobal(entries);
+      foreach (IntPtr sid in sids) if (sid != IntPtr.Zero) LocalFree(sid);
+      if (administrators != IntPtr.Zero) LocalFree(administrators);
+      CloseHandle(handle);
+    }}
+  }}
+  [StructLayout(LayoutKind.Sequential)] private struct SecurityAttributes {{ public uint Length; public IntPtr Descriptor; public int Inherit; }}
+  [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)] private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string text, uint revision, out IntPtr descriptor, IntPtr length);
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] private static extern bool CreateDirectory(string path, ref SecurityAttributes attributes);
+  public static void Create(string path, string sddl) {{
+    IntPtr descriptor;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptor(sddl, 1, out descriptor, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error());
+    try {{
+      var attributes = new SecurityAttributes {{ Length = (uint)Marshal.SizeOf(typeof(SecurityAttributes)), Descriptor = descriptor, Inherit = 0 }};
+      if (!CreateDirectory(path, ref attributes)) throw new Win32Exception(Marshal.GetLastWin32Error());
+    }} finally {{ LocalFree(descriptor); }}
+  }}
+  public static string Describe(string path) {{
+    IntPtr handle = Open(path, READ_CONTROL, 0);
+    IntPtr descriptor = IntPtr.Zero, dacl = IntPtr.Zero, text = IntPtr.Zero;
+    try {{
+      Check(GetSecurityInfo(handle, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, IntPtr.Zero, IntPtr.Zero, out dacl, IntPtr.Zero, out descriptor));
+      if (!ConvertSecurityDescriptorToStringSecurityDescriptor(descriptor, 1, DACL_SECURITY_INFORMATION, out text, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error());
+      return Marshal.PtrToStringUni(text);
+    }} finally {{
+      if (text != IntPtr.Zero) LocalFree(text); if (descriptor != IntPtr.Zero) LocalFree(descriptor); CloseHandle(handle);
+    }}
+  }}
+  public static void Apply(string path, string sidText, uint mask, uint mode, uint inherit) {{
+    IntPtr handle = Open(path, READ_CONTROL | WRITE_DAC, 0);
     IntPtr descriptor = IntPtr.Zero, oldAcl = IntPtr.Zero, sid = IntPtr.Zero, entries = IntPtr.Zero, newAcl = IntPtr.Zero;
     try {{
       Check(GetSecurityInfo(handle, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, IntPtr.Zero, IntPtr.Zero, out oldAcl, IntPtr.Zero, out descriptor));
@@ -700,7 +798,7 @@ public static class AshiatoRestorePrivilege {{
   }}
 }}
 '@
-[AshiatoRestorePrivilege]::Apply('{path_for_ps}', '{sid}', {mask}, {mode}, {inherit})"#
+{call}"#
     ))
 }
 
@@ -816,6 +914,26 @@ pub fn remove_database_write_acl_commands(
         commands.push(root_traverse_revoke_command(layout, invoking_sid));
     }
     commands
+}
+
+/// バックアップの組の置き場を作るときの命令。置き場は状態の置き場の権限を継ぐ（D19）ので、
+/// 中には何も足さない。作る間だけ親（`backups`）に作る権限を足し、持ち主を管理者にして、外す。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupSetsAcl {
+    pub grant: SetupCommand,
+    pub own: SetupCommand,
+    pub revoke: SetupCommand,
+}
+
+pub fn backup_sets_acl_commands(layout: &Layout, sid: &str) -> BackupSetsAcl {
+    let parent = format!(r"{}\backups", layout.state_dir);
+    BackupSetsAcl {
+        // READ_EXECUTE | FILE_ADD_SUBDIRECTORY・GRANT_ACCESS・継がない
+        grant: privileged_ace_command(parent.clone(), sid, 0x0012_00AD, 1, 0),
+        own: SetupCommand::new("takeown", ["/F", layout.backup_sets_dir, "/A"]),
+        // REVOKE_ACCESS は、その主体の明示の ACE だけを外す（継いだ本人の読みは残る）
+        revoke: privileged_ace_command(parent, sid, 0, 4, 0),
+    }
 }
 
 /// 本人のダウンロードにサーバの読み、取り込み待ちに読み書き、親にそのフォルダだけの作り直しと読み（D9）。
@@ -1086,7 +1204,13 @@ pub fn parse_args(args: &[&str]) -> Result<String, String> {
     let command = args.first().copied().unwrap_or("install");
     if !matches!(
         command,
-        "install" | "password" | "repair" | "uninstall" | "update-check" | "rollback"
+        "install"
+            | "password"
+            | "repair"
+            | "uninstall"
+            | "update-check"
+            | "rollback"
+            | "backup-dir"
     ) {
         return Err(format!("不明な引数: {command}"));
     }
@@ -1095,6 +1219,12 @@ pub fn parse_args(args: &[&str]) -> Result<String, String> {
         match args.get(index).copied() {
             Some("off" | "on") => index += 1,
             _ => return Err("update-check は off または on を指定してください".into()),
+        }
+    }
+    if command == "backup-dir" {
+        match args.get(index) {
+            Some(target) if !target.starts_with('-') => index += 1,
+            _ => return Err("backup-dir はフォルダか default を指定してください".into()),
         }
     }
     if command == "rollback" {

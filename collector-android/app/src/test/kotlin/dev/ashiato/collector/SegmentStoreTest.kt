@@ -157,7 +157,7 @@ class SegmentStoreTest {
      * ST02 の R17（一時的に読めない置き場で失わない）を、新しい置き場で置き直したもの。
      */
     @Test
-    fun `先頭の区切りが読めないと 90 日も 2 GB も捨てずに止まる`() {
+    fun `先頭の区切りが読めないと空きが足りなくても捨てずに止まる`() {
         val s = store(segmentBytes = 3_000)
         repeat(20) { s.append(req(it), 0) }
         assertTrue(segmentFiles().size > 2)
@@ -165,10 +165,8 @@ class SegmentStoreTest {
         assertTrue(head.setReadable(false))
         var committed = 0
         val byBytes = s.dropUntilBytes(s.liveBytes() - 2_000, { committed += it.size; true }, {})
-        val byAge = s.dropHead({ true }, { committed += it.size; true }, {})
         assertTrue(head.setReadable(true))
         assertEquals("新しい区切りから捨てている", 0, byBytes)
-        assertEquals(0, byAge)
         assertEquals(0, committed)
         assertEquals(20, store(segmentBytes = 3_000).count())
     }
@@ -178,7 +176,7 @@ class SegmentStoreTest {
     fun `証拠を書けなければ行を消さない`() {
         val s = store()
         repeat(3) { s.append(req(it), 0) }
-        assertEquals(0, s.dropHead({ true }, { false }, {}))
+        assertEquals(0, s.dropUntilBytes(0, { false }, {}))
         assertEquals(3, store().count())
     }
 

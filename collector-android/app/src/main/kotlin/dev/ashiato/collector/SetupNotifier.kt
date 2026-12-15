@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 package dev.ashiato.collector
 
-import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
-import android.content.pm.PackageManager
-import android.os.Build
 import androidx.core.app.NotificationCompat
 
 /** 資格情報の拒否と、設定後に一度も応答がない状態を永続的に数える通知。 */
@@ -55,15 +52,24 @@ class SetupNotifier(
         }
     }
 
-    fun update() {
-        val setupAt = prefs.getLong(SETUP_AT_KEY, NONE)
-        val current = now()
+    /** 「サーバに断られています」の条件が続いているか（401 が 1 時間。「サーバに届いていません」を黙らせる。CH33 D8（仮）） */
+    fun authRefused(): Boolean {
         val authSince = prefs.getLong(AUTH_SINCE_KEY, NONE)
-        if (authSince != NONE && current - authSince >= AUTH_AFTER_MS && due(AUTH_NOTIFIED_AT_KEY, current)) {
+        return authSince != NONE && now() - authSince >= AUTH_AFTER_MS
+    }
+
+    /** 「送り先に届きません」の条件が続いているか（設定から 24 時間、一度も答えが無い。CH33 D8（仮）） */
+    fun neverResponded(): Boolean {
+        val setupAt = prefs.getLong(SETUP_AT_KEY, NONE)
+        return setupAt != NONE && !prefs.contains(LAST_RESPONSE_AT_KEY) && now() - setupAt >= UNREACHABLE_AFTER_MS
+    }
+
+    fun update() {
+        val current = now()
+        if (authRefused() && due(AUTH_NOTIFIED_AT_KEY, current)) {
             if (post(AUTH_NOTIFICATION_ID, AUTH_TEXT)) prefs.edit().putLong(AUTH_NOTIFIED_AT_KEY, current).apply()
         }
-        val neverResponded = !prefs.contains(LAST_RESPONSE_AT_KEY)
-        if (setupAt != NONE && neverResponded && current - setupAt >= UNREACHABLE_AFTER_MS && due(UNREACHABLE_NOTIFIED_AT_KEY, current)) {
+        if (neverResponded() && due(UNREACHABLE_NOTIFIED_AT_KEY, current)) {
             if (post(UNREACHABLE_NOTIFICATION_ID, UNREACHABLE_TEXT)) {
                 prefs.edit().putLong(UNREACHABLE_NOTIFIED_AT_KEY, current).apply()
             }

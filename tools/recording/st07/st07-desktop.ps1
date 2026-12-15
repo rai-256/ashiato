@@ -35,7 +35,8 @@ New-Item -ItemType Directory -Path $memo -Force | Out-Null
 
 Show-RecCaption '1. PC の収集アプリを起こす（画面は無い。裏で前景の窓を読む）'
 $exe = Join-Path $env:REC_PAYLOAD 'ashiato-collector-windows.exe'
-$collector = Start-Process $exe -PassThru -WindowStyle Hidden
+# 収集のプロセスをこの台本から直に起こす（CH37 から、引数なしの起動は窓を持たない別のプロセスを起こしてすぐ終わる。止めるのに PID が要る）
+$collector = Start-Process $exe -ArgumentList '--collect' -PassThru -WindowStyle Hidden
 Start-Sleep -Seconds 4
 if ($collector.HasExited) { throw "収集アプリがすぐ終わった（rc=$($collector.ExitCode)。$state\collector.log）" }
 

@@ -34,7 +34,8 @@ function Wait-Until([scriptblock]$Check, [string]$Message) {
 }
 
 function Start-Collector {
-  $p = Start-Process $exe -PassThru -WindowStyle Hidden
+  # 収集のプロセスをこの台本から直に起こす（CH37 から、引数なしの起動は窓を持たない別のプロセスを起こしてすぐ終わる。止めるのに PID が要る）
+  $p = Start-Process $exe -ArgumentList '--collect' -PassThru -WindowStyle Hidden
   Start-Sleep -Seconds 2
   if ($p.HasExited) { throw "収集アプリがすぐ終わった（rc=$($p.ExitCode)。$state\collector.log）" }
   return $p

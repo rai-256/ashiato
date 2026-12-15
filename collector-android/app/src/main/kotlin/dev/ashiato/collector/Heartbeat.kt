@@ -321,6 +321,16 @@ fun migrateLegacyCounters(dir: java.io.File, logicalSource: String): java.io.Fil
 }
 
 /**
+ * 生存信号の原文に載せる未送信の元（CH35 / D14・D16）。[records] は記録の置き場、[held] は送れない記録の台帳の識別子、
+ * [age] は積んだときと同じ経過の時計（`AgeClock.now`）。
+ */
+class UnsentSource(
+    val records: Outbox<*>,
+    val held: () -> Set<String>,
+    val age: () -> Long,
+)
+
+/**
  * 生存信号を組み立てて未送信へ積む（specs/device-collection）。
  *
  * **記録の生成に相乗りさせない**（tasks 7.4）—— 記録が 1 件も生成されない期間に
@@ -348,6 +358,8 @@ class HeartbeatEmitter(
     private val onStored: () -> Unit = {},
     /** 積む時点のこの収集アプリの版（`BuildConfig.COMPONENT_VERSION`）。欄と原文の `client_version` に入れる。null なら入れない（ST51 / D12） */
     private val version: String? = null,
+    /** そのソースの未送信を原文に載せる元（CH35 / D14）。null なら載せない */
+    private val unsent: UnsentSource? = null,
 ) {
     /** 1 件を積む。積めたかを返す。 */
     fun emit(): Boolean {
@@ -378,6 +390,15 @@ class HeartbeatEmitter(
         )
         if (connected != null) fixed["network"] = JsonPrimitive(connected)
         if (version != null) fixed["client_version"] = JsonPrimitive(version)
+        unsent?.let { u ->
+            val summary = u.records.unsentOf(logicalSource, u.held())
+            fixed["unsent_records"] = JsonPrimitive(summary.count)
+            summary.oldestEnqAgeMs?.let { enq ->
+                // 経過が負（時計が戻った）なら 0 と数え、作った時刻で載せる
+                val elapsedMs = maxOf(0L, u.age() - enq)
+                fixed["unsent_oldest_enqueued_at"] = JsonPrimitive(at.minusMillis(elapsedMs).toString())
+            }
+        }
         // 足す欄が決まった欄を上書きしない（原文の `capturable` と、要求の `capturable` が食い違わない）
         val fields = fixed + extraFields().filterKeys { it !in fixed }
         val request = HeartbeatRequest(

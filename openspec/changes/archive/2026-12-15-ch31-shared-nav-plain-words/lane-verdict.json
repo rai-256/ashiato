@@ -1,0 +1,70 @@
+{
+ "lane": "normal",
+ "reason": "none",
+ "declared": {
+  "reason": "none",
+  "paths": [
+   "web/src/App.tsx",
+   "web/src/Root.tsx",
+   "web/src/session.tsx",
+   "web/src/*View.tsx",
+   "web/src/*Panel.tsx",
+   "web/src/CoverageGrid.tsx",
+   "web/src/messages.ts",
+   "web/src/*Nav*.tsx",
+   "web/src/tokens.ts",
+   "web/src/__tests__/**",
+   "web/e2e/**",
+   "docs/ui-direction.md",
+   "docs/changes/CH31.md"
+  ],
+  "why": "見た目だけではない。全画面に共通の行き先の部品を新しく作り、1 日の画面に設定への道・気分を書く画面に戻る道を足すので、画面の間の移り方（操作の経路）が変わる。触るのは look の分類の外（App.tsx・session.tsx・新しい部品）にも及ぶ。決めることも残っている —— 行き先の並びを置く位置（上か下か・携帯の幅での形）、作り手の言葉を言い換えるか詳細を開いたときだけ出すかの線引き（稼働状況の『分母』『線』や生の数値、1 日の画面の『半径 100 m / 10 分』をどう見せるか）、ログイン画面の入力欄をどの画面に揃えるか。仕様の Scenario を名指せる不具合でもなく（bug に当たらない）、合意を前払いしたレシピも無い"
+ },
+ "at": "2026-12-05T10:32:37+00:00",
+ "config": "tools/lanes.json",
+ "entry": {
+  "ok": false,
+  "why": [
+   "申告が「当たらない」（見た目だけではない。全画面に共通の行き先の部品を新しく作り、1 日の画面に設定への道・気分を書く画面に戻る道を足すので、画面の間の移り方（操作の経路）が変わる。触るのは look の分類の外（App.tsx・session.tsx・新しい部品）にも及ぶ。決めることも残っている —— 行き先の並びを置く位置（上か下か・携帯の幅での形）、作り手の言葉を言い換えるか詳細を開いたときだけ出すかの線引き（稼働状況の『分母』『線』や生の数値、1 日の画面の『半径 100 m / 10 分』をどう見せるか）、ログイン画面の入力欄をどの画面に揃えるか。仕様の Scenario を名指せる不具合でもなく（bug に当たらない）、合意を前払いしたレシピも無い）"
+  ],
+  "paths": [
+   "web/src/App.tsx",
+   "web/src/Root.tsx",
+   "web/src/session.tsx",
+   "web/src/*View.tsx",
+   "web/src/*Panel.tsx",
+   "web/src/CoverageGrid.tsx",
+   "web/src/messages.ts",
+   "web/src/*Nav*.tsx",
+   "web/src/tokens.ts",
+   "web/src/__tests__/**",
+   "web/e2e/**",
+   "docs/ui-direction.md",
+   "docs/changes/CH31.md"
+  ],
+  "classes": [
+   "docs",
+   "look",
+   "screen",
+   "tests"
+  ],
+  "code": [
+   "web/src/App.tsx",
+   "web/src/Root.tsx",
+   "web/src/session.tsx",
+   "web/src/*View.tsx",
+   "web/src/*Panel.tsx",
+   "web/src/CoverageGrid.tsx",
+   "web/src/messages.ts",
+   "web/src/*Nav*.tsx",
+   "web/src/tokens.ts"
+  ]
+ },
+ "promoted": {
+  "stage": "entry",
+  "why": [
+   "申告が「当たらない」（見た目だけではない。全画面に共通の行き先の部品を新しく作り、1 日の画面に設定への道・気分を書く画面に戻る道を足すので、画面の間の移り方（操作の経路）が変わる。触るのは look の分類の外（App.tsx・session.tsx・新しい部品）にも及ぶ。決めることも残っている —— 行き先の並びを置く位置（上か下か・携帯の幅での形）、作り手の言葉を言い換えるか詳細を開いたときだけ出すかの線引き（稼働状況の『分母』『線』や生の数値、1 日の画面の『半径 100 m / 10 分』をどう見せるか）、ログイン画面の入力欄をどの画面に揃えるか。仕様の Scenario を名指せる不具合でもなく（bug に当たらない）、合意を前払いしたレシピも無い）"
+  ],
+  "at": "2026-12-05T10:32:37+00:00"
+ }
+}

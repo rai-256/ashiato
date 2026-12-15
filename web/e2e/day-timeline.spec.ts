@@ -60,7 +60,7 @@ async function openStayWhere(
 
 const hasFolded = (records: Locator) =>
   records
-    .getByRole("button")
+    .getByRole("button", { expanded: false })
     .count()
     .then((c) => c > 0);
 
@@ -169,8 +169,9 @@ const measure24 = async (loc: Locator, what: string) => {
 test("稼働状況・マスタ管理への行き先は 24 px 以上", async ({ page }) => {
   await page.setViewportSize(PHONE);
   await openDay(page);
-  await measure24(page.getByRole("link", { name: "稼働状況" }), "稼働状況");
-  await measure24(page.getByRole("link", { name: "マスタ管理" }), "マスタ管理");
+  const nav = page.getByRole("navigation", { name: "共通の行き先" });
+  await measure24(nav.getByRole("link", { name: "稼働状況" }), "稼働状況");
+  await measure24(nav.getByRole("link", { name: "マスタ管理" }), "マスタ管理");
 });
 
 // Scenario: 開く操作と行き先は 24 px を下回らない
@@ -184,7 +185,7 @@ test("行を開く操作・畳んだ行を開く操作は 24 px 以上", async (
   // 畳んだ行は、同じアプリの連続がある滞在の中にある
   const withFold = await openStayWhere(page, "畳んだ行のある", hasFolded);
   await measure24(
-    withFold.getByTestId("records").getByRole("button").first(),
+    withFold.getByTestId("records").getByRole("button", { expanded: false }).first(),
     "畳んだ行を開く操作",
   );
 });
@@ -212,7 +213,7 @@ test("稼働状況への行き先で #/coverage になり、稼働状況の画�
   page,
 }) => {
   await openDay(page);
-  await page.getByRole("link", { name: "稼働状況" }).click();
+  await page.getByRole("navigation", { name: "共通の行き先" }).getByRole("link", { name: "稼働状況" }).click();
   await expect(page).toHaveURL(/#\/coverage$/);
   await expect(page.locator("[data-role=grid]").first()).toBeVisible();
 });
@@ -222,7 +223,7 @@ test("マスタ管理への行き先で #/master になり、マスタ管理の�
   page,
 }) => {
   await openDay(page);
-  await page.getByRole("link", { name: "マスタ管理" }).click();
+  await page.getByRole("navigation", { name: "共通の行き先" }).getByRole("link", { name: "マスタ管理" }).click();
   await expect(page).toHaveURL(/#\/master$/);
   await expect(page.getByTestId("master-view")).toBeVisible();
 });
@@ -264,8 +265,8 @@ async function openByKeyboard(page: Page) {
   await page.keyboard.press("Enter");
   await expect(target.getByTestId("records")).toBeVisible();
 
-  const fold = target.getByTestId("records").getByRole("button").first();
-  expect(await tabTo(fold, 5), "Tab で畳んだ行へ届かなかった").toBe(true);
+  const fold = target.getByTestId("records").getByRole("button", { expanded: false }).first();
+  expect(await tabTo(fold, 40), "Tab で畳んだ行へ届かなかった").toBe(true);
   const foldOutline = await outline();
   await page.keyboard.press("Enter");
   return { target, stayOutline, foldOutline };

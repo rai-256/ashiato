@@ -1,0 +1,18 @@
+{
+  "scenarios": [
+    {
+      "id": "ST24-web-withhold",
+      "story": "ST24",
+      "spec": "tools/recording/st24/st24-withhold.rec.ts",
+      "requires": [
+        "web/e2e/st24-withhold.spec.ts",
+        "tools/recording/st24/st24-withhold.rec.ts",
+        "web/e2e/global-setup.ts",
+        "web/src/DayView.tsx",
+        "web/src/MarkControl.tsx",
+        "web/src/RecordMarks.tsx"
+      ],
+      "note": "ST24（Web）: 滞在を開くと「衛星に出さない」が「この滞在を消す」のすぐ上にある → 押すと確認なしで付き、閉じた行の右端に「出さない」が出る → 外そうとするとその場で確認が出て、やめると印は残る → 外すと消える → 時刻順の記録の畳んだ行の中の 1 件にだけ付ける → 「まとめて衛星に出さない」で確認なしに 5 件の全部に付く → まとめて外すと確認は 1 回だけ出て、5 件の全部が外れる。自分の日（2021-01-01 から空いている日）を作って行い、偽データの滞在に印を残さない。"
+    }
+  ]
+}

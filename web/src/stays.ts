@@ -7,7 +7,7 @@
  */
 import { msg } from "./messages";
 import { DAY_TZ } from "./tokens";
-import { isGaps, isReasons, isSummary, type Gap, type Reason, type Summary } from "./timeline";
+import { isGaps, isReasons, isSummary, type Gap, type Reason, type Summary, type WithheldBy } from "./timeline";
 
 export type EntryKind = "stay" | "move" | "no-record" | "erased" | "other";
 
@@ -35,6 +35,10 @@ export interface DayEntry {
   late_purged?: number;
   /** 本文ごと消した区間にすっぽり入る消した滞在（本文ごと消した区間だけ。無ければ入れ子なし） */
   nested?: NestedEntry[];
+  /** 出さない印があるか（印で絞らない。ST24 / D9） */
+  withheld?: boolean;
+  /** 印の付き方。`user`: 1 件で付けた / `user:span`: 滞在の印で付いた / 印が無ければ null（ST24 / D16・D32） */
+  withheld_by?: WithheldBy | null;
   /** 消した行には無い（D7） */
   summary?: Summary;
   /** 記録なしの行にだけ。無ければ事情なし（D11） */

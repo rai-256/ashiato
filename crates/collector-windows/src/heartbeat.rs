@@ -40,7 +40,26 @@ pub mod history_blocker {
 pub const HISTORY_LOGICAL_SOURCE: &str = "c02-browser-history";
 pub const HISTORY_EXPECTED_GAP_SEC: i64 = 86_400;
 
+/// 生存信号の原文に載せる、そのソースの未送信（CH35 D2）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Unsent {
+    /// 未送信の記録の件数（送らない印の記録・控えの無い行も数える）
+    pub records: usize,
+    /// 控えのある行（送らない印の行を除く）の最も古い積んだ時刻。無ければ原文に置かない
+    pub oldest_enqueued_at: Option<DateTime<Utc>>,
+}
+
+impl From<(usize, Option<DateTime<Utc>>)> for Unsent {
+    fn from((records, oldest_enqueued_at): (usize, Option<DateTime<Utc>>)) -> Self {
+        Self {
+            records,
+            oldest_enqueued_at,
+        }
+    }
+}
+
 /// 履歴用の一日ごとの生存信号を別ソースとして組む。
+#[allow(clippy::too_many_arguments)]
 pub fn history_signal(
     user_id: uuid::Uuid,
     device_id: &str,
@@ -49,6 +68,7 @@ pub fn history_signal(
     attempts: i32,
     successes: i32,
     build_stamp: &str,
+    unsent: Unsent,
 ) -> anyhow::Result<HeartbeatRequest> {
     let mut signal = signal(
         user_id,
@@ -58,6 +78,7 @@ pub fn history_signal(
         attempts,
         successes,
         build_stamp,
+        unsent,
     )?;
     signal.logical_source = HISTORY_LOGICAL_SOURCE.into();
     Ok(signal)
@@ -251,6 +272,7 @@ impl Default for Schedule {
 ///
 /// **原文に私的な内容を入れない**（載るのは稼働・取得可否・回数・組み立ての印だけ）。
 /// 印は欄と原文の両方に入れる（ST51 / design D12）。
+#[allow(clippy::too_many_arguments)]
 pub fn signal(
     user_id: uuid::Uuid,
     device_id: &str,
@@ -259,15 +281,20 @@ pub fn signal(
     attempts: i32,
     successes: i32,
     build_stamp: &str,
+    unsent: Unsent,
 ) -> anyhow::Result<HeartbeatRequest> {
-    let raw = serde_json::json!({
+    let mut raw = serde_json::json!({
         "alive": true,
         "capturable": cap.capturable,
         "blockers": cap.blockers,
         "attempts": attempts,
         "successes": successes,
         "client_version": build_stamp,
+        "unsent_records": unsent.records,
     });
+    if let (Some(at), Some(obj)) = (unsent.oldest_enqueued_at, raw.as_object_mut()) {
+        obj.insert("unsent_oldest_enqueued_at".into(), rfc3339(at).into());
+    }
     Ok(HeartbeatRequest {
         id: uuid::Uuid::new_v4(),
         user_id,
@@ -336,9 +363,18 @@ mod tests {
         assert_eq!(HISTORY_EXPECTED_GAP_SEC, 86_400);
         let cap = Capability::from_blockers(&std::collections::BTreeSet::new());
         assert_eq!(
-            history_signal(uuid::Uuid::nil(), "pc", t(0), &cap, 1, 1, "0.1.0+x")
-                .unwrap()
-                .logical_source,
+            history_signal(
+                uuid::Uuid::nil(),
+                "pc",
+                t(0),
+                &cap,
+                1,
+                1,
+                "0.1.0+x",
+                Unsent::default(),
+            )
+            .unwrap()
+            .logical_source,
             HISTORY_LOGICAL_SOURCE
         );
     }
@@ -388,7 +424,17 @@ mod tests {
         // **理由の無い「取れない」は作れない**（受け口が断る形を作らせない）
         let both = Capability::of(false, false);
         assert!(!both.capturable && both.blockers.len() == 2);
-        let sig = signal(uuid::Uuid::nil(), "dev", t(0), &both, 10, 3, "0.1.0+x").unwrap();
+        let sig = signal(
+            uuid::Uuid::nil(),
+            "dev",
+            t(0),
+            &both,
+            10,
+            3,
+            "0.1.0+x",
+            Unsent::default(),
+        )
+        .unwrap();
         assert!(!sig.capturable && !sig.blockers.is_empty());
     }
 
@@ -413,6 +459,7 @@ mod tests {
             c.attempts,
             c.successes,
             "0.1.0+x",
+            Unsent::default(),
         )
         .unwrap();
         assert_eq!((sig.attempts, sig.successes), (10, 6));
@@ -484,6 +531,7 @@ mod tests {
             360,
             359,
             "0.1.0+x",
+            Unsent::default(),
         )
         .unwrap();
         let raw: serde_json::Value = serde_json::from_str(&sig.raw).unwrap();
@@ -496,7 +544,8 @@ mod tests {
                 "blockers",
                 "capturable",
                 "client_version",
-                "successes"
+                "successes",
+                "unsent_records"
             ]
             .iter()
             .collect::<Vec<_>>(),

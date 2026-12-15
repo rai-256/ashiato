@@ -44,7 +44,8 @@ class OutageNotifierTest {
         val n = posted()!!
         assertEquals("outage", n.channelId)
         assertNotEquals(LocationService.CHANNEL, n.channelId)
-        assertNotEquals(LocationService.RETENTION_CHANNEL, n.channelId)
+        assertNotEquals(UndeliveredNotifier.CHANNEL, n.channelId)
+        assertNotEquals("retention", n.channelId)
         assertEquals(NotificationManager.IMPORTANCE_DEFAULT, manager.getNotificationChannel("outage").importance)
         assertEquals(3, OutageNotifier.OUTAGE_NOTIFICATION_ID)
     }
@@ -58,7 +59,8 @@ class OutageNotifierTest {
         val n = posted()!!
         assertEquals("収集が途切れています", text(n, Notification.EXTRA_TITLE))
         // 表示名と最後に生きていた日時（Asia/Tokyo の MM/DD HH:MM）と定まった文言だけ
-        assertEquals("位置（最後 10/12 08:15）、写真（最後 10/11 22:00）", text(n, Notification.EXTRA_TEXT))
+        assertEquals("位置: 10/12 08:15 から途切れています\n写真: 10/11 22:00 から途切れています", text(n, Notification.EXTRA_TEXT))
+        assertEquals("位置: 10/12 08:15 から途切れています\n写真: 10/11 22:00 から途切れています", text(n, Notification.EXTRA_BIG_TEXT))
         assertNull(n.contentIntent)
     }
 

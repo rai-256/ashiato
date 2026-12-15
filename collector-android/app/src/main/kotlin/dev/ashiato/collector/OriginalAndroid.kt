@@ -25,7 +25,12 @@ internal fun isUnmetered(context: Context): Boolean {
  */
 class ContentResolverOriginalSource(private val context: Context) : OriginalSource {
     override fun open(entry: OriginalEntry): OriginalOpen = try {
-        val base = MediaStore.Images.Media.getContentUri(entry.volume)
+        // 番号は集まり（画像・動画）ごとに振られる。動画を画像の集まりで開くと別の項目か「無い」になる
+        val base = if (entry.source == MEDIA_VIDEO_SOURCE) {
+            MediaStore.Video.Media.getContentUri(entry.volume)
+        } else {
+            MediaStore.Images.Media.getContentUri(entry.volume)
+        }
         val uri = MediaStore.setRequireOriginal(ContentUris.withAppendedId(base, entry.mediaId))
         context.contentResolver.openInputStream(uri)?.let { OriginalOpen.Opened(it) } ?: OriginalOpen.Unreadable
     } catch (_: FileNotFoundException) {
@@ -56,6 +61,9 @@ class HttpOriginalTransport(
 
     override fun head(sha256: String, contractVersion: Int): Outcome = call("HEAD", sha256, contractVersion) { null }
 
+    override fun head(sha256: String, contractVersion: Int, size: Long): Outcome =
+        call("HEAD", sha256, contractVersion, "&size_bytes=$size") { null }
+
     override fun put(sha256: String, length: Long, body: InputStream): Outcome =
         put(sha256, length, body, CONTRACT_VERSION)
 
@@ -72,11 +80,12 @@ class HttpOriginalTransport(
         method: String,
         sha256: String,
         contractVersion: Int,
+        query: String = "",
         send: (HttpURLConnection) -> Unit?,
     ): Outcome {
         var conn: HttpURLConnection? = null
         return try {
-            val url = URL("${baseUrl().trimEnd('/')}/media/originals/$sha256?user_id=${userId()}")
+            val url = URL("${baseUrl().trimEnd('/')}/media/originals/$sha256?user_id=${userId()}$query")
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = method
                 connectTimeout = CONNECT_TIMEOUT_MS

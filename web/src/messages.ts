@@ -19,12 +19,13 @@ const ja = {
   /** 共通の部品 */
   common: {
     loading: "読み込み中…",
-    toCoverage: "稼働状況へ",
     cancel: "やめる",
+    details: "詳しく",
   },
 
   /** ログイン（session.tsx） */
   session: {
+    title: "あしあと。",
     logout: "ログアウト",
     logoutFailed: "ログアウトできなかった。もう一度押してください。",
     password: "合言葉",
@@ -39,7 +40,43 @@ const ja = {
   /** 画面の行き先（Root.tsx） */
   root: {
     invalidDate: (day: string): string => `アドレスの日付（${day}）を日付として読めません。`,
-    toToday: "今日の一覧へ",
+  },
+
+  /** 共通の行き先（SiteNav.tsx。CH31 / design D1） */
+  nav: {
+    label: "共通の行き先",
+    day: "今日",
+    coverage: "稼働状況",
+    master: "マスタ管理",
+    settings: "設定",
+  },
+
+  /** 見出しの上の途切れの帯（OutageBand.tsx。CH35 / design D9（仮）・D11（仮）） */
+  outage: {
+    stopped: "途切れています",
+    notSending: "送れていません",
+    line: (name: string, at: string, reason: string): string => `${name}: ${at} から${reason}`,
+    toCoverage: "稼働状況を見る",
+  },
+
+  /** 見出しの上のサーバの異常の帯（ServerAlertBand.tsx / serverAlerts.ts。CH39 / design D7（仮）・D10（仮））。携帯と PC の通知と同じ言葉 */
+  serverAlert: {
+    line: (title: string, body: string): string => `${title}（${body}）`,
+    backup_stale: {
+      title: "バックアップが取れていません",
+      body: (at: string | null): string => (at === null ? "まだ一度も取れていません" : `最後に取れたのは ${at} です`),
+    },
+    backup_chosen_unavailable: {
+      title: "選んだ置き場にバックアップが届いていません",
+      body: (at: string | null): string =>
+        at === null
+          ? "選んだ置き場にはまだ一度も取れていません。いまは既定の置き場にだけ取っています"
+          : `選んだ置き場に最後に取れたのは ${at} です。いまは既定の置き場にだけ取っています`,
+    },
+    backup_unreadable: {
+      title: "バックアップの状態を読めません",
+      body: (): string => "サーバのバックアップの設定か状態の記録を確かめてください",
+    },
   },
 
   /** S-7 設定（SettingsView.tsx。ST33 / design D13）。文面は仮（D13 の反転条件） */
@@ -184,6 +221,15 @@ const ja = {
     notSavedToken: "保存できませんでした。値は変わっていません",
     throttled: "失敗が続いたので、しばらく待ってから試してください",
     failed: "変えられませんでした",
+    credentialsTitle: "衛星の資格情報",
+    credentialsLead: "パスワードを変えたので、衛星の資格情報も取り消すか選んでください（新しい順）",
+    credentialsNone: "衛星の資格情報はありません",
+    credentialRow: (satellite: string, label: string): string => `${satellite}・${label === "" ? "（名前なし）" : label}`,
+    credentialRowMeta: (issued: string, lastUsed: string | null): string =>
+      `発行 ${issued}・${lastUsed === null ? "まだ使われていない" : `最後に使われた ${lastUsed}`}`,
+    credentialsRevoke: "選んだ資格情報を取り消す",
+    credentialsLeft: "取り消せなかった資格情報があります",
+    credentialsLoadFailed: "衛星の資格情報の一覧を読み出せませんでした",
     setupLead: "全部の収集アプリ（携帯と PC）にこの文字列を貼り直してください。携帯に入れる文字列は、携帯から開いた画面で『収集アプリの設定』から出してください",
     valueLabel: "設定の文字列",
     copy: "値をコピー",
@@ -194,7 +240,8 @@ const ja = {
   /** S-7 設定の「衛星と資格情報」の節（SatellitesPanel.tsx。ST29 / design D12）。拒む種別は `satellites.ts` の `REFUSAL_KINDS` 全部 */
   satellites: {
     sectionTitle: "衛星と資格情報",
-    lead: "衛星（AI を含む、本体の外のアプリ）ごとに資格情報を発行します。いまは衛星の資格情報では、記録を読むことも書くこともできません。何を読ませ・書かせるかの承認は、この後の版で足します。",
+    lead: "衛星（AI を含む、本体の外のアプリ）ごとに資格情報を発行します。何を読ませるかは種類ごとに承認します。衛星は承認した種類の記録を読めます。読ませた記録は取り戻せません。記録を書くことは、まだできません。",
+    issuePassword: "パスワード（画面の合言葉）",
     loading: "衛星の一覧を読み込み中…",
     loadFailed: "衛星の一覧を読み出せませんでした。",
     builtin: "最初から",
@@ -240,29 +287,71 @@ const ja = {
       name_taken: "同じ名前の衛星がもうあります（取り違えないよう別の名前にしてください）",
       builtin: "最初から登録されている衛星は外せません",
       removed: "その衛星はもう外してあります",
+      wrong_password: "合言葉が違います",
+      not_declared: "衛星がその向きで宣言していない種類です",
+      unclassified: "未分類は承認できません",
+      unknown_kind: "知らない種類です",
+      not_reassignable: "その製品の種類は選び直せません",
+      invalid_origin: "宣言の書き方が合っていません",
+      invalid_body: "求めの形が合っていません",
+      builtin_satellite: "最初から登録されている衛星は見送れません",
     } satisfies Record<RefusalKind, string>,
     labelInvalid: "資格情報の名前は 40 文字までです",
+    /** 承認の欄（SatelliteApprovals.tsx。ST38 / design D9） */
+    approvals: {
+      title: "承認",
+      pending: (n: string): string => `承認待ち ${n}`,
+      revokeNote: "承認を取り消しても、それまでに衛星が持ち出した写しは戻らない",
+      notDeclared: "宣言がまだ届いていません（資格情報を衛星に設定すると届きます）",
+      noKinds: "宣言している種類はありません",
+      read: "読む",
+      write: "書く",
+      writeWith: (origin: string): string => `書く（${origin}）`,
+      origin: { collected: "収集した", authored: "本人が書いた", derived: "導き出した" } as Record<string, string>,
+      state: { approved: "承認済み", pending: "承認待ち", dismissed: "見送り済み", not_approved: "承認していない" } as Record<string, string>,
+      dismiss: "見送る",
+      toggle: (kind: string, direction: string): string => `${kind} ${direction}`,
+      confirmHeading: (kind: string, direction: string): string => `「${kind}」の${direction}を承認しますか`,
+      password: "パスワード（画面の合言葉）",
+      approve: "承認",
+      sources: "含まれる論理ソース",
+      noSources: "論理ソースはありません",
+      fields: "含まれる欄",
+      fieldLine: (source: string, part: string, path: string): string => `${source} の ${part} の ${path}`,
+      foreign: {
+        "photo-location": "撮影位置は「写真の位置」として扱います",
+        location: "居た位置と URL の座標は「位置」として扱います",
+      } as Record<string, string>,
+    },
+    /** マイアクティビティの製品の種類の欄（KindReassign.tsx。ST38 / design D9・D19） */
+    reassign: {
+      title: "マイアクティビティの製品の種類",
+      lead: "製品ごとに今の種類を出します。未分類以外へ選び直すときは、承認と同じようにパスワードを入れ直します。",
+      none: "製品はまだありません",
+      choose: (product: string): string => `${product} の種類`,
+      confirmHeading: (product: string, kind: string): string => `「${product}」を「${kind}」にしますか`,
+      go: "決める",
+      loadFailed: "種類の一覧を読み出せませんでした。",
+    },
+    /** 承認待ちの帯（ApprovalBand.tsx。ST38 / design D10） */
+    band: (n: string): string => `衛星の承認待ち ${n}`,
   },
 
   /** S-1 稼働状況（App.tsx） */
   coverage: {
     title: "収集が動いていたか",
-    toDay: "1 日の画面へ",
-    toMaster: "マスタ管理へ",
-    toSettings: "設定",
-    achievementFailed: (why: string): string =>
-      `達成の読み出しに失敗しました（${why}）。達成日数が 0 なのではありません。`,
-    coverageFailed: (why: string): string =>
-      `稼働状況の読み出しに失敗しました（${why}）。収集が止まったのではありません。`,
-    empty: "ソースが 1 本も返りませんでした（登録簿を確認してください）。",
+    achievementFailed: "達成の読み出しに失敗しました。達成日数が 0 なのではありません。",
+    coverageFailed: "稼働状況の読み出しに失敗しました。収集が止まったのではありません。",
+    empty: "ソースが 1 本も返りませんでした。収集の状態は分かりません。",
+    previousSource: "前のソース",
   },
 
   /** 成功条件 1 の達成（AchievementPanel.tsx） */
   achievement: {
     label: "成功条件 1 の達成",
     title: "収集が動いていた日数",
-    met: "5 本すべてが分母の 95 % 以上",
-    notMet: "分母の 95 % に届かないソースがある",
+    met: "5 本すべてが対象の日の 95 % 以上",
+    notMet: "対象の日の 95 % に届かないソースがある",
     separator: " — ",
     confirmed: "確定",
     provisional: "暫定",
@@ -270,10 +359,11 @@ const ja = {
       `確定する日はまだ決まらない（収集を開始していないソースがある: ${notStarted.join("、")}）`,
     daysLeft: (days: number): string => `確定まであと ${days} 日`,
     colSource: "ソース",
-    colAchieved: "達成日数",
-    colDenominator: "分母",
-    colThreshold: "線",
+    colAchieved: "動いていた日",
+    colDenominator: "対象の日",
+    colThreshold: "必要な日（95 %）",
     notStarted: "未開始",
+    noTargetDays: "—",
   },
 
   /** 直近に置いた書庫の箱と、書庫のソースの最終日（LatestArchive.tsx / archives.ts。ST12） */
@@ -293,7 +383,10 @@ const ja = {
     inboxNever: "取り込み器はまだ一度も動いていません",
     inboxStale: (days: number): string => `取り込み器の最後の確認: ${days} 日前`,
     pendingShape: (archives: number): string =>
-      `形の確認を待っている書庫が ${archives} 冊あります（tools/archive-shape.sh で形を見て印を置く）`,
+      `形の確認を待っている書庫が ${archives} 冊あります`,
+    pendingShapeHelpToggle: "どうすれば？",
+    pendingShapeHelp:
+      "新しい種類の書庫は、中身の形を本人が確かめるまで取り込みません。サーバの PC で tools/archive-shape.sh を走らせて形を見て、よければ tools/archive-shape.sh --confirm で印を置きます。",
     empty: "まだ書庫が置かれていません",
     unnamed: "名前の分からない書庫",
     unreadable: (name: string, seen: string, why: string): string => `${name}（${seen}）— 読めなかった書庫です（${why}）`,
@@ -378,23 +471,21 @@ const ja = {
   day: {
     /** 題は日付だけ（ST25。滞在だけの一覧ではなくなった） */
     title: (dateLabel: string): string => dateLabel,
-    toCoverage: "稼働状況",
-    toMaster: "マスタ管理",
     prev: "前の日",
     next: "次の日",
     pickDate: "日付を指定",
-    failed: (why: string): string =>
-      `1 日の並びの読み出しに失敗しました（${why}）。滞在や記録が無いのではありません。`,
+    failed: "1 日の並びの読み出しに失敗しました。滞在や記録が無いのではありません。",
     actionFailed: "操作に失敗しました。もう一度お試しください。",
-    criteria: (label: string): string => `この一覧は ${label} で作った`,
-    criteriaOthers: (labels: string[]): string => `（一部の滞在は ${labels.join("、")} で作った）`,
+    criteria: (radiusM: number, minMinutes: number): string =>
+      `滞在は、半径 ${radiusM} m の中に ${minMinutes} 分以上とどまった時間です`,
+    criteriaOthers: (labels: string[]): string => `（一部の滞在は ${labels.join("、")}で数えた）`,
     future: "まだ来ていない日です。",
     empty: "この日の滞在はありません。",
     listLabel: "1 日の並び",
     range: (start: string, end: string): string => `${start} – ${end}`,
     lengthAndRange: (long: string, range: string): string => `${long} ・ ${range}`,
     alsoRange: (range: string): string => ` ・ ${range}`,
-    rowCriteria: (label: string): string => `${label} で作った`,
+    rowCriteria: (label: string): string => label,
     erased: (range: string): string => `消した ${range}`,
     restore: "戻す",
     /** 本文ごと消した区間の行（ST23 / design D12）。戻す操作も本文ごと消す操作も持たない */
@@ -406,7 +497,7 @@ const ja = {
     purgeVisible: (n: number): string => `一覧に出ている重なる滞在 ${n} 件は残ります。後で作り直しで隠れたら、その本文も消えます`,
     purge: "本文ごと消す",
     purgeLoading: "消える件数を数えています…",
-    purgeFailed: (why: string): string => `消える件数を数えられませんでした（${why}）。何も消していません。`,
+    purgeFailed: "消える件数を数えられませんでした。何も消していません。",
     purgeRefused: "消せませんでした。何も消していません。もう一度お試しください。",
     purgeChanged: "件数が変わりました。数え直した件数です。",
     purgeLabel: "本文ごと消す確認",
@@ -430,21 +521,41 @@ const ja = {
     /** ブラウザ履歴がまだ届いていない（ST25 / D10） */
     browserPending: (through: string): string => `ブラウザ 最後に届いたのは ${through}。それより後の訪問はまだ届いていない`,
     recordsLoading: "記録を読み込み中…",
-    recordsFailed: (why: string): string => `記録の読み出しに失敗しました（${why}）。`,
+    recordsFailed: "記録の読み出しに失敗しました。記録は失われていません。",
     recordsLabel: "開いた行の記録",
     /** 位置の記録の題（ST25 / D23（仮））。ソースの表示名（`携帯端末の位置`）ではなく「場所」と出す */
     locationTitle: "場所",
     detailLoading: "詳細を読み込み中…",
-    detailFailed: (why: string): string => `詳細の読み出しに失敗しました（${why}）。`,
+    detailFailed: "詳細の読み出しに失敗しました。滞在や記録は失われていません。",
     detailCount: (name: string, count: number): string => `${name} ${count} 件`,
     erase: "この滞在を消す",
     eraseConfirm: (count: number): string => `この滞在と一緒に消える位置の記録 ${count} 件です。消しますか？`,
     eraseYes: "消す",
+    /** 「衛星に出さない」の印（ST24 / D15・D23（仮）・D25（仮））。衛星がまだ読むかどうかは書かない（D10） */
+    withhold: "衛星に出さない",
+    withholdRelease: "衛星に出さないを外す",
+    withheldTag: "出さない",
+    withholdReleaseConfirm: "この滞在とその時間の位置の印を外しますか。",
+    withholdReleaseYes: "外す",
+    withholdFailed: "印を付け外しできませんでした。印は元のままです。",
+    /** 時刻順の記録 1 件・畳んだ行のまとめ・気分（ST24 Task 9 / D15・D31・D32・D33（仮））。外し方は書かない */
+    withholdRecord: "出さない",
+    withholdRecordRelease: "出さないを外す",
+    withholdBySpan: "出さない（滞在の印）",
+    withholdRecordConfirm: "この 1 件の印を外しますか。",
+    withholdBulk: "まとめて衛星に出さない",
+    /** まとめの途中で止まったとき。ここまでに付け外しできた分は残る（D31） */
+    withholdBulkFailed: "途中で止まりました。ここまでに付け外しできた分は、そのまま残っています。",
+    withholdBulkRelease: "まとめて衛星に出さないを外す",
+    withholdBulkConfirm: (count: number): string => `${count} 件の印を外しますか。`,
+    withholdDayFeelingConfirm: "この日の気分の印を外しますか。",
+    withholdStayFeeling: "この滞在の気分",
+    withholdStayFeelingConfirm: "この滞在の気分の印を外しますか。",
     /** 長さ（`3 時間 34 分` / `42 分`） */
     minutes: (m: number): string => `${m} 分`,
     hoursMinutes: (h: number, m: number): string => `${h} 時間 ${m} 分`,
-    /** 基準（`半径 100 m / 10 分`） */
-    criteriaLabel: (radiusM: number, minMinutes: number): string => `半径 ${radiusM} m / ${minMinutes} 分`,
+    /** 基準（`半径 100 m・10 分`） */
+    criteriaLabel: (radiusM: number, minMinutes: number): string => `半径 ${radiusM} m・${minMinutes} 分`,
     /** 日付（`2026 年 9 月 12 日`） */
     dateLabel: (y: number, mo: number, d: number): string => `${y} 年 ${mo} 月 ${d} 日`,
   },
@@ -492,7 +603,7 @@ const ja = {
     title: "マスタ管理",
     tabAttributes: "個人属性",
     tabPlaces: "場所",
-    failed: (why: string): string => `個人属性を読み出せませんでした（${why}）。`,
+    failed: "個人属性を読み出せませんでした。個人属性は失われていません。",
     addKind: "種類を足す",
     rename: (name: string): string => `「${name}」の名前を変える`,
     stored: (name: string): string => `「${name}」に主張を積みました。`,
@@ -540,13 +651,14 @@ const ja = {
       duplicate_name: "その名前は、いまある種類と重なっています",
       unknown_kind: "この種類が見つかりません。画面を読み直してください",
     },
-    rejectedOther: (kind: string): string => `受け付けられませんでした（${kind}）`,
+    /** 知らない種別で断られたときの文。種別の名前は文に入れず、添えた「詳しく」を開いたときだけ出す（CH31 R32） */
+    rejectedOther: "受け付けられませんでした",
     unreachable: "サーバに届きませんでした。入力はそのまま残っています",
     /** 場所（ST21。PlacesView.tsx / PlaceForms.tsx / PlaceBand.tsx / places.ts） */
     places: {
       section: "場所",
       add: "場所を足す",
-      failed: (why: string): string => `場所を読み出せませんでした（${why}）。`,
+      failed: "場所を読み出せませんでした。場所は失われていません。",
       empty: "場所がまだありません。",
       changeName: "名前を変える",
       changeRadius: "広さを変える",
@@ -559,7 +671,7 @@ const ja = {
       previous: (n: number, open: boolean): string => `前の名前・座標 ${n} ${open ? "▾" : "▸"}`,
       previousName: (name: string): string => `前の名前: ${name}`,
       band: "24 区分の帯（0 時台から 23 時台）",
-      candidatesFailed: (why: string): string => `居た所を読み出せませんでした（${why}）。`,
+      candidatesFailed: "居た所を読み出せませんでした。居た所は失われていません。",
       candidatesEmpty: "居た所がまだありません。",
       rest: (n: number): string => `残り ${n} か所`,
       radiusLegend: "広さ",
@@ -595,7 +707,8 @@ const ja = {
         invalid_coordinate: "座標が読めません",
         place_id_taken: "場所を作れませんでした。もう一度「登録する」を押してください",
       },
-      rejectedOther: (kind: string): string => `受け付けられませんでした（${kind}）`,
+      /** 知らない種別で断られたときの文。種別の名前は文に入れず、添えた「詳しく」を開いたときだけ出す（CH31 R32） */
+      rejectedOther: "受け付けられませんでした",
     },
   },
 
@@ -615,6 +728,13 @@ const ja = {
 
     /** S-3 主観入力の画面（FeelView.tsx。design D12） */
     title: (dateLabel: string): string => dateLabel,
+    backToDay: (month: number, day: number): string => `← ${month} 月 ${day} 日の一覧へ戻る`,
+    leaveTitle: "送っていない入力があります。移ると、この画面から消えます。捨てて移りますか",
+    leaveDetail: (parts: string[]): string => `送れていないもの: ${parts.join("、")}。`,
+    /** 離れる前の確かめに並べる「送れていないもの」（CH31 R29） */
+    leavePart: { note: "ひとこと", value: "快–不快と元気さの値", pending: "送り直しを待つ記録" },
+    leaveDiscard: "捨てて移る",
+    leaveStay: "このまま残る",
     prevMark: "‹",
     nextMark: "›",
     prevDay: "前の日へ",
@@ -643,7 +763,8 @@ const ja = {
       invalid_note_control: "ひとことに使えない文字（制御文字）が入っています。その文字を消してください",
       invalid_feeling_target: "この日（滞在）には書けませんでした。画面を読み直してください",
     },
-    rejectedOther: (kind: string): string => `受け付けられませんでした（${kind}）`,
+    /** 知らない種別で断られたときの文。種別の名前は文に入れず、添えた「詳しく」を開いたときだけ出す（CH31 R32） */
+    rejectedOther: "受け付けられませんでした",
     otherSide: (phase: string, value: string): string => `${phase}に書いた: ${value}`,
     phaseWord: { before: "前", after: "後" } as Record<string, string>,
     history: (n: number): string => `書き直した履歴 ${n} 件`,
@@ -698,6 +819,67 @@ const ja = {
     reminderSave: "通知の時刻を保存",
     reminderSaved: (at: string): string => `通知の時刻を ${at} にしました`,
     reminderNotSaved: "通知の時刻を保存できませんでした。入れた時刻はそのまま残っています",
+  },
+
+  /** 稼働状況の「原本の置き場」の欄（MediaStoragePanel.tsx / mediaStorage.ts。CH30 / design D10） */
+  mediaStorage: {
+    title: "原本の置き場",
+    loading: "原本の置き場を読み込み中…",
+    failed: "原本の置き場の状態を読み出せませんでした（問題が無いのではありません）",
+    level: {
+      ok: "空きに余裕があります",
+      soon: "空きが少なくなってきました",
+      backup_stopped: "バックアップが止まる下限を割っています",
+      refusing: "空き不足で原本の受け取りを断っています",
+    } as Record<string, string>,
+    levelUnknown: (level: string): string => `空きの状態: ${level}`,
+    procedure: (doc: string): string => `手順は ${doc} にあります`,
+    refusing: (since: string, count: number): string =>
+      `${since} から原本の受け取りを断っています（断った回数 ${count} 回。受け取り済みかの問い合わせと送り直しも数えます）。記録は受け取り続けています。断った原本は携帯に残り、空きが戻ったあとの送り直しで届きます`,
+    noDrives: "監視しているドライブがありません",
+    role: { original: "原本", backup: "バックアップ" } as Record<string, string>,
+    roleSeparator: "・",
+    drive: (name: string, roles: string, free: string, total: string): string =>
+      `${name}（${roles}）空き ${free} / ${total}`,
+    line: {
+      original: "原本を断る下限",
+      backup: "バックアップが止まる下限",
+    } as Record<string, string>,
+    lineText: (label: string, threshold: string, left: string): string => `${label} ${threshold} まで${left}`,
+    notDecreasing: "（減っていません）",
+    passed: "（もう割っています）",
+    daysLeft: (days: number, estimated: boolean): string => `あと ${days} 日${estimated ? "（見積もり）" : ""}`,
+    estimatedNote: "30 日ぶんの空きの記録がまだ無いので、置いた原本の量から見積もっています",
+    growth: (yearly: string, guide: string): string => `年あたりの増え方 ${yearly}（目安: 年 ${guide}）`,
+    sourcesHeading: "ソースごとの原本",
+    sourceName: {
+      "c01-photo": "写真",
+      "c01-screenshot": "スクリーンショット",
+      "c01-image": "カメラ以外の画像",
+      "c01-video": "動画",
+    } as Record<string, string>,
+    source: (name: string, records: number, stored: string, waiting: number): string =>
+      `${name}: 記録 ${records} 件 / 原本 ${stored} / 待ち ${waiting} 件`,
+    sourceNoOriginal: (name: string, records: number): string => `${name}: 記録 ${records} 件`,
+    stored: (count: number, bytes: string): string => `${count} 件 ${bytes}`,
+    missingReason: {
+      vanished: "端末から消えた",
+      changed: "変わった",
+      unreadable: "読めなかった",
+      too_large: "大きすぎた",
+      record_dropped: "記録が破棄された",
+      record_rejected: "記録が断られた",
+      record_missing: "記録が無い",
+    } as Record<string, string>,
+    missingItem: (reason: string, count: number): string => `${reason} ${count} 件`,
+    /** 欠けの 1 行（見出しと、理由ごとの件数を「 / 」で並べたもの） */
+    missingLine: (items: string[]): string => `欠け: ${items.join(" / ")}`,
+    /** 動画の長さ（`m 分 s 秒`） */
+    duration: (min: number, sec: number): string => `${min} 分 ${sec} 秒`,
+    tooLargeHeading: (count: number): string => `1 GiB を超えて送れない動画 ${count} 件（携帯の中にだけあります）`,
+    tooLargeNone: "1 GiB を超えて送れない動画はありません",
+    tooLargeItem: (at: string, size: string, duration: string): string => `${at} 撮影 / ${size} / ${duration}`,
+    unknownValue: "不明",
   },
 };
 

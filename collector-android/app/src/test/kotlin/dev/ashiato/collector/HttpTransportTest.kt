@@ -93,6 +93,17 @@ class HttpTransportTest {
     }
 
     @Test
+    fun `原本の問い合わせは本文の大きさを付けて HEAD する`() {
+        // 印なし（code.md R29）
+        HttpOriginalTransport(baseUrl, "t") { "u-1" }.head("ab".repeat(32), 6, 1_234_567L)
+
+        assertTrue(
+            "要求行が違う: ${sent().line}",
+            sent().line.startsWith("HEAD /media/originals/${"ab".repeat(32)}?user_id=u-1&size_bytes=1234567 "),
+        )
+    }
+
+    @Test
     fun `取り込み口へ POST する`() {
         HttpTransport(baseUrl, "t").post("[]")
 

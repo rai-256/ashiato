@@ -39,6 +39,7 @@ Story をまたぐ判断だけを書く。製品の前提・コードの構成�
 
 ## 一覧（新しい順）
 
+- [2026-12-04 core.source の列を変える版は、書き出し用の読み出し（core.source_export）も作り直す](202612040000-source-export-view-rebuild.md)
 - [2026-10-11 lint を一段厳しくする（Rust は pedantic、Web は strictTypeChecked、Kotlin は baseline）](202610110002-stricter-lint.md)
 - [2026-10-11 画面の作り直しは見た目（表面）だけにし、骨格は変えない](202610110001-ui-surface-only.md)
 - [2026-10-11 純粋な計算は I/O を持たない crate に分け、コンパイラで止める](202610110000-pure-crate-split.md)

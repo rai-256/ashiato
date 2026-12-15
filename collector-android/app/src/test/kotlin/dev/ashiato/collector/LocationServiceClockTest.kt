@@ -7,8 +7,6 @@ import android.location.Location
 import androidx.test.core.app.ApplicationProvider
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationResult
-import java.time.DateTimeException
-import java.time.Instant
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -17,6 +15,8 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.shadows.ShadowLog
+import java.time.DateTimeException
+import java.time.Instant
 
 /** 位置の契機を試験から配れる取得元。 */
 private class CapturingFixSource : FixSource {
@@ -55,7 +55,8 @@ private class ClockTestService : TestableLocationService() {
 class LocationServiceClockTest {
     private val app: Application get() = ApplicationProvider.getApplicationContext()
 
-    private fun create(configure: ClockTestService.() -> Unit = {}): Pair<org.robolectric.android.controller.ServiceController<ClockTestService>, ClockTestService> {
+    private fun create(configure: ClockTestService.() -> Unit = {
+    }): Pair<org.robolectric.android.controller.ServiceController<ClockTestService>, ClockTestService> {
         val controller = Robolectric.buildService(ClockTestService::class.java, Intent()).create()
         controller.get().configure()
         controller.startCommand(0, 1)
@@ -108,7 +109,9 @@ class LocationServiceClockTest {
             s.retry.fire()
 
             // 起動のほかに 3 回測った（時計の変更・1 時間・測り直しで取れた）
-            assertEquals(listOf("start", "time_set", "hourly", "retry"), clockRecords(s).map { it.payload["trigger"]!!.jsonPrimitive.content })
+            assertEquals(listOf("start", "time_set", "hourly", "retry"), clockRecords(s).map {
+                it.payload["trigger"]!!.jsonPrimitive.content
+            })
             assertEquals("測るために通信を起こしている", before, s.posted.size)
         }
     }
@@ -150,11 +153,11 @@ class LocationServiceClockTest {
 
     // Scenario: 測定記録も保持の上限で捨てられ破棄として報告される
     @Test
-    fun `90 日を超えた測定記録は捨てられ、破棄の報告に測定記録の論理ソースの件数が載る`() {
+    fun `空きが足りないと測定記録も捨てられ、破棄の報告に測定記録の論理ソースの件数が載る`() {
         val (_, s) = create()
         assertEquals(1, clockRecords(s).size)
 
-        s.clock.advance(90 * AgeClock.DAY_MS + 60_000)
+        s.shortOfSpace = true
         s.maintainForTest()
 
         assertEquals(0, clockRecords(s).size)
@@ -195,7 +198,7 @@ class LocationServiceClockTest {
             val date = "Wed, 30 Sep 2026 04:05:06 GMT"
             val (_, s) = create()
             s.reply = onlyRespondsOn("/drops", date)
-            s.clock.advance(90 * AgeClock.DAY_MS + 60_000) // 測定記録を 1 件捨てさせ、破棄の報告を作る
+            s.shortOfSpace = true // 測定記録を 1 件捨てさせ、破棄の報告を作る
             s.scheduler.fire()
             assertTrue("破棄の報告が送られていない", s.posted.any { it.first == "/drops" })
 
@@ -241,12 +244,16 @@ class LocationServiceClockTest {
     fun `測定の失敗はログに種別だけが残り、時刻の値と位置の値は含まれない`() {
         ShadowLog.clear()
         val (_, s) = create { sources.broken = true }
-        s.fixes.callback!!.onLocationResult(LocationResult.create(listOf(location(Instant.parse("2026-09-08T02:00:00Z")))))
+        s.fixes.callback!!.onLocationResult(
+            LocationResult.create(listOf(location(Instant.parse("2026-09-08T02:00:00Z"))))
+        )
 
         val lines = ShadowLog.getLogs().map { it.msg }.filter { it.contains("clock_skew_crashed") }
 
         assertEquals(listOf("kind=clock_skew_crashed source=$CLOCK_LOGICAL_SOURCE error=IllegalStateException"), lines)
-        assertTrue(lines.none { it.contains("35.68") || it.contains("139.76") || it.contains("boom") || Regex("20\\d\\d-\\d\\d").containsMatchIn(it) })
+        assertTrue(lines.none {
+            it.contains("35.68") || it.contains("139.76") || it.contains("boom") || Regex("20\\d\\d-\\d\\d").containsMatchIn(it)
+        })
     }
 
     @Test

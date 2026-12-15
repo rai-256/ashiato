@@ -36,7 +36,16 @@ ALLOWED = {
     "kind", "reason", "why", "failure", "error", "op", "sqlstate", "field",
     # 件数・所要時間・深さ
     "count", "sent", "accepted", "read", "dropped", "successors", "versions", "took_ms", "depth",
+    # 1 時間に受け口が受け付けた件数と本文の上限で断った件数（CH35 D10（仮））。`records` のような一般の名前にしない
+    # （記録の配列を `%` で出しても通ってしまう。review/code.md R6）
+    "records_accepted", "heartbeats_accepted", "drops_accepted", "body_too_large",
     "days", "days_done", "stays_before", "stays_after",
+    # 本文の上限で断った要求（CH35 D10（仮））: matched_route は `MatchedPath`（経路の型。`{sha256}` のまま値を含まない）、
+    # body_content_length は Content-Length を数として読めたときだけの値か "unknown"（本文は読まない）。
+    # `route` のような一般の名前にしない（URI 全体を `%` で出しても通ってしまう。review/code.md R6）
+    "matched_route", "body_content_length",
+    # 原本の置き場のドライブの空き（GiB。小数 1 桁の数。場所も中身も出ない。CH30 / D5）
+    "free_gib",
     # 書庫（ST12）: 読み直せない書庫の冊数・見分けた／飛ばした／読めなかったファイルの数（usize。名前も中身も出ない）
     "archives", "known", "skipped", "unreadable",
     # ソース名（cycle_at は引き継ぎの鎖が輪になった所のソース名）・真偽
@@ -278,6 +287,10 @@ def self_test():
         "Debug": ('tracing::warn!(kind = "x", error = ?e, "断った");', 1),
         "eprintln": ('eprintln!("error: {}", e);', 1),
         "印に理由が無い": ('// log-ok:\neprintln!("x");', 1),
+        # 一般の名前は許可しない（URI 全体・記録の配列を `%` で出せてしまう。review/code.md R6）
+        "一般の名前 route": ('tracing::info!(kind = "x", route = %req.uri(), "a");', 1),
+        "一般の名前 records": ('tracing::info!(kind = "x", records = %serde_json::to_string(items).unwrap(), "b");', 1),
+        "一般の名前 content_length": ('tracing::info!(kind = "x", content_length = %req.uri(), "c");', 1),
     }
     good = {
         "構造化": ('tracing::warn!(kind = "drop_invalid", logical_source = %s, count = n, "断った");', 0),

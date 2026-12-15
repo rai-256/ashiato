@@ -12,7 +12,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::media::{IMAGE_SOURCES, VIDEO_SOURCE};
+use crate::media::ORIGINAL_SOURCES;
 use crate::{authorize, internal_at, App};
 
 /// `?user_id=<uuid>`。
@@ -43,11 +43,11 @@ pub struct MediaSourceSummary {
     pub records: i64,
     /// その `size_bytes` の合計
     pub record_bytes: i64,
-    /// D-02 に置いた原本（画像のソースだけ）
+    /// D-02 に置いた原本（原本を持つソースだけ）
     pub originals_stored: Option<CountBytes>,
-    /// 記録はあるが、受け取りの行も欠けも無い件数（画像のソースだけ）
+    /// 記録はあるが、受け取りの行も欠けも無い件数（原本を持つソースだけ）
     pub originals_waiting: Option<i64>,
-    /// 原本の欠けの理由ごとの件数（画像のソースだけ。件数のある理由だけ）
+    /// 原本の欠けの理由ごとの件数（原本を持つソースだけ。件数のある理由だけ。同じ内容の原本が届いたものは数えない）
     pub missing: Vec<MissingByReason>,
 }
 
@@ -78,7 +78,21 @@ pub async fn summary_get(
     let user = q
         .user_id
         .ok_or((StatusCode::BAD_REQUEST, "user_id is required".to_string()))?;
+    let sources = source_summaries(&app, user).await?;
+    Ok(Json(MediaSummary {
+        sources,
+        last_storage_error: app.media.last_storage_error().map(|e| StorageErrorView {
+            kind: e.kind.to_string(),
+            at: e.at,
+        }),
+    }))
+}
 
+/// ソースごとの量（`GET /media/summary` と `GET /media/storage` が共有する計算）。
+pub(crate) async fn source_summaries(
+    app: &App,
+    user: uuid::Uuid,
+) -> Result<Vec<MediaSourceSummary>, (StatusCode, String)> {
     let records: Vec<(String, i64, i64)> = sqlx::query_as(
         "SELECT logical_source, count(*),
                 coalesce(sum(CASE WHEN payload->>'size_bytes' ~ '^[0-9]{1,15}$'
@@ -115,15 +129,17 @@ pub async fn summary_get(
           GROUP BY e.logical_source",
     )
     .bind(user)
-    .bind(IMAGE_SOURCES.to_vec())
+    .bind(ORIGINAL_SOURCES.to_vec())
     .fetch_all(&app.pool)
     .await
     .map_err(|e| internal_at("media_summary.waiting", e))?;
 
     let missing: Vec<(String, String, i64)> = sqlx::query_as(
-        "SELECT logical_source, reason, count(*)
-           FROM core.media_missing WHERE user_id = $1
-          GROUP BY logical_source, reason ORDER BY reason",
+        "SELECT m.logical_source, m.reason, count(*)
+           FROM core.media_missing m WHERE m.user_id = $1
+            AND NOT EXISTS (SELECT 1 FROM core.media_original o
+                             WHERE o.user_id = m.user_id AND o.sha256 = m.sha256)
+          GROUP BY m.logical_source, m.reason ORDER BY m.reason",
     )
     .bind(user)
     .fetch_all(&app.pool)
@@ -134,20 +150,20 @@ pub async fn summary_get(
     let stored: BTreeMap<_, _> = stored.into_iter().map(|(s, n, b)| (s, (n, b))).collect();
     let waiting: BTreeMap<_, _> = waiting.into_iter().collect();
 
-    let sources = all_sources()
+    Ok(all_sources()
         .into_iter()
         .map(|s| {
             let (n, b) = records.get(s).copied().unwrap_or((0, 0));
-            let image = IMAGE_SOURCES.contains(&s);
+            let has_original = ORIGINAL_SOURCES.contains(&s);
             MediaSourceSummary {
                 logical_source: s.to_string(),
                 records: n,
                 record_bytes: b,
-                originals_stored: image.then(|| {
+                originals_stored: has_original.then(|| {
                     let (count, bytes) = stored.get(s).copied().unwrap_or((0, 0));
                     CountBytes { count, bytes }
                 }),
-                originals_waiting: image.then(|| waiting.get(s).copied().unwrap_or(0)),
+                originals_waiting: has_original.then(|| waiting.get(s).copied().unwrap_or(0)),
                 missing: missing
                     .iter()
                     .filter(|(src, _, _)| src == s)
@@ -158,21 +174,9 @@ pub async fn summary_get(
                     .collect(),
             }
         })
-        .collect();
-
-    Ok(Json(MediaSummary {
-        sources,
-        last_storage_error: app.media.last_storage_error().map(|e| StorageErrorView {
-            kind: e.kind.to_string(),
-            at: e.at,
-        }),
-    }))
+        .collect())
 }
 
 fn all_sources() -> Vec<&'static str> {
-    IMAGE_SOURCES
-        .iter()
-        .copied()
-        .chain(std::iter::once(VIDEO_SOURCE))
-        .collect()
+    ORIGINAL_SOURCES.to_vec()
 }

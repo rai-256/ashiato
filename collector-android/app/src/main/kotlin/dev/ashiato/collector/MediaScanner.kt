@@ -71,6 +71,8 @@ class MediaScanEnvironment(
  * - 中身が変わったら `previous_sha256` を持つ新しい記録（Q7）
  * - **ファイルを開く前に位置の権限を見る**（Q15）。無ければ何も読まない
  */
+// 一覧・ファイル・未送信・台帳・環境は差し替え口（試験）。CH30 で原本の欠けの報告口と大きい動画の契機が足された
+@Suppress("LongParameterList")
 class MediaScanner(
     private val listing: MediaListing,
     private val files: MediaFileReader,
@@ -78,6 +80,13 @@ class MediaScanner(
     private val store: MediaLedgerStore,
     private val env: MediaScanEnvironment,
     private val log: (String) -> Unit = {},
+    /** 流し込みで端末から消えていた動画の原本の欠け `vanished` を報告する口（CH30 D3）。無ければ報告しない */
+    private val missing: OriginalMissingReporter? = null,
+    /**
+     * 一覧の大きさが [ORIGINAL_BODY_LIMIT] を超える動画の行を原本の送り待ちに積んだ走査の後に、1 回呼ぶ
+     * （何本積んでも 1 回。通信をしない手元の数えの契機。CH30 D16）。
+     */
+    private val onLargeVideoQueued: () -> Unit = {},
 ) {
     /**
      * 読み進めた印の保存や台帳の更新が重ならないよう 1 本ずつ。
@@ -109,6 +118,7 @@ class MediaScanner(
         }
         log(Telemetry.line("media_scan", source = null, count = pass.enqueued))
         onOutcome(MediaScanOutcome(null, pass.failedStages))
+        if (pass.largeVideos > 0) runCatching { onLargeVideoQueued() }
         return if (pass.held || pass.unreadable.isNotEmpty()) {
             MediaScanResult.Held(pass.enqueued)
         } else {
@@ -141,6 +151,8 @@ class MediaScanner(
         }
 
     /** 1 回の呼びの作業場。 */
+    // 1 回の走査の状態（読んだ項目・台帳・止めた段）を共有する段を 1 か所に置く。分けると状態を受け渡す口が増える
+    @Suppress("TooManyFunctions")
     private inner class Pass(
         val level: MediaAccess,
         val at: Instant,
@@ -148,6 +160,9 @@ class MediaScanner(
         val volumes: Set<String>,
     ) {
         var enqueued = 0
+
+        /** この走査で送り待ちに積んだ（積み直した）、大きさが上限を超える動画の行の数 */
+        var largeVideos = 0
 
         /** 積めなかった・書けなかった。消えた事実の判定も全部の突き合わせの印も止める */
         var held = false
@@ -161,7 +176,10 @@ class MediaScanner(
         val full: Boolean = fullReconcileDue(
             cursor,
             at,
-            versionChanged = volumes.any { listing.version(it) != cursor.volumes[it]?.version },
+            // 流し込みが済んでいないうちは、版を上げた後の最初の走査で全部を読む（CH30 D3）。
+            // 全部を読めない権限では流し込めないので、毎回の全部読みにはしない
+            versionChanged = volumes.any { listing.version(it) != cursor.volumes[it]?.version } ||
+                (!cursor.videoOriginalsBackfilled && level == MediaAccess.FULL),
         )
         private val ledgers = HashMap<String, MutableMap<Long, LedgerEntry>>()
         private val heldVolumes = HashSet<String>()
@@ -172,6 +190,12 @@ class MediaScanner(
         private val seen = HashSet<Pair<String, Long>>()
         private val stale = ArrayList<Slot>()
 
+        /** この契機で一覧に見えた項目（流し込みが台帳の行から送り待ちの行を作る材料。CH30 D3） */
+        private val listed = HashMap<Pair<String, Long>, MediaListed>()
+
+        /** 一度きりの流し込みをこの契機でやり切った（カーソルに済んだ印を書いてよい） */
+        private var backfilled = false
+
         fun run() {
             for (volume in volumes) {
                 versions[volume] = listing.version(volume)
@@ -179,7 +203,11 @@ class MediaScanner(
                 openLedger(volume)
             }
             for (volume in volumes) scanVolume(volume)
-            if (full && level == MediaAccess.FULL && !held) judgeVanished()
+            if (full && level == MediaAccess.FULL && !held) {
+                if (!cursor.videoOriginalsBackfilled) backfillVideos()
+                judgeVanished()
+                backfilled = !cursor.videoOriginalsBackfilled && !held
+            }
             advanceCursor()
         }
 
@@ -251,6 +279,7 @@ class MediaScanner(
         private fun handle(volume: String, item: MediaListed) {
             val id = item.row.mediaId
             seen += volume to id
+            listed[volume to id] = item
             val entry = if (volume in untrusted) null else ledgers.getValue(volume)[id]
             if (entry != null && unchanged(entry, item)) return
             listedSources += sourceOf(item, entry)
@@ -269,11 +298,13 @@ class MediaScanner(
             val decision = decide(volume, item, entry, content.sha256, digest)
             val request = if (decision.send) requestFor(decision, item, content, env) else null
             if (request != null) enqueued++
-            // 画像の記録は、**原本の送り待ちを先に足してから**積む（動画は足さない。D8）。
+            // 画像と動画の記録は、**原本の送り待ちを先に足してから**積む（D8・CH30 D1）。
             // 積んだ直後に送り手が受理すると、後から足した行は `ready` にならず `awaiting_record` のまま固まる（R1）。
             // 記録を積めなかったときも行は残す —— `Outbox.add` は書けなくてもメモリに持ち、後で送って受理されうる。
             // 印を進めないので、次の契機は同じ行を新しい記録の識別子に付け替えて積み直す
             val queued = queueOriginal(store.originals, Placed(volume, item, content, at), decision, request)
+            // 数えるのは新しく行を足したときだけ（付け替え・何も変わらない項目は前に数えた行。code.md R25）
+            if (queued && request != null && isLargeVideo(decision.source, item)) largeVideos++
             val added = queued && (request == null || outbox.add(request))
             if (!queued) {
                 // 原本の送り待ちを書けなかった。記録も積まず、印を進めず、次の契機に取り直す
@@ -342,6 +373,75 @@ class MediaScanner(
             }
         }
 
+        /**
+         * 一度きりの流し込み（CH30 D3）。記録だけ送って原本の送り待ちに無い動画を、一覧の項目から行を作って足す。
+         * 一覧に無い動画は足さず、原本の欠け `vanished` を報告する（消えた事実の記録は [judgeVanished] が出す）。
+         * 全部の突き合わせで、消えた事実の判定の前に走る（判定が台帳の行を外す前に読む）。
+         */
+        private fun backfillVideos() {
+            val originals = store.originals
+            val liveHashes = index.hashesWhere { !it.stale && (it.fresh || (it.volume to it.entry.mediaId) in seen) }
+            for (volume in volumes) {
+                ledgers.getValue(volume).values.toList()
+                    .filter { it.source == MEDIA_VIDEO_SOURCE && originals.get(it.sha256) == null }
+                    .forEach { backfillVideo(volume, it, originals, liveHashes) }
+            }
+        }
+
+        /** 流し込みの 1 本。一覧に無ければ欠けを報告し、変わっていなければ原本の送り待ちに積む。 */
+        private fun backfillVideo(
+            volume: String,
+            entry: LedgerEntry,
+            originals: OriginalLedger,
+            liveHashes: Set<String>,
+        ) {
+            val item = listed[volume to entry.mediaId]
+            when {
+                item == null -> if (entry.sha256 !in liveHashes) reportVanishedOriginal(entry)
+                item.trashed || !unchanged(entry, item) -> Unit
+                !originals.queue(backfillRow(item, entry)) -> {
+                    markHeld(volume)
+                    failedStages[entry.source] = MediaStage.LEDGER
+                }
+                (item.row.sizeBytes ?: 0L) > ORIGINAL_BODY_LIMIT -> largeVideos++
+            }
+        }
+
+        private fun reportVanishedOriginal(entry: LedgerEntry) {
+            val row = OriginalEntry(
+                sha256 = entry.sha256,
+                volume = "",
+                mediaId = entry.mediaId,
+                source = entry.source,
+                size = entry.size,
+                backlog = true,
+                dateAdded = 0L,
+                queuedAt = at.toEpochMilli(),
+                state = ORIGINAL_READY,
+                recordId = "",
+            )
+            missing?.report(row, OriginalMissingReason.VANISHED)
+        }
+
+        /**
+         * 一度きりの流し込みの行（design D3（仮））。記録は前の版が送り済みとみなして `ready`・`recordId` 空で作り、
+         * 記録の受理を待つ段（[ORIGINAL_AWAITING_RECORD]）を通さない。記録がまだ送り待ちなら `PUT` は
+         * `409 record_missing` になり、最初の 409 から 7 日続けば欠け `record_missing` で閉じる（その前に記録が届けば送れる。
+         * 試験 `Ch30VideoBackfillTest`。code.md R36）。
+         */
+        private fun backfillRow(item: MediaListed, entry: LedgerEntry) = OriginalEntry(
+            sha256 = entry.sha256,
+            volume = item.row.volume,
+            mediaId = item.row.mediaId,
+            source = entry.source,
+            size = item.row.sizeBytes ?: 0L,
+            backlog = true,
+            dateAdded = item.row.dateAddedSec,
+            queuedAt = at.toEpochMilli(),
+            state = ORIGINAL_READY,
+            recordId = "",
+        )
+
         /** 全部の突き合わせでだけ、台帳にあって一覧に無い項目を消えた事実にする（D5）。 */
         private fun judgeVanished() {
             val unseen = volumes.flatMap { v ->
@@ -389,7 +489,7 @@ class MediaScanner(
                 next[volume] = VolumeCursor(generation, versions[volume])
             }
             val lastFull = if (full && !held) at.toString() else cursor.lastFullReconcile
-            if (!store.saveCursor(MediaCursor(next, lastFull))) {
+            if (!store.saveCursor(MediaCursor(next, lastFull, cursor.videoOriginalsBackfilled || backfilled))) {
                 held = true
                 listedSources.forEach { failedStages[it] = MediaStage.LEDGER }
             }
@@ -441,12 +541,11 @@ private fun requestFor(
     return record.toIngestRequest(env.newId(), env.userId(), env.deviceId, decision.source)
 }
 
-/** 画像の記録を積む前に足す、原本の送り待ちの 1 行（`awaiting_record`。D8）。動画には足さない（Q6）。 */
 /** 読めた項目 1 件と、その置き場・契機の時刻。 */
 private class Placed(val volume: String, val item: MediaListed, val content: MediaFileContent, val at: Instant)
 
 /**
- * 画像の原本の送り待ちを足す・付け替える。保存できたか（動画と、何も変わらない項目は真）。
+ * 原本（画像と動画）の送り待ちを足す・付け替える（`awaiting_record`。D8・CH30 D1）。保存できたか（何も変わらない項目は真）。
  * 記録を送り直さない動き（番号だけが変わった）でも、原本の行の読む場所は新しい項目に移す（review/code.md R20）
  */
 private fun queueOriginal(
@@ -457,7 +556,6 @@ private fun queueOriginal(
 ): Boolean {
     val (item, content) = placed.item to placed.content
     return when {
-        item.kind != MediaKind.IMAGE -> true
         request != null -> originals.queue(originalEntry(item, content, decision.source, request, placed.at))
         decision.consumed != null -> originals.get(content.sha256)
             ?.let { originals.queue(it.copy(volume = placed.volume, mediaId = item.row.mediaId)) } ?: true
@@ -483,6 +581,10 @@ private fun originalEntry(
     state = ORIGINAL_AWAITING_RECORD,
     recordId = request.id,
 )
+
+/** 一覧の大きさが [ORIGINAL_BODY_LIMIT] を超える動画か（送れない大きい動画。CH30 D16） */
+private fun isLargeVideo(source: String, item: MediaListed): Boolean =
+    source == MEDIA_VIDEO_SOURCE && (item.row.sizeBytes ?: 0L) > ORIGINAL_BODY_LIMIT
 
 private fun unchanged(entry: LedgerEntry, item: MediaListed): Boolean =
     entry.size == (item.row.sizeBytes ?: 0L) &&

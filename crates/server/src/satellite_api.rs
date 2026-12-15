@@ -5,6 +5,7 @@
 
 use anyhow::Context as _;
 use axum::{
+    body::Bytes,
     extract::{Request, State},
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode, Uri},
     middleware::Next,
@@ -16,6 +17,9 @@ use serde::{Deserialize, Serialize};
 use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::{Modify, OpenApi as _};
 
+use crate::access_log::{via_of, AccessEntry, WrittenByHandler};
+use crate::approvals::{self, DeclareError, KindState};
+use crate::satellite_read::{self, Answer, RawQuery, RequestRow, SatelliteCaller, SatelliteRecord};
 use crate::web_session::Caller;
 use crate::{decided, internal_at, App, Authn};
 
@@ -129,6 +133,11 @@ pub struct SatelliteRefusal {
     /// 断りの種別。版 1 の値は `unauthorized`（401。資格情報が無いか認められない）・
     /// `not_satellite`（403。衛星の資格情報でない）・`unsupported_version`（404。受けていない版）・
     /// `not_found`（404。契約に無い道）・`method_not_allowed`（405。契約に無いメソッド）・
+    /// `unknown_kind`（400。宣言か記録の読み出しが名指しした種類を知らない）・`invalid_origin`（400。書く宣言の分類が 3 つのどれでもない）・
+    /// `invalid_body`（400。宣言の本文の形が合わない）・`builtin_satellite`（409。最初から登録されている AI は宣言できない）・
+    /// `invalid_query`（400。記録の読み出しのパラメータが足りない・読めない・期間が逆）・
+    /// `field_only_kind`（400。欄だけの種類は記録として読めない）・`not_approved`（403。読む承認の無い種類）・
+    /// `invalid_cursor`（400。読めないか別のリクエストのカーソル）・
     /// `internal`（500。サーバの中の失敗。読み出しの記録に書けないときなど）。知らない値は状態の番号で扱う。
     pub error: String,
 }
@@ -244,6 +253,414 @@ pub(crate) async fn me_get(State(app): State<App>, headers: HeaderMap) -> Respon
     }
 }
 
+/// 宣言と承認の今の状態。宣言ごとに 1 項目で、記録・件数・ほかの衛星・資格情報は持たない。
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct DeclarationState {
+    /// 宣言した種類と向きごとの今の状態（種類の番号・向きの順）。
+    pub kinds: Vec<KindState>,
+}
+
+// 契約に載る形と `approvals::parse` が断る形を揃える（ほかの欄・項目の数の上限。review/code.md R11）。
+/// 宣言の本文。`read` と `write` はどちらも省ける（省くと空の集まり）。ほかの欄は断る（`invalid_body`）。
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeclarationBody {
+    /// 読む種類の名前。`unclassified` は名指しできない。64 個まで。
+    #[serde(default)]
+    #[schema(max_items = 64)]
+    pub read: Vec<String>,
+    /// 書く種類と、その分類。64 個まで。
+    #[serde(default)]
+    #[schema(max_items = 64)]
+    pub write: Vec<DeclaredWrite>,
+}
+
+/// 書く種類 1 つの宣言。`kind` と `origin` のほかの欄は断る（`invalid_body`）。
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeclaredWrite {
+    /// 種類の名前。
+    pub kind: String,
+    /// 分類。`collected`（収集した）・`authored`（本人が書いた）・`derived`（導いた）のどれか。
+    pub origin: String,
+}
+
+/// 求めた衛星の番号。断りは読み出しの記録の middleware が先に返すので、ここは同じ判定を読む。
+async fn caller_satellite(
+    app: &App,
+    headers: &HeaderMap,
+) -> Result<uuid::Uuid, (StatusCode, &'static str)> {
+    match decided(app, headers).await {
+        Authn::Decided(Some(Caller::Satellite { satellite, .. })) => Ok(satellite),
+        Authn::Decided(Some(_)) => Err((StatusCode::FORBIDDEN, "not_satellite")),
+        Authn::Decided(None) => Err((StatusCode::UNAUTHORIZED, "unauthorized")),
+        Authn::LookupFailed => Err((StatusCode::INTERNAL_SERVER_ERROR, "internal")),
+    }
+}
+
+fn declaration_response(states: Vec<KindState>) -> Response {
+    Json(DeclarationState { kinds: states }).into_response()
+}
+
+/// 宣言の口。衛星が、読む種類と書く種類（書く種類は分類つき）の集まりを送り、今の宣言をそれに置き換える。
+/// 前と同じ宣言は何も変えない。宣言が増えた種類は承認待ちになり、本人が画面で承認する。
+#[utoipa::path(put, path = "/satellite/v1/declaration",
+    request_body = DeclarationBody,
+    responses(
+        (status = 200, description = "置き換えた後の宣言ごとの状態", body = DeclarationState),
+        (status = 400, description = "知らない種類・未分類（`unknown_kind`）、分類が 3 つのどれでもない（`invalid_origin`）、形の合わない本文（`invalid_body`）。宣言は変わらない", body = SatelliteRefusal),
+        (status = 401, description = "資格情報が無いか認められない（`unauthorized`）", body = SatelliteRefusal),
+        (status = 403, description = "衛星の資格情報でない（`not_satellite`）", body = SatelliteRefusal),
+        (status = 404, description = "この版を受けていない（`unsupported_version`）", body = SatelliteUnsupportedVersion),
+        (status = 405, description = "契約に無いメソッド（`method_not_allowed`）", body = SatelliteRefusal),
+        (status = 409, description = "最初から登録されている AI の資格情報（`builtin_satellite`）", body = SatelliteRefusal),
+        (status = 500, description = "サーバの中の失敗（`internal`）", body = SatelliteRefusal),
+    ))]
+pub(crate) async fn declaration_put(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let satellite = match caller_satellite(&app, &headers).await {
+        Ok(satellite) => satellite,
+        Err((status, error)) => return refusal(status, error),
+    };
+    let declared = match approvals::parse(&body) {
+        Ok(declared) => declared,
+        Err(e) => return declare_refusal(e),
+    };
+    match approvals::replace(&app.pool, satellite, &declared, app.now()).await {
+        Ok(states) => declaration_response(states),
+        Err(e) => declare_refusal(e),
+    }
+}
+
+fn declare_refusal(e: DeclareError) -> Response {
+    match e {
+        DeclareError::InvalidBody => refusal(StatusCode::BAD_REQUEST, "invalid_body"),
+        DeclareError::UnknownKind => refusal(StatusCode::BAD_REQUEST, "unknown_kind"),
+        DeclareError::InvalidOrigin => refusal(StatusCode::BAD_REQUEST, "invalid_origin"),
+        DeclareError::Builtin => refusal(StatusCode::CONFLICT, "builtin_satellite"),
+        // 判定の後に外された衛星は、資格情報が認められないのと同じに扱う
+        DeclareError::Gone => refusal(StatusCode::UNAUTHORIZED, "unauthorized"),
+        DeclareError::Db(sqlstate) => {
+            tracing::error!(kind = "db", op = "satellite_api.declaration", sqlstate = %sqlstate, "データベース操作に失敗");
+            refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal")
+        }
+    }
+}
+
+/// 状態を読む口。今の宣言と、本人の承認・見送りの状態を返す。
+#[utoipa::path(get, path = "/satellite/v1/declaration",
+    responses(
+        (status = 200, description = "宣言ごとの今の状態", body = DeclarationState),
+        (status = 401, description = "資格情報が無いか認められない（`unauthorized`）", body = SatelliteRefusal),
+        (status = 403, description = "衛星の資格情報でない（`not_satellite`）", body = SatelliteRefusal),
+        (status = 404, description = "この版を受けていない（`unsupported_version`）", body = SatelliteUnsupportedVersion),
+        (status = 405, description = "契約に無いメソッド（`method_not_allowed`）", body = SatelliteRefusal),
+        (status = 500, description = "サーバの中の失敗（`internal`）", body = SatelliteRefusal),
+    ))]
+pub(crate) async fn declaration_get(State(app): State<App>, headers: HeaderMap) -> Response {
+    let satellite = match caller_satellite(&app, &headers).await {
+        Ok(satellite) => satellite,
+        Err((status, error)) => return refusal(status, error),
+    };
+    match approvals::states(&app.pool, satellite).await {
+        Ok(states) => declaration_response(states),
+        Err(e) => {
+            internal_at("satellite_api.declaration", e);
+            refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal")
+        }
+    }
+}
+
+/// 記録を読む口の道（読み出しの記録の行はハンドラが書く。`access_log::WrittenByHandler`）。
+pub(crate) const RECORDS_ROUTE: &str = "/satellite/v1/records";
+
+/// 記録を読む口の 200 の本文。
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct RecordsPage {
+    /// 出来事の時刻と記録の識別子の順。1 回に 1,000 件まで。
+    pub records: Vec<SatelliteRecord>,
+    /// 次のページがあるときの不透明な文字列。同じ `kind`・`from`・`to` に添えて次を読む。無ければ `null`。
+    #[schema(required = true)]
+    pub next_cursor: Option<String>,
+}
+
+/// 記録を読む口。承認した種類の記録を、出来事の時刻が `from` 以上 `to` 未満の期間で、1 回に 1,000 件まで返す。
+/// 返した記録は台帳に残る。
+#[utoipa::path(get, path = "/satellite/v1/records",
+    params(
+        ("kind" = String, Query, description = "種類の名前（1 回に 1 つ）"),
+        ("from" = String, Query, description = "期間の始まり（含む）。オフセットを持つ RFC 3339。\
+クエリ文字列では URL エンコードする（`+09:00` の `+` は `%2B09:00`。符号化しない `+` は空白と読まれ `invalid_query` になる。`Z` なら符号化は要らない）"),
+        ("to" = String, Query, description = "期間の終わり（含まない）。オフセットを持つ RFC 3339。`from` と同じく URL エンコードする"),
+        ("cursor" = Option<String>, Query, description = "前のレスポンスの `next_cursor`（不透明な文字列）"),
+    ),
+    responses(
+        (status = 200, description = "記録（出来事の時刻と識別子の順）と次のページのカーソル", body = RecordsPage),
+        (status = 400, description = "パラメータが足りない・読めない・期間が逆（`invalid_query`）、知らない種類（`unknown_kind`）、\
+欄だけの種類（`field_only_kind`）、読めないか別のリクエストのカーソル（`invalid_cursor`）", body = SatelliteRefusal),
+        (status = 401, description = "資格情報が無いか認められない（`unauthorized`）", body = SatelliteRefusal),
+        (status = 403, description = "衛星の資格情報でない（`not_satellite`）か、読む承認の無い種類（`not_approved`）", body = SatelliteRefusal),
+        (status = 404, description = "この版を受けていない（`unsupported_version`）", body = SatelliteUnsupportedVersion),
+        (status = 405, description = "契約に無いメソッド（`method_not_allowed`）", body = SatelliteRefusal),
+        (status = 500, description = "サーバの中の失敗（`internal`。台帳か読み出しの記録に書けないときなど）。記録は返さない", body = SatelliteRefusal),
+    ))]
+pub(crate) async fn records_get(
+    State(app): State<App>,
+    method: axum::http::Method,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    read_endpoint(&app, method, uri, &headers, Read::Records).await
+}
+
+/// 滞在の場所のエンドポイントの 200 の本文。
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct StayPlacesPage {
+    /// 始まりの時刻と識別子の順。1 回に 1,000 件まで。
+    pub stays: Vec<StayPlaceItem>,
+    /// 次のページがあるときの不透明な文字列。同じ `from`・`to` に添えて次を読む。無ければ `null`。
+    #[schema(required = true)]
+    pub next_cursor: Option<String>,
+}
+
+/// 滞在 1 件が当たった場所。
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct StayPlaceItem {
+    /// 滞在の記録の識別子（`GET /satellite/v1/records?kind=stay` の `id`）
+    pub stay_id: uuid::Uuid,
+    /// `registered`（登録した場所）・`unnamed`（名前の無い所）。代表点を持たない滞在は `null`
+    #[schema(required = true)]
+    pub place_kind: Option<String>,
+    /// 場所の識別子。`unnamed` ではまとまりに最初に入った滞在の識別子
+    #[schema(required = true)]
+    pub place_id: Option<uuid::Uuid>,
+    /// 登録した場所の名前。名前の無い所と代表点を持たない滞在は `null`
+    #[schema(required = true)]
+    pub place_name: Option<String>,
+}
+
+/// 滞在の場所のエンドポイント。承認した（`stay` と `place` の両方）衛星に、期間の滞在ごとに、当たった登録した場所か名前の無い所を返す。
+/// 登録した場所に当たらない滞在は名前の無い所（`place_kind` `unnamed`。識別子はまとまりに最初に入った滞在の識別子で、
+/// 前に始まる滞在や登録した場所が変わったとき・本体が滞在を作り直したときに変わりうる）。
+/// 日は日本時間。カーソルは不透明な文字列。使った記録は台帳に残る。
+#[utoipa::path(get, path = "/satellite/v1/stay-places",
+    params(
+        ("from" = String, Query, description = "期間の始まり（含む）。オフセットを持つ RFC 3339。\
+クエリ文字列では URL エンコードする（`+09:00` の `+` は `%2B09:00`。符号化しない `+` は空白と読まれ `invalid_query` になる。`Z` なら符号化は要らない）"),
+        ("to" = String, Query, description = "期間の終わり（含まない）。オフセットを持つ RFC 3339。`from` と同じく URL エンコードする"),
+        ("cursor" = Option<String>, Query, description = "前のレスポンスの `next_cursor`（不透明な文字列）。このエンドポイントのものだけ"),
+    ),
+    responses(
+        (status = 200, description = "滞在ごとの場所（始まりの時刻と識別子の順）と次のページのカーソル", body = StayPlacesPage),
+        (status = 400, description = "パラメータが足りない・読めない・期間が逆（`invalid_query`）、読めないか別のリクエストのカーソル（`invalid_cursor`）", body = SatelliteRefusal),
+        (status = 401, description = "資格情報が無いか認められない（`unauthorized`）", body = SatelliteRefusal),
+        (status = 403, description = "衛星の資格情報でない（`not_satellite`）か、`stay` と `place` のどちらかの読む承認が無い（`not_approved`）", body = SatelliteRefusal),
+        (status = 404, description = "この版を受けていない（`unsupported_version`）", body = SatelliteUnsupportedVersion),
+        (status = 405, description = "契約に無いメソッド（`method_not_allowed`）", body = SatelliteRefusal),
+        (status = 500, description = "サーバの中の失敗（`internal`。台帳か読み出しの記録に書けないときなど）。場所も滞在も返さない", body = SatelliteRefusal),
+    ))]
+pub(crate) async fn stay_places_get(
+    State(app): State<App>,
+    method: axum::http::Method,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    read_endpoint(&app, method, uri, &headers, Read::StayPlaces).await
+}
+
+/// 場所ごとの期間のエンドポイントの 200 の本文。
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct PlacePeriodsBody {
+    /// 材料の滞在の一番早い始まりの日（日本時間の `YYYY-MM-DD`）。滞在が無ければ `null`
+    #[schema(required = true)]
+    pub since: Option<String>,
+    /// 最初に居た日の古い順、同じなら `place_id` の順。ページで区切らない
+    pub places: Vec<PlacePeriodItem>,
+}
+
+/// 場所 1 件の期間。
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct PlacePeriodItem {
+    /// `registered`（登録した場所）・`unnamed`（名前の無い所）
+    pub place_kind: String,
+    /// 場所の識別子。`unnamed` ではまとまりに最初に入った滞在の識別子
+    pub place_id: uuid::Uuid,
+    /// 登録した場所の名前。名前の無い所は `null`
+    #[schema(required = true)]
+    pub place_name: Option<String>,
+    /// 最初に居た日。滞在の始まりの日（日本時間の `YYYY-MM-DD`）。書庫の訪問は数えない
+    pub first_day: String,
+    /// 最後に居た日。滞在の終わりの日（日本時間の `YYYY-MM-DD`）
+    pub last_day: String,
+    /// 合計の分
+    pub minutes: i64,
+}
+
+/// 場所ごとの期間のエンドポイント。承認した（`stay` と `place` の両方）衛星に、全期間の場所ごとの最初と最後に居た日と合計の分を返す。
+/// 場所ごとの期間はページで区切らない（パラメータも取らない）。最初に居た日に書庫の訪問を数えない。
+/// 名前の無い所も `place_kind` `unnamed` で入る（識別子は滞在の場所と同じで、変わりうる）。使った記録は台帳に残る。
+#[utoipa::path(get, path = "/satellite/v1/place-periods",
+    responses(
+        (status = 200, description = "場所ごとの期間（最初に居た日の古い順、同じなら `place_id` の順）と、材料の滞在の一番早い始まりの日", body = PlacePeriodsBody),
+        (status = 401, description = "資格情報が無いか認められない（`unauthorized`）", body = SatelliteRefusal),
+        (status = 403, description = "衛星の資格情報でない（`not_satellite`）か、`stay` と `place` のどちらかの読む承認が無い（`not_approved`）", body = SatelliteRefusal),
+        (status = 404, description = "この版を受けていない（`unsupported_version`）", body = SatelliteUnsupportedVersion),
+        (status = 405, description = "契約に無いメソッド（`method_not_allowed`）", body = SatelliteRefusal),
+        (status = 500, description = "サーバの中の失敗（`internal`。台帳か読み出しの記録に書けないときなど）。場所も滞在も返さない", body = SatelliteRefusal),
+    ))]
+pub(crate) async fn place_periods_get(
+    State(app): State<App>,
+    method: axum::http::Method,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    read_endpoint(&app, method, uri, &headers, Read::PlacePeriods).await
+}
+
+/// 読み出しのエンドポイントの種類。
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Read {
+    Records,
+    StayPlaces,
+    PlacePeriods,
+}
+
+impl Read {
+    fn route(self) -> &'static str {
+        match self {
+            Self::Records => RECORDS_ROUTE,
+            Self::StayPlaces => crate::satellite_derived::STAY_PLACES_ROUTE,
+            Self::PlacePeriods => crate::satellite_derived::PLACE_PERIODS_ROUTE,
+        }
+    }
+}
+
+/// 口に入る前の台帳のリクエストの行。`endpoint` は始めから読んだ口にする —— `serve` の `begin` で落ちても、
+/// `internal` の行が既定の記録を読む口にならない（review/code.md R10）。
+pub(crate) fn request_row(read: Read) -> RequestRow {
+    RequestRow {
+        endpoint: Some(read.route()),
+        ..RequestRow::default()
+    }
+}
+
+async fn read_endpoint(
+    app: &App,
+    method: axum::http::Method,
+    uri: Uri,
+    headers: &HeaderMap,
+    read: Read,
+) -> Response {
+    let app = app.clone();
+    let headers = headers.clone();
+    let (satellite, credential) = match decided(&app, &headers).await {
+        Authn::Decided(Some(Caller::Satellite {
+            satellite,
+            credential,
+        })) => (satellite, credential),
+        Authn::Decided(Some(_)) => return refusal(StatusCode::FORBIDDEN, "not_satellite"),
+        Authn::Decided(None) => return refusal(StatusCode::UNAUTHORIZED, "unauthorized"),
+        Authn::LookupFailed => return refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal"),
+    };
+    let caller = SatelliteCaller {
+        satellite,
+        credential,
+    };
+    let query = RawQuery::from_pairs(
+        axum::extract::Query::<Vec<(String, String)>>::try_from_uri(&uri)
+            .map(|q| q.0)
+            .map_err(|_| ()),
+    );
+    let entry = |status: StatusCode| {
+        AccessEntry::for_caller(
+            Some(Caller::Satellite {
+                satellite,
+                credential,
+            }),
+            via_of(&headers),
+            read.route().to_owned(),
+            method.as_str().to_owned(),
+            crate::access_log::satellite_outcome(status),
+            status.as_u16(),
+        )
+    };
+
+    // 台帳・読み出しの記録・commit のどれかが落ちたら、トランザクションを捨てて記録を返さない
+    let mut row = request_row(read);
+    let mut response = match serve(&app, caller, read, &query, &entry, &mut row).await {
+        Ok(response) => response,
+        Err(e) => {
+            internal_at("satellite_api.read", e);
+            // リクエストの行と読み出しの記録の行は、それぞれ別のトランザクションで書き直す。書けなくても返す。
+            // リクエストの行には、落ちるまでに読めた種類・期間・カーソルの位置を残す（review/code.md R2）
+            if let Err(e) =
+                satellite_read::record_internal(&app.pool, caller, app.now(), &row).await
+            {
+                internal_at("satellite_api.read.ledger", e);
+            }
+            if app
+                .access
+                .write(entry(StatusCode::INTERNAL_SERVER_ERROR))
+                .await
+                .is_err()
+            {
+                tracing::error!(
+                    kind = "access_log",
+                    "衛星が読む口の読み出しの記録を書き直せない"
+                );
+            }
+            refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal")
+        }
+    };
+    // 行はここまでに書いた（書けなかったときも、書き直した）。middleware は足さない
+    response.extensions_mut().insert(WrittenByHandler);
+    response
+}
+
+/// 1 つのトランザクションで、読み出し・台帳・読み出しの記録の行を書き、commit が通ってから応答を組む。
+async fn serve(
+    app: &App,
+    caller: SatelliteCaller,
+    read: Read,
+    query: &RawQuery,
+    entry: &(dyn Fn(StatusCode) -> AccessEntry + Sync),
+    row: &mut RequestRow,
+) -> Result<Response, sqlx::Error> {
+    let mut tx = satellite_read::begin(&app.pool).await?;
+    let answer = match read {
+        Read::Records => satellite_read::read_page(&mut tx, caller, query, app.now(), row).await?,
+        Read::StayPlaces => {
+            crate::satellite_derived::read_stay_places(&mut tx, caller, query, app.now(), row)
+                .await?
+        }
+        Read::PlacePeriods => {
+            crate::satellite_derived::read_place_periods(&mut tx, caller, app.now(), row).await?
+        }
+    };
+    app.access
+        .write_in_tx(&mut tx, entry(answer.status()))
+        .await?;
+    tx.commit().await?;
+    Ok(match answer {
+        Answer::Page(page) => (
+            StatusCode::OK,
+            [(axum::http::header::CONTENT_TYPE, "application/json")],
+            page.body(),
+        )
+            .into_response(),
+        Answer::Json(body) => (
+            StatusCode::OK,
+            [(axum::http::header::CONTENT_TYPE, "application/json")],
+            body,
+        )
+            .into_response(),
+        Answer::Refused(r) => refusal(r.status(), r.as_str()),
+    })
+}
+
 /// 衛星の資格情報の渡し方（securitySchemes）の名前。
 const CREDENTIAL_SCHEME: &str = "satellite_credential";
 
@@ -268,13 +685,23 @@ impl Modify for CredentialScheme {
 /// `info.version` はここでは決めない。[`contract`] が版の一覧から入れる。
 #[derive(Debug, utoipa::OpenApi)]
 #[openapi(
-    paths(me_get),
+    paths(me_get, declaration_put, declaration_get, records_get, stay_places_get, place_periods_get),
     components(schemas(
         SatelliteRefusal,
         SatelliteUnsupportedVersion,
         SatelliteMe,
         SatelliteIdentity,
-        ServedVersion
+        ServedVersion,
+        DeclarationState,
+        DeclarationBody,
+        DeclaredWrite,
+        KindState,
+        RecordsPage,
+        SatelliteRecord,
+        StayPlacesPage,
+        StayPlaceItem,
+        PlacePeriodsBody,
+        PlacePeriodItem
     )),
     modifiers(&CredentialScheme),
     security(("satellite_credential" = [])),

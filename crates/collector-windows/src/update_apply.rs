@@ -3,7 +3,7 @@
 use anyhow::{Context as _, Result};
 use ashiato_build_stamp::Channel;
 use ashiato_update_check::{select_asset, Component};
-use chrono::Utc;
+use chrono::{DateTime, SubsecRound as _, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, Write};
@@ -38,7 +38,7 @@ impl UpdateLayout {
     fn handoff_path(&self) -> PathBuf {
         self.state_dir.join(HANDOFF)
     }
-    fn ack_path(&self) -> PathBuf {
+    pub fn ack_path(&self) -> PathBuf {
         self.state_dir.join(HANDOFF_ACK)
     }
     fn alive_path(&self) -> PathBuf {
@@ -52,17 +52,37 @@ struct Handoff {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-struct Alive {
-    version: String,
-    at: chrono::DateTime<Utc>,
+pub(crate) struct Alive {
+    pub(crate) version: String,
+    pub(crate) at: chrono::DateTime<Utc>,
+    /// `collector.lock` を持つプロセスが書いたか（CH37 D1）。前の版の印には無いので `false` に読む。
+    #[serde(default)]
+    pub(crate) lock: bool,
+}
+
+/// 自分の版。生存印と更新の窓が読む。試験の組み立てだけ `ASHIATO_COLLECTOR_TEST_VERSION` で替えられる
+/// （同じ試験の実行ファイルを 2 つの版として入れ替えの試験に使う。CH37 D14）。
+pub fn own_version() -> String {
+    #[cfg(ashiato_test_build)]
+    if let Ok(version) = std::env::var("ASHIATO_COLLECTOR_TEST_VERSION") {
+        return version;
+    }
+    env!("ASHIATO_VERSION").to_owned()
 }
 
 pub fn is_newer_version(candidate: &str, installed: &str) -> bool {
     ashiato_update_check::update_available(installed, Some(candidate)).unwrap_or(false)
 }
 
+/// 生存印を読む。無い・壊れていれば `None`（起動の判定が使う。CH37 D9）。
+pub(crate) fn read_alive(state_dir: &Path) -> Option<Alive> {
+    let bytes = std::fs::read(UpdateLayout::new(state_dir).alive_path()).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
 /// 新しいプロセスが収集の初期化を終えた後に呼び出す生存信号。
-pub fn write_alive(state_dir: &Path, version: &str) -> Result<()> {
+/// `lock` に `collector.lock` を持つ `File` を渡すと欄 `lock: true` で書く（CH37 D1）。
+pub fn write_alive(state_dir: &Path, version: &str, lock: Option<&std::fs::File>) -> Result<()> {
     #[cfg(ashiato_test_build)]
     if std::env::var_os("ASHIATO_COLLECTOR_TEST_UPDATE_NO_ALIVE").is_some() {
         return Ok(());
@@ -73,6 +93,7 @@ pub fn write_alive(state_dir: &Path, version: &str) -> Result<()> {
         &serde_json::to_vec(&Alive {
             version: version.to_owned(),
             at: Utc::now(),
+            lock: lock.is_some(),
         })?,
     )?;
     Ok(())
@@ -124,7 +145,8 @@ fn run_update_inner<R: BufRead, W: Write>(
     output: &mut W,
 ) -> Result<()> {
     let layout = UpdateLayout::new(&cfg.state_dir);
-    let installed = env!("ASHIATO_VERSION");
+    let installed_version = own_version();
+    let installed = installed_version.as_str();
     let state = crate::update_check::UpdateChecker::new(&cfg.state_dir).state()?;
     let Some(latest) = state
         .latest
@@ -170,23 +192,15 @@ fn run_update_inner<R: BufRead, W: Write>(
     // A collector that is not running cannot consume a handoff.  Its live
     // marker is refreshed while it runs, so a stale marker from a closed or
     // crashed process must not make an update wait for an acknowledgement.
-    let collector_was_running = collector_is_running(&layout);
-    let _ = std::fs::remove_file(layout.ack_path());
-    let _ = std::fs::remove_file(layout.alive_path());
-    if collector_was_running {
-        crate::fsutil::atomic_write(
-            &layout.handoff_path(),
-            &serde_json::to_vec(&Handoff {
-                version: latest.to_owned(),
-            })?,
-        )?;
+    if request_handoff_if_running(&layout, latest)? {
         wait_for_ack(&layout, WAIT_FOR_ALIVE)?;
     }
     writeln!(output, "配布物を照らしています")?;
     writeln!(output, "新しい版の起動を待っています")?;
     output.flush()?;
+    let spawned_at = Utc::now();
     let mut child = spawn_staged_collector(&staged, cfg, channel)?;
-    if wait_for_alive(&layout, latest, alive_timeout())? {
+    if wait_for_alive(&layout, latest, alive_timeout(), spawned_at)? {
         crate::autostart::rewrite_existing_for_setup(&executable, channel)?;
         remove_old_versions(&layout, latest)?;
         writeln!(output, "{latest} に入れ替えました")?;
@@ -294,12 +308,22 @@ fn wait_for_ack(layout: &UpdateLayout, timeout: Duration) -> Result<()> {
     anyhow::bail!("前の版が停止しない")
 }
 
-pub fn wait_for_alive(layout: &UpdateLayout, version: &str, timeout: Duration) -> Result<bool> {
+/// 新しい版の生存印を待つ。`since`（新しい版を起こす直前の時刻）より前に書かれた生存印は数えない ——
+/// 落ちた収集の生存印を残すようになった（D6）ので、前に試した同じ版の古い印で「動き出した」と読まない（review/code.md R21）。
+/// 比べるのは秒まで（生存印の時刻を秒までしか書かない書き手が、起こした同じ秒のうちに書いた印を落とさない）。
+pub fn wait_for_alive(
+    layout: &UpdateLayout,
+    version: &str,
+    timeout: Duration,
+    since: DateTime<Utc>,
+) -> Result<bool> {
+    let since = since.trunc_subsecs(0);
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         if let Ok(bytes) = std::fs::read(layout.alive_path()) {
             if let Ok(alive) = serde_json::from_slice::<Alive>(&bytes) {
                 if alive.version == version
+                    && alive.at >= since
                     && Utc::now()
                         .signed_duration_since(alive.at)
                         .num_seconds()
@@ -315,17 +339,47 @@ pub fn wait_for_alive(layout: &UpdateLayout, version: &str, timeout: Duration) -
     Ok(false)
 }
 
+/// 収集アプリが動いていれば、生存印を消して止まるよう頼む（頼んだら `true`）。動いていなければ生存印を残す ——
+/// 落ちた後の印を残し、新しい版を起こした後の生存印だけを数える（CH37 D6・review/code.md R21）。
+fn request_handoff_if_running(layout: &UpdateLayout, latest: &str) -> Result<bool> {
+    let running = collector_is_running(layout);
+    let _ = std::fs::remove_file(layout.ack_path());
+    if !running {
+        return Ok(false);
+    }
+    let _ = std::fs::remove_file(layout.alive_path());
+    crate::fsutil::atomic_write(
+        &layout.handoff_path(),
+        &serde_json::to_vec(&Handoff {
+            version: latest.to_owned(),
+        })?,
+    )?;
+    Ok(true)
+}
+
+/// `collector.lock` にロックを掛けてみて取れなければ、収集アプリは動いている（取れたらすぐ手放す。CH37 D6）。
+/// ロックを持つ版の生存印（`lock: true`）の時刻では決めない。ロックを持たない前の版の生存印が
+/// 120 秒より新しければ、その版が動いているとみなして止まるよう頼む（起動の判定 D9 の 1 つ目と同じ。review/code.md R14）。
 fn collector_is_running(layout: &UpdateLayout) -> bool {
-    std::fs::read(layout.alive_path())
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Alive>(&bytes).ok())
-        .is_some_and(|alive| {
-            Utc::now()
-                .signed_duration_since(alive.at)
+    let state_dir = &layout.state_dir;
+    // 取れたファイルはここで手放す。置き場を開けないときは動いているとみなさない（頼む相手がいない）が、
+    // 黙らずにログに 1 行残す（review/code.md R40）
+    match crate::launch::try_acquire_lock(state_dir) {
+        Ok(None) => return true,
+        Ok(Some(_released)) => {}
+        Err(_) => tracing::warn!(
+            "{}",
+            crate::telemetry::line("update_lock_unreadable", None, None, None)
+        ),
+    }
+    read_alive(state_dir).is_some_and(|a| {
+        !a.lock
+            && Utc::now()
+                .signed_duration_since(a.at)
                 .num_seconds()
-                .abs()
-                <= WAIT_FOR_ALIVE.as_secs() as i64 * 2
-        })
+                .unsigned_abs()
+                < crate::launch::PREVIOUS_ALIVE_FRESH.as_secs()
+    })
 }
 
 #[allow(clippy::needless_borrow)]
@@ -336,8 +390,16 @@ fn spawn_staged_collector(
 ) -> Result<Child> {
     let mut command = Command::new(update_executable(&staged, channel)?);
     command
+        .args(["--collect", "--update"])
         .env("ASHIATO_STATE_DIR", &cfg.launch_state_dir)
         .env("ASHIATO_DEVICE_ID", &cfg.launch_device_id);
+    // 試験の組み立てだけ: 同じ試験の実行ファイルを入れ替え先の版として起こすので、その版を名乗らせる（D14）
+    #[cfg(ashiato_test_build)]
+    if std::env::var_os("ASHIATO_COLLECTOR_TEST_VERSION").is_some() {
+        if let Some(version) = staged.file_name() {
+            command.env("ASHIATO_COLLECTOR_TEST_VERSION", version);
+        }
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
@@ -372,6 +434,7 @@ fn previous_executable() -> Result<PathBuf> {
 fn spawn_previous_collector(cfg: &crate::config::Config) -> Result<Child> {
     let mut command = Command::new(previous_executable()?);
     command
+        .args(["--collect", "--update"])
         .env("ASHIATO_STATE_DIR", &cfg.launch_state_dir)
         .env("ASHIATO_DEVICE_ID", &cfg.launch_device_id);
     #[cfg(windows)]
@@ -535,11 +598,80 @@ mod tests {
             serde_json::to_vec(&Alive {
                 version: "0.4.0".into(),
                 at: Utc::now() - chrono::Duration::minutes(3),
+                lock: false,
             })
             .unwrap(),
         )
         .unwrap();
         assert!(!collector_is_running(&layout));
+    }
+
+    #[test]
+    fn ch37_update_running_is_decided_by_the_lock_not_the_alive_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = UpdateLayout::new(dir.path());
+        // ロックを持つ版の印は新しくても、ロックが取れれば動いていない（落ちた後の印）
+        let lock = crate::launch::try_acquire_lock(dir.path())
+            .unwrap()
+            .unwrap();
+        write_alive(dir.path(), "0.4.0", Some(&lock)).unwrap();
+        drop(lock);
+        assert!(!collector_is_running(&layout));
+        // 印が無くても、ロックを持つ者がいれば動いている
+        std::fs::remove_file(layout.alive_path()).unwrap();
+        let held = crate::launch::try_acquire_lock(dir.path())
+            .unwrap()
+            .unwrap();
+        assert!(collector_is_running(&layout));
+        drop(held);
+        assert!(!collector_is_running(&layout));
+    }
+
+    #[test]
+    fn ch37_update_keeps_the_alive_marker_when_the_collector_is_not_running() {
+        // 動いていないときは生存印を消さず、頼みも書かない。動いていれば消して頼む（D6・review/code.md R40）
+        let dir = tempfile::tempdir().unwrap();
+        let layout = UpdateLayout::new(dir.path());
+        let lock = crate::launch::try_acquire_lock(dir.path())
+            .unwrap()
+            .unwrap();
+        write_alive(dir.path(), "0.4.0", Some(&lock)).unwrap();
+        drop(lock);
+        assert!(!request_handoff_if_running(&layout, "0.5.0").unwrap());
+        assert!(layout.alive_path().exists());
+        assert!(!layout.handoff_path().exists());
+        let held = crate::launch::try_acquire_lock(dir.path())
+            .unwrap()
+            .unwrap();
+        assert!(request_handoff_if_running(&layout, "0.5.0").unwrap());
+        assert!(!layout.alive_path().exists());
+        assert!(layout.handoff_path().exists());
+        drop(held);
+    }
+
+    #[test]
+    fn ch37_update_treats_a_fresh_lockless_alive_marker_as_running() {
+        // ロックを持たない前の版が動いていれば、ロックが取れても止まるよう頼む（review/code.md R14）
+        let dir = tempfile::tempdir().unwrap();
+        let layout = UpdateLayout::new(dir.path());
+        let write = |age: i64| {
+            std::fs::write(
+                layout.alive_path(),
+                serde_json::to_vec(&Alive {
+                    version: "0.4.0".into(),
+                    at: Utc::now() - chrono::Duration::seconds(age),
+                    lock: false,
+                })
+                .unwrap(),
+            )
+            .unwrap();
+        };
+        write(30);
+        assert!(collector_is_running(&layout), "30 秒前の前の版の印");
+        write(119);
+        assert!(collector_is_running(&layout), "119 秒前の前の版の印");
+        write(121);
+        assert!(!collector_is_running(&layout), "121 秒前の前の版の印");
     }
 
     #[test]
@@ -555,5 +687,27 @@ mod tests {
             update_executable(dir.path(), Channel::Dev).unwrap(),
             dir.path().join(DEV_EXECUTABLE_NAME)
         );
+    }
+
+    #[test]
+    fn ch37_update_does_not_count_an_alive_marker_written_before_the_spawn() {
+        // 前に試した同じ版の生存印が残っていても、起こした後に書かれた印でなければ動き出したと読まない（review/code.md R21）
+        let dir = tempfile::tempdir().unwrap();
+        let layout = UpdateLayout::new(dir.path());
+        let spawned_at = Utc::now();
+        let before = spawned_at - chrono::Duration::seconds(20);
+        std::fs::write(
+            layout.alive_path(),
+            serde_json::json!({ "version": "0.5.0", "at": before, "lock": true }).to_string(),
+        )
+        .unwrap();
+        assert!(!wait_for_alive(&layout, "0.5.0", Duration::from_millis(250), spawned_at).unwrap());
+        // 起こした後に書かれた印は数える
+        std::fs::write(
+            layout.alive_path(),
+            serde_json::json!({ "version": "0.5.0", "at": Utc::now(), "lock": true }).to_string(),
+        )
+        .unwrap();
+        assert!(wait_for_alive(&layout, "0.5.0", Duration::from_secs(2), spawned_at).unwrap());
     }
 }

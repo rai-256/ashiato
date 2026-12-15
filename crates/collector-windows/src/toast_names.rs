@@ -1,5 +1,8 @@
 //! 通知の差出人名。Windows API に依存しない系統ごとの値。
 
+/// 手での起動を断ったとき・起動できなかったときの通知の札（CH37 / design D3（仮））。
+pub const START_TAG: &str = "collector-start";
+
 pub const fn aumid(channel: ashiato_build_stamp::Channel) -> &'static str {
     match channel {
         ashiato_build_stamp::Channel::Dev => "dev.ashiato.collector.dev",

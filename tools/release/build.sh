@@ -7,6 +7,8 @@ die() { echo "NG: $*" >&2; exit 1; }
 usage() { echo "使い方: $0 <server-linux|server-windows|collector-windows|apk> <出力の置き場>|--self-test" >&2; exit 2; }
 
 version=""
+# 配布物の名前の版。番号の組み立ては <番号>-build（ASHIATO_ASSET_VERSION）、無ければ組み立ての印の版番号と同じ（D6）
+asset_version=""
 out=""
 web_dist=""
 renamed_dir=""
@@ -19,6 +21,7 @@ resolve_version() {
   else
     version="$($root/tools/release/version.sh source)"
   fi
+  asset_version="${ASHIATO_ASSET_VERSION:-$version}"
 }
 
 build_web() {
@@ -112,10 +115,10 @@ build_server() {
     # 許諾の 3 点（ST53）。依存の一覧は notices.sh の全体の一覧に、同梱した PostgreSQL と DLL の節を足す
     cp "$license_bundle/licenses/LICENSE" "$license_bundle/licenses/SOURCE.txt" "$stage/"
     { cat "$license_bundle/licenses/THIRD-PARTY-NOTICES.txt"; printf '\n'; windows_notices "$pgsql_dir"; } >"$stage/THIRD-PARTY-NOTICES.txt"
-    archive_directory "$out/ashiato-server-$version-windows-x86_64.zip" "$stage"
+    archive_directory "$out/ashiato-server-$asset_version-windows-x86_64.zip" "$stage"
     rm -rf "$stage" "$out/.pgsql-slim" "$out/.pgsql-cache" "$out/.pgsql-extracted"
   else
-    tar -czf "$out/ashiato-server-$version-linux-x86_64.tar.gz" -C "$(dirname "$src")" "$binary" -C "$license_bundle/licenses" LICENSE SOURCE.txt THIRD-PARTY-NOTICES.txt
+    tar -czf "$out/ashiato-server-$asset_version-linux-x86_64.tar.gz" -C "$(dirname "$src")" "$binary" -C "$license_bundle/licenses" LICENSE SOURCE.txt THIRD-PARTY-NOTICES.txt
   fi
   cleanup_license_bundle
   cleanup_build_tmp
@@ -198,17 +201,55 @@ remove_owned_pgsql_cache() {
   fi
 }
 
+extract_zip() {
+  local archive="$1" destination="$2"
+  # Git Bash では、同じ local 文で初期化した変数を後ろの初期値から参照できない。
+  local ps_archive="$archive" ps_destination="$destination"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q "$archive" -d "$destination"
+  elif command -v powershell.exe >/dev/null 2>&1; then
+    command -v cygpath >/dev/null 2>&1 && ps_archive="$(cygpath -w "$archive")" && ps_destination="$(cygpath -w "$destination")"
+    powershell.exe -NoProfile -NonInteractive -Command \
+      "\$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('$ps_archive', '$ps_destination')"
+  elif command -v pwsh >/dev/null 2>&1; then
+    pwsh -NoProfile -NonInteractive -Command \
+      "\$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('$archive', '$destination')"
+  else
+    die 'zip を展開する道具が無い（unzip / PowerShell）'
+  fi
+}
+
 build_postgres_bundle() {
   local cache="${PGSQL_CACHE_DIR:-$out/.pgsql-cache}" extracted="$out/.pgsql-extracted"
   mkdir -p "$cache"
   local archive; archive="$($root/tools/release/pgsql.sh fetch "$cache")"
   rm -rf "$extracted"; mkdir -p "$extracted"
-  unzip -q "$archive" -d "$extracted"
+  extract_zip "$archive" "$extracted"
   pgsql_dir="$out/.pgsql-slim"
   "$root/tools/release/pgsql.sh" slim "$extracted" "$pgsql_dir"
   rm -rf "$extracted"
   bundle_vc_runtime "$pgsql_dir/bin"
   remove_owned_pgsql_cache "$cache" "$out/.pgsql-cache"
+}
+
+# GitHub Actions の Windows runner（Git Bash）には unzip が無い。PowerShell を使うと、
+# Linux・Windows のどちらでも同じ PostgreSQL の zip を展開できる。
+extract_zip() {
+  local archive="$1" destination="$2" ps_archive ps_destination
+  ps_archive="$archive"
+  ps_destination="$destination"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q "$archive" -d "$destination"
+  elif command -v powershell.exe >/dev/null 2>&1; then
+    command -v cygpath >/dev/null 2>&1 && ps_archive="$(cygpath -w "$archive")" && ps_destination="$(cygpath -w "$destination")"
+    powershell.exe -NoProfile -NonInteractive -Command \
+      "\$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath '$ps_archive' -DestinationPath '$ps_destination' -Force"
+  elif command -v pwsh >/dev/null 2>&1; then
+    pwsh -NoProfile -NonInteractive -Command \
+      "\$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath '$archive' -DestinationPath '$destination' -Force"
+  else
+    die "zip を展開する道具が無い（unzip / PowerShell）"
+  fi
 }
 
 build_collector() {
@@ -227,7 +268,7 @@ build_collector() {
   local src="$target_dir/${target_dir_name}release/$binary"
   [[ -f "$src" ]] || die "PC の収集アプリが無い: $src"
   make_license_bundle collector-windows "$target"
-  archive_collector "$out/ashiato-collector-windows-$version-x86_64.zip" "$src" "$license_bundle/licenses/LICENSE" "$license_bundle/licenses/SOURCE.txt" "$license_bundle/licenses/THIRD-PARTY-NOTICES.txt"
+  archive_collector "$out/ashiato-collector-windows-$asset_version-x86_64.zip" "$src" "$license_bundle/licenses/LICENSE" "$license_bundle/licenses/SOURCE.txt" "$license_bundle/licenses/THIRD-PARTY-NOTICES.txt"
   cleanup_license_bundle
 }
 
@@ -328,10 +369,10 @@ assemble_apk() {
 build_apk() {
   mkdir -p "$out"
   make_license_bundle apk
-  assemble_apk "ashiato-collector-$version.apk" "${ASHIATO_APK_UNSIGNED:-}"
+  assemble_apk "ashiato-collector-$asset_version.apk" "${ASHIATO_APK_UNSIGNED:-}"
   # 番号付けの組み立てだけが立てる（D2（仮））。署名していない APK を同じ置き場に足す。署名していない組み立てだけを頼んだときは足さない
   if [[ "${ASHIATO_APK_ALSO_UNSIGNED:-}" == 1 && "${ASHIATO_APK_UNSIGNED:-}" != 1 ]]; then
-    assemble_apk "ashiato-collector-$version-unsigned.apk" 1
+    assemble_apk "ashiato-collector-$asset_version-unsigned.apk" 1
   fi
   cleanup_license_bundle
 }
@@ -350,7 +391,7 @@ build_one() {
 }
 
 self_test() {
-  local work internal_cache external_cache
+  local work internal_cache external_cache fakebin archive extracted
   work="$(mktemp -d "${TMPDIR:-/tmp}/release-build.XXXXXX")"
   trap "rm -rf '$work'" EXIT
   internal_cache="$work/out/.pgsql-cache"
@@ -360,6 +401,24 @@ self_test() {
   [[ ! -e "$internal_cache" ]] || die '自分で作った PostgreSQL の cache を消せない'
   remove_owned_pgsql_cache "$external_cache" "$internal_cache"
   [[ -d "$external_cache" ]] || die '外から渡した PostgreSQL の cache を消した'
+  # GitHub Actions の Windows runner には unzip が無い。PowerShell に切り替えて、
+  # PostgreSQL の archive を展開できなければ Windows の配布物を作れない。
+  fakebin="$work/fakebin"; archive="$work/archive.zip"; extracted="$work/extracted"
+  mkdir -p "$fakebin" "$extracted/source"
+  printf 'postgres' >"$extracted/source/postgres.exe"
+  (cd "$extracted" && zip -q -r "$archive" source)
+  rm -rf "$extracted"; mkdir -p "$extracted"
+  cat >"$fakebin/powershell.exe" <<'EOF'
+#!/bin/bash
+set -euo pipefail
+[[ "$*" == *Expand-Archive* ]] || exit 71
+[[ "$*" == *"\$ErrorActionPreference = 'Stop';"* ]] || exit 72
+exec /usr/bin/unzip -q "${FAKE_ARCHIVE:?}" -d "${FAKE_DEST:?}"
+EOF
+  chmod +x "$fakebin/powershell.exe"
+  echo "== Scenario: Windows runner は unzip が無くても PostgreSQL の zip を展開する"
+  (FAKE_ARCHIVE="$archive" FAKE_DEST="$extracted" PATH="$fakebin" extract_zip "$archive" "$extracted")
+  [[ -f "$extracted/source/postgres.exe" ]] || die 'PowerShell で PostgreSQL の zip を展開できない'
   # Windows の checkout は LICENSE を CRLF にすることがあるが、配布物には Git の
   # blob と同じバイト列を入れる（package-artifacts は Linux で blob と比べる）。
   local checkout="$work/checkout" expected="$work/expected-LICENSE" actual="$work/actual-LICENSE"
@@ -430,8 +489,37 @@ self_test_vc_runtime() {
   echo "OK: VC ランタイムの自己試験"
 }
 
+self_test_zip_extraction() {
+  local work fake archive destination calls previous_path
+  # Git Bash では、同じ local 文で先に初期化した変数を後ろの初期値から参照できない。
+  # ここへ戻すと Windows の package-windows だけが止まるため、実装の形も自己試験する。
+  if declare -f extract_zip | grep -Fq 'local archive="$1" destination="$2" ps_archive="$archive" ps_destination="$destination"'; then
+    die 'zip 展開の引数と PowerShell 用の値を同じ local 文で初期化している'
+  fi
+  work="$(mktemp -d "${TMPDIR:-/tmp}/release-zip-extraction.XXXXXX")"
+  trap "rm -rf $(printf '%q' "$work")" EXIT
+  fake="$work/bin"; archive="$work/postgresql.zip"; destination="$work/extracted"; calls="$work/powershell-calls"
+  mkdir -p "$fake" "$destination"
+  : >"$archive"
+  cat >"$fake/powershell.exe" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$*" >>"${ZIP_EXTRACTION_CALLS:?}"
+: >"${ZIP_EXTRACTION_DESTINATION:?}/from-powershell"
+EOF
+  chmod +x "$fake/powershell.exe"
+  previous_path="$PATH"
+  PATH="$fake" ZIP_EXTRACTION_CALLS="$calls" ZIP_EXTRACTION_DESTINATION="$destination" extract_zip "$archive" "$destination"
+  PATH="$previous_path"
+  [[ -f "$destination/from-powershell" ]] || die 'unzip が無いときに PowerShell で展開しない'
+  grep -Fq 'Expand-Archive' "$calls" || die 'PowerShell の zip 展開を呼ばない'
+  grep -Fq "$archive" "$calls" || die 'PowerShell の zip 展開に archive を渡さない'
+  grep -Fq "$destination" "$calls" || die 'PowerShell の zip 展開に展開先を渡さない'
+  echo 'OK: unzip が無いときの zip 展開の自己試験'
+}
+
 if [[ "${1:-}" == --self-test ]]; then self_test; exit 0; fi
 if [[ "${1:-}" == --self-test-vc-runtime ]]; then self_test_vc_runtime; exit 0; fi
+if [[ "${1:-}" == --self-test-zip-extraction ]]; then self_test_zip_extraction; exit 0; fi
 # 同梱する VC ランタイムの名前を 1 行 1 つで出す（check-artifacts.sh・draft.sh が並びを写さずに読む。code.md R8）
 if [[ "${1:-}" == --print-vc-runtime-dlls ]]; then printf '%s\n' "${vc_runtime_dlls[@]}"; exit 0; fi
 [[ $# == 2 ]] || usage

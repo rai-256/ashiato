@@ -417,6 +417,9 @@ pub trait Outboxable: Serialize + serde::de::DeserializeOwned + Clone {
         false
     }
 
+    /// どのソースの行か（`logical_source`）。ソースごとの未送信を数えるのに使う。
+    fn logical_source(&self) -> &str;
+
     /// 積んだ時の送信契約の版。
     fn contract_version(&self) -> u32;
 
@@ -433,6 +436,10 @@ impl Outboxable for IngestRequest {
         self.logical_source == crate::history::contract::LOGICAL_SOURCE
     }
 
+    fn logical_source(&self) -> &str {
+        &self.logical_source
+    }
+
     fn contract_version(&self) -> u32 {
         self.contract_version
     }
@@ -445,6 +452,10 @@ impl Outboxable for IngestRequest {
 impl Outboxable for HeartbeatRequest {
     fn id(&self) -> uuid::Uuid {
         self.id
+    }
+
+    fn logical_source(&self) -> &str {
+        &self.logical_source
     }
 
     fn contract_version(&self) -> u32 {
@@ -547,8 +558,17 @@ mod tests {
             capturable: false,
             blockers: vec!["x".into()],
         };
-        let beat = crate::heartbeat::signal(uuid::Uuid::nil(), "dev", at(), &cap, 1, 0, "0.1.0")
-            .expect("組み立て");
+        let beat = crate::heartbeat::signal(
+            uuid::Uuid::nil(),
+            "dev",
+            at(),
+            &cap,
+            1,
+            0,
+            "0.1.0",
+            crate::heartbeat::Unsent::default(),
+        )
+        .expect("組み立て");
         json!({"ingest": envelope_shape(&full, &empty), "heartbeat": envelope_shape(&beat, &beat)})
     }
 

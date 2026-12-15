@@ -463,7 +463,7 @@ pub struct Window {
 }
 
 /// `Asia/Tokyo` の日の 0 時。JST は固定の +09:00（夏時間なし）なので失敗しない。
-fn jst_midnight(date: NaiveDate) -> DateTime<Utc> {
+pub(crate) fn jst_midnight(date: NaiveDate) -> DateTime<Utc> {
     let jst = FixedOffset::east_opt(9 * 3600).unwrap_or_else(|| unreachable!("+09:00 は範囲内"));
     jst.from_local_datetime(&date.and_time(chrono::NaiveTime::MIN))
         .single()
@@ -767,7 +767,7 @@ pub fn view_with_stays(
 }
 
 /// 名前と座標を持つ場所の読み出しと、その照合の的（作った順）。
-fn places_and_targets(
+pub(crate) fn places_and_targets(
     places: &[Uuid],
     records: &[StoredPlaceRecord],
     today_start: DateTime<Utc>,
@@ -1009,13 +1009,18 @@ pub fn assign(stays: &[StayPoint], places: &[MatchPlace]) -> Vec<Option<Uuid>> {
         .collect()
 }
 
+/// 当たった滞在の一番早い始まりの日（`Asia/Tokyo`。`YYYY-MM-DD`）。無ければ `None`（D8（仮））。
+pub fn first_day(hit: &[&StayPoint]) -> Option<String> {
+    hit.iter().map(|s| s.start).min().map(jst_day)
+}
+
 /// 秒を分へ丸める（四捨五入）。
 fn round_minutes(secs: i64) -> i64 {
     (secs + 30).div_euclid(60)
 }
 
 /// 当たった滞在の件数・合計・最後に居た日・24 時間の帯（D9）。
-fn summarize(hit: &[&StayPoint]) -> PlaceStays {
+pub(crate) fn summarize(hit: &[&StayPoint]) -> PlaceStays {
     const JST_SECS: i64 = 9 * 3600;
     let mut total = 0_i64;
     let mut hour_secs = [0_i64; 24];
@@ -1077,35 +1082,41 @@ pub struct CandidatesView {
     pub candidates: Vec<Candidate>,
 }
 
-struct Cluster<'a> {
+pub(crate) struct Cluster<'a> {
     lat: f64,
     lon: f64,
     /// 属する代表点の緯度・経度の合計（足した順）。中心を取り直すたびに全点をなめないため（R15）
     sum_lat: f64,
     sum_lon: f64,
-    stays: Vec<&'a StayPoint>,
+    /// まとまりに最初に入った滞在の、渡された並びの中の位置（D13（仮））
+    pub(crate) first: usize,
+    pub(crate) stays: Vec<&'a StayPoint>,
 }
 
 fn jst_day(t: DateTime<Utc>) -> String {
     (t + chrono::Duration::hours(9)).date_naive().to_string()
 }
 
-/// どの場所にも当たらない滞在から、名前の無い所を作る（D10）。**純粋な関数**で、何も書かない。
+/// 滞在を名前の無い所のまとまりへ分ける（D10 / D13（仮））。**純粋な関数**で、何も書かない。
 ///
-/// `stays` は始まり → 識別子の順。代表点の無い滞在は数えない。
+/// `stays` は始まり → 識別子の順。代表点の無い滞在はどのまとまりにも入らない（番号は `None`）。
 /// 1 件ずつ、中心が `CANDIDATE_RADIUS_M` 以内の最初のまとまりに足し（中心は属する代表点の単純平均）、無ければ新しいまとまり。
-/// 並びは属する滞在の `end` の最大の新しい順、同じなら合計の大きい順、同じなら中心の緯度・経度の順。
-pub fn candidates(stays: &[StayPoint]) -> Vec<Candidate> {
+/// 返すのは、まとまり（作った順。最初に入った滞在の位置を持つ）と、滞在ごとのまとまりの番号。
+pub(crate) fn cluster_stays(stays: &[StayPoint]) -> (Vec<Cluster<'_>>, Vec<Option<usize>>) {
     let mut clusters: Vec<Cluster> = Vec::new();
-    for s in stays {
+    let mut of_stay: Vec<Option<usize>> = Vec::with_capacity(stays.len());
+    for (i, s) in stays.iter().enumerate() {
         let (Some(lat), Some(lon)) = (s.lat, s.lon) else {
+            of_stay.push(None);
             continue;
         };
         let near = clusters
             .iter_mut()
-            .find(|c| crate::stay::distance_m(lat, lon, c.lat, c.lon) <= CANDIDATE_RADIUS_M);
+            .enumerate()
+            .find(|(_, c)| crate::stay::distance_m(lat, lon, c.lat, c.lon) <= CANDIDATE_RADIUS_M);
         match near {
-            Some(c) => {
+            Some((n, c)) => {
+                of_stay.push(Some(n));
                 c.stays.push(s);
                 c.sum_lat += lat;
                 c.sum_lon += lon;
@@ -1113,16 +1124,29 @@ pub fn candidates(stays: &[StayPoint]) -> Vec<Candidate> {
                 c.lat = c.sum_lat / n;
                 c.lon = c.sum_lon / n;
             }
-            None => clusters.push(Cluster {
-                lat,
-                lon,
-                // 0.0 から足した値（全点を畳んだ前の実装と同じ順の足し算で、同じ浮動小数になる）
-                sum_lat: 0.0 + lat,
-                sum_lon: 0.0 + lon,
-                stays: vec![s],
-            }),
+            None => {
+                of_stay.push(Some(clusters.len()));
+                clusters.push(Cluster {
+                    lat,
+                    lon,
+                    // 0.0 から足した値（全点を畳んだ前の実装と同じ順の足し算で、同じ浮動小数になる）
+                    sum_lat: 0.0 + lat,
+                    sum_lon: 0.0 + lon,
+                    first: i,
+                    stays: vec![s],
+                });
+            }
         }
     }
+    (clusters, of_stay)
+}
+
+/// どの場所にも当たらない滞在から、名前の無い所を作る（D10）。**純粋な関数**で、何も書かない。
+///
+/// まとめ方は [`cluster_stays`]（D13（仮）。衛星向けの計算も同じ関数を使う）。
+/// 並びは属する滞在の `end` の最大の新しい順、同じなら合計の大きい順、同じなら中心の緯度・経度の順。
+pub fn candidates(stays: &[StayPoint]) -> Vec<Candidate> {
+    let (clusters, _) = cluster_stays(stays);
     let mut out: Vec<(DateTime<Utc>, Candidate)> = clusters
         .into_iter()
         .map(|c| {
@@ -1279,5 +1303,31 @@ fn stored_record_of(row: RecordRow) -> Option<StoredPlaceRecord> {
         record,
         written_at: row.event_time.with_timezone(&offset),
         ingested_at: row.ingest_time,
+    })
+}
+
+/// 解析した値（承認・印・欄の除去を当てた後の `payload`）から場所の記録を組む（CH38 D7（仮））。
+///
+/// 解析した値は `nonce` を持たない（乱数は写さない。`PlaceRecord::payload`）ので、`parse_place_record` が
+/// 長さと文字種だけを見る乱数の場所には決まった文字を補う。補った乱数は組んだ記録の `payload` に残らない。
+/// 読めなければ（`{}`・欄の除去で形が崩れたもの・時刻のずれが範囲外）`None`。
+pub fn stored_record_from_payload(
+    id: Uuid,
+    payload: &serde_json::Value,
+    event_time: DateTime<Utc>,
+    tz_offset_min: i32,
+    ingest_time: DateTime<Utc>,
+) -> Option<StoredPlaceRecord> {
+    let mut value = payload.clone();
+    value.as_object_mut()?.insert(
+        "nonce".to_string(),
+        serde_json::Value::String("x".repeat(crate::attributes::NONCE_MIN_CHARS)),
+    );
+    stored_record_of(RecordRow {
+        id,
+        event_time,
+        tz_offset_min,
+        ingest_time,
+        raw: value.to_string(),
     })
 }

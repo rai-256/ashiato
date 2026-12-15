@@ -36,7 +36,7 @@ pub(crate) async fn app() -> crate::App {
     crate::App::for_test(testdb::pool().await, TOKEN)
 }
 
-async fn put_event(
+pub(crate) async fn put_event(
     pool: &sqlx::PgPool,
     user: uuid::Uuid,
     source: &str,

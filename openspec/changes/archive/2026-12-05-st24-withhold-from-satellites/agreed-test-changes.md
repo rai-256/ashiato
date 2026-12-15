@@ -1,0 +1,6 @@
+- Scenario: 版の列を足しても、書き出しの今の列は残る — 期待は同じ。ST24 が events.jsonl に足した出さない印の 2 列を、ST50 の契約の版と同じく「後の Story が足した列」の除外（LATER）に足しただけ
+- Scenario: 畳んだ行はキーボードで開ける — 期待は同じ。時刻順の 1 件に印のボタン（ST24）が並んだので、畳んだ行を開くボタンを `aria-expanded` を持つものとして探すようにし、畳んだ行の前にある 1 件のボタンの分だけ Tab の上限を 5 から 40 に広げただけ（畳んだ行へ Tab だけで届くことは同じ）
+- Scenario: 開く操作と行き先は 24 px を下回らない — 期待は同じ。同じ理由で、畳んだ行を開くボタンの探し方を `aria-expanded` つきにしただけ
+- Scenario: 1 日の画面からマスタ管理へ移れる — 期待は同じ（畳んだ行へ Tab だけで届く）。試験の補助関数 openByKeyboard の Tab の上限を、畳んだ行の前に並んだ時刻順の 1 件のボタン（ST24）の分だけ 5 から 40 に広げただけ
+- Scenario: 移行が足したどの表にもアプリの役割が届き、切り詰めの権限は無い — 期待は同じ（どの表にも届き、切り詰めの権限は無い）。出さない印の台帳（追記のみ）と時間帯（消せない）は、更新の履歴と同じく grants.sql が UPDATE / DELETE を外す設計（D2・D11）なので、その 2 表の例外を試験の補助の式に足しただけ
+- 試験 `st09_mig_down_drops_when_empty_and_keeps_tables_with_rows`（crates/server/src/media_migration_tests.rs。Scenario の印は無い） — 期待は同じ（空なら表を消し、行があれば残す）。ST24 の移行が本文の表・原本の表を読むビュー（`core.media_original_withheld` など）を足したので、ST09 の down を当てる前に ST24 の down を逆順で先に当てる 1 行を足しただけ（code.md R26）

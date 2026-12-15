@@ -58,7 +58,12 @@ body() {
     if [[ $2 == *"$3"* ]]; then good "$1"; else ng "$1（$3 が無い）"; fi
   }
   cut0() {  # cut0 <説明> —— 出力に「切った接続: 0」の行がある（10 などには当たらない）
-    local c=0; both | grep -qE '切った接続: 0([^0-9]|$)' || c=1; ok "$1" $c
+    # pipefail の下で `cat | grep -q` にすると、grep が先に閉じたときの cat の
+    # SIGPIPE を不一致と誤認する。出力を一度受けてから調べる。
+    local c=0 output
+    output="$(both)"
+    grep -qE '切った接続: 0([^0-9]|$)' <<<"$output" || c=1
+    ok "$1" $c
   }
 
   q() { docker compose exec -T db psql -X -qtA -v ON_ERROR_STOP=1 -U ashiato -d ashiato "$@"; }

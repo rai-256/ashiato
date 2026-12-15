@@ -116,7 +116,8 @@ self_test() {
   # 期待の指紋が置かれていなければ署名しない
   if (unset ASHIATO_EXPECT_CERT_SHA256; ASHIATO_SIGNING_KEYSTORE_B64="$official_b64" ASHIATO_SIGNING_STORE_PASSWORD="$password" ASHIATO_SIGNING_KEY_ALIAS=ashiato-official ASHIATO_SIGNING_KEY_PASSWORD="$password" "$0" "$work/official-unsigned.apk" official "$work/wrong.apk" >/dev/null 2>&1); then die '期待の指紋なしで署名した'; fi
   [[ ! -e "$work/wrong.apk" ]]
-  echo "== Scenario: 鍵が置き場に無ければ、署名しない APK を公開しない"
+  # 鍵が置き場に無ければ署名しない（公開リリースを作らない側の確かめは label.sh --self-test の Scenario「鍵が置き場に無ければ、署名しない APK を公開しない」）
+  echo "== 鍵が置き場に無ければ、署名しない"
   if env -u ASHIATO_SIGNING_KEYSTORE_B64 "$0" "$work/official-unsigned.apk" official "$work/missing.apk" >/dev/null 2>&1; then die '鍵無しで署名した'; fi
   [[ ! -e "$work/missing.apk" ]]
   echo "== Scenario: PR の組み立ての APK は debug の鍵で署名される"

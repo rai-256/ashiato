@@ -1,0 +1,32 @@
+{
+  "scenarios": [
+    {
+      "id": "CH30-web-media-storage",
+      "story": "CH30",
+      "spec": "tools/recording/ch30/ch30-media-storage.rec.ts",
+      "requires": [
+        "web/e2e/ch30-media-storage.spec.ts",
+        "tools/recording/ch30/ch30-media-storage.rec.ts",
+        "web/e2e/global-setup.ts",
+        "web/src/MediaStoragePanel.tsx",
+        "web/src/mediaStorage.ts"
+      ],
+      "note": "CH30（Web）: 稼働状況の「原本の置き場」の欄。ドライブの空きと残り日数 → 写真と動画の原本の量・待ち・欠けの理由 → 見積もりの印 → 受け取りを断っている間 → 1 GiB を超えて送れない動画の一覧 → レベルが ok でなければ手順の文書 → 口が落ちても格子は出る。録画のサーバではドライブの空きとレベルを決められないので /api/media/storage の答えだけを差し替える（ほかは本物のサーバ）。アサーションは web/e2e/ch30-media-storage.spec.ts の写し。"
+    },
+    {
+      "id": "CH30-android-storage-notices",
+      "story": "CH30",
+      "platform": "android",
+      "spec": "tools/recording/ch30/Ch30RecordingTest.kt",
+      "test_class": "dev.ashiato.collector.Ch30RecordingTest",
+      "requires": [
+        "collector-android/app/src/main/kotlin/dev/ashiato/collector/StoragePoller.kt",
+        "collector-android/app/src/main/kotlin/dev/ashiato/collector/StorageNotifier.kt",
+        "collector-android/app/src/main/kotlin/dev/ashiato/collector/StorageNotice.kt",
+        "collector-android/app/src/main/kotlin/dev/ashiato/collector/UnsavedVideoNotice.kt",
+        "tools/recording/ch30/Ch30RecordingTest.kt"
+      ],
+      "note": "CH30（Android）: 自宅への保存の通知を通知欄で見せる。空きが減った → バックアップが止まった → 受け取りを断っている（携帯に残っている）→ 1 GiB を超えて送れない動画が 2 本 → 空きが戻り動画も無くなると両方の通知が消える。録画用 APK の loopback は携帯から届かないので GET /media/storage の答えだけを差し替え、決め方・通知・executor は本物を通す。動画の原本の送りそのもの（PUT）は MediaCaptureInstrumentedTest（CI の android-instrumented）が見る。"
+    }
+  ]
+}

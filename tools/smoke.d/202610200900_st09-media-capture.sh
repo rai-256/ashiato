@@ -37,20 +37,3 @@ placed=$(find "$ASHIATO_MEDIA_DIR" -type f -not -path '*/.incoming/*')
 cmp "$photo_file" "$placed" || { echo "D-02 のファイルのバイトが端末のファイルと違う"; exit 1; }
 [ "$(curl -s "${AUTH[@]}" -o /dev/null -w '%{http_code}' -I "http://$BIND/media/originals/$photo_sha?user_id=$MEDIA_USER")" = "200" ] \
   || { echo "受け取り済みの問い合わせ（HEAD）が 200 でない"; exit 1; }
-
-# Scenario: 動画を撮るとメタだけが入り原本は送られない
-echo "== ST09. 動画の記録を送り、原本の PUT は断られ、D-02 に何も増えない"
-code=$(post "$(media_record 09000002-0000-4000-8000-000000000002 c01-video "$video_sha" video-gps.mp4)")
-[ "$code" = "200" ] || { echo "動画の記録が $code"; exit 1; }
-[ "$(jq -r '.[0].accepted' /tmp/smoke.body)" = "true" ] || { echo "動画の記録が受理されない: $(cat /tmp/smoke.body)"; exit 1; }
-[ "$(psql -c "SELECT count(*) FROM core.event WHERE logical_source='c01-video' AND payload->>'sha256'='$video_sha';")" = "1" ] \
-  || { echo "動画の記録が D-01 に 1 行入っていない"; exit 1; }
-code=$(media_put "$video_sha" "$video_file")
-[ "$code" = "422" ] || { echo "動画の原本の PUT が 422 でない: $code"; exit 1; }
-[ "$(jq -r '.error // empty' /tmp/smoke.media.body)" = "video_not_accepted" ] \
-  || { echo "動画の断りの理由が video_not_accepted でない: $(cat /tmp/smoke.media.body)"; exit 1; }
-[ "$(psql -c "SELECT count(*) FROM core.media_original WHERE sha256='$video_sha';")" = "0" ] \
-  || { echo "動画の受け取りの行ができた"; exit 1; }
-[ "$(find "$ASHIATO_MEDIA_DIR" -type f -not -path '*/.incoming/*' | wc -l)" = "1" ] \
-  || { echo "動画のあとで D-02 のファイルが増えた"; exit 1; }
-[ -z "$(find "$ASHIATO_MEDIA_DIR/.incoming" -type f 2>/dev/null)" ] || { echo ".incoming に書きかけが残った"; exit 1; }

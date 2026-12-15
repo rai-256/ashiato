@@ -80,14 +80,38 @@ pub struct SourceInput {
     pub last_archive_at: Option<DateTime<Utc>>,
     /// 引き継いだソースの、引き継いだ日（登録簿に行ができた時刻）。最後に生きていた時刻の下限
     pub alive_floor: Option<DateTime<Utc>>,
+    /// 発信時刻が最も新しい生存信号（取得できる状態かを問わない）の、最も古い未送信を積んだ時刻（CH35 / D4（仮））。
+    /// 発信時刻より後なら発信時刻に切ってある（SQL）。分からない・0 件なら `None`
+    pub latest_unsent_oldest_at: Option<DateTime<Utc>>,
 }
 
-/// 途切れとして判定されたソース。
+/// 途切れの理由（CH35 / D1・D5（仮））。両方に当たれば `Stopped`（収集アプリを起こすのが先）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reason {
+    /// 最後に生きていた時刻から想定間隔の 3 倍を超えた
+    Stopped,
+    /// 生きてはいるが、最も古い未送信を積んでから想定間隔の 3 倍を超えて送れていない
+    NotSending,
+}
+
+impl Reason {
+    /// 応答の `reason` の文字列。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stopped => "stopped",
+            Self::NotSending => "not_sending",
+        }
+    }
+}
+
+/// 途切れとして判定されたソース。`last_alive_at` は `Stopped` なら最後に生きていた時刻、
+/// `NotSending` なら最も古い未送信を積んだ時刻（D5（仮）。欄の名前は古い収集アプリのために変えない）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outage {
     pub logical_source: String,
     pub display_name: String,
     pub last_alive_at: DateTime<Utc>,
+    pub reason: Reason,
 }
 
 /// 日の区切りは `coverage::DAY_TZ`（Asia/Tokyo）。夏時間が無いので固定のずれで足りる。
@@ -154,11 +178,23 @@ pub fn judge(inputs: &[SourceInput], now: DateTime<Utc>) -> Vec<Outage> {
         .iter()
         .filter(|s| is_target(s, now))
         .filter_map(|s| {
+            let limit = limit_of(s);
             let alive = last_alive(s)?;
-            (now - alive > limit_of(s)).then(|| Outage {
+            // 止まっているが先（D5（仮））。書庫とサーバのソースは未送信を持たないので当てない（D1）
+            let (last_alive_at, reason) = if now - alive > limit {
+                (alive, Reason::Stopped)
+            } else {
+                let unsent = s
+                    .latest_unsent_oldest_at
+                    .filter(|_| s.kind == SourceKind::Device)
+                    .filter(|t| now - *t > limit)?;
+                (unsent, Reason::NotSending)
+            };
+            Some(Outage {
                 logical_source: s.logical_source.clone(),
                 display_name: s.display_name.clone(),
-                last_alive_at: alive,
+                last_alive_at,
+                reason,
             })
         })
         .collect()
@@ -198,6 +234,7 @@ mod tests {
             last_capturable_heartbeat_at: None,
             last_archive_at: None,
             alive_floor: None,
+            latest_unsent_oldest_at: None,
         }
     }
 
@@ -210,6 +247,102 @@ mod tests {
 
     fn outage_of(s: SourceInput) -> bool {
         !judge(&[s], now()).is_empty()
+    }
+
+    /// 1 時間前の記録・生存信号があって、最も古い未送信が `unsent` 前のウィンドウ（想定間隔 6 時間）。
+    fn unsent_window(unsent: Duration) -> SourceInput {
+        SourceInput {
+            last_record_at: ago(Duration::hours(1)),
+            last_capturable_heartbeat_at: ago(Duration::hours(1)),
+            latest_unsent_oldest_at: ago(unsent),
+            ..base()
+        }
+    }
+
+    fn reason_of(s: SourceInput) -> Option<Reason> {
+        judge(&[s], now()).into_iter().next().map(|o| o.reason)
+    }
+
+    // Scenario: 生存信号が新しくても記録が 18 時間を超えて送れていなければ途切れになる
+    #[test]
+    fn ch35_judge_over_18h_unsent_is_not_sending() {
+        let s = unsent_window(Duration::hours(18) + Duration::minutes(1));
+        let o = judge(std::slice::from_ref(&s), now());
+        assert_eq!(o.len(), 1);
+        assert_eq!(o[0].reason, Reason::NotSending);
+        // 時刻の欄には最も古い未送信の時刻が入る（D5（仮））
+        assert_eq!(Some(o[0].last_alive_at), s.latest_unsent_oldest_at);
+    }
+
+    // Scenario: 最も古い未送信が 18 時間ちょうどでは途切れにならない
+    #[test]
+    fn ch35_judge_exactly_18h_unsent_is_not_outage() {
+        assert_eq!(reason_of(unsent_window(Duration::hours(18))), None);
+    }
+
+    // Scenario: 未送信が空なら生存信号だけで生きているとする
+    #[test]
+    fn ch35_judge_empty_unsent_trusts_heartbeat() {
+        let s = SourceInput {
+            logical_source: "c01-photo".into(),
+            last_record_at: ago(Duration::days(10)),
+            last_capturable_heartbeat_at: ago(Duration::hours(1)),
+            latest_unsent_oldest_at: None,
+            ..base()
+        };
+        assert_eq!(reason_of(s), None);
+    }
+
+    // Scenario: 積んだ時刻が発信時刻より後なら発信時刻で数える
+    #[test]
+    fn ch35_judge_clamped_to_emitted_counts_as_emitted() {
+        // 材料の側で発信時刻（19 時間前）に切られた値が入る。判定はその値で `not_sending`
+        let s = unsent_window(Duration::hours(19));
+        assert_eq!(reason_of(s), Some(Reason::NotSending));
+    }
+
+    // Scenario: 止まっていて送れてもいないソースの理由は stopped
+    #[test]
+    fn ch35_judge_stopped_wins_over_not_sending() {
+        let s = SourceInput {
+            last_record_at: ago(Duration::hours(19)),
+            last_capturable_heartbeat_at: ago(Duration::hours(19)),
+            latest_unsent_oldest_at: ago(Duration::days(3)),
+            ..base()
+        };
+        let o = judge(&[s], now());
+        assert_eq!(o.len(), 1);
+        assert_eq!(o[0].reason, Reason::Stopped);
+        assert_eq!(Some(o[0].last_alive_at), ago(Duration::hours(19)));
+    }
+
+    // Scenario: 対象外のソースは送れていなくても途切れにならない
+    #[test]
+    fn ch35_judge_untargeted_unsent_is_not_outage() {
+        let s = SourceInput {
+            target: false,
+            ..unsent_window(Duration::days(5))
+        };
+        assert_eq!(reason_of(s), None);
+    }
+
+    #[test]
+    fn ch35_judge_archive_and_server_sources_ignore_unsent() {
+        let archive = SourceInput {
+            kind: SourceKind::Archive,
+            alert_after_days: Some(30),
+            last_archive_at: ago(Duration::days(1)),
+            latest_unsent_oldest_at: ago(Duration::days(5)),
+            ..base()
+        };
+        assert_eq!(reason_of(archive), None);
+        let server = SourceInput {
+            kind: SourceKind::ServerHeartbeat,
+            last_capturable_heartbeat_at: ago(Duration::hours(1)),
+            latest_unsent_oldest_at: ago(Duration::days(5)),
+            ..base()
+        };
+        assert_eq!(reason_of(server), None);
     }
 
     #[test]

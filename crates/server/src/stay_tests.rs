@@ -2195,6 +2195,8 @@ async fn stay_day_view_empty_day_is_all_no_record() {
             purge_stay_id: None,
             late_purged: None,
             nested: None,
+            withheld: false,
+            withheld_by: None,
         }]
     );
     assert!(v.criteria.is_empty());

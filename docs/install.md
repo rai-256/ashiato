@@ -9,6 +9,23 @@
 
 インストーラは DB サービス `ashiato-db`（55400）とサーバサービス `ashiato-server`（18700）を登録します。サーバ PC では Tailscale の「無人で動かす」を有効にし、サーバ PC 上で `tailscale serve --bg --https=443 http://127.0.0.1:18700` を実行します。画面は Tailscale のアドレスまたは名前の HTTPS URL から開きます。インストール前に状態の置き場に 40 GB 以上の空きを確保してください。
 
+## バックアップの置き場を選ぶ
+
+サーバは毎日と毎週のバックアップの組を、既定では `C:\ProgramData\ashiato\backups\sets` に取ります。DB と同じドライブなので、ドライブの故障は守りません。別のドライブや外付けのドライブに取るときは、管理者の端末（または UAC の確認）で、入れてある版と同じ版の `ashiato-setup.exe` を次のように実行します。
+
+```bat
+ashiato-setup.exe backup-dir E:\keep
+ashiato-setup.exe backup-dir default
+```
+
+- `backup-dir <フォルダ>` は、`<フォルダ>\ashiato-backups\sets` に組を取るように設定して、`ashiato-server` を起こし直します。`backup-dir default` は既定の置き場に戻します。
+- 選べるのは、ドライブの文字で始まる場所です。ネットワークの場所、状態の置き場とプログラムの置き場の中、権限を付けられないドライブ（権限を持たないファイルシステムなど）は選べません。
+- 選んだ置き場の権限は既定の置き場と同じです（サーバのサービスが書き、インストールした本人が読めます）。
+- 置き場を選び直しても、前の置き場の組は写さず、消しません。サーバは前に選んでいた置き場をもう触らないので、要らなくなったら下の「消す」の手順で消します。
+- 外付けを外した日など、選んだ置き場に届かない回は、その回の組を C: の既定の置き場に取ります。
+- 外付けのドライブを別の PC に挿すと、その PC の管理者は所有権を取って中の組を読めます（組は暗号化していません）。
+- `repair` で設定を作り直すと、置き場は既定に戻ります。選んでいた場合は `backup-dir` で選び直してください。
+
 ## 更新の確認
 
 更新の確認は有効な状態でインストールされます。更新係は `ashiato-updater` サービスとして動き、配布元から版の一覧だけを取得して、利用できる新しい版を確認します。配布元へ送るものは版の一覧の取得だけです。接続元の IP アドレスと時刻は配布元側の記録に見えるため、運用上必要なときは更新係の確かめた記録と合わせて確認します。
@@ -26,7 +43,7 @@ ashiato-setup.exe update-check on
 sc.exe delete ashiato-updater
 ```
 
-0.1.0（commit `de49710d1`）の更新係は、配布元との最初の HTTPS の接続で異常終了し、Windows の回復動作で 10 秒ごとに再起動を繰り返します（イベント 7031。手で `ashiato-updater.exe once` を走らせると `WebPki is disabled` と出ます）。この版を入れている場合は、先に `ashiato-setup.exe update-check off` で止め、0.1.1 以降の zip の `ashiato-setup.exe` を管理者として実行して更新してから `ashiato-setup.exe update-check on` で戻します。0.1.0 の更新係は自分では直った版を取りに行けません。版番号が 0.1.0 のまま中身だけ違う zip（PR #329 の CI の成果物など）は、インストーラが「別の版が入っています」で止めるので使えません。
+0.1.0（commit `de49710d1`）の更新係は、配布元との最初の HTTPS の接続で異常終了し、Windows の回復動作で 10 秒ごとに再起動を繰り返します（イベント 7031。手で `ashiato-updater.exe once` を走らせると `WebPki is disabled` と出ます）。この版を入れている場合は、先に `ashiato-setup.exe update-check off` で止め、0.1.x（0.1.1 以降）の zip の `ashiato-setup.exe` を管理者として実行して更新してから `ashiato-setup.exe update-check on` で戻します。0.1.0 の更新係は自分では直った版を取りに行けません。新しい形の番号（0.2.0 から）へは、最初の本物の正式版のラベルを付けた後に、別の手順書で移します（札の無い下書きや確認用の組み立ては入れません）。版番号が 0.1.0 のまま中身だけ違う zip（PR #329 の CI の成果物など）は、インストーラが「別の版が入っています」で止めるので使えません。
 
 サービスを手で消した後は、`update-check on` だけではサービスを再登録できません。更新係を戻すには、同じ版のインストーラを走らせ直して不足している更新係を足してから、`ashiato-setup.exe update-check on` を実行します。`repair` は DB や秘密の復旧用で、更新係の再登録には使いません。
 
@@ -68,6 +85,16 @@ icacls "C:\ProgramData\ashiato" /grant Administrators:F /t
 ```
 
 確認してから `C:\ProgramData\ashiato` を削除します。`takeown /r` と `icacls` は指定したフォルダ以下を対象にするため、パスを変更せず、記録を残す必要がないことを確認してから使ってください。
+
+`backup-dir` でバックアップの置き場を選んでいた場合、組は `<選んだフォルダ>\ashiato-backups` に残ります（`uninstall` の出力に場所が出ます。前に選んでいた置き場の組もそれぞれの場所に残ります）。組が要らないことを確認してから、管理者の端末で所有権を取り、そのフォルダだけを対象にして消します。`E:\keep` を選んでいた場合の例です。
+
+```bat
+takeown /r /f "E:\keep\ashiato-backups"
+icacls "E:\keep\ashiato-backups" /grant Administrators:F /t
+rmdir /s "E:\keep\ashiato-backups"
+```
+
+選んだフォルダ（例の `E:\keep`）そのものや、ほかのファイルは消さないでください。
 
 ## 秘密が欠けて止まったとき
 

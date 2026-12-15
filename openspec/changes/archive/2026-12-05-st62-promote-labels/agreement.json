@@ -1,0 +1,65 @@
+{
+  "status": "accepted",
+  "digest": "0ba128113a012992522be6bd3cc1fa65fe9b9eec1456b71cee9496faaa5b443e",
+  "head": "6493c6f524ccb26e024c8792622d4095715d49ad",
+  "answers": "deep-answers-3.txt",
+  "picked": "合意する",
+  "notes": [],
+  "at": "2026-12-03T23:37:43Z",
+  "risk": {
+    "automatic": "high",
+    "decision": "kept"
+  },
+  "minor_accepted": [
+    {
+      "id": "IMP-01",
+      "severity": "medium",
+      "title": "ラベルの行は、書き込みの権限で承認を経ずに書き換えられる"
+    },
+    {
+      "id": "IMP-02",
+      "severity": "medium",
+      "title": "0.1.x の機器は、ラベルを付けた番号に気づかず、公開リリースが増えると一覧を読めなくなる"
+    },
+    {
+      "id": "IMP-03",
+      "severity": "medium",
+      "title": "取り下げても、その番号の移行と送信契約は配ったまま固まる"
+    },
+    {
+      "id": "IMP-04",
+      "severity": "low",
+      "title": "未配布の移行を書き直した後は、その前の番号にラベルを付けられない"
+    },
+    {
+      "id": "IMP-05",
+      "severity": "medium",
+      "title": "承認の後に走る main の中身が、正式な鍵を読み出しうる"
+    },
+    {
+      "id": "IMP-06",
+      "severity": "low",
+      "title": "取り下げが GitHub でどう効くかを確かめていない"
+    },
+    {
+      "id": "IMP-07",
+      "severity": "medium",
+      "title": "タグの作成を拒むルールセットが、番号付けのタグ作成も止めうる"
+    },
+    {
+      "id": "IMP-08",
+      "severity": "low",
+      "title": "承認の画面に判定の要約が出るかを確かめていない"
+    }
+  ],
+  "carried": [
+    {
+      "from": "c0b558f8546c6e4586829a3456597c37524237e338406061d20019be50795cb9",
+      "because": [
+        "D19",
+        "Q2"
+      ],
+      "at": "2026-12-03T14:44:25Z"
+    }
+  ]
+}

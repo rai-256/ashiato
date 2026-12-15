@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CH30 稼働状況の「原本の置き場」の欄</title>
+<!--
+  CH30 の proto。稼働状況の画面（S-1）に足す「原本の置き場」の欄だけを描く（格子は灰色の帯で代える）。
+  - 既定（PROTO_VIEW 無指定）: 相談の view。この change は深掘りで画面の構造を問わなかったので、GO view と同じ形に状態の切り替えだけを出す
+  - GO view（window.PROTO_VIEW = "go"、または #view=go）: reading の段が足す。左に状態の一覧、目録 id="proto-go"
+  #state=<id> でその状態を開く。データは本番の実物の量（C: 931 GiB・空き 49 GiB・写真 1,068 枚 2.9 GB・動画 17 本 0.79 GB）。
+  文言と色は説明用（D10（仮）。直すのは表示だけ）。色は意味の担い手にしない（文言と記号で読める）。
+-->
+<style>
+  :root{--bg:#f6f5f2;--panel:#fffefb;--ink:#2b2d31;--ink2:#5d6168;--line:#d9d6cf;--warn:#8a5a14;--warnbg:#f6ecd9;--hold:#8b3a3a;--holdbg:#f5e1df;--ok:#3d6b4a;--okbg:#e3efe5;--pick:#3f5f8a}
+  @media (prefers-color-scheme:dark){:root{--bg:#16181c;--panel:#1e2126;--ink:#e3e6eb;--ink2:#a2a8b3;--line:#343944;--warn:#e0b878;--warnbg:#3a3022;--hold:#e7a3a0;--holdbg:#3d2626;--ok:#9fcca9;--okbg:#1f3326;--pick:#9db8dd}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI","Noto Sans JP",sans-serif;font-size:15px;line-height:1.6}
+  .wrap{display:grid;grid-template-columns:260px 1fr;min-height:100vh}
+  @media (max-width:820px){.wrap{grid-template-columns:1fr}}
+  nav{background:var(--panel);border-right:1px solid var(--line);padding:14px}
+  @media (max-width:820px){nav{border-right:none;border-bottom:1px solid var(--line)}}
+  nav h1{font-size:15px;margin:0 0 4px}
+  nav p{font-size:12px;color:var(--ink2);margin:0 0 12px}
+  nav button{display:block;width:100%;min-height:44px;text-align:left;margin:0 0 6px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:transparent;color:inherit;font:inherit;font-size:13px;cursor:pointer}
+  nav button.on{border-color:var(--pick);outline:2px solid var(--pick)}
+  nav button small{display:block;color:var(--ink2);font-size:11.5px}
+  main{padding:16px;max-width:760px}
+  .grid{height:120px;border-radius:8px;background:repeating-linear-gradient(90deg,var(--line) 0 18px,transparent 18px 22px);opacity:.55;margin:10px 0 0}
+  .gridcap{font-size:12px;color:var(--ink2)}
+  section.store{border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:12px 14px;margin:0 0 12px}
+  section.store h2{font-size:16px;margin:0 0 6px}
+  .level{display:inline-block;border-radius:6px;padding:2px 8px;font-size:13px;margin:0 0 8px}
+  .lv-ok{background:var(--okbg);color:var(--ok)} .lv-soon,.lv-backup_stopped{background:var(--warnbg);color:var(--warn)} .lv-refusing{background:var(--holdbg);color:var(--hold)}
+  table{border-collapse:collapse;width:100%;font-size:14px;margin:4px 0 10px}
+  th,td{text-align:left;border-bottom:1px solid var(--line);padding:4px 6px;vertical-align:top}
+  th{font-weight:600;color:var(--ink2);font-size:12.5px}
+  .num{font-variant-numeric:tabular-nums;white-space:nowrap}
+  .est{font-size:12px;color:var(--warn)}
+  .note{font-size:13px;color:var(--ink2);margin:4px 0}
+  .refuse{border-left:4px solid var(--hold);padding:6px 10px;background:var(--holdbg);margin:0 0 10px;border-radius:4px}
+  .err{border-left:4px solid var(--warn);padding:6px 10px;background:var(--warnbg);border-radius:4px}
+  .doc code{font-size:13px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav aria-label="状態の一覧">
+    <h1>原本の置き場の欄</h1>
+    <p id="chosen"></p>
+    <div id="states"></div>
+  </nav>
+  <main>
+    <div id="panel"></div>
+    <div class="gridcap">↓ 稼働状況の格子（この proto では灰色の帯で代える）</div>
+    <div class="grid" aria-hidden="true"></div>
+  </main>
+</div>
+
+<script type="application/json" id="proto-go">
+{
+  "chosen": "稼働状況の画面の最新の書庫の欄の下に「原本の置き場」の欄を 1 つ置く。ドライブごとの行（空き / 大きさ・しきい値ごとの残り日数・年あたりの増え方と目安）、レベルの文言、ソースごとの原本の量と欠け、断っている間の文、送れない動画の一覧、手順の文書の名前を、格子と別に読み込んで出す。",
+  "requirements": ["稼働状況の画面に、原本の置き場の量と空きと見込みを出す"],
+  "states": [
+    {"id": "soon", "name": "空きが減ってきた（soon）", "hint": "本番の C:（931 GiB・空き 49 GiB）。減り方 1 日 1 GiB で、バックアップが止まるまで 24 日",
+     "scenarios": ["稼働状況の画面に原本の置き場の空きと残り日数が出る", "原本の量がソースごとに出る"]},
+    {"id": "estimated", "name": "入れた直後（見積もり）", "hint": "空きの記録が 5 日分。残り日数は置いた原本の量からの見積もり。動画の欠けが 2 件",
+     "scenarios": ["見積もりの残り日数は見積もりと示される", "原本の欠けの件数が理由ごとに出る"]},
+    {"id": "backup_stopped", "name": "バックアップが止まった", "hint": "空き 22 GiB。手順の文書の名前が出る",
+     "scenarios": ["レベルが ok でなければ手順の文書の名前が出る"]},
+    {"id": "refusing", "name": "原本を断っている", "hint": "空き 9 GiB。3 回断った。1 GiB を超える動画が 1 本",
+     "scenarios": ["断っている間は、断っていることと携帯に残ることが出る", "1 GiB を超えて送れない動画の一覧が出る"]},
+    {"id": "ok", "name": "余裕がある（ok）", "hint": "バックアップを E: に移した後。2 行になる", "scenarios": []},
+    {"id": "failed", "name": "読み出しが落ちた", "hint": "GET /media/storage が失敗。格子は出る",
+     "scenarios": ["GET /media/storage が落ちても格子は出る"]}
+  ],
+  "always": []
+}
+</script>
+
+<script>
+const GO = window.PROTO_VIEW === "go" || /(^|[#&])view=go/.test(location.hash);
+const MAN = JSON.parse(document.getElementById("proto-go").textContent);
+const LEVEL_TEXT = {
+  ok: "空きに余裕があります",
+  soon: "空きが減っています。止まる前にドライブを足すか、置き場を移してください",
+  backup_stopped: "空きが足りず、バックアップが止まっています",
+  refusing: "空きが無く、写真と動画の原本を受け取れていません"
+};
+const gb = (x) => x.toFixed(1) + " GB";
+const SOURCES = {
+  photo: {name: "写真", placed: [1068, 2.9], waiting: 0, missing: []},
+  video: {name: "動画", placed: [17, 0.79], waiting: 2, missing: []}
+};
+const DATA = {
+  soon: {level: "soon", drives: [{name: "C:", roles: "原本・バックアップ", free: 49, total: 931,
+          lines: [["バックアップが止まるまで", 24], ["原本を断るまで", 39]], daily: 1, est: false}], videoMissing: []},
+  estimated: {level: "ok", drives: [{name: "C:", roles: "原本・バックアップ", free: 48.6, total: 931,
+          lines: [["バックアップが止まるまで", 118], ["原本を断るまで", 193]], daily: 0.2, est: true}], videoMissing: [["端末から消えた", 2]]},
+  backup_stopped: {level: "backup_stopped", drives: [{name: "C:", roles: "原本・バックアップ", free: 22, total: 931,
+          lines: [["バックアップが止まるまで", null, "止まっています"], ["原本を断るまで", 12]], daily: 1, est: false}], videoMissing: []},
+  refusing: {level: "refusing", drives: [{name: "C:", roles: "原本・バックアップ", free: 9, total: 931,
+          lines: [["バックアップが止まるまで", null, "止まっています"], ["原本を断るまで", null, "断っています"]], daily: 1, est: false}],
+          refusing: {since: "2026-12-20 03:14", count: 3}, tooLarge: [["2026-11-03 18:20", 1.4, "12 分"]], videoMissing: [["大きすぎた", 1]]},
+  ok: {level: "ok", drives: [
+          {name: "C:", roles: "原本", free: 49, total: 931, lines: [["原本を断るまで", null, "減っていません"]], daily: 0, est: false},
+          {name: "E:", roles: "バックアップ", free: 1700, total: 1863, lines: [["バックアップが止まるまで", 1600]], daily: 1, est: false}], videoMissing: []},
+  failed: {failed: true}
+};
+function render(id) {
+  const d = DATA[id], p = document.getElementById("panel");
+  if (d.failed) {
+    p.innerHTML = `<section class="store" aria-labelledby="h"><h2 id="h">原本の置き場</h2>
+      <p class="err" role="alert">原本の置き場の空きを読み出せませんでした（server_500）。格子はそのまま見られます。</p></section>`;
+    return;
+  }
+  const rows = d.drives.map((v) => `<tr><td>${v.name}<br><small>${v.roles}</small></td>
+      <td class="num">${gb(v.free)} / ${gb(v.total)}</td>
+      <td>${v.lines.map((l) => `${l[0]} <b class="num">${l[1] == null ? l[2] : l[1] + " 日"}</b>`).join("<br>")}${v.est ? '<br><span class="est">見積もり（空きの記録が 30 日分たまるまで）</span>' : ""}</td>
+      <td class="num">${v.daily ? "年あたり " + gb(v.daily * 365) : "増えていない"}<br><small>目安 年 100 GB</small></td></tr>`).join("");
+  const src = Object.values(SOURCES).map((s) => {
+    const miss = s.name === "動画" ? d.videoMissing : s.missing;
+    return `<tr><td>${s.name}</td><td class="num">${s.placed[0].toLocaleString()} 件・${s.placed[1]} GB</td><td class="num">${s.waiting} 件</td>
+      <td>${miss.length ? miss.map((m) => `${m[0]} ${m[1]} 件`).join("、") : "なし"}</td></tr>`;
+  }).join("");
+  const ref = d.refusing ? `<p class="refuse" role="status">原本の受け取りを断っています（${d.refusing.since} から ${d.refusing.count} 回）。
+      断られた写真と動画の原本は携帯に残っていて、空きが戻れば届きます。</p>` : "";
+  const big = d.tooLarge ? `<p class="note"><b>1 GiB を超えて送れない動画 ${d.tooLarge.length} 件</b></p>
+      <table><tr><th>撮影日時</th><th>大きさ</th><th>長さ</th></tr>${d.tooLarge.map((t) => `<tr><td class="num">${t[0]}</td><td class="num">${gb(t[1])}</td><td>${t[2]}</td></tr>`).join("")}</table>` : "";
+  const doc = d.level !== "ok" ? `<p class="note doc">置き場を別のドライブへ移す・バックアップの置き場を選ぶ手順: <code>docs/storage.md</code></p>` : "";
+  p.innerHTML = `<section class="store" aria-labelledby="h"><h2 id="h">原本の置き場</h2>
+    <span class="level lv-${d.level}">${LEVEL_TEXT[d.level]}</span>
+    ${ref}
+    <table><tr><th>ドライブ</th><th>空き / 大きさ</th><th>残り日数</th><th>増え方</th></tr>${rows}</table>
+    <table><tr><th>原本</th><th>置いた</th><th>まだ届いていない</th><th>欠け</th></tr>${src}</table>
+    ${big}${doc}</section>`;
+}
+function show(id) {
+  if (!DATA[id]) id = "soon";
+  document.querySelectorAll("#states button").forEach((b) => b.classList.toggle("on", b.dataset.id === id));
+  render(id);
+}
+document.getElementById("chosen").textContent = GO ? MAN.chosen : "状態を選ぶと、欄の見え方が変わります。";
+document.getElementById("states").innerHTML = MAN.states.map((s) =>
+  `<button type="button" data-id="${s.id}">${s.name}${GO ? `<small>${s.hint}</small>` : ""}</button>`).join("");
+document.querySelectorAll("#states button").forEach((b) => b.addEventListener("click", () => {
+  show(b.dataset.id);
+  history.replaceState(null, "", (GO ? "#view=go&" : "#") + "state=" + b.dataset.id);
+}));
+const m = location.hash.match(/state=([\w-]+)/);
+show(m ? m[1] : "soon");
+</script>
+</body>
+</html>
