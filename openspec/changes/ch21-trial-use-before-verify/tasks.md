@@ -290,6 +290,16 @@
 - [x] 13.1 全体の確かめ
   検証: `python3 scripts/check_scenarios.py . ch21-trial-use-before-verify` rc=0 / `tools/tsukau/public-title.sh --self-test` rc=0 / `tools/tsukau/verify-batch.sh --self-test` rc=0 / `tools/tsukau/env-hook.sh --self-test` rc=0 / `python3 scripts/tsukau.py check` rc=0
 
+## Task 14: 片付けを変えた後の経路で、本物のエミュレータの確かめ（10.1）を取り直す
+
+settle の第 3 回の Q-S2 の本人の答え（2026-12-15、`deep-answers-6.txt`）:「KVM が使える環境で PASS を取り直す」。review/code.md R40 —— 10.1 の最後の PASS は a75bf39f6 より前の経路（2026-12-03）で、その後 `up_android` が `<state>/box.ns` を書いて port の空きを箱の中の `ss` で見るように、`down_android` が `box_mine_alive` と `box_is_ours` で箱を止めるように変わった。2026-12-12 の取り直しは、sandbox の中では `/dev/kvm` を開けず BLOCKED_INFRA、sandbox の外では回 1 が「切る前に、端末の中からホストの loopback の別名の宛先のサーバの port に届かない」の UNAVAILABLE で FAIL だった（evidence.jsonl）。PASS が取れないうちは merge しない。
+
+- [ ] 14.1 `/dev/kvm` を読み書きで開ける環境（Codex は `sandbox_permissions: require_escalated` で sandbox の外。AGENTS.md の「/dev/kvm」）で、Task 10.1 と同じ `tools/tsukau/env-hook.sh real-check-android`（`up` から `down` までを 3 回）を、いまの `env-hook.sh`（`box.ns`・箱の中の `ss`・`box_mine_alive`・`box_is_ours`・`box_sweep`）のまま走らせて PASS を取る。Task 10.1 の `[x]` の行と証跡は書き換えない。
+  落ちたら、まず原因を 2026-12-12 の FAIL（回 1 の UNAVAILABLE）と比べて調べ、Task 10.1 と同じく spec の本文（箱・Unix のソケットの橋・箱の中の adb のサーバ）を変えない範囲（`socat` の書き方・待ち受けの番地・reverse の port の取り方、と a75bf39f6 で入った `box.ns` の書き方・箱の中の port の見方・片付けの判定）で直し、`tools/tsukau/env-hook.sh --self-test` が通ることも確かめてから走らせ直す。
+  直しても通らなければ、design D22（仮）・D31・D35（仮）の反転条件に当たったとして、`deep.md` に `(未回答)` の A として積み、`deep-questions-r<n>.json` を置いて終える（`.harness2/skills/story/task.md` の「A が残ったら」。Q-G2 の答え: 道が無ければ携帯の相手を回さない。Q-S2 の答え: PASS が無いまま merge しない）。
+  PASS したら、`premises.md` の Task 10.1 が名指す 7 行の結果に、この回の日付と「片付けを変えた後の経路（box.ns）で」を足す（確かさは 5 のまま）。通ったら、同じ木でまず `scripts/verify-run 10.1` を走らせて項目 10.1 の最新の証跡を PASS にし、その後で `scripts/verify-run 14.1` を走らせる（14.1 の最後の検証は 10.1 の PASS を前提にする）（merge gate の `evidence.py check --story` は済んだ項目ごとに最新の証跡を見るので、2026-12-12 の FAIL が残ると落ちる。review/spec.md R53。証跡は追記で、10.1 の `[x]` 行と前の証跡は書き換えない）
+  検証: `bash -c 'out="$(tools/tsukau/env-hook.sh real-check-android)" && printf "%s\n" "$out" | grep -q "== Scenario: 本物のエミュレータで、網を切ったまま APK が入ってサーバに届き、片付けで残らない" && printf "%s\n" "$out" | grep -q "== Scenario: 本物のエミュレータで、席の口で端末を操作できる"'` rc=0 / `tools/tsukau/env-hook.sh --self-test` rc=0 / `bash -c 'test "$(grep -E "^\| (網を切ったエミュレータで|\`svc wifi disable\`|携帯の相手は、その回の環境|画面を出さない|網を持たない箱の中で、adb reverse|この PC の WSL で、利用者と網の名前空間|箱の中の loopback の port から)" openspec/changes/ch21-trial-use-before-verify/premises.md | grep "real-check-android" | grep "box.ns" | grep -c "| 5 |$")" -eq 7'` rc=0 / `python3 scripts/evidence.py check openspec/changes/ch21-trial-use-before-verify --story` rc=0
+
 ## 人間の確認待ち
 
 - 確認バッチの手順書の冒頭に「使ってみる席（AI が利用者として使ってみた結果。人間の確認ではない）」の段落と、相手ごとの段落（「画面: 」「PC: 」「携帯: 」）が載り、読めること（CH21 だけの回では「回さなかった」の 3 つ）。

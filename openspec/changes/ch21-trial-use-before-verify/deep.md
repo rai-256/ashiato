@@ -218,6 +218,7 @@
 - 補足: なし
 - 推奨と同じ案を本人が選んだ（`deep-answers-6.txt`。「未検証のまま merge する」は選ばれなかった）
 - 下流へ写すもの: `/dev/kvm` を開ける環境（sandbox の外）で `scripts/verify-run 10.1` を走らせ直し、`box.ns` を使う片付けと箱の中の port の確かめを通った PASS を evidence に残してから merge gate へ進む。PASS が取れないうちは merge しない（R40 の処置は escalated → この答えで「走らせ直す」に決まった）
+- 仕様へ写した（spec の段 2026-12-15。feat ブランチ）: tasks.md の末尾に Task 14（`[ ]` 14.1。Task 10.1 と同じ検証に、自己試験と premises の 7 行に「box.ns」の経路で確かめた印を足したもの）を足した。済んだ 10.1 の行と証跡は書き換えていない。2026-12-12 の sandbox の外の取り直しは回 1 の UNAVAILABLE（切る前にホストの loopback の別名の宛先に届かない）で FAIL だったので、14.1 にはまず原因を調べて spec を変えない範囲で直すこと、直らなければ Q-G2 のとおり A で返すことを書いた。design・specs は変えていない（決定は変わらず、確かめの取り直しだけ）。`docs/changes/CH21.md` の完了の判定に Task 14 を足した。仕様のレビュー R53 の処置で、14.1 に「まず `scripts/verify-run 10.1` で 10.1 の最新の証跡を PASS にしてから `scripts/verify-run 14.1`」の順と、検証の最後の `evidence.py check --story` を足した
 - 何が起きたか: Task 10.1 は更新前の経路では PASS しているが、`box.ns` を使う片付けと箱内の port 確認へ変更した後はまだ PASS がない。今回の `scripts/verify-run 10.1` は executor の sandbox で `/dev/kvm` を開けず BLOCKED_INFRA になった。sandbox 外の再実行もこの回では確定結果を残せなかった。
 - 分類: A（loss: integrity。実機相当の環境に残ったエミュレータや箱のプロセスを見落としたまま merge すると、次の確認バッチや本人の端末環境に影響しうる）
 - 推奨: `/dev/kvm` を使える実行環境で `scripts/verify-run 10.1` を PASS させ、その証跡を見てから merge する。

@@ -782,3 +782,17 @@ R50〜R52 の処置の確かめ（2026-11-22、c8df64b5e の上）: 新しい指
 - R51: 閉じた。残りを偽の `ps` で作る GIVEN になり、正しい実装でも rc≠0 を満たせる
 - R52: 閉じた。APK が入る側の 3 本の GIVEN に 18787 への答えが入り、順の THEN にも問いが入った
 - design.md:270 の句点も直っている
+
+## R53. Task 14.1 が PASS しても、merge gate は 10.1 の最新の FAIL で落ち続ける（14.1 は 10.1 の証跡を PASS にしない）
+- 成果物: openspec/changes/ch21-trial-use-before-verify/tasks.md（Task 14）
+- 根拠:
+  - merge gate は `python3 scripts/evidence.py check openspec/changes/<change> --story` を通す（scripts/merge_gate.sh:250-251）。Story gate は `[x]` の項目ごとに、同じ項目・同じコマンドの**最新の**証跡が PASS かを見る（scripts/evidence.py:746-771。項目の名前で引く）。
+  - いま走らせると `[FAIL] … 10.1: bash -c 'out="$(tools/tsukau/env-hook.sh real-check-android)" … の最新の証跡が FAIL（rc=1・fp=c12655e065）` で落ちる（2026-12-12 の settle の取り直し）。
+  - Task 14.1 は同じ検証を `14.1` の項目として走らせるので、PASS は `item: 14.1` に積まれ、10.1 の最新は FAIL のまま残る。Task 14 が済んでも merge gate は落ち続ける。
+  - 14.1 の本文は「Task 10.1 の `[x]` の行と証跡は書き換えない」とだけ言う。`scripts/verify-run 10.1` を走らせ直すこと（証跡は追記で、前の行は書き換えない）には触れていない。deep.md:220 の Q-S2「下流へ写すもの」は「`scripts/verify-run 10.1` を走らせ直し…PASS を evidence に残してから merge gate へ進む」と書いている。
+- kind: technical
+- 提案:
+  - 14.1 の本文に「PASS したら、同じ木で `scripts/verify-run 10.1` も走らせ、10.1 の最新の証跡を PASS にする（追記。前の行と `[x]` は書き換えない）」を足す。
+  - 14.1 の検証に `python3 scripts/evidence.py check openspec/changes/ch21-trial-use-before-verify --story` rc=0 を足す（14.1 自身は `[ ]` なので見られず、10.1 を含む済んだ項目が全部 PASS であることを確かめる）。
+  - この検査は、10.1 を走らせ直した後でないと通らない。そのため 14.1 の検証の最後に置き、本文にも「10.1 を走らせ直してから `scripts/verify-run 14.1`」の順を書く
+- 処置: fixed 14.1 —— 本文に「通ったら同じ木でまず `scripts/verify-run 10.1` で 10.1 の最新を PASS にし、その後で `scripts/verify-run 14.1`」の順を足し、検証の最後に `python3 scripts/evidence.py check openspec/changes/ch21-trial-use-before-verify --story` rc=0 を足した
