@@ -38,7 +38,7 @@
 
 ## Task 2: `--list` の名前の照合を関数にまとめ、競合の再現の試験を自己試験に足す
 
-- [ ] 2.1 `tools/release/install-check.sh` の `list_scenarios | grep -Fxq -- "$name"` を、標準入力の一覧に名前の行があるかを見る関数（中は `grep -Fx -- "$1" >/dev/null`）にまとめ、
+- [x] 2.1 `tools/release/install-check.sh` の `list_scenarios | grep -Fxq -- "$name"` を、標準入力の一覧に名前の行があるかを見る関数（中は `grep -Fx -- "$1" >/dev/null`）にまとめ、
   `list_scenarios | <関数> "$name"` で呼ぶ（design D2）。`self_test` に D2 の場合 1〜7 を足し、各場合の前に、spec の Scenario の名前で `# Scenario: <名前>` のコメントを置く
   （`echo '== Scenario:'` の形は自己試験の側に置けない。`install-check.sh:1876` が落とす）。
   場合 4 は自分自身（`$0`）の写しを `mktemp -d` の中に作り、関数の中の 1 行だけを `grep -Fxq` に戻し、写しと元の差がその 1 行だけであることを確かめてから、
@@ -46,7 +46,7 @@
   検証: `tools/release/install-check.sh --self-test` rc=0
   検証: `python3 scripts/check_scenarios.py . ch43-fix-pipefail-grep-q-race` rc=0
   検証: `bash -c 'if grep -nE "list_scenarios[[:space:]]*\|[[:space:]]*grep" tools/release/install-check.sh; then echo "照合がまだ grep を直に呼んでいる"; exit 1; fi'` rc=0
-- [ ] 2.2 場合 4 が本当に「直す前の形」を捕まえることを、本物のスクリプトの照合の関数を `grep -Fxq` に戻した使い捨ての写しで確かめる: 写しの `--self-test` は場合 1 で落ちる。
+- [x] 2.2 場合 4 が本当に「直す前の形」を捕まえることを、本物のスクリプトの照合の関数を `grep -Fxq` に戻した使い捨ての写しで確かめる: 写しの `--self-test` は場合 1 で落ちる。
   写しは `tools/` を丸ごと `mktemp -d` の中に写して作る（自己試験は `tools/release/check-ng-observations.sh` と `tools/fixtures/` を読む。`tools/release/` だけだと、戻していない写しでも別の理由で落ちる。review/spec.md R1）。
   戻す前の写しの `--self-test` が通ることを先に確かめ、落ちる理由が戻した 1 行だけであることを示す。関数の中の行は、2.1 のとおり `grep -Fx -- "$1" >/dev/null` と書く（この検証はその字面の最初の 1 か所を戻す）。
   検証: `bash -c 'd=$(mktemp -d) || exit 1; trap "rm -rf \"$d\"" EXIT; cp -a tools "$d/" || exit 1; f="$d/tools/release/install-check.sh"; (cd "$d" && tools/release/install-check.sh --self-test) >"$d/pre" 2>&1 || { tail -n 3 "$d/pre"; echo "戻す前の写しの自己試験が通らない"; exit 1; }; cp "$f" "$d/orig"; sed -i -E "0,/grep -Fx -- \"\\\$1\" >\/dev\/null/s##grep -Fxq -- \"\\\$1\"#" "$f"; test "$(diff "$d/orig" "$f" | grep -c "^[<>]")" -eq 2 || { echo "照合の関数の 1 行だけを戻せていない"; exit 1; }; if (cd "$d" && tools/release/install-check.sh --self-test) >"$d/out" 2>&1; then echo "戻した写しの自己試験が通った"; exit 1; fi; tail -n 3 "$d/out"'` rc=0
