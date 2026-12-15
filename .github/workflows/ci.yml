@@ -205,6 +205,7 @@ jobs:
           set -o pipefail
           prev="$(git rev-parse --verify HEAD^)"
           touched="$(git log --first-parent --format=%H HEAD^ -- docs/satellite-api/)"
+          # shellcheck disable=SC2086  # touched は commit の一覧で、語に分けて渡す
           bases="$(printf '%s\n' "$prev" $touched | awk '!seen[$0]++')"
           [ -n "$bases" ] || { echo "比べる相手の一覧が空"; exit 1; }
           echo "::warning title=衛星向けの契約の比べる相手::比べる相手（'${SATELLITE_BASE:-}'）が commit でないので、1 つ前の commit と、今の main の履歴で docs/satellite-api/ に触れた commit の全部（$(echo "$bases" | wc -l) 個）と比べる。force-push が履歴から落とした状態とは比べられない"
@@ -609,8 +610,9 @@ jobs:
         run: |
           set -euo pipefail
           [ -n "$PGSQL_FROM" ] || { echo "::error::分岐点の commit を取れない（lock を変える PR の古い側を組めない）"; exit 1; }
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
           (export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
-             GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+             GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
            git fetch --quiet --depth=1 origin "$PGSQL_FROM")
           prev="$RUNNER_TEMP/prev-pgsql.lock"
           git show "$PGSQL_FROM:tools/release/pgsql.lock" > "$prev"
