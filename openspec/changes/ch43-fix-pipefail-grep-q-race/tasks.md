@@ -14,6 +14,8 @@
 - D4 の表で機械的に当てられない行（`grep -m` と `-c`/`-o`/`-l`/`-L` の組み・`exit <数>`・`BEGIN`/`END` の中の `exit`）は書き換えず、行を添えて `escalated` で返す
 - 間接の形（中で標準入力を `grep -q` で読む関数・スクリプトを右に置く形）は直さない（D7（仮））。見つけても触らない
 - 書き換えた否定の形の判定が、CI で本物の違反として赤になったら、判定を戻さず・製品に触れず、赤の行と観測を添えて `escalated` で返す（D6）
+- `update-check-install.sh:250`（状態の ACL に更新係がある）の赤は、本人の答え Q5（2026-12-16）で、別の change が直して main に入るまで待つと決まった。
+  この change ではインストーラの ACL（`crates/installer/`）・正典の Scenario・その判定を直さず、問い直しもしない（D6）
 - 一時ファイルは `mktemp -d` で作り、`trap` で消す（`tools/check-tmp-hygiene.sh` が見る）。`/tmp` の固定名に書かない
 - 検証コマンドの中で、pipefail の下の `… | grep -q` を新しく書かない（`<<<` か、`grep … >/dev/null` で書く）
 
@@ -75,6 +77,8 @@
 
 - [ ] 5.1 この change の PR の CI（`gh pr checks` で run の番号を引く）で、`chain`（`install-check.sh --self-test` を含む）・`package-windows`・`install-windows` が緑になる。
   `install-windows` が、書き換えた否定の形の判定（proposal の Impact に挙げた `install-check.sh` と `update-check-install.sh` の行）で「違反がある」と赤になったら、design D6 のとおり止めて本人に聞く。
+  ただし `update-check-install.sh:250` の「状態の ACL に更新係がある」（状態の置き場の下の `update` に更新係の読み。run 49616288008 で観測）は本人の答え Q5 で決着済み:
+  別の change がこの違反を直して main に入るまで待ち、入った後に main に rebase した木で CI を回し直す。この項目は、その回し直した run で済みの条件が `true` になったときに `[x]` にする。
   `install-windows` は、書き換えた `awk` の `exit` の行（`sc.exe query`・`queryex` の状態と PID を読む関数。proposal の Impact）が同じ値を返すことの確かめも兼ねる。
   AI が CI の記録で確かめる。済みの条件:
   `gh run view <run> --json jobs --jq '[.jobs[]|select(.name=="chain" or .name=="package-windows" or .name=="install-windows")|.conclusion]|(length==3 and all(.=="success"))'` が `true`。

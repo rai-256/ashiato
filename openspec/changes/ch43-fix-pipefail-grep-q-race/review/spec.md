@@ -243,3 +243,53 @@ Windows でだけ走る awk の 5 行は、`install-windows`（ci.yml:765-835）
 - `openspec validate --strict` rc=0・`review_triage.py` OK・`spec_overlap.py candidates` `[]`・`check_scenarios.py` は担保なし 9 件（この change の Scenario。実装の前なので想定どおり）
 - R12〜R16 の処置は、それぞれ書かれた場所に入っている（tasks 1.1 の検証の `for c in …` に `diff-combined`、proposal の Impact に 1392、spec の 2 つ目の Requirement と Scenario 4 つ、design D2 の場合 6・7、design.md の D8 の命令が 1 行、「兄弟」は 0 件）
 - 新しい指摘: なし
+
+---
+
+# 追記: Q5 の写し（`spec --answers Q2,Q5`、2026-12-16）の確認
+
+```
+$ openspec validate ch43-fix-pipefail-grep-q-race --strict      → valid
+$ python3 scripts/check_chain.py .                              → chain: OK（warn 1 件は FR-109 で、この change の外）
+$ python3 scripts/check_scenarios.py . ch43-fix-pipefail-grep-q-race → scenarios: OK
+$ python3 scripts/review_triage.py . ch43-fix-pipefail-grep-q-race   → FAIL（code.md R10 の判定の後に b338682 が成果物に触れた。code.md の処置で、この差分の外）
+$ python3 scripts/spec_overlap.py candidates . ch43-fix-pipefail-grep-q-race → []
+```
+
+## R17. 「別の change」が名前も起こす者も持たず、tasks 5.1 の待ちを機械が追えない（CH43.md の requires は空のまま）
+- 成果物: openspec/changes/ch43-fix-pipefail-grep-q-race/tasks.md / design.md / docs/changes/CH43.md
+- 根拠: 作業ツリーの差分で、tasks.md 5.1 に「別の change がこの違反を直して main に入るまで待ち、入った後に main に rebase した木で CI を回し直す」、
+  design.md D6 に「その change が main に入った後に、CH43 を main に rebase して CI を回し直し」を足した。しかし直す側の change はまだ無い
+  （`docs/changes/` は CH43 まで、走っている `openspec/changes/` に `update-check-install.sh:250`・`ashiato-updater` の読みを直すものは無い。
+  `grep -rl ashiato-updater openspec/changes docs/changes` の走っているものは st64 と ch21 だけで、どちらも別の話）。誰がいつ起こすかも差分のどこにも書かれていない。
+  CH43.md の `requires: []` のままでは、グラフは 5.1 を待ちとして扱えず、`install-windows` の赤を fix で回すか、5.1 を開けたまま止まるかのどちらかになる
+- kind: technical
+- 提案: 直す側の change を起こした（`hx change`。Q5 の答えが「別の change で直す」の本人の決定）ら、その `CH<NN>` を CH43.md の `requires` に足し、
+  design D6 と tasks 5.1 の「別の change」をその番号で名指す。起こすまでの間は、D6 に「誰が起こすか（呼び出し元か本人か）」を 1 行書く
+- 処置: fixed design.md D6 —— 直す側の change は本人が操作盤で起こすこと、起こしたらその番号を CH43.md の `requires` と D6・5.1 に名指すこと、それまで 5.1 を開けたままで `update-check-install.sh:250` の赤を fix で直しに行かないことを書いた。直す側の change はまだ無いので、`requires` には今は足さない（存在しない id を書くと admission が読めない）
+
+観点 1（追記分）: R17 のほかは該当なし（確かめた範囲: deep.md:49-57 の Q5 の「決まったこと」—— CH43 は CI のスクリプトだけのまま・ACL と正典の Scenario に触れない・直し方は直す側で決める・main に入った後に CI を回し直して緑で merge —— が
+design.md D6 の追記 4 項目、tasks.md の Global Constraints の追記と 5.1、proposal.md の Impact、CH43.md の完了の判定 6 にある。数値は無い。要件へ戻すものは無い。`update-check-install.sh:250` が「状態の ACL に更新係がある」の判定であることを手元で確かめた）
+
+観点 2: 該当なし（確かめた範囲: Q5 の写しは specs に触れていない（`git diff --name-only -- specs` が 0 件）。Q5 は CH43 の進め方の決定で、CH43 の Scenario の振る舞いを変えない）
+
+観点 3: 該当なし（確かめた範囲: D6 の追記は観測できる製品の振る舞いでなく、この change の進め方。design の `update_directory_acl_command` は design の中で、specs には入っていない）
+
+観点 4（追記分）: R17 のほかは該当なし（確かめた範囲: 5.1 の済みの条件のコマンドは変わらず、回し直した run で `true` になったときに `[x]` にすると書かれている。済んだ Task の行は書き換わっていない）
+
+観点 5（追記分）: 該当なし（確かめた範囲: CH43.md の完了の判定 6 の追記は Q5 の答えと合う。依頼の範囲を越える追加は無い —— ACL の直しは別の change へ出した）
+
+観点 6: `review/answers.md` に書いた
+
+観点 7: 該当なし（spec_overlap.py candidates が 0 件）
+
+観点 8（追記分）: 該当なし（確かめた範囲: `wording.py design.md` は design.md:199 の「台本」だけで、Q5 の差分の外。差分の文に言い換えは無い）
+
+観点 9: 該当なし（explain.md が無い）
+
+# 追記: R17 の処置の後の再確認（2026-12-16）
+
+- design.md D6 に 3 行（直す側の change は本人が操作盤で起こす・起こしたら CH43.md の `requires` と D6・5.1 で番号を名指す・それまで 5.1 は開けたままで 250 行目の赤を fix で直しに行かない）が入っている。R17 の提案のうち「起こすまでの間、誰が起こすかを D6 に書く」に当たる。`requires` に今は足さないこと（番号がまだ無い）も処置の理由として筋が通る
+- Q5 の答え（別の change で直し、CH43 は待つ）と食い違う文は無い。`openspec validate --strict` は valid
+- この 3 行は Q5 の答えの写しではなく R17 の処置なので、`answers.md` では答え以外の変更として書いた（仕様の決定は D6 で、仮ではない）
+- 新しい指摘: なし

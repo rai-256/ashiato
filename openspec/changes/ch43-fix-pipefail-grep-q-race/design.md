@@ -150,6 +150,19 @@ tools/ 全体の「pipefail の下で grep -q を使わない」は、merge の�
 Task agent はその判定を元に戻さず、製品のコード・配布物・install の手順にも触れず、赤の行と観測を添えて A として返す（`escalated`）。
 直し方（別の change で製品を直す／この change に含める）は本人が決める。
 
+起きたこと（2026-12-16）: PR #522 の CI（run 49616288008、`install-windows`）で、`update-check-install.sh:250` の「状態の ACL に更新係がある」が赤になった。
+観測は `C:\ProgramData\ashiato\update NT SERVICE\ashiato-updater:(OI)(CI)(RX)`（ST58 の `update_directory_acl_command` が付ける読み）で、
+正典 distribution の Scenario「更新係のアカウントは状態の置き場を読めない」と食い違う本物の違反。
+
+本人の決定（`deep.md` Q5、2026-12-16。推奨と同じ）: **違反は別の change で直し、CH43 はそれが main に入るまで merge を待つ。**
+- CH43 は CI のスクリプトだけの change のまま。インストーラの ACL（`crates/installer/`）にも正典の Scenario にも触れず、`update-check-install.sh:250` の判定も戻さない
+- 直し方（更新係の読みを外すか、正典の例外にするか）は、直す側の change で決める
+- 直す側の change は本人が操作盤（`hx change`）で起こす。CH43 の段からは起こさない（直し方が未決で、何を作るかの同意がまだ無い）。
+  起こしたら、その `CH<NN>` を `docs/changes/CH43.md` の `requires` に足し、この D6 と tasks 5.1 の「別の change」をその番号で名指す。
+  それまでの間、5.1 は開けたままで、`update-check-install.sh:250` の赤を fix で直しに行かない
+- その change が main に入った後に、CH43 を main に rebase して CI を回し直し、`install-windows` が緑になってから merge する（tasks 5.1）
+- 待っている間、`install-windows` の赤が `update-check-install.sh:250` のこの違反だけなら、CH43 の不具合として直さない。ほかの判定の赤は、今までどおり D6 の上の手順で止めて聞く
+
 ### D7（仮）. 間接の形は洗い出しに入れない
 
 出所: 間接の形の扱いは AI の仮の決定。先に読み終える命令（`head`・`grep -m`・`awk` の `exit`）は `deep.md` Q2 の答えで洗い出しに入れた（D3）。
