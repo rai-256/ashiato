@@ -227,3 +227,17 @@ Task の指摘の振り分け:
 - 提案: `if h: print('\n'.join(h))` にする
 - 処置: fixed 1.1
 - 判定: ADDRESSED（re-review 2 @0a3d21a5713f7484c6eaca136043bf62e5d46270）
+
+## final review（ab25d0f..cf6e26d）: 指摘なし
+
+見た: SDD の final reviewer（`requesting-code-review` の `code-reviewer.md`）。2 回目（settle の R6 の直しが 38 本に触れたため）。review package は `.superpowers/sdd/tasks/review-ab25d0f69..cf6e26d2d.diff`。
+結論: merge してよい（条件は前回と同じく、残りの関門 5.1 がこの PR の CI の install-windows で通ること）。Critical・Important・Minor は無い。R1〜R12 の直りに不足は無い。
+
+確かめたこと（HEAD cf6e26d2d）:
+- settle の差分（6271f8982..0a3d21a57）の `tools/` の 119 行を対にして照合した。117 行は空白を除くと同じで、shlex の字句の並びも同じ。字下げ・実行ビット・行末の `\` の前の空白も崩れていない。`>/dev/null<語>`・`>/dev/null&&`・`>/dev/null||` は 0 件。残りの 2 行は R7・R8 の意図した変更
+- R6 の 4 つの形は、ブランチ全体の追加行で 0 件
+- tasks.md の検証（3.4 の `--self-tests` を除く）は HEAD で全部 rc=0。3.4 は、evidence の tree（0b88c4f81）の `tools` が HEAD と同じで、そこで rc=0
+- 直す前の木（ab25d0f69 の `tools`）は、洗い出しの新旧どちらの版でも 262 行・61 本。出力は同じだった
+- `_done { next }` に書き換えた awk 10 か所は、取り出す値が変わらない
+
+Task の指摘の振り分け: Task 1 の F9 は R11 で、Task 2 の F1〜F4 は R7〜R10 で、Task 3 の F4 は R6 で直った。Task 2 の ⚠️（CI の chain で場合 4 が赤にならないか）は 5.1 で決着する
