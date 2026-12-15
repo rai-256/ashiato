@@ -1068,3 +1068,79 @@ rest-server は、各コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 根拠: `tools/st31-offsite-env.sh:43` は `docker run -p "$ASHIATO_REST_PORT:8000"`、10 行目は `password="${ASHIATO_ST31_REST_PASSWORD:-st31-test-password}"`。同じ `-p` の形で `restic/rest-server:0.14.0` を起こすと、`docker port` は `0.0.0.0:18999` と `[::]:18999` を返し、`ss -ltn` も `0.0.0.0:18999 LISTEN` を示した（確かさ 4。起こしたコンテナは消した）。同じ LAN の誰でも、既定の合言葉で試験の保管庫を読み書き・削除でき、ディスクも埋められる。中身は試験の組なので、記録は漏れない。プロジェクトの DB は `127.0.0.1:` に絞っている（docker-compose.yml:9、tools/backup-roundtrip.sh:100）のに、この台本だけが外れている
 - kind: technical
 - 提案: `-p "127.0.0.1:$ASHIATO_REST_PORT:8000"` にする（`write_env` の URL も 127.0.0.1 なので、試験は変わらない）。既定の合言葉は `up` のたびに乱数で作り、env ファイルにだけ書く
+
+## /code-review（9b644ff..92e00cd）
+
+見た: Claude Code の組み込みの `/code-review`（12 件）。写しは scripts/code_review_record.py
+
+## R58. `offsite-repo new` always prints "控えた保管庫は無い" and does nothing, and `offsite-dest`/`off` never show the old repository's location. `repo_state` reads `repo.id`/`repo.url` or `repo_id`/`repo_url`, but the server's `write_receipt` writes `RepositoryReceipt` as top-level `url`/`id` (plus `retention`), so the result is always `None`. Fix: read the top-level `url` and `id` keys, and test against a file the server actually writes.
+- 成果物: crates/installer/src/offsite.rs:221
+- 根拠: Server writes offsite/state.json = {"url":"rest:http://n:8000/a","id":"abc","retention":{...}}. The user runs `offsite-repo new` after `repo_missing`. repo_state returns None, so no request is written and sending stays stopped for good. `offsite-dest <other url>` also skips the D24 warning.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R59. With no receipt, or a receipt for another URL, sending always runs `restic init`, even when `repository_id()` just found an existing repository that this key can open. Init on an existing repo fails ('config file already exists'), so every retry fails. D3/D24 say the first send after the receipt is cleared should use an existing repo the key can open. Fix: in the Create branch, if `observed` is Some, record that id instead of calling init.
+- 成果物: crates/server/src/offsite/sender.rs:279
+- 根拠: Disk was briefly unmounted, then the user runs `offsite-repo new` (or the state dir is lost and recreated). The original repo comes back. On the next send, observed=Some(id) and receipt=None, so Create runs init, which fails as send_failed every hour. The documented recovery 'run offsite-repo new again to send to the original repo' never works.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R60. When the round writes to the user-chosen place, the off-site notice still points at the default place. `set_dir` is built from `self.config.sets_dir` (the default place). Sender.receive then takes the default dir as `sets_dir` and sends the latest full found there, which may be old or missing, instead of the set just taken. Fix: pass the directory run_to actually wrote to (the target PlaceAt dir) in the notice.
+- 成果物: crates/server/src/backup/mod.rs:262
+- 根拠: ASHIATO_BACKUP_CHOSEN_DIR=E:\ and the Sunday full is written to E:\ashiato-backups\sets\<name>. The notice set_dir is <state>\backups\sets\<name>, which does not exist, and its parent (the default sets dir) exists. The sender scans the default place and sends a stale full or nothing, and the new full never goes off-site.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R61. On Windows, every send fails with `no_space`. `fs::canonicalize` returns a `\\?\C:\...` verbatim path, which never `starts_with` sysinfo's `C:\` mount point, so `free` falls back to 0. backup/run.rs::measure_drive and storage_watch.rs canonicalize only under `#[cfg(unix)]` for exactly this reason. Fix: canonicalize only on unix, the same way measure_drive does.
+- 成果物: crates/server/src/offsite/sender.rs:494
+- 根拠: On the production Windows service, enough_staging_space finds no matching disk, so free=0 < bytes and it bails with ResticFailure::NoSpace. Off-site status shows `no_space` forever and nothing is ever uploaded.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R62. Any `offsite-key` action other than `new` or `enter` (a typo, `offsite-key --replace X`, or no action) silently replaces the server's key with a freshly generated one that is never shown or confirmed. The existing-key guard (`new_key_allowed`) and the 3-try confirmation only run when action == "new". `enter` also overwrites an existing key with no encrypted-sets check. Fix: reject unknown actions up front, and apply the existing-key and encrypted-sets guards to `enter` too.
+- 成果物: crates/installer/src/main.rs:3794
+- 根拠: The user types `offsite-key nwe`. A random key is generated, written to the handoff, and imported by the server, overwriting the key on paper. Later off-site snapshots and newly encrypted local sets can only be opened with a key nobody has.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R63. Snapshot times are off by the machine's UTC offset. `--time` is given UTC wall-clock text, but restic parses it in the local time zone (the test at st31_offsite_tests.rs:217 even notes a shift of up to 1 day and loosens the assertion). On a JST machine every snapshot is recorded 9h early, so retention's `japan_date` can move a snapshot to the previous day and shift the 12-month boundary and clock-jump checks. Fix: format `at` in local time (`at.with_timezone(&chrono::Local)`) or run restic with TZ=UTC.
+- 成果物: crates/server/src/offsite/restic.rs:233
+- 根拠: A full taken at 2026-12-06 08:30 JST (23:30Z on 12-05) is passed as '2026-12-05 23:30:00'. restic stores 23:30 JST, so its japan_date is 12-05 instead of 12-06. Boundary and same-day retention decisions are made against the wrong day.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R64. When check finds the uploaded data unreadable, retention forgets and prunes the just-sent set and returns `Ok(SourceUnreadable)`. send_set ignores that outcome and still records status "ok", `last_sent` for this set, and a 'sent' log line. Fix: on SourceUnreadable, record a `source_unreadable` failure and do not set last_sent.
+- 成果物: crates/server/src/offsite/sender.rs:352
+- 根拠: `restic check --read-data-subset` exits with code 3. retention removes the set's snapshots, but the status API reports last_sent = that set with status ok. The user believes an off-site copy exists when none does.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R65. Part snapshots of a set that was abandoned mid-upload stay in the repository forever. When a newer full appears (or the source folder disappears), send_set switches to the newer set, but `part_snapshot_ids` only forgets parts tagged with the set that just completed, and retention only considers `full` snapshots. Fix: after a full send completes, forget `part` snapshots of every older set too (e.g. those with a lower seq).
+- 成果物: crates/server/src/offsite/sender.rs:307
+- 根拠: A slow 20 GiB upload sends 5 parts of set A, then next Sunday's full B arrives and is sent instead. A's 5 part snapshots and their packs are never forgotten or pruned. Repository size and monthly cost grow without bound.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R66. `offsite-key new --replace` is allowed even when encrypted local sets exist, and those sets then can no longer be decrypted. The guard calls `encrypted_sets_exist` on `<state>\backups`, but sets live one level deeper in `<state>\backups\sets` (`sets-dev` on dev, or the chosen place). `encrypted_sets_exist` only checks direct children for `encryption.json`, so it never finds one. Fix: check `layout.backup_sets_dir` and the chosen place (`ASHIATO_BACKUP_CHOSEN_DIR\ashiato-backups\sets`).
+- 成果物: crates/installer/src/main.rs:3756
+- 根拠: `backup-encrypt on` is set and encrypted sets exist in C:\ProgramData\ashiato\backups\sets\<name>\encryption.json. The user runs `offsite-key new --replace rest:http://n:8000/b/`. The guard scans backups\{sets,staging,...}, finds no encryption.json at that level, and returns false. The key is replaced, and every existing local encrypted set becomes unreadable by both server and `backup-decrypt`.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R67. With relative paths, `backup-decrypt <set> <out>` reads from and writes to the wrong place. It always relaunches elevated through `Start-Process -Verb RunAs`, which starts the new process in C:\Windows\System32, not the caller's directory. The paths are passed through unchanged, so relative ones resolve against System32. Fix: make input and output absolute (`std::path::absolute`) before building the elevation script, or reject relative paths.
+- 成果物: crates/installer/src/main.rs:4056
+- 根拠: From C:\Users\me, the user runs `ashiato-setup.exe backup-decrypt .\set .\out`. The elevated process looks for C:\Windows\System32\set\encryption.json and fails with '暗号化の印を読めません'. If the input is given absolute and only the output is relative, the plaintext backup is written under System32.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R68. Two worktrees running ST31 tests at the same time break each other. `env_file` (`$TMPDIR/st31-offsite.env`) and `work_root` (`$TMPDIR/st31-offsite`) are fixed paths shared by all worktrees; only the container name and port are per worktree. `up` in one worktree overwrites the other's env (URL/port), and `down` runs `rm -rf` on the shared work_root (the rest-server data and restic binary) that the other worktree is still using. Fix: include `$ASHIATO_REST_PORT` (or the worktree name) in both paths.
+- 成果物: tools/st31-offsite-env.sh:6
+- 根拠: Worktrees st31 and st05 both run `tools/st31-offsite-env.sh up`. The env file now points at st05's port. st31 sources it and its tests talk to st05's container. When st05 runs `down`, /tmp/st31-offsite/data is deleted under st31's running rest-server, and st31's tests fail.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R69. The test rest-server is reachable from the whole network, not just this machine. `docker run -p "$ASHIATO_REST_PORT:8000"` publishes on 0.0.0.0, while the env and comment say the server is "deliberately loopback". It also uses the fixed default password `st31-test-password`. Fix: publish with `-p 127.0.0.1:$ASHIATO_REST_PORT:8000`.
+- 成果物: tools/st31-offsite-env.sh:44
+- 根拠: A developer runs `up` on a laptop on shared Wi-Fi. Anyone on the LAN can reach http://<laptop>:18887/ashiato with the default password and read or delete the test repositories.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
