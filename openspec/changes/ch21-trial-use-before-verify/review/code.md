@@ -985,3 +985,27 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - kind: technical
 - 処置: fixed D3 —— R47 の試験は、group への TERM の後 2 秒の間に偽 wsb が消えたかで `exalive` を決め、残っていればその後で偽 wsb と group を KILL してから runner を待つ（tools/tsukau/env-hook.sh。9982e4304）。KILL の後に判定すると TERM が届かない回も通ってしまうので、判定は KILL の前に置いた。30 秒の exec の上限は待たない
 - 判定: ADDRESSED（re-review 13 @f8fce6c6a9b4d55aa3b73f1f176fe33344f8b56c）
+
+## final review（5ebfc81..00c4d26）
+
+申し送り（docs/handoff/CH21.md）は無い。final reviewer は R1〜R65 とその処置・判定を読み、d3cfbed..00c4d26（R59〜R65 の直し）を全行読んだ。/tmp の worktree（00c4d26）で `env-hook.sh --self-test`（OK 87 本）・`verify-batch.sh --self-test`・`public-title.sh --self-test`・`tools/test-android-emulator.sh`（全体と keep-cleanup）・`tools/check-private.sh`・`tools/check-secrets.sh` を走らせ、どれも rc=0 だった。12 の Task の findings の ⚠️ は T1〜T14 のどれも閉じている（T4・T7・T9・T10 は 8.1・10.1・14.1 の本物の PASS で閉じた）。Minor のうち R に載っておらず、まだ当てはまるのは R67 だけだった。このブランチの CI はまだ一度も走っていない（`gh run list --branch feat/ch21-trial-use-before-verify` は 0 件）。
+
+## R66. HEAD のままでは merge gate の `evidence.py check --story` が必ず落ちる。R62 の処置の「この枝では解けない」は事実と違う
+- 成果物: openspec/changes/ch21-trial-use-before-verify/tasks.md（14.1 の検証、:301）、openspec/changes/ch21-trial-use-before-verify/review/code.md（R62 の処置）
+- 根拠: HEAD で `python3 scripts/evidence.py check openspec/changes/ch21-trial-use-before-verify --story` を走らせると `[FAIL]` になり、`14.1: python3 scripts/evidence.py check … --story の最新の証跡が FAIL（rc=1・fp=19359bb53b）` と出る（final の席でも再現した）。`scripts/merge_gate.sh:251` が同じ検査を走らせるので、PR は gate を通らない。原因: `evidence.py` の `latest()` は（項目, コマンドの字面）で最新の証跡を引く。tasks.md:301 の 14.1 は 4 本目の検証に Story gate の検査そのものを置いているので、一度 FAIL が記録されると、その後の実行は毎回自分の前回の FAIL を読んで FAIL を書き足し、抜けられない。Task 14 の初回が通ったのは、自分の証跡がまだ無かったからにすぎない。ほかの change の tasks.md にこの形の検証は無いので、根は計画（tasks.md 14.1）の欠陥。final reviewer は一時の worktree で tasks.md:301 からこの 1 節（`/ \`python3 scripts/evidence.py check … --story\` rc=0`）だけを消し、同じ check が `[OK]` rc=0 になることを確かめた（10.1・14.1 の残りのコマンドの最新は d7202022f の PASS）。この節は merge gate がする検査を繰り返しているだけで、消しても失う確かめは無い。harness2 にこの欠陥を扱う issue は見つからなかった（#271・#294 は別件で CLOSED）。直し方: (a) tasks.md 14.1 からこの 1 節を外す。AGENTS.md の「tasks.md の検証コマンドは全体のまま書き換えない」と食い違うので、理由（自分の FAIL を読み続けて抜けられない・merge gate と重複）を design の D 行と R62 の処置に残す。または (b) harness2 に issue（`problems` が自分の検査コマンドを除く、または計画が Story gate の検査を項目の検証に置くのを lint で止める）を立て、番号を R62 に書き、直るまで CH21 は merge gate で止まると明記する。(b) だけでは止まり続ける（Important）
+- kind: technical
+
+## R67. 本物のエミュレータを動かすたびに、呼び手の一時の置き場に残りが出る（Task 10 F7・Task 14 F3 が未処置）
+- 成果物: tools/tsukau/env-hook.sh（up_android の box_run、down_android）
+- 根拠: evidence.jsonl の d7202022f の 10.1・14.1 の PASS の行は、どちらも `tmp_left` が 6 件ある（回ごとの `hostapd_<pid>.conf`、`adb.0.log`、`android-<利用者名>`、`node-compile-cache`）。箱の中のエミュレータと adb のサーバが、呼び手の `TMPDIR` に書いたもの。.superpowers/sdd/ch21-task-10/task-10-findings.md・.superpowers/sdd/ch21-task-14/task-14-findings.md の Minor で、R35〜R39・R45 のどれにも入っていない。本番では席の呼び手の `TMPDIR`（ふつうは `/tmp`）に回ごとに溜まり、`HARNESS_TMP_LEAK=fail` にすれば 10.1・14.1 は FAIL になる。直し方: `up_android` の `box_run` で起こすエミュレータと adb に `TMPDIR="$STATE/tmp"` を渡し、`down_android` で消す（Minor）
+- kind: technical
+
+## R68. proposal.md:49 が、まだ `tools/emulator-start.sh` を「呼ぶだけ」（触れない）の一覧に入れている
+- 成果物: openspec/changes/ch21-trial-use-before-verify/proposal.md（:49）
+- 根拠: R59 の直し（design D39、design.md:251-255）で共有の停止部品 `tools/emulator-start.sh` を変えたので、proposal の本文と食い違う。この変更は CH21 の外の呼び手（計測テストの `tools/android-emulator.sh`、`tools/usage-volume.sh`）の振る舞いにも及ぶ。直し方: proposal の一覧から外し、影響の節に「共有の停止部品に starttime の所有印を足した（D39）」と書く。PR 本文にも CH21 の外の呼び手に関わる変更として載るようにする（Minor）
+- kind: technical
+
+## R69. 切る前の網の待ち（`PHONE_NET_TRIES`）が、`READY_BUDGET_S` の残りで頭打ちにならない
+- 成果物: tools/tsukau/env-hook.sh（:654、:821）
+- 根拠: d7202022f で待ちを最大 45 回 ×（2 秒 + `nc -w 3` と adb の往復）に延ばしたので、数分に伸びうる。`stack_up` の起動待ち（tools/tsukau/env-hook.sh:160-162）は残りの予算で縮めるのに、この待ちは縮めない。いまの実測（1 回およそ 335 秒）では問題にならないが、冷えた gradle の回に `ready_timeout_s`（900）を越えると席の側に打ち切られ、`UNAVAILABLE=` の理由（既定のネットワークの値）が失われる。また `TSUKAU_TEST_TRIES` を `PHONE_TRIES` と共有しているので、試験から網の待ちだけを変えられない。直し方: `READY_BUDGET_S - READY_MARGIN_S - SECONDS` を見て打ち切る（Minor）
+- kind: technical
