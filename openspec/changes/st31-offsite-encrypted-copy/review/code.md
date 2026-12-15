@@ -1001,6 +1001,7 @@ rest-server は、各コマンドの本文どおり `tools/st31-offsite-env.sh u
   - `mod.rs:267` は `drop(tokio::task::spawn_blocking(…))` にする。`key.rs:104` の引数は、名前から `_` を外して、Windows の側で使わない旨を `let _ = state_dir;` で示す
   - 3.1・13.1・11.1 の clippy と `ci.yml:158` の形を走らせ直して、証跡を取り直す
 - 判定: NOT ADDRESSED（re-review 2 @2f932ec66964a234d1280c8aa6f69ed278eaaacf）: st31_offsite_tests.rs:13 の SetKind の import と :22 の fn at が cfg(unix) の wired からしか使われず、Windows では未使用になって -D warnings で落ちる。Windows の clippy を走らせ直した証跡も無い
+- 処置: fixed 14.1
 
 ## R53. 時計が先へ進んだ回の完全の送りが失敗すると、次の完全の回で守りが 2 件目として足され、境目をまたいだ写しが Scenario の値より長く残る（「延びるのは 1 回だけ」が崩れる）
 - 成果物: crates/server/src/offsite/sender.rs:151〜161・173〜186・196〜198 / crates/server/src/offsite/retention.rs:322〜357
@@ -1231,13 +1232,16 @@ rest-server は、各コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 成果物: crates/server/src/backup/mod.rs
 - 根拠: crates/server/src/backup/mod.rs:263（re-review 2 の New Breakage。Important）
 - kind: technical
+- 処置: fixed 7.1
 
 ## R71. R52 の再発。cfg(unix) の外に残った use SetKind（:13）と fn at（:22）は、Windows では未使用になり clippy -D warnings で落ちる。
 - 成果物: crates/server/src/st31_offsite_tests.rs
 - 根拠: crates/server/src/st31_offsite_tests.rs:13（re-review 2 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed 14.1
 
 ## R72. 鍵を替える前の暗号化済み組の検査は layout.backup_sets_dir だけを見る。ASHIATO_BACKUP_CHOSEN_DIR の置き場にある暗号化済みの組は見ない。
 - 成果物: crates/installer/src/main.rs
 - 根拠: crates/installer/src/main.rs:3750（re-review 2 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed 4.1

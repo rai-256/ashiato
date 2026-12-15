@@ -161,7 +161,10 @@ pub fn encrypted_sets_exist(sets_dir: &Path) -> Result<bool, String> {
         if entry.path().join("encryption.json").is_file() {
             return Ok(true);
         }
-        if entry.file_type().map_err(|error| error.to_string())?.is_dir()
+        if entry
+            .file_type()
+            .map_err(|error| error.to_string())?
+            .is_dir()
             && encrypted_sets_exist(&entry.path())?
         {
             return Ok(true);
@@ -534,7 +537,10 @@ mod tests {
         .unwrap();
         assert_eq!(
             repo_state(&state).unwrap(),
-            Some(("repository-id".to_owned(), "rest:http://node:8000/a".to_owned()))
+            Some((
+                "repository-id".to_owned(),
+                "rest:http://node:8000/a".to_owned()
+            ))
         );
     }
 
@@ -545,6 +551,16 @@ mod tests {
         fs::create_dir_all(set.parent().unwrap()).unwrap();
         fs::write(set, "{}").unwrap();
         assert!(encrypted_sets_exist(dir.path()).unwrap());
+    }
+
+    #[test]
+    fn st31_installer_local_key_derivation_is_fixed() {
+        let key = OffsiteKey::parse("0123456789ABCDEFGHJKMNPQRSTVWXYZ").unwrap();
+        assert_eq!(key.fingerprint(), "28f0d853");
+        assert_eq!(
+            &format!("{:x}", Sha256::digest(local_key(&key)))[..8],
+            "e8822aff"
+        );
     }
 
     #[test]

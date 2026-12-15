@@ -236,7 +236,11 @@ impl Restic {
             // restic 0.18 accepts `YYYY-MM-DD HH:MM:SS`, not RFC3339.  It
             // interprets that text in the local timezone, so first express
             // the UTC instant in that timezone (R21/R51).
-            .arg(at.with_timezone(&Local).format("%Y-%m-%d %H:%M:%S").to_string());
+            .arg(
+                at.with_timezone(&Local)
+                    .format("%Y-%m-%d %H:%M:%S")
+                    .to_string(),
+            );
         for tag in tags {
             command.arg("--tag").arg(tag);
         }
@@ -370,7 +374,14 @@ impl Restic {
             .env("RESTIC_REST_PASSWORD", &self.rest_password);
         // A proxy can route an otherwise private repository outside the
         // permitted network.  restic inherits its environment by default.
-        for name in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"] {
+        for name in [
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+        ] {
             command.env_remove(name);
         }
         Ok(command)
@@ -392,13 +403,17 @@ impl Restic {
 }
 
 #[cfg(test)]
+#[allow(clippy::items_after_test_module)]
 mod tests {
     use super::*;
     use chrono::TimeZone;
 
     #[test]
     fn st31_restic_retention_constants_are_fixed() {
-        assert_eq!(ResticFailure::from_exit_code(3), ResticFailure::SourceUnreadable);
+        assert_eq!(
+            ResticFailure::from_exit_code(3),
+            ResticFailure::SourceUnreadable
+        );
         assert_eq!(READ_DATA_SUBSET_DENOMINATOR, 12);
     }
 
@@ -406,8 +421,14 @@ mod tests {
     fn st31_restic_time_is_local_wall_clock() {
         let instant = Utc.with_ymd_and_hms(2026, 12, 5, 23, 30, 0).unwrap();
         assert_eq!(
-            instant.with_timezone(&Local).format("%Y-%m-%d %H:%M:%S").to_string(),
-            Local.from_utc_datetime(&instant.naive_utc()).format("%Y-%m-%d %H:%M:%S").to_string()
+            instant
+                .with_timezone(&Local)
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string(),
+            Local
+                .from_utc_datetime(&instant.naive_utc())
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string()
         );
     }
 }

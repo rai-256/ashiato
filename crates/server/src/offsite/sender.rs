@@ -136,8 +136,10 @@ impl Sender {
     pub fn receive(&mut self, notice: BackupNotice) -> Result<()> {
         // A scheduled run can write to a user-selected backup drive. Send that
         // run rather than silently scanning the default location (code.md R29).
-        if let Some(sets_dir) = notice.set_dir.parent().filter(|path| path.is_dir()) {
-            self.config.sets_dir = sets_dir.to_path_buf();
+        if notice.verified {
+            if let Some(sets_dir) = notice.set_dir.parent().filter(|path| path.is_dir()) {
+                self.config.sets_dir = sets_dir.to_path_buf();
+            }
         }
         self.clock_notices.push(notice.clone());
         // 送りが起きない回の判断は、控えがあればその場で足す（次の完全を待たない）
@@ -478,19 +480,40 @@ fn snapshot_has_set(tags: Option<&[String]>, set_name: &str) -> bool {
     tags.is_some_and(|tags| tags.iter().any(|tag| tag == &format!("set={set_name}")))
 }
 
-fn older_part_snapshot_ids(snapshots: Vec<super::restic::ResticJson>, sequence: u64) -> Vec<String> {
+fn older_part_snapshot_ids(
+    snapshots: Vec<super::restic::ResticJson>,
+    sequence: u64,
+) -> Vec<String> {
     snapshots
         .into_iter()
-        .filter(|snapshot| snapshot.tags.as_ref().is_some_and(|tags| {
-            tags.iter().any(|tag| tag == "part")
-                && snapshot_seq(tags).is_some_and(|value| value < sequence)
-        }))
+        .filter(|snapshot| {
+            snapshot.tags.as_ref().is_some_and(|tags| {
+                tags.iter().any(|tag| tag == "part")
+                    && snapshot_seq(tags).is_some_and(|value| value < sequence)
+            })
+        })
+        .filter_map(|snapshot| snapshot.id)
+        .collect()
+}
+
+#[cfg(test)]
+fn part_snapshot_ids(snapshots: Vec<super::restic::ResticJson>, set_name: &str) -> Vec<String> {
+    snapshots
+        .into_iter()
+        .filter(|snapshot| snapshot_has_set(snapshot.tags.as_deref(), set_name))
+        .filter(|snapshot| {
+            snapshot
+                .tags
+                .as_ref()
+                .is_some_and(|tags| tags.iter().any(|tag| tag == "part"))
+        })
         .filter_map(|snapshot| snapshot.id)
         .collect()
 }
 
 fn snapshot_seq(tags: &[String]) -> Option<u64> {
-    tags.iter().find_map(|tag| tag.strip_prefix("seq=")?.parse().ok())
+    tags.iter()
+        .find_map(|tag| tag.strip_prefix("seq=")?.parse().ok())
 }
 
 fn completed_part_indexes(tags: &[String]) -> Vec<usize> {
@@ -823,6 +846,30 @@ mod tests {
             })
             .unwrap();
         assert_eq!(sender.config.sets_dir, chosen);
+    }
+
+    #[test]
+    fn st31_send_unverified_notice_does_not_replace_the_sets_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let default = root.path().join("default");
+        fs::create_dir_all(&default).unwrap();
+        let mut config = test_config(None, None);
+        config.sets_dir = default.clone();
+        config.state_dir = root.path().join("state");
+        let mut sender = Sender::new(config).unwrap();
+
+        sender
+            .receive(BackupNotice {
+                kind: SetKind::Full,
+                set_dir: default.clone(),
+                verified: false,
+                clock: ClockDecision::Normal,
+                started_at: Utc::now(),
+                previous_started_at: None,
+            })
+            .unwrap();
+
+        assert_eq!(sender.config.sets_dir, default);
     }
 
     #[test]

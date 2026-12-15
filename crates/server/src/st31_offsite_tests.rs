@@ -7,9 +7,11 @@ use tempfile::TempDir;
 use crate::offsite::key::{self, OffsiteKey};
 use crate::offsite::restic::{Restic, ResticFailure};
 use crate::offsite::{nets, target};
+#[cfg(unix)]
 use chrono::{DateTime, Utc};
 use std::net::{IpAddr, Ipv4Addr};
 
+#[cfg(unix)]
 use crate::backup::plan::SetKind;
 
 fn must<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
@@ -19,6 +21,7 @@ fn must<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
     }
 }
 
+#[cfg(unix)]
 fn at(value: &str) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(value)
         .unwrap()

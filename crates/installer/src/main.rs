@@ -3755,7 +3755,18 @@ fn offsite_key_command(layout: &layout::Layout, refs: &[&str], trace: bool) -> R
         .and_then(|index| refs.get(index + 1))
         .copied();
     if replace.is_some() || action == "enter" {
-        if offsite::encrypted_sets_exist(Path::new(layout.backup_sets_dir))? {
+        let settings = read_settings(&commands::settings_path(layout))?;
+        let chosen_sets_dir = settings
+            .get(backup_dir::CHOSEN_DIR_KEY)
+            .and_then(serde_json::Value::as_str)
+            .map(|folder| backup_dir::chosen_sets_dir(layout, folder));
+        let chosen_encrypted = match chosen_sets_dir.as_deref() {
+            Some(path) => offsite::encrypted_sets_exist(Path::new(path))?,
+            None => false,
+        };
+        let encrypted_sets_remain =
+            offsite::encrypted_sets_exist(Path::new(layout.backup_sets_dir))? || chosen_encrypted;
+        if encrypted_sets_remain {
             return Err("暗号化した拠点内の組が残っている間は鍵を替えられません。先に組を保持期限まで残すか、別の保管先を使ってください".into());
         }
     }
