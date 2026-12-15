@@ -19,7 +19,7 @@
 
 ## Task 1: 洗い出しのスクリプトを置き、直す前の木で対象を数える
 
-- [ ] 1.1 `openspec/changes/ch43-fix-pipefail-grep-q-race/scan-grep-q.sh` を置く（実行権限つき。冒頭に使い方）。design D3 の規則で行を拾い、D5 の表の
+- [x] 1.1 `openspec/changes/ch43-fix-pipefail-grep-q-race/scan-grep-q.sh` を置く（実行権限つき。冒頭に使い方）。design D3 の規則で行を拾い、D5 の表の
   `--root`・`--check-diff`・`--self-tests`・`--self-test` を持つ。除外の一覧（ファイル・行の中身・理由）はスクリプトの中に書き、2026-12-15 の時点では
   `tools/release/check-guards.sh` の自己試験がわざと作る偽の `ci.yml` の置換文（`has) sed "s#grep -qE …` の行）と、`tools/check-api-token-reads.sh` のヒアドキュメントの中の Python の正規表現（`get|head|post…`）を入れる。
   `--self-test` は場合ごとに `self-test: <名前> ok` を出す。場合の名前は `one-line`（1 行のパイプを拾う）・`multi-line`（行末の `|` で続くパイプを拾う）・
@@ -31,7 +31,7 @@
   `diff-sibling-ok`（D4 の表の 3 つの書き換えを通す）・`diff-sibling-bad`（`head` を `sed -n 1p` に替えた行・`awk` の `exit` を消しただけの行を落とす）・
   `diff-combined`（1 行に `grep -q` と `head` の書き換えが両方ある行（`install-check.sh:1392` の形）を通し、片方だけが規則の外の行を落とす）。
   検証: `bash -c 'out=$(bash openspec/changes/ch43-fix-pipefail-grep-q-race/scan-grep-q.sh --self-test 2>&1) || { printf "%s\n" "$out"; exit 1; }; for c in one-line multi-line sourced no-pipefail excluded quiet-long not-or diff-ok diff-bad diff-install-check endless-left head grep-m awk-exit diff-sibling-ok diff-sibling-bad diff-combined; do grep -qxF "self-test: $c ok" <<<"$out" || { echo "自己試験の場合が無い: $c"; exit 1; }; done'` rc=0
-- [ ] 1.2 直す前の木（main との分岐点の `tools/`）を洗い出し、230 行以上（`grep -q` が約 160 行・先に読み終える命令が約 100 行）を拾い、依頼の行・`.` で読まれる節・行をまたぐ否定の形・`head` の行・`awk` の `exit` の行を含み、
+- [x] 1.2 直す前の木（main との分岐点の `tools/`）を洗い出し、230 行以上（`grep -q` が約 160 行・先に読み終える命令が約 100 行）を拾い、依頼の行・`.` で読まれる節・行をまたぐ否定の形・`head` の行・`awk` の `exit` の行を含み、
   除外の行と pipefail の無い `tools/load-repeat.sh`・`awk` の外の `exit` しか無い `tools/check-satellite-boundary.sh:42` を含まないことを確かめる。
   拾った行の数と本数を `docs/changes/CH43.md` の「完了の判定」の 3. の括弧に書き足す。
   検証: `bash -c 'b=$(git merge-base origin/main HEAD) || exit 1; d=$(mktemp -d) || exit 1; trap "rm -rf \"$d\"" EXIT; git archive "$b" tools | tar -x -C "$d" || exit 1; out=$(bash openspec/changes/ch43-fix-pipefail-grep-q-race/scan-grep-q.sh --root "$d"); rc=$?; printf "%s\n" "$out" | tail -n 5; test "$rc" -eq 1 || exit 1; test "$(grep -c . <<<"$out")" -ge 230 || exit 1; for p in "^tools/release/install-check.sh:1874:" "^tools/check-immutable.d/202610241210_st29-satellite-credentials.sh:" "^tools/release/install-check.sh:133[78]:" "^tools/release/label.sh:626:" "^tools/release/install-check.sh:568:"; do grep -qE "$p" <<<"$out" || { echo "拾っていない: $p"; exit 1; }; done; if grep -E "^tools/load-repeat.sh:|^tools/release/check-guards.sh:[0-9]+: +has\) sed|^tools/check-api-token-reads.sh:|^tools/check-satellite-boundary.sh:42:" <<<"$out"; then echo "拾ってはいけない行を拾った"; exit 1; fi'` rc=0
