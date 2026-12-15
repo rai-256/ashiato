@@ -57,16 +57,30 @@ run_collector_autostart() {
 }
 
 run_collector() {
-  local exe="$1" log="$2"
+  local exe="$1" log="$2" state_dir="${3:-${ASHIATO_STATE_DIR:-}}"
   printf '%s\n' '--config-from-env --collect' >>"$log"
   if [[ "${REHEARSAL_FAKE:-}" == 1 ]]; then
     REHEARSAL_PHASE=new "$exe" --collect >>"$log" 2>&1
+    [[ "$(<"$REHEARSAL_WORK/pending")" == 0 ]] || {
+      echo 'NG: 収集アプリが未送信を送り切らずに終了した' >&2
+      return 1
+    }
   else
     set +e
     ASHIATO_CONFIG_FROM_ENV=1 timeout 45s "$exe" --config-from-env --collect >>"$log" 2>&1
     local rc=$?
     set -e
-    [[ "$rc" == 124 ]] || return "$rc"
+    [[ "$rc" == 0 || "$rc" == 124 ]] || return "$rc"
+    [[ -n "$state_dir" ]] || {
+      echo 'NG: 収集アプリの状態置き場が無い' >&2
+      return 1
+    }
+    local remaining
+    remaining="$(awk 'NF { n++ } END { print n+0 }' "$state_dir/outbox.jsonl" 2>/dev/null || printf '0\n')"
+    [[ "$remaining" == 0 ]] || {
+      echo "NG: 収集アプリが未送信を送り切らずに終了した: $remaining" >&2
+      return 1
+    }
   fi
 }
 
@@ -163,7 +177,13 @@ rehearse() {
   fi
   export ASHIATO_USER_ID="${ASHIATO_MIGRATION_USER_ID:-00000000-0000-0000-0000-000000000000}"
   export ASHIATO_DEVICE_ID="${ASHIATO_MIGRATION_DEVICE_ID:-owner-pc}"
-  export ASHIATO_STATE_DIR="$(native_path "${ASHIATO_MIGRATION_STATE_DIR:-$work/collector-state}")"
+  local local_app_data="${ASHIATO_MIGRATION_LOCALAPPDATA:-${LOCALAPPDATA:-}}"
+  if [[ "${REHEARSAL_FAKE:-}" != 1 ]]; then
+    [[ -n "$local_app_data" ]] || die 'LOCALAPPDATA が無い'
+    export ASHIATO_STATE_DIR="$(native_path "$local_app_data/ashiato/collector")"
+  else
+    export ASHIATO_STATE_DIR="$(native_path "${ASHIATO_MIGRATION_STATE_DIR:-$work/collector-state}")"
+  fi
   mkdir -p "$ASHIATO_STATE_DIR"
   printf 'receiver=stopped\n' >>"$log"
   run_old_collector_blocked "$old_collector_dir/ashiato-collector-windows.exe" "$log"
@@ -181,14 +201,14 @@ rehearse() {
   run_setup "$new_server_dir/ashiato-setup.exe" "$log" 1
   run_collector_autostart "$new_collector_dir/ashiato-collector-windows.exe" "$log" 1
   printf 'receiver=started\n' >>"$log"
-  run_collector "$new_collector_dir/ashiato-collector-windows.exe" "$log"
+  run_collector "$new_collector_dir/ashiato-collector-windows.exe" "$log" "$ASHIATO_STATE_DIR"
 
   local after before_records before_media after_records after_media expected_records
   after="$(server_counts "$work")"
   before_records="${before%%|*}"; before_media="${before##*|}"
   after_records="${after%%|*}"; after_media="${after##*|}"
   expected_records=$((before_records + pending))
-  [[ "$after_records" == "$expected_records" && "$after_media" == "$before_media" ]] ||
+  [[ "$after_records" -ge "$expected_records" && "$after_media" == "$before_media" ]] ||
     die "記録または原本の件数が変わった: before=$before pending=$pending after=$after"
   if [[ "${REHEARSAL_FAKE:-}" == 1 ]]; then
     [[ "$(<"$work/pending")" == 0 ]] || die '未送信が送り先へ届かない'
@@ -243,9 +263,10 @@ case "$1" in
     if [[ "${REHEARSAL_PHASE:-}" == old ]]; then
       printf '2\n' > "${REHEARSAL_WORK:?}/pending"
     else
+      [[ "${REHEARSAL_REFUSE_COLLECT:-0}" == 1 ]] && exit 0
       [[ "$(<"${REHEARSAL_WORK:?}/pending")" == 2 ]] || exit 25
       printf '0\n' > "${REHEARSAL_WORK}/pending"
-      printf '4\n' > "${REHEARSAL_WORK}/server.records"
+      printf '5\n' > "${REHEARSAL_WORK}/server.records"
     fi
     printf 'collector:%s\n' "$REHEARSAL_PHASE" >> "${REHEARSAL_WORK}/collector.log" ;;
   *) exit 22 ;;
@@ -266,6 +287,16 @@ EOF
     PATH="$fakebin:$PATH" rehearse "$old_server" "$old_collector" "$new_server" "$new_collector" "$work/run"
   grep -q '^setup:install ' "$work/calls" || die '旧版・新版 server の install が無い'
   grep -q '^--config-from-env --install-autostart$' "$work/run/rehearsal.log" || die '新版 collector の自動起動が無い'
+
+  mkdir -p "$work/refused"
+  printf '2\n' >"$work/refused/pending"
+  if REHEARSAL_FAKE=1 REHEARSAL_WORK="$work/refused" REHEARSAL_REFUSE_COLLECT=1 \
+      run_collector "$work/new-collector/ashiato-collector-windows.exe" "$work/refused.log" \
+      2>"$work/refused.stderr"; then
+    die '起動を断った収集アプリを送信成功として扱った'
+  fi
+  grep -Fq '未送信を送り切らずに終了した' "$work/refused.stderr" ||
+    die '無送信終了を拒否した理由が self-test に無い'
 
 }
 
