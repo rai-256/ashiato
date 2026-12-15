@@ -108,6 +108,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 7 @8c307df63e2715862600a795c3f0f3c880a54c9c）
 - 判定: ADDRESSED（re-review 8 @f994f800c142c5bc48a20bef403cf413ed48dbad）
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## R2. 手で呼ぶ `/tsukau` の席には `adb` が見えるのに、CH21.md と携帯の案内は「席の PATH に adb は無い」と書いたまま
 - 成果物: docs/changes/CH21.md / tools/tsukau/env-hook.sh / tools/tsukau/tsukau.json / docs/testing.md
@@ -121,6 +122,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 3 @948c903fff6bb339db51c364fbb298f3d2faa830）
 - 判定: ADDRESSED（re-review 7 @8c307df63e2715862600a795c3f0f3c880a54c9c）
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## R3. 処置を外した後も、docs/testing.md は無い処置（harness2 の確認バッチ）を指し、手順書の段落は候補を人間がどう扱うかを言わない
 - 成果物: docs/testing.md / tools/tsukau/verify-batch.sh
@@ -137,6 +139,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 7 @8c307df63e2715862600a795c3f0f3c880a54c9c）
 - 判定: ADDRESSED（re-review 8 @f994f800c142c5bc48a20bef403cf413ed48dbad）
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## R4. 11.3 の placed.json は閉じた依頼（#332・#333）を指し、12/11 の追記は生きている依頼の番号を逆に書いている
 - 成果物: openspec/changes/ch21-trial-use-before-verify/harness2-request.placed.json / harness2-request-seat-path.placed.json / docs/changes/CH21.md / tasks.md / proposal.md / design.md
@@ -150,6 +153,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 6 @a7423960e62e35020a9eb72ce51bd6a9626a2b06）
 - 判定: ADDRESSED（re-review 7 @8c307df63e2715862600a795c3f0f3c880a54c9c）
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## R5. Sandbox の外へ通す範囲の組み立ては、私用の範囲を含む広い範囲を落とさない
 - 成果物: tools/tsukau/env-hook.sh（net_rules）
@@ -163,6 +167,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 3 @948c903fff6bb339db51c364fbb298f3d2faa830）
 - 判定: ADDRESSED（re-review 7 @8c307df63e2715862600a795c3f0f3c880a54c9c）
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## R6. 作り直した確認バッチの手順書には、前の回の候補が「前の回で試した: <ID>（<tag>）」としか出ず、本人が見るバッチから候補が消える
 - 成果物: tools/tsukau/verify-batch.sh（cmd_render）
@@ -178,6 +183,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 7 @8c307df63e2715862600a795c3f0f3c880a54c9c）
 - 判定: ADDRESSED（re-review 8 @f994f800c142c5bc48a20bef403cf413ed48dbad）
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 
 ## R7. 「席が終わらなくても上限で打ち切る」の試験は、準備の `timeout` を外しても通る
@@ -194,6 +200,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 7 @8c307df63e2715862600a795c3f0f3c880a54c9c）
 - 判定: ADDRESSED（re-review 8 @f994f800c142c5bc48a20bef403cf413ed48dbad）
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## code-verify の結論
 - 結論: 申告と実測が不一致（7 件。R1〜R7。tasks の `[x]` 17 件のうち、この回に走らせた検証コマンドは全部 rc=0。ずれは、公開に出す題の形（R1）、12/11 に Task 12 を外したときの文書と番号の追随（R2〜R4）、外へ通す範囲の判定と試験（R5）、作り直した回に前の回の候補が出ないこと（R6）、準備の打ち切りを観測しない試験（R7）。R1〜R6 は前回の指摘で、コードは変わっておらず、この回に全部再現した）
@@ -235,6 +242,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 7 @8c307df63e2715862600a795c3f0f3c880a54c9c）
 - 判定: ADDRESSED（re-review 8 @f994f800c142c5bc48a20bef403cf413ed48dbad）
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## R9. The ready loop waits until both the web screen and the API `/healthz` respond. The check after the loop only looks at the web screen. If the API never becomes healthy within READY_WAIT_S, ready is still written and the seat starts. Fix: after the loop, also require `curl -sf http://127.0.0.1:$api/healthz`, and fail (stop_stack; exit 1) if it does not answer.
 - 成果物: tools/tsukau/env-hook.sh:154
@@ -247,6 +255,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 3 @948c903fff6bb339db51c364fbb298f3d2faa830）
 - 判定: ADDRESSED（re-review 7 @8c307df63e2715862600a795c3f0f3c880a54c9c）
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## R10. This script disables only 'Container: allow outbound' and then sets DefaultOutboundAction Block. Windows' built-in outbound Allow rules (Core Networking DNS/IPHTTPS/DHCP etc., any remote address) stay enabled. In Windows Firewall an explicit Allow rule beats the default action, so 'all' mode does not block all outbound traffic, and 'allow-external' allows more than GitHub. Fix: disable or remove every enabled outbound Allow rule that is not in the tsukau group, then check that none is left (as already done for the Container rule).
 - 成果物: tools/tsukau/pc/block.ps1:13
@@ -281,6 +290,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 3 @948c903fff6bb339db51c364fbb298f3d2faa830）
 - 判定: ADDRESSED（re-review 7 @8c307df63e2715862600a795c3f0f3c880a54c9c）
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## R13. When the inner script throws, `$text` is replaced with only the exception, so all output printed before the throw is lost. The `$text = & ... | Out-String` assignment never completes. Fix: collect output in a variable or file as it streams (for example via `Tee-Object` or `try { ... } catch` that appends), then add the error after it.
 - 成果物: tools/tsukau/pc/wrap.ps1:13
@@ -299,6 +309,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 処置: fixed 7.1 — `run_ps` は引数を共有フォルダ内の UTF-8 BOM 付きファイルへ 1 行ずつ書き、wrap.ps1 が `ReadAllLines` で復元する。`wsb exec -c` には生成済みの安全なファイル名だけを渡す。
 - 判定: ADDRESSED（re-review 1 @9bb937edd9854645123dd19bffae0ba5f5c73b61）
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## settle_review（re-review 1 @9bb937e）: 処置の直しが新しく壊したもの
 
@@ -333,6 +344,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 4 @9413e8cf35bcca73f5b94c2d9d165c924028fd24）
 - 判定: ADDRESSED（re-review 5 @a6476032c5948381d7cc36f64053789a0ff0af2b）
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## R18. 候補の扱い方の案内はこの回に呼んだ段落にしか付かない。前の回の候補だけを載せる段落に付かず、spec.md:216 を満たさない。
 - 成果物: tools/tsukau/verify-batch.sh
@@ -347,6 +359,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 7 @8c307df63e2715862600a795c3f0f3c880a54c9c）
 - 判定: ADDRESSED（re-review 8 @f994f800c142c5bc48a20bef403cf413ed48dbad）
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## R19. 手で呼ぶ席に「端末を触らない」と言うが、同じ節は phone.sh で触れと案内している。手で呼んだ携帯の席が phone.sh まで使わずに終わりうる。
 - 成果物: tools/tsukau/env-hook.sh
@@ -358,6 +371,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 3 @948c903fff6bb339db51c364fbb298f3d2faa830）
 - 判定: ADDRESSED（re-review 7 @8c307df63e2715862600a795c3f0f3c880a54c9c）
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## R20. R13・R14 の新しい chk は台本の文字列を grep するだけで、振る舞いを見ていない。R13 が直っていないのに通り、R14 の「空白とメタ文字が保たれる」も確かめていない。
 - 成果物: tools/tsukau/env-hook.sh
@@ -369,6 +383,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 3 @948c903fff6bb339db51c364fbb298f3d2faa830）
 - 判定: ADDRESSED（re-review 7 @8c307df63e2715862600a795c3f0f3c880a54c9c）
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## settle（2026-12-12）
 
@@ -416,6 +431,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 4 @9413e8cf35bcca73f5b94c2d9d165c924028fd24）
 - 判定: ADDRESSED（re-review 5 @a6476032c5948381d7cc36f64053789a0ff0af2b）
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## R23. 携帯の案内は手で呼ぶ席でも phone.sh で端末を操作してよいと書くが、docs/changes/CH21.md:54 と docs/testing.md:179 は「端末を触らない」のままで食い違う
 - 成果物: tools/tsukau/env-hook.sh
@@ -426,6 +442,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 3 @948c903fff6bb339db51c364fbb298f3d2faa830）
 - 判定: ADDRESSED（re-review 7 @8c307df63e2715862600a795c3f0f3c880a54c9c）
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## settle（2026-12-12, re-review 2）
 
@@ -443,6 +460,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 4 @9413e8cf35bcca73f5b94c2d9d165c924028fd24）
 - 判定: ADDRESSED（re-review 5 @a6476032c5948381d7cc36f64053789a0ff0af2b）
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## settle_review（re-review 4 @9413e8c）: 処置の直しが新しく壊したもの
 
@@ -453,6 +471,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 処置: fixed D12 —— IPv6 は圧縮形なら `::`、展開形なら少なくとも 3 個の区切りを必須にして、`12:34:56` は公開の題として残す自己試験を加えた。
 - 判定: ADDRESSED（re-review 5 @a6476032c5948381d7cc36f64053789a0ff0af2b）
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## settle（2026-12-12, re-review 4）
 
@@ -506,6 +525,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 処置: fixed 5.1 —— 再現した（監督役の `os.killpg(child.pid, signal.SIGTERM)` を SIGKILL に替えても、直す前の自己試験は prep2・prep2b とも ok のままだった）。自己試験に prep2c を足した: 上限 2 秒・猶予 20 秒で、verify-batch の偽の台本が TERM の trap で `batch-term` を書き（片付けの代わり）、前面の `timeout --foreground` の内側の子が TERM の trap で `inner-term` を書く。両方の印が書かれることと rc=0 を見る。いまの verify-prep.sh で `verify-batch --self-test: ok`、SIGTERM を SIGKILL に替えた版では `NG: 上限で verify-batch へ TERM が届く（片付けが走る）` と `NG: 上限で内側の timeout の子へも TERM が届く` で落ちることを確かめ、元に戻した。
 - 判定: ADDRESSED（re-review 8 @f994f800c142c5bc48a20bef403cf413ed48dbad）
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## final review（5ebfc81..99ef961）
 
@@ -517,6 +537,7 @@ final reviewer（`code-reviewer.md`。全 84 commit。自己試験 3 本と `che
 - kind: technical
 - 処置: fixed 8.1 —— 再現した（いまのコードで本物の Sandbox の 8.1 は走っていなかった）。走らせ直した 1 回目（HEAD a75bf39f6）は FAIL: 塞ぐ前は 4 つの口に届き、塞いだ後は tail4・tail6・lan・ll が blocked で ext（GitHub）は reach、サーバのインストールも server=ok まで通ったが、connect の後の決め打ち 5 秒では利用者のセッションがまだ無く、ExistingLogin の exec が台本を走らせずに空で返って収集アプリを起こせなかった（R13 の wrap.ps1 は throw しても必ず出力を書くので、空の出力は wrap.ps1 が起きていない印）。手で立て直した回は通ったので毎回ではない。env-hook.sh を、副作用の無い `pc/session.ps1` が `session=ready` を返すまで待ってから収集アプリを起こすように直した（既定 30 回・約 2 分。応えなければ断る。自己試験に「3 回目に応えたら起こす」「応えないままなら起こさず断る」を足した。本物の Sandbox で session.ps1 が session=ready を返すことも確かめた）。直した後の `scripts/verify-run 8.1` は PASS（HEAD fa3e51465。R10 の後の block.ps1 でも GitHub の DNS と HTTPS・wsb exec の道が保たれ、片付けで Sandbox が残らない）。13.1・5.1・9.1 も同じ HEAD で PASS
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## R31. IMP-05 の「リリースの前に判断し直す」の材料が無くなった。agreement.json:10-18 の IMP-05 は `release: recheck` で、判断し直すのは「CH21 の merge の前（下流の実地の 1 回 real-run の journal を見たとき）」（deep.md:96,114,163 も同じ）。12/11 に Task 12 と `tools/tsukau/real-run.sh` を外した（tasks.md:284-286）ので、見る journal は出ない。残るリスク（agreement の residual: merge すると次の確認バッチから席が呼ばれ、切り替える口が無い。席がホストで `.env` や確認バッチの DB を読みうる）は変わらない。journal 無しで判断し直すことを merge の判断材料として本人に示し、recheck の材料を替えたことを deep.md か agreement.json に記録する（Important。計画の側の問題）
 - 成果物: openspec/changes/ch21-trial-use-before-verify/deep.md, openspec/changes/ch21-trial-use-before-verify/agreement.json
@@ -530,6 +551,7 @@ final reviewer（`code-reviewer.md`。全 84 commit。自己試験 3 本と `che
 - kind: technical
 - 処置: fixed 13.1 —— 再現した（`check_scenarios.py` が env-hook.sh に spec に無い Scenario を指す印の警告を出す。R20 の 2 件のほか、同じ形の 2 件（API の起動待ち・起動結果に id が無い）も出ていた）。4 か所の `# Scenario:` を `# 試験（spec の Scenario ではない）:` の注釈にした。`check_scenarios.py` は env-hook.sh の警告 0 件・`scenarios: OK`、`grep -c "^ *# Scenario: " tools/tsukau/env-hook.sh` は 69（Task 9 の下限 59 以上）
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## R33. PC の組み立て（verify-batch.sh:537）は `--foreground` の無い素の `timeout` で呼ぶ。素の `timeout` は自分の process group を作るので、監督役の TERM は組み立てに届かず、bash の trap は組み立てが終わるまで遅れ、猶予の後の KILL で batch だけが死ぬ。`build-pc.sh` と Windows 側の cargo、`$WORK` が残る。外側の上限がこの区間に落ちることは無く、外から TERM・HUP・INT が来たときだけ起きる。席の呼び出しと同じく `--foreground` にそろえる（Minor。R21 の補足）
 - 成果物: tools/tsukau/verify-batch.sh
@@ -537,6 +559,7 @@ final reviewer（`code-reviewer.md`。全 84 commit。自己試験 3 本と `che
 - kind: technical
 - 処置: fixed 5.1 —— verify-batch.sh の PC の組み立ての `timeout` を `timeout --foreground` にした。組み立てが前面にいる間も監督役の TERM が build-pc.sh に届き、build-pc.sh は（R35 の直しで）背景で待つので trap がすぐ走り、Windows 側のプロセスを止めて終わる
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## R34. Task 12 を外した後も古い記述が残る: design.md:172「それまで main に入らない。その間、確認バッチで席は回らない」、design.md:217,223 の `real-run.sh`（もう無い）、tasks.md の Global Constraints の「準備の全体の上限 9,360 秒」（いまは外側 9960・内側 9360）。docs/briefs/CH21-issue.md の完了の判定も `tools/tsukau/real-run.sh` と Task 12.2 の `seat_hide` を挙げたまま（Minor）
 - 成果物: openspec/changes/ch21-trial-use-before-verify/design.md, openspec/changes/ch21-trial-use-before-verify/tasks.md
@@ -544,6 +567,7 @@ final reviewer（`code-reviewer.md`。全 84 commit。自己試験 3 本と `che
 - kind: technical
 - 処置: fixed D18 —— design.md:172 に「Task 12 を外したのでこの制約はもう無い」を、D18 の実地の段落（real-run.sh）の前に「外す前の計画の記録。台本は消した」を足した。design.md:110・391 と tasks.md の Global Constraints の上限を「席の部分 9,360 秒・外側の監督役 9,960 秒（片付けの猶予 600 秒）」に直した。docs/briefs/CH21-issue.md は `issue_body.py CH21` で作り直し、real-run.sh と Task 12.2 の行が消えた（docs/briefs は git が無視する生成物で、merge_gate も貼り直す）
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## R35. build-pc.sh に Task 1 の Minor が残る: (1) rsync が git の無視する追跡外のファイル（`.claude/settings.local.json` など。`.env` は除外済み）も `C:\dev\ashiato2-tsukau-build\src` に写す（:35。`--filter=':- .gitignore'` か `git ls-files` で絞る）、(2) `timeout` は WSL 側の cmd.exe しか殺さず、同時の 2 回を防ぐ錠も無い（:63）、(3) 環境変数の `RUSTFLAGS` が `.cargo/config.toml` の target の rustflags を上書きする（:59。いまは同じ値で害は無い）（Minor。T1 F1〜F3）
 - 成果物: tools/tsukau/build-pc.sh
@@ -551,6 +575,7 @@ final reviewer（`code-reviewer.md`。全 84 commit。自己試験 3 本と `che
 - kind: technical
 - 処置: fixed 1.1 —— (1) rsync に `--filter=':- .gitignore'`・`--delete-excluded`（写し側の .git は `P` で守る）と `.claude/settings.local.json`・`.superpowers/` の除外を足した。手元の木で同じ rsync を空の置き場へ走らせ、`.superpowers` と `docs/briefs` が写らず写し側の `.git` が残ることを確かめた。(2) WSL 側の `/tmp/ashiato2-tsukau-build.lock` の flock で同時の 2 回を止め、組み立ては背景で走らせて wait で待ち、上限（rc=124）と TERM・INT・HUP で、命令行に `ashiato2-tsukau-build` を持つ Windows のプロセスを `taskkill /T /F` で木ごと止める。(3) `RUSTFLAGS` を空にし、`.cargo/config.toml` の target の rustflags（crt-static）が効くようにした。本物の組み立ては 8.1（R30）で通した
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## R36. public-title.sh に Task 2 の Minor が残る: (1) 題の中の単独の `\r` で行が 1 つ増える（2 行の入力が 3 行で出た。準備の道は行数の不一致で全部伏せるので伏せすぎになるだけ）。題の分け方が 4 か所に重複（:43,79,91,121）、(2) `flag_by_checks` の `$work` に trap が無い（:80,114）、(3) `.env` の行内の注釈（`K=v # 注`）が値に入り、値が素通しになる（:52。いまの `.env` と `.env.example` に該当行は 0 件で潜在）（Minor。T2 F2〜F4・F6）
 - 成果物: tools/tsukau/public-title.sh
@@ -558,6 +583,7 @@ final reviewer（`code-reviewer.md`。全 84 commit。自己試験 3 本と `che
 - kind: technical
 - 処置: fixed 2.1 —— (1) 再現した（直す前の版で `a\rb` を含む 2 行が 3 行で出た）。題の読み方を `PY_TITLES` の `read_titles`（`newline=""` で \n だけで分ける）1 つにして 4 か所で使う。(2) `flag_by_checks` の作業ツリーを題のファイルと同じ一時の置き場（public_title の trap RETURN・EXIT が消す）の下に作る。(3) 再現した（直す前の版で `TOKEN=inline-secret-value # 注` の値が素通しだった）。引用しない値は ` #` の前を、引用した値は閉じる引用符までを値とし、行全体も伏せる側に残す。自己試験に 2 つ足し、`public-title.sh --self-test` は 14 件 OK
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## R37. verify-batch.sh に Task 3・4 の Minor が残る: (1) 非 UTF-8 の文書で `UnicodeDecodeError`（`except OSError` で捕まらない）になり `--scopes` が落ち、その回の席が全部「呼べなかった」になる、(2) ID の正規表現 `(^|/)(st|ch)([0-9]+)-`（:121）が `fix/st12-`・`st123-` も通す、(3) `cmd_render` は席が落ちても「直した候補を確かめ直した」を付ける（`kind=="called"` しか見ない）、(4) `--scopes` が落ちたときの仮の行が目録の scope に `{"id":"x","title":"x"}` で載る、(5) `HIDDEN_TITLE`/`HIDDEN_TITLE_FALLBACK` と `RECHECK_PREFIX`/`PYLIB_RECHECK_PREFIX` が二重定義、(6) 自己試験の偽の `init.py`・`build-pc.sh` が受けた引数を記録しない（Global Constraints）、(7) `real-check-seat-path`（:644）が本物の `claude -p` の残す `$TMPDIR/claude-<uid>` を消さない、(8) 「非 0 で終わったが標準出力はある」場合の試験が無い（Minor。T3 F2・F4、T4 F1〜F3・F5・F6、T5 F1）
 - 成果物: tools/tsukau/verify-batch.sh
@@ -565,6 +591,7 @@ final reviewer（`code-reviewer.md`。全 84 commit。自己試験 3 本と `che
 - kind: technical
 - 処置: fixed 4.1 —— (1) 範囲の文書を `errors="replace"` で読む。(2) ID の正規表現を `^feat/(st|ch)([0-9]{2})-` にした（試験: 非 UTF-8 の CH37 は範囲に入り、`fix/st12-`・`feat/st123-` は入らない）。(3) 「確かめ直した」は state が ran のときだけ付ける（試験: 落ちた確かめ直しには付かない）。(4) `--scopes` が落ちた回は仮の行を作らず、3 つとも範囲を空のまま「席を呼べなかった」にする（試験: 目録の scope は [] 3 つ）。(3)(4) は直す前の振る舞いに戻すと 2 つの試験が NG になることを確かめた。(5) 伏せた題と確かめ直しの頭は bash の 1 か所で決め、python には py() が環境で渡す。(6) 偽の init.py と build-pc.sh が受けた引数を記録し、`--worktree <席の作業ツリー>` と置き場 1 つを確かめる。(7) real-check-seat-path は claude -p の TMPDIR を消す置き場の中に向ける。(8) 偽の席の台本に FAKE_RC を効かせ、rc=1 でも最後の行が done なら「席が自分で終えた」・ran になる試験を足した。`verify-batch.sh --self-test` は ok
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## R38. env-hook.sh に Task 6〜10 の Minor が残る: (1) 手で呼んだ経路は組み立てと 600 秒の起動待ちで ready_timeout_s の 900 秒を越えうる、(2) 目録を作らないことの確かめが `$repo/dist` しか見ない（:1014）、(3) compose の `down -v` は木があるときだけ（:205）、(4) `FAKE_PS_FAIL` を設定する試験が無く `FAKE_SHARE_DEFAULT` は未使用（:1108,1119）、(5) `real_check_pc`・`real_check_android` は失敗しても trap RETURN が置き場を消し、NG の文が指す `up.out` が残らない、(6) ready が置かれずに抜けたとき背景の up（`up_pid`）を kill しない（:1668,1757）、(7) 箱が先に死んで `box.pid` が使い回されると `box_sweep` が無関係の網の名前空間のプロセスを止めうる（:619,657）、(8) エミュレータの port の空きをホストの `ss` で見ている（箱の中で待ち受けるので意味が無い）、(9) NG の直後に成功の行も無条件に出る（:1787-1795）、(10) `xml`・`xy` が local でなく `out` を 2 つの意味に使い回す（Minor。T6 F2・F4・F5、T7 F3、T8 F3・F4、T9 F2・F3、T10 F3・F4・F6）
 - 成果物: tools/tsukau/env-hook.sh
@@ -572,6 +599,7 @@ final reviewer（`code-reviewer.md`。全 84 commit。自己試験 3 本と `che
 - kind: technical
 - 処置: fixed 9.1 —— (1) 起動待ちを READY_WAIT_S と ready_timeout_s（900）の残りの短いほうにした（試験: 残り 2 秒なら 60 秒待たずに打ち切る）。(2) 目録の確かめを <repo> と試験の置き場の全体の `verify-*/tsukau.json` に広げた。(3) 木が無くても project の名前だけで `compose down -v` を呼び、印の volume も消す（試験を足した）。(4) `FAKE_SHARE_DEFAULT` を外し、`FAKE_PS_FAIL` で手元の網の口の名前で断る試験を足した。(5) real_check_pc・real_check_android は NG のとき置き場を残して場所を出す。(6) ready が置かれないときは背景の up を止めてから片付ける。(7) 箱を作ったときの網の名前空間を `<state>/box.ns` に残し、片付けは PID の名前空間が違えば箱の中を掃かず止めもしない（試験: 違う名前空間の PID は生き、down は rc=0。直す前は止めていた）。(8) エミュレータの port の空きを箱の中の ss で見る。(9) 成功の行は確かめが通ったときだけ出す。(10) `xml`・`xy` を local にし、`out` の使い回しを `shot`・`ui_ok` に分けた。`env-hook.sh --self-test` は 79 件 OK
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## R39. PC の相手の台本に Task 7・8 の Minor が残る: (1) インストーラにも `wsb exec`（pc.sh:43）にも上限が無い（ready_timeout_s で頭打ちにはなる）、(2) `pw.txt` は drvfs の上に置くので umask が効かない、(3) 診断の行 `encoding: out=…` が残る（install-server.ps1:19）、(4) `wsb_bin` が verify-batch.sh・env-hook.sh・pc.sh の 3 か所に重複し（R8 で 3 つ目が増えた）、`ls …/Users/*/… | head -1` は利用者が複数いると他人の wsb.exe を選びうる（Minor。T7 F6・F8、T8 F6・F7）
 - 成果物: tools/tsukau/pc.sh, tools/tsukau/pc/install-server.ps1
@@ -579,6 +607,7 @@ final reviewer（`code-reviewer.md`。全 84 commit。自己試験 3 本と `che
 - kind: technical
 - 処置: fixed 7.1 —— (1) pc.sh の `wsb exec` を `timeout`（既定 900 秒）で包み、install-server.ps1 のインストーラは Start-Process と WaitForExit(600 秒)で待って、越えたら `taskkill /T /F` で止めて断る（引用・rc・打ち切りは Windows の PowerShell で findstr と ping を代わりに確かめた）。(2) 反証: 共有のフォルダは drvfs で umask は効かないが、pw.txt の中身はこの回だけの乱数（本人のパスワードではない）で、台本が読んだらすぐ消し、こちらも成否に依らず消す。効かない umask の行を外し、守りをコメントに書いた。(3) 診断の `encoding:` の行を消した。(4) `wsb_bin` を `tools/tsukau/wsb-bin.sh` 1 つにして 3 つの台本が source し、PATH に無ければ cmd.exe の `%LOCALAPPDATA%`（いまの Windows の利用者）の WindowsApps を見る（`/mnt/c/Users/*` を総なめにしない）。本物の Sandbox は 8.1（R30）で通した
 - 判定: ADDRESSED（re-review 9 @6fd9ba9843b2bffec3a2054e43450ee3323e9430）
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## final review（5ebfc81..604ae6a）
 
@@ -595,6 +624,7 @@ final reviewer の 2 回目（`code-reviewer.md`。settle R30〜R39 の直しが
 - 根拠: tools/tsukau/pc.sh:43、.harness2/scripts/tsukau.py:354-372,456-458
 - kind: technical
 - 処置: fixed D4 —— `pc.sh` と PC の build は `timeout --foreground` を使い、偽の `wsb exec` を戻さない自己試験を加えた。
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## R42. R38(1)・R39(1) の直しに小さな点が残る:
 - (a) `TSUKAU_PC_EXEC_LIMIT_S`（pc.sh:43）と `TSUKAU_BUILD_PC_LOCK`（build-pc.sh:36）は、どこからも設定されない環境変数の口で、名前も Global Constraints の `TSUKAU_TEST_` の規約から外れる
@@ -608,18 +638,21 @@ final reviewer の 2 回目（`code-reviewer.md`。settle R30〜R39 の直しが
 - 根拠: tools/tsukau/pc.sh:43、tools/tsukau/build-pc.sh:36、tools/tsukau/pc/install-server.ps1:28-31、tools/tsukau/env-hook.sh:32、tools/tsukau/tsukau.json（`ready_timeout_s`）、.superpowers/sdd/ch21-task-7/task-7-findings.md（F6）
 - kind: technical
 - 処置: fixed D4 —— 外から設定される非テスト用の上限・lock の口を除き、ready の上限は `tsukau.json` から読む。インストーラは時間切れでも一時ファイルを消す前に出力を返す。
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## R43. env-hook.sh:731 の `readlink … >"$STATE/box.ns" 2>/dev/null || true` は、readlink が落ちても空の box.ns を残す。box.ns が空だと `box_mine_alive` は偽になり、`down_android` は箱を止めず、残りにも数えずに rc=0 で終わる（失敗したときに開いたまま残る向き）。直前で `box_alive` を確かめているので、起きる見込みは薄い。readlink が通ったときだけ書くか、空の box.ns を「box.ns が無い」と同じに扱う（Minor）
 - 成果物: tools/tsukau/env-hook.sh
 - 根拠: tools/tsukau/env-hook.sh:731,676-692
 - kind: technical
 - 処置: fixed D35 仮 —— `box.ns` は名前空間を読めた場合だけ原子的に書き、読めない・空なら片付け前に UNAVAILABLE で止める。
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## R44. 8.1 で測った前提「connect の直後は、ExistingLogin の exec が数秒のあいだ走らない」は、コードの注釈（env-hook.sh:522-524）と R30 の処置にしか書かれていない。premises.md と design.md:66（「窓を開く前は ExistingLogin で走らず」）に 1 行ずつ足す（Minor）
 - 成果物: openspec/changes/ch21-trial-use-before-verify/premises.md, openspec/changes/ch21-trial-use-before-verify/design.md
 - 根拠: tools/tsukau/env-hook.sh:522-524、openspec/changes/ch21-trial-use-before-verify/design.md:66
 - kind: technical
 - 処置: fixed D4 —— connect 直後の ExistingLogin が数秒間空で返る実測を premises と D4 に残した。
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## R45. Task の指摘のうち、R35〜R39 にも入っておらず、HEAD でもまだ当てはまるもの:
 - (1) T2 F5: public-title.sh:261-263 の `${long:0:80}` はロケールに依存する。`LC_ALL=C` にすると `--self-test` が「NG 整形の出力が違う」で落ちることを再現した。期待値は Python で作る
@@ -633,6 +666,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 根拠: tools/tsukau/public-title.sh:261-263、tools/tsukau/env-hook.sh:241,1884、tools/tsukau/pc/install-server.ps1:41,46、.superpowers/sdd/ch21-task-2/task-2-findings.md、.superpowers/sdd/ch21-task-7/task-7-findings.md、.superpowers/sdd/ch21-task-8/task-8-findings.md、.superpowers/sdd/ch21-task-9/task-9-findings.md、.superpowers/sdd/ch21-task-10/task-10-findings.md
 - kind: technical
 - 処置: fixed D22 仮 —— public-title の Unicode 切り詰め期待値を Python で作り、PC の server port を共有ファイルに一元化した。D22 の実際の emulator 引数を design に記録し、画面確認の再試行で毎回 `am start` しない。
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## code-verify 第 3 回（2026-12-15。HEAD 55dfd2daf）
 
@@ -705,6 +739,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - kind: technical
 - 提案: 比べる args のファイルは、通し番号で決め打ちせず、その呼び出しが書いたもの（直前に数えた番号＋1、または中身で探す）から取る。settle の処置は自己試験 3 本の rc を処置の記録に書く
 - 処置: fixed 14.1 —— args の比較対象を通し番号で決め打ちせず、最後に偽の wsb が書いたファイルから取るようにした。
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## R47. 「PC の口の wsb exec が戻らなくても…プロセス組に残らない」の試験は、文字列の grep で `--foreground` を見ているだけで、プロセス組に残らないことを観測していない。さらにこの印は spec に無い Scenario を指し、警告が 1 件に戻った（R32 の再発）
 - 成果物: tools/tsukau/env-hook.sh / tools/tsukau/pc.sh
@@ -712,6 +747,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - kind: technical
 - 提案: 印を普通の注釈にするか、spec に Scenario を足す。観測するなら、呼んだ側のプロセス組に killpg を送り、偽の wsb がその後に生きていないことを見る
 - 処置: fixed design.md —— Scenario 印を外し、timeout 後に偽 wsb の PID が残っていないことを自己試験で観測するようにした。
+- 判定: NOT ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）: env-hook.sh の新しい試験は rc=124 と PID が残らないことだけを見る。素の timeout でも通るので、--foreground を外しても落ちない。プロセス組に残らないことは観測していない
 
 ## R48. R43（box.ns）と R45 の 2（server-port.txt）の直しを戻しても、自己試験は通る
 - 成果物: tools/tsukau/env-hook.sh / tools/tsukau/pc/install-server.ps1
@@ -719,6 +755,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - kind: technical
 - 提案: 偽の readlink（または読めない box.pid）で ready に UNAVAILABLE= が出ることを見る試験と、偽の wsb の共有に `pc/server-port.txt` があることを見る試験を 1 つずつ足す
 - 処置: fixed design.md —— box と子プロセスに起動時の `/proc` starttime を記録し、記録と一致しない PID には片付けで信号を送らない側へ寄せた。
+- 判定: NOT ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）: B2（box.ns を読めなくても通る）と B5（server-port.txt を共有へ写さない）を戻したときに落ちる試験が diff に無い。starttime 照合を足しただけ
 
 ## R49. Task 14 の PASS は 2 度目の試しで取れた。1 度目の失敗（回 3 で DB の port が `address already in use`）は、誰がその port を持っていたかを特定していない。2026-12-12 の FAIL は、2 本の real-check-android が同じ port で並走していた疑いがある
 - 成果物: tools/tsukau/env-hook.sh / openspec/changes/ch21-trial-use-before-verify/evidence.jsonl / .superpowers/sdd/ch21-task-14/task-14-report.md
@@ -726,6 +763,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - kind: technical
 - 提案: 12/12 の並走と 12/15 の回 3 の観測を premises.md か design D35（仮）に 1 行ずつ残す。port は `ss` だけで選ばず、compose の bind が落ちたら 1 回だけ別の port で取り直す（並走する回どうしでも重ならない）
 - 処置: fixed premises.md —— 2 回の並走と 12/15 の bind 失敗・再実行の観測を premises.md に記録し、確かめられない回は UNAVAILABLE で止まることを明記した。
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## R50. 準備の外側の上限を外す退行は、自己試験では落ちずに止まる。CI の `rust` の job には `timeout-minutes` が無い
 - 成果物: tools/tsukau/verify-batch.sh / tools/verify-prep.sh / .github/workflows/ci.yml
@@ -733,6 +771,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - kind: technical
 - 提案: `run_part` を試験の側の `timeout`（例: 上限＋猶予＋10 秒）で包み、越えたら「上限で打ち切らない」の NG にする。`rust` の job に `timeout-minutes` を置く
 - 処置: fixed 5.1 —— CI の rust job に 30 分の上限を置き、確認バッチの外側には既存の 9,960 秒の上限と監督役を残した。
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## code-verify の結論
 - 結論: 不一致（5 件。R46・R47・R48・R49・R50。どれも Minor で、完了の判定を覆すものは無い。この回に本物の Sandbox で 8.1 を HEAD のまま走らせ、PASS した。R30 の懸念は解けた。R31 の Q-S1 は本人の答え待ちのまま）
@@ -762,6 +801,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - loss: exported
 - 提案: `cmd_cands` と `cmd_filter_tried` で `id` を `^C[0-9]{1,4}$` に限り、外れた行は `id` を `C?` に替えるか候補ごと「（題は手元の結果に）」にする。自己試験に「`id` がパスの形の `result.json` でも段落にパスが出ない」を 1 本足す
 - 処置: fixed D38 仮 —— 現在・前回の候補 ID を `C` と 1〜4 桁の数字だけに制限し、外れる値を `C?` に丸めた。手元の目録と候補件数は残す。
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## /code-review（5ebfc81..8eee34d）
 
@@ -773,6 +813,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D3 —— `wsb start` が成功した時点で起動前一覧と started 印を残し、ID を確定できない場合は down が新しい Sandbox を残りとして報告する。
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## R53. down_android kills PIDs read from the state files without checking that they still belong to this run. `emu_stop_own` sends TERM/KILL to `EMU_PID` from `emu.pid` and its descendants. The adb/`emu kill` step only checks `box_alive`, not `box_mine_alive`. `stop_stack` sends a signal to the process group of `-$(stack.pid)`. The box.ns check (R38-7) protects only `box_sweep`. Fix: before signalling, check that each PID is still the process this run started (for example `/proc/<pid>/cmdline` contains `-avd ashiato-tsukau-api35`, or the start time matches what was recorded). Use `box_mine_alive` before calling `box_adb`.
 - 成果物: tools/tsukau/env-hook.sh:867
@@ -780,6 +821,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D22 —— stack・box・emulator・socat の PID と `/proc` starttime を記録し、一致しない PID を止めず、adb も自分の box に限った。
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## R54. phone.sh treats the box as valid when only `kill -0` succeeds on box.pid. It does not compare `/proc/$BOX/ns/net` with `$STATE/box.ns` the way env-hook's `box_is_ours` does. If the box has died and its PID was reused, `nsenter --user --net --target` enters some other process's namespaces, and adb runs there. That breaks the promise that phone.sh only reaches this run's isolated box. Fix: compare `readlink /proc/$BOX/ns/net` with `$STATE/box.ns`, and stop with an error if they differ.
 - 成果物: tools/tsukau/phone.sh:34
@@ -787,6 +829,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D25 —— phone.sh でも box.pid の net namespace を box.ns と照合し、不一致なら adb を呼ばずに止める。
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
 
 ## R55. The PC collector's log is never saved before the Sandbox is closed. down_pc runs collect-logs.ps1 with `-r System`, so `$env:APPDATA` is the SYSTEM profile (`C:\Windows\system32\config\systemprofile\AppData\Roaming`). start-collector.ps1 runs as ExistingLogin and puts `ASHIATO_STATE_DIR` and collector.log under the logged-in user's `%APPDATA%\ashiato`. Fix: have start-collector.ps1 write its resolved state path into the share (or use a fixed path such as `C:\tsukau\collector-state`), and make collect-logs.ps1 copy from that path. Another option is to run collect-logs as ExistingLogin for that part.
 - 成果物: tools/tsukau/pc/collect-logs.ps1:12
@@ -794,3 +837,21 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed D3 —— ExistingLogin が解決した収集アプリの state path を共有へ書き、System の collect-logs が同じ path から collector.log を写す。
+- 判定: ADDRESSED（re-review 10 @3e7295db4cc61115dad7137f3b1835620ba15f44）
+
+## settle_review（re-review 10 @3e7295d）: 処置の直しが新しく壊したもの
+
+## R56. R52 の新しい分岐（wsb start は成功したが id が出ず一覧にも無い。down が sandbox:unknown を残りとして報告する）を走らせる試験が無い。偽の wsb に口を足しただけで、使う chk が無い。
+- 成果物: tools/tsukau/env-hook.sh（FAKE_START_NO_LIST）
+- 根拠: tools/tsukau/env-hook.sh（FAKE_START_NO_LIST）（re-review 10 の New Breakage。Minor）
+- kind: technical
+
+## R57. R53 の starttime 不一致のとき信号を送らないことを確かめる試験が無い。既存の down の試験は、一致する値を書き足して通るようにしただけ。
+- 成果物: tools/tsukau/env-hook.sh（pid_is_ours）
+- 根拠: tools/tsukau/env-hook.sh（pid_is_ours）（re-review 10 の New Breakage。Minor）
+- kind: technical
+
+## R58. EMU_START が空なら starttime を照合せず PID だけを信じる。emu.start が欠けた回は、従来の弱い判定に戻る。
+- 成果物: tools/emulator-start.sh（emu_pid_is_ours）
+- 根拠: tools/emulator-start.sh（emu_pid_is_ours）（re-review 10 の New Breakage。Minor）
+- kind: technical
