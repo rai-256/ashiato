@@ -1,0 +1,26 @@
+{
+  "status": "accepted",
+  "digest": "a7b6cc27d68b7453842340e968f225c83a65be2aec72c75d31c5b5ff643fddd5",
+  "head": "7b53e679b9959c5dbba2f110e54fddb03d321984",
+  "answers": "deep-answers-1.txt",
+  "picked": "合意する",
+  "notes": [],
+  "at": "2026-12-15T10:11:57Z",
+  "minor_accepted": [
+    {
+      "id": "IMP-01",
+      "severity": "medium",
+      "title": "隠れていた違反で、この change の merge が止まりうる"
+    },
+    {
+      "id": "IMP-02",
+      "severity": "medium",
+      "title": "後から merge された change の同じ形が残る"
+    },
+    {
+      "id": "IMP-03",
+      "severity": "medium",
+      "title": "Windows の Git Bash で直るかは確かめていない"
+    }
+  ]
+}
