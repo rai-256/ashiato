@@ -1,0 +1,144 @@
+{
+ "format": 2,
+ "title": "CH43 の深掘り",
+ "subtitle": "CI のスクリプトの pipefail と grep -q の競合を直す",
+ "makes": "tools/ の bash スクリプトで、pipefail の下の「… | grep -q」が一致しても落ちる競合を無くす。いまは CI がたまに偽の赤を出し、否定の形では違反を見逃す。",
+ "note": "どの問いも後から変えられます。推奨は依頼の範囲どおりの側に置いてあります。範囲を広げたいときだけ選び直し、「回答をコピー」を押してください。",
+ "questions": [
+  {
+   "id": "Q1",
+   "topic": "直し方の形",
+   "kind": "open",
+   "question": "危ない「… | grep -q」を、どの形に書き換えるか",
+   "decide": "-q を外して出力を捨てるか、プロセス置換か、先に変数へ取って <<< で渡すか。",
+   "points": [
+    "3 つとも競合は消える。違いは、左の命令が失敗したときに判定が落ちるかどうか。",
+    "プロセス置換は、左の命令が失敗しても一致だけを見て成功にする。",
+    "repo で過去に直した 6 か所は、先に変数へ取る形（version.sh・ci.yml:82 など）。"
+   ],
+   "figure": [
+    {
+     "svg": "<svg viewBox=\"0 0 560 120\" role=\"img\" aria-label=\"-q を外す形では grep が最後まで読み、左の命令の失敗もパイプの失敗として残る\"><defs><marker id=\"aa\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,0 L10,5 L0,10 z\" fill=\"var(--pick)\"/></marker></defs><rect x=\"10\" y=\"20\" width=\"150\" height=\"40\" rx=\"6\" fill=\"var(--sunk)\"/><text x=\"20\" y=\"45\" font-size=\"12\" fill=\"var(--ink)\">左の命令（一覧を出す）</text><line x1=\"160\" y1=\"40\" x2=\"230\" y2=\"40\" stroke=\"var(--pick)\" stroke-width=\"2\" marker-end=\"url(#aa)\"/><rect x=\"235\" y=\"20\" width=\"160\" height=\"40\" rx=\"6\" fill=\"var(--pick-soft)\"/><text x=\"245\" y=\"45\" font-size=\"12\" fill=\"var(--pick)\">grep（最後まで読む）</text><text x=\"410\" y=\"36\" font-size=\"12\" fill=\"var(--ink)\">一致 → 成功</text><text x=\"410\" y=\"54\" font-size=\"12\" fill=\"var(--ink)\">左が失敗 → 失敗</text><text x=\"10\" y=\"95\" font-size=\"12\" fill=\"var(--ink-2)\">左の命令の失敗は、これまでどおり失敗として残る</text></svg>",
+     "caption": "A. -q を外し、出力を捨てる"
+    },
+    {
+     "svg": "<svg viewBox=\"0 0 560 120\" role=\"img\" aria-label=\"プロセス置換の形では左の命令の失敗が見えなくなる\"><defs><marker id=\"aa\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,0 L10,5 L0,10 z\" fill=\"var(--pick)\"/></marker></defs><rect x=\"10\" y=\"20\" width=\"150\" height=\"40\" rx=\"6\" fill=\"var(--sunk)\"/><text x=\"20\" y=\"45\" font-size=\"12\" fill=\"var(--ink)\">左の命令（一覧を出す）</text><line x1=\"160\" y1=\"40\" x2=\"230\" y2=\"40\" stroke=\"var(--pick)\" stroke-width=\"2\" marker-end=\"url(#aa)\"/><rect x=\"235\" y=\"20\" width=\"160\" height=\"40\" rx=\"6\" fill=\"var(--pick-soft)\"/><text x=\"245\" y=\"45\" font-size=\"12\" fill=\"var(--pick)\">grep -q &lt; &lt;(…)</text><text x=\"410\" y=\"36\" font-size=\"12\" fill=\"var(--ink)\">一致 → 成功</text><text x=\"410\" y=\"54\" font-size=\"12\" fill=\"var(--warn)\">左が失敗 → 成功</text><text x=\"10\" y=\"95\" font-size=\"12\" fill=\"var(--ink-2)\">左の命令の終了コードは捨てられ、grep の結果だけが残る</text></svg>",
+     "caption": "B. プロセス置換で渡す（依頼の例）"
+    }
+   ],
+   "why": "依頼は「`grep -Fxq -- \"$name\" < <(list_scenarios)` のように」と例を挙げているが、形を固定してはいない。\n\n手元で確かめると（premises.md の P4）、`(printf 'x\\n'; exit 3) | grep -x x >/dev/null` は終了コード 3、`grep -qx x < <(printf 'x\\n'; exit 3)` は 0 だった。肯定の判定（`cmd | grep -q 期待 || die`）では、いまは左の命令（`sc.exe qc` や `icacls` など）が失敗すると die に落ちるが、プロセス置換にするとその失敗が見えなくなる。",
+   "context": "対象は tools/ の pipefail の下で動くスクリプトの約 160 行（43 本。`.` で読まれる `tools/check-immutable.d/` の節と、行をまたぐパイプも含む）。うち否定の形（`! … | grep -q 悪いもの || die`）が約 20 行あり、競合が起きると違反を見逃す向きに倒れる（P5。200 回中 200 回見逃した）。依頼の「同じ型」に入るので、否定の形も直す。\n\n-q を外す形では、`-m`・`-l`・`-L` も外す（残すと直らない。P2）。左が出し切らずに止まらない命令は見当たらなかった（P8）。\n\nworkflow（.github/workflows）には、pipefail の下で競合して落ちる行は無かった（P7）。workflow は直さない。",
+   "options": [
+    {
+     "label": "-q を外して出力を捨てる（grep … >/dev/null）",
+     "gain": "左の命令の失敗も、これまでどおり判定に効く。書き換えが 1 行で済む。",
+     "cost": "grep が入力を最後まで読むので、大きな出力ではわずかに遅くなる。",
+     "recommended": true
+    },
+    {
+     "label": "先に変数へ取り、<<< で渡す（out=$(…); grep -q … <<<\"$out\"）",
+     "gain": "repo の過去の直しと揃い、左の失敗は代入のところで set -e が拾う。",
+     "cost": "1 行が 2 行になり、出力をいったんメモリに持つ。"
+    },
+    {
+     "label": "プロセス置換で渡す（grep -q … < <(…)）",
+     "gain": "依頼の例どおりで、書き換えが機械的。",
+     "cost": "左の命令の失敗が判定から消え、肯定の判定は甘くなる。"
+    }
+   ]
+  },
+  {
+   "id": "Q2",
+   "topic": "兄弟の型（head・grep -m）",
+   "kind": "open",
+   "question": "「| head」「grep -m」「awk の exit」も同じ change で直すか",
+   "decide": "読み手が先に閉じる型のうち、grep -q 以外（head・grep -m・awk の exit）もこの change で直すか。",
+   "points": [
+    "3 つとも左を落とす仕組みは同じで、手元で 100 回中 100 回落ちた（P6）。",
+    "pipefail の下に約 100 行ある。依頼が名指ししたのは grep -q だけ。",
+    "推奨は依頼どおり grep -q だけ。広げるなら、ここで選び直す。"
+   ],
+   "figure": {
+    "svg": "<svg viewBox=\"0 0 560 130\" role=\"img\" aria-label=\"grep -q と head と grep -m はどれも読み手が先に閉じて左の命令を書き込みで落とす\"><g font-size=\"12\" fill=\"var(--ink)\"><text x=\"10\" y=\"25\">… | grep -q 語</text><text x=\"10\" y=\"60\">… | head -n1</text><text x=\"10\" y=\"95\">… | grep -m1 語</text></g><g fill=\"var(--warn-bg)\"><rect x=\"170\" y=\"10\" width=\"380\" height=\"24\" rx=\"5\"/><rect x=\"170\" y=\"45\" width=\"380\" height=\"24\" rx=\"5\"/><rect x=\"170\" y=\"80\" width=\"380\" height=\"24\" rx=\"5\"/></g><g font-size=\"12\" fill=\"var(--warn)\"><text x=\"180\" y=\"27\">一致した所で読むのをやめる → 左が書けずに落ちる</text><text x=\"180\" y=\"62\">1 行読んだ所で閉じる → 左が書けずに落ちる</text><text x=\"180\" y=\"97\">1 件見つけた所で閉じる → 左が書けずに落ちる</text></g><text x=\"10\" y=\"124\" font-size=\"12\" fill=\"var(--ink-2)\">依頼が名指ししたのは 1 行目だけ。2・3 行目も原因は同じ</text></svg>",
+    "caption": "読み手が先に閉じる 3 つの型"
+   },
+   "why": "過去の直し: `tools/release/version.sh:194`・`:208`・`:292`、`tools/release/check-dll-imports.sh:27`、`tools/check-adr.sh:681`、`.github/workflows/ci.yml:82`。どれも 1 か所ずつ直しており、同じ型の別の場所は残った。\n\n`x=\"$(cmd | head -n1)\"` は、`set -e` の下では代入の終了コードがパイプの終了コードになるので、競合するとスクリプトがそこで止まる。",
+   "context": "数には、`local x=$(… | head)` のように終了コードが判定に効かない行も入っている。spec の段で、効く行だけを数え直す。\n\n（review/deep.md の R1: 推奨を依頼の範囲どおりの側に置いた）",
+   "options": [
+    {
+     "label": "grep -q だけ直し、残りは別の change にする",
+     "gain": "依頼の範囲どおりで、差分とレビューの量が小さい。",
+     "cost": "head・grep -m・awk の exit の偽の赤は、別の change が通るまで残る。",
+     "recommended": true
+    },
+    {
+     "label": "同じ change で直す",
+     "gain": "同じ原因の偽の赤が、1 回の change でまとめて消える。",
+     "cost": "書き換える行が約 260 に増え、レビューの量が増える。"
+    }
+   ]
+  },
+  {
+   "id": "Q3",
+   "topic": "否定の形が本物の違反で赤になったとき",
+   "kind": "open",
+   "question": "直した否定の形が、本当の違反で赤になったらどうするか",
+   "decide": "Windows の CI で否定の形の検査が赤になったとき、この change で製品を直すか、止めて分けるか。",
+   "points": [
+    "否定の形は、いまは競合のたびに違反を見逃している（P5）。直すと隠れていた違反が出うる。",
+    "主な場所は Windows の job の安全の検査（Docker を使わない・ACL・IPv6 の待ち受けなど）。",
+    "Linux 側の 2 か所は違反 0 件と確かめた。Windows 側は手元で確かめられない（P10）。"
+   ],
+   "figure": {
+    "svg": "<svg viewBox=\"0 0 560 120\" role=\"img\" aria-label=\"直した後に Windows の CI が赤になったら、止めて本人に聞くか、この change で製品を直すかの分かれ道\"><defs><marker id=\"aa\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,0 L10,5 L0,10 z\" fill=\"var(--pick)\"/></marker></defs><rect x=\"10\" y=\"40\" width=\"150\" height=\"40\" rx=\"6\" fill=\"var(--warn-bg)\"/><text x=\"20\" y=\"65\" font-size=\"12\" fill=\"var(--warn)\">Windows の CI が赤</text><line x1=\"160\" y1=\"55\" x2=\"250\" y2=\"30\" stroke=\"var(--pick)\" stroke-width=\"2\" marker-end=\"url(#aa)\"/><line x1=\"160\" y1=\"65\" x2=\"250\" y2=\"90\" stroke=\"var(--pick)\" stroke-width=\"2\" marker-end=\"url(#aa)\"/><rect x=\"255\" y=\"10\" width=\"295\" height=\"36\" rx=\"6\" fill=\"var(--pick-soft)\"/><text x=\"265\" y=\"33\" font-size=\"12\" fill=\"var(--pick)\">止めて本人に聞き、製品の直しは別の change</text><rect x=\"255\" y=\"72\" width=\"295\" height=\"36\" rx=\"6\" fill=\"var(--sunk)\"/><text x=\"265\" y=\"95\" font-size=\"12\" fill=\"var(--ink)\">この change の中で製品の側も直す</text></svg>",
+    "caption": "赤になったときの 2 つの道"
+   },
+   "why": "lane.json の申告と依頼は「製品のコードには触れない」。否定の形を直すと、競合で隠れていた違反が赤として出うる。その違反は製品の問題で、直すかどうかは依頼の範囲の外にある。",
+   "context": "対象は `tools/release/install-check.sh` の 864・866・955・987・1252・1337-1338・1418・1419・1469 行と `tools/release/update-check-install.sh:250`。CI の windows-latest の job で走る。spec の段で、直した枝で windows-latest の job を一度走らせる確認を置く。\n\n（review/deep.md の R3）",
+   "options": [
+    {
+     "label": "止めて本人に聞く（製品の直しは別の change）",
+     "gain": "この change は依頼の範囲から出ず、製品の直しは改めて合意してから行う。",
+     "cost": "違反が出たら、この change の merge は別の change が通るまで止まる。",
+     "recommended": true
+    },
+    {
+     "label": "この change の中で製品の側も直す",
+     "gain": "1 回の change で CI が緑に戻る。",
+     "cost": "スクリプトの直しのはずが、製品の振る舞いの変更を含む change になる。"
+    }
+   ]
+  },
+  {
+   "id": "Q4",
+   "topic": "再発を止める検査",
+   "kind": "open",
+   "question": "残りが 0 かを確かめる走査を、CI に常設するか",
+   "decide": "直した後に「危ない形が 0 行」を確かめる走査を、この change の確認だけで使うか、CI に常設するか。",
+   "points": [
+    "走査は、直し終えたことを確かめるために、この change で必ず 1 回は走らせる。",
+    "常設すると、次に同じ形を書いた PR が CI の chain の job で赤になる。",
+    "推奨は依頼どおり常設しない。常設は依頼に無い追加なので、広げるならここで選ぶ。"
+   ],
+   "figure": {
+    "svg": "<svg viewBox=\"0 0 560 110\" role=\"img\" aria-label=\"検査を足すと、新しく書いた危ない形が CI で落ちる\"><defs><marker id=\"aa\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,0 L10,5 L0,10 z\" fill=\"var(--pick)\"/></marker></defs><rect x=\"10\" y=\"30\" width=\"140\" height=\"40\" rx=\"6\" fill=\"var(--sunk)\"/><text x=\"20\" y=\"55\" font-size=\"12\" fill=\"var(--ink)\">スクリプトに危ない形を書く</text><line x1=\"150\" y1=\"50\" x2=\"210\" y2=\"50\" stroke=\"var(--pick)\" stroke-width=\"2\" marker-end=\"url(#aa)\"/><rect x=\"215\" y=\"30\" width=\"150\" height=\"40\" rx=\"6\" fill=\"var(--pick-soft)\"/><text x=\"225\" y=\"55\" font-size=\"12\" fill=\"var(--pick)\">CI の検査（新設）</text><line x1=\"365\" y1=\"50\" x2=\"420\" y2=\"50\" stroke=\"var(--pick)\" stroke-width=\"2\" marker-end=\"url(#aa)\"/><rect x=\"425\" y=\"30\" width=\"125\" height=\"40\" rx=\"6\" fill=\"var(--warn-bg)\"/><text x=\"435\" y=\"55\" font-size=\"12\" fill=\"var(--warn)\">その PR で赤になる</text><text x=\"10\" y=\"100\" font-size=\"12\" fill=\"var(--ink-2)\">足さなければ、次に同じ形が入っても、たまたま競合した日にしか気づかない</text></svg>",
+    "caption": "検査を足したときの流れ"
+   },
+   "why": "同じ原因の直しが少なくとも 6 回あり（Q2）、どれも 1 か所ずつだった。CLAUDE.md の「機械が判定できることは機械に決めさせる」に当たるが、依頼の「どこまで」には入っていない。",
+   "context": "常設するなら、既存の検査と同じく `tools/check-*.sh` に置き、`--self-test` と一緒に CI の `chain` の job（`check-adr.sh` や `check-shared-appends.sh` が並ぶ所）に 1 行足す。本当に必要な例外は、許可のコメント（例: `# sigpipe-ok: <理由>`）を書いた行だけ通す。走査は 1 行ずつ見るので、行をまたぐパイプは行末の `|` をつないで読む。\n\n依頼の「直す前に落ち、直した後に通る」試験は、常設するかどうかとは別に、`install-check.sh --self-test`（CI の `rust` の job で走る）に置く。\n\n（review/deep.md の R1: 推奨を依頼の範囲どおりの側に置いた）",
+   "options": [
+    {
+     "label": "常設しない（この change の確認にだけ使う）",
+     "gain": "依頼の範囲どおりで、増える検査が無い。",
+     "cost": "同じ形がまた入っても、偽の赤が出るまで気づかない。",
+     "recommended": true
+    },
+    {
+     "label": "CI の chain の job に常設する",
+     "gain": "同じ形は書いた PR で赤になり、競合を待たずに分かる。",
+     "cost": "検査のスクリプトが 1 本増え、例外の書き方を覚える必要がある。"
+    }
+   ]
+  }
+ ]
+}
