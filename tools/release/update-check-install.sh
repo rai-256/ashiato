@@ -58,7 +58,7 @@ block_outbound() {
 }
 
 win() { printf '%s' "${1//\//\\}"; }
-state_code() { windows_sc query "$1" | awk -F ':' 'toupper($1) ~ /STATE/ { split($2,a," "); print a[1]; exit }'; }
+state_code() { windows_sc query "$1" | awk -F ':' '_done { next } toupper($1) ~ /STATE/ { split($2,a," "); print a[1]; _done = 1; next }'; }
 wait_state() {
   # limit は別の local で先に決める。同じ local の中で参照すると、展開が代入より先に起きて set -u で落ちる
   local service="$1" expected="$2" limit="${3:-90}"
@@ -454,7 +454,7 @@ EOF
   local sv
   sv="$(STATE="$work/none"; ng_secret_values)"
   while IFS= read -r v; do
-    grep -Fxq -- "$v" <<<"$sv" || die "伏せる値に無い字面の合言葉がある（$(grep -nF -- "$v" "$0" | head -n 1 | cut -d: -f1) 行目）"
+    grep -Fxq -- "$v" <<<"$sv" || die "伏せる値に無い字面の合言葉がある（$(grep -nF -- "$v" "$0" | awk -v n=1 'NR<=n' | cut -d: -f1) 行目）"
   done < <(grep -oE '(install|update)-check-[a-z-]+-0123[0-9]*' "$0" | sort -u)
 
   # Scenario: 2 つの台本は検査を通る

@@ -90,6 +90,11 @@
   pipefail の外で走る部分（`set +o pipefail` の後など）。除外は洗い出しのスクリプトの中の一覧に、ファイル・行の中身・理由を 1 件ずつ書く。
   2026-12-15 の時点で分かっている除外は `tools/release/check-guards.sh:803`（自己試験がわざと作る偽の `ci.yml` の置換文）と、
   `tools/check-api-token-reads.sh` のヒアドキュメントの中の Python の正規表現（`get|head|post…`。シェルのパイプではない）
+- **読み方**（review/code.md R1 で盲点を直した。2026-12-16）: 二重引用符の中の `$( … )` の中身もパイプとして見る。`awk` のプログラムは、引数を字句に分けて
+  オプション（`-F ':'`・`-v`・`-f`）の後の最初の引数として取る。パイプの右に来るのは `|` の直後から次の `&&`・`||`・`;` までの命令だけ。
+  ヒアドキュメントは引用符の外の `<<`（`<<<` を除く）だけを開きとみなし、終わりの語は行をつなぐ前の生の行で探す。中身は読み飛ばすが、
+  中身が自分で pipefail を立てる偽のスクリプト（`tools/test-android-emulator.sh` の偽の adb など）なら見る。
+  単引用符の文字列で渡すわざと踏む自己試験（`tools/release/check-ng-observations.sh` の `sc.exe query | grep -q "^FIRSTLINE$"`）は除外の一覧に置く
 - `tools/load-repeat.sh` は pipefail を立てず、(b) でも読まれないので対象外（単体で走る）
 
 ### D4. 書き換えの規則

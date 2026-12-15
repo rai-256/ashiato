@@ -138,8 +138,8 @@ self_test() {
   report="$( (cd "$root/collector-android" && ANDROID_USER_HOME="$android_user_home" ./gradlew --no-daemon -q :app:signingReport) 2>&1 || true)"
   debug_ks="$(awk '/^Variant: /{v=$2} v=="release" && /^Store: /{sub(/^Store: /,""); print; exit}' <<<"$report")"
   [[ "$(awk '/^Variant: /{v=$2} v=="release" && /^Config: /{print $2; exit}' <<<"$report")" == debug ]] \
-    || die "PR の組み立ての release が debug の署名設定を使っていない: $(grep -A3 '^Variant: release' <<<"$report" | head -n4)"
-  [[ -n "$debug_ks" && -f "$debug_ks" ]] || die "debug 鍵が無い: '${debug_ks}'（signingReport: $(grep -A3 '^Variant: release' <<<"$report" | head -n4)）"
+    || die "PR の組み立ての release が debug の署名設定を使っていない: $(grep -A3 '^Variant: release' <<<"$report" | awk -v n=4 'NR<=n')"
+  [[ -n "$debug_ks" && -f "$debug_ks" ]] || die "debug 鍵が無い: '${debug_ks}'（signingReport: $(grep -A3 '^Variant: release' <<<"$report" | awk -v n=4 'NR<=n')）"
   debug_cert="$({ keytool_en -list -v -keystore "$debug_ks" -storepass android 2>&1 || true; } | sed -n 's/^\s*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f' | awk -v n=1 'NR<=n')"
   [[ -n "$debug_cert" ]] || die "debug 鍵の指紋を読めない: $debug_ks"
   [[ "$apk_cert" == "$debug_cert" ]] || die "debug 鍵の APK ではない（APK $apk_cert / 鍵 $debug_cert / $debug_ks）"

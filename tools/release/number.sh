@@ -104,7 +104,7 @@ place() {
     # 90 日で配布物を消した番号は、同じ commit からでも組み直して下書きへ戻さない（D19）
     ! grep -q '^ashiato-pruned:' <<<"$body" || die "build-$number は配布物を消した番号。組み直さず、何も置かない"
     # 説明文の commit が渡した commit と違えば、前の commit の配布物を揃っていると読まずに止める（R3）
-    line=$(grep -E '^ashiato-build: ' <<<"$body" | head -n1 || true)
+    line=$(grep -E '^ashiato-build: ' <<<"$body" | awk -v n=1 'NR<=n' || true)
     [[ "$line" == "$want" ]] || die "下書きの説明文が渡した commit と違う: ${line:-<行が無い>}（期待 $want）"
     mapfile -t have < <(jq -r '.assets[].name' <<<"$view")
   fi
@@ -127,8 +127,8 @@ complete() {
   view=$(gh release view "build-$number" --json body,isDraft,assets 2>/dev/null) || { echo "complete=no"; return 0; }
   [[ "$(jq -r '.isDraft' <<<"$view")" == true ]] || { echo "complete=no"; return 0; }
   # 配布物を消した番号は、組み立てと置く手順を飛ばす（D19・D20）
-  if jq -r '.body // ""' <<<"$view" | grep -q '^ashiato-pruned:'; then echo "complete=pruned"; return 0; fi
-  jq -r '.body // ""' <<<"$view" | grep -qxF "ashiato-build: $number $commit" || { echo "complete=no"; return 0; }
+  if jq -r '.body // ""' <<<"$view" | grep '^ashiato-pruned:' >/dev/null ; then echo "complete=pruned"; return 0; fi
+  jq -r '.body // ""' <<<"$view" | grep -xF "ashiato-build: $number $commit" >/dev/null || { echo "complete=no"; return 0; }
   have=$(jq -r '.assets[].name' <<<"$view")
   while IFS= read -r name; do
     grep -qxF "$name" <<<"$have" || { echo "complete=no"; return 0; }
@@ -185,7 +185,7 @@ prune() {
     body=$(jq -r '.body // ""' <<<"$view")
     mapfile -t have < <(jq -r '.assets[].name' <<<"$view")
     if ! grep -q '^ashiato-pruned:' <<<"$body"; then
-      built_at=$(grep -E '^ashiato-built-at: ' <<<"$body" | head -n1 | sed 's/^ashiato-built-at: //' || true)
+      built_at=$(grep -E '^ashiato-built-at: ' <<<"$body" | awk -v n=1 'NR<=n' | sed 's/^ashiato-built-at: //' || true)
       [[ -n "$built_at" ]] || continue
       if ! built=$(date -u -d "$built_at" +%s 2>/dev/null); then
         prune_failure "$number" "date -u -d '$built_at'（説明文の ashiato-built-at: の日時を解せない）" 1 ""

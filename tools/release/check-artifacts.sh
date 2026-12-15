@@ -69,7 +69,7 @@ apk_version() {
   [ -n "$aapt_cmd" ] || die "aapt が無い"
   dump="$($aapt_cmd dump badging "$apk")"
   local line version_code version_name expected_code
-  line="$(grep -Eo "versionCode='[0-9]+' versionName='[^']+'" <<<"$dump" | head -n1)"
+  line="$(grep -Eo "versionCode='[0-9]+' versionName='[^']+'" <<<"$dump" | awk -v n=1 'NR<=n')"
   [ -n "$line" ] || die "APK の版番号が読めない: $apk"
   version_code="${line#versionCode=\'}"; version_code="${version_code%%\'*}"
   version_name="${line#*versionName=\'}"; version_name="${version_name%\'}"

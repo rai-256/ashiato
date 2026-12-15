@@ -283,7 +283,7 @@ assert_loopback_listener_only() {
 
 # pg_hba.conf の有効な行に trust が無い。
 assert_no_trust() {
-  ! grep -Ev '^[[:space:]]*(#|$)' <<<"$1" | grep -Ewq 'trust' || die_seen 'pg_hba.conf の有効な行に trust がある' "$1"
+  ! grep -Ev '^[[:space:]]*(#|$)' <<<"$1" | grep -Ew 'trust' >/dev/null || die_seen 'pg_hba.conf の有効な行に trust がある' "$1"
 }
 
 # 文の中に秘密（$2 以降）の値が 1 つも無い。値は出さず、項目の番号だけを示す。
@@ -305,7 +305,7 @@ assert_requirements_line() {
   hits="$(grep -nF -e '16 文字以上' <<<"$text" | grep -F 'change-me で始めない' | grep -F 'API の合言葉' |
     grep -F 'ログインの印の鍵' || true)"
   [[ -n "$hits" && "$(wc -l <<<"$hits")" == 1 ]] || die "$what の出力に合言葉の条件の行がちょうど 1 つでない"
-  first_refusal="$(grep -nF '受け付けない:' <<<"$text" | head -n 1 | cut -d: -f1 || true)"
+  first_refusal="$(grep -nF '受け付けない:' <<<"$text" | awk -v n=1 'NR<=n' | cut -d: -f1 || true)"
   [[ -z "$first_refusal" || "${hits%%:*}" -lt "$first_refusal" ]] || die "$what の出力で、合言葉の条件が最初の断りより後にある"
   ! grep -Fq '表示されません' <<<"$text" || die "$what の出力（端末でない）に「表示されません」がある"
 }
@@ -349,7 +349,7 @@ PY
 
 # 応答の見出しからログインの印を読む。
 session_cookie_from_headers() {
-  sed -n 's/^[Ss]et-[Cc]ookie:[[:space:]]*ashiato_session=\([^;]*\).*/\1/p' <<<"${1//$'\r'/}" | head -n 1
+  sed -n 's/^[Ss]et-[Cc]ookie:[[:space:]]*ashiato_session=\([^;]*\).*/\1/p' <<<"${1//$'\r'/}" | awk -v n=1 'NR<=n'
 }
 
 # 状態の置き場に一時の合言葉のファイル（名前に pwfile を持つ）が無い（-o は括弧でくくる。review R25）。
@@ -540,7 +540,7 @@ wait_db_restarted_by_server() {
   while [[ "$(db_restart_count)" -le "$before" ]]; do
     if [[ "$SECONDS" -ge "$deadline" ]]; then
       service_diagnostics ashiato-db >&2 || true
-      tail -n 40 "$(ls -t "$STATE"/logs/server/* 2>/dev/null | head -n 1)" >&2 2>/dev/null || true
+      tail -n 40 "$(ls -t "$STATE"/logs/server/* 2>/dev/null | awk -v n=1 'NR<=n')" >&2 2>/dev/null || true
       die "サーバの見張りが $seconds 秒で DB のサービスを起こし直さない（サーバのログに db_service_restarted が無い）"
     fi
     sleep 1
@@ -569,7 +569,7 @@ postmaster_pid_from() {
 }
 
 service_pid() {
-  sc.exe queryex "$1" | tr -d '\r' | awk -F ':' 'toupper($1) ~ /PID/ { gsub(/ /, "", $2); print $2; exit }'
+  sc.exe queryex "$1" | tr -d '\r' | awk -F ':' '_done { next } toupper($1) ~ /PID/ { gsub(/ /, "", $2); print $2; _done = 1; next }'
 }
 
 # 本人（runner）が settings に書く間だけ書きを足す（インストーラと同じ形。D21）。
@@ -622,7 +622,7 @@ run_as_admin() {
     sleep 2
   done
   local result
-  result="$(sed -n 's/^Last Result:[[:space:]]*//p' <<<"$status" | head -n 1)"
+  result="$(sed -n 's/^Last Result:[[:space:]]*//p' <<<"$status" | awk -v n=1 'NR<=n')"
   schtasks.exe /Delete /TN "$name" /F >/dev/null
   [[ "$result" == 0 ]]
 }
@@ -746,7 +746,7 @@ common_setup() {
   local downloads
   downloads="$(reg.exe query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' \
     /v '{374DE290-123F-4565-9164-39C4925E467B}' 2>/dev/null | tr -d '\r' |
-    sed -n 's/.*REG_[A-Z_]*[[:space:]]\{1,\}//p' | head -n 1)"
+    sed -n 's/.*REG_[A-Z_]*[[:space:]]\{1,\}//p' | awk -v n=1 'NR<=n')"
   downloads="${downloads//%USERPROFILE%/$USERPROFILE}"
   [[ -n "$downloads" ]] || downloads="$USERPROFILE\\Downloads"
   DOWNLOADS_U="$(cygpath -m "$downloads")"
@@ -771,7 +771,7 @@ observation_probe() {
     # 答えの行は SERVICE_NAME: <名前>（あるとき）か [SC] …（無いとき）。どちらも言語に依らない
     # 本物の sc.exe は、あるとき先頭に空行を置く。見出しの次の「空でない」最初の行を見る
     awk -v h="-- sc.exe queryex $service" 'found { if ($0 != "") { print; exit } } $0 == h { found = 1 }' <<<"$block" |
-      grep -Eq '^(SERVICE_NAME:|\[SC\])' ||
+      grep -E '^(SERVICE_NAME:|\[SC\])' >/dev/null ||
       die_seen "観測の塊に $service の sc.exe の答えの行が無い" "$block"
   done
   grep -Eq '^healthz HTTP [0-9]{3}$' <<<"$block" || die_seen '観測の塊に healthz の番号の行が無い' "$block"
@@ -961,7 +961,7 @@ check_release_zip() {
   echo '== Scenario: インストールが終わると、インストールの間の書きの権限が残らない'
   for dir in "" /db /logs/db /settings /backups/pre-migrate; do
     lines="$(acl_of "$STATE$dir")"
-    assert_read_only_perm "$(acl_perm "$lines" "$me" | head -n 1)" "本人（$STATE$dir）"
+    assert_read_only_perm "$(acl_perm "$lines" "$me" | awk -v n=1 'NR<=n')" "本人（$STATE$dir）"
   done
   for dir in settings backups/pre-migrate; do
     ! acl_of "$STATE/$dir" | grep -v '(I)' | grep . >/dev/null || die "$dir に一時の書きの項目が残った"
@@ -1217,7 +1217,7 @@ check_release_zip() {
   echo '== Scenario: コード頁が UTF-8 でない窓でも、合言葉の問いと条件が読める'
   window_run window1 "chcp 932 >nul & chcp & \"$win_setup\" password" "$win_in" || win_rc=$?
   local codepage
-  codepage="$(sed -n 's/.*:[[:space:]]*\([0-9]\{3,5\}\)[[:space:]]*$/\1/p' "$WORK/window1.window" | head -n 1)"
+  codepage="$(sed -n 's/.*:[[:space:]]*\([0-9]\{3,5\}\)[[:space:]]*$/\1/p' "$WORK/window1.window" | awk -v n=1 'NR<=n')"
   [[ -n "$codepage" && "$codepage" != 65001 ]] || { cat "$WORK/window1.window" >&2; die "窓のコード頁が読めないか UTF-8 のまま（chcp: ${codepage:-読めない}）"; }
   assert_window_prompt "$WORK/window1.window"
 
@@ -1385,7 +1385,7 @@ check_release_zip() {
 
   echo '== Scenario: インストールごとに秘密が違う'
   local first_secrets
-  first_secrets="$(secret_values | head -n 2; url_password "$(setting DATABASE_URL)"; url_password "$(owner_setting DATABASE_OWNER_URL)")"
+  first_secrets="$(secret_values | awk -v n=2 'NR<=n'; url_password "$(setting DATABASE_URL)"; url_password "$(owner_setting DATABASE_OWNER_URL)")"
   "$PROGRAM/ashiato-setup.exe" uninstall >"$out" 2>&1 || { cat "$out" >&2; die '入れ直しの前の消す口が失敗'; }
   sleep 5
   clean_machine
@@ -2003,7 +2003,7 @@ EOF
   local ngsv
   ngsv="$(SETTINGS="$work/none/server.json" OWNER_SETTINGS="$work/none/owner.json"; ng_secret_values)"
   while IFS= read -r ngv; do
-    grep -Fxq -- "$ngv" <<<"$ngsv" || die "伏せる値に無い字面の合言葉がある（$(grep -nF -- "$ngv" "$script" | head -n 1 | cut -d: -f1) 行目）"
+    grep -Fxq -- "$ngv" <<<"$ngsv" || die "伏せる値に無い字面の合言葉がある（$(grep -nF -- "$ngv" "$script" | awk -v n=1 'NR<=n' | cut -d: -f1) 行目）"
   done < <(grep -oE '(install|update)-check-[a-z-]+-0123[0-9]*' "$script" | sort -u)
   # 判定が読む秘密（secret_values）のキーは全部、観測で伏せるキー（部品の一覧）にある
   while read -r ngv; do

@@ -64,7 +64,7 @@ expect_rc 2 "実機で利用状況へのアクセスが無い" \
   env PATH="$fake:$PATH" FAKE_ADB_DEVICES='AAA\tdevice\n' FAKE_ADB_APPOPS='GET_USAGE_STATS: default' tools/usage-volume.sh --device
 grep -Fq 'DEVICE_WINDOW_SECONDS=864000' tools/usage-volume.sh \
   || { echo "実機の経路が直近 10 日を数えていない" >&2; exit 1; }
-grep  'appops set "\$PKG" GET_USAGE_STATS' tools/usage-volume.sh  >/dev/null && \
+grep -q 'appops set "\$PKG" GET_USAGE_STATS' tools/usage-volume.sh && \
   ! sed -n '/^device_sample()/,/^}/p' tools/usage-volume.sh | grep  'appops set'  >/dev/null\
   || { echo "実機の経路で appops set している（本人の端末の状態を変える）" >&2; exit 1; }
 

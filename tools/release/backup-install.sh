@@ -320,7 +320,7 @@ assert_passwords_not_logged() {
   assert_no_password "$text" "$what" "${SEEN_PASSWORDS[@]}"
 }
 
-service_state_code() { sc.exe query "$1" 2>/dev/null | tr -d '\r' | awk -F ':' 'toupper($1) ~ /STATE/ { split($2,a," "); print a[1]; exit }'; }
+service_state_code() { sc.exe query "$1" 2>/dev/null | tr -d '\r' | awk -F ':' '_done { next } toupper($1) ~ /STATE/ { split($2,a," "); print a[1]; _done = 1; next }'; }
 wait_state() {
   local service="$1" code="$2" limit="$3"
   local deadline=$((SECONDS + limit))
@@ -863,7 +863,7 @@ sets_fingerprint() {
   (cd "$1" && find . -mindepth 1 ! -path ./place.json | LC_ALL=C sort &&
     find . -type f ! -path ./place.json -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum) | sha256sum
 }
-server_pid() { sc.exe queryex ashiato-server | tr -d '\r' | awk -F ':' 'toupper($1) ~ /PID/ { gsub(/ /, "", $2); print $2; exit }'; }
+server_pid() { sc.exe queryex ashiato-server | tr -d '\r' | awk -F ':' '_done { next } toupper($1) ~ /PID/ { gsub(/ /, "", $2); print $2; _done = 1; next }'; }
 
 # 既定の置き場の組を 2 つにする（2 つ目は取れた組の写し。権限は継いだ形に戻す）
 duplicate_default_set() {

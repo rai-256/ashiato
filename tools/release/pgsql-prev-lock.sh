@@ -64,7 +64,7 @@ cmd_zip_version() {
   txt="$(unzip -p "$1" THIRD-PARTY-NOTICES.txt)" \
     || { echo "pgsql-prev-lock: $1 から THIRD-PARTY-NOTICES.txt を読めない（unzip の rc=$?）" >&2; return 1; }
   v="$(printf '%s\n' "$txt" | tr -d '\r' \
-    | awk '/^== PostgreSQL[[:space:]]*$/ {f=1; next} /^== / {f=0} f && /^version: / {sub(/^version: /, ""); print; exit}')" || true
+    | awk '_done { next } /^== PostgreSQL[[:space:]]*$/ {f=1; next} /^== / {f=0} f && /^version: / {sub(/^version: /, ""); print; _done = 1; next}')" || true
   [ -n "$v" ] || { echo "pgsql-prev-lock: $1 の許諾の文に PostgreSQL の版が無い" >&2; return 1; }
   printf '%s\n' "$v"
 }

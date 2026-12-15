@@ -180,7 +180,7 @@ append_install_output() {
 
 windows_sc() { MSYS2_ARG_CONV_EXCL='*' sc.exe "$@" 2>/dev/null | tr -d '\r'; }
 windows_icacls() { MSYS2_ARG_CONV_EXCL='*' icacls.exe "$@" 2>/dev/null | tr -d '\r'; }
-service_state_code() { windows_sc query "$1" | awk -F ':' 'toupper($1) ~ /STATE/ { split($2,a," "); print a[1]; exit }'; }
+service_state_code() { windows_sc query "$1" | awk -F ':' '_done { next } toupper($1) ~ /STATE/ { split($2,a," "); print a[1]; _done = 1; next }'; }
 
 # 各 Scenario の「前の版の初回インストール」の前に、PC を何も入っていない形へ戻す。
 # 同じ job の前の段（install-check・update-check-install）と前の Scenario が新しい版（0.0.3）を残すと、
@@ -524,7 +524,7 @@ assert_scenario_result() {
 server_version_at() {
   local raw
   raw="$(MSYS2_ARG_CONV_EXCL='*' "$1" --version 2>/dev/null || true)"
-  grep -oE '[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?' <<<"$raw" | head -n 1 || true
+  grep -oE '[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?' <<<"$raw" | awk -v n=1 'NR<=n' || true
 }
 
 # 移行の段で待っている間に取った観測（pause-stage= から pause-server-config: の後の sc qc の出力まで）。

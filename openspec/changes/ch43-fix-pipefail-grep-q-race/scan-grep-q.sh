@@ -7,9 +7,10 @@ import re, subprocess, sys, tempfile
 from pathlib import Path
 args=sys.argv[1:]; root_arg=Path(sys.argv[-1]).resolve(); args=args[:-1]
 EXCLUSIONS={
- '*': [(re.compile(r'<<'), 'ヒアドキュメントの中身で、シェルのパイプではない'),
-       ],
+# ヒアドキュメントの中身（シェルのパイプとして走らない）は除外の一覧ではなく scan() が読み飛ばす。
+# ただし中身が自分で pipefail を立てる偽のスクリプトなら、パイプとして走るので見る（review/code.md R1 (d)）。
  'tools/release/check-guards.sh': [(re.compile(r'\bhas\) sed .*grep -qE'), '偽の ci.yml の置換文')],
+ 'tools/release/check-ng-observations.sh': [(re.compile(r'^rc1=0; sc\.exe query \| grep -q "\^FIRSTLINE\$" \|\| rc1=\$\?$'), '読み手が先に閉じる形をわざと踏む自己試験の、単引用符の文字列（run_case に渡す）')],
  'tools/check-api-token-reads.sh': [(re.compile(r'HTTP_METHOD = re\.compile.*get\|head\|post'), 'ヒアドキュメント内の Python 正規表現')],
 }
 def files(root): return sorted(p for p in (root/'tools').rglob('*.sh') if p.is_file())
@@ -20,13 +21,88 @@ def sources(p,s,root):
   t=m.group(1).strip("'\""); t=re.sub(r'^\$\{?(?:ROOT|root)\}?/','',t)
   out.append((root/t if t.startswith('tools/') else (p.parent/t).resolve()))
  return out
-def joined(s):
- a=s.splitlines(); out=[]; i=0
+def joined(s,skip=()):
+ # 行末の | と \ でつないで 1 つの文にする。skip の行（ヒアドキュメントの中身）にはつながない。
+ a=s.splitlines() if isinstance(s,str) else s; out=[]; i=0
  while i<len(a):
+  if i+1 in skip: i+=1; continue
   n=i+1; v=a[i]
-  while i+1<len(a) and (re.search(r'\|\s*(?:#.*)?$',v) or re.search(r'\\\s*(?:#.*)?$',v)):
-   v=re.sub(r'\|\s*(?:#.*)?$',' | ',v); v=re.sub(r'\\\s*(?:#.*)?$',' ',v); i+=1; v+=a[i].strip()
+  while i+1<len(a) and (i+2) not in skip and (re.search(r'(?:\|\|?|&&)\s*(?:#.*)?$',v) or re.search(r'\\\s*(?:#.*)?$',v)):
+   # 行末の || と && も次の行に続く（|| を | と読んで | | にしない）
+   v=re.sub(r'(\|\|?|&&)\s*(?:#.*)?$',r' \1 ',v); v=re.sub(r'\\\s*(?:#.*)?$',' ',v); i+=1; v+=a[i].strip()
   out.append((n,v)); i+=1
+ return out
+def heredoc_opens(line):
+ # 引用符の外の << だけを開きとみなし（<<< と $(( … )) の << は除く）、終わりの語を順に返す。
+ out=[]; i=0; n=len(line); q=None; arith=0
+ while i<n:
+  c=line[i]
+  if q=="'":
+   if c=="'": q=None
+   i+=1; continue
+  if c=='\\': i+=2; continue
+  if q=='"':
+   if c=='"': q=None
+   i+=1; continue
+  if c in '\'"': q=c; i+=1; continue
+  if c=='#' and (i==0 or line[i-1] in ' \t;&|('): break
+  if line.startswith('$((',i): arith+=1; i+=3; continue
+  if arith and line.startswith('))',i): arith-=1; i+=2; continue
+  if not arith and line.startswith('<<',i) and not line.startswith('<<<',i):
+   m=re.match(r'<<-?\s*([\'"]?)([A-Za-z_][A-Za-z0-9_]*)\1',line[i:])
+   if m: out.append((m.group(2),line[i+2:i+3]=='-')); i+=m.end(); continue
+  i+=1
+ return out
+def heredoc_bodies(a):
+ # 生の行で、ヒアドキュメントの中身の行の番号（1 から）を、ヒアドキュメントごとに返す。
+ bodies=[]; i=0
+ while i<len(a):
+  opens=heredoc_opens(a[i]); i+=1
+  for word,dash in opens:
+   body=[]
+   while i<len(a) and (a[i].lstrip('\t') if dash else a[i])!=word: body.append(i+1); i+=1
+   bodies.append(body); i+=1
+ return bodies
+def substitutions(s):
+ # 単引用符の外の $( … ) の中身（二重引用符の中も含む）を返す。
+ out=[]; i=0; n=len(s); q=None
+ while i<n:
+  c=s[i]
+  if q=="'":
+   if c=="'": q=None
+   i+=1; continue
+  if c=='\\': i+=2; continue
+  if c=="'" and q is None: q="'"; i+=1; continue
+  if c=='"': q=None if q=='"' else '"'; i+=1; continue
+  if s.startswith('$(',i) and not s.startswith('$((',i):
+   j=i+2; depth=1; qq=None
+   while j<n and depth:
+    d=s[j]
+    if qq=="'":
+     if d=="'": qq=None
+    elif d=='\\': j+=1
+    elif qq=='"':
+     if d=='"': qq=None
+     elif s.startswith('$(',j): depth+=1; j+=1
+    elif d in '\'"': qq=d
+    elif d=='(': depth+=1
+    elif d==')': depth-=1
+    j+=1
+   out.append(s[i+2:j-1] if not depth else s[i+2:j]); i=j; continue
+  i+=1
+ return out
+def awk_programs(r):
+ # パイプの右の awk の引数を字句に分け、オプション（-F・-v・-f とその値）の後の最初の引数をプログラムとして返す。
+ out=[]
+ for m in re.finditer(r'(?:^|\s)awk(?=\s)',r):
+  toks=TOK.findall(r[m.end():]); i=0
+  while i<len(toks):
+   t=toks[i]
+   if t in ('-F','-v','-f'): i+=2; continue
+   if re.match(r'-[Fv].|--',t): i+=1; continue
+   if t.startswith("'") and t.endswith("'"): out.append(t[1:-1])
+   elif t.startswith('"') and t.endswith('"'): out.append(t[1:-1])
+   break
  return out
 def excluded(rel,line):
  if line.lstrip().startswith('#'): return True
@@ -34,15 +110,17 @@ def excluded(rel,line):
  # sed の置換文だけを除外し、同じ行にある実行中の sed | grep は残す。
  return bool(re.search(r'\bsed\b.*s#.*grep',line) and not re.search(r'(?<!\|)\|(?!\|)',line))
 def target(s):
+ if any(target(x) for x in substitutions(s)): return True
  s=re.sub(r"'[^']*'|\"[^\"]*\"",lambda m:m.group(0).replace(';','\x01').replace('&','\x02').replace('|','\x03'),s)
  parts=[]
- for r0 in re.split(r'(?<!\|)\|(?!\|)',s)[1:]: parts.extend(re.split(r'&&|\|\||;',r0))
+ # パイプの右に来るのは、| の直後から次の && || ; までの命令だけ（その後ろの命令はパイプの右ではない）
+ for r0 in re.split(r'(?<!\|)\|(?!\|)',s)[1:]: parts.append(re.split(r'&&|\|\||;',r0)[0])
  for r in parts:
   rd=re.sub(r"'[^']*'|\"[^\"]*\"", " ", r)
   if re.search(r'\bgrep\s+(?:-[^\s]*q[^\s]*|--(?:quiet|silent))(?:\s|$)',rd) or re.search(r'\bgrep\s+(?:[^\s]+\s+)*?(?:-m\s*\d+|-m\d+|--max-count(?:=|\s+)\d+)(?:\s|$)',rd): return True
   if re.search(r'(?:^|\s)head(?:\s|$)',rd) and not re.search(r'(?:^|\s)head\s+(?:-[cC]|-n\s*-\d+|-n-\d+)',rd) and (re.search(r'\bhead\s*$',rd) or re.search(r'\bhead\s+(?:-\d+|-n\s*\d+|-n\s+"?\$)',r)): return True
   if re.search(r'(?:^|\s)awk(?:\s|$)',rd):
-   programs=re.findall(r"\bawk(?:\s+[^']+)?\s+'([^']*)'",r)
+   programs=awk_programs(r)
    if any(re.search(r'\bexit\b',program) for program in programs): return True
  return False
 def scan(root):
@@ -56,19 +134,21 @@ def scan(root):
  out=[]
  for p in fs:
   if p not in direct: continue
-  rel=str(p.relative_to(root))
-  heredoc=None
-  for n,line in joined(p.read_text(errors='replace')):
-   marker=re.search(r'<<-?\s*[\'\"]?([A-Za-z_][A-Za-z0-9_]*)[\'\"]?',line)
-   if heredoc:
-    if line.strip()==heredoc: heredoc=None
-    continue
-   if marker: heredoc=marker.group(1); continue
+  rel=str(p.relative_to(root)); a=p.read_text(errors='replace').splitlines()
+  bodies=heredoc_bodies(a); skip={n for b in bodies for n in b}
+  for n,line in joined(a,skip):
    if not excluded(rel,line) and target(line): out.append(f'{rel}:{n}: {line.strip()}')
- return out
+  for b in bodies:
+   # ヒアドキュメントで作る偽のスクリプトが自分で pipefail を立てるなら、その中身もパイプとして走る。
+   if not b or not pipefail('\n'.join(a[k-1] for k in b)): continue
+   sub=['']*len(a)
+   for k in b: sub[k-1]=a[k-1]
+   for n,line in joined(sub,set(range(1,len(a)+1))-set(b)):
+    if not excluded(rel,line) and target(line): out.append(f'{rel}:{n}: {line.strip()}')
+ return sorted(set(out),key=lambda x:(x.split(':')[0],int(x.split(':')[1])))
 def norm(s): return re.sub(r'\s+','',s)
 TOK=re.compile(r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"|&;)\\])+""")
-def grep_spans(s):
+def grep_spans(s,cont=False):
  # 引用符の外にある grep の命令ごとに、その引数の終わり（| || && ; ) 行末）までの範囲を返す。
  out=[]; i=0; n=len(s); q=None
  while i<n:
@@ -78,7 +158,9 @@ def grep_spans(s):
    if c==q: q=None
    i+=1; continue
   if c in '\'"': q=c; i+=1; continue
-  m=re.match(r'grep(?=\s|$)',s[i:]) if (i==0 or s[i-1] in ' \t(;&|{!') else None
+  # パイプの右の grep だけ（行頭の grep は、前の行が | で終わるとき cont=True で数える）。<<< やファイルを読む grep は変えない
+  before=s[:i].rstrip(' \t')
+  m=re.match(r'grep(?=\s|$)',s[i:]) if ((i==0 or s[i-1] in ' \t(;&|{!') and ((before=='' and cont) or (before.endswith('|') and not before.endswith('||')))) else None
   if m:
    j=i+4
    while j<n:
@@ -112,17 +194,23 @@ def rewrite_grep(seg):
  elif mval is not None:
   out+=" | awk -v n=%s 'NR<=n'"%mval
  return out
-def transform(s):
- for a,b in reversed(grep_spans(s)):
+def transform(s,cont=False):
+ for a,b in reversed(grep_spans(s,cont)):
   seg=s[a:b]
   if re.search(r'(?:^|\s)(?:-[A-Za-z]*q[A-Za-z]*|--quiet|--silent|-m\s*\d+|--max-count)(?:\s|=|$)',seg): s=s[:a]+rewrite_grep(seg)+' '+s[b:]
  R=r'(?<=\|)(\s*)'
  s=re.sub(R+r'head\s+-n\s+("?\$[A-Za-z_]\w*"?|\d+)(?=\s|\||;|\)|$)',r"\1awk -v n=\2 'NR<=n'",s); s=re.sub(R+r'head\s+-n(\d+)\b',r"\1awk -v n=\2 'NR<=n'",s); s=re.sub(R+r'head\s+-(\d+)\b',r"\1awk -v n=\2 'NR<=n'",s); s=re.sub(R+r'head(?=\s*(?:\||;|\)|$))',r"\1awk 'NR<=10'",s)
- s=re.sub(R+r"awk\s+'([^']*\bexit\b[^']*)'",lambda m:m.group(1)+"awk '_done { next } "+m.group(2).replace('exit','_done = 1; next')+"'",s)
+ # awk のオプション（-F ':'・-v n=1・-f）はそのまま写し、その後のプログラムだけを書き換える（review/code.md R1 (b)）
+ AWKOPT=r"(?:\s+(?:-[Fv]\s*(?:'[^']*'|\"[^\"]*\"|[^\s'\"]+)|-f\s*\S+))*"
+ s=re.sub(R+r"awk("+AWKOPT+r")\s+'([^']*\bexit\b[^']*)'",lambda m:m.group(1)+"awk"+m.group(2)+" '_done { next } "+re.sub(r'\bexit\b','_done = 1; next',m.group(3))+"'",s)
  return s
-def valid(old,new):
+def valid(old,new,cont=False):
  # D4 の規則（transform）で 1 対 1 に写した形と、空白を除いて一字一句同じときだけ。
- return old!=new and norm(transform(old))==norm(new)
+ return old!=new and norm(transform(old,cont))==norm(new)
+def continued(before,o):
+ # base の木で、o の直前の行が | で終わる（o の行頭の命令がパイプの右）か
+ a=before.splitlines()
+ return any(a[k+1]==o and re.search(r'(?<!\|)\|\s*(?:#.*)?$',a[k]) for k in range(len(a)-1))
 def pairs(diff):
  out=[]; path=None; old=[]; new=[]; start=[0]
  def flush():
@@ -168,12 +256,28 @@ def check(base,root):
   if install_def(path,old,new): continue
   inside=in_self_test(path,cur,start,len(new))
   for o in old:
-   hit=[i for i,n in enumerate(remain) if valid(o,n) or (inside and install_pair(path,o,n))]
+   hit=[i for i,n in enumerate(remain) if valid(o,n,continued(before,o)) or (inside and install_pair(path,o,n))]
    if not hit: bad.append(f'{path}: -{o}')
    else: remain.pop(hit[0])
   for n in remain:
    if not inside: bad.append(f'{path}: +{n}')
  if bad: print('\n'.join(bad))
+ return 1 if bad else 0
+def ci_self_tests(root):
+ # .github/workflows/*.yml が `<パス> --self-test` の形で走らせる tools/ のスクリプト（design D5）
+ out=set()
+ for y in sorted((root/'.github'/'workflows').glob('*.yml')):
+  for m in re.finditer(r'(?:\.\.?/)?(tools/[^\s;&|]+\.sh)\s+--self-test(?=\s|;|&|\||$)',y.read_text(errors='replace'),re.M): out.add(m.group(1))
+ return out
+def self_tests(base,root):
+ # base から変わった tools/ のスクリプトのうち CI が --self-test で走らせるものを走らせ、落ちたものの名前と rc を stderr に出す（review/code.md R5）
+ names=subprocess.check_output(['git','diff','--name-only',base,'--','tools'],cwd=root,text=True).splitlines(); ci=ci_self_tests(root); bad=[]
+ for n in names:
+  if n not in ci or not (root/n).exists(): continue
+  print(f'== self-tests: {n} --self-test',file=sys.stderr,flush=True)
+  rc=subprocess.run(['bash',str(root/n),'--self-test'],cwd=root).returncode
+  if rc!=0: bad.append((n,rc)); print(f'NG: {n} --self-test rc={rc}',file=sys.stderr,flush=True)
+ if bad: print('== self-tests: 通らなかった: '+', '.join(f'{n} (rc={rc})' for n,rc in bad),file=sys.stderr)
  return 1 if bad else 0
 def selftest(root):
  def case(n,ok):
@@ -199,15 +303,35 @@ def selftest(root):
   case('diff-grep-other-q-untouched',diff('set -o pipefail\ndocker ls -q | grep -qx a\n','set -o pipefail\ndocker ls | grep -x a >/dev/null\n',1))
   (d/'release').mkdir(); w('release/install-check.sh','set -euo pipefail\nprintf x | grep -q x\n'); case('root-install-check-scanned','release/install-check.sh:2:' in '\n'.join(scan(d.parent)))
   w('endless.sh','set -o pipefail\ntail -f x |\n grep -q x\n'); case('endless-left','endless.sh:2:' in '\n'.join(scan(d.parent))); case('diff-endless-left',diff('set -o pipefail\ntail -f x |\n grep -q x\n','set -o pipefail\ntail -f x |\n grep x >/dev/null\n',1,'endless.sh')); w('head.sh','set -o pipefail\nprintf x | head -1\nprintf x | head -n1\nprintf x | head -n "$count"\nprintf x | head\nprintf x | head -c 1\nprintf x | head -n -3\n'); w('grep-m.sh','set -o pipefail\nprintf x | grep -m1 x\n'); w('awk.sh',"set -o pipefail\nprintf x | awk '{print; exit}'\nprintf x | awk '{print}'\n"); o='\n'.join(scan(d.parent)); case('head',all(f'head.sh:{n}:' in o for n in range(2,6)) and 'head.sh:6:' not in o and 'head.sh:7:' not in o); case('grep-m','grep-m.sh:2:' in o); case('awk-exit','awk.sh:2:' in o and 'awk.sh:3:' not in o); case('diff-sibling-ok',diff('set -o pipefail\nprintf x | head -1\nprintf x | grep -m1 x\nprintf x | awk \'{print; exit}\'\n',"set -o pipefail\nprintf x | awk -v n=1 'NR<=n'\nprintf x | grep x | awk -v n=1 'NR<=n'\nprintf x | awk '_done { next } {print; _done = 1; next}'\n",0)); case('diff-sibling-bad',diff('set -o pipefail\nprintf x | head -1\n','set -o pipefail\nprintf x | sed -n 1p\n',1)); case('diff-sibling-bad-awk',diff("set -o pipefail\nprintf x | awk '{print; exit}'\n","set -o pipefail\nprintf x | awk '{print}'\n",1)); case('diff-combined',diff('set -o pipefail\nprintf x | grep -q x; printf y | head -1\n',"set -o pipefail\nprintf x | grep x >/dev/null; printf y | awk -v n=1 'NR<=n'\n",0)); case('diff-combined-drop',diff('set -o pipefail\nprintf x | grep -q x; printf y | head -1\n',"set -o pipefail\nprintf x | grep x >/dev/null\n",1))
+  # review/code.md R1: 洗い出しの盲点（(a) 引用符の中の $( … )・(b) awk -F ':'・(c1) 引用符の中の <<・(c2) 終わりの語の前の行が | で終わるヒアドキュメント・(d) pipefail を立てる偽のスクリプトの中身）
+  w('quoted-sub.sh','set -euo pipefail\na="$(seq 1 9 | head -n 1)"\nb="$(printf x | grep -q x && echo y)"\n'); w('awk-opt.sh',"set -euo pipefail\nb() { seq 1 9 | awk -F ':' '{ print; exit }'; }\nc() { seq 1 9 | awk -F ':' '{ print }'; }\n")
+  w('heredoc-quoted.sh','set -euo pipefail\nmkcopy \'cat <<-"EOF" >x\'\nsed -n \'/<<EOF/,/^EOF/p\' x\nprintf x | grep -q x\n'); w('heredoc-raw-end.sh',"set -euo pipefail\ncat <<'MD' >x\n| a | b |\nMD\nprintf x | grep -q x\n")
+  w('heredoc-body.sh',"set -euo pipefail\ncat >adb <<'ADB'\n#!/bin/bash\nset -euo pipefail\nprintf x | grep -q x\nADB\ncat >py <<'PY2'\nprintf x | grep -q x\nPY2\n")
+  w('after-and.sh','set -euo pipefail\nprintf x | wc -l && grep -q x f\nprintf x |\n grep -q x ||\n echo no\n')
+  o='\n'.join(scan(d.parent))
+  case('quoted-substitution','quoted-sub.sh:2:' in o and 'quoted-sub.sh:3:' in o); case('awk-option','awk-opt.sh:2:' in o and 'awk-opt.sh:3:' not in o)
+  case('heredoc-in-quotes','heredoc-quoted.sh:4:' in o); case('heredoc-end-raw','heredoc-raw-end.sh:5:' in o and 'heredoc-raw-end.sh:3:' not in o)
+  case('heredoc-pipefail-body','heredoc-body.sh:5:' in o and 'heredoc-body.sh:8:' not in o); case('after-and','after-and.sh:2:' not in o and 'after-and.sh:3:' in o and '| |' not in o)
+  case('diff-awk-option',diff("set -o pipefail\nseq 9 | awk -F ':' '{ print; exit }'\n","set -o pipefail\nseq 9 | awk -F ':' '_done { next } { print; _done = 1; next }'\n",0))
+  case('diff-quoted-substitution',diff('set -o pipefail\na="$(seq 9 | head -n 1)"\n',"set -o pipefail\na=\"$(seq 9 | awk -v n=1 'NR<=n')\"\n",0))
+  case('diff-file-grep-untouched',diff('set -o pipefail\ngrep -q x f && \\\n  ! seq 9 | grep -q y \\\n  || echo no\n','set -o pipefail\ngrep x f >/dev/null && \\\n  ! seq 9 | grep y >/dev/null \\\n  || echo no\n',1))
+  case('diff-continued-grep',diff('set -o pipefail\nseq 9 |\n  grep -Eq y ||\n  echo no\n','set -o pipefail\nseq 9 |\n  grep -E y >/dev/null ||\n  echo no\n',0))
+  # review/code.md R5: --self-tests は CI が走らせるものだけを走らせ、落ちたものの名前と rc を出す
+  with tempfile.TemporaryDirectory() as gd:
+   g=Path(gd); (g/'tools').mkdir(); (g/'.github'/'workflows').mkdir(parents=True); (g/'.github'/'workflows'/'ci.yml').write_text('      - run: ./tools/bad.sh --self-test\n')
+   for n in ('bad.sh','other.sh'): (g/'tools'/n).write_text('[ "$1" = --self-test ] && exit 0\n')
+   subprocess.run(['git','init','-q'],cwd=g,check=True); subprocess.run(['git','add','.'],cwd=g,check=True); subprocess.run(['git','-c','user.email=x@y','-c','user.name=x','commit','-qm','base'],cwd=g,check=True)
+   b=subprocess.check_output(['git','rev-parse','HEAD'],cwd=g,text=True).strip()
+   for n in ('bad.sh','other.sh'): (g/'tools'/n).write_text('[ "$1" = --self-test ] && exit 7\n')
+   import io, contextlib
+   err=io.StringIO()
+   with contextlib.redirect_stderr(err): rc=self_tests(b,g)
+   case('self-tests-names',rc==1 and 'NG: tools/bad.sh --self-test rc=7' in err.getvalue() and 'other.sh' not in err.getvalue())
 def main():
  if not args or args[0]=='--root': h=scan(Path(args[1]).resolve() if len(args)>1 else root_arg); print('\n'.join(h)); raise SystemExit(1 if h else 0)
  if args[0]=='--check-diff': raise SystemExit(check(args[1],root_arg))
  if args[0]=='--self-test': selftest(root_arg); return
- if args[0]=='--self-tests':
-  names=subprocess.check_output(['git','diff','--name-only',args[1],'--','tools'],cwd=root_arg,text=True).splitlines(); bad=0
-  for n in names:
-   if '--self-test' in (root_arg/n).read_text(errors='replace'): bad|=subprocess.run(['bash',str(root_arg/n),'--self-test'],cwd=root_arg).returncode!=0
-  raise SystemExit(1 if bad else 0)
+ if args[0]=='--self-tests': raise SystemExit(self_tests(args[1],root_arg))
  raise SystemExit('使い方が不正です')
 main()
 PY

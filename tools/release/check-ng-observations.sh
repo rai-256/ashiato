@@ -687,7 +687,7 @@ die "上限"'
   grep -q '（同じ記録 ×2）' "$d/se" || fail "最後の記録の回数が出ない"
   [[ "$(grep -c '^-- [a-z]*\.out（末尾 40 行）$' "$d/se")" == 2 ]] || fail "出力のファイルが 2 つでない"
   ! grep -qx 'SLOG-1' "$d/se" && grep -qx 'SLOG-2' "$d/se" || fail "サーバのログが末尾 40 行でない"
-  awk '/^ng_try\(\)/,/^}/' "$part" | grep -q 'NG_OBSERVE_TIMEOUT:-30}' || fail "観測の命令の時間の既定が 30 秒でない"
+  awk '/^ng_try\(\)/,/^}/' "$part" | grep 'NG_OBSERVE_TIMEOUT:-30}' >/dev/null || fail "観測の命令の時間の既定が 30 秒でない"
 
   # 記録は 24 件ごとに送り、残るのは多くて 48 件（待ちのループが長くても記録が育ち続けない）
   reset_work

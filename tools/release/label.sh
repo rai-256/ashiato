@@ -89,7 +89,7 @@ numbers_of_label() {
     [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
     view=$(gh release view "$tag" --json body) || die "公開リリース $tag を読めない"
     body=$(jq -r '.body // ""' <<<"$view")
-    line=$(grep -E '^ashiato-labels:' <<<"$body" | head -n1 || true)
+    line=$(grep -E '^ashiato-labels:' <<<"$body" | awk -v n=1 'NR<=n' || true)
     [[ -n "$line" ]] || continue
     if grep -qwF -- "$label" <<<"${line#ashiato-labels:}"; then echo "${tag#v}"; fi
   done < <(jq -r '.[] | select(.isDraft | not) | .tagName' <<<"$list")
@@ -116,7 +116,7 @@ plan_retract() {
   local number="$1" release_tag="v$1" rel line words state
   rel=$(view_release "$release_tag")
   [[ -n "$rel" ]] || die "公開リリース $release_tag が無い"
-  line=$(jq -r '.body // ""' <<<"$rel" | grep -E '^ashiato-labels:' | head -n1 || true)
+  line=$(jq -r '.body // ""' <<<"$rel" | grep -E '^ashiato-labels:' | awk -v n=1 'NR<=n' || true)
   words="${line#ashiato-labels:}"
   [[ -z "${words//[[:space:]]/}" ]] || die "$release_tag はラベルを持つ（$line）。先にラベルを別の番号へ動かす"
   if [[ "$(jq -r '.isDraft' <<<"$rel")" == true ]]; then state="既に下書き（承認の後も何も書かない）"; else state="公開中（承認の後に下書きへ戻す）"; fi
@@ -160,7 +160,7 @@ plan() {
   view=$(gh release view "build-$number" --json body,isDraft,assets 2>/dev/null) || die "下書き build-$number を読めない"
   [[ "$(jq -r '.isDraft' <<<"$view")" == true ]] || die "build-$number は下書きでない"
   body=$(jq -r '.body // ""' <<<"$view")
-  line=$(grep -E '^ashiato-build: ' <<<"$body" | head -n1 || true)
+  line=$(grep -E '^ashiato-build: ' <<<"$body" | awk -v n=1 'NR<=n' || true)
   [[ "$line" == "ashiato-build: $number $tag_commit" ]] \
     || die "下書きの説明文の commit が印の commit と違う: ${line:-<行が無い>}（印 $tag_commit）"
 
@@ -168,7 +168,7 @@ plan() {
   ! grep -q '^ashiato-pruned:' <<<"$body" || die "番号 $number は配布物を消した番号（ashiato-pruned:）。ラベルを付けない"
   record_tag=$(remote_ref_commit "refs/tags/v$number")
   if [[ -z "$record_tag" ]]; then
-    built_at=$(grep -E '^ashiato-built-at: ' <<<"$body" | head -n1 | sed 's/^ashiato-built-at: //' || true)
+    built_at=$(grep -E '^ashiato-built-at: ' <<<"$body" | awk -v n=1 'NR<=n' | sed 's/^ashiato-built-at: //' || true)
     # 行の無い下書き（この change より前に作った下書き）は、90 日を数えられないので断る（R7）。
     # リリースの created_at は commit の日時を表す（P19）ので代わりに使わない。新しい番号で出し直す
     [[ -n "$built_at" ]] || die "下書き build-$number に作った日時の行（ashiato-built-at:）が無く、90 日を過ぎたかを決められない。ラベルを付けない"
@@ -245,7 +245,7 @@ view_release() {
 # 説明文 $1 の行 ashiato-labels: に、ラベル $2 を足す（add）か外す（remove）。official・beta の順に並べる
 body_with_label() {
   local body="$1" label="$2" action="$3" line words w has new=""
-  line=$(grep -E '^ashiato-labels:' <<<"$body" | head -n1 || true)
+  line=$(grep -E '^ashiato-labels:' <<<"$body" | awk -v n=1 'NR<=n' || true)
   words="${line#ashiato-labels:}"
   for w in official beta; do
     has=0
@@ -282,7 +282,7 @@ verify_labels() {
     if [[ "$pre" == false ]]; then normal=$((normal + 1)); fi
     view=$(gh release view "$tag" --json body) || die "公開リリース $tag を読めない"
     body=$(jq -r '.body // ""' <<<"$view")
-    line=$(grep -E '^ashiato-labels:' <<<"$body" | head -n1 || true)
+    line=$(grep -E '^ashiato-labels:' <<<"$body" | awk -v n=1 'NR<=n' || true)
     words="${line#ashiato-labels:}"
     [[ -n "$line" && -n "$words" ]] || continue
     if grep -qwF official <<<"$words"; then official=$((official + 1)); official_tags+=" $tag"; fi
@@ -312,7 +312,7 @@ retract() {
   done
   rel=$(view_release "$release_tag")
   [[ -n "$rel" ]] || die "公開リリース $release_tag が無い"
-  line=$(jq -r '.body // ""' <<<"$rel" | grep -E '^ashiato-labels:' | head -n1 || true)
+  line=$(jq -r '.body // ""' <<<"$rel" | grep -E '^ashiato-labels:' | awk -v n=1 'NR<=n' || true)
   words="${line#ashiato-labels:}"
   [[ -z "${words//[[:space:]]/}" ]] || die "$release_tag はラベルを持つ（$line）。先にラベルを別の番号へ動かす"
   if [[ "$(jq -r '.isDraft' <<<"$rel")" == true ]]; then

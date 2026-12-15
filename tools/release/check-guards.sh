@@ -236,10 +236,10 @@ label_script_order() {
   for fn in apply retract; do
     body="$(awk -v fn="$fn" '$0 == fn "() {" {f=1} f {print} f && /^}/ {exit}' "$file")"
     [[ -n "$body" ]] || { die "label.sh に $fn が無い"; return 1; }
-    approval="$(grep -nE '^  for name in rules environments approvals; do$' <<<"$body" | head -n1 | cut -d: -f1)"
+    approval="$(grep -nE '^  for name in rules environments approvals; do$' <<<"$body" | awk -v n=1 'NR<=n' | cut -d: -f1)"
     [[ -n "$approval" ]] || { die "label.sh の $fn が守りの確かめ（rules・environments・approvals）の反復を持たない"; return 1; }
-    sed -n "$((approval + 1))p" <<<"$body" | grep -qF 'check-guards.sh" "$name"' || { die "label.sh の $fn の守りの確かめの反復が check-guards.sh を呼ばない"; return 1; }
-    first_bad="$(grep -nE 'sign-apk\.sh|gh release (create|upload|edit)|git -C .* (tag|push) ' <<<"$body" | head -n1 | cut -d: -f1)"
+    sed -n "$((approval + 1))p" <<<"$body" | grep -F 'check-guards.sh" "$name"' >/dev/null || { die "label.sh の $fn の守りの確かめの反復が check-guards.sh を呼ばない"; return 1; }
+    first_bad="$(grep -nE 'sign-apk\.sh|gh release (create|upload|edit)|git -C .* (tag|push) ' <<<"$body" | awk -v n=1 'NR<=n' | cut -d: -f1)"
     [[ -z "$first_bad" || "$approval" -lt "$first_bad" ]] || { die "label.sh の $fn が、承認者の確かめより前に署名か書き込みをする"; return 1; }
   done
 }
@@ -484,7 +484,7 @@ workflow() {
   local plan_name plan_file plan_step
   for plan_name in nightly; do
     plan_file="$root/.github/workflows/$plan_name.yml"
-    plan_step="$(job_block "$plan_file" plan | awk '/^      - id: plan$/{f=1; print; next} f && /^      - /{exit} f{print}')"
+    plan_step="$(job_block "$plan_file" plan | awk '_done { next } /^      - id: plan$/{f=1; print; next} f && /^      - /{_done = 1; next} f{print}')"
     [[ -n "$plan_step" ]] || { die "$plan_name の判定 job に id: plan の step が無い"; return 1; }
     grep -qxF '        shell: bash' <<<"$plan_step" || { die "$plan_name の判定の step（id: plan）の shell が bash と書かれていない（書かないと pipefail なしで走る）"; return 1; }
   done
