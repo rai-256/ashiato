@@ -306,7 +306,14 @@ pub fn verify_and_retain(
     let boundary = twelve_months_before(current_date);
     let ids = snapshots
         .iter()
-        .filter(|snapshot| tagged(snapshot, set, "full"))
+        // Set names are per-run timestamps.  Retention must consider full
+        // snapshots from every set, not only the set just uploaded.
+        .filter(|snapshot| {
+            snapshot
+                .tags
+                .as_ref()
+                .is_some_and(|tags| tags.iter().any(|tag| tag == "full"))
+        })
         .filter(|snapshot| snapshot.id.as_deref() != Some(current_id.as_str()))
         .filter_map(|snapshot| {
             let date = japan_date(snapshot.time?);

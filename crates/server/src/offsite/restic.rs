@@ -44,9 +44,18 @@ impl ResticFailure {
         }
     }
 
-    fn from_output(code: i32, output: &[u8]) -> Self {
-        let text = String::from_utf8_lossy(output).to_ascii_lowercase();
-        if text.contains("401") || text.contains("unauthorized") || text.contains("authentication")
+    fn from_stderr(code: i32, stderr: &[u8]) -> Self {
+        // stdout is JSON progress data.  It is not an error channel: byte counts,
+        // snapshot ids and file names may contain strings such as "401".
+        let text = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+        if text.contains("wrong password")
+            || text.contains("wrong key")
+            || text.contains("repository id")
+        {
+            Self::RepoMismatch
+        } else if text.contains("401 unauthorized")
+            || text.contains("unauthorized")
+            || text.contains("authentication")
         {
             Self::AuthFailed
         } else if text.contains("507") || text.contains("no space") || text.contains("quota") {
@@ -56,11 +65,6 @@ impl ResticFailure {
             || text.contains("network")
         {
             Self::Unreachable
-        } else if text.contains("wrong password")
-            || text.contains("wrong key")
-            || text.contains("repository id")
-        {
-            Self::RepoMismatch
         } else {
             Self::from_exit_code(code)
         }
@@ -160,9 +164,9 @@ impl Restic {
             .output()
             .map_err(|_| anyhow::Error::new(ResticError(ResticFailure::SendFailed)))?;
         if !output.status.success() {
-            return Err(anyhow::Error::new(ResticError(ResticFailure::from_output(
+            return Err(anyhow::Error::new(ResticError(ResticFailure::from_stderr(
                 output.status.code().unwrap_or(1),
-                &[output.stdout.as_slice(), output.stderr.as_slice()].concat(),
+                &output.stderr,
             ))));
         }
         let value: serde_json::Value = serde_json::from_slice(&output.stdout)
@@ -181,9 +185,9 @@ impl Restic {
             .output()
             .map_err(|_| anyhow::Error::new(ResticError(ResticFailure::SendFailed)))?;
         if !output.status.success() {
-            return Err(anyhow::Error::new(ResticError(ResticFailure::from_output(
+            return Err(anyhow::Error::new(ResticError(ResticFailure::from_stderr(
                 output.status.code().unwrap_or(1),
-                &[output.stdout.as_slice(), output.stderr.as_slice()].concat(),
+                &output.stderr,
             ))));
         }
         serde_json::from_slice::<serde_json::Value>(&output.stdout)
@@ -227,7 +231,8 @@ impl Restic {
             .arg("--host")
             .arg("ashiato")
             .arg("--time")
-            .arg(at.to_rfc3339());
+            // restic 0.18 accepts `YYYY-MM-DD HH:MM:SS`, not RFC3339.
+            .arg(at.format("%Y-%m-%d %H:%M:%S").to_string());
         for tag in tags {
             command.arg("--tag").arg(tag);
         }
@@ -281,13 +286,20 @@ impl Restic {
         })?;
         if !output.status.success() {
             let code = output.status.code().unwrap_or(1);
-            let mapped = if matches!(failure, ResticFailure::PruneFailed) && code != 10 {
-                ResticFailure::PruneFailed
-            } else {
-                ResticFailure::from_output(
-                    code,
-                    &[output.stdout.as_slice(), output.stderr.as_slice()].concat(),
-                )
+            let classified = ResticFailure::from_stderr(code, &output.stderr);
+            let mapped = match failure {
+                ResticFailure::PruneFailed if code != 10 => ResticFailure::PruneFailed,
+                // A damaged pack is a verification failure.  Keep transport and
+                // authentication errors useful to the operator.
+                ResticFailure::VerifyFailed
+                    if !matches!(
+                        classified,
+                        ResticFailure::Unreachable | ResticFailure::AuthFailed
+                    ) =>
+                {
+                    ResticFailure::VerifyFailed
+                }
+                _ => classified,
             };
             return Err(anyhow::Error::new(ResticError(mapped)));
         }
@@ -353,9 +365,9 @@ impl Restic {
         failure: ResticFailure,
     ) -> Result<Vec<ResticJson>> {
         if !output.status.success() {
-            return Err(anyhow::Error::new(ResticError(ResticFailure::from_output(
+            return Err(anyhow::Error::new(ResticError(ResticFailure::from_stderr(
                 output.status.code().unwrap_or(1),
-                &[output.stdout.as_slice(), output.stderr.as_slice()].concat(),
+                &output.stderr,
             ))));
         }
         parse_json_lines(&output.stdout, failure)

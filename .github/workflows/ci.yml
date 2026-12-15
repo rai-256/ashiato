@@ -161,7 +161,7 @@ jobs:
         shell: bash
         run: |
           tools/st31-offsite-env.sh up
-          while IFS= read -r line; do echo "${line#export }" >> "$GITHUB_ENV"; done < "$TMPDIR/st31-offsite.env"
+          while IFS= read -r line; do echo "${line#export }" >> "$GITHUB_ENV"; done < "${TMPDIR:-/tmp}/st31-offsite.env"
       # CH03: 試験は一時フォルダを空のフォルダへ向けて走らせ、終わった後の残りを測る台本から走る（試験を 2 回走らせない）
       - run: ./tools/tmp-leak-check.sh rust
       # 組み立てに渡した commit がそのまま版の記録の行に入ること（ST48 / design D8。review/code.md R20）

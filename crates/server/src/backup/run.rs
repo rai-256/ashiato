@@ -277,7 +277,10 @@ impl BackupConfig {
             bundled.as_ref().map_or_else(
                 || PathBuf::from("restic"),
                 |dir| {
+                    // `bundled` is <install>/pgsql/bin.  restic is a sibling
+                    // of pgsql in the release root.
                     dir.parent()
+                        .and_then(Path::parent)
                         .unwrap_or(dir)
                         .join("restic")
                         .join(format!("restic{}", std::env::consts::EXE_SUFFIX))

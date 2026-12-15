@@ -50,10 +50,12 @@ fn import_handoff(state_dir: &Path, handoff: &Path) -> io::Result<bool> {
     let bytes = fs::read(handoff)?;
     let Ok(text) = std::str::from_utf8(&bytes) else {
         tracing::error!(kind = "key_import_failed", "拠点外の鍵の引き継ぎに失敗");
+        let _ = fs::remove_file(handoff);
         return Ok(false);
     };
     let Ok(key) = OffsiteKey::parse(text.trim()) else {
         tracing::error!(kind = "key_import_failed", "拠点外の鍵の引き継ぎに失敗");
+        let _ = fs::remove_file(handoff);
         return Ok(false);
     };
     import_handoff_with(
@@ -61,10 +63,13 @@ fn import_handoff(state_dir: &Path, handoff: &Path) -> io::Result<bool> {
         || read_stored(state_dir),
         |key| write_stored(state_dir, key),
     )
+    .inspect_err(|_| {
+        // The handoff is plaintext.  A credential-store failure must not
+        // turn it into an indefinitely retained secret.
+        let _ = fs::remove_file(handoff);
+    })
     .and_then(|matches| {
-        if matches {
-            fs::remove_file(handoff)?;
-        }
+        fs::remove_file(handoff)?;
         Ok(matches)
     })
 }

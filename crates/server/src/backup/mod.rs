@@ -16,6 +16,7 @@ pub mod status;
 mod encryption_tests;
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 use ashiato_build_stamp::Channel;
 use chrono::{DateTime, Utc};
@@ -78,12 +79,19 @@ pub(crate) async fn watch(
         default: recorded.recent_failures,
         chosen: recorded.recent_chosen_failures,
     };
+    // Sender owns retry and clock state across scheduled rounds.  Its work is
+    // blocking (restic and file materialization), so it must not borrow the
+    // backup maintenance lock or a tokio worker.
+    let sender = crate::offsite::sender::Sender::new(config.offsite.clone())
+        .ok()
+        .map(|sender| Arc::new(Mutex::new(sender)));
     let schedule = Schedule {
         pool,
         config,
         lock,
         clock,
         booted_at,
+        sender,
     };
     let mut seen = Seen::default();
     loop {
@@ -119,6 +127,7 @@ struct Schedule {
     lock: MaintenanceLock,
     clock: Clock,
     booted_at: DateTime<Utc>,
+    sender: Option<Arc<Mutex<crate::offsite::sender::Sender>>>,
 }
 
 /// 失敗した回の時刻。取りにいった置き場ごとに別に数える（D38）。
@@ -221,30 +230,37 @@ impl Schedule {
             }
         };
         // 判定の後に書き直しが握ったら、次の見直しに回す
-        let Ok(_held) = self.lock.try_lock() else {
-            return;
+        let set = {
+            let Ok(_held) = self.lock.try_lock() else {
+                return;
+            };
+            match run_to(&self.pool, &self.config, destination, kind, &self.clock).await {
+                Ok(set) => Some(set),
+                Err(_) => {
+                    let at = (self.clock)();
+                    let failures = failures.of(destination.place);
+                    failures.retain(|f| japan_date(*f) == japan_date(at));
+                    failures.push(at);
+                    None
+                }
+            }
+            // `_held` is dropped here: uploading must not block backups,
+            // maintenance, deletion, or HTTP workers for hours.
         };
-        match run_to(&self.pool, &self.config, destination, kind, &self.clock).await {
-            Ok(set) => {
-                if let Ok(mut sender) =
-                    crate::offsite::sender::Sender::new(self.config.offsite.clone())
-                {
+        if let (Some(set), Some(sender)) = (set, self.sender.clone()) {
+            let sets_dir = self.config.sets_dir.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Ok(mut sender) = sender.lock() {
                     let _ = sender.receive(crate::offsite::sender::BackupNotice {
                         kind: set.manifest.kind,
-                        set_dir: self.config.sets_dir.join(set.name.as_str()),
+                        set_dir: sets_dir.join(set.name.as_str()),
                         verified: true,
                         clock: crate::offsite::sender::ClockDecision::Normal,
                         started_at: set.manifest.taken_at,
                         previous_started_at: None,
                     });
                 }
-            }
-            Err(_) => {
-                let at = (self.clock)();
-                let failures = failures.of(destination.place);
-                failures.retain(|f| japan_date(*f) == japan_date(at));
-                failures.push(at);
-            }
+            });
         }
     }
 

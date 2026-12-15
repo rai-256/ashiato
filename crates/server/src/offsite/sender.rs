@@ -89,8 +89,19 @@ impl Sender {
             fs::remove_dir_all(&staging).context("拠点外の一時の写しを消せない")?;
         }
         fs::create_dir_all(&staging)?;
+        // `run_to` records this before the scheduler creates/uses Sender.
+        // Do not turn an actionable missing-local-key status into the vague
+        // `not_configured` merely because the same unreadable key is also
+        // unavailable as an off-site key.
+        let previous = status::read(&config.state_dir);
+        let initial_status =
+            if previous.status == "encrypt_key_missing" && config.local_key.is_none() {
+                "encrypt_key_missing"
+            } else {
+                config.configuration_status()
+            };
         let sender = Self {
-            status: config.configuration_status(),
+            status: initial_status,
             config,
             clock_notices: Vec::new(),
             retry_after: None,
@@ -156,7 +167,12 @@ impl Sender {
             }
             self.status = "ok";
             tracing::info!(kind = "offsite", reason = "sent", "拠点外へ送った");
-            self.persist_status(|record| record.status = "ok".to_owned());
+            self.persist_status(|record| {
+                record.status = "ok".to_owned();
+                // `send_latest` may legitimately find no usable full set.
+                // Never leave a stale progress indicator in that case.
+                record.sending = None;
+            });
             self.retry_after = None;
             self.pending_clock = ClockDecision::Normal;
             self.pending_previous = None;
@@ -224,7 +240,21 @@ impl Sender {
             });
         });
         let receipt = super::target::read_receipt(&self.config.state_dir)?;
-        let observed = restic.repository_id().ok();
+        let observed = match restic.repository_id() {
+            Ok(id) => Some(id),
+            Err(error) => {
+                // Only an actual missing repository is the "Missing" action.
+                // Network/auth failures must retain their actionable status.
+                if matches!(
+                    status::failure_kind(&error),
+                    status::OffsiteFailureKind::RepoMissing
+                ) {
+                    None
+                } else {
+                    return Err(error);
+                }
+            }
+        };
         match super::target::repository_action(receipt.as_ref(), repository, observed.as_deref()) {
             super::target::RepositoryAction::Create => {
                 restic.init()?;

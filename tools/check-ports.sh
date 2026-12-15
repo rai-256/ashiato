@@ -41,10 +41,11 @@ done
 
 for w in demo-st05 demo-verify demo-ch01 demo-ch02 demo-up-st05 demo-rec-st22 demo-st06-t7; do mk "$w"; done
 want "main の checkout は 55432 / 18787" "$(ports demo)" "55432 18787"
-want "main の rest-server は開発用の port と被らない" "$(rest demo)" "19187"
+want "main の rest-server は開発用の port と被らない" "$(rest demo)" "18887"
 want "下流の Story は 55500+NN / 19000+2×NN" "$(ports demo-st05)" "55505 19010"
 want "下流の Story の rest-server は隣の Story の HTTP と被らない" "$(rest demo-st05)" "19410"
 want "確認バッチは 55499 / 18787" "$(ports demo-verify)" "55499 18787"
+want "確認バッチの rest-server は main と被らない" "$(rest demo-verify)" "18888"
 want "change の 1 本目は台帳の 0 番" "$(ports demo-ch01)" "55600 19200"
 want "change の rest-server は台帳の HTTP と被らない" "$(rest demo-ch01)" "19600"
 want "change の 2 本目は台帳の 1 番（1 本目と被らない）" "$(ports demo-ch02)" "55601 19202"

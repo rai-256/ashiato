@@ -3738,6 +3738,9 @@ fn wait_for_key_handoff(
         }
         std::thread::sleep(Duration::from_secs(1));
     }
+    // Do not leave the plaintext handoff behind when the server cannot
+    // import it (including an unavailable credential store).
+    let _ = fs::remove_file(offsite::handoff_path(layout));
     Err("サーバが鍵の引き継ぎを完了しませんでした".into())
 }
 
@@ -3750,6 +3753,10 @@ fn offsite_key_command(layout: &layout::Layout, refs: &[&str], trace: bool) -> R
         .copied();
     if let Some(destination) = replace {
         offsite::validate_destination(destination)?;
+        if offsite::encrypted_sets_exist(&PathBuf::from(format!(r"{}\backups", layout.state_dir)))?
+        {
+            return Err("暗号化した拠点内の組が残っている間は鍵を替えられません。先に組を保持期限まで残すか、別の保管先を使ってください".into());
+        }
     }
     let fingerprint = PathBuf::from(format!(r"{}\offsite\key.json", layout.state_dir));
     if action == "new" && !offsite::new_key_allowed(fingerprint.exists(), replace.is_some()) {

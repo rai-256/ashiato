@@ -22,6 +22,9 @@ write_env() {
     printf 'export ASHIATO_TEST_REST_DATA=%q\n' "$data_dir"
     printf 'export ASHIATO_TEST_REST_USERNAME=%q\n' 'ashiato'
     printf 'export ASHIATO_TEST_REST_PASSWORD=%q\n' "$password"
+    # The test server is deliberately loopback; production defaults remain
+    # private overlay networks only.
+    printf 'export ASHIATO_OFFSITE_ALLOWED_NETS=%q\n' '127.0.0.0/8'
   } >"$env_file"
   chmod 600 "$env_file"
 }

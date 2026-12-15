@@ -85,17 +85,51 @@ pub fn repository_is_private(repository: &str) -> io::Result<bool> {
     let raw = repository
         .strip_prefix("rest:")
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "rest の URL ではない"))?;
-    let authority = raw
+    let (scheme, authority_and_path) = raw
         .split_once("://")
-        .map(|(_, rest)| rest.split('/').next().unwrap_or_default())
-        .filter(|value| !value.is_empty())
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "保管先の URL が不正"))?;
-    let (host, port) = authority
-        .rsplit_once(':')
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "保管先のポートが無い"))?;
-    let port = port
-        .parse()
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "保管先のポートが不正"))?;
+    let authority = authority_and_path.split('/').next().unwrap_or_default();
+    if authority.is_empty() || authority.contains('@') || authority.contains(['?', '#']) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "保管先の URL が不正",
+        ));
+    }
+    let default_port = match scheme {
+        "http" => 80,
+        "https" => 443,
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "保管先の URL が不正",
+            ))
+        }
+    };
+    let (host, port) = if let Some(bracketed) = authority.strip_prefix('[') {
+        let (host, tail) = bracketed
+            .split_once(']')
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "保管先の URL が不正"))?;
+        let port = tail
+            .strip_prefix(':')
+            .map(str::parse)
+            .transpose()
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "保管先のポートが不正"))?
+            .unwrap_or(default_port);
+        (host, port)
+    } else if let Some((host, value)) = authority.rsplit_once(':') {
+        if host.contains(':') {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "保管先の URL が不正",
+            ));
+        }
+        let port = value
+            .parse()
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "保管先のポートが不正"))?;
+        (host, port)
+    } else {
+        (authority, default_port)
+    };
     addresses_are_private(host, port)
 }
 

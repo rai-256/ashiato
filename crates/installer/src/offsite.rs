@@ -151,6 +151,25 @@ pub fn new_key_allowed(fingerprint_exists: bool, replacing: bool) -> bool {
     !fingerprint_exists || replacing
 }
 
+/// Replacing the key would make existing local encrypted sets unreadable.
+pub fn encrypted_sets_exist(sets_dir: &Path) -> Result<bool, String> {
+    if !sets_dir.exists() {
+        return Ok(false);
+    }
+    for entry in fs::read_dir(sets_dir).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        if entry
+            .file_type()
+            .map_err(|error| error.to_string())?
+            .is_dir()
+            && entry.path().join("encryption.json").is_file()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub fn key_creation_allowed(interactive: bool, test_key_present: bool) -> bool {
     interactive || test_key_present
 }
