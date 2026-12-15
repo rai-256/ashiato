@@ -73,6 +73,7 @@ emu_start() {
   echo "== エミュレータを起動（画面なし）"
   "$ANDROID_HOME/emulator/emulator" -avd "$avd" "$@" >"$EMU_LOG" 2>&1 &
   EMU_PID=$!
+  EMU_START="$(awk '{print $22}' "/proc/$EMU_PID/stat" 2>/dev/null)"
 }
 
 # 自分の起こした PID とその子孫に TERM、5 秒たっても生きていれば KILL。EMU_PID が無い・終わっていれば何もしない

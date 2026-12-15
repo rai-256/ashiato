@@ -248,6 +248,12 @@ harness2 は非公開の repo なので、依頼の本文に CH21 の決定を�
 - 費用: 壊れた ID の候補は公開の段落で区別できず、手元の目録から確認する必要がある。
 - 反転条件: 公開の手順書で任意の候補 ID を識別する必要が本人から示されたとき
 
+### D39. 共通のエミュレータ停止部品は、起動時の PID starttime を所有印として残す（review/code.md R59）
+
+- `tools/emulator-start.sh` は `emu_start` の直後に `EMU_PID` の `/proc/<pid>/stat` の starttime を `EMU_START` へ保存する。`emu_stop_own` は PID と starttime が一致するプロセスだけを止めるため、計測・採寸・起動失敗の経路でも自分が起こしたエミュレータを片付け、PID を再利用した別プロセスには信号を送らない。
+- 失わない側: CH21 の箱内の経路と従来の共有部品の呼び手で、同じ安全な所有確認と片付けを保つ。
+- 費用: `/proc` が読めない環境では安全側に倒れて停止しない。呼び手は残りを失敗として報告する。
+
 ### D22（仮）. 携帯の相手は、専用の AVD のエミュレータを 1 つだけ、画面を出さずまっさらに起こし、自分の serial だけを操作して止める（仕様への違和感）
 
 - AVD は `ashiato-tsukau-api35`（無ければ `tools/android-emulator.sh` と同じ image で `avdmanager` で作る）。計測テストの `ashiato-api35` と本人が使うエミュレータと分ける。同じ AVD が動いていれば待たずに `UNAVAILABLE=`。

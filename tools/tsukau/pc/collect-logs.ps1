@@ -13,7 +13,13 @@ $collectorState = $null
 $stateFile = 'C:\tsukau\share\collector-state.txt'
 if (Test-Path -LiteralPath $stateFile) { $collectorState = (Get-Content -LiteralPath $stateFile -Raw).Trim() }
 if ([string]::IsNullOrWhiteSpace($collectorState)) { "無い: $stateFile" | Add-Content -Encoding utf8 (Join-Path $dst 'missing.txt') }
-else { Copy-Tree (Join-Path $collectorState 'collector.log') 'collector.log' }
+else {
+  try { $collectorState = [System.IO.Path]::GetFullPath($collectorState) }
+  catch { "不正な収集アプリの置き場: $collectorState" | Add-Content -Encoding utf8 (Join-Path $dst 'missing.txt'); $collectorState = $null }
+  if ([string]::IsNullOrWhiteSpace($collectorState)) { }
+  elseif ($collectorState -notmatch '^[Cc]:\\Users\\') { "不正な収集アプリの置き場: $collectorState" | Add-Content -Encoding utf8 (Join-Path $dst 'missing.txt') }
+  else { Copy-Tree (Join-Path $collectorState 'collector.log') 'collector.log' }
+}
 try {
   Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager' } -MaxEvents 200 -ErrorAction Stop |
     Where-Object { $_.Message -match 'ashiato' } | Select-Object TimeCreated, Id, Message | Format-List |

@@ -55,8 +55,9 @@ pid_is_ours() { # $1=state の名前 $2=pid。starttime が無ければ危険側
 }
 
 stop_stack() { # 起こした起動の台本をプロセスグループごと止める
-  local pid i; pid="$(cat "$STATE/stack.pid" 2>/dev/null)" || return 0
-  [ -n "$pid" ] && pid_is_ours stack "$pid" || return 0
+  local pid i
+  pid="$(cat "$STATE/stack.pid" 2>/dev/null)" || { echo "注意: stack.pid が無いため起動の台本を止められない" >&2; return 0; }
+  [ -n "$pid" ] && pid_is_ours stack "$pid" || { echo "注意: 起動の台本の PID を確認できないため止めない" >&2; return 0; }
   kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
   for i in $(seq 1 50); do kill -0 "$pid" 2>/dev/null || return 0; sleep 0.2; done  # timing-ok: 10 秒の上限
   kill -KILL -- "-$pid" 2>/dev/null || true
@@ -706,8 +707,13 @@ box_is_ours() {
   [ -n "$want" ] && [ "$(readlink "/proc/$BOX_PID/ns/net" 2>/dev/null)" = "$want" ]
 }
 
-# 生きていて、いまも自分の箱（box.ns が無ければ、作る途中で落ちた回として PID だけを信じる）
-box_mine_alive() { box_alive && pid_is_ours box "$BOX_PID" && box_is_ours; }
+# 生きていて、いまも自分の箱。box.ns を書く前に落ちた回は、PID と starttime が一致するときだけ
+# 自分の箱として片付ける。box.ns があれば名前空間も照合し、PID の使い回しで他者を止めない。
+box_mine_alive() {
+  box_alive && pid_is_ours box "$BOX_PID" || return 1
+  [ -e "$STATE/box.ns" ] || return 0
+  box_is_ours
+}
 
 # 箱の中のプロセス（箱の名前空間を共有するもの）を止める。箱が自分と同じ網の名前空間なら（箱になっていない）何もしない。
 # BOX_PID が使い回されて別の名前空間を指していれば、無関係のプロセスを止めないよう何もしない（review/code.md R38 の 7）
@@ -1599,8 +1605,8 @@ EOF2
 
   # 試験: 箱の network namespace を読めなければ、PID だけを信じて続けない
   ph_up ph4b FAKE_BOX_NS_FAIL=1; ph_down ph4b FAKE_BOX_NS_FAIL=1
-  chk "box.ns を読めないと ready に UNAVAILABLE= があり、偽の emulator と gradlew は呼ばれない" \
-    'unav ph4b && grep -q "名前空間を読めない" "$ab/ph4b/ready" && [ ! -e "$ab/ph4b.f/emulator.log" ] && [ ! -e "$ab/ph4b.f/gradlew.log" ]'
+  chk "box.ns を読めないと ready に UNAVAILABLE= があり、偽の emulator と gradlew は呼ばれず、down が自分の箱を残さない" \
+    'unav ph4b && grep -q "名前空間を読めない" "$ab/ph4b/ready" && [ ! -e "$ab/ph4b.f/emulator.log" ] && [ ! -e "$ab/ph4b.f/gradlew.log" ] && ! kill -0 "$(cat "$ab/ph4b/box.pid")" 2>/dev/null && grep -q "残りなし" "$ab/ph4b.down"'
 
   # Scenario: 橋を渡す道具が無ければ、何も起こさずに断る
   ph_up ph5 TSUKAU_TEST_SOCAT="$ab/nai/socat"; ph_down ph5

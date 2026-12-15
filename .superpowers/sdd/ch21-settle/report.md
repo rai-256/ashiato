@@ -43,3 +43,19 @@
 
 - `bash -n tools/tsukau/env-hook.sh tools/tsukau/pc.sh tools/emulator-start.sh`: PASS。
 - `tools/tsukau/env-hook.sh --self-test`: PASS（92 秒、88 checks。ログ: `.superpowers/sdd/logs/20261215-215901-ch21-settle-selftest-2.log`）。
+
+## settle（R59〜R63）
+
+- R59: 共有の `emu_start` が PID starttime を `EMU_START` に記録するようにし、CH21 外の呼び手も `emu_stop_own` で自分のエミュレータを停止できるよう直した。設計判断は D39 に記録した。
+- R60: rust CI job の上限を、直近の実測を収める 60 分に変更した。
+- R61: `box.ns` を読む前に失敗した回も、PID と starttime が一致するときだけ箱を停止するよう直し、ph4b の自己試験に箱が残らない確認を足した。
+- R62: 現行作業木で本物確認を取り直した。8.1 は `wsb` 不在で FAIL、10.1 は sandbox 内の `/dev/kvm` 不可で BLOCKED_INFRA。sandbox 外の 10.1 も開始したが、この実行枠では完了結果を回収できなかったため、PASS は主張しない。いずれも `evidence.jsonl` に追記済み。
+- R63: 起動台本を止められない場合の明示的な診断と、Sandbox 共有ファイルから読む collector state path の `C:\Users\` 配下検証を追加した。
+
+検証:
+
+- `bash -n tools/emulator-start.sh tools/tsukau/env-hook.sh`: PASS。
+- `tools/tsukau/env-hook.sh --self-test`: PASS（ph4b を含む。ログ: `.superpowers/sdd/logs/20261215-221712-ch21-settle-env-selftest.log`）。
+- `env ASHIATO_TEST_ONLY=keep-cleanup tools/test-android-emulator.sh`: PASS（2 秒。ログ: `.superpowers/sdd/logs/20261215-221957-ch21-settle-emulator-cleanup.log`）。
+- `scripts/verify-run 8.1`: FAIL（`wsb` が無い。ログ: `.superpowers/sdd/logs/20261215-222006-ch21-settle-verify-8-1.log`）。
+- `scripts/verify-run 10.1`: BLOCKED_INFRA（sandbox 内で `/dev/kvm` を開けない。ログ: `.superpowers/sdd/logs/20261215-222041-ch21-settle-verify-10-1.log`）。

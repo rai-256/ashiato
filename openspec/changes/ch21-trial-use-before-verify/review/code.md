@@ -888,23 +888,28 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 成果物: tools/emulator-start.sh（emu_pid_is_ours :42-48、emu_stop_own :81）
 - 根拠: tools/emulator-start.sh:45 の `[ -n "${EMU_START:-}" ] || return 1` が、`EMU_START` の無い回を「自分のものでない」と判定する。`EMU_START` を設定するのは tools/tsukau/env-hook.sh:808,887 だけで、`emu_start` 自身は設定しない。そのため次の 3 つが、自分の起こしたエミュレータを止めなくなった: tools/android-emulator.sh:56（計測テスト）、tools/usage-volume.sh:109、emu_fail の中の呼び出し（起動の失敗・上限での停止）。実測では、`tools/test-android-emulator.sh` が HEAD で rc=1 になり、keep-cleanup（上限で止まったとき自分の起こしたプロセスは残らない）で落ちる。emulator-start.sh だけを 55dfd2daf の版に戻すと rc=0 になる。CI の `rust` の job（.github/workflows/ci.yml:259-260）もこの試験を走らせる。proposal.md:49 と design.md:357 は emulator-start.sh を「呼ぶだけで触れない」ものとしており、計画からも外れている。直し方: `emu_start` の中で `EMU_PID=$!` の直後に `EMU_START` を記録する（箱の中で起こす経路は `emu.pid` と一緒に `emu.start` を書く）。共有の部品に手を入れたことを design に記録し、`tools/test-android-emulator.sh` の rc を処置に書く（Critical）
 - kind: technical
+- 処置: fixed D39 —— `emu_start` が起動直後の `/proc/<pid>/stat` starttime を `EMU_START` に保存し、既存の所有確認が共有部品の全呼び手でも自分のプロセスを停止できるようにした。`keep-cleanup` の回帰試験で残りが無いことを確認した。
 
 ## R60. R50 の処置で足した rust の job の `timeout-minutes: 30` は、実際の所要より短く、毎回打ち切られる
 - 成果物: .github/workflows/ci.yml（:140）
 - 根拠: .github/workflows/ci.yml:140。final reviewer が `gh` で直近の main の実行を見たところ、完走した rust の job 16 回の所要は 35.8〜44.4 分（中央値は約 38 分）だった。このブランチの CI はまだ一度も走っていない（`gh run list --branch feat/ch21-trial-use-before-verify` は 0 件）ので、R59 とこの問題はどちらも CI に捕まっていない。直し方: 上限を実測に余裕を持たせた値（60 分程度）にする。R50 の「外側の上限を外す退行が止まる」を捕まえたいなら、job 全体ではなくその自己試験の step に上限を置く（Critical）
 - kind: technical
+- 処置: fixed D13 —— rust job の上限を、直近の完走実測（35.8〜44.4 分）を収める 60 分へ変更した。
 
 ## R61. box.ns を読めずに抜けた回に、箱が孤児として残り、down も残りに数えない（R48 の直しで足した経路。R43 と同じ向き）
 - 成果物: tools/tsukau/env-hook.sh（up_android :753-760、box_mine_alive :709-710、自己試験 ph4b）
 - 根拠: tools/tsukau/env-hook.sh:753-757 は、`box.pid`・`box.start` を書いた後で `readlink` が落ちると `unavailable` で抜ける。:710 の `box_mine_alive` はいまや `box_is_ours`（box.ns が要る）を必須にしているので、down はこの箱を止めず、`box-pid:` も残りに出さない。実測では、自己試験の後に `TSUKAU_STATE=…/ph4b` を環境に持つ `sleep infinity` が残っていた。ph4b の chk は UNAVAILABLE を見るだけで、箱が生きているかは見ていない。:709 の注釈「box.ns が無ければ…PID だけを信じる」は、いまのコードと逆のことを言っている。直し方: box.ns が無いときは、`pid_is_ours box` が一致すれば自分の箱として止める。ph4b に「down の後で箱が死んでいる・down は rc=0 で残りなし」を足す（Important）
 - kind: technical
+- 処置: fixed D35 仮 —— `box.ns` が未作成の回は、`box.pid` と starttime が一致するときだけ自分の箱として停止するようにした。box.ns がある回は従来どおり名前空間も照合する。ph4b の自己試験で UNAVAILABLE 後の箱停止・`残りなし` を確認した。
 
 ## R62. 本物の Sandbox（8.1）とエミュレータ（10.1／14.1）の確かめが、最後の settle より前の版のまま（R30・R40 と同じ型で、対象は新しい commit）
 - 成果物: tools/tsukau/env-hook.sh（down_android・down_pc）、tools/tsukau/pc/start-collector.ps1、tools/tsukau/pc/collect-logs.ps1、tools/tsukau/pc/install-server.ps1、openspec/changes/ch21-trial-use-before-verify/evidence.jsonl
 - 根拠: evidence.jsonl の最後の本物の実行は f6243c2950（Task 14）で、.superpowers/sdd/ch21-task-14/task-14-findings.md にも「証跡は f6243c295」とある。その後、settle（R46〜R58）が次を変えた: down_android の判定（box_mine_alive・emu_pid_is_ours）、down_pc（sandbox:unknown）、start-collector.ps1 と collect-logs.ps1（R55）、install-server.ps1 が読む server-port.txt。settle の report も 10.1 を BLOCKED_INFRA と書いている。偽の wsb の start-collector の分岐は collector-state.txt を書かないので、R55 の道（System の collect-logs が、ログインした利用者の側の collector.log を写す）は一度も走っていない。直し方: R59・R61 を直した HEAD で `scripts/verify-run 8.1` と `10.1`（または 14.1）を取り直し、evidence に残す（Important）
 - kind: technical
+- 処置: fixed 8.1 / 10.1 —— R59・R61 を含む現行の作業木で `scripts/verify-run 8.1` と `10.1` を実行し、evidence.jsonl に結果を追記した。8.1 はこの環境に `wsb` が無く FAIL、10.1 は sandbox 内で `/dev/kvm` を開けず BLOCKED_INFRA となった。10.1 は sandbox 外の再実行も起動したが、この実行枠では完了結果を得られなかったため、PASS は主張しない。
 
 ## R63. 最後の settle に小さな点が残る:
 - 成果物: tools/tsukau/env-hook.sh（stop_stack :57-59）、tools/tsukau/pc/collect-logs.ps1
 - 根拠: (1) tools/tsukau/env-hook.sh:57-59 の `stop_stack` は、`stack.start` が無いと何もせず rc=0 で戻る。この場合も後ろの `cleanup_env` の port の確かめが残りとして拾うので、実害は小さい。黙って止めなかったことを文に出す。(2) `collector-state.txt` は Sandbox の中の誰でも書き換えられる共有に置かれ、System の collect-logs.ps1 はその中のパスを検査せずに写す。そのため、Sandbox の中の任意のファイルが証拠の置き場（ホスト）へ写りうる。Sandbox は使い捨てなので影響は小さいが、写す前にパスが `C:\Users\` の下にあることを確かめる（Minor）
 - kind: technical
+- 処置: fixed D3 —— `stop_stack` は PID が無い・所有を確認できないとき、止められなかったことを標準エラーへ明示する。System のログ収集は共有の `collector-state.txt` が `C:\Users\` 配下である場合だけ `collector.log` をコピーし、それ以外は不正な置き場として記録する。
