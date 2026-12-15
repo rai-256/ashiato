@@ -399,6 +399,29 @@ PY() { if command -v python >/dev/null 2>&1; then python "$@"; else python3 "$@"
 pypath() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
 setting() { PY -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get(sys.argv[2], ""))' "$SETTINGS" "$1"; }
 owner_setting() { PY -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get(sys.argv[2], ""))' "$OWNER_SETTINGS" "$1"; }
+# `server::load_settings` は server.json の全値を文字列として読む。表示結果だけを
+# 比べると JSON の真偽値も `true` と表示されるため、インストーラが書く形を確認する。
+setting_string() {
+  PY - "$SETTINGS" "$1" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    value = json.load(f).get(sys.argv[2], "")
+if not isinstance(value, str):
+    raise SystemExit(1)
+print(value)
+PY
+}
+status_failure_kind() {
+  PY - "$1" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    value = json.load(f)
+failure = value.get("last_failure")
+if not isinstance(failure, dict) or not isinstance(failure.get("kind"), str):
+    raise SystemExit(1)
+print(failure["kind"])
+PY
+}
 url_password() { PY -c 'import sys, urllib.parse; print(urllib.parse.unquote(urllib.parse.urlparse(sys.argv[1]).password or ""))' "$1"; }
 start_port_listener() {
   local port="$1" python_bin
@@ -1522,7 +1545,7 @@ check_test_zip() {
   echo '== Scenario: 保管先を外しても、保管庫は残る'
 
   run_offsite_command encrypt-on "\"$setup_win\" backup-encrypt on"
-  [[ "$(setting ASHIATO_BACKUP_ENCRYPT)" == true ]] || die '拠点内の暗号化が有効になっていない'
+  [[ "$(setting_string ASHIATO_BACKUP_ENCRYPT)" == true ]] || die '拠点内の暗号化が有効になっていない'
   grep -Fq '次に取る組から暗号化する' "$command_output" || die '暗号化の案内が無い'
   echo '== Scenario: 鍵があれば、拠点内の暗号化を入れられる'
 
@@ -1544,7 +1567,7 @@ check_test_zip() {
   curl --fail --silent --show-error -u "${ASHIATO_TEST_REST_USERNAME:-ashiato}:${ASHIATO_TEST_REST_PASSWORD}" \
     -X DELETE "$rest_url_http" >/dev/null || die '控えた保管庫を試験用 rest-server から外せない'
   run_offsite_command repo-missing-check "\"$setup_win\" offsite-dest $missing_repo_url" "$password_input"
-  grep -Fq '"kind":"repo_missing"' "$STATE/offsite/status.json" || die 'repo_missing の状態が残らない'
+  [[ "$(status_failure_kind "$STATE/offsite/status.json")" == repo_missing ]] || die 'repo_missing の状態が残らない'
 
   run_offsite_command repo-new "\"$setup_win\" offsite-repo new"
   wait_healthz 150
@@ -1943,6 +1966,14 @@ EOF
   release_check="$(awk '/^check_release_zip\(\)/,/^self_test\(\)/' "$0")"
   grep -Fq "datlocprovider::text || '|'" <<<"$release_check" ||
     die 'DB の並べ方の照合が datlocprovider を text に明示していない'
+
+  # ST31 の設定と状態は、表示された文字列ではなくサーバが読む JSON の形を照合する。
+  # これを単なる grep に戻すと、真偽値を許さない load_settings との不一致や、
+  # Sender が書く last_failure.kind ではない場所の確認を見逃す。
+  grep -Fq 'setting_string ASHIATO_BACKUP_ENCRYPT' <<<"$release_check" ||
+    die '拠点内の暗号化の照合が設定値の文字列型を見ていない'
+  grep -Fq 'status_failure_kind' <<<"$release_check" ||
+    die 'repo_missing の照合が Sender の last_failure.kind を見ていない'
 
   # (2) Scenario の印の置き場（CI の comm -23 が構造的に欠けないこと。D24）
   local script="$0" body marks name count
