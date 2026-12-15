@@ -323,7 +323,7 @@ soak_evaluate() {
   soak_collector_pid "$dir/collector.pid"
   [[ "$(<"$dir/health")" == 200 ]] || die "置き終わりの healthz が 200 ではない"
   for svc in ashiato-db ashiato-server ashiato-updater; do
-    tail -n 1 "$dir/services/$svc" | grep  '|RUNNING|'  >/dev/null || die "$svc が置き終わりに実行中でない"
+    tail -n 1 "$dir/services/$svc" | grep '|RUNNING|' >/dev/null || die "$svc が置き終わりに実行中でない"
   done
   [[ -f "$dir/collector.pid" ]] || die 'PC の収集アプリの PID の読みが無い'
   soak_out "collector outage_notice_unavailable=$(grep -c 'outage_notice_unavailable' "$dir/logs/collector.log" 2>/dev/null || true)"
@@ -1009,7 +1009,7 @@ soak_self_test() {
   grep -q '\*\*\*' "$work/secrets/out" "$work/secrets/err" || die "self-test: redaction marker missing"
   # Scenario: 置く段の台本は観測を出さずに落ちる道を持たない
   "$root/tools/release/check-ng-observations.sh" "$0" >/dev/null || die "self-test: observation checker failed"
-  ! find "$TMPDIR" -mindepth 1 \( -name 'ch22-soak-eval.*' -o -name 'ch22-soak-observed.*' \) | grep  .  >/dev/null || die 'self-test: 判定の一時置き場が残った'
+  ! find "$TMPDIR" -mindepth 1 \( -name 'ch22-soak-eval.*' -o -name 'ch22-soak-observed.*' \) | grep . >/dev/null || die 'self-test: 判定の一時置き場が残った'
 }
 
 # 判定の時刻: 置く段の始まり・置く間の始まり・収集アプリを止めた・起こし直した・置き終わり。

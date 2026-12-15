@@ -38,8 +38,8 @@ if [ "${1:-}" = "--self-test" ]; then
   GIT_INDEX_FILE="$tmpidx" git add -f -- "$probe"
   rc=0; out="$(GIT_INDEX_FILE="$tmpidx" CHECK_PRIVATE_EXTRA="$word" "$0" --staged 2>&1)" || rc=$?
   [ "$rc" -ne 0 ] || { echo "error: 差し込んだ語を含むファイルで落ちなかった" >&2; exit 1; }
-  printf '%s' "$out" | grep -F "$probe"  >/dev/null || { echo "error: 落ちた位置（ファイル）が出ていない" >&2; exit 1; }
-  if printf '%s' "$out" | grep -F "$word" >/dev/null ; then echo "error: 禁止語が出力に出た" >&2; exit 1; fi
+  printf '%s' "$out" | grep -F "$probe" >/dev/null || { echo "error: 落ちた位置（ファイル）が出ていない" >&2; exit 1; }
+  if printf '%s' "$out" | grep -F "$word" >/dev/null; then echo "error: 禁止語が出力に出た" >&2; exit 1; fi
   echo "OK check-private の自己検査（差し込んだ語で落ち、語は出力に出ない）"
   exit 0
 fi

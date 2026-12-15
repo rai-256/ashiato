@@ -381,8 +381,8 @@ assert_scenario_result() {
       observed="$(paused_observation "$trace")"
       grep -Fq 'pause-stage=migrating' "$trace" || die $'移行の段で待っている間に見ていない\n'"$observed"
       ! grep -Eq '^pause-healthz=200$' "$trace" || die $'移行の段で待っている間に healthz が答えた\n'"$observed"
-      sed -n '/^pause-server-state:$/,/^pause-server-config:$/p' "$trace" | grep -E 'STATE[[:space:]]*:[[:space:]]*1[[:space:]]'  >/dev/null || die $'移行の段で待っている間にサーバが実行中でないと確認できない\n'"$observed"
-      grep -A8 '^pause-server-config:$' "$trace" | grep -E 'START_TYPE[[:space:]]*:[[:space:]]*4'  >/dev/null || die $'移行の段で待っている間に開始の種類が無効でない\n'"$observed"
+      sed -n '/^pause-server-state:$/,/^pause-server-config:$/p' "$trace" | grep -E 'STATE[[:space:]]*:[[:space:]]*1[[:space:]]' >/dev/null || die $'移行の段で待っている間にサーバが実行中でないと確認できない\n'"$observed"
+      grep -A8 '^pause-server-config:$' "$trace" | grep -E 'START_TYPE[[:space:]]*:[[:space:]]*4' >/dev/null || die $'移行の段で待っている間に開始の種類が無効でない\n'"$observed"
       ;;
     '更新しても、秘密と設定と画面の合言葉は変わらない')
       (( rc == 0 )) || die '秘密保持の更新が失敗した'
@@ -432,8 +432,8 @@ assert_scenario_result() {
       ;;
     '戻した後、切っていない更新係は動いている')
       (( rc != 0 )) || die '移行の失敗が成功扱いになった'
-      grep -A4 '^updater-service:$' "$trace" | grep -E 'STATE[[:space:]]*:[[:space:]]*4'  >/dev/null || die '戻し後の更新係が実行中でない'
-      grep -A8 '^updater-config:$' "$trace" | grep -E 'START_TYPE[[:space:]]*:[[:space:]]*2'  >/dev/null || die '戻し後の更新係の開始の種類が自動でない' ;;
+      grep -A4 '^updater-service:$' "$trace" | grep -E 'STATE[[:space:]]*:[[:space:]]*4' >/dev/null || die '戻し後の更新係が実行中でない'
+      grep -A8 '^updater-config:$' "$trace" | grep -E 'START_TYPE[[:space:]]*:[[:space:]]*2' >/dev/null || die '戻し後の更新係の開始の種類が自動でない' ;;
     '書きかけの退避は戻さない') (( rc != 0 )) && [[ "$(failed_db_delta "$trace")" == 0 ]] || die '書きかけ退避を戻した' ;;
     '戻した回は退避を消さない')
       (( rc != 0 )) || die '戻した回が成功扱いになった'
@@ -456,7 +456,7 @@ assert_scenario_result() {
       (( rc != 0 )) || die '途中停止が成功扱いになった'
       grep -Fq 'update-stage=present' "$trace" || die '途中で止まった印が残っていない'
       grep -Fq 'sc-start-refused=1' "$trace" || die '止まった後の sc start が断られていない'
-      grep -A8 '^server-config:$' "$trace" | grep -E 'START_TYPE[[:space:]]*:[[:space:]]*4'  >/dev/null || die '途中停止後の開始の種類が無効でない'
+      grep -A8 '^server-config:$' "$trace" | grep -E 'START_TYPE[[:space:]]*:[[:space:]]*4' >/dev/null || die '途中停止後の開始の種類が無効でない'
       ;;
     '移行の後に止まった更新は、走らせ直すと戻してからやり直し、新しい版で起きる'|'移行の後に止まった更新は、前の版のインストーラで走らせ直すと前の版で起きる')
       (( rc == 0 )) || die '移行後停止の再実行が成功しなかった'
@@ -483,8 +483,8 @@ assert_scenario_result() {
       (( rc != 0 )) || die '戻し失敗が成功扱いになった'
       grep -Fq 'ashiato-setup.exe rollback' "$output" || die '戻しのやり直しの口が出ていない'
       grep -Fq 'この回の退避:' "$output" || die 'この回の退避の場所が出ていない'
-      ! grep -A3 '^server-state:$' "$trace" | grep -E 'STATE[[:space:]]*:[[:space:]]*4'  >/dev/null || die '戻しが落ちた後にサーバが実行中'
-      grep -A8 '^server-config:$' "$trace" | grep -E 'START_TYPE[[:space:]]*:[[:space:]]*4'  >/dev/null || die '戻しが落ちた後の開始の種類が無効でない'
+      ! grep -A3 '^server-state:$' "$trace" | grep -E 'STATE[[:space:]]*:[[:space:]]*4' >/dev/null || die '戻しが落ちた後にサーバが実行中'
+      grep -A8 '^server-config:$' "$trace" | grep -E 'START_TYPE[[:space:]]*:[[:space:]]*4' >/dev/null || die '戻しが落ちた後の開始の種類が無効でない'
       ;;
     '戻しをやり直す口で、前の版で起きる')
       (( rc == 0 )) || die '戻しのやり直しが失敗した'
@@ -516,7 +516,7 @@ assert_scenario_result() {
     '大きい版の違う PostgreSQL を持つ配布物では、何も替えずに止まる') (( rc != 0 )) && grep -Eq 'PG_MAJOR|PostgreSQL|not_applied' "$trace" || die 'PostgreSQL 大版違いの停止を確認できない' ;;
     'サーバの切った更新の確認は、更新でも戻しでも切ったまま')
       grep -Fq 'update-check-enabled=false' "$trace" || die '更新確認の無効状態を確認できない'
-      grep -A8 '^updater-config:$' "$trace" | grep -E 'START_TYPE[[:space:]]*:[[:space:]]*4'  >/dev/null || die '切った更新係の開始の種類が無効でない' ;;
+      grep -A8 '^updater-config:$' "$trace" | grep -E 'START_TYPE[[:space:]]*:[[:space:]]*4' >/dev/null || die '切った更新係の開始の種類が無効でない' ;;
     *) die "Scenario の判定が未定義: $name" ;;
   esac
 }
@@ -794,11 +794,11 @@ EOF
   grep -Fxq 'st58-installer-reason: port 5432 in use' <<<"$die_install_log" || die 'インストーラの失敗に出力の末尾が出ない'
   grep -Fq 'NG: self-test の初回インストール' <<<"$die_install_log" || die 'インストーラの失敗に NG の行が出ない'
   ( die_install 3 "$work/die-install.out" x ) >/dev/null 2>&1 && die 'die_install が止まらない'
-  PATH="$fake_path:$PATH" windows_sc ashiato-server qc | grep  'START_TYPE'  >/dev/null || die '偽の sc.exe 経路を通っていない'
-  PATH="$fake_path:$PATH" windows_icacls 'C:\ProgramData\ashiato\update' | grep  Administrators  >/dev/null || die '偽の icacls.exe 経路を通っていない'
-  PATH="$fake_path:$PATH" ashiato-setup.exe install | grep  '更新が完了'  >/dev/null || die '偽の installer 経路を通っていない'
-  PATH="$fake_path:$PATH" ashiato-server.exe healthz | grep  'healthz=200'  >/dev/null || die '偽の server 経路を通っていない'
-  PATH="$fake_path:$PATH" psql -c count | grep  'count=7'  >/dev/null || die '偽の psql 経路を通っていない'
+  PATH="$fake_path:$PATH" windows_sc ashiato-server qc | grep 'START_TYPE' >/dev/null || die '偽の sc.exe 経路を通っていない'
+  PATH="$fake_path:$PATH" windows_icacls 'C:\ProgramData\ashiato\update' | grep Administrators >/dev/null || die '偽の icacls.exe 経路を通っていない'
+  PATH="$fake_path:$PATH" ashiato-setup.exe install | grep '更新が完了' >/dev/null || die '偽の installer 経路を通っていない'
+  PATH="$fake_path:$PATH" ashiato-server.exe healthz | grep 'healthz=200' >/dev/null || die '偽の server 経路を通っていない'
+  PATH="$fake_path:$PATH" psql -c count | grep 'count=7' >/dev/null || die '偽の psql 経路を通っていない'
   grep -q '^sc ' "$calls" && grep -q '^icacls ' "$calls" && grep -q '^setup ' "$calls" && grep -q '^server ' "$calls" && grep -q '^psql ' "$calls" || die '偽のコマンドの記録が不足'
   local window_output="$work/window-install.out" window_trace="$work/window-trace"
   # 移行が落ちる窓: インストーラの環境の差し込みで起こす

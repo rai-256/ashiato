@@ -32,7 +32,7 @@ trap cleanup EXIT
 if ! adb -s "$serial" get-state >/dev/null 2>&1; then
   avd="${AVD:-ashiato-api35}"
   image="system-images;android-35;google_apis;x86_64"
-  if ! avdmanager list avd -c 2>/dev/null | grep -x "$avd" >/dev/null ; then
+  if ! avdmanager list avd -c 2>/dev/null | grep -x "$avd" >/dev/null; then
     echo no | avdmanager create avd -n "$avd" -k "$image" -d pixel_6 >/dev/null
   fi
   emulator -avd "$avd" -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot >/dev/null 2>&1 &
@@ -111,17 +111,17 @@ for name in restartsWithoutOpening specialUseWaitsForBackgroundLocation noLocati
   case "$name" in
     specialUseWaitsForBackgroundLocation|noLocationStillCollectsOtherSources)
       for _ in $(seq 1 30); do
-        if adb -s "$serial" logcat -d -s ashiato:I -t 400 | grep  'kind=foreground_special_use' >/dev/null ; then break; fi
+        if adb -s "$serial" logcat -d -s ashiato:I -t 400 | grep 'kind=foreground_special_use' >/dev/null; then break; fi
         sleep 1
       done
-      adb -s "$serial" logcat -d -s ashiato:I -t 400 | grep  'kind=foreground_special_use'  >/dev/null || { echo "specialUse のログが無い: $name" >&2; exit 1; } ;;
+      adb -s "$serial" logcat -d -s ashiato:I -t 400 | grep 'kind=foreground_special_use' >/dev/null || { echo "specialUse のログが無い: $name" >&2; exit 1; } ;;
     openingPromotesLocation)
       for _ in $(seq 1 30); do
-        if adb -s "$serial" logcat -d -s ashiato:I -t 400 | grep  'kind=foreground_location' >/dev/null ; then break; fi
+        if adb -s "$serial" logcat -d -s ashiato:I -t 400 | grep 'kind=foreground_location' >/dev/null; then break; fi
         sleep 1
       done
-      adb -s "$serial" logcat -d -s ashiato:I -t 400 | grep  'kind=foreground_location'  >/dev/null || { echo 'location への昇格ログが無い' >&2; exit 1; }
-      ! adb -s "$serial" shell dumpsys notification | grep  'id=12'  >/dev/null || { echo '通知 ID 12 が残っている' >&2; exit 1; } ;;
+      adb -s "$serial" logcat -d -s ashiato:I -t 400 | grep 'kind=foreground_location' >/dev/null || { echo 'location への昇格ログが無い' >&2; exit 1; }
+      ! adb -s "$serial" shell dumpsys notification | grep 'id=12' >/dev/null || { echo '通知 ID 12 が残っている' >&2; exit 1; } ;;
   esac
   echo "OK (1 test) $name"
 done

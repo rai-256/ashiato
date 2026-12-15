@@ -127,7 +127,7 @@ complete() {
   view=$(gh release view "build-$number" --json body,isDraft,assets 2>/dev/null) || { echo "complete=no"; return 0; }
   [[ "$(jq -r '.isDraft' <<<"$view")" == true ]] || { echo "complete=no"; return 0; }
   # 配布物を消した番号は、組み立てと置く手順を飛ばす（D19・D20）
-  if jq -r '.body // ""' <<<"$view" | grep '^ashiato-pruned:' >/dev/null ; then echo "complete=pruned"; return 0; fi
+  if jq -r '.body // ""' <<<"$view" | grep '^ashiato-pruned:' >/dev/null; then echo "complete=pruned"; return 0; fi
   jq -r '.body // ""' <<<"$view" | grep -xF "ashiato-build: $number $commit" >/dev/null || { echo "complete=no"; return 0; }
   have=$(jq -r '.assets[].name' <<<"$view")
   while IFS= read -r name; do
@@ -346,7 +346,7 @@ EOF
   [[ "$(jq '.assets | length' "$state/release.json")" == 5 ]] || return 1
   jq -e --arg w "ashiato-build: $number $c_b" '(.body | split("\n")[0]) == $w' "$state/release.json" >/dev/null || return 1
   # 置き場の絶対パス（TMPDIR 由来で v<数字> などを含みうる）は見ず、要求の頭の 3 語（release <動詞> <印>）だけを見る
-  ! cut -d' ' -f1-3 "$calls" | grep -E 'clobber|release edit|release delete|v[0-9]|tag|push'  >/dev/null || { cat "$calls"; return 1; }
+  ! cut -d' ' -f1-3 "$calls" | grep -E 'clobber|release edit|release delete|v[0-9]|tag|push' >/dev/null || { cat "$calls"; return 1; }
   ! grep -Eq -- '--clobber' "$calls" || { cat "$calls"; return 1; }
   [[ ! -s "$pushes" ]] || return 1
 

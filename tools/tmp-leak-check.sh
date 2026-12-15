@@ -113,7 +113,7 @@ self_test() {
     local name=$1 want_rc=$2 want_text=$3 cmd=$4 mode=${5:-rust}
     echo "Scenario: $name"
     out=$(TMP_LEAK_CMD=$cmd TMP_LEAK_KEEP=$kept TMP_LEAK_XML_DIR=$xml "$0" "$mode" 2>&1); rc=$?
-    if [ "$rc" -ne "$want_rc" ] || ! printf '%s' "$out" | grep -F -- "$want_text" >/dev/null ; then
+    if [ "$rc" -ne "$want_rc" ] || ! printf '%s' "$out" | grep -F -- "$want_text" >/dev/null; then
       echo "FAIL: $name (rc=$rc, 期待 rc=$want_rc と「$want_text」)" >&2
       printf '%s\n' "$out" >&2
       fails=$((fails + 1))

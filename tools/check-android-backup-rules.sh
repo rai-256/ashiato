@@ -34,17 +34,17 @@ check_rules() {
     local full="$xml_dir/$full_name.xml" extraction="$xml_dir/$extraction_name.xml"
     [ -f "$full" ] || { fail "full backup 規則が無い: $full"; return 1; }
     [ -f "$extraction" ] || { fail "data extraction 規則が無い: $extraction"; return 1; }
-    strip_comments "$full" | grep -F "<exclude $rule"  >/dev/null\
+    strip_comments "$full" | grep -F "<exclude $rule" >/dev/null \
         || { fail "full backup 規則で $prefs.xml を外していない"; return 1; }
-    strip_comments "$full" | grep -F '<exclude domain="sharedpref" path="update_check.xml"'  >/dev/null\
+    strip_comments "$full" | grep -F '<exclude domain="sharedpref" path="update_check.xml"' >/dev/null \
         || { fail "full backup 規則で update_check.xml を外していない"; return 1; }
     local section
     for section in cloud-backup device-transfer; do
         strip_comments "$extraction" | awk -v s="$section" '$0 ~ "<" s "[ >]", $0 ~ "</" s ">"' |
-            grep -F "<exclude $rule"  >/dev/null\
+            grep -F "<exclude $rule" >/dev/null \
             || { fail "$section で $prefs.xml を外していない"; return 1; }
         strip_comments "$extraction" | awk -v s="$section" '$0 ~ "<" s "[ >]", $0 ~ "</" s ">"' |
-            grep -F '<exclude domain="sharedpref" path="update_check.xml"'  >/dev/null\
+            grep -F '<exclude domain="sharedpref" path="update_check.xml"' >/dev/null \
             || { fail "$section で update_check.xml を外していない"; return 1; }
     done
 }

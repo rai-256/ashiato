@@ -73,7 +73,7 @@ body() {
   }
   db_cid() { docker compose ps -aq db --no-trunc; }
   db_vols() { docker inspect "$(db_cid)" --format '{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}}{{"\n"}}{{end}}{{end}}'; }
-  vol_exists() { docker volume ls -q | grep -x "$1" >/dev/null ; }
+  vol_exists() { docker volume ls -q | grep -x "$1" >/dev/null; }
   own_net=$(docker compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["networks"]["default"]["name"])')
   net_id() { docker network inspect "$1" --format '{{.Id}}' 2>/dev/null || true; }
   cid_of() { docker inspect "$1" --format '{{.Id}}' 2>/dev/null || true; }

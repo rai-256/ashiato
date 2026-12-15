@@ -259,7 +259,7 @@ check_windows_contents() {
   # 根の 2 つが VCRUNTIME140.dll を読むと、まっさらな Windows ではインストーラが起きない（D33（仮）・review N1）
   local exe
   for exe in ashiato-server.exe ashiato-setup.exe ashiato-updater.exe; do
-    /usr/bin/unzip -p "$archive" "$exe" 2>/dev/null | strings | grep -Ei '(vcruntime|msvcp)1[0-9]{2}[_0-9]*\.dll'  >/dev/null &&
+    /usr/bin/unzip -p "$archive" "$exe" 2>/dev/null | strings | grep -Ei '(vcruntime|msvcp)1[0-9]{2}[_0-9]*\.dll' >/dev/null &&
       die "Windows の zip の $exe が VC の実行時の DLL を読む（crt-static で組んでいない）"
   done
   return 0
@@ -535,7 +535,7 @@ self_test() {
   printf 'Commit: 0000000000000000000000000000000000000000\n' >"$work/SOURCE.txt"
   tar -czf "$out/ashiato-server-$v-linux-x86_64.tar.gz" -C "$work" missing-stamp LICENSE SOURCE.txt THIRD-PARTY-NOTICES.txt
   win_fixture "$work/windows" "$work/missing-stamp" "$out/ashiato-server-$v-windows-x86_64.zip"
-  /usr/bin/unzip -l "$out/ashiato-server-$v-windows-x86_64.zip" | grep -E '[[:space:]]ashiato-updater\.exe$'  >/dev/null || die '偽の Windows zip に更新係が無い'
+  /usr/bin/unzip -l "$out/ashiato-server-$v-windows-x86_64.zip" | grep -E '[[:space:]]ashiato-updater\.exe$' >/dev/null || die '偽の Windows zip に更新係が無い'
   mkdir -p "$work/assets/licenses"
   cp "$work/LICENSE" "$work/assets/licenses/LICENSE"
   cp "$work/SOURCE.txt" "$work/assets/licenses/SOURCE.txt"

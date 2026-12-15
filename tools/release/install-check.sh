@@ -1865,6 +1865,7 @@ EOF
   [[ "$(<"$extract_destination/ashiato-setup.exe")" == installed ]] ||
     die 'zip が無い Windows で配布 zip を展開できない'
 
+  # (1b) パイプの右が先に読み終えても落ちない形（CH43。--list の名前の照合・grep -q・head・awk の exit の書き換え）
   local script="$0" match_name='大きな一覧の先頭'
   large_scenario_list() {
     printf '%s\n' "$match_name"
@@ -1882,7 +1883,7 @@ EOF
   local failing_list="$work/failing-list.sh"
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$1"\nseq 1 20000\nexit 3\n' >"$failing_list"
   chmod +x "$failing_list"
-  rc=0
+  local rc=0
   "$failing_list" "$match_name" |
     scenario_name_exists "$match_name" || rc=$?
   [[ "$rc" != 0 ]] || die '一覧を出す命令の失敗を照合が通した'
@@ -1894,7 +1895,8 @@ EOF
     die '照合の関数以外も写しで変わった'
   copied_function="$work/copied-function.sh"
   awk '/^scenario_name_exists\(\)/,/^}/' "$copied_script" >"$copied_function"
-  # shellcheck source=/dev/null
+  grep -Fq -- 'grep -Fxq -- "$1"' "$copied_function" ||
+    die '写しの書き換えが照合の関数（scenario_name_exists）に当たらなかった'
   if ! (
     # shellcheck source=/dev/null
     source "$copied_function"

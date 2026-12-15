@@ -170,24 +170,28 @@ Task の指摘の振り分け:
   構文と意味は正しい。`--check-diff` も空白を無視して照合する。ただ、D4 の書き換えの字面から外れていて読みにくい
 - kind: technical
 - 提案: 空白だけを整える commit を分けて置き、`--check-diff ab25d0f69` と `bash -n` を走らせ直す
+- 処置: fixed D4
 
 ## R7. 自己試験の `rc` が `local` でなく、self_test の外へ漏れる（Minor。Task 2 F1 が残っている）
 - 成果物: tools/release/install-check.sh
 - 根拠: `tools/release/install-check.sh:1885`（`rc=0`）が、宣言しないまま global の `rc` に書く。`self_test()`（1660 行〜）の中に `local … rc` は無い。`:1902` は 1898 行の `( … )` の中なので漏れない。self_test はスクリプトの最後に走るので、いまは害が無い
 - kind: technical
 - 提案: `self_test()` の中で `local rc` を宣言する
+- 処置: fixed 2.2
 
 ## R8. `# shellcheck source=/dev/null` が二重になっていて、片方は要らない（Minor。Task 2 F3 が残っている）
 - 成果物: tools/release/install-check.sh
 - 根拠: `tools/release/install-check.sh:1897`（`if ! (` の前）と `:1899`（`source` の前）。1897 の指示は続く複合コマンドの中身全体に効くので、どちらか 1 つで足りる
 - kind: technical
 - 提案: どちらか 1 つを消す
+- 処置: fixed 2.2
 
 ## R9. 足した場合 1〜7 に節の見出しが無い（Minor。Task 2 F4 が残っている）
 - 成果物: tools/release/install-check.sh
 - 根拠: CH43 で `self_test()` に足した場合（HEAD の `tools/release/install-check.sh:1873〜1931`。`# Scenario:` の行は 1873・1877・1881・1889・1910・1916・1920・1923・1928）は、1680 行の `# (1) 確かめの部品` の節の末尾に続けて置かれていて、1933 行の `# (2)` までの間に `# (n)` の見出しが無い
 - kind: technical
 - 提案: CH43 の場合の前に、節の見出しを 1 行置く
+- 処置: fixed 2.1
 
 ## R10. 写しの検証が差の行数だけを見ていて、変わった行が照合の関数の中かを見ない（Minor。Task 2 F2 が残っている）
 - 成果物: tools/release/install-check.sh
@@ -195,6 +199,7 @@ Task の指摘の振り分け:
   照合の関数に当たらない書き換えなら、写しの照合は落ちず、1908 行の `die 'grep -q に戻した写しの照合が一度も失敗しない'` で止まる（安全側）。ただ、この文言は「写しの書き換えが関数に当たらなかった」という原因を指さない
 - kind: technical
 - 提案: 抜き出した `$copied_function` に `grep -Fxq` があることを確かめ、無ければ「写しの書き換えが照合の関数に当たらなかった」で die する
+- 処置: fixed 2.2
 
 ## R11. 洗い出しの `-q` の判定が grep の最初の引数しか見ない（Minor。Task 1 F9 の残り半分）
 - 成果物: openspec/changes/ch43-fix-pipefail-grep-q-race/scan-grep-q.sh
@@ -203,9 +208,11 @@ Task の指摘の振り分け:
   いまの木では該当が 0 件。この道具は merge の後に使わない（Q4）
 - kind: technical
 - 提案: 直すなら、`-m` の判定と同じく `(?:[^\s]+\s+)*?` を挟んで、オプションを全部見る。直さないなら、この限界を処置に書くだけでよい
+- 処置: fixed 1.1
 
 ## R12. 洗い出しが 0 行のときにも空の行を 1 つ出す（Minor）
 - 成果物: openspec/changes/ch43-fix-pipefail-grep-q-race/scan-grep-q.sh
 - 根拠: `scan-grep-q.sh:331` の `print('\n'.join(h))` は、`h` が空でも改行を 1 つ出す。1.2 の検証は `grep -c .` で数えるので影響は無い
 - kind: technical
 - 提案: `if h: print('\n'.join(h))` にする
+- 処置: fixed 1.1

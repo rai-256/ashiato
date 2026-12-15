@@ -493,7 +493,7 @@ self_test_zip_extraction() {
   local work fake archive destination calls previous_path
   # Git Bash では、同じ local 文で先に初期化した変数を後ろの初期値から参照できない。
   # ここへ戻すと Windows の package-windows だけが止まるため、実装の形も自己試験する。
-  if declare -f extract_zip | grep -F 'local archive="$1" destination="$2" ps_archive="$archive" ps_destination="$destination"' >/dev/null ; then
+  if declare -f extract_zip | grep -F 'local archive="$1" destination="$2" ps_archive="$archive" ps_destination="$destination"' >/dev/null; then
     die 'zip 展開の引数と PowerShell 用の値を同じ local 文で初期化している'
   fi
   work="$(mktemp -d "${TMPDIR:-/tmp}/release-zip-extraction.XXXXXX")"

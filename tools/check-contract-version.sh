@@ -310,7 +310,7 @@ expect() {
 expect_msg() {
   local out rc=0
   out="$(cd "$T" && bash tools/check-contract-version.sh 2>&1)" || rc=$?
-  if [ "$rc" -ne 1 ] || ! printf '%s\n' "$out" | grep -F -- "$1" >/dev/null ; then
+  if [ "$rc" -ne 1 ] || ! printf '%s\n' "$out" | grep -F -- "$1" >/dev/null; then
     echo "  FAIL: rc=$rc で「$1」が出ない"; printf '%s\n' "$out" | sed 's/^/    /'
     fail=1
   fi
@@ -420,7 +420,7 @@ expect_cand() {
     echo "  FAIL: rc=$rc（期待 $want）"; printf '%s\n' "$out" | sed 's/^/    /'; fail=1
   fi
   for want_msg in "$@"; do
-    if ! printf '%s\n' "$out" | grep -F -- "$want_msg" >/dev/null ; then
+    if ! printf '%s\n' "$out" | grep -F -- "$want_msg" >/dev/null; then
       echo "  FAIL: 出力に「$want_msg」が無い"; printf '%s\n' "$out" | sed 's/^/    /'; fail=1
     fi
   done

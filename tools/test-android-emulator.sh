@@ -153,7 +153,7 @@ case "$*" in
     done
     [ -f "$FAKE_VISIBLE" ] && printf 'emulator-5554\tdevice\n' || true ;;
   wait-for-device) while [ ! -f "$FAKE_VISIBLE" ]; do sleep 1; done; echo device ;;
-  get-state) if [ -f "$FAKE_VISIBLE" ] || printf '%s\n' "${FAKE_EXISTING_DEVICES:-}" | grep 'emulator-5554:device' >/dev/null ; then echo device; else echo no device; fi ;;
+  get-state) if [ -f "$FAKE_VISIBLE" ] || printf '%s\n' "${FAKE_EXISTING_DEVICES:-}" | grep 'emulator-5554:device' >/dev/null; then echo device; else echo no device; fi ;;
   *'shell getprop ro.boot.qemu.avd_name'*)
     case "$*" in
       *'emulator-5556'*) echo "${FAKE_EXISTING_AVD:-other-avd}" ;;

@@ -128,7 +128,7 @@ expect() { # <期待 pass|fail> <Scenario 名> <ss fixture> <serve fixture> [出
     run_check 2>&1)" || rc=$?
   if [ "$want" = fail ]; then
     [ "$rc" -ne 0 ] || { echo "error: 落ちるはずが通った: $name" >&2; exit 1; }
-    printf '%s' "$out" | grep  -- "$5"  >/dev/null || { echo "error: 落ちた理由に '$5' が無い: $name" >&2; printf '%s\n' "$out" >&2; exit 1; }
+    printf '%s' "$out" | grep -- "$5" >/dev/null || { echo "error: 落ちた理由に '$5' が無い: $name" >&2; printf '%s\n' "$out" >&2; exit 1; }
   else
     [ "$rc" -eq 0 ] || { echo "error: 通るはずが落ちた: $name" >&2; printf '%s\n' "$out" >&2; exit 1; }
   fi

@@ -51,7 +51,7 @@ fi
 # 同じ host:port か、全インタフェース（0.0.0.0 / [::] / *）で塞がれているときだけ「使用中」。
 # 番号だけで見ない —— 本番のサーバが Tailscale の IP:18787 で動いている横で 127.0.0.1:18787 は使える（実測）
 busy() { local l port="${1##*:}"; l="$(ss -ltn 2>/dev/null | awk '{print $4}')"
-  printf '%s\n' "$l" | grep -xF "$1"  >/dev/null || printf '%s\n' "$l" | grep -E "^(0\.0\.0\.0|\[::\]|\*):$port$" >/dev/null ; }
+  printf '%s\n' "$l" | grep -xF "$1" >/dev/null || printf '%s\n' "$l" | grep -E "^(0\.0\.0\.0|\[::\]|\*):$port$" >/dev/null; }
 busy "$BIND" && { echo "error: $BIND は使用中（$(ss -ltnp 2>/dev/null | grep -F "$BIND " | grep -oE 'users:\(.*' | awk -v n=1 'NR<=n')）。BIND を変えるか、そのサーバを止める"; exit 1; }
 if [ "$check_only" = 0 ] && busy "127.0.0.1:$WEB_PORT"; then
   echo "error: port $WEB_PORT は使用中。WEB_PORT=<別の番号> で叩き直す"; exit 1

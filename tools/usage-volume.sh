@@ -121,7 +121,7 @@ run_probe() {
   adb -s "$serial" shell run-as "$PKG" rm -f files/usage-volume.jsonl files/usage-volume.meta >/dev/null 2>&1 || true
   # `am instrument -w` は試験が落ちても rc=0 を返す。結果の行で判定する
   out=$(adb -s "$serial" shell am instrument -w -e class "$TEST_CLASS" -e windowSeconds "$window" "$RUNNER") || return 2
-  printf '%s\n' "$out" | grep  '^OK (1 test)'  >/dev/null\
+  printf '%s\n' "$out" | grep '^OK (1 test)' >/dev/null \
     || { printf 'error: 採寸の計測テストが通らない:\n%s\n' "$out" >&2; return 2; }
   # 呼び出し側が `|| rc=$?` で包むと errexit が効かないので、1 つずつ明示して返す
   adb -s "$serial" exec-out run-as "$PKG" cat files/usage-volume.jsonl > "$dir/usage-volume.jsonl" || return 2
@@ -140,7 +140,7 @@ emulator_sample() {
       || { echo "error: $image が無い" >&2; return 2; }
     emu_check_env || return 2
     emu_check_kvm || return 2
-    if ! avdmanager list avd -c 2>/dev/null | grep -x "$avd" >/dev/null ; then
+    if ! avdmanager list avd -c 2>/dev/null | grep -x "$avd" >/dev/null; then
       echo no | avdmanager create avd -n "$avd" -k "$image" -d pixel_6 >/dev/null
     fi
     emu_start "$avd" -wipe-data -no-window -gpu swiftshader_indirect -noaudio \
@@ -181,10 +181,10 @@ device_sample() {
       || { echo "error: 実機がちょうど 1 台つながっていない（--device <serial> で選ぶ）: ${serial:-なし}" >&2; return 2; }
   fi
   [ "$(adb -s "$serial" get-state 2>/dev/null)" = device ] || { echo "error: $serial が使えない（adb get-state）" >&2; return 2; }
-  adb -s "$serial" shell pm path "$PKG" | grep  '^package:'  >/dev/null\
+  adb -s "$serial" shell pm path "$PKG" | grep '^package:' >/dev/null \
     || { echo "error: $serial に収集アプリ（$PKG）が入っていない" >&2; return 2; }
   mode_op=$(adb -s "$serial" shell appops get "$PKG" GET_USAGE_STATS | tr -d '\r')
-  printf '%s\n' "$mode_op" | grep  'GET_USAGE_STATS: allow'  >/dev/null\
+  printf '%s\n' "$mode_op" | grep 'GET_USAGE_STATS: allow' >/dev/null \
     || { echo "error: $serial で「利用状況へのアクセス」が許されていない（このスクリプトは付けない）: $mode_op" >&2; return 2; }
 
   build :app:assembleDebugAndroidTest

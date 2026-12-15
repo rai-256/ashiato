@@ -37,7 +37,7 @@ case "${1:-}" in
     [ $# -ge 2 ] || usage
     # 名前は空白を含む。引用せずに渡しても（tasks.md の絞った検証の形）、続く引数を 1 つの名前に繋ぐ
     shift; only="$*"
-    printf '%s\n' "${scenario_names[@]}" | grep -xF -- "$only"  >/dev/null || { echo "知らない Scenario: $only" >&2; usage; }
+    printf '%s\n' "${scenario_names[@]}" | grep -xF -- "$only" >/dev/null || { echo "知らない Scenario: $only" >&2; usage; }
     ;;
   *) usage ;;
 esac

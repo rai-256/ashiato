@@ -44,7 +44,7 @@ IMAGE="system-images;android-35;google_apis;x86_64"
 . ./tools/emulator-start.sh
 emu_check_env || exit 1
 
-if ! avdmanager list avd -c 2>/dev/null | grep -x "$AVD" >/dev/null ; then
+if ! avdmanager list avd -c 2>/dev/null | grep -x "$AVD" >/dev/null; then
   echo "== AVD $AVD を作る"
   echo no | avdmanager create avd -n "$AVD" -k "$IMAGE" -d pixel_6 >/dev/null
 fi

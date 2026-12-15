@@ -228,7 +228,7 @@ check_tracked() {
   files=$(git -C "$GIT_ROOT" ls-files docs/adr 2>/dev/null)
   [ -n "$files" ] || { error "docs/adr/ がまだ追跡されていない"; return; }
   for name in "${expected[@]}"; do
-    printf '%s\n' "$files" | grep -Fx "$name"  >/dev/null || { error "$name が追跡されていない"; ok=0; }
+    printf '%s\n' "$files" | grep -Fx "$name" >/dev/null || { error "$name が追跡されていない"; ok=0; }
   done
   TRACKED_OK=$ok
 }
@@ -257,7 +257,7 @@ check_sources() {
   for name in "${!sources[@]}"; do
     while IFS= read -r memory; do
       [ -n "$memory" ] || continue
-      grep -F -- "- 出所:" "$ADR_DIR/$name" | grep -F -- "$memory"  >/dev/null ||
+      grep -F -- "- 出所:" "$ADR_DIR/$name" | grep -F -- "$memory" >/dev/null ||
         error "$name: 出所に $memory が無い"
     done < <(printf '%s\n' ${sources[$name]})
   done

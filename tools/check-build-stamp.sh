@@ -101,7 +101,7 @@ cargo_version="$(sed -n '/^\[workspace\.package\]/,/^\[/{s/^version *= *"\([^"]*
 # 組み立てた成果物から印を拾う式（版番号は宣言した値）
 rust_stamp_re="$(re_quote "$cargo_version")\+([0-9a-f]{40}|unknown)(\.dirty)?(\.debug)?"
 need_shape() { # <ラベル> <印>
-  printf '%s' "$2" | grep -E "^${STAMP_RE}\$"  >/dev/null || fail "$1: 印の形が違う: '$2'"
+  printf '%s' "$2" | grep -E "^${STAMP_RE}\$" >/dev/null || fail "$1: 印の形が違う: '$2'"
 }
 exact_stamp_in() { # <ラベル> <正規表現> <ファイルまたはディレクトリ>
   local label="$1" pattern="$2" path="$3" stamps count

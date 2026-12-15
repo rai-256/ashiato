@@ -29,7 +29,7 @@ if [ "${1:-}" = "--self-test" ]; then
   out="$(printf '%s\n' anyhow libloading axum wasmtime | forbidden_in_deps)"; rc=$?
   [ "$rc" -ne 0 ] || { echo "self-test NG: 禁じる部品を含む一覧で落ちなかった"; exit 1; }
   for n in libloading wasmtime; do
-    echo "$out" | grep  "$n"  >/dev/null || { echo "self-test NG: $n の名前が出ていない"; exit 1; }
+    echo "$out" | grep "$n" >/dev/null || { echo "self-test NG: $n の名前が出ていない"; exit 1; }
   done
   printf '%s\n' anyhow axum tokio | forbidden_in_deps >/dev/null || { echo "self-test NG: 無害な一覧で落ちた"; exit 1; }
   # Scenario: 読み込む部品が依存に入ると検査が落ちる

@@ -117,7 +117,8 @@ def target(s):
  for r0 in re.split(r'(?<!\|)\|(?!\|)',s)[1:]: parts.append(re.split(r'&&|\|\||;',r0)[0])
  for r in parts:
   rd=re.sub(r"'[^']*'|\"[^\"]*\"", " ", r)
-  if re.search(r'\bgrep\s+(?:-[^\s]*q[^\s]*|--(?:quiet|silent))(?:\s|$)',rd) or re.search(r'\bgrep\s+(?:[^\s]+\s+)*?(?:-m\s*\d+|-m\d+|--max-count(?:=|\s+)\d+)(?:\s|$)',rd): return True
+  # -q は grep の何番目の引数でも拾う（review/code.md R11）。-- の後ろは引数でないので見ず、q を含む長い引数（--include=*.sql など）は拾わない
+  if re.search(r'\bgrep\s+(?:(?!--(?:\s|$))[^\s]+\s+)*?(?:-[A-Za-z]*q[A-Za-z]*|--quiet|--silent)(?:\s|$)',rd) or re.search(r'\bgrep\s+(?:[^\s]+\s+)*?(?:-m\s*\d+|-m\d+|--max-count(?:=|\s+)\d+)(?:\s|$)',rd): return True
   if re.search(r'(?:^|\s)head(?:\s|$)',rd) and not re.search(r'(?:^|\s)head\s+(?:-[cC]|-n\s*-\d+|-n-\d+)',rd) and (re.search(r'\bhead\s*$',rd) or re.search(r'\bhead\s+(?:-\d+|-n\s*\d+|-n\s+"?\$)',r)): return True
   if re.search(r'(?:^|\s)awk(?:\s|$)',rd):
    programs=awk_programs(r)
@@ -316,6 +317,11 @@ def selftest(root):
   case('diff-quoted-substitution',diff('set -o pipefail\na="$(seq 9 | head -n 1)"\n',"set -o pipefail\na=\"$(seq 9 | awk -v n=1 'NR<=n')\"\n",0))
   case('diff-file-grep-untouched',diff('set -o pipefail\ngrep -q x f && \\\n  ! seq 9 | grep -q y \\\n  || echo no\n','set -o pipefail\ngrep x f >/dev/null && \\\n  ! seq 9 | grep y >/dev/null \\\n  || echo no\n',1))
   case('diff-continued-grep',diff('set -o pipefail\nseq 9 |\n  grep -Eq y ||\n  echo no\n','set -o pipefail\nseq 9 |\n  grep -E y >/dev/null ||\n  echo no\n',0))
+  # review/code.md R11: 2 つ目以降の引数の -q も拾い、q を含む長い引数と -- の後ろの -q は拾わない
+  w('q-later.sh','set -o pipefail\nprintf x | grep -F -q x\nprintf x | grep --include=*.sql x\nprintf x | grep -- -q\nprintf x | grep -F x\nprintf x | grep -e x --quiet\n'); o='\n'.join(scan(d.parent))
+  case('q-later','q-later.sh:2:' in o and 'q-later.sh:3:' not in o and 'q-later.sh:4:' not in o and 'q-later.sh:5:' not in o and 'q-later.sh:6:' in o)
+  # review/code.md R12: 0 行のときは何も出さない
+  case('empty-listing',listing([])=='' and listing(['a.sh:1:x'])=='a.sh:1:x\n')
   # review/code.md R5: --self-tests は CI が走らせるものだけを走らせ、落ちたものの名前と rc を出す
   with tempfile.TemporaryDirectory() as gd:
    g=Path(gd); (g/'tools').mkdir(); (g/'.github'/'workflows').mkdir(parents=True); (g/'.github'/'workflows'/'ci.yml').write_text('      - run: ./tools/bad.sh --self-test\n')
@@ -327,8 +333,9 @@ def selftest(root):
    err=io.StringIO()
    with contextlib.redirect_stderr(err): rc=self_tests(b,g)
    case('self-tests-names',rc==1 and 'NG: tools/bad.sh --self-test rc=7' in err.getvalue() and 'other.sh' not in err.getvalue())
+def listing(h): return '\n'.join(h)+'\n' if h else ''
 def main():
- if not args or args[0]=='--root': h=scan(Path(args[1]).resolve() if len(args)>1 else root_arg); print('\n'.join(h)); raise SystemExit(1 if h else 0)
+ if not args or args[0]=='--root': h=scan(Path(args[1]).resolve() if len(args)>1 else root_arg); sys.stdout.write(listing(h)); raise SystemExit(1 if h else 0)
  if args[0]=='--check-diff': raise SystemExit(check(args[1],root_arg))
  if args[0]=='--self-test': selftest(root_arg); return
  if args[0]=='--self-tests': raise SystemExit(self_tests(args[1],root_arg))

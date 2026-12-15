@@ -278,9 +278,9 @@ down() {
     (cd "$WT" && docker compose -p "$PROJECT" down -v --remove-orphans) 2>&1 | tail -3
   fi
   local left=""
-  docker ps -aq --filter "label=com.docker.compose.project=$PROJECT" | grep  .  >/dev/null && left="$left container"
-  docker volume ls -q --filter "label=com.docker.compose.project=$PROJECT" | grep  .  >/dev/null && left="$left volume"
-  docker network ls -q --filter "label=com.docker.compose.project=$PROJECT" | grep  .  >/dev/null && left="$left network"
+  docker ps -aq --filter "label=com.docker.compose.project=$PROJECT" | grep . >/dev/null && left="$left container"
+  docker volume ls -q --filter "label=com.docker.compose.project=$PROJECT" | grep . >/dev/null && left="$left volume"
+  docker network ls -q --filter "label=com.docker.compose.project=$PROJECT" | grep . >/dev/null && left="$left network"
   local port
   local ports=""; ports="$(cat "$STATE/ports" 2>/dev/null)"
   for port in $ports; do
