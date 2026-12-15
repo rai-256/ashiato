@@ -1,11 +1,11 @@
 {
   "status": "accepted",
-  "digest": "a7b6cc27d68b7453842340e968f225c83a65be2aec72c75d31c5b5ff643fddd5",
-  "head": "7b53e679b9959c5dbba2f110e54fddb03d321984",
-  "answers": "deep-answers-1.txt",
+  "digest": "52e27536cd13a44b1c77d9acda8d90d2c0981da45f0cdfa2f99bf0250f4f93bd",
+  "head": "5493abea0ca0fd5c076345c14e48849ab7abc4c5",
+  "answers": "deep-answers-2.txt",
   "picked": "合意する",
   "notes": [],
-  "at": "2026-12-15T10:11:57Z",
+  "at": "2026-12-15T12:35:30Z",
   "minor_accepted": [
     {
       "id": "IMP-01",
@@ -21,6 +21,21 @@
       "id": "IMP-03",
       "severity": "medium",
       "title": "Windows の Git Bash で直るかは確かめていない"
+    },
+    {
+      "id": "IMP-04",
+      "severity": "medium",
+      "title": "head などを替えた行は、左を最後まで待つ"
+    },
+    {
+      "id": "IMP-05",
+      "severity": "medium",
+      "title": "わざと途中で閉じさせる自己試験の 1 行が、書き換えで空になる"
+    },
+    {
+      "id": "IMP-06",
+      "severity": "medium",
+      "title": "head を替えた形は、最後の改行と数でない行数で head と違う"
     }
   ]
 }
