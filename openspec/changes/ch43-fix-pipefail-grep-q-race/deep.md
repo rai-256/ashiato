@@ -11,13 +11,16 @@
 
 - 問い: 「| head」「grep -m」「awk の exit」も同じ change で直すか
 - 答え: （答え待ち・推奨: grep -q だけ直し、残りは別の change にする）
+- 出所: review/deep.md の R1（escalated）
 
 ### Q3. 否定の形が本物の違反で赤になったとき
 
 - 問い: 直した否定の形が、本当の違反で赤になったらどうするか
 - 答え: （答え待ち・推奨: 止めて本人に聞く（製品の直しは別の change））
+- 出所: review/deep.md の R3（escalated）
 
 ### Q4. 再発を止める検査
 
 - 問い: 残りが 0 かを確かめる走査を、CI に常設するか
 - 答え: （答え待ち・推奨: 常設しない（この change の確認にだけ使う））
+- 出所: review/deep.md の R1（escalated）

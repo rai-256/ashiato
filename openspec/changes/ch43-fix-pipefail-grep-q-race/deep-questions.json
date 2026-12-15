@@ -27,7 +27,7 @@
     }
    ],
    "why": "依頼は「`grep -Fxq -- \"$name\" < <(list_scenarios)` のように」と例を挙げているが、形を固定してはいない。\n\n手元で確かめると（premises.md の P4）、`(printf 'x\\n'; exit 3) | grep -x x >/dev/null` は終了コード 3、`grep -qx x < <(printf 'x\\n'; exit 3)` は 0 だった。肯定の判定（`cmd | grep -q 期待 || die`）では、いまは左の命令（`sc.exe qc` や `icacls` など）が失敗すると die に落ちるが、プロセス置換にするとその失敗が見えなくなる。",
-   "context": "対象は tools/ の pipefail の下で動くスクリプトの約 160 行（43 本。`.` で読まれる `tools/check-immutable.d/` の節と、行をまたぐパイプも含む）。うち否定の形（`! … | grep -q 悪いもの || die`）が約 20 行あり、競合が起きると違反を見逃す向きに倒れる（P5。200 回中 200 回見逃した）。依頼の「同じ型」に入るので、否定の形も直す。\n\n-q を外す形では、`-m`・`-l`・`-L` も外す（残すと直らない。P2）。左が出し切らずに止まらない命令は見当たらなかった（P8）。\n\nworkflow（.github/workflows）には、pipefail の下で競合して落ちる行は無かった（P7）。workflow は直さない。",
+   "context": "対象は tools/ の pipefail の下で動くスクリプトの約 160 行（42 本。`.` で読まれる `tools/check-immutable.d/` の節と、行をまたぐパイプも含む）。うち否定の形（`! … | grep -q 悪いもの || die`）が約 20 行あり、競合が起きると違反を見逃す向きに倒れる（P5。200 回中 200 回見逃した）。依頼の「同じ型」に入るので、否定の形も直す。\n\n-q を外す形では、`-m`・`-l`・`-L` も外す（残すと直らない。P2）。左が出し切らずに止まらない命令は見当たらなかった（P8）。\n\nworkflow（.github/workflows）には、pipefail の下で競合して落ちる行は無かった（P7）。workflow は直さない。",
    "options": [
     {
      "label": "-q を外して出力を捨てる（grep … >/dev/null）",
@@ -125,17 +125,17 @@
     "caption": "検査を足したときの流れ"
    },
    "why": "同じ原因の直しが少なくとも 6 回あり（Q2）、どれも 1 か所ずつだった。CLAUDE.md の「機械が判定できることは機械に決めさせる」に当たるが、依頼の「どこまで」には入っていない。",
-   "context": "常設するなら、既存の検査と同じく `tools/check-*.sh` に置き、`--self-test` と一緒に CI の `chain` の job（`check-adr.sh` や `check-shared-appends.sh` が並ぶ所）に 1 行足す。本当に必要な例外は、許可のコメント（例: `# sigpipe-ok: <理由>`）を書いた行だけ通す。走査は 1 行ずつ見るので、行をまたぐパイプは行末の `|` をつないで読む。\n\n依頼の「直す前に落ち、直した後に通る」試験は、常設するかどうかとは別に、`install-check.sh --self-test`（CI の `rust` の job で走る）に置く。\n\n（review/deep.md の R1: 推奨を依頼の範囲どおりの側に置いた）",
+   "context": "常設するなら、既存の検査と同じく `tools/check-*.sh` に置き、`--self-test` と一緒に CI の `chain` の job（`check-adr.sh` や `check-shared-appends.sh` が並ぶ所）に 1 行足す。本当に必要な例外は、許可のコメント（例: `# sigpipe-ok: <理由>`）を書いた行だけ通す。走査は 1 行ずつ見るので、行をまたぐパイプは行末の `|` をつないで読む。\n\n依頼の「直す前に落ち、直した後に通る」試験は、常設するかどうかとは別に、`install-check.sh --self-test`（CI の `chain` の job で走る）に置く。\n\n（review/deep.md の R1: 推奨を依頼の範囲どおりの側に置いた）",
    "options": [
     {
      "label": "常設しない（この change の確認にだけ使う）",
      "gain": "依頼の範囲どおりで、増える検査が無い。",
-     "cost": "同じ形がまた入っても、偽の赤が出るまで気づかない。",
+     "cost": "同じ形がまた入っても、偽の赤が出るまで気づかない。tools/ 全体の約束は、見るものが無いので正典にも書かない。",
      "recommended": true
     },
     {
      "label": "CI の chain の job に常設する",
-     "gain": "同じ形は書いた PR で赤になり、競合を待たずに分かる。",
+     "gain": "同じ形は書いた PR で赤になり、競合を待たずに分かる。tools/ 全体の約束を正典に書ける。",
      "cost": "検査のスクリプトが 1 本増え、例外の書き方を覚える必要がある。"
     }
    ]
