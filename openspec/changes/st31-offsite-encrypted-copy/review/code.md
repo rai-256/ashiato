@@ -53,6 +53,7 @@
 - 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 - 判定: ADDRESSED（re-review 2 @2f932ec66964a234d1280c8aa6f69ed278eaaacf）
 - 判定: ADDRESSED（re-review 3 @3827daa00c1eca002a17ea96255d6199a340cc4b）
+- 判定: ADDRESSED（re-review 4 @f5b2866fe7624f56bf51f7a30cb7ac3e181cab2f）
 
 ## R2. 私設網の確かめ・保管庫の id の照合・URL を替えたときの扱いが、送る経路に無い（id の違う保管庫へ送り、状態は `ok`）
 - 成果物: crates/server/src/offsite/target.rs / crates/server/src/offsite/sender.rs:219〜227 / crates/server/src/st31_offsite_tests.rs:203〜340
@@ -100,6 +101,7 @@
 - 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 - 判定: ADDRESSED（re-review 2 @2f932ec66964a234d1280c8aa6f69ed278eaaacf）
 - 判定: ADDRESSED（re-review 3 @3827daa00c1eca002a17ea96255d6199a340cc4b）
+- 判定: ADDRESSED（re-review 4 @f5b2866fe7624f56bf51f7a30cb7ac3e181cab2f）
 
 ## R5. `spawn.rs` は一覧の外の実行ファイルを拒まない。印の先の試験も `curl` を渡していない
 - 成果物: crates/server/src/spawn.rs:17〜23 / crates/server/src/st31_tests.rs:12〜17
@@ -160,6 +162,7 @@
 - 判定: NOT ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）: encryption_tests.rs の 16 本は部品を直に呼ぶままで、run_to や設定の暗号化を通す試験が無い
 - 判定: NOT ADDRESSED（re-review 2 @2f932ec66964a234d1280c8aa6f69ed278eaaacf）: encryption_tests.rs の差分は指紋 assert 2 行のみ。暗号化を効かなくして落ちる試験は無い
 - 判定: ADDRESSED（re-review 3 @3827daa00c1eca002a17ea96255d6199a340cc4b）
+- 判定: ADDRESSED（re-review 4 @f5b2866fe7624f56bf51f7a30cb7ac3e181cab2f）
 
 ## R9. 送る・保持・restic の Scenario の多くで、印の先の試験が主張を見ていない
 - 処置: fixed 7.1
@@ -313,6 +316,7 @@
 - 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 - 判定: ADDRESSED（re-review 2 @2f932ec66964a234d1280c8aa6f69ed278eaaacf）
 - 判定: ADDRESSED（re-review 3 @3827daa00c1eca002a17ea96255d6199a340cc4b）
+- 判定: ADDRESSED（re-review 4 @f5b2866fe7624f56bf51f7a30cb7ac3e181cab2f）
 
 ## /code-review（9b644ff..8832785）
 
@@ -327,6 +331,7 @@
 - 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 - 判定: ADDRESSED（re-review 2 @2f932ec66964a234d1280c8aa6f69ed278eaaacf）
 - 判定: ADDRESSED（re-review 3 @3827daa00c1eca002a17ea96255d6199a340cc4b）
+- 判定: ADDRESSED（re-review 4 @f5b2866fe7624f56bf51f7a30cb7ac3e181cab2f）
 
 ## R15. The decrypted parent manifest handed to pg_basebackup is at the wrong path. `decrypt_db_tree(parent/db, db_stage/parent)` writes files directly under `db_stage/parent/` (for example `db_stage/parent/backup_manifest`). The code then passes `db_manifest_path(db_stage/parent)`, which is `db_stage/parent/db/backup_manifest` and does not exist. It also decrypts the whole parent DB tree when only the manifest is needed. Fix: decrypt only `backup_manifest` to `db_stage/parent/backup_manifest` and pass that path.
 - 処置: fixed 6.1
@@ -337,6 +342,7 @@
 - 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 - 判定: ADDRESSED（re-review 2 @2f932ec66964a234d1280c8aa6f69ed278eaaacf）
 - 判定: ADDRESSED（re-review 3 @3827daa00c1eca002a17ea96255d6199a340cc4b）
+- 判定: ADDRESSED（re-review 4 @f5b2866fe7624f56bf51f7a30cb7ac3e181cab2f）
 
 ## R16. This change deletes the adopted media and archive originals when there is no room for the fallback full copy. Before, this branch called `fs::remove_dir(part)`, which removes only an empty directory: the code comment says "引き継いだ原本があれば残り" (adopted originals are kept). It now calls `remove_tree(db_stage)`, and with encryption off `db_stage == part`, so the whole `.part` is removed, including the adopted media and archive copies that `*written` still points to. Fix: with encryption off, keep `fs::remove_dir(part)`; with encryption on, remove only the staging tree.
 - 処置: fixed 6.1
@@ -347,6 +353,7 @@
 - 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 - 判定: ADDRESSED（re-review 2 @2f932ec66964a234d1280c8aa6f69ed278eaaacf）
 - 判定: ADDRESSED（re-review 3 @3827daa00c1eca002a17ea96255d6199a340cc4b）
+- 判定: ADDRESSED（re-review 4 @f5b2866fe7624f56bf51f7a30cb7ac3e181cab2f）
 
 ## R17. A plaintext DB copy is left in `backups/staging/<name>` whenever an encrypted run fails part-way. Cleanup happens only on the success path after `encrypt_db_tree`. Every early return leaves it behind: DbCopyFailed, VerifyFailed, the `copied != Done` check, an encryption failure, or a stop request. Nothing else ever cleans `staging`. The decrypted `parent` tree also stays there. Fix: remove `db_stage` on every exit when encrypted (for example with a drop guard), and clear `staging` at startup.
 - 処置: fixed 6.1
@@ -357,6 +364,7 @@
 - 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 - 判定: ADDRESSED（re-review 2 @2f932ec66964a234d1280c8aa6f69ed278eaaacf）
 - 判定: ADDRESSED（re-review 3 @3827daa00c1eca002a17ea96255d6199a340cc4b）
+- 判定: ADDRESSED（re-review 4 @f5b2866fe7624f56bf51f7a30cb7ac3e181cab2f）
 
 ## R18. Nothing is ever sent off-site in production. `Sender` / `SenderConfig` are only built in tests. No ST30 run and no service startup creates a Sender or calls `receive`. The private-network check (`target::addresses_are_private`) and `repository_action` are also never called outside tests. The status API reports `not_configured`/`ok` from a record nobody writes. Fix: build a Sender from server.json (ASHIATO_OFFSITE_*) and the stored key, feed it notices at the end of `run_to` (Task 7.1), and run the private-network check before connecting.
 - 処置: fixed 7.1
@@ -407,6 +415,7 @@
 - 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 - 判定: ADDRESSED（re-review 2 @2f932ec66964a234d1280c8aa6f69ed278eaaacf）
 - 判定: ADDRESSED（re-review 3 @3827daa00c1eca002a17ea96255d6199a340cc4b）
+- 判定: ADDRESSED（re-review 4 @f5b2866fe7624f56bf51f7a30cb7ac3e181cab2f）
 
 ## R23. `encrypt_key_missing` reaches only the log, not the status record. Spec data-durability line 402 requires it in both ("状態とログに `encrypt_key_missing` を残す"). `run_to` emits a tracing::warn but writes nothing to `status`. `/backup-status` also reports `local_encryption: true` (from `local_encryption_requested`) while the sets are being written unencrypted. Fix: persist an `encrypt_key_missing` marker in StatusRecord, show it in BackupStatus, and report local_encryption as effective, not just requested.
 - 処置: fixed 9.1
@@ -419,6 +428,7 @@
 - 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 - 判定: ADDRESSED（re-review 2 @2f932ec66964a234d1280c8aa6f69ed278eaaacf）
 - 判定: ADDRESSED（re-review 3 @3827daa00c1eca002a17ea96255d6199a340cc4b）
+- 判定: ADDRESSED（re-review 4 @f5b2866fe7624f56bf51f7a30cb7ac3e181cab2f）
 
 # code-verify（2 回目）— st31-offsite-encrypted-copy
 
@@ -578,6 +588,7 @@ rest-server は、この席が起こしたものではない既存の `ashiato-s
 - 判定: NOT ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）: backup/mod.rs:251 が常に self.config.sets_dir（既定の置き場）から set_dir を作る。run_to が選んだ置き場に取った組でも、sender.rs:134 が親で sets_dir を上書きして既定の置き場を見続ける。追加の試験は set_dir を手で渡すので、この配線を通らない
 - 判定: ADDRESSED（re-review 2 @2f932ec66964a234d1280c8aa6f69ed278eaaacf）
 - 判定: ADDRESSED（re-review 3 @3827daa00c1eca002a17ea96255d6199a340cc4b）
+- 判定: ADDRESSED（re-review 4 @f5b2866fe7624f56bf51f7a30cb7ac3e181cab2f）
 
 ## R30. `encrypt_key_missing` は、同じ回の直後に `Sender::new` が上書きして消す（R23 の直しが効いていない）
 - 成果物: crates/server/src/backup/run.rs:899〜910 / crates/server/src/backup/mod.rs:229〜231 / crates/server/src/offsite/sender.rs:86〜106
@@ -594,6 +605,7 @@ rest-server は、この席が起こしたものではない既存の `ashiato-s
 - 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 - 判定: ADDRESSED（re-review 2 @2f932ec66964a234d1280c8aa6f69ed278eaaacf）
 - 判定: ADDRESSED（re-review 3 @3827daa00c1eca002a17ea96255d6199a340cc4b）
+- 判定: ADDRESSED（re-review 4 @f5b2866fe7624f56bf51f7a30cb7ac3e181cab2f）
 
 ## R31. 前回 fixed とした R8・R9・R10・R12 は、試験が 1 本も変わっていない。値を変えても全部通るまま
 - 処置: fixed D7
@@ -619,6 +631,7 @@ rest-server は、この席が起こしたものではない既存の `ashiato-s
 - 判定: NOT ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）: R8・R9・R10・R12 の試験が増えていない（上記）
 - 判定: NOT ADDRESSED（re-review 2 @2f932ec66964a234d1280c8aa6f69ed278eaaacf）: R8・R9・R10・R12 と同じ。試験は意味のある形で変わっていない
 - 判定: ADDRESSED（re-review 3 @3827daa00c1eca002a17ea96255d6199a340cc4b）
+- 判定: ADDRESSED（re-review 4 @f5b2866fe7624f56bf51f7a30cb7ac3e181cab2f）
 
 ## 手ごとの記録（2 回目）
 
@@ -834,6 +847,7 @@ rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（
 - 判定: ADDRESSED（re-review 1 @77b81c540af1d64d07fee35f47684a35a2350a70）
 - 判定: ADDRESSED（re-review 2 @2f932ec66964a234d1280c8aa6f69ed278eaaacf）
 - 判定: ADDRESSED（re-review 3 @3827daa00c1eca002a17ea96255d6199a340cc4b）
+- 判定: ADDRESSED（re-review 4 @f5b2866fe7624f56bf51f7a30cb7ac3e181cab2f）
 
 ## R37. The scheduler throws away the sender's state on every round. A new `Sender` is built for each successful run, so the one-hour `retry_after` backoff and `pending_clock`/`pending_previous` never carry over. The notice also always sends `ClockDecision::Normal` with `previous_started_at: None`, so the clock-ahead/behind retention branches never run outside tests. A failed send is also not retried until the next full set. Fix: keep one `Sender` in `Schedule`, and pass the real clock decision and previous start time from the backup status.
 - 成果物: crates/server/src/backup/mod.rs:229
@@ -1309,3 +1323,4 @@ rest-server は、各コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 根拠: crates/server/src/backup/run.rs:895（re-review 3 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed 6.1
+- 判定: ADDRESSED（re-review 4 @f5b2866fe7624f56bf51f7a30cb7ac3e181cab2f）
