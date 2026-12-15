@@ -662,7 +662,7 @@ SOCAT="${TSUKAU_TEST_SOCAT:-socat}"
 PS_BIN="${TSUKAU_TEST_PS:-ps}"
 
 # 箱（網を持たない名前空間）に入って命令を呼ぶ。BOX_PID が箱を持つプロセス
-box_run() { "$NSENTER" --preserve-credentials --user --net --target "$BOX_PID" "$@"; }
+box_run() { "$NSENTER" --preserve-credentials --user --net --target "$BOX_PID" env TMPDIR="$STATE/tmp" "$@"; }
 # 箱の中の adb。引数は呼ぶ側が -s <serial> を付ける（devices のほかは全部 -s。ほかの端末を名指さない）
 box_adb() { box_run timeout "${ADB_T:-60}" "$ANDROID_HOME/platform-tools/adb" "$@"; }
 box_alive() { # 生きている（終わって回収を待つ zombie は数えない）
@@ -758,6 +758,7 @@ up_android() {
   command -v "$UNSHARE" >/dev/null 2>&1 && command -v "$NSENTER" >/dev/null 2>&1 || unavailable "箱を作る道具（unshare・nsenter）が無い"
   command -v "$SOCAT" >/dev/null 2>&1 || unavailable "橋を渡す道具（socat）が無い"
   rm -f "$STATE/box.up" "$STATE/box.pid"
+  mkdir -p "$STATE/tmp"
   "$UNSHARE" --user --map-root-user --net bash -c 'touch "$1" && exec sleep infinity' _ "$STATE/box.up" >/dev/null 2>&1 &
   BOX_PID=$!; echo "$BOX_PID" >"$STATE/box.pid"; proc_start "$BOX_PID" >"$STATE/box.start"
   for i in $(seq 1 100); do [ -f "$STATE/box.up" ] && break; kill -0 "$BOX_PID" 2>/dev/null || break; sleep 0.1; done  # timing-ok: 10 秒の上限
@@ -818,8 +819,19 @@ up_android() {
 
   # 7) 切る前の確かめ（届く）→ 網を切る → 切った後の確かめ（既定のネットワークが無い・届かない）
   node=no
-  for i in $(seq 1 "$PHONE_NET_TRIES"); do if phone_reaches_host; then node=yes; break; fi; sleep 2; done  # timing-ok: 端末の網が立つまでの待ち
-  [ "$node" = yes ] || unavailable "切る前に、端末の中からホストの loopback の別名の宛先のサーバの port に届かない（$PHONE_NET_TRIES 回。端末の既定のネットワーク: $(phone_default_network)）。確かめられないので APK を入れない"
+  local net_tries=0 remaining
+  for i in $(seq 1 "$PHONE_NET_TRIES"); do
+    # 起動待ちと同じく、席の ready_timeout_s を越えて外側に殺されない。
+    # adb の上限も残り時間に縮め、失敗後の 2 秒待ちは残りがある回だけにする。
+    remaining=$((READY_BUDGET_S - READY_MARGIN_S - SECONDS))
+    [ "$remaining" -ge 1 ] || break
+    net_tries=$((net_tries + 1))
+    if ADB_T="$remaining" phone_reaches_host; then node=yes; break; fi
+    remaining=$((READY_BUDGET_S - READY_MARGIN_S - SECONDS))
+    [ "$remaining" -gt 2 ] || break
+    sleep 2
+  done  # timing-ok: 端末の網が立つまで、ready_timeout_s の残りだけ待つ
+  [ "$node" = yes ] || unavailable "切る前に、端末の中からホストの loopback の別名の宛先のサーバの port に届かない（${net_tries}/${PHONE_NET_TRIES} 回。端末の既定のネットワーク: $(phone_default_network)）。確かめられないので APK を入れない"
   box_adb -s "$SERIAL" shell svc wifi disable >/dev/null 2>&1 || unavailable "端末の Wi-Fi を切れない"
   box_adb -s "$SERIAL" shell svc data disable >/dev/null 2>&1 || unavailable "端末の携帯回線を切れない"
   node=""
@@ -923,6 +935,7 @@ down_android() {
     kill -KILL "$pid" 2>/dev/null || true
   done
   rm -f "$STATE/bridge.sock" "$STATE/box.up"
+  rm -rf "$STATE/tmp"
 
   # その回の compose project と木
   cleanup_env
@@ -1466,6 +1479,7 @@ PY'
 # 偽の adb: 受けた引数を箱の印つきで $FAKE_DIR/adb.log へ 1 行ずつ記録し、確かめには FAKE_* が決めた答えを返す
 d="${FAKE_DIR:?}"; mkdir -p "$d"
 printf 'box=%s %s\n' "${TSUKAU_FAKE_BOX:-0}" "$*" >>"$d/adb.log"
+printf '%s\n' "${TMPDIR:-}" >>"$d/adb.tmpdir.log"
 if [ "${1:-}" = devices ]; then
   echo "List of devices attached"; printf 'R58N12ABCDE\tdevice\nemulator-5554\tdevice\nemulator-5600\tdevice\n'; exit 0
 fi
@@ -1488,6 +1502,7 @@ EOF2
   cat >"$ab/emulator" <<'EOF2'
 #!/usr/bin/env bash
 printf 'box=%s %s\n' "${TSUKAU_FAKE_BOX:-0}" "$*" >>"${FAKE_DIR:?}/emulator.log"
+printf '%s\n' "${TMPDIR:-}" >>"${FAKE_DIR:?}/emulator.tmpdir.log"
 exec sleep 600
 EOF2
   cat >"$ab/avdmanager" <<'EOF2'
@@ -1649,6 +1664,10 @@ EOF2
       && [ "$(grep -c "^box=1 .*-avd ashiato-tsukau-api35" "$pf/emulator.log")" -ge 1 ] && ! grep -qv "^box=1 " "$pf/emulator.log" \
       && [ "$(grep -c "^box=1 .*TCP-LISTEN:$api6" "$socats6")" = 1 ]'
 
+  # Scenario: 箱の中の adb とエミュレータの一時ファイルは、その回の state の下に置く
+  chk "up の箱の中で呼ぶ adb と emulator は TMPDIR=<state>/tmp を受け、呼び手の TMPDIR には書かない" \
+    'grep -qx "$pst/tmp" "$pf/adb.tmpdir.log" && [ "$(cat "$pf/emulator.tmpdir.log" | sort -u)" = "$pst/tmp" ]'
+
   # Scenario: 携帯の相手の APK は、<state>/tree で組む
   chk "偽の gradlew は <state>/tree の中で :app:assembleDebug を組み、--repo の git status --porcelain は呼ぶ前と同じである" \
     '[ "$(sed -n "s/^pwd=//p" "$grad6")" = "$tree6" ] && grep -q "^args=.*:app:assembleDebug" "$grad6" && [ "$pbefore" = "$(git -C "$repo" status --porcelain)" ]'
@@ -1712,6 +1731,11 @@ EOF2
   ph_up ph11 FAKE_PRE_REACH=1; ph_down ph11
   chk "切る前にホストに届かなければ、ready に UNAVAILABLE= があり、install は呼ばれず、網を切る呼び出しも無い" \
     'unav ph11 && ! grep -q " install \|svc wifi" "$(adblog ph11)"'
+
+  # Scenario: 切る前の網の待ちは ready_timeout_s の残りを越えない
+  ph_up ph12 FAKE_PRE_REACH=1 TSUKAU_TEST_READY_BUDGET=3; ph_down ph12
+  chk "切る前に届かない回は ready_timeout_s の残りが 1 秒なら 1 回で打ち切り、45 回の待ちに伸びない" \
+    'unav ph12 && grep -q "（1/45 回。" "$ab/ph12/ready" && [ "$(grep -c "toybox nc -w 3" "$(adblog ph12)")" = 1 ]'
 
   # --- phone.sh の単体（<state> を手で組む。箱は生きている sleep）
   sleep 600 & local livebox=$!

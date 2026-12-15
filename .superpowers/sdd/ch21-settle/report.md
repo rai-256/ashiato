@@ -75,3 +75,10 @@
 - `tools/tsukau/env-hook.sh --self-test`: PASS（88 秒。R64・R65 の後と、待ちを延ばした後の 2 回）。
 - `env ASHIATO_TEST_ONLY=keep-cleanup tools/test-android-emulator.sh`: PASS。
 - `scripts/verify-run 8.1` / `10.1` / `14.1`: 上のとおり（evidence.jsonl に追記）。
+# settle fix report（2026-12-16）
+
+- R66: Task 14.1 が Story gate 自身の FAIL を循環して読む検証を完了証跡から外し、D40 に理由と残す直接検証を記録した。
+- R67: 箱内の emulator / adb の `TMPDIR` を `<state>/tmp` に隔離し、down で消すようにした。
+- R68: proposal の影響範囲を D39 の実装に一致させた。
+- R69: 切る前の網の待機と adb timeout を ready timeout の残りで上限化した。
+- テスト: `bash -n tools/tsukau/env-hook.sh` は rc=0。`scripts/quiet-run ch21-env-hook-self-test-r69 -- tools/tsukau/env-hook.sh --self-test` は実行環境の30秒上限で完走結果を取得できず（ログ: `.superpowers/sdd/logs/20261216-003707-ch21-env-hook-self-test-r69.log`）、次の判定席で再実行が必要。

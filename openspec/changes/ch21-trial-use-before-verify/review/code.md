@@ -994,18 +994,22 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 成果物: openspec/changes/ch21-trial-use-before-verify/tasks.md（14.1 の検証、:301）、openspec/changes/ch21-trial-use-before-verify/review/code.md（R62 の処置）
 - 根拠: HEAD で `python3 scripts/evidence.py check openspec/changes/ch21-trial-use-before-verify --story` を走らせると `[FAIL]` になり、`14.1: python3 scripts/evidence.py check … --story の最新の証跡が FAIL（rc=1・fp=19359bb53b）` と出る（final の席でも再現した）。`scripts/merge_gate.sh:251` が同じ検査を走らせるので、PR は gate を通らない。原因: `evidence.py` の `latest()` は（項目, コマンドの字面）で最新の証跡を引く。tasks.md:301 の 14.1 は 4 本目の検証に Story gate の検査そのものを置いているので、一度 FAIL が記録されると、その後の実行は毎回自分の前回の FAIL を読んで FAIL を書き足し、抜けられない。Task 14 の初回が通ったのは、自分の証跡がまだ無かったからにすぎない。ほかの change の tasks.md にこの形の検証は無いので、根は計画（tasks.md 14.1）の欠陥。final reviewer は一時の worktree で tasks.md:301 からこの 1 節（`/ \`python3 scripts/evidence.py check … --story\` rc=0`）だけを消し、同じ check が `[OK]` rc=0 になることを確かめた（10.1・14.1 の残りのコマンドの最新は d7202022f の PASS）。この節は merge gate がする検査を繰り返しているだけで、消しても失う確かめは無い。harness2 にこの欠陥を扱う issue は見つからなかった（#271・#294 は別件で CLOSED）。直し方: (a) tasks.md 14.1 からこの 1 節を外す。AGENTS.md の「tasks.md の検証コマンドは全体のまま書き換えない」と食い違うので、理由（自分の FAIL を読み続けて抜けられない・merge gate と重複）を design の D 行と R62 の処置に残す。または (b) harness2 に issue（`problems` が自分の検査コマンドを除く、または計画が Story gate の検査を項目の検証に置くのを lint で止める）を立て、番号を R62 に書き、直るまで CH21 は merge gate で止まると明記する。(b) だけでは止まり続ける（Important）
 - kind: technical
+- 処置: fixed D40 —— 14.1 の Task 検証から Story gate 自身を外し、本物のエミュレータ・自己試験・premises の直接検証だけを残した。Story gate は merge gate が実行するため、同じコマンドが自分の FAIL 証跡を最新として読み直す循環を作らない。
 
 ## R67. 本物のエミュレータを動かすたびに、呼び手の一時の置き場に残りが出る（Task 10 F7・Task 14 F3 が未処置）
 - 成果物: tools/tsukau/env-hook.sh（up_android の box_run、down_android）
 - 根拠: evidence.jsonl の d7202022f の 10.1・14.1 の PASS の行は、どちらも `tmp_left` が 6 件ある（回ごとの `hostapd_<pid>.conf`、`adb.0.log`、`android-<利用者名>`、`node-compile-cache`）。箱の中のエミュレータと adb のサーバが、呼び手の `TMPDIR` に書いたもの。.superpowers/sdd/ch21-task-10/task-10-findings.md・.superpowers/sdd/ch21-task-14/task-14-findings.md の Minor で、R35〜R39・R45 のどれにも入っていない。本番では席の呼び手の `TMPDIR`（ふつうは `/tmp`）に回ごとに溜まり、`HARNESS_TMP_LEAK=fail` にすれば 10.1・14.1 は FAIL になる。直し方: `up_android` の `box_run` で起こすエミュレータと adb に `TMPDIR="$STATE/tmp"` を渡し、`down_android` で消す（Minor）
 - kind: technical
+- 処置: fixed D22 —— 箱の中で起こす emulator と adb に `TMPDIR=<state>/tmp` を渡し、down でその一時置き場を消す。自己試験はその TMPDIR を受けることを確かめる。
 
 ## R68. proposal.md:49 が、まだ `tools/emulator-start.sh` を「呼ぶだけ」（触れない）の一覧に入れている
 - 成果物: openspec/changes/ch21-trial-use-before-verify/proposal.md（:49）
 - 根拠: R59 の直し（design D39、design.md:251-255）で共有の停止部品 `tools/emulator-start.sh` を変えたので、proposal の本文と食い違う。この変更は CH21 の外の呼び手（計測テストの `tools/android-emulator.sh`、`tools/usage-volume.sh`）の振る舞いにも及ぶ。直し方: proposal の一覧から外し、影響の節に「共有の停止部品に starttime の所有印を足した（D39）」と書く。PR 本文にも CH21 の外の呼び手に関わる変更として載るようにする（Minor）
 - kind: technical
+- 処置: fixed D39 —— proposal の「触れないもの」から共有停止部品を外し、PID starttime の所有印を足して既存の呼び手にも同じ安全な片付け判定を適用した影響を明記した。
 
 ## R69. 切る前の網の待ち（`PHONE_NET_TRIES`）が、`READY_BUDGET_S` の残りで頭打ちにならない
 - 成果物: tools/tsukau/env-hook.sh（:654、:821）
 - 根拠: d7202022f で待ちを最大 45 回 ×（2 秒 + `nc -w 3` と adb の往復）に延ばしたので、数分に伸びうる。`stack_up` の起動待ち（tools/tsukau/env-hook.sh:160-162）は残りの予算で縮めるのに、この待ちは縮めない。いまの実測（1 回およそ 335 秒）では問題にならないが、冷えた gradle の回に `ready_timeout_s`（900）を越えると席の側に打ち切られ、`UNAVAILABLE=` の理由（既定のネットワークの値）が失われる。また `TSUKAU_TEST_TRIES` を `PHONE_TRIES` と共有しているので、試験から網の待ちだけを変えられない。直し方: `READY_BUDGET_S - READY_MARGIN_S - SECONDS` を見て打ち切る（Minor）
 - kind: technical
+- 処置: fixed D22 —— 切る前の到達確認は、各回で `READY_BUDGET_S - READY_MARGIN_S - SECONDS` を確認し、adb の timeout と sleep を残り時間に制限する。自己試験で残り 1 秒なら 1 回で打ち切ることを確かめる。

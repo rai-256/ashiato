@@ -254,6 +254,12 @@ harness2 は非公開の repo なので、依頼の本文に CH21 の決定を�
 - 失わない側: CH21 の箱内の経路と従来の共有部品の呼び手で、同じ安全な所有確認と片付けを保つ。
 - 費用: `/proc` が読めない環境では安全側に倒れて停止しない。呼び手は残りを失敗として報告する。
 
+### D40. Task 14.1 の検証から Story gate 自身を除く（review/code.md R66）
+
+- `evidence.py check <change> --story` は merge gate が実行し、済んだ Task の同じ検証コマンドの最新の証跡も入力にする。この検査を 14.1 の検証に置くと、FAIL を記録した次の実行はその FAIL を自分で読み、再び FAIL を追記する循環になるため除く。14.1 は本物のエミュレータ・自己試験・premises の 3 つの直接の検証を残す。
+- 失わない側: Story gate は merge gate で必ず実行され、14.1 の実装の確かめは直接の 3 本で残る。
+- 費用: Task 単位の証跡だけでは Story 全体の gate を PASS にできない。gate の結果は merge gate が記録する。
+
 ### D22（仮）. 携帯の相手は、専用の AVD のエミュレータを 1 つだけ、画面を出さずまっさらに起こし、自分の serial だけを操作して止める（仕様への違和感）
 
 - AVD は `ashiato-tsukau-api35`（無ければ `tools/android-emulator.sh` と同じ image で `avdmanager` で作る）。計測テストの `ashiato-api35` と本人が使うエミュレータと分ける。同じ AVD が動いていれば待たずに `UNAVAILABLE=`。
