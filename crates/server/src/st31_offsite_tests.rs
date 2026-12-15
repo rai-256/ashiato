@@ -248,6 +248,9 @@ impl target::Resolver for FakeResolver {
 }
 
 fn private_v4(last: u8) -> IpAddr {
+    if std::env::var_os("ASHIATO_OFFSITE_ALLOWED_NETS").is_some() {
+        return IpAddr::V4(Ipv4Addr::new(127, 0, 0, last));
+    }
     let (network, _) = nets::DEFAULT_IPV4;
     let mut octets = network.octets();
     octets[3] = last;

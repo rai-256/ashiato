@@ -294,7 +294,9 @@ impl Restic {
                 ResticFailure::VerifyFailed
                     if !matches!(
                         classified,
-                        ResticFailure::Unreachable | ResticFailure::AuthFailed
+                        ResticFailure::Unreachable
+                            | ResticFailure::AuthFailed
+                            | ResticFailure::SourceUnreadable
                     ) =>
                 {
                     ResticFailure::VerifyFailed
