@@ -34,3 +34,30 @@ THE SYSTEM SHALL `tools/release/install-check.sh` の `--list` の名前の照�
 
 - **WHEN** 先頭の行に探す語があり、その後に 20,000 行が続く出力を、`install-check.sh --self-test` が否定の形の判定（`! <出力> | grep <語> >/dev/null`）に pipefail の下で 20 回通す
 - **THEN** 20 回とも、語があると判定する（否定の判定は偽になる）
+
+### Requirement: 先に読み終える命令を書き換えた形は、pipefail の下で大きな出力でも落ちず、書き換える前と同じ行を返す
+
+THE SYSTEM SHALL `tools/` のスクリプトで `| head -n <X>` を書き換えた形（`awk -v n=<X> 'NR<=n'`）と、`| awk '…{…; exit}'` を書き換えた形
+（プログラムの先頭に `_done { next }` を足し、`exit` を `_done = 1; next` に替えた形）が、pipefail の下で、左の命令の出力の大きさに関わらず成功し、
+書き換える前と同じ行（先頭の `<X>` 行・最初に一致した行）を返すことを、`install-check.sh --self-test` で確かめる。
+導出元: CH43
+
+#### Scenario: head を書き換えた形は、大きな出力でも落ちない
+
+- **WHEN** 先頭の行の後に 20,000 行が続く出力を、`install-check.sh --self-test` が `awk -v n=1 'NR<=n'` に pipefail の下で 20 回通す
+- **THEN** 20 回とも終了コードは 0 である
+
+#### Scenario: head を書き換えた形は、大きな出力の先頭の行だけを返す
+
+- **WHEN** 先頭の行の後に 20,000 行が続く出力を、`install-check.sh --self-test` が `awk -v n=1 'NR<=n'` に pipefail の下で通す
+- **THEN** 出力は先頭の 1 行と同じである
+
+#### Scenario: awk の exit を書き換えた形は、大きな出力でも落ちない
+
+- **WHEN** 先頭の行に探す語があり、その後に 20,000 行が続く出力を、`install-check.sh --self-test` が `awk '_done { next } /<語>/ { print; _done = 1; next }'` に pipefail の下で 20 回通す
+- **THEN** 20 回とも終了コードは 0 である
+
+#### Scenario: awk の exit を書き換えた形は、最初に一致した行だけを返す
+
+- **WHEN** 探す語を含む行が先頭と途中に 1 つずつある 20,000 行を超える出力を、`install-check.sh --self-test` が `awk '_done { next } /<語>/ { print; _done = 1; next }'` に pipefail の下で通す
+- **THEN** 出力は先頭の、最初に一致した 1 行と同じである

@@ -144,3 +144,102 @@ specs の `install-check.sh`・`--list`・`--self-test` は道具の名前で、
 
 観点 9: 該当なし（explain.md が無い）
 - 処置: fixed design.md —— 「緩衝」を「パイプのバッファ」、「選択肢の束」を「まとめて書いた短いオプション」、「選択肢」を「オプション」に直した
+
+---
+
+# 追記: spec --answers Q2（2026-12-15・推奨で書いた版 HEAD f92e8c96f からの作業木の差分）
+
+対象は `git diff HEAD` の範囲（proposal / specs/test-timing / design / tasks / `docs/changes/CH43.md`）。答えの写りは `review/answers.md`。
+
+## 機械の検査（この木で走らせた結果）
+
+```
+$ openspec validate ch43-fix-pipefail-grep-q-race --strict
+Change 'ch43-fix-pipefail-grep-q-race' is valid                          rc=0
+$ python3 scripts/check_chain.py .
+chain: OK (0 件 / 未回収 0 件 / warn 1 件)   # warn は FR-109（この change と無関係）  rc=0
+$ python3 scripts/check_scenarios.py . ch43-fix-pipefail-grep-q-race
+scenarios: FAIL (担保なし 7 件 / 名無しの確認待ち 0 件)                      rc=1
+# 7 件はこの change の Scenario（Q2 で 2 件増えた）。実装の前なので想定どおり（Task 2.1 が `# Scenario:` の印を置く）
+$ python3 scripts/review_triage.py . ch43-fix-pipefail-grep-q-race
+triage: OK（指摘 20 件 / 仮決め 0 件 / 要件へ戻すもの 0 件）               rc=0
+$ python3 scripts/spec_overlap.py candidates . ch43-fix-pipefail-grep-q-race
+[]                                                                        rc=0
+```
+
+## R12. grep -q と head の書き換えが同じ行に重なる行を、`--check-diff` の自己試験が試さない（その行は Impact の否定の形の一覧にも無い）
+- 成果物: openspec/changes/ch43-fix-pipefail-grep-q-race/tasks.md / design.md / proposal.md
+- 根拠: merge-base 2a3de17fe の `tools/release/install-check.sh:1392` は `! { secret_values | head -n 2; url_password …; } | grep -Fxq -- "$value" ||`。
+  D4 の grep -q の規則（design.md:99-103）と兄弟の型の表（design.md:105-112）の両方が同じ 1 行に当たる。tasks.md:27-31 の `--self-test` の場合
+  `diff-ok`・`diff-sibling-ok` はどちらも片方だけの書き換えで、両方を当てた行を「規則どおり」と通す場合が無い（pipefail の下の `tools/` を手で洗うと、重なるのはこの 1 行）。
+  あわせて、この行は違反を見つける否定の形だが、proposal.md:59 の一覧（D6・tasks 5.1 の「止めて本人に聞く」が指す行）に無い
+- kind: technical
+- 提案: tasks 1.1 に場合 `diff-combined`（1 行に grep -q と head の書き換えが両方ある行を通し、片方だけ規則の外の行を落とす）を足し、検証の `for c in …` にも足す。
+  proposal の Impact の否定の形の一覧に `install-check.sh:1392` を足す
+- 処置: fixed tasks.md 1.1 —— 自己試験の場合 `diff-combined`（`install-check.sh:1392` の形）を足し、検証の `for c in …` にも足した。proposal の Impact の否定の形の一覧に `install-check.sh:1392` を足した
+
+## R13. 新しい 2 つの Scenario の THEN が「成功する」と「返す行」の 2 つを束ねている
+- 成果物: openspec/changes/ch43-fix-pipefail-grep-q-race/specs/test-timing/spec.md
+- 根拠: spec.md:42「20 回とも成功し、返すのは先頭の 1 行だけである」、spec.md:47「20 回とも成功し、返すのは最初に一致した 1 行だけである」。
+  終了コードの確かめ（競合で落ちない）と出力の確かめ（取り出す値が変わらない）は別の主張で、試験が片方だけを見ても印の上は緑になる（R4 と同じ型）
+- kind: technical
+- 提案: Scenario を 2 つずつに割る（「…20 回とも成功する」と「…返すのは先頭の 1 行だけ」）か、THEN を 1 つにまとめられる形（例: 「20 回とも、終了コード 0 で先頭の 1 行だけを出す」を 1 回の比較で見る）を design D2 の場合 6・7 に書き、試験がその両方を見ると決める
+- 処置: fixed specs/test-timing/spec.md —— 2 つの Scenario を、終了コードを見るものと返す行を見るものの 4 つに割り、design D2 の場合 6・7 を「別々に確かめる」に直した
+
+## R14. Requirement の名前が `--list` の照合だけを言い、足した head・awk の書き換えた形の確かめを含まない
+- 成果物: openspec/changes/ch43-fix-pipefail-grep-q-race/specs/test-timing/spec.md
+- 根拠: spec.md:3 の名前は「install-check.sh の --list の名前の照合は、grep が先に読み終えても結果を変えない」。spec.md:11 の本文と spec.md:39-47 の Scenario 2 つは
+  `--list` の照合と関係の無い `head`・`awk` の書き換えた形の振る舞いを言う。archive の後は正典 `test-timing` に入り、名前から探すと見つからない
+- kind: technical
+- 提案: 書き換えた形の確かめを別の Requirement（例: 「読み終える前に閉じる命令を書き換えた形は、pipefail の下で大きな出力でも落ちず、同じ行を返す」）に分け、spec.md:11 の文と Scenario 2 つをそこへ移す
+- 処置: fixed specs/test-timing/spec.md —— 書き換えた形の確かめを別の Requirement「先に読み終える命令を書き換えた形は、pipefail の下で大きな出力でも落ちず、書き換える前と同じ行を返す」に分け、proposal の Capabilities にも書いた
+
+## R15. design D8 の確かめの命令の `\n` が改行になり、命令が 2 行に割れている
+- 成果物: openspec/changes/ch43-fix-pipefail-grep-q-race/design.md
+- 根拠: design.md:161-162 が `` `(printf 'x`` で行を終え、次の行が `` '; exit 3) | awk -v n=1 'NR<=n'` `` で始まる（`cat -A` で 161 行の末尾が `$`）。
+  インラインのコードが行をまたいで壊れ、書き写すと別の命令になる
+- kind: technical
+- 提案: `` `(printf 'x\n'; exit 3) | awk -v n=1 'NR<=n'` `` を 1 行に戻す（premises.md の P4 と同じ書き方）
+- 処置: fixed design.md —— D8 の確かめの命令を 1 行に戻した
+
+## R16. 「兄弟の型」が、この change の中だけの呼び名のまま design・tasks・proposal の本文に入っている
+- 成果物: openspec/changes/ch43-fix-pipefail-grep-q-race/design.md / tasks.md / proposal.md / docs/changes/CH43.md
+- 根拠: `grep -c 兄弟` が design.md 4・proposal.md 5・tasks.md 4・CH43.md 1。深掘りの問いの見出し（Q2「兄弟の型（head・grep -m）」）から来た比喩で、
+  初出の design.md:3 にも定義が無い（proposal.md:16 で初めて「読み手が先に閉じる」と括弧で説明する）。`wording.py` の網には掛からない（重大度は低）
+- kind: technical
+- 提案: 「先に読み終える命令（`head`・`grep -m`・`awk` の `exit`）」のように、何を指すかが読める言い方にそろえる。Q2 の見出しを引く箇所は残してよい
+- 処置: fixed design.md —— proposal.md・tasks.md・docs/changes/CH43.md と合わせて、「兄弟の型」を「先に読み終える命令（`head`・`grep -m`・`awk` の `exit`）」にそろえ、初出（design の Context・proposal の Why）で中身を書いた
+
+---
+
+観点 1（追記分）: R12 のほかは該当なし（確かめた範囲: deep.md の Q2 の「効く先」—— D7 の反転条件・D3 の見る行・D4 の書き換え・proposal の範囲の外の行・CH43.md の完了の判定・tasks・影響の行の数 —— が
+design.md:79-112・148-155、proposal.md:16-17・26-28・38-39・56・61-62、CH43.md:17・43・50・53・56、tasks.md:11-15・30-36・55・77 にある。古い「head 等は直さない」は specs / design / proposal / tasks / CH43.md に残っていない（`go.json` は対象外と指示された）。
+本人の答えに数値は無い。要件へ戻すものは無い）
+
+観点 2（追記分）: R13・R14 のほかは該当なし（確かめた範囲: spec.md:39-47 の WHEN は入力の大きさ（20,000 行）・回数（20 回）・式を名指しし、THEN は終了コードと出力で観測できる。
+手元の pipefail の下で `awk -v n=1 'NR<=n'` と `awk '_done { next } /hit/ { print; _done = 1; next }'` は 20 回中 0 回失敗で期待の 1 行を返し、`head -n 1` は 20 回中 18 回失敗した）
+
+観点 3（追記分）: R14 のほかは該当なし（確かめた範囲: D3・D4・D8 は change の置き場の道具と書き換えの規則で正典の対象でない。D2 の場合 6・7 は spec の Scenario に写っている。specs に足した実装の名前は無い（`awk` の式は試す入力として名指したもの））
+
+観点 4（追記分）: R12 のほかは該当なし（確かめた範囲: 1.1 の検証の `for c in …` は足した 5 つの場合を含む。1.2 の名指しの行は merge-base で `label.sh:626` が `head -n "$count"`、`install-check.sh:568` が `awk … exit`、
+`check-satellite-boundary.sh:42` は awk の外の `|| exit 1` だけ。手で洗うと grep -q が約 164 行・head が約 97 行（除外の 1 行を引いた数）・awk の exit が 8 行で、230 行の下限は届く。
+D4 の表を `check-guards.sh:487` の awk に当てた形が同じ行を返すことを手元で確かめた。後の Task の作るものを前提にした検証は無い。
+Windows でだけ走る awk の 5 行は、`install-windows`（ci.yml:765-835）が `install-check.sh`・`update-check-install.sh`・`update-apply-install.sh`・`backup-install.sh` を走らせるので 5.1 で通る）
+
+観点 5（追記分）: 該当なし（確かめた範囲: 依頼の「どこまで」は grep -q だけだが、兄弟の型を足したのは本人の答え Q2（deep-answers-1.txt）による。CH43.md の「壊してはいけないもの」に兄弟の型の取り出す値（43 行）、完了の判定の 1・3・6 に兄弟の型が入っている）
+
+観点 6: `review/answers.md` に書いた
+
+観点 7: 該当なし（spec_overlap.py candidates が 0 件）
+
+観点 8（追記分）: R16 のほかは該当なし（確かめた範囲: `wording.py` は CH43.md の題と依頼の逐語の「台本」だけを拾う（逐語なので指摘しない））
+
+観点 9: 該当なし（explain.md が無い）
+
+---
+
+# 追記: R12〜R16 の処置の後の再確認（2026-12-15）
+
+- `openspec validate --strict` rc=0・`review_triage.py` OK・`spec_overlap.py candidates` `[]`・`check_scenarios.py` は担保なし 9 件（この change の Scenario。実装の前なので想定どおり）
+- R12〜R16 の処置は、それぞれ書かれた場所に入っている（tasks 1.1 の検証の `for c in …` に `diff-combined`、proposal の Impact に 1392、spec の 2 つ目の Requirement と Scenario 4 つ、design D2 の場合 6・7、design.md の D8 の命令が 1 行、「兄弟」は 0 件）
+- 新しい指摘: なし
