@@ -116,6 +116,10 @@ list_scenarios() {
   printf '%s\n' "${scenario_names[@]}"
 }
 
+scenario_name_exists() {
+  grep -Fx -- "$1" >/dev/null
+}
+
 check_coverage() {
   local change="$1"
   [[ -d "$change/specs" ]] || die "spec の置き場が無い: $change/specs"
@@ -1861,8 +1865,73 @@ EOF
   [[ "$(<"$extract_destination/ashiato-setup.exe")" == installed ]] ||
     die 'zip が無い Windows で配布 zip を展開できない'
 
+  local script="$0" match_name='大きな一覧の先頭'
+  large_scenario_list() {
+    printf '%s\n' "$match_name"
+    seq 1 20000
+  }
+  # Scenario: 大きな一覧の先頭の名前でも、--list の名前の照合は通る
+  for _ in $(seq 1 20); do
+    large_scenario_list | scenario_name_exists "$match_name" || die '大きな一覧の照合が失敗した'
+  done
+  # Scenario: 一覧に無い名前は、--list の名前の照合で失敗する
+  if large_scenario_list | scenario_name_exists '一覧に無い名前'; then
+    die '一覧に無い名前の照合が通った'
+  fi
+  # Scenario: パイプの左の命令が失敗したら、名前が一致していても照合は失敗する
+  local failing_list="$work/failing-list.sh"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$1"\nseq 1 20000\nexit 3\n' >"$failing_list"
+  chmod +x "$failing_list"
+  rc=0
+  "$failing_list" "$match_name" |
+    scenario_name_exists "$match_name" || rc=$?
+  [[ "$rc" != 0 ]] || die '一覧を出す命令の失敗を照合が通した'
+  # Scenario: 照合を grep -q の形に戻すと、大きな一覧の照合が落ちる
+  local copied_script="$work/install-check-copy.sh" copied_function failures=0
+  cp "$script" "$copied_script"
+  sed -i -E '0,/grep -Fx -- "\$1" >\/dev\/null/s//grep -Fxq -- "\$1"/' "$copied_script"
+  [[ "$(diff "$script" "$copied_script" | grep -c '^[<>]')" == 2 ]] ||
+    die '照合の関数以外も写しで変わった'
+  copied_function="$work/copied-function.sh"
+  awk '/^scenario_name_exists\(\)/,/^}/' "$copied_script" >"$copied_function"
+  # shellcheck source=/dev/null
+  if ! (
+    # shellcheck source=/dev/null
+    source "$copied_function"
+    for _ in $(seq 1 20); do
+      rc=0
+      large_scenario_list | scenario_name_exists "$match_name" || rc=$?
+      (( rc != 0 )) && (( failures += 1 ))
+    done
+    (( failures > 0 ))
+  ); then
+    die 'grep -q に戻した写しの照合が一度も失敗しない'
+  fi
+  # Scenario: 最後まで読む形の否定の判定は、大きな出力の先頭の語を見つける
+  for _ in $(seq 1 20); do
+    if ! large_scenario_list | grep -F -- "$match_name" >/dev/null; then
+      die '大きな出力の否定の判定が語を見つけられない'
+    fi
+  done
+  # Scenario: head を書き換えた形は、大きな出力でも落ちない
+  for _ in $(seq 1 20); do
+    large_scenario_list | awk -v n=1 'NR<=n' >/dev/null || die 'head の書き換えが失敗した'
+  done
+  # Scenario: head を書き換えた形は、大きな出力の先頭の行だけを返す
+  [[ "$(large_scenario_list | awk -v n=1 'NR<=n')" == "$match_name" ]] ||
+    die 'head の書き換えが先頭の行を返さない'
+  # Scenario: awk の exit を書き換えた形は、大きな出力でも落ちない
+  for _ in $(seq 1 20); do
+    large_scenario_list | awk -v word="$match_name" '_done { next } $0 ~ word { print; _done = 1; next }' >/dev/null ||
+      die 'awk の exit の書き換えが失敗した'
+  done
+  # Scenario: awk の exit を書き換えた形は、最初に一致した行だけを返す
+  [[ "$({ printf '%s\n' "$match_name" 1 2 "$match_name"; seq 3 20000; } |
+    awk -v word="$match_name" '_done { next } $0 ~ word { print; _done = 1; next }')" == "$match_name" ]] ||
+    die 'awk の exit の書き換えが最初の一致だけを返さない'
+
   # (2) Scenario の印の置き場（CI の comm -23 が構造的に欠けないこと。D24）
-  local script="$0" body marks name count
+  local body marks name count
   body="$(awk '/^# >>> 実地の確かめ/{on=1} /^# <<< 実地の確かめ/{on=0} on' "$script")"
   local tag='Scenario'
   marks="$(sed -n "s/^[[:space:]]*echo '== ${tag}: \(.*\)'\$/\1/p" <<<"$body")"
@@ -1871,7 +1940,7 @@ EOF
     [[ "$count" == 1 ]] || die "Scenario の印が実地の確かめに 1 つでない（$count）: $name"
   done < <(list_scenarios)
   while IFS= read -r name; do
-    list_scenarios | grep -Fxq -- "$name" || die "--list に無い Scenario の印: $name"
+    list_scenarios | scenario_name_exists "$name" || die "--list に無い Scenario の印: $name"
   done <<<"$marks"
   ! awk '/^self_test\(\)/{on=1} on' "$script" | grep -Eq "^[[:space:]]*echo ['\"]== Scenario:" ||
     die '自己試験の側に Scenario の印がある（印は実地の確かめにだけ置く）'
