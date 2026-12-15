@@ -106,3 +106,22 @@
 - 結論: 不一致（4 件。R1・R2・R3・R4。R5 は日々の運用の改善）
 - 確かめた範囲: tasks 1.1〜4.2 の検証コマンドを全部走らせた。scan-grep-q.sh は版ごとに直す前の木で洗い出し直し、偽の木と別の worktree で `--root`・`--check-diff` を壊して確かめた。HEAD の `tools/` の残りの行は手で洗い、競合を rc=141 で再現した。`install-check.sh` の自己試験と 2.2 の写しも走らせた
 - 見ていない範囲: Windows（`install-windows`・`package-windows` の job、Git for Windows の grep/awk）、この PR の CI（5.1）、Q3（否定の形が本物の違反で赤になる経路）
+
+## security review（ab25d0f..b243a41）
+
+見た経路:
+- 書き換えた `… | grep …`（`-q` を外したもの）→ 標準出力 → `/dev/null`。照合した行（私的な語・logcat・ログの中身）が CI のログや端末に出ないか。差分の全ての hunk を対にして機械で洗い、どれも最後の grep の出力を捨てている（4）
+- 行末の `>/dev/null\` の 19 か所 → 次の行が空白で始まるか（始まらないと `/dev/null<語>` という名前のファイルに照合した行を書く）。全部空白で始まる（4）
+- `check-private.sh --self-test`（私的な語の検査）→ 差し込んだ語で落ち、語は出力に出ない。rc=0（4）
+- `release/check-guards.sh workflows` → 置く job の `persist-credentials`（書く権限の token を作業木に残さない）と開発版の指紋の検査。偽の木（`CHECK_GUARDS_ROOT`）で壊すと落ちる（4）
+- `check-no-push-relay.sh` / `check-satellite-boundary.sh` の自己試験 → 書き換えた照合で、外の中継・禁止部品を見つける。rc=0（4）
+- `install-check.sh --self-test` の追加 → `$work`（`mktemp -d`、終わりに消す。`install-check.sh:1662-1663`）の中で写しを作って source する。外への送信・新しい待ち受けは無い（2）
+- 依存・`.github/`・サーバ・画面・収集アプリのコード → 差分なし（`git diff --stat` で 0 件）（4）
+安全の決め手: 「書き換えは `grep -q X` を `grep X >/dev/null` に置き換えただけで、終了コードの意味は同じまま（違うのは、左が書き込みで落ちる競合が消えることだけ）。照合した中身はどこにも出ない」—— 確かさ 4。
+  偽の木で `number.yml` の place job を `persist-credentials: true` にすると rc=1「NG: 置く job が書く権限の token を作業木に残す（persist-credentials: false でない）」。
+  false を残したまま true の行を足すと rc=1「NG: 置く job が書く権限の token を作業木に残す」（否定の形の `if … | grep 'persist-credentials: true' >/dev/null` が効く）。
+  `nightly.yml` の `ASHIATO_EXPECT_DEV_CERT_SHA256` を壊すと rc=1「NG: nightly の開発版指紋が Environment 変数から渡らない」。HEAD の木では rc=0 で、出力は 0 バイト。
+  否定の形（`! 左 | grep 悪いもの >/dev/null || die`）は、左の命令自身が失敗すると違反を見逃すが、書き換える前も同じ（前は競合で左が SIGPIPE になったときにも見逃した）。この差分で見逃しが増える経路は無い（3）
+見ていない範囲: Windows の実地（`install-windows` の job、Git for Windows の grep/awk）で書き換えた行が同じ判定になるか。`openspec/…/scan-grep-q.sh` は開発の道具で、CI からは呼ばれない（`tools/`・`.github/` からの参照は 0。code-verify の手 4）ので、中身は読み流しただけ
+
+指摘なし
