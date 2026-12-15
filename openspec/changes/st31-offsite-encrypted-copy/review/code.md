@@ -717,7 +717,7 @@ rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（
 - kind: technical
 - loss: exported
 - 提案: サービスの起動時（または `run_to` の始めの `backups/staging` を消す所と同じ場所）でも `offsite/staging` を消す。送りの途中で停止の知らせを見て、区切りの間で抜けるときに消す。「`offsite/staging` が残った状態から起動し直すと、送りより前に消える」を試験で固定する
-- 処置: fixed 7.1
+- 処置: fixed D19 仮（D19 の本文「起動のときと送りを始めるときに、落ちた後に残った一時の写しを消す」が実装に無かった。起動のとき作る Sender::new（backup/mod.rs:85）で前の回の offsite/staging を消し、送りを始めるとき送る組以外を消す。平文を消すだけで、拠点内の組は残り送りは解き直して続くので失うものは無い。provisional.jsonl の D19 は Q13 に従う）
 
 ## /code-review（9b644ff..13f30c1）
 
