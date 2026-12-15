@@ -935,7 +935,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 成果物: tools/tsukau/env-hook.sh（down_android・down_pc）、tools/tsukau/pc/start-collector.ps1、tools/tsukau/pc/collect-logs.ps1、tools/tsukau/pc/install-server.ps1、openspec/changes/ch21-trial-use-before-verify/evidence.jsonl
 - 根拠: evidence.jsonl の最後の本物の実行は f6243c2950（Task 14）で、.superpowers/sdd/ch21-task-14/task-14-findings.md にも「証跡は f6243c295」とある。その後、settle（R46〜R58）が次を変えた: down_android の判定（box_mine_alive・emu_pid_is_ours）、down_pc（sandbox:unknown）、start-collector.ps1 と collect-logs.ps1（R55）、install-server.ps1 が読む server-port.txt。settle の report も 10.1 を BLOCKED_INFRA と書いている。偽の wsb の start-collector の分岐は collector-state.txt を書かないので、R55 の道（System の collect-logs が、ログインした利用者の側の collector.log を写す）は一度も走っていない。直し方: R59・R61 を直した HEAD で `scripts/verify-run 8.1` と `10.1`（または 14.1）を取り直し、evidence に残す（Important）
 - kind: technical
-- 処置: fixed 8.1 / 10.1 —— R59・R61 を含む現行の作業木で `scripts/verify-run 8.1` と `10.1` を実行し、evidence.jsonl に結果を追記した。8.1 はこの環境に `wsb` が無く FAIL、10.1 は sandbox 内で `/dev/kvm` を開けず BLOCKED_INFRA となった。10.1 は sandbox 外の再実行も起動したが、この実行枠では完了結果を得られなかったため、PASS は主張しない。
+- 処置: fixed 8.1 / 10.1 / 14.1 —— `/dev/kvm` と `wsb.exe` を使える席（Claude。sandbox 無し）で、R59・R61・R64・R65 を直した後の HEAD で取り直し、evidence.jsonl に追記した。8.1: 9982e4304 で PASS の後、R55 の道を確かめに入れるため `real-check-pc` に「down の後に `pc-logs/collector.log` が証拠に写っている」の確かめを足し（92bd5fd2e）、その HEAD で再び PASS（797 秒。System の collect-logs が利用者の側の collector.log を写した）。10.1: 5e181dda4 で 3/3 回 PASS。続く 14.1 の `real-check-android` が回 3 で「切る前にホストの loopback の別名の宛先に届かない」UNAVAILABLE（2026-12-12 の回 1 と同じ型）になったため、spec の本文を変えずに切る前の待ちを 5 回から 45 回（2 秒ごと）に延ばし、落ちたときは既定のネットワークを出すようにした（d7202022f）。その HEAD で 10.1（3/3 回）・14.1 の `real-check-android`・`--self-test`・premises の 7 行の確かめはすべて PASS。残り: 14.1 の最後の `python3 scripts/evidence.py check … --story` は、14.1 の実機が落ちた回（5e181dda4）に記録した自分自身の FAIL を「最新の証跡」として読むので、他がすべて PASS でも落ち続ける（ハーネスの `evidence.py` の `problems` が自分のコマンドを除かない。最新の harness2 9f05084ba437 でも同じ）。evidence.jsonl は追記だけで書き換えられないので、この枝では解けない。ハーネス側で直す
 - 判定: NOT ADDRESSED（re-review 12 @2cf3a6b0bc32d03fe3a84bac707bd2a62274969d）: 追記された evidence.jsonl は 8.1 が FAIL（wsb 無し）、10.1 が BLOCKED_INFRA（kvm 不可）で、PASS が無い。R59・R61 を直した HEAD の本物の確かめは取れておらず、R55 の道も本物の Sandbox で未実行のまま。処置は fixed と書くが、環境のある席での再実行が残っている
 
 ## R63. 最後の settle に小さな点が残る:
@@ -951,8 +951,10 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 成果物: tools/emulator-start.sh
 - 根拠: tools/emulator-start.sh:93,101（re-review 12 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed D39 —— `emu_stop_own` が止めた後に `EMU_PID` と一緒に `EMU_START` も空にする（tools/emulator-start.sh。9982e4304）
 
 ## R65. R47 の試験は、group への TERM が届かないと偽 wsb が上限の 30 秒まで残る。その場合も exalive で KILL して落ちるので、詰まることは無い。
 - 成果物: tools/tsukau/env-hook.sh
 - 根拠: tools/tsukau/env-hook.sh:1038-1050（re-review 12 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed D3 —— R47 の試験は、group への TERM の後 2 秒の間に偽 wsb が消えたかで `exalive` を決め、残っていればその後で偽 wsb と group を KILL してから runner を待つ（tools/tsukau/env-hook.sh。9982e4304）。KILL の後に判定すると TERM が届かない回も通ってしまうので、判定は KILL の前に置いた。30 秒の exec の上限は待たない

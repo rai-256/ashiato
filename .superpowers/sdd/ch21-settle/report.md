@@ -59,3 +59,19 @@
 - `env ASHIATO_TEST_ONLY=keep-cleanup tools/test-android-emulator.sh`: PASS（2 秒。ログ: `.superpowers/sdd/logs/20261215-221957-ch21-settle-emulator-cleanup.log`）。
 - `scripts/verify-run 8.1`: FAIL（`wsb` が無い。ログ: `.superpowers/sdd/logs/20261215-222006-ch21-settle-verify-8-1.log`）。
 - `scripts/verify-run 10.1`: BLOCKED_INFRA（sandbox 内で `/dev/kvm` を開けない。ログ: `.superpowers/sdd/logs/20261215-222041-ch21-settle-verify-10-1.log`）。
+
+## settle（R62 の取り直し・R64・R65）
+
+- R64: `emu_stop_own` が止めた後に `EMU_START` も空にした（9982e4304）。
+- R65: R47 の試験で、残りの判定（`exalive`）を group への TERM の後・KILL の前に取り、残っていれば偽 wsb と group を KILL してから runner を待つ（9982e4304）。KILL の後に判定すると TERM が届かない回も通るので、判定は KILL の前に置いた。
+- R62: この席は `/dev/kvm`（kvm group）と `wsb.exe`（WindowsApps）を使えるので、本物の確かめを取り直した。
+  - 8.1: 9982e4304 で PASS（856 秒）。R55 の道を確かめに入れるため、`real-check-pc` に「down の後に `pc-logs/collector.log` が写っている」を足した（92bd5fd2e）。その HEAD で再び PASS（797 秒。ログ: `.superpowers/sdd/logs/20261215-225002-evidence-8.1-0-67e90f-v3o2wz4ef.log`）。
+  - 10.1: 5e181dda4 で 3/3 回 PASS（799 秒）。続く 14.1 の `real-check-android` は回 3 が「切る前にホストの loopback の別名の宛先に届かない」の UNAVAILABLE で落ちた（2026-12-12 の回 1 と同じ型。置き場 `/tmp/ch21-rp.aighFW` に socat・エミュレータの異常は無かった）。起動の完了の後も端末の網が立つまで時間のかかる回があるので、切る前の待ちを 5 回から 45 回（2 秒ごと）に延ばし、落ちたときは既定のネットワークを出すようにした（d7202022f。spec の本文は変えていない）。
+  - d7202022f で: 10.1（`real-check-android` 3/3 回・premises の 7 行）PASS、14.1 の `real-check-android`・`--self-test`・premises の 7 行（box.ns）PASS。
+  - 残り（ハーネスの欠陥）: 14.1 の最後の `python3 scripts/evidence.py check … --story` は、5e181dda4 の回に記録された自分自身の FAIL を「最新の証跡」として読むので、他がすべて PASS でも落ち続ける（`evidence.py` の `problems` が自分のコマンドを除かない。harness2 9f05084ba437 で確認）。evidence.jsonl は追記だけなので、この枝では解けない。
+
+検証:
+
+- `tools/tsukau/env-hook.sh --self-test`: PASS（88 秒。R64・R65 の後と、待ちを延ばした後の 2 回）。
+- `env ASHIATO_TEST_ONLY=keep-cleanup tools/test-android-emulator.sh`: PASS。
+- `scripts/verify-run 8.1` / `10.1` / `14.1`: 上のとおり（evidence.jsonl に追記）。
