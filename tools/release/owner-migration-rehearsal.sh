@@ -5,6 +5,9 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 . "$root/tools/release/test-label-env.sh"
 die() { echo "NG: $*" >&2; exit 1; }
 
+# check_scenarios.py が静的に拾えるよう、下の配列と同じ名前を印として並べる（実行時は echo で出す）。
+# Scenario: 0.1.0 のサーバと PC の収集アプリから移しても、記録と原本と未送信を失わない
+# Scenario: 移した後の PC には、署名ファイルの無い組み立てが入らない
 scenario_names=(
   '0.1.0 のサーバと PC の収集アプリから移しても、記録と原本と未送信を失わない'
   '移した後の PC には、署名ファイルの無い組み立てが入らない'

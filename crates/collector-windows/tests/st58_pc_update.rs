@@ -298,7 +298,7 @@ fn st64_update_missing_signature_does_not_replace() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || {
-        for body in [releases.into_bytes(), archive.to_vec()] {
+        for body in [releases.into_bytes(), archive.clone()] {
             let (mut stream, _) = listener.accept().unwrap();
             let mut request = [0_u8; 4096];
             let _ = stream.read(&mut request);

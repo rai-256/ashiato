@@ -675,18 +675,33 @@ pub async fn last_received_report(
     last_received_report_conn(&mut conn, now).await
 }
 
+/// `last_received_report_conn` が読む行の型（利用者・端末・出どころ・届いた時刻・作られた時刻）。
+type LastReceivedRow = (
+    uuid::Uuid,
+    Option<String>,
+    String,
+    chrono::DateTime<chrono::Utc>,
+    chrono::DateTime<chrono::Utc>,
+);
+/// 拒否の控えの端末・エンドポイント・理由ごとの行（件数と最も古い作成時刻つき）。
+type RejectedGroupRow = (
+    uuid::Uuid,
+    String,
+    String,
+    String,
+    i64,
+    Option<chrono::DateTime<chrono::Utc>>,
+);
+/// 端末ごとの拒否の控えの件数と最も古い作成時刻。
+type RejectedTotals =
+    std::collections::HashMap<(uuid::Uuid, String), (i64, Option<chrono::DateTime<chrono::Utc>>)>;
+
 async fn last_received_report_conn(
     conn: &mut sqlx::PgConnection,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<Vec<serde_json::Value>, sqlx::Error> {
     let mut report = Vec::new();
-    let events: Vec<(
-        uuid::Uuid,
-        Option<String>,
-        String,
-        chrono::DateTime<chrono::Utc>,
-        chrono::DateTime<chrono::Utc>,
-    )> = sqlx::query_as(
+    let events: Vec<LastReceivedRow> = sqlx::query_as(
         "SELECT user_id, device_id, logical_source, max(ingest_time),
                 (array_agg(event_time ORDER BY event_time DESC, ingest_time DESC))[1]
            FROM core.event
@@ -703,13 +718,7 @@ async fn last_received_report_conn(
             "last_created_at":created, "minutes_ago":minutes
         }));
     }
-    let heartbeats: Vec<(
-        uuid::Uuid,
-        Option<String>,
-        String,
-        chrono::DateTime<chrono::Utc>,
-        chrono::DateTime<chrono::Utc>,
-    )> = sqlx::query_as(
+    let heartbeats: Vec<LastReceivedRow> = sqlx::query_as(
         "SELECT user_id, device_id, logical_source, max(received_at), max(emitted_at)
            FROM core.heartbeat GROUP BY user_id, device_id, logical_source
            ORDER BY user_id, device_id NULLS FIRST, logical_source",
@@ -725,14 +734,7 @@ async fn last_received_report_conn(
     }
     // 端末の読めない控えと `id` の読めない控えは、どの端末の件数と判定にも入れない（D21（仮））。
     // 端末ごとの件数・内訳に入れるのは、端末と `id` の両方が読める控えだけ（判定と同じ条件）。
-    let pending: Vec<(
-        uuid::Uuid,
-        String,
-        String,
-        String,
-        i64,
-        Option<chrono::DateTime<chrono::Utc>>,
-    )> = sqlx::query_as(
+    let pending: Vec<RejectedGroupRow> = sqlx::query_as(
         "SELECT user_id, device_id, endpoint, reason, count(*), min(device_created_at)
            FROM core.rejected_item
           WHERE device_id IS NOT NULL AND sent_id IS NOT NULL
@@ -747,10 +749,7 @@ async fn last_received_report_conn(
             "reason":reason, "count":count, "oldest_created_at":oldest
         }));
     }
-    let totals: std::collections::HashMap<
-        (uuid::Uuid, String),
-        (i64, Option<chrono::DateTime<chrono::Utc>>),
-    > = sqlx::query_as::<
+    let totals: RejectedTotals = sqlx::query_as::<
         _,
         (
             uuid::Uuid,
@@ -2890,12 +2889,10 @@ pub(crate) async fn ingest_route(
                         result.accepted,
                         result
                             .error
-                            .map(|e| {
+                            .and_then(|e| {
                                 serde_json::to_value(e)
-                                    .unwrap()
-                                    .as_str()
-                                    .unwrap()
-                                    .to_owned()
+                                    .ok()
+                                    .and_then(|v| v.as_str().map(str::to_owned))
                             })
                             .as_deref(),
                     )
@@ -4252,14 +4249,11 @@ pub(crate) async fn heartbeat_post_route(
             None => heartbeat_one(&app, item).await?,
         });
         let result = results.last().expect("直前に結果を追加");
-        let reason = result
-            .error
-            .map(|e| {
-                serde_json::to_value(e)
-                    .ok()
-                    .and_then(|v| v.as_str().map(str::to_owned))
-            })
-            .flatten();
+        let reason = result.error.and_then(|e| {
+            serde_json::to_value(e)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_owned))
+        });
         if !result.accepted && writer == Writer::Collector {
             crate::rejected_item::track(&app.pool, "heartbeat", item, false, reason.as_deref())
                 .await
