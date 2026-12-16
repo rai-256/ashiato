@@ -1420,3 +1420,176 @@ rest-server は、各コマンドの本文どおり `tools/st31-offsite-env.sh u
 - kind: technical
 - 処置: fixed 7.1
 - 提案: 上の各行。`restart_server` の失敗でも引き継ぎを消すことと、check-vulns の例外の道は直す。ほかは直すか理由を付けて rejected
+
+---
+
+# code-verify（5 回目）— Task 15 と final review の後の木
+
+検証した木は `348926843`（`feat/st31-offsite-encrypted-copy`。origin/main より 120 先・321 後ろ）。4 回目（`6413eb033`）からの製品の差分は 21 ファイル・+2,735/−293 行。中身は R56〜R85 の直し（`2f932ec66`・`e41258bbf`・`3827daa00`・`f5b2866fe`・`de554f050`）と Task 15 の 3 commit（`c499d8e0d`・`fd2b1657a`・`412f28a1d`）。
+
+作業ツリーを一時に変えたのは 3 種類で、どれも写しから書き戻した。
+- 手 2 の壊し 12 通り: Task 15 の 4 通り、R76〜R79 の 4 通り、R10 の値 3 つ、R75 の呼び出し 1 つ。触ったファイルは `crates/server/src/offsite/{sender,restic,retention}.rs`・`crates/server/src/backup/mod.rs`・`crates/installer/src/offsite.rs`・`tools/release/build.sh`
+- 手 6 の一時の試験 2 本（`sender.rs` の試験の mod に足して走らせ、消した）
+- 確かめ: 壊す前と、この節を書く前の `(git status --porcelain; git diff) | sha256sum` は `e3b0c442…`（空）。最後の走りの後も `git diff -- crates tools` は空だった
+- 壊した sed が当たったことは、写しに同じ sed をかけて行が変わることで確かめた（R88 の B4・R75 の `build.sh:119`）
+
+rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh up` / `down` で起こして消した。今回は走りを 1 本ずつ順に回し、ほかの走りの最中には `up` / `down` を走らせていない。
+
+## 申告
+
+- 申告: **26/27**。`[x]` は 1.1〜11.1・13.1・14.1・15.1・15.2 の 26 件、`[ ]` は 12.1（物理）の 1 件。`evidence.jsonl` では 26 件すべての最後の記録が PASS
+  - ただし 11.1 の PASS は `4bff1fba0`（12-12）、13.1 は `0af89d92d`、14.1 は `1c194f0ee` で、どれも final review の直しより前の commit で取られている
+- 今回走らせた検証コマンド: 各 Task の本文のとおり。下の表に、本文の形と違う形で走らせたものを書いた
+
+## 実測
+
+| 項目 | 検証コマンドの rc（実測） | 主張と実体 | 指摘 |
+|---|---|---|---|
+| 1.1 | `restic.sh --self-test` 0、lock の grep 0 | 一致 | — |
+| 1.2 | `st31-offsite-env.sh --self-test` 0 | 一致 | — |
+| 1.3 | `check-vulns.sh --self-test` 0、`check-licenses.sh` 0（55 件・不許可 0） | 一致 | — |
+| 2.1 | 0（`st31_spawn_` 3 本、下限 2） | 一致 | — |
+| 2.2 | `check-offsite.sh` 0、`--self-test` 0 | 一致 | — |
+| 3.1 | `st31_key_`（server）0、6 本（下限 4）。clippy は 11.1 の workspace の形で 0 | 一致 | — |
+| 4.1〜4.4 | setup の `st31_key_` 8・`st31_dest_` 10・`st31_lifecycle_` 2・`st31_repo_new_` 1、どれも 0 | 一致（R76 の直しは手 2 で落ちる） | — |
+| 5.1・5.2・7.1・8.1・9.1 | 本文の `up` / `down` つきの形では走らせていない。15.1 の `cargo test -p ashiato-server st31_`（140 本 ok）で代えた。本数は restic 7/2・target 10/9・send 37/24・retention 30/19・status 10/9。9.1 の `check-openapi` 0・`check-log-private` 0 | 7.1・8.1 の Scenario 2 つで不一致 | R86・R87 |
+| 6.1 | 0（`st31_local_enc_` 30 本、下限 15）。2 つ目の `st30_` は 15.1 の走りで 0（255 本、下限 20） | 一致 | — |
+| 6.2 | 0（`st31_decrypt_` 2 本、下限 2） | 一致 | — |
+| 10.1・10.2 | `install-check.sh --self-test` 0、`--check-coverage` 0（115 Scenario） | Windows の通しは未実測（PR も run も無い） | — |
+| 10.3 | 文書の grep 0、`check_chain.py` 0 | 一致 | — |
+| 10.4 | `ci.yml` の grep 0 | 一致 | — |
+| 11.1 | `check_scenarios.py` 0、`cargo test --workspace` 0（`up` / `down` つき、19:00〜19:19）、Windows 向けの clippy の workspace の形 0 | 一致 | — |
+| 13.1 | `--self-test` 0、`--check-coverage` 0、`ci.yml` の grep 0。clippy は 11.1 の workspace の形で 0 | 一致 | — |
+| 14.1 | `st31_` 0（140 本）、`st31_wiring_clock_` 5（下限 4）、`st30_` 0（255 本）、`check_scenarios.py` 0 | 一致 | — |
+| 15.1 | 4 つとも 0（`st31_` 140 本 ok、`st31_send_direct_` 1/1、`st31_send_` 37/37、`st30_` 0、`check_scenarios.py` 0、clippy は 11.1 の workspace の形で 0） | **不一致**。送っている組が消える経路と、区切りの写しを組のフォルダに作る壊し方 | R86・R88 |
+| 15.2 | 0 | 一致 | — |
+| (CI) | `cargo clippy --workspace --all-targets -- -D warnings`（Linux、`ci.yml` の rust の job と同じ）0 | — | — |
+
+**検証コマンドの rc は 26/26 が申告と一致した**（4 回目の R52・R54 は今回は再現しない）。Scenario の主張まで見ると、不一致は 3 件ある（R86〜R88）。捏造や空の試験は無い。
+
+## R86. 拠点内の暗号化を切っている組を直に送る経路（Task 15）では、送っている組が拠点内の保持で消えると spec のとおりに動かない。中身の欠けた全体の写しが `ok` になるか、`source_unreadable` の失敗として残り、確定した区切りも消える
+- 成果物: crates/server/src/offsite/sender.rs:282・363〜423・531〜538 / crates/server/src/offsite/retention.rs:162〜170 / crates/server/src/backup/run.rs:1259〜1267 / crates/server/src/offsite/sender.rs:1254〜1274
+- 根拠:
+  - **前の形との違い。** 前は、組を `offsite\staging` に写してから restic に渡していた。送っている間に ST30 が元の組を消しても、restic は写しを読み続けた。Task 15 の後は、restic が組の置き場を直に読む。ST30 の `delete_sets`（`run.rs:1259〜1267`）は、目録を先に外し、残りをその場で `remove_dir_all` する
+  - **restic 0.18.1 の CLI での実測**（`$TMPDIR` のローカルの保管庫へ。`--files-from-raw` は送る経路と同じ形）
+    - 一覧の中に無いファイルは「does not exist, skipping」と出して飛ばし、**rc=0** で写しを作る（100 KB × 3 個のうち 1 個を一覧にだけ書いた）
+    - フォルダを渡す形（全体の写し）。1 MB × 200 個のフォルダを、restic を起こしてから何秒か後に `rm -rf` で消した
+      - 0.5・0.6・0.7 秒後に消すと、3 回とも **rc=0** で写しを作った。中身は 0 ファイルで、写しの数は 8→9、9→10、10→11 と増えた
+      - 1.0・1.5 秒後に消すと **rc=3**
+    - ファイルの一覧を渡す形（区切り）。1 MB × 200 個を 0.8・1.2・1.6 秒後に消すと、3 回とも **rc=3** だった
+  - **一時の試験 1（送る経路の観測。消した）。** 偽の `restic` の包みを使った。全体の写しの `backup` の直前に、組の `manifest.json`・`db`・`media` を消してから本物の restic へ渡す。ST30 の消す順で、全体の写しが途中から読んだ形にあたる
+    - `attempt` の結果は `Ok(())`
+    - `offsite/status.json` は `"status":"ok"`、`last_sent` はその組、`snapshots` は 1、`repository_bytes` は 3122
+    - 全体の写しから取り出すと、ファイルは `media.txt` の 1 つだけだった（送る前は 5 つ）
+    - 区切りの写しは、全体の写しの後に外されていた
+  - **一時の試験 2（消した）。** 2 つ目の区切りの `backup` で、包みは次のことをする
+    - 本物の restic を走らせる
+    - 新しい完全の組（seq 2）を置き場へ移し、送っている組を消して、3 で終わる（CLI で実測した、読んでいる途中で消えたときの終了コード）
+    - 結果は `Err(SourceUnreadable)`、状態は `"status":"failing"`・`last_failure.kind = "source_unreadable"`・`snapshots: 0`、`retry_after` は 1 時間後
+    - 確定していた 1 つ目の区切りは、`remove_unreadable_set` が forget と prune で消していた
+    - 続けて `retry_if_due(今 + 61 分)` を呼ぶと、新しい完全（seq 2）の `full` が届き、`"status":"ok"` になった。ただし `last_failure` には `source_unreadable` が残った
+    - つまり、1 時間は `failing` で、最新の完全へ移るのは試し直しのとき。読めないファイルがあったという失敗の記録は、その後も残る
+    - spec（data-durability 11 行目・Scenario「送っている組が拠点内の保持で消えたら、最も新しい完全を送る」の「新しい完全の組の写しが保管庫に届き、失敗として残らない」）と、D26 の「今と同じく送りをやめて最も新しい完全へ移る」に反する
+  - **印の先の試験はこの主張を見ていない。** この Scenario の印は、`grep -rn` で `crates` `tools` `web` を見て、`st31_send_does_not_hold_local_backup_lock`（`sender.rs:1254`）の 1 本だけだった。中身は、届かない URL へ送って `Err` になり、組のフォルダが**残っている**ことを見るもので、組を消していない
+- kind: technical
+- 提案:
+  - 直に送る経路では、`backup` の後（区切りも全体も）に組のフォルダがまだあり、目録が読めることを確かめる。欠けていれば、写しを外して最新の完全へ移る（`source_unreadable` にしない）
+  - 全体の写しのファイルの数と大きさを、送る前の `files_in` の一覧と照らす形でもよい
+  - 印は、送っている途中で組を消す試験（上の包みの形）へ移す
+
+## R87. 「拠点内の回の空きが足りなければ、拠点外の一時の写しを消して拠点内の組を取る」の「消して先に取る」が、ST30 の側に実装されていない。印の先の試験も、空き・ST30 の回・`no_space` のどれも見ていない
+- 成果物: crates/server/src/backup/run.rs / crates/server/src/offsite/sender.rs:1390〜1402 / openspec/changes/st31-offsite-encrypted-copy/specs/data-durability/spec.md:16・106〜110
+- 根拠:
+  - **ST30 の側を grep した。** `grep -rn 'crate::offsite::\|offsite::' crates/server/src/backup/{run,mod,plan,status}.rs` の当たりは次のものだけで、`offsite/staging` にも `offsite/cache` にも触れていない
+    - `run.rs:158・271・299〜341`（`SenderConfig` を組む所）
+    - `run.rs:942〜945`（`encrypt_key_missing` の状態を書く所）
+    - `mod.rs` の `Sender` の配線と時計の判断
+    - `status.rs:23`（状態の型）
+  - **`Sender` のメソッドを経由する呼び出しも見た。** `grep -n 'lock_sender\|sender\.' crates/server/src/backup/mod.rs` の当たりは、`retry_if_due`（`:225`）と `receive_at`（`:336`）だけ。`sender.rs` の公開の関数にも、ST30 の空きのために一時の写しを外すものは無い
+  - **ST30 の空きの判定。** `run.rs:1869〜1881` は、状態の置き場のドライブの実際の空き（`state_drive.free`）と DB の大きさを比べる。拠点外の一時の写しの分は、すでに空きから減っている（その意味では数えている）。欠けているのは、足りないときにその一時の写しを消して先に取ることで、足りなければそのまま `no_space` を返す
+  - **拠点外の一時の写しを消す所。** `grep -rn 'offsite/staging' crates/server/src --include=*.rs`（試験を除く）の当たりは `sender.rs` だけだった。消すのはどれも送る仕事の側で、ST30 の回の空きが足りないことを理由に消す所は無い
+    - 起動のとき（`:90`）
+    - 送りの失敗（`:258`）
+    - 送りの始め（`:275`）
+    - 区切りの後（`:400`）
+    - 送り終えた後（`:462`）
+    - 次の組に移るとき（`:501〜508`）
+  - **起きること。** 拠点内の暗号化を入れていると、何日も続く送りの間、組の全部を解いた一時の写しが C: に残る。その間に 2:00 の回の DB の写し（同じ C: の `backups\staging`）の空きが足りなければ、ST30 の回は一時の写しを消さずに `no_space` で取らない（ST30 の空きの見込みの判定そのものは走らせていない）
+  - **印の先の試験。** `st31_send_staging_path_is_scoped`（`sender.rs:1390〜1402`）が見るのは次のことだけで、Scenario の GIVEN（空きの見え方を差し込む）・WHEN（2:00 の回）・THEN（一時の写しが消える・`no_space` にならない）のどれも観測していない
+    - `offsite/staging` がある
+    - その置き場が一時の根の下にある
+    - 送った後に組の名前のフォルダが残らない
+  - これは Task 15 で入ったものではない。defaults.md C15（「その大きさを ST30 の余白に数える」）からある主張で、前の 4 回の code-verify も見落としていた
+- kind: technical
+- 提案:
+  - 足りない回で、空きに `offsite/staging` の大きさを足せば足りるなら、一時の写しを消して（送りは区切りの次から再開する）から取る（見込みに足すと二重に数える）
+  - 印は ST30 の回を取る入口から通す試験（空きの見え方を差し込み、暗号化した組を解いた一時の写しを置いて 2:00 の回を起こす）へ移す
+
+## R88. Task 15 の試験は、組のフォルダの中に作った区切りの写し（`.part-N`）を見ない。区切りを組のフォルダに写して送るように壊しても、`st31_send_` の 37 本は全部通る
+- 成果物: crates/server/src/offsite/sender.rs:681〜699・1823〜1941
+- 根拠:
+  - **壊して走らせた**（B4。作業ツリーで一時に変え、戻した）
+    - 壊し方: `sender.rs:369` の直に送る区切りを、「組のフォルダの中の `.part-{index}` へ区切りのファイルを写し、そのフォルダを送る（消さない）」に変えた
+    - `cargo test -p ashiato-server st31_send_ -- --test-threads=1`（rest-server つき）は rc=0、37 passed
+  - **理由。** 印の先の試験 `st31_send_direct_does_not_copy_the_set_into_the_state_directory` は、組のフォルダの中身を `inventory`（`files_in`）で比べる。その `walk`（`:691`）は `.part-` で始まるフォルダを飛ばす。取り出した全体の写しの比べ（`:1941`）も同じ関数なので、全体の写しに `.part-N` の写しが入っても見えない
+  - Scenario の THEN の「区切りのための写しが組のフォルダにも無い」を観測していない
+  - ほかの壊し方は落ちた
+    - B1: いつも写す
+    - B2: 直に送る組でも組の大きさを空きに数える
+    - B3: 暗号化した組も直に送る
+- kind: technical
+- 提案: 試験の `inventory` は `files_in` を使わず、すべてのファイルを数える歩き方にする（`.part-` も含める）
+
+## 手ごとの記録（5 回目）
+
+- 手 1: 鍵の固定値 3 つを、python（`hashlib`・`hmac`、bech32 は手書き、X25519 は `cryptography`）で独立に計算した。どれも一致した。4 回目まで開いていた R12（固定値が無い）は、今は試験がある
+  - `OffsiteKey("0123456789ABCDEFGHJKMNPQRSTVWXYZ").fingerprint()` = `28f0d853`
+  - HKDF-SHA256（salt なし・info `ashiato-local-sets-v1`）の後の SHA-256 の先頭 = `e8822aff`
+  - age の受け手 = `age1x3nckud4en0qsxx33k02wap7upj960dqz0f54kqsn889ez3xfezq7fhefa`
+- 手 2: 壊した 12 通り
+  - Task 15
+    - B1（`direct = false`）: `st31_send_direct_` が落ちた
+    - B2（直に送る組でも組の大きさを数える）: `st31_send_direct_` が落ちた
+    - B3（`direct = true`）: `st31_send_encrypted_local_set_round_trips_and_deduplicates` が落ちた
+    - B4: 落ちなかった（R88）。1 回目の B4 は `files[*i]` のコンパイルの誤りで無効だったので、直して走らせ直した
+  - final review の直し（どれも `st31_` か setup の `st31_` で 1 本が落ちた）
+    - R77（`mod.rs:232` の `retry_offsite()` を外した）: `st31_wiring_failed_send_is_retried_after_an_hour_without_a_new_full`
+    - R78（`sent_or_removed` の外す処理を止めた）: `st31_send_unreadable_backup_removes_the_set_and_is_not_counted`
+    - R79（`serial_return` が何も見つけないようにした）: `st31_retention_renumbered_old_snapshots_are_not_a_return`
+    - R76（`enter_allowed` の同じ指紋を断るようにした）: `st31_key_enter_accepts_the_same_key_while_encrypted_sets_remain`
+  - R75（配る zip の restic）
+    - `build.sh:119` の `bundle_restic "$stage"` を消して `tools/release/build.sh --self-test-restic` を走らせると、rc=0 だった。自己試験は `bundle_restic` を直に呼ぶので、呼び出す所を見ていない
+    - 呼び出す所を守るのは CI。`package.sh windows` が `build.sh` を通して作った本物の zip を、`ci.yml:906` の `check-artifacts.sh`（`check_windows_contents` が `restic/restic.exe` を見る）にかける。手元では走らないので、指摘にはしない
+  - 4 回目まで開いていた R10（値を変えても通る）の値 3 つ（どれも `st31_`、rest-server つき）
+    - V1: `RETRY_WAIT` を 1 時間から 30 分に変えた: 2 本が落ちた（`st31_send_retry_interval_is_not_a_part_limit`・`st31_wiring_failed_send_is_retried_after_an_hour_without_a_new_full`）
+    - V2: `twelve_months_before` を 24 か月に変えた: 9 本が落ちた
+    - V3: `READ_DATA_SUBSET_DENOMINATOR` を 12 から 10 に変えた: 7 本が落ちた
+    - 今は値が試験で固定されている
+  - `check-offsite.sh` は本番・`--self-test` とも 0
+- 手 3: `check_scenarios.py` は rc=0（`scenarios: OK`）。印の先を読んで、主張を見ていないものを 3 つ挙げた
+  - Task 15 の印（R88）
+  - 「送っている組が拠点内の保持で消えたら…」（R86。印の先は組を消していない）
+  - 「拠点内の回の空きが足りなければ…」（R87）
+- 手 4: Q19 の決定を壊すと落ちる
+  - 「暗号化していない組は C: へ写さない」: B1
+  - 「空きに数えるのは手元の目録の分だけ」: B2
+  - 「暗号化した組は今のまま C: に解く」: B3
+  - Q19 の量の見込み（1 年目 約 100〜120 GB・台帳 年 約 48 GB）は、15.2 の grep が固定している
+  - `deep.md` の Q19 の答えにある決定は、上の 3 つと「台帳を拠点外に載せる」。台帳は DB の物理の写しの中にあるので、コードの分岐は無い
+  - 数値の決定を新しく足したものは、Task 15 には無い
+- 手 5: 上の表のとおり、26 件すべて今の木で rc=0
+  - `cargo test --test <名前>` 型の検証は、この change の tasks に無い
+  - 本数はどれも下限以上。下限ちょうどは `st31_dest_` 10・`st31_lifecycle_` 2・`st31_repo_new_` 1・`st31_decrypt_` 2・`st31_send_` 37・`st31_send_direct_` 1
+- 手 6: 隙間
+  - **送っている組が消える経路**: R86。restic の CLI の実測と、送る経路の一時の試験 2 本で確かめた
+  - **ST30 の空きの見込み**: R87
+  - **区切りの一覧のファイル**（`restic.rs:79〜111` の `PathListFile`）: `offsite/cache` の下に置き、`Drop` で消す
+    - プロセスが殺されると、組の中のファイルの絶対の場所を並べた一覧が残る（中身は無い）
+    - 送りの空きの見込みの `cache_bytes` には入る。失うものは無いので、記録だけ
+  - 再起動をまたぐ直の送り: 一時の写しを作らないので、起動のときに消すものは無い。区切りは確定した分の次から
+- 手 7: 該当なし（`python3 scripts/plan_fix.py pending openspec/changes/st31-offsite-encrypted-copy` は `[]`、rc=0）
+
+## code-verify の結論
+- 結論: 申告と実測が不一致（3 件。R86〜R88）。検証コマンドは 26/26 が今の木で rc=0。R86 は、Task 15 の直に送る経路で、送っている組が拠点内の保持で消えると、中身の欠けた全体の写しが `ok` になるか、1 時間は `source_unreadable` の失敗になって確定した区切りも消えること（試し直しで最新は届くが、失敗の記録は残る。CLI と一時の試験で実測）。R87 は、ST30 の回の空きが足りないときに拠点外の一時の写しを消して先に取る処理が無いことと、印の先の試験がそれを見ていないこと。R88 は、Task 15 の試験が組のフォルダの中の `.part-N` の写しを見ないこと。R76〜R79 の直しと R10 の値 3 つは、壊すとどれも試験が落ちた。rc の一致には、本文の形と違う形で走らせたものが含まれる。5.1・5.2・7.1・8.1・9.1 は 15.1 の `st31_` の走りで、3.1・13.1・15.1 の clippy は workspace の形で代えた
+- 確かめた範囲: 26 件の検証コマンドの走らせ直し（11.1 の `cargo test --workspace` と 15.1・14.1 の `st31_` は rest-server の `up` / `down` つき）、Windows 向けと Linux の workspace の clippy、本数の下限、鍵の固定値の python での計算し直し、壊した 12 通り（Task 15 の 4・R76〜R79 の 4・R10 の値 3・R75 の呼び出し 1）、restic 0.18.1 の CLI での、送りの途中で消える 3 つの形の実測、送る経路の一時の試験 2 本（と、その 1 本の 61 分後の試し直し）、ST30 の空きの見込みの grep、`plan_fix.py pending`、`gh pr list` / `gh run list`（どちらも空）
+- 見ていない範囲: Windows の実機と CI（`install-windows`・PR・run が無い。Windows での `--files-from-raw` と `as_encoded_bytes` の一覧の読み方、`build.sh server-windows` の zip に restic が入るか）、5.1・5.2・7.1・8.1・9.1 の本文の `up` / `down` つきの形そのもの（15.1 の `st31_` の走りで代えた）、R80・R81・R82（D25 仮）・R85 の直しの壊し、4 回目で開いていた R8・R9・R21/R51・R29/R50・R53・R55 の直しの壊し（R10・R12 だけ確かめた）、R87 の ST30 の回を空きの差し込みで実際に起こす走り（grep と試験を読んだ結果）、外付け（選んだ置き場）を送りの途中で抜く走り（R86 と同じ形になるかは見ていない）、本人の機器と Tailscale（12.1）
