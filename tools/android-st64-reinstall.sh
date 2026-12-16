@@ -125,7 +125,7 @@ last_received() {
 diag() {
   echo '== 手がかり: 端末の logcat（収集アプリ）' >&2
   adb -s "$serial" shell dumpsys activity activities 2>/dev/null | grep -m3 -i 'mResumedActivity\|topResumedActivity' >&2 || true
-  adb -s "$serial" logcat -d 2>/dev/null | grep -i 'ashiato' | tail -40 >&2 || true
+  adb -s "$serial" logcat -d 2>/dev/null | grep ' ashiato ' | tail -40 >&2 || true
   echo '== 手がかり: サーバの記録' >&2
   tail -20 "$work/server.log" >&2 || true
 }
