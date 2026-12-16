@@ -111,3 +111,25 @@
 - 結論: 不一致（10 件。R1〜R10）。申告の検証コマンドは全部 rc=0 で通るが、Scenario の主張や本人の決定を観測していないもの（R1・R4・R5・R7〜R10）と、隙間（R2 は消した記録を復元できない型、R3 は手順書の 1 段目が本人のサーバで走らない、R6 は守りが外れる置き場の指定）がある
 - 確かめた範囲: Task 1〜14 の検証コマンドを全部走らせた（cargo test・fmt・clippy に Windows 向けも含む、全部の self-test と検査、件数の下限）。署名の材料を python の cryptography で再計算した。ガードや判定を壊した複製・作業木で試した（移行の凍結・workflow の秘密・手順書・インストーラの判定・collector の守り・10 分・控えない理由・drops の控え）。一時の試験で last-received の境目と未来の時刻、collector の置き場の比べ方、別の番号のファイル、昇格の命令を試した。`de49710d1` のコードを読んだ。エミュレータの予行をいまの HEAD で 1 回走らせた（rc=0）
 - 見ていない範囲: Windows の実機の CI job（package-windows・install-windows・collector-windows-runtime・owner-migration-windows。push も PR も無い）、`runtime_windows.rs` の中身、`st64_rejected_tests.rs` の 16 本と `label.sh --self-test` の 9 本と `st58_pc_update.rs` の st64 の 3 本と予行の台本の印の先の中身、移行の SQL と `.down.sql`、`rejected_item.rs` の書く・消す経路の細部、Windows の置き場の大文字小文字、通知の見え方（15.1）
+
+## security review（e487f5b..33b173f）
+
+見た経路:
+- 署名ファイル（外から落とすファイル）→ `update-check/src/lib.rs` `verify_label_signature`（行の形・重複・番号・4 つの SHA-256・鍵の指紋・署名の範囲）→ 合否（4。`cargo test -p ashiato-update-check st64_label` 12 本 ok）
+- 試験の鍵の環境変数 `ASHIATO_SETUP_TEST_LABEL_PUBKEY` / `ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY` → `installer/src/label_keys.rs:5-10`・`collector-windows/src/label_keys.rs:5-10` の `#[cfg(ashiato_test_build)]` → 配る組み立て（`ASHIATO_RELEASE=1`）では `None`（4。下の台本）
+- インストーラ `install` → `main.rs:2760 verify_install_label` → 組み込み鍵で 3 つの実行ファイルを確かめる → 通れば置く（3）
+- インストーラ `repair` → `main.rs:3774 install(…, "repair")` → `should_check` が偽 → `main.rs:2789` の Update 分岐 / `main.rs:3003 copy_program_files` → 実行ファイルを置き換える（3。R11）
+- PC の収集アプリの起動 → `main.rs guard_official_startup` → 正式版の置き場なら実行ファイルの SHA-256 と横の署名を確かめる → 落ちたらログに版と固定文だけ（3。置き場の字面の比較は code-verify の R6）
+- PC の収集アプリの入れ替え → `update_apply.rs:189` `select_label_signature_asset`（下書きを除き、配布元の URL の接頭辞に限る）→ 展開先へ書くだけ。確かめは次の起動の守り（3）
+- 収集アプリの API キーで届いた拒否（`/ingest`・`/heartbeat`・`/drops`・`/media/missing`。既存の認証の後）→ `rejected_item.rs track` → `core.rejected_item` に端末・出どころ・時刻・理由・内容のハッシュだけ（本文・位置・URL は持たない）。書き出しは `export.rs` で Exclude（3）
+- `ashiato-setup last-received`（昇格の後）→ 所有者の URL を子の環境変数で渡す → `lib.rs run_last_received` が `net_guard::db_host_is_local` で loopback に限る → 端末ごとの時刻と件数を標準出力へ（3）
+- `label.yml` の `secrets.ASHIATO_LABEL_KEY` → `label.sh:383` が `umask 077` で一時の置き場へ書き、EXIT の trap で消す → `label-key.sh sign`（3。step への持ち出しの検査の穴は code-verify の R7）
+- 依存: `ring 0.17`・`base64 0.22` は workspace に版を固定し、`Cargo.lock` の差分は既にある crate を直に使う形だけ（2。`Cargo.toml` の差分）
+安全の決め手: 配る組み立て（`ASHIATO_RELEASE=1`）は試験の鍵の環境変数を読まず、リポジトリの公開鍵だけを信じる —— 確かさ 4。`CARGO_TARGET_DIR=/tmp/st64-sec-target scripts/quiet-run sec -- …` で `ASHIATO_RELEASE=1 cargo build --release -p ashiato-setup` の実行ファイルに `ASHIATO_SETUP_TEST_LABEL_PUBKEY` の文字列が 0 件、試験の組み立て（`cargo build -p ashiato-setup`）では 1 件。署名の確かめは `cargo test -p ashiato-update-check st64_label` が 12 本 ok（知らない鍵・SHA-256 違い・署名の改ざん・余分な行・重複を拒む）。ただし install 以外のサブコマンドが実行ファイルを置き換える経路は、この決め手でまとめて安全にはならない（R11）
+見ていない範囲: Windows の実機での守り（CI の Windows job は走らせていない）、`soak-install.sh` が配る形から試験の組み立てに替わったことで配る形のサーバの外への送信先（`updater/src/lib.rs:105-109` は試験の組み立てだけ送信先を環境変数で決める）がどこで見られているか、`android-st64-reinstall.sh` と `owner-migration-rehearsal.sh` の出力の中身、`deletion.rs` が `core.rejected_item` の時刻の行を消すか
+
+## R11. `repair` は守りを通らずに `install` を呼び、ラベルの無い組み立ての実行ファイルを正式版の上に置ける
+- 成果物: crates/installer/src/main.rs
+- 根拠: `install_guard.rs` の `should_check` は `command == "install"` のときだけ真。`repair`（`main.rs:3680`）は秘密と役割を作り直した後に `main.rs:3774` で `install(…, "repair")` を呼ぶので、`main.rs:2760 verify_install_label` は何もせず `Ok(None)` を返す。続く `install` の中で、入っている版より新しい番号なら `main.rs:2789` の `VersionAction::Update` → `update_install` → `update_install_attempt`（`main.rs:1782`）→ `copy_program_files`（`main.rs:1866`）、サーバの実行ファイルが無ければ `main.rs:3003 copy_program_files` がインストーラの横の実行ファイル（ラベル無し）を Program Files へ写す。design の表（`design.md` の「repair・password・update-check | 掛けない | 実行ファイルを置き換えない」と「install … 実行ファイルを置き換える唯一のサブコマンド（P21）」）とコードがぶつかる。入る条件は `state::repair_allowed`（DB があり、設定か役割の完了記録が欠けている）で、その状態の PC で `install` を叩くと `verify_install_label` がラベルの理由で止める（`main.rs:2760` は `RepairRequired` の判定 `main.rs:2819` より前）。repair の案内（`state::repair_message`）に従って同じ zip で `repair` を叩けば入る。2026-11-19 の「PR の組み立てが本人の PC に入った」と同じ形が、抜け道の引数無しで残る（確かさ 3。Windows のサービスを触るので走らせていない）
+- kind: conflict
+- 提案: `repair` が `install` を呼ぶ前に `verify_install_label(…, "install")` と同じ確かめを掛ける（実行ファイルを置き換える経路に守りを付ける）か、`repair` の中の `install` では実行ファイルを写さない・更新しないようにする。どちらにしても design の表の repair の行を実際の振る舞いに合わせ、spec の「repair は確かめない」の Scenario を見直す
