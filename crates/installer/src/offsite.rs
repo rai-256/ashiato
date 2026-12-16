@@ -116,20 +116,22 @@ pub fn decrypt_backup_set(input: &Path, output: &Path, entered: &str) -> Result<
     if output.exists() {
         return Err("出力先が既にあります".into());
     }
-    decrypt_tree(input, output, &age_identity(&key)).map_err(|_| "組を復号できません".into())
+    decrypt_tree(input, output, &age_identity(&key), true).map_err(|_| "組を復号できません".into())
 }
 
-fn decrypt_tree(input: &Path, output: &Path, identity: &Identity) -> io::Result<()> {
+/// `top` は組の根か。印（`encryption.json`）を飛ばすのは組の根だけで、下の階層の同名のファイル（利用者の媒体）は
+/// 他のファイルと同じく解いて出力する（review R95）。
+fn decrypt_tree(input: &Path, output: &Path, identity: &Identity, top: bool) -> io::Result<()> {
     fs::create_dir_all(output)?;
     for entry in fs::read_dir(input)? {
         let entry = entry?;
         let source = entry.path();
         let target = output.join(entry.file_name());
         if source.is_dir() {
-            decrypt_tree(&source, &target, identity)?;
+            decrypt_tree(&source, &target, identity, false)?;
             continue;
         }
-        if source == input.join("encryption.json") {
+        if top && entry.file_name() == "encryption.json" {
             continue;
         }
         let input_file = File::open(&source)?;
@@ -574,10 +576,22 @@ mod tests {
         let mut writer = encrypted.wrap_output(&mut manifest).unwrap();
         writer.write_all(b"manifest").unwrap();
         writer.finish().unwrap();
+        // 下の階層の同名のファイル（利用者の媒体）は印ではないので、解いて出力に残す（review R95）。
+        fs::create_dir(input.join("files")).unwrap();
+        let mut nested = File::create(input.join("files").join("encryption.json")).unwrap();
+        let encrypted =
+            Encryptor::with_recipients(std::iter::once(&recipient as &dyn age::Recipient)).unwrap();
+        let mut writer = encrypted.wrap_output(&mut nested).unwrap();
+        writer.write_all(b"user file").unwrap();
+        writer.finish().unwrap();
         decrypt_backup_set(&input, &output, key.as_str()).unwrap();
         assert_eq!(fs::read(output.join("media")).unwrap(), b"private");
         assert_eq!(fs::read(output.join("manifest.json")).unwrap(), b"manifest");
         assert!(!output.join("encryption.json").exists());
+        assert_eq!(
+            fs::read(output.join("files").join("encryption.json")).unwrap(),
+            b"user file"
+        );
     }
 
     #[test]

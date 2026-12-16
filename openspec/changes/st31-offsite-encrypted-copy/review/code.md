@@ -1750,3 +1750,4 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 成果物: crates/installer/src/offsite.rs
 - 根拠: crates/installer/src/offsite.rs:133（re-review 5 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed 6.2

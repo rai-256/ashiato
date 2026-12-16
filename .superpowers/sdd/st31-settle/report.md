@@ -132,3 +132,16 @@ rest-server は `tools/st31-offsite-env.sh up`（`$TMPDIR/st31-offsite.env`）�
 - R93: `NextSetParts::measure` は `sets_in_with_key(at, config.local_read_key)` で読む。`st31_local_enc_flow_next_set_estimate_reads_encrypted_sets`: 暗号化した完全の後の `unshared` が 0。戻すと落ちた（`red-R93.log`）。
 - R94: 空きの判定を `Room::fits` にまとめ、組の置き場と状態の置き場が同じドライブ（置き場が状態の置き場の下にある、または測ったドライブが同じ）なら、組の見込みと DB の平文の一時の写しの和で比べる。状態の置き場のドライブを測るのは前のとおり暗号化する回だけ（暗号化しない回で 2 回測ると ST30 の `st30_place_room_is_measured_where_the_set_is_written`・`st30_place_swapped_before_the_copy_is_never_written` が落ちたので、そう戻した）。`st31_local_enc_flow_same_drive_room_needs_both_estimates`（別のドライブなら入る・同じなら入らない・3 GiB 空ければ入る・暗号化しない回は組の見込みだけ）。同じドライブの分岐を外すと落ちた（`red-R94.log`）。共有の試験 DB の大きさは並走で揺れるので、和の境目は `Room` を直に試した。
 - 全体: `cargo test -p ashiato-server st31_`（149 passed）・`cargo test -p ashiato-setup st31_`（26 passed）・`cargo test -p ashiato-server st30_`（255 passed）・`backup::`（110 passed）・`ch30_`（76 passed）。rc=0（`20261216-205009-all31.log`）。`cargo clippy --workspace --all-targets -- -D warnings`・Windows 向けの同じもの・`cargo fmt --all --check` rc=0（`20261216-205421-clip.log`。fmt は既存の `restic.rs` の試験の整形も直した）。`python3 scripts/check_scenarios.py . st31-offsite-encrypted-copy` OK、`tools/check-offsite.sh` rc=0、`tools/check-shared-appends.sh` OK、`python3 scripts/review_triage.py . st31-offsite-encrypted-copy --no-verdict` OK。
+
+## settle（R95）
+
+### R95 — fixed 6.2
+- 再現: `st31_decrypt_correct_paper_key_is_accepted` に、下の階層 `files/encryption.json`（age で暗号化した利用者のファイル）を足し、
+  出力に `files/encryption.json` が平文で残ることを assert。直す前は `cargo test -p ashiato-setup st31_decrypt_correct_paper_key_is_accepted`
+  が `offsite.rs:590` の `fs::read(output.join("files").join("encryption.json"))` で `NotFound` により FAILED（指摘どおり黙って欠けた）。
+- 直し: `crates/installer/src/offsite.rs` の `decrypt_tree` に `top: bool` を足し、`decrypt_backup_set` からは `true`、再帰では `false`。
+  印を飛ばす条件を `top && entry.file_name() == "encryption.json"` にした（組の根の印だけを飛ばす）。根の `encryption.json` が出力に無いことの assert は残した。
+- 走らせたもの:
+  - `cargo test -p ashiato-setup st31_decrypt` → `2 passed; 0 failed`
+  - `cargo test -p ashiato-setup` → `202 passed; 0 failed` / `25 passed; 0 failed`
+  - `cargo clippy -p ashiato-setup --all-targets -- -D warnings` → 警告なし（依存の future-incompat の注意だけ）
