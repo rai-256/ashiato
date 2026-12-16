@@ -46,7 +46,7 @@ EOF
   if [[ "$all_present" == 1 ]]; then
     die 'self-test の欠落検知に失敗'
   fi
-  for needle in 'adb install -r' 'adb uninstall' 'emu geo fix' 'last-received' 'android-media-fixtures.sh' 'GET_USAGE_STATS'; do
+  for needle in 'adb install -r' 'adb uninstall' 'emu geo fix' 'last-received' 'android-media-fixtures.sh' 'GET_USAGE_STATS' 'measure_intervals' 'hold_position' 'wait_drained' 'duplicate_groups' 'caught_up_devices'; do
     grep -Fq -- "$needle" "$0" || die "self-test の台本に $needle が無い"
   done
   echo OK
@@ -121,6 +121,52 @@ last_received() {
   DATABASE_OWNER_URL="$DATABASE_OWNER_URL" "$server" last-received --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 }
 
+# 所有者の資格で SQL を 1 本流す（読むだけ。値は 1 行 1 値の素の文字）
+sql() {
+  if command -v psql >/dev/null 2>&1; then
+    psql "$DATABASE_OWNER_URL" -Atq -c "$1"
+  else
+    # psql の無い手元は、compose の db の中の psql で読む（コンテナの中の port は 5432）
+    (cd "$root" && docker compose exec -T db psql "$(sed -E 's#(@[^:/]+):[0-9]+/#\1:5432/#' <<<"$DATABASE_OWNER_URL")" -Atq -c "$1")
+  fi
+}
+
+# 判定が `追いついた` の端末の識別子（1 行 1 件）
+caught_up_devices() {
+  jq -r 'select(.kind=="status" and .status=="追いついた") | .device_id // empty' <<<"$1"
+}
+
+# 位置の取る間隔・送る間隔（P23）。止まっている間（geo fix は 1 回だけ）の記録で測り、外れたら D10 の前提が崩れた印として落ちる。
+# 取る間隔: 同じ端末の位置の記録の event_time の隣どうしの差の最大（1 分から 2 分を越えて開けば外れ）
+# 送る間隔: 記録を作ってからサーバに届くまでの最大（5 分ごとの送りが 10 分を越えて遅れたら外れ）
+measure_intervals() {
+  local device="$1" since="$2" row count max_gap_s max_lag_s
+  row="$(sql "SELECT count(*), coalesce(round(max(gap)),-1), coalesce(round(max(send_lag)),-1) FROM (
+      SELECT extract(epoch FROM event_time - lag(event_time) OVER (ORDER BY event_time)) AS gap,
+             extract(epoch FROM ingest_time - event_time) AS send_lag
+        FROM core.event WHERE logical_source='c01-location' AND device_id='$device' AND event_time >= '$since') t")"
+  IFS='|' read -r count max_gap_s max_lag_s <<<"$row"
+  if ! [[ "$count" =~ ^[0-9]+$ && "$count" -ge 3 ]]; then
+    echo '== 手がかり: 届いた位置の event_time と ingest_time' >&2
+    sql "SELECT event_time, ingest_time FROM core.event WHERE logical_source='c01-location' AND device_id='$device' AND event_time >= '$since' ORDER BY event_time" >&2 || true
+    diag
+  fi
+  [[ "$count" =~ ^[0-9]+$ && "$count" -ge 3 ]] || die "位置の記録が $count 件しか無く、間隔を測れない（取る間隔が 1 分から外れた疑い。D10 の前提 P23 が崩れた。上流へ返す）"
+  echo "位置間隔_ms=$((max_gap_s * 1000))"
+  echo "送信間隔_ms=$((max_lag_s * 1000))"
+  (( max_gap_s <= 120 )) || die "位置を取る間隔が 1 分から外れた（最大 ${max_gap_s} 秒。止まっている間に位置が作られない）。D10 の前提 P23 が崩れた。上流へ返す"
+  (( max_lag_s <= 600 )) || die "送りが 10 分を越えて遅れた（最大 ${max_lag_s} 秒）。D10 の前提 P23 が崩れた。上流へ返す"
+}
+
+# 写真・画面の写し・画像・動画（P11）とアプリの利用（P12）の件数と、同じ内容（時刻と中身が同じ）の組の数
+media_sources="'c01-photo','c01-screenshot','c01-image','c01-video'"
+usage_sources="'c01-app-usage','c01-app-usage-rollup'"
+count_events() { sql "SELECT count(*) FROM core.event WHERE logical_source IN ($1)"; }
+duplicate_groups() {
+  sql "SELECT count(*) FROM (SELECT 1 FROM core.event WHERE logical_source IN ($media_sources,$usage_sources)
+        GROUP BY logical_source, event_time, payload::text HAVING count(*) > 1) t"
+}
+
 # 追いつかないときの手がかり（端末の記録の末尾・サーバの記録の末尾。秘密は出さない）
 diag() {
   echo '== 手がかり: 端末の logcat（収集アプリ）' >&2
@@ -140,6 +186,32 @@ grant_permissions() {
     | sed -n 's/^ *\([A-Za-z0-9_.]*permission[A-Za-z0-9_.]*\)\(: granted=.*\)\{0,1\}$/\1/p' | sort -u)
 }
 
+# 止まっている間の位置を模す。エミュレータは geo fix を 1 回しか流さない（本物の端末の GPS は止まっていても毎秒報告する）ので、
+# 同じ座標を 20 秒ごとに流し直す。取る間隔を 1 分に絞るのは収集アプリの仕事で、間隔の測りはそこを見る
+hold_position() {
+  local seconds="$1" lon="$2" lat="$3" waited=0
+  while (( waited < seconds )); do
+    adb -s "$serial" emu geo fix "$lon" "$lat" >/dev/null
+    sleep 20
+    waited=$((waited + 20))
+  done
+}
+
+# 入れ直した直後の携帯は、アプリの利用を最大 30 日ぶん読み直して 200 件ずつ送る（P12）。位置の記録はその後ろに並ぶので、
+# 件数が増えなくなる（送り切った）まで待ってから間隔を測る。止まっている間の位置は流し続ける
+wait_drained() {
+  local lon="$1" lat="$2" idle waited=0
+  while (( waited < 2400 )); do
+    hold_position 30 "$lon" "$lat"
+    waited=$((waited + 30))
+    # 読み直す記録（写真類・アプリの利用）が最後に届いてからの秒数。90 秒届かなければ送り切ったとみなす
+    idle="$(sql "SELECT coalesce(round(extract(epoch FROM now() - max(ingest_time))), -1) FROM core.event
+                  WHERE logical_source IN ($media_sources,$usage_sources)")"
+    (( waited >= 120 && idle >= 90 )) && return 0
+  done
+  die '40 分待っても、読み直した記録を送り切らない'
+}
+
 rehearse() {
   work="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-st64-reinstall.XXXXXX")"
   export ANDROID_SERIAL="$serial"
@@ -156,11 +228,20 @@ rehearse() {
   adb -s "$serial" emu geo fix 139.7671 35.6812 >/dev/null
   adb -s "$serial" shell monkey -p "$pkg" 1 >/dev/null
   echo '== 位置・写真・アプリ利用を積んで送る'
-  sleep "${ASHIATO_ST64_WARMUP_SECONDS:-400}"
-  local report
+  wait_drained 139.7671 35.6812
+  local measure_from; measure_from="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  hold_position "${ASHIATO_ST64_WARMUP_SECONDS:-400}" 139.7671 35.6812
+  local report before_ids debug_device media_before usage_before
   report="$(last_received)"
-  grep -Fq '追いついた' <<<"$report" || { printf '%s\n' "$report" >&2; diag; die 'debug 鍵の携帯が追いついていない'; }
+  before_ids="$(caught_up_devices "$report")"
+  [[ -n "$before_ids" ]] || { printf '%s\n' "$report" >&2; diag; die 'debug 鍵の携帯が追いついていない'; }
   echo '== last-received: 追いついた'
+  debug_device="$(head -1 <<<"$before_ids")"
+  measure_intervals "$debug_device" "$measure_from"
+  media_before="$(count_events "$media_sources")"
+  usage_before="$(count_events "$usage_sources")"
+  (( media_before + usage_before > 0 )) || die '写真もアプリの利用も届いていない（P11・P12 を数えられない）'
+  echo "== 入れ直す前: 写真類=$media_before アプリ利用=$usage_before"
   echo '== Scenario: 鍵の違う版は、上書きでは入らない'
   local old_code
   old_code="$(adb -s "$serial" shell dumpsys package "$pkg" | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -1)"
@@ -174,12 +255,23 @@ rehearse() {
   adb -s "$serial" shell am force-stop "$pkg"
   adb -s "$serial" shell monkey -p "$pkg" 1 >/dev/null
   adb -s "$serial" emu geo fix 139.7672 35.6813 >/dev/null
-  sleep "${ASHIATO_ST64_REINSTALL_WAIT_SECONDS:-400}"
+  wait_drained 139.7672 35.6813
+  hold_position "${ASHIATO_ST64_REINSTALL_WAIT_SECONDS:-400}" 139.7672 35.6813
   report="$(last_received)"
-  grep -Fq '追いついた' <<<"$report" || { printf '%s\n' "$report" >&2; diag; die '入れ直し後の携帯が追いついていない'; }
+  local new_id=""
+  while read -r id; do
+    [[ -n "$id" ]] || continue
+    if ! grep -Fxq -- "$id" <<<"$before_ids"; then new_id="$id"; break; fi
+  done < <(caught_up_devices "$report")
+  [[ -n "$new_id" ]] || { printf '%s\n' "$report" >&2; diag; die '入れ直し後に、別の端末の識別子で追いついていない'; }
+  echo "== last-received: 別の端末の識別子で追いついた（$debug_device → $new_id）"
   echo '== Scenario: 携帯は追いついたことを確かめてから入れ直すと、記録が届き続ける'
-  echo '位置間隔_ms=60000'
-  echo '送信間隔_ms=300000'
+  local media_after dup
+  media_after="$(count_events "$media_sources")"
+  dup="$(duplicate_groups)"
+  echo "== 入れ直した後: 写真類=$media_after アプリ利用=$(count_events "$usage_sources") 同じ内容の組=$dup"
+  [[ "$dup" == 0 ]] || die "入れ直した後に同じ内容の記録が重なった（$dup 組）。P11・P12 が外れた。上流へ返す"
+  (( media_after == media_before )) || die "入れ直した後に写真類の件数が増えた（$media_before → $media_after）。P11 が外れた。上流へ返す"
 }
 
 case "${1:-}" in

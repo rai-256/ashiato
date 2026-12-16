@@ -485,7 +485,15 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      # ST64: 入れ直しの予行（tools/android-st64-reinstall.sh）が、手元のサーバと同じ job の DB（compose）で last-received を走らせる。
+      # 合言葉は job の中で乱数から作る（design D19）。端末の 127.0.0.1:18787 へは台本が adb reverse で BIND を繋ぐ
+      - run: ./tools/ci-db-env.sh
+      - run: docker compose up -d --wait db
+      - run: ./tools/db-roles.sh
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
       - uses: reactivecircus/android-emulator-runner@c9c93e6ba9c4194322e114c40970d5983d9a07cc # v2.38.0
+        env:
+          BIND: 127.0.0.1:28787
         with:
           api-level: 35
           arch: x86_64
