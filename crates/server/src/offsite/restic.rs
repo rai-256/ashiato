@@ -279,6 +279,17 @@ impl Restic {
         at: DateTime<Utc>,
         limit_upload_kib: Option<u64>,
     ) -> Result<Vec<ResticJson>> {
+        self.backup_paths_with_options(&[source.to_path_buf()], tags, at, limit_upload_kib)
+    }
+
+    /// 複数のファイル（またはフォルダ）を名指しして 1 つの写しにする。組の置き場から直に送る区切りに使う（D26）。
+    pub fn backup_paths_with_options(
+        &self,
+        sources: &[PathBuf],
+        tags: &[String],
+        at: DateTime<Utc>,
+        limit_upload_kib: Option<u64>,
+    ) -> Result<Vec<ResticJson>> {
         self.unlock()?;
         // `-r`・`--cache-dir`・`--json` は command() が付ける（重ねて付けない。review R85）
         let mut command = self.command()?;
@@ -302,7 +313,7 @@ impl Restic {
             command.arg("--limit-upload").arg(limit.to_string());
         }
         command
-            .arg(source)
+            .args(sources)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let output = output_until_stopped(&mut command)

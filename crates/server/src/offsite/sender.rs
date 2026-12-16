@@ -278,12 +278,22 @@ impl Sender {
         let repository = self.config.repository.as_deref().expect("設定済み");
         // 私設網の確かめは、組を解く（重い）前にする（review R85）
         super::target::ensure_private(repository)?;
-        if !enough_staging_space(&self.config.state_dir, &source, self.config.part_bytes)? {
+        // 拠点内の暗号化を切っている組は、状態の置き場へ写さず組の置き場から直に送る（D26。Q19）
+        let direct = !is_encrypted_set(&source);
+        if !enough_staging_space(
+            &self.config.state_dir,
+            &source,
+            self.config.part_bytes,
+            direct,
+        )? {
             anyhow::bail!(super::restic::ResticError(
                 super::restic::ResticFailure::NoSpace
             ));
         }
-        materialize(&source, &staging, self.config.local_key.as_ref())?;
+        if !direct {
+            materialize(&source, &staging, self.config.local_key.as_ref())?;
+        }
+        let root = if direct { &source } else { &staging };
         let offsite_key = self.config.offsite_key.as_ref().expect("設定済み");
         let restic = super::restic::Restic::new(
             &self.config.executable,
@@ -329,10 +339,10 @@ impl Sender {
             super::target::RepositoryAction::Missing => anyhow::bail!("repo_missing"),
             super::target::RepositoryAction::Mismatch => anyhow::bail!("repo_mismatch"),
         }
-        let files = files_in(&staging)?;
+        let files = files_in(root)?;
         let sizes = files
             .iter()
-            .map(|p| fs::metadata(staging.join(p)).map(|m| m.len()))
+            .map(|p| fs::metadata(root.join(p)).map(|m| m.len()))
             .collect::<std::io::Result<Vec<_>>>()?;
         let groups = part_groups(&files, &sizes, self.config.part_bytes);
         let existing = restic
@@ -353,11 +363,17 @@ impl Sender {
             if !source.is_dir() {
                 return self.send_latest_available(set.manifest.seq);
             }
+            // 直に送る組は、区切りのファイルを組の置き場の中のまま名指しする（区切りのための写しを作らない）
             let part = staging.join(format!(".part-{index}"));
-            fs::create_dir_all(&part)?;
-            for file_index in group {
-                copy_relative(&staging, &part, &files[file_index])?;
-            }
+            let part_sources: Vec<PathBuf> = if direct {
+                group.iter().map(|i| source.join(&files[*i])).collect()
+            } else {
+                fs::create_dir_all(&part)?;
+                for file_index in group {
+                    copy_relative(root, &part, &files[file_index])?;
+                }
+                vec![part.clone()]
+            };
             let kind = if index == 0 { "db" } else { "media" };
             let tags = vec![
                 format!("set={}", set.name.as_str()),
@@ -369,8 +385,8 @@ impl Sender {
             sent_or_removed(
                 &restic,
                 set.name.as_str(),
-                restic.backup_with_options(
-                    &part,
+                restic.backup_paths_with_options(
+                    &part_sources,
                     &tags,
                     set.manifest.taken_at,
                     upload_limit(Utc::now(), self.config.day_limit_kib),
@@ -381,7 +397,13 @@ impl Sender {
                     sending.completed_parts = (index + 1) as u64;
                 }
             });
-            fs::remove_dir_all(part)?;
+            if !direct {
+                fs::remove_dir_all(part)?;
+            }
+            #[cfg(test)]
+            if test_hooks::stop_after_part(index) {
+                anyhow::bail!("試験の差し込み: 区切りを送り終えた所で止めた");
+            }
         }
         let tags = vec![
             format!("set={}", set.name.as_str()),
@@ -393,7 +415,7 @@ impl Sender {
             &restic,
             set.name.as_str(),
             restic.backup_with_options(
-                &staging,
+                root,
                 &tags,
                 set.manifest.taken_at,
                 upload_limit(Utc::now(), self.config.day_limit_kib),
@@ -439,7 +461,9 @@ impl Sender {
                 .count() as u64;
             record.repository_bytes = repository_bytes;
         });
-        fs::remove_dir_all(staging)?;
+        if !direct {
+            fs::remove_dir_all(staging)?;
+        }
         Ok(())
     }
 
@@ -513,13 +537,18 @@ fn sent_or_removed<T>(restic: &super::restic::Restic, set: &str, result: Result<
     result
 }
 
-fn materialize(source: &Path, target: &Path, key: Option<&EncryptionKey>) -> Result<()> {
-    let encrypted = fs::read(source.join("encryption.json"))
+/// 組の印 `encryption.json` で暗号化した組か（印が無いか読めなければ暗号化していない組）。
+fn is_encrypted_set(source: &Path) -> bool {
+    fs::read(source.join("encryption.json"))
         .ok()
         .and_then(|bytes| {
             serde_json::from_slice::<crate::backup::encryption::EncryptionMark>(&bytes).ok()
         })
-        .is_some_and(|mark| mark.encrypted);
+        .is_some_and(|mark| mark.encrypted)
+}
+
+fn materialize(source: &Path, target: &Path, key: Option<&EncryptionKey>) -> Result<()> {
+    let encrypted = is_encrypted_set(source);
     let key = match (encrypted, key) {
         (true, None) => anyhow::bail!("暗号化された組の鍵が無い"),
         (true, Some(key)) => Some(key),
@@ -596,10 +625,20 @@ fn completed_part_indexes(tags: &[String]) -> Vec<usize> {
         .collect()
 }
 
-/// 組を解く一時の写しと、区切りを `.part-N` へ写す分（最大 `part_bytes`。review R85）と、手元の目録が入るか。
-fn enough_staging_space(state_dir: &Path, source: &Path, part_bytes: u64) -> Result<bool> {
-    let set_bytes = tree_size(source)?;
-    let bytes = set_bytes.saturating_add(part_bytes.min(set_bytes));
+/// 暗号化した組は、組を解く一時の写しと、区切りを `.part-N` へ写す分（最大 `part_bytes`。review R85）と、手元の目録が入るか。
+/// 直に送る組（`direct`。D26）は組を写さないので、手元の目録の分だけを数える。
+fn enough_staging_space(
+    state_dir: &Path,
+    source: &Path,
+    part_bytes: u64,
+    direct: bool,
+) -> Result<bool> {
+    let bytes = if direct {
+        0
+    } else {
+        let set_bytes = tree_size(source)?;
+        set_bytes.saturating_add(part_bytes.min(set_bytes))
+    };
     let cache_bytes = tree_size(&state_dir.join("offsite/cache"))?;
     let staging_bytes = tree_size(&state_dir.join("offsite/staging"))?;
     #[cfg(unix)]
@@ -616,6 +655,8 @@ fn enough_staging_space(state_dir: &Path, source: &Path, part_bytes: u64) -> Res
         .max_by_key(|disk| disk.mount_point().components().count())
         .map(|disk| disk.available_space())
         .unwrap_or(0);
+    #[cfg(test)]
+    let free = test_hooks::free_bytes().unwrap_or(free);
     Ok(free
         >= bytes
             .saturating_add(cache_bytes)
@@ -697,6 +738,28 @@ fn part_groups(files: &[PathBuf], sizes: &[u64], limit: u64) -> Vec<Vec<usize>> 
         groups.extend(local);
     }
     groups
+}
+
+#[cfg(test)]
+mod test_hooks {
+    //! 試験の差し込み（試験の組み立てだけ。配る組み立てには入らない）。試験の thread ごとなので並走しても混ざらない。
+    use std::cell::Cell;
+    thread_local! {
+        static FREE_BYTES: Cell<Option<u64>> = const { Cell::new(None) };
+        static STOP_AFTER_PART: Cell<Option<usize>> = const { Cell::new(None) };
+    }
+    pub fn set_free_bytes(value: Option<u64>) {
+        FREE_BYTES.set(value);
+    }
+    pub fn free_bytes() -> Option<u64> {
+        FREE_BYTES.get()
+    }
+    pub fn set_stop_after_part(value: Option<usize>) {
+        STOP_AFTER_PART.set(value);
+    }
+    pub fn stop_after_part(index: usize) -> bool {
+        STOP_AFTER_PART.get() == Some(index)
+    }
 }
 
 pub fn should_send(kind: SetKind, verified: bool) -> bool {
@@ -1754,6 +1817,128 @@ mod tests {
             .unwrap()
             .iter()
             .all(|path| !path.ends_with("encryption.json")));
+    }
+
+    /// 組のフォルダの中身（相対の場所・大きさ・SHA-256）。
+    fn inventory(root: &Path) -> Vec<(String, u64, String)> {
+        use sha2::{Digest as _, Sha256};
+        files_in(root)
+            .unwrap()
+            .into_iter()
+            .map(|relative| {
+                let bytes = fs::read(root.join(&relative)).unwrap();
+                (
+                    relative.to_string_lossy().replace('\\', "/"),
+                    bytes.len() as u64,
+                    format!("{:x}", Sha256::digest(&bytes)),
+                )
+            })
+            .collect()
+    }
+
+    // Scenario: 拠点内の暗号化を切っていれば、状態の置き場に組を写さずに送る
+    #[test]
+    fn st31_send_direct_does_not_copy_the_set_into_the_state_directory() {
+        let name = "20261212T000020Z-full";
+        let (root, mut sender, restic) = integration_sender(name, 1, SetKind::Full).unwrap();
+        let set = root.path().join("sets").join(name);
+        // 圧縮で縮まない 1 MiB の原本 3 つ（組は 3 MiB 余り）
+        let mut state = 0x1234_5678_9ABC_DEF1_u64;
+        fs::create_dir_all(set.join("media")).unwrap();
+        for file in ["a.bin", "b.bin", "c.bin"] {
+            let payload = (0..1024 * 1024)
+                .map(|_| {
+                    state ^= state << 13;
+                    state ^= state >> 7;
+                    state ^= state << 17;
+                    (state >> 32) as u8
+                })
+                .collect::<Vec<_>>();
+            fs::write(set.join("media").join(file), payload).unwrap();
+        }
+        let before = inventory(&set);
+        // 状態の置き場の空きを組より小さく見せる（暗号化した組なら no_space になる大きさ）
+        test_hooks::set_free_bytes(Some(1024 * 1024));
+        // 1 つ目の区切りを送り終えた所で止める
+        test_hooks::set_stop_after_part(Some(0));
+        let result = sender.send_latest();
+        assert!(result.is_err(), "止めた所で送りが終わっている");
+        assert_ne!(
+            status::failure_kind(&result.unwrap_err()),
+            status::OffsiteFailureKind::NoSpace,
+            "空きを組の大きさで数えている"
+        );
+        // 止めた所: 状態の置き場の下に組のファイルが無く、組のフォルダは送る前と同じ
+        let staging = sender.config.state_dir.join("offsite/staging");
+        let staged = |dir: &Path| dir.exists().then(|| files_in(dir).unwrap());
+        assert!(
+            staged(&staging).is_none_or(|files| files.is_empty()),
+            "{:?}",
+            staged(&staging)
+        );
+        assert_eq!(inventory(&set), before);
+        let parts = restic
+            .snapshots()
+            .unwrap()
+            .into_iter()
+            .filter(|snapshot| {
+                snapshot
+                    .tags
+                    .as_ref()
+                    .is_some_and(|tags| tags.iter().any(|tag| tag == "part"))
+            })
+            .count();
+        assert_eq!(parts, 1, "1 つ目の区切りだけが確定している");
+
+        // 送りを終える
+        test_hooks::set_stop_after_part(None);
+        sender.send_latest().expect("no_space にならず送り終える");
+        assert_eq!(sender.status(), "ok");
+        assert!(staged(&staging).is_none_or(|files| files.is_empty()));
+        assert_eq!(inventory(&set), before);
+        test_hooks::set_free_bytes(None);
+
+        let snapshots = restic.snapshots().unwrap();
+        let id = snapshots
+            .iter()
+            .find(|snapshot| {
+                snapshot.tags.as_ref().is_some_and(|tags| {
+                    tags.iter().any(|tag| tag == "full")
+                        && tags.iter().any(|tag| tag == &format!("set={name}"))
+                })
+            })
+            .and_then(|snapshot| snapshot.id.clone())
+            .expect("全体のスナップショット");
+        let restored = root.path().join("restored");
+        let output = crate::spawn::command(
+            crate::spawn::Executable::Restic,
+            Path::new(&std::env::var("ASHIATO_TEST_RESTIC").unwrap()),
+        )
+        .unwrap()
+        .args(["-r", sender.config.repository.as_deref().unwrap()])
+        .args([
+            "--cache-dir",
+            &root.path().join("restore-cache").display().to_string(),
+        ])
+        .args(["restore", &id, "--target", &restored.display().to_string()])
+        .env(
+            "RESTIC_PASSWORD",
+            sender.config.offsite_key.as_ref().unwrap().as_str(),
+        )
+        .env("RESTIC_REST_USERNAME", "ashiato")
+        .env("RESTIC_REST_PASSWORD", &sender.config.rest_password)
+        .output()
+        .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        // 取り出した所の組のフォルダ（組の名前の下）からの相対の場所
+        let found = files_in(&restored)
+            .unwrap()
+            .into_iter()
+            .find(|path| path.ends_with("manifest.json"))
+            .expect("manifest.json");
+        let restored_set = restored.join(found.parent().unwrap());
+        assert_eq!(restored_set.file_name().unwrap(), name);
+        assert_eq!(inventory(&restored_set), before);
     }
 
     // Scenario: 送れた後に状態を読むと、最後に送れた組と保管庫の大きさが出る
