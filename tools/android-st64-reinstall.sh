@@ -121,6 +121,14 @@ last_received() {
   DATABASE_OWNER_URL="$DATABASE_OWNER_URL" "$server" last-received --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 }
 
+# 追いつかないときの手がかり（端末の記録の末尾・サーバの記録の末尾。秘密は出さない）
+diag() {
+  echo '== 手がかり: 端末の logcat（収集アプリ）' >&2
+  adb -s "$serial" logcat -d 2>/dev/null | grep -i 'ashiato' | tail -40 >&2 || true
+  echo '== 手がかり: サーバの記録' >&2
+  tail -20 "$work/server.log" >&2 || true
+}
+
 rehearse() {
   work="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-st64-reinstall.XXXXXX")"
   export ANDROID_SERIAL="$serial"
@@ -143,7 +151,7 @@ rehearse() {
   sleep "${ASHIATO_ST64_WARMUP_SECONDS:-400}"
   local report
   report="$(last_received)"
-  grep -Fq '追いついた' <<<"$report" || { printf '%s\n' "$report" >&2; die 'debug 鍵の携帯が追いついていない'; }
+  grep -Fq '追いついた' <<<"$report" || { printf '%s\n' "$report" >&2; diag; die 'debug 鍵の携帯が追いついていない'; }
   echo '== last-received: 追いついた'
   echo '== Scenario: 鍵の違う版は、上書きでは入らない'
   local old_code
@@ -163,7 +171,7 @@ rehearse() {
   adb -s "$serial" emu geo fix 139.7672 35.6813 >/dev/null
   sleep "${ASHIATO_ST64_REINSTALL_WAIT_SECONDS:-400}"
   report="$(last_received)"
-  grep -Fq '追いついた' <<<"$report" || { printf '%s\n' "$report" >&2; die '入れ直し後の携帯が追いついていない'; }
+  grep -Fq '追いついた' <<<"$report" || { printf '%s\n' "$report" >&2; diag; die '入れ直し後の携帯が追いついていない'; }
   echo '== Scenario: 携帯は追いついたことを確かめてから入れ直すと、記録が届き続ける'
   echo '位置間隔_ms=60000'
   echo '送信間隔_ms=300000'
