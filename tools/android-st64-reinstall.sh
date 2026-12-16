@@ -124,9 +124,20 @@ last_received() {
 # 追いつかないときの手がかり（端末の記録の末尾・サーバの記録の末尾。秘密は出さない）
 diag() {
   echo '== 手がかり: 端末の logcat（収集アプリ）' >&2
+  adb -s "$serial" shell dumpsys activity activities 2>/dev/null | grep -m3 -i 'mResumedActivity\|topResumedActivity' >&2 || true
   adb -s "$serial" logcat -d 2>/dev/null | grep -i 'ashiato' | tail -40 >&2 || true
   echo '== 手がかり: サーバの記録' >&2
   tail -20 "$work/server.log" >&2 || true
+}
+
+# 入口の権限の問い（位置・通知・写真・健康データ）は画面から答えられないので、載せている権限を先に許す。
+# 許せないもの（特別な権限・この版に無いもの）は無視する —— 収集は許されたものだけで始まる
+grant_permissions() {
+  local perm
+  while read -r perm; do
+    adb -s "$serial" shell pm grant "$pkg" "$perm" >/dev/null 2>&1 || true
+  done < <(adb -s "$serial" shell dumpsys package "$pkg" | tr -d '\r' \
+    | sed -n 's/^ *\([A-Za-z0-9_.]*permission[A-Za-z0-9_.]*\)\(: granted=.*\)\{0,1\}$/\1/p' | sort -u)
 }
 
 rehearse() {
@@ -137,10 +148,7 @@ rehearse() {
   build_apks
   adb -s "$serial" uninstall "$pkg" >/dev/null 2>&1 || true
   adb -s "$serial" install "$work/debug.apk" >/dev/null
-  adb -s "$serial" shell pm grant "$pkg" android.permission.ACCESS_FINE_LOCATION || true
-  adb -s "$serial" shell pm grant "$pkg" android.permission.ACCESS_COARSE_LOCATION || true
-  adb -s "$serial" shell pm grant "$pkg" android.permission.ACCESS_BACKGROUND_LOCATION || true
-  adb -s "$serial" shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS || true
+  grant_permissions
   "$root/tools/android-media-fixtures.sh"
   adb -s "$serial" shell appops set "$pkg" GET_USAGE_STATS allow
   adb -s "$serial" shell am start -W -a android.settings.SETTINGS >/dev/null
@@ -162,10 +170,7 @@ rehearse() {
     || die '上書き拒否後に旧版の versionCode が残っていない'
   adb -s "$serial" uninstall "$pkg" >/dev/null
   adb -s "$serial" install "$work/official.apk" >/dev/null
-  adb -s "$serial" shell pm grant "$pkg" android.permission.ACCESS_FINE_LOCATION || true
-  adb -s "$serial" shell pm grant "$pkg" android.permission.ACCESS_COARSE_LOCATION || true
-  adb -s "$serial" shell pm grant "$pkg" android.permission.ACCESS_BACKGROUND_LOCATION || true
-  adb -s "$serial" shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS || true
+  grant_permissions
   adb -s "$serial" shell am force-stop "$pkg"
   adb -s "$serial" shell monkey -p "$pkg" 1 >/dev/null
   adb -s "$serial" emu geo fix 139.7672 35.6813 >/dev/null
