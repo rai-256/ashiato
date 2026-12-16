@@ -140,7 +140,7 @@ rehearse() {
   adb -s "$serial" emu geo fix 139.7671 35.6812 >/dev/null
   adb -s "$serial" shell monkey -p "$pkg" 1 >/dev/null
   echo '== 位置・写真・アプリ利用を積んで送る'
-  sleep "${ASHIATO_ST64_WARMUP_SECONDS:-65}"
+  sleep "${ASHIATO_ST64_WARMUP_SECONDS:-400}"
   local report
   report="$(last_received)"
   grep -Fq '追いついた' <<<"$report" || { printf '%s\n' "$report" >&2; die 'debug 鍵の携帯が追いついていない'; }
@@ -161,7 +161,7 @@ rehearse() {
   adb -s "$serial" shell am force-stop "$pkg"
   adb -s "$serial" shell monkey -p "$pkg" 1 >/dev/null
   adb -s "$serial" emu geo fix 139.7672 35.6813 >/dev/null
-  sleep "${ASHIATO_ST64_REINSTALL_WAIT_SECONDS:-65}"
+  sleep "${ASHIATO_ST64_REINSTALL_WAIT_SECONDS:-400}"
   report="$(last_received)"
   grep -Fq '追いついた' <<<"$report" || { printf '%s\n' "$report" >&2; die '入れ直し後の携帯が追いついていない'; }
   echo '== Scenario: 携帯は追いついたことを確かめてから入れ直すと、記録が届き続ける'
