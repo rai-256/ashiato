@@ -151,7 +151,7 @@
 
 ## Task 14: 全体
 
-- [ ] 14.1 Scenario の印の突き合わせと、作業場の検査
+- [x] 14.1 Scenario の印の突き合わせと、作業場の検査
   検証: `python3 scripts/check_scenarios.py . st64-unlabeled-guard-and-owner-migration` rc=0 / `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && scripts/quiet-run all -- cargo test --workspace'` rc=0 /
   `bash -c 'tools/check-offsite.sh && tools/check-updater-deps.sh && tools/check-contract-version.sh && tools/check-licenses.sh && tools/check-secrets.sh && tools/check-no-time-server.sh && tools/check-migrations.sh'` rc=0
 
