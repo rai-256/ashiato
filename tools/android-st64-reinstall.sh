@@ -135,7 +135,7 @@ diag() {
 grant_permissions() {
   local perm
   while read -r perm; do
-    adb -s "$serial" shell pm grant "$pkg" "$perm" >/dev/null 2>&1 || true
+    adb -s "$serial" shell pm grant "$pkg" "$perm" </dev/null >/dev/null 2>&1 || true   # adb が read の入力を食わない様に
   done < <(adb -s "$serial" shell dumpsys package "$pkg" | tr -d '\r' \
     | sed -n 's/^ *\([A-Za-z0-9_.]*permission[A-Za-z0-9_.]*\)\(: granted=.*\)\{0,1\}$/\1/p' | sort -u)
 }
