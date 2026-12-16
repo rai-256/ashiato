@@ -1400,14 +1400,14 @@ PY'
   # Scenario: Sandbox の中のコマンドは、利用者のセッションで走り、出力が返る
   mkdir -p "$pb/ex" "$pb/ex.f" "$pb/ex.share"; echo sb-1 >"$pb/ex/sandbox-id"; echo "$pb/ex.share" >"$pb/ex/share-dir"
   local exout
-  exout="$(env -i PATH="$seat_path" FAKE_DIR="$pb/ex.f" FAKE_SHARE="$pb/ex.share" TSUKAU_TEST_WSB="$pb/wsb" TSUKAU_STATE="$pb/ex" \
+  exout="$(env -i PATH="$seat_path" FAKE_DIR="$pb/ex.f" FAKE_SHARE="$pb/ex.share" TSUKAU_TEST_WSB="$pb/wsb" TSUKAU_TEST_WIN_CWD="$pb/wincwd" TSUKAU_STATE="$pb/ex" \
     bash "$HOOK_DIR/pc.sh" exec 'Write-Output hello' 2>&1)"
   chk "偽の wsb は exec --id sb-1 -r ExistingLogin で呼ばれ、pc.sh の標準出力は hello である" \
     'grep -q "exec id=sb-1 role=ExistingLogin script=" "$pb/ex.f/wsb.log" && [ "$exout" = hello ]'
 
   # 試験: PC の口の wsb exec が戻らない間も、wsb は呼んだ側と同じ
   # process group にいる。上位の cancel が group を止めた後に残らないことも見る。
-  setsid env -i PATH="$seat_path" FAKE_DIR="$pb/ex.f" FAKE_SHARE="$pb/ex.share" TSUKAU_TEST_WSB="$pb/wsb" TSUKAU_STATE="$pb/ex" \
+  setsid env -i PATH="$seat_path" FAKE_DIR="$pb/ex.f" FAKE_SHARE="$pb/ex.share" TSUKAU_TEST_WSB="$pb/wsb" TSUKAU_TEST_WIN_CWD="$pb/wincwd" TSUKAU_STATE="$pb/ex" \
     TSUKAU_TEST_PC_EXEC_LIMIT_S=30 FAKE_EXEC_HANG=1 bash "$HOOK_DIR/pc.sh" exec 'Write-Output never' >/dev/null 2>&1 &
   exrunner=$!
   for _ in $(seq 1 50); do [ -s "$pb/ex.f/wsb-hang.pid" ] && break; sleep 0.1; done
@@ -1428,7 +1428,7 @@ PY'
     '[ -n "$exhang" ] && [ "$exrunner_pgid" = "$exhang_pgid" ] && [ "$exrc" != 0 ] && [ "$exalive" = 0 ]'
 
   # 試験（spec の Scenario ではない）: Sandbox の中の台本の引数は、空白と PowerShell のメタ文字を含んでも共有ファイルでそのまま渡す
-  env -i PATH="$seat_path" FAKE_DIR="$pb/ex.f" FAKE_SHARE="$pb/ex.share" TSUKAU_TEST_WSB="$pb/wsb" TSUKAU_STATE="$pb/ex" \
+  env -i PATH="$seat_path" FAKE_DIR="$pb/ex.f" FAKE_SHARE="$pb/ex.share" TSUKAU_TEST_WSB="$pb/wsb" TSUKAU_TEST_WIN_CWD="$pb/wincwd" TSUKAU_STATE="$pb/ex" \
     bash "$HOOK_DIR/pc.sh" run System probe.ps1 'x=a b; $env:TEST' 'two words' '$literal; value' >/dev/null
   printf '%s\n' 'x=a b; $env:TEST' 'two words' '$literal; value' >"$pb/ex.expected-args"
   latest_args="$(find "$pb/ex.f" -maxdepth 1 -name "exec-args-*.txt" -printf "%f\\n" | sort -V | tail -1)"

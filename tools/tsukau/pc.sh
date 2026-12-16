@@ -42,7 +42,10 @@ run_ps() {
   # 上限つきで待つ（Sandbox の中で台本が戻らなくても席や up を止め続けない。既定は ready_timeout_s の 900 秒。review/code.md R39 の 1）
   # --foreground keeps this command in env_hook/tsukau.py's process group.  Without
   # it GNU timeout creates a separate group, which leaves wsb exec behind on cancel.
-  (cd "${TSUKAU_TEST_WIN_CWD:-/mnt/c}" && exec timeout --foreground "${TSUKAU_TEST_PC_EXEC_LIMIT_S:-900}" "$wsb" exec --id "$ID" -r "$role" -c "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\\tsukau\\share\\pc\\wrap.ps1 $n $script $args") >/dev/null 2>&1 || rc=$?
+  local wincwd="${TSUKAU_TEST_WIN_CWD:-/mnt/c}"
+  # 入れないフォルダは下の >/dev/null に呑まれて「wsb が呼ばれない」としか見えないので、先に理由を出して止める
+  [ -d "$wincwd" ] || die "Windows 側のフォルダが無い: $wincwd"
+  (cd "$wincwd" && exec timeout --foreground "${TSUKAU_TEST_PC_EXEC_LIMIT_S:-900}" "$wsb" exec --id "$ID" -r "$role" -c "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\\tsukau\\share\\pc\\wrap.ps1 $n $script $args") >/dev/null 2>&1 || rc=$?
   out="$SHARE/out/$n.txt"
   [ -f "$out" ] && sed -e '1s/^\xEF\xBB\xBF//' -e 's/\r$//' "$out"
   return "$rc"
