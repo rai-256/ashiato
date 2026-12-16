@@ -75,6 +75,42 @@ impl ResticFailure {
 
 /// restic を起こし、終わるか、サーバの停止の知らせが来るまで待つ。知らせが来たら子を打ち切って `Interrupted` を返す
 /// （サービスの停止の後に、親を失った restic が送り続けない。review R80）。
+/// restic の `--files-from-raw` に渡す、場所を 1 行ずつ書いた一覧。落ちても消える。
+struct PathListFile(PathBuf);
+
+impl PathListFile {
+    fn create(dir: &Path, sources: &[PathBuf]) -> std::io::Result<Self> {
+        use std::io::Write as _;
+        std::fs::create_dir_all(dir)?;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let path = dir.join(format!("files-from-{}-{nanos}.txt", std::process::id()));
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
+        let list = Self(path);
+        let mut text = Vec::new();
+        for source in sources {
+            text.extend_from_slice(source.as_os_str().as_encoded_bytes());
+            text.push(b'\n');
+        }
+        file.write_all(&text)?;
+        Ok(list)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for PathListFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 fn output_until_stopped(
     command: &mut crate::spawn::ChildCommand,
 ) -> std::io::Result<std::process::Output> {
@@ -312,12 +348,18 @@ impl Restic {
         if let Some(limit) = limit_upload_kib {
             command.arg("--limit-upload").arg(limit.to_string());
         }
+        // 場所は引数に並べず一覧のファイルで渡す。件数が多い区切りでも
+        // Windows の引数の上限（32,767 字）を越えない（review F1）。
+        let list = PathListFile::create(&self.cache_dir, sources)
+            .map_err(|_| anyhow::Error::new(ResticError(ResticFailure::SendFailed)))?;
         command
-            .args(sources)
+            .arg("--files-from-raw")
+            .arg(list.path())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let output = output_until_stopped(&mut command)
             .map_err(|_| anyhow::Error::new(ResticError(ResticFailure::SendFailed)))?;
+        drop(list);
         self.finish_output(output, ResticFailure::SendFailed)
     }
 
@@ -469,6 +511,23 @@ impl Restic {
 mod tests {
     use super::*;
     use chrono::TimeZone;
+
+    // 件数が多い区切りでも、場所は一覧のファイルに 1 行ずつ入り、使い終えたら消える
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn st31_restic_path_list_holds_every_source_and_is_removed() {
+        let root = tempfile::tempdir().unwrap();
+        let sources = (0..5000)
+            .map(|index| root.path().join(format!("media/{index:05}-{}.jpg", "x".repeat(40))))
+            .collect::<Vec<_>>();
+        let list = PathListFile::create(&root.path().join("cache"), &sources).unwrap();
+        let path = list.path().to_path_buf();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.lines().count(), sources.len());
+        assert!(text.lines().zip(&sources).all(|(line, source)| Path::new(line) == source));
+        drop(list);
+        assert!(!path.exists());
+    }
 
     #[test]
     fn st31_restic_retention_constants_are_fixed() {
