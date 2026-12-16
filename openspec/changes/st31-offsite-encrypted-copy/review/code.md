@@ -1593,3 +1593,20 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 結論: 申告と実測が不一致（3 件。R86〜R88）。検証コマンドは 26/26 が今の木で rc=0。R86 は、Task 15 の直に送る経路で、送っている組が拠点内の保持で消えると、中身の欠けた全体の写しが `ok` になるか、1 時間は `source_unreadable` の失敗になって確定した区切りも消えること（試し直しで最新は届くが、失敗の記録は残る。CLI と一時の試験で実測）。R87 は、ST30 の回の空きが足りないときに拠点外の一時の写しを消して先に取る処理が無いことと、印の先の試験がそれを見ていないこと。R88 は、Task 15 の試験が組のフォルダの中の `.part-N` の写しを見ないこと。R76〜R79 の直しと R10 の値 3 つは、壊すとどれも試験が落ちた。rc の一致には、本文の形と違う形で走らせたものが含まれる。5.1・5.2・7.1・8.1・9.1 は 15.1 の `st31_` の走りで、3.1・13.1・15.1 の clippy は workspace の形で代えた
 - 確かめた範囲: 26 件の検証コマンドの走らせ直し（11.1 の `cargo test --workspace` と 15.1・14.1 の `st31_` は rest-server の `up` / `down` つき）、Windows 向けと Linux の workspace の clippy、本数の下限、鍵の固定値の python での計算し直し、壊した 12 通り（Task 15 の 4・R76〜R79 の 4・R10 の値 3・R75 の呼び出し 1）、restic 0.18.1 の CLI での、送りの途中で消える 3 つの形の実測、送る経路の一時の試験 2 本（と、その 1 本の 61 分後の試し直し）、ST30 の空きの見込みの grep、`plan_fix.py pending`、`gh pr list` / `gh run list`（どちらも空）
 - 見ていない範囲: Windows の実機と CI（`install-windows`・PR・run が無い。Windows での `--files-from-raw` と `as_encoded_bytes` の一覧の読み方、`build.sh server-windows` の zip に restic が入るか）、5.1・5.2・7.1・8.1・9.1 の本文の `up` / `down` つきの形そのもの（15.1 の `st31_` の走りで代えた）、R80・R81・R82（D25 仮）・R85 の直しの壊し、4 回目で開いていた R8・R9・R21/R51・R29/R50・R53・R55 の直しの壊し（R10・R12 だけ確かめた）、R87 の ST30 の回を空きの差し込みで実際に起こす走り（grep と試験を読んだ結果）、外付け（選んだ置き場）を送りの途中で抜く走り（R86 と同じ形になるかは見ていない）、本人の機器と Tailscale（12.1）
+
+## security review（9b644ff..f6d4bdb）
+
+見た経路:
+- 前回の security review（9b644ff..1ac8450）の後に足された分（24 commit。Task 15 の直に送る経路・R75 の restic の同梱・R76 の `offsite-key enter`・R81 の `ensure_private`・R57 の開発用 rest-server）を中心に、全体の入口を見直した
+- `GET /backup-status`（lib.rs:4918。router は前回から変わらない）→ `access_log::middleware`（access_log.rs:279-292 の除外の一覧に無い）→ 資格情報なしは 401。契約の全部の口を資格情報なしで叩く既存の試験 `st44_routes_without_credentials` を今の木で走らせて rc=0（4）
+- 送る前 `send_set`（sender.rs:279）と restic を起こすたび `Restic::command`（restic.rs:458）→ `target::ensure_private` → userinfo（`@`）・`?`・`#` の入った URL は断る（target.rs:96-101）→ 名前解決した全部の番地が許した網に入るときだけ起こす（3）
+- `Restic::command` → 鍵と rest の合言葉は環境変数だけ、proxy の 6 つの変数は外す → 子の argv は `-r <URL> --cache-dir <状態の置き場> --json <操作>` だけ（4。下の決め手）
+- restic の失敗 → `from_stderr` で種類にだけ分け（restic.rs:47-72）、誤りの本文は `restic operation failed: <種類>`。ログ（sender.rs:216・231、retention.rs:171/451/463/502、mod.rs:89）と `offsite/status.json` は固定の語だけ（4。偽の restic の stderr「wrong password」が `RepoMismatch` の 1 語になった）
+- Task 15 の直に送る経路（sender.rs:282-375）→ 暗号化していない組は組の置き場のまま restic に名指しし、区切りの写しを作らない。場所の一覧は `offsite/cache` に NUL 区切りで置き、`Drop` で消す（restic.rs:79-117）。暗号化した組は前のとおり `offsite/staging` へ解き、失敗したら `send_latest` が消し（sender.rs:256-260）、起動時は `Sender::new` が消す（sender.rs:90-94。R33 の直し）（3）
+- インストーラ `offsite-key enter`（main.rs:3793-3811）→ 打った鍵の指紋（SHA-256 の先頭 8 桁）をサーバの控えと組の印の指紋と比べるだけ。紙の鍵は 160 ビットなので、端末や誤りの文に出る 8 桁の指紋から鍵は戻らない。引き継ぎのファイルは前回のとおり空で作って ACL を絞ってから鍵を書き、サービスを起こし直せなければ消す（main.rs:3855-3859）（3）
+- 昇格した `backup-decrypt` → 2 つの場所を絶対の場所にしてから `elevation_script` に渡す。引数は `windows_arg_quote` と `powershell_quote` を通る（commands.rs:397-406）（2）
+- restic の同梱（build.sh:187-204 の `bundle_restic`）→ `restic.sh fetch` が lock の SHA-256 と照らし、合わなければ捨てる（restic.sh:30-35）。開発用の rest-server は `127.0.0.1:` にだけ公開し、合言葉は `openssl rand` で毎回作る（st31-offsite-env.sh:12・55。R57 の直し）（2）
+安全の決め手: 拠点外の秘密（紙の鍵・rest-server の合言葉）は restic の子の環境変数にしか入らず、argv・誤りの文・ログ・状態の口のどこにも出ない —— 確かさ 4。引数と環境を書き出して `wrong password` を返す偽の restic（`restic-spy`。spawn の許す接頭辞）を `ASHIATO_TEST_RESTIC` に置き、`HTTPS_PROXY=http://evil.example:3128` を付けて本物の `Restic::init` を `cargo test -p ashiato-server --lib st31_restic_does_not_put_secrets_in_arguments` から呼んだ。子が見たのは `ARGV: -r rest:http://127.0.0.1:1/ashiato/args-…-0 --cache-dir …/cache --json init` と `RESTIC_PASSWORD`・`RESTIC_REST_PASSWORD`・`RESTIC_REST_USERNAME` だけで、proxy の変数は無かった。試験の失敗の文は `restic operation failed: RepoMismatch` で、stderr の本文は載らなかった（偽の restic は /tmp に置き、走らせた後に消した。作業ツリーは差分なし）。なお、この試験自身は argv を確かめていない（restic が通れば緑になる）—— 決め手は今回の一時の観測で、試験は守っていない
+見ていない範囲: Windows 実機での ACL（`offsite\staging`・`offsite\cache` が状態の置き場から受け継ぐ形、資格情報ストアをほかの利用者が読めないこと）、restic 本体が名前解決をやり直す間の差し替え（R43 で既出）と HTTP のリダイレクト、本物の restic での Task 15 の `--files-from-raw` の読み方（Windows の `as_encoded_bytes`）
+
+指摘なし
