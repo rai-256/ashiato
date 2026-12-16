@@ -1,6 +1,6 @@
 use crate::backup::encryption::{decrypt_file, EncryptionKey};
 use crate::backup::plan::SetKind;
-use crate::backup::run::{scan_sets_with_key, CompletedSet};
+use crate::backup::run::{scan_sets_with_key, CompletedSet, SET_MANIFEST};
 use crate::offsite::key::OffsiteKey;
 use crate::offsite::status::{self, OffsiteFailure, OffsiteSending, OffsiteSent};
 use anyhow::{Context, Result};
@@ -40,7 +40,10 @@ pub struct SenderConfig {
     pub rest_password: String,
     pub executable: PathBuf,
     pub cache_dir: PathBuf,
+    /// 拠点内の暗号化した組を読む鍵。暗号化を切った後も、残っている暗号化した組を読むために持つ（review R90）。
     pub local_key: Option<EncryptionKey>,
+    /// 拠点内の暗号化を入れているか（状態の欄に出す）。
+    pub local_encryption: bool,
     pub offsite_key: Option<OffsiteKey>,
     pub day_limit_kib: u64,
     pub part_bytes: u64,
@@ -91,7 +94,7 @@ impl Sender {
         if staging.exists() {
             fs::remove_dir_all(&staging).context("拠点外の一時の写しを消せない")?;
         }
-        fs::create_dir_all(&staging)?;
+        create_private_dirs(&staging)?;
         // `run_to` records this before the scheduler creates/uses Sender.
         // Do not turn an actionable missing-local-key status into the vague
         // `not_configured` merely because the same unreadable key is also
@@ -117,7 +120,7 @@ impl Sender {
         };
         sender.persist_status(|record| {
             record.status = sender.status.to_owned();
-            record.local_encryption = sender.config.local_key.is_some();
+            record.local_encryption = sender.config.local_encryption;
             record.key_fingerprint = sender
                 .config
                 .offsite_key
@@ -382,16 +385,20 @@ impl Sender {
                 format!("seq={}", set.manifest.seq),
                 "pg=17".to_owned(),
             ];
-            sent_or_removed(
-                &restic,
-                set.name.as_str(),
-                restic.backup_paths_with_options(
-                    &part_sources,
-                    &tags,
-                    set.manifest.taken_at,
-                    upload_limit(Utc::now(), self.config.day_limit_kib),
-                ),
-            )?;
+            let sent = restic.backup_paths_with_options(
+                &part_sources,
+                &tags,
+                set.manifest.taken_at,
+                upload_limit(Utc::now(), self.config.day_limit_kib),
+            );
+            match gone_while_sending(&restic, set.name.as_str(), &source, root, &tags[2])? {
+                Gone::No => {}
+                Gone::Set => return self.send_latest_available(set.manifest.seq),
+                Gone::Staging => anyhow::bail!(super::restic::ResticError(
+                    super::restic::ResticFailure::NoSpace
+                )),
+            }
+            sent_or_removed(&restic, set.name.as_str(), sent)?;
             self.persist_status(|record| {
                 if let Some(sending) = record.sending.as_mut() {
                     sending.completed_parts = (index + 1) as u64;
@@ -411,16 +418,20 @@ impl Sender {
             format!("seq={}", set.manifest.seq),
             "pg=17".to_owned(),
         ];
-        sent_or_removed(
-            &restic,
-            set.name.as_str(),
-            restic.backup_with_options(
-                root,
-                &tags,
-                set.manifest.taken_at,
-                upload_limit(Utc::now(), self.config.day_limit_kib),
-            ),
-        )?;
+        let sent = restic.backup_with_options(
+            root,
+            &tags,
+            set.manifest.taken_at,
+            upload_limit(Utc::now(), self.config.day_limit_kib),
+        );
+        match gone_while_sending(&restic, set.name.as_str(), &source, root, "full")? {
+            Gone::No => {}
+            Gone::Set => return self.send_latest_available(set.manifest.seq),
+            Gone::Staging => anyhow::bail!(super::restic::ResticError(
+                super::restic::ResticFailure::NoSpace
+            )),
+        }
+        sent_or_removed(&restic, set.name.as_str(), sent)?;
         let old_parts =
             finished_part_snapshot_ids(restic.snapshots()?, set.name.as_str(), set.manifest.seq);
         restic.forget_ids(&old_parts)?;
@@ -537,6 +548,82 @@ fn sent_or_removed<T>(restic: &super::restic::Restic, set: &str, result: Result<
     result
 }
 
+/// 送っている間に、送った元が消えたか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Gone {
+    No,
+    /// 組が拠点内の保持で消えた（最も新しい完全へ移る）。
+    Set,
+    /// 組は残っているが、拠点内の回の空きのために一時の写しが消された（区切りの次から後で送り直す）。
+    Staging,
+}
+
+/// `backup` の後に、送った元（直に送る組は組のフォルダ、暗号化した組は一時の写し `root`）の目録がまだあるかを見る。
+/// ST30 は組を消すとき（`delete_sets`）も一時の写しを消すとき（[`discard_staging`]）も先に目録を外すので、送り終えた後に
+/// 目録があれば、restic が読んでいる間は消えていない。消えていれば、restic が終了コード 0 でも中身の欠けた写しを作りうるので、
+/// その送りの写し（印 `marker` を持つもの）だけを外す（確定した区切りは残す。review R86・R87）。
+fn gone_while_sending(
+    restic: &super::restic::Restic,
+    set: &str,
+    source: &Path,
+    root: &Path,
+    marker: &str,
+) -> Result<Gone> {
+    if root.join(SET_MANIFEST).is_file() {
+        return Ok(Gone::No);
+    }
+    let ids = restic
+        .snapshots()?
+        .into_iter()
+        .filter(|snapshot| {
+            snapshot.tags.as_deref().is_some_and(|tags| {
+                snapshot_has_set(Some(tags), set) && tags.iter().any(|tag| tag == marker)
+            })
+        })
+        .filter_map(|snapshot| snapshot.id)
+        .collect::<Vec<_>>();
+    restic.forget_ids(&ids)?;
+    tracing::warn!(
+        kind = "offsite",
+        reason = "source_gone",
+        "送っている間に送った元が消えた"
+    );
+    Ok(if source.join(SET_MANIFEST).is_file() {
+        Gone::Staging
+    } else {
+        Gone::Set
+    })
+}
+
+/// 拠点外へ送るための一時の写しの置き場。
+pub fn staging_dir(state_root: &Path) -> PathBuf {
+    state_root.join("offsite/staging")
+}
+
+/// 拠点内の回の空きのために、拠点外の一時の写しを消す（spec data-durability。review R87）。
+/// 組ごとに先に目録を外す（送っている最中なら、送る仕事が `backup` の後に消えたことに気づく）。
+pub fn discard_staging(state_root: &Path) -> std::io::Result<()> {
+    let staging = staging_dir(state_root);
+    let entries = match fs::read_dir(&staging) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    for entry in entries {
+        let path = entry?.path();
+        if path.is_dir() {
+            match fs::remove_file(path.join(SET_MANIFEST)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+            fs::remove_dir_all(&path)?;
+        } else {
+            fs::remove_file(&path)?;
+        }
+    }
+    Ok(())
+}
+
 /// 組の印 `encryption.json` で暗号化した組か（印が無いか読めなければ暗号化していない組）。
 fn is_encrypted_set(source: &Path) -> bool {
     fs::read(source.join("encryption.json"))
@@ -567,7 +654,8 @@ fn materialize_tree(
 ) -> Result<()> {
     // List first: the target may be inside the source.
     let entries = fs::read_dir(source)?.collect::<std::io::Result<Vec<_>>>()?;
-    fs::create_dir_all(target)?;
+    // 解いた平文は持ち主だけが読める（送りは何時間も続く。review R91）
+    create_private_dirs(target)?;
     for entry in entries {
         let name = entry.file_name();
         if root && name == "encryption.json" {
@@ -663,6 +751,18 @@ fn enough_staging_space(
             .saturating_add(staging_bytes))
 }
 
+/// 親も含めて、持ち主だけが入れるフォルダを作る（unix は 0700。Windows は状態の置き場の ACL を受け継ぐ）。
+fn create_private_dirs(dir: &Path) -> std::io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    builder.create(dir)
+}
+
 fn tree_size(root: &Path) -> Result<u64> {
     if !root.exists() {
         return Ok(0);
@@ -699,7 +799,7 @@ fn walk(root: &Path, current: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
 }
 fn copy_relative(root: &Path, target: &Path, relative: &Path) -> Result<()> {
     let to = target.join(relative);
-    fs::create_dir_all(to.parent().context("part の親が無い")?)?;
+    create_private_dirs(to.parent().context("part の親が無い")?)?;
     fs::copy(root.join(relative), to)?;
     Ok(())
 }
@@ -810,6 +910,7 @@ mod tests {
             executable: PathBuf::from("restic"),
             cache_dir: PathBuf::from("cache"),
             local_key: None,
+            local_encryption: false,
             offsite_key,
             day_limit_kib: 1024,
             part_bytes: DEFAULT_PART_BYTES,
@@ -844,6 +945,7 @@ mod tests {
             executable: executable.clone(),
             cache_dir: state.join("offsite/cache"),
             local_key: None,
+            local_encryption: false,
             offsite_key: Some(offsite_key.clone()),
             day_limit_kib: 1024,
             part_bytes: 1024,
@@ -1251,7 +1353,7 @@ mod tests {
         assert!(sent_sets.contains("20261212T000005Z-full"));
         assert!(!sent_sets.contains("20261212T000004Z-full"));
     }
-    #[test] // Scenario: 送っている組が拠点内の保持で消えたら、最も新しい完全を送る
+    #[test] // 届かない送りは、組のフォルダに触れずに失敗する
     fn st31_send_does_not_hold_local_backup_lock() {
         let Some((root, mut sender, restic)) =
             integration_sender("20261212T000005Z-full", 1, SetKind::Full)
@@ -1387,7 +1489,9 @@ mod tests {
         let groups = part_plan(&[1, 1], 3);
         assert_eq!(groups, vec![vec![0, 1]]);
     }
-    #[test] // Scenario: 拠点内の回の空きが足りなければ、拠点外の一時の写しを消して拠点内の組を取る
+    // 一時の写しは状態の置き場の下にあり、送った後に残らない（ST30 の回が消す側の試験は
+    // backup::encryption_tests の st31_local_enc_flow_round_discards_offsite_staging_when_short_of_space）
+    #[test]
     fn st31_send_staging_path_is_scoped() {
         let Some((root, mut sender, restic)) =
             integration_sender("20261212T000009Z-full", 1, SetKind::Full)
@@ -1416,6 +1520,7 @@ mod tests {
             executable: PathBuf::from("restic"),
             cache_dir: root.path().join("cache"),
             local_key: None,
+            local_encryption: false,
             offsite_key: None,
             day_limit_kib: 1024,
             part_bytes: DEFAULT_PART_BYTES,
@@ -1630,6 +1735,209 @@ mod tests {
         );
     }
 
+    /// 印 `trigger` の `backup` で、送っている組 `old` を ST30 の順（目録を先に外し、残りを消す）で消し、
+    /// `pending` に置いた新しい完全を組の置き場へ移す restic の包み（1 回だけ）。`after` なら本物の restic の後に消して
+    /// 終了コード 3 で返し（読んでいる途中で消えた形）、そうでなければ消してから本物の restic に渡す。
+    #[cfg(unix)]
+    fn vanishing_restic(root: &Path, old: &str, new: &str, trigger: &str, after: bool) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt as _;
+        let real =
+            std::env::var("ASHIATO_TEST_RESTIC").expect("ST31 の rest-server 環境が必要です");
+        let sets = root.join("sets");
+        let pending = root.join("pending");
+        let flag = root.join("vanished");
+        let vanish = format!(
+            "touch '{flag}'; mv '{pending}/{new}' '{sets}/'; rm -f '{sets}/{old}/manifest.json'; rm -rf '{sets}/{old}/db' '{sets}/{old}/media.txt'",
+            flag = flag.display(),
+            pending = pending.display(),
+            sets = sets.display(),
+        );
+        let body = if after {
+            format!("'{real}' \"$@\"\n{vanish}; exit 3")
+        } else {
+            format!("{vanish}\nexec '{real}' \"$@\"")
+        };
+        let wrapper = root.join("restic-vanishing");
+        fs::write(
+            &wrapper,
+            format!(
+                "#!/bin/sh\nif [ ! -e '{flag}' ]; then case \"$*\" in *'--tag {trigger}'*)\n{body}\n;; esac; fi\nexec '{real}' \"$@\"\n",
+                flag = flag.display(),
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+        wrapper
+    }
+
+    /// 送っている組が消えた後: 新しい完全が届き、前の組の写しは残らず、失敗として残らない。
+    #[cfg(unix)]
+    fn assert_moved_to_the_newest_full(
+        sender: &Sender,
+        restic: &super::super::restic::Restic,
+        result: Result<()>,
+        old: &str,
+        new: &str,
+    ) {
+        result.expect("最も新しい完全へ移って送り終える");
+        let left = tags_of(&restic.snapshots().unwrap());
+        let of = |set: &str| {
+            left.iter()
+                .filter(|tags| tags.iter().any(|tag| tag == &format!("set={set}")))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert!(of(old).is_empty(), "前の組の写しが残った: {left:?}");
+        assert!(
+            of(new)
+                .iter()
+                .any(|tags| tags.iter().any(|tag| tag == "full")),
+            "{left:?}"
+        );
+        let record = status::read(&sender.config.state_dir);
+        assert_eq!(record.status, "ok");
+        assert_eq!(record.last_sent.map(|sent| sent.name), Some(new.to_owned()));
+        assert!(record.last_failure.is_none(), "{:?}", record.last_failure);
+        assert_eq!(record.snapshots, 1);
+    }
+
+    // Scenario: 送っている組が拠点内の保持で消えたら、最も新しい完全を送る
+    // 直に送る組の全体の写しを取る前に消えた（restic は 0 で中身の欠けた写しを作る。review R86）
+    #[cfg(unix)]
+    #[test]
+    fn st31_send_direct_set_removed_before_the_full_moves_to_the_newest_full() {
+        let (old, new) = ("20261212T000016Z-full", "20261219T000016Z-full");
+        let (root, mut sender, restic) = integration_sender(old, 1, SetKind::Full).unwrap();
+        write_test_set(&root.path().join("pending"), new, 2, SetKind::Full);
+        sender.config.executable = vanishing_restic(root.path(), old, new, "full", false);
+
+        let result = sender.receive(BackupNotice {
+            kind: SetKind::Full,
+            set_dir: None,
+            verified: true,
+            clock: ClockDecision::Normal,
+            started_at: Utc::now(),
+            previous_started_at: None,
+        });
+
+        assert!(
+            root.path().join("vanished").exists(),
+            "包みが組を消していない"
+        );
+        assert_moved_to_the_newest_full(&sender, &restic, result, old, new);
+    }
+
+    // Scenario: 送っている組が拠点内の保持で消えたら、最も新しい完全を送る
+    // 直に送る組の区切りを読んでいる途中で消えた（restic は 3 で返す。review R86）
+    #[cfg(unix)]
+    #[test]
+    fn st31_send_direct_set_removed_while_reading_a_part_moves_to_the_newest_full() {
+        let (old, new) = ("20261212T000017Z-full", "20261219T000017Z-full");
+        let (root, mut sender, restic) = integration_sender(old, 1, SetKind::Full).unwrap();
+        write_test_set(&root.path().join("pending"), new, 2, SetKind::Full);
+        sender.config.executable = vanishing_restic(root.path(), old, new, "kind=media-1", true);
+
+        let result = sender.receive(BackupNotice {
+            kind: SetKind::Full,
+            set_dir: None,
+            verified: true,
+            clock: ClockDecision::Normal,
+            started_at: Utc::now(),
+            previous_started_at: None,
+        });
+
+        assert!(
+            root.path().join("vanished").exists(),
+            "包みが組を消していない"
+        );
+        assert_moved_to_the_newest_full(&sender, &restic, result, old, new);
+    }
+
+    // 拠点内の回が空きのために一時の写しを消したら、組が残っていれば区切りを残して後で送り直す（review R87）
+    #[cfg(unix)]
+    #[test]
+    fn st31_send_staging_discarded_while_sending_keeps_parts_and_retries() {
+        let name = "20261212T000018Z-full";
+        let (root, mut sender, restic) = integration_sender(name, 1, SetKind::Full).unwrap();
+        let key = crate::backup::encryption::key_from_text(&OffsiteKey::generate());
+        let sets = root.path().join("sets");
+        fs::remove_dir_all(sets.join(name)).unwrap();
+        write_encrypted_test_set(&sets, name, 1, &key, b"record");
+        sender.config.local_key = Some(key);
+        // 区切り 1 を読んでいる途中で、ST30 の回が一時の写しを消す
+        let real = std::env::var("ASHIATO_TEST_RESTIC").unwrap();
+        let flag = root.path().join("discarded");
+        let wrapper = root.path().join("restic-discarding");
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let staging = sender.config.state_dir.join("offsite/staging");
+            fs::write(
+                &wrapper,
+                format!(
+                    "#!/bin/sh\nif [ ! -e '{flag}' ]; then case \"$*\" in *'--tag kind=media-1'*)\n'{real}' \"$@\"\ntouch '{flag}'; rm -f '{staging}/{name}/manifest.json'; rm -rf '{staging}/{name}'; exit 3\n;; esac; fi\nexec '{real}' \"$@\"\n",
+                    flag = flag.display(),
+                    staging = staging.display(),
+                ),
+            )
+            .unwrap();
+            fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        sender.config.executable = wrapper;
+
+        let result = sender.send_latest();
+
+        assert!(flag.exists(), "包みが一時の写しを消していない");
+        assert_eq!(
+            status::failure_kind(&result.unwrap_err()),
+            status::OffsiteFailureKind::NoSpace
+        );
+        // 確定した区切り 0 は残り、欠けた区切り 1 は外れている
+        let left = tags_of(&restic.snapshots().unwrap());
+        assert!(
+            left.iter()
+                .any(|tags| tags.iter().any(|tag| tag == "kind=db-0")),
+            "{left:?}"
+        );
+        assert!(
+            !left
+                .iter()
+                .any(|tags| tags.iter().any(|tag| tag == "kind=media-1")),
+            "{left:?}"
+        );
+        // 試し直しで、区切りの次から送り終える
+        sender.send_latest().expect("試し直しで送り終える");
+        let left = tags_of(&restic.snapshots().unwrap());
+        assert!(
+            left.iter().any(|tags| tags.iter().any(|tag| tag == "full")),
+            "{left:?}"
+        );
+    }
+
+    // 解いた一時の写しは持ち主だけが読める（review R91）
+    #[cfg(unix)]
+    #[test]
+    fn st31_send_decrypted_staging_is_private() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = tempfile::tempdir().unwrap();
+        let set = root.path().join("set");
+        let key = crate::backup::encryption::key_from_text(&OffsiteKey::generate());
+        write_encrypted_test_set(root.path(), "set", 1, &key, b"record");
+        let staging = root.path().join("staging/set");
+
+        materialize(&set, &staging, Some(&key)).unwrap();
+
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&staging), 0o700);
+        assert_eq!(mode(&staging.join("db")), 0o700);
+        assert_eq!(mode(&staging.join("db/backup_manifest")), 0o600);
+        assert_eq!(mode(&staging.join("media")), 0o700);
+        assert_eq!(mode(&staging.join("media/photo.bin")), 0o600);
+        assert_eq!(
+            fs::read(staging.join("media/photo.bin")).unwrap(),
+            b"record"
+        );
+    }
+
     #[cfg(unix)]
     #[test] // Scenario: 送った写しに DB の大きな版の印が付く
     fn st31_send_snapshots_carry_the_database_major_version() {
@@ -1819,11 +2127,28 @@ mod tests {
             .all(|path| !path.ends_with("encryption.json")));
     }
 
+    /// `root` の下の全部のファイルの相対の場所。送る側の `files_in` と違い、`.part-` で始まるフォルダも歩く（review R88）。
+    fn every_file(root: &Path) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            for entry in fs::read_dir(&dir).unwrap() {
+                let entry = entry.unwrap();
+                if entry.file_type().unwrap().is_dir() {
+                    stack.push(entry.path());
+                } else {
+                    out.push(entry.path().strip_prefix(root).unwrap().to_path_buf());
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
     /// 組のフォルダの中身（相対の場所・大きさ・SHA-256）。
     fn inventory(root: &Path) -> Vec<(String, u64, String)> {
         use sha2::{Digest as _, Sha256};
-        files_in(root)
-            .unwrap()
+        every_file(root)
             .into_iter()
             .map(|relative| {
                 let bytes = fs::read(root.join(&relative)).unwrap();
@@ -1870,7 +2195,7 @@ mod tests {
         );
         // 止めた所: 状態の置き場の下に組のファイルが無く、組のフォルダは送る前と同じ
         let staging = sender.config.state_dir.join("offsite/staging");
-        let staged = |dir: &Path| dir.exists().then(|| files_in(dir).unwrap());
+        let staged = |dir: &Path| dir.exists().then(|| every_file(dir));
         assert!(
             staged(&staging).is_none_or(|files| files.is_empty()),
             "{:?}",

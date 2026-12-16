@@ -141,10 +141,15 @@ pub fn decrypt_file(source: &Path, target: &Path, key: &EncryptionKey) -> io::Re
     let mut reader = decryptor
         .decrypt(std::iter::once(&identity as &dyn age::Identity))
         .map_err(io::Error::other)?;
-    let mut output = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(target)?;
+    // 解いた平文は持ち主だけが読める（review R91）
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut output = options.open(target)?;
     io::copy(&mut reader, &mut output)?;
     output.sync_all()
 }

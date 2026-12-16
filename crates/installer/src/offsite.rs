@@ -322,6 +322,22 @@ pub fn repo_new_path(layout: &Layout) -> PathBuf {
     PathBuf::from(format!(r"{}\settings\{REPO_NEW_FILE}", layout.state_dir))
 }
 
+/// 書き終えた鍵の引き継ぎ `staged` を `handoff` へ置き、続けて `then`（`--replace` の新しい保管先を設定に書く）を行う。
+/// `then` が失敗したら引き継ぎを消してから返す。残すと、次にサービスが起きたときに新しい鍵（restic の合言葉も替わる）を
+/// 前の保管先のまま取り込む（review R92）。
+pub fn place_handoff(
+    staged: &Path,
+    handoff: &Path,
+    then: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    fs::rename(staged, handoff).map_err(|e| format!("鍵の引き継ぎを置けない: {e}"))?;
+    if let Err(error) = then() {
+        let _ = fs::remove_file(handoff);
+        return Err(error);
+    }
+    Ok(())
+}
+
 pub fn handoff_acl_command(layout: &Layout, path: &Path) -> SetupCommand {
     SetupCommand::new(
         "icacls.exe",
@@ -602,6 +618,31 @@ mod tests {
         assert_eq!(enter_allowed(Some("28f0d853"), &sets, &key), Ok(()));
         assert_eq!(enter_allowed(None, &sets, &key), Ok(()));
         assert_eq!(enter_allowed(None, &Default::default(), &key), Ok(()));
+    }
+
+    // `--replace` で新しい保管先を設定に書けなければ、平文の鍵の引き継ぎを残さない（review R92）
+    #[test]
+    fn st31_key_replace_removes_the_handoff_when_settings_cannot_be_written() {
+        let dir = TempDir::new().unwrap();
+        let (staged, handoff) = (
+            dir.path().join("k.handoff.tmp"),
+            dir.path().join("k.handoff"),
+        );
+        fs::write(&staged, "0123456789ABCDEFGHJKMNPQRSTVWXYZ").unwrap();
+
+        let result = place_handoff(&staged, &handoff, || Err("server.json を書けない".into()));
+
+        assert_eq!(result, Err("server.json を書けない".to_owned()));
+        assert!(!handoff.exists());
+        assert!(!staged.exists());
+
+        // 書ければ引き継ぎは置かれたまま
+        fs::write(&staged, "0123456789ABCDEFGHJKMNPQRSTVWXYZ").unwrap();
+        assert_eq!(place_handoff(&staged, &handoff, || Ok(())), Ok(()));
+        assert_eq!(
+            fs::read_to_string(&handoff).unwrap(),
+            "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+        );
     }
 
     #[test]

@@ -50,7 +50,7 @@ const DB_SUBDIR: &str = "db";
 /// DB の写しの目録（`pg_basebackup` が書く）。
 const DB_MANIFEST: &str = "backup_manifest";
 /// 組の目録。これがある組だけが取れた回。
-const SET_MANIFEST: &str = "manifest.json";
+pub(crate) const SET_MANIFEST: &str = "manifest.json";
 const PART_SUFFIX: &str = ".part";
 /// 選んだ置き場の印（インストーラが置く。D34（仮））。
 const PLACE_MARK: &str = "place.json";
@@ -304,7 +304,9 @@ impl BackupConfig {
             rest_password: get("ASHIATO_OFFSITE_PASSWORD").unwrap_or_default(),
             executable: restic,
             cache_dir: state_root.join("offsite/cache"),
-            local_key: local_encryption,
+            // 送り手は暗号化を切った後も、残っている暗号化した組を読む（review R90）
+            local_key: local_read_key,
+            local_encryption: local_encryption.is_some(),
             offsite_key: stored_key.ok().flatten(),
             day_limit_kib: get("ASHIATO_OFFSITE_DAY_LIMIT_KIB")
                 .and_then(|value| value.parse().ok())
@@ -1717,8 +1719,9 @@ fn encrypt_db_tree(
     for source in paths {
         let relative = source.strip_prefix(root).map_err(io::Error::other)?;
         let target = output.join(relative);
+        // DB の写しは入れ子のフォルダ（`base/1/…`）に何個もファイルを持つ。親まで作り、あれば使う（review R89）
         if let Some(parent) = target.parent() {
-            private_dir_builder().create(parent)?;
+            create_private_dirs(parent)?;
         }
         super::encryption::encrypt_file_with_stop(&source, &target, &key, || stop.is_requested())?;
     }
@@ -1761,7 +1764,8 @@ pub struct NextSetParts {
 impl NextSetParts {
     /// 置き場 `at` の組と原本の置き場を読む。
     pub fn measure(config: &BackupConfig, at: &PlaceAt) -> Self {
-        let sets = sets_in(at);
+        // 暗号化した組は鍵で目録を読む（鍵なしでは印の欄だけの組になり、前の完全が無いと数える。review R93）
+        let sets = sets_in_with_key(at, config.local_read_key.as_ref());
         let latest = |kind| {
             sets.iter()
                 .rfind(|s| s.manifest.kind == kind && !s.metadata_only)
@@ -1820,6 +1824,7 @@ async fn ensure_room(
         config.space.clone(),
     );
     let state_dir = config.state_dir.clone();
+    let offsite_staging = crate::offsite::sender::staging_dir(&config.offsite.state_dir);
     let needs_state_space = config.local_encryption.is_some();
     let measured = blocking(move || {
         let (unshared, previous_bytes) = match kind {
@@ -1838,19 +1843,26 @@ async fn ensure_room(
                 previous_incremental.and_then(|dir| tree_bytes(&dir).ok()),
             ),
         };
+        let same_drive = sets_dir.starts_with(&state_dir);
         io::Result::Ok((
             unshared,
             previous_bytes,
             space(&sets_dir),
+            // 状態の置き場のドライブを測るのは暗号化する回だけ（暗号化しない回は、既定の置き場なら同じドライブと分かる）
             if needs_state_space {
                 space(&state_dir)
             } else {
                 None
             },
+            same_drive,
+            // 拠点外へ送るために解いた一時の写し（状態の置き場のドライブにある）
+            tree_bytes(&offsite_staging).unwrap_or(0),
         ))
     })
     .await;
-    let Some(Ok((unshared, previous_bytes, drive, state_drive))) = measured else {
+    let Some(Ok((unshared, previous_bytes, drive, state_drive, under_state, offsite_bytes))) =
+        measured
+    else {
         return Err(FailureReason::MediaCopyFailed);
     };
     let Some(drive) = drive else {
@@ -1860,24 +1872,75 @@ async fn ensure_room(
         );
         return Err(FailureReason::NoSpace);
     };
-    let estimate = estimate_bytes(
-        kind,
-        u64::try_from(database).unwrap_or(0),
-        unshared,
-        previous_bytes,
-    );
-    let state_estimate = if config.local_encryption.is_some() {
-        u64::try_from(database).unwrap_or(0)
-    } else {
-        0
+    let db = u64::try_from(database).unwrap_or(0);
+    let room = Room {
+        estimate: estimate_bytes(kind, db, unshared, previous_bytes),
+        // 暗号化する回は、状態の置き場に DB の平文の写しを 1 つ置いてから暗号化して組へ書く（D5）
+        state_estimate: if config.local_encryption.is_some() {
+            Some(db)
+        } else {
+            None
+        },
+        drive,
+        state_drive,
+        // 置き場が状態の置き場の下にある（既定の置き場）か、測ったドライブが同じ（D22（仮）。review R94）
+        same_drive: under_state || state_drive == Some(drive),
     };
-    if has_room(drive.free, estimate)
-        && (config.local_encryption.is_none()
-            || state_drive.is_some_and(|d| has_room(d.free, state_estimate)))
-    {
-        Ok(())
-    } else {
-        Err(FailureReason::NoSpace)
+    if room.fits(0) {
+        return Ok(());
+    }
+    // 拠点外の一時の写しを消せば足りるなら、消して拠点内の回を先に取る（spec data-durability。review R87）
+    if offsite_bytes > 0 && room.fits(offsite_bytes) {
+        let state_root = config.offsite.state_dir.clone();
+        let discarded = blocking(move || crate::offsite::sender::discard_staging(&state_root))
+            .await
+            .and_then(Result::ok);
+        if discarded.is_some() {
+            tracing::warn!(
+                kind = "backup",
+                reason = "offsite_staging_discarded",
+                "拠点内の回の空きのために、拠点外の一時の写しを消した"
+            );
+            return Ok(());
+        }
+    }
+    Err(FailureReason::NoSpace)
+}
+
+/// 回の空きの判定に使う見込みと、測ったドライブ。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Room {
+    /// 組の置き場へ書く見込み（D4）。
+    pub(crate) estimate: u64,
+    /// 暗号化する回だけ、状態の置き場に置く DB の平文の写しの大きさ。
+    pub(crate) state_estimate: Option<u64>,
+    pub(crate) drive: DriveSpace,
+    pub(crate) state_drive: Option<DriveSpace>,
+    /// 組の置き場と状態の置き場が同じドライブ。
+    pub(crate) same_drive: bool,
+}
+
+impl Room {
+    /// 状態の置き場のドライブで `freed` バイトを空けたとき、どの見込みも余白（D22（仮））を残して入るか。
+    /// 同じドライブなら、組と状態の置き場の一時の写しは同時に要るので和で比べる（review R94）。
+    pub(crate) fn fits(&self, freed: u64) -> bool {
+        let sets_free = if self.same_drive {
+            self.drive.free.saturating_add(freed)
+        } else {
+            self.drive.free
+        };
+        let Some(state_estimate) = self.state_estimate else {
+            return has_room(sets_free, self.estimate);
+        };
+        let Some(state_drive) = self.state_drive else {
+            return false;
+        };
+        if self.same_drive {
+            has_room(sets_free, self.estimate.saturating_add(state_estimate))
+        } else {
+            has_room(sets_free, self.estimate)
+                && has_room(state_drive.free.saturating_add(freed), state_estimate)
+        }
     }
 }
 

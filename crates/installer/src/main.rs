@@ -3845,13 +3845,15 @@ fn offsite_key_command(layout: &layout::Layout, refs: &[&str], trace: bool) -> R
     )?;
     fs::write(&staged_handoff, expected.as_str())
         .map_err(|e| format!("鍵の引き継ぎを書けない: {e}"))?;
-    fs::rename(&staged_handoff, &handoff).map_err(|e| format!("鍵の引き継ぎを置けない: {e}"))?;
-    if let Some((path, settings, _, destination, password)) = replacement_settings.as_ref() {
-        write_settings(
-            path,
-            &offsite::update_destination(settings, Some((destination, password))),
-        )?;
-    }
+    offsite::place_handoff(&staged_handoff, &handoff, || {
+        if let Some((path, settings, _, destination, password)) = replacement_settings.as_ref() {
+            write_settings(
+                path,
+                &offsite::update_destination(settings, Some((destination, password))),
+            )?;
+        }
+        Ok(())
+    })?;
     if let Err(error) = restart_server(layout, trace) {
         // サービスを起こし直せなければ、サーバは引き継ぎを読まない。平文の鍵を残さない（review R85）
         let _ = fs::remove_file(&handoff);

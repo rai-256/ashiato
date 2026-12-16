@@ -518,15 +518,25 @@ mod tests {
     fn st31_restic_path_list_holds_every_source_and_is_removed() {
         let root = tempfile::tempdir().unwrap();
         let sources = (0..5000)
-            .map(|index| root.path().join(format!("media/{index:05}-{}.jpg", "x".repeat(40))))
+            .map(|index| {
+                root.path()
+                    .join(format!("media/{index:05}-{}.jpg", "x".repeat(40)))
+            })
             .collect::<Vec<_>>();
         let list = PathListFile::create(&root.path().join("cache"), &sources).unwrap();
         let path = list.path().to_path_buf();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.ends_with('\0'));
-        let entries = text.strip_suffix('\0').unwrap().split('\0').collect::<Vec<_>>();
+        let entries = text
+            .strip_suffix('\0')
+            .unwrap()
+            .split('\0')
+            .collect::<Vec<_>>();
         assert_eq!(entries.len(), sources.len());
-        assert!(entries.iter().zip(&sources).all(|(entry, source)| Path::new(entry) == source));
+        assert!(entries
+            .iter()
+            .zip(&sources)
+            .all(|(entry, source)| Path::new(entry) == source));
         drop(list);
         assert!(!path.exists());
     }

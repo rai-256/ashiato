@@ -814,4 +814,137 @@ mod flow {
             assert!(!dir.exists(), "前の鍵の組が残った: {}", dir.display());
         }
     }
+
+    /// 鍵を置いて、暗号化を入れた設定で原本つきの完全を 1 回取る。
+    async fn encrypted_full(site: &Site) -> CompletedSet {
+        store_key(site);
+        take(site, &settings(site, true), SetKind::Full)
+            .await
+            .unwrap()
+    }
+
+    // 本物の pg_basebackup は入れ子のフォルダ（`base/1/…`）に何個もファイルを書く。暗号化した回でも取れる（review R89）
+    #[tokio::test]
+    async fn st31_local_enc_flow_nested_db_tree_is_encrypted() {
+        let site = site_with_originals().await;
+        site.tool_file("db_shape", "nested");
+
+        let set = encrypted_full(&site).await;
+
+        let dir = set_dir(&site, &set);
+        let key = encryption_key();
+        for (relative, body) in [
+            ("db/PG_VERSION", &b"17\n"[..]),
+            ("db/global/pg_control", b"control"),
+            ("db/base/1/1259", b"relation 1259"),
+            ("db/base/1/1260", b"relation 1260"),
+        ] {
+            assert_eq!(
+                decrypt_bytes(&dir.join(relative), &key).unwrap(),
+                body,
+                "{relative}"
+            );
+        }
+        assert_eq!(plaintext_files(&dir), Vec::<PathBuf>::new());
+    }
+
+    // 暗号化を切った後も、送り手は残っている暗号化した組を読める（最も新しい完全を印の欄だけの組と見ない。review R90）
+    #[tokio::test]
+    async fn st31_local_enc_flow_sender_reads_encrypted_sets_after_turning_off() {
+        let site = site_with_originals().await;
+        let full = encrypted_full(&site).await;
+
+        let config = site.config_for(Channel::Official, &settings(&site, false));
+
+        assert!(config.local_encryption.is_none());
+        assert!(!config.offsite.local_encryption);
+        let scan = scan_sets_with_key(&site.sets_dir(), config.offsite.local_key.as_ref()).unwrap();
+        let found = scan
+            .sets
+            .iter()
+            .find(|set| set.name == full.name)
+            .expect("暗号化した完全");
+        assert!(!found.metadata_only, "送り手が暗号化した完全を読めない");
+    }
+
+    // 暗号化した組でも、次の組の見込みは前の完全と共有する原本を数えない（review R93）
+    #[tokio::test]
+    async fn st31_local_enc_flow_next_set_estimate_reads_encrypted_sets() {
+        let site = site_with_originals().await;
+        encrypted_full(&site).await;
+        let config = site.config_for(Channel::Official, &settings(&site, true));
+
+        let parts = crate::backup::run::NextSetParts::measure(&config, &config.current_place());
+
+        assert_eq!(parts.unshared, 0, "前の完全の原本を共有しないと数えた");
+    }
+
+    // 組の置き場と状態の置き場が同じドライブなら、組と DB の平文の一時の写しの和で空きを比べる（review R94）
+    #[test]
+    fn st31_local_enc_flow_same_drive_room_needs_both_estimates() {
+        use crate::backup::plan::{GIB, MARGIN_BYTES};
+        use crate::backup::run::{DriveSpace, Room};
+        let free = MARGIN_BYTES + 15 * GIB;
+        let drive = DriveSpace {
+            total: 1000 * GIB,
+            free,
+        };
+        let room = |same_drive| Room {
+            estimate: 10 * GIB,
+            state_estimate: Some(8 * GIB),
+            drive,
+            state_drive: Some(drive),
+            same_drive,
+        };
+        // 別々のドライブなら、どちらも入る
+        assert!(room(false).fits(0));
+        // 同じドライブでは 18 GiB は 15 GiB に入らない
+        assert!(!room(true).fits(0));
+        // 状態の置き場のドライブで 3 GiB 空ければ入る
+        assert!(room(true).fits(3 * GIB));
+        // 暗号化しない回は組の見込みだけ
+        let plain = Room {
+            state_estimate: None,
+            ..room(true)
+        };
+        assert!(plain.fits(0));
+    }
+
+    // Scenario: 拠点内の回の空きが足りなければ、拠点外の一時の写しを消して拠点内の組を取る
+    #[tokio::test]
+    async fn st31_local_enc_flow_round_discards_offsite_staging_when_short_of_space() {
+        use crate::backup::plan::{GIB, MARGIN_BYTES};
+        use crate::backup::run::{DriveSpace, FailureReason};
+        let site = site_with_originals().await;
+        let first = encrypted_full(&site).await;
+        // 拠点外へ送るために解いた一時の写し（8 GiB に見える疎なファイル）
+        let staged = site.path("state/offsite/staging").join(first.name.as_str());
+        fs::create_dir_all(staged.join("db")).unwrap();
+        fs::write(staged.join("manifest.json"), b"{}").unwrap();
+        fs::File::create(staged.join("db/base.bin"))
+            .unwrap()
+            .set_len(8 * GIB)
+            .unwrap();
+        // 一時の写しを除けば足りる空き: 見込み（DB 2 つ分と原本）より 4 GiB 足りない
+        let db: i64 = sqlx::query_scalar("SELECT pg_database_size(current_database())")
+            .fetch_one(&site.pool)
+            .await
+            .unwrap();
+        let db = u64::try_from(db).unwrap();
+        *site.space.lock().unwrap() = DriveSpace {
+            total: 1000 * GIB,
+            free: MARGIN_BYTES + 2 * db + 4096 - 4 * GIB,
+        };
+        // 一時の写しが無ければ足りない（GIVEN の確かめ）
+        assert!(MARGIN_BYTES + 2 * db > site.space.lock().unwrap().free);
+
+        let result = take(&site, &settings(&site, true), SetKind::Full).await;
+
+        assert!(result.is_ok(), "{result:?}");
+        assert!(!staged.exists(), "拠点外の一時の写しが残った");
+        assert_ne!(
+            site.status().last_failure.map(|f| f.reason),
+            Some(FailureReason::NoSpace)
+        );
+    }
 }

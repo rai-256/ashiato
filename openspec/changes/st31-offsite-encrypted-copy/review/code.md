@@ -1496,6 +1496,7 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
   - 直に送る経路では、`backup` の後（区切りも全体も）に組のフォルダがまだあり、目録が読めることを確かめる。欠けていれば、写しを外して最新の完全へ移る（`source_unreadable` にしない）
   - 全体の写しのファイルの数と大きさを、送る前の `files_in` の一覧と照らす形でもよい
   - 印は、送っている途中で組を消す試験（上の包みの形）へ移す
+- 処置: fixed 15.1
 
 ## R87. 「拠点内の回の空きが足りなければ、拠点外の一時の写しを消して拠点内の組を取る」の「消して先に取る」が、ST30 の側に実装されていない。印の先の試験も、空き・ST30 の回・`no_space` のどれも見ていない
 - 成果物: crates/server/src/backup/run.rs / crates/server/src/offsite/sender.rs:1390〜1402 / openspec/changes/st31-offsite-encrypted-copy/specs/data-durability/spec.md:16・106〜110
@@ -1524,6 +1525,7 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 提案:
   - 足りない回で、空きに `offsite/staging` の大きさを足せば足りるなら、一時の写しを消して（送りは区切りの次から再開する）から取る（見込みに足すと二重に数える）
   - 印は ST30 の回を取る入口から通す試験（空きの見え方を差し込み、暗号化した組を解いた一時の写しを置いて 2:00 の回を起こす）へ移す
+- 処置: fixed 7.1
 
 ## R88. Task 15 の試験は、組のフォルダの中に作った区切りの写し（`.part-N`）を見ない。区切りを組のフォルダに写して送るように壊しても、`st31_send_` の 37 本は全部通る
 - 成果物: crates/server/src/offsite/sender.rs:681〜699・1823〜1941
@@ -1539,6 +1541,7 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
     - B3: 暗号化した組も直に送る
 - kind: technical
 - 提案: 試験の `inventory` は `files_in` を使わず、すべてのファイルを数える歩き方にする（`.part-` も含める）
+- 処置: fixed 15.1
 
 ## 手ごとの記録（5 回目）
 
@@ -1620,33 +1623,39 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 根拠: ASHIATO_BACKUP_ENCRYPT=true with the key present → pg_basebackup writes PG_VERSION, global/…, base/1/… → encrypting the 2nd file fails with AlreadyExists, or base/1/x fails with NotFound → MediaCopyFailed on every round, so no encrypted set is ever completed（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 6.1
 
 ## R90. After the user turns local encryption off, the off-site sender stops sending the newest full. It gets `local_key: local_encryption`, which is only Some while encryption is requested, not `local_read_key`. The latest full may still be encrypted, but `send_latest` scans with no key, sees that full as `metadata_only`, and filters it out. It then sends an older plaintext full, or nothing, and still reports success. Fix: give the sender `local_read_key`, the key that can read existing encrypted sets.
 - 成果物: crates/server/src/backup/run.rs:307
 - 根拠: Encrypted full F1 is taken → `backup-encrypt off` → the next rounds are incrementals on F1 → the sender's scan_sets_with_key(None) marks F1 metadata_only → send_latest picks an older plain full or nothing → off-site holds a stale copy while status shows ok（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 7.1
 
 ## R91. Before upload, `materialize_tree` decrypts the whole encrypted set into `state/offsite/staging`. It creates the folders with `fs::create_dir_all` and the files through `decrypt_file` (OpenOptions without mode 0600), so they get default permissions. Elsewhere in this change, plaintext staging uses `private_dir_builder` (0700) and `write_private`. Here the decrypted DB and media are readable by other local users for the whole upload, which can take hours. Fix: create the staging folders with 0700 or a private ACL, and open decrypted files with mode 0600, as `copy_if_present` does.
 - 成果物: crates/server/src/offsite/sender.rs:570
 - 根拠: Unix (or an inherited permissive ACL) with umask 022 → staging/<set>/db/* is world-readable plaintext during a multi-hour restic upload（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 7.1
 
 ## R92. In `offsite-key new --replace`, the plaintext key handoff is renamed into place before `write_settings` stores the new destination. If `write_settings` fails, the command returns early without deleting the handoff or restarting the service. On its next start the server imports the new key, which also changes the restic password, while the old repository URL is still configured. Fix: write the settings before placing the handoff, or delete the handoff when `write_settings` fails.
 - 成果物: crates/installer/src/main.rs:3846
 - 根拠: server.json cannot be written (locked or permission problem) → Err is returned and the plaintext handoff stays in settings → the next service restart imports the replacement key → sends go to the old repository with the wrong password (repo errors), and the user believes the replace failed（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 4.1
 
 ## R93. With encryption on, the predicted size of the next set is inflated. `NextSetParts::measure` reads sets with `sets_in(at)`, which scans without a key, so every encrypted set comes back `metadata_only`. The newly added filter `!s.metadata_only` then finds no latest full or incremental, and the estimate counts all originals as unshared. Fix: scan with `config.local_read_key` (as `sets_in_with_key` does).
 - 成果物: crates/server/src/backup/run.rs:1764
 - 根拠: Encrypted chain plus a large media folder → the space prediction assumes no previous full to share with → a false 'not enough space' warning or decision even though the hard-linked full needs far less（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 6.1
 
 ## R94. The free-space check for an encrypted round can pass with too little space. `ensure_room` checks the sets drive (the full estimate) and the state drive (the DB size for plaintext staging) separately. When the state folder and the sets folder are on the same drive, which is the default install, the round needs both amounts at once. The staging copy plus the encrypted copy can then fill the disk mid-round. Fix: when both paths are on the same drive, compare free space against the sum.
 - 成果物: crates/server/src/backup/run.rs:1823
 - 根拠: Default layout on C: with free space = estimate + DB size/2 → both separate checks pass → the plaintext staging DB plus the encrypted output run out of space while being written（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 6.1
