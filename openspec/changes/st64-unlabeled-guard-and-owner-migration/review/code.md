@@ -133,3 +133,49 @@
 - 根拠: `install_guard.rs` の `should_check` は `command == "install"` のときだけ真。`repair`（`main.rs:3680`）は秘密と役割を作り直した後に `main.rs:3774` で `install(…, "repair")` を呼ぶので、`main.rs:2760 verify_install_label` は何もせず `Ok(None)` を返す。続く `install` の中で、入っている版より新しい番号なら `main.rs:2789` の `VersionAction::Update` → `update_install` → `update_install_attempt`（`main.rs:1782`）→ `copy_program_files`（`main.rs:1866`）、サーバの実行ファイルが無ければ `main.rs:3003 copy_program_files` がインストーラの横の実行ファイル（ラベル無し）を Program Files へ写す。design の表（`design.md` の「repair・password・update-check | 掛けない | 実行ファイルを置き換えない」と「install … 実行ファイルを置き換える唯一のサブコマンド（P21）」）とコードがぶつかる。入る条件は `state::repair_allowed`（DB があり、設定か役割の完了記録が欠けている）で、その状態の PC で `install` を叩くと `verify_install_label` がラベルの理由で止める（`main.rs:2760` は `RepairRequired` の判定 `main.rs:2819` より前）。repair の案内（`state::repair_message`）に従って同じ zip で `repair` を叩けば入る。2026-11-19 の「PR の組み立てが本人の PC に入った」と同じ形が、抜け道の引数無しで残る（確かさ 3。Windows のサービスを触るので走らせていない）
 - kind: conflict
 - 提案: `repair` が `install` を呼ぶ前に `verify_install_label(…, "install")` と同じ確かめを掛ける（実行ファイルを置き換える経路に守りを付ける）か、`repair` の中の `install` では実行ファイルを写さない・更新しないようにする。どちらにしても design の表の repair の行を実際の振る舞いに合わせ、spec の「repair は確かめない」の Scenario を見直す
+
+## /code-review（e487f5b..44d2d73）
+
+見た: Claude Code の組み込みの `/code-review`（7 件）。写しは scripts/code_review_record.py
+
+## R12. `apply` checks the new signature file only against the public key derived from `ASHIATO_LABEL_KEY`. That check always passes. Nothing compares the key with the `.pub` files in the number's commit (`tools/release/label-keys`), and those are the only keys the exe's build.rs embeds. `check_label_key_commit` would make that comparison, but it runs only in `plan`, and the plan job never receives `ASHIATO_LABEL_KEY` (check-guards.sh forbids it), so it returns early every time. Fix: in `apply`, extract the tag commit's tree and run `check_label_key_commit` (or compare `label_public_file` with the commit's `.pub` files) before signing and uploading.
+- 成果物: tools/release/label.sh:425
+- 根拠: The secret is rotated, or the commit holds a different `.pub`. `label.sh apply official 0.3.0` signs, self-verifies and publishes `ashiato-label-0.3.0-build.sig`. On every user PC, `install` and the collector's startup guard return `UntrustedKey`: the installer refuses to install over the existing version, and the collector exits on every launch.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R13. `update` downloads the label signature and writes it next to the new exe without verifying it, either against the downloaded exe's SHA-256 or against the embedded keys. It then hands off to the new version. docs/collector-setup.md says the opposite: `update` checks the signature and does not swap if it doesn't match. The asset is also downloaded with no digest check. Fix: before `extract_zip` and the handoff, call `label_keys::verify_label_signature` on the signature bytes, the number, `ashiato-collector-windows.exe` and the SHA-256 of the extracted exe, and abort without swapping on failure.
+- 成果物: crates/collector-windows/src/update_apply.rs:486
+- 根拠: A release has a signature that doesn't match the zip, or was made with a key this build doesn't know. The user runs `update`: the old collector stops, the new one hits `guard_official_startup`, logs `unlabeled_build` and calls `exit(1)`. The swap is already done, so the PC stops collecting until someone steps in, despite the docs.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R14. `update` on the dev channel now never swaps. A label signature is created only by `label.sh apply` (official/beta). Nightly dev releases have no `ashiato-label-<ver>-build.sig`, so `select_label_signature_asset` returns `None` and the function prints 'no signature file' and returns. The dev exe skips the label check at startup anyway (`should_verify` is Official only), so the signature isn't needed. Fix: require the signature only when `channel == Channel::Official`, or skip this step on Dev.
+- 成果物: crates/collector-windows/src/update_apply.rs:467
+- 根拠: On a PC running a dev build (`0.x.y-dev.N`), `ashiato-collector-windows.exe update` → after 'y', the zip download and digest check succeed, then it prints 「署名ファイル … が公開リリースに無いため、入れ替えません」 and never updates.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R15. With `--test-build`, the version in `ASHIATO_BUILD_VERSION` goes straight to `label-key.sh sign`. But `sign` accepts only `^[0-9]+\.[0-9]+\.[0-9]+$` (`check_number`). It also looks for `ashiato-collector-windows.exe` inside the collector zip, while a dev build's zip holds `ashiato-collector-windows-dev.exe` (build.sh `archive_collector`). CI builds dev test zips (`0.0.2-dev.20261115:dev-old`, `0.0.3-dev.20261116:dev-new`) through this path, so the build dies here. Fix: skip signing for dev versions, or make `sign` / `zip_file` accept the dev version format and the dev exe name.
+- 成果物: tools/release/package.sh:30
+- 根拠: `package-windows` job on a PR that misses the cache → `ASHIATO_BUILD_VERSION=0.0.2-dev.20261115 tools/release/package.sh windows … --test-build` → `NG: 番号の形が違う: 0.0.2-dev.20261115` (and if that passed, `zip に ashiato-collector-windows.exe が無い`) → `set -e` stops the step, and the dev-old/dev-new test zips and everything downstream (owner-migration-windows etc.) fail.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R16. The guard decides whether a directory is the official default by comparing `state_dir == LOCALAPPDATA/ashiato/collector` with `Path` equality. NTFS treats different spellings of the same directory as one, but `Path` equality does not: case differences, `..`, 8.3 short names and junctions all compare as different. So an unlabeled official build pointed at the official data by such a path skips the label check. Fix: canonicalize both sides (e.g. `std::fs::canonicalize` / `dunce`) and compare case-insensitively, or make the decision independent of the state_dir spelling.
+- 成果物: crates/collector-windows/src/label_guard.rs:200
+- 根拠: Run `ASHIATO_CONFIG_FROM_ENV=1 ASHIATO_STATE_DIR=C:\Users\u\AppData\Local\Ashiato\Collector` or `...\ashiato\collector\..\collector`, or put an ASHIATO_STATE_DIR with different case in the startup script → `should_verify` returns false → an unlabeled exe starts collecting and writes to the same official state.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R17. `track` / `track_in_tx` take `user_id`, `device_id` and `id` from the rejected item's untrusted JSON body as written, and insert one row per content hash. For heartbeat, drops and media_missing, permanent reasons such as malformed are recorded too. A row without a readable `id` is keyed by content hash, but the cleanup on acceptance deletes by the `id` key, so that row is never deleted. Fix: add a cap or retention period (e.g. by `last_rejected_at`), skip rows whose key can never be cleaned up, and check `user_id` against the authenticated caller.
+- 成果物: crates/server/src/rejected_item.rs:666
+- 根拠: A holder of the collector API key keeps POSTing malformed `/heartbeat` items with slightly different content and arbitrary `user_id`/`device_id` values → `core.rejected_item` grows without bound. `last-received` keeps showing other users and devices as 「まだ（断った記録が残っている）」.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R18. The signed message is only the bytes before the `signature` line. The parser still accepts lines after it, unsigned, as long as they aren't duplicates. Any line with a known prefix can also have no trailing newline, and a missing newline isn't rejected either. That differs from the shell verifier (`label-key.sh verify` requires exactly 9 lines). Fix: reject any line after `signature`, and require the file to end with `signature ...\n`.
+- 成果物: crates/update-check/src/lib.rs:87
+- 根拠: Appending an unsigned line after `signature …` (e.g. a future field, or a line with a known prefix but a different value) still passes `verify_label_signature`. The Rust and shell verifiers disagree on the same file, and a later format change could open a signature bypass.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
