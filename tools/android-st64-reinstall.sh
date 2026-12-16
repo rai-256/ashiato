@@ -8,6 +8,7 @@ pkg=dev.ashiato.collector
 runner=dev.ashiato.collector.test/androidx.test.runner.AndroidJUnitRunner
 work=""
 started=0
+srv_pid=""
 
 die() { echo "error: $*" >&2; exit 1; }
 # エミュレータの起動と待ちは CH10 の共有の部品（端末が現れない・起動の途中で終わる経路で無期限に待たない）
@@ -18,6 +19,7 @@ cleanup() {
     timeout "${ASHIATO_ADB_CALL_TIMEOUT:-10}" adb -s "$serial" emu kill >/dev/null 2>&1 || true
     emu_stop_own
   fi
+  if [[ -n "$srv_pid" ]]; then kill "$srv_pid" 2>/dev/null || true; fi
   [[ -z "$work" ]] || rm -rf "$work"
 }
 trap cleanup EXIT
@@ -65,11 +67,12 @@ start_emulator() {
   emu_wait_boot "$serial" || exit 1
 }
 
+api_token="${ASHIATO_API_TOKEN:-${API_TOKEN:-test}}"
+
 build_apks() {
-  local old_version new_version api_token user_id
+  local old_version new_version user_id
   old_version="$($root/tools/release/version.sh source)"
   new_version="$($root/tools/release/version.sh major).1.0"
-  api_token="${ASHIATO_API_TOKEN:-${API_TOKEN:-test}}"
   user_id="${ASHIATO_USER_ID:-00000000-0000-0000-0000-000000000000}"
   (cd "$root/collector-android" && ASHIATO_BUILD_VERSION="$old_version" ./gradlew --no-daemon --no-build-cache --no-configuration-cache -q \
     -Pashiato.baseUrl=http://127.0.0.1:18787 -Pashiato.apiToken="$api_token" -Pashiato.userId="$user_id" :app:assembleDebug)
@@ -84,11 +87,36 @@ build_apks() {
     --ks-pass "pass:$password" --key-pass "pass:$password" --ks-key-alias st64 --out "$work/official.apk" "$unsigned" >/dev/null
 }
 
-last_received() {
+server_bin() {
   local server="${ASHIATO_SERVER_BIN:-}"
   if [[ -z "$server" ]]; then server="$(command -v ashiato-server || true)"; fi
-  [[ -n "$server" ]] || server="$root/target/debug/ashiato-server"
+  if [[ -z "$server" ]]; then
+    (cd "$root" && cargo build -q -p ashiato-server --bin ashiato-server)
+    server="$root/target/debug/ashiato-server"
+  fi
   [[ -x "$server" ]] || die 'ashiato-server が無い（ASHIATO_SERVER_BIN または PATH で指定する）'
+  printf '%s\n' "$server"
+}
+
+# 端末の 127.0.0.1:18787 を、手元のサーバ（BIND）へ繋ぐ。移行はサーバが当てないのでここで当てる（使い捨ての DB）
+start_server() {
+  local server bind
+  server="$(server_bin)"
+  bind="${BIND:?BIND（手元のサーバの待ち受け）が無い}"
+  [[ -n "${DATABASE_OWNER_URL:-}" ]] || die 'DATABASE_OWNER_URL が無い'
+  MIGRATE_BACKUP=off DATABASE_OWNER_URL="$DATABASE_OWNER_URL" "$server" migrate >/dev/null
+  ASHIATO_BACKUP=off API_TOKEN="$api_token" \
+    env -u POSTGRES_PASSWORD -u OWNER_DB_PASSWORD -u DATABASE_OWNER_URL "$server" >"$work/server.log" 2>&1 &
+  srv_pid=$!
+  # timing-ok: 60 回 × 1 秒で、混雑時に長くなる側へだけ外れる起動待ち
+  for _ in $(seq 1 60); do curl -sf "http://$bind/healthz" >/dev/null && break; sleep 1; done
+  curl -sf "http://$bind/healthz" >/dev/null || { tail -20 "$work/server.log" >&2; die '手元のサーバが起動しない'; }
+  adb -s "$serial" reverse tcp:18787 "tcp:${bind##*:}" >/dev/null
+}
+
+last_received() {
+  local server
+  server="$(server_bin)"
   [[ -n "${DATABASE_OWNER_URL:-}" ]] || die 'DATABASE_OWNER_URL が無い'
   DATABASE_OWNER_URL="$DATABASE_OWNER_URL" "$server" last-received
 }
@@ -97,6 +125,7 @@ rehearse() {
   work="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-st64-reinstall.XXXXXX")"
   export ANDROID_SERIAL="$serial"
   start_emulator
+  start_server
   build_apks
   adb -s "$serial" uninstall "$pkg" >/dev/null 2>&1 || true
   adb -s "$serial" install "$work/debug.apk" >/dev/null
