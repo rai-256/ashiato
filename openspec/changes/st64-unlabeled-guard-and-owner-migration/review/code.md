@@ -47,6 +47,7 @@
 - kind: technical
 - 提案: 秒（か `Duration`）で `now - created <= Duration::minutes(10)` と比べ、10 分 1 秒前が `まだ` になる試験を足す
 - 処置: fixed 10.2
+- 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 
 ## R2. 端末の時計が進んでいると、届かなくなった後も `追いついた` が出続け、手順書どおりに携帯を消すと未送信が戻らない
 - 成果物: crates/server/src/lib.rs:822-848 / docs/owner-migration.md §4
@@ -55,6 +56,7 @@
 - loss: discarded
 - 提案: 作られた時刻が今より先（数分の許しを越える）なら `判定できない` にする。少なくとも届いた時刻（`ingest_time`）が今から 10 分以内であることも条件にする。どちらも試験を足す
 - 処置: fixed D25 仮
+- 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 
 ## R3. 手順書の 1 段目「移す前に `ashiato-setup.exe last-received` を控える」は、本人の 0.1.x のサーバでは走らない
 - 成果物: docs/owner-migration.md:7（§1-1）/ crates/installer/src/main.rs:3869-3880 / tools/release/owner-migration-rehearsal.sh
@@ -62,6 +64,7 @@
 - kind: technical
 - 提案: §1-1 を 0.1.x で取れる控え（記録の件数・バックアップ）に替え、`last-received` はサーバを移した後（§2 の後）に置く。予行の台本でサーバを移した後に `last-received` を 1 回呼ぶ
 - 処置: fixed 11.1
+- 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 
 ## R4. `label-guard-install.sh` は、Scenario 4 件の THEN を観測していない（網に繋がない・別の番号・何も書かない・どの起動の引数でも）
 - 成果物: tools/release/label-guard-install.sh:116-121,131,160-170 / .github/workflows/ci.yml:856-866
@@ -74,6 +77,7 @@
 - kind: technical
 - 提案: 否定の場合はコンソールの出力に `ラベルを一度も付けていない組み立ては` と理由の語（無い / 合わない）があることまで見る。「別の番号」は試験の鍵で別の番号の正しい署名ファイルを作り、名前だけを変えて置く。「網に繋がない」は `--block-outbound` の塞ぎの下で走らせ、記録を見る。「何も書かない」はプログラムの置き場・状態の置き場・`sc query` の前後を比べる
 - 処置: fixed 6.2
+- 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 
 ## R5. PC の収集アプリの「署名ファイルが通れば、いつもどおり収集を始める」は、収集を始めたことを観測していない
 - 成果物: crates/collector-windows/tests/st64_label_guard.rs:186-199 / crates/collector-windows/src/main.rs:16
@@ -81,6 +85,7 @@
 - kind: technical
 - 提案: 署名ファイルが通る場合に、収集の始まりの印（ログの行・未送信の置き場ができる・送り先への要求）を見る。印の無い起動（`--config-from-env` 無し）の 1 本を足す
 - 処置: fixed 7.1
+- 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 
 ## R6. PC の収集アプリの守りは置き場を字面で比べるので、`..` を含む置き場の指定や `LOCALAPPDATA` の無い起動で外れる
 - 成果物: crates/collector-windows/src/label_guard.rs:10-13 / crates/collector-windows/src/main.rs:92-110
@@ -88,6 +93,7 @@
 - kind: technical
 - 提案: 比べる前に両方を正規化する（Windows では `std::fs::canonicalize` か、`..` を解いて大文字小文字を区別しない比較）。`LOCALAPPDATA` が読めない正式版は止まる側に倒す。`..` を含む指定の試験を足す
 - 処置: fixed 7.1
+- 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 
 ## R7. `check-guards.sh workflows` は `toJSON(secrets)` を見逃し、PC の署名の鍵が取り下げの手順にも渡る形を通す
 - 成果物: tools/release/check-guards.sh:567-578 / .github/workflows/label.yml
@@ -95,6 +101,7 @@
 - kind: technical
 - 提案: 全部の workflow で `toJSON(secrets)` と `secrets: inherit` を落とす植え付けを `--self-test` に足し、検査に加える
 - 処置: fixed 3.1
+- 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 
 ## R8. 携帯の入れ直しの予行の `--self-test` は、実地の判定を何も試していない（1 分・5 分・重なりの閾値を消しても緑）
 - 成果物: tools/android-st64-reinstall.sh:26-52,157-158,272 / tasks.md 13.1
@@ -103,6 +110,7 @@
 - kind: technical
 - 提案: 実地の判定を関数に分け、`--self-test` で欠けた出力・閾値を越えた測りの値を食わせて落ちることを見る
 - 処置: fixed 13.1
+- 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 
 ## R9. 共有の署名の材料の「番号違い」「SHA-256 違い」は署名も壊れており、番号と SHA-256 の比較を独立に固定していない
 - 成果物: docs/contracts/label-sig-vectors.json / tools/release/label-key.sh:73-95
@@ -110,6 +118,7 @@
 - kind: technical
 - 提案: 材料に「署名は正しいが、期待する番号（実行ファイルの SHA-256）が違う」の 2 件を足す（`number`・`sha256` の欄だけを変える）。両方の試験で当てる
 - 処置: fixed 2.1
+- 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 
 ## R10. インストーラの `last-received` の試験は、昇格の命令を見ていない
 - 成果物: crates/installer/src/main.rs:4446-4453（`st64_setup_last_received_builds_server_command`）/ main.rs:3862-3864
@@ -117,6 +126,7 @@
 - kind: technical
 - 提案: 昇格の命令を組む部分を純粋な関数に出し、`last-received --elevated` を組むことを試験で見る
 - 処置: fixed 10.2
+- 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 
 ## code-verify の結論
 - 結論: 不一致（10 件。R1〜R10）。申告の検証コマンドは全部 rc=0 で通るが、Scenario の主張や本人の決定を観測していないもの（R1・R4・R5・R7〜R10）と、隙間（R2 は消した記録を復元できない型、R3 は手順書の 1 段目が本人のサーバで走らない、R6 は守りが外れる置き場の指定）がある
@@ -145,6 +155,7 @@
 - kind: conflict
 - 提案: `repair` が `install` を呼ぶ前に `verify_install_label(…, "install")` と同じ確かめを掛ける（実行ファイルを置き換える経路に守りを付ける）か、`repair` の中の `install` では実行ファイルを写さない・更新しないようにする。どちらにしても design の表の repair の行を実際の振る舞いに合わせ、spec の「repair は確かめない」の Scenario を見直す
 - 処置: fixed D26 仮
+- 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 
 ## /code-review（e487f5b..44d2d73）
 
@@ -156,6 +167,7 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: rejected: `apply` は書く前に `( plan move "$label" "$number" )`（tools/release/label.sh:367）を同じ環境で走らせ、移動の step には `ASHIATO_LABEL_KEY` が渡る（.github/workflows/label.yml:94）ので、plan の中の `check_label_key_commit "$tree"`（tools/release/label.sh:222）は鍵を持って走り、番号の commit の `tools/release/label-keys/*.pub` と比べる（「plan の job だけで走り、いつも早く返る」は誤り）。`tools/release/label.sh --self-test` は rc=0 で、その Scenario「番号の commit が今の署名の鍵の公開鍵を持たなければ、何も書かずに止まる」が別の鍵で `apply` を走らせ「今の署名の鍵を知らない」で止まり配布元へ書かないことを見ている。222 行の呼び出しを `:` で外すと、同じ self-test がその Scenario で落ちた（rc=1）
+- 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 
 ## R13. `update` downloads the label signature and writes it next to the new exe without verifying it, either against the downloaded exe's SHA-256 or against the embedded keys. It then hands off to the new version. docs/collector-setup.md says the opposite: `update` checks the signature and does not swap if it doesn't match. The asset is also downloaded with no digest check. Fix: before `extract_zip` and the handoff, call `label_keys::verify_label_signature` on the signature bytes, the number, `ashiato-collector-windows.exe` and the SHA-256 of the extracted exe, and abort without swapping on failure.
 - 成果物: crates/collector-windows/src/update_apply.rs:486
@@ -163,6 +175,7 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: rejected: 正典の spec（specs/distribution/spec.md:271）と D7 が「署名ファイルが合うかは新しい版が自分の起動の確かめで決め、…前の版へ戻す（今動いている版の鍵では確かめない。鍵を替えた後の版へも入れ替えられる）」と決めている。今の版の組み込み鍵で確かめると、鍵を替えた後の版へ入れ替えられなくなる。「入れ替えた後に PC が収集を止めたままになる」も起きない: 新しい版が守りで止まり生存信号を書かなければ、`update` が前の版を起こし直す（crates/collector-windows/src/update_apply.rs:238 の `spawn_previous_collector`。`cargo test -p ashiato-collector-windows --test st58_pc_update` の `st58_pc_update_rollback_keeps_outbox_rows_of_both_versions` が Scenario「署名ファイルの合わない新しい版は起きず、前の版の署名ファイルで前の版が起き直す」を固定。20 本 ok）。食い違っていたのは文書 docs/collector-setup.md:78 の「自分で取得して確かめます」で、spec に合わせて直した（新しい版が起動のときに確かめ、合わなければ前の版へ戻す）
+- 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 
 ## R14. `update` on the dev channel now never swaps. A label signature is created only by `label.sh apply` (official/beta). Nightly dev releases have no `ashiato-label-<ver>-build.sig`, so `select_label_signature_asset` returns `None` and the function prints 'no signature file' and returns. The dev exe skips the label check at startup anyway (`should_verify` is Official only), so the signature isn't needed. Fix: require the signature only when `channel == Channel::Official`, or skip this step on Dev.
 - 成果物: crates/collector-windows/src/update_apply.rs:467
@@ -170,6 +183,7 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 8.1
+- 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 
 ## R15. With `--test-build`, the version in `ASHIATO_BUILD_VERSION` goes straight to `label-key.sh sign`. But `sign` accepts only `^[0-9]+\.[0-9]+\.[0-9]+$` (`check_number`). It also looks for `ashiato-collector-windows.exe` inside the collector zip, while a dev build's zip holds `ashiato-collector-windows-dev.exe` (build.sh `archive_collector`). CI builds dev test zips (`0.0.2-dev.20261115:dev-old`, `0.0.3-dev.20261116:dev-new`) through this path, so the build dies here. Fix: skip signing for dev versions, or make `sign` / `zip_file` accept the dev version format and the dev exe name.
 - 成果物: tools/release/package.sh:30
@@ -177,6 +191,7 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 4.1
+- 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 
 ## R16. The guard decides whether a directory is the official default by comparing `state_dir == LOCALAPPDATA/ashiato/collector` with `Path` equality. NTFS treats different spellings of the same directory as one, but `Path` equality does not: case differences, `..`, 8.3 short names and junctions all compare as different. So an unlabeled official build pointed at the official data by such a path skips the label check. Fix: canonicalize both sides (e.g. `std::fs::canonicalize` / `dunce`) and compare case-insensitively, or make the decision independent of the state_dir spelling.
 - 成果物: crates/collector-windows/src/label_guard.rs:200
@@ -184,6 +199,7 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 7.1
+- 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 
 ## R17. `track` / `track_in_tx` take `user_id`, `device_id` and `id` from the rejected item's untrusted JSON body as written, and insert one row per content hash. For heartbeat, drops and media_missing, permanent reasons such as malformed are recorded too. A row without a readable `id` is keyed by content hash, but the cleanup on acceptance deletes by the `id` key, so that row is never deleted. Fix: add a cap or retention period (e.g. by `last_rejected_at`), skip rows whose key can never be cleaned up, and check `user_id` against the authenticated caller.
 - 成果物: crates/server/src/rejected_item.rs:666
@@ -191,6 +207,7 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: rejected: 上限・保持期間で控えを消すのは D23（仮）が退けている（携帯に残っている記録の控えも消えて `追いついた` を誤って出す。design.md の D23）。鍵の読めない控えを消えないものとして控え、判定に入れないのは D21（仮）の決定で、`last-received` は「判定に入れない控え」の 1 行に件数を出すだけ（他人の端末の判定は止めない。`st64_last_received_unknown_id_does_not_block`・`st64_last_received_unknown_device_does_not_block` が固定）。`user_id` を呼び手と照らす口は無い: 収集アプリの API キーの呼び手は利用者を持たない（crates/server/src/web_session.rs:54 の `Caller::ApiToken`）、受け付ける記録も本文の `user_id` をそのまま使う（crates/server/src/ingest.rs:22）。同じキーの持ち主は、控えを使わずとも受け付けられる記録（`id` を毎回替える）で表を際限なく増やせるので、控えの表は新しい能力を足さない
+- 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 
 ## R18. The signed message is only the bytes before the `signature` line. The parser still accepts lines after it, unsigned, as long as they aren't duplicates. Any line with a known prefix can also have no trailing newline, and a missing newline isn't rejected either. That differs from the shell verifier (`label-key.sh verify` requires exactly 9 lines). Fix: reject any line after `signature`, and require the file to end with `signature ...\n`.
 - 成果物: crates/update-check/src/lib.rs:87
@@ -198,3 +215,4 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 1.1
+- 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
