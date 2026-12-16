@@ -122,6 +122,14 @@ mod tests {
         markers.pg_version = true;
         assert!(!install_guard::should_check("uninstall", "0.1.0", markers));
     }
+    // 読めない・無い・合わないのどれでも、断る文言は D5 の形（版・定型文・理由）（review/code.md R25）
+    #[test]
+    fn st64_guard_refusal_message_has_version_fixed_text_and_reason() {
+        assert_eq!(
+            install_guard::refusal_message("0.1.0", "ashiato-server.exe を読めない: 見つからない"),
+            "正式版 0.1.0 は入りませんでした。ラベルを一度も付けていない組み立ては、正式版の上に入れません。理由: ashiato-server.exe を読めない: 見つからない"
+        );
+    }
     #[test]
     fn st64_guard_searches_setup_directory_before_downloads() {
         let candidates = install_guard::signature_candidates(

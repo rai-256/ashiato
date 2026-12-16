@@ -1017,6 +1017,8 @@ jobs:
       - run: ./tools/release/number.sh --self-test
       - run: ./tools/release/check-guards.sh --self-test
       - run: ./tools/release/package.sh --self-test
+      # ST64: 試験の zip の署名ファイルを展開した置き場へ写す部品と、それを呼ぶ台本の揃い（review/code.md R19）
+      - run: bash ./tools/release/test-label-env.sh --self-test
       # ST55: install-windows の確かめの部品と、--list の全部が実地の確かめに印を持つこと（D24。Windows の実地は install-windows）
       - run: ./tools/release/install-check.sh --self-test
       - run: ./tools/release/update-check-install.sh --self-test

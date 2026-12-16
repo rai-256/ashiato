@@ -30,7 +30,7 @@ make_key() {
 
 zip_file() {
   local zip="$1" name="$2" entry
-  entry="$(/usr/bin/zipinfo -1 "$zip" | awk -v n="$name" '$0 == n || $0 ~ ("/" n "$") { print; exit }')"
+  entry="$(/usr/bin/unzip -Z1 "$zip" | awk -v n="$name" '$0 == n || $0 ~ ("/" n "$") { print; exit }')"
   [[ -n "$entry" ]] || die "$(basename "$zip") に $name が無い"
   /usr/bin/unzip -p "$zip" "$entry"
 }

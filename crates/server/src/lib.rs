@@ -702,8 +702,7 @@ async fn last_received_report_conn(
 ) -> Result<Vec<serde_json::Value>, sqlx::Error> {
     let mut report = Vec::new();
     let events: Vec<LastReceivedRow> = sqlx::query_as(
-        "SELECT user_id, device_id, logical_source, max(ingest_time),
-                (array_agg(event_time ORDER BY event_time DESC, ingest_time DESC))[1]
+        "SELECT user_id, device_id, logical_source, max(ingest_time), max(event_time)
            FROM core.event
           GROUP BY user_id, device_id, logical_source
           ORDER BY user_id, device_id, logical_source",

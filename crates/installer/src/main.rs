@@ -2710,25 +2710,32 @@ fn verify_install_label(
         .find(|path| path.is_file())
         .cloned()
         .ok_or_else(|| {
-            format!(
-                "正式版 {version} は入りませんでした。ラベルを一度も付けていない組み立ては、正式版の上に入れません。理由: 署名ファイルが無い（{}）。配布元から zip と一緒に {} を落としてください",
-                install_guard::signature_name(version),
-                install_guard::signature_name(version),
+            install_guard::refusal_message(
+                version,
+                &format!(
+                    "署名ファイルが無い（{}）。配布元から zip と一緒に {} を落としてください",
+                    install_guard::signature_name(version),
+                    install_guard::signature_name(version),
+                ),
             )
         })?;
-    let signature_bytes =
-        fs::read(&signature).map_err(|error| format!("署名ファイルを読めない: {error}"))?;
+    let signature_bytes = fs::read(&signature).map_err(|error| {
+        install_guard::refusal_message(version, &format!("署名ファイルを読めない: {error}"))
+    })?;
     for name in [
         "ashiato-setup.exe",
         "ashiato-server.exe",
         "ashiato-updater.exe",
     ] {
-        let digest = executable_sha256(&source.join(name))?;
+        // 読めないときも D5 の形（版・定型文・理由）で断る（review/code.md R25）
+        let digest = executable_sha256(&source.join(name))
+            .map_err(|error| install_guard::refusal_message(version, &error))?;
         if let Err(error) =
             label_keys::verify_label_signature(&signature_bytes, version, name, &digest)
         {
-            return Err(format!(
-                "正式版 {version} は入りませんでした。ラベルを一度も付けていない組み立ては、正式版の上に入れません。理由: 合わない（{name}: {error}）"
+            return Err(install_guard::refusal_message(
+                version,
+                &format!("合わない（{name}: {error}）"),
             ));
         }
     }
@@ -3686,7 +3693,7 @@ fn repair(
     let state_root = PathBuf::from(layout.state_dir);
     let settings = commands::settings_path(layout);
     let owner_settings = commands::owner_settings_path(layout);
-    if !state::repair_allowed(
+    let allowed = state::repair_allowed(
         present(&Path::new(layout.db_dir).join("PG_VERSION")),
         present(&settings) && present(&owner_settings),
         present(
@@ -3694,14 +3701,42 @@ fn repair(
                 .join("settings")
                 .join(".installer-roles-complete"),
         ),
-    ) {
+    );
+    repair_in_order(
+        allowed,
+        || verify_install_label(layout, profile, downloads, "repair").map(|_| ()),
+        || repair_rewrite(layout, profile, downloads, trace),
+    )
+}
+
+/// repair の入口の順（review/code.md R23。design D26（仮））。要るかを見て、署名ファイルを確かめ、
+/// 通ったときだけサービスを止めて秘密を作り直す（`rewrite`）。repair は最後に install を呼び実行ファイルを
+/// 置き換えうるので、確かめは何かを書き換える前に置く。
+fn repair_in_order(
+    allowed: bool,
+    verify: impl FnOnce() -> Result<(), String>,
+    rewrite: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    if !allowed {
         return Err(
             "repair は要りません。インストールを走らせ直すか password を使ってください。".into(),
         );
     }
-    // repair は最後に install を呼び実行ファイルを置き換えうるので、サービスを止める・秘密を作り直す前に
-    // install と同じ署名ファイルの確かめを掛ける（review/code.md R11。design D26（仮））
-    verify_install_label(layout, profile, downloads, "repair")?;
+    verify()?;
+    rewrite()
+}
+
+/// repair の書き換えの段（サービスの停止・秘密の作り直し・役割の作り直し・install）。
+/// `repair_in_order` が確かめの後にだけ呼ぶ。
+fn repair_rewrite(
+    layout: &layout::Layout,
+    profile: &str,
+    downloads: &str,
+    trace: bool,
+) -> Result<(), String> {
+    let state_root = PathBuf::from(layout.state_dir);
+    let settings = commands::settings_path(layout);
+    let owner_settings = commands::owner_settings_path(layout);
     // PostgreSQL は SSPI の利用者名を ANSI のコード頁のバイト列で受け取る（D9）。表せない名前なら、
     // サービスを止める・一時の書きを足す前に止まる（review/code.md R2）
     let ident_bytes = temporary_ident_bytes()?;
@@ -3946,6 +3981,59 @@ fn run_command(command: &str, refs: &[&str]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    // Scenario: 修復は、実行ファイルを置き換えうるので署名ファイルを確かめる
+    // 確かめが落ちたら、サービスの停止・秘密の作り直し（rewrite）を呼ばずに止まる（review/code.md R23。D26（仮））
+    #[test]
+    fn st64_guard_repair_stops_before_rewriting_when_signature_fails() {
+        let mut rewritten = false;
+        let result = super::repair_in_order(
+            true,
+            || {
+                Err(super::install_guard::refusal_message(
+                    "0.1.0",
+                    "署名ファイルが無い",
+                ))
+            },
+            || {
+                rewritten = true;
+                Ok(())
+            },
+        );
+        let error = result.expect_err("確かめが落ちたら repair は止まる");
+        assert!(
+            error.starts_with("正式版 0.1.0 は入りませんでした。"),
+            "{error}"
+        );
+        assert!(!rewritten, "確かめが落ちたのに秘密を作り直した");
+    }
+    #[test]
+    fn st64_guard_repair_rewrites_after_signature_passes() {
+        let order = std::cell::RefCell::new(Vec::new());
+        super::repair_in_order(
+            true,
+            || {
+                order.borrow_mut().push("verify");
+                Ok(())
+            },
+            || {
+                order.borrow_mut().push("rewrite");
+                Ok(())
+            },
+        )
+        .expect("確かめが通れば repair は進む");
+        assert_eq!(order.into_inner(), ["verify", "rewrite"]);
+    }
+    #[test]
+    fn st64_guard_repair_not_needed_checks_nothing() {
+        let result = super::repair_in_order(
+            false,
+            || panic!("要らない repair は確かめない"),
+            || panic!("要らない repair は書き換えない"),
+        );
+        assert!(result
+            .expect_err("要らない")
+            .starts_with("repair は要りません"));
+    }
     use super::{
         expand_downloads_shell_folder, postgres_url_role, reg_query_value, run_detached, Duration,
         Instant, SetupCommand,

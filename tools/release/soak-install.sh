@@ -391,6 +391,7 @@ soak_remove_outbound_rule() {
 soak_install_server() {
   local archive="$1" work="$2" setup setup_native profile_args=()
   unzip -q "$archive" -d "$work/server" || die '配るサーバの zip を開けない'
+  place_test_label_signature "$archive" "$work/server" || die '試験の署名ファイルをインストーラの横に置けない'
   setup="$work/server/ashiato-setup.exe"
   [[ -f "$setup" ]] || die '配るサーバの zip にインストーラが無い'
   setup_native="$(soak_native_path "$setup")"
@@ -547,6 +548,9 @@ $SOAK_STATE_DIR/settings/owner.json"
   soak_start="$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)"
   soak_record_log_baselines "$work"
   unzip -q "$collector_zip" -d "$work/collector" || die '配る PC の収集アプリの zip を開けない'
+  # PC の収集アプリは正式版の置き場で起きると、何も入っていない PC でも自分の横の署名ファイルを確かめる（D6（仮））。
+  # 試験の zip の署名ファイルを実行ファイルの横に置く（review/code.md R19・D8）
+  place_test_label_signature "$collector_zip" "$work/collector" || die '試験の署名ファイルを PC の収集アプリの横に置けない'
   collector="$work/collector/ashiato-collector-windows.exe"
   [[ -f "$collector" ]] || die '配る PC の収集アプリの zip に実行ファイルが無い'
   collector_native="$(soak_native_path "$collector")"

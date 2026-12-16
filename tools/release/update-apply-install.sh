@@ -237,6 +237,8 @@ install_zip() {
   use_test_label_key_for "$archive" || die '試験の公開鍵を試験の zip に渡せない'
   unzip -q "$archive" -d "$destination"
   [[ -x "$destination/ashiato-setup.exe" || -f "$destination/ashiato-setup.exe" ]] || die 'zip にインストーラが無い'
+  # 2 回目からは「入っている」PC へ入れるので、試験の zip の署名ファイルをインストーラの横に置く（review/code.md R19）
+  place_test_label_signature "$archive" "$destination" || die '試験の署名ファイルをインストーラの横に置けない'
   printf '%s\n%s\n' 'st58-test-password-012345' 'st58-test-password-012345' |
     env "$@" "$destination/ashiato-setup.exe" "$action" >"$output" 2>&1
 }

@@ -6,6 +6,8 @@ use std::{env, path::Path};
 const STAMP_SOURCES: &[&str] = &[
     "crates/collector-windows",
     "crates/build-stamp",
+    // 焼き込むラベルの公開鍵。commit していない鍵を焼き込んだら `.dirty` を付ける（ST64 review/code.md R20）
+    "tools/release/label-keys",
     "Cargo.toml",
     "Cargo.lock",
 ];

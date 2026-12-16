@@ -43,7 +43,7 @@ check_doc() {
 }
 
 self_test() {
-  local work="$TMPDIR/owner-migration-doc.XXXXXX" bad
+  local work="${TMPDIR:-/tmp}/owner-migration-doc.XXXXXX" bad
   work="$(mktemp -d "$work")"
   trap 'rm -rf "${work:-}"' EXIT
   cp "$doc" "$work/good.md"

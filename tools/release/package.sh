@@ -19,7 +19,7 @@ package() {
     windows)
       if [[ "${ASHIATO_PACKAGE_TEST_BUILD:-}" == 1 ]]; then
         [[ -n "${ASHIATO_BUILD_VERSION:-}" ]] || die 'Windows の試験の組み立てには ASHIATO_BUILD_VERSION が必要'
-        local key_work private public sig commit
+        local private public sig commit
         # 開発版（`-dev.`）は守りが確かめないので署名しない（ラベルの番号の形を持たず、zip の実行ファイルの名前も違う。
         # review/code.md R15）
         if [[ "$ASHIATO_BUILD_VERSION" == *-dev.* ]]; then
@@ -27,8 +27,9 @@ package() {
           ASHIATO_PACKAGE_TEST_BUILD=1 ASHIATO_BUILD_VERSION="$ASHIATO_BUILD_VERSION" ASHIATO_RELEASE=0 "$build" collector-windows "$out"
           return 0
         fi
+        # 組み立てが die（exit）で落ちても使い捨ての秘密の鍵を残さない（RETURN は exit で走らない。review/code.md R25）
         key_work="$(mktemp -d "${TMPDIR:-/tmp}/release-label-test.XXXXXX")"
-        trap 'rm -rf "${key_work:-}"' RETURN
+        trap 'rm -rf "${key_work:-}"' EXIT
         private="$("$root/tools/release/label-key.sh" test "$key_work")"
         public="$key_work/label-test-key.pub"
         ASHIATO_PACKAGE_TEST_BUILD=1 ASHIATO_BUILD_VERSION="$ASHIATO_BUILD_VERSION" ASHIATO_RELEASE=0 "$build" server-windows "$out"
@@ -108,6 +109,13 @@ EOF
   [[ -f "$dev_out/ashiato-server-0.0.2-dev.20261115-windows-x86_64.zip" ]] || die '開発版の試験の zip が無い'
   ! compgen -G "$dev_out/ashiato-label-*-build.sig" >/dev/null || die '開発版に署名ファイルを作った'
   [[ ! -f "$dev_out.label-test-key.pub" ]] || die '開発版に試験の公開鍵を作った'
+  # 組み立てが落ちても、使い捨ての鍵の置き場（秘密の鍵）を TMPDIR に残さない（review/code.md R25）
+  mkdir -p "$work/tmp"
+  if TMPDIR="$work/tmp" PACKAGE_CALLS="$calls" PACKAGE_FAIL_KIND=collector-windows ASHIATO_BUILD_VERSION=0.0.1 \
+      ASHIATO_PACKAGE_BUILD="$fake" "$0" windows "$work/test-build-fail" --test-build >/dev/null 2>&1; then
+    die '落ちた試験の組み立てを通した'
+  fi
+  ! compgen -G "$work/tmp/release-label-test.*" >/dev/null || die '落ちた組み立てが使い捨ての秘密の鍵を残した'
 }
 
 if [[ "${1:-}" == --self-test ]]; then self_test; exit 0; fi

@@ -33,6 +33,13 @@ pub fn should_check(command: &str, version: &str, markers: InstalledMarkers) -> 
         && release_is_installed(markers)
 }
 
+/// 守りが断るときの文言（D5 の形: 版・定型文・理由）。
+pub fn refusal_message(version: &str, reason: &str) -> String {
+    format!(
+        "正式版 {version} は入りませんでした。ラベルを一度も付けていない組み立ては、正式版の上に入れません。理由: {reason}"
+    )
+}
+
 pub fn signature_name(version: &str) -> String {
     format!("{SIGNATURE_PREFIX}{version}-build.sig")
 }
