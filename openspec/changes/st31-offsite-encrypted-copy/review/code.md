@@ -104,6 +104,7 @@
 - 判定: ADDRESSED（re-review 3 @3827daa00c1eca002a17ea96255d6199a340cc4b）
 - 判定: ADDRESSED（re-review 4 @f5b2866fe7624f56bf51f7a30cb7ac3e181cab2f）
 - 判定: ADDRESSED（re-review 5 @5df2140a52ca505bedf0922728a5e94b9206a3f5）
+- 判定: ADDRESSED（re-review 6 @d3732926eef4b6638abeb6cdee807919bcf043b1）
 
 ## R5. `spawn.rs` は一覧の外の実行ファイルを拒まない。印の先の試験も `curl` を渡していない
 - 成果物: crates/server/src/spawn.rs:17〜23 / crates/server/src/st31_tests.rs:12〜17
@@ -249,6 +250,7 @@
 - 判定: NOT ADDRESSED（re-review 2 @2f932ec66964a234d1280c8aa6f69ed278eaaacf）: 固定値は server 側の試験（encryption_tests.rs:124〜127）だけ。installer 側（offsite.rs:45〜100）の導き方は固定されていない
 - 判定: ADDRESSED（re-review 3 @3827daa00c1eca002a17ea96255d6199a340cc4b）
 - 判定: ADDRESSED（re-review 5 @5df2140a52ca505bedf0922728a5e94b9206a3f5）
+- 判定: ADDRESSED（re-review 6 @d3732926eef4b6638abeb6cdee807919bcf043b1）
 
 ## 手ごとの記録
 
@@ -400,6 +402,7 @@
 - 判定: ADDRESSED（re-review 2 @2f932ec66964a234d1280c8aa6f69ed278eaaacf）
 - 判定: ADDRESSED（re-review 3 @3827daa00c1eca002a17ea96255d6199a340cc4b）
 - 判定: ADDRESSED（re-review 5 @5df2140a52ca505bedf0922728a5e94b9206a3f5）
+- 判定: ADDRESSED（re-review 6 @d3732926eef4b6638abeb6cdee807919bcf043b1）
 
 ## R20. The sender only checks whether a receipt exists. It ignores the receipt's URL and id. After `offsite-dest` changes the URL, the old receipt is still there, so no `init` runs on the new URL and every send fails. A repository whose id differs from the receipt is never reported as `repo_mismatch`. Fix: use `repository_action(receipt, url, restic.repository_id().ok())`: Create triggers init and records the receipt, Missing maps to repo_missing, Mismatch maps to repo_mismatch.
 - 処置: fixed 7.1
@@ -658,6 +661,7 @@ rest-server は、この席が起こしたものではない既存の `ashiato-s
 - 判定: ADDRESSED（re-review 3 @3827daa00c1eca002a17ea96255d6199a340cc4b）
 - 判定: ADDRESSED（re-review 4 @f5b2866fe7624f56bf51f7a30cb7ac3e181cab2f）
 - 判定: ADDRESSED（re-review 5 @5df2140a52ca505bedf0922728a5e94b9206a3f5）
+- 判定: ADDRESSED（re-review 6 @d3732926eef4b6638abeb6cdee807919bcf043b1）
 
 ## 手ごとの記録（2 回目）
 
@@ -1245,6 +1249,7 @@ rest-server は、各コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 判定: ADDRESSED（re-review 2 @2f932ec66964a234d1280c8aa6f69ed278eaaacf）
 - 判定: ADDRESSED（re-review 3 @3827daa00c1eca002a17ea96255d6199a340cc4b）
 - 判定: ADDRESSED（re-review 5 @5df2140a52ca505bedf0922728a5e94b9206a3f5）
+- 判定: ADDRESSED（re-review 6 @d3732926eef4b6638abeb6cdee807919bcf043b1）
 
 ## R59. With no receipt, or a receipt for another URL, sending always runs `restic init`, even when `repository_id()` just found an existing repository that this key can open. Init on an existing repo fails ('config file already exists'), so every retry fails. D3/D24 say the first send after the receipt is cleared should use an existing repo the key can open. Fix: in the Create branch, if `observed` is Some, record that id instead of calling init.
 - 成果物: crates/server/src/offsite/sender.rs:279
@@ -1751,3 +1756,4 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 根拠: crates/installer/src/offsite.rs:133（re-review 5 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed 6.2
+- 判定: ADDRESSED（re-review 6 @d3732926eef4b6638abeb6cdee807919bcf043b1）
