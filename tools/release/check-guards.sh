@@ -482,6 +482,13 @@ number_workflow() {
 workflow() {
   local ci="$root/.github/workflows/ci.yml" label="$root/.github/workflows/label.yml" nightly="$root/.github/workflows/nightly.yml"
   [[ -f "$ci" && -f "$label" && -f "$nightly" ]] || die 'workflow が不足している'
+  local -a all_workflows
+  mapfile -t all_workflows < <(find "$root/.github/workflows" -maxdepth 1 -type f \( -name '*.yml' -o -name '*.yaml' \) -print | sort)
+  # secrets の全部を渡す形（toJSON(secrets)・secrets: inherit・名前を式で組む secrets[...]）は、鍵の名前を書かずに
+  # PC の署名の鍵を持ち出せるので、どの workflow にも置かない（review/code.md R7）
+  if grep -nEi 'tojson\([[:space:]]*secrets[[:space:]]*\)|secrets:[[:space:]]*inherit|secrets\[[[:space:]]*[^'"'"'"[:space:]]' "${all_workflows[@]}"; then
+    die 'secrets の全部か式で組んだ名前を渡す workflow がある（PC の署名の鍵の持ち出しになる）'
+  fi
   number_workflow "$root/.github/workflows/number.yml" || return 1
   grep -q 'tools/release/changes.sh code' "$ci" || die 'ci が共有の code 判定を使っていない'
   # 変わったものの一覧をパイプで判定へ渡さない。大きな一覧では grep -q が先に終わり、左の printf が SIGPIPE で落ち、
@@ -785,6 +792,20 @@ EOF
       die "偽の $workflow_name に署名の鍵を足した workflow を通した"
     fi
     cp "$workflow_file" "$fake_root/.github/workflows/$workflow_name"
+  done
+  # secrets の全部を渡す形は、鍵の名前を書かずに持ち出せる。全部の workflow で落とす（review/code.md R7）
+  label_mutant apply-job-all-secrets -e '/^  apply:$/a\    env:\n      ALL: ${{ toJSON(secrets) }}'
+  label_mutant retract-all-secrets -e '/^          NUMBER: \${{ inputs.number }}$/a\          ALL: ${{ toJson( secrets ) }}'
+  for workflow_file in "${workflow_files[@]}"; do
+    workflow_name="${workflow_file##*/}"
+    for planted in 'env:\n  ALL: ${{ toJSON(secrets) }}' 'env:\n  ONE: ${{ secrets[format('"'"'{0}_KEY'"'"', '"'"'ASHIATO_LABEL'"'"')] }}' 'jobs:\n  reuse:\n    uses: ./.github/workflows/x.yml\n    secrets: inherit'; do
+      { cat "$workflow_file"; printf '\n# self-test: whole secrets must be rejected\n'; printf "$planted"'\n'; } >"$fake_root/.github/workflows/$workflow_name"
+      if out=$(CHECK_GUARDS_ROOT="$fake_root" "$0" workflows 2>&1); then
+        die "偽の $workflow_name に secrets の全部を渡す形を足した workflow を通した"
+      fi
+      grep -Fq 'secrets の全部か式で組んだ名前を渡す' <<<"$out" || die "偽の $workflow_name を別の理由で落とした: $out"
+      cp "$workflow_file" "$fake_root/.github/workflows/$workflow_name"
+    done
   done
   label_mutant move-label-secret -e '/^          ASHIATO_LABEL_KEY:/d'
   label_mutant plan-label-secret -e '/^          GH_TOKEN: \${{ github.token }}$/,/^          ASHIATO_LABELS_OPEN:/ {/^          GH_TOKEN:/a\          ASHIATO_LABEL_KEY: ${{ secrets.ASHIATO_LABEL_KEY }}

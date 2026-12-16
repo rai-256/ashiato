@@ -51,9 +51,14 @@ pub fn verify_label_signature(
     let mut signed_end = None;
 
     for (offset, line_with_newline) in text.split_inclusive('\n').enumerate() {
-        let line = line_with_newline
-            .strip_suffix('\n')
-            .unwrap_or(line_with_newline);
+        // 署名の行の後に行を置かない（署名の外の行を受け付けない）。どの行も改行で終える
+        // （シェルの確かめ `label-key.sh verify` と同じファイルだけを通す。review/code.md R18）
+        if signature.is_some() {
+            return Err(LabelVerificationError::UnknownLine);
+        }
+        let Some(line) = line_with_newline.strip_suffix('\n') else {
+            return Err(LabelVerificationError::UnknownLine);
+        };
         if line == "ashiato-label 1" {
             if offset != 0 {
                 return Err(LabelVerificationError::UnknownLine);
@@ -606,10 +611,9 @@ mod tests {
         let (file, key, _) = st64_label_fixture();
         let file = String::from_utf8(file)
             .unwrap()
-            .lines()
+            .split_inclusive('\n')
             .filter(|line| !line.starts_with("key "))
-            .collect::<Vec<_>>()
-            .join("\n")
+            .collect::<String>()
             .into_bytes();
         assert!(matches!(
             verify_label_signature(
@@ -620,6 +624,41 @@ mod tests {
                 &"1".repeat(64)
             ),
             Err(LabelVerificationError::Missing(_))
+        ));
+    }
+
+    #[test]
+    fn st64_label_rejects_line_after_signature() {
+        let (file, key, _) = st64_label_fixture();
+        for extra in [&b"number 0.2.5\n"[..], b"future-field x\n", b"\n"] {
+            let mut file = file.clone();
+            file.extend_from_slice(extra);
+            assert!(matches!(
+                verify_label_signature(
+                    &file,
+                    &[&key],
+                    "0.2.5",
+                    "ashiato-setup.exe",
+                    &"1".repeat(64)
+                ),
+                Err(LabelVerificationError::UnknownLine)
+            ));
+        }
+    }
+
+    #[test]
+    fn st64_label_rejects_missing_final_newline() {
+        let (mut file, key, _) = st64_label_fixture();
+        assert_eq!(file.pop(), Some(b'\n'));
+        assert!(matches!(
+            verify_label_signature(
+                &file,
+                &[&key],
+                "0.2.5",
+                "ashiato-setup.exe",
+                &"1".repeat(64)
+            ),
+            Err(LabelVerificationError::UnknownLine)
         ));
     }
 
@@ -709,7 +748,7 @@ mod tests {
             .unwrap();
         signature_bytes[0] ^= 1;
         lines.push(format!("signature {}", STANDARD.encode(signature_bytes)));
-        let file = lines.join("\n").into_bytes();
+        let file = format!("{}\n", lines.join("\n")).into_bytes();
         assert!(matches!(
             verify_label_signature(
                 &file,

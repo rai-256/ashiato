@@ -81,13 +81,19 @@ mod tests {
         markers.pg_version = true;
         assert!(install_guard::should_check("install", "0.1.0", markers));
     }
-    // Scenario: 修復・パスワード・更新の確認のサブコマンドは、署名ファイルを確かめない
+    // Scenario: 修復は、実行ファイルを置き換えうるので署名ファイルを確かめる
     #[test]
-    fn st64_guard_repair_does_not_check_signature() {
+    fn st64_guard_repair_requires_a_signature_on_a_release_pc() {
         let mut markers = st64_guard_markers();
         markers.pg_version = true;
-        assert!(!install_guard::should_check("repair", "0.1.0", markers));
+        assert!(install_guard::should_check("repair", "0.1.0", markers));
+        assert!(!install_guard::should_check(
+            "repair",
+            "0.1.0-dev.20261214",
+            markers
+        ));
     }
+    // Scenario: パスワード・更新の確認のサブコマンドは、署名ファイルを確かめない
     #[test]
     fn st64_guard_password_does_not_check_signature() {
         let mut markers = st64_guard_markers();

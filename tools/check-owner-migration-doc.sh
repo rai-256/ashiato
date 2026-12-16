@@ -16,6 +16,11 @@ check_doc() {
   [[ -n "$server" && -n "$pc" && -n "$phone" ]] || die 'サーバ、PC、携帯の段がそろっていない'
   (( server < pc && pc < phone )) || die '移行の順がサーバ、PC、携帯になっていない'
 
+  # last-received は新しい形のサーバにしか無い（0.1.x では走らない）。サーバの段より前に走らせない（review/code.md R3）
+  first_last_received="$(grep -nF 'last-received' "$file" | head -1 | cut -d: -f1)" || true
+  [[ -z "$first_last_received" || $first_last_received -gt $server ]] ||
+    die 'last-received をサーバを移す前に走らせている（0.1.x のサーバでは走らない）'
+
   last_received="$(grep -nF 'last-received' "$file" | awk -F: -v p="$phone" '$1 >= p { print $1; exit }')" || true
   erase="$(grep -nE 'アンインストール|アプリを消す|アプリを削除' "$file" | awk -F: -v p="$phone" '$1 >= p { print $1; exit }')" || true
   apk="$(grep -nF '正式な鍵の APK' "$file" | awk -F: -v p="$phone" '$1 >= p { print $1; exit }')" || true
@@ -47,6 +52,11 @@ self_test() {
   sed '/起動し直しの時刻より後/d' "$doc" >"$bad"
   if ( OWNER_MIGRATION_DOC="$bad" check_doc "$bad" ) >/dev/null 2>&1; then
     die '--self-test が不正な手順書を通した'
+  fi
+  bad="$work/bad-before-server.md"
+  awk '/^## 1\. / { print; print "1. `ashiato-setup.exe last-received` を実行し、出力を保存します。"; next } { print }' "$doc" >"$bad"
+  if ( OWNER_MIGRATION_DOC="$bad" check_doc "$bad" ) >/dev/null 2>&1; then
+    die '--self-test がサーバを移す前の last-received を通した'
   fi
   echo 'OK: 手順書の順序・携帯の確認・欠けの記述を確認'
   rm -rf "$work"

@@ -121,6 +121,20 @@ fn st64_guard_applies_to_every_start_argument() {
     }
 }
 
+#[test]
+fn st64_guard_valid_signature_collects() {
+    // Scenario: 署名ファイルが通れば、いつもどおり収集を始める
+    // 横に試験の鍵の署名ファイルを置いた実行ファイル（Sandbox::new が署名する）を引数なしで起こし、
+    // 前景の窓の記録が未送信に積まれるまで見る（review/code.md R5）
+    let _g = desktop();
+    let sb = Sandbox::new();
+    let out = sb.run(&[]);
+    assert_eq!(out.code, Some(0), "{}", out.text);
+    assert!(!out.text.contains("unlabeled_build"), "{}", out.text);
+    switch_foreground_and_expect_a_record(&sb);
+    assert!(!sb.log().contains("unlabeled_build"));
+}
+
 fn run_st64_unlabeled(args: &[&str]) -> (ch37_proc::Sandbox, ch37_proc::Out) {
     let sandbox = ch37_proc::Sandbox::new();
     std::fs::remove_file(sandbox.exe.with_file_name(format!(

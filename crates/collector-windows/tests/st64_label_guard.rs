@@ -186,16 +186,52 @@ fn st64_guard_rejects_mismatched_signature_on_official_server_pc() {
 #[test]
 fn st64_guard_allows_a_valid_signature_path() {
     // Scenario: 署名ファイルが通れば、いつもどおり収集を始める
+    // 引数なしで起こすと、守りを通って収集の始まり（Windows の外では「Windows の上でだけ動く」で止まる
+    // ところ）まで進む。守りを通った後に何もせず終わる形では落ちる（review/code.md R5）。
+    // 記録が未送信に積まれることは Windows の実行時試験 `st64_guard_valid_signature_collects` が見る
     let rig = Rig::new();
     rig.sign_current_executable();
-    let out = rig.run(&["--scheduled"]);
-    assert_eq!(
-        out.status.code(),
-        Some(0),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    let out = rig.run(&[]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("unlabeled_build"), "{stderr}");
+    assert!(
+        stderr.contains("C-02 は Windows の上でだけ動く"),
+        "収集の始まりまで進んでいない: {stderr}"
     );
-    assert!(!String::from_utf8_lossy(&out.stderr).contains("unlabeled_build"));
+}
+
+#[test]
+fn st64_guard_checks_official_state_spelled_with_dotdot_or_case() {
+    // Scenario: 正式版の置き場を別の字面で指しても確かめる
+    // 同じフォルダを `..` や大文字小文字の違う字面で指しても、守りは外れない（review/code.md R6・R16）
+    let rig = Rig::new();
+    let official = rig.root.path().join("official");
+    std::fs::create_dir_all(official.join("ashiato/x")).unwrap();
+    std::fs::create_dir_all(&rig.state).unwrap();
+    for state in [
+        official.join("ashiato/x/../collector"),
+        official.join("ASHIATO/Collector"),
+    ] {
+        let out = rig
+            .command(&["--scheduled"])
+            .env("ASHIATO_STATE_DIR", &state)
+            .output()
+            .unwrap();
+        assert_guarded(&out);
+    }
+}
+
+#[test]
+fn st64_guard_checks_the_default_state_without_config_from_env() {
+    // 試験の印（--config-from-env）の無い起動でも、既定の置き場（LOCALAPPDATA の下）なら確かめる（review/code.md R5）
+    let rig = Rig::new();
+    let out = rig
+        .command(&["--scheduled"])
+        .env_remove("ASHIATO_CONFIG_FROM_ENV")
+        .env_remove("ASHIATO_STATE_DIR")
+        .output()
+        .unwrap();
+    assert_guarded(&out);
 }
 
 #[test]

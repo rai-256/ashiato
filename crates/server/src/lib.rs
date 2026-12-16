@@ -825,30 +825,48 @@ async fn query_last_received_statuses(
     .await?;
     let mut statuses = Vec::with_capacity(devices.len());
     for (user, device) in devices {
-        let position: Option<(chrono::DateTime<chrono::Utc>,)> = sqlx::query_as(
-            "SELECT event_time FROM core.event
+        let position: Option<(chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)> =
+            sqlx::query_as(
+                "SELECT event_time, ingest_time FROM core.event
               WHERE user_id=$1 AND device_id=$2
                 AND logical_source IN ('c01-location','c01-location-fix')
               ORDER BY event_time DESC, ingest_time DESC LIMIT 1",
-        )
-        .bind(user)
-        .bind(&device)
-        .fetch_optional(&mut *conn)
-        .await?;
+            )
+            .bind(user)
+            .bind(&device)
+            .fetch_optional(&mut *conn)
+            .await?;
         let status = if blocked.contains(&(user, device.clone())) {
             "まだ（断った記録が残っている）"
-        } else if let Some((created,)) = position {
-            if (now - created).num_minutes().max(0) <= 10 {
-                "追いついた"
-            } else {
-                "まだ"
-            }
+        } else if let Some((created, received)) = position {
+            last_received_position_status(now, created, received)
         } else {
             "判定できない"
         };
         statuses.push((user, device, status));
     }
     Ok(statuses)
+}
+
+/// 位置の最も新しい記録から判定する（D10 の 3・4 と D25（仮））。
+///
+/// 秒まで比べる（分の切り捨てで 10 分 59 秒前まで `追いついた` にしない。review/code.md R1）。
+/// 端末が作った時刻が今より 1 分を越えて先なら、端末の時計が進んでいて時刻で判定できないので
+/// `判定できない`。その記録が届いた時刻も今から 10 分以内であることを求める（時計の進んだ端末が
+/// 送るのをやめた後に `追いついた` を出し続けない。review/code.md R2）。
+pub(crate) fn last_received_position_status(
+    now: chrono::DateTime<chrono::Utc>,
+    created: chrono::DateTime<chrono::Utc>,
+    received: chrono::DateTime<chrono::Utc>,
+) -> &'static str {
+    let window = chrono::Duration::minutes(10);
+    if created - now > chrono::Duration::minutes(1) {
+        "判定できない"
+    } else if now - created <= window && now - received <= window {
+        "追いついた"
+    } else {
+        "まだ"
+    }
 }
 
 /// 取り込み器の内部の App が持つ画面の合言葉。**HTTP に出さない**ので使われない（ログインの口を通らない）。

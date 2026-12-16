@@ -18,6 +18,8 @@ test_label_key_file() {
 use_test_label_key_for() {
   local archive="$1" key encoded
   [[ "$archive" == *package-windows-test* ]] || return 0
+  # 開発版の試験の zip は署名せず（package.sh）、守りも確かめないので鍵を渡さない（review/code.md R15）
+  [[ "$(basename "$archive")" != *-dev.* ]] || return 0
   key="$(test_label_key_file "$archive")" || return 1
   command -v openssl >/dev/null || { echo 'openssl が無い' >&2; return 1; }
   encoded="$(openssl pkey -pubin -in "$key" -outform DER 2>/dev/null | tail -c 32 | base64 -w0)" || return 1

@@ -100,12 +100,21 @@ fn guard_official_startup(
         startup_script.as_deref(),
         channel,
     )?;
-    let local_app_data = std::env::var_os("LOCALAPPDATA");
-    if !c02::label_guard::should_verify(
-        channel,
-        &state_dir,
-        local_app_data.as_deref().map(std::path::Path::new),
-    ) {
+    let local_app_data = std::env::var_os("LOCALAPPDATA").filter(|value| !value.is_empty());
+    // Windows の外（試験の Linux）には LOCALAPPDATA が無く、正式版の置き場も無いので確かめない。
+    // Windows で読めないときは確かめる側に倒す（should_verify。review/code.md R6）
+    #[cfg(not(windows))]
+    if local_app_data.is_none() {
+        return Ok(());
+    }
+    // 短い名前・ジャンクション・大文字小文字の違いを OS に解かせてから比べる（読むだけ。review/code.md R16）
+    let canonical = |path: std::path::PathBuf| std::fs::canonicalize(&path).unwrap_or(path);
+    let official = local_app_data
+        .as_deref()
+        .map(|root| canonical(std::path::Path::new(root).join("ashiato/collector")));
+    let state_dir_seen = canonical(state_dir.clone());
+    if !c02::label_guard::should_verify_official_dir(channel, &state_dir_seen, official.as_deref())
+    {
         return Ok(());
     }
     if c02::label_keys::verify_current_executable().is_ok() {

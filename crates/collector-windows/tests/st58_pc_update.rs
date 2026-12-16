@@ -341,6 +341,84 @@ fn st64_update_missing_signature_does_not_replace() {
     assert!(!dir.path().join("versions/0.5.0").exists());
 }
 
+// 開発版の入れ替えは署名ファイルを求めない（夜ごとの開発版の公開リリースには署名ファイルが無く、
+// 開発版は起動の守りで確かめない。review/code.md R14）
+#[cfg(unix)]
+#[test]
+fn st64_update_dev_channel_replaces_without_signature() {
+    // Scenario: 開発版の入れ替えは、署名ファイルの無い公開リリースでも入れ替える
+    let _guard = UPDATE_ENV.lock().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let version = "0.5.0-dev.20261216";
+    let archive = {
+        let mut bytes = Vec::new();
+        let cursor = std::io::Cursor::new(&mut bytes);
+        let mut zip = zip::ZipWriter::new(cursor);
+        let options = zip::write::SimpleFileOptions::default().unix_permissions(0o755);
+        zip.start_file("ashiato-collector-dev.exe", options)
+            .unwrap();
+        write!(
+            zip,
+            "#!/bin/sh\nprintf '{{\"version\":\"{version}\",\"at\":\"%s\"}}' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" > \"$ASHIATO_STATE_DIR/update-alive.json\"\n"
+        )
+        .unwrap();
+        zip.finish().unwrap();
+        bytes
+    };
+    let digest = format!("sha256:{:x}", sha2::Sha256::digest(&archive));
+    let releases = format!(
+        r#"[{{"tag_name":"v{version}","draft":false,"prerelease":true,"assets":[{{"name":"ashiato-collector-windows-{version}-x86_64.zip","browser_download_url":"https://github.com/rai-256/ashiato/releases/download/v{version}/asset.zip","digest":"{digest}"}}]}}]"#
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        for body in [releases.into_bytes(), archive] {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0_u8; 4096];
+            let _ = stream.read(&mut request);
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .unwrap();
+            stream.write_all(&body).unwrap();
+        }
+    });
+    std::env::set_var("ASHIATO_COLLECTOR_TEST_UPDATE_URL", &base);
+    std::fs::write(
+        dir.path().join("settings.json"),
+        format!(r#"{{"base_url":"{base}"}}"#),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("update-check.json"),
+        format!(r#"{{"latest":"{version}"}}"#),
+    )
+    .unwrap();
+    let mut input = &b"y\n\n"[..];
+    let mut output = Vec::new();
+    let result = ashiato_collector_windows::update_apply::run_update(
+        &config(dir.path()),
+        ashiato_build_stamp::Channel::Dev,
+        &mut input,
+        &mut output,
+    );
+    std::env::remove_var("ASHIATO_COLLECTOR_TEST_UPDATE_URL");
+    server.join().unwrap();
+    let output = String::from_utf8(output).unwrap();
+    result.unwrap();
+    assert!(!output.contains("が公開リリースに無いため"), "{output}");
+    assert!(
+        output.contains(&format!("{version} に入れ替えました")),
+        "{output}"
+    );
+    assert!(dir
+        .path()
+        .join(format!("versions/{version}/ashiato-collector-dev.exe"))
+        .is_file());
+}
+
 #[test]
 fn st58_pc_update_alive_is_written_for_the_started_version() {
     let dir = tempfile::tempdir().unwrap();

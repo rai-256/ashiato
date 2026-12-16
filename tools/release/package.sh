@@ -20,6 +20,13 @@ package() {
       if [[ "${ASHIATO_PACKAGE_TEST_BUILD:-}" == 1 ]]; then
         [[ -n "${ASHIATO_BUILD_VERSION:-}" ]] || die 'Windows の試験の組み立てには ASHIATO_BUILD_VERSION が必要'
         local key_work private public sig commit
+        # 開発版（`-dev.`）は守りが確かめないので署名しない（ラベルの番号の形を持たず、zip の実行ファイルの名前も違う。
+        # review/code.md R15）
+        if [[ "$ASHIATO_BUILD_VERSION" == *-dev.* ]]; then
+          ASHIATO_PACKAGE_TEST_BUILD=1 ASHIATO_BUILD_VERSION="$ASHIATO_BUILD_VERSION" ASHIATO_RELEASE=0 "$build" server-windows "$out"
+          ASHIATO_PACKAGE_TEST_BUILD=1 ASHIATO_BUILD_VERSION="$ASHIATO_BUILD_VERSION" ASHIATO_RELEASE=0 "$build" collector-windows "$out"
+          return 0
+        fi
         key_work="$(mktemp -d "${TMPDIR:-/tmp}/release-label-test.XXXXXX")"
         trap 'rm -rf "${key_work:-}"' RETURN
         private="$("$root/tools/release/label-key.sh" test "$key_work")"
@@ -94,6 +101,13 @@ EOF
   [[ -f "$test_out.label-test-key.pub" ]] || die '試験の公開鍵が置き場の外に無い'
   [[ -f "$test_out/ashiato-label-0.0.1-build.sig" ]] || die '試験の署名ファイルが無い'
   ! find "$test_out" -name 'label-test-key.pem' -print -quit | grep -q . || die '秘密の鍵が残っている'
+  # 開発版の試験の組み立て（CI の dev-old・dev-new）は署名せずに組める（review/code.md R15）
+  local dev_out="$work/test-build-dev"
+  PACKAGE_CALLS="$calls" ASHIATO_BUILD_VERSION=0.0.2-dev.20261115 ASHIATO_PACKAGE_BUILD="$fake" "$0" windows "$dev_out" --test-build ||
+    die '開発版の試験の組み立てが落ちた'
+  [[ -f "$dev_out/ashiato-server-0.0.2-dev.20261115-windows-x86_64.zip" ]] || die '開発版の試験の zip が無い'
+  ! compgen -G "$dev_out/ashiato-label-*-build.sig" >/dev/null || die '開発版に署名ファイルを作った'
+  [[ ! -f "$dev_out.label-test-key.pub" ]] || die '開発版に試験の公開鍵を作った'
 }
 
 if [[ "${1:-}" == --self-test ]]; then self_test; exit 0; fi

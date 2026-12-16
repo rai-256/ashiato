@@ -3699,6 +3699,9 @@ fn repair(
             "repair は要りません。インストールを走らせ直すか password を使ってください。".into(),
         );
     }
+    // repair は最後に install を呼び実行ファイルを置き換えうるので、サービスを止める・秘密を作り直す前に
+    // install と同じ署名ファイルの確かめを掛ける（review/code.md R11。design D26（仮））
+    verify_install_label(layout, profile, downloads, "repair")?;
     // PostgreSQL は SSPI の利用者名を ANSI のコード頁のバイト列で受け取る（D9）。表せない名前なら、
     // サービスを止める・一時の書きを足す前に止まる（review/code.md R2）
     let ident_bytes = temporary_ident_bytes()?;
@@ -3814,6 +3817,33 @@ fn main() {
     }
 }
 
+/// 管理者として起こし直す式をサブコマンドごとに組む（純粋。review/code.md R10: last-received の昇格を試験で見る）。
+fn elevation_script_for(
+    command: &str,
+    executable: &str,
+    invoking: &str,
+    profile: &str,
+    downloads: &str,
+    refs: &[&str],
+) -> String {
+    match command {
+        "install" => commands::elevation_command(executable, invoking, profile, downloads),
+        "password" => commands::password_elevation_command(executable),
+        "repair" => commands::repair_elevation_command(executable, profile, downloads),
+        "update-check" => commands::update_check_elevation_command(
+            executable,
+            refs.get(1).is_some_and(|arg| *arg == "on"),
+        ),
+        "rollback" => commands::elevation_script(executable, &["rollback", "--elevated"]),
+        "backup-dir" => commands::backup_dir_elevation_command(
+            executable,
+            refs.get(1).copied().unwrap_or_default(),
+        ),
+        "last-received" => commands::elevation_script(executable, &["last-received", "--elevated"]),
+        _ => commands::uninstall_elevation_command(executable),
+    }
+}
+
 fn run_command(command: &str, refs: &[&str]) -> Result<(), String> {
     let version = env!("ASHIATO_VERSION");
     let selected = layout::for_version(version);
@@ -3846,24 +3876,8 @@ fn run_command(command: &str, refs: &[&str]) -> Result<(), String> {
         return relaunch_elevated(&commands::denied_elevation_script(&[command, "--elevated"]));
     }
     if commands::elevation_count(is_elevated()) == 1 {
-        let script = match command {
-            "install" => commands::elevation_command(&executable, &invoking, &profile, &downloads),
-            "password" => commands::password_elevation_command(&executable),
-            "repair" => commands::repair_elevation_command(&executable, &profile, &downloads),
-            "update-check" => commands::update_check_elevation_command(
-                &executable,
-                refs.get(1).is_some_and(|arg| *arg == "on"),
-            ),
-            "rollback" => commands::elevation_script(&executable, &["rollback", "--elevated"]),
-            "backup-dir" => commands::backup_dir_elevation_command(
-                &executable,
-                refs.get(1).copied().unwrap_or_default(),
-            ),
-            "last-received" => {
-                commands::elevation_script(&executable, &["last-received", "--elevated"])
-            }
-            _ => commands::uninstall_elevation_command(&executable),
-        };
+        let script =
+            elevation_script_for(command, &executable, &invoking, &profile, &downloads, refs);
         return relaunch_elevated(&script);
     }
     if command == "last-received" {
@@ -4450,5 +4464,21 @@ mod tests {
         let command = commands::last_received_command(Path::new(r"C:\ashiato\ashiato-server.exe"));
         assert_eq!(command.args, vec!["last-received"]);
         assert!(command.program.ends_with("ashiato-server.exe"));
+        // 昇格の命令: 自分を last-received --elevated で起こし直す（削除や他のサブコマンドに替わると落ちる。review/code.md R10）
+        let exe = r"C:\setup\ashiato-setup.exe";
+        let script = super::elevation_script_for(
+            "last-received",
+            exe,
+            "S-1-5-21-1",
+            r"C:\Users\u",
+            r"C:\Users\u\Downloads",
+            &["last-received"],
+        );
+        assert_eq!(
+            script,
+            commands::elevation_script(exe, &["last-received", "--elevated"])
+        );
+        assert!(script.contains("-Verb RunAs"), "{script}");
+        assert!(!script.contains("uninstall"), "{script}");
     }
 }

@@ -246,6 +246,76 @@ async fn st64_last_received_eleven_minutes_not_caught_up() {
     assert_eq!(status_for(&statuses(&app).await, u, "phone-a"), "まだ");
 }
 
+// Scenario: 位置の最も新しい記録が 10 分 1 秒前なら、まだ
+#[tokio::test]
+async fn st64_last_received_ten_minutes_one_second_not_caught_up() {
+    let app = app().await;
+    let u = uuid::Uuid::new_v4();
+    location(&app, u, "phone-a", "2026-12-15T09:49:59Z").await;
+    assert_eq!(status_for(&statuses(&app).await, u, "phone-a"), "まだ");
+    // 分の切り捨てで比べると 10 分 59 秒前まで追いついたになる（review/code.md R1）
+    let v = uuid::Uuid::new_v4();
+    location(&app, v, "phone-a", "2026-12-15T09:49:01Z").await;
+    assert_eq!(status_for(&statuses(&app).await, v, "phone-a"), "まだ");
+}
+
+// Scenario: 位置の最も新しい記録の作られた時刻が今より 1 分を越えて先なら、判定できない
+#[tokio::test]
+async fn st64_last_received_future_created_cannot_judge() {
+    let app = app().await;
+    let u = uuid::Uuid::new_v4();
+    location(&app, u, "phone-a", "2027-06-01T00:00:00Z").await;
+    assert_eq!(
+        status_for(&statuses(&app).await, u, "phone-a"),
+        "判定できない"
+    );
+    // 1 分までの進みは許す（数秒の時計のずれで判定できないにしない）
+    let v = uuid::Uuid::new_v4();
+    location(&app, v, "phone-a", "2026-12-15T10:01:00Z").await;
+    assert_eq!(
+        status_for(&statuses(&app).await, v, "phone-a"),
+        "追いついた"
+    );
+}
+
+// Scenario: 位置の最も新しい記録が 10 分以内に作られていても、届いてから 10 分を越えていれば、まだ
+#[tokio::test]
+async fn st64_last_received_stale_arrival_not_caught_up() {
+    let app = app().await;
+    let u = uuid::Uuid::new_v4();
+    // 時計が 15 分進んだ端末が 1 件送って、送るのをやめた（届いた時刻は本物の時計）
+    let real = chrono::Utc::now();
+    let created = real + chrono::Duration::minutes(15);
+    location(&app, u, "phone-a", &created.to_rfc3339()).await;
+    let later = real + chrono::Duration::minutes(20);
+    let status = last_received_report(&app.pool, later)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|row| {
+            row["kind"] == "status"
+                && row["user_id"] == u.to_string()
+                && row["device_id"] == "phone-a"
+        })
+        .unwrap();
+    assert_eq!(status["status"], "まだ");
+    // 届いた時刻の条件だけを変えた対（作られた時刻はどちらも 5 分前）
+    let now: chrono::DateTime<chrono::Utc> = "2026-12-15T10:00:00Z".parse().unwrap();
+    let five = now - chrono::Duration::minutes(5);
+    assert_eq!(
+        crate::last_received_position_status(now, five, five),
+        "追いついた"
+    );
+    assert_eq!(
+        crate::last_received_position_status(now, five, now - chrono::Duration::seconds(601)),
+        "まだ"
+    );
+    assert_eq!(
+        crate::last_received_position_status(now, five, now - chrono::Duration::minutes(10)),
+        "追いついた"
+    );
+}
+
 async fn blocked_at(
     app: &App,
     user: uuid::Uuid,

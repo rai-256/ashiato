@@ -27,7 +27,10 @@ pub fn release_is_installed(markers: InstalledMarkers) -> bool {
 }
 
 pub fn should_check(command: &str, version: &str, markers: InstalledMarkers) -> bool {
-    command == "install" && !version.contains("-dev.") && release_is_installed(markers)
+    // repair も最後に install を呼び、実行ファイルを置き換えうる（review/code.md R11。design D26（仮））
+    matches!(command, "install" | "repair")
+        && !version.contains("-dev.")
+        && release_is_installed(markers)
 }
 
 pub fn signature_name(version: &str) -> String {

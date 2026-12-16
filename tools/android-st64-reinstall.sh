@@ -49,6 +49,23 @@ EOF
   for needle in 'adb install -r' 'adb uninstall' 'emu geo fix' 'last-received' 'android-media-fixtures.sh' 'GET_USAGE_STATS' 'measure_intervals' 'hold_position' 'wait_drained' 'duplicate_groups' 'caught_up_devices'; do
     grep -Fq -- "$needle" "$0" || die "self-test の台本に $needle が無い"
   done
+  # 実地の判定そのものを試す（閾値・重なり・追いついた端末の読み方。review/code.md R8）
+  expect_pass() { ( "$@" ) >/dev/null 2>&1 || die "self-test: 通るはずの判定が落ちた: $*"; }
+  expect_fail() { if ( "$@" ) >/dev/null 2>&1; then die "self-test: 落ちるはずの判定が通った: $*"; fi; }
+  expect_pass judge_intervals 5 60 300
+  expect_pass judge_intervals 3 120 600
+  expect_fail judge_intervals 2 60 300
+  expect_fail judge_intervals '' 60 300
+  expect_fail judge_intervals 5 121 300
+  expect_fail judge_intervals 5 60 601
+  expect_fail judge_intervals 5 '' 300
+  [[ "$(judge_intervals 5 60 199 2>/dev/null)" == $'位置間隔_ms=60000\n送信間隔_ms=199000' ]] || die 'self-test: 間隔の出力の形が違う'
+  expect_pass judge_after_reinstall 0 2 2
+  expect_fail judge_after_reinstall 1 2 2
+  expect_fail judge_after_reinstall 0 2 3
+  local report
+  report=$'{"kind":"status","device_id":"a","status":"追いついた"}\n{"kind":"status","device_id":"b","status":"まだ"}\n{"kind":"status","device_id":"c","status":"まだ（断った記録が残っている）"}\n{"kind":"record","device_id":"d","status":"追いついた"}'
+  [[ "$(caught_up_devices "$report")" == a ]] || die 'self-test: 追いついた端末の読み方が違う'
   echo OK
 }
 
@@ -151,11 +168,25 @@ measure_intervals() {
     sql "SELECT event_time, ingest_time FROM core.event WHERE logical_source='c01-location' AND device_id='$device' AND event_time >= '$since' ORDER BY event_time" >&2 || true
     diag
   fi
+  judge_intervals "$count" "$max_gap_s" "$max_lag_s"
+}
+
+# 測った値の判定（純粋。--self-test が閾値を越えた値を食わせて落ちることを見る。review/code.md R8）
+judge_intervals() {
+  local count="$1" max_gap_s="$2" max_lag_s="$3"
   [[ "$count" =~ ^[0-9]+$ && "$count" -ge 3 ]] || die "位置の記録が $count 件しか無く、間隔を測れない（取る間隔が 1 分から外れた疑い。D10 の前提 P23 が崩れた。上流へ返す）"
+  [[ "$max_gap_s" =~ ^-?[0-9]+$ && "$max_lag_s" =~ ^-?[0-9]+$ ]] || die "間隔の測りの値が数でない: gap=$max_gap_s lag=$max_lag_s"
   echo "位置間隔_ms=$((max_gap_s * 1000))"
   echo "送信間隔_ms=$((max_lag_s * 1000))"
   (( max_gap_s <= 120 )) || die "位置を取る間隔が 1 分から外れた（最大 ${max_gap_s} 秒。止まっている間に位置が作られない）。D10 の前提 P23 が崩れた。上流へ返す"
   (( max_lag_s <= 600 )) || die "送りが 10 分を越えて遅れた（最大 ${max_lag_s} 秒）。D10 の前提 P23 が崩れた。上流へ返す"
+}
+
+# 入れ直した後の判定（純粋。review/code.md R8）
+judge_after_reinstall() {
+  local dup="$1" media_before="$2" media_after="$3"
+  [[ "$dup" == 0 ]] || die "入れ直した後に同じ内容の記録が重なった（$dup 組）。P11・P12 が外れた。上流へ返す"
+  (( media_after == media_before )) || die "入れ直した後に写真類の件数が増えた（$media_before → $media_after）。P11 が外れた。上流へ返す"
 }
 
 # 写真・画面の写し・画像・動画（P11）とアプリの利用（P12）の件数と、同じ内容（時刻と中身が同じ）の組の数
@@ -270,8 +301,7 @@ rehearse() {
   media_after="$(count_events "$media_sources")"
   dup="$(duplicate_groups)"
   echo "== 入れ直した後: 写真類=$media_after アプリ利用=$(count_events "$usage_sources") 同じ内容の組=$dup"
-  [[ "$dup" == 0 ]] || die "入れ直した後に同じ内容の記録が重なった（$dup 組）。P11・P12 が外れた。上流へ返す"
-  (( media_after == media_before )) || die "入れ直した後に写真類の件数が増えた（$media_before → $media_after）。P11 が外れた。上流へ返す"
+  judge_after_reinstall "$dup" "$media_before" "$media_after"
 }
 
 case "${1:-}" in

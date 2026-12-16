@@ -52,6 +52,18 @@ run_setup() {
       "$exe" install --profile "$profile" --downloads "$downloads" >>"$log" 2>&1
 }
 
+# 手順書（docs/owner-migration.md §2-4）どおり、サーバを移した後に新しいインストーラで last-received を走らせる
+# （0.1.x のサーバには無いので、移す前には走らせない。review/code.md R3）
+run_last_received() {
+  local exe="$1" log="$2" out
+  printf 'last-received\n' >>"$log"
+  out="$(ASHIATO_SETUP_TEST_LABEL_PUBKEY="${ASHIATO_SETUP_TEST_LABEL_PUBKEY:-}" "$exe" last-received 2>>"$log")" ||
+    die 'サーバを移した後の last-received が失敗した'
+  printf '%s\n' "$out" >>"$log"
+  grep -F '"kind":"status"' <<<"$out" | grep -Fq "\"device_id\":\"$ASHIATO_DEVICE_ID\"" ||
+    die "last-received に端末 $ASHIATO_DEVICE_ID の判定の行が無い"
+}
+
 run_collector_autostart() {
   local exe="$1" log="$2" signed="${3:-0}"
   printf '%s\n' '--config-from-env --install-autostart' >>"$log"
@@ -238,6 +250,7 @@ rehearse() {
   printf 'receiver=started\n' >>"$log"
   run_collector "$new_collector_dir/ashiato-collector-windows.exe" "$log" "$ASHIATO_STATE_DIR"
   check_pending_ids_delivered "$work" "$ASHIATO_STATE_DIR"
+  run_last_received "$new_server_dir/ashiato-setup.exe" "$log"
 
   local after before_records before_media after_records after_media expected_records
   after="$(server_counts "$work")"
@@ -283,6 +296,12 @@ self_test() {
       cat >"$work/$kind/ashiato-setup.exe" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "$1" == last-received ]]; then
+  [[ "$0" == */new-server/* ]] || { echo '不明な引数: last-received' >&2; exit 2; }
+  printf '{"kind":"status","user_id":"00000000-0000-0000-0000-000000000000","device_id":"%s","status":"判定できない"}\n' "${ASHIATO_DEVICE_ID:?}"
+  echo "setup:$*" >> "${REHEARSAL_CALLS:?}"
+  exit 0
+fi
 [[ "$1" == install && "$*" == *'--profile '* && "$*" == *'--downloads '* ]] || exit 21
 if [[ "${ASHIATO_EXPECT_SIGNED:-0}" == 1 ]] && ! compgen -G "$(dirname "$0")/ashiato-label-*-build.sig" >/dev/null; then echo '署名ファイルが無い' >&2; exit 23; fi
 echo "setup:$*" >> "${REHEARSAL_CALLS:?}"
@@ -324,6 +343,7 @@ EOF
     ASHIATO_MIGRATION_PROFILE="$work/profile" ASHIATO_MIGRATION_DOWNLOADS="$work/downloads" \
     PATH="$fakebin:$PATH" rehearse "$old_server" "$old_collector" "$new_server" "$new_collector" "$work/run"
   grep -q '^setup:install ' "$work/calls" || die '旧版・新版 server の install が無い'
+  grep -q '^setup:last-received$' "$work/calls" || die 'サーバを移した後の last-received が無い'
   grep -q '^--config-from-env --install-autostart$' "$work/run/rehearsal.log" || die '新版 collector の自動起動が無い'
   test -s "$work/run/pending.ids" && test -s "$work/run/server.received.ids" || die '未送信 ID の受け渡しを検証していない'
 

@@ -186,29 +186,37 @@ fn run_update_inner<R: BufRead, W: Write>(
         &bytes,
         asset.digest.as_deref().context("配布物の指紋が無い")?,
     )?;
-    let signature_asset = match select_label_signature_asset(release, latest) {
-        Some(asset) => asset,
-        None => {
+    // 正式版は署名ファイルが要る（入れ替えた後の起動の守りが確かめる）。開発版は起動の守りが確かめないので
+    // 署名ファイルを求めない（夜ごとの開発版の公開リリースには署名ファイルが無い。review/code.md R14）
+    let signature = match select_label_signature_asset(release, latest) {
+        Some(signature_asset) => Some(
+            crate::update_check::download_asset(
+                signature_asset
+                    .browser_download_url
+                    .as_deref()
+                    .unwrap_or_default(),
+            )
+            .map_err(|e| anyhow::anyhow!("署名ファイルを落とせない: {e:?}"))?,
+        ),
+        None if channel == Channel::Official => {
             writeln!(
                 output,
                 "署名ファイル {latest} が公開リリースに無いため、入れ替えません"
             )?;
             return Ok(());
         }
+        None => None,
     };
-    let signature = crate::update_check::download_asset(
-        signature_asset
-            .browser_download_url
-            .as_deref()
-            .unwrap_or_default(),
-    )
-    .map_err(|e| anyhow::anyhow!("署名ファイルを落とせない: {e:?}"))?;
     let staged = layout.version_dir(latest);
     extract_zip(&bytes, &staged)?;
-    std::fs::write(
-        staged.join(format!("ashiato-label-{latest}-build.sig")),
-        signature,
-    )?;
+    // 署名ファイルが合うかは、新しい版が自分の起動の守りで決める（今動いている版の鍵では確かめない。
+    // 鍵を替えた後の版へも入れ替えられる。合わなければ新しい版は動き出さず、前の版へ戻す。spec・D7）
+    if let Some(signature) = signature {
+        std::fs::write(
+            staged.join(format!("ashiato-label-{latest}-build.sig")),
+            signature,
+        )?;
+    }
     let executable = update_executable(&staged, channel)?;
     // A collector that is not running cannot consume a handoff.  Its live
     // marker is refreshed while it runs, so a stale marker from a closed or

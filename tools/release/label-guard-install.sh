@@ -70,6 +70,70 @@ update_state_file() {
   else printf '%s\n' 'C:/ProgramData/ashiato/update/state.json'; fi
 }
 
+# 断られたことと、その理由が署名ファイルの確かめであることを見る（rc≠0 だけでは、ほかの理由で落ちても緑になる。
+# review/code.md R4）。$1 = 理由の語（コンソールに出る文）、残りは run_setup の引数
+expect_refused() {
+  local reason="$1" out rc=0; shift
+  out="$(mktemp "${TMPDIR:-/tmp}/label-guard-out.XXXXXX")"
+  run_setup "$@" >"$out" 2>&1 || rc=$?
+  tr -d '\r' <"$out" >"$out.txt"; cat "$out.txt"
+  (( rc != 0 )) || { rm -f "$out" "$out.txt"; die "署名ファイルの確かめで止まるはずの install が通った: $reason"; }
+  grep -Fq 'ラベルを一度も付けていない組み立ては' "$out.txt" || { rm -f "$out" "$out.txt"; die "止まった理由がラベルの守りでない（rc=$rc）"; }
+  grep -Fq -- "$reason" "$out.txt" || { rm -f "$out" "$out.txt"; die "止まった理由に「$reason」が無い（rc=$rc）"; }
+  rm -f "$out" "$out.txt"
+}
+
+# インストーラが書く置き場とサービスの状態（「何も書かない」を比べる。review/code.md R4）
+machine_snapshot() {
+  local profile="$1"
+  find "$profile" -print | sort
+  if [[ "${LABEL_GUARD_SELF_TEST:-0}" == 1 ]]; then
+    find "${LABEL_GUARD_FAKE_MACHINE:?}" -print 2>/dev/null | sort || true
+  else
+    # プログラムの置き場・設定・更新の印は中身まで（大きさと時刻）、ほかは名前だけを比べる。
+    # 動いているサービスが書く DB とログ（db・logs）は比べない（インストーラの書き込みではない）
+    find 'C:/Program Files/ashiato' 'C:/ProgramData/ashiato/settings' 'C:/ProgramData/ashiato/update' \
+      -path '*/logs' -prune -o -printf '%p %s %T@\n' 2>/dev/null | sort || true
+    find 'C:/ProgramData/ashiato' \( -path 'C:/ProgramData/ashiato/db' -o -name logs \) -prune -o -print 2>/dev/null | sort || true
+    local service
+    for service in ashiato-server ashiato-db ashiato-updater; do
+      printf '%s ' "$service"; MSYS2_ARG_CONV_EXCL='*' sc.exe query "$service" 2>/dev/null | tr -d '\r' | grep -E 'STATE' || echo absent
+    done
+  fi
+}
+
+# 別の番号の正しい署名ファイル（使い捨ての鍵で、試験の zip の実行ファイルに番号 0.0.9 で署名する）を作り、
+# その鍵を試験の公開鍵として渡す（鍵と SHA-256 は合い、番号だけが違う。review/code.md R4）
+write_other_number_signature() {
+  local dest="$1" server_zip="$2" collector_zip="$3" key_work private other
+  if [[ "${LABEL_GUARD_SELF_TEST:-0}" == 1 ]]; then printf 'other-number\n' >"$dest"; return 0; fi
+  key_work="$(mktemp -d "${TMPDIR:-/tmp}/label-guard-other.XXXXXX")"
+  private="$("$root/tools/release/label-key.sh" test "$key_work")"
+  other="$(cd "$key_work" && "$root/tools/release/label-key.sh" sign "$private" 0.0.9 "$(git -C "$root" rev-parse HEAD)" "$server_zip" "$collector_zip")"
+  cp "$other" "$dest"
+  ASHIATO_TEST_LABEL_KEY_FILE="$key_work/label-test-key.pub" use_test_label_key_for "$server_zip" || die '別の番号の鍵を渡せない'
+  rm -rf "$key_work"
+}
+
+# 外への通信を塞いだ下で走らせる（loopback は残す）。塞いだ通信の記録（落とした送信の行）を前後で数える
+# （review/code.md R4）。self-test は netsh を呼ばない
+outbound_block() {
+  local action="$1" program="${2:-}" rule='ashiato-label-guard-offline'
+  [[ "${LABEL_GUARD_SELF_TEST:-0}" == 1 ]] && { printf '%s\n' "$action" >>"${LABEL_GUARD_OUTBOUND_CALLS:?}"; return 0; }
+  case "$action" in
+    on)
+      MSYS2_ARG_CONV_EXCL='*' netsh.exe advfirewall set allprofiles logging droppedconnections enable >/dev/null
+      MSYS2_ARG_CONV_EXCL='*' netsh.exe advfirewall firewall add rule "name=$rule" dir=out action=block \
+        "program=$(cygpath -w "$program")" "remoteip=0.0.0.0-126.255.255.255,128.0.0.0-255.255.255.255,::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff" enable=yes >/dev/null ;;
+    off) MSYS2_ARG_CONV_EXCL='*' netsh.exe advfirewall firewall delete rule "name=$rule" >/dev/null || true ;;
+  esac
+}
+dropped_sends() {
+  [[ "${LABEL_GUARD_SELF_TEST:-0}" == 1 ]] && { echo 0; return 0; }
+  local log; log="$(cygpath -u "${SYSTEMROOT:-C:\\Windows}")/System32/LogFiles/Firewall/pfirewall.log"
+  { grep -E ' DROP .* SEND' "$log" 2>/dev/null || true; } | wc -l
+}
+
 prepare_test_machine() {
   [[ "${ASHIATO_LABEL_GUARD_TEST_MACHINE:-0}" == 1 ]] ||
     die '実地の Windows 検査には ASHIATO_LABEL_GUARD_TEST_MACHINE=1 が必要です'
@@ -103,7 +167,7 @@ real_test() {
   # 固定された Windows layout を共有するので、最初の 2 本は何も入っていない状態で走らせる。
   if [[ "$emit_scenarios" == 1 ]]; then echo "== Scenario: ${scenario_names[9]}"; fi
   local collector_only="$work/collector-only"; mkdir -p "$collector_only/AppData/Local/ashiato/collector" "$collector_only/Downloads"
-  if run_setup "$setup" "$collector_only" "$collector_only/Downloads" "$input" install; then die '収集アプリだけの PC で無署名 install が通った'; fi
+  expect_refused '署名ファイルが無い' "$setup" "$collector_only" "$collector_only/Downloads" "$input" install
   if [[ "$emit_scenarios" == 1 ]]; then echo "== Scenario: ${scenario_names[7]}"; fi
   run_setup "$old_setup" "$profile" "$downloads" "$input" install || die '空の PC の初回 install が失敗'
 
@@ -114,28 +178,41 @@ real_test() {
     if [[ "$emit_scenarios" == 1 ]]; then echo "== Scenario: $name"; fi
     case "$i" in
       0) rm -f "$(dirname "$setup")/$sig" "$downloads/$sig"
-        find "$profile" -print | sort >"$before"
-        if run_setup "$setup" "$profile" "$downloads" "$input" install; then die '署名ファイル無しの install が通った'; fi
-        find "$profile" -print | sort >"$after"; diff -u "$before" "$after" >/dev/null || die '守りの前に状態を書いた' ;;
-      1|2) [[ -n "$signed" ]] || die '試験の署名ファイルが無い'; cp "$signed" "$(dirname "$setup")/$sig"
+        machine_snapshot "$profile" >"$before"
+        expect_refused "$sig" "$setup" "$profile" "$downloads" "$input" install
+        expect_refused "正式版 $version は入りませんでした" "$setup" "$profile" "$downloads" "$input" install
+        machine_snapshot "$profile" >"$after"; diff -u "$before" "$after" >/dev/null || die '守りの前に置き場・サービスを書いた' ;;
+      1) [[ -n "$signed" ]] || die '試験の署名ファイルが無い'; cp "$signed" "$(dirname "$setup")/$sig"
         use_test_label_key_for "$test_zip" || die '試験の公開鍵を渡せない'
         run_setup "$setup" "$profile" "$downloads" "$input" install || die "実地の install が失敗: ${scenario_names[$i]}"
+        assert_signature_installed "$profile" "$sig" ;;
+      2) [[ -n "$signed" ]] || die '試験の署名ファイルが無い'; cp "$signed" "$(dirname "$setup")/$sig"
+        use_test_label_key_for "$test_zip" || die '試験の公開鍵を渡せない'
+        # インストーラの外への通信を塞いだ下で通り、塞いだ通信の記録にインストーラの送信が増えない
+        local drops_before drops_after
+        drops_before="$(dropped_sends)"
+        outbound_block on "$setup"
+        if ! run_setup "$setup" "$profile" "$downloads" "$input" install; then outbound_block off; die "外への通信を塞いだ下の install が失敗: ${scenario_names[$i]}"; fi
+        sleep 2; drops_after="$(dropped_sends)"; outbound_block off
+        (( drops_after == drops_before )) || die "塞いだ外への通信の記録が増えた（$drops_before → $drops_after）"
         assert_signature_installed "$profile" "$sig" ;;
       3) [[ -n "$signed" ]] || die '試験の署名ファイルが無い'; rm -f "$(dirname "$setup")/$sig"; cp "$signed" "$downloads/$sig"
         use_test_label_key_for "$test_zip" || die '試験の公開鍵を渡せない'
         run_setup "$setup" "$profile" "$downloads" "$input" install || die "実地の install が失敗: ${scenario_names[$i]}"
         assert_signature_installed "$profile" "$sig" ;;
       4) cp "$signed" "$(dirname "$setup")/$sig"; printf '\nexit 22\n' >>"$setup"
-        if run_setup "$setup" "$profile" "$downloads" "$input" install; then die '実行ファイルを替えた組み立てが通った'; fi
+        expect_refused '署名ファイルの sha256 が合わない' "$setup" "$profile" "$downloads" "$input" install
         rm -rf "$work/test-restored"; unpack "$test" "$work/test-restored"; setup="$(setup_from "$work/test-restored")" ;;
-      5) rm -f "$(dirname "$setup")/$sig"; cp "$signed" "$downloads/$sig"; printf 'ashiato-label 1\nwrong-number\n' >"$downloads/$sig"
-        if run_setup "$setup" "$profile" "$downloads" "$input" install; then die '別番号の署名が通った'; fi ;;
+      5) rm -f "$(dirname "$setup")/$sig"
+        write_other_number_signature "$downloads/$sig" "$test_zip" "$test/ashiato-collector-windows-${version}-x86_64.zip"
+        expect_refused '署名ファイルの number が合わない' "$setup" "$profile" "$downloads" "$input" install
+        use_test_label_key_for "$test_zip" || die '試験の公開鍵を渡せない' ;;
       6) rm -f "$(dirname "$setup")/$sig"; cp "$signed" "$downloads/$sig"; unset ASHIATO_SETUP_TEST_LABEL_PUBKEY
-        if run_setup "$setup" "$profile" "$downloads" "$input" install; then die '信じない鍵の署名が通った'; fi
+        expect_refused '署名ファイルの鍵を信じられない' "$setup" "$profile" "$downloads" "$input" install
         if [[ "${LABEL_GUARD_SELF_TEST:-0}" == 1 ]]; then export ASHIATO_SETUP_TEST_LABEL_PUBKEY=self-test-key; fi ;;
       8) run_setup "$setup" "$profile" "$downloads" "$input" uninstall || die '状態を残す uninstall が失敗'
         rm -f "$downloads/$sig" "$(dirname "$setup")/$sig"
-        if run_setup "$setup" "$profile" "$downloads" "$input" install; then die "状態が残る PC の無署名 install が通った: $name"; fi ;;
+        expect_refused '署名ファイルが無い' "$setup" "$profile" "$downloads" "$input" install ;;
       10) rm -f "$(dirname "$setup")/$sig" "$downloads/$sig"
         cp "$signed" "$(dirname "$setup")/$sig"
         use_test_label_key_for "$test_zip" || die '試験の公開鍵を渡せない'
@@ -144,7 +221,7 @@ real_test() {
         unset ASHIATO_SETUP_TEST_CRASH_AT
         [[ -f "$(update_state_file)" ]] || die '中断した更新の印が残っていない'
         rm -f "$(dirname "$setup")/$sig" "$downloads/$sig"
-        if run_setup "$setup" "$profile" "$downloads" "$input" install; then die '中断した更新の前に無署名 install が通った'; fi
+        expect_refused '署名ファイルが無い' "$setup" "$profile" "$downloads" "$input" install
         ;;
       11) [[ -n "$dev_setup" ]] || die '開発版の試験組み立てが無い'
         rm -f "$downloads/$sig" "$(dirname "$setup")/$sig"
@@ -159,12 +236,13 @@ real_test() {
   rm -f "$downloads/$sig" "$(dirname "$setup")/$sig"
   local args_profile="$work/args-profile"; mkdir -p "$args_profile/Downloads"
   rm -f "$(dirname "$setup")/$sig" "$args_profile/Downloads/$sig"
-  for extra in '--owner-sid' 'S-1-5-18' '--elevated'; do
-    if [[ "$extra" == '--owner-sid' ]]; then
-      if run_setup "$setup" "$args_profile" "$args_profile/Downloads" "$input" install "$extra" 'S-1-5-18'; then die '引数付きの無署名 install が通った'; fi
-    elif run_setup "$setup" "$args_profile" "$args_profile/Downloads" "$input" install "$extra"; then
-      die '引数付きの無署名 install が通った'
-    fi
+  # インストーラが読む引数（--profile・--downloads は run_setup が毎回渡す。--elevated・--owner-sid <SID>）を
+  # 1 つずつと全部で付け、どれでも署名ファイルの確かめで止まることを見る（review/code.md R4）
+  mkdir -p "$args_profile/AppData/Local/ashiato/collector"
+  local -a extra
+  for spec in '' '--elevated' '--owner-sid S-1-5-18' '--elevated --owner-sid S-1-5-18'; do
+    read -r -a extra <<<"$spec"
+    expect_refused '署名ファイルが無い' "$setup" "$args_profile" "$args_profile/Downloads" "$input" install "${extra[@]+"${extra[@]}"}"
   done
   rm -rf "$work"; trap - EXIT
 }
@@ -182,6 +260,7 @@ profile=""; downloads=""
 while (($#)); do case "$1" in --profile) profile="$2"; shift 2;; --downloads) downloads="$2"; shift 2;; *) [[ -n "${command:-}" ]] || command="$1"; shift;; esac; done
 printf '%s\n' "$command $profile $downloads" >> "${LABEL_GUARD_SETUP_CALLS:?}"
 state="${LABEL_GUARD_FAKE_STATE:?}"
+refuse() { echo "正式版 0.0.1 は入りませんでした。ラベルを一度も付けていない組み立ては、正式版の上に入れません。理由: $1"; exit "$2"; }
 case "$0" in */release/*) version=0.0.1 ;; *) version=0.0.3 ;; esac
   if [[ "$command" == rollback ]]; then
     [[ -f "$state" ]] || exit 24 # 本物と同じく、中断の印が無ければ「戻すものはありません」
@@ -191,11 +270,14 @@ case "$0" in */release/*) version=0.0.1 ;; *) version=0.0.3 ;; esac
   elif [[ "$command" == install && "$0" != *package-windows-test-dev-new/* ]]; then
     marker="$(dirname "$(dirname "$state")")/installed" # 本物と同じく機械の側の置き場（消しても状態は残る）
   if [[ -e "$marker" || -d "$profile/AppData/Local/ashiato/collector" || -e "$state" ]]; then
-    [[ -n "${ASHIATO_SETUP_TEST_LABEL_PUBKEY:-}" ]] || exit 23
     signature="$(dirname "$0")/ashiato-label-0.0.1-build.sig"
     [[ -f "$signature" ]] || signature="$downloads/ashiato-label-0.0.1-build.sig"
-    [[ -s "$signature" ]] || exit 21
-    grep -Fqx valid "$signature" || exit 22
+    [[ -s "$signature" ]] || refuse '署名ファイルが無い（ashiato-label-0.0.1-build.sig）' 21
+    [[ "$(tail -n 1 "$0")" != 'exit 22' ]] || refuse '合わない（ashiato-setup.exe: 署名ファイルの sha256 が合わない）' 22
+    [[ -n "${ASHIATO_SETUP_TEST_LABEL_PUBKEY:-}" ]] || refuse '合わない（ashiato-setup.exe: 署名ファイルの鍵を信じられない）' 23
+    ! grep -Fqx other-number "$signature" || refuse '合わない（ashiato-setup.exe: 署名ファイルの number が合わない）' 22
+    grep -Fqx valid "$signature" || refuse '合わない（ashiato-setup.exe: 署名ファイルに知らない行がある）' 22
+    mkdir -p "${LABEL_GUARD_FAKE_MACHINE:?}"; printf '%s' "$version" >"$LABEL_GUARD_FAKE_MACHINE/program"
     mkdir -p "$profile/.label-guard-program"
     cp "$signature" "$profile/.label-guard-program/ashiato-label-0.0.1-build.sig"
     # 本物と同じく、中断の段（migrating）は入っている版と違う版への更新の中にしか無い。
@@ -222,9 +304,16 @@ EOF
   (cd "$work/package-windows-test-dev-new" && zip -q "$work/package-windows-test-dev-new/ashiato-server-0.0.1-dev.1-windows-x86_64.zip" ashiato-setup.exe)
   printf valid >"$work/test/ashiato-label-0.0.1-build.sig"
   (cd "$work" && LABEL_GUARD_SETUP_CALLS="$calls" LABEL_GUARD_SELF_TEST=1 ASHIATO_SETUP_TEST_LABEL_PUBKEY=self-test-key \
-    LABEL_GUARD_FAKE_STATE="$work/programdata/ashiato/update/state.json" \
-    real_test "$work/release" "$work/test" 0)
+    LABEL_GUARD_FAKE_STATE="$work/programdata/ashiato/update/state.json" LABEL_GUARD_FAKE_MACHINE="$work/programfiles" \
+    LABEL_GUARD_OUTBOUND_CALLS="$work/outbound.calls" \
+    real_test "$work/release" "$work/test" 0) >"$work/run.log" 2>&1 || { cat "$work/run.log" >&2; die 'self-test の実地経路が落ちた'; }
   grep -Fq 'install ' "$calls" || die 'self-test が実地の installer 起動を渡していない'
+  [[ "$(tr '\n' ' ' <"$work/outbound.calls")" == 'on off ' ]] || die 'self-test が外への通信を塞いだ下で install を走らせていない'
+  # 止まった理由の検査が利くこと: ラベルの守りでない理由で落ちる偽のインストーラは、expect_refused が断る
+  printf '#!/usr/bin/env bash\necho other failure; exit 9\n' >"$work/other-failure"; chmod +x "$work/other-failure"
+  if ( expect_refused '署名ファイルが無い' "$work/other-failure" "$work/profile" "$work/downloads" /dev/null install ) >/dev/null 2>&1; then
+    die 'self-test: ほかの理由で落ちたインストーラを、署名ファイルの確かめで止まったとみなした'
+  fi
   grep -Fq 'rollback ' "$calls" || die 'self-test が戻しの段を通っていない'
   echo 'OK: 実地経路の署名無し拒否・署名有りの installer 起動を確認'
   rm -rf "$work"; trap - EXIT
