@@ -151,26 +151,64 @@ pub fn new_key_allowed(fingerprint_exists: bool, replacing: bool) -> bool {
     !fingerprint_exists || replacing
 }
 
-/// Replacing the key would make existing local encrypted sets unreadable.
-pub fn encrypted_sets_exist(sets_dir: &Path) -> Result<bool, String> {
+/// 拠点内の暗号化した組の印（`encryption.json`）が持つ指紋（拠点内の鍵の SHA-256 の先頭 8 文字）を、
+/// 置き場の下を辿って集める。`offsite-key enter` が、打ち込んだ紙の鍵が組の鍵と合うかを見る（review R76）。
+pub fn encrypted_set_fingerprints(
+    sets_dir: &Path,
+    found: &mut std::collections::BTreeSet<String>,
+) -> Result<(), String> {
     if !sets_dir.exists() {
-        return Ok(false);
+        return Ok(());
     }
     for entry in fs::read_dir(sets_dir).map_err(|error| error.to_string())? {
         let entry = entry.map_err(|error| error.to_string())?;
-        if entry.path().join("encryption.json").is_file() {
-            return Ok(true);
+        let mark = entry.path().join("encryption.json");
+        if mark.is_file() {
+            let fingerprint = fs::read(&mark)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                .and_then(|value| value.get("fingerprint")?.as_str().map(str::to_owned));
+            if let Some(fingerprint) = fingerprint {
+                found.insert(fingerprint);
+            }
+            continue;
         }
         if entry
             .file_type()
             .map_err(|error| error.to_string())?
             .is_dir()
-            && encrypted_sets_exist(&entry.path())?
         {
-            return Ok(true);
+            encrypted_set_fingerprints(&entry.path(), found)?;
         }
     }
-    Ok(false)
+    Ok(())
+}
+
+/// 拠点内の鍵の指紋（組の印 `encryption.json` の `fingerprint` と同じ数え方）。
+pub fn local_fingerprint(key: &OffsiteKey) -> String {
+    format!("{:x}", Sha256::digest(local_key(key)))[..8].to_owned()
+}
+
+/// `offsite-key enter` で打ち込んだ紙の鍵を渡してよいか（review R76）。`stored` はサーバの `offsite\key.json` の指紋、
+/// `sets` は拠点内の暗号化した組の印の指紋。サーバが鍵を持っていれば同じ鍵だけを入れ直せる（違う鍵へ替えるのは
+/// `new --replace`。保管庫の鍵が替わるので新しい保管庫にする。P8）。サーバの鍵の控えが無ければ（入れ直し・repair の後）、
+/// 暗号化した組があるならその鍵のどれかと合う紙だけを受ける（取り違えた紙で組を読めなくしない）。
+pub fn enter_allowed(
+    stored: Option<&str>,
+    sets: &std::collections::BTreeSet<String>,
+    key: &OffsiteKey,
+) -> Result<(), String> {
+    match stored {
+        Some(stored) if stored != key.fingerprint() => Err(format!(
+            "打ち込んだ鍵（指紋 {}）はサーバの鍵（指紋 {stored}）と違います。鍵を替えるときは offsite-key new --replace <場所> を使ってください",
+            key.fingerprint()
+        )),
+        Some(_) => Ok(()),
+        None if !sets.is_empty() && !sets.contains(&local_fingerprint(key)) => Err(
+            "打ち込んだ鍵は、拠点内の暗号化した組のどの鍵とも合いません。紙を確かめてください".into(),
+        ),
+        None => Ok(()),
+    }
 }
 
 pub fn key_creation_allowed(interactive: bool, test_key_present: bool) -> bool {
@@ -545,12 +583,39 @@ mod tests {
     }
 
     #[test]
-    fn st31_key_replace_finds_nested_encrypted_set() {
+    fn st31_key_enter_finds_nested_encrypted_set_fingerprints() {
         let dir = TempDir::new().unwrap();
         let set = dir.path().join("sets/weekly/encryption.json");
         fs::create_dir_all(set.parent().unwrap()).unwrap();
-        fs::write(set, "{}").unwrap();
-        assert!(encrypted_sets_exist(dir.path()).unwrap());
+        fs::write(set, r#"{"encrypted":true,"fingerprint":"e8822aff"}"#).unwrap();
+        let mut found = std::collections::BTreeSet::new();
+        encrypted_set_fingerprints(dir.path(), &mut found).unwrap();
+        assert_eq!(found.into_iter().collect::<Vec<_>>(), ["e8822aff"]);
+    }
+
+    // 入れ直し（spec distribution の enter）。サーバに同じ鍵がある・鍵を失った・組が無い、のどれでも通す
+    #[test]
+    fn st31_key_enter_accepts_the_same_key_while_encrypted_sets_remain() {
+        let key = OffsiteKey::parse("0123456789ABCDEFGHJKMNPQRSTVWXYZ").unwrap();
+        let sets = std::collections::BTreeSet::from([local_fingerprint(&key)]);
+        // サーバが同じ鍵を持つ（install-check の Q17 の手順）・鍵を失った（encrypt_key_missing）のどちらでも通す
+        assert_eq!(enter_allowed(Some("28f0d853"), &sets, &key), Ok(()));
+        assert_eq!(enter_allowed(None, &sets, &key), Ok(()));
+        assert_eq!(enter_allowed(None, &Default::default(), &key), Ok(()));
+    }
+
+    #[test]
+    fn st31_key_enter_rejects_a_key_that_does_not_match() {
+        let key = OffsiteKey::parse("0123456789ABCDEFGHJKMNPQRSTVWXYZ").unwrap();
+        let other = OffsiteKey::parse("ZYXWVTSRQPNMKJHGFEDCBA9876543210").unwrap();
+        let sets = std::collections::BTreeSet::from([local_fingerprint(&key)]);
+        let refused = enter_allowed(Some("28f0d853"), &sets, &other).unwrap_err();
+        assert!(refused.contains("--replace"), "{refused}");
+        assert!(enter_allowed(None, &sets, &other).is_err());
+        // 鍵を替えた後に新旧の組が混ざっていても、どちらかの鍵なら通す
+        let both =
+            std::collections::BTreeSet::from([local_fingerprint(&key), local_fingerprint(&other)]);
+        assert_eq!(enter_allowed(None, &both, &other), Ok(()));
     }
 
     #[test]

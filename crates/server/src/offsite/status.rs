@@ -112,6 +112,19 @@ pub fn failure_kind(error: &anyhow::Error) -> OffsiteFailureKind {
         .unwrap_or(OffsiteFailureKind::SendFailed)
 }
 
+/// 起動のときに送り手を作れなかった（前の回の一時の写しを消せない など）ことを状態の口に残す（review R80）。
+/// 呼び手は保管先と鍵がそろっているときだけ呼ぶ（そろっていなければ送るものが無い）。
+pub fn record_start_failure(state_dir: &Path, at: DateTime<Utc>) {
+    let mut record = read(state_dir);
+    record.status = "failing".to_owned();
+    record.sending = None;
+    record.last_failure = Some(OffsiteFailure {
+        at,
+        kind: OffsiteFailureKind::SendFailed,
+    });
+    let _ = write(state_dir, &record);
+}
+
 pub fn read(state_dir: &Path) -> OffsiteStatusRecord {
     fs::read(state_dir.join("offsite/status.json"))
         .ok()

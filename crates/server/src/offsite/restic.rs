@@ -73,6 +73,66 @@ impl ResticFailure {
     }
 }
 
+/// restic を起こし、終わるか、サーバの停止の知らせが来るまで待つ。知らせが来たら子を打ち切って `Interrupted` を返す
+/// （サービスの停止の後に、親を失った restic が送り続けない。review R80）。
+fn output_until_stopped(
+    command: &mut crate::spawn::ChildCommand,
+) -> std::io::Result<std::process::Output> {
+    output_until(command, || crate::service::stop_signal().is_requested())
+}
+
+fn output_until(
+    command: &mut crate::spawn::ChildCommand,
+    stopped: impl Fn() -> bool,
+) -> std::io::Result<std::process::Output> {
+    use std::io::Read as _;
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn()?;
+    let read_all = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    };
+    let stdout = read_all(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+    );
+    let stderr = read_all(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+    );
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if stopped() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "サーバが止まるので restic を打ち切った",
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    Ok(std::process::Output {
+        status,
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResticJson {
     pub message_type: Option<String>,
@@ -161,9 +221,8 @@ impl Restic {
     /// 保管庫の実データ量を、決まった欄だけ読む。
     pub fn stats_bytes(&self) -> Result<u64> {
         let mut command = self.command()?;
-        let output = command
-            .args(["stats", "--mode", "raw-data"])
-            .output()
+        command.args(["stats", "--mode", "raw-data"]);
+        let output = output_until_stopped(&mut command)
             .map_err(|_| anyhow::Error::new(ResticError(ResticFailure::SendFailed)))?;
         if !output.status.success() {
             return Err(anyhow::Error::new(ResticError(ResticFailure::from_stderr(
@@ -182,9 +241,8 @@ impl Restic {
     /// 保管庫の控えに保存する restic repository id を読む。
     pub fn repository_id(&self) -> Result<String> {
         let mut command = self.command()?;
-        let output = command
-            .args(["cat", "config"])
-            .output()
+        command.args(["cat", "config"]);
+        let output = output_until_stopped(&mut command)
             .map_err(|_| anyhow::Error::new(ResticError(ResticFailure::SendFailed)))?;
         if !output.status.success() {
             return Err(anyhow::Error::new(ResticError(ResticFailure::from_stderr(
@@ -222,13 +280,9 @@ impl Restic {
         limit_upload_kib: Option<u64>,
     ) -> Result<Vec<ResticJson>> {
         self.unlock()?;
+        // `-r`・`--cache-dir`・`--json` は command() が付ける（重ねて付けない。review R85）
         let mut command = self.command()?;
         command
-            .arg("-r")
-            .arg(&self.repository)
-            .arg("--cache-dir")
-            .arg(&self.cache_dir)
-            .arg("--json")
             .arg("backup")
             .arg("--host")
             .arg("ashiato")
@@ -251,8 +305,7 @@ impl Restic {
             .arg(source)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let output = command
-            .output()
+        let output = output_until_stopped(&mut command)
             .map_err(|_| anyhow::Error::new(ResticError(ResticFailure::SendFailed)))?;
         self.finish_output(output, ResticFailure::SendFailed)
     }
@@ -282,7 +335,7 @@ impl Restic {
             .args(paths)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let output = command.output().map_err(|error| {
+        let output = output_until_stopped(&mut command).map_err(|error| {
             anyhow::Error::new(ResticError(
                 if error.kind() == std::io::ErrorKind::NotFound {
                     ResticFailure::Unreachable
@@ -358,9 +411,7 @@ impl Restic {
         // restic resolves host names itself. Check again immediately before
         // every invocation, so a later DNS answer is never trusted from an
         // earlier check (code.md R43).
-        if !super::target::repository_is_private(&self.repository)? {
-            anyhow::bail!("not_private_network");
-        }
+        super::target::ensure_private(&self.repository)?;
         let mut command =
             crate::spawn::command(crate::spawn::Executable::Restic, &self.executable)?;
         command
@@ -430,6 +481,44 @@ mod tests {
                 .format("%Y-%m-%d %H:%M:%S")
                 .to_string()
         );
+    }
+
+    // サーバの停止の知らせで restic の子を打ち切る（review R80）
+    #[cfg(unix)]
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn st31_restic_child_is_killed_when_the_server_stops() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let root = tempfile::tempdir().unwrap();
+        let wrapper = root.path().join("restic-sleeps");
+        std::fs::write(&wrapper, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let mut command =
+            crate::spawn::command(crate::spawn::Executable::Restic, &wrapper).unwrap();
+        let polls = AtomicUsize::new(0);
+        let started = std::time::Instant::now();
+        let error = super::output_until(&mut command, || polls.fetch_add(1, Ordering::SeqCst) >= 2)
+            .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "子が止まるまで待った"
+        );
+        // 止まらない間は終わるまで待ち、出力を返す
+        let echo = root.path().join("restic-echo");
+        std::fs::write(&echo, "#!/bin/sh\necho out; echo err >&2\n").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&echo, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let mut command = crate::spawn::command(crate::spawn::Executable::Restic, &echo).unwrap();
+        let output = super::output_until(&mut command, || false).unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"out\n");
+        assert_eq!(output.stderr, b"err\n");
     }
 }
 

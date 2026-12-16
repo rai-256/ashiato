@@ -141,6 +141,22 @@ pub fn repository_is_private(repository: &str) -> io::Result<bool> {
     addresses_are_private(host, port)
 }
 
+/// 送る前の私設網の確かめ。外なら `not_private_network`。名前解決できない（URL の形でない io の誤り）なら
+/// `unreachable`（spec data-durability の失敗の種類。review R81）、URL の形が読めなければ `send_failed`。
+pub fn ensure_private(repository: &str) -> anyhow::Result<()> {
+    use super::restic::{ResticError, ResticFailure};
+    match repository_is_private(repository) {
+        Ok(true) => Ok(()),
+        Ok(false) => anyhow::bail!("not_private_network"),
+        Err(error) if error.kind() == io::ErrorKind::InvalidInput => {
+            Err(anyhow::Error::new(ResticError(ResticFailure::SendFailed))
+                .context("保管先の URL が読めない"))
+        }
+        Err(_) => Err(anyhow::Error::new(ResticError(ResticFailure::Unreachable))
+            .context("保管先の名前を引けない")),
+    }
+}
+
 pub fn read_receipt(state_dir: &Path) -> io::Result<Option<RepositoryReceipt>> {
     let path = state_dir.join("offsite/state.json");
     match fs::read_to_string(path) {
@@ -263,4 +279,27 @@ pub fn consume_new_repository_request(
     remove_receipt(state_dir)?;
     fs::remove_file(request)?;
     Ok(receipt)
+}
+
+#[cfg(test)]
+mod st31_target_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::ensure_private;
+
+    // spec data-durability の失敗の種類: 名前解決できない → unreachable（review R81）
+    #[test]
+    fn st31_target_unresolvable_name_is_unreachable() {
+        let error =
+            ensure_private("rest:http://st31-no-such-host.invalid:8000/ashiato/").unwrap_err();
+        assert_eq!(
+            super::super::status::failure_kind(&error),
+            super::super::status::OffsiteFailureKind::Unreachable
+        );
+        // URL の形が読めないのは名前解決の失敗と分ける
+        let error = ensure_private("rest:ftp://keep-node:8000/ashiato/").unwrap_err();
+        assert_eq!(
+            super::super::status::failure_kind(&error),
+            super::super::status::OffsiteFailureKind::SendFailed
+        );
+    }
 }

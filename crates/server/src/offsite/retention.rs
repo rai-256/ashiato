@@ -63,17 +63,30 @@ fn snapshot_seq(snapshot: &ResticJson) -> Option<u64> {
         .iter()
         .find_map(|tag| tag.strip_prefix("seq=")?.parse().ok())
 }
-fn serial_return(snapshots: &[ResticJson], set: &str) -> Option<DateTime<Utc>> {
-    let mut ordered = snapshots
+/// 全体のスナップショット（組を問わない）。組の名前は回ごとに違うので、時計の戻りと先の日付の写しは
+/// 今の組でなく、保管庫の全部の全体の写しで見る（review R79）。
+fn is_full(snapshot: &ResticJson) -> bool {
+    snapshot
+        .tags
+        .as_ref()
+        .is_some_and(|tags| tags.iter().any(|tag| tag == "full"))
+}
+
+/// 今の組の写し（時刻 `current_time`・通し番号 `current_seq`）より小さい通し番号なのに、後の時刻を持つ全体の写し
+/// （その間に時計が戻った）の、最も新しい時刻。比べるのは今の組との間だけにする: 入れ直しで通し番号が 1 から
+/// 数え直された古い写しどうしの逆転を、毎回の戻りと読まない（review R79）。
+fn serial_return(
+    snapshots: &[ResticJson],
+    current_time: DateTime<Utc>,
+    current_seq: u64,
+) -> Option<DateTime<Utc>> {
+    snapshots
         .iter()
-        .filter(|snapshot| tagged(snapshot, set, "full") || tagged(snapshot, set, "part"))
+        .filter(|snapshot| is_full(snapshot))
         .filter_map(|snapshot| Some((snapshot.time?, snapshot_seq(snapshot)?)))
-        .collect::<Vec<_>>();
-    ordered.sort_by_key(|(time, _)| *time);
-    ordered
-        .windows(2)
-        .find(|pair| pair[1].1 < pair[0].1)
-        .map(|pair| pair[1].0)
+        .filter(|(time, seq)| *seq < current_seq && *time > current_time)
+        .map(|(time, _)| time)
+        .max()
 }
 
 fn inferred_return(
@@ -95,7 +108,7 @@ fn inferred_return(
         })
         .filter_map(|snapshot| Some((snapshot.time?, snapshot_seq(snapshot)?)))
         .max_by_key(|(time, _)| *time);
-    let current_seq = current.map(|(_, seq)| seq)?;
+    let (current_time, current_seq) = current?;
     let sequence_is_after_jump = |seq: u64| {
         jumps
             .iter()
@@ -103,7 +116,7 @@ fn inferred_return(
     };
     let future = snapshots
         .iter()
-        .filter(|snapshot| tagged(snapshot, set, "full") || tagged(snapshot, set, "part"))
+        .filter(|snapshot| is_full(snapshot))
         .filter_map(|snapshot| {
             let time = snapshot.time?;
             let seq = snapshot_seq(snapshot)?;
@@ -117,7 +130,10 @@ fn inferred_return(
         })
         .max_by_key(|(time, _, _)| *time)
         .map(|(time, _, _)| time);
-    future.or_else(|| serial_return(snapshots, set).filter(|_| sequence_is_after_jump(current_seq)))
+    future.or_else(|| {
+        serial_return(snapshots, current_time, current_seq)
+            .filter(|_| sequence_is_after_jump(current_seq))
+    })
 }
 fn should_keep(
     date: NaiveDate,
@@ -139,6 +155,29 @@ fn source_unreadable(error: &anyhow::Error) -> bool {
     error
         .downcast_ref::<ResticError>()
         .is_some_and(|error| error.0 == ResticFailure::SourceUnreadable)
+}
+
+/// 読めないファイルがあった組（restic の終了コード 3）の写しを、区切りも全体も外して消す。`backup` が 3 を返した
+/// 送り（review R78）と、送った後の確かめが 3 を返した回の両方が使う。
+pub(crate) fn remove_unreadable_set(restic: &Restic, set: &str) -> Result<()> {
+    let ids = restic
+        .snapshots()?
+        .iter()
+        .filter(|snapshot| tagged(snapshot, set, "full") || tagged(snapshot, set, "part"))
+        .filter_map(|snapshot| snapshot.id.clone())
+        .collect::<Vec<_>>();
+    restic.forget_ids(&ids)?;
+    restic.prune()?;
+    tracing::warn!(
+        kind = "offsite_retention",
+        reason = "source_unreadable",
+        "送った組を外した"
+    );
+    Ok(())
+}
+
+pub(crate) fn source_unreadable_error(error: &anyhow::Error) -> bool {
+    source_unreadable(error)
 }
 
 fn status_jumps(backup_status_file: &Path) -> Vec<ClockAhead> {
@@ -199,6 +238,81 @@ fn reduce_jumps(
             jump.extra_days = jump.extra_days.saturating_sub(reduced).max(0);
             jump.reduced.push(marker.clone());
         }
+    }
+}
+
+/// [`reduce_jumps`] と同じだが、既に何かで減らした件には当てない（D23 の 2）。
+fn reduce_unreduced_jumps(
+    receipt: &mut super::target::RepositoryReceipt,
+    previous: DateTime<Utc>,
+    current_date: NaiveDate,
+) {
+    let reduced = (japan_date(previous) - current_date).num_days().max(0);
+    let marker = format!("behind:{current_date}");
+    for jump in &mut receipt.retention.clock_ahead {
+        if jump.reduced.is_empty() {
+            jump.extra_days = jump.extra_days.saturating_sub(reduced).max(0);
+            jump.reduced.push(marker.clone());
+        }
+    }
+}
+
+/// 拠点内に残る組 1 つ（置き場の印・通し番号・組の時刻）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalSet {
+    pub place: String,
+    pub seq: u64,
+    pub taken_at: DateTime<Utc>,
+}
+
+/// 拠点内に残る組の並びから時計の戻りを見つけ、控えの件の延ばす日数を減らす（D23 の 1。review R79）。
+///
+/// 置き場の印ごとに通し番号の順に並べ、前の組より前の時刻を持つ組を戻った回とし、戻った分は前の組の日付から
+/// その組の日付までの日数にする。件に控えた J の時点の最後の通し番号より後の組の戻りだけを、その件に当てる。
+/// 同じ戻り（置き場の印と通し番号）で同じ件を 2 回減らさない。控えを書き換えたら `true`。
+pub fn reduce_local_returns(
+    receipt: &mut super::target::RepositoryReceipt,
+    sets: &[LocalSet],
+) -> bool {
+    let mut by_place: BTreeMap<&str, Vec<&LocalSet>> = BTreeMap::new();
+    for set in sets {
+        by_place.entry(set.place.as_str()).or_default().push(set);
+    }
+    let mut changed = false;
+    for (place, mut ordered) in by_place {
+        ordered.sort_by_key(|set| set.seq);
+        for pair in ordered.windows(2) {
+            let (before, returned) = (pair[0], pair[1]);
+            if returned.taken_at >= before.taken_at {
+                continue;
+            }
+            let days = (japan_date(before.taken_at) - japan_date(returned.taken_at))
+                .num_days()
+                .max(0);
+            let marker = format!("local:{place}:{}", returned.seq);
+            for jump in &mut receipt.retention.clock_ahead {
+                let after_jump = jump
+                    .last_seq
+                    .get(place)
+                    .is_none_or(|last| returned.seq > *last);
+                if after_jump && !jump.reduced.iter().any(|value| value == &marker) {
+                    jump.extra_days = jump.extra_days.saturating_sub(days).max(0);
+                    jump.reduced.push(marker.clone());
+                    changed = true;
+                }
+            }
+        }
+    }
+    changed
+}
+
+/// 送る回と起動のときに、拠点内の組の並びから戻りを見つけて控えに書く（D23 の 1）。
+pub(crate) fn record_local_returns(state_dir: &Path, sets: &[LocalSet]) {
+    let Ok(Some(mut receipt)) = super::target::read_receipt(state_dir) else {
+        return;
+    };
+    if reduce_local_returns(&mut receipt, sets) {
+        let _ = super::target::write_receipt(state_dir, &receipt);
     }
 }
 
@@ -268,19 +382,7 @@ pub fn verify_and_retain_with_status_file(
     let subset = taken_at.iso_week().week() % 12 + 1;
     if let Err(error) = restic.check_read_data_subset(subset) {
         if source_unreadable(&error) {
-            let snapshots = restic.snapshots()?;
-            let ids = snapshots
-                .iter()
-                .filter(|snapshot| tagged(snapshot, set, "full") || tagged(snapshot, set, "part"))
-                .filter_map(|snapshot| snapshot.id.clone())
-                .collect::<Vec<_>>();
-            restic.forget_ids(&ids)?;
-            restic.prune()?;
-            tracing::warn!(
-                kind = "offsite_retention",
-                reason = "source_unreadable",
-                "送った組を外した"
-            );
+            remove_unreadable_set(restic, set)?;
             return Ok(RetentionOutcome::SourceUnreadable);
         }
         return Err(error);
@@ -327,11 +429,22 @@ pub fn verify_and_retain_with_status_file(
         current_date,
         &receipt.retention.clock_ahead,
     );
-    let returned_at = prior.filter(|previous| taken_at < *previous).or(inferred);
-    if clock == ClockDecision::Behind || returned_at.is_some() {
-        if let Some(previous) = returned_at.or(previous_at) {
+    // spec の「その前に送れた組の時刻より前」（控えの last_sent_at）と、1 つ前に取りにいった回の知らせの、
+    // どちらより前でも戻った回にする（知らせだけで比べると、送れた組より前の組を送る回を見落とす。review R85）
+    let noticed = [previous_at, receipt.retention.last_sent_at]
+        .into_iter()
+        .flatten()
+        .filter(|previous| taken_at < *previous)
+        .max();
+    let returned_at = noticed.or(inferred);
+    if clock == ClockDecision::Behind || noticed.is_some() {
+        if let Some(previous) = noticed.or(previous_at) {
             reduce_jumps(&mut receipt, previous, current_date);
         }
+    } else if let Some(previous) = inferred {
+        // 保管庫の写しから見つけた戻り（D23 の 2）は、まだ減らした戻りの無い件にだけ当てる
+        // （拠点内の組の並び（D23 の 1）と同じ戻りを 2 回減らさない）
+        reduce_unreduced_jumps(&mut receipt, previous, current_date);
     }
     if returned_at.is_some() {
         record_prune_skipped(state_dir, "clock_behind");
@@ -380,7 +493,7 @@ pub fn verify_and_retain_with_status_file(
         })
         .collect::<Vec<_>>();
     if snapshots.iter().any(|snapshot| {
-        (tagged(snapshot, set, "full") || tagged(snapshot, set, "part"))
+        is_full(snapshot)
             && snapshot
                 .time
                 .is_some_and(|time| japan_date(time) > current_date)
@@ -440,6 +553,13 @@ mod tests {
         fixture_mode(name, dates, false)
     }
     fn fixture_mode(name: &str, dates: &[&str], fail_check: bool) -> Fixture {
+        fixture_with(name, dates, fail_check, false)
+    }
+    /// 本番と同じく、組ごとに名前の違う写し（最後の 1 つだけが今の組）を置く（review R79）。
+    fn fixture_distinct(name: &str, dates: &[&str]) -> Fixture {
+        fixture_with(name, dates, false, true)
+    }
+    fn fixture_with(name: &str, dates: &[&str], fail_check: bool, distinct_sets: bool) -> Fixture {
         let real_executable =
             std::env::var_os("ASHIATO_TEST_RESTIC").expect("ASHIATO_TEST_RESTIC が必要");
         let base = std::env::var("ASHIATO_TEST_REST_URL").expect("ASHIATO_TEST_REST_URL が必要");
@@ -489,7 +609,11 @@ mod tests {
                 .backup_with_options(
                     &source,
                     &[
-                        format!("set={set}"),
+                        if distinct_sets && index + 1 < dates.len() {
+                            format!("set={set}-earlier-{index}")
+                        } else {
+                            format!("set={set}")
+                        },
                         "full".to_owned(),
                         format!("seq={}", index + 1),
                         "pg=17".to_owned(),
@@ -765,7 +889,7 @@ mod tests {
         );
         assert_eq!(f.restic.snapshots().unwrap().len(), 1);
     }
-    #[test] // Scenario: 時計が戻った知らせを取りこぼしても、組の通し番号の並びから戻ったことを見つけて足す日数を戻す
+    #[test]
     fn st31_retention_serial_return_is_recorded() {
         let f = fixture("serial-return", &["2027-01-01", "2026-12-12"]);
         add_jump(&f);
@@ -785,7 +909,7 @@ mod tests {
         assert_eq!(receipt.retention.clock_ahead[0].extra_days, 0);
         assert_eq!(receipt.retention.clock_ahead[0].reduced.len(), 1);
     }
-    #[test] // Scenario: 時計が戻った知らせも拠点内の組も無くても、先の日付の写しから戻ったことを見つけて足す日数を戻す
+    #[test]
     fn st31_retention_future_return_is_distinguishable() {
         let f = fixture("future-return", &["2027-01-01", "2026-12-12"]);
         add_jump(&f);
@@ -811,7 +935,7 @@ mod tests {
             ]
         );
     }
-    #[test] // Scenario: 先の日付のスナップショットは残り、ほかの古いスナップショットは消える
+    #[test]
     fn st31_retention_future_snapshot_is_kept() {
         let f = run(
             "future",
@@ -825,6 +949,222 @@ mod tests {
                 NaiveDate::from_ymd_opt(2026, 12, 12).unwrap(),
                 NaiveDate::from_ymd_opt(2027, 1, 1).unwrap()
             ]
+        );
+    }
+
+    fn all_full_dates(fixture: &Fixture) -> Vec<NaiveDate> {
+        let mut dates = fixture
+            .restic
+            .snapshots()
+            .unwrap()
+            .into_iter()
+            .filter(is_full)
+            .filter_map(|snapshot| snapshot.time.map(japan_date))
+            .collect::<Vec<_>>();
+        dates.sort_unstable();
+        dates
+    }
+    fn retain_now(f: &Fixture) {
+        verify_and_retain_with_status_file(
+            &f.restic,
+            &f.state,
+            &f.state.join("status.json"),
+            &f.set,
+            f.current,
+            ClockDecision::Normal,
+            None,
+        )
+        .unwrap();
+    }
+    fn first_jump(f: &Fixture) -> ClockAhead {
+        super::super::target::read_receipt(&f.state)
+            .unwrap()
+            .unwrap()
+            .retention
+            .clock_ahead[0]
+            .clone()
+    }
+
+    // 組の名前は回ごとに違う（本番の形）。先の日付の写しも通し番号の逆転も、ほかの組にしか現れない（review R79）
+    #[test] // Scenario: 時計が戻った知らせを取りこぼしても、組の通し番号の並びから戻ったことを見つけて足す日数を戻す
+    fn st31_retention_serial_return_across_sets_is_recorded() {
+        let f = fixture_distinct("serial-return-sets", &["2027-01-01", "2026-12-12"]);
+        add_jump(&f);
+        retain_now(&f);
+        let jump = first_jump(&f);
+        assert_eq!(jump.extra_days, 0);
+        assert_eq!(jump.reduced.len(), 1);
+    }
+    #[test] // Scenario: 時計が戻った知らせも拠点内の組も無くても、先の日付の写しから戻ったことを見つけて足す日数を戻す
+    fn st31_retention_future_return_across_sets_is_distinguishable() {
+        let f = fixture_distinct("future-return-sets", &["2027-01-01", "2026-12-12"]);
+        add_jump(&f);
+        retain_now(&f);
+        assert_eq!(first_jump(&f).reduced.len(), 1);
+        assert_eq!(
+            all_full_dates(&f),
+            vec![
+                NaiveDate::from_ymd_opt(2026, 12, 12).unwrap(),
+                NaiveDate::from_ymd_opt(2027, 1, 1).unwrap()
+            ]
+        );
+    }
+    #[test] // Scenario: 先の日付のスナップショットは残り、ほかの古いスナップショットは消える
+    fn st31_retention_future_snapshot_across_sets_is_kept() {
+        let f = fixture_distinct("future-sets", &["2025-12-11", "2027-01-01", "2026-12-12"]);
+        retain_now(&f);
+        assert_eq!(
+            all_full_dates(&f),
+            vec![
+                NaiveDate::from_ymd_opt(2026, 12, 12).unwrap(),
+                NaiveDate::from_ymd_opt(2027, 1, 1).unwrap()
+            ]
+        );
+        assert_eq!(
+            super::super::status::read(&f.state)
+                .prune_skipped
+                .map(|skipped| skipped.reason),
+            Some("future_snapshot".to_owned())
+        );
+    }
+
+    fn local(place: &str, seq: u64, date: &str) -> LocalSet {
+        LocalSet {
+            place: place.to_owned(),
+            seq,
+            taken_at: at(date),
+        }
+    }
+    fn receipt_with_jump(last_seq: &[(&str, u64)]) -> super::super::target::RepositoryReceipt {
+        super::super::target::RepositoryReceipt {
+            url: String::new(),
+            id: String::new(),
+            retention: RetentionState {
+                clock_ahead: vec![ClockAhead {
+                    previous: NaiveDate::from_ymd_opt(2026, 11, 20).unwrap(),
+                    current: NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+                    extra_days: 10,
+                    last_seq: last_seq
+                        .iter()
+                        .map(|(k, v)| ((*k).to_owned(), *v))
+                        .collect(),
+                    reduced: Vec::new(),
+                }],
+                ..Default::default()
+            },
+        }
+    }
+    // spec「送れた組の時刻が、その前に送れた組の時刻より前」: 1 つ前の回の知らせが前でも、控えの送れた時刻と比べる（review R85）
+    #[test]
+    fn st31_retention_older_than_the_last_sent_set_is_clock_behind() {
+        let f = fixture("behind-last-sent", &["2025-12-01", "2026-12-12"]);
+        let mut receipt = super::super::target::read_receipt(&f.state)
+            .unwrap()
+            .unwrap();
+        receipt.retention.last_sent_at = Some(at("2027-01-01"));
+        super::super::target::write_receipt(&f.state, &receipt).unwrap();
+        verify_and_retain_with_status_file(
+            &f.restic,
+            &f.state,
+            &f.state.join("status.json"),
+            &f.set,
+            f.current,
+            ClockDecision::Normal,
+            Some(at("2026-12-11")),
+        )
+        .unwrap();
+        assert_eq!(snapshot_dates(&f).len(), 2, "戻った回に古い写しを消した");
+        assert_eq!(
+            super::super::status::read(&f.state)
+                .prune_skipped
+                .map(|skipped| skipped.reason),
+            Some("clock_behind".to_owned())
+        );
+    }
+
+    // D23 の 1: 拠点内に残る組の通し番号の並び（review R79）
+    #[test]
+    fn st31_retention_local_sets_find_the_return() {
+        let mut receipt = receipt_with_jump(&[("default", 4)]);
+        let sets = [
+            local("default", 4, "2026-12-01"),
+            local("default", 5, "2026-12-04"),
+            // 時計が戻った回: 前の組（12-04）より前の時刻
+            local("default", 6, "2026-11-30"),
+        ];
+        assert!(reduce_local_returns(&mut receipt, &sets));
+        let jump = &receipt.retention.clock_ahead[0];
+        assert_eq!(jump.extra_days, 6, "12-04 から 11-30 の 4 日を減らす");
+        assert_eq!(jump.reduced, ["local:default:6"]);
+        // 同じ戻りで 2 回減らさない（送る回と起動のときの両方で見る）
+        assert!(!reduce_local_returns(&mut receipt, &sets));
+        assert_eq!(receipt.retention.clock_ahead[0].extra_days, 6);
+    }
+    #[test]
+    fn st31_retention_local_sets_before_the_jump_are_not_applied() {
+        // J の時点の最後の通し番号（6）以前の戻りは、その件に当てない
+        let mut receipt = receipt_with_jump(&[("default", 6)]);
+        let sets = [
+            local("default", 5, "2026-12-04"),
+            local("default", 6, "2026-11-30"),
+        ];
+        assert!(!reduce_local_returns(&mut receipt, &sets));
+        assert_eq!(receipt.retention.clock_ahead[0].extra_days, 10);
+        // 置き場ごとに並べる: ほかの置き場の組との時刻の前後は戻りにしない
+        let mut receipt = receipt_with_jump(&[]);
+        let sets = [
+            local("default", 5, "2026-12-04"),
+            local("chosen", 6, "2026-11-30"),
+        ];
+        assert!(!reduce_local_returns(&mut receipt, &sets));
+    }
+    #[test]
+    fn st31_retention_local_return_is_not_counted_again_from_the_repository() {
+        // 拠点内の並びで減らした件は、保管庫の写しから見つけた同じ戻りで 2 回減らさない（D23 の 2 の条件）
+        let f = fixture_distinct("local-then-repo", &["2027-01-01", "2026-12-12"]);
+        add_jump(&f);
+        let mut receipt = super::super::target::read_receipt(&f.state)
+            .unwrap()
+            .unwrap();
+        reduce_local_returns(
+            &mut receipt,
+            &[
+                local("default", 1, "2027-01-01"),
+                local("default", 2, "2026-12-12"),
+            ],
+        );
+        super::super::target::write_receipt(&f.state, &receipt).unwrap();
+        let reduced = first_jump(&f).extra_days;
+        retain_now(&f);
+        assert_eq!(first_jump(&f).extra_days, reduced);
+        assert_eq!(first_jump(&f).reduced.len(), 1);
+    }
+
+    #[test]
+    fn st31_retention_renumbered_old_snapshots_are_not_a_return() {
+        let snapshot = |seq: u64, date: &str| ResticJson {
+            message_type: Some("snapshot".to_owned()),
+            id: Some(format!("id-{seq}-{date}")),
+            snapshots: None,
+            tags: Some(vec![
+                format!("set=set-{seq}-{date}"),
+                "full".to_owned(),
+                format!("seq={seq}"),
+            ]),
+            time: Some(at(date)),
+        };
+        // 入れ直しで通し番号が 1 から数え直された。古い写しどうしの逆転（6 の後に 5）も、今の組（1）との比べも戻りでない
+        let snapshots = vec![
+            snapshot(6, "2026-10-01"),
+            snapshot(5, "2026-10-08"),
+            snapshot(1, "2026-12-12"),
+        ];
+        assert_eq!(serial_return(&snapshots, at("2026-12-12"), 1), None);
+        // 今の組より小さい番号が後の時刻にあれば、戻り
+        let snapshots = vec![snapshot(7, "2027-01-01"), snapshot(8, "2026-12-12")];
+        assert_eq!(
+            serial_return(&snapshots, at("2026-12-12"), 8),
+            Some(at("2027-01-01"))
         );
     }
 

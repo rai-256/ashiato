@@ -3754,27 +3754,14 @@ fn offsite_key_command(layout: &layout::Layout, refs: &[&str], trace: bool) -> R
         .position(|value| *value == "--replace")
         .and_then(|index| refs.get(index + 1))
         .copied();
-    if replace.is_some() || action == "enter" {
-        let settings = read_settings(&commands::settings_path(layout))?;
-        let chosen_sets_dir = settings
-            .get(backup_dir::CHOSEN_DIR_KEY)
-            .and_then(serde_json::Value::as_str)
-            .map(|folder| backup_dir::chosen_sets_dir(layout, folder));
-        let chosen_encrypted = match chosen_sets_dir.as_deref() {
-            Some(path) => offsite::encrypted_sets_exist(Path::new(path))?,
-            None => false,
-        };
-        let encrypted_sets_remain =
-            offsite::encrypted_sets_exist(Path::new(layout.backup_sets_dir))? || chosen_encrypted;
-        if encrypted_sets_remain {
-            return Err("暗号化した拠点内の組が残っている間は鍵を替えられません。先に組を保持期限まで残すか、別の保管先を使ってください".into());
-        }
-    }
+    // 鍵を替える（--replace）ときは、拠点内の暗号化した組が残っていても断らない。前の鍵の組は前の紙の鍵で解け、
+    // サーバは印の時刻で数えて 30 日の保持で消す（spec distribution・design D25（仮）。review R82）
     if let Some(destination) = replace {
         offsite::validate_destination(destination)?;
     }
     let fingerprint = PathBuf::from(format!(r"{}\offsite\key.json", layout.state_dir));
-    if !offsite::new_key_allowed(fingerprint.exists(), replace.is_some()) {
+    // enter は鍵があっても断らない（入れ直し・repair の後・鍵を失った回の口。review R76）。合うかは打ち込んだ後に見る
+    if action == "new" && !offsite::new_key_allowed(fingerprint.exists(), replace.is_some()) {
         return Err(
             "鍵は既にあります。替えるときは offsite-key new --replace <場所> を使ってください"
                 .into(),
@@ -3804,7 +3791,23 @@ fn offsite_key_command(layout: &layout::Layout, refs: &[&str], trace: bool) -> R
         None
     };
     let expected = if action == "enter" {
-        read_offsite_key(true)?
+        let entered = read_offsite_key(true)?;
+        let stored = fs::read(&fingerprint)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .and_then(|value| value.get("fingerprint")?.as_str().map(str::to_owned));
+        let mut sets = std::collections::BTreeSet::new();
+        offsite::encrypted_set_fingerprints(Path::new(layout.backup_sets_dir), &mut sets)?;
+        let settings = read_settings(&commands::settings_path(layout))?;
+        if let Some(folder) = settings
+            .get(backup_dir::CHOSEN_DIR_KEY)
+            .and_then(serde_json::Value::as_str)
+        {
+            let chosen = backup_dir::chosen_sets_dir(layout, folder);
+            offsite::encrypted_set_fingerprints(Path::new(&chosen), &mut sets)?;
+        }
+        offsite::enter_allowed(stored.as_deref(), &sets, &entered)?;
+        entered
     } else {
         ashiato_setup::OffsiteKey::generate()
     };
@@ -3849,7 +3852,11 @@ fn offsite_key_command(layout: &layout::Layout, refs: &[&str], trace: bool) -> R
             &offsite::update_destination(settings, Some((destination, password))),
         )?;
     }
-    restart_server(layout, trace)?;
+    if let Err(error) = restart_server(layout, trace) {
+        // サービスを起こし直せなければ、サーバは引き継ぎを読まない。平文の鍵を残さない（review R85）
+        let _ = fs::remove_file(&handoff);
+        return Err(error);
+    }
     wait_for_key_handoff(layout, &expected)?;
     terminal_line(&format!("鍵の指紋: {}", expected.fingerprint()), false);
     if let Some((_, _, previous, destination, _)) = replacement_settings {

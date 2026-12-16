@@ -769,4 +769,49 @@ mod flow {
             "encrypt_key_missing"
         );
     }
+
+    // 鍵を替えた後（spec distribution の --replace と D25（仮））: 前の鍵で暗号化した組は保持で数えて消え、次の回は新しい鍵の完全を取る
+    #[tokio::test]
+    async fn st31_local_enc_flow_replaced_key_keeps_counting_old_sets() {
+        let site = site_with_originals().await;
+        store_key(&site);
+        let encrypt = settings(&site, true);
+        let full = take(&site, &encrypt, SetKind::Full).await.unwrap();
+        let incremental = take(&site, &encrypt, SetKind::Incremental).await.unwrap();
+        let old_dirs = [set_dir(&site, &full), set_dir(&site, &incremental)];
+        let old_fingerprint = mark_of(&old_dirs[0]).unwrap().fingerprint;
+
+        // offsite-key new --replace の後（サーバの資格情報ストアの鍵が替わった）
+        let replaced = OffsiteKey::parse("ZYXWVTSRQPNMKJHGFEDCBA9876543210").unwrap();
+        crate::offsite::key::write_stored_for_test(&site.path("state"), &replaced).unwrap();
+        let new_key = key_from_text(&replaced);
+
+        // 前の鍵の組は中身を読めないので鎖の親にせず、完全を取る
+        let next = take(&site, &encrypt, SetKind::Incremental).await.unwrap();
+        assert_eq!(next.manifest.kind, SetKind::Full);
+        let next_mark = mark_of(&set_dir(&site, &next)).unwrap();
+        assert_ne!(next_mark.fingerprint, old_fingerprint);
+        manifest(&set_dir(&site, &next), &new_key);
+
+        // 前の鍵の組は読めない組でなく、印の時刻で数える組（中身は使わない）
+        let scan = scan_sets_with_key(&site.sets_dir(), Some(&new_key)).unwrap();
+        assert!(scan.unreadable.is_empty(), "{:?}", scan.unreadable);
+        let old: Vec<_> = scan.sets.iter().filter(|set| set.metadata_only).collect();
+        assert_eq!(
+            old.len(),
+            2,
+            "{:?}",
+            scan.sets.iter().map(|s| &s.name).collect::<Vec<_>>()
+        );
+        // 前の紙の鍵では、前の組がまだ解ける
+        manifest(&old_dirs[0], &encryption_key());
+
+        // 30 日の保持で、前の鍵の組が消える
+        for _ in 0..32 {
+            take(&site, &encrypt, SetKind::Incremental).await.unwrap();
+        }
+        for dir in &old_dirs {
+            assert!(!dir.exists(), "前の鍵の組が残った: {}", dir.display());
+        }
+    }
 }

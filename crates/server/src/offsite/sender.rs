@@ -8,9 +8,10 @@ use chrono::{DateTime, FixedOffset, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 const DEFAULT_PART_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// 失敗した送りを試し直すまでの間（spec data-durability「失敗した回は 1 時間空けて試し直す」）。
+const RETRY_WAIT: chrono::TimeDelta = chrono::TimeDelta::hours(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClockDecision {
@@ -135,6 +136,11 @@ impl Sender {
         self.retry_after
     }
     pub fn receive(&mut self, notice: BackupNotice) -> Result<()> {
+        self.receive_at(notice, Utc::now())
+    }
+
+    /// ST30 の回の知らせを、予定の仕事の時計の今 `now` で受け取る。
+    pub fn receive_at(&mut self, notice: BackupNotice, now: DateTime<Utc>) -> Result<()> {
         // A scheduled run can write to a user-selected backup drive. Send that
         // run rather than silently scanning the default location (code.md R29).
         if notice.verified {
@@ -169,51 +175,69 @@ impl Sender {
         }
         if should_send(notice.kind, notice.verified)
             && self.config.configuration_status() == "ok"
-            && self.retry_after.is_none_or(|at| at <= Utc::now())
+            && self.retry_after.is_none_or(|at| at <= now)
         {
-            self.persist_status(|record| {
-                record.status = "ok".to_owned();
-                record.sending = notice
-                    .set_dir
-                    .as_deref()
-                    .and_then(Path::file_name)
-                    .map(|name| OffsiteSending {
-                        name: name.to_string_lossy().into_owned(),
-                        completed_parts: 0,
-                    });
+            let sending = notice
+                .set_dir
+                .as_deref()
+                .and_then(Path::file_name)
+                .map(|name| name.to_string_lossy().into_owned());
+            self.attempt(sending, now)?;
+        }
+        Ok(())
+    }
+
+    /// 前の送りが失敗し、試し直しの時刻 `retry_after` を過ぎたか（予定の仕事が見直しのたびに見る。review R77）。
+    pub fn retry_due(&self, now: DateTime<Utc>) -> bool {
+        self.retry_after.is_some_and(|at| at <= now) && self.config.configuration_status() == "ok"
+    }
+
+    /// 試し直しの時刻を過ぎていれば、最も新しい完全を送りにいく（失敗した回は 1 時間空けて試し直す。
+    /// 見えなかった保管庫が戻れば元の保管庫へ送る）。次の完全の知らせを待たない（review R77）。
+    pub fn retry_if_due(&mut self, now: DateTime<Utc>) -> Result<()> {
+        if !self.retry_due(now) {
+            return Ok(());
+        }
+        self.attempt(None, now)
+    }
+
+    /// 最も新しい完全を送り、結果を状態とログに残す。失敗したら `now` の 1 時間後まで試し直さない。
+    fn attempt(&mut self, sending: Option<String>, now: DateTime<Utc>) -> Result<()> {
+        self.persist_status(|record| {
+            record.status = "ok".to_owned();
+            record.sending = sending.map(|name| OffsiteSending {
+                name,
+                completed_parts: 0,
             });
-            if let Err(error) = self.send_latest() {
-                self.status = "failing";
-                let kind = status::failure_kind(&error);
-                tracing::warn!(kind = "offsite", reason = kind.as_str(), "拠点外へ送れない");
-                self.persist_status(|record| {
-                    record.status = "failing".to_owned();
-                    record.sending = None;
-                    record.last_failure = Some(OffsiteFailure {
-                        at: Utc::now(),
-                        kind,
-                    });
-                });
-                self.retry_after = Some(Utc::now() + Duration::from_secs(60 * 60));
-                // ST30 has already persisted an Ahead jump with the backup
-                // status.  Retrying a later full must not turn that same
-                // jump into a second, longer retention extension.
-                self.pending_clock = ClockDecision::Normal;
-                self.pending_previous = None;
-                return Err(error);
-            }
-            self.status = "ok";
-            tracing::info!(kind = "offsite", reason = "sent", "拠点外へ送った");
+        });
+        if let Err(error) = self.send_latest() {
+            self.status = "failing";
+            let kind = status::failure_kind(&error);
+            tracing::warn!(kind = "offsite", reason = kind.as_str(), "拠点外へ送れない");
             self.persist_status(|record| {
-                record.status = "ok".to_owned();
-                // `send_latest` may legitimately find no usable full set.
-                // Never leave a stale progress indicator in that case.
+                record.status = "failing".to_owned();
                 record.sending = None;
+                record.last_failure = Some(OffsiteFailure { at: now, kind });
             });
-            self.retry_after = None;
+            self.retry_after = Some(now + RETRY_WAIT);
+            // ST30 has already persisted an Ahead jump with the backup
+            // status.  Retrying a later full must not turn that same
+            // jump into a second, longer retention extension.
             self.pending_clock = ClockDecision::Normal;
             self.pending_previous = None;
+            return Err(error);
         }
+        self.status = "ok";
+        tracing::info!(kind = "offsite", reason = "sent", "拠点外へ送った");
+        self.persist_status(|record| {
+            record.status = "ok".to_owned();
+            // `send_latest` may legitimately find no usable full set.
+            // Never leave a stale progress indicator in that case.
+            record.sending = None;
+        });
+        self.retry_after = None;
+        self.pending_clock = ClockDecision::Normal;
+        self.pending_previous = None;
         Ok(())
     }
     pub fn send_latest(&mut self) -> Result<()> {
@@ -251,13 +275,15 @@ impl Sender {
         if staging.exists() {
             fs::remove_dir_all(&staging)?;
         }
-        if !enough_staging_space(&self.config.state_dir, &source)? {
+        let repository = self.config.repository.as_deref().expect("設定済み");
+        // 私設網の確かめは、組を解く（重い）前にする（review R85）
+        super::target::ensure_private(repository)?;
+        if !enough_staging_space(&self.config.state_dir, &source, self.config.part_bytes)? {
             anyhow::bail!(super::restic::ResticError(
                 super::restic::ResticFailure::NoSpace
             ));
         }
         materialize(&source, &staging, self.config.local_key.as_ref())?;
-        let repository = self.config.repository.as_deref().expect("設定済み");
         let offsite_key = self.config.offsite_key.as_ref().expect("設定済み");
         let restic = super::restic::Restic::new(
             &self.config.executable,
@@ -266,9 +292,6 @@ impl Sender {
             &self.config.rest_password,
             offsite_key,
         );
-        if !super::target::repository_is_private(repository)? {
-            anyhow::bail!("not_private_network");
-        }
         self.persist_status(|record| {
             record.status = "ok".to_owned();
             record.sending = Some(OffsiteSending {
@@ -343,11 +366,15 @@ impl Sender {
                 format!("seq={}", set.manifest.seq),
                 "pg=17".to_owned(),
             ];
-            restic.backup_with_options(
-                &part,
-                &tags,
-                set.manifest.taken_at,
-                upload_limit(Utc::now(), self.config.day_limit_kib),
+            sent_or_removed(
+                &restic,
+                set.name.as_str(),
+                restic.backup_with_options(
+                    &part,
+                    &tags,
+                    set.manifest.taken_at,
+                    upload_limit(Utc::now(), self.config.day_limit_kib),
+                ),
             )?;
             self.persist_status(|record| {
                 if let Some(sending) = record.sending.as_mut() {
@@ -362,15 +389,21 @@ impl Sender {
             format!("seq={}", set.manifest.seq),
             "pg=17".to_owned(),
         ];
-        restic.backup_with_options(
-            &staging,
-            &tags,
-            set.manifest.taken_at,
-            upload_limit(Utc::now(), self.config.day_limit_kib),
+        sent_or_removed(
+            &restic,
+            set.name.as_str(),
+            restic.backup_with_options(
+                &staging,
+                &tags,
+                set.manifest.taken_at,
+                upload_limit(Utc::now(), self.config.day_limit_kib),
+            ),
         )?;
         let old_parts =
             finished_part_snapshot_ids(restic.snapshots()?, set.name.as_str(), set.manifest.seq);
         restic.forget_ids(&old_parts)?;
+        // 拠点内に残る組の並びからも時計の戻りを見つける（D23 の 1。review R79）
+        super::retention::record_local_returns(&self.config.state_dir, &self.local_sets());
         let retained = super::retention::verify_and_retain_with_status_file(
             &restic,
             &self.config.state_dir,
@@ -408,6 +441,22 @@ impl Sender {
         });
         fs::remove_dir_all(staging)?;
         Ok(())
+    }
+
+    /// 拠点内に残る組（読めない組は印の時刻で数える）。
+    fn local_sets(&self) -> Vec<super::retention::LocalSet> {
+        scan_sets_with_key(&self.config.sets_dir, self.config.local_key.as_ref())
+            .map(|scan| {
+                scan.sets
+                    .into_iter()
+                    .map(|set| super::retention::LocalSet {
+                        place: set.manifest.place,
+                        seq: set.manifest.seq,
+                        taken_at: set.manifest.taken_at,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     fn persist_status(&self, update: impl FnOnce(&mut status::OffsiteStatusRecord)) {
@@ -451,6 +500,17 @@ impl Sender {
                 }),
         )
     }
+}
+
+/// 送りの `backup` の結果。読めないファイル（restic の終了コード 3）があった送りは、restic が不完全な写しを
+/// 作っているので、その組の区切りと全体の写しを外して消し、`source_unreadable` の失敗として返す（review R78）。
+fn sent_or_removed<T>(restic: &super::restic::Restic, set: &str, result: Result<T>) -> Result<T> {
+    if let Err(error) = &result {
+        if super::retention::source_unreadable_error(error) {
+            super::retention::remove_unreadable_set(restic, set)?;
+        }
+    }
+    result
 }
 
 fn materialize(source: &Path, target: &Path, key: Option<&EncryptionKey>) -> Result<()> {
@@ -536,8 +596,10 @@ fn completed_part_indexes(tags: &[String]) -> Vec<usize> {
         .collect()
 }
 
-fn enough_staging_space(state_dir: &Path, source: &Path) -> Result<bool> {
-    let bytes = tree_size(source)?;
+/// 組を解く一時の写しと、区切りを `.part-N` へ写す分（最大 `part_bytes`。review R85）と、手元の目録が入るか。
+fn enough_staging_space(state_dir: &Path, source: &Path, part_bytes: u64) -> Result<bool> {
+    let set_bytes = tree_size(source)?;
+    let bytes = set_bytes.saturating_add(part_bytes.min(set_bytes));
     let cache_bytes = tree_size(&state_dir.join("offsite/cache"))?;
     let staging_bytes = tree_size(&state_dir.join("offsite/staging"))?;
     #[cfg(unix)]
@@ -1452,6 +1514,59 @@ mod tests {
         );
     }
 
+    /// 本物の restic で送ったうえで、`backup` だけ終了コード 3（読めないファイルがあった。P11）を返す包み。
+    #[cfg(unix)]
+    fn unreadable_restic(root: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt as _;
+        let real =
+            std::env::var("ASHIATO_TEST_RESTIC").expect("ST31 の rest-server 環境が必要です");
+        let wrapper = root.join("restic-unreadable");
+        fs::write(
+            &wrapper,
+            format!(
+                "#!/bin/sh
+'{real}' \"$@\"\nrc=$?\nfor arg in \"$@\"; do [ \"$arg\" = backup ] && {{ echo 'error: open media/photo.bin: permission denied' >&2; exit 3; }}; done\nexit $rc\n"
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+        wrapper
+    }
+
+    #[cfg(unix)]
+    #[test] // Scenario: 読めないファイルがあった送りは外され、送れたと数えない
+    fn st31_send_unreadable_backup_removes_the_set_and_is_not_counted() {
+        let name = "20261212T000015Z-full";
+        let (root, mut sender, restic) = integration_sender(name, 1, SetKind::Full).unwrap();
+        restic.init().unwrap();
+        sender.config.executable = unreadable_restic(root.path());
+
+        let result = sender.receive(BackupNotice {
+            kind: SetKind::Full,
+            set_dir: None,
+            verified: true,
+            clock: ClockDecision::Normal,
+            started_at: Utc::now(),
+            previous_started_at: None,
+        });
+
+        assert!(result.is_err());
+        // 区切りも全体も、その組のスナップショットは保管庫に残らない（restic は 3 でも写しを作る）
+        let left = tags_of(&restic.snapshots().unwrap());
+        assert!(
+            !left
+                .iter()
+                .any(|tags| tags.iter().any(|tag| tag == &format!("set={name}"))),
+            "{left:?}"
+        );
+        let record = status::read(&sender.config.state_dir);
+        assert!(record.last_sent.is_none());
+        assert_eq!(
+            record.last_failure.map(|failure| failure.kind),
+            Some(status::OffsiteFailureKind::SourceUnreadable)
+        );
+    }
+
     #[cfg(unix)]
     #[test] // Scenario: 送った写しに DB の大きな版の印が付く
     fn st31_send_snapshots_carry_the_database_major_version() {
@@ -1607,21 +1722,26 @@ mod tests {
             .and_then(|snapshot| snapshot.id.clone())
             .expect("2 回目の全体のスナップショット");
         let restored = root.path().join("restored");
-        let status = std::process::Command::new(std::env::var("ASHIATO_TEST_RESTIC").unwrap())
-            .args(["-r", sender.config.repository.as_deref().unwrap()])
-            .args([
-                "--cache-dir",
-                &root.path().join("restore-cache").display().to_string(),
-            ])
-            .args(["restore", &id, "--target", &restored.display().to_string()])
-            .env(
-                "RESTIC_PASSWORD",
-                sender.config.offsite_key.as_ref().unwrap().as_str(),
-            )
-            .env("RESTIC_REST_USERNAME", "ashiato")
-            .env("RESTIC_REST_PASSWORD", &sender.config.rest_password)
-            .output()
-            .unwrap();
+        // 子プロセスは spawn.rs の口から起こす（tools/check-offsite.sh。試験でも）
+        let status = crate::spawn::command(
+            crate::spawn::Executable::Restic,
+            Path::new(&std::env::var("ASHIATO_TEST_RESTIC").unwrap()),
+        )
+        .unwrap()
+        .args(["-r", sender.config.repository.as_deref().unwrap()])
+        .args([
+            "--cache-dir",
+            &root.path().join("restore-cache").display().to_string(),
+        ])
+        .args(["restore", &id, "--target", &restored.display().to_string()])
+        .env(
+            "RESTIC_PASSWORD",
+            sender.config.offsite_key.as_ref().unwrap().as_str(),
+        )
+        .env("RESTIC_REST_USERNAME", "ashiato")
+        .env("RESTIC_REST_PASSWORD", &sender.config.rest_password)
+        .output()
+        .unwrap();
         assert!(status.status.success(), "{status:?}");
         let found = files_in(&restored)
             .unwrap()

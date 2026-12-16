@@ -624,7 +624,7 @@ pub fn scan_sets_with_key(sets_dir: &Path, key: Option<&EncryptionKey>) -> io::R
                     metadata_only: false,
                 }),
                 Err(_) => {
-                    if key.is_none() {
+                    if key.is_none_or(|key| other_key_set(&entry.path(), key)) {
                         if let Some(set) = metadata_only_set(&entry.path(), name.clone()) {
                             scan.sets.push(set);
                             continue;
@@ -635,7 +635,9 @@ pub fn scan_sets_with_key(sets_dir: &Path, key: Option<&EncryptionKey>) -> io::R
             },
             Err(e) if e.kind() == io::ErrorKind::NotFound => scan.leftovers.push(entry.path()),
             Err(_) => {
-                if key.is_none() {
+                // 鍵が無い回と、鍵を替える前の鍵で暗号化した組（D25（仮））は、印の時刻と依り方だけで数える。
+                // 保持がそれを数えて 30 日で消し、鎖の親にも送る組にもしない（中身を読めないので）
+                if key.is_none_or(|key| other_key_set(&entry.path(), key)) {
                     if let Some(set) = metadata_only_set(&entry.path(), name.clone()) {
                         scan.sets.push(set);
                         continue;
@@ -648,6 +650,16 @@ pub fn scan_sets_with_key(sets_dir: &Path, key: Option<&EncryptionKey>) -> io::R
     scan.sets.sort_by_key(|set| set.manifest.seq);
     scan.leftovers.sort();
     Ok(scan)
+}
+
+/// 組の印が、`key` と違う鍵（鍵を替える前の鍵）の指紋を持つか（D25（仮）。review R82）。
+fn other_key_set(set_dir: &Path, key: &EncryptionKey) -> bool {
+    fs::read(set_dir.join("encryption.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<super::encryption::EncryptionMark>(&bytes).ok())
+        .is_some_and(|mark| {
+            mark.encrypted && mark.fingerprint != super::encryption::key_fingerprint(key)
+        })
 }
 
 fn metadata_only_set(set_dir: &Path, name: SetName) -> Option<CompletedSet> {

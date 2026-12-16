@@ -83,9 +83,21 @@ pub(crate) async fn watch(
     // Sender owns retry and clock state across scheduled rounds.  Its work is
     // blocking (restic and file materialization), so it must not borrow the
     // backup maintenance lock or a tokio worker.
-    let sender = crate::offsite::sender::Sender::new(config.offsite.clone())
-        .ok()
-        .map(|sender| Arc::new(Mutex::new(sender)));
+    let sender = match crate::offsite::sender::Sender::new(config.offsite.clone()) {
+        Ok(sender) => Some(Arc::new(Mutex::new(sender))),
+        Err(_) => {
+            // 黙って拠点外を無効にしない: ログと状態の口に残す（review R80）。誤りの本文はパスを含みうるので出さない
+            tracing::warn!(
+                kind = "offsite",
+                reason = "send_failed",
+                "拠点外へ送る準備ができない（この起動の間は送らない）"
+            );
+            if config.offsite.configuration_status() == "ok" {
+                crate::offsite::status::record_start_failure(&config.offsite.state_dir, booted_at);
+            }
+            None
+        }
+    };
     let schedule = Schedule {
         pool,
         config,
@@ -100,6 +112,21 @@ pub(crate) async fn watch(
         reviewed();
         tokio::time::sleep(POLL).await;
     }
+}
+
+/// 送り手の錠を取る。前の送りが途中で panic して錠が毒されても、送り手の状態（試し直しの時刻など）は
+/// そのまま使える。黙って送りをやめない（review R80）。
+fn lock_sender(
+    sender: &Mutex<crate::offsite::sender::Sender>,
+) -> std::sync::MutexGuard<'_, crate::offsite::sender::Sender> {
+    sender.lock().unwrap_or_else(|poisoned| {
+        tracing::warn!(
+            kind = "offsite",
+            reason = "send_failed",
+            "前の送りが途中で落ちた"
+        );
+        poisoned.into_inner()
+    })
 }
 
 /// 取らない判定の間に、選んだ置き場へ試しのファイルを書く間（code.md R12。D43（仮））。
@@ -179,8 +206,30 @@ async fn survey(config: BackupConfig) -> Option<Survey> {
 }
 
 impl Schedule {
+    /// 失敗した拠点外の送りの試し直しの時刻を過ぎていれば、送りを起こす（次の完全の知らせを待たない。review R77）。
+    /// 送っている最中（錠を握っている）なら、その回に任せる。
+    fn retry_offsite(&self) {
+        let Some(sender) = self.sender.clone() else {
+            return;
+        };
+        let now = (self.clock)();
+        let due = match sender.try_lock() {
+            Ok(held) => held.retry_due(now),
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+                poisoned.into_inner().retry_due(now)
+            }
+            Err(std::sync::TryLockError::WouldBlock) => false,
+        };
+        if due {
+            drop(tokio::task::spawn_blocking(move || {
+                let _ = lock_sender(&sender).retry_if_due(now);
+            }));
+        }
+    }
+
     /// 今取るかを決め、取るなら 1 回取る。
     async fn review(&self, failures: &mut Failures, seen: &mut Seen) {
+        self.retry_offsite();
         if self.nothing_to_do(failures, seen).await {
             return;
         }
@@ -282,17 +331,19 @@ impl Schedule {
                     )
                 },
             );
+            let now = (self.clock)();
             drop(tokio::task::spawn_blocking(move || {
-                if let Ok(mut sender) = sender.lock() {
-                    let _ = sender.receive(crate::offsite::sender::BackupNotice {
+                let _ = lock_sender(&sender).receive_at(
+                    crate::offsite::sender::BackupNotice {
                         kind,
                         set_dir,
                         verified,
                         clock,
                         started_at,
                         previous_started_at,
-                    });
-                }
+                    },
+                    now,
+                );
             }));
         }
     }

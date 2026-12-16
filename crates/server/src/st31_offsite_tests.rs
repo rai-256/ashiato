@@ -194,6 +194,36 @@ mod wired {
         pub(super) fn nothing_sent(&self) -> bool {
             status::read(&self.state()).last_sent.is_none()
         }
+
+        /// 送りの restic を、旗のファイルがある間は繋がらない（`unreachable`）と答える包みに替える。
+        /// 包みは呼ばれるたびに 1 行を残す。返すのは旗と呼び出しの記録の場所。
+        #[cfg(unix)]
+        pub(super) fn flaky_restic(&mut self) -> (PathBuf, PathBuf) {
+            use std::os::unix::fs::PermissionsExt as _;
+            let flag = self.site.path("restic-down");
+            let calls = self.site.path("restic-calls");
+            let wrapper = self.site.path("restic-flaky");
+            must(std::fs::write(&flag, b""));
+            must(std::fs::write(
+                &wrapper,
+                format!(
+                    "#!/bin/sh\necho x >> '{}'\n[ -e '{}' ] && {{ echo 'dial tcp: connection refused' >&2; exit 1; }}\nexec '{}' \"$@\"\n",
+                    calls.display(),
+                    flag.display(),
+                    self.executable.display()
+                ),
+            ));
+            must(std::fs::set_permissions(
+                &wrapper,
+                std::fs::Permissions::from_mode(0o700),
+            ));
+            self.executable = wrapper;
+            (flag, calls)
+        }
+
+        pub(super) fn last_failure(&self) -> Option<status::OffsiteFailure> {
+            status::read(&self.state()).last_failure
+        }
     }
 }
 
@@ -308,6 +338,46 @@ async fn st31_wiring_clock_behind_incremental_round_reduces_the_extra_days() {
 
     assert_eq!(w.jumps()[0].extra_days, 0);
     assert!(w.nothing_sent(), "増分の回は送らない");
+}
+
+// Scenario: 失敗した回は 1 時間空けて試し直す
+#[tokio::test]
+#[cfg(unix)]
+async fn st31_wiring_failed_send_is_retried_after_an_hour_without_a_new_full() {
+    let mut w = Wired::new("wiring-retry", &[]).await;
+    let (flag, calls) = w.flaky_restic();
+    let _hold = freeze();
+    let mut server = w.boot("2026-12-03T01:58:00").await;
+
+    // 2:00 の完全を取り、送りは rest-server が見えずに落ちる
+    server.run_until("2026-12-03T02:05:00").await;
+    w.until("送りの失敗", |w| w.last_failure().is_some()).await;
+    let failed = must(w.last_failure().ok_or("失敗が無い"));
+    assert_eq!(
+        failed.kind,
+        crate::offsite::status::OffsiteFailureKind::Unreachable
+    );
+    assert!(w.nothing_sent());
+    // rest-server が戻った。次の完全（次の日曜）は待たない
+    must(fs::remove_file(&flag));
+    let count =
+        |path: &std::path::Path| fs::read_to_string(path).map_or(0, |text| text.lines().count());
+
+    // 59 分では送りにいかない
+    server
+        .tick(failed.at + chrono::TimeDelta::minutes(59))
+        .await;
+    let before = count(&calls);
+    must(tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(500))).await);
+    assert_eq!(count(&calls), before, "59 分で restic を起こした");
+    assert!(w.nothing_sent());
+
+    // 61 分で送りにいき、送れる
+    server
+        .tick(failed.at + chrono::TimeDelta::minutes(61))
+        .await;
+    w.until("試し直しの送り", |w| w.sent_on("2026-12-03")).await;
+    assert!(count(&calls) > before);
 }
 
 fn dirs() -> (TempDir, std::path::PathBuf, std::path::PathBuf) {

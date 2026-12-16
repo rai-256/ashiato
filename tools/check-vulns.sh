@@ -40,17 +40,35 @@ check_restic_vulnerabilities() {
       return 2
     }
   fi
-  ids="$(python3 - "$response" <<'PY'
-import json, sys
+  # 例外の表（osv-scanner.toml）に期限内の行がある ID は除く。表の規則は Cargo などと同じ check-vulns.py のもの（review R85）
+  local py_rc
+  ids="$(python3 - "$response" "$SCRIPT_DIR/check-vulns.py" "$ROOT/osv-scanner.toml" <<'PY'
+import importlib.util, json, sys
+from pathlib import Path
 try:
     data = json.loads(sys.argv[1])
 except json.JSONDecodeError:
     raise SystemExit(1)
+table = Path(sys.argv[3])
+excepted = set()
+if table.is_file():
+    spec = importlib.util.spec_from_file_location("check_vulns", sys.argv[2])
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    try:
+        excepted = module.exceptions(table)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        raise SystemExit(3)
 for vuln in data.get("vulns", []):
     if isinstance(vuln, dict) and isinstance(vuln.get("id"), str):
-        print(vuln["id"])
+        names = {vuln["id"], *[a for a in vuln.get("aliases", []) if isinstance(a, str)]}
+        if not names & excepted:
+            print(vuln["id"])
 PY
-  )" || { echo 'error: 検査できなかった（osv.dev の restic 応答）' >&2; return 2; }
+  )"; py_rc=$?
+  [[ $py_rc == 3 ]] && { echo 'error: 検査できなかった（例外の表を読めない）' >&2; return 2; }
+  [[ $py_rc == 0 ]] || { echo 'error: 検査できなかった（osv.dev の restic 応答）' >&2; return 2; }
   if [[ -n "$ids" ]]; then
     echo "error: 脆弱性がある（github.com/restic/restic $version: $(tr '\n' ',' <<<"$ids" | sed 's/,$//')）" >&2
     return 1
@@ -362,6 +380,17 @@ PY
     return 1
   fi
   grep -Fq 'github.com/restic/restic 0.18.1' <<<"$restic_vuln_output" || return 1
+  # 例外の表に期限内の行があれば、上げられるまで通す（review R85）
+  cp "$tmp/root/osv-scanner.toml" "$tmp/osv-scanner.toml.keep"
+  printf '[[IgnoredVulns]]\nid = "GHSA-test-restic"\nignoreUntil = "%s"\nreason = "上げる予定: 次の restic の版"\n' \
+    "$(date -u -d '+30 days' +%F)" >> "$tmp/root/osv-scanner.toml"
+  restic_vuln_output="$(env CHECK_VULNS_ROOT="$tmp/root" CHECK_VULNS_RESTIC_OSV_RESPONSE="$restic_osv_vulnerable" "$SCRIPT_DIR/check-vulns.sh" --restic-only 2>&1)" || {
+    echo "self-test NG: 例外の表にある restic の勧告を通さない: $restic_vuln_output" >&2; return 1; }
+  # 例外の表に無い勧告は、例外の表があっても落ちる
+  if restic_vuln_output="$(env CHECK_VULNS_ROOT="$tmp/root" CHECK_VULNS_RESTIC_OSV_RESPONSE='{"vulns":[{"id":"GHSA-test-other"}]}' "$SCRIPT_DIR/check-vulns.sh" --restic-only 2>&1)"; then
+    echo 'self-test NG: 例外の表に無い restic の勧告を通した' >&2; return 1
+  fi
+  cp "$tmp/osv-scanner.toml.keep" "$tmp/root/osv-scanner.toml"
   echo "== Scenario: 見るはずのロックファイルが無ければ、黙って飛ばさない"
   safe_tree
   rm "$tmp/root/web/package-lock.json"
@@ -730,6 +759,8 @@ main() {
     fi
     return $?
   fi
+  # restic の版だけを見る（自己試験が例外の表の道を確かめる口）
+  if [[ "${1:-}" == "--restic-only" ]]; then check_restic_vulnerabilities; return $?; fi
   local scanner
   scanner="$(scanner_path)" || return $?
   local rc

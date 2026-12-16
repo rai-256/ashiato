@@ -1333,66 +1333,77 @@ rest-server は、各コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 成果物: tools/st31-offsite-env.sh / .github/workflows/ci.yml / openspec/changes/st31-offsite-encrypted-copy/tasks.md
 - 根拠: `tools/st31-offsite-env.sh:6` は `env_file="${TMPDIR:-/tmp}/st31-offsite-${ASHIATO_REST_PORT}.env"`。`.github/workflows/ci.yml:164` は `< "${TMPDIR:-/tmp}/st31-offsite.env"`、self_test は `tools/st31-offsite-env.sh:66` で `. "$test_root/st31-offsite.env"`、tasks.md 1.2・5.1・5.2・7.1・8.1・9.1 の検証も `$TMPDIR/st31-offsite.env`。`tools/st31-offsite-env.sh --self-test` は `line 66: …/st31-offsite.env: No such file or directory` の rc=1（final reviewer の実行）。self_test は親が作った乱数の `$password` と、子の `up` が作る別の乱数がぶつかり、合言葉も合わない。2f932ec より後の直し（R69〜R73）は、rest-server を使う試験で確かめられていない
 - kind: technical
+- 処置: fixed 1.2
 - 提案: 環境ファイルの場所を出す口（`tools/st31-offsite-env.sh env-path` など）を作り、ci.yml・self_test・tasks.md の検証をそれに合わせる。self_test の合言葉は環境ファイルから読む。直した後、rest-server を使う verify（5.x・7.1・8.1・9.x）を走らせ直す
 
 ## R75. 実際に配る Windows の zip に restic が入らない。restic を足すのは `tools/release/package.sh` だけで、番号付きの release と nightly は `build.sh server-windows` を直に呼ぶ
 - 成果物: tools/release/build.sh / tools/release/check-artifacts.sh
 - 根拠: `.github/workflows/number.yml:101` と `.github/workflows/nightly.yml:64` は `tools/release/build.sh server-windows …` を呼ぶ。`build.sh` と `check-artifacts.sh` には `restic` が一度も出ない（grep で 0 件）。restic を入れるのは `package.sh` の `add_windows_restic` だけ。CI の `install-windows` は package.sh の zip で試すので緑のまま通る。配った PC では `<install>\restic\restic.exe` が無く、spawn の NotFound が `unreachable` に写されて送りは毎回落ちる。spec distribution の「サーバの Windows の配布物は … restic を持つ」に反する（Task 10.1 の計画が `package.sh windows` を名指ししていたことも原因）
 - kind: technical
+- 処置: fixed 10.1
 - 提案: restic を足す処理を `build.sh server-windows` の stage（`archive_directory` の前）へ移す。`check-artifacts.sh` の `check_windows_contents` で `restic/restic.exe` と指紋を確かめる
 
 ## R76. R62 の直しで `offsite-key enter` が使えなくなった。鍵がある・暗号化した組がある状態では必ず断り、install-check の Q17 の手順と、鍵を失ったときの復旧の道が塞がる
 - 成果物: crates/installer/src/main.rs
 - 根拠: `crates/installer/src/main.rs:3757` の `if replace.is_some() || action == "enter"` が、`enter` のときにも暗号化した組の検査（:3764-3769）を当てる。2f932ec で `new_key_allowed(fingerprint.exists(), …)` も `action == "new"` の外へ出た（final reviewer の読み）。`tools/release/install-check.sh:1542-1549` は `offsite-key new` の直後（`key.json` がある状態）に `offsite-key enter` を走らせて指紋を grep するので、`install-windows`（Q17 の証跡）は赤になる見込み。spec distribution は `enter` を「入れ直し・repair の後に鍵を入れる口」と定める。いちばん要るのは拠点内の暗号化中に鍵を失った（`encrypt_key_missing`）ときで、そのとき暗号化した組は必ず残っている
 - kind: technical
+- 処置: fixed 4.1
 - 提案: `enter` には「既に鍵がある」の断りを当てないか、同じ指紋なら通す。暗号化した組の守りは「打ち込んだ鍵の指紋が `encryption.json` の fingerprint と違うときだけ断る」にする
 
 ## R77. 失敗した送りの 1 時間後の試し直しが、本番の経路では起きない。送りを起こすのは確かめの済んだ完全を取った回だけなので、失敗すると次の週の完全まで送らない
 - 成果物: crates/server/src/offsite/sender.rs / crates/server/src/backup/run.rs
 - 根拠: `Sender::receive` を呼ぶのは `Schedule::review` が `Decision::Take` を返した後だけで、そのうえ `should_send(kind, verified)` で確かめの済んだ完全に絞っている（final reviewer の読み）。spec data-durability の「失敗した回は 1 時間空けて試し直す」（61 分では送りにいく）と「見えなかった保管庫が戻れば、元の保管庫へ送る」に反する。印の先の試験（`sender.rs:1221` 付近）は「59 分では行かない」の半分しか見ていない。R28・R37 の直しは途中まで
 - kind: technical
+- 処置: fixed 7.1
 - 提案: 見直しのたびに `retry_after` を過ぎていて、送れていない完全があれば `send_latest` を起こす（または sender に専用の時計の仕事を持たせる）。61 分で送りにいくことを本番の配線で観測する試験を足す
 
 ## R78. 読めないファイル（restic の終了コード 3）の扱いが本物の経路に無い。コード 3 は `restic backup` が返すのに、その組のスナップショットを外す処理は `check` の失敗にだけ繋がっている
 - 成果物: crates/server/src/offsite/retention.rs / crates/server/src/offsite/sender.rs
 - 根拠: `retention.rs:268-285` の外す処理は `check` の失敗からだけ呼ばれる。試験（`retention.rs:624` 付近）は `check` で `exit 3` する偽の restic で通している。本物では `backup_with_options` が SourceUnreadable の Err を返し、`send_set` は `?` で抜けるので、不完全なスナップショット（`full` か `part`）が保管庫に残り、区切りなら次の resume で `existing` に数えられて送り直されない。spec「読めないファイルがあった送りは外され … 保管庫にその組の全体のスナップショットは無く」に反する（Task 8 の ⚠️ の答え）
 - kind: technical
+- 処置: fixed 8.1
 - 提案: `backup` の SourceUnreadable で、その回に作られたスナップショット（その組の `part` / `full`）を forget し、状態に `source_unreadable` を記録する。偽の restic の `backup` が exit 3 を返す試験にする
 
 ## R79. 時計の戻りを見つける予備の経路（`inferred_return`・`serial_return`）と `future_snapshot` の判定が、今の組の `set=` に絞っているので本番では何も見つけない
 - 成果物: crates/server/src/offsite/retention.rs
 - 根拠: 3 つとも `tagged(snapshot, set, …)` で `set=<今の組>` に絞る（`retention.rs:384-395` ほか）。組の名前は回ごとに違うので、先の日付のスナップショットも通し番号の逆転もほかの組にしか現れない。試験（`retention.rs:768-830`）は全スナップショットに同じ `set` を付けているので通る。spec の「組の通し番号の並びから」を読む実装も無い（`add_unseen_jumps_at_startup` は jump を足すだけ）。知らせを取りこぼしたときの減らしと、`future_snapshot` の状態とログは出ない（R35 の直しの範囲外）
 - kind: technical
+- 処置: fixed 8.1
 - 提案: 判定をすべての `full` スナップショットに対して行う。組ごとに名前が違う形（本番と同じ）の試験を足す
 
 ## R80. 停止の知らせで restic の子が止まらず、`Sender::new` の失敗は黙って拠点外を無効にする
 - 成果物: crates/server/src/offsite/restic.rs / crates/server/src/backup/mod.rs
 - 根拠: restic は `Command::output()` で起こし、停止の知らせを見ず時間の上限も無い（ST30 は pg の道具に `stop` と `tool_limit` を当てる）。Windows のサービスは `shutdown_timeout(10s)` で終わり、restic は親を失ったまま送り続ける。次の起動で `Sender::new` が `offsite/staging` を `remove_dir_all` し、親を失った restic がファイルを開いていると失敗しうる。`backup/mod.rs:86` の `Sender::new(...).ok()` はその失敗をログにも状態にも残さず sender を None にし、その起動の間は一切送らない。`Mutex` が毒されたとき（`if let Ok`）も同じく黙る
 - kind: technical
+- 処置: fixed 5.1
 - 提案: restic の子を停止の知らせで kill する（Windows は job object）。`Sender::new` の失敗は warn と状態の `failing` に残す
 
 ## R81. 名前解決できないときの失敗の種類が `send_failed` になる。spec は `unreachable`
 - 成果物: crates/server/src/offsite/sender.rs
 - 根拠: `repository_is_private` の io::Error（名前解決の失敗・URL の形の誤り）は `failure_kind` で `SendFailed` に写る（final reviewer の読み）。spec data-durability の 506 行目付近は「名前解決できない・繋がらない → `unreachable`」
 - kind: technical
+- 処置: fixed 9.1
 - 提案: 名前解決の失敗を `Unreachable` に写す。URL の形の誤りは別に分けてよい
 
 ## R82. 鍵を替える `--replace` は、暗号化した組があると断る。拠点内の暗号化を入れている間は組が必ずあるので、鍵は永久に替えられない。spec は組を残したまま替える流れを書いている
 - 成果物: crates/installer/src/main.rs / openspec/changes/st31-offsite-encrypted-copy/specs/distribution/spec.md
 - 根拠: `crates/installer/src/main.rs:3757-3769`（R46・R66・R72 の直し方）。spec distribution の 11 行目付近は「拠点内の暗号化した組は … 前の紙の鍵で解ける。前の紙は 30 日残す」と、組が残ったまま鍵を替える流れを書いている。断りの文の「別の保管先を使ってください」もこの状態を解かない。spec を実装に合わせるか、前の鍵を読むためだけに持つかは、計画からのずれとして決める必要がある
 - kind: conflict
+- 処置: fixed D25 仮
 - 提案: 前の鍵を読み取り専用で（30 日）持ち、`scan_sets_with_key` が両方の鍵を試す形にするか、spec を「暗号化した組がある間は替えられない（先に `backup-encrypt off` と保持での入れ替わりを待つ）」に直す
 
 ## R83. ch30-store-video-originals defaults.md C11 — 拠点外の写しに動画の原本が載る（の量が、拠点外の量の見込みと C: の一時の空きの見込みに入っていない）
 - 成果物: openspec/changes/st31-offsite-encrypted-copy/premises.md / openspec/changes/st31-offsite-encrypted-copy/design.md
 - 根拠: 申し送り `docs/handoff/ST31.md` の節「ch30-store-video-originals defaults.md C11 — 拠点外の写しに動画の原本が載る」（12-06 に足され、12-11 の main の取り込みで入った。上流の深掘りは 12-05 まで）。premises.md の P5（1 年目 約 40 GB）は動画（年 10〜30 GB の見込み、過去の動画 0.79 GB）を数えていない。design D19 は拠点外へ送るとき C: に組の全部を解く空きが要る形（Q13 の代償）で、その大きさの見込みが P5 に依る。保管の料金は 0 円なので費用の上限には当たらないが、機器の空きと C: の一時の空き・初回の送りの日数の見込みが変わる。申し送りの「CH30 の段（`backup_stopped`）を見て一時の写しを退くか」は、D19 の「拠点外が退く」（ST30 の空きの見込みに数える）で答えているかを確かめて記す
 - kind: premise
+- 処置: escalated
 - 提案: P5 の見込みに動画を足し、D19 の代償と反転条件の数字を直す。`backup_stopped` との関係を D19 に 1 行書く
 
 ## R84. st45-satellite-read-gate Q5 — 衛星に渡した記録の台帳の量を、拠点外の保管の試算に入れる（年 約 48 GB の実測が見込みに入っていない）
 - 成果物: openspec/changes/st31-offsite-encrypted-copy/premises.md / openspec/changes/st31-offsite-encrypted-copy/design.md
 - 根拠: 申し送り `docs/handoff/ST31.md` の節「st45-satellite-read-gate Q5 — 衛星に渡した記録の台帳の量を、拠点外の保管の試算に入れる」（12-07 に実測を足し、12-11 の取り込みで入った）。台帳は DB の中にあり年 約 48 GB（`docs/verify/20261207-0900-answers-1.txt`）で、P5 の 1 年目 約 40 GB を 1 つで越える。拠点外の保管の料金は 0 円（C8 の ★ 2026-11-30）なので「月 100 円の中で載せるか」の問いは当たらないが、DB の写しは design D5 で C: に 1 つ分の一時の空きを要し、D19 でも解く。台帳を載せることの量の見込みと C: の空きの代償を、本人が ST45 の深掘り Q5 で ST31 に預けた決定として記す必要がある
 - kind: premise
+- 処置: escalated
 - 提案: 載せる（料金 0 円・機器の空きで見る）と決めた理由を design に記し、P5 と D5・D19 の C: の一時の空きの見込みに台帳を足す。C: が足りない見込みになるなら、D5 の反転条件として本人に問う
 
 ## R85. 小さい指摘（final reviewer の Minor）
@@ -1407,4 +1418,5 @@ rest-server は、各コマンドの本文どおり `tools/st31-offsite-env.sh u
   - `package.sh:417` が notices の版 `0.18.1` を直に書く（Task 10 F7 のまま。restic.lock から読む）
   - `stats --mode raw-data` の `total_size` は blob の合計で pack と index を含まない（Task 9 の ⚠️。spec の「保管庫のファイルの大きさの和」の近似）
 - kind: technical
+- 処置: fixed 7.1
 - 提案: 上の各行。`restart_server` の失敗でも引き継ぎを消すことと、check-vulns の例外の道は直す。ほかは直すか理由を付けて rejected
