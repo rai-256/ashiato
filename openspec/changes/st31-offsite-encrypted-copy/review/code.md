@@ -1610,3 +1610,43 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 見ていない範囲: Windows 実機での ACL（`offsite\staging`・`offsite\cache` が状態の置き場から受け継ぐ形、資格情報ストアをほかの利用者が読めないこと）、restic 本体が名前解決をやり直す間の差し替え（R43 で既出）と HTTP のリダイレクト、本物の restic での Task 15 の `--files-from-raw` の読み方（Windows の `as_encoded_bytes`）
 
 指摘なし
+
+## /code-review（9b644ff..25a9207）
+
+見た: Claude Code の組み込みの `/code-review`（6 件）。写しは scripts/code_review_record.py
+
+## R89. With local encryption on, every backup round fails on a real database. In `encrypt_db_tree`, each file's parent directory is created with a non-recursive `private_dir_builder().create(parent)`. The second file in a directory hits AlreadyExists, and a file in a nested directory such as `base/1/...` hits NotFound because the intermediate directory was never created, so the round ends with `MediaCopyFailed`. Tests miss this because the fake `pg_basebackup` writes only `backup_manifest`. Fix: use `create_private_dirs(parent)` (recursive, which accepts an existing directory) and add a test with a nested, multi-file db tree.
+- 成果物: crates/server/src/backup/run.rs:1721
+- 根拠: ASHIATO_BACKUP_ENCRYPT=true with the key present → pg_basebackup writes PG_VERSION, global/…, base/1/… → encrypting the 2nd file fails with AlreadyExists, or base/1/x fails with NotFound → MediaCopyFailed on every round, so no encrypted set is ever completed（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R90. After the user turns local encryption off, the off-site sender stops sending the newest full. It gets `local_key: local_encryption`, which is only Some while encryption is requested, not `local_read_key`. The latest full may still be encrypted, but `send_latest` scans with no key, sees that full as `metadata_only`, and filters it out. It then sends an older plaintext full, or nothing, and still reports success. Fix: give the sender `local_read_key`, the key that can read existing encrypted sets.
+- 成果物: crates/server/src/backup/run.rs:307
+- 根拠: Encrypted full F1 is taken → `backup-encrypt off` → the next rounds are incrementals on F1 → the sender's scan_sets_with_key(None) marks F1 metadata_only → send_latest picks an older plain full or nothing → off-site holds a stale copy while status shows ok（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R91. Before upload, `materialize_tree` decrypts the whole encrypted set into `state/offsite/staging`. It creates the folders with `fs::create_dir_all` and the files through `decrypt_file` (OpenOptions without mode 0600), so they get default permissions. Elsewhere in this change, plaintext staging uses `private_dir_builder` (0700) and `write_private`. Here the decrypted DB and media are readable by other local users for the whole upload, which can take hours. Fix: create the staging folders with 0700 or a private ACL, and open decrypted files with mode 0600, as `copy_if_present` does.
+- 成果物: crates/server/src/offsite/sender.rs:570
+- 根拠: Unix (or an inherited permissive ACL) with umask 022 → staging/<set>/db/* is world-readable plaintext during a multi-hour restic upload（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R92. In `offsite-key new --replace`, the plaintext key handoff is renamed into place before `write_settings` stores the new destination. If `write_settings` fails, the command returns early without deleting the handoff or restarting the service. On its next start the server imports the new key, which also changes the restic password, while the old repository URL is still configured. Fix: write the settings before placing the handoff, or delete the handoff when `write_settings` fails.
+- 成果物: crates/installer/src/main.rs:3846
+- 根拠: server.json cannot be written (locked or permission problem) → Err is returned and the plaintext handoff stays in settings → the next service restart imports the replacement key → sends go to the old repository with the wrong password (repo errors), and the user believes the replace failed（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R93. With encryption on, the predicted size of the next set is inflated. `NextSetParts::measure` reads sets with `sets_in(at)`, which scans without a key, so every encrypted set comes back `metadata_only`. The newly added filter `!s.metadata_only` then finds no latest full or incremental, and the estimate counts all originals as unshared. Fix: scan with `config.local_read_key` (as `sets_in_with_key` does).
+- 成果物: crates/server/src/backup/run.rs:1764
+- 根拠: Encrypted chain plus a large media folder → the space prediction assumes no previous full to share with → a false 'not enough space' warning or decision even though the hard-linked full needs far less（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R94. The free-space check for an encrypted round can pass with too little space. `ensure_room` checks the sets drive (the full estimate) and the state drive (the DB size for plaintext staging) separately. When the state folder and the sets folder are on the same drive, which is the default install, the round needs both amounts at once. The staging copy plus the encrypted copy can then fill the disk mid-round. Fix: when both paths are on the same drive, compare free space against the sum.
+- 成果物: crates/server/src/backup/run.rs:1823
+- 根拠: Default layout on C: with free space = estimate + DB size/2 → both separate checks pass → the plaintext staging DB plus the encrypted output run out of space while being written（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
