@@ -258,3 +258,35 @@
 - R22: 閉じた。spec data-durability:284・D23（:223）・tasks 8.1 に「送る回の中では組の並びを先に見て、先の日付のスナップショットはその件にまだ減らした戻りが無いときだけ使う」が入り、同じ戻りを 2 回減らす順は無くなった
 - R23: 閉じた。spec distribution:129 の本文・:141 の Scenario の THEN・tasks 4.4 に「ディスクを外したときに」が入り、design D24（:241）と揃った
 - `openspec validate --strict`: valid / `review_triage`: OK / 新しい指摘なし
+
+# Q19 の答えを写した後の確かめ（2026-12-16。`spec --answers Q18,Q19`）
+
+## R24. 新しい Scenario の比べる相手「その組の目録」が、取り出した一覧と同じものになりえない（重大度: 低）
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/specs/data-durability/spec.md
+- 根拠: 目録（`SetManifest`）は DB の写しを `db_manifest_sha256` の 1 値でしか持たず、全体のスナップショットには `db/*` と `manifest.json` も入る。同じ Requirement の 1 本目の Scenario と D26 は「その組の DB の写し・原本の写し・書庫の写しの一覧と同じ」と書く
+- kind: technical
+- 提案: 1 本目の Scenario と同じ書き方にそろえる
+- 処置: fixed specs/data-durability/spec.md （THEN を「その組の DB の写し・原本の写し・書庫の写しの一覧と同じ」に直し、tasks 15.1 も揃えた）
+
+## R25. Requirement の「区切りのための写しを作らない」を、どの Scenario も確かめていない（重大度: 低）
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/specs/data-durability/spec.md
+- 根拠: 新しい Scenario は `offsite\staging` の下だけを見るので、区切りの写しを組のフォルダに作って後で消す作りを落とせない
+- kind: technical
+- 提案: 止めた所で組のフォルダの中身が送る前のままであることを THEN に足す
+- 処置: fixed specs/data-durability/spec.md （止めた所で組のフォルダの相対の場所・大きさ・SHA-256 の一覧が送る前と同じことを THEN に足し、一覧の一致は AND に分けた。tasks 15.1 も揃えた）
+
+## R26. D19 に「（仮）」が残っているが、Q19 で本人が「暗号化した組は今のまま C: に解く」を選んだ（重大度: 低）
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/design.md
+- 根拠: deep.md Q19 の答え「暗号化した組は今のまま C: に解く」
+- kind: technical
+- 提案: D19 の見出しと tasks の「仮:」の並びから D19 を外す
+- 処置: rejected: D19 の見出しの（仮）は台帳（openspec/changes/st31-offsite-encrypted-copy/provisional.jsonl:14 の D19。一時の写しを消す時期、review/code.md R33）と結びついており、反転条件（openspec/changes/st31-offsite-encrypted-copy/design.md:195-196。区切りごとに解く・解いた写しを残す）も仮のまま残る。見出しを外すと台帳と design が食い違うので、D19 の本文に「解いてから送る形は Q19 で本人が選んだ。仮で残るのは消す時期と反転条件」を 1 行足した
+
+## R27. design の Risks に「初回の量（P5 は推測で約 40 GB）」が古いまま残る（重大度: 低）
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/design.md
+- 根拠: Q19 の背景と D26 は 1 年目 約 100〜120 GB
+- kind: technical
+- 提案: Q19 の見込みに合わせる
+- 処置: fixed design.md （Risks の行を「動画の原本と衛星に渡した記録の台帳を足すと 1 年目 約 100〜120 GB。Q19」に直した）
+
+- ほか: tasks 15.1 の `st31_send_ -- --list` の下限が弱い（今 36 本）との観察で、下限を 37（今の 36 本＋`st31_send_direct_` の 1 本）に上げた
