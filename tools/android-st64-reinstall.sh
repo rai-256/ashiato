@@ -10,8 +10,14 @@ work=""
 started=0
 
 die() { echo "error: $*" >&2; exit 1; }
+# エミュレータの起動と待ちは CH10 の共有の部品（端末が現れない・起動の途中で終わる経路で無期限に待たない）
+# shellcheck source=tools/emulator-start.sh
+. "$root/tools/emulator-start.sh"
 cleanup() {
-  if [[ "$started" == 1 ]]; then adb -s "$serial" emu kill >/dev/null 2>&1 || true; fi
+  if [[ "$started" == 1 ]]; then
+    timeout "${ASHIATO_ADB_CALL_TIMEOUT:-10}" adb -s "$serial" emu kill >/dev/null 2>&1 || true
+    emu_stop_own
+  fi
   [[ -z "$work" ]] || rm -rf "$work"
 }
 trap cleanup EXIT
@@ -45,19 +51,18 @@ EOF
 }
 
 start_emulator() {
-  if adb -s "$serial" get-state >/dev/null 2>&1; then return; fi
+  if [[ "$(timeout "${ASHIATO_ADB_CALL_TIMEOUT:-10}" adb -s "$serial" get-state 2>/dev/null || true)" == device ]]; then return; fi
   local avd="${AVD:-ashiato-api35}" image='system-images;android-35;google_apis;x86_64'
   if ! avdmanager list avd -c 2>/dev/null | grep -qx "$avd"; then
     echo no | avdmanager create avd -n "$avd" -k "$image" -d pixel_6 >/dev/null
   fi
-  emulator -avd "$avd" -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot >/dev/null 2>&1 &
+  emu_check_env || exit 1
+  emu_check_kvm || exit 1
+  EMU_LOG="${work:-${TMPDIR:-/tmp}}/emulator.log"
+  emu_start "$avd" -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
   started=1
-  adb -s "$serial" wait-for-device
-  for _ in $(seq 1 180); do
-    [[ "$(adb -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] && return
-    sleep 2
-  done
-  die 'エミュレータの起動が終わらない'
+  emu_wait_device "$serial" || exit 1
+  emu_wait_boot "$serial" || exit 1
 }
 
 build_apks() {
