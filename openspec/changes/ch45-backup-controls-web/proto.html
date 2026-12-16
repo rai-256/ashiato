@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CH45 設定画面のバックアップの節</title>
+<!--
+  CH45 の proto。設定画面（S-7）に足す「バックアップ」の節だけを描く（ほかの節は灰色の帯で代える）。
+  - 左: 選べること（構造の軸）と、見せる状態の切り替え。下に「決めた内容」の文が出る（コピーして回答の欄に貼る）
+  - 右: 携帯の幅（360 px）か PC の幅で描いた節
+  固定するもの（ui-direction の下限）: 押せる所は 24 px 以上（ボタンは 44 px）、360 px で横スクロールを出さない、色は意味の担い手にしない（文言で読める）。
+  日時・大きさ・ドライブ名は説明用の例。選択肢の中身（頻度・時刻）は深掘り Q4 の推奨。
+-->
+<style>
+  :root{--bg:hsl(140 18% 99%);--panel:hsl(140 18% 95%);--ink:hsl(140 18% 14%);--ink2:hsl(140 10% 36%);--line:hsl(140 10% 82%);--acc:hsl(307 42% 36%);--accbg:hsl(307 42% 38%);--warn:#8a5a14;--warnbg:#f6ecd9}
+  @media (prefers-color-scheme:dark){:root{--bg:hsl(140 18% 13%);--panel:hsl(140 18% 19%);--ink:hsl(140 18% 92%);--ink2:hsl(140 10% 70%);--line:hsl(140 10% 32%);--acc:hsl(307 42% 74.5%);--accbg:hsl(307 42% 38%);--warn:#e0b878;--warnbg:#3a3022}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI","Noto Sans JP",sans-serif;font-size:15px;line-height:1.6}
+  .wrap{display:grid;grid-template-columns:300px 1fr;min-height:100vh}
+  @media (max-width:860px){.wrap{grid-template-columns:1fr}}
+  .ctl{background:var(--panel);border-right:1px solid var(--line);padding:14px;font-size:13px}
+  .ctl h1{font-size:15px;margin:0 0 6px}
+  .ctl fieldset{border:1px solid var(--line);border-radius:8px;margin:0 0 10px;padding:6px 10px 8px}
+  .ctl legend{font-weight:600;padding:0 4px}
+  .ctl label{display:flex;gap:6px;align-items:center;min-height:28px}
+  .out{width:100%;min-height:150px;font:inherit;font-size:12.5px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:6px}
+  .ctl button{min-height:36px;padding:4px 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:inherit;font:inherit;cursor:pointer}
+  .stage{padding:16px;overflow:auto}
+  .frame{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px;margin:0 auto}
+  .frame.narrow{width:360px}.frame.wide{width:min(960px,100%)}
+  .grey{height:56px;border-radius:8px;background:repeating-linear-gradient(0deg,var(--line) 0 14px,transparent 14px 22px);opacity:.5;margin:0 0 10px}
+  h2.page{font-size:20px;margin:4px 0 8px}
+  section.bk{background:var(--panel);border-radius:10px;padding:10px 12px;margin:0 0 10px}
+  section.bk h3{font-size:16px;margin:0 0 6px}
+  .cards{display:grid;gap:10px}
+  .wide .cards.side{grid-template-columns:1fr 1fr}
+  .card{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--bg)}
+  .card h4{margin:0 0 4px;font-size:15px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+  .st{font-size:13px;color:var(--ink2);margin:0 0 6px}
+  .st b{color:var(--ink)}
+  .warn{border-left:4px solid var(--warn);background:var(--warnbg);padding:4px 8px;border-radius:4px;font-size:13px;margin:0 0 6px}
+  .row{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin:0 0 6px;font-size:14px}
+  .row .k{min-width:5.5em;color:var(--ink2);font-size:13px}
+  select,input[type=text],input[type=password]{min-height:32px;font:inherit;font-size:14px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:2px 6px;max-width:100%}
+  .btn{min-height:44px;padding:6px 14px;border-radius:8px;border:1px solid var(--accbg);background:var(--accbg);color:#fff;font:inherit;font-size:14px;cursor:pointer}
+  .btn.sub{background:transparent;color:var(--acc)}
+  .btn[disabled]{opacity:.55;cursor:not-allowed}
+  .sw{display:inline-flex;align-items:center;gap:6px;min-height:32px;font-size:14px}
+  .sw input{width:24px;height:24px}
+  .tabs{display:flex;gap:4px;margin:0 0 8px}
+  .tabs button{min-height:44px;flex:1;border:1px solid var(--line);background:transparent;color:inherit;border-radius:8px 8px 0 0;font:inherit;cursor:pointer}
+  .tabs button.on{border-bottom:3px solid var(--acc);font-weight:600}
+  details{font-size:13px;margin:4px 0}
+  summary{min-height:28px;cursor:pointer;color:var(--acc)}
+  .small{font-size:12.5px;color:var(--ink2)}
+  .sum{font-size:13.5px;margin:0 0 8px;border:1px solid var(--line);border-radius:8px;padding:6px 10px;background:var(--bg)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="ctl">
+  <h1>バックアップの節</h1>
+  <p class="small">設定画面に足す節。左で形を選ぶと右が変わり、下に決めた内容が出る。</p>
+  <fieldset><legend>幅</legend>
+    <label><input type="radio" name="w" value="narrow" checked>携帯（360 px）</label>
+    <label><input type="radio" name="w" value="wide">PC</label>
+  </fieldset>
+  <fieldset><legend>拠点内と拠点外の並べ方</legend>
+    <label><input type="radio" name="lay" value="stack" checked>縦に 2 枚（PC は横に 2 枚）</label>
+    <label><input type="radio" name="lay" value="tabs">タブで切り替え</label>
+  </fieldset>
+  <fieldset><legend>状態の出し方</legend>
+    <label><input type="radio" name="sum" value="card" checked>各枚の先頭（最後に取れた・次の予定）</label>
+    <label><input type="radio" name="sum" value="top">節の先頭にまとめて 2 行</label>
+  </fieldset>
+  <fieldset><legend>置き場・送り先・暗号化</legend>
+    <label><input type="radio" name="adv" value="fold" checked>「置き場と暗号化」にたたむ</label>
+    <label><input type="radio" name="adv" value="open">いつも開いて出す</label>
+  </fieldset>
+  <fieldset><legend>変えた値の確定</legend>
+    <label><input type="radio" name="save" value="each" checked>項目ごとに「変える」</label>
+    <label><input type="radio" name="save" value="all">枚ごとに「保存」1 つ</label>
+  </fieldset>
+  <fieldset><legend>見せる状態（軸ではない）</legend>
+    <label><input type="radio" name="s" value="ok" checked>ふつう</label>
+    <label><input type="radio" name="s" value="running">拠点内を取っている・拠点外を送っている</label>
+    <label><input type="radio" name="s" value="off">拠点内を切っている</label>
+    <label><input type="radio" name="s" value="nokey">拠点外がまだ設定されていない（鍵が無い）</label>
+  </fieldset>
+  <textarea class="out" id="out" readonly></textarea>
+  <button id="copy">決めた内容をコピー</button>
+</div>
+<div class="stage"><div class="frame narrow" id="frame"></div></div>
+</div>
+<script>
+const $=s=>document.querySelector(s);
+const val=n=>document.querySelector(`input[name=${n}]:checked`).value;
+let tab="local";
+const HOURS=[...Array(24).keys()].map(h=>`<option ${h===2?"selected":""}>${h}:00</option>`).join("");
+const DAYS=["日","月","火","水","木","金","土"].map((d,i)=>`<option ${i===0?"selected":""}>${d}曜</option>`).join("");
+function change(save){return save==="each"?` <button class="btn sub" style="min-height:32px;padding:2px 10px">変える</button>`:"";}
+function local(s,o){
+  const off=s==="off", run=s==="running";
+  const st=off?`<p class="warn">切っています（12 月 9 日 21:40 から）。この間の記録はバックアップにありません。</p>`
+    :`<p class="st">最後に取れた: <b>12 月 16 日 2:00（増分）</b>　次の予定: <b>12 月 17 日 2:00（増分）</b></p>`;
+  const adv=`<div class="row"><span class="k">置き場</span><span>E: ドライブ（外付け・NTFS・空き 812 GB）</span>${change(o.save)}</div>
+    <div class="row"><span class="k">暗号化</span><label class="sw"><input type="checkbox">組を暗号化する</label>${change(o.save)}</div>
+    <p class="small">置き場を変えても、前の置き場の組は消さず、30 日で消えるまで残ります。</p>`;
+  return `<div class="card"><h4>拠点内（この PC と外付け）<label class="sw"><input type="checkbox" ${off?"":"checked"}>入</label></h4>
+    ${o.sum==="card"?st:(off?st:"")}
+    <div class="row"><span class="k">増分</span><select><option selected>毎日</option><option>12 時間ごと</option><option>6 時間ごと</option></select><select>${HOURS}</select>${change(o.save)}</div>
+    <div class="row"><span class="k">完全</span><span>毎週</span><select>${DAYS}</select><span class="small">（増分と同じ時刻）</span>${change(o.save)}</div>
+    ${o.adv==="fold"?`<details><summary>置き場と暗号化</summary>${adv}</details>`:adv}
+    ${o.save==="all"?`<div class="row"><button class="btn sub">保存</button></div>`:""}
+    <div class="row"><button class="btn" ${run||off?"disabled":""}>今すぐ取る</button>${run?`<span class="small">取っています（12:04 から。DB を写し終えた）</span>`:off?`<span class="small">切っている間は押せません</span>`:""}</div></div>`;
+}
+function offsite(s,o){
+  const nokey=s==="nokey", run=s==="running";
+  const st=nokey?`<p class="warn">まだ設定されていません。暗号化の鍵を PC で作ってください（<code>ashiato-setup.exe offsite-key new</code>）。</p>`
+    :`<p class="st">最後に送れた: <b>12 月 14 日の完全（12 月 15 日 4:12 に送り終えた）</b>　保管庫: 38 GB・スナップショット 41</p>`;
+  const adv=`<div class="row"><span class="k">送り先</span><input type="text" value="rest:http://keep-nas:8000/ashiato/" style="width:16em" ${nokey?"disabled":""}>${change(o.save)}</div>
+    <div class="row"><span class="k">パスワード</span><input type="password" placeholder="変えるときだけ入れる" style="width:12em" ${nokey?"disabled":""}></div>
+    <p class="small">送り先を変えると、前の保管庫へは送らず、12 か月より古い写しも消しません。要らなければ機器で手で消します。</p>`;
+  return `<div class="card"><h4>拠点外（自宅の外の機器）<label class="sw"><input type="checkbox" ${nokey?"disabled":"checked"}>入</label></h4>
+    ${o.sum==="card"?st:(nokey?st:"")}
+    <div class="row"><span class="k">送る時</span><select ${nokey?"disabled":""}><option selected>完全が取れたらすぐ</option><option>毎週 決めた曜日と時刻から</option></select>${change(o.save)}</div>
+    <p class="small">8:00〜24:00 は速さを絞ります。送る写しはいつも暗号化します。</p>
+    ${o.adv==="fold"?`<details><summary>送り先</summary>${adv}</details>`:adv}
+    ${o.save==="all"?`<div class="row"><button class="btn sub" ${nokey?"disabled":""}>保存</button></div>`:""}
+    <div class="row"><button class="btn" ${run||nokey?"disabled":""}>今すぐ送る</button>${run?`<span class="small">送っています（12 月 14 日の完全・区切り 7/19）</span>`:""}</div></div>`;
+}
+function render(){
+  const o={w:val("w"),lay:val("lay"),sum:val("sum"),adv:val("adv"),save:val("save"),s:val("s")};
+  const f=$("#frame"); f.className="frame "+o.w;
+  const top=o.sum==="top"?`<div class="sum">拠点内: 最後に取れた 12 月 16 日 2:00・次 12 月 17 日 2:00<br>拠点外: 最後に送れた 12 月 14 日の完全</div>`:"";
+  let body;
+  if(o.lay==="tabs"){
+    body=`<div class="tabs"><button class="${tab==="local"?"on":""}" data-t="local">拠点内</button><button class="${tab==="off"?"on":""}" data-t="off">拠点外</button></div>`+(tab==="local"?local(o.s,o):offsite(o.s,o));
+  } else body=`<div class="cards side">${local(o.s,o)}${offsite(o.s,o)}</div>`;
+  f.innerHTML=`<h2 class="page">設定</h2><div class="grey"></div><section class="bk"><h3>バックアップ</h3>${top}${body}</section><div class="grey"></div>`;
+  f.querySelectorAll(".tabs button").forEach(b=>b.onclick=()=>{tab=b.dataset.t;render();});
+  const T={stack:"拠点内と拠点外を縦に 2 枚（PC の幅では横に 2 枚）で並べる",tabs:"拠点内と拠点外をタブで切り替える",
+    card:"状態（最後に取れた・次の予定、拠点外は最後に送れた）は各枚の先頭に出す",top:"状態は節の先頭に 2 行でまとめて出す",
+    fold:"置き場・暗号化・送り先は「置き場と暗号化」「送り先」にたたむ",open:"置き場・暗号化・送り先はいつも開いて出す",
+    each:"変えた値は項目ごとの「変える」で確定する",all:"変えた値は枚ごとの「保存」1 つで確定する"};
+  $("#out").value=`設定画面にバックアップの節を足す。${T[o.lay]}。${T[o.sum]}。${T[o.adv]}。${T[o.save]}。切っている間は枚の先頭に「切っています（いつから）」を出し、今すぐのボタンは押せない。拠点外がまだ設定されていないときは、PC で鍵を作る命令を出す。`;
+}
+document.querySelectorAll("input[type=radio]").forEach(r=>r.onchange=render);
+$("#copy").onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText($("#out").value);};
+render();
+</script>
+</body>
+</html>
