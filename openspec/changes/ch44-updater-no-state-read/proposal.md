@@ -32,7 +32,7 @@ PR #522 の CI run 49616288008 の `install-windows` で見つかった。これ
 
 **Q2 に依るもの（推奨: 判定の 1 行を CH43 と同じ字面で入れる）**
 - `tools/release/update-check-install.sh` の「更新係のアカウントは状態の置き場を読めない」の判定の 1 行を、CH43 のブランチと同じ字面
-  （`grep -Fi … >/dev/null`）に直す。ほかの行は触らない（design D4（仮））
+  （`grep -Fi … >/dev/null`）に直す。ほかの行は触らない（design D4）
 
 変えないもの: サーバと DB のサービスのアカウントの読み・Administrators と SYSTEM の書き（更新の置き場）／更新係の置き場（`C:\ProgramData\ashiato-updater`）の権限／
 状態の置き場のほかの権限／`repair` と `rollback` の手順／更新係のプログラム／サーバ。

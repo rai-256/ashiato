@@ -18,7 +18,7 @@
 - **名前は統一する**: 消す命令を組む関数 `commands::updater_cleanup_commands`（引数は `layout`・更新の置き場が本物のフォルダか・更新係が登録済みか。命令 0 本か 1 本を返す）、
   試験の名前の接頭辞 `ch44_`、CI の場面の名前は spec の Scenario の名前のまま
 - **更新の置き場の権限のうち、更新係のほかは変えない**: Administrators と SYSTEM の `(OI)(CI)M`、サーバと DB のサービスの `(OI)(CI)RX`、`/inheritance:r`。更新係の置き場（`C:\ProgramData\ashiato-updater`）の権限・状態の置き場のほかの置き場の権限・`repair`・`rollback`・更新係のプログラム（`crates/updater`・`crates/update-check`）に触れない
-- **`tools/release/update-check-install.sh` は 249 行の判定の 1 行だけ**を CH43 のブランチと同じ字面にする（【Q2】design D4（仮））。ほかの行・自己試験は触らない（CH43 が持つ）
+- **`tools/release/update-check-install.sh` は 249 行の判定の 1 行だけ**を CH43 のブランチと同じ字面にする（【Q2】design D4）。ほかの行・自己試験は触らない（CH43 が持つ）
 - **状態の置き場の判定（`tools/release/install-check.sh`）を更新の置き場まで広げない**（design Non-Goals。review/deep.md R5）
 - **触ってよいのは** `crates/installer/src/{commands,main,lib}.rs`・`tools/release/update-apply-install.sh`・`tools/release/update-check-install.sh`・`docs/install.md`・`docs/changes/CH44.md`・`openspec/changes/ch44-updater-no-state-read/**`
 - **長いコマンドは `scripts/quiet-run`**
@@ -43,7 +43,7 @@
   検証: `bash -c 'test "$(grep -c "remove_updater_from_update_directory(" crates/installer/src/main.rs)" -ge 4'` rc=0（定義の 1 つと呼び出しの 3 つ）
   絞った検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-setup ch44_'` rc=0
 
-## Task 2: 更新係の否定の判定を、競合で見逃さない形にする（【Q2】design D4（仮））
+## Task 2: 更新係の否定の判定を、競合で見逃さない形にする（【Q2】design D4）
 
 - [ ] 2.1 `tools/release/update-check-install.sh` の `echo '== Scenario: 更新係のアカウントは状態の置き場を読めない'` の次の行を、CH43 のブランチと同じ字面
   `  ! windows_icacls 'C:\ProgramData\ashiato' /T | grep -Fi 'NT SERVICE\ashiato-updater' >/dev/null || die '状態の ACL に更新係がある'` にする。ほかの行は変えない。
