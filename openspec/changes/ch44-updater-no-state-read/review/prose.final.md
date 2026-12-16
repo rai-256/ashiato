@@ -135,7 +135,7 @@ CH44 の PR の Windows の CI で、新しく入れた PC と、項目を先に
 新しく入れた PC では、icacls C:\ProgramData\ashiato /T のどこにも NT SERVICE\ashiato-updater の行が無いことを見る
 
 <!-- prose points[verify.2].text -->
-直す前の赤は CH44 の PR の中ではもう一度見ない。赤は CH43 の PR #522 の run で出ている。CH44 の CI では、項目を先に付けた直後に同じ判定がその項目を拾うことで、判定が空振りしていないことを見る
+直す前の赤は CH44 の PR の中ではもう一度見ない。赤は CH43 の PR #522 の run で出ている。CH44 の CI で項目を先に付けた直後に同じ判定がその項目を拾うことは、足す場面が残る間の補助の確認で、この決め方の根拠ではない
 
 <!-- prose points[verify.3].text -->
 update-apply-install.sh に 2 つの場面を足す: 0.0.2 → 0.0.3 の更新と、0.0.2 の走らせ直し。どちらも前準備で読みを付け、付いたことを確かめてから走らせる（付かなければ場面が落ちる）
