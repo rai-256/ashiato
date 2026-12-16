@@ -118,7 +118,7 @@ last_received() {
   local server
   server="$(server_bin)"
   [[ -n "${DATABASE_OWNER_URL:-}" ]] || die 'DATABASE_OWNER_URL が無い'
-  DATABASE_OWNER_URL="$DATABASE_OWNER_URL" "$server" last-received
+  DATABASE_OWNER_URL="$DATABASE_OWNER_URL" "$server" last-received --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 }
 
 rehearse() {
