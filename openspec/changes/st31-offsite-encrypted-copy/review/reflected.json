@@ -64,5 +64,18 @@
     "reask": "",
     "visual": [],
     "at": "2026-12-15T12:45:22Z"
+  },
+  {
+    "answers": "deep-answers-11.txt",
+    "ids": [
+      "Q18",
+      "Q19"
+    ],
+    "spec_digest": "b79f11ce3cb9eff029a0b13ba17d33b00ef3b5bc59046cda9ce5067f062ca81f",
+    "other": "",
+    "other_decisions": [],
+    "reask": "",
+    "visual": [],
+    "at": "2026-12-16T09:16:34Z"
   }
 ]
