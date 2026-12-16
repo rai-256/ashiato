@@ -216,3 +216,49 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 1.1
 - 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
+
+## final review（e487f5b..a318213）
+
+final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、ブランチ全体と Task 4 の parked（F2・F15〜F17・F19〜F23）、Task 6 の Ruling（D26）、全 Task の Minor と ⚠️ を見た。R1〜R18 は出し直していない。閉じていると確かめたもの（HEAD のコードを読んだだけで、Windows では観測していない）: Task 4 の F2・F15（ただし R20 の上書きが前提）・F17・F19・F22・F23・F24、Task 6 の Ruling（D26）。Windows の CI はまだ 1 回も走っていない（ブランチは push 前）。4.1・5.1・6.2・7.1・7.2・12.1 の終了の条件（package-windows・install-windows・collector-windows-runtime・owner-migration-windows が緑）は観測されていない。
+
+## R19. 試験の zip の署名ファイルを、どの台本もインストーラや収集アプリの横に置かない。install-windows と soak が守りで止まる（Task 4 F16 の残り・D8）
+- 成果物: tools/release/test-label-env.sh, tools/release/install-check.sh, tools/release/update-apply-install.sh, tools/release/update-check-install.sh, tools/release/soak-install.sh, tools/release/backup-install.sh
+- 根拠: `package.sh --test-build` は署名ファイルを zip の外（`$out/ashiato-label-<v>-build.sig`）に書く。インストーラが探すのは `ashiato-setup.exe` の横とダウンロードの置き場（`crates/installer/src/install_guard.rs:40` `signature_candidates`）、収集アプリは自分の横（`label_keys.rs` `verify_current_executable`）。上の 5 本の台本は公開鍵の環境変数を渡す（`use_test_label_key_for`）だけで、`ashiato-label-` / `.sig` を含む行は 0 件（final で grep した）。止まる経路は 3 つある。(1) `update-apply-install.sh` の `install_zip`（235-242 行）は 0.0.2 を入れた後に 0.0.3 を入れる。2 回目は「入っている」の印があり、版に `-dev.` も無いので `should_check` が真になり「署名ファイルが無い」で止まる。compat の 0.0.4→0.0.5 も同じ。(2) `soak-install.sh:549-553` は試験の収集アプリを正式版の置き場 `$LOCALAPPDATA/ashiato/collector` で起こす。横に署名ファイルが無いので exit 1（Task 4 re-review 5 の F16 そのもの）。(3) `install-check.sh` の `check_release_zip`（1340-1352 行の repair、1405 行の入れ直し）は、状態が残った PC に配る形のインストーラで repair・install を走らせる。D26 で repair も守りの対象になったので両方止まる。配る形は試験の鍵を読まないので、試験の署名を置いても通らない。この Scenario を D8 の「配る形の zip は何も入っていない段でだけ入れる」へ移していない。署名ファイルを写す形は `label-guard-install.sh:185-217`・`owner-migration-rehearsal.sh:35-41` にある（確かさ 3。Windows では走らせていない）
+- kind: technical
+- 提案: 試験の zip を展開した後に、隣の `ashiato-label-*-build.sig` を `ashiato-setup.exe` の横（収集アプリは実行ファイルの横）へ写す処理を `test-label-env.sh` の共通の関数にまとめ、5 本から呼ぶ。配る形の zip で「入っている PC」を前提にする Scenario（install-check の repair・入れ直し）は試験の zip の側へ移す
+
+## R20. `label-embed-check.sh` は CI の配布物の zip を、使い捨ての鍵も信じる組み立てで上書きし、それが下書きのリリースまで流れる（Task 4 F20・F10。CI の赤では捕まらない）
+- 成果物: tools/release/label-embed-check.sh, crates/collector-windows/build.rs, crates/installer/build.rs
+- 根拠: `label-embed-check.sh:67` は `$dir`（CI では `ci.yml:703` が渡す `$RUNNER_TEMP/package-windows`）の収集アプリの zip を取り、87-90 行でその zip に直に `zip -d` と `zip -j` を走らせる。差し込む実行ファイルは、作業用の木に `label-keys/temporary.pub` を足して組んだもの（80-81 行）。この置き場は `package-windows-release`（ci.yml:734）→ `package-artifacts` の `release-package`（ci.yml:961-964）→ `tools/release/draft.sh:63` の `gh run download --name release-package` → `gh release create` と流れ、キャッシュ `windows-package-*` にも残る。配る収集アプリがリポジトリの外の鍵も信じることになり、`specs/distribution/spec.md:70` の「配る組み立ては、リポジトリに置いた PC の公開鍵だけを信じる」に反する。加えて `crates/collector-windows/build.rs` の `STAMP_SOURCES`（インストーラの `INPUTS` も）に `tools/release/label-keys` が無い（両方の build.rs に `label-keys` は 0 件）。そのため commit していない鍵を焼き込んでも `.dirty` が付かず、`check-artifacts.sh` でも見分けられない。今の HEAD では R21 の `/usr/bin/zip` が先に die するので赤になるだけだが、R21 だけを直すとこれが表に出る（確かさ 4。経路はコードで追った）
+- kind: technical
+- 提案: 2 つの zip を `$work` へ写し、差し替え・署名・起動は写しで行う。self-test に「入力の置き場の zip の SHA-256 が前後で変わらない」ことの確かめを足す。`STAMP_SOURCES` と `INPUTS` に `tools/release/label-keys` を足す
+
+## R21. `label-embed-check.sh` が Windows に無い `/usr/bin/zip` を名前で呼んでおり、package-windows が赤になる（Task 4 F21）
+- 成果物: tools/release/label-embed-check.sh, tools/release/label-key.sh
+- 根拠: `label-embed-check.sh:87,89` は `/usr/bin/zip` を直に書いている。windows-latest の Git Bash には zip が無い（`tools/release/build.sh:256-273` は PowerShell の `Compress-Archive` に切り替えている）。同じ job で、`tools/release/label-key.sh:33` の `/usr/bin/zipinfo -1`（`package.sh --test-build` の署名と `label-embed-check.sh:100` が通る）と `label-embed-check.sh:86` の `strings` も、Windows で動くかが確かめられていない。Windows の CI で既に動いている形は `/usr/bin/unzip -Z1`（`install-check.sh:1808`・`check-artifacts.sh:300`）（確かさ 4 が zip、2 が zipinfo・strings）
+- kind: technical
+- 提案: zip の組み直しは build.sh と同じく PowerShell に寄せる（R20 の写しに対して行う）。`zipinfo -1` は `unzip -Z1` に替える。`strings` は Windows の runner で動く形（grep -c の生の比べなど）にするか、在ることを確かめる
+
+## R22. `label-embed-check.sh --self-test` の否定の段は、どの理由で落ちても合格になり、「別の鍵を通したら止める」判定を一度も通らない（Task 4 F14・F18）
+- 成果物: tools/release/label-embed-check.sh
+- 根拠: 58 行の否定の例は出力を捨て、rc が 0 でなければ合格とする。別の鍵の署名を置いたうえで `LABEL_EMBED_SIGN_PRIVATE=$private2` で署名し直すので、偽の実行ファイルは 106 行の肯定の起動の段で落ちる。127-128 行の「別の鍵を通したら die」は self-test の中で一度も走らない。偽の実行ファイル（22-27 行・36-40 行）は SHA-256 も照らさない（F15 の self-test 側の残り）（確かさ 3）
+- kind: technical
+- 提案: 否定の例では die の理由の文を照らし、肯定の起動を通ったうえで別の鍵の段で止まる組み合わせを作る。127 行の die を外すと self-test が落ちることを確かめる
+
+## R23. インストーラの repair の試験は `should_check` しか見ず、秘密を作り直す前に止まることを固定していない（D26）
+- 成果物: crates/installer/src/lib.rs, crates/installer/src/main.rs
+- 根拠: `crates/installer/src/lib.rs:86` の repair の試験は `should_check("repair", …)` が真であることだけを見る。`main.rs:3704` の呼び出し（サービスを止める・秘密を作り直す前の確かめ）を消しても、最後の `install(…, "repair")` が守るので試験は緑のまま。D26 の「書き換える前に止まる」が固定されていない（確かさ 3）
+- kind: technical
+- 提案: repair の入口の順（確かめ → 停止・秘密の作り直し）を純粋な関数に分けて試すか、確かめが失敗したときに秘密の作り直しの関数が呼ばれないことを見る試験を足す
+
+## R24. `last-received` の問い合わせは `core.event` 全体を端末ごとに配列へ積んでから先頭を取る（Task 10 F11）
+- 成果物: crates/server/src/lib.rs
+- 根拠: `crates/server/src/lib.rs:706` の `(array_agg(event_time ORDER BY …))[1]` は、端末ごとの全部の `event_time` を配列にしてから 1 つを取る。必要なのは最大値だけで、本人の DB の件数では一度きりの `last-received` に余計なメモリと時間がかかる（確かさ 3）
+- kind: technical
+- 提案: `max(event_time)`（と同じ行の `ingest_time` が要るなら `DISTINCT ON` か `ORDER BY … LIMIT 1` の側副問い合わせ）にする
+
+## R25. 小さな残り（package.sh の秘密の鍵の後始末・インストーラの SHA-256 の失敗の文言・手順書の検査の `$TMPDIR`）
+- 成果物: tools/release/package.sh, crates/installer/src/main.rs, tools/check-owner-migration-doc.sh
+- 根拠: (1) `tools/release/package.sh` の `trap … RETURN` は die（exit）の経路では走らない。組み立てが落ちると使い捨ての秘密の鍵が `$TMPDIR` に残る（Task 4 F8）。(2) `crates/installer/src/main.rs:2686` の `executable_sha256` が失敗すると「… を読めない」がそのまま出て、D5 の形（版・定型文・理由）にならない（Task 6 F5）。(3) `tools/check-owner-migration-doc.sh:46` が素の `$TMPDIR` を使うので、`set -u` の下で未設定だと落ちる（Task 11 F6。CI からは呼ばれず、影響は手元だけ）（確かさ 3）
+- kind: technical
+- 提案: (1) `trap … EXIT` か、die の前に消す。(2) 失敗を D5 の文言の形で包む。(3) `${TMPDIR:-/tmp}` にする
