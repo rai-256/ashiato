@@ -53,7 +53,7 @@
 
 ## Task 3: 既に付いた項目が更新と走らせ直しで消えることを、Windows の CI の更新の試験で見る（design D3（仮））
 
-- [ ] 3.1 `tools/release/update-apply-install.sh` に場面を 2 つ足す（先頭の `# Scenario:` の行・`scenario_names`・`run_windows_check` の版の選び方・`run_scenario` の前準備・`assert_scenario_result` の判定）:
+- [x] 3.1 `tools/release/update-apply-install.sh` に場面を 2 つ足す（先頭の `# Scenario:` の行・`scenario_names`・`run_windows_check` の版の選び方・`run_scenario` の前準備・`assert_scenario_result` の判定）:
   `前の版が付けた更新係の読みは、版を上げる更新で消える`（0.0.2 → 0.0.3）と【Q1】`前の版が付けた更新係の読みは、同じ版の走らせ直しで消える`（0.0.2 → 0.0.2。`run_windows_check` で `scenario_new="$old_zip"`）。
   前準備は、前の版を入れた後・2 回目のインストーラの前に `icacls C:\ProgramData\ashiato\update /grant "NT SERVICE\ashiato-updater:(OI)(CI)(RX)" /L` をかけ、
   `icacls C:\ProgramData\ashiato /T` に更新係の行があることを確かめる（無ければ「前準備で項目を付けられない」で落ちる）。観測として、前と後の `icacls C:\ProgramData\ashiato /T` の更新係の行を trace に残す。
