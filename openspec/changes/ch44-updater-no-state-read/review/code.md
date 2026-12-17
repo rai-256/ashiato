@@ -70,6 +70,7 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
 - 提案: 後の観測は grep で絞る前に icacls の rc（`PIPESTATUS[0]`）を trace に残し、判定で 0 を求める。あわせて、絞らない出力に `C:\ProgramData\ashiato\update` の行があること（読んだ範囲に更新の置き場が入っていること）を見る
 - 処置: fixed 3.1 —— tools/release/update-apply-install.sh の後の観測で、`icacls C:\ProgramData\ashiato /T /C` の絞る前の出力を変数に取り、rc（`state-acl-after-rc=`）と更新の置き場の行の有無（`state-acl-after-update=present|absent`）を trace に残してから更新係の行を絞る。`assert_scenario_result` は rc=0 と present を、更新係の行の判定より前に求める。自己試験に「rc=5」「更新の置き場が absent」「rc の記録が無い」の 3 つの trace を足し、それぞれその理由で落ちることを見る（判定の 2 行を消すと自己試験が NG）
 - 判定: ADDRESSED（re-review 1 @96dc0f5f53ce20380a555bd3dc13030414337406）
+- 判定: ADDRESSED（re-review 2 @debe22879169ec984477a144388f7ee4ed6bac46）
 
 ## R3. 判定の 1 行（update-check-install.sh:250）は、icacls が何も出さずに失敗しても緑になる（CH43 の持ち物）
 - 成果物: tools/release/update-check-install.sh:250 / docs/changes/CH43.md の「壊してはいけないもの」
@@ -157,6 +158,7 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 3.1 —— R2 と同じ直し。後の観測の icacls の rc と、出力に更新の置き場の行があるかを trace に残し、`assert_scenario_result` が rc=0 と present を求める（空の出力は present にならず落ちる）。stub（何も出さず rc=5）で観測を走らせると `state-acl-after-rc=5`・`state-acl-after-update=absent` が残ることを確かめた
 - 判定: ADDRESSED（re-review 1 @96dc0f5f53ce20380a555bd3dc13030414337406）
+- 判定: ADDRESSED（re-review 2 @debe22879169ec984477a144388f7ee4ed6bac46）
 
 ## settle_review（re-review 1 @96dc0f5）: 処置の直しが新しく壊したもの
 
@@ -165,3 +167,4 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
 - 根拠: tools/release/update-apply-install.sh:719（re-review 1 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed 3.1 —— 本物の Windows では未実行のため「/C 付きでも rc≠0」は反証できず、偽の赤の側でも CI を不安定にするので直した。後の観測を `observe_state_acl_after`（tools/release/update-apply-install.sh）に切り出し、icacls の rc≠0 のときだけ最大 3 回まで読み直す（途中でファイルが消える競合は次の読みで rc=0 になる）。trace に `state-acl-after-attempts=<回>` を残し、3 回とも rc≠0 なら最後の rc を残して従来どおり `state-acl-after-rc=0` の判定で落とす（偽の緑にはしない）。自己試験に「1 回目だけ rc=5 → 2 回目で rc=0・present」「ずっと rc=5 → 3 回で止まり rc=5 が残り、判定が『読めない』で落ちる」を足した。読み直しを 1 回にする・rc=0 で抜けないようにする複製で、自己試験がそれぞれ NG になることを確かめた
+- 判定: ADDRESSED（re-review 2 @debe22879169ec984477a144388f7ee4ed6bac46）
