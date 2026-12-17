@@ -60,3 +60,25 @@
   ほかの口では、元の保管庫が残ることを本人に示している: `offsite-dest off`（specs/distribution/spec.md:69・Scenario :87-90）、`offsite-key new --replace`（distribution:11）、`offsite-repo new`（distribution:104）、消すとき（distribution:202）。URL を替える `offsite-dest <別の URL>` だけは、前の保管庫の場所も手で消す案内も示さない（distribution:67・Scenario :76-79・:97-100）。本人が知らないまま元の保管庫が残るので、FR-70 と Q4・Q5（受け入れたのは 12 か月まで）を越える `exported` になる。
   失わない側は安く作れる: `offsite-dest` は `offsite\state.json` を読んで、控えた URL と違えば前の場所と案内を示す（tasks 4.4 で `offsite-repo new` が同じものを読む）。または URL を替えても控えを残して `repo_missing` で止め、`offsite-repo new` の案内に寄せる。どちらにするかは design で比べていないので、仮では閉じられない。
   補足（判定は変えない）: (a) 本人が誤って、ディスクが一時に外れている間に `offsite-repo new` を走らせると、マウント先の下の空の道に新しい保管庫ができる。ディスクが戻ると、元の保管庫は自分の鍵で開けるのに、控えた id と違うので `repo_mismatch` で止まる（spec:178）。示す文の「元の保管庫が後で見つかったら、送られないまま残る」は、この場合の実際（送りが止まり、もう一度 `offsite-repo new` を走らせると元の保管庫に戻る）と合わない。(b) 引き継ぎのファイルの権限とサーバの起動の時の読み方は D4 に倣っているが、`rests_on` には D3 しかない。
+
+## D19
+- 判定: 確か
+- 根拠: 条件 1: 消すのは、拠点内の暗号化した組を `offsite\staging\<組>` へ解いた平文の写しだけ。元の組は組の置き場に残る（`crates/server/src/offsite/sender.rs:309-333` は組の置き場の `source` から解く）。送り終えた区切りは保管庫にスナップショットとして残り（D7）、止まった後は組を解き直して続ける。restic が中身で重複を除くので、送り直しの費用は CPU と時間だけになる（design.md D19）。送っている組が拠点内の保持で消えた場合は、消したかどうかに依らず最も新しい完全へ移る（`sender.rs:540-560` `send_latest_available`）。消す側で `uncaptured` / `discarded` / `exported` / `rewrite-all` は起きない。残す側（R33 の前の形）は、組を取った後に本文ごと消した記録を含む平文を C: に期限なく残す（`exported`）。失わない側は消す側になる。
+  実装: 起動のときの消去は `Sender::new`（`sender.rs:110-115`）。本番の呼び出しは `backup/mod.rs:87` の `watch` の頭の 1 か所で、`backup::start`（`backup/mod.rs:34-46`）から起動のたびに通る。R33 が指摘した「`run_to` が `Ok` のときだけ通る」の形ではなくなった。送りが失敗したときは `send_latest`（`sender.rs:296-299`）が消す。拠点内の回の空きのためには `discard_staging`（`sender.rs:642`）が消す。
+  条件 2: 費用は消す処理だけ。要件の本文は変えない。
+  条件 3: `follows` の Q13（deep.md:173-177。C: に置く平文を DB の写しに絞る向き）と同じ向き。解いてから送ること自体は Q19（D26）で本人が選んでいて、この仮が決めるのは消す時期だけ。
+  補足（判定は変えない）:
+  (a) `chosen` の「送りを始めるときにも送る組以外を消す」は、`send_latest_available`（`sender.rs:549-556`）にしか無い。ふだんの入口の `send_set`（`sender.rs:309-316`）は、送る組と同じ名前の一時の写ししか消さない。そのため、送りの途中の panic で `send_latest` の消去を通らなかった場合（毒された錠は `lock_sender` が `into_inner` で使い続ける。`backup/mod.rs:121-131`）や、末尾の `fs::remove_dir_all(staging)?`（`sender.rs:512-514`）が失敗した場合には、別の組の平文が次の起動まで残る。`send_set` の頭で `offsite\staging` の中の送る組以外を消せば、本文どおりになる。
+  (b) `Sender::new` が消すのに失敗した場合（`sender.rs:113` の `?`）と、`BackupConfig` を読めずに `watch` が起きない場合（`backup/mod.rs:45-55`）は、平文の写しがその起動の間ずっと残る。前者は状態に `record_start_failure` が出る（`backup/mod.rs:97-99`）。
+  (c) `rests_on` が空。土台として D7（区切りのスナップショットで送った分が残るので、解き直しても失わない）と D26（暗号化していない組は解かない。消す対象が暗号化した組だけになる）を挙げておく。
+
+## D25
+- 判定: 否
+- 根拠: 条件 1（選んだ側で `exported` が起きる）と条件 4（土台の決定が `rests_on` に無い）に当たる。design D25 の第 3 段は「`key.json` が無く、組に前と後の 2 つの指紋があるとき前の紙も受ける。失うものは無い。今の紙を `enter` し直せば戻る」としている。この「戻る」が実装では成り立たない。
+  検算: サーバが引き継ぎを取り込むと、打ち込んだ鍵の指紋で `offsite\key.json` を書く（`crates/server/src/offsite/key.rs:33-36` `write_fingerprint`）。そのため、前の紙を `enter` した後は `key.json` に前の鍵の指紋が入る。続けて今の紙を `enter` すると、`enter_allowed` の `Some(stored) if stored != key.fingerprint()`（`crates/installer/src/offsite.rs:203-207`）で断られ、`--replace` を案内される。`--replace` は新しい鍵を作り、新しい保管庫に替える（`crates/installer/src/main.rs:3776-3790`。spec distribution:11）。今の紙で使っていた保管庫は送り先から外れ、D9・D10 の 12 か月の外し方が二度と走らない。本文ごと消した記録が入った 12 か月より古い写しが、本人の手で消すまで残る。これは D24 の否と同じ残り方で、FR-70・Q4・Q5（受け入れたのは 12 か月まで）を越える `exported` になる。
+  同じことは、前の紙を持っていない場合にも起きる。`key.json` が無い回（資格情報ストアに鍵が無いと、サーバが起動のたびに `key.json` を消す。`key.rs:37-44`。つまり `encrypt_key_missing` の回、D25 が `enter` を開けた当の場面）に、暗号化した組が選んだ置き場（外付け）にだけあり、外付けがつながっていないとする。このとき `encrypted_set_fingerprints` は無い道を `Ok(())` で飛ばす（`offsite.rs:162-164`）。指紋の集まりが空になり、`enter_allowed` は `None` の腕（`offsite.rs:212`）で形の合うどの紙も受ける。design D25 が掲げた「取り違えた紙で組を読めなくしない」が、この条件では効かない。取り違えた紙が入ると、上と同じく正しい紙は断られ、`--replace` しか道が無くなる。取り違えた鍵は保管庫の合言葉と合わず、送りは `failing` になる。さらに、外付けが戻ると、正しい鍵の組は `other_key_set`（`crates/server/src/backup/run.rs:657-665`）で印だけの組になり、新しい完全ができた後は 30 日の保持で消える（`backup/plan.rs:395-430`）。
+  単体の試験（`offsite.rs:667-673`）は `enter_allowed` の 1 回の判定しか見ておらず、`enter` の後に `key.json` が替わってから正しい紙を入れ直す流れは確かめていない。
+  失わない側は安く作れる。例: `enter` で `key.json` と違う紙でも、組の指紋か保管庫の合言葉に合えば受けて `key.json` を替える。外付けの置き場が設定にあるのに見えないときは、`enter` を断るか、指紋を確かめられないと示す。ただし、どれにするかを design で比べていないので、仮では閉じられない。
+  条件 2: `--replace` を断らない本体（spec distribution:11 の流れに合わせる）は、費用が「替えた後の最初の回に完全を取る」だけで、範囲も要件も越えない。前の鍵の組は、`keep_latest`（`plan.rs:418-423`）により新しい鍵の完全ができるまで最新の鎖として残る。新しい鍵の回が取れない間に 30 日で消えることも無いので、`--replace` そのものでは `discarded` は起きない。否は、上の `enter` の部分に限る。
+  条件 4: `rests_on` は D5・D6・D22 だけ。実際には次に依っている: D4（鍵の引き継ぎと `key.json` の書き方。上の検算の土台）、D3・D24（保管庫を替えると前の保管庫が控えから外れる）、ST30 の保持の `keep_latest`（前の鍵の組が新しい完全の前に消えないこと）、review R100 の受け入れ（前の紙を受ける）。
+  A として返すときは、「`key.json` が無い回の `enter` に、確かめられない紙・前の紙を受けるか」と「受けた後に正しい紙へ戻す口を持つか」を対にして問う。
