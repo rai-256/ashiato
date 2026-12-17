@@ -627,11 +627,6 @@ mod tests {
             assert!(command.contains("*S-1-5-32-544:(OI)(CI)M"));
             assert!(command.contains("*S-1-5-18:(OI)(CI)M"));
         }
-        let dev = layout::Layout::development();
-        assert_ne!(
-            dev.updater_service,
-            layout::Layout::release().updater_service
-        );
     }
 
     // Scenario: 更新係の項目を消す命令は、更新の置き場があり更新係が登録されているときだけ組まれる

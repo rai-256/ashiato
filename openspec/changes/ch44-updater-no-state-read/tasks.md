@@ -68,8 +68,9 @@
   検証: `bash -c 'grep -n "更新係の読み" docs/install.md'` rc=0
 - [x] 4.2 Scenario の印が揃い、触ったファイルが Global Constraints の中だけであることを確かめる。
   検証: `python3 scripts/check_scenarios.py . ch44-updater-no-state-read` rc=0
-  検証: `bash -c 'base=$(git merge-base origin/main HEAD) || exit 1; files=$( { git diff --name-only "$base" -- . && git ls-files -o --exclude-standard; } ) || exit 1; if printf "%s\n" "$files" | grep -vE "^(crates/installer/src/(commands|main|lib)\.rs|tools/release/update-(apply|check)-install\.sh|docs/install\.md|docs/changes/CH44\.md|openspec/changes/ch44-updater-no-state-read/|docs/briefs/CH44|\.superpowers/|$)"; then echo "範囲の外に触れた"; exit 1; fi'` rc=0
+  検証: `./openspec/changes/ch44-updater-no-state-read/check-scope.sh` rc=0
 
+  （訂正 2026-12-17: 検証の入口を「bash -c 'base=$(git merge-base origin/main HEAD) || exit 1; files=$( { git diff --name-only "$base" -- . && git ls-files -o --exclude-standard; } ) || exit 1; if printf "%s\n" "$files" | grep -vE "^(crates/installer/src/(commands|main|lib)\.rs|tools/release/update-(apply|check)-install\.sh|docs/install\.md|docs/changes/CH44\.md|openspec/changes/ch44-updater-no-state-read/|docs/briefs/CH44|\.superpowers/|$)"; then echo "範囲の外に触れた"; exit 1; fi'」から上の入口に。受け入れ条件は変えない。理由: CH44 review R3・R4 の処置で申し送り docs/handoff/CH43.md を足した（settle の規則が求める置き場）。旧コマンドの許可の一覧にこれが無く、いまの HEAD で「範囲の外に触れた」で rc=1 になる（CH44 review R8）。新しい台本は同じ比べに docs/handoff/CH43.md を足しただけ 実証: evidence.jsonl 2026-12-17T09:57:54+00:00 FAIL。承認: machine: evidence.jsonl 2026-12-17T09:58:09+00:00 PASS。記録: plan-corrections.md）
 ## 人間の確認待ち（確認バッチ）
 
 物理の理由の付いたものだけ。Scenario は上の Task と PR の CI が見る。

@@ -181,6 +181,7 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
   確かさ 2（Windows では未実行。過去の CI のログにも、どちらの形の出力も見つからなかった）。偽の緑ではなく偽の赤の側。ただ、`install-windows`（約 70 分）を 1 回むだにする
 - kind: technical
 - 提案: :592 の場所を `'C:\ProgramData\ashiato'`（1 つ。update-check-install.sh:250 と同じ形）にするか、:598 の判定を形に依らないもの（例 `grep -Eqi 'ProgramData\\+ashiato\\+update'`）にする。あわせて自己試験の stub に、渡された `$1` を行の頭に付けて出させる。そうすれば、呼び出しと判定で形が食い違えば自己試験が落ちる
+- 処置: fixed 3.1 —— 再現した（後の観測の自己試験の stub を、渡された `$1` を行の頭に付けて出す形にし、呼び出しをバックスラッシュ 2 つのままにした複製で `--self-test` が `NG: 読み直した観測に更新の置き場が入っていない` になる）。tools/release/update-apply-install.sh の `observe_state_acl_after` の呼び出しを `'C:\ProgramData\ashiato'`（1 つ。判定の字面・update-check-install.sh と同じ形）にし、自己試験の stub を `$1` を行の頭に付けて出すように替えた。今の木で自己試験は OK、呼び出しを 2 つに戻した複製では上の NG で落ちる（呼び出しと判定の字面の食い違いを自己試験が捕まえる）
 
 ## R8. tasks 4.2 の範囲の検査が、今の HEAD では rc=1 になる（`docs/handoff/CH43.md` が許可の一覧の外）
 - 成果物: openspec/changes/ch44-updater-no-state-read/tasks.md（4.2 の検証と Global Constraints の「触ってよいのは」）/ docs/handoff/CH43.md
@@ -188,15 +189,18 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
   code-verify の 4.2 の証跡（rc=0）は、このファイルを足す前の 1fe75933e のもの。`docs/handoff/` は申し送りの正規の置き場で、触ったこと自体は処置として妥当。ただ `[x]` の証跡が古いままになっている
 - kind: technical
 - 提案: 4.2 の許可の正規表現と Global Constraints の一覧に `docs/handoff/CH43\.md` を足す（計画の側を直す）。それをしない場合は、意図したずれとして `Ruling:` に残す
+- 処置: fixed 4.2 —— 再現した（`scripts/verify-run 4.2` が `docs/handoff/CH43.md` を出して「範囲の外に触れた」で rc=1）。同じ比べに `docs/handoff/CH43\.md` を足した台本 `openspec/changes/ch44-updater-no-state-read/check-scope.sh` を置き、`verify-run 4.2 --candidate` で PASS を取って `scripts/plan_fix.py … 4.2 --approved machine` で 4.2 の検証コマンドを差し替えた（`plan-corrections.md` に記録）。差し替えた後の `scripts/verify-run 4.2` は PASS。Global Constraints の「触ってよいのは」の文は凍結した計画の本文なので変えず、許す理由は台本の先頭と plan-corrections.md に書いた
 
 ## R9. 更新の置き場の権限の観測が、icacls の stderr と rc を捨てる（Minor。Task 3 F3 の残り）
 - 成果物: tools/release/update-apply-install.sh:428
 - 根拠: `assert_update_acl "$(windows_icacls 'C:\\ProgramData\\ashiato\\update')"` は、`windows_icacls` が stderr を捨て、`$(…)` で rc も消える。そのため、落ちたときに理由が trace に残らない。既存の :416 は `2>&1` と `icacls-rc=` の形を取っており、それとそろっていない。判定は落ちる側に倒れるので、壊れはしない
 - kind: technical
 - 提案: :416 と同じく、rc と stderr を trace に残す形にそろえる。merge 前に直さなくてもよい
+- 処置: fixed 3.1 —— tools/release/update-apply-install.sh の更新係の項目の場面の最後の更新の置き場の権限の確かめを、:416 と同じく `icacls.exe … 2>&1 | tr -d '\r'; echo "icacls-rc=${PIPESTATUS[0]}"` の形にそろえた（標準エラーと rc が assert_update_acl の die の trace に残る）。場所もバックスラッシュ 1 つにした。`--self-test` は OK
 
 ## R10. `ch44_update_directory_acl_never_names_updater` の末尾の `assert_ne!(dev.updater_service, release.updater_service)` は Layout の定数を見ているだけ（Minor。Task 1 F2 の残り）
 - 成果物: crates/installer/src/lib.rs（`ch44_update_directory_acl_never_names_updater`）
 - 根拠: Scenario「インストーラが更新の置き場に付ける権限は、更新係を名指さない」の振る舞いを観測していない。害は無い
 - kind: technical
 - 提案: 消すか、そのまま残す。merge 前に直さなくてもよい
+- 処置: fixed 1.1 —— crates/installer/src/lib.rs の `ch44_update_directory_acl_never_names_updater` の末尾の `assert_ne!(dev.updater_service, release.updater_service)` を消した（Layout の定数を見るだけで Scenario の振る舞いを観測しない）。`cargo test -p ashiato-setup ch44_` は 2 本とも ok（`-- --list` で 2 本）、fmt・clippy（windows-gnu、-D warnings）も rc=0

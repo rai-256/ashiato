@@ -425,7 +425,10 @@ assert_scenario_result() {
       grep -Fxq 'state-acl-after-rc=0' "$trace" || die "走らせた後の権限を読めない（icacls が失敗した。$(grep -F 'state-acl-after-rc=' "$trace" || echo 'rc の記録が無い')）"
       grep -Fxq 'state-acl-after-update=present' "$trace" || die '走らせた後の権限の観測に更新の置き場が入っていない'
       ! grep -Fi 'NT SERVICE\ashiato-updater' <<<"$stale_after" >/dev/null || die $'状態の置き場に更新係の項目が残っている\n'"$stale_after"
-      assert_update_acl "$(windows_icacls 'C:\\ProgramData\\ashiato\\update')"
+      # 標準エラーと rc も残す（落ちたときに理由が見えるように。CH44 review R9）
+      local update_acl_after
+      update_acl_after="$(MSYS2_ARG_CONV_EXCL='*' icacls.exe 'C:\ProgramData\ashiato\update' 2>&1 | tr -d '\r'; echo "icacls-rc=${PIPESTATUS[0]}")"
+      assert_update_acl "$update_acl_after"
       ;;
     '開発版のインストーラは、正式版のインストールを更新しない')
       (( rc == 0 )) || die '別チャンネルのインストーラが失敗した'
@@ -589,7 +592,8 @@ observe_state_acl_after() {
   local acl_after acl_after_rc attempt
   for attempt in 1 2 3; do
     acl_after_rc=0
-    acl_after="$(windows_icacls 'C:\\ProgramData\\ashiato' /T /C)" || acl_after_rc=$?
+    # 場所はバックスラッシュ 1 つで渡す。icacls は渡された字面を行の頭に出すので、下の判定の字面とそろえる（CH44 review R7）
+    acl_after="$(windows_icacls 'C:\ProgramData\ashiato' /T /C)" || acl_after_rc=$?
     (( acl_after_rc == 0 )) && break
     (( attempt < 3 )) && sleep "${STATE_ACL_RETRY_SLEEP:-2}"
   done
@@ -1043,7 +1047,8 @@ EOF
     windows_icacls() {
       echo x >>"$observe_count"
       if [[ "$(wc -l <"$observe_count")" -eq 1 ]]; then return 5; fi
-      printf '%s\n' 'C:\ProgramData\ashiato\update NT SERVICE\ashiato-server:(OI)(CI)(RX)' 'Successfully processed 3 files; Failed processing 0 files'
+      # 本物の icacls と同じく、渡された場所の字面を行の頭に付ける（呼び出しと判定の字面が食い違えば absent で落ちる。CH44 review R7）
+      printf '%s\n' "$1\\update NT SERVICE\\ashiato-server:(OI)(CI)(RX)" 'Successfully processed 3 files; Failed processing 0 files'
     }
     STATE_ACL_RETRY_SLEEP=0 observe_state_acl_after
   )"
