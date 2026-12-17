@@ -59,6 +59,7 @@
 - 処置: fixed D25 仮
 - 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 - 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
+- 判定: ADDRESSED（re-review 3 @c0a669f4c227456b00331160d63909dd9edd0b38）
 
 ## R3. 手順書の 1 段目「移す前に `ashiato-setup.exe last-received` を控える」は、本人の 0.1.x のサーバでは走らない
 - 成果物: docs/owner-migration.md:7（§1-1）/ crates/installer/src/main.rs:3869-3880 / tools/release/owner-migration-rehearsal.sh
@@ -68,6 +69,7 @@
 - 処置: fixed 11.1
 - 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 - 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
+- 判定: ADDRESSED（re-review 3 @c0a669f4c227456b00331160d63909dd9edd0b38）
 
 ## R4. `label-guard-install.sh` は、Scenario 4 件の THEN を観測していない（網に繋がない・別の番号・何も書かない・どの起動の引数でも）
 - 成果物: tools/release/label-guard-install.sh:116-121,131,160-170 / .github/workflows/ci.yml:856-866
@@ -82,6 +84,7 @@
 - 処置: fixed 6.2
 - 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 - 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
+- 判定: ADDRESSED（re-review 3 @c0a669f4c227456b00331160d63909dd9edd0b38）
 
 ## R5. PC の収集アプリの「署名ファイルが通れば、いつもどおり収集を始める」は、収集を始めたことを観測していない
 - 成果物: crates/collector-windows/tests/st64_label_guard.rs:186-199 / crates/collector-windows/src/main.rs:16
@@ -115,6 +118,7 @@
 - 提案: 実地の判定を関数に分け、`--self-test` で欠けた出力・閾値を越えた測りの値を食わせて落ちることを見る
 - 処置: fixed 13.1
 - 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
+- 判定: ADDRESSED（re-review 3 @c0a669f4c227456b00331160d63909dd9edd0b38）
 
 ## R9. 共有の署名の材料の「番号違い」「SHA-256 違い」は署名も壊れており、番号と SHA-256 の比較を独立に固定していない
 - 成果物: docs/contracts/label-sig-vectors.json / tools/release/label-key.sh:73-95
@@ -236,6 +240,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 提案: 試験の zip を展開した後に、隣の `ashiato-label-*-build.sig` を `ashiato-setup.exe` の横（収集アプリは実行ファイルの横）へ写す処理を `test-label-env.sh` の共通の関数にまとめ、5 本から呼ぶ。配る形の zip で「入っている PC」を前提にする Scenario（install-check の repair・入れ直し）は試験の zip の側へ移す
 - 処置: fixed 5.1
 - 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
+- 判定: ADDRESSED（re-review 3 @c0a669f4c227456b00331160d63909dd9edd0b38）
 
 ## R20. `label-embed-check.sh` は CI の配布物の zip を、使い捨ての鍵も信じる組み立てで上書きし、それが下書きのリリースまで流れる（Task 4 F20・F10。CI の赤では捕まらない）
 - 成果物: tools/release/label-embed-check.sh, crates/collector-windows/build.rs, crates/installer/build.rs
@@ -301,6 +306,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - kind: technical
 - 提案: soak のサーバは配る形の zip に戻し、収集アプリだけ試験の zip にして、`use_test_label_key_for "$collector_zip"` で鍵を渡す。こうすれば、配る形の更新係が本当に問い合わせに成功したかの観測も残る。self-test には、更新係の記録に `no_destination` があると落ちる例を足す。D8 の表の読み方も tasks 5.1 にそろえる
 - 処置: fixed 5.1
+- 判定: ADDRESSED（re-review 3 @c0a669f4c227456b00331160d63909dd9edd0b38）
 
 ## R27. 文書は「起動せず／前の版のままにしてください」と利用者に指示しているが、実際は収集アプリが自分で起動を拒み、前の版に戻す手順も抜けている（Task 11 F11 の残り）
 - 成果物: docs/collector-setup.md, docs/owner-migration.md
@@ -308,6 +314,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - kind: technical
 - 提案: 「署名を確かめられないと収集アプリは起動しません」と、起きることとして書く。owner-migration §3 には、古い実行ファイルで `--install-autostart` を掛け直して前の版に戻す手順を足す
 - 処置: fixed 11.1
+- 判定: ADDRESSED（re-review 3 @c0a669f4c227456b00331160d63909dd9edd0b38）
 
 ## R28. 携帯の入れ直しのエミュレータの証跡が R2 の直しより前の head のもので、上書きが断られた理由も照らしていない（Task 13 の ⚠️）
 - 成果物: tools/android-st64-reinstall.sh
@@ -315,6 +322,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - kind: technical
 - 提案: `adb install -r` の出力に `INSTALL_FAILED_UPDATE_INCOMPATIBLE` があることを確かめる。今の head で `scripts/verify-run 13.1` を走らせ直す
 - 処置: fixed 13.1
+- 判定: ADDRESSED（re-review 3 @c0a669f4c227456b00331160d63909dd9edd0b38）
 
 ## R29. 小さな残り（record-env の警告の重複と未検証・移行の凍結の否定の試験・件数合わせの試験・使わない鍵の生成）
 - 成果物: tools/record-env.sh, tools/check-released-migrations.sh, crates/collector-windows/tests/st58_pc_update.rs
@@ -322,3 +330,4 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - kind: technical
 - 提案: (1) 署名の用意の失敗は別の警告で返す。録画の置き場では守りが掛からないことを注記する。(2) 否定の試験で、落ちた理由の文を照らす。(3) 中身の無い試験は消すか、意味のある主張に直す。使わない鍵は作らない
 - 処置: fixed 5.1
+- 判定: ADDRESSED（re-review 3 @c0a669f4c227456b00331160d63909dd9edd0b38）
