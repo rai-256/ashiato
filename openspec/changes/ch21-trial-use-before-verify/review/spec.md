@@ -796,3 +796,86 @@ R50〜R52 の処置の確かめ（2026-11-22、c8df64b5e の上）: 新しい指
   - 14.1 の検証に `python3 scripts/evidence.py check openspec/changes/ch21-trial-use-before-verify --story` rc=0 を足す（14.1 自身は `[ ]` なので見られず、10.1 を含む済んだ項目が全部 PASS であることを確かめる）。
   - この検査は、10.1 を走らせ直した後でないと通らない。そのため 14.1 の検証の最後に置き、本文にも「10.1 を走らせ直してから `scripts/verify-run 14.1`」の順を書く
 - 処置: fixed 14.1 —— 本文に「通ったら同じ木でまず `scripts/verify-run 10.1` で 10.1 の最新を PASS にし、その後で `scripts/verify-run 14.1`」の順を足し、検証の最後に `python3 scripts/evidence.py check openspec/changes/ch21-trial-use-before-verify --story` rc=0 を足した
+
+## spec --answers Q8,Q11,Q-S1 のレビュー（2026-12-17、2be0fc047 の上）
+
+機械の検査:
+- `openspec validate ch21-trial-use-before-verify --strict` → valid
+- `check_chain.py` → chain: OK（warn 1 件は FR-109 で、この change の外）
+- `check_scenarios.py` → FAIL（担保なし 4 件。どれもスイッチの Requirement の新しい Scenario で、Task 15.1 の実装の前なので想定どおり）
+- `review_triage.py` → FAIL 9 件（code.md R1・R2・R4・R15・R16・R34・R44・R45・R66「判定の後に成果物が変わった（2be0fc0）」。この spec の段の commit が成果物に触れたためで、呼び出し元が判定し直す）
+- `spec_overlap.py candidates` → `[]`
+- `provisional.py check` → D41 だけ FAIL（provisional-review.md はグラフが書く段なので想定どおり）
+- `wording.py` → 新しく書いた行では design.md:269・271 の 2 件（R57）
+
+観点 6（答えの写り）: `review/answers.md` に書いた。
+- Q8・Q11 は 43a1e4216..2be0fc047 で触られていない。D6・D10・D21 と spec の Scenario（spec.md:349・439・489 など）が残っている
+- Q-S1 は spec のスイッチの Requirement（spec.md:312）、Scenario 4 本、「席を呼ぶ」Requirement の WHEN（:77）、Task 15、design D14・Risks・D41（仮）、CH21.md に写った
+- 答えが言っていない置き場と形は D41（仮）の中身として書かれているので、それだけを名指した
+- D14 と Risks の「Task 1〜11 で完了し」を「Task 12 を除いた Task で完了する」にした直しは、Q-S1 で偽になった同じ文の書き直しに含まれ、Task 15 が増えたことを反映したものとみた。決定は変わっていない
+- `docs/testing.md` に書かせる義務は、本人が入れるスイッチを足すことに付随するものとみた
+
+観点 7: 該当なし（spec_overlap.py candidates が 0 件）。
+観点 9: 該当なし（explain.md が無い）。
+
+Task 15 の確かめ:
+- 済んだ Task 5.1・13.1 の `[x]` の行と検証は書き換わっていない（diff は tasks.md の注意書き 1 行、Task 15、人間の確認待ちだけ）
+- 15.1 の検証は 4 つとも実在する形で、書いたまま走る
+  - `tools/tsukau/verify-batch.sh --self-test`
+  - `bash -n tools/verify-prep.sh`
+  - 印の下限 52（いまは 48 で、足す印は 4 本）
+  - 挟んだ部分の `verify-batch.on` の grep（いまは 0 件）
+- 15.1 は 15.2 が作るもの（`docs/testing.md`）を前提にしていない。15.2 の `check_scenarios.py` は 15.1 の印を前提にするが、15.1 の方が前にあるので順は合っている
+- Scenario「木にスイッチの名前のファイルがあっても…」は、HOME を `run_part` の cwd（置き場 `$d`）そのものにすると成り立たない。15.1 の「置き場の下の一時のフォルダ」は `$d` と別のフォルダなので、書いたとおりなら成り立つ
+
+## R54. 完了の判定と人間の確認待ちは、CH21 の回に「頭と『回さなかった』の 3 つ」が載ると言い続けている。既定（スイッチを切った状態）のままでは、その回に載るのは 1 段落だけ
+- 成果物: docs/changes/CH21.md・openspec/changes/ch21-trial-use-before-verify/tasks.md・openspec/changes/ch21-trial-use-before-verify/specs/verify-environment/spec.md
+- 根拠:
+  - docs/changes/CH21.md:72 —「確認バッチの手順書の冒頭に、使ってみる席の段落（頭と『画面: 』『PC: 』『携帯: 』）が載って読める（人間の確認待ち。CH21 だけの回では『回さなかった』の 3 つ）」が残っている。:71 には、既定では「回さなかった（…スイッチが切ってある）」の 1 段落だけと足してある
+  - tasks.md:322（人間の確認待ち）は前半で同じ「CH21 だけの回では『回さなかった』の 3 つ」を言い、後半で「既定の回では…1 段落だけ」を言う
+  - CH21 は既定（スイッチを切った状態）で merge され、その確認バッチは既定の回になる。そのため本人が見られるのは 1 段落の方だけで、前半の「頭と 3 つの段落が載って読める」はスイッチを入れない限り確かめられない
+  - spec.md:208 の Requirement「席の結果は…」も、`manifest.md` の最後に「頭の 1 段落と相手ごとに 1 段落ずつ足させる」と条件なしで言う。スイッチの Requirement（:314-315）は、切のときに 1 段落だけを足すと言う。どちらを優先するかが書かれていない（`:77` の WHEN は絞ったが、:208 は絞っていない）
+- kind: technical
+- 提案:
+  - CH21.md:72 と tasks.md:322 の前半を「スイッチを入れた回では、頭と相手ごとの段落（CH21 だけの回では『回さなかった』の 3 つ）が載って読める」に改める。既定の回の 1 段落と、どちらを人間が確かめるかを分けて書く
+  - spec.md:208 の SHALL に「確認バッチから席を呼ぶスイッチが入っているとき（スイッチの Requirement）」を足す
+- 処置: fixed tasks.md —— （あわせて docs/changes/CH21.md と specs/verify-environment/spec.md も直した）完了の判定と人間の確認待ちの前半を「スイッチを入れた回では」に限り、既定の回の 1 段落と分けた。「席の結果は…」の Requirement の SHALL に、スイッチが入っているときの条件と、切っているときはスイッチの Requirement に依ることを足した
+
+## R55. IMP-05 の「判断し直す」の期日は、合意の記録ではまだ「real-run の journal を見たとき」のままで、この答えに沿って直す道が決まっていない
+- 成果物: openspec/changes/ch21-trial-use-before-verify/deep.md（Q-S1）
+- 根拠:
+  - deep.md の Q-S1「下流へ写すもの」は末尾で「agreement.json の IMP-05 の recheck の材料の差し替えも、この答えに沿って写す」と言う。同じ節の「仕様へ写した」は、「`agreement.json`…は合意の記録（機械が書く）なので手で書き換えていない」とだけ書いている
+  - agreement.json:23 と go.json の IMP-05 の `recheck.due` は「CH21 の merge の前（下流の実地の 1 回 real-run の journal を見たとき）」のままである。この journal はもう出ない（Task 12 は外した）
+  - scripts/agreement.py:350-351 は、この文を「リリースの前に判断し直す: 本人・…」として人間に見せる
+  - 機械が書き直すのか、次の合意（GO）で問い直すのか、どの段で誰が直すかが成果物のどこにも無い。そのため merge gate か次の資料で、出ない journal を期日とする古い約束が本人に出る
+- kind: technical
+- 提案:
+  - deep.md の Q-S1 の「仕様へ写した」に、IMP-05 の期日を「本人がスイッチを入れる前」に移す道を書く。グラフの合意の段で記録し直すのか、確認バッチで本人が見るのかを名指す
+  - 呼び出し元のグラフが合意の記録を書き直せるなら、そこで直す
+- 処置: fixed deep.md —— Q-S1 の「仕様へ写した」に、期日の文は機械が計算し merge gate が突き合わせるのでこの段では書き換えないこと、判断し直す時は「本人がスイッチを入れる前」に移ったと読み替えること、記録の文を直すのは次に合意を聞き直すとき（reading）の IMP-05 の問いであることを書いた
+
+## R56. `docs/testing.md` に書かせる義務は Requirement の本文にだけあり、Scenario が無い。15.2 の終了条件もファイル名の grep だけである
+- 成果物: openspec/changes/ch21-trial-use-before-verify/specs/verify-environment/spec.md・tasks.md（15.2）
+- 根拠:
+  - spec.md:317 の「THE SYSTEM SHALL `docs/testing.md` の使ってみる席の節に、既定では確認バッチから席を呼ばないことと、スイッチの入れ方・切り方を書かせる」を言う Scenario が、:320-338 の 4 本に無い
+  - tasks.md の 15.2 の検証 `grep -q "verify-batch.on" docs/testing.md` は、名前が 1 回出れば通る。「既定では呼ばない」も入れ方・切り方も見ない
+  - CH21.md は spec の段ですでに `verify-batch.on` を含んでいるので、検証の後半は今でも通る
+  - いまの docs/testing.md:182「呼ばれ方: 確認バッチの準備が `tools/tsukau/verify-batch.sh` を呼ぶ」が直っていなくても、15.2 は緑になる
+- kind: technical
+- 提案: 次のどちらかにする。
+  - 文書の義務を spec から外して Task 15.2 の本文だけに置く
+  - 残すなら、15.2 の検証を「使ってみる席の節（§4.7）に『既定』と `touch`・`rm` の行がある」ことを節の範囲で見る grep に強める
+- 処置: fixed 15.2 —— 文書の義務を spec の Requirement から外し、Task 15.2 の本文だけに置いた（`docs/testing.md` の §4.7 の「呼ばれ方」の文の直しも足した）。検証を §4.7 の節の範囲で「既定では確認バッチから席を呼ばない」・`touch …verify-batch.on`・`rm …verify-batch.on` を見る形に強めた（いまの木で rc=1 になることを確かめた）
+- 処置の確かめ（2026-12-17）:
+  - 処置は指摘どおりと確かめた。spec の義務の行は消え、15.2 の検証はいまの木で rc=1 になる。§4.7 に 3 つの文を足した写しでは rc=0 になった（gawk 5.3.2）
+  - 足りない点（低）: 処置で 15.2 の本文に足した「呼ばれ方」の文（docs/testing.md:182）の直しは、検証が見ていない。直さなくても緑になる。検証に「呼ばれ方」の行が `verify-batch.on` かスイッチを含むかの grep を足すとよい
+  - 足りない点への処置: 足さない。「呼ばれ方」の文の直しは 15.2 の本文が求め、Task のレビューが本文に照らして見る。検証の要は「既定では呼ばない」と入れ方・切り方で、それは節の範囲で見ている。いま検証を足すと digest が変わり、答えの確かめ（answers.md）をやり直すことになる
+
+## R57. D41（仮）の新しい文に、日常語の比喩（「口」「道」）が入っている
+- 成果物: openspec/changes/ch21-trial-use-before-verify/design.md
+- 根拠:
+  - `python3 scripts/wording.py …/design.md` → design.md:269「本人の手で切り替える口として重い」・:271「確認バッチの道では生じない」
+  - この 2 行は今回の diff で足した D41（仮）の行である
+- kind: technical
+- 提案: 「本人が手で切り替える手段として重い」「確認バッチから呼ぶ経路では生じない」のように、手段・経路と書く（重大度: 低）
+- 処置: fixed D41 —— 「本人が手で切り替える手段として重い」「確認バッチの経路では生じない」に直した

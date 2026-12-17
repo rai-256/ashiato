@@ -314,10 +314,10 @@ settle の第 2 回の Q-S1 の本人の答え（2026-12-17、`deep-answers-7.tx
   `# Scenario: 確認バッチの木にスイッチの名前のファイルがあっても、手元のホームに無ければ席を呼ばない`・
   `# Scenario: スイッチの置き場がファイルでなければ、切ったままとして扱う`（偽の `tools/tsukau/verify-batch.sh` は呼ばれたら置き場の記録のファイルに 1 行書き、段落を 1 つ出して rc=0 で終わる）
   検証: `tools/tsukau/verify-batch.sh --self-test` rc=0 / `bash -n tools/verify-prep.sh` rc=0 / `bash -c 'test "$(grep -c "^ *# Scenario: " tools/tsukau/verify-batch.sh)" -ge 52'` rc=0 / `bash -c 'test "$(sed -n "/^# ---- 使ってみる席（CH21）/,/^# ---- 使ってみる席の終わり/p" tools/verify-prep.sh | grep -c "verify-batch.on")" -ge 1'` rc=0
-- [ ] 15.2 `docs/testing.md` の使ってみる席の節に、既定では確認バッチから席を呼ばないこと・スイッチの入れ方（`mkdir -p ~/.local/state/ashiato2/tsukau && touch ~/.local/state/ashiato2/tsukau/verify-batch.on`）と切り方（`rm` で消す）・入れた後の確認バッチから席がホストで動くこと（IMP-05 の残るリスク）を足す（`docs/changes/CH21.md` は spec の段で書いた）
-  検証: `bash -c 'grep -q "verify-batch.on" docs/testing.md && grep -q "verify-batch.on" docs/changes/CH21.md'` rc=0 / `python3 scripts/check_scenarios.py . ch21-trial-use-before-verify` rc=0
+- [ ] 15.2 `docs/testing.md` の使ってみる席の節（見出しに「使ってみる席」を含む節）に、「既定では確認バッチから席を呼ばない」の文・スイッチの入れ方（`mkdir -p ~/.local/state/ashiato2/tsukau && touch ~/.local/state/ashiato2/tsukau/verify-batch.on`）と切り方（`rm ~/.local/state/ashiato2/tsukau/verify-batch.on`）・入れた後の確認バッチから席がホストで動くこと（IMP-05 の残るリスク）を足し、同じ節の「呼ばれ方」の文を、スイッチが入っているときだけ準備が `tools/tsukau/verify-batch.sh` を呼ぶ形に直す（`docs/changes/CH21.md` は spec の段で書いた）
+  検証: `bash -c 'sec="$(awk "/^#+ .*使ってみる席/{f=1;print;next} f&&/^#+ /{exit} f" docs/testing.md)"; printf "%s\n" "$sec" | grep -q "touch ~/.local/state/ashiato2/tsukau/verify-batch.on" && printf "%s\n" "$sec" | grep -q "rm ~/.local/state/ashiato2/tsukau/verify-batch.on" && printf "%s\n" "$sec" | grep -q "既定では確認バッチから席を呼ばない" && grep -q "verify-batch.on" docs/changes/CH21.md'` rc=0 / `python3 scripts/check_scenarios.py . ch21-trial-use-before-verify` rc=0
 
 ## 人間の確認待ち
 
-- 確認バッチの手順書の冒頭に「使ってみる席（AI が利用者として使ってみた結果。人間の確認ではない）」の段落と、相手ごとの段落（「画面: 」「PC: 」「携帯: 」）が載り、読めること（CH21 だけの回では「回さなかった」の 3 つ）。スイッチを入れていない既定の回では、手順書の最後に「使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）」の 1 段落だけが載ること（Q-S1 の答え）。
+- スイッチを入れた回では、確認バッチの手順書の冒頭に「使ってみる席（AI が利用者として使ってみた結果。人間の確認ではない）」の段落と、相手ごとの段落（「画面: 」「PC: 」「携帯: 」）が載り、読めること（CH21 だけの回では「回さなかった」の 3 つ）。スイッチを入れていない既定の回では、手順書の最後に「使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）」の 1 段落だけが載ること（Q-S1 の答え）。
   PC を変えた Story と一緒の回なら、席の間に Sandbox の窓が本人のデスクトップに出ること（深掘り Q9）。
