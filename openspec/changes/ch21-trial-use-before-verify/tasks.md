@@ -307,14 +307,14 @@ settle の第 3 回の Q-S2 の本人の答え（2026-12-15、`deep-answers-6.tx
 
 settle の第 2 回の Q-S1 の本人の答え（2026-12-17、`deep-answers-7.txt`）:「確認バッチから席を呼ぶかどうかのスイッチを足し、既定は呼ばないにしてから merge する」。review/code.md R31 —— IMP-05 の判断し直しの材料（Task 12 の実地の journal）が無くなったので、席を呼ぶかを本人の手に戻し、merge から切り離す。Task 5.1 の `[x]` の行と証跡は書き換えない。
 
-- [ ] 15.1 `tools/verify-prep.sh` の `# ---- 使ってみる席（CH21）` と `# ---- 使ってみる席の終わり` の間の頭に、スイッチの確かめを足す（design D41（仮）・spec のスイッチの Requirement）: `"$HOME/.local/state/ashiato2/tsukau/verify-batch.on"` が通常のファイル（`[[ -f … ]]`）でなければ、`tools/tsukau/verify-batch.sh` を呼ばず、`seat_para` を「使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）」にして、今の `printf '\n%s\n' "$seat_para" >> "$out/manifest.md"` で足す（スイッチのパスを段落にも標準出力にも出さない）。通常のファイルなら今の呼び出しをそのまま走らせる。挟んだ部分の外は変えない。
+- [x] 15.1 `tools/verify-prep.sh` の `# ---- 使ってみる席（CH21）` と `# ---- 使ってみる席の終わり` の間の頭に、スイッチの確かめを足す（design D41（仮）・spec のスイッチの Requirement）: `"$HOME/.local/state/ashiato2/tsukau/verify-batch.on"` が通常のファイル（`[[ -f … ]]`）でなければ、`tools/tsukau/verify-batch.sh` を呼ばず、`seat_para` を「使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）」にして、今の `printf '\n%s\n' "$seat_para" >> "$out/manifest.md"` で足す（スイッチのパスを段落にも標準出力にも出さない）。通常のファイルなら今の呼び出しをそのまま走らせる。挟んだ部分の外は変えない。
   `tools/tsukau/verify-batch.sh --self-test` の `test_prep` は、`run_part` がホーム（`HOME`）を置き場の下の一時のフォルダに向けて走らせるようにし、スイッチを入れるかを選べるようにする。今の 4 つの Scenario（席の呼び出しが落ちても…・終わらなくても…・外側の上限…・既存の段落の後に足すだけ）の走らせる確かめは、スイッチを入れた側で走らせる（呼び出しの道を試し続ける）。足す印:
   `# Scenario: スイッチが無ければ、確認バッチの準備は席を呼ばず、回さなかったと 1 段落だけ書く`・
   `# Scenario: スイッチを入れたときだけ、確認バッチの準備は席を呼ぶ`・
   `# Scenario: 確認バッチの木にスイッチの名前のファイルがあっても、手元のホームに無ければ席を呼ばない`・
   `# Scenario: スイッチの置き場がファイルでなければ、切ったままとして扱う`（偽の `tools/tsukau/verify-batch.sh` は呼ばれたら置き場の記録のファイルに 1 行書き、段落を 1 つ出して rc=0 で終わる）
   検証: `tools/tsukau/verify-batch.sh --self-test` rc=0 / `bash -n tools/verify-prep.sh` rc=0 / `bash -c 'test "$(grep -c "^ *# Scenario: " tools/tsukau/verify-batch.sh)" -ge 52'` rc=0 / `bash -c 'test "$(sed -n "/^# ---- 使ってみる席（CH21）/,/^# ---- 使ってみる席の終わり/p" tools/verify-prep.sh | grep -c "verify-batch.on")" -ge 1'` rc=0
-- [ ] 15.2 `docs/testing.md` の使ってみる席の節（見出しに「使ってみる席」を含む節）に、「既定では確認バッチから席を呼ばない」の文・スイッチの入れ方（`mkdir -p ~/.local/state/ashiato2/tsukau && touch ~/.local/state/ashiato2/tsukau/verify-batch.on`）と切り方（`rm ~/.local/state/ashiato2/tsukau/verify-batch.on`）・入れた後の確認バッチから席がホストで動くこと（IMP-05 の残るリスク）を足し、同じ節の「呼ばれ方」の文を、スイッチが入っているときだけ準備が `tools/tsukau/verify-batch.sh` を呼ぶ形に直す（`docs/changes/CH21.md` は spec の段で書いた）
+- [x] 15.2 `docs/testing.md` の使ってみる席の節（見出しに「使ってみる席」を含む節）に、「既定では確認バッチから席を呼ばない」の文・スイッチの入れ方（`mkdir -p ~/.local/state/ashiato2/tsukau && touch ~/.local/state/ashiato2/tsukau/verify-batch.on`）と切り方（`rm ~/.local/state/ashiato2/tsukau/verify-batch.on`）・入れた後の確認バッチから席がホストで動くこと（IMP-05 の残るリスク）を足し、同じ節の「呼ばれ方」の文を、スイッチが入っているときだけ準備が `tools/tsukau/verify-batch.sh` を呼ぶ形に直す（`docs/changes/CH21.md` は spec の段で書いた）
   検証: `bash -c 'sec="$(awk "/^#+ .*使ってみる席/{f=1;print;next} f&&/^#+ /{exit} f" docs/testing.md)"; printf "%s\n" "$sec" | grep -q "touch ~/.local/state/ashiato2/tsukau/verify-batch.on" && printf "%s\n" "$sec" | grep -q "rm ~/.local/state/ashiato2/tsukau/verify-batch.on" && printf "%s\n" "$sec" | grep -q "既定では確認バッチから席を呼ばない" && grep -q "verify-batch.on" docs/changes/CH21.md'` rc=0 / `python3 scripts/check_scenarios.py . ch21-trial-use-before-verify` rc=0
 
 ## 人間の確認待ち
