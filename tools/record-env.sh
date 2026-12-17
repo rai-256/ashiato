@@ -205,8 +205,12 @@ EOF
             </dev/null) \
       && cp "$wb/target/release/ashiato-collector-windows.exe" "$STATE/windows-payload/" \
       && windows_ok=1
-    if [ -n "$windows_ok" ]; then
+    if [ -z "$windows_ok" ]; then
+      echo "warn: PC の収集アプリのビルドが落ちた。Windows のシナリオは撮らない" >&2
+    else
       # 配布物とは別の使い捨て鍵で、Sandbox に置く実行ファイルの横へ署名を置く。
+      # 注: 録画の収集アプリは C:\rec\out\state（正式版の置き場 %LOCALAPPDATA%\ashiato\collector でない）で起きるので、
+      # 今は起動の守り（D6（仮））がこの署名を確かめない。置き場を正式版へ移したときに要る用意として置く（review/code.md R29）
       # 秘密鍵と署名材料の zip はこの up の一時置き場だけに置き、公開鍵は値だけ ready へ渡す。
       if label_work="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-record-label.XXXXXX")" \
         && label_private="$("$WT/tools/release/label-key.sh" test "$label_work")" \
@@ -229,7 +233,6 @@ EOF
       fi
       rm -rf "${label_work:-}"
     fi
-    [ -n "$windows_ok" ] || echo "warn: PC の収集アプリのビルドが落ちた。Windows のシナリオは撮らない" >&2
   fi
 
   echo "== 起動: DB $db / API $api / 画面 $web（compose project $PROJECT）"

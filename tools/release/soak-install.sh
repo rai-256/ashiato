@@ -514,7 +514,10 @@ soak_launch_collector() {
 
 soak_run() {
   local server_zip="$1" collector_zip="$2" work="$3" start soak_start stop='' restart='' end collector collector_native
-  use_test_label_key_for "$server_zip" || die '試験の公開鍵を試験の zip に渡せない'
+  # サーバは配る形の zip を何も入っていない機械に入れる（守りは掛からない）。試験の組み立てに替えるのは
+  # PC の収集アプリだけ（tasks 5.1・design D8）。試験の組み立ての更新係は送り先を試験の口からしか取らず、
+  # 配布元に問い合わせないので、サーバを試験の zip にすると更新係の確かめが no_destination で必ず落ちる（review/code.md R26）
+  use_test_label_key_for "$collector_zip" || die '試験の公開鍵を試験の zip に渡せない'
   mkdir -p "$work/services" "$work/observed"
   # 失敗が評価より前でも、秘密を含む観測は実地の作業場所だけに置き、cleanup で消す。
   NG_OBSERVED_DIR="$work/observed"
@@ -798,11 +801,14 @@ def check(value):
     assert 'update-check-install.sh --block-outbound' in commands
     assert 'install-check.sh --list' in commands
     assert 'soak-install.sh package/' in commands
+    # サーバは配る形・PC の収集アプリは試験の組み立て（review/code.md R26・tasks 5.1）
+    assert 'soak-install.sh package/package-windows-release/ashiato-server-' in commands
+    assert re.search(r'soak-install\.sh package/package-windows-release/ashiato-server-\S+ package/package-windows-test-new/ashiato-collector-windows-', commands)
     assert 'update-apply-install.sh \\' in commands
     assert commands.index('update-check-install.sh --block-outbound') < commands.index('install-check.sh --list')
     assert commands.index('soak-install.sh package/') > commands.index('update-apply-install.sh \\')
-    assert '- name: 試験の組み立てを外につながる状態で置く' in value
-    soak_step_start = value.index('- name: 試験の組み立てを外につながる状態で置く')
+    assert '- name: 配るサーバと試験の PC の収集アプリを外につながる状態で置く' in value
+    soak_step_start = value.index('- name: 配るサーバと試験の PC の収集アプリを外につながる状態で置く')
     assert '\n      # spec の Scenario' in value[soak_step_start:]
     soak_step_end = value.index('\n      # spec の Scenario', soak_step_start)
     assert 'timeout-minutes: 15' in value[soak_step_start:soak_step_end]
@@ -829,6 +835,8 @@ def must_fail(old, new):
         return
     raise AssertionError('壊した CI の写しを自己試験が通した')
 must_fail('soak-install.sh package/', 'soak-install.sh broken/')
+must_fail('soak-install.sh package/package-windows-release/ashiato-server-', 'soak-install.sh package/package-windows-test-new/ashiato-server-')
+must_fail('ashiato-server-*.zip package/package-windows-test-new/ashiato-collector-windows-', 'ashiato-server-*.zip package/package-windows-release/ashiato-collector-windows-')
 must_fail('update-check-install.sh --block-outbound', 'update-check-install.sh --no-block-outbound')
 must_fail('timeout-minutes: 15', 'timeout-minutes: 14')
 must_fail('soak-install.sh --list', 'soak-install.sh --scenarios')
@@ -901,6 +909,8 @@ soak_self_test() {
   cp -R "$base" "$work/no-check"; : >"$work/no-check/checks.jsonl"; expect_fail "$work/no-check"
   # Scenario: 届かない・読めない答えの行だけなら落ちる
   cp -R "$base" "$work/unreadable"; printf '{"at":"2026-11-20T00:01:00.000Z","ok":false,"reason":"unreadable","latest":null}\n' >"$work/unreadable/checks.jsonl"; expect_fail "$work/unreadable" "問い合わせの上限以外"
+  # 更新係が送り先を持たず問い合わせなかった行（試験の組み立てのサーバを入れたとき）は落ちる（review/code.md R26）
+  cp -R "$base" "$work/no-destination"; printf '{"at":"2026-11-20T00:01:00.000Z","ok":false,"reason":"no_destination","latest":null}\n' >"$work/no-destination/checks.jsonl"; expect_fail "$work/no-destination" "問い合わせの上限以外"
   # Scenario: 問い合わせの上限の行だけなら、警告を出して通る
   cp -R "$base" "$work/rate"; printf '{"at":"2026-11-20T00:01:00.000Z","ok":false,"reason":"rate_limited","latest":null}\n' >"$work/rate/checks.jsonl"; expect_pass "$work/rate" "::warning::updater は問い合わせの上限だけでした"
   # Scenario: 問い合わせの上限と届かないの行が混ざれば落ちる

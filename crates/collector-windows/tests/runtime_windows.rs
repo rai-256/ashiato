@@ -145,38 +145,12 @@ fn run_st64_unlabeled(args: &[&str]) -> (ch37_proc::Sandbox, ch37_proc::Out) {
     let state = sandbox.state_dir();
     std::fs::write(state.join("outbox.jsonl"), b"pending-before-guard\n").unwrap();
     std::fs::write(state.join("exclusions.json"), b"exclusions-before-guard\n").unwrap();
-    let test_key = sandbox.root().join("st64-label-test-key");
-    let private = test_key.with_extension("pem");
-    let public = test_key.with_extension("pub");
-    assert!(Command::new("openssl")
-        .args(["genpkey", "-algorithm", "Ed25519", "-out"])
-        .arg(&private)
-        .status()
-        .unwrap()
-        .success());
-    assert!(Command::new("openssl")
-        .args(["pkey", "-in"])
-        .arg(&private)
-        .args(["-pubout", "-out"])
-        .arg(&public)
-        .status()
-        .unwrap()
-        .success());
-    let raw = sandbox.root().join("st64-label-test-key.raw");
-    let raw_key = ashiato_build_stamp::read_ed25519_public_key(&public).unwrap();
-    std::fs::write(&raw, raw_key).unwrap();
-    let encoded = Command::new("openssl")
-        .args(["base64", "-A", "-in"])
-        .arg(&raw)
-        .output()
-        .unwrap();
-    assert!(encoded.status.success());
-    let encoded = String::from_utf8(encoded.stdout).unwrap();
+    // 公開鍵は Sandbox::new が作って command に渡した試験の鍵のまま（署名ファイルだけを消す）。
+    // 鍵をもう 1 組作り直さない（review/code.md R29）
     let mut command = sandbox.command(args);
     command
         .env("ASHIATO_STATE_DIR", &state)
-        .env("LOCALAPPDATA", sandbox.appdata())
-        .env("ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY", encoded);
+        .env("LOCALAPPDATA", sandbox.appdata());
     let out = sandbox.run_with(command, None, Duration::from_secs(30));
     (sandbox, out)
 }

@@ -421,7 +421,7 @@ echo "例外の行に sha256 が無ければ、検査は落ちる"; expect 1 "  
 
 owner_exception_tree
 printf 'rewritten 202001010000_a 202001010002_c # sha256=%s\n' "${A_SHA:0:40}" >"$T/migrations/LINEAGE"; commit_all owner-exception-shorthash
-echo "例外の行の sha256 の形が違えば、検査は落ちる"; expect 1
+echo "例外の行の sha256 の形が違えば、検査は落ちる"; expect 1 "  NG migrations/LINEAGE の例外の行の形が違う（rewritten <名前> <直しの移行> # sha256=<64 桁> を 1 つ）: rewritten 202001010000_a 202001010002_c # sha256=${A_SHA:0:40}"
 
 new_tree
 mkdir -p "$T/tools/release"
@@ -430,7 +430,8 @@ echo 'CREATE TABLE c();' >"$T/migrations/202001010002_c.sql"
 echo 'DROP TABLE c;' >"$T/migrations/202001010002_c.down.sql"
 echo 202001010002_c >>"$T/migrations/ORDER"
 printf 'rewritten 202001010000_a 202001010002_c # 中身は変えていないが sha256 が無い\n' >"$T/migrations/LINEAGE"; commit_all owner-exception-nohash-unchanged
-echo "中身が同じでも、本人の機器の commit の移行の例外の行に sha256 が無ければ、検査は落ちる"; expect 1
+# 落ちた理由も照らす（rc だけでは、別の理由で落ちても通る。review/code.md R29）
+echo "中身が同じでも、本人の機器の commit の移行の例外の行に sha256 が無ければ、検査は落ちる"; expect 1 "  NG migrations/LINEAGE の例外の行の形が違う（rewritten <名前> <直しの移行> # sha256=<64 桁> を 1 つ）: rewritten 202001010000_a 202001010002_c # 中身は変えていないが sha256 が無い"
 
 # ---- ST62: 候補（ラベルを付ける番号）の検査 ----
 # 期待: $1=終了コード、$2=候補の commit、残りは出力に含まれるべき文字列

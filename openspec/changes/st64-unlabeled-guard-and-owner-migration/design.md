@@ -119,7 +119,7 @@ D6 の後は、署名ファイルの無い `versions\<版>\` から起こした�
 | `install-check.sh`（CI `install-windows`） | 配る形の zip と試験の zip を同じ runner に続けて入れる | 配る形の zip は何も入っていない段でだけ入れる（入っていれば止まることを Scenario として見る）。続けて入れる段は試験の zip（試験の鍵の署名ファイルつき）にし、試験用の環境変数で公開鍵を渡す |
 | `update-check-install.sh` | 同上 | 同上 |
 | `update-apply-install.sh` | 版の違う試験の zip を続けて入れる | 試験の zip の署名ファイルで通す |
-| `soak-install.sh` | 配る形のサーバと PC の収集アプリを入れて起こす | 試験の zip（PC の収集アプリも試験の組み立て）に替えて通す |
+| `soak-install.sh` | 配る形のサーバと PC の収集アプリを入れて起こす | サーバは配る形の zip のまま（何も入っていない機械に入れるので守りは掛からない。配る形の更新係が配布元へ本当に問い合わせたかの観測も残す）。PC の収集アプリだけ試験の zip に替え、試験の鍵の署名ファイルと試験用の環境変数で通す（tasks 5.1。review/code.md R26） |
 | `crates/collector-windows/tests/runtime_windows.rs`・`tests/st58_pc_update.rs` | 試験の組み立ての PC の収集アプリを起こす | 試験の中で鍵を作り、署名ファイルを置き、試験用の環境変数で公開鍵を渡す。止まる側の Scenario も同じ試験で見る |
 | `tools/record-env.sh`（録画の環境） | `cargo build --release` の PC の収集アプリ（試験の組み立て）を Sandbox で起こす | 組んだ後に試験の鍵で署名ファイルを置き、試験用の環境変数で公開鍵を渡して起こす |
 | `tools/release/sandbox-probe.sh` | 配る形の zip を Sandbox で入れる | 何も入っていない Sandbox なので確かめずに進む（変えない。tasks で確かめる） |

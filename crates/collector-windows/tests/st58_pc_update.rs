@@ -30,24 +30,34 @@ fn st64_update_signature_name_is_version_scoped() {
 
 #[test]
 fn st64_update_signature_is_not_a_component_asset() {
+    // 署名ファイルが配布物の一覧で先に並んでいても、PC の収集アプリの更新に選ぶのは zip で、署名ファイルではない
+    // （署名ファイルは select_label_signature_asset で別に取る。review/code.md R29）
+    let asset = |name: &str, path: &str| ashiato_update_check::Asset {
+        name: name.into(),
+        browser_download_url: Some(format!(
+            "https://github.com/rai-256/ashiato/releases/download/v0.5.0/{path}"
+        )),
+        digest: Some(
+            "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into(),
+        ),
+    };
     let release = ashiato_update_check::Release {
         tag_name: "v0.5.0".into(),
         draft: false,
-        assets: vec![ashiato_update_check::Asset {
-            name: "ashiato-label-0.5.0-build.sig".into(),
-            browser_download_url: Some(
-                "https://github.com/rai-256/ashiato/releases/download/v0.5.0/label.sig".into(),
-            ),
-            digest: Some(
-                "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into(),
-            ),
-        }],
+        assets: vec![
+            asset("ashiato-label-0.5.0-build.sig", "label.sig"),
+            asset("ashiato-collector-windows-0.5.0-x86_64.zip", "asset.zip"),
+        ],
     };
-    assert!(ashiato_update_check::select_asset(
+    let selected = ashiato_update_check::select_asset(
         ashiato_update_check::Component::CollectorWindows,
-        &release
+        &release,
     )
-    .is_none());
+    .expect("PC の収集アプリの zip を選ぶ");
+    assert_eq!(selected.name, "ashiato-collector-windows-0.5.0-x86_64.zip");
+    let signature = ashiato_update_check::select_label_signature_asset(&release, "0.5.0")
+        .expect("署名ファイルは別に選ぶ");
+    assert_eq!(signature.name, "ashiato-label-0.5.0-build.sig");
 }
 
 fn config(dir: &std::path::Path) -> ashiato_collector_windows::config::Config {

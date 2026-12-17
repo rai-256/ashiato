@@ -915,11 +915,11 @@ jobs:
           tools/release/backup-install.sh --list | sort -u > "$RUNNER_TEMP/backup-scenarios.expected"
           tr -d '\r' < "$RUNNER_TEMP/backup-install.log" | sed -n 's/^== Scenario: //p' | sort -u > "$RUNNER_TEMP/backup-scenarios.actual"
           diff "$RUNNER_TEMP/backup-scenarios.expected" "$RUNNER_TEMP/backup-scenarios.actual"
-      - name: 試験の組み立てを外につながる状態で置く
+      - name: 配るサーバと試験の PC の収集アプリを外につながる状態で置く
         timeout-minutes: 15
         shell: bash
         run: |
-          tools/release/soak-install.sh package/package-windows-test-new/ashiato-server-*.zip package/package-windows-test-new/ashiato-collector-windows-*.zip | tee "$RUNNER_TEMP/soak.log"
+          tools/release/soak-install.sh package/package-windows-release/ashiato-server-*.zip package/package-windows-test-new/ashiato-collector-windows-*.zip | tee "$RUNNER_TEMP/soak.log"
           tools/release/soak-install.sh --list | sort -u > "$RUNNER_TEMP/soak-scenarios.expected"
           tr -d '\r' < "$RUNNER_TEMP/soak.log" | sed -n 's/^== Scenario: //p' | sort -u > "$RUNNER_TEMP/soak-scenarios.actual"
           comm -23 "$RUNNER_TEMP/soak-scenarios.expected" "$RUNNER_TEMP/soak-scenarios.actual" | tee "$RUNNER_TEMP/soak-scenarios.missing"

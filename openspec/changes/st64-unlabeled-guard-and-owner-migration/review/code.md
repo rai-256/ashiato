@@ -300,21 +300,25 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 根拠: `.github/workflows/ci.yml:922` は soak に `package-windows-test-new` のサーバの zip を渡す（679a40e55 から）。試験の組み立ての更新係は、送り先を `ASHIATO_UPDATER_TEST_URL` かインストーラが書く `test-hooks.json` からしか取らない（`crates/updater/src/lib.rs:76-110`。`not(ashiato_test_build)` のときだけ `GITHUB_API`）。`soak_install_server`（`tools/release/soak-install.sh:391`）はどちらも渡さない。そのため更新係は `ok:false, reason:"no_destination"` を書き、`soak_check_records`（`:162-189`）は `rate_limited` 以外の失敗として die する（「確かめが成功せず、問い合わせの上限以外の理由があります」）。self-test は偽の `ok:true` を食わせるので、手元では緑になる。計画とのずれもある: tasks 5.1 は「試験の zip の **PC の収集アプリ**に替える」で、design D8 の表はサーバも替える読み方になっている。サーバは何も入っていない機械に入れるので、守りは掛からない（確かさ 4。コードで追った。Windows では走らせていない）
 - kind: technical
 - 提案: soak のサーバは配る形の zip に戻し、収集アプリだけ試験の zip にして、`use_test_label_key_for "$collector_zip"` で鍵を渡す。こうすれば、配る形の更新係が本当に問い合わせに成功したかの観測も残る。self-test には、更新係の記録に `no_destination` があると落ちる例を足す。D8 の表の読み方も tasks 5.1 にそろえる
+- 処置: fixed 5.1
 
 ## R27. 文書は「起動せず／前の版のままにしてください」と利用者に指示しているが、実際は収集アプリが自分で起動を拒み、前の版に戻す手順も抜けている（Task 11 F11 の残り）
 - 成果物: docs/collector-setup.md, docs/owner-migration.md
 - 根拠: `docs/collector-setup.md:93` は、収集アプリが自分で断る動き（D5）を利用者がする操作として書いている。`docs/owner-migration.md:21` では、その直前に `--install-autostart` で自動起動を新しい実行ファイルへ向けている。「前の版のまま」に戻すには、古い実行ファイルで `--install-autostart` を掛け直さなければならないが、その手順が無い（確かさ 4。読んだ）
 - kind: technical
 - 提案: 「署名を確かめられないと収集アプリは起動しません」と、起きることとして書く。owner-migration §3 には、古い実行ファイルで `--install-autostart` を掛け直して前の版に戻す手順を足す
+- 処置: fixed 11.1
 
 ## R28. 携帯の入れ直しのエミュレータの証跡が R2 の直しより前の head のもので、上書きが断られた理由も照らしていない（Task 13 の ⚠️）
 - 成果物: tools/android-st64-reinstall.sh
 - 根拠: 13.1 の実地の証跡は 6d1127946・72aad4b06 のもので、R2 の直し（df3c481b7。`判定できない` と届いた時刻の条件）より前になる。`tools/android-st64-reinstall.sh:280` は `adb install -r` が失敗したことだけを見ていて、失敗の理由（`INSTALL_FAILED_UPDATE_INCOMPATIBLE` の鍵の違いか、版の下げか）は照らしていない。Scenario「鍵の違う版は、上書きでは入らない」は、別の理由の失敗でも緑になる（確かさ 3）
 - kind: technical
 - 提案: `adb install -r` の出力に `INSTALL_FAILED_UPDATE_INCOMPATIBLE` があることを確かめる。今の head で `scripts/verify-run 13.1` を走らせ直す
+- 処置: fixed 13.1
 
 ## R29. 小さな残り（record-env の警告の重複と未検証・移行の凍結の否定の試験・件数合わせの試験・使わない鍵の生成）
 - 成果物: tools/record-env.sh, tools/check-released-migrations.sh, crates/collector-windows/tests/st58_pc_update.rs
 - 根拠: (1) `tools/record-env.sh:232` で署名の用意が落ちると「ビルドが落ちた」の警告も重ねて出る（Task 5 F7）。録画の収集アプリは `C:\rec\out\state`（正式版の置き場でない）で起きるので、守りはそもそも確かめない。この変更を走らせる検証は無い。(2) `tools/check-released-migrations.sh:433` の否定の試験は rc しか見ず、どの理由で落ちたかを見ていない（Task 9 F7）。(3) `st64_update_signature_is_not_a_component_asset` は件数を揃えるための試験に見える（Task 8 F9）。`st58` 系の `Sandbox::new` が毎回作る鍵は使われていない（Task 7 F14）（確かさ 3）
 - kind: technical
 - 提案: (1) 署名の用意の失敗は別の警告で返す。録画の置き場では守りが掛からないことを注記する。(2) 否定の試験で、落ちた理由の文を照らす。(3) 中身の無い試験は消すか、意味のある主張に直す。使わない鍵は作らない
+- 処置: fixed 5.1

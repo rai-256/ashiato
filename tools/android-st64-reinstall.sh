@@ -46,7 +46,7 @@ EOF
   if [[ "$all_present" == 1 ]]; then
     die 'self-test の欠落検知に失敗'
   fi
-  for needle in 'adb install -r' 'adb uninstall' 'emu geo fix' 'last-received' 'android-media-fixtures.sh' 'GET_USAGE_STATS' 'measure_intervals' 'hold_position' 'wait_drained' 'duplicate_groups' 'caught_up_devices'; do
+  for needle in 'adb install -r' 'adb uninstall' 'emu geo fix' 'last-received' 'android-media-fixtures.sh' 'GET_USAGE_STATS' 'measure_intervals' 'hold_position' 'wait_drained' 'duplicate_groups' 'caught_up_devices' 'judge_overwrite_refused "$overwrite_rc"'; do
     grep -Fq -- "$needle" "$0" || die "self-test の台本に $needle が無い"
   done
   # 実地の判定そのものを試す（閾値・重なり・追いついた端末の読み方。review/code.md R8）
@@ -60,6 +60,10 @@ EOF
   expect_fail judge_intervals 5 60 601
   expect_fail judge_intervals 5 '' 300
   [[ "$(judge_intervals 5 60 199 2>/dev/null)" == $'位置間隔_ms=60000\n送信間隔_ms=199000' ]] || die 'self-test: 間隔の出力の形が違う'
+  expect_pass judge_overwrite_refused 1 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package dev.ashiato.collector signatures do not match newer version; ignoring!]'
+  expect_fail judge_overwrite_refused 0 'Success'
+  expect_fail judge_overwrite_refused 1 'Failure [INSTALL_FAILED_VERSION_DOWNGRADE]'
+  expect_fail judge_overwrite_refused 1 'Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]'
   expect_pass judge_after_reinstall 0 2 2
   expect_fail judge_after_reinstall 1 2 2
   expect_fail judge_after_reinstall 0 2 3
@@ -182,6 +186,16 @@ judge_intervals() {
   (( max_lag_s <= 600 )) || die "送りが 10 分を越えて遅れた（最大 ${max_lag_s} 秒）。D10 の前提 P23 が崩れた。上流へ返す"
 }
 
+# 上書きが断られた理由の判定（純粋。review/code.md R28）。版の下げ（INSTALL_FAILED_VERSION_DOWNGRADE）や
+# 置き場の不足など、鍵の違い以外の理由で断られたときは Scenario「鍵の違う版は、上書きでは入らない」を満たさない
+judge_overwrite_refused() {
+  local rc="$1" out="$2"
+  [[ "$rc" != 0 ]] || die '鍵の違う版が上書きで入った'
+  grep -Fq 'INSTALL_FAILED_UPDATE_INCOMPATIBLE' <<<"$out" ||
+    die "上書きは断られたが、理由が鍵の違い（INSTALL_FAILED_UPDATE_INCOMPATIBLE）でない: $(tr '\n' ' ' <<<"$out")"
+  echo '上書きの拒否: INSTALL_FAILED_UPDATE_INCOMPATIBLE'
+}
+
 # 入れ直した後の判定（純粋。review/code.md R8）
 judge_after_reinstall() {
   local dup="$1" media_before="$2" media_after="$3"
@@ -277,7 +291,9 @@ rehearse() {
   local old_code
   old_code="$(adb -s "$serial" shell dumpsys package "$pkg" | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -1)"
   [[ -n "$old_code" ]] || die '上書き前の versionCode が読めない'
-  if adb -s "$serial" install -r "$work/official.apk" >/dev/null 2>&1; then die '鍵の違う版が上書きで入った'; fi
+  local overwrite_out overwrite_rc=0
+  overwrite_out="$(adb -s "$serial" install -r "$work/official.apk" 2>&1)" || overwrite_rc=$?
+  judge_overwrite_refused "$overwrite_rc" "$overwrite_out"
   [[ "$(adb -s "$serial" shell dumpsys package "$pkg" | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -1)" == "$old_code" ]] \
     || die '上書き拒否後に旧版の versionCode が残っていない'
   adb -s "$serial" uninstall "$pkg" >/dev/null
