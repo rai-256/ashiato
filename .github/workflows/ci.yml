@@ -797,19 +797,26 @@ jobs:
           sha="$(sed -n 's/^sha256_rest_server_windows=//p' tools/release/restic.lock)"
           archive="$RUNNER_TEMP/rest-server.zip"
           curl --fail --location --retry 2 --silent --show-error -o "$archive" "$url"
-          test "$(sha256sum "$archive" | awk '{print $1}')" = "$sha"
+          # RUNNER_TEMP は D:\a\_temp で、sha256sum は「\」を含む名前の行の頭に「\」を付ける。標準入力から読んで名前を出さない
+          got="$(sha256sum < "$archive" | awk '{print $1}')"
+          test "$got" = "$sha" || { echo "rest-server の zip の SHA-256 が lock と違う: $got" >&2; exit 1; }
           mkdir -p "$RUNNER_TEMP/rest-server" "$RUNNER_TEMP/rest-server-data"
-          unzip -q "$archive" -d "$RUNNER_TEMP/rest-server"
+          # zip は rest-server_<版>_windows_amd64/ の下に置くので、-j で道を捨てて rest-server.exe を直に置く
+          unzip -j -q "$archive" -d "$RUNNER_TEMP/rest-server"
+          test -f "$RUNNER_TEMP/rest-server/rest-server.exe" || { echo 'zip に rest-server.exe が無い' >&2; exit 1; }
           rest_pw="st31-${GITHUB_RUN_ID:-local}-rest"
-          htpasswd -Bbn ashiato "$rest_pw" > "$RUNNER_TEMP/rest-server.htpasswd"
+          # Git Bash に htpasswd は無い。rest-server は {SHA} の行も読む（htpasswd.go の shaRe）。使い捨ての試験の利用者だけに使う
+          printf 'ashiato:{SHA}%s\n' "$(printf '%s' "$rest_pw" | openssl dgst -sha1 -binary | base64)" > "$RUNNER_TEMP/rest-server.htpasswd"
           ("$RUNNER_TEMP/rest-server/rest-server.exe" --path "$RUNNER_TEMP/rest-server-data" --private-repos --htpasswd-file "$RUNNER_TEMP/rest-server.htpasswd" >"$RUNNER_TEMP/rest-server.log" 2>&1 & echo $! >"$RUNNER_TEMP/rest-server.pid")
           echo 'ASHIATO_OFFSITE_ALLOWED_NETS=127.0.0.0/8' >> "$GITHUB_ENV"
           echo 'ASHIATO_TEST_REST_URL=rest:http://127.0.0.1:8000/ashiato' >> "$GITHUB_ENV"
           echo "ASHIATO_TEST_REST_DATA=$RUNNER_TEMP/rest-server-data" >> "$GITHUB_ENV"
           echo 'ASHIATO_TEST_REST_USERNAME=ashiato' >> "$GITHUB_ENV"
           echo "ASHIATO_TEST_REST_PASSWORD=$rest_pw" >> "$GITHUB_ENV"
-          for i in {1..30}; do curl --fail --silent --user "ashiato:$rest_pw" http://127.0.0.1:8000/ >/dev/null && break; sleep 1; done
-          curl --fail --silent --user "ashiato:$rest_pw" http://127.0.0.1:8000/ >/dev/null
+          # --private-repos では / は誰にも 401 になる。利用者の保管庫の config を聞き、認証が通れば 404（まだ無い）か 200 になる
+          ready() { code="$(curl --silent --output /dev/null --write-out '%{http_code}' --user "ashiato:$rest_pw" http://127.0.0.1:8000/ashiato/config || true)"; [[ "$code" == 200 || "$code" == 404 ]]; }
+          for i in {1..30}; do ready && break; sleep 1; done
+          ready || { echo "rest-server が応えない（HTTP ${code:-なし}）" >&2; cat "$RUNNER_TEMP/rest-server.log" >&2; exit 1; }
       # ST57 D18: 最初のインストールより前に、更新係だけ外向きを遮断する。loopback は残し、
       # この規則は置く段（soak-install.sh）で外すまで外さない。
       - shell: bash
