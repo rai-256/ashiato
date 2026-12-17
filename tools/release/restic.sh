@@ -44,15 +44,17 @@ fetch() {
 }
 
 self_test() {
-  local work fake_linux fake_windows valid bad output
+  local work fake_linux fake_windows valid bad output inner
   work="$(mktemp -d "${TMPDIR:-/tmp}/restic-self-test.XXXXXX")"
   trap "rm -rf '$work'" EXIT
   printf '#!/bin/sh\necho fake restic\n' >"$work/restic"
   bzip2 -c "$work/restic" >"$work/linux.bz2"
   mkdir -p "$work/windows"
-  # 本物の zip と同じ形（版つきの名前の 1 ファイル。review R96）
-  printf 'fake restic' >"$work/windows/restic_0.18.1_windows_amd64.exe"
-  (cd "$work/windows" && zip -q "$work/windows.zip" restic_0.18.1_windows_amd64.exe)
+  # 本物の zip と同じ形（版つきの名前の 1 ファイル。review R96）。版は lock から読む（直に書くと
+  # lock の版を上げたときに build.sh とずれる。review R101）
+  inner="restic_$(lock_value version)_windows_amd64.exe"
+  printf 'fake restic' >"$work/windows/$inner"
+  (cd "$work/windows" && zip -q "$work/windows.zip" "$inner")
   fake_linux="$(sha256sum "$work/linux.bz2" | awk '{print $1}')"
   fake_windows="$(sha256sum "$work/windows.zip" | awk '{print $1}')"
   valid="$work/valid.lock"
@@ -67,7 +69,7 @@ self_test() {
   RESTIC_LOCK_FILE="$valid" RESTIC_URL="file://$work/linux.bz2" "$0" fetch linux "$work/good-out" >/dev/null
   [[ -x "$work/good-out/restic" ]] || die 'Linux restic を展開できない'
   RESTIC_LOCK_FILE="$valid" RESTIC_URL="file://$work/windows.zip" "$0" fetch windows "$work/windows-out" >/dev/null
-  [[ -f "$work/windows-out/restic_0.18.1_windows_amd64.zip" ]] || die 'Windows restic を保存できない'
+  [[ -f "$work/windows-out/restic_$(lock_value version)_windows_amd64.zip" ]] || die 'Windows restic を保存できない'
   echo 'OK: restic の取得と指紋検査に成功'
 }
 

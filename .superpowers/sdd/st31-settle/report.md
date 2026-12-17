@@ -186,3 +186,10 @@ rest-server は `tools/st31-offsite-env.sh up`（`$TMPDIR/st31-offsite.env`）�
 - `tools/check-offsite.sh` rc=0
 - `tools/release/check-artifacts.sh --self-test` は rc=1 `NG: 許諾の全文が無い部品: bech32（MIT）`。この回は依存（Cargo.lock・`tools/licenses/`）に触れていない（`git diff HEAD --stat -- Cargo.lock tools/licenses` は空）ので、この回より前からの落ち。この回の処置には含めない
 - `tools/check-licenses.sh` は rc=0（bech32 の落ちは check-artifacts の自己試験の許諾の全文の検査だけ）
+
+## settle（re-review 7 の R101）
+
+### R101 — restic.sh の自己試験の偽の zip に版を直に書いている
+- 再現: 直す前の `tools/release/restic.sh:54-55` は偽の zip の中身を `restic_0.18.1_windows_amd64.exe`、`:70` は保存先を `restic_0.18.1_windows_amd64.zip` と直に書いていた。`build.sh` の `bundle_restic` / `self_test_restic` は `restic.lock` の `version` から組む
+- 直し: `self_test` で `inner="restic_$(lock_value version)_windows_amd64.exe"` を組み、偽の zip の中身と、`fetch windows` の保存先の確かめ（`restic_$(lock_value version)_windows_amd64.zip`）を lock の版から作る。直後の `grep -n '0\.18' tools/release/restic.sh` は `:15` の 1 件だけ（`fetch` が lock の版と URL を受け入れる前の固定の検査。lock の版を上げると `die 'lock の版または URL が不正'` で大きな音を立てて落ちるので、黙ってずれることはない。今回は変えていない）
+- 走らせたもの: `tools/release/restic.sh --self-test` → `== Scenario: restic の指紋が違えば組まない` / `OK: restic の取得と指紋検査に成功`（rc=0）

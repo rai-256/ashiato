@@ -1877,3 +1877,4 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 成果物: tools/release/restic.sh
 - 根拠: tools/release/restic.sh:52-54（re-review 7 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed 1.1
