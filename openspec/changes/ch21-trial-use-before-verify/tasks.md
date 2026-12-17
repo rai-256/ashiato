@@ -11,6 +11,7 @@
 - **公開の repo に出すのは止まり方・件数・番号つきの伏せた題だけ**（深掘り Q4・Q12）: 手順書の段落に席の台本の 1 行目・`run`・`cleanup` の文・候補の本文・根拠・実行のフォルダのパスを書かない。題は必ず `tools/tsukau/public-title.sh` を通す。
   席を呼ぶ台本は `gh` を呼ばず、確認バッチの作業ツリーのファイルを直さない（処置は harness2。design D14）。実行のフォルダは `~/.local/state/ashiato2/tsukau` の下（repo の外）、目録は `dist/verify-<tag>/tsukau.json`（git が無視する）
 - **準備を止めない**（依頼）: `tools/tsukau/verify-batch.sh` は、席の台本・組み立て・作業ツリーのどれが落ちても rc=0 で段落を出す。`tools/verify-prep.sh` 側は `timeout` と `||` で受けて決まった段落にする
+- **確認バッチから席を呼ぶのは、手元のスイッチが入っているときだけ。既定は呼ばない**（settle の第 2 回の Q-S1 の本人の答え・design D41（仮）・spec のスイッチの Requirement）: スイッチは準備を走らせる利用者のホームの `~/.local/state/ashiato2/tsukau/verify-batch.on`（通常のファイルなら入）。確認バッチの木の中から読まない。自己試験はホームを一時の置き場に向けて、ホストのスイッチに左右されないようにする
 - **Sandbox は外は GitHub だけにつなぎ、私設網と手元の網を塞いで確かめてから入れる**（深掘り Q8 の本人の答え・2026-12-02 の第 2 の答え・design D6・D29（仮）。既定の許可の規則 `Container: allow outbound` を切る。`wsb` は Windows 側のフォルダで呼ぶ（D36（仮）））: `.wsb` に `<Networking>Disable</Networking>` を書かず、何かを入れる前に Sandbox の中のファイアウォールで塞ぎ、確かめる。確かめられなければ外も塞ぎ、それでも届けば `UNAVAILABLE=`（手で緩めない）
 - **携帯のエミュレータは起動の時から網を持たない箱の中で動かし、網を切り、自分の serial だけを操作する**（深掘り Q-G2 の本人の答え・design D22（仮）・D31・D35（仮））: エミュレータと adb のサーバは `unshare` の箱（中は loopback だけ）の中で起こし、`adb` は `nsenter` で箱に入って呼ぶ。箱を作れない・箱に loopback のほかの網があればエミュレータを起こさずに `UNAVAILABLE=`。エミュレータの網の引数（`restrict=on`）に頼らない。`adb` は `devices` のほかは全部 `-s <自分の serial>`。実機と、ほかのエミュレータ（本人・計測テスト）に入れない・止めない。網を切れたと確かめられなければ `UNAVAILABLE=`
 - **Scenario の印**: 自己試験は、確かめのすぐ上に `# Scenario: <名前>` のコメントを置く（`echo "== Scenario:` は本物で確かめる口だけ）。名前は spec の `#### Scenario:` と一字一句合わせる
@@ -302,7 +303,21 @@ settle の第 3 回の Q-S2 の本人の答え（2026-12-15、`deep-answers-6.tx
   PASS したら、`premises.md` の Task 10.1 が名指す 7 行の結果に、この回の日付と「片付けを変えた後の経路（box.ns）で」を足す（確かさは 5 のまま）。通ったら、同じ木でまず `scripts/verify-run 10.1` を走らせて項目 10.1 の最新の証跡を PASS にし、その後で `scripts/verify-run 14.1` を走らせる（14.1 の最後の検証は 10.1 の PASS を前提にする）（merge gate の `evidence.py check --story` は済んだ項目ごとに最新の証跡を見るので、2026-12-12 の FAIL が残ると落ちる。review/spec.md R53。証跡は追記で、10.1 の `[x]` 行と前の証跡は書き換えない）
   検証: `bash -c 'out="$(tools/tsukau/env-hook.sh real-check-android)" && printf "%s\n" "$out" | grep -q "== Scenario: 本物のエミュレータで、網を切ったまま APK が入ってサーバに届き、片付けで残らない" && printf "%s\n" "$out" | grep -q "== Scenario: 本物のエミュレータで、席の口で端末を操作できる"'` rc=0 / `tools/tsukau/env-hook.sh --self-test` rc=0 / `bash -c 'test "$(grep -E "^\| (網を切ったエミュレータで|\`svc wifi disable\`|携帯の相手は、その回の環境|画面を出さない|網を持たない箱の中で、adb reverse|この PC の WSL で、利用者と網の名前空間|箱の中の loopback の port から)" openspec/changes/ch21-trial-use-before-verify/premises.md | grep "real-check-android" | grep "box.ns" | grep -c "| 5 |$")" -eq 7'` rc=0 / `python3 scripts/evidence.py check openspec/changes/ch21-trial-use-before-verify --story` rc=0
 
+## Task 15: 確認バッチから席を呼ぶスイッチを足し、既定は呼ばない
+
+settle の第 2 回の Q-S1 の本人の答え（2026-12-17、`deep-answers-7.txt`）:「確認バッチから席を呼ぶかどうかのスイッチを足し、既定は呼ばないにしてから merge する」。review/code.md R31 —— IMP-05 の判断し直しの材料（Task 12 の実地の journal）が無くなったので、席を呼ぶかを本人の手に戻し、merge から切り離す。Task 5.1 の `[x]` の行と証跡は書き換えない。
+
+- [ ] 15.1 `tools/verify-prep.sh` の `# ---- 使ってみる席（CH21）` と `# ---- 使ってみる席の終わり` の間の頭に、スイッチの確かめを足す（design D41（仮）・spec のスイッチの Requirement）: `"$HOME/.local/state/ashiato2/tsukau/verify-batch.on"` が通常のファイル（`[[ -f … ]]`）でなければ、`tools/tsukau/verify-batch.sh` を呼ばず、`seat_para` を「使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）」にして、今の `printf '\n%s\n' "$seat_para" >> "$out/manifest.md"` で足す（スイッチのパスを段落にも標準出力にも出さない）。通常のファイルなら今の呼び出しをそのまま走らせる。挟んだ部分の外は変えない。
+  `tools/tsukau/verify-batch.sh --self-test` の `test_prep` は、`run_part` がホーム（`HOME`）を置き場の下の一時のフォルダに向けて走らせるようにし、スイッチを入れるかを選べるようにする。今の 4 つの Scenario（席の呼び出しが落ちても…・終わらなくても…・外側の上限…・既存の段落の後に足すだけ）の走らせる確かめは、スイッチを入れた側で走らせる（呼び出しの道を試し続ける）。足す印:
+  `# Scenario: スイッチが無ければ、確認バッチの準備は席を呼ばず、回さなかったと 1 段落だけ書く`・
+  `# Scenario: スイッチを入れたときだけ、確認バッチの準備は席を呼ぶ`・
+  `# Scenario: 確認バッチの木にスイッチの名前のファイルがあっても、手元のホームに無ければ席を呼ばない`・
+  `# Scenario: スイッチの置き場がファイルでなければ、切ったままとして扱う`（偽の `tools/tsukau/verify-batch.sh` は呼ばれたら置き場の記録のファイルに 1 行書き、段落を 1 つ出して rc=0 で終わる）
+  検証: `tools/tsukau/verify-batch.sh --self-test` rc=0 / `bash -n tools/verify-prep.sh` rc=0 / `bash -c 'test "$(grep -c "^ *# Scenario: " tools/tsukau/verify-batch.sh)" -ge 52'` rc=0 / `bash -c 'test "$(sed -n "/^# ---- 使ってみる席（CH21）/,/^# ---- 使ってみる席の終わり/p" tools/verify-prep.sh | grep -c "verify-batch.on")" -ge 1'` rc=0
+- [ ] 15.2 `docs/testing.md` の使ってみる席の節に、既定では確認バッチから席を呼ばないこと・スイッチの入れ方（`mkdir -p ~/.local/state/ashiato2/tsukau && touch ~/.local/state/ashiato2/tsukau/verify-batch.on`）と切り方（`rm` で消す）・入れた後の確認バッチから席がホストで動くこと（IMP-05 の残るリスク）を足す（`docs/changes/CH21.md` は spec の段で書いた）
+  検証: `bash -c 'grep -q "verify-batch.on" docs/testing.md && grep -q "verify-batch.on" docs/changes/CH21.md'` rc=0 / `python3 scripts/check_scenarios.py . ch21-trial-use-before-verify` rc=0
+
 ## 人間の確認待ち
 
-- 確認バッチの手順書の冒頭に「使ってみる席（AI が利用者として使ってみた結果。人間の確認ではない）」の段落と、相手ごとの段落（「画面: 」「PC: 」「携帯: 」）が載り、読めること（CH21 だけの回では「回さなかった」の 3 つ）。
+- 確認バッチの手順書の冒頭に「使ってみる席（AI が利用者として使ってみた結果。人間の確認ではない）」の段落と、相手ごとの段落（「画面: 」「PC: 」「携帯: 」）が載り、読めること（CH21 だけの回では「回さなかった」の 3 つ）。スイッチを入れていない既定の回では、手順書の最後に「使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）」の 1 段落だけが載ること（Q-S1 の答え）。
   PC を変えた Story と一緒の回なら、席の間に Sandbox の窓が本人のデスクトップに出ること（深掘り Q9）。

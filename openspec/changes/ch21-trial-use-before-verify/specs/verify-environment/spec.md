@@ -74,7 +74,7 @@ THE SYSTEM SHALL 同じ作業ツリーの同じ HEAD からは、何度求めて
 
 ### Requirement: 確認バッチの準備は、範囲のある相手ごとに 1 回、使い捨ての作業ツリーで、決まった時間と token で席を呼ぶ
 
-WHEN 確認バッチの準備（`tools/verify-prep.sh <tag>`）が、既存の成果物を作り終えたとき、
+WHEN 確認バッチの準備（`tools/verify-prep.sh <tag>`）が、既存の成果物を作り終え、確認バッチから席を呼ぶスイッチが入っているとき（スイッチの Requirement）、
 THE SYSTEM SHALL `tools/tsukau/verify-batch.sh <tag>` を呼ばせ、範囲のある相手ごとに 1 回、`scripts/tsukau.py run --target <相手> --minutes 10 --tokens 200000 --label verify-<tag>` で席を呼ばせる。範囲が空の相手は呼ばない。
 THE SYSTEM SHALL 席を、確認バッチの作業ツリーではなく、その HEAD を detached で取り出した使い捨ての作業ツリーで走らせる（`--repo` にその作業ツリーを渡す）。
 その作業ツリーには harness2 を繋ぎ（`init.py --worktree`）、`.env` を写さない。繋げなければ、その相手の席を呼ばない。席が終わったら（どの止まり方でも）その作業ツリーを消す。
@@ -292,12 +292,12 @@ THE SYSTEM SHALL 席を呼んでも、確認バッチの準備が作る成果物
 導出元: CH21（依頼「席が落ちても・時間切れでも、確認バッチの準備は止めない」）。深掘り Q13（第 1 回の推奨: 守るもの）。
 
 #### Scenario: 席の呼び出しが落ちても、準備の rc は 0 のまま
-- **GIVEN** rc=1 で終わり何も出さない偽の `tools/tsukau/verify-batch.sh` と、中身のある仮の `manifest.md`
+- **GIVEN** rc=1 で終わり何も出さない偽の `tools/tsukau/verify-batch.sh` と、中身のある仮の `manifest.md`（確認バッチから席を呼ぶスイッチを入れた環境）
 - **WHEN** 確認バッチの準備の、席を呼ぶ部分を `set -euo pipefail` の下で走らせる
 - **THEN** rc=0 で、`manifest.md` の頭は元の中身のままで、その後に「使ってみる席: 呼べなかった」で始まる 1 段落がある
 
 #### Scenario: 席の呼び出しが終わらなくても、上限で打ち切って準備を続ける
-- **GIVEN** 終わらない偽の `tools/tsukau/verify-batch.sh` と、上限を 2 秒に縮めた自己試験
+- **GIVEN** 終わらない偽の `tools/tsukau/verify-batch.sh` と、上限を 2 秒に縮めた自己試験（確認バッチから席を呼ぶスイッチを入れた環境）
 - **WHEN** 確認バッチの準備の、席を呼ぶ部分を `set -euo pipefail` の下で走らせる
 - **THEN** 10 秒以内に rc=0 で終わり、`manifest.md` に「使ってみる席: 呼べなかった」で始まる段落がある
 
@@ -308,6 +308,34 @@ THE SYSTEM SHALL 席を呼んでも、確認バッチの準備が作る成果物
 #### Scenario: 席の段落は、既存の段落の後に足すだけ
 - **WHEN** 確認バッチの準備の台本を読む
 - **THEN** 席を呼ぶ部分は `manifest.md` を書く部分より後にあり、`manifest.md` へは追記（`>>`）だけで書き、`run.sh`・`ashiato-server`・`web/`・`app-debug.apk` を書く行を持たない
+
+### Requirement: 確認バッチから席を呼ぶのは、本人が手元でスイッチを入れたときだけにし、既定は呼ばない
+
+THE SYSTEM SHALL 確認バッチの準備（`tools/verify-prep.sh`）に、準備を走らせる利用者のホームの `~/.local/state/ashiato2/tsukau/verify-batch.on` が通常のファイルとしてあるときだけ、席の呼び出し（`tools/tsukau/verify-batch.sh <tag>`）を呼ばせる。
+ファイルが無い（既定）か、通常のファイルでなければ、席の呼び出しを呼ばず、手順書（`manifest.md`）の既存の段落の後に「使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）」の 1 段落だけを足させ、準備を rc=0 のまま続けさせる。
+THE SYSTEM SHALL スイッチを確認バッチの木の中のファイルや、木の中の値から読ませない（確認バッチに入れた PR がスイッチを入れられないようにする）。手順書の段落には、スイッチのパスとホームのパスを書かせない。
+THE SYSTEM SHALL `docs/testing.md` の使ってみる席の節に、既定では確認バッチから席を呼ばないことと、スイッチの入れ方（そのファイルを作る）・切り方（消す）を書かせる。
+導出元: CH21。settle の第 2 回の Q-S1 の本人の答え（2026-12-17「確認バッチから席を呼ぶかどうかのスイッチを足し、既定は呼ばないにしてから merge する」。review/code.md R31・IMP-05）。置き場は design D41（仮）。
+
+#### Scenario: スイッチが無ければ、確認バッチの準備は席を呼ばず、回さなかったと 1 段落だけ書く
+- **GIVEN** ホームを空の一時の置き場にした環境（`~/.local/state/ashiato2/tsukau/verify-batch.on` が無い）と、呼ばれたら記録のファイルに 1 行書いて段落を出す偽の `tools/tsukau/verify-batch.sh` と、中身のある仮の `manifest.md`
+- **WHEN** 確認バッチの準備の、席を呼ぶ部分を `set -euo pipefail` の下で走らせる
+- **THEN** rc=0 で、偽の `tools/tsukau/verify-batch.sh` の記録は空で、`manifest.md` の頭は元の中身のままで、その後に「使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）」の段落がちょうど 1 つあり、`manifest.md` にホームのパスと `verify-batch.on` は無い
+
+#### Scenario: スイッチを入れたときだけ、確認バッチの準備は席を呼ぶ
+- **GIVEN** ホームの一時の置き場に `.local/state/ashiato2/tsukau/verify-batch.on` を空のファイルとして置いた環境と、上と同じ偽の `tools/tsukau/verify-batch.sh` と仮の `manifest.md`
+- **WHEN** 確認バッチの準備の、席を呼ぶ部分を `set -euo pipefail` の下で走らせる
+- **THEN** rc=0 で、偽の `tools/tsukau/verify-batch.sh` はちょうど 1 回呼ばれ、`manifest.md` には偽物の出した段落があり、「回さなかった（確認バッチから席を呼ぶスイッチが切ってある）」は無い
+
+#### Scenario: 確認バッチの木にスイッチの名前のファイルがあっても、手元のホームに無ければ席を呼ばない
+- **GIVEN** ホームを空の一時の置き場にし、確認バッチの作業ツリーの側に `tools/tsukau/verify-batch.on` と `.local/state/ashiato2/tsukau/verify-batch.on` を置いた環境と、上と同じ偽の `tools/tsukau/verify-batch.sh` と仮の `manifest.md`
+- **WHEN** 確認バッチの準備の、席を呼ぶ部分を `set -euo pipefail` の下で走らせる
+- **THEN** 偽の `tools/tsukau/verify-batch.sh` の記録は空で、`manifest.md` に「使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）」の段落がある
+
+#### Scenario: スイッチの置き場がファイルでなければ、切ったままとして扱う
+- **GIVEN** ホームの一時の置き場に `.local/state/ashiato2/tsukau/verify-batch.on` をフォルダとして作った環境と、上と同じ偽の `tools/tsukau/verify-batch.sh` と仮の `manifest.md`
+- **WHEN** 確認バッチの準備の、席を呼ぶ部分を `set -euo pipefail` の下で走らせる
+- **THEN** rc=0 で、偽の `tools/tsukau/verify-batch.sh` の記録は空で、`manifest.md` に「使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）」の段落がある
 
 ### Requirement: 確認バッチを作り直したときは、前の回で試していない新しく入ったものだけを範囲にする
 
