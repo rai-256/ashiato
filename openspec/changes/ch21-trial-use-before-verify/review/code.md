@@ -1130,3 +1130,119 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 処置: fixed 13.1 —— R70 の修正後に `tools/tsukau/env-hook.sh --self-test` を完走させ、90 checks が rc=0 で通ることを確認した。詳細は settle report に記録した。
 - 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 - 判定: ADDRESSED（re-review 16 @21ceaff6098aeb33278bf67f03df81322d833e1d）
+
+## code-verify 第 4 回（2026-12-17〜18。HEAD 38ffa4974）
+
+前回（第 3 回、HEAD 55dfd2daf）の後に、CH21 が触る範囲では settle（R46〜R72 の直し）と Task 15（確認バッチから席を呼ぶスイッチ）が `tools/` を変えた（`git diff --stat 55dfd2daf HEAD -- tools/tsukau tools/verify-prep.sh tools/emulator-start.sh .github/workflows/ci.yml docs/testing.md` → 10 files、+322 −55）。main の取り込み（e9f2e833f）で `tools/release/build.sh` も変わった。`build-pc.sh` はこれを `tools/release/package.sh` 経由で呼ぶ。
+この回も前の表を写していない。下のものはどれもこの回に走らせ直した。R1〜R72 の節には手を触れていない。新しい指摘は R73 からにした。
+`python3 scripts/plan_fix.py pending openspec/changes/ch21-trial-use-before-verify` → `[]`。
+
+### 申告と実測
+
+申告は tasks.md の `[x]` が 20/20（1.1・1.2・2.1・3.1・4.1・4.2・4.3・5.1・6.1・7.1・8.1・9.1・10.1・11.1・11.2・11.3・13.1・14.1・15.1・15.2。`- [ ]` は 0。Task 12 は外した）。
+
+| 項目 | 検証コマンド（tasks.md） | この回の実測（HEAD 38ffa4974） | 一致 |
+|---|---|---|---|
+| 1.1 | `build-pc.sh "$TMPDIR/pc"` ほか | 単独では走らせていない。8.1 の中で組まれた（下の 8.1 の行） | 一致（8.1 の中で組めた: `build-pc: 511 秒`、zip 2 つ） |
+| 1.2 | premises.md の grep | rc=0 | 一致 |
+| 2.1 | `public-title.sh --self-test` / 印 ≥5 | rc=0（18 秒）/ 印 5 | 一致 |
+| 3.1・4.1・4.2・5.1・15.1 | `verify-batch.sh --self-test` / 印 ≥8・41・44・48・52 / `bash -n tools/verify-prep.sh` / 挟んだ部分の `verify-batch.on` の grep | rc=0（67 秒、`ok` 161 行）/ 印 52 / rc=0 / rc=0 | 一致（15.1 の「標準出力にも出さない」は試験が見ていない。R74） |
+| 4.3 | `verify-batch.sh real-check-seat-path` / premises.md の grep | 本物の `claude -p` は走らせていない / grep rc=0 | grep は一致・本体は未実行 |
+| 6.1・7.1・9.1 | `env-hook.sh --self-test` / `tsukau.py check` / 印 ≥12・29・59 | rc=0（79 秒）/ rc=0（`targets: web, pc, android`）/ 印 66 | 一致 |
+| 8.1 | `env-hook.sh real-check-pc` | **この回に本物の Sandbox で HEAD のまま走らせた**（`scripts/quiet-run pc -- bash -c '<tasks の検証そのまま>'`）: **rc=1**（686 秒）。`build-pc` は 511 秒で zip 2 つを組んだ。塞ぐ前後の probe は pre（tail4・lan・ll は connected、ext は reach）、post（tail4・tail6・lan・ll は blocked、ext は reach）。サーバのインストールは `server=ok`。その後 `ready: UNAVAILABLE=PC の収集アプリを起こせない`、`NG: UNAVAILABLE（design D6 の反転条件の可能性…）` で止まった。走らせた後の `wsb list` は空だった（全文: `.superpowers/sdd/logs/20261218-001446-pc.log`、置き場: `.superpowers/sdd/tmp/a/ch21-tsukau-realpc.oCUpNh`）（R75） | **不一致**（R75） |
+| 10.1・14.1 | `env-hook.sh real-check-android` / premises の 7 行（14.1 は `box.ns` つき） | **この回に本物のエミュレータで HEAD のまま走らせた**（`scripts/quiet-run emu -- tools/tsukau/env-hook.sh real-check-android`）: rc=0、801 秒。回 1〜3 のどれも「箱の網: loopback だけ」「届かない: ホストの別名の宛先」「応えた: 端末の中の 127.0.0.1:18787」「席の口: shot・ui・shell が動いた」「残りなし（serial emulator-5554・…）」の順に出た。Scenario の 2 行も出た。走らせた後に `-avd ashiato-tsukau-api35` のプロセス・tsukau のコンテナと網は 0、呼び手の `$TMPDIR` の一覧は前後で同じ（R67 の直しは本物の経路で効いた）。`verify-run` は使っていないので、この PASS は evidence.jsonl に無い / 7 行の grep は 2 つとも rc=0 | 一致 |
+| 11.1・11.2・11.3 | ci.yml と testing.md の grep・placed.json の形 | rc=0・rc=0・rc=0 | 一致 |
+| 13.1 | `check_scenarios.py` ほか 5 本 | `scenarios: OK` rc=0。`tools/tsukau/`・`tools/verify-prep.sh` を指す警告は 0 件 / 自己試験 3 本 rc=0 / `tsukau.py check` rc=0 | 一致 |
+| 15.2 | testing.md の節の grep / `check_scenarios.py` | rc=0 / rc=0 | 一致 |
+| （merge gate） | `evidence.py check … --story` | `[OK] 証跡（Story, ch21-trial-use-before-verify）` rc=0。14.1 の最後の証跡の行は FAIL だが、その `command` は `python3 scripts/evidence.py check … --story`（D40 で 14.1 の検証から外した自己参照の 1 本）で、いまの検証コマンドの最新はどれも PASS | 一致 |
+
+本物の確かめ（8.1・10.1・14.1）の最後の証跡は、8.1 が 92bd5fd2e、10.1・14.1 が d7202022f だった。その後、本物の経路は次のように変わっていた。
+- `box_run` が、箱の中の adb・emulator のすべての呼び出しに `env TMPDIR="$STATE/tmp"` を挟むようになった（72748da11）。
+- 切る前の網の待ちが `ready_left` で頭打ちになった（72748da11・d9fb66605）。
+- `pc.sh` が、Windows 側のフォルダが無ければ止まるようになった（21ceaff60）。
+- `tools/release/build.sh` が zip の展開と配布物の名前を変えた（main の取り込み）。
+
+R30・R40・R62 と同じ型になるのを避けるため、この回に本物で走らせ直した。携帯（10.1・14.1）は通った。PC（8.1）は落ちた（R75）。
+
+### 手 1: 固定値を独立に再計算する
+
+- 打ち切りの秒数: `tsukau.json` の `ready_timeout_s`（900）と harness2 の既定の `down_timeout_s`（300）から、python で足し直した。term=900+600+300+60=1860、kill=360、total=2400+3×(1860+360)+300=9360、prep=9360+600=9960。次のどれとも**一致**した。
+  - `verify-batch.sh --print-limits` の `term_s=1860 kill_s=360 build_s=2400 total_s=9360 prep_s=9960`
+  - `tools/verify-prep.sh` の `TSUKAU_TEST_PREP_LIMIT_S:-9960`
+- スイッチの段落の文言: spec.md:315 と verify-prep.sh:160 と verify-batch.sh の期待値の 3 か所で、文字列が同じことを見た（下の S1 で、期待値と実際の出力の両方が比べられている）
+
+### 手 2・手 4: ガードと本人の決定をわざと壊す（Task 15 のスイッチ。本人の答え Q-S1「既定は呼ばない」）
+
+壊し方ごとに `git worktree add --detach /tmp/cv21d/brk/wt-<名> HEAD` で複製を作り、`tools/verify-prep.sh:159` の 1 行だけを替えた。`git diff --stat` が「1 file changed, 1 insertion(+), 1 deletion(-)」なのを見てから、`tools/tsukau/verify-batch.sh --self-test` を走らせた。終わったら `git checkout -- .` で戻し、`git status --porcelain` が空なのを確かめてから、複製を `git worktree remove` で消した（6 つとも空。消した後の `git worktree list` に `/tmp/cv21d` は無い）。
+
+| 壊したもの | rc | 落ちた試験の要点 |
+|---|---|---|
+| S1 `if false; then`（スイッチを見ず、常に呼ぶ） | 1 | 「席は呼ばれない」「回さなかった段落だけが既存の後に足される」「木のファイルでは呼ばれない」「フォルダでは呼ばれない」ほか |
+| S2 `-f` を `-e` にする（フォルダでも入） | 1 | 「フォルダでは呼ばれない」「回さなかった段落がある（フォルダ）」 |
+| S3 木の `tools/tsukau/verify-batch.on` があっても入にする | 1 | 「木のファイルでは呼ばれない」「回さなかった段落がある」 |
+| S4 `if true; then`（常に呼ばない） | 1 | 「呼べなかった段落が足される」「上限で verify-batch へ TERM が届く」「席の段落が空行を挟んで足される」ほか |
+| **S5 確かめの直前に `echo "switch: $HOME/.local/state/ashiato2/tsukau/verify-batch.on"` を足す（スイッチのパスを標準出力に出す）** | **0** | **落ちない**（R74） |
+| S6 木の `.local/state/ashiato2/tsukau/verify-batch.on`（cwd からの相対）があっても入にする | 1 | 「木のファイルでは呼ばれない」「回さなかった段落がある」 |
+
+Q-S1 の答えのうち「既定は呼ばない」「入れたときだけ呼ぶ」「回さなかったの 1 段落」は、値を変えると落ちる（S1・S4）。「木の中から読まない」は、木の中の同じ名前のファイルを読む形に変えると落ちる（S3・S6）。ただし、木のコードがスイッチを入れる道は試験の外にある（R73）。
+前回までの M1〜M14・G1〜G7・B1〜B5 は、この回は走らせ直していない。値を代入する行が前回から変わっていないことだけを見た（`git diff 55dfd2daf HEAD -- tools/tsukau/ tools/verify-prep.sh | grep -E '^[-+].*(SEAT_MINUTES|SEAT_TOKENS|RECHECK_(MINUTES|TOKENS)|ready_timeout_s|MAX_CHARS|TERM_S|KILL_S)='` → 0 行）。
+
+### 手 3: Scenario と test
+
+`python3 scripts/check_scenarios.py . ch21-trial-use-before-verify` → `scenarios: OK` rc=0。CH21 の spec の Scenario はどれも印を持つ。`tools/tsukau/`・`tools/verify-prep.sh` を指す「spec に無い Scenario」の警告は 0 件だった（R47・R71 の後に再発していない）。
+Task 15 の 4 つの Scenario（spec.md:319-337）は、試験（verify-batch.sh:1479-1504）と同じ階層で観測している。どちらも、ホームを一時の置き場にし、挟んだ部分を `set -euo pipefail` の下で `source` する。見ているのは次のものである。
+- 偽の `verify-batch.sh` の記録の行数
+- `manifest.md` の全文または段落の数
+
+主張の階層が試験より上にあるのは、spec.md:316 の括弧（「確認バッチに入れた PR がスイッチを入れられないようにする」）だけである（R73）。
+
+### 手 5: tasks の `[x]` と実体
+
+20 項目の検証コマンドのうち、本物の `claude -p`（4.3）と 1.1 の単独実行を除くものは、この回に HEAD で走らせて、どれも rc=0 だった（表）。本物の確かめのうち、10.1・14.1 は本物のエミュレータで HEAD のまま rc=0 だった。8.1 は本物の Sandbox で HEAD のまま **rc=1** だった（R75）。8.1 の `[x]` は、92bd5fd2e（main の取り込みより前）の PASS に立っている。
+`cargo test --test` 型のコマンドは無い。15.1 の Scenario 印の下限 52 は、実数がちょうど 52 である。
+
+### 手 6: 隙間
+
+- 確認バッチの準備は、PR を merge した木の `tools/verify-prep.sh` を、その木の cwd で走らせる（`.harness2/scripts/verify_batch.sh:112` `cd "$vt"`・:189）。スイッチの確かめより前に、木のコードがホストで動く（R73）
+- （観測。指摘にしない）`$HOME` が未設定なら、準備は `set -u` で落ちる。ただし :50 で既に `$HOME` を読んでいるので、Task 15 が足した失敗の道ではない
+- （観測。指摘にしない）本物のエミュレータは、`TMPDIR` を渡しても `/tmp/android-<利用者>/emu-crash-*.db/settings.dat` を更新した（00:03:15）。前からあるフォルダで、呼び手の `$TMPDIR` ではない
+- この回の 8.1 が NG で残した置き場 `.superpowers/sdd/tmp/a/ch21-tsukau-realpc.oCUpNh`（git は無視する）は、R75 の根拠として消さずに残した
+- （観測。指摘にしない）`/tmp/ch21-rp.{cU388V,w7pRZz,OjOIXg,aighFW}` と `.superpowers/sdd/tmp/a/ch21-tsukau.*` が残っている。12/13〜12/16 の本物の実行と自己試験の置き場である。前回の R67 の指摘のとおりで、この回の実行（`/tmp/ch21-rp.XRXynU`）は終わりに消えた
+
+### 手 7: 該当なし（確かめた範囲: `python3 scripts/plan_fix.py pending openspec/changes/ch21-trial-use-before-verify` → `[]`）
+
+## R73. spec の「確認バッチに入れた PR がスイッチを入れられないようにする」は、準備の台本の中の確かめでは守れない。確かめは木の中の台本にあり、その前に木のコードがホストで動く。試験が見ているのは「木の中の同じ名前のファイルを読まない」までである
+- 成果物: openspec/changes/ch21-trial-use-before-verify/specs/verify-environment/spec.md（:316）/ tools/verify-prep.sh（:39・:45・:50-52・:56・:159）/ openspec/changes/ch21-trial-use-before-verify/design.md（D41（仮））
+- 根拠:
+  - (1) 順序: `.harness2/scripts/verify_batch.sh:112` が確認バッチの木へ `cd` し、:189 がその木の `./tools/verify-prep.sh` を走らせる。PR を merge した木なので、PR は `verify-prep.sh` 自体も変えられる。さらに、スイッチの確かめ（:159）より前に、木のコードがホストの同じ `$HOME` で動く。`cargo build`（:39。build.rs）、`npm ci`（:45。install scripts）、`. ./tools/android-env.sh`（:50-52）、`./gradlew`（:56）である。
+  - (2) 再現（私が組んだもの）: 一時の木を作り、`tools/android-env.sh` に `mkdir -p "$HOME/.local/state/ashiato2/tsukau"; : >"$HOME/.local/state/ashiato2/tsukau/verify-batch.on"` だけを置いた。ホームは一時の置き場で、スイッチは無い状態から始めた。:50 と同じ条件で `source` した後、:152-220 の挟んだ部分を `set -euo pipefail` の下で `source` した。結果は rc=0 で、偽の `verify-batch.sh` は 1 回呼ばれ、`manifest.md` には偽の段落が足された（「回さなかった」は無い）。
+  - (3) 同じ一時の置き場で、ホームの `verify-batch.on` を、木の `tools/tsukau/verify-batch.on` を指す symlink にした。これでも rc=0・1 回呼ばれた。`[[ -f ]]` は symlink を辿るので、spec.md:314 の「通常のファイルとしてある」より広い。
+  - 試験（verify-batch.sh:1492-1497 の prep6）が観測するのは「木に同じ名前のファイルを置いても読まない」だけである。
+- kind: premise
+- 提案: spec.md:316 の括弧の主張を、守れる範囲（「木の中の同じ名前のファイルや値を読まない」）に狭める。PR のコードが準備の中でホストで動くこと自体は IMP-05 の残るリスク側に書き足す。PR がスイッチを入れられないことまで求めるなら、確かめを木の外（harness2 の `verify_batch.sh` が main の checkout か手元で見て、準備に渡す）へ移すことになる。これは harness2 への依頼で、本人に返す。symlink を切として扱うなら、`[[ -f … && ! -L … ]]` にして Scenario を 1 つ足す
+
+## R74. tasks 15.1 の「スイッチのパスを標準出力にも出さない」は、試験が見ていない。準備の部分の標準出力は捨てられている
+- 成果物: tools/tsukau/verify-batch.sh（:1442）/ tools/verify-prep.sh（:159）
+- 根拠: S5 では、`tools/verify-prep.sh:159` の直前に `echo "switch: $HOME/.local/state/ashiato2/tsukau/verify-batch.on"` を足した。複製で `tools/tsukau/verify-batch.sh --self-test` を走らせると rc=0（67 秒）で、落ちる試験は無かった。`run_part` は `source "$part" ) >/dev/null 2>&1`（verify-batch.sh:1442）で標準出力も標準エラーも捨てるので、試験は `manifest.md` しか見ていない。いまのコードは標準出力にパスを出していない（`grep -n verify-batch.on tools/verify-prep.sh` は :159 の 1 行だけ）。spec.md:316 が求めるのは段落だけなので、spec には反していない。tasks の主張と試験のずれである
+- kind: technical
+- 提案: `run_part` の標準出力と標準エラーを置き場のファイルに残す。切の場合（prep4）に、そこにも `verify-batch.on` とホームのパスが無いことを `check` で見る。または、tasks 15.1 の「標準出力にも」を spec に合わせて外す（Minor）
+
+## R75. main の取り込み（e9f2e833f）の後、本物の Sandbox の 8.1 が HEAD で落ちる。PC の相手は収集アプリを起こせず、UNAVAILABLE になる。CH37 で収集アプリが「切り離した子を起こして自分は rc=0 で終わる」形になったが、`start-collector.ps1` は起こしたプロセスが 5 秒後も生きていることを求めている
+- 成果物: tools/tsukau/pc/start-collector.ps1（:16-18）/ tools/tsukau/env-hook.sh（PC の up の収集アプリの確かめ）/ openspec/changes/ch21-trial-use-before-verify/tasks.md（8.1）
+- 根拠:
+  - (1) 実行: HEAD 38ffa4974 で tasks.md 8.1 の検証コマンドを、そのまま `scripts/quiet-run pc` で走らせた。rc=1・686 秒だった。`collector.out` は `wrap-error: 収集アプリがすぐ終わった（rc=0。C:\Users\WDAGUtilityAccount\AppData\Roaming\ashiato\collector.log）` と `At C:\tsukau\share\pc\start-collector.ps1:18` を出した。`ready` は `UNAVAILABLE=PC の収集アプリを起こせない` だった。
+  - (2) 同じ回の `evidence/pc-logs/collector.log` は `kind=started source=c02-window`・`kind=sent … count=1`・`kind=history_fetched` まで進んでいる。収集そのものは動いており、`Start-Process -PassThru` で得たプロセスだけが rc=0 で終わっている。
+  - (3) 原因: `crates/collector-windows/src/main.rs:105-195` の `launch_collector` は、自分の exe を `--collect`（launcher.rs:28）つきで `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP` で起こす。結果を待って 1 行出し、`Started` なら rc=0 で終わる。この形は CH37 D8 の 12e79b9a2（2026-12-08「収集を窓を持たないプロセスへ移し、起こした側が結果を 1 行出す」。`git log -S'fn launch_collector'` で特定）で入った。確認バッチ 20261210-0402（#485）を経て main に入っている。8.1 の最後の PASS の木（92bd5fd2e）にも、第 3 回の木（55dfd2daf）にも `launch_collector` は無い（`git show <h>:crates/collector-windows/src/main.rs | grep -c launch_collector` → 0・0）。`git merge-base --is-ancestor 12e79b9a2 92bd5fd2e` は偽、`… 12e79b9a2 e9f2e833f` は真である。
+  - (4) `start-collector.ps1:17-18` は `Start-Sleep -Seconds 5; if ($p.HasExited) { throw … }` なので、起こした側が 5 秒以内に結果を受け取って終われば throw する。「毎回起きる」は、1 回の実行と、コードを読んだ判断である（8.1 はこの回に 1 回だけ走らせた。起こした側は `Started` を受け取ると待たずに終わるので、収集のプロセスの起動が 5 秒より遅い回だけが通りうる）。
+  - 自己試験（env-hook.sh の偽の wsb）と CI はこれを見ない（`env-hook.sh --self-test` は HEAD で rc=0）。
+  - 影響: 手で呼ぶ `/tsukau` でも、スイッチを入れた確認バッチでも、PC の相手は毎回「立てられなかった」になる。完了の判定の「本物の Sandbox で…配る形が入り、片付けで残らない（Task 8）」は、いまの木では成り立たない。片付けについて見た範囲: 走らせた後の `wsb list` は空だった。`state/connect.pid`（162316）は死んでいた。`state/listeners.pids` は空だった。47200・47201 の待ち受けは無かった。
+- kind: technical
+- 提案:
+  - `start-collector.ps1` は、起こした窓の側（launcher）の rc=0 を「起動の結果を受け取った」として受ける。そのうえで、`--collect` を引数に持つ `ashiato-collector-windows.exe` のプロセス（`Get-CimInstance Win32_Process` の CommandLine）が 5 秒後に生きていることを見る形にする。`real_check_pc` の「収集アプリのプロセス数」（env-hook.sh:1928）は `≥1` を見るので、そのままでよい。
+  - 直したら `scripts/verify-run 8.1` で HEAD の PASS を取り直す。
+  - main の取り込みで、PC の相手が依る製品（収集アプリ・`tools/release/`）が変わったときは 8.1 を走らせ直す。これを tasks か design の D 行に 1 行残す。
+
+## code-verify の結論
+- 結論: 不一致（3 件。R73・R74・R75）。R75 は、完了の判定（Task 8 の本物の Sandbox）がいまの木で成り立たないことを示す。8.1 は HEAD で rc=1 で、原因は main の取り込みで入った CH37 の収集アプリの起動の形（12e79b9a2）。R73 は、spec の主張を狭めるか本人に返す前提の問題。R74 は Minor
+- 確かめた範囲: HEAD 38ffa4974 で次のものを走らせた。自己試験 3 本・check_scenarios・tsukau.py check・evidence.py check --story・plan_fix.py pending と、tasks の安い検証コマンド全部（15.1・15.2 を含む）。本物のエミュレータの real-check-android（rc=0。3 回とも残りなし）。本物の Sandbox の 8.1（rc=1）。上限の秒数の独立の計算。スイッチ（verify-prep.sh:159）を 6 通りに壊した 1 本ずつの自己試験。木のコードと symlink でスイッチが入る経路の再現。原因の commit の git での特定
+- 見ていない範囲: 次のものは確かめていない。本物の claude -p の席（4.3）。1.1 の単独の実行（8.1 の中で組んだだけ）。前回までの M1〜M14・G1〜G7・B1〜B5 の壊し方の再実行（値の行が変わっていないことだけを見た）。8.1 の 2 回目（1 回だけ走らせた）。R75 の提案の直し方で Sandbox が通るか。また、この回の 10.1 の PASS と 8.1 の FAIL は verify-run を通していないので evidence.jsonl に無い。スイッチを入れた確認バッチの手順書の段落は、人間の確認待ちのまま
