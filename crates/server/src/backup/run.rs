@@ -312,6 +312,7 @@ impl BackupConfig {
                 .and_then(|value| value.parse().ok())
                 .unwrap_or(1024),
             part_bytes: crate::offsite::sender::SenderConfig::default_part_bytes(),
+            stop: crate::service::stop_signal(),
         };
         let mut config = Self {
             channel,

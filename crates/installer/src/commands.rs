@@ -1011,12 +1011,14 @@ pub fn owner_settings_owner_command(path: &Path) -> SetupCommand {
 }
 
 /// プログラムの置き場へ写すもの（zip を展開した置き場からの相対。D29（仮））。
-pub fn program_files() -> [&'static str; 4] {
+/// `restic` は拠点外の写しの道具（ST31）。サーバは `<exe のフォルダ>\restic\restic.exe` を探す（review R97）
+pub fn program_files() -> [&'static str; 5] {
     [
         "ashiato-server.exe",
         "ashiato-setup.exe",
         "db-roles.sql",
         "pgsql",
+        "restic",
     ]
 }
 

@@ -83,7 +83,11 @@ pub(crate) async fn watch(
     // Sender owns retry and clock state across scheduled rounds.  Its work is
     // blocking (restic and file materialization), so it must not borrow the
     // backup maintenance lock or a tokio worker.
-    let sender = match crate::offsite::sender::Sender::new(config.offsite.clone()) {
+    // 送り手は、予定の仕事と同じ停止の知らせで restic を打ち切る（review R100）
+    let sender = match crate::offsite::sender::Sender::new(crate::offsite::sender::SenderConfig {
+        stop: config.stop,
+        ..config.offsite.clone()
+    }) {
         Ok(sender) => Some(Arc::new(Mutex::new(sender))),
         Err(_) => {
             // 黙って拠点外を無効にしない: ログと状態の口に残す（review R80）。誤りの本文はパスを含みうるので出さない

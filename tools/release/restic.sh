@@ -50,8 +50,9 @@ self_test() {
   printf '#!/bin/sh\necho fake restic\n' >"$work/restic"
   bzip2 -c "$work/restic" >"$work/linux.bz2"
   mkdir -p "$work/windows"
-  printf 'fake restic' >"$work/windows/restic.exe"
-  (cd "$work/windows" && zip -q "$work/windows.zip" restic.exe)
+  # 本物の zip と同じ形（版つきの名前の 1 ファイル。review R96）
+  printf 'fake restic' >"$work/windows/restic_0.18.1_windows_amd64.exe"
+  (cd "$work/windows" && zip -q "$work/windows.zip" restic_0.18.1_windows_amd64.exe)
   fake_linux="$(sha256sum "$work/linux.bz2" | awk '{print $1}')"
   fake_windows="$(sha256sum "$work/windows.zip" | awk '{print $1}')"
   valid="$work/valid.lock"

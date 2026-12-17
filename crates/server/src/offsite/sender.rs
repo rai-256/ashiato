@@ -47,6 +47,8 @@ pub struct SenderConfig {
     pub offsite_key: Option<OffsiteKey>,
     pub day_limit_kib: u64,
     pub part_bytes: u64,
+    /// サーバの停止の知らせ（走っている restic を打ち切る。review R80・R100）。
+    pub stop: &'static crate::service::StopSignal,
 }
 
 impl SenderConfig {
@@ -75,6 +77,22 @@ impl SenderConfig {
         } else {
             "not_configured"
         }
+    }
+}
+
+/// 起動のときの試し直しの時刻。前の起動の送りが途中で止まっていれば（停止・更新・PC の停止。状態に `sending` が
+/// 残る）すぐに、前の送りが失敗していればその 1 時間後に、最も新しい完全を送りにいく（次の週の完全の知らせを
+/// 待たない。D7・review R99）。
+fn resume_after(previous: &status::OffsiteStatusRecord) -> Option<DateTime<Utc>> {
+    if previous.sending.is_some() {
+        Some(DateTime::<Utc>::MIN_UTC)
+    } else if previous.status == "failing" {
+        previous
+            .last_failure
+            .as_ref()
+            .map(|failure| failure.at + RETRY_WAIT)
+    } else {
+        None
     }
 }
 
@@ -114,12 +132,14 @@ impl Sender {
             status: initial_status,
             config,
             clock_notices: Vec::new(),
-            retry_after: None,
+            retry_after: resume_after(&previous),
             pending_clock: ClockDecision::Normal,
             pending_previous: None,
         };
         sender.persist_status(|record| {
             record.status = sender.status.to_owned();
+            // 前の起動で止まった送りの「送っている」は、この起動の送りではない（すぐ試し直す。review R99）
+            record.sending = None;
             record.local_encryption = sender.config.local_encryption;
             record.key_fingerprint = sender
                 .config
@@ -304,6 +324,7 @@ impl Sender {
             self.config.cache_dir.clone(),
             &self.config.rest_password,
             offsite_key,
+            self.config.stop,
         );
         self.persist_status(|record| {
             record.status = "ok".to_owned();
@@ -727,8 +748,8 @@ fn enough_staging_space(
         let set_bytes = tree_size(source)?;
         set_bytes.saturating_add(part_bytes.min(set_bytes))
     };
-    let cache_bytes = tree_size(&state_dir.join("offsite/cache"))?;
-    let staging_bytes = tree_size(&state_dir.join("offsite/staging"))?;
+    // 既にディスクにある restic のキャッシュと一時の写しは、空きから引かれ済み。これから要る空きに足さない
+    // （足すと、直送り（bytes=0）でもキャッシュと同じだけの空きを求めて断る。review R100）
     #[cfg(unix)]
     let path = fs::canonicalize(state_dir).unwrap_or_else(|_| state_dir.to_path_buf());
     #[cfg(not(unix))]
@@ -745,10 +766,7 @@ fn enough_staging_space(
         .unwrap_or(0);
     #[cfg(test)]
     let free = test_hooks::free_bytes().unwrap_or(free);
-    Ok(free
-        >= bytes
-            .saturating_add(cache_bytes)
-            .saturating_add(staging_bytes))
+    Ok(free >= bytes)
 }
 
 /// 親も含めて、持ち主だけが入れるフォルダを作る（unix は 0700。Windows は状態の置き場の ACL を受け継ぐ）。
@@ -914,6 +932,7 @@ mod tests {
             offsite_key,
             day_limit_kib: 1024,
             part_bytes: DEFAULT_PART_BYTES,
+            stop: &super::super::restic::NEVER_STOPS,
         }
     }
 
@@ -949,6 +968,7 @@ mod tests {
             offsite_key: Some(offsite_key.clone()),
             day_limit_kib: 1024,
             part_bytes: 1024,
+            stop: &super::super::restic::NEVER_STOPS,
         };
         let sender = Sender::new(config).unwrap();
         let restic = super::super::restic::Restic::new(
@@ -957,6 +977,7 @@ mod tests {
             state.join("offsite/cache"),
             &password,
             &offsite_key,
+            &super::super::restic::NEVER_STOPS,
         );
         Some((root, sender, restic))
     }
@@ -1418,6 +1439,92 @@ mod tests {
         assert!(sender.retry_after().is_some());
         assert!(root.path().join("sets/20261212T000007Z-full").is_dir());
     }
+    // 停止・更新・PC の停止で止まった送りは、次の起動ですぐ試し直し、古い「送っている」を残さない（D7・review R99）
+    // Requirement「送りは区切りごとに確定させ、止まったら確定した区切りの続きから送る」の「次の送り」が、次の起動で起きる
+    #[test]
+    fn st31_send_resumes_after_restart() {
+        let name = "20261212T000019Z-full";
+        let (_root, sender, restic) = integration_sender(name, 1, SetKind::Full).unwrap();
+        let config = sender.config.clone();
+        drop(sender);
+        // 前の起動が送っている途中で止まった
+        let mut record = status::read(&config.state_dir);
+        record.sending = Some(OffsiteSending {
+            name: name.to_owned(),
+            completed_parts: 1,
+        });
+        status::write(&config.state_dir, &record).unwrap();
+
+        let mut restarted = Sender::new(config.clone()).unwrap();
+
+        assert!(status::read(&config.state_dir).sending.is_none());
+        let now = Utc::now();
+        assert!(restarted.retry_due(now), "起動のときに試し直さない");
+        restarted.retry_if_due(now).expect("起動の後の送り");
+        let snapshots = restic.snapshots().unwrap();
+        assert!(snapshots.iter().any(|snapshot| {
+            snapshot.tags.as_ref().is_some_and(|tags| {
+                tags.iter().any(|tag| tag == "full")
+                    && tags.iter().any(|tag| tag == &format!("set={name}"))
+            })
+        }));
+        assert!(!restarted.retry_due(Utc::now()));
+    }
+    // 前の起動の送りが失敗していたら、起動のときから 1 時間でなく、失敗から 1 時間後に試し直す（review R99）
+    #[test]
+    fn st31_send_failed_before_restart_retries_an_hour_after_the_failure() {
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path().join("state");
+        let failed_at = Utc::now() - chrono::TimeDelta::minutes(20);
+        status::write(
+            &state,
+            &status::OffsiteStatusRecord {
+                status: "failing".to_owned(),
+                last_failure: Some(OffsiteFailure {
+                    at: failed_at,
+                    kind: status::OffsiteFailureKind::Unreachable,
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let sender = Sender::new(SenderConfig {
+            sets_dir: root.path().join("sets"),
+            state_dir: state.clone(),
+            backup_status_file: state.join("status.json"),
+            repository: Some("rest:http://127.0.0.1:1/x".to_owned()),
+            rest_password: String::new(),
+            executable: PathBuf::from("restic"),
+            cache_dir: state.join("offsite/cache"),
+            local_key: None,
+            local_encryption: false,
+            offsite_key: Some(OffsiteKey::parse("0123456789ABCDEFGHJKMNPQRSTVWXYZ").unwrap()),
+            day_limit_kib: 1024,
+            part_bytes: 1024,
+            stop: &super::super::restic::NEVER_STOPS,
+        })
+        .unwrap();
+        assert_eq!(sender.retry_after(), Some(failed_at + RETRY_WAIT));
+    }
+    // 既にあるキャッシュの大きさは、これから要る空きに数えない（review R100）
+    #[test]
+    fn st31_send_existing_cache_is_not_counted_as_needed_space() {
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path().join("state");
+        let source = root.path().join("set");
+        fs::create_dir_all(state.join("offsite/cache")).unwrap();
+        fs::write(state.join("offsite/cache/pack"), vec![0_u8; 64 * 1024]).unwrap();
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("media.bin"), vec![1_u8; 8 * 1024]).unwrap();
+        test_hooks::set_free_bytes(Some(32 * 1024));
+        // 直送りは一時の写しを作らないので、キャッシュより空きが小さくても断らない
+        assert!(enough_staging_space(&state, &source, 1024, true).unwrap());
+        // 解いて写す組は、組の大きさと区切り 1 つ分の空きが要る（キャッシュは足さない）
+        assert!(enough_staging_space(&state, &source, 1024, false).unwrap());
+        test_hooks::set_free_bytes(Some(8 * 1024));
+        assert!(!enough_staging_space(&state, &source, 1024, false).unwrap());
+        test_hooks::set_free_bytes(None);
+    }
     #[test]
     fn st31_send_parts_are_independent() {
         let groups = part_plan(&[2, 2, 2], 2);
@@ -1524,6 +1631,7 @@ mod tests {
             offsite_key: None,
             day_limit_kib: 1024,
             part_bytes: DEFAULT_PART_BYTES,
+            stop: &super::super::restic::NEVER_STOPS,
         };
         let sender = Sender::new(config).unwrap();
         assert!(sender.config.state_dir.join("offsite/staging").is_dir());

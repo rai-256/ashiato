@@ -1037,7 +1037,8 @@ mod tests {
                 "ashiato-server.exe",
                 "ashiato-setup.exe",
                 "db-roles.sql",
-                "pgsql"
+                "pgsql",
+                "restic"
             ]
         );
     }

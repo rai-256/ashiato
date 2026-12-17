@@ -73,7 +73,14 @@ mod wired {
                 &site.path("state"),
                 &key,
             ));
-            let restic = Restic::new(&executable, &url, site.path("seed-cache"), &password, &key);
+            let restic = Restic::new(
+                &executable,
+                &url,
+                site.path("seed-cache"),
+                &password,
+                &key,
+                &crate::offsite::restic::NEVER_STOPS,
+            );
             must(restic.init());
             let id = must(restic.repository_id());
             must(target::record_repository(
@@ -503,6 +510,7 @@ fn st31_restic_does_not_put_secrets_in_arguments() {
         root.path().join("cache"),
         &password,
         &key,
+        &crate::offsite::restic::NEVER_STOPS,
     );
 
     must(runner.init());
@@ -521,6 +529,7 @@ fn st31_restic_unlock_runs_before_send() {
         root.path().join("cache"),
         &password,
         &key,
+        &crate::offsite::restic::NEVER_STOPS,
     );
     must(runner.init());
     let source = root.path().join("source");

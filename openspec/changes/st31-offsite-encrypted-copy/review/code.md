@@ -1767,24 +1767,28 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 根拠: `restic_0.18.1_windows_amd64.zip`（sha256 は `tools/release/restic.lock` と一致）の中身は `restic_0.18.1_windows_amd64.exe` の 1 ファイルだけ（final reviewer の `unzip -l` の実測）。`tools/release/build.sh:190-197` の `bundle_restic` は、展開した後に `[[ -f "$stage/restic/restic.exe" ]] || die 'restic.exe を展開できない'` で止まる。番号付きの release・nightly・CI の install-windows の組み立ては、どれも `build.sh server-windows` を通るので全部落ちる。`self_test_restic`・`restic.sh --self-test`・check-artifacts の自己試験は、どれも中身が `restic.exe` の偽の zip を使うので緑のまま
 - kind: technical
 - 提案: 展開した `restic_${version}_windows_amd64.exe` を `restic/restic.exe` に改名する。自己試験の偽の zip も本物と同じ名前の形にする
+- 処置: fixed 10.1
 
 ## R97. インストールした Windows には restic が置かれないので、本番の送りは必ず失敗する（R36 の直しが不完全）
 - 成果物: crates/installer/src/commands.rs / crates/installer/src/main.rs / crates/installer/src/lib.rs
 - 根拠: `crates/installer/src/commands.rs:1014-1021` の `program_files()` は `ashiato-server.exe`・`ashiato-setup.exe`・`db-roles.sql`・`pgsql` の 4 つだけ。初回のインストール・入れ直し・更新は、どれも `copy_program_files`（`main.rs:1183-1228`）でこの 4 つだけを `C:\Program Files\ashiato` へ写す。サーバは `<exe のフォルダ>\restic\restic.exe` を探す（`crates/server/src/backup/run.rs:285-296`）が、そこには何も無い。installer は `ASHIATO_RESTIC` も設定しない（grep で 0 件）。`lib.rs:1035` の試験は 4 つの並びを固定している。R96 を直した後でも、install-windows の `take_a_full_set` は送りが終わらずに落ちる見込み
 - kind: technical
 - 提案: `program_files()` に `restic` を足し、`lib.rs:1035` の期待値を直す。更新と戻し（`restore_program_files`）で `restic\` も新旧の版と一緒に入れ替わることを確かめる。check-artifacts に、zip の根の中身と `program_files()` を突き合わせる検査を足すとよい
+- 処置: fixed 10.1
 
 ## R98. 先の日付のスナップショットを 1 回送ると、実時間がその日付に追いつくまで、保持が毎回 `clock_behind` で止まる（R79・R85 の直しによる後退）
 - 成果物: crates/server/src/offsite/retention.rs
 - 根拠: `crates/server/src/offsite/retention.rs:434-455`・`:511`・`inferred_return`（:93-137）。(1) R85 で `noticed` に `receipt.retention.last_sent_at` を入れた。しかし `returned_at.is_some()` の枝は早く return するので、`last_sent_at` を更新するのは :511 の通常の経路だけになる。時計が 1 年先へ進んだ回の後、`last_sent_at` は先の日付のまま残り、その後の回は全部 `taken_at < last_sent_at` で `clock_behind` になって消さない。(2) R79 で `inferred_return` を全部の full から探すようにしたので、jump が控えに残り先の日付の写しがある間は、毎回 `inferred` が Some になる。spec data-durability の Scenario「先の日付の写しから戻ったことを見つけて足す日数を戻す」（spec.md:381-385 付近）の「2026-12-20 の回の後、2025-12-07 の写しは無く」と、「先の日付のスナップショットは残り、ほかの古いスナップショットは消える」（:387-391 付近）の THEN が成り立たない。試験の fixture（`fixture_with`）は `last_sent_at` を設定せず、retain を 1 回しか呼ばないので、続けて回す流れを見ていない
 - kind: technical
 - 提案: `clock_behind` の枝でも `last_sent_at` と `last_sent_snapshot` を今の組に更新する。`inferred` で戻ったとするのは、その戻りでまだ減らしていないとき（`reduce_unreduced_jumps` が実際に当てたとき）に限る。2 つの Scenario を、先の日付の組を送る → 戻った組 → 次の組、と続けて回す試験で固定する
+- 処置: fixed 8.1
 
 ## R99. サービスの停止・更新・PC の停止で止まった送りは、次の起動で再開しないので、次の週の完全まで送らない。状態の `sending` も古いまま残る
 - 成果物: crates/server/src/offsite/sender.rs / crates/server/src/backup/mod.rs
 - 根拠: `crates/server/src/offsite/sender.rs:92-131` の `Sender::new` は `retry_after` を None で始め（メモリにしか無い）、`record.sending` を消さない。送りを起こすのは、確かめの済んだ完全の知らせと `retry_due`（`crates/server/src/backup/mod.rs:211-227`）だけ。R80 で停止のときに restic を kill するようになったので、更新や再起動のたびに送りは途中で止まる。design.md:176 付近は「更新で送りが止まっても、次の起動で区切りの続きから送る（D7）」と書き、spec data-durability:134 付近の Requirement は止まる原因に「サーバの停止・PC の停止」を挙げる。昼は 1 MiB/s に絞るので送りは何時間もかかる。毎晩電源を切る PC では、組の全体がいつまでも確定しない。`/backup-status` も、次の試みまで最大 1 週間「送っている」と出し続ける（R44 は送らずに Ok で終わる経路だけを直した）
 - kind: technical
 - 提案: 起動のときに `status.json` の `sending`（または last_sent より新しい、まだ送っていない完全）を見て、すぐに試し直す（`retry_after = now` 相当）。少なくとも `Sender::new` で古い `sending` を消す。再起動の後に続きから送ることを試験で固定する
+- 処置: fixed 7.1
 
 ## R100. 小さい指摘（final reviewer の Minor）
 - 成果物: crates/server/src/offsite/restic.rs / crates/server/src/offsite/sender.rs / crates/installer/src/offsite.rs / openspec/changes/st31-offsite-encrypted-copy/design.md
@@ -1797,3 +1801,4 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
   - `crates/installer/src/offsite.rs` の `enter_allowed` は、サーバの鍵の控えが無く、組に新旧 2 つの鍵の指紋があるとき、前の鍵を入れても通す。通った後は restic の合言葉が今の保管庫と合わず、送りは auth で失敗する。受け入れるなら design に 1 行書く
 - kind: technical
 - 提案: 上の各行。`STOP` の共有と `PathListFile` の権限は直す。ほかは直すか、理由を付けて rejected
+- 処置: fixed 5.1

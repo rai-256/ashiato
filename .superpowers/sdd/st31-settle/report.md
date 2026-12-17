@@ -145,3 +145,44 @@ rest-server は `tools/st31-offsite-env.sh up`（`$TMPDIR/st31-offsite.env`）�
   - `cargo test -p ashiato-setup st31_decrypt` → `2 passed; 0 failed`
   - `cargo test -p ashiato-setup` → `202 passed; 0 failed` / `25 passed; 0 failed`
   - `cargo clippy -p ashiato-setup --all-targets -- -D warnings` → 警告なし（依存の future-incompat の注意だけ）
+
+## settle（final review 2 回目の R96〜R100）
+
+### R96 — 本物の restic の zip に `restic.exe` が無い
+- 再現: `restic_0.18.1_windows_amd64.zip`（sha256 `0c1a7134…515d`。lock と一致）を落として `unzip -l` → 中身は `restic_0.18.1_windows_amd64.exe` の 1 つだけ。直す前の `bundle_restic` をこの zip に当てると `die: restic.exe を展開できない`（rc=1）
+- 直し: `tools/release/build.sh` の `bundle_restic` は `restic_<lock の版>_windows_amd64.exe` だけを一時の置き場に展開し、`restic/restic.exe` に改名する（zip に無ければ名前を挙げて die）。`build.sh --self-test-restic` と `restic.sh --self-test` の偽の zip を、本物と同じ版つきの名前の 1 ファイルにした
+- 確かめ: 直した `bundle_restic` を本物の zip に当てて rc=0。`restic/restic.exe`（31,591,424 bytes）と許諾の節ができた。`build.sh --self-test-restic` rc=0、`restic.sh --self-test` rc=0
+- check-artifacts の検査（zip の根と `program_files()` の突き合わせ）は足していない。R97 の Rust の試験と install-check の確かめで固定した
+
+### R97 — インストールした Windows に restic が置かれない
+- 再現（読み）: `program_files()` は 4 つだけ。サーバは `<install>\restic\restic.exe` を探す（`run.rs:285-296`）
+- 直し: `crates/installer/src/commands.rs` の `program_files()` に `restic` を足した（初回・入れ直し・更新が `copy_program_files` で写す。更新の退避（`previous\`）と戻し（`restore_program_files`）はプログラムの置き場の全部を動かすので、`restic\` も一緒に入れ替わる）。`lib.rs` の試験の期待値を 5 つにした。`tools/release/install-check.sh` に、インストールの後に `$PROGRAM/restic/restic.exe` があることの確かめを足した（本物は install-windows が見る）
+- 確かめ: `cargo test -p ashiato-setup` rc=0、`install-check.sh --self-test` rc=0、`--check-coverage openspec/changes/st31-offsite-encrypted-copy` rc=0
+
+### R98 — 先の日付の組を送った後、保持が毎回 `clock_behind` で止まる
+- 再現: 下の 2 本の試験を、直す前の処理（戻った回で `last_sent_at` を進めない）で走らせると 2 本とも落ちた（`test result: FAILED. 4 passed; 2 failed`）
+- 直し（`crates/server/src/offsite/retention.rs`）: (1) 戻った回（`clock_behind`）でも `last_sent_snapshot`・`last_sent_at` を今の組にする。(2) 保管庫の写しから見つけた戻り（`inferred`）を戻った回とするのは、`reduce_unreduced_jumps` が実際に件へ当てたときだけ（関数が `bool` を返す）
+- 試験: `st31_retention_future_return_then_next_round_prunes`（Scenario「先の日付の写しから戻ったことを見つけて…」を、2027-12-05 の組を送る → 2026-12-13 → 起き直して 2026-12-20 と続けて回す）、`st31_retention_future_snapshot_then_next_rounds_prune`（Scenario「先の日付のスナップショットは残り…」を、戻った回 → 次の回と続けて回す）
+- 既存の `st31_retention_local_return_is_not_counted_again_from_the_repository` が落ちた。拠点内の並びで減らし済みの件は、保管庫から見つけた同じ戻りでは戻った回にならなくなったので、保持がふつうに走り、境目をまたぐ写しが無いので件が控えから外れて `[0]` で panic した。「2 回減らさない」の確かめを、`reduce_unreduced_jumps` が `false` を返すことと、残った件が減らした日数のままであることにした
+- 確かめ: `cargo test -p ashiato-server st31_retention_` rc=0（rest-server の環境で）
+
+### R99 — 止まった送りが次の起動で再開しない
+- 再現: 下の試験は、直す前の処理で `assertion failed: status::read(&config.state_dir).sending.is_none()` で落ちた。失敗の後の試験も `retry_after` が None で落ちた
+- 直し（`crates/server/src/offsite/sender.rs`）: `Sender::new` は状態に前の起動の `sending` が残っていれば `retry_after` を「今すぐ」にし（予定の仕事の見直しの `retry_offsite` がすぐ送りにいく）、前の送りが `failing` なら失敗の時刻の 1 時間後にする。起動のときに古い `sending` を消す。design D7 に 1 文足した
+- 試験: `st31_send_resumes_after_restart`（`sending` を残した状態で作り直す → `sending` が消え、`retry_due` が真、`retry_if_due` で全体のスナップショットが確定し、その後は `retry_due` が偽）、`st31_send_failed_before_restart_retries_an_hour_after_the_failure`
+- 確かめ: `cargo test -p ashiato-server st31_send_` rc=0（43 本）
+
+### R100 — Minor
+- `STOP` の共有: `Restic::new` に停止の知らせ（`&'static StopSignal`）を渡す形にし、`output_until_stopped` はそれを読む。`SenderConfig` に `stop` を足し、本番は `backup/mod.rs` が予定の仕事と同じ `config.stop` を渡す（ST30 の試験の `NEVER_STOPS` も送り手まで届く）。試験は `offsite::restic::NEVER_STOPS` を使う
+- doc コメントの位置: `output_until_stopped` の上へ戻した
+- `PathListFile` の権限: unix では 0600 で作る
+- `enough_staging_space`: 既にディスクにあるキャッシュと一時の写しを、これから要る空きに足さない。試験 `st31_send_existing_cache_is_not_counted_as_needed_space`
+- Windows の FILE_SHARE_DELETE: 手元では確かめられない。design D20 に、起きうること・ST30 は目録を先に消して次の回の始めに片付けること・install-windows と 12.1 で見ることを書いた
+- `enter_allowed`: 受け入れた。理由を design D25 に 1 行書いた（インストーラはどちらが今の鍵かを知らない。前の紙を入れても送りが `failing` で出るだけで、何も失わない）
+
+### 全体の確かめ
+- `cargo test -p ashiato-server st31_` rc=0（154 passed）、`st30_` rc=0、`st55_` rc=0、`cargo test -p ashiato-setup` rc=0
+- `cargo clippy -p ashiato-server -p ashiato-setup --all-targets` を Linux と `x86_64-pc-windows-gnu` の両方で `-D warnings` rc=0
+- `tools/check-offsite.sh` rc=0
+- `tools/release/check-artifacts.sh --self-test` は rc=1 `NG: 許諾の全文が無い部品: bech32（MIT）`。この回は依存（Cargo.lock・`tools/licenses/`）に触れていない（`git diff HEAD --stat -- Cargo.lock tools/licenses` は空）ので、この回より前からの落ち。この回の処置には含めない
+- `tools/check-licenses.sh` は rc=0（bech32 の落ちは check-artifacts の自己試験の許諾の全文の検査だけ）

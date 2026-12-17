@@ -1076,6 +1076,8 @@ check_release_zip() {
   echo '== Scenario: 配る DB と開発の DB は同じメジャー版'
   "$PROGRAM/pgsql/bin/postgres.exe" --version | grep -Eq 'PostgreSQL\) 17(\.|$)' || die '同梱の PostgreSQL が 17 でない'
   [[ "$(app_sql 'show server_version_num')" == 17* ]] || die '動いている DB が 17 でない'
+  # サーバは <exe のフォルダ>\restic\restic.exe を探す。インストールがプログラムの置き場へ写すこと（ST31。review R97）
+  [[ -f "$PROGRAM/restic/restic.exe" ]] || die 'プログラムの置き場に restic\restic.exe が無い'
 
   echo '== Scenario: インストーラの出力とログに秘密が出ない'
   assert_no_secret_in "$(cat "$WORK/install.out")" 'インストーラの出力' "${secrets[@]}"

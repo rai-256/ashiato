@@ -189,14 +189,18 @@ bundle_vc_runtime() {
 restic_lock_value() { awk -F= -v key="$1" '$1 == key { sub(/^[^=]*=/, ""); print; exit }' "${RESTIC_LOCK_FILE:-$root/tools/release/restic.lock}"; }
 bundle_restic() {
   local stage="$1" fetched archive version license_text
-  fetched="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-restic-fetch.XXXXXX")"
-  archive="$("$root/tools/release/restic.sh" fetch windows "$fetched")" || { rm -rf "$fetched"; die 'restic を取れない'; }
-  mkdir -p "$stage/restic"
-  (cd "$stage/restic" && unzip -q -o "$archive") || { rm -rf "$fetched"; die 'restic の zip を展開できない'; }
-  rm -rf "$fetched"
-  [[ -f "$stage/restic/restic.exe" ]] || die 'restic.exe を展開できない'
   version="$(restic_lock_value version)"; license_text="$(restic_lock_value license_text)"
   [[ -n "$version" && -f "$root/$license_text" ]] || die 'restic.lock の版か許諾の全文が無い'
+  fetched="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-restic-fetch.XXXXXX")"
+  archive="$("$root/tools/release/restic.sh" fetch windows "$fetched")" || { rm -rf "$fetched"; die 'restic を取れない'; }
+  # 公式の zip の中身は版つきの名前の 1 ファイル（restic_<版>_windows_amd64.exe）。それだけを取り出して
+  # restic\restic.exe に改名する（サーバが探す名前。review R96）
+  mkdir -p "$fetched/x" "$stage/restic"
+  (cd "$fetched/x" && unzip -q -o "$archive" "restic_${version}_windows_amd64.exe") \
+    || { rm -rf "$fetched"; die "restic の zip に restic_${version}_windows_amd64.exe が無い"; }
+  mv "$fetched/x/restic_${version}_windows_amd64.exe" "$stage/restic/restic.exe"
+  rm -rf "$fetched"
+  [[ -f "$stage/restic/restic.exe" ]] || die 'restic.exe を展開できない'
   mkdir -p "$stage/licenses"
   cp "$root/$license_text" "$stage/licenses/$(basename "$license_text")"
   printf '\n== restic\nversion: %s\nlocation: restic\\restic.exe\nlicense: %s\nfull text: licenses\\%s\n' \
@@ -461,8 +465,10 @@ self_test_restic() {
   work="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-restic-selftest.XXXXXX")"
   trap "rm -rf $(printf '%q' "$work")" EXIT
   mkdir -p "$work/src" "$work/stage"
-  printf 'fake restic' >"$work/src/restic.exe"
-  (cd "$work/src" && zip -q "$work/restic.zip" restic.exe)
+  # 本物の zip と同じ形（版つきの名前の 1 ファイル。review R96）
+  local inner; inner="restic_$(restic_lock_value version)_windows_amd64.exe"
+  printf 'fake restic' >"$work/src/$inner"
+  (cd "$work/src" && zip -q "$work/restic.zip" "$inner")
   sha="$(sha256sum "$work/restic.zip" | awk '{print $1}')"
   sed -e "s#^sha256_windows=.*#sha256_windows=$sha#" "$root/tools/release/restic.lock" >"$work/restic.lock"
   printf 'base notices\n' >"$work/stage/THIRD-PARTY-NOTICES.txt"

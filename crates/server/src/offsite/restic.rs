@@ -10,6 +10,11 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 
 use super::key::OffsiteKey;
+use crate::service::StopSignal;
+
+/// 止まらない停止の知らせ（試験の restic・送り手が、ほかの試験の停止の旗に引きずられないように使う）。
+#[cfg(test)]
+pub(crate) static NEVER_STOPS: StopSignal = StopSignal::new();
 
 const READ_DATA_SUBSET_DENOMINATOR: u32 = 12;
 
@@ -73,8 +78,6 @@ impl ResticFailure {
     }
 }
 
-/// restic を起こし、終わるか、サーバの停止の知らせが来るまで待つ。知らせが来たら子を打ち切って `Interrupted` を返す
-/// （サービスの停止の後に、親を失った restic が送り続けない。review R80）。
 /// restic の `--files-from-raw` に渡す、場所を NUL 区切りで書いた一覧。落ちても消える。
 struct PathListFile(PathBuf);
 
@@ -86,10 +89,15 @@ impl PathListFile {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
         let path = dir.join(format!("files-from-{}-{nanos}.txt", std::process::id()));
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)?;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        // 媒体の絶対の場所を並べた一覧なので、ほかの利用者に読ませない（review R100）
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&path)?;
         let list = Self(path);
         let mut text = Vec::new();
         for source in sources {
@@ -111,10 +119,14 @@ impl Drop for PathListFile {
     }
 }
 
+/// restic を起こし、終わるか、停止の知らせ `stop` が来るまで待つ。知らせが来たら子を打ち切って `Interrupted` を返す
+/// （サービスの停止の後に、親を失った restic が送り続けない。review R80）。知らせは呼び手から受け取り、
+/// プロセス全体の旗を直に読まない（同じ試験の binary で別の試験が立てた旗で打ち切られない。review R100）。
 fn output_until_stopped(
     command: &mut crate::spawn::ChildCommand,
+    stop: &StopSignal,
 ) -> std::io::Result<std::process::Output> {
-    output_until(command, || crate::service::stop_signal().is_requested())
+    output_until(command, || stop.is_requested())
 }
 
 fn output_until(
@@ -194,6 +206,7 @@ pub struct Restic {
     cache_dir: PathBuf,
     rest_password: String,
     key: OffsiteKey,
+    stop: &'static StopSignal,
 }
 
 impl fmt::Debug for Restic {
@@ -208,13 +221,14 @@ impl fmt::Debug for Restic {
 }
 
 impl Restic {
-    /// restic の秘密を環境へだけ渡す実行器を作る。
+    /// restic の秘密を環境へだけ渡す実行器を作る。`stop` が立ったら走っている restic を打ち切る。
     pub fn new(
         executable: &Path,
         repository: &str,
         cache_dir: PathBuf,
         rest_password: &str,
         key: &OffsiteKey,
+        stop: &'static StopSignal,
     ) -> Self {
         Self {
             executable: executable.to_path_buf(),
@@ -222,6 +236,7 @@ impl Restic {
             cache_dir,
             rest_password: rest_password.to_owned(),
             key: key.clone(),
+            stop,
         }
     }
 
@@ -258,7 +273,7 @@ impl Restic {
     pub fn stats_bytes(&self) -> Result<u64> {
         let mut command = self.command()?;
         command.args(["stats", "--mode", "raw-data"]);
-        let output = output_until_stopped(&mut command)
+        let output = output_until_stopped(&mut command, self.stop)
             .map_err(|_| anyhow::Error::new(ResticError(ResticFailure::SendFailed)))?;
         if !output.status.success() {
             return Err(anyhow::Error::new(ResticError(ResticFailure::from_stderr(
@@ -278,7 +293,7 @@ impl Restic {
     pub fn repository_id(&self) -> Result<String> {
         let mut command = self.command()?;
         command.args(["cat", "config"]);
-        let output = output_until_stopped(&mut command)
+        let output = output_until_stopped(&mut command, self.stop)
             .map_err(|_| anyhow::Error::new(ResticError(ResticFailure::SendFailed)))?;
         if !output.status.success() {
             return Err(anyhow::Error::new(ResticError(ResticFailure::from_stderr(
@@ -357,7 +372,7 @@ impl Restic {
             .arg(list.path())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let output = output_until_stopped(&mut command)
+        let output = output_until_stopped(&mut command, self.stop)
             .map_err(|_| anyhow::Error::new(ResticError(ResticFailure::SendFailed)))?;
         drop(list);
         self.finish_output(output, ResticFailure::SendFailed)
@@ -388,7 +403,7 @@ impl Restic {
             .args(paths)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let output = output_until_stopped(&mut command).map_err(|error| {
+        let output = output_until_stopped(&mut command, self.stop).map_err(|error| {
             anyhow::Error::new(ResticError(
                 if error.kind() == std::io::ErrorKind::NotFound {
                     ResticFailure::Unreachable
