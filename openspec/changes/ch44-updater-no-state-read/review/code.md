@@ -56,6 +56,7 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
 - 提案: 引数の主体を数で固める（例: `command.args` のうち `*S-1-5-` で始まるものが `*{updater}` の 1 つだけ、または `command.args == [<update>, "/remove:g", "*{updater}", "/L"]` と全体を比べる）。名前の否定は SID で書き直す
 - 処置: fixed 1.1 —— `ch44_updater_cleanup_removes_only_updater_from_update_directory`（crates/installer/src/lib.rs）で引数の全体を `[<state_dir>\update, "/remove:g", "*<更新係の SID>", "/L"]` と比べ、`*S-1-5-` で始まる引数が更新係の SID の 1 つだけであること・サーバと DB の SID が無いことを見る（名前の否定を SID に替えた）。消す命令にサーバの SID を足した複製で `cargo test -p ashiato-setup ch44_` が FAILED になることを確かめた
 - 判定: ADDRESSED（re-review 1 @96dc0f5f53ce20380a555bd3dc13030414337406）
+- 判定: ADDRESSED（re-review 3 @7a416c2ce1f645de804e07ccc06579a6e01f71a2）
 
 ## R2. 走らせた後の観測が空でも「更新係の項目が無い」として通る（icacls の失敗と区別しない）
 - 成果物: tools/release/update-apply-install.sh:419-427（`assert_scenario_result` の 2 つの場面）/ :722-724（`state-acl-after:` の観測）/ :186（`windows_icacls` が stderr を捨てる）
@@ -71,6 +72,7 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
 - 処置: fixed 3.1 —— tools/release/update-apply-install.sh の後の観測で、`icacls C:\ProgramData\ashiato /T /C` の絞る前の出力を変数に取り、rc（`state-acl-after-rc=`）と更新の置き場の行の有無（`state-acl-after-update=present|absent`）を trace に残してから更新係の行を絞る。`assert_scenario_result` は rc=0 と present を、更新係の行の判定より前に求める。自己試験に「rc=5」「更新の置き場が absent」「rc の記録が無い」の 3 つの trace を足し、それぞれその理由で落ちることを見る（判定の 2 行を消すと自己試験が NG）
 - 判定: ADDRESSED（re-review 1 @96dc0f5f53ce20380a555bd3dc13030414337406）
 - 判定: ADDRESSED（re-review 2 @debe22879169ec984477a144388f7ee4ed6bac46）
+- 判定: ADDRESSED（re-review 3 @7a416c2ce1f645de804e07ccc06579a6e01f71a2）
 
 ## R3. 判定の 1 行（update-check-install.sh:250）は、icacls が何も出さずに失敗しても緑になる（CH43 の持ち物）
 - 成果物: tools/release/update-check-install.sh:250 / docs/changes/CH43.md の「壊してはいけないもの」
@@ -159,6 +161,7 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
 - 処置: fixed 3.1 —— R2 と同じ直し。後の観測の icacls の rc と、出力に更新の置き場の行があるかを trace に残し、`assert_scenario_result` が rc=0 と present を求める（空の出力は present にならず落ちる）。stub（何も出さず rc=5）で観測を走らせると `state-acl-after-rc=5`・`state-acl-after-update=absent` が残ることを確かめた
 - 判定: ADDRESSED（re-review 1 @96dc0f5f53ce20380a555bd3dc13030414337406）
 - 判定: ADDRESSED（re-review 2 @debe22879169ec984477a144388f7ee4ed6bac46）
+- 判定: ADDRESSED（re-review 3 @7a416c2ce1f645de804e07ccc06579a6e01f71a2）
 
 ## settle_review（re-review 1 @96dc0f5）: 処置の直しが新しく壊したもの
 
@@ -168,6 +171,7 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
 - kind: technical
 - 処置: fixed 3.1 —— 本物の Windows では未実行のため「/C 付きでも rc≠0」は反証できず、偽の赤の側でも CI を不安定にするので直した。後の観測を `observe_state_acl_after`（tools/release/update-apply-install.sh）に切り出し、icacls の rc≠0 のときだけ最大 3 回まで読み直す（途中でファイルが消える競合は次の読みで rc=0 になる）。trace に `state-acl-after-attempts=<回>` を残し、3 回とも rc≠0 なら最後の rc を残して従来どおり `state-acl-after-rc=0` の判定で落とす（偽の緑にはしない）。自己試験に「1 回目だけ rc=5 → 2 回目で rc=0・present」「ずっと rc=5 → 3 回で止まり rc=5 が残り、判定が『読めない』で落ちる」を足した。読み直しを 1 回にする・rc=0 で抜けないようにする複製で、自己試験がそれぞれ NG になることを確かめた
 - 判定: ADDRESSED（re-review 2 @debe22879169ec984477a144388f7ee4ed6bac46）
+- 判定: ADDRESSED（re-review 3 @7a416c2ce1f645de804e07ccc06579a6e01f71a2）
 
 ## final review（3332fb4..a22372b）
 
@@ -182,6 +186,7 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
 - kind: technical
 - 提案: :592 の場所を `'C:\ProgramData\ashiato'`（1 つ。update-check-install.sh:250 と同じ形）にするか、:598 の判定を形に依らないもの（例 `grep -Eqi 'ProgramData\\+ashiato\\+update'`）にする。あわせて自己試験の stub に、渡された `$1` を行の頭に付けて出させる。そうすれば、呼び出しと判定で形が食い違えば自己試験が落ちる
 - 処置: fixed 3.1 —— 再現した（後の観測の自己試験の stub を、渡された `$1` を行の頭に付けて出す形にし、呼び出しをバックスラッシュ 2 つのままにした複製で `--self-test` が `NG: 読み直した観測に更新の置き場が入っていない` になる）。tools/release/update-apply-install.sh の `observe_state_acl_after` の呼び出しを `'C:\ProgramData\ashiato'`（1 つ。判定の字面・update-check-install.sh と同じ形）にし、自己試験の stub を `$1` を行の頭に付けて出すように替えた。今の木で自己試験は OK、呼び出しを 2 つに戻した複製では上の NG で落ちる（呼び出しと判定の字面の食い違いを自己試験が捕まえる）
+- 判定: ADDRESSED（re-review 3 @7a416c2ce1f645de804e07ccc06579a6e01f71a2）
 
 ## R8. tasks 4.2 の範囲の検査が、今の HEAD では rc=1 になる（`docs/handoff/CH43.md` が許可の一覧の外）
 - 成果物: openspec/changes/ch44-updater-no-state-read/tasks.md（4.2 の検証と Global Constraints の「触ってよいのは」）/ docs/handoff/CH43.md
@@ -190,6 +195,7 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
 - kind: technical
 - 提案: 4.2 の許可の正規表現と Global Constraints の一覧に `docs/handoff/CH43\.md` を足す（計画の側を直す）。それをしない場合は、意図したずれとして `Ruling:` に残す
 - 処置: fixed 4.2 —— 再現した（`scripts/verify-run 4.2` が `docs/handoff/CH43.md` を出して「範囲の外に触れた」で rc=1）。同じ比べに `docs/handoff/CH43\.md` を足した台本 `openspec/changes/ch44-updater-no-state-read/check-scope.sh` を置き、`verify-run 4.2 --candidate` で PASS を取って `scripts/plan_fix.py … 4.2 --approved machine` で 4.2 の検証コマンドを差し替えた（`plan-corrections.md` に記録）。差し替えた後の `scripts/verify-run 4.2` は PASS。Global Constraints の「触ってよいのは」の文は凍結した計画の本文なので変えず、許す理由は台本の先頭と plan-corrections.md に書いた
+- 判定: ADDRESSED（re-review 3 @7a416c2ce1f645de804e07ccc06579a6e01f71a2）
 
 ## R9. 更新の置き場の権限の観測が、icacls の stderr と rc を捨てる（Minor。Task 3 F3 の残り）
 - 成果物: tools/release/update-apply-install.sh:428
@@ -197,6 +203,7 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
 - kind: technical
 - 提案: :416 と同じく、rc と stderr を trace に残す形にそろえる。merge 前に直さなくてもよい
 - 処置: fixed 3.1 —— tools/release/update-apply-install.sh の更新係の項目の場面の最後の更新の置き場の権限の確かめを、:416 と同じく `icacls.exe … 2>&1 | tr -d '\r'; echo "icacls-rc=${PIPESTATUS[0]}"` の形にそろえた（標準エラーと rc が assert_update_acl の die の trace に残る）。場所もバックスラッシュ 1 つにした。`--self-test` は OK
+- 判定: ADDRESSED（re-review 3 @7a416c2ce1f645de804e07ccc06579a6e01f71a2）
 
 ## R10. `ch44_update_directory_acl_never_names_updater` の末尾の `assert_ne!(dev.updater_service, release.updater_service)` は Layout の定数を見ているだけ（Minor。Task 1 F2 の残り）
 - 成果物: crates/installer/src/lib.rs（`ch44_update_directory_acl_never_names_updater`）
@@ -204,3 +211,4 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
 - kind: technical
 - 提案: 消すか、そのまま残す。merge 前に直さなくてもよい
 - 処置: fixed 1.1 —— crates/installer/src/lib.rs の `ch44_update_directory_acl_never_names_updater` の末尾の `assert_ne!(dev.updater_service, release.updater_service)` を消した（Layout の定数を見るだけで Scenario の振る舞いを観測しない）。`cargo test -p ashiato-setup ch44_` は 2 本とも ok（`-- --list` で 2 本）、fmt・clippy（windows-gnu、-D warnings）も rc=0
+- 判定: ADDRESSED（re-review 3 @7a416c2ce1f645de804e07ccc06579a6e01f71a2）
