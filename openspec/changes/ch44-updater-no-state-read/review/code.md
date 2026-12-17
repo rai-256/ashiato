@@ -164,3 +164,4 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
 - 成果物: tools/release/update-apply-install.sh
 - 根拠: tools/release/update-apply-install.sh:719（re-review 1 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed 3.1 —— 本物の Windows では未実行のため「/C 付きでも rc≠0」は反証できず、偽の赤の側でも CI を不安定にするので直した。後の観測を `observe_state_acl_after`（tools/release/update-apply-install.sh）に切り出し、icacls の rc≠0 のときだけ最大 3 回まで読み直す（途中でファイルが消える競合は次の読みで rc=0 になる）。trace に `state-acl-after-attempts=<回>` を残し、3 回とも rc≠0 なら最後の rc を残して従来どおり `state-acl-after-rc=0` の判定で落とす（偽の緑にはしない）。自己試験に「1 回目だけ rc=5 → 2 回目で rc=0・present」「ずっと rc=5 → 3 回で止まり rc=5 が残り、判定が『読めない』で落ちる」を足した。読み直しを 1 回にする・rc=0 で抜けないようにする複製で、自己試験がそれぞれ NG になることを確かめた

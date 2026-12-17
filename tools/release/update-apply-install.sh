@@ -580,6 +580,29 @@ observe_paused_update() {
   : >'C:/ProgramData/ashiato/update/resume'
 }
 
+# 走らせた後の状態の置き場の権限を観測し、trace の行を出す。
+# 絞る前の出力を取り、icacls の rc と「読んだ範囲に更新の置き場が入っているか」を別に残す。
+# 空の出力・icacls の失敗を「項目が無い」緑と区別する（CH44 review R2・R5）。/C は途中のファイルの失敗で止めない。
+# /T の歩きの途中で DB などのファイルが消えると /C 付きでも rc≠0 になるので、rc≠0 のときだけ読み直す（CH44 review R6）。
+# 読み直しても rc≠0 なら、その rc を残して判定（state-acl-after-rc=0）で落とす（偽の緑にはしない）
+observe_state_acl_after() {
+  local acl_after acl_after_rc attempt
+  for attempt in 1 2 3; do
+    acl_after_rc=0
+    acl_after="$(windows_icacls 'C:\\ProgramData\\ashiato' /T /C)" || acl_after_rc=$?
+    (( acl_after_rc == 0 )) && break
+    (( attempt < 3 )) && sleep "${STATE_ACL_RETRY_SLEEP:-2}"
+  done
+  printf 'state-acl-after-attempts=%s\n' "$attempt"
+  printf 'state-acl-after-rc=%s\n' "$acl_after_rc"
+  if grep -Fqi 'C:\ProgramData\ashiato\update' <<<"$acl_after"; then
+    echo 'state-acl-after-update=present'
+  else
+    echo 'state-acl-after-update=absent'
+  fi
+  printf 'state-acl-after:\n%s\nstate-acl-after-end\n' "$(grep -Fi 'NT SERVICE\ashiato-updater' <<<"$acl_after" || true)"
+}
+
 run_scenario() {
   local name="$1" old_zip="$2" new_zip="$3" root_work="$4" old_version="$5" new_version="$6" work output trace rc hook action final_zip final_destination retry_output retry_rc settings_before backups_before history_before failed_before service_env
   work="$root_work/${#name}-$RANDOM"; mkdir -p "$work/old" "$work/new"
@@ -722,17 +745,7 @@ run_scenario() {
     printf 'updater-config:\n%s\n' "$(windows_sc qc ashiato-updater || true)"
     windows_icacls 'C:\\ProgramData\\ashiato\\update' || true
     if scenario_stale_updater_grant "$name"; then
-      # 絞る前の出力を取り、icacls の rc と「読んだ範囲に更新の置き場が入っているか」を別に残す。
-      # 空の出力・icacls の失敗を「項目が無い」緑と区別する（CH44 review R2・R5）。/C は途中のファイルの失敗で止めない
-      local acl_after acl_after_rc=0
-      acl_after="$(windows_icacls 'C:\\ProgramData\\ashiato' /T /C)" || acl_after_rc=$?
-      printf 'state-acl-after-rc=%s\n' "$acl_after_rc"
-      if grep -Fqi 'C:\ProgramData\ashiato\update' <<<"$acl_after"; then
-        echo 'state-acl-after-update=present'
-      else
-        echo 'state-acl-after-update=absent'
-      fi
-      printf 'state-acl-after:\n%s\nstate-acl-after-end\n' "$(grep -Fi 'NT SERVICE\ashiato-updater' <<<"$acl_after" || true)"
+      observe_state_acl_after
     fi
     if [[ -e 'C:/ProgramData/ashiato/update/state.json' ]]; then echo 'update-stage=present'; else echo 'update-stage=absent'; fi
     [[ -d 'C:/Program Files/ashiato/previous' ]] && echo 'previous=present'
@@ -1023,6 +1036,32 @@ EOF
     stale_fail_log="$( (assert_scenario_result "$stale_name" "$evidence_output" "$stale_trace" 0 0.0.2 0.0.3) 2>&1 || true)"
     grep -Fq "$stale_why" <<<"$stale_fail_log" || die "走らせた後の観測が読めていない trace が、その理由で落ちていない: $stale_why"
   done
+  # 走らせた後の観測は、途中でファイルが消えて icacls が 1 回落ちても読み直して rc=0 を残す。ずっと落ちるなら最後の rc を残す（CH44 review R6）
+  local observe_log observe_count="$work/observe-count"
+  : >"$observe_count"
+  observe_log="$(
+    windows_icacls() {
+      echo x >>"$observe_count"
+      if [[ "$(wc -l <"$observe_count")" -eq 1 ]]; then return 5; fi
+      printf '%s\n' 'C:\ProgramData\ashiato\update NT SERVICE\ashiato-server:(OI)(CI)(RX)' 'Successfully processed 3 files; Failed processing 0 files'
+    }
+    STATE_ACL_RETRY_SLEEP=0 observe_state_acl_after
+  )"
+  grep -Fxq 'state-acl-after-attempts=2' <<<"$observe_log" || die "観測が 1 回の失敗の後に読み直していない: $observe_log"
+  grep -Fxq 'state-acl-after-rc=0' <<<"$observe_log" || die "読み直して通った観測の rc が 0 でない: $observe_log"
+  grep -Fxq 'state-acl-after-update=present' <<<"$observe_log" || die "読み直した観測に更新の置き場が入っていない: $observe_log"
+  observe_log="$(
+    windows_icacls() { echo x >>"$observe_count"; return 5; }
+    : >"$observe_count"
+    STATE_ACL_RETRY_SLEEP=0 observe_state_acl_after
+  )"
+  grep -Fxq 'state-acl-after-attempts=3' <<<"$observe_log" || die "ずっと落ちる観測が 3 回で止まっていない: $observe_log"
+  [[ "$(wc -l <"$observe_count")" -eq 3 ]] || die 'ずっと落ちる観測の icacls の呼び出しが 3 回でない'
+  grep -Fxq 'state-acl-after-rc=5' <<<"$observe_log" || die "ずっと落ちる観測が最後の rc を残していない: $observe_log"
+  printf '%s\n' 'state-acl-before:' 'C:\x NT SERVICE\ashiato-updater:(OI)(CI)(RX)' 'state-acl-before-end' >"$stale_trace"
+  printf '%s\n' "$observe_log" >>"$stale_trace"
+  stale_fail_log="$( (assert_scenario_result "$stale_name" "$evidence_output" "$stale_trace" 0 0.0.2 0.0.3) 2>&1 || true)"
+  grep -Fq '走らせた後の権限を読めない' <<<"$stale_fail_log" || die 'ずっと落ちる観測の trace が、読めない理由で落ちていない'
   echo 'OK: update-apply-install の自己試験'
 }
 
