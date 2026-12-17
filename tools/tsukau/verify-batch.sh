@@ -1421,9 +1421,15 @@ test_prep() {
   prep="$(dirname "$SELF")/../verify-prep.sh"
   part="$T/prep-part.sh"
   sed -n '/^# ---- 使ってみる席（CH21）/,/^# ---- 使ってみる席の終わり/p' "$prep" >"$part"
-  run_part() { # $1=置き場 $2=偽の台本の本文 $3=上限の秒数（空なら既定） $4=KILL までの猶予（既定 1）
-    local d="$1"
-    mkdir -p "$d/tools/tsukau" "$d/dist/verify-t"
+  # $1=置き場 $2=偽の台本の本文 $3=上限の秒数（空なら既定） $4=KILL までの猶予（既定 1）
+  # $5=スイッチ（on=入れる（既定）/ off=置かない / dir=フォルダで置く）。HOME は置き場の下の一時のフォルダ
+  run_part() {
+    local d="$1" sw="${5:-on}" h="$1/home"
+    mkdir -p "$d/tools/tsukau" "$d/dist/verify-t" "$h"
+    case "$sw" in
+      on) mkdir -p "$h/.local/state/ashiato2/tsukau"; : >"$h/.local/state/ashiato2/tsukau/verify-batch.on" ;;
+      dir) mkdir -p "$h/.local/state/ashiato2/tsukau/verify-batch.on" ;;
+    esac
     printf '#!/usr/bin/env bash\n%s\n' "$2" >"$d/tools/tsukau/verify-batch.sh"
     chmod +x "$d/tools/tsukau/verify-batch.sh"
     printf '既存の段落\n' >"$d/dist/verify-t/manifest.md"
@@ -1432,6 +1438,7 @@ test_prep() {
       if [[ -n "$3" ]]; then
         export TSUKAU_TEST_PREP_LIMIT_S="$3" TSUKAU_TEST_PREP_KILL_S="${4:-1}"
       fi
+      export HOME="$h"
       source "$part" ) >/dev/null 2>&1 || PREP_RC=$?
   }
   d="$T/prep1"
@@ -1466,6 +1473,35 @@ test_prep() {
   d="$T/prep3"
   run_part "$d" 'echo "画面: 試した（件数 1）"' ""
   check "席の段落が空行を挟んで足される" $'既存の段落\n\n画面: 試した（件数 1）' "$(cat "$d/dist/verify-t/manifest.md")"
+  # 偽の verify-batch.sh は呼ばれたら called に 1 行書き、段落を出す
+  ncalled() { if [[ -f "$1/called" ]]; then wc -l <"$1/called"; else echo 0; fi; }
+  fake_seat='echo called >>called; echo "偽の席の段落"'
+  # Scenario: スイッチが無ければ、確認バッチの準備は席を呼ばず、回さなかったと 1 段落だけ書く
+  d="$T/prep4"
+  run_part "$d" "$fake_seat" "" "" off
+  check "rc=0（切）" "0" "$PREP_RC"
+  check "席は呼ばれない" "0" "$(ncalled "$d")"
+  check "回さなかった段落だけが既存の後に足される" $'既存の段落\n\n使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）' "$(cat "$d/dist/verify-t/manifest.md")"
+  check "ホームのパスと verify-batch.on を書かない" "0" "$(grep -c "verify-batch.on\|$d/home" "$d/dist/verify-t/manifest.md" || true)"
+  # Scenario: スイッチを入れたときだけ、確認バッチの準備は席を呼ぶ
+  d="$T/prep5"
+  run_part "$d" "$fake_seat" "" "" on
+  check "rc=0（入）" "0" "$PREP_RC"
+  check "席はちょうど 1 回呼ばれる" "1" "$(wc -l <"$d/called")"
+  check "偽の段落が足され、回さなかったは無い" "1 0" "$(grep -c '^偽の席の段落' "$d/dist/verify-t/manifest.md") $(grep -c '回さなかった' "$d/dist/verify-t/manifest.md" || true)"
+  # Scenario: 確認バッチの木にスイッチの名前のファイルがあっても、手元のホームに無ければ席を呼ばない
+  d="$T/prep6"
+  mkdir -p "$d/tools/tsukau" "$d/.local/state/ashiato2/tsukau"
+  : >"$d/tools/tsukau/verify-batch.on"; : >"$d/.local/state/ashiato2/tsukau/verify-batch.on"
+  run_part "$d" "$fake_seat" "" "" off
+  check "木のファイルでは呼ばれない" "0" "$(ncalled "$d")"
+  check "回さなかった段落がある" "1" "$(grep -c '^使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）' "$d/dist/verify-t/manifest.md" || true)"
+  # Scenario: スイッチの置き場がファイルでなければ、切ったままとして扱う
+  d="$T/prep7"
+  run_part "$d" "$fake_seat" "" "" dir
+  check "rc=0（フォルダ）" "0" "$PREP_RC"
+  check "フォルダでは呼ばれない" "0" "$(ncalled "$d")"
+  check "回さなかった段落がある（フォルダ）" "1" "$(grep -c '^使ってみる席: 回さなかった' "$d/dist/verify-t/manifest.md" || true)"
   # Scenario: 準備の外側の上限は、内側の合計より片付けの余白 600 秒だけ長い
   lim="$(grep -o 'TSUKAU_TEST_PREP_LIMIT_S:-[0-9]*' "$part" | head -1 | sed 's/.*:-//')"
   check "既定の上限 = total_s + 600" "$(( $("$SELF" --print-limits | sed -n 's/^total_s=//p') + 600 ))" "$lim"

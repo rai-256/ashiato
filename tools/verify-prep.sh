@@ -154,7 +154,11 @@ EOF
 # 内側の合計 9,360 秒に、作業ツリー・初期化・片付けの 600 秒を足す。外側の
 # TERM は Python の監督役が新しい session の verify-batch とその前面の timeout
 # に渡す。bash の wait 中の trap だけに任せると、内側の期限まで片付けが遅れる。
-if seat_para="$(timeout -k "${TSUKAU_TEST_PREP_KILL_S:-60}" "${TSUKAU_TEST_PREP_LIMIT_S:-9960}" python3 - tools/tsukau/verify-batch.sh "$tag" <<'PY'
+# 席を呼ぶのは、準備を走らせる利用者のホームのスイッチが通常のファイルのときだけ
+# （既定は呼ばない。確認バッチの木の中からは読まない。design D41（仮））。
+if [[ ! -f "$HOME/.local/state/ashiato2/tsukau/verify-batch.on" ]]; then
+  seat_para="使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）"
+elif seat_para="$(timeout -k "${TSUKAU_TEST_PREP_KILL_S:-60}" "${TSUKAU_TEST_PREP_LIMIT_S:-9960}" python3 - tools/tsukau/verify-batch.sh "$tag" <<'PY'
 import ctypes
 import os
 import signal
