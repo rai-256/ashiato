@@ -226,15 +226,18 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
   確かさ 2（Windows では未実行）。偽の緑ではなく偽の赤の側で製品には害が無いが、merge の条件 tasks 5.1（`install-windows` が緑、約 70 分）が決まって落ち、新しい場面が落ちても CH44 の直しが効いていないのか判定が壊れているのかを区別できない
 - kind: technical
 - 提案: 1 行目の頭から渡した場所を外す（`tools/release/install-check.sh:187` の `acl_lines` が同じことをしている）か、主体を `:(` で切る（`principal="${line%%:(*}"`。今の正規表現 `(^|\\)Administrators$` などはパスが前に付いても当たる）。あわせて自己試験に「本物の形で、4 項目だけ、1 行目にパス（バックスラッシュ 1 つと 2 つの両方）が付く」入力を合格側として足し、4 つのどれを先頭にしても PASS することを見る
+- 処置: fixed 3.1 —— 再現した（`assert_update_acl` を抜き出し、1 行目に場所（バックスラッシュ 1 つと 2 つ）が付く本物の形の 4 項目を、4 つのどれを先頭にしても渡す → 8 通りとも NG。Administrators / SYSTEM が先頭なら「書き権限がある: C」、server / db なら server-read=0 / db-read=0）。tools/release/update-apply-install.sh の `assert_update_acl` を、主体と権限を `:(` で分け、1 行目の頭の場所（ドライブから始まる空白の無い字面）を外す形にした。自己試験に、その 8 通りを合格側として足し、場所の直後が `\` の付かない `Administrators` の入力も合格側に足した（場所を外す処理を守る）。今の木で 8 通りとも PASS・`--self-test` は OK。複製で分け方を元の `${line%%:*}` に戻すと `NG: 場所の付いた 1 行目の主体を取りこぼした`、場所を外す行を消すと `NG: 場所の直後の主体（Administrators）を場所ごと読んだ` で落ちる。Windows の本物の icacls では未実行（tasks 5.1）
 
 ## R12. 前準備と trace の観測に、バックスラッシュ 2 つの場所がまだ残る（Minor）
 - 成果物: tools/release/update-apply-install.sh:636・:637・:750
 - 根拠: 7a416c2ce は後の観測の呼び出しを「判定の字面とそろえる」としてバックスラッシュ 1 つにしたが、前準備の `/grant`（:636）と `/T` の確かめ（:637）、trace に出す `windows_icacls 'C:\\ProgramData\\ashiato\\update'`（:750）は 2 つのまま。どれも更新係の名前で絞るか trace に出すだけで、判定は場所の形に依らないので壊れはしない。同じ場面の中で形が混ざる
 - kind: technical
 - 提案: 1 つの形にそろえる。merge 前に直さなくてもよい
+- 処置: fixed 3.1 —— tools/release/update-apply-install.sh の前準備の `/grant`・`/T` の確かめ、trace に出す `windows_icacls` の 3 か所を、バックスラッシュ 1 つ（`'C:\ProgramData\ashiato\update'` / `'C:\ProgramData\ashiato'`）にそろえた。更新係の項目の場面の中の場所はすべて 1 つの形。`bash -n`・`--self-test` は OK
 
 ## R13. `check-scope.sh` は repo の根から走らせる前提で、別のフォルダから呼ぶと比べる範囲が狭まって緑になりうる（Minor）
 - 成果物: openspec/changes/ch44-updater-no-state-read/check-scope.sh:6
 - 根拠: `git diff --name-only "$base" -- .` と `git ls-files -o` は今いるフォルダに絞られる。tasks 4.2 の検証は根から呼ぶので今は問題にならない
 - kind: technical
 - 提案: 先頭で `cd "$(git rev-parse --show-toplevel)" || exit 1` する。merge 前に直さなくてもよい
+- 処置: fixed 4.2 —— 再現した（根に範囲の外のファイル `zz-r13.txt` を置き、`crates/` から元の台本を呼ぶと `OK: 触ったファイルは範囲の中` で rc=0）。`check-scope.sh` の先頭で `cd "$(git rev-parse --show-toplevel)" || exit 1` するようにした。直した台本は同じ条件で `zz-r13.txt` / `範囲の外に触れた` で rc=1、置かなければ `crates/` からも根からも OK。`scripts/verify-run 4.2` は PASS

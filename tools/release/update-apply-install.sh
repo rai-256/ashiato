@@ -126,9 +126,12 @@ assert_update_acl() {
   local acl="$1" line principal permissions admins=0 system=0 server_read=0 db_read=0
   while IFS= read -r line; do
     line="${line%$'\r'}"
-    [[ "$line" == *:* ]] || continue
-    principal="${line%%:*}"; permissions="${line#*:}"
+    # 主体と権限は「:(」で分ける。icacls の 1 行目は「<場所> <主体>:(…)」で、場所の「C:」で切ると主体を取りこぼす（CH44 review R11）
+    [[ "$line" == *:\(* ]] || continue
+    principal="${line%%:(*}"; permissions="${line#"$principal":}"
     principal="${principal##+([[:space:]])}"; principal="${principal%%+([[:space:]])}"
+    # 1 行目の頭の場所（ドライブから始まる空白の無い字面。バックスラッシュ 1 つでも 2 つでも）を外す
+    if [[ "$principal" =~ ^[A-Za-z]:[\\/][^[:space:]]*[[:space:]]+(.+)$ ]]; then principal="${BASH_REMATCH[1]}"; fi
     if [[ "$principal" =~ (^|\\)Administrators$ ]]; then
       grep -Eq "$write_rights" <<<"$permissions" || die 'Administrators に書き権限が無い'
       admins=1
@@ -633,9 +636,9 @@ run_scenario() {
   fi
   if scenario_stale_updater_grant "$name"; then
     # 前の版が付けた項目を、試験の側で作る。付かなければ空振りの緑にせず落とす
-    windows_icacls 'C:\\ProgramData\\ashiato\\update' /grant 'NT SERVICE\ashiato-updater:(OI)(CI)(RX)' /L >/dev/null || true
+    windows_icacls 'C:\ProgramData\ashiato\update' /grant 'NT SERVICE\ashiato-updater:(OI)(CI)(RX)' /L >/dev/null || true
     local stale_before
-    stale_before="$(windows_icacls 'C:\\ProgramData\\ashiato' /T | grep -Fi 'NT SERVICE\ashiato-updater' || true)"
+    stale_before="$(windows_icacls 'C:\ProgramData\ashiato' /T | grep -Fi 'NT SERVICE\ashiato-updater' || true)"
     [[ -n "$stale_before" ]] || die "前準備で項目を付けられない: $name"
     printf 'state-acl-before:\n%s\nstate-acl-before-end\n' "$stale_before" >>"$trace"
   fi
@@ -747,7 +750,7 @@ run_scenario() {
     printf 'server-config:\n%s\n' "$(windows_sc qc ashiato-server || true)"
     printf 'updater-service:\n%s\n' "$(windows_sc query ashiato-updater || true)"
     printf 'updater-config:\n%s\n' "$(windows_sc qc ashiato-updater || true)"
-    windows_icacls 'C:\\ProgramData\\ashiato\\update' || true
+    windows_icacls 'C:\ProgramData\ashiato\update' || true
     if scenario_stale_updater_grant "$name"; then
       observe_state_acl_after
     fi
@@ -835,6 +838,22 @@ EOF
   assert_count 7 7 'self-test の記録'
   assert_output_contains "$output" '更新が完了しました'
   assert_update_acl $'Administrators:(OI)(CI)(F)\nNT AUTHORITY\\SYSTEM:(OI)(CI)(F)\nNT SERVICE\\ashiato-server:(OI)(CI)(RX)\nNT SERVICE\\ashiato-db:(OI)(CI)(R)'
+  # 本物の icacls の形: 1 行目の頭に場所が付く（バックスラッシュ 1 つと 2 つ）。4 項目のどれが先頭でも通る（CH44 review R11）
+  local acl_path acl_first acl_rest acl_entries=('BUILTIN\Administrators:(OI)(CI)(F)' 'NT AUTHORITY\SYSTEM:(OI)(CI)(F)' 'NT SERVICE\ashiato-server:(OI)(CI)(RX)' 'NT SERVICE\ashiato-db:(OI)(CI)(RX)')
+  for acl_path in 'C:\ProgramData\ashiato\update' 'C:\\ProgramData\\ashiato\\update'; do
+    for acl_first in "${acl_entries[@]}"; do
+      acl_rest=''
+      local acl_entry
+      for acl_entry in "${acl_entries[@]}"; do
+        [[ "$acl_entry" == "$acl_first" ]] || acl_rest+="                              $acl_entry"$'\n'
+      done
+      ( assert_update_acl "$acl_path $acl_first"$'\n'"$acl_rest"$'\nSuccessfully processed 1 files; Failed processing 0 files\nicacls-rc=0' ) >/dev/null 2>&1 ||
+        die "場所の付いた 1 行目の主体を取りこぼした: $acl_path $acl_first"
+    done
+  done
+  # 場所の直後が「\」の付かない主体でも、場所を外して読む
+  ( assert_update_acl $'C:\\ProgramData\\ashiato\\update Administrators:(OI)(CI)(F)\nSYSTEM:(OI)(CI)(F)\nNT SERVICE\\ashiato-server:(OI)(CI)(RX)\nNT SERVICE\\ashiato-db:(OI)(CI)(RX)' ) >/dev/null 2>&1 ||
+    die '場所の直後の主体（Administrators）を場所ごと読んだ'
   expect_fail() { if ("$@") >/dev/null 2>&1; then die "壊れた入力で通った: $*"; fi; }
   expect_fail assert_count 7 8 'self-test の記録'
   expect_fail assert_output_contains 'status=ok' '更新が完了しました'
