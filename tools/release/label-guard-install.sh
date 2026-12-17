@@ -39,6 +39,32 @@ scenario_names=(
 list_scenarios() { printf '%s\n' "${scenario_names[@]}"; }
 die() { echo "NG: $*" >&2; exit 1; }
 
+# 置き場 <dir> の中のファイルを zip <archive> に平らに入れる。Windows の Git Bash には zip が無いので
+# PowerShell の Compress-Archive に寄せる（label-embed-check.sh の make_zip・build.sh と同じ順。CI の install-windows /
+# owner-migration-windows が rc=127 の zip: command not found で落ちた）。<files> を省くと <dir> の全ファイル
+zip_files() {
+  local archive="$1" dir="$2" f ps_archive ps_list=""
+  shift 2
+  local files=("$@")
+  ((${#files[@]})) || { files=(); while IFS= read -r -d '' f; do files+=("${f##*/}"); done < <(find "$dir" -maxdepth 1 -type f -print0); }
+  ((${#files[@]})) || die "zip に入れるファイルが無い: $dir"
+  if command -v zip >/dev/null 2>&1; then
+    (cd "$dir" && zip -q "$archive" "${files[@]}")
+  elif command -v powershell.exe >/dev/null 2>&1; then
+    ps_archive="$archive"
+    if command -v cygpath >/dev/null 2>&1; then ps_archive="$(cygpath -w "$archive")"; fi
+    for f in "${files[@]}"; do
+      if command -v cygpath >/dev/null 2>&1; then f="$(cygpath -w "$dir/$f")"; else f="$dir/$f"; fi
+      ps_list+="${ps_list:+,}'$f'"
+    done
+    powershell.exe -NoProfile -NonInteractive -Command \
+      "\$ErrorActionPreference = 'Stop'; Compress-Archive -LiteralPath @($ps_list) -DestinationPath '$ps_archive' -Force" ||
+      die "PowerShell で zip を組めない: $archive"
+  else
+    die 'zip を作る道具が無い（zip / PowerShell）'
+  fi
+}
+
 setup_from() { find "$1" -type f \( -iname 'ashiato-setup.exe' -o -iname 'ashiato-setup' \) -print -quit; }
 unpack() {
   local input="$1" out="$2" zip
@@ -297,11 +323,11 @@ EOF
   mkdir -p "$work/test-dev"
   cp "$setup" "$work/test-dev/ashiato-setup.exe"; chmod +x "$work/test-dev/ashiato-setup.exe"
   mkdir -p "$work/release"; cp "$setup" "$work/release/ashiato-setup.exe"; chmod +x "$work/release/ashiato-setup.exe"
-  (cd "$work/release" && zip -q "$work/release/ashiato-server-0.0.1-windows-x86_64.zip" ashiato-setup.exe)
-  (cd "$work/test" && zip -q "$work/test/ashiato-server-0.0.1-windows-x86_64.zip" ashiato-setup.exe)
+  zip_files "$work/release/ashiato-server-0.0.1-windows-x86_64.zip" "$work/release" ashiato-setup.exe
+  zip_files "$work/test/ashiato-server-0.0.1-windows-x86_64.zip" "$work/test" ashiato-setup.exe
   mkdir -p "$work/package-windows-test-dev-new"
   cp "$work/test-dev/ashiato-setup.exe" "$work/package-windows-test-dev-new/ashiato-setup.exe"
-  (cd "$work/package-windows-test-dev-new" && zip -q "$work/package-windows-test-dev-new/ashiato-server-0.0.1-dev.1-windows-x86_64.zip" ashiato-setup.exe)
+  zip_files "$work/package-windows-test-dev-new/ashiato-server-0.0.1-dev.1-windows-x86_64.zip" "$work/package-windows-test-dev-new" ashiato-setup.exe
   printf valid >"$work/test/ashiato-label-0.0.1-build.sig"
   (cd "$work" && LABEL_GUARD_SETUP_CALLS="$calls" LABEL_GUARD_SELF_TEST=1 ASHIATO_SETUP_TEST_LABEL_PUBKEY=self-test-key \
     LABEL_GUARD_FAKE_STATE="$work/programdata/ashiato/update/state.json" LABEL_GUARD_FAKE_MACHINE="$work/programfiles" \

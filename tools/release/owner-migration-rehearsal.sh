@@ -5,6 +5,32 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 . "$root/tools/release/test-label-env.sh"
 die() { echo "NG: $*" >&2; exit 1; }
 
+# 置き場 <dir> の中のファイルを zip <archive> に平らに入れる。Windows の Git Bash には zip が無いので
+# PowerShell の Compress-Archive に寄せる（label-embed-check.sh の make_zip・build.sh と同じ順。CI の install-windows /
+# owner-migration-windows が rc=127 の zip: command not found で落ちた）。<files> を省くと <dir> の全ファイル
+zip_files() {
+  local archive="$1" dir="$2" f ps_archive ps_list=""
+  shift 2
+  local files=("$@")
+  ((${#files[@]})) || { files=(); while IFS= read -r -d '' f; do files+=("${f##*/}"); done < <(find "$dir" -maxdepth 1 -type f -print0); }
+  ((${#files[@]})) || die "zip に入れるファイルが無い: $dir"
+  if command -v zip >/dev/null 2>&1; then
+    (cd "$dir" && zip -q "$archive" "${files[@]}")
+  elif command -v powershell.exe >/dev/null 2>&1; then
+    ps_archive="$archive"
+    if command -v cygpath >/dev/null 2>&1; then ps_archive="$(cygpath -w "$archive")"; fi
+    for f in "${files[@]}"; do
+      if command -v cygpath >/dev/null 2>&1; then f="$(cygpath -w "$dir/$f")"; else f="$dir/$f"; fi
+      ps_list+="${ps_list:+,}'$f'"
+    done
+    powershell.exe -NoProfile -NonInteractive -Command \
+      "\$ErrorActionPreference = 'Stop'; Compress-Archive -LiteralPath @($ps_list) -DestinationPath '$ps_archive' -Force" ||
+      die "PowerShell で zip を組めない: $archive"
+  else
+    die 'zip を作る道具が無い（zip / PowerShell）'
+  fi
+}
+
 # check_scenarios.py が静的に拾えるよう、下の配列と同じ名前を印として並べる（実行時は echo で出す）。
 # Scenario: 0.1.0 のサーバと PC の収集アプリから移しても、記録と原本と未送信を失わない
 # Scenario: 移した後の PC には、署名ファイルの無い組み立てが入らない
@@ -332,11 +358,11 @@ EOF
     fi
     chmod +x "$work/$kind"/*.exe
   done
-  (cd "$work/old-server" && zip -q "$old_server" ./*); (cd "$work/old-collector" && zip -q "$old_collector" ./*)
-  (cd "$work/new-server" && zip -q "$new_server" ./*); (cd "$work/new-collector" && zip -q "$new_collector" ./*)
+  zip_files "$old_server" "$work/old-server"; zip_files "$old_collector" "$work/old-collector"
+  zip_files "$new_server" "$work/new-server"; zip_files "$new_collector" "$work/new-collector"
   printf 'ashiato-label 1\n' >"$work/ashiato-label-0.1.1-build.sig"
   mkdir -p "$work/unsigned"; cp "$work/new-collector/ashiato-collector-windows.exe" "$work/unsigned/"
-  (cd "$work/unsigned" && zip -q "$unsigned" ./*)
+  zip_files "$unsigned" "$work/unsigned"
 
   :
   REHEARSAL_FAKE=1 REHEARSAL_WORK="$work/run" REHEARSAL_CALLS="$work/calls" \
