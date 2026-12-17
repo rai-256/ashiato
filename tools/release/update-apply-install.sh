@@ -994,8 +994,11 @@ EOF
   local stale_name='前の版が付けた更新係の読みは、版を上げる更新で消える' stale_trace="$work/stale-trace"
   scenario_stale_updater_grant "$stale_name" || die '更新係の項目の前準備の場面が前準備を要さない'
   ! scenario_stale_updater_grant '同じ版で走らせ直すと、更新の手順に入らない' || die '関係の無い場面に更新係の項目を付けている'
-  printf '%s\n' 'state-acl-before:' 'C:\\x NT SERVICE\\ashiato-updater:(OI)(CI)(RX)' 'state-acl-before-end' 'state-acl-after:' 'C:\\x NT SERVICE\\ashiato-updater:(OI)(CI)(RX)' 'state-acl-after-end' >"$stale_trace"
-  expect_fail assert_scenario_result "$stale_name" "$evidence_output" "$stale_trace" 0 0.0.2 0.0.3
+  printf '%s\n' 'state-acl-before:' 'C:\x NT SERVICE\ashiato-updater:(OI)(CI)(RX)' 'state-acl-before-end' 'state-acl-after:' 'C:\x NT SERVICE\ashiato-updater:(OI)(CI)(RX)' 'state-acl-after-end' >"$stale_trace"
+  # 落ちた理由まで見る（続く更新の置き場の権限の確かめが Linux では空で落ちるので、落ちただけでは項目の判定を試せない）
+  local stale_fail_log
+  stale_fail_log="$( (assert_scenario_result "$stale_name" "$evidence_output" "$stale_trace" 0 0.0.2 0.0.3) 2>&1 || true)"
+  grep -Fq '状態の置き場に更新係の項目が残っている' <<<"$stale_fail_log" || die '更新係の項目が残る trace が、残りの判定で落ちていない'
   : >"$stale_trace"
   expect_fail assert_scenario_result "$stale_name" "$evidence_output" "$stale_trace" 0 0.0.2 0.0.3
   echo 'OK: update-apply-install の自己試験'
