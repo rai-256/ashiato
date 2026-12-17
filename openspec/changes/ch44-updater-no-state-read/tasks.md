@@ -25,7 +25,7 @@
 
 ## Task 1: インストーラが更新係の項目を付けず、既に付いた項目を消す
 
-- [ ] 1.1 `crates/installer/src/commands.rs` の `update_directory_acl_command` から更新係の項目と引数 `updater_registered` を外す（design D1）。
+- [x] 1.1 `crates/installer/src/commands.rs` の `update_directory_acl_command` から更新係の項目と引数 `updater_registered` を外す（design D1）。
   `crates/installer/src/main.rs` の 2 つの呼び出し（初回と `update_install_attempt`）から `service_exists(..)` の引数を外す（引数を外すと `main.rs` が組めなくなるので同じ項目で直す。review/spec.md R2）。
   `updater_cleanup_commands(layout, update_dir_is_real, updater_registered)` を足す: 2 つとも真のときだけ `icacls <状態の置き場>\update /remove:g *<更新係の SID> /L` の 1 本を返し、それ以外は空（design D2（仮）。`/T` を付けない）。
   `crates/installer/src/lib.rs` の `st58_update_directory_acl_names_updater_only_when_registered` を、次の試験に置き換える:
@@ -35,7 +35,7 @@
   検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-setup ch44_ && test "$(cargo test -p ashiato-setup ch44_ -- --list 2>/dev/null | grep -c ": test$")" -ge 2'` rc=0
   検証: `cargo clippy -p ashiato-setup --all-targets --target x86_64-pc-windows-gnu -- -D warnings` rc=0
   検証: `bash -c 'grep -n "pub fn update_directory_acl_command(layout: &Layout) -> SetupCommand" crates/installer/src/commands.rs'` rc=0（付ける命令が更新係の登録を引数に取らない）
-- [ ] 1.2 `crates/installer/src/main.rs` に関数 `remove_updater_from_update_directory(layout, trace)` を置く。更新の置き場が本物のフォルダか（`symlink_metadata` で、`ensure_real_directory` と同じ見方）と `service_exists(layout.updater_service)` を読んで
+- [x] 1.2 `crates/installer/src/main.rs` に関数 `remove_updater_from_update_directory(layout, trace)` を置く。更新の置き場が本物のフォルダか（`symlink_metadata` で、`ensure_real_directory` と同じ見方）と `service_exists(layout.updater_service)` を読んで
   `commands::updater_cleanup_commands` を `run_all` で走らせる。design D2（仮）の 3 か所で呼ぶ: 初めてのインストールの `update_directory_acl_command` の直後、
   `update_install_attempt` の `update_directory_acl_command` の直後、【Q1】`if !fresh` の分岐の更新係の登録と権限（`updater_acl_commands`）の後（`setup_updater` が偽でも呼ぶ）。
   検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-setup'` rc=0（既存の試験が通る）
