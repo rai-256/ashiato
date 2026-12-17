@@ -55,6 +55,7 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
 - kind: technical
 - 提案: 引数の主体を数で固める（例: `command.args` のうち `*S-1-5-` で始まるものが `*{updater}` の 1 つだけ、または `command.args == [<update>, "/remove:g", "*{updater}", "/L"]` と全体を比べる）。名前の否定は SID で書き直す
 - 処置: fixed 1.1 —— `ch44_updater_cleanup_removes_only_updater_from_update_directory`（crates/installer/src/lib.rs）で引数の全体を `[<state_dir>\update, "/remove:g", "*<更新係の SID>", "/L"]` と比べ、`*S-1-5-` で始まる引数が更新係の SID の 1 つだけであること・サーバと DB の SID が無いことを見る（名前の否定を SID に替えた）。消す命令にサーバの SID を足した複製で `cargo test -p ashiato-setup ch44_` が FAILED になることを確かめた
+- 判定: ADDRESSED（re-review 1 @96dc0f5f53ce20380a555bd3dc13030414337406）
 
 ## R2. 走らせた後の観測が空でも「更新係の項目が無い」として通る（icacls の失敗と区別しない）
 - 成果物: tools/release/update-apply-install.sh:419-427（`assert_scenario_result` の 2 つの場面）/ :722-724（`state-acl-after:` の観測）/ :186（`windows_icacls` が stderr を捨てる）
@@ -68,6 +69,7 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
 - kind: technical
 - 提案: 後の観測は grep で絞る前に icacls の rc（`PIPESTATUS[0]`）を trace に残し、判定で 0 を求める。あわせて、絞らない出力に `C:\ProgramData\ashiato\update` の行があること（読んだ範囲に更新の置き場が入っていること）を見る
 - 処置: fixed 3.1 —— tools/release/update-apply-install.sh の後の観測で、`icacls C:\ProgramData\ashiato /T /C` の絞る前の出力を変数に取り、rc（`state-acl-after-rc=`）と更新の置き場の行の有無（`state-acl-after-update=present|absent`）を trace に残してから更新係の行を絞る。`assert_scenario_result` は rc=0 と present を、更新係の行の判定より前に求める。自己試験に「rc=5」「更新の置き場が absent」「rc の記録が無い」の 3 つの trace を足し、それぞれその理由で落ちることを見る（判定の 2 行を消すと自己試験が NG）
+- 判定: ADDRESSED（re-review 1 @96dc0f5f53ce20380a555bd3dc13030414337406）
 
 ## R3. 判定の 1 行（update-check-install.sh:250）は、icacls が何も出さずに失敗しても緑になる（CH43 の持ち物）
 - 成果物: tools/release/update-check-install.sh:250 / docs/changes/CH43.md の「壊してはいけないもの」
@@ -154,3 +156,11 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 3.1 —— R2 と同じ直し。後の観測の icacls の rc と、出力に更新の置き場の行があるかを trace に残し、`assert_scenario_result` が rc=0 と present を求める（空の出力は present にならず落ちる）。stub（何も出さず rc=5）で観測を走らせると `state-acl-after-rc=5`・`state-acl-after-update=absent` が残ることを確かめた
+- 判定: ADDRESSED（re-review 1 @96dc0f5f53ce20380a555bd3dc13030414337406）
+
+## settle_review（re-review 1 @96dc0f5）: 処置の直しが新しく壊したもの
+
+## R6. 後の観測に /C を足したが、icacls は失敗したファイルがあると /C 付きでも rc≠0 を返すと思われる（未実行）。その場合、/T の歩きの途中でファイルが消える競合では state-acl-after-rc=0 を求める判定が落ちる。偽の緑ではなく偽の赤の側に倒れるので、今回は変えなくてよい。
+- 成果物: tools/release/update-apply-install.sh
+- 根拠: tools/release/update-apply-install.sh:719（re-review 1 の New Breakage。Minor）
+- kind: technical
