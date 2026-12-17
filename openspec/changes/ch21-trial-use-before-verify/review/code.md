@@ -1268,3 +1268,13 @@ Task 15 の 4 つの Scenario（spec.md:319-337）は、試験（verify-batch.sh
 既知の残り（design D6・D32・「残るもの」に書いてあり、新しい指摘にはしない）は 3 つ。席は `$ANDROID_HOME/platform-tools/adb` の絶対パスか 5037 番で本人の実機に届きうる。Sandbox の中の管理者はファイアウォールの規則を外せる。網に掛からない私的な語は題に残りうる
 
 指摘なし
+
+## /code-review（ab25d0f..53bfbbe）
+
+見た: Claude Code の組み込みの `/code-review`（1 件）。写しは scripts/code_review_record.py
+
+## R76. If the verify batch is cancelled from outside, the trial-use seat keeps running for up to about 2.7 hours, along with the Sandbox or emulator it started. GNU `timeout` without `--foreground` moves itself into its own process group, and the Python supervisor starts verify-batch in a new session. A TERM, Ctrl-C or killpg aimed at verify-prep.sh's group therefore reaches neither of them, and verify-prep has no trap that forwards the signal. The comment says the outer TERM reaches the supervisor, but nothing delivers it. Fix: install a TERM/INT/HUP trap in verify-prep.sh that signals the timeout/python PID (run it in the background and `wait`), or use `timeout --foreground` so it stays in the caller's process group.
+- 成果物: tools/verify-prep.sh:161
+- 根拠: harness2's verify_batch.sh runs `./tools/verify-prep.sh <tag>`. The operator cancels hx or the graph kills the step, and SIGTERM/SIGINT goes to the foreground process group. verify-prep.sh dies, but `timeout 9960 python3 …` sits in its own pgid and is never signalled. verify-batch.sh, tsukau.py, the env-hook stack, the Sandbox or emulator, and the `claude -p` seat keep running until the 9,960-second limit, and they may collide with the next batch's Sandbox or AVD.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
