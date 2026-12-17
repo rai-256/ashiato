@@ -249,3 +249,23 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
 - 提案: 先頭で `cd "$(git rev-parse --show-toplevel)" || exit 1` する。merge 前に直さなくてもよい
 - 処置: fixed 4.2 —— 再現した（根に範囲の外のファイル `zz-r13.txt` を置き、`crates/` から元の台本を呼ぶと `OK: 触ったファイルは範囲の中` で rc=0）。`check-scope.sh` の先頭で `cd "$(git rev-parse --show-toplevel)" || exit 1` するようにした。直した台本は同じ条件で `zz-r13.txt` / `範囲の外に触れた` で rc=1、置かなければ `crates/` からも根からも OK。`scripts/verify-run 4.2` は PASS
 - 判定: ADDRESSED（re-review 4 @d09734a41f45994204d67d67a7a94536eadba2da）
+
+---
+
+# 手 7（machine-corrections: provisional_review。2026-12-17）
+
+申告: 機械が承認した訂正 1 件（4.2。旧 `bash -c '…grep -vE…'` → 新 `./openspec/changes/ch44-updater-no-state-read/check-scope.sh`）
+
+| 訂正 | 壊したもの | 新コマンドの結果 | 実測 |
+|---|---|---|---|
+| 4.2 2026-12-17T09:58:09+00:00 | crates/server/src/lib.rs の末尾に 1 行 | rc=1、`crates/server/src/lib.rs` / `範囲の外に触れた`（`crates/` から呼んでも rc=1） | 一致（落ちた） |
+| 同上 | 未追跡の docs/handoff/zz-hand7.md | rc=1、`docs/handoff/zz-hand7.md` / `範囲の外に触れた` | 一致（許可は docs/handoff/CH43.md の 1 件だけで、`docs/handoff/` 全体へは広がっていない） |
+
+- 壊す前の木では rc=0（`OK: 触ったファイルは範囲の中`）。戻した後の `git status --porcelain` と `git diff` は壊す前と同じ（どちらも空）
+- 旧と新の許可の正規表現の差は `docs/handoff/CH43\.md` の 1 項だけ（plan-corrections.md の記録と台本の本文を突き合わせた）。ほかに、根へ `cd` する 1 行が足されており、比べる範囲は狭まらず根に揃う側に変わっている
+- 指摘なし（`落ちなかった` の訂正は無い）
+
+## code-verify の結論
+- 結論: 申告と実測が一致（手 7 の訂正 4.2 は、範囲の外に触れると新しいコマンドが rc=1 で落ちる。指摘 0 件）
+- 確かめた範囲: 手 7 のみ —— `plan_fix.py pending` の 1 件（4.2）について、範囲の外の追跡済みファイルの変更と `docs/handoff/` 下の未追跡ファイルの 2 通りで壊し、新しいコマンドを根と `crates/` から走らせて rc と出力を写し、元に戻したことを git status / git diff で確かめた
+- 見ていない範囲: 手 1〜6（この呼ばれ方では対象外）。merge-base を取る `origin/main` が最新かどうか（fetch はしていない）
