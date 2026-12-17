@@ -133,3 +133,19 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
 指摘なし
 
 範囲外: `update_install_attempt` は `update_root` を作った後に `ensure_real_directory` を通さず `icacls` をかける（main.rs:1812-1813。差分の前から。ジャンクションなら行き先に ACL が付く。この差分の消す命令はリンクなら何もしないので新しい経路ではない）
+
+## /code-review（3332fb4..b096857）
+
+見た: Claude Code の組み込みの `/code-review`（2 件）。写しは scripts/code_review_record.py
+
+## R4. The negative check can still pass when the updater line is present. `windows_icacls ... /T | grep -Fi ... >/dev/null` runs under `set -euo pipefail`, so a non-zero exit from icacls becomes the pipeline's status even when grep matched, and the leading `!` then turns that into success. Fix: capture the output first (`acl="$(windows_icacls 'C:\ProgramData\ashiato' /T || true)"`) and grep the captured string, so the icacls exit code cannot hide a match.
+- 成果物: tools/release/update-check-install.sh:250
+- 根拠: While `/T` walks the live state folder, Postgres or log rotation deletes a file. icacls prints 'Failed processing 1 files' and exits 1 (the race CH44 D4 is meant to close), yet it still printed `NT SERVICE\ashiato-updater:(OI)(CI)(RX)` for `update`. grep exits 0, pipefail reports 1, `!` makes it 0, and the check passes even though the updater ACE is still there.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R5. The after-run check passes when icacls produced nothing. `state-acl-after` is filled from `windows_icacls ... /T | grep ... || true`, so an empty or failed icacls run still writes the header and footer lines. That makes `[[ -n "$stale_after" ]]` true, the updater grep finds nothing, and the scenario is green without having observed anything. Fix: record the icacls exit code and output size separately, and fail in `assert_scenario_result` when the after-run `/T` listing is empty or icacls failed, the same way the before-run setup refuses a vacuous green.
+- 成果物: tools/release/update-apply-install.sh:723
+- 根拠: After the second installer run, `icacls C:\ProgramData\ashiato /T` fails (exit code non-zero, stdout empty, with stderr sent to /dev/null by windows_icacls). The trace gets `state-acl-after:` and `state-acl-after-end` with nothing between them, and both new scenarios pass even if the updater ACE was never removed.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
