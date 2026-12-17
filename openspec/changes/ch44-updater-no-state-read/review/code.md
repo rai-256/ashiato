@@ -73,6 +73,7 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
 - 判定: ADDRESSED（re-review 1 @96dc0f5f53ce20380a555bd3dc13030414337406）
 - 判定: ADDRESSED（re-review 2 @debe22879169ec984477a144388f7ee4ed6bac46）
 - 判定: ADDRESSED（re-review 3 @7a416c2ce1f645de804e07ccc06579a6e01f71a2）
+- 判定: ADDRESSED（re-review 4 @d09734a41f45994204d67d67a7a94536eadba2da）
 
 ## R3. 判定の 1 行（update-check-install.sh:250）は、icacls が何も出さずに失敗しても緑になる（CH43 の持ち物）
 - 成果物: tools/release/update-check-install.sh:250 / docs/changes/CH43.md の「壊してはいけないもの」
@@ -162,6 +163,7 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
 - 判定: ADDRESSED（re-review 1 @96dc0f5f53ce20380a555bd3dc13030414337406）
 - 判定: ADDRESSED（re-review 2 @debe22879169ec984477a144388f7ee4ed6bac46）
 - 判定: ADDRESSED（re-review 3 @7a416c2ce1f645de804e07ccc06579a6e01f71a2）
+- 判定: ADDRESSED（re-review 4 @d09734a41f45994204d67d67a7a94536eadba2da）
 
 ## settle_review（re-review 1 @96dc0f5）: 処置の直しが新しく壊したもの
 
@@ -172,6 +174,7 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
 - 処置: fixed 3.1 —— 本物の Windows では未実行のため「/C 付きでも rc≠0」は反証できず、偽の赤の側でも CI を不安定にするので直した。後の観測を `observe_state_acl_after`（tools/release/update-apply-install.sh）に切り出し、icacls の rc≠0 のときだけ最大 3 回まで読み直す（途中でファイルが消える競合は次の読みで rc=0 になる）。trace に `state-acl-after-attempts=<回>` を残し、3 回とも rc≠0 なら最後の rc を残して従来どおり `state-acl-after-rc=0` の判定で落とす（偽の緑にはしない）。自己試験に「1 回目だけ rc=5 → 2 回目で rc=0・present」「ずっと rc=5 → 3 回で止まり rc=5 が残り、判定が『読めない』で落ちる」を足した。読み直しを 1 回にする・rc=0 で抜けないようにする複製で、自己試験がそれぞれ NG になることを確かめた
 - 判定: ADDRESSED（re-review 2 @debe22879169ec984477a144388f7ee4ed6bac46）
 - 判定: ADDRESSED（re-review 3 @7a416c2ce1f645de804e07ccc06579a6e01f71a2）
+- 判定: ADDRESSED（re-review 4 @d09734a41f45994204d67d67a7a94536eadba2da）
 
 ## final review（3332fb4..a22372b）
 
@@ -187,6 +190,7 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
 - 提案: :592 の場所を `'C:\ProgramData\ashiato'`（1 つ。update-check-install.sh:250 と同じ形）にするか、:598 の判定を形に依らないもの（例 `grep -Eqi 'ProgramData\\+ashiato\\+update'`）にする。あわせて自己試験の stub に、渡された `$1` を行の頭に付けて出させる。そうすれば、呼び出しと判定で形が食い違えば自己試験が落ちる
 - 処置: fixed 3.1 —— 再現した（後の観測の自己試験の stub を、渡された `$1` を行の頭に付けて出す形にし、呼び出しをバックスラッシュ 2 つのままにした複製で `--self-test` が `NG: 読み直した観測に更新の置き場が入っていない` になる）。tools/release/update-apply-install.sh の `observe_state_acl_after` の呼び出しを `'C:\ProgramData\ashiato'`（1 つ。判定の字面・update-check-install.sh と同じ形）にし、自己試験の stub を `$1` を行の頭に付けて出すように替えた。今の木で自己試験は OK、呼び出しを 2 つに戻した複製では上の NG で落ちる（呼び出しと判定の字面の食い違いを自己試験が捕まえる）
 - 判定: ADDRESSED（re-review 3 @7a416c2ce1f645de804e07ccc06579a6e01f71a2）
+- 判定: ADDRESSED（re-review 4 @d09734a41f45994204d67d67a7a94536eadba2da）
 
 ## R8. tasks 4.2 の範囲の検査が、今の HEAD では rc=1 になる（`docs/handoff/CH43.md` が許可の一覧の外）
 - 成果物: openspec/changes/ch44-updater-no-state-read/tasks.md（4.2 の検証と Global Constraints の「触ってよいのは」）/ docs/handoff/CH43.md
@@ -204,6 +208,7 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
 - 提案: :416 と同じく、rc と stderr を trace に残す形にそろえる。merge 前に直さなくてもよい
 - 処置: fixed 3.1 —— tools/release/update-apply-install.sh の更新係の項目の場面の最後の更新の置き場の権限の確かめを、:416 と同じく `icacls.exe … 2>&1 | tr -d '\r'; echo "icacls-rc=${PIPESTATUS[0]}"` の形にそろえた（標準エラーと rc が assert_update_acl の die の trace に残る）。場所もバックスラッシュ 1 つにした。`--self-test` は OK
 - 判定: ADDRESSED（re-review 3 @7a416c2ce1f645de804e07ccc06579a6e01f71a2）
+- 判定: ADDRESSED（re-review 4 @d09734a41f45994204d67d67a7a94536eadba2da）
 
 ## R10. `ch44_update_directory_acl_never_names_updater` の末尾の `assert_ne!(dev.updater_service, release.updater_service)` は Layout の定数を見ているだけ（Minor。Task 1 F2 の残り）
 - 成果物: crates/installer/src/lib.rs（`ch44_update_directory_acl_never_names_updater`）
@@ -227,6 +232,7 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
 - kind: technical
 - 提案: 1 行目の頭から渡した場所を外す（`tools/release/install-check.sh:187` の `acl_lines` が同じことをしている）か、主体を `:(` で切る（`principal="${line%%:(*}"`。今の正規表現 `(^|\\)Administrators$` などはパスが前に付いても当たる）。あわせて自己試験に「本物の形で、4 項目だけ、1 行目にパス（バックスラッシュ 1 つと 2 つの両方）が付く」入力を合格側として足し、4 つのどれを先頭にしても PASS することを見る
 - 処置: fixed 3.1 —— 再現した（`assert_update_acl` を抜き出し、1 行目に場所（バックスラッシュ 1 つと 2 つ）が付く本物の形の 4 項目を、4 つのどれを先頭にしても渡す → 8 通りとも NG。Administrators / SYSTEM が先頭なら「書き権限がある: C」、server / db なら server-read=0 / db-read=0）。tools/release/update-apply-install.sh の `assert_update_acl` を、主体と権限を `:(` で分け、1 行目の頭の場所（ドライブから始まる空白の無い字面）を外す形にした。自己試験に、その 8 通りを合格側として足し、場所の直後が `\` の付かない `Administrators` の入力も合格側に足した（場所を外す処理を守る）。今の木で 8 通りとも PASS・`--self-test` は OK。複製で分け方を元の `${line%%:*}` に戻すと `NG: 場所の付いた 1 行目の主体を取りこぼした`、場所を外す行を消すと `NG: 場所の直後の主体（Administrators）を場所ごと読んだ` で落ちる。Windows の本物の icacls では未実行（tasks 5.1）
+- 判定: ADDRESSED（re-review 4 @d09734a41f45994204d67d67a7a94536eadba2da）
 
 ## R12. 前準備と trace の観測に、バックスラッシュ 2 つの場所がまだ残る（Minor）
 - 成果物: tools/release/update-apply-install.sh:636・:637・:750
@@ -234,6 +240,7 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
 - kind: technical
 - 提案: 1 つの形にそろえる。merge 前に直さなくてもよい
 - 処置: fixed 3.1 —— tools/release/update-apply-install.sh の前準備の `/grant`・`/T` の確かめ、trace に出す `windows_icacls` の 3 か所を、バックスラッシュ 1 つ（`'C:\ProgramData\ashiato\update'` / `'C:\ProgramData\ashiato'`）にそろえた。更新係の項目の場面の中の場所はすべて 1 つの形。`bash -n`・`--self-test` は OK
+- 判定: ADDRESSED（re-review 4 @d09734a41f45994204d67d67a7a94536eadba2da）
 
 ## R13. `check-scope.sh` は repo の根から走らせる前提で、別のフォルダから呼ぶと比べる範囲が狭まって緑になりうる（Minor）
 - 成果物: openspec/changes/ch44-updater-no-state-read/check-scope.sh:6
@@ -241,3 +248,4 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
 - kind: technical
 - 提案: 先頭で `cd "$(git rev-parse --show-toplevel)" || exit 1` する。merge 前に直さなくてもよい
 - 処置: fixed 4.2 —— 再現した（根に範囲の外のファイル `zz-r13.txt` を置き、`crates/` から元の台本を呼ぶと `OK: 触ったファイルは範囲の中` で rc=0）。`check-scope.sh` の先頭で `cd "$(git rev-parse --show-toplevel)" || exit 1` するようにした。直した台本は同じ条件で `zz-r13.txt` / `範囲の外に触れた` で rc=1、置かなければ `crates/` からも根からも OK。`scripts/verify-run 4.2` は PASS
+- 判定: ADDRESSED（re-review 4 @d09734a41f45994204d67d67a7a94536eadba2da）
