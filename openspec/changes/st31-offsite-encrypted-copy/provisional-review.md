@@ -82,3 +82,14 @@
   条件 2: `--replace` を断らない本体（spec distribution:11 の流れに合わせる）は、費用が「替えた後の最初の回に完全を取る」だけで、範囲も要件も越えない。前の鍵の組は、`keep_latest`（`plan.rs:418-423`）により新しい鍵の完全ができるまで最新の鎖として残る。新しい鍵の回が取れない間に 30 日で消えることも無いので、`--replace` そのものでは `discarded` は起きない。否は、上の `enter` の部分に限る。
   条件 4: `rests_on` は D5・D6・D22 だけ。実際には次に依っている: D4（鍵の引き継ぎと `key.json` の書き方。上の検算の土台）、D3・D24（保管庫を替えると前の保管庫が控えから外れる）、ST30 の保持の `keep_latest`（前の鍵の組が新しい完全の前に消えないこと）、review R100 の受け入れ（前の紙を受ける）。
   A として返すときは、「`key.json` が無い回の `enter` に、確かめられない紙・前の紙を受けるか」と「受けた後に正しい紙へ戻す口を持つか」を対にして問う。
+
+## D27
+- 判定: 確か
+- 根拠: 条件 1: 失うものは見つからなかった。
+  - 部品の側に残すべき表示が無い: cargo の registry の `io_tee-0.1.1/` には `Cargo.toml`・`Cargo.toml.orig`・`README.md`・`src` しか無く、許諾のファイルも NOTICE も無い。`Cargo.toml` に `authors` も無い（`license = "MIT OR Apache-2.0"` だけ）。`src`・README にも著作権の行は無い（`grep -rn Copyright`）。Apache-2.0 で配るときに求められるのは、全文を添えることと、部品が持つ表示・NOTICE を残すことだけ。残すものが無いので、一覧の項は部品が持つものを全部載せている（`uncaptured` ではない）。同じ入力から組み直せば同じ項になる。
+  - 外に出るもの: PR の CI（`package-linux`）が一覧を外に出すのは ST53 D19 の確かめ（archive/2026-11-09-st53-license-bundle/provisional-review.md の D19）と同じ。出る項は `License: MIT OR Apache-2.0` の行と `Elected: Apache-2.0`、Apache-2.0 の全文で、選べる許諾のうち一方を選ぶのは配る側に許されている。反転条件（法務の確かめで MIT の表示が要ると分かる）に当たっても、io_tee の表示はどの出所にも無く、添えられるものは無い。採れる手は部品を替えることだけで、それは次の版で済む。落とす側を選んでも `age` が組めず、もう出た写しが良くなるわけではない。この決定で増える `exported` は無い。
+  - 広がらない: 表は名前と版の組で引く（`tools/release/notices.sh` の `rust_election`）。表に無い部品と版の違う部品は、ST53 D19 のとおり落ちる。選ぶ式が式の OR の選択肢でなければ（AND を含む式も）落ちる（`or_alternative`）。`HOLDER_EXEMPT` は `Apache-2.0` のままで、`! holder_exempt 'MIT OR Apache-2.0'` の自己試験も残っている。`bash tools/release/notices.sh --self-test` → rc=0（新しい Scenario「…選ぶ表に免除の式があればその全文だけで通り、表に無いか選択肢の外なら落ちる」を含む）。
+  - 本物で組んだ: `tools/release/notices.sh server <tmp>` → rc=0。io_tee の項は `License: MIT OR Apache-2.0`／`Elected: Apache-2.0（…）`／Apache License の全文になった。`Elected` の行はこの 1 件だけ。足した MIT の全文で通る `bech32 0.9.1`・`cookie-factory 0.3.3` は、どちらも `Copyright: Clark Moody`・`Copyright: Geoffroy Couprie …; Pierre Chifflier …` を添えている（`authors` から。作文していない）。io_tee を連れてくるのは `age-core` ← `age` で、使う側は `ashiato-server` と `ashiato-setup`（`cargo tree -i io_tee -e normal --workspace`）。どちらも同じ `emit_rust` を通る。
+  条件 2: 費用は表の 1 ファイル（1 行）と `notices.sh` の 2 関数と自己試験の段、`texts/MIT.txt` で、範囲を越えない。spec の IF（specs/distribution/spec.md:5001「許諾の全文も著作権の表示も見つからない部品があれば落とす」）は、io_tee に全文があるので文面どおりで、本文は変えない。:4995 の「許諾の全文と著作権の表示を書く」は、表示を持たない部品では ST53 D19 の jsr305 と同じ読み方になる。
+  条件 3: `follows` は無い。
+  条件 4: `rests_on` は D5（`age` を足したこと）だけ。挙がっていない土台は 2 つで、どちらも動かない。(a) ST53 D19（仮）: 作者の無い部品を既定で落とす規則。ST53 の provisional-review.md の D19 で「確か」になっている。(b) ST53 D7: 選べる 2 つの部品は表でどちらを選んだかを書いて通す。これは Q12 の本人の答え（AND で読む）に付いた本文で、仮の D ではない。D27 はこれを Rust に移しただけで、向きは同じ。`rests_on` に ST53 D19 と ST53 D7 を書いておくと、D19 の反転条件（Apache-2.0 にも表示が要る）が効いたときに、この表も一緒に空にする手掛かりになる（判定は変えない）。
