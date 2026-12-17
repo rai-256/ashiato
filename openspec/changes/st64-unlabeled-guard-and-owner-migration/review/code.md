@@ -49,6 +49,7 @@
 - 処置: fixed 10.2
 - 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 - 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
+- 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 
 ## R2. 端末の時計が進んでいると、届かなくなった後も `追いついた` が出続け、手順書どおりに携帯を消すと未送信が戻らない
 - 成果物: crates/server/src/lib.rs:822-848 / docs/owner-migration.md §4
@@ -70,6 +71,7 @@
 - 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 - 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
 - 判定: ADDRESSED（re-review 3 @c0a669f4c227456b00331160d63909dd9edd0b38）
+- 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 
 ## R4. `label-guard-install.sh` は、Scenario 4 件の THEN を観測していない（網に繋がない・別の番号・何も書かない・どの起動の引数でも）
 - 成果物: tools/release/label-guard-install.sh:116-121,131,160-170 / .github/workflows/ci.yml:856-866
@@ -85,6 +87,7 @@
 - 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 - 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
 - 判定: ADDRESSED（re-review 3 @c0a669f4c227456b00331160d63909dd9edd0b38）
+- 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 
 ## R5. PC の収集アプリの「署名ファイルが通れば、いつもどおり収集を始める」は、収集を始めたことを観測していない
 - 成果物: crates/collector-windows/tests/st64_label_guard.rs:186-199 / crates/collector-windows/src/main.rs:16
@@ -93,6 +96,7 @@
 - 提案: 署名ファイルが通る場合に、収集の始まりの印（ログの行・未送信の置き場ができる・送り先への要求）を見る。印の無い起動（`--config-from-env` 無し）の 1 本を足す
 - 処置: fixed 7.1
 - 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
+- 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 
 ## R6. PC の収集アプリの守りは置き場を字面で比べるので、`..` を含む置き場の指定や `LOCALAPPDATA` の無い起動で外れる
 - 成果物: crates/collector-windows/src/label_guard.rs:10-13 / crates/collector-windows/src/main.rs:92-110
@@ -101,6 +105,7 @@
 - 提案: 比べる前に両方を正規化する（Windows では `std::fs::canonicalize` か、`..` を解いて大文字小文字を区別しない比較）。`LOCALAPPDATA` が読めない正式版は止まる側に倒す。`..` を含む指定の試験を足す
 - 処置: fixed 7.1
 - 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
+- 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 
 ## R7. `check-guards.sh workflows` は `toJSON(secrets)` を見逃し、PC の署名の鍵が取り下げの手順にも渡る形を通す
 - 成果物: tools/release/check-guards.sh:567-578 / .github/workflows/label.yml
@@ -109,6 +114,7 @@
 - 提案: 全部の workflow で `toJSON(secrets)` と `secrets: inherit` を落とす植え付けを `--self-test` に足し、検査に加える
 - 処置: fixed 3.1
 - 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
+- 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 
 ## R8. 携帯の入れ直しの予行の `--self-test` は、実地の判定を何も試していない（1 分・5 分・重なりの閾値を消しても緑）
 - 成果物: tools/android-st64-reinstall.sh:26-52,157-158,272 / tasks.md 13.1
@@ -119,6 +125,7 @@
 - 処置: fixed 13.1
 - 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 - 判定: ADDRESSED（re-review 3 @c0a669f4c227456b00331160d63909dd9edd0b38）
+- 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 
 ## R9. 共有の署名の材料の「番号違い」「SHA-256 違い」は署名も壊れており、番号と SHA-256 の比較を独立に固定していない
 - 成果物: docs/contracts/label-sig-vectors.json / tools/release/label-key.sh:73-95
@@ -128,6 +135,7 @@
 - 処置: fixed 2.1
 - 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 - 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
+- 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 
 ## R10. インストーラの `last-received` の試験は、昇格の命令を見ていない
 - 成果物: crates/installer/src/main.rs:4446-4453（`st64_setup_last_received_builds_server_command`）/ main.rs:3862-3864
@@ -137,6 +145,7 @@
 - 処置: fixed 10.2
 - 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 - 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
+- 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 
 ## code-verify の結論
 - 結論: 不一致（10 件。R1〜R10）。申告の検証コマンドは全部 rc=0 で通るが、Scenario の主張や本人の決定を観測していないもの（R1・R4・R5・R7〜R10）と、隙間（R2 は消した記録を復元できない型、R3 は手順書の 1 段目が本人のサーバで走らない、R6 は守りが外れる置き場の指定）がある
@@ -241,6 +250,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 処置: fixed 5.1
 - 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
 - 判定: ADDRESSED（re-review 3 @c0a669f4c227456b00331160d63909dd9edd0b38）
+- 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 
 ## R20. `label-embed-check.sh` は CI の配布物の zip を、使い捨ての鍵も信じる組み立てで上書きし、それが下書きのリリースまで流れる（Task 4 F20・F10。CI の赤では捕まらない）
 - 成果物: tools/release/label-embed-check.sh, crates/collector-windows/build.rs, crates/installer/build.rs
@@ -249,6 +259,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 提案: 2 つの zip を `$work` へ写し、差し替え・署名・起動は写しで行う。self-test に「入力の置き場の zip の SHA-256 が前後で変わらない」ことの確かめを足す。`STAMP_SOURCES` と `INPUTS` に `tools/release/label-keys` を足す
 - 処置: fixed 4.1
 - 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
+- 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 
 ## R21. `label-embed-check.sh` が Windows に無い `/usr/bin/zip` を名前で呼んでおり、package-windows が赤になる（Task 4 F21）
 - 成果物: tools/release/label-embed-check.sh, tools/release/label-key.sh
@@ -257,6 +268,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 提案: zip の組み直しは build.sh と同じく PowerShell に寄せる（R20 の写しに対して行う）。`zipinfo -1` は `unzip -Z1` に替える。`strings` は Windows の runner で動く形（grep -c の生の比べなど）にするか、在ることを確かめる
 - 処置: fixed 4.1
 - 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
+- 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 
 ## R22. `label-embed-check.sh --self-test` の否定の段は、どの理由で落ちても合格になり、「別の鍵を通したら止める」判定を一度も通らない（Task 4 F14・F18）
 - 成果物: tools/release/label-embed-check.sh
@@ -265,6 +277,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 提案: 否定の例では die の理由の文を照らし、肯定の起動を通ったうえで別の鍵の段で止まる組み合わせを作る。127 行の die を外すと self-test が落ちることを確かめる
 - 処置: fixed 4.1
 - 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
+- 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 
 ## R23. インストーラの repair の試験は `should_check` しか見ず、秘密を作り直す前に止まることを固定していない（D26）
 - 成果物: crates/installer/src/lib.rs, crates/installer/src/main.rs
@@ -281,6 +294,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 提案: `max(event_time)`（と同じ行の `ingest_time` が要るなら `DISTINCT ON` か `ORDER BY … LIMIT 1` の側副問い合わせ）にする
 - 処置: fixed 10.2
 - 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
+- 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 
 ## R25. 小さな残り（package.sh の秘密の鍵の後始末・インストーラの SHA-256 の失敗の文言・手順書の検査の `$TMPDIR`）
 - 成果物: tools/release/package.sh, crates/installer/src/main.rs, tools/check-owner-migration-doc.sh
@@ -307,6 +321,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 提案: soak のサーバは配る形の zip に戻し、収集アプリだけ試験の zip にして、`use_test_label_key_for "$collector_zip"` で鍵を渡す。こうすれば、配る形の更新係が本当に問い合わせに成功したかの観測も残る。self-test には、更新係の記録に `no_destination` があると落ちる例を足す。D8 の表の読み方も tasks 5.1 にそろえる
 - 処置: fixed 5.1
 - 判定: ADDRESSED（re-review 3 @c0a669f4c227456b00331160d63909dd9edd0b38）
+- 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 
 ## R27. 文書は「起動せず／前の版のままにしてください」と利用者に指示しているが、実際は収集アプリが自分で起動を拒み、前の版に戻す手順も抜けている（Task 11 F11 の残り）
 - 成果物: docs/collector-setup.md, docs/owner-migration.md
@@ -323,6 +338,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 提案: `adb install -r` の出力に `INSTALL_FAILED_UPDATE_INCOMPATIBLE` があることを確かめる。今の head で `scripts/verify-run 13.1` を走らせ直す
 - 処置: fixed 13.1
 - 判定: ADDRESSED（re-review 3 @c0a669f4c227456b00331160d63909dd9edd0b38）
+- 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 
 ## R29. 小さな残り（record-env の警告の重複と未検証・移行の凍結の否定の試験・件数合わせの試験・使わない鍵の生成）
 - 成果物: tools/record-env.sh, tools/check-released-migrations.sh, crates/collector-windows/tests/st58_pc_update.rs
@@ -331,3 +347,10 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 提案: (1) 署名の用意の失敗は別の警告で返す。録画の置き場では守りが掛からないことを注記する。(2) 否定の試験で、落ちた理由の文を照らす。(3) 中身の無い試験は消すか、意味のある主張に直す。使わない鍵は作らない
 - 処置: fixed 5.1
 - 判定: ADDRESSED（re-review 3 @c0a669f4c227456b00331160d63909dd9edd0b38）
+
+## settle_review（re-review 4 @e4293fc）: 処置の直しが新しく壊したもの
+
+## R30. 直しの報告が見出し 1 行だけで、覆う試験の名前も出力も無い。コードは各指摘の欠陥を直しているが、実装者が試験を走らせた証跡は読めない。
+- 成果物: .superpowers/sdd/st64-settle/report.md
+- 根拠: .superpowers/sdd/st64-settle/report.md:1（re-review 4 の New Breakage。Minor）
+- kind: technical
