@@ -1308,9 +1308,10 @@ pub fn update_history_replay_command(program: &Path, pending: &Path) -> SetupCom
 }
 
 /// 更新の置き場の ACL。サービス SID は登録済みのサービスでないと `icacls` が名前解決できない
-/// （1332）ので、サーバのサービスを登録した後に呼び、更新係は登録済みのときだけ ACE を付ける。
-pub fn update_directory_acl_command(layout: &Layout, updater_registered: bool) -> SetupCommand {
-    let mut args = vec![
+/// （1332）ので、サーバのサービスを登録した後に呼ぶ。更新係は名指さない（更新係のプログラムは
+/// 状態の置き場を読まない。正典の「更新係のアカウントに、状態の置き場の読み書きを付けない」）。
+pub fn update_directory_acl_command(layout: &Layout) -> SetupCommand {
+    icacls([
         format!(r"{}\update", layout.state_dir),
         "/inheritance:r".into(),
         "/grant:r".into(),
@@ -1320,14 +1321,24 @@ pub fn update_directory_acl_command(layout: &Layout, updater_registered: bool) -
         // 仕様: サーバと DB のサービスのアカウントは読めるが書けない（distribution の「更新の途中の印」）。
         // DB のサービスはサーバより先に登録するので、ここでは名前解決できる
         format!("{}:(OI)(CI)RX", service_principal(layout.db_service)),
-    ];
-    if updater_registered {
-        args.push(format!(
-            "{}:(OI)(CI)RX",
-            service_principal(layout.updater_service)
-        ));
+    ])
+}
+
+/// 前の版が更新の置き場に付けた更新係の項目を消す。更新の置き場が本物のフォルダで、更新係が
+/// 登録されているときだけ（未登録のサービス SID は `icacls` が 1332 で落ちる）。`/T` は付けない。
+pub fn updater_cleanup_commands(
+    layout: &Layout,
+    update_dir_is_real: bool,
+    updater_registered: bool,
+) -> Vec<SetupCommand> {
+    if !(update_dir_is_real && updater_registered) {
+        return Vec::new();
     }
-    icacls(args)
+    vec![icacls([
+        format!(r"{}\update", layout.state_dir),
+        "/remove:g".into(),
+        service_principal(layout.updater_service),
+    ])]
 }
 
 /// 引数の値を読む（`parse_args` で形を確かめた後に使う）。
