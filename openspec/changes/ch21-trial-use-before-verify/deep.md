@@ -237,9 +237,12 @@
 
 ### Q-S3 [「確認バッチに入れた PR がスイッチを入れられない」まで求めるか]（R73）
 
-> 問いは `deep-questions-r4.json`（settle・第 4 回）。
+> 問いは `deep-questions-r4.json`（settle・第 4 回）。答えは `deep-answers-8.txt`。
 
-- 答え: (未回答)
+- 答え: 主張を守れる範囲に狭めて merge する
+- 補足: なし
+- 推奨と同じ案を本人が選んだ（`deep-answers-8.txt`。「harness2 に木の外での確かめを依頼してから merge する」は選ばれなかった）
+- 下流へ写すもの: spec の「確認バッチに入れた PR がスイッチを入れられないようにする」を「スイッチは本人のホームの `verify-batch.on` だけを見て、確認バッチの木の中の同じ名前のファイル・値と、木の中を指す symlink を読まない」に狭める（自己試験 prep6・prep8 が固定している範囲）。PR のコード（`cargo build` の build.rs・`npm ci` の install scripts・`tools/android-env.sh`・`gradlew`、`tools/verify-prep.sh` 自体の書き換え）が準備の中で本人のホームにスイッチを作りうることは、IMP-05 の残るリスクとして design（D41（仮）か Risks）と `docs/changes/CH21.md` の「壊してはいけないもの」に書く。harness2 への依頼は出さない。既定は呼ばない（Q-S1 の答え）は変わらない。R73 の処置は escalated → この答えで「主張を狭めて残るリスクに書く」に決まった
 - 何が起きたか: harness2 の `verify_batch.sh` は PR を merge した木へ入り、その木の `tools/verify-prep.sh` を走らせる。準備はスイッチ（`~/.local/state/ashiato2/tsukau/verify-batch.on`）を見る前に、木のコード（`cargo build` の build.rs・`npm ci` の install scripts・`tools/android-env.sh`・`gradlew`）を本人の `$HOME` で動かす。PR はそこでホームにスイッチを作れ、`verify-prep.sh` 自体も書き換えられる（code-verify が一時の木で再現）。木に同じ名前のファイルを置く・ホームに木の中を指す symlink を置く経路は、R73 の処置で閉じた（自己試験 prep6・prep8）
 - 分類: A（premise・loss: exported。スイッチが入ると席がホストで本人の `.env` や確認バッチの DB を読み、モデルへの入力として外へ出しうる。出たものは取り消せない）
 - 選択肢: (1) spec の主張を「木の中の同じ名前のファイル・値・それを指す symlink を読まない」に狭め、PR のコードがホストで動く経路でスイッチが入りうることを IMP-05 の残るリスクに書いて merge する。(2) harness2 に、確認バッチの木の外（main の checkout か手元）でスイッチを見て準備に渡す形を依頼し、入ってから merge する
