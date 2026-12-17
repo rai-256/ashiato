@@ -193,3 +193,21 @@ rest-server は `tools/st31-offsite-env.sh up`（`$TMPDIR/st31-offsite.env`）�
 - 再現: 直す前の `tools/release/restic.sh:54-55` は偽の zip の中身を `restic_0.18.1_windows_amd64.exe`、`:70` は保存先を `restic_0.18.1_windows_amd64.zip` と直に書いていた。`build.sh` の `bundle_restic` / `self_test_restic` は `restic.lock` の `version` から組む
 - 直し: `self_test` で `inner="restic_$(lock_value version)_windows_amd64.exe"` を組み、偽の zip の中身と、`fetch windows` の保存先の確かめ（`restic_$(lock_value version)_windows_amd64.zip`）を lock の版から作る。直後の `grep -n '0\.18' tools/release/restic.sh` は `:15` の 1 件だけ（`fetch` が lock の版と URL を受け入れる前の固定の検査。lock の版を上げると `die 'lock の版または URL が不正'` で大きな音を立てて落ちるので、黙ってずれることはない。今回は変えていない）
 - 走らせたもの: `tools/release/restic.sh --self-test` → `== Scenario: restic の指紋が違えば組まない` / `OK: restic の取得と指紋検査に成功`（rc=0）
+
+## settle（R102・R103。final review 3 回目の後）
+
+### R102 → fixed 7.1
+- 再現: `sender.rs` の `attempt` の失敗の枝は停止の旗を見ずに `failing`・`sending=None`・`last_failure` を書いていた（下の試験で、直しを外すと `left: "failing"` で落ちることを確かめた）。
+- 変えたもの: `crates/server/src/offsite/sender.rs` の `attempt` の失敗の枝の先頭で `self.config.stop.is_requested()` を見て、立っていれば `failing` も `last_failure` も書かず、`warn!("拠点外へ送れない")` も出さず、`sending` を残したまま（`send_set` が restic を起こす前に組の名前を書いている）`info!(reason="stopped")` だけを出して返す。次の起動の `resume_after` は `sending` を見てすぐ試し直す。
+- 試験: `st31_send_stopped_by_service_stop_is_not_failing_and_resumes`（試験ごとの static の `StopSignal` を立てた送り手で、確かめの済んだ完全の知らせを受ける → restic が打ち切られる → 状態が `failing` でない・`last_failure` が無い・`sending` が組の名前 → `NEVER_STOPS` の送り手を起こし直すと `retry_due(now)` が真で、送りが通り `full` の写しができ、状態が `ok`）。
+- 守りを壊す確かめ: 判定を `if false && …` にすると `assertion left != right failed: 停止を失敗として記録した (left: "failing")` で落ち、戻すと通る。
+
+### R103 → fixed 8.1（1 つ目）・7.1（2 つ目）
+- 1 つ目の再現: `!after.is_empty()` を足して走らせると `減らし済みの件が控えから消えた` で落ちた（前の fixture では件が控えから消えていて、末尾の `all(...)` は空の列で素通りしていた）。
+  - 変えたもの: `crates/server/src/offsite/retention.rs` の `st31_retention_local_return_is_not_counted_again_from_the_repository` の fixture を `["2025-11-28", "2027-01-01", "2026-11-25"]` にした。2025-11-28 は件の境目の窓（2025-11-20〜2025-12-01 の 12 か月前）の中で、今の回（2026-11-25）の 12 か月の内なので消えず、件が控えに残る。`!after.is_empty()` を assert に足した。拠点内の並びと `reduce_unreduced_jumps` の日付も今の回の日付に合わせた。
+- 2 つ目: `Sender::new` で `configuration_status() != "ok"` のときは `retry_after` を None にする（`retry_due` と同じ条件）。試験 `st31_send_unconfigured_start_has_no_retry_time`（`sending` を残した状態で送り先も鍵も無い起動 → `retry_after()` が None・`retry_due` が偽）。
+
+### 走らせたもの
+- `tools/st31-offsite-env.sh up` → `scripts/quiet-run ct -- cargo test -p ashiato-server --lib st31_` → `down`: `test result: ok. 156 passed; 0 failed`（rc=0。ログ `.superpowers/sdd/logs/20261217-191511-ct.log`）
+- `cargo test -p ashiato-server --lib st31_send_stopped_by_service_stop -- --list`: 1 本
+- `cargo clippy -p ashiato-server --all-targets -- -D warnings`: rc=0
