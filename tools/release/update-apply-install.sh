@@ -56,6 +56,8 @@ usage() { echo "使い方: $0 <正式旧> <正式新> [<開発旧> <開発新> [
 # Scenario: 更新が通ると、前の回に残した落ちた DB を消す
 # Scenario: 大きい版の違う PostgreSQL を持つ配布物では、何も替えずに止まる
 # Scenario: サーバの切った更新の確認は、更新でも戻しでも切ったまま
+# Scenario: 前の版が付けた更新係の読みは、版を上げる更新で消える
+# Scenario: 前の版が付けた更新係の読みは、同じ版の走らせ直しで消える
 scenario_names=(
   '新しい版のインストーラで走らせると、移行を当てて新しい版のサーバが起きる'
   '更新の移行の間、サーバは待ち受けない'
@@ -91,6 +93,8 @@ scenario_names=(
   '更新が通ると、前の回に残した落ちた DB を消す'
   '大きい版の違う PostgreSQL を持つ配布物では、何も替えずに止まる'
   'サーバの切った更新の確認は、更新でも戻しでも切ったまま'
+  '前の版が付けた更新係の読みは、版を上げる更新で消える'
+  '前の版が付けた更新係の読みは、同じ版の走らせ直しで消える'
 )
 
 list_scenarios() { printf '%s\n' "${scenario_names[@]}"; }
@@ -349,6 +353,13 @@ owner_sql() {
   PGPASSFILE=NUL MSYS2_ARG_CONV_EXCL='*' 'C:/Program Files/ashiato/pgsql/bin/psql.exe' -X -A -t -q -w -v ON_ERROR_STOP=1 -d "$url" -c "$1" | tr -d '\r'
 }
 
+# 前の版が付けた更新係の読み（更新の置き場への項目）を、前準備で付けてから走らせる場面（CH44 D3）
+scenario_stale_updater_grant() {
+  case "$1" in
+    '前の版が付けた更新係の読みは、版を上げる更新で消える'|'前の版が付けた更新係の読みは、同じ版の走らせ直しで消える') return 0 ;;
+    *) return 1 ;;
+  esac
+}
 scenario_action() {
   case "$1" in
     '印が無ければ、戻しの口は何も替えない') printf '%s\n' rollback ;;
@@ -404,6 +415,15 @@ assert_scenario_result() {
       # icacls の標準エラーも残す（windows_icacls は捨てる。空の出力で落ちたときに理由が見えない）
       update_acl="$(MSYS2_ARG_CONV_EXCL='*' icacls.exe 'C:\\ProgramData\\ashiato\\update' 2>&1 | tr -d '\r'; echo "icacls-rc=${PIPESTATUS[0]}")"
       assert_update_acl "$update_acl"
+      ;;
+    '前の版が付けた更新係の読みは、版を上げる更新で消える'|'前の版が付けた更新係の読みは、同じ版の走らせ直しで消える')
+      (( rc == 0 )) || die '更新係の項目を消す走らせ方が失敗した'
+      grep -Fq 'state-acl-before:' "$trace" || die '前準備で付けた項目の観測が無い'
+      local stale_after
+      stale_after="$(sed -n '/^state-acl-after:$/,/^state-acl-after-end$/p' "$trace")"
+      [[ -n "$stale_after" ]] || die '走らせた後の権限の観測が無い'
+      ! grep -Fi 'NT SERVICE\ashiato-updater' <<<"$stale_after" >/dev/null || die $'状態の置き場に更新係の項目が残っている\n'"$stale_after"
+      assert_update_acl "$(windows_icacls 'C:\\ProgramData\\ashiato\\update')"
       ;;
     '開発版のインストーラは、正式版のインストールを更新しない')
       (( rc == 0 )) || die '別チャンネルのインストーラが失敗した'
@@ -582,6 +602,14 @@ run_scenario() {
     owner_sql "$leftover_sql" || die "前の回の落ちた DB を置けない: $name"
     echo 'leftover-failed-db=ok' >>"$trace"
   fi
+  if scenario_stale_updater_grant "$name"; then
+    # 前の版が付けた項目を、試験の側で作る。付かなければ空振りの緑にせず落とす
+    windows_icacls 'C:\\ProgramData\\ashiato\\update' /grant 'NT SERVICE\ashiato-updater:(OI)(CI)(RX)' /L >/dev/null || true
+    local stale_before
+    stale_before="$(windows_icacls 'C:\\ProgramData\\ashiato' /T | grep -Fi 'NT SERVICE\ashiato-updater' || true)"
+    [[ -n "$stale_before" ]] || die "前準備で項目を付けられない: $name"
+    printf 'state-acl-before:\n%s\nstate-acl-before-end\n' "$stale_before" >>"$trace"
+  fi
   settings_before="$(settings_fingerprint)"
   backups_before="$(completed_backup_count)"
   # owner_sql の die は $(...) の中で exit するので || printf unavailable に届かない。その理由（die の 1 行と出力の末尾）を捨てないよう stderr は塞がない
@@ -691,6 +719,9 @@ run_scenario() {
     printf 'updater-service:\n%s\n' "$(windows_sc query ashiato-updater || true)"
     printf 'updater-config:\n%s\n' "$(windows_sc qc ashiato-updater || true)"
     windows_icacls 'C:\\ProgramData\\ashiato\\update' || true
+    if scenario_stale_updater_grant "$name"; then
+      printf 'state-acl-after:\n%s\nstate-acl-after-end\n' "$(windows_icacls 'C:\\ProgramData\\ashiato' /T | grep -Fi 'NT SERVICE\ashiato-updater' || true)"
+    fi
     if [[ -e 'C:/ProgramData/ashiato/update/state.json' ]]; then echo 'update-stage=present'; else echo 'update-stage=absent'; fi
     [[ -d 'C:/Program Files/ashiato/previous' ]] && echo 'previous=present'
   } >>"$trace"
@@ -712,7 +743,7 @@ run_windows_check() {
   local i
   for i in "${!scenario_names[@]}"; do
     local name="${scenario_names[$i]}" scenario_old="$old_zip" scenario_new="$new_zip" old_version=0.0.2 new_version=0.0.3
-    if [[ "$name" == '同じ版で走らせ直すと、更新の手順に入らない' ]]; then
+    if [[ "$name" == '同じ版で走らせ直すと、更新の手順に入らない' || "$name" == '前の版が付けた更新係の読みは、同じ版の走らせ直しで消える' ]]; then
       scenario_new="$old_zip"; new_version="$old_version"
     elif [[ "$name" == '開発版のインストーラは、正式版のインストールを更新しない' ]]; then
       scenario_new="$dev_new_zip"; new_version=0.0.3-dev.20261116
@@ -959,6 +990,14 @@ EOF
   expect_fail assert_scenario_result '更新が通ると、移行の前の退避は直前の 1 つだけになる' "$evidence_output" "$prior_trace" 0 0.0.2 0.0.3
   ! scenario_prior_failed_update '新しい版のインストーラで走らせると、移行を当てて新しい版のサーバが起きる' ||
     die '通常更新の Scenario に先の落ちる更新を通している'
+  # 更新係の項目が走らせた後にも残っていれば、また観測が無ければ落ちる（CH44 D3）
+  local stale_name='前の版が付けた更新係の読みは、版を上げる更新で消える' stale_trace="$work/stale-trace"
+  scenario_stale_updater_grant "$stale_name" || die '更新係の項目の前準備の場面が前準備を要さない'
+  ! scenario_stale_updater_grant '同じ版で走らせ直すと、更新の手順に入らない' || die '関係の無い場面に更新係の項目を付けている'
+  printf '%s\n' 'state-acl-before:' 'C:\\x NT SERVICE\\ashiato-updater:(OI)(CI)(RX)' 'state-acl-before-end' 'state-acl-after:' 'C:\\x NT SERVICE\\ashiato-updater:(OI)(CI)(RX)' 'state-acl-after-end' >"$stale_trace"
+  expect_fail assert_scenario_result "$stale_name" "$evidence_output" "$stale_trace" 0 0.0.2 0.0.3
+  : >"$stale_trace"
+  expect_fail assert_scenario_result "$stale_name" "$evidence_output" "$stale_trace" 0 0.0.2 0.0.3
   echo 'OK: update-apply-install の自己試験'
 }
 
