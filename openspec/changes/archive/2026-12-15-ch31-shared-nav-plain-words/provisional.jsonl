@@ -1,0 +1,3 @@
+{"id": "D16", "question": "途切れの帯に稼働状況へのリンクを重ねるか", "chosen": "共通の並びだけを行き先にし、帯のリンクを外す", "keeps": "並びの外に同じ行き先のリンクを置かない要件を守る", "cost": "帯から直接稼働状況へ移れず、共通の並びを1回使う", "follows": null, "rests_on": ["D1"], "source": "review/code.md#R5", "at": "2026-12-11"}
+{"id": "D16", "resolved": true, "reason": "collection-coverage の正典が帯のリンクを要求しており、共通の並びだけにする判断は保てない", "at": "2026-12-12"}
+{"id": "D17", "question": "途切れの帯の稼働状況リンクを、共通の並びの外の例外として残すか", "chosen": "既存の collection-coverage の要求どおりリンクを残す", "keeps": "既存の帯から稼働状況へ移る経路と CH35 の正典", "cost": "共通の並びと同じ行き先へのリンクが帯にも出る", "follows": null, "rests_on": [], "source": "review/code.md#R5", "at": "2026-12-12"}

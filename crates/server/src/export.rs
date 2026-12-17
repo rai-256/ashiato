@@ -820,6 +820,12 @@ pub const CATALOG: &[(&str, Class)] = &[
         },
     ),
     (
+        "server_alert_ledger",
+        Class::Exclude {
+            reason: "サーバの異常の台帳（導出と届けたことの事実。途切れの台帳と同じ扱い）",
+        },
+    ),
+    (
         "withhold_ledger",
         Class::Exclude {
             reason: "出さない印の台帳（印の付け外しの経緯。内部の記録）",

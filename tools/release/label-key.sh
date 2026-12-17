@@ -30,9 +30,9 @@ make_key() {
 
 zip_file() {
   local zip="$1" name="$2" entry
-  entry="$(/usr/bin/unzip -Z1 "$zip" | awk -v n="$name" '$0 == n || $0 ~ ("/" n "$") { print; exit }')"
+  entry="$(unzip -Z1 "$zip" | awk -v n="$name" '$0 == n || $0 ~ ("/" n "$") { print; exit }')"
   [[ -n "$entry" ]] || die "$(basename "$zip") に $name が無い"
-  /usr/bin/unzip -p "$zip" "$entry"
+  unzip -p "$zip" "$entry"
 }
 hash_zip_file() { zip_file "$1" "$2" | sha256sum | awk '{print $1}'; }
 

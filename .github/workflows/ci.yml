@@ -228,6 +228,8 @@ jobs:
       # 拠点外へ書き出す部品を持たない（NFR-15 / design D14）。一覧は台本の中
       - run: ./tools/check-offsite.sh --self-test
       - run: ./tools/check-offsite.sh
+      # サーバの異常の知らせに外の中継の部品を使わない（CH39 / tasks 11.1）。自己試験も中で走る
+      - run: ./tools/check-no-push-relay.sh
       - run: ./tools/check-updater-deps.sh --self-test
       - run: ./tools/check-updater-deps.sh
       - run: ./tools/check-exposure.sh --self-test
@@ -605,9 +607,14 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - run: tools/release/windows-unzip.sh
+        shell: bash
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with: { node-version: "24" }
+      # Git Bash だけの runner では unzip が無い。PostgreSQL の zip は PowerShell で展開できることを、組み立ての前に確かめる
+      - run: tools/release/build.sh --self-test-zip-extraction
+        shell: bash
       # CH26 D7・D8: lock を変える PR だけ、分岐点の lock（PR が変える前の lock）を取り出す。取れない・同じ中身・大きい版が違うなら落とす
       # （今の lock へ倒すと 17.12 → 17.12 で緑になる）。鍵の step より前に置き、指紋を鍵に入れる（D9）
       - id: prevlock
@@ -791,6 +798,8 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: { fetch-depth: 0, persist-credentials: false }
+      - run: tools/release/windows-unzip.sh
+        shell: bash
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { pattern: package-windows-*, path: package }
       - id: old-package
@@ -845,6 +854,8 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: { persist-credentials: false }
+      - run: tools/release/windows-unzip.sh
+        shell: bash
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { pattern: package-windows-*, path: package }
       # ST57 D18: 最初のインストールより前に、更新係だけ外向きを遮断する。loopback は残し、
@@ -1026,6 +1037,7 @@ jobs:
       # CH17 深掘り第 2 回 Q3: Windows の組み立ての鍵の自己試験と、package-windows の使い回しの形（--check-workflow。python3 と yaml が無ければ落ちる）
       - run: ./tools/release/windows-build-key.sh --self-test
       - run: ./tools/release/windows-build-key.sh --check-workflow
+      - run: ./tools/release/windows-unzip.sh --self-test && ./tools/release/windows-unzip.sh --check-workflows
       # CH26 D8: lock を変える PR の古い側を前の lock で組む判定と確かめ（自己試験）と、CI の定義の形
       - run: ./tools/release/pgsql-prev-lock.sh --self-test
       - run: ./tools/release/pgsql-prev-lock.sh check-workflow

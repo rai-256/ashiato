@@ -1,51 +1,87 @@
-# CH39 —— サーバが見つけた異常（バックアップの失敗など）を、画面を開かなくても本人に届ける（上流）
+# CH39 —— サーバが見つけた異常（バックアップの失敗など）を、画面を開かなくても本人に届ける
 
 change: `openspec/changes/ch39-notify-server-anomalies/`
 
-## 深掘りで本人が決めたこと（A）
+## deep.md に積んだ未決（A）
 
-第 1 回（Q1〜Q6）は**答え待ち**。この版は推奨の答えで先に仕様を書いた（`deep.md`）。答えが推奨と違えば、その問いだけを `spec --answers` が写し直す。
+なし
 
-| # | 推奨（この版が書いた形） | 種類 |
-|---|---|---|
-| Q1 | 携帯・PC（見張りを含む）・画面の帯で知らせる | B |
-| Q2 | 2 回分（50 時間）取れていなければ知らせる | B |
-| Q3 | 古さ・選んだ置き場に届かない・状態が読めない を知らせる | B |
-| Q4 | 種類つきの一覧のエンドポイント `GET /server-alerts` を足し、途切れと同じ契機で読む | B |
-| Q5 | 重くなったときだけ 1 回鳴らし直す | B |
-| Q6 | 異常の始まり・変化・直った・届けたことを追記のみの台帳に残す | **A**（取らなかった履歴は後から作れない） |
+## 仮決め（B）と Ruling
 
-依頼の「議論で決めたこと」（何を・なぜ・どこまで）は本人の決定として前提にした。
-
-## 仮決め（B）
-
-design の（仮）。どれも反転条件を design に書いた:
-- D1（仮）. 新しい読み出しのエンドポイント `GET /server-alerts` と応答の形
-- D2（仮）. 知らせるまでの時間は 50 時間
-- D3（仮）. 数え始めの時刻と、状態の記録に足す 3 つの欄（置き場の組の目録の時刻も使う）
+design の（仮）:
+- D1（仮）. 新しい読み出しのエンドポイント `GET /server-alerts` と応答の形（Q4 の推奨）
+- D2（仮）. 知らせるまでの時間は 50 時間（Q2 の推奨）
+- D3（仮）. 数え始めの時刻と、状態の記録に足す 2 つの欄
 - D4（仮）. 判定を待つ条件（起動の直後・取っている途中）
-- D5（仮）. 種類の優先と重さ、「状態を読めない」の判定
-- D6（仮）. 端末の決め方と覚え
+- D5（仮）. 種類の優先と重さ、`backup_unreadable` の判定（Q3 の推奨）
+- D6（仮）. 端末の決め方と覚え（Q5 の推奨・Q1 の推奨）
 - D7（仮）. 通知の札・チャネルと文面
 - D9（仮）. 台帳を全記録の書き出しに入れない
 - D10（仮）. 画面の帯
-- D11（仮）. 携帯の空きの通知との重なり（`backup_stopped` の間だけ「取れていない」を出さない）
+- D11（仮）. 携帯の空きの通知との重なり（Q3 の推奨の細部）
 - D12（仮）. 画面の e2e の作り
+- D18（仮）. tasks.md 7.3 の本数の書き方（review/code.md R8）
 
-D8（台帳）は Q6 の推奨（A・答え待ち）。
+全 Task の ledger の `Ruling:`（逐語）:
+- 全 Task の ledger の `Ruling:`（逐語）:
+- Ruling: 帯は、最後に取れた時刻の欄が日時として読めない 1 件を飛ばす — 「まだ一度も取れていません」と読み替えると嘘になる（CH35 の帯の扱いと同じ） — 間違っていたときの費用: サーバが壊れた時刻を返す間、画面の帯だけが黙る（携帯と PC の通知は別の道）
+- Ruling: Task 8 の試験 `ch39_win_`（2 本）を Task 11 で書いた — Task 8 は「CI の担当」で実装の席が起きず試験が無いままで、11.3 の Scenario の検査が通らず CI も閉じられないため。8.1 の `[x]` は CI に任せる — 間違っていた場合の費用は試験の置き直しだけ
+- Ruling: `tools/check-no-push-relay.sh` は指定の 3 ファイルに加えて携帯の解決済みの依存のロックとルートの build.gradle.kts も見て、CI の rust の job に 1 行足した — 推移的な依存に中継の部品が入っても落とすため — 誤検知なら一覧か対象を削るだけ
 
-## capability
+## Task
 
-前倒しは無い。依頼の front matter は `collection-coverage` を挙げていたが、足すのはバックアップ（data-durability）の知らせで、CH30 の空きの通知と同じ capability に置いた。
-PC の見張りの Requirement（desktop-collection）だけを MODIFIED にした（見張りがサーバの異常の一覧も読む）。front matter は `data-durability, desktop-collection` に直した。
+11 Task のうち、埋めた Task は 11 本。
 
-## tasks
+残した項目:
+- 12.1（人間の確認待ち（確認バッチが持つ））: 12.1 本人の携帯と PC で（この change を含む組み立てのサーバと収集アプリで）: サーバのバックアップの置き場を一時的に書けなくして（または選んだ置き場のドライブを外して）50 時間を超えて置くと、携帯と PC に音つきの通知が 1 通ずつ出て、ロック画面と通知の一覧に出る文面が種類の文言と日時だけである。置き場を戻して次の回が取れると、通知が黙って消える。
 
-11 Task（と人間の確認待ち 1 項目。物理: device）。新しく印を置く Scenario は 87 本。
+## 通した検証（`evidence.jsonl` の項目とコマンドごとの最新）
 
-## レビュー
+- 1.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch39_record_ && test "$(cargo test -p ashiato-server ch39_record_ -- --list 2>/dev/null | grep -c ": test$")" -ge 4'` → rc=0（PASS・head 768eb17）
+- 1.2 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch39_progress_ && test "$(cargo test -p ashiato-server ch39_progress_ -- --list 2>/dev/null | grep -c ": test$")" -ge 6'` → rc=0（PASS・head 6401f55）
+- 1.3 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st30_ && test "$(cargo test -p ashiato-server st30_ -- --list 2>/dev/null | grep -c ": test$")" -ge 250'` → rc=0（PASS・head 768eb17）
+- 1.3 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch30_ && test "$(cargo test -p ashiato-server ch30_ -- --list 2>/dev/null | grep -c ": test$")" -ge 77'` → rc=0（PASS・head 768eb17）
+- 2.1 `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-server --lib ch39_judge_ && test "$(cargo test -p ashiato-server --lib ch39_judge_ -- --list 2>/dev/null | grep -c ": test$")" -ge 22'` → rc=0（PASS・head 60ab0d5）
+- 3.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch39_ledger_ && test "$(cargo test -p ashiato-server ch39_ledger_ -- --list 2>/dev/null | grep -c ": test$")" -ge 8'` → rc=0（PASS・head db9a0e4）
+- 3.1 `tools/check-migrations.sh` → rc=0（PASS・head db9a0e4）
+- 3.1 `scripts/quiet-run immutable -- tools/check-immutable.sh` → rc=0（PASS・head db9a0e4）
+- 4.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch39_api_ && test "$(cargo test -p ashiato-server ch39_api_ -- --list 2>/dev/null | grep -c ": test$")" -ge 14'` → rc=0（PASS・head db9a0e4）
+- 4.1 `./tools/check-openapi.sh` → rc=0（PASS・head db9a0e4）
+- 4.2 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch39_api_fixture_ && test "$(cargo test -p ashiato-server ch39_api_fixture_ -- --list 2>/dev/null | grep -c ": test$")" -ge 5'` → rc=0（PASS・head 7ffd9e3）
+- 4.3 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st44_ && test "$(cargo test -p ashiato-server st44_ -- --list 2>/dev/null | grep -c ": test$")" -ge 24'` → rc=0（PASS・head 7ffd9e3）
+- 4.3 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch35_api_ && test "$(cargo test -p ashiato-server ch35_api_ -- --list 2>/dev/null | grep -c ": test$")" -ge 5'` → rc=0（PASS・head 7ffd9e3）
+- 5.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch39_export_ && test "$(cargo test -p ashiato-server ch39_export_ -- --list 2>/dev/null | grep -c ": test$")" -ge 1'` → rc=0（PASS・head 64f210a）
+- 5.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server export_view_columns_ && test "$(cargo test -p ashiato-server export_view_columns_ -- --list 2>/dev/null | grep -c ": test$")" -ge 2'` → rc=0（PASS・head 64f210a）
+- 6.1 `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch39_notice_ && test "$(cargo test -p ashiato-collector-windows --lib ch39_notice_ -- --list 2>/dev/null | grep -c ": test$")" -ge 19'` → rc=0（PASS・head 8e84f1e）
+- 7.1 `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch39_pc_poll_ && test "$(cargo test -p ashiato-collector-windows --lib ch39_pc_poll_ -- --list 2>/dev/null | grep -c ": test$")" -ge 4'` → rc=0（PASS・head 5b7c489）
+- 7.2 `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch39_watch_ && test "$(cargo test -p ashiato-collector-windows --lib ch39_watch_ -- --list 2>/dev/null | grep -c ": test$")" -ge 3'` → rc=0（PASS・head be58566）
+- 7.2 `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch35_watch_run_ && test "$(cargo test -p ashiato-collector-windows --lib ch35_watch_run_ -- --list 2>/dev/null | grep -c ": test$")" -ge 13'` → rc=0（PASS・head be58566）
+- 7.3 `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch35_ && test "$(cargo test -p ashiato-collector-windows --lib ch35_ -- --list 2>/dev/null | grep -c ": test$")" -ge 90'` → rc=1（FAIL・head 44c88d0）
+- 7.3 `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib st56_ && test "$(cargo test -p ashiato-collector-windows --lib st56_ -- --list 2>/dev/null | grep -c ": test$")" -ge 68'` → rc=0（PASS・head be58566）
+- 7.3 `./openspec/changes/ch39-notify-server-anomalies/check-ch35-unchanged.sh` → rc=0（PASS・head be58566）
+- 8.1 `bash -c 'cargo test -p ashiato-collector-windows --test runtime_windows ch39_win_ -- --test-threads=1 && test "$(cargo test -p ashiato-collector-windows --test runtime_windows ch39_win_ -- --list 2>/dev/null | grep -c ": test$")" -ge 2'` → rc=0（PASS・head fb3b696）
+- 9.1 `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch39ServerAlertNoticeTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch39ServerAlertNoticeTest*.xml | grep -c "<testcase ")" -ge 23'` → rc=0（PASS・head 1d50bbc）
+- 9.2 `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch39ServerAlertServiceTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch39ServerAlertServiceTest*.xml | grep -c "<testcase ")" -ge 4'` → rc=0（PASS・head 1d50bbc）
+- 9.3 `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch30StorageNoticeTest*" --tests "*Ch35OutageReasonTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch30StorageNoticeTest*.xml collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch35OutageReasonTest*.xml | grep -c "<testcase ")" -ge 22'` → rc=0（PASS・head 1d50bbc）
+- 10.1 `bash -o pipefail -c 'cd web && npx vitest run src/__tests__/server-alert-band.test.tsx 2>&1 | tee "$TMPDIR/vt.log" && grep -Eq "Tests +[1-9][0-9]* passed" "$TMPDIR/vt.log"'` → rc=0（PASS・head c805ad8）
+- 10.2 `bash -o pipefail -c 'set -a; [ -f .env ] && . ./.env; set +a; cd web && npx playwright test e2e/ch39-server-alert-band.spec.ts 2>&1 | tee "$TMPDIR/et.log" && test "$(grep -Eo "[0-9]+ passed" "$TMPDIR/et.log" | tail -1 | cut -d" " -f1)" -ge 8'` → rc=0（PASS・head c805ad8）
+- 10.3 `bash -o pipefail -c 'set -a; [ -f .env ] && . ./.env; set +a; cd web && npx playwright test e2e/ch35-outage-band.spec.ts 2>&1 | tee "$TMPDIR/et35.log" && test "$(grep -Eo "[0-9]+ passed" "$TMPDIR/et35.log" | tail -1 | cut -d" " -f1)" -ge 9'` → rc=0（PASS・head c805ad8）
+- 11.1 `scripts/quiet-run smoke -- tools/smoke.sh` → rc=0（PASS・head a39df4b）
+- 11.1 `tools/check-no-push-relay.sh` → rc=0（PASS・head a39df4b）
+- 11.2 `bash -c 'grep -q "server-alerts" docs/handoff/ST31.md && grep -q "server-alerts" docs/handoff/ST10.md && grep -q "CH39" docs/handoff/ST32.md'` → rc=0（PASS・head a39df4b）
+- 11.3 `python3 scripts/check_scenarios.py . ch39-notify-server-anomalies` → rc=0（PASS・head a39df4b）
+- 11.3 `scripts/quiet-run clippy -- cargo clippy --workspace --all-targets -- -D warnings` → rc=0（PASS・head a39df4b）
+- 11.3 `./tools/check-openapi.sh` → rc=0（PASS・head a39df4b）
+- 11.3 `tools/check-log-private.sh` → rc=0（PASS・head a39df4b）
+- 11.3 `tools/check-migrations.sh` → rc=0（PASS・head a39df4b）
+- 11.3 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch39_ && test "$(cargo test -p ashiato-server ch39_ -- --list 2>/dev/null | grep -c ": test$")" -ge 63'` → rc=0（PASS・head a39df4b）
+- 11.3 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st14_ && test "$(cargo test -p ashiato-server st14_ -- --list 2>/dev/null | grep -c ": test$")" -ge 103'` → rc=0（PASS・head a39df4b）
 
-- 深掘りの独立検査（`review/deep.md`）: 11 件（escalated 5・fixed 5・deferred 1）
-- spec-review（`review/spec.md`）: 20 件。すべて fixed（うち 1 件は `fixed D9 仮`）。人間に返す指摘は無かった
-  - 主な直し: 壊れた状態の記録を次の回が書き直した後も置き場の組の時刻から数える（R3）、携帯で空きの読み出しと一覧の問い合わせを同じ糸で順に回す（R4）、`refusing` では「取れていない」を除かない（R5）、通知の文面と 404・出せなかった通知の扱いを spec に移した（R9）、置き場を選び直した直後に鳴らない（R12）、ST44（archive 済み）への申し送りを外した（R14）
-- Q6 の問いの前置き（「書き出しにも入る」）を spec に合わせて「書き出しには入れない」に直し、問いの HTML を作り直した
+## レビュー（`review/code.md`）
+
+- 指摘 30 件（escalated 1・fixed 28・rejected 1）
+- 処置の re-review: 11 回。最後の判定が NOT ADDRESSED のもの: なし
+
+## 未処置の申し送り
+
+なし

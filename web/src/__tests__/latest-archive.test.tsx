@@ -11,7 +11,7 @@
 // Scenario: 取り込み器が止まっていることが画面に出る
 // Scenario: 箱は 160 px を超えない
 // Scenario: 箱が溢れても読めなかった書庫は省かれない
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { BOX_MAX_ROWS, LatestArchive } from "../LatestArchive";
 import type { ArchivesStatus, LatestArchiveStatus } from "../archives";
@@ -125,6 +125,33 @@ describe("直近に置いた書庫の箱", () => {
     expect(box({ pending_shape: { archives: 2, files: 3 } })).toContain(
       "形の確認を待っている書庫が 2 冊あります",
     );
+  });
+
+  it("形の確認を待つ知らせにはコマンド名を出さず、押したときだけ直し方を出す", () => {
+    render(<LatestArchive status={{ sources: [], pending_shape: { archives: 2, files: 3 } }} now={NOW} />);
+    const boxEl = screen.getByTestId("latest-archive");
+    const toggle = screen.getByRole("button", { name: "どうすれば？" });
+    expect(boxEl.textContent).not.toContain("tools/archive-shape.sh");
+    expect(screen.queryByTestId("archive-shape-help")).toBeNull();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+
+    fireEvent.click(toggle);
+    const help = screen.getByTestId("archive-shape-help");
+    expect(help.textContent).toContain("tools/archive-shape.sh");
+    expect(help.textContent).toContain("tools/archive-shape.sh --confirm");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+
+    fireEvent.click(toggle);
+    expect(screen.queryByTestId("archive-shape-help")).toBeNull();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("直し方を開閉しても箱の宣言の高さは 160 px 以下", () => {
+    render(<LatestArchive status={{ sources: [], pending_shape: { archives: 2, files: 3 } }} now={NOW} />);
+    const boxEl = screen.getByTestId("latest-archive");
+    expect(declaredHeight(boxEl)).toBeLessThanOrEqual(160);
+    fireEvent.click(screen.getByRole("button", { name: "どうすれば？" }));
+    expect(declaredHeight(boxEl)).toBeLessThanOrEqual(160);
   });
 
   it("置き場が読めないことを、どの置き場かまで出す", () => {

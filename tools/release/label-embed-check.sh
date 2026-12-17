@@ -128,7 +128,7 @@ check_embedded() {
   make_zip "$collector" "$binary" || die '組み立てた PC の収集アプリを zip に入れられない'
   packaged_binary="$work/packaged/ashiato-collector-windows.exe"
   mkdir -p "$(dirname "$packaged_binary")"
-  /usr/bin/unzip -p "$collector" ashiato-collector-windows.exe >"$packaged_binary" ||
+  unzip -p "$collector" ashiato-collector-windows.exe >"$packaged_binary" ||
     die 'zip から PC の収集アプリを取り出せない'
   chmod +x "$packaged_binary"
   cmp -s "$binary" "$packaged_binary" ||

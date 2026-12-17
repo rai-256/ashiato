@@ -201,17 +201,55 @@ remove_owned_pgsql_cache() {
   fi
 }
 
+extract_zip() {
+  local archive="$1" destination="$2"
+  # Git Bash では、同じ local 文で初期化した変数を後ろの初期値から参照できない。
+  local ps_archive="$archive" ps_destination="$destination"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q "$archive" -d "$destination"
+  elif command -v powershell.exe >/dev/null 2>&1; then
+    command -v cygpath >/dev/null 2>&1 && ps_archive="$(cygpath -w "$archive")" && ps_destination="$(cygpath -w "$destination")"
+    powershell.exe -NoProfile -NonInteractive -Command \
+      "\$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('$ps_archive', '$ps_destination')"
+  elif command -v pwsh >/dev/null 2>&1; then
+    pwsh -NoProfile -NonInteractive -Command \
+      "\$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('$archive', '$destination')"
+  else
+    die 'zip を展開する道具が無い（unzip / PowerShell）'
+  fi
+}
+
 build_postgres_bundle() {
   local cache="${PGSQL_CACHE_DIR:-$out/.pgsql-cache}" extracted="$out/.pgsql-extracted"
   mkdir -p "$cache"
   local archive; archive="$($root/tools/release/pgsql.sh fetch "$cache")"
   rm -rf "$extracted"; mkdir -p "$extracted"
-  unzip -q "$archive" -d "$extracted"
+  extract_zip "$archive" "$extracted"
   pgsql_dir="$out/.pgsql-slim"
   "$root/tools/release/pgsql.sh" slim "$extracted" "$pgsql_dir"
   rm -rf "$extracted"
   bundle_vc_runtime "$pgsql_dir/bin"
   remove_owned_pgsql_cache "$cache" "$out/.pgsql-cache"
+}
+
+# GitHub Actions の Windows runner（Git Bash）には unzip が無い。PowerShell を使うと、
+# Linux・Windows のどちらでも同じ PostgreSQL の zip を展開できる。
+extract_zip() {
+  local archive="$1" destination="$2" ps_archive ps_destination
+  ps_archive="$archive"
+  ps_destination="$destination"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q "$archive" -d "$destination"
+  elif command -v powershell.exe >/dev/null 2>&1; then
+    command -v cygpath >/dev/null 2>&1 && ps_archive="$(cygpath -w "$archive")" && ps_destination="$(cygpath -w "$destination")"
+    powershell.exe -NoProfile -NonInteractive -Command \
+      "\$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath '$ps_archive' -DestinationPath '$ps_destination' -Force"
+  elif command -v pwsh >/dev/null 2>&1; then
+    pwsh -NoProfile -NonInteractive -Command \
+      "\$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath '$archive' -DestinationPath '$destination' -Force"
+  else
+    die "zip を展開する道具が無い（unzip / PowerShell）"
+  fi
 }
 
 build_collector() {
@@ -356,7 +394,7 @@ build_one() {
 self_test() {
   echo "== Scenario: 公開鍵の無い commit の配る組み立ても組める"
   [[ ! -e "$root/tools/release/label-keys/label-test-key.pub" ]] || die '試験鍵がリポジトリにある'
-  local work internal_cache external_cache
+  local work internal_cache external_cache fakebin archive extracted
   work="$(mktemp -d "${TMPDIR:-/tmp}/release-build.XXXXXX")"
   trap "rm -rf '$work'" EXIT
   internal_cache="$work/out/.pgsql-cache"
@@ -366,6 +404,24 @@ self_test() {
   [[ ! -e "$internal_cache" ]] || die '自分で作った PostgreSQL の cache を消せない'
   remove_owned_pgsql_cache "$external_cache" "$internal_cache"
   [[ -d "$external_cache" ]] || die '外から渡した PostgreSQL の cache を消した'
+  # GitHub Actions の Windows runner には unzip が無い。PowerShell に切り替えて、
+  # PostgreSQL の archive を展開できなければ Windows の配布物を作れない。
+  fakebin="$work/fakebin"; archive="$work/archive.zip"; extracted="$work/extracted"
+  mkdir -p "$fakebin" "$extracted/source"
+  printf 'postgres' >"$extracted/source/postgres.exe"
+  (cd "$extracted" && zip -q -r "$archive" source)
+  rm -rf "$extracted"; mkdir -p "$extracted"
+  cat >"$fakebin/powershell.exe" <<'EOF'
+#!/bin/bash
+set -euo pipefail
+[[ "$*" == *Expand-Archive* ]] || exit 71
+[[ "$*" == *"\$ErrorActionPreference = 'Stop';"* ]] || exit 72
+exec /usr/bin/unzip -q "${FAKE_ARCHIVE:?}" -d "${FAKE_DEST:?}"
+EOF
+  chmod +x "$fakebin/powershell.exe"
+  echo "== Scenario: Windows runner は unzip が無くても PostgreSQL の zip を展開する"
+  (FAKE_ARCHIVE="$archive" FAKE_DEST="$extracted" PATH="$fakebin" extract_zip "$archive" "$extracted")
+  [[ -f "$extracted/source/postgres.exe" ]] || die 'PowerShell で PostgreSQL の zip を展開できない'
   # Windows の checkout は LICENSE を CRLF にすることがあるが、配布物には Git の
   # blob と同じバイト列を入れる（package-artifacts は Linux で blob と比べる）。
   local checkout="$work/checkout" expected="$work/expected-LICENSE" actual="$work/actual-LICENSE"
@@ -436,8 +492,37 @@ self_test_vc_runtime() {
   echo "OK: VC ランタイムの自己試験"
 }
 
+self_test_zip_extraction() {
+  local work fake archive destination calls previous_path
+  # Git Bash では、同じ local 文で先に初期化した変数を後ろの初期値から参照できない。
+  # ここへ戻すと Windows の package-windows だけが止まるため、実装の形も自己試験する。
+  if declare -f extract_zip | grep -Fq 'local archive="$1" destination="$2" ps_archive="$archive" ps_destination="$destination"'; then
+    die 'zip 展開の引数と PowerShell 用の値を同じ local 文で初期化している'
+  fi
+  work="$(mktemp -d "${TMPDIR:-/tmp}/release-zip-extraction.XXXXXX")"
+  trap "rm -rf $(printf '%q' "$work")" EXIT
+  fake="$work/bin"; archive="$work/postgresql.zip"; destination="$work/extracted"; calls="$work/powershell-calls"
+  mkdir -p "$fake" "$destination"
+  : >"$archive"
+  cat >"$fake/powershell.exe" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$*" >>"${ZIP_EXTRACTION_CALLS:?}"
+: >"${ZIP_EXTRACTION_DESTINATION:?}/from-powershell"
+EOF
+  chmod +x "$fake/powershell.exe"
+  previous_path="$PATH"
+  PATH="$fake" ZIP_EXTRACTION_CALLS="$calls" ZIP_EXTRACTION_DESTINATION="$destination" extract_zip "$archive" "$destination"
+  PATH="$previous_path"
+  [[ -f "$destination/from-powershell" ]] || die 'unzip が無いときに PowerShell で展開しない'
+  grep -Fq 'Expand-Archive' "$calls" || die 'PowerShell の zip 展開を呼ばない'
+  grep -Fq "$archive" "$calls" || die 'PowerShell の zip 展開に archive を渡さない'
+  grep -Fq "$destination" "$calls" || die 'PowerShell の zip 展開に展開先を渡さない'
+  echo 'OK: unzip が無いときの zip 展開の自己試験'
+}
+
 if [[ "${1:-}" == --self-test ]]; then self_test; exit 0; fi
 if [[ "${1:-}" == --self-test-vc-runtime ]]; then self_test_vc_runtime; exit 0; fi
+if [[ "${1:-}" == --self-test-zip-extraction ]]; then self_test_zip_extraction; exit 0; fi
 # 同梱する VC ランタイムの名前を 1 行 1 つで出す（check-artifacts.sh・draft.sh が並びを写さずに読む。code.md R8）
 if [[ "${1:-}" == --print-vc-runtime-dlls ]]; then printf '%s\n' "${vc_runtime_dlls[@]}"; exit 0; fi
 [[ $# == 2 ]] || usage
