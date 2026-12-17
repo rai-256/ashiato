@@ -1220,12 +1220,14 @@ Task 15 の 4 つの Scenario（spec.md:319-337）は、試験（verify-batch.sh
   - 試験（verify-batch.sh:1492-1497 の prep6）が観測するのは「木に同じ名前のファイルを置いても読まない」だけである。
 - kind: premise
 - 提案: spec.md:316 の括弧の主張を、守れる範囲（「木の中の同じ名前のファイルや値を読まない」）に狭める。PR のコードが準備の中でホストで動くこと自体は IMP-05 の残るリスク側に書き足す。PR がスイッチを入れられないことまで求めるなら、確かめを木の外（harness2 の `verify_batch.sh` が main の checkout か手元で見て、準備に渡す）へ移すことになる。これは harness2 への依頼で、本人に返す。symlink を切として扱うなら、`[[ -f … && ! -L … ]]` にして Scenario を 1 つ足す
+- 処置: escalated —— 再現の筋（確認バッチの木のコードがスイッチの確かめより前に本人のホームで動き、`verify-prep.sh` 自体も PR が変えられる）は認める。ashiato2 の木の中のどの確かめでも「PR がスイッチを入れられない」は守れないので、spec の主張を守れる範囲に狭めるか、harness2 に木の外での確かめを依頼するかを本人に返した（deep.md Q-S3・`deep-questions-r4.json`・`docs/briefs/CH21-deep-r4.html`）。答えを待つ間、spec の括弧の主張は元のまま。守る向きで閉じられる部分だけ直した: ホームのスイッチが symlink なら切にし（`[[ ! -f "$seat_sw" || -L "$seat_sw" ]]`。tools/verify-prep.sh）、spec の Requirement に「symlink でない」を足し、Scenario「ホームのスイッチが確認バッチの木の中のファイルを指す symlink なら、切ったままとして扱う」と自己試験 prep8 を足した。直す前の版と `-L` を外した mutant では prep8 の 2 件が NG。design の Risks に、PR のコードがホストで動く経路でスイッチが入りうることを書いた
 
 ## R74. tasks 15.1 の「スイッチのパスを標準出力にも出さない」は、試験が見ていない。準備の部分の標準出力は捨てられている
 - 成果物: tools/tsukau/verify-batch.sh（:1442）/ tools/verify-prep.sh（:159）
 - 根拠: S5 では、`tools/verify-prep.sh:159` の直前に `echo "switch: $HOME/.local/state/ashiato2/tsukau/verify-batch.on"` を足した。複製で `tools/tsukau/verify-batch.sh --self-test` を走らせると rc=0（67 秒）で、落ちる試験は無かった。`run_part` は `source "$part" ) >/dev/null 2>&1`（verify-batch.sh:1442）で標準出力も標準エラーも捨てるので、試験は `manifest.md` しか見ていない。いまのコードは標準出力にパスを出していない（`grep -n verify-batch.on tools/verify-prep.sh` は :159 の 1 行だけ）。spec.md:316 が求めるのは段落だけなので、spec には反していない。tasks の主張と試験のずれである
 - kind: technical
 - 提案: `run_part` の標準出力と標準エラーを置き場のファイルに残す。切の場合（prep4）に、そこにも `verify-batch.on` とホームのパスが無いことを `check` で見る。または、tasks 15.1 の「標準出力にも」を spec に合わせて外す（Minor）
+- 処置: fixed 15.1 —— 自己試験の `run_part` は準備の部分の標準出力と標準エラーを `$d/prep.out` に残す形にし、切（prep4）と入（prep5）の両方で `verify-batch.on` とホームのパスが無いことを `check` で見る（tools/tsukau/verify-batch.sh）。`seat_sig=""; echo "switch: $seat_sw"` を足した mutant では 2 件が NG
 
 ## R75. main の取り込み（e9f2e833f）の後、本物の Sandbox の 8.1 が HEAD で落ちる。PC の相手は収集アプリを起こせず、UNAVAILABLE になる。CH37 で収集アプリが「切り離した子を起こして自分は rc=0 で終わる」形になったが、`start-collector.ps1` は起こしたプロセスが 5 秒後も生きていることを求めている
 - 成果物: tools/tsukau/pc/start-collector.ps1（:16-18）/ tools/tsukau/env-hook.sh（PC の up の収集アプリの確かめ）/ openspec/changes/ch21-trial-use-before-verify/tasks.md（8.1）
@@ -1241,6 +1243,7 @@ Task 15 の 4 つの Scenario（spec.md:319-337）は、試験（verify-batch.sh
   - `start-collector.ps1` は、起こした窓の側（launcher）の rc=0 を「起動の結果を受け取った」として受ける。そのうえで、`--collect` を引数に持つ `ashiato-collector-windows.exe` のプロセス（`Get-CimInstance Win32_Process` の CommandLine）が 5 秒後に生きていることを見る形にする。`real_check_pc` の「収集アプリのプロセス数」（env-hook.sh:1928）は `≥1` を見るので、そのままでよい。
   - 直したら `scripts/verify-run 8.1` で HEAD の PASS を取り直す。
   - main の取り込みで、PC の相手が依る製品（収集アプリ・`tools/release/`）が変わったときは 8.1 を走らせ直す。これを tasks か design の D 行に 1 行残す。
+- 処置: fixed 8.1 —— 原因（CH37 D8 で起こす側が切り離した収集のプロセスを起こし、結果を受け取ると rc=0 で終わる）はコードで確かめた（crates/collector-windows/src/main.rs の `launch_collector`）。`tools/tsukau/pc/start-collector.ps1` は、起こす側の終わりを最長 90 秒（起こす側の結果の待ち 70 秒より長い）待って rc=0 を「起動の結果を受け取った」として受け、5 秒後に `--collect` を引数に持つ `ashiato-collector-windows.exe`（`Get-CimInstance Win32_Process` の CommandLine）が生きていることを見る形にした（b80a119e5）。`scripts/verify-run 8.1` を b80a119e5 で走らせ PASS（rc=0・639 秒。evidence.jsonl に記録）。main の取り込みで PC の相手が依る製品が変わったら 8.1 を走らせ直すことを design の Risks に 1 行足した
 
 ## code-verify の結論
 - 結論: 不一致（3 件。R73・R74・R75）。R75 は、完了の判定（Task 8 の本物の Sandbox）がいまの木で成り立たないことを示す。8.1 は HEAD で rc=1 で、原因は main の取り込みで入った CH37 の収集アプリの起動の形（12e79b9a2）。R73 は、spec の主張を狭めるか本人に返す前提の問題。R74 は Minor
@@ -1278,3 +1281,4 @@ Task 15 の 4 つの Scenario（spec.md:319-337）は、試験（verify-batch.sh
 - 根拠: harness2's verify_batch.sh runs `./tools/verify-prep.sh <tag>`. The operator cancels hx or the graph kills the step, and SIGTERM/SIGINT goes to the foreground process group. verify-prep.sh dies, but `timeout 9960 python3 …` sits in its own pgid and is never signalled. verify-batch.sh, tsukau.py, the env-hook stack, the Sandbox or emulator, and the `claude -p` seat keep running until the 9,960-second limit, and they may collide with the next batch's Sandbox or AVD.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 5.1 —— 再現した: 直す前の `tools/verify-prep.sh`（38ffa4974 の版）で下の自己試験 prep9 を走らせると、準備の PID だけへの TERM で bash が死に、席の trap は走らず、席のプロセスが残った（3 件 NG）。`tools/verify-prep.sh` の席の部分は監督役を `timeout --foreground` で後ろに起こして出力を一時ファイルへ受け、TERM・INT・HUP の trap で timeout へ渡し、監督役が片付けて終わるまで `wait` し直す。止められたら「呼べなかった」の段落を書いてから 128+信号 で終わる。自己試験 prep9（上限 60 秒の終わらない偽の席を起こし、準備の subshell の PID だけへ TERM）を足した: 席の trap が走り、10 秒以内に終わり、席のプロセスは残らない。trap 3 行を消した mutant では 3 件が NG。`--self-test` は rc=0（71 秒）

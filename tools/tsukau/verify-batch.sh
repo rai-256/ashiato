@@ -1422,13 +1422,16 @@ test_prep() {
   part="$T/prep-part.sh"
   sed -n '/^# ---- 使ってみる席（CH21）/,/^# ---- 使ってみる席の終わり/p' "$prep" >"$part"
   # $1=置き場 $2=偽の台本の本文 $3=上限の秒数（空なら既定） $4=KILL までの猶予（既定 1）
-  # $5=スイッチ（on=入れる（既定）/ off=置かない / dir=フォルダで置く）。HOME は置き場の下の一時のフォルダ
+  # $5=スイッチ（on=入れる（既定）/ off=置かない / dir=フォルダで置く / link=木の中のファイルを指す symlink で置く）。
+  # HOME は置き場の下の一時のフォルダ。準備の部分の標準出力と標準エラーは $1/prep.out に、走らせた subshell の PID は $1/prep.pid に残す
   run_part() {
     local d="$1" sw="${5:-on}" h="$1/home"
     mkdir -p "$d/tools/tsukau" "$d/dist/verify-t" "$h"
     case "$sw" in
       on) mkdir -p "$h/.local/state/ashiato2/tsukau"; : >"$h/.local/state/ashiato2/tsukau/verify-batch.on" ;;
       dir) mkdir -p "$h/.local/state/ashiato2/tsukau/verify-batch.on" ;;
+      link) mkdir -p "$h/.local/state/ashiato2/tsukau"; : >"$d/tools/tsukau/verify-batch.on"
+            ln -s "$d/tools/tsukau/verify-batch.on" "$h/.local/state/ashiato2/tsukau/verify-batch.on" ;;
     esac
     printf '#!/usr/bin/env bash\n%s\n' "$2" >"$d/tools/tsukau/verify-batch.sh"
     chmod +x "$d/tools/tsukau/verify-batch.sh"
@@ -1439,7 +1442,8 @@ test_prep() {
         export TSUKAU_TEST_PREP_LIMIT_S="$3" TSUKAU_TEST_PREP_KILL_S="${4:-1}"
       fi
       export HOME="$h"
-      source "$part" ) >/dev/null 2>&1 || PREP_RC=$?
+      echo "$BASHPID" >prep.pid
+      source "$part" ) >"$d/prep.out" 2>&1 || PREP_RC=$?
   }
   d="$T/prep1"
   # Scenario: 席の呼び出しが落ちても、準備の rc は 0 のまま
@@ -1483,12 +1487,14 @@ test_prep() {
   check "席は呼ばれない" "0" "$(ncalled "$d")"
   check "回さなかった段落だけが既存の後に足される" $'既存の段落\n\n使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）' "$(cat "$d/dist/verify-t/manifest.md")"
   check "ホームのパスと verify-batch.on を書かない" "0" "$(grep -c "verify-batch.on\|$d/home" "$d/dist/verify-t/manifest.md" || true)"
+  check "標準出力と標準エラーにもホームのパスと verify-batch.on を出さない（切）" "0" "$(grep -c "verify-batch.on\|$d/home" "$d/prep.out" || true)"
   # Scenario: スイッチを入れたときだけ、確認バッチの準備は席を呼ぶ
   d="$T/prep5"
   run_part "$d" "$fake_seat" "" "" on
   check "rc=0（入）" "0" "$PREP_RC"
   check "席はちょうど 1 回呼ばれる" "1" "$(wc -l <"$d/called")"
   check "偽の段落が足され、回さなかったは無い" "1 0" "$(grep -c '^偽の席の段落' "$d/dist/verify-t/manifest.md") $(grep -c '回さなかった' "$d/dist/verify-t/manifest.md" || true)"
+  check "標準出力と標準エラーにもホームのパスと verify-batch.on を出さない（入）" "0" "$(grep -c "verify-batch.on\|$d/home" "$d/prep.out" || true)"
   # Scenario: 確認バッチの木にスイッチの名前のファイルがあっても、手元のホームに無ければ席を呼ばない
   d="$T/prep6"
   mkdir -p "$d/tools/tsukau" "$d/.local/state/ashiato2/tsukau"
@@ -1502,6 +1508,27 @@ test_prep() {
   check "rc=0（フォルダ）" "0" "$PREP_RC"
   check "フォルダでは呼ばれない" "0" "$(ncalled "$d")"
   check "回さなかった段落がある（フォルダ）" "1" "$(grep -c '^使ってみる席: 回さなかった' "$d/dist/verify-t/manifest.md" || true)"
+  # Scenario: ホームのスイッチが確認バッチの木の中のファイルを指す symlink なら、切ったままとして扱う
+  d="$T/prep8"
+  run_part "$d" "$fake_seat" "" "" link
+  check "rc=0（symlink）" "0" "$PREP_RC"
+  check "symlink では呼ばれない" "0" "$(ncalled "$d")"
+  check "回さなかった段落がある（symlink）" "1" "$(grep -c '^使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）' "$d/dist/verify-t/manifest.md" || true)"
+  # 外から準備だけが止められても、席の呼び出しを上限まで残さない（review/code.md R76）。上限 60 秒・猶予 20 秒で
+  # 終わらない偽の席を起こし、準備の subshell の PID だけへ TERM を送る。trap が timeout → 監督役 → 席へ渡し、
+  # 席の片付け（trap）が走って数秒で終わる。trap が無ければ準備だけが死に、席は上限の 60 秒まで残る
+  d="$T/prep9"
+  start="$(date +%s)"
+  run_part "$d" 'echo $$ >seat.pid; trap "echo batch-term > batch-term; exit 143" TERM; while :; do sleep 1; done' 60 20 &
+  local bg=$! i
+  for i in $(seq 1 100); do [[ -s "$d/seat.pid" && -s "$d/prep.pid" ]] && break; sleep 0.1; done
+  kill -TERM "$(cat "$d/prep.pid")"
+  wait "$bg" || true
+  elapsed="$(( $(date +%s) - start ))"
+  check "準備への TERM が席へ届き、片付けが走る" "batch-term" "$(cat "$d/batch-term" 2>/dev/null || true)"
+  check "準備への TERM で席は数秒で終わる" "1" "$((elapsed <= 10))"
+  check "席のプロセスは残らない" "0" "$(kill -0 "$(cat "$d/seat.pid")" 2>/dev/null && echo 1 || echo 0)"
+  check "止められた準備は呼べなかった段落を書いてから止まる" "1" "$(grep -c '^使ってみる席: 呼べなかった' "$d/dist/verify-t/manifest.md" || true)"
   # Scenario: 準備の外側の上限は、内側の合計より片付けの余白 600 秒だけ長い
   lim="$(grep -o 'TSUKAU_TEST_PREP_LIMIT_S:-[0-9]*' "$part" | head -1 | sed 's/.*:-//')"
   check "既定の上限 = total_s + 600" "$(( $("$SELF" --print-limits | sed -n 's/^total_s=//p') + 600 ))" "$lim"

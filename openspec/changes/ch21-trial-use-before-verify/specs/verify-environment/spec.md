@@ -311,8 +311,8 @@ THE SYSTEM SHALL 席を呼んでも、確認バッチの準備が作る成果物
 
 ### Requirement: 確認バッチから席を呼ぶのは、本人が手元でスイッチを入れたときだけにし、既定は呼ばない
 
-THE SYSTEM SHALL 確認バッチの準備（`tools/verify-prep.sh`）に、準備を走らせる利用者のホームの `~/.local/state/ashiato2/tsukau/verify-batch.on` が通常のファイルとしてあるときだけ、席の呼び出し（`tools/tsukau/verify-batch.sh <tag>`）を呼ばせる。
-ファイルが無い（既定）か、通常のファイルでなければ、席の呼び出しを呼ばず、手順書（`manifest.md`）の既存の段落の後に「使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）」の 1 段落だけを足させ、準備を rc=0 のまま続けさせる。
+THE SYSTEM SHALL 確認バッチの準備（`tools/verify-prep.sh`）に、準備を走らせる利用者のホームの `~/.local/state/ashiato2/tsukau/verify-batch.on` が通常のファイル（symlink でない）としてあるときだけ、席の呼び出し（`tools/tsukau/verify-batch.sh <tag>`）を呼ばせる。
+ファイルが無い（既定）か、通常のファイルでないか symlink なら、席の呼び出しを呼ばず、手順書（`manifest.md`）の既存の段落の後に「使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）」の 1 段落だけを足させ、準備を rc=0 のまま続けさせる。
 THE SYSTEM SHALL スイッチを確認バッチの木の中のファイルや、木の中の値から読ませない（確認バッチに入れた PR がスイッチを入れられないようにする）。手順書の段落には、スイッチのパスとホームのパスを書かせない。
 導出元: CH21。settle の第 2 回の Q-S1 の本人の答え（2026-12-17「確認バッチから席を呼ぶかどうかのスイッチを足し、既定は呼ばないにしてから merge する」。review/code.md R31・IMP-05）。置き場は design D41（仮）。
 
@@ -333,6 +333,11 @@ THE SYSTEM SHALL スイッチを確認バッチの木の中のファイルや、
 
 #### Scenario: スイッチの置き場がファイルでなければ、切ったままとして扱う
 - **GIVEN** ホームの一時の置き場に `.local/state/ashiato2/tsukau/verify-batch.on` をフォルダとして作った環境と、上と同じ偽の `tools/tsukau/verify-batch.sh` と仮の `manifest.md`
+- **WHEN** 確認バッチの準備の、席を呼ぶ部分を `set -euo pipefail` の下で走らせる
+- **THEN** rc=0 で、偽の `tools/tsukau/verify-batch.sh` の記録は空で、`manifest.md` に「使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）」の段落がある
+
+#### Scenario: ホームのスイッチが確認バッチの木の中のファイルを指す symlink なら、切ったままとして扱う
+- **GIVEN** 確認バッチの作業ツリーの側に `tools/tsukau/verify-batch.on` を置き、ホームの一時の置き場の `.local/state/ashiato2/tsukau/verify-batch.on` をそれを指す symlink にした環境と、上と同じ偽の `tools/tsukau/verify-batch.sh` と仮の `manifest.md`
 - **WHEN** 確認バッチの準備の、席を呼ぶ部分を `set -euo pipefail` の下で走らせる
 - **THEN** rc=0 で、偽の `tools/tsukau/verify-batch.sh` の記録は空で、`manifest.md` に「使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）」の段落がある
 

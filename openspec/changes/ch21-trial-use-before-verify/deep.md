@@ -229,3 +229,18 @@
 - 何が起きたか: Task 10.1 は更新前の経路では PASS しているが、`box.ns` を使う片付けと箱内の port 確認へ変更した後はまだ PASS がない。今回の `scripts/verify-run 10.1` は executor の sandbox で `/dev/kvm` を開けず BLOCKED_INFRA になった。sandbox 外の再実行もこの回では確定結果を残せなかった。
 - 分類: A（loss: integrity。実機相当の環境に残ったエミュレータや箱のプロセスを見落としたまま merge すると、次の確認バッチや本人の端末環境に影響しうる）
 - 推奨: `/dev/kvm` を使える実行環境で `scripts/verify-run 10.1` を PASS させ、その証跡を見てから merge する。
+
+## settle（code-verify 第 4 回の後。`deep-questions-r4.json`・`docs/briefs/CH21-deep-r4.html`）
+
+> 2026-12-18。code-verify の R73（`review/code.md`）。spec の「確認バッチに入れた PR がスイッチを入れられないようにする」は、
+> 確かめが確認バッチの木の中の台本にあり、その前に木のコードが本人のホームで動くので、ashiato2 の中では守れない。どこまで求めるかを本人に返す。
+
+### Q-S3 [「確認バッチに入れた PR がスイッチを入れられない」まで求めるか]（R73）
+
+> 問いは `deep-questions-r4.json`（settle・第 4 回）。
+
+- 答え: (未回答)
+- 何が起きたか: harness2 の `verify_batch.sh` は PR を merge した木へ入り、その木の `tools/verify-prep.sh` を走らせる。準備はスイッチ（`~/.local/state/ashiato2/tsukau/verify-batch.on`）を見る前に、木のコード（`cargo build` の build.rs・`npm ci` の install scripts・`tools/android-env.sh`・`gradlew`）を本人の `$HOME` で動かす。PR はそこでホームにスイッチを作れ、`verify-prep.sh` 自体も書き換えられる（code-verify が一時の木で再現）。木に同じ名前のファイルを置く・ホームに木の中を指す symlink を置く経路は、R73 の処置で閉じた（自己試験 prep6・prep8）
+- 分類: A（premise・loss: exported。スイッチが入ると席がホストで本人の `.env` や確認バッチの DB を読み、モデルへの入力として外へ出しうる。出たものは取り消せない）
+- 選択肢: (1) spec の主張を「木の中の同じ名前のファイル・値・それを指す symlink を読まない」に狭め、PR のコードがホストで動く経路でスイッチが入りうることを IMP-05 の残るリスクに書いて merge する。(2) harness2 に、確認バッチの木の外（main の checkout か手元）でスイッチを見て準備に渡す形を依頼し、入ってから merge する
+- 推奨: (1)。PR のコードがホストで動くこと自体は CH21 の前からある確認バッチの性質で、そのコードは席を通さなくても同じものを読める。既定で呼ばない（Q-S1 の答え）は変わらない

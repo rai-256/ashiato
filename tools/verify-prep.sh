@@ -151,14 +151,22 @@ EOF
 
 # ---- 使ってみる席（CH21）
 # 席の呼び出しが落ちても・終わらなくても準備は続ける。上限は台本が出す
-# 内側の合計 9,360 秒に、作業ツリー・初期化・片付けの 600 秒を足す。外側の
-# TERM は Python の監督役が新しい session の verify-batch とその前面の timeout
-# に渡す。bash の wait 中の trap だけに任せると、内側の期限まで片付けが遅れる。
-# 席を呼ぶのは、準備を走らせる利用者のホームのスイッチが通常のファイルのときだけ
-# （既定は呼ばない。確認バッチの木の中からは読まない。design D41（仮））。
-if [[ ! -f "$HOME/.local/state/ashiato2/tsukau/verify-batch.on" ]]; then
+# 内側の合計 9,360 秒に、作業ツリー・初期化・片付けの 600 秒を足す。
+# 監督役は後ろで起こして wait で待ち、準備に届いた TERM・INT・HUP を trap で
+# 前面の timeout へ渡す（timeout は監督役へ、監督役は新しい session の
+# verify-batch へ渡す）。外から準備だけが止められても、席と立てた相手を
+# 上限まで残さない（review/code.md R76）。timeout は --foreground で準備と
+# 同じ process group に置き、group へ送られた信号も直に受ける。
+# 席を呼ぶのは、準備を走らせる利用者のホームのスイッチが通常のファイル
+# （symlink でない）のときだけ（既定は呼ばない。確認バッチの木の中の同じ名前の
+# ファイルや値は読まない。design D41（仮）・review/code.md R73）。
+seat_sw="$HOME/.local/state/ashiato2/tsukau/verify-batch.on"
+seat_sig=""
+if [[ ! -f "$seat_sw" || -L "$seat_sw" ]]; then
   seat_para="使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）"
-elif seat_para="$(timeout -k "${TSUKAU_TEST_PREP_KILL_S:-60}" "${TSUKAU_TEST_PREP_LIMIT_S:-9960}" python3 - tools/tsukau/verify-batch.sh "$tag" <<'PY'
+else
+  seat_out="$(mktemp)"
+  timeout --foreground -k "${TSUKAU_TEST_PREP_KILL_S:-60}" "${TSUKAU_TEST_PREP_LIMIT_S:-9960}" python3 - tools/tsukau/verify-batch.sh "$tag" >"$seat_out" <<'PY' &
 import ctypes
 import os
 import signal
@@ -211,12 +219,22 @@ while True:
             break
 sys.exit(128 + stop[0] if stop else rc)
 PY
-)" && [ -n "$seat_para" ]; then
-  :
-else
-  seat_para="使ってみる席: 呼べなかった（\`tools/tsukau/verify-batch.sh\` が非 0 で終わったか、上限で打ち切った）"
+  seat_pid=$!
+  trap 'seat_sig=15; kill -TERM "$seat_pid" 2>/dev/null || true' TERM
+  trap 'seat_sig=2; kill -INT "$seat_pid" 2>/dev/null || true' INT
+  trap 'seat_sig=1; kill -HUP "$seat_pid" 2>/dev/null || true' HUP
+  # trap の付いた信号で wait は先に戻る。監督役が片付けて終わるまで待ち直す
+  seat_rc=0; wait "$seat_pid" || seat_rc=$?
+  while kill -0 "$seat_pid" 2>/dev/null; do seat_rc=0; wait "$seat_pid" || seat_rc=$?; done
+  trap - TERM INT HUP
+  seat_para="$(cat "$seat_out")"; rm -f "$seat_out"
+  if [[ "$seat_rc" -ne 0 || -z "$seat_para" || -n "$seat_sig" ]]; then
+    seat_para="使ってみる席: 呼べなかった（\`tools/tsukau/verify-batch.sh\` が非 0 で終わったか、上限で打ち切った）"
+  fi
 fi
 printf '\n%s\n' "$seat_para" >> "$out/manifest.md"
+# 外から止められたら、席を片付けた後に準備も止まる
+[[ -z "$seat_sig" ]] || exit $((128 + seat_sig))
 # ---- 使ってみる席の終わり
 
 echo "== 出来た: $out/"
