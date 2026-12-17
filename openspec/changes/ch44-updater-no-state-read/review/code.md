@@ -115,3 +115,21 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
 - 結論: 申告と実測が不一致（3 件。R1 消す命令の試験が「更新係の SID だけ」を観測していない／R2 CI の場面の後の観測が空・icacls の失敗でも緑／R3 判定の 1 行も同じ形（defer、CH43 へ）。`[x]` 6 項目の検証コマンドは全部 rc=0 で一致）
 - 確かめた範囲: tasks の `[x]` の検証コマンド全部を実行、SID の計算を Python で独立に再計算、commands.rs・main.rs・update-apply-install.sh・update-check-install.sh を 11 通り壊して（icacls の stub を含む）試験・自己試験・grep の検査の落ち方を確かめた、check_scenarios.py と新しい 4 本の Scenario の観測の中身、Q1・Q2・D1・D2 の固定、plan_fix の pending
 - 見ていない範囲: Windows の本物の icacls（`/remove:g` の終わり方・下のファイルの受け継ぎの項目が消えるか・2 つの新しい場面と update-check-install.sh:250（tasks の言う 249 行） の判定）。この branch の PR が無く `install-windows` は未実行（tasks 5.1）。本番の PC（tasks 5.2）
+
+## security review（3332fb4..fa4b454）
+
+見た経路:
+- 版を上げる更新: `update_install_attempt` → `update_directory_acl_command`（`/inheritance:r /grant:r` にサーバ・DB の RX と Administrators・SYSTEM の M だけ）→ `remove_updater_from_update_directory`（main.rs:1813-1814）。付ける命令は更新係を名指さず、`?` で落ちれば消す前に止まる（付ける側も止まるので、更新係の項目が新しく付く窓は無い）（3）
+- 初めてのインストール: サービス登録 → 付ける命令 → 消す命令（main.rs:2817-2818）。更新係の登録（main.rs:2799 の `register_updater_command`）は消す命令より前（3）
+- 同じ版の走らせ直し: 更新係が未登録なら登録（main.rs:2938-2940）→ 更新係の置き場の ACL → 消す命令（main.rs:2965）（3）
+- 消す命令の対象: `updater_cleanup_commands` は `<state_dir>\update` 1 つに `/remove:g *<更新係の SID>`、`/T` 無し、置き場が本物のフォルダ（`symlink_metadata` でリンクでない）かつ更新係が登録済みのときだけ（commands.rs:1327-1342、main.rs:1023-1039）（4: `cargo test -p ashiato-setup --lib ch44` 2 本 ok）
+- 更新係の SID を名指す命令の全部: commands.rs の `service_principal(layout.updater_service)` は 540（`updater_dir` とその下の settings・logs）・572（`updater_settings_path` = `updater_dir` の下）・1340（消す命令）の 3 か所だけ。状態の置き場の下に付ける命令は残っていない（3）
+- CI の台本: `update-apply-install.sh` が前準備で更新の置き場に更新係の読みを付ける（`windows_icacls … /grant`）のは Windows の CI の使い捨ての VM の中だけで、配布物には入らない。`update-check-install.sh:250` は `grep -q` を `>/dev/null` に替えた字面だけ（2）
+- 外への送信・待ち受け・依存・記録の中身の出力: 差分に無い（ACL の項目の足し引きだけ。trace に出るのは icacls の出力 = パスと SID で、記録の中身は出ない）（2）
+
+安全の決め手: 「この差分の後、インストーラが組む命令のうち更新係の SID を状態の置き場（`C:\ProgramData\ashiato` の下）に grant するものは無い」 —— 確かさ 4（付ける命令について）／3（命令の全体について）。`cargo test -p ashiato-setup --lib ch44` → `ch44_update_directory_acl_never_names_updater ... ok`・`ch44_updater_cleanup_removes_only_updater_from_update_directory ... ok`（2 passed）。正式版と開発版の両方で、付ける命令に更新係の SID も名前も無いことを固定している。命令の全体については commands.rs の `updater_service` の参照を grep で全部辿った（3）
+見ていない範囲: Windows の本物の icacls での `/remove:g` の振る舞い（項目の無い置き場での終わり方・親から消した受け継ぎの項目が下のファイルから消えるか）。Linux では走らせられず、CI の `install-windows`（tasks 5.1）待ち。本番の PC（tasks 5.2）
+
+指摘なし
+
+範囲外: `update_install_attempt` は `update_root` を作った後に `ensure_real_directory` を通さず `icacls` をかける（main.rs:1812-1813。差分の前から。ジャンクションなら行き先に ACL が付く。この差分の消す命令はリンクなら何もしないので新しい経路ではない）
