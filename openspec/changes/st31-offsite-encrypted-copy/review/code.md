@@ -1880,3 +1880,21 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - kind: technical
 - 処置: fixed 1.1
 - 判定: ADDRESSED（re-review 8 @a2a5b9c738cdc4e754ce7ccb57fc0c5c0d236fc4）
+
+## final review（9b644ff..0353e7a）
+
+見た: SDD の final reviewer（`requesting-code-review/code-reviewer.md` をそのまま。review package `.superpowers/sdd/tasks/review-9b644ffd9..0353e7ab5.diff`、全 Task の findings の Minor と ⚠️、ledger、settle の report、R1〜R101 の処置と判定）。3 回目の final なので、2 回目（63b4aab）より後の直し（R96〜R101）の差分は全部読み、それより外は前の席の R に頼った。走らせたもの: rest-server を立てた `cargo test -p ashiato-server --lib st31_`（154 passed）、`cargo test -p ashiato-setup`（202 + 25 passed）、`tools/release/restic.sh --self-test`、`tools/release/build.sh --self-test-restic`（どれも rc=0）。本物の Windows（install-windows）は走らせていない。申し送り `docs/handoff/ST31.md` は 1 回目の final（R83・R84）の後に増えた節が無い。ledger に deferred-minor と parked は無い。
+
+## R102. 正常な停止（サービスの停止・更新・Windows の終了）で止まった送りは `failing`（`send_failed`）として記録され、次の起動ですぐ試し直さない（R99 の直しが強制終了の形しか覆っていない）
+- 成果物: crates/server/src/offsite/sender.rs / crates/server/src/offsite/restic.rs
+- 根拠: 停止の旗が立つと `crates/server/src/offsite/restic.rs` の `output_until_stopped` が子を kill して `ErrorKind::Interrupted` を返すが、呼び手の `map_err`（`restic.rs:406-411` ほか `:277`・`:285`・`:297`・`:369`・`:376`）は NotFound 以外を全部 `ResticFailure::SendFailed` に写す。`crates/server/src/offsite/sender.rs:236-251` の `attempt` の失敗の枝は、これを `status="failing"`・`sending=None`・`last_failure={at: now, kind: send_failed}` として書き、`warn!("拠点外へ送れない")` を出す。次の起動の `resume_after`（`sender.rs:85-97`）は `sending` が None なので「失敗 + 1 時間」を返す。結果、更新や再起動のたびに 1 時間送らず、その間 `/backup-status` は失敗と出し、ログに偽の失敗が残る。design.md:106 の「サーバの停止・更新・PC の停止で止まった送りは、次の起動で状態に残る `sending` を見てすぐ試し直し」はプロセスを強制終了したときにしか成り立たない。試験 `st31_send_resumes_after_restart`（`sender.rs:1445`）は `sending` を手で残した形しか見ない（final reviewer の読みを、このセッションで `sender.rs` と `restic.rs` を読んで確かめた）
+- kind: technical
+- 提案: `attempt` の失敗の枝で停止の旗（`self.config.stop.is_requested()` 相当）を見て、立っていれば `failing` も `last_failure` も書かずに `sending` を残して返す。または `ResticFailure::Interrupted` を足して失敗として記録しない。試験は `StopSignal` を立てて送りを打ち切り、次の `Sender::new` で `retry_due(now)` が真になり、状態が `failing` でないことを固定する
+
+## R103. 小さい指摘（final reviewer の Minor）
+- 成果物: crates/server/src/offsite/retention.rs / crates/server/src/offsite/sender.rs
+- 根拠:
+  - `crates/server/src/offsite/retention.rs:1280-1282` の R98 で書き換えた試験の末尾の `after.iter().all(|jump| jump.extra_days == reduced && jump.reduced.len() == 1)` は、`clock_ahead` が空になっても通る。「2 回減らさない」ことは直前の `assert!(!reduce_unreduced_jumps(...))` でしか固定されていない
+  - `crates/server/src/offsite/sender.rs:88` の `resume_after` が返す `MIN_UTC` は、設定が `ok` でないときも試し直しの時刻として残る。`retry_due` が `configuration_status()=="ok"` を見るので送りは起きず、外にも出ないので害は無いが、値に意味が無い
+- kind: technical
+- 提案: 1 つ目は `!after.is_empty()` も assert する（件が残る fixture にする）。2 つ目は直すか、理由を付けて rejected
