@@ -254,7 +254,8 @@ real_test() {
         run_setup "$dev_setup" "$profile" "$downloads" "$input" install || die '開発版の無署名 install が止まった' ;;
       12) rm -f "$(dirname "$setup")/$sig" "$downloads/$sig"
         [[ -f "$(update_state_file)" ]] || die '戻す前に中断した更新の印が無い'
-        run_setup "$setup" "$profile" "$downloads" "$input" rollback || die '無署名 rollback が止まった' ;;
+        # 本物の rollback は引数を受け取らない（--profile・--downloads も。commands.rs の parse_args）
+        "$setup" rollback <"$input" || die '無署名 rollback が止まった' ;;
       13) run_setup "$setup" "$profile" "$downloads" "$input" uninstall || die '無署名 uninstall が止まった' ;;
     esac
   done
@@ -282,6 +283,8 @@ self_test() {
   cat >"$setup" <<'EOF'
 #!/usr/bin/env bash
 set -eu
+# 本物と同じく、rollback は引数を受け取らない
+if [[ "${1:-}" == rollback && $# -gt 1 ]]; then echo 'rollback は引数を受け取りません'; exit 2; fi
 profile=""; downloads=""
 while (($#)); do case "$1" in --profile) profile="$2"; shift 2;; --downloads) downloads="$2"; shift 2;; *) [[ -n "${command:-}" ]] || command="$1"; shift;; esac; done
 printf '%s\n' "$command $profile $downloads" >> "${LABEL_GUARD_SETUP_CALLS:?}"

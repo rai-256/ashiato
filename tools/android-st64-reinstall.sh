@@ -88,7 +88,8 @@ start_emulator() {
   emu_wait_boot "$serial" || exit 1
 }
 
-api_token="${ASHIATO_API_TOKEN:-${API_TOKEN:-test}}"
+# 既定は試験だけの値。サーバは 16 文字未満の API_TOKEN で起動しない（CI は .env を持たない）
+api_token="${ASHIATO_API_TOKEN:-${API_TOKEN:-st64-reinstall-test-token}}"
 
 build_apks() {
   local old_version new_version user_id

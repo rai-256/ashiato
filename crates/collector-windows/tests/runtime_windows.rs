@@ -3558,7 +3558,8 @@ fn ch37_scheduled_start_on_a_never_used_directory_writes_nothing() {
     assert_eq!(before.1, after.1);
 }
 
-fn signed_test_exe_archive(sb: &ch37_proc::Sandbox, entry: &str) -> Vec<u8> {
+/// 署名した試験の実行ファイルの配布物と、公開リリースに別に載せる署名ファイル。
+fn signed_test_exe_archive(sb: &ch37_proc::Sandbox, entry: &str) -> (Vec<u8>, Vec<u8>) {
     let staged = sb.root().join("signed-update.exe");
     std::fs::copy(ch37_proc::TEST_EXE, &staged).unwrap();
     let private = sb.root().join("st64-label-test-key.pem");
@@ -3567,10 +3568,11 @@ fn signed_test_exe_archive(sb: &ch37_proc::Sandbox, entry: &str) -> Vec<u8> {
     let signature_name = format!("ashiato-label-{}-build.sig", env!("ASHIATO_VERSION"));
     let executable_bytes = std::fs::read(&staged).unwrap();
     let signature_bytes = std::fs::read(staged.with_file_name(&signature_name)).unwrap();
-    ch37_proc::zip_files(&[
+    let archive = ch37_proc::zip_files(&[
         (entry, &executable_bytes),
         (signature_name.as_str(), &signature_bytes),
-    ])
+    ]);
+    (archive, signature_bytes)
 }
 
 /// 更新の試験の準備: 版 `0.4.0` で収集し、手元の受け手が版 `0.5.0` の配布物を返す。
@@ -3584,11 +3586,12 @@ fn update_setup(sb: &mut Sandbox, staged: Option<&[u8]>) -> ch37_proc::ReleaseSe
     )
     .unwrap();
     let entry = sb.exe.file_name().unwrap().to_string_lossy().into_owned();
-    let archive = match staged {
-        Some(bytes) => ch37_proc::zip_of(&entry, bytes),
+    let (archive, signature) = match staged {
+        // 動き出さない版: 署名ファイルの中身は確かめられる前に終わる
+        Some(bytes) => (ch37_proc::zip_of(&entry, bytes), b"signature".to_vec()),
         None => signed_test_exe_archive(sb, &entry),
     };
-    ch37_proc::ReleaseServer::start("0.5.0", archive)
+    ch37_proc::ReleaseServer::start("0.5.0", archive, signature)
 }
 
 fn update_command(sb: &Sandbox, server: &ch37_proc::ReleaseServer) -> std::process::Command {

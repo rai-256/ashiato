@@ -56,7 +56,7 @@
 - kind: irreversible
 - loss: discarded
 - 提案: 作られた時刻が今より先（数分の許しを越える）なら `判定できない` にする。少なくとも届いた時刻（`ingest_time`）が今から 10 分以内であることも条件にする。どちらも試験を足す
-- 処置: fixed D25 仮
+- 処置: escalated —— D25（仮）で直したが、別の席（provisional-review.md の D25）が否とした。deep.md Q9（第 3 回）として本人に問う
 - 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 - 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
 - 判定: ADDRESSED（re-review 3 @c0a669f4c227456b00331160d63909dd9edd0b38）

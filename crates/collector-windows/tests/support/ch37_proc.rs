@@ -593,7 +593,9 @@ pub fn normalize(path: &Path) -> PathBuf {
 
 // ---- 更新の配布物を返す手元の受け手 -----------------------------------------
 
-/// 版 `version` の配布物（zip）を返す手元の受け手（ST58 の試験と同じ形。1 回目は版の一覧、2 回目は配布物）。
+/// 版 `version` の配布物（zip）と署名ファイルを返す手元の受け手（ST58 の試験と同じ形。版の一覧・配布物・署名ファイル）。
+/// 署名ファイルは公開リリースの別の配布物（`ashiato-label-<版>-build.sig`）として載せる —— 正式版の更新は
+/// それが無いと入れ替えない（ST64 review/code.md R14・R29）。
 pub struct ReleaseServer {
     pub url: String,
     stop: Arc<AtomicBool>,
@@ -601,11 +603,11 @@ pub struct ReleaseServer {
 }
 
 impl ReleaseServer {
-    pub fn start(version: &str, archive: Vec<u8>) -> Self {
+    pub fn start(version: &str, archive: Vec<u8>, signature: Vec<u8>) -> Self {
         use sha2::Digest as _;
         let digest = format!("sha256:{:x}", sha2::Sha256::digest(&archive));
         let releases = format!(
-            r#"[{{"tag_name":"v{version}","draft":false,"assets":[{{"name":"ashiato-collector-windows-{version}-x86_64.zip","browser_download_url":"https://github.com/rai-256/ashiato/releases/download/v{version}/asset.zip","digest":"{digest}"}}]}}]"#
+            r#"[{{"tag_name":"v{version}","draft":false,"assets":[{{"name":"ashiato-collector-windows-{version}-x86_64.zip","browser_download_url":"https://github.com/rai-256/ashiato/releases/download/v{version}/asset.zip","digest":"{digest}"}},{{"name":"ashiato-label-{version}-build.sig","browser_download_url":"https://github.com/rai-256/ashiato/releases/download/v{version}/label.sig"}}]}}]"#
         )
         .into_bytes();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -628,6 +630,8 @@ impl ReleaseServer {
                 let first = head.lines().next().unwrap_or_default();
                 let body = if first.contains(".zip") {
                     &archive
+                } else if first.contains(".sig") {
+                    &signature
                 } else {
                     &releases
                 };

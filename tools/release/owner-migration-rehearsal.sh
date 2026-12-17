@@ -154,11 +154,31 @@ seed_server() {
   cat >"$records" <<EOF
 [{"id":"10000000-0000-4000-8000-000000000001","user_id":"$user","logical_source":"c01-photo","external_id":"$sha_a","device_id":"owner-pc","origin":"collected","event_time":"2026-12-15T00:00:00Z","tz_offset_min":540,"tz_id":"Asia/Tokyo","schema_version":1,"raw":"migration-original-a","payload":{"sha256":"$sha_a","display_name":"migration-a"}},{"id":"10000000-0000-4000-8000-000000000002","user_id":"$user","logical_source":"c01-photo","external_id":"$sha_b","device_id":"owner-pc","origin":"collected","event_time":"2026-12-15T00:01:00Z","tz_offset_min":540,"tz_id":"Asia/Tokyo","schema_version":1,"raw":"migration-original-b","payload":{"sha256":"$sha_b","display_name":"migration-b"}}]
 EOF
-  curl -fsS "${auth[@]}" -X POST "$base/ingest" --data-binary @"$records" >>"$log"
+  # 入れた直後のサーバは待ち受けを開くまで少しかかる。healthz が 200 になるまで待ってから入れる
+  local deadline=$((SECONDS + 180))
+  until [[ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$base/healthz" || true)" == 200 ]]; do
+    [[ "$SECONDS" -lt "$deadline" ]] || die '0.1.0 のサーバが 180 秒で答えない'
+    sleep 1
+  done
+  seed_request "$work" "$log" '記録の取り込み' "${auth[@]}" -X POST "$base/ingest" --data-binary @"$records"
   for original in "$original_a" "$original_b"; do
     sha="$(sha256sum "$original" | awk '{print $1}')"
-    curl -fsS "${auth[@]}" -X PUT "$base/media/originals/$sha?user_id=$user&logical_source=c01-photo" --data-binary @"$original" >>"$log"
+    seed_request "$work" "$log" '原本の受け取り' "${auth[@]}" -X PUT "$base/media/originals/$sha?user_id=$user&logical_source=c01-photo" --data-binary @"$original"
   done
+}
+
+# 種の要求を 1 つ送る。503 は 60 秒まで送り直し、それでも 2xx でなければ、どの要求が何を返したかを出して止まる
+# （curl -f は本文を捨て、どの要求の 503 かも分からなかった。ST64 の CI run 50054938881）
+seed_request() {
+  local work="$1" log="$2" what="$3"; shift 3
+  local body="$work/seed-response" code deadline=$((SECONDS + 60))
+  while :; do
+    code="$(curl -sS -o "$body" -w '%{http_code}' "$@" || true)"
+    [[ "$code" == 2?? ]] && { cat "$body" >>"$log"; return 0; }
+    [[ "$code" == 503 && "$SECONDS" -lt "$deadline" ]] || break
+    sleep 2
+  done
+  die "$what が HTTP $code を返した: $(head -c 300 "$body" 2>/dev/null || true)"
 }
 
 server_counts() {
