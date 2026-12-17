@@ -1832,6 +1832,7 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 提案: 展開した `restic_${version}_windows_amd64.exe` を `restic/restic.exe` に改名する。自己試験の偽の zip も本物と同じ名前の形にする
 - 処置: fixed 10.1
 - 判定: ADDRESSED（re-review 7 @c4b110c8a5d319ecfcd136f50ab1373a76a84245）
+- 判定: ADDRESSED（re-review 8 @a2a5b9c738cdc4e754ce7ccb57fc0c5c0d236fc4）
 
 ## R97. インストールした Windows には restic が置かれないので、本番の送りは必ず失敗する（R36 の直しが不完全）
 - 成果物: crates/installer/src/commands.rs / crates/installer/src/main.rs / crates/installer/src/lib.rs
@@ -1878,3 +1879,4 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 根拠: tools/release/restic.sh:52-54（re-review 7 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed 1.1
+- 判定: ADDRESSED（re-review 8 @a2a5b9c738cdc4e754ce7ccb57fc0c5c0d236fc4）
