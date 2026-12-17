@@ -64,9 +64,9 @@
 
 ## Task 4: 文書と範囲の確かめ
 
-- [ ] 4.1 `docs/install.md` の更新の節に 1 行: この change を含む版より前の版のインストーラで入れ直す（更新し直す）と、更新の置き場に更新係の読みがまた付き、次にこの版以降で入れ直せば消える（design D6（仮））。
+- [x] 4.1 `docs/install.md` の更新の節に 1 行: この change を含む版より前の版のインストーラで入れ直す（更新し直す）と、更新の置き場に更新係の読みがまた付き、次にこの版以降で入れ直せば消える（design D6（仮））。
   検証: `bash -c 'grep -n "更新係の読み" docs/install.md'` rc=0
-- [ ] 4.2 Scenario の印が揃い、触ったファイルが Global Constraints の中だけであることを確かめる。
+- [x] 4.2 Scenario の印が揃い、触ったファイルが Global Constraints の中だけであることを確かめる。
   検証: `python3 scripts/check_scenarios.py . ch44-updater-no-state-read` rc=0
   検証: `bash -c 'base=$(git merge-base origin/main HEAD) || exit 1; files=$( { git diff --name-only "$base" -- . && git ls-files -o --exclude-standard; } ) || exit 1; if printf "%s\n" "$files" | grep -vE "^(crates/installer/src/(commands|main|lib)\.rs|tools/release/update-(apply|check)-install\.sh|docs/install\.md|docs/changes/CH44\.md|openspec/changes/ch44-updater-no-state-read/|docs/briefs/CH44|\.superpowers/|$)"; then echo "範囲の外に触れた"; exit 1; fi'` rc=0
 
