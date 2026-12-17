@@ -27,5 +27,19 @@
     "reask": "",
     "visual": [],
     "at": "2026-12-15T10:18:49Z"
+  },
+  {
+    "answers": "deep-answers-7.txt",
+    "ids": [
+      "Q-S1"
+    ],
+    "spec_digest": "2508c0eb94b60e151d1e660bec36b96d8dc48af93fed45777d18b2bb9ea625e1",
+    "other": "スイッチの置き場と形 —— 準備を走らせる利用者のホームの `~/.local/state/ashiato2/tsukau/verify-batch.on` が通常のファイルなら入、無いかファイルでなければ切・確認バッチの木の中から読まない・手順書の段落にパスを書かない。spec のスイッチの Requirement と Scenario 4 本の GIVEN、tasks の Task 15.1、docs/changes/CH21.md の壊してはいけないもの",
+    "other_decisions": [
+      "D41"
+    ],
+    "reask": "",
+    "visual": [],
+    "at": "2026-12-17T14:41:41Z"
   }
 ]
