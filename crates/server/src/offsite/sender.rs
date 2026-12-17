@@ -128,11 +128,17 @@ impl Sender {
             } else {
                 config.configuration_status()
             };
+        // 送り先か鍵が無い起動は試し直す送りが無いので、意味の無い時刻を持たない（review R103）
+        let retry_after = if config.configuration_status() == "ok" {
+            resume_after(&previous)
+        } else {
+            None
+        };
         let sender = Self {
             status: initial_status,
             config,
             clock_notices: Vec::new(),
-            retry_after: resume_after(&previous),
+            retry_after,
             pending_clock: ClockDecision::Normal,
             pending_previous: None,
         };
@@ -234,6 +240,16 @@ impl Sender {
             });
         });
         if let Err(error) = self.send_latest() {
+            if self.config.stop.is_requested() {
+                // サーバの停止・更新・PC の停止で restic を打ち切った回は失敗でない。`failing` も
+                // `last_failure` も書かず、`sending` を残して、次の起動ですぐ試し直させる（D7・review R102）
+                tracing::info!(
+                    kind = "offsite",
+                    reason = "stopped",
+                    "拠点外への送りを停止で中断した"
+                );
+                return Err(error);
+            }
             self.status = "failing";
             let kind = status::failure_kind(&error);
             tracing::warn!(kind = "offsite", reason = kind.as_str(), "拠点外へ送れない");
@@ -1469,6 +1485,91 @@ mod tests {
             })
         }));
         assert!(!restarted.retry_due(Utc::now()));
+    }
+    // 正常な停止（サービスの停止・更新・Windows の終了）で打ち切った送りは失敗として残さず、次の起動ですぐ試し直す
+    // （停止の旗が restic を打ち切った形。`sending` を手で残す形だけでない。D7・review R102）
+    #[test]
+    fn st31_send_stopped_by_service_stop_is_not_failing_and_resumes() {
+        static STOPPED: crate::service::StopSignal = crate::service::StopSignal::new();
+        STOPPED.request();
+        let name = "20261212T000020Z-full";
+        let (_root, sender, restic) = integration_sender(name, 1, SetKind::Full).unwrap();
+        let config = sender.config.clone();
+        drop(sender);
+        let mut stopping = Sender::new(SenderConfig {
+            stop: &STOPPED,
+            ..config.clone()
+        })
+        .unwrap();
+        let now = Utc::now();
+        let notice = BackupNotice {
+            kind: SetKind::Full,
+            set_dir: Some(config.sets_dir.join(name)),
+            verified: true,
+            clock: ClockDecision::Normal,
+            started_at: now,
+            previous_started_at: None,
+        };
+        assert!(
+            stopping.receive_at(notice, now).is_err(),
+            "停止で打ち切られていない"
+        );
+        let record = status::read(&config.state_dir);
+        assert_ne!(record.status, "failing", "停止を失敗として記録した");
+        assert!(record.last_failure.is_none(), "停止を失敗として記録した");
+        assert_eq!(
+            record.sending.as_ref().map(|sending| sending.name.as_str()),
+            Some(name),
+            "止まった送りが状態に残らない"
+        );
+        drop(stopping);
+
+        let mut restarted = Sender::new(config.clone()).unwrap();
+        let now = Utc::now();
+        assert!(restarted.retry_due(now), "停止の後の起動ですぐ試し直さない");
+        restarted.retry_if_due(now).expect("起動の後の送り");
+        assert!(restic.snapshots().unwrap().iter().any(|snapshot| {
+            snapshot.tags.as_ref().is_some_and(|tags| {
+                tags.iter().any(|tag| tag == "full")
+                    && tags.iter().any(|tag| tag == &format!("set={name}"))
+            })
+        }));
+        assert_eq!(status::read(&config.state_dir).status, "ok");
+    }
+    // 送り先の無い起動は、前の起動の送りが途中で止まっていても試し直しの時刻を持たない（review R103）
+    #[test]
+    fn st31_send_unconfigured_start_has_no_retry_time() {
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path().join("state");
+        status::write(
+            &state,
+            &status::OffsiteStatusRecord {
+                sending: Some(OffsiteSending {
+                    name: "20261212T000021Z-full".to_owned(),
+                    completed_parts: 0,
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let sender = Sender::new(SenderConfig {
+            sets_dir: root.path().join("sets"),
+            state_dir: state.clone(),
+            backup_status_file: state.join("status.json"),
+            repository: None,
+            rest_password: String::new(),
+            executable: PathBuf::from("restic"),
+            cache_dir: state.join("offsite/cache"),
+            local_key: None,
+            local_encryption: false,
+            offsite_key: None,
+            day_limit_kib: 1024,
+            part_bytes: 1024,
+            stop: &super::super::restic::NEVER_STOPS,
+        })
+        .unwrap();
+        assert_eq!(sender.retry_after(), None);
+        assert!(!sender.retry_due(Utc::now()));
     }
     // 前の起動の送りが失敗していたら、起動のときから 1 時間でなく、失敗から 1 時間後に試し直す（review R99）
     #[test]

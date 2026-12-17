@@ -1250,7 +1250,12 @@ mod tests {
     #[test]
     fn st31_retention_local_return_is_not_counted_again_from_the_repository() {
         // 拠点内の並びで減らした件は、保管庫の写しから見つけた同じ戻りで 2 回減らさない（D23 の 2 の条件）
-        let f = fixture_distinct("local-then-repo", &["2027-01-01", "2026-12-12"]);
+        // 2025-11-28 は件の境目（2025-11-20〜2025-12-01）をまたぐ写しで、今の回（2026-11-25）の 12 か月の内に
+        // あるので消えず、件が控えに残る（空の控えで下の assert が素通りしない。review R103）
+        let f = fixture_distinct(
+            "local-then-repo",
+            &["2025-11-28", "2027-01-01", "2026-11-25"],
+        );
         add_jump(&f);
         let mut receipt = super::super::target::read_receipt(&f.state)
             .unwrap()
@@ -1259,7 +1264,7 @@ mod tests {
             &mut receipt,
             &[
                 local("default", 1, "2027-01-01"),
-                local("default", 2, "2026-12-12"),
+                local("default", 2, "2026-11-25"),
             ],
         );
         super::super::target::write_receipt(&f.state, &receipt).unwrap();
@@ -1268,7 +1273,7 @@ mod tests {
         assert!(!reduce_unreduced_jumps(
             &mut receipt.clone(),
             at("2027-01-01"),
-            at("2026-12-12").date_naive()
+            at("2026-11-25").date_naive()
         ));
         retain_now(&f);
         // 減らし済みの件は、境目をまたぐ写しが残らなければ控えから外れる。残っていれば減らした日数のまま
@@ -1277,6 +1282,8 @@ mod tests {
             .unwrap()
             .retention
             .clock_ahead;
+        // 件が残っていることも見る（空の控えでは「2 回減らさない」を何も確かめない。review R103）
+        assert!(!after.is_empty(), "減らし済みの件が控えから消えた");
         assert!(after
             .iter()
             .all(|jump| jump.extra_days == reduced && jump.reduced.len() == 1));

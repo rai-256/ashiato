@@ -1890,6 +1890,7 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 根拠: 停止の旗が立つと `crates/server/src/offsite/restic.rs` の `output_until_stopped` が子を kill して `ErrorKind::Interrupted` を返すが、呼び手の `map_err`（`restic.rs:406-411` ほか `:277`・`:285`・`:297`・`:369`・`:376`）は NotFound 以外を全部 `ResticFailure::SendFailed` に写す。`crates/server/src/offsite/sender.rs:236-251` の `attempt` の失敗の枝は、これを `status="failing"`・`sending=None`・`last_failure={at: now, kind: send_failed}` として書き、`warn!("拠点外へ送れない")` を出す。次の起動の `resume_after`（`sender.rs:85-97`）は `sending` が None なので「失敗 + 1 時間」を返す。結果、更新や再起動のたびに 1 時間送らず、その間 `/backup-status` は失敗と出し、ログに偽の失敗が残る。design.md:106 の「サーバの停止・更新・PC の停止で止まった送りは、次の起動で状態に残る `sending` を見てすぐ試し直し」はプロセスを強制終了したときにしか成り立たない。試験 `st31_send_resumes_after_restart`（`sender.rs:1445`）は `sending` を手で残した形しか見ない（final reviewer の読みを、このセッションで `sender.rs` と `restic.rs` を読んで確かめた）
 - kind: technical
 - 提案: `attempt` の失敗の枝で停止の旗（`self.config.stop.is_requested()` 相当）を見て、立っていれば `failing` も `last_failure` も書かずに `sending` を残して返す。または `ResticFailure::Interrupted` を足して失敗として記録しない。試験は `StopSignal` を立てて送りを打ち切り、次の `Sender::new` で `retry_due(now)` が真になり、状態が `failing` でないことを固定する
+- 処置: fixed 7.1
 
 ## R103. 小さい指摘（final reviewer の Minor）
 - 成果物: crates/server/src/offsite/retention.rs / crates/server/src/offsite/sender.rs
@@ -1898,3 +1899,4 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
   - `crates/server/src/offsite/sender.rs:88` の `resume_after` が返す `MIN_UTC` は、設定が `ok` でないときも試し直しの時刻として残る。`retry_due` が `configuration_status()=="ok"` を見るので送りは起きず、外にも出ないので害は無いが、値に意味が無い
 - kind: technical
 - 提案: 1 つ目は `!after.is_empty()` も assert する（件が残る fixture にする）。2 つ目は直すか、理由を付けて rejected
+- 処置: fixed 8.1
