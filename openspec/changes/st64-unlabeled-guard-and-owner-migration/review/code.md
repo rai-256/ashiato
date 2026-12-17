@@ -48,6 +48,7 @@
 - 提案: 秒（か `Duration`）で `now - created <= Duration::minutes(10)` と比べ、10 分 1 秒前が `まだ` になる試験を足す
 - 処置: fixed 10.2
 - 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
+- 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
 
 ## R2. 端末の時計が進んでいると、届かなくなった後も `追いついた` が出続け、手順書どおりに携帯を消すと未送信が戻らない
 - 成果物: crates/server/src/lib.rs:822-848 / docs/owner-migration.md §4
@@ -57,6 +58,7 @@
 - 提案: 作られた時刻が今より先（数分の許しを越える）なら `判定できない` にする。少なくとも届いた時刻（`ingest_time`）が今から 10 分以内であることも条件にする。どちらも試験を足す
 - 処置: fixed D25 仮
 - 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
+- 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
 
 ## R3. 手順書の 1 段目「移す前に `ashiato-setup.exe last-received` を控える」は、本人の 0.1.x のサーバでは走らない
 - 成果物: docs/owner-migration.md:7（§1-1）/ crates/installer/src/main.rs:3869-3880 / tools/release/owner-migration-rehearsal.sh
@@ -65,6 +67,7 @@
 - 提案: §1-1 を 0.1.x で取れる控え（記録の件数・バックアップ）に替え、`last-received` はサーバを移した後（§2 の後）に置く。予行の台本でサーバを移した後に `last-received` を 1 回呼ぶ
 - 処置: fixed 11.1
 - 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
+- 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
 
 ## R4. `label-guard-install.sh` は、Scenario 4 件の THEN を観測していない（網に繋がない・別の番号・何も書かない・どの起動の引数でも）
 - 成果物: tools/release/label-guard-install.sh:116-121,131,160-170 / .github/workflows/ci.yml:856-866
@@ -78,6 +81,7 @@
 - 提案: 否定の場合はコンソールの出力に `ラベルを一度も付けていない組み立ては` と理由の語（無い / 合わない）があることまで見る。「別の番号」は試験の鍵で別の番号の正しい署名ファイルを作り、名前だけを変えて置く。「網に繋がない」は `--block-outbound` の塞ぎの下で走らせ、記録を見る。「何も書かない」はプログラムの置き場・状態の置き場・`sc query` の前後を比べる
 - 処置: fixed 6.2
 - 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
+- 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
 
 ## R5. PC の収集アプリの「署名ファイルが通れば、いつもどおり収集を始める」は、収集を始めたことを観測していない
 - 成果物: crates/collector-windows/tests/st64_label_guard.rs:186-199 / crates/collector-windows/src/main.rs:16
@@ -119,6 +123,7 @@
 - 提案: 材料に「署名は正しいが、期待する番号（実行ファイルの SHA-256）が違う」の 2 件を足す（`number`・`sha256` の欄だけを変える）。両方の試験で当てる
 - 処置: fixed 2.1
 - 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
+- 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
 
 ## R10. インストーラの `last-received` の試験は、昇格の命令を見ていない
 - 成果物: crates/installer/src/main.rs:4446-4453（`st64_setup_last_received_builds_server_command`）/ main.rs:3862-3864
@@ -127,6 +132,7 @@
 - 提案: 昇格の命令を組む部分を純粋な関数に出し、`last-received --elevated` を組むことを試験で見る
 - 処置: fixed 10.2
 - 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
+- 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
 
 ## code-verify の結論
 - 結論: 不一致（10 件。R1〜R10）。申告の検証コマンドは全部 rc=0 で通るが、Scenario の主張や本人の決定を観測していないもの（R1・R4・R5・R7〜R10）と、隙間（R2 は消した記録を復元できない型、R3 は手順書の 1 段目が本人のサーバで走らない、R6 は守りが外れる置き場の指定）がある
@@ -156,6 +162,7 @@
 - 提案: `repair` が `install` を呼ぶ前に `verify_install_label(…, "install")` と同じ確かめを掛ける（実行ファイルを置き換える経路に守りを付ける）か、`repair` の中の `install` では実行ファイルを写さない・更新しないようにする。どちらにしても design の表の repair の行を実際の振る舞いに合わせ、spec の「repair は確かめない」の Scenario を見直す
 - 処置: fixed D26 仮
 - 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
+- 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
 
 ## /code-review（e487f5b..44d2d73）
 
@@ -192,6 +199,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 4.1
 - 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
+- 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
 
 ## R16. The guard decides whether a directory is the official default by comparing `state_dir == LOCALAPPDATA/ashiato/collector` with `Path` equality. NTFS treats different spellings of the same directory as one, but `Path` equality does not: case differences, `..`, 8.3 short names and junctions all compare as different. So an unlabeled official build pointed at the official data by such a path skips the label check. Fix: canonicalize both sides (e.g. `std::fs::canonicalize` / `dunce`) and compare case-insensitively, or make the decision independent of the state_dir spelling.
 - 成果物: crates/collector-windows/src/label_guard.rs:200
@@ -227,6 +235,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - kind: technical
 - 提案: 試験の zip を展開した後に、隣の `ashiato-label-*-build.sig` を `ashiato-setup.exe` の横（収集アプリは実行ファイルの横）へ写す処理を `test-label-env.sh` の共通の関数にまとめ、5 本から呼ぶ。配る形の zip で「入っている PC」を前提にする Scenario（install-check の repair・入れ直し）は試験の zip の側へ移す
 - 処置: fixed 5.1
+- 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
 
 ## R20. `label-embed-check.sh` は CI の配布物の zip を、使い捨ての鍵も信じる組み立てで上書きし、それが下書きのリリースまで流れる（Task 4 F20・F10。CI の赤では捕まらない）
 - 成果物: tools/release/label-embed-check.sh, crates/collector-windows/build.rs, crates/installer/build.rs
@@ -234,6 +243,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - kind: technical
 - 提案: 2 つの zip を `$work` へ写し、差し替え・署名・起動は写しで行う。self-test に「入力の置き場の zip の SHA-256 が前後で変わらない」ことの確かめを足す。`STAMP_SOURCES` と `INPUTS` に `tools/release/label-keys` を足す
 - 処置: fixed 4.1
+- 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
 
 ## R21. `label-embed-check.sh` が Windows に無い `/usr/bin/zip` を名前で呼んでおり、package-windows が赤になる（Task 4 F21）
 - 成果物: tools/release/label-embed-check.sh, tools/release/label-key.sh
@@ -241,6 +251,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - kind: technical
 - 提案: zip の組み直しは build.sh と同じく PowerShell に寄せる（R20 の写しに対して行う）。`zipinfo -1` は `unzip -Z1` に替える。`strings` は Windows の runner で動く形（grep -c の生の比べなど）にするか、在ることを確かめる
 - 処置: fixed 4.1
+- 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
 
 ## R22. `label-embed-check.sh --self-test` の否定の段は、どの理由で落ちても合格になり、「別の鍵を通したら止める」判定を一度も通らない（Task 4 F14・F18）
 - 成果物: tools/release/label-embed-check.sh
@@ -248,6 +259,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - kind: technical
 - 提案: 否定の例では die の理由の文を照らし、肯定の起動を通ったうえで別の鍵の段で止まる組み合わせを作る。127 行の die を外すと self-test が落ちることを確かめる
 - 処置: fixed 4.1
+- 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
 
 ## R23. インストーラの repair の試験は `should_check` しか見ず、秘密を作り直す前に止まることを固定していない（D26）
 - 成果物: crates/installer/src/lib.rs, crates/installer/src/main.rs
@@ -255,6 +267,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - kind: technical
 - 提案: repair の入口の順（確かめ → 停止・秘密の作り直し）を純粋な関数に分けて試すか、確かめが失敗したときに秘密の作り直しの関数が呼ばれないことを見る試験を足す
 - 処置: fixed 6.1
+- 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
 
 ## R24. `last-received` の問い合わせは `core.event` 全体を端末ごとに配列へ積んでから先頭を取る（Task 10 F11）
 - 成果物: crates/server/src/lib.rs
@@ -262,6 +275,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - kind: technical
 - 提案: `max(event_time)`（と同じ行の `ingest_time` が要るなら `DISTINCT ON` か `ORDER BY … LIMIT 1` の側副問い合わせ）にする
 - 処置: fixed 10.2
+- 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
 
 ## R25. 小さな残り（package.sh の秘密の鍵の後始末・インストーラの SHA-256 の失敗の文言・手順書の検査の `$TMPDIR`）
 - 成果物: tools/release/package.sh, crates/installer/src/main.rs, tools/check-owner-migration-doc.sh
@@ -269,3 +283,4 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - kind: technical
 - 提案: (1) `trap … EXIT` か、die の前に消す。(2) 失敗を D5 の文言の形で包む。(3) `${TMPDIR:-/tmp}` にする
 - 処置: fixed 4.1
+- 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
