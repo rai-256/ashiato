@@ -168,3 +168,35 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
 - kind: technical
 - 処置: fixed 3.1 —— 本物の Windows では未実行のため「/C 付きでも rc≠0」は反証できず、偽の赤の側でも CI を不安定にするので直した。後の観測を `observe_state_acl_after`（tools/release/update-apply-install.sh）に切り出し、icacls の rc≠0 のときだけ最大 3 回まで読み直す（途中でファイルが消える競合は次の読みで rc=0 になる）。trace に `state-acl-after-attempts=<回>` を残し、3 回とも rc≠0 なら最後の rc を残して従来どおり `state-acl-after-rc=0` の判定で落とす（偽の緑にはしない）。自己試験に「1 回目だけ rc=5 → 2 回目で rc=0・present」「ずっと rc=5 → 3 回で止まり rc=5 が残り、判定が『読めない』で落ちる」を足した。読み直しを 1 回にする・rc=0 で抜けないようにする複製で、自己試験がそれぞれ NG になることを確かめた
 - 判定: ADDRESSED（re-review 2 @debe22879169ec984477a144388f7ee4ed6bac46）
+
+## final review（3332fb4..a22372b）
+
+見た: whole-branch review（`superpowers:requesting-code-review` の code-reviewer.md。review package `.superpowers/sdd/tasks/review-3332fb441..a22372b16.diff`）。Task 1〜3 の findings の Minor と ⚠️ を振り分けた。⚠️（本物の Windows での `/remove:g` の終わり方・下のファイルの受け継ぎ・前準備の `/grant`・Task 2 の判定）はコードの直しは要らず、tasks 5.1 の `install-windows` が緑になることが merge の条件。125 分の上限は、直近の緑の run で約 69 分、足した 2 場面で約 3 分増えるだけなので届かない。
+
+## R7. 後の観測の「更新の置き場が読めた」判定は、icacls に渡す場所と探す字面でバックスラッシュの数が違うので、本物の Windows では必ず absent になるおそれがある（R2・R5 の直しで入った）
+- 成果物: tools/release/update-apply-install.sh:592・:598・自己試験の icacls の stub
+- 根拠: :592 は `windows_icacls 'C:\\ProgramData\\ashiato' /T /C` を呼ぶ。単一引用符の中なので、icacls には `C:\\ProgramData\\ashiato` がバックスラッシュ 2 つのまま渡る。`MSYS2_ARG_CONV_EXCL='*'`（:186）があるので変換もされない。
+  一方 :598 は `grep -Fqi 'C:\ProgramData\ashiato\update'`（1 つ）で探す。icacls は渡された場所をそのまま行の頭に出す（同じ前提を `tools/release/install-check.sh:186` の `acl_lines` が置いている）。そうなると子の行は `C:\\ProgramData\\ashiato\update …` になって字面が合わず、2 つの新しい場面がどちらも「走らせた後の権限の観測に更新の置き場が入っていない」で落ちる。
+  自己試験の stub は 1 つの形を出すので、この食い違いを捕まえない。前の観測（:634）は更新係の名前で絞るので、場所の形には依らない。
+  確かさ 2（Windows では未実行。過去の CI のログにも、どちらの形の出力も見つからなかった）。偽の緑ではなく偽の赤の側。ただ、`install-windows`（約 70 分）を 1 回むだにする
+- kind: technical
+- 提案: :592 の場所を `'C:\ProgramData\ashiato'`（1 つ。update-check-install.sh:250 と同じ形）にするか、:598 の判定を形に依らないもの（例 `grep -Eqi 'ProgramData\\+ashiato\\+update'`）にする。あわせて自己試験の stub に、渡された `$1` を行の頭に付けて出させる。そうすれば、呼び出しと判定で形が食い違えば自己試験が落ちる
+
+## R8. tasks 4.2 の範囲の検査が、今の HEAD では rc=1 になる（`docs/handoff/CH43.md` が許可の一覧の外）
+- 成果物: openspec/changes/ch44-updater-no-state-read/tasks.md（4.2 の検証と Global Constraints の「触ってよいのは」）/ docs/handoff/CH43.md
+- 根拠: R3・R4 の処置（96dc0f5f5）で `docs/handoff/CH43.md` を足した。4.2 の検証コマンドを今の HEAD で走らせると、このファイルを出して「範囲の外に触れた」で exit 1 になる。
+  code-verify の 4.2 の証跡（rc=0）は、このファイルを足す前の 1fe75933e のもの。`docs/handoff/` は申し送りの正規の置き場で、触ったこと自体は処置として妥当。ただ `[x]` の証跡が古いままになっている
+- kind: technical
+- 提案: 4.2 の許可の正規表現と Global Constraints の一覧に `docs/handoff/CH43\.md` を足す（計画の側を直す）。それをしない場合は、意図したずれとして `Ruling:` に残す
+
+## R9. 更新の置き場の権限の観測が、icacls の stderr と rc を捨てる（Minor。Task 3 F3 の残り）
+- 成果物: tools/release/update-apply-install.sh:428
+- 根拠: `assert_update_acl "$(windows_icacls 'C:\\ProgramData\\ashiato\\update')"` は、`windows_icacls` が stderr を捨て、`$(…)` で rc も消える。そのため、落ちたときに理由が trace に残らない。既存の :416 は `2>&1` と `icacls-rc=` の形を取っており、それとそろっていない。判定は落ちる側に倒れるので、壊れはしない
+- kind: technical
+- 提案: :416 と同じく、rc と stderr を trace に残す形にそろえる。merge 前に直さなくてもよい
+
+## R10. `ch44_update_directory_acl_never_names_updater` の末尾の `assert_ne!(dev.updater_service, release.updater_service)` は Layout の定数を見ているだけ（Minor。Task 1 F2 の残り）
+- 成果物: crates/installer/src/lib.rs（`ch44_update_directory_acl_never_names_updater`）
+- 根拠: Scenario「インストーラが更新の置き場に付ける権限は、更新係を名指さない」の振る舞いを観測していない。害は無い
+- kind: technical
+- 提案: 消すか、そのまま残す。merge 前に直さなくてもよい
