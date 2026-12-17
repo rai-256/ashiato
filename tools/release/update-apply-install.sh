@@ -422,6 +422,8 @@ assert_scenario_result() {
       local stale_after
       stale_after="$(sed -n '/^state-acl-after:$/,/^state-acl-after-end$/p' "$trace")"
       [[ -n "$stale_after" ]] || die '走らせた後の権限の観測が無い'
+      grep -Fxq 'state-acl-after-rc=0' "$trace" || die "走らせた後の権限を読めない（icacls が失敗した。$(grep -F 'state-acl-after-rc=' "$trace" || echo 'rc の記録が無い')）"
+      grep -Fxq 'state-acl-after-update=present' "$trace" || die '走らせた後の権限の観測に更新の置き場が入っていない'
       ! grep -Fi 'NT SERVICE\ashiato-updater' <<<"$stale_after" >/dev/null || die $'状態の置き場に更新係の項目が残っている\n'"$stale_after"
       assert_update_acl "$(windows_icacls 'C:\\ProgramData\\ashiato\\update')"
       ;;
@@ -720,7 +722,17 @@ run_scenario() {
     printf 'updater-config:\n%s\n' "$(windows_sc qc ashiato-updater || true)"
     windows_icacls 'C:\\ProgramData\\ashiato\\update' || true
     if scenario_stale_updater_grant "$name"; then
-      printf 'state-acl-after:\n%s\nstate-acl-after-end\n' "$(windows_icacls 'C:\\ProgramData\\ashiato' /T | grep -Fi 'NT SERVICE\ashiato-updater' || true)"
+      # 絞る前の出力を取り、icacls の rc と「読んだ範囲に更新の置き場が入っているか」を別に残す。
+      # 空の出力・icacls の失敗を「項目が無い」緑と区別する（CH44 review R2・R5）。/C は途中のファイルの失敗で止めない
+      local acl_after acl_after_rc=0
+      acl_after="$(windows_icacls 'C:\\ProgramData\\ashiato' /T /C)" || acl_after_rc=$?
+      printf 'state-acl-after-rc=%s\n' "$acl_after_rc"
+      if grep -Fqi 'C:\ProgramData\ashiato\update' <<<"$acl_after"; then
+        echo 'state-acl-after-update=present'
+      else
+        echo 'state-acl-after-update=absent'
+      fi
+      printf 'state-acl-after:\n%s\nstate-acl-after-end\n' "$(grep -Fi 'NT SERVICE\ashiato-updater' <<<"$acl_after" || true)"
     fi
     if [[ -e 'C:/ProgramData/ashiato/update/state.json' ]]; then echo 'update-stage=present'; else echo 'update-stage=absent'; fi
     [[ -d 'C:/Program Files/ashiato/previous' ]] && echo 'previous=present'
@@ -994,13 +1006,23 @@ EOF
   local stale_name='前の版が付けた更新係の読みは、版を上げる更新で消える' stale_trace="$work/stale-trace"
   scenario_stale_updater_grant "$stale_name" || die '更新係の項目の前準備の場面が前準備を要さない'
   ! scenario_stale_updater_grant '同じ版で走らせ直すと、更新の手順に入らない' || die '関係の無い場面に更新係の項目を付けている'
-  printf '%s\n' 'state-acl-before:' 'C:\x NT SERVICE\ashiato-updater:(OI)(CI)(RX)' 'state-acl-before-end' 'state-acl-after:' 'C:\x NT SERVICE\ashiato-updater:(OI)(CI)(RX)' 'state-acl-after-end' >"$stale_trace"
+  printf '%s\n' 'state-acl-before:' 'C:\x NT SERVICE\ashiato-updater:(OI)(CI)(RX)' 'state-acl-before-end' 'state-acl-after-rc=0' 'state-acl-after-update=present' 'state-acl-after:' 'C:\x NT SERVICE\ashiato-updater:(OI)(CI)(RX)' 'state-acl-after-end' >"$stale_trace"
   # 落ちた理由まで見る（続く更新の置き場の権限の確かめが Linux では空で落ちるので、落ちただけでは項目の判定を試せない）
   local stale_fail_log
   stale_fail_log="$( (assert_scenario_result "$stale_name" "$evidence_output" "$stale_trace" 0 0.0.2 0.0.3) 2>&1 || true)"
   grep -Fq '状態の置き場に更新係の項目が残っている' <<<"$stale_fail_log" || die '更新係の項目が残る trace が、残りの判定で落ちていない'
   : >"$stale_trace"
   expect_fail assert_scenario_result "$stale_name" "$evidence_output" "$stale_trace" 0 0.0.2 0.0.3
+  # 走らせた後の観測が空でも、icacls が失敗した・更新の置き場を読んでいないなら、項目の判定より前に落ちる（CH44 review R2・R5）
+  local stale_case stale_rc stale_update stale_why
+  for stale_case in 'state-acl-after-rc=5|state-acl-after-update=present|走らせた後の権限を読めない' \
+                    'state-acl-after-rc=0|state-acl-after-update=absent|更新の置き場が入っていない' \
+                    '|state-acl-after-update=present|rc の記録が無い'; do
+    IFS='|' read -r stale_rc stale_update stale_why <<<"$stale_case"
+    printf '%s\n' 'state-acl-before:' 'C:\x NT SERVICE\ashiato-updater:(OI)(CI)(RX)' 'state-acl-before-end' ${stale_rc:+"$stale_rc"} "$stale_update" 'state-acl-after:' '' 'state-acl-after-end' >"$stale_trace"
+    stale_fail_log="$( (assert_scenario_result "$stale_name" "$evidence_output" "$stale_trace" 0 0.0.2 0.0.3) 2>&1 || true)"
+    grep -Fq "$stale_why" <<<"$stale_fail_log" || die "走らせた後の観測が読めていない trace が、その理由で落ちていない: $stale_why"
+  done
   echo 'OK: update-apply-install の自己試験'
 }
 

@@ -643,14 +643,27 @@ mod tests {
             assert_eq!(commands_list.len(), 1);
             let command = &commands_list[0];
             assert_eq!(command.program, "icacls");
-            assert_eq!(command.args[0], format!(r"{}\update", layout.state_dir));
-            assert!(command.args.contains(&"/remove:g".to_owned()));
-            assert!(command.args.contains(&format!("*{updater}")));
-            assert!(!command.args.iter().any(|a| a == "/T"));
-            assert!(!command
+            // 引数の全体を比べる。対象は更新の置き場 1 つ、`/T` 無し、名指す主体は更新係の SID だけ
+            assert_eq!(
+                command.args,
+                vec![
+                    format!(r"{}\update", layout.state_dir),
+                    "/remove:g".to_owned(),
+                    format!("*{updater}"),
+                    "/L".to_owned(),
+                ]
+            );
+            // 主体は SID で渡るので、サーバと DB は名前ではなく SID で不在を見る
+            let principals: Vec<_> = command
                 .args
                 .iter()
-                .any(|a| a.contains(layout.server_service)));
+                .filter(|a| a.starts_with("*S-1-5-"))
+                .collect();
+            assert_eq!(principals, vec![&format!("*{updater}")]);
+            for other in [layout.server_service, layout.db_service] {
+                let sid = commands::service_sid(other);
+                assert!(!command.args.iter().any(|a| a.contains(&sid)), "{other}");
+            }
             assert!(commands::updater_cleanup_commands(&layout, false, true).is_empty());
             assert!(commands::updater_cleanup_commands(&layout, true, false).is_empty());
             assert!(commands::updater_cleanup_commands(&layout, false, false).is_empty());

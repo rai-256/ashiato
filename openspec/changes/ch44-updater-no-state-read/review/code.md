@@ -54,6 +54,7 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
   壊れたときの実害は、更新の置き場からサーバと DB の読みが消えること（spec の「サーバと DB のサービスのアカウントの読み…は変えない」）。Windows の CI の新しい場面の `assert_update_acl` は拾うはずだが、単体の層の Scenario の担保は空
 - kind: technical
 - 提案: 引数の主体を数で固める（例: `command.args` のうち `*S-1-5-` で始まるものが `*{updater}` の 1 つだけ、または `command.args == [<update>, "/remove:g", "*{updater}", "/L"]` と全体を比べる）。名前の否定は SID で書き直す
+- 処置: fixed 1.1 —— `ch44_updater_cleanup_removes_only_updater_from_update_directory`（crates/installer/src/lib.rs）で引数の全体を `[<state_dir>\update, "/remove:g", "*<更新係の SID>", "/L"]` と比べ、`*S-1-5-` で始まる引数が更新係の SID の 1 つだけであること・サーバと DB の SID が無いことを見る（名前の否定を SID に替えた）。消す命令にサーバの SID を足した複製で `cargo test -p ashiato-setup ch44_` が FAILED になることを確かめた
 
 ## R2. 走らせた後の観測が空でも「更新係の項目が無い」として通る（icacls の失敗と区別しない）
 - 成果物: tools/release/update-apply-install.sh:419-427（`assert_scenario_result` の 2 つの場面）/ :722-724（`state-acl-after:` の観測）/ :186（`windows_icacls` が stderr を捨てる）
@@ -66,6 +67,7 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
   `/T` が `/C` 無しでは途中のファイルの失敗で止まる点は Windows の挙動で、実行していない（未実行）
 - kind: technical
 - 提案: 後の観測は grep で絞る前に icacls の rc（`PIPESTATUS[0]`）を trace に残し、判定で 0 を求める。あわせて、絞らない出力に `C:\ProgramData\ashiato\update` の行があること（読んだ範囲に更新の置き場が入っていること）を見る
+- 処置: fixed 3.1 —— tools/release/update-apply-install.sh の後の観測で、`icacls C:\ProgramData\ashiato /T /C` の絞る前の出力を変数に取り、rc（`state-acl-after-rc=`）と更新の置き場の行の有無（`state-acl-after-update=present|absent`）を trace に残してから更新係の行を絞る。`assert_scenario_result` は rc=0 と present を、更新係の行の判定より前に求める。自己試験に「rc=5」「更新の置き場が absent」「rc の記録が無い」の 3 つの trace を足し、それぞれその理由で落ちることを見る（判定の 2 行を消すと自己試験が NG）
 
 ## R3. 判定の 1 行（update-check-install.sh:250）は、icacls が何も出さずに失敗しても緑になる（CH43 の持ち物）
 - 成果物: tools/release/update-check-install.sh:250 / docs/changes/CH43.md の「壊してはいけないもの」
@@ -74,6 +76,7 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
   この行の字面は本人の決定（CH44 Q2: CH43 と同じ字面）で固定されており、CH44 では変えない
 - kind: defer
 - 提案: CH43（か後の change）へ申し送る: 否定の判定（`! … | grep … || die`）は、左の rc と読んだ範囲を別に確かめる形にする。CH44 の側では直さない
+- 処置: followup CH43 —— `docs/handoff/CH43.md` に R4 と一緒に書いた（CH43 は tasks.md がある＝凍結なので deferred ではなく followup）
 
 ## 手 3: Scenario と test の突き合わせ
 
@@ -143,9 +146,11 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
 - 根拠: While `/T` walks the live state folder, Postgres or log rotation deletes a file. icacls prints 'Failed processing 1 files' and exits 1 (the race CH44 D4 is meant to close), yet it still printed `NT SERVICE\ashiato-updater:(OI)(CI)(RX)` for `update`. grep exits 0, pipefail reports 1, `!` makes it 0, and the check passes even though the updater ACE is still there.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: followup CH43 —— 再現した（icacls を「更新係の行を出して rc=1」の stub にして 250 行を `set -euo pipefail` の下で走らせると die に届かず通る）。ただしこの 1 行の字面は本人の決定 Q2（CH43 と同じ字面。design D4）で固定され、行の持ち主は CH43 なので CH44 では変えない。R3 と同じ行の同じ型（パイプの左の失敗を `!` が成功にする）として `docs/handoff/CH43.md` に直し方の案（出力を先に取り、rc と読んだ範囲を別に確かめてから grep する）と書いた
 
 ## R5. The after-run check passes when icacls produced nothing. `state-acl-after` is filled from `windows_icacls ... /T | grep ... || true`, so an empty or failed icacls run still writes the header and footer lines. That makes `[[ -n "$stale_after" ]]` true, the updater grep finds nothing, and the scenario is green without having observed anything. Fix: record the icacls exit code and output size separately, and fail in `assert_scenario_result` when the after-run `/T` listing is empty or icacls failed, the same way the before-run setup refuses a vacuous green.
 - 成果物: tools/release/update-apply-install.sh:723
 - 根拠: After the second installer run, `icacls C:\ProgramData\ashiato /T` fails (exit code non-zero, stdout empty, with stderr sent to /dev/null by windows_icacls). The trace gets `state-acl-after:` and `state-acl-after-end` with nothing between them, and both new scenarios pass even if the updater ACE was never removed.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 3.1 —— R2 と同じ直し。後の観測の icacls の rc と、出力に更新の置き場の行があるかを trace に残し、`assert_scenario_result` が rc=0 と present を求める（空の出力は present にならず落ちる）。stub（何も出さず rc=5）で観測を走らせると `state-acl-after-rc=5`・`state-acl-after-update=absent` が残ることを確かめた
