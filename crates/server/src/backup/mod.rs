@@ -6,6 +6,7 @@
 //! 前の回が走っている間は次を始めない。取る回は夜の書き直しと共有する錠を握る（D8）。
 //! 本人が置き場を選んでいれば、見直しのたびに組を書く置き場を決めてから判定する（D35（仮）・D38）。
 
+pub mod alert;
 pub mod encryption;
 pub mod files;
 pub mod plan;
@@ -29,6 +30,74 @@ use plan::{
 };
 use run::{read_status, run_to, sets_in, BackupConfig, CompletedSet};
 
+/// 起動後のバックアップ予定の仕事が口へ渡す、メモリだけの様子。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupProgress {
+    pub booted_at: DateTime<Utc>,
+    pub boot_settled: bool,
+    pub running_since: Option<DateTime<Utc>>,
+}
+
+impl BackupProgress {
+    pub fn new(booted_at: DateTime<Utc>) -> Self {
+        Self {
+            booted_at,
+            boot_settled: false,
+            running_since: None,
+        }
+    }
+
+    pub fn settle(&mut self) {
+        self.boot_settled = true;
+    }
+
+    pub fn begin_run(&mut self, at: DateTime<Utc>) {
+        self.running_since = Some(at);
+    }
+
+    pub fn finish_run(&mut self) {
+        self.running_since = None;
+        self.boot_settled = true;
+    }
+
+    pub fn pending(&self, now: DateTime<Utc>) -> bool {
+        (!self.boot_settled && now >= self.booted_at && now - self.booted_at < BOOT_SETTLE_LIMIT)
+            || self
+                .running_since
+                .is_some_and(|started| now >= started && now - started <= RUNNING_LIMIT)
+    }
+}
+
+pub type SharedProgress = Arc<Mutex<BackupProgress>>;
+
+/// バックアップ予定の仕事の設定状態。
+#[derive(Debug, Clone)]
+pub enum BackupState {
+    Off,
+    Unconfigured { booted_at: DateTime<Utc> },
+    Running(SharedProgress),
+}
+
+pub const BOOT_SETTLE_LIMIT: chrono::TimeDelta = chrono::TimeDelta::hours(2);
+pub const RUNNING_LIMIT: chrono::TimeDelta = chrono::TimeDelta::hours(24);
+
+/// `start` の結果。従来の呼び出し側が持っていた task の停止口も残す。
+#[derive(Debug)]
+pub struct Started {
+    pub state: BackupState,
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Started {
+    pub fn task(mut self) -> Option<tokio::task::JoinHandle<()>> {
+        self.task.take()
+    }
+
+    pub fn into_state(self) -> BackupState {
+        self.state
+    }
+}
+
 /// 設定（`values`）を読んで予定の仕事を起こす。`ASHIATO_BACKUP=off`（使い捨ての DB を使う開発と確認）と、
 /// 設定を読めないときは起こさない。バックアップの設定の誤りで記録の受け取りは止めない。
 pub fn start(
@@ -37,20 +106,34 @@ pub fn start(
     values: &BTreeMap<String, String>,
     lock: MaintenanceLock,
     clock: Clock,
-) -> Option<tokio::task::JoinHandle<()>> {
+) -> Started {
     if values.get("ASHIATO_BACKUP").is_some_and(|v| v == "off") {
         tracing::info!(kind = "backup_disabled", "バックアップを起こさない");
-        return None;
+        return Started {
+            state: BackupState::Off,
+            task: None,
+        };
     }
     match BackupConfig::from_values(channel, values) {
-        Ok(config) => Some(spawn(pool, config, lock, clock)),
+        Ok(config) => {
+            let booted_at = clock();
+            let progress = Arc::new(Mutex::new(BackupProgress::new(booted_at)));
+            let task = spawn_with_progress(pool, config, lock, clock, progress.clone());
+            Started {
+                state: BackupState::Running(progress),
+                task: Some(task),
+            }
+        }
         Err(_) => {
             // 誤りの本文は接続先を含み得るので出さない
             tracing::error!(
                 kind = "backup_config",
                 "バックアップの設定を読めないので起こさない"
             );
-            None
+            Started {
+                state: BackupState::Unconfigured { booted_at: clock() },
+                task: None,
+            }
         }
     }
 }
@@ -62,16 +145,47 @@ pub fn spawn(
     lock: MaintenanceLock,
     clock: Clock,
 ) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(watch(pool, config, lock, clock, || {}))
+    let progress = Arc::new(Mutex::new(BackupProgress::new(clock())));
+    spawn_with_progress(pool, config, lock, clock, progress)
+}
+
+fn spawn_with_progress(
+    pool: PgPool,
+    config: BackupConfig,
+    lock: MaintenanceLock,
+    clock: Clock,
+    progress: SharedProgress,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(watch_with_progress(
+        pool,
+        config,
+        lock,
+        clock,
+        || {},
+        progress,
+    ))
 }
 
 /// 見直しの繰り返し。`reviewed` は見直し 1 回（取った回は取り終え）の後に呼ぶ。
+#[allow(dead_code)]
 pub(crate) async fn watch(
     pool: PgPool,
     config: BackupConfig,
     lock: MaintenanceLock,
     clock: Clock,
+    reviewed: impl FnMut() + Send,
+) {
+    let progress = Arc::new(Mutex::new(BackupProgress::new(clock())));
+    watch_with_progress(pool, config, lock, clock, reviewed, progress).await;
+}
+
+pub(crate) async fn watch_with_progress(
+    pool: PgPool,
+    config: BackupConfig,
+    lock: MaintenanceLock,
+    clock: Clock,
     mut reviewed: impl FnMut() + Send,
+    progress: SharedProgress,
 ) {
     let booted_at = clock();
     // 起き直しても失敗の回数と間を数え直さない。記録を書けない回があるので、起きた後は手元でも数える
@@ -108,6 +222,7 @@ pub(crate) async fn watch(
         lock,
         clock,
         booted_at,
+        progress,
         sender,
     };
     let mut seen = Seen::default();
@@ -159,6 +274,7 @@ struct Schedule {
     lock: MaintenanceLock,
     clock: Clock,
     booted_at: DateTime<Utc>,
+    progress: SharedProgress,
     sender: Option<Arc<Mutex<crate::offsite::sender::Sender>>>,
 }
 
@@ -234,7 +350,10 @@ impl Schedule {
     /// 今取るかを決め、取るなら 1 回取る。
     async fn review(&self, failures: &mut Failures, seen: &mut Seen) {
         self.retry_offsite();
-        if self.nothing_to_do(failures, seen).await {
+        if let Some(wait) = self.nothing_to_do(failures, seen).await {
+            if settles_boot(wait) {
+                self.settle_boot_if_idle();
+            }
             return;
         }
         let Some(survey) = survey(self.config.clone()).await else {
@@ -278,9 +397,14 @@ impl Schedule {
             Decision::Take(kind) => kind,
             Decision::Wait(Wait::DoneToday) => {
                 seen.done = Some((now, destination.place));
+                self.settle_boot_if_idle();
                 return;
             }
-            Decision::Wait(Wait::Running | Wait::NotYetDue) => return,
+            Decision::Wait(Wait::NotYetDue) => {
+                self.settle_boot_if_idle();
+                return;
+            }
+            Decision::Wait(Wait::Running) => return,
             Decision::Wait(wait) => {
                 // log-ok: wait は中身を持たない自分の列挙（待つ理由の名前だけ）
                 tracing::debug!(kind = "backup_waiting", reason = ?wait, "今は取らない");
@@ -293,7 +417,14 @@ impl Schedule {
             let Ok(_held) = self.lock.try_lock() else {
                 return;
             };
-            match run_to(&self.pool, &self.config, destination, kind, &self.clock).await {
+            if let Ok(mut progress) = self.progress.lock() {
+                progress.begin_run((self.clock)());
+            }
+            let result = run_to(&self.pool, &self.config, destination, kind, &self.clock).await;
+            if let Ok(mut progress) = self.progress.lock() {
+                progress.finish_run();
+            }
+            match result {
                 Ok(set) => Some(set),
                 Err(_) => {
                     let at = (self.clock)();
@@ -352,14 +483,23 @@ impl Schedule {
         }
     }
 
+    fn settle_boot_if_idle(&self) {
+        if self.updating() || self.lock.try_lock().is_err() {
+            return;
+        }
+        if let Ok(mut progress) = self.progress.lock() {
+            progress.settle();
+        }
+    }
+
     /// 組の目録を読まなくても、今は取らないと分かる（目録は原本の一覧を全部持つので、毎分は読まない。
     /// code.md R24）。触れるのは、置き場を選んでいるときの選んだ置き場の印と、選んだ置き場が書けず、既定の置き場にも
     /// 今は取らない（今日の組がある・上限など）ときの試しのファイルだけ。
-    async fn nothing_to_do(&self, failures: &mut Failures, seen: &mut Seen) -> bool {
+    async fn nothing_to_do(&self, failures: &mut Failures, seen: &mut Seen) -> Option<Wait> {
         // 試験の差し込みは、組がまだ無いことを置き場で見る
         #[cfg(ashiato_test_build)]
         if self.config.due_now {
-            return false;
+            return None;
         }
         let now = (self.clock)();
         let only = |place| Destination {
@@ -370,53 +510,92 @@ impl Schedule {
         let done = seen
             .done
             .filter(|(at, _)| *at <= now && japan_date(*at) == japan_date(now));
-        let waits = |place, failures: &mut Failures| {
-            matches!(
-                self.decide_from(&[], &[], only(place), failures),
-                Decision::Wait(_)
-            )
+        let waits = |place, failures: &mut Failures| match self.decide_from(
+            &[],
+            &[],
+            only(place),
+            failures,
+        ) {
+            Decision::Wait(wait) => Some(wait),
+            Decision::Take(_) => None,
         };
         if self.config.chosen.is_none() {
-            return done.is_some() || waits(Place::Default, failures);
+            return if done.is_some() {
+                Some(Wait::DoneToday)
+            } else {
+                waits(Place::Default, failures)
+            };
         }
         if matches!(done, Some((_, Place::Chosen))) {
-            return true;
+            return Some(Wait::DoneToday);
         }
         // 外した外付けが戻っていれば、その日のうちに取るかを見る（D38）
         let config = self.config.clone();
         let Ok(assumed) =
             tokio::task::spawn_blocking(move || config.destination(false).place).await
         else {
-            return false;
+            return None;
         };
+        let chosen_wait = waits(Place::Chosen, failures);
         match assumed {
             Place::Default => {
                 // 外した外付けが戻ったら、書けるかを見直す
                 seen.unwritable = false;
-                done.is_some() || waits(Place::Default, failures)
+                if done.is_some() {
+                    Some(Wait::DoneToday)
+                } else {
+                    waits(Place::Default, failures)
+                }
             }
             // 書けなければ既定の置き場に取ることになるので、そちらも待つ（今日の組がある）か、
             // 試しのファイルをまだ書かないとき
-            Place::Chosen if waits(Place::Chosen, failures) => {
-                done.is_some()
-                    || waits(Place::Default, failures)
-                    || !write_test_due(seen.write_tested, now)
+            Place::Chosen if chosen_wait.is_some() => {
+                if done.is_some() {
+                    Some(Wait::DoneToday)
+                } else if let Some(wait) = waits(Place::Default, failures) {
+                    Some(match chosen_wait {
+                        Some(chosen) if !settles_boot(chosen) => chosen,
+                        _ => wait,
+                    })
+                } else if !write_test_due(seen.write_tested, now) {
+                    chosen_wait
+                } else {
+                    None
+                }
             }
             // 取りたいのに書けず、既定の置き場にも今は取らない。書けるようになったかだけを見る
             // （今日の組があれば毎回、既定の置き場が上限や失敗の後の間なら 1 時間に 1 回。D43（仮））
             Place::Chosen
-                if seen.unwritable && (done.is_some() || waits(Place::Default, failures)) =>
+                if seen.unwritable
+                    && (done.is_some() || waits(Place::Default, failures).is_some()) =>
             {
+                // 既定の置き場に今日の組があれば、選んだ置き場を試せなくても
+                // 起動直後の判定待ちは終えられる。試すこと自体は続ける。
+                let settled_today = done.is_some();
                 if done.is_none() && !write_test_due(seen.write_tested, now) {
-                    return true;
+                    return Some(Wait::RetryLater);
                 }
                 seen.write_tested = Some(now);
                 let config = self.config.clone();
-                tokio::task::spawn_blocking(move || config.destination(true).place)
-                    .await
-                    .is_ok_and(|place| place == Place::Default)
+                let chosen_still_unwritable =
+                    tokio::task::spawn_blocking(move || config.destination(true).place)
+                        .await
+                        .is_ok_and(|place| place == Place::Default);
+                // 4 通り: chosen_still_unwritable が false なら、今日の組の有無を
+                // 問わず None にして選んだ置き場への回を続ける。true なら、今日の
+                // 組ありは DoneToday で起動の待ちを解き、組なしは RetryLater で
+                // 次の試しまで回を止める。
+                if chosen_still_unwritable {
+                    Some(if settled_today {
+                        Wait::DoneToday
+                    } else {
+                        Wait::RetryLater
+                    })
+                } else {
+                    None
+                }
             }
-            Place::Chosen => false,
+            Place::Chosen => None,
         }
     }
 
@@ -492,5 +671,58 @@ pub(crate) fn clock_decision(
         Some(plan::RetentionSkip::OrderMismatch) | None => {
             crate::offsite::sender::ClockDecision::Normal
         }
+    }
+}
+
+pub(crate) fn settles_boot(wait: Wait) -> bool {
+    matches!(wait, Wait::DoneToday | Wait::NotYetDue)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[tokio::test]
+    async fn ch39_progress_chosen_unwritable_with_today_taken_returns_done_today() {
+        let site = crate::st30_tests::run::Site::new().await;
+        let _taken = site.taken(plan::SetKind::Full).await;
+        let chosen = site.choose("chosen", "chosen");
+        fs::set_permissions(&chosen, fs::Permissions::from_mode(0o500))
+            .expect("選んだ置き場を読取専用にする");
+        assert!(
+            fs::write(chosen.join("denied"), b"").is_err(),
+            "権限で書きを断れない利用者（root）で走っている"
+        );
+
+        let now = (site.clock())();
+        let schedule = Schedule {
+            pool: site.pool.clone(),
+            config: site.config(),
+            lock: MaintenanceLock::default(),
+            clock: site.clock(),
+            // 選んだ置き場に今日の組が無いことだけで、通常の判定は取りにいく。
+            booted_at: now - chrono::TimeDelta::hours(3),
+            progress: Arc::new(Mutex::new(BackupProgress::new(now))),
+            sender: None,
+        };
+        let mut failures = Failures {
+            default: Vec::new(),
+            chosen: Vec::new(),
+        };
+        let mut seen = Seen {
+            done: Some((now, Place::Default)),
+            unwritable: true,
+            ..Seen::default()
+        };
+
+        assert_eq!(
+            schedule.nothing_to_do(&mut failures, &mut seen).await,
+            Some(Wait::DoneToday)
+        );
+        assert_eq!(seen.write_tested, Some(now));
+        fs::set_permissions(&chosen, fs::Permissions::from_mode(0o700))
+            .expect("選んだ置き場の書込権を戻す");
     }
 }

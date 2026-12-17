@@ -948,3 +948,34 @@ mod flow {
         );
     }
 }
+
+/// 異常の知らせ（CH39）が読む組の時刻は、目録を鍵なしで読めない暗号化した組でも、平文の印から読める。
+/// 読めないと、暗号化して取れている組を「組が無い」と数えてしまう（main との合流で足した）。
+#[test]
+fn st31_local_enc_taken_at_in_place_reads_the_plain_mark() {
+    let temp = TempDir::new().expect("一時置き場");
+    let set = temp.path().join("set");
+    fs::create_dir_all(&set).expect("組のフォルダ");
+    let key = key_from_text(&key());
+    encrypt_bytes(b"{\"kind\":\"full\"}", &set.join("manifest.json"), &key).expect("目録の暗号化");
+    let mark = EncryptionMark::new(
+        &key,
+        "full",
+        1,
+        None,
+        "chosen-mark",
+        Some("2026-12-01T03:00:00+00:00"),
+    );
+    fs::write(
+        set.join("encryption.json"),
+        serde_json::to_vec(&mark).expect("印"),
+    )
+    .expect("印を書く");
+
+    assert_eq!(
+        super::run::taken_at_in_place(&set, "chosen-mark"),
+        Some("2026-12-01T03:00:00Z".parse().expect("時刻"))
+    );
+    assert_eq!(super::run::taken_at_in_place(&set, "other-mark"), None);
+    assert_eq!(super::run::place_of(&set).as_deref(), Some("chosen-mark"));
+}

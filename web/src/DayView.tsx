@@ -38,9 +38,10 @@ import {
 import { DayFeeling, dayFeelingMark, stayFeelingMark, stayFeelingText, useDayFeelings, type DayFeelingLoad, type FeelingMark } from "./DayFeeling";
 import { MarkControl } from "./MarkControl";
 import { msg } from "./messages";
+import { FailureDetails } from "./FailureDetails";
 import { FoldMarkControl, FoldTag, RecordMarkSlot, useRecordMarks, type RecordMarks } from "./RecordMarks";
 import { FOCUS_ATTR, useFocusRule, useScheme } from "./scheme";
-import { controlStyle as control, destructiveStyle, inputStyle, linkStyle, markStyle, pageStyle, titleStyle } from "./surface";
+import { controlStyle as control, destructiveStyle, inputStyle, markStyle, pageStyle, titleStyle } from "./surface";
 import { font, MARK_PX, MIN_TARGET_PX, RADIUS, SCHEMES, SPACE, TYPE, tone, type Scheme, type SchemeColors } from "./tokens";
 
 // 明暗とフォーカスの輪郭は `scheme.ts` に移した（S-1 も使う）。ここから引いていた部品とテストのために同じ名前で出す
@@ -72,7 +73,7 @@ function SummaryView({ summary, role, scheme, under }: { summary: Summary | unde
   return (
     // 要約と事情は添える文字の大きさ（閉じた行を 240 px 以下・開いてすぐ 6 行に収める。spec の 1 日の画面の下限）
     // しるしの欄の下まで広げる（`under` = しるしとその右の間。幅 360 px で折り返しを減らす。design D24（仮））
-    <div data-testid="summary" style={{ marginLeft: -under, font: font(TYPE.caption, 400, SUMMARY_LINE), ...paint(SCHEMES[scheme], role) }}>
+    <div data-testid="summary" data-user-content style={{ marginLeft: -under, font: font(TYPE.caption, 400, SUMMARY_LINE), ...paint(SCHEMES[scheme], role) }}>
       {lines.map((l) => (
         <p key={l.key} data-testid={`summary-${l.key.split("-")[0]}`} style={{ margin: 0 }}>
           {l.text}
@@ -174,14 +175,6 @@ export function DayView({ date }: { date: string }): React.ReactElement {
       data-scheme={scheme}
       style={pageStyle(c)}
     >
-      <nav style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: SPACE.targetGap, marginBottom: round1(SPACE.gap * 0.3) }}>
-        <a href="#/coverage" {...{ [FOCUS_ATTR]: "" }} style={linkStyle(c)}>
-          {m.toCoverage}
-        </a>
-        <a href="#/master" {...{ [FOCUS_ATTR]: "" }} style={linkStyle(c)}>
-          {m.toMaster}
-        </a>
-      </nav>
       <h1 data-testid="day-title" style={titleStyle(c)}>
         {m.title(dateLabel(date))}
       </h1>
@@ -208,9 +201,9 @@ export function DayView({ date }: { date: string }): React.ReactElement {
 
       {data.at === "loading" && <p data-testid="day-loading">{common.loading}</p>}
       {data.at === "failed" && (
-        <p role="alert" data-testid="day-error">
-          {m.failed(data.why)}
-        </p>
+        <div data-testid="day-error">
+          <FailureDetails message={m.failed} why={data.why} />
+        </div>
       )}
       {data.at === "ok" && <Entries view={data.value} scheme={scheme} future={date > todayInTz(new Date())} feelings={feelings} markOfFeeling={markOfFeeling} setFeelingMark={setFeelingMark} reload={() => setReload((n) => n + 1)} />}
     </main>
@@ -333,7 +326,7 @@ function Entries({ view, scheme, future, feelings, markOfFeeling, setFeelingMark
     <>
       {main !== undefined && (
         <p data-testid="criteria" style={{ color: tone(c.muted), margin: "0 0 8px" }}>
-          {m.criteria(criteriaLabel(main))}
+          {m.criteria(main.radius_m, main.min_minutes)}
           {view.criteria.length > 1 && m.criteriaOthers(view.criteria.slice(1).map(criteriaLabel))}
         </p>
       )}
@@ -555,7 +548,7 @@ function rowKey(entry: DayEntry): string {
 type PurgeState =
   | { at: "idle" }
   | { at: "loading" }
-  | { at: "failed"; message: string }
+  | { at: "failed"; message: string; why: string }
   | { at: "confirm"; preview: PurgePreview; changed: boolean };
 
 /** 読み出して JSON にする。応答の形の検査は呼び出し側（失敗は `status_<n>`）。 */
@@ -586,7 +579,7 @@ function PurgeControl({ stayId, viewing, scheme, onPurged }: { stayId: string; v
         if (!isPurgePreview(body)) throw new Error("unexpected_shape");
         setState({ at: "confirm", preview: body, changed: false });
       })
-      .catch((e: unknown) => setState({ at: "failed", message: m.purgeFailed(e instanceof Error ? e.message : "unknown") }));
+      .catch((e: unknown) => setState({ at: "failed", message: m.purgeFailed, why: e instanceof Error ? e.message : "unknown" }));
   };
 
   const commit = (preview: PurgePreview): void => {
@@ -608,7 +601,7 @@ function PurgeControl({ stayId, viewing, scheme, onPurged }: { stayId: string; v
         }
         throw new Error(`status_${res.status}`);
       })
-      .catch(() => setState({ at: "failed", message: m.purgeRefused }));
+      .catch((e: unknown) => setState({ at: "failed", message: m.purgeRefused, why: e instanceof Error ? e.message : "unknown" }));
   };
 
   return (
@@ -617,7 +610,7 @@ function PurgeControl({ stayId, viewing, scheme, onPurged }: { stayId: string; v
         {m.purge}
       </button>
       {state.at === "loading" && <p style={{ width: "100%", margin: 0 }}>{m.purgeLoading}</p>}
-      {state.at === "failed" && <p role="alert" data-testid="purge-failed" style={{ width: "100%", margin: 0 }}>{state.message}</p>}
+      {state.at === "failed" && <div data-testid="purge-failed" style={{ width: "100%", margin: 0 }}><FailureDetails message={state.message} why={state.why} /></div>}
       {state.at === "confirm" && (
         <div
           ref={dialog}
@@ -660,7 +653,7 @@ function recordLine(r: DayRecord, viewing: string): string {
 function RecordItem({ record, text, marks, scheme }: { record: DayRecord; text: string; marks: RecordMarks; scheme: Scheme }): React.ReactElement {
   return (
     <li style={{ margin: 0, display: "flex", flexWrap: "wrap", alignItems: "center", gap: SPACE.targetGap }}>
-      <span style={{ flex: 1, minWidth: 0 }}>{text}</span>
+      <span data-user-content style={{ flex: 1, minWidth: 0 }}>{text}</span>
       <RecordMarkSlot record={record} marks={marks} scheme={scheme} />
     </li>
   );
@@ -672,7 +665,7 @@ function RecordsView({ load, viewing, scheme, refresh }: { load: Load<DayRecord[
   const marks = useRecordMarks(refresh, load);
   if (load === null) return null;
   if (load.at === "loading") return <p>{m.recordsLoading}</p>;
-  if (load.at === "failed") return <p role="alert">{m.recordsFailed(load.why)}</p>;
+  if (load.at === "failed") return <FailureDetails message={m.recordsFailed} why={load.why} />;
   const c = SCHEMES[scheme];
   return (
     <ol
@@ -720,9 +713,6 @@ function FoldedRow({ run, viewing, open, onToggle, marks, scheme, c }: { run: Fo
   );
 }
 
-function round1(n: number): number {
-  return Math.round(n * 10) / 10;
-}
 
 /** 件数の題。**位置の記録は「場所」**（D23（仮））—— ソースの表示名（`携帯端末の位置`）は出さない。 */
 function countTitle(count: StayDetailCount): string {
@@ -751,7 +741,7 @@ function StayDetailView({ entry, viewing, detail, records, refreshRecords, onAct
     <div data-testid="stay-detail" style={{ marginTop: 8, padding: `${SPACE.rowY}px ${SPACE.rowX}px`, background: tone(c.surface2), borderRadius: RADIUS.row }}>
       <RecordsView load={records} viewing={viewing} scheme={scheme} refresh={refreshRecords} />
       {detail?.at === "loading" && <p>{m.detailLoading}</p>}
-      {detail?.at === "failed" && <p role="alert">{m.detailFailed(detail.why)}</p>}
+      {detail?.at === "failed" && <FailureDetails message={m.detailFailed} why={detail.why} />}
       {detail?.at === "ok" && <div>{counts.map((count) => <p key={count.logical_source} style={{ margin: 0 }}>{m.detailCount(countTitle(count), count.count)}</p>)}</div>}
       {/* 滞在の気分（気分を書いた滞在だけ。滞在そのものの印とは別。D30（仮）） */}
       {detail?.at === "ok" && feelingMark !== null && (

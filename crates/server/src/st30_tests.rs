@@ -667,6 +667,15 @@ pub(crate) mod run {
             self.root.path().join(rel)
         }
 
+        pub(crate) fn choose(&self, name: &str, id: &str) -> PathBuf {
+            let folder = self.path("external").join(name);
+            let sets = folder.join("ashiato-backups/sets");
+            fs::create_dir_all(&sets).unwrap();
+            fs::write(sets.join("place.json"), format!(r#"{{"id":"{id}"}}"#)).unwrap();
+            *self.chosen.lock().unwrap() = Some((folder, id.to_owned()));
+            sets
+        }
+
         pub(crate) fn tool_file(&self, name: &str, body: &str) {
             fs::write(self.path("tools").join(name), body).unwrap();
         }
@@ -718,6 +727,24 @@ pub(crate) mod run {
             self.config_from(&self.settings())
         }
 
+        pub(crate) fn config_due_now(&self) -> BackupConfig {
+            self.config().with_due_now_for_tests()
+        }
+
+        pub(crate) fn config_paused_due_now(&self) -> (BackupConfig, PathBuf) {
+            let mark = self.path("pause");
+            let mut settings = self.settings();
+            settings.insert(
+                "ASHIATO_SERVER_TEST_BACKUP_PAUSE".to_owned(),
+                mark.display().to_string(),
+            );
+            (
+                self.config_for(Channel::Official, &settings)
+                    .with_due_now_for_tests(),
+                mark,
+            )
+        }
+
         fn config_from(&self, settings: &BTreeMap<String, String>) -> BackupConfig {
             self.config_for(Channel::Official, settings)
         }
@@ -737,6 +764,10 @@ pub(crate) mod run {
         pub(crate) fn clock(&self) -> Clock {
             let now = self.now.clone();
             Arc::new(move || *now.lock().unwrap())
+        }
+
+        pub(crate) fn set_now(&self, now: DateTime<Utc>) {
+            *self.now.lock().unwrap() = now;
         }
 
         /// 1 日進めて 1 回取る。
@@ -3505,9 +3536,16 @@ pub(crate) mod sched {
                 site.clock(),
             )
         };
-        assert!(start(Some("off")).is_none());
-        let started = start(None).expect("指定が無ければ起こす");
-        started.abort();
+        assert!(matches!(
+            start(Some("off")).state,
+            crate::backup::BackupState::Off
+        ));
+        let started = start(None);
+        assert!(matches!(
+            started.state,
+            crate::backup::BackupState::Running(_)
+        ));
+        started.task().expect("指定が無ければ起こす").abort();
     }
 }
 

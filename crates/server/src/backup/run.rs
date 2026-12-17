@@ -119,6 +119,16 @@ pub struct ChosenPlace {
     id: Option<String>,
 }
 
+#[cfg(test)]
+impl ChosenPlace {
+    pub(crate) fn for_test(sets_dir: PathBuf, id: &str) -> Self {
+        Self {
+            sets_dir,
+            id: Some(id.to_owned()),
+        }
+    }
+}
+
 /// 置き場 1 つ: 組のフォルダと、そこで今の鎖に数える組の印。
 #[derive(Debug, Clone)]
 pub struct PlaceAt {
@@ -170,6 +180,15 @@ pub struct BackupConfig {
     /// 試験の差し込み: 組がまだ無ければ、予定の仕事が取る時刻と起動の後の待ちを待たずに取る。
     #[cfg(ashiato_test_build)]
     pub(super) due_now: bool,
+}
+
+#[cfg(ashiato_test_build)]
+#[allow(dead_code)]
+impl BackupConfig {
+    pub(crate) fn with_due_now_for_tests(mut self) -> Self {
+        self.due_now = true;
+        self
+    }
 }
 
 impl std::fmt::Debug for BackupConfig {
@@ -370,6 +389,11 @@ impl BackupConfig {
         probe_chosen(chosen, false, |probe| probe.readable())
             .then(|| self.chosen_place())
             .flatten()
+    }
+
+    /// 選んだ置き場の印（判定の応答に場所そのものを出さずに使う）。
+    pub fn chosen_mark(&self) -> Option<&str> {
+        self.chosen.as_ref()?.id.as_deref()
     }
 
     /// いま組を書く置き場（D35（仮））。`write_test` が偽なら、印が合う置き場は書けるとみなして何も書かない。
@@ -720,21 +744,32 @@ pub fn set_folders(sets_dir: &Path) -> io::Result<Vec<(PathBuf, ManifestStamp)>>
 
 /// 組の目録の、取った置き場の印。読めなければ `None`。
 pub fn place_of(set_dir: &Path) -> Option<String> {
-    let bytes = fs::read(set_dir.join(SET_MANIFEST)).ok();
-    bytes
-        .and_then(|bytes| {
-            serde_json::from_slice::<SetManifest>(&bytes)
-                .ok()
-                .map(|m| m.place)
-        })
-        .or_else(|| {
-            fs::read(set_dir.join("encryption.json"))
-                .ok()
-                .and_then(|bytes| {
-                    serde_json::from_slice::<super::encryption::EncryptionMark>(&bytes).ok()
-                })
-                .map(|mark| mark.place)
-        })
+    manifest_of(set_dir)
+        .map(|manifest| manifest.place)
+        .or_else(|| Some(encryption_mark_of(set_dir)?.place))
+}
+
+/// 組の目録が指定した置き場の印を持つときだけ、目録に記録した取り始めた時刻を返す。
+/// 暗号化した組（ST31）は目録を鍵なしで読めないので、平文の印（`encryption.json`）の時刻を使う。
+pub fn taken_at_in_place(set_dir: &Path, mark: &str) -> Option<DateTime<Utc>> {
+    if let Some(manifest) = manifest_of(set_dir) {
+        return (manifest.place == mark).then_some(manifest.taken_at);
+    }
+    let encrypted = encryption_mark_of(set_dir)?;
+    if encrypted.place != mark {
+        return None;
+    }
+    encrypted.taken_at.as_deref()?.parse().ok()
+}
+
+fn manifest_of(set_dir: &Path) -> Option<SetManifest> {
+    let bytes = fs::read(set_dir.join(SET_MANIFEST)).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn encryption_mark_of(set_dir: &Path) -> Option<super::encryption::EncryptionMark> {
+    let bytes = fs::read(set_dir.join("encryption.json")).ok()?;
+    serde_json::from_slice(&bytes).ok()
 }
 
 /// 置き場の中身を読み、取れた組は今の印を持つものだけにする（D36（仮））。
@@ -818,6 +853,13 @@ pub struct RetentionSkipped {
     pub reason: RetentionSkip,
 }
 
+/// 選んだ置き場で最初に取りにいった回。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChosenFirstAttempt {
+    pub mark: String,
+    pub at: DateTime<Utc>,
+}
+
 /// 状態の記録 `status.json`。1 回ごとに書き直す。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -843,6 +885,12 @@ pub struct StatusRecord {
     pub recount_pending: Option<String>,
     /// 次に取れる回まで完全にする（DB の写しの確かめが通らなかった）。
     pub full_required: bool,
+    /// この版で最初に取りにいった回の始まり。
+    pub first_attempt: Option<DateTime<Utc>>,
+    /// 最後に取れた回の後で最初に失敗した時刻。
+    pub failing_since: Option<DateTime<Utc>>,
+    /// いま選んでいる置き場で最初に取りにいった回。
+    pub chosen_first_attempt: Option<ChosenFirstAttempt>,
 }
 
 impl StatusRecord {
@@ -858,6 +906,43 @@ impl StatusRecord {
             Place::Default => &mut self.recent_failures,
             Place::Chosen => &mut self.recent_chosen_failures,
         }
+    }
+
+    /// いま選んでいる置き場の印が変わったら、その置き場の起点を作り直す。
+    pub fn note_chosen_attempt(&mut self, mark: Option<&str>, started: DateTime<Utc>) {
+        self.chosen_first_attempt = mark.map(|mark| {
+            if self
+                .chosen_first_attempt
+                .as_ref()
+                .is_some_and(|previous| previous.mark == mark)
+            {
+                return self
+                    .chosen_first_attempt
+                    .clone()
+                    .expect("印が同じなら値がある");
+            }
+            ChosenFirstAttempt {
+                mark: mark.to_owned(),
+                at: started,
+            }
+        });
+    }
+}
+
+/// 取りにいった回の結果を状態の記録へ反映する。
+pub fn note_attempt(
+    status: &mut StatusRecord,
+    started: DateTime<Utc>,
+    result_at: DateTime<Utc>,
+    ok: bool,
+) {
+    if status.first_attempt.is_none() {
+        status.first_attempt = Some(started);
+    }
+    if ok {
+        status.failing_since = None;
+    } else if status.failing_since.is_none() {
+        status.failing_since = Some(result_at);
     }
 }
 
@@ -929,6 +1014,13 @@ pub async fn run_to(
     // 回の始めに印があるときだけ消す（回の途中に置かれた印は次の回に効かせる）
     let restored = config.restored_mark().try_exists().unwrap_or(true);
     let started = clock();
+    status.note_chosen_attempt(
+        config
+            .chosen_place()
+            .as_ref()
+            .map(|place| place.mark.as_str()),
+        started,
+    );
     if destination.chosen_unavailable {
         status.chosen_unavailable = Some(started);
     }
@@ -1002,6 +1094,7 @@ pub async fn run_to(
             tracing::warn!(kind = "backup", reason = reason.as_str(), "組を取れない");
         }
     }
+    note_attempt(&mut status, started, clock(), result.is_ok());
     let taken = result.as_ref().ok().map(CompletedSet::info);
     let retain = matches!(result, Ok(_) | Err(FailureReason::NoSpace));
     // 置き場を読むことと記録を書くことは、応答の無いドライブで実行環境を塞がないよう別のスレッドで行う（code.md R47）

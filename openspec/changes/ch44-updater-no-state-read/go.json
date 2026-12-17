@@ -1,0 +1,1334 @@
+{
+ "format": 2,
+ "purpose": "外の配布元に問い合わせる更新係のアカウントが、記録と秘密を持つ状態の置き場（C:\\ProgramData\\ashiato）のどこも読めない形に戻る。本番の PC もこの版以降のインストーラを 1 回走らせれば直る。",
+ "model": {
+  "kind": "diagram",
+  "caption": "誰がどの置き場を使うか",
+  "text": "更新係 ──→ C:\\ProgramData\\ashiato-updater（自分の置き場。変えない）\n  ✗（読みの項目を外す）\nサーバ・DB ──読む──→ C:\\ProgramData\\ashiato\\update\nインストーラ ──書く──→ C:\\ProgramData\\ashiato\\update"
+ },
+ "before_after": [
+  {
+   "area": "C:\\ProgramData\\ashiato\\update の権限",
+   "before": "更新係のアカウントに読み（(OI)(CI)(RX)）が付く",
+   "after": "更新係の項目が無い。サーバと DB の読み、Administrators と SYSTEM の書きは同じ"
+  },
+  {
+   "area": "同じ版の走らせ直し",
+   "before": "update フォルダの権限に触れない",
+   "after": "更新係が登録済みで update フォルダがあれば、更新係の項目を消す命令を 1 つ走らせる（Q1 の推奨）"
+  },
+  {
+   "area": "CI の更新係の判定",
+   "before": "pipefail と grep -q の競合で、項目があっても緑になりうる",
+   "after": "CH43 と同じ grep -Fi … >/dev/null の形で、項目があれば赤になる"
+  }
+ ],
+ "highlights": [
+  "clean.1",
+  "clean.3",
+  "verify.2"
+ ],
+ "features": [
+  {
+   "id": "grant",
+   "title": "付ける権限から更新係を外す",
+   "summary": "update フォルダに付ける権限の一覧から更新係を外す",
+   "tldr": "インストーラは update フォルダに更新係の項目を付けなくなる。ほかの主体の権限は同じ。",
+   "gist": [
+    "更新係のプログラムが update フォルダを開く所は、検索した範囲では見つからない。",
+    "正式版と開発版の両方に同じ直しが当たる。"
+   ],
+   "words": [
+    {
+     "term": "更新係",
+     "def": "配布元に新しい版を問い合わせる、サーバと別のサービス（ashiato-updater）"
+    },
+    {
+     "term": "状態の置き場",
+     "def": "記録・設定・秘密を置く C:\\ProgramData\\ashiato とその下"
+    }
+   ],
+   "no_picture": "上の作るものの図と同じになる",
+   "points": [
+    {
+     "id": "grant.1",
+     "kind": "normal",
+     "text": "update フォルダに付ける権限は、Administrators と SYSTEM の書き、サーバと DB のサービスの読みだけになる。更新係の SID は命令に出ない",
+     "refs": {
+      "requirements": [
+       "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+      ],
+      "scenarios": [
+       "インストーラが更新の置き場に付ける権限は、更新係を名指さない"
+      ],
+      "decisions": [
+       "D1"
+      ]
+     }
+    },
+    {
+     "id": "grant.2",
+     "kind": "normal",
+     "text": "開発版（C:\\ProgramData\\ashiato-dev\\update と ashiato-updater-dev）も同じ命令の組み方を通るので、同じく外れる。実地の Windows の判定は正式版だけで、開発版は単体の試験で見る",
+     "tags": [
+      "Windows"
+     ],
+     "refs": {
+      "requirements": [
+       "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+      ],
+      "scenarios": [
+       "インストーラが更新の置き場に付ける権限は、更新係を名指さない"
+      ],
+      "decisions": [
+       "D5"
+      ]
+     }
+    },
+    {
+     "id": "grant.3",
+     "kind": "normal",
+     "text": "更新係の置き場の権限、更新係が DB に繋ぐ部品を持たないこと、サービス専用のアカウントで自動で起きることは変えない",
+     "refs": {
+      "requirements": [
+       "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+      ],
+      "scenarios": [
+       "更新係の置き場は、サーバが読めて書けない",
+       "更新係は DB に繋ぐ部品を持たない",
+       "サーバは更新係の部品に依らない",
+       "更新係はサービス専用のアカウントで自動で起きる"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "clean",
+   "title": "既に付いた項目を消す",
+   "summary": "更新・走らせ直し・初回で、残っている更新係の項目を消す",
+   "tldr": "既に入っている PC は、この版以降のインストーラを 1 回走らせると更新係の項目が消える。",
+   "gist": [
+    "いまの権限の命令は、一覧に無い主体の項目を消さない。外すだけでは本番の PC に残るので、消す命令を別に足す。",
+    "消すのは、更新係が登録済みで update フォルダがあるときだけ。それ以外は何もせず続ける。"
+   ],
+   "words": [
+    {
+     "term": "走らせ直し",
+     "def": "入っているのと同じ版のインストーラをもう一度走らせること"
+    }
+   ],
+   "picture": {
+    "svg": "<svg viewBox=\"0 0 560 160\" role=\"img\" aria-label=\"インストーラの走らせ方ごとに、更新係の項目を付けないか消すか\"><g font-size=\"12\" fill=\"var(--ink)\"><text x=\"0\" y=\"28\">初めてのインストール</text><text x=\"0\" y=\"68\">版を上げる更新</text><text x=\"0\" y=\"108\">同じ版の走らせ直し</text><text x=\"0\" y=\"148\">repair・rollback</text></g><rect x=\"170\" y=\"12\" width=\"390\" height=\"26\" rx=\"6\" fill=\"var(--pick-soft)\"/><text x=\"180\" y=\"30\" font-size=\"12\" fill=\"var(--pick)\">付けない。残っていれば消す</text><rect x=\"170\" y=\"52\" width=\"390\" height=\"26\" rx=\"6\" fill=\"var(--pick-soft)\"/><text x=\"180\" y=\"70\" font-size=\"12\" fill=\"var(--pick)\">付けない。前の版が付けたものを消す</text><rect x=\"170\" y=\"92\" width=\"390\" height=\"26\" rx=\"6\" fill=\"var(--pick-soft)\"/><text x=\"180\" y=\"110\" font-size=\"12\" fill=\"var(--pick)\">消す（Q1 の推奨。B なら触らない）</text><rect x=\"170\" y=\"132\" width=\"390\" height=\"26\" rx=\"6\" fill=\"var(--sunk)\"/><text x=\"180\" y=\"150\" font-size=\"12\" fill=\"var(--ink-2)\">いまどおり触らない</text></svg>",
+    "caption": "走らせ方ごとに、更新係の項目がどうなるか"
+   },
+   "points": [
+    {
+     "id": "clean.1",
+     "kind": "normal",
+     "text": "版を上げる更新・同じ版の走らせ直し（消した後の入れ直しを含む）・初めてのインストールで、update フォルダ 1 つから更新係の項目だけを消す（icacls /remove:g、/T なし）",
+     "tags": [
+      "Windows"
+     ],
+     "refs": {
+      "requirements": [
+       "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+      ],
+      "scenarios": [
+       "前の版が付けた更新係の読みは、版を上げる更新で消える",
+       "前の版が付けた更新係の読みは、同じ版の走らせ直しで消える",
+       "更新係の項目を消す命令は、更新の置き場があり更新係が登録されているときだけ組まれる"
+      ],
+      "decisions": [
+       "Q1",
+       "D2"
+      ]
+     }
+    },
+    {
+     "id": "clean.2",
+     "kind": "exception",
+     "text": "更新係のサービスが登録されていないときと update フォルダが無いときは、消す命令をかけず、update フォルダも作らずに続ける。登録されていない間は、その項目で動くプロセスが無い",
+     "refs": {
+      "requirements": [
+       "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+      ],
+      "scenarios": [
+       "更新係の項目を消す命令は、更新の置き場があり更新係が登録されているときだけ組まれる"
+      ],
+      "decisions": [
+       "D2"
+      ]
+     }
+    },
+    {
+     "id": "clean.3",
+     "kind": "caution",
+     "tags": [
+      "直感注意"
+     ],
+     "text": "この命令が落ちると、ほかの権限の命令と同じくインストーラはその場で止まる。Q1 の推奨では、同じ版の走らせ直しもこの命令に依るようになる",
+     "refs": {
+      "requirements": [
+       "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+      ],
+      "decisions": [
+       "Q1",
+       "D2"
+      ]
+     }
+    },
+    {
+     "id": "clean.4",
+     "kind": "caution",
+     "tags": [
+      "直感注意"
+     ],
+     "text": "この版より前の版のインストーラで入れ直すと、古いコードが項目をまた付ける。防がず、docs/install.md に 1 行書く。次にこの版以降で入れ直せば消える",
+     "refs": {
+      "requirements": [
+       "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+      ],
+      "decisions": [
+       "D6"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "verify",
+   "title": "直ったことの確かめ方",
+   "summary": "Windows の CI で、新しく入れた PC と項目が付いた PC の両方を見る",
+   "tldr": "CH44 の PR の Windows の CI で、新しく入れた PC と、項目を先に付けた PC の両方を見る。",
+   "gist": [
+    "CI の前の版の zip は同じコミットから組むので、試験の側で項目を先に付けてから更新・走らせ直しをする。",
+    "判定の 1 行を CH43 と同じ字面にし、競合で見逃さない形で緑を見る（Q2 の推奨）。"
+   ],
+   "picture": {
+    "svg": "<svg viewBox=\"0 0 560 110\" role=\"img\" aria-label=\"CI は前の版を入れた後に更新係の読みを付け、判定が拾うことを確かめてから、更新か走らせ直しをして、項目が消えたことを見る\"><g font-size=\"12\" fill=\"var(--ink)\"><rect x=\"0\" y=\"30\" width=\"120\" height=\"50\" rx=\"8\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"60\" y=\"52\" text-anchor=\"middle\">0.0.2 を入れる</text><text x=\"60\" y=\"68\" text-anchor=\"middle\" font-size=\"10\" fill=\"var(--ink-2)\">版は説明用</text><rect x=\"145\" y=\"30\" width=\"125\" height=\"50\" rx=\"8\" fill=\"var(--warn-bg)\" stroke=\"var(--warn)\"/><text x=\"207\" y=\"52\" text-anchor=\"middle\">読みを付ける</text><text x=\"207\" y=\"68\" text-anchor=\"middle\" font-size=\"10\" fill=\"var(--ink-2)\">判定が拾うか見る</text><rect x=\"295\" y=\"30\" width=\"120\" height=\"50\" rx=\"8\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"355\" y=\"52\" text-anchor=\"middle\">更新か</text><text x=\"355\" y=\"68\" text-anchor=\"middle\">走らせ直し</text><rect x=\"440\" y=\"30\" width=\"120\" height=\"50\" rx=\"8\" fill=\"var(--pick-soft)\" stroke=\"var(--pick)\"/><text x=\"500\" y=\"52\" text-anchor=\"middle\">icacls /T に</text><text x=\"500\" y=\"68\" text-anchor=\"middle\">更新係が無い</text></g><g stroke=\"var(--pick)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aa)\"><path d=\"M122 55 L141 55\"/><path d=\"M272 55 L291 55\"/><path d=\"M417 55 L436 55\"/></g></svg>",
+    "caption": "既に項目が付いた PC を CI で再現する流れ"
+   },
+   "points": [
+    {
+     "id": "verify.1",
+     "kind": "normal",
+     "text": "新しく入れた PC では、icacls C:\\ProgramData\\ashiato /T のどこにも NT SERVICE\\ashiato-updater の行が無いことを見る",
+     "tags": [
+      "Windows"
+     ],
+     "refs": {
+      "requirements": [
+       "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+      ],
+      "scenarios": [
+       "更新係のアカウントは状態の置き場を読めない"
+      ],
+      "decisions": [
+       "Q2",
+       "D4"
+      ]
+     }
+    },
+    {
+     "id": "verify.2",
+     "kind": "caution",
+     "tags": [
+      "直感注意"
+     ],
+     "text": "直す前の赤は CH44 の PR の中ではもう一度見ない。赤は CH43 の PR #522 の run で出ている。CH44 の CI で項目を先に付けた直後に同じ判定がその項目を拾うことは、足す場面が残る間の補助の確認で、この決め方の根拠ではない",
+     "refs": {
+      "requirements": [
+       "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+      ],
+      "decisions": [
+       "Q2",
+       "D4"
+      ]
+     }
+    },
+    {
+     "id": "verify.3",
+     "kind": "normal",
+     "text": "update-apply-install.sh に 2 つの場面を足す: 0.0.2 → 0.0.3 の更新と、0.0.2 の走らせ直し。どちらも前準備で読みを付け、付いたことを確かめてから走らせる（付かなければ場面が落ちる）",
+     "tags": [
+      "Windows"
+     ],
+     "refs": {
+      "requirements": [
+       "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+      ],
+      "scenarios": [
+       "前の版が付けた更新係の読みは、版を上げる更新で消える",
+       "前の版が付けた更新係の読みは、同じ版の走らせ直しで消える"
+      ],
+      "decisions": [
+       "D3",
+       "Q1"
+      ]
+     }
+    }
+   ]
+  }
+ ],
+ "uses": [
+  {
+   "id": "U1",
+   "title": "本番の PC を直して確かめる",
+   "trigger": "CH44 が入った次の版が出た。本番の PC の update フォルダに更新係の読みが付いたままなのを直したい。",
+   "steps": [
+    {
+     "do": "次の版の zip の ashiato-setup.exe を管理者で実行する（または、いま入っている版がこの change を含むなら走らせ直す）",
+     "see": "いつもの更新か走らせ直しの出力。手順は増えない"
+    },
+    {
+     "do": "管理者の端末で icacls C:\\ProgramData\\ashiato /T を実行する",
+     "see": "NT SERVICE\\ashiato-updater の行が無い"
+    },
+    {
+     "do": "icacls C:\\ProgramData\\ashiato\\update を実行する",
+     "see": "サーバと DB のサービスの読みは残っている"
+    }
+   ],
+   "outcome": "更新係のアカウントが状態の置き場を読めない形に戻ったと分かり、CH43 を進められる",
+   "without": "本番の PC に更新係の読みが残り、CH43 の CI の install-windows も赤のまま止まる",
+   "refs": {
+    "requirements": [
+     "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+    ],
+    "scenarios": [
+     "前の版が付けた更新係の読みは、版を上げる更新で消える",
+     "前の版が付けた更新係の読みは、同じ版の走らせ直しで消える",
+     "更新係のアカウントは状態の置き場を読めない"
+    ],
+    "decisions": [
+     "Q1"
+    ]
+   }
+  }
+ ],
+ "walkthroughs": [
+  {
+   "id": "W1",
+   "title": "既に入っている PC でインストーラを走らせる",
+   "feature": "clean",
+   "scene": "本番の PC（update フォルダに更新係の読みが付いている）で、本人がこの change を含む版のインストーラを走らせる。PC の状態は場合で分かれる。",
+   "values": "illustrative",
+   "figure": {
+    "kind": "table",
+    "form": "decision",
+    "caption": "PC の状態ごとの結果（版の番号は説明用）",
+    "head": [
+     "PC の状態",
+     "走らせ方",
+     "結果"
+    ],
+    "rows": [
+     [
+      "更新係あり・update あり",
+      "0.0.2 → 0.0.3 の更新",
+      "項目が消える"
+     ],
+     [
+      "更新係あり・update あり",
+      "0.0.2 の走らせ直し",
+      "項目が消える（Q1 の推奨）"
+     ],
+     [
+      "更新係を手で消した",
+      "走らせ直し",
+      "更新係を登録し直した後に消える"
+     ],
+     [
+      "update が無い古い状態",
+      "走らせ直し",
+      "消さず、作らずに続ける"
+     ],
+     [
+      "直した後の PC",
+      "直す前の版で入れ直す",
+      "項目がまた付く"
+     ]
+    ]
+   },
+   "cases": [
+    {
+     "label": "更新係が登録済みで、版を上げる更新か走らせ直しをする",
+     "outcome": "ok",
+     "result": "update フォルダから更新係の項目が消え、ほかの権限は同じ"
+    },
+    {
+     "label": "直した後に、直す前の版のインストーラで入れ直す",
+     "outcome": "problem",
+     "result": "古いコードが項目をまた付ける。次にこの版以降で入れ直すまで残る"
+    },
+    {
+     "label": "消す命令が落ちる（項目が無い置き場での終わり方は確かめていない）",
+     "outcome": "problem",
+     "result": "インストーラがその場で止まる（IMP-01）"
+    }
+   ],
+   "why": "権限を付ける命令（/grant:r）は一覧に無い主体の項目を残すので、消す命令を別に足した。登録されていないサービスの SID は icacls が引けずに落ちるので、登録済みのときだけかける。",
+   "conditions": {
+    "occurs_when": [
+     "update フォルダに前の版が付けた更新係の読みがある"
+    ],
+    "not_when": [
+     "初めから直した版で入れた PC（項目が一度も付かない）"
+    ]
+   },
+   "exceptions": [
+    {
+     "text": "説明用の値。本番の PC の版の番号は確かめていない",
+     "refs": {}
+    },
+    {
+     "text": "repair と rollback は update フォルダの権限に触れない",
+     "refs": {
+      "decisions": [
+       "D6"
+      ]
+     }
+    }
+   ],
+   "decisions": [
+    "IMP-01"
+   ],
+   "refs": {
+    "requirements": [
+     "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+    ],
+    "scenarios": [
+     "前の版が付けた更新係の読みは、版を上げる更新で消える",
+     "前の版が付けた更新係の読みは、同じ版の走らせ直しで消える",
+     "更新係の項目を消す命令は、更新の置き場があり更新係が登録されているときだけ組まれる"
+    ],
+    "decisions": [
+     "Q1",
+     "D2",
+     "D6"
+    ]
+   }
+  }
+ ],
+ "out_of_scope": [
+  {
+   "text": "update フォルダの権限と、状態の置き場の正典（本人が読める・2 つのサービスのほかに書きが無い）とのずれ。状態の置き場の判定（install-check.sh）を update まで広げない",
+   "refs": {}
+  },
+  {
+   "text": "正典に例外を足すこと（更新係は update フォルダを使わない）",
+   "refs": {
+    "decisions": [
+     "D1"
+    ]
+   }
+  },
+  {
+   "text": "repair と rollback が update フォルダの権限に触れるようにすること",
+   "refs": {
+    "decisions": [
+     "D6"
+    ]
+   }
+  },
+  {
+   "text": "CH43 のほかの行（update-check-install.sh の判定の 1 行のほか・自己試験）",
+   "refs": {
+    "decisions": [
+     "D4"
+    ]
+   }
+  }
+ ],
+ "open": [],
+ "since_last": [
+  {
+   "id": "since.1",
+   "kind": "normal",
+   "text": "本人は第 1 回で Q1・Q2 とも推奨の A を選び、仕様に合意した。答えは推奨と同じなので、仕様の振る舞い・Scenario・Task の中身は変わっていない",
+   "refs": {
+    "decisions": [
+     "Q1",
+     "Q2"
+    ]
+   }
+  },
+  {
+   "id": "since.2",
+   "kind": "normal",
+   "text": "合意の後、直す前の赤をどこで見るかの決定（D4）を、AI の仮の決定から本人の Q2 の答えに改めた。別の確認で、仮のままだと足す場面の前準備に根拠が乗っているのに台帳がそれを示せないと指摘されたため。中身（赤は CH43 の run で見て、CH44 の PR では緑を見る）は変えていない",
+   "refs": {
+    "decisions": [
+     "Q2",
+     "D4"
+    ]
+   }
+  },
+  {
+   "id": "since.3",
+   "kind": "normal",
+   "text": "これに合わせて、前準備で判定が項目を拾う確かめを「D4 の根拠」から「補いの確かめ」に書き直した。proposal・tasks の D4 の印から（仮）を外しただけで、Task の手順は同じ",
+   "refs": {
+    "decisions": [
+     "D3",
+     "D4"
+    ]
+   }
+  }
+ ],
+ "delegated": [],
+ "terms": [
+  {
+   "term": "更新の置き場",
+   "def": "状態の置き場の下の update フォルダ。更新の途中の印と結果の記録を置く"
+  }
+ ],
+ "sections": {
+  "makes": {
+   "tldr": "インストーラが更新係に付けていた update フォルダの読みを外し、既に入っている PC からも消す。",
+   "gist": [
+    "更新係は外の配布元に問い合わせるので、記録と秘密を持つ状態の置き場から切り離す（正典どおり）。",
+    "更新係のプログラムは update フォルダを開かないので、外しても更新の確認は変わらない見込み。"
+   ],
+   "words": [
+    {
+     "term": "更新係",
+     "def": "配布元に新しい版を問い合わせる、サーバと別のサービス（ashiato-updater）"
+    }
+   ],
+   "picture": {
+    "svg": "<svg viewBox=\"0 0 560 170\" role=\"img\" aria-label=\"更新係は自分の置き場だけを使い、状態の置き場の update フォルダはインストーラとサーバと DB だけが使う。更新係の読みの項目を外す\"><g font-size=\"12\" fill=\"var(--ink)\"><rect x=\"0\" y=\"10\" width=\"150\" height=\"40\" rx=\"8\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"75\" y=\"35\" text-anchor=\"middle\">更新係</text><rect x=\"0\" y=\"110\" width=\"150\" height=\"40\" rx=\"8\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"75\" y=\"128\" text-anchor=\"middle\">サーバ・DB</text><text x=\"75\" y=\"143\" text-anchor=\"middle\" font-size=\"10\" fill=\"var(--ink-2)\">（インストーラは書く）</text><rect x=\"300\" y=\"10\" width=\"260\" height=\"40\" rx=\"8\" fill=\"var(--pick-soft)\" stroke=\"var(--pick)\"/><text x=\"430\" y=\"35\" text-anchor=\"middle\">C:\\ProgramData\\ashiato-updater</text><rect x=\"300\" y=\"110\" width=\"260\" height=\"40\" rx=\"8\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"430\" y=\"135\" text-anchor=\"middle\">C:\\ProgramData\\ashiato\\update</text><text x=\"225\" y=\"80\" text-anchor=\"middle\" fill=\"var(--warn)\">✗ 読みの項目を外す</text></g><g stroke-width=\"2\" fill=\"none\"><path d=\"M152 30 L296 30\" stroke=\"var(--pick)\" marker-end=\"url(#aa)\"/><path d=\"M152 130 L296 130\" stroke=\"var(--pick)\" marker-end=\"url(#aa)\"/><path d=\"M152 40 L296 118\" stroke=\"var(--warn)\" stroke-dasharray=\"5 4\" marker-end=\"url(#aw)\"/></g></svg>",
+    "caption": "置き場と、それを使う部品（破線が外す読み）"
+   }
+  },
+  "change": {
+   "tldr": "update フォルダの権限から更新係が消え、同じ版の走らせ直しでも消す命令が走る。"
+  },
+  "lost": {
+   "tldr": "更新係の読みが無くなる。走らせ直しは消す命令が落ちると止まるようになる。"
+  },
+  "uses": {
+   "tldr": "次の版のインストーラを走らせ、icacls で更新係の行が無いことを見る。"
+  },
+  "watch": {
+   "tldr": "直す前の版のインストーラで入れ直すと、項目がまた付く。"
+  },
+  "findings": {
+   "tldr": "中 1 件（消す命令の終わり方は未確認）と小 1 件。どちらも重大ではない。"
+  },
+  "rest": {
+   "tldr": "update フォルダのほかの権限のずれは直さない。CH43 のほかの行も持ち込まない。"
+  }
+ },
+ "impact": {
+  "overview": "インストーラは update フォルダに更新係の読みを付けなくなる。既に付いた項目は、更新係が登録済みで update フォルダがある PC で、更新・同じ版の走らせ直し（Q1 の推奨）・初回のときに消える。できなくなるのは、更新係のアカウントが update フォルダを読むことだけで、更新係のプログラムがそこを開く所は、crates/updater と crates/update-check を検索した範囲では見つからない。代わりに、走らせ直しが消す命令に依るようになり、命令が落ちればインストーラが止まる。",
+  "problem": "CH43 で判定の競合を直したら、CI の install-windows が「状態の ACL に更新係がある」で赤になった。本番の PC にも同じ項目が付いていて、CH43 はこの change が入るまで止まっている。",
+  "depth": "full",
+  "depth_why": "MODIFIED の Requirement で、消す命令と止まる条件を持つ",
+  "memory": [
+   {
+    "kind": "data_flow",
+    "text": "この change は私的データの流れを増やさない。更新係のアカウントから、記録と秘密を持つ置き場への読みを 1 つ外す側",
+    "why": "外へ問い合わせる部品と記録を切り離すのが正典の目的",
+    "refs": {
+     "requirements": [
+      "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+     ]
+    }
+   },
+   {
+    "kind": "one_way_door",
+    "text": "取り消せない決定は見つけていない。古い版のインストーラで入れ直せば項目は元に戻り、記録・設定・秘密は書き換えない",
+    "why": "権限の項目 1 つの付け外しで、データを消さない",
+    "refs": {
+     "requirements": [
+      "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+     ],
+     "decisions": [
+      "D6"
+     ]
+    }
+   }
+  ],
+  "targets": [
+   {
+    "id": "T1",
+    "kind": "auth",
+    "name": "update フォルダに付ける権限（update_directory_acl_command）",
+    "change": "更新係の (OI)(CI)RX を付けなくなる。引数 updater_registered が無くなる",
+    "searched": "update_directory_acl_command と updater_registered で crates/ を検索し、呼び出し 2 か所と試験 1 本を開いた。更新係が update フォルダを読むかは crates/updater/src と crates/update-check/src を ProgramData・update・state_dir で検索した",
+    "refs": {
+     "requirements": [
+      "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+     ],
+     "scenarios": [
+      "インストーラが更新の置き場に付ける権限は、更新係を名指さない"
+     ],
+     "decisions": [
+      "D1"
+     ]
+    }
+   },
+   {
+    "id": "T2",
+    "kind": "lifecycle",
+    "name": "インストーラの初回・更新・走らせ直しの手順",
+    "change": "更新係の項目を消す命令（/remove:g）を足す。走らせ直しが update フォルダの権限に触れるようになる",
+    "searched": "main.rs の if fresh / if !fresh の分岐と update_install_attempt を読み、失敗したときの戻し（update_install_with_rollback）を辿った",
+    "refs": {
+     "requirements": [
+      "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+     ],
+     "scenarios": [
+      "前の版が付けた更新係の読みは、版を上げる更新で消える",
+      "前の版が付けた更新係の読みは、同じ版の走らせ直しで消える",
+      "更新係の項目を消す命令は、更新の置き場があり更新係が登録されているときだけ組まれる"
+     ],
+     "decisions": [
+      "Q1",
+      "D2"
+     ]
+    }
+   },
+   {
+    "id": "T3",
+    "kind": "code",
+    "name": "CI の判定（update-check-install.sh の 1 行と update-apply-install.sh の 2 場面）",
+    "change": "否定の判定を競合しない字面にし、項目を先に付けてから消えることを見る場面を足す",
+    "searched": "2 つのスクリプトの名前で openspec/changes と .github/workflows を検索し、同じスクリプトを触る走っている change の tasks を開いた",
+    "refs": {
+     "requirements": [
+      "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+     ],
+     "scenarios": [
+      "更新係のアカウントは状態の置き場を読めない",
+      "前の版が付けた更新係の読みは、版を上げる更新で消える",
+      "前の版が付けた更新係の読みは、同じ版の走らせ直しで消える"
+     ],
+     "decisions": [
+      "Q2",
+      "D3",
+      "D4"
+     ]
+    }
+   }
+  ],
+  "dependencies": [
+   {
+    "id": "D1",
+    "target": "T1",
+    "who": "更新係のプログラム（crates/updater・crates/update-check）",
+    "role": "reads",
+    "assumes": "更新係は自分の置き場だけを使い、update フォルダを読まない（検索した範囲では、状態の置き場への参照は見つからない）",
+    "holds": "yes",
+    "affects": "更新の確認",
+    "basis": "observed",
+    "evidence": [
+     "E4"
+    ]
+   },
+   {
+    "id": "D3",
+    "target": "T2",
+    "who": "版を上げる更新の失敗時の戻し（update_install_with_rollback）",
+    "role": "reads",
+    "assumes": "update フォルダの権限の命令が落ちたら、更新の印を書く前に止まる（前の失敗した更新の印が残っていないとき）",
+    "holds": "unknown",
+    "affects": "消す命令が落ちたとき、前の版のまま止まるか",
+    "basis": "observed",
+    "evidence": [
+     "E2",
+     "E7"
+    ],
+    "leads_to": [
+     "IMP-01"
+    ],
+    "verify": "CI の既存の更新の場面（項目が無い update フォルダで消す命令が走る）が緑か"
+   },
+   {
+    "id": "D4",
+    "target": "T2",
+    "who": "同じ版の走らせ直しの分岐（if !fresh）",
+    "role": "reads",
+    "assumes": "走らせ直しは update フォルダの権限に触れない",
+    "holds": "no",
+    "affects": "走らせ直しが、消す命令が落ちると途中で止まる",
+    "basis": "observed",
+    "evidence": [
+     "E3"
+    ],
+    "leads_to": [
+     "IMP-01"
+    ]
+   },
+   {
+    "id": "D5",
+    "target": "T2",
+    "who": "更新係を手で消す手順（docs/install.md）",
+    "role": "reads",
+    "assumes": "手で消した後も、走らせ直しで足し直せる",
+    "holds": "yes",
+    "affects": "足し直した回は登録の後に消す",
+    "basis": "observed",
+    "evidence": [
+     "E9"
+    ],
+    "leads_to": [
+     "IMP-02"
+    ]
+   },
+   {
+    "id": "D6",
+    "target": "T3",
+    "who": "CH43（ch43-fix-pipefail-grep-q-race）",
+    "role": "writes",
+    "assumes": "update-check-install.sh の同じ 1 行を同じ字面に直す。CH43 は CH44 が main に入るのを待つ",
+    "holds": "yes",
+    "affects": "後から入る方の merge",
+    "basis": "observed",
+    "evidence": [
+     "E11"
+    ]
+   },
+   {
+    "id": "D8",
+    "target": "T2",
+    "who": "ST31・ST64（crates/installer の別の箇所を変える）",
+    "role": "writes",
+    "assumes": "main.rs の初回・更新・走らせ直しの分岐の、この change が消す命令を足す行には触れない",
+    "holds": "unknown",
+    "affects": "後から入る方の merge で、main.rs の同じ近くがぶつかるか",
+    "basis": "guess",
+    "verify": "後から入る方が merge gate の rebase で cargo test と CI を通す"
+   },
+   {
+    "id": "D7",
+    "target": "T3",
+    "who": "ST64（st64-unlabeled-guard-and-owner-migration）",
+    "role": "writes",
+    "assumes": "update-check-install.sh・update-apply-install.sh などの続けて入れる段を試験の zip と公開鍵で通す形に変えるが、この change が直す判定の 1 行と、足す場面の前準備と判定の行には触れない",
+    "holds": "unknown",
+    "affects": "判定の 1 行と足す 2 場面が、ST64 の後の入れ方（試験の zip・署名ファイル・環境変数）で通るか",
+    "basis": "observed",
+    "evidence": [
+     "E12"
+    ],
+    "verify": "後から入る方が merge gate の rebase で CI を通す"
+   }
+  ],
+  "evidence": [
+   {
+    "id": "E1",
+    "source": "code",
+    "loc": "crates/installer/src/commands.rs:1324",
+    "quote": "if updater_registered {"
+   },
+   {
+    "id": "E2",
+    "source": "code",
+    "loc": "crates/installer/src/main.rs:1793",
+    "quote": "fs::create_dir_all(&update_root)"
+   },
+   {
+    "id": "E3",
+    "source": "code",
+    "loc": "crates/installer/src/main.rs:2908",
+    "quote": "if !fresh {"
+   },
+   {
+    "id": "E4",
+    "source": "code",
+    "loc": "crates/update-check/src/lib.rs:53",
+    "quote": "C:\\ProgramData\\ashiato-updater"
+   },
+   {
+    "id": "E5",
+    "source": "ops",
+    "loc": "tools/release/update-check-install.sh:250",
+    "quote": "grep -Fqi 'NT SERVICE\\ashiato-updater'"
+   },
+   {
+    "id": "E6",
+    "source": "ops",
+    "loc": ".github/workflows/ci.yml:9",
+    "quote": "cancel-in-progress: true"
+   },
+   {
+    "id": "E7",
+    "source": "code",
+    "loc": "crates/installer/src/main.rs:1602",
+    "quote": "if update_stage_path(layout).exists() {"
+   },
+   {
+    "id": "E8",
+    "source": "code",
+    "loc": "crates/installer/src/lib.rs:630",
+    "quote": "assert!(with.contains(&server) && with.contains(&updater));"
+   },
+   {
+    "id": "E9",
+    "source": "ops",
+    "loc": "docs/install.md:43",
+    "quote": "sc.exe delete ashiato-updater"
+   },
+   {
+    "id": "E10",
+    "source": "code",
+    "loc": "crates/installer/src/update_plan.rs:22",
+    "quote": "VersionAction::Rerun"
+   },
+   {
+    "id": "E11",
+    "source": "story",
+    "loc": "docs/changes/CH44.md:28",
+    "quote": "別の change で直し、CH43 は待つ"
+   },
+   {
+    "id": "E12",
+    "source": "story",
+    "loc": "openspec/changes/st64-unlabeled-guard-and-owner-migration/tasks.md:69",
+    "quote": "update-apply-install.sh"
+   }
+  ],
+  "lost": [
+   {
+    "before": "更新係のアカウントが update フォルダ（更新の印と結果の記録）を読めた",
+    "after": "読めない",
+    "who": "更新係のアカウント（更新係のプログラムがここを開く所は見つけていない）",
+    "basis": "observed",
+    "evidence": [
+     "E4"
+    ],
+    "refs": {
+     "requirements": [
+      "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+     ],
+     "scenarios": [
+      "インストーラが更新の置き場に付ける権限は、更新係を名指さない",
+      "更新係のアカウントは状態の置き場を読めない"
+     ],
+     "decisions": [
+      "D1"
+     ]
+    },
+    "harm": {
+     "when": "更新係のプログラムが update フォルダを読もうとしたとき。いまのコードではその場面は見つけていない。",
+     "who": "本人には見えない。更新係の確かめた記録（ashiato-updater の置き場）は変わらない。",
+     "link": "なし。サーバの更新の状態の表示は、サーバのアカウントの読みで続く。",
+     "unknown": "コードを検索した範囲の外（OS が更新係として何かを読む場面）は確かめていない。"
+    }
+   },
+   {
+    "before": "同じ版の走らせ直しは update フォルダの権限に触れず、icacls の 1 命令に依らなかった",
+    "after": "更新係が登録済みで update フォルダがあれば消す命令が走り、落ちれば走らせ直しが途中で止まる（Q1 の推奨）",
+    "who": "本人（走らせ直す人）",
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+     ],
+     "scenarios": [
+      "前の版が付けた更新係の読みは、同じ版の走らせ直しで消える",
+      "更新係の項目を消す命令は、更新の置き場があり更新係が登録されているときだけ組まれる"
+     ],
+     "decisions": [
+      "Q1",
+      "D2"
+     ]
+    },
+    "harm": {
+     "when": "消す命令が 0 以外で終わったとき（項目が無い置き場での終わり方は確かめていない）。",
+     "who": "走らせ直した本人に、インストーラの失敗として見える。",
+     "link": "IMP-01。走らせ直しはプログラムの写しとサービスの設定の後で止まる。",
+     "unknown": "途中で止まった後の PC の状態（サービスが動いているか）は確かめていない。"
+    }
+   }
+  ],
+  "lost_none": "",
+  "situations": [
+   {
+    "id": "normal",
+    "applies": true,
+    "can": "新しく入れた PC は、初めから update フォルダに更新係の項目が付かない",
+    "cannot": "この分析では見つけていない",
+    "basis": "spec",
+    "refs": {
+     "requirements": [
+      "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+     ],
+     "scenarios": [
+      "インストーラが更新の置き場に付ける権限は、更新係を名指さない",
+      "更新係のアカウントは状態の置き場を読めない"
+     ],
+     "decisions": [
+      "D1"
+     ]
+    }
+   },
+   {
+    "id": "update",
+    "applies": true,
+    "can": "版を上げる更新で、前の版が付けた項目が消える見込み（消す命令の終わり方と、/T なしで下のファイルの項目が消えるかを CI で確かめるまで）",
+    "cannot": "消す命令が落ちたら更新は止まる（IMP-01）",
+    "basis": "unconfirmed",
+    "refs": {
+     "requirements": [
+      "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+     ],
+     "scenarios": [
+      "前の版が付けた更新係の読みは、版を上げる更新で消える"
+     ],
+     "decisions": [
+      "D2"
+     ]
+    }
+   },
+   {
+    "id": "rollback",
+    "applies": true,
+    "can": "rollback と repair は update フォルダの権限に触れないので、消した項目は戻らない",
+    "cannot": "直す前の版のインストーラで入れ直すと、項目がまた付く",
+    "basis": "spec",
+    "refs": {
+     "requirements": [
+      "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+     ],
+     "decisions": [
+      "D6"
+     ]
+    }
+   },
+   {
+    "id": "carryover",
+    "applies": true,
+    "can": "既に入っている本番の PC は、更新係が登録済みなら、更新か走らせ直しで項目が消える見込み（CI で確かめるまで）。記録・設定・秘密は書き換えない",
+    "cannot": "この版を入れるまでは項目が残る。本番の PC で更新係が登録済みかは確かめていない",
+    "basis": "unconfirmed",
+    "refs": {
+     "requirements": [
+      "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+     ],
+     "scenarios": [
+      "前の版が付けた更新係の読みは、版を上げる更新で消える",
+      "前の版が付けた更新係の読みは、同じ版の走らせ直しで消える"
+     ],
+     "decisions": [
+      "Q1"
+     ]
+    }
+   },
+   {
+    "id": "mixed",
+    "applies": true,
+    "can": "開発版も同じ組み方で外れ、消す",
+    "cannot": "開発版は Windows の CI の判定では見ない（単体の試験だけ）",
+    "basis": "spec",
+    "refs": {
+     "requirements": [
+      "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+     ],
+     "scenarios": [
+      "インストーラが更新の置き場に付ける権限は、更新係を名指さない",
+      "更新係の項目を消す命令は、更新の置き場があり更新係が登録されているときだけ組まれる"
+     ],
+     "decisions": [
+      "D5"
+     ]
+    }
+   },
+   {
+    "id": "recovery",
+    "applies": true,
+    "can": "更新係を手で消した PC・update フォルダが無い古い状態でも、消す命令をかけずに続ける",
+    "cannot": "消す命令が落ちたら、走らせ直しは途中で止まる（IMP-01）",
+    "basis": "spec",
+    "refs": {
+     "requirements": [
+      "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+     ],
+     "scenarios": [
+      "更新係の項目を消す命令は、更新の置き場があり更新係が登録されているときだけ組まれる"
+     ],
+     "decisions": [
+      "D2"
+     ]
+    }
+   }
+  ],
+  "rules": [
+   {
+    "id": "R1",
+    "kind": "制約",
+    "rule": "更新係のアカウントに、状態の置き場の読み書きを付けない",
+    "target": "外へ問い合わせる部品が、記録と秘密の置き場を読めること",
+    "legit": "更新係のプログラムが update フォルダを開く所は検索した範囲で見つからず、止まる正当な利用は見つけていない",
+    "blocks_legit": false,
+    "basis": "observed",
+    "evidence": [
+     "E4"
+    ],
+    "refs": {
+     "requirements": [
+      "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+     ],
+     "scenarios": [
+      "更新係のアカウントは状態の置き場を読めない",
+      "インストーラが更新の置き場に付ける権限は、更新係を名指さない"
+     ],
+     "decisions": [
+      "D1"
+     ]
+    }
+   },
+   {
+    "id": "R2",
+    "kind": "削除",
+    "rule": "更新と走らせ直しで、update フォルダから更新係の項目を消す。命令が落ちたらインストーラは止まる",
+    "target": "前の版が付けた更新係の読み",
+    "legit": "項目が無い PC で命令が 0 以外で終わるなら、本人の正当な更新と走らせ直しが止まる（確かめていない）",
+    "blocks_legit": "unknown",
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+     ],
+     "scenarios": [
+      "前の版が付けた更新係の読みは、版を上げる更新で消える",
+      "前の版が付けた更新係の読みは、同じ版の走らせ直しで消える"
+     ],
+     "decisions": [
+      "Q1",
+      "D2"
+     ]
+    }
+   },
+   {
+    "id": "R3",
+    "kind": "制約",
+    "rule": "更新係が未登録か update フォルダが無ければ、消さず、作らずに続ける",
+    "target": "落ちると分かっている命令（未登録の SID は 1332）",
+    "legit": "インストールを止めない側の規則で、正当な利用は止めない見込み",
+    "blocks_legit": false,
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+     ],
+     "scenarios": [
+      "更新係の項目を消す命令は、更新の置き場があり更新係が登録されているときだけ組まれる"
+     ],
+     "decisions": [
+      "D2"
+     ]
+    }
+   }
+  ],
+  "scenarios": [
+   {
+    "id": "S1",
+    "rule": "R2",
+    "goal": "同じ版を走らせ直して設定を直したい（または版を上げたい）",
+    "initial": "この版で入れた PC。update フォルダに更新係の項目は無い。更新係は登録済み",
+    "action": "インストーラを走らせ直す",
+    "trigger": "更新係が登録済みで update フォルダがあるので、消す命令が走る",
+    "result": "項目が無いときの icacls /remove:g の終わり方は確かめていない。0 なら続き、0 以外ならインストーラが止まる",
+    "lost": "走らせ直しと更新を終えること",
+    "decision": "CI で終わり方を確かめ、0 以外なら許す形に替える（design D2 の反転条件）",
+    "occurs_when": [
+     "項目が無い置き場で /remove:g が 0 以外で終わる"
+    ],
+    "not_when": [
+     "/remove:g が項目の有無に依らず 0 で終わる"
+    ],
+    "basis": "unconfirmed",
+    "imp": "IMP-01",
+    "refs": {
+     "requirements": [
+      "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+     ],
+     "scenarios": [
+      "前の版が付けた更新係の読みは、同じ版の走らせ直しで消える",
+      "前の版が付けた更新係の読みは、版を上げる更新で消える"
+     ],
+     "decisions": [
+      "Q1",
+      "D2"
+     ]
+    }
+   }
+  ],
+  "findings": [
+   {
+    "id": "IMP-01",
+    "severity": "medium",
+    "status": "open",
+    "title": "項目が無い PC で消す命令がどう終わるかを確かめていない",
+    "text": "直した後の PC は項目を持たないので、更新と走らせ直しのたびに、項目の無い置き場に消す命令が走る。0 以外で終わるなら、更新は（前の更新の印が残っていなければ）前の版のまま止まり、走らせ直しは途中で止まる",
+    "basis": "unconfirmed",
+    "unknowns": [
+     "項目が無い置き場での icacls /remove:g の終わり方",
+     "走らせ直しが途中で止まった後のサービスの状態",
+     "前の失敗した更新の印が残っている PC では、戻しの処理に入るので「前の版のまま止まる」とは限らない"
+    ],
+    "derived": "命令が落ちるとインストーラは止まる（design D2）。消す命令は登録済み・置き場ありのすべての PC で走る",
+    "undefined": "項目が無いときの終わり方。仕様は前提の表で未確認としている",
+    "feasibility": "unverified",
+    "options": [
+     {
+      "label": "CI の既存の更新の場面で確かめ、0 以外なら終わり方を許す形に替える（design D2 の反転条件）"
+     },
+     {
+      "label": "先に、項目があるかを読んでからかける形にする"
+     }
+    ],
+    "verify": "CH44 の PR の install-windows で、既存の場面「同じ版で走らせ直すと、更新の手順に入らない」と既存の更新の場面（どちらも項目が無い update フォルダで消す命令が走る）と、足した 2 場面（項目がある）が緑か",
+    "deps": [
+     "D3",
+     "D4"
+    ],
+    "evidence": [
+     "E2",
+     "E3",
+     "E7"
+    ],
+    "refs": {
+     "requirements": [
+      "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+     ],
+     "scenarios": [
+      "前の版が付けた更新係の読みは、版を上げる更新で消える",
+      "前の版が付けた更新係の読みは、同じ版の走らせ直しで消える",
+      "更新係の項目を消す命令は、更新の置き場があり更新係が登録されているときだけ組まれる"
+     ],
+     "decisions": [
+      "Q1",
+      "D2"
+     ]
+    },
+    "harm": {
+     "when": "この版を入れた後の、すべての更新と走らせ直し。走らせ直しは毎回同じ所で止まり、この版のインストーラでは続けられない。",
+     "who": "インストーラを走らせた本人に失敗として見える。",
+     "link": "既存の更新の場面が CI で同じ道を通るので、merge の前に CI で赤として出る見込み。",
+     "unknown": "icacls の実際の終わり方と、走らせ直しが止まった後のサービスの状態は確かめていない。"
+    }
+   },
+   {
+    "id": "IMP-02",
+    "severity": "low",
+    "status": "open",
+    "title": "更新係を消した PC の項目は名前でなく SID で出る",
+    "text": "更新係を手で消したまま走らせ直さない PC では、項目は消えずに SID の文字列で残る。名前で探す判定（確認バッチの icacls の行探し）では見えない",
+    "basis": "derived",
+    "unknowns": [
+     "本番の PC で更新係を手で消したままにしているか"
+    ],
+    "derived": "未登録なら消す命令をかけない（R3）。未登録の SID の項目は icacls が名前でなく SID の文字列で出す（design D2）",
+    "undefined": "SID の文字列で残った項目を見つける手順",
+    "feasibility": "unverified",
+    "deps": [
+     "D5"
+    ],
+    "evidence": [
+     "E9"
+    ],
+    "refs": {
+     "requirements": [
+      "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+     ],
+     "scenarios": [
+      "更新係の項目を消す命令は、更新の置き場があり更新係が登録されているときだけ組まれる"
+     ],
+     "decisions": [
+      "D2"
+     ]
+    },
+    "harm": {
+     "when": "更新係を手で消し、そのまま使い続けるとき。",
+     "who": "本人には見えない。未登録の間は、その SID で動くプロセスは無い。",
+     "link": "走らせ直しで更新係を足し直すと、登録の後に消える。",
+     "unknown": "本番の PC で更新係が登録されているかは確かめていない（依頼の観測では名前で出ているので登録済みの見込み）。走らせ直しでなく手で sc create して登録し直したときは、残った項目が効く（その手順は塞いでいない）。"
+    }
+   }
+  ],
+  "acceptance": [
+   {
+    "text": "CH44 の PR の CI で chain・package-windows・install-windows が緑（新しく入れた PC の判定と、項目を先に付けた 2 場面を含む）",
+    "refs": {
+     "requirements": [
+      "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+     ],
+     "scenarios": [
+      "更新係のアカウントは状態の置き場を読めない",
+      "前の版が付けた更新係の読みは、版を上げる更新で消える",
+      "前の版が付けた更新係の読みは、同じ版の走らせ直しで消える"
+     ]
+    }
+   },
+   {
+    "text": "更新係が登録済みの本番の PC にこの版を入れた後、icacls C:\\ProgramData\\ashiato /T に NT SERVICE\\ashiato-updater の行が無く、update フォルダにサーバと DB の読みが残る",
+    "refs": {
+     "requirements": [
+      "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+     ],
+     "scenarios": [
+      "更新係のアカウントは状態の置き場を読めない"
+     ]
+    }
+   },
+   {
+    "text": "CH44 が main に入った後、CH43 の PR の CI の install-windows が緑になる（本人の決定。CH43 の側で見る）",
+    "refs": {}
+   }
+  ],
+  "scope": {
+   "covers": [
+    {
+     "text": "正式版と開発版のインストーラが update フォルダに付ける権限と、更新・走らせ直し・初回での更新係の項目の消し方",
+     "refs": {
+      "requirements": [
+       "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+      ],
+      "scenarios": [
+       "インストーラが更新の置き場に付ける権限は、更新係を名指さない",
+       "更新係の項目を消す命令は、更新の置き場があり更新係が登録されているときだけ組まれる"
+      ],
+      "decisions": [
+       "D5"
+      ]
+     }
+    }
+   ],
+   "preconditions": [
+    {
+     "text": "消すのは、更新係のサービスが登録済みで update フォルダがあるときだけ",
+     "refs": {
+      "requirements": [
+       "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+      ],
+      "scenarios": [
+       "更新係の項目を消す命令は、更新の置き場があり更新係が登録されているときだけ組まれる"
+      ],
+      "decisions": [
+       "D2"
+      ]
+     }
+    },
+    {
+     "text": "走らせ直しで消すのは Q1 が推奨（A）のときだけ",
+     "refs": {
+      "requirements": [
+       "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+      ],
+      "decisions": [
+       "Q1"
+      ]
+     }
+    }
+   ],
+   "excludes": [
+    {
+     "text": "repair・rollback・直す前の版のインストーラ（項目がまた付く）",
+     "refs": {
+      "requirements": [
+       "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+      ],
+      "decisions": [
+       "D6"
+      ]
+     }
+    },
+    {
+     "text": "update フォルダのほかの権限と、状態の置き場の正典とのずれ",
+     "refs": {}
+    }
+   ],
+   "residual": [
+    {
+     "text": "消す命令の終わり方は CI で初めて分かる（IMP-01）",
+     "refs": {}
+    },
+    {
+     "text": "下のファイルが受け継いでいた項目が /T なしで消えるかは CI で初めて分かる（design D2 の反転条件）",
+     "refs": {
+      "requirements": [
+       "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+      ],
+      "decisions": [
+       "D2"
+      ]
+     }
+    }
+   ]
+  },
+  "coverage": {
+   "examined": [
+    {
+     "text": "単体の試験 st58_update_directory_acl_names_updater_only_when_registered（違反を「付くこと」として固めている。tasks 1.1 で置き換える）",
+     "refs": {
+      "requirements": [
+       "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+      ],
+      "scenarios": [
+       "インストーラが更新の置き場に付ける権限は、更新係を名指さない"
+      ],
+      "decisions": [
+       "D1"
+      ]
+     }
+    },
+    {
+     "text": "change の Requirement と 9 本の Scenario、design の D1〜D6、installer の権限の命令と 3 つの走らせ方の分岐、更新の失敗時の戻し",
+     "refs": {
+      "requirements": [
+       "サーバの更新係は、DB にも状態の置き場にも触れない別のプログラム・別のサービスとして動く"
+      ],
+      "scenarios": [
+       "更新係は DB に繋ぐ部品を持たない",
+       "サーバは更新係の部品に依らない",
+       "更新係はサービス専用のアカウントで自動で起きる",
+       "更新係のアカウントは状態の置き場を読めない",
+       "更新係の置き場は、サーバが読めて書けない",
+       "前の版が付けた更新係の読みは、版を上げる更新で消える",
+       "前の版が付けた更新係の読みは、同じ版の走らせ直しで消える",
+       "インストーラが更新の置き場に付ける権限は、更新係を名指さない",
+       "更新係の項目を消す命令は、更新の置き場があり更新係が登録されているときだけ組まれる"
+      ],
+      "decisions": [
+       "D1",
+       "D2",
+       "D3",
+       "D4",
+       "D5",
+       "D6"
+      ]
+     }
+    },
+    {
+     "text": "同じファイルを触る走っている change: CH43（判定の同じ 1 行）・ST64（update-check-install.sh・update-apply-install.sh の続けて入れる段と crates/installer）・ST31（crates/installer）",
+     "refs": {}
+    }
+   ],
+   "not_examined": [
+    {
+     "text": "本物の Windows での icacls /remove:g の終わり方と、継承の付け直し",
+     "why": "下流の手元（WSL）では走らない。PR の CI の install-windows で見る"
+    },
+    {
+     "text": "本番の PC の実際の版と、更新係が登録されているか",
+     "why": "依頼の観測（icacls の 1 行）のほかに材料が無い"
+    }
+   ],
+   "excluded": [
+    {
+     "text": "ch21-trial-use-before-verify と st31-offsite-encrypted-copy が触る tools/release/install-check.sh",
+     "why": "この change は install-check.sh に触れない（design Non-Goals）"
+    },
+    {
+     "text": "サーバ（crates/server の update_status.rs など）の update フォルダの読み",
+     "why": "サーバのアカウントの読みは変えない"
+    }
+   ]
+  }
+ }
+}

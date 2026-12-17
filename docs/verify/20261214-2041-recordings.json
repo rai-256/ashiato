@@ -1,0 +1,49 @@
+{
+  "tag": "20261214-2041",
+  "run_id": "20261214-204328-9e316ce",
+  "commit": "9e316cea1b6f58c94c63ca2bf3878b440fb44e73",
+  "overall": "ok",
+  "cleanup": "ok",
+  "failed_step": "",
+  "folder": "/mnt/c/dev/ashiato2-recordings/20261214-204328-9e316ce",
+  "folder_windows": "C:\\dev\\ashiato2-recordings\\20261214-204328-9e316ce",
+  "note": "AI の実行結果（テストの合否・録画・再生できるか）。見やすさと人間の承認は含まない",
+  "scenarios": [
+    {
+      "id": "CH31-screens",
+      "story": "CH31",
+      "overall": "ok",
+      "test": "passed",
+      "test_note": "passed 1 / failed 0 / skipped 0 / interrupted 0 / Playwright rc=0",
+      "recording": "recorded",
+      "playable": "playable",
+      "video": "scenarios/CH31-screens/video.webm",
+      "trace": "scenarios/CH31-screens/trace.zip"
+    },
+    {
+      "id": "CH39-web-server-alert-band",
+      "story": "CH39",
+      "overall": "ok",
+      "test": "passed",
+      "test_note": "passed 1 / failed 0 / skipped 0 / interrupted 0 / Playwright rc=0",
+      "recording": "recorded",
+      "playable": "playable",
+      "video": "scenarios/CH39-web-server-alert-band/video.webm",
+      "trace": "scenarios/CH39-web-server-alert-band/trace.zip"
+    },
+    {
+      "id": "CH39-android-server-alert-notice",
+      "story": "CH39",
+      "overall": "ok",
+      "test": "passed",
+      "test_note": "passed 1 / 全 1",
+      "recording": "recorded",
+      "playable": "playable",
+      "video": "scenarios/CH39-android-server-alert-notice/video.mp4",
+      "trace": ""
+    }
+  ],
+  "uncovered_stories": [
+    "CH41"
+  ]
+}

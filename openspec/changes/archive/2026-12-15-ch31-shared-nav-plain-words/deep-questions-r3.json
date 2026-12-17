@@ -1,0 +1,65 @@
+{
+  "format": 2,
+  "title": "CH31 の追加の問い",
+  "subtitle": "既存コミットの題",
+  "makes": "CH31 の画面とテストの修正は済んでいる。既に積まれたコミット題の scope をどう扱うかを決める。",
+  "note": "選んだら一番下の「回答をコピー」を押して、セッションに貼り戻してください。",
+  "questions": [
+    {
+      "id": "Q8",
+      "topic": "既存コミットの題",
+      "kind": "irreversible",
+      "loss": "rewrite-all",
+      "question": "既存コミットの scope を履歴を書き換えて外すか",
+      "decide": "`docs(ch31):` と `chore(CH31):` のような既存の題を、`docs:`・`chore:` に作り直すか、そのまま残すか。",
+      "points": [
+        "`CLAUDE.md` はコミット題を `feat:`・`fix:`・`docs:`・`chore:` で始める形としている。",
+        "CH31 には、グラフが作った scope 付きの既存コミットがある。",
+        "scope を外すには、既存のコミットを全て作り直すため、レビュー・証跡が指す commit ID が変わる。"
+      ],
+      "figure": {
+        "svg": "<svg viewBox=\"0 0 560 120\" role=\"img\" aria-label=\"履歴を残すと commit ID も証跡も保たれ、作り直すと題は規約にそろうが commit ID が変わる\"><text x=\"0\" y=\"35\" font-size=\"14\">そのまま残す</text><rect x=\"145\" y=\"15\" width=\"390\" height=\"32\" rx=\"6\" fill=\"var(--pick-soft)\"/><text x=\"155\" y=\"36\" font-size=\"13\">証跡の commit ID を保つ / 題の表記は残る</text><text x=\"0\" y=\"90\" font-size=\"14\">履歴を作り直す</text><rect x=\"145\" y=\"70\" width=\"390\" height=\"32\" rx=\"6\" fill=\"var(--sunk)\"/><text x=\"155\" y=\"91\" font-size=\"13\">題はそろう / 既存の commit ID は変わる</text></svg>",
+        "caption": "コミット題と既存の証跡のどちらを保つか"
+      },
+      "why": "履歴を書き換えると、レビューや証跡が指す commit ID を後から戻せない。規約から外れた表記を残すか、既存の証跡を作り直すかは本人が選ぶ必要がある。",
+      "context": "R15 は scope を外すよう求めたが、settle は既存履歴を書き換えて `fixed` にしてはならない。規約の優先を上流で決めていなかった。",
+      "family": {
+        "name": "履歴を書き換える",
+        "siblings": [
+          { "case": "CH31 の scope 付きコミット題", "decided": "未決。Q8 で決める" },
+          { "case": "CH31 の成果物とテスト", "decided": "既存の commit ID を前提に review と証跡がある" }
+        ]
+      },
+      "upstream_miss": {
+        "stage": "premises",
+        "why": "グラフが生成する scope 付きの題と `CLAUDE.md` の題規約を照合しなかった。",
+        "prevention": "生成するコミット題の形を、開始前の検査でプロジェクトの git 規約と照合する。"
+      },
+      "options": [
+        {
+          "label": "既存の履歴を残す",
+          "gain": "レビュー・検証証跡が指す commit ID を保てる。",
+          "irreversible": "scope 付きの題は履歴に残る。",
+          "harm": {
+            "when": "CH31 の履歴をコミット題規約で確認するとき。",
+            "who": "開発者が規約と異なる表記を見る。",
+            "link": "製品の利用者や記録には影響しない。",
+            "unknown": "同じ表記が将来の自動検査を止めるかは未確認。"
+          },
+          "recommended": true
+        },
+        {
+          "label": "履歴を作り直して scope を外す",
+          "gain": "既存の題を `docs:`・`chore:` の形にそろえられる。",
+          "irreversible": "既存の commit ID と、それを指すレビュー・証跡の参照を失う。",
+          "harm": {
+            "when": "review や evidence が作り直す前の commit ID を参照するとき。",
+            "who": "CH31 の作業を確かめる人が、対応関係を追い直す必要がある。",
+            "link": "製品の利用者や記録には影響しない。",
+            "unknown": "作り直す対象の commit 数と、証跡を保つ手順は未確認。"
+          }
+        }
+      ]
+    }
+  ]
+}
