@@ -212,3 +212,29 @@ Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる
 - 提案: 消すか、そのまま残す。merge 前に直さなくてもよい
 - 処置: fixed 1.1 —— crates/installer/src/lib.rs の `ch44_update_directory_acl_never_names_updater` の末尾の `assert_ne!(dev.updater_service, release.updater_service)` を消した（Layout の定数を見るだけで Scenario の振る舞いを観測しない）。`cargo test -p ashiato-setup ch44_` は 2 本とも ok（`-- --list` で 2 本）、fmt・clippy（windows-gnu、-D warnings）も rc=0
 - 判定: ADDRESSED（re-review 3 @7a416c2ce1f645de804e07ccc06579a6e01f71a2）
+
+## final review 2（3332fb4..cdc9f1d）
+
+見た: whole-branch review の 2 回目（`superpowers:requesting-code-review` の code-reviewer.md。review package `.superpowers/sdd/tasks/review-3332fb441..cdc9f1d5d.diff`。7a416c2ce を重点に）。`cargo test -p ashiato-setup ch44_`（2 本 ok）・`update-apply-install.sh --self-test`・`update-check-install.sh --self-test`・`check-scope.sh`・`tools/check-shared-appends.sh` は OK。本物の icacls の出力の形は CH43 の PR の CI run 49616288008（install-windows）のログで確かめた。Task 1〜3 の ⚠️（`/remove:g` が項目の無い置き場で 0 で終わるか・下のファイルの受け継ぎ・前準備の `/grant … /L`・update-check-install.sh:250・125 分の上限）は Windows でしか分からず、tasks 5.1 の `install-windows` で確かめる。Task 1 F3（evidence の summary が doctest の 0 本を写す）は記録の見え方だけで判定に響かない。
+
+## R11. `assert_update_acl` は icacls の 1 行目の主体を `C` と読んで取りこぼすので、CH44 で更新係の項目が無くなると更新の置き場の ACL の判定が 3 か所とも必ず落ちる（Critical）
+- 成果物: tools/release/update-apply-install.sh:130（`principal="${line%%:*}"`）・:837 の自己試験の合格側の入力
+- 根拠: icacls の 1 行目は `C:\ProgramData\ashiato\update <最初の項目>` の形で、最初の `:` で切ると主体が `C` になり、その項目は数えられない。CH43 の run 49616288008 のログでは 1 行目が `C:\ProgramData\ashiato\update NT SERVICE\ashiato-updater:(OI)(CI)(RX)` で、続く行が db・server・SYSTEM・Administrators だった。これまでは 1 行目が更新係だったので取りこぼしても害が無かった。
+  CH44 の後は 1 行目が判定の求める 4 つ（Administrators・SYSTEM・server・db）のどれかになり、db / server なら `db-read=0` / `server-read=0`、SYSTEM / Administrators なら `Administrators と SYSTEM 以外に更新の印の書き権限がある: C` で落ちる（判定の関数だけを抜き出して 4 通りとも NG、更新係が先頭の CH44 より前の形は PASS を reviewer が再現）。
+  呼び出しは :417（既存の場面「サーバのアカウントは、更新の途中の印を書けない」）・:431（CH44 の新しい 2 場面）・:790（`run_windows_check` の最後）の 3 か所。CI の 0.0.2 の zip は同じ commit から組むので、新しい場面だけでなく既存の場面と最後の確かめも赤になる見込み。
+  自己試験の合格側の入力（:837）はパスを付けておらず、パス付きの入力（:841）は `expect_fail` の側にしかないので捕まえない。ST58 の review（`openspec/changes/archive/2026-11-18-st58-update-apply-rollback/review/code.md:76`）が「パスの `C:` を主体と読む」ことに触れていた。
+  確かさ 2（Windows では未実行）。偽の緑ではなく偽の赤の側で製品には害が無いが、merge の条件 tasks 5.1（`install-windows` が緑、約 70 分）が決まって落ち、新しい場面が落ちても CH44 の直しが効いていないのか判定が壊れているのかを区別できない
+- kind: technical
+- 提案: 1 行目の頭から渡した場所を外す（`tools/release/install-check.sh:187` の `acl_lines` が同じことをしている）か、主体を `:(` で切る（`principal="${line%%:(*}"`。今の正規表現 `(^|\\)Administrators$` などはパスが前に付いても当たる）。あわせて自己試験に「本物の形で、4 項目だけ、1 行目にパス（バックスラッシュ 1 つと 2 つの両方）が付く」入力を合格側として足し、4 つのどれを先頭にしても PASS することを見る
+
+## R12. 前準備と trace の観測に、バックスラッシュ 2 つの場所がまだ残る（Minor）
+- 成果物: tools/release/update-apply-install.sh:636・:637・:750
+- 根拠: 7a416c2ce は後の観測の呼び出しを「判定の字面とそろえる」としてバックスラッシュ 1 つにしたが、前準備の `/grant`（:636）と `/T` の確かめ（:637）、trace に出す `windows_icacls 'C:\\ProgramData\\ashiato\\update'`（:750）は 2 つのまま。どれも更新係の名前で絞るか trace に出すだけで、判定は場所の形に依らないので壊れはしない。同じ場面の中で形が混ざる
+- kind: technical
+- 提案: 1 つの形にそろえる。merge 前に直さなくてもよい
+
+## R13. `check-scope.sh` は repo の根から走らせる前提で、別のフォルダから呼ぶと比べる範囲が狭まって緑になりうる（Minor）
+- 成果物: openspec/changes/ch44-updater-no-state-read/check-scope.sh:6
+- 根拠: `git diff --name-only "$base" -- .` と `git ls-files -o` は今いるフォルダに絞られる。tasks 4.2 の検証は根から呼ぶので今は問題にならない
+- kind: technical
+- 提案: 先頭で `cd "$(git rev-parse --show-toplevel)" || exit 1` する。merge 前に直さなくてもよい
