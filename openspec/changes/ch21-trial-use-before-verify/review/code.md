@@ -1246,3 +1246,25 @@ Task 15 の 4 つの Scenario（spec.md:319-337）は、試験（verify-batch.sh
 - 結論: 不一致（3 件。R73・R74・R75）。R75 は、完了の判定（Task 8 の本物の Sandbox）がいまの木で成り立たないことを示す。8.1 は HEAD で rc=1 で、原因は main の取り込みで入った CH37 の収集アプリの起動の形（12e79b9a2）。R73 は、spec の主張を狭めるか本人に返す前提の問題。R74 は Minor
 - 確かめた範囲: HEAD 38ffa4974 で次のものを走らせた。自己試験 3 本・check_scenarios・tsukau.py check・evidence.py check --story・plan_fix.py pending と、tasks の安い検証コマンド全部（15.1・15.2 を含む）。本物のエミュレータの real-check-android（rc=0。3 回とも残りなし）。本物の Sandbox の 8.1（rc=1）。上限の秒数の独立の計算。スイッチ（verify-prep.sh:159）を 6 通りに壊した 1 本ずつの自己試験。木のコードと symlink でスイッチが入る経路の再現。原因の commit の git での特定
 - 見ていない範囲: 次のものは確かめていない。本物の claude -p の席（4.3）。1.1 の単独の実行（8.1 の中で組んだだけ）。前回までの M1〜M14・G1〜G7・B1〜B5 の壊し方の再実行（値の行が変わっていないことだけを見た）。8.1 の 2 回目（1 回だけ走らせた）。R75 の提案の直し方で Sandbox が通るか。また、この回の 10.1 の PASS と 8.1 の FAIL は verify-run を通していないので evidence.jsonl に無い。スイッチを入れた確認バッチの手順書の段落は、人間の確認待ちのまま
+
+## security review（ab25d0f..03afb32）
+
+見た経路:
+- 画面と携帯の相手 `env-hook.sh up web|android` → `stack_up` が木の `.env`（`BIND=127.0.0.1:<api>`）と `docker-compose.override.yml`（DB `127.0.0.1:<db>:5432`）を作る → `tools/stack.sh` の `vite preview --host 127.0.0.1`（stack.sh:148）。新しい待ち受けは loopback だけ。合言葉と鍵はその回の乱数で、`.env`・`guide.md` は 0600（4）
+- 書庫の取り込み器の置き場 `env-hook.sh:115-118,155-159` → `ASHIATO_INBOX_DIR`・`ASHIATO_DOWNLOADS_DIR`・`ASHIATO_ARCHIVE_COPY_DIR` を `<state>/archive` に向ける。本人のダウンロードフォルダは読まない（2）
+- 携帯 `up_android` → `unshare --user --map-root-user --net` の箱（loopback だけ。`box_other_links` で確かめる）→ socat の橋は `<state>/bridge.sock`（mode=600）から、その回の API の 127.0.0.1 へ → 端末の Wi-Fi と携帯回線を切り、届かないことを確かめる → `adb reverse` → APK（`-P` で渡すのはその回の token と uid だけ）（3）
+- PC `up_pc` → Sandbox を起こす → 塞ぐ前は私設網・手元の網・リンクローカルに届くことを見る → `block.ps1` で外向きの既定を Block にし、GitHub の番地（`net_rules` が私用・CGNAT・tailscale を落とす）とゲートウェイの 53 番だけを通す → 塞いだ後に `reached_any` で確かめ、だめなら全部塞いで確かめ直す → `install-server.ps1`（その回の乱数の合言葉を読んで消す）（3）
+- PC のログ `down_pc` → `collect-logs.ps1`（Sandbox の中）→ `cp -a "$share/logs/."` で `$TSUKAU_EVIDENCE/pc-logs`（手元）へ。中身は Sandbox の中のその回の偽の環境のもの（3）
+- 席の題 → `verify-batch.sh` の `cands` → `public_titles`（`public-title.sh`）→ `render` が手順書の段落（`manifest.md`）へ。目録の `run` の絶対パスは `tsukau.json`（手元）にだけ置き、段落には題か「（題は手元の結果に）」だけを出す（verify-batch.sh:371-421）（4。下の台本）
+- 席の PATH `verify-batch.sh` `seat_path` → `$ANDROID_HOME`・`$ANDROID_SDK_ROOT` の下を外し、名前で見つかれば席を呼ばない（D32・D33。`env-hook.sh --self-test` が通ることは確かめた）（4）
+- `build-pc.sh` → rsync で `C:\dev\ashiato2-tsukau-build\src` へ写す。`.env`・`.env.*`・`local.properties`・`settings.local.json`・`.gitignore` が無視するものを除き、写した後に `.env` と `dist` が無いことを確かめる（build-pc.sh:42-51）（2）
+
+安全の決め手: **席が立てる相手はどれも、その回の乱数の秘密と偽データで動き、手元の新しい待ち受けは 127.0.0.1 だけ。公開側（手順書の段落）へ出るのは `public-title.sh` を通った題だけ** —— 確かさ 4。
+走らせた台本は 2 本:
+(1) `/tmp/ch21-sec/bind-check.sh`。本物の `env-hook.sh up web` を、偽の stack・docker の下で起こして調べた。出力: `BIND=127.0.0.1:18830`・DB の ports `"127.0.0.1:55460:5432"`・待ち受けは `127.0.0.1:18830` と `127.0.0.1:5230` だけ・`.env` と `guide.md` は 600。down は「残りなし」
+(2) `public-title.sh --env <偽>` に 7 題を流した。tailscale の IPv4、`fd7a:` の IPv6、`*.tail…ts.net` の名前（この PC の MagicDNSSuffix で当たる）、`C:/Users/…`、`.env` の 8 字以上の値、`fe80::1%12` は、どれも「（題は手元の結果に）」になった。ふつうの題だけがそのまま残った
+ほかに `env-hook.sh --self-test` が rc=0（78 秒）。
+見ていない範囲: 次のものは走らせていない。本物の Sandbox・エミュレータでの塞ぎ（code-verify の 8.1・real-check-android の結果に任せた）、`build-pc.sh` の Windows 側の組み立て、`listen.ps1` が Windows のファイアウォールに受け付けの許しを求めるか、`gradle.properties` の `ashiato.webUrl`（`-P` で上書きしない。いまのこの PC の `~/.gradle/gradle.properties` には `ashiato.baseUrl` しかないので、APK には入らない）。
+既知の残り（design D6・D32・「残るもの」に書いてあり、新しい指摘にはしない）は 3 つ。席は `$ANDROID_HOME/platform-tools/adb` の絶対パスか 5037 番で本人の実機に届きうる。Sandbox の中の管理者はファイアウォールの規則を外せる。網に掛からない私的な語は題に残りうる
+
+指摘なし
