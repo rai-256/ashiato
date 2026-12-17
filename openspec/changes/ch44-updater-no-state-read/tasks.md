@@ -45,7 +45,7 @@
 
 ## Task 2: 更新係の否定の判定を、競合で見逃さない形にする（【Q2】design D4）
 
-- [ ] 2.1 `tools/release/update-check-install.sh` の `echo '== Scenario: 更新係のアカウントは状態の置き場を読めない'` の次の行を、CH43 のブランチと同じ字面
+- [x] 2.1 `tools/release/update-check-install.sh` の `echo '== Scenario: 更新係のアカウントは状態の置き場を読めない'` の次の行を、CH43 のブランチと同じ字面
   `  ! windows_icacls 'C:\ProgramData\ashiato' /T | grep -Fi 'NT SERVICE\ashiato-updater' >/dev/null || die '状態の ACL に更新係がある'` にする。ほかの行は変えない。
   検証: `bash -c 'b=$(git merge-base origin/main HEAD) || exit 1; test "$(git diff -U0 "$b" -- tools/release/update-check-install.sh | grep -cE "^[-+][^-+]")" -eq 2'` rc=0（1 行だけを替えた）
   検証: `bash -c 'grep -nE "grep -Fi .NT SERVICE.ashiato-updater. >/dev/null [|][|] die" tools/release/update-check-install.sh && ! grep -nE "grep -Fqi .NT SERVICE.ashiato-updater" tools/release/update-check-install.sh'` rc=0
