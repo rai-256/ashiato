@@ -1,1 +1,117 @@
 <!-- 処置の判定: re-review -->
+# CH44 code-verify（作業ツリー: `feat/ch44-updater-no-state-read` @ 1fe75933e、base 3332fb441）
+
+## 申告と実測
+
+申告: tasks 6/8（`[x]` は 1.1・1.2・2.1・3.1・4.1・4.2 の 6 件。5.1・5.2 は人間の確認待ちで `[ ]`）。
+
+| Task | 検証コマンド | 申告 | 実測 |
+|---|---|---|---|
+| 1.1 | `scripts/quiet-run ct -- cargo test -p ashiato-setup ch44_` ＋ `-- --list` が 2 本以上 | rc=0 | rc=0。lib の unittests で `ch44_update_directory_acl_never_names_updater`・`ch44_updater_cleanup_removes_only_updater_from_update_directory` の 2 本が走って ok（ログ `.superpowers/sdd/logs/20261217-182652-ct.log`）。`--list` は 2 本 → 一致 |
+| 1.1 / 1.2 | `cargo clippy -p ashiato-setup --all-targets --target x86_64-pc-windows-gnu -- -D warnings` | rc=0 | rc=0 → 一致 |
+| 1.1 | `grep -n "pub fn update_directory_acl_command(layout: &Layout) -> SetupCommand"` | rc=0 | rc=0（commands.rs:1313）→ 一致 |
+| 1.2 | `scripts/quiet-run ct -- cargo test -p ashiato-setup` | rc=0 | rc=0 → 一致 |
+| 1.2 | `grep -c "remove_updater_from_update_directory(" main.rs` が 4 以上 | rc=0 | 4（定義 1023、呼び出し 1814・2818・2965）→ 一致 |
+| 2.1 | `git diff -U0 <base> -- update-check-install.sh` の変更行が 2 | rc=0 | 2 → 一致 |
+| 2.1 | `grep -Fi … >/dev/null || die` があり `grep -Fqi` が無い | rc=0 | rc=0 → 一致 |
+| 2.1 | `tools/release/update-check-install.sh --self-test` | rc=0 | rc=0（`OK: update-check-install の self-test`）→ 一致 |
+| 3.1 | `tools/release/update-apply-install.sh --self-test` | rc=0 | rc=0（`OK: update-apply-install の自己試験`）→ 一致 |
+| 3.1 | `--list` に 2 つの場面の名前がある | rc=0 | 2 つとも有る → 一致 |
+| 4.1 | `grep -n "更新係の読み" docs/install.md` | rc=0 | rc=0（install.md:78）→ 一致 |
+| 4.2 | `python3 scripts/check_scenarios.py . ch44-updater-no-state-read` | rc=0 | rc=0（`scenarios: OK`）→ 一致 |
+| 4.2 | 触ったファイルの範囲の検査 | rc=0 | rc=0 → 一致 |
+
+検証コマンドはすべて申告どおり rc=0。ずれは「Scenario の主張」と「テストが観測しているもの」の間に 2 件（R1・R2）と、CH43 へ申し送る 1 件（R3）。
+
+## 手 1: 固定値の再計算
+
+`ch44_` の試験は SID を `commands::service_sid` で組み、直書きの期待値を持たない（実装と同じ関数で比べている）。そこで `service_sid` の計算を独立に確かめた:
+Python（`hashlib.sha1(name.upper().encode("utf-16-le"))` を `<5I` で並べる）で `TrustedInstaller` を計算 → `S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464`。
+これは Windows の既知の SID で、`lib.rs:569` の `st55_layout_service_sid_matches_windows_virtual_account_sid` が直書きしている値と一致する。
+同じ計算で `ashiato-updater` = `S-1-5-80-2598144229-309838423-2735310072-1549084468-550510432`、`ashiato-updater-dev` = `S-1-5-80-781507852-…-2617414023`（正式版と開発版で違う SID）。不一致なし。
+
+## 手 2: ガードをわざと壊す（どれも作業ツリーで壊して `git checkout` で戻し、`git status --porcelain` が壊す前と同じことを確かめた）
+
+| 壊したもの | 走らせたもの | 結果 |
+|---|---|---|
+| `update_directory_acl_command` に更新係の `(OI)(CI)RX` を足し戻す（commands.rs:1323） | `cargo test -p ashiato-setup ch44_` | rc=101。`ch44_update_directory_acl_never_names_updater` が lib.rs:623 で落ちた |
+| `updater_cleanup_commands` の条件を `&&` → `||`（commands.rs:1334） | 同上 | rc=101。`ch44_updater_cleanup_…` が lib.rs:654 で落ちた |
+| 消す命令に `/T` を足す | 同上 | rc=101 |
+| 消す命令の対象を `<状態の置き場>\update` → `<状態の置き場>` | 同上 | rc=101 |
+| 消す命令にサーバと DB の SID を足す（`service_principal(server_service)`・`(db_service)`） | 同上 | **rc=0。2 本とも ok** → R1 |
+| main.rs:2965（走らせ直しの呼び出し）を消す | 同上 ／ 1.2 の `grep -c … -ge 4` | cargo test は rc=0（main.rs は単体の試験の外）。grep の検査は rc=1 で落ちた。走らせ直しの振る舞いそのものは Windows の CI の場面だけが見る |
+| update-apply-install.sh:425（走らせた後に更新係の行が残れば die）を消す | `update-apply-install.sh --self-test` | rc=1（`NG: 更新係の項目が残る trace が、残りの判定で落ちていない`） |
+| 自己試験の trace の「走らせた後の観測」を空にする（icacls が何も出さなかったときの形） | `--self-test`（$TMPDIR の複製） | rc=1。ただし落ちた理由は同じ `NG: … 残りの判定で落ちていない` —— 空の観測は更新係の判定を**通った** → R2 |
+| 観測の行（update-apply-install.sh:723）と判定（:419-425）を抜き出し、`icacls.exe` を「何も出さず rc=5」の stub にして PATH の先頭に置く | `set -Eeuo pipefail` の下で bash | rc=0。trace は `state-acl-after:` と `state-acl-after-end` だけで、判定を通った → R2 |
+| update-check-install.sh:250 を `grep -Fqi`（直す前の字面）に戻す | 2.1 の grep の検証 ／ `update-check-install.sh --self-test` | grep の検証は rc=1 で落ちた。`--self-test` は rc=0（この行は自己試験の外。字面を守るのは 2.1 の grep だけ） |
+| update-check-install.sh:250 の行を抜き出し、`windows_icacls`・`die` を stub にして `set -Eeuo pipefail` の下で走らせる | bash | stub が更新係の行（と 20000 行）を出す → rc=1（`die: 状態の ACL に更新係がある`）。何も出さず rc=0 → 通る。何も出さず rc=5 → **通る**（R3） |
+
+## R1. 「消す命令が名指すのは更新係の SID だけ」を試験が観測していない（サーバ・DB の SID を足しても緑）
+- 成果物: crates/installer/src/lib.rs:638-658（`ch44_updater_cleanup_removes_only_updater_from_update_directory`）/ crates/installer/src/commands.rs:1327-1342 / specs/distribution/spec.md の Scenario「更新係の項目を消す命令は、更新の置き場があり更新係が登録されているときだけ組まれる」
+- 根拠: 消す命令の引数に `service_principal(layout.server_service)` と `service_principal(layout.db_service)` を足した複製で `scripts/quiet-run ct -- cargo test -p ashiato-setup ch44_` → rc=0、2 本とも ok。
+  試験の「サーバを名指さない」の確かめは `!command.args.iter().any(|a| a.contains(layout.server_service))`（lib.rs:653-656）で、サービスの**名前**（`ashiato-server`）を探している。
+  命令は SID（`*S-1-5-80-…`）で主体を渡すので、この否定は常に真になる。Scenario の THEN「名指すのは更新係の SID だけ」は観測されていない。
+  壊れたときの実害は、更新の置き場からサーバと DB の読みが消えること（spec の「サーバと DB のサービスのアカウントの読み…は変えない」）。Windows の CI の新しい場面の `assert_update_acl` は拾うはずだが、単体の層の Scenario の担保は空
+- kind: technical
+- 提案: 引数の主体を数で固める（例: `command.args` のうち `*S-1-5-` で始まるものが `*{updater}` の 1 つだけ、または `command.args == [<update>, "/remove:g", "*{updater}", "/L"]` と全体を比べる）。名前の否定は SID で書き直す
+
+## R2. 走らせた後の観測が空でも「更新係の項目が無い」として通る（icacls の失敗と区別しない）
+- 成果物: tools/release/update-apply-install.sh:419-427（`assert_scenario_result` の 2 つの場面）/ :722-724（`state-acl-after:` の観測）/ :186（`windows_icacls` が stderr を捨てる）
+- 根拠: (1) 自己試験の trace の `state-acl-after:` と `state-acl-after-end` の間を空にした複製で `bash <複製> --self-test` → rc=1 だが、落ちた行は `NG: 更新係の項目が残る trace が、残りの判定で落ちていない`。
+  空の観測は「状態の置き場に更新係の項目が残っている」の判定を通り、その先の `assert_update_acl` まで進んだ（Linux では更新の置き場の icacls が空なので、そこで落ちるだけ）。
+  (2) 観測の行（:723）と判定（:419-425）を抜き出し、`icacls.exe` を「何も出さず rc=5 で終わる」stub にして PATH の先頭に置き、`set -Eeuo pipefail` の下で走らせた → rc=0、trace は印の 2 行だけで判定を通った。
+  観測は `$(windows_icacls … /T | grep -Fi … || true)` で、icacls の rc は `|| true` で消え、stderr は `windows_icacls` が捨てる。`[[ -n "$stale_after" ]]`（:422）は印の行があることだけを見る。
+  空の観測は「項目が無いときの正しい緑」と同じ形で、判定はこの 2 つを区別しない。
+  緩和: 同じ場面の前準備（:607-610）は、同じ `icacls C:\ProgramData\ashiato /T` が直前に更新の置き場の項目まで読めたことを確かめている（読めなければ落ちる）。崩れるのは、2 回目のインストーラの後に icacls が失敗・途中で止まったときだけ。
+  `/T` が `/C` 無しでは途中のファイルの失敗で止まる点は Windows の挙動で、実行していない（未実行）
+- kind: technical
+- 提案: 後の観測は grep で絞る前に icacls の rc（`PIPESTATUS[0]`）を trace に残し、判定で 0 を求める。あわせて、絞らない出力に `C:\ProgramData\ashiato\update` の行があること（読んだ範囲に更新の置き場が入っていること）を見る
+
+## R3. 判定の 1 行（update-check-install.sh:250）は、icacls が何も出さずに失敗しても緑になる（CH43 の持ち物）
+- 成果物: tools/release/update-check-install.sh:250 / docs/changes/CH43.md の「壊してはいけないもの」
+- 根拠: 250 行を抜き出し、`windows_icacls` を stub にして `set -Eeuo pipefail` の下で走らせた。更新係の行を出す → rc=1（`die: 状態の ACL に更新係がある`。陽性は効く）、何も出さず rc=5 → rc=0 で通った。
+  `!` の付いたパイプでは、左の失敗も「一致なし」と同じく成功になる。CH43.md は「パイプの左の命令が失敗すれば失敗（いまの pipefail の判定のまま）」を壊さないとするが、否定の形でこの判定がもともと成り立っていないことには触れていない（`git show origin/feat/ch43-fix-pipefail-grep-q-race:docs/changes/CH43.md` で「空」「icacls」に当たる記述は無い）。
+  この行の字面は本人の決定（CH44 Q2: CH43 と同じ字面）で固定されており、CH44 では変えない
+- kind: defer
+- 提案: CH43（か後の change）へ申し送る: 否定の判定（`! … | grep … || die`）は、左の rc と読んだ範囲を別に確かめる形にする。CH44 の側では直さない
+
+## 手 3: Scenario と test の突き合わせ
+
+`python3 scripts/check_scenarios.py . ch44-updater-no-state-read` → rc=0（`scenarios: OK`。warn は既存のものだけで、CH44 の印には無い）。新しい 4 本を 1 本ずつ見た:
+- 「インストーラが更新の置き場に付ける権限は、更新係を名指さない」→ `ch44_update_directory_acl_never_names_updater`。正式版と開発版の両方で更新係の SID と名前の不在、サーバ・DB の `(OI)(CI)RX`、Administrators・SYSTEM の `(OI)(CI)M` を見る。壊して落ちた（手 2）。主張と階層が合う
+- 「更新係の項目を消す命令は…ときだけ組まれる」→ `ch44_updater_cleanup_…`。4 通りの組・対象 1 つ・`/remove:g`・`/T` 無しは観測している。「名指すのは更新係の SID だけ」は観測していない（R1）
+- 「前の版が付けた更新係の読みは、版を上げる更新で消える」「…同じ版の走らせ直しで消える」→ update-apply-install.sh の場面（Windows の CI の `install-windows` でだけ走る）。前準備が付けた項目を `/T` で拾えないと落ちる形・後に残れば落ちる形は自己試験で確かめた。後の観測が空の扱いは R2。更新の場面は `install()` から `update_install()` へ早く返る（main.rs:2722）ので、走らせ直しの呼び出し（2965）とは別に更新の呼び出し（1814）を通る —— 2 つの場面は別の経路を見ている
+- MODIFIED で写した既存の 5 本は文が変わっておらず、update-check-install.sh:250（tasks の言う 249 行） の字面だけが CH43 と同じ形に替わった（`grep -Fqi` → `grep -Fi … >/dev/null`）
+
+## 手 4: 本人の決定が test で固定されているか
+
+| 決定 | 値を変えたときに落ちるもの |
+|---|---|
+| Q1 A: 同じ版の走らせ直しでも消す | main.rs:2965 を消すと 1.2 の `grep -c … -ge 4` が rc=1。振る舞いは Windows の CI の場面「…同じ版の走らせ直しで消える」（未実行。PR が無い）。単体の試験は落ちない（main.rs の流れは単体の外） |
+| Q2 A: 判定の 1 行を CH43 と同じ字面に | `grep -Fqi` に戻すと 2.1 の grep の検証が rc=1 で落ちた。`--self-test` は rc=0 のまま（字面を守るのは grep の検証だけ） |
+| D2（仮）: 更新の置き場 1 つ・`/T` 無し・2 つが真のときだけ | 手 2 で `/T`・対象・条件のどれを変えても `ch44_` が落ちた |
+| D1: 正式版と開発版とも更新係を名指さない | 手 2 で落ちた |
+
+値を変えても全部通る決定は無い（Q1 は grep と Windows の CI に依る）。
+
+## 手 5: tasks の `[x]` と実体
+
+上の表のとおり、`[x]` の 6 項目の検証コマンドはすべて実在し rc=0。名前の挙がった試験 2 本は lib.rs に実在し、`--list` で 2 本。`cargo test --test <名前>` 型の検証は無い。
+1.1 の「`icacls <状態の置き場>\update /remove:g *<SID> /L`」の `/L` は、`commands::icacls`（commands.rs:181-189）が全部の命令に足すので満たしている。
+
+## 手 6: 隙間
+
+- 記録・設定・秘密を捨てる経路: この change は ACL の項目だけを足し引きし、ファイルを消さない。「捨てたものは復元できない」型は見つからなかった
+- 初めてのインストールで前のインストールの更新の置き場が残っている PC: 更新係の登録（main.rs:2799）が消す呼び出し（2818）より前にあるので拾う
+- 更新係を手で消した PC の版を上げる更新: 更新の手順は更新係を登録しないので消す命令をかけない。未登録の間は SID の項目が残るが、次に登録するのは初回か走らせ直しで、どちらも登録の後に消す（design D2（仮）のとおり。CH44.md の「どこまで」の範囲内）
+- 項目の無い置き場への `/remove:g` の終わり方（premises の「未確認」）: 新しく入れる全部の PC が通る経路（main.rs:2818）なので、0 以外なら初回のインストールが止まる。Windows でしか確かめられず、CI の `install-windows`（tasks 5.1）待ち。指摘にはしない（実行していない）
+- `rollback`・`repair`・古い版での入れ直し: design D6（仮）と docs/install.md:78 に書かれたとおり、項目は戻らない／古い版はまた付ける
+
+## 手 7: 機械が承認した訂正
+
+`python3 scripts/plan_fix.py pending openspec/changes/ch44-updater-no-state-read` → `[]`（rc=0）。手 7: 該当なし（確かめた範囲: pending の一覧が空であること）。
+
+## code-verify の結論
+- 結論: 申告と実測が不一致（3 件。R1 消す命令の試験が「更新係の SID だけ」を観測していない／R2 CI の場面の後の観測が空・icacls の失敗でも緑／R3 判定の 1 行も同じ形（defer、CH43 へ）。`[x]` 6 項目の検証コマンドは全部 rc=0 で一致）
+- 確かめた範囲: tasks の `[x]` の検証コマンド全部を実行、SID の計算を Python で独立に再計算、commands.rs・main.rs・update-apply-install.sh・update-check-install.sh を 11 通り壊して（icacls の stub を含む）試験・自己試験・grep の検査の落ち方を確かめた、check_scenarios.py と新しい 4 本の Scenario の観測の中身、Q1・Q2・D1・D2 の固定、plan_fix の pending
+- 見ていない範囲: Windows の本物の icacls（`/remove:g` の終わり方・下のファイルの受け継ぎの項目が消えるか・2 つの新しい場面と update-check-install.sh:250（tasks の言う 249 行） の判定）。この branch の PR が無く `install-windows` は未実行（tasks 5.1）。本番の PC（tasks 5.2）
