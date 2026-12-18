@@ -78,3 +78,28 @@
   - `grep -n "evidence.py check.*--story" tasks.md` → :301 の手順の文（merge gate の説明）だけで、`検証:` 行には無い
   - `python3 scripts/evidence.py check openspec/changes/ch21-trial-use-before-verify --story` → `[OK] 証跡（Story, …）`
   - `python3 scripts/evidence.py check … --task 14` → `[FAIL]`: 3 本とも PASS が d720202 のコードに対するもので古い（649c04243 で env-hook.sh を変えた後に 14.1 を走らせ直していない）。この回は tasks.md しか変えていないので走らせ直していない（本物のエミュレータで 20 分余り）。Task gate の取り直しはグラフに任せる
+
+## settle（final review の後）: R84〜R87
+
+### R84 —— fixed D3
+- tools/tsukau/env-hook.sh: up が `wsb connect` を起こした直後に `connect.start`、一時の口（listen_wsl の python と listen.ps1 の powershell）を起こした直後に `listener.<pid>.start` を書く。`close_listeners` と `down_pc` の connect の kill は `pid_is_ours` を通ったときだけ
+- 自己試験 dn5（starttime の合わない生きた sleep を connect.pid と listeners.pids の 1 本目に、合う sleep を 2 本目に置く）・dn6（合う sleep を connect.pid に置く）。check「starttime が合わない connect と一時の口の PID は止めず、合うものだけを止める」
+- mutant m7（照合を外す。/tmp/ch21-settle/m7 に tools/ を写した）: この check だけが NG
+
+### R85 —— fixed D22
+- tools/tsukau/env-hook.sh: 箱は `exec -a ashiato-tsukau-box sleep infinity`。本物の `setsid unshare --user --map-root-user --net bash -c 'exec -a ashiato-tsukau-box sleep 20'` で、ps の args が印で始まり snap の awk が `box:<pid>` を出すことを確かめた（その後そのプロセスを PID で止めた）
+- tools/tsukau/verify-batch.sh: `snap` が印のプロセスを `box:<pid>` として数える。偽の ps に `FAKE_LEAVE_BOX` の行と印の無い `sleep infinity` の行を足した。自己試験 s16c「携帯の箱だけが残った段落」
+- mutant m8（snap から box を外す）: s16c だけが NG
+
+### R86 —— fixed tasks.md
+- Global Constraints の一覧に `tools/emulator-start.sh`（D39・R59・R80・R82）を足し、ci.yml の行に `timeout-minutes: 60`（R50・R60）を足した。`git diff ab25d0f --stat` の製品以外のファイルと照らした。`[x]` と検証の行は変えていない
+
+### R87 —— fixed 15.1
+- docs/testing.md §4.7「入れ方」と tools/verify-prep.sh の注釈に、途中のフォルダが正当な symlink でも切になることを足した。判定のコードは変えていない
+
+### 走らせたもの（HEAD の作業ツリー）
+- `scripts/quiet-run vb -- tools/tsukau/verify-batch.sh --self-test` → rc=0（82 秒。.superpowers/sdd/logs/20261218-112049-vb.log）
+- `scripts/quiet-run eh -- tools/tsukau/env-hook.sh --self-test` → rc=0（.superpowers/sdd/logs/20261218-112213-eh.log）
+- `tools/test-android-emulator.sh` → rc=0、`tools/tsukau/public-title.sh --self-test` → rc=0
+- `python3 scripts/review_triage.py . ch21-trial-use-before-verify --no-verdict` → triage: OK
+- shellcheck はこの PC に無く走らせていない。本物の Sandbox（8.1）とエミュレータ（10.1）はこの回は走らせていない（変えたのは PID の照合・箱の argv[0]・snap の数え方・文書）

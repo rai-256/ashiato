@@ -161,7 +161,8 @@ EOF
 # 実体のパスがホームの下のその場所そのもののときだけ（既定は呼ばない。ファイルや
 # 途中のフォルダが symlink で確認バッチの木の中を指していれば、実体のパスが
 # ずれるので切。木の中の同じ名前のファイルや値は読まない。design D41（仮）・
-# review/code.md R73・R79）。
+# review/code.md R73・R79）。`~/.local` などが dotfiles の管理による正当な
+# symlink でも同じく切になる（安全側。docs/testing.md §4.7 に書いた。R87）。
 seat_sw="$HOME/.local/state/ashiato2/tsukau/verify-batch.on"
 seat_sig=""
 seat_on=""

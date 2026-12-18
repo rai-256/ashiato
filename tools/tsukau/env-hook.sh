@@ -330,7 +330,8 @@ wsb_running() {
 
 close_listeners() { # 一時の口を閉じる（WSL 側の待ち受けと Windows 側の powershell）
   local pid
-  for pid in $(cat "$STATE/listeners.pids" 2>/dev/null); do kill "$pid" 2>/dev/null || true; done
+  # 記録した starttime と合う PID だけを止める（使い回された PID を止めない。review/code.md R84）
+  for pid in $(cat "$STATE/listeners.pids" 2>/dev/null); do pid_is_ours "listener.$pid" "$pid" && kill "$pid" 2>/dev/null || true; done
   : >"$STATE/listeners.pids" 2>/dev/null || true
 }
 
@@ -353,7 +354,7 @@ while time.time() < end:
         pass
 ' "$1" "$2" "$PC_LISTEN_S" "$ok" >/dev/null 2>&1 &
   local pid=$! i
-  echo "$pid" >>"$STATE/listeners.pids"
+  echo "$pid" >>"$STATE/listeners.pids"; proc_start "$pid" >"$STATE/listener.$pid.start"
   for i in $(seq 1 50); do [ -f "$ok" ] && return 0; kill -0 "$pid" 2>/dev/null || return 1; sleep 0.1; done  # timing-ok: 5 秒の上限
   return 1
 }
@@ -382,7 +383,7 @@ open_targets() {
   [ -n "$ps" ] || { OPEN_ERR="手元の網の口を立てられない（powershell.exe が見つからない）"; return 1; }
   (cd "$WIN_CWD" && exec "$ps" -NoProfile -ExecutionPolicy Bypass -File "$(winpath "$3/pc/listen.ps1")" "$port" "$PC_LISTEN_S") >"$2" 2>&1 &
   local lpid=$!
-  echo "$lpid" >>"$STATE/listeners.pids"
+  echo "$lpid" >>"$STATE/listeners.pids"; proc_start "$lpid" >"$STATE/listener.$lpid.start"
   for i in $(seq 1 100); do
     grep -q '^ADDR=' "$2" 2>/dev/null && break
     kill -0 "$lpid" 2>/dev/null || break
@@ -534,7 +535,7 @@ up_pc() {
 
   # 窓を本人のデスクトップに開く → 利用者のセッションで PC の収集アプリを起こす
   (cd "$WIN_CWD" && exec "$wsb" connect --id "$id") >"$STATE/connect.log" 2>&1 &
-  echo $! >"$STATE/connect.pid"
+  echo $! >"$STATE/connect.pid"; proc_start "$!" >"$STATE/connect.start"
   sleep "${TSUKAU_TEST_CONNECT_WAIT:-5}"  # timing-ok: 窓が開くまでの待ち
   # 利用者のセッションは connect の後にでき、決め打ちの 5 秒では間に合わない回がある（2026-12-12 の 8.1 の実測: ExistingLogin の
   # exec が台本を走らせずに空で返り、収集アプリを起こせなかった）。副作用の無い台本が応えるまで待ってから起こす
@@ -635,7 +636,8 @@ down_pc() {
     mkdir -p "$ev"
     if [ -d "$share/logs" ]; then cp -a "$share/logs/." "$ev/" || left="$left ログを写せない"
     else echo "Sandbox の中のログを写せなかった（共有のフォルダに logs が無い）" >"$ev/NOT-COPIED.txt"; fi
-    pid="$(cat "$STATE/connect.pid" 2>/dev/null)" && [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
+    # connect は up の group にいて、席の後の kill_group で先に死んでいることが多い。PID の使い回しに備えて starttime を照合する（R84）
+    pid="$(cat "$STATE/connect.pid" 2>/dev/null)" && [ -n "$pid" ] && pid_is_ours connect "$pid" && kill "$pid" 2>/dev/null || true
     wsbx "$wsb" stop --id "$id" >/dev/null 2>&1 || true
     running="$(wsb_running "$wsb")" || rrc=$?
     if [ "$rrc" != 0 ]; then left="$left wsb-list（動いているか確かめられない）"
@@ -766,7 +768,9 @@ up_android() {
   mkdir -p "$STATE/tmp"
   # 箱とエミュレータは up と別の session に置く。席の後に tsukau.py が up の process group を止めても残り、
   # down が端末のログを写してから止める（review/code.md R80）。背景の子は group の頭でないので setsid は exec する（$! が箱）
-  setsid "$UNSHARE" --user --map-root-user --net bash -c 'touch "$1" && exec sleep infinity' _ "$STATE/box.up" >/dev/null 2>&1 &
+  # 箱の sleep は argv[0] を ashiato-tsukau-box にする。席が KILL で終わって down に届かず箱だけが残った回も、
+  # verify-batch.sh の snap が「片付けに残りがある」に数えられる（review/code.md R85）
+  setsid "$UNSHARE" --user --map-root-user --net bash -c 'touch "$1" && exec -a ashiato-tsukau-box sleep infinity' _ "$STATE/box.up" >/dev/null 2>&1 &
   BOX_PID=$!; echo "$BOX_PID" >"$STATE/box.pid"; proc_start "$BOX_PID" >"$STATE/box.start"
   for i in $(seq 1 100); do [ -f "$STATE/box.up" ] && break; kill -0 "$BOX_PID" 2>/dev/null || break; sleep 0.1; done  # timing-ok: 10 秒の上限
   { [ -f "$STATE/box.up" ] && box_alive; } || unavailable "網を持たない箱を作れない（unshare --user --map-root-user --net）"
@@ -1484,6 +1488,21 @@ PY'
   chk "戻らないログの写しは上限 2 秒で打ち切られ、その後に stop --id sb-1 が呼ばれ、down は 20 秒以内に終わる" \
     'grep -q "^stop --id sb-1" "$(pclog dn4)" && [ "$dn4e" -le 20 ] && [ -e "$pb/dn4.ev/pc-logs/NOT-COPIED.txt" ]'
   kill "$(cat "$pb/dn4.f/wsb-hang-sleep.pid" 2>/dev/null || echo 0)" 2>/dev/null || true
+
+  # 試験: 片付けは、connect と一時の口の PID を starttime と照合してから止める。PID が使い回されて
+  # 別のプロセスになっていれば止めない（review/code.md R84）
+  local reused ours lreused lours
+  sleep 600 & reused=$!; sleep 600 & ours=$!; sleep 600 & lreused=$!; sleep 600 & lours=$!
+  mkdir -p "$pb/dn5"
+  echo "$reused" >"$pb/dn5/connect.pid"; echo 1 >"$pb/dn5/connect.start"
+  printf '%s\n%s\n' "$lreused" "$lours" >"$pb/dn5/listeners.pids"; echo 1 >"$pb/dn5/listener.$lreused.start"; proc_start "$lours" >"$pb/dn5/listener.$lours.start"
+  down_state dn5
+  mkdir -p "$pb/dn6"; echo "$ours" >"$pb/dn6/connect.pid"; proc_start "$ours" >"$pb/dn6/connect.start"
+  down_state dn6
+  sleep 0.5  # timing-ok: TERM が届くまで
+  chk "starttime が合わない connect と一時の口の PID は止めず、合うものだけを止める" \
+    'gone5() { local s; s="$(ps -o stat= -p "$1" 2>/dev/null)"; [ -z "$s" ] || [[ "$s" == Z* ]]; }; ! gone5 "$reused" && ! gone5 "$lreused" && gone5 "$lours" && gone5 "$ours"'
+  kill "$reused" "$ours" "$lreused" "$lours" 2>/dev/null; wait "$reused" "$ours" "$lreused" "$lours" 2>/dev/null
 
 
   # ================================================================ 携帯の相手（偽の adb・emulator・avdmanager・unshare・nsenter・socat・gradlew・ps。本物のエミュレータは使わない）

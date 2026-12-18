@@ -1550,18 +1550,22 @@ spec の Requirement の文「木の中のファイルを指す symlink でも�
 - 成果物: tools/tsukau/env-hook.sh（:536-537 の `connect.pid`、:638 の `kill "$pid"`、:331-335 の `close_listeners`）
 - 根拠: socat・stack・箱・エミュレータは、R38(7)・R53・R58 で starttime か名前空間を照合するようになった。一方、`wsb connect` の PID（`connect.pid`）と `listeners.pids` は今も PID だけを信じて kill している。`wsb connect` は up の process group にいるので、tsukau.py の `kill_group(self.up)` で先に死ぬ。その数秒後に `down_pc` が同じ PID へ TERM を送る。PID が使い回されていれば、起こしていないプロセスを止める。確率は低い。直し方: `proc_start "$!" >"$STATE/connect.start"` を書き、socat と同じく `pid_is_ours connect "$pid"` を通ったときだけ kill する。listeners も同じ形にする（Minor）
 - kind: technical
+- 処置: fixed D3 —— 筋を確かめた: 直す前の形（照合を外した mutant m7）で、`connect.pid` と `listeners.pids` に starttime の合わない生きたプロセス（使い回された PID の代わり）を置いて down を走らせると、そのプロセスが止められた（新しい check が NG）。up は `wsb connect` の起動直後に `connect.start`、一時の口（WSL 側の待ち受けと Windows 側の powershell）の起動直後に `listener.<pid>.start` を書き、`close_listeners` と `down_pc` は `pid_is_ours` を通ったときだけ kill する（tools/tsukau/env-hook.sh）。自己試験の新しい check「starttime が合わない connect と一時の口の PID は止めず、合うものだけを止める」（dn5・dn6）。`tools/tsukau/env-hook.sh --self-test` rc=0。本物の Sandbox の 8.1 は走らせていない
 
 ## R85. 席が KILL で終わった回に、携帯の箱（`sleep infinity`）が残っても「片付けに残りがある」に数えられない
 - 成果物: tools/tsukau/verify-batch.sh（:197-208 の `snap`）、tools/tsukau/env-hook.sh（:769）
 - 根拠: R80 の直しで、箱は `setsid` により up と別の session になった。tsukau.py が `env_down` に届く前に KILL されると、箱が残る。`snap` が数えるのは `wsb:`・`avd:`・`compose:` だけなので、箱は残りに出ない。エミュレータも一緒に残れば `avd:` で気付けるが、箱だけが残る回は気付けない。直し方: `snap` に `unshare … sleep infinity`（箱の印）を足す。または design の Risks に「KILL の道では箱が残りうる」と 1 行書く（Minor）
 - kind: technical
+- 処置: fixed D22 —— 筋を確かめた: 直す前の `snap`（箱の印を数えない mutant m8）で、席が打ち切られた後に箱だけが残る偽の ps を返すと、段落に「片付けに残りがある」が付かなかった（新しい check が NG）。箱の `sleep` を `exec -a ashiato-tsukau-box` で起こし（tools/tsukau/env-hook.sh。本物の `setsid unshare --user --map-root-user --net` で ps の args が `ashiato-tsukau-box …` になることを確かめた）、`snap` はその印のプロセスを `box:<pid>` として数える（tools/tsukau/verify-batch.sh）。印の無い `sleep infinity` は数えない。自己試験 s16c「携帯の箱だけが残った段落」。`verify-batch.sh --self-test`・`env-hook.sh --self-test` とも rc=0
 
 ## R86. tasks.md の Global Constraints（binding）が、最終の差分と合っていない
 - 成果物: openspec/changes/ch21-trial-use-before-verify/tasks.md（:7-8）
 - 根拠: 「触ってよいのは …」の一覧に、R59・R80・R82 で変えた `tools/emulator-start.sh` が無い。`.github/workflows/ci.yml` も「3 行」とあるが、R60 で `timeout-minutes` を足したので実際は 4 行である。R68 は proposal.md だけを直し、Global Constraints は直していない。後の席が、計画の外で共有部品を変えたと誤って読む。直し方: 一覧に `tools/emulator-start.sh`（design D39。所有の印と `EMU_RECORD`・`EMU_OWN_SESSION`）を足し、ci.yml の行に上限の 1 行を足す（Minor）
 - kind: technical
+- 処置: fixed tasks.md —— `git diff ab25d0f --stat` で確かめた: CH21 が触った製品以外のファイルは `tools/emulator-start.sh`・`.github/workflows/ci.yml`（4 行。自己試験の 3 行と `timeout-minutes: 60`）を含む。tasks.md の Global Constraints の一覧に `tools/emulator-start.sh`（design D39・R59・R80・R82）を足し、ci.yml の行に `timeout-minutes: 60` の 1 行（R50・R60）を足した（openspec/changes/ch21-trial-use-before-verify/tasks.md）。`[x]` や検証の行には触れていない
 
 ## R87. ホームから置き場までの途中に正当な symlink があると、スイッチが黙って切になる。そのことが文書に無い
 - 成果物: docs/testing.md（§4.7 の「入れ方」）、tools/verify-prep.sh（:165-171）
 - 根拠: 判定は `realpath -e` の結果が `$(realpath -e $HOME)/.local/state/ashiato2/tsukau/verify-batch.on` と一致することを求める。dotfiles の管理などで `~/.local` や `~/.local/state` が symlink だと一致しない。本人が `touch` しても「スイッチが切ってある」の段落になる。安全側に倒れているので守りは崩れないが、本人が入れたつもりで席が回らない。直し方: §4.7 の括弧に「置き場の途中のフォルダが symlink でも切」と 1 句足す（Minor）
 - kind: technical
+- 処置: fixed 15.1 —— 判定は変えない（安全側のまま）。docs/testing.md §4.7 の「入れ方」の括弧に、`~/.local` や `~/.local/state` など置き場の途中のフォルダが dotfiles の管理による正当な symlink でも切になり、置き場は実体のフォルダで作ることを足した。tools/verify-prep.sh の判定の注釈にも同じことを 1 文足した（コードの振る舞いは変えていない）。`verify-batch.sh --self-test` rc=0

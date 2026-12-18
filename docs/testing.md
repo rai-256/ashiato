@@ -180,7 +180,7 @@ deep.md の「本人の答え」にある数値・列挙・する/しないは�
   - PC: 私設網と手元の網を塞ぎ、外には（GitHub だけ）つないだ Sandbox。塞いで確かめてから入れる。確かめられなければ `UNAVAILABLE=` で席を起こさない（手で緩めない）
   - 携帯: 網を切った専用の AVD `ashiato-tsukau-api35` のエミュレータ。網の無い箱の中で起こし、自分の serial だけを操作する。実機とほかのエミュレータには入れない・止めない
 - **既定では確認バッチから席を呼ばない**: 手元のスイッチが入っているときだけ、確認バッチの準備が席を呼ぶ（design D41（仮））。切のあいだ、手順書には「使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）」の 1 段落だけが足される
-  - 入れ方: `mkdir -p ~/.local/state/ashiato2/tsukau && touch ~/.local/state/ashiato2/tsukau/verify-batch.on`（通常のファイルなら入。symlink は切として扱う。中身は読まない）
+  - 入れ方: `mkdir -p ~/.local/state/ashiato2/tsukau && touch ~/.local/state/ashiato2/tsukau/verify-batch.on`（通常のファイルなら入。symlink は切として扱う。`~/.local` や `~/.local/state` など置き場の途中のフォルダが symlink のときも、dotfiles の管理による正当なものでも切になる —— 置き場は実体のフォルダで作る。中身は読まない）
   - 切り方: `rm ~/.local/state/ashiato2/tsukau/verify-batch.on`
   - スイッチは準備を走らせる利用者のホームで見る。確認バッチの木の中のファイルは読まない。PC ごとの設定なので、別の PC で確認バッチを作るときは入れ直す
   - 入れた後は、確認バッチから席がホストで動く（IMP-05 の残るリスク: 席がホストで `.env` や確認バッチの DB を読み、モデルへの入力にしうる）。入れるかは本人が決める

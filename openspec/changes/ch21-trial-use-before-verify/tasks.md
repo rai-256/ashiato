@@ -5,7 +5,8 @@
 ## Global Constraints
 
 - **製品のコードを変えない**: `crates/`・`collector-android/`・`web/`・`migrations/` に触れない（携帯の相手の APK は `<state>/tree` の写しで組むだけ）。触ってよいのは `tools/tsukau/`（新しい）・`tools/verify-prep.sh`（席を呼ぶ 1 か所だけ）・
-  `.github/workflows/ci.yml`（`rust` の job の `./tools/check-private.sh --self-test` の行の後に 3 行）・`docs/testing.md`・`docs/changes/CH21.md`・`openspec/changes/ch21-trial-use-before-verify/**` だけ
+  `tools/emulator-start.sh`（携帯の相手が起こしたエミュレータの所有の印。`EMU_RECORD`・`EMU_OWN_SESSION`。design D39・review/code.md R59・R80・R82）・
+  `.github/workflows/ci.yml`（`rust` の job の `./tools/check-private.sh --self-test` の行の後に 3 行と、`rust` の job の `timeout-minutes: 60` の 1 行。review/code.md R50・R60）・`docs/testing.md`・`docs/changes/CH21.md`・`openspec/changes/ch21-trial-use-before-verify/**` だけ
 - **harness2 を変えない**: `scripts/`・`.claude/skills/`・`.harness2/` は harness2 への symlink。席の中身・`scripts/tsukau.py`・`verify_batch.sh`・処置（`verify_tsukau.py`）は読むか呼ぶだけ。処置は依頼として置く（Task 11。design D15）
 - `tools/record-env.sh`・`tools/recording/`・`tools/release/`・`tools/check-private.sh`・`tools/check-secrets.sh` は読むか呼ぶだけ。`record-env.sh` を `source` しない（design D7）
 - **公開の repo に出すのは止まり方・件数・番号つきの伏せた題だけ**（深掘り Q4・Q12）: 手順書の段落に席の台本の 1 行目・`run`・`cleanup` の文・候補の本文・根拠・実行のフォルダのパスを書かない。題は必ず `tools/tsukau/public-title.sh` を通す。

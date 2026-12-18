@@ -190,7 +190,7 @@ seat_tools_found() {
   return "$found"
 }
 
-# 立てたものの一覧（Sandbox・専用 AVD のエミュレータ・compose project）。増えたかを呼ぶ前後の差で見る（D8・D22（仮））
+# 立てたものの一覧（Sandbox・専用 AVD のエミュレータ・携帯の網を持たない箱・compose project）。増えたかを呼ぶ前後の差で見る（D8・D22（仮））
 # wsb の置き場（wsb_bin）は 3 つの台本で共通（review/code.md R39 の 4）
 # shellcheck source=tools/tsukau/wsb-bin.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/wsb-bin.sh"
@@ -202,7 +202,7 @@ snap() {
       (cd "$WIN_CWD" && timeout 20 "$wsb" list 2>/dev/null) | grep -Eo '[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}' | sed 's/^/wsb:/' || true
     fi
     "${TSUKAU_TEST_PS:-ps}" -eo pid,args 2>/dev/null \
-      | awk -v avd="$TSUKAU_AVD" '{ pid=$1; $1=""; if ($0 ~ ("(^|[ \t])-avd[ \t]+" avd "([ \t]|$)")) print "avd:" pid }' || true
+      | awk -v avd="$TSUKAU_AVD" '{ pid=$1; $1=""; if ($0 ~ ("(^|[ \t])-avd[ \t]+" avd "([ \t]|$)")) print "avd:" pid; else if ($0 ~ /^[ \t]*ashiato-tsukau-box([ \t]|$)/) print "box:" pid }' || true
     "${TSUKAU_TEST_DOCKER:-docker}" compose ls --all --quiet 2>/dev/null | grep '^ashiato-tsukau-' | sed 's/^/compose:/' || true
   } | LC_ALL=C sort -u
 }
@@ -861,7 +861,7 @@ rec = {"argv": a, "path": env("PATH"), "which_adb": shutil.which("adb"), "which_
        "pc_zips": env("ASHIATO_TSUKAU_PC_ZIPS")}
 with open(env("FAKE_LOG"), "a") as f:
     f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-for k in ("FAKE_LEAVE_DOCKER", "FAKE_LEAVE_PS"):
+for k in ("FAKE_LEAVE_DOCKER", "FAKE_LEAVE_PS", "FAKE_LEAVE_BOX"):
     if env(k):
         open(env(k), "w").close()
 if env("FAKE_SCRIBBLE"):
@@ -935,6 +935,8 @@ SHF
 #!/usr/bin/env bash
 echo "  PID COMMAND"
 if [[ -n "${FAKE_LEAVE_PS:-}" && -e "$FAKE_LEAVE_PS" ]]; then echo "4242 /x/qemu-system-x86_64 -avd ashiato-tsukau-api35 -port 5580 -no-window"; fi
+if [[ -n "${FAKE_LEAVE_BOX:-}" && -e "$FAKE_LEAVE_BOX" ]]; then echo "4244 ashiato-tsukau-box infinity"; fi
+echo "4245 sleep infinity"
 echo "4243 /x/qemu-system-x86_64 -avd ashiato-api35 -port 5554"
 SHF
   cat >"$fk/wsb" <<'SHF'
@@ -960,7 +962,7 @@ mk_sdk() {
 
 reset_case() { # 偽の台本のつまみを初期値に戻し、この場面の置き場を新しくする
   unset FAKE_STOP FAKE_MODE FAKE_RC FAKE_CLEANUP FAKE_TITLES FAKE_EVIDENCE FAKE_SCRIBBLE FAKE_INIT_RC FAKE_BUILD_RC \
-    FAKE_LEAVE_DOCKER FAKE_LEAVE_PS FAKE_TERM_MARK FAKE_WSB_CWD_LOG VB_PATH VB_ANDROID_HOME VB_SDK_ROOT VB_RECHECK VB_TERM VB_KILL VB_WIN_CWD
+    FAKE_LEAVE_DOCKER FAKE_LEAVE_PS FAKE_LEAVE_BOX FAKE_TERM_MARK FAKE_WSB_CWD_LOG VB_PATH VB_ANDROID_HOME VB_SDK_ROOT VB_RECHECK VB_TERM VB_KILL VB_WIN_CWD
   CASE_N=$((CASE_N + 1))
   OUTR="$T/home/someone/.local/state/ashiato2/tsukau-$CASE_N"
   FAKE_LOG="$T/calls-$CASE_N.jsonl"
@@ -1199,6 +1201,13 @@ test_seat() {
   VB_TERM=1; VB_KILL=1
   vb "$d" t1
   check "ほかの AVD のエミュレータは残りに数えない" "携帯: 時間の上限で打ち切った" "$(para 携帯)"
+  # 試験: 席が KILL で終わり、エミュレータは無く携帯の網を持たない箱だけが残っても、片付けに残りがあると書く（review/code.md R85）。
+  # 印の無い sleep infinity は数えない
+  reset_case; d="$T/s16c"; mk_case "$d" t1 "$AND"
+  export FAKE_MODE=hang FAKE_LEAVE_BOX="$T/mark16c"
+  VB_TERM=1; VB_KILL=1
+  vb "$d" t1
+  check "携帯の箱だけが残った段落" "携帯: 時間の上限で打ち切った。片付けに残りがある" "$(para 携帯)"
 
   # Scenario: 打ち切りの秒数は、立てる上限・席の時間・片付けの和で決まる
   check "--print-limits" "term_s=1860 kill_s=360 build_s=2400 total_s=9360 prep_s=9960" "$("$SELF" --print-limits | paste -sd' ')"
