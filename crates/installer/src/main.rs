@@ -3833,6 +3833,9 @@ fn offsite_key_command(layout: &layout::Layout, refs: &[&str], trace: bool) -> R
         }
     }
     let handoff = offsite::handoff_path(layout);
+    // 設定の置き場はサービスの書きと本人の読みだけなので、引き継ぎと設定を書く間だけ一時の書きを足す
+    // （`password` と同じ D21。無いと上がった管理者でも引き継ぎを作れなかった。CI run 50259996761）
+    let temporary = TemporaryWrite::grant(layout, &current_user_sid()?, trace)?;
     if let Some(parent) = handoff.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
@@ -3854,6 +3857,10 @@ fn offsite_key_command(layout: &layout::Layout, refs: &[&str], trace: bool) -> R
         }
         Ok(())
     })?;
+    if let Err(error) = temporary.finish(trace) {
+        let _ = fs::remove_file(&handoff);
+        return Err(error);
+    }
     if let Err(error) = restart_server(layout, trace) {
         // サービスを起こし直せなければ、サーバは引き継ぎを読まない。平文の鍵を残さない（review R85）
         let _ = fs::remove_file(&handoff);
@@ -3887,7 +3894,9 @@ fn offsite_dest_command(layout: &layout::Layout, value: &str, trace: bool) -> Re
             .as_ref()
             .map(|(url, password)| (url.as_str(), password.as_str())),
     );
+    let temporary = TemporaryWrite::grant(layout, &current_user_sid()?, trace)?;
     write_settings(&path, &updated)?;
+    temporary.finish(trace)?;
     restart_server(layout, trace)?;
     if let Some((url, _)) = destination {
         if let Some((_, old_url)) = offsite::repo_state(&offsite_state_path(layout))? {
@@ -3918,7 +3927,9 @@ fn backup_encrypt_command(
     }
     let path = commands::settings_path(layout);
     let settings = read_settings(&path)?;
+    let temporary = TemporaryWrite::grant(layout, &current_user_sid()?, trace)?;
     write_settings(&path, &offsite::set_encryption(&settings, enabled))?;
+    temporary.finish(trace)?;
     restart_server(layout, trace)?;
     terminal_line(
         if enabled {
@@ -3944,8 +3955,10 @@ fn offsite_repo_new_command(layout: &layout::Layout, trace: bool) -> Result<(), 
         return Ok(());
     };
     let request = offsite::repo_new_path(layout);
+    let temporary = TemporaryWrite::grant(layout, &current_user_sid()?, trace)?;
     fs::write(&request, b"new\n").map_err(|e| format!("保管庫の引き継ぎを書けない: {e}"))?;
     run(&offsite::handoff_acl_command(layout, &request), trace)?;
+    temporary.finish(trace)?;
     restart_server(layout, trace)?;
     for _ in 0..180 {
         if !request.exists() && offsite::repo_state(&path)?.is_none() {
