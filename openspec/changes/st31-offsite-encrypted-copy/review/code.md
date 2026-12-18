@@ -60,6 +60,7 @@
 - 判定: ADDRESSED（re-review 10 @1553f440c0194f79066467700f5ad0f8aedc8384）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R2. 私設網の確かめ・保管庫の id の照合・URL を替えたときの扱いが、送る経路に無い（id の違う保管庫へ送り、状態は `ok`）
 - 成果物: crates/server/src/offsite/target.rs / crates/server/src/offsite/sender.rs:219〜227 / crates/server/src/st31_offsite_tests.rs:203〜340
@@ -163,6 +164,7 @@
 - 判定: ADDRESSED（re-review 9 @148ae41f921728bdea0f250f769f970805629514）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R8. `st31_local_enc_` の 16 本は、組を取る流れを通らない（設定の暗号化を効かなくしても全部通る）
 - 処置: fixed 6.1
@@ -219,6 +221,7 @@
 - 判定: ADDRESSED（re-review 9 @148ae41f921728bdea0f250f769f970805629514）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R10. 本人の決定と design の値を書き換えても、通る試験がある
 - 処置: fixed 8.1
@@ -247,6 +250,7 @@
 - 判定: ADDRESSED（re-review 9 @148ae41f921728bdea0f250f769f970805629514）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R11. Task 10.2 の Windows の通しは実測が無く、今の木では R1・R3 で落ちる見込み
 - 処置: escalated
@@ -438,6 +442,7 @@
 - 判定: ADDRESSED（re-review 9 @148ae41f921728bdea0f250f769f970805629514）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R19. `backup-decrypt` output still has an encrypted `manifest.json`, so ST30 cannot read the restored set. `decrypt_tree` copies any file named `manifest.json` as-is, but the server writes the set manifest with `encrypt_bytes` (age). It also matches `manifest.json` at any depth, so a user media file with that name is copied as ciphertext. The test only passes because it writes a plaintext manifest. Fix: decrypt the top-level manifest.json too, skip only the top-level `encryption.json`, and build the test input from the server's real encryption path.
 - 処置: fixed 6.2
@@ -466,6 +471,7 @@
 - 判定: ADDRESSED（re-review 9 @148ae41f921728bdea0f250f769f970805629514）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R21. Snapshot times are off by the machine's UTC offset. `--time` is given `at` (UTC) formatted without a timezone, and restic reads that string as local time. On a JST Windows PC every snapshot is stored 9 hours earlier than the set's real time. The retention's japan_date, its 12-month boundary and its `time <= taken_at` checks then work on shifted dates. Fix: format with `at.with_timezone(&Local)`, or include the offset.
 - 処置: fixed 8.1
@@ -581,6 +587,7 @@ rest-server は、この席が起こしたものではない既存の `ashiato-s
 - 判定: ADDRESSED（re-review 9 @148ae41f921728bdea0f250f769f970805629514）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R25. 私設網の確かめを本番の経路に入れた結果、Linux の CI と Windows の通しの両方で、試験の rest-server へ送れなくなった
 - 成果物: crates/server/src/offsite/sender.rs:216〜218 / crates/server/src/offsite/target.rs:159〜175 / tools/st31-offsite-env.sh:17〜25 / .github/workflows/ci.yml:160〜164・797 / tools/release/install-check.sh:586〜612
@@ -606,6 +613,7 @@ rest-server は、この席が起こしたものではない既存の `ashiato-s
 - 判定: ADDRESSED（re-review 10 @1553f440c0194f79066467700f5ad0f8aedc8384）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R26. `[x]` の 2.1・7.1・8.1・9.1・11.1 は、今の木では検証コマンドが rc≠0 になる。直しの commit の後に走らせ直していない
 - 処置: fixed D13
@@ -673,6 +681,7 @@ rest-server は、この席が起こしたものではない既存の `ashiato-s
 - 判定: ADDRESSED（re-review 10 @1553f440c0194f79066467700f5ad0f8aedc8384）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R29. 置き場を選んでいる（`ASHIATO_BACKUP_CHOSEN_DIR`）と、送りは既定の置き場しか見ない。新しい完全を送らないまま、状態は `ok` になる
 - 処置: fixed 7.1
@@ -697,6 +706,7 @@ rest-server は、この席が起こしたものではない既存の `ashiato-s
 - 判定: ADDRESSED（re-review 10 @1553f440c0194f79066467700f5ad0f8aedc8384）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R30. `encrypt_key_missing` は、同じ回の直後に `Sender::new` が上書きして消す（R23 の直しが効いていない）
 - 成果物: crates/server/src/backup/run.rs:899〜910 / crates/server/src/backup/mod.rs:229〜231 / crates/server/src/offsite/sender.rs:86〜106
@@ -720,6 +730,7 @@ rest-server は、この席が起こしたものではない既存の `ashiato-s
 - 判定: ADDRESSED（re-review 10 @1553f440c0194f79066467700f5ad0f8aedc8384）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R31. 前回 fixed とした R8・R9・R10・R12 は、試験が 1 本も変わっていない。値を変えても全部通るまま
 - 処置: fixed D7
@@ -753,6 +764,7 @@ rest-server は、この席が起こしたものではない既存の `ashiato-s
 - 判定: ADDRESSED（re-review 10 @1553f440c0194f79066467700f5ad0f8aedc8384）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## 手ごとの記録（2 回目）
 
@@ -942,6 +954,7 @@ rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（
 - 判定: ADDRESSED（re-review 10 @1553f440c0194f79066467700f5ad0f8aedc8384）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## /code-review（9b644ff..13f30c1）
 
@@ -1017,6 +1030,7 @@ rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（
 - 判定: ADDRESSED（re-review 9 @148ae41f921728bdea0f250f769f970805629514）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R39. A network outage is reported as a missing repository. `restic.repository_id().ok()` throws away the error, and a matching receipt with `observed == None` becomes `RepositoryAction::Missing`, which then bails with `repo_missing`. Fix: map only a real repo-missing error (exit 10) to `Missing`, and pass Unreachable/AuthFailed errors through.
 - 成果物: crates/server/src/offsite/sender.rs:239
@@ -1032,6 +1046,7 @@ rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（
 - 判定: ADDRESSED（re-review 9 @148ae41f921728bdea0f250f769f970805629514）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R40. Errors are classified by plain substrings over stdout and stderr together, so ordinary output can be mistaken for an error. `"401"`, `"507"`, `"connect"` and `"network"` can appear in `--json` progress lines (byte counts, ids, paths). The `connection` check also runs before the wrong-password check. Fix: classify only from stderr and the exit code, and match restic's real messages (for example `Fatal: wrong password`, HTTP `401 Unauthorized`).
 - 成果物: crates/server/src/offsite/restic.rs:49
@@ -1097,6 +1112,7 @@ rest-server は、2 回目と同じ既存の `ashiato-st31-rest-server-19462`（
 - 判定: ADDRESSED（re-review 9 @148ae41f921728bdea0f250f769f970805629514）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R45. The Linux rust job reads the env file from `$TMPDIR/st31-offsite.env`, but the job never sets TMPDIR. `st31-offsite-env.sh` writes to `${TMPDIR:-/tmp}/st31-offsite.env`, which is `/tmp/...`. Fix: read `${TMPDIR:-/tmp}/st31-offsite.env`, or export a fixed path in both places.
 - 成果物: .github/workflows/ci.yml:164
@@ -1269,6 +1285,7 @@ rest-server は、各コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 判定: ADDRESSED（re-review 9 @148ae41f921728bdea0f250f769f970805629514）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R54. 11.1 の `cargo test --workspace` は、並走で落ちることがある `ch34_` の 1 本で rc=101 になった。main にある直しを、この branch は取り込んでいない
 - 成果物: crates/server/src/ch34_tests.rs:46〜53 / tasks.md 11.1
@@ -1420,6 +1437,7 @@ rest-server は、各コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 判定: ADDRESSED（re-review 9 @148ae41f921728bdea0f250f769f970805629514）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R60. When the round writes to the user-chosen place, the off-site notice still points at the default place. `set_dir` is built from `self.config.sets_dir` (the default place). Sender.receive then takes the default dir as `sets_dir` and sends the latest full found there, which may be old or missing, instead of the set just taken. Fix: pass the directory run_to actually wrote to (the target PlaceAt dir) in the notice.
 - 成果物: crates/server/src/backup/mod.rs:262
@@ -1447,6 +1465,7 @@ rest-server は、各コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 判定: ADDRESSED（re-review 9 @148ae41f921728bdea0f250f769f970805629514）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R62. Any `offsite-key` action other than `new` or `enter` (a typo, `offsite-key --replace X`, or no action) silently replaces the server's key with a freshly generated one that is never shown or confirmed. The existing-key guard (`new_key_allowed`) and the 3-try confirmation only run when action == "new". `enter` also overwrites an existing key with no encrypted-sets check. Fix: reject unknown actions up front, and apply the existing-key and encrypted-sets guards to `enter` too.
 - 成果物: crates/installer/src/main.rs:3794
@@ -1485,6 +1504,7 @@ rest-server は、各コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 判定: ADDRESSED（re-review 9 @148ae41f921728bdea0f250f769f970805629514）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R65. Part snapshots of a set that was abandoned mid-upload stay in the repository forever. When a newer full appears (or the source folder disappears), send_set switches to the newer set, but `part_snapshot_ids` only forgets parts tagged with the set that just completed, and retention only considers `full` snapshots. Fix: after a full send completes, forget `part` snapshots of every older set too (e.g. those with a lower seq).
 - 成果物: crates/server/src/offsite/sender.rs:307
@@ -1499,6 +1519,7 @@ rest-server は、各コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 判定: ADDRESSED（re-review 9 @148ae41f921728bdea0f250f769f970805629514）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R66. `offsite-key new --replace` is allowed even when encrypted local sets exist, and those sets then can no longer be decrypted. The guard calls `encrypted_sets_exist` on `<state>\backups`, but sets live one level deeper in `<state>\backups\sets` (`sets-dev` on dev, or the chosen place). `encrypted_sets_exist` only checks direct children for `encryption.json`, so it never finds one. Fix: check `layout.backup_sets_dir` and the chosen place (`ASHIATO_BACKUP_CHOSEN_DIR\ashiato-backups\sets`).
 - 成果物: crates/installer/src/main.rs:3756
@@ -1630,6 +1651,7 @@ rest-server は、各コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 判定: ADDRESSED（re-review 10 @1553f440c0194f79066467700f5ad0f8aedc8384）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R78. 読めないファイル（restic の終了コード 3）の扱いが本物の経路に無い。コード 3 は `restic backup` が返すのに、その組のスナップショットを外す処理は `check` の失敗にだけ繋がっている
 - 成果物: crates/server/src/offsite/retention.rs / crates/server/src/offsite/sender.rs
@@ -1642,6 +1664,7 @@ rest-server は、各コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 判定: ADDRESSED（re-review 9 @148ae41f921728bdea0f250f769f970805629514）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R79. 時計の戻りを見つける予備の経路（`inferred_return`・`serial_return`）と `future_snapshot` の判定が、今の組の `set=` に絞っているので本番では何も見つけない
 - 成果物: crates/server/src/offsite/retention.rs
@@ -1676,6 +1699,7 @@ rest-server は、各コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 判定: ADDRESSED（re-review 9 @148ae41f921728bdea0f250f769f970805629514）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R82. 鍵を替える `--replace` は、暗号化した組があると断る。拠点内の暗号化を入れている間は組が必ずあるので、鍵は永久に替えられない。spec は組を残したまま替える流れを書いている
 - 成果物: crates/installer/src/main.rs / openspec/changes/st31-offsite-encrypted-copy/specs/distribution/spec.md
@@ -1721,6 +1745,7 @@ rest-server は、各コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 判定: ADDRESSED（re-review 9 @148ae41f921728bdea0f250f769f970805629514）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 # code-verify（5 回目）— Task 15 と final review の後の木
 
@@ -1802,6 +1827,7 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 判定: ADDRESSED（re-review 10 @1553f440c0194f79066467700f5ad0f8aedc8384）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R87. 「拠点内の回の空きが足りなければ、拠点外の一時の写しを消して拠点内の組を取る」の「消して先に取る」が、ST30 の側に実装されていない。印の先の試験も、空き・ST30 の回・`no_space` のどれも見ていない
 - 成果物: crates/server/src/backup/run.rs / crates/server/src/offsite/sender.rs:1390〜1402 / openspec/changes/st31-offsite-encrypted-copy/specs/data-durability/spec.md:16・106〜110
@@ -1837,6 +1863,7 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 判定: ADDRESSED（re-review 10 @1553f440c0194f79066467700f5ad0f8aedc8384）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R88. Task 15 の試験は、組のフォルダの中に作った区切りの写し（`.part-N`）を見ない。区切りを組のフォルダに写して送るように壊しても、`st31_send_` の 37 本は全部通る
 - 成果物: crates/server/src/offsite/sender.rs:681〜699・1823〜1941
@@ -1858,6 +1885,7 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 判定: ADDRESSED（re-review 9 @148ae41f921728bdea0f250f769f970805629514）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## 手ごとの記録（5 回目）
 
@@ -1967,6 +1995,7 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 判定: ADDRESSED（re-review 9 @148ae41f921728bdea0f250f769f970805629514）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R92. In `offsite-key new --replace`, the plaintext key handoff is renamed into place before `write_settings` stores the new destination. If `write_settings` fails, the command returns early without deleting the handoff or restarting the service. On its next start the server imports the new key, which also changes the restic password, while the old repository URL is still configured. Fix: write the settings before placing the handoff, or delete the handoff when `write_settings` fails.
 - 成果物: crates/installer/src/main.rs:3846
@@ -2052,6 +2081,7 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 判定: ADDRESSED（re-review 10 @1553f440c0194f79066467700f5ad0f8aedc8384）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R100. 小さい指摘（final reviewer の Minor）
 - 成果物: crates/server/src/offsite/restic.rs / crates/server/src/offsite/sender.rs / crates/installer/src/offsite.rs / openspec/changes/st31-offsite-encrypted-copy/design.md
@@ -2070,6 +2100,7 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 判定: ADDRESSED（re-review 10 @1553f440c0194f79066467700f5ad0f8aedc8384）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## settle_review（re-review 7 @c4b110c）: 処置の直しが新しく壊したもの
 
@@ -2093,6 +2124,7 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 判定: ADDRESSED（re-review 9 @148ae41f921728bdea0f250f769f970805629514）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R103. 小さい指摘（final reviewer の Minor）
 - 成果物: crates/server/src/offsite/retention.rs / crates/server/src/offsite/sender.rs
@@ -2105,6 +2137,7 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 判定: ADDRESSED（re-review 9 @148ae41f921728bdea0f250f769f970805629514）
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 
 ## code-verify（6 回目 @4f3f9c345）
@@ -2205,6 +2238,7 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 処置: fixed 5.1
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## 手ごとの記録（6 回目）
 
@@ -2286,6 +2320,7 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 処置: fixed 7.1
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R111. The private-network check can be bypassed by DNS rebinding. `ensure_private` resolves the host name with `to_socket_addrs`, then restic resolves the same name again on its own. A DNS answer that changes between the two lookups (short TTL, or a hostile resolver on the tailnet/LAN) sends the encrypted repository traffic and the REST password to a public address. Fix: pass restic a URL with the IP that was checked (with a Host override or TLS SNI handled), or check the address restic actually connects to (for example through a pinned proxy or resolver).
 - 成果物: crates/server/src/offsite/restic.rs:478
@@ -2328,6 +2363,7 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 処置: fixed 7.1
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## final review（3332fb4..7342630）
 
@@ -2340,6 +2376,7 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 提案: `send_set` で `restic.snapshots()` を読んだところで、`set=<名前>` かつ `full` のスナップショットがあれば区切りと全体の送りを飛ばし、確かめと保持と状態の更新だけを行う。試験は「全体の送りの後に `check` で落ちる偽の restic → 試し直し → `full` が 1 つのまま」を固定する
 - 処置: fixed 7.1 — `send_set` は保管庫の `snapshots` を読んだところで、この組の `full` があれば空きの見込み・組を解く写し・区切りと全体の送りを飛ばし、区切りの外し・確かめ・保持・状態だけをやり直す。試験 `st31_send_retry_after_a_failed_check_does_not_send_the_full_again`（`check` が落ち続ける包みで送り→1 時間後の試し直し: 全体の送り 1 回・区切りの送り直し無し・`check` 2 回・`full` 1 つ）。ガードを外すと落ちることを確かめた
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R117. 小さい指摘（final reviewer の Minor）
 - 成果物: crates/server/src/offsite/sender.rs / crates/server/src/offsite/restic.rs / openspec/changes/st31-offsite-encrypted-copy/design.md / docs/install.md
@@ -2351,6 +2388,7 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 提案: 1 つ目は R110 と同じく失敗（`SendFailed` など）を返す。2 つ目は打ち切りの失敗の種類を `failure` に合わせ、上限と pinning の方針を design.md に D として書く。3 つ目は文書に「1 枚ずつ入れて次の送りの結果を見る」手順を足すか、保管庫を作った鍵の指紋を `state.json` に控える（D29（仮）の反転条件の範囲）。直さないものは理由を付けて rejected
 - 処置: fixed D30 仮 — 1 つ目: `send_latest_available` は移る先の新しい完全が無ければ `send_failed` を返す（試験 `st31_send_set_gone_without_a_newer_full_is_not_recorded_as_sent`。直す前の形に戻すと落ちる）。2 つ目: `run_with_paths` の打ち切りを `unfinished_failure` で `check`→`verify_failed`・`prune`→`prune_failed` に分け（試験 `st31_restic_timed_out_check_and_prune_keep_their_failure_kind`）、上限と番地の固定の方針を design.md D30（仮）に反転条件つきで書いた。3 つ目: `docs/install.md` の `repo_mismatch` の段を「指紋の比べでは見分けられない。紙を 1 枚ずつ `enter` して次の送りの結果を見る」手順に替え、D29（仮）の確かめ方も合わせた
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R118. ch39-notify-server-anomalies D13 — 拠点外の写しの失敗は、サーバの異常の一覧に領域を足して知らせる
 - 成果物: openspec/changes/st31-offsite-encrypted-copy/design.md
@@ -2370,6 +2408,7 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - kind: technical
 - 提案: 全体の送りが `sent_or_removed` と `gone_while_sending` を通り終えた後に、状態の `sending` に「全体を送り終えた」の印（例 `full_sent: true` と組名）を残す。`already_full` は、保管庫の `full` とこの印が両方あるときだけ真にする。印が無ければ従来どおり送り直すか、先にその組の `full` を外す。試験は上の再現を固定する（試し直しが `Err(SourceUnreadable)` で、`full` が 0 本）。区切り（`existing`）も「保管庫にある ⇒ 完全」を前提にしているので、外しが落ちたときの扱いを同じ印でそろえるかも決める
 - 処置: fixed 7.1 — `send_set` は全体の送りが `gone_while_sending` と `sent_or_removed` を通り終えた後に、状態の置き場へ「全体を送り終えた」印 `offsite/full-sent`（組名と `seq`）を書く。保管庫の `full` を飛ばしの根拠にするのは、この組（名前と `seq`）の `full` とこの印が両方あるときだけにし、印が無いのに `full` があれば先にその `full` を外して（forget）から送り直す。試験 `st31_send_retry_after_a_failed_removal_does_not_count_an_unreadable_full`（全体の `backup` が常に終了コード 3・最初の `forget` だけ落ちる包み → 試し直しが `Err`・`source_unreadable`・`last_sent` 無し・全体の送り 2 回・`full` 0 本）。印を見ない形（`|| true`）に替えると落ちることを確かめた。区切りは印をそろえない: 外しが落ちて不完全な区切りが残っても、後の全体の送りが同じ読めないファイルで終了コード 3 になって組ごと外れ、全体が通れば区切りはその後に外されるので、不完全な区切りが「送れた」と数えられる経路が無い
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 
 ## R120. 小さい指摘（final reviewer の Minor）
 - 成果物: crates/server/src/offsite/sender.rs / crates/server/src/offsite/restic.rs
@@ -2379,3 +2418,4 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - kind: technical
 - 提案: 1 つ目は R119 を直すときに `seq=<n>` の一致も求める。2 つ目は、直さないなら理由を付けて rejected
 - 処置: fixed 7.1 — 1 つ目: R119 の直しで、送りを飛ばす根拠の `full` も、送り直す前に外す `full` も、組名と `seq=<n>` の両方が合うものだけにした（印 `offsite/full-sent` も組名と `seq` で照らす。同じ名前で `seq` の違う前の組の `full` は飛ばしの根拠にも外しの対象にもならない）。2 つ目は直さない: 停止による打ち切り（`Interrupted`）は確かめや保持の失敗ではないので、`verify_failed`・`prune_failed` と記録すると保管庫の傷や容量の問題と読ませてしまう。`send_failed`（試し直す一時の失敗）のほうが近く、停止の後は次の起動で 1 時間後の試し直しに乗るので失敗の種類は残り続けない。D30（仮）の 1（時間切れの `check`・`prune` だけ種類を残す）とも合う
+- 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
