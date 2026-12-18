@@ -228,6 +228,45 @@ mod wired {
             (flag, calls)
         }
 
+        /// 引き継ぎのファイルで紙の鍵を渡し、サーバの起動の経路（鍵の読み込み）を通す。
+        pub(super) fn enter_paper(&self, key: &crate::offsite::key::OffsiteKey) {
+            let settings = self.site.path("settings");
+            must(std::fs::create_dir_all(&settings));
+            must(std::fs::write(
+                settings.join("offsite-key.handoff"),
+                format!("{}\n", key.as_str()),
+            ));
+            must(crate::offsite::key::load_or_import(
+                &self.state(),
+                &settings,
+            ));
+            assert!(!settings.join("offsite-key.handoff").exists());
+        }
+
+        /// 控え（`offsite\key.json`）の指紋。
+        pub(super) fn copy_fingerprint(&self) -> String {
+            let text = must(std::fs::read_to_string(
+                self.state().join("offsite/key.json"),
+            ));
+            let value: serde_json::Value = must(serde_json::from_str(&text));
+            value["fingerprint"].as_str().unwrap_or_default().to_owned()
+        }
+
+        /// 保管庫のスナップショットの数。
+        pub(super) fn snapshot_count(&self) -> usize {
+            must(self.restic.snapshots()).len()
+        }
+
+        /// 控えた保管庫の id と保管先（`offsite\state.json`）。
+        pub(super) fn receipt_pair(&self) -> (String, String) {
+            let receipt = must(must(target::read_receipt(&self.state())).ok_or("控えが無い"));
+            (receipt.url, receipt.id)
+        }
+
+        pub(super) fn status_text(&self) -> String {
+            status::read(&self.state()).status
+        }
+
         pub(super) fn last_failure(&self) -> Option<status::OffsiteFailure> {
             status::read(&self.state()).last_failure
         }
@@ -387,6 +426,53 @@ async fn st31_wiring_failed_send_is_retried_after_an_hour_without_a_new_full() {
     assert!(count(&calls) > before);
 }
 
+// Scenario: 取り違えた紙の間は送らず、保管庫の id と保管先を変えない
+// Scenario: 取り違えた紙の後に正しい紙を入れ直すと、元の保管庫へ送りが戻る
+#[tokio::test]
+#[cfg(unix)]
+async fn st31_key_reenter_wrong_paper_stops_sending_and_the_right_paper_restores_it() {
+    let w = Wired::new("reenter", &[]).await;
+    let (right, wrong) = (test_key(), key::OffsiteKey::generate());
+    let _hold = freeze();
+
+    // 正しい紙で保管庫へ 1 回送る
+    w.boot("2026-11-29T01:58:00")
+        .await
+        .run_until("2026-11-29T02:05:00")
+        .await;
+    w.until("最初の送り", |w| w.sent_on("2026-11-29")).await;
+    let (receipt, snapshots) = (w.receipt_pair(), w.snapshot_count());
+    assert!(snapshots >= 1);
+
+    // 取り違えた紙を入れる。控えはその紙の指紋になり、送りは repo_mismatch で止まる
+    w.enter_paper(&wrong);
+    assert_eq!(w.copy_fingerprint(), wrong.fingerprint());
+    w.boot("2026-12-06T01:58:00")
+        .await
+        .run_until("2026-12-06T02:05:00")
+        .await;
+    w.until("取り違えの失敗", |w| {
+        w.last_failure()
+            .is_some_and(|f| f.kind == crate::offsite::status::OffsiteFailureKind::RepoMismatch)
+    })
+    .await;
+    assert_eq!(w.snapshot_count(), snapshots, "取り違えた紙で送った");
+    assert_eq!(w.receipt_pair(), receipt, "保管庫の控えが変わった");
+
+    // 正しい紙を入れ直すと、元の保管庫へ送りが戻る
+    w.enter_paper(&right);
+    assert_eq!(w.copy_fingerprint(), right.fingerprint());
+    w.boot("2026-12-13T01:58:00")
+        .await
+        .run_until("2026-12-13T02:05:00")
+        .await;
+    w.until("入れ直した後の送り", |w| w.sent_on("2026-12-13"))
+        .await;
+    assert_eq!(w.snapshot_count(), snapshots + 1);
+    assert_eq!(w.receipt_pair(), receipt);
+    assert_eq!(w.status_text(), "ok");
+}
+
 fn dirs() -> (TempDir, std::path::PathBuf, std::path::PathBuf) {
     let root = must(tempfile::tempdir());
     let state = root.path().join("state");
@@ -450,17 +536,33 @@ fn st31_key_handoff_is_imported_and_removed_after_matching_readback() {
     );
 }
 
+// Scenario: サーバは控えと違う紙の引き継ぎを取り込むと、控えをその紙の指紋に替え、保管先を変えない
 #[test]
 fn st31_key_handoff_replaces_an_existing_key_after_matching_readback() {
     let (_root, state, settings) = dirs();
     let handoff = settings.join("offsite-key.handoff");
-    let key = OffsiteKey::generate();
-    must(fs::write(&handoff, key.as_str()));
+    let (key, old) = (OffsiteKey::generate(), OffsiteKey::generate());
+    let server_json = settings.join("server.json");
+    let before = r#"{"ASHIATO_OFFSITE_URL":"rest:http://node:8000/a"}"#;
+    must(fs::write(&server_json, before));
+    // 控えは鍵 A（old）の指紋
+    must(key::write_stored_for_test(&state, &old));
+    must(key::load_or_import(&state, &settings));
+    assert!(must(fs::read_to_string(state.join("offsite/key.json"))).contains(&old.fingerprint()));
 
-    must(key::write_stored_for_test(&state, &OffsiteKey::generate()));
-    assert_eq!(must(key::load_or_import(&state, &settings)), Some(key));
+    // 鍵 B（key）の引き継ぎを取り込むと、控えは鍵 B の指紋に替わる
+    must(fs::write(&handoff, key.as_str()));
+    assert_eq!(
+        must(key::load_or_import(&state, &settings)),
+        Some(key.clone())
+    );
     assert!(!handoff.exists());
-    assert!(state.join("offsite/key.json").exists());
+    assert_eq!(
+        must(fs::read_to_string(state.join("offsite/key.json"))),
+        format!("{{\"fingerprint\":\"{}\"}}\n", key.fingerprint())
+    );
+    assert_ne!(key.fingerprint(), old.fingerprint());
+    assert_eq!(must(fs::read_to_string(&server_json)), before);
 }
 
 #[test]
