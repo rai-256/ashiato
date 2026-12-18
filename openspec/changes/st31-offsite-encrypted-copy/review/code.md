@@ -2127,3 +2127,49 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 見ていない範囲: Windows 実機の ACL（`offsite\staging`・`.part-N`・資格情報ストア）。脆弱性の例外の表に足した 3 行（RUSTSEC-2026-0374・-0173・-0620）の「届かない」は、手元に advisory の本文が無く確かめていない。CI の rest-server が runner の外から届くか
 
 指摘なし
+
+## /code-review（3332fb4..8ff4f4c）
+
+見た: Claude Code の組み込みの `/code-review`（7 件）。写しは scripts/code_review_record.py
+
+## R109. After a server restart, a resumed or retried off-site send can scan the wrong backup location. The sender's `sets_dir` starts as the default place and only changes when a verified round sends a notice (`receive_at`). `retry_if_due`/`resume_after` call `send_latest` before any notice has arrived, so for a user whose sets go to a chosen drive they read the default place. That send finds an older full or no full at all, writes status `ok`, clears `sending` and drops the retry. Fix: on startup, take the sender's sets dir from the place recorded in the status file (or the readable chosen place), or scan both places in `send_latest`.
+- 成果物: crates/server/src/backup/run.rs:319
+- 根拠: Backups go to a chosen external drive (ASHIATO_BACKUP_CHOSEN_DIR). An off-site send is interrupted by a service restart, so `sending` is left in the status. On the next boot `resume_after` returns MIN_UTC, `retry_offsite` runs `send_latest` on `<state>/backups/sets`, which is empty or stale, and status becomes `ok`/`sent`. The newest full on the chosen drive is not sent until the next weekly full.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R110. The send is reported as successful when nothing was sent. `send_latest` returns Ok(()) when no full set is usable: none exist, or every set is `metadata_only` because it was encrypted with a key that is not the current one. `attempt` then logs `reason="sent"`, sets status `ok` and clears `retry_after`. Fix: return a distinct outcome (or an error such as `source_unreadable`/`send_failed`) when no full set was found, and do not log `sent` in that case.
+- 成果物: crates/server/src/offsite/sender.rs:270
+- 根拠: The user runs `offsite-key new --replace`. Every local set now has the old fingerprint, so `scan_sets_with_key` marks them all metadata_only and the filter removes them. Each new-full notice or retry 'succeeds' with no restic call. The API shows status `ok` while the off-site copy gets older, until a new full is taken.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R111. The private-network check can be bypassed by DNS rebinding. `ensure_private` resolves the host name with `to_socket_addrs`, then restic resolves the same name again on its own. A DNS answer that changes between the two lookups (short TTL, or a hostile resolver on the tailnet/LAN) sends the encrypted repository traffic and the REST password to a public address. Fix: pass restic a URL with the IP that was checked (with a Host override or TLS SNI handled), or check the address restic actually connects to (for example through a pinned proxy or resolver).
+- 成果物: crates/server/src/offsite/restic.rs:478
+- 根拠: The repository URL is `rest:http://keep-node:8000/ashiato/`. The first lookup returns 100.64.x.x, so the check passes. restic's own lookup a moment later returns 203.0.113.5, and the upload with RESTIC_REST_PASSWORD goes outside the allowed network.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R112. New synchronous filesystem calls run on the async worker. `previous_full_fingerprint` uses `fs::read(dir.join("encryption.json"))`, the parent check at line 1529 uses `parent_dir.join("encryption.json").is_file()`, and `run_to` reads and writes the offsite status (line 1037). These paths can be on the user's chosen external drive. The module already moves such reads to `blocking` so an unresponsive drive does not stall the runtime (code.md R47). Fix: move these reads into the existing `blocking(...)` closures.
+- 成果物: crates/server/src/backup/run.rs:1702
+- 根拠: A chosen USB drive hangs, which is the case R47 covers. `write_set` blocks a tokio worker inside `fs::read`/`is_file` on that drive. HTTP handlers and other tasks that share the runtime stall until the I/O times out.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R113. Space checks for encrypted incremental rounds count the full database size as the staging estimate (`state_estimate = db`). When the sets are on the state drive, that amount is added to the set estimate. An incremental `pg_basebackup` writes only the changed blocks to staging, so this demands about one database size of free space every day, and incremental rounds fail with NoSpace where the same unencrypted round succeeds. Fix: for `SetKind::Incremental`, estimate the staging size from the previous incremental (as `estimate_bytes` does), not from the whole database.
+- 成果物: crates/server/src/backup/run.rs:1973
+- 根拠: The DB is 40 GB, the default place is on the state drive with 45 GB free, and encryption is on. The daily incremental needs about 1 GB, but `fits` compares 45 GB with `estimate + 40 GB` plus margin. The round fails with `no_space` every day while an unencrypted round would succeed.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R114. The ST31 part of the Windows install check cannot pass. `offsite-key new` makes a random key with `OffsiteKey::generate()` and has no test hook for it, then compares the confirmation from `ASHIATO_SETUP_TEST_KEY` against that key. The fixed test key `0123456789ABCDEFGHJKMNPQRSTVWXYZ` therefore never matches, and the command fails after 3 attempts. The replacement key `ZYXWVUTSRQPONMLKJHGFEDCBA9876543` contains U, O, L and I, which the Crockford alphabet in `OffsiteKey::parse` rejects. Fix: add a test-build hook that fixes the generated key (or read the printed key and type it back), and use only characters from the Crockford alphabet in the replacement key.
+- 成果物: tools/release/install-check.sh:1563
+- 根拠: `check_test_zip` runs `run_offsite_command key-new ... offsite-key new`. The installer prints a random key, `confirm_key` fails three times, it returns '鍵の打ち直しが 3 回一致しませんでした', and the script dies at 拠点外の命令が失敗: key-new. None of the ST31 Windows scenarios is ever exercised.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R115. Once status `encrypt_key_missing` is recorded, it is never cleared while the key stays missing, even after the user turns local encryption off. `Sender::new` keeps it whenever the previous status was `encrypt_key_missing` and `local_key` is None, without checking whether encryption is still requested. `run_to` only writes the status, never clears it. Fix: keep `encrypt_key_missing` only when `ASHIATO_BACKUP_ENCRYPT` is still on (pass `local_encryption_requested` into SenderConfig); otherwise fall back to `configuration_status()`.
+- 成果物: crates/server/src/offsite/sender.rs:127
+- 根拠: The key becomes unreadable with encryption on, so the status becomes `encrypt_key_missing`. The user runs `backup-encrypt off`, which restarts the server. `Sender::new` sees the previous `encrypt_key_missing` and no local key, writes it again, and the status API reports `encrypt_key_missing` on every boot even though no encryption is configured.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
