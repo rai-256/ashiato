@@ -21,10 +21,13 @@ design の（仮）:
 - D22（仮）. 控えを書けない・消せなければ、その要求全体を 500 にする（review/spec.md R20）
 - D23（仮）. 携帯が上限で捨てた記録の控えも、自動では消さない（整合の確認 K1・review/spec.md R23）
 - D24（仮）. 控えは書き出さず、読み出す API も足さない
-- D25（仮）. `追いついた` は秒まで比べ、作られた時刻が先の記録は判定できないにし、届いた時刻も 10 分以内を求める（review/code.md R1・R2）
 - D26（仮）. repair にも install と同じ署名ファイルの確かめを掛ける（review/code.md R11）
+- D27（仮）. この Story の間に出た画面の依存の勧告は、この Story の中で互換の範囲で上げる（review/code.md R35）
+- D28（仮）. 判定が `まだ` で位置の行が `先` の携帯も、手順書は消さずに時計を直して待たせる（review/code.md R44）
+- D29（仮）. 定期起動で何もしない場合は、PC の収集アプリの守り（D6）より先に終わる（review/code.md R38・R45）
 
 全 Task の ledger の `Ruling:`（逐語）:
+- 全 Task の ledger の `Ruling:`（逐語）:
 - Task 4: parked — F2・F15・F16・F17・F19・F20・F21・F22・F23（fix round 5 回で閉じない。指摘の本文は task-4-findings.md）— Ruling: 2026-12-14 本人が承認した (1')。判断は会話の AI の技術判断: 計画の Task の順の矛盾。Task 4 の検証（label-embed-check.sh の実地・CI の package-windows）が Task 7.1 の起動の守り（D6）を前提にしていた — 間違っていたときの費用: 持ち越した 9 件が final review / settle / Task 7 で拾われなければ、配る組み立ての署名の守りが欠けたまま merge gate に届く（CI の package-windows が赤なら merge gate が draft に戻す）
 - - Ruling: F15（label-embed-check.sh:82。署名した zip の実行ファイルと起こす実行ファイルが違い SHA-256 が合わない）→ final review が読み settle で直す — 台本の誤りで、Task 7 の守りに依らず直せる — 費用: 残れば CI の package-windows が赤のまま（merge gate が止める）
 - - Ruling: F20（label-embed-check.sh:87。配布物の置き場の zip を使い捨ての鍵の組み立てで上書きする）→ final review が読み settle で直す — 台本の誤りで、作業用の複製に対して行えば閉じる — 費用: 残れば上がる成果物（package-windows-release・release-package）が試験の鍵の実行ファイルに替わる。CI の赤では捕まらないので final review が見落とすと残る
@@ -39,7 +42,7 @@ design の（仮）:
 
 ## Task
 
-14 Task のうち、埋めた Task は 14 本。
+15 Task のうち、埋めた Task は 15 本。
 
 残した項目:
 - 15.1（人間の確認待ち（確認バッチが持つ））: 15.1 **止まった通知が読めるか**: 何も入っていない Windows Sandbox に試験の zip のサーバを入れた後、署名ファイルを外した PC の収集アプリを起こし、通知に版と「ラベルを一度も付けていない組み立てなので収集を始めません」と理由が出て、何をすればよいか（署名ファイルを zip と同じフォルダに置く）が読めるかを見る。続けて署名ファイルの無いサーバの zip のインストーラを走らせ、コンソールの文が読めるかを見る
@@ -100,17 +103,24 @@ design の（仮）:
 - 12.1 `tools/release/owner-migration-rehearsal.sh --self-test` → rc=0（PASS・head 326d61f）
 - 12.1 `bash -c 'f=.github/workflows/ci.yml; actionlint "$f" || docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 "$f"'` → rc=0（PASS・head 326d61f）
 - 12.1 `bash -c 'grep -q "owner-migration-windows:" .github/workflows/ci.yml && grep -q "owner-migration-rehearsal.sh --list" .github/workflows/ci.yml'` → rc=0（PASS・head 326d61f）
-- 13.1 `scripts/quiet-run emu -- tools/android-st64-reinstall.sh` → rc=0（PASS・head ec8d03f）
-- 13.1 `tools/android-st64-reinstall.sh --self-test` → rc=0（PASS・head a176497）
-- 13.1 `bash -c 'grep -q "android-st64-reinstall.sh" .github/workflows/ci.yml'` → rc=0（PASS・head a176497）
-- 14.1 `python3 scripts/check_scenarios.py . st64-unlabeled-guard-and-owner-migration` → rc=0（PASS・head 8c20c77）
-- 14.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && scripts/quiet-run all -- cargo test --workspace'` → rc=0（PASS・head 8c20c77）
-- 14.1 `bash -c 'tools/check-offsite.sh && tools/check-updater-deps.sh && tools/check-contract-version.sh && tools/check-licenses.sh && tools/check-secrets.sh && tools/check-no-time-server.sh && tools/check-migrations.sh'` → rc=0（PASS・head 8c20c77）
+- 13.1 `scripts/quiet-run emu -- tools/android-st64-reinstall.sh` → rc=0（PASS・head 6e6c1fc）
+- 13.1 `tools/android-st64-reinstall.sh --self-test` → rc=0（PASS・head 6e6c1fc）
+- 13.1 `bash -c 'grep -q "android-st64-reinstall.sh" .github/workflows/ci.yml'` → rc=0（PASS・head 6e6c1fc）
+- 14.1 `python3 scripts/check_scenarios.py . st64-unlabeled-guard-and-owner-migration` → rc=0（PASS・head 6e6c1fc）
+- 14.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && scripts/quiet-run all -- cargo test --workspace'` → rc=0（PASS・head 6e6c1fc）
+- 14.1 `bash -c 'tools/check-offsite.sh && tools/check-updater-deps.sh && tools/check-contract-version.sh && tools/check-licenses.sh && tools/check-secrets.sh && tools/check-no-time-server.sh && tools/check-migrations.sh'` → rc=0（PASS・head 6e6c1fc）
+- 16.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st64_last_received_ && test "$(cargo test -p ashiato-server st64_last_received_ -- --list 2>/dev/null | grep -c ": test$")" -ge 21'` → rc=0（PASS・head b2bd0f1）
+- 16.1 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cargo clippy -p ashiato-server --all-targets -- -D warnings'` → rc=0（PASS・head b2bd0f1）
+- 16.2 `tools/check-owner-migration-doc.sh` → rc=0（PASS・head b2bd0f1）
+- 16.2 `tools/check-owner-migration-doc.sh --self-test` → rc=0（PASS・head b2bd0f1）
+- 16.2 `bash -c 'out=$(tools/check-owner-migration-doc.sh 2>&1); grep -qxF "== Scenario: 手順書の携帯の段は、判定できないときは消さずに、時計を直して起動し直してから待つ" <<<"$out"'` → rc=0（PASS・head b2bd0f1）
+- 16.3 `python3 scripts/check_scenarios.py . st64-unlabeled-guard-and-owner-migration` → rc=0（PASS・head b2bd0f1）
+- 16.3 `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && scripts/quiet-run all -- cargo test --workspace'` → rc=0（PASS・head b2bd0f1）
 
 ## レビュー（`review/code.md`）
 
-- 指摘 29 件（fixed 26・rejected 3）
-- 処置の re-review: 3 回。最後の判定が NOT ADDRESSED のもの: なし
+- 指摘 49 件（escalated 1・fixed 43・rejected 5）
+- 処置の re-review: 7 回。最後の判定が NOT ADDRESSED のもの: なし
 
 ## 未処置の申し送り
 
