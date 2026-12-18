@@ -1,0 +1,12 @@
+{
+ "tool": "yomiyasu",
+ "version": "2.4.0",
+ "source": "prose.final.md",
+ "fields": 62,
+ "applied": [
+  "points[verify.2].text"
+ ],
+ "kept": [],
+ "missing": [],
+ "unknown": []
+}
