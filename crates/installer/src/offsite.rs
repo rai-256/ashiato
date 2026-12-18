@@ -191,26 +191,41 @@ pub fn local_fingerprint(key: &OffsiteKey) -> String {
     format!("{:x}", Sha256::digest(local_key(key)))[..8].to_owned()
 }
 
-/// `offsite-key enter` で打ち込んだ紙の鍵を渡してよいか（review R76）。`stored` はサーバの `offsite\key.json` の指紋、
-/// `sets` は拠点内の暗号化した組の印の指紋。サーバが鍵を持っていれば同じ鍵だけを入れ直せる（違う鍵へ替えるのは
-/// `new --replace`。保管庫の鍵が替わるので新しい保管庫にする。P8）。サーバの鍵の控えが無ければ（入れ直し・repair の後）、
-/// 暗号化した組があるならその鍵のどれかと合う紙だけを受ける（取り違えた紙で組を読めなくしない）。
+/// `offsite-key enter` で打ち込んだ紙の鍵を受けてよいか（Q20・design D25 の 1.〜4.・D28）。
+/// `stored` はサーバの `offsite\key.json` の指紋、`sets` は読めた拠点内の暗号化した組の印の指紋、
+/// `chosen_unseen` は設定に選んだ置き場があるのに見えない（外付けがつながっていない）こと。
+/// 断るなら `Err(理由)`。受けるなら `Ok(端末へ示す文)`（示すことが無ければ空）。
+/// 1. 組の指紋を読めて組があれば、どれかと合う紙だけを受ける（控えの有無に依らない。取り違えた紙で組を読めなくしない）。
+/// 2. 選んだ置き場が見えなければ、組の指紋を全部は確かめられないので、指紋を示して受ける。
+/// 3. 組が無ければ受ける。4. 控えと違う紙も断らない（サーバが控えを替える。保管庫は替えない）。違いは D28 の文で示す。
 pub fn enter_allowed(
     stored: Option<&str>,
     sets: &std::collections::BTreeSet<String>,
+    chosen_unseen: bool,
     key: &OffsiteKey,
-) -> Result<(), String> {
-    match stored {
-        Some(stored) if stored != key.fingerprint() => Err(format!(
-            "打ち込んだ鍵（指紋 {}）はサーバの鍵（指紋 {stored}）と違います。鍵を替えるときは offsite-key new --replace <場所> を使ってください",
-            key.fingerprint()
-        )),
-        Some(_) => Ok(()),
-        None if !sets.is_empty() && !sets.contains(&local_fingerprint(key)) => Err(
-            "打ち込んだ鍵は、拠点内の暗号化した組のどの鍵とも合いません。紙を確かめてください".into(),
-        ),
-        None => Ok(()),
+) -> Result<String, String> {
+    let entered = key.fingerprint();
+    let mut notice = Vec::new();
+    let matches_a_set = sets.contains(&local_fingerprint(key));
+    if !sets.is_empty() && !matches_a_set && !chosen_unseen {
+        return Err(
+            "打ち込んだ鍵は、拠点内の暗号化した組のどの鍵とも合いません。紙を確かめてください"
+                .into(),
+        );
     }
+    if chosen_unseen && !matches_a_set {
+        notice.push(format!(
+            "選んだ置き場が見えないため、打ち込んだ鍵（指紋 {entered}）が拠点内の暗号化した組の鍵と合うかを確かめられませんでした。置き場をつないだ後に確かめてください"
+        ));
+    }
+    if let Some(stored) = stored.filter(|stored| *stored != entered) {
+        notice.push(format!(
+            "サーバが控えていた鍵の指紋は {stored}、打ち込んだ鍵の指紋は {entered} で、違います。サーバは控えを打ち込んだ鍵の指紋に替えます。\
+             保管庫の鍵と違う紙なら、拠点外の送りは repo_mismatch で止まります（保管庫は作り直しません）。\
+             正しい紙を offsite-key enter で入れ直せば、元の保管庫へ送りが戻ります"
+        ));
+    }
+    Ok(notice.join("\n"))
 }
 
 pub fn key_creation_allowed(interactive: bool, test_key_present: bool) -> bool {
@@ -629,9 +644,15 @@ mod tests {
         let key = OffsiteKey::parse("0123456789ABCDEFGHJKMNPQRSTVWXYZ").unwrap();
         let sets = std::collections::BTreeSet::from([local_fingerprint(&key)]);
         // サーバが同じ鍵を持つ（install-check の Q17 の手順）・鍵を失った（encrypt_key_missing）のどちらでも通す
-        assert_eq!(enter_allowed(Some("28f0d853"), &sets, &key), Ok(()));
-        assert_eq!(enter_allowed(None, &sets, &key), Ok(()));
-        assert_eq!(enter_allowed(None, &Default::default(), &key), Ok(()));
+        assert_eq!(
+            enter_allowed(Some("28f0d853"), &sets, false, &key),
+            Ok(String::new())
+        );
+        assert_eq!(enter_allowed(None, &sets, false, &key), Ok(String::new()));
+        assert_eq!(
+            enter_allowed(None, &Default::default(), false, &key),
+            Ok(String::new())
+        );
     }
 
     // `--replace` で新しい保管先を設定に書けなければ、平文の鍵の引き継ぎを残さない（review R92）
@@ -659,18 +680,84 @@ mod tests {
         );
     }
 
+    const KEY_A: &str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    const KEY_B: &str = "ZYXWVTSRQPNMKJHGFEDCBA9876543210";
+
+    // Scenario: サーバの控えと違う紙でも受け、2 つの指紋と戻し方を示す
     #[test]
-    fn st31_key_enter_rejects_a_key_that_does_not_match() {
-        let key = OffsiteKey::parse("0123456789ABCDEFGHJKMNPQRSTVWXYZ").unwrap();
-        let other = OffsiteKey::parse("ZYXWVTSRQPNMKJHGFEDCBA9876543210").unwrap();
-        let sets = std::collections::BTreeSet::from([local_fingerprint(&key)]);
-        let refused = enter_allowed(Some("28f0d853"), &sets, &other).unwrap_err();
-        assert!(refused.contains("--replace"), "{refused}");
-        assert!(enter_allowed(None, &sets, &other).is_err());
-        // 鍵を替えた後に新旧の組が混ざっていても、どちらかの鍵なら通す
+    fn st31_key_enter_accepts_a_paper_that_differs_from_the_stored_copy_and_shows_both() {
+        let other = OffsiteKey::parse(KEY_B).unwrap();
+        let notice = enter_allowed(Some("28f0d853"), &Default::default(), false, &other).unwrap();
+        assert!(notice.contains("28f0d853"), "{notice}");
+        assert!(notice.contains(&other.fingerprint()), "{notice}");
+        assert!(notice.contains("repo_mismatch"), "{notice}");
+        assert!(notice.contains("offsite-key enter"), "{notice}");
+        assert!(!notice.contains("--replace"), "{notice}");
+        // 同じ紙・控えが無いときは示さない
+        let key = OffsiteKey::parse(KEY_A).unwrap();
+        assert_eq!(
+            enter_allowed(Some("28f0d853"), &Default::default(), false, &key),
+            Ok(String::new())
+        );
+        assert_eq!(
+            enter_allowed(None, &Default::default(), false, &other),
+            Ok(String::new())
+        );
+    }
+
+    // Scenario: 組の指紋を読めるときは、控えと違ってもどれかの組と合う紙を受ける
+    #[test]
+    fn st31_key_enter_accepts_a_paper_matching_any_set_even_when_it_differs_from_the_copy() {
+        let (key, other) = (
+            OffsiteKey::parse(KEY_A).unwrap(),
+            OffsiteKey::parse(KEY_B).unwrap(),
+        );
         let both =
             std::collections::BTreeSet::from([local_fingerprint(&key), local_fingerprint(&other)]);
-        assert_eq!(enter_allowed(None, &both, &other), Ok(()));
+        let notice = enter_allowed(Some("28f0d853"), &both, false, &other).unwrap();
+        assert!(notice.contains("repo_mismatch"), "{notice}");
+        let only = std::collections::BTreeSet::from([local_fingerprint(&other)]);
+        assert!(enter_allowed(Some("28f0d853"), &only, false, &other).is_ok());
+    }
+
+    // Scenario: 組の指紋を読めて、どの組とも合わない紙は、控えがあっても無くても断る
+    #[test]
+    fn st31_key_enter_rejects_a_paper_matching_no_set_with_or_without_a_copy() {
+        let (key, other) = (
+            OffsiteKey::parse(KEY_A).unwrap(),
+            OffsiteKey::parse(KEY_B).unwrap(),
+        );
+        let sets = std::collections::BTreeSet::from([local_fingerprint(&key)]);
+        assert!(enter_allowed(Some("28f0d853"), &sets, false, &other).is_err());
+        assert!(enter_allowed(Some(&other.fingerprint()), &sets, false, &other).is_err());
+        assert!(enter_allowed(None, &sets, false, &other).is_err());
+    }
+
+    // Scenario: 選んだ置き場が見えないときは、既定の置き場に合わない組があっても指紋を示して受ける
+    #[test]
+    fn st31_key_enter_accepts_with_fingerprint_when_the_chosen_folder_is_unseen() {
+        let (key, other) = (
+            OffsiteKey::parse(KEY_A).unwrap(),
+            OffsiteKey::parse(KEY_B).unwrap(),
+        );
+        // 既定の置き場の組の指紋は打ち込んだ紙と合わない
+        let sets = std::collections::BTreeSet::from([local_fingerprint(&key)]);
+        for stored in [None, Some("28f0d853")] {
+            let notice = enter_allowed(stored, &sets, true, &other).unwrap();
+            assert!(notice.contains(&other.fingerprint()), "{notice}");
+            assert!(notice.contains("確かめられませんでした"), "{notice}");
+        }
+        assert!(enter_allowed(None, &Default::default(), true, &other)
+            .unwrap()
+            .contains("確かめられませんでした"));
+    }
+
+    #[test]
+    fn st31_key_enter_does_not_warn_when_a_visible_set_matches_though_the_chosen_folder_is_unseen()
+    {
+        let key = OffsiteKey::parse(KEY_A).unwrap();
+        let sets = std::collections::BTreeSet::from([local_fingerprint(&key)]);
+        assert_eq!(enter_allowed(None, &sets, true, &key), Ok(String::new()));
     }
 
     #[test]

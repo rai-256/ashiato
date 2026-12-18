@@ -3799,14 +3799,22 @@ fn offsite_key_command(layout: &layout::Layout, refs: &[&str], trace: bool) -> R
         let mut sets = std::collections::BTreeSet::new();
         offsite::encrypted_set_fingerprints(Path::new(layout.backup_sets_dir), &mut sets)?;
         let settings = read_settings(&commands::settings_path(layout))?;
+        let mut chosen_unseen = false;
         if let Some(folder) = settings
             .get(backup_dir::CHOSEN_DIR_KEY)
             .and_then(serde_json::Value::as_str)
         {
             let chosen = backup_dir::chosen_sets_dir(layout, folder);
-            offsite::encrypted_set_fingerprints(Path::new(&chosen), &mut sets)?;
+            if Path::new(&chosen).is_dir() {
+                offsite::encrypted_set_fingerprints(Path::new(&chosen), &mut sets)?;
+            } else {
+                chosen_unseen = true;
+            }
         }
-        offsite::enter_allowed(stored.as_deref(), &sets, &entered)?;
+        let notice = offsite::enter_allowed(stored.as_deref(), &sets, chosen_unseen, &entered)?;
+        for line in notice.lines() {
+            terminal_line(line, true);
+        }
         entered
     } else {
         ashiato_setup::OffsiteKey::generate()
