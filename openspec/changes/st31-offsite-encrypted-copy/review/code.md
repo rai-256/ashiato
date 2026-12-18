@@ -1979,3 +1979,134 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 提案: 1 つ目は `!after.is_empty()` も assert する（件が残る fixture にする）。2 つ目は直すか、理由を付けて rejected
 - 処置: fixed 8.1
 - 判定: ADDRESSED（re-review 9 @148ae41f921728bdea0f250f769f970805629514）
+
+
+## code-verify（6 回目 @4f3f9c345）
+
+前回（5 回目）の後に入ったもの（Task 16（Q20）と R86〜R103 の直し）を中心に、全体の検証コマンドもいまの木で走らせ直した。rest-server は本文どおり `tools/st31-offsite-env.sh up` / `down` で起こして消し、走りは 1 本ずつ順に回した。
+
+## 申告（6 回目）
+
+- 申告: **28/29**。`[x]` は 1.1〜11.1・13.1・14.1・15.1・15.2・16.1・16.2 の 28 件、`[ ]` は 12.1（物理）の 1 件。`evidence.jsonl` では 28 件すべての最後の記録が PASS
+  - いまの HEAD の近くで取ったのは 16.1（`47868eb12`）と 16.2（`c871b863f`）だけ。11.1 は `4bff1fba0`（12-12）、そのほかも R89〜R103 の直しより前の commit
+- 走らせた検証コマンド: 各 Task の本文のとおり。本文と違う形で走らせたものは下の表に書いた
+
+## 実測（6 回目）
+
+| 項目 | 検証コマンドの rc（実測） | 主張と実体 | 指摘 |
+|---|---|---|---|
+| 1.1 | `restic.sh --self-test` 0 | 一致 | — |
+| 1.2 | `st31-offsite-env.sh --self-test` 0 | 一致 | — |
+| 1.3 | `check-vulns.sh --self-test` 0、`check-licenses.sh` 0 | 一致 | — |
+| 2.1・3.1・5.1・5.2・6.1・7.1・8.1・9.1・14.1・15.1 | 本文の形では個別に走らせていない。server の `st31_` は 16.2 の `cargo test -p ashiato-server st31_`（rest-server つき）で代えた: 2 回走らせて 2 回とも 158 passed。6.1・14.1・15.1 の `st30_`（256 本）は `st31_` に入らないので、11.1 の workspace の走り（server の lib 3013 passed。落ちた 1 本は `st31_key_reenter_…`）で代えた。本数は下の手 5 のとおり、どれも下限以上。9.1 の `check-openapi.sh` 0・`check-log-private.sh` 0 | 一致 | — |
+| 6.2 | `cargo test -p ashiato-setup st31_` 0 に含まれる（`st31_decrypt_` 2 本・下限 2） | 一致 | — |
+| 2.2 | `check-offsite.sh` 0、`--self-test` 0 | 一致 | — |
+| 4.1〜4.4・16.1 | `cargo test -p ashiato-setup st31_` 0（30 本）、`st31_key_enter_` 7 本（下限 7）。`cargo test -p ashiato-setup` 全体も 0（206 + 25） | 16.1 (b)（`main.rs` の配線）を守る試験が無い | R104 |
+| 10.1・10.2・13.1 | `install-check.sh --self-test` 0、`--check-coverage` 0（122 Scenario）、13.1 の `ci.yml` の grep 0 | Windows の通しは未実測（下の注） | — |
+| 10.3・10.4・15.2 | grep 0、`check_chain.py` 0 | 一致 | — |
+| 11.1 | `check_scenarios.py` 0。**`cargo test --workspace`（rest-server つき）は rc=101**（3013 passed・1 failed）。`cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings` 0 | **不一致** | R105 |
+| 16.2 | 本文の 1 本目 0（158 passed、`st31_key_reenter_` 1 本・下限 1）、`check_scenarios.py` 0、server の Windows 向けの clippy 0 | `st31_` の 2 回は通ったが、この試験は 9 回のうち 2 回落ちた | R105・R108 |
+
+**検証コマンドの rc は 27/28 が申告と一致した。不一致は 11.1 の 1 件で、Task 16.2 で足した試験が workspace 全体の走りで落ちた（R105。原因は未確定）。** Scenario の主張まで見ると、Task 16.1 の配線に試験が無い（R104）。捏造も空の試験も無い。
+
+注（Windows の通し）: PR #529 は draft。HEAD `4f3f9c345` は origin より 8 commit 先にあり、HEAD の run は無い。最後の run は `50083128447`（`29f66c132`）と `50066554480`（`1553f440c`）で、どちらも `install-windows` が落ちている。落ちたのは「ST31 の Windows rest-server を起こす」段で、1 秒で rc=1（`install-check.sh` まで届いていない）。この段は未 push の `42949fa61` で直してある（zip の中の `rest-server_0.14.0_windows_amd64/` を `unzip -j` で捨てる・htpasswd を `{SHA}` の行で作る）。zip の中身と指紋（`98e31e33…`。lock と一致）は手元で確かめたが、直した段は CI でまだ走っていない。`vulns` は、CI の run では `proc-macro-error2 2.0.1`（RUSTSEC-2026-0173。ST31 が足した `age` → `i18n-embed-fl` から入る。`cargo tree -i proc-macro-error2`）の行の後に落ちていた（`127.0.0.1:9` の行は自己検査の出力）。いまの木で `tools/check-vulns.sh` を走らせると rc=1 で、挙がったのは npm の `minimatch 10.2.6`・`vite 7.3.7` だけ。`proc-macro-error2` は挙がらなかった。ST31 は `web/` に触れていない（`git diff origin/main --stat -- web/` は空）ので、ST31 の指摘にはしない
+
+## R104. Task 16.1 (b) の `main.rs` の配線を守る試験が無い。選んだ置き場が見えないことの見分けを消しても、合わない紙を断る判定を握りつぶして引き継ぎを置いても、installer の試験は全部通る
+- 成果物: crates/installer/src/main.rs:3793〜3818 / crates/installer/src/offsite.rs:686〜760 / tools/release/install-check.sh:1571
+- 根拠:
+  - **壊して走らせた**（作業ツリーで一時に変え、戻した。前後の `git status --porcelain` と `git diff` は同じ）
+    - B2: `main.rs:3811` の `chosen_unseen = true;` を消し、選んだ置き場が見えなくても「見えない」と渡さないようにした。`cargo test -p ashiato-setup` は rc=0（206 + 25 passed）
+    - B3: `main.rs:3814` の `enter_allowed(…)?` を `.unwrap_or_default()` にし、断る判定を無視して引き継ぎを置くようにした。`cargo test -p ashiato-setup` は rc=0（206 + 25 passed）
+    - 比べ: 純粋な関数を壊すと落ちる。B1（控えと違う紙を断る）は 3 本、B7（合わない紙を断る分岐を消す）は 1 本、B8（`&& !chosen_unseen` を外す）は 1 本が落ちた
+  - **階層の違い。** Scenario「選んだ置き場が見えないときは、既定の置き場に合わない組があっても指紋を示して受ける」の GIVEN は「置き場のフォルダが無く」。「組の指紋を読めて、どの組とも合わない紙は、控えがあっても無くても断る」の THEN は「rc≠0・`settings\offsite-key.handoff` は無く・`offsite\key.json` は前と同じ」。印の先（`offsite.rs:736`・`:723`）は、`chosen_unseen` を引数で直に渡した `enter_allowed` の Ok / Err しか見ていない。フォルダが無いことを見分けるのも、断ったときに引き継ぎを置かないのも `main.rs` で、そこを通る試験は無い
+  - Windows の通しも拾わない。`install-check.sh` の `offsite-key enter` は 1571 行の 1 か所だけで、作った鍵と同じ紙を打つ。控えと違う紙・合わない紙・選んだ置き場が見えない、のどれも通さない
+  - 手 4 の面: Q20 の「外付けが外れていても鍵を入れ直せる」（退けた案は「つなぐまで入れさせない」）は、B2 で退けた案の振る舞いに戻しても落ちる試験が無い
+- kind: technical
+- 提案: `main.rs` の「控えの指紋を読む → 既定と選んだ置き場から組の指紋を集める → 見えないかを見分ける → `enter_allowed`」を、`Layout` と設定を受ける関数に出し、TempDir で「選んだ置き場のフォルダが無い」「合わない紙では引き継ぎを置かない」を試す。または `install-check.sh` に、控えと違う紙と合わない紙の 2 手順を足す
+
+## R105. 11.1 の `cargo test --workspace` が rc=101。Task 16.2 で足した `st31_key_reenter_wrong_paper_stops_sending_and_the_right_paper_restores_it` が落ちる。9 回走らせて 2 回落ち、落ち方は 2 通りだった
+- 成果物: crates/server/src/st31_offsite_tests.rs:179〜190・429〜475
+- 根拠:
+  - **1 回目の落ち（workspace の走り）。** 11.1 の本文どおり（`up` → `scripts/quiet-run ct -- cargo test --workspace` → `down`）に走らせた。rc=101、`test result: FAILED. 3013 passed; 1 failed; 4 ignored`（server の lib、1884 秒）。失敗は `st31_offsite_tests.rs:183` の `入れ直した後の送り が来ない`（3 段目の実時間 120 秒の待ちを越えた）。全文は `.superpowers/sdd/logs/20261218-100144-ws.log`
+  - **2 回目の落ち（CPU を 1 つに絞った走り）。** 試験に一時的に 3 段目の時間と状態の出力を足し、`taskset -c 0 cargo test -p ashiato-server --lib st31_key_reenter_` を 3 回走らせた（試験のファイルは後で戻した）
+    - 1 回目と 3 回目は通った。3 段目は 13.0 秒・18.5 秒で、その時のスナップショットは 2 つ
+    - 2 回目は、3 段目の送りの直後のスナップショットが **5 つ**（ほかの 2 回は 2 つ）で、`test result: FAILED`（`finished in 1361.22s`）。失敗の文は出力の絞り込みで見ていない。その直後の行 `assert_eq!(w.snapshot_count(), snapshots + 1)` が落ちたと読んでいる
+    - 終わるまでの 1361 秒のほとんどは、裏に残った restic の `forget <id> <id>` の子を待つ時間だった（R108）
+  - 通った走り: 同じ木でこの試験だけを 3 回（43.5・36.8・35.8 秒）、`cargo test -p ashiato-server st31_` を 2 回（どちらも 158 passed）
+  - 試験を足したのは `47868eb12` で、origin に上がっている最後の commit（`29f66c132`）より後にある。CI の rust の job（workspace 全体）では、まだ 1 度も走っていない
+  - **原因は確定していない。** 時間切れ、送りと区切りの片付けの順序、restic が止まること（R108）のどれかは分けていない
+- kind: technical
+- 提案: 試験の失敗の文に状態（`status.json` の `status`・`last_sent`・`sending`、スナップショットの id とタグ）を出し、3 段目で何が起きているかを分ける。3 段目に、前の段の試し直しの送りと新しい完全の送りが重なっていないかを見る。11.1 の証跡はいまの木で取り直す
+
+## R106. spec の「選んだ置き場が見えないときは…確かめられなかったことを示す」と、実装の示し方が字面で違う。見える組と合う紙では何も示さない
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/specs/distribution/spec.md:11 / crates/installer/src/offsite.rs:216〜220・755〜760
+- 根拠: spec distribution:11 は「WHEN 設定に選んだ置き場があり、その置き場が見えない…ので組の指紋を読めない THE SYSTEM SHALL …打ち込んだ紙の指紋と『組の鍵と合うかを確かめられなかった』ことを示す」で、見える組と合うときの除外を書いていない。実装は `chosen_unseen && !matches_a_set` のときだけ示し、`st31_key_enter_does_not_warn_when_a_visible_set_matches_though_the_chosen_folder_is_unseen`（`offsite.rs:755`）がこの除外を固定している。試験は `cargo test -p ashiato-setup st31_key_enter_` で通ることを確かめた（7 passed）。見える組と合う紙は少なくとも 1 つの組を開けるので、失うものは無い。design D25 の 2. も「既定の置き場に合わない組があっても」と書き、合うときの除外は書いていない
+- kind: technical
+- 提案: spec の 11 行目と D25 の 2. に「見えている組のどれかと合うときは示さない」を足すか、実装を spec の字面に合わせる。どちらでもよい（Minor）
+
+## R107. Q20 で取り違えた紙に気づく道は状態の `repo_mismatch` だが、`docs/install.md` と `docs/backup-restore.md` に、`repo_mismatch` が出たときに何をするか（正しい紙を `offsite-key enter` で入れ直す）が無い
+- 成果物: docs/install.md:138 / docs/backup-restore.md
+- 根拠: `grep -n 'repo_mismatch' docs/install.md docs/backup-restore.md` は 0 件。`grep -n '取り違え\|offsite-key enter'` は `install.md:138` の 1 件で、入れ直しの手順だけを書き、`repo_mismatch` と結んでいない。design D25 は「違う紙が入っている間、送りは…`repo_mismatch` で `failing` になり、状態の API とログに出る（Q10 の気づく道）。正しい紙を `enter` し直せば…戻る」。`enter` のときの文（D28）は端末に 1 度出るだけで、後で状態の API を見た本人が `repo_mismatch` から戻し方へ辿る文書は無い。`repo_missing` は `docs/install.md:142` に確かめ方がある（grep で確かめた）
+- kind: daily
+- 提案: `docs/install.md` の `repo_missing` の確かめ方の隣に、`repo_mismatch` の確かめ方（紙の指紋と `offsite\key.json` の指紋を比べ、違えば正しい紙で `offsite-key enter`。保管庫は作り直さない）を 1 段足す
+
+## R108. サーバが起こす restic には時間の上限が無い。止まった restic の `forget` が、保管庫の排他ロックを持ったまま 23 分動かずに残るのを観測した。本番で同じことが起きると、送りの仕事は失敗も記録せずに止まり続ける
+- 成果物: crates/server/src/offsite/restic.rs:122〜178・467〜472 / crates/server/src/offsite/sender.rs:472〜474
+- 根拠:
+  - **観測。** R105 の 2 回目の落ちの走りで、試験のプロセスの子に `restic -r rest:http://127.0.0.1:19462/ashiato/reenter-2876290-0 --cache-dir …/state/offsite/cache --json forget b2deabc4… baec79a3…` が 10:58 から残った
+    - 11:10 と 11:17 に見ると、状態は `S (sleeping)`、スレッドの待ちは `futex_wait_queue` ×5 と `do_epoll_wait`
+    - restic の fd にソケットは無く、rest-server（19462 番）への接続も無かった
+    - 保管庫の `locks/` にはロックが 1 つあり、更新の時刻は 11:08（restic が 5 分ごとに更新する）。外す 2 つのスナップショットのファイル（`b2deabc4…`・`baec79a3…`）は、保管庫に残っていた
+    - 11:20:41 にこの restic だけを止めると、試験のプロセスはすぐ終わった
+  - **上限が無いこと。** `restic.rs:132〜178` の `output_until` は、子が終わるか、停止の知らせ（`stopped()`）が来るまで 50 ms ごとに待つだけで、時間の上限が無い。restic の引数に `--retry-lock` も無い（`grep -n 'retry-lock' crates/server/src/offsite/*.rs` は 0 件）
+  - **本番で起きたときの形（コードを読んだ推論。本番では観測していない）。** 送りの仕事が `forget_ids`（`sender.rs:474`）や保持の restic で止まると、その先の `persist_status` まで進まない
+    - `failing` も `last_failure` も書かれないので、Q10 の気づく道（状態の API の `failing`）に出ない
+    - 1 時間後の試し直しも、次の完全の送りも起きない（同じ仕事が止まったまま）
+    - 保管庫の排他ロックも持ち続ける
+    - 次のサービスの停止までこの形が続き、その間、拠点外の写しは黙って古くなる
+  - restic がなぜ止まったかは分けていない（strace が無い）。起きたのは試験の環境で、CPU を 1 つに絞った走りの 1 回だけ
+- kind: technical
+- 提案: restic の子に操作ごとの時間の上限を置き（送りは区切りの大きさと速さから、`forget`・`snapshots`・`check` は分の単位）、越えたら打ち切って失敗の種類（例: `send_failed`）として記録し、1 時間後の試し直しに乗せる。試験は、返事をしない偽の restic で上限を越えたときに `failing` になることを固定する
+
+## 手ごとの記録（6 回目）
+
+- 手 1: 新しい固定値は Task 16 の試験に 1 つ（`"28f0d853"` を控えの指紋として使う）。python の `hashlib` で計算し直して一致した
+  - `0123456789ABCDEFGHJKMNPQRSTVWXYZ` の指紋 = `28f0d853`。鍵 B（`ZYXWVTSRQPNMKJHGFEDCBA9876543210`）= `a26b34f2`（試験は `other.fingerprint()` で動的に求める）
+  - HKDF-SHA256（salt なし・info `ashiato-local-sets-v1`）の後の SHA-256 の先頭 = `e8822aff`（`hmac` で手で組んだ）。前回と同じ値
+- 手 2: 壊した 10 通り（どれも作業ツリーで一時に変え、戻した。最後に、前後の `git status --porcelain` と `git diff` が同じことを `cmp` で確かめた）
+  - Task 16.1（installer）
+    - B1（`offsite.rs:221` で控えと違う紙を断る）: `st31_key_enter_` の 3 本が落ちた
+    - B7（`offsite.rs:210` の合わない紙を断る分岐を消す）: `…_rejects_a_paper_matching_no_set_with_or_without_a_copy` が落ちた
+    - B8（`offsite.rs:210` の `&& !chosen_unseen` を外す。D25 の 2.）: `…_accepts_with_fingerprint_when_the_chosen_folder_is_unseen` が落ちた
+    - B2（`main.rs:3811` で見えないことを見分けない）: **落ちなかった**（R104）
+    - B3（`main.rs:3814` で断る判定を無視する）: **落ちなかった**（R104）
+  - Task 16.2（server。rest-server つき）
+    - B4（`sender.rs:363` の、保管庫の id を読めなかった回の枝で、控えの id を書き換える）: `st31_key_reenter_…` が `保管庫の控えが変わった` で落ちた
+  - 前回の後の直し（server は rest-server つきの `st31_` 全体、installer は `cargo test -p ashiato-setup`）
+    - B5（R102。`sender.rs:243` の停止の枝を無効にする）: `st31_send_stopped_by_service_stop_is_not_failing_and_resumes` が `停止を失敗として記録した` で落ちた（157 passed・1 failed）
+    - B6（R90。`run.rs` の送り手の `local_key` を、暗号化を入れている間だけの鍵に戻す）: `st31_local_enc_flow_sender_reads_encrypted_sets_after_turning_off` が `送り手が暗号化した完全を読めない` で落ちた（157 passed・1 failed）
+    - B9（R95。`decrypt_tree` の下の階層にも `top` を渡す）: `st31_decrypt_correct_paper_key_is_accepted` が落ちた
+    - B10（R88。前回落ちなかった B4 を当て直した。区切りを組のフォルダの中の `.part-N` に写して送る）: `st31_send_direct_does_not_copy_the_set_into_the_state_directory` が、`.part-0/db/backup_manifest` の行の違いで落ちた。R88 の直しは効いている
+- 手 3: `check_scenarios.py` は rc=0（`scenarios: OK`）。Task 16 の印 7 本を読んだ。サーバの 3 本（`st31_key_handoff_replaces_…`・`st31_key_reenter_…`）は Scenario の THEN を観測している（指紋・引き継ぎ・`server.json`・スナップショットの数・`repo_mismatch`・控えた id と URL・`ok`）。installer の 4 本は純粋な関数の階層で、`main.rs` の配線と rc・引き継ぎの有無を見ていない（R104）。字面のずれが 1 つ（R106）
+- 手 4: Q20 の決定
+  - 「控えと違う紙も受ける」: B1 で落ちる
+  - 「組の指紋を読めるときは合う紙だけ」: B7 で落ちる
+  - 「読めないときは指紋を示して受ける」: 純粋な関数は B8 で落ちる。`main.rs` の見分けは B2 で落ちない（R104）
+  - 「保管庫は替えない」: B4 で落ちる
+  - 「正しい紙で元の保管庫へ戻る」: `st31_key_reenter_` の後半が固定している
+  - D28（仮）の文の中身（両方の指紋・`repo_mismatch`・`offsite-key enter`・`--replace` を含まない）は `offsite.rs:690〜695` が固定している
+  - Q20 に新しい数値の決定は無い
+- 手 5: 上の表のとおり
+  - 件数の下限（tasks.md の `-ge N` を全部抜き出し、`-- --list` と突き合わせた）はどれも満たす。下限ちょうどは `st31_key_reenter_` 1・`st31_key_enter_` 7・`st31_decrypt_` 2・`st31_dest_` 10・`st31_lifecycle_` 2・`st31_repo_new_` 1
+  - `cargo test --test <名前>` 型の検証は、この change の tasks に無い
+- 手 6: 隙間（Q20 の周り）
+  - 選んだ置き場が「つながっているが `ashiato-backups\sets` がまだ無い」とき、`main.rs` は見えないと扱って合わない紙を受ける。`backup-dir` が選ぶときに組の置き場を作るので（`main.rs` の `prepare_backup_place`）、起きるのは本人が手で消したときだけ。受けた紙は正しい紙で入れ直せば戻り、失うものは無いので、指摘にしない
+  - 取り違えた紙の間に取った拠点内の組は、その紙の鍵で暗号化される。Q20 で本人が受け入れた（deep.md Q20）
+  - 状態で `repo_mismatch` に気づいた後の文書: R107
+  - 応答が返らない restic（時間の上限が無い）: R108
+- 手 7: 該当なし（`python3 scripts/plan_fix.py pending openspec/changes/st31-offsite-encrypted-copy` は `[]`、rc=0）
+
+## code-verify の結論
+- 結論: 申告と実測が不一致（3 件。R104・R105・R108。ほかに Minor の R106・R107）。検証コマンドは 27/28 がいまの木で rc=0 だった。残る 1 件は 11.1 の `cargo test --workspace` で rc=101。Task 16.2 で足した `st31_key_reenter_…` は、9 回のうち 2 回落ちた（workspace 1・単独 3・CPU を絞って 3・`st31_` 全体 2）（3 段目の待ちを越えた・スナップショットの数が合わない）。原因は確定していない（R105）。R104 は、Task 16.1 (b) の `main.rs` の配線（選んだ置き場が見えないことの見分け・合わない紙では引き継ぎを置かない）を壊しても、installer の試験が全部通ること。R108 は、サーバの restic に時間の上限が無いこと。止まった restic の `forget` が、ロックを持ったまま 23 分残るのを観測した。R86〜R103 の直しのうち、R88・R90・R95・R102 は壊すと試験が落ちた
+- 確かめた範囲: 28 件の検証コマンドの走らせ直し（11.1 の `cargo test --workspace` と、16.2 の `st31_` 全体を 2 回。どれも rest-server の `up` / `down` つき。2.1〜15.1 の server の試験は `st31_` と workspace の走りで代えた）。`st31_key_reenter_` を単独で 6 回（うち 3 回は CPU を 1 つに絞り、状態の出力を一時的に足した）、止まった restic の状態・fd・ロックの観測、`tools/check-vulns.sh` と `cargo tree -i proc-macro-error2`、workspace の Windows 向けの clippy、件数の下限の全部、鍵の固定値の python での計算し直し、壊した 10 通り（Task 16 の 6・R88/R90/R95/R102 の 4）、`check_scenarios.py`、文書の grep、`plan_fix.py pending`、`gh pr list` / `gh run list` と最後の 2 つの run の失敗のログ、rest-server の Windows の zip の指紋と中身
+- 見ていない範囲: Windows の実機と CI の `install-windows`（HEAD の run が無い。最後の 2 つの run は rest-server を起こす段で落ち、その直しの `42949fa61` は未 push で、CI ではまだ走っていない）、R105・R108 の原因の切り分け（workspace 全体を走らせ直しておらず、restic が止まった理由は strace が無く見ていない）、R86・R87・R89・R91〜R94・R96〜R101・R103 の直しの壊し、本人の機器と Tailscale（12.1）
