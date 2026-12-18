@@ -57,6 +57,8 @@ usage() { echo "使い方: $0 <正式旧> <正式新> [<開発旧> <開発新> [
 # Scenario: 更新が通ると、前の回に残した落ちた DB を消す
 # Scenario: 大きい版の違う PostgreSQL を持つ配布物では、何も替えずに止まる
 # Scenario: サーバの切った更新の確認は、更新でも戻しでも切ったまま
+# Scenario: 前の版が付けた更新係の読みは、版を上げる更新で消える
+# Scenario: 前の版が付けた更新係の読みは、同じ版の走らせ直しで消える
 scenario_names=(
   '新しい版のインストーラで走らせると、移行を当てて新しい版のサーバが起きる'
   '更新の移行の間、サーバは待ち受けない'
@@ -92,6 +94,8 @@ scenario_names=(
   '更新が通ると、前の回に残した落ちた DB を消す'
   '大きい版の違う PostgreSQL を持つ配布物では、何も替えずに止まる'
   'サーバの切った更新の確認は、更新でも戻しでも切ったまま'
+  '前の版が付けた更新係の読みは、版を上げる更新で消える'
+  '前の版が付けた更新係の読みは、同じ版の走らせ直しで消える'
 )
 
 list_scenarios() { printf '%s\n' "${scenario_names[@]}"; }
@@ -123,9 +127,12 @@ assert_update_acl() {
   local acl="$1" line principal permissions admins=0 system=0 server_read=0 db_read=0
   while IFS= read -r line; do
     line="${line%$'\r'}"
-    [[ "$line" == *:* ]] || continue
-    principal="${line%%:*}"; permissions="${line#*:}"
+    # 主体と権限は「:(」で分ける。icacls の 1 行目は「<場所> <主体>:(…)」で、場所の「C:」で切ると主体を取りこぼす（CH44 review R11）
+    [[ "$line" == *:\(* ]] || continue
+    principal="${line%%:(*}"; permissions="${line#"$principal":}"
     principal="${principal##+([[:space:]])}"; principal="${principal%%+([[:space:]])}"
+    # 1 行目の頭の場所（ドライブから始まる空白の無い字面。バックスラッシュ 1 つでも 2 つでも）を外す
+    if [[ "$principal" =~ ^[A-Za-z]:[\\/][^[:space:]]*[[:space:]]+(.+)$ ]]; then principal="${BASH_REMATCH[1]}"; fi
     if [[ "$principal" =~ (^|\\)Administrators$ ]]; then
       grep -Eq "$write_rights" <<<"$permissions" || die 'Administrators に書き権限が無い'
       admins=1
@@ -353,6 +360,13 @@ owner_sql() {
   PGPASSFILE=NUL MSYS2_ARG_CONV_EXCL='*' 'C:/Program Files/ashiato/pgsql/bin/psql.exe' -X -A -t -q -w -v ON_ERROR_STOP=1 -d "$url" -c "$1" | tr -d '\r'
 }
 
+# 前の版が付けた更新係の読み（更新の置き場への項目）を、前準備で付けてから走らせる場面（CH44 D3）
+scenario_stale_updater_grant() {
+  case "$1" in
+    '前の版が付けた更新係の読みは、版を上げる更新で消える'|'前の版が付けた更新係の読みは、同じ版の走らせ直しで消える') return 0 ;;
+    *) return 1 ;;
+  esac
+}
 scenario_action() {
   case "$1" in
     '印が無ければ、戻しの口は何も替えない') printf '%s\n' rollback ;;
@@ -408,6 +422,20 @@ assert_scenario_result() {
       # icacls の標準エラーも残す（windows_icacls は捨てる。空の出力で落ちたときに理由が見えない）
       update_acl="$(MSYS2_ARG_CONV_EXCL='*' icacls.exe 'C:\\ProgramData\\ashiato\\update' 2>&1 | tr -d '\r'; echo "icacls-rc=${PIPESTATUS[0]}")"
       assert_update_acl "$update_acl"
+      ;;
+    '前の版が付けた更新係の読みは、版を上げる更新で消える'|'前の版が付けた更新係の読みは、同じ版の走らせ直しで消える')
+      (( rc == 0 )) || die '更新係の項目を消す走らせ方が失敗した'
+      grep -Fq 'state-acl-before:' "$trace" || die '前準備で付けた項目の観測が無い'
+      local stale_after
+      stale_after="$(sed -n '/^state-acl-after:$/,/^state-acl-after-end$/p' "$trace")"
+      [[ -n "$stale_after" ]] || die '走らせた後の権限の観測が無い'
+      grep -Fxq 'state-acl-after-rc=0' "$trace" || die "走らせた後の権限を読めない（icacls が失敗した。$(grep -F 'state-acl-after-rc=' "$trace" || echo 'rc の記録が無い')）"
+      grep -Fxq 'state-acl-after-update=present' "$trace" || die '走らせた後の権限の観測に更新の置き場が入っていない'
+      ! grep -Fi 'NT SERVICE\ashiato-updater' <<<"$stale_after" >/dev/null || die $'状態の置き場に更新係の項目が残っている\n'"$stale_after"
+      # 標準エラーと rc も残す（落ちたときに理由が見えるように。CH44 review R9）
+      local update_acl_after
+      update_acl_after="$(MSYS2_ARG_CONV_EXCL='*' icacls.exe 'C:\ProgramData\ashiato\update' 2>&1 | tr -d '\r'; echo "icacls-rc=${PIPESTATUS[0]}")"
+      assert_update_acl "$update_acl_after"
       ;;
     '開発版のインストーラは、正式版のインストールを更新しない')
       (( rc == 0 )) || die '別チャンネルのインストーラが失敗した'
@@ -562,6 +590,30 @@ observe_paused_update() {
   : >'C:/ProgramData/ashiato/update/resume'
 }
 
+# 走らせた後の状態の置き場の権限を観測し、trace の行を出す。
+# 絞る前の出力を取り、icacls の rc と「読んだ範囲に更新の置き場が入っているか」を別に残す。
+# 空の出力・icacls の失敗を「項目が無い」緑と区別する（CH44 review R2・R5）。/C は途中のファイルの失敗で止めない。
+# /T の歩きの途中で DB などのファイルが消えると /C 付きでも rc≠0 になるので、rc≠0 のときだけ読み直す（CH44 review R6）。
+# 読み直しても rc≠0 なら、その rc を残して判定（state-acl-after-rc=0）で落とす（偽の緑にはしない）
+observe_state_acl_after() {
+  local acl_after acl_after_rc attempt
+  for attempt in 1 2 3; do
+    acl_after_rc=0
+    # 場所はバックスラッシュ 1 つで渡す。icacls は渡された字面を行の頭に出すので、下の判定の字面とそろえる（CH44 review R7）
+    acl_after="$(windows_icacls 'C:\ProgramData\ashiato' /T /C)" || acl_after_rc=$?
+    (( acl_after_rc == 0 )) && break
+    (( attempt < 3 )) && sleep "${STATE_ACL_RETRY_SLEEP:-2}"
+  done
+  printf 'state-acl-after-attempts=%s\n' "$attempt"
+  printf 'state-acl-after-rc=%s\n' "$acl_after_rc"
+  if grep -Fqi 'C:\ProgramData\ashiato\update' <<<"$acl_after"; then
+    echo 'state-acl-after-update=present'
+  else
+    echo 'state-acl-after-update=absent'
+  fi
+  printf 'state-acl-after:\n%s\nstate-acl-after-end\n' "$(grep -Fi 'NT SERVICE\ashiato-updater' <<<"$acl_after" || true)"
+}
+
 run_scenario() {
   local name="$1" old_zip="$2" new_zip="$3" root_work="$4" old_version="$5" new_version="$6" work output trace rc hook action final_zip final_destination retry_output retry_rc settings_before backups_before history_before failed_before service_env
   work="$root_work/${#name}-$RANDOM"; mkdir -p "$work/old" "$work/new"
@@ -585,6 +637,14 @@ run_scenario() {
   if [[ -n "$leftover_sql" ]]; then
     owner_sql "$leftover_sql" || die "前の回の落ちた DB を置けない: $name"
     echo 'leftover-failed-db=ok' >>"$trace"
+  fi
+  if scenario_stale_updater_grant "$name"; then
+    # 前の版が付けた項目を、試験の側で作る。付かなければ空振りの緑にせず落とす
+    windows_icacls 'C:\ProgramData\ashiato\update' /grant 'NT SERVICE\ashiato-updater:(OI)(CI)(RX)' /L >/dev/null || true
+    local stale_before
+    stale_before="$(windows_icacls 'C:\ProgramData\ashiato' /T | grep -Fi 'NT SERVICE\ashiato-updater' || true)"
+    [[ -n "$stale_before" ]] || die "前準備で項目を付けられない: $name"
+    printf 'state-acl-before:\n%s\nstate-acl-before-end\n' "$stale_before" >>"$trace"
   fi
   settings_before="$(settings_fingerprint)"
   backups_before="$(completed_backup_count)"
@@ -694,7 +754,10 @@ run_scenario() {
     printf 'server-config:\n%s\n' "$(windows_sc qc ashiato-server || true)"
     printf 'updater-service:\n%s\n' "$(windows_sc query ashiato-updater || true)"
     printf 'updater-config:\n%s\n' "$(windows_sc qc ashiato-updater || true)"
-    windows_icacls 'C:\\ProgramData\\ashiato\\update' || true
+    windows_icacls 'C:\ProgramData\ashiato\update' || true
+    if scenario_stale_updater_grant "$name"; then
+      observe_state_acl_after
+    fi
     if [[ -e 'C:/ProgramData/ashiato/update/state.json' ]]; then echo 'update-stage=present'; else echo 'update-stage=absent'; fi
     [[ -d 'C:/Program Files/ashiato/previous' ]] && echo 'previous=present'
   } >>"$trace"
@@ -716,7 +779,7 @@ run_windows_check() {
   local i
   for i in "${!scenario_names[@]}"; do
     local name="${scenario_names[$i]}" scenario_old="$old_zip" scenario_new="$new_zip" old_version=0.0.2 new_version=0.0.3
-    if [[ "$name" == '同じ版で走らせ直すと、更新の手順に入らない' ]]; then
+    if [[ "$name" == '同じ版で走らせ直すと、更新の手順に入らない' || "$name" == '前の版が付けた更新係の読みは、同じ版の走らせ直しで消える' ]]; then
       scenario_new="$old_zip"; new_version="$old_version"
     elif [[ "$name" == '開発版のインストーラは、正式版のインストールを更新しない' ]]; then
       scenario_new="$dev_new_zip"; new_version=0.0.3-dev.20261116
@@ -779,6 +842,22 @@ EOF
   assert_count 7 7 'self-test の記録'
   assert_output_contains "$output" '更新が完了しました'
   assert_update_acl $'Administrators:(OI)(CI)(F)\nNT AUTHORITY\\SYSTEM:(OI)(CI)(F)\nNT SERVICE\\ashiato-server:(OI)(CI)(RX)\nNT SERVICE\\ashiato-db:(OI)(CI)(R)'
+  # 本物の icacls の形: 1 行目の頭に場所が付く（バックスラッシュ 1 つと 2 つ）。4 項目のどれが先頭でも通る（CH44 review R11）
+  local acl_path acl_first acl_rest acl_entries=('BUILTIN\Administrators:(OI)(CI)(F)' 'NT AUTHORITY\SYSTEM:(OI)(CI)(F)' 'NT SERVICE\ashiato-server:(OI)(CI)(RX)' 'NT SERVICE\ashiato-db:(OI)(CI)(RX)')
+  for acl_path in 'C:\ProgramData\ashiato\update' 'C:\\ProgramData\\ashiato\\update'; do
+    for acl_first in "${acl_entries[@]}"; do
+      acl_rest=''
+      local acl_entry
+      for acl_entry in "${acl_entries[@]}"; do
+        [[ "$acl_entry" == "$acl_first" ]] || acl_rest+="                              $acl_entry"$'\n'
+      done
+      ( assert_update_acl "$acl_path $acl_first"$'\n'"$acl_rest"$'\nSuccessfully processed 1 files; Failed processing 0 files\nicacls-rc=0' ) >/dev/null 2>&1 ||
+        die "場所の付いた 1 行目の主体を取りこぼした: $acl_path $acl_first"
+    done
+  done
+  # 場所の直後が「\」の付かない主体でも、場所を外して読む
+  ( assert_update_acl $'C:\\ProgramData\\ashiato\\update Administrators:(OI)(CI)(F)\nSYSTEM:(OI)(CI)(F)\nNT SERVICE\\ashiato-server:(OI)(CI)(RX)\nNT SERVICE\\ashiato-db:(OI)(CI)(RX)' ) >/dev/null 2>&1 ||
+    die '場所の直後の主体（Administrators）を場所ごと読んだ'
   expect_fail() { if ("$@") >/dev/null 2>&1; then die "壊れた入力で通った: $*"; fi; }
   expect_fail assert_count 7 8 'self-test の記録'
   expect_fail assert_output_contains 'status=ok' '更新が完了しました'
@@ -963,6 +1042,54 @@ EOF
   expect_fail assert_scenario_result '更新が通ると、移行の前の退避は直前の 1 つだけになる' "$evidence_output" "$prior_trace" 0 0.0.2 0.0.3
   ! scenario_prior_failed_update '新しい版のインストーラで走らせると、移行を当てて新しい版のサーバが起きる' ||
     die '通常更新の Scenario に先の落ちる更新を通している'
+  # 更新係の項目が走らせた後にも残っていれば、また観測が無ければ落ちる（CH44 D3）
+  local stale_name='前の版が付けた更新係の読みは、版を上げる更新で消える' stale_trace="$work/stale-trace"
+  scenario_stale_updater_grant "$stale_name" || die '更新係の項目の前準備の場面が前準備を要さない'
+  ! scenario_stale_updater_grant '同じ版で走らせ直すと、更新の手順に入らない' || die '関係の無い場面に更新係の項目を付けている'
+  printf '%s\n' 'state-acl-before:' 'C:\x NT SERVICE\ashiato-updater:(OI)(CI)(RX)' 'state-acl-before-end' 'state-acl-after-rc=0' 'state-acl-after-update=present' 'state-acl-after:' 'C:\x NT SERVICE\ashiato-updater:(OI)(CI)(RX)' 'state-acl-after-end' >"$stale_trace"
+  # 落ちた理由まで見る（続く更新の置き場の権限の確かめが Linux では空で落ちるので、落ちただけでは項目の判定を試せない）
+  local stale_fail_log
+  stale_fail_log="$( (assert_scenario_result "$stale_name" "$evidence_output" "$stale_trace" 0 0.0.2 0.0.3) 2>&1 || true)"
+  grep -Fq '状態の置き場に更新係の項目が残っている' <<<"$stale_fail_log" || die '更新係の項目が残る trace が、残りの判定で落ちていない'
+  : >"$stale_trace"
+  expect_fail assert_scenario_result "$stale_name" "$evidence_output" "$stale_trace" 0 0.0.2 0.0.3
+  # 走らせた後の観測が空でも、icacls が失敗した・更新の置き場を読んでいないなら、項目の判定より前に落ちる（CH44 review R2・R5）
+  local stale_case stale_rc stale_update stale_why
+  for stale_case in 'state-acl-after-rc=5|state-acl-after-update=present|走らせた後の権限を読めない' \
+                    'state-acl-after-rc=0|state-acl-after-update=absent|更新の置き場が入っていない' \
+                    '|state-acl-after-update=present|rc の記録が無い'; do
+    IFS='|' read -r stale_rc stale_update stale_why <<<"$stale_case"
+    printf '%s\n' 'state-acl-before:' 'C:\x NT SERVICE\ashiato-updater:(OI)(CI)(RX)' 'state-acl-before-end' ${stale_rc:+"$stale_rc"} "$stale_update" 'state-acl-after:' '' 'state-acl-after-end' >"$stale_trace"
+    stale_fail_log="$( (assert_scenario_result "$stale_name" "$evidence_output" "$stale_trace" 0 0.0.2 0.0.3) 2>&1 || true)"
+    grep -Fq "$stale_why" <<<"$stale_fail_log" || die "走らせた後の観測が読めていない trace が、その理由で落ちていない: $stale_why"
+  done
+  # 走らせた後の観測は、途中でファイルが消えて icacls が 1 回落ちても読み直して rc=0 を残す。ずっと落ちるなら最後の rc を残す（CH44 review R6）
+  local observe_log observe_count="$work/observe-count"
+  : >"$observe_count"
+  observe_log="$(
+    windows_icacls() {
+      echo x >>"$observe_count"
+      if [[ "$(wc -l <"$observe_count")" -eq 1 ]]; then return 5; fi
+      # 本物の icacls と同じく、渡された場所の字面を行の頭に付ける（呼び出しと判定の字面が食い違えば absent で落ちる。CH44 review R7）
+      printf '%s\n' "$1\\update NT SERVICE\\ashiato-server:(OI)(CI)(RX)" 'Successfully processed 3 files; Failed processing 0 files'
+    }
+    STATE_ACL_RETRY_SLEEP=0 observe_state_acl_after
+  )"
+  grep -Fxq 'state-acl-after-attempts=2' <<<"$observe_log" || die "観測が 1 回の失敗の後に読み直していない: $observe_log"
+  grep -Fxq 'state-acl-after-rc=0' <<<"$observe_log" || die "読み直して通った観測の rc が 0 でない: $observe_log"
+  grep -Fxq 'state-acl-after-update=present' <<<"$observe_log" || die "読み直した観測に更新の置き場が入っていない: $observe_log"
+  observe_log="$(
+    windows_icacls() { echo x >>"$observe_count"; return 5; }
+    : >"$observe_count"
+    STATE_ACL_RETRY_SLEEP=0 observe_state_acl_after
+  )"
+  grep -Fxq 'state-acl-after-attempts=3' <<<"$observe_log" || die "ずっと落ちる観測が 3 回で止まっていない: $observe_log"
+  [[ "$(wc -l <"$observe_count")" -eq 3 ]] || die 'ずっと落ちる観測の icacls の呼び出しが 3 回でない'
+  grep -Fxq 'state-acl-after-rc=5' <<<"$observe_log" || die "ずっと落ちる観測が最後の rc を残していない: $observe_log"
+  printf '%s\n' 'state-acl-before:' 'C:\x NT SERVICE\ashiato-updater:(OI)(CI)(RX)' 'state-acl-before-end' >"$stale_trace"
+  printf '%s\n' "$observe_log" >>"$stale_trace"
+  stale_fail_log="$( (assert_scenario_result "$stale_name" "$evidence_output" "$stale_trace" 0 0.0.2 0.0.3) 2>&1 || true)"
+  grep -Fq '走らせた後の権限を読めない' <<<"$stale_fail_log" || die 'ずっと落ちる観測の trace が、読めない理由で落ちていない'
   echo 'OK: update-apply-install の自己試験'
 }
 

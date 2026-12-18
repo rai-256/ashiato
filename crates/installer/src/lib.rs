@@ -790,22 +790,57 @@ mod tests {
         );
     }
 
+    // Scenario: インストーラが更新の置き場に付ける権限は、更新係を名指さない
     #[test]
-    fn st58_update_directory_acl_names_updater_only_when_registered() {
-        // 未登録のサービス SID は icacls が名前解決できず 1332 で落ちる（初回のインストール）
-        let layout = layout::Layout::release();
-        let server = commands::service_sid(layout.server_service);
-        let updater = commands::service_sid(layout.updater_service);
-        let db = commands::service_sid(layout.db_service);
-        let without = commands::update_directory_acl_command(&layout, false).line();
-        assert!(without.contains(&server));
-        assert!(
-            without.contains(&format!("{db}:(OI)(CI)RX")),
-            "DB のサービスは更新の印を読める（仕様）"
-        );
-        assert!(!without.contains(&updater));
-        let with = commands::update_directory_acl_command(&layout, true).line();
-        assert!(with.contains(&server) && with.contains(&updater));
+    fn ch44_update_directory_acl_never_names_updater() {
+        for layout in [layout::Layout::release(), layout::Layout::development()] {
+            let updater = commands::service_sid(layout.updater_service);
+            let server = commands::service_sid(layout.server_service);
+            let db = commands::service_sid(layout.db_service);
+            let command = commands::update_directory_acl_command(&layout).line();
+            assert!(!command.contains(&updater), "{command}");
+            assert!(!command.contains(layout.updater_service), "{command}");
+            assert!(command.contains(&format!("{server}:(OI)(CI)RX")));
+            assert!(command.contains(&format!("{db}:(OI)(CI)RX")));
+            assert!(command.contains("*S-1-5-32-544:(OI)(CI)M"));
+            assert!(command.contains("*S-1-5-18:(OI)(CI)M"));
+        }
+    }
+
+    // Scenario: 更新係の項目を消す命令は、更新の置き場があり更新係が登録されているときだけ組まれる
+    #[test]
+    fn ch44_updater_cleanup_removes_only_updater_from_update_directory() {
+        for layout in [layout::Layout::release(), layout::Layout::development()] {
+            let updater = commands::service_sid(layout.updater_service);
+            let commands_list = commands::updater_cleanup_commands(&layout, true, true);
+            assert_eq!(commands_list.len(), 1);
+            let command = &commands_list[0];
+            assert_eq!(command.program, "icacls");
+            // 引数の全体を比べる。対象は更新の置き場 1 つ、`/T` 無し、名指す主体は更新係の SID だけ
+            assert_eq!(
+                command.args,
+                vec![
+                    format!(r"{}\update", layout.state_dir),
+                    "/remove:g".to_owned(),
+                    format!("*{updater}"),
+                    "/L".to_owned(),
+                ]
+            );
+            // 主体は SID で渡るので、サーバと DB は名前ではなく SID で不在を見る
+            let principals: Vec<_> = command
+                .args
+                .iter()
+                .filter(|a| a.starts_with("*S-1-5-"))
+                .collect();
+            assert_eq!(principals, vec![&format!("*{updater}")]);
+            for other in [layout.server_service, layout.db_service] {
+                let sid = commands::service_sid(other);
+                assert!(!command.args.iter().any(|a| a.contains(&sid)), "{other}");
+            }
+            assert!(commands::updater_cleanup_commands(&layout, false, true).is_empty());
+            assert!(commands::updater_cleanup_commands(&layout, true, false).is_empty());
+            assert!(commands::updater_cleanup_commands(&layout, false, false).is_empty());
+        }
     }
 
     #[test]

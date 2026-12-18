@@ -1021,6 +1021,26 @@ fn present(path: &Path) -> bool {
     }
 }
 
+/// 前の版が更新の置き場に付けた更新係の項目を消す。更新の置き場が無い（ST58 より前の状態）か、
+/// 更新係が未登録なら何もしない。
+fn remove_updater_from_update_directory(
+    layout: &layout::Layout,
+    trace: bool,
+) -> Result<(), String> {
+    let update_dir = PathBuf::from(layout.state_dir).join("update");
+    let is_real = fs::symlink_metadata(&update_dir)
+        .map(|metadata| !metadata.file_type().is_symlink() && metadata.is_dir())
+        .unwrap_or(false);
+    run_all(
+        &commands::updater_cleanup_commands(
+            layout,
+            is_real,
+            service_exists(layout.updater_service),
+        ),
+        trace,
+    )
+}
+
 /// ACL を付ける前に、その場所が本物のフォルダ（ジャンクションやリンクでない）であることを見る。
 /// リンクだと、行き先の別の置き場に権限を付けてしまう。
 fn ensure_real_directory(path: &Path) -> Result<(), String> {
@@ -1793,10 +1813,8 @@ fn update_install_attempt(
         .join(&run_id);
     fs::create_dir_all(&backup).map_err(|error| format!("移行の退避を作れない: {error}"))?;
     fs::create_dir_all(&update_root).map_err(|error| format!("更新の置き場を作れない: {error}"))?;
-    run(
-        &commands::update_directory_acl_command(layout, service_exists(layout.updater_service)),
-        trace,
-    )?;
+    run(&commands::update_directory_acl_command(layout), trace)?;
+    remove_updater_from_update_directory(layout, trace)?;
     write_update_stage(
         layout,
         &run_id,
@@ -2910,10 +2928,8 @@ fn install(
             run_all(&commands::acl_commands(layout, &identity.owner), trace)?;
         }
         // サービスを登録した後に付ける（未登録のサービス SID は icacls が名前解決できない）
-        run(
-            &commands::update_directory_acl_command(layout, service_exists(layout.updater_service)),
-            trace,
-        )?;
+        run(&commands::update_directory_acl_command(layout), trace)?;
+        remove_updater_from_update_directory(layout, trace)?;
     }
     // その後で、書く段の間の一時の書きを足す（ACL を絞った後に足すので消えない。D21）
     let temporary = TemporaryWrite::grant(layout, &identity.invoking, trace)?;
@@ -3059,6 +3075,8 @@ fn install(
                 trace,
             )?;
         }
+        // 更新係の登録の後に消す（手で消した更新係を足し直した回も、項目が効く前に消える）
+        remove_updater_from_update_directory(layout, trace)?;
     }
 
     // バックアップの組の置き場。DB をいまあるまま使う回は、ここで変更の要約の設定と写しの役割を

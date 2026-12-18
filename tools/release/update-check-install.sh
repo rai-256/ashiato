@@ -265,7 +265,7 @@ check_zip() {
   [[ "$(state_code ashiato-updater)" == 4 ]] || die '更新係が実行中でない'
 
   echo '== Scenario: 更新係のアカウントは状態の置き場を読めない'
-  ! windows_icacls 'C:\ProgramData\ashiato' /T | grep -Fqi 'NT SERVICE\ashiato-updater' || die '状態の ACL に更新係がある'
+  ! windows_icacls 'C:\ProgramData\ashiato' /T | grep -Fi 'NT SERVICE\ashiato-updater' >/dev/null || die '状態の ACL に更新係がある'
 
   echo '== Scenario: 更新係の置き場は、サーバが読めて書けない'
   local updater_acl="$(windows_icacls "$(win "$UPDATER_DIR")")"
