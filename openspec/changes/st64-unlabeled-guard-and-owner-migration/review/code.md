@@ -390,7 +390,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 成果物: .superpowers/sdd/st64-settle/report.md
 - 根拠: .superpowers/sdd/st64-settle/report.md:1（re-review 4 の New Breakage。Minor）
 - kind: technical
-- 処置: rejected: 成果物の `.superpowers/sdd/st64-settle/report.md` は commit で直せるファイルではない —— `.gitignore:52` の `/.superpowers/sdd/` で追跡の外にあり（`git check-ignore -v .superpowers/sdd/st64-settle/report.md` が `.gitignore:52` を返す）、グラフが disk から読んで re-reviewer に渡し、`finish` が片付けで消す作業ファイル。追跡させると、片付けの削除が未 commit のまま残って merge gate が main に追従できず止まる（commit `701f4e441` が同じ理由で ST64 の作業報告を追跡から外した）。指摘の中身（報告が見出し 1 行で、試験の名前も出力も無い）は、この回の report.md の「settle（re-review 4 の後…）」の節で R30〜R42 ごとに、変えたもの・走らせた試験の名前・出力（`cargo test` の本数と rc・self-test の rc・変異で落ちたこと・`verify-run 13.1`／`14.1` の PASS と全文のログの場所）を書いて満たした
+- 処置: rejected: 成果物の `.superpowers/sdd/st64-settle/report.md` は commit で直せるファイルではない —— `.gitignore:52` の `/.superpowers/sdd/` で追跡の外にあり（`git check-ignore -v .superpowers/sdd/st64-settle/report.md` が `.gitignore:52` を返す）、グラフが disk から読んで re-reviewer に渡し、`finish` が片付けで消す作業ファイル。re-review 8 で見出し 1 行だったのは、`finish` の片付け（`fd5ab2611`）が消してグラフが置き直したため。この回、消える前の版（`git show a14432293:.superpowers/sdd/st64-settle/report.md`。R30〜R49 の節）を disk の report.md に戻し、この回の節（R30・R50・R51 の再現と出力）を追記した（`wc -l` は 130 行、`grep -c '^### R'` は 23）。指摘の中身（報告に試験の名前と出力が無い）はその節で満たす
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
 - 判定: ADDRESSED（re-review 7 @a14432293a8510876c7b92ad13bab540cf210b16）
 - 判定: NOT ADDRESSED（re-review 8 @181ed5200f055f4c47b59da87b5de4c9cc0dc821）: 却下の根拠は「report.md の settle の節に R30〜R42 ごとの試験名と出力を書いた」だが、.superpowers/sdd/st64-settle/report.md は wc -l で 1 行、見出し '# ST64 の処置の fix report（settle が追記する）' だけで、その節は無い。この回の fix の試験名・出力も無い。追跡の外でも、中身が無いので満たしていない。
@@ -672,8 +672,10 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 成果物: tools/release/owner-migration-rehearsal.sh
 - 根拠: tools/release/owner-migration-rehearsal.sh:113-135（re-review 8 の New Breakage。Minor）
 - kind: technical
+- 処置: rejected: 再現しない。ループが続くのは、その起動で `kind=already_running` の行が増え（`after > before`）、かつ期限前のときだけ（125 行）。別の理由の失敗では行が増えないので 1 回目で `break` し、その rc を返す。`run_collector` と `already_running_count` を台本から切り出して偽の exe で走らせると、`kind=startup_failed` を書いて rc=3 で終わる exe は起動 1 回で `rc=3`、`elapsed=0.01s`、起こし直しは 0 回。2 回 already_running の後に rc=3 で終わる exe は、起動 3 回・起こし直し 2 回で `rc=3`。期限まで待つのは、already_running で断られ続けるときだけ（report.md の R50 の節）
 
 ## R51. report_delivery_failure の healthz の確かめが ASHIATO_BASE_URL の既定 http://127.0.0.1:18700 を前提にしている。実際の待ち受けと違うと診断の healthz が不正確になる。診断だけの話。
 - 成果物: tools/release/owner-migration-rehearsal.sh
 - 根拠: tools/release/owner-migration-rehearsal.sh:312（re-review 8 の New Breakage。Minor）
 - kind: technical
+- 処置: rejected: 本物の経路では既定に落ちない。`report_delivery_failure` の呼び手は `check_pending_ids_delivered` の本物の経路（270・281 行）だけで、それを呼ぶ `rehearse` の 379 行より前の 346 行が `export ASHIATO_BASE_URL="${ASHIATO_MIGRATION_BASE_URL:-http://127.0.0.1:18700}"` で送り先を決める。収集アプリは `--config-from-env` でこの値へ送るので、healthz を確かめる番地は送り先と同じ。312 行の `:-…18700` は未設定のときの控えにすぎない（151 行の `http://127.0.0.1:1` は 1 つのコマンドだけの環境で export しない）。self-test（505 行）は偽の経路で `die` の文だけを見る（`grep -n 'check_pending_ids_delivered\|ASHIATO_BASE_URL'` の出力は report.md の R51 の節）
