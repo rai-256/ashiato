@@ -1282,3 +1282,133 @@ Task 15 の 4 つの Scenario（spec.md:319-337）は、試験（verify-batch.sh
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 5.1 —— 再現した: 直す前の `tools/verify-prep.sh`（38ffa4974 の版）で下の自己試験 prep9 を走らせると、準備の PID だけへの TERM で bash が死に、席の trap は走らず、席のプロセスが残った（3 件 NG）。`tools/verify-prep.sh` の席の部分は監督役を `timeout --foreground` で後ろに起こして出力を一時ファイルへ受け、TERM・INT・HUP の trap で timeout へ渡し、監督役が片付けて終わるまで `wait` し直す。止められたら「呼べなかった」の段落を書いてから 128+信号 で終わる。自己試験 prep9（上限 60 秒の終わらない偽の席を起こし、準備の subshell の PID だけへ TERM）を足した: 席の trap が走り、10 秒以内に終わり、席のプロセスは残らない。trap 3 行を消した mutant では 3 件が NG。`--self-test` は rc=0（71 秒）
+
+## code-verify 第 5 回（2026-12-18。HEAD 05d8d97bd）
+
+前回（第 4 回、HEAD 38ffa4974）の後に、CH21 が触る範囲のコードで変わったのは 3 つのファイルである（`git diff --stat 38ffa4974 HEAD -- tools/` → 3 files）。
+- `tools/tsukau/pc/start-collector.ps1`（R75 の直し。b80a119e5）
+- `tools/verify-prep.sh`（R76 の信号を渡す直しと、R73 の symlink を切にする直し。158fb9c18）
+- `tools/tsukau/verify-batch.sh`（自己試験の prep8・prep9 と、R74 の `prep.out`）
+
+ほかに、spec のスイッチの Requirement を Q-S3 の答えで狭め、`docs/testing.md` に Task 16 を入れた。
+この回も前の表を写していない。下のものはどれもこの回に HEAD 05d8d97bd で走らせ直した。R1〜R76 の節には手を触れていない。新しい指摘は R77 からにした。
+`python3 scripts/plan_fix.py pending openspec/changes/ch21-trial-use-before-verify` → `[]`。
+
+### 申告と実測
+
+申告: tasks.md の `[x]` は 21/21（1.1・1.2・2.1・3.1・4.1・4.2・4.3・5.1・6.1・7.1・8.1・9.1・10.1・11.1・11.2・11.3・13.1・14.1・15.1・15.2・16.1）。`- [ ]` は 0。Task 12 は外した。
+
+| 項目 | 検証コマンド（tasks.md） | この回の実測（HEAD 05d8d97bd） | 一致 |
+|---|---|---|---|
+| 1.1 | `build-pc.sh "$TMPDIR/pc"` ほか | 単独では走らせていない。8.1 の中で組まれた（`== build-pc: 652 秒`） | 一致（8.1 の中で組めた） |
+| 1.2 | premises.md の grep | rc=0 | 一致 |
+| 2.1 | `public-title.sh --self-test` / 印 ≥5 | rc=0（18 秒）/ 印 5 | 一致 |
+| 3.1・4.1・4.2・5.1・15.1 | `verify-batch.sh --self-test` / 印 ≥8・41・44・48・52 / `bash -n tools/verify-prep.sh` / 挟んだ部分の `verify-batch.on` の grep | rc=0（70 秒、`ok` 170 行）/ 印 53 / rc=0 / rc=0 | 一致（ただし 5.1 の上限の試験は R77、R76 の試験は R78） |
+| 4.3 | `verify-batch.sh real-check-seat-path` / premises.md の grep | 本物の `claude -p` は走らせていない / grep rc=0 | grep は一致・本体は未実行 |
+| 6.1・7.1・9.1 | `env-hook.sh --self-test` / `tsukau.py check` / 印 ≥12・29・59 | rc=0（88 秒）/ rc=0（`targets: web, pc, android`）/ 印 66 | 一致 |
+| 8.1 | `env-hook.sh real-check-pc` | **この回に本物の Sandbox で HEAD のまま走らせた**（`scripts/quiet-run pc5 -- bash -c '<tasks の検証と同じ>'`）。rc=0、971 秒で、Scenario の行も出た。<br>・塞ぐ前の probe: `tail4=connected`・`tail6=timeout`・`lan=connected`・`ll=connected`・`ext=reach`<br>・塞いだ後の probe: tail4・tail6・lan・ll は `blocked`、`ext=reach`。`塞いだ: tail6（一時の道を足して、ファイアウォールが拒んだ）`<br>・そのほか: `other=no`、`収集アプリのプロセス数: 1`、`残りなし（Sandbox 2e1aacb6-…）`<br>全文: `.superpowers/sdd/logs/20261218-090704-pc5.log`。終わった後に一時の置き場は無かった。R75 の直しは本物の経路で効いた | 一致 |
+| 10.1・14.1 | `env-hook.sh real-check-android` / premises の 7 行 | 本物のエミュレータは、この回は走らせていない（`env-hook.sh`・`phone.sh` は第 4 回の PASS の木 38ffa4974 から変わっていない: `git diff --stat 38ffa4974 HEAD -- tools/tsukau/env-hook.sh tools/tsukau/phone.sh` → 0 行）/ 7 行の grep は rc=0 | grep は一致・本体は前回の PASS に依る |
+| 11.1・11.2・11.3 | ci.yml と testing.md の grep・placed.json の形 | rc=0・rc=0・rc=0 | 一致 |
+| 13.1 | `check_scenarios.py` ほか 5 本 | `scenarios: OK` rc=0。`tools/tsukau/`・`tools/verify-prep.sh` を指す警告は 0 件 / 自己試験 3 本 rc=0 / `tsukau.py check` rc=0 | 一致 |
+| 15.2・16.1 | testing.md の節の grep / `check_scenarios.py` | rc=0・rc=0 / rc=0 | 一致 |
+| （merge gate） | `evidence.py check … --story` | `[OK] 証跡（Story, ch21-trial-use-before-verify）` | 一致 |
+
+### 手 1: 固定値を独立に再計算する
+
+- 打ち切りの秒数は、python で足し直した（`ready_timeout_s` 900、片付けの既定 300）。term=900+600+300+60=1860、kill=360、total=2400+3×(1860+360)+300=9360、prep=9360+600=9960。`verify-batch.sh --print-limits` の `term_s=1860 kill_s=360 build_s=2400 total_s=9360 prep_s=9960` と一致した
+- `start-collector.ps1` の待ち 90 秒は、起こす側の結果の待ちより長くなければならない。その待ちは `crates/collector-windows/src/launcher.rs:17` の `RESULT_WAIT = 70 秒` で、90 秒はこれより長い。また、起こす側の rc=0 は `Started` と `Refused` のときだけ出ることを読んだ（main.rs の `launch_collector`）。`Refused` には `AlreadyRunning` のほか `Unresponsive`・`MaybePreviousVersion`・`StoppedByUser` がある（launcher.rs:155-190）。なので、rc=0 でも `--collect` のプロセスがあるとは限らない。それを拾うのは、ps1 の 5 秒後の `--collect` の確かめである
+
+### 手 2・手 4: ガードと本人の決定をわざと壊す（この回に変わった `tools/verify-prep.sh`）
+
+`git worktree add --detach /tmp/cv5/wt HEAD` で複製を作り、`tools/verify-prep.sh` を 1 か所ずつ壊した。壊すたびに `git diff --stat` が 1 file なのを見てから `tools/tsukau/verify-batch.sh --self-test` を走らせ、`git checkout -- tools/verify-prep.sh` で戻した。戻した後の `git status --porcelain` は 5 回とも空だった。最後に複製を `git worktree remove` で消した。
+
+| 壊したもの | rc | 落ちた試験の要点 |
+|---|---|---|
+| V1 `:165` の `\|\| -L "$seat_sw"` を外す（symlink でも入にする。R73 の処置・Q-S3） | 1 | 「symlink では呼ばれない」「回さなかった段落がある（symlink）」 |
+| V2 `:223-225` の TERM・INT・HUP の trap 3 行を消す（R76） | 1 | 「準備への TERM が席へ届き、片付けが走る」「席のプロセスは残らない」「止められた準備は呼べなかった段落を書いてから止まる」 |
+| V3 `:169` の `--foreground` を外す | 0（335 秒。この回の 8.1 の組み立てと並走していた） | 落ちない。本物のプロセスでも、V3 の複製は group への TERM で rc=143・1 秒で終わり、席も孫も残らなかった。TERM を無視する席でも 9 秒で残りは無かった（下の表）。trap が timeout へ渡すので害は無く、指摘にしない |
+| **V4 `:237` の `[[ -z "$seat_sig" ]] \|\| exit $((128 + seat_sig))` を `:` にする（止められた準備が先へ進む）** | **0** | **落ちない**（R78） |
+| **V5 `:197` の監督役の KILL までの猶予を `- 5` から `+ 100000` にする（TERM を無視する席の session を KILL しない）** | **0** | **落ちない**（R77） |
+
+| S1（再）`:165` を `if false; then`（スイッチを見ず、常に呼ぶ。Q-S1） | 1 | 「席は呼ばれない」「回さなかった段落だけが既存の後に足される」「木のファイルでは呼ばれない」ほか |
+| S4（再）`:165` を `if true; then`（常に呼ばない） | 1 | 「呼べなかった段落が足される」「打ち切ったので呼べなかった段落」「上限で verify-batch へ TERM が届く」ほか |
+
+S1・S4 は別の複製（`/tmp/cv5/wt2`、同じ HEAD）で同じ手順で回し、戻した後の `git status --porcelain` は空だった。
+`tools/verify-prep.sh` の第 4 回からの差分は次の 3 つである（158fb9c18）。この回に壊し直したのは V1〜V5 と S1・S4 で、前回の S2・S3・S5・S6 は走らせ直していない。
+- `:165` の判定に `-L` が足された
+- else の側（`:167-233`）が、後ろに起こして trap で信号を渡す形に書き直された
+- `:237` の `exit` が足された
+
+Q-S3 の答え（木の中の同じ名前のファイル・値・木の中を指す symlink を読まない）は、ファイルの symlink については V1 で落ちる。フォルダの symlink では入る（R79）。
+
+本物のプロセスでの確かめ（台本は `/tmp/cv5/grp.sh`・`/tmp/cv5/esc.sh`）。準備の挟んだ部分を、自前の session と process group の bash で `source` して、process group へ信号を送った。偽の席は TERM の trap と孫の `sleep 1000` を持つ。
+
+| 送ったもの | 準備 | 結果 |
+|---|---|---|
+| HEAD、group へ TERM | `grp.sh` で 1 秒（rc は取っていない）。`esc.sh term-group` では 2 回とも rc=143、1〜2 秒 | 席の trap が走り、席も孫も残らない。「呼べなかった」の段落あり。`== 出来た` は出ない |
+| HEAD、group へ INT（INT を既定に戻して起こした） | 2 秒 | 同上 |
+| HEAD、group へ HUP | 1 秒 | 同上 |
+| HEAD、group へ KILL | — | 席（verify-batch）は PDEATHSIG で死んだ。**孫は残った**（`grand_alive=1`。親は 365 に付け替わっていた）（R77） |
+| HEAD、TERM を無視する席・上限 3 秒・猶予 10 秒 | rc=0、9 秒 | 監督役の KILL で席も孫も残らない |
+| V5、同じ席 | rc=0、14 秒 | **孫は残った**（`grand_alive=1`）（R77） |
+| V4、group へ TERM | **rc=0** | 席は止まるが、**準備は先へ進んで `== 出来た` を出した**（R78） |
+
+（観測。指摘にしない）INT を無視した状態で起こした bash（非対話の shell の `&` から起こしたもの）では、準備の INT の trap が効かない。それでも席は止まる（timeout が監督役へ INT を渡す）が、準備は rc=0 で先へ進んだ。harness2 の台本は `subprocess.run` で起こす（`.harness2/graph/harness_graph/effects.py:273-275`・`:337-340`）。ただし、`hx` の常駐そのものがどう起こされ、SIGINT を無視した状態を受け継ぐかは確かめていない。
+
+### 手 3: Scenario と test
+
+`python3 scripts/check_scenarios.py . ch21-trial-use-before-verify` → `scenarios: OK` rc=0。`tools/tsukau/`・`tools/verify-prep.sh` を指す「spec に無い Scenario」の警告は 0 件だった。
+新しい Scenario「ホームのスイッチが確認バッチの木の中のファイルを指す symlink なら、切ったままとして扱う」（spec.md:339-342）は、prep8（verify-batch.sh:1511-1516）が同じ階層で観測している。見ているのは、偽の席の記録の行数と `manifest.md` の段落である。
+spec の Requirement の文「木の中のファイルを指す symlink でも入らない（木に置いただけのファイルではスイッチが入らない）」の方が、試験より広い。試験が置くのはファイルの symlink だけで、置き場のフォルダの symlink は試していない（R79）。
+上限の Scenario「席の呼び出しが終わらなくても、上限で打ち切って準備を続ける」の THEN は、「10 秒以内に rc=0」と段落を求めるだけである。試験の check 名「TERM を無視する内側の timeout も KILL で片付ける」は、それより上（残らないこと）を名乗るが、観測していない（R77）。
+
+### 手 5: tasks の `[x]` と実体
+
+21 項目の検証コマンドのうち、本物の `claude -p`（4.3）、1.1 の単独の実行、本物のエミュレータ（10.1・14.1）を除くものは、この回に HEAD で走らせ、どれも rc=0 だった（表）。8.1 は本物の Sandbox で HEAD のまま rc=0 だった。
+`cargo test --test` 型のコマンドは無い。印の下限は、15.1 の 52 に対して実数が 53 である。
+
+### 手 6: 隙間
+
+- 置き場のフォルダ `~/.local/state/ashiato2/tsukau` が、木の `tools/tsukau` を指す symlink で、その木に通常のファイル `verify-batch.on` があると、スイッチは入になり、席は呼ばれる（R79）
+- 準備の process group へ KILL が来ると、席の session の子は残る（R77）
+- （観測。指摘にしない）8.1 の塞ぐ前の probe で、`tail6=timeout` だった（私設網の IPv6 には、塞ぐ前から道が無かった）。塞いだ後は、一時の道を足してファイアウォールが拒むことまで見ている（spec の「道が無ければ一時の道を足して」のとおり）
+
+- （観測。指摘にしない）証跡の 5.1・13.1・15.1 の最新の PASS は、どれも 158fb9c18（`tools/verify-prep.sh` と自己試験を変えた）より前の木である。5.1 と 13.1 は fa3e51465（2026-12-12）、15.1 は c237af263（2026-12-17）。`evidence.py check --story` は通る。この回に HEAD で走らせた自己試験は、どれも rc=0 だった
+
+### 手 7: 該当なし（確かめた範囲: `python3 scripts/plan_fix.py pending openspec/changes/ch21-trial-use-before-verify` → `[]`）
+
+## R77. TERM を無視する席を、上限の後に session ごと KILL する経路（監督役の `os.killpg(…, SIGKILL)`）を、自己試験が固定していない。消しても通る。準備が KILL されたときの保険（PDEATHSIG）は、注釈が言う「session を残さない」を満たさない
+- 成果物: tools/verify-prep.sh（:177-183・:194-197・:210-216）/ tools/tsukau/verify-batch.sh（:1454-1462 の prep2）
+- 根拠:
+  - (1) V5（`:197` の猶予を `+ 100000` にして、監督役が KILL を送らないようにする）でも、複製の `verify-batch.sh --self-test` は rc=0（91 秒）だった。prep2 の check「TERM を無視する内側の timeout も KILL で片付ける」が見ているのは、経過秒（`elapsed <= 5`）だけである。V5 では timeout の `-k` が監督役だけを KILL し、準備は 5 秒以内に戻るので、この check は通る。
+  - (1') V5 の自己試験そのものが、残りを出した。prep2 の内側の `timeout --foreground 20 bash -c 'trap "" TERM; while :; do sleep 1; done'` の 2 つのプロセス（PID 1908231・1908232）が、09:27:09 に起きてから 09:37 の時点でも生きていた。cwd は消えた `…/ch21-tsukau.06kU6v/prep2` だった。`-k` の無い `timeout --foreground` は、TERM を無視する子を待ち続けるので、上限の 20 秒では終わらない。私が PID を名指して止めた。HEAD の自己試験（2 回）と S1・S4 の後には、同じ残りは無かった（`pgrep -af 'while :; do sleep 1; done'` → 無し）。
+  - (2) 本物のプロセス（`/tmp/cv5/esc.sh`）で確かめた。TERM を無視する偽の席と孫（`trap "" TERM; exec sleep 1000`）を、上限 3 秒・猶予 10 秒で走らせた。HEAD では 9 秒で席も孫も残らなかった。V5 では、14 秒で準備は rc=0 で戻ったが、**孫が残った**（`grand_alive=1`）。
+  - (3) `:178-179` の注釈は「親が強制終了された後も verify-batch の session を残さないよう」と書く。しかし、`prctl(PR_SET_PDEATHSIG, SIGKILL)` が殺すのは直の子の verify-batch だけである。準備の process group へ KILL を送ると（`/tmp/cv5/grp.sh KILL`）、verify-batch は死んだが、その session の孫は残った（`grand_alive=1`。PPID は 365）。本物の経路でこの孫に当たるのは、`scripts/tsukau.py`・`env-hook.sh up`・`claude -p`・Sandbox やエミュレータの起動元である。
+  - 外からの KILL は稀である（systemd が止めるときは cgroup ごと KILL する）。ただし (1) の経路（席が TERM に応えない）は、上限で打ち切るたびに通りうる。
+- kind: technical
+- 提案: prep2 の偽の席の内側の子に PID を書かせ、準備が戻った後に、その PID が生きていないことを check する（V5 で落ちることを確かめる）。`:178-179` の注釈は、PDEATHSIG が殺すのは直の子だけだと書き直す。session ごと残さないことまで求めるなら、子を cgroup か `systemd-run --scope` に入れる（Minor）
+
+## R78. R76 の処置が言う「止められたら『呼べなかった』の段落を書いてから 128+信号 で終わる」の「終わる」を、試験が見ていない。`exit` の行を消しても通り、止められた準備は先へ進んで rc=0 になる
+- 成果物: tools/verify-prep.sh（:237）/ tools/tsukau/verify-batch.sh（:1520-1531 の prep9）
+- 根拠:
+  - V4（`:237` を `:` にする）でも、複製の `verify-batch.sh --self-test` は rc=0（150 秒）だった。prep9 の check「止められた準備は呼べなかった段落を書いてから止まる」が見るのは、段落の数だけである。prep9 は `run_part … &` で後ろに走らせるので、`PREP_RC` は親に戻らず、rc も見ていない。
+  - 本物のプロセス（`/tmp/cv5/esc.sh term-group`）で確かめた。HEAD は rc=143 で、`== 出来た` を出さない。V4 は **rc=0** で、`== 出来た` を出した。
+  - harness2 の `verify_batch.sh:189` は、準備の rc=0 を「成果物ができた」と受ける。止められた回を、できた回として扱う道になる。
+- kind: technical
+- 提案: `wait "$bg"` の値は使えない（`run_part` が subshell の rc を `|| PREP_RC=$?` で受けるので 0 になる）。`run_part` が `PREP_RC` を `$d/prep.rc` に書くようにし、prep9 で 143 であることを check する。挟んだ部分の後に `echo after >after` を足し、`after` が無いことも check する（Minor）
+
+## R79. 置き場のフォルダ `~/.local/state/ashiato2/tsukau` が確認バッチの木の `tools/tsukau` を指す symlink だと、木の中の通常のファイル `verify-batch.on` でスイッチが入る。R73 の処置の `-L` は、最後の名前しか見ていない
+- 成果物: tools/verify-prep.sh（:163-165）/ openspec/changes/ch21-trial-use-before-verify/specs/verify-environment/spec.md（:316「木の中のファイルを指す symlink でも入らない（木に置いただけのファイルではスイッチが入らない）」）/ tools/tsukau/verify-batch.sh（prep8）
+- 根拠:
+  - 一時の置き場 `/tmp/cv5/dirlink` で再現した。木の側に `tools/tsukau/verify-batch.on`（通常のファイル）と偽の `verify-batch.sh` を置いた。ホームの側は `.local/state/ashiato2/tsukau -> <木>/tools/tsukau` にした。
+  - HEAD の挟んだ部分を `set -euo pipefail` の下で `source` すると、rc=0 で、偽の席が 1 回呼ばれた（`called=1`）。`manifest.md` には偽の段落が足され、「回さなかった」は無かった。
+  - `[[ -f … ]]` はフォルダの symlink を辿る。`[[ -L … ]]` は最後の名前が symlink かどうかしか見ない。
+  - 本人の答えとの食い違い: Q-S3 の答えを写した deep.md:245 は「木の中を指す symlink を読まない」と書く。design D41（仮）の守る範囲（design.md:271）は「木の中を指す symlink ではスイッチが入らない」と書く。どちらもファイルの symlink に限っていない。なので、本人の答えの範囲のうち、フォルダの symlink は値を変えても落ちない（手 4）。
+  - 前提（ホームに木を指す symlink を作る者がいる）は、R73 の処置で閉じたファイルの symlink と同じ脅威の形である。その symlink を作れるのは、PR のコードか本人の手だけである。PR のコードがホームに書ける経路は、Q-S3 で残るリスクとして受け入れてある。なので重さは小さい。ただし、本人の答え（Q-S3）と spec の文「木の中のファイルを指す symlink でも入らない」とは食い違う。本人の答えの範囲を狭めることになるので、直すか、答えの言い直しを本人に返すかを決める必要がある。spec を狭める方を選ぶなら premise になる。
+- kind: technical
+- 提案: スイッチの実体のパス（`realpath -e`）が、`$(realpath "$HOME")/.local/state/ashiato2/tsukau/verify-batch.on` と一致するときだけ入にする。prep8 に、フォルダの symlink の形を 1 つ足す。または、spec の文を「スイッチのファイル自身が symlink なら入らない」に狭める（Minor）
+
+## code-verify の結論
+- 結論: 不一致（3 件。R77・R78・R79）。R77・R78 は Minor。R79 は Minor だが、本人の答え（Q-S3）の範囲に掛かる。前回の R75（8.1 が HEAD で落ちる）は、この回に本物の Sandbox で HEAD のまま rc=0 になり、解けた。R76 の直し（準備への TERM・INT・HUP を席へ渡す）は、process group への信号で効くことを本物のプロセスで確かめた。残ったのは、試験が固定していない 2 つの経路（上限の後の KILL の段上げ: R77、止められた準備が止まること: R78）と、フォルダの symlink でスイッチが入る隙間（R79）である
+- 確かめた範囲: HEAD 05d8d97bd で、自己試験 3 本・check_scenarios・tsukau.py check・evidence.py check --story・plan_fix.py pending と tasks の安い検証コマンド全部（16.1 を含む）を走らせた。本物の Sandbox の 8.1 は rc=0・971 秒・残りなし。上限の秒数を独立に計算し、起こす側の待ち（70 秒）を読んだ。verify-prep.sh を 5 通りに壊して自己試験を 1 本ずつ走らせた。本物のプロセスで、group への TERM・INT・HUP・KILL、TERM を無視する席、V4・V5 を確かめた。フォルダの symlink でスイッチが入る経路を再現した
+- 見ていない範囲: `start-collector.ps1` の失敗の側（90 秒で終わらない・起こす側の rc≠0・`--collect` のプロセスが無い）は、どれも走らせていない。ps1 を走らせる CI の試験も無い。8.1 は 1 回だけ走らせた。`hx` の常駐が SIGINT を無視した状態で起こされるか。本物の claude -p の席（4.3）、本物のエミュレータ（10.1・14.1。env-hook.sh と phone.sh は前回の PASS の木から変わっていない）、1.1 の単独の実行（8.1 の中で組んだだけ）、前回までの壊し方（M1〜M14・G1〜G7・B1〜B5・S1〜S6）の再実行。この回の 8.1 の PASS は verify-run を通していないので evidence.jsonl に無い。スイッチを入れた確認バッチの手順書の段落は、人間の確認待ちのまま
