@@ -300,7 +300,7 @@ Q2（自分の別の場所の機器）:
 
 ## 要件へ戻すもの（第 8 回）
 
-無い。Q21 は Q10 の気づく道を変えない答え（ST31 では足さない）で、FR-70 の拠点外の 12 か月の約束・置き換えの印・Story の完了の判定は変えない。spec・design も変えない（design の Non-Goals「画面の帯と通知（Q10）」のまま）。サーバの異常の一覧に領域 `offsite` を足すのは後の change で、その形は `docs/handoff/ST31.md` の ch39-notify-server-anomalies D13 の節に残っている（節の「ST31 の上流で」は、後の change で読む）。
+無い。Q21 は Q10 の気づく道を変えない答え（ST31 では足さない）で、FR-70 の拠点外の 12 か月の約束・置き換えの印・Story の完了の判定は変えない。spec・tasks は変えない。design は Non-Goals に Q21 の 1 行（サーバの異常の一覧に領域 `offsite` を足すのは後の change・ST31 は状態の API とログまで）を足すだけ（答えを写す段 `spec --answers Q21` で足した）。後の change は受け皿の #531（寝かせ中）。サーバの異常の一覧に領域 `offsite` を足すのは後の change で、その形は `docs/handoff/ST31.md` の ch39-notify-server-anomalies D13 の節に残っている（節の「ST31 の上流で」は、後の change で読む）。
 
 # 深掘り（第 7 回）
 

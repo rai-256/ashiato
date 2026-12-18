@@ -19,6 +19,7 @@ ST30（`st30-daily-weekly-backup`、requires）は、拠点内の組を毎日の
 **Non-Goals**
 - 本人が使う戻す命令・戻す練習（ST32）。この Story は手で戻す手順（`docs/backup-restore.md`）に拠点外の写しと暗号化した組の解き方を書き足すまで
 - 画面の帯と通知（Q10）・クラウドの保管先・毎日の増分の送信（Q7）
+- 拠点外へ送れない状態を、サーバの異常の一覧（CH39 の `GET /server-alerts`。携帯・PC・画面で知らせる）に領域 `offsite` として足すこと（Q21。後の change で足す。足す形は `docs/handoff/ST31.md` の ch39-notify-server-anomalies D13 の節）。ST31 では Q10 のとおり、状態の API の拠点外の欄（`failing` と失敗の種類）とログに残すまで
 - Linux の配るサーバ（ST60）。Linux では開発と試験の形だけ（C8）
 - 本人の機器の用意そのもの（rest-server を起こす手順は `docs/install.md` に書く）
 

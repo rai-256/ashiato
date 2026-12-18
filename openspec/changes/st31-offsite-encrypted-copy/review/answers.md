@@ -1,4 +1,5 @@
-spec-digest: 95d968f141f9c2200d16cab9e103da16cf2d029f51df79b1e7f0d2f3c4accea5
+spec-digest: 11a701dc2610f04ab0fa38929a7ba06bac2b60ea3da36b0fea245c374af1c804
 - Q20: 写った
-答え以外の変更: あり（D28（仮）: 控えと違う紙を受けたときに、控えていた指紋と打ち込んだ紙の指紋を並べ、repo_mismatch で止まることと offsite-key enter で入れ直せば元の保管庫へ戻ることを示す。spec distribution の本文 :12 の示す文、Scenario「サーバの控えと違う紙でも受け、2 つの指紋と戻し方を示す」の THEN、tasks 16.1 (a)・(c) の D28 の文、provisional.jsonl の D28 の行）
-答え以外の変更の決定: D28
+- Q21: 写った
+答え以外の変更: あり（前の確かめ（c459cc010、spec-digest 95d968f1…）の後に下流の処置で入った変更: R106 で spec distribution の「選んだ置き場が見えない」の WHEN に「見えている組のどれかと合う紙は、確かめられなかったことを示さない」を足し、design D25 の 2. に同じ文を足した（Q20 の「読めないときは指紋を示して受ける」と食い違わない。指紋は今も示し、組と合うかの確かめが付かない旨だけを、見えている組を開ける紙のときに省く）／R107・R117 で design に D29（仮）（`repo_mismatch` の戻し方を docs/install.md に置く）を足した／R108・R111・R117 で design に D30（仮）（restic の時間の上限と、http の保管先を確かめた番地へ固定する）を足した／tasks 16.1・16.2 の完了の印（[ ] を [x] に。本文は変えていない））
+答え以外の変更の決定: D25 D29 D30
