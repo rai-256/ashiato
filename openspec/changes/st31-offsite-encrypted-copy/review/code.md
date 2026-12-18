@@ -2359,3 +2359,21 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - loss: uncaptured —— 拠点外へ送れない状態が続いても、状態の API とログを見ない限り本人は気づかない（拠点外の写しが古くなる）。（settle: 名前の無い loss だったので、deep.md Q19 と同じ読み（その間の記録は火事のときに拠点外から戻せない）で `uncaptured` を前に置いた。reviewer の文はそのまま）
 - 提案: Q10 で範囲の外と決めているので、design.md の範囲の外の行に ch39 D13 を引き、後の Story（通知）へ申し送ると書く。範囲に入れるなら申し送りの「足すときに直す所」に従う
 - 処置: escalated —— 深掘り第 8 回 Q21 で本人が答えた（推奨と同じ: ST31 では足さず、後の change で足す。受け皿は #531）。答えのとおり、`design.md` の Non-Goals に「拠点外へ送れない状態をサーバの異常の一覧に領域 `offsite` として足すのは後の change（足す形は `docs/handoff/ST31.md` の ch39-notify-server-anomalies D13 の節）・ST31 は状態の API とログまで」の行を足した（commit e450c53ef。`design.md:22`）。`crates/server/src/server_alert*` は変えない。loss（uncaptured）は Q21 で本人が受け入れた代償なので、動詞は escalated のまま
+
+## final review（3332fb4..22bdea9）
+
+見た: SDD の final reviewer（`requesting-code-review/code-reviewer.md` をそのまま。review package `.superpowers/sdd/tasks/review-3332fb441..22bdea95b.diff`、Task 16 の findings の Minor と ⚠️、settle の report、R1〜R118 の処置と判定）。5 回目の final で、settle の直しが 200 行を超えたために呼ばれた。重みを置いたのは 4 回目（7342630）より後の差分（d99f69587 の R116・R117 の直しと、Q21 の写し）。走らせたもの: rest-server を立てた `cargo test -p ashiato-server st31_`（168 passed / 0 failed）と `st31_send_`（52 passed）。加えて、一時の worktree で I1 の再現の試験を走らせた（HEAD は落ち、734263045 は通る）。走らせていないもの: `cargo test --workspace`、Windows 向けの clippy、`cargo fmt --check`、本物の Windows（install-windows）。HEAD はまだ push されておらず、最後の CI run（29f66c132）は install-windows と vulns が赤のまま。そのため R114 の直し、Q20 の `enter` の配線、d99f69587 は CI で一度も走っていない。Task 16 の ⚠️ 2（Windows の `main.rs` の `enter` の経路）もこのため確かめられていない。申し送り `docs/handoff/ST31.md` は 4 回目の後に節が増えていない（ch39 D13 の節に Q21 の決定の行が 1 つ足されただけで、R118 で処置済み）。ledger に deferred-minor と parked は無い。
+
+## R119. R116 の直しで、不完全な `full` を「送れた」と数えるようになった。試し直しは送り直さずに状態を `ok` にする（R78 の保証が戻った）
+- 成果物: crates/server/src/offsite/sender.rs
+- 根拠: `crates/server/src/offsite/sender.rs:381-387` の `already_full` は、保管庫に `set=<名前>` かつ `full` のスナップショットがあるかだけを見ており、それが完全かどうかは見ない。全体の送りが終了コード 3（読めないファイルあり）を返したとき、`:603` の `sent_or_removed` は `remove_unreadable_set` で外そうとする。この `forget_ids` が落ちると（網の切れのほか、停止を求められた `output_until_stopped` の `Interrupted` でも落ちる）、不完全な `full` が保管庫に残る。HEAD の試し直しは `already_full` が真なので送り直さず、`check`・保持・状態だけを回して `Ok`・`status=ok`・`last_sent=<その組>` と記録する。734263045 では全体を送り直すので、もう一度コード 3 になれば `source_unreadable` で組を外していた。final reviewer は一時の worktree で試験を 1 本足して再現した。偽の restic は `--tag full` の `backup` を常に `exit 3` にし、最初の `forget` を 1 回だけ落とす。HEAD の結果は、1 回目が `Err(PruneFailed)`、2 回目が `Ok`・`status: ok`。`full` の id は 1 回目と 2 回目で同じで、2 回目に `backup --tag full` は呼ばれなかった。734263045 では 2 回目が `Err(SourceUnreadable)`・`failing`・`full` 0 本で、試験は通った。同じ形の経路が `:626` の `gone_while_sending(..., "full")` にもある（推論）。全体の送りの途中で一時の写しが消され、その外しが落ちた場合に当たる
+- kind: technical
+- 提案: 全体の送りが `sent_or_removed` と `gone_while_sending` を通り終えた後に、状態の `sending` に「全体を送り終えた」の印（例 `full_sent: true` と組名）を残す。`already_full` は、保管庫の `full` とこの印が両方あるときだけ真にする。印が無ければ従来どおり送り直すか、先にその組の `full` を外す。試験は上の再現を固定する（試し直しが `Err(SourceUnreadable)` で、`full` が 0 本）。区切り（`existing`）も「保管庫にある ⇒ 完全」を前提にしているので、外しが落ちたときの扱いを同じ印でそろえるかも決める
+
+## R120. 小さい指摘（final reviewer の Minor）
+- 成果物: crates/server/src/offsite/sender.rs / crates/server/src/offsite/restic.rs
+- 根拠:
+  - `crates/server/src/offsite/sender.rs:381-387` の `already_full` は組名だけで照らし、`seq=` を見ない（区切りの `finished_part_snapshot_ids` は組名と `seq` で探す）。組名は `SetName::new(taken_at, kind)` で秒の精度なので、時計が戻って同じ秒に同じ名前の組ができると、新しい組を送らずに済ませる。起きる見込みはごく低い（読みからの推論）
+  - `crates/server/src/offsite/restic.rs:46` の `unfinished_failure` が失敗の種類を残すのは `TimedOut` だけ。停止による打ち切り（`Interrupted`）は、`check` でも `send_failed` と記録される。停止の後は試し直すので実害はほぼ無く、D30（仮）の 1 の書き方とも矛盾しない（読みからの推論）
+- kind: technical
+- 提案: 1 つ目は R119 を直すときに `seq=<n>` の一致も求める。2 つ目は、直さないなら理由を付けて rejected
