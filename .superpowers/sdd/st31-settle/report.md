@@ -116,3 +116,21 @@
 - `review/code.md` R118 の `処置:` を、答えと写した先を引く文に書き直した。loss（uncaptured）があるので `review_triage.py` は escalated 以外で閉じさせない —— 動詞は escalated のまま。`成果物`・`根拠` は変えていない
 - コードを変えていないので、テストは走らせていない
 - `python3 scripts/review_triage.py . st31-offsite-encrypted-copy --no-verdict`: `triage: OK`（rc=0）
+
+## settle（R119・R120。5 回目の final review の後）
+
+### R119 — fixed 7.1
+- `crates/server/src/offsite/sender.rs` `send_set`: 全体の送りが `gone_while_sending` と `sent_or_removed` を通り終えた後に `record_full_sent` で `offsite/full-sent`（`<組名> seq=<n>`。一時のファイルから rename）を書く。書けなければ警告だけ（印が無ければ試し直しは送り直すだけで安全側）
+- 送りを飛ばすのは、保管庫にこの組（組名と `seq`）の `full` があり、かつ `full_sent_recorded` が真のときだけ。印が無いのに `full` があれば、`forget_ids` でその `full` を外してから区切りと全体を送る
+- 試験 `st31_send_retry_after_a_failed_removal_does_not_count_an_unreadable_full`（rest-server つき）: `--tag full` の `backup` は本物を走らせてから終了コード 3、最初の `forget` だけ終了コード 1 の包み。1 回目 Err・外しが落ちた印あり → 1 時間後の試し直しが Err、`last_failure=source_unreadable`、`last_sent` 無し、全体の送り 2 回、保管庫の `full` 0 本
+- ガードを `!this_full.is_empty() || true` に替えると `sender.rs:2229`（試し直しが Err であること）で落ち、戻すと通ることを確かめた
+- 区切りの扱いは変えていない（理由は code.md の処置）
+
+### R120 — fixed 7.1
+1. 飛ばしの根拠と送り直す前に外す `full` を、組名と `seq` の両方で絞った（印も同じ）
+2. `Interrupted` の種類は直さない（停止は確かめ・保持の失敗でない。理由は code.md の処置）
+
+### 走らせたもの
+- `cargo test -p ashiato-server st31_`（rest-server つき）: `test result: ok. 169 passed; 0 failed`（ログ `.superpowers/sdd/logs/20261218-172734-ct.log`）
+- `cargo clippy -p ashiato-server --all-targets -- -D warnings` rc=0、`--target x86_64-pc-windows-gnu` rc=0、`cargo fmt --all -- --check` rc=0、`check_scenarios.py` OK
+- 走らせていないもの: `cargo test --workspace`、本物の Windows
