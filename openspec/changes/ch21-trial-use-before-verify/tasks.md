@@ -321,7 +321,7 @@ settle の第 2 回の Q-S1 の本人の答え（2026-12-17、`deep-answers-7.tx
 
 settle の第 4 回の Q-S3 の本人の答え（2026-12-18、`deep-answers-8.txt`）:「主張を守れる範囲に狭めて merge する」。review/spec.md R58 —— `docs/testing.md` §4.7 のスイッチの項が、symlink なら切になること（review/code.md R73 の処置）と、確認バッチに入れた PR のコードが準備の中でホームにスイッチを作れば、本人が切っていても席が回りうること（Q-S3 で受け入れた IMP-05 の残るリスク。design D41（仮）・Risks）を書いていない。Task 15.2 の `[x]` の行と証跡は書き換えない。コードは変えない。
 
-- [ ] 16.1 `docs/testing.md` の使ってみる席の節の「既定では確認バッチから席を呼ばない」の項に 2 つ足す: 入れ方の括弧を「通常のファイルなら入。symlink は切として扱う。中身は読まない」にする。「入れた後は…」の行の後に「確認バッチに入れた PR のコード（ビルド・依存の導入・`tools/verify-prep.sh` 自体の書き換え）が準備の中でホームにスイッチを作れば、切っていても席が回りうる（IMP-05 の残るリスクとして受け入れた。settle の Q-S3）」の行を足す。節のほかの行は変えない
+- [x] 16.1 `docs/testing.md` の使ってみる席の節の「既定では確認バッチから席を呼ばない」の項に 2 つ足す: 入れ方の括弧を「通常のファイルなら入。symlink は切として扱う。中身は読まない」にする。「入れた後は…」の行の後に「確認バッチに入れた PR のコード（ビルド・依存の導入・`tools/verify-prep.sh` 自体の書き換え）が準備の中でホームにスイッチを作れば、切っていても席が回りうる（IMP-05 の残るリスクとして受け入れた。settle の Q-S3）」の行を足す。節のほかの行は変えない
   検証: `bash -c 'sec="$(awk "/^#+ .*使ってみる席/{f=1;print;next} f&&/^#+ /{exit} f" docs/testing.md)"; printf "%s\n" "$sec" | grep -q "symlink は切として扱う" && printf "%s\n" "$sec" | grep -q "PR のコード" && printf "%s\n" "$sec" | grep -q "切っていても席が回りうる" && printf "%s\n" "$sec" | grep -q "既定では確認バッチから席を呼ばない"'` rc=0 / `python3 scripts/check_scenarios.py . ch21-trial-use-before-verify` rc=0
 
 ## 人間の確認待ち
