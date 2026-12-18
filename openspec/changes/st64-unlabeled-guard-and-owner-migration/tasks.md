@@ -166,7 +166,7 @@ Scenario ではない —— 機械が全部の Scenario を見る。ここは�
 
 番号 15 は上の「人間の確認待ち」が使っているので飛ばす。済んだ Task 10・11 の行は変えない。
 
-- [ ] 16.1 `crates/server/src/lib.rs` の判定と表を D25 にする:
+- [x] 16.1 `crates/server/src/lib.rs` の判定と表を D25 にする:
   `query_last_received_statuses` の位置の 1 件を、作られた時刻が `now` より 1 分を越えて先の記録を除いた中で選ぶ（問い合わせの条件に `event_time <= $now + 1 分` を足す。ORDER BY は今のまま）。除いた後に 1 件も無ければ `判定できない`。
   `last_received_position_status` から「作られた時刻が 1 分を越えて先なら `判定できない`」の枝を外す（その記録はもう渡らない）。秒まで比べること・届いた時刻も 10 分以内を求めることは変えない。
   `last_received_report_conn` の記録の行の `minutes_ago` を、作られた時刻が `now` より 1 分を越えて先なら文字列 `先` にする（1 分先までは今と同じく 0 に丸めた数）。作られた時刻・届いた時刻の列は今のまま最大の値を出す。1 分の値は判定と表で 1 つの定数を使う。
@@ -181,9 +181,9 @@ Scenario ではない —— 機械が全部の Scenario を見る。ここは�
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st64_last_received_ && test "$(cargo test -p ashiato-server st64_last_received_ -- --list 2>/dev/null | grep -c ": test$")" -ge 21'` rc=0 / `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cargo clippy -p ashiato-server --all-targets -- -D warnings'` rc=0
   絞った検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cargo test -p ashiato-server st64_last_received_'` rc=0
 
-- [ ] 16.2 手順書 `docs/owner-migration.md` の「4. 携帯を移す」に、判定が `判定できない` のときの段を、アプリをアンインストールする段より前に足す: 携帯のアプリを**消さない**・携帯の時計（日付と時刻の自動設定）を直す・設定の「アプリ」から強制停止して開き直す（開き直した時刻を控え直す）・`last-received` で `追いついた` になるまで待つ。表の今からの分に `先` と出る行は、携帯の時計が進んでいた間に作られた記録で、判定には使わないこと、その端末では表の分で 5 分以内を待つ目安は使えず `追いついた` で決めることを書く（D25）。
+- [x] 16.2 手順書 `docs/owner-migration.md` の「4. 携帯を移す」に、判定が `判定できない` のときの段を、アプリをアンインストールする段より前に足す: 携帯のアプリを**消さない**・携帯の時計（日付と時刻の自動設定）を直す・設定の「アプリ」から強制停止して開き直す（開き直した時刻を控え直す）・`last-received` で `追いついた` になるまで待つ。表の今からの分に `先` と出る行は、携帯の時計が進んでいた間に作られた記録で、判定には使わないこと、その端末では表の分で 5 分以内を待つ目安は使えず `追いついた` で決めることを書く（D25）。
   `tools/check-owner-migration-doc.sh` に `echo '== Scenario: 手順書の携帯の段は、判定できないときは消さずに、時計を直して起動し直してから待つ'` と確かめ（携帯の段に `判定できない` の行があり、その段落に消さない旨・時計を直す旨・起動し直す旨・待つ旨があり、アンインストールの行より前）を足す。`--self-test` に、その段を消した手順書を落とす場合を足す。
   検証: `tools/check-owner-migration-doc.sh` rc=0 / `tools/check-owner-migration-doc.sh --self-test` rc=0 / `bash -c 'out=$(tools/check-owner-migration-doc.sh 2>&1); grep -qxF "== Scenario: 手順書の携帯の段は、判定できないときは消さずに、時計を直して起動し直してから待つ" <<<"$out"'` rc=0
 
-- [ ] 16.3 全体の突き合わせ
+- [x] 16.3 全体の突き合わせ
   検証: `python3 scripts/check_scenarios.py . st64-unlabeled-guard-and-owner-migration` rc=0 / `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && scripts/quiet-run all -- cargo test --workspace'` rc=0
