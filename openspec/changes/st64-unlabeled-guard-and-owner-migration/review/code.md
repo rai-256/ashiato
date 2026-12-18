@@ -484,3 +484,37 @@ PR #528 は draft で、head は `e4293fcb9`（いまの HEAD より 7 commit �
   - ST64 が守ろうとしている「携帯に残った未送信がサーバへ届く」を、診断のための控えの書き込みが止める形になっている。項目の値は鍵を持つ収集アプリからしか来ないので、外の誰かが起こせるものではない
 - kind: technical
 - 提案: 控えは診断のためのものなので、`track` の失敗で要求を落とさない（ログに `op` と sqlstate だけ残して続ける）か、書く前に NUL を除くか形を確かめる。値に NUL を含む項目の試験を `st64_rejected_tests.rs` に足す
+
+## /code-review（3332fb4..f27f756）
+
+見た: Claude Code の組み込みの `/code-review`（5 件）。写しは scripts/code_review_record.py
+
+## R38. Scheduled launches that used to exit quietly can now fail. The new `guard_official_startup` runs before `scheduled_is_idle` and uses `?` on `read_startup_script` and `read_state_dir`, for every channel including Dev. `scheduled_is_idle` treated those errors as not idle, and a never-collected scheduled launch exited 0. On an Official PC with no signature file, every scheduled launch now writes an `unlabeled_build` error, sends a not-started notice and exits 1. Fix: return `Ok(())` at once when `channel != Official`, swallow read errors in the guard the way `scheduled_is_idle` does, and run the never-collected scheduled check before the signature check.
+- 成果物: crates/collector-windows/src/main.rs:276
+- 根拠: Official build, task-scheduler `--scheduled` launch on a PC that never collected and has no `.sig` (or an unreadable startup script returns an I/O error). Before: `NeverCollected`, exit 0 with no output. Now: an error with no log file (if the read failed), or `unlabeled_build` plus `report_not_started` plus exit 1 on every scheduled tick.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R39. An interrupted update can no longer be finished or rolled back unless the signature file is found. `install()` now calls `verify_install_label` before the `update_stage_path(layout).exists()` branch, which runs `finish_update` or `rollback`. Fix: run the resume/rollback branch first and verify only before steps that replace the executables, or skip the check when only resuming.
+- 成果物: crates/installer/src/main.rs:2768
+- 根拠: A release-to-release update stops halfway (the stage file exists). The user runs `ashiato-setup.exe` again from a folder with no `ashiato-label-<ver>-build.sig` and none in Downloads. Setup refuses with "正式版 … は入りませんでした" and the half-applied update is neither finished nor rolled back.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R40. After a first install, the program folder has no signature file. `verify_install_label` returns `None` when no install markers exist, so `install_label_after_success` copies nothing. A later rerun or `repair` that uses `C:\Program Files\ashiato\ashiato-setup.exe` is then refused by the label guard, even for a properly labeled release. The CI scripts hide this by copying the test `.sig` into `$PROGRAM` by hand (`update-check-install.sh`). Fix: on a fresh install, if a matching `.sig` is next to setup or in Downloads, verify it and copy it to `program_dir` anyway.
+- 成果物: crates/installer/src/main.rs:3166
+- 根拠: The owner installs a labeled 0.2.5 on a clean PC, then later runs `ashiato-setup.exe repair` from the program folder after Downloads was cleaned. The guard finds no `.sig` and refuses with "正式版 0.2.5 は入りませんでした…署名ファイルが無い", so the repair is blocked.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R41. On a Japanese Windows PC, `ashiato-setup last-received` prints garbled text. The server writes UTF-8 JSON containing Japanese values (`追いついた`, `まだ（断った記録が残っている）`, `判定できない`, `先`, `判定に入れない控え`). The installer decodes it with `console::decode_child_output`, which reads strictly in the console code page (cp932) first and tries UTF-8 only if that fails. Fix: use `console::decode_tail_output`, which tries UTF-8 first for Rust children, or pass the bytes through unchanged.
+- 成果物: crates/installer/src/main.rs:3940
+- 根拠: Japanese Windows (code page 932) runs `ashiato-setup.exe last-received`. The UTF-8 bytes of `追いついた` happen to decode strictly as cp932, so the status shows as mojibake. The owner following the migration guide cannot read `追いついた` or `まだ`.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R42. An ingest item can stay in the rejection table forever and hold its device at `まだ（断った記録が残っている）`. This happens when an earlier rejection had a non-permanent reason and a later one has a permanent reason. `track_in_tx` returns early for permanent ingest reasons (`should_record_for_endpoint` is false), so the existing row is neither updated nor deleted. The phone discards the item on the permanent rejection and never resends it. Fix: for ingest with a permanent reason, DELETE the row for that content key instead of returning early.
+- 成果物: crates/server/src/rejected_item.rs:689
+- 根拠: An item is first rejected with `unknown_field` or a place-state error, which records a row. After a server update, its retry is rejected with `id_reused` or `invalid_raw`. The phone drops it, the row remains, and `last-received` never reaches `追いついた` for that device.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
