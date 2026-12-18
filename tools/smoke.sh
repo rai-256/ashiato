@@ -67,13 +67,13 @@ docker compose exec -T db psql -q -U ashiato -d ashiato -c \
 echo "== 2b. Scenario: サーバの実行時の環境に所有者と管理者の合言葉が無い"
 env_dump="$(tr '\0' '\n' < "/proc/$SRV/environ")"
 for name in POSTGRES_PASSWORD OWNER_DB_PASSWORD DATABASE_OWNER_URL; do
-  if printf '%s\n' "$env_dump" | grep -q "^$name="; then echo "  NG $name がサーバの環境にある"; exit 1; fi
+  if printf '%s\n' "$env_dump" | grep "^$name=" >/dev/null; then echo "  NG $name がサーバの環境にある"; exit 1; fi
 done
 # 値そのもの（別の名前で渡っていても見つかる）。値は出さない
 for name in POSTGRES_PASSWORD OWNER_DB_PASSWORD; do
   value="${!name:-}"
   [ -n "$value" ] || { echo "  NG $name が手元に無く、環境に無いことを値で確かめられない"; exit 1; }
-  if printf '%s\n' "$env_dump" | grep -qF -- "$value"; then echo "  NG $name の値がサーバの環境にある"; exit 1; fi
+  if printf '%s\n' "$env_dump" | grep -F -- "$value" >/dev/null; then echo "  NG $name の値がサーバの環境にある"; exit 1; fi
 done
 echo "  OK サーバの環境に管理者・所有者の合言葉も所有者の接続先も無い"
 
@@ -116,7 +116,7 @@ echo "   → $R1"
 echo "== 5. もう一度同じものを送る（FR-22: 再送しても行が増えない）"
 R2=$(curl -sf "${AUTH[@]}" -X POST "http://$BIND/ingest" -H 'content-type: application/json' -d "$BODY")
 echo "   → $R2"
-echo "$R2" | grep -q '"duplicate":true'
+echo "$R2" | grep '"duplicate":true' >/dev/null
 
 echo "== 6. 取り出す（論理削除を効かせたビュー越し）"
 N=$(curl -sf "${READ[@]}" "http://$BIND/events" | grep -o '"id"' | wc -l)
@@ -185,8 +185,8 @@ done
 # Scenario: 形の確認の出力に見分けた中身と製品の名前と件数が出る
 # 引数なしの一覧（本人が最初に叩く形）。`-c` で渡していたときは必ず構文エラーで落ちた（R49）
 listing=$(tools/archive-shape.sh) || { echo "形の一覧が落ちる"; exit 1; }
-printf '%s' "$listing" | grep -q "$SHAPE" || { echo "形の一覧に確認待ちの形が出ない: $listing"; exit 1; }
-printf '%s' "$listing" | grep -Eq '"kind": ?"YouTube"' || { echo "形の一覧に見分けた中身が出ない: $listing"; exit 1; }
+printf '%s' "$listing" | grep "$SHAPE" >/dev/null || { echo "形の一覧に確認待ちの形が出ない: $listing"; exit 1; }
+printf '%s' "$listing" | grep -E '"kind": ?"YouTube"' >/dev/null || { echo "形の一覧に見分けた中身が出ない: $listing"; exit 1; }
 tools/archive-shape.sh --confirm "$SHAPE"
 marks=$(docker compose exec -T db psql -qtA -U ashiato -d ashiato \
   -c "SELECT count(*) FROM core.archive_shape_confirmation WHERE user_id = '$ARCHIVE_USER'::uuid AND shape_hash = '$SHAPE'")
@@ -237,7 +237,7 @@ fi
 grep -q '決まり文句' "$NOPHRASE_ERR" || { echo "断る理由が出ない: $(cat "$NOPHRASE_ERR")"; exit 1; }
 marks_after=$(docker compose exec -T db psql -qtA -U ashiato -d ashiato -c "SELECT count(*) FROM core.archive_shape_confirmation")
 [ "$marks_before" = "$marks_after" ] || { echo "断ったのに印の表の行が増えた: $marks_before -> $marks_after"; exit 1; }
-tools/archive-shape.sh | grep -q "$NOPHRASE" || { echo "断った形が確認待ちから消えた"; exit 1; }
+tools/archive-shape.sh | grep "$NOPHRASE" >/dev/null || { echo "断った形が確認待ちから消えた"; exit 1; }
 echo "   → 印を置かずに断り、確認待ちのまま"
 
 
@@ -852,7 +852,7 @@ case "$b" in *uiautomation*) ;; *) echo "満たされていないものが残っ
 echo "== 40. 基準時刻の口に date ヘッダがある（design D17 / review I8）"
 # 収集側は `/healthz` の `date` で時計のずれを測る。**無くなると 1 件も測れなくなり、
 # 扉 #5 の「破れたことを後から知る」が黙って消える**
-curl -sfI "http://$BIND/healthz" | grep -qi '^date:' || { echo "/healthz に date ヘッダが無い"; exit 1; }
+curl -sfI "http://$BIND/healthz" | grep -i '^date:' >/dev/null || { echo "/healthz に date ヘッダが無い"; exit 1; }
 echo "   → 記録・感度・生存信号・基準時刻（ST07）まで通った"
 
 # ------------------------------------------------------------------ ST05（時計のずれ）
@@ -1093,7 +1093,7 @@ code=$(curl -s "${READ[@]}" -H 'content-type: application/json' -o /tmp/smoke.bo
 [ "$code" = "400" ] && [ "$(jq -r .error /tmp/smoke.body)" = "place_id_taken" ] \
   || { echo "他人の識別子が $code で断られていない: $(cat /tmp/smoke.body)"; exit 1; }
 curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' \
-  -d "{\"id\":\"$PLACE_ID\"}" "http://$BIND/places" | grep -q 401 || { echo "/places が合言葉なしで通った"; exit 1; }
+  -d "{\"id\":\"$PLACE_ID\"}" "http://$BIND/places" | grep 401 >/dev/null || { echo "/places が合言葉なしで通った"; exit 1; }
 
 COORD1="21210000-0000-4000-8000-0000000000c1"
 place_rec "21210000-0000-4000-8000-0000000000a1" \

@@ -1,0 +1,64 @@
+{
+  "format": 2,
+  "title": "CH43 の深掘り（下流・第 1 回）",
+  "subtitle": "直した判定が、本物の権限の違反を見つけた",
+  "makes": "CI のスクリプトの判定が、出力の大きさや終わる順で結果を変えないようにする。直した判定の 1 つが、いままで見逃していた本物の違反を見つけて CI が赤になった。",
+  "note": "選んだら一番下の「回答をコピー」を押して、セッションに貼り戻してください。",
+  "questions": [
+    {
+      "id": "Q5",
+      "topic": "見つかった権限の違反の直し場所",
+      "kind": "premise",
+      "question": "直した判定が見つけた権限の違反を、どこで直してから CH43 を merge するか",
+      "decide": "サーバの状態の置き場の下の update フォルダに更新係の読みが付いている違反を、別の change で直すか、CH43 に含めて直すか。",
+      "points": [
+        "仕様は「更新係のアカウントは状態の置き場のどこも読めない」。いまのインストーラは、状態の置き場の下の update フォルダに更新係の読みを付けている（ST58 で入った）。",
+        "直す前の判定は、出力が大きいと命令の終わる順で失敗扱いになり、違反を見逃して緑になっていた。CH43 で直したので見つかった。",
+        "深掘り Q3 で「本物の違反が出たら製品は別の change で直す」と決めてある。直し方（更新係の読みを外すか、仕様の例外にするか）は、どちらの案でも直す側で決める。"
+      ],
+      "figure": {
+        "svg": "<svg viewBox=\"0 0 560 120\" role=\"img\" aria-label=\"直す前の判定は違反を見逃して緑、直した判定は違反を見つけて赤\"><g font-size=\"12\" fill=\"var(--ink)\"><text x=\"0\" y=\"30\">直す前</text><text x=\"0\" y=\"85\">直した後</text></g><rect x=\"80\" y=\"12\" width=\"470\" height=\"28\" rx=\"6\" fill=\"var(--sunk)\"/><text x=\"90\" y=\"31\" font-size=\"12\" fill=\"var(--ink-2)\">update に更新係の読みがあっても、判定が失敗扱いで緑（見逃し）</text><rect x=\"80\" y=\"67\" width=\"470\" height=\"28\" rx=\"6\" fill=\"var(--pick-soft)\"/><text x=\"90\" y=\"86\" font-size=\"12\" fill=\"var(--pick)\">同じ違反を見つけて赤（CI の install-windows）</text></svg>",
+        "caption": "同じ権限の状態に対する、直す前と直した後の判定"
+      },
+      "why": "CH43 の CI は、違反を直すまで install-windows が赤のままで merge できない。直す場所で、CH43 が待つか・範囲が広がるかが変わる。",
+      "context": "観測: C:\\ProgramData\\ashiato\\update に NT SERVICE\\ashiato-updater:(OI)(CI)(RX)。出所: crates/installer/src/commands.rs の update_directory_acl_command、正典 distribution の Scenario「更新係のアカウントは状態の置き場を読めない」、PR #522 の CI run 49616288008。",
+      "multi": false,
+      "allow_free": true,
+      "options": [
+        {
+          "label": "別の change で直し、CH43 は待つ",
+          "gain": "CH43 は CI のスクリプトだけの change のまま。製品の権限の直しは、更新の仕組みを見る change で落ち着いて決められる（深掘り Q3 の答えどおり）。",
+          "cost": "その change が main に入るまで、CH43 の merge と、CH43 が直す偽の赤（ほかの PR の自動 merge を止めるもの）の解消が遅れる。",
+          "recommended": true
+        },
+        {
+          "label": "CH43 に含めて直す",
+          "gain": "CH43 が 1 回で merge でき、偽の赤の解消が早い。",
+          "cost": "CI のスクリプトだけのはずの change が、インストーラの権限か正典の Scenario まで触る。範囲と深掘り Q3 の答えを変える（仕様・tasks を直し直す）。"
+        }
+      ],
+      "family": {
+        "name": "書き換えた否定の判定が本物の違反で赤になる",
+        "siblings": [
+          {
+            "case": "update-check-install.sh の「状態の ACL に更新係がある」（今回）",
+            "decided": "未決 Q5"
+          },
+          {
+            "case": "install-check.sh の否定の判定（proposal の Impact に挙げた行）",
+            "decided": "deep.md Q3（design D6。今回の CI では赤になっていない）"
+          },
+          {
+            "case": "update-check-install.sh の自己試験の「self-test に Scenario の印がある」",
+            "decided": "deep.md Q3（design D6。chain で緑）"
+          }
+        ]
+      },
+      "upstream_miss": {
+        "stage": "premises",
+        "why": "否定の判定が、直す前の木で実際に違反を見逃しているかを、Windows の実機の出力で確かめる前提を立てなかった（Windows の job でしか走らない）。",
+        "prevention": "書き換える否定の判定ごとに、main の最近の install-windows の記録で、判定の対象の語が出力に現れているかを grep する前提（P）があれば、上流で拾えた。"
+      }
+    }
+  ]
+}

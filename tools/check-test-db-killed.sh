@@ -140,7 +140,7 @@ wait_mark() {
   while (( SECONDS < deadline )); do
     if grep -qx "$want" "$mark" 2>/dev/null; then
       if [[ $at == insert && -z ${TEST_DB_KILLED_PROBE_CMD:-} ]]; then
-        run=$(sed -n 's/^run=//p' "$mark" | head -1)
+        run=$(sed -n 's/^run=//p' "$mark" | awk -v n=1 'NR<=n')
         arc=0; probe_active "$run" || arc=$?
         case $arc in
           0) return 0 ;;

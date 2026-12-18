@@ -16,7 +16,7 @@ curl -sf "http://$SAT_BIND/healthz" >/dev/null || { echo "ST29 の 2 台目が�
 echo "== ST29. 画面のログインで衛星を登録し、資格情報を発行する"
 sat_cookie=$(curl -s -D - -o /dev/null -H 'content-type: application/json' \
   -d "{\"password\":\"$WEB_PASSWORD\"}" "http://$SAT_BIND/session" \
-  | tr -d '\r' | sed -n 's/^set-cookie: \(ashiato_session=[^;]*\).*/\1/Ip' | head -1)
+  | tr -d '\r' | sed -n 's/^set-cookie: \(ashiato_session=[^;]*\).*/\1/Ip' | awk -v n=1 'NR<=n')
 [ -n "$sat_cookie" ] || { echo "画面のログインの cookie が取れない"; exit 1; }
 SAT_ID_NAME="dev.t$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n').smoke"
 sat_reg=$(curl -s -H "cookie: $sat_cookie" -H 'content-type: application/json' \
