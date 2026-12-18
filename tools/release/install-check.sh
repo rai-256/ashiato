@@ -1547,7 +1547,8 @@ check_test_zip() {
   wait_healthz 150
 
   # ST31 の Windows 通し。試験の zip だけが読む KEY 差し込みで、標準入力が端末でない CI でも
-  # 鍵の打ち直しを実際に通す。ここで印を先に出さず、各命令と restic の観測を済ませる。
+  # 鍵の打ち直しを実際に通す（new は差し込みの鍵を作った鍵とみなす。鍵は Crockford の字だけ。review R114）。
+  # ここで印を先に出さず、各命令と restic の観測を済ませる。
   local offsite_key="$(printf '0123456789%s' 'ABCDEFGHJKMNPQRSTVWXYZ')" offsite_url="${ASHIATO_TEST_REST_URL:?ASHIATO_TEST_REST_URL が無い}"
   local restic="$WORK/unpacked/restic/restic.exe" key_input="$WORK/offsite-key.in" password_input="$WORK/offsite-password.in"
   local setup_win="$(cygpath -w "$SETUP")" command_output="$WORK/offsite-command.window"
@@ -1603,7 +1604,7 @@ check_test_zip() {
   echo '== Scenario: 鍵があれば、拠点内の暗号化を入れられる'
 
   run_offsite_command dest-restore "\"$setup_win\" offsite-dest $offsite_url" "$password_input"
-  local key_before="$fingerprint" offsite_key_replace="$(printf 'ZYXWVUTSRQPONMLKJHGFEDCBA%s' '9876543')"
+  local key_before="$fingerprint" offsite_key_replace="$(printf 'ZYXWVTSRQPNMKJHGFEDCBA%s' '9876543210')"
   run_offsite_command key-replace "\"$setup_win\" offsite-key new --replace ${offsite_url}/new" '' "$offsite_key_replace"
   grep -Fq "$offsite_url" "$command_output" || die '前の保管庫の場所が出ない'
   grep -Fq '前の保管庫は消していません' "$command_output" || die '前の保管庫を消さない案内が無い'

@@ -326,6 +326,7 @@ impl BackupConfig {
             // 送り手は暗号化を切った後も、残っている暗号化した組を読む（review R90）
             local_key: local_read_key,
             local_encryption: local_encryption.is_some(),
+            local_encryption_requested: encryption_requested,
             offsite_key: stored_key.ok().flatten(),
             day_limit_kib: get("ASHIATO_OFFSITE_DAY_LIMIT_KIB")
                 .and_then(|value| value.parse().ok())
@@ -1033,11 +1034,19 @@ pub async fn run_to(
             reason = "encrypt_key_missing",
             "拠点内暗号化の鍵を読めない"
         );
-        let state_root = config.state_dir.parent().unwrap_or(&config.state_dir);
-        let mut offsite = crate::offsite::status::read(state_root);
-        offsite.status = "encrypt_key_missing".to_owned();
-        offsite.local_encryption = false;
-        let _ = crate::offsite::status::write(state_root, &offsite);
+        // 状態の置き場の読み書きも worker の外でする（review R112）
+        let state_root = config
+            .state_dir
+            .parent()
+            .unwrap_or(&config.state_dir)
+            .to_path_buf();
+        blocking(move || {
+            let mut offsite = crate::offsite::status::read(&state_root);
+            offsite.status = "encrypt_key_missing".to_owned();
+            offsite.local_encryption = false;
+            let _ = crate::offsite::status::write(&state_root, &offsite);
+        })
+        .await;
     }
     let target = match destination.place {
         Place::Chosen => config.chosen_place(),
@@ -1526,7 +1535,9 @@ async fn write_set(
     let parent_manifest =
         if let (Some(parent), Some(key)) = (parent, config.local_read_key.as_ref()) {
             let parent_dir = sets_dir.join(parent.name.as_str());
-            if parent_dir.join("encryption.json").is_file() {
+            // 選んだ外付けにある組を見るので、worker の外で見る（review R112）
+            let marker = parent_dir.join("encryption.json");
+            if blocking(move || marker.is_file()).await.unwrap_or(false) {
                 let destination = parent_stage.join("parent");
                 let source = parent_dir.join(DB_SUBDIR).join("backup_manifest");
                 let key = *key;
@@ -1699,15 +1710,21 @@ async fn write_set(
             config.archive_copy_dir.clone(),
         );
         let encryption = config.local_encryption;
-        let previous_full_fingerprint = previous_full.as_ref().and_then(|(dir, _)| {
-            fs::read(dir.join("encryption.json"))
-                .ok()
-                .and_then(|bytes| {
+        // 前の完全の印は選んだ外付けにありうるので、worker の外で読む（review R112）
+        let previous_mark = previous_full
+            .as_ref()
+            .map(|(dir, _)| dir.join("encryption.json"));
+        let previous_full_fingerprint = blocking(move || {
+            previous_mark.and_then(|mark| {
+                fs::read(mark).ok().and_then(|bytes| {
                     serde_json::from_slice::<super::encryption::EncryptionMark>(&bytes)
                         .ok()
                         .map(|mark| mark.fingerprint)
                 })
-        });
+            })
+        })
+        .await
+        .flatten();
         blocking(move || {
             let previous_files =
                 previous_files.or_else(|| latest_files_elsewhere(&elsewhere, written_place));
@@ -1967,14 +1984,14 @@ async fn ensure_room(
         return Err(FailureReason::NoSpace);
     };
     let db = u64::try_from(database).unwrap_or(0);
+    let estimate = estimate_bytes(kind, db, unshared, previous_bytes);
     let room = Room {
-        estimate: estimate_bytes(kind, db, unshared, previous_bytes),
+        estimate,
         // 暗号化する回は、状態の置き場に DB の平文の写しを 1 つ置いてから暗号化して組へ書く（D5）
-        state_estimate: if config.local_encryption.is_some() {
-            Some(db)
-        } else {
-            None
-        },
+        state_estimate: config
+            .local_encryption
+            .is_some()
+            .then(|| staging_estimate(kind, db, estimate)),
         drive,
         state_drive,
         // 置き場が状態の置き場の下にある（既定の置き場）か、測ったドライブが同じ（D22（仮）。review R94）
@@ -1999,6 +2016,16 @@ async fn ensure_room(
         }
     }
     Err(FailureReason::NoSpace)
+}
+
+/// 暗号化する回に、状態の置き場に置く DB の平文の写しの見込み。完全は DB の大きさ。増分は `pg_basebackup` が
+/// 変わったブロックだけを書くので、組の見込み（前の増分の 2 倍、無ければ DB の大きさ。`estimate_bytes`）と同じ
+/// （毎日 DB 1 つ分の空きを求めない。review R113）。
+pub(crate) fn staging_estimate(kind: SetKind, db: u64, set_estimate: u64) -> u64 {
+    match kind {
+        SetKind::Full => db,
+        SetKind::Incremental => set_estimate,
+    }
 }
 
 /// 回の空きの判定に使う見込みと、測ったドライブ。

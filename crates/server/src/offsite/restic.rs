@@ -18,6 +18,46 @@ pub(crate) static NEVER_STOPS: StopSignal = StopSignal::new();
 
 const READ_DATA_SUBSET_DENOMINATOR: u32 = 12;
 
+/// 保管庫を読むだけ・小さく書くだけの restic（`unlock`・`snapshots`・`cat config`・`stats`・`init`・`forget`）の
+/// 時間の上限。どれも送る量に依らず数秒〜数分で終わる。越えたら打ち切って失敗として記録し、1 時間後の試し直しに
+/// 乗せる（止まった restic がロックを持ったまま送りの仕事を止め続けない。review R108）。
+const QUICK_LIMIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+/// 量に比例する restic（`backup`・`check --read-data-subset`・`prune`）の時間の上限。区切りは 2 GiB で、
+/// 昼の上限（既定 1024 KiB/s）でも 1 時間ほど、全体のスナップショットは組を読み直すだけ。1 日で終わらない回は
+/// 止まったとみなす（次の日の回と重ねない）。
+const LONG_LIMIT: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// 操作の時間の上限（試験の組み立てでは差し込みで短くできる）。
+fn limit_for(base: std::time::Duration) -> std::time::Duration {
+    #[cfg(test)]
+    if let Some(limit) = test_hooks::limit() {
+        return limit;
+    }
+    base
+}
+
+/// 量に比例する操作か（`LONG_LIMIT`）。
+fn long_operation(operation: &str) -> bool {
+    matches!(operation, "backup" | "check" | "prune")
+}
+
+#[cfg(test)]
+pub(crate) mod test_hooks {
+    //! 試験の差し込み（試験の組み立てだけ）。試験の thread ごとなので並走しても混ざらない。
+    use std::cell::Cell;
+    thread_local! {
+        static LIMIT: Cell<Option<std::time::Duration>> = const { Cell::new(None) };
+    }
+    /// restic の時間の上限を、この thread の間だけ `value` にする（使う試験は unix だけ）。
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub fn set_limit(value: Option<std::time::Duration>) {
+        LIMIT.set(value);
+    }
+    pub fn limit() -> Option<std::time::Duration> {
+        LIMIT.get()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResticFailure {
     Unreachable,
@@ -119,20 +159,25 @@ impl Drop for PathListFile {
     }
 }
 
-/// restic を起こし、終わるか、停止の知らせ `stop` が来るまで待つ。知らせが来たら子を打ち切って `Interrupted` を返す
-/// （サービスの停止の後に、親を失った restic が送り続けない。review R80）。知らせは呼び手から受け取り、
-/// プロセス全体の旗を直に読まない（同じ試験の binary で別の試験が立てた旗で打ち切られない。review R100）。
+/// restic を起こし、終わるか、停止の知らせ `stop` が来るか、時間の上限 `limit` を越えるまで待つ。知らせが来たら
+/// 子を打ち切って `Interrupted` を返す（サービスの停止の後に、親を失った restic が送り続けない。review R80）。
+/// 上限を越えたら子を打ち切って `TimedOut` を返す（止まった restic を待ち続けない。review R108）。
+/// 知らせは呼び手から受け取り、プロセス全体の旗を直に読まない（同じ試験の binary で別の試験が立てた旗で
+/// 打ち切られない。review R100）。
 fn output_until_stopped(
     command: &mut crate::spawn::ChildCommand,
     stop: &StopSignal,
+    limit: std::time::Duration,
 ) -> std::io::Result<std::process::Output> {
-    output_until(command, || stop.is_requested())
+    output_until(command, || stop.is_requested(), limit_for(limit))
 }
 
 fn output_until(
     command: &mut crate::spawn::ChildCommand,
     stopped: impl Fn() -> bool,
+    limit: std::time::Duration,
 ) -> std::io::Result<std::process::Output> {
+    let started = std::time::Instant::now();
     use std::io::Read as _;
     command
         .stdin(Stdio::null())
@@ -170,6 +215,19 @@ fn output_until(
             return Err(std::io::Error::new(
                 std::io::ErrorKind::Interrupted,
                 "サーバが止まるので restic を打ち切った",
+            ));
+        }
+        if started.elapsed() >= limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            tracing::warn!(
+                kind = "offsite",
+                reason = "restic_timeout",
+                "restic が時間の上限を越えたので打ち切った"
+            );
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "restic が時間の上限を越えた",
             ));
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -273,7 +331,7 @@ impl Restic {
     pub fn stats_bytes(&self) -> Result<u64> {
         let mut command = self.command()?;
         command.args(["stats", "--mode", "raw-data"]);
-        let output = output_until_stopped(&mut command, self.stop)
+        let output = output_until_stopped(&mut command, self.stop, QUICK_LIMIT)
             .map_err(|_| anyhow::Error::new(ResticError(ResticFailure::SendFailed)))?;
         if !output.status.success() {
             return Err(anyhow::Error::new(ResticError(ResticFailure::from_stderr(
@@ -293,7 +351,7 @@ impl Restic {
     pub fn repository_id(&self) -> Result<String> {
         let mut command = self.command()?;
         command.args(["cat", "config"]);
-        let output = output_until_stopped(&mut command, self.stop)
+        let output = output_until_stopped(&mut command, self.stop, QUICK_LIMIT)
             .map_err(|_| anyhow::Error::new(ResticError(ResticFailure::SendFailed)))?;
         if !output.status.success() {
             return Err(anyhow::Error::new(ResticError(ResticFailure::from_stderr(
@@ -372,7 +430,7 @@ impl Restic {
             .arg(list.path())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let output = output_until_stopped(&mut command, self.stop)
+        let output = output_until_stopped(&mut command, self.stop, LONG_LIMIT)
             .map_err(|_| anyhow::Error::new(ResticError(ResticFailure::SendFailed)))?;
         drop(list);
         self.finish_output(output, ResticFailure::SendFailed)
@@ -403,7 +461,12 @@ impl Restic {
             .args(paths)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let output = output_until_stopped(&mut command, self.stop).map_err(|error| {
+        let limit = if operation.first().is_some_and(|op| long_operation(op)) {
+            LONG_LIMIT
+        } else {
+            QUICK_LIMIT
+        };
+        let output = output_until_stopped(&mut command, self.stop, limit).map_err(|error| {
             anyhow::Error::new(ResticError(
                 if error.kind() == std::io::ErrorKind::NotFound {
                     ResticFailure::Unreachable
@@ -477,14 +540,15 @@ impl Restic {
 
     fn command(&self) -> Result<crate::spawn::ChildCommand> {
         // restic resolves host names itself. Check again immediately before
-        // every invocation, so a later DNS answer is never trusted from an
-        // earlier check (code.md R43).
-        super::target::ensure_private(&self.repository)?;
+        // every invocation (code.md R43), and hand restic the address that was
+        // checked, so a DNS answer that changes after the check is never used
+        // (review R111).
+        let repository = super::target::pin_private(&self.repository)?;
         let mut command =
             crate::spawn::command(crate::spawn::Executable::Restic, &self.executable)?;
         command
             .arg("-r")
-            .arg(&self.repository)
+            .arg(&repository)
             .arg("--cache-dir")
             .arg(&self.cache_dir)
             .arg("--json")
@@ -597,8 +661,12 @@ mod tests {
             crate::spawn::command(crate::spawn::Executable::Restic, &wrapper).unwrap();
         let polls = AtomicUsize::new(0);
         let started = std::time::Instant::now();
-        let error = super::output_until(&mut command, || polls.fetch_add(1, Ordering::SeqCst) >= 2)
-            .unwrap_err();
+        let error = super::output_until(
+            &mut command,
+            || polls.fetch_add(1, Ordering::SeqCst) >= 2,
+            LONG_LIMIT,
+        )
+        .unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
         assert!(
             started.elapsed() < std::time::Duration::from_secs(10),
@@ -612,10 +680,42 @@ mod tests {
             std::fs::set_permissions(&echo, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
         let mut command = crate::spawn::command(crate::spawn::Executable::Restic, &echo).unwrap();
-        let output = super::output_until(&mut command, || false).unwrap();
+        let output = super::output_until(&mut command, || false, LONG_LIMIT).unwrap();
         assert!(output.status.success());
         assert_eq!(output.stdout, b"out\n");
         assert_eq!(output.stderr, b"err\n");
+    }
+
+    // 返事をしない restic は時間の上限で打ち切る（ロックを持ったまま送りの仕事を止め続けない。review R108）
+    #[cfg(unix)]
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn st31_restic_child_is_killed_when_it_exceeds_the_time_limit() {
+        let root = tempfile::tempdir().unwrap();
+        let wrapper = root.path().join("restic-hangs");
+        std::fs::write(&wrapper, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let mut command =
+            crate::spawn::command(crate::spawn::Executable::Restic, &wrapper).unwrap();
+        let started = std::time::Instant::now();
+        let error = super::output_until(
+            &mut command,
+            || false,
+            std::time::Duration::from_millis(300),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "上限を越えても待ち続けた"
+        );
+        // 量に比例する操作だけが長い上限を持つ
+        assert!(long_operation("backup") && long_operation("check") && long_operation("prune"));
+        assert!(!long_operation("forget") && !long_operation("snapshots"));
+        assert!(QUICK_LIMIT < LONG_LIMIT);
     }
 }
 

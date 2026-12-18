@@ -3792,32 +3792,24 @@ fn offsite_key_command(layout: &layout::Layout, refs: &[&str], trace: bool) -> R
     };
     let expected = if action == "enter" {
         let entered = read_offsite_key(true)?;
-        let stored = fs::read(&fingerprint)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-            .and_then(|value| value.get("fingerprint")?.as_str().map(str::to_owned));
-        let mut sets = std::collections::BTreeSet::new();
-        offsite::encrypted_set_fingerprints(Path::new(layout.backup_sets_dir), &mut sets)?;
         let settings = read_settings(&commands::settings_path(layout))?;
-        let mut chosen_unseen = false;
-        if let Some(folder) = settings
+        let chosen = settings
             .get(backup_dir::CHOSEN_DIR_KEY)
             .and_then(serde_json::Value::as_str)
-        {
-            let chosen = backup_dir::chosen_sets_dir(layout, folder);
-            if Path::new(&chosen).is_dir() {
-                offsite::encrypted_set_fingerprints(Path::new(&chosen), &mut sets)?;
-            } else {
-                chosen_unseen = true;
-            }
-        }
-        let notice = offsite::enter_allowed(stored.as_deref(), &sets, chosen_unseen, &entered)?;
+            .map(|folder| backup_dir::chosen_sets_dir(layout, folder));
+        // 断るなら、引き継ぎを置かずにここで終える（review R104）
+        let notice = offsite::enter_decision(
+            &fingerprint,
+            Path::new(layout.backup_sets_dir),
+            chosen.as_deref().map(Path::new),
+            &entered,
+        )?;
         for line in notice.lines() {
             terminal_line(line, true);
         }
         entered
     } else {
-        ashiato_setup::OffsiteKey::generate()
+        offsite::new_key(test_hook!("KEY").as_deref())
     };
     if action == "new" {
         terminal_line(

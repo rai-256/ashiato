@@ -141,4 +141,6 @@ rest-server --path /srv/ashiato-rest --private-repos
 
 状態 API に `repo_missing` が出たら、機器のディスクが接続されているかと `rest-server` の URL のパスが変わっていないかを確認します。元の保管庫が戻れば何もしません。機器を入れ替えた、または初期化した場合は `offsite-repo new` を実行します（Q12）。
 
+状態 API に `repo_mismatch` が出たら、サーバが持つ鍵が保管庫の鍵と合っていません（取り違えた紙を `offsite-key enter` で入れたときなど）。紙の鍵の指紋（`offsite-key enter` が端末に示す「鍵の指紋」）と、状態 API の拠点外の欄の鍵の指紋（`offsite\key.json` の指紋）を比べます。保管庫を作った紙を見つけたら、その紙で `ashiato-setup.exe offsite-key enter` を実行し直します。控えが正しい紙の指紋に戻り、次の送りから元の保管庫へ送ります。保管庫は作り直しません（`offsite-repo new` や `offsite-key new --replace` は使いません。使うと元の保管庫の写しが控えから外れます）。
+
 ST31 より前の版へ戻す場合、旧版は拠点内の暗号化した組を読めません。旧版へ戻す前に `backup-decrypt <組> <出力>` で組を解き、旧版の ST30 の手順で組を組み直してください。拠点外の保管庫と鍵は削除せず、戻し終わってから新しい版で続けます。

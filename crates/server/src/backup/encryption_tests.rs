@@ -910,6 +910,33 @@ mod flow {
         assert!(plain.fits(0));
     }
 
+    // 暗号化した増分の回は、DB 全体でなく増分の見込みだけ状態の置き場に求める（review R113）
+    #[test]
+    fn st31_local_enc_flow_incremental_staging_estimate_is_the_incremental_size() {
+        use crate::backup::plan::{estimate_bytes, GIB, MARGIN_BYTES};
+        use crate::backup::run::{staging_estimate, DriveSpace, Room};
+        let db = 40 * GIB;
+        // 前の増分は 500 MiB。今日の増分の見込みは 1 GiB
+        let estimate = estimate_bytes(SetKind::Incremental, db, 0, Some(GIB / 2));
+        assert_eq!(estimate, GIB);
+        assert_eq!(staging_estimate(SetKind::Incremental, db, estimate), GIB);
+        // 完全は DB の平文を丸ごと置く
+        assert_eq!(staging_estimate(SetKind::Full, db, db + 5 * GIB), db);
+        // 状態の置き場のドライブに 45 GiB 空き（余白を除いて 25 GiB）: 暗号化しない回と同じく増分は取れる
+        let drive = DriveSpace {
+            total: 1000 * GIB,
+            free: MARGIN_BYTES + 25 * GIB,
+        };
+        let room = Room {
+            estimate,
+            state_estimate: Some(staging_estimate(SetKind::Incremental, db, estimate)),
+            drive,
+            state_drive: Some(drive),
+            same_drive: true,
+        };
+        assert!(room.fits(0), "増分の回に DB 1 つ分の空きを求めた");
+    }
+
     // Scenario: 拠点内の回の空きが足りなければ、拠点外の一時の写しを消して拠点内の組を取る
     #[tokio::test]
     async fn st31_local_enc_flow_round_discards_offsite_staging_when_short_of_space() {

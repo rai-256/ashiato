@@ -198,10 +198,14 @@ pub(crate) async fn watch_with_progress(
     // blocking (restic and file materialization), so it must not borrow the
     // backup maintenance lock or a tokio worker.
     // 送り手は、予定の仕事と同じ停止の知らせで restic を打ち切る（review R100）
-    let sender = match crate::offsite::sender::Sender::new(crate::offsite::sender::SenderConfig {
-        stop: config.stop,
-        ..config.offsite.clone()
-    }) {
+    // 置き場を調べ、前の一時の写しを消すので、tokio の worker の外で作る（選んだ外付けが応答しない回に止めない）
+    let sender_config = offsite_sender_config(&config);
+    let created =
+        tokio::task::spawn_blocking(move || crate::offsite::sender::Sender::new(sender_config()))
+            .await
+            .map_err(anyhow::Error::from)
+            .and_then(|created| created);
+    let sender = match created {
         Ok(sender) => Some(Arc::new(Mutex::new(sender))),
         Err(_) => {
             // 黙って拠点外を無効にしない: ログと状態の口に残す（review R80）。誤りの本文はパスを含みうるので出さない
@@ -230,6 +234,20 @@ pub(crate) async fn watch_with_progress(
         schedule.review(&mut failures, &mut seen).await;
         reviewed();
         tokio::time::sleep(POLL).await;
+    }
+}
+
+/// 送り手の設定を組む（呼ぶと置き場を調べる。worker の外で呼ぶ）。組の置き場は、いま組を書く置き場（選んだ置き場が
+/// 読めればそこ）から始める。起動の後の再開と試し直しは回の知らせ（`receive_at`）より前に走るので、既定の置き場から
+/// 始めると、選んだ置き場に取った最新の完全を見ずに古い組を送る（review R109）。
+fn offsite_sender_config(
+    config: &BackupConfig,
+) -> impl FnOnce() -> crate::offsite::sender::SenderConfig {
+    let config = config.clone();
+    move || crate::offsite::sender::SenderConfig {
+        stop: config.stop,
+        sets_dir: config.current_place().dir,
+        ..config.offsite.clone()
     }
 }
 
@@ -683,6 +701,24 @@ mod tests {
     use super::*;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
+
+    // 起動の後の再開と試し直しは、回の知らせより前でも、選んだ置き場が読めればそこの組を送る（review R109）
+    #[tokio::test]
+    async fn st31_offsite_sender_starts_from_the_readable_chosen_place() {
+        let site = crate::st30_tests::run::Site::new().await;
+        let default = site.config().default_place().dir;
+        assert_eq!(offsite_sender_config(&site.config())().sets_dir, default);
+        let chosen = site.choose("chosen", "chosen");
+        assert_ne!(chosen, default);
+        assert_eq!(
+            offsite_sender_config(&site.config())().sets_dir,
+            chosen,
+            "選んだ置き場が読めるのに既定の置き場から送る"
+        );
+        // 外付けが外れている間は、回が組を書く既定の置き場から送る
+        fs::remove_dir_all(&chosen).expect("外付けを外す");
+        assert_eq!(offsite_sender_config(&site.config())().sets_dir, default);
+    }
 
     #[tokio::test]
     async fn ch39_progress_chosen_unwritable_with_today_taken_returns_done_today() {

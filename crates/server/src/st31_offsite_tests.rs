@@ -180,9 +180,11 @@ mod wired {
         pub(super) async fn until(&self, what: &str, done: impl Fn(&Self) -> bool) {
             let started = Instant::now();
             while !done(self) {
+                // 落ちたときに、送りの状態（送っている組・最後に送れた組・最後の失敗）を出す（review R105）
                 assert!(
                     started.elapsed() < Duration::from_secs(120),
-                    "{what} が来ない"
+                    "{what} が来ない: {:?}",
+                    status::read(&self.state())
                 );
                 must(
                     tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(20)))
@@ -459,16 +461,24 @@ async fn st31_key_reenter_wrong_paper_stops_sending_and_the_right_paper_restores
     assert_eq!(w.snapshot_count(), snapshots, "取り違えた紙で送った");
     assert_eq!(w.receipt_pair(), receipt, "保管庫の控えが変わった");
 
-    // 正しい紙を入れ直すと、元の保管庫へ送りが戻る
+    // 正しい紙を入れ直すと、元の保管庫へ送りが戻る。起き直した最初の見直しで、取り違えの間に送れなかった
+    // 完全（12-06）を試し直す（前の失敗から 1 時間を過ぎている）。その送りを待ってから次の回へ進める
+    // （回の完全が試し直しの途中にできると、試し直しが新しい完全へ移り、回の知らせが同じ組をもう一度送るので、
+    // 数えるときに送りが重なる。review R105）
     w.enter_paper(&right);
     assert_eq!(w.copy_fingerprint(), right.fingerprint());
-    w.boot("2026-12-13T01:58:00")
-        .await
-        .run_until("2026-12-13T02:05:00")
-        .await;
+    let mut server = w.boot("2026-12-13T01:58:00").await;
+    w.until("入れ直した後の試し直しの送り", |w| {
+        w.sent_on("2026-12-06")
+    })
+    .await;
+    assert_eq!(w.snapshot_count(), snapshots + 1);
+    assert_eq!(w.receipt_pair(), receipt);
+    assert_eq!(w.status_text(), "ok");
+    server.run_until("2026-12-13T02:05:00").await;
     w.until("入れ直した後の送り", |w| w.sent_on("2026-12-13"))
         .await;
-    assert_eq!(w.snapshot_count(), snapshots + 1);
+    assert_eq!(w.snapshot_count(), snapshots + 2);
     assert_eq!(w.receipt_pair(), receipt);
     assert_eq!(w.status_text(), "ok");
 }

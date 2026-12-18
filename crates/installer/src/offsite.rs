@@ -228,6 +228,43 @@ pub fn enter_allowed(
     Ok(notice.join("\n"))
 }
 
+/// `offsite-key enter` が打ち込んだ紙を受けるかを、置き場から決める（D25 の 1.〜4.。review R104）。
+/// 控えの指紋を `key_json`（サーバの `offsite\key.json`）から読み、既定の置き場 `default_sets` と、設定に選んだ
+/// 置き場 `chosen_sets`（あれば）から組の指紋を集める。選んだ置き場のフォルダが無ければ「見えない」とみなす
+/// （外付けがつながっていない）。断るなら `Err(理由)`、受けるなら `Ok(端末へ示す文)`。呼び手は `Err` のとき
+/// 引き継ぎを置かずに終える。
+pub fn enter_decision(
+    key_json: &Path,
+    default_sets: &Path,
+    chosen_sets: Option<&Path>,
+    key: &OffsiteKey,
+) -> Result<String, String> {
+    let stored = fs::read(key_json)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|value| value.get("fingerprint")?.as_str().map(str::to_owned));
+    let mut sets = std::collections::BTreeSet::new();
+    encrypted_set_fingerprints(default_sets, &mut sets)?;
+    let mut chosen_unseen = false;
+    if let Some(chosen) = chosen_sets {
+        if chosen.is_dir() {
+            encrypted_set_fingerprints(chosen, &mut sets)?;
+        } else {
+            chosen_unseen = true;
+        }
+    }
+    enter_allowed(stored.as_deref(), &sets, chosen_unseen, key)
+}
+
+/// `offsite-key new` が作る鍵。`typed` は試験の組み立てだけが渡す打ち込みの差し込み（`ASHIATO_SETUP_TEST_KEY`）で、
+/// あれば、示した鍵を本人がそのまま打ち直す形としてその鍵を作った鍵とみなす（Windows の通しが、乱数の鍵と
+/// 打ち直しの確かめを合わせられずに落ちない。review R114）。配る組み立ては常に `None` を渡す。
+pub fn new_key(typed: Option<&str>) -> OffsiteKey {
+    typed
+        .and_then(|value| OffsiteKey::parse(value).ok())
+        .unwrap_or_else(OffsiteKey::generate)
+}
+
 pub fn key_creation_allowed(interactive: bool, test_key_present: bool) -> bool {
     interactive || test_key_present
 }
@@ -720,7 +757,8 @@ mod tests {
         assert!(enter_allowed(Some("28f0d853"), &only, false, &other).is_ok());
     }
 
-    // Scenario: 組の指紋を読めて、どの組とも合わない紙は、控えがあっても無くても断る
+    // 組の指紋を読めて、どの組とも合わない紙は、控えがあっても無くても断る（判定の関数。置き場からの通しは下の
+    // `st31_key_enter_from_places_rejects_a_paper_matching_no_set`）
     #[test]
     fn st31_key_enter_rejects_a_paper_matching_no_set_with_or_without_a_copy() {
         let (key, other) = (
@@ -733,7 +771,8 @@ mod tests {
         assert!(enter_allowed(None, &sets, false, &other).is_err());
     }
 
-    // Scenario: 選んだ置き場が見えないときは、既定の置き場に合わない組があっても指紋を示して受ける
+    // 選んだ置き場が見えないときは、既定の置き場に合わない組があっても指紋を示して受ける（判定の関数。置き場からの
+    // 通しは下の `st31_key_enter_from_places_accepts_when_the_chosen_folder_is_missing`）
     #[test]
     fn st31_key_enter_accepts_with_fingerprint_when_the_chosen_folder_is_unseen() {
         let (key, other) = (
@@ -758,6 +797,89 @@ mod tests {
         let key = OffsiteKey::parse(KEY_A).unwrap();
         let sets = std::collections::BTreeSet::from([local_fingerprint(&key)]);
         assert_eq!(enter_allowed(None, &sets, true, &key), Ok(String::new()));
+    }
+
+    /// 置き場 `sets` の下に、鍵 `key` で暗号化した組の印を置く。
+    fn put_encrypted_set(sets: &Path, name: &str, key: &OffsiteKey) {
+        let dir = sets.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("encryption.json"),
+            json!({"encrypted": true, "fingerprint": local_fingerprint(key)}).to_string(),
+        )
+        .unwrap();
+    }
+
+    /// サーバの控え（`offsite\key.json`）を置く。
+    fn put_key_json(path: &Path, key: &OffsiteKey) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, json!({"fingerprint": key.fingerprint()}).to_string()).unwrap();
+    }
+
+    // 試験の組み立ての打ち込みの差し込みがあれば、作る鍵はその鍵（Windows の通しの打ち直しが合う。review R114）
+    #[test]
+    fn st31_key_new_uses_the_typed_test_key_as_the_generated_key() {
+        let typed = new_key(Some(KEY_A));
+        assert_eq!(typed.as_str(), OffsiteKey::parse(KEY_A).unwrap().as_str());
+        assert!(confirm_key(&typed, KEY_A));
+        // 差し込みが無い（配る組み立て）・読めないときは乱数の鍵
+        assert_ne!(new_key(None).as_str(), new_key(None).as_str());
+        assert_ne!(new_key(Some("not-a-key")).as_str(), typed.as_str());
+        // install-check.sh の差し替えの鍵は Crockford の字だけ（I・L・O・U を含まない）
+        assert!(OffsiteKey::parse(&format!("ZYXWVTSRQPNMKJHGFEDCBA{}", "9876543210")).is_ok());
+        assert!(OffsiteKey::parse(&format!("ZYXWVUTSRQPONMLKJHGFEDCBA{}", "9876543")).is_err());
+    }
+
+    // Scenario: 選んだ置き場が見えないときは、既定の置き場に合わない組があっても指紋を示して受ける
+    #[test]
+    fn st31_key_enter_from_places_accepts_when_the_chosen_folder_is_missing() {
+        let (key, other) = (
+            OffsiteKey::parse(KEY_A).unwrap(),
+            OffsiteKey::parse(KEY_B).unwrap(),
+        );
+        let dir = TempDir::new().unwrap();
+        let default = dir.path().join("state/backups/sets");
+        let chosen = dir.path().join("E/ashiato-backups/sets");
+        let key_json = dir.path().join("state/offsite/key.json");
+        // 既定の置き場の組は鍵 A。設定に選んだ置き場はあるが、フォルダが無い（外付けがつながっていない）
+        put_encrypted_set(&default, "20261201T000000Z-full", &key);
+        for with_copy in [false, true] {
+            if with_copy {
+                put_key_json(&key_json, &key);
+            }
+            let notice = enter_decision(&key_json, &default, Some(&chosen), &other).unwrap();
+            assert!(notice.contains(&other.fingerprint()), "{notice}");
+            assert!(notice.contains("確かめられませんでした"), "{notice}");
+        }
+        // 外付けをつなぐと、選んだ置き場の組の指紋も読めるので、どの組とも合わない紙は断る
+        put_encrypted_set(&chosen, "20261202T000000Z-full", &key);
+        assert!(enter_decision(&key_json, &default, Some(&chosen), &other).is_err());
+        // 選んだ置き場の組と合う紙は受ける（既定の置き場の組と合わなくても）
+        let third = OffsiteKey::generate();
+        put_encrypted_set(&chosen, "20261203T000000Z-full", &third);
+        assert!(enter_decision(&key_json, &default, Some(&chosen), &third).is_ok());
+    }
+
+    // Scenario: 組の指紋を読めて、どの組とも合わない紙は、控えがあっても無くても断る
+    #[test]
+    fn st31_key_enter_from_places_rejects_a_paper_matching_no_set() {
+        let (key, other) = (
+            OffsiteKey::parse(KEY_A).unwrap(),
+            OffsiteKey::parse(KEY_B).unwrap(),
+        );
+        let dir = TempDir::new().unwrap();
+        let default = dir.path().join("state/backups/sets");
+        let key_json = dir.path().join("state/offsite/key.json");
+        put_encrypted_set(&default, "20261201T000000Z-full", &key);
+        // 控えが無い・控えが組と同じ鍵・控えが打ち込んだ紙と同じ、のどれでも断る（選んだ置き場は設定に無い）
+        assert!(enter_decision(&key_json, &default, None, &other).is_err());
+        put_key_json(&key_json, &key);
+        assert!(enter_decision(&key_json, &default, None, &other).is_err());
+        put_key_json(&key_json, &other);
+        assert!(enter_decision(&key_json, &default, None, &other).is_err());
+        // 組と合う紙は、控えと違っても受けて 2 つの指紋を示す
+        let notice = enter_decision(&key_json, &default, None, &key).unwrap();
+        assert!(notice.contains(&other.fingerprint()) && notice.contains(&key.fingerprint()));
     }
 
     #[test]

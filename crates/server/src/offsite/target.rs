@@ -87,67 +87,105 @@ pub fn addresses_are_private(host: &str, port: u16) -> io::Result<bool> {
     all_addresses_are_private(&SystemResolver, host, port)
 }
 
-/// restic の `rest:` URL の接続先が許可した私設網にあるかを調べる。
-/// URL の形が読めないものは、外へ送らない。
-pub fn repository_is_private(repository: &str) -> io::Result<bool> {
+/// `rest:` の URL を読んだもの。`authority` は URL の中の `host[:port]` の位置（`start..end`）。
+struct RestUrl<'a> {
+    scheme: &'a str,
+    host: &'a str,
+    port: u16,
+    authority: std::ops::Range<usize>,
+}
+
+fn parse_rest_url(repository: &str) -> io::Result<RestUrl<'_>> {
+    let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "保管先の URL が不正");
     let raw = repository
         .strip_prefix("rest:")
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "rest の URL ではない"))?;
-    let (scheme, authority_and_path) = raw
-        .split_once("://")
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "保管先の URL が不正"))?;
+    let (scheme, authority_and_path) = raw.split_once("://").ok_or_else(invalid)?;
     let authority = authority_and_path.split('/').next().unwrap_or_default();
     if authority.is_empty() || authority.contains('@') || authority.contains(['?', '#']) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "保管先の URL が不正",
-        ));
+        return Err(invalid());
     }
     let default_port = match scheme {
         "http" => 80,
         "https" => 443,
-        _ => {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "保管先の URL が不正",
-            ))
-        }
+        _ => return Err(invalid()),
     };
+    let bad_port = || io::Error::new(io::ErrorKind::InvalidInput, "保管先のポートが不正");
     let (host, port) = if let Some(bracketed) = authority.strip_prefix('[') {
-        let (host, tail) = bracketed
-            .split_once(']')
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "保管先の URL が不正"))?;
+        let (host, tail) = bracketed.split_once(']').ok_or_else(invalid)?;
         let port = tail
             .strip_prefix(':')
             .map(str::parse)
             .transpose()
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "保管先のポートが不正"))?
+            .map_err(|_| bad_port())?
             .unwrap_or(default_port);
         (host, port)
     } else if let Some((host, value)) = authority.rsplit_once(':') {
         if host.contains(':') {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "保管先の URL が不正",
-            ));
+            return Err(invalid());
         }
-        let port = value
-            .parse()
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "保管先のポートが不正"))?;
-        (host, port)
+        (host, value.parse().map_err(|_| bad_port())?)
     } else {
         (authority, default_port)
     };
-    addresses_are_private(host, port)
+    let start = "rest:".len() + scheme.len() + "://".len();
+    Ok(RestUrl {
+        scheme,
+        host,
+        port,
+        authority: start..start + authority.len(),
+    })
+}
+
+/// restic の `rest:` URL の接続先が許可した私設網にあるかを調べる。
+/// URL の形が読めないものは、外へ送らない。
+pub fn repository_is_private(repository: &str) -> io::Result<bool> {
+    let url = parse_rest_url(repository)?;
+    addresses_are_private(url.host, url.port)
+}
+
+/// 接続先を 1 回だけ引いて私設網かを確かめ、restic に渡す URL を返す。私設網の外なら `None`。
+///
+/// restic は名前を自分で引き直すので、確かめた後に名前の答えが替わると（DNS rebinding）、確かめていない
+/// 番地へ送りとパスワードが出る（review R111）。`http` は、確かめた番地を URL に書いて渡す（rest-server は
+/// Host を見ない）。`https` は名前のまま渡す: 証明書の名前の確かめが、名前の持ち主でない番地への接続を断り、
+/// パスワードは TLS の握手が通った後にだけ送られる（番地を書くと証明書の名前と合わず送れない）。
+pub fn pinned_repository_with<R: Resolver>(
+    resolver: &R,
+    repository: &str,
+    allowed: &[(IpAddr, u8)],
+) -> io::Result<Option<String>> {
+    let url = parse_rest_url(repository)?;
+    let addresses = resolver.resolve(url.host, url.port)?;
+    let private = !addresses.is_empty()
+        && addresses.iter().all(|address| {
+            allowed
+                .iter()
+                .any(|(network, prefix)| contains_cidr(*address, *network, *prefix))
+        });
+    if !private {
+        return Ok(None);
+    }
+    if url.scheme != "http" || url.host.parse::<IpAddr>().is_ok() {
+        return Ok(Some(repository.to_owned()));
+    }
+    let pinned = match addresses[0] {
+        IpAddr::V4(address) => format!("{address}:{}", url.port),
+        IpAddr::V6(address) => format!("[{address}]:{}", url.port),
+    };
+    let mut text = repository.to_owned();
+    text.replace_range(url.authority, &pinned);
+    Ok(Some(text))
 }
 
 /// 送る前の私設網の確かめ。外なら `not_private_network`。名前解決できない（URL の形でない io の誤り）なら
 /// `unreachable`（spec data-durability の失敗の種類。review R81）、URL の形が読めなければ `send_failed`。
-pub fn ensure_private(repository: &str) -> anyhow::Result<()> {
+/// 通れば restic に渡す URL（`pinned_repository_with`。http は確かめた番地に替えた形）を返す。
+pub fn pin_private(repository: &str) -> anyhow::Result<String> {
     use super::restic::{ResticError, ResticFailure};
-    match repository_is_private(repository) {
-        Ok(true) => Ok(()),
-        Ok(false) => anyhow::bail!("not_private_network"),
+    match pinned_repository_with(&SystemResolver, repository, &allowed_networks()) {
+        Ok(Some(pinned)) => Ok(pinned),
+        Ok(None) => anyhow::bail!("not_private_network"),
         Err(error) if error.kind() == io::ErrorKind::InvalidInput => {
             Err(anyhow::Error::new(ResticError(ResticFailure::SendFailed))
                 .context("保管先の URL が読めない"))
@@ -155,6 +193,11 @@ pub fn ensure_private(repository: &str) -> anyhow::Result<()> {
         Err(_) => Err(anyhow::Error::new(ResticError(ResticFailure::Unreachable))
             .context("保管先の名前を引けない")),
     }
+}
+
+/// 送る前の私設網の確かめ（`pin_private` の結果の URL を使わない呼び手）。
+pub fn ensure_private(repository: &str) -> anyhow::Result<()> {
+    pin_private(repository).map(|_| ())
 }
 
 pub fn read_receipt(state_dir: &Path) -> io::Result<Option<RepositoryReceipt>> {
@@ -285,6 +328,78 @@ pub fn consume_new_repository_request(
 mod st31_target_tests {
     #![allow(clippy::unwrap_used)]
     use super::ensure_private;
+
+    /// 引くたびに次の答えを返す名前解決（名前の答えが替わる形。DNS rebinding）。
+    struct Rebinding(std::cell::RefCell<Vec<Vec<std::net::IpAddr>>>);
+
+    impl super::Resolver for Rebinding {
+        fn resolve(&self, _host: &str, _port: u16) -> std::io::Result<Vec<std::net::IpAddr>> {
+            Ok(self.0.borrow_mut().remove(0))
+        }
+    }
+
+    /// 許す網（試験では文書用の範囲を私設網とみなす）。
+    fn tailnet() -> Vec<(std::net::IpAddr, u8)> {
+        vec![
+            ("198.51.100.0".parse().unwrap(), 24),
+            ("2001:db8:1::".parse().unwrap(), 48),
+        ]
+    }
+
+    // 名前の答えが確かめた後に替わっても、restic には確かめた番地を渡す（review R111）
+    #[test]
+    fn st31_target_http_repository_is_pinned_to_the_checked_address() {
+        let resolver = Rebinding(std::cell::RefCell::new(vec![
+            vec!["198.51.100.2".parse().unwrap()],
+            vec!["203.0.113.5".parse().unwrap()],
+        ]));
+        let pinned = super::pinned_repository_with(
+            &resolver,
+            "rest:http://keep-node:8000/ashiato/",
+            &tailnet(),
+        )
+        .unwrap();
+        assert_eq!(
+            pinned.as_deref(),
+            Some("rest:http://198.51.100.2:8000/ashiato/")
+        );
+        // 2 回目の答え（私設網の外）は使っていない
+        assert_eq!(resolver.0.borrow().len(), 1);
+        // 外の番地を答えた名前は渡さない
+        let outside = Rebinding(std::cell::RefCell::new(vec![vec!["203.0.113.5"
+            .parse()
+            .unwrap()]]));
+        assert_eq!(
+            super::pinned_repository_with(&outside, "rest:http://keep-node/ashiato/", &tailnet())
+                .unwrap(),
+            None
+        );
+        // 番地を省いた形・IPv6 も、確かめた番地とポートに替える
+        let v6 = Rebinding(std::cell::RefCell::new(vec![vec!["2001:db8:1::7"
+            .parse()
+            .unwrap()]]));
+        assert_eq!(
+            super::pinned_repository_with(&v6, "rest:http://keep-node/ashiato/", &tailnet())
+                .unwrap()
+                .as_deref(),
+            Some("rest:http://[2001:db8:1::7]:80/ashiato/")
+        );
+        // 番地で書いた URL と https は、そのまま渡す（https は証明書の名前の確かめが守る）
+        for url in [
+            "rest:http://198.51.100.2:8000/ashiato/",
+            "rest:https://keep-node.example.ts.net:8000/ashiato/",
+        ] {
+            let resolver = Rebinding(std::cell::RefCell::new(vec![vec!["198.51.100.2"
+                .parse()
+                .unwrap()]]));
+            assert_eq!(
+                super::pinned_repository_with(&resolver, url, &tailnet())
+                    .unwrap()
+                    .as_deref(),
+                Some(url)
+            );
+        }
+    }
 
     // spec data-durability の失敗の種類: 名前解決できない → unreachable（review R81）
     #[test]

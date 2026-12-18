@@ -44,6 +44,9 @@ pub struct SenderConfig {
     pub local_key: Option<EncryptionKey>,
     /// 拠点内の暗号化を入れているか（状態の欄に出す）。
     pub local_encryption: bool,
+    /// 設定で拠点内の暗号化を求めているか（`ASHIATO_BACKUP_ENCRYPT`。鍵を読めなくても真）。切った後の起動で
+    /// 前の `encrypt_key_missing` を持ち越さない（review R115）。
+    pub local_encryption_requested: bool,
     pub offsite_key: Option<OffsiteKey>,
     pub day_limit_kib: u64,
     pub part_bytes: u64,
@@ -122,12 +125,15 @@ impl Sender {
             &config.state_dir,
             &config.backup_status_file,
         );
-        let initial_status =
-            if previous.status == "encrypt_key_missing" && config.local_key.is_none() {
-                "encrypt_key_missing"
-            } else {
-                config.configuration_status()
-            };
+        // 拠点内の暗号化を切った後は、鍵が無くても `encrypt_key_missing` を持ち越さない（review R115）
+        let initial_status = if previous.status == "encrypt_key_missing"
+            && config.local_encryption_requested
+            && config.local_key.is_none()
+        {
+            "encrypt_key_missing"
+        } else {
+            config.configuration_status()
+        };
         // 送り先か鍵が無い起動は試し直す送りが無いので、意味の無い時刻を持たない（review R103）
         let retry_after = if config.configuration_status() == "ok" {
             resume_after(&previous)
@@ -270,8 +276,6 @@ impl Sender {
         tracing::info!(kind = "offsite", reason = "sent", "拠点外へ送った");
         self.persist_status(|record| {
             record.status = "ok".to_owned();
-            // `send_latest` may legitimately find no usable full set.
-            // Never leave a stale progress indicator in that case.
             record.sending = None;
         });
         self.retry_after = None;
@@ -291,15 +295,20 @@ impl Sender {
             .into_iter()
             .filter(|set| set.manifest.kind == SetKind::Full && !set.metadata_only)
             .max_by_key(|set| set.manifest.seq);
-        if let Some(set) = set {
-            let result = self.send_set(&set);
-            if result.is_err() {
-                let staging = self.config.state_dir.join("offsite/staging");
-                let _ = fs::remove_dir_all(staging);
-            }
-            result?;
+        // 送れる完全が無い（無い・どれも今の鍵で読めない）回は、送っていないので「送った」と記録しない。
+        // 失敗（`send_failed`）として残し、1 時間後に試し直す（review R110）
+        let Some(set) = set else {
+            return Err(anyhow::Error::new(super::restic::ResticError(
+                super::restic::ResticFailure::SendFailed,
+            ))
+            .context("送れる完全の組が無い"));
+        };
+        let result = self.send_set(&set);
+        if result.is_err() {
+            let staging = self.config.state_dir.join("offsite/staging");
+            let _ = fs::remove_dir_all(staging);
         }
-        Ok(())
+        result
     }
     fn send_set(&mut self, set: &CompletedSet) -> Result<()> {
         let source = self.config.sets_dir.join(set.name.as_str());
@@ -945,6 +954,7 @@ mod tests {
             cache_dir: PathBuf::from("cache"),
             local_key: None,
             local_encryption: false,
+            local_encryption_requested: false,
             offsite_key,
             day_limit_kib: 1024,
             part_bytes: DEFAULT_PART_BYTES,
@@ -981,6 +991,7 @@ mod tests {
             cache_dir: state.join("offsite/cache"),
             local_key: None,
             local_encryption: false,
+            local_encryption_requested: false,
             offsite_key: Some(offsite_key.clone()),
             day_limit_kib: 1024,
             part_bytes: 1024,
@@ -1536,6 +1547,133 @@ mod tests {
         }));
         assert_eq!(status::read(&config.state_dir).status, "ok");
     }
+    // 返事をしない restic は時間の上限で打ち切り、送りを失敗として記録して 1 時間後に試し直す（止まったまま
+    // 失敗も記録せずに送りの仕事を止め続けない。review R108）
+    #[cfg(unix)]
+    #[test]
+    fn st31_send_restic_that_never_answers_is_failing_and_retried() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let name = "20261212T000030Z-full";
+        let (root, sender, _restic) = integration_sender(name, 1, SetKind::Full).unwrap();
+        let mut config = sender.config.clone();
+        drop(sender);
+        let hangs = root.path().join("restic-hangs");
+        fs::write(&hangs, "#!/bin/sh\nexec sleep 60\n").unwrap();
+        fs::set_permissions(&hangs, fs::Permissions::from_mode(0o700)).unwrap();
+        config.executable = hangs;
+        let mut sender = Sender::new(config.clone()).unwrap();
+        let now = Utc::now();
+        let notice = BackupNotice {
+            kind: SetKind::Full,
+            set_dir: Some(config.sets_dir.join(name)),
+            verified: true,
+            clock: ClockDecision::Normal,
+            started_at: now,
+            previous_started_at: None,
+        };
+        super::super::restic::test_hooks::set_limit(Some(std::time::Duration::from_millis(300)));
+        let started = std::time::Instant::now();
+        let result = sender.receive_at(notice, now);
+        super::super::restic::test_hooks::set_limit(None);
+        assert!(result.is_err(), "返事をしない restic で送れたことになった");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(30),
+            "上限を越えた restic を待ち続けた"
+        );
+        let record = status::read(&config.state_dir);
+        assert_eq!(record.status, "failing");
+        assert_eq!(
+            record.last_failure.map(|failure| failure.kind),
+            Some(status::OffsiteFailureKind::SendFailed)
+        );
+        assert!(
+            record.sending.is_none(),
+            "止まった送りが送っている最中のまま"
+        );
+        assert_eq!(sender.retry_after(), Some(now + RETRY_WAIT));
+    }
+
+    // 送れる完全が無い回は「送った」と記録しない。失敗として残し、1 時間後に試し直す（review R110）
+    #[test]
+    fn st31_send_without_a_usable_full_is_not_recorded_as_sent() {
+        let root = tempfile::tempdir().unwrap();
+        let sets = root.path().join("sets");
+        let state = root.path().join("state");
+        // 増分だけがある（完全が無い）
+        write_test_set(
+            &sets,
+            "20261212T000031Z-incremental",
+            2,
+            SetKind::Incremental,
+        );
+        let mut config = test_config(
+            Some("rest:http://keep-node:8000/ashiato/".to_owned()),
+            Some(OffsiteKey::parse("0123456789ABCDEFGHJKMNPQRSTVWXYZ").unwrap()),
+        );
+        config.sets_dir = sets;
+        config.state_dir = state.clone();
+        config.backup_status_file = state.join("status.json");
+        config.cache_dir = state.join("offsite/cache");
+        let mut sender = Sender::new(config).unwrap();
+        let now = Utc::now();
+        let result = sender.receive_at(
+            BackupNotice {
+                kind: SetKind::Full,
+                set_dir: None,
+                verified: true,
+                clock: ClockDecision::Normal,
+                started_at: now,
+                previous_started_at: None,
+            },
+            now,
+        );
+        assert!(result.is_err(), "送れる完全が無いのに送れたことになった");
+        let record = status::read(&state);
+        assert_eq!(record.status, "failing");
+        assert_eq!(
+            record.last_failure.map(|failure| failure.kind),
+            Some(status::OffsiteFailureKind::SendFailed)
+        );
+        assert!(record.last_sent.is_none());
+        assert!(record.sending.is_none());
+        assert_eq!(sender.retry_after(), Some(now + RETRY_WAIT));
+    }
+
+    // 拠点内の暗号化を切った後の起動は、鍵が無くても前の `encrypt_key_missing` を持ち越さない（review R115）
+    #[test]
+    fn st31_send_key_missing_is_not_kept_after_local_encryption_is_turned_off() {
+        for requested in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let state = root.path().join("state");
+            status::write(
+                &state,
+                &status::OffsiteStatusRecord {
+                    status: "encrypt_key_missing".to_owned(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let mut config = test_config(Some("rest:http://keep-node:8000/a/".to_owned()), None);
+            config.sets_dir = root.path().join("sets");
+            config.state_dir = state.clone();
+            config.backup_status_file = state.join("status.json");
+            config.cache_dir = state.join("offsite/cache");
+            config.local_encryption_requested = requested;
+            let sender = Sender::new(config).unwrap();
+            let expected = if requested {
+                "encrypt_key_missing"
+            } else {
+                "not_configured"
+            };
+            assert_eq!(sender.status(), expected, "requested={requested}");
+            assert_eq!(
+                status::read(&state).status,
+                expected,
+                "requested={requested}"
+            );
+        }
+    }
+
     // 送り先の無い起動は、前の起動の送りが途中で止まっていても試し直しの時刻を持たない（review R103）
     #[test]
     fn st31_send_unconfigured_start_has_no_retry_time() {
@@ -1562,6 +1700,7 @@ mod tests {
             cache_dir: state.join("offsite/cache"),
             local_key: None,
             local_encryption: false,
+            local_encryption_requested: false,
             offsite_key: None,
             day_limit_kib: 1024,
             part_bytes: 1024,
@@ -1599,6 +1738,7 @@ mod tests {
             cache_dir: state.join("offsite/cache"),
             local_key: None,
             local_encryption: false,
+            local_encryption_requested: false,
             offsite_key: Some(OffsiteKey::parse("0123456789ABCDEFGHJKMNPQRSTVWXYZ").unwrap()),
             day_limit_kib: 1024,
             part_bytes: 1024,
@@ -1729,6 +1869,7 @@ mod tests {
             cache_dir: root.path().join("cache"),
             local_key: None,
             local_encryption: false,
+            local_encryption_requested: false,
             offsite_key: None,
             day_limit_kib: 1024,
             part_bytes: DEFAULT_PART_BYTES,
