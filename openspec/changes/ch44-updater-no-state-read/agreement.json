@@ -1,0 +1,21 @@
+{
+  "status": "accepted",
+  "digest": "dd65e7c9109147d6660520193ac00421d8377c1546015e40734f561b5722677d",
+  "head": "247ca1ba6ccec1f490646bba4992a293e881ed4e",
+  "answers": "deep-answers-2.txt",
+  "picked": "合意する",
+  "notes": [],
+  "at": "2026-12-16T12:48:50Z",
+  "minor_accepted": [
+    {
+      "id": "IMP-01",
+      "severity": "medium",
+      "title": "項目が無い PC で消す命令がどう終わるかを確かめていない"
+    },
+    {
+      "id": "IMP-02",
+      "severity": "low",
+      "title": "更新係を消した PC の項目は名前でなく SID で出る"
+    }
+  ]
+}
