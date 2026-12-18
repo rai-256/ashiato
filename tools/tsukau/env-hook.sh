@@ -1621,9 +1621,12 @@ EOF2
   }
   mk_sdk "$sdk"; mk_sdk "$ab/sdk-noadb" adb; mk_sdk "$ab/sdk-noemu" emulator
   ph_env() { # $1=名前（<state>=$ab/$1・偽の記録=$ab/$1.f）以降=環境変数。席の環境の再現: PATH に adb の置き場は無い
-    local n="$1"; shift
+    # PH_EXEC=1 なら env を exec する（背景で呼んだときに $! が起こしたプロセスそのものになる。bash 5.2 は背景の関数の
+    # 最後のコマンドを exec しないので、無いと $! は関数の subshell で、その子の setsid の group を名指せない）
+    local n="$1" x=; shift
+    [ -z "${PH_EXEC:-}" ] || x=exec
     mkdir -p "$ab/$n" "$ab/$n.f"
-    env -i PATH="$ab/bin:$t/bin:/usr/bin:/bin" HOME="$t/home" TMPDIR="$t" TSUKAU_CACHE="$t/cache" ANDROID_HOME="$sdk" \
+    $x env -i PATH="$ab/bin:$t/bin:/usr/bin:/bin" HOME="$t/home" TMPDIR="$t" TSUKAU_CACHE="$t/cache" ANDROID_HOME="$sdk" \
       FAKE_DIR="$ab/$n.f" TSUKAU_EVIDENCE="$ab/$n.ev" TSUKAU_TEST_DOCKER_LOG="$ab/$n.docker" TSUKAU_TEST_BUILD_LOG="$ab/$n.build" \
       TSUKAU_TEST_READY_WAIT=60 TSUKAU_TEST_STACK="$t/fake-stack.sh" TSUKAU_TEST_REC="$ab/$n.rec" \
       TSUKAU_TEST_KVM="$ab/kvm-ok" TSUKAU_TEST_JAVA="$ab/java" TSUKAU_TEST_UNSHARE="$ab/bin/unshare" TSUKAU_TEST_NSENTER="$ab/bin/nsenter" \
@@ -1794,8 +1797,12 @@ EOF2
   # ログを写してから止める（review/code.md R80）。up は tsukau.py と同じく新しい session の頭で起こす
   ph_up_sess() { # $1=名前 以降=環境変数。ready を待たずに戻る
     local n="$1"; shift
-    ph_env "$n" "$@" setsid bash "$hook" up "$repo" "$ab/$n" android >"$ab/$n.out" 2>&1 &
-    echo $! >"$ab/$n.pid"
+    PH_EXEC=1 ph_env "$n" "$@" setsid bash "$hook" up "$repo" "$ab/$n" android >"$ab/$n.out" 2>&1 &
+    local u=$! i c; echo "$u" >"$ab/$n.pid"
+    # $! が session の頭でなければ group を止められず、kill_up_group の wait が止まらない up を待ち続ける（CI の時間切れ）
+    for i in $(seq 1 50); do [ "$(ps -o sid= -p "$u" 2>/dev/null | tr -d " ")" = "$u" ] && return 0; sleep 0.1; done  # timing-ok: 5 秒の上限
+    ng "ph_up_sess $n: 背景の up（pid $u・args $(ps -o args= -p "$u" 2>/dev/null)）が新しい session の頭でない（sid=$(ps -o sid= -p "$u" 2>/dev/null | tr -d " ")）"
+    for c in $(ps -o pid= --ppid "$u" 2>/dev/null); do kill -KILL "$c" 2>/dev/null || true; done   # 間の subshell の子（setsid した up）を止め、後の wait が戻るようにする
   }
   kill_up_group() { # tsukau.py の kill_group と同じく、group へ TERM、待って KILL
     local u; u="$(cat "$ab/$1.pid")"
