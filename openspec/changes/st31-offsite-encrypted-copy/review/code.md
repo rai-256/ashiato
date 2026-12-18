@@ -2310,4 +2310,4 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - kind: premise
 - loss: uncaptured —— 拠点外へ送れない状態が続いても、状態の API とログを見ない限り本人は気づかない（拠点外の写しが古くなる）。（settle: 名前の無い loss だったので、deep.md Q19 と同じ読み（その間の記録は火事のときに拠点外から戻せない）で `uncaptured` を前に置いた。reviewer の文はそのまま）
 - 提案: Q10 で範囲の外と決めているので、design.md の範囲の外の行に ch39 D13 を引き、後の Story（通知）へ申し送ると書く。範囲に入れるなら申し送りの「足すときに直す所」に従う
-- 処置: escalated —— kind=premise（Q10 は CH39 の異常の一覧ができる前の答えで、知らせる口ができた今は前提が変わった）。deep.md 第 8 回 Q21（`deep-questions-r8.json`・`docs/briefs/ST31-deep-r8.html`）で、ST31 で足す／後の change で足す（推奨）／足さないを本人に問う。design.md は答えを受けてから直す
+- 処置: escalated —— 深掘り第 8 回 Q21 で本人が答えた（推奨と同じ: ST31 では足さず、後の change で足す。受け皿は #531）。答えのとおり、`design.md` の Non-Goals に「拠点外へ送れない状態をサーバの異常の一覧に領域 `offsite` として足すのは後の change（足す形は `docs/handoff/ST31.md` の ch39-notify-server-anomalies D13 の節）・ST31 は状態の API とログまで」の行を足した（commit e450c53ef。`design.md:22`）。`crates/server/src/server_alert*` は変えない。loss（uncaptured）は Q21 で本人が受け入れた代償なので、動詞は escalated のまま

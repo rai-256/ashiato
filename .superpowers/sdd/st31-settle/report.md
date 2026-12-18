@@ -107,3 +107,12 @@
 - `cargo clippy -p ashiato-server --all-targets -- -D warnings`: rc=0。`cargo fmt --all -- --check`: rc=0
 - `python3 scripts/review_triage.py . st31-offsite-encrypted-copy --no-verdict`: `triage: OK`
 - workspace 全体の `cargo test` はこの回は走らせていない
+
+## settle（答えの後の見直し。深掘り第 8 回 Q21 の後）
+
+### R118 — escalated（答えに沿って処置の文を書き直した）
+- deep.md Q21 の答え: 推奨と同じ「ST31 では足さず（Q10 のまま状態の API とログ）、後の change で足す」
+- 答えは既に `design.md` の Non-Goals（22 行目）に写っている（commit e450c53ef。`spec --answers Q21` の段）。コードは変えない（`server_alert*` に `offsite` を足さない）
+- `review/code.md` R118 の `処置:` を、答えと写した先を引く文に書き直した。loss（uncaptured）があるので `review_triage.py` は escalated 以外で閉じさせない —— 動詞は escalated のまま。`成果物`・`根拠` は変えていない
+- コードを変えていないので、テストは走らせていない
+- `python3 scripts/review_triage.py . st31-offsite-encrypted-copy --no-verdict`: `triage: OK`（rc=0）
