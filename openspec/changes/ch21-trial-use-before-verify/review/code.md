@@ -1387,6 +1387,7 @@ spec の Requirement の文「木の中のファイルを指す symlink でも�
   - 外からの KILL は稀である（systemd が止めるときは cgroup ごと KILL する）。ただし (1) の経路（席が TERM に応えない）は、上限で打ち切るたびに通りうる。
 - kind: technical
 - 提案: prep2 の偽の席の内側の子に PID を書かせ、準備が戻った後に、その PID が生きていないことを check する（V5 で落ちることを確かめる）。`:178-179` の注釈は、PDEATHSIG が殺すのは直の子だけだと書き直す。session ごと残さないことまで求めるなら、子を cgroup か `systemd-run --scope` に入れる（Minor）
+- 処置: fixed 5.1 —— 根拠 (1)(1') を再現した: `:197` の猶予に `+ 100000` を足した mutant（V5 と同じ）で、内側の bash が自分の PID を `inner.pid` に書く形の prep2 を走らせると、新しい check「TERM を無視する席の孫も、上限の後に session ごと KILL されて残らない」だけが NG（`elapsed <= 5` の check は通った）。prep2 の偽の席の内側の bash に PID を書かせ、準備が戻った後（最大 2 秒）その PID が生きていないことを check する形にした（tools/tsukau/verify-batch.sh）。`:178-179` の注釈は、`PR_SET_PDEATHSIG` が止めるのは直の子の verify-batch だけで、外から KILL されたときは session の孫が残りうると書き直し（tools/verify-prep.sh）、その残りを受け入れることを design の Risks に 1 行足した（cgroup・`systemd-run --scope` には入れない。外からの KILL は稀で、上限の道は監督役が session ごと KILL する）。`verify-batch.sh --self-test` は rc=0
 
 ## R78. R76 の処置が言う「止められたら『呼べなかった』の段落を書いてから 128+信号 で終わる」の「終わる」を、試験が見ていない。`exit` の行を消しても通り、止められた準備は先へ進んで rc=0 になる
 - 成果物: tools/verify-prep.sh（:237）/ tools/tsukau/verify-batch.sh（:1520-1531 の prep9）
@@ -1396,6 +1397,7 @@ spec の Requirement の文「木の中のファイルを指す symlink でも�
   - harness2 の `verify_batch.sh:189` は、準備の rc=0 を「成果物ができた」と受ける。止められた回を、できた回として扱う道になる。
 - kind: technical
 - 提案: `wait "$bg"` の値は使えない（`run_part` が subshell の rc を `|| PREP_RC=$?` で受けるので 0 になる）。`run_part` が `PREP_RC` を `$d/prep.rc` に書くようにし、prep9 で 143 であることを check する。挟んだ部分の後に `echo after >after` を足し、`after` が無いことも check する（Minor）
+- 処置: fixed 5.1 —— 再現した: `:237`（今は `exit $((128 + seat_sig))` の行）を `:` にした mutant で、新しい check「止められた準備は 128+TERM で終わり、挟んだ部分の先へ進まない」だけが NG。自己試験の `run_part` は rc を `$d/prep.rc` に書き、挟んだ部分の後に `echo after >after` を走らせる。prep9 で rc が 143 であることと `after` が無いことを見る（tools/tsukau/verify-batch.sh）。`--self-test` は rc=0
 
 ## R79. 置き場のフォルダ `~/.local/state/ashiato2/tsukau` が確認バッチの木の `tools/tsukau` を指す symlink だと、木の中の通常のファイル `verify-batch.on` でスイッチが入る。R73 の処置の `-L` は、最後の名前しか見ていない
 - 成果物: tools/verify-prep.sh（:163-165）/ openspec/changes/ch21-trial-use-before-verify/specs/verify-environment/spec.md（:316「木の中のファイルを指す symlink でも入らない（木に置いただけのファイルではスイッチが入らない）」）/ tools/tsukau/verify-batch.sh（prep8）
@@ -1407,6 +1409,7 @@ spec の Requirement の文「木の中のファイルを指す symlink でも�
   - 前提（ホームに木を指す symlink を作る者がいる）は、R73 の処置で閉じたファイルの symlink と同じ脅威の形である。その symlink を作れるのは、PR のコードか本人の手だけである。PR のコードがホームに書ける経路は、Q-S3 で残るリスクとして受け入れてある。なので重さは小さい。ただし、本人の答え（Q-S3）と spec の文「木の中のファイルを指す symlink でも入らない」とは食い違う。本人の答えの範囲を狭めることになるので、直すか、答えの言い直しを本人に返すかを決める必要がある。spec を狭める方を選ぶなら premise になる。
 - kind: technical
 - 提案: スイッチの実体のパス（`realpath -e`）が、`$(realpath "$HOME")/.local/state/ashiato2/tsukau/verify-batch.on` と一致するときだけ入にする。prep8 に、フォルダの symlink の形を 1 つ足す。または、spec の文を「スイッチのファイル自身が symlink なら入らない」に狭める（Minor）
+- 処置: fixed 15.1 —— 再現した: 直す前の判定（`[[ ! -f "$seat_sw" || -L "$seat_sw" ]]`）に戻した mutant で、置き場のフォルダ `.local/state/ashiato2/tsukau` を木の `tools/tsukau` への symlink にし、木の中に通常のファイル `verify-batch.on` を置く新しい形 prep8b を走らせると、偽の席が呼ばれた（2 件 NG）。スイッチは、通常のファイルで symlink でなく、さらに実体のパス（`realpath -e`）が `$(realpath -e "$HOME")/.local/state/ashiato2/tsukau/verify-batch.on` と一致するときだけ入にした（tools/verify-prep.sh。パスは標準出力に出さない）。本人の答え（Q-S3）の範囲は狭めず、spec の文を「置き場の途中のフォルダが木の中を指す symlink でも入らない」と言い足し、design D41（仮）の形と守る範囲に実体のパスの照合と prep8b を書いた。`--self-test` は rc=0
 
 ## code-verify の結論
 - 結論: 不一致（3 件。R77・R78・R79）。R77・R78 は Minor。R79 は Minor だが、本人の答え（Q-S3）の範囲に掛かる。前回の R75（8.1 が HEAD で落ちる）は、この回に本物の Sandbox で HEAD のまま rc=0 になり、解けた。R76 の直し（準備への TERM・INT・HUP を席へ渡す）は、process group への信号で効くことを本物のプロセスで確かめた。残ったのは、試験が固定していない 2 つの経路（上限の後の KILL の段上げ: R77、止められた準備が止まること: R78）と、フォルダの symlink でスイッチが入る隙間（R79）である
@@ -1443,15 +1446,18 @@ spec の Requirement の文「木の中のファイルを指す symlink でも�
 - 根拠: A normal verify batch android run ends, and tsukau.py calls kill_group(up). The box's `sleep infinity` and the emulator both die. down_android then finds `box_mine_alive` false at line 913, so it skips `adb logcat -d` and `box_sweep`. evidence/phone-logs/logcat.txt is never written, and the evidence the design promises (D3) is missing on every run.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D22 —— 筋を再現した: 自己試験で up を新しい session の頭（tsukau.py と同じ）で起こし、ready の後に up の group へ TERM、1 秒後に KILL（`kill_group` と同じ）を送ると、直す前の形（setsid と EMU_OWN_SESSION を外した mutant）では箱とエミュレータが死に、down は `logcat -d` を呼ばず `phone-logs/logcat.txt` が無かった（2 件 NG）。箱は `setsid "$UNSHARE" …` で、エミュレータは `emu_start` の `EMU_OWN_SESSION=1`（tools/emulator-start.sh。背景の子は group の頭でないので setsid は exec し、`$!` が箱・エミュレータの PID のまま）で up と別の session に置いた。up の group を止めた後も両方が生き、down が端末のログを写してから emu kill し、片付けの後に両方が残らない、を自己試験 ph13 で見る（tools/tsukau/env-hook.sh）。本物のエミュレータの 10.1 を 649c04243 で `scripts/verify-run 10.1` で走らせた: 1 回目は回 1 で「切る前にホストの loopback の別名の宛先に届かない（45/45 回。既定のネットワーク 100）」の UNAVAILABLE で FAIL（R62 と同じ型。橋の socat のログにつながりの記録は無く、端末からの道が箱の中の待ち受けまで来ていない。その間、別の Story の AVD `ashiato-api35` のエミュレータが同じ PC で動いていた）。直さずに走らせ直した 2 回目は 3 回とも通り PASS（rc=0・1350 秒。evidence.jsonl に両方を記録）。片付けの後に `ashiato-tsukau-api35` のエミュレータと箱は残っていない
 
 ## R81. down_pc can be killed before it ever stops the Sandbox. The `pcrun System collect-logs.ps1` call goes through pc.sh, whose wsb exec limit defaults to 900 s. tsukau.py gives `down` only `down_timeout_s` = 300 s, and subprocess.run then SIGKILLs the down bash. Fix: give the log copy in down a short limit (e.g. set `TSUKAU_TEST_PC_EXEC_LIMIT_S`/an exec limit around 60–120 s), or run `wsb stop` under its own budget whatever happens to the log copy.
 - 成果物: tools/tsukau/env-hook.sh:632
 - 根拠: Inside the Sandbox, the wsb exec for collect-logs stops responding. After 300 s tsukau.py kills down, so `wsb stop --id` never runs and the Sandbox keeps running. On the next verify batch, up_pc sees it and bails out with "別の Sandbox が動いている", so the PC seat stays unavailable until someone stops the Sandbox by hand.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D3 —— 筋を再現した: 偽の wsb の exec を 60 秒戻らない形にして down を走らせると、直す前の形（down の上限を外した mutant）では down が写しを 60 秒待った（check の 20 秒を越えて NG）。本物では pc.sh の既定 900 秒が down の上限 300 秒より長いので、down ごと止められて `wsb stop` に届かない。down の collect-logs は `TSUKAU_PC_EXEC_LIMIT_S`（既定 120 秒。pc.sh が呼び手の上限として受ける）で打ち切り、写せなければ `NOT-COPIED.txt` を残して `wsb stop --id` へ進む（tools/tsukau/env-hook.sh・tools/tsukau/pc.sh）。自己試験 dn4: 上限 2 秒で打ち切り、`stop --id sb-1` が呼ばれ、20 秒以内に終わる。本物の Sandbox の 8.1 は走らせていない（変えたのは down の写しの上限だけ）
 
 ## R82. emu_stop_own now refuses to kill the emulator unless EMU_START is set. env-hook only writes `emu.start` after emu_wait_boot finishes (line 821), and that wait can last minutes. Fix: have the in-box script write `$EMU_START` next to `emu.pid` straight after emu_start, so down always has the start time.
 - 成果物: tools/emulator-start.sh:82
 - 根拠: up_android is killed during the boot wait (ready_timeout_s or TERM). emu.pid exists but emu.start does not, so down_android reads an empty EMU_START and `emu_stop_own` returns without signalling. The box is already dead, so box_sweep cannot help. An emulator that ignores the group TERM is no longer KILLed as it was before this change. It is only reported as `emulator-pid:` leftover, and the next run's `avd_running` check then refuses to start.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D39 —— 筋を再現した: 偽の端末が起動を終えない形（`sys.boot_completed` が 0）で up を起こし、`emu.pid` が置かれた後に up の group を止めて down を走らせると、直す前の形（emu.start を起動の待ちの後に書く mutant）では emu.start が無く、down はエミュレータを止めずに残した（NG）。`emu_start` は `EMU_RECORD` があれば、起こした直後に `<値>.start`（/proc の starttime）と `<値>.pid` をこの順に書く（tools/emulator-start.sh）。env-hook.sh の up は `EMU_RECORD="$STATE/emu"` を渡し、起動の後に starttime を測り直さない。自己試験 ph14 で、待ちの途中で止めた回も emu.start があり、down の後にエミュレータが生きていないことを見る。本物のエミュレータの 10.1 を 649c04243 で `scripts/verify-run 10.1` で走らせた: 1 回目は回 1 で「切る前にホストの loopback の別名の宛先に届かない（45/45 回。既定のネットワーク 100）」の UNAVAILABLE で FAIL（R62 と同じ型。橋の socat のログにつながりの記録は無く、端末からの道が箱の中の待ち受けまで来ていない。その間、別の Story の AVD `ashiato-api35` のエミュレータが同じ PC で動いていた）。直さずに走らせ直した 2 回目は 3 回とも通り PASS（rc=0・1350 秒。evidence.jsonl に両方を記録）。片付けの後に `ashiato-tsukau-api35` のエミュレータと箱は残っていない
