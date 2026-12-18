@@ -119,7 +119,7 @@ nightly_self_test() {
   printf '%s\n' "$password" | "$root/tools/release/make-key.sh" dev "$work/dev.jks" >/dev/null
   local b64 cert
   b64="$(base64 -w0 "$work/dev.jks")"
-  cert="$(keytool -J-Duser.language=en -J-Duser.country=US -list -v -keystore "$work/dev.jks" -storepass "$password" 2>/dev/null | sed -n 's/^\s*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f' | head -n1)"
+  cert="$(keytool -J-Duser.language=en -J-Duser.country=US -list -v -keystore "$work/dev.jks" -storepass "$password" 2>/dev/null | sed -n 's/^\s*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f' | awk -v n=1 'NR<=n')"
   GRADLE_OPTS="${GRADLE_OPTS:-} -Dkotlin.compiler.execution.strategy=in-process" ASHIATO_BUILD_VERSION="$version" ASHIATO_APK_UNSIGNED=1 \
     "$root/tools/release/build.sh" apk "$work/source" >/dev/null 2>&1
   printf '%s+0000000000000000000000000000000000000000\n' "$version" >"$work/stamp"

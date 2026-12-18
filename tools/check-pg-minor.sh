@@ -21,7 +21,7 @@ usage() {
 }
 
 lock_value() {
-  sed -n "s/^$1=//p" "$lock_file" | head -n 1
+  sed -n "s/^$1=//p" "$lock_file" | awk -v n=1 'NR<=n'
 }
 
 fetch_versions() {
