@@ -305,10 +305,13 @@ Q20 で受けると決めた「控えと違う紙」を、黙って受けると�
 - 依る決定: Q20・D25
 - 反転条件: 本人が確認バッチで、示す文が多すぎる・分かりにくいと言ったら文を短くする
 
-### D29（仮）. 状態に `repo_mismatch` が出たときの戻し方を、`docs/install.md` の `repo_missing` の確かめ方の隣に置く
+### D29. 状態に `repo_mismatch` が出たときの戻し方を、`docs/install.md` の `repo_missing` の確かめ方の隣に置き、2 つの原因に分ける
 
 `enter` のときの文（D28（仮））は端末に 1 度出るだけで、後で状態の API に `repo_mismatch` を見た本人が戻し方へ辿れない（review R107）。`docs/install.md` の「紙に書くもの」の `repo_missing` の段の後に、`repo_mismatch` の意味（サーバの鍵が保管庫の鍵と合わない）・確かめ方（手元の紙を 1 枚ずつ `offsite-key enter` で入れ、次の送りで `repo_mismatch` が消えるかを見る。いまの控えは保管庫を作った鍵でないので、指紋の比べでは正しい紙を見分けられない。review R117）・戻し方（保管庫を作った紙で `offsite-key enter` し直す。`offsite-repo new` や `--replace` で保管庫を作り直さない）を 1 段置き、`docs/backup-restore.md` の紙の節からそこを指す。
-- 依る決定: Q10・Q20・D25・D28（仮）
+
+段は `repo_mismatch` の 2 つの原因に分ける（前は鍵の取り違えだけとして `offsite-repo new` を禁じ、別の席が否とした。provisional-review.md D29）。(1) 元の保管庫が見えない間に `offsite-repo new` を走らせ、その後に見えるようになった（控えた id と保管庫の id が違う）: 紙は替えず、もう一度 `offsite-repo new`（D24・`repo_new_notice` と同じ）。(2) それ以外（鍵が合わない）: 上の紙を 1 枚ずつ入れる手順。本人は直前の操作で見分ける。
+- 出所（仮でなくした根拠）: 正典 data-durability の「送る先は…控えた保管庫だけにする」と状態の API の要件が、「id が違う・鍵で開けない」を同じ `repo_mismatch` で返すと決めている（状態の API で 2 つを分ける案は要件の本文を変えるので取らない）。id が違う場合の戻し方は D24（Q16 の後の本決定）と `repo_new_notice` が「もう一度 `offsite-repo new`」と決めている。文書の段を 2 つの原因に分ける側だけが両方に合う
+- 依る決定: Q10・Q20・D3・D24・D25・D28（仮）
 - 反転条件: 本人が確認バッチで、置き場所が見つけにくい（状態の API の説明の側に置くべき）と言ったら、その置き場へ移す
 
 ### D30（仮）. restic の時間の上限と、http の保管先は確かめた番地へ固定して渡す
