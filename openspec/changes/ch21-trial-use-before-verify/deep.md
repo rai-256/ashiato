@@ -41,6 +41,7 @@
 
 - 問い: PC を試す Sandbox をどこまで網につなぐか
 - 答え: 外にはつなぎ、私設網と手元の網を塞ぐ
+- 第 2 の答え（2026-12-02。Task 8 の本物で design D6 の反転条件に当たって A として返した後）: 外は GitHub だけにし、私設網と手元の網を塞ぐ。塞ぐ前に、Sandbox が起こすたびに足す許可の規則 `Container: allow outbound` を切る（review/real-sandbox.md）
 
 ### Q9. Sandbox の窓
 
@@ -195,3 +196,55 @@
 - 何が起きたか: D31 は「外へも私設網へも手元の網へも何も出ない」としたが、手順は網を持ったまま起動し、起動を待ってから `svc wifi disable`・`svc data disable` で切る（design D22 の引数に網を断つものが無い）。`-wipe-data` のまっさらな初回の起動では、Android が外（Google の接続確認・時刻合わせなど）へ問い合わせうるので、この PC の網の IP と時刻が外に残りうる。APK を入れる前なので本人の記録は出ない。Q8 は PC の Sandbox への答えで、携帯の網は本人に聞いていない
 - 分類: A（loss: exported。外に出た接続は取り消せない）
 - 仕様へ写した（spec の段 2026-11-22）: 道は利用者と網の名前空間を分けた箱（`unshare`）にした（design D31・D35（仮））。エミュレータの網の引数（`restrict=on`）は、箱の中の試しで外の役の口に届いたので使わない。箱の中の `adb reverse` と橋は確かめきれず（premises.md）、下流の Task 10 が本物で確かめ、通らなければ携帯の相手を回さずに本人に返す
+
+## settle（final review の後。`deep-questions-r2.json`・`docs/briefs/CH21-deep-r2.html`）
+
+> 2026-12-12。final review の R31（`review/code.md`）。IMP-05 の「merge の前に判断し直す」の材料にしていた実地の 1 回（`tools/tsukau/real-run.sh` の journal）は、
+> 2026-12-11 に Task 12 と一緒に外した（本人の判断）。判断し直す材料が無くなったので、何を材料に判断し直すかを本人に返す。
+
+### Q-S1 [IMP-05 を、実地の journal 無しで何を材料に判断し直すか]（R31）
+
+> 問いは `deep-questions-r2.json`（settle・第 2 回）。答えは `deep-answers-7.txt`。
+
+- 答え: 確認バッチから席を呼ぶかどうかのスイッチを足し、既定は呼ばないにしてから merge する
+- 補足: なし
+- 推奨と違う案を本人が選んだ（`deep-answers-7.txt`。推奨の「merge の前に、手で 1 回席を回して journal を見てから判断する」と「journal 無しで、いま受け入れて merge する」は選ばれなかった）
+- 答えの届き方: 2026-12-17、本人が会話で選んだ（操作盤で資料が開けなかったため）。thread が gate_help の待ちで `hx answer` が受けられなかったので、答えのファイルを置いて gate_help から再開した（操作盤を通らない本人の申告）
+- 下流へ写すもの: 確認バッチ（の準備）から使ってみる席を呼ぶかどうかのスイッチを足し、既定は「呼ばない」にする。本人がスイッチを入れるまで、merge の後の確認バッチでも席は回らない（IMP-05 の判断し直しを merge から切り離す）。選択肢の費用のとおり、CH21 の spec にスイッチを足し、Task 5 の自己試験（確認バッチの準備から席を呼ぶ口）にスイッチが既定で閉じていること・入れたときだけ呼ぶことを足す。済んだ Task の行と証跡は書き換えず、新しい Task として足す。スイッチを入れた後のリスクは「journal 無しで受け入れる」と同じ（IMP-05 の判断し直しは、本人がスイッチを入れる前に残る）。R31 の処置は escalated → この答えで「スイッチを足して既定で閉じる」に決まった。agreement.json の IMP-05 の recheck の材料の差し替えも、この答えに沿って写す
+- 仕様へ写した（spec の段 2026-12-17。feat ブランチ）: spec に Requirement「確認バッチから席を呼ぶのは、本人が手元でスイッチを入れたときだけにし、既定は呼ばない」と Scenario 4 本を足し、「席を呼ぶ」の Requirement の WHEN をスイッチが入っているときに絞った（席が落ちても準備が止まらない Scenario 2 本の GIVEN はスイッチを入れた環境にした）。スイッチの形と置き場は答えが言っていないので design D41（仮）（ホームの `~/.local/state/ashiato2/tsukau/verify-batch.on`。木の中からは読まない）にし、台帳に載せた。D14 と Risks の「main に入った次の確認バッチから席が回る」を直した。tasks.md の末尾に Task 15（15.1 準備の挟んだ部分と自己試験、15.2 `docs/testing.md`）を足した。済んだ Task 5.1 の行と証跡は書き換えていない。`docs/changes/CH21.md` の「壊してはいけないもの」と完了の判定を直した。`agreement.json` の IMP-05 の recheck は合意の記録（機械が書く）なので手で書き換えていない —— 判断し直す時は、本人がスイッチを入れる前に移る（IMP-05 は確認バッチの「判断し直す」に残る）。期日の文（`recheck.due`「real-run の journal を見たとき」）は、機械が答えのファイルと `go.json` から計算し直して merge gate（`agreement.py impacts`）が突き合わせるので、この段では書き換えない。判断し直す時は「本人が `verify-batch.on` を作ってスイッチを入れる前」に移ったと読み替える（design D41（仮）・`docs/changes/CH21.md` の壊してはいけないもの）。確認バッチで IMP-05 が「判断し直す」として出たとき、本人はこの読み替えで判断する。記録の文を新しい期日に直すのは、次に合意を聞き直すとき（`reading`）の IMP-05 の問いで行う（review/spec.md R55）
+- 何が起きたか: `agreement.json` の IMP-05 は `release: recheck`・判断し直すのは「CH21 の merge の前（下流の実地の 1 回 real-run の journal を見たとき）」（この文書の第 1〜3 回の合意も同じ）。
+  12/11 に Task 12 と `real-run.sh` を外したので、この journal は出ない。残るリスク（merge すると次の確認バッチから席が呼ばれ、呼ぶかどうかを切り替える口が無い。席がホストで本人の `.env` や確認バッチの DB を読み、モデルへの入力にしうる）は変わらない
+- 分類: A（loss: exported。席が読んだものはモデルへの入力として外へ出て、取り消せない）
+- 推奨: 手で 1 回、使ってみる席を回して journal を見てから判断する（材料を元の合意の形に戻す）
+
+### Q-S2 [更新後の Android の片付けを本物のエミュレータで確かめられないまま merge してよいか]（R40）
+
+> 問いは `deep-questions-r3.json`（settle・第 3 回）。答えは `deep-answers-6.txt`。
+
+- 答え: KVM が使える環境で PASS を取り直す
+- 補足: なし
+- 推奨と同じ案を本人が選んだ（`deep-answers-6.txt`。「未検証のまま merge する」は選ばれなかった）
+- 下流へ写すもの: `/dev/kvm` を開ける環境（sandbox の外）で `scripts/verify-run 10.1` を走らせ直し、`box.ns` を使う片付けと箱の中の port の確かめを通った PASS を evidence に残してから merge gate へ進む。PASS が取れないうちは merge しない（R40 の処置は escalated → この答えで「走らせ直す」に決まった）
+- 仕様へ写した（spec の段 2026-12-15。feat ブランチ）: tasks.md の末尾に Task 14（`[ ]` 14.1。Task 10.1 と同じ検証に、自己試験と premises の 7 行に「box.ns」の経路で確かめた印を足したもの）を足した。済んだ 10.1 の行と証跡は書き換えていない。2026-12-12 の sandbox の外の取り直しは回 1 の UNAVAILABLE（切る前にホストの loopback の別名の宛先に届かない）で FAIL だったので、14.1 にはまず原因を調べて spec を変えない範囲で直すこと、直らなければ Q-G2 のとおり A で返すことを書いた。design・specs は変えていない（決定は変わらず、確かめの取り直しだけ）。`docs/changes/CH21.md` の完了の判定に Task 14 を足した。仕様のレビュー R53 の処置で、14.1 に「まず `scripts/verify-run 10.1` で 10.1 の最新の証跡を PASS にしてから `scripts/verify-run 14.1`」の順と、検証の最後の `evidence.py check --story` を足した
+- 何が起きたか: Task 10.1 は更新前の経路では PASS しているが、`box.ns` を使う片付けと箱内の port 確認へ変更した後はまだ PASS がない。今回の `scripts/verify-run 10.1` は executor の sandbox で `/dev/kvm` を開けず BLOCKED_INFRA になった。sandbox 外の再実行もこの回では確定結果を残せなかった。
+- 分類: A（loss: integrity。実機相当の環境に残ったエミュレータや箱のプロセスを見落としたまま merge すると、次の確認バッチや本人の端末環境に影響しうる）
+- 推奨: `/dev/kvm` を使える実行環境で `scripts/verify-run 10.1` を PASS させ、その証跡を見てから merge する。
+
+## settle（code-verify 第 4 回の後。`deep-questions-r4.json`・`docs/briefs/CH21-deep-r4.html`）
+
+> 2026-12-18。code-verify の R73（`review/code.md`）。spec の「確認バッチに入れた PR がスイッチを入れられないようにする」は、
+> 確かめが確認バッチの木の中の台本にあり、その前に木のコードが本人のホームで動くので、ashiato2 の中では守れない。どこまで求めるかを本人に返す。
+
+### Q-S3 [「確認バッチに入れた PR がスイッチを入れられない」まで求めるか]（R73）
+
+> 問いは `deep-questions-r4.json`（settle・第 4 回）。答えは `deep-answers-8.txt`。
+
+- 答え: 主張を守れる範囲に狭めて merge する
+- 補足: なし
+- 推奨と同じ案を本人が選んだ（`deep-answers-8.txt`。「harness2 に木の外での確かめを依頼してから merge する」は選ばれなかった）
+- 下流へ写すもの: spec の「確認バッチに入れた PR がスイッチを入れられないようにする」を「スイッチは本人のホームの `verify-batch.on` だけを見て、確認バッチの木の中の同じ名前のファイル・値と、木の中を指す symlink を読まない」に狭める（自己試験 prep6・prep8 が固定している範囲）。PR のコード（`cargo build` の build.rs・`npm ci` の install scripts・`tools/android-env.sh`・`gradlew`、`tools/verify-prep.sh` 自体の書き換え）が準備の中で本人のホームにスイッチを作りうることは、IMP-05 の残るリスクとして design（D41（仮）か Risks）と `docs/changes/CH21.md` の「壊してはいけないもの」に書く。harness2 への依頼は出さない。既定は呼ばない（Q-S1 の答え）は変わらない。R73 の処置は escalated → この答えで「主張を狭めて残るリスクに書く」に決まった
+- 仕様へ写した（spec の段 2026-12-18。feat ブランチ）: spec のスイッチの Requirement の「確認バッチに入れた PR がスイッチを入れられないようにする」を、「木の中の同じ名前のファイル・値から読まず、木の中を指す symlink でも入らない。PR のコードがホームにスイッチを作る道は塞がない」に狭め、導出元に Q-S3 を足した。Scenario は変えていない（木の中のファイル・symlink の 2 本が守る範囲をそのまま固定している）。design D41（仮）に「守る範囲」の行を足して失わない側に除外を書き、Risks の「確認バッチの PR のコードはスイッチを入れうる」を未回答から受け入れたリスクに直した。`docs/changes/CH21.md` の「壊してはいけないもの」は record の段で書き済み。実装の範囲（`tools/verify-prep.sh` の確かめと自己試験 prep6・prep8）は R73 の処置で入っていて、答えに沿って足すコードは無い。仕様のレビュー R58 の処置で、`docs/testing.md` の使ってみる席の節に symlink のスイッチは切・PR のコードがスイッチを作りうること（受け入れた残るリスク）を書く Task 16（`[ ]` 16.1）を tasks.md の末尾に足した。済んだ 15.2 の行と証跡は書き換えていない。R59 の処置で、足した文の「道」を「経路」に直した
+- 何が起きたか: harness2 の `verify_batch.sh` は PR を merge した木へ入り、その木の `tools/verify-prep.sh` を走らせる。準備はスイッチ（`~/.local/state/ashiato2/tsukau/verify-batch.on`）を見る前に、木のコード（`cargo build` の build.rs・`npm ci` の install scripts・`tools/android-env.sh`・`gradlew`）を本人の `$HOME` で動かす。PR はそこでホームにスイッチを作れ、`verify-prep.sh` 自体も書き換えられる（code-verify が一時の木で再現）。木に同じ名前のファイルを置く・ホームに木の中を指す symlink を置く経路は、R73 の処置で閉じた（自己試験 prep6・prep8）
+- 分類: A（premise・loss: exported。スイッチが入ると席がホストで本人の `.env` や確認バッチの DB を読み、モデルへの入力として外へ出しうる。出たものは取り消せない）
+- 選択肢: (1) spec の主張を「木の中の同じ名前のファイル・値・それを指す symlink を読まない」に狭め、PR のコードがホストで動く経路でスイッチが入りうることを IMP-05 の残るリスクに書いて merge する。(2) harness2 に、確認バッチの木の外（main の checkout か手元）でスイッチを見て準備に渡す形を依頼し、入ってから merge する
+- 推奨: (1)。PR のコードがホストで動くこと自体は CH21 の前からある確認バッチの性質で、そのコードは席を通さなくても同じものを読める。既定で呼ばない（Q-S1 の答え）は変わらない
