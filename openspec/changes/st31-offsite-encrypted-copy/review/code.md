@@ -2282,3 +2282,29 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 7.1
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
+
+## final review（3332fb4..7342630）
+
+見た: SDD の final reviewer（`requesting-code-review/code-reviewer.md` をそのまま。review package `.superpowers/sdd/tasks/review-3332fb441..734263045.diff`、Task 16 の findings の Minor と ⚠️、settle の report と re-review 11、R1〜R115 の処置と判定）。4 回目の final なので、3 回目（0353e7a）より後の差分（Task 16・origin/main の取り込み 16c6b0bfe の解き方・R104〜R115 の直し）に重みを置いた。走らせたもの: `cargo test -p ashiato-setup st31_`（33 passed）、rest-server を立てた `cargo test -p ashiato-server st31_`（165 passed / 0 failed）、`st31_key_reenter_` の `-- --list` で 1 本、`scripts/check_scenarios.py`（OK）、`tools/release/windows-unzip.sh --check-workflows`（rc=0）。Windows 向けの clippy・`cargo test --workspace`・本物の Windows（install-windows）は走らせていない。最後の CI run（29f66c132）は install-windows と vulns が赤で、HEAD はまだ push されていない（R114 の直し・Q20 の enter の配線・rest-server の zip の段は CI で一度も走っていない）。evidence の最後の行は 47868eb12 で、7d0bb96 より後の 11.1・16.1・16.2 の証跡は無い。Task 16 の ⚠️ 1 は HEAD の `st31_` 全体で、⚠️ 2 は `offsite::enter_decision` の試験 2 本と main.rs の読みで確かめた。F1（`chosen.is_dir()` が組のフォルダを見る）は code-verify の 6 手目の判断（失うものが無い）に同意し、指摘にしない。申し送り `docs/handoff/ST31.md` は 3 回目の final の後に 1 節（ch39 D13）が増えたので R118 に書いた。ledger に deferred-minor と parked は無い。
+
+## R116. 全体を送った後の段（区切りの forget・`check`・保持・状態）で落ちると、試し直しは同じ組の区切りと `full` を全部送り直し、`full` のスナップショットが重なる。`check` が落ち続けると、毎時、組全体を解いて送り直す
+- 成果物: crates/server/src/offsite/sender.rs
+- 根拠: `crates/server/src/offsite/sender.rs:397-408` の `existing` は送り済みの区切り（`part` の印）だけを集め、同じ `set=<名前>` の `full` があるかは見ない。`:467` で全体を送った後、`:483` の `forget_ids(&old_parts)` で区切りを外してから `:486` の `verify_and_retain_with_status_file`（`check`・保持）と `:501-502` の `snapshots`・`stats_bytes` を呼ぶ。このどれかが Err を返すと、区切りは既に無く、1 時間後の試し直しは区切りを全部送り直し（暗号化した組は組全体をもう一度解く）、`full` をもう 1 つ作る。保管庫の傷で `check` が落ち続けると（VerifyFailed は新しいスナップショットを外さず Err）、毎時、組全体の復号・読み直しと `full` 1 つが増え、保持は 12 か月の内の `full` を全部残すので重なりは 12 か月残り、状態の `snapshots` の数も膨らむ。re-review 11 が範囲外とした「R105 の製品側の重複送り」（試し直しが新しい完全へ移った後、回の知らせが同じ組をもう一度送る）も同じ原因。final reviewer はコードの読みからの推論で、再現はしていない（`send_set` の該当箇所は、このセッションで読んで確かめた）
+- kind: technical
+- 提案: `send_set` で `restic.snapshots()` を読んだところで、`set=<名前>` かつ `full` のスナップショットがあれば区切りと全体の送りを飛ばし、確かめと保持と状態の更新だけを行う。試験は「全体の送りの後に `check` で落ちる偽の restic → 試し直し → `full` が 1 つのまま」を固定する
+
+## R117. 小さい指摘（final reviewer の Minor）
+- 成果物: crates/server/src/offsite/sender.rs / crates/server/src/offsite/restic.rs / openspec/changes/st31-offsite-encrypted-copy/design.md / docs/install.md
+- 根拠:
+  - R110 と同じ形の経路が残る: `crates/server/src/offsite/sender.rs:549-569` の `send_latest_available` は、`seq > before_seq` の使える完全が無ければ `Ok(())` を返す。`Gone::Set`（`:475`）や `!source.is_dir()`（`:412`）からここへ来て新しい完全が無いと、`attempt` は `reason="sent"`・`ok` を記録し、試し直しの時刻を消す。当たるのは置き場は読めるのに組のフォルダだけが消えた場合（外付けが外れたときは `read_dir` が Err で当たらない）
+  - R108 の打ち切り: `crates/server/src/offsite/restic.rs` の `run_with_paths` の map_err は `failure` 引数を見ないので、`prune` や `check` の時間切れも `send_failed` と記録される。また上限の 30 分と 24 時間、http は確かめた番地に替え https は名前のまま渡すこと（R111）、複数の番地では先頭に固定すること、http で名前の仮想ホスト（リバースプロキシ）を使う構成が壊れることは、コードのコメントにだけあり design.md に `D<n>` が無い（機械が決めた数字と方針なので、反転条件と一緒に残す）
+  - `docs/install.md` の `repo_mismatch` の段（R107 の直し）の「指紋を比べる」では正しい紙を見分けられない。`repo_mismatch` が出ているならいまの控えの指紋が誤った紙のものなのは比べるまでもなく、保管庫を作った紙の指紋は `key.json` が上書きされた後どこにも残らない。紙が複数あると 1 枚ずつ `enter` して次の送り（最長 1 時間後）の結果を待つことになる
+- kind: technical
+- 提案: 1 つ目は R110 と同じく失敗（`SendFailed` など）を返す。2 つ目は打ち切りの失敗の種類を `failure` に合わせ、上限と pinning の方針を design.md に D として書く。3 つ目は文書に「1 枚ずつ入れて次の送りの結果を見る」手順を足すか、保管庫を作った鍵の指紋を `state.json` に控える（D29（仮）の反転条件の範囲）。直さないものは理由を付けて rejected
+
+## R118. ch39-notify-server-anomalies D13 — 拠点外の写しの失敗は、サーバの異常の一覧に領域を足して知らせる
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/design.md
+- 根拠: 申し送り `docs/handoff/ST31.md` の節「ch39-notify-server-anomalies D13 — 拠点外の写しの失敗は、サーバの異常の一覧に領域を足して知らせる」（12-11 に足され 12-12 に直された。3 回目の final の後の取り込みで入った）。ST31 は `crates/server/src/server_alert*` に領域 `offsite` を足していない。一方 `openspec/changes/st31-offsite-encrypted-copy/design.md:21` は「画面の帯と通知（Q10）」を範囲の外に置いており、申し送りは「知らせるなら」の条件つき。ST31 の範囲で足すのか、Q10 のとおり後の Story へ回すのかを決め、回すなら design.md に申し送りの見出しを引いて記す
+- kind: premise
+- loss: 拠点外へ送れない状態が続いても、状態の API とログを見ない限り本人は気づかない（拠点外の写しが古くなる）
+- 提案: Q10 で範囲の外と決めているので、design.md の範囲の外の行に ch39 D13 を引き、後の Story（通知）へ申し送ると書く。範囲に入れるなら申し送りの「足すときに直す所」に従う
