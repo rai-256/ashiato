@@ -1412,3 +1412,24 @@ spec の Requirement の文「木の中のファイルを指す symlink でも�
 - 結論: 不一致（3 件。R77・R78・R79）。R77・R78 は Minor。R79 は Minor だが、本人の答え（Q-S3）の範囲に掛かる。前回の R75（8.1 が HEAD で落ちる）は、この回に本物の Sandbox で HEAD のまま rc=0 になり、解けた。R76 の直し（準備への TERM・INT・HUP を席へ渡す）は、process group への信号で効くことを本物のプロセスで確かめた。残ったのは、試験が固定していない 2 つの経路（上限の後の KILL の段上げ: R77、止められた準備が止まること: R78）と、フォルダの symlink でスイッチが入る隙間（R79）である
 - 確かめた範囲: HEAD 05d8d97bd で、自己試験 3 本・check_scenarios・tsukau.py check・evidence.py check --story・plan_fix.py pending と tasks の安い検証コマンド全部（16.1 を含む）を走らせた。本物の Sandbox の 8.1 は rc=0・971 秒・残りなし。上限の秒数を独立に計算し、起こす側の待ち（70 秒）を読んだ。verify-prep.sh を 5 通りに壊して自己試験を 1 本ずつ走らせた。本物のプロセスで、group への TERM・INT・HUP・KILL、TERM を無視する席、V4・V5 を確かめた。フォルダの symlink でスイッチが入る経路を再現した
 - 見ていない範囲: `start-collector.ps1` の失敗の側（90 秒で終わらない・起こす側の rc≠0・`--collect` のプロセスが無い）は、どれも走らせていない。ps1 を走らせる CI の試験も無い。8.1 は 1 回だけ走らせた。`hx` の常駐が SIGINT を無視した状態で起こされるか。本物の claude -p の席（4.3）、本物のエミュレータ（10.1・14.1。env-hook.sh と phone.sh は前回の PASS の木から変わっていない）、1.1 の単独の実行（8.1 の中で組んだだけ）、前回までの壊し方（M1〜M14・G1〜G7・B1〜B5・S1〜S6）の再実行。この回の 8.1 の PASS は verify-run を通していないので evidence.jsonl に無い。スイッチを入れた確認バッチの手順書の段落は、人間の確認待ちのまま
+
+## security review（ab25d0f..0c97642）
+
+前回の security review（..03afb32）の後に変わったコードは 3 つで、この節はそれだけを辿った（`git diff --stat 03afb32..HEAD -- tools` → `start-collector.ps1`・`verify-batch.sh`（自己試験だけ）・`verify-prep.sh`）。前回の節で辿った経路は、ここでは繰り返さない。
+
+見た経路:
+- 準備のスイッチ `verify-prep.sh:163-165` → 利用者のホームの `verify-batch.on` が通常のファイル（symlink でない）のときだけ席を呼ぶ。木の中の同じ名前のファイルは読まない。ファイルの symlink は `-L` で切になる。フォルダの symlink で入る隙間は、code-verify の R79 が持っている（重ねない）（4。自己試験の prep6〜prep8）
+- 席の出力 `verify-prep.sh:167-228` → 監督役の stdout だけを `mktemp` の一時ファイルで受ける（前は `$(…)`）→ `cat` で `seat_para` に入れ、すぐ `rm` する → `manifest.md` へ。stderr はこれまでどおり準備の stderr に出て、manifest には入らない（4。下の台本）
+- 信号 → TERM・INT・HUP の trap が `timeout` に渡す → 段落は固定の「呼べなかった」だけになる → `exit 128+n`。ここで新しく外へ出るものは無い（4）
+- PC の相手 `start-collector.ps1:19-27` → Sandbox の中だけで動く。`Get-CimInstance` の filter は固定の文字列で、外から来る値は入らない。出すのは PID と Sandbox の中の state のパスで、token は出さない（2）
+- 自己試験 `verify-batch.sh` prep8・prep9 → 一時の置き場の中で閉じる。足した check は、stdout と stderr にホームのパスと `verify-batch.on` を出さないことを見ている（2）
+
+安全の決め手: **新しい一時ファイルには、もともと公開の手順書の段落になるもの（verify-batch の stdout、つまり `render` の出力）しか入らない。ファイルは 0600 で作られ、KILL のとき以外は必ず消える** —— 確かさ 4。
+台本は `/tmp/ch21-sec5/run.sh`。HEAD の `verify-prep.sh` から席の部分を取り出して、偽の verify-batch で走らせた。偽の席は、stdout に段落を、stderr に `SECRET-ON-STDERR` を出し、走っている間に一時ファイルの mode を記録する。出力は次のとおり。
+- 通常: rc=0、mode `600`、終わった後に残った一時ファイルは 0。manifest は「使ってみる席: 偽の段落」だけで、SECRET は manifest に 0 件・stderr に 1 件だった
+- 準備の subshell に TERM を送ったとき: rc=143、残った一時ファイルは 0。manifest は固定の「呼べなかった」だけだった
+- KILL を送ったとき: rc=137。`$TMPDIR` に mode 600 のファイルが 1 つ残り、中身は「使ってみる席: 偽の段落」だった。残るのは公開に出るはずだった段落だけで、私的なデータは入っていない
+
+見ていない範囲: 次のものは走らせていない。`start-collector.ps1` を本物の Sandbox で走らせること（code-verify 第 5 回の 8.1 に任せた）、本物の `claude -p` の席の stdout、harness2 側で `manifest.md` を PR 本文へ写す部分。前回の節の「既知の残り」3 つも、引き続き残っている。
+
+指摘なし
