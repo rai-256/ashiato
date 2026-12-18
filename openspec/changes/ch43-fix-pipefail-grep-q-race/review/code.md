@@ -59,6 +59,7 @@
 - 判定: ADDRESSED（re-review 1 @06417d052b9a7d3de7808b41d7beff26e17fd6cd）
 - 判定: ADDRESSED（re-review 2 @0a3d21a5713f7484c6eaca136043bf62e5d46270）
 - 判定: ADDRESSED（re-review 3 @23ff8f1924b4ab08e6a952d412a1e1d449682447）
+- 判定: ADDRESSED（re-review 4 @e6c838637a1cf64e25426889095af5d399037527）
 
 ## R3. tasks 5.1 と完了の判定 6 の「install-windows で、書き換えた awk の exit の行が同じ値を返すと確かめる」は、前提の書き換えが無いので何も確かめない
 - 成果物: openspec/changes/ch43-fix-pipefail-grep-q-race/tasks.md（5.1） / docs/changes/CH43.md（完了の判定 6）
@@ -179,6 +180,7 @@ Task の指摘の振り分け:
 - 提案: 空白だけを整える commit を分けて置き、`--check-diff ab25d0f69` と `bash -n` を走らせ直す
 - 処置: fixed D4
 - 判定: ADDRESSED（re-review 2 @0a3d21a5713f7484c6eaca136043bf62e5d46270）
+- 判定: ADDRESSED（re-review 4 @e6c838637a1cf64e25426889095af5d399037527）
 
 ## R7. 自己試験の `rc` が `local` でなく、self_test の外へ漏れる（Minor。Task 2 F1 が残っている）
 - 成果物: tools/release/install-check.sh
