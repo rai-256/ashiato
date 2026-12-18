@@ -2214,7 +2214,7 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 根拠: `grep -n 'repo_mismatch' docs/install.md docs/backup-restore.md` は 0 件。`grep -n '取り違え\|offsite-key enter'` は `install.md:138` の 1 件で、入れ直しの手順だけを書き、`repo_mismatch` と結んでいない。design D25 は「違う紙が入っている間、送りは…`repo_mismatch` で `failing` になり、状態の API とログに出る（Q10 の気づく道）。正しい紙を `enter` し直せば…戻る」。`enter` のときの文（D28）は端末に 1 度出るだけで、後で状態の API を見た本人が `repo_mismatch` から戻し方へ辿る文書は無い。`repo_missing` は `docs/install.md:142` に確かめ方がある（grep で確かめた）
 - kind: daily
 - 提案: `docs/install.md` の `repo_missing` の確かめ方の隣に、`repo_mismatch` の確かめ方（紙の指紋と `offsite\key.json` の指紋を比べ、違えば正しい紙で `offsite-key enter`。保管庫は作り直さない）を 1 段足す
-- 処置: fixed D29 仮
+- 処置: fixed D29 仮 — 別の席が台帳の D29（仮）を否とした（provisional-review.md D29）ので、`repo_mismatch` の段を 2 つの原因（控えた id と保管庫の id が違う＝もう一度 `offsite-repo new`・鍵が合わない＝紙を 1 枚ずつ `enter`）に分けて直した（bc1b670）。台帳からは resolve したが、kind は daily（B）なので design の D29 は（仮）と反転条件を持つ
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 12 @0e3e29639088d9beb49180f40750adf0dcbef7e2）
 
