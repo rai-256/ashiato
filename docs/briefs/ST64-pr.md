@@ -119,8 +119,8 @@ design の（仮）:
 
 ## レビュー（`review/code.md`）
 
-- 指摘 49 件（escalated 1・fixed 43・rejected 5）
-- 処置の re-review: 7 回。最後の判定が NOT ADDRESSED のもの: なし
+- 指摘 51 件（escalated 1・fixed 43・rejected 7）
+- 処置の re-review: 9 回。最後の判定が NOT ADDRESSED のもの: なし
 
 ## 未処置の申し送り
 
