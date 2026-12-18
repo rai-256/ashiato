@@ -1583,8 +1583,10 @@ check_test_zip() {
     RESTIC_REST_PASSWORD="$ASHIATO_TEST_REST_PASSWORD" "$restic" -r "$offsite_url" init >/dev/null
   mkdir -p "$WORK/offsite-source"
   printf 'install-check\n' >"$WORK/offsite-source/value"
+  # restic.exe は Windows のプログラムで、common_setup が場所の読み替えを止めている（MSYS_NO_PATHCONV）。
+  # /tmp/… のままでは restic から見えない（"all source directories/files do not exist"）ので C:\… の形で渡す。
   RESTIC_PASSWORD="$offsite_key" RESTIC_REST_USERNAME="${ASHIATO_TEST_REST_USERNAME:-ashiato}" \
-    RESTIC_REST_PASSWORD="$ASHIATO_TEST_REST_PASSWORD" "$restic" -r "$offsite_url" backup "$WORK/offsite-source" >/dev/null
+    RESTIC_REST_PASSWORD="$ASHIATO_TEST_REST_PASSWORD" "$restic" -r "$offsite_url" backup "$(cygpath -w "$WORK/offsite-source")" >/dev/null
   local snapshots_before
   snapshots_before="$(RESTIC_PASSWORD="$offsite_key" RESTIC_REST_USERNAME="${ASHIATO_TEST_REST_USERNAME:-ashiato}" \
     RESTIC_REST_PASSWORD="$ASHIATO_TEST_REST_PASSWORD" "$restic" -r "$offsite_url" snapshots --json | grep -c '"id"')"
