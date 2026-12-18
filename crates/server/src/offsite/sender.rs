@@ -378,13 +378,24 @@ impl Sender {
         let before = restic.snapshots()?;
         // 前の回が全体まで送り終えてから後の段（区切りの外し・確かめ・保持・状態）で落ちたなら、区切りと全体を
         // 送り直さない（組を解き直さず、`full` を重ねない）。外しと確かめと保持と状態だけをやり直す（review R116）
-        let already_full = before.iter().any(|snapshot| {
-            snapshot.tags.as_deref().is_some_and(|tags| {
-                snapshot_has_set(Some(tags), set.name.as_str())
-                    && tags.iter().any(|tag| tag == "full")
+        // 保管庫に `full` があるだけでは完全と限らない（終了コード 3 や送る元の消失で外すはずの `full` が、外しの失敗で
+        // 残りうる）。この組（名前と `seq`）の全体を確かに送り終えた印があるときだけ送り直さない。印が無いのに `full` が
+        // あれば、それを外してから送り直す（試し直しが不完全な `full` を「送れた」と数えない。review R119・R120）
+        let this_full = before
+            .iter()
+            .filter(|snapshot| {
+                snapshot.tags.as_deref().is_some_and(|tags| {
+                    snapshot_has_set(Some(tags), set.name.as_str())
+                        && snapshot_seq(tags) == Some(set.manifest.seq)
+                        && tags.iter().any(|tag| tag == "full")
+                })
             })
-        });
+            .filter_map(|snapshot| snapshot.id.clone())
+            .collect::<Vec<_>>();
+        let already_full = !this_full.is_empty()
+            && full_sent_recorded(&self.config.state_dir, set.name.as_str(), set.manifest.seq);
         if !already_full {
+            restic.forget_ids(&this_full)?;
             if !enough_staging_space(
                 &self.config.state_dir,
                 &source,
@@ -487,6 +498,7 @@ impl Sender {
                 )),
             }
             sent_or_removed(&restic, set.name.as_str(), sent)?;
+            record_full_sent(&self.config.state_dir, set.name.as_str(), set.manifest.seq);
         }
         let old_parts =
             finished_part_snapshot_ids(restic.snapshots()?, set.name.as_str(), set.manifest.seq);
@@ -756,6 +768,32 @@ fn finished_part_snapshot_ids(
         })
         .filter_map(|snapshot| snapshot.id)
         .collect()
+}
+
+/// この組の全体を送り終えた（読めないファイルも送る元の消失も無かった）印の置き場。
+fn full_sent_marker(state_dir: &Path) -> PathBuf {
+    state_dir.join("offsite/full-sent")
+}
+
+fn full_sent_text(set_name: &str, sequence: u64) -> String {
+    format!("{set_name} seq={sequence}\n")
+}
+
+/// 全体を送り終えた印を残す。書けなくても失敗にしない（印が無ければ、試し直しは `full` を外して送り直すだけ）。
+fn record_full_sent(state_dir: &Path, set_name: &str, sequence: u64) {
+    let marker = full_sent_marker(state_dir);
+    let temporary = marker.with_extension("tmp");
+    let written = fs::write(&temporary, full_sent_text(set_name, sequence))
+        .and_then(|()| fs::rename(&temporary, &marker));
+    if let Err(error) = written {
+        tracing::warn!(kind = "offsite", %error, "全体を送り終えた印を書けない");
+    }
+}
+
+/// この組（名前と `seq`）の全体を送り終えた印があるか。
+fn full_sent_recorded(state_dir: &Path, set_name: &str, sequence: u64) -> bool {
+    fs::read_to_string(full_sent_marker(state_dir))
+        .is_ok_and(|text| text == full_sent_text(set_name, sequence))
 }
 
 fn snapshot_seq(tags: &[String]) -> Option<u64> {
@@ -2149,6 +2187,66 @@ mod tests {
             .filter(|tags| tags.iter().any(|tag| tag == "full"))
             .count();
         assert_eq!(fulls, 1, "全体のスナップショットが重なった");
+    }
+
+    #[cfg(unix)]
+    #[test] // Scenario: 読めないファイルがあった送りは外され、送れたと数えない
+    fn st31_send_retry_after_a_failed_removal_does_not_count_an_unreadable_full() {
+        // 全体の送りが終了コード 3 で、その外し（forget）が 1 回だけ落ちる。保管庫に残った不完全な `full` を、
+        // 試し直しが「送り終えた」と読んで `ok` にしない（review R119）
+        use std::os::unix::fs::PermissionsExt as _;
+        let name = "20261212T000032Z-full";
+        let (root, mut sender, restic) = integration_sender(name, 1, SetKind::Full).unwrap();
+        restic.init().unwrap();
+        let real =
+            std::env::var("ASHIATO_TEST_RESTIC").expect("ST31 の rest-server 環境が必要です");
+        let log = root.path().join("restic-calls");
+        let flag = root.path().join("forget-failed-once");
+        let wrapper = root.path().join("restic-full-unreadable");
+        fs::write(
+            &wrapper,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{log}'\ncase \"$*\" in\n*forget*) if [ ! -e '{flag}' ]; then touch '{flag}'; echo 'error: connection reset' >&2; exit 1; fi;;\n*backup*'--tag full'*) '{real}' \"$@\"; echo 'error: open media/photo.bin: permission denied' >&2; exit 3;;\nesac\nexec '{real}' \"$@\"\n",
+                log = log.display(),
+                flag = flag.display(),
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+        sender.config.executable = wrapper;
+        let now = Utc::now();
+        let notice = BackupNotice {
+            kind: SetKind::Full,
+            set_dir: Some(sender.config.sets_dir.join(name)),
+            verified: true,
+            clock: ClockDecision::Normal,
+            started_at: now,
+            previous_started_at: None,
+        };
+
+        assert!(sender.receive_at(notice, now).is_err());
+        assert!(flag.exists(), "外しが落ちる筋を通っていない");
+        assert!(
+            sender.retry_if_due(now + RETRY_WAIT).is_err(),
+            "不完全な full が残った組を、試し直しが送れたことにした"
+        );
+
+        let record = status::read(&sender.config.state_dir);
+        assert!(record.last_sent.is_none(), "{record:?}");
+        assert_eq!(
+            record.last_failure.map(|failure| failure.kind),
+            Some(status::OffsiteFailureKind::SourceUnreadable)
+        );
+        let fulls = backup_calls(&log)
+            .iter()
+            .filter(|line| line.contains("--tag full"))
+            .count();
+        assert_eq!(fulls, 2, "試し直しが全体を送り直していない");
+        let left = tags_of(&restic.snapshots().unwrap())
+            .into_iter()
+            .filter(|tags| tags.iter().any(|tag| tag == "full"))
+            .count();
+        assert_eq!(left, 0, "不完全な full が保管庫に残った");
     }
 
     /// 本物の restic で送ったうえで、`backup` だけ終了コード 3（読めないファイルがあった。P11）を返す包み。
