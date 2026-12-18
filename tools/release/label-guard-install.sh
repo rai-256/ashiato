@@ -148,9 +148,14 @@ outbound_block() {
   [[ "${LABEL_GUARD_SELF_TEST:-0}" == 1 ]] && { printf '%s\n' "$action" >>"${LABEL_GUARD_OUTBOUND_CALLS:?}"; return 0; }
   case "$action" in
     on)
+      # program は長い名前の絶対パスで渡す。runner の TEMP は 8.3 の短い名前（C:\Users\RUNNER~1\…）で、
+      # cygpath -w はそれを残し、netsh が「The application name could not be resolved」で断る（CI run 50298654463）
+      local win_program
+      [[ -f "$program" ]] || die "外への通信を塞ぐ実行ファイルが無い: $program"
+      win_program="$(cygpath -w -l -a "$program")"
       netsh_or_die '落とした通信の記録を有効にできない' advfirewall set allprofiles logging droppedconnections enable
-      netsh_or_die '外への通信を塞げない' advfirewall firewall add rule "name=$rule" dir=out action=block \
-        "program=$(cygpath -w "$program")" "remoteip=0.0.0.0-126.255.255.255,128.0.0.0-255.255.255.255,::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff" enable=yes ;;
+      netsh_or_die "外への通信を塞げない（program=$win_program）" advfirewall firewall add rule "name=$rule" dir=out action=block \
+        "program=$win_program" "remoteip=0.0.0.0-126.255.255.255,128.0.0.0-255.255.255.255,::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff" enable=yes ;;
     off) MSYS2_ARG_CONV_EXCL='*' netsh.exe advfirewall firewall delete rule "name=$rule" >/dev/null || true ;;
   esac
 }
