@@ -1129,7 +1129,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 成果物: openspec/changes/ch21-trial-use-before-verify/tasks.md（14.1 の検証、:301）、openspec/changes/ch21-trial-use-before-verify/review/code.md（R62 の処置）
 - 根拠: HEAD で `python3 scripts/evidence.py check openspec/changes/ch21-trial-use-before-verify --story` を走らせると `[FAIL]` になり、`14.1: python3 scripts/evidence.py check … --story の最新の証跡が FAIL（rc=1・fp=19359bb53b）` と出る（final の席でも再現した）。`scripts/merge_gate.sh:251` が同じ検査を走らせるので、PR は gate を通らない。原因: `evidence.py` の `latest()` は（項目, コマンドの字面）で最新の証跡を引く。tasks.md:301 の 14.1 は 4 本目の検証に Story gate の検査そのものを置いているので、一度 FAIL が記録されると、その後の実行は毎回自分の前回の FAIL を読んで FAIL を書き足し、抜けられない。Task 14 の初回が通ったのは、自分の証跡がまだ無かったからにすぎない。ほかの change の tasks.md にこの形の検証は無いので、根は計画（tasks.md 14.1）の欠陥。final reviewer は一時の worktree で tasks.md:301 からこの 1 節（`/ \`python3 scripts/evidence.py check … --story\` rc=0`）だけを消し、同じ check が `[OK]` rc=0 になることを確かめた（10.1・14.1 の残りのコマンドの最新は d7202022f の PASS）。この節は merge gate がする検査を繰り返しているだけで、消しても失う確かめは無い。harness2 にこの欠陥を扱う issue は見つからなかった（#271・#294 は別件で CLOSED）。直し方: (a) tasks.md 14.1 からこの 1 節を外す。AGENTS.md の「tasks.md の検証コマンドは全体のまま書き換えない」と食い違うので、理由（自分の FAIL を読み続けて抜けられない・merge gate と重複）を design の D 行と R62 の処置に残す。または (b) harness2 に issue（`problems` が自分の検査コマンドを除く、または計画が Story gate の検査を項目の検証に置くのを lint で止める）を立て、番号を R62 に書き、直るまで CH21 は merge gate で止まると明記する。(b) だけでは止まり続ける（Important）
 - kind: technical
-- 処置: fixed D40 —— 14.1 の Task 検証から Story gate 自身を外し、本物のエミュレータ・自己試験・premises の直接検証だけを残した。Story gate は merge gate が実行するため、同じコマンドが自分の FAIL 証跡を最新として読み直す循環を作らない。
+- 処置: fixed D40 —— tasks.md 14.1 の末尾の `検証:` 行から `/ `python3 scripts/evidence.py check … --story` rc=0` の 1 節だけを消し、72748da11 が足した重複の検証行と「絞った検証:」の注釈行は取り除いた（足した検証行は 1 本目の backtick が閉じておらず、evidence.py の declared() が 3 本のうち 1 本しか拾っていなかった）。いま 14.1 の検証は本物のエミュレータ・`--self-test`・premises の 3 本だけで（declared() で確認）、tasks.md に `evidence.py check … --story` を検証に置く行は無い。Story gate は merge gate が走らせ、D40 の「除く」と実体が一致する。
 - 判定: ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）
 - 判定: NOT ADDRESSED（re-review 17 @06b20f611a08e3be590d449c61426e2f639ff152）: tasks.md:304 の 14.1 の旧い `検証:` 行に `python3 scripts/evidence.py check … --story` rc=0 が残っている。72748da11 は新しい検証行（:299）と注釈行（:300）を足しただけで旧行を消していない。D40（design.md:258）の「除く」と食い違う
 
@@ -1534,3 +1534,4 @@ spec の Requirement の文「木の中のファイルを指す symlink でも�
 - 成果物: openspec/changes/ch21-trial-use-before-verify/tasks.md
 - 根拠: openspec/changes/ch21-trial-use-before-verify/tasks.md:304（re-review 17 の New Breakage。Important）
 - kind: technical
+- 処置: fixed D40 —— R66 と同じ直し。14.1 の旧い `検証:` 行（:304）から `--story` の 1 節を消し、重複の検証行と注釈行を取り除いた。14.1 の declared() は 3 本（エミュレータ・自己試験・premises）で、`python3 scripts/evidence.py check … --story` は `[OK]`。
