@@ -362,6 +362,17 @@ pub fn repair_notice() -> &'static str {
     "repair では拠点外の保管先を作り直しません。必要なら offsite-dest と offsite-key enter で設定し直してください。"
 }
 
+/// `offsite-dest off` で示す保管庫の場所。サーバが控えた保管庫の URL を先に、まだ控えていなければ
+/// 外す前の設定の URL を使う（送りの前に外しても、保管庫の場所と手で消す案内を出す）。
+pub fn dest_off_notice(state_url: Option<&str>, settings: &Value) -> Option<String> {
+    let url = state_url
+        .filter(|url| !url.is_empty())
+        .or_else(|| settings[OFFSITE_URL].as_str().filter(|url| !url.is_empty()))?;
+    Some(format!(
+        "保管庫の場所: {url}\n保管庫は残っています。要らなければ機器で手で消してください。"
+    ))
+}
+
 pub fn uninstall_notice(state: &Value) -> Option<String> {
     state[OFFSITE_URL].as_str().map(|url| {
         format!("拠点外の保管庫の場所: {url}\n保管庫は消していません。要らなければ機器で手で消してください。")
@@ -940,6 +951,18 @@ mod tests {
         assert!(notice.contains("rest:http://node:8000/a"));
         assert!(notice.contains("保管庫は消していません"));
         assert!(notice.contains("機器で手で消してください"));
+    }
+
+    #[test]
+    // Scenario: 保管先を外しても、保管庫は残る
+    fn st31_dest_off_notice_uses_settings_url_before_first_send() {
+        let settings = json!({OFFSITE_URL: "rest:http://node:8000/a"});
+        let notice = dest_off_notice(None, &settings).unwrap();
+        assert!(notice.contains("保管庫の場所: rest:http://node:8000/a"));
+        assert!(notice.contains("機器で手で消してください"));
+        let notice = dest_off_notice(Some("rest:http://kept:8000/b"), &settings).unwrap();
+        assert!(notice.contains("保管庫の場所: rest:http://kept:8000/b"));
+        assert_eq!(dest_off_notice(None, &json!({})), None);
     }
 
     #[test]

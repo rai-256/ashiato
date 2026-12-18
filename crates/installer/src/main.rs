@@ -3910,8 +3910,11 @@ fn offsite_dest_command(layout: &layout::Layout, value: &str, trace: bool) -> Re
             ),
             false,
         );
-    } else if let Some((_, old_url)) = offsite::repo_state(&offsite_state_path(layout))? {
-        terminal_line(&format!("保管庫の場所: {old_url}\n保管庫は残っています。要らなければ機器で手で消してください。"), false);
+    } else {
+        let kept = offsite::repo_state(&offsite_state_path(layout))?.map(|(_, url)| url);
+        if let Some(notice) = offsite::dest_off_notice(kept.as_deref(), &settings) {
+            terminal_line(&notice, false);
+        }
     }
     Ok(())
 }
