@@ -354,3 +354,107 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 成果物: .superpowers/sdd/st64-settle/report.md
 - 根拠: .superpowers/sdd/st64-settle/report.md:1（re-review 4 の New Breakage。Minor）
 - kind: technical
+
+# ST64 code-verify（2 回目。HEAD 95ff34120。2026-12-18。Task 16（深掘り Q9・D25）の後）
+
+## 申告: 20/21（`[x]` の項目 20。未チェックは 15.1 の人間の確認待ち 1 つ）・検証コマンドと実測
+
+今回走らせたものだけを書く（前回 72aad4b06 の表の値は写していない）。本数は `cargo test <絞り> -- --list | grep -c ': test$'` をいまの HEAD で数えたもの。絞った試験の rc は、workspace の全体の試験（rc=0）の中で見た。「CI」は tasks の「終了の条件: PR の CI の … が緑」。
+PR #528 は draft で、head は `e4293fcb9`（いまの HEAD より 7 commit 前。HEAD は push されていない）。その run 50074181082 の結果を写す。
+
+| 項目 | 検証コマンド（要旨） | 実測（今回） | 一致 |
+|---|---|---|---|
+| 1.1 | `st64_label_`（≥9）/ `check-licenses.sh` / `check-vulns.sh` | 14 本（全体の中で rc=0）/ rc=0 / **rc=1**（`npm vite 7.3.7 GHSA-p4f5-76q4-ffq7 severity=9.1`。origin/main も vite 7.3.7 で、ST64 は vite を変えていない） | 不一致（R35） |
+| 2.1 | `label-key.sh --self-test` / `st64_label_vectors`（≥1）/ `check-secrets.sh` / 署名の材料を python で再計算 | rc=0 / 1 本 / rc=0 / 6 件とも一致 | 一致 |
+| 3.1 | `label.sh --self-test` / `check-guards.sh --self-test` / `check-guards.sh workflows` / actionlint（label.yml、docker） | rc=0 / rc=0 / rc=0 / rc=0 | 一致 |
+| 4.1 | `st64_keys_`（≥1）/ `package.sh`・`check-artifacts.sh`・`label-embed-check.sh` の `--self-test` | 1 本 / rc=0 / rc=0（APK を組むので、900 秒で切ったときは rc=124。時間制限なしで走らせ直して rc=0）/ rc=0 | 一致。CI `package-windows` は pass（e4293fcb9） |
+| 5.1 | `install-check`・`update-check-install`・`update-apply-install`・`soak-install` の `--self-test` | 全部 rc=0 | self-test は一致。**CI `install-windows` は fail**（R31） |
+| 6.1 | `st64_guard_`（ashiato-setup、≥14）/ Windows 向け clippy（`-p ashiato-setup -p ashiato-collector-windows --target x86_64-pc-windows-gnu --all-targets -- -D warnings`） | 18 本 / rc=0 | 一致 |
+| 6.2 | `label-guard-install.sh --self-test` | rc=0 | self-test は一致。**CI `install-windows` は fail**（R31） |
+| 7.1 / 7.2 | `st64_guard_`（collector、≥8）/ Windows 向け clippy（上と同じ） | 12 本 / rc=0 | 一致。CI `collector-windows`・`collector-windows-runtime` は pass（e4293fcb9） |
+| 8.1 | `st64_update_`（≥3）/ `st58_pc_`（≥16）/ `st64_asset_`（≥1） | 4 本 / 16 本 / 1 本（全体の中で rc=0） | 一致 |
+| 9.1 | `check-released-migrations.sh --self-test` / 同（本体）/ `check-migrations.sh` | rc=0 / rc=0 / rc=0 | 一致 |
+| 10.1 | `st64_rejected_`（≥16） | 18 本（全体の中で rc=0） | 一致 |
+| 10.2 | `st64_last_received_`（≥14）/ `st64_setup_last_received_`（≥1）/ `check-offsite.sh` | 21 本 / 1 本 / rc=0 | 一致 |
+| 11.1 | `check-owner-migration-doc.sh` / `--self-test` | rc=0 / rc=0 | 一致 |
+| 12.1 | `owner-migration-rehearsal.sh --self-test` / actionlint（ci.yml、docker） | rc=0 / rc=0 | self-test は一致。**CI `owner-migration-windows` は fail**（R32） |
+| 13.1 | `android-st64-reinstall.sh --self-test` / `quiet-run emu -- tools/android-st64-reinstall.sh` | rc=0 / **rc=1 を 2 回**（1 回目 `debug 鍵の携帯が追いついていない`、2 回目 `位置の記録が 0 件しか無く、間隔を測れない`） | 不一致（R36） |
+| 14.1・16.3 | `check_scenarios.py` / `cargo fmt --check`・`clippy --workspace --all-targets -D warnings`・`quiet-run all -- cargo test --workspace` / 検査 7 本 | `scenarios: OK` rc=0 / rc=0・rc=0・rc=0（3986 passed・0 failed、1351 秒）/ 7 本とも rc=0 | 一致。ただし **CI `chain` は fail**（R33。検査 7 本の外） |
+| 16.1 | `cargo test -p ashiato-server st64_last_received_` と `--list` ≥21 / clippy | 21 passed rc=0・21 本 / rc=0（workspace の clippy の中） | 一致 |
+| 16.2 | `check-owner-migration-doc.sh` / `--self-test` / `== Scenario: 手順書の携帯の段は、判定できないときは…` の grep | rc=0 / rc=0 / rc=0 | 一致 |
+
+`python3 scripts/plan_fix.py pending …` → `[]`。
+
+**実測: 手元の検証コマンドは `check-vulns.sh` と 13.1 のエミュレータの予行を除いて rc=0 で一致。不一致は 5 件（R31〜R33・R35・R36）。3 件は CI を終了の条件にした `[x]` の項目で CI が赤いもの、1 件は 13.1 のエミュレータの予行がいまの HEAD で 2 回とも rc=1、1 件は依存の勧告。** 隙間が 1 件（R34）。
+
+- 手 1（固定値の再計算）: `docs/contracts/label-sig-vectors.json` を python の `cryptography` 50.0.1（Rust の ring とも openssl とも別の実装）で確かめた。鍵の指紋（生の 32 バイトの SHA-256 の先頭 8 バイト）は `53bad57844726dfa`。6 件（通る署名・番号違い・SHA-256 違い・署名違い・期待する番号違い（署名は正しい）・期待する SHA-256 違い（署名は正しい））について、署名の検証・番号の一致・SHA-256 の一致から判定を組んだ。6 件とも `expected` と一致した。番号と SHA-256 は、署名が正しい材料の上で独立に固定されている（前回 R9 の直し）
+- 手 2（ガードを壊す）: Task 16 の守りを壊した。作業木の `docs/owner-migration.md` の判定できないの段から「携帯のアプリを消さず、」を消すと、`check-owner-migration-doc.sh` は rc=1。その段をアンインストールの段の後へ動かしても rc=1。どちらも落ちた（毎回元に戻した。`git status --porcelain` は空、`git diff | sha256sum` は前後とも `e3b0c442…`）。CI `chain` の `check-db-secret.sh` は、守りが利いて落ちている（R33）
+- 手 3: `check_scenarios.py` は `scenarios: OK`（rc=0）。Task 16 の新しい Scenario 6 本は、spec 364〜385 行の GIVEN/THEN と試験の中身を突き合わせた:
+  - `st64_last_received_future_created_cannot_judge`: 半年先と 1 分 1 秒先
+  - `…catches_up_after_clock_fixed`: 半年先に作られて 30 分前に届いた位置と、3 分前に作られて 2 分前に届いた位置。`ingest_time` は INSERT で固定
+  - `…one_minute_ahead_is_used`: ちょうど 1 分先
+  - `…far_future_minutes_ago_is_saki`: 1 分 1 秒先で `"先"`
+  - `…within_one_minute_ahead_minutes_ago_is_zero`: 30 秒先で数の 0
+
+  どれも主張と同じ階層で観測している。注: 試験の `now` は固定（`2026-12-15T10:00:00Z`）で、取り込みの `ingest_time` は本物の時計。だから `届いた時刻も 10 分以内` の条件は、この 5 本では常に満たされる（それを見るのは `…stale_arrival_not_caught_up` だけ）。`minutes_ago` を数として読む台本は無い（`grep -rn minutes_ago` は lib.rs と st64_tests.rs だけ）。`run_last_received` は JSON の行をそのまま出す
+- 手 4: Q9 の決定を、複製（`git clone` で `$TMPDIR/st64-mut` に作り、`ASHIATO_DB_PORT=55564`）で壊して確かめた（毎回 `git checkout` で戻した）。壊す前は 21 passed。
+  - M1: 問い合わせの `AND event_time <= $3` を外す（先の記録を除かない）→ `…catches_up_after_clock_fixed`・`…future_created_cannot_judge` が FAILED（19 passed; 2 failed）
+  - M2: `CLOCK_AHEAD_ALLOWANCE` を 2 分にする → `…far_future_minutes_ago_is_saki`・`…future_created_cannot_judge` が FAILED
+  - M3: 0 分にする → `…within_one_minute_ahead_minutes_ago_is_zero`・`…one_minute_ahead_is_used` が FAILED
+
+  1 分の値・先の記録を除くこと・`先` の表示は固定されている。手順書の `判定できない` の段は手 2 のとおり。Q1〜Q8 の決定は今回は壊していない（workspace の全体の試験が通ることだけを見た）
+- 手 5: 上の表のとおり。`cargo test --test` 型の検証コマンドは無い。CI を終了の条件にした 5.1・6.2・12.1・14.1 は、最後に push した head（e4293fcb9）で CI が赤い（R31〜R33）。いまの HEAD の CI は未観測。`git diff --stat e4293fcb9 HEAD -- tools crates .github` に出るのは `crates/server/src/lib.rs`・`crates/server/src/st64_tests.rs`・`tools/check-owner-migration-doc.sh` の 3 つだけ。赤い 3 つの job が走らせる台本（`label-guard-install.sh`・`owner-migration-rehearsal.sh`・`android-st64-reinstall.sh`）も、インストーラ・収集アプリの crate も変わっていない。サーバの差分は `last-received` の判定と表だけで、原本の受け取りの経路には触れていない
+- 手 6: R34
+- 手 7: 該当なし（`python3 scripts/plan_fix.py pending openspec/changes/st64-unlabeled-guard-and-owner-migration` → `[]`）
+
+## R31. 6.2・5.1 は `[x]` だが、CI `install-windows` が赤い。中断した更新の段で、署名ファイルつきの install が「鍵を信じられない」で断られ、中断の印が作られない
+- 成果物: tools/release/label-guard-install.sh / tools/release/test-label-env.sh / .github/workflows/ci.yml
+- 根拠: PR #528 の checks → `install-windows fail`（run 50074181082・job 154408774744、head e4293fcb9）。ログの要点は次の 3 行: `== Scenario: 中断した更新が残っていても、再開より前に止まる` の直後に `正式版 0.0.3 は入りませんでした。ラベルを一度も付けていない組み立ては、正式版の上に入れません。理由: 合わない（ashiato-setup.exe: 署名ファイルの鍵を信じられない）`、続いて `NG: 中断した更新の印が残っていない`、`Process completed with exit code 1`。この段（`label-guard-install.sh:242-248`）は、試験の署名ファイルを置き、`use_test_label_key_for "$test_zip"` を呼んでから、`ASHIATO_SETUP_TEST_CRASH_AT=migrating` で install を走らせる。中断させるはずのその install が、守りで断られている。`&& die … || true` なので rc≠0 はそのまま通り、次の印の確かめで落ちる。手元の `label-guard-install.sh --self-test` は rc=0 で、この食い違いを再現しない。e4293fcb9 から HEAD までに、この台本も `crates/installer` も変わっていない（手 5）。原因（鍵が渡らないのか、署名ファイルと鍵の組が違うのか）は、Windows で走らせていないので確かめていない
+- kind: technical
+- 提案: 段 10 の前に、渡した `ASHIATO_SETUP_TEST_LABEL_PUBKEY` と署名ファイルの鍵が同じかを台本で確かめて出す。中断させる install が守りで断られたら、印の確かめより前に「守りで断られた」と落とす。`--self-test` に、鍵の組が違うと段 10 が落ちる場合を足す。CI の `install-windows` が緑になるまで、5.1・6.2 は終わっていない
+
+## R32. 12.1 は `[x]` だが、CI `owner-migration-windows` が赤い。0.1.0 のサーバへ原本を積む段で 503 `storage_unavailable`
+- 成果物: tools/release/owner-migration-rehearsal.sh / .github/workflows/ci.yml
+- 根拠: PR #528 の checks → `owner-migration-windows fail`（job 154408774728）。ログでは `OK: 署名ファイルの無い組み立てを拒否した` の後に `NG: 原本の受け取り が HTTP 503 を返した: {"error":"storage_unavailable"}` が出ている。この要求は `owner-migration-rehearsal.sh:166` の `seed_request … '原本の受け取り' … -X PUT "$base/media/originals/$sha?…"`。この要求は `seed_server`（137 行〜）の中にあり、263 行で 0.1.0 のサーバを入れた（`run_setup "$old_server_dir/ashiato-setup.exe"`）直後に呼ばれる。ログの NG より前に出ている `OK: 記録・原本・未送信を保持した`（15:03:02）は、同じ step で先に走る `--self-test`（ci.yml 827 行。偽の HTTP。`REHEARSAL_FAKE`）の出力で、実地の出力ではない。実地では原本を積めずに止まったので、予行の本体の Scenario「0.1.0 のサーバと PC の収集アプリから移しても、記録と原本と未送信を失わない」は観測されていない。台本は e4293fcb9 から変わっていない（手 5）
+- kind: technical
+- 提案: 0.1.0 のサーバに原本の置き場を設定してから積む（0.1.0 のインストーラが原本の置き場を作るかを、`de49710d1` の木で確かめる）。予行の `--self-test` に、原本の受け取りが 503 を返したら理由を出して落ちる場合を足す。CI の job が緑になるまで、12.1 は終わっていない
+
+## R33. 13.1 の台本に DB の合言葉の形の文字列が字面で書かれ、`check-db-secret.sh` が落ちる（CI `chain` の赤。14.1 の検査 7 本の外）
+- 成果物: tools/android-st64-reinstall.sh / openspec/changes/st64-unlabeled-guard-and-owner-migration/tasks.md
+- 根拠: いまの HEAD で `bash -c 'set -a; . ./.env; set +a; ./tools/check-db-secret.sh'` → `NG tools/android-st64-reinstall.sh:104`・`error: DB の合言葉が字面で書かれている`、rc=1。CI の `chain`（job 154377345414）も同じ行で落ちている。当たっているのは 104 行の `local unsigned=… password=st64-rehearsal`。使い捨ての keystore の合言葉で DB の合言葉ではないが、検査の型に当たる。14.1 の検証の検査 7 本（`check-offsite`〜`check-migrations`）に `check-db-secret.sh` は入っておらず、tasks の検証では見えない
+- kind: technical
+- 提案: keystore の合言葉を、検査の型に当たらない書き方にする（例: 実行のたびに `openssl rand` で作る）か、検査の許しの一覧に理由つきで足す。14.1 の検査に `check-db-secret.sh` を加える
+
+## R34. 時計の遅れた携帯は送り続けていても `まだ` のままで、手順書の携帯の段にその出口が無い
+- 成果物: crates/server/src/lib.rs:874-886 / docs/owner-migration.md §4
+- 根拠:
+  - 一時の試験: 複製に試験を足して走らせた（実行後に `git checkout` で戻した）。本物の時計で、時計が 20 分遅れた携帯が、作られた時刻が 22・21・20 分前の位置をいま送る。`last_received_report(&pool, Utc::now())` の出力は `{"kind":"record",…,"minutes_ago":20,"last_received_at":"…01:30:27Z","last_created_at":"…01:10:27Z"}` と `{"kind":"status","status":"まだ"}`
+  - 判定の式: `now - created <= 10 分` を求めるので、遅れが 10 分を越える携帯は届き続けても `追いついた` にならない
+  - 手順書 §4: 2 は「`追いついた` になるまで待ちます」だけで、ただの `まだ` の段は無い（3 は `まだ（断った記録が残っている）`、4 は `判定できない`）
+  - §4 の 4: `判定できない` の原因を「今より 1 分を越えて先に作られたものしか無い」とだけ書く。だが位置の記録が 1 件も無い端末も `判定できない` になる（spec 429 行の Scenario。`st64_last_received_without_position_is_unknown` が固定）。その端末で時計を直して待っても、判定は変わらない
+  - 受け入れの記述: `deep.md`・`defaults.md`・`premises.md`・`design.md` に、時計の遅れを受け入れた記述は無い（`grep -n 遅れ` は 0 件）
+  - Q9 が問題にした「待ち続けるか、判定なしで消すか」と同じ形の行き止まりになる。ただし手順書は消せとは書いていないので、観測できたのは行き止まりまで
+- kind: technical
+- 提案: 手順書 §4 に段を足す: ただの `まだ` が続き、表の位置の行の届いた時刻は新しいのに今からの分が 10 を越えるときは、携帯の時計の遅れを疑う。時計を直し、起動し直して待つ。`判定できない` の段には、位置の記録が無いときの原因（位置の権限が無い・位置の収集が止まっている）を足す。どちらも `check-owner-migration-doc.sh` で確かめる
+
+## R35. `check-vulns.sh` が `npm vite 7.3.7` の新しい勧告で落ちる（1.1 の検証。main も同じ版）
+- 成果物: web/package-lock.json / tools/check-vulns.sh
+- 根拠: `tools/check-vulns.sh` → `npm vite 7.3.7 GHSA-p4f5-76q4-ffq7 aliases=CVE-2026-140097,GHSA-p4f5-76q4-ffq7 severity=9.1`、rc=1。`git show origin/main:web/package-lock.json` の `node_modules/vite` も `7.3.7` で、ST64 は vite を変えていない（merge-base から HEAD への `web/package.json` の差分は `typescript-eslint` だけ）。CI の `vulns` は e4293fcb9 で pass しているので、勧告はその後に出たとみられる（推測）。HEAD を push すると `vulns` が赤になる見込み
+- kind: daily
+- 提案: AGENTS.md の「依存の脆弱性」のとおり、互換の範囲で vite を上げてロックを更新する。上げられなければ、例外の表に `上げる予定:` か `届かない:` と、90 日以内の期限を書く。main でも同じなので、別の change で直して取り込んでもよい
+
+## R36. 13.1 のエミュレータの予行が、いまの HEAD で 2 回とも rc=1（`debug 鍵の携帯が追いついていない` / `位置の記録が 0 件しか無く、間隔を測れない`）
+- 成果物: tools/android-st64-reinstall.sh / openspec/changes/st64-unlabeled-guard-and-owner-migration/evidence.jsonl
+- 根拠:
+  - 1 回目（`.superpowers/sdd/logs/20261218-104045-emu.log`。同じ時間に、自分で起こした clippy・check-vulns・actionlint を並べて走らせていた）: `error: debug 鍵の携帯が追いついていない`、rc=1。その時の `last-received` では `c01-location` の `last_created_at` が `01:45:07Z`、`last_received_at` が `01:50:23Z`、`minutes_ago` が 15 で、判定は `まだ`。端末の時計とサーバの時計は合っていた（logcat の 10:58 JST とサーバの 01:58Z）。logcat の末尾にはアプリ利用の `kind=send` が `10:58:45` まで続き、位置の `kind=send` の行は無い（`grep -n source=c01-location` で出るのは `kind=fix` の 2 行だけ）
+  - 2 回目（`…/20261218-110051-emu.log`。自分が起こしたものは無い。別の作業木の負荷は見ていない）: `== last-received: 追いついた` は通った。その後に `error: 位置の記録が 0 件しか無く、間隔を測れない（…P23 が崩れた。上流へ返す）`、rc=1。logcat では位置は 1 分ごとに取れている（`11:09:12`・`11:10:12`・`11:11:12` の `kind=fix`）が、位置の `kind=send` の行は無い。サーバのログは `02:09:09Z`〜`02:09:39Z` に 200 件ずつの取り込みが続いている。ログの終わりは `11:11:29`
+  - 台本の形: `wait_drained` は、写真類とアプリ利用の最後の `ingest_time` から 90 秒届かなければ送り切ったとみなす（`waited >= 120 && idle >= 90`）。その後に `measure_from` を取り、400 秒位置を流してから、`measure_intervals` で `event_time >= measure_from` の位置を数える
+  - 原因の見立て（**推測。確かめていない**）: 読み直したアプリ利用の送りが `wait_drained` を抜けた後も続き、その間に作られた位置が測りの窓のうちに届かなかった。logcat の `kind=drained` は 1 回の送りで束を 2 回以上送ったという印（`Retention.kt:306`）で、送り切ったことを示す印ではない
+  - 変わっていないもの: この台本は e4293fcb9 から変わっていない（`git diff --stat e4293fcb9 HEAD -- tools` に出ない）。それを走らせる CI の `android-instrumented`（ci.yml 545 行）は、e4293fcb9 の run 50074181082 で success。前回の証跡（`evidence.jsonl` の 13.1、head `ec8d03f89`、2026-12-17）も通っている。2 回目の失敗の箇所（`measure_intervals` の SQL の件数）は `last-received` を通らないので、Task 16 の差分が原因とは見ていない
+- kind: technical
+- 提案: 原因を切り分けてから直す（`wait_drained` を抜けた時刻と、位置の `kind=send` の時刻をログに出す）。読み直しの送りが続くことが原因なら、「送り切った」を件数が増えなくなったことで決め、間隔の測りの窓はその後から取る。13.1 の証跡は、いまの HEAD で取り直す
+
+## code-verify の結論
+- 結論: 不一致（5 件。R31・R32・R33・R35・R36）と隙間 1 件（R34）。手元の検証コマンドは `check-vulns.sh` と 13.1 のエミュレータの予行（2 回とも rc=1）を除いて rc=0。Task 16（Q9・D25）の判定・表・手順書は試験と検査で固定されている
+- 確かめた範囲: workspace の fmt・clippy・全体の試験（3986 passed）、Windows 向け clippy、検査と道具の self-test 26 本、actionlint 2 本、エミュレータの入れ直しの予行 2 回（どちらも rc=1）、署名の材料の python での再計算、複製で Task 16 の判定を 3 通り壊したこと、手順書の検査を 2 通り壊したこと、時計の遅れの一時の試験、PR #528 の CI の 3 つの赤のログ、`plan_fix.py pending`（`[]`）
+- 見ていない範囲: いまの HEAD での Windows の CI の job（install-windows・owner-migration-windows・collector-windows-runtime。HEAD は push されていない）。R31・R32 の原因。Q1〜Q8 の決定（今回は壊しておらず、前回の手 4 の結果に頼る）。15.1 の通知の見え方（実機）
