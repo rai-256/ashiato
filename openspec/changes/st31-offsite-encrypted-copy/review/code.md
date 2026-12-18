@@ -2110,3 +2110,20 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 結論: 申告と実測が不一致（3 件。R104・R105・R108。ほかに Minor の R106・R107）。検証コマンドは 27/28 がいまの木で rc=0 だった。残る 1 件は 11.1 の `cargo test --workspace` で rc=101。Task 16.2 で足した `st31_key_reenter_…` は、9 回のうち 2 回落ちた（workspace 1・単独 3・CPU を絞って 3・`st31_` 全体 2）（3 段目の待ちを越えた・スナップショットの数が合わない）。原因は確定していない（R105）。R104 は、Task 16.1 (b) の `main.rs` の配線（選んだ置き場が見えないことの見分け・合わない紙では引き継ぎを置かない）を壊しても、installer の試験が全部通ること。R108 は、サーバの restic に時間の上限が無いこと。止まった restic の `forget` が、ロックを持ったまま 23 分残るのを観測した。R86〜R103 の直しのうち、R88・R90・R95・R102 は壊すと試験が落ちた
 - 確かめた範囲: 28 件の検証コマンドの走らせ直し（11.1 の `cargo test --workspace` と、16.2 の `st31_` 全体を 2 回。どれも rest-server の `up` / `down` つき。2.1〜15.1 の server の試験は `st31_` と workspace の走りで代えた）。`st31_key_reenter_` を単独で 6 回（うち 3 回は CPU を 1 つに絞り、状態の出力を一時的に足した）、止まった restic の状態・fd・ロックの観測、`tools/check-vulns.sh` と `cargo tree -i proc-macro-error2`、workspace の Windows 向けの clippy、件数の下限の全部、鍵の固定値の python での計算し直し、壊した 10 通り（Task 16 の 6・R88/R90/R95/R102 の 4）、`check_scenarios.py`、文書の grep、`plan_fix.py pending`、`gh pr list` / `gh run list` と最後の 2 つの run の失敗のログ、rest-server の Windows の zip の指紋と中身
 - 見ていない範囲: Windows の実機と CI の `install-windows`（HEAD の run が無い。最後の 2 つの run は rest-server を起こす段で落ち、その直しの `42949fa61` は未 push で、CI ではまだ走っていない）、R105・R108 の原因の切り分け（workspace 全体を走らせ直しておらず、restic が止まった理由は strace が無く見ていない）、R86・R87・R89・R91〜R94・R96〜R101・R103 の直しの壊し、本人の機器と Tailscale（12.1）
+
+## security review（3332fb4..a85aeae）
+
+見た経路:
+- 前回の security review（9b644ff..f6d4bdb）の後に Story が足した分（`--first-parent` で 30 commit。main の取り込み 16c6b0bfe が連れてきた CH31・CH39 の差分は除く）を中心に見た。router と API の入口は Story の側で変わっていない（lib.rs の差分は取り込みの分だけ）（2）
+- 暗号化した組を送る `send_set` → `materialize`（sender.rs:686-711。R91 の直し）→ `offsite/staging/<組>` へ平文を解く → `.part-N` へ `copy_relative`（sender.rs:834-838）→ `--files-from-raw` の一覧（restic.rs:85-109。R100 の直しで 0600）→ restic。解いた平文と区切りの写しは、全部が持ち主だけ読める（4。下の決め手）
+- 暗号化を切った後の送り（run.rs:307 `local_key: local_read_key`。R90）→ 残っている暗号化した組も同じ `materialize` を通って解かれ、restic が暗号化して送る。平文が出るのは上の置き場だけ（3）
+- 空きのために一時の写しを消す `discard_staging`（sender.rs:642-）→ 消す先は `state/offsite/staging` の下に固定。外から来る名前は入らない（2）
+- 送りの停止（R102。sender.rs の `reason = "stopped"`）・送った元が消えた（`reason = "source_gone"`）→ ログは固定の語だけで、組の名前・場所・鍵は載らない（2）
+- インストーラ `offsite-key enter`（Q20。main.rs:3793-3819 → offsite.rs:201-229 `enter_allowed`）→ 控えと違う紙も受け、端末に 2 つの指紋（SHA-256 の先頭 8 桁。offsite-key/src/lib.rs:53-56）を出す。160 ビットの鍵は 8 桁から戻らない。入口は昇格した管理者だけ（main.rs:4025-4043 で `offsite-key` は `--elevated` を付けて起こし直す）なので、Q20 が緩めたのは管理者にもともと許す範囲の中。違う紙を入れても、サーバは `cat config` の失敗を `RepoMismatch` と読み、`init` せずに止まる（sender.rs:351-381）（3。`cargo test -p ashiato-setup st31_key_enter` は 7 本 rc=0）
+- `backup-decrypt` の `decrypt_tree`（offsite.rs:124-150。R95）→ 根の `encryption.json` だけを飛ばす。出力の場所は本人が名指しした場所で、変わったのは飛ばす条件だけ（2）
+- winsvc の資格情報ストアの FFI を `credential.rs` へ移した（b101ca77e）→ 中身は lib.rs から移しただけ。`check-unsafe-scope.sh` は許す場所を `credential.rs` の 1 ファイルだけに足し、lib.rs の allow を止める自己試験を足した（2）
+- CI の install-windows の rest-server（ci.yml:797-819。42949fa61）→ `--listen` を付けないので全部の口で待ち受け、合言葉は `st31-<GITHUB_RUN_ID>-rest` の `{SHA}`。前回から待ち受けと合言葉の作り方は同じで、変わったのは htpasswd の形と zip の展開だけ。置くのは試験の偽の組だけ（2）
+安全の決め手: 拠点外へ送るために解いた平文（`offsite/staging/<組>` とその下の `.part-N` の写し）は、umask 022 の下でも、ファイルは 0600、組のフォルダは 0700 で、ほかの利用者から届かない —— 確かさ 4。`backup` に渡された場所と `--files-from-raw` の一覧の中を全部 `stat` してから本物の restic へ渡す偽の restic（`/tmp` の `restic-spy`。spawn の許す接頭辞）を `ASHIATO_TEST_RESTIC` に置き、`umask 022` で `cargo test -p ashiato-server --lib st31_send_encrypted_local_set_round_trips_and_deduplicates`（開発用の rest-server あり）を走らせた。rc=0、backup の呼び出しは 8 回。見えたのは、平文のファイル 12 個（`db/backup_manifest`・`manifest.json`・`media/photo.bin` と、それぞれの `.part-N` の写し）が全部 600、組のフォルダと `db`・`media` が 700、一覧のファイル 8 個が 600 だった。`.part-N` のフォルダ自身は 755（sender.rs:411 の `fs::create_dir_all`）だが、親の組のフォルダが 700 なので届かない。走らせた後に偽の restic と rest-server を片付け、作業ツリーは差分なし。Windows の ACL（状態の置き場から受け継ぐ形）はこの決め手に入らない
+見ていない範囲: Windows 実機の ACL（`offsite\staging`・`.part-N`・資格情報ストア）。脆弱性の例外の表に足した 3 行（RUSTSEC-2026-0374・-0173・-0620）の「届かない」は、手元に advisory の本文が無く確かめていない。CI の rest-server が runner の外から届くか
+
+指摘なし
