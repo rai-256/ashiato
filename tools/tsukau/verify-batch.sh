@@ -1422,8 +1422,10 @@ test_prep() {
   part="$T/prep-part.sh"
   sed -n '/^# ---- 使ってみる席（CH21）/,/^# ---- 使ってみる席の終わり/p' "$prep" >"$part"
   # $1=置き場 $2=偽の台本の本文 $3=上限の秒数（空なら既定） $4=KILL までの猶予（既定 1）
-  # $5=スイッチ（on=入れる（既定）/ off=置かない / dir=フォルダで置く / link=木の中のファイルを指す symlink で置く）。
-  # HOME は置き場の下の一時のフォルダ。準備の部分の標準出力と標準エラーは $1/prep.out に、走らせた subshell の PID は $1/prep.pid に残す
+  # $5=スイッチ（on=入れる（既定）/ off=置かない / dir=フォルダで置く / link=木の中のファイルを指す symlink で置く /
+  # dirlink=置き場のフォルダを木の中のフォルダを指す symlink にし、木の中に通常のファイルで置く）。
+  # HOME は置き場の下の一時のフォルダ。準備の部分の標準出力と標準エラーは $1/prep.out に、走らせた subshell の PID は $1/prep.pid に、
+  # rc は $1/prep.rc に残す。挟んだ部分を抜けて先へ進んだら $1/after を置く（止められた準備が先へ進まないことを見る）
   run_part() {
     local d="$1" sw="${5:-on}" h="$1/home"
     mkdir -p "$d/tools/tsukau" "$d/dist/verify-t" "$h"
@@ -1432,18 +1434,23 @@ test_prep() {
       dir) mkdir -p "$h/.local/state/ashiato2/tsukau/verify-batch.on" ;;
       link) mkdir -p "$h/.local/state/ashiato2/tsukau"; : >"$d/tools/tsukau/verify-batch.on"
             ln -s "$d/tools/tsukau/verify-batch.on" "$h/.local/state/ashiato2/tsukau/verify-batch.on" ;;
+      dirlink) mkdir -p "$h/.local/state/ashiato2"; : >"$d/tools/tsukau/verify-batch.on"
+               ln -s "$d/tools/tsukau" "$h/.local/state/ashiato2/tsukau" ;;
     esac
     printf '#!/usr/bin/env bash\n%s\n' "$2" >"$d/tools/tsukau/verify-batch.sh"
     chmod +x "$d/tools/tsukau/verify-batch.sh"
     printf '既存の段落\n' >"$d/dist/verify-t/manifest.md"
     PREP_RC=0
+    rm -f "$d/after" "$d/prep.rc"
     ( cd "$d"; set -euo pipefail; tag=t; out=dist/verify-t
       if [[ -n "$3" ]]; then
         export TSUKAU_TEST_PREP_LIMIT_S="$3" TSUKAU_TEST_PREP_KILL_S="${4:-1}"
       fi
       export HOME="$h"
       echo "$BASHPID" >prep.pid
-      source "$part" ) >"$d/prep.out" 2>&1 || PREP_RC=$?
+      source "$part"
+      echo after >after ) >"$d/prep.out" 2>&1 || PREP_RC=$?
+    echo "$PREP_RC" >"$d/prep.rc"
   }
   d="$T/prep1"
   # Scenario: 席の呼び出しが落ちても、準備の rc は 0 のまま
@@ -1454,11 +1461,19 @@ test_prep() {
   d="$T/prep2"
   # Scenario: 席の呼び出しが終わらなくても、上限で打ち切って準備を続ける
   start="$(date +%s)"
-  run_part "$d" 'trap "" TERM; timeout --foreground 20 bash -c '\''trap "" TERM; while :; do sleep 1; done'\''' 2
+  run_part "$d" 'trap "" TERM; timeout --foreground 20 bash -c '\''echo $$ >inner.pid; trap "" TERM; while :; do sleep 1; done'\''' 2
   elapsed="$(( $(date +%s) - start ))"
   check "rc=0（上限で打ち切った）" "0" "$PREP_RC"
   check "打ち切ったので呼べなかった段落" "1" "$(grep -c '^使ってみる席: 呼べなかった' "$d/dist/verify-t/manifest.md" || true)"
   check "TERM を無視する内側の timeout も KILL で片付ける" "1" "$((elapsed <= 5))"
+  # 経過秒だけでは、監督役が KILL を送らず timeout の -k が監督役だけを止めた回も通る。その回は verify-batch の孫が残る
+  # （review/code.md R77）。監督役が session ごと KILL したことを、孫（TERM を無視する内側の bash）が残らないことで見る
+  local inner="" j
+  inner="$(cat "$d/inner.pid" 2>/dev/null || true)"
+  for j in $(seq 1 20); do [[ -n "$inner" ]] && kill -0 "$inner" 2>/dev/null || break; sleep 0.1; done
+  check "TERM を無視する席の孫も、上限の後に session ごと KILL されて残らない" "1 0" \
+    "$([[ -n "$inner" ]] && echo 1 || echo 0) $([[ -n "$inner" ]] && kill -0 "$inner" 2>/dev/null && echo 1 || echo 0)"
+  [[ -z "$inner" ]] || kill -KILL "$inner" 2>/dev/null || true
   # 上の Scenario の別の形（印は上の 1 つだけ）—— TERM ですぐ終わる子なら、外側の KILL（上限 2 + 猶予 20 秒）を待たずに終わる。
   # 監督役がハンドラの中で wait すると非再入の lock で回収できず、KILL まで戻らない（final の R28）
   d="$T/prep2b"
@@ -1514,6 +1529,13 @@ test_prep() {
   check "rc=0（symlink）" "0" "$PREP_RC"
   check "symlink では呼ばれない" "0" "$(ncalled "$d")"
   check "回さなかった段落がある（symlink）" "1" "$(grep -c '^使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）' "$d/dist/verify-t/manifest.md" || true)"
+  # 上の Scenario の別の形（印は上の 1 つだけ）—— 置き場のフォルダが木の中を指す symlink で、その先は通常のファイル。
+  # ファイルの名前だけを -L で見ると入ってしまう（review/code.md R79）
+  d="$T/prep8b"
+  run_part "$d" "$fake_seat" "" "" dirlink
+  check "rc=0（フォルダの symlink）" "0" "$PREP_RC"
+  check "フォルダの symlink では呼ばれない" "0" "$(ncalled "$d")"
+  check "回さなかった段落がある（フォルダの symlink）" "1" "$(grep -c '^使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）' "$d/dist/verify-t/manifest.md" || true)"
   # 外から準備だけが止められても、席の呼び出しを上限まで残さない（review/code.md R76）。上限 60 秒・猶予 20 秒で
   # 終わらない偽の席を起こし、準備の subshell の PID だけへ TERM を送る。trap が timeout → 監督役 → 席へ渡し、
   # 席の片付け（trap）が走って数秒で終わる。trap が無ければ準備だけが死に、席は上限の 60 秒まで残る
@@ -1529,6 +1551,9 @@ test_prep() {
   check "準備への TERM で席は数秒で終わる" "1" "$((elapsed <= 10))"
   check "席のプロセスは残らない" "0" "$(kill -0 "$(cat "$d/seat.pid")" 2>/dev/null && echo 1 || echo 0)"
   check "止められた準備は呼べなかった段落を書いてから止まる" "1" "$(grep -c '^使ってみる席: 呼べなかった' "$d/dist/verify-t/manifest.md" || true)"
+  # 段落を書いた後に先へ進むと、止められた回が rc=0 の「出来た」になる（review/code.md R78）
+  check "止められた準備は 128+TERM で終わり、挟んだ部分の先へ進まない" "143 0" \
+    "$(cat "$d/prep.rc" 2>/dev/null || echo none) $([[ -e "$d/after" ]] && echo 1 || echo 0)"
   # Scenario: 準備の外側の上限は、内側の合計より片付けの余白 600 秒だけ長い
   lim="$(grep -o 'TSUKAU_TEST_PREP_LIMIT_S:-[0-9]*' "$part" | head -1 | sed 's/.*:-//')"
   check "既定の上限 = total_s + 600" "$(( $("$SELF" --print-limits | sed -n 's/^total_s=//p') + 600 ))" "$lim"

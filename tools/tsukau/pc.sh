@@ -45,7 +45,8 @@ run_ps() {
   local wincwd="${TSUKAU_TEST_WIN_CWD:-/mnt/c}"
   # 入れないフォルダは下の >/dev/null に呑まれて「wsb が呼ばれない」としか見えないので、先に理由を出して止める
   [ -d "$wincwd" ] || die "Windows 側のフォルダが無い: $wincwd"
-  (cd "$wincwd" && exec timeout --foreground "${TSUKAU_TEST_PC_EXEC_LIMIT_S:-900}" "$wsb" exec --id "$ID" -r "$role" -c "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\\tsukau\\share\\pc\\wrap.ps1 $n $script $args") >/dev/null 2>&1 || rc=$?
+  # TSUKAU_PC_EXEC_LIMIT_S は呼び手が自分の上限に合わせて縮める値（env-hook.sh の down。review/code.md R81）
+  (cd "$wincwd" && exec timeout --foreground "${TSUKAU_PC_EXEC_LIMIT_S:-${TSUKAU_TEST_PC_EXEC_LIMIT_S:-900}}" "$wsb" exec --id "$ID" -r "$role" -c "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\\tsukau\\share\\pc\\wrap.ps1 $n $script $args") >/dev/null 2>&1 || rc=$?
   out="$SHARE/out/$n.txt"
   [ -f "$out" ] && sed -e '1s/^\xEF\xBB\xBF//' -e 's/\r$//' "$out"
   return "$rc"

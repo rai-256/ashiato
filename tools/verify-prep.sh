@@ -157,12 +157,20 @@ EOF
 # verify-batch へ渡す）。外から準備だけが止められても、席と立てた相手を
 # 上限まで残さない（review/code.md R76）。timeout は --foreground で準備と
 # 同じ process group に置き、group へ送られた信号も直に受ける。
-# 席を呼ぶのは、準備を走らせる利用者のホームのスイッチが通常のファイル
-# （symlink でない）のときだけ（既定は呼ばない。確認バッチの木の中の同じ名前の
-# ファイルや値は読まない。design D41（仮）・review/code.md R73）。
+# 席を呼ぶのは、準備を走らせる利用者のホームのスイッチが通常のファイルで、
+# 実体のパスがホームの下のその場所そのもののときだけ（既定は呼ばない。ファイルや
+# 途中のフォルダが symlink で確認バッチの木の中を指していれば、実体のパスが
+# ずれるので切。木の中の同じ名前のファイルや値は読まない。design D41（仮）・
+# review/code.md R73・R79）。
 seat_sw="$HOME/.local/state/ashiato2/tsukau/verify-batch.on"
 seat_sig=""
-if [[ ! -f "$seat_sw" || -L "$seat_sw" ]]; then
+seat_on=""
+if [[ -f "$seat_sw" && ! -L "$seat_sw" ]]; then
+  seat_home="$(realpath -e -- "$HOME" 2>/dev/null || true)"
+  seat_real="$(realpath -e -- "$seat_sw" 2>/dev/null || true)"
+  [[ -z "$seat_home" || "$seat_real" != "$seat_home/.local/state/ashiato2/tsukau/verify-batch.on" ]] || seat_on=1
+fi
+if [[ -z "$seat_on" ]]; then
   seat_para="使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）"
 else
   seat_out="$(mktemp)"
@@ -175,8 +183,11 @@ import sys
 import time
 
 def die_when_parent_dies():
-    # timeout の KILL はこの監督役だけに届く。親が強制終了された後も
-    # verify-batch の session を残さないよう、Linux に子の強制終了を頼む。
+    # timeout の KILL はこの監督役だけに届く。監督役が強制終了されたら、Linux に
+    # 直の子の verify-batch の強制終了を頼む。届くのは直の子だけで、その session の
+    # 孫（tsukau.py・env-hook.sh up・claude -p など）は残りうる。準備の外から KILL
+    # されたときの残りは受け入れる（review/code.md R77。上限で打ち切るときは、
+    # 下の stop_child と主処理が session ごと KILL する）。
     ctypes.CDLL(None).prctl(1, signal.SIGKILL)
 
 child = subprocess.Popen(
@@ -193,7 +204,7 @@ def stop_child(signum, _frame):
         return
     # TERM の後に自分だけを終えると、timeout の KILL が子の session へ
     # 届かない。cleanup に猶予を与え、外側より先に子の process group を
-    # KILL する。親終了時の強制終了はその間に監督役自体が死ぬ場合の保険。
+    # KILL する。その間に監督役自体が死んだときの保険は直の子の強制終了だけ（上）。
     kill_after_s = max(float(os.environ.get("TSUKAU_TEST_PREP_KILL_S", "60")) - 5, 0.1)
     stop.extend([signum, time.monotonic() + kill_after_s])
     try:

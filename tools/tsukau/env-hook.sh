@@ -628,8 +628,10 @@ down_pc() {
   elif [ -n "$id" ] && [ -z "$wsb" ]; then
     left="$left wsb無し（sandbox:$id を止められない）"
   elif [ -n "$id" ]; then
-    # 止める前に、Sandbox の中のログを共有のフォルダへ写させ、証拠の置き場へ写す（design D3）
-    pcrun System collect-logs.ps1 >/dev/null 2>&1 || true
+    # 止める前に、Sandbox の中のログを共有のフォルダへ写させ、証拠の置き場へ写す（design D3）。
+    # 写しは短い上限で打ち切る。pc.sh の既定（900 秒）のままだと、席の down の上限（down_timeout_s、
+    # 既定 300 秒）の方が先に来て、wsb stop に届かずに Sandbox が残る（review/code.md R81）
+    TSUKAU_PC_EXEC_LIMIT_S="${TSUKAU_TEST_PC_DOWN_LOG_S:-120}" pcrun System collect-logs.ps1 >/dev/null 2>&1 || true
     mkdir -p "$ev"
     if [ -d "$share/logs" ]; then cp -a "$share/logs/." "$ev/" || left="$left ログを写せない"
     else echo "Sandbox の中のログを写せなかった（共有のフォルダに logs が無い）" >"$ev/NOT-COPIED.txt"; fi
@@ -762,7 +764,9 @@ up_android() {
   command -v "$SOCAT" >/dev/null 2>&1 || unavailable "橋を渡す道具（socat）が無い"
   rm -f "$STATE/box.up" "$STATE/box.pid"
   mkdir -p "$STATE/tmp"
-  "$UNSHARE" --user --map-root-user --net bash -c 'touch "$1" && exec sleep infinity' _ "$STATE/box.up" >/dev/null 2>&1 &
+  # 箱とエミュレータは up と別の session に置く。席の後に tsukau.py が up の process group を止めても残り、
+  # down が端末のログを写してから止める（review/code.md R80）。背景の子は group の頭でないので setsid は exec する（$! が箱）
+  setsid "$UNSHARE" --user --map-root-user --net bash -c 'touch "$1" && exec sleep infinity' _ "$STATE/box.up" >/dev/null 2>&1 &
   BOX_PID=$!; echo "$BOX_PID" >"$STATE/box.pid"; proc_start "$BOX_PID" >"$STATE/box.start"
   for i in $(seq 1 100); do [ -f "$STATE/box.up" ] && break; kill -0 "$BOX_PID" 2>/dev/null || break; sleep 0.1; done  # timing-ok: 10 秒の上限
   { [ -f "$STATE/box.up" ] && box_alive; } || unavailable "網を持たない箱を作れない（unshare --user --map-root-user --net）"
@@ -809,16 +813,17 @@ up_android() {
   # エミュレータは箱の中で待ち受けるので、空きも箱の中で見る（ホストの ss では意味が無い。review/code.md R38 の 8）
   while [ -n "$(box_run ss -ltnH "sport = :$port" 2>/dev/null)" ] || [ -n "$(box_run ss -ltnH "sport = :$((port + 1))" 2>/dev/null)" ]; do port=$((port + 2)); done
   SERIAL="emulator-$port"; echo "$SERIAL" >"$STATE/serial"
-  rm -f "$STATE/emu.pid"
-  box_run env EMU_LOG="$STATE/emulator.log" bash -c '
+  rm -f "$STATE/emu.pid" "$STATE/emu.start"
+  # emu.start と emu.pid は起こした直後に emu_start が書く。起動の待ちの途中で up が止められても、down が
+  # starttime で自分のエミュレータと確かめて止められる（review/code.md R82）
+  box_run env EMU_LOG="$STATE/emulator.log" EMU_RECORD="$STATE/emu" EMU_OWN_SESSION=1 bash -c '
     . "$1" || exit 1
     avd="$2"; port="$3"
     emu_start "$avd" -port "$port" -no-window -wipe-data -no-snapshot-save -no-boot-anim -noaudio -gpu swiftshader_indirect
-    echo "$EMU_PID" >"$4"
     emu_wait_boot "emulator-$port"
-  ' _ "$HOOK_DIR/../emulator-start.sh" "$PHONE_AVD" "$port" "$STATE/emu.pid" >"$STATE/emu-start.out" 2>&1 ||
+  ' _ "$HOOK_DIR/../emulator-start.sh" "$PHONE_AVD" "$port" >"$STATE/emu-start.out" 2>&1 ||
     { tail -n 5 "$STATE/emu-start.out" >&2; unavailable "エミュレータが起動しない（$STATE/emu-start.out・$STATE/emulator.log）"; }
-  EMU_PID="$(cat "$STATE/emu.pid")"; proc_start "$EMU_PID" >"$STATE/emu.start"; EMU_START="$(cat "$STATE/emu.start")"
+  EMU_PID="$(cat "$STATE/emu.pid")"; EMU_START="$(cat "$STATE/emu.start")"
 
   # 7) 切る前の確かめ（届く）→ 網を切る → 切った後の確かめ（既定のネットワークが無い・届かない）
   node=no
@@ -1169,7 +1174,7 @@ case "$cmd" in
   connect) echo "connect $*" >>"$log"; exit 0 ;;
   stop) echo "stop $*" >>"$log"; [ -n "${FAKE_STOP_LEAVES:-}" ] || sed -i "/^$2\$/d" "$d/running"; exit 0 ;;
   exec)
-    if [ -n "${FAKE_EXEC_HANG:-}" ]; then echo $$ >"$d/wsb-hang.pid"; sleep 5; fi
+    if [ -n "${FAKE_EXEC_HANG:-}" ]; then echo $$ >"$d/wsb-hang.pid"; sleep "${FAKE_EXEC_HANG_S:-5}" & echo $! >"$d/wsb-hang-sleep.pid"; wait $!; fi
     id=""; role=""; c=""
     while [ $# -gt 0 ]; do case "$1" in --id) id="$2"; shift 2 ;; -r) role="$2"; shift 2 ;; -c) c="$2"; shift 2 ;; *) shift ;; esac; done
     share="${FAKE_SHARE:-$(sed -n 's/.*<HostFolder>\(.*\)<\/HostFolder><SandboxFolder>C:\\tsukau\\share<.*/\1/p' "$d/start.xml")}"
@@ -1471,6 +1476,15 @@ PY'
   chk "wsb list が失敗する偽の wsb では、動いていないと読まず rc≠0 で終わる" \
     '[ "$(cat "$pb/dn3.rc")" != 0 ] && grep -q "wsb-list" "$pb/dn3.out"'
 
+  # 試験: Sandbox の中のログの写しが戻らなくても、片付けは短い上限で打ち切って自分の Sandbox を止める。
+  # pc.sh の既定の 900 秒を待つと、席の down の上限（300 秒）で down ごと止められ、wsb stop に届かない（review/code.md R81）
+  local dn4s; dn4s="$(date +%s)"
+  down_state dn4 FAKE_EXEC_HANG=1 FAKE_EXEC_HANG_S=60 TSUKAU_TEST_PC_DOWN_LOG_S=2
+  local dn4e=$(( $(date +%s) - dn4s ))
+  chk "戻らないログの写しは上限 2 秒で打ち切られ、その後に stop --id sb-1 が呼ばれ、down は 20 秒以内に終わる" \
+    'grep -q "^stop --id sb-1" "$(pclog dn4)" && [ "$dn4e" -le 20 ] && [ -e "$pb/dn4.ev/pc-logs/NOT-COPIED.txt" ]'
+  kill "$(cat "$pb/dn4.f/wsb-hang-sleep.pid" 2>/dev/null || echo 0)" 2>/dev/null || true
+
 
   # ================================================================ 携帯の相手（偽の adb・emulator・avdmanager・unshare・nsenter・socat・gradlew・ps。本物のエミュレータは使わない）
   local ab="$t/ph" sdk
@@ -1488,7 +1502,7 @@ if [ "${1:-}" = devices ]; then
 fi
 [ "${1:-}" = -s ] && shift 2
 case "$*" in
-  "shell getprop sys.boot_completed") echo 1 ;;
+  "shell getprop sys.boot_completed") echo "${FAKE_BOOT:-1}" ;;
   "shell svc wifi disable" | "shell svc data disable") touch "$d/net-off" ;;
   "shell (printf"*127.0.0.1*) [ "${FAKE_SERVER:-1}" = 1 ] && printf 'HTTP/1.1 200 OK\r\n\r\nok\r\n' ;;
   "shell (sleep 1) | toybox nc"*) if [ -e "$d/net-off" ]; then echo "reach=${FAKE_POST_REACH:-1}"; else echo "reach=${FAKE_PRE_REACH:-0}"; fi ;;
@@ -1740,6 +1754,45 @@ EOF2
   ph_up ph12 FAKE_PRE_REACH=1 TSUKAU_TEST_PHONE_NET_TRIES=45 TSUKAU_TEST_READY_BUDGET=900 TSUKAU_TEST_ELAPSED=869; ph_down ph12
   chk "切る前に届かない回は ready_timeout_s の残りが 1 秒なら 1 回で打ち切り、45 回の待ちに伸びない" \
     'unav ph12 && grep -q "（1/45 回。" "$ab/ph12/ready" && [ "$(grep -c "toybox nc -w 3" "$(adblog ph12)")" = 1 ]'
+
+  # 試験: 席の後に tsukau.py が up の process group を止めても（kill_group）、箱とエミュレータは残り、down が端末の
+  # ログを写してから止める（review/code.md R80）。up は tsukau.py と同じく新しい session の頭で起こす
+  ph_up_sess() { # $1=名前 以降=環境変数。ready を待たずに戻る
+    local n="$1"; shift
+    ph_env "$n" "$@" setsid bash "$hook" up "$repo" "$ab/$n" android >"$ab/$n.out" 2>&1 &
+    echo $! >"$ab/$n.pid"
+  }
+  kill_up_group() { # tsukau.py の kill_group と同じく、group へ TERM、待って KILL
+    local u; u="$(cat "$ab/$1.pid")"
+    kill -TERM -- "-$u" 2>/dev/null || true; sleep 1  # timing-ok: TERM の後の猶予
+    kill -KILL -- "-$u" 2>/dev/null || true
+    wait "$u" 2>/dev/null || true
+  }
+  local i13 box13 emu13 up13
+  ph_up_sess ph13
+  for i13 in $(seq 1 300); do [ -f "$ab/ph13/ready" ] && break; sleep 0.1; done  # timing-ok: 30 秒の上限
+  box13="$(cat "$ab/ph13/box.pid" 2>/dev/null)"; emu13="$(cat "$ab/ph13/emu.pid" 2>/dev/null)"; up13="$(cat "$ab/ph13.pid")"
+  kill_up_group ph13
+  chk "up の group を止めた後も箱とエミュレータは生きていて、up と別の session にいる" \
+    '[ -f "$ab/ph13/ready" ] && ! unav ph13 && [ -n "$box13" ] && [ -n "$emu13" ] && ! dead "$box13" && ! dead "$emu13" \
+      && [ "$(ps -o sid= -p "$box13" | tr -d " ")" != "$up13" ] && [ "$(ps -o sid= -p "$emu13" | tr -d " ")" != "$up13" ]'
+  ph_down ph13
+  chk "その後の down は端末のログを写してから emu kill し、箱とエミュレータは生きておらず、rc=0" \
+    'ordered "$(adblog ph13)" " -s emulator-5600 logcat -d" " -s emulator-5600 emu kill" && [ -s "$ab/ph13.ev/phone-logs/logcat.txt" ] \
+      && dead "$box13" && dead "$emu13" && [ "$(cat "$ab/ph13.down.rc")" = 0 ]'
+  for i13 in "$box13" "$emu13"; do [ -z "$i13" ] || dead "$i13" || kill -KILL "$i13" 2>/dev/null || true; done   # 落ちた回も残さない
+
+  # 試験: 起動の待ちの途中で up が止められても、emu.start は起こした直後に書いてあり、down が自分のエミュレータを止める（review/code.md R82）
+  local emu14 start14
+  ph_up_sess ph14 FAKE_BOOT=0
+  for i13 in $(seq 1 300); do [ -s "$ab/ph14/emu.pid" ] && break; sleep 0.1; done  # timing-ok: 30 秒の上限
+  sleep 0.5  # timing-ok: 起動の待ちに入るまで
+  emu14="$(cat "$ab/ph14/emu.pid" 2>/dev/null)"; start14="$(cat "$ab/ph14/emu.start" 2>/dev/null)"
+  kill_up_group ph14
+  ph_down ph14
+  chk "起動の待ちの途中で止めた回も emu.start は emulator の starttime で、down の後にエミュレータは生きておらず、rc=0" \
+    '[ ! -f "$ab/ph14/ready" ] && [ -n "$emu14" ] && [ -n "$start14" ] && dead "$emu14" && [ "$(cat "$ab/ph14.down.rc")" = 0 ]'
+  [ -z "$emu14" ] || dead "$emu14" || kill -KILL "$emu14" 2>/dev/null || true   # 落ちた回も残さない
 
   # --- phone.sh の単体（<state> を手で組む。箱は生きている sleep）
   sleep 600 & local livebox=$!
