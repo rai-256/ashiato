@@ -48,6 +48,17 @@ check_doc() {
   sed -n "${cannot}p" "$file" | grep -qF '時計' || die '判定できないときの段に、時計を直す旨が無い'
   sed -n "${cannot}p" "$file" | grep -qE '開き直|起動し直' || die '判定できないときの段に、起動し直す旨が無い'
   sed -n "${cannot}p" "$file" | grep -qF '待' || die '判定できないときの段に、待つ旨が無い'
+  sed -n "${cannot}p" "$file" | grep -qF '位置の権限' ||
+    die '判定できないときの段に、位置の記録が無い端末（位置の権限・位置の収集）の出口が無い'
+  # 時計の遅れた携帯は送り続けても `まだ` のまま（判定は作られた時刻が 10 分以内の位置を求める）。
+  # アンインストールより前に、消さずに時計を直して開き直して待つ段がある（review/code.md R34）
+  behind="$(grep -nF '時計が遅れ' "$file" | awk -F: -v p="$phone" '$1 >= p { print $1; exit }')" || true
+  [[ -n "$behind" && $behind -lt $erase ]] ||
+    die '携帯の段に、アンインストールより前の時計の遅れた携帯の段が無い'
+  sed -n "${behind}p" "$file" | grep -qF '`まだ`' || die '時計の遅れの段に、ただの まだ の判定が無い'
+  sed -n "${behind}p" "$file" | grep -qE '消さ(ず|ない)' || die '時計の遅れの段に、アプリを消さない旨が無い'
+  sed -n "${behind}p" "$file" | grep -qE '開き直|起動し直' || die '時計の遅れの段に、起動し直す旨が無い'
+  sed -n "${behind}p" "$file" | grep -qF '待' || die '時計の遅れの段に、待つ旨が無い'
 }
 
 self_test() {
@@ -65,6 +76,16 @@ self_test() {
   grep -vF '判定が `判定できない` なら' "$doc" >"$bad"
   if ( OWNER_MIGRATION_DOC="$bad" check_doc "$bad" ) >/dev/null 2>&1; then
     die '--self-test が判定できないときの段の無い手順書を通した'
+  fi
+  bad="$work/bad-no-clock-behind.md"
+  grep -vF '携帯の時計が遅れています' "$doc" >"$bad"
+  if ( OWNER_MIGRATION_DOC="$bad" check_doc "$bad" ) >/dev/null 2>&1; then
+    die '--self-test が時計の遅れた携帯の段の無い手順書を通した'
+  fi
+  bad="$work/bad-no-position.md"
+  sed 's/携帯の位置の権限が許されているか/携帯の設定を/' "$doc" >"$bad"
+  if ( OWNER_MIGRATION_DOC="$bad" check_doc "$bad" ) >/dev/null 2>&1; then
+    die '--self-test が位置の記録の無い端末の出口の無い手順書を通した'
   fi
   bad="$work/bad-before-server.md"
   awk '/^## 1\. / { print; print "1. `ashiato-setup.exe last-received` を実行し、出力を保存します。"; next } { print }' "$doc" >"$bad"

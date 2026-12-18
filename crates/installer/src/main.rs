@@ -2697,8 +2697,21 @@ fn verify_install_label(
 ) -> Result<Option<PathBuf>, String> {
     let version = env!("ASHIATO_VERSION");
     if !install_guard::should_check(command, version, install_guard_markers(layout, profile)) {
+        // 正式版の系統が何も入っていない PC（初めてのインストール）は確かめずに進む（D5）。それでも横かダウンロードに
+        // 通る署名ファイルがあれば、入れ終えた後にプログラムの置き場へ並べる。置かないと、後でプログラムの置き場の
+        // ashiato-setup.exe から走らせた入れ直し・repair が「署名ファイルが無い」で断られる（review/code.md R40）。
+        // 無い・通らないときは今までどおり何も置かずに進む（初めての PC では断らない）
+        if install_guard::places_label_on_fresh_install(command, version) {
+            return Ok(find_verified_label(downloads, version).ok());
+        }
         return Ok(None);
     }
+    find_verified_label(downloads, version).map(Some)
+}
+
+/// インストーラと同じフォルダ → 呼んだ人のダウンロードの順に自分の番号の署名ファイルを探し、
+/// 3 つの実行ファイルの SHA-256 と組み込みの鍵で確かめる（D5）。断るときは D5 の形の文言を返す。
+fn find_verified_label(downloads: &str, version: &str) -> Result<PathBuf, String> {
     let source = std::env::current_exe()
         .map_err(|error| format!("インストーラの場所を読めない: {error}"))?
         .parent()
@@ -2739,7 +2752,7 @@ fn verify_install_label(
             ));
         }
     }
-    Ok(Some(signature))
+    Ok(signature)
 }
 
 fn install_label_after_success(
@@ -3938,7 +3951,9 @@ fn run_command(command: &str, refs: &[&str]) -> Result<(), String> {
             ));
         }
         std::io::stdout()
-            .write_all(console::decode_child_output(&output.stdout).as_bytes())
+            // サーバは Rust の子で、窓のコード頁に依らず UTF-8 で書く。窓のコード頁を先に見ると、`まだ` の行が
+            // cp932 として読めてしまい化ける（review/code.md R41）。UTF-8 を先に見る読みを使う
+            .write_all(console::decode_tail_output(&output.stdout).as_bytes())
             .map_err(|error| format!("結果を表示できない: {error}"))?;
         return Ok(());
     }

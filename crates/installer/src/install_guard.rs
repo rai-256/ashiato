@@ -33,6 +33,12 @@ pub fn should_check(command: &str, version: &str, markers: InstalledMarkers) -> 
         && release_is_installed(markers)
 }
 
+/// 確かめない初めてのインストールでも、通る署名ファイルがあればプログラムの置き場へ並べるか（review/code.md R40）。
+/// 実行ファイルを置くサブコマンドの、正式版の系統の組み立てだけ。
+pub fn places_label_on_fresh_install(command: &str, version: &str) -> bool {
+    matches!(command, "install" | "repair") && !version.contains("-dev.")
+}
+
 /// 守りが断るときの文言（D5 の形: 版・定型文・理由）。
 pub fn refusal_message(version: &str, reason: &str) -> String {
     format!(

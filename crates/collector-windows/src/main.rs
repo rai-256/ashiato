@@ -13,10 +13,12 @@ use ashiato_collector_windows as c02;
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let channel = ashiato_build_stamp::channel(env!("ASHIATO_VERSION"));
-    guard_official_startup(&args, channel)?;
+    // 定期起動の「何もしない」（D11）は収集も送信も始めないので、守りより先に見る。一度も収集していない PC の
+    // 定期起動が、署名ファイルの無いことで毎回エラーと通知を出して終了コード 1 で終わらないように（review/code.md R38）
     if args.iter().any(|a| a == "--scheduled") && scheduled_is_idle(&args, channel) {
         return Ok(());
     }
+    guard_official_startup(&args, channel)?;
     let cfg = c02::config::Config::from_launch(&args, channel)?;
     init_logging(&cfg.state_dir, false);
     if args.iter().any(|a| a == c02::SETUP_ARGUMENT) {
@@ -93,13 +95,23 @@ fn guard_official_startup(
     args: &[String],
     channel: ashiato_build_stamp::Channel,
 ) -> anyhow::Result<()> {
-    let startup_script = c02::autostart::read_startup_script(channel)?;
-    let state_dir = c02::config::read_state_dir(
+    // 開発版の組み立ては確かめない（D6）。台本・置き場を読みに行かない（review/code.md R38）
+    if channel != ashiato_build_stamp::Channel::Official {
+        return Ok(());
+    }
+    // 台本・置き場を読めないときは、ここで落とさず先へ渡す。続く設定の読み（`Config::from_launch`）が同じ読みで
+    // 落ち、収集を始める前に終わる（`scheduled_is_idle` と同じ扱い。review/code.md R38）
+    let Ok(startup_script) = c02::autostart::read_startup_script(channel) else {
+        return Ok(());
+    };
+    let Ok(state_dir) = c02::config::read_state_dir(
         args,
         |key| std::env::var(key).ok(),
         startup_script.as_deref(),
         channel,
-    )?;
+    ) else {
+        return Ok(());
+    };
     let local_app_data = std::env::var_os("LOCALAPPDATA").filter(|value| !value.is_empty());
     // Windows の外（試験の Linux）には LOCALAPPDATA が無く、正式版の置き場も無いので確かめない。
     // Windows で読めないときは確かめる側に倒す（should_verify。review/code.md R6）

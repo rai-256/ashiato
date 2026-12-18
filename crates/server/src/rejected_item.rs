@@ -22,6 +22,22 @@ fn should_record_for_endpoint(endpoint: &str, accepted: bool, reason: Option<&st
     accepted || endpoint != "ingest" || should_record_rejection(reason)
 }
 
+/// 控えの表に触れるか。記録を携帯が捨てる理由で拒否したときは、控えない代わりに、同じ記録の前の控え
+/// （恒久でない理由で拒否したときのもの）を消す。携帯はその記録を捨てて二度と送らないので、残すと
+/// その端末が `まだ（断った記録が残っている）` のままになる（review/code.md R42）。
+fn touches_rejected_item(endpoint: &str, accepted: bool, reason: Option<&str>) -> bool {
+    should_record_for_endpoint(endpoint, accepted, reason) || endpoint == "ingest"
+}
+
+/// 控えに書く端末の文字列。PostgreSQL の text は NUL を持てないので U+FFFD に置き換える。NUL のまま書くと
+/// INSERT が落ち、束の全体が 500 になって携帯の送信がその束で止まり続ける（review/code.md R37）。
+fn text_for_row(value: Option<&serde_json::Value>) -> String {
+    value
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .replace('\0', "\u{FFFD}")
+}
+
 /// 端末が作った時刻を持つ欄（design の rejected_item: 記録は出来事の時刻、生存信号は `emitted_at`、
 /// 破棄の報告は `created_at`、原本の欠けの報告は `noticed_at`）。
 fn device_time_field(endpoint: &str) -> Option<&'static str> {
@@ -76,7 +92,7 @@ pub async fn track(
     accepted: bool,
     reason: Option<&str>,
 ) -> Result<(), sqlx::Error> {
-    if !should_record_for_endpoint(endpoint, accepted, reason) {
+    if !touches_rejected_item(endpoint, accepted, reason) {
         return Ok(());
     }
     let Some(_user_id) = item
@@ -98,7 +114,7 @@ pub(crate) async fn track_in_tx(
     accepted: bool,
     reason: Option<&str>,
 ) -> Result<(), sqlx::Error> {
-    if !should_record_for_endpoint(endpoint, accepted, reason) {
+    if !touches_rejected_item(endpoint, accepted, reason) {
         return Ok(());
     }
     let Some(user_id) = item
@@ -109,7 +125,7 @@ pub(crate) async fn track_in_tx(
         return Ok(());
     };
     let key = item_content_key(item);
-    if accepted {
+    if accepted || !should_record_for_endpoint(endpoint, accepted, reason) {
         sqlx::query(
             "DELETE FROM core.rejected_item WHERE endpoint=$1 AND user_id=$2 AND content_hash=$3",
         )
@@ -133,16 +149,8 @@ pub(crate) async fn track_in_tx(
         )
         .bind(endpoint)
         .bind(user_id)
-        .bind(
-            item.get("device_id")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default(),
-        )
-        .bind(
-            item.get("logical_source")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default(),
-        )
+        .bind(text_for_row(item.get("device_id")))
+        .bind(text_for_row(item.get("logical_source")))
         .bind(
             item.get("id")
                 .and_then(|v| v.as_str())

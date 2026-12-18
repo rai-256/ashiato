@@ -230,6 +230,17 @@ repair_password() {
   fi
 }
 
+# 試験の zip（開発版でないもの）を入れた後、プログラムの置き場にその番号の署名ファイルがあるか（review/code.md R40）。
+# 配る形の zip と開発版の zip は署名ファイルを持たないので見ない
+assert_program_label_signature() {
+  local archive="$1" version
+  [[ "$archive" == *package-windows-test* ]] || return 0
+  [[ "$(basename "$archive")" != *-dev.* ]] || return 0
+  version="$(test_label_archive_version "$archive")"
+  [[ -f "$PROGRAM/ashiato-label-${version}-build.sig" ]] ||
+    die "初めてのインストールの後、プログラムの置き場に署名ファイルが無い: ashiato-label-${version}-build.sig"
+}
+
 check_zip() {
   local archive="$1" out
   [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* ]] || die '実地の確かめは Windows（Git Bash）でだけ走る'
@@ -244,10 +255,10 @@ check_zip() {
   start_receiver "$WORK/requests"
   echo '=== 更新係（配る zip | 試験の zip）'
   install_zip "$archive" "$out" || { cat "$out" >&2; die '更新係を含むインストールが失敗'; }
-  # 何も入っていない PC へのインストールは署名ファイルを確かめないので、プログラムの置き場に置かない（spec の
-  # 「署名ファイルが通り…」）。走らせ直し・repair はプログラムの置き場のインストーラで走るので、試験の zip の
-  # 署名ファイルをその横に置く（review/code.md R19・D8）
-  place_test_label_signature "$archive" "$PROGRAM" || die '試験の署名ファイルをプログラムの置き場に置けない'
+  # 何も入っていない PC へのインストールでも、横の署名ファイルが通ればインストーラがプログラムの置き場へ並べる。
+  # 走らせ直し・repair はプログラムの置き場のインストーラで走るので、ここで手で写さず、置かれたことを確かめる
+  # （手で写すと、初めてのインストールが置かない不具合を隠す。review/code.md R40）
+  assert_program_label_signature "$archive"
 
   echo '== Scenario: 更新係はサービス専用のアカウントで自動で起きる'
   assert_service ashiato-updater

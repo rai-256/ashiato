@@ -101,7 +101,9 @@ build_apks() {
   cp "$root/collector-android/app/build/outputs/apk/debug/app-debug.apk" "$work/debug.apk"
   (cd "$root/collector-android" && ASHIATO_BUILD_VERSION="$new_version" ./gradlew --no-daemon --no-build-cache --no-configuration-cache -q \
     -Pashiato.baseUrl=http://127.0.0.1:18787 -Pashiato.apiToken="$api_token" -Pashiato.userId="$user_id" :app:assembleRelease)
-  local unsigned="$root/collector-android/app/build/outputs/apk/release/app-release.apk" password=st64-rehearsal
+  # 使い捨ての keystore の合言葉は実行のたびに作る（字面で書くと check-db-secret.sh の型に当たる。review/code.md R33）
+  local unsigned="$root/collector-android/app/build/outputs/apk/release/app-release.apk" password
+  password="$(openssl rand -hex 16)" || die 'keystore の合言葉を作れない'
   keytool -J-Duser.language=en -J-Duser.country=US -genkeypair -noprompt -keystore "$work/official.jks" \
     -storepass "$password" -keypass "$password" -alias st64 -keyalg RSA -keysize 2048 -validity 1 \
     -dname 'CN=ST64 rehearsal' >/dev/null 2>&1

@@ -68,6 +68,12 @@ impl Rig {
         command
     }
 
+    /// 一度でも収集した PC の置き場にする（定期起動の「一度も収集していない」に当たらない形）。
+    fn mark_collected(&self) {
+        std::fs::create_dir_all(&self.state).unwrap();
+        std::fs::write(self.state.join("last-seen.txt"), "2026-12-18T00:00:00Z").unwrap();
+    }
+
     fn run(&self, args: &[&str]) -> Output {
         self.command(args).output().unwrap()
     }
@@ -140,7 +146,7 @@ fn st64_guard_missing_signature_does_not_touch_outbox() {
         ("exclusions.json", b"before-exclusions".as_slice()),
         ("settings.json", b"before-settings".as_slice()),
     ];
-    std::fs::create_dir_all(&rig.state).unwrap();
+    rig.mark_collected();
     for (name, bytes) in files {
         std::fs::write(rig.state.join(name), bytes).unwrap();
     }
@@ -212,8 +218,10 @@ fn st64_guard_checks_official_state_spelled_with_dotdot_or_case() {
         official.join("ashiato/x/../collector"),
         official.join("ASHIATO/Collector"),
     ] {
+        // 引数なしの起動で見る（大文字小文字の違う字面は Linux では別のフォルダなので、定期起動だと
+        // 「一度も収集していない」で守りより前に終わる。review/code.md R38）
         let out = rig
-            .command(&["--scheduled"])
+            .command(&[])
             .env("ASHIATO_STATE_DIR", &state)
             .output()
             .unwrap();
@@ -224,7 +232,9 @@ fn st64_guard_checks_official_state_spelled_with_dotdot_or_case() {
 #[test]
 fn st64_guard_checks_the_default_state_without_config_from_env() {
     // 試験の印（--config-from-env）の無い起動でも、既定の置き場（LOCALAPPDATA の下）なら確かめる（review/code.md R5）
+    // 定期起動は一度でも収集した PC（`last-seen.txt` がある）でだけ収集へ進むので、その形にしてから確かめる（R38）
     let rig = Rig::new();
+    rig.mark_collected();
     let out = rig
         .command(&["--scheduled"])
         .env_remove("ASHIATO_CONFIG_FROM_ENV")
@@ -254,7 +264,25 @@ fn st64_guard_missing_signature_does_not_change_update_check() {
 fn st64_guard_checks_the_official_test_path() {
     // Scenario: 正式版の置き場を指す試験の印の起動も確かめる
     let rig = Rig::new();
+    rig.mark_collected();
     assert_guarded(&rig.run(&["--scheduled"]));
+}
+
+#[test]
+fn st64_guard_never_collected_scheduled_start_stays_quiet() {
+    // 一度も収集していない PC の定期起動は、署名ファイルが無くても今までどおり何もせず終了コード 0 で終わる。
+    // 守りのエラーも通知も出さず、置き場も作らない（review/code.md R38）
+    let rig = Rig::new();
+    let out = rig.run(&["--scheduled"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("unlabeled_build"));
+    assert!(!rig.root.path().join("toast.log").exists());
+    assert!(!rig.state.exists());
 }
 
 #[test]

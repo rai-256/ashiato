@@ -2129,6 +2129,14 @@ async fn ingest_request(
     // 登録簿に無いソースは受け付けない。API を変えずにソースを増やすので（FR-61）、
     // 増やす操作は「登録簿へ 1 行 INSERT」だけになる。
     // **併せて外部識別子の粒度を読む**（深掘り Q13 / Q18）。
+    // NUL を持つ名前は PostgreSQL の text に渡せず問い合わせが落ちる（500 で束の全体が止まる）。登録簿の名前は
+    // NUL を持たないので、問い合わせずに登録簿に無いソースとして断る（review/code.md R37）
+    if req.logical_source.contains('\0') {
+        return Ok(IngestResult::rejected(
+            Some(req.id),
+            IngestError::UnknownSource,
+        ));
+    }
     let known: Option<(String, String)> = sqlx::query_as(
         "SELECT logical_source, external_id_kind FROM core.source WHERE logical_source = $1",
     )

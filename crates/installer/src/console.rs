@@ -472,6 +472,15 @@ mod windows_tests {
         assert_eq!(decode_with_code_page(line.as_bytes(), 932), line);
     }
 
+    // `last-received` の行（サーバが UTF-8 で書く）は、窓のコード頁が 932 でも化けずに読める（review/code.md R41）。
+    // `まだ` の UTF-8 の並びは cp932 としても読めるので、値の読み（コード頁を先に見る）では化ける
+    #[test]
+    fn st64_last_received_line_is_kept_on_932() {
+        let line = "{\"kind\":\"status\",\"status\":\"まだ\"}\n";
+        assert_eq!(decode_with_code_page(line.as_bytes(), 932), line);
+        assert_ne!(decode_value_with_code_page(line.as_bytes(), 932), line);
+    }
+
     // Scenario: 英字だけの子の出力は、いまと同じ値として読む
     #[test]
     #[allow(clippy::disallowed_methods)] // いまの読み（UTF-8）と比べる

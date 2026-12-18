@@ -649,3 +649,84 @@ async fn st64_rejected_record_deletion_does_not_change_key() {
     // THEN: 控えの行は残る
     assert_eq!(count(&app.pool, u, "ingest").await, 1);
 }
+
+#[tokio::test]
+// 端末の値に NUL があっても控えを書けて、束の全体を 500 にしない（review/code.md R37）。
+// 正しい 1 件は受け付け、NUL を持つ 1 件は今までどおり 1 件の拒否として返り、控えは U+FFFD に置き換えて残る
+async fn st64_rejected_nul_in_device_values_does_not_fail_the_batch() {
+    let app = app().await;
+    let user = uuid::Uuid::new_v4();
+    let source = crate::testdb::source_of_kind(&app.pool, "st64-nul-source", "none").await;
+    let good_id = uuid::Uuid::new_v4();
+    let mut bad_source = ingest_item(user, uuid::Uuid::new_v4(), "unknown\u{0}source");
+    bad_source["device_id"] = json!("phone-a");
+    let mut bad_device = ingest_item(user, uuid::Uuid::new_v4(), "unknown-source");
+    bad_device["device_id"] = json!("phone\u{0}a");
+    let (status, results) = post_ingest(
+        &app,
+        json!([ingest_item(user, good_id, &source), bad_source, bad_device]),
+    )
+    .await;
+    assert_ne!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(results.len(), 3);
+    assert_eq!(results[0]["accepted"], true);
+    assert_eq!(results[1]["accepted"], false);
+    assert_eq!(results[2]["accepted"], false);
+    let mut rows: Vec<(Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT logical_source, device_id FROM core.rejected_item WHERE user_id=$1 AND endpoint='ingest'",
+    )
+    .bind(user)
+    .fetch_all(&app.pool)
+    .await
+    .unwrap();
+    rows.sort();
+    assert_eq!(
+        rows,
+        vec![
+            (
+                Some("unknown-source".to_owned()),
+                Some("phone\u{FFFD}a".to_owned())
+            ),
+            (
+                Some("unknown\u{FFFD}source".to_owned()),
+                Some("phone-a".to_owned())
+            ),
+        ]
+    );
+    // 生存信号の拒否（どの理由でも控える）でも同じ
+    let heartbeat = json!([{"user_id": user, "id": "00000000-0000-0000-0000-000000000037", "device_id": "pc\u{0}b"}]);
+    assert_ne!(
+        post_endpoint(&app, "heartbeat", heartbeat).await,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    assert_eq!(count(&app.pool, user, "heartbeat").await, 1);
+}
+
+#[tokio::test]
+// 恒久でない理由で控えた記録が、後で携帯の捨てる理由で拒否されたら、控えを消す（review/code.md R42）。
+// 携帯はその記録を捨てて送り直さないので、残すと端末が `まだ（断った記録が残っている）` のままになる
+async fn st64_rejected_permanent_rejection_clears_earlier_record() {
+    let app = app().await;
+    for reason in PERMANENT_ERRORS {
+        let user = uuid::Uuid::new_v4();
+        let x = item(user, &uuid::Uuid::new_v4().to_string());
+        track(&app.pool, "ingest", &x, false, Some("unknown_source"))
+            .await
+            .unwrap();
+        assert_eq!(count(&app.pool, user, "ingest").await, 1);
+        track(&app.pool, "ingest", &x, false, Some(reason))
+            .await
+            .unwrap();
+        assert_eq!(count(&app.pool, user, "ingest").await, 0, "{reason}");
+    }
+    // 生存信号は携帯が捨てないので、同じ理由の名前でも控えを残す
+    let user = uuid::Uuid::new_v4();
+    let x = item(user, &uuid::Uuid::new_v4().to_string());
+    track(&app.pool, "heartbeat", &x, false, Some("unknown_source"))
+        .await
+        .unwrap();
+    track(&app.pool, "heartbeat", &x, false, Some("malformed"))
+        .await
+        .unwrap();
+    assert_eq!(count(&app.pool, user, "heartbeat").await, 1);
+}

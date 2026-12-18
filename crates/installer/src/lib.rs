@@ -93,6 +93,26 @@ mod tests {
             markers
         ));
     }
+    // 何も入っていない PC の install・repair でも、通る署名ファイルがあればプログラムの置き場へ並べる（review/code.md R40）。
+    // 開発版と、実行ファイルを置かないサブコマンドは並べない
+    #[test]
+    fn st64_guard_fresh_install_places_a_passing_signature() {
+        assert!(install_guard::places_label_on_fresh_install(
+            "install", "0.1.0"
+        ));
+        assert!(install_guard::places_label_on_fresh_install(
+            "repair", "0.1.0"
+        ));
+        assert!(!install_guard::places_label_on_fresh_install(
+            "install",
+            "0.1.0-dev.20261214"
+        ));
+        for command in ["password", "update-check", "rollback", "uninstall"] {
+            assert!(!install_guard::places_label_on_fresh_install(
+                command, "0.1.0"
+            ));
+        }
+    }
     // Scenario: パスワード・更新の確認のサブコマンドは、署名ファイルを確かめない
     #[test]
     fn st64_guard_password_does_not_check_signature() {

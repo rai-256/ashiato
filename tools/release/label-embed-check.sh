@@ -138,14 +138,18 @@ check_embedded() {
   sig="$(cd "$work" && "$root/tools/release/label-key.sh" sign "$sign_private" "$version" "$(git -C "$root" rev-parse HEAD)" "$server" "$collector")" ||
     die '署名ファイルを作れない'
   cp "$sig" "$(dirname "$binary")/$(basename "$sig")" || die '署名ファイルを実行ファイルの横に置けない'
+  # 起動の守りを通ったかは `update-check off` で見る（守りを通れば設定を 1 つ書いて 0 で終わり、通らなければ 1）。
+  # 定期起動（--scheduled）は、一度も収集していない置き場では守りより前に何もせず終わるので使わない（review/code.md R38）
+  export ASHIATO_BASE_URL=http://127.0.0.1:9 ASHIATO_API_TOKEN=label-embed-check \
+    ASHIATO_USER_ID=11111111-1111-1111-1111-111111111111 ASHIATO_DEVICE_ID=pc-label-embed-check
   if [[ -n "${LABEL_EMBED_EXPECTED_KEY:-}" ]]; then
     LABEL_EMBED_EXPECTED_KEY="$LABEL_EMBED_EXPECTED_KEY" ASHIATO_CONFIG_FROM_ENV=1 \
       ASHIATO_STATE_DIR="$work/official/ashiato/collector" \
-      LOCALAPPDATA="$work/official" "$binary" --config-from-env --scheduled ||
+      LOCALAPPDATA="$work/official" "$binary" --config-from-env update-check off ||
       die '正しい鍵の署名ファイルで PC の収集アプリを起こせない'
   else
     ASHIATO_CONFIG_FROM_ENV=1 ASHIATO_STATE_DIR="$work/official/ashiato/collector" \
-      LOCALAPPDATA="$work/official" "$binary" --config-from-env --scheduled ||
+      LOCALAPPDATA="$work/official" "$binary" --config-from-env update-check off ||
       die '正しい鍵の署名ファイルで PC の収集アプリを起こせない'
   fi
   "$root/tools/release/check-artifacts.sh" label-verify "$sig" "$public" "$server" "$collector" >/dev/null ||
@@ -156,11 +160,11 @@ check_embedded() {
   if [[ -n "${LABEL_EMBED_EXPECTED_KEY:-}" ]]; then
     label_check=(env "LABEL_EMBED_EXPECTED_KEY=$LABEL_EMBED_EXPECTED_KEY" \
       ASHIATO_CONFIG_FROM_ENV=1 ASHIATO_STATE_DIR="$work/official/ashiato/collector" \
-      LOCALAPPDATA="$work/official" "$binary" --config-from-env --scheduled)
+      LOCALAPPDATA="$work/official" "$binary" --config-from-env update-check off)
   else
     label_check=(env ASHIATO_CONFIG_FROM_ENV=1 \
       "ASHIATO_STATE_DIR=$work/official/ashiato/collector" "LOCALAPPDATA=$work/official" \
-      "$binary" --config-from-env --scheduled)
+      "$binary" --config-from-env update-check off)
   fi
   if "${label_check[@]}" >/dev/null 2>&1; then
     die '別の鍵で署名したファイルを通した'
