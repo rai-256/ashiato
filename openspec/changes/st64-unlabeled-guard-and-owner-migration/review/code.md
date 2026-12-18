@@ -458,3 +458,29 @@ PR #528 は draft で、head は `e4293fcb9`（いまの HEAD より 7 commit �
 - 結論: 不一致（5 件。R31・R32・R33・R35・R36）と隙間 1 件（R34）。手元の検証コマンドは `check-vulns.sh` と 13.1 のエミュレータの予行（2 回とも rc=1）を除いて rc=0。Task 16（Q9・D25）の判定・表・手順書は試験と検査で固定されている
 - 確かめた範囲: workspace の fmt・clippy・全体の試験（3986 passed）、Windows 向け clippy、検査と道具の self-test 26 本、actionlint 2 本、エミュレータの入れ直しの予行 2 回（どちらも rc=1）、署名の材料の python での再計算、複製で Task 16 の判定を 3 通り壊したこと、手順書の検査を 2 通り壊したこと、時計の遅れの一時の試験、PR #528 の CI の 3 つの赤のログ、`plan_fix.py pending`（`[]`）
 - 見ていない範囲: いまの HEAD での Windows の CI の job（install-windows・owner-migration-windows・collector-windows-runtime。HEAD は push されていない）。R31・R32 の原因。Q1〜Q8 の決定（今回は壊しておらず、前回の手 4 の結果に頼る）。15.1 の通知の見え方（実機）
+
+## security review（3332fb4..d7c604d）
+
+見た経路:
+- 収集アプリの API キーで届いた拒否（`/ingest`・`/heartbeat`・`/drops`・`/media/missing`。どれも既存の `authorize` の後）→ `rejected_item::track` → `core.rejected_item` に端末・出どころ・送った id・作られた時刻・理由・内容のハッシュだけ（本文・位置・URL は持たない）。書き出しは `export.rs:889` で Exclude（3）。控える値に NUL があると INSERT が落ち、束の全体が 500 になる（4。R37）
+- 削除（`deletion.rs`）は `core.rejected_item` に触れない（`grep rejected_item crates/server/src/deletion.rs` は 0 件）。控えは受け付けなかった記録の時刻と id だけで、消した記録の中身を戻す経路は無い（2）
+- 新しい HTTP の口は無い（差分の `+.*\.route(` は 0 件）。`last-received` は CLI だけ（`main.rs:45`）（2）
+- インストーラ `last-received` → 昇格（`main.rs:3877`）→ 設定から作った所有者の URL を子の環境変数で渡す（`main.rs:3918-3940`）→ `lib.rs run_last_received` が `net_guard::db_host_is_local` で loopback に限る → 標準出力だけ。ファイルとログには書かない（3）
+- 試験の鍵の環境変数（`ASHIATO_SETUP_TEST_LABEL_PUBKEY` / `ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY`）→ 両方の `label_keys.rs` の `#[cfg(ashiato_test_build)]` → 配る組み立てでは `None`（4。下の台本）
+- `build.rs` → `build-stamp/src/lib.rs:82-96 emit_label_public_keys` は、鍵が 0 個でも `ASHIATO_LABEL_PUBLIC_KEYS` を必ず出す。組み立てる側の環境にある同じ名前の変数は `option_env!` に入らない（2）
+- 署名ファイル → `update-check/src/lib.rs:36-152 verify_label_signature`（署名の行より後の行と、改行で終わらない行を断る。番号・4 つの SHA-256・組み込み鍵の指紋・Ed25519）（3）
+- PC の収集アプリの `update` → `select_label_signature_asset`（下書きを除き、配布元の URL の接頭辞に限る）→ 展開先へ書くだけ。確かめるのは新しい版の起動の守り（`update_apply.rs:189-219`）（2）
+- `label.yml` の move → `ASHIATO_LABEL_KEY` → `label.sh apply` が `plan` を走らせ直す（`check_label_key_commit` が番号の commit の `.pub` と照らす。`label.sh:42-57,222,368`）→ `umask 077` の一時の置き場に置き、EXIT で消す → `label-key.sh sign`。`set -x` は無い（3）
+- 依存: `ring 0.17`・`base64 0.22` は workspace で版を固定している。npm は `typescript-eslint` を上げたので、minimatch 11 が `@isaacs/nonrecursive-glob-match 1.1.0` を連れてくる。取得元は registry.npmjs.org で integrity 付き、dev 依存、install script は無い（2）
+安全の決め手: 配る組み立て（`ASHIATO_RELEASE=1`）は試験の鍵の環境変数を読まず、リポジトリの公開鍵だけを信じる —— 確かさ 4。いまの HEAD で `CARGO_TARGET_DIR=/tmp/st64-sec-target ASHIATO_RELEASE=1 scripts/quiet-run secrel -- cargo build --release -p ashiato-setup -p ashiato-collector-windows` を走らせた。できた実行ファイルの `grep -c -a TEST_LABEL_PUBKEY` は、`ashiato-setup` も `ashiato-collector-windows` も 0。試験の組み立て（同じ置き場で `cargo build -p …`）では、どちらも 1
+見ていない範囲: Windows の実機（CI の Windows の job。PC の収集アプリの起動の守りのうち `canonicalize` の段と、インストーラの守りを実地で）。インストーラが `current_exe` でなく同じ置き場の `ashiato-setup.exe` の SHA-256 を確かめる点（`main.rs:2725-2741`）は、名前を変えた組み立てを手で横に置いたときだけ外れる。事故として起きる経路は辿れていない。`content_hash` から内容を推し量れるか（id の無い項目だけ）
+
+## R37. 拒否の控えに書く値（`logical_source`・`device_id`）に NUL があると INSERT が落ち、`/ingest` の束全体が 500 になる。携帯の送信はその束で止まり続ける
+- 成果物: crates/server/src/rejected_item.rs / crates/server/src/lib.rs:1928-1948 / drops.rs:430 / media_missing.rs:268 / lib.rs:4302
+- 根拠:
+  - 一時の試験を `st64_rejected_tests.rs` に足して走らせ、走らせた後に `git checkout` で戻した（`set -a; . ./.env; set +a; scripts/quiet-run secrev -- cargo test -p ashiato-server zz_secreview -- --nocapture`）。束は `[正しい位置の記録, logical_source="unknown\u0000source" の記録]` で、`Bearer` の API キーを付けた。結果は `SECREVIEW status=500 Internal Server Error body=internal error`・`stored_events=1 rejected_rows=0`。悪い 1 件だけの束も `status=500`。`device_id="phone\u0000a"` で登録簿に無いソースの束も `status=500`（確かさ 4）
+  - 経路: 登録簿に無いソースは `unknown_source` で拒否する（恒久の理由ではない）→ `lib.rs:1945 rejected_item::track(…).map_err(internal_at)?` → `rejected_item.rs:128-157` の INSERT が NUL を含む text を bind する → PostgreSQL が断る → `?` で関数を抜け、束の残りを処理しないまま 500 を返す。ST64 より前は、同じ項目が 1 件ずつの拒否として返っていた（`track` の呼び出しはこの差分で足した）。`heartbeat`・`drops`・`media_missing` の `track` も同じ `?` の形（確かさ 3）
+  - 携帯の扱い: 5xx は一時的な失敗として、1 件も取り除かずに送り直す（`Sender.kt:645-646`）。そのため、同じ束を送るたびに 500 が返り、その項目より後ろの未送信が届かない（確かさ 2）
+  - ST64 が守ろうとしている「携帯に残った未送信がサーバへ届く」を、診断のための控えの書き込みが止める形になっている。項目の値は鍵を持つ収集アプリからしか来ないので、外の誰かが起こせるものではない
+- kind: technical
+- 提案: 控えは診断のためのものなので、`track` の失敗で要求を落とさない（ログに `op` と sqlstate だけ残して続ける）か、書く前に NUL を除くか形を確かめる。値に NUL を含む項目の試験を `st64_rejected_tests.rs` に足す
