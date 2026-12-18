@@ -1433,3 +1433,25 @@ spec の Requirement の文「木の中のファイルを指す symlink でも�
 見ていない範囲: 次のものは走らせていない。`start-collector.ps1` を本物の Sandbox で走らせること（code-verify 第 5 回の 8.1 に任せた）、本物の `claude -p` の席の stdout、harness2 側で `manifest.md` を PR 本文へ写す部分。前回の節の「既知の残り」3 つも、引き続き残っている。
 
 指摘なし
+
+## /code-review（ab25d0f..6bfcf9a）
+
+見た: Claude Code の組み込みの `/code-review`（3 件）。写しは scripts/code_review_record.py
+
+## R80. When the seat finishes, the phone's logs are never copied and the box is not cleaned up properly. The network-less box (`unshare … sleep infinity &`) and the emulator started through `box_run` stay in `up`'s process group. `tsukau.py env_down` first runs `kill_group(self.up)`, which TERMs and then KILLs that whole group before calling `down`. Fix: start the box (and the emulator inside it) with `setsid` so they sit outside up's group, or have down_android collect the logs without needing the box to still be alive.
+- 成果物: tools/tsukau/env-hook.sh:765
+- 根拠: A normal verify batch android run ends, and tsukau.py calls kill_group(up). The box's `sleep infinity` and the emulator both die. down_android then finds `box_mine_alive` false at line 913, so it skips `adb logcat -d` and `box_sweep`. evidence/phone-logs/logcat.txt is never written, and the evidence the design promises (D3) is missing on every run.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R81. down_pc can be killed before it ever stops the Sandbox. The `pcrun System collect-logs.ps1` call goes through pc.sh, whose wsb exec limit defaults to 900 s. tsukau.py gives `down` only `down_timeout_s` = 300 s, and subprocess.run then SIGKILLs the down bash. Fix: give the log copy in down a short limit (e.g. set `TSUKAU_TEST_PC_EXEC_LIMIT_S`/an exec limit around 60–120 s), or run `wsb stop` under its own budget whatever happens to the log copy.
+- 成果物: tools/tsukau/env-hook.sh:632
+- 根拠: Inside the Sandbox, the wsb exec for collect-logs stops responding. After 300 s tsukau.py kills down, so `wsb stop --id` never runs and the Sandbox keeps running. On the next verify batch, up_pc sees it and bails out with "別の Sandbox が動いている", so the PC seat stays unavailable until someone stops the Sandbox by hand.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R82. emu_stop_own now refuses to kill the emulator unless EMU_START is set. env-hook only writes `emu.start` after emu_wait_boot finishes (line 821), and that wait can last minutes. Fix: have the in-box script write `$EMU_START` next to `emu.pid` straight after emu_start, so down always has the start time.
+- 成果物: tools/emulator-start.sh:82
+- 根拠: up_android is killed during the boot wait (ready_timeout_s or TERM). emu.pid exists but emu.start does not, so down_android reads an empty EMU_START and `emu_stop_own` returns without signalling. The box is already dead, so box_sweep cannot help. An emulator that ignores the group TERM is no longer KILLed as it was before this change. It is only reported as `emulator-pid:` leftover, and the next run's `avd_running` check then refuses to start.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
