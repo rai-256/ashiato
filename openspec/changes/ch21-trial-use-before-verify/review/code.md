@@ -168,6 +168,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）
 - 判定: ADDRESSED（re-review 16 @21ceaff6098aeb33278bf67f03df81322d833e1d）
 - 判定: ADDRESSED（re-review 17 @06b20f611a08e3be590d449c61426e2f639ff152）
+- 判定: ADDRESSED（re-review 18 @37f5b6580581e61353ae32117f614c7ad3a79ed2）
 
 ## R5. Sandbox の外へ通す範囲の組み立ては、私用の範囲を含む広い範囲を落とさない
 - 成果物: tools/tsukau/env-hook.sh（net_rules）
@@ -651,6 +652,7 @@ final reviewer（`code-reviewer.md`。全 84 commit。自己試験 3 本と `che
 - 判定: ADDRESSED（re-review 12 @2cf3a6b0bc32d03fe3a84bac707bd2a62274969d）
 - 判定: ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）
 - 判定: ADDRESSED（re-review 17 @06b20f611a08e3be590d449c61426e2f639ff152）
+- 判定: ADDRESSED（re-review 18 @37f5b6580581e61353ae32117f614c7ad3a79ed2）
 
 ## R35. build-pc.sh に Task 1 の Minor が残る: (1) rsync が git の無視する追跡外のファイル（`.claude/settings.local.json` など。`.env` は除外済み）も `C:\dev\ashiato2-tsukau-build\src` に写す（:35。`--filter=':- .gitignore'` か `git ls-files` で絞る）、(2) `timeout` は WSL 側の cmd.exe しか殺さず、同時の 2 回を防ぐ錠も無い（:63）、(3) 環境変数の `RUSTFLAGS` が `.cargo/config.toml` の target の rustflags を上書きする（:59。いまは同じ値で害は無い）（Minor。T1 F1〜F3）
 - 成果物: tools/tsukau/build-pc.sh
@@ -1132,6 +1134,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 処置: fixed D40 —— tasks.md 14.1 の末尾の `検証:` 行から `/ `python3 scripts/evidence.py check … --story` rc=0` の 1 節だけを消し、72748da11 が足した重複の検証行と「絞った検証:」の注釈行は取り除いた（足した検証行は 1 本目の backtick が閉じておらず、evidence.py の declared() が 3 本のうち 1 本しか拾っていなかった）。いま 14.1 の検証は本物のエミュレータ・`--self-test`・premises の 3 本だけで（declared() で確認）、tasks.md に `evidence.py check … --story` を検証に置く行は無い。Story gate は merge gate が走らせ、D40 の「除く」と実体が一致する。
 - 判定: ADDRESSED（re-review 14 @72748da11dedb74f3323487875f9cacdbb251ec4）
 - 判定: NOT ADDRESSED（re-review 17 @06b20f611a08e3be590d449c61426e2f639ff152）: tasks.md:304 の 14.1 の旧い `検証:` 行に `python3 scripts/evidence.py check … --story` rc=0 が残っている。72748da11 は新しい検証行（:299）と注釈行（:300）を足しただけで旧行を消していない。D40（design.md:258）の「除く」と食い違う
+- 判定: ADDRESSED（re-review 18 @37f5b6580581e61353ae32117f614c7ad3a79ed2）
 
 ## R67. 本物のエミュレータを動かすたびに、呼び手の一時の置き場に残りが出る（Task 10 F7・Task 14 F3 が未処置）
 - 成果物: tools/tsukau/env-hook.sh（up_android の box_run、down_android）
@@ -1187,6 +1190,7 @@ T4 F7・T5 F2・T5 F3 は構成の好みの範囲なので書かない。T11 F2�
 - 処置: fixed 13.1 —— R70 の修正後に `tools/tsukau/env-hook.sh --self-test` を完走させ、90 checks が rc=0 で通ることを確認した。詳細は settle report に記録した。
 - 判定: ADDRESSED（re-review 15 @d9fb66605a26927d8cf0726d72d261102dab14db）
 - 判定: ADDRESSED（re-review 16 @21ceaff6098aeb33278bf67f03df81322d833e1d）
+- 判定: ADDRESSED（re-review 18 @37f5b6580581e61353ae32117f614c7ad3a79ed2）
 
 ## code-verify 第 4 回（2026-12-17〜18。HEAD 38ffa4974）
 
@@ -1303,6 +1307,7 @@ Task 15 の 4 つの Scenario（spec.md:319-337）は、試験（verify-batch.sh
   - main の取り込みで、PC の相手が依る製品（収集アプリ・`tools/release/`）が変わったときは 8.1 を走らせ直す。これを tasks か design の D 行に 1 行残す。
 - 処置: fixed 8.1 —— 原因（CH37 D8 で起こす側が切り離した収集のプロセスを起こし、結果を受け取ると rc=0 で終わる）はコードで確かめた（crates/collector-windows/src/main.rs の `launch_collector`）。`tools/tsukau/pc/start-collector.ps1` は、起こす側の終わりを最長 90 秒（起こす側の結果の待ち 70 秒より長い）待って rc=0 を「起動の結果を受け取った」として受け、5 秒後に `--collect` を引数に持つ `ashiato-collector-windows.exe`（`Get-CimInstance Win32_Process` の CommandLine）が生きていることを見る形にした（b80a119e5）。`scripts/verify-run 8.1` を b80a119e5 で走らせ PASS（rc=0・639 秒。evidence.jsonl に記録）。main の取り込みで PC の相手が依る製品が変わったら 8.1 を走らせ直すことを design の Risks に 1 行足した
 - 判定: ADDRESSED（re-review 17 @06b20f611a08e3be590d449c61426e2f639ff152）
+- 判定: ADDRESSED（re-review 18 @37f5b6580581e61353ae32117f614c7ad3a79ed2）
 
 ## code-verify の結論
 - 結論: 不一致（3 件。R73・R74・R75）。R75 は、完了の判定（Task 8 の本物の Sandbox）がいまの木で成り立たないことを示す。8.1 は HEAD で rc=1 で、原因は main の取り込みで入った CH37 の収集アプリの起動の形（12e79b9a2）。R73 は、spec の主張を狭めるか本人に返す前提の問題。R74 は Minor
@@ -1535,3 +1540,4 @@ spec の Requirement の文「木の中のファイルを指す symlink でも�
 - 根拠: openspec/changes/ch21-trial-use-before-verify/tasks.md:304（re-review 17 の New Breakage。Important）
 - kind: technical
 - 処置: fixed D40 —— R66 と同じ直し。14.1 の旧い `検証:` 行（:304）から `--story` の 1 節を消し、重複の検証行と注釈行を取り除いた。14.1 の declared() は 3 本（エミュレータ・自己試験・premises）で、`python3 scripts/evidence.py check … --story` は `[OK]`。
+- 判定: ADDRESSED（re-review 18 @37f5b6580581e61353ae32117f614c7ad3a79ed2）
