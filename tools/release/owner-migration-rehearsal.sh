@@ -245,6 +245,7 @@ check_pending_ids_delivered() {
   local outbox="$state_dir/outbox.jsonl"
   while IFS= read -r id; do
     if jq -e --arg id "$id" 'select(.id == $id)' "$outbox" >/dev/null 2>&1; then
+      report_delivery_failure "$work" "$state_dir"
       die "移行前の未送信 ID が outbox に残っている: $id"
     fi
   done <"$work/pending.ids"
@@ -254,9 +255,41 @@ check_pending_ids_delivered() {
   local url
   url="$(jq -r .DATABASE_OWNER_URL "$settings")"
   while IFS= read -r id; do
-    [[ "$("$psql" "$url" -Atc "SELECT count(*) FROM core.event WHERE id = '$id'")" == 1 ]] ||
+    [[ "$("$psql" "$url" -Atc "SELECT count(*) FROM core.event WHERE id = '$id'")" == 1 ]] || {
+      report_delivery_failure "$work" "$state_dir"
       die "控えた未送信 ID がサーバに届かない: $id"
+    }
   done <"$work/pending.ids"
+}
+
+# 未送信が届かなかったとき、なぜかを stderr に出す。収集アプリの出力（予行の記録）と collector.log は作業の置き場・
+# 状態の置き場にあり、作業の置き場は EXIT の trap が消すので、出さないと CI には NG の 1 行しか残らない
+# （ST64 の CI run 50227241224。理由が無いまま推測で直さない）。秘密は出さない（設定の値・トークンは記録に書かれない）
+report_delivery_failure() {
+  local work="$1" state_dir="$2" log="$1/rehearsal.log" from
+  {
+    echo '---- 診断: 未送信が届かない ----'
+    echo "-- 状態の置き場: $state_dir"
+    ls -la "$state_dir" 2>&1 || true
+    echo '-- 控えた未送信 ID'
+    cat "$work/pending.ids" 2>&1 || true
+    echo '-- outbox に残る行（id・logical_source・試行の欄だけ）'
+    jq -c '{id, logical_source, attempts, last_error, contract_version}' "$state_dir/outbox.jsonl" 2>&1 | head -n 40 || true
+    echo "-- outbox の行数: $(wc -l <"$state_dir/outbox.jsonl" 2>/dev/null || echo '?')"
+    for f in drops.jsonl outbox.enq.jsonl unsent-notice.json; do
+      [[ -f "$state_dir/$f" ]] || continue
+      echo "-- $f（末尾）"
+      tail -n 20 "$state_dir/$f" 2>&1 || true
+    done
+    echo '-- collector.log（末尾 120 行）'
+    tail -n 120 "$state_dir/collector.log" 2>&1 || true
+    echo '-- 予行の記録（新しい収集アプリを走らせた所から。末尾 120 行）'
+    from="$(grep -n '^receiver=started$' "$log" 2>/dev/null | tail -n 1 | cut -d: -f1)"
+    # 印より前はインストーラの出力（試験の合言葉を含みうる）なので出さない
+    if [[ -n "$from" ]]; then tail -n +"$from" "$log" | tail -n 120; else echo '（receiver=started の印が無い）'; fi
+    echo "-- サーバの healthz: $(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "${ASHIATO_BASE_URL:-http://127.0.0.1:18700}/healthz" 2>/dev/null || echo 失敗)"
+    echo '---- 診断ここまで ----'
+  } >&2
 }
 
 check_autostart() {
@@ -439,6 +472,22 @@ EOF
   fi
   grep -Fq '未送信を送り切らずに終了した' "$work/refused.stderr" ||
     die '無送信終了を拒否した理由が self-test に無い'
+
+  # 未送信が outbox に残ったとき、NG の 1 行だけでなく収集アプリの記録を理由として出す
+  mkdir -p "$work/stuck/state"
+  printf 'stuck-pending-id\n' >"$work/stuck/pending.ids"
+  printf '{"id":"stuck-pending-id","logical_source":"c02-window"}\n' >"$work/stuck/state/outbox.jsonl"
+  printf 'WARN send failed: stuck-reason-marker\n' >"$work/stuck/state/collector.log"
+  printf 'install secret-before-marker\nreceiver=started\ncollector stuck-run-marker\n' >"$work/stuck/rehearsal.log"
+  rm -f "$fakebin/jq"
+  if (REHEARSAL_FAKE=0 check_pending_ids_delivered "$work/stuck" "$work/stuck/state") 2>"$work/stuck.stderr"; then
+    die 'outbox に残った未送信を届いたとして扱った'
+  fi
+  grep -Fq 'stuck-reason-marker' "$work/stuck.stderr" && grep -Fq 'stuck-run-marker' "$work/stuck.stderr" ||
+    die '未送信が届かない理由（collector.log・予行の記録）を出していない'
+  if grep -Fq 'secret-before-marker' "$work/stuck.stderr"; then
+    die '新しい収集アプリを走らせる前の記録まで出している'
+  fi
 
 }
 
