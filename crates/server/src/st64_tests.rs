@@ -261,7 +261,7 @@ async fn st64_last_received_ten_minutes_one_second_not_caught_up() {
 
 // Scenario: 今より 1 分を越えて先に作られた位置の記録しか無ければ、判定できない
 #[tokio::test]
-async fn st64_last_received_future_created_cannot_judge() {
+async fn st64_last_received_only_future_created_cannot_judge() {
     let app = app().await;
     let u = uuid::Uuid::new_v4();
     location(&app, u, "phone-a", "2027-06-01T00:00:00Z").await;
@@ -276,6 +276,23 @@ async fn st64_last_received_future_created_cannot_judge() {
         status_for(&statuses(&app).await, v, "phone-a"),
         "判定できない"
     );
+}
+
+// Scenario: 時計の進む前の古い位置と、今より 1 分を越えて先に作られた位置の両方があれば、判定は まだ で、位置の行の今からの分は 先
+// 本人の携帯は時計が進む前の履歴を持つので、`判定できない` でなくこの形になる（review/code.md R44。手順書の §4 の 3）
+#[tokio::test]
+async fn st64_last_received_old_and_future_positions_not_caught_up_and_saki() {
+    let app = app().await;
+    let u = uuid::Uuid::new_v4();
+    location(&app, u, "phone-a", "2026-12-15T09:30:00Z").await;
+    location(&app, u, "phone-a", "2027-06-01T00:00:00Z").await;
+    assert_eq!(status_for(&statuses(&app).await, u, "phone-a"), "まだ");
+    let rows = report_for(&app, u).await;
+    let record = rows
+        .iter()
+        .find(|row| row["kind"] == "record" && row["logical_source"] == "c01-location")
+        .unwrap_or_else(|| panic!("位置の行が無い: {rows:?}"));
+    assert_eq!(record["minutes_ago"], "先");
 }
 
 // Scenario: 今より 1 分を越えて先に作られた位置の記録があっても、時計を直した後に届いた位置で追いついた

@@ -575,21 +575,25 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 根拠: `crates/installer/src/console.rs:478` の試験は `#[cfg(windows)]` の `windows_tests` の中にある。Linux の `cargo test` ではコンパイルもされない。Windows の CI で `ashiato-setup` の試験を走らせる step は `.github/workflows/ci.yml:701` の `cargo test -p ashiato-setup ch14_` だけで、名前の絞りで外れる。windows-gnu の clippy `--all-targets` はコンパイルするだけ。2 つ目の assert（cp932 を先に読むと `まだ` が化ける）は、cp932 の厳密な読みが 0xA0 を通すかどうかに依存する。実行されていないので、主張が正しいかは誰も見ていない。`main.rs:3954` の呼び出しを `decode_tail_output` にした変更そのものは、読んだ限り正しい（確かさ 4。コードを読んだだけ）
 - kind: technical
 - 提案: ci.yml:701 の絞りに `st64_last_received_line` を足す（下限の本数の検査も合わせる）か、`ch14_` と `st64_` の両方を走らせる。走らせて 2 つ目の assert が成り立たなければ、試験を直す
+- 処置: fixed 10.2
 
 ## R44. 時計が進む前の位置の履歴がある携帯は、`判定できない` でなく `まだ` になり、手順書にその出口が無い（Task 16・D25 の隙間）
 - 成果物: docs/owner-migration.md, tools/check-owner-migration-doc.sh, crates/server/src/lib.rs
 - 根拠: `crates/server/src/lib.rs:840-860`（`query_last_received_statuses`）は、1 分を越えて先の位置を除いた残りの最新で判定する。時計が進む前の古い位置が残っていればそれが使われ、`now - created > 10分` で `まだ` になる。`判定できない` になるのは、位置がすべて未来の端末だけ。本人の携帯には何か月分もの履歴があるので、現実に出るのは「判定は `まだ`、位置の行は `先`」の形。`docs/owner-migration.md` §4 の 3（ただの `まだ`）は「今からの分が 10 を越える」、つまり時計の遅れだけを扱う。§4 の 5 は `判定できない` のときだけで、`先` の説明もその段の中にしか無い。そのため本人は 2 の「待つ」に留まり、出口が無い（消す方へは導かないので、データは失わない）。深掘り Q9 は「`判定できない` が出る」前提で答えが組まれており、spec の手順書の Requirement（specs の 443 行あたり）も `判定できない` の段だけを求めている（確かさ 4。D25 の SQL と判定の式から導いた。試験は走らせていない）
 - kind: daily
 - 提案: §4 の 3 に「判定が `まだ` で、位置の行の今からの分が `先` なら、携帯の時計が進んでいる。消さずに時計を直し、強制停止して開き直してから `追いついた` まで待つ」を足し、`check-owner-migration-doc.sh` で確かめる。この組み合わせのサーバの試験（古い位置と先の位置が両方ある端末で `まだ` と `先` になる）を足す。spec の手順書の Requirement に 1 文足すのは、言い換えの範囲なら仮（design の D に反転条件を書く）でよい
+- 処置: fixed D28 仮
 
 ## R45. 守りの関数の doc コメントが R38 の後の順と逆で、R38 で生まれた D6 の例外が design・spec に書かれていない
 - 成果物: crates/collector-windows/src/main.rs, openspec/changes/st64-unlabeled-guard-and-owner-migration/design.md
 - 根拠: `crates/collector-windows/src/main.rs:92` の doc コメントは「設定の読み込み・引数の振り分け・定期起動の判定より前に」のまま。R38 の直しで、定期起動の判定が守りより前に来た。D6 の「どの起動の引数でも」「何も入っていない PC でも確かめる」には、R38 で次の例外ができた。一度も収集していない置き場の `--scheduled` は、守りより前に何もせず 0 で終わる。StoppedByUser のときは、守りより前に置き場へログを 1 行書く。spec の Requirement が挙げる引数に `--scheduled` は無いので直接は矛盾しない。ただし design D6 にも spec にも R38 の記述は無い（grep で 0 件）（確かさ 4）
 - kind: conflict
 - 提案: doc コメントを今の順に直す。design D6 に R38 の例外（一度も収集していない `--scheduled` は確かめずに静かに終わる）を 1 行、（仮）と反転条件つきで足す
+- 処置: fixed D29 仮
 
 ## R46. 小さな残り（予行の `icacls /remove:g`・Task 16 の Minor F1〜F3・`label-embed-check.sh` の `export`）
 - 成果物: tools/release/owner-migration-rehearsal.sh, tools/check-owner-migration-doc.sh, crates/server/src/st64_tests.rs, tools/release/label-embed-check.sh
 - 根拠: (1) `tools/release/owner-migration-rehearsal.sh:177-186`（`prepare_old_media_dir`）の `/remove:g '*S-1-5-32-544'` は、Administrators に明示的に付いた許可をすべて外す。コメントは「0.1.0 の状態の置き場は管理者に何も付けない」を前提にしているが、0.1.0 のインストーラの ACL は見ていない（試験だけの話。確かさ 2）。(2) Task 16 の reviewer の Minor（`.superpowers/sdd/st64-task-16/task-16-findings.md`）は残っている。F1: 試験が `core.event` へ直に INSERT する（⚠️ の確かめのとおり、届いた時刻を固定する理由はある）。F2: 手順書の検査が `判定できない` を含む最初の 1 行だけを見るので、段落を折り返すと正しい手順書でも落ちる。6e6c1fc02 の `時計が遅れ` の段の検査も同じ型。F3: 試験の名前 `…_future_created_cannot_judge` が新しい Scenario の意味と少しずれる。(3) `tools/release/label-embed-check.sh:144` は `ASHIATO_BASE_URL` などを `export` しており、`check_embedded` の後にも残る。今は後に処理が無いので害は無い（確かさ 3〜4）
 - kind: technical
 - 提案: (1) 外す前の ACL を控えて戻すか、付いていないことを確かめてから外す。(2) 検査は段落の単位（空行で区切った塊）で照らす。試験の名前を Scenario に合わせる。(3) `export` を関数の中の `local` か、サブシェルに閉じる
+- 処置: fixed 16.2

@@ -700,6 +700,11 @@ jobs:
         run: |
           n=$(cargo test -p ashiato-setup ch14_ -- --list | grep -c ": test$"); [ "$n" -ge 11 ] || { echo "ch14_ の試験が $n 本しかない"; exit 1; }; cargo test -p ashiato-setup ch14_
         shell: bash
+      # ST64: `last-received` の行の読み（review/code.md R41・R43）。cfg(windows) の試験なので Windows でしか走らない。下限は 1 本
+      - if: steps.reuse.outputs.cache-hit != 'true'
+        run: |
+          n=$(cargo test -p ashiato-setup st64_last_received_line -- --list | grep -c ": test$"); [ "$n" -ge 1 ] || { echo "st64_last_received_line の試験が $n 本しかない"; exit 1; }; cargo test -p ashiato-setup st64_last_received_line
+        shell: bash
       # Windows の runner では build.sh が native の target で組む（gnu の target は使わない）。手順は bash で走らせる
       - if: steps.reuse.outputs.cache-hit != 'true'
         run: tools/release/package.sh windows "$RUNNER_TEMP/package-windows"

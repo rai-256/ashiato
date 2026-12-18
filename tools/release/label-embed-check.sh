@@ -140,7 +140,8 @@ check_embedded() {
   cp "$sig" "$(dirname "$binary")/$(basename "$sig")" || die '署名ファイルを実行ファイルの横に置けない'
   # 起動の守りを通ったかは `update-check off` で見る（守りを通れば設定を 1 つ書いて 0 で終わり、通らなければ 1）。
   # 定期起動（--scheduled）は、一度も収集していない置き場では守りより前に何もせず終わるので使わない（review/code.md R38）
-  export ASHIATO_BASE_URL=http://127.0.0.1:9 ASHIATO_API_TOKEN=label-embed-check \
+  # `local -x` で、起こす子にだけ渡し、check_embedded を出たら消える（review/code.md R46 の (3)）
+  local -x ASHIATO_BASE_URL=http://127.0.0.1:9 ASHIATO_API_TOKEN=label-embed-check \
     ASHIATO_USER_ID=11111111-1111-1111-1111-111111111111 ASHIATO_DEVICE_ID=pc-label-embed-check
   if [[ -n "${LABEL_EMBED_EXPECTED_KEY:-}" ]]; then
     LABEL_EMBED_EXPECTED_KEY="$LABEL_EMBED_EXPECTED_KEY" ASHIATO_CONFIG_FROM_ENV=1 \
