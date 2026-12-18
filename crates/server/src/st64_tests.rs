@@ -259,7 +259,7 @@ async fn st64_last_received_ten_minutes_one_second_not_caught_up() {
     assert_eq!(status_for(&statuses(&app).await, v, "phone-a"), "まだ");
 }
 
-// Scenario: 位置の最も新しい記録の作られた時刻が今より 1 分を越えて先なら、判定できない
+// Scenario: 今より 1 分を越えて先に作られた位置の記録しか無ければ、判定できない
 #[tokio::test]
 async fn st64_last_received_future_created_cannot_judge() {
     let app = app().await;
@@ -269,13 +269,82 @@ async fn st64_last_received_future_created_cannot_judge() {
         status_for(&statuses(&app).await, u, "phone-a"),
         "判定できない"
     );
-    // 1 分までの進みは許す（数秒の時計のずれで判定できないにしない）
+    // 1 分 1 秒先（1 分を越えて先）
     let v = uuid::Uuid::new_v4();
-    location(&app, v, "phone-a", "2026-12-15T10:01:00Z").await;
+    location(&app, v, "phone-a", "2026-12-15T10:01:01Z").await;
     assert_eq!(
         status_for(&statuses(&app).await, v, "phone-a"),
+        "判定できない"
+    );
+}
+
+// Scenario: 今より 1 分を越えて先に作られた位置の記録があっても、時計を直した後に届いた位置で追いついた
+#[tokio::test]
+async fn st64_last_received_catches_up_after_clock_fixed() {
+    let app = app().await;
+    let u = uuid::Uuid::new_v4();
+    // 届いた時刻（`core.event.ingest_time`）は取り込みの後に書き換えられないので、
+    // 試験の中で値を固定して直に入れる（半年先の記録は 30 分前、直した後の位置は 2 分前）
+    for (created, received) in [
+        ("2027-06-01T00:00:00Z", "2026-12-15T09:30:00Z"),
+        ("2026-12-15T09:57:00Z", "2026-12-15T09:58:00Z"),
+    ] {
+        sqlx::query(
+            "INSERT INTO core.event
+               (id, user_id, logical_source, device_id, origin, event_time, tz_offset_min, tz_id,
+                schema_version, content_hash, raw, payload, ingest_time)
+             VALUES (gen_random_uuid(), $1, 'c01-location', 'phone-a', 'collected', $2::timestamptz,
+                     540, 'Asia/Tokyo', 1, md5($2 || $1::text), '{\"location\":true}', '{}'::jsonb,
+                     $3::timestamptz)",
+        )
+        .bind(u)
+        .bind(created)
+        .bind(received)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    }
+    assert_eq!(
+        status_for(&statuses(&app).await, u, "phone-a"),
         "追いついた"
     );
+}
+
+// Scenario: 作られた時刻が今より 1 分先までの位置の記録は、判定に使う
+#[tokio::test]
+async fn st64_last_received_one_minute_ahead_is_used() {
+    let app = app().await;
+    let u = uuid::Uuid::new_v4();
+    location(&app, u, "phone-a", "2026-12-15T10:01:00Z").await;
+    assert_eq!(
+        status_for(&statuses(&app).await, u, "phone-a"),
+        "追いついた"
+    );
+}
+
+// Scenario: 今より 1 分を越えて先に作られた記録の今からの分は、先と出す
+#[tokio::test]
+async fn st64_last_received_far_future_minutes_ago_is_saki() {
+    let app = app().await;
+    let u = uuid::Uuid::new_v4();
+    location(&app, u, "phone-a", "2026-12-15T10:01:01Z").await;
+    let rows = report_for(&app, u).await;
+    assert_eq!(
+        single(&rows, "record", Some("phone-a"))["minutes_ago"],
+        "先"
+    );
+}
+
+// Scenario: 作られた時刻が今より 1 分先までの記録の今からの分は、0 と出す
+#[tokio::test]
+async fn st64_last_received_within_one_minute_ahead_minutes_ago_is_zero() {
+    let app = app().await;
+    let u = uuid::Uuid::new_v4();
+    location(&app, u, "phone-a", "2026-12-15T10:00:30Z").await;
+    let rows = report_for(&app, u).await;
+    let minutes = &single(&rows, "record", Some("phone-a"))["minutes_ago"];
+    assert!(minutes.is_number());
+    assert_eq!(minutes, 0);
 }
 
 // Scenario: 位置の最も新しい記録が 10 分以内に作られていても、届いてから 10 分を越えていれば、まだ

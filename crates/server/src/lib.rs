@@ -703,6 +703,10 @@ type RejectedGroupRow = (
 type RejectedTotals =
     std::collections::HashMap<(uuid::Uuid, String), (i64, Option<chrono::DateTime<chrono::Utc>>)>;
 
+/// 作られた時刻が今よりこれを越えて先の記録は、端末の時計が進んでいた間のもの。
+/// 判定の 1 件から除き、表の今からの分は `先` と出す（D25。判定と表で同じ値）。
+const CLOCK_AHEAD_ALLOWANCE: chrono::Duration = chrono::Duration::minutes(1);
+
 async fn last_received_report_conn(
     conn: &mut sqlx::PgConnection,
     now: chrono::DateTime<chrono::Utc>,
@@ -717,7 +721,12 @@ async fn last_received_report_conn(
     .fetch_all(&mut *conn)
     .await?;
     for (user, device, source, received, created) in events {
-        let minutes = (now - created).num_minutes().max(0);
+        // 1 分を越えて先に作られた記録は、0 に丸めずに `先` と出す（D25。判定から除く記録と同じ線）。
+        let minutes = if created - now > CLOCK_AHEAD_ALLOWANCE {
+            serde_json::json!("先")
+        } else {
+            serde_json::json!((now - created).num_minutes().max(0))
+        };
         report.push(serde_json::json!({
             "kind":"record", "user_id":user, "device_id":device,
             "logical_source":source, "last_received_at":received,
@@ -836,10 +845,12 @@ async fn query_last_received_statuses(
                 "SELECT event_time, ingest_time FROM core.event
               WHERE user_id=$1 AND device_id=$2
                 AND logical_source IN ('c01-location','c01-location-fix')
+                AND event_time <= $3
               ORDER BY event_time DESC, ingest_time DESC LIMIT 1",
             )
             .bind(user)
             .bind(&device)
+            .bind(now + CLOCK_AHEAD_ALLOWANCE)
             .fetch_optional(&mut *conn)
             .await?;
         let status = if blocked.contains(&(user, device.clone())) {
@@ -854,11 +865,11 @@ async fn query_last_received_statuses(
     Ok(statuses)
 }
 
-/// 位置の最も新しい記録から判定する（D10 の 3・4 と D25（仮））。
+/// 位置の最も新しい記録から判定する（D10 の 3・4 と D25）。
 ///
 /// 秒まで比べる（分の切り捨てで 10 分 59 秒前まで `追いついた` にしない。review/code.md R1）。
-/// 端末が作った時刻が今より 1 分を越えて先なら、端末の時計が進んでいて時刻で判定できないので
-/// `判定できない`。その記録が届いた時刻も今から 10 分以内であることを求める（時計の進んだ端末が
+/// 作られた時刻が今より 1 分を越えて先の記録は、呼ぶ前に除いてある（`query_last_received_statuses`）。
+/// その記録が届いた時刻も今から 10 分以内であることを求める（時計の進んだ端末が
 /// 送るのをやめた後に `追いついた` を出し続けない。review/code.md R2）。
 pub(crate) fn last_received_position_status(
     now: chrono::DateTime<chrono::Utc>,
@@ -866,9 +877,7 @@ pub(crate) fn last_received_position_status(
     received: chrono::DateTime<chrono::Utc>,
 ) -> &'static str {
     let window = chrono::Duration::minutes(10);
-    if created - now > chrono::Duration::minutes(1) {
-        "判定できない"
-    } else if now - created <= window && now - received <= window {
+    if now - created <= window && now - received <= window {
         "追いついた"
     } else {
         "まだ"

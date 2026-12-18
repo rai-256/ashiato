@@ -40,6 +40,14 @@ check_doc() {
     die '断った記録が残る場合に入れ直さない記述が無い'
   grep -nF '原本の欠けの報告' "$file" | awk -F: -v p="$phone" '$1 >= p { found=1 } END { exit !found }' ||
     die '受け入れる欠けに原本の欠けの報告が無い'
+  # 判定できないときの段: アンインストールの行より前に、消さない・時計を直す・起動し直す・待つ（D25）
+  cannot="$(grep -nF '判定できない' "$file" | awk -F: -v p="$phone" '$1 >= p { print $1; exit }')" || true
+  [[ -n "$cannot" && $cannot -lt $erase ]] ||
+    die '携帯の段に、アンインストールより前の判定できないときの段が無い'
+  sed -n "${cannot}p" "$file" | grep -qE '消さ(ず|ない)' || die '判定できないときの段に、アプリを消さない旨が無い'
+  sed -n "${cannot}p" "$file" | grep -qF '時計' || die '判定できないときの段に、時計を直す旨が無い'
+  sed -n "${cannot}p" "$file" | grep -qE '開き直|起動し直' || die '判定できないときの段に、起動し直す旨が無い'
+  sed -n "${cannot}p" "$file" | grep -qF '待' || die '判定できないときの段に、待つ旨が無い'
 }
 
 self_test() {
@@ -52,6 +60,11 @@ self_test() {
   sed '/起動し直しの時刻より後/d' "$doc" >"$bad"
   if ( OWNER_MIGRATION_DOC="$bad" check_doc "$bad" ) >/dev/null 2>&1; then
     die '--self-test が不正な手順書を通した'
+  fi
+  bad="$work/bad-no-cannot-judge.md"
+  grep -vF '判定が `判定できない` なら' "$doc" >"$bad"
+  if ( OWNER_MIGRATION_DOC="$bad" check_doc "$bad" ) >/dev/null 2>&1; then
+    die '--self-test が判定できないときの段の無い手順書を通した'
   fi
   bad="$work/bad-before-server.md"
   awk '/^## 1\. / { print; print "1. `ashiato-setup.exe last-received` を実行し、出力を保存します。"; next } { print }' "$doc" >"$bad"
@@ -70,5 +83,6 @@ fi
 [[ $# == 0 ]] || { echo "使い方: $0 | --self-test" >&2; exit 2; }
 echo '== Scenario: 手順書は、サーバ・PC の収集アプリ・携帯の順で、携帯は追いついたことを見てから消す'
 echo '== Scenario: 手順書の携帯の段は、アプリを起動し直してから見て、断った記録が残っていれば入れ直さない'
+echo '== Scenario: 手順書の携帯の段は、判定できないときは消さずに、時計を直して起動し直してから待つ'
 check_doc "$doc"
 echo 'OK: owner-migration.md'
