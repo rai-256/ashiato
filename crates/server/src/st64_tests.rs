@@ -279,7 +279,7 @@ async fn st64_last_received_only_future_created_cannot_judge() {
 }
 
 // Scenario: 時計の進む前の古い位置と、今より 1 分を越えて先に作られた位置の両方があれば、判定は まだ で、位置の行の今からの分は 先
-// 本人の携帯は時計が進む前の履歴を持つので、`判定できない` でなくこの形になる（review/code.md R44。手順書の §4 の 3）
+// 本人の携帯は時計が進む前の履歴を持つので、`判定できない` でなくこの形になる（review/code.md R44。手順書の §4 の 4）
 #[tokio::test]
 async fn st64_last_received_old_and_future_positions_not_caught_up_and_saki() {
     let app = app().await;

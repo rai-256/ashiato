@@ -161,7 +161,7 @@ EOF
     sleep 1
   done
   seed_request "$work" "$log" '記録の取り込み' "${auth[@]}" -X POST "$base/ingest" --data-binary @"$records"
-  prepare_old_media_dir
+  prepare_old_media_dir "$work"
   for original in "$original_a" "$original_b"; do
     sha="$(sha256sum "$original" | awk '{print $1}')"
     seed_request "$work" "$log" '原本の受け取り' "${auth[@]}" -X PUT "$base/media/originals/$sha?user_id=$user&logical_source=c01-photo" --data-binary @"$original"
@@ -174,11 +174,13 @@ EOF
 # 本人の読み（RX）だけを持つので、作る間だけ管理者にその置き場自身への書きを足し、作った後に足す前の ACL へ戻す（media は
 # 継承でサーバの書きと本人の読みだけを持つ。0.1.0 のサーバが自分で作った場合と同じ ACL）。
 # 管理者の許可を名指しで外す（`/remove:g`）と、0.1.0 のインストーラが管理者に付けた許可があればそれまで外れるので、
-# 足す前の ACL を `/save` で控えて `/restore` で戻す（review/code.md R46 の (1)）
+# 足す前の ACL を `/save` で控えて `/restore` で戻す（review/code.md R46 の (1)）。
+# 控えは予行の作業の置き場（EXIT の trap が消す）に置くので、途中で die しても残らない（review/code.md R49 の (3)）
 prepare_old_media_dir() {
-  local state='C:/ProgramData/ashiato' media='C:/ProgramData/ashiato/media' acl
+  local work="$1" state='C:/ProgramData/ashiato' media='C:/ProgramData/ashiato/media' acl
   [[ -d "$media" ]] && return 0
-  acl="$(mktemp -d "${TMPDIR:-/tmp}/old-state-acl.XXXXXX")/acl"
+  mkdir -p "$work/old-state-acl"
+  acl="$work/old-state-acl/acl"
   MSYS2_ARG_CONV_EXCL='*' icacls.exe 'C:\ProgramData\ashiato' /save "$(native_path "$acl")" >/dev/null ||
     die '状態の置き場の ACL を控えられない'
   MSYS2_ARG_CONV_EXCL='*' icacls.exe 'C:\ProgramData\ashiato' /grant '*S-1-5-32-544:(F)' >/dev/null ||
@@ -187,7 +189,7 @@ prepare_old_media_dir() {
   mkdir "$media" && made=1
   MSYS2_ARG_CONV_EXCL='*' icacls.exe 'C:\ProgramData' /restore "$(native_path "$acl")" >/dev/null ||
     die '状態の置き場の ACL を、管理者の書きを足す前へ戻せない'
-  rm -rf "$(dirname "$acl")"
+  rm -rf "$work/old-state-acl"
   [[ "$made" == 1 && -d "$state/media" ]] || die '0.1.0 のサーバの原本の置き場を作れない'
 }
 
