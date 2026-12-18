@@ -1541,3 +1541,27 @@ spec の Requirement の文「木の中のファイルを指す symlink でも�
 - kind: technical
 - 処置: fixed D40 —— R66 と同じ直し。14.1 の旧い `検証:` 行（:304）から `--story` の 1 節を消し、重複の検証行と注釈行を取り除いた。14.1 の declared() は 3 本（エミュレータ・自己試験・premises）で、`python3 scripts/evidence.py check … --story` は `[OK]`。
 - 判定: ADDRESSED（re-review 18 @37f5b6580581e61353ae32117f614c7ad3a79ed2）
+
+## final review（ab25d0f..e75099e）
+
+申し送り（docs/handoff/CH21.md）は無い。final reviewer は R1〜R83 とその処置・判定、re-review 18 を読んでから、最終の木を何回かに分けて読んだ。全文を読んだのは tools/verify-prep.sh の CH21 の部分、tools/emulator-start.sh・ci.yml の差分、verify-batch.sh・env-hook.sh の本体、pc.sh、phone.sh、pc/*.ps1 の主なもの、docs/testing.md §4.7、docs/changes/CH21.md の差分。自己試験の本体の大半（verify-batch の test_scopes・test_seat、env-hook の :960–1905）・public-title.sh・probe.ps1 などは読んでおらず、これらには所見を出していない。HEAD で `public-title.sh --self-test`・`verify-batch.sh --self-test`・`env-hook.sh --self-test`・`tools/test-android-emulator.sh` を走らせ、どれも rc=0 だった（本物の Sandbox とエミュレータは使っていない）。Critical・Important は無し。先送りの項目の仕分け: Task 15 F1（`$HOME` の素の展開）は CH21 より前の行（ab25d0f の :50・:53）が同じ形なので、CH21 の部分だけを直しても効かない。F2（prep6 が `PREP_RC` を見ない）は同じ切の道を prep4・7・8・8b が見ているので、見た目だけの問題。⚠️ 15.2 は docs/changes/CH21.md に `verify-batch.on` があるので解けている。Task 16 は testing.md §4.7 にある。どれも merge を止めない。そのほか次の推奨がある。HEAD の CI はまだ緑を確かめていない（最後の CI は ecd9b072d。rust の job は 42.5 分で、上限は 60 分）。R81 の後に本物の Sandbox（8.1）を走らせ直していない。外からの TERM の道の余白は 15 秒で、harness2 の `GRACE_S` に依っている。
+
+## R84. PC の相手の片付けは、記録した PID の持ち主を確かめずに止める（R53 の直しが PC 側に及んでいない）
+- 成果物: tools/tsukau/env-hook.sh（:536-537 の `connect.pid`、:638 の `kill "$pid"`、:331-335 の `close_listeners`）
+- 根拠: socat・stack・箱・エミュレータは、R38(7)・R53・R58 で starttime か名前空間を照合するようになった。一方、`wsb connect` の PID（`connect.pid`）と `listeners.pids` は今も PID だけを信じて kill している。`wsb connect` は up の process group にいるので、tsukau.py の `kill_group(self.up)` で先に死ぬ。その数秒後に `down_pc` が同じ PID へ TERM を送る。PID が使い回されていれば、起こしていないプロセスを止める。確率は低い。直し方: `proc_start "$!" >"$STATE/connect.start"` を書き、socat と同じく `pid_is_ours connect "$pid"` を通ったときだけ kill する。listeners も同じ形にする（Minor）
+- kind: technical
+
+## R85. 席が KILL で終わった回に、携帯の箱（`sleep infinity`）が残っても「片付けに残りがある」に数えられない
+- 成果物: tools/tsukau/verify-batch.sh（:197-208 の `snap`）、tools/tsukau/env-hook.sh（:769）
+- 根拠: R80 の直しで、箱は `setsid` により up と別の session になった。tsukau.py が `env_down` に届く前に KILL されると、箱が残る。`snap` が数えるのは `wsb:`・`avd:`・`compose:` だけなので、箱は残りに出ない。エミュレータも一緒に残れば `avd:` で気付けるが、箱だけが残る回は気付けない。直し方: `snap` に `unshare … sleep infinity`（箱の印）を足す。または design の Risks に「KILL の道では箱が残りうる」と 1 行書く（Minor）
+- kind: technical
+
+## R86. tasks.md の Global Constraints（binding）が、最終の差分と合っていない
+- 成果物: openspec/changes/ch21-trial-use-before-verify/tasks.md（:7-8）
+- 根拠: 「触ってよいのは …」の一覧に、R59・R80・R82 で変えた `tools/emulator-start.sh` が無い。`.github/workflows/ci.yml` も「3 行」とあるが、R60 で `timeout-minutes` を足したので実際は 4 行である。R68 は proposal.md だけを直し、Global Constraints は直していない。後の席が、計画の外で共有部品を変えたと誤って読む。直し方: 一覧に `tools/emulator-start.sh`（design D39。所有の印と `EMU_RECORD`・`EMU_OWN_SESSION`）を足し、ci.yml の行に上限の 1 行を足す（Minor）
+- kind: technical
+
+## R87. ホームから置き場までの途中に正当な symlink があると、スイッチが黙って切になる。そのことが文書に無い
+- 成果物: docs/testing.md（§4.7 の「入れ方」）、tools/verify-prep.sh（:165-171）
+- 根拠: 判定は `realpath -e` の結果が `$(realpath -e $HOME)/.local/state/ashiato2/tsukau/verify-batch.on` と一致することを求める。dotfiles の管理などで `~/.local` や `~/.local/state` が symlink だと一致しない。本人が `touch` しても「スイッチが切ってある」の段落になる。安全側に倒れているので守りは崩れないが、本人が入れたつもりで席が回らない。直し方: §4.7 の括弧に「置き場の途中のフォルダが symlink でも切」と 1 句足す（Minor）
+- kind: technical
