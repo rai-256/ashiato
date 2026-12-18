@@ -583,12 +583,15 @@ start_service() { sc.exe start "$1" >/dev/null 2>&1 || true; }
 
 # Sender は完全な組の確定後にだけ呼ばれるため、状態の検査前に本番の
 # バックアップ経路を通して実際の送信まで進める（試験 zip のみが読む差し込み）。
+# CI の runner の C: は空きが余白（20 GiB）に足りないことがあり、実測すると組が no_space で取れない。
+# backup-install.sh の ROOMY_DRIVE と同じく、200 GiB のドライブに 100 GiB 空いているとみなす
+# （空きの守りそのものは単体の試験 st30_keep_・st30_place_ が見る）。
 take_a_full_set() {
   local expected_url="$1" before sets="$STATE/backups/sets" manifest deadline
   before="$(find "$sets" -mindepth 2 -maxdepth 2 -name manifest.json ! -path '*.part/*' 2>/dev/null | LC_ALL=C sort)"
   MSYS2_ARG_CONV_EXCL='*' reg.exe add \
     'HKLM\SYSTEM\CurrentControlSet\Services\ashiato-server' /v Environment \
-    /t REG_MULTI_SZ /d 'ASHIATO_SERVER_TEST_BACKUP_NOW=1' /f >/dev/null ||
+    /t REG_MULTI_SZ /d 'ASHIATO_SERVER_TEST_BACKUP_NOW=1\0ASHIATO_SERVER_TEST_BACKUP_SPACE=214748364800:107374182400' /f >/dev/null ||
     die 'サーバのバックアップ時刻の差し込みを置けない'
   stop_service ashiato-server
   start_service ashiato-server
