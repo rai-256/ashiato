@@ -64,6 +64,11 @@ EOF
   expect_fail judge_overwrite_refused 0 'Success'
   expect_fail judge_overwrite_refused 1 'Failure [INSTALL_FAILED_VERSION_DOWNGRADE]'
   expect_fail judge_overwrite_refused 1 'Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]'
+  # 送りの合間（5 分ごとの送りの間の 90 秒・4 分）を送り切りと取り違えない（review/code.md R36）
+  expect_fail judge_drained 300 90 "$(drain_idle_seconds)"
+  expect_fail judge_drained 300 240 "$(drain_idle_seconds)"
+  expect_pass judge_drained 400 360 "$(drain_idle_seconds)"
+  expect_fail judge_drained 90 400 "$(drain_idle_seconds)"
   expect_pass judge_after_reinstall 0 2 2
   expect_fail judge_after_reinstall 1 2 2
   expect_fail judge_after_reinstall 0 2 3
@@ -247,17 +252,31 @@ hold_position() {
 
 # 入れ直した直後の携帯は、アプリの利用を最大 30 日ぶん読み直して 200 件ずつ送る（P12）。位置の記録はその後ろに並ぶので、
 # 件数が増えなくなる（送り切った）まで待ってから間隔を測る。止まっている間の位置は流し続ける
+# 携帯は 5 分ごとに束をまとめて送るので、送りの合間（5 分）は読み直しが残っていても届かない。読み直す記録が
+# 送りの 1 周期を越えて届かないことで送り切ったとみなす（90 秒では送りの合間を送り切りと取り違え、位置がアプリの
+# 利用の後ろに詰まったまま測りの窓が始まった。review/code.md R36）
+drain_idle_seconds() { printf '%s\n' "${ASHIATO_ST64_DRAIN_IDLE_SECONDS:-360}"; }
 wait_drained() {
-  local lon="$1" lat="$2" idle waited=0
+  local lon="$1" lat="$2" idle waited=0 need
+  need="$(drain_idle_seconds)"
   while (( waited < 2400 )); do
     hold_position 30 "$lon" "$lat"
     waited=$((waited + 30))
-    # 読み直す記録（写真類・アプリの利用）が最後に届いてからの秒数。90 秒届かなければ送り切ったとみなす
+    # 読み直す記録（写真類・アプリの利用）が最後に届いてからの秒数
     idle="$(sql "SELECT coalesce(round(extract(epoch FROM now() - max(ingest_time))), -1) FROM core.event
                   WHERE logical_source IN ($media_sources,$usage_sources)")"
-    (( waited >= 120 && idle >= 90 )) && return 0
+    if judge_drained "$waited" "$idle" "$need"; then
+      echo "== 送り切った: $(date -u +%H:%M:%SZ)（読み直した記録が ${idle} 秒届いていない。待った ${waited} 秒）"
+      return 0
+    fi
   done
   die '40 分待っても、読み直した記録を送り切らない'
+}
+
+# 送り切ったか（純粋。--self-test が送りの合間を送り切りと取り違えないことを見る。review/code.md R36）
+judge_drained() {
+  local waited="$1" idle="$2" need="$3"
+  (( waited >= 120 && idle >= need ))
 }
 
 rehearse() {

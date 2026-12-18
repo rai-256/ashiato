@@ -22,8 +22,10 @@ use_test_label_key_for() {
   [[ "$(basename "$archive")" != *-dev.* ]] || return 0
   key="$(test_label_key_file "$archive")" || return 1
   command -v openssl >/dev/null || { echo 'openssl が無い' >&2; return 1; }
-  encoded="$(openssl pkey -pubin -in "$key" -outform DER 2>/dev/null | tail -c 32 | base64 -w0)" || return 1
-  [[ -n "$encoded" ]] || { echo "試験の公開鍵を読めない: $key" >&2; return 1; }
+  # 16 進で渡す。base64 は `+/8p…` のような鍵で、Git Bash が道とみなして書き換えてから Windows の実行ファイルへ
+  # 渡すので、鍵によって届かない（CI の install-windows が「鍵を信じられない」で落ちた。review/code.md R31）
+  encoded="$(openssl pkey -pubin -in "$key" -outform DER 2>/dev/null | tail -c 32 | od -An -v -tx1 | tr -d ' \n')" || return 1
+  [[ "$encoded" =~ ^[0-9a-f]{64}$ ]] || { echo "試験の公開鍵を読めない: $key" >&2; return 1; }
   export ASHIATO_SETUP_TEST_LABEL_PUBKEY="$encoded"
   export ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY="$encoded"
 }
@@ -48,7 +50,7 @@ place_test_label_signature() {
 }
 
 test_label_env_self_test() {
-  local here work script
+  local here work script raw
   here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   work="$(mktemp -d "${TMPDIR:-/tmp}/test-label-env.XXXXXX")"
   trap "rm -rf '$work'" EXIT
@@ -81,6 +83,15 @@ test_label_env_self_test() {
     grep -q 'place_test_label_signature ' "$here/$script" ||
       { echo "NG: $script が試験の zip の署名ファイルを写さない" >&2; return 1; }
   done
+  echo "== 試験の公開鍵は 16 進で渡す（Git Bash が道として書き換える base64 を渡さない。review/code.md R31）"
+  "$here/label-key.sh" test "$work/key" >/dev/null || { echo 'NG: 試験の鍵を作れない' >&2; return 1; }
+  cp "$work/key/label-test-key.pub" "$work/package-windows-test-new.label-test-key.pub"
+  ( unset ASHIATO_SETUP_TEST_LABEL_PUBKEY ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY
+    use_test_label_key_for "$work/package-windows-test-new/ashiato-server-0.0.3-windows-x86_64.zip" || exit 1
+    raw="$(openssl pkey -pubin -in "$work/key/label-test-key.pub" -outform DER | tail -c 32 | od -An -v -tx1 | tr -d ' \n')"
+    [[ "$ASHIATO_SETUP_TEST_LABEL_PUBKEY" =~ ^[0-9a-f]{64}$ && "$ASHIATO_SETUP_TEST_LABEL_PUBKEY" == "$raw" &&
+      "$ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY" == "$raw" ]] ) ||
+    { echo 'NG: 試験の公開鍵を 16 進の生の 32 バイトで渡していない' >&2; return 1; }
   echo 'OK: 試験の zip の署名ファイル'
 }
 

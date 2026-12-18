@@ -354,6 +354,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 成果物: .superpowers/sdd/st64-settle/report.md
 - 根拠: .superpowers/sdd/st64-settle/report.md:1（re-review 4 の New Breakage。Minor）
 - kind: technical
+- 処置: rejected: 成果物の `.superpowers/sdd/st64-settle/report.md` は commit で直せるファイルではない —— `.gitignore:52` の `/.superpowers/sdd/` で追跡の外にあり（`git check-ignore -v .superpowers/sdd/st64-settle/report.md` が `.gitignore:52` を返す）、グラフが disk から読んで re-reviewer に渡し、`finish` が片付けで消す作業ファイル。追跡させると、片付けの削除が未 commit のまま残って merge gate が main に追従できず止まる（commit `701f4e441` が同じ理由で ST64 の作業報告を追跡から外した）。指摘の中身（報告が見出し 1 行で、試験の名前も出力も無い）は、この回の report.md の「settle（re-review 4 の後…）」の節で R30〜R42 ごとに、変えたもの・走らせた試験の名前・出力（`cargo test` の本数と rc・self-test の rc・変異で落ちたこと・`verify-run 13.1`／`14.1` の PASS と全文のログの場所）を書いて満たした
 
 # ST64 code-verify（2 回目。HEAD 95ff34120。2026-12-18。Task 16（深掘り Q9・D25）の後）
 
@@ -412,18 +413,21 @@ PR #528 は draft で、head は `e4293fcb9`（いまの HEAD より 7 commit �
 - 根拠: PR #528 の checks → `install-windows fail`（run 50074181082・job 154408774744、head e4293fcb9）。ログの要点は次の 3 行: `== Scenario: 中断した更新が残っていても、再開より前に止まる` の直後に `正式版 0.0.3 は入りませんでした。ラベルを一度も付けていない組み立ては、正式版の上に入れません。理由: 合わない（ashiato-setup.exe: 署名ファイルの鍵を信じられない）`、続いて `NG: 中断した更新の印が残っていない`、`Process completed with exit code 1`。この段（`label-guard-install.sh:242-248`）は、試験の署名ファイルを置き、`use_test_label_key_for "$test_zip"` を呼んでから、`ASHIATO_SETUP_TEST_CRASH_AT=migrating` で install を走らせる。中断させるはずのその install が、守りで断られている。`&& die … || true` なので rc≠0 はそのまま通り、次の印の確かめで落ちる。手元の `label-guard-install.sh --self-test` は rc=0 で、この食い違いを再現しない。e4293fcb9 から HEAD までに、この台本も `crates/installer` も変わっていない（手 5）。原因（鍵が渡らないのか、署名ファイルと鍵の組が違うのか）は、Windows で走らせていないので確かめていない
 - kind: technical
 - 提案: 段 10 の前に、渡した `ASHIATO_SETUP_TEST_LABEL_PUBKEY` と署名ファイルの鍵が同じかを台本で確かめて出す。中断させる install が守りで断られたら、印の確かめより前に「守りで断られた」と落とす。`--self-test` に、鍵の組が違うと段 10 が落ちる場合を足す。CI の `install-windows` が緑になるまで、5.1・6.2 は終わっていない
+- 処置: fixed 6.2
 
 ## R32. 12.1 は `[x]` だが、CI `owner-migration-windows` が赤い。0.1.0 のサーバへ原本を積む段で 503 `storage_unavailable`
 - 成果物: tools/release/owner-migration-rehearsal.sh / .github/workflows/ci.yml
 - 根拠: PR #528 の checks → `owner-migration-windows fail`（job 154408774728）。ログでは `OK: 署名ファイルの無い組み立てを拒否した` の後に `NG: 原本の受け取り が HTTP 503 を返した: {"error":"storage_unavailable"}` が出ている。この要求は `owner-migration-rehearsal.sh:166` の `seed_request … '原本の受け取り' … -X PUT "$base/media/originals/$sha?…"`。この要求は `seed_server`（137 行〜）の中にあり、263 行で 0.1.0 のサーバを入れた（`run_setup "$old_server_dir/ashiato-setup.exe"`）直後に呼ばれる。ログの NG より前に出ている `OK: 記録・原本・未送信を保持した`（15:03:02）は、同じ step で先に走る `--self-test`（ci.yml 827 行。偽の HTTP。`REHEARSAL_FAKE`）の出力で、実地の出力ではない。実地では原本を積めずに止まったので、予行の本体の Scenario「0.1.0 のサーバと PC の収集アプリから移しても、記録と原本と未送信を失わない」は観測されていない。台本は e4293fcb9 から変わっていない（手 5）
 - kind: technical
 - 提案: 0.1.0 のサーバに原本の置き場を設定してから積む（0.1.0 のインストーラが原本の置き場を作るかを、`de49710d1` の木で確かめる）。予行の `--self-test` に、原本の受け取りが 503 を返したら理由を出して落ちる場合を足す。CI の job が緑になるまで、12.1 は終わっていない
+- 処置: fixed 12.1
 
 ## R33. 13.1 の台本に DB の合言葉の形の文字列が字面で書かれ、`check-db-secret.sh` が落ちる（CI `chain` の赤。14.1 の検査 7 本の外）
 - 成果物: tools/android-st64-reinstall.sh / openspec/changes/st64-unlabeled-guard-and-owner-migration/tasks.md
 - 根拠: いまの HEAD で `bash -c 'set -a; . ./.env; set +a; ./tools/check-db-secret.sh'` → `NG tools/android-st64-reinstall.sh:104`・`error: DB の合言葉が字面で書かれている`、rc=1。CI の `chain`（job 154377345414）も同じ行で落ちている。当たっているのは 104 行の `local unsigned=… password=st64-rehearsal`。使い捨ての keystore の合言葉で DB の合言葉ではないが、検査の型に当たる。14.1 の検証の検査 7 本（`check-offsite`〜`check-migrations`）に `check-db-secret.sh` は入っておらず、tasks の検証では見えない
 - kind: technical
 - 提案: keystore の合言葉を、検査の型に当たらない書き方にする（例: 実行のたびに `openssl rand` で作る）か、検査の許しの一覧に理由つきで足す。14.1 の検査に `check-db-secret.sh` を加える
+- 処置: fixed 13.1
 
 ## R34. 時計の遅れた携帯は送り続けていても `まだ` のままで、手順書の携帯の段にその出口が無い
 - 成果物: crates/server/src/lib.rs:874-886 / docs/owner-migration.md §4
@@ -436,12 +440,14 @@ PR #528 は draft で、head は `e4293fcb9`（いまの HEAD より 7 commit �
   - Q9 が問題にした「待ち続けるか、判定なしで消すか」と同じ形の行き止まりになる。ただし手順書は消せとは書いていないので、観測できたのは行き止まりまで
 - kind: technical
 - 提案: 手順書 §4 に段を足す: ただの `まだ` が続き、表の位置の行の届いた時刻は新しいのに今からの分が 10 を越えるときは、携帯の時計の遅れを疑う。時計を直し、起動し直して待つ。`判定できない` の段には、位置の記録が無いときの原因（位置の権限が無い・位置の収集が止まっている）を足す。どちらも `check-owner-migration-doc.sh` で確かめる
+- 処置: fixed 16.2
 
 ## R35. `check-vulns.sh` が `npm vite 7.3.7` の新しい勧告で落ちる（1.1 の検証。main も同じ版）
 - 成果物: web/package-lock.json / tools/check-vulns.sh
 - 根拠: `tools/check-vulns.sh` → `npm vite 7.3.7 GHSA-p4f5-76q4-ffq7 aliases=CVE-2026-140097,GHSA-p4f5-76q4-ffq7 severity=9.1`、rc=1。`git show origin/main:web/package-lock.json` の `node_modules/vite` も `7.3.7` で、ST64 は vite を変えていない（merge-base から HEAD への `web/package.json` の差分は `typescript-eslint` だけ）。CI の `vulns` は e4293fcb9 で pass しているので、勧告はその後に出たとみられる（推測）。HEAD を push すると `vulns` が赤になる見込み
 - kind: daily
 - 提案: AGENTS.md の「依存の脆弱性」のとおり、互換の範囲で vite を上げてロックを更新する。上げられなければ、例外の表に `上げる予定:` か `届かない:` と、90 日以内の期限を書く。main でも同じなので、別の change で直して取り込んでもよい
+- 処置: fixed D27 仮
 
 ## R36. 13.1 のエミュレータの予行が、いまの HEAD で 2 回とも rc=1（`debug 鍵の携帯が追いついていない` / `位置の記録が 0 件しか無く、間隔を測れない`）
 - 成果物: tools/android-st64-reinstall.sh / openspec/changes/st64-unlabeled-guard-and-owner-migration/evidence.jsonl
@@ -453,6 +459,7 @@ PR #528 は draft で、head は `e4293fcb9`（いまの HEAD より 7 commit �
   - 変わっていないもの: この台本は e4293fcb9 から変わっていない（`git diff --stat e4293fcb9 HEAD -- tools` に出ない）。それを走らせる CI の `android-instrumented`（ci.yml 545 行）は、e4293fcb9 の run 50074181082 で success。前回の証跡（`evidence.jsonl` の 13.1、head `ec8d03f89`、2026-12-17）も通っている。2 回目の失敗の箇所（`measure_intervals` の SQL の件数）は `last-received` を通らないので、Task 16 の差分が原因とは見ていない
 - kind: technical
 - 提案: 原因を切り分けてから直す（`wait_drained` を抜けた時刻と、位置の `kind=send` の時刻をログに出す）。読み直しの送りが続くことが原因なら、「送り切った」を件数が増えなくなったことで決め、間隔の測りの窓はその後から取る。13.1 の証跡は、いまの HEAD で取り直す
+- 処置: fixed 13.1
 
 ## code-verify の結論
 - 結論: 不一致（5 件。R31・R32・R33・R35・R36）と隙間 1 件（R34）。手元の検証コマンドは `check-vulns.sh` と 13.1 のエミュレータの予行（2 回とも rc=1）を除いて rc=0。Task 16（Q9・D25）の判定・表・手順書は試験と検査で固定されている
@@ -484,6 +491,7 @@ PR #528 は draft で、head は `e4293fcb9`（いまの HEAD より 7 commit �
   - ST64 が守ろうとしている「携帯に残った未送信がサーバへ届く」を、診断のための控えの書き込みが止める形になっている。項目の値は鍵を持つ収集アプリからしか来ないので、外の誰かが起こせるものではない
 - kind: technical
 - 提案: 控えは診断のためのものなので、`track` の失敗で要求を落とさない（ログに `op` と sqlstate だけ残して続ける）か、書く前に NUL を除くか形を確かめる。値に NUL を含む項目の試験を `st64_rejected_tests.rs` に足す
+- 処置: fixed 10.1
 
 ## /code-review（3332fb4..f27f756）
 
@@ -494,27 +502,32 @@ PR #528 は draft で、head は `e4293fcb9`（いまの HEAD より 7 commit �
 - 根拠: Official build, task-scheduler `--scheduled` launch on a PC that never collected and has no `.sig` (or an unreadable startup script returns an I/O error). Before: `NeverCollected`, exit 0 with no output. Now: an error with no log file (if the read failed), or `unlabeled_build` plus `report_not_started` plus exit 1 on every scheduled tick.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 7.1
 
 ## R39. An interrupted update can no longer be finished or rolled back unless the signature file is found. `install()` now calls `verify_install_label` before the `update_stage_path(layout).exists()` branch, which runs `finish_update` or `rollback`. Fix: run the resume/rollback branch first and verify only before steps that replace the executables, or skip the check when only resuming.
 - 成果物: crates/installer/src/main.rs:2768
 - 根拠: A release-to-release update stops halfway (the stage file exists). The user runs `ashiato-setup.exe` again from a folder with no `ashiato-label-<ver>-build.sig` and none in Downloads. Setup refuses with "正式版 … は入りませんでした" and the half-applied update is neither finished nor rolled back.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: rejected: 守りを中断した更新の再開より前に掛けるのは、合意した正典の決定そのもの。spec（specs/distribution/spec.md:105）は「何かを書く前（サービスを止める・プログラムを置く・中断した更新を再開する前）に…確かめる」と書き、Scenario「中断した更新が残っていても、再開より前に止まる」（同 spec.md:167）と design の D5 の表（design.md:80「中断した更新の再開も新しい実行ファイルを置くので、再開より前に確かめる」）が同じことを固定している。`install()` の 2768 行で `verify_install_label` を `update_stage_path(layout).exists()` の枝より前に呼ぶのはその実装で、`tools/release/label-guard-install.sh` の段 10 が実地で見ている。再開できないまま残るわけでもない: 断る文言は署名ファイルの名前を挙げ「配布元から zip と一緒に … を落としてください」と出口を示す（crates/installer/src/main.rs の `find_verified_label`）ので、同じ番号の署名ファイルを横かダウンロードに置けば再開・戻しが進む。署名ファイルが無くても前の版へ戻すだけなら `ashiato-setup.exe rollback` は守りを掛けない（D5 の表の rollback の行。`label-guard-install.sh` の段 12「戻しは、署名ファイルが無くても止めない」）
 
 ## R40. After a first install, the program folder has no signature file. `verify_install_label` returns `None` when no install markers exist, so `install_label_after_success` copies nothing. A later rerun or `repair` that uses `C:\Program Files\ashiato\ashiato-setup.exe` is then refused by the label guard, even for a properly labeled release. The CI scripts hide this by copying the test `.sig` into `$PROGRAM` by hand (`update-check-install.sh`). Fix: on a fresh install, if a matching `.sig` is next to setup or in Downloads, verify it and copy it to `program_dir` anyway.
 - 成果物: crates/installer/src/main.rs:3166
 - 根拠: The owner installs a labeled 0.2.5 on a clean PC, then later runs `ashiato-setup.exe repair` from the program folder after Downloads was cleaned. The guard finds no `.sig` and refuses with "正式版 0.2.5 は入りませんでした…署名ファイルが無い", so the repair is blocked.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 6.1
 
 ## R41. On a Japanese Windows PC, `ashiato-setup last-received` prints garbled text. The server writes UTF-8 JSON containing Japanese values (`追いついた`, `まだ（断った記録が残っている）`, `判定できない`, `先`, `判定に入れない控え`). The installer decodes it with `console::decode_child_output`, which reads strictly in the console code page (cp932) first and tries UTF-8 only if that fails. Fix: use `console::decode_tail_output`, which tries UTF-8 first for Rust children, or pass the bytes through unchanged.
 - 成果物: crates/installer/src/main.rs:3940
 - 根拠: Japanese Windows (code page 932) runs `ashiato-setup.exe last-received`. The UTF-8 bytes of `追いついた` happen to decode strictly as cp932, so the status shows as mojibake. The owner following the migration guide cannot read `追いついた` or `まだ`.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 10.2
 
 ## R42. An ingest item can stay in the rejection table forever and hold its device at `まだ（断った記録が残っている）`. This happens when an earlier rejection had a non-permanent reason and a later one has a permanent reason. `track_in_tx` returns early for permanent ingest reasons (`should_record_for_endpoint` is false), so the existing row is neither updated nor deleted. The phone discards the item on the permanent rejection and never resends it. Fix: for ingest with a permanent reason, DELETE the row for that content key instead of returning early.
 - 成果物: crates/server/src/rejected_item.rs:689
 - 根拠: An item is first rejected with `unknown_field` or a place-state error, which records a row. After a server update, its retry is rejected with `id_reused` or `invalid_raw`. The phone drops it, the row remains, and `last-received` never reaches `追いついた` for that device.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 10.1

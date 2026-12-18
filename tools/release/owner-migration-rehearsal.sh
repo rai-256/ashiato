@@ -161,10 +161,28 @@ EOF
     sleep 1
   done
   seed_request "$work" "$log" '記録の取り込み' "${auth[@]}" -X POST "$base/ingest" --data-binary @"$records"
+  prepare_old_media_dir
   for original in "$original_a" "$original_b"; do
     sha="$(sha256sum "$original" | awk '{print $1}')"
     seed_request "$work" "$log" '原本の受け取り' "${auth[@]}" -X PUT "$base/media/originals/$sha?user_id=$user&logical_source=c01-photo" --data-binary @"$original"
   done
+}
+
+# 0.1.0（de49710d1）のサーバは原本の置き場（状態の置き場の下の media）そのものを作らず、0.1.0 のインストーラも
+# 作らない。置き場が無いと原本の受け取りは 503 storage_unavailable になる（CI run 50074181082。review/code.md R32）。
+# 原本を持つ本人の PC と同じ形にするため、積む前に置き場を作る。状態の置き場は継承を切ってサーバの書き（M）と
+# 本人の読み（RX）だけを持つので、作る間だけ管理者にその置き場自身への書きを足し、作った後に外す（media は
+# 継承でサーバの書きと本人の読みだけを持つ。0.1.0 のサーバが自分で作った場合と同じ ACL）
+prepare_old_media_dir() {
+  local state='C:/ProgramData/ashiato' media='C:/ProgramData/ashiato/media'
+  [[ -d "$media" ]] && return 0
+  MSYS2_ARG_CONV_EXCL='*' icacls.exe 'C:\ProgramData\ashiato' /grant '*S-1-5-32-544:(F)' >/dev/null ||
+    die '原本の置き場を作るために、状態の置き場へ管理者の書きを足せない'
+  local made=0
+  mkdir "$media" && made=1
+  MSYS2_ARG_CONV_EXCL='*' icacls.exe 'C:\ProgramData\ashiato' /remove:g '*S-1-5-32-544' >/dev/null ||
+    die '状態の置き場に足した管理者の書きを外せない'
+  [[ "$made" == 1 && -d "$state/media" ]] || die '0.1.0 のサーバの原本の置き場を作れない'
 }
 
 # 種の要求を 1 つ送る。503 は 60 秒まで送り直し、それでも 2xx でなければ、どの要求が何を返したかを出して止まる

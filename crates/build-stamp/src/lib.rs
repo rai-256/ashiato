@@ -112,10 +112,17 @@ pub fn decode_label_public_keys(encoded: Option<&str>) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// 試験組み立ての環境変数に渡された base64 の公開鍵を復元する。
+/// 試験組み立ての環境変数に渡された公開鍵（生の 32 バイト）を復元する。16 進 64 文字か base64 を受け取る。
+/// 台本は 16 進で渡す。Windows の Git Bash は、先頭の記号を飛ばして `/` から始まる値（base64 の `+/8p…` など）を
+/// 道とみなして書き換えてから Windows の実行ファイルへ渡すので、base64 だと鍵によって届かない（review/code.md R31）。
 pub fn decode_label_test_public_key(encoded: &str) -> Option<Vec<u8>> {
+    let encoded = encoded.trim();
+    let hex = decode_label_public_keys(Some(encoded));
+    if encoded.len() == 64 && hex.len() == 1 {
+        return hex.into_iter().next();
+    }
     let key = base64::engine::general_purpose::STANDARD
-        .decode(encoded.trim())
+        .decode(encoded)
         .ok()?;
     (key.len() == 32).then_some(key)
 }
@@ -413,6 +420,32 @@ mod tests {
     use super::*;
     use std::fs;
     use std::sync::Mutex;
+
+    // 試験の公開鍵は 16 進でも base64 でも同じ鍵になる。Git Bash が道として書き換える形の base64（`+/` で始まる）を
+    // 台本が渡さずに済むよう、16 進を受け取る（review/code.md R31。失敗した run の試験の鍵）
+    #[test]
+    fn st64_label_test_key_accepts_hex_and_base64() {
+        let base64 = "+/8p8coaIBbM/CyfkukB6r3Dcmb1b1yBdQZrkZwVHqI=";
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(base64)
+            .expect("試験の base64 は正しい");
+        let hex = raw.iter().fold(String::new(), |mut hex, byte| {
+            use std::fmt::Write as _;
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        });
+        assert_eq!(decode_label_test_public_key(base64), Some(raw.clone()));
+        assert_eq!(decode_label_test_public_key(&hex), Some(raw.clone()));
+        assert_eq!(
+            decode_label_test_public_key(&format!(" {hex}\n")),
+            Some(raw)
+        );
+        assert_eq!(decode_label_test_public_key(&hex[..62]), None);
+        assert_eq!(
+            decode_label_test_public_key(&format!("{}zz", &hex[..62])),
+            None
+        );
+    }
 
     /// `ASHIATO_BUILD_COMMIT` はプロセス全体の状態なので、`stamp` を呼ぶ試験は直列にする。
     static ENV: Mutex<()> = Mutex::new(());

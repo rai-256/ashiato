@@ -243,8 +243,13 @@ real_test() {
         cp "$signed" "$(dirname "$setup")/$sig"
         use_test_label_key_for "$test_zip" || die '試験の公開鍵を渡せない'
         export ASHIATO_SETUP_TEST_CRASH_AT=migrating
-        run_setup "$setup" "$profile" "$downloads" "$input" install && die '中断試験が停止しなかった' || true
+        local crash_out="$work/crash.out"
+        run_setup "$setup" "$profile" "$downloads" "$input" install >"$crash_out" 2>&1 && { cat "$crash_out"; die '中断試験が停止しなかった'; } || true
         unset ASHIATO_SETUP_TEST_CRASH_AT
+        cat "$crash_out"
+        # 中断させる install が守りで断られたなら、印の確かめより前にそう言って落ちる（review/code.md R31）
+        ! grep -Fq 'ラベルを一度も付けていない組み立ては' "$crash_out" ||
+          die '中断させる install が署名ファイルの守りで断られた（試験の鍵が渡っていない）'
         [[ -f "$(update_state_file)" ]] || die '中断した更新の印が残っていない'
         rm -f "$(dirname "$setup")/$sig" "$downloads/$sig"
         expect_refused '署名ファイルが無い' "$setup" "$profile" "$downloads" "$input" install
@@ -304,6 +309,9 @@ case "$0" in */release/*) version=0.0.1 ;; *) version=0.0.3 ;; esac
     [[ -s "$signature" ]] || refuse '署名ファイルが無い（ashiato-label-0.0.1-build.sig）' 21
     [[ "$(tail -n 1 "$0")" != 'exit 22' ]] || refuse '合わない（ashiato-setup.exe: 署名ファイルの sha256 が合わない）' 22
     [[ -n "${ASHIATO_SETUP_TEST_LABEL_PUBKEY:-}" ]] || refuse '合わない（ashiato-setup.exe: 署名ファイルの鍵を信じられない）' 23
+    # 試験の鍵が中断させる install に届かない場合（review/code.md R31 の CI の赤）を偽で起こす
+    [[ "${LABEL_GUARD_FAKE_KEY_LOST_ON_CRASH:-0} ${ASHIATO_SETUP_TEST_CRASH_AT:-}" != '1 migrating' ]] ||
+      refuse '合わない（ashiato-setup.exe: 署名ファイルの鍵を信じられない）' 23
     ! grep -Fqx other-number "$signature" || refuse '合わない（ashiato-setup.exe: 署名ファイルの number が合わない）' 22
     grep -Fqx valid "$signature" || refuse '合わない（ashiato-setup.exe: 署名ファイルに知らない行がある）' 22
     mkdir -p "${LABEL_GUARD_FAKE_MACHINE:?}"; printf '%s' "$version" >"$LABEL_GUARD_FAKE_MACHINE/program"
@@ -344,6 +352,17 @@ EOF
     die 'self-test: ほかの理由で落ちたインストーラを、署名ファイルの確かめで止まったとみなした'
   fi
   grep -Fq 'rollback ' "$calls" || die 'self-test が戻しの段を通っていない'
+  # 中断させる install が守りで断られたら、印の確かめより前にその理由で落ちる（review/code.md R31）
+  rm -rf "$work/programdata" "$work/programfiles"
+  if (cd "$work" && LABEL_GUARD_SETUP_CALLS="$calls" LABEL_GUARD_SELF_TEST=1 ASHIATO_SETUP_TEST_LABEL_PUBKEY=self-test-key \
+    LABEL_GUARD_FAKE_KEY_LOST_ON_CRASH=1 \
+    LABEL_GUARD_FAKE_STATE="$work/programdata/ashiato/update/state.json" LABEL_GUARD_FAKE_MACHINE="$work/programfiles" \
+    LABEL_GUARD_OUTBOUND_CALLS="$work/outbound.calls" \
+    real_test "$work/release" "$work/test" 0) >"$work/run-key-lost.log" 2>&1; then
+    die 'self-test: 中断させる install が守りで断られたのに通った'
+  fi
+  grep -Fq '中断させる install が署名ファイルの守りで断られた' "$work/run-key-lost.log" ||
+    { cat "$work/run-key-lost.log" >&2; die 'self-test: 中断させる install が断られた理由で落ちていない'; }
   echo 'OK: 実地経路の署名無し拒否・署名有りの installer 起動を確認'
   rm -rf "$work"; trap - EXIT
 }
