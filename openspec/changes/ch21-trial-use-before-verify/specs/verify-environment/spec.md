@@ -313,8 +313,8 @@ THE SYSTEM SHALL 席を呼んでも、確認バッチの準備が作る成果物
 
 THE SYSTEM SHALL 確認バッチの準備（`tools/verify-prep.sh`）に、準備を走らせる利用者のホームの `~/.local/state/ashiato2/tsukau/verify-batch.on` が通常のファイル（symlink でない）としてあるときだけ、席の呼び出し（`tools/tsukau/verify-batch.sh <tag>`）を呼ばせる。
 ファイルが無い（既定）か、通常のファイルでないか symlink なら、席の呼び出しを呼ばず、手順書（`manifest.md`）の既存の段落の後に「使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）」の 1 段落だけを足させ、準備を rc=0 のまま続けさせる。
-THE SYSTEM SHALL スイッチを確認バッチの木の中のファイルや、木の中の値から読ませない（確認バッチに入れた PR がスイッチを入れられないようにする）。手順書の段落には、スイッチのパスとホームのパスを書かせない。
-導出元: CH21。settle の第 2 回の Q-S1 の本人の答え（2026-12-17「確認バッチから席を呼ぶかどうかのスイッチを足し、既定は呼ばないにしてから merge する」。review/code.md R31・IMP-05）。置き場は design D41（仮）。
+THE SYSTEM SHALL スイッチを、確認バッチの木の中の同じ名前のファイルや木の中の値から読ませず、木の中のファイルを指す symlink でも入らないようにする（木に置いただけのファイルではスイッチが入らない）。確認バッチに入れた PR のコードが準備の中で利用者のホームにスイッチを作る経路は、この Requirement では塞がない（design の Risks・IMP-05 の残るリスク）。手順書の段落には、スイッチのパスとホームのパスを書かせない。
+導出元: CH21。settle の第 2 回の Q-S1 の本人の答え（2026-12-17「確認バッチから席を呼ぶかどうかのスイッチを足し、既定は呼ばないにしてから merge する」。review/code.md R31・IMP-05）。木の中から入らない範囲は settle の第 4 回の Q-S3 の本人の答え（2026-12-18「主張を守れる範囲に狭めて merge する」。review/code.md R73）。置き場は design D41（仮）。
 
 #### Scenario: スイッチが無ければ、確認バッチの準備は席を呼ばず、回さなかったと 1 段落だけ書く
 - **GIVEN** ホームを空の一時の置き場にした環境（`~/.local/state/ashiato2/tsukau/verify-batch.on` が無い）と、呼ばれたら記録のファイルに 1 行書いて段落を出す偽の `tools/tsukau/verify-batch.sh` と、中身のある仮の `manifest.md`

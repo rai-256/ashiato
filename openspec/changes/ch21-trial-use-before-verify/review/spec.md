@@ -879,3 +879,51 @@ Task 15 の確かめ:
 - kind: technical
 - 提案: 「本人が手で切り替える手段として重い」「確認バッチから呼ぶ経路では生じない」のように、手段・経路と書く（重大度: 低）
 - 処置: fixed D41 —— 「本人が手で切り替える手段として重い」「確認バッチの経路では生じない」に直した
+
+## spec --answers Q8,Q11,Q-S3 のレビュー（2026-12-18、c21cd6535 の上。spec・design・deep は未コミット）
+
+### 機械の検査
+- `openspec validate ch21-trial-use-before-verify --strict` → `Change 'ch21-trial-use-before-verify' is valid`
+- `python3 scripts/check_chain.py .` → `chain: OK (0 件 / 未回収 0 件 / warn 1 件)`（FR-109 の SHALL 2 つ。この change と関係しない）
+- `python3 scripts/check_scenarios.py . ch21-trial-use-before-verify` → `scenarios: OK`（warn 3 件は `tools/release/version.sh`・`tools/st12_delta_diff.py`・`web/src/__tests__/satellites.test.tsx`。CH21 の外）
+- `python3 scripts/review_triage.py . ch21-trial-use-before-verify` → `triage: FAIL (29 件)`。どれも review/code.md の R（R51・R62・R66 は判定の後に成果物が変わった、R74〜R76 は fixed に re-review の判定が無い）で、settle_review が判定するもの。この段の差分とは関係しない
+- `python3 scripts/spec_overlap.py candidates . ch21-trial-use-before-verify` → `[]`
+- `python3 scripts/agreement.py spec-digest openspec/changes/ch21-trial-use-before-verify` → `6553731379244b811bb52f5d577fc5f02e4776a690831479fb3e6b151bb00079`（review/answers.md に写した）
+- 補助: HEAD の木で `tools/tsukau/verify-batch.sh --self-test` → rc=0（`ok` 170 行。prep8 の `ok: symlink では呼ばれない` を含む）。`grep -c "^ *# Scenario: " tools/tsukau/verify-batch.sh` → 53
+
+### 観点 6: 答えが写ったか
+- Q8: 写ったまま。distribution/spec.md:12・:16 と verify-environment/spec.md:411-412・:421 が「外は GitHub だけ・私設網と手元の網を塞ぐ・`Container: allow outbound` を切る」を言い、Scenario（:443・:448・:466・:545）がある。この段の差分は触れていない
+- Q11: 写ったまま。「確認バッチを作り直したときは、前の回で試していない新しく入ったものだけを範囲にする」の Requirement（spec.md:344）と Scenario 6 本。この段の差分は触れていない
+- Q-S1: 写ったまま。スイッチの Requirement（spec.md:312-）の「既定は呼ばない」と Scenario 5 本。この段は 3 つ目の SHALL の後半だけを狭めた
+- Q-S3: 写った。deep.md の「下流へ写すもの」の 3 つに 1 つずつ当たる:
+  - spec の主張を狭める → spec.md:316 が「木の中の同じ名前のファイル・値から読まず、木の中を指す symlink でも入らない」に狭まり、「PR のコードがホームにスイッチを作る経路は塞がない」を明記。導出元に Q-S3（2026-12-18）を足した。守る範囲は Scenario 2 本（spec.md:329・:339。自己試験 prep6・prep8）が固定し、HEAD で通る（上の補助）
+  - design（D41（仮）か Risks）に残るリスクを書く → design.md:271「守る範囲」・:272 の失わない側の除外・:423 の Risks の行を「本人が受け入れた 2026-12-18」に直した
+  - `docs/changes/CH21.md` の壊してはいけないもの → CH21.md:57 にある（c21cd6535 で書き済み）
+  - harness2 への依頼を出さない・既定は呼ばない（Q-S1）は変わらない → 差分にも依頼の文は無く、Risks に「今回は出さない」とある
+- 答え以外の変更: この段の未コミットの差分（spec.md 1 文と導出元・design.md の D41（仮）2 行と Risks 1 行・deep.md 1 行）は、どれも Q-S3 の「下流へ写すもの」のどれかに当たる。Risks に足した「今の PR はグラフが作るものだけ」「そのコードは席を通さなくても同じものを読める」は、deep-questions-r4.json の Q-S3 の `harm.unknown` と推奨の理由の写しで、新しい決定ではない
+- 参考（この段の外）: 前回の確かめ（c237af263、digest 2508c0eb…）の後、158fb9c18（R73 の処置。spec のスイッチの Requirement に「symlink でない」と Scenario 1 本、D41（仮）の形）と、R74〜R76 の処置（design の Risks）が仕様に入った。symlink の部分は Q-S3 の答えの範囲（「木の中を指す symlink を読まない」）に入る。R74〜R76 は review/code.md の処置で、settle_review の re-review が見る
+
+### tasks.md に Task を足さない判断
+正しい。Q-S3 の答えが求めるのは主張を狭めることで、新しい振る舞いは無い。守る範囲の実装（`tools/verify-prep.sh` の `[[ ! -f "$seat_sw" || -L "$seat_sw" ]]`）と自己試験 prep6・prep8 は 158fb9c18 で入り、HEAD で self-test が通る。15.1 の検証コマンド（`--self-test` と印 ≥52）は prep8 も含めて走らせる形のままで、書き換えは要らない。
+ただし、Task 15 の証跡（evidence.jsonl の task 15）は c237af263 のもので、prep8 を足す前である。`evidence.py check --story` は OK を返すので、merge gate はこれを見ない。review/code.md R74 の re-review（settle_review）で self-test を HEAD で走らせ直す。このレビューで HEAD の self-test が rc=0 なのは確かめた。指摘にはしない。
+
+## R58. docs/testing.md の §4.7 は、symlink のスイッチが切になることと、PR のコードがスイッチを作りうることを書いていない
+- 成果物: docs/testing.md（§4.7 の「既定では確認バッチから席を呼ばない」の項）
+- 根拠:
+  - docs/testing.md:183「（通常のファイルなら入。中身は読まない）」・:185「確認バッチの木の中のファイルは読まない」。symlink の扱いが無い
+  - spec.md:314・design.md:267 は「通常のファイル（symlink でない）としてあれば入、… symlink なら切」と言う（158fb9c18 の R73 の処置で変わった）。`tools/verify-prep.sh` も `-L` で切にしている。ホームの設定を symlink で配る人は、testing.md に従うと入れたつもりで切のままになる
+  - :182「手元のスイッチが入っているときだけ、確認バッチの準備が席を呼ぶ」と :186「入れた後は…」は、本人が入れていなくても PR のコードがホームにスイッチを作れば席が回る（Q-S3 で受け入れた残るリスク。design.md:423・CH21.md:57）ことを書いていない。スイッチを入れるかを本人が決める手引きはここだけで、切っていれば回らないと読める
+- kind: technical
+- 提案: §4.7 のスイッチの項に 2 つ足す。「symlink は切として扱う（通常のファイルを置く）」と、「確認バッチに入れた PR のコードが準備の中でホームにスイッチを作れば、切っていても席が回りうる（IMP-05 の残るリスク。settle の Q-S3）」。15.2 は済んだ Task なので行は書き換えず、文書だけを直す（15.2 の検証は今の 3 つの grep のまま通る）
+- 処置: fixed 16.1 —— この段はコードも文書の実装も書かないので、済んだ 15.2 を書き換えず、tasks.md の末尾に Task 16（`docs/testing.md` §4.7 に symlink は切・PR のコードがスイッチを作りうることを足す。節の範囲の grep を検証にした）を足した。16.1 の検証は後の Task の作るものを前提にしていない
+
+## R59. Q-S3 で足した文に「道」が戻っている（R57 で「経路」に直した語）
+- 成果物: openspec/changes/ch21-trial-use-before-verify/specs/verify-environment/spec.md・design.md（・docs/changes/CH21.md）
+- 根拠:
+  - spec.md:316「PR のコードが準備の中で利用者のホームにスイッチを作る道は、この Requirement では塞がない」
+  - design.md:271「本人のホームにスイッチを作る道は塞がない」
+  - docs/changes/CH21.md:57「本人のホームにスイッチを作る道は塞がず」
+  - 前回の R57 で D41（仮）の「確認バッチの道」を「確認バッチの経路」に直した。同じ D41（仮）と Risks（design.md:423「その経路で」）・deep.md の Q-S3（「経路は…の 1 本」）は「経路」で書いている。このプロジェクトの `scripts/wording.py` は「の道」を URL パスの言い換えとして拾う（design.md:408 など）ので、spec の中の「道」は API のパスとも読める
+- kind: technical
+- 提案: 3 か所とも「スイッチを作る経路」と書く（重大度: 低）。spec と design の直しは spec-digest を変えるので、直した後に answers.md の digest を取り直す
+- 処置: fixed D41 —— spec.md・design.md D41（仮）・docs/changes/CH21.md の 3 か所とも「スイッチを作る経路」に直し、answers.md の spec-digest を取り直した
