@@ -2292,6 +2292,7 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 根拠: `crates/server/src/offsite/sender.rs:397-408` の `existing` は送り済みの区切り（`part` の印）だけを集め、同じ `set=<名前>` の `full` があるかは見ない。`:467` で全体を送った後、`:483` の `forget_ids(&old_parts)` で区切りを外してから `:486` の `verify_and_retain_with_status_file`（`check`・保持）と `:501-502` の `snapshots`・`stats_bytes` を呼ぶ。このどれかが Err を返すと、区切りは既に無く、1 時間後の試し直しは区切りを全部送り直し（暗号化した組は組全体をもう一度解く）、`full` をもう 1 つ作る。保管庫の傷で `check` が落ち続けると（VerifyFailed は新しいスナップショットを外さず Err）、毎時、組全体の復号・読み直しと `full` 1 つが増え、保持は 12 か月の内の `full` を全部残すので重なりは 12 か月残り、状態の `snapshots` の数も膨らむ。re-review 11 が範囲外とした「R105 の製品側の重複送り」（試し直しが新しい完全へ移った後、回の知らせが同じ組をもう一度送る）も同じ原因。final reviewer はコードの読みからの推論で、再現はしていない（`send_set` の該当箇所は、このセッションで読んで確かめた）
 - kind: technical
 - 提案: `send_set` で `restic.snapshots()` を読んだところで、`set=<名前>` かつ `full` のスナップショットがあれば区切りと全体の送りを飛ばし、確かめと保持と状態の更新だけを行う。試験は「全体の送りの後に `check` で落ちる偽の restic → 試し直し → `full` が 1 つのまま」を固定する
+- 処置: fixed 7.1 — `send_set` は保管庫の `snapshots` を読んだところで、この組の `full` があれば空きの見込み・組を解く写し・区切りと全体の送りを飛ばし、区切りの外し・確かめ・保持・状態だけをやり直す。試験 `st31_send_retry_after_a_failed_check_does_not_send_the_full_again`（`check` が落ち続ける包みで送り→1 時間後の試し直し: 全体の送り 1 回・区切りの送り直し無し・`check` 2 回・`full` 1 つ）。ガードを外すと落ちることを確かめた
 
 ## R117. 小さい指摘（final reviewer の Minor）
 - 成果物: crates/server/src/offsite/sender.rs / crates/server/src/offsite/restic.rs / openspec/changes/st31-offsite-encrypted-copy/design.md / docs/install.md
@@ -2301,10 +2302,12 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
   - `docs/install.md` の `repo_mismatch` の段（R107 の直し）の「指紋を比べる」では正しい紙を見分けられない。`repo_mismatch` が出ているならいまの控えの指紋が誤った紙のものなのは比べるまでもなく、保管庫を作った紙の指紋は `key.json` が上書きされた後どこにも残らない。紙が複数あると 1 枚ずつ `enter` して次の送り（最長 1 時間後）の結果を待つことになる
 - kind: technical
 - 提案: 1 つ目は R110 と同じく失敗（`SendFailed` など）を返す。2 つ目は打ち切りの失敗の種類を `failure` に合わせ、上限と pinning の方針を design.md に D として書く。3 つ目は文書に「1 枚ずつ入れて次の送りの結果を見る」手順を足すか、保管庫を作った鍵の指紋を `state.json` に控える（D29（仮）の反転条件の範囲）。直さないものは理由を付けて rejected
+- 処置: fixed D30 仮 — 1 つ目: `send_latest_available` は移る先の新しい完全が無ければ `send_failed` を返す（試験 `st31_send_set_gone_without_a_newer_full_is_not_recorded_as_sent`。直す前の形に戻すと落ちる）。2 つ目: `run_with_paths` の打ち切りを `unfinished_failure` で `check`→`verify_failed`・`prune`→`prune_failed` に分け（試験 `st31_restic_timed_out_check_and_prune_keep_their_failure_kind`）、上限と番地の固定の方針を design.md D30（仮）に反転条件つきで書いた。3 つ目: `docs/install.md` の `repo_mismatch` の段を「指紋の比べでは見分けられない。紙を 1 枚ずつ `enter` して次の送りの結果を見る」手順に替え、D29（仮）の確かめ方も合わせた
 
 ## R118. ch39-notify-server-anomalies D13 — 拠点外の写しの失敗は、サーバの異常の一覧に領域を足して知らせる
 - 成果物: openspec/changes/st31-offsite-encrypted-copy/design.md
 - 根拠: 申し送り `docs/handoff/ST31.md` の節「ch39-notify-server-anomalies D13 — 拠点外の写しの失敗は、サーバの異常の一覧に領域を足して知らせる」（12-11 に足され 12-12 に直された。3 回目の final の後の取り込みで入った）。ST31 は `crates/server/src/server_alert*` に領域 `offsite` を足していない。一方 `openspec/changes/st31-offsite-encrypted-copy/design.md:21` は「画面の帯と通知（Q10）」を範囲の外に置いており、申し送りは「知らせるなら」の条件つき。ST31 の範囲で足すのか、Q10 のとおり後の Story へ回すのかを決め、回すなら design.md に申し送りの見出しを引いて記す
 - kind: premise
-- loss: 拠点外へ送れない状態が続いても、状態の API とログを見ない限り本人は気づかない（拠点外の写しが古くなる）
+- loss: uncaptured —— 拠点外へ送れない状態が続いても、状態の API とログを見ない限り本人は気づかない（拠点外の写しが古くなる）。（settle: 名前の無い loss だったので、deep.md Q19 と同じ読み（その間の記録は火事のときに拠点外から戻せない）で `uncaptured` を前に置いた。reviewer の文はそのまま）
 - 提案: Q10 で範囲の外と決めているので、design.md の範囲の外の行に ch39 D13 を引き、後の Story（通知）へ申し送ると書く。範囲に入れるなら申し送りの「足すときに直す所」に従う
+- 処置: escalated —— kind=premise（Q10 は CH39 の異常の一覧ができる前の答えで、知らせる口ができた今は前提が変わった）。deep.md 第 8 回 Q21（`deep-questions-r8.json`・`docs/briefs/ST31-deep-r8.html`）で、ST31 で足す／後の change で足す（推奨）／足さないを本人に問う。design.md は答えを受けてから直す

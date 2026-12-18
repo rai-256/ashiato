@@ -328,19 +328,6 @@ impl Sender {
         super::target::ensure_private(repository)?;
         // 拠点内の暗号化を切っている組は、状態の置き場へ写さず組の置き場から直に送る（D26。Q19）
         let direct = !is_encrypted_set(&source);
-        if !enough_staging_space(
-            &self.config.state_dir,
-            &source,
-            self.config.part_bytes,
-            direct,
-        )? {
-            anyhow::bail!(super::restic::ResticError(
-                super::restic::ResticFailure::NoSpace
-            ));
-        }
-        if !direct {
-            materialize(&source, &staging, self.config.local_key.as_ref())?;
-        }
         let root = if direct { &source } else { &staging };
         let offsite_key = self.config.offsite_key.as_ref().expect("設定済み");
         let restic = super::restic::Restic::new(
@@ -388,56 +375,111 @@ impl Sender {
             super::target::RepositoryAction::Missing => anyhow::bail!("repo_missing"),
             super::target::RepositoryAction::Mismatch => anyhow::bail!("repo_mismatch"),
         }
-        let files = files_in(root)?;
-        let sizes = files
-            .iter()
-            .map(|p| fs::metadata(root.join(p)).map(|m| m.len()))
-            .collect::<std::io::Result<Vec<_>>>()?;
-        let groups = part_groups(&files, &sizes, self.config.part_bytes);
-        let existing = restic
-            .snapshots()?
-            .into_iter()
-            .filter(|snapshot| snapshot_has_set(snapshot.tags.as_deref(), set.name.as_str()))
-            .flat_map(|snapshot| {
-                completed_part_indexes(snapshot.tags.as_deref().unwrap_or_default())
+        let before = restic.snapshots()?;
+        // 前の回が全体まで送り終えてから後の段（区切りの外し・確かめ・保持・状態）で落ちたなら、区切りと全体を
+        // 送り直さない（組を解き直さず、`full` を重ねない）。外しと確かめと保持と状態だけをやり直す（review R116）
+        let already_full = before.iter().any(|snapshot| {
+            snapshot.tags.as_deref().is_some_and(|tags| {
+                snapshot_has_set(Some(tags), set.name.as_str())
+                    && tags.iter().any(|tag| tag == "full")
             })
-            .collect::<std::collections::BTreeSet<_>>();
-        for (index, group) in groups.into_iter().enumerate() {
-            if existing.contains(&index) {
-                continue;
+        });
+        if !already_full {
+            if !enough_staging_space(
+                &self.config.state_dir,
+                &source,
+                self.config.part_bytes,
+                direct,
+            )? {
+                anyhow::bail!(super::restic::ResticError(
+                    super::restic::ResticFailure::NoSpace
+                ));
             }
-            if self.has_newer_full(set.manifest.seq)? {
-                return self.send_latest_available(set.manifest.seq);
+            if !direct {
+                materialize(&source, &staging, self.config.local_key.as_ref())?;
             }
-            if !source.is_dir() {
-                return self.send_latest_available(set.manifest.seq);
-            }
-            // 直に送る組は、区切りのファイルを組の置き場の中のまま名指しする（区切りのための写しを作らない）
-            let part = staging.join(format!(".part-{index}"));
-            let part_sources: Vec<PathBuf> = if direct {
-                group.iter().map(|i| source.join(&files[*i])).collect()
-            } else {
-                fs::create_dir_all(&part)?;
-                for file_index in group {
-                    copy_relative(root, &part, &files[file_index])?;
+            let files = files_in(root)?;
+            let sizes = files
+                .iter()
+                .map(|p| fs::metadata(root.join(p)).map(|m| m.len()))
+                .collect::<std::io::Result<Vec<_>>>()?;
+            let groups = part_groups(&files, &sizes, self.config.part_bytes);
+            let existing = before
+                .iter()
+                .filter(|snapshot| snapshot_has_set(snapshot.tags.as_deref(), set.name.as_str()))
+                .flat_map(|snapshot| {
+                    completed_part_indexes(snapshot.tags.as_deref().unwrap_or_default())
+                })
+                .collect::<std::collections::BTreeSet<_>>();
+            for (index, group) in groups.into_iter().enumerate() {
+                if existing.contains(&index) {
+                    continue;
                 }
-                vec![part.clone()]
-            };
-            let kind = if index == 0 { "db" } else { "media" };
+                if self.has_newer_full(set.manifest.seq)? {
+                    return self.send_latest_available(set.manifest.seq);
+                }
+                if !source.is_dir() {
+                    return self.send_latest_available(set.manifest.seq);
+                }
+                // 直に送る組は、区切りのファイルを組の置き場の中のまま名指しする（区切りのための写しを作らない）
+                let part = staging.join(format!(".part-{index}"));
+                let part_sources: Vec<PathBuf> = if direct {
+                    group.iter().map(|i| source.join(&files[*i])).collect()
+                } else {
+                    fs::create_dir_all(&part)?;
+                    for file_index in group {
+                        copy_relative(root, &part, &files[file_index])?;
+                    }
+                    vec![part.clone()]
+                };
+                let kind = if index == 0 { "db" } else { "media" };
+                let tags = vec![
+                    format!("set={}", set.name.as_str()),
+                    "part".to_owned(),
+                    format!("kind={kind}-{index}"),
+                    format!("seq={}", set.manifest.seq),
+                    "pg=17".to_owned(),
+                ];
+                let sent = restic.backup_paths_with_options(
+                    &part_sources,
+                    &tags,
+                    set.manifest.taken_at,
+                    upload_limit(Utc::now(), self.config.day_limit_kib),
+                );
+                match gone_while_sending(&restic, set.name.as_str(), &source, root, &tags[2])? {
+                    Gone::No => {}
+                    Gone::Set => return self.send_latest_available(set.manifest.seq),
+                    Gone::Staging => anyhow::bail!(super::restic::ResticError(
+                        super::restic::ResticFailure::NoSpace
+                    )),
+                }
+                sent_or_removed(&restic, set.name.as_str(), sent)?;
+                self.persist_status(|record| {
+                    if let Some(sending) = record.sending.as_mut() {
+                        sending.completed_parts = (index + 1) as u64;
+                    }
+                });
+                if !direct {
+                    fs::remove_dir_all(part)?;
+                }
+                #[cfg(test)]
+                if test_hooks::stop_after_part(index) {
+                    anyhow::bail!("試験の差し込み: 区切りを送り終えた所で止めた");
+                }
+            }
             let tags = vec![
                 format!("set={}", set.name.as_str()),
-                "part".to_owned(),
-                format!("kind={kind}-{index}"),
+                "full".to_owned(),
                 format!("seq={}", set.manifest.seq),
                 "pg=17".to_owned(),
             ];
-            let sent = restic.backup_paths_with_options(
-                &part_sources,
+            let sent = restic.backup_with_options(
+                root,
                 &tags,
                 set.manifest.taken_at,
                 upload_limit(Utc::now(), self.config.day_limit_kib),
             );
-            match gone_while_sending(&restic, set.name.as_str(), &source, root, &tags[2])? {
+            match gone_while_sending(&restic, set.name.as_str(), &source, root, "full")? {
                 Gone::No => {}
                 Gone::Set => return self.send_latest_available(set.manifest.seq),
                 Gone::Staging => anyhow::bail!(super::restic::ResticError(
@@ -445,39 +487,7 @@ impl Sender {
                 )),
             }
             sent_or_removed(&restic, set.name.as_str(), sent)?;
-            self.persist_status(|record| {
-                if let Some(sending) = record.sending.as_mut() {
-                    sending.completed_parts = (index + 1) as u64;
-                }
-            });
-            if !direct {
-                fs::remove_dir_all(part)?;
-            }
-            #[cfg(test)]
-            if test_hooks::stop_after_part(index) {
-                anyhow::bail!("試験の差し込み: 区切りを送り終えた所で止めた");
-            }
         }
-        let tags = vec![
-            format!("set={}", set.name.as_str()),
-            "full".to_owned(),
-            format!("seq={}", set.manifest.seq),
-            "pg=17".to_owned(),
-        ];
-        let sent = restic.backup_with_options(
-            root,
-            &tags,
-            set.manifest.taken_at,
-            upload_limit(Utc::now(), self.config.day_limit_kib),
-        );
-        match gone_while_sending(&restic, set.name.as_str(), &source, root, "full")? {
-            Gone::No => {}
-            Gone::Set => return self.send_latest_available(set.manifest.seq),
-            Gone::Staging => anyhow::bail!(super::restic::ResticError(
-                super::restic::ResticFailure::NoSpace
-            )),
-        }
-        sent_or_removed(&restic, set.name.as_str(), sent)?;
         let old_parts =
             finished_part_snapshot_ids(restic.snapshots()?, set.name.as_str(), set.manifest.seq);
         restic.forget_ids(&old_parts)?;
@@ -518,7 +528,7 @@ impl Sender {
                 .count() as u64;
             record.repository_bytes = repository_bytes;
         });
-        if !direct {
+        if !direct && staging.exists() {
             fs::remove_dir_all(staging)?;
         }
         Ok(())
@@ -564,9 +574,14 @@ impl Sender {
                     }
                 }
             }
-            self.send_set(&set)?;
+            return self.send_set(&set);
         }
-        Ok(())
+        // 送っていた組が消え、移る先の新しい完全も無い回は、送っていないので「送った」と記録しない
+        // （review R110 と同じく失敗として残し、1 時間後に試し直す。review R117）
+        Err(anyhow::Error::new(super::restic::ResticError(
+            super::restic::ResticFailure::SendFailed,
+        ))
+        .context("送っていた組が消え、送れる新しい完全の組が無い"))
     }
 
     fn has_newer_full(&self, sequence: u64) -> Result<bool> {
@@ -1639,6 +1654,40 @@ mod tests {
         assert_eq!(sender.retry_after(), Some(now + RETRY_WAIT));
     }
 
+    // 送ろうとした組が消え、移る先の新しい完全も無い回は「送った」にしない（review R117）
+    #[test]
+    fn st31_send_set_gone_without_a_newer_full_is_not_recorded_as_sent() {
+        let root = tempfile::tempdir().unwrap();
+        let sets = root.path().join("sets");
+        let state = root.path().join("state");
+        let name = "20261212T000032Z-full";
+        write_test_set(&sets, name, 1, SetKind::Full);
+        let mut config = test_config(
+            Some("rest:http://keep-node:8000/ashiato/".to_owned()),
+            Some(OffsiteKey::parse("0123456789ABCDEFGHJKMNPQRSTVWXYZ").unwrap()),
+        );
+        config.sets_dir = sets.clone();
+        config.state_dir = state.clone();
+        config.backup_status_file = state.join("status.json");
+        config.cache_dir = state.join("offsite/cache");
+        let mut sender = Sender::new(config).unwrap();
+        let set = scan_sets_with_key(&sets, None)
+            .unwrap()
+            .sets
+            .into_iter()
+            .next()
+            .unwrap();
+        // 送る組を選んだ後、拠点内の保持がその組を消した（置き場は読める）
+        fs::remove_dir_all(sets.join(name)).unwrap();
+        let error = sender
+            .send_set(&set)
+            .expect_err("組が消えて送れる完全が無いのに送れたことになった");
+        assert_eq!(
+            status::failure_kind(&error),
+            status::OffsiteFailureKind::SendFailed
+        );
+    }
+
     // 拠点内の暗号化を切った後の起動は、鍵が無くても前の `encrypt_key_missing` を持ち越さない（review R115）
     #[test]
     fn st31_send_key_missing_is_not_kept_after_local_encryption_is_turned_off() {
@@ -2030,6 +2079,76 @@ mod tests {
             "{:?}",
             tags_of(&snapshots)
         );
+    }
+
+    // 全体を送り終えた後の確かめ（`check`）で落ちた回の試し直しは、区切りと全体を送り直さず、`full` を重ねない
+    // （review R116）
+    #[cfg(unix)]
+    #[test]
+    fn st31_send_retry_after_a_failed_check_does_not_send_the_full_again() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let name = "20261212T000031Z-full";
+        let (root, mut sender, restic) = integration_sender(name, 1, SetKind::Full).unwrap();
+        restic.init().unwrap();
+        let real =
+            std::env::var("ASHIATO_TEST_RESTIC").expect("ST31 の rest-server 環境が必要です");
+        let log = root.path().join("restic-calls");
+        let wrapper = root.path().join("restic-check-fails");
+        fs::write(
+            &wrapper,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{log}'\nfor arg in \"$@\"; do [ \"$arg\" = check ] && {{ echo 'error: pack damaged' >&2; exit 1; }}; done\nexec '{real}' \"$@\"\n",
+                log = log.display(),
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+        sender.config.executable = wrapper;
+        let now = Utc::now();
+        let notice = BackupNotice {
+            kind: SetKind::Full,
+            set_dir: Some(sender.config.sets_dir.join(name)),
+            verified: true,
+            clock: ClockDecision::Normal,
+            started_at: now,
+            previous_started_at: None,
+        };
+
+        assert!(
+            sender.receive_at(notice, now).is_err(),
+            "check が落ちた回が送れたことになった"
+        );
+        assert_eq!(sender.retry_after(), Some(now + RETRY_WAIT));
+        assert!(sender.retry_if_due(now + RETRY_WAIT).is_err());
+
+        let backups = backup_calls(&log);
+        let mut kinds = backups
+            .iter()
+            .filter_map(|line| line.split(' ').find(|word| word.starts_with("kind=")))
+            .collect::<Vec<_>>();
+        let sent_parts = kinds.len();
+        kinds.sort_unstable();
+        kinds.dedup();
+        assert_eq!(kinds.len(), sent_parts, "区切りを送り直した: {backups:?}");
+        assert_eq!(
+            backups
+                .iter()
+                .filter(|line| line.contains("--tag full"))
+                .count(),
+            1,
+            "{backups:?}"
+        );
+        let checks = fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .filter(|line| line.split(' ').any(|word| word == "check"))
+            .count();
+        assert_eq!(checks, 2, "試し直しで確かめをやり直していない");
+        let fulls = tags_of(&restic.snapshots().unwrap())
+            .into_iter()
+            .filter(|tags| tags.iter().any(|tag| tag == "full"))
+            .count();
+        assert_eq!(fulls, 1, "全体のスナップショットが重なった");
     }
 
     /// 本物の restic で送ったうえで、`backup` だけ終了コード 3（読めないファイルがあった。P11）を返す包み。

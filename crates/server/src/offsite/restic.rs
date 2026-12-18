@@ -41,6 +41,19 @@ fn long_operation(operation: &str) -> bool {
     matches!(operation, "backup" | "check" | "prune")
 }
 
+/// 終わらなかった restic（起こせない・時間の上限で打ち切った）の失敗の種類。打ち切った `check`・`prune` は、
+/// その操作の失敗（`verify_failed`・`prune_failed`）として記録する（送りの失敗と読ませない。review R117）。
+fn unfinished_failure(kind: std::io::ErrorKind, failure: ResticFailure) -> ResticFailure {
+    match (kind, failure) {
+        (std::io::ErrorKind::NotFound, _) => ResticFailure::Unreachable,
+        (
+            std::io::ErrorKind::TimedOut,
+            ResticFailure::VerifyFailed | ResticFailure::PruneFailed,
+        ) => failure,
+        _ => ResticFailure::SendFailed,
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod test_hooks {
     //! 試験の差し込み（試験の組み立てだけ）。試験の thread ごとなので並走しても混ざらない。
@@ -467,14 +480,8 @@ impl Restic {
             QUICK_LIMIT
         };
         let output = output_until_stopped(&mut command, self.stop, limit).map_err(|error| {
-            anyhow::Error::new(ResticError(
-                if error.kind() == std::io::ErrorKind::NotFound {
-                    ResticFailure::Unreachable
-                } else {
-                    ResticFailure::SendFailed
-                },
-            ))
-            .context("restic を起こせない")
+            anyhow::Error::new(ResticError(unfinished_failure(error.kind(), failure)))
+                .context("restic を起こせない・時間の上限で打ち切った")
         })?;
         if !output.status.success() {
             let code = output.status.code().unwrap_or(1);
@@ -716,6 +723,32 @@ mod tests {
         assert!(long_operation("backup") && long_operation("check") && long_operation("prune"));
         assert!(!long_operation("forget") && !long_operation("snapshots"));
         assert!(QUICK_LIMIT < LONG_LIMIT);
+    }
+
+    // 時間の上限で打ち切った `check`・`prune` は、その操作の失敗として記録する（review R117）
+    #[test]
+    fn st31_restic_timed_out_check_and_prune_keep_their_failure_kind() {
+        use std::io::ErrorKind;
+        assert_eq!(
+            unfinished_failure(ErrorKind::TimedOut, ResticFailure::VerifyFailed),
+            ResticFailure::VerifyFailed
+        );
+        assert_eq!(
+            unfinished_failure(ErrorKind::TimedOut, ResticFailure::PruneFailed),
+            ResticFailure::PruneFailed
+        );
+        assert_eq!(
+            unfinished_failure(ErrorKind::TimedOut, ResticFailure::SendFailed),
+            ResticFailure::SendFailed
+        );
+        assert_eq!(
+            unfinished_failure(ErrorKind::NotFound, ResticFailure::VerifyFailed),
+            ResticFailure::Unreachable
+        );
+        assert_eq!(
+            unfinished_failure(ErrorKind::PermissionDenied, ResticFailure::VerifyFailed),
+            ResticFailure::SendFailed
+        );
     }
 }
 

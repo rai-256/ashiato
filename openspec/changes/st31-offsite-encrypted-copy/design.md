@@ -306,9 +306,19 @@ Q20 で受けると決めた「控えと違う紙」を、黙って受けると�
 
 ### D29（仮）. 状態に `repo_mismatch` が出たときの戻し方を、`docs/install.md` の `repo_missing` の確かめ方の隣に置く
 
-`enter` のときの文（D28（仮））は端末に 1 度出るだけで、後で状態の API に `repo_mismatch` を見た本人が戻し方へ辿れない（review R107）。`docs/install.md` の「紙に書くもの」の `repo_missing` の段の後に、`repo_mismatch` の意味（サーバの鍵が保管庫の鍵と合わない）・確かめ方（紙の指紋と状態の API の鍵の指紋を比べる）・戻し方（保管庫を作った紙で `offsite-key enter` し直す。`offsite-repo new` や `--replace` で保管庫を作り直さない）を 1 段置き、`docs/backup-restore.md` の紙の節からそこを指す。
+`enter` のときの文（D28（仮））は端末に 1 度出るだけで、後で状態の API に `repo_mismatch` を見た本人が戻し方へ辿れない（review R107）。`docs/install.md` の「紙に書くもの」の `repo_missing` の段の後に、`repo_mismatch` の意味（サーバの鍵が保管庫の鍵と合わない）・確かめ方（手元の紙を 1 枚ずつ `offsite-key enter` で入れ、次の送りで `repo_mismatch` が消えるかを見る。いまの控えは保管庫を作った鍵でないので、指紋の比べでは正しい紙を見分けられない。review R117）・戻し方（保管庫を作った紙で `offsite-key enter` し直す。`offsite-repo new` や `--replace` で保管庫を作り直さない）を 1 段置き、`docs/backup-restore.md` の紙の節からそこを指す。
 - 依る決定: Q10・Q20・D25・D28（仮）
 - 反転条件: 本人が確認バッチで、置き場所が見つけにくい（状態の API の説明の側に置くべき）と言ったら、その置き場へ移す
+
+### D30（仮）. restic の時間の上限と、http の保管先は確かめた番地へ固定して渡す
+
+review R108・R111 で機械が決めた数字と方針を、反転条件と一緒に残す（review R117）。
+
+1. 時間の上限: 保管庫を読むだけ・小さく書くだけの操作（`unlock`・`snapshots`・`cat config`・`stats`・`init`・`forget`）は 30 分、量に比例する操作（`backup`・`check --read-data-subset`・`prune`）は 24 時間。越えたら restic を打ち切り、失敗として記録して 1 時間後に試し直す。打ち切った `check` は `verify_failed`、`prune` は `prune_failed`、それ以外は `send_failed` と記録する（値は `crates/server/src/offsite/restic.rs` の定数だけに置く）
+2. 私設網の確かめの後に名前を引き直させない（DNS rebinding。R111）: `rest:http://…` は確かめた番地を URL に書いて restic に渡す。名前が複数の番地を返したら（全部が私設網の内のときだけ送る）先頭の番地に固定する。`rest:https://…` は名前のまま渡す（証明書の名前の確かめが、名前の持ち主でない番地への接続を断る）
+- 失うもの / 失わないもの: http で名前の仮想ホスト（リバースプロキシが Host で振り分ける構成）の rest-server には届かない（rest-server 自身は Host を見ないので、D1 の起こし方では失わない）。その構成の本人は `rest:https://…` を使えば名前のまま送れる。先頭の番地が落ちていて 2 つ目が生きているときは、その回は `unreachable` になり 1 時間後に試し直す
+- 依る決定: D1（仮）・D2（仮）・D7・D15
+- 反転条件: 確認バッチで、本人の機器の初回の送り（P5 の 100〜120 GB）が昼の上限で 24 時間に収まらず打ち切られ続けると分かったら、`backup` の上限を区切りの大きさと昼の速さから決める形に替える。本人が http で仮想ホストの構成を使うと分かったら、Host を名前のまま渡す口を足して、番地の固定と両立させる。複数の番地を返す機器で先頭が落ちる例が出たら、私設網の内の番地を順に試す
 
 ## Risks / Trade-offs
 

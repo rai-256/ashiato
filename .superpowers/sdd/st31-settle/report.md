@@ -85,3 +85,25 @@
 - `provisional.py check` は D28・D29 の確かめが無いことで rc=1。`provisional-review.md` はグラフの `provisional_review` が書くもので、この席は書かない
 - 走らせていないもの: Windows の実機と CI の `install-windows`（R114 の直しは本物の Windows では通していない）
 - commit の前の検査（手元の網の番地を入れない）に合わせ、R111・R110・R115 の試験の番地を文書用の範囲と名前に替えた（振る舞いは同じ）。替えた後に `st31_target_`（11 passed）・`st31_send_without_a_usable`（1）・`st31_send_key_missing`（1）、`cargo fmt --check`、server の clippy を走らせ直して通った
+
+## settle（R116〜R118。final review の後）
+
+### R116 — fixed 7.1
+- `crates/server/src/offsite/sender.rs` `send_set`: 保管庫の識別を確かめた後に `snapshots` を 1 回読み、この組の `set=<名前>` と `full` を持つスナップショットがあれば、空きの見込み・組を解く写し（materialize）・区切りと全体の送りを飛ばし、区切りの外し（forget）・確かめ（check）・保持・状態だけをやり直す。空きの見込みと materialize は、この判断の後へ移した（私設網の確かめは前のまま先）。区切りの `existing` は同じ `snapshots` の結果から作る。最後の一時の写しの消去は、写しがあるときだけ
+- 試験 `st31_send_retry_after_a_failed_check_does_not_send_the_full_again`（rest-server つき）: `check` だけ終了コード 1 を返す包みで、送り → 1 時間後の試し直し。全体の送り 1 回・区切りの送り直し無し・`check` 2 回・`full` 1 つを確かめる
+- ガードを `if !already_full || true` に替えると落ち（`sender.rs:2093` で panicked）、戻すと通ることを確かめた
+
+### R117 — fixed D30 仮
+1. `send_latest_available`: 移る先の新しい完全が無ければ `send_failed` を返す（`Ok(())` で `sent` と記録しない）。試験 `st31_send_set_gone_without_a_newer_full_is_not_recorded_as_sent`（組を選んだ後に組のフォルダを消して `send_set`）。`Ok(())` に戻すと落ちることを確かめた
+2. `crates/server/src/offsite/restic.rs`: `run_with_paths` の打ち切りの失敗を `unfinished_failure(kind, failure)` で決める（NotFound → unreachable、TimedOut の check → verify_failed・prune → prune_failed、ほかは send_failed）。試験 `st31_restic_timed_out_check_and_prune_keep_their_failure_kind`。上限（30 分・24 時間）と番地の固定（http は確かめた先頭の番地・https は名前のまま）を design.md D30（仮）に反転条件つきで書き、`provisional.py add … --id D30 --source review/code.md#R117` で台帳に載せた（`provisional-review.md` は書いていない。`provisional.py check` は D28〜D30 の別の席の確かめが無いことで rc=1。グラフの provisional_review が書く）
+3. `docs/install.md` の `repo_mismatch` の段: 指紋を比べても正しい紙は見分けられない（控えは保管庫を作った鍵でない）と書き、紙を 1 枚ずつ `offsite-key enter` で入れて次の送り（最長 1 時間後）の結果を状態 API で見る手順に替えた。design.md D29（仮）の「確かめ方」も合わせた
+
+### R118 — escalated
+- kind=premise で、`review_triage.py` は premise を fixed で閉じさせない（人間に返す）。Q10（状態の API とログだけ）は CH39 の異常の一覧ができる前の答えなので、前提が変わったものとして deep.md 第 8 回 Q21・`deep-questions-r8.json`・`docs/briefs/ST31-deep-r8.html`（`ask_wizard.py` rc=0。止める 1）で問う。推奨は「ST31 では足さず、後の change で足す」
+- R118 の `loss` は enum の外の文だったので（triage の FAIL）、deep.md Q19 と同じ読みで `uncaptured —— ` を前に足した。reviewer の文はそのまま残した。`成果物`・`根拠` は変えていない
+
+### 走らせたもの
+- `cargo test -p ashiato-server st31_`（rest-server つき。`tools/st31-offsite-env.sh up`）: `test result: ok. 168 passed; 0 failed`（前の 165 本 + この回の 3 本）。ログは `.superpowers/sdd/logs/20261218-125000-st31all.log`
+- `cargo clippy -p ashiato-server --all-targets -- -D warnings`: rc=0。`cargo fmt --all -- --check`: rc=0
+- `python3 scripts/review_triage.py . st31-offsite-encrypted-copy --no-verdict`: `triage: OK`
+- workspace 全体の `cargo test` はこの回は走らせていない
