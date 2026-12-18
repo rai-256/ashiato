@@ -1565,6 +1565,12 @@ check_test_zip() {
     }
     cat "$WORK/$name.window" >"$command_output"
   }
+  # 試験の rest-server は同じ runner の loopback にいる。既定の私設網（nets.rs）の外なので、試験の組み立てでだけ
+  # 許す網を設定に置く（design「設定 ASHIATO_OFFSITE_ALLOWED_NETS で替えられる」・tasks 10.2）。ci.yml が
+  # $GITHUB_ENV に書いた値はこの台本の環境にしか届かず、サービスのサーバは server.json から読む（service.rs の
+  # apply_settings_for_service）。次の offsite-dest の起こし直しから効き、installer は他の項目を残して書く。
+  with_settings_write set_setting ASHIATO_OFFSITE_ALLOWED_NETS "${ASHIATO_OFFSITE_ALLOWED_NETS:-127.0.0.0/8}" ||
+    die '試験の許す網を設定に置けない'
   run_offsite_command key-new "\"$setup_win\" offsite-key new" "$key_input"
   local fingerprint
   fingerprint="$(grep -oE '鍵の指紋: [A-Za-z0-9-]+' "$command_output" | tail -n 1 | sed 's/^鍵の指紋: //')"
