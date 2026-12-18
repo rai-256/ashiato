@@ -138,6 +138,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true' || needs.changes.outputs.satellite == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     # 稼働記録の振る舞いは日境界（AT TIME ZONE）・一意索引・書き換え禁止のトリガと、
     # **どれも DB の側にある**（ST02 design D14）。模擬した DB で確かめると
     # 0004 が実測で見つけた「3 手の迂回」の型の穴がそのまま残るので、本物を立てる。
@@ -233,6 +234,9 @@ jobs:
       - run: ./tools/check-updater-deps.sh
       - run: ./tools/check-exposure.sh --self-test
       - run: ./tools/check-private.sh --self-test
+      - run: ./tools/tsukau/public-title.sh --self-test
+      - run: ./tools/tsukau/verify-batch.sh --self-test
+      - run: ./tools/tsukau/env-hook.sh --self-test
       # 時刻サーバへの経路が端末にも PC にも無いこと（ST05 / FR-7）
       - run: ./tools/check-no-time-server.sh
       - run: ./tools/check-no-time-server.sh --self-test
