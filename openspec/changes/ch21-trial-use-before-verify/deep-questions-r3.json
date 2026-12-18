@@ -1,0 +1,22 @@
+{
+  "format": 2,
+  "title": "CH21 の深掘り（settle・第 3 回）",
+  "subtitle": "更新後の Android 片付けの本物の検証",
+  "makes": "網を持たない箱の中でエミュレータを起こし、片付けで残らないことを確かめる。",
+  "note": ["Task 10.1 は変更前には通りましたが、片付けの経路を変えた後の本物の実行はまだ PASS していません。"],
+  "questions": [{
+    "id": "Q-S2",
+    "topic": "Android の片付けの未検証",
+    "kind": "irreversible",
+    "loss": "uncaptured",
+    "question": "更新後の Android の片付けを本物のエミュレータで確かめられないまま merge してよいか",
+    "decide": "KVM が使える環境で PASS を取り直してから merge するか、未検証のまま merge するか。",
+    "points": ["sandbox 内の verify-run 10.1 は /dev/kvm が使えず BLOCKED_INFRA だった。", "変更後の box.ns と箱内 port 確認を通る片付けは本物で再確認できていない。"],
+    "why": "片付けに失敗すると、専用のエミュレータまたは箱のプロセスが残る可能性がある。",
+    "no_figure": "選択肢は PASS の取り直しか未検証のまま merge かの二択で、追加の関係図は判断を明確にしない。",
+    "family": {"name": "本物の環境を使う Task 8・10 の片付け", "siblings": [{"case": "PC Sandbox の片付け", "decided": "Task 8.1 は PASS"}, {"case": "Android エミュレータの片付け", "decided": "未決 Q-S2"}]},
+    "upstream_miss": {"stage": "premises", "why": "R38 の変更後に Task 10.1 を再実行する必要を、変更時の検証範囲で明示しなかった。", "prevention": "本物の環境で通した Task の片付け経路を変更したら、同じ verify-run を再実行する規則を task gate に加える。"},
+    "allow_free": true,
+    "options": [{"label": "KVM が使える環境で PASS を取り直す", "gain": "更新後の片付けを本物で確認できる", "cost": "実行環境が必要で merge が遅れる", "recommended": true}, {"label": "未検証のまま merge する", "gain": "すぐに merge できる", "irreversible": "残ったプロセスが次の実行環境へ影響する可能性", "harm": {"when": "片付けが失敗したとき", "who": "確認バッチを使う本人", "link": "専用 AVD・箱のプロセス", "unknown": "変更後の経路の実機結果"}}]
+  }]
+}
