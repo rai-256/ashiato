@@ -177,6 +177,7 @@ R1〜R4・R6 を走らせ直して再現した（下の「前回の指摘の再�
 - 判定: ADDRESSED（re-review 18 @37f5b6580581e61353ae32117f614c7ad3a79ed2）
 - 判定: ADDRESSED（re-review 19 @dff7294f9ebb9ab3cded3c983186cd79ef0b9787）
 - 判定: ADDRESSED（re-review 20 @68025041f3c71374b206e1f02e2d89c0c1bb250a）
+- 判定: ADDRESSED（re-review 21 @cf156ec6f8eb4522b24bbcc626a82dd02de1a8b4）
 
 ## R5. Sandbox の外へ通す範囲の組み立ては、私用の範囲を含む広い範囲を落とさない
 - 成果物: tools/tsukau/env-hook.sh（net_rules）
